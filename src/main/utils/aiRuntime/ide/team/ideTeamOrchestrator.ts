@@ -37,7 +37,7 @@ import {
 } from './teamCore';
 import { isSimpleGoal } from './simpleGoalCore';
 import { rankReadyTasks } from './teamSchedulerCore';
-import { extractRevisionFeedback } from './teamReviewCore';
+import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
 import { extractStepUsage } from '../../core/usageObserver';
 import { withIdleTimeout } from '../../core/chatStreamAdapter';
@@ -84,7 +84,7 @@ export interface IdeTeamSettings {
   experts?: IdeTeamExpert[];
   /** 团队全局模型（builtinGlobalModelId；缺省回退会话模型） */
   builtinGlobalModelId?: string;
-  /** 计划审批门控 */
+  /** 计划审批门控（缺省/true = 需审批；显式 false 才免审批，对齐 Async 默认） */
   requirePlanApproval?: boolean;
   /** 执行前预检 */
   enablePreflightReview?: boolean;
@@ -94,8 +94,10 @@ export interface IdeTeamSettings {
   deliveryReviewer?: IdeTeamExpert | null;
   /** 简单目标短路（明显单轮请求由 lead 直答，跳过拆分审批全流程） */
   enableSimpleGoalShortCircuit?: boolean;
-  /** 执行阶段任务调度策略（fifo 缺省走拓扑序） */
+  /** 执行阶段任务调度策略（缺省 dependency-first，对齐 Async 默认依赖优先） */
   taskSchedulingStrategy?: 'fifo' | 'round-robin' | 'least-busy' | 'dependency-first' | 'capability-match';
+  /** 执行阶段单批并发专家数上限（缺省 3） */
+  maxParallelExperts?: number;
 }
 
 /** 团队会话持久化记录（electron-store） */
@@ -141,6 +143,28 @@ interface ApprovalDecision {
   feedbackText?: string;
 }
 
+/** 专家升级载荷（对齐 Async 三字段结构） */
+interface TeamEscalation {
+  /** 升级原因（当前任务为何无法安全继续） */
+  reason: string;
+  /** 建议规划器采纳的调整方案 */
+  proposedChange: string;
+  /** 阻塞证据（文件路径/缺失符号/冲突输出等） */
+  blockingEvidence: string[];
+}
+
+/** 升级记录（含来源任务上下文，驱动重规划注入） */
+interface TeamEscalationRecord {
+  /** 上报专家展示名 */
+  expertName: string;
+  /** 上报专家角色 */
+  roleType: string;
+  /** 升级时的任务描述 */
+  taskDescription: string;
+  /** 结构化升级载荷 */
+  escalation: TeamEscalation;
+}
+
 /** 团队会话运行时上下文（内存态） */
 interface TeamRuntimeContext {
   /** 宿主窗口 id */
@@ -160,7 +184,11 @@ interface TeamRuntimeContext {
   /** 轮次收尾回调（assistant 消息落库 + done 事件，由 chatRpc 注入） */
   onFinish: (finalText: string) => void;
   /** 专家升级记录（escalate_to_lead 触发；评审前驱动重规划闭环） */
-  escalations: string[];
+  escalations: TeamEscalationRecord[];
+  /** escalation 重规划剩余预算（独立预算，对齐 Async replanBudget） */
+  escalationReplanBudget: number;
+  /** 评审重规划剩余预算（独立预算，对齐 Async reviewReplanBudget） */
+  reviewReplanBudget: number;
 }
 
 /** 团队会话存储（electron-store 单键） */
@@ -217,6 +245,9 @@ const pendingApprovals = new Map<string, PendingApproval>();
 
 /** 修订轮次上限 */
 const MAX_REVISION_ROUNDS = 3;
+
+/** 独立重规划预算（escalation/评审各 2 次，对齐 Async replanBudget 与 reviewReplanBudget） */
+const TEAM_REPLAN_BUDGET = 2;
 
 /** 专家执行最大工具步数（默认值；设置域 maxToolRounds 可覆盖） */
 const EXPERT_MAX_STEPS = 25;
@@ -638,7 +669,6 @@ async function registerPeerCommunicationTools(
     (e) => e.id !== expert.id && e.enabled !== false,
   );
   const completion: PeerCompletionFn = (target, prompt) => runExpertCompletion(ctx, target, buildExpertSystemPrompt(target), prompt);
-  void taskId;
 
   // info peer 咨询：向指定同事专家提问（目标专家小轮次直答）
   tools['request_from_peer'] = aiTool({
@@ -667,12 +697,18 @@ async function registerPeerCommunicationTools(
       aiLogger.info(
         `[ide-team] peer 咨询: ${expert.name} → ${target.name} (${normalized.question.slice(0, 60)})`,
       );
+      // info 目标专家自身任务上下文注入（对齐 Async buildPeerMailboxMessages：结合自身任务作答）
+      const targetTask =
+        ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'in_progress') ??
+        ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'pending') ??
+        ctx.record.tasks.find((t) => t.expertId === target.id);
       const answer = await completion(
         target,
         buildPeerAnswerPrompt({
           fromExpertName: expert.name,
           question: normalized.question,
           context: normalized.context,
+          ownTask: targetTask?.description,
         }),
       );
       return formatPeerAnswer(answer, target.name);
@@ -683,37 +719,51 @@ async function registerPeerCommunicationTools(
   if (lead && lead.id !== expert.id) {
     tools['escalate_to_lead'] = aiTool({
       description:
-        'Escalate a blocker or a decision that exceeds your authority to the Team Lead and wait for their ruling. ' +
+        'Escalate a blocker that prevents your task from continuing safely to the Team Lead. ' +
         'Use it only after you have tried reasonable alternatives yourself.',
       inputSchema: z.object({
-        blocker: z.string().min(1).describe('What is blocking you'),
-        question: z.string().min(1).describe('The decision or ruling you need'),
-        context: z.string().optional().describe('Brief context for the lead'),
+        reason: z.string().min(1).describe('Why the current task cannot continue safely'),
+        proposedChange: z
+          .string()
+          .min(1)
+          .describe('Suggested adjustment for the planner to consider'),
+        blockingEvidence: z
+          .array(z.string())
+          .optional()
+          .describe('Concrete evidence such as file paths, missing symbols, or conflicting outputs'),
       }),
       execute: async (input: {
-        blocker: string;
-        question: string;
-        context?: string;
+        reason: string;
+        proposedChange: string;
+        blockingEvidence?: string[];
       }): Promise<string> => {
-        const blocker = String(input.blocker ?? '').trim();
-        const question = String(input.question ?? '').trim();
-        if (!blocker || !question) {
-          return 'error: escalate_to_lead requires blocker and question.';
+        const reason = String(input.reason ?? '').trim();
+        const proposedChange = String(input.proposedChange ?? '').trim();
+        if (!reason || !proposedChange) {
+          return 'error: escalate_to_lead requires both reason and proposedChange.';
         }
-        // info 记录升级（评审阶段驱动重规划闭环）
-        ctx.escalations.push(
-          `${expert.name}: ${blocker} / ${question}${input.context ? `（${String(input.context).trim()}）` : ''}`,
-        );
+        // info 阻塞证据归一（对齐 Async normalizeTeamEscalationArgs）
+        const evidence = Array.isArray(input.blockingEvidence)
+          ? input.blockingEvidence.map((v) => String(v ?? '').trim()).filter(Boolean)
+          : [];
+        // info 记录结构化升级（评审阶段驱动重规划闭环）
+        const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
+        ctx.escalations.push({
+          expertName: expert.name,
+          roleType: expert.roleType,
+          taskDescription: currentTask?.description ?? '',
+          escalation: { reason, proposedChange, blockingEvidence: evidence },
+        });
         aiLogger.info(
-          `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${question.slice(0, 60)})`,
+          `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
         );
         const answer = await completion(
           lead,
           buildEscalateAnswerPrompt({
             fromExpertName: expert.name,
-            blocker,
-            question,
-            context: String(input.context ?? '').trim(),
+            blocker: reason,
+            question: proposedChange,
+            context: evidence.length > 0 ? evidence.join('; ') : '',
           }),
         );
         return formatPeerAnswer(answer, lead.name);
@@ -1153,18 +1203,30 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     tasks: proposalTasksView(ctx.record.tasks),
   });
 
-  if (ctx.settings.requirePlanApproval !== true) {
-    // info 免审批：自动批准
+  if (ctx.settings.requirePlanApproval === false) {
+    // info 免审批：显式关闭审批门控才自动批准（缺省/true 均需审批，对齐 Async 默认要求审批）
     pushTeamEvent(ctx, { type: 'team_plan_decision', proposalId, approved: true });
     return { approved: true };
   }
 
-  // info 挂起等待渲染层 team:planApprovalRespond resolve
+  // info 挂起等待渲染层 team:planApprovalRespond resolve；abort 时立即放行避免状态机悬挂
   const decision = await new Promise<ApprovalDecision>((resolve) => {
+    const onAbort = () => {
+      pendingApprovals.delete(proposalId);
+      resolve({ approved: false });
+    };
+    if (ctx.controller.signal.aborted) {
+      onAbort();
+      return;
+    }
+    ctx.controller.signal.addEventListener('abort', onAbort, { once: true });
     pendingApprovals.set(proposalId, {
       threadId: ctx.record.threadId,
       proposalId,
-      resolve: (approved, feedbackText) => resolve({ approved, feedbackText }),
+      resolve: (approved, feedbackText) => {
+        ctx.controller.signal.removeEventListener('abort', onAbort);
+        resolve({ approved, feedbackText });
+      },
     });
   });
   ctx.record.pendingProposalId = null;
@@ -1175,6 +1237,37 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     approved: decision.approved,
   });
   return decision;
+}
+
+/**
+ * 验收标准格式化（对齐 Async formatAcceptanceCriteria；空列表占位）
+ * @param criteria 验收标准列表
+ */
+function formatAcceptanceCriteria(criteria?: string[]): string {
+  const list = (criteria ?? []).map((item) => `- ${item}`);
+  return list.length > 0 ? list.join('\n') : '- (none provided)';
+}
+
+/**
+ * 已完成任务产出上下文（对齐 Async buildCompletedTaskContext：任务块 + 产出 2200 截断）
+ * @param tasks 任务列表（仅取 completed）
+ */
+function buildCompletedTaskContext(tasks: TeamCoreTask[]): string {
+  const completed = tasks.filter((t) => t.status === 'completed');
+  if (completed.length === 0) {
+    return 'None.';
+  }
+  return completed
+    .map((task) =>
+      [
+        `### ${task.expertName} (${task.roleType})`,
+        `Task: ${task.description}`,
+        `Status: ${task.status}`,
+        'Output:',
+        clampTeamPacketText(task.result, TEAM_HANDOFF_TEXT_LIMIT),
+      ].join('\n'),
+    )
+    .join('\n\n');
 }
 
 /**
@@ -1193,8 +1286,9 @@ async function runLeadRevision(
     ctx,
     lead,
     buildLeadPlanSystem(ctx.settings.experts ?? []),
-    `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
-      `【用户驳回反馈】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
+    `【原始用户请求】\n${clampTeamPacketText(ctx.record.originalUserRequest)}\n\n` +
+      `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
+      `【重规划输入】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
       '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文）。',
   );
   const planJson = raw ? parseLeadPlan(raw) : null;
@@ -1227,6 +1321,33 @@ async function runLeadRevision(
     ...(t.kind === 'discuss' ? { kind: 'discuss' as const } : {}),
     ...(t.acceptanceCriteria ? { acceptanceCriteria: t.acceptanceCriteria } : {}),
   }));
+  // info 修订依赖保留（对齐 Async）：候选下标 → 任务 id 映射，kept 复用旧 id、added 分配新 id
+  const keptIdByKey = new Map(
+    keptTasks.map((t) => [`${t.expertId}::${t.description.trim()}`, t.id] as const),
+  );
+  const rawIndexToId = new Map<number, string>();
+  const addedWithRawDeps: Array<{ task: TeamCoreTask; rawDeps: string[] }> = [];
+  let addedCursor = 0;
+  for (let i = 0; i < revisedCandidates.length; i++) {
+    const candidate = revisedCandidates[i];
+    const keptId = keptIdByKey.get(`${candidate.expertId}::${candidate.task.trim()}`);
+    if (keptId) {
+      rawIndexToId.set(i, keptId);
+      continue;
+    }
+    const added = addedTasks[addedCursor];
+    addedCursor += 1;
+    if (added) {
+      rawIndexToId.set(i, added.id);
+      addedWithRawDeps.push({ task: added, rawDeps: candidate.dependencies ?? [] });
+    }
+  }
+  // info 新增任务依赖解析：修订计划下标 → 任务 id（两趟遍历支持前向引用，悬空/自引用剔除）
+  for (const { task, rawDeps } of addedWithRawDeps) {
+    task.dependencies = rawDeps
+      .map((d) => rawIndexToId.get(Number(d)))
+      .filter((d): d is string => Boolean(d) && d !== task.id);
+  }
   // info 修订后依赖按 id 保留（kept 内有效依赖，悬空剔除）
   const validIds = new Set([...keptTasks, ...addedTasks].map((t) => t.id));
   for (const task of [...keptTasks, ...addedTasks]) {
@@ -1282,7 +1403,7 @@ function findExpertForTask(
 }
 
 /**
- * executing 阶段 DAG 调度（就绪集并发，并发度 ≤ 3）
+ * executing 阶段 DAG 调度（就绪集并发，单批并发度接设置域 maxParallelExperts，缺省 3）
  * 单专家失败不中断 DAG：依赖失败级联取消下游 + 连续全失败批次熔断（对齐 Async 降级三层）
  */
 async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
@@ -1320,11 +1441,28 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
     }
     const ready = computeReadyTasks(ctx.record.tasks);
     if (ready.length === 0) {
+      // info 死锁兜底（对齐 Async）：仍有 pending 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
+      const stuck = ctx.record.tasks.filter((t) => t.status === 'pending');
+      for (const task of stuck) {
+        task.status = 'failed';
+        task.result = 'Stuck: unresolvable dependency.';
+        pushTeamEvent(ctx, {
+          type: 'team_expert_done',
+          taskId: task.id,
+          expertId: task.expertId,
+          success: false,
+          result: task.result,
+        });
+      }
+      if (stuck.length > 0) {
+        persistRecord(ctx.record);
+        aiLogger.warn(`[ide-team] ${stuck.length} 个任务依赖无法满足，已显式失败`);
+      }
       break;
     }
-    // info 策略调度：按设置排序就绪集（fifo 回退到拓扑序）
-    const strategy = ctx.settings.taskSchedulingStrategy;
-    if (strategy && strategy !== 'fifo') {
+    // info 策略调度：缺省 dependency-first（对齐 Async 默认依赖优先），仅显式 fifo 走拓扑序
+    const strategy = ctx.settings.taskSchedulingStrategy ?? 'dependency-first';
+    if (strategy !== 'fifo') {
       const loads: Record<string, number> = {};
       for (const t of ctx.record.tasks) {
         if (t.status === 'in_progress') {
@@ -1344,7 +1482,9 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
       const order = topoSortTasks(ctx.record.tasks).map((t) => t.id);
       ready.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
-    const batch = ready.slice(0, 3);
+    // info 单批并发度接设置域（maxParallelExperts，缺省 3）
+    const maxParallel = Math.max(1, Math.floor(ctx.settings.maxParallelExperts ?? 3));
+    const batch = ready.slice(0, maxParallel);
     // info 整批全失败计数（找不到专家/执行异常均计入；对齐 Async consecutiveFailedBatches）
     let batchFailedCount = 0;
     await Promise.all(
@@ -1418,23 +1558,32 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
     if (!reviewer || ctx.controller.signal.aborted) {
       continue;
     }
-    const taskResults = tasks
-      .map(
-        (t) =>
-          `- [${t.status}] ${t.expertName}: ${t.description}${t.result ? ` → ${t.result.slice(0, 400)}` : ''}`,
+    // info 评审任务包（对齐 Async buildReviewerTaskPacket：验收标准 + 产出 2200 截断）
+    const taskSummary = tasks
+      .map((t) =>
+        [
+          `### ${t.expertName} (${t.roleType}) - ${t.status}`,
+          `Task: ${t.description}`,
+          `Acceptance Criteria:\n${formatAcceptanceCriteria(t.acceptanceCriteria)}`,
+          'Output:',
+          clampTeamPacketText(t.result, TEAM_HANDOFF_TEXT_LIMIT),
+        ].join('\n'),
       )
-      .join('\n');
+      .join('\n\n');
     const review = await runExpertCompletion(
       ctx,
       reviewer,
       buildExpertSystemPrompt(reviewer),
-      `【用户需求】\n${ctx.record.originalUserRequest}\n\n【任务执行结果】\n${taskResults}\n\n` +
-        '请评审团队交付，输出两行：第一行 "verdict: approved" 或 "verdict: revision_needed"，第二行为评审摘要。',
+      `你是 ${reviewer.name}，本次团队协作的评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
+        `【用户需求】\n${clampTeamPacketText(ctx.record.originalUserRequest)}\n\n` +
+        `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
+        `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
+        '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
     );
-    // info failed 任务自动 revision_needed（对齐 Async hasFailedTasks 兜底，不依赖模型措辞）
+    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底（对齐 Async）
     const failedCount = tasks.filter((t) => t.status === 'failed').length;
     const needsRevision =
-      /revision_needed/i.test(review ?? '') || failedCount > 0;
+      parseReviewVerdict(review ?? '') === 'revision_needed' || failedCount > 0;
     // info 评审结果落库（恢复链路快照下发）
     ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
     ctx.record.reviewSummary =
@@ -1530,21 +1679,31 @@ async function runTailPhases(
   await executeDag(ctx);
   if (ctx.controller.signal.aborted) return;
 
-  // info escalation 闭环：本轮执行发生过专家升级且预算未耗尽时，先重规划再评审
-  if (
-    ctx.escalations.length > 0 &&
-    ctx.record.revisions < MAX_REVISION_ROUNDS
-  ) {
+  // info escalation 闭环：本轮执行发生过专家升级且独立重规划预算未耗尽时，先重规划再评审（对齐 Async 七节注入）
+  if (ctx.escalations.length > 0 && ctx.escalationReplanBudget > 0) {
     transitionPhase(ctx, 'planning');
-    ctx.record.revisions += 1;
-    const escalationText = ctx.escalations
-      .map((e, i) => `${i + 1}. ${e}`)
-      .join('\n');
+    ctx.escalationReplanBudget -= 1;
+    const escalationFeedback = ctx.escalations
+      .map((record, i) =>
+        [
+          `### 升级 ${i + 1}：${record.expertName}（${record.roleType}）无法安全继续任务`,
+          `【升级任务】${record.taskDescription || '（未知）'}`,
+          `【原因】${record.escalation.reason}`,
+          `【建议调整】${record.escalation.proposedChange}`,
+          `【阻塞证据】${
+            record.escalation.blockingEvidence.length > 0
+              ? record.escalation.blockingEvidence.map((e) => `- ${e}`).join('\n')
+              : '-（无）'
+          }`,
+        ].join('\n'),
+      )
+      .join('\n\n');
     ctx.escalations = [];
     const revised = await runLeadRevision(
       ctx,
       lead,
-      `【专家升级记录】\n${escalationText}\n\n请针对以上阻塞与决策调整计划。`,
+      `${escalationFeedback}\n\n【已完成产出】\n${buildCompletedTaskContext(ctx.record.tasks)}\n\n` +
+        '请重规划剩余工作：保留已完成任务，仅修订未完成部分。',
     );
     if (ctx.controller.signal.aborted) return;
     if (revised) {
@@ -1556,15 +1715,15 @@ async function runTailPhases(
   transitionPhase(ctx, 'reviewing');
   const reviewResults = await runReviews(ctx);
   if (ctx.controller.signal.aborted) return;
-  // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且修订预算未耗尽时重规划并重跑尾段
+  // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且评审重规划预算未耗尽时重规划并重跑尾段
   const lastReview = reviewResults[reviewResults.length - 1] ?? '';
   const hasFailedTasks = ctx.record.tasks.some((t) => t.status === 'failed');
   if (
-    (/revision_needed/i.test(lastReview) || hasFailedTasks) &&
-    ctx.record.revisions < MAX_REVISION_ROUNDS
+    (parseReviewVerdict(lastReview) === 'revision_needed' || hasFailedTasks) &&
+    ctx.reviewReplanBudget > 0
   ) {
     transitionPhase(ctx, 'planning');
-    ctx.record.revisions += 1;
+    ctx.reviewReplanBudget -= 1;
     const revised = await runLeadRevision(ctx, lead, extractRevisionFeedback(lastReview));
     if (ctx.controller.signal.aborted) return;
     if (revised) {
@@ -1610,32 +1769,50 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       `【用户请求】\n${ctx.record.originalUserRequest}\n\n该请求较简单，无需团队协作拆分，请直接回答或完成（需要修改文件时直接说明结论与建议方案）。`,
     );
     if (ctx.controller.signal.aborted) return;
-    const finalText = direct?.trim() || '任务已完成。';
-    ctx.record.planSummary = '（简单请求：已由 Team Lead 直接处理）';
-    pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
-    transitionPhase(ctx, 'delivering');
-    pushTeamEvent(ctx, { type: 'team_lead_final', summary: finalText });
-    ctx.onFinish(finalText);
-    runtimeSessions.delete(ctx.record.threadId);
-    return;
+    const directText = direct?.trim() ?? '';
+    if (directText) {
+      ctx.record.planSummary = '（简单请求：已由 Team Lead 直接处理）';
+      pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
+      transitionPhase(ctx, 'delivering');
+      pushTeamEvent(ctx, { type: 'team_lead_final', summary: directText });
+      ctx.onFinish(directText);
+      runtimeSessions.delete(ctx.record.threadId);
+      return;
+    }
+    // info 短路失败兜底（对齐 Async）：lead 直答为空时回落完整团队流程，不伪造交付
   }
 
   // ── Phase 1: researching（lead 分析需求；关键决策不清时经 ask_plan_question 向用户澄清 ≤2 轮，再产出 JSON 计划） ──
   transitionPhase(ctx, 'researching');
-  const rawPlan = await runLeadPlanningWithClarification(
-    ctx,
-    lead,
+  const planPromptBase =
     `【用户需求】\n${ctx.record.originalUserRequest}\n\n【可用专家】\n` +
-      (ctx.settings.experts ?? [])
-        .filter((e) => e.enabled !== false)
-        .map((e) => `- id=${e.id} name=${e.name} role=${e.roleType}`)
-        .join('\n') +
-      '\n\n若存在影响任务拆分的关键决策不清晰，先用 ask_plan_question 向用户澄清（≤2 问）；' +
-      '否则直接输出 JSON 计划。',
-  );
+    (ctx.settings.experts ?? [])
+      .filter((e) => e.enabled !== false)
+      .map((e) => `- id=${e.id} name=${e.name} role=${e.roleType}`)
+      .join('\n') +
+    '\n\n若存在影响任务拆分的关键决策不清晰，先用 ask_plan_question 向用户澄清（≤2 问）；' +
+    '否则直接输出 JSON 计划。';
+  let rawPlan = await runLeadPlanningWithClarification(ctx, lead, planPromptBase);
+  let planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
+  // info 计划解析重试（≤2 次，对齐 Async 规划兜底）：解析失败时附加纠正反馈重新规划
+  let planRetry = 0;
+  while (
+    !ctx.controller.signal.aborted &&
+    (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) &&
+    planRetry < 2
+  ) {
+    planRetry += 1;
+    aiLogger.warn(`[ide-team] 计划解析失败，第 ${planRetry}/2 次重试`);
+    rawPlan = await runLeadPlanningWithClarification(
+      ctx,
+      lead,
+      `${planPromptBase}\n\n【纠正反馈】\n上一轮输出无法解析为有效 JSON 计划（缺少 summary/tasks 或格式不符）。` +
+        '请严格只输出 JSON 计划对象，不要输出任何其他文本。',
+    );
+    planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
+  }
   if (ctx.controller.signal.aborted) return;
 
-  const planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
     // info 计划解析失败兜底：lead 输出直接作为答复交付（跳过中间阶段）
     const fallback = rawPlan?.trim() || '任务拆解失败，请重试或直接描述需求。';
@@ -1695,6 +1872,12 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   for (;;) {
     const decision = await proposeAndWaitApproval(ctx);
     if (ctx.controller.signal.aborted) return;
+    // info 审批反馈并入原始请求（对齐 Async）：批准附言/驳回理由均下沉到任务包与汇总
+    const approvalFeedback = decision.feedbackText?.trim();
+    if (approvalFeedback) {
+      ctx.record.originalUserRequest =
+        `${ctx.record.originalUserRequest}\n\n【用户补充要求】\n${approvalFeedback}`;
+    }
     if (decision.approved) {
       break;
     }
@@ -1761,6 +1944,8 @@ export function startTeamTurn(input: {
     record,
     onFinish: input.onFinish,
     escalations: [],
+    escalationReplanBudget: TEAM_REPLAN_BUDGET,
+    reviewReplanBudget: TEAM_REPLAN_BUDGET,
   };
   runtimeSessions.set(input.threadId, ctx);
   persistRecord(record);

@@ -51,17 +51,23 @@ export function normalizePeerRequestArgs(raw: Record<string, unknown>): Normaliz
   };
 }
 
-/** 构造 peer 请求的目标专家 prompt（带角色边界：只回答问题不做文件改动） */
+/**
+ * 构造 peer 请求的目标专家 prompt（带角色边界：只回答问题不做文件改动）
+ * ownTask 注入目标专家自身任务上下文（对齐 Async buildPeerMailboxMessages 的 While you continue 语义）
+ */
 export function buildPeerAnswerPrompt(params: {
   fromExpertName: string;
   question: string;
   context: string;
+  ownTask?: string;
 }): string {
   return (
-    `【同事咨询】来自专家「${params.fromExpertName}」。\n` +
+    `【同事咨询】来自专家「${params.fromExpertName}」，需要你结合当前工作进展作答。\n` +
+    (params.ownTask ? `【你当前的任务】\n${params.ownTask}\n\n` : '') +
     (params.context ? `【相关上下文】\n${params.context}\n\n` : '') +
     `【问题】\n${params.question}\n\n` +
-    '请直接回答该问题（可给出结论、依据与建议），不要执行文件修改；回答保持简洁（≤300 字）。'
+    '请基于你当前掌握的信息给出简明的回答（含结论、依据与建议）；' +
+    '尚不确定时明确说明缺失信息或给出可用的假设，不要执行文件修改。'
   );
 }
 

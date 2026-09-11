@@ -5,22 +5,25 @@
 
 /**
  * 从评审文本提取修订反馈（剥离 verdict 行，保留摘要正文）
- * @param reviewText 评审全文（第一行为 verdict: approved|revision_needed）
+ * @param reviewText 评审全文（含 "verdict:" 或 "### Verdict:" 结论行）
  */
 export function extractRevisionFeedback(reviewText: string): string {
   return reviewText
     .split(/\r?\n/)
-    .filter((line) => !/^\s*verdict\s*:/i.test(line))
+    .filter((line) => !/^\s*(?:#+\s*)?verdict\s*:/i.test(line))
     .join('\n')
     .trim();
 }
 
-/** 从评审文本解析 verdict（approved / revision_needed / 未知返回 null） */
+/**
+ * 从评审文本解析 verdict（行首 "### Verdict:" 锚定，避免摘要正文误触发）
+ * @returns approved / revision_needed / 无法识别返回 null
+ */
 export function parseReviewVerdict(reviewText: string): 'approved' | 'revision_needed' | null {
-  if (/revision_needed/i.test(reviewText)) {
+  if (/^\s*###\s*Verdict:\s*NEEDS_REVISION/im.test(reviewText)) {
     return 'revision_needed';
   }
-  if (/approved/i.test(reviewText)) {
+  if (/^\s*###\s*Verdict:\s*APPROVED/im.test(reviewText)) {
     return 'approved';
   }
   return null;
