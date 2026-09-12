@@ -1062,6 +1062,13 @@ export function useTeamSession() {
 				phase: snapshot.phase,
 				tasks: snapshot.tasks.map((t) => {
 					const normalizedTaskResult = normalizeTeamSummary(t.result ?? '');
+					const rawStatus = (t.status as TeamTaskStatus) || 'completed';
+					// info 非终态任务收敛：恢复后运行时已不存在，挂起的 pending/in_progress 收敛为 failed 并补说明
+					const status: TeamTaskStatus =
+						rawStatus === 'pending' || rawStatus === 'in_progress'
+							? 'failed'
+							: rawStatus;
+					const restoredResult = normalizedTaskResult || (status === 'failed' ? '会话恢复后中断，未完成。' : '');
 					return {
 						id: t.id,
 						expertId: t.expertId,
@@ -1069,11 +1076,11 @@ export function useTeamSession() {
 						expertName: t.expertName,
 						roleType: (t.roleType as TeamRoleType) || 'custom',
 						description: t.description,
-						status: (t.status as TeamTaskStatus) || 'completed',
+						status,
 						dependencies: t.dependencies,
 						acceptanceCriteria: t.acceptanceCriteria ?? [],
-						result: normalizedTaskResult,
-						logs: normalizedTaskResult ? [normalizedTaskResult] : [],
+						result: restoredResult,
+						logs: restoredResult ? [restoredResult] : [],
 					};
 				}),
 				originalUserRequest: '',

@@ -442,6 +442,9 @@ const COMPACT_RECENT_KEEP = 8;
 /** 上下文窗口预留 buffer（token；对齐 Async modelContext 有效窗口 −13k） */
 const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
 
+/** 压缩阈值最小预算（token；窗口再小也至少保留该预算给模型输出历史） */
+const MIN_COMPACT_TOKEN_LIMIT = 2048;
+
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
@@ -666,6 +669,18 @@ async function generateHistorySummary(
   }
 }
 
+/** 计算压缩 token 阈值（大窗口固定 13k 预留；小窗口按 10% 比例预留防阈值断崖掉底） */
+function computeCompactTokenLimit(contextWindowTokens: number): number {
+  const reserveBuffer =
+    contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
+      ? CONTEXT_WINDOW_BUFFER_TOKENS
+      : Math.floor(contextWindowTokens * 0.1);
+  return Math.max(
+    MIN_COMPACT_TOKEN_LIMIT,
+    Math.floor(contextWindowTokens - reserveBuffer),
+  );
+}
+
 /**
  * 三级压缩历史组装（只作用于发往模型副本，落库原文不变）：
  * 估算超限 → L1 预算裁剪 → 仍超限时优先复用跨轮缓存摘要（跳过 LLM）→ 否则 L2 LLM 生成摘要替换 → 兜底丢最旧（L3）
@@ -685,10 +700,7 @@ async function compactHistoryForModelSend(
 }> {
   // info token 上限 = 有效上下文窗口（对齐 Async modelContext：窗口 − 13k 预留 buffer；
   // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
-  const tokenLimit = Math.max(
-    2048,
-    Math.floor(contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS),
-  );
+  const tokenLimit = computeCompactTokenLimit(contextWindowTokens);
   const recentKeep = COMPACT_RECENT_KEEP;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
@@ -2003,12 +2015,15 @@ export async function buildIdeToolSet(
         if (paged.length === 0 && allHits.length > 0) {
           return `(no entries in offset range; ${allHits.length} hits total)`;
         }
-        // info 静默截断显式提示（对齐 Async pagination 提示）
+        // info 静默截断显式提示（对齐 Async pagination 提示）；hitsTruncated 兜底
+        // （默认 head_limit 250 > GREP_MAX_HITS 200，分页条件在命中恰为 200 截断时恒 false）
         const truncateNote =
-          allHits.length >= GREP_MAX_HITS && offset + limit < allHits.length
+          (allHits.length >= GREP_MAX_HITS &&
+            offset + limit < allHits.length) ||
+          hitsTruncated
             ? `\n[showing entries ${offset + 1}-${offset + paged.length} of ${allHits.length}; use offset to paginate]`
             : '';
-        return `${formatGrepHits(paged)}${truncateNote}${oversizedNote}`;
+        return `${formatGrepHits(paged)}${truncatedNote}${truncateNote}${oversizedNote}`;
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -4904,7 +4919,7 @@ function buildIdePlatformResolution(
       entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
-    // info 档位收窄（非法/未配置回退 medium，与渲染层 UI 展示语义一致）
+    // info 档位收窄（非法/未配置回退 off，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }
@@ -5004,7 +5019,7 @@ export function resolveIdeModelRuntimeConfig(
       entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
-    // info 档位收窄（非法/未配置回退 medium，与渲染层 UI 展示语义一致）
+    // info 档位收窄（非法/未配置回退 off，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }
@@ -5520,7 +5535,7 @@ export async function runIdeChatTurn(
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
       aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${Math.floor(contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS)} tokens`,
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens)} tokens`,
       );
     }
     if (compacted.summarizedUpTo !== undefined && options.onCompactState) {

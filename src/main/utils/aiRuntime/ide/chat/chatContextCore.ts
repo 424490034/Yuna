@@ -377,6 +377,10 @@ export function shouldRegenerateSummary(
   if (!cache || !cache.lastSummary) {
     return true;
   }
+  // info 基线错位防御：基线指向已不存在的消息（历史被截断/重发后缓存未失效）必须重新生成
+  if (cache.summarizedUpTo >= history.length) {
+    return true;
+  }
   // info 缓存摘要自身 token 估算（chars/4 启发式，与 estimateHistoryTokens 同口径）
   const summaryTokens = Math.ceil(cache.lastSummary.length / 4);
   // info 缓存基线之后的新增内容 token 估算

@@ -254,6 +254,20 @@ export function clearIdeTeamStore(): void {
   teamStore.delete(StoreStorageKey.IdeYunaTeamStore);
 }
 
+/** 删除单线程团队持久化记录（线程删除联动；运行中会话先取消） */
+export function removeIdeTeamSessionRecord(threadId: string): void {
+  if (!threadId) {
+    return;
+  }
+  abortTeamSessionIfRunning(threadId);
+  const snapshot = readTeamSnapshot();
+  if (!snapshot.sessions[threadId]) {
+    return;
+  }
+  delete snapshot.sessions[threadId];
+  writeTeamSnapshot(snapshot);
+}
+
 /** 运行时会话表（threadId → 上下文） */
 const runtimeSessions = new Map<string, TeamRuntimeContext>();
 
@@ -2301,8 +2315,10 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     if (directText) {
       ctx.record.planSummary = '（简单请求：已由 Team Lead 直接处理）';
       pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
-      transitionPhase(ctx, 'delivering');
+      // info 先推 lead_final 再进 delivering：渲染层在 team_phase=delivering 清 chat inFlight
+      // （团队无 chat 级 done 收尾），坏序会让 lead_final 撞上门控被丢弃
       pushTeamEvent(ctx, { type: 'team_lead_final', summary: directText });
+      transitionPhase(ctx, 'delivering');
       ctx.onFinish(directText);
       runtimeSessions.delete(ctx.record.threadId);
       return;
@@ -2437,8 +2453,9 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
         '请补充以上信息后重新发起团队任务。';
       ctx.record.planSummary = '（预检未通过：需求需要澄清，未执行）';
       persistRecord(ctx.record);
-      transitionPhase(ctx, 'delivering');
+      // info 先推 lead_final 再进 delivering（同 simple-goal：防渲染层 inFlight 门控丢事件）
       pushTeamEvent(ctx, { type: 'team_lead_final', summary: clarifyText });
+      transitionPhase(ctx, 'delivering');
       ctx.onFinish(clarifyText);
       runtimeSessions.delete(ctx.record.threadId);
       return;

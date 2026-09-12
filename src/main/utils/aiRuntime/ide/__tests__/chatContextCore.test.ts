@@ -345,4 +345,20 @@ describe('chatContextCore shouldRegenerateSummary', () => {
     // info 新增 400 + 缓存摘要 10 = 410 token > tokenLimit 300：需要重新生成
     expect(shouldRegenerateSummary(cache, history, 300)).toBe(true);
   });
+
+  it('用例4：基线错位（summarizedUpTo 指向已删除的消息）强制重新生成（true）', () => {
+    // info 历史 4 条，但缓存基线 10 已超出历史长度（重发截断后缓存未失效的防御场景）
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      hist('user', '新1'),
+      hist('assistant', '新2'),
+      hist('user', '新3'),
+      hist('assistant', '新4'),
+    ];
+    const cache: SummaryCache = {
+      summarizedUpTo: 10,
+      lastSummary: '摘'.repeat(40),
+      lastSummaryAt: Date.now(),
+    };
+    expect(shouldRegenerateSummary(cache, history, 20)).toBe(true);
+  });
 });

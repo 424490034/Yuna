@@ -40,10 +40,14 @@ function contentBlockFromStructured(block: AgentToolResultContentBlock): AiSdkCo
   return { type: 'text', text: `[工具引用: ${block.tool_name}]` };
 }
 
-/** 工具块 → 标准ToolResultOutput（中断合成 error-text；结构化多模态走 content；其余回放文本值） */
+/** 工具块 → 标准ToolResultOutput（中断/失败合成 error-text；结构化多模态走 content；其余回放文本值） */
 function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (part.result === '') {
     return { type: 'error-text', value: INTERRUPTED_TOOL_RESULT };
+  }
+  // info 失败工具回放 error-text：让模型把历史失败识别为错误结果而非成功文本
+  if (part.success === false) {
+    return { type: 'error-text', value: part.result };
   }
   // info 多模态结构化结果：展开为 AI SDK content 输出（对齐原版 Anthropic 循环 structuredContent 优先发回语义）
   if (Array.isArray(part.resultStructured) && part.resultStructured.length > 0) {

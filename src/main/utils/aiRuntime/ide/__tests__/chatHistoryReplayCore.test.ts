@@ -34,7 +34,7 @@ describe('chatHistoryReplayCore', () => {
     expect(results[0].output).toMatchObject({ type: 'error-text', value: INTERRUPTED_TOOL_RESULT });
   });
 
-  it('失败工具（success false 但有 result）原样回放结果文本', () => {
+  it('失败工具（success false 但有 result）回放为 error-text 错误语义', () => {
     const raw = stringifyAgentAssistantPayload({
       _asyncAssistant: 1,
       v: 1,
@@ -42,7 +42,18 @@ describe('chatHistoryReplayCore', () => {
     });
     const msgs = buildAssistantModelMessages(raw);
     const results = msgs[1].content as Array<Record<string, unknown>>;
-    expect(results[0].output).toEqual({ type: 'text', value: 'permission denied' });
+    expect(results[0].output).toEqual({ type: 'error-text', value: 'permission denied' });
+  });
+
+  it('成功工具（success true）回放为 text 输出', () => {
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'tool', toolUseId: 'c4', name: 'grep', args: {}, result: '命中 3 处', success: true }],
+    });
+    const msgs = buildAssistantModelMessages(raw);
+    const results = msgs[1].content as Array<Record<string, unknown>>;
+    expect(results[0].output).toEqual({ type: 'text', value: '命中 3 处' });
   });
 
   it('纯文本/畸形 JSON 回退为单条纯文本 assistant 消息', () => {

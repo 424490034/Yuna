@@ -55,6 +55,7 @@ import {
   respondTeamPlanApproval,
   abortTeamSessionIfRunning,
   isTeamSessionRunning,
+  removeIdeTeamSessionRecord,
   type IdeTeamSettings,
   type IdeTeamExpert,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
@@ -1389,6 +1390,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       abortIdeChat(threadId);
       // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
+      // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
+      removeIdeTeamSessionRecord(threadId);
       // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
       abortInteractionWaitersForThread(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
@@ -1870,6 +1873,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
       });
       snapshot.messages[threadId] = nextHistory;
+      // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
+      delete snapshot.compactState[threadId];
       writeSnapshot(snapshot);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {

@@ -45,13 +45,10 @@ export function checkCommandSideEffects(command: string): string | null {
   if (fileRedirect.test(inspected)) {
     return '命令包含文件重定向/tee；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
-  // info tee 写文件（tee - 管道态、tee >/dev/null、tee | next 三类无文件写入形态放行；
-  // info 第一前瞻不排除 /——tee /tmp/x 绝对路径不能绕过，/dev/null 放行由第二前瞻负责）
-  if (
-    /(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?![>|]|$)(?!\/dev\/null\b|nul\b|-($|\s))/i.test(
-      inspected,
-    )
-  ) {
+  // info tee 写文件操作数级校验：每个 tee 调用的全部操作数（剥除 -x 选项与重定向 token）
+  // info 均须属无副作用目标（-、/dev/null、nul）才放行——旧正则只看首个操作数，
+  // info `tee /dev/null out.txt` 形态绕过写入拦截
+  if (teeWritesFile(inspected)) {
     return '命令包含 tee 写文件；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
   // info sed -i 就地改写
@@ -71,6 +68,32 @@ export function checkCommandSideEffects(command: string): string | null {
     return '命令包含 PowerShell 文件写入操作；请改用 write_file/edit_file（支持审阅与回滚）';
   }
   return null;
+}
+
+/**
+ * tee 写文件操作数级判定：定位每个 tee 调用，剥除 -x 选项与重定向 token（后者由
+ * fileRedirect 规则单独校验）后，全部操作数须属无副作用目标（-、/dev/null、nul）才放行。
+ * 裸 tee（无操作数，纯管道回显）放行。
+ */
+function teeWritesFile(inspected: string): boolean {
+  const teeRe = /(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*/gi;
+  let m: RegExpExecArray | null;
+  while ((m = teeRe.exec(inspected)) !== null) {
+    // info 参数段：tee 之后到下一个管道/分隔符/行尾
+    const segment = inspected.slice(m.index + m[0].length).split(/[;&|]/)[0];
+    const operands = segment.trim().split(/\s+/).filter(Boolean);
+    for (const token of operands) {
+      if (/^>>?/.test(token)) {
+        continue;
+      }
+      const t = token.toLowerCase();
+      if (t === '-' || t === '/dev/null' || t === 'nul') {
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

@@ -265,7 +265,8 @@ export function applyUnifiedDiff(
 ): { ok: boolean; content?: string; error?: string } {
   // info 比较域统一：chunk 与基线都在 LF 域（chunk 入口 CRLF→LF 归一后，基线同样归一，
   // info 否则 CRLF 文件的基线行尾带 \r 与归一后的 chunk 永远 mismatch——上轮回归）；
-  // info 结果按基线行尾风格还原（hadCrlf → \n 还原 \r\n），写回后行尾保持不变
+  // info 结果按基线行尾风格还原（hadCrlf → \n 还原 \r\n），写回后行尾保持不变；
+  // info 混合行尾文件近似处理：只要含任一 \r\n 即整文件按 CRLF 还原（不做逐行判定）
   const hadCrlf = (previous ?? '').includes('\r\n');
   // info 入口归一（对齐 Async normalizePatchChunk）：CRLF→LF；尾部换行产生的空段移除
   // info （split 伪影不参与上下文校验），hunk 中间的空上下文行语义保留
