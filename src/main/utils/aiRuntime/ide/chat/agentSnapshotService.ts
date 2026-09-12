@@ -10,6 +10,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
@@ -144,6 +145,70 @@ export async function buildPendingPatchesForThread(threadId: string): Promise<Pe
   return buildPendingPatches(session.entries, async (entry) =>
     readFileOrNull(entry.absPath),
   );
+}
+
+/**
+ * 捕获工作区 git dirty 文件集（git status --porcelain=v1 -z）
+ * 非 git 仓库/命令失败/无工作区返回空数组（快照钩子静默跳过）
+ */
+export function captureGitDirtySet(root?: string): string[] {
+  if (!root) {
+    return [];
+  }
+  try {
+    const output = execFileSync('git', ['status', '--porcelain=v1', '-z'], {
+      cwd: root,
+      encoding: 'utf-8',
+      timeout: 3000,
+      windowsHide: true,
+    });
+    // info -z 以 NUL 分隔避免路径内空格歧义；解析取每条第二段起的路径
+    const entries = output.split('\0').filter((e) => e.length > 3);
+    return entries
+      .map((entry) => {
+        const body = entry.slice(3);
+        const arrow = body.indexOf(' -> ');
+        const cleaned = (arrow >= 0 ? body.slice(arrow + 4) : body).trim();
+        return cleaned.replace(/^"|"$/g, '');
+      })
+      .filter((p) => p.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 以 HEAD 版本为基线登记快照（shell 命令期间新变 dirty 的文件；
+ * 命令执行前这些文件是干净的，其命令前内容即 HEAD 版本）
+ */
+export function registerShellHeadBaselineSnapshot(
+  threadId: string,
+  root: string,
+  relPath: string,
+): void {
+  const resolved = resolveWorkspaceAbs(relPath);
+  if (!resolved) {
+    return;
+  }
+  let baseline = '';
+  let existed = false;
+  try {
+    baseline = execFileSync('git', ['show', `HEAD:${relPath}`], {
+      cwd: root,
+      encoding: 'utf-8',
+      timeout: 3000,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    existed = true;
+  } catch {
+    // info HEAD 中不存在 = 命令新建的文件，基线为空串
+    baseline = '';
+    existed = false;
+  }
+  const session = getSession(threadId);
+  registerSnapshot(session, relPath, resolved.absPath, baseline, existed);
+  persistSession(threadId, session);
 }
 
 /**

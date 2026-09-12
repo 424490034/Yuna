@@ -16,14 +16,15 @@ export function extractRevisionFeedback(reviewText: string): string {
 }
 
 /**
- * 从评审文本解析 verdict（行首 "### Verdict:" 锚定，避免摘要正文误触发）
+ * 从评审文本解析 verdict（"### Verdict:" 锚定，避免摘要正文误触发；
+ * 对齐 Async 全文 test 的容错：允许行首空白/引用块前缀，锚定词本身不放宽）
  * @returns approved / revision_needed / 无法识别返回 null
  */
 export function parseReviewVerdict(reviewText: string): 'approved' | 'revision_needed' | null {
-  if (/^\s*###\s*Verdict:\s*NEEDS_REVISION/im.test(reviewText)) {
+  if (/(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*NEEDS_REVISION/im.test(reviewText)) {
     return 'revision_needed';
   }
-  if (/^\s*###\s*Verdict:\s*APPROVED/im.test(reviewText)) {
+  if (/(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*APPROVED/im.test(reviewText)) {
     return 'approved';
   }
   return null;

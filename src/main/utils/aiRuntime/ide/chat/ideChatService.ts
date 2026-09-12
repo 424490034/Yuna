@@ -18,7 +18,7 @@ import {
   existsSync as nodeFsExistsSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import {
   generateText,
   jsonSchema,
@@ -68,6 +68,8 @@ import { lspService } from '../lsp/LspService';
 import { mergeAgentWithPluginRuntime } from '../plugins/pluginRuntimeService';
 import {
   buildPendingPatchesForThread,
+  captureGitDirtySet,
+  registerShellHeadBaselineSnapshot,
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
@@ -505,10 +507,104 @@ function renderForkContext(messages: ModelMessage[] | undefined): string {
     : '';
 }
 
+/** prompt cache 断崖观测表（modelId → 上一轮 cacheRead tokens） */
+const promptCacheReadTracker = new Map<string, number>();
+
+/**
+ * Anthropic prompt cache 断崖告警（对齐 Async observeAnthropicPromptCacheUsage）：
+ * cacheRead 相对上一轮骤降（降幅 >20% 且绝对差 >2000 tokens）时告警——
+ * 前缀缓存失效（system/消息结构变化）会静默推高成本与延迟
+ */
+function observePromptCacheUsage(
+  modelId: string,
+  cacheReadTokens: number,
+): void {
+  if (cacheReadTokens <= 0) {
+    promptCacheReadTracker.delete(modelId);
+    return;
+  }
+  const prev = promptCacheReadTracker.get(modelId);
+  promptCacheReadTracker.set(modelId, cacheReadTokens);
+  // info 基线太小（首次/冷缓存）不告警，避免噪声
+  if (prev === undefined || prev < 2000) {
+    return;
+  }
+  const drop = prev - cacheReadTokens;
+  if (drop > 2000 && cacheReadTokens < prev * 0.8) {
+    aiLogger.warn(
+      `[ide-agent] prompt cache 断崖: model=${modelId}, prev=${prev}, now=${cacheReadTokens}（检查 system 提示/消息前缀是否发生结构变化）`,
+    );
+  }
+}
+
+/**
+ * 收集线程用户消息中已附加图片的 sha256 集合（view_image 去重数据源；
+ * AI SDK image part 的 image 字段兼容 dataURL 字符串与二进制两种形状）
+ */
+function collectThreadUserImageHashes(
+  threadId: string | undefined,
+): Set<string> {
+  const hashes = new Set<string>();
+  if (!threadId) {
+    return hashes;
+  }
+  const messages = threadRecentMessages.get(threadId) ?? [];
+  for (const m of messages) {
+    if (m.role !== 'user' || !Array.isArray(m.content)) {
+      continue;
+    }
+    for (const part of m.content as Array<{
+      type?: string;
+      image?: string | Uint8Array | ArrayBuffer;
+    }>) {
+      if (part?.type !== 'image' || !part.image) {
+        continue;
+      }
+      try {
+        const buf =
+          typeof part.image === 'string'
+            ? Buffer.from(
+                part.image.replace(/^data:[^;]+;base64,/, ''),
+                'base64',
+              )
+            : Buffer.from(part.image as Uint8Array);
+        hashes.add(createHash('sha256').update(buf).digest('hex'));
+      } catch {
+        // info 单个 part 解析失败跳过
+      }
+    }
+  }
+  return hashes;
+}
+
+/**
+ * extractive 原文摘录兜底（对齐 Async：LLM 摘要失败时用截断原文替代丢最旧，保留路径/符号等技术细节）
+ */
+function buildExtractiveHistoryFallback(
+  history: CompactHistoryItem[],
+): string | null {
+  const lines = history
+    .slice(-24)
+    .map(
+      (h) =>
+        `[${h.role === 'user' ? '用户' : '助手'}] ${String(h.content ?? '')
+          .slice(0, 400)
+          .trim()}`,
+    )
+    .filter((l) => l.length > 4);
+  if (lines.length === 0) {
+    return null;
+  }
+  return `（LLM 摘要不可用，以下为原始历史摘录）\n${lines.join('\n')}`.slice(
+    0,
+    24_000,
+  );
+}
+
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
  * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
- * 连续失败达熔断阈值后跳过 LLM 调用（由纯函数降级 L3 丢最旧）
+ * 连续失败达熔断阈值后跳过 LLM 调用；全部失败路径回落 extractive 原文摘录（不再直接丢最旧）
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
@@ -516,7 +612,7 @@ async function generateHistorySummary(
 ): Promise<string | null> {
   // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）
   if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
-    return null;
+    return buildExtractiveHistoryFallback(history);
   }
   // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入
   const rendered = history
@@ -539,9 +635,11 @@ async function generateHistorySummary(
         system:
           '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
           '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
+          '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——这些是后续任务执行的关键线索，禁止改写或省略。\n' +
           '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
         prompt: budgeted,
-        maxOutputTokens: 1024,
+        // info 输出预算对齐 Async（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
+        maxOutputTokens: 4000,
         temperature: 0,
         abortSignal: AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
       }),
@@ -553,14 +651,14 @@ async function generateHistorySummary(
       return text;
     }
     historySummaryConsecutiveFailures += 1;
-    return null;
+    return buildExtractiveHistoryFallback(history);
   } catch (err) {
     historySummaryConsecutiveFailures += 1;
     // info 摘要失败留痕（排障区分"未触发"与"失败降级"）；非瞬时错误不再盲目重试
     aiLogger.warn(
       `[ide-agent] 历史摘要生成失败: ${err instanceof Error ? err.message : String(err)}；连续失败=${historySummaryConsecutiveFailures}`,
     );
-    return null;
+    return buildExtractiveHistoryFallback(history);
   }
 }
 
@@ -1545,6 +1643,11 @@ export async function buildIdeToolSet(
             return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}）`;
           }
           const buf = await fs.readFile(abs);
+          // info sha256 去重（对齐 Async）：用户已在本会话附加同一图片时不重发 base64（省上万 token）
+          const hash = createHash('sha256').update(buf).digest('hex');
+          if (collectThreadUserImageHashes(threadId).has(hash)) {
+            return `ok (deduped): ${normalized} 与用户已附加的图片相同（sha256 命中），直接复用会话中已有的图片即可，无需再次加载。`;
+          }
           return buildImageToolResultContent(
             normalized,
             buf.toString('base64'),
@@ -1773,6 +1876,7 @@ export async function buildIdeToolSet(
         const mode = options.outputMode ?? 'content';
         const allHits: GrepHit[] = [];
         const matchedFiles: Array<{ rel: string; mtimeMs: number }> = [];
+        const countRows: Array<{ rel: string; count: number }> = [];
         for (const rel of candidates) {
           if (mode !== 'count' && allHits.length >= GREP_MAX_HITS) {
             break;
@@ -1783,12 +1887,16 @@ export async function buildIdeToolSet(
             if (stat.size > READ_MAX_BYTES) {
               continue;
             }
-            const content = await fs.readFile(abs, 'utf-8');
+            // info 编码嗅探读取（GBK/BOM 文件命中不静默丢失，与 write/edit 同源）
+            const raw = await fs.readFile(abs);
+            const content = decodeTextBuffer(raw).text;
             const hits = grepFileContent(rel, content, re, options);
             if (hits.length > 0) {
               // info files_with_matches：记录 mtime（Async 语义：按修改时间降序排列命中文件）
               if (mode === 'files_with_matches') {
                 matchedFiles.push({ rel, mtimeMs: stat.mtimeMs });
+              } else if (mode === 'count') {
+                countRows.push({ rel, count: hits[0]?.line ?? 0 });
               } else {
                 allHits.push(...hits);
               }
@@ -1797,12 +1905,16 @@ export async function buildIdeToolSet(
             continue;
           }
         }
+        // info head_limit 语义对齐 Async：0 = 不限量；缺省 250
+        const offset = Math.max(0, Math.floor(input.offset ?? 0));
+        const limit =
+          input.head_limit === 0
+            ? Number.POSITIVE_INFINITY
+            : Math.max(1, Math.floor(input.head_limit ?? 250));
         if (mode === 'files_with_matches') {
           // info mtime 降序排序后格式化（占位行仅路径）
           matchedFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
           const paths = matchedFiles.map((f) => f.rel);
-          const offset = Math.max(0, Math.floor(input.offset ?? 0));
-          const limit = Math.max(1, Math.floor(input.head_limit ?? 250));
           const paged = paths.slice(offset, offset + limit);
           if (paged.length === 0) {
             return 'No matches.';
@@ -1813,11 +1925,33 @@ export async function buildIdeToolSet(
               : '';
           return `${paged.join('\n')}${note}`;
         }
+        if (mode === 'count') {
+          // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
+          const paged = countRows.slice(offset, offset + limit);
+          if (paged.length === 0) {
+            return 'No matches.';
+          }
+          const totalOccurrences = countRows.reduce(
+            (sum, r) => sum + r.count,
+            0,
+          );
+          const note =
+            countRows.length > offset + paged.length
+              ? `\n(${countRows.length} files total; showing ${paged.length})`
+              : '';
+          return `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}`;
+        }
         // info head_limit/offset 分页（对齐 Async：应用于输出条目数）
-        const offset = Math.max(0, Math.floor(input.offset ?? 0));
-        const limit = Math.max(1, Math.floor(input.head_limit ?? 250));
         const paged = allHits.slice(offset, offset + limit);
-        return formatGrepHits(paged);
+        if (paged.length === 0 && allHits.length > 0) {
+          return `(no entries in offset range; ${allHits.length} hits total)`;
+        }
+        // info 静默截断显式提示（对齐 Async pagination 提示）
+        const truncateNote =
+          allHits.length >= GREP_MAX_HITS && offset + limit < allHits.length
+            ? `\n[showing entries ${offset + 1}-${offset + paged.length} of ${allHits.length}; use offset to paginate]`
+            : '';
+        return `${formatGrepHits(paged)}${truncateNote}`;
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -2071,6 +2205,15 @@ export async function buildIdeToolSet(
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
+        // info shell 副作用快照钩子（对齐 Async：命令造成的文件变化纳入审阅与回滚体系）：
+        // info 执行前登记当前 dirty 文件快照（首写为准）；执行后 diff 出新 dirty 文件以 HEAD 版本为基线登记
+        const snapshotHookActive = Boolean(threadId && workspaceRoot);
+        const dirtyBefore = snapshotHookActive
+          ? captureGitDirtySet(workspaceRoot)
+          : [];
+        for (const rel of dirtyBefore) {
+          await registerSnapshotBeforeWrite(threadId as string, rel);
+        }
         // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
@@ -2090,12 +2233,31 @@ export async function buildIdeToolSet(
           const stdoutBuf = new TailBuffer();
           const stderrBuf = new TailBuffer();
           let settled = false;
+          const snapshotShellChanges = (): void => {
+            // info 执行后新增 dirty 文件：命令前内容 = HEAD 版本，以 HEAD 为基线登记快照
+            try {
+              const dirtyAfter = captureGitDirtySet(workspaceRoot);
+              const beforeSet = new Set(dirtyBefore);
+              for (const rel of dirtyAfter) {
+                if (!beforeSet.has(rel) && workspaceRoot && threadId) {
+                  registerShellHeadBaselineSnapshot(
+                    threadId,
+                    workspaceRoot,
+                    rel,
+                  );
+                }
+              }
+            } catch {
+              // info 快照钩子失败不阻塞命令结果返回
+            }
+          };
           const finish = (result: string): void => {
             if (settled) {
               return;
             }
             settled = true;
             clearTimeout(timer);
+            snapshotShellChanges();
             resolve(truncateCommandOutput(result));
           };
           const timer = setTimeout(() => {
@@ -3544,7 +3706,7 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe(
-              'Name of a configured subagent (from the Subagents section)',
+              'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration',
             ),
           // info 上下文继承委派（对齐 Async fork_context）：复制父对话可见历史进子代理 prompt
           fork_context: z
@@ -3657,8 +3819,15 @@ export async function buildIdeToolSet(
               ]) {
                 delete subToolSet[nested];
               }
-              // info 子代理 profile：定义 name 为 explore 时按只读白名单二次收敛（其余定义维持剥离后全量）
-              if (matchedDef && matchedDef.name === 'explore') {
+              // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（对齐 Async：
+              // info explore/explore_agent/codebase_explore 无需配置定义即只读）按只读白名单二次收敛
+              const exploreProfileActive =
+                (matchedDef && matchedDef.name === 'explore') ||
+                (!matchedDef &&
+                  ['explore', 'explore_agent', 'codebase_explore'].includes(
+                    (input.subagentType ?? '').trim(),
+                  ));
+              if (exploreProfileActive) {
                 const allowed = new Set(
                   filterToolsForProfile(Object.keys(subToolSet), 'explore'),
                 );
@@ -3680,8 +3849,11 @@ export async function buildIdeToolSet(
                             matchedMemoryBlock,
                           )
                         : null) ??
-                      '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                      (exploreProfileActive
+                        ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                          '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
+                        : '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                          '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。'),
                     prompt: task.prompt,
                     tools: subToolSet as ToolSet,
                     // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
@@ -4336,6 +4508,28 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '在探索结束、准备输出最终答案（总结 markdown/编辑/命令）之前，恰好调用一次 begin_outcome 工具。',
   '界面据此把之后的内容移出「过程」折叠壳，直接展示在回复正文区。',
   '纯一问一答、没有任何工具调用的回复无需调用该工具。',
+  '',
+  '## Workflow',
+  '1. 先理解任务；需要时用 read_file/glob/grep 探索代码库。',
+  '2. 探索完成准备交付时，恰好调用一次 begin_outcome 标记边界。',
+  '3. 用 edit_file（局部修改）或 write_file（新文件/整文件重写）实施变更。',
+  '4. 变更后按需验证（跑测试/lint/构建），并把结果如实汇报。',
+  '',
+  '## Rules',
+  '- edit_file 前必须先用 read_file 读取目标文件，确认确切内容。',
+  '- edit_file 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit_file 失败（未命中/多处命中）时：读取更大范围 → 用更唯一的片段重试；必要时对整个文件用 write_file 重写。',
+  '- 已有文件的局部修改优先 edit_file 而非 write_file 整文件覆盖；增量修改，不要无必要地重写整个文件。',
+  '- 调用 write_file/edit_file 时，relPath 参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
+  '- 检查代码库优先用 read_file/glob/grep；除确有必要，不要用 run_command 读文件或做文件发现。',
+  '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
+  '- 遇到无法从仓库或当前对话推断的用户决策时，用 ask_plan_question 提问而不是猜测；需要多个结构化答案时用 request_user_input。',
+  '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
+  '',
+  '## 子任务（TaskCreate/TaskList/TaskGet/TaskOutput/wait_agent/resume_agent/TaskStop）',
+  '- 适用：用户明确要求并行调研/后台任务；需要隔离的独立工作（深度探查、单模块多点修改）以保持主上下文干净。',
+  '- 不适用：不要把 TaskCreate 当 todo list 用——单步或短任务直接内联完成；不要只为「追踪进度」派任务。',
+  '- 派发后继续自己的工作；需要进展时用 TaskList/TaskGet/TaskOutput 或 wait_agent；不再需要的任务用 TaskStop 释放。',
 ].join('\n');
 
 /**
@@ -4428,15 +4622,22 @@ async function buildIdeSystemPrompt(
     sections.push(
       '【Plan 模式工作流】\n' +
         '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
-        'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/memory_read）。\n' +
-        '严禁创建或修改任何文件（write_file/edit_file 不可用）。\n' +
+        'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/lsp/memory_read）。\n' +
+        '严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。\n' +
         '工作流程：\n' +
         '1. 先用只读工具探索代码，理解现状；\n' +
         '2. 有关键设计决策不确定时，用 ask_plan_question 向用户提问（每个决策只问一次，' +
         '给 3 个推荐选项 + 自定义输入；问完等待答案再继续）；\n' +
-        '3. 典型 2-4 轮澄清后，调用 plan_submit_draft 提交结构化计划草稿（恰好一次），' +
+        '3. 提问被跳过或用户选了默认项后，采用最佳默认继续——不要对同一决策重复提问；\n' +
+        '4. 典型 2-4 轮澄清后，调用 plan_submit_draft 提交结构化计划草稿（恰好一次），' +
         '不要同时用 markdown 输出计划全文；\n' +
-        '4. 提交后等待用户审阅，本轮结束。',
+        '5. 提交后询问「要调整哪些部分？还是可以开始执行了？」，按反馈迭代，本轮结束。\n' +
+        '计划准则：\n' +
+        '- 只引用经工具确认或用户明确给出的真实文件路径；不确定时写「需要确认具体文件位置」，禁止编造文件名；\n' +
+        '- 优先小步增量方案，避免一步到位的大改；\n' +
+        '- 标注步骤间依赖（如「步骤 3 依赖步骤 1」）；\n' +
+        '- 计划保持简洁但可执行；\n' +
+        '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
     );
   }
   // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库）
@@ -5697,8 +5898,13 @@ export async function runIdeChatTurn(
         }
       }
     }
-    timeoutManager.stop();
-
+    // info 流结束：stall 观测数据落日志（chunk 间隔 >30s 的次数与累计时长，流假死排障用）
+    const streamStats = timeoutManager.stop();
+    if (streamStats.stallCount > 0) {
+      aiLogger.warn(
+        `[ide-agent] 流 stall 观测: threadId=${threadId}, stalls=${streamStats.stallCount}, totalStallMs=${streamStats.stallTotalMs}`,
+      );
+    }
     // info 汇总工具调用记录（日志观测，工具标记已随流式正文渲染）
     // info 截断续写场景跨轮合并：逐轮收集 toolCalls，text 取末轮（textAcc 已含全部增量正文）
     const allSummaries = await Promise.all(
@@ -5739,6 +5945,9 @@ export async function runIdeChatTurn(
       inputTokens > 0 || outputTokens > 0
         ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
         : undefined;
+    // info prompt cache 断崖观测（对齐 Async observeAnthropicPromptCacheUsage）：
+    // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
+    observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
 
     // info 用量事件落盘（面板数据源；统计开关由渲染层设置控制读取侧）
     // info mode 取当前会话模式（缺省 agent），渲染端 Mode 列与 CSV 展示用

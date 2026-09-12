@@ -160,6 +160,8 @@ export function resolveSubStreamIdleTimeoutMs(
 
 /**
  * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 单轮硬超时
+ * 附加观测能力（对齐 Async streamTimeouts）：idle 半程 warning 日志 + stall 统计
+ * （chunk 间隔 >30s 记次数与累计时长，stop() 返回供排障）
  * 用法：start() → 每个 chunk 到达时 onChunk() → 结束时 stop()
  */
 export function createStreamTimeoutManager(
@@ -170,7 +172,14 @@ export function createStreamTimeoutManager(
   const logger = log ?? { warn: (msg: string) => console.warn(`[StreamTimeout] ${msg}`) };
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  let warnTimer: ReturnType<typeof setTimeout> | null = null;
   let aborted = false;
+  // info stall 观测：chunk 间隔超过 STALL_THRESHOLD_MS 记一次，累计时长供 stop() 返回
+  let lastChunkAt = 0;
+  let stallCount = 0;
+  let stallTotalMs = 0;
+
+  const STALL_THRESHOLD_MS = 30_000;
 
   const clearIdle = (): void => {
     if (idleTimer !== null) {
@@ -179,10 +188,27 @@ export function createStreamTimeoutManager(
     }
   };
 
+  const clearWarn = (): void => {
+    if (warnTimer !== null) {
+      clearTimeout(warnTimer);
+      warnTimer = null;
+    }
+  };
+
   const resetIdle = (): void => {
     clearIdle();
+    clearWarn();
     if (!config.idleWatchdogEnabled || aborted) {
       return;
+    }
+    // info idle 半程 warning（对齐 Async）：提前提示「即将空闲超时」，给排障留观测窗口
+    if (config.idleMs >= 20_000) {
+      warnTimer = setTimeout(() => {
+        if (aborted) return;
+        logger.warn(
+          `流空闲预警：${(config.idleMs / 2 / 1000).toFixed(0)}s 无新数据，将在 ${(config.idleMs / 1000).toFixed(0)}s 后中止`,
+        );
+      }, Math.floor(config.idleMs / 2));
     }
     idleTimer = setTimeout(() => {
       if (aborted) return;
@@ -196,6 +222,7 @@ export function createStreamTimeoutManager(
     /** 启动（重置全部计时器） */
     start(): void {
       aborted = false;
+      lastChunkAt = Date.now();
       resetIdle();
       hardTimer = setTimeout(() => {
         if (aborted) return;
@@ -204,18 +231,28 @@ export function createStreamTimeoutManager(
         onAbort();
       }, config.hardMs);
     },
-    /** 每个 chunk 到达时调用（重置空闲计时） */
+    /** 每个 chunk 到达时调用（重置空闲计时 + stall 统计） */
     onChunk(): void {
+      const now = Date.now();
+      if (lastChunkAt > 0) {
+        const gap = now - lastChunkAt;
+        if (gap > STALL_THRESHOLD_MS) {
+          stallCount += 1;
+          stallTotalMs += gap;
+        }
+      }
+      lastChunkAt = now;
       resetIdle();
     },
-    /** 结束清理（返回是否因超时中止） */
-    stop(): boolean {
+    /** 结束清理（返回中止状态与 stall 观测数据） */
+    stop(): { aborted: boolean; stallCount: number; stallTotalMs: number } {
       clearIdle();
+      clearWarn();
       if (hardTimer !== null) {
         clearTimeout(hardTimer);
         hardTimer = null;
       }
-      return aborted;
+      return { aborted, stallCount, stallTotalMs };
     },
     isAborted: (): boolean => aborted,
   };

@@ -46,7 +46,7 @@ import { extractStepUsage } from '../../core/usageObserver';
 import { adaptChatStream } from '../../core/chatStreamAdapter';
 import { recordUsageEvent } from '../chat/usageStatsService';
 import {
-  resolveSubStreamIdleTimeoutMs,
+  resolveStreamTimeoutConfig,
   withLlmTransportRetry,
 } from '../chat/llmTransportCore';
 import {
@@ -1156,13 +1156,13 @@ async function runExpertTask(
     // info 流式增量转发（adaptChatStream 归一事件；textAcc 累加正文）
     // info 细粒度事件带 teamRoleScope 推送（渲染层 mutateRoleWorkflowPayload 逐条消费进专家工作流 UI）
     const textAcc = { text: '' };
-    // info 内层 idle 直传设置域值（默认 300s），消除 adaptChatStream 内置 120s 短看门狗遮蔽；
-    // info 不再叠加外层 withIdleTimeout 双层包裹（审批等待期有 agentId 120s 兜底，短于 idle 不相撞）
+    // info 内层 idle 对齐 Async 团队专家主档（agentLoop idle 900s）：专家任务内 run_command（≤600s）、
+    // info peer 忙等直答等长工具执行期间 fullStream 无事件，300s 子代理档会误杀专家流
     const events = adaptChatStream(
       streamResult,
       {
         signal: ctx.controller.signal,
-        idleTimeoutMs: resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
+        idleTimeoutMs: resolveStreamTimeoutConfig(readAgentSettingsSnapshot()).idleMs,
       },
       textAcc,
     );
@@ -1346,10 +1346,12 @@ async function runExpertTask(
     }
 
     result = result || '（无输出）';
-    // info 升级即失败语义（对齐 Async）：升级任务不判完成、抑制 team_expert_done 事件
-    // info （emittedDone 语义：避免「失败→复活重跑」时序闪烁）；状态回 pending 保留探查产出，
-    // info 由当批重规划决定：成功→任务重跑后正常发 done；失败/预算耗尽→兜底 revision done
-    if (ctx.escalations.length > escalationMark) {
+    // info 升级即失败语义（对齐 Async per-task escalation 局部变量语义）：按 taskId 精确匹配本任务新增的升级记录，
+    // info 并发批内其他专家/peer 咨询 completion 的升级不会串扰本任务判定
+    const escalatedSelf = ctx.escalations
+      .slice(escalationMark)
+      .some((r) => r.taskId === task.id);
+    if (escalatedSelf) {
       task.status = 'pending';
       task.result =
         `${result}\n\n---\n\n【已升级上报 Team Lead，等待重规划处置】`.trim();
@@ -1427,7 +1429,10 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
     '{"summary": string, "tasks": [{"expertId": string, "expertName": string, "roleType": "frontend"|"backend"|"qa"|"reviewer"|"custom", "kind": "discuss"|"deliver", "task": string, "dependencies": string[], "acceptanceCriteria": string[]}]}',
     'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件，产出观点/权衡/风险/建议）；deliver=需要产出或修改交付物（代码/配置/脚本/文档）。缺省 deliver。',
     'kind 判定对齐用户意图：用户在要思路/想法/方案对比/头脑风暴（"给我一点思路""有什么想法""你觉得""方向""options"）时，所有任务必须为 discuss，禁止直接派 deliver 写码；用户明确要求实现/修复/交付（"帮我实现""写一下""修一下""build""fix"）或已确认此前的讨论方案时，才用 deliver。',
+    'acceptanceCriteria 尽量给出具体可判定的验收标准并显式声明 dependencies；discuss 类任务的验收标准描述「期望专家发表什么观点」（如「列出 3 种方案并比较优劣」），而非交付物。',
+    '分派前可用只读工具（read_file/glob/grep）核实关键假设，避免基于过时信息拆分任务。',
     '绝不要为了推进流程而硬凑前后端分工；按真实需求决定是否需要多专家。',
+    '持续综合各专家进度、调和专家间观点冲突，保证最终交付是单一连贯的整体；用户中途干预或要求重排优先级时，立即调整当前计划。',
     roster
       ? 'expertId 必须使用上方清单中的 expertId 原文；'
       : 'expertId 使用稳定英文标识（如 frontend-1）；',
@@ -1639,8 +1644,19 @@ async function runLeadRevision(
   const diff = diffRevisionTasks(ctx.record.tasks, revisedCandidates);
   const keptSet = new Set(diff.keptTaskIds);
   const keptTasks = ctx.record.tasks.filter((t) => keptSet.has(t.id));
-  const addedTasks: TeamCoreTask[] = diff.addedTasks.map((t, i) => ({
-    id: makeTaskId(ctx.record.revisions + 1, keptTasks.length + i + 1),
+  // info 新增 id 唯一性保障：escalation/评审重规划不递增 revisions，序号可能与 kept 任务撞车
+  // info （如保留 rev1-t3 再新增 2 个会产出重复 rev1-t3）→ 以既有 id 全集去重递增
+  const existingIds = new Set(ctx.record.tasks.map((x) => x.id));
+  const addedTasks: TeamCoreTask[] = diff.addedTasks.map((t, i) => {
+    let seq = keptTasks.length + i + 1;
+    let id = makeTaskId(ctx.record.revisions + 1, seq);
+    while (existingIds.has(id)) {
+      seq += 1;
+      id = makeTaskId(ctx.record.revisions + 1, seq);
+    }
+    existingIds.add(id);
+    return {
+    id,
     expertId: t.expertId,
     expertName: t.expertName ?? t.expertId,
     roleType: t.roleType ?? 'custom',
@@ -1649,7 +1665,8 @@ async function runLeadRevision(
     dependencies: [],
     ...(t.kind === 'discuss' ? { kind: 'discuss' as const } : {}),
     ...(t.acceptanceCriteria ? { acceptanceCriteria: t.acceptanceCriteria } : {}),
-  }));
+    };
+  });
   // info 修订依赖保留：候选下标 → 任务 id 映射，kept 复用旧 id、added 分配新 id
   const keptIdByKey = new Map(
     keptTasks.map((t) => [`${t.expertId}::${t.description.trim()}`, t.id] as const),
@@ -1778,11 +1795,12 @@ async function runEscalationReplan(
   transitionPhase(ctx, 'planning');
   ctx.escalationReplanBudget -= 1;
   const feedback = buildEscalationReplanFeedback(ctx.record.tasks, ctx.escalations);
-  ctx.escalations = [];
+  // info 升级明细在重规划成功后才清空：失败路径保留明细供日志与兜底 revision 说明引用
   const revised = await runLeadRevision(ctx, lead, feedback);
   if (!revised) {
     return false;
   }
+  ctx.escalations = [];
   transitionPhase(ctx, 'executing');
   return true;
 }
@@ -2223,8 +2241,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
-  // ── Phase 0: simple-goal 短路（设置开启且请求明显单轮简单时，lead 直答交付） ──
-  if (ctx.settings.enableSimpleGoalShortCircuit === true && isSimpleGoal(ctx.record.originalUserRequest)) {
+  // ── Phase 0: simple-goal 短路（对齐 Async 默认生效语义：缺省开启，显式 false 才关闭） ──
+  if (ctx.settings.enableSimpleGoalShortCircuit !== false && isSimpleGoal(ctx.record.originalUserRequest)) {
     transitionPhase(ctx, 'researching');
     const direct = await runExpertCompletion(
       ctx,
@@ -2339,11 +2357,24 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       ctx.settings.planReviewer,
       buildExpertSystemPrompt(ctx.settings.planReviewer),
       `【用户需求】\n${ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
-        '请评估需求清晰度与计划可行性，输出两行：第一行 "verdict: ok" 或 "verdict: needs_clarification"，第二行为摘要。',
+        `【任务分派】\n${(ctx.record.tasks || []).map((t) => `- ${t.expertName}（${t.roleType}）: ${t.description}`).join('\n')}\n\n` +
+        '你是计划预检评审员：只评审计划本身，不评审实现产出。请从四个维度评估：\n' +
+        '1. 需求清晰度（关键决策是否明确）；\n' +
+        '2. 计划完整性（任务拆分是否覆盖需求，验收标准是否可判定）；\n' +
+        '3. 角色分配合理性（专家能力与任务是否匹配）；\n' +
+        '4. 风险与阻塞（是否缺少必要前置信息/依赖）。\n\n' +
+        '输出格式（严格遵循）：\n' +
+        '### Verdict: OK 或 ### Verdict: NEEDS_CLARIFICATION\n' +
+        '### Concerns\n（各维度关注点，无则写"无"）\n' +
+        '### Suggestions\n（补充信息建议，无则写"无"）\n' +
+        '### Summary\n（一句话总评）',
       ctx.settings.planReviewer.allowedTools,
     );
     if (ctx.controller.signal.aborted) return;
-    const needsClarification = /needs_clarification/i.test(preflight ?? '');
+    // info verdict 行首锚定解析（对齐 Async：### Verdict: NEEDS_CLARIFICATION；摘要正文提及关键词不再误判）
+    const needsClarification = /(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*NEEDS_CLARIFICATION/i.test(
+      preflight ?? '',
+    );
     // info 预检结果暂存（提案载荷附带，用户审批时可见）
     ctx.record.preflightVerdict = needsClarification ? 'needs_clarification' : 'ok';
     ctx.record.preflightSummary = preflight?.trim() || '预检通过';

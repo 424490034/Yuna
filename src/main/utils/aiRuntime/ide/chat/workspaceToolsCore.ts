@@ -4,6 +4,8 @@
  * 文件枚举/读取由 Service 层完成后喂入（与 collectFiles/忽略目录语义解耦）。
  */
 
+import { makeRe as minimatchMakeRe } from 'minimatch';
+
 /** 读取分页默认/上限（行） */
 export const READ_DEFAULT_LIMIT = 2000;
 
@@ -58,101 +60,46 @@ export interface GlobMatchOptions {
   caseInsensitive?: boolean;
 }
 
-/** 展开 {a,b} 花括号交替（非嵌套解析，展开数上限 64 防爆炸） */
-function expandGlobBraceAlternatives(pattern: string): string[] {
-  const open = pattern.indexOf('{');
-  if (open < 0) {
-    return [pattern];
-  }
-  const close = pattern.indexOf('}', open + 1);
-  if (close < 0) {
-    return [pattern];
-  }
-  const head = pattern.slice(0, open);
-  const tail = pattern.slice(close + 1);
-  const out: string[] = [];
-  for (const alt of pattern.slice(open + 1, close).split(',')) {
-    for (const expanded of expandGlobBraceAlternatives(head + alt + tail)) {
-      out.push(expanded);
-      if (out.length >= 64) {
-        return out;
-      }
-    }
-  }
-  return out;
-}
+/** pattern → RegExp 编译缓存（minimatch.makeRe 每次编译有开销；上限 256 防膨胀） */
+const globReCache = new Map<string, RegExp | null>();
 
-/** 单段 glob → 正则片段（* 段内任意、? 单字符、[...] 字符类、其余字面量） */
-function globSegmentToRegExp(seg: string): string {
-  let re = '';
-  let i = 0;
-  while (i < seg.length) {
-    const ch = seg[i];
-    if (ch === '*') {
-      re += '[^/]*';
-      i += 1;
-      continue;
-    }
-    if (ch === '?') {
-      re += '[^/]';
-      i += 1;
-      continue;
-    }
-    if (ch === '[') {
-      const close = seg.indexOf(']', i + 1);
-      if (close > i + 1) {
-        let body = seg.slice(i + 1, close);
-        const negated = body.startsWith('!') || body.startsWith('^');
-        if (negated) {
-          body = `^${body.slice(1)}`;
-        }
-        // info 类内剔除路径分隔符与方括号（防御非法类）；空类回退字面量
-        const safeBody = body.replace(/[/[\]\\]/g, '');
-        if (safeBody && safeBody !== '^') {
-          re += `[${safeBody}]`;
-          i = close + 1;
-          continue;
-        }
-      }
-      re += '\\[';
-      i += 1;
-      continue;
-    }
-    re += /[a-zA-Z0-9_-]/.test(ch) ? ch : `\\${ch}`;
-    i += 1;
+/** 取缓存编译后的 glob 正则（dot:true 对齐点文件语义；nocase 用于 Windows 路径大小写） */
+function getCachedGlobRegExp(pattern: string, nocase: boolean): RegExp | null {
+  const key = `${nocase ? 'i' : 's'}|${pattern}`;
+  const hit = globReCache.get(key);
+  if (hit !== undefined) {
+    return hit;
   }
+  let re: RegExp | null = null;
+  try {
+    // info minimatch v3 makeRe 失败返回 false（类型为 RegExp | false）
+    const compiled = minimatchMakeRe(pattern, { dot: true, nocase, nonegate: true });
+    re = compiled === false ? null : compiled;
+  } catch {
+    re = null;
+  }
+  if (globReCache.size >= 256) {
+    globReCache.clear();
+  }
+  globReCache.set(key, re);
   return re;
 }
 
-/** 单个 glob 模式（已展开花括号）→ 完整正则（** 跨目录折叠边界斜杠；尾部 ** 匹配目录下任意文件） */
-function globPatternToRegExp(pattern: string): RegExp | null {
-  const segs = pattern.split('/');
-  let re = '';
-  for (let i = 0; i < segs.length; i += 1) {
-    const seg = segs[i];
-    if (seg === '**') {
-      // info '**' 吞并相邻斜杠：a/**/b 等价 a/b、a/x/b、a/x/y/b
-      re += '(?:[^/]+/)*';
-      // info 尾部 '**'：匹配目录下零或多层的任意文件（src/** 等价 src/**/*）
-      if (i === segs.length - 1) {
-        re += '[^/]+';
-      }
-      continue;
-    }
-    re += globSegmentToRegExp(seg);
-    if (i < segs.length - 1) {
-      re += '/';
-    }
+/**
+ * globstar 零层变体展开（对齐 minimatch v5+ 行为）：
+ * v3 的「a + globstar + b」不匹配零层目录的 a/b——补中间段折叠变体递归展开
+ */
+function expandGlobstarVariants(pattern: string, depth = 0): string[] {
+  if (depth >= 4 || !pattern.includes('/**/')) {
+    return [pattern];
   }
-  try {
-    return new RegExp(`^${re}$`);
-  } catch {
-    return null;
-  }
+  const collapsed = pattern.replace('/**/', '/');
+  return [pattern, ...expandGlobstarVariants(collapsed, depth + 1)];
 }
 
 /**
- * glob 匹配（** 跨目录、* 单段、? 单字符、{a,b} 交替、[abc] 字符类）
+ * glob 匹配（minimatch 内核：完整 ** / * / ? / {a,b} / [abc] / extglob 语义；
+ * 替换自研正则以消除 extglob 静默不匹配等行为分叉）
  * @param relPath 工作区相对路径（/ 分隔）
  * @param pattern glob 模式（/ 分隔）
  * @param opts 匹配选项（caseInsensitive 用于 Windows 路径语义）
@@ -162,20 +109,10 @@ export function matchGlobPattern(
   pattern: string,
   opts?: GlobMatchOptions,
 ): boolean {
-  const candidates = expandGlobBraceAlternatives(pattern);
-  for (const candidate of candidates) {
-    const re = globPatternToRegExp(candidate);
+  for (const variant of expandGlobstarVariants(pattern)) {
+    const re = getCachedGlobRegExp(variant, opts?.caseInsensitive === true);
     if (re?.test(relPath)) {
       return true;
-    }
-  }
-  if (opts?.caseInsensitive) {
-    const lowerRel = relPath.toLowerCase();
-    for (const candidate of candidates) {
-      const re = globPatternToRegExp(candidate.toLowerCase());
-      if (re?.test(lowerRel)) {
-        return true;
-      }
     }
   }
   return false;
@@ -360,7 +297,7 @@ export function grepFileContent(
 }
 
 /**
- * grep 输出格式化（ripgrep 风格 path:line: text；上下文行用 path-line- text；连续段间 -- 分隔）
+ * grep 输出格式化（ripgrep 风格 path:line: text；上下文行用 path-line- text；同文件不连续窗口间 -- 分隔）
  */
 export function formatGrepHits(hits: GrepHit[]): string {
   if (hits.length === 0) {
@@ -369,18 +306,16 @@ export function formatGrepHits(hits: GrepHit[]): string {
   const lines: string[] = [];
   let prevPath: string | null = null;
   let prevLine = -1;
-  let hadGap = false;
   for (const h of hits) {
     // info files_with_matches 占位行：仅输出路径
     if (h.line === 0 && h.text === '') {
       lines.push(h.path);
       prevPath = h.path;
       prevLine = -1;
-      hadGap = false;
       continue;
     }
-    // info 同文件内不连续窗口之间补 -- 分隔（跨文件不重复分隔）
-    if (h.path === prevPath && prevLine >= 0 && h.line > prevLine + 1 && !hadGap) {
+    // info 同文件内不连续窗口之间补 -- 分隔（ripgrep 语义；跨文件不重复分隔）
+    if (h.path === prevPath && prevLine >= 0 && h.line > prevLine + 1) {
       lines.push('--');
     }
     const sep = h.isMatch ? ':' : '-';
@@ -388,7 +323,6 @@ export function formatGrepHits(hits: GrepHit[]): string {
     lines.push(lineNo ? `${h.path}${sep}${lineNo}${sep} ${h.text}` : `${h.path}${sep} ${h.text}`);
     prevPath = h.path;
     prevLine = h.line;
-    hadGap = h.path === prevPath;
   }
   return lines.join('\n');
 }
@@ -449,11 +383,13 @@ export function resolveEditMatch(
       return { matchedOld: lfOld, matchedNew: lfNew, strategy: 'lf-normalized' };
     }
   }
-  // info 层四：行尾空白容差（逐行 rstrip 后窗口匹配；命中窗口原文替换，替换文本按文件行尾风格重建）
+  // info 层四：行尾空白容差（逐行 rstrip 后窗口匹配；对齐 Async：stripped 匹配必须唯一，
+  // info 多个 trim 等价窗口时放弃回退显式报 not found，防止静默替换第一个窗口 / replace_all 漏替换）
   const fileLines = fileText.split('\n');
   const oldLines = oldString.replace(/\r\n/g, '\n').split('\n');
   if (oldLines.length > 0 && oldLines.length <= fileLines.length) {
     const oldTrimmed = oldLines.map(stripTrailingWhitespace);
+    const matchedWindows: string[] = [];
     for (let start = 0; start <= fileLines.length - oldLines.length; start += 1) {
       let ok = true;
       for (let i = 0; i < oldLines.length; i += 1) {
@@ -464,11 +400,18 @@ export function resolveEditMatch(
       }
       if (ok) {
         // info 命中窗口：保留文件原始行尾风格的窗口原文
-        const windowText = fileLines.slice(start, start + oldLines.length).join('\n');
-        const newLines = newString.replace(/\r\n/g, '\n').split('\n');
-        const matchedNew = newLines.join(fileHasCrlf ? '\r\n' : '\n');
-        return { matchedOld: windowText, matchedNew, strategy: 'trailing-trimmed' };
+        matchedWindows.push(fileLines.slice(start, start + oldLines.length).join('\n'));
       }
+    }
+    // info 唯一性判定：各窗口原文一致（完全相同）视为唯一命中；不同原文的多窗口属歧义
+    const distinct = [...new Set(matchedWindows)];
+    if (distinct.length === 1) {
+      const newLines = newString.replace(/\r\n/g, '\n').split('\n');
+      const matchedNew = newLines.join(fileHasCrlf ? '\r\n' : '\n');
+      return { matchedOld: distinct[0], matchedNew, strategy: 'trailing-trimmed' };
+    }
+    if (distinct.length > 1) {
+      return null;
     }
   }
   return null;
