@@ -1495,8 +1495,15 @@ function resolveToolGateDecision(
   if (perm === 'deny') {
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
   }
-  if (perm === 'allow' && safety.shellPermissionMode !== 'ask_every_time') {
-    return { action: 'pass' };
+  if (perm === 'allow') {
+    // info allow 规则命中即放行（对齐 Async toolApprovalGate 94 行无条件放行）；
+    // info ask_every_time 压制仅保留在 shell/terminal（Async 定义域为 Bash 执行策略），写类工具不拦
+    if (
+      (toolName !== 'run_command' && toolName !== 'terminal') ||
+      safety.shellPermissionMode !== 'ask_every_time'
+    ) {
+      return { action: 'pass' };
+    }
   }
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && args.command !== undefined) {
@@ -1538,6 +1545,8 @@ export async function buildIdeToolSet(
   onDiscoverTools?: (names: string[]) => void,
   /** 本轮主对话模型 id（子代理未显式指定模型时继承主对话模型，对齐 Async options 透传） */
   threadModelId?: string,
+  /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
+  onFileTouch?: (relPath: string) => void,
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -3595,6 +3604,8 @@ export async function buildIdeToolSet(
             firstHitIndex >= 0
               ? current.slice(0, firstHitIndex).split('\n').length
               : 0;
+          // info 线程文件触碰登记（侧栏文件数徽标数据源）
+          onFileTouch?.(normalized);
           return `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}`;
         },
       });
@@ -4338,14 +4349,11 @@ export async function buildIdeToolSet(
       });
       set['TaskOutput'] = aiTool({
         description:
-          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output, optionally truncated to the last N characters).',
+          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output). Set last to limit to the last N messages.',
         inputSchema: z.object({
           taskId: z.string().min(1),
-          // info last 参数（对齐 Async agentTools）：running 任务也可读尾部，防长输出刷屏
-          last: z
-            .number()
-            .optional()
-            .describe('Return only the last N characters of the output'),
+          // info last 语义对齐 Async agentTools：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
+          last: z.number().optional().describe('Limit to the last N messages'),
         }),
         execute: async (input: {
           taskId: string;
@@ -4356,35 +4364,30 @@ export async function buildIdeToolSet(
             return `error: task not found (${input.taskId})`;
           }
           if (task.status === 'running') {
-            // info running 不再拒绝（对齐 Async 可查 partial output）：返回实时轨迹尾部
+            // info running 不再拒绝（对齐 Async 可查 partial output）：返回实时增量轨迹
+            // info 优先 liveOutput（纯文本）；liveAssistantContent 含 legacy 工具标记不作返回体
             const partial =
-              task.liveAssistantContent?.trim() ||
               task.liveOutput?.trim() ||
+              task.liveAssistantContent?.trim() ||
               '';
             if (!partial) {
               return `running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
             }
-            const lastN =
-              typeof input.last === 'number' && input.last > 0
-                ? Math.floor(input.last)
-                : partial.length;
-            return `running (partial):\n${partial.slice(-lastN)}`;
+            return `running (partial):\n${partial}`;
           }
           // info 对齐原版：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
           const assistantOutputs = (task.messages ?? [])
             .filter((m) => m.role === 'assistant')
             .map((m) => m.content);
-          const output =
-            assistantOutputs.length > 0
-              ? assistantOutputs.join('\n\n')
-              : (task.result ?? '（无输出）');
-          const lastN =
+          if (assistantOutputs.length === 0) {
+            return task.result ?? '（无输出）';
+          }
+          // info last 按消息条数截取（对齐 Async messages.slice(-tail)）
+          const tailN =
             typeof input.last === 'number' && input.last > 0
               ? Math.floor(input.last)
-              : output.length;
-          return output.length > lastN
-            ? `...（前 ${output.length - lastN} 字符已截断）\n${output.slice(-lastN)}`
-            : output;
+              : assistantOutputs.length;
+          return assistantOutputs.slice(-tailN).join('\n\n');
         },
       });
       set['TaskStop'] = aiTool({
@@ -5236,6 +5239,18 @@ export interface IdeChatTurnOptions {
   discoveredTools?: string[];
   /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
   onDiscoverTools?: (names: string[]) => void;
+  /** 技能抽取跨轮累计状态（completed=累计工具调用数 baseline=上次抽取基线；持久化于快照） */
+  skillToolState?: { completed: number; baseline: number };
+  /** 技能抽取累计状态回调（轮末发射，触发抽取时基线重置为当前累计；供调用方持久化） */
+  onSkillToolState?: (state: { completed: number; baseline: number }) => void;
+  /** 线程级 token 用量回调（轮末发射；对齐 Async accumulateTokenUsage，侧栏徽标数据源） */
+  onUsage?: (usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+  }) => void;
+  /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
+  onFileTouch?: (relPath: string) => void;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -5815,6 +5830,8 @@ export async function runIdeChatTurn(
       options.onDiscoverTools,
       // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（对齐 Async options 透传）
       options.modelId,
+      // info 写类工具触碰登记透传：侧栏文件数徽标数据源（对齐 Async touchFileInThread）
+      options.onFileTouch,
     );
     // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致
     if (options.mode === 'plan') {
@@ -6407,29 +6424,40 @@ export async function runIdeChatTurn(
     }
 
     // info 技能自提取（fire-and-forget；配置开关 + 工具调用阈值判定，配置见 agent.skillExtraction）
+    // info 判定基线为跨轮累计（对齐 Async agentToolCallsCompleted + skillExtractedToolBaseline）：
+    // info 本轮独立判定会让密集轮每轮重复触发、稀疏轮永不触发
     const skillExtractionSettings = resolveSkillExtractionSettings(
       readAgentSettingsSnapshot().skillExtraction,
     );
-    if (
-      workspaceRoot &&
-      skillExtractionSettings.enabled &&
-      shouldRunSkillExtraction({
-        toolCallsSinceBaseline: summary.toolCalls.length,
-        minToolCalls: skillExtractionSettings.minToolCallsForSkill,
-      })
-    ) {
-      const conversationText = history
-        .map((h) => `### ${h.role}\n${h.content}`)
-        .join('\n\n');
-      void extractSkillAfterTurn({
-        workspaceRoot,
-        config: resolution.config,
-        conversationText,
-        toolCallsSinceBaseline: summary.toolCalls.length,
-        skillExtraction: skillExtractionSettings,
-      }).finally(() => {
-        /* 抽取异常已在内部兜底 */
+    if (skillExtractionSettings.enabled) {
+      const prevSkill = options.skillToolState ?? { completed: 0, baseline: 0 };
+      const completed = prevSkill.completed + summary.toolCalls.length;
+      const since = completed - prevSkill.baseline;
+      const shouldExtract =
+        workspaceRoot &&
+        shouldRunSkillExtraction({
+          toolCallsSinceBaseline: since,
+          minToolCalls: skillExtractionSettings.minToolCallsForSkill,
+        });
+      // info 轮末回写累计（触发抽取时基线重置为当前累计，未触发保留原基线）
+      options.onSkillToolState?.({
+        completed,
+        baseline: shouldExtract ? completed : prevSkill.baseline,
       });
+      if (shouldExtract) {
+        const conversationText = history
+          .map((h) => `### ${h.role}\n${h.content}`)
+          .join('\n\n');
+        void extractSkillAfterTurn({
+          workspaceRoot,
+          config: resolution.config,
+          conversationText,
+          toolCallsSinceBaseline: since,
+          skillExtraction: skillExtractionSettings,
+        }).finally(() => {
+          /* 抽取异常已在内部兜底 */
+        });
+      }
     }
   } catch (err) {
     timeoutManager.stop();

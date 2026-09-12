@@ -447,6 +447,16 @@ function mutateRoleWorkflowPayload(
 		case 'done': {
 			const leaderNarrative = isLead ? extractTeamLeadNarrative(payload.text) : '';
 			const leaderFallback = isLead ? String(payload.text ?? '').trim() : '';
+			// info 非 lead 中止路径 done 携带空 text（主进程 scope 收尾补推）：跳过 push 空消息
+			// 仅做流式区收尾，避免时间线出现空行噪音
+			if (!isLead && !String(payload.text ?? '').trim() && workflow.messages.length > 0) {
+				workflow.streaming = '';
+				workflow.streamingThinking = '';
+				workflow.liveBlocks = createEmptyLiveAgentBlocks();
+				workflow.awaitingReply = false;
+				workflow.lastUpdatedAt = Date.now();
+				return true;
+			}
 			const nextMessage: ChatMessage = {
 				role: 'assistant',
 				content: isLead

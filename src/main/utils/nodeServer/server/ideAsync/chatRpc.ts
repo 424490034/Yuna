@@ -119,6 +119,12 @@ interface IdeChatThread {
   updatedAt: number;
   previewCount: number;
   hasUserMessages: boolean;
+  /** 标题来源（对齐 Async titleSource）：manual 手动重命名后自动命名不再覆盖 */
+  titleSource?: 'auto' | 'manual';
+  /** 线程级 token 用量累计（对齐 Async accumulateTokenUsage；侧栏用量徽标数据源） */
+  tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens?: number };
+  /** 线程触碰文件表（relPath → 最近触碰时间；对齐 Async touchFileInThread，文件数徽标数据源） */
+  fileStates?: Record<string, number>;
 }
 
 /** 消息记录（形状对齐渲染层 ChatMessage 契约；parts 承载图片/文件引用元数据） */
@@ -168,8 +174,24 @@ interface IdeChatSnapshot {
   compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
   /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
   discoveredTools: Record<string, string[]>;
+  /** 每线程技能抽取跨轮累计（completed=累计工具调用数 baseline=上次抽取基线） */
+  skillToolState: Record<string, { completed: number; baseline: number }>;
   /** 子 agent 任务表持久化（threadId → 任务列表；registry 快照，重启恢复回放用） */
   subAgentTasks: Record<string, unknown>;
+}
+
+/** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
+function countToolCallMarkers(messages: IdeChatMessage[]): number {
+  return messages.reduce((acc, m) => {
+    if (m.role !== 'assistant') {
+      return acc;
+    }
+    const parsed = parseAgentAssistantPayload(m.content);
+    if (parsed) {
+      return acc + parsed.parts.filter((p) => p.type === 'tool').length;
+    }
+    return acc + (m.content.match(/<tool_call /g)?.length ?? 0);
+  }, 0);
 }
 
 /** 空快照工厂（每次返回全新引用，避免模块常量被调用方变异） */
@@ -184,6 +206,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   agentSessions: {},
   compactState: {},
   discoveredTools: {},
+  skillToolState: {},
   subAgentTasks: {},
 });
 
@@ -205,7 +228,7 @@ function readSnapshot(): IdeChatSnapshot {
     | undefined;
   return {
     threads: Array.isArray(raw?.threads) ? raw.threads : EMPTY_SNAPSHOT().threads,
-    messages: raw?.messages ?? EMPTY_SNAPSHOT().messages,
+    messages: normalizeMessageMap(raw?.messages),
     currentId: raw?.currentId ?? null,
     currentIdByWin: raw?.currentIdByWin ?? EMPTY_SNAPSHOT().currentIdByWin,
     plans: raw?.plans ?? EMPTY_SNAPSHOT().plans,
@@ -214,11 +237,31 @@ function readSnapshot(): IdeChatSnapshot {
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
     discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
+    skillToolState:
+      raw?.skillToolState && typeof raw.skillToolState === 'object'
+        ? raw.skillToolState
+        : EMPTY_SNAPSHOT().skillToolState,
     subAgentTasks:
       raw?.subAgentTasks && typeof raw.subAgentTasks === 'object'
         ? raw.subAgentTasks
         : EMPTY_SNAPSHOT().subAgentTasks,
   };
+}
+
+/** 消息表形状归一化（对齐 Async normalizeLoadedThread 思路）：非数组脏数据条目剔除防下游 TypeError */
+function normalizeMessageMap(
+  raw: unknown,
+): Record<string, IdeChatMessage[]> {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const out: Record<string, IdeChatMessage[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(value)) {
+      out[key] = value as IdeChatMessage[];
+    }
+  }
+  return out;
 }
 
 /** 写入快照 */
@@ -421,6 +464,8 @@ function restoreSubAgentTasksOnBoot(): void {
 }
 
 /** 按窗口防抖的会话推送表（yunaWinId → 防抖函数） */
+// info 已知取舍：窗口销毁后条目残留（防抖到期向已销毁窗口推送被 pushIdeChatEvent 静默丢弃，
+// 无功能影响仅少量内存驻留）；清理需窗口 close 生命周期联动，收益不足以引入跨模块事件
 const sessionSyncByWin = new Map<string, (threadId: string) => void>();
 
 /** 触发某窗口的会话快照防抖推送（无窗口身份时立即推送一次） */
@@ -632,8 +677,12 @@ async function upgradeThreadTitleByModel(
     }
     const snapshot = readSnapshot();
     const target = snapshot.threads.find((t) => t.id === threadId);
-    // info 竞态守卫：期间被手动重命名（title 不再等于截断兜底值）则不覆盖
-    if (!target || target.title !== deriveAutoTitle(userText)) {
+    // info 竞态守卫：期间被手动重命名（titleSource=manual 或 title 不再等于截断兜底值）则不覆盖
+    if (
+      !target ||
+      target.titleSource === 'manual' ||
+      target.title !== deriveAutoTitle(userText)
+    ) {
       return;
     }
     target.title = generated;
@@ -1147,9 +1196,10 @@ function dispatchTurn(
         target.updatedAt = Date.now();
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
-        // info 默认标题自动命名（手动重命名过的线程跳过）：摘要文本送模型升级标题
-        if (target.title === DEFAULT_THREAD_TITLE) {
+        // info 默认标题自动命名（手动重命名过的线程跳过，titleSource=manual 锁定）：摘要文本送模型升级标题
+        if (target.title === DEFAULT_THREAD_TITLE && target.titleSource !== 'manual') {
           target.title = deriveAutoTitle(text);
+          target.titleSource = 'auto';
           writeSnapshot(next);
           void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
         }
@@ -1207,6 +1257,39 @@ function dispatchTurn(
       const next = readSnapshot();
       const existing = next.discoveredTools[threadId] ?? [];
       next.discoveredTools[threadId] = [...new Set([...existing, ...names])];
+      writeSnapshot(next);
+    },
+    // info 技能抽取跨轮累计透传与落库（对齐 Async agentToolCallsCompleted/skillExtractedToolBaseline）
+    skillToolState: snapshot.skillToolState[threadId],
+    onSkillToolState: (state) => {
+      const next = readSnapshot();
+      next.skillToolState[threadId] = state;
+      writeSnapshot(next);
+    },
+    // info 线程级 token 用量累加落库（对齐 Async accumulateTokenUsage；侧栏用量徽标数据源）
+    onUsage: (usage) => {
+      const next = readSnapshot();
+      const thread = next.threads.find((t) => t.id === threadId);
+      if (!thread) {
+        return;
+      }
+      thread.tokenUsage = {
+        inputTokens: (thread.tokenUsage?.inputTokens ?? 0) + usage.inputTokens,
+        outputTokens:
+          (thread.tokenUsage?.outputTokens ?? 0) + usage.outputTokens,
+        totalTokens:
+          (thread.tokenUsage?.totalTokens ?? 0) + (usage.totalTokens ?? 0),
+      };
+      writeSnapshot(next);
+    },
+    // info 线程文件触碰登记（对齐 Async touchFileInThread；侧栏文件数徽标数据源）
+    onFileTouch: (relPath) => {
+      const next = readSnapshot();
+      const thread = next.threads.find((t) => t.id === threadId);
+      if (!thread) {
+        return;
+      }
+      thread.fileStates = { ...(thread.fileStates ?? {}), [relPath]: Date.now() };
       writeSnapshot(next);
     },
   });
@@ -1377,7 +1460,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!thread) {
         return { ok: false, error: 'thread-not-found' };
       }
-      thread.title = title;
+      // info 标题长度上限（对齐 Async MAX_THREAD_TITLE_LEN=200）
+      thread.title = title.slice(0, 200);
+      // info 手动重命名锁定自动命名（titleSource 状态机，对齐 Async titleSource=manual）
+      thread.titleSource = 'manual';
       thread.updatedAt = Date.now();
       writeSnapshot(snapshot);
       return { ok: true };
@@ -1405,6 +1491,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       delete snapshot.discoveredTools[threadId];
+      delete snapshot.skillToolState[threadId];
       delete snapshot.agentSessions[threadId];
       // info 联动清理记忆抽取节奏基线
       delete snapshot.memoryState[threadId];
@@ -1879,6 +1966,21 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       snapshot.messages[threadId] = nextHistory;
       // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
       delete snapshot.compactState[threadId];
+      // info 记忆抽取基线漂移修复：extractedAt 钳到截断后长度（差值变负会长期抑制抽取），
+      // toolCallsSince 按截断后消息重算；hasExtracted 保留防重复抽取
+      const memory = snapshot.memoryState[threadId];
+      if (memory) {
+        snapshot.memoryState[threadId] = {
+          hasExtracted: memory.hasExtracted,
+          extractedAt: Math.min(memory.extractedAt, nextHistory.length),
+          toolCallsSince: countToolCallMarkers(nextHistory),
+        };
+      }
+      // info 重发视作线程活跃：同步 updatedAt 使列表排序前置（对齐 Async replaceFromUserVisibleIndex）
+      const thread = snapshot.threads.find((t) => t.id === threadId);
+      if (thread) {
+        thread.updatedAt = Date.now();
+      }
       writeSnapshot(snapshot);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
