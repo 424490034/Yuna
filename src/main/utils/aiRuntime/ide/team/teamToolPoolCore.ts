@@ -25,9 +25,42 @@ export const READ_ONLY_TOOL_NAMES = new Set([
 const TEAM_COMM_TOOLS = new Set(['request_from_peer', 'escalate_to_lead']);
 
 /**
+ * Async 工具名 → 本项目工具名映射（预设/旧配置沿用 Async 名域：
+ * Read/Glob/Grep/LSP/Write/Edit/Bash 等；双向兼容，原名命中的场景不受影响）
+ */
+const TOOL_NAME_ALIASES: Record<string, string> = {
+  Read: 'read_file',
+  Glob: 'glob',
+  Grep: 'grep',
+  LSP: 'lsp_diagnostics',
+  Write: 'write_file',
+  Edit: 'edit_file',
+  Bash: 'run_command',
+  Terminal: 'terminal',
+  WebSearch: 'web__search',
+  WebFetch: 'web__fetch',
+};
+
+/**
+ * 白名单别名展开：每个条目同时保留原名与映射名（未知名原样保留，
+ * 由调用方按实际工具集求交集时自然过滤）
+ */
+function expandAllowedToolAliases(allowed: string[]): string[] {
+  const out: string[] = [];
+  for (const name of allowed) {
+    out.push(name);
+    const mapped = TOOL_NAME_ALIASES[name];
+    if (mapped) {
+      out.push(mapped);
+    }
+  }
+  return out;
+}
+
+/**
  * 专家工具池过滤（白名单过滤 + discuss 强制只读）
  * @param toolNames 基础工具集全部工具名
- * @param allowedTools 专家白名单（缺省/空 = 全量）
+ * @param allowedTools 专家白名单（缺省/空 = 全量；兼容 Async 名域别名）
  * @param taskKind 任务类型（discuss 强制只读子集）
  */
 export function buildSpecialistToolNames(
@@ -35,7 +68,9 @@ export function buildSpecialistToolNames(
   allowedTools: string[] | undefined,
   taskKind: 'discuss' | 'deliver' = 'deliver',
 ): string[] {
-  const allow = allowedTools?.length ? new Set(allowedTools) : null;
+  const allow = allowedTools?.length
+    ? new Set(expandAllowedToolAliases(allowedTools))
+    : null;
   let filtered = allow ? toolNames.filter((n) => allow.has(n)) : [...toolNames];
   if (taskKind === 'discuss') {
     filtered = filtered.filter((n) => READ_ONLY_TOOL_NAMES.has(n));

@@ -41,7 +41,7 @@ import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
 import { extractStepUsage } from '../../core/usageObserver';
-import { withIdleTimeout } from '../../core/chatStreamAdapter';
+import { adaptChatStream } from '../../core/chatStreamAdapter';
 import { recordUsageEvent } from '../chat/usageStatsService';
 import {
   resolveSubStreamIdleTimeoutMs,
@@ -252,6 +252,9 @@ const MAX_REVISION_ROUNDS = 3;
 /** 独立重规划预算（escalation/评审各 2 次） */
 const TEAM_REPLAN_BUDGET = 2;
 
+/** 非流式 completion 请求超时（对齐 Async 请求头超时；防挂起阻塞团队状态机） */
+const COMPLETION_TIMEOUT_MS = 600_000;
+
 /** 专家执行最大工具步数（默认值；设置域 maxToolRounds 可覆盖） */
 const EXPERT_MAX_STEPS = 25;
 
@@ -281,7 +284,7 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
 
 /**
  * 解析专家工具步数预算：设置域 maxToolRounds > 默认 25
- * 采用「宽预算 + 自然收束」语义（默认不限轮次）；预算内未完成由收尾调用兜底
+ * 采用「宽预算 + 自然收束」语义（设置域 maxToolRounds 可覆盖，默认 25）；预算内未完成由收尾调用兜底
  */
 function resolveExpertMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
@@ -515,11 +518,25 @@ async function runLeadPlanningWithClarification(
     { role: 'user', content: basePrompt },
   ];
   const planSystem = buildLeadPlanSystem(ctx.settings.experts ?? []);
+  // info 规划只读探查工具（对齐 Async buildPlannerToolPool）：lead 拆任务前可读工作区核实现状
+  const readOnlyTools: Record<string, unknown> = {};
+  try {
+    const fullTools = await buildIdeToolSet(ctx.workspaceRoot, ctx.record.threadId);
+    for (const name of ['read_file', 'glob', 'grep', 'memory_read']) {
+      if (fullTools[name]) {
+        readOnlyTools[name] = fullTools[name];
+      }
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-team] 规划只读工具构建失败（跳过）: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   const maxQuestions = 2;
   for (let round = 0; round <= maxQuestions; round += 1) {
     const isFinalRound = round === maxQuestions;
-    // info 最终轮移除提问工具，强制产出计划 JSON
-    const planToolSet: Record<string, unknown> = {};
+    // info 每轮工具集：只读探查 + （非最终轮）澄清提问；最终轮保留只读、移除提问强制产出计划
+    const planToolSet: Record<string, unknown> = { ...readOnlyTools };
     if (!isFinalRound) {
       planToolSet['ask_plan_question'] = aiTool({
         description:
@@ -569,7 +586,11 @@ async function runLeadPlanningWithClarification(
         messages,
         tools: planToolSet as ToolSet,
         stopWhen: stepCountIs(6),
-        abortSignal: ctx.controller.signal,
+        // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
+        abortSignal: AbortSignal.any([
+          ctx.controller.signal,
+          AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+        ]),
         // info 团队模式采样温度（team=0.4）
         temperature: temperatureForIdeComposerMode('team'),
         ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
@@ -609,6 +630,8 @@ async function runLeadPlanningWithClarification(
 
 /**
  * 单轮非流式专家生成（lead 计划/评审/汇总用；工具集可用）
+ * @param allowedTools 工具白名单（评审等角色限定工具面；缺省/空 = 全量）
+ * @param opts.zeroTools 为 true 时不挂任何工具（lead 汇总零工具语义）
  * @returns 生成文本；中止/失败返回 null
  */
 async function runExpertCompletion(
@@ -616,8 +639,8 @@ async function runExpertCompletion(
   expert: IdeTeamExpert,
   system: string,
   prompt: string,
-  /** 工具白名单（评审等角色限定工具面；缺省/空 = 全量） */
   allowedTools?: string[],
+  opts?: { zeroTools?: boolean },
 ): Promise<string | null> {
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
@@ -627,26 +650,39 @@ async function runExpertCompletion(
     return null;
   }
   try {
-    const fullTools: ToolSet = await buildIdeToolSet(
-      ctx.workspaceRoot,
-      ctx.record.threadId,
-      // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）
-      buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal),
-    );
-    // info 角色白名单裁剪（与专家任务同语义：空白名单全量 + 通信工具补回）
-    const allowedNames = buildSpecialistToolNames(Object.keys(fullTools), allowedTools);
-    const tools: ToolSet = Object.fromEntries(
-      Object.entries(fullTools).filter(([name]) => allowedNames.includes(name)),
-    );
+    // info 非流式请求超时兜底（600s，对齐 Async 请求头超时）：挂起不再阻塞整个团队状态机
+    const timeoutSignal = AbortSignal.any([
+      ctx.controller.signal,
+      AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+    ]);
+    let tools: ToolSet | undefined;
+    if (!opts?.zeroTools) {
+      const fullTools: ToolSet = await buildIdeToolSet(
+        ctx.workspaceRoot,
+        ctx.record.threadId,
+        // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）
+        buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal),
+      );
+      // info 角色白名单裁剪（与专家任务同语义：空白名单全量 + 通信工具补回）
+      const allowedNames = buildSpecialistToolNames(Object.keys(fullTools), allowedTools);
+      tools = Object.fromEntries(
+        Object.entries(fullTools).filter(([name]) => allowedNames.includes(name)),
+      );
+      // info 非 lead 的 completion 链路补注册升级上报（对齐 Async force-add：评审/汇总亦可 escalate）
+      const lead = resolveLead(ctx.settings);
+      if (lead && lead.id !== expert.id && !tools['escalate_to_lead']) {
+        await registerEscalateTool(tools as Record<string, unknown>, ctx, expert, 'completion');
+      }
+    }
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     const result = await generateText({
       model: createLanguageModel(resolution.config),
       system,
       prompt,
-      tools,
+      ...(tools ? { tools } : {}),
       stopWhen: stepCountIs(3),
-      abortSignal: ctx.controller.signal,
+      abortSignal: timeoutSignal,
       // info 团队模式采样温度（team=0.4）
       temperature: temperatureForIdeComposerMode('team'),
       ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
@@ -656,14 +692,22 @@ async function runExpertCompletion(
     });
     // info 预算内停在 tool-calls 且无文本：追加无工具收尾调用，强制产出结论文本（与专家任务收尾同语义）
     if (result.finishReason === 'tool-calls' && !result.text.trim() && !ctx.controller.signal.aborted) {
+      // info 工具轨迹注入：收尾基于已执行的工具调用而非凭空推断
+      const toolTrace = (result.steps ?? [])
+        .flatMap((step) => (step.toolCalls ?? []).map((c) => c.toolName))
+        .filter(Boolean);
       const wrapUp = await generateText({
         model: createLanguageModel(resolution.config),
         system,
         prompt:
           '你的工具调用步数已用完，且尚未输出任何文本结论。请基于以上已完成的工作，立即输出最终结论文本。\n' +
           '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n\n' +
+          (toolTrace.length > 0 ? `【已执行的工具调用】${[...new Set(toolTrace)].join(', ')}\n\n` : '') +
           `【原始问题回顾】${prompt.slice(0, 1500)}`,
-        abortSignal: ctx.controller.signal,
+        abortSignal: AbortSignal.any([
+          ctx.controller.signal,
+          AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+        ]),
         temperature: temperatureForIdeComposerMode('team'),
         ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
         ...(resolution.maxOutputTokens
@@ -688,6 +732,101 @@ async function runExpertCompletion(
 }
 
 /**
+ * 注册升级上报工具（escalate_to_lead；无 lead 或专家即 lead 时不注册）
+ * 独立拆分供 completion 链路（评审/汇总）补注册使用
+ * @param tools 工具集（原地追加）
+ * @param ctx 编排器运行上下文
+ * @param expert 当前执行专家
+ * @param taskId 当前任务 id（升级记录定位；completion 链路传 'completion'）
+ */
+async function registerEscalateTool(
+  tools: Record<string, unknown>,
+  ctx: TeamRuntimeContext,
+  expert: IdeTeamExpert,
+  taskId: string,
+): Promise<void> {
+  const lead = resolveLead(ctx.settings);
+  if (!lead || lead.id === expert.id) {
+    return;
+  }
+  tools['escalate_to_lead'] = aiTool({
+    description:
+      'Escalate a blocker that prevents your task from continuing safely to the Team Lead. ' +
+      'Use it only after you have tried reasonable alternatives yourself.',
+    inputSchema: z.object({
+      reason: z.string().min(1).describe('Why the current task cannot continue safely'),
+      proposedChange: z
+        .string()
+        .min(1)
+        .describe('Suggested adjustment for the planner to consider'),
+      blockingEvidence: z
+        .array(z.string())
+        .optional()
+        .describe('Concrete evidence such as file paths, missing symbols, or conflicting outputs'),
+    }),
+    execute: async (input: {
+      reason: string;
+      proposedChange: string;
+      blockingEvidence?: string[];
+    }): Promise<string> => {
+      const reason = String(input.reason ?? '').trim();
+      const proposedChange = String(input.proposedChange ?? '').trim();
+      if (!reason || !proposedChange) {
+        return 'error: escalate_to_lead requires both reason and proposedChange.';
+      }
+      // info 阻塞证据归一（宽松字段读取与去空）
+      const evidence = Array.isArray(input.blockingEvidence)
+        ? input.blockingEvidence.map((v) => String(v ?? '').trim()).filter(Boolean)
+        : [];
+      // info 记录结构化升级（当批边界驱动即时重规划闭环）
+      const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
+      ctx.escalations.push({
+        taskId,
+        expertName: expert.name,
+        roleType: expert.roleType,
+        taskDescription: currentTask?.description ?? '',
+        escalation: { reason, proposedChange, blockingEvidence: evidence },
+      });
+      // info 升级实时可观测：进度事件即时透出（不再等到重规划卡片）
+      pushTeamEvent(ctx, {
+        type: 'team_expert_progress',
+        taskId,
+        expertId: expert.id,
+        message: `已升级至 Team Lead：${reason.slice(0, 120)}`,
+        teamRoleScope: buildRoleScope(expert, taskId, 'specialist'),
+      });
+      aiLogger.info(
+        `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
+      );
+      const answer = await completionFn(ctx, expert, lead, reason, proposedChange, evidence);
+      return formatPeerAnswer(answer, lead.name);
+    },
+  });
+}
+
+/** lead 裁决应答（升级上报后同步 completion 直答） */
+function completionFn(
+  ctx: TeamRuntimeContext,
+  expert: IdeTeamExpert,
+  lead: IdeTeamExpert,
+  reason: string,
+  proposedChange: string,
+  evidence: string[],
+): Promise<string | null> {
+  return runExpertCompletion(
+    ctx,
+    lead,
+    buildExpertSystemPrompt(lead),
+    buildEscalateAnswerPrompt({
+      fromExpertName: expert.name,
+      blocker: reason,
+      question: proposedChange,
+      context: evidence.length > 0 ? evidence.join('; ') : '',
+    }),
+  );
+}
+
+/**
  * 注册专家间通信工具（request_from_peer / escalate_to_lead；同步 completion 直答语义）
  * @param tools 专家执行工具集（原地追加）
  * @param ctx 编排器运行上下文
@@ -700,7 +839,6 @@ async function registerPeerCommunicationTools(
   expert: IdeTeamExpert,
   taskId: string,
 ): Promise<void> {
-  const lead = resolveLead(ctx.settings);
   const peers = (ctx.settings.experts ?? []).filter(
     (e) => e.id !== expert.id && e.enabled !== false,
   );
@@ -751,70 +889,8 @@ async function registerPeerCommunicationTools(
     },
   });
 
-  // info lead 升级：阻塞/需要决策时上报 lead 裁决（无 lead 时不注册）
-  if (lead && lead.id !== expert.id) {
-    tools['escalate_to_lead'] = aiTool({
-      description:
-        'Escalate a blocker that prevents your task from continuing safely to the Team Lead. ' +
-        'Use it only after you have tried reasonable alternatives yourself.',
-      inputSchema: z.object({
-        reason: z.string().min(1).describe('Why the current task cannot continue safely'),
-        proposedChange: z
-          .string()
-          .min(1)
-          .describe('Suggested adjustment for the planner to consider'),
-        blockingEvidence: z
-          .array(z.string())
-          .optional()
-          .describe('Concrete evidence such as file paths, missing symbols, or conflicting outputs'),
-      }),
-      execute: async (input: {
-        reason: string;
-        proposedChange: string;
-        blockingEvidence?: string[];
-      }): Promise<string> => {
-        const reason = String(input.reason ?? '').trim();
-        const proposedChange = String(input.proposedChange ?? '').trim();
-        if (!reason || !proposedChange) {
-          return 'error: escalate_to_lead requires both reason and proposedChange.';
-        }
-        // info 阻塞证据归一（宽松字段读取与去空）
-        const evidence = Array.isArray(input.blockingEvidence)
-          ? input.blockingEvidence.map((v) => String(v ?? '').trim()).filter(Boolean)
-          : [];
-        // info 记录结构化升级（当批边界驱动即时重规划闭环）
-        const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
-        ctx.escalations.push({
-          taskId,
-          expertName: expert.name,
-          roleType: expert.roleType,
-          taskDescription: currentTask?.description ?? '',
-          escalation: { reason, proposedChange, blockingEvidence: evidence },
-        });
-        // info 升级实时可观测：进度事件即时透出（不再等到重规划卡片）
-        pushTeamEvent(ctx, {
-          type: 'team_expert_progress',
-          taskId,
-          expertId: expert.id,
-          message: `已升级至 Team Lead：${reason.slice(0, 120)}`,
-          teamRoleScope: buildRoleScope(expert, taskId, 'specialist'),
-        });
-        aiLogger.info(
-          `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
-        );
-        const answer = await completion(
-          lead,
-          buildEscalateAnswerPrompt({
-            fromExpertName: expert.name,
-            blocker: reason,
-            question: proposedChange,
-            context: evidence.length > 0 ? evidence.join('; ') : '',
-          }),
-        );
-        return formatPeerAnswer(answer, lead.name);
-      },
-    });
-  }
+  // info lead 升级：阻塞/需要决策时上报 lead 裁决（无 lead 时不注册；实现见 registerEscalateTool）
+  await registerEscalateTool(tools, ctx, expert, taskId);
 }
 
 /**
@@ -833,6 +909,8 @@ async function runExpertTask(
   });
   task.status = 'in_progress';
   persistRecord(ctx.record);
+  // info 升级检测基线：任务执行期间 escalate_to_lead 追加记录即视为升级（Async 升级即失败语义）
+  const escalationMark = ctx.escalations.length;
 
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
@@ -943,14 +1021,19 @@ async function runExpertTask(
     // info 流式增量转发（adaptChatStream 归一事件；textAcc 累加正文）
     // info 细粒度事件带 teamRoleScope 推送（渲染层 mutateRoleWorkflowPayload 逐条消费进专家工作流 UI）
     const textAcc = { text: '' };
-    const { adaptChatStream } = await import('../../core/chatStreamAdapter');
-    const events = adaptChatStream(streamResult, { signal: ctx.controller.signal }, textAcc);
-    // info 空闲 watchdog：防 Provider 僵死导致任务永久 running（与 ideChatService 子代理同语义）
-    for await (const evt of withIdleTimeout(
-      events,
-      resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
-      ctx.controller.signal,
-    )) {
+    // info 内层 idle 直传设置域值（默认 300s），消除 adaptChatStream 内置 120s 短看门狗遮蔽；
+    // info 不再叠加外层 withIdleTimeout 双层包裹（审批等待期有 agentId 120s 兜底，短于 idle 不相撞）
+    const events = adaptChatStream(
+      streamResult,
+      {
+        signal: ctx.controller.signal,
+        idleTimeoutMs: resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
+      },
+      textAcc,
+    );
+    // info 工具调用轨迹收集（wrap-up 注入已执行工具，收尾不凭空推断）
+    const toolTraceAcc: string[] = [];
+    for await (const evt of events) {
       if (evt.type === 'text-delta') {
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'delta',
@@ -1000,6 +1083,7 @@ async function runExpertTask(
           ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
           teamRoleScope: scope,
         });
+        toolTraceAcc.push(evt.toolName);
       } else if (evt.type === 'tool-error') {
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'tool_result',
@@ -1010,6 +1094,7 @@ async function runExpertTask(
           ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
           teamRoleScope: scope,
         });
+        toolTraceAcc.push(evt.toolName);
       } else if (evt.type === 'error') {
         throw new Error(evt.message);
       }
@@ -1070,6 +1155,9 @@ async function runExpertTask(
           prompt:
             `你的工具调用步数已用完。请基于以上已完成的工作，立即输出本次任务的最终结论/交付文本。\n` +
             `要求：不要再提及"需要进一步探查"；未完成的部分明确说明现状与阻塞；直接给出可用的结论。\n\n` +
+            (toolTraceAcc.length > 0
+              ? `【已执行的工具调用】${[...new Set(toolTraceAcc)].join(', ')}\n\n`
+              : '') +
             `【任务回顾】${task.description}`,
           abortSignal: ctx.controller.signal,
           temperature: temperatureForIdeComposerMode('team'),
@@ -1096,6 +1184,23 @@ async function runExpertTask(
     }
 
     result = result || '（无输出）';
+    // info 升级即失败语义（对齐 Async）：升级任务不判完成、不发射成功 done，
+    // 状态回 pending 并保留探查产出，由当批重规划决定重跑/移除/兜底 revision
+    if (ctx.escalations.length > escalationMark) {
+      task.status = 'pending';
+      task.result =
+        `${result}\n\n---\n\n【已升级上报 Team Lead，等待重规划处置】`.trim();
+      persistRecord(ctx.record);
+      pushTeamEvent(ctx, {
+        type: 'team_expert_done',
+        taskId: task.id,
+        expertId: expert.id,
+        success: false,
+        status: 'pending',
+        result: task.result,
+      });
+      return result;
+    }
     task.status = 'completed';
     task.result = result;
     // info 专家完整输出归档（恢复链路详情面板重建 workflow 用）
@@ -1417,6 +1522,8 @@ async function runLeadRevision(
     removedTaskIds: diff.removedTaskIds,
     keptTaskIds: diff.keptTaskIds,
   });
+  // info 重规划成功同步刷新计划摘要（渲染层 planSummary/leaderMessage 实时跟随修订）
+  pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
   return true;
 }
 
@@ -1616,38 +1723,54 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
           batchFailedCount += 1;
           return;
         }
-        // info 升级检测：任务执行前后升级记录数对比（工具 execute 期间追加即视为升级）
+        // info 升级检测（竞态安全）：并发批内按 taskId 精确匹配本任务新增的升级记录
         const escalationMark = ctx.escalations.length;
         const ok = await runExpertTask(ctx, task, expert);
-        if (ctx.escalations.length > escalationMark) {
+        const escalated = ctx.escalations
+          .slice(escalationMark)
+          .some((r) => r.taskId === task.id);
+        if (escalated) {
           escalatedInBatch.push(task);
         }
-        if (ok === null && task.status === 'failed') {
+        // info 升级任务按失败语义计入批次失败（对齐 Async success:false）
+        if (escalated || (ok === null && task.status === 'failed')) {
           batchFailedCount += 1;
         }
       }),
     );
     // info 当批边界即时重规划（不等整批 DAG 跑完）：升级 + 剩余 pending 一起作为修订输入
     if (escalatedInBatch.length > 0 && !ctx.controller.signal.aborted) {
+      // info 升级即失败语义：升级任务回 pending（探查产出已保留），由重规划决定重跑/移除/兜底
+      for (const task of escalatedInBatch) {
+        if (task.status !== 'pending') {
+          task.status = 'pending';
+        }
+      }
+      persistRecord(ctx.record);
       const replanned = await runEscalationReplan(ctx, lead);
       if (replanned) {
-        // info 任务表已按修订计划重建，回到循环头重算就绪集继续调度
+        // info 任务表已按修订计划重建；重置熔断计数（对齐 Async 重规划成功清零语义）
+        consecutiveFailedBatches = 0;
         continue;
       }
       // info 兜底（重规划失败/预算耗尽）：升级任务标 revision 终态（渲染层 amber 徽章可观测）
       const note =
         'Escalation could not trigger a replan (budget exhausted or replan failed). Kept for lead synthesis.';
       for (const task of escalatedInBatch) {
-        task.status = 'revision';
-        task.result = task.result ? `${task.result}\n\n---\n\n${note}` : note;
-        pushTeamEvent(ctx, {
-          type: 'team_expert_done',
-          taskId: task.id,
-          expertId: task.expertId,
-          success: false,
-          status: 'revision',
-          result: note,
-        });
+        if (task.status === 'pending') {
+          task.status = 'revision';
+          task.result = task.result
+            ? `${task.result}\n\n---\n\n${note}`
+            : note;
+          pushTeamEvent(ctx, {
+            type: 'team_expert_done',
+            taskId: task.id,
+            expertId: task.expertId,
+            success: false,
+            status: 'revision',
+            result: task.result,
+          });
+        }
       }
       persistRecord(ctx.record);
       aiLogger.warn(
@@ -1722,8 +1845,11 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
       reviewer.allowedTools,
     );
-    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
-    const failedCount = tasks.filter((t) => t.status === 'failed').length;
+    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed/revision 任务兜底
+    // info revision（升级兜底终态）存在时必然 revision_needed（对齐 Async review 兜底判定）
+    const failedCount = tasks.filter(
+      (t) => t.status === 'failed' || t.status === 'revision',
+    ).length;
     const needsRevision =
       parseReviewVerdict(review ?? '') === 'revision_needed' || failedCount > 0;
     // info 评审结果落库（恢复链路快照下发）
@@ -1799,6 +1925,9 @@ async function runLeadSynthesis(
         : []),
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
     ].join('\n'),
+    // info lead 汇总零工具（对齐 Async toolPoolOverride:[]：汇总纯文本产出，不再执行命令）
+    undefined,
+    { zeroTools: true },
   );
   const finalText = synthesis?.trim() || '团队任务已完成。';
   // info 最终总结落库（恢复链路快照下发）
@@ -1827,7 +1956,9 @@ async function runTailPhases(
   if (ctx.controller.signal.aborted) return;
   // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且评审重规划预算未耗尽时重规划并重跑尾段
   const lastReview = reviewResults[reviewResults.length - 1] ?? '';
-  const hasFailedTasks = ctx.record.tasks.some((t) => t.status === 'failed');
+  const hasFailedTasks = ctx.record.tasks.some(
+    (t) => t.status === 'failed' || t.status === 'revision',
+  );
   if (
     (parseReviewVerdict(lastReview) === 'revision_needed' || hasFailedTasks) &&
     ctx.reviewReplanBudget > 0

@@ -1276,6 +1276,7 @@ function resolveToolGateDecision(
     },
   };
   // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
+  // info allow 在 ask_every_time 档不直接放行（对齐 Async：allow 压不过全局每次询问）
   const perm = resolveToolPermissionFromRules(
     call,
     safety.toolPermissionRules,
@@ -1284,7 +1285,7 @@ function resolveToolGateDecision(
   if (perm === 'deny') {
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
   }
-  if (perm === 'allow') {
+  if (perm === 'allow' && safety.shellPermissionMode !== 'ask_every_time') {
     return { action: 'pass' };
   }
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
@@ -1465,14 +1466,30 @@ export async function buildIdeToolSet(
         path?: string;
       }): Promise<string> => {
         // info 点开头目录纳入枚举（对齐 Async glob 忽略语义），枚举上限放宽至 20000
+        // info 忽略集对齐 Async GLOB_IGNORE_DIR_NAMES（dist/out 等构建产物目录可被 glob 命中）
         const files = listWorkspaceRelativeFiles(workspaceRoot, 20000, {
           includeDotDirs: true,
+          ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
         });
         // info 可选子目录限定：模式拼接子目录前缀（与 Async 语义一致，相对搜索根匹配）
-        const scopeDir = (input.path ?? '')
-          .trim()
-          .replace(/\\/g, '/')
-          .replace(/\/+$/, '');
+        // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
+        let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
+        if (scopeDir) {
+          if (path.isAbsolute(scopeDir)) {
+            const resolvedScope = path.resolve(scopeDir);
+            const rootAbs = path.resolve(workspaceRoot ?? '.');
+            if (
+              !resolvedScope.startsWith(rootAbs + path.sep) &&
+              resolvedScope !== rootAbs
+            ) {
+              return `error: path is outside the workspace (${scopeDir})`;
+            }
+            scopeDir = path
+              .relative(rootAbs, resolvedScope)
+              .replace(/\\/g, '/');
+          }
+          scopeDir = scopeDir.replace(/^\.\//, '').replace(/\/+$/, '');
+        }
         const effectivePattern = scopeDir
           ? `${scopeDir}/${input.pattern}`
           : input.pattern;
@@ -1973,10 +1990,10 @@ export async function buildIdeToolSet(
               if (!data) {
                 return 'error: data is required (include \\r or \\n to submit)';
               }
-              // info 写入即向 pty 提交按键（可能执行命令），挂审批门（规则未放行时恒确认）
+              // info 写入即向 pty 提交按键（可能执行任意命令，多行按键流无法可靠过安全白名单），恒确认
               const writeGateError = await gateTerminal(
                 'write',
-                data,
+                undefined,
                 '用户未批准此次终端写入。',
               );
               if (writeGateError) {
@@ -3131,6 +3148,8 @@ export async function buildIdeToolSet(
                 'TaskOutput',
                 'TaskStop',
                 'run_command',
+                // info terminal 与 run_command 双轨同剥：三档 always 档下无门可绕过子代理审批隔离
+                'terminal',
                 'TodoWrite',
                 'request_user_input',
                 'ask_plan_question',
@@ -3163,6 +3182,21 @@ export async function buildIdeToolSet(
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
+                // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
+                // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
+                temperature: temperatureForIdeComposerMode('agent'),
+                ...(() => {
+                  const thinking = buildIdeThinkingProviderOptions(
+                    resolution.thinkingLevel,
+                    resolution.config.apiProtocol,
+                    resolution.config.modelId,
+                    resolution.maxOutputTokens,
+                  );
+                  return thinking ? { providerOptions: thinking } : {};
+                })(),
+                ...(resolution.maxOutputTokens
+                  ? { maxOutputTokens: resolution.maxOutputTokens }
+                  : {}),
               });
               // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
@@ -4538,9 +4572,11 @@ export async function runIdeChatTurn(
   const hasNonce = streamNonce !== undefined;
   // info 流超时 watchdog（作用域提升：异常路径也需 stop 清理计时器）
   // info 超时配置三级来源：env（部署级覆盖）> 设置域 streamIdleTimeoutMs/roundHardTimeoutMs > 默认值
-  const timeoutManager = createStreamTimeoutManager(
-    resolveStreamTimeoutConfig(readAgentSettingsSnapshot()),
-    () => controller.abort(),
+  const streamTimeoutConfig = resolveStreamTimeoutConfig(
+    readAgentSettingsSnapshot(),
+  );
+  const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () =>
+    controller.abort(),
   );
 
   try {
@@ -4665,7 +4701,7 @@ export async function runIdeChatTurn(
       options.discoveredTools,
       options.onDiscoverTools,
     );
-    // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令），与 modePrompts 语义一致
+    // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致
     if (options.mode === 'plan') {
       const planToolSet = tools as Record<string, unknown>;
       for (const writeTool of [
@@ -4673,6 +4709,7 @@ export async function runIdeChatTurn(
         'edit_file',
         'TodoWrite',
         'run_command',
+        'terminal',
         'TaskCreate',
         'TaskList',
         'TaskGet',
@@ -4747,7 +4784,13 @@ export async function runIdeChatTurn(
     timeoutManager.start();
     const events = adaptChatStream(
       streamResult,
-      { signal: controller.signal },
+      {
+        signal: controller.signal,
+        // info 内层 idle 与 timeoutManager 同源（默认 900s），消除内置 120s 短看门狗对三级配置的遮蔽
+        idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
+          ? streamTimeoutConfig.idleMs
+          : 0,
+      },
       textAcc,
     );
 
@@ -4956,7 +4999,13 @@ export async function runIdeChatTurn(
       allStreamResults.push(streamResult);
       const contEvents = adaptChatStream(
         streamResult,
-        { signal: controller.signal },
+        {
+          signal: controller.signal,
+          // info 续写轮内层 idle 同源（与首轮流一致，消除内置 120s 遮蔽）
+          idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
+            ? streamTimeoutConfig.idleMs
+            : 0,
+        },
         textAcc,
       );
       for await (const evt of contEvents) {

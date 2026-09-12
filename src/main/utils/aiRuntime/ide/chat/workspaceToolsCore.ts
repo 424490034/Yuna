@@ -122,7 +122,7 @@ function globSegmentToRegExp(seg: string): string {
   return re;
 }
 
-/** 单个 glob 模式（已展开花括号）→ 完整正则（** 跨目录折叠边界斜杠） */
+/** 单个 glob 模式（已展开花括号）→ 完整正则（** 跨目录折叠边界斜杠；尾部 ** 匹配目录下任意文件） */
 function globPatternToRegExp(pattern: string): RegExp | null {
   const segs = pattern.split('/');
   let re = '';
@@ -131,8 +131,9 @@ function globPatternToRegExp(pattern: string): RegExp | null {
     if (seg === '**') {
       // info '**' 吞并相邻斜杠：a/**/b 等价 a/b、a/x/b、a/x/y/b
       re += '(?:[^/]+/)*';
-      if (i === segs.length - 1 && re.endsWith('/')) {
-        re = re.slice(0, -1);
+      // info 尾部 '**'：匹配目录下零或多层的任意文件（src/** 等价 src/**/*）
+      if (i === segs.length - 1) {
+        re += '[^/]+';
       }
       continue;
     }

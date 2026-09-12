@@ -40,6 +40,14 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(matchGlobPattern('src/x.ts', 'src/?.ts')).toBe(true);
   });
 
+  it('matchGlobPattern 尾部 ** 匹配目录下任意文件（minimatch 语义）', () => {
+    expect(matchGlobPattern('src/a.ts', 'src/**')).toBe(true);
+    expect(matchGlobPattern('src/a/b/c.ts', 'src/**')).toBe(true);
+    expect(matchGlobPattern('other/a.ts', 'src/**')).toBe(false);
+    expect(matchGlobPattern('any/deep/file.md', '**')).toBe(true);
+    expect(matchGlobPattern('file.md', '**')).toBe(true);
+  });
+
   it('matchGlobPattern 支持花括号交替与字符类', () => {
     expect(matchGlobPattern('src/a.ts', 'src/{a,b}.ts')).toBe(true);
     expect(matchGlobPattern('src/b.ts', 'src/{a,b}.ts')).toBe(true);

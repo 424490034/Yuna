@@ -125,24 +125,27 @@ export function expandUserTextWithWorkspaceFiles(
 
 /**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
- * @param opts includeDotDirs 时纳入点开头目录（glob 工具对齐 Async 忽略语义；.git 等仍在 SKIP_DIRS 排除）
+ * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
+ *   （glob 工具传 Async 对齐集：仅 .git/node_modules/.hg/.svn/.jj）
  */
 export function listWorkspaceRelativeFiles(
   root: string,
   maxFiles = 5000,
-  opts?: { includeDotDirs?: boolean },
+  opts?: { includeDotDirs?: boolean; ignoreDirs?: string[] },
 ): string[] {
-  const SKIP_DIRS = new Set([
-    'node_modules',
-    '.git',
-    'dist',
-    'out',
-    'build',
-    '.next',
-    '.turbo',
-    'coverage',
-    '.cache',
-  ]);
+  const SKIP_DIRS = new Set(
+    opts?.ignoreDirs ?? [
+      'node_modules',
+      '.git',
+      'dist',
+      'out',
+      'build',
+      '.next',
+      '.turbo',
+      'coverage',
+      '.cache',
+    ],
+  );
   const out: string[] = [];
   const walk = (dir: string, prefix: string): void => {
     if (out.length >= maxFiles) {
