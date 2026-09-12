@@ -50,7 +50,8 @@ async function selectByLlm(
         '你是记忆检索器。根据用户当前查询，从记忆文件清单中选出最相关的文件名（最多 5 个）。\n' +
         '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。没有相关文件时输出 {"files": []}。禁止其他文本。',
       prompt: `【当前查询】\n${input.query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
-      maxOutputTokens: 300,
+      // info 输出预算对齐 Async findRelevantMemories（256）
+      maxOutputTokens: 256,
       // info 检索任务确定性输出（对齐 Async temp 0）
       temperature: 0,
       abortSignal: AbortSignal.timeout(LLM_SELECT_TIMEOUT_MS),

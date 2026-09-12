@@ -128,3 +128,39 @@ export function buildIdeThinkingProviderOptions(
   // info OpenAI 兼容/Responses：native 模型从 providerOptions.openai.reasoningEffort 读取请求级力度
   return { openai: { reasoningEffort: LEVEL_TO_OPENAI_EFFORT[level] } };
 }
+
+/**
+ * Anthropic 开启思考时的请求参数联动约束（对齐 Async anthropicEffectiveTemperature/MaxTokens）：
+ * 温度强制 1（thinking 与采样温度互斥，非 1 值官方 API 400）、输出上限须大于 budget_tokens
+ * @returns 条件不满足（off / Claude 4.6/4.7 不注入 thinking）返回 undefined，调用方保持原参数
+ */
+export function resolveAnthropicThinkingConstraints(
+  level: IdeThinkingLevel,
+  modelId: string,
+  maxOutputTokens: number | undefined,
+): { temperature: 1; maxOutputTokens?: number } | undefined {
+  if (level === 'off') {
+    return undefined;
+  }
+  // info 4.6/4.7 不注入 thinking（见 buildIdeThinkingProviderOptions），无需联动
+  if (
+    isClaude46SeriesModel({ id: modelId }) ||
+    isClaude47SeriesModel({ id: modelId })
+  ) {
+    return undefined;
+  }
+  const budget = getThinkingBudget(
+    maxOutputTokens,
+    LEVEL_TO_EFFORT[level],
+    modelId,
+    EFFORT_RATIO,
+    { fallbackOnUnknown: true },
+  );
+  // info budget 未知时仅强制温度；输出上限抬到 budget+1024（给正文输出留最小余量）
+  return {
+    temperature: 1,
+    ...(budget !== undefined
+      ? { maxOutputTokens: Math.max(maxOutputTokens ?? 0, budget + 1024) }
+      : {}),
+  };
+}

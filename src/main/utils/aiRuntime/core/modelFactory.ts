@@ -15,6 +15,7 @@ import type {
 import type { AIAssistantRuntimeConfig } from './types';
 import { createNativeLanguageModel } from './nativeLanguageModel';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
+import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
 import { aiLogger } from '../../logger';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
@@ -75,6 +76,18 @@ function resolveAnthropicBaseUrl(
 // info EmbeddingModel 联合类型
 type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
+// info Anthropic/Google SDK 路径建连重试（对齐 Async withLlmTransportRetry 统一兜底；
+// info native 路径已在 fetchWithTransportRetry 覆盖内，SDK 路径此前仅有 AI SDK 默认 maxReties 且无 Retry-After 感知）
+function createSdkRetryFetch(label: string): typeof fetch {
+  return ((url: string | URL | globalThis.Request, init?: RequestInit) =>
+    fetchWithTransportRetry(
+      label,
+      typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url,
+      init ?? {},
+      fetch,
+    )) as unknown as typeof fetch;
+}
+
 // info 根据 apiProtocol 创建对应的 LanguageModelV3 实例
 // info 策略：专用包优先（如智谱→zhipu-ai-provider），找不到则降级到 OpenAI 兼容包
 // info traceContext 可选 — 当提供时，native model 路径会包装 fetch 生成 http.request span
@@ -119,7 +132,10 @@ export function createLanguageModel(
         apiKey,
         baseURL: resolvedBaseUrl,
         headers,
-        ...(debugFetch ? { fetch: debugFetch } : {}),
+        // info 建连重试兜底（SDK 路径此前无传输层重试）；调试 dump 内层复用同款重试 fetch
+        ...(debugFetch
+          ? { fetch: debugFetch }
+          : { fetch: createSdkRetryFetch('AnthropicSDK') }),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
     }
@@ -129,6 +145,8 @@ export function createLanguageModel(
         apiKey,
         baseURL: baseUrl || undefined,
         headers,
+        // info 建连重试兜底（对齐 native 路径 fetchWithTransportRetry）
+        fetch: createSdkRetryFetch('GeminiSDK'),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }

@@ -6,6 +6,7 @@ import {
 import {
   buildIdeThinkingProviderOptions,
   coerceIdeThinkingLevel,
+  resolveAnthropicThinkingConstraints,
 } from '../chat/thinkingProviderOptionsCore';
 
 describe('chatContinuationCore max_tokens 截断续写纯核心', () => {
@@ -85,6 +86,42 @@ describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
       );
       expect(opts).toBeUndefined();
     }
+  });
+
+  it('resolveAnthropicThinkingConstraints：off 返回 undefined（无联动）', () => {
+    expect(
+      resolveAnthropicThinkingConstraints('off', 'claude-sonnet-4-5', 8192),
+    ).toBeUndefined();
+  });
+
+  it('resolveAnthropicThinkingConstraints：4.6/4.7 返回 undefined（不注入 thinking 无需联动）', () => {
+    expect(
+      resolveAnthropicThinkingConstraints('high', 'claude-sonnet-4-6', 8192),
+    ).toBeUndefined();
+    expect(
+      resolveAnthropicThinkingConstraints('max', 'claude-opus-4-7', 8192),
+    ).toBeUndefined();
+  });
+
+  it('resolveAnthropicThinkingConstraints：开启思考强制温度 1 且输出上限抬到 budget 之上', () => {
+    const c = resolveAnthropicThinkingConstraints(
+      'medium',
+      'claude-sonnet-4-5',
+      8192,
+    );
+    expect(c).toBeDefined();
+    expect(c!.temperature).toBe(1);
+    expect(c!.maxOutputTokens).toBeDefined();
+    // info max_tokens 必须大于 budget_tokens（官方 API 校验），budget 计算与 providerOptions 同源
+    const opts = buildIdeThinkingProviderOptions(
+      'medium',
+      'anthropic-messages',
+      'claude-sonnet-4-5',
+      8192,
+    );
+    const budget = (opts as { anthropic?: { thinking?: { budgetTokens?: number } } })
+      .anthropic?.thinking?.budgetTokens;
+    expect(c!.maxOutputTokens!).toBeGreaterThan(budget!);
   });
 
   it('Gemini 注入 thinkingConfig（thinkingBudget + includeThoughts）', () => {

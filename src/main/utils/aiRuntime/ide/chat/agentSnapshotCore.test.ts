@@ -94,6 +94,53 @@ describe('applyUnifiedDiff', () => {
     const applied = applyUnifiedDiff('完全不同\n的内容', diff);
     expect(applied.ok).toBe(false);
   });
+
+  it('CRLF 基线：LF 域 diff 正常应用且写回还原 CRLF', () => {
+    const previous = 'line1\r\nline2\r\nline3';
+    const diff = ['@@ -1,3 +1,3 @@', ' line1', '-line2', '+line2-changed', ' line3'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('line1\r\nline2-changed\r\nline3');
+  });
+
+  it('CRLF chunk 入口归一：CRLF diff 应用到 CRLF 基线结果正确', () => {
+    const previous = 'alpha\r\nbeta\r\ngamma';
+    const diff = ['@@ -1,3 +1,3 @@', ' alpha', '-beta', '+beta-2', ' gamma'].join('\r\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('alpha\r\nbeta-2\r\ngamma');
+  });
+
+  it('混合行尾基线：含任一 CRLF 即整文件按 CRLF 还原（近似处理）', () => {
+    const previous = 'head\r\nmixed\nline3';
+    const diff = ['@@ -1,3 +1,3 @@', ' head', '-mixed', '+mixed-2', ' line3'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('head\r\nmixed-2\r\nline3');
+  });
+
+  it('CRLF 基线尾部空段伪影：尾部空上下文行不参与校验', () => {
+    const previous = 'only\r\nlines\r\n';
+    const diff = '@@ -1,3 +1,3 @@\r\n only\r\n lines\r\n';
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('only\r\nlines\r\n');
+  });
+
+  it('hunk 重叠：返回 hunk-overlap 防错位应用', () => {
+    const previous = 'a\nb\nc';
+    const diff = [
+      '@@ -3,1 +3,1 @@',
+      '-c',
+      '+c2',
+      '@@ -1,1 +1,1 @@',
+      '-a',
+      '+a2',
+    ].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('hunk-overlap');
+  });
 });
 
 describe('buildPendingPatches', () => {

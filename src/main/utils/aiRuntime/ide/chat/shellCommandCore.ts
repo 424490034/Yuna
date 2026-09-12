@@ -5,6 +5,7 @@
  * 输出封顶（保留尾部）、Windows POSIX shell 探测（Git Bash/MSYS/Cygwin）。
  */
 
+import { spawnSync } from 'node:child_process';
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 
@@ -135,12 +136,12 @@ function maskShellQuotedText(command: string): string {
   return out;
 }
 
-/** 钳制超时到合法区间 */
+/** 钳制超时到合法区间（下限 500ms 对齐 Async commandExecutor，防 timeoutMs=1 误杀正常命令） */
 export function clampCommandTimeout(timeoutMs?: number): number {
   if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return COMMAND_DEFAULT_TIMEOUT_MS;
   }
-  return Math.min(Math.floor(timeoutMs), COMMAND_MAX_TIMEOUT_MS);
+  return Math.max(500, Math.min(Math.floor(timeoutMs), COMMAND_MAX_TIMEOUT_MS));
 }
 
 /**
@@ -194,9 +195,32 @@ export function detectWindowsPosixShell(): string | null {
   return cachedWindowsPosixShell;
 }
 
+/** bash 可执行性探针标记（对齐 Async probeUnixShell：实际执行验证而非仅存在性探测） */
+const BASH_PROBE_MARKER = '__ide_bash_ok__';
+/** bash 探针超时（ms；损坏的 bash.exe 挂起时快速失败） */
+const BASH_PROBE_TIMEOUT_MS = 4000;
+
+/**
+ * bash 运行时探针：执行 `bash -c printf 标记` 验证可正常产出
+ * （仅 existsSync 无法识别损坏的 bash.exe；System32 的 WSL launcher 靠路径剔除）
+ */
+function probeBashExecutable(bashPath: string): boolean {
+  try {
+    const res = spawnSync(bashPath, ['-c', `printf ${BASH_PROBE_MARKER}`], {
+      timeout: BASH_PROBE_TIMEOUT_MS,
+      windowsHide: true,
+      encoding: 'utf-8',
+    });
+    return res.status === 0 && (res.stdout ?? '').includes(BASH_PROBE_MARKER);
+  } catch {
+    return false;
+  }
+}
+
 /** 未缓存探测实现 */
 function detectWindowsPosixShellUncached(): string | null {
-  // info Git for Windows 常见安装路径（bin/bash.exe 可直接 spawn，无需 login shell）
+  // info Git for Windows 常见安装路径（bin/bash.exe 可直接 spawn）
+  // info System32 下的 bash.exe 是 WSL launcher（进入 Linux 子系统执行，环境静默错位），显式剔除
   const candidates = [
     process.env.YUNA_BASH_PATH,
     'C:\\Program Files\\Git\\bin\\bash.exe',
@@ -205,25 +229,29 @@ function detectWindowsPosixShellUncached(): string | null {
     process.env.LOCALAPPDATA
       ? nodePath.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe')
       : null,
-  ].filter((p): p is string => !!p);
+  ].filter(
+    (p): p is string =>
+      !!p && !/\\windows\\system32\\/i.test(p),
+  );
   for (const candidate of candidates) {
     try {
-      if (nodeFs.existsSync(candidate)) {
+      // info 运行时探针验证（损坏的 bash.exe 不采纳）
+      if (nodeFs.existsSync(candidate) && probeBashExecutable(candidate)) {
         return candidate;
       }
     } catch {
       // info 单个候选探测失败继续
     }
   }
-  // info PATH 逐目录查找 bash.exe（覆盖 MSYS/Cygwin 与自定义安装）
+  // info PATH 逐目录查找 bash.exe（覆盖 MSYS/Cygwin 与自定义安装；跳过 System32 WSL launcher）
   const pathDirs = (process.env.PATH ?? '').split(';');
   for (const dir of pathDirs) {
-    if (!dir) {
+    if (!dir || /\\windows\\system32/i.test(dir)) {
       continue;
     }
     try {
       const candidate = nodePath.join(dir, 'bash.exe');
-      if (nodeFs.existsSync(candidate)) {
+      if (nodeFs.existsSync(candidate) && probeBashExecutable(candidate)) {
         return candidate;
       }
     } catch {

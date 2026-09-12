@@ -379,6 +379,11 @@ export function buildChatCompletionsBody(
     stream,
   };
 
+  // info 流式请求显式声明回传 usage（对齐 Async openaiAdapter）：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
+  if (stream) {
+    body.stream_options = { include_usage: true };
+  }
+
   const tools = toOpenAiTools(options.tools);
   if (tools.length > 0) {
     body.tools = tools;
@@ -426,7 +431,12 @@ export function buildChatCompletionsBody(
   }
 
   if (options.maxOutputTokens !== undefined) {
-    body.max_tokens = options.maxOutputTokens;
+    // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens（对齐 Async agentLoop），max_tokens 会被 400 拒绝
+    if (isReasoningModelFixedTemperature(modelId)) {
+      body.max_completion_tokens = options.maxOutputTokens;
+    } else {
+      body.max_tokens = options.maxOutputTokens;
+    }
   }
 
   if (options.stopSequences && options.stopSequences.length > 0) {

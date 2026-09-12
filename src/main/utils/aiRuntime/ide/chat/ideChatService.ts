@@ -207,6 +207,7 @@ import {
 import {
   buildIdeThinkingProviderOptions,
   coerceIdeThinkingLevel,
+  resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
 // info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限
@@ -444,6 +445,9 @@ const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
 
 /** 压缩阈值最小预算（token；窗口再小也至少保留该预算给模型输出历史） */
 const MIN_COMPACT_TOKEN_LIMIT = 2048;
+
+/** 输出上限缺省值（token；对齐 Async modelResolve DEFAULT_MAX_OUTPUT_TOKENS） */
+const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
@@ -983,6 +987,8 @@ export async function generateIdeThreadTitle(
       system: THREAD_TITLE_SYSTEM_PROMPT,
       prompt: buildThreadTitlePrompt(userText, assistantPreview),
       maxOutputTokens: 120,
+      // info 标题生成确定性输出（对齐 Async threadTitle 三协议 temp 0）
+      temperature: 0,
     });
     return parseGeneratedThreadTitle(res.text);
   } catch {
@@ -1604,18 +1610,26 @@ export async function buildIdeToolSet(
         try {
           // info 大小上限检查（2MB 对齐 Async；超出即拒读）
           const stat = await fs.stat(abs);
+          // info 目录显式拒绝（对齐 Async Not a file 文案，底层 EISDIR 报错无指引性）
+          if (!stat.isFile()) {
+            return `error: Not a file: ${normalized}`;
+          }
           if (stat.size > READ_MAX_BYTES) {
             return `error: file too large (${stat.size} bytes > ${READ_MAX_BYTES}); oversized files are not readable as text`;
           }
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           const meta = readTextFileSyncWithMetadata(abs);
-          // info 兼容参数换算：start_line/end_line 优先于 offset/limit
+          // info 兼容参数换算（优先级对齐 Async：offset 缺省时才采用 start_line 别名）
           const offset = Math.max(
             1,
-            Math.floor(input.start_line ?? input.offset ?? 1),
+            Math.floor(input.offset ?? input.start_line ?? 1),
           );
           let limit = input.limit;
-          if (input.start_line !== undefined && input.end_line !== undefined) {
+          if (
+            input.offset === undefined &&
+            input.start_line !== undefined &&
+            input.end_line !== undefined
+          ) {
             limit = Math.max(1, Math.floor(input.end_line) - offset + 1);
           }
           const rendered = renderReadFileWithLineNumbers(
@@ -1628,11 +1642,16 @@ export async function buildIdeToolSet(
             return `error: offset ${offset} is past end of file (${rendered.totalLines} lines total)`;
           }
           const shownEnd = offset - 1 + rendered.text.split('\n').length;
+          // info 满页 header（对齐 Async First N of M lines：首页即截断时前置提示）
+          const header =
+            offset === 1 && rendered.truncated
+              ? `(First ${shownEnd} of ${rendered.totalLines} lines; use offset and limit to paginate.)\n`
+              : '';
           // info 截断 footer 附分页指引（对齐 Async：提示用 offset 继续读取）
           const footer = rendered.truncated
             ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
             : '';
-          return `${rendered.text}${footer}`;
+          return `${header}${rendered.text}${footer}`;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -1648,8 +1667,13 @@ export async function buildIdeToolSet(
           .string()
           .min(1)
           .describe('Workspace-relative image path, e.g. "docs/flow.png"'),
+        // info detail 参数（对齐 Async agentTools：仅支持 original，非法值显式报错防静默误用）
+        detail: z
+          .enum(['original'])
+          .optional()
+          .describe('Detail level (only "original" supported)'),
       }),
-      execute: async (input: { relPath: string }) => {
+      execute: async (input: { relPath: string; detail?: 'original' }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         const rootAbs = path.resolve(workspaceRoot);
@@ -1661,6 +1685,13 @@ export async function buildIdeToolSet(
         }
         try {
           const stat = await fs.stat(abs);
+          // info 目录显式拒绝（stat 在 size 检查前先判文件类型）
+          if (!stat.isFile()) {
+            return `error: Not a file: ${normalized}`;
+          }
+          if (stat.size === 0) {
+            return `error: ${normalized} 是空图片文件（0 字节）`;
+          }
           if (stat.size > VIEW_IMAGE_MAX_BYTES) {
             return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}）`;
           }
@@ -1810,7 +1841,9 @@ export async function buildIdeToolSet(
         multiline: z
           .boolean()
           .optional()
-          .describe('Allow the pattern to match across lines (dotAll)'),
+          .describe(
+            'Allow the pattern to match across lines (dotAll; context flags are ignored in this mode)',
+          ),
       }),
       execute: async (input: {
         pattern: string;
@@ -1886,9 +1919,14 @@ export async function buildIdeToolSet(
             return `error: unknown type "${input.type}"; available: ${Object.keys(GREP_TYPE_EXTENSIONS).join(', ')}`;
           }
         }
-        // info glob 过滤多模式展开（对齐 Async expandUserGlobPatterns）：空格/逗号分隔取并集
+        // info glob 过滤多模式展开（对齐 Async expandUserGlobPatterns）：
+        // info 含花括号的 token 整体保留（花括号内逗号是选择子语法，按逗号拆会得到 `*.{ts`/`tsx}` 非法模式），
+        // info 无花括号的 token 才按空白/逗号拆分
         const globPatterns = (input.glob ?? '')
-          .split(/[\s,]+/)
+          .split(/\s+/)
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .flatMap((p) => (p.includes('{') ? [p] : p.split(/[\s,]+/)))
           .map((p) => p.trim())
           .filter(Boolean);
         const candidates = files.filter((rel) => {
@@ -1927,11 +1965,13 @@ export async function buildIdeToolSet(
         // info 防爆护栏触发标志（files 模式截断后 total 计数不再增长，提示截断防误判已看全）
         let hitsTruncated = false;
         for (const rel of candidates) {
-          // info 防爆护栏（files/count 模式同样生效）：matchedFiles 无上限时全库 JS 读盘可达秒级
+          // info 防爆护栏（files/count/content 三模式均生效）：无上限时全库 JS 读盘可达秒级
+          // info （count 模式护栏作用于命中文件数 countRows，防全量计数读盘无界）
           if (
             (mode !== 'count' && allHits.length >= GREP_MAX_HITS) ||
             (mode === 'files_with_matches' &&
-              matchedFiles.length >= GREP_MAX_HITS)
+              matchedFiles.length >= GREP_MAX_HITS) ||
+            (mode === 'count' && countRows.length >= GREP_MAX_HITS)
           ) {
             hitsTruncated = true;
             break;
@@ -2023,7 +2063,8 @@ export async function buildIdeToolSet(
           hitsTruncated
             ? `\n[showing entries ${offset + 1}-${offset + paged.length} of ${allHits.length}; use offset to paginate]`
             : '';
-        return `${formatGrepHits(paged)}${truncatedNote}${truncateNote}${oversizedNote}`;
+        // info 双提示互斥：防爆截断生效时只展示截断提示，避免再叠加分页 note 冗余
+        return `${formatGrepHits(paged)}${truncatedNote || truncateNote}${oversizedNote}`;
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -2288,9 +2329,15 @@ export async function buildIdeToolSet(
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
         const shellCommand = isWin ? (winBash ?? 'cmd') : 'bash';
+        // info cmd 回退头部声明（对齐 Async「LLM 工具只支持 POSIX」约束的折中）：提示模型注意语法兼容性
+        const shellFallbackNote =
+          isWin && !winBash
+            ? '（当前 shell: cmd，POSIX 语法可能不兼容）\n'
+            : '';
         const shellArgs = isWin
           ? winBash
-            ? ['-c', input.command]
+            ? // info -l login shell（对齐 Async bashProvider）：加载用户 profile，nvm/自定义 PATH 可用
+              ['-lc', input.command]
             : ['/d', '/s', '/c', input.command]
           : ['-c', input.command];
         return new Promise<string>((resolve) => {
@@ -2362,8 +2409,9 @@ export async function buildIdeToolSet(
           };
           const timer = setTimeout(() => {
             killChildTree();
+            // info 超时输出同走编码嗅探解码（对齐 Async commandExecutor：GBK 输出不乱码）
             finish(
-              `${stdoutBuf.toBuffer().toString('utf-8')}\n${stderrBuf.toBuffer().toString('utf-8')}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
+              `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
             );
           }, timeoutMs);
           child.stdout.on('data', (chunk: Buffer) => {
@@ -2378,11 +2426,13 @@ export async function buildIdeToolSet(
           child.on('close', (code) => {
             const output =
               `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
-            finish(
+            // info 非零退出码标记错误语义（对齐 Async isError: exitCode 非 0/非 null），模型可识别失败而非当成功推进
+            const isFailed = code !== 0 && code !== null;
+            const body =
               output.length > 0
                 ? `${output}\n[exit code: ${code ?? 0}]`
-                : `[exit code: ${code ?? 0}]（无输出）`,
-            );
+                : `[exit code: ${code ?? 0}]（无输出）`;
+            finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
           });
         });
       },
@@ -3369,10 +3419,8 @@ export async function buildIdeToolSet(
           } catch {
             /* LSP 未就绪时静默 */
           }
-          // info Created/Updated 区分 + 行数反馈（对齐 Async "Updated/Created X (N lines)"）
-          const lineCount = input.content.length
-            ? input.content.split('\n').length
-            : 0;
+          // info Created/Updated 区分 + 行数反馈（对齐 Async "Updated/Created X (N lines)"；空内容计 1 行）
+          const lineCount = input.content.split('\n').length;
           const verb = previousBuffer ? 'updated' : 'created';
           return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)`;
         },
@@ -4910,9 +4958,10 @@ function buildIdePlatformResolution(
       ...(platform.headers ? { headers: platform.headers } : {}),
     },
     maxOutputTokens:
+      // info 输出上限钳制（对齐 Async modelResolve：缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
-        ? entry.maxOutputTokens
-        : undefined,
+        ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
+        : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
     // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
     contextWindowTokens:
       typeof entry.contextWindowTokens === 'number' &&
@@ -5282,6 +5331,7 @@ async function extractMemoriesAfterTurn(params: {
         .map((m) => `### ${m.role}\n${m.content}`)
         .join('\n\n')
         .slice(0, MEMORY_SOURCE_MAX_CHARS);
+      // info 输出预算有意放宽（Async 为 700）：抽取 prompt 含完整中文正文条目，700 易截断产生畸形 JSON
       const maxOutputTokens = 2048;
       const result = await generateText({
         model: createLanguageModel(params.config),
@@ -5678,6 +5728,16 @@ export async function runIdeChatTurn(
       resolution.config.modelId,
       resolution.maxOutputTokens,
     );
+    // info Anthropic thinking 联动（对齐 Async anthropicEffectiveTemperature/MaxTokens）：
+    // info 开启思考时温度强制 1、输出上限抬到 budget 之上（官方 API 校验 budget_tokens < max_tokens）
+    const anthropicThinkingConstraints =
+      resolution.thinkingLevel !== 'off' && isAnthropicProtocol
+        ? resolveAnthropicThinkingConstraints(
+            resolution.thinkingLevel,
+            resolution.config.modelId,
+            resolution.maxOutputTokens,
+          )
+        : undefined;
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -5685,15 +5745,19 @@ export async function runIdeChatTurn(
       tools,
       stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
       abortSignal: controller.signal,
-      temperature: temperatureForIdeComposerMode(
-        parseIdeComposerMode(options.mode),
-      ),
+      // info 重试统一由传输层 fetchWithTransportRetry 兜底（对齐 Async maxRetries:0），关闭 AI SDK 层重试防叠加放大
+      maxRetries: 0,
+      temperature:
+        anthropicThinkingConstraints?.temperature ??
+        temperatureForIdeComposerMode(parseIdeComposerMode(options.mode)),
       ...(thinkingProviderOptions
         ? { providerOptions: thinkingProviderOptions }
         : {}),
-      ...(resolution.maxOutputTokens
-        ? { maxOutputTokens: resolution.maxOutputTokens }
-        : {}),
+      ...(anthropicThinkingConstraints?.maxOutputTokens
+        ? { maxOutputTokens: anthropicThinkingConstraints.maxOutputTokens }
+        : resolution.maxOutputTokens
+          ? { maxOutputTokens: resolution.maxOutputTokens }
+          : {}),
     };
     // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
     let turnMessages = cacheMessages;

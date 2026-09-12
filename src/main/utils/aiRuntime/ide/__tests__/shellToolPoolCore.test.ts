@@ -26,10 +26,11 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(checkCommandSideEffects('prog 2>/dev/null')).toBeNull();
   });
 
-  it('clampCommandTimeout 钳制到默认/上限', () => {
+  it('clampCommandTimeout 钳制到默认/下限/上限', () => {
     expect(clampCommandTimeout(undefined)).toBe(120_000);
     expect(clampCommandTimeout(-1)).toBe(120_000);
     expect(clampCommandTimeout(Number.NaN)).toBe(120_000);
+    expect(clampCommandTimeout(1)).toBe(500);
     expect(clampCommandTimeout(5_000)).toBe(5_000);
     expect(clampCommandTimeout(999_999)).toBe(600_000);
   });
