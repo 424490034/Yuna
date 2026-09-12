@@ -1681,9 +1681,11 @@ export async function buildIdeToolSet(
         pattern: string;
         path?: string;
       }): Promise<string> => {
-        // info 点开头目录纳入枚举（对齐 Async glob 忽略语义），枚举上限放宽至 20000
+        // info 点开头目录纳入枚举（对齐 Async glob 忽略语义）
         // info 忽略集对齐 Async GLOB_IGNORE_DIR_NAMES（dist/out 等构建产物目录可被 glob 命中）
-        const files = listWorkspaceRelativeFiles(workspaceRoot, 20000, {
+        // info 无上限全量枚举（对齐 Async executeGlob）：候选不截断，结果按 GLOB_MAX_RESULTS 截断——
+        // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
+        const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity, {
           includeDotDirs: true,
           ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
         });
@@ -1813,8 +1815,9 @@ export async function buildIdeToolSet(
           contextAfter: Math.max(ctxBoth, input['-A'] ?? 0),
           showLineNumbers: input['-n'] !== false,
         };
-        // info 候选文件集：全枚举（忽略集对齐 Async VCS 排除），再按 path/glob/type 过滤
-        const files = listWorkspaceRelativeFiles(workspaceRoot, 20000, {
+        // info 候选文件集：全枚举（忽略集对齐 Async VCS 排除），再按 path/glob/type 过滤；
+        // info 无上限全量枚举（对齐 Async），枚举阶段截断会让后字母序目录整树漏出候选集
+        const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity, {
           includeDotDirs: true,
           ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
         });
@@ -4661,9 +4664,9 @@ async function buildIdeSystemPrompt(
     );
   }
   if (workspaceRoot) {
-    // info 工作区树摘要注入（模型开局即知项目结构）
+    // info 工作区树摘要注入（模型开局即知项目结构；全量枚举防深层大目录挤掉浅层结构）
     try {
-      const files = listWorkspaceRelativeFiles(workspaceRoot);
+      const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
       if (files.length > 0) {
         sections.push(
           '【工作区结构摘要】\n' +

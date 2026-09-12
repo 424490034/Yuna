@@ -73,7 +73,8 @@ export function expandUserTextWithWorkspaceFiles(
 ): string {
   let known: string[];
   try {
-    known = listWorkspaceRelativeFiles(workspaceRoot);
+    // info 全量枚举：@ 引用需精确验证路径存在，配额截断会让根级/后字母序路径（如 package.json）展开失败
+    known = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
   } catch {
     return text;
   }
@@ -127,6 +128,8 @@ export function expandUserTextWithWorkspaceFiles(
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
  *   （glob 工具传 Async 对齐集：仅 .git/node_modules/.hg/.svn/.jj）
+ * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（对齐 Async executeGlob：
+ *   截断只发生在匹配/展示之后，枚举阶段截断会让大仓库后字母序目录整树漏出候选集）
  */
 export function listWorkspaceRelativeFiles(
   root: string,
@@ -157,22 +160,33 @@ export function listWorkspaceRelativeFiles(
     } catch {
       return;
     }
-    for (const e of entries) {
+    // info 确定性枚举：当前层文件先收集，子目录再按字典序下钻（浅层优先），
+    // info 深层大目录填满配额时根级/浅层文件不漏枚举
+    const fileNames = entries
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+    const dirNames = entries
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+    for (const name of fileNames) {
       if (out.length >= maxFiles) {
         return;
       }
-      const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) {
-          continue;
-        }
-        if (e.name.startsWith('.') && !opts?.includeDotDirs) {
-          continue;
-        }
-        walk(path.join(dir, e.name), rel);
-      } else if (e.isFile()) {
-        out.push(rel);
+      out.push(prefix ? `${prefix}/${name}` : name);
+    }
+    for (const name of dirNames) {
+      if (out.length >= maxFiles) {
+        return;
       }
+      if (SKIP_DIRS.has(name)) {
+        continue;
+      }
+      if (name.startsWith('.') && !opts?.includeDotDirs) {
+        continue;
+      }
+      walk(path.join(dir, name), prefix ? `${prefix}/${name}` : name);
     }
   };
   walk(root, '');

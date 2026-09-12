@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   isBinaryFileExtension,
   renderReadFileWithLineNumbers,
@@ -7,6 +10,7 @@ import {
   grepFileContent,
   formatGrepHits,
 } from '../chat/workspaceToolsCore';
+import { listWorkspaceRelativeFiles } from '../chat/workspaceContextCore';
 
 describe('workspaceToolsCore 读/搜工具纯核心', () => {
   it('isBinaryFileExtension 判定二进制扩展名', () => {
@@ -125,5 +129,39 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(ctxText).toBe('a.ts-2- ctx\na.ts:3: hit');
     // info files_with_matches 模式（line=0）仅输出路径
     expect(formatGrepHits([{ path: 'b.ts', line: 0, text: '', isMatch: true }])).toBe('b.ts');
+  });
+});
+
+describe('listWorkspaceRelativeFiles 枚举顺序与配额语义', () => {
+  it('当前层文件先于子目录收集：根级文件不会被深层大目录挤掉配额', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'yuna-glob-'));
+    try {
+      // info aaa/ 11 个文件填满配额（字母序先于 package.json），复现根级文件漏枚举
+      mkdirSync(path.join(root, 'aaa'));
+      for (let i = 1; i <= 11; i++) {
+        writeFileSync(path.join(root, 'aaa', `f${String(i).padStart(2, '0')}.ts`), 'x');
+      }
+      mkdirSync(path.join(root, 'zdir'));
+      writeFileSync(path.join(root, 'zdir', 'README.md'), 'x');
+      writeFileSync(path.join(root, 'package.json'), '{}');
+
+      const files = listWorkspaceRelativeFiles(root, 12);
+      // info 当前层文件优先：package.json 第一位，配额耗尽只丢深层 zdir
+      expect(files[0]).toBe('package.json');
+      expect(files).toHaveLength(12);
+      expect(files).not.toContain('zdir/README.md');
+
+      // info 无上限枚举（glob/grep/@ 展开调用形态）：全量收集 + 匹配后截断
+      const all = listWorkspaceRelativeFiles(root, Infinity);
+      expect(all).toHaveLength(13);
+      expect(all).toContain('package.json');
+      expect(all).toContain('zdir/README.md');
+
+      // info 端到端：无上限候选集 + 精确 pattern 命中根级 package.json
+      const hits = filterGlobMatches(all, 'package.json');
+      expect(hits.hits).toEqual(['package.json']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
