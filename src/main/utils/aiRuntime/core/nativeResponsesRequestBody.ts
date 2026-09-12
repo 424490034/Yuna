@@ -2,7 +2,7 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
-import { toOpenAiTools, toImageUrl } from './nativeRequestBody';
+import { toOpenAiTools, toImageUrl, isReasoningModelFixedTemperature } from './nativeRequestBody';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -237,9 +237,11 @@ export function buildResponsesBody(
   }
 
   if (options.temperature !== undefined) {
-    // info 温度不钳位：Responses API 支持 0-2（gpt-4o/o 系列），
-    // info 此前 Math.min(…, 1) 限制上限导致高温度请求被静默改写
-    body.temperature = options.temperature;
+    // info o 系/GPT-5 推理模型在 Responses API 上不接受 temperature 参数（强制 1 也拒绝，须整体移除）；
+    // info 非 0-2 钳位保持既有语义（此前 Math.min(…, 1) 限制上限导致高温度请求被静默改写）
+    if (!isReasoningModelFixedTemperature(modelId)) {
+      body.temperature = options.temperature;
+    }
   }
 
   if (options.topP !== undefined) {

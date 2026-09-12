@@ -14,35 +14,50 @@ export type CacheBreakpointMessage = {
 };
 
 /**
- * 尾部消息挂 ephemeral cache 断点（浅拷贝，不改原数组）
- * 从尾部向前找第一条非 assistant 消息（assistant 尾块在 Anthropic 侧不可缓存，会被忽略）
+ * 消息序列挂 ephemeral cache 断点（浅拷贝，不改原数组）
+ * stable-prefix 策略（对齐 Async anthropicPromptCache chooseMarkerIndex）：断点挂「易变尾部之前」
+ * 的第二条非 assistant 消息——使断点前缀与上一轮写入的缓存条目重合，跨轮命中整段对话历史。
+ * 旧实现挂尾部第一条非 assistant（本轮新 user 进入前缀），与上轮缓存边界错位，历史退化为全价 input。
+ * assistant 消息不承载断点（Anthropic 侧会忽略）。
  */
 export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>(
   messages: T[],
 ): T[] {
+  // info 从尾向前收集非 assistant 消息位置：indexes[0]=本轮新 user/tool_result，indexes[1]=上轮边界
+  const nonAssistantIndexes: number[] = [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === 'assistant') {
-      continue;
-    }
-    return messages.map((m, idx) => {
-      if (idx !== i) {
-        return m;
+    if (messages[i].role !== 'assistant') {
+      nonAssistantIndexes.push(i);
+      if (nonAssistantIndexes.length >= 2) {
+        break;
       }
-      // info 保留既有 providerOptions 其余键，仅覆盖 anthropic.cacheControl
-      const prevAnthropic = m.providerOptions?.anthropic;
-      return {
-        ...m,
-        providerOptions: {
-          ...m.providerOptions,
-          anthropic: {
-            ...(typeof prevAnthropic === 'object' && prevAnthropic !== null
-              ? prevAnthropic
-              : {}),
-            cacheControl: { type: 'ephemeral' },
-          },
-        },
-      } as T;
-    });
+    }
   }
-  return messages;
+  if (nonAssistantIndexes.length === 0) {
+    return messages;
+  }
+  // info 两条以上：挂第二条（stable-prefix，前缀与上轮缓存重合）；仅一条（首轮）：挂它本身
+  const target =
+    nonAssistantIndexes.length >= 2
+      ? nonAssistantIndexes[1]
+      : nonAssistantIndexes[0];
+  return messages.map((m, idx) => {
+    if (idx !== target) {
+      return m;
+    }
+    // info 保留既有 providerOptions 其余键，仅覆盖 anthropic.cacheControl
+    const prevAnthropic = m.providerOptions?.anthropic;
+    return {
+      ...m,
+      providerOptions: {
+        ...m.providerOptions,
+        anthropic: {
+          ...(typeof prevAnthropic === 'object' && prevAnthropic !== null
+            ? prevAnthropic
+            : {}),
+          cacheControl: { type: 'ephemeral' },
+        },
+      },
+    } as T;
+  });
 }

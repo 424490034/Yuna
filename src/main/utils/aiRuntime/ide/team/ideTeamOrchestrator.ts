@@ -24,7 +24,8 @@ import {
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
 import {
-  buildIdeThinkingProviderOptions,
+  buildIdeThinkingApply,
+  type IdeThinkingApply,
   type IdeThinkingLevel,
 } from '../chat/thinkingProviderOptionsCore';
 import {
@@ -508,21 +509,80 @@ function resolveExpertModelId(
 }
 
 /**
- * 构造团队模型调用的 thinking providerOptions（与主对话 ideChatService 同语义）：
- * 档位 off 返回 undefined 不注入；其余按 apiProtocol 映射 anthropic/gemini/openai 参数
+ * 构造团队模型调用的 thinking 参数汇总（与主对话 ideChatService 同语义）：
+ * providerOptions + Anthropic 联动约束（开启思考时温度强制 1、输出上限抬到 budget 之上，
+ * 官方 API 校验 budget_tokens < max_tokens 且与采样温度互斥——团队 4 处调用点统一接入防遗漏）
  */
 function thinkingOptionsForResolution(resolution: {
   ok: true;
   config: { apiProtocol: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-gemini'; modelId: string };
   maxOutputTokens?: number;
   thinkingLevel: IdeThinkingLevel;
-}) {
-  return buildIdeThinkingProviderOptions(
+}): IdeThinkingApply {
+  return buildIdeThinkingApply(
     resolution.thinkingLevel,
     resolution.config.apiProtocol,
     resolution.config.modelId,
     resolution.maxOutputTokens,
   );
+}
+
+/**
+ * 讨论型降级任务模板（对齐 Async classifyDiscussFallbackAngle + buildDiscussionFallbackPlan）：
+ * 按角色视角定制任务描述并附验收标准——统一文案 + 空标准会让专家视角无从分化、评审无锚点
+ */
+function buildDiscussFallbackTask(
+  request: string,
+  roleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom',
+): { task: string; acceptanceCriteria: string[] } {
+  const brief = request.slice(0, 200);
+  switch (roleType) {
+    case 'frontend':
+      return {
+        task: `从用户体验与交互设计视角分析「${brief}」：评估可用性、信息架构与交互权衡，给出实现方向建议（只读讨论，不修改文件）。`,
+        acceptanceCriteria: [
+          '提出不少于 3 个具体方向或方案候选',
+          '说明每个方向的权衡依据（成本/收益/风险）',
+          '给出明确的推荐方向及其适用条件',
+        ],
+      };
+    case 'backend':
+      return {
+        task: `从技术架构与数据流视角分析「${brief}」：评估方案可行性、关键依赖与扩展性（只读讨论，不修改文件）。`,
+        acceptanceCriteria: [
+          '列出方案的关键组件与依赖',
+          '指出主要技术风险与应对思路',
+          '给出可分期落地的实现路径建议',
+        ],
+      };
+    case 'qa':
+      return {
+        task: `从质量与风险视角分析「${brief}」：识别边界情况、潜在坑点与需要验证的事项（只读讨论，不修改文件）。`,
+        acceptanceCriteria: [
+          '识别不少于 3 个风险点或边界情况',
+          '对每个风险给出对应的验证/验收建议',
+          '指出最优先需要验证的一项及理由',
+        ],
+      };
+    case 'reviewer':
+      return {
+        task: `从决策评审视角分析「${brief}」：评估候选方案优劣、决策标准并给出推荐方向（只读讨论，不修改文件）。`,
+        acceptanceCriteria: [
+          '给出明确的决策标准清单',
+          '对比至少 2 个候选方向的优劣',
+          '给出清晰的推荐结论',
+        ],
+      };
+    default:
+      return {
+        task: `围绕用户需求「${brief}」展开分析讨论：给出你的专业观点、可选方案与权衡建议（只读讨论，不修改文件）。`,
+        acceptanceCriteria: [
+          '提出不少于 3 个具体观点或方向',
+          '说明依据与权衡理由',
+          '给出下一步行动建议',
+        ],
+      };
+  }
 }
 
 /**
@@ -672,7 +732,7 @@ async function runLeadPlanningWithClarification(
       });
     }
     try {
-      // info 思考档位按请求注入（与主对话同语义；off 不注入）
+      // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
       const thinkingOptions = thinkingOptionsForResolution(resolution);
       // info 传输重试与主循环同源：建连瞬时失败（429/5xx/连接错误）指数退避重试
       const res = await withLlmTransportRetry(
@@ -682,16 +742,25 @@ async function runLeadPlanningWithClarification(
             system: planSystem,
             messages,
             tools: planToolSet as ToolSet,
-            stopWhen: stepCountIs(6),
+            // info 规划步数与专家同档（Async 规划走完整 agent loop；大仓库探查 6 步不够拆准计划）
+            stopWhen: stepCountIs(resolveExpertMaxSteps()),
             // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
             abortSignal: AbortSignal.any([
               ctx.controller.signal,
               AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
             ]),
-            // info 团队模式采样温度（team=0.4）
-            temperature: temperatureForIdeComposerMode('team'),
-            ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-            ...(resolution.maxOutputTokens ? { maxOutputTokens: resolution.maxOutputTokens } : {}),
+            // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
+            temperature:
+              thinkingOptions.temperature ??
+              temperatureForIdeComposerMode('team'),
+            ...(thinkingOptions.providerOptions
+              ? { providerOptions: thinkingOptions.providerOptions }
+              : {}),
+            ...(thinkingOptions.maxOutputTokens
+              ? { maxOutputTokens: thinkingOptions.maxOutputTokens }
+              : resolution.maxOutputTokens
+                ? { maxOutputTokens: resolution.maxOutputTokens }
+                : {}),
           }),
         { signal: ctx.controller.signal },
       );
@@ -748,7 +817,7 @@ async function runExpertCompletion(
   system: string,
   prompt: string,
   allowedTools?: string[],
-  opts?: { zeroTools?: boolean },
+  opts?: { zeroTools?: boolean; maxSteps?: number },
 ): Promise<string | null> {
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
@@ -782,7 +851,7 @@ async function runExpertCompletion(
         await registerEscalateTool(tools as Record<string, unknown>, ctx, expert, 'completion');
       }
     }
-    // info 思考档位按请求注入（与主对话同语义；off 不注入）
+    // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     // info 传输重试与主循环同源：建连瞬时失败指数退避重试（对齐 Async agentLoop 每轮重试）
     const result = await withLlmTransportRetry(
@@ -792,14 +861,21 @@ async function runExpertCompletion(
           system,
           prompt,
           ...(tools ? { tools } : {}),
-          stopWhen: stepCountIs(3),
+          // info 工具步数：缺省 3（评审/汇总小步快跑）；重规划等探查型调用由调用方放宽
+          stopWhen: stepCountIs(opts?.maxSteps ?? 3),
           abortSignal: timeoutSignal,
-          // info 团队模式采样温度（team=0.4）
-          temperature: temperatureForIdeComposerMode('team'),
-          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-          ...(resolution.maxOutputTokens
-            ? { maxOutputTokens: resolution.maxOutputTokens }
+          // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
+          temperature:
+            thinkingOptions.temperature ??
+            temperatureForIdeComposerMode('team'),
+          ...(thinkingOptions.providerOptions
+            ? { providerOptions: thinkingOptions.providerOptions }
             : {}),
+          ...(thinkingOptions.maxOutputTokens
+            ? { maxOutputTokens: thinkingOptions.maxOutputTokens }
+            : resolution.maxOutputTokens
+              ? { maxOutputTokens: resolution.maxOutputTokens }
+              : {}),
         }),
       { signal: ctx.controller.signal },
     );
@@ -826,11 +902,17 @@ async function runExpertCompletion(
               ctx.controller.signal,
               AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
             ]),
-            temperature: temperatureForIdeComposerMode('team'),
-            ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-            ...(resolution.maxOutputTokens
-              ? { maxOutputTokens: resolution.maxOutputTokens }
+            temperature:
+              thinkingOptions.temperature ??
+              temperatureForIdeComposerMode('team'),
+            ...(thinkingOptions.providerOptions
+              ? { providerOptions: thinkingOptions.providerOptions }
               : {}),
+            ...(thinkingOptions.maxOutputTokens
+              ? { maxOutputTokens: thinkingOptions.maxOutputTokens }
+              : resolution.maxOutputTokens
+                ? { maxOutputTokens: resolution.maxOutputTokens }
+                : {}),
           }),
         { signal: ctx.controller.signal },
       );
@@ -1128,7 +1210,7 @@ async function runExpertTask(
     // info 任务包依赖解析表（handoffs 权威输入）
     const tasksById = new Map(ctx.record.tasks.map((t) => [t.id, t]));
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
-    // info 思考档位按请求注入（与主对话同语义；off 不注入）
+    // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     // info 流超时配置（团队专家与主对话同源设置；idle 档 + watchdog 开关）
     const expertTimeoutConfig = resolveStreamTimeoutConfig(readAgentSettingsSnapshot());
@@ -1157,9 +1239,12 @@ async function runExpertTask(
               '## 你的任务',
               task.description,
               '',
+              // info 验收标准恒输出（空时占位，对齐 Async formatAcceptanceCriteria）：评审/执行格式对齐一致
+              '## 验收标准',
               ...(task.acceptanceCriteria?.length
-                ? ['## 验收标准', ...task.acceptanceCriteria.map((c) => `- ${c}`), '']
-                : []),
+                ? task.acceptanceCriteria.map((c) => `- ${c}`)
+                : ['- (none provided)']),
+              '',
               '## 上游依赖产出（handoffs）',
               buildDependencyHandoffSection(task, tasksById),
               '',
@@ -1168,12 +1253,18 @@ async function runExpertTask(
           tools,
           stopWhen: stepCountIs(maxSteps),
           abortSignal: ctx.controller.signal,
-          // info 团队模式采样温度（team=0.4）
-          temperature: temperatureForIdeComposerMode('team'),
-          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-          ...(resolution.maxOutputTokens
-            ? { maxOutputTokens: resolution.maxOutputTokens }
+          // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
+          temperature:
+            thinkingOptions.temperature ??
+            temperatureForIdeComposerMode('team'),
+          ...(thinkingOptions.providerOptions
+            ? { providerOptions: thinkingOptions.providerOptions }
             : {}),
+          ...(thinkingOptions.maxOutputTokens
+            ? { maxOutputTokens: thinkingOptions.maxOutputTokens }
+            : resolution.maxOutputTokens
+              ? { maxOutputTokens: resolution.maxOutputTokens }
+              : {}),
         }),
       { signal: ctx.controller.signal },
     );
@@ -1347,11 +1438,17 @@ async function runExpertTask(
                 ctx.controller.signal,
                 AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
               ]),
-              temperature: temperatureForIdeComposerMode('team'),
-              ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-              ...(resolution.maxOutputTokens
-                ? { maxOutputTokens: resolution.maxOutputTokens }
+              temperature:
+                thinkingOptions.temperature ??
+                temperatureForIdeComposerMode('team'),
+              ...(thinkingOptions.providerOptions
+                ? { providerOptions: thinkingOptions.providerOptions }
                 : {}),
+              ...(thinkingOptions.maxOutputTokens
+                ? { maxOutputTokens: thinkingOptions.maxOutputTokens }
+                : resolution.maxOutputTokens
+                  ? { maxOutputTokens: resolution.maxOutputTokens }
+                  : {}),
             }),
           { signal: ctx.controller.signal },
         );
@@ -1628,13 +1725,15 @@ function buildCompletedTaskContext(tasks: TeamCoreTask[]): string {
 
 /**
  * lead 生成修订计划（驳回反馈驱动；team_plan_revised 推送 + 任务列表替换）
- * @returns 修订是否成功
+ * @returns 'revised' 重规划成功；'done' lead 判定无需续做；'failed' 重规划失败
  */
 async function runLeadRevision(
   ctx: TeamRuntimeContext,
   lead: IdeTeamExpert,
   feedbackText?: string,
-): Promise<boolean> {
+  /** kept 的 failed/revision 是否重置为 pending（评审重规划 true；升级重规划 false 对齐 Async） */
+  resetKeptFailed = true,
+): Promise<'revised' | 'done' | 'failed'> {
   const currentTasks = ctx.record.tasks
     .map((t) => `- [${t.id}] ${t.expertName}（${t.status}）: ${t.description}`)
     .join('\n');
@@ -1658,11 +1757,20 @@ async function runLeadRevision(
       `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
       completedSection +
       `【重规划输入】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
-      '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文；已完成任务保持原样不要重做）。',
+      '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文；已完成任务保持原样不要重做）。\n' +
+      '若评审/升级反馈表明无需再派任务（已完成成果足以满足需求），直接输出 {"mode": "done"}，不再拆解任务。',
+    // info 重规划步数与专家同档（Async 重规划走完整 agent loop；3 步只读探查不够拆准计划）
+    undefined,
+    { maxSteps: resolveExpertMaxSteps() },
   );
+  // info lead 收敛判定（对齐 Async team_plan_decide 的 ANSWER/CLARIFY 优雅交付语义）：
+  // info 重规划时 lead 判定无需续做 → 直接进入汇总交付当前成果，而非失败兜底空转修订轮
+  if (/"mode"\s*:\s*"done"/i.test(raw ?? '')) {
+    return 'done';
+  }
   const planJson = raw ? parseLeadPlan(raw) : null;
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
-    return false;
+    return 'failed';
   }
   // info 修订候选构建 + diff（kept 保留 id 与状态；added 重建 id）
   const revisedCandidates: RevisionCandidateTask[] = planJson.tasks.map((t) => ({
@@ -1678,14 +1786,27 @@ async function runLeadRevision(
   }));
   const diff = diffRevisionTasks(ctx.record.tasks, revisedCandidates);
   const keptSet = new Set(diff.keptTaskIds);
-  const keptTasks = ctx.record.tasks.filter((t) => keptSet.has(t.id));
+  // info 终态任务恒保留（对齐 Async 升级/评审重规划队列清理仅删非终态）：lead 改写已完成任务
+  // info 描述会让 diff（expertId::描述 匹配键）误判 removed，其产出从任务表与最终汇总中消失
+  const keptTasks = ctx.record.tasks.filter(
+    (t) => keptSet.has(t.id) || t.status === 'completed',
+  );
   // info kept 的 revision（需返工）/failed 任务被 lead 原样保留时重置为 pending：
   // info computeReadyTasks 只调度 pending，不重置则「返工/重跑」意图静默失效（任务永不再执行，
-  // 评审轮次空转至修订上限）
-  for (const kept of keptTasks) {
-    if (kept.status === 'revision' || kept.status === 'failed') {
-      kept.status = 'pending';
-      kept.result = undefined;
+  // 评审轮次空转至修订上限）；升级重规划路径不重置 failed（对齐 Async：仅评审重规划重置）
+  if (resetKeptFailed) {
+    for (const kept of keptTasks) {
+      if (kept.status === 'revision' || kept.status === 'failed') {
+        kept.status = 'pending';
+        kept.result = undefined;
+      }
+    }
+  } else {
+    for (const kept of keptTasks) {
+      if (kept.status === 'revision') {
+        kept.status = 'pending';
+        kept.result = undefined;
+      }
     }
   }
   // info 新增 id 唯一性保障：escalation/评审重规划不递增 revisions，序号可能与 kept 任务撞车
@@ -1767,7 +1888,7 @@ async function runLeadRevision(
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
   // info 升级记录在任何重规划成功后统一清空：评审/驳回修订路径不再残留已处置记录（对齐 runEscalationReplan 语义）
   ctx.escalations = [];
-  return true;
+  return 'revised';
 }
 
 /**
@@ -1847,13 +1968,15 @@ async function runEscalationReplan(
   ctx.escalationReplanBudget -= 1;
   const feedback = buildEscalationReplanFeedback(actionable);
   // info 升级明细在重规划成功后才清空：失败路径保留明细供日志与兜底 revision 说明引用
-  const revised = await runLeadRevision(ctx, lead, feedback);
-  if (!revised) {
-    return false;
+  // info 升级重规划不重置 kept failed（对齐 Async：升级只规划剩余工作，failed 任务维持终态进汇总）
+  const revised = await runLeadRevision(ctx, lead, feedback, false);
+  // info 'done'：lead 判定无需再派任务 → 按升级已处置清空并继续执行/收尾（优雅收敛）
+  if (revised === 'done' || revised === 'revised') {
+    ctx.escalations = [];
+    transitionPhase(ctx, 'executing');
+    return revised === 'revised';
   }
-  ctx.escalations = [];
-  transitionPhase(ctx, 'executing');
-  return true;
+  return false;
 }
 
 /**
@@ -2087,17 +2210,40 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
 async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
   const summaries: string[] = [];
   const tasks = ctx.record.tasks;
-  // info 纯讨论计划跳过 delivery 评审
   const isPureDiscuss =
     tasks.length > 0 && tasks.every((t) => t.kind === 'discuss');
-  const reviewers = isPureDiscuss
-    ? [ctx.settings.planReviewer]
-    : [ctx.settings.planReviewer, ctx.settings.deliveryReviewer];
-  for (const reviewer of reviewers) {
-    if (!reviewer || ctx.controller.signal.aborted) {
-      continue;
+  const failedCount = tasks.filter((t) => t.status === 'failed').length;
+  const revisionCount = tasks.filter((t) => t.status === 'revision').length;
+  /** 确定性兜底判定（LLM 评审缺席/纯讨论场景）：failed+revision 计数（对齐 Async 兜底 3349-3352） */
+  const applyFallbackVerdict = (note: string): void => {
+    const needsRevision = failedCount + revisionCount > 0;
+    ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
+    ctx.record.reviewSummary = needsRevision
+      ? `Review: ${failedCount + revisionCount} task(s) failed. ${note}`.trim()
+      : note;
+    pushTeamEvent(ctx, {
+      type: 'team_review',
+      verdict: needsRevision ? 'revision_needed' : 'approved',
+      summary: ctx.record.reviewSummary,
+    });
+    if (ctx.record.reviewSummary) {
+      summaries.push(ctx.record.reviewSummary);
     }
-    // info 评审任务包（验收标准 + 产出 2200 截断）
+  };
+  // info 纯讨论计划跳过 LLM 评审（对齐 Async reviewingPureDiscuss）：讨论产出无实现可评审，
+  // info 走 LLM 评审易触发最多 2 轮评审重规划空转；确定性兜底判定
+  if (isPureDiscuss) {
+    applyFallbackVerdict('讨论完成，无需交付评审。');
+    return summaries;
+  }
+  const reviewer = ctx.settings.deliveryReviewer;
+  // info 无交付评审员：确定性兜底（对齐 Async else 分支），不再让 planReviewer 越权充当交付评审
+  if (!reviewer || ctx.controller.signal.aborted) {
+    applyFallbackVerdict('（未配置交付评审专家，按任务终态判定）');
+    return summaries;
+  }
+  // info 评审任务包（验收标准 + 产出 2200 截断）
+  {
     const taskSummary = tasks
       .map((t) =>
         [
@@ -2113,7 +2259,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       ctx,
       reviewer,
       buildExpertSystemPrompt(reviewer),
-      `你是 ${reviewer.name}，本次团队协作的评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
+      `你是 ${reviewer.name}，本次团队协作的交付评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
         // info 澄清后需求优先（对齐 Async effectiveUserText 全链路传播）：澄清过的关键决策评审员必须可见
         `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
         `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
@@ -2121,13 +2267,11 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
       reviewer.allowedTools,
     );
-    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed/revision 任务兜底
-    // info revision（升级兜底终态）存在时必然 revision_needed（对齐 Async review 兜底判定）
-    const failedCount = tasks.filter(
-      (t) => t.status === 'failed' || t.status === 'revision',
-    ).length;
+    // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
+    // info 仅 failed 强制 revision_needed（对齐 Async 评审路径仅计 failed；revision 由重规划循环处理）
     const needsRevision =
-      parseReviewVerdict(review ?? '') === 'revision_needed' || failedCount > 0;
+      parseReviewVerdict(review ?? '') === 'revision_needed' ||
+      failedCount > 0;
     // info 评审结果落库（恢复链路快照下发）
     ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
     ctx.record.reviewSummary =
@@ -2268,7 +2412,8 @@ async function runTailPhases(
     ctx.reviewReplanBudget -= 1;
     const revised = await runLeadRevision(ctx, lead, extractRevisionFeedback(lastReview));
     if (ctx.controller.signal.aborted) return;
-    if (revised) {
+    // info 'revised'：重跑尾段；'done'：lead 判定无需续做，与 'failed' 同落到汇总交付当前成果
+    if (revised === 'revised') {
       await runTailPhases(ctx, lead);
       return;
     }
@@ -2373,15 +2518,19 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       );
       planJson = {
         summary: '（讨论型降级计划：规划未产出有效拆解，已按分析类请求降级为多专家并行讨论）',
-        tasks: discussExperts.map((e) => ({
-          expertId: e.id,
-          expertName: e.name,
-          roleType: e.roleType,
-          kind: 'discuss',
-          task: '围绕用户需求展开分析讨论：给出你的专业观点、可选方案与权衡建议（只读讨论，不修改文件）。',
-          dependencies: [],
-          acceptanceCriteria: [],
-        })),
+        tasks: discussExperts.map((e) => {
+          // info 按角色视角定制任务文案与验收标准（对齐 Async 五类视角），评审/执行有锚点可依
+          const tpl = buildDiscussFallbackTask(ctx.record.originalUserRequest, e.roleType);
+          return {
+            expertId: e.id,
+            expertName: e.name,
+            roleType: e.roleType,
+            kind: 'discuss',
+            task: tpl.task,
+            dependencies: [],
+            acceptanceCriteria: tpl.acceptanceCriteria,
+          };
+        }),
       } as typeof planJson;
     }
   }
@@ -2419,7 +2568,21 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       ctx.settings.planReviewer,
       buildExpertSystemPrompt(ctx.settings.planReviewer),
       `【用户需求】\n${ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
-        `【任务分派】\n${(ctx.record.tasks || []).map((t) => `- ${t.expertName}（${t.roleType}）: ${t.description}`).join('\n')}\n\n` +
+        // info 逐任务附验收标准与依赖（对齐 Async buildPreflightReviewerPacket）：评审员评判
+        // info 「验收标准可判定」「角色匹配」需要看到这些数据而非空转评
+        `【任务分派】\n${(ctx.record.tasks || [])
+          .map(
+            (t) =>
+              `- ${t.expertName}（${t.roleType}）: ${t.description}` +
+              (t.acceptanceCriteria?.length
+                ? `\n  验收标准：\n${t.acceptanceCriteria.map((c) => `    - ${c}`).join('\n')}`
+                : '') +
+              (t.dependencies?.length ? `\n  依赖：${t.dependencies.join('、')}` : ''),
+          )
+          .join('\n')}\n\n` +
+        `【可用专家花名册】\n${(ctx.settings.experts || [])
+          .map((e) => `- ${e.name}（${e.roleType}）`)
+          .join('\n')}\n\n` +
         '你是计划预检评审员：只评审计划本身，不评审实现产出。请从四个维度评估：\n' +
         '1. 需求清晰度（关键决策是否明确）；\n' +
         '2. 计划完整性（任务拆分是否覆盖需求，验收标准是否可判定）；\n' +

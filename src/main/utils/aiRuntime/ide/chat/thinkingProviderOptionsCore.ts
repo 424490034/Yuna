@@ -164,3 +164,49 @@ export function resolveAnthropicThinkingConstraints(
       : {}),
   };
 }
+
+/** thinking 请求参数汇总（providerOptions + Anthropic 联动约束；供团队/子代理调用点复用） */
+export interface IdeThinkingApply {
+  /** thinking providerOptions（off/4.6/4.7 时缺省） */
+  providerOptions?: ProviderOptions;
+  /** Anthropic 开启思考时的强制温度（=1） */
+  temperature?: 1;
+  /** Anthropic 开启思考时的抬升后输出上限（> budget） */
+  maxOutputTokens?: number;
+}
+
+/**
+ * 构造 thinking 请求参数汇总：providerOptions 与温度/输出上限联动一次产出，
+ * 避免团队/子代理等调用点遗漏 Anthropic 联动（官方 API 校验 temperature=1 且 budget < max_tokens）
+ */
+export function buildIdeThinkingApply(
+  level: IdeThinkingLevel,
+  apiProtocol:
+    | 'openai-completions'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'google-gemini',
+  modelId: string,
+  maxOutputTokens: number | undefined,
+): IdeThinkingApply {
+  const constraints =
+    apiProtocol === 'anthropic-messages'
+      ? resolveAnthropicThinkingConstraints(level, modelId, maxOutputTokens)
+      : undefined;
+  // info budget 以抬升后的有效输出上限计算，与最终请求参数一致
+  const options = buildIdeThinkingProviderOptions(
+    level,
+    apiProtocol,
+    modelId,
+    constraints?.maxOutputTokens ?? maxOutputTokens,
+  );
+  return {
+    ...(options ? { providerOptions: options } : {}),
+    ...(constraints?.temperature !== undefined
+      ? { temperature: constraints.temperature }
+      : {}),
+    ...(constraints?.maxOutputTokens !== undefined
+      ? { maxOutputTokens: constraints.maxOutputTokens }
+      : {}),
+  };
+}

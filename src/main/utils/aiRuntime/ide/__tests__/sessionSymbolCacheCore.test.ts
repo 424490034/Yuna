@@ -99,22 +99,24 @@ describe('anthropicCacheCore prompt cache 断点', () => {
   /** 断言用消息形状（providerOptions 可选） */
   type TestMsg = { role: string; content: string; providerOptions?: Record<string, unknown> };
 
-  it('尾部非 assistant 消息挂 ephemeral 断点', () => {
+  it('stable-prefix：断点挂易变尾部之前的第二条非 assistant 消息（跨轮命中历史缓存）', () => {
     const messages: TestMsg[] = [
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'hello' },
       { role: 'user', content: '继续' },
     ];
     const marked = applyAnthropicCacheBreakpoints(messages);
-    expect(marked[2].providerOptions).toEqual({
+    // info 第二条非 assistant（index 0）挂断点：前缀与上一轮写入的缓存条目重合
+    expect(marked[0].providerOptions).toEqual({
       anthropic: { cacheControl: { type: 'ephemeral' } },
     });
-    expect(marked[0].providerOptions).toBeUndefined();
+    // info 易变尾部（本轮新 user）不挂断点
+    expect(marked[2].providerOptions).toBeUndefined();
     // info 原数组不被修改（浅拷贝语义）
-    expect(messages[2].providerOptions).toBeUndefined();
+    expect(messages[0].providerOptions).toBeUndefined();
   });
 
-  it('尾部为 assistant 时断点前移到最近 user/tool 消息', () => {
+  it('尾部为 assistant 且仅一条非 assistant（首轮）时挂该消息本身', () => {
     const messages: TestMsg[] = [
       { role: 'user', content: 'q' },
       { role: 'assistant', content: 'a' },

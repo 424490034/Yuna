@@ -206,6 +206,7 @@ import {
 // info thinking 按请求接入（P3.3）：档位收窄 + providerOptions 映射纯函数
 import {
   buildIdeThinkingProviderOptions,
+  buildIdeThinkingApply,
   coerceIdeThinkingLevel,
   resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
@@ -3378,6 +3379,12 @@ export async function buildIdeToolSet(
               return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
             }
           }
+          // info 目标为目录显式拒绝（对齐 Async Not a file）：EISDIR 会被下方 readFile 吞成
+          // info 「新建文件」分支，若延后检查会先产生垃圾快照且报错为底层 rename 失败无指引性
+          const targetStat = await fs.stat(abs).catch(() => null);
+          if (targetStat && !targetStat.isFile()) {
+            return `error: Not a file: ${normalized}`;
+          }
           // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）
           const reg = await registerSnapshotBeforeWrite(threadId, normalized);
           if (!reg.ok) {
@@ -4007,20 +4014,28 @@ export async function buildIdeToolSet(
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
                 // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
-                // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
-                temperature: temperatureForIdeComposerMode('agent'),
+                // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
                 ...(() => {
-                  const thinking = buildIdeThinkingProviderOptions(
+                  const thinkingApply = buildIdeThinkingApply(
                     resolution.thinkingLevel,
                     resolution.config.apiProtocol,
                     resolution.config.modelId,
                     resolution.maxOutputTokens,
                   );
-                  return thinking ? { providerOptions: thinking } : {};
+                  return {
+                    temperature:
+                      thinkingApply.temperature ??
+                      temperatureForIdeComposerMode('agent'),
+                    ...(thinkingApply.providerOptions
+                      ? { providerOptions: thinkingApply.providerOptions }
+                      : {}),
+                    ...(thinkingApply.maxOutputTokens
+                      ? { maxOutputTokens: thinkingApply.maxOutputTokens }
+                      : resolution.maxOutputTokens
+                        ? { maxOutputTokens: resolution.maxOutputTokens }
+                        : {}),
+                  };
                 })(),
-                ...(resolution.maxOutputTokens
-                  ? { maxOutputTokens: resolution.maxOutputTokens }
-                  : {}),
               });
               // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
@@ -4675,6 +4690,11 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '- 适用：用户明确要求并行调研/后台任务；需要隔离的独立工作（深度探查、单模块多点修改）以保持主上下文干净。',
   '- 不适用：不要把 TaskCreate 当 todo list 用——单步或短任务直接内联完成；不要只为「追踪进度」派任务。',
   '- 派发后继续自己的工作；需要进展时用 TaskList/TaskGet/TaskOutput 或 wait_agent；不再需要的任务用 TaskStop 释放。',
+  '',
+  '## Language',
+  '- thinking、最终回复、工具参数中的文本（TaskCreate 的 prompt 等）与代码注释，全部跟随用户当前消息的语言。',
+  '- 技术名词、标识符、命令与代码 token 保持原文不翻译；无法判定语言时使用中文。',
+  '- 避免在英文技术上下文中漂移成英文回复；除非用户使用英文提问。',
 ].join('\n');
 
 /**
@@ -5639,26 +5659,11 @@ export async function runIdeChatTurn(
         options.creatorDetail,
       ),
     );
-    const system = prep.systemAppend
-      ? `${baseSystem}\n\n${prep.systemAppend}`
-      : baseSystem;
-    // info Anthropic 协议挂 prompt cache：system 块断点 + 尾部消息断点（共 2 个，≤4 由 provider 校验兜底）
+    // info system 静态/动态分块（对齐 Async composeSystemSections + buildAnthropicSystemForApi）：
+    // info baseSystem 为静态段挂缓存；动态段（轮次注入的技能/规则/git 快照/记忆 + MCP 指引）不挂缓存，
+    // info 防任一动态源漂移令整个 system 缓存失效
     const isAnthropicProtocol =
       resolution.config.apiProtocol === 'anthropic-messages';
-    const cacheSystem = isAnthropicProtocol
-      ? [
-          {
-            role: 'system' as const,
-            content: system,
-            providerOptions: {
-              anthropic: { cacheControl: { type: 'ephemeral' as const } },
-            },
-          },
-        ]
-      : system;
-    const cacheMessages = isAnthropicProtocol
-      ? (applyAnthropicCacheBreakpoints(messages) as typeof messages)
-      : messages;
     // info 交互上下文：审批门/用户输入门/错误上限门挂载所需（设置读取失败时按默认关闭）
     // info appendStreamText 双写 textAcc 与结构化构建器（plan_submit_draft 注入文本进持久化数据源）
     const interaction = buildIdeInteractionContext(
@@ -5720,6 +5725,36 @@ export async function runIdeChatTurn(
         }
       }
     }
+    // info MCP 延迟发现指引（对齐 Async appendMcpToolsSystemHint）：MCP 工具超阈值被剥离为
+    // info 按需加载时，system 显式告知发现方式，防模型对「列表外还有集成工具」无感知
+    const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
+      ? '## MCP 工具\n' +
+        '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具不可直接调用（凭记忆猜测工具名必然失败）。\n' +
+        '需要集成能力时先用 tool_search 按关键词搜索发现，发现后下一轮即可直接调用。'
+      : '';
+    // info 动态段拼接（轮次 systemAppend + MCP 指引）；静态段 baseSystem 挂缓存跨轮稳定命中
+    const dynamicTail = [prep.systemAppend, mcpHintBlock]
+      .filter(Boolean)
+      .join('\n\n');
+    const cacheSystem = isAnthropicProtocol
+      ? [
+          {
+            role: 'system' as const,
+            content: baseSystem,
+            providerOptions: {
+              anthropic: { cacheControl: { type: 'ephemeral' as const } },
+            },
+          },
+          ...(dynamicTail
+            ? [{ role: 'system' as const, content: dynamicTail }]
+            : []),
+        ]
+      : dynamicTail
+        ? `${baseSystem}\n\n${dynamicTail}`
+        : baseSystem;
+    const cacheMessages = isAnthropicProtocol
+      ? (applyAnthropicCacheBreakpoints(messages) as typeof messages)
+      : messages;
 
     // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）
     const thinkingProviderOptions = buildIdeThinkingProviderOptions(
