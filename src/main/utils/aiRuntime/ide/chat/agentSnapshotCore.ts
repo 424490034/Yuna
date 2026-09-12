@@ -263,14 +263,18 @@ export function applyUnifiedDiff(
   previous: string | null,
   diff: string,
 ): { ok: boolean; content?: string; error?: string } {
+  // info 比较域统一：chunk 与基线都在 LF 域（chunk 入口 CRLF→LF 归一后，基线同样归一，
+  // info 否则 CRLF 文件的基线行尾带 \r 与归一后的 chunk 永远 mismatch——上轮回归）；
+  // info 结果按基线行尾风格还原（hadCrlf → \n 还原 \r\n），写回后行尾保持不变
+  const hadCrlf = (previous ?? '').includes('\r\n');
   // info 入口归一（对齐 Async normalizePatchChunk）：CRLF→LF；尾部换行产生的空段移除
   // info （split 伪影不参与上下文校验），hunk 中间的空上下文行语义保留
   const lines = diff.replace(/\r\n/g, '\n').split('\n');
   while (lines.length > 0 && lines[lines.length - 1] === '') {
     lines.pop();
   }
-  // info 新文件（previous=null）从空行集开始；已有文件 split 出行集
-  const fileLines = previous === null ? [] : previous.split('\n');
+  // info 新文件（previous=null）从空行集开始；已有文件 split 出行集（LF 域）
+  const fileLines = previous === null ? [] : previous.replace(/\r\n/g, '\n').split('\n');
   const result: string[] = [];
   let fileIndex = 0;
 
@@ -338,7 +342,9 @@ export function applyUnifiedDiff(
     result.push(fileLines[fileIndex]);
     fileIndex += 1;
   }
-  return { ok: true, content: result.join('\n') };
+  // info 结果按基线行尾风格还原（CRLF 文件写回保持 CRLF）
+  const content = result.join('\n');
+  return { ok: true, content: hadCrlf ? content.replace(/\n/g, '\r\n') : content };
 }
 
 /** 渲染层 AgentPendingPatch 契约同构 */

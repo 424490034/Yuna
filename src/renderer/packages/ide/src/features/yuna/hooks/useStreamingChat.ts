@@ -626,6 +626,16 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'team_phase') {
+				// info 团队终态（delivering/cancelled）清 chat inFlight 路由：团队轮次不推 chat 级
+				// done/error（收尾走 team_phase + team_lead_final），不清会让 ipcInFlight 残留至下次发送
+				if (
+					payload.phase === 'delivering' ||
+					payload.phase === 'cancelled'
+				) {
+					rt.ipcInFlightChatThreadIdRef.current = null;
+				}
+			}
 			if ('teamRoleScope' in payload && payload.teamRoleScope) {
 				rt.applyTeamPayload(payload);
 				return;

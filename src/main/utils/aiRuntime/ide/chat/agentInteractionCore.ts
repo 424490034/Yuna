@@ -111,17 +111,18 @@ export function waitToolApproval(params: {
 	};
 }): Promise<boolean> {
 	const id = key(params.threadId, 'ta', waitToolApprovalSeq++);
-	params.emit({
-		approvalId: id,
-		toolName: params.toolName,
-		...(params.command ? { command: params.command } : {}),
-		...(params.path ? { path: params.path } : {}),
-	});
 	return new Promise<boolean>((resolve) => {
 		if (params.signal.aborted) {
 			resolve(false);
 			return;
 		}
+		// info 已中止轮次不再下发审批载荷（对齐 Async toolApprovalGate：先查 aborted 再 emit），防悬空审批卡
+		params.emit({
+			approvalId: id,
+			toolName: params.toolName,
+			...(params.command ? { command: params.command } : {}),
+			...(params.path ? { path: params.path } : {}),
+		});
 		// info 超时兜底定时器：到时若 waiter 仍在 Map 中则按拒绝解锁（防后台 Promise 永久挂起）
 		let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 		const onAbort = () => {
@@ -249,7 +250,6 @@ export function waitUserInput(params: {
 		questions: params.questions,
 		createdAt: Date.now(),
 	};
-	params.emit(request);
 	return new Promise<string>((resolve) => {
 		const finish = (payload: { answers: Record<string, string> }): void => {
 			resolve(JSON.stringify({ answers: payload.answers }, null, 2));
@@ -258,6 +258,8 @@ export function waitUserInput(params: {
 			finish({ answers: { _status: 'aborted' } });
 			return;
 		}
+		// info 已中止轮次不再下发输入载荷（先查 aborted 再 emit），防悬空提问卡
+		params.emit(request);
 		const onAbort = () => {
 			userInputWaiters.delete(requestId);
 			finish({ answers: { _status: 'aborted' } });
@@ -316,12 +318,13 @@ export function waitPlanQuestion(params: {
 }): Promise<{ answerText: string; skipped: boolean }> {
 	const requestId = key(params.threadId, 'pq', waitPlanQuestionSeq++);
 	const payload: InteractionPlanQuestion = { requestId, question: params.question };
-	params.emit(payload);
 	return new Promise((resolve) => {
 		if (params.signal.aborted) {
 			resolve({ answerText: '', skipped: true });
 			return;
 		}
+		// info 已中止轮次不再下发提问载荷（先查 aborted 再 emit），防悬空提问卡
+		params.emit(payload);
 		const onAbort = () => {
 			planQuestionWaiters.delete(requestId);
 			resolve({ answerText: '', skipped: true });
@@ -368,16 +371,17 @@ export function waitMistakeLimit(params: {
 	threshold: number;
 }): Promise<MistakeLimitDecision> {
 	const recoveryId = key(params.threadId, 'ml', waitMistakeLimitSeq++);
-	params.emit({
-		recoveryId,
-		consecutiveFailures: params.consecutiveFailures,
-		threshold: params.threshold,
-	});
 	return new Promise((resolve) => {
 		if (params.signal.aborted) {
 			resolve({ action: 'stop', message: '已中止生成。' });
 			return;
 		}
+		// info 已中止轮次不再下发恢复载荷（先查 aborted 再 emit），防悬空恢复卡
+		params.emit({
+			recoveryId,
+			consecutiveFailures: params.consecutiveFailures,
+			threshold: params.threshold,
+		});
 		const onAbort = () => {
 			mistakeLimitWaiters.delete(recoveryId);
 			resolve({ action: 'stop', message: '已中止生成。' });

@@ -31,8 +31,8 @@ const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
   'max',
 ];
 
-/** 思考档位缺省值（渲染层选择器未持久化时 UI 按 medium 展示，主进程对齐） */
-export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'medium';
+/** 思考档位缺省值（对齐 Async thinkingLevel：未配置回退 off，不默认开启思考降成本/延迟） */
+export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'off';
 
 /** 档位 → 核心推理力度词表（budget 比例计算用；max 对齐 EFFORT_RATIO.xhigh=0.9 最高档） */
 const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
@@ -51,7 +51,7 @@ const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
     max: 'high',
   };
 
-/** 收窄未知值为合法档位（未配置/非法值回退缺省 medium，与渲染层展示语义一致） */
+/** 收窄未知值为合法档位（未配置/非法值回退缺省 off，对齐 Async normalizeThinkingLevel） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
   return IDE_THINKING_LEVELS.includes(value as IdeThinkingLevel)
     ? (value as IdeThinkingLevel)
@@ -80,12 +80,15 @@ export function buildIdeThinkingProviderOptions(
     return undefined;
   }
   if (apiProtocol === 'anthropic-messages') {
-    // info Claude 4.6/4.7 adaptive thinking 拒绝 budgetTokens：仅显式启用
+    // info Claude 4.6/4.7 adaptive thinking 拒绝 budgetTokens，但所装 @ai-sdk/anthropic 在
+    // info thinking.enabled 且 budget 为空时会强制注入 budget_tokens:1024（SDK dist 3610-3621），
+    // info 「省略字段」语义无法经 SDK 产出——保守起见 4.6/4.7 暂不注入 thinking（等效 off），
+    // info 待 SDK 支持 adaptive 形状或切换 native 直连后恢复
     if (
       isClaude46SeriesModel({ id: modelId }) ||
       isClaude47SeriesModel({ id: modelId })
     ) {
-      return { anthropic: { thinking: { type: 'enabled' } } };
+      return undefined;
     }
     // info 其余 Claude：按档位比例计算 budgetTokens（未知模型走 FALLBACK_TOKEN_LIMIT 兜底）
     const budget = getThinkingBudget(

@@ -43,10 +43,10 @@ describe('chatContinuationCore max_tokens 截断续写纯核心', () => {
 });
 
 describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
-  it('coerceIdeThinkingLevel 非法值回退 medium', () => {
-    expect(coerceIdeThinkingLevel(undefined)).toBe('medium');
-    expect(coerceIdeThinkingLevel('bogus')).toBe('medium');
-    expect(coerceIdeThinkingLevel(42)).toBe('medium');
+  it('coerceIdeThinkingLevel 非法值回退 off（对齐 Async thinkingLevel 缺省）', () => {
+    expect(coerceIdeThinkingLevel(undefined)).toBe('off');
+    expect(coerceIdeThinkingLevel('bogus')).toBe('off');
+    expect(coerceIdeThinkingLevel(42)).toBe('off');
     expect(coerceIdeThinkingLevel('off')).toBe('off');
     expect(coerceIdeThinkingLevel('max')).toBe('max');
   });
@@ -75,7 +75,7 @@ describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
     expect(thinking!.budgetTokens!).toBeGreaterThanOrEqual(1024);
   });
 
-  it('Anthropic Claude 4.6/4.7 adaptive thinking 不带 budgetTokens', () => {
+  it('Anthropic Claude 4.6/4.7 暂不注入 thinking（SDK 强制注入 budget_tokens 与 adaptive 语义冲突）', () => {
     for (const modelId of ['claude-sonnet-4-6', 'claude-opus-4-7']) {
       const opts = buildIdeThinkingProviderOptions(
         'high',
@@ -83,11 +83,7 @@ describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
         modelId,
         8192,
       );
-      const thinking = (
-        opts as { anthropic?: { thinking?: { type?: string; budgetTokens?: number } } }
-      ).anthropic?.thinking;
-      expect(thinking?.type).toBe('enabled');
-      expect(thinking?.budgetTokens).toBeUndefined();
+      expect(opts).toBeUndefined();
     }
   });
 

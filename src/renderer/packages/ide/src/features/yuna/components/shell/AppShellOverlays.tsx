@@ -450,7 +450,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onSelectCatalogModel={(item) => onPickCatalogModel(item)}
 				onNavigateToSettings={handleOpenSettingsModels}
 				onAddModels={handleOpenSettingsModels}
-				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'medium'}
+				// info 缺省 off 对齐主进程 IDE_THINKING_DEFAULT_LEVEL（未配置不默认开思考）
+				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'off'}
 				onThinkingLevelChange={(modelId, v) => {
 					// info settingsRpc 的 merge 为一级合并，thinkingByModelId 必须整表写入（增量单条会覆盖其余模型档位）
 					setThinkingByModelId((prev) => {

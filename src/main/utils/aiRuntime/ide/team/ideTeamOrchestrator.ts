@@ -979,13 +979,24 @@ async function registerPeerCommunicationTools(
       aiLogger.info(
         `[ide-team] peer 咨询: ${expert.name} → ${target.name} (${normalized.question.slice(0, 60)})`,
       );
+      // info 未启动 peer 显式拒绝（对齐 Async mailbox：仅 running/completed peer 可问）——
+      // info 未开工专家的即兴回答 grounding 弱，宁可提示提问方等待/改问
+      const hasAnyTask = ctx.record.tasks.some((t) => t.expertId === target.id);
+      const targetTask = ctx.record.tasks.find((t) => t.expertId === target.id);
+      const targetStatus = targetTask?.status;
+      if (!hasAnyTask || targetStatus === 'pending' || targetStatus === 'blocked') {
+        return formatPeerAnswer(
+          `该专家尚未开始其任务（当前状态：${targetStatus ?? '未排程'}），无法提供基于实际产出的回答。请稍后再问，或先向已完成相关工作的专家咨询。`,
+          target.name,
+        );
+      }
       // info mailbox 等待语义（对齐 Async waitForRunningPeerReply）：目标专家正忙时不并发打断
-      // info 其流式任务（避免两个模型互抢上下文），等待其当前任务收尾（上限 120s）后以最终产出回答
+      // info 其流式任务（避免两个模型互抢上下文），等待其当前任务收尾（上限 30s，对齐 Async 15s 档放宽）后以最终产出回答
       const runningTask = ctx.record.tasks.find(
         (t) => t.expertId === target.id && t.status === 'in_progress',
       );
       if (runningTask && !ctx.controller.signal.aborted) {
-        const deadline = Date.now() + 120_000;
+        const deadline = Date.now() + 30_000;
         while (
           Date.now() < deadline &&
           !ctx.controller.signal.aborted &&
@@ -1007,11 +1018,7 @@ async function registerPeerCommunicationTools(
         }
         // info 超时/未正常收尾：回落同步直答（不悬挂提问方任务）
       }
-      // info 目标专家自身任务上下文注入（结合自身任务作答）
-      const targetTask =
-        ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'in_progress') ??
-        ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'pending') ??
-        ctx.record.tasks.find((t) => t.expertId === target.id);
+      // info 目标专家自身任务上下文注入（结合自身任务作答；targetTask 已在上方解析）
       const answer = await completion(
         target,
         buildPeerAnswerPrompt({

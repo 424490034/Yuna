@@ -45,9 +45,10 @@ export function checkCommandSideEffects(command: string): string | null {
   if (fileRedirect.test(inspected)) {
     return '命令包含文件重定向/tee；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
-  // info tee 写文件（tee - 管道态、tee >/dev/null、tee | next 三类无文件写入形态放行）
+  // info tee 写文件（tee - 管道态、tee >/dev/null、tee | next 三类无文件写入形态放行；
+  // info 第一前瞻不排除 /——tee /tmp/x 绝对路径不能绕过，/dev/null 放行由第二前瞻负责）
   if (
-    /(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?![>/|]|$)(?!\/dev\/null\b|nul\b|-($|\s))/i.test(
+    /(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?![>|]|$)(?!\/dev\/null\b|nul\b|-($|\s))/i.test(
       inspected,
     )
   ) {

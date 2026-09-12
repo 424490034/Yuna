@@ -416,11 +416,12 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
-/** 工具循环最大步数默认值（防止无限工具循环；设置域 maxToolRounds 可覆盖） */
-const IDE_AGENT_MAX_STEPS = 10;
+/** 工具循环最大步数默认值（对齐 Async maxRounds 宽预算语义：默认大幅放宽，
+ * 设置域 maxToolRounds 可覆盖；10 步对复杂任务明显不足） */
+const IDE_AGENT_MAX_STEPS = 50;
 
 /**
- * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 10
+ * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 50
  * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；主进程读取同一设置域生效）
  */
 function resolveIdeAgentMaxSteps(): number {
@@ -432,11 +433,14 @@ function resolveIdeAgentMaxSteps(): number {
 /** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
 const SUB_AGENT_APPROVAL_TIMEOUT_MS = 120_000;
 
-/** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时按 80% 预算折算） */
+/** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口） */
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 
-/** 发往模型历史 token 上限占上下文窗口比例 */
-const CONTEXT_BUDGET_RATIO = 0.8;
+/** 压缩时保留的最近消息条数（对齐 Async KEEP_RECENT_TURNS=8：保留窗口太窄长会话恢复度差） */
+const COMPACT_RECENT_KEEP = 8;
+
+/** 上下文窗口预留 buffer（token；对齐 Async modelContext 有效窗口 −13k） */
+const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
@@ -679,9 +683,13 @@ async function compactHistoryForModelSend(
   summarizedUpTo?: number;
   lastSummary?: string;
 }> {
-  // info token 上限 = 上下文窗口 80%（模型未配置窗口时用 100k 缺省折算）
-  const tokenLimit = Math.floor(contextWindowTokens * CONTEXT_BUDGET_RATIO);
-  const recentKeep = 4;
+  // info token 上限 = 有效上下文窗口（对齐 Async modelContext：窗口 − 13k 预留 buffer；
+  // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
+  const tokenLimit = Math.max(
+    2048,
+    Math.floor(contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS),
+  );
+  const recentKeep = COMPACT_RECENT_KEEP;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
     const result = compactHistoryForSend(history, {
@@ -1904,6 +1912,8 @@ export async function buildIdeToolSet(
         const countRows: Array<{ rel: string; count: number }> = [];
         // info 超限文件计数（对齐 Async rg 无大小上限的假阴性规避）：结果尾部显式提示
         let skippedOversized = 0;
+        // info 防爆护栏触发标志（files 模式截断后 total 计数不再增长，提示截断防误判已看全）
+        let hitsTruncated = false;
         for (const rel of candidates) {
           // info 防爆护栏（files/count 模式同样生效）：matchedFiles 无上限时全库 JS 读盘可达秒级
           if (
@@ -1911,6 +1921,7 @@ export async function buildIdeToolSet(
             (mode === 'files_with_matches' &&
               matchedFiles.length >= GREP_MAX_HITS)
           ) {
+            hitsTruncated = true;
             break;
           }
           try {
@@ -1949,6 +1960,10 @@ export async function buildIdeToolSet(
           skippedOversized > 0
             ? `\n(${skippedOversized} oversized file${skippedOversized > 1 ? 's' : ''} skipped)`
             : '';
+        // info 防爆护栏截断提示（total 计数停在截断时刻，显式声明防误判已看全）
+        const truncatedNote = hitsTruncated
+          ? `\n(results truncated at ${GREP_MAX_HITS} limit; narrow with path/glob/type)`
+          : '';
         if (mode === 'files_with_matches') {
           // info mtime 降序排序后格式化（占位行仅路径）
           matchedFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -1963,7 +1978,7 @@ export async function buildIdeToolSet(
             paths.length > offset + paged.length
               ? `\n(${paths.length} files total; showing ${paged.length})`
               : '';
-          return `${paged.join('\n')}${note}${oversizedNote}`;
+          return `${paged.join('\n')}${note}${truncatedNote}${oversizedNote}`;
         }
         if (mode === 'count') {
           // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
@@ -4852,7 +4867,7 @@ type IdeModelResolution =
       maxOutputTokens?: number;
       /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
       contextWindowTokens?: number;
-      /** thinking 档位（models.thinkingByModelId[modelId]；缺省 medium 与渲染层展示对齐） */
+      /** thinking 档位（models.thinkingByModelId[modelId]；缺省 off 对齐 Async thinkingLevel） */
       thinkingLevel: IdeThinkingLevel;
     }
   | { ok: false; error: string };
@@ -4964,7 +4979,7 @@ export function resolveIdeModelRuntimeConfig(
         ? ('google-gemini' as const)
         : ('openai-completions' as const);
 
-  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 medium）
+  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 off）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
 
   return {
@@ -5484,6 +5499,9 @@ export async function runIdeChatTurn(
   const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () =>
     controller.abort(),
   );
+  // info 中止收尾 done 防重入标志：正常路径 abort 短路推 done 后，若 onPersistPartial/onSettled
+  // 同步抛错进入 catch，catch 分支不再二次推 done/落库/settle
+  let abortDonePushed = false;
 
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
@@ -5502,7 +5520,7 @@ export async function runIdeChatTurn(
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
       aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${Math.floor(contextWindowTokens * CONTEXT_BUDGET_RATIO)} tokens`,
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${Math.floor(contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS)} tokens`,
       );
     }
     if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
@@ -6001,6 +6019,7 @@ export async function runIdeChatTurn(
           /* 补丁生成失败不阻塞中止收尾 */
         }
       }
+      abortDonePushed = true;
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
@@ -6010,8 +6029,23 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
-      onSettled?.('aborted', turnBuilder.flattenText());
+      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
+      // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
+      try {
+        if (!turnBuilder.isEmpty()) {
+          onPersistPartial?.(
+            turnBuilder.serialize(),
+            turnBuilder.flattenText(),
+          );
+        }
+      } catch {
+        /* 落库失败静默 */
+      }
+      try {
+        onSettled?.('aborted', turnBuilder.flattenText());
+      } catch {
+        /* 记账失败静默 */
+      }
       return;
     }
     // info 汇总工具调用记录（日志观测，工具标记已随流式正文渲染）
@@ -6165,7 +6199,7 @@ export async function runIdeChatTurn(
   } catch (err) {
     timeoutManager.stop();
     // info 中止异常（AbortError）：静默收尾，保留部分输出由渲染层刷新读取
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted && !abortDonePushed) {
       // info 与正常路径的 abort 短路同语义：仍需推 done（部分产出 + 审阅卡）供渲染层收尾，
       // 该分支覆盖交互门（错误上限窗等）内中止经异常传播的路径
       let abortedPatches: Awaited<
@@ -6187,11 +6221,23 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）
-      if (!turnBuilder.isEmpty()) {
-        onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
+      // info catch 内收尾抛错会成为未处理 rejection，降级为静默
+      try {
+        if (!turnBuilder.isEmpty()) {
+          onPersistPartial?.(
+            turnBuilder.serialize(),
+            turnBuilder.flattenText(),
+          );
+        }
+      } catch {
+        /* 落库失败静默 */
       }
-      onSettled?.('aborted', turnBuilder.flattenText());
+      try {
+        onSettled?.('aborted', turnBuilder.flattenText());
+      } catch {
+        /* 记账失败静默 */
+      }
       return;
     }
     const message = err instanceof Error ? err.message : String(err);

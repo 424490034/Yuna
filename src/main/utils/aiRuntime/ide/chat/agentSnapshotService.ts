@@ -458,6 +458,12 @@ export async function revertFileHunkInWorkspace(
     diskText = null;
   }
   if (diskText === null) {
+    // info 新建文件已被手动删除：磁盘状态即登记前状态（不存在），按撤销成功清除条目
+    if (!entry.previousExists) {
+      applySnapshot(session, entry.relPath);
+      persistSession(threadId, session);
+      return { ok: true, cleared: true };
+    }
     return { ok: false, error: 'file-not-found' };
   }
   const applied = applyUnifiedDiff(diskText, inverseChunk);
