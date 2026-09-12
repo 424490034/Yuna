@@ -149,13 +149,25 @@ export function computeReadyTasks(tasks: TeamCoreTask[]): TeamCoreTask[] {
   });
 }
 
+/** blocked 观测状态变更（推送 team_task_status 用） */
+export interface BlockedStatusChange {
+  /** 任务 id */
+  taskId: string;
+  /** 承接专家 id */
+  expertId: string;
+  /** 变更后的观测状态 */
+  status: 'blocked' | 'pending';
+}
+
 /**
  * 同步 blocked 观测状态（对齐 Async TeamTaskQueue 显式 blocked 语义）：
  * pending 且依赖未满足 → blocked；blocked 且依赖已满足（completed/revision）→ 回 pending。
  * 只触碰 pending/blocked 两态，不干扰执行中的状态流转。
+ * @returns 本次状态变更集（调用方推送 team_task_status 事件）
  */
-export function syncBlockedStatus(tasks: TeamCoreTask[]): void {
+export function syncBlockedStatus(tasks: TeamCoreTask[]): BlockedStatusChange[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
+  const changes: BlockedStatusChange[] = [];
   for (const task of tasks) {
     const depsMet = task.dependencies.every((dep) => {
       const status = byId.get(dep)?.status;
@@ -163,10 +175,13 @@ export function syncBlockedStatus(tasks: TeamCoreTask[]): void {
     });
     if (task.status === 'pending' && !depsMet) {
       task.status = 'blocked';
+      changes.push({ taskId: task.id, expertId: task.expertId, status: 'blocked' });
     } else if (task.status === 'blocked' && depsMet) {
       task.status = 'pending';
+      changes.push({ taskId: task.id, expertId: task.expertId, status: 'pending' });
     }
   }
+  return changes;
 }
 
 /** 修订候选任务（lead 修订输出的宽松形状） */

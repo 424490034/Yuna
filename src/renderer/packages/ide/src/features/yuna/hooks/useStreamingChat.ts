@@ -826,6 +826,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			} else if (
 				payload.type === 'team_phase' ||
 				payload.type === 'team_task_created' ||
+				payload.type === 'team_task_status' ||
 				payload.type === 'team_expert_started' ||
 				payload.type === 'team_expert_progress' ||
 				payload.type === 'team_expert_done' ||

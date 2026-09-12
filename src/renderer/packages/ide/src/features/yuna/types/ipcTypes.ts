@@ -174,6 +174,13 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'team_task_status';
+			taskId: string;
+			expertId: string;
+			status: 'pending' | 'blocked';
+	  }
+	| {
+			threadId: string;
 			type: 'team_expert_progress';
 			taskId: string;
 			expertId: string;

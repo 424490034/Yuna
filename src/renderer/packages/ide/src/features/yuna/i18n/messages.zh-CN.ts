@@ -2290,6 +2290,7 @@ export const messagesZhCN: Record<string, string> = {
 	'team.timeline.role.specialist': '执行角色',
 	'team.timeline.role.reviewer': '评审角色',
 	'team.timeline.status.pending': '待开始',
+	'team.timeline.status.blocked': '等待依赖',
 	'team.timeline.status.in_progress': '进行中',
 	'team.timeline.status.completed': '已完成',
 	'team.timeline.status.failed': '失败',

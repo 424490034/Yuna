@@ -15,7 +15,8 @@ type Props = {
 };
 
 const ROLE_IDS: TeamRoleType[] = ['team_lead', 'frontend', 'backend', 'qa', 'reviewer', 'custom'];
-const FALLBACK_BUILTIN_REPO_PATH = 'D:\\WebstormProjects\\agency-agents';
+// info 内置目录回退占位（仅展示用；真实路径由主进程 team:getBuiltinCatalog 返回，回退值不携带本机路径）
+const FALLBACK_BUILTIN_REPO_PATH = 'built-in';
 
 function newRole(): TeamExpertConfig {
 	const id =

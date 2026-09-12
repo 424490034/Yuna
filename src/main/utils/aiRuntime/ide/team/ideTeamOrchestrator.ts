@@ -803,7 +803,9 @@ async function runExpertCompletion(
             system,
             prompt:
               '你的工具调用步数已用完，且尚未输出任何文本结论。请基于以上已完成的工作，立即输出最终结论文本。\n' +
-              '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n\n' +
+              '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n' +
+              // info 原任务若指定了输出格式（如评审的 Verdict 结论行），收尾必须保留，防格式行丢失导致解析降级
+              '若任务要求了特定输出格式（如以 "### Verdict: ..." 开头的结论行），必须在输出中完整保留该格式。\n\n' +
               (toolTrace.length > 0 ? `【已执行的工具调用】${[...new Set(toolTrace)].join(', ')}\n\n` : '') +
               `【原始问题回顾】${prompt.slice(0, 1500)}`,
             abortSignal: AbortSignal.any([
@@ -1107,6 +1109,8 @@ async function runExpertTask(
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
+    // info 流超时配置（团队专家与主对话同源设置；idle 档 + watchdog 开关）
+    const expertTimeoutConfig = resolveStreamTimeoutConfig(readAgentSettingsSnapshot());
     const streamResult = await withLlmTransportRetry(
       async () =>
         streamText({
@@ -1162,12 +1166,17 @@ async function runExpertTask(
       streamResult,
       {
         signal: ctx.controller.signal,
-        idleTimeoutMs: resolveStreamTimeoutConfig(readAgentSettingsSnapshot()).idleMs,
+        // info idle 尊重 streamIdleWatchdogEnabled 开关（对齐主对话语义；关闭时禁用内层看门狗）
+        idleTimeoutMs: expertTimeoutConfig.idleWatchdogEnabled
+          ? expertTimeoutConfig.idleMs
+          : 0,
       },
       textAcc,
     );
     // info 工具调用轨迹收集（wrap-up 注入已执行工具，收尾不凭空推断）
     const toolTraceAcc: string[] = [];
+    // info 参数流块序号（tool_input_delta 渲染层按 index 归并同一工具调用的增量）
+    let streamingArgIndex = 0;
     for await (const evt of events) {
       if (evt.type === 'text-delta') {
         pushIdeChatEvent(ctx.yunaWinId, {
@@ -1176,14 +1185,7 @@ async function runExpertTask(
           text: evt.content,
           teamRoleScope: scope,
         });
-        // info 汇总通道保留（无 scope 消费方仍可见日志）
-        pushTeamEvent(ctx, {
-          type: 'team_expert_progress',
-          taskId: task.id,
-          expertId: expert.id,
-          delta: evt.content,
-          teamRoleScope: scope,
-        });
+        // info 正文只走 delta 事件单通道（progress 的 delta 镜像已移除：渲染层两个通道各消费一次会导致正文双写）
       } else if (evt.type === 'think') {
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'thinking_delta',
@@ -1193,6 +1195,8 @@ async function runExpertTask(
         });
       } else if (evt.type === 'tool-input-start') {
         // info 工具参数流式进度（对齐主对话 tool_progress phase:streaming_args 语义）
+        // info 新参数流分配新块序号（同轮多工具调用互不串块）
+        streamingArgIndex += 1;
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'tool_progress',
           threadId: ctx.record.threadId,
@@ -1202,11 +1206,13 @@ async function runExpertTask(
         });
       } else if (evt.type === 'tool-input-delta') {
         // info 工具入参增量透传（对齐 Async tool_input_delta；渲染层按 toolCallId 归并）
+        // info 字段映射对齐主对话契约（partialJson/index；delta 为渲染层未知字段）
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'tool_input_delta',
           threadId: ctx.record.threadId,
           name: evt.toolName,
-          delta: evt.delta,
+          partialJson: evt.delta,
+          index: streamingArgIndex,
           ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
           teamRoleScope: scope,
         });
@@ -1715,6 +1721,8 @@ async function runLeadRevision(
   });
   // info 重规划成功同步刷新计划摘要（渲染层 planSummary/leaderMessage 实时跟随修订）
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
+  // info 升级记录在任何重规划成功后统一清空：评审/驳回修订路径不再残留已处置记录（对齐 runEscalationReplan 语义）
+  ctx.escalations = [];
   return true;
 }
 
@@ -1844,7 +1852,14 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       persistRecord(ctx.record);
     }
     // info blocked 观测状态同步（对齐 Async TeamTaskQueue）：依赖未满足的 pending 显式标 blocked，依赖满足后解阻塞
-    syncBlockedStatus(ctx.record.tasks);
+    for (const change of syncBlockedStatus(ctx.record.tasks)) {
+      pushTeamEvent(ctx, {
+        type: 'team_task_status',
+        taskId: change.taskId,
+        expertId: change.expertId,
+        status: change.status,
+      });
+    }
     const ready = computeReadyTasks(ctx.record.tasks);
     if (ready.length === 0) {
       // info 死锁兜底：仍有 pending/blocked 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
@@ -2241,8 +2256,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
-  // ── Phase 0: simple-goal 短路（对齐 Async 默认生效语义：缺省开启，显式 false 才关闭） ──
-  if (ctx.settings.enableSimpleGoalShortCircuit !== false && isSimpleGoal(ctx.record.originalUserRequest)) {
+  // ── Phase 0: simple-goal 短路（对齐 Async：settingsStore 缺省 false + 运行时真值判断，缺省关闭显式开启才生效） ──
+  if (ctx.settings.enableSimpleGoalShortCircuit === true && isSimpleGoal(ctx.record.originalUserRequest)) {
     transitionPhase(ctx, 'researching');
     const direct = await runExpertCompletion(
       ctx,
@@ -2371,10 +2386,11 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       ctx.settings.planReviewer.allowedTools,
     );
     if (ctx.controller.signal.aborted) return;
-    // info verdict 行首锚定解析（对齐 Async：### Verdict: NEEDS_CLARIFICATION；摘要正文提及关键词不再误判）
-    const needsClarification = /(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*NEEDS_CLARIFICATION/i.test(
-      preflight ?? '',
-    );
+    // info verdict 两级解析（对齐 Async 全文 test 容错）：锚定行优先，未命中回退全文关键词；
+    // info 两级均无（模型完全未输出格式）→ ok（与 Async null 行为等价）
+    const needsClarification =
+      /(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*NEEDS_CLARIFICATION/i.test(preflight ?? '') ||
+      (!/###\s*Verdict:/i.test(preflight ?? '') && /needs_clarification/i.test(preflight ?? ''));
     // info 预检结果暂存（提案载荷附带，用户审批时可见）
     ctx.record.preflightVerdict = needsClarification ? 'needs_clarification' : 'ok';
     ctx.record.preflightSummary = preflight?.trim() || '预检通过';

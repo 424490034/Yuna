@@ -10,6 +10,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
@@ -147,68 +148,170 @@ export async function buildPendingPatchesForThread(threadId: string): Promise<Pe
   );
 }
 
+/** shell git 脏状态（对齐 Async captureBashGitDirtyState 形状） */
+export interface ShellGitDirtyState {
+  /** 仓库根绝对路径（可能位于工作区之外） */
+  topLevel: string;
+  /** 脏文件条目（repo 相对 + 工作区相对） */
+  entries: Array<{ repoRel: string; wsRel: string }>;
+  /** 工作区相对路径 → 当前文件内容（不存在为 null） */
+  contentByWsPath: Map<string, string | null>;
+}
+
 /**
- * 捕获工作区 git dirty 文件集（git status --porcelain=v1 -z）
- * 非 git 仓库/命令失败/无工作区返回空数组（快照钩子静默跳过）
+ * repo 相对路径 → 工作区相对路径（对齐 Async gitService.workspaceRelativeFromRepoRelative）
+ * 工作区为 repo 子目录时仍有效；越出工作区返回 null
  */
-export function captureGitDirtySet(root?: string): string[] {
+function workspaceRelativeFromRepoRelative(
+  repoRelPath: string,
+  workspaceRoot: string,
+  gitTopLevel: string,
+): string | null {
+  const norm = repoRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const full = path.resolve(gitTopLevel, norm);
+  const ws = path.resolve(workspaceRoot);
+  if (full !== ws && !full.startsWith(ws + path.sep)) {
+    return null;
+  }
+  const rel = path.relative(ws, full);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return null;
+  }
+  return rel.split(path.sep).join('/');
+}
+
+/** porcelain -z 路径段解码（-z 无引号转义，仅分隔符归一） */
+function decodeGitPorcelainPath(raw: string): string {
+  return raw.replace(/\\/g, '/').replace(/^\.\/+/, '');
+}
+
+/**
+ * 捕获 shell git 脏状态（非 git 仓库/命令失败返回 null，快照钩子静默跳过）
+ * rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目（对齐 Async）
+ */
+export function captureShellGitState(root?: string): ShellGitDirtyState | null {
   if (!root) {
-    return [];
+    return null;
   }
   try {
-    const output = execFileSync('git', ['status', '--porcelain=v1', '-z'], {
-      cwd: root,
-      encoding: 'utf-8',
-      timeout: 3000,
-      windowsHide: true,
-    });
-    // info -z 以 NUL 分隔避免路径内空格歧义；解析取每条第二段起的路径
-    const entries = output.split('\0').filter((e) => e.length > 3);
-    return entries
-      .map((entry) => {
-        const body = entry.slice(3);
-        const arrow = body.indexOf(' -> ');
-        const cleaned = (arrow >= 0 ? body.slice(arrow + 4) : body).trim();
-        return cleaned.replace(/^"|"$/g, '');
-      })
-      .filter((p) => p.length > 0);
+    const topLevel = path.resolve(
+      execFileSync(
+        'git',
+        ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
+        { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024 },
+      ).trim(),
+    );
+    const output = execFileSync(
+      'git',
+      ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z'],
+      { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
+    );
+    // info -z 以 NUL 分段；rename/copy 占两段（新路径在前），两段均产出条目
+    const segments = output.split('\0');
+    const repoRels: string[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.length < 4 || seg[2] !== ' ') {
+        continue;
+      }
+      const xy = seg.slice(0, 2);
+      repoRels.push(decodeGitPorcelainPath(seg.slice(3)));
+      if (xy.includes('R') || xy.includes('C')) {
+        const origin = segments[i + 1];
+        if (origin) {
+          repoRels.push(decodeGitPorcelainPath(origin));
+        }
+        i += 1;
+      }
+    }
+    const entries: Array<{ repoRel: string; wsRel: string }> = [];
+    const contentByWsPath = new Map<string, string | null>();
+    for (const repoRel of repoRels) {
+      if (!repoRel) {
+        continue;
+      }
+      const wsRel = workspaceRelativeFromRepoRelative(repoRel, root, topLevel);
+      if (!wsRel || contentByWsPath.has(wsRel)) {
+        continue;
+      }
+      entries.push({ repoRel, wsRel });
+      let content: string | null = null;
+      try {
+        content = readFileSync(path.resolve(root, wsRel), 'utf-8');
+      } catch {
+        content = null;
+      }
+      contentByWsPath.set(wsRel, content);
+    }
+    return { topLevel, entries, contentByWsPath };
   } catch {
-    return [];
+    return null;
+  }
+}
+
+/** 读取 HEAD 版本文本（不存在/命令失败/含 NUL 二进制返回 null） */
+function readGitHeadTextOrNull(gitTopLevel: string, repoRel: string): string | null {
+  try {
+    const content = execFileSync(
+      'git',
+      ['-c', 'core.quotepath=false', 'show', `HEAD:${repoRel}`],
+      { cwd: gitTopLevel, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
+    );
+    return content.includes('\u0000') ? null : content;
+  } catch {
+    return null;
   }
 }
 
 /**
- * 以 HEAD 版本为基线登记快照（shell 命令期间新变 dirty 的文件；
- * 命令执行前这些文件是干净的，其命令前内容即 HEAD 版本）
+ * shell 命令前后脏状态对账：仅对内容实际变化的文件登记快照（对齐 Async recordBashWorkspaceSnapshots）
+ * 命令前已 dirty → 以命令前内容为基线；命令后新 dirty → 以 HEAD 版本为基线；内容无变化跳过
+ * @param threadId 线程 id
+ * @param root 工作区绝对路径
+ * @param beforeState 命令执行前捕获（可为 null）
+ * @param afterState 命令执行后捕获（可为 null）
  */
-export function registerShellHeadBaselineSnapshot(
+export function recordShellWorkspaceSnapshots(
   threadId: string,
   root: string,
-  relPath: string,
+  beforeState: ShellGitDirtyState | null,
+  afterState: ShellGitDirtyState | null,
 ): void {
-  const resolved = resolveWorkspaceAbs(relPath);
-  if (!resolved) {
+  const gitTopLevel = afterState?.topLevel ?? beforeState?.topLevel;
+  if (!gitTopLevel) {
     return;
   }
-  let baseline = '';
-  let existed = false;
-  try {
-    baseline = execFileSync('git', ['show', `HEAD:${relPath}`], {
-      cwd: root,
-      encoding: 'utf-8',
-      timeout: 3000,
-      windowsHide: true,
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    existed = true;
-  } catch {
-    // info HEAD 中不存在 = 命令新建的文件，基线为空串
-    baseline = '';
-    existed = false;
+  // info 合并条目（after 优先 before 补充，按 wsRel 去重保持顺序）
+  const orderedEntries: Array<{ repoRel: string; wsRel: string }> = [];
+  const seen = new Set<string>();
+  for (const entry of [...(afterState?.entries ?? []), ...(beforeState?.entries ?? [])]) {
+    if (seen.has(entry.wsRel)) {
+      continue;
+    }
+    seen.add(entry.wsRel);
+    orderedEntries.push(entry);
   }
-  const session = getSession(threadId);
-  registerSnapshot(session, relPath, resolved.absPath, baseline, existed);
-  persistSession(threadId, session);
+  for (const entry of orderedEntries) {
+    const previousContent = beforeState?.contentByWsPath.has(entry.wsRel)
+      ? (beforeState.contentByWsPath.get(entry.wsRel) ?? null)
+      : readGitHeadTextOrNull(gitTopLevel, entry.repoRel);
+    let nextContent: string | null = null;
+    try {
+      nextContent = readFileSync(path.resolve(root, entry.wsRel), 'utf-8');
+    } catch {
+      nextContent = null;
+    }
+    if ((previousContent ?? null) === (nextContent ?? null)) {
+      continue;
+    }
+    const resolved = resolveWorkspaceAbs(entry.wsRel);
+    if (!resolved) {
+      continue;
+    }
+    const session = getSession(threadId);
+    registerSnapshot(session, entry.wsRel, resolved.absPath, previousContent, previousContent !== null);
+    persistSession(threadId, session);
+  }
 }
 
 /**

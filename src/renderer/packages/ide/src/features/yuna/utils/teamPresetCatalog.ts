@@ -598,6 +598,10 @@ export function normalizeTeamSettings(team: TeamSettings | null | undefined): Te
 				: [],
 		useDefaults: source === 'builtin' ? true : (team?.useDefaults ?? false),
 		maxParallelExperts: team?.maxParallelExperts,
+		// info 保留简单目标短路开关（此前被 normalize 丢弃：用户值落不了库，运行时永远读不到）
+		enableSimpleGoalShortCircuit: team?.enableSimpleGoalShortCircuit,
+		// info 保留任务调度策略（主进程读取与消费链完整，normalize 丢弃等效锁死 dependency-first）
+		taskSchedulingStrategy: team?.taskSchedulingStrategy,
 		presetId: team?.presetId ?? 'engineering',
 		presetExpertSnapshots: team?.presetExpertSnapshots,
 		builtinGlobalModelId,

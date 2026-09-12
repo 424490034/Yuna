@@ -178,6 +178,8 @@ export function createStreamTimeoutManager(
   let lastChunkAt = 0;
   let stallCount = 0;
   let stallTotalMs = 0;
+  // info 首 chunk 跳过 stall 统计（start→首 chunk 是建连+首 token 延迟，非流中停顿；对齐 Async streamTimeouts）
+  let firstChunkSeen = false;
 
   const STALL_THRESHOLD_MS = 30_000;
 
@@ -223,6 +225,7 @@ export function createStreamTimeoutManager(
     start(): void {
       aborted = false;
       lastChunkAt = Date.now();
+      firstChunkSeen = false;
       resetIdle();
       hardTimer = setTimeout(() => {
         if (aborted) return;
@@ -231,16 +234,17 @@ export function createStreamTimeoutManager(
         onAbort();
       }, config.hardMs);
     },
-    /** 每个 chunk 到达时调用（重置空闲计时 + stall 统计） */
+    /** 每个 chunk 到达时调用（重置空闲计时 + stall 统计；首 chunk 只建基线不计停顿） */
     onChunk(): void {
       const now = Date.now();
-      if (lastChunkAt > 0) {
+      if (firstChunkSeen && lastChunkAt > 0) {
         const gap = now - lastChunkAt;
         if (gap > STALL_THRESHOLD_MS) {
           stallCount += 1;
           stallTotalMs += gap;
         }
       }
+      firstChunkSeen = true;
       lastChunkAt = now;
       resetIdle();
     },

@@ -842,6 +842,10 @@ function buildIdeTeamSettings(): IdeTeamSettings {
   return {
     ...(experts.length > 0 ? { experts } : {}),
     ...(globalModelId ? { builtinGlobalModelId: globalModelId } : {}),
+    // info 单批并发度装配（此前断链：preset/保存值到不了 orchestrator，恒为缺省 3）
+    ...(team.maxParallelExperts !== undefined && Number.isFinite(Number(team.maxParallelExperts))
+      ? { maxParallelExperts: Math.floor(Number(team.maxParallelExperts)) }
+      : {}),
     ...(teamBoolField(team, 'requirePlanApproval') !== undefined
       ? { requirePlanApproval: teamBoolField(team, 'requirePlanApproval') }
       : {}),

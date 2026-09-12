@@ -2322,6 +2322,7 @@ export const messagesEn: Record<string, string> = {
 	'team.timeline.role.specialist': 'Specialist',
 	'team.timeline.role.reviewer': 'Reviewer',
 	'team.timeline.status.pending': 'Pending',
+	'team.timeline.status.blocked': 'Blocked',
 	'team.timeline.status.in_progress': 'Running',
 	'team.timeline.status.completed': 'Completed',
 	'team.timeline.status.failed': 'Failed',

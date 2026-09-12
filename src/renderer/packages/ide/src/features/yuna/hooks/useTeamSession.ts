@@ -716,6 +716,14 @@ export function useTeamSession() {
 					}
 					break;
 				}
+				case 'team_task_status': {
+					// info blocked 观测状态推送（依赖未满足标 blocked，依赖满足后解阻塞）
+					const task = session.tasks.find((candidate) => candidate.id === payload.taskId);
+					if (task) {
+						task.status = payload.status;
+					}
+					break;
+				}
 				case 'team_expert_progress': {
 					const detail = payload.message ?? payload.delta ?? '';
 					const task = session.tasks.find((candidate) => candidate.id === payload.taskId);

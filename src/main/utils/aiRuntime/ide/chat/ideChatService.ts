@@ -68,8 +68,8 @@ import { lspService } from '../lsp/LspService';
 import { mergeAgentWithPluginRuntime } from '../plugins/pluginRuntimeService';
 import {
   buildPendingPatchesForThread,
-  captureGitDirtySet,
-  registerShellHeadBaselineSnapshot,
+  captureShellGitState,
+  recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
@@ -2205,15 +2205,12 @@ export async function buildIdeToolSet(
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
-        // info shell 副作用快照钩子（对齐 Async：命令造成的文件变化纳入审阅与回滚体系）：
-        // info 执行前登记当前 dirty 文件快照（首写为准）；执行后 diff 出新 dirty 文件以 HEAD 版本为基线登记
+        // info shell 副作用快照钩子（对齐 Async：命令造成的文件变化纳入审阅与回滚体系）
+        // info 执行前仅捕获脏状态到内存（内容缓存），执行后对内容实际变化文件统一登记快照
         const snapshotHookActive = Boolean(threadId && workspaceRoot);
-        const dirtyBefore = snapshotHookActive
-          ? captureGitDirtySet(workspaceRoot)
-          : [];
-        for (const rel of dirtyBefore) {
-          await registerSnapshotBeforeWrite(threadId as string, rel);
-        }
+        const shellGitBeforeState = snapshotHookActive
+          ? captureShellGitState(workspaceRoot)
+          : null;
         // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
@@ -2234,18 +2231,15 @@ export async function buildIdeToolSet(
           const stderrBuf = new TailBuffer();
           let settled = false;
           const snapshotShellChanges = (): void => {
-            // info 执行后新增 dirty 文件：命令前内容 = HEAD 版本，以 HEAD 为基线登记快照
+            // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
             try {
-              const dirtyAfter = captureGitDirtySet(workspaceRoot);
-              const beforeSet = new Set(dirtyBefore);
-              for (const rel of dirtyAfter) {
-                if (!beforeSet.has(rel) && workspaceRoot && threadId) {
-                  registerShellHeadBaselineSnapshot(
-                    threadId,
-                    workspaceRoot,
-                    rel,
-                  );
-                }
+              if (workspaceRoot && threadId) {
+                recordShellWorkspaceSnapshots(
+                  threadId,
+                  workspaceRoot,
+                  shellGitBeforeState,
+                  captureShellGitState(workspaceRoot),
+                );
               }
             } catch {
               // info 快照钩子失败不阻塞命令结果返回
