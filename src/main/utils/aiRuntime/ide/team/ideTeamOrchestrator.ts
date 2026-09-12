@@ -314,9 +314,19 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
 /**
  * 解析专家工具步数预算：设置域 maxToolRounds > 默认 25
  * 采用「宽预算 + 自然收束」语义（设置域 maxToolRounds 可覆盖，默认 25）；预算内未完成由收尾调用兜底
+ * 0/unlimited/off = 不限制（对齐 Async resolveAgentMaxRounds）
  */
 function resolveExpertMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
+  if (
+    raw === 0 ||
+    raw === 'unlimited' ||
+    raw === 'off' ||
+    (typeof raw === 'string' &&
+      ['0', 'unlimited', 'off'].includes(raw.trim().toLowerCase()))
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
   const n = typeof raw === 'number' ? raw : Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : EXPERT_MAX_STEPS;
 }

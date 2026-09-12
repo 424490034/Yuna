@@ -990,8 +990,10 @@ function dispatchTeamTurn(
         target.updatedAt = Date.now();
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
-        if (target.title === DEFAULT_THREAD_TITLE) {
+        // info 团队路径与单 agent 同款 titleSource 状态机（manual 锁定 + auto 落库）
+        if (target.title === DEFAULT_THREAD_TITLE && target.titleSource !== 'manual') {
           target.title = deriveAutoTitle(text);
+          target.titleSource = 'auto';
           writeSnapshot(next);
           // info 标题升级使用渲染层所选模型条目 id（勿传线程 id，缺失回落默认模型）
           void upgradeThreadTitleByModel(
@@ -1117,26 +1119,21 @@ function dispatchTurn(
     toolCallsSince: 0,
   };
   const messageCount = history.length;
-  // info 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则
-  const countToolCallMarkers = (messages: IdeChatMessage[]): number =>
-    messages.reduce((acc, m) => {
-      if (m.role !== 'assistant') {
-        return acc;
-      }
-      const parsed = parseAgentAssistantPayload(m.content);
-      if (parsed) {
-        return acc + parsed.parts.filter((p) => p.type === 'tool').length;
-      }
-      return acc + (m.content.match(/<tool_call /g)?.length ?? 0);
-    }, 0);
   const toolCallsTotal = countToolCallMarkers(history);
   const thresholds = readIdeMemoryExtractionThresholds();
   const messageQuotaMet = memoryState.hasExtracted
     ? messageCount - memoryState.extractedAt >= thresholds.between
     : messageCount >= thresholds.beforeFirst;
+  // info 纯文本收尾轮兜底（对齐 Async noToolsLastTurn）：基线后最后一条 assistant
+  // 不含工具调用时无视工具阈值触发——对话已自然结束的信号，纯聊天会话不再被工具阈值卡住
+  const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant');
+  const noToolsLastTurn =
+    !!lastAssistant && countToolCallMarkers([lastAssistant]) === 0;
   const toolQuotaMet =
     thresholds.toolCallsBetween <= 0 ||
-    toolCallsTotal - (memoryState.toolCallsSince ?? 0) >= thresholds.toolCallsBetween;
+    toolCallsTotal - (memoryState.toolCallsSince ?? 0) >=
+      thresholds.toolCallsBetween ||
+    noToolsLastTurn;
   const shouldExtract = !!workspaceRoot && messageQuotaMet && toolQuotaMet;
 
   // info 计划执行载荷透传（存在时计划全文注入 system 上下文）

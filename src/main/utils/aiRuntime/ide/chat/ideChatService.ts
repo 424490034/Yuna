@@ -48,7 +48,10 @@ import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantM
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import type { McpServerConfig } from '../../mcp/types';
 import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
-import { mcpResultToTextSummary } from '../../core/tools/mcp/utils';
+import {
+  MAX_MCP_RESULT_SUMMARY_LENGTH,
+  mcpResultToTextSummary,
+} from '../../core/tools/mcp/utils';
 import { tool as aiTool } from 'ai';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import {
@@ -425,9 +428,19 @@ const IDE_AGENT_MAX_STEPS = 50;
 /**
  * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 50
  * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；主进程读取同一设置域生效）
+ * 0/unlimited/off = 不限制（对齐 Async resolveAgentMaxRounds 返回 Infinity 等效无 stopWhen 上限）
  */
 function resolveIdeAgentMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
+  if (
+    raw === 0 ||
+    raw === 'unlimited' ||
+    raw === 'off' ||
+    (typeof raw === 'string' &&
+      ['0', 'unlimited', 'off'].includes(raw.trim().toLowerCase()))
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
   const n = typeof raw === 'number' ? raw : Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : IDE_AGENT_MAX_STEPS;
 }
@@ -1405,8 +1418,18 @@ function readIdeInteractionSettings(): {
 } {
   const agent = readAgentSettingsSnapshot();
   const rawMode = agent.shellPermissionMode;
+  // info 存量数据旧字段推断（对齐 Async getShellPermissionMode）：仅当模式未设置时生效，
+  // 新数据恒显式写 shellPermissionMode 不受影响；confirmWrites=false→always、skipSafe=false→ask_every_time
   const shellPermissionMode: 'always' | 'rules' | 'ask_every_time' =
-    rawMode === 'always' || rawMode === 'ask_every_time' ? rawMode : 'rules';
+    rawMode === 'always' || rawMode === 'ask_every_time'
+      ? rawMode
+      : rawMode === 'rules' || rawMode !== undefined
+        ? 'rules'
+        : agent.confirmWritesBeforeExecute === false
+          ? 'always'
+          : agent.skipSafeShellCommandsConfirm === false
+            ? 'ask_every_time'
+            : 'rules';
   const rawRules = agent.toolPermissionRules;
   return {
     confirmWrites: agent.confirmWritesBeforeExecute === true,
@@ -4349,7 +4372,8 @@ export async function buildIdeToolSet(
       });
       set['TaskOutput'] = aiTool({
         description:
-          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output). Set last to limit to the last N messages.',
+          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output). ' +
+          'Returns the assistant outputs only (the dispatch instruction is excluded). Set last to limit to the last N messages.',
         inputSchema: z.object({
           taskId: z.string().min(1),
           // info last 语义对齐 Async agentTools：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
@@ -4372,6 +4396,10 @@ export async function buildIdeToolSet(
               '';
             if (!partial) {
               return `running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
+            }
+            // info 20k 尾部截断（对齐 Async 侧栏 tailText 语义）：防超长子代理输出撑爆主上下文
+            if (partial.length > 20_000) {
+              return `running (partial, tail only):\n${partial.slice(-20_000)}`;
             }
             return `running (partial):\n${partial}`;
           }
@@ -4586,6 +4614,11 @@ export async function buildIdeToolSet(
             .describe('MCP server id (omit for all)'),
         }),
         execute: async (input: { server?: string }): Promise<string> => {
+          // info server 存在性校验（对齐 Async No connected server matches 文案）：
+          // 区分「server 不存在/未连接」与「无资源」，防模型把配置错误当空池
+          if (input.server && !connectedServerIds.includes(input.server)) {
+            return `error: No connected MCP server matches "${input.server}"（已连接: ${connectedServerIds.join(', ') || '无'}）`;
+          }
           const targets = input.server ? [input.server] : connectedServerIds;
           const lines: string[] = [];
           for (const serverId of targets) {
@@ -4593,7 +4626,7 @@ export async function buildIdeToolSet(
               await McpClientRuntime.listDiscoveredResources(serverId);
             for (const r of resources) {
               lines.push(
-                `${serverId} | ${r.uri} | ${r.name}${r.mimeType ? ` | ${r.mimeType}` : ''}`,
+                `${serverId} | ${r.uri} | ${r.name}${r.mimeType ? ` | ${r.mimeType}` : ''}${r.description ? ` | ${r.description}` : ''}`,
               );
             }
           }
@@ -4611,12 +4644,21 @@ export async function buildIdeToolSet(
           server: string;
           uri: string;
         }): Promise<string> => {
+          // info 区分「不存在/未连接」（对齐 Async MCP server not found / not connected 文案）
+          if (!connectedServerIds.includes(input.server)) {
+            return `error: MCP server not found: ${input.server}（已连接: ${connectedServerIds.join(', ') || '无'}）`;
+          }
           try {
             const content = await McpClientRuntime.readResource(
               input.server,
               input.uri,
             );
             if (typeof content.text === 'string') {
+              // info 32KB 截断（与 mcpResultToTextSummary 同口径，对齐 Async 资源落盘阈值）：
+              // 防超大资源文本撑爆模型上下文
+              if (content.text.length > MAX_MCP_RESULT_SUMMARY_LENGTH) {
+                return `${content.text.slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH)}\n...[资源内容过长已截断，原始长度 ${content.text.length} 字符]`;
+              }
               return content.text;
             }
             if (content.blob) {
@@ -4679,20 +4721,34 @@ export async function buildIdeToolSet(
         description: mcpTool.description || mcpTool.name,
         inputSchema: jsonSchema(mcpTool.inputSchema),
         execute: async (input) => {
-          const result = await McpClientRuntime.callTool(
-            server.id,
-            mcpTool.name,
-            input,
-          );
-          if (result.isError) {
-            const errorTexts = result.content
-              .filter((c) => c.type === 'text')
-              .map((c) => (c as { text: string }).text);
-            throw new Error(
-              errorTexts.join('\n') || `MCP 工具 "${mcpTool.name}" 调用失败`,
+          // info 取消传播（对齐 Async execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
+          // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
+          const callId = `ide-${server.id}-${mcpTool.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const onSessionAbort = (): void => {
+            void McpClientRuntime.abortTool(callId);
+          };
+          interaction?.signal?.addEventListener('abort', onSessionAbort, {
+            once: true,
+          });
+          try {
+            const result = await McpClientRuntime.callTool(
+              server.id,
+              mcpTool.name,
+              input,
+              callId,
             );
+            if (result.isError) {
+              const errorTexts = result.content
+                .filter((c) => c.type === 'text')
+                .map((c) => (c as { text: string }).text);
+              throw new Error(
+                errorTexts.join('\n') || `MCP 工具 "${mcpTool.name}" 调用失败`,
+              );
+            }
+            return mcpResultToTextSummary(result);
+          } finally {
+            interaction?.signal?.removeEventListener('abort', onSessionAbort);
           }
-          return mcpResultToTextSummary(result);
         },
       });
     }
@@ -4703,7 +4759,7 @@ export async function buildIdeToolSet(
       set = mcpDeferred.tools as typeof set;
       set['tool_search'] = aiTool({
         description:
-          '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。' +
+          '按关键词搜索可用的 MCP 工具（名称/描述匹配，按相关度排序），返回工具清单及其参数概要。' +
           '重要：未在工具列表中列出的 mcp__ 工具不可直接调用——凭记忆猜测工具名必然失败；' +
           '需要 MCP 能力时必须先用本工具搜索，发现后下一轮对话即可直接调用。',
         inputSchema: z.object({
@@ -4711,17 +4767,51 @@ export async function buildIdeToolSet(
             .string()
             .min(1)
             .describe('搜索关键词，如"数据库"、"飞书"、"浏览器"'),
+          // info server/limit 参数（对齐 Async agentTools：limit 缺省 8 上限 12）
+          server: z
+            .string()
+            .optional()
+            .describe('Filter results by MCP server id'),
+          limit: z
+            .number()
+            .optional()
+            .describe('Max results to return (default 8, max 12)'),
         }),
-        execute: async (input: { query: string }): Promise<string> => {
-          // info 模糊匹配已注册授权工具（名称/描述含关键词，大小写不敏感，前 8 条）
-          const q = input.query.trim().toLowerCase();
-          const hits = registeredMcpMeta
+        execute: async (input: {
+          query: string;
+          server?: string;
+          limit?: number;
+        }): Promise<string> => {
+          // info 多词分词 + 评分排序（对齐 Async toolSearchTool 打分语义）：
+          // 名称精确命中 > 名称包含 > 描述包含；多词任一命中即候选，按总分排序
+          const rawQuery = input.query.trim().toLowerCase();
+          const words = rawQuery.split(/\s+/).filter(Boolean);
+          const limit = Math.min(12, Math.max(1, Math.floor(input.limit ?? 8)));
+          const scored = registeredMcpMeta
             .filter(
               (m) =>
-                m.name.toLowerCase().includes(q) ||
-                m.description.toLowerCase().includes(q),
+                !input.server ||
+                m.name
+                  .toLowerCase()
+                  .startsWith(`mcp__${input.server.toLowerCase()}`),
             )
-            .slice(0, 8);
+            .map((m) => {
+              const name = m.name.toLowerCase();
+              const desc = m.description.toLowerCase();
+              let score = 0;
+              for (const w of words) {
+                // info 评分档（对齐 Async toolSearchTool）：名称精确 > 名称前缀 > 名称包含 > 描述包含
+                if (name === w) score += 120;
+                else if (name.startsWith(w)) score += 60;
+                else if (name.includes(w)) score += 40;
+                if (desc.includes(w)) score += 25;
+              }
+              return { m, score };
+            })
+            .filter((s) => s.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, limit);
+          const hits = scored.map((s) => s.m);
           // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单
           const newNames = hits
             .map((h) => h.name)
@@ -4730,14 +4820,17 @@ export async function buildIdeToolSet(
             onDiscoverTools?.(newNames);
             discovered.push(...newNames);
           }
-          return hits.length > 0
-            ? hits
-                .map(
-                  (h) =>
-                    `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
-                )
-                .join('\n')
-            : `未找到匹配 "${input.query}" 的 MCP 工具`;
+          if (hits.length === 0) {
+            // info 未命中附池总数（对齐 Async availableDeferredTools 统计）：
+            // 模型可区分「关键词不对」与「池为空」
+            return `未找到匹配 "${input.query}" 的 MCP 工具（当前可发现工具共 ${registeredMcpMeta.length} 个，可换关键词重试）`;
+          }
+          return hits
+            .map(
+              (h) =>
+                `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
+            )
+            .join('\n');
         },
       });
     }
@@ -5866,7 +5959,7 @@ export async function runIdeChatTurn(
     // info MCP 延迟发现指引（对齐 Async appendMcpToolsSystemHint）：MCP 工具超阈值被剥离为
     // info 按需加载时，system 显式告知发现方式，防模型对「列表外还有集成工具」无感知
     const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
-      ? '## MCP 工具\n' +
+      ? '## MCP 工具（按需加载）\n' +
         '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具不可直接调用（凭记忆猜测工具名必然失败）。\n' +
         '需要集成能力时先用 tool_search 按关键词搜索发现，发现后下一轮即可直接调用。'
       : '';
@@ -6439,24 +6532,38 @@ export async function runIdeChatTurn(
           toolCallsSinceBaseline: since,
           minToolCalls: skillExtractionSettings.minToolCallsForSkill,
         });
-      // info 轮末回写累计（触发抽取时基线重置为当前累计，未触发保留原基线）
-      options.onSkillToolState?.({
-        completed,
-        baseline: shouldExtract ? completed : prevSkill.baseline,
-      });
-      if (shouldExtract) {
-        const conversationText = history
-          .map((h) => `### ${h.role}\n${h.content}`)
-          .join('\n\n');
+      if (!shouldExtract) {
+        // info 未触发：仅回写累计（原基线保留）
+        options.onSkillToolState?.({
+          completed,
+          baseline: prevSkill.baseline,
+        });
+      } else {
+        // info 触发抽取：基线在抽取完成后按结果重置（写盘失败不重置，下轮重试——对齐 Async 基线保存时机）
+        options.onSkillToolState?.({
+          completed,
+          baseline: prevSkill.baseline,
+        });
         void extractSkillAfterTurn({
           workspaceRoot,
           config: resolution.config,
-          conversationText,
+          conversationText: history
+            .map((h) => `### ${h.role}\n${h.content}`)
+            .join('\n\n'),
           toolCallsSinceBaseline: since,
           skillExtraction: skillExtractionSettings,
-        }).finally(() => {
-          /* 抽取异常已在内部兜底 */
-        });
+        })
+          .then((ok) => {
+            if (ok) {
+              options.onSkillToolState?.({
+                completed,
+                baseline: completed,
+              });
+            }
+          })
+          .catch(() => {
+            /* 抽取异常已在内部兜底 */
+          });
       }
     }
   } catch (err) {

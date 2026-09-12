@@ -385,7 +385,7 @@ export async function extractSkillAfterTurn(params: {
   conversationText: string;
   toolCallsSinceBaseline: number;
   skillExtraction?: ResolvedSkillExtractionSettings;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     // info 提炼配置生效值（未传时走默认：enabled/5/50）
     const settings =
@@ -405,7 +405,8 @@ export async function extractSkillAfterTurn(params: {
     });
     const parsed = parseSkillExtractionResponse(result.text);
     if (!parsed.should_create || !parsed.skill) {
-      return;
+      // info 判定不创建：等同成功（基线重置，下轮从新基线累计）
+      return true;
     }
     await enforceMaxAutoSkills(params.workspaceRoot, settings.maxAutoSkills);
     // info 同 slug 已存在则覆盖更新（auto_created 技能可被后续会话迭代）；合并保留既有使用统计
@@ -434,9 +435,12 @@ export async function extractSkillAfterTurn(params: {
       .replace(/success_rate:\s*[\d.]+/, `success_rate: ${mergedStats.success_rate}`);
     await fs.writeFile(path.join(skillDir, 'SKILL.md'), withStats, 'utf8');
     aiLogger.info(`[ide-agent] 技能自提取完成: ${parsed.skill.slug}`);
+    return true;
   } catch (err) {
     aiLogger.warn(
       `[ide-agent] 技能自提取失败: ${err instanceof Error ? err.message : String(err)}`,
     );
+    // info 失败返回 false（调用方不重置基线，下轮重试——对齐 Async 写盘失败保留基线语义）
+    return false;
   }
 }

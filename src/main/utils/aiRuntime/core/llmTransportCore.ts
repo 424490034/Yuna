@@ -136,9 +136,11 @@ export function resolveStreamTimeoutConfig(
     (Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : undefined) ??
     hardSetting ??
     1_800_000;
-  // info watchdog 开关：env '0' 或设置域显式 false 时关闭
+  // info watchdog 开关：env 关闭值（0/false/off/no，忽略大小写，对齐 Async streamTimeouts）
+  // 或设置域显式 false 时关闭
+  const watchdogEnv = (process.env.YUNA_AGENT_STREAM_WATCHDOG ?? '').trim().toLowerCase();
   const idleWatchdogEnabled =
-    process.env.YUNA_AGENT_STREAM_WATCHDOG !== '0' &&
+    !['0', 'false', 'off', 'no'].includes(watchdogEnv) &&
     settings?.streamIdleWatchdogEnabled !== false;
   return {
     idleMs,

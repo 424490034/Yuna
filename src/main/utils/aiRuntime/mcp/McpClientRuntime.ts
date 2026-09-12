@@ -569,12 +569,24 @@ class McpClientRuntimeClass {
       }
       managed.client = client;
 
-      // info 发现工具
-      const toolsResult = await client.listTools();
-      this.writeToolsCache(config.id, (toolsResult.tools || []).map((t) => ({
+      // info 发现工具（cursor 循环分页聚合，对齐 Async mcpClient：单次请求在 server 自定义
+      // pageSize 时静默缺工具）
+      const allTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
+      let toolsCursor: string | undefined = undefined;
+      do {
+        const toolsResult = await client.listTools({ cursor: toolsCursor });
+        allTools.push(...(toolsResult.tools || []));
+        toolsCursor = toolsResult.nextCursor;
+      } while (toolsCursor);
+      this.writeToolsCache(config.id, allTools.map((t) => ({
         name: t.name,
         description: t.description,
-        inputSchema: t.inputSchema as Record<string, unknown>,
+        // info 畸形 schema 兜底（对齐 Async mcpManager）：防 undefined 直通 jsonSchema() 抛错
+        inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
+          type: 'object',
+          properties: {},
+          required: [],
+        },
         serverId: config.id,
         serverName: config.name,
       })));
@@ -627,12 +639,23 @@ class McpClientRuntimeClass {
       const managed = this.servers.get(serverId);
       if (managed?.client) {
         try {
-          const result = await managed.client.listTools();
+          // info cursor 分页聚合（与 doConnect 同语义）
+          const all: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
+          let cursor: string | undefined = undefined;
+          do {
+            const result = await managed.client.listTools({ cursor });
+            all.push(...(result.tools || []));
+            cursor = result.nextCursor;
+          } while (cursor);
           // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
-          this.writeToolsCache(serverId, (result.tools || []).map((t) => ({
+          this.writeToolsCache(serverId, all.map((t) => ({
             name: t.name,
             description: t.description,
-            inputSchema: t.inputSchema as Record<string, unknown>,
+            inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
+              type: 'object',
+              properties: {},
+              required: [],
+            },
             serverId: managed.config.id,
             serverName: managed.config.name,
           })));
@@ -826,21 +849,27 @@ class McpClientRuntimeClass {
     };
   }
 
-  // info 列出提示模板
+  // info 列出提示模板（cursor 分页聚合，对齐 Async mcpClient）
   async listDiscoveredPrompts(serverId: string): Promise<McpPrompt[]> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) return [];
     try {
-      const result = await managed.client.listPrompts();
-      return (result.prompts || []).map((p) => ({
-        name: p.name,
-        description: p.description,
-        arguments: p.arguments?.map((a) => ({
-          name: a.name,
-          description: a.description,
-          required: a.required,
-        })),
-      }));
+      const all: McpPrompt[] = [];
+      let cursor: string | undefined = undefined;
+      do {
+        const result = await managed.client.listPrompts({ cursor });
+        all.push(...(result.prompts || []).map((p) => ({
+          name: p.name,
+          description: p.description,
+          arguments: p.arguments?.map((a) => ({
+            name: a.name,
+            description: a.description,
+            required: a.required,
+          })),
+        })));
+        cursor = result.nextCursor;
+      } while (cursor);
+      return all;
     } catch {
       return [];
     }

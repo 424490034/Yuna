@@ -3,6 +3,10 @@
 
 import type { McpCallToolResponse } from '../../../mcp/types';
 
+// info MCP 结果文本上限（对齐 McpToolAdapter 私有实现与 Async toolResultPersistence 落盘阈值语义）：
+// info 超大结果（大文件内容/长日志）截断，避免撑爆模型上下文；chat 与 ToolRegistry 两路径共享
+export const MAX_MCP_RESULT_SUMMARY_LENGTH = 32 * 1024;
+
 // info 判断 MCP 响应是否包含多模态内容(图片/音频/二进制资源)
 // info @param result MCP 工具调用响应
 // info @returns 包含任意多模态内容时返回 true
@@ -21,11 +25,11 @@ export function hasMultimodalContent(result: McpCallToolResponse): boolean {
 // info 文本内容原样保留,图片/二进制资源转为占位符描述,文本资源取其 text 字段
 // info 未知类型退化为 JSON 字符串,避免信息丢失
 // info @param result MCP 工具调用完整响应
-// info @returns 模型可读的文本摘要,多 part 用换行连接
+// info @returns 模型可读的文本摘要,多 part 用换行连接；超过上限时截断并标注原始长度
 export function mcpResultToTextSummary(result: McpCallToolResponse): string {
   // info 响应异常时退化为 JSON 字符串,避免模型读到空内容
   if (!result || !result.content || !Array.isArray(result.content)) {
-    return JSON.stringify(result);
+    return JSON.stringify(result).slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH);
   }
 
   const parts: string[] = [];
