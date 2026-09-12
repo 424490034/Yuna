@@ -1524,6 +1524,14 @@ async function runExpertTask(
       success: false,
       result: message,
     });
+    // info 失败/中止路径补推带 scope 的终态事件（对齐 Async 专家 done/error 均带 scope）：
+    // info 渲染层专家工作流 awaitingReply/streaming 依赖 scope done/error 收尾，缺失会永挂「进行中」
+    pushIdeChatEvent(
+      ctx.yunaWinId,
+      aborted
+        ? { type: 'done' as const, threadId: ctx.record.threadId, text: '', teamRoleScope: scope }
+        : { type: 'error' as const, threadId: ctx.record.threadId, message, teamRoleScope: scope },
+    );
     return null;
   }
 }

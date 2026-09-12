@@ -32,6 +32,12 @@ export interface SubAgentTask {
   liveOutput?: string;
   /** 过程轨迹（文本 + <tool_call>/<tool_result> legacy 标记；运行中供抽屉活动块流式渲染，终态后为回放存档并随持久化恢复） */
   liveAssistantContent?: string;
+  /** 本轮 token 用量（对齐 Async managedSubagents lastUsage；用量面板含子代理消耗的数据源） */
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+  };
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
   runtime?: unknown;
 }
@@ -72,6 +78,10 @@ export type SubAgentRegistry = {
   appendAssistantMessage(taskId: string, content: string): void;
   /** live 段清空（终态收敛：快照不再携带流式文本） */
   clearLive(taskId: string): void;
+  /** 终止某线程全部 running 任务（线程删除/主对话中止联动；返回被终止任务，Service 层对其 runtime abort） */
+  stopThread(threadId: string, result: string): SubAgentTask[];
+  /** 移除某线程全部任务条目（线程删除联动；持久化随快照重写自然清理） */
+  removeThread(threadId: string): void;
   /** 导出全部任务（持久化用；剥离 runtime 执行上下文） */
   snapshot(): Record<string, SubAgentTask[]>;
   /** 从持久化数据恢复任务表（重启恢复；seq 续号避免新任务 id 冲突） */
@@ -148,6 +158,23 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       task.liveThinking = '';
       task.liveOutput = '';
       task.liveAssistantContent = '';
+    },
+    stopThread(threadId, result) {
+      const list = byThread.get(threadId) ?? [];
+      const stopped: SubAgentTask[] = [];
+      for (const task of list) {
+        if (task.status === 'running') {
+          task.status = 'stopped';
+          task.result = result;
+          task.finishedAt = Date.now();
+          task.updatedAt = task.finishedAt;
+          stopped.push(task);
+        }
+      }
+      return stopped;
+    },
+    removeThread(threadId) {
+      byThread.delete(threadId);
     },
     snapshot() {
       const out: Record<string, SubAgentTask[]> = {};

@@ -1536,6 +1536,8 @@ export async function buildIdeToolSet(
   discoveredTools?: string[],
   /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
   onDiscoverTools?: (names: string[]) => void,
+  /** 本轮主对话模型 id（子代理未显式指定模型时继承主对话模型，对齐 Async options 透传） */
+  threadModelId?: string,
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -3928,7 +3930,9 @@ export async function buildIdeToolSet(
             );
             subTimeoutManager.start();
             try {
-              const resolution = resolveIdeModelRuntimeConfig();
+              // info 模型继承（对齐 Async options 透传）：子代理回退本轮主对话模型，
+              // 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
+              const resolution = resolveIdeModelRuntimeConfig(threadModelId);
               if (!resolution.ok) {
                 subTimeoutManager.stop();
                 subAgentRegistry.finish(
@@ -3980,10 +3984,15 @@ export async function buildIdeToolSet(
               // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（对齐 Async：
               // info explore/explore_agent/codebase_explore 无需配置定义即只读）按只读白名单二次收敛
               const exploreProfileActive =
-                (matchedDef && matchedDef.name === 'explore') ||
+                (matchedDef &&
+                  matchedDef.name.toLowerCase().replace(/\s+/g, '_') ===
+                    'explore') ||
                 (!matchedDef &&
                   ['explore', 'explore_agent', 'codebase_explore'].includes(
-                    (input.subagentType ?? '').trim(),
+                    (input.subagentType ?? '')
+                      .trim()
+                      .toLowerCase()
+                      .replace(/\s+/g, '_'),
                   ));
               if (exploreProfileActive) {
                 const allowed = new Set(
@@ -4208,7 +4217,33 @@ export async function buildIdeToolSet(
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               const finalText = await subResult.text;
-              const resultText = finalText.trim() || '（子 agent 无输出）';
+              // info 多步任务全文用 liveOutput（text-delta 跨步累积，对齐 Async onTextDelta 跨轮累积）：
+              // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
+              const resultText =
+                (task.liveOutput ?? '').trim() ||
+                finalText.trim() ||
+                '（子 agent 无输出）';
+              // info token 用量回填（对齐 Async lastUsage）：随快照持久化，用量面板含子代理消耗
+              try {
+                const u = (await subResult.totalUsage) as
+                  | {
+                      inputTokens?: number;
+                      outputTokens?: number;
+                      totalTokens?: number;
+                    }
+                  | undefined;
+                if (u && (u.inputTokens || u.outputTokens)) {
+                  task.usage = {
+                    inputTokens: u.inputTokens ?? 0,
+                    outputTokens: u.outputTokens ?? 0,
+                    ...(u.totalTokens !== undefined
+                      ? { totalTokens: u.totalTokens }
+                      : {}),
+                  };
+                }
+              } catch {
+                /* usage 不可用时静默（非关键数据） */
+              }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
               subAgentRegistry.finish(task.id, 'completed', resultText);
@@ -4265,12 +4300,24 @@ export async function buildIdeToolSet(
       });
       set['TaskList'] = aiTool({
         description:
-          'List sub-agent tasks dispatched in this thread with their statuses.',
-        inputSchema: z.object({}),
-        execute: async (): Promise<string> => {
-          const tasks = subAgentRegistry.list(threadId);
+          'List sub-agent tasks dispatched in this thread with their statuses. Optionally filter by status.',
+        inputSchema: z.object({
+          // info status 过滤（对齐 Async TaskList）：长会话任务多时快速聚焦目标状态
+          status: z
+            .enum(['running', 'completed', 'failed', 'stopped'])
+            .optional()
+            .describe('Filter tasks by status'),
+        }),
+        execute: async (input: {
+          status?: 'running' | 'completed' | 'failed' | 'stopped';
+        }): Promise<string> => {
+          const tasks = subAgentRegistry
+            .list(threadId)
+            .filter((t) => !input.status || t.status === input.status);
           if (tasks.length === 0) {
-            return '（本会话暂无子任务）';
+            return input.status
+              ? `（本会话无 ${input.status} 状态子任务）`
+              : '（本会话暂无子任务）';
           }
           return tasks
             .map((t) => `- [${t.status}] ${t.id}: ${t.prompt.slice(0, 80)}`)
@@ -4291,24 +4338,53 @@ export async function buildIdeToolSet(
       });
       set['TaskOutput'] = aiTool({
         description:
-          'Read the conversation messages produced so far by a sub-agent task (non-blocking; returns running state if not finished).',
-        inputSchema: z.object({ taskId: z.string().min(1) }),
-        execute: async (input: { taskId: string }): Promise<string> => {
+          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output, optionally truncated to the last N characters).',
+        inputSchema: z.object({
+          taskId: z.string().min(1),
+          // info last 参数（对齐 Async agentTools）：running 任务也可读尾部，防长输出刷屏
+          last: z
+            .number()
+            .optional()
+            .describe('Return only the last N characters of the output'),
+        }),
+        execute: async (input: {
+          taskId: string;
+          last?: number;
+        }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
           if (!task) {
             return `error: task not found (${input.taskId})`;
           }
           if (task.status === 'running') {
-            return `running: ${task.id} 尚未完成（可用 TaskStop 停止）`;
+            // info running 不再拒绝（对齐 Async 可查 partial output）：返回实时轨迹尾部
+            const partial =
+              task.liveAssistantContent?.trim() ||
+              task.liveOutput?.trim() ||
+              '';
+            if (!partial) {
+              return `running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
+            }
+            const lastN =
+              typeof input.last === 'number' && input.last > 0
+                ? Math.floor(input.last)
+                : partial.length;
+            return `running (partial):\n${partial.slice(-lastN)}`;
           }
           // info 对齐原版：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
           const assistantOutputs = (task.messages ?? [])
             .filter((m) => m.role === 'assistant')
             .map((m) => m.content);
-          if (assistantOutputs.length > 0) {
-            return assistantOutputs.join('\n\n');
-          }
-          return task.result ?? '（无输出）';
+          const output =
+            assistantOutputs.length > 0
+              ? assistantOutputs.join('\n\n')
+              : (task.result ?? '（无输出）');
+          const lastN =
+            typeof input.last === 'number' && input.last > 0
+              ? Math.floor(input.last)
+              : output.length;
+          return output.length > lastN
+            ? `...（前 ${output.length - lastN} 字符已截断）\n${output.slice(-lastN)}`
+            : output;
         },
       });
       set['TaskStop'] = aiTool({
@@ -4347,6 +4423,8 @@ export async function buildIdeToolSet(
         },
       });
       // info 阻塞等待子任务完成（对齐 Async wait_agent：轮询终态，completed 返回产出，超时显式说明）
+      // info 已知取舍：Async 基于 waiter 回调事件驱动且支持多目标 targets 数组，IDE 单目标 1s 轮询
+      // info （功能等价，长任务最多 1s 额外延迟，收益不足以引入回调注册表复杂度）
       set['wait_agent'] = aiTool({
         description:
           'Block until a sub-agent task finishes and return its final output. ' +
@@ -4423,6 +4501,9 @@ export async function buildIdeToolSet(
         },
       });
       // info 恢复子任务（对齐 Async resume_agent：已完成/失败/停止的任务以原 prompt + 上次产出 + 新指令重新派发）
+      // info 已知取舍：Async 有 TaskUpdate/send_input（向 running 任务追加消息/抢占续跑），
+      // IDE 未引入——需要 queuedInputs 队列与流结束后自动续跑机制，改动面大且跨轮挂起风险与
+      // 「子代理不保留 request_user_input」同源；当前以 close+TaskCreate 重派覆盖多数场景
       set['resume_agent'] = aiTool({
         description:
           'Resume a finished (completed/failed/stopped) sub-agent task: re-dispatch it with its original prompt, ' +
@@ -4445,11 +4526,19 @@ export async function buildIdeToolSet(
           if (prev.status === 'running') {
             return `error: task ${input.taskId} is still running; use wait_agent/TaskOutput first`;
           }
+          // info 完整回放执行历史（对齐 Async 原地续聊上下文完整性）：messages 多轮 assistant
+          // 骨架（含中间步文本）优先，异常缺失回退 result；不做 4000 截断（截断丢上下文致续跑漂移）
+          const historyText =
+            (prev.messages ?? [])
+              .slice(1)
+              .filter((m) => m.role === 'assistant' && m.content.trim())
+              .map((m) => m.content)
+              .join('\n\n---\n\n') ||
+            prev.result ||
+            '';
           const resumePrompt = [
             `【原任务】\n${prev.prompt}`,
-            prev.result?.trim()
-              ? `【上一次执行产出】\n${prev.result.slice(0, 4000)}`
-              : '',
+            historyText.trim() ? `【上一次执行产出】\n${historyText}` : '',
             input.extraInstruction?.trim()
               ? `【继续执行指令】\n${input.extraInstruction.trim()}`
               : '请基于上次产出继续完成任务，并输出最终结果。',
@@ -5510,6 +5599,36 @@ export function abortIdeChat(threadId: string): void {
     abortInteractionWaitersForThread(threadId);
     aiLogger.info(`[ide-agent] 对话轮已中止: threadId=${threadId}`);
   }
+  // info 联动中止后台子代理任务（对齐 Async closeManagedAgentsForThread）：否则用户中止主对话后
+  // info 子任务继续消耗 token 并执行写类工具直到自然结束
+  stopSubAgentTasksForThread(threadId, '主对话已中止');
+}
+
+/** 终止某线程全部 running 子代理任务并对其 runtime abort（主对话中止/线程删除联动） */
+export function stopSubAgentTasksForThread(
+  threadId: string,
+  reason: string,
+): void {
+  const stopped = subAgentRegistry.stopThread(threadId, reason);
+  for (const task of stopped) {
+    try {
+      (
+        task.runtime as { controller?: AbortController } | undefined
+      )?.controller?.abort();
+    } catch {
+      // info runtime 缺失/已释放时静默（状态已收敛为 stopped）
+    }
+  }
+  if (stopped.length > 0) {
+    aiLogger.info(
+      `[ide-agent] 联动中止后台子任务: threadId=${threadId}, count=${stopped.length}`,
+    );
+  }
+}
+
+/** 移除某线程全部子代理任务条目（线程删除联动；防止残留任务被重新持久化复活） */
+export function removeSubAgentTasksForThread(threadId: string): void {
+  subAgentRegistry.removeThread(threadId);
 }
 
 /**
@@ -5694,6 +5813,8 @@ export async function runIdeChatTurn(
         }),
       options.discoveredTools,
       options.onDiscoverTools,
+      // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（对齐 Async options 透传）
+      options.modelId,
     );
     // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致
     if (options.mode === 'plan') {

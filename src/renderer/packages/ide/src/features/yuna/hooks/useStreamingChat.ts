@@ -579,6 +579,13 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					threadId: payload.threadId,
 					agentId: payload.agentId,
 				});
+				// info 超时审批卡清理：当前卡为同一子任务的审批（agentId 匹配）时移除，防残留失效卡；
+				// info 主轮审批（无 agentId）不受影响
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setToolApprovalRequest((prev) =>
+						prev && prev.agentId && prev.agentId === payload.agentId ? null : prev,
+					);
+				}
 				return;
 			}
 			if (payload.type === 'tool_approval_request') {
@@ -634,6 +641,20 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					payload.phase === 'cancelled'
 				) {
 					rt.ipcInFlightChatThreadIdRef.current = null;
+					// info 终态补齐 done 分支等价清理：awaitingReply 残留会让 thinking tick
+					// 每秒跳动，streamingThreadId 残留侧栏（团队轮次主 streaming 恒空但状态位已置）
+					delete rt.offThreadStreamDraftsRef.current[payload.threadId];
+					if (payload.threadId === rt.currentIdRef.current) {
+						rt.resetStreamingSession({ clearThread: false });
+						rt.setStreamingThinking('');
+						rt.setToolApprovalRequest(null);
+						rt.setMistakeLimitRequest(null);
+						rt.setPlanQuestionRequestId(null);
+						rt.clearStreamingToolPreviewNow();
+						rt.resetLiveAgentBlocks();
+						rt.setFileChangesDismissed(false);
+						rt.setDismissedFiles(new Set());
+					}
 				}
 			}
 			if ('teamRoleScope' in payload && payload.teamRoleScope) {

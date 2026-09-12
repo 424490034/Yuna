@@ -18,6 +18,7 @@ import {
   readIdeUsageEvents,
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
+  removeSubAgentTasksForThread,
   runIdeChatTurn,
   listSubAgentSnapshotViews,
   snapshotSubAgentRegistry,
@@ -1408,6 +1409,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动清理记忆抽取节奏基线
       delete snapshot.memoryState[threadId];
       clearSubAgentLiveTexts(threadId);
+      // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
+      // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
+      removeSubAgentTasksForThread(threadId);
       // info 清理各窗口指向被删线程的焦点（回退到列表首个）
       for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
         if (cur === threadId) {

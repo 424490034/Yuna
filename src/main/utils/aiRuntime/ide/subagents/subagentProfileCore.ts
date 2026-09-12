@@ -109,16 +109,24 @@ export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): s
 }
 
 /**
- * 按 subagent_type 匹配定义池（name 精确匹配；enabled !== false 才命中；未命中返回 null）
+ * 按 subagent_type 匹配定义池（enabled !== false 才命中；未命中返回 null）
+ * 归一化（对齐 Async subagentProfile）：大小写不敏感 + 空格转下划线 + id 命中——
+ * 模型传 "Explore"/"explore agent"/定义 id 均可命中，防大小写差异静默 miss
  */
 export function matchSubagentByType(
   pool: RuntimeSubagentDefinition[],
   subagentType: string,
 ): RuntimeSubagentDefinition | null {
-  const type = subagentType.trim();
-  if (!type) {
+  const raw = subagentType.trim();
+  if (!raw) {
     return null;
   }
-  const hit = pool.find((d) => d.name === type && d.enabled);
+  const normalized = raw.toLowerCase().replace(/\s+/g, '_');
+  const enabled = pool.filter((d) => d.enabled);
+  const hit =
+    enabled.find(
+      (d) =>
+        d.name.toLowerCase().replace(/\s+/g, '_') === normalized,
+    ) ?? enabled.find((d) => d.id.toLowerCase() === normalized);
   return hit ?? null;
 }

@@ -834,7 +834,14 @@ export function useTeamSession() {
 							expertName: task.expertName,
 							roleType: task.roleType,
 							description: task.task,
-							status: existing?.status === 'in_progress' ? 'in_progress' : 'pending',
+							// info 保留 blocked 观测态（IDE 新增）：重建为 pending 会在 syncBlockedStatus
+							// 重推前出现一轮状态闪烁；仅 in_progress 延续（执行中被修订保留原状）
+							status:
+								existing?.status === 'in_progress'
+									? 'in_progress'
+									: existing?.status === 'blocked'
+										? 'blocked'
+										: 'pending',
 							dependencies: task.dependencies ?? [],
 							acceptanceCriteria: task.acceptanceCriteria ?? [],
 							result: undefined,
