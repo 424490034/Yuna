@@ -1905,7 +1905,12 @@ export async function buildIdeToolSet(
         // info 超限文件计数（对齐 Async rg 无大小上限的假阴性规避）：结果尾部显式提示
         let skippedOversized = 0;
         for (const rel of candidates) {
-          if (mode !== 'count' && allHits.length >= GREP_MAX_HITS) {
+          // info 防爆护栏（files/count 模式同样生效）：matchedFiles 无上限时全库 JS 读盘可达秒级
+          if (
+            (mode !== 'count' && allHits.length >= GREP_MAX_HITS) ||
+            (mode === 'files_with_matches' &&
+              matchedFiles.length >= GREP_MAX_HITS)
+          ) {
             break;
           }
           try {
@@ -3392,8 +3397,9 @@ export async function buildIdeToolSet(
             return `error: ${msg}`;
           }
           const current = meta.text;
-          // info old==new 校验（对齐 Async：无意义编辑显式报错）
-          if (input.old_string === input.new_string) {
+          // info old==new 校验（对齐 Async：无意义编辑显式报错；replace_all 时放行——
+          // 统一行尾风格等场景 old/new 相同但有替换价值）
+          if (input.old_string === input.new_string && !input.replace_all) {
             return 'error: old_string and new_string are identical; nothing to change';
           }
           // info 四层降级匹配（exact/crlf/lf-normalized/trailing-trimmed）
@@ -6160,6 +6166,27 @@ export async function runIdeChatTurn(
     timeoutManager.stop();
     // info 中止异常（AbortError）：静默收尾，保留部分输出由渲染层刷新读取
     if (controller.signal.aborted) {
+      // info 与正常路径的 abort 短路同语义：仍需推 done（部分产出 + 审阅卡）供渲染层收尾，
+      // 该分支覆盖交互门（错误上限窗等）内中止经异常传播的路径
+      let abortedPatches: Awaited<
+        ReturnType<typeof buildPendingPatchesForThread>
+      > = [];
+      if (workspaceRoot) {
+        try {
+          abortedPatches = await buildPendingPatchesForThread(threadId);
+        } catch {
+          /* 补丁生成失败不阻塞中止收尾 */
+        }
+      }
+      pushIdeChatEvent(yunaWinId, {
+        type: 'done',
+        threadId,
+        text: textAcc.text,
+        ...(abortedPatches.length > 0
+          ? { pendingAgentPatches: abortedPatches }
+          : {}),
+        ...(hasNonce ? { streamNonce } : {}),
+      });
       // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）
       if (!turnBuilder.isEmpty()) {
         onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());

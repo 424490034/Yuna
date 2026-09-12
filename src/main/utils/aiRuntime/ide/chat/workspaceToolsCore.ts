@@ -376,11 +376,12 @@ export function resolveEditMatch(
   if (fileText.includes(oldString)) {
     return { matchedOld: oldString, matchedNew: newString, strategy: 'exact' };
   }
-  // info 层二：CRLF 适配（模型按 LF 提供多行文本，文件为 CRLF）
+  // info 层二：CRLF 适配（对齐 Async 两步归一：old/new 先统一归一 LF，再整体升级为文件行尾风格），
+  // info 混合行尾 old_string（\r\n 与 \n 混杂）也能命中
   const fileHasCrlf = fileText.includes('\r\n');
-  if (fileHasCrlf && !oldString.includes('\r')) {
-    const crlfOld = oldString.replace(/\n/g, '\r\n');
-    const crlfNew = newString.replace(/\n/g, '\r\n');
+  if (fileHasCrlf) {
+    const crlfOld = oldString.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
+    const crlfNew = newString.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
     if (fileText.includes(crlfOld)) {
       return { matchedOld: crlfOld, matchedNew: crlfNew, strategy: 'crlf' };
     }

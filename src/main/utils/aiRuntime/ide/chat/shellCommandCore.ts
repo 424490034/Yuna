@@ -45,8 +45,12 @@ export function checkCommandSideEffects(command: string): string | null {
   if (fileRedirect.test(inspected)) {
     return '命令包含文件重定向/tee；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
-  // info tee 写文件（tee - 管道态与 /dev/null 目标放行）
-  if (/(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?!\/dev\/null\b|nul\b|-($|\s))/i.test(inspected)) {
+  // info tee 写文件（tee - 管道态、tee >/dev/null、tee | next 三类无文件写入形态放行）
+  if (
+    /(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?![>/|]|$)(?!\/dev\/null\b|nul\b|-($|\s))/i.test(
+      inspected,
+    )
+  ) {
     return '命令包含 tee 写文件；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
   // info sed -i 就地改写

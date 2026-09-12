@@ -1658,10 +1658,11 @@ async function runLeadRevision(
   const diff = diffRevisionTasks(ctx.record.tasks, revisedCandidates);
   const keptSet = new Set(diff.keptTaskIds);
   const keptTasks = ctx.record.tasks.filter((t) => keptSet.has(t.id));
-  // info kept 的 revision（需返工）任务被 lead 原样保留时重置为 pending：computeReadyTasks
-  // 只调度 pending，不重置则「返工」意图静默失效（任务永不再执行）
+  // info kept 的 revision（需返工）/failed 任务被 lead 原样保留时重置为 pending：
+  // info computeReadyTasks 只调度 pending，不重置则「返工/重跑」意图静默失效（任务永不再执行，
+  // 评审轮次空转至修订上限）
   for (const kept of keptTasks) {
-    if (kept.status === 'revision') {
+    if (kept.status === 'revision' || kept.status === 'failed') {
       kept.status = 'pending';
       kept.result = undefined;
     }

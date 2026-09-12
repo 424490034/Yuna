@@ -320,7 +320,7 @@ export function isReasoningModelFixedTemperature(modelId: string): boolean {
   if (/^gpt-5-chat/i.test(name)) {
     return false;
   }
-  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?|gpt-5($|[^.\d])|gpt-5\.\d)/i.test(
+  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?(?=$|[^.\d])|gpt-5($|[^.\d])|gpt-5\.\d)/i.test(
     name,
   );
 }

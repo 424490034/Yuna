@@ -19,6 +19,8 @@ export interface SnapshotEntry {
   previousContent: string | null;
   /** 写入前文件是否存在 */
   previousExists: boolean;
+  /** 登记时检测到的文件编码（回滚写回用；旧条目缺省 utf8） */
+  encoding?: string;
   /** 快照创建时间 */
   createdAt: number;
 }
@@ -45,6 +47,7 @@ export function registerSnapshot(
   absPath: string,
   previousContent: string | null,
   previousExists: boolean,
+  encoding?: string,
 ): SnapshotEntry[] {
   const normalized = relPath.replace(/\\/g, '/');
   if (session.entries.some((e) => e.relPath === normalized)) {
@@ -55,6 +58,7 @@ export function registerSnapshot(
     absPath,
     previousContent,
     previousExists,
+    ...(encoding ? { encoding } : {}),
     createdAt: Date.now(),
   });
   return session.entries;
@@ -252,14 +256,19 @@ export interface ParsedHunk {
 /**
  * 应用 unified diff 到文本内容（上下文行校验 + 顺序应用）
  * @param previous 原内容（null 视为空文件）
- * @param diff unified diff 文本
+ * @param diff unified diff 文本（入口统一归一：CRLF→LF、去首尾空白行，对齐 Async normalizePatchChunk）
  * @returns 应用结果（失败时 ok=false 防错位应用）
  */
 export function applyUnifiedDiff(
   previous: string | null,
   diff: string,
 ): { ok: boolean; content?: string; error?: string } {
-  const lines = diff.split('\n');
+  // info 入口归一（对齐 Async normalizePatchChunk）：CRLF→LF；尾部换行产生的空段移除
+  // info （split 伪影不参与上下文校验），hunk 中间的空上下文行语义保留
+  const lines = diff.replace(/\r\n/g, '\n').split('\n');
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
   // info 新文件（previous=null）从空行集开始；已有文件 split 出行集
   const fileLines = previous === null ? [] : previous.split('\n');
   const result: string[] = [];
@@ -289,9 +298,12 @@ export function applyUnifiedDiff(
       continue;
     }
     if (line.startsWith(' ')) {
-      // info 上下文行校验（内容不一致视为应用失败）
+      // info 上下文行校验（内容不一致视为应用失败；带期望/实际片段便于定位漂移来源）
       if (fileLines[fileIndex] !== line.slice(1)) {
-        return { ok: false, error: `context-mismatch at line ${fileIndex + 1}` };
+        return {
+          ok: false,
+          error: `context-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(fileLines[fileIndex]).slice(0, 80)})`,
+        };
       }
       result.push(fileLines[fileIndex]);
       fileIndex += 1;
@@ -304,7 +316,10 @@ export function applyUnifiedDiff(
     if (line.startsWith('-')) {
       // info 删除行校验
       if (fileLines[fileIndex] !== line.slice(1)) {
-        return { ok: false, error: `delete-mismatch at line ${fileIndex + 1}` };
+        return {
+          ok: false,
+          error: `delete-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(fileLines[fileIndex]).slice(0, 80)})`,
+        };
       }
       fileIndex += 1;
       continue;
@@ -347,8 +362,9 @@ export async function buildPendingPatches(
     let current = await currentContentOf(entry);
     if (current === null) {
       // info 文件已消失（命令/工具删除）：以空内容生成全量删除 diff 纳入审阅（对齐 Async
-      // recordBashWorkspaceSnapshots nextContent:'' 语义），删除不再静默逃出变更面板。
-      // info previousContent 用 null 判空：空内容（''）文件的删除同样要进审阅
+      // recordBashWorkspaceSnapshots nextContent:'' 语义）。previousContent 用 null 判空：
+      // 登记过的空文件（''）被删除时 previous='' → diff('',''）为空 → 无 chunk 可展示，
+      // 审阅面板无入口（revertFileToSnapshot 仍可整条恢复），属展示层已知边界
       if (!entry.previousExists || entry.previousContent === null) {
         continue;
       }

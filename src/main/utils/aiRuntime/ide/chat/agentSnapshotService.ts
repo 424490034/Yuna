@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
+import { decodeTextBuffer, writeTextFileAtomicSync, type TextEncoding } from '../../core/textEncoding';
 import {
   applySnapshot,
   applyUnifiedDiff,
@@ -101,10 +102,13 @@ function resolveWorkspaceAbs(relPath: string): { root: string; absPath: string }
   return { root: rootAbs, absPath: abs };
 }
 
-/** 读取文件文本（不存在返回 null） */
+/**
+ * 读取文件文本（不存在返回 null；编码嗅探解码——GBK/UTF-16 基线不再以 utf-8 硬解出乱码）
+ */
 async function readFileOrNull(absPath: string): Promise<string | null> {
   try {
-    return await fs.readFile(absPath, 'utf-8');
+    const buf = await fs.readFile(absPath);
+    return decodeTextBuffer(buf).text;
   } catch {
     return null;
   }
@@ -117,7 +121,7 @@ export interface SnapshotRegisterResult {
 }
 
 /**
- * 写文件前登记快照（首写为准）
+ * 写文件前登记快照（首写为准；登记时嗅探编码供回滚写回保留）
  * @param threadId 线程 id
  * @param relPath 工作区相对路径
  * @returns 登记结果（无工作区/越界失败）
@@ -130,9 +134,18 @@ export async function registerSnapshotBeforeWrite(
   if (!resolved) {
     return { ok: false, error: 'no-workspace-or-outside' };
   }
-  const previous = await readFileOrNull(resolved.absPath);
+  let previous: string | null = null;
+  let encoding: string | undefined;
+  try {
+    const buf = await fs.readFile(resolved.absPath);
+    const decoded = decodeTextBuffer(buf);
+    previous = decoded.text;
+    encoding = decoded.encoding;
+  } catch {
+    previous = null;
+  }
   const session = getSession(threadId);
-  registerSnapshot(session, relPath, resolved.absPath, previous, previous !== null);
+  registerSnapshot(session, relPath, resolved.absPath, previous, previous !== null, encoding);
   persistSession(threadId, session);
   return { ok: true };
 }
@@ -154,8 +167,10 @@ export interface ShellGitDirtyState {
   topLevel: string;
   /** 脏文件条目（repo 相对 + 工作区相对） */
   entries: Array<{ repoRel: string; wsRel: string }>;
-  /** 工作区相对路径 → 当前文件内容（不存在为 null） */
+  /** 工作区相对路径 → 当前文件内容（不存在为 null；编码嗅探解码域） */
   contentByWsPath: Map<string, string | null>;
+  /** 工作区相对路径 → 嗅探到的文件编码（登记快照写回用） */
+  encodingByWsPath: Map<string, TextEncoding>;
 }
 
 /**
@@ -227,6 +242,7 @@ export async function captureShellGitState(root?: string): Promise<ShellGitDirty
     }
     const entries: Array<{ repoRel: string; wsRel: string }> = [];
     const contentByWsPath = new Map<string, string | null>();
+    const encodingByWsPath = new Map<string, TextEncoding>();
     for (const repoRel of repoRels) {
       if (!repoRel) {
         continue;
@@ -237,14 +253,22 @@ export async function captureShellGitState(root?: string): Promise<ShellGitDirty
       }
       entries.push({ repoRel, wsRel });
       let content: string | null = null;
+      let encoding: TextEncoding | undefined;
       try {
-        content = await fs.readFile(path.resolve(root, wsRel), 'utf-8');
+        // info 编码嗅探解码（GBK 脏文件基线不再以 utf-8 硬解出乱码）
+        const buf = await fs.readFile(path.resolve(root, wsRel));
+        const decoded = decodeTextBuffer(buf);
+        content = decoded.text;
+        encoding = decoded.encoding;
       } catch {
         content = null;
       }
       contentByWsPath.set(wsRel, content);
+      if (encoding) {
+        encodingByWsPath.set(wsRel, encoding);
+      }
     }
-    return { topLevel, entries, contentByWsPath };
+    return { topLevel, entries, contentByWsPath, encodingByWsPath };
   } catch {
     return null;
   }
@@ -303,8 +327,13 @@ export async function recordShellWorkspaceSnapshots(
       ? (beforeState.contentByWsPath.get(entry.wsRel) ?? null)
       : await readGitHeadTextOrNull(gitTopLevel, entry.repoRel);
     let nextContent: string | null = null;
+    let encoding: TextEncoding | undefined;
     try {
-      nextContent = await fs.readFile(path.resolve(root, entry.wsRel), 'utf-8');
+      // info 编码嗅探解码（对比域与基线一致，GBK 文件不再因解码差异误登记）
+      const buf = await fs.readFile(path.resolve(root, entry.wsRel));
+      const decoded = decodeTextBuffer(buf);
+      nextContent = decoded.text;
+      encoding = decoded.encoding;
     } catch {
       nextContent = null;
     }
@@ -315,7 +344,14 @@ export async function recordShellWorkspaceSnapshots(
     if (!resolved) {
       continue;
     }
-    registerSnapshot(session, entry.wsRel, resolved.absPath, previousContent, previousContent !== null);
+    registerSnapshot(
+      session,
+      entry.wsRel,
+      resolved.absPath,
+      previousContent,
+      previousContent !== null,
+      encoding ?? beforeState?.encodingByWsPath.get(entry.wsRel),
+    );
     changed = true;
   }
   // info 有实际登记时一次性落库（避免循环内每条全量序列化写盘）
@@ -325,8 +361,11 @@ export async function recordShellWorkspaceSnapshots(
 }
 
 /**
- * 应用 diff chunk 到文件（渲染层 agent:applyDiffChunk）
+ * 应用 diff chunk 到文件（渲染层 agent:applyDiffChunk / acceptFileHunk）
  * 语义：以快照原内容为基准应用 chunk → 写入目标文件 → 条目出 pending
+ * accept 竞态守卫（对齐 Async register.ts accept 状态机）：应用前读磁盘当前内容——
+ * 已等于预期结果（幂等接受）→ 不动盘只清除；仍等于基线（用户未动）→ 正常写入；
+ * 两者皆非（用户审阅期手工编辑）→ 不覆盖磁盘、保留 pending，诚实报冲突
  * @param threadId 线程 id
  * @param relPath 相对路径
  * @param chunk unified diff 文本
@@ -347,18 +386,40 @@ export async function applyChunkToWorkspace(
   if (!applied.ok || applied.content === undefined) {
     return { ok: false, error: applied.error ?? 'apply-failed' };
   }
+  // info accept 竞态守卫：磁盘内容分派（幂等接受 / 冲突保留 / 正常应用）
+  let diskText: string | null = null;
+  let diskEncoding: TextEncoding | undefined;
   try {
-    // info 全删补丁（agent/命令删除文件的审阅卡）：应用语义为删除文件而非残留空文件，
-    // 与 agent 实际变更保持一致；revert 仍可经 revertFileToSnapshot 恢复原内容
-    if (
-      applied.content === '' &&
-      entry.previousExists &&
-      entry.previousContent
-    ) {
+    const diskBuf = await fs.readFile(entry.absPath);
+    const decoded = decodeTextBuffer(diskBuf);
+    diskText = decoded.text;
+    diskEncoding = decoded.encoding;
+  } catch {
+    diskText = null;
+  }
+  if (diskText !== null && diskText === applied.content) {
+    applySnapshot(session, entry.relPath);
+    persistSession(threadId, session);
+    return { ok: true };
+  }
+  const baseline = entry.previousContent ?? '';
+  if (diskText !== null && diskText !== baseline) {
+    return { ok: false, error: 'file-modified-since-snapshot' };
+  }
+  // info 全删补丁（agent/命令删除文件的审阅卡）：应用语义为删除文件而非残留空文件；
+  // 但磁盘文件仍在（agent 只是清空内容）→ 写空串，不 rm（删除与清空是两种变更）
+  const isDeletion =
+    applied.content === '' && !diskText && entry.previousExists && entry.previousContent;
+  try {
+    if (isDeletion) {
       await fs.rm(entry.absPath, { force: true });
     } else {
       await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
-      await fs.writeFile(entry.absPath, applied.content, 'utf-8');
+      writeTextFileAtomicSync(
+        entry.absPath,
+        applied.content,
+        entry.encoding ?? diskEncoding ?? 'utf8',
+      );
     }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -366,6 +427,62 @@ export async function applyChunkToWorkspace(
   applySnapshot(session, entry.relPath);
   persistSession(threadId, session);
   return { ok: true };
+}
+
+/**
+ * 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async register.ts revert 状态机）
+ * 成功后内容回到登记前原内容 → 条目清除；否则保留 pending（文件还残留其他变更）
+ * @param threadId 线程 id
+ * @param relPath 相对路径
+ * @param inverseChunk 逆补丁（buildInverseUnifiedDiff 产出）
+ */
+export async function revertFileHunkInWorkspace(
+  threadId: string,
+  relPath: string,
+  inverseChunk: string,
+): Promise<{ ok: boolean; cleared?: boolean; error?: string }> {
+  const session = getSession(threadId);
+  const normalized = relPath.replace(/\\/g, '/');
+  const entry = session.entries.find((e) => e.relPath === normalized);
+  if (!entry) {
+    return { ok: false, error: 'snapshot-not-found' };
+  }
+  let diskText: string | null = null;
+  let diskEncoding: TextEncoding | undefined;
+  try {
+    const diskBuf = await fs.readFile(entry.absPath);
+    const decoded = decodeTextBuffer(diskBuf);
+    diskText = decoded.text;
+    diskEncoding = decoded.encoding;
+  } catch {
+    diskText = null;
+  }
+  if (diskText === null) {
+    return { ok: false, error: 'file-not-found' };
+  }
+  const applied = applyUnifiedDiff(diskText, inverseChunk);
+  if (!applied.ok || applied.content === undefined) {
+    return { ok: false, error: applied.error ?? 'revert-failed' };
+  }
+  try {
+    writeTextFileAtomicSync(
+      entry.absPath,
+      applied.content,
+      entry.encoding ?? diskEncoding ?? 'utf8',
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  // info 逆补丁结果回到登记前原内容 → 条目使命完成；新建文件回退到空 → 删除文件
+  const cleared = (entry.previousContent ?? '') === applied.content;
+  if (cleared) {
+    if (!entry.previousExists && applied.content === '') {
+      await fs.rm(entry.absPath, { force: true });
+    }
+    applySnapshot(session, entry.relPath);
+    persistSession(threadId, session);
+  }
+  return { ok: true, cleared };
 }
 
 /**
@@ -384,8 +501,13 @@ export async function revertFileToSnapshot(
   }
   try {
     if (entry.previousExists && entry.previousContent !== null) {
+      // info 按登记时嗅探的编码写回（GBK/UTF-16 文件撤销后不再被 utf-8 写坏）
       await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
-      await fs.writeFile(entry.absPath, entry.previousContent, 'utf-8');
+      writeTextFileAtomicSync(
+        entry.absPath,
+        entry.previousContent,
+        entry.encoding ?? 'utf8',
+      );
     } else {
       // info 本轮新建的文件：回滚=删除
       await fs.rm(entry.absPath, { force: true });

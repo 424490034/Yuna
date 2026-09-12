@@ -521,8 +521,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		rt.planBuildPendingMarkerRef.current = null;
 		rt.clearMistakeLimitRequest();
 		await rt.shell.invoke('chat:abort', threadToAbort);
-		// 与 App 原逻辑一致：不 resetStreamingSession，由后端 done/error 收尾正文流式状态
-		rt.clearInFlightIpcRouting(threadToAbort);
+		// 与 App 原逻辑一致：不 resetStreamingSession，由后端 done/error 收尾正文流式状态。
+		// 不提前清 inFlight 路由：后端 abort 收尾（含部分产出与审阅卡的 done）晚于本 IPC 返回，
+		// 提前清除会被订阅门控丢弃——done/error 处理器自身会清 ipcInFlightChatThreadIdRef
 		rt.clearStreamingToolPreviewNow();
 		rt.resetLiveAgentBlocks();
 		rt.clearRootUserInputRequest(threadToAbort);

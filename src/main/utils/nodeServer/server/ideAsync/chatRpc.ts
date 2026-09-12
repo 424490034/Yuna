@@ -74,6 +74,7 @@ import {
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
 import {
   applyChunkToWorkspace,
+  revertFileHunkInWorkspace,
   clearThreadSnapshots,
   getSnapshotPreviousContent,
   keepSnapshots,
@@ -1730,7 +1731,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
         : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
     }
-    // info 单 hunk 撤销：构造逆补丁后按同一基线应用（未应用过该 hunk 时上下文校验失败，诚实报错）
+    // info 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async applyPatch(currentText, reversed)）；
+    // 旧实现复用 applyChunkToWorkspace 把逆补丁打到快照基线上，含 +/- 行的 hunk 必然校验失败
     case 'agent:revertFileHunk': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const tid = asString(payload.threadId);
@@ -1743,9 +1745,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'relpath-not-found-in-diff' };
       }
       const inverse = buildInverseUnifiedDiff(chunk);
-      const r = await applyChunkToWorkspace(tid, relPath, inverse);
+      const r = await revertFileHunkInWorkspace(tid, relPath, inverse);
       return r.ok
-        ? { ok: true, cleared: true }
+        ? { ok: true, cleared: r.cleared ?? false }
         : { ok: false, error: r.error ?? 'revert-failed' };
     }
     // info 批量应用 diff chunks（逐条应用，互不影响）
