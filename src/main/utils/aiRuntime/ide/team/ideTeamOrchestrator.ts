@@ -48,7 +48,7 @@ import { recordUsageEvent } from '../chat/usageStatsService';
 import {
   resolveStreamTimeoutConfig,
   withLlmTransportRetry,
-} from '../chat/llmTransportCore';
+} from '../../core/llmTransportCore';
 import {
   normalizeInteractionQuestions,
   waitPlanQuestion,
@@ -1615,12 +1615,19 @@ async function runLeadRevision(
   feedbackText?: string,
 ): Promise<boolean> {
   const currentTasks = ctx.record.tasks
-    .map((t) => `- [${t.id}] ${t.expertName}: ${t.description}`)
+    .map((t) => `- [${t.id}] ${t.expertName}（${t.status}）: ${t.description}`)
     .join('\n');
   // info 线程历史 + 澄清后请求并入重规划上下文（对齐 Async planningMessages 累积语义）
   const historySection = ctx.record.threadHistoryText?.trim()
     ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
     : '';
+  // info 已完成任务产出入包（对齐 Async appendPlannerReviewRevisionMessage 的 buildCompletedTaskContext
+  // info 注入）：lead 不知哪些已完成会改写已完成任务描述 → 被判新增而重跑已完成工作
+  const completedContext = buildCompletedTaskContext(ctx.record.tasks);
+  const completedSection =
+    completedContext !== 'None.'
+      ? `【已完成任务产出】\n${completedContext}\n\n`
+      : '';
   const raw = await runExpertCompletion(
     ctx,
     lead,
@@ -1628,8 +1635,9 @@ async function runLeadRevision(
     `${historySection}` +
       `【原始用户请求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
       `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
+      completedSection +
       `【重规划输入】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
-      '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文）。',
+      '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文；已完成任务保持原样不要重做）。',
   );
   const planJson = raw ? parseLeadPlan(raw) : null;
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
@@ -1714,7 +1722,13 @@ async function runLeadRevision(
     revisionId: makeRevisionId(),
     summary: ctx.record.planSummary,
     reason: feedbackText?.trim() || '用户驳回',
-    tasks: proposalTasksView(ctx.record.tasks),
+    // info payload 只下发非终态任务（对齐 Async serializeTeamPlanTasks(pending)）：
+    // info 全量下发会让渲染层把 kept 的 completed/failed/revision 任务重建为 pending 且清空产出
+    tasks: proposalTasksView(
+      ctx.record.tasks.filter(
+        (t) => t.status !== 'completed' && t.status !== 'failed' && t.status !== 'revision',
+      ),
+    ),
     addedTaskIds: addedTasks.map((t) => t.id),
     removedTaskIds: diff.removedTaskIds,
     keptTaskIds: diff.keptTaskIds,
@@ -1759,12 +1773,10 @@ function findExpertForTask(
 }
 
 /**
- * 升级重规划输入（七节升级注入 + 已完成产出上下文；当批边界与兜底共用）
- * @param tasks 当前任务表（已完成产出入包）
+ * 升级重规划输入（七节升级注入；当批边界与兜底共用）
  * @param escalations 本轮升级记录
  */
 function buildEscalationReplanFeedback(
-  tasks: TeamCoreTask[],
   escalations: TeamEscalationRecord[],
 ): string {
   const escalationFeedback = escalations
@@ -1782,10 +1794,8 @@ function buildEscalationReplanFeedback(
       ].join('\n'),
     )
     .join('\n\n');
-  return (
-    `${escalationFeedback}\n\n【已完成产出】\n${buildCompletedTaskContext(tasks)}\n\n` +
-    '请重规划剩余工作：保留已完成任务，仅修订未完成部分。'
-  );
+  // info 已完成任务产出由 runLeadRevision 统一注入（三路径共用，避免 escalation 路径重复入包）
+  return `${escalationFeedback}\n\n请重规划剩余工作：保留已完成任务，仅修订未完成部分。`;
 }
 
 /**
@@ -1797,12 +1807,15 @@ async function runEscalationReplan(
   ctx: TeamRuntimeContext,
   lead: IdeTeamExpert,
 ): Promise<boolean> {
-  if (ctx.escalations.length === 0 || ctx.escalationReplanBudget <= 0) {
+  // info completion 链路（评审/汇总非 lead 的 escalate，taskId='completion'）不入重规划输入：
+  // info 其任务描述恒为空会污染注入文本，且评审发现的问题本就经 verdict/summary 走评审重规划通道
+  const actionable = ctx.escalations.filter((r) => r.taskId !== 'completion');
+  if (actionable.length === 0 || ctx.escalationReplanBudget <= 0) {
     return false;
   }
   transitionPhase(ctx, 'planning');
   ctx.escalationReplanBudget -= 1;
-  const feedback = buildEscalationReplanFeedback(ctx.record.tasks, ctx.escalations);
+  const feedback = buildEscalationReplanFeedback(actionable);
   // info 升级明细在重规划成功后才清空：失败路径保留明细供日志与兜底 revision 说明引用
   const revised = await runLeadRevision(ctx, lead, feedback);
   if (!revised) {
@@ -2071,7 +2084,8 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       reviewer,
       buildExpertSystemPrompt(reviewer),
       `你是 ${reviewer.name}，本次团队协作的评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
-        `【用户需求】\n${clampTeamPacketText(ctx.record.originalUserRequest)}\n\n` +
+        // info 澄清后需求优先（对齐 Async effectiveUserText 全链路传播）：澄清过的关键决策评审员必须可见
+        `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
         `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
         `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
@@ -2144,7 +2158,8 @@ async function runLeadSynthesis(
       '- 控制篇幅，紧凑表达，避免冗长。',
       '',
       '## 原始用户请求',
-      clampTeamPacketText(ctx.record.originalUserRequest),
+      // info 澄清后需求优先（对齐 Async effectiveUserText）：汇总陈述不得与澄清后的需求相悖
+      clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest),
       '',
       '## Team Lead 计划摘要',
       clampTeamPacketText(ctx.record.planSummary),

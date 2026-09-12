@@ -10,8 +10,8 @@
  */
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
@@ -169,11 +169,9 @@ function workspaceRelativeFromRepoRelative(
 ): string | null {
   const norm = repoRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const full = path.resolve(gitTopLevel, norm);
-  const ws = path.resolve(workspaceRoot);
-  if (full !== ws && !full.startsWith(ws + path.sep)) {
-    return null;
-  }
-  const rel = path.relative(ws, full);
+  const rel = path.relative(path.resolve(workspaceRoot), full);
+  // info 用 path.relative 结果判界（对齐 Async isPathInsideRoot）：startsWith 字符串判界在
+  // info Windows 盘符/目录大小写不一致时整批误判越界，快照静默失效
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     return null;
   }
@@ -185,23 +183,26 @@ function decodeGitPorcelainPath(raw: string): string {
   return raw.replace(/\\/g, '/').replace(/^\.\/+/, '');
 }
 
+/** promisify 的 execFile（git 子进程异步执行，不阻塞主进程事件循环） */
+const execFileAsync = promisify(execFile);
+
 /**
  * 捕获 shell git 脏状态（非 git 仓库/命令失败返回 null，快照钩子静默跳过）
  * rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目（对齐 Async）
+ * 全程异步（对齐 Async execFileAsync）：同步 git 子进程在大仓库会冻结主进程事件循环
  */
-export function captureShellGitState(root?: string): ShellGitDirtyState | null {
+export async function captureShellGitState(root?: string): Promise<ShellGitDirtyState | null> {
   if (!root) {
     return null;
   }
   try {
-    const topLevel = path.resolve(
-      execFileSync(
-        'git',
-        ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
-        { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024 },
-      ).trim(),
+    const { stdout: topLevelOut } = await execFileAsync(
+      'git',
+      ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
+      { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 1024 * 1024 },
     );
-    const output = execFileSync(
+    const topLevel = path.resolve(topLevelOut.trim());
+    const { stdout: output } = await execFileAsync(
       'git',
       ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z'],
       { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
@@ -237,7 +238,7 @@ export function captureShellGitState(root?: string): ShellGitDirtyState | null {
       entries.push({ repoRel, wsRel });
       let content: string | null = null;
       try {
-        content = readFileSync(path.resolve(root, wsRel), 'utf-8');
+        content = await fs.readFile(path.resolve(root, wsRel), 'utf-8');
       } catch {
         content = null;
       }
@@ -249,15 +250,18 @@ export function captureShellGitState(root?: string): ShellGitDirtyState | null {
   }
 }
 
-/** 读取 HEAD 版本文本（不存在/命令失败/含 NUL 二进制返回 null） */
-function readGitHeadTextOrNull(gitTopLevel: string, repoRel: string): string | null {
+/** 读取 HEAD 版本文本（不存在/命令失败/含 NUL 二进制返回 null；异步防阻塞事件循环） */
+async function readGitHeadTextOrNull(
+  gitTopLevel: string,
+  repoRel: string,
+): Promise<string | null> {
   try {
-    const content = execFileSync(
+    const { stdout } = await execFileAsync(
       'git',
       ['-c', 'core.quotepath=false', 'show', `HEAD:${repoRel}`],
       { cwd: gitTopLevel, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
     );
-    return content.includes('\u0000') ? null : content;
+    return stdout.includes('\u0000') ? null : stdout;
   } catch {
     return null;
   }
@@ -266,17 +270,18 @@ function readGitHeadTextOrNull(gitTopLevel: string, repoRel: string): string | n
 /**
  * shell 命令前后脏状态对账：仅对内容实际变化的文件登记快照（对齐 Async recordBashWorkspaceSnapshots）
  * 命令前已 dirty → 以命令前内容为基线；命令后新 dirty → 以 HEAD 版本为基线；内容无变化跳过
+ * 全程异步；登记批量落库（persistSession 移出循环，大脏集不再逐条全量写盘）
  * @param threadId 线程 id
  * @param root 工作区绝对路径
  * @param beforeState 命令执行前捕获（可为 null）
  * @param afterState 命令执行后捕获（可为 null）
  */
-export function recordShellWorkspaceSnapshots(
+export async function recordShellWorkspaceSnapshots(
   threadId: string,
   root: string,
   beforeState: ShellGitDirtyState | null,
   afterState: ShellGitDirtyState | null,
-): void {
+): Promise<void> {
   const gitTopLevel = afterState?.topLevel ?? beforeState?.topLevel;
   if (!gitTopLevel) {
     return;
@@ -291,13 +296,15 @@ export function recordShellWorkspaceSnapshots(
     seen.add(entry.wsRel);
     orderedEntries.push(entry);
   }
+  const session = getSession(threadId);
+  let changed = false;
   for (const entry of orderedEntries) {
     const previousContent = beforeState?.contentByWsPath.has(entry.wsRel)
       ? (beforeState.contentByWsPath.get(entry.wsRel) ?? null)
-      : readGitHeadTextOrNull(gitTopLevel, entry.repoRel);
+      : await readGitHeadTextOrNull(gitTopLevel, entry.repoRel);
     let nextContent: string | null = null;
     try {
-      nextContent = readFileSync(path.resolve(root, entry.wsRel), 'utf-8');
+      nextContent = await fs.readFile(path.resolve(root, entry.wsRel), 'utf-8');
     } catch {
       nextContent = null;
     }
@@ -308,8 +315,11 @@ export function recordShellWorkspaceSnapshots(
     if (!resolved) {
       continue;
     }
-    const session = getSession(threadId);
     registerSnapshot(session, entry.wsRel, resolved.absPath, previousContent, previousContent !== null);
+    changed = true;
+  }
+  // info 有实际登记时一次性落库（避免循环内每条全量序列化写盘）
+  if (changed) {
     persistSession(threadId, session);
   }
 }

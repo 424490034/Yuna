@@ -312,6 +312,13 @@ export function toOpenAiTools(
 
 // info 根据模型能力清洗不兼容的请求参数
 // info 处理：temperature 不支持则移除、temperature 范围钳位、topP/topK 不支持则移除、tools 不支持则移除
+// info o1/o3/o4/gpt-5 系推理模型名判定（温度恒为 1，不依赖能力表）
+export function isReasoningModelFixedTemperature(modelId: string): boolean {
+  return /^(o[134](-preview|-mini|-pro|-mini-high)?|gpt-5[^.]*)($|[^a-z0-9])/i.test(
+    modelId.trim(),
+  );
+}
+
 function sanitizeBodyWithCapabilities(
   body: Record<string, unknown>,
   capabilities?: ModelCapabilities,
@@ -399,7 +406,13 @@ export function buildChatCompletionsBody(
   }
 
   if (options.temperature !== undefined) {
-    body.temperature = options.temperature;
+    // info o 系/GPT-5 推理模型仅支持默认温度 1（对齐 Async thinkingLevel 强制规则），
+    // info 经兼容网关下发其他温度值会 400（Unsupported value: temperature），不依赖能力表登记
+    if (isReasoningModelFixedTemperature(modelId)) {
+      body.temperature = 1;
+    } else {
+      body.temperature = options.temperature;
+    }
   }
 
   if (options.topP !== undefined) {

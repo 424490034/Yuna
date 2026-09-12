@@ -17,26 +17,30 @@ export function parseTransportMaxAttempts(): number {
 /**
  * 判定是否传输层可重试错误（连接/超时/5xx/429）
  * 用户主动中止（AbortError）不可重试
+ * 兼容两类状态字段：SDK APICallError 的 status 与本项目 AiRuntimeError 的 statusCode；
+ * 并匹配 OpenAI 兼容网关常见的连接类错误文案（对齐 Async llmTransportRetry 分类）
  */
 export function isRetryableTransportError(e: unknown): boolean {
   if (e instanceof Error && e.name === 'AbortError') {
     return false;
   }
   const msg = e instanceof Error ? e.message : String(e);
-  return (
-    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close/i.test(
+  if (
+    /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close|Connection error|Request timed out|timeout/i.test(
       msg,
-    ) ||
-    (e instanceof Error &&
-      'status' in e &&
-      typeof (e as { status?: unknown }).status === 'number' &&
-      [408, 409, 429].includes((e as { status: number }).status)) ||
-    (e instanceof Error &&
-      'status' in e &&
-      typeof (e as { status?: unknown }).status === 'number' &&
-      (e as { status: number }).status >= 500 &&
-      (e as { status: number }).status <= 599)
-  );
+    )
+  ) {
+    return true;
+  }
+  const status =
+    e instanceof Error
+      ? (e as { status?: unknown; statusCode?: unknown }).status ??
+        (e as { statusCode?: unknown }).statusCode
+      : undefined;
+  if (typeof status !== 'number') {
+    return false;
+  }
+  return [408, 409, 429].includes(status) || (status >= 500 && status <= 599);
 }
 
 /** 可中止的 sleep（abort 时抛 AbortError） */
@@ -246,6 +250,18 @@ export function createStreamTimeoutManager(
       }
       firstChunkSeen = true;
       lastChunkAt = now;
+      resetIdle();
+    },
+    /**
+     * 工具执行窗口暂停 idle watchdog（对齐 Async：流读完 stop 后才执行工具，工具/审批
+     * 挂起不受 idle 计时约束）；hard 计时保持整轮不受 pause 影响
+     */
+    pause(): void {
+      clearIdle();
+      clearWarn();
+    },
+    /** 工具执行结束恢复 idle watchdog（重建计时，不计 stall） */
+    resume(): void {
       resetIdle();
     },
     /** 结束清理（返回中止状态与 stall 观测数据） */

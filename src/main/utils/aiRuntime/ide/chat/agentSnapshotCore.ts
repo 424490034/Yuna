@@ -336,7 +336,7 @@ export interface PendingPatchView {
 /**
  * 从快照条目生成 pendingAgentPatches（done 事件载荷）
  * @param entries 快照条目
- * @param currentContentOf 按条目取当前内容（service 注入异步 fs 读取；null=文件已消失，跳过）
+ * @param currentContentOf 按条目取当前内容（service 注入异步 fs 读取；null=文件已消失）
  */
 export async function buildPendingPatches(
   entries: SnapshotEntry[],
@@ -344,9 +344,14 @@ export async function buildPendingPatches(
 ): Promise<PendingPatchView[]> {
   const patches: PendingPatchView[] = [];
   for (const entry of entries) {
-    const current = await currentContentOf(entry);
+    let current = await currentContentOf(entry);
     if (current === null) {
-      continue;
+      // info 文件已消失（命令/工具删除）：以空内容生成全量删除 diff 纳入审阅（对齐 Async
+      // recordBashWorkspaceSnapshots nextContent:'' 语义），删除不再静默逃出变更面板
+      if (!entry.previousExists || !entry.previousContent) {
+        continue;
+      }
+      current = '';
     }
     const chunk = buildUnifiedDiff(entry.relPath, entry.previousContent, current);
     if (!chunk) {

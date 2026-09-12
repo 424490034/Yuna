@@ -13,7 +13,7 @@ import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
-import { buildModelHttpError, resolveFetchFn } from './nativeLanguageModel';
+import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -237,12 +237,18 @@ export function createOpenAIResponsesLanguageModel(
         `[ResponsesModel/${config.provider}] doGenerate url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
       );
 
-      const response = await fetchFn(responsesUrl, {
-        method: 'POST',
-        headers: buildRequestHeaders(config),
-        body: JSON.stringify(body),
-        signal: options.abortSignal,
-      });
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const response = await fetchWithTransportRetry(
+        `ResponsesModel/${config.provider}`,
+        responsesUrl,
+        {
+          method: 'POST',
+          headers: buildRequestHeaders(config),
+          body: JSON.stringify(body),
+          signal: options.abortSignal,
+        },
+        fetchFn,
+      );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),
@@ -287,12 +293,18 @@ export function createOpenAIResponsesLanguageModel(
         );
       }
 
-      const response = await fetchFn(responsesUrl, {
-        method: 'POST',
-        headers: buildRequestHeaders(config),
-        body: JSON.stringify(body),
-        signal: options.abortSignal,
-      });
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const response = await fetchWithTransportRetry(
+        `ResponsesModel/${config.provider}`,
+        responsesUrl,
+        {
+          method: 'POST',
+          headers: buildRequestHeaders(config),
+          body: JSON.stringify(body),
+          signal: options.abortSignal,
+        },
+        fetchFn,
+      );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),

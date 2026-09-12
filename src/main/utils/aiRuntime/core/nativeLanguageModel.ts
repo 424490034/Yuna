@@ -25,6 +25,7 @@ import {
   customFetch,
   isTracePreferenceEnabled,
 } from '../observability';
+import { isRetryableTransportError, parseTransportMaxAttempts } from './llmTransportCore';
 
 // info HTTP 请求 trace 上下文（用于在 native model 中包装 fetch 生成 http.request span）
 // info topicId: 会话 ID — span 归属的会话
@@ -93,6 +94,80 @@ function parseRetryAfterMs(headers: Headers): number | undefined {
   const seconds = Number(value);
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
   return undefined;
+}
+
+/** 可中止的退避 sleep（abort 已触发或期间触发时立即抛 AbortError，避免中止后仍排队重试） */
+function sleepBackoff(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      },
+      { once: true },
+    );
+  });
+}
+
+// info 429/408/5xx 为可退避重试状态；401/403 不退避（直接返回响应交上层抛错触发 Key 轮转）
+function isRetryableBackoffStatus(status: number): boolean {
+  return status === 429 || status === 408 || (status >= 500 && status <= 599);
+}
+
+/**
+ * 建连阶段传输重试（对齐 Async agentLoop：SDK/原生请求不自带可重试语义时由本层兜底）
+ * 网络异常与 429/408/5xx 指数退避重试（400ms*2^n + jitter，Retry-After 优先），尝试次数走
+ * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 3）；拿到 ok 响应（流已开始）后不再重试
+ * nativeLanguageModel 与 nativeResponsesLanguageModel 共享
+ */
+export async function fetchWithTransportRetry(
+  label: string,
+  url: string,
+  init: RequestInit,
+  fetchFn: FetchFunction,
+): Promise<Response> {
+  const maxAttempts = parseTransportMaxAttempts();
+  const signal = init.signal ?? undefined;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const isLast = attempt >= maxAttempts;
+    try {
+      const response = await fetchFn(url, init);
+      if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
+        return response;
+      }
+      const retryAfter = parseRetryAfterMs(response.headers);
+      const backoff =
+        retryAfter ?? Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
+      aiLogger.warn(
+        `[${label}] 传输重试 ${attempt}/${maxAttempts}: status=${response.status}, backoff=${Math.round(backoff)}ms`,
+      );
+      await response.text().catch(() => '');
+      await sleepBackoff(backoff, signal);
+    } catch (err) {
+      if (isLast || signal?.aborted || !isRetryableTransportError(err)) {
+        throw err;
+      }
+      const backoff = Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
+      aiLogger.warn(
+        `[${label}] 传输重试 ${attempt}/${maxAttempts}: ${err instanceof Error ? err.message : String(err)}, backoff=${Math.round(backoff)}ms`,
+      );
+      await sleepBackoff(backoff, signal);
+    }
+  }
+  // 不可达（循环内 isLast 分支必返回/抛出）；类型兜底
+  throw new AiRuntimeError(
+    'transport_retry_exhausted',
+    `${label}: transport retry exhausted`,
+    undefined,
+    false,
+    599,
+  );
 }
 
 // info P0-A: 构建模型调用失败的 AiRuntimeError — 不再吞错返回空结果
@@ -372,12 +447,18 @@ export function createNativeLanguageModel(
         `[NativeModel/${config.provider}] doGenerate url=${chatUrl}, bodyKeys=[${Object.keys(finalBody).join(', ')}]`,
       );
 
-      const response = await fetchFn(chatUrl, {
-        method: 'POST',
-        headers: buildRequestHeaders(config),
-        body: JSON.stringify(finalBody),
-        signal: options.abortSignal,
-      });
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const response = await fetchWithTransportRetry(
+        `NativeModel/${config.provider}`,
+        chatUrl,
+        {
+          method: 'POST',
+          headers: buildRequestHeaders(config),
+          body: JSON.stringify(finalBody),
+          signal: options.abortSignal,
+        },
+        fetchFn,
+      );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),
@@ -442,12 +523,18 @@ export function createNativeLanguageModel(
         `[NativeModel/${config.provider}] doStream url=${chatUrl}, bodyKeys=[${Object.keys(finalBody).join(', ')}], tool_stream=${String(finalBody.tool_stream)}`,
       );
 
-      const response = await fetchFn(chatUrl, {
-        method: 'POST',
-        headers: buildRequestHeaders(config),
-        body: JSON.stringify(finalBody),
-        signal: options.abortSignal,
-      });
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const response = await fetchWithTransportRetry(
+        `NativeModel/${config.provider}`,
+        chatUrl,
+        {
+          method: 'POST',
+          headers: buildRequestHeaders(config),
+          body: JSON.stringify(finalBody),
+          signal: options.abortSignal,
+        },
+        fetchFn,
+      );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
         response.headers.entries(),

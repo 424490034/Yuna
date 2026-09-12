@@ -3,7 +3,7 @@ import {
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   toPositiveMs,
-} from '../chat/llmTransportCore';
+} from '../../core/llmTransportCore';
 
 /** 保存/恢复环境变量的工具函数（避免用例间串扰） */
 function withEnv(env: Record<string, string | undefined>, fn: () => void): void {

@@ -95,7 +95,7 @@ import {
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   withLlmTransportRetry,
-} from './llmTransportCore';
+} from '../../core/llmTransportCore';
 import {
   cloneMessagesWithExpandedLastUser,
   listWorkspaceRelativeFiles,
@@ -2212,7 +2212,7 @@ export async function buildIdeToolSet(
         // info 执行前仅捕获脏状态到内存（内容缓存），执行后对内容实际变化文件统一登记快照
         const snapshotHookActive = Boolean(threadId && workspaceRoot);
         const shellGitBeforeState = snapshotHookActive
-          ? captureShellGitState(workspaceRoot)
+          ? await captureShellGitState(workspaceRoot)
           : null;
         // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
         const isWin = process.platform === 'win32';
@@ -2233,15 +2233,15 @@ export async function buildIdeToolSet(
           const stdoutBuf = new TailBuffer();
           const stderrBuf = new TailBuffer();
           let settled = false;
-          const snapshotShellChanges = (): void => {
+          const snapshotShellChanges = async (): Promise<void> => {
             // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
             try {
               if (workspaceRoot && threadId) {
-                recordShellWorkspaceSnapshots(
+                await recordShellWorkspaceSnapshots(
                   threadId,
                   workspaceRoot,
                   shellGitBeforeState,
-                  captureShellGitState(workspaceRoot),
+                  await captureShellGitState(workspaceRoot),
                 );
               }
             } catch {
@@ -2254,8 +2254,10 @@ export async function buildIdeToolSet(
             }
             settled = true;
             clearTimeout(timer);
-            snapshotShellChanges();
-            resolve(truncateCommandOutput(result));
+            // info 快照对账完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
+            void snapshotShellChanges().finally(() =>
+              resolve(truncateCommandOutput(result)),
+            );
           };
           const timer = setTimeout(() => {
             try {
@@ -3834,46 +3836,40 @@ export async function buildIdeToolSet(
                   }
                 }
               }
-              // info 传输重试与主循环同源：建连阶段瞬时失败（429/5xx/连接错误）指数退避重试，避免整子任务直接失败
-              const subStream = await withLlmTransportRetry(
-                async () =>
-                  streamText({
-                    model: createLanguageModel(resolution.config),
-                    system:
-                      (matchedDef
-                        ? buildSubagentSystemPrompt(
-                            matchedDef,
-                            matchedMemoryBlock,
-                          )
-                        : null) ??
-                      (exploreProfileActive
-                        ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
-                          '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
-                        : '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                          '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。'),
-                    prompt: task.prompt,
-                    tools: subToolSet as ToolSet,
-                    // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
-                    stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
-                    abortSignal: controller.signal,
-                    // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
-                    // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
-                    temperature: temperatureForIdeComposerMode('agent'),
-                    ...(() => {
-                      const thinking = buildIdeThinkingProviderOptions(
-                        resolution.thinkingLevel,
-                        resolution.config.apiProtocol,
-                        resolution.config.modelId,
-                        resolution.maxOutputTokens,
-                      );
-                      return thinking ? { providerOptions: thinking } : {};
-                    })(),
-                    ...(resolution.maxOutputTokens
-                      ? { maxOutputTokens: resolution.maxOutputTokens }
-                      : {}),
-                  }),
-                { signal: controller.signal },
-              );
+              // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
+              // info 建连重试已下沉到 native model fetchWithTransportRetry（对齐 Async agentLoop 重试位置）
+              const subStream = streamText({
+                model: createLanguageModel(resolution.config),
+                system:
+                  (matchedDef
+                    ? buildSubagentSystemPrompt(matchedDef, matchedMemoryBlock)
+                    : null) ??
+                  (exploreProfileActive
+                    ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                      '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
+                    : '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                      '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。'),
+                prompt: task.prompt,
+                tools: subToolSet as ToolSet,
+                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
+                stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
+                abortSignal: controller.signal,
+                // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
+                // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
+                temperature: temperatureForIdeComposerMode('agent'),
+                ...(() => {
+                  const thinking = buildIdeThinkingProviderOptions(
+                    resolution.thinkingLevel,
+                    resolution.config.apiProtocol,
+                    resolution.config.modelId,
+                    resolution.maxOutputTokens,
+                  );
+                  return thinking ? { providerOptions: thinking } : {};
+                })(),
+                ...(resolution.maxOutputTokens
+                  ? { maxOutputTokens: resolution.maxOutputTokens }
+                  : {}),
+              });
               // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
               // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
@@ -5598,15 +5594,12 @@ export async function runIdeChatTurn(
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
     // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
     registerThreadRecentMessages(threadId, turnMessages);
-    let streamResult: StreamTextResult<ToolSet, never> =
-      await withLlmTransportRetry(
-        async () =>
-          streamText({
-            ...streamBaseParams,
-            messages: turnMessages,
-          }),
-        { signal: controller.signal },
-      );
+    // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
+    // info 建连重试已下沉到 native model fetchWithTransportRetry（对齐 Async agentLoop 重试位置）
+    let streamResult: StreamTextResult<ToolSet, never> = streamText({
+      ...streamBaseParams,
+      messages: turnMessages,
+    });
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
@@ -5692,6 +5685,9 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-call': {
+          // info 工具执行窗口暂停 idle watchdog（对齐 Async：工具/审批挂起不受 idle 计时约束，
+          // 长审批等待不再被误杀整轮）；hard 计时保持
+          timeoutManager.pause();
           const argsJson = JSON.stringify(evt.args ?? {});
           // info 工具调用登记进结构化构建器（toolCallId 缺省时生成兜底 id 保证配对）
           turnBuilder.pushTool(
@@ -5720,6 +5716,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-result': {
+          // info 工具执行结束恢复 idle watchdog（下一轮流内容重新计时）
+          timeoutManager.resume();
           // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
           const extracted = extractToolResultPayload(evt.result);
           turnBuilder.fillResult(
@@ -5741,6 +5739,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-error': {
+          // info 工具执行结束恢复 idle watchdog
+          timeoutManager.resume();
           // info 失败结果同样回填（中断判定依赖 success=false 且 result 非空）
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
@@ -5829,14 +5829,11 @@ export async function runIdeChatTurn(
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
       turnMessages = buildContinuationMessages(turnMessages, textAcc.text);
       registerThreadRecentMessages(threadId, turnMessages);
-      streamResult = await withLlmTransportRetry(
-        async () =>
-          streamText({
-            ...streamBaseParams,
-            messages: turnMessages,
-          }),
-        { signal: controller.signal },
-      );
+      // info 同首轮流：建连重试已在 native model 内部，不包 withLlmTransportRetry
+      streamResult = streamText({
+        ...streamBaseParams,
+        messages: turnMessages,
+      });
       // info 登记续写轮流结果（summary/usage 跨轮合并数据源）
       allStreamResults.push(streamResult);
       const contEvents = adaptChatStream(
@@ -5902,6 +5899,14 @@ export async function runIdeChatTurn(
         `[ide-agent] 流 stall 观测: threadId=${threadId}, stalls=${streamStats.stallCount}, totalStallMs=${streamStats.stallTotalMs}`,
       );
     }
+    // info 用户中止的轮次按 aborted 收尾（对齐 Async agentLoop 中止独立路径，onDone 前显式检查）：
+    // info AI SDK 中止不发 error 事件、事件循环正常走完，不在此短路会把中止轮记成 completed 并多推一条 done
+    if (controller.signal.aborted) {
+      aiLogger.info(`[ide-agent] 对话轮被用户中止: threadId=${threadId}`);
+      onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+      onSettled?.('aborted', turnBuilder.flattenText());
+      return;
+    }
     // info 汇总工具调用记录（日志观测，工具标记已随流式正文渲染）
     // info 截断续写场景跨轮合并：逐轮收集 toolCalls，text 取末轮（textAcc 已含全部增量正文）
     const allSummaries = await Promise.all(
@@ -5915,6 +5920,21 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+
+    // info 步数耗尽且末轮停在 tool-calls：AI SDK 已执行完最后一批工具但模型无机会消费结果，
+    // info 补推与 Async agentLoop 一致的停止提示（对齐「已达到单次对话最大工具轮次」文案），
+    // info 避免轮次看似正常完成却既无结论也无停止原因
+    if (summary.finishReason === 'tool-calls' && !controller.signal.aborted) {
+      const stepNotice = `⚠ 已达到单次对话最大工具步数（${resolveIdeAgentMaxSteps()}），自动停止。请发送新消息继续。`;
+      pushIdeChatEvent(yunaWinId, {
+        type: 'delta',
+        threadId,
+        text: stepNotice,
+        ...(hasNonce ? { streamNonce } : {}),
+      });
+      textAcc.text = `${textAcc.text}\n\n${stepNotice}`;
+      turnBuilder.appendText(`\n\n${stepNotice}`);
+    }
 
     // info 按 step 累加 token 用量（totalUsage 部分 Provider 不可靠，对齐 usageObserver 策略）
     // info 截断续写场景逐轮流累加（各轮 steps 独立，跨轮求和还原真实消耗）

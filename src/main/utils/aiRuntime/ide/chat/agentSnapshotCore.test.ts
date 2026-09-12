@@ -112,6 +112,23 @@ describe('buildPendingPatches', () => {
     const patches = await buildPendingPatches(session.entries, async () => 'hello');
     expect(patches[0].chunk).toContain('+hello');
   });
+
+  it('删除场景（文件已消失且原有内容）产出全删 diff，不再静默跳过', async () => {
+    const session = createSnapshotSession();
+    registerSnapshot(session, 'gone.ts', 'C:/ws/gone.ts', 'old1\nold2', true);
+    const patches = await buildPendingPatches(session.entries, async () => null);
+    expect(patches).toHaveLength(1);
+    expect(patches[0].relPath).toBe('gone.ts');
+    expect(patches[0].chunk).toContain('-old1');
+    expect(patches[0].chunk).toContain('-old2');
+  });
+
+  it('新文件条目消失（无基线）不产出补丁', async () => {
+    const session = createSnapshotSession();
+    registerSnapshot(session, 'phantom.ts', 'C:/ws/phantom.ts', null, false);
+    const patches = await buildPendingPatches(session.entries, async () => null);
+    expect(patches).toHaveLength(0);
+  });
 });
 
 describe('buildInverseUnifiedDiff', () => {
