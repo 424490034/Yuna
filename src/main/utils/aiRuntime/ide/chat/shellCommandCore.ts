@@ -22,6 +22,11 @@ export const COMMAND_MAX_BUFFER_BYTES = 5 * 1024 * 1024;
 
 /**
  * 命令副作用守卫（禁文件写入类命令，写入必须走 write_file/edit_file 审阅路径）
+ * 检测语义对齐 Async validateBashCommandDoesNotDirectlyWriteFiles：
+ * - 引号内内容掩码为空白（引号内 > 不算重定向），引号字符本身保留
+ * - 重定向捕获 fd 前缀全形态（2> / 1>> / 2>| / &>），/dev/null、nul、/dev/fd/N、&N、
+ *   fd 数字等无副作用目标放行（npm test >/dev/null 2>&1 类常见命令不再误拦；
+ *   旧正则 (^|[\s;|&])>{1,2} 对 2>err.txt 绕过）
  * @returns 通过返回 null；违规返回原因
  */
 export function checkCommandSideEffects(command: string): string | null {
@@ -29,29 +34,77 @@ export function checkCommandSideEffects(command: string): string | null {
   if (!trimmed) {
     return '命令为空';
   }
-  // info 剥离引号段（单/双引号内的 > 不算重定向），剩余部分做副作用检测
-  const outsideQuotes = command.replace(/"[^"]*"|'[^']*'/g, '""');
-  // info 重定向（> >> 2> &>）与 tee 写文件
-  if (/(^|[\s;|&])>{1,2}\s*\S/.test(outsideQuotes) || /\btee\b/.test(outsideQuotes)) {
+  const inspected = maskShellQuotedText(command);
+  // info 重定向检测：fd 前缀全形态 + 放行无副作用目标（对齐 Async fileRedirect 正则）；
+  // info (?=\S) 锚定 target 首字符——防止 \s* 回溯到空白处使放行目标失效（> /dev/null 带空格场景）
+  const allowedRedirectTarget = String.raw`(?:&?\d\b|/dev/null\b|/dev/fd/\d+\b|nul\b)`;
+  const fileRedirect = new RegExp(
+    String.raw`(?:^|[^&])(?:\d*>>?|\d*>\||&>)\s*(?=\S)(?!${allowedRedirectTarget})`,
+    'i',
+  );
+  if (fileRedirect.test(inspected)) {
     return '命令包含文件重定向/tee；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
+  // info tee 写文件（tee - 管道态与 /dev/null 目标放行）
+  if (/(?:^|[;&|()]\s*)tee(?:\s+-[a-zA-Z]+)*\s+(?!\/dev\/null\b|nul\b|-($|\s))/i.test(inspected)) {
+    return '命令包含 tee 写文件；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
+  }
   // info sed -i 就地改写
-  if (/\bsed\b[^\n|;]*\s-i\b/.test(outsideQuotes)) {
+  if (/(?:^|[;&|()]\s*)sed\b[^;&|]*\s-i(?:\s|$)/i.test(inspected)) {
     return '禁止 sed -i 就地改写文件；请改用 edit_file（支持审阅与回滚）';
   }
   // info perl 就地改写（-i / -pi）
-  if (/\bperl\b[^\n|;]*\s-(i|pi)\b/.test(outsideQuotes)) {
+  if (/(?:^|[;&|()]\s*)perl\b[^;&|]*\s-(?:i|pi)(?:\s|$)/i.test(inspected)) {
     return '禁止 perl -i 就地改写文件；请改用 edit_file（支持审阅与回滚）';
   }
   // info 文件系统写命令（创建/移动/复制/删除，绕过审阅路径）
-  if (/\b(rm|rmdir|mv|cp|touch|mkdir)\b/.test(outsideQuotes)) {
+  if (/(?:^|[;&|()]\s*)(?:rm|rmdir|mv|cp|touch|mkdir)\b/i.test(inspected)) {
     return '命令包含文件系统写操作（rm/mv/cp/touch/mkdir）；请改用 write_file/edit_file 管理文件（支持审阅与回滚）';
   }
   // info PowerShell 文件写入 cmdlet（Windows shell 场景）
-  if (/\b(Set-Content|Add-Content|Out-File|Remove-Item|New-Item)\b/.test(outsideQuotes)) {
+  if (/\b(?:Set-Content|Add-Content|Out-File|Remove-Item|New-Item)\b/i.test(inspected)) {
     return '命令包含 PowerShell 文件写入操作；请改用 write_file/edit_file（支持审阅与回滚）';
   }
   return null;
+}
+
+/**
+ * 引号内内容掩码为空白（对齐 Async maskShellQuotedText）：
+ * 引号字符本身保留、引号内内容替换为空格、反斜杠转义按 shell 规则处理——
+ * 保证 `> "out.txt"`（掩码后 `\S+` 命中引号字符）仍被拦截
+ */
+function maskShellQuotedText(command: string): string {
+  let out = '';
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (const ch of command) {
+    if (escaped) {
+      out += ' ';
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      out += quote ? ' ' : ch;
+      escaped = quote !== "'";
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+        out += ch;
+      } else {
+        out += ' ';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 /** 钳制超时到合法区间 */

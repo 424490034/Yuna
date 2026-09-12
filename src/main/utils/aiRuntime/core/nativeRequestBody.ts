@@ -314,8 +314,14 @@ export function toOpenAiTools(
 // info 处理：temperature 不支持则移除、temperature 范围钳位、topP/topK 不支持则移除、tools 不支持则移除
 // info o1/o3/o4/gpt-5 系推理模型名判定（温度恒为 1，不依赖能力表）
 export function isReasoningModelFixedTemperature(modelId: string): boolean {
-  return /^(o[134](-preview|-mini|-pro|-mini-high)?|gpt-5[^.]*)($|[^a-z0-9])/i.test(
-    modelId.trim(),
+  // info 剥 vendor 前缀（openai/o3-mini 类自定义 id），对齐 sanitizeBodyForModel 的归一方式
+  const name = modelId.trim().split('/').pop() ?? modelId.trim();
+  // info gpt-5-chat 系为非推理对话模型，接受自定义温度
+  if (/^gpt-5-chat/i.test(name)) {
+    return false;
+  }
+  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?|gpt-5($|[^.\d])|gpt-5\.\d)/i.test(
+    name,
   );
 }
 

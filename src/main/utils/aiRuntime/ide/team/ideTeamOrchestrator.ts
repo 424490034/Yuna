@@ -1658,6 +1658,14 @@ async function runLeadRevision(
   const diff = diffRevisionTasks(ctx.record.tasks, revisedCandidates);
   const keptSet = new Set(diff.keptTaskIds);
   const keptTasks = ctx.record.tasks.filter((t) => keptSet.has(t.id));
+  // info kept 的 revision（需返工）任务被 lead 原样保留时重置为 pending：computeReadyTasks
+  // 只调度 pending，不重置则「返工」意图静默失效（任务永不再执行）
+  for (const kept of keptTasks) {
+    if (kept.status === 'revision') {
+      kept.status = 'pending';
+      kept.result = undefined;
+    }
+  }
   // info 新增 id 唯一性保障：escalation/评审重规划不递增 revisions，序号可能与 kept 任务撞车
   // info （如保留 rev1-t3 再新增 2 个会产出重复 rev1-t3）→ 以既有 id 全集去重递增
   const existingIds = new Set(ctx.record.tasks.map((x) => x.id));

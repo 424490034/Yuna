@@ -1539,7 +1539,9 @@ export async function buildIdeToolSet(
     set['read_file'] = aiTool({
       description:
         'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
-        'configs, and docs before making changes. Use workspace-relative paths.',
+        'configs, and docs before making changes. Use workspace-relative paths. ' +
+        'Defaults to 2000 lines per page; use offset to page through longer files. ' +
+        'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.',
       inputSchema: z.object({
         relPath: z
           .string()
@@ -1734,7 +1736,9 @@ export async function buildIdeToolSet(
     set['grep'] = aiTool({
       description:
         'Search file contents across the workspace with a regular expression. ' +
-        'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions.',
+        'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions. ' +
+        'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command. ' +
+        'Output defaults to files_with_matches (sorted by modification time); use output_mode "content" for line-level hits with head_limit/offset pagination.',
       inputSchema: z.object({
         pattern: z.string().min(1).describe('JavaScript regular expression'),
         path: z
@@ -1745,7 +1749,7 @@ export async function buildIdeToolSet(
           .string()
           .optional()
           .describe(
-            'Glob filter for file names, e.g. "*.ts" or "**/*.{json,md}"',
+            'Glob filter for file names, e.g. "*.ts" or "**/*.{json,md}"; space or comma separated patterns are OR-combined',
           ),
         type: z
           .string()
@@ -1756,11 +1760,17 @@ export async function buildIdeToolSet(
         output_mode: z
           .enum(['content', 'files_with_matches', 'count'])
           .optional()
-          .describe('Output mode (default content)'),
+          .describe(
+            'Output mode (default files_with_matches; "content" for path:line:text hits)',
+          ),
         caseInsensitive: z
           .boolean()
           .optional()
-          .describe('Case-insensitive search (-i, default false)'),
+          .describe('Case-insensitive search (default false)'),
+        '-i': z
+          .boolean()
+          .optional()
+          .describe('Case-insensitive search (alias of caseInsensitive)'),
         '-A': z.number().optional().describe('Lines of context after match'),
         '-B': z.number().optional().describe('Lines of context before match'),
         '-C': z.number().optional().describe('Lines of context around match'),
@@ -1772,7 +1782,7 @@ export async function buildIdeToolSet(
         head_limit: z
           .number()
           .optional()
-          .describe('Max output entries (default 250)'),
+          .describe('Max output entries (default 250; 0 = unlimited)'),
         offset: z
           .number()
           .optional()
@@ -1789,6 +1799,7 @@ export async function buildIdeToolSet(
         type?: string;
         output_mode?: 'content' | 'files_with_matches' | 'count';
         caseInsensitive?: boolean;
+        '-i'?: boolean;
         '-A'?: number;
         '-B'?: number;
         '-C'?: number;
@@ -1798,9 +1809,12 @@ export async function buildIdeToolSet(
         offset?: number;
         multiline?: boolean;
       }): Promise<string> => {
+        // info -i 为 ripgrep 习惯参数名（对齐 Async agentTools）：与 caseInsensitive 取或，防静默剥离
+        const caseInsensitive =
+          input.caseInsensitive === true || input['-i'] === true;
         const re = compileGrepRegExp(
           input.pattern,
-          input.caseInsensitive === true,
+          caseInsensitive,
           input.multiline === true,
         );
         if (!re) {
@@ -1809,8 +1823,9 @@ export async function buildIdeToolSet(
         // info 上下文行数：-C/context 双向，-A/-B 单向（各自取最大）
         const ctxBoth = Math.max(0, input['-C'] ?? input.context ?? 0);
         const options: GrepOptions = {
-          caseInsensitive: input.caseInsensitive === true,
-          outputMode: input.output_mode ?? 'content',
+          caseInsensitive,
+          // info 默认 files_with_matches（对齐 Async toolExecutor 缺省语义）
+          outputMode: input.output_mode ?? 'files_with_matches',
           contextBefore: Math.max(ctxBoth, input['-B'] ?? 0),
           contextAfter: Math.max(ctxBoth, input['-A'] ?? 0),
           showLineNumbers: input['-n'] !== false,
@@ -1851,6 +1866,11 @@ export async function buildIdeToolSet(
             return `error: unknown type "${input.type}"; available: ${Object.keys(GREP_TYPE_EXTENSIONS).join(', ')}`;
           }
         }
+        // info glob 过滤多模式展开（对齐 Async expandUserGlobPatterns）：空格/逗号分隔取并集
+        const globPatterns = (input.glob ?? '')
+          .split(/[\s,]+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
         const candidates = files.filter((rel) => {
           if (
             scopeFile &&
@@ -1869,17 +1889,21 @@ export async function buildIdeToolSet(
             return false;
           }
           if (
-            input.glob?.trim() &&
-            !matchGlobPattern(rel, input.glob.trim(), { caseInsensitive: true })
+            globPatterns.length > 0 &&
+            !globPatterns.some((p) =>
+              matchGlobPattern(rel, p, { caseInsensitive: true }),
+            )
           ) {
             return false;
           }
           return true;
         });
-        const mode = options.outputMode ?? 'content';
+        const mode = options.outputMode ?? 'files_with_matches';
         const allHits: GrepHit[] = [];
         const matchedFiles: Array<{ rel: string; mtimeMs: number }> = [];
         const countRows: Array<{ rel: string; count: number }> = [];
+        // info 超限文件计数（对齐 Async rg 无大小上限的假阴性规避）：结果尾部显式提示
+        let skippedOversized = 0;
         for (const rel of candidates) {
           if (mode !== 'count' && allHits.length >= GREP_MAX_HITS) {
             break;
@@ -1888,6 +1912,7 @@ export async function buildIdeToolSet(
             const abs = path.join(workspaceRoot, rel);
             const stat = await fs.stat(abs);
             if (stat.size > READ_MAX_BYTES) {
+              skippedOversized += 1;
               continue;
             }
             // info 编码嗅探读取（GBK/BOM 文件命中不静默丢失，与 write/edit 同源）
@@ -1914,25 +1939,34 @@ export async function buildIdeToolSet(
           input.head_limit === 0
             ? Number.POSITIVE_INFINITY
             : Math.max(1, Math.floor(input.head_limit ?? 250));
+        // info 超限文件提示（命中静默丢失防误判）
+        const oversizedNote =
+          skippedOversized > 0
+            ? `\n(${skippedOversized} oversized file${skippedOversized > 1 ? 's' : ''} skipped)`
+            : '';
         if (mode === 'files_with_matches') {
           // info mtime 降序排序后格式化（占位行仅路径）
           matchedFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
           const paths = matchedFiles.map((f) => f.rel);
           const paged = paths.slice(offset, offset + limit);
           if (paged.length === 0) {
-            return 'No matches.';
+            return skippedOversized > 0
+              ? `No matches.${oversizedNote}`
+              : 'No matches.';
           }
           const note =
             paths.length > offset + paged.length
               ? `\n(${paths.length} files total; showing ${paged.length})`
               : '';
-          return `${paged.join('\n')}${note}`;
+          return `${paged.join('\n')}${note}${oversizedNote}`;
         }
         if (mode === 'count') {
           // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
           const paged = countRows.slice(offset, offset + limit);
           if (paged.length === 0) {
-            return 'No matches.';
+            return skippedOversized > 0
+              ? `No matches.${oversizedNote}`
+              : 'No matches.';
           }
           const totalOccurrences = countRows.reduce(
             (sum, r) => sum + r.count,
@@ -1942,7 +1976,7 @@ export async function buildIdeToolSet(
             countRows.length > offset + paged.length
               ? `\n(${countRows.length} files total; showing ${paged.length})`
               : '';
-          return `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}`;
+          return `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}${oversizedNote}`;
         }
         // info head_limit/offset 分页（对齐 Async：应用于输出条目数）
         const paged = allHits.slice(offset, offset + limit);
@@ -1954,7 +1988,7 @@ export async function buildIdeToolSet(
           allHits.length >= GREP_MAX_HITS && offset + limit < allHits.length
             ? `\n[showing entries ${offset + 1}-${offset + paged.length} of ${allHits.length}; use offset to paginate]`
             : '';
-        return `${formatGrepHits(paged)}${truncateNote}`;
+        return `${formatGrepHits(paged)}${truncateNote}${oversizedNote}`;
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -2145,8 +2179,9 @@ export async function buildIdeToolSet(
       description:
         'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
         'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
-        'File redirection, tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
-        'use write_file/edit_file for file changes. Requires user approval before each execution.',
+        'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
+        'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
+        'Requires user approval before each execution.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
         timeoutMs: z
@@ -2224,11 +2259,39 @@ export async function buildIdeToolSet(
             : ['/d', '/s', '/c', input.command]
           : ['-c', input.command];
         return new Promise<string>((resolve) => {
+          // info windowsHide 对齐 Async commandExecutor：GUI 主进程下 spawn 不闪控制台黑框
           const child = spawn(shellCommand, shellArgs, {
             cwd: workspaceRoot,
             env: process.env,
+            windowsHide: true,
             ...(process.platform !== 'win32' ? { detached: true } : {}),
           });
+          // info 用户中止联动：abort 后杀进程树（对齐 Async commandExecutor abort 即 kill），
+          // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
+          const onAbortKill = (): void => {
+            try {
+              if (process.platform === 'win32') {
+                spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+                  windowsHide: true,
+                });
+              } else if (child.pid) {
+                process.kill(-child.pid, 'SIGKILL');
+              }
+            } catch {
+              /* 进程已退出时静默 */
+            }
+          };
+          const killChildTree = onAbortKill;
+          const abortSignal = interaction?.signal;
+          if (abortSignal) {
+            if (abortSignal.aborted) {
+              onAbortKill();
+            } else {
+              abortSignal.addEventListener('abort', onAbortKill, {
+                once: true,
+              });
+            }
+          }
           // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
           const stdoutBuf = new TailBuffer();
           const stderrBuf = new TailBuffer();
@@ -2254,22 +2317,16 @@ export async function buildIdeToolSet(
             }
             settled = true;
             clearTimeout(timer);
+            if (abortSignal) {
+              abortSignal.removeEventListener('abort', onAbortKill);
+            }
             // info 快照对账完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
             void snapshotShellChanges().finally(() =>
               resolve(truncateCommandOutput(result)),
             );
           };
           const timer = setTimeout(() => {
-            try {
-              // info Windows taskkill 杀进程树；POSIX 杀进程组
-              if (process.platform === 'win32') {
-                spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-              } else if (child.pid) {
-                process.kill(-child.pid, 'SIGKILL');
-              }
-            } catch {
-              /* 进程已退出时静默 */
-            }
+            killChildTree();
             finish(
               `${stdoutBuf.toBuffer().toString('utf-8')}\n${stderrBuf.toBuffer().toString('utf-8')}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
             );
@@ -3277,7 +3334,12 @@ export async function buildIdeToolSet(
           } catch {
             /* LSP 未就绪时静默 */
           }
-          return `ok: wrote ${normalized} (${input.content.length} chars)`;
+          // info Created/Updated 区分 + 行数反馈（对齐 Async "Updated/Created X (N lines)"）
+          const lineCount = input.content.length
+            ? input.content.split('\n').length
+            : 0;
+          const verb = previousBuffer ? 'updated' : 'created';
+          return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)`;
         },
       });
       // info 精确编辑工具：字符串替换（老内容必须唯一或 replace_all；走 write_file 同款审批/快照/统计路径）
@@ -3434,7 +3496,13 @@ export async function buildIdeToolSet(
           // info 编辑成功信息附命中策略（容差命中的可观测性）
           const strategySuffix =
             match.strategy !== 'exact' ? ` [${match.strategy} match]` : '';
-          return `ok: edited ${normalized} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}`;
+          // info 首处命中行号（对齐 Async "Applied edit to X at line N"），供模型自校验与定位
+          const firstHitIndex = current.indexOf(match.matchedOld);
+          const firstLine =
+            firstHitIndex >= 0
+              ? current.slice(0, firstHitIndex).split('\n').length
+              : 0;
+          return `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}`;
         },
       });
     }
@@ -5762,6 +5830,8 @@ export async function runIdeChatTurn(
             interaction.mistakeLimitEnabled &&
             consecutiveToolFailures >= interaction.mistakeThreshold
           ) {
+            // info 用户决策窗挂起不受 idle 计时约束（同工具执行窗口语义），防决策期间被 watchdog 误杀
+            timeoutManager.pause();
             const decision = await waitMistakeLimit({
               threadId,
               signal: controller.signal,
@@ -5774,6 +5844,7 @@ export async function runIdeChatTurn(
               consecutiveFailures: consecutiveToolFailures,
               threshold: interaction.mistakeThreshold,
             });
+            timeoutManager.resume();
             if (decision.action === 'stop') {
               throw new Error(decision.message ?? '用户已选择停止生成。');
             }
@@ -5849,7 +5920,16 @@ export async function runIdeChatTurn(
       );
       for await (const evt of contEvents) {
         timeoutManager.onChunk();
-        // info 续写轮精简事件处理：仅文本/思考透传（结构与主循环一致，但不涉工具/审批门）
+        // info 续写轮精简事件处理：仅文本/思考透传（结构与主循环一致，但不涉审批门）；
+        // info 工具事件虽不透传但工具仍会执行——同样接入 pause/resume 防 idle 误杀执行窗口
+        if (evt.type === 'tool-call') {
+          timeoutManager.pause();
+          continue;
+        }
+        if (evt.type === 'tool-result' || evt.type === 'tool-error') {
+          timeoutManager.resume();
+          continue;
+        }
         if (evt.type === 'text-delta') {
           pushIdeChatEvent(yunaWinId, {
             type: 'delta',
@@ -5900,9 +5980,30 @@ export async function runIdeChatTurn(
       );
     }
     // info 用户中止的轮次按 aborted 收尾（对齐 Async agentLoop 中止独立路径，onDone 前显式检查）：
-    // info AI SDK 中止不发 error 事件、事件循环正常走完，不在此短路会把中止轮记成 completed 并多推一条 done
+    // info AI SDK 中止不发 error 事件、事件循环正常走完，不在此检查会把中止轮记成 completed。
+    // info done 事件仍需推送：渲染层 abort 流程「由后端 done/error 收尾正文流式状态」，部分产出
+    // info 提交进消息列表、文件变更审阅卡也依赖该事件；onSettled('aborted') 保证轮次记账不记 completed
     if (controller.signal.aborted) {
       aiLogger.info(`[ide-agent] 对话轮被用户中止: threadId=${threadId}`);
+      let abortedPatches: Awaited<
+        ReturnType<typeof buildPendingPatchesForThread>
+      > = [];
+      if (workspaceRoot) {
+        try {
+          abortedPatches = await buildPendingPatchesForThread(threadId);
+        } catch {
+          /* 补丁生成失败不阻塞中止收尾 */
+        }
+      }
+      pushIdeChatEvent(yunaWinId, {
+        type: 'done',
+        threadId,
+        text: textAcc.text,
+        ...(abortedPatches.length > 0
+          ? { pendingAgentPatches: abortedPatches }
+          : {}),
+        ...(hasNonce ? { streamNonce } : {}),
+      });
       onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
       onSettled?.('aborted', turnBuilder.flattenText());
       return;

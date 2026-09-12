@@ -10,11 +10,20 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(checkCommandSideEffects('')).toContain('命令为空');
     expect(checkCommandSideEffects('echo hi > out.txt')).toContain('重定向');
     expect(checkCommandSideEffects('cat a >> b')).toContain('重定向');
+    // info fd 前缀重定向（旧正则 ^|[\s;|&]> 对数字前缀失守）
+    expect(checkCommandSideEffects('xxx 2>err.txt')).toContain('重定向');
+    expect(checkCommandSideEffects('xxx 1>out.log')).toContain('重定向');
+    expect(checkCommandSideEffects('cmd 2>&1 > /tmp/x')).toContain('重定向');
+    expect(checkCommandSideEffects('cmd > "out.txt"')).toContain('重定向');
     expect(checkCommandSideEffects('ps aux | tee log.txt')).toContain('tee');
     expect(checkCommandSideEffects("sed -i 's/a/b/' f.ts")).toContain('sed -i');
     expect(checkCommandSideEffects('git status')).toBeNull();
     expect(checkCommandSideEffects('npm test')).toBeNull();
     expect(checkCommandSideEffects('echo "a > b"')).toBeNull();
+    // info 无副作用重定向目标放行（对齐 Async allowedRedirectTarget）
+    expect(checkCommandSideEffects('npm test >/dev/null 2>&1')).toBeNull();
+    expect(checkCommandSideEffects('node build.js > NUL')).toBeNull();
+    expect(checkCommandSideEffects('prog 2>/dev/null')).toBeNull();
   });
 
   it('clampCommandTimeout 钳制到默认/上限', () => {

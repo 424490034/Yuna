@@ -347,8 +347,9 @@ export async function buildPendingPatches(
     let current = await currentContentOf(entry);
     if (current === null) {
       // info 文件已消失（命令/工具删除）：以空内容生成全量删除 diff 纳入审阅（对齐 Async
-      // recordBashWorkspaceSnapshots nextContent:'' 语义），删除不再静默逃出变更面板
-      if (!entry.previousExists || !entry.previousContent) {
+      // recordBashWorkspaceSnapshots nextContent:'' 语义），删除不再静默逃出变更面板。
+      // info previousContent 用 null 判空：空内容（''）文件的删除同样要进审阅
+      if (!entry.previousExists || entry.previousContent === null) {
         continue;
       }
       current = '';

@@ -15,6 +15,9 @@ export const GLOB_MAX_RESULTS = 100;
 /** grep 返回上限（命中条数） */
 export const GREP_MAX_HITS = 200;
 
+/** grep 单行截断阈值（对齐 Async rg --max-columns 500） */
+export const GREP_MAX_LINE_CHARS = 500;
+
 /** 单文件内容读取上限（字节；对齐 Async 2MB） */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -154,7 +157,7 @@ export type GrepHit = {
   path: string;
   /** 行号（1 起；files_with_matches 占位为 0） */
   line: number;
-  /** 行文本（截断至 200 字符） */
+  /** 行文本（截断至 GREP_MAX_LINE_CHARS 字符） */
   text: string;
   /** 是否命中行（false = 上下文行） */
   isMatch: boolean;
@@ -256,7 +259,11 @@ export function grepFileContent(
       hits.push({
         path: relPath,
         line: startLine,
-        text: (m[0].length > 200 ? `${m[0].slice(0, 200)}…` : m[0]).replace(/\r?\n/g, '\\n'),
+        text:
+          (m[0].length > GREP_MAX_LINE_CHARS
+            ? `${m[0].slice(0, GREP_MAX_LINE_CHARS)}…`
+            : m[0]
+          ).replace(/\r?\n/g, '\\n'),
         isMatch: true,
       });
       if (m[0].length === 0) {
@@ -291,7 +298,10 @@ export function grepFileContent(
   return sortedRows.map(([idx, row]) => ({
     path: relPath,
     line: showLineNumbers ? idx + 1 : 0,
-    text: row.line.length > 200 ? `${row.line.slice(0, 200)}…` : row.line,
+    text:
+      row.line.length > GREP_MAX_LINE_CHARS
+        ? `${row.line.slice(0, GREP_MAX_LINE_CHARS)}…`
+        : row.line,
     isMatch: row.isMatch,
   }));
 }

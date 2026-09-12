@@ -348,8 +348,18 @@ export async function applyChunkToWorkspace(
     return { ok: false, error: applied.error ?? 'apply-failed' };
   }
   try {
-    await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
-    await fs.writeFile(entry.absPath, applied.content, 'utf-8');
+    // info 全删补丁（agent/命令删除文件的审阅卡）：应用语义为删除文件而非残留空文件，
+    // 与 agent 实际变更保持一致；revert 仍可经 revertFileToSnapshot 恢复原内容
+    if (
+      applied.content === '' &&
+      entry.previousExists &&
+      entry.previousContent
+    ) {
+      await fs.rm(entry.absPath, { force: true });
+    } else {
+      await fs.mkdir(path.dirname(entry.absPath), { recursive: true });
+      await fs.writeFile(entry.absPath, applied.content, 'utf-8');
+    }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
