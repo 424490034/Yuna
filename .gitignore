@@ -43,6 +43,8 @@ build/.preinstalled-skills-cache
 dist-electron
 resources/bin
 resources/binaries
+# 内置团队专家目录（agency-agents 全量 md 不入库；打包前由 before-pack 自动拉取校验）
+resources/builtin-team
 docs/*.png
 # 环境变量与密钥（防止误提交）
 .env

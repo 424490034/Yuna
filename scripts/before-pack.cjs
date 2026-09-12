@@ -21,8 +21,18 @@
 const { Arch } = require('electron-builder');
 const { existsSync, readFileSync, realpathSync } = require('fs');
 const { join } = require('path');
+const { execFileSync } = require('child_process');
 const { createRequire } = require('module');
 const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
+
+/**
+ * 校验内置团队专家目录完整性；缺失/不足阈值时自动从上游拉取补齐
+ * （专家 md 不入库，打包前置兜底；失败中断打包）
+ */
+function ensureBuiltinTeamCatalog() {
+  const scriptPath = join(__dirname, 'sync-builtin-team-repo.mjs');
+  execFileSync(process.execPath, [scriptPath, '--ensure'], { stdio: 'inherit' });
+}
 
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
@@ -327,23 +337,26 @@ exports.default = async function (context) {
     }
   }
 
-  // 2. 断言当前平台所需的包已安装
+  // 2. 校验内置团队专家目录完整性（缺失时自动从上游拉取）
+  ensureBuiltinTeamCatalog();
+
+  // 3. 断言当前平台所需的包已安装
   assertPrebuiltPackages(platform, arch);
 
-  // 2. 计算需要保留的包
+  // 4. 计算需要保留的包
   const currentKeepPackages = keepPackages(platform, arch);
   console.log(`[before-pack] 保留 ${currentKeepPackages.length}/${PACKAGES.length} 个平台包:`);
   for (const pkg of currentKeepPackages) {
     console.log(`  ✅ ${pkg}`);
   }
 
-  // 3. 生成排除规则：排除非当前平台的所有平台包
+  // 5. 生成排除规则：排除非当前平台的所有平台包
   const excludePackages = PACKAGES.filter((p) => !currentKeepPackages.includes(p));
   // 使用 **/node_modules/ 前缀匹配任意深度的嵌套 node_modules
   // 例如 claude-agent-sdk 内部嵌套了全部平台变体作为 optionalDependencies
   const excludePatterns = excludePackages.map((p) => `!**/node_modules/${p}/**`);
 
-  // 4. 将排除规则注入 electron-builder 配置
+  // 6. 将排除规则注入 electron-builder 配置
   // 使用 context.packager.config 直接修改运行时的打包配置
   const files = context.packager.config.files;
   if (Array.isArray(files)) {
@@ -363,7 +376,7 @@ exports.default = async function (context) {
     context.packager.config.files = [{ filter: ['**/*', ...excludePatterns] }];
   }
 
-  // 5. 注入 DSH 运行时依赖闭包的 asarUnpack 规则
+  // 7. 注入 DSH 运行时依赖闭包的 asarUnpack 规则
   // DSH 子进程需要从文件系统直接 require 完整依赖闭包，必须解包到 app.asar.unpacked
   const projectRoot = join(__dirname, '..');
   const configuredAsarUnpack = context.packager.config.asarUnpack;
