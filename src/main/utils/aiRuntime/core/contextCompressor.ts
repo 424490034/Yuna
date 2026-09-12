@@ -475,12 +475,14 @@ export async function compactMessages(
   // info 构建 summary prompt
   const summaryPrompt = buildSummaryPrompt(oldMessages);
 
-  // info 调用模型生成摘要（非流式）
+  // info 调用模型生成摘要（非流式；确定性输出 temp 0 + 60s 超时防挂起，对齐 Async 摘要请求参数）
   const result = await generateText({
     model,
     system: SUMMARY_SYSTEM_PROMPT,
     prompt: summaryPrompt,
     maxOutputTokens: 2000,
+    temperature: 0,
+    abortSignal: AbortSignal.timeout(60_000),
   });
 
   // info 返回摘要消息

@@ -248,6 +248,30 @@ parentPort.on('message', (msg) => {
       return;
     }
 
+    // info 引用/实现查询（与 definition 同形：位置参数 → locations 映射）
+    if (op === 'references' || op === 'implementation') {
+      const position = toOffset(content, (msg.line || 1) - 1, (msg.character || 1) - 1);
+      const found =
+        op === 'references'
+          ? service.getReferencesAtPosition(abs, position) || []
+          : service.getImplementationAtPosition(abs, position) || [];
+      parentPort.postMessage({
+        type: 'result',
+        id,
+        locations: found.map((loc) => {
+          const doc = snapshots.get(toRel(root, loc.fileName) || '')?.content || '';
+          const pre = doc.slice(0, loc.textSpan.start());
+          const lines = pre.split('\n');
+          return {
+            path: toRel(root, loc.fileName) || loc.fileName,
+            line: lines.length,
+            character: (lines[lines.length - 1] || '').length + 1,
+          };
+        }),
+      });
+      return;
+    }
+
     if (op === 'symbols') {
       const items = service.getNavigateToItems(msg.query || '', Math.min(msg.limit || 60, 200)) || [];
       parentPort.postMessage({

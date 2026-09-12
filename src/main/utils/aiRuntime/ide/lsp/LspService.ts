@@ -207,6 +207,18 @@ class LspService {
     return r.locations ?? [];
   }
 
+  /** 查询引用（getReferencesAtPosition） */
+  async references(root: string, relPath: string, line: number, character: number): Promise<LspLocation[]> {
+    const r = await this.request('references', { root, relPath, line, character });
+    return r.locations ?? [];
+  }
+
+  /** 查询实现（getImplementationAtPosition） */
+  async implementation(root: string, relPath: string, line: number, character: number): Promise<LspLocation[]> {
+    const r = await this.request('implementation', { root, relPath, line, character });
+    return r.locations ?? [];
+  }
+
   /** 查询悬停提示 */
   async hover(root: string, relPath: string, line: number, character: number): Promise<LspHover | null> {
     const r = await this.request('hover', { root, relPath, line, character });

@@ -25,12 +25,14 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(clampCommandTimeout(999_999)).toBe(600_000);
   });
 
-  it('truncateCommandOutput 封顶并附提示', () => {
+  it('truncateCommandOutput 保尾部并附省略提示', () => {
     expect(truncateCommandOutput('short')).toBe('short');
-    const long = 'x'.repeat(100_001);
+    const long = `${'x'.repeat(99_999)}tail`;
     const truncated = truncateCommandOutput(long);
-    expect(truncated.length).toBeLessThanOrEqual(100_200);
-    expect(truncated).toContain('已截断');
+    // info 保尾部语义（对齐 Async 环形缓冲）：尾部原文保留 + 头部省略提示
+    expect(truncated).toContain('头部');
+    expect(truncated).toContain('已省略');
+    expect(truncated).toContain('tail');
   });
 });
 

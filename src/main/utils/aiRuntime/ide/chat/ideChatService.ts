@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import {
   mkdirSync as nodeFsMkdirSync,
   appendFileSync as nodeFsAppendFileSync,
+  existsSync as nodeFsExistsSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -36,7 +37,6 @@ import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
 import {
   adaptChatStream,
-  withIdleTimeout,
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import {
@@ -105,6 +105,9 @@ import {
   grepFileContent,
   isBinaryFileExtension,
   renderReadFileWithLineNumbers,
+  resolveEditMatch,
+  matchGlobPattern,
+  GREP_TYPE_EXTENSIONS,
   READ_DEFAULT_LIMIT,
   READ_MAX_BYTES,
   GLOB_MAX_RESULTS,
@@ -113,6 +116,14 @@ import {
   type GrepHit,
   type GrepOptions,
 } from './workspaceToolsCore';
+import {
+  readTextFileSyncWithMetadata,
+  writeTextFileAtomicSync,
+  isProbablyTextBuffer,
+  decodeTextBuffer,
+  decodeShellOutput,
+  type TextEncoding,
+} from '../../core/textEncoding';
 import { applyAnthropicCacheBreakpoints } from './anthropicCacheCore';
 import {
   IDE_ASK_MODE_PROMPT,
@@ -134,6 +145,8 @@ import {
   checkCommandSideEffects,
   clampCommandTimeout,
   truncateCommandOutput,
+  detectWindowsPosixShell,
+  TailBuffer,
 } from './shellCommandCore';
 import { formatTodoDiff, setTodos } from './todoCore';
 import {
@@ -423,23 +436,88 @@ const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 /** 发往模型历史 token 上限占上下文窗口比例 */
 const CONTEXT_BUDGET_RATIO = 0.8;
 
-/** L2 摘要生成失败重试次数上限 */
-const HISTORY_SUMMARY_MAX_RETRIES = 3;
-
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
 /** L2 摘要生成输入总量字符上限（超限保留头部截断尾部，防摘要请求自身超窗） */
 const HISTORY_SUMMARY_INPUT_MAX_CHARS = 60_000;
 
+/** L2 摘要请求超时（毫秒，对齐 Async 摘要请求 60s 超时，防慢链路阻塞首轮发送） */
+const HISTORY_SUMMARY_TIMEOUT_MS = 60_000;
+
+/** L2 摘要连续失败熔断阈值（对齐 Async：连续失败达阈值后进程内跳过 L2，直接降级 L3） */
+const HISTORY_SUMMARY_FAILURE_TRIP_LIMIT = 3;
+
+/** L2 摘要连续失败计数（进程级；成功清零，达阈值熔断） */
+let historySummaryConsecutiveFailures = 0;
+
+/** 线程最近一轮消息注册表上限（防长会话内存增长） */
+const THREAD_RECENT_MESSAGES_MAX = 50;
+
+/** 线程最近一轮消息注册表（子代理 TaskCreate fork_context 上下文复制数据源） */
+const threadRecentMessages = new Map<string, ModelMessage[]>();
+
+/**
+ * 登记线程最近一轮消息（LRU 简化：超上限删最早线程）
+ */
+function registerThreadRecentMessages(
+  threadId: string,
+  messages: ModelMessage[],
+): void {
+  if (!threadId || messages.length === 0) {
+    return;
+  }
+  threadRecentMessages.delete(threadId);
+  threadRecentMessages.set(threadId, messages);
+  while (threadRecentMessages.size > THREAD_RECENT_MESSAGES_MAX) {
+    const oldest = threadRecentMessages.keys().next().value;
+    if (oldest === undefined) break;
+    threadRecentMessages.delete(oldest);
+  }
+}
+
+/**
+ * 渲染父对话可见历史为子代理 fork 上下文块（最近 12 条；复杂 part 内容折叠占位）
+ */
+function renderForkContext(messages: ModelMessage[] | undefined): string {
+  if (!messages || messages.length === 0) {
+    return '';
+  }
+  const rendered = messages
+    .slice(-12)
+    .map((m) => {
+      const role =
+        m.role === 'user'
+          ? '用户'
+          : m.role === 'assistant'
+            ? '助手'
+            : String(m.role);
+      const text =
+        typeof m.content === 'string' ? m.content : '[复杂内容已省略]';
+      const clipped =
+        text.length > 600 ? `${text.slice(0, 600)}…（已截断）` : text;
+      return clipped ? `[${role}] ${clipped}` : null;
+    })
+    .filter((s): s is string => s !== null)
+    .join('\n\n');
+  return rendered
+    ? `【父对话上下文（最近消息，供理解任务背景）】\n${rendered}`
+    : '';
+}
+
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
- * 输入渲染后按总量预算截断；失败重试至多 HISTORY_SUMMARY_MAX_RETRIES 次，全失败返回 null（由纯函数降级 L3 丢最旧）
+ * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
+ * 连续失败达熔断阈值后跳过 LLM 调用（由纯函数降级 L3 丢最旧）
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
   history: CompactHistoryItem[],
 ): Promise<string | null> {
+  // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）
+  if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
+    return null;
+  }
   // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入
   const rendered = history
     .map((h) =>
@@ -453,9 +531,10 @@ async function generateHistorySummary(
     rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered;
-  for (let attempt = 0; attempt < HISTORY_SUMMARY_MAX_RETRIES; attempt += 1) {
-    try {
-      const res = await generateText({
+  try {
+    // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起
+    const res = await withLlmTransportRetry(async () =>
+      generateText({
         model: createLanguageModel(config),
         system:
           '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
@@ -463,20 +542,26 @@ async function generateHistorySummary(
           '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
         prompt: budgeted,
         maxOutputTokens: 1024,
-      });
-      const text = res.text.trim();
-      if (text) {
-        return text;
-      }
-    } catch {
-      // info 单次失败静默重试
+        temperature: 0,
+        abortSignal: AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+      }),
+    );
+    const text = res.text.trim();
+    if (text) {
+      // info 成功清零熔断计数
+      historySummaryConsecutiveFailures = 0;
+      return text;
     }
+    historySummaryConsecutiveFailures += 1;
+    return null;
+  } catch (err) {
+    historySummaryConsecutiveFailures += 1;
+    // info 摘要失败留痕（排障区分"未触发"与"失败降级"）；非瞬时错误不再盲目重试
+    aiLogger.warn(
+      `[ide-agent] 历史摘要生成失败: ${err instanceof Error ? err.message : String(err)}；连续失败=${historySummaryConsecutiveFailures}`,
+    );
+    return null;
   }
-  // info 摘要生成三连败：降级 L3 前留痕（排障区分"未触发"与"失败降级"）
-  aiLogger.warn(
-    `[ide-agent] 历史摘要生成失败（重试耗尽），降级丢最旧压缩: chars=${rendered.length}`,
-  );
-  return null;
 }
 
 /**
@@ -1370,11 +1455,22 @@ export async function buildIdeToolSet(
           .number()
           .optional()
           .describe(`Max lines to return (default ${READ_DEFAULT_LIMIT})`),
+        // info 兼容参数（部分模型习惯使用）：起止行号，换算为 offset/limit 生效
+        start_line: z
+          .number()
+          .optional()
+          .describe('Alias of offset (1-based start line)'),
+        end_line: z
+          .number()
+          .optional()
+          .describe('Inclusive end line (converted to limit)'),
       }),
       execute: async (input: {
         relPath: string;
         offset?: number;
         limit?: number;
+        start_line?: number;
+        end_line?: number;
       }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
@@ -1386,20 +1482,37 @@ export async function buildIdeToolSet(
           return `error: ${normalized} looks like a binary file (not readable as text)`;
         }
         try {
+          // info 大小上限检查（2MB 对齐 Async；超出即拒读）
           const stat = await fs.stat(abs);
           if (stat.size > READ_MAX_BYTES) {
-            return `error: file too large (${stat.size} bytes > ${READ_MAX_BYTES}); read a narrower range via offset/limit is not supported for oversized files`;
+            return `error: file too large (${stat.size} bytes > ${READ_MAX_BYTES}); oversized files are not readable as text`;
           }
-          const content = await fs.readFile(abs, 'utf-8');
-          const rendered = renderReadFileWithLineNumbers(
-            content,
-            input.offset ?? 1,
-            input.limit ?? READ_DEFAULT_LIMIT,
+          // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
+          const meta = readTextFileSyncWithMetadata(abs);
+          // info 兼容参数换算：start_line/end_line 优先于 offset/limit
+          const offset = Math.max(
+            1,
+            Math.floor(input.start_line ?? input.offset ?? 1),
           );
-          const header = rendered.truncated
-            ? `[showing lines ${input.offset ?? 1}-${(input.offset ?? 1) + rendered.text.split('\n').length - 1} of ${rendered.totalLines}]\n`
+          let limit = input.limit;
+          if (input.start_line !== undefined && input.end_line !== undefined) {
+            limit = Math.max(1, Math.floor(input.end_line) - offset + 1);
+          }
+          const rendered = renderReadFileWithLineNumbers(
+            meta.text,
+            offset,
+            limit ?? READ_DEFAULT_LIMIT,
+          );
+          // info 越界报错（对齐 Async：明确提示 past end of file 而非静默空正文）
+          if (rendered.pastEnd) {
+            return `error: offset ${offset} is past end of file (${rendered.totalLines} lines total)`;
+          }
+          const shownEnd = offset - 1 + rendered.text.split('\n').length;
+          // info 截断 footer 附分页指引（对齐 Async：提示用 offset 继续读取）
+          const footer = rendered.truncated
+            ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
             : '';
-          return `${header}${rendered.text}`;
+          return `${rendered.text}${footer}`;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -1519,39 +1632,150 @@ export async function buildIdeToolSet(
         'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions.',
       inputSchema: z.object({
         pattern: z.string().min(1).describe('JavaScript regular expression'),
+        path: z
+          .string()
+          .optional()
+          .describe('File or subdirectory (workspace-relative) to search in'),
+        glob: z
+          .string()
+          .optional()
+          .describe(
+            'Glob filter for file names, e.g. "*.ts" or "**/*.{json,md}"',
+          ),
+        type: z
+          .string()
+          .optional()
+          .describe(
+            `Language type filter (e.g. ${Object.keys(GREP_TYPE_EXTENSIONS).slice(0, 8).join('/')})`,
+          ),
+        output_mode: z
+          .enum(['content', 'files_with_matches', 'count'])
+          .optional()
+          .describe('Output mode (default content)'),
         caseInsensitive: z
           .boolean()
           .optional()
-          .describe('Case-insensitive search (default false)'),
-        filesWithMatches: z
+          .describe('Case-insensitive search (-i, default false)'),
+        '-A': z.number().optional().describe('Lines of context after match'),
+        '-B': z.number().optional().describe('Lines of context before match'),
+        '-C': z.number().optional().describe('Lines of context around match'),
+        context: z.number().optional().describe('Alias of -C'),
+        '-n': z
           .boolean()
           .optional()
-          .describe('Return only matching file paths (default false)'),
+          .describe('Show line numbers (default true)'),
+        head_limit: z
+          .number()
+          .optional()
+          .describe('Max output entries (default 250)'),
+        offset: z
+          .number()
+          .optional()
+          .describe('Skip first N entries (pagination)'),
+        multiline: z
+          .boolean()
+          .optional()
+          .describe('Allow the pattern to match across lines (dotAll)'),
       }),
       execute: async (input: {
         pattern: string;
+        path?: string;
+        glob?: string;
+        type?: string;
+        output_mode?: 'content' | 'files_with_matches' | 'count';
         caseInsensitive?: boolean;
-        filesWithMatches?: boolean;
+        '-A'?: number;
+        '-B'?: number;
+        '-C'?: number;
+        context?: number;
+        '-n'?: boolean;
+        head_limit?: number;
+        offset?: number;
+        multiline?: boolean;
       }): Promise<string> => {
         const re = compileGrepRegExp(
           input.pattern,
           input.caseInsensitive === true,
+          input.multiline === true,
         );
         if (!re) {
           return `error: invalid regular expression (${input.pattern})`;
         }
+        // info 上下文行数：-C/context 双向，-A/-B 单向（各自取最大）
+        const ctxBoth = Math.max(0, input['-C'] ?? input.context ?? 0);
         const options: GrepOptions = {
           caseInsensitive: input.caseInsensitive === true,
-          filesWithMatches: input.filesWithMatches === true,
+          outputMode: input.output_mode ?? 'content',
+          contextBefore: Math.max(ctxBoth, input['-B'] ?? 0),
+          contextAfter: Math.max(ctxBoth, input['-A'] ?? 0),
+          showLineNumbers: input['-n'] !== false,
         };
-        const files = listWorkspaceRelativeFiles(workspaceRoot);
-        const allHits: GrepHit[] = [];
-        for (const rel of files) {
-          if (allHits.length >= GREP_MAX_HITS) {
-            break;
+        // info 候选文件集：全枚举（忽略集对齐 Async VCS 排除），再按 path/glob/type 过滤
+        const files = listWorkspaceRelativeFiles(workspaceRoot, 20000, {
+          includeDotDirs: true,
+          ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
+        });
+        // info path 过滤：子目录前缀限定或单文件精确匹配（./ 前缀与绝对路径规范化）
+        let scopeDir: string | null = null;
+        let scopeFile: string | null = null;
+        if (input.path?.trim()) {
+          const rawScope = input.path
+            .trim()
+            .replace(/\\/g, '/')
+            .replace(/^\.\//, '');
+          let relScope = rawScope;
+          if (path.isAbsolute(rawScope)) {
+            const rootAbs = path.resolve(workspaceRoot);
+            const resolvedScope = path.resolve(rawScope);
+            if (!resolvedScope.startsWith(rootAbs + path.sep)) {
+              return `error: path is outside the workspace (${rawScope})`;
+            }
+            relScope = path
+              .relative(rootAbs, resolvedScope)
+              .replace(/\\/g, '/');
+          }
+          scopeFile = relScope;
+          scopeDir = relScope.replace(/\/$/, '');
+        }
+        // info type 过滤：语言键 → 扩展名组（未知键报错并列出可用值）
+        let typeExts: readonly string[] | null = null;
+        if (input.type?.trim()) {
+          typeExts = GREP_TYPE_EXTENSIONS[input.type.trim().toLowerCase()];
+          if (!typeExts) {
+            return `error: unknown type "${input.type}"; available: ${Object.keys(GREP_TYPE_EXTENSIONS).join(', ')}`;
+          }
+        }
+        const candidates = files.filter((rel) => {
+          if (
+            scopeFile &&
+            rel !== scopeFile &&
+            !(scopeDir && rel.startsWith(`${scopeDir}/`))
+          ) {
+            return false;
           }
           if (isBinaryFileExtension(rel)) {
-            continue;
+            return false;
+          }
+          if (
+            typeExts &&
+            !typeExts.some((ext) => rel.toLowerCase().endsWith(ext))
+          ) {
+            return false;
+          }
+          if (
+            input.glob?.trim() &&
+            !matchGlobPattern(rel, input.glob.trim(), { caseInsensitive: true })
+          ) {
+            return false;
+          }
+          return true;
+        });
+        const mode = options.outputMode ?? 'content';
+        const allHits: GrepHit[] = [];
+        const matchedFiles: Array<{ rel: string; mtimeMs: number }> = [];
+        for (const rel of candidates) {
+          if (mode !== 'count' && allHits.length >= GREP_MAX_HITS) {
+            break;
           }
           try {
             const abs = path.join(workspaceRoot, rel);
@@ -1560,12 +1784,40 @@ export async function buildIdeToolSet(
               continue;
             }
             const content = await fs.readFile(abs, 'utf-8');
-            allHits.push(...grepFileContent(rel, content, re, options));
+            const hits = grepFileContent(rel, content, re, options);
+            if (hits.length > 0) {
+              // info files_with_matches：记录 mtime（Async 语义：按修改时间降序排列命中文件）
+              if (mode === 'files_with_matches') {
+                matchedFiles.push({ rel, mtimeMs: stat.mtimeMs });
+              } else {
+                allHits.push(...hits);
+              }
+            }
           } catch {
             continue;
           }
         }
-        return formatGrepHits(allHits.slice(0, GREP_MAX_HITS));
+        if (mode === 'files_with_matches') {
+          // info mtime 降序排序后格式化（占位行仅路径）
+          matchedFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+          const paths = matchedFiles.map((f) => f.rel);
+          const offset = Math.max(0, Math.floor(input.offset ?? 0));
+          const limit = Math.max(1, Math.floor(input.head_limit ?? 250));
+          const paged = paths.slice(offset, offset + limit);
+          if (paged.length === 0) {
+            return 'No matches.';
+          }
+          const note =
+            paths.length > offset + paged.length
+              ? `\n(${paths.length} files total; showing ${paged.length})`
+              : '';
+          return `${paged.join('\n')}${note}`;
+        }
+        // info head_limit/offset 分页（对齐 Async：应用于输出条目数）
+        const offset = Math.max(0, Math.floor(input.offset ?? 0));
+        const limit = Math.max(1, Math.floor(input.head_limit ?? 250));
+        const paged = allHits.slice(offset, offset + limit);
+        return formatGrepHits(paged);
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -1601,12 +1853,163 @@ export async function buildIdeToolSet(
         }
       },
     });
+    // info LSP 多操作工具（对齐 Async LSP 工具：单工具参数化操作；diagnostics/definition/references/implementation/hover/symbols）
+    set['lsp'] = aiTool({
+      description:
+        'TypeScript/JavaScript language-service operations. ' +
+        'diagnostics: syntax+semantic errors for a file; definition/references/implementation: resolve positions (1-based line/character); ' +
+        'hover: type info at a position; symbols: workspace-wide symbol search by name query.',
+      inputSchema: z.object({
+        operation: z
+          .enum([
+            'diagnostics',
+            'definition',
+            'references',
+            'implementation',
+            'hover',
+            'symbols',
+          ])
+          .describe('Language-service operation'),
+        relPath: z
+          .string()
+          .optional()
+          .describe(
+            'Workspace-relative file (required for all except symbols)',
+          ),
+        line: z
+          .number()
+          .optional()
+          .describe(
+            '1-based line (definition/references/implementation/hover)',
+          ),
+        character: z
+          .number()
+          .optional()
+          .describe(
+            '1-based column (definition/references/implementation/hover)',
+          ),
+        query: z
+          .string()
+          .optional()
+          .describe('Symbol name query (symbols operation)'),
+      }),
+      execute: async (input: {
+        operation:
+          | 'diagnostics'
+          | 'definition'
+          | 'references'
+          | 'implementation'
+          | 'hover'
+          | 'symbols';
+        relPath?: string;
+        line?: number;
+        character?: number;
+        query?: string;
+      }): Promise<string> => {
+        try {
+          // info symbols：工作区级操作，无需文件
+          if (input.operation === 'symbols') {
+            const items = await lspService.symbols(
+              workspaceRoot,
+              input.query ?? '',
+              60,
+            );
+            if (items.length === 0) {
+              return `No symbols found for query "${input.query ?? ''}".`;
+            }
+            return items
+              .map((it) => `${it.path}:${it.line} [${it.kind}] ${it.name}`)
+              .join('\n');
+          }
+          if (!input.relPath) {
+            return `error: relPath is required for operation "${input.operation}"`;
+          }
+          switch (input.operation) {
+            case 'diagnostics': {
+              const diagnostics = await lspService.diagnostics(
+                workspaceRoot,
+                input.relPath,
+              );
+              if (diagnostics.length === 0) {
+                return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
+              }
+              return diagnostics
+                .map(
+                  (d) =>
+                    `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
+                )
+                .join('\n');
+            }
+            case 'definition':
+            case 'references':
+            case 'implementation': {
+              const line = Math.max(1, Math.floor(input.line ?? 1));
+              const character = Math.max(1, Math.floor(input.character ?? 1));
+              const locations =
+                input.operation === 'definition'
+                  ? await lspService.definition(
+                      workspaceRoot,
+                      input.relPath,
+                      line,
+                      character,
+                    )
+                  : input.operation === 'references'
+                    ? await lspService.references(
+                        workspaceRoot,
+                        input.relPath,
+                        line,
+                        character,
+                      )
+                    : await lspService.implementation(
+                        workspaceRoot,
+                        input.relPath,
+                        line,
+                        character,
+                      );
+              if (locations.length === 0) {
+                return `No ${input.operation} found at ${input.relPath}:${line}:${character}.`;
+              }
+              // info 引用数量提示（references 结果可能很多）
+              const head = locations.slice(0, 50);
+              return (
+                locations
+                  .map((l) => `${l.path}:${l.line}:${l.character}`)
+                  .slice(0, 50)
+                  .join('\n') +
+                (locations.length > head.length
+                  ? `\n(${locations.length} locations total; showing ${head.length})`
+                  : '')
+              );
+            }
+            case 'hover': {
+              const line = Math.max(1, Math.floor(input.line ?? 1));
+              const character = Math.max(1, Math.floor(input.character ?? 1));
+              const h = await lspService.hover(
+                workspaceRoot,
+                input.relPath,
+                line,
+                character,
+              );
+              if (!h) {
+                return `No hover info at ${input.relPath}:${line}:${character}.`;
+              }
+              return `${h.display}${h.documentation ? `\n${h.documentation}` : ''}`;
+            }
+            default:
+              return `error: unknown operation`;
+          }
+        } catch (err) {
+          return `lsp ${input.operation} unavailable: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    });
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
       description:
         'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
-        'File redirection, tee, and sed -i are blocked: use write_file/edit_file for file changes. ' +
-        'Requires user approval before each execution.',
+        'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
+        'File redirection, tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
+        'use write_file/edit_file for file changes. Requires user approval before each execution.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
         timeoutMs: z
@@ -1668,20 +2071,24 @@ export async function buildIdeToolSet(
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
+        // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
+        const isWin = process.platform === 'win32';
+        const winBash = isWin ? detectWindowsPosixShell() : null;
+        const shellCommand = isWin ? (winBash ?? 'cmd') : 'bash';
+        const shellArgs = isWin
+          ? winBash
+            ? ['-c', input.command]
+            : ['/d', '/s', '/c', input.command]
+          : ['-c', input.command];
         return new Promise<string>((resolve) => {
-          const child = spawn(
-            process.platform === 'win32' ? 'cmd' : 'bash',
-            process.platform === 'win32'
-              ? ['/d', '/s', '/c', input.command]
-              : ['-c', input.command],
-            {
-              cwd: workspaceRoot,
-              env: process.env,
-              ...(process.platform !== 'win32' ? { detached: true } : {}),
-            },
-          );
-          let stdout = '';
-          let stderr = '';
+          const child = spawn(shellCommand, shellArgs, {
+            cwd: workspaceRoot,
+            env: process.env,
+            ...(process.platform !== 'win32' ? { detached: true } : {}),
+          });
+          // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
+          const stdoutBuf = new TailBuffer();
+          const stderrBuf = new TailBuffer();
           let settled = false;
           const finish = (result: string): void => {
             if (settled) {
@@ -1703,20 +2110,21 @@ export async function buildIdeToolSet(
               /* 进程已退出时静默 */
             }
             finish(
-              `${stdout}\n${stderr}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
+              `${stdoutBuf.toBuffer().toString('utf-8')}\n${stderrBuf.toBuffer().toString('utf-8')}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
             );
           }, timeoutMs);
           child.stdout.on('data', (chunk: Buffer) => {
-            stdout += chunk.toString('utf-8');
+            stdoutBuf.append(chunk);
           });
           child.stderr.on('data', (chunk: Buffer) => {
-            stderr += chunk.toString('utf-8');
+            stderrBuf.append(chunk);
           });
           child.on('error', (err) => {
             finish(`error: ${err.message}`);
           });
           child.on('close', (code) => {
-            const output = `${stdout}\n${stderr}`.trim();
+            const output =
+              `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
             finish(
               output.length > 0
                 ? `${output}\n[exit code: ${code ?? 0}]`
@@ -1851,23 +2259,32 @@ export async function buildIdeToolSet(
         const svc = await import('../terminal/terminalSessionService');
         const store = await import('../terminal/terminalProfileStore');
         const timeoutMs = clampCommandTimeout(input.timeout_ms);
-        // 工作区 cwd 解析：相对路径基于工作区根，越界拒绝
+        // 工作区 cwd 解析：相对路径基于工作区根，越界拒绝；存在性校验（对齐 Async "cwd does not exist"）
         const resolveCwd = (raw?: string): string | undefined => {
           const trimmed = (raw ?? '').trim();
           if (!trimmed) {
             return workspaceRoot;
           }
+          let resolved: string;
           if (path.isAbsolute(trimmed)) {
-            const abs = path.resolve(trimmed);
-            if (workspaceRoot && !abs.startsWith(path.resolve(workspaceRoot))) {
+            resolved = path.resolve(trimmed);
+            if (
+              workspaceRoot &&
+              !resolved.startsWith(path.resolve(workspaceRoot))
+            ) {
               throw new Error(`cwd escapes workspace boundary: ${trimmed}`);
             }
-            return abs;
+          } else {
+            if (!workspaceRoot) {
+              throw new Error('cwd is relative but no workspace is open.');
+            }
+            resolved = path.resolve(workspaceRoot, trimmed);
           }
-          if (!workspaceRoot) {
-            throw new Error('cwd is relative but no workspace is open.');
+          // info cwd 目录存在性校验（不存在时报错，避免终端会话启动后 shell 静默回退到其他目录）
+          if (!nodeFsExistsSync(resolved)) {
+            throw new Error(`cwd does not exist: ${trimmed}`);
           }
-          return path.resolve(workspaceRoot, trimmed);
+          return resolved;
         };
         // info terminal 审批门（规则引擎两级判定 + ask 交互确认；agentId 任务作用域带超时兜底）
         const gateTerminal = async (
@@ -2665,13 +3082,24 @@ export async function buildIdeToolSet(
               `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
             );
           }
-          // info 写入前读旧内容（用量统计 add/del 基线；读失败按空串=新建文件）
-          const previousContent = await fs
-            .readFile(abs, 'utf-8')
-            .catch(() => '');
+          // info 写入前读旧内容（编码检测 + 用量统计 add/del 基线；读失败按空串=新建文件）
+          const previousBuffer = await fs.readFile(abs).catch(() => null);
+          // info 既有二进制文件拒绝覆盖（防 utf-8 直写损坏文件）
+          if (previousBuffer && !isProbablyTextBuffer(previousBuffer)) {
+            return `error: ${normalized} appears to be a binary file; refusing to overwrite as text`;
+          }
+          const previousContent = previousBuffer
+            ? decodeTextBuffer(previousBuffer).text
+            : '';
+          // info 编码保留：按既有文件编码写回（新文件 utf8；GBK/UTF-16 等不再写坏编码）
+          let writeEncoding: TextEncoding = 'utf8';
+          if (previousBuffer) {
+            writeEncoding = decodeTextBuffer(previousBuffer).encoding;
+          }
           try {
             await fs.mkdir(path.dirname(abs), { recursive: true });
-            await fs.writeFile(abs, input.content, 'utf-8');
+            // info 原子写（临时文件 + rename，防半写损坏）
+            writeTextFileAtomicSync(abs, input.content, writeEncoding);
           } catch (err) {
             return `error: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -2728,13 +3156,41 @@ export async function buildIdeToolSet(
           if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
             return `error: path is outside the workspace (${normalized})`;
           }
-          let current: string;
+          let meta: ReturnType<typeof readTextFileSyncWithMetadata>;
           try {
-            current = await fs.readFile(abs, 'utf-8');
-          } catch {
-            return `error: file not found or unreadable (${normalized}); use write_file to create it`;
+            // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
+            meta = readTextFileSyncWithMetadata(abs);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            // info 文件不存在给 write_file 指引；二进制文件明确拒绝
+            if (/ENOENT|no such file/i.test(msg)) {
+              return `error: file not found or unreadable (${normalized}); use write_file to create it`;
+            }
+            return `error: ${msg}`;
           }
-          const occurrences = current.split(input.old_string).length - 1;
+          const current = meta.text;
+          // info old==new 校验（对齐 Async：无意义编辑显式报错）
+          if (input.old_string === input.new_string) {
+            return 'error: old_string and new_string are identical; nothing to change';
+          }
+          // info 四层降级匹配（exact/crlf/lf-normalized/trailing-trimmed）
+          const match = resolveEditMatch(
+            current,
+            input.old_string,
+            input.new_string,
+          );
+          if (!match) {
+            // info 未命中错误附 old_string 200 字符预览与 CRLF 提示（对齐 Async 错误增强）
+            const preview =
+              input.old_string.length > 200
+                ? `${input.old_string.slice(0, 200)}…`
+                : input.old_string;
+            const crlfHint = current.includes('\r\n')
+              ? ' (hint: the file uses CRLF line endings)'
+              : '';
+            return `error: old_string not found in ${normalized}${crlfHint}\nold_string preview:\n${preview}`;
+          }
+          const occurrences = current.split(match.matchedOld).length - 1;
           if (occurrences === 0) {
             return `error: old_string not found in ${normalized}`;
           }
@@ -2742,8 +3198,8 @@ export async function buildIdeToolSet(
             return `error: old_string appears ${occurrences} times; provide more context to make it unique or set replace_all=true`;
           }
           const nextContent = input.replace_all
-            ? current.split(input.old_string).join(input.new_string)
-            : current.replace(input.old_string, input.new_string);
+            ? current.split(match.matchedOld).join(match.matchedNew)
+            : current.replace(match.matchedOld, match.matchedNew);
           if (interaction) {
             const gate = resolveToolGateDecision(interaction, 'edit_file', {
               path: normalized,
@@ -2796,7 +3252,8 @@ export async function buildIdeToolSet(
             );
           }
           try {
-            await fs.writeFile(abs, nextContent, 'utf-8');
+            // info 原子写 + 编码保留（按读入时检测到的编码写回）
+            writeTextFileAtomicSync(abs, nextContent, meta.encoding);
           } catch (err) {
             return `error: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -2813,7 +3270,10 @@ export async function buildIdeToolSet(
           } catch {
             /* LSP 未就绪时静默 */
           }
-          return `ok: edited ${normalized} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)`;
+          // info 编辑成功信息附命中策略（容差命中的可观测性）
+          const strategySuffix =
+            match.strategy !== 'exact' ? ` [${match.strategy} match]` : '';
+          return `ok: edited ${normalized} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}`;
         },
       });
     }
@@ -3086,9 +3546,21 @@ export async function buildIdeToolSet(
             .describe(
               'Name of a configured subagent (from the Subagents section)',
             ),
+          // info 上下文继承委派（对齐 Async fork_context）：复制父对话可见历史进子代理 prompt
+          fork_context: z
+            .boolean()
+            .optional()
+            .describe(
+              'Copy recent parent-conversation history into the sub-agent prompt',
+            ),
         }),
         execute: async (
-          input: { prompt: string; context?: string; subagentType?: string },
+          input: {
+            prompt: string;
+            context?: string;
+            subagentType?: string;
+            fork_context?: boolean;
+          },
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
@@ -3101,20 +3573,44 @@ export async function buildIdeToolSet(
           // info 嵌套事件推送窗口（interaction 未挂载时事件推送静默丢弃，仅保留快照累积）
           const nestedWinId = interaction?.yunaWinId ?? '';
           const controller = new AbortController();
+          // info fork_context：复制父对话最近消息（threadRecentMessages 注册表）
+          const forkBlock =
+            input.fork_context && threadId
+              ? renderForkContext(threadRecentMessages.get(threadId))
+              : '';
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
-            input.context
-              ? `${input.prompt}\n\n【共享上下文】\n${input.context}`
-              : input.prompt,
+            [
+              input.prompt,
+              input.context ? `【共享上下文】\n${input.context}` : '',
+              forkBlock,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
             { controller },
           );
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
+            // info 子代理流超时管理器：idle 沿用子代理空闲档 + hard 单轮硬超时（与主循环同源设置，默认 1800s），
+            // info 超时仅中止本子代理流（onAbort → 独立 controller.abort），不影响主轮
+            const subTimeoutManager = createStreamTimeoutManager(
+              {
+                idleMs: resolveSubStreamIdleTimeoutMs(
+                  readAgentSettingsSnapshot(),
+                ),
+                idleWatchdogEnabled: true,
+                hardMs: resolveStreamTimeoutConfig(readAgentSettingsSnapshot())
+                  .hardMs,
+              },
+              () => controller.abort(),
+            );
+            subTimeoutManager.start();
             try {
               const resolution = resolveIdeModelRuntimeConfig();
               if (!resolution.ok) {
+                subTimeoutManager.stop();
                 subAgentRegistry.finish(
                   task.id,
                   'failed',
@@ -3147,6 +3643,9 @@ export async function buildIdeToolSet(
                 'TaskGet',
                 'TaskOutput',
                 'TaskStop',
+                'wait_agent',
+                'resume_agent',
+                'close_agent',
                 'run_command',
                 // info terminal 与 run_command 双轨同剥：三档 always 档下无门可绕过子代理审批隔离
                 'terminal',
@@ -3169,35 +3668,43 @@ export async function buildIdeToolSet(
                   }
                 }
               }
-              const subStream = streamText({
-                model: createLanguageModel(resolution.config),
-                system:
-                  (matchedDef
-                    ? buildSubagentSystemPrompt(matchedDef, matchedMemoryBlock)
-                    : null) ??
-                  '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                    '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
-                prompt: task.prompt,
-                tools: subToolSet as ToolSet,
-                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
-                stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
-                abortSignal: controller.signal,
-                // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
-                // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
-                temperature: temperatureForIdeComposerMode('agent'),
-                ...(() => {
-                  const thinking = buildIdeThinkingProviderOptions(
-                    resolution.thinkingLevel,
-                    resolution.config.apiProtocol,
-                    resolution.config.modelId,
-                    resolution.maxOutputTokens,
-                  );
-                  return thinking ? { providerOptions: thinking } : {};
-                })(),
-                ...(resolution.maxOutputTokens
-                  ? { maxOutputTokens: resolution.maxOutputTokens }
-                  : {}),
-              });
+              // info 传输重试与主循环同源：建连阶段瞬时失败（429/5xx/连接错误）指数退避重试，避免整子任务直接失败
+              const subStream = await withLlmTransportRetry(
+                async () =>
+                  streamText({
+                    model: createLanguageModel(resolution.config),
+                    system:
+                      (matchedDef
+                        ? buildSubagentSystemPrompt(
+                            matchedDef,
+                            matchedMemoryBlock,
+                          )
+                        : null) ??
+                      '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                    prompt: task.prompt,
+                    tools: subToolSet as ToolSet,
+                    // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
+                    stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
+                    abortSignal: controller.signal,
+                    // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
+                    // info 子代理运行于 agent 模式语义，thinking 就地按模型解析构造）
+                    temperature: temperatureForIdeComposerMode('agent'),
+                    ...(() => {
+                      const thinking = buildIdeThinkingProviderOptions(
+                        resolution.thinkingLevel,
+                        resolution.config.apiProtocol,
+                        resolution.config.modelId,
+                        resolution.maxOutputTokens,
+                      );
+                      return thinking ? { providerOptions: thinking } : {};
+                    })(),
+                    ...(resolution.maxOutputTokens
+                      ? { maxOutputTokens: resolution.maxOutputTokens }
+                      : {}),
+                  }),
+                { signal: controller.signal },
+              );
               // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
               // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
@@ -3211,12 +3718,9 @@ export async function buildIdeToolSet(
                   },
                 );
               // info 子 agent 流式输出：全事件集处理（文本/思考/工具调用/工具结果），渲染层凭 parentToolCallId 分流不污染主消息流
-              // info 空闲超时动态解析（env > 设置域 streamIdleTimeoutMs > 默认 300s），慢链路下避免误杀
-              for await (const part of withIdleTimeout(
-                subStream.fullStream,
-                resolveSubStreamIdleTimeoutMs(readAgentSettingsSnapshot()),
-                controller.signal,
-              )) {
+              // info 空闲/硬超时由 subTimeoutManager 统一管理（chunk 到达重置空闲计时）
+              for await (const part of subStream.fullStream) {
+                subTimeoutManager.onChunk();
                 switch (part.type) {
                   case 'text-delta': {
                     // info AI SDK 字段兼容：text-delta 增量优先读 delta，兼容 provider 差异回退 text
@@ -3367,6 +3871,8 @@ export async function buildIdeToolSet(
                     break;
                 }
               }
+              // info 流结束：清理超时计时器
+              subTimeoutManager.stop();
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               const finalText = await subResult.text;
@@ -3402,6 +3908,8 @@ export async function buildIdeToolSet(
                 result: resultText,
               });
             } catch (err) {
+              // info 异常路径清理：停止超时计时器
+              subTimeoutManager.stop();
               // info 仅当本次真正转为失败态时发射（已被 TaskStop 标记停止的场景由停止侧负责通知，避免双重 toast）
               const finished = subAgentRegistry.finish(
                 task.id,
@@ -3504,6 +4012,134 @@ export async function buildIdeToolSet(
           return stopped
             ? `ok: ${input.taskId} 已停止`
             : `error: ${input.taskId} 已非运行态`;
+        },
+      });
+      // info 阻塞等待子任务完成（对齐 Async wait_agent：轮询终态，completed 返回产出，超时显式说明）
+      set['wait_agent'] = aiTool({
+        description:
+          'Block until a sub-agent task finishes and return its final output. ' +
+          'Use it when a later step depends on this sub-task result. Returns a timeout note if it does not settle in time.',
+        inputSchema: z.object({
+          taskId: z.string().min(1).describe('Sub-agent task id'),
+          timeoutMs: z
+            .number()
+            .optional()
+            .describe('Max wait in ms (default 120000, max 300000)'),
+        }),
+        execute: async (input: {
+          taskId: string;
+          timeoutMs?: number;
+        }): Promise<string> => {
+          const maxWait = Math.min(
+            Math.max(1, Math.floor(input.timeoutMs ?? 120_000)),
+            300_000,
+          );
+          const deadline = Date.now() + maxWait;
+          for (;;) {
+            const task = subAgentRegistry.get(input.taskId);
+            if (!task) {
+              return `error: task not found (${input.taskId})`;
+            }
+            if (task.status === 'completed') {
+              const outputs = (task.messages ?? [])
+                .filter((m) => m.role === 'assistant')
+                .map((m) => m.content);
+              return `ok: task completed\n${outputs.join('\n\n') || task.result || '（无输出）'}`;
+            }
+            if (task.status === 'failed' || task.status === 'stopped') {
+              return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;
+            }
+            if (Date.now() >= deadline) {
+              return `error: wait timeout after ${maxWait}ms (task status: ${task.status}); use TaskOutput later to read the result`;
+            }
+            await new Promise<void>((r) => setTimeout(r, 1000));
+          }
+        },
+      });
+      // info 关闭子任务（对齐 Async close_agent：与 TaskStop 同语义的工具名兼容）
+      set['close_agent'] = aiTool({
+        description: 'Terminate a running sub-agent task (alias of TaskStop).',
+        inputSchema: z.object({ taskId: z.string().min(1) }),
+        execute: async (input: { taskId: string }): Promise<string> => {
+          const task = subAgentRegistry.get(input.taskId);
+          if (!task) {
+            return `error: task not found (${input.taskId})`;
+          }
+          const runtime = task.runtime as
+            { controller?: AbortController } | undefined;
+          runtime?.controller?.abort();
+          const stopped = subAgentRegistry.finish(
+            task.id,
+            'stopped',
+            '已被主 agent 关闭',
+          );
+          if (stopped) {
+            clearSubAgentLiveSink(
+              interaction?.yunaWinId ?? '',
+              threadId,
+              task.id,
+            );
+            onBackgroundTaskDone?.({
+              agentId: task.id,
+              success: false,
+              result: '已被主 agent 关闭',
+            });
+          }
+          return stopped
+            ? `ok: ${input.taskId} 已关闭`
+            : `error: ${input.taskId} 已非运行态`;
+        },
+      });
+      // info 恢复子任务（对齐 Async resume_agent：已完成/失败/停止的任务以原 prompt + 上次产出 + 新指令重新派发）
+      set['resume_agent'] = aiTool({
+        description:
+          'Resume a finished (completed/failed/stopped) sub-agent task: re-dispatch it with its original prompt, ' +
+          'previous output, and an optional extra instruction. Returns a new taskId.',
+        inputSchema: z.object({
+          taskId: z.string().min(1).describe('Finished sub-agent task id'),
+          extraInstruction: z
+            .string()
+            .optional()
+            .describe('Additional instruction for the resumed run'),
+        }),
+        execute: async (
+          input: { taskId: string; extraInstruction?: string },
+          options: { toolCallId: string },
+        ): Promise<string> => {
+          const prev = subAgentRegistry.get(input.taskId);
+          if (!prev) {
+            return `error: task not found (${input.taskId})`;
+          }
+          if (prev.status === 'running') {
+            return `error: task ${input.taskId} is still running; use wait_agent/TaskOutput first`;
+          }
+          const resumePrompt = [
+            `【原任务】\n${prev.prompt}`,
+            prev.result?.trim()
+              ? `【上一次执行产出】\n${prev.result.slice(0, 4000)}`
+              : '',
+            input.extraInstruction?.trim()
+              ? `【继续执行指令】\n${input.extraInstruction.trim()}`
+              : '请基于上次产出继续完成任务，并输出最终结果。',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          // info 复用 TaskCreate 派发路径（新任务新 id，不破坏原任务归档）
+          const taskCreateTool = set['TaskCreate'] as unknown as {
+            execute: (
+              input: {
+                prompt: string;
+                context?: string;
+                subagentType?: string;
+                fork_context?: boolean;
+              },
+              options: { toolCallId: string },
+            ) => Promise<string>;
+          };
+          return taskCreateTool.execute(
+            { prompt: resumePrompt },
+            { toolCallId: options.toolCallId },
+          );
         },
       });
     }
@@ -4360,6 +4996,8 @@ async function extractMemoriesAfterTurn(params: {
           '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
         prompt: `【自上次抽取以来的对话】\n${sourceText}`,
         maxOutputTokens,
+        // info 抽取任务确定性输出（对齐 Async temp 0）
+        temperature: 0,
       });
       const { notes, forget } = parseMemoryExtractionResponse(result.text);
       const memoryDir = path.join(params.root, MEMORY_DIR);
@@ -4715,6 +5353,9 @@ export async function runIdeChatTurn(
         'TaskGet',
         'TaskOutput',
         'TaskStop',
+        'wait_agent',
+        'resume_agent',
+        'close_agent',
       ]) {
         delete planToolSet[writeTool];
       }
@@ -4757,6 +5398,8 @@ export async function runIdeChatTurn(
     let turnMessages = cacheMessages;
 
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
+    // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
+    registerThreadRecentMessages(threadId, turnMessages);
     let streamResult: StreamTextResult<ToolSet, never> =
       await withLlmTransportRetry(
         async () =>
@@ -4987,6 +5630,7 @@ export async function runIdeChatTurn(
       );
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
       turnMessages = buildContinuationMessages(turnMessages, textAcc.text);
+      registerThreadRecentMessages(threadId, turnMessages);
       streamResult = await withLlmTransportRetry(
         async () =>
           streamText({

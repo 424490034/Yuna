@@ -23,7 +23,10 @@ export type NormalizedPeerRequest = {
 
 /** 归一化 peer 请求参数（宽松字段读取） */
 export function normalizePeerRequestArgs(raw: Record<string, unknown>): NormalizedPeerRequest {
-  const askExpertId = String(raw.askExpertId ?? raw.expertId ?? '').trim();
+  // info 目标专家 id 三名兼容：askExpertId（现名）/ targetExpertId（Async 语义名）/ expertId（旧别名）
+  const askExpertId = String(
+    raw.askExpertId ?? raw.targetExpertId ?? raw.expertId ?? '',
+  ).trim();
   const question = String(raw.question ?? '').trim();
   if (!askExpertId) {
     return {

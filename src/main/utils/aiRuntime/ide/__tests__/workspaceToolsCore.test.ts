@@ -16,18 +16,23 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(isBinaryFileExtension('README')).toBe(false);
   });
 
-  it('renderReadFileWithLineNumbers 带行号分页并报告截断', () => {
+  it('renderReadFileWithLineNumbers 带行号分页并报告截断/越界', () => {
     const content = ['l0', 'l1', 'l2', 'l3'].join('\n');
     const full = renderReadFileWithLineNumbers(content, 1, 2000);
     expect(full.truncated).toBe(false);
-    expect(full.text).toContain('1→l0');
-    expect(full.text).toContain('4→l3');
+    expect(full.text).toContain('     1|l0');
+    expect(full.text).toContain('     4|l3');
     const page = renderReadFileWithLineNumbers(content, 2, 2);
-    expect(page.text).toContain('2→l1');
-    expect(page.text).toContain('3→l2');
-    expect(page.text).not.toContain('4→l3');
+    expect(page.text).toContain('     2|l1');
+    expect(page.text).toContain('     3|l2');
+    expect(page.text).not.toContain('     4|l3');
     expect(page.truncated).toBe(true);
     expect(page.totalLines).toBe(4);
+    // info offset 越界标记（read_file 工具据此报 past end of file）
+    const pastEnd = renderReadFileWithLineNumbers(content, 9, 10);
+    expect(pastEnd.pastEnd).toBe(true);
+    const inRange = renderReadFileWithLineNumbers(content, 4, 10);
+    expect(inRange.pastEnd).toBe(false);
   });
 
   it('matchGlobPattern 支持 ** 与单段 *', () => {
@@ -72,18 +77,35 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(limited.totalMatches).toBe(3);
   });
 
-  it('grepFileContent 返回行级命中并支持 filesWithMatches', () => {
+  it('grepFileContent 返回行级命中并支持 files_with_matches/count 模式', () => {
     const re = compileGrepRegExp('foo', true)!;
     expect(re).not.toBeNull();
     const hits = grepFileContent('a.ts', 'foo\nbar\nFOO baz', re, {});
     expect(hits).toEqual([
-      { path: 'a.ts', line: 1, text: 'foo' },
-      { path: 'a.ts', line: 3, text: 'FOO baz' },
+      { path: 'a.ts', line: 1, text: 'foo', isMatch: true },
+      { path: 'a.ts', line: 3, text: 'FOO baz', isMatch: true },
     ]);
-    const fwm = grepFileContent('a.ts', 'foo', re, { filesWithMatches: true });
-    expect(fwm).toEqual([{ path: 'a.ts', line: 0, text: '' }]);
+    const fwm = grepFileContent('a.ts', 'foo', re, { outputMode: 'files_with_matches' });
+    expect(fwm).toEqual([{ path: 'a.ts', line: 0, text: '', isMatch: true }]);
+    const count = grepFileContent('a.ts', 'foo\nbar\nFOO baz', re, { outputMode: 'count' });
+    expect(count).toEqual([{ path: 'a.ts', line: 2, text: '2', isMatch: true }]);
     const none = grepFileContent('a.ts', 'qux', re, {});
     expect(none).toEqual([]);
+  });
+
+  it('grepFileContent 支持上下文行与 multiline 跨行匹配', () => {
+    const re = compileGrepRegExp('needle', false)!;
+    const content = 'a\nneedle\nb\nc\nneedle\nd';
+    const withCtx = grepFileContent('a.ts', content, re, { contextBefore: 1, contextAfter: 1 });
+    // info 直接断言窗口：行1(needle)+行0(a)+行2(b)、行4(needle)+行3(c)+行5(d)
+    expect(withCtx.map((h) => `${h.line}${h.isMatch ? '*' : ''}`)).toEqual([
+      '1', '2*', '3', '4', '5*', '6',
+    ]);
+    const ml = compileGrepRegExp('needle[\\s\\S]{0,3}end', false, true)!;
+    const mlHits = grepFileContent('a.ts', 'x\nneedle end\ny', ml, {});
+    expect(mlHits).toEqual([
+      { path: 'a.ts', line: 2, text: 'needle end', isMatch: true },
+    ]);
   });
 
   it('compileGrepRegExp 非法模式返回 null', () => {
@@ -93,9 +115,15 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
 
   it('formatGrepHits 输出 ripgrep 风格与空结果提示', () => {
     expect(formatGrepHits([])).toBe('No matches.');
-    const text = formatGrepHits([{ path: 'a.ts', line: 3, text: 'const x = 1' }]);
+    const text = formatGrepHits([{ path: 'a.ts', line: 3, text: 'const x = 1', isMatch: true }]);
     expect(text).toBe('a.ts:3: const x = 1');
-    // info filesWithMatches 模式（line=0）仅输出路径
-    expect(formatGrepHits([{ path: 'b.ts', line: 0, text: '' }])).toBe('b.ts');
+    // info 上下文行用 - 分隔符
+    const ctxText = formatGrepHits([
+      { path: 'a.ts', line: 2, text: 'ctx', isMatch: false },
+      { path: 'a.ts', line: 3, text: 'hit', isMatch: true },
+    ]);
+    expect(ctxText).toBe('a.ts-2- ctx\na.ts:3: hit');
+    // info files_with_matches 模式（line=0）仅输出路径
+    expect(formatGrepHits([{ path: 'b.ts', line: 0, text: '', isMatch: true }])).toBe('b.ts');
   });
 });

@@ -51,6 +51,8 @@ async function selectByLlm(
         '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。没有相关文件时输出 {"files": []}。禁止其他文本。',
       prompt: `【当前查询】\n${input.query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
       maxOutputTokens: 300,
+      // info 检索任务确定性输出（对齐 Async temp 0）
+      temperature: 0,
       abortSignal: AbortSignal.timeout(LLM_SELECT_TIMEOUT_MS),
     });
     const match = /\{[\s\S]*\}/.exec(result.text);

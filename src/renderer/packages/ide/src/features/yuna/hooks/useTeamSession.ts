@@ -58,7 +58,7 @@ export type TeamPlanRevisionState = {
 	keptTaskIds: string[];
 };
 
-export type TeamTaskStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
+export type TeamTaskStatus = 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
 export type TeamRoleType = 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
 export type TeamTimelineEntry =
 	| {

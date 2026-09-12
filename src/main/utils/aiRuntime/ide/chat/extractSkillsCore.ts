@@ -398,6 +398,9 @@ export async function extractSkillAfterTurn(params: {
       model: createLanguageModel(params.config),
       system: SKILL_EXTRACTION_SYSTEM_PROMPT,
       prompt: `【最近会话（含工具调用标记）】\n${clipped}\n\n请判定是否值得蒸馏为一个可复用技能，按系统提示输出严格 JSON。`,
+      // info 判定任务确定性输出（对齐 Async temp 0）+ 输出上限防 JSON 失控（Async 700）
+      temperature: 0,
+      maxOutputTokens: 700,
       stopWhen: stepCountIs(2),
     });
     const parsed = parseSkillExtractionResponse(result.text);

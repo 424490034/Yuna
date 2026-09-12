@@ -1734,7 +1734,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			expertName: string;
 			description: string;
 			acceptanceCriteria?: string[];
-			status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
+			status: 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
 		}
 	): ChatRenderRow => {
 		const criteria = sanitizeTeamCriteria(item.acceptanceCriteria);

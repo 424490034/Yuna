@@ -15,6 +15,7 @@ export const READ_ONLY_TOOL_NAMES = new Set([
   'web__fetch',
   'memory_read',
   'lsp_diagnostics',
+  'lsp',
   'request_from_peer',
   'escalate_to_lead',
   'ask_plan_question',

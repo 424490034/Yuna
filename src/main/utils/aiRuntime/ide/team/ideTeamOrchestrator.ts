@@ -31,12 +31,14 @@ import {
   canTransitionPhase,
   computeReadyTasks,
   diffRevisionTasks,
+  syncBlockedStatus,
   topoSortTasks,
   type TeamCoreTask,
   type TeamPhase,
   type RevisionCandidateTask,
 } from './teamCore';
 import { isSimpleGoal } from './simpleGoalCore';
+import { isDiscussIntentGoal } from './discussIntentCore';
 import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
@@ -47,7 +49,11 @@ import {
   resolveSubStreamIdleTimeoutMs,
   withLlmTransportRetry,
 } from '../chat/llmTransportCore';
-import { waitPlanQuestion } from '../chat/agentInteractionCore';
+import {
+  normalizeInteractionQuestions,
+  waitPlanQuestion,
+  waitUserInput,
+} from '../chat/agentInteractionCore';
 import { normalizePlanQuestionArgs } from '../chat/planDraftCore';
 import {
   buildEscalateAnswerPrompt,
@@ -111,6 +117,14 @@ export interface IdeTeamSessionRecord {
   tasks: TeamCoreTask[];
   /** 用户原始请求 */
   originalUserRequest: string;
+  /** 澄清后用户请求（澄清答案并入；规划澄清后专家 packet 的 userRequest 数据源） */
+  clarifiedUserRequest?: string;
+  /** 线程对话历史文本块（规划/重规划上下文；调用方渲染后传入） */
+  threadHistoryText?: string;
+  /** 预检结论（提案载荷附带；纯 discuss 计划跳过预检时无值） */
+  preflightVerdict?: 'ok' | 'needs_clarification';
+  /** 预检摘要（提案载荷附带） */
+  preflightSummary?: string;
   /** 计划摘要 */
   planSummary: string;
   /** lead 叙事消息（plan/done 时更新；恢复链路重建详情用） */
@@ -538,6 +552,72 @@ async function runLeadPlanningWithClarification(
     // info 每轮工具集：只读探查 + （非最终轮）澄清提问；最终轮保留只读、移除提问强制产出计划
     const planToolSet: Record<string, unknown> = { ...readOnlyTools };
     if (!isFinalRound) {
+      // info 结构化提问工具（对齐 Async planner 工具池 request_user_input：1-3 问带选项，与 ask_plan_question 并用）
+      planToolSet['request_user_input'] = aiTool({
+        description:
+          'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
+          'Use it when you need the user to make a decision or provide missing information before finalizing the team plan.',
+        inputSchema: z.object({
+          questions: z
+            .array(
+              z.object({
+                id: z.string().optional().describe('Stable question id'),
+                header: z
+                  .string()
+                  .optional()
+                  .describe('Short section header shown above the question'),
+                question: z.string().min(1).describe('The question text'),
+                options: z
+                  .array(
+                    z.object({
+                      label: z.string().min(1).describe('Option label'),
+                      description: z
+                        .string()
+                        .optional()
+                        .describe('Optional option description'),
+                    }),
+                  )
+                  .min(2)
+                  .max(3)
+                  .describe('2-3 selectable options'),
+              }),
+            )
+            .min(1)
+            .max(3)
+            .describe('Questions to ask'),
+        }),
+        execute: async (input: {
+          questions: Array<{
+            id?: string;
+            header?: string;
+            question: string;
+            options: Array<{ label: string; description?: string }>;
+          }>;
+        }): Promise<string> => {
+          const normalized = normalizeInteractionQuestions(input.questions);
+          if (!normalized.ok) {
+            return `error: ${normalized.error}`;
+          }
+          // info 挂起等渲染层 respond（user_input_request 事件下发）；中止抛 AbortError 由外层捕获
+          return waitUserInput({
+            threadId: ctx.record.threadId,
+            signal: ctx.controller.signal,
+            emit: (req) =>
+              pushIdeChatEvent(ctx.yunaWinId, {
+                type: 'user_input_request',
+                threadId: ctx.record.threadId,
+                request: {
+                  requestId: req.requestId,
+                  agentId: req.agentId,
+                  agentTitle: req.agentTitle,
+                  questions: req.questions,
+                  createdAt: req.createdAt,
+                },
+              }),
+            questions: normalized.questions,
+          });
+        },
+      });
       planToolSet['ask_plan_question'] = aiTool({
         description:
           'Ask the user ONE clarification question before finalizing the team plan. ' +
@@ -580,22 +660,27 @@ async function runLeadPlanningWithClarification(
     try {
       // info 思考档位按请求注入（与主对话同语义；off 不注入）
       const thinkingOptions = thinkingOptionsForResolution(resolution);
-      const res = await generateText({
-        model: createLanguageModel(resolution.config),
-        system: planSystem,
-        messages,
-        tools: planToolSet as ToolSet,
-        stopWhen: stepCountIs(6),
-        // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
-        abortSignal: AbortSignal.any([
-          ctx.controller.signal,
-          AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
-        ]),
-        // info 团队模式采样温度（team=0.4）
-        temperature: temperatureForIdeComposerMode('team'),
-        ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-        ...(resolution.maxOutputTokens ? { maxOutputTokens: resolution.maxOutputTokens } : {}),
-      });
+      // info 传输重试与主循环同源：建连瞬时失败（429/5xx/连接错误）指数退避重试
+      const res = await withLlmTransportRetry(
+        async () =>
+          generateText({
+            model: createLanguageModel(resolution.config),
+            system: planSystem,
+            messages,
+            tools: planToolSet as ToolSet,
+            stopWhen: stepCountIs(6),
+            // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
+            abortSignal: AbortSignal.any([
+              ctx.controller.signal,
+              AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+            ]),
+            // info 团队模式采样温度（team=0.4）
+            temperature: temperatureForIdeComposerMode('team'),
+            ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+            ...(resolution.maxOutputTokens ? { maxOutputTokens: resolution.maxOutputTokens } : {}),
+          }),
+        { signal: ctx.controller.signal },
+      );
       const assistantText = res.text ?? '';
       // info 模型直接产出计划（未调提问工具或最终轮）：结束澄清回路
       if (!res.toolCalls || res.toolCalls.length === 0 || isFinalRound) {
@@ -616,7 +701,16 @@ async function runLeadPlanningWithClarification(
       }
       // info 回答注入消息流（user=原需求，assistant=计划进展+回答，继续下一轮）
       messages.push({ role: 'assistant', content: assistantText || '（提问中）' });
-      messages.push({ role: 'user', content: `【用户澄清回答】\n${answers.filter(Boolean).join('\n')}\n\n请继续完善计划。` });
+      const answersText = answers.filter(Boolean).join('\n');
+      messages.push({ role: 'user', content: `【用户澄清回答】\n${answersText}\n\n请继续完善计划。` });
+      // info 澄清答案传播（对齐 Async applyTeamClarificationAnswers）：并入 clarifiedUserRequest，
+      // info 后续专家任务 packet 的「原始用户请求」段可见（澄清内容不再只停留在规划会话内部）
+      if (answersText) {
+        ctx.record.clarifiedUserRequest = ctx.record.clarifiedUserRequest
+          ? `${ctx.record.clarifiedUserRequest}\n\n【用户澄清回答】\n${answersText}`
+          : `${ctx.record.originalUserRequest}\n\n【用户澄清回答】\n${answersText}`;
+        persistRecord(ctx.record);
+      }
     } catch (err) {
       if (ctx.controller.signal.aborted) {
         return null;
@@ -676,44 +770,54 @@ async function runExpertCompletion(
     }
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
-    const result = await generateText({
-      model: createLanguageModel(resolution.config),
-      system,
-      prompt,
-      ...(tools ? { tools } : {}),
-      stopWhen: stepCountIs(3),
-      abortSignal: timeoutSignal,
-      // info 团队模式采样温度（team=0.4）
-      temperature: temperatureForIdeComposerMode('team'),
-      ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-      ...(resolution.maxOutputTokens
-        ? { maxOutputTokens: resolution.maxOutputTokens }
-        : {}),
-    });
+    // info 传输重试与主循环同源：建连瞬时失败指数退避重试（对齐 Async agentLoop 每轮重试）
+    const result = await withLlmTransportRetry(
+      async () =>
+        generateText({
+          model: createLanguageModel(resolution.config),
+          system,
+          prompt,
+          ...(tools ? { tools } : {}),
+          stopWhen: stepCountIs(3),
+          abortSignal: timeoutSignal,
+          // info 团队模式采样温度（team=0.4）
+          temperature: temperatureForIdeComposerMode('team'),
+          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+          ...(resolution.maxOutputTokens
+            ? { maxOutputTokens: resolution.maxOutputTokens }
+            : {}),
+        }),
+      { signal: ctx.controller.signal },
+    );
     // info 预算内停在 tool-calls 且无文本：追加无工具收尾调用，强制产出结论文本（与专家任务收尾同语义）
     if (result.finishReason === 'tool-calls' && !result.text.trim() && !ctx.controller.signal.aborted) {
       // info 工具轨迹注入：收尾基于已执行的工具调用而非凭空推断
       const toolTrace = (result.steps ?? [])
         .flatMap((step) => (step.toolCalls ?? []).map((c) => c.toolName))
         .filter(Boolean);
-      const wrapUp = await generateText({
-        model: createLanguageModel(resolution.config),
-        system,
-        prompt:
-          '你的工具调用步数已用完，且尚未输出任何文本结论。请基于以上已完成的工作，立即输出最终结论文本。\n' +
-          '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n\n' +
-          (toolTrace.length > 0 ? `【已执行的工具调用】${[...new Set(toolTrace)].join(', ')}\n\n` : '') +
-          `【原始问题回顾】${prompt.slice(0, 1500)}`,
-        abortSignal: AbortSignal.any([
-          ctx.controller.signal,
-          AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
-        ]),
-        temperature: temperatureForIdeComposerMode('team'),
-        ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-        ...(resolution.maxOutputTokens
-          ? { maxOutputTokens: resolution.maxOutputTokens }
-          : {}),
-      });
+      // info 收尾同样走传输重试（无工具纯文本调用，重试无副作用）
+      const wrapUp = await withLlmTransportRetry(
+        async () =>
+          generateText({
+            model: createLanguageModel(resolution.config),
+            system,
+            prompt:
+              '你的工具调用步数已用完，且尚未输出任何文本结论。请基于以上已完成的工作，立即输出最终结论文本。\n' +
+              '要求：不要再调用任何工具；不要再提及"需要进一步探查"；直接给出可用的结论。\n\n' +
+              (toolTrace.length > 0 ? `【已执行的工具调用】${[...new Set(toolTrace)].join(', ')}\n\n` : '') +
+              `【原始问题回顾】${prompt.slice(0, 1500)}`,
+            abortSignal: AbortSignal.any([
+              ctx.controller.signal,
+              AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+            ]),
+            temperature: temperatureForIdeComposerMode('team'),
+            ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+            ...(resolution.maxOutputTokens
+              ? { maxOutputTokens: resolution.maxOutputTokens }
+              : {}),
+          }),
+        { signal: ctx.controller.signal },
+      );
       const wrapUpText = wrapUp.text.trim();
       if (wrapUpText) {
         return wrapUpText;
@@ -852,6 +956,8 @@ async function registerPeerCommunicationTools(
       'Do NOT use it to delegate your own task work.',
     inputSchema: z.object({
       askExpertId: z.string().min(1).describe('Target expert id (from the team roster)'),
+      // info Async 语义参数名兼容（normalizePeerRequestArgs 双字段归一）
+      targetExpertId: z.string().optional().describe('Alias of askExpertId'),
       question: z.string().min(1).describe('Concrete question to ask'),
       context: z.string().optional().describe('Brief context the peer needs to answer'),
     }),
@@ -871,6 +977,34 @@ async function registerPeerCommunicationTools(
       aiLogger.info(
         `[ide-team] peer 咨询: ${expert.name} → ${target.name} (${normalized.question.slice(0, 60)})`,
       );
+      // info mailbox 等待语义（对齐 Async waitForRunningPeerReply）：目标专家正忙时不并发打断
+      // info 其流式任务（避免两个模型互抢上下文），等待其当前任务收尾（上限 120s）后以最终产出回答
+      const runningTask = ctx.record.tasks.find(
+        (t) => t.expertId === target.id && t.status === 'in_progress',
+      );
+      if (runningTask && !ctx.controller.signal.aborted) {
+        const deadline = Date.now() + 120_000;
+        while (
+          Date.now() < deadline &&
+          !ctx.controller.signal.aborted &&
+          ctx.record.tasks.find((t) => t.id === runningTask.id)?.status === 'in_progress'
+        ) {
+          await new Promise<void>((r) => setTimeout(r, 2000));
+        }
+        const settled = ctx.record.tasks.find((t) => t.id === runningTask.id);
+        if (
+          settled &&
+          settled.status === 'completed' &&
+          settled.result?.trim()
+        ) {
+          // info 完成兜底 resolve（对齐 Async resolveOutstandingPeerRequestsForTask）：以最终产出回答
+          return formatPeerAnswer(
+            `其任务已收尾，以下为其最终产出：\n${clampTeamPacketText(settled.result, 4000)}`,
+            target.name,
+          );
+        }
+        // info 超时/未正常收尾：回落同步直答（不悬挂提问方任务）
+      }
       // info 目标专家自身任务上下文注入（结合自身任务作答）
       const targetTask =
         ctx.record.tasks.find((t) => t.expertId === target.id && t.status === 'in_progress') ??
@@ -986,7 +1120,8 @@ async function runExpertTask(
                 : '你是在 Team Lead 下的执行专家：以上游依赖产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
               '',
               '## 原始用户请求',
-              clampTeamPacketText(ctx.record.originalUserRequest),
+              // info 澄清答案并入（若发生澄清）：专家可见完整需求上下文
+              clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest),
               '',
               '## Team Lead 计划摘要',
               clampTeamPacketText(ctx.record.planSummary),
@@ -1054,6 +1189,25 @@ async function runExpertTask(
           type: 'thinking_delta',
           threadId: ctx.record.threadId,
           text: evt.content,
+          teamRoleScope: scope,
+        });
+      } else if (evt.type === 'tool-input-start') {
+        // info 工具参数流式进度（对齐主对话 tool_progress phase:streaming_args 语义）
+        pushIdeChatEvent(ctx.yunaWinId, {
+          type: 'tool_progress',
+          threadId: ctx.record.threadId,
+          name: evt.toolName,
+          phase: 'streaming_args',
+          teamRoleScope: scope,
+        });
+      } else if (evt.type === 'tool-input-delta') {
+        // info 工具入参增量透传（对齐 Async tool_input_delta；渲染层按 toolCallId 归并）
+        pushIdeChatEvent(ctx.yunaWinId, {
+          type: 'tool_input_delta',
+          threadId: ctx.record.threadId,
+          name: evt.toolName,
+          delta: evt.delta,
+          ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
           teamRoleScope: scope,
         });
       } else if (evt.type === 'tool-call') {
@@ -1149,23 +1303,31 @@ async function runExpertTask(
           message: '工具步数已达上限，正在生成最终结论…',
           teamRoleScope: scope,
         });
-        const wrapUp = await generateText({
-          model: createLanguageModel(resolution.config),
-          system: buildExpertSystemPrompt(expert),
-          prompt:
-            `你的工具调用步数已用完。请基于以上已完成的工作，立即输出本次任务的最终结论/交付文本。\n` +
-            `要求：不要再提及"需要进一步探查"；未完成的部分明确说明现状与阻塞；直接给出可用的结论。\n\n` +
-            (toolTraceAcc.length > 0
-              ? `【已执行的工具调用】${[...new Set(toolTraceAcc)].join(', ')}\n\n`
-              : '') +
-            `【任务回顾】${task.description}`,
-          abortSignal: ctx.controller.signal,
-          temperature: temperatureForIdeComposerMode('team'),
-          ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
-          ...(resolution.maxOutputTokens
-            ? { maxOutputTokens: resolution.maxOutputTokens }
-            : {}),
-        });
+        // info 收尾走传输重试 + 600s 超时兜底（与 completion 收尾同语义，内部一致）
+        const wrapUp = await withLlmTransportRetry(
+          async () =>
+            generateText({
+              model: createLanguageModel(resolution.config),
+              system: buildExpertSystemPrompt(expert),
+              prompt:
+                `你的工具调用步数已用完。请基于以上已完成的工作，立即输出本次任务的最终结论/交付文本。\n` +
+                `要求：不要再提及"需要进一步探查"；未完成的部分明确说明现状与阻塞；直接给出可用的结论。\n\n` +
+                (toolTraceAcc.length > 0
+                  ? `【已执行的工具调用】${[...new Set(toolTraceAcc)].join(', ')}\n\n`
+                  : '') +
+                `【任务回顾】${task.description}`,
+              abortSignal: AbortSignal.any([
+                ctx.controller.signal,
+                AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
+              ]),
+              temperature: temperatureForIdeComposerMode('team'),
+              ...(thinkingOptions ? { providerOptions: thinkingOptions } : {}),
+              ...(resolution.maxOutputTokens
+                ? { maxOutputTokens: resolution.maxOutputTokens }
+                : {}),
+            }),
+          { signal: ctx.controller.signal },
+        );
         const wrapUpText = wrapUp.text.trim();
         if (wrapUpText) {
           // info 过程旁白与收尾结论都保留（全量文本 result 语义），结论在后
@@ -1184,20 +1346,20 @@ async function runExpertTask(
     }
 
     result = result || '（无输出）';
-    // info 升级即失败语义（对齐 Async）：升级任务不判完成、不发射成功 done，
-    // 状态回 pending 并保留探查产出，由当批重规划决定重跑/移除/兜底 revision
+    // info 升级即失败语义（对齐 Async）：升级任务不判完成、抑制 team_expert_done 事件
+    // info （emittedDone 语义：避免「失败→复活重跑」时序闪烁）；状态回 pending 保留探查产出，
+    // info 由当批重规划决定：成功→任务重跑后正常发 done；失败/预算耗尽→兜底 revision done
     if (ctx.escalations.length > escalationMark) {
       task.status = 'pending';
       task.result =
         `${result}\n\n---\n\n【已升级上报 Team Lead，等待重规划处置】`.trim();
       persistRecord(ctx.record);
       pushTeamEvent(ctx, {
-        type: 'team_expert_done',
+        type: 'team_expert_progress',
         taskId: task.id,
         expertId: expert.id,
-        success: false,
-        status: 'pending',
-        result: task.result,
+        message: '已升级上报 Team Lead，等待重规划处置',
+        teamRoleScope: scope,
       });
       return result;
     }
@@ -1356,6 +1518,13 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     proposalId,
     summary: ctx.record.planSummary,
     tasks: proposalTasksView(ctx.record.tasks),
+    // info 预检结果随提案下发（对齐 Async preflightSummary/preflightVerdict；用户审批时可见）
+    ...(ctx.record.preflightVerdict
+      ? { preflightVerdict: ctx.record.preflightVerdict }
+      : {}),
+    ...(ctx.record.preflightSummary
+      ? { preflightSummary: ctx.record.preflightSummary }
+      : {}),
   });
 
   if (ctx.settings.requirePlanApproval === false) {
@@ -1437,11 +1606,16 @@ async function runLeadRevision(
   const currentTasks = ctx.record.tasks
     .map((t) => `- [${t.id}] ${t.expertName}: ${t.description}`)
     .join('\n');
+  // info 线程历史 + 澄清后请求并入重规划上下文（对齐 Async planningMessages 累积语义）
+  const historySection = ctx.record.threadHistoryText?.trim()
+    ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
+    : '';
   const raw = await runExpertCompletion(
     ctx,
     lead,
     buildLeadPlanSystem(ctx.settings.experts ?? []),
-    `【原始用户请求】\n${clampTeamPacketText(ctx.record.originalUserRequest)}\n\n` +
+    `${historySection}` +
+      `【原始用户请求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
       `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
       `【重规划输入】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
       '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文）。',
@@ -1651,10 +1825,14 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       }
       persistRecord(ctx.record);
     }
+    // info blocked 观测状态同步（对齐 Async TeamTaskQueue）：依赖未满足的 pending 显式标 blocked，依赖满足后解阻塞
+    syncBlockedStatus(ctx.record.tasks);
     const ready = computeReadyTasks(ctx.record.tasks);
     if (ready.length === 0) {
-      // info 死锁兜底：仍有 pending 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
-      const stuck = ctx.record.tasks.filter((t) => t.status === 'pending');
+      // info 死锁兜底：仍有 pending/blocked 但无就绪（依赖无法满足/成环/悬空）→ 显式失败，避免静默悬挂
+      const stuck = ctx.record.tasks.filter(
+        (t) => t.status === 'pending' || t.status === 'blocked',
+      );
       for (const task of stuck) {
         task.status = 'failed';
         task.result = 'Stuck: unresolvable dependency.';
@@ -1694,14 +1872,18 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       const order = topoSortTasks(ctx.record.tasks).map((t) => t.id);
       ready.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
-    // info 单批并发度接设置域（maxParallelExperts，缺省 3）
-    const maxParallel = Math.max(1, Math.floor(ctx.settings.maxParallelExperts ?? 3));
+    // info 单批并发度接设置域（maxParallelExperts）；无效配置（0/负数/NaN）回退缺省 3（对齐 Async 语义）
+    const rawParallel = Math.floor(Number(ctx.settings.maxParallelExperts));
+    const maxParallel =
+      Number.isFinite(rawParallel) && rawParallel > 0 ? rawParallel : 3;
     const batch = ready.slice(0, maxParallel);
     // info 整批全失败计数（找不到专家/执行异常均计入）
     let batchFailedCount = 0;
     // info 批内升级任务集（当批边界触发即时重规划；升级经由 escalate_to_lead 工具记录）
     const escalatedInBatch: TeamCoreTask[] = [];
-    await Promise.all(
+    // info abort 竞速（对齐 Async Promise.race）：中止信号触发时立即退出批等待，
+    // info 不被传输层重试间隙悬挂；后台任务收尾由 signal 传播与 cancel 路径负责
+    const batchWork = Promise.all(
       batch.map(async (task) => {
         // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称兜底
         const expert = findExpertForTask(experts, task);
@@ -1738,6 +1920,23 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
         }
       }),
     );
+    const abortPromise = new Promise<never>((_, reject) => {
+      if (ctx.controller.signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      ctx.controller.signal.addEventListener(
+        'abort',
+        () => reject(new DOMException('Aborted', 'AbortError')),
+        { once: true },
+      );
+    });
+    await Promise.race([batchWork, abortPromise]).catch((err) => {
+      // info abort 竞速命中：吞掉中止错误回到循环顶（while 条件退出）；其余错误照常抛出
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+    });
     // info 当批边界即时重规划（不等整批 DAG 跑完）：升级 + 剩余 pending 一起作为修订输入
     if (escalatedInBatch.length > 0 && !ctx.controller.signal.aborted) {
       // info 升级即失败语义：升级任务回 pending（探查产出已保留），由重规划决定重跑/移除/兜底
@@ -1929,12 +2128,36 @@ async function runLeadSynthesis(
     undefined,
     { zeroTools: true },
   );
-  const finalText = synthesis?.trim() || '团队任务已完成。';
+  // info 汇总失败兜底 planSummary（对齐 Async leadBody 回退：有信息量的计划摘要优于固定文案）
+  const finalText = synthesis?.trim() || ctx.record.planSummary?.trim() || '团队任务已完成。';
+  // info 结构化交付文档（对齐 Async buildTeamDeliveryText）：lead 综合 + 任务状态总览 + 评审结论节
+  const statusIcon: Record<TeamCoreTask['status'], string> = {
+    pending: '•',
+    blocked: '⏸',
+    in_progress: '•',
+    completed: '✅',
+    failed: '❌',
+    revision: '⚠️',
+  };
+  const taskStatusLines = ctx.record.tasks
+    .map((t) => {
+      const firstLine = (t.result || t.description).split('\n')[0].slice(0, 100);
+      return `- ${statusIcon[t.status]} **${t.expertName}**（${t.roleType}）— ${firstLine}`;
+    })
+    .join('\n');
+  const reviewSection = ctx.record.reviewVerdict
+    ? `\n\n## Review\n**${
+        ctx.record.reviewVerdict === 'approved' ? '评审通过' : '需修订'
+      }**${ctx.record.reviewSummary ? `\n${clampTeamPacketText(ctx.record.reviewSummary)}` : ''}`
+    : '';
+  const deliveryText = taskStatusLines
+    ? `${finalText}\n\n## Task Status\n${taskStatusLines}${reviewSection}`
+    : finalText;
   // info 最终总结落库（恢复链路快照下发）
-  ctx.record.finalSummary = finalText;
+  ctx.record.finalSummary = deliveryText;
   persistRecord(ctx.record);
-  pushTeamEvent(ctx, { type: 'team_lead_final', summary: finalText });
-  return finalText;
+  pushTeamEvent(ctx, { type: 'team_lead_final', summary: deliveryText });
+  return deliveryText;
 }
 
 /**
@@ -2025,8 +2248,12 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
 
   // ── Phase 1: researching（lead 分析需求；关键决策不清时经 ask_plan_question 向用户澄清 ≤2 轮，再产出 JSON 计划） ──
   transitionPhase(ctx, 'researching');
+  // info 线程对话历史注入（对齐 Async llmPlanTasks 完整 messages 语义：先前轮次上下文对 lead 可见）
+  const historySection = ctx.record.threadHistoryText?.trim()
+    ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
+    : '';
   const planPromptBase =
-    `【用户需求】\n${ctx.record.originalUserRequest}\n\n【可用专家】\n` +
+    `${historySection}【用户需求】\n${ctx.record.originalUserRequest}\n\n【可用专家】\n` +
     (ctx.settings.experts ?? [])
       .filter((e) => e.enabled !== false)
       .map((e) => `- id=${e.id} name=${e.name} role=${e.roleType}`)
@@ -2055,6 +2282,31 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   if (ctx.controller.signal.aborted) return;
 
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
+    // info 讨论型降级（对齐 Async buildDiscussionFallbackPlan）：分析/建议类请求规划失败时，
+    // info 构造最多 3 个只读讨论任务并行分派（走正常审批流程，用户可见降级计划并可驳回）
+    const discussExperts = (ctx.settings.experts ?? [])
+      .filter((e) => e.enabled !== false && e.roleType !== 'team_lead')
+      .slice(0, 3);
+    if (isDiscussIntentGoal(ctx.record.originalUserRequest) && discussExperts.length > 0) {
+      aiLogger.warn(
+        `[ide-team] 计划解析失败且命中讨论意图，降级为 ${discussExperts.length} 专家并行讨论`,
+      );
+      planJson = {
+        summary: '（讨论型降级计划：规划未产出有效拆解，已按分析类请求降级为多专家并行讨论）',
+        tasks: discussExperts.map((e) => ({
+          expertId: e.id,
+          expertName: e.name,
+          roleType: e.roleType,
+          kind: 'discuss',
+          task: '围绕用户需求展开分析讨论：给出你的专业观点、可选方案与权衡建议（只读讨论，不修改文件）。',
+          dependencies: [],
+          acceptanceCriteria: [],
+        })),
+      } as typeof planJson;
+    }
+  }
+
+  if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
     // info 计划解析失败兜底：lead 输出直接作为答复交付（跳过中间阶段）
     const fallback = rawPlan?.trim() || '任务拆解失败，请重试或直接描述需求。';
     ctx.record.planSummary = fallback;
@@ -2076,28 +2328,34 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   pushTaskCreatedEvents(ctx);
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
 
-  // ── Phase 3: preflight（可选） ──
-  if (ctx.settings.enablePreflightReview === true && ctx.settings.planReviewer) {
+  // ── Phase 3: preflight（可选；纯讨论计划跳过，对齐 Async !isPureDiscussPlan 语义） ──
+  const isPureDiscussPlan =
+    ctx.record.tasks.length > 0 &&
+    ctx.record.tasks.every((t) => t.kind === 'discuss');
+  if (ctx.settings.enablePreflightReview === true && ctx.settings.planReviewer && !isPureDiscussPlan) {
     transitionPhase(ctx, 'preflight');
     const preflight = await runExpertCompletion(
       ctx,
       ctx.settings.planReviewer,
       buildExpertSystemPrompt(ctx.settings.planReviewer),
-      `【用户需求】\n${ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
+      `【用户需求】\n${ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
         '请评估需求清晰度与计划可行性，输出两行：第一行 "verdict: ok" 或 "verdict: needs_clarification"，第二行为摘要。',
       ctx.settings.planReviewer.allowedTools,
     );
     if (ctx.controller.signal.aborted) return;
     const needsClarification = /needs_clarification/i.test(preflight ?? '');
+    // info 预检结果暂存（提案载荷附带，用户审批时可见）
+    ctx.record.preflightVerdict = needsClarification ? 'needs_clarification' : 'ok';
+    ctx.record.preflightSummary = preflight?.trim() || '预检通过';
     pushTeamEvent(ctx, {
       type: 'team_preflight_review',
       verdict: needsClarification ? 'needs_clarification' : 'ok',
-      summary: preflight?.trim() || '预检通过',
+      summary: ctx.record.preflightSummary,
     });
     // info 硬门：需求不清晰时直接交付澄清摘要，跳过审批与全部执行阶段
     if (needsClarification) {
       const clarifyText =
-        `【需求澄清】\n${preflight?.trim() || '计划评审专家认为当前需求信息不足，需要您补充说明后再执行。'}\n\n` +
+        `【需求澄清】\n${ctx.record.preflightSummary}\n\n` +
         '请补充以上信息后重新发起团队任务。';
       ctx.record.planSummary = '（预检未通过：需求需要澄清，未执行）';
       persistRecord(ctx.record);
@@ -2150,6 +2408,8 @@ export function startTeamTurn(input: {
   sessionModelId?: string;
   workspaceRoot?: string;
   streamNonce?: number;
+  /** 线程对话历史文本块（规划上下文；调用方从聊天存储渲染） */
+  threadHistoryText?: string;
   /** 轮次收尾回调（assistant 消息落库 + done 事件） */
   onFinish: (finalText: string) => void;
 }): { ok: boolean; error?: string } {
@@ -2166,6 +2426,9 @@ export function startTeamTurn(input: {
     phase: 'researching',
     tasks: [],
     originalUserRequest: input.text,
+    ...(input.threadHistoryText?.trim()
+      ? { threadHistoryText: input.threadHistoryText }
+      : {}),
     planSummary: '',
     leaderMessage: '',
     reviewSummary: '',
@@ -2235,7 +2498,11 @@ export function cancelTeamSession(threadId: string, reason: string): void {
   runtimeSessions.delete(threadId);
   ctx.controller.abort();
   for (const task of ctx.record.tasks) {
-    if (task.status === 'in_progress' || task.status === 'pending') {
+    if (
+      task.status === 'in_progress' ||
+      task.status === 'pending' ||
+      task.status === 'blocked'
+    ) {
       task.status = 'failed';
       task.result = reason ? `Aborted by user. ${reason}` : 'Aborted by user.';
     }
@@ -2250,6 +2517,16 @@ export function cancelTeamSession(threadId: string, reason: string): void {
   }
   persistRecord(ctx.record);
   transitionPhase(ctx, 'cancelled');
+  // info 聊天流收尾（对齐 Async：任何退出路径必经 onDone/onError，聊天轮次一定有终态）：
+  // info 取消/异常路径推送 assistant 终态消息（onFinish 负责落库与 done 事件），避免聊天轮次悬挂
+  const cancelNotice = reason
+    ? `（团队会话已终止：${reason}）`
+    : '（团队会话已取消。）';
+  try {
+    ctx.onFinish(cancelNotice);
+  } catch {
+    // info 收尾回调失败静默（会话已清理，不再影响主流程）
+  }
 }
 
 /** chat:abort 联动取消团队会话（无会话时 no-op） */

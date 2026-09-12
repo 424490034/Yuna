@@ -869,6 +869,33 @@ function buildIdeTeamSettings(): IdeTeamSettings {
 }
 
 /**
+ * 渲染线程对话历史为规划上下文文本块（团队规划/重规划用）
+ * 取最近 20 条消息，role 前缀 + 每条截断 800 字符；空线程返回 undefined
+ */
+function renderThreadHistoryForPlanning(threadId: string): string | undefined {
+  const snapshot = readSnapshot();
+  const messages = snapshot.messages[threadId] ?? [];
+  const recent = messages.slice(-20);
+  if (recent.length === 0) {
+    return undefined;
+  }
+  const rendered = recent
+    .map((m) => {
+      const role = m.role === 'user' ? '用户' : '助手';
+      const content = String(m.content ?? '').trim();
+      if (!content) {
+        return null;
+      }
+      const clipped =
+        content.length > 800 ? `${content.slice(0, 800)}…（已截断）` : content;
+      return `[${role}] ${clipped}`;
+    })
+    .filter((s): s is string => s !== null)
+    .join('\n\n');
+  return rendered || undefined;
+}
+
+/**
  * 团队轮次派发（chat:send mode:'team' 分流；用户消息已由 startChatSend 落库）
  */
 function dispatchTeamTurn(
@@ -878,6 +905,8 @@ function dispatchTeamTurn(
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
+  // info 线程对话历史渲染（规划上下文；对齐 Async llmPlanTasks 完整 messages 语义）
+  const threadHistoryText = renderThreadHistoryForPlanning(threadId);
   return startTeamTurn({
     yunaWinId,
     threadId,
@@ -889,6 +918,7 @@ function dispatchTeamTurn(
         : undefined,
     workspaceRoot,
     streamNonce: typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
+    threadHistoryText,
     // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
     onFinish: (finalText) => {
       const next = readSnapshot();

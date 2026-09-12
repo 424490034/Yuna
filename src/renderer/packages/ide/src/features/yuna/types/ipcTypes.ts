@@ -161,7 +161,7 @@ type ChatStreamPayloadCore =
 				expertName: string;
 				roleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
 				description: string;
-				status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
+				status: 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
 				dependencies?: string[];
 				acceptanceCriteria?: string[];
 			};
@@ -190,7 +190,7 @@ type ChatStreamPayloadCore =
 			success: boolean;
 			result: string;
 			/** 状态覆盖（revision 等非完成/失败终态直达；缺省按 success 映射） */
-			status?: 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
+			status?: 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
 	  }
 	| {
 			threadId: string;

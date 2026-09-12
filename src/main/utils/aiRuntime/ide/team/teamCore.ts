@@ -21,8 +21,8 @@ export interface TeamCoreTask {
   roleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
   /** 任务描述 */
   description: string;
-  /** 任务状态 */
-  status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
+  /** 任务状态（blocked=等待依赖完成，可观测区分于就绪 pending） */
+  status: 'pending' | 'blocked' | 'in_progress' | 'completed' | 'failed' | 'revision';
   /** 依赖任务 id 列表 */
   dependencies: string[];
   /** 验收标准 */
@@ -147,6 +147,26 @@ export function computeReadyTasks(tasks: TeamCoreTask[]): TeamCoreTask[] {
       return status === 'completed' || status === 'revision';
     });
   });
+}
+
+/**
+ * 同步 blocked 观测状态（对齐 Async TeamTaskQueue 显式 blocked 语义）：
+ * pending 且依赖未满足 → blocked；blocked 且依赖已满足（completed/revision）→ 回 pending。
+ * 只触碰 pending/blocked 两态，不干扰执行中的状态流转。
+ */
+export function syncBlockedStatus(tasks: TeamCoreTask[]): void {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  for (const task of tasks) {
+    const depsMet = task.dependencies.every((dep) => {
+      const status = byId.get(dep)?.status;
+      return status === 'completed' || status === 'revision';
+    });
+    if (task.status === 'pending' && !depsMet) {
+      task.status = 'blocked';
+    } else if (task.status === 'blocked' && depsMet) {
+      task.status = 'pending';
+    }
+  }
 }
 
 /** 修订候选任务（lead 修订输出的宽松形状） */

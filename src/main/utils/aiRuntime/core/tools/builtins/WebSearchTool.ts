@@ -18,15 +18,94 @@ const webSearchInputSchema = z.object({
 });
 
 // 定义 web__fetch 工具的输入 Schema
+// info 双模式：urls 批量抓取（外部摘要服务）+ url 单链接请求构造（本地 fetch，method/headers/body）
 const webFetchInputSchema = z.object({
   urls: z
     .array(z.string().trim().url('URL must be valid'))
     .min(1)
     .max(20, 'Fetch at most 20 URLs per call')
+    .optional()
     .describe(
       'Absolute web page URLs to fetch and summarize. Use web__search first when you do not know the URL.',
     ),
+  url: z
+    .string()
+    .trim()
+    .url('URL must be valid')
+    .optional()
+    .describe('Single URL to fetch with full request control (alternative to urls)'),
+  method: z
+    .enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+    .optional()
+    .describe('HTTP method (default GET; only valid with url)'),
+  headers: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe('Custom request headers (only valid with url)'),
+  body: z
+    .string()
+    .optional()
+    .describe('Request body string (POST/PUT/PATCH; only valid with url)'),
 });
+
+/** 单链接本地抓取超时（毫秒，对齐 Async Fetch 30s） */
+const FETCH_TIMEOUT_MS = 30_000;
+
+/** 单链接本地抓取大小上限（字节，对齐 Async Fetch 200KB） */
+const FETCH_MAX_BYTES = 200 * 1024;
+
+/**
+ * 本地单链接抓取（完整请求构造能力；只读工具语义）
+ * @returns 成功返回 status 头 + 正文（超限截断）；HTTP ≥400 返回 error 文本
+ */
+async function localFetchUrl(input: {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const method = (input.method ?? 'GET').toUpperCase();
+    const hasBody = input.body !== undefined && method !== 'GET' && method !== 'HEAD';
+    const res = await fetch(input.url, {
+      method,
+      headers: {
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+        ...(input.headers ?? {}),
+      },
+      ...(hasBody ? { body: input.body } : {}),
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    const buf = Buffer.from(await res.arrayBuffer());
+    // info 200KB 截断（对齐 Async：保头部 + 截断提示）
+    const truncated = buf.length > FETCH_MAX_BYTES;
+    const text = buf.subarray(0, FETCH_MAX_BYTES).toString('utf-8');
+    // info status ≥400 isError（对齐 Async：非 2xx 以错误语义返回，模型可据此重试或换 URL）
+    if (res.status >= 400) {
+      return `error: HTTP ${res.status} ${res.statusText} fetching ${input.url}\n${text.slice(0, 2000)}`;
+    }
+    return [
+      `URL: ${res.url}`,
+      `Status: ${res.status} ${res.statusText}`,
+      `Content-Type: ${res.headers.get('content-type') ?? 'unknown'}`,
+      truncated ? `(body truncated to ${FETCH_MAX_BYTES} bytes)` : '',
+      '',
+      text,
+      truncated ? '\n…（内容超限已截断）' : '',
+    ]
+      .filter((s) => s !== '')
+      .join('\n');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return `error: fetch failed for ${input.url}: ${msg}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * 搜索结果项类型
@@ -71,9 +150,31 @@ export function createWebFetchToolEntry(): ToolEntry {
         'Use web__search first when you do not know the URL.',
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: webFetchInputSchema as any,
-      execute: async (input: { urls: string[] }): Promise<string> => {
+      execute: async (input: {
+        urls?: string[];
+        url?: string;
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+      }): Promise<string> => {
+        // info 单链接模式：本地 fetch（完整请求构造；30s 超时 + 200KB 截断 + status isError）
+        if (input.url) {
+          const result = await localFetchUrl({
+            url: input.url,
+            method: input.method,
+            headers: input.headers,
+            body: input.body,
+          });
+          aiLogger.info(
+            `[web__fetch] 本地抓取: url=${input.url}, method=${input.method ?? 'GET'}, isError=${result.startsWith('error:')}`,
+          );
+          return result;
+        }
+        // info 批量模式：外部摘要服务（既有行为保持兼容）
         try {
-          const response = await webSearchService.fetchUrls({ urls: input.urls });
+          const response = await webSearchService.fetchUrls({
+            urls: input.urls ?? [],
+          });
 
           const results: WebSearchResultItem[] = response.results.map(
             (r: { title: string; url: string; content: string }) => ({
@@ -84,7 +185,7 @@ export function createWebFetchToolEntry(): ToolEntry {
           );
 
           aiLogger.info(
-            `[web__fetch] 抓取成功: urls=${input.urls.length}, results=${results.length}`,
+            `[web__fetch] 抓取成功: urls=${(input.urls ?? []).length}, results=${results.length}`,
           );
 
           const output: WebSearchSuccessOutput = { results };
@@ -93,7 +194,7 @@ export function createWebFetchToolEntry(): ToolEntry {
           const errorMsg =
             error instanceof Error ? error.message : String(error);
           aiLogger.error(
-            `[web__fetch] 抓取失败: urls=${input.urls.join(',')}, error=${errorMsg}`,
+            `[web__fetch] 抓取失败: urls=${(input.urls ?? []).join(',')}, error=${errorMsg}`,
           );
 
           const output: WebSearchErrorOutput = { error: errorMsg };
