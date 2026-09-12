@@ -40,10 +40,28 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(matchGlobPattern('src/x.ts', 'src/?.ts')).toBe(true);
   });
 
-  it('filterGlobMatches 按上限截断', () => {
-    const candidates = ['a.ts', 'b.ts', 'c.md'];
-    expect(filterGlobMatches(candidates, '*.ts')).toEqual(['a.ts', 'b.ts']);
-    expect(filterGlobMatches(candidates, '*.ts', 1)).toEqual(['a.ts']);
+  it('matchGlobPattern 支持花括号交替与字符类', () => {
+    expect(matchGlobPattern('src/a.ts', 'src/{a,b}.ts')).toBe(true);
+    expect(matchGlobPattern('src/b.ts', 'src/{a,b}.ts')).toBe(true);
+    expect(matchGlobPattern('src/c.ts', 'src/{a,b}.ts')).toBe(false);
+    expect(matchGlobPattern('src/a.ts', 'src/[ab].ts')).toBe(true);
+    expect(matchGlobPattern('src/c.ts', 'src/[ab].ts')).toBe(false);
+    expect(matchGlobPattern('src/c.ts', 'src/[!ab].ts')).toBe(true);
+  });
+
+  it('matchGlobPattern 支持大小写不敏感选项', () => {
+    expect(matchGlobPattern('SRC/Index.TS', 'src/index.ts')).toBe(false);
+    expect(matchGlobPattern('SRC/Index.TS', 'src/index.ts', { caseInsensitive: true })).toBe(true);
+  });
+
+  it('filterGlobMatches 排序 + 截断并报告全量命中数', () => {
+    const candidates = ['b.ts', 'a.ts', 'c.md', 'd.ts'];
+    const result = filterGlobMatches(candidates, '*.ts');
+    expect(result.hits).toEqual(['a.ts', 'b.ts', 'd.ts']);
+    expect(result.totalMatches).toBe(3);
+    const limited = filterGlobMatches(candidates, '*.ts', { limit: 1 });
+    expect(limited.hits).toEqual(['a.ts']);
+    expect(limited.totalMatches).toBe(3);
   });
 
   it('grepFileContent 返回行级命中并支持 filesWithMatches', () => {

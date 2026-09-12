@@ -124,11 +124,13 @@ export function expandUserTextWithWorkspaceFiles(
 }
 
 /**
- * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 5000 文件）
+ * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
+ * @param opts includeDotDirs 时纳入点开头目录（glob 工具对齐 Async 忽略语义；.git 等仍在 SKIP_DIRS 排除）
  */
 export function listWorkspaceRelativeFiles(
   root: string,
   maxFiles = 5000,
+  opts?: { includeDotDirs?: boolean },
 ): string[] {
   const SKIP_DIRS = new Set([
     'node_modules',
@@ -158,7 +160,10 @@ export function listWorkspaceRelativeFiles(
       }
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name) || e.name.startsWith('.')) {
+        if (SKIP_DIRS.has(e.name)) {
+          continue;
+        }
+        if (e.name.startsWith('.') && !opts?.includeDotDirs) {
           continue;
         }
         walk(path.join(dir, e.name), rel);

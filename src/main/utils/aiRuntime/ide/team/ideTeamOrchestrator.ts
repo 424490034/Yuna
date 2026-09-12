@@ -19,6 +19,7 @@ import {
   resolveIdeModelRuntimeConfig,
   pushIdeChatEvent,
   buildIdeToolSet,
+  buildTeamInteractionContext,
 } from '../chat/ideChatService';
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
@@ -155,6 +156,8 @@ interface TeamEscalation {
 
 /** 升级记录（含来源任务上下文，驱动重规划注入） */
 interface TeamEscalationRecord {
+  /** 升级任务 id（当批边界重规划失败时定位任务标 revision） */
+  taskId: string;
   /** 上报专家展示名 */
   expertName: string;
   /** 上报专家角色 */
@@ -613,6 +616,8 @@ async function runExpertCompletion(
   expert: IdeTeamExpert,
   system: string,
   prompt: string,
+  /** 工具白名单（评审等角色限定工具面；缺省/空 = 全量） */
+  allowedTools?: string[],
 ): Promise<string | null> {
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
@@ -622,7 +627,17 @@ async function runExpertCompletion(
     return null;
   }
   try {
-    const tools: ToolSet = await buildIdeToolSet(ctx.workspaceRoot);
+    const fullTools: ToolSet = await buildIdeToolSet(
+      ctx.workspaceRoot,
+      ctx.record.threadId,
+      // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）
+      buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal),
+    );
+    // info 角色白名单裁剪（与专家任务同语义：空白名单全量 + 通信工具补回）
+    const allowedNames = buildSpecialistToolNames(Object.keys(fullTools), allowedTools);
+    const tools: ToolSet = Object.fromEntries(
+      Object.entries(fullTools).filter(([name]) => allowedNames.includes(name)),
+    );
     // info 思考档位按请求注入（与主对话同语义；off 不注入）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     const result = await generateText({
@@ -767,13 +782,22 @@ async function registerPeerCommunicationTools(
         const evidence = Array.isArray(input.blockingEvidence)
           ? input.blockingEvidence.map((v) => String(v ?? '').trim()).filter(Boolean)
           : [];
-        // info 记录结构化升级（评审阶段驱动重规划闭环）
+        // info 记录结构化升级（当批边界驱动即时重规划闭环）
         const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
         ctx.escalations.push({
+          taskId,
           expertName: expert.name,
           roleType: expert.roleType,
           taskDescription: currentTask?.description ?? '',
           escalation: { reason, proposedChange, blockingEvidence: evidence },
+        });
+        // info 升级实时可观测：进度事件即时透出（不再等到重规划卡片）
+        pushTeamEvent(ctx, {
+          type: 'team_expert_progress',
+          taskId,
+          expertId: expert.id,
+          message: `已升级至 Team Lead：${reason.slice(0, 120)}`,
+          teamRoleScope: buildRoleScope(expert, taskId, 'specialist'),
         });
         aiLogger.info(
           `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
@@ -838,7 +862,12 @@ async function runExpertTask(
 
   try {
     // info 专家完整工具集（threadId 使 write_file/edit_file/快照登记可用；与单 agent 同栈）
-    const fullTools = await buildIdeToolSet(ctx.workspaceRoot, ctx.record.threadId);
+    // info 交互门按任务作用域挂载（agentId=taskId）：审批事件带标识并启用超时兜底
+    const fullTools = await buildIdeToolSet(
+      ctx.workspaceRoot,
+      ctx.record.threadId,
+      buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal, task.id),
+    );
     // info 白名单过滤：allowedTools 非空才过滤；discuss 任务强制只读；通信工具强制补回
     const allowedNames = buildSpecialistToolNames(
       Object.keys(fullTools),
@@ -1424,10 +1453,65 @@ function findExpertForTask(
 }
 
 /**
+ * 升级重规划输入（七节升级注入 + 已完成产出上下文；当批边界与兜底共用）
+ * @param tasks 当前任务表（已完成产出入包）
+ * @param escalations 本轮升级记录
+ */
+function buildEscalationReplanFeedback(
+  tasks: TeamCoreTask[],
+  escalations: TeamEscalationRecord[],
+): string {
+  const escalationFeedback = escalations
+    .map((record, i) =>
+      [
+        `### 升级 ${i + 1}：${record.expertName}（${record.roleType}）无法安全继续任务`,
+        `【升级任务】${record.taskDescription || '（未知）'}`,
+        `【原因】${record.escalation.reason}`,
+        `【建议调整】${record.escalation.proposedChange}`,
+        `【阻塞证据】${
+          record.escalation.blockingEvidence.length > 0
+            ? record.escalation.blockingEvidence.map((e) => `- ${e}`).join('\n')
+            : '-（无）'
+        }`,
+      ].join('\n'),
+    )
+    .join('\n\n');
+  return (
+    `${escalationFeedback}\n\n【已完成产出】\n${buildCompletedTaskContext(tasks)}\n\n` +
+    '请重规划剩余工作：保留已完成任务，仅修订未完成部分。'
+  );
+}
+
+/**
+ * escalation 当批即时重规划（独立预算 replan 预算控制次数）
+ * 以全部升级记录 + 已完成产出为输入驱动 lead 修订；成功返回 true（任务表已重建）
+ * @param lead Team Lead（修订执行者）
+ */
+async function runEscalationReplan(
+  ctx: TeamRuntimeContext,
+  lead: IdeTeamExpert,
+): Promise<boolean> {
+  if (ctx.escalations.length === 0 || ctx.escalationReplanBudget <= 0) {
+    return false;
+  }
+  transitionPhase(ctx, 'planning');
+  ctx.escalationReplanBudget -= 1;
+  const feedback = buildEscalationReplanFeedback(ctx.record.tasks, ctx.escalations);
+  ctx.escalations = [];
+  const revised = await runLeadRevision(ctx, lead, feedback);
+  if (!revised) {
+    return false;
+  }
+  transitionPhase(ctx, 'executing');
+  return true;
+}
+
+/**
  * executing 阶段 DAG 调度（就绪集并发，单批并发度接设置域 maxParallelExperts，缺省 3）
  * 单专家失败不中断 DAG：依赖失败级联取消下游 + 连续全失败批次熔断（三层降级）
+ * escalation 当批边界即时重规划：批内出现升级且独立预算可用时，立即回流 planning 修订剩余工作
  */
-async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
+async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise<void> {
   const experts = ctx.settings.experts ?? [];
   // info round-robin 轮转游标（跨批次持久）
   let roundCursor = 0;
@@ -1508,6 +1592,8 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
     const batch = ready.slice(0, maxParallel);
     // info 整批全失败计数（找不到专家/执行异常均计入）
     let batchFailedCount = 0;
+    // info 批内升级任务集（当批边界触发即时重规划；升级经由 escalate_to_lead 工具记录）
+    const escalatedInBatch: TeamCoreTask[] = [];
     await Promise.all(
       batch.map(async (task) => {
         // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称兜底
@@ -1530,12 +1616,46 @@ async function executeDag(ctx: TeamRuntimeContext): Promise<void> {
           batchFailedCount += 1;
           return;
         }
+        // info 升级检测：任务执行前后升级记录数对比（工具 execute 期间追加即视为升级）
+        const escalationMark = ctx.escalations.length;
         const ok = await runExpertTask(ctx, task, expert);
+        if (ctx.escalations.length > escalationMark) {
+          escalatedInBatch.push(task);
+        }
         if (ok === null && task.status === 'failed') {
           batchFailedCount += 1;
         }
       }),
     );
+    // info 当批边界即时重规划（不等整批 DAG 跑完）：升级 + 剩余 pending 一起作为修订输入
+    if (escalatedInBatch.length > 0 && !ctx.controller.signal.aborted) {
+      const replanned = await runEscalationReplan(ctx, lead);
+      if (replanned) {
+        // info 任务表已按修订计划重建，回到循环头重算就绪集继续调度
+        continue;
+      }
+      // info 兜底（重规划失败/预算耗尽）：升级任务标 revision 终态（渲染层 amber 徽章可观测）
+      const note =
+        'Escalation could not trigger a replan (budget exhausted or replan failed). Kept for lead synthesis.';
+      for (const task of escalatedInBatch) {
+        task.status = 'revision';
+        task.result = task.result ? `${task.result}\n\n---\n\n${note}` : note;
+        pushTeamEvent(ctx, {
+          type: 'team_expert_done',
+          taskId: task.id,
+          expertId: task.expertId,
+          success: false,
+          status: 'revision',
+          result: note,
+        });
+      }
+      persistRecord(ctx.record);
+      aiLogger.warn(
+        `[ide-team] 升级重规划未执行（预算=${ctx.escalationReplanBudget}），${escalatedInBatch.length} 个任务标 revision`,
+      );
+      // info 阶段回位（重规划失败时已停在 planning，继续调度需回执行态展示）
+      transitionPhase(ctx, 'executing');
+    }
     // info 熔断：连续整批全失败 → 跳过剩余 pending
     consecutiveFailedBatches =
       batchFailedCount === batch.length ? consecutiveFailedBatches + 1 : 0;
@@ -1600,6 +1720,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
         `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
+      reviewer.allowedTools,
     );
     // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
     const failedCount = tasks.filter((t) => t.status === 'failed').length;
@@ -1689,7 +1810,8 @@ async function runLeadSynthesis(
 
 /**
  * executing → reviewing → (revision loop) → synthesizing → delivering 尾段推进
- * 首跑与修订后共用；交付评审 revision_needed 时回流重规划（评审 verdict 驱动 replan，
+ * 首跑与修订后共用；escalation 重规划已前移至 executeDag 当批边界（独立预算），
+ * 交付评审 revision_needed 时回流重规划（评审 verdict 驱动 replan，
  * 使用独立评审重规划预算 reviewReplanBudget）
  */
 async function runTailPhases(
@@ -1697,41 +1819,8 @@ async function runTailPhases(
   lead: IdeTeamExpert,
 ): Promise<void> {
   transitionPhase(ctx, 'executing');
-  await executeDag(ctx);
+  await executeDag(ctx, lead);
   if (ctx.controller.signal.aborted) return;
-
-  // info escalation 闭环：本轮执行发生过专家升级且独立重规划预算未耗尽时，先重规划再评审（七节注入）
-  if (ctx.escalations.length > 0 && ctx.escalationReplanBudget > 0) {
-    transitionPhase(ctx, 'planning');
-    ctx.escalationReplanBudget -= 1;
-    const escalationFeedback = ctx.escalations
-      .map((record, i) =>
-        [
-          `### 升级 ${i + 1}：${record.expertName}（${record.roleType}）无法安全继续任务`,
-          `【升级任务】${record.taskDescription || '（未知）'}`,
-          `【原因】${record.escalation.reason}`,
-          `【建议调整】${record.escalation.proposedChange}`,
-          `【阻塞证据】${
-            record.escalation.blockingEvidence.length > 0
-              ? record.escalation.blockingEvidence.map((e) => `- ${e}`).join('\n')
-              : '-（无）'
-          }`,
-        ].join('\n'),
-      )
-      .join('\n\n');
-    ctx.escalations = [];
-    const revised = await runLeadRevision(
-      ctx,
-      lead,
-      `${escalationFeedback}\n\n【已完成产出】\n${buildCompletedTaskContext(ctx.record.tasks)}\n\n` +
-        '请重规划剩余工作：保留已完成任务，仅修订未完成部分。',
-    );
-    if (ctx.controller.signal.aborted) return;
-    if (revised) {
-      await runTailPhases(ctx, lead);
-      return;
-    }
-  }
 
   transitionPhase(ctx, 'reviewing');
   const reviewResults = await runReviews(ctx);
@@ -1865,6 +1954,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       buildExpertSystemPrompt(ctx.settings.planReviewer),
       `【用户需求】\n${ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
         '请评估需求清晰度与计划可行性，输出两行：第一行 "verdict: ok" 或 "verdict: needs_clarification"，第二行为摘要。',
+      ctx.settings.planReviewer.allowedTools,
     );
     if (ctx.controller.signal.aborted) return;
     const needsClarification = /needs_clarification/i.test(preflight ?? '');

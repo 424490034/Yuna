@@ -50,14 +50,80 @@ export function renderReadFileWithLineNumbers(
   };
 }
 
-/**
- * 极简 glob 匹配（** 跨目录、* 单段、? 单字符；仅覆盖文件名查找场景）
- * @param relPath 工作区相对路径（/ 分隔）
- * @param pattern glob 模式（/ 分隔）
- */
-export function matchGlobPattern(relPath: string, pattern: string): boolean {
-  // info 转正则：** → 匹配零或多段（含边界斜杠折叠）；* → 段置任意；? → 单字符；其余字面量
-  const escape = (s: string): string => s.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+/** glob 匹配选项（大小写不敏感用于 Windows 路径语义） */
+export interface GlobMatchOptions {
+  /** 大小写不敏感（Windows 文件系统语义） */
+  caseInsensitive?: boolean;
+}
+
+/** 展开 {a,b} 花括号交替（非嵌套解析，展开数上限 64 防爆炸） */
+function expandGlobBraceAlternatives(pattern: string): string[] {
+  const open = pattern.indexOf('{');
+  if (open < 0) {
+    return [pattern];
+  }
+  const close = pattern.indexOf('}', open + 1);
+  if (close < 0) {
+    return [pattern];
+  }
+  const head = pattern.slice(0, open);
+  const tail = pattern.slice(close + 1);
+  const out: string[] = [];
+  for (const alt of pattern.slice(open + 1, close).split(',')) {
+    for (const expanded of expandGlobBraceAlternatives(head + alt + tail)) {
+      out.push(expanded);
+      if (out.length >= 64) {
+        return out;
+      }
+    }
+  }
+  return out;
+}
+
+/** 单段 glob → 正则片段（* 段内任意、? 单字符、[...] 字符类、其余字面量） */
+function globSegmentToRegExp(seg: string): string {
+  let re = '';
+  let i = 0;
+  while (i < seg.length) {
+    const ch = seg[i];
+    if (ch === '*') {
+      re += '[^/]*';
+      i += 1;
+      continue;
+    }
+    if (ch === '?') {
+      re += '[^/]';
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      const close = seg.indexOf(']', i + 1);
+      if (close > i + 1) {
+        let body = seg.slice(i + 1, close);
+        const negated = body.startsWith('!') || body.startsWith('^');
+        if (negated) {
+          body = `^${body.slice(1)}`;
+        }
+        // info 类内剔除路径分隔符与方括号（防御非法类）；空类回退字面量
+        const safeBody = body.replace(/[/[\]\\]/g, '');
+        if (safeBody && safeBody !== '^') {
+          re += `[${safeBody}]`;
+          i = close + 1;
+          continue;
+        }
+      }
+      re += '\\[';
+      i += 1;
+      continue;
+    }
+    re += /[a-zA-Z0-9_-]/.test(ch) ? ch : `\\${ch}`;
+    i += 1;
+  }
+  return re;
+}
+
+/** 单个 glob 模式（已展开花括号）→ 完整正则（** 跨目录折叠边界斜杠） */
+function globPatternToRegExp(pattern: string): RegExp | null {
   const segs = pattern.split('/');
   let re = '';
   for (let i = 0; i < segs.length; i += 1) {
@@ -65,39 +131,81 @@ export function matchGlobPattern(relPath: string, pattern: string): boolean {
     if (seg === '**') {
       // info '**' 吞并相邻斜杠：a/**/b 等价 a/b、a/x/b、a/x/y/b
       re += '(?:[^/]+/)*';
-      if (i === 0 && segs.length > 1) {
-        continue;
-      }
       if (i === segs.length - 1 && re.endsWith('/')) {
         re = re.slice(0, -1);
       }
       continue;
     }
-    const part = escape(seg).replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
-    re += part;
+    re += globSegmentToRegExp(seg);
     if (i < segs.length - 1) {
       re += '/';
     }
   }
-  return new RegExp(`^${re}$`).test(relPath);
+  try {
+    return new RegExp(`^${re}$`);
+  } catch {
+    return null;
+  }
 }
 
-/** glob 过滤（纯函数：候选路径列表 → 命中列表，超上限截断） */
-export function filterGlobMatches(
-  candidates: string[],
+/**
+ * glob 匹配（** 跨目录、* 单段、? 单字符、{a,b} 交替、[abc] 字符类）
+ * @param relPath 工作区相对路径（/ 分隔）
+ * @param pattern glob 模式（/ 分隔）
+ * @param opts 匹配选项（caseInsensitive 用于 Windows 路径语义）
+ */
+export function matchGlobPattern(
+  relPath: string,
   pattern: string,
-  limit = GLOB_MAX_RESULTS,
-): string[] {
-  const hits: string[] = [];
-  for (const rel of candidates) {
-    if (matchGlobPattern(rel, pattern)) {
-      hits.push(rel);
-      if (hits.length >= limit) {
-        break;
+  opts?: GlobMatchOptions,
+): boolean {
+  const candidates = expandGlobBraceAlternatives(pattern);
+  for (const candidate of candidates) {
+    const re = globPatternToRegExp(candidate);
+    if (re?.test(relPath)) {
+      return true;
+    }
+  }
+  if (opts?.caseInsensitive) {
+    const lowerRel = relPath.toLowerCase();
+    for (const candidate of candidates) {
+      const re = globPatternToRegExp(candidate.toLowerCase());
+      if (re?.test(lowerRel)) {
+        return true;
       }
     }
   }
-  return hits;
+  return false;
+}
+
+/** glob 过滤结果（排序截断后的命中列表 + 全量命中数） */
+export interface GlobFilterResult {
+  /** 命中列表（字典序、大小写不敏感排序，截取至上限） */
+  hits: string[];
+  /** 全量命中数（截断提示用） */
+  totalMatches: number;
+}
+
+/**
+ * glob 过滤（纯函数：候选路径列表 → 排序命中列表 + 全量命中数，超上限截断）
+ * @param candidates 工作区相对路径候选
+ * @param pattern glob 模式
+ * @param opts 上限（默认 100）与大小写选项
+ */
+export function filterGlobMatches(
+  candidates: string[],
+  pattern: string,
+  opts?: { limit?: number } & GlobMatchOptions,
+): GlobFilterResult {
+  const limit = opts?.limit ?? GLOB_MAX_RESULTS;
+  const matchOpts = opts?.caseInsensitive ? { caseInsensitive: true } : undefined;
+  const hits = candidates.filter((rel) => matchGlobPattern(rel, pattern, matchOpts));
+  // info 字典序排序（大小写不敏感，确定性输出）
+  hits.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  return {
+    hits: hits.slice(0, limit),
+    totalMatches: hits.length,
+  };
 }
 
 /** 单条 grep 命中 */

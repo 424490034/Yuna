@@ -132,8 +132,9 @@ export function topoSortTasks<T extends { id: string; dependencies: ReadonlyArra
 }
 
 /**
- * 计算就绪任务集：pending 且依赖全部 completed
- * 依赖失败的任务不自动失败（保持阻塞，由 lead 在汇总阶段说明）
+ * 计算就绪任务集：pending 且依赖全部 completed/revision
+ * revision 为升级兜底终态，视同已满足（下游任务照常就绪）；
+ * 依赖 failed 的任务不自动失败（保持阻塞，由 lead 在汇总阶段说明）
  */
 export function computeReadyTasks(tasks: TeamCoreTask[]): TeamCoreTask[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -141,7 +142,10 @@ export function computeReadyTasks(tasks: TeamCoreTask[]): TeamCoreTask[] {
     if (task.status !== 'pending') {
       return false;
     }
-    return task.dependencies.every((dep) => byId.get(dep)?.status === 'completed');
+    return task.dependencies.every((dep) => {
+      const status = byId.get(dep)?.status;
+      return status === 'completed' || status === 'revision';
+    });
   });
 }
 

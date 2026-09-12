@@ -1235,6 +1235,20 @@ function buildIdeInteractionContext(
   };
 }
 
+/**
+ * 构建团队编排交互门上下文（团队专家工具审批：规则引擎 + 三档/写确认全量生效）
+ * agentId 传任务作用域 id 时审批事件携带标识并启用超时兜底（防无人响应永久挂起）
+ */
+export function buildTeamInteractionContext(
+  yunaWinId: string,
+  threadId: string,
+  signal: AbortSignal,
+  agentId?: string,
+): IdeInteractionContext {
+  const base = buildIdeInteractionContext(yunaWinId, threadId, signal);
+  return { ...base, ...(agentId ? { agentId } : {}) };
+}
+
 /** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
 interface ToolGateDecision {
   action: 'pass' | 'ask' | 'reject';
@@ -1273,11 +1287,20 @@ function resolveToolGateDecision(
   if (perm === 'allow') {
     return { action: 'pass' };
   }
-  // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关）
+  // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && args.command !== undefined) {
     return shouldGateShellCommand(safety, args.command)
       ? { action: 'ask', reason: '用户未批准此次命令执行。' }
       : { action: 'pass' };
+  }
+  if (toolName === 'terminal') {
+    // info terminal 写入/run/exec 视同 shell 命令走三档；open 会话创建在规则未放行时恒确认
+    if (args.command !== undefined) {
+      return shouldGateShellCommand(safety, args.command)
+        ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
+        : { action: 'pass' };
+    }
+    return { action: 'ask', reason: '用户未批准此次终端会话操作。' };
   }
   if (toolName === 'write_file' || toolName === 'edit_file') {
     return shouldGateWriteTool(interaction.confirmWrites)
@@ -1420,18 +1443,56 @@ export async function buildIdeToolSet(
     // info 工作区 glob 查找工具：按模式匹配文件路径（复用 @ 引用的文件枚举语义）
     set['glob'] = aiTool({
       description:
-        'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.json"). ' +
-        'Returns up to 100 workspace-relative paths.',
+        'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.{json,md}", "src/[ab]*.ts"). ' +
+        'Supports ** (cross-directory), * , ?, {a,b} alternation and [abc] character classes. ' +
+        'Returns sorted workspace-relative paths, up to 100 matches.',
       inputSchema: z.object({
         pattern: z
           .string()
           .min(1)
-          .describe('Glob pattern relative to workspace root'),
+          .describe(
+            'Glob pattern relative to workspace root (or to `path` when provided)',
+          ),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            'Optional subdirectory (workspace-relative) to scope the search',
+          ),
       }),
-      execute: async (input: { pattern: string }): Promise<string> => {
-        const files = listWorkspaceRelativeFiles(workspaceRoot);
-        const hits = filterGlobMatches(files, input.pattern, GLOB_MAX_RESULTS);
-        return hits.length > 0 ? hits.join('\n') : 'No files matched.';
+      execute: async (input: {
+        pattern: string;
+        path?: string;
+      }): Promise<string> => {
+        // info 点开头目录纳入枚举（对齐 Async glob 忽略语义），枚举上限放宽至 20000
+        const files = listWorkspaceRelativeFiles(workspaceRoot, 20000, {
+          includeDotDirs: true,
+        });
+        // info 可选子目录限定：模式拼接子目录前缀（与 Async 语义一致，相对搜索根匹配）
+        const scopeDir = (input.path ?? '')
+          .trim()
+          .replace(/\\/g, '/')
+          .replace(/\/+$/, '');
+        const effectivePattern = scopeDir
+          ? `${scopeDir}/${input.pattern}`
+          : input.pattern;
+        const { hits, totalMatches } = filterGlobMatches(
+          files,
+          effectivePattern,
+          {
+            limit: GLOB_MAX_RESULTS,
+            // info Windows 文件系统大小写不敏感语义
+            caseInsensitive: process.platform === 'win32',
+          },
+        );
+        if (hits.length === 0) {
+          return 'No files matched.';
+        }
+        const header =
+          totalMatches > hits.length
+            ? `Found ${totalMatches} files (showing first ${hits.length})\n`
+            : '';
+        return header + hits.join('\n');
       },
     });
     // info 工作区内容搜索工具：正则逐文件扫描（轻量 ripgrep 替代，覆盖读码/查引用场景）
@@ -1791,6 +1852,59 @@ export async function buildIdeToolSet(
           }
           return path.resolve(workspaceRoot, trimmed);
         };
+        // info terminal 审批门（规则引擎两级判定 + ask 交互确认；agentId 任务作用域带超时兜底）
+        const gateTerminal = async (
+          label: string,
+          decisionCommand: string | undefined,
+          failText: string,
+        ): Promise<string | null> => {
+          if (!interaction) {
+            return `error: terminal ${label} requires an interactive session`;
+          }
+          const gate = resolveToolGateDecision(
+            interaction,
+            'terminal',
+            decisionCommand !== undefined ? { command: decisionCommand } : {},
+          );
+          if (gate.action !== 'ask') {
+            return gate.action === 'pass'
+              ? null
+              : `error: ${gate.reason ?? failText}`;
+          }
+          const approved = await waitToolApproval({
+            threadId: interaction.threadId,
+            signal: interaction.signal,
+            emit: (req) =>
+              pushIdeChatEvent(interaction.yunaWinId, {
+                type: 'tool_approval_request',
+                threadId: interaction.threadId,
+                ...(interaction.agentId
+                  ? { agentId: interaction.agentId }
+                  : {}),
+                ...req,
+              }),
+            toolName: 'terminal',
+            command:
+              decisionCommand !== undefined
+                ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
+                : `terminal ${label}`,
+            // info agentId 作用域（团队/子任务）启用超时兜底，防止无人响应永久挂起
+            ...(interaction.agentId
+              ? {
+                  options: {
+                    timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                    onTimeout: () =>
+                      pushIdeChatEvent(interaction.yunaWinId, {
+                        type: 'approval_timeout',
+                        threadId: interaction.threadId,
+                        agentId: interaction.agentId,
+                      }),
+                  },
+                }
+              : {}),
+          });
+          return approved ? null : `error: ${failText}`;
+        };
         try {
           switch (input.action) {
             case 'list_profiles': {
@@ -1798,27 +1912,14 @@ export async function buildIdeToolSet(
               return JSON.stringify(profiles, null, 2);
             }
             case 'open': {
-              // info 会话创建可交互执行命令，挂审批门（无交互上下文时诚实失败）
-              if (!interaction) {
-                return 'error: terminal open requires an interactive session';
-              }
-              const approved = await waitToolApproval({
-                threadId: interaction.threadId,
-                signal: interaction.signal,
-                emit: (req) =>
-                  pushIdeChatEvent(interaction.yunaWinId, {
-                    type: 'tool_approval_request',
-                    threadId: interaction.threadId,
-                    ...(interaction.agentId
-                      ? { agentId: interaction.agentId }
-                      : {}),
-                    ...req,
-                  }),
-                toolName: 'terminal',
-                command: `terminal open${input.profile_id ? ` (profile: ${input.profile_id})` : ''}`,
-              });
-              if (!approved) {
-                return 'error: 用户未批准此次终端会话创建。';
+              // info 会话创建可交互执行命令，挂审批门（规则未放行时恒确认；无交互上下文时诚实失败）
+              const gateError = await gateTerminal(
+                'open',
+                undefined,
+                '用户未批准此次终端会话创建。',
+              );
+              if (gateError) {
+                return gateError;
               }
               let createOpts: Parameters<typeof svc.createTerminalSession>[0];
               let profileMeta: unknown = null;
@@ -1872,27 +1973,14 @@ export async function buildIdeToolSet(
               if (!data) {
                 return 'error: data is required (include \\r or \\n to submit)';
               }
-              // info 写入即向 pty 提交按键（可能执行命令），挂审批门
-              if (!interaction) {
-                return 'error: terminal write requires an interactive session';
-              }
-              const approved = await waitToolApproval({
-                threadId: interaction.threadId,
-                signal: interaction.signal,
-                emit: (req) =>
-                  pushIdeChatEvent(interaction.yunaWinId, {
-                    type: 'tool_approval_request',
-                    threadId: interaction.threadId,
-                    ...(interaction.agentId
-                      ? { agentId: interaction.agentId }
-                      : {}),
-                    ...req,
-                  }),
-                toolName: 'terminal',
-                command: `terminal write → ${id}: ${data.slice(0, 200)}`,
-              });
-              if (!approved) {
-                return 'error: 用户未批准此次终端写入。';
+              // info 写入即向 pty 提交按键（可能执行命令），挂审批门（规则未放行时恒确认）
+              const writeGateError = await gateTerminal(
+                'write',
+                data,
+                '用户未批准此次终端写入。',
+              );
+              if (writeGateError) {
+                return writeGateError;
               }
               return svc.writeTerminalSession(id, data)
                 ? 'ok'
@@ -1943,26 +2031,13 @@ export async function buildIdeToolSet(
                   'or use list_profiles + open + write/read for a persistent interactive session.'
                 );
               }
-              if (!interaction) {
-                return 'error: terminal run requires an interactive session';
-              }
-              const approved = await waitToolApproval({
-                threadId: interaction.threadId,
-                signal: interaction.signal,
-                emit: (req) =>
-                  pushIdeChatEvent(interaction.yunaWinId, {
-                    type: 'tool_approval_request',
-                    threadId: interaction.threadId,
-                    ...(interaction.agentId
-                      ? { agentId: interaction.agentId }
-                      : {}),
-                    ...req,
-                  }),
-                toolName: 'terminal',
-                command: `terminal run: ${command}`,
-              });
-              if (!approved) {
-                return 'error: 用户未批准此次命令执行。';
+              const runGateError = await gateTerminal(
+                'run',
+                command,
+                '用户未批准此次命令执行。',
+              );
+              if (runGateError) {
+                return runGateError;
               }
               if (input.run_in_background) {
                 const info = svc.startOneShotCommandSession({
@@ -2003,26 +2078,13 @@ export async function buildIdeToolSet(
               if ('error' in resolved) {
                 return `error: ${resolved.error}`;
               }
-              if (!interaction) {
-                return 'error: terminal exec requires an interactive session';
-              }
-              const approved = await waitToolApproval({
-                threadId: interaction.threadId,
-                signal: interaction.signal,
-                emit: (req) =>
-                  pushIdeChatEvent(interaction.yunaWinId, {
-                    type: 'tool_approval_request',
-                    threadId: interaction.threadId,
-                    ...(interaction.agentId
-                      ? { agentId: interaction.agentId }
-                      : {}),
-                    ...req,
-                  }),
-                toolName: 'terminal',
-                command: `terminal exec [${resolved.profile.name}]: ${command}`,
-              });
-              if (!approved) {
-                return 'error: 用户未批准此次命令执行。';
+              const execGateError = await gateTerminal(
+                'exec',
+                command,
+                '用户未批准此次命令执行。',
+              );
+              if (execGateError) {
+                return execGateError;
               }
               if (input.run_in_background) {
                 const info = svc.createTerminalSession({

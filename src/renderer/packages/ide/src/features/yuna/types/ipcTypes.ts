@@ -189,6 +189,8 @@ type ChatStreamPayloadCore =
 			expertId: string;
 			success: boolean;
 			result: string;
+			/** 状态覆盖（revision 等非完成/失败终态直达；缺省按 success 映射） */
+			status?: 'pending' | 'in_progress' | 'completed' | 'failed' | 'revision';
 	  }
 	| {
 			threadId: string;

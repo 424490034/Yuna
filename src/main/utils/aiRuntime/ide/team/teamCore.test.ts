@@ -93,6 +93,14 @@ describe('computeReadyTasks', () => {
     expect(computeReadyTasks(tasks)).toEqual([]);
   });
 
+  it('依赖 revision（升级兜底终态）视同已满足，下游任务就绪', () => {
+    const tasks = [
+      makeTask({ id: 'a', status: 'revision' }),
+      makeTask({ id: 'b', dependencies: ['a'] }),
+    ];
+    expect(computeReadyTasks(tasks).map((t) => t.id)).toEqual(['b']);
+  });
+
   it('in_progress/completed 任务不重复就绪', () => {
     const tasks = [
       makeTask({ id: 'a', status: 'in_progress' }),

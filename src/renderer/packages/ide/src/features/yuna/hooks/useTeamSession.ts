@@ -729,7 +729,8 @@ export function useTeamSession() {
 					const task = session.tasks.find((candidate) => candidate.id === payload.taskId);
 					if (task) {
 						const normalizedResult = normalizeTeamSummary(payload.result);
-						task.status = payload.success ? 'completed' : 'failed';
+						// info 状态覆盖优先（revision 等终态直达）；缺省按 success 映射
+						task.status = payload.status ?? (payload.success ? 'completed' : 'failed');
 						task.result = normalizedResult;
 						if (normalizedResult) {
 							task.logs = clampLogs(task.logs, normalizedResult);
