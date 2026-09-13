@@ -13,7 +13,7 @@ export const THREAD_TITLE_SYSTEM_PROMPT =
   `不超过 ${THREAD_TITLE_MAX_CHARS} 字，概括核心任务或主题，` +
   '不要标点符号结尾，不要引号，不要前缀（如「关于」「标题：」）。只输出标题本身。';
 
-/** 从模型返回文本解析标题（剥代码围栏/引号/前缀，取首行，截断兜底） */
+/** 从模型返回文本解析标题（JSON 形态兜底 + 剥代码围栏/引号/前缀，取首行，截断兜底） */
 export function parseGeneratedThreadTitle(raw: string): string | null {
   let text = String(raw ?? '').trim();
   if (!text) {
@@ -23,6 +23,18 @@ export function parseGeneratedThreadTitle(raw: string): string | null {
   const fenced = /```(?:\w*)\n([\s\S]*?)```/.exec(text);
   if (fenced) {
     text = fenced[1].trim();
+  }
+  // info JSON 形态兜底（对齐 Async threadTitle：模型输出 {"title": "..."} 时解析 title 字段）
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(text) as { title?: unknown };
+      const jsonTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+      if (jsonTitle) {
+        text = jsonTitle;
+      }
+    } catch {
+      /* 非 JSON 透传走行解析 */
+    }
   }
   // info 取首个非空行
   const firstLine = text

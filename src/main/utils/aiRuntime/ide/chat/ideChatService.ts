@@ -941,6 +941,10 @@ interface IdeLlmProviderSnapshot {
   baseURL?: string;
   /** 存量迁移标记：迁移目标平台账户 id（由 yunaProviderMigration 写入） */
   migratedToAccountId?: string;
+  /** codex OAuth 凭证（providerOauthRpc 登录后写入；请求期路由 Codex 后端用） */
+  codexAuth?: unknown;
+  /** claude/antigravity OAuth 凭证（providerOauthRpc 登录后写入；请求期形态适配用） */
+  oauthAuth?: unknown;
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 对齐） */
@@ -3252,12 +3256,59 @@ export async function buildIdeToolSet(
             'closeTab',
           ])
           .describe('Browser command'),
-        url: z.string().optional().describe('Target URL for navigate'),
+        url: z
+          .string()
+          .optional()
+          .describe(
+            'For navigate: URL or plain search text (plain text opens as a Bing search)',
+          ),
+        new_tab: z
+          .boolean()
+          .optional()
+          .describe(
+            'For navigate: open in a new tab instead of the active tab',
+          ),
+        tab_id: z
+          .string()
+          .optional()
+          .describe(
+            'Target tab id (getState lists tabs). Defaults to the active tab.',
+          ),
         selector: z
           .string()
           .optional()
-          .describe('CSS selector for clickElement/inputText/waitForSelector'),
+          .describe(
+            'CSS selector for clickElement/inputText/waitForSelector/readPage',
+          ),
         text: z.string().optional().describe('Text to type for inputText'),
+        press_enter: z
+          .boolean()
+          .optional()
+          .describe('For inputText: press Enter after typing to submit'),
+        include_html: z
+          .boolean()
+          .optional()
+          .describe('For readPage: include raw HTML of the matched element'),
+        max_chars: z
+          .number()
+          .optional()
+          .describe('For readPage: max characters of extracted text'),
+        wait_for_load: z
+          .boolean()
+          .optional()
+          .describe(
+            'Wait for page load to settle before acting (default true)',
+          ),
+        visible: z
+          .boolean()
+          .optional()
+          .describe('For waitForSelector: require the element to be visible'),
+        file_path: z
+          .string()
+          .optional()
+          .describe(
+            'For screenshotPage: workspace-relative save path (.png). Defaults to .yuna/browser-captures/<ts>.png',
+          ),
         timeoutMs: z
           .number()
           .optional()
@@ -3316,8 +3367,16 @@ export async function buildIdeToolSet(
           | 'setConfig'
           | 'resetConfig';
         url?: string;
+        new_tab?: boolean;
+        tab_id?: string;
         selector?: string;
         text?: string;
+        press_enter?: boolean;
+        include_html?: boolean;
+        max_chars?: number;
+        wait_for_load?: boolean;
+        visible?: boolean;
+        file_path?: string;
         timeoutMs?: number;
         userAgent?: string;
         acceptLanguage?: string;
@@ -3342,7 +3401,7 @@ export async function buildIdeToolSet(
               const payload = await readYunaBrowserConfigPayload(hostKey);
               return JSON.stringify(payload, null, 2);
             }
-            // info 读取浏览器运行态（当前活动标签页 url/title；渲染层经回执通道返回）
+            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；渲染层经回执通道返回）
             case 'getState': {
               const state = await awaitBrowserCommandResult(
                 hostKey,
@@ -3350,13 +3409,21 @@ export async function buildIdeToolSet(
                 clampCommandTimeout(input.timeoutMs ?? 20_000),
               );
               if (!state.ok) {
-                return `error: ${state.error ?? 'browser state unavailable'}`;
+                const errText = state.error ?? 'browser state unavailable';
+                return errText === 'browser-window-not-open'
+                  ? 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.'
+                  : `error: ${errText}`;
               }
-              return JSON.stringify(
-                { activeTab: state.result ?? null },
-                null,
-                2,
-              );
+              // info 渲染层回执已含 {activeTab, tabs} 形状；缺失时兼容裸标签页对象
+              const rawResult = state.result;
+              if (
+                rawResult &&
+                typeof rawResult === 'object' &&
+                'activeTab' in rawResult
+              ) {
+                return JSON.stringify(rawResult, null, 2);
+              }
+              return JSON.stringify({ activeTab: rawResult ?? null }, null, 2);
             }
             // info 增量更新浏览器配置并持久化（UA/语言/请求头/代理/指纹；非法行/缺代理规则时诚实失败）
             case 'setConfig': {
@@ -3428,21 +3495,153 @@ export async function buildIdeToolSet(
               );
             }
             default: {
-              // info 命令型 action：派发到浏览器窗口渲染层并等待回执
+              // info 命令型 action：按 Async toolExecutor 语义逐 action 派发对应字段并等待回执
+              if (input.action === 'navigate') {
+                // info navigate 对齐 Async：target 字段（纯文本由渲染层归一为 Bing 搜索）+ newTab；
+                // info 渲染层导航无回执语义，按 Async fire-and-forget 派发（避免假超时）
+                const sent = dispatchBrowserControl(hostKey, {
+                  type: 'navigate',
+                  target: input.url ?? '',
+                  ...(input.new_tab ? { newTab: true } : {}),
+                });
+                return sent
+                  ? 'Navigation dispatched.'
+                  : 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.';
+              }
+              // info 其余命令按 action 组装对应字段（对齐渲染层 BrowserControlPayload 契约）
+              const command: Record<string, unknown> = { type: input.action };
+              if (input.tab_id) {
+                command.tabId = input.tab_id;
+              }
+              if (input.selector) {
+                command.selector = input.selector;
+              }
+              if (input.action === 'inputText') {
+                command.text = input.text ?? '';
+                if (input.press_enter) {
+                  command.pressEnter = true;
+                }
+              }
+              if (input.action === 'readPage') {
+                if (input.include_html !== undefined) {
+                  command.includeHtml = input.include_html;
+                }
+                if (input.max_chars !== undefined) {
+                  command.maxChars = input.max_chars;
+                }
+              }
+              if (
+                input.action === 'waitForSelector' &&
+                input.visible !== undefined
+              ) {
+                command.visible = input.visible;
+              }
+              if (
+                input.action === 'readPage' ||
+                input.action === 'screenshotPage' ||
+                input.action === 'clickElement' ||
+                input.action === 'inputText' ||
+                input.action === 'waitForSelector'
+              ) {
+                if (input.wait_for_load !== undefined) {
+                  command.waitForLoad = input.wait_for_load;
+                }
+              }
               const result = await awaitBrowserCommandResult(
                 hostKey,
-                {
-                  type: input.action,
-                  ...(input.url ? { url: input.url } : {}),
-                  ...(input.selector ? { selector: input.selector } : {}),
-                  ...(input.text ? { text: input.text } : {}),
-                },
+                command as Omit<YunaBrowserControlCommand, 'commandId'>,
                 clampCommandTimeout(input.timeoutMs ?? 20_000),
               );
               if (!result.ok) {
-                return `error: ${result.error ?? 'browser command failed'}`;
+                const errText = result.error ?? 'browser command failed';
+                return errText === 'browser-window-not-open'
+                  ? 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.'
+                  : `error: ${errText}`;
               }
               const payload = result.result;
+              // info 截图落盘（对齐 Async toolExecutor）：dataUrl 写盘为 PNG，仅回路径元数据防 base64 灌入上下文
+              if (
+                input.action === 'screenshotPage' &&
+                payload &&
+                typeof payload === 'object'
+              ) {
+                const shot = payload as {
+                  dataUrl?: unknown;
+                  url?: unknown;
+                  title?: unknown;
+                  width?: unknown;
+                  height?: unknown;
+                };
+                if (
+                  typeof shot.dataUrl === 'string' &&
+                  shot.dataUrl.startsWith('data:image/png;base64,')
+                ) {
+                  try {
+                    const base64 = shot.dataUrl.slice(
+                      'data:image/png;base64,'.length,
+                    );
+                    const buf = Buffer.from(base64, 'base64');
+                    // info 保存位置：file_path（工作区内）优先，缺省 <ws>/.yuna/browser-captures/（无工作区回退 userData）
+                    let targetAbs: string | null = null;
+                    let relPath: string | null = null;
+                    const requested = (input.file_path ?? '').trim();
+                    if (requested && workspaceRoot) {
+                      const rel = path.relative(
+                        path.resolve(workspaceRoot),
+                        path.resolve(workspaceRoot, requested),
+                      );
+                      if (
+                        rel &&
+                        !rel.startsWith('..') &&
+                        !path.isAbsolute(rel)
+                      ) {
+                        targetAbs = path.resolve(workspaceRoot, requested);
+                        relPath = rel.replace(/\\/g, '/');
+                      }
+                    }
+                    if (!targetAbs) {
+                      const dir = workspaceRoot
+                        ? path.join(workspaceRoot, '.yuna', 'browser-captures')
+                        : path.join(
+                            app.getPath('userData'),
+                            'browser-captures',
+                          );
+                      const name = `browser-${Date.now()}.png`;
+                      targetAbs = path.join(dir, name);
+                      relPath = workspaceRoot
+                        ? `.yuna/browser-captures/${name}`
+                        : null;
+                    }
+                    await fs.mkdir(path.dirname(targetAbs), {
+                      recursive: true,
+                    });
+                    await fs.writeFile(targetAbs, buf);
+                    return JSON.stringify(
+                      {
+                        path: targetAbs,
+                        ...(relPath ? { relPath } : {}),
+                        sizeBytes: buf.byteLength,
+                        ...(typeof shot.url === 'string'
+                          ? { url: shot.url }
+                          : {}),
+                        ...(typeof shot.title === 'string'
+                          ? { title: shot.title }
+                          : {}),
+                        ...(typeof shot.width === 'number'
+                          ? { width: shot.width }
+                          : {}),
+                        ...(typeof shot.height === 'number'
+                          ? { height: shot.height }
+                          : {}),
+                      },
+                      null,
+                      2,
+                    );
+                  } catch (err) {
+                    return `error: screenshot save failed: ${err instanceof Error ? err.message : String(err)}`;
+                  }
+                }
+              }
               if (typeof payload === 'string') {
                 return payload;
               }
@@ -5691,7 +5890,55 @@ export function resolveIdeModelRuntimeConfig(
         ? ('google-gemini' as const)
         : ('openai-completions' as const);
 
-  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 off）
+  // info OAuth provider 请求形态路由（对齐 Async 请求期适配语义）：
+  // info codex → openai-responses 协议 + ChatGPT codex 后端（Bearer + Codex 客户端标识头）；
+  // info claude/antigravity → 保留原协议，oauthAuth 透传 modelFactory 做请求形态适配
+  const oauthRecord =
+    provider.codexAuth && typeof provider.codexAuth === 'object'
+      ? ({
+          provider: 'codex',
+          ...(provider.codexAuth as Record<string, unknown>),
+        } as Record<string, unknown>)
+      : provider.oauthAuth && typeof provider.oauthAuth === 'object'
+        ? (provider.oauthAuth as Record<string, unknown>)
+        : null;
+  const oauthKind = String(oauthRecord?.provider ?? '');
+  const oauthAccessToken = String(oauthRecord?.accessToken ?? '').trim();
+  const oauthConfig: AIAssistantRuntimeConfig['oauthAuth'] | undefined =
+    oauthRecord && oauthAccessToken
+      ? {
+          provider: oauthKind as 'claude' | 'codex' | 'antigravity',
+          accessToken: oauthAccessToken,
+          ...(typeof oauthRecord.accountId === 'string' && oauthRecord.accountId
+            ? { accountId: oauthRecord.accountId }
+            : {}),
+          ...(typeof oauthRecord.projectId === 'string' && oauthRecord.projectId
+            ? { projectId: oauthRecord.projectId }
+            : {}),
+        }
+      : undefined;
+  // info codex OAuth 走 Responses 协议 + ChatGPT codex 后端（对齐 Async CODEX_BASE_URL + buildCodexOAuthHeaders）
+  const isCodexOauth = oauthConfig?.provider === 'codex';
+  // info claude/antigravity OAuth 官方端点缺省（vendorId=custom 的回退链不适合 OAuth 端点）
+  const oauthBaseUrl =
+    oauthConfig?.provider === 'claude'
+      ? 'https://api.anthropic.com/v1'
+      : oauthConfig?.provider === 'antigravity'
+        ? 'https://cloudcode-pa.googleapis.com'
+        : undefined;
+  const oauthHeaders: Record<string, string> | undefined = isCodexOauth
+    ? {
+        // info Codex 客户端标识（对齐 Async buildCodexOAuthHeaders：Originator/UA/账户 id）
+        Originator: 'codex-tui',
+        'User-Agent':
+          'codex-tui/0.118.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (codex-tui; 0.118.0)',
+        ...(typeof oauthRecord?.accountId === 'string' && oauthRecord.accountId
+          ? { 'Chatgpt-Account-Id': oauthRecord.accountId }
+          : {}),
+      }
+    : undefined;
+
+  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 medium 对齐 Async）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
 
   return {
@@ -5701,22 +5948,28 @@ export function resolveIdeModelRuntimeConfig(
       accountId: entry.id,
       modelId: requestName,
       modelRef: `${provider.id}/${requestName}`,
-      baseUrl: (provider.baseURL ?? '').trim(),
+      baseUrl: isCodexOauth
+        ? 'https://chatgpt.com/backend-api/codex'
+        : (provider.baseURL ?? '').trim() || oauthBaseUrl || '',
       apiKey,
-      apiProtocol,
+      apiProtocol: isCodexOauth ? ('openai-responses' as const) : apiProtocol,
       vendorId: 'custom',
+      ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
+      ...(oauthHeaders ? { headers: oauthHeaders } : {}),
     },
     maxOutputTokens:
+      // info 输出上限钳制（对齐 Async clampMaxOutputTokens 与平台分支同语义：
+      // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
-        ? entry.maxOutputTokens
-        : undefined,
+        ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
+        : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
     // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
     contextWindowTokens:
       typeof entry.contextWindowTokens === 'number' &&
       entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
-    // info 档位收窄（非法/未配置回退 off，与渲染层 UI 展示语义一致）
+    // info 档位收窄（非法/未配置回退缺省 medium，对齐 Async resolveThinkingLevelForSelection）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }

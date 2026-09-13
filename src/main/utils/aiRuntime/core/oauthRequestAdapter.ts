@@ -1,0 +1,171 @@
+/**
+ * oauthRequestAdapter — OAuth 请求形态适配 fetch 工厂（洋葱圈 Core 层）
+ *
+ * IDE 登录链路落库的 OAuth provider 请求形态与标准 API Key 不同：
+ * - claude：Bearer 鉴权（禁 x-api-key）+ OAuth beta 标志 + ?beta=true 查询参数 +
+ *   metadata.user_id 伪装（对齐 Async ClaudeCodeOAuthAnthropicClient 请求形态；账单 cloak 不移植）
+ * - antigravity：标准 Gemini 请求重包装为 Cloud Code Assist 信封协议
+ *   （v1internal:streamGenerateContent + {model,project,request} 信封，对齐 Async antigravityAdapter）
+ *
+ * 响应侧：cloudcode 返回标准 Gemini SSE 分块、Anthropic OAuth 返回标准 messages SSE，
+ * 对 AI SDK 透传即可，无需改写。
+ */
+
+import { randomUUID, randomBytes } from 'node:crypto';
+
+/** claude OAuth 访问令牌特征（对齐 Async isClaudeOAuthAccessToken） */
+export function isClaudeOAuthAccessToken(token: string | undefined | null): boolean {
+  return String(token ?? '').includes('sk-ant-oat');
+}
+
+/** claude OAuth 必需的 beta 标志（OAuth 鉴权 + Claude Code 客户端标识） */
+const CLAUDE_OAUTH_BETA_FLAGS = 'claude-code-20250219,oauth-2025-04-20';
+
+/** metadata.user_id 伪装形状（对齐 Async generateClaudeCodeUserId：user_<64hex>_account_<uuid>_session_<uuid>） */
+function generateClaudeCodeUserId(): string {
+  return `user_${randomBytes(32).toString('hex')}_account_${randomUUID()}_session_${randomUUID()}`;
+}
+
+/**
+ * claude OAuth 请求 fetch 适配：
+ * 1. URL 追加 beta=true 查询参数（OAuth 端点要求）；
+ * 2. 移除 x-api-key，改为 Authorization Bearer；
+ * 3. 合并 OAuth beta 标志到 anthropic-beta；
+ * 4. body 注入 metadata.user_id（缺省时伪装生成）。
+ */
+export function createClaudeOAuthFetch(
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  return (async (
+    input: string | URL | globalThis.Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    // info 追加 beta=true 查询参数（幂等）
+    const targetUrl = url.includes('beta=true') ? url : `${url}${url.includes('?') ? '&' : '?'}beta=true`;
+    const headers = new Headers(init?.headers ?? undefined);
+    // info Bearer 鉴权替代 x-api-key（OAuth 端点不接受 x-api-key 携带 OAuth token）
+    const authHeader = headers.get('authorization') ?? '';
+    const bearer = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader
+      : `Bearer ${headers.get('x-api-key') ?? ''}`;
+    headers.delete('x-api-key');
+    headers.set('authorization', bearer);
+    // info 合并 OAuth beta 标志（保留 SDK 侧已有的模型相关 flags）
+    const existingBeta = headers.get('anthropic-beta') ?? '';
+    const flagSet = new Set(
+      `${existingBeta},${CLAUDE_OAUTH_BETA_FLAGS}`
+        .split(',')
+        .map((f) => f.trim())
+        .filter(Boolean),
+    );
+    headers.set('anthropic-beta', [...flagSet].join(','));
+    // info body 注入 metadata.user_id（缺省伪装；计费归因用，缺省不影响鉴权）
+    let body = typeof init?.body === 'string' ? init.body : undefined;
+    if (body && body.trim().startsWith('{')) {
+      try {
+        const payload = JSON.parse(body) as {
+          metadata?: { user_id?: unknown };
+        };
+        const userId = payload.metadata?.user_id;
+        if (typeof userId !== 'string' || userId.length === 0) {
+          payload.metadata = { ...(payload.metadata ?? {}), user_id: generateClaudeCodeUserId() };
+          body = JSON.stringify(payload);
+        }
+      } catch {
+        /* body 非法 JSON 时透传（由服务端报错） */
+      }
+    }
+    const nextInit: RequestInit = {
+      ...init,
+      headers,
+      ...(body !== undefined ? { body } : {}),
+    };
+    return baseFetch(targetUrl, nextInit);
+  }) as unknown as typeof fetch;
+}
+
+/** antigravity Cloud Code Assist 常量（对齐 Async antigravityAdapter / providerIdentitySettings） */
+const ANTIGRAVITY_BASE_URL = 'https://cloudcode-pa.googleapis.com';
+const ANTIGRAVITY_USER_AGENT = 'antigravity/1.21.9 darwin/arm64';
+
+/**
+ * 从标准 Gemini 请求 URL 解析目标操作（:streamGenerateContent / :generateContent）
+ */
+function antigravityTargetPath(urlPath: string): string | null {
+  if (urlPath.includes(':streamGenerateContent')) {
+    return '/v1internal:streamGenerateContent?alt=sse';
+  }
+  if (urlPath.includes(':generateContent')) {
+    return '/v1internal:generateContent';
+  }
+  return null;
+}
+
+/**
+ * antigravity OAuth 请求 fetch 适配：标准 Gemini wire 请求重包装为 Cloud Code Assist 信封。
+ * AI SDK google provider 构建标准 Gemini body（contents/generationConfig/systemInstruction/tools），
+ * 本适配改写 URL 到 v1internal 端点并把 body 装入 {model, project, request} 信封；
+ * 响应为标准 Gemini SSE 分块，对 AI SDK 透传。
+ */
+export function createAntigravityOAuthFetch(params: {
+  modelId: string;
+  projectId: string;
+  accessToken: string;
+  baseFetch?: typeof fetch;
+}): typeof fetch {
+  const { modelId, projectId, accessToken, baseFetch = fetch } = params;
+  return (async (
+    input: string | URL | globalThis.Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const parsed = new URL(url);
+    const targetPath = antigravityTargetPath(parsed.pathname);
+    if (!targetPath) {
+      // info 非 Gemini 生成端点（如模型发现）原样透传
+      return baseFetch(input, init);
+    }
+    const targetUrl = `${ANTIGRAVITY_BASE_URL}${targetPath}`;
+    // info 标准 Gemini body → Cloud Code Assist 信封（对齐 Async streamAntigravityOAuth body 形状）
+    let envelope: Record<string, unknown> = {};
+    try {
+      const rawBody = typeof init?.body === 'string' ? init.body : '';
+      const geminiBody = rawBody
+        ? (JSON.parse(rawBody) as Record<string, unknown>)
+        : {};
+      const request: Record<string, unknown> = {
+        contents: geminiBody.contents ?? [],
+        generationConfig: geminiBody.generationConfig ?? {},
+        sessionId: randomUUID(),
+        // info 工具定义与安全设置透传进 request（后端不支持时静默忽略，不影响鉴权）
+        ...(Array.isArray(geminiBody.tools) ? { tools: geminiBody.tools } : {}),
+        ...(geminiBody.toolConfig ? { toolConfig: geminiBody.toolConfig } : {}),
+        ...(geminiBody.systemInstruction
+          ? { systemInstruction: geminiBody.systemInstruction }
+          : {}),
+      };
+      envelope = {
+        model: modelId,
+        userAgent: 'antigravity',
+        requestType: modelId.includes('image') ? 'image_gen' : 'agent',
+        project: projectId,
+        requestId: `agent-${randomUUID()}`,
+        request,
+      };
+    } catch {
+      /* body 解析失败时发空信封（由服务端报错） */
+    }
+    const headers = new Headers(init?.headers ?? undefined);
+    // info Google SDK 的 x-goog-api-key 换为 OAuth Bearer
+    headers.delete('x-goog-api-key');
+    headers.set('authorization', `Bearer ${accessToken}`);
+    headers.set('content-type', 'application/json');
+    headers.set('user-agent', ANTIGRAVITY_USER_AGENT);
+    return baseFetch(targetUrl, {
+      ...init,
+      headers,
+      body: JSON.stringify(envelope),
+    });
+  }) as unknown as typeof fetch;
+}

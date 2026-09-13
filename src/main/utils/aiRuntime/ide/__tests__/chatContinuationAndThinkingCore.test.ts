@@ -44,10 +44,10 @@ describe('chatContinuationCore max_tokens 截断续写纯核心', () => {
 });
 
 describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
-  it('coerceIdeThinkingLevel 非法值回退 off（对齐 Async thinkingLevel 缺省）', () => {
-    expect(coerceIdeThinkingLevel(undefined)).toBe('off');
-    expect(coerceIdeThinkingLevel('bogus')).toBe('off');
-    expect(coerceIdeThinkingLevel(42)).toBe('off');
+  it('coerceIdeThinkingLevel 非法值回退 medium（对齐 Async resolveThinkingLevelForSelection 缺省）', () => {
+    expect(coerceIdeThinkingLevel(undefined)).toBe('medium');
+    expect(coerceIdeThinkingLevel('bogus')).toBe('medium');
+    expect(coerceIdeThinkingLevel(42)).toBe('medium');
     expect(coerceIdeThinkingLevel('off')).toBe('off');
     expect(coerceIdeThinkingLevel('max')).toBe('max');
   });

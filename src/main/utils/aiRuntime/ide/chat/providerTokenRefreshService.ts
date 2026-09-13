@@ -16,6 +16,7 @@ import {
   refreshCodexToken,
   type ProviderTokenRefreshResult,
 } from './providerTokenRefreshCore';
+import { fetchAntigravityProjectId } from '../../../nodeServer/server/ideAsync/antigravityOauth';
 
 /** provider 的 codexAuth 宽松形状 */
 interface CodexAuthLike {
@@ -56,6 +57,58 @@ interface SettingsSnapshot {
 interface ModelEntryRecord {
   id?: unknown;
   providerId?: unknown;
+}
+
+/** OAuth 通道类型 */
+type OauthKind = 'codex' | 'claude' | 'antigravity';
+
+/** 过期判定提前量分级（对齐 Async refreshLeadMs：codex 5 天 / claude 4 小时 / antigravity 5 分钟） */
+const TOKEN_REFRESH_LEAD_MS: Record<OauthKind, number> = {
+  codex: 5 * 24 * 60 * 60 * 1000,
+  claude: 4 * 60 * 60 * 1000,
+  antigravity: 300_000,
+};
+
+/** 解析 JWT payload claims（刷新后派生字段回写数据源；失败返回 null） */
+function decodeJwtClaims(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      return null;
+    }
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** 从 codex id_token/access_token claims 提取账户派生字段（对齐 Async 刷新后重取语义） */
+function extractCodexClaims(
+  idToken: string,
+  accessToken: string,
+): { accountId?: string; planType?: string; email?: string } {
+  const claims =
+    decodeJwtClaims(idToken) ?? decodeJwtClaims(accessToken);
+  if (!claims) {
+    return {};
+  }
+  // info codex 把账户 claim 放在 https://api.openai.com/auth 路径下
+  const auth = (claims['https://api.openai.com/auth'] ?? {}) as Record<string, unknown>;
+  const accountId = typeof auth.chatgpt_account_id === 'string' ? auth.chatgpt_account_id : undefined;
+  const planType = typeof auth.chatgpt_plan_type === 'string' ? auth.chatgpt_plan_type : undefined;
+  const email =
+    typeof claims.email === 'string'
+      ? claims.email
+      : typeof auth.chatgpt_account_email === 'string'
+        ? auth.chatgpt_account_email
+        : undefined;
+  return {
+    ...(accountId ? { accountId } : {}),
+    ...(planType ? { planType } : {}),
+    ...(email ? { email } : {}),
+  };
 }
 
 /** IDE 设置存储（与 ideChatService/settingsRpc 同一文件；conf 文件监视保持跨实例可见） */
@@ -101,7 +154,7 @@ function resolveTargetProvider(
 /** 提取待刷新凭证（无 OAuth 凭证/无 refresh token 返回 null） */
 function extractRefreshTarget(
   provider: ProviderRecord,
-): { kind: 'codex' | 'claude' | 'antigravity'; refreshToken: string; expiresAt: unknown } | null {
+): { kind: OauthKind; refreshToken: string; expiresAt: unknown } | null {
   const codex = provider.codexAuth;
   if (
     codex &&
@@ -127,7 +180,7 @@ function extractRefreshTarget(
 
 /** 按通道分发刷新调用 */
 async function dispatchRefresh(
-  kind: 'codex' | 'claude' | 'antigravity',
+  kind: OauthKind,
   refreshToken: string,
 ): Promise<ProviderTokenRefreshResult> {
   if (kind === 'codex') {
@@ -139,10 +192,24 @@ async function dispatchRefresh(
   return refreshAntigravityToken(refreshToken);
 }
 
-/** 刷新并写回 store（RMW；同 provider 单点更新） */
-async function refreshAndPersist(providerId: string, kind: 'codex' | 'claude' | 'antigravity', refreshToken: string): Promise<void> {
+/** 刷新并写回 store（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */
+async function refreshAndPersist(providerId: string, kind: OauthKind, refreshToken: string): Promise<void> {
   const result = await dispatchRefresh(kind, refreshToken);
   const now = Date.now();
+  // info 派生字段重解析（对齐 Async 刷新后重取语义）：codex 从新 id_token/access_token claims 取账户/档位；
+  // info antigravity 重取 projectId（project 漂移/缺失时自愈）
+  let codexDerived: { accountId?: string; planType?: string; email?: string } = {};
+  if (kind === 'codex') {
+    codexDerived = extractCodexClaims(result.idToken ?? '', result.accessToken);
+  }
+  let antigravityProjectId: string | undefined;
+  if (kind === 'antigravity') {
+    try {
+      antigravityProjectId = await fetchAntigravityProjectId(result.accessToken);
+    } catch {
+      /* project 重取失败不阻断写回（沿用旧 project） */
+    }
+  }
   const snapshot = readSnapshot();
   const providers = Array.isArray(snapshot.models?.providers)
     ? (snapshot.models.providers as ProviderRecord[])
@@ -161,6 +228,10 @@ async function refreshAndPersist(providerId: string, kind: 'codex' | 'claude' | 
       expiresAt: result.expiresAtMs,
       lastRefreshAt: now,
       ...(result.idToken ? { idToken: result.idToken } : {}),
+      // info 派生字段仅在有值时覆盖（claims 缺失时保留旧值）
+      ...(codexDerived.accountId ? { accountId: codexDerived.accountId } : {}),
+      ...(codexDerived.planType ? { planType: codexDerived.planType } : {}),
+      ...(codexDerived.email ? { email: codexDerived.email } : {}),
     };
   } else if (kind !== 'codex' && provider.oauthAuth && typeof provider.oauthAuth === 'object') {
     provider.oauthAuth = {
@@ -169,6 +240,7 @@ async function refreshAndPersist(providerId: string, kind: 'codex' | 'claude' | 
       refreshToken: result.refreshToken ?? refreshToken,
       expiresAt: result.expiresAtMs,
       lastRefreshAt: now,
+      ...(antigravityProjectId ? { projectId: antigravityProjectId } : {}),
     };
   }
   store.set(StoreStorageKey.IdeYunaSettingsStore, snapshot as unknown as Record<string, unknown>);
@@ -187,7 +259,11 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
       return;
     }
     const target = extractRefreshTarget(provider);
-    if (!target || !isTokenExpiring(target.expiresAt, Date.now())) {
+    // info 分通道提前量判定（对齐 Async refreshLeadMs：长有效期 token 提前多天续期，避免临期窗口错过）
+    if (
+      !target ||
+      !isTokenExpiring(target.expiresAt, Date.now(), TOKEN_REFRESH_LEAD_MS[target.kind])
+    ) {
       return;
     }
     // info in-flight 去重：并发轮次共享同一次刷新

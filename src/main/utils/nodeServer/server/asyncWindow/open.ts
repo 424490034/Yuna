@@ -66,9 +66,15 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
           import('../asyncBrowser/session'),
         ]);
         const store = new Store();
-        const config = store.get(
-          StoreStorageKey.YunaBrowserConfigStore,
+        // info per-host 配置优先（AI setConfig 按宿主隔离写），legacy 全局 key 兜底
+        const perHostConfig = store.get(
+          `${StoreStorageKey.YunaBrowserConfigStore}:${hostWinId}`,
         ) as Record<string, unknown> | undefined;
+        const config =
+          perHostConfig ??
+          (store.get(
+            StoreStorageKey.YunaBrowserConfigStore,
+          ) as Record<string, unknown> | undefined);
         await session.applyBrowserSessionConfig(
           config ?? {},
           session.buildBrowserPartition(hostWinId),

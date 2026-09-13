@@ -31,8 +31,8 @@ const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
   'max',
 ];
 
-/** 思考档位缺省值（对齐 Async thinkingLevel：未配置回退 off，不默认开启思考降成本/延迟） */
-export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'off';
+/** 思考档位缺省值（对齐 Async resolveThinkingLevelForSelection：未选择/无记录回退 medium） */
+export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'medium';
 
 /** 档位 → 核心推理力度词表（budget 比例计算用；max 对齐 EFFORT_RATIO.xhigh=0.9 最高档） */
 const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
@@ -51,7 +51,7 @@ const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
     max: 'high',
   };
 
-/** 收窄未知值为合法档位（未配置/非法值回退缺省 off，对齐 Async normalizeThinkingLevel） */
+/** 收窄未知值为合法档位（未配置/非法值回退缺省 medium，对齐 Async resolveThinkingLevelForSelection） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
   return IDE_THINKING_LEVELS.includes(value as IdeThinkingLevel)
     ? (value as IdeThinkingLevel)

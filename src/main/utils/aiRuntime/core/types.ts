@@ -55,6 +55,13 @@ export interface AIAssistantRuntimeConfig {
   vendorId: string;
   // info 自定义请求头
   headers?: Record<string, string>;
+  // info OAuth 凭证（claude/codex/antigravity 登录 provider；存在时请求走 OAuth 形态适配）
+  oauthAuth?: {
+    provider: 'claude' | 'codex' | 'antigravity';
+    accessToken: string;
+    accountId?: string;
+    projectId?: string;
+  };
   // info Provider 兼容上下文
   compatContext?: AiRuntimeProviderCompatContext;
   // info 模型能力（用于参数验证和工具 defer）

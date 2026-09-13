@@ -404,12 +404,16 @@ export async function executePlaywrightTool(
         return jsonResult(call, { ok: true, target: describeLocatorTarget(opts), state: waitState });
       }
       case "evaluate": {
-        // info 直接将表达式字符串交给 Playwright 求值；多语句/await 请包成 IIFE 字符串
+        // info Function 包装（对齐 Async playwrightTool）：天然支持多语句与顶层 await，
+        // 无需要求模型自包 IIFE
         const expression = readStringArg(call.arguments, "expression", "js");
         if (!expression) {
           return errorResult(call, "expression is required for evaluate");
         }
-        const result = await page.evaluate(expression);
+        const fn = new Function(
+          '"use strict"; return (async () => {\n' + expression + "\n})();",
+        );
+        const result = await page.evaluate(fn as () => unknown);
         let serialized: string;
         try {
           serialized = JSON.stringify(result);

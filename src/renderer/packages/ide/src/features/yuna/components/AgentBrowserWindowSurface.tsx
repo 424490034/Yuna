@@ -3509,7 +3509,8 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 			return;
 		}
 		if (command.type === 'getActiveTab') {
-			// info @Browser 引用：返回活动标签页 url/title（无活动 tab 时诚实失败）
+			// info @Browser 引用：返回活动标签页 url/title + 全部标签页摘要（对齐 Async getState tabs 数组，
+			// 模型可感知标签页列表与加载状态；无活动 tab 时诚实失败）
 			const activeId = activeTabIdRef.current;
 			const active = activeId ? tabsRef.current.find((tab) => tab.id === activeId) : null;
 			void notifyBrowserCommandResult(
@@ -3518,7 +3519,17 @@ const AgentRightSidebarBrowserPanel = memo(function AgentRightSidebarBrowserPane
 					? {
 							commandId: command.commandId,
 							ok: true,
-							result: { url: active.currentUrl || active.requestedUrl || '', title: active.pageTitle || '' },
+							result: {
+								activeTab: { url: active.currentUrl || active.requestedUrl || '', title: active.pageTitle || '' },
+								tabs: tabsRef.current.map((tab) => ({
+									id: tab.id,
+									url: tab.currentUrl || tab.requestedUrl || '',
+									title: tab.pageTitle || '',
+									loading: tab.isLoading === true,
+									loadError: tab.loadError ?? null,
+									isActive: tab.id === activeId,
+								})),
+							},
 						}
 					: {
 							commandId: command.commandId,

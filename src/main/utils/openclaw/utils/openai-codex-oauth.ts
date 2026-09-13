@@ -29,6 +29,8 @@ export interface OpenAICodexOAuthCredentials {
   expires: number;
   accountId: string;
   email?: string;
+  /** id_token（plan/账户 claims 兜底推导数据源，对齐 Async 登录留存语义） */
+  idToken?: string;
 }
 
 interface OpenAICodexAuthorizationFlow {
@@ -229,6 +231,7 @@ async function exchangeAuthorizationCode(
     access_token?: string;
     refresh_token?: string;
     expires_in?: number;
+    id_token?: string;
   };
   if (!json.access_token || !json.refresh_token || typeof json.expires_in !== 'number') {
     throw new Error('OpenAI token response missing fields');
@@ -238,6 +241,7 @@ async function exchangeAuthorizationCode(
     access: json.access_token,
     refresh: json.refresh_token,
     expires: Date.now() + json.expires_in * 1000,
+    ...(typeof json.id_token === 'string' && json.id_token ? { idToken: json.id_token } : {}),
   };
 }
 

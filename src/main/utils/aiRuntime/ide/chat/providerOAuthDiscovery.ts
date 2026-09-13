@@ -397,8 +397,46 @@ export interface OAuthDiscoveryAuth {
   accessToken: string;
   /** codex plan 类型 */
   planType?: string;
+  /** codex id_token（planType 缺失时从 claims 兜底推导，对齐 Async codexPlanTypeFromIdToken） */
+  idToken?: string;
   /** antigravity Google Cloud 项目 id */
   projectId?: string;
+}
+
+/** legacy 合成 antigravity project id 特征（对齐 Async antigravityProject.ts） */
+const LEGACY_ANTIGRAVITY_PROJECT_RES = [
+  /^async-[0-9a-f]{8}$/i,
+  /^(useful|bright|swift|calm|bold)-(fuze|wave|spark|flow|core)-[0-9a-f]{5}$/i,
+];
+
+/**
+ * 归一 antigravity project id：剔除历史登录写入的合成 id（发给发现端点必然异常）
+ */
+export function normalizeAntigravityProjectId(projectId: string | undefined): string {
+  const trimmed = projectId?.trim() ?? '';
+  return LEGACY_ANTIGRAVITY_PROJECT_RES.some((re) => re.test(trimmed)) ? '' : trimmed;
+}
+
+/** 从 codex id_token claims 推导 plan 类型（失败返回 undefined） */
+function codexPlanTypeFromIdToken(idToken: string | undefined): string | undefined {
+  if (!idToken || !idToken.trim()) {
+    return undefined;
+  }
+  try {
+    const parts = idToken.split('.');
+    if (parts.length !== 3) {
+      return undefined;
+    }
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const claims = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>;
+    const auth = (claims['https://api.openai.com/auth'] ?? {}) as Record<string, unknown>;
+    return typeof auth.chatgpt_plan_type === 'string' && auth.chatgpt_plan_type
+      ? auth.chatgpt_plan_type
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -410,12 +448,17 @@ export async function discoverModelsForOAuthKind(
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderOAuthDiscoveredModel[]> {
   if (kind === 'codex') {
-    return codexOAuthModelsForPlan(auth.planType);
+    // info plan 兜底：planType 缺失时从 id_token claims 推导（防 free 用户按 pro 全表看到不可用模型）
+    return codexOAuthModelsForPlan(auth.planType ?? codexPlanTypeFromIdToken(auth.idToken));
   }
   if (kind === 'claude') {
     return CLAUDE_OAUTH_MODELS.map((model) => ({ ...model }));
   }
-  return discoverAntigravityModels(auth.accessToken, auth.projectId, fetchImpl);
+  return discoverAntigravityModels(
+    auth.accessToken,
+    normalizeAntigravityProjectId(auth.projectId),
+    fetchImpl,
+  );
 }
 
 /**

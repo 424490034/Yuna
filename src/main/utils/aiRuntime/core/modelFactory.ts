@@ -21,6 +21,11 @@ import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageMod
 import { aiLogger } from '../../logger';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
+import {
+  createAntigravityOAuthFetch,
+  createClaudeOAuthFetch,
+  isClaudeOAuthAccessToken,
+} from './oauthRequestAdapter';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -104,6 +109,15 @@ export function createLanguageModel(
   switch (apiProtocol) {
     case 'anthropic-messages': {
       const resolvedBaseUrl = resolveAnthropicBaseUrl(baseUrl, vendorId);
+      // info claude OAuth 请求形态检测（对齐 Async buildAnthropicAuthOptions）：
+      // info OAuth token 走 Bearer + OAuth beta 标志 + ?beta=true 查询（fetch 层改写），
+      // info 标准 API Key 保持原 x-api-key 形态不变
+      const oauthToken =
+        config.oauthAuth?.provider === 'claude'
+          ? config.oauthAuth.accessToken
+          : isClaudeOAuthAccessToken(apiKey)
+            ? apiKey
+            : '';
       // info 调试开关：YUNA_DEBUG_ANTHROPIC_FETCH=1 时包装 fetch，dump 4xx 响应对应的请求体
       // info 用于定位网关 400（如 missing *.text 参数）的具体消息 block 形态；生产默认关闭零开销
       // info Bun 类型污染全局 fetch（preconnect 缺失），用宽松签名 + 断言绕开
@@ -144,21 +158,36 @@ export function createLanguageModel(
           ...headers,
           ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
         },
-        // info 建连重试兜底（SDK 路径此前无传输层重试）；调试 dump 内层复用同款重试 fetch
+        // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
+        // info 调试 dump 内层复用同款重试 fetch
         ...(debugFetch
           ? { fetch: debugFetch }
-          : { fetch: createSdkRetryFetch('AnthropicSDK') }),
+          : {
+              fetch: oauthToken
+                ? createClaudeOAuthFetch(createSdkRetryFetch('AnthropicSDK-OAuth'))
+                : createSdkRetryFetch('AnthropicSDK'),
+            }),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
     }
 
     case 'google-gemini': {
+      // info antigravity OAuth：标准 Gemini 请求重包装为 Cloud Code Assist 信封协议
+      // info（v1internal 端点 + {model,project,request} 信封；响应为标准 Gemini SSE 透传）
+      const antigravityOauth =
+        config.oauthAuth?.provider === 'antigravity' ? config.oauthAuth : null;
       const google = createGoogleGenerativeAI({
         apiKey,
         baseURL: baseUrl || undefined,
         headers,
-        // info 建连重试兜底（对齐 native 路径 fetchWithTransportRetry）
-        fetch: createSdkRetryFetch('GeminiSDK'),
+        fetch: antigravityOauth
+          ? createAntigravityOAuthFetch({
+              modelId,
+              projectId: antigravityOauth.projectId ?? '',
+              accessToken: antigravityOauth.accessToken,
+              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth'),
+            })
+          : createSdkRetryFetch('GeminiSDK'),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }

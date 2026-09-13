@@ -14,6 +14,34 @@ import { extractReadableContent } from '../../../utils/webFetchUtils';
  * 通过 HTTP 请求获取网页内容，使用 linkedom + Readability 提取正文，
  * 最后转换为 Markdown 格式
  */
+
+/** 抓取响应体字节上限（对齐 Async toolExecutor fetch 200KB 截断） */
+const FETCH_MAX_BYTES = 200 * 1024;
+
+/** 流式读取响应体（达到字节上限即截断并取消连接，防大文件全量缓冲内存膨胀） */
+async function readBodyWithLimit(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return response.text();
+  }
+  const decoder = new TextDecoder();
+  let html = '';
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    received += value.byteLength;
+    html += decoder.decode(value, { stream: true });
+    if (received >= maxBytes) {
+      void reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  return html;
+}
+
 export class FetchProvider extends BaseWebSearchProvider {
   constructor(provider: WebSearchProvider) {
     super(provider);
@@ -54,7 +82,7 @@ export class FetchProvider extends BaseWebSearchProvider {
 
   /**
    * 抓取并解析单个 URL
-   * 流程：规范化 URL → HTTP 请求 → linkedom + Readability 提取正文 → 转 Markdown
+   * 流程：规范化 URL → HTTP 请求（200KB 上限流式读取）→ linkedom + Readability 提取正文 → 转 Markdown
    * @param url - 目标 URL
    * @param httpOptions - HTTP 请求选项
    * @returns 解析结果
@@ -85,7 +113,8 @@ export class FetchProvider extends BaseWebSearchProvider {
         throw new Error(`HTTP error: ${response.status} ${response.statusText}`);
       }
 
-      const html = await response.text();
+      // info 200KB 上限流式读取（对齐 Async toolExecutor 截断语义）
+      const html = await readBodyWithLimit(response, FETCH_MAX_BYTES);
 
       // 3. linkedom + Readability 提取正文
       const extracted = await extractReadableContent({

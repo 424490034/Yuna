@@ -125,10 +125,12 @@ function buildCodexAuth(credentials: {
   expires: number;
   accountId: string;
   email?: string;
+  idToken?: string;
 }): Record<string, unknown> {
-  const info = extractAccountInfo('', credentials.access);
+  // info idToken 优先参与账户信息推导（planType 缺失时 claims 兜底，对齐 Async）
+  const info = extractAccountInfo(credentials.idToken ?? '', credentials.access);
   return {
-    idToken: '',
+    idToken: credentials.idToken ?? '',
     accessToken: credentials.access,
     refreshToken: credentials.refresh,
     expiresAt: credentials.expires,

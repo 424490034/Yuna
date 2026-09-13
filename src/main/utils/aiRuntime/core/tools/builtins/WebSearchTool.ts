@@ -10,7 +10,6 @@ const webSearchInputSchema = z.object({
     .string()
     .trim()
     .min(2, 'Query must be at least 2 characters')
-    .max(200, 'Query should be concise')
     .describe(
       'Self-contained web search query. MUST NOT use pronouns ("it", "their") or context-dependent ' +
         'references; expand the topic from earlier messages when the user asks a follow-up.',
@@ -248,11 +247,18 @@ export function createWebSearchToolEntry(): ToolEntry {
         'You may call this multiple times with different queries to broaden coverage.',
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: webSearchInputSchema as any,
-      execute: async (input: { query: string }): Promise<string> => {
+      execute: async (
+        input: { query: string },
+        // info AI SDK 工具执行第二参：abortSignal 随 httpOptions 透传 provider fetch 链（用户中止回合即中断搜索）
+        options?: { abortSignal?: AbortSignal },
+      ): Promise<string> => {
         try {
-          const response = await webSearchService.searchKeywords({
-            keywords: [input.query],
-          });
+          const response = await webSearchService.searchKeywords(
+            {
+              keywords: [input.query],
+            },
+            { signal: options?.abortSignal },
+          );
 
           const results: WebSearchResultItem[] = response.results.map(
             (r: { title: string; url: string; content: string }) => ({

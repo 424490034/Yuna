@@ -252,7 +252,26 @@ const browserConfigStore = new Store<Record<string, unknown>>({
   name: "config",
 });
 
-/** 从持久化存储读取浏览器配置（存量非法字段按归一化清洗） */
+/** per-host 配置存储 key（按宿主窗口隔离，防多项目窗口 AI 配置串扰） */
+const perHostConfigKey = (hostKey: string): string =>
+  `${StoreStorageKey.YunaBrowserConfigStore}:${hostKey}`;
+
+/** 读取指定宿主的浏览器配置：per-host key 优先，legacy 全局 key 兜底（存量配置迁移兼容） */
+export function readYunaBrowserConfigForHost(hostKey?: string): YunaBrowserSettingsConfig {
+  if (hostKey) {
+    try {
+      const perHost = browserConfigStore.get(perHostConfigKey(hostKey)) as unknown;
+      if (perHost && typeof perHost === "object") {
+        return normalizeYunaBrowserConfig(perHost as Partial<YunaBrowserSettingsConfig>);
+      }
+    } catch {
+      /* per-host 读取失败回落全局 */
+    }
+  }
+  return readYunaBrowserConfig();
+}
+
+/** 从持久化存储读取浏览器配置（legacy 全局 key；存量非法字段按归一化清洗） */
 export function readYunaBrowserConfig(): YunaBrowserSettingsConfig {
   try {
     const raw = browserConfigStore.get(StoreStorageKey.YunaBrowserConfigStore) as unknown;
@@ -265,8 +284,15 @@ export function readYunaBrowserConfig(): YunaBrowserSettingsConfig {
   return { ...DEFAULT_YUNA_BROWSER_CONFIG };
 }
 
-/** 把完整配置写入持久化存储（窗口重放链路的数据源） */
-export function writeYunaBrowserConfigStore(config: YunaBrowserSettingsConfig): void {
+/** 把完整配置写入持久化存储（hostKey 给定时写 per-host key，实现按宿主隔离） */
+export function writeYunaBrowserConfigStore(
+  config: YunaBrowserSettingsConfig,
+  hostKey?: string,
+): void {
+  if (hostKey) {
+    browserConfigStore.set(perHostConfigKey(hostKey), config as unknown as Record<string, unknown>);
+    return;
+  }
   browserConfigStore.set(StoreStorageKey.YunaBrowserConfigStore, config as unknown as Record<string, unknown>);
 }
 
@@ -296,7 +322,7 @@ const applyFullConfigForHost = async (
     }
     return { ok: false, error: `apply-failed: ${message}` };
   }
-  writeYunaBrowserConfigStore(config);
+  writeYunaBrowserConfigStore(config, hostKey);
   const delivered = sendApplyConfigToBrowserWindow(hostKey, config);
   return { ok: true, config, delivered };
 };
@@ -319,7 +345,7 @@ export const applyYunaBrowserConfigPatch = async (
     fingerprint?: Record<string, unknown>;
   },
 ): Promise<YunaBrowserConfigApplyResult> => {
-  const current = readYunaBrowserConfig();
+  const current = readYunaBrowserConfigForHost(hostKey);
   const merged: Partial<YunaBrowserSettingsConfig> = {};
   if (patch.userAgent !== undefined) {
     merged.userAgent = patch.userAgent;
@@ -346,11 +372,13 @@ export const applyYunaBrowserConfigPatch = async (
     merged.proxyBypassRules = patch.proxyBypassRules;
   }
   if (patch.fingerprint !== undefined) {
-    // info 指纹按合并归一化：空对象 = 全量清空伪装；其余字段与现值合并
-    merged.fingerprint = normalizeBrowserFingerprintSpoof({
-      ...current.fingerprint,
-      ...patch.fingerprint,
-    });
+    // info 指纹语义（对齐 Async toolExecutor setConfig）：空对象/null = 全量清空伪装；
+    // info 非空对象与现值合并归一化
+    merged.fingerprint = normalizeBrowserFingerprintSpoof(
+      patch.fingerprint && Object.keys(patch.fingerprint).length > 0
+        ? { ...current.fingerprint, ...patch.fingerprint }
+        : {},
+    );
   }
   const next = normalizeYunaBrowserConfig(merged, current);
   return await applyFullConfigForHost(hostKey, next);
@@ -383,7 +411,7 @@ export const readYunaBrowserConfigPayload = async (
   }
   return {
     partition,
-    config: readYunaBrowserConfig(),
+    config: readYunaBrowserConfigForHost(hostKey),
     defaultUserAgent,
   };
 };

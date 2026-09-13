@@ -203,7 +203,8 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
               provider: 'claude',
               accessToken: 'fresh',
               refreshToken: 'rt1',
-              expiresAt: Date.now() + 3_600_000,
+              // info claude lead 为 4 小时（对齐 Async refreshLeadMs），用 24h 后过期验证「新鲜」
+              expiresAt: Date.now() + 24 * 3_600_000,
             },
           },
         ],
@@ -215,6 +216,56 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
 
     await ensureFreshIdeProviderToken('m1');
 
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('临期窗口按通道分级（claude 4h lead 内触发，antigravity 5min 外不触发）', async () => {
+    // info claude：2 小时后过期 → 4h lead 内应刷新
+    mockStoreData.set(SETTINGS_KEY, {
+      defaultModel: 'm1',
+      models: {
+        providers: [
+          {
+            id: 'p1',
+            apiKey: 'old',
+            oauthAuth: {
+              provider: 'claude',
+              accessToken: 'old',
+              refreshToken: 'rt1',
+              expiresAt: Date.now() + 2 * 3_600_000,
+            },
+          },
+        ],
+        entries: [{ id: 'm1', providerId: 'p1' }],
+      },
+    });
+    const fetchMock = mockFetchResponse({ access_token: 'new', expires_in: 3600 });
+    (global as { fetch?: unknown }).fetch = fetchMock;
+
+    await ensureFreshIdeProviderToken('m1');
+    expect(fetchMock).toHaveBeenCalled();
+
+    // info antigravity：2 小时后过期 → 5min lead 外不刷新
+    mockStoreData.set(SETTINGS_KEY, {
+      defaultModel: 'm2',
+      models: {
+        providers: [
+          {
+            id: 'p2',
+            apiKey: 'old',
+            oauthAuth: {
+              provider: 'antigravity',
+              accessToken: 'old',
+              refreshToken: 'rt2',
+              expiresAt: Date.now() + 2 * 3_600_000,
+            },
+          },
+        ],
+        entries: [{ id: 'm2', providerId: 'p2' }],
+      },
+    });
+    fetchMock.mockClear();
+    await ensureFreshIdeProviderToken('m2');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
