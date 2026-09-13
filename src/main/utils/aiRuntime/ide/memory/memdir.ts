@@ -8,6 +8,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { decodeTextBuffer } from '../../core/textEncoding';
 
 /** 会话记忆固定目录（相对工作区根） */
 export const MEMORY_DIR = '.yuna/memory';
@@ -151,7 +152,6 @@ export async function appendMemoryNotes(
   const memoryDir = path.join(root, MEMORY_DIR);
   await fs.mkdir(memoryDir, { recursive: true });
   const written: string[] = [];
-  const day = new Date().toISOString().slice(0, 10);
   for (const note of notes.slice(0, 5)) {
     // info 子目录清洗：仅保留单词字符与连字符，拒绝空段与穿越
     const category = (note.category ?? '').trim().replace(/[^\w-]+/g, '-');
@@ -160,14 +160,17 @@ export async function appendMemoryNotes(
       continue;
     }
     await fs.mkdir(targetDir, { recursive: true });
+    // info 确定性文件名（标题 slug，对齐 Async 模型 filename 同名覆盖语义）：
+    // info 旧实现日期+随机串命名导致同主题记忆每轮新建重复文件、索引无限膨胀
     const filename = category
-      ? `${category}/${day}-${randomSlug()}-${slugify(note.title)}.md`
-      : `${day}-${randomSlug()}-${slugify(note.title)}.md`;
+      ? `${category}/${slugify(note.title)}.md`
+      : `${slugify(note.title)}.md`;
     const frontmatter =
       `---\n` +
       `name: ${note.title.replace(/\r?\n/g, ' ').trim()}\n` +
       `description: ${note.description.replace(/\r?\n/g, ' ').trim()}\n` +
       (note.type ? `type: ${note.type.trim()}\n` : '') +
+      `updated: ${new Date().toISOString()}\n` +
       `---\n\n`;
     await fs.writeFile(
       path.join(memoryDir, filename),
@@ -278,15 +281,12 @@ export async function readMemoryTopicFile(
     return null;
   }
   try {
-    return await fs.readFile(target, 'utf-8');
+    // info 编码嗅探解码（对齐 read_file）：GBK/UTF-16 记忆文件不再被 utf-8 硬读读坏
+    const buf = await fs.readFile(target);
+    return decodeTextBuffer(buf).text;
   } catch {
     return null;
   }
-}
-
-/** 生成短随机段（文件名防碰撞） */
-function randomSlug(): string {
-  return Math.random().toString(36).slice(2, 8);
 }
 
 /** 索引注入行数上限 */

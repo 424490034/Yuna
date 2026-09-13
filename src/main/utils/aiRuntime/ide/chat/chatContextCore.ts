@@ -90,7 +90,7 @@ export interface CompactResult {
   items: CompactHistoryItem[];
   /** 实际执行的压缩级别（none=未触发 / budget=预算裁剪后已达标 / summary=摘要替换 / fallback=丢最旧） */
   level: 'none' | 'budget' | 'summary' | 'fallback';
-  /** summary 级别：被摘要替换的消息区间终点（按原始 history 索引），供 compactState 基线 */
+  /** summary 级别：摘要覆盖的消息条数（按原始 history 计），供 compactState 基线；与 SummaryCache.summarizedUpTo 同语义 */
   summarizedUpTo?: number;
 }
 
@@ -166,8 +166,12 @@ export function compactHistoryForSend(
   if (estimateHistoryTokens(base) <= tokenLimit) {
     return { items: base, level: 'none' };
   }
-  // info 压缩区间终点（此索引及之后为保留原文的最近 recentKeep 条）
-  const keepStart = history.length - recentKeep;
+  // info 压缩区间起点（此索引及之后为保留原文的最近 recentKeep 条）
+  let keepStart = history.length - recentKeep;
+  // info 切点对齐 user 消息边界（对齐 Async）：保留窗口以 user 消息开头，不拦腰截断轮次
+  while (keepStart > 0 && history[keepStart].role !== 'user') {
+    keepStart -= 1;
+  }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
   let tightened = base;
   let budgetChars = DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS;
@@ -194,9 +198,10 @@ export function compactHistoryForSend(
       }
     }
   }
-  // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
+  // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）；
+  // info keepStart=0（无 user 边界可切）跳过 L2 直接 L3，防「摘要替换零条 + 叠加过期摘要」
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
-  if (summary) {
+  if (summary && keepStart > 0) {
     const summaryItem: CompactHistoryItem = {
       role: 'user',
       content: `[历史摘要]\n${summary}`,
@@ -204,7 +209,7 @@ export function compactHistoryForSend(
     return {
       items: [summaryItem, ...tightened.slice(keepStart)],
       level: 'summary',
-      summarizedUpTo: keepStart - 1,
+      summarizedUpTo: keepStart,
     };
   }
   // info L3 fallback：丢最旧直到 token 达标（不越过保留区间），注入压缩标记说明

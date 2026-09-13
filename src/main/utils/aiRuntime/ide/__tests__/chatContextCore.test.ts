@@ -133,8 +133,8 @@ describe('chatContextCore 三级压缩', () => {
     // info 最近 recentKeep 条保留原文
     expect(result.items[1].content).toBe('近5');
     expect(result.items[2].content).toBe('近6');
-    // info summarizedUpTo 指向原始 history 压缩区间终点
-    expect(result.summarizedUpTo).toBe(3);
+    // info summarizedUpTo 为摘要覆盖条数（新语义，对齐 SummaryCache 基线）：压缩区间 0..keepStart 共 4 条
+    expect(result.summarizedUpTo).toBe(4);
     // info 输入数组未被修改（落库原文不变硬性验收）
     expect(history).toHaveLength(6);
     expect(history[0].content).toBe('旧1');
@@ -149,15 +149,16 @@ describe('chatContextCore 三级压缩', () => {
       hist('assistant', 'a'.repeat(400)),
       hist('user', 'newest'),
     ];
-    // info 总约 402 token；recentKeep=2：丢最旧 3 条后剩 [标记, 400字符, newest] ≈ 105 token 达标
+    // info 总约 402 token；recentKeep=2：keepStart 对齐 user 边界（索引 3 为 assistant 回滑到 2），
+    // info 丢最旧 2 条后剩 [标记, user400, assistant400, newest]——保留窗口以 user 开头不拦腰截断轮次
     const result = compactHistoryForSend(history, { tokenLimit: 200, recentKeep: 2 });
     expect(result.level).toBe('fallback');
     // info 现语义保留：丢最旧后注入压缩标记消息
-    expect(result.items).toHaveLength(3);
+    expect(result.items).toHaveLength(4);
     expect(result.items[0].role).toBe('user');
     expect(result.items[0].content).toContain('[CONTEXT COMPACTION]');
     expect(result.items[1].content).toBe('a'.repeat(400));
-    expect(result.items[2].content).toBe('newest');
+    expect(result.items[3].content).toBe('newest');
     // info 输入数组未被修改（落库原文不变硬性验收）
     expect(history).toHaveLength(5);
     expect(history[0].content).toBe('a'.repeat(400));

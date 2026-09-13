@@ -58,6 +58,7 @@ import {
   appendMemoryNotes,
   forgetMemoryFiles,
   rebuildUserProfile,
+  scanMemoryTopicFiles,
   MEMORY_DIR,
   MEMORY_ENTRYPOINT_NAME,
   MEMORY_USAGE_GUIDE,
@@ -66,6 +67,7 @@ import {
   truncateEntrypointContent,
 } from '../memory/memdir';
 import { parseMemoryType } from '../memory/memoryTypesCore';
+import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { lspService } from '../lsp/LspService';
 import { mergeAgentWithPluginRuntime } from '../plugins/pluginRuntimeService';
@@ -476,8 +478,14 @@ const HISTORY_SUMMARY_TIMEOUT_MS = 60_000;
 /** L2 摘要连续失败熔断阈值（对齐 Async：连续失败达阈值后进程内跳过 L2，直接降级 L3） */
 const HISTORY_SUMMARY_FAILURE_TRIP_LIMIT = 3;
 
+/** L2 摘要熔断半开放行间隔（毫秒）：熔断 5 分钟后放行一次探活请求，瞬时故障不永久降级 */
+const HISTORY_SUMMARY_HALF_OPEN_INTERVAL_MS = 5 * 60_000;
+
 /** L2 摘要连续失败计数（进程级；成功清零，达阈值熔断） */
 let historySummaryConsecutiveFailures = 0;
+
+/** 摘要熔断进入时刻（半开恢复窗口起点；0 = 未熔断） */
+let historySummaryLastTripAt = 0;
 
 /** 线程最近一轮消息注册表上限（防长会话内存增长） */
 const THREAD_RECENT_MESSAGES_MAX = 50;
@@ -630,17 +638,25 @@ function buildExtractiveHistoryFallback(
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
  * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
- * 连续失败达熔断阈值后跳过 LLM 调用；全部失败路径回落 extractive 原文摘录（不再直接丢最旧）
+ * 连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；全部失败路径回落 extractive 原文摘录，
+ * 兜底文本以 isFallback 标记（调用方不持久化为跨轮摘要——对齐 Async：失败不产出正式摘要）
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
   history: CompactHistoryItem[],
   /** 轮次中止信号（对齐 Async compressOptions.signal）：用户中止轮次后摘要随之取消 */
   signal?: AbortSignal,
-): Promise<string | null> {
-  // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）
+): Promise<{ text: string; isFallback: boolean } | null> {
+  // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）；
+  // info 半开恢复：熔断 5 分钟后放行一次探活请求（瞬时故障不再永久降级至重启）
   if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
-    return buildExtractiveHistoryFallback(history);
+    const halfOpen =
+      Date.now() - historySummaryLastTripAt >=
+      HISTORY_SUMMARY_HALF_OPEN_INTERVAL_MS;
+    if (!halfOpen) {
+      const fallback = buildExtractiveHistoryFallback(history);
+      return fallback ? { text: fallback, isFallback: true } : null;
+    }
   }
   // info 历史渲染为语义行（结构化工具标记折叠），避免原始传输格式污染摘要输入
   const rendered = history
@@ -684,17 +700,84 @@ async function generateHistorySummary(
     if (text) {
       // info 成功清零熔断计数
       historySummaryConsecutiveFailures = 0;
-      return text;
+      historySummaryLastTripAt = 0;
+      return { text, isFallback: false };
     }
     historySummaryConsecutiveFailures += 1;
-    return buildExtractiveHistoryFallback(history);
+    if (
+      historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT
+    ) {
+      historySummaryLastTripAt = Date.now();
+    }
+    const fallback = buildExtractiveHistoryFallback(history);
+    return fallback ? { text: fallback, isFallback: true } : null;
   } catch (err) {
     historySummaryConsecutiveFailures += 1;
+    if (
+      historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT
+    ) {
+      historySummaryLastTripAt = Date.now();
+    }
     // info 摘要失败留痕（排障区分"未触发"与"失败降级"）；非瞬时错误不再盲目重试
     aiLogger.warn(
       `[ide-agent] 历史摘要生成失败: ${err instanceof Error ? err.message : String(err)}；连续失败=${historySummaryConsecutiveFailures}`,
     );
-    return buildExtractiveHistoryFallback(history);
+    const fallback = buildExtractiveHistoryFallback(history);
+    return fallback ? { text: fallback, isFallback: true } : null;
+  }
+}
+
+/**
+ * 增量摘要合并（对齐 Async conversationCompress delta 摘要）：
+ * 缓存摘要未覆盖的增量区间与既有摘要合并为新摘要——任何情况下不丢未摘要区间
+ */
+async function extendHistorySummary(
+  config: AIAssistantRuntimeConfig,
+  prevSummary: string,
+  increment: CompactHistoryItem[],
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const rendered = increment
+    .map((h) =>
+      formatMessageForSummary(h.role, h.content, {
+        maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
+      }),
+    )
+    .join('\n\n');
+  const budgeted =
+    rendered.length > HISTORY_SUMMARY_INPUT_MAX_CHARS
+      ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
+      : rendered;
+  try {
+    const res = await withLlmTransportRetry(
+      async () =>
+        generateText({
+          model: createLanguageModel(config),
+          system:
+            '你是对话历史摘要器。已有此前的对话摘要，现将「后续新增对话」合并进去：' +
+            '输出一份更新后的完整摘要（包含既有摘要仍然有效的要点 + 新增对话的关键信息）。\n' +
+            '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
+            '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——禁止改写或省略。\n' +
+            '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
+          prompt: `【既有摘要】\n${prevSummary}\n\n【后续新增对话】\n${budgeted}`,
+          maxOutputTokens: 4000,
+          temperature: 0,
+          abortSignal: signal
+            ? AbortSignal.any([
+                signal,
+                AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+              ])
+            : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+        }),
+      { signal },
+    );
+    const text = res.text.trim();
+    return text || null;
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-agent] 增量摘要合并失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
   }
 }
 
@@ -753,17 +836,48 @@ async function compactHistoryForModelSend(
   }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
   const needRegen = shouldRegenerateSummary(cachedSummary, history, tokenLimit);
-  // info L2：缓存复用或当前会话模型生成摘要（生成失败重试 ≤3 次后降级 L3——由 summaryText=null 表达）
+  // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
+  // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（对齐 Async：失败不产出正式摘要）
   let summaryText: string | null = null;
+  let summaryIsFallback = false;
   if (!needRegen && cachedSummary?.lastSummary) {
-    // info 复用缓存摘要（省一次 LLM 调用；摘要文本替换全区间，粒度粗化可接受）
-    summaryText = cachedSummary.lastSummary;
+    // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（对齐 Async：任何情况不丢未摘要区间）；
+    // info 无增量（窗口内稳定轮次）时直接复用缓存摘要（省一次 LLM 调用）
+    const recentKeepStart = Math.max(0, history.length - recentKeep);
+    const deltaStart = Math.min(cachedSummary.summarizedUpTo, recentKeepStart);
+    const increment = history.slice(deltaStart, recentKeepStart);
+    if (increment.length > 0) {
+      const merged = await extendHistorySummary(
+        config,
+        cachedSummary.lastSummary,
+        increment,
+        signal,
+      );
+      if (merged) {
+        summaryText = merged;
+      } else {
+        // info delta 合并失败：旧摘要 + 增量原文 + 保留窗口直组（不丢信息）；
+        // info 基线不推进（不回传 summarizedUpTo/lastSummary），下轮重试 delta 合并
+        const items: IdeChatHistoryItem[] = [
+          { role: 'user', content: `[历史摘要]\n${cachedSummary.lastSummary}` },
+          ...increment,
+          ...history.slice(recentKeepStart),
+        ];
+        return { items, level: 'summary' };
+      }
+    } else {
+      summaryText = cachedSummary.lastSummary;
+    }
   } else {
-    summaryText = await generateHistorySummary(
+    const generated = await generateHistorySummary(
       config,
       history.slice(0, history.length - recentKeep),
       signal,
     );
+    if (generated) {
+      summaryText = generated.text;
+      summaryIsFallback = generated.isFallback;
+    }
   }
   // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
   const result = compactHistoryForSend(history, {
@@ -774,10 +888,11 @@ async function compactHistoryForModelSend(
   return {
     items: result.items,
     level: result.level,
-    ...(result.summarizedUpTo !== undefined
+    // info isFallback 兜底不推进基线/不持久化（下轮重新生成真摘要）
+    ...(result.summarizedUpTo !== undefined && !summaryIsFallback
       ? { summarizedUpTo: result.summarizedUpTo }
       : {}),
-    ...(summaryText ? { lastSummary: summaryText } : {}),
+    ...(summaryText && !summaryIsFallback ? { lastSummary: summaryText } : {}),
   };
 }
 
@@ -1623,7 +1738,11 @@ export async function buildIdeToolSet(
           workspaceRoot,
           input.filename,
         );
-        return content ?? `(memory note not found: ${input.filename})`;
+        if (!content) {
+          return `(memory note not found: ${input.filename})`;
+        }
+        // info 正文截断（对齐 Async 120 行/12KB）：超大记忆单条直灌历史更早触发压缩
+        return truncateMemoryBody(content);
       },
     });
     // info 工作区文件读取工具：带行号分页读取（模型自行读代码用；仅工作区内路径）
@@ -5088,6 +5207,15 @@ async function buildIdeSystemPrompt(
           '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
           safeIndex,
       );
+    } else {
+      // info 空态冷启动（对齐 Async memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
+      // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
+      sections.push(
+        `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
+          MEMORY_USAGE_GUIDE +
+          '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
+          '可用 write_file 保存新记忆文件并创建索引。',
+      );
     }
   }
   // info 插件贡献已改为轮次预处理的结构化合并（skills ./slug 触发 + slash 命令模板展开），不再注入文本索引
@@ -5348,6 +5476,8 @@ export interface IdeChatTurnOptions {
   workspaceRoot?: string;
   /** 是否在本轮结束后执行记忆抽取（由存储层按节奏阈值判定） */
   extractMemory?: boolean;
+  /** 记忆抽取基线（memoryState.extractedAt；抽取源自基线切片，防窗口外消息永久漏抽/已抽取重抽） */
+  memoryExtractedAt?: number;
   /** 计划执行载荷（存在时注入计划全文到 system 上下文） */
   planExecute?: IdePlanExecutePayload;
   /** 内置 creator 角色标识（skill-creator/rule-creator/subagent-creator；存在时注入对应角色指令） */
@@ -5595,6 +5725,24 @@ async function extractMemoriesAfterTurn(params: {
         .map((m) => `### ${m.role}\n${m.content}`)
         .join('\n\n')
         .slice(0, MEMORY_SOURCE_MAX_CHARS);
+      // info 既有记忆清单注入（对齐 Async Existing memories）：模型优先更新既有主题而非
+      // 重复新建，forget 才能给出真实文件名（此前 forget 规则悬空——模型无从得知文件名）
+      let memoryManifest = '';
+      try {
+        const headers = await scanMemoryTopicFiles(
+          path.join(params.root, MEMORY_DIR),
+        );
+        memoryManifest =
+          headers
+            .slice(0, 40)
+            .map(
+              (h) =>
+                `- ${h.filename}（${h.title ?? path.basename(h.filename, '.md')}）：${h.description ?? ''}`,
+            )
+            .join('\n') || '（暂无既有记忆）';
+      } catch {
+        memoryManifest = '（暂无既有记忆）';
+      }
       // info 输出预算有意放宽（Async 为 700）：抽取 prompt 含完整中文正文条目，700 易截断产生畸形 JSON
       const maxOutputTokens = 2048;
       const result = await generateText({
@@ -5602,11 +5750,12 @@ async function extractMemoriesAfterTurn(params: {
         system:
           '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
           '记忆类型五类：user（用户偏好与画像）/ feedback（对助手的反馈纠正）/ project（项目事实与决策）/ reference（参考资料线索）/ session（本次会话结论）。\n' +
+          '优先更新/覆盖既有记忆主题，避免创建重复条目；同主题新信息直接输出同标题条目覆盖。\n' +
           '只输出一个 JSON 对象：{"memories": [{"title": string, "description": string, "type": "user"|"feedback"|"project"|"reference"|"session", "content": string, "category": string}], "forget": [string]}；' +
           'memories 单次最多 5 条；category 为可选子目录名（如 project / feedback），无则留空；' +
-          'forget 为应删除的既有记忆文件名列表（记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
+          'forget 为应删除的既有记忆文件名列表（仅限既有记忆清单内文件名；记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
           '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
-        prompt: `【自上次抽取以来的对话】\n${sourceText}`,
+        prompt: `【既有记忆清单】\n${memoryManifest}\n\n【自上次抽取以来的对话】\n${sourceText}`,
         maxOutputTokens,
         // info 抽取任务确定性输出（对齐 Async temp 0）
         temperature: 0,
@@ -6593,15 +6742,23 @@ export async function runIdeChatTurn(
       options.extractMemory === true &&
       readMemoryExtractionEnabled()
     ) {
-      // info 抽取源：自基线起的非系统消息（≤12 条 / 16000 字符，collectBaselineMessages 裁剪）
-      const sourceMessages = collectBaselineMessages(
-        history
+      // info 抽取源：自基线（extractedAt）切片后的最近消息（≤12 条 / 16000 字符），
+      // info 并入本轮 assistant 产出（对齐 Async：thread 数据源含本轮回复）——
+      // info 旧实现全局取最后 12 条：两轮抽取间新增 >12 条时窗口外永久漏抽、已抽取旧消息反复重抽
+      const memoryBaseline = Math.max(
+        0,
+        Math.min(options.memoryExtractedAt ?? 0, history.length),
+      );
+      const sourceMessages = collectBaselineMessages([
+        ...history
+          .slice(memoryBaseline)
           .filter(
             (h): h is IdeChatHistoryItem & { role: 'user' | 'assistant' } =>
               h.role === 'user' || h.role === 'assistant',
           )
           .map((h) => ({ role: h.role, content: h.content })),
-      );
+        { role: 'assistant', content: textAcc.text },
+      ]);
       void extractMemoriesAfterTurn({
         root: workspaceRoot,
         config: resolution.config,

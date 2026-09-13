@@ -1046,13 +1046,21 @@ async function registerEscalateTool(
         : [];
       // info 记录结构化升级（当批边界驱动即时重规划闭环）
       const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
-      ctx.escalations.push({
+      // info taskId 去重覆盖（对齐 Async 单专家单升级语义）：同任务重复 escalate 覆盖前条，
+      // info 防重规划输入重复注入同一阻塞描述、放大其权重
+      const entry = {
         taskId,
         expertName: expert.name,
         roleType: expert.roleType,
         taskDescription: currentTask?.description ?? '',
         escalation: { reason, proposedChange, blockingEvidence: evidence },
-      });
+      };
+      const existingIdx = ctx.escalations.findIndex((e) => e.taskId === taskId);
+      if (existingIdx >= 0) {
+        ctx.escalations[existingIdx] = entry;
+      } else {
+        ctx.escalations.push(entry);
+      }
       // info 升级实时可观测：进度事件即时透出（不再等到重规划卡片）
       pushTeamEvent(ctx, {
         type: 'team_expert_progress',
@@ -1064,7 +1072,16 @@ async function registerEscalateTool(
       aiLogger.info(
         `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
       );
-      const answer = await completionFn(ctx, expert, lead, reason, proposedChange, evidence);
+      // info 直答短超时（对齐 Async escalate「上报即返回」语义的折中）：lead 直答上限 30s，
+      // info 超时立即返回已上报通知，答案由批边界重规划闭环——防慢 lead 无谓阻塞专家任务
+      // info 最长 600s（COMPLETION_TIMEOUT）、其他专家的升级串行排队等同一个 lead
+      const answer = await Promise.race([
+        completionFn(ctx, expert, lead, reason, proposedChange, evidence),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000)),
+      ]);
+      if (answer === null) {
+        return '升级已上报 Team Lead，批边界重规划将处理该阻塞。请先继续可执行的部分。';
+      }
       return formatPeerAnswer(answer, lead.name);
     },
   });
@@ -1173,6 +1190,13 @@ async function registerPeerCommunicationTools(
           // info 完成兜底 resolve（对齐 Async resolveOutstandingPeerRequestsForTask）：以最终产出回答
           return formatPeerAnswer(
             `其任务已收尾，以下为其最终产出：\n${clampTeamPacketText(settled.result, 4000)}`,
+            target.name,
+          );
+        }
+        if (settled && settled.status === 'failed') {
+          // info 失败专家不回落直答（对齐 Async：失败专家无产出上下文易瞎答），直接返回失败原因
+          return formatPeerAnswer(
+            `该专家任务已失败，无法基于实际产出作答。失败原因：${clampTeamPacketText(settled.result ?? '（无失败详情）', 2000)}`,
             target.name,
           );
         }
@@ -2729,9 +2753,15 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       return;
     }
     const revised = await runLeadRevision(ctx, lead, decision.feedbackText);
-    if (!revised) {
+    // info 返回值适配（runLeadRevision 为 'revised'|'done'|'failed'，旧 !revised 判定恒假）：
+    // info 'failed' 修订生成失败 → 取消会话；'done' lead 判定无需修订 → 跳出审批循环直接执行；
+    // info 'revised' → 继续 for 循环重新弹出修订后计划审批（与 runTailPhases 分流同族）
+    if (revised === 'failed') {
       cancelTeamSession(ctx.record.threadId, '修订计划生成失败');
       return;
+    }
+    if (revised === 'done') {
+      break;
     }
   }
 

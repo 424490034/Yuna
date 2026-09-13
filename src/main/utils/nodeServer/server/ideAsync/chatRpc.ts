@@ -89,10 +89,13 @@ import {
 import { settingsStore } from './settingsRpc';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { readAgentLineByDay } from '../../../aiRuntime/ide/chat/usageStatsService';
+import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 import { generateIdeThreadTitle } from '../../../aiRuntime/ide/chat/ideChatService';
 // info 结构化助手消息解析（工具计数与空判定）
-import { parseAgentAssistantPayload } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
+import {
+  parseAgentAssistantPayload,
+  stringifyAgentAssistantPayload,
+} from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 
@@ -110,6 +113,48 @@ function extractDiffRelPath(chunk: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * 补丁应用脚注回写最后一条助手消息（对齐 Async appendToLastAssistant）：
+ * 应用记录在对话内可见；结构化消息追加 text part，纯文本消息原样追加
+ */
+function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): void {
+  const snapshot = readSnapshot();
+  const msgs = snapshot.messages[threadId];
+  if (!msgs || msgs.length === 0) {
+    return;
+  }
+  const last = msgs[msgs.length - 1];
+  if (!last || last.role !== 'assistant') {
+    return;
+  }
+  const line = `\n[已应用补丁: ${relPath}]`;
+  const parsed = parseAgentAssistantPayload(last.content);
+  if (parsed) {
+    parsed.parts.push({ type: 'text', text: line });
+    last.content = stringifyAgentAssistantPayload(parsed);
+  } else {
+    last.content += line;
+  }
+  writeSnapshot(snapshot);
+}
+
+/** 统计 diff chunk 的增删行数（+/- 前缀行，排除 +++/--- 头），用量面板行数增量数据源 */
+function countDiffLineDelta(chunk: string): { add: number; del: number } {
+  let add = 0;
+  let del = 0;
+  for (const line of chunk.split('\n')) {
+    if (line.startsWith('+++') || line.startsWith('---')) {
+      continue;
+    }
+    if (line.startsWith('+')) {
+      add += 1;
+    } else if (line.startsWith('-')) {
+      del += 1;
+    }
+  }
+  return { add, del };
 }
 
 /** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
@@ -1175,6 +1220,8 @@ function dispatchTurn(
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
     extractMemory: shouldExtract,
+    // info 记忆抽取基线透传（对齐 Async 基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
+    memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,
     planExecute,
     builtinRole,
     // info creator 向导细节透传（scope/glob 驱动参数化角色提示）
@@ -1832,6 +1879,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         };
       }
       const r = await applyChunkToWorkspace(tid, relPath, chunk);
+      if (r.ok) {
+        // info 行数增量统计 + 对话脚注（对齐 Async applyDiffChunk 成功路径）
+        const { add, del } = countDiffLineDelta(chunk);
+        recordAgentLineDelta(Date.now(), add, del);
+        appendApplyFootnoteToLastAssistant(tid, relPath);
+      }
       return r.ok
         ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
         : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
@@ -1895,6 +1948,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           if (typeof rec.id === 'string') {
             succeededIds.push(rec.id);
           }
+          // info 行数增量统计 + 对话脚注（对齐 Async applyDiffChunks 成功路径）
+          const { add, del } = countDiffLineDelta(chunk);
+          recordAgentLineDelta(Date.now(), add, del);
+          appendApplyFootnoteToLastAssistant(tid, relPath);
         } else {
           failed.push({ path: relPath, reason: r.error ?? 'apply-failed' });
         }
