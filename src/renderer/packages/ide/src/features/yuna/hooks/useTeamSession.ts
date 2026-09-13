@@ -1195,6 +1195,27 @@ export function useTeamSession() {
 		[i18n]
 	);
 
+	// info 漂移同步：主进程 team_session_sync 推送（提案挂起时）到达后，仅当本地会话缺失或
+	// 挂起提案 id 与主进程不一致（恢复后事件链路漂移、陈旧审批卡）时以主进程快照重建；
+	// 一致则忽略（避免运行中会话被快照覆盖实时流式状态）
+	const syncTeamSessionIfDrifted = useCallback(
+		(threadId: string, snapshot: TeamSessionSnapshot | null | undefined) => {
+			if (!snapshot) {
+				return;
+			}
+			const pending = snapshot.pendingProposalId;
+			if (!pending) {
+				return;
+			}
+			const local = sessionsRef.current[threadId];
+			if (local && local.planProposal?.proposalId === pending) {
+				return;
+			}
+			restoreTeamSession(threadId, snapshot);
+		},
+		[restoreTeamSession]
+	);
+
 	return useMemo(
 		() => ({
 			sessionsByThread,
@@ -1207,6 +1228,7 @@ export function useTeamSession() {
 			abortTeamSession,
 			getTeamSession,
 			restoreTeamSession,
+			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		}),
 		[
@@ -1220,6 +1242,7 @@ export function useTeamSession() {
 			abortTeamSession,
 			getTeamSession,
 			restoreTeamSession,
+			syncTeamSessionIfDrifted,
 			markTeamPlanProposalDecided,
 		]
 	);

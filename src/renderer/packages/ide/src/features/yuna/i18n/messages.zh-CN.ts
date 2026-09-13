@@ -1944,6 +1944,7 @@ export const messagesZhCN: Record<string, string> = {
 	'team.plan.feedbackLabel': '修改建议（可选）',
 	'team.plan.feedbackPlaceholder': '需要调整方向或补充约束？写在这里发给团队。',
 	'team.plan.approve': '确认并执行',
+	'team.plan.proposalStale': '该方案已不在等待确认（可能已超时并修订）；已刷新最新方案，请重新确认。',
 	'team.plan.approveBlocked': '需先澄清',
 	'team.plan.approveDisabledReason': '由于评审专家判断需求仍然模糊，已禁用执行。',
 	'team.plan.reject': '取消',

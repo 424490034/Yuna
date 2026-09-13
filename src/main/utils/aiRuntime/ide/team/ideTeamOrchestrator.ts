@@ -168,6 +168,8 @@ interface PendingApproval {
 interface ApprovalDecision {
   approved: boolean;
   feedbackText?: string;
+  /** 中止标记：abort 触发的 not-approved（上层据此终止状态机，不再走修订续命） */
+  aborted?: boolean;
 }
 
 /** 专家升级载荷（reason/proposedChange/blockingEvidence 三字段） */
@@ -1787,9 +1789,14 @@ function syncTaskTimelineEntries(record: IdeTeamSessionRecord): void {
 
 /**
  * 推送提案并挂起等待审批
- * @returns 审批决定；免审批直接返回 approved
+ * @returns 审批决定；免审批直接返回 approved；abort 时返回 aborted 标记（上层终止状态机）
  */
 async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<ApprovalDecision> {
+  // info 入口 abort 守卫：已中止的会话不再推送新提案/落库 pendingProposalId
+  // （否则 cancelled 会话被提案事件覆盖渲染层状态，产生「自我续命」循环）
+  if (ctx.controller.signal.aborted) {
+    return { approved: false, aborted: true };
+  }
   const proposalId = makeProposalId();
   ctx.record.pendingProposalId = proposalId;
   // info 时间线落库：提案卡 + 任务卡（恢复后渲染层重建时间线；fallback 不再生成 plan 卡，必须落库）
@@ -1833,7 +1840,8 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     const onAbort = () => {
       pendingApprovals.delete(proposalId);
       clearTimeout(timer);
-      finish({ approved: false });
+      // info aborted 标记：上层区分「用户驳回」与「中止」，中止不再走修订续命
+      finish({ approved: false, aborted: true });
     };
     const timer = setTimeout(() => {
       pendingApprovals.delete(proposalId);
@@ -1856,6 +1864,13 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
         ctx.controller.signal.removeEventListener('abort', onAbort);
         finish({ approved, feedbackText });
       },
+    });
+    // info 提案挂起即推送团队快照同步（对齐 agent_session_sync 机制）：渲染层事件链路
+    // 漂移（如窗口重载后订阅失效）时按 pendingProposalId 漂移检测重建审批卡，消除陈旧卡
+    pushIdeChatEvent(ctx.yunaWinId, {
+      type: 'team_session_sync',
+      threadId: ctx.record.threadId,
+      teamSession: getIdeTeamSessionSnapshot(ctx.record.threadId),
     });
   });
   ctx.record.pendingProposalId = null;
@@ -1910,6 +1925,10 @@ async function runLeadRevision(
   /** kept 的 failed/revision 是否重置为 pending（评审重规划 true；升级重规划 false 对齐 Async） */
   resetKeptFailed = true,
 ): Promise<'revised' | 'done' | 'failed'> {
+  // info 入口 abort 守卫：中止后的修订不再发起 LLM 调用（abort 语义 = 彻底终止，非驳回）
+  if (ctx.controller.signal.aborted) {
+    return 'failed';
+  }
   const currentTasks = ctx.record.tasks
     .map((t) => `- [${t.id}] ${t.expertName}（${t.status}）: ${t.description}`)
     .join('\n');
@@ -1939,6 +1958,10 @@ async function runLeadRevision(
     undefined,
     { maxSteps: resolveExpertMaxSteps() },
   );
+  // info 修订后 abort 守卫：LLM 调用期间被中止（raw 可能为完成结果）时不得继续推修订事件
+  if (ctx.controller.signal.aborted) {
+    return 'failed';
+  }
   // info lead 收敛判定（对齐 Async team_plan_decide 的 ANSWER/CLARIFY 优雅交付语义）：
   // info 重规划时 lead 判定无需续做 → 直接进入汇总交付当前成果，而非失败兜底空转修订轮
   if (/"mode"\s*:\s*"done"/i.test(raw ?? '')) {
@@ -2813,7 +2836,12 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   transitionPhase(ctx, 'proposing');
   for (;;) {
     const decision = await proposeAndWaitApproval(ctx);
-    if (ctx.controller.signal.aborted) return;
+    // info 中止（abort）与用户驳回语义分离：aborted/信号中止直接终止状态机，
+    // 不再走修订分支（否则 abort 被当驳回 → 修订 → 新提案 → 自我续命循环）
+    if (decision.aborted || ctx.controller.signal.aborted) {
+      cancelTeamSession(ctx.record.threadId, '用户中止');
+      return;
+    }
     // info 审批反馈并入原始请求：批准附言/驳回理由均下沉到任务包与汇总
     const approvalFeedback = decision.feedbackText?.trim();
     if (approvalFeedback) {

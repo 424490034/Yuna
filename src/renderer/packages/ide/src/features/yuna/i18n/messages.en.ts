@@ -1973,6 +1973,7 @@ export const messagesEn: Record<string, string> = {
 	'team.plan.feedbackLabel': 'Feedback (optional)',
 	'team.plan.feedbackPlaceholder': 'Want to redirect or add constraints? Leave a note for the team.',
 	'team.plan.approve': 'Approve & run',
+	'team.plan.proposalStale': 'This proposal is no longer pending (timed out and revised); the latest plan has been loaded, please review again.',
 	'team.plan.approveBlocked': 'Needs clarification first',
 	'team.plan.approveDisabledReason': 'Approval is disabled because the reviewer said the request is too ambiguous to execute safely.',
 	'team.plan.reject': 'Cancel',

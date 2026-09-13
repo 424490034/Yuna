@@ -758,6 +758,7 @@ function AppMainWorkspaceInner() {
 		abortTeamSession,
 		startTeamSession,
 		restoreTeamSession,
+		syncTeamSessionIfDrifted,
 		markTeamPlanProposalDecided,
 	} = useTeamSession();
 	const {
@@ -1050,6 +1051,7 @@ function AppMainWorkspaceInner() {
 		refreshThreads,
 		restoreAgentSession,
 		applyTeamPayload,
+		syncTeamSessionIfDrifted,
 		markThreadUnread: markAgentThreadUnread,
 	});
 
@@ -3818,12 +3820,29 @@ function AppMainWorkspaceInner() {
 		[setComposerModePersist, onNewThread]
 	);
 
+	// info 审批打空自愈：拉取主进程最新团队快照并按漂移检测刷新本地会话（陈旧审批卡场景）
+	const syncTeamSessionSnapshot = useCallback(
+		async (threadId: string) => {
+			if (!shell) return;
+			const msgs = (await shell.invoke('threads:messages', threadId)) as {
+				teamSession?: import('../hooks/useTeamSession').TeamSessionSnapshot;
+			};
+			if (msgs?.teamSession) {
+				syncTeamSessionIfDrifted(threadId, msgs.teamSession);
+			}
+		},
+		[shell, syncTeamSessionIfDrifted]
+	);
+
 	const { onSelectTeamTask, onTeamPlanApprove, onTeamPlanReject } = useTeamSessionActions({
 		shell,
 		currentId,
 		layoutMode,
 		setSelectedTask,
 		markTeamPlanProposalDecided,
+		syncTeamSessionSnapshot,
+		showTransientToast,
+		t,
 		setAgentRightSidebarView,
 		setAgentRightSidebarOpen,
 	});

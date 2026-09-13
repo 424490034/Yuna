@@ -263,6 +263,12 @@ type ChatStreamPayloadCore =
 			addedTaskIds: string[];
 			removedTaskIds: string[];
 			keptTaskIds: string[];
+	  }
+	| {
+			threadId: string;
+			type: 'team_session_sync';
+			/** 主进程最新团队快照（提案挂起时推送；渲染层按 pendingProposalId 漂移检测消费） */
+			teamSession?: Record<string, unknown> | null;
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;

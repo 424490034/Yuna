@@ -156,6 +156,11 @@ type StreamingSubscriptionRuntime = {
 	loadMessages: (threadId: string) => Promise<unknown>;
 	refreshThreads: () => Promise<unknown> | void;
 	applyTeamPayload: (payload: ChatStreamPayload) => void;
+	/** 漂移同步：主进程 team_session_sync 推送消费（仅挂起提案 id 不一致时重建，防陈旧审批卡） */
+	syncTeamSessionIfDrifted: (
+		threadId: string,
+		snapshot: import('../hooks/useTeamSession').TeamSessionSnapshot | null | undefined
+	) => void;
 	markThreadUnread: (threadId: string) => void;
 };
 
@@ -558,6 +563,14 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				if (payload.threadId === rt.currentIdRef.current) {
 					void rt.refreshThreads();
 				}
+				return;
+			}
+			if (payload.type === 'team_session_sync') {
+				// info 团队快照漂移同步：仅挂起提案 id 与本地不一致时重建（防恢复后陈旧审批卡）
+				rt.syncTeamSessionIfDrifted(
+					payload.threadId,
+					payload.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot
+				);
 				return;
 			}
 			if (payload.type === 'sub_agent_background_done') {
