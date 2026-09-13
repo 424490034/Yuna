@@ -1359,7 +1359,8 @@ async function matchConfiguredSubagent(
   if (!def) {
     return null;
   }
-  // info memoryScope 记忆注入：scope≠none 时建目录并读 per-agent MEMORY.md（失败静默空块）
+  // info memoryScope 记忆注入：scope≠none 时建目录并读 per-agent MEMORY.md（失败静默空块）；
+  // info 注入前截断（200 行/25KB，对齐记忆入口截断语义）防超长记忆挤占子代理上下文，附 scope 说明
   let memoryBlock = '';
   if (def.memoryScope !== 'none') {
     try {
@@ -1370,7 +1371,14 @@ async function matchConfiguredSubagent(
         agentName: def.name,
       });
       if (dir) {
-        memoryBlock = await ensureAgentMemoryReady(dir);
+        const raw = await ensureAgentMemoryReady(dir);
+        if (raw.trim()) {
+          const scopeNote =
+            def.memoryScope === 'user'
+              ? '（记忆作用域: user，跨工作区共享）'
+              : `（记忆作用域: ${def.memoryScope}，限本工作区）`;
+          memoryBlock = `${scopeNote}\n${truncateEntrypointContent(raw)}`;
+        }
       }
     } catch {
       /* 记忆读取失败不阻塞委派 */
@@ -4132,6 +4140,10 @@ export async function buildIdeToolSet(
               .join('\n\n'),
             { controller },
           );
+          // info 记录委派目标定义名（resume 重派时回传，恢复定义提示/记忆/只读 profile）
+          if (input.subagentType?.trim()) {
+            task.subagentType = input.subagentType.trim();
+          }
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
@@ -4231,7 +4243,11 @@ export async function buildIdeToolSet(
                 model: createLanguageModel(resolution.config),
                 system:
                   (matchedDef
-                    ? buildSubagentSystemPrompt(matchedDef, matchedMemoryBlock)
+                    ? buildSubagentSystemPrompt(
+                        matchedDef,
+                        matchedMemoryBlock,
+                        workspaceRoot,
+                      )
                     : null) ??
                   (exploreProfileActive
                     ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
@@ -4763,7 +4779,8 @@ export async function buildIdeToolSet(
           ]
             .filter(Boolean)
             .join('\n\n');
-          // info 复用 TaskCreate 派发路径（新任务新 id，不破坏原任务归档）
+          // info 复用 TaskCreate 派发路径（新任务新 id，不破坏原任务归档）；
+          // info 回传原任务 subagentType（对齐 Async resume 原地续跑保留定义：恢复定义提示/记忆/只读 profile）
           const taskCreateTool = set['TaskCreate'] as unknown as {
             execute: (
               input: {
@@ -4776,7 +4793,10 @@ export async function buildIdeToolSet(
             ) => Promise<string>;
           };
           return taskCreateTool.execute(
-            { prompt: resumePrompt },
+            {
+              prompt: resumePrompt,
+              ...(prev.subagentType ? { subagentType: prev.subagentType } : {}),
+            },
             { toolCallId: options.toolCallId },
           );
         },
@@ -5927,10 +5947,12 @@ export function abortIdeChat(threadId: string): void {
   const entry = runningTurns.get(threadId);
   if (entry) {
     entry.controller.abort();
-    // info 联动解锁全部挂起交互门（审批/用户输入/计划提问/错误上限），防 Promise 泄漏
-    abortInteractionWaitersForThread(threadId);
     aiLogger.info(`[ide-agent] 对话轮已中止: threadId=${threadId}`);
   }
+  // info 联动解锁全部挂起交互门（审批/用户输入/计划提问/错误上限），防 Promise 泄漏；
+  // info 无条件执行：轮次异常退出会留下孤儿 waiter（runningTurns 无条目但 waiter 表仍挂起），
+  // 条件清理会让 chat:abort 对其 no-op（对齐 Async 无条件清理全部 waiter 表）
+  abortInteractionWaitersForThread(threadId);
   // info 联动中止后台子代理任务（对齐 Async closeManagedAgentsForThread）：否则用户中止主对话后
   // info 子任务继续消耗 token 并执行写类工具直到自然结束
   stopSubAgentTasksForThread(threadId, '主对话已中止');
@@ -6827,6 +6849,7 @@ export async function runIdeChatTurn(
         });
         void extractSkillAfterTurn({
           workspaceRoot,
+          threadId,
           config: resolution.config,
           // info 源窗口对齐 Async（最后 12 条消息）：全量头部截断在长会话丢最新对话；
           // info 并入本轮 assistant 产出（Async 数据源含本轮回复）

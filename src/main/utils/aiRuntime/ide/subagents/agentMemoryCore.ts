@@ -61,8 +61,15 @@ export async function ensureAgentMemoryReady(dir: string): Promise<string> {
   }
 }
 
+/** 记忆文件最大保留行数（超限裁最老条目，防同质追加无限膨胀） */
+const AGENT_MEMORY_MAX_LINES = 200;
+
+/** 去重比对窗口（仅与最近若干条比对，防长文件全量扫描） */
+const AGENT_MEMORY_DEDUP_WINDOW = 8;
+
 /**
  * 追加子代理任务记忆（IO；追加条目写入 MEMORY.md 末尾，失败静默）
+ * 去重：与最近条目同文本跳过；保留窗口：超上限裁最老行
  * @param dir 记忆目录（resolveAgentMemoryDir 产物）
  * @param entry 记忆条目文本（一行或多行摘要）
  */
@@ -77,10 +84,19 @@ export async function appendAgentMemoryEntry(dir: string, entry: string): Promis
     const existing = await fs
       .readFile(entrypoint, 'utf8')
       .catch(() => '');
-    const next = existing.trim()
-      ? `${existing.replace(/\s+$/, '')}\n- ${text.replace(/\s+$/, '')}\n`
-      : `- ${text.replace(/\s+$/, '')}\n`;
-    await fs.writeFile(entrypoint, next, 'utf8');
+    const entryLine = `- ${text.replace(/\s+$/, '')}`;
+    const lines = existing
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim().length > 0);
+    // info 去重：与最近条目同文本跳过（同质任务结果反复追加会让记忆迅速膨胀）
+    const recent = lines.slice(-AGENT_MEMORY_DEDUP_WINDOW);
+    if (recent.some((line) => line.trim() === entryLine)) {
+      return;
+    }
+    // info 保留窗口：超上限裁最老行（记忆价值随时间衰减，最新条目最有参考意义）
+    const kept = [...lines, entryLine].slice(-AGENT_MEMORY_MAX_LINES);
+    await fs.writeFile(entrypoint, `${kept.join('\n')}\n`, 'utf8');
   } catch {
     /* 记忆写入失败静默（不阻塞任务收尾） */
   }

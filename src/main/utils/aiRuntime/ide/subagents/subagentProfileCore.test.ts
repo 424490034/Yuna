@@ -50,8 +50,8 @@ describe('normalizeSubagent', () => {
     });
   });
 
-  it('缺 id/name 时返回 null', () => {
-    expect(normalizeSubagent({ name: 'x' }, 'user')).toBeNull();
+  it('缺 name 返回 null；缺 id 以 name 兜底（对齐 Async 允许仅 name）', () => {
+    expect(normalizeSubagent({ name: 'x' }, 'user')).toMatchObject({ id: 'x', name: 'x' });
     expect(normalizeSubagent({ id: 'a' }, 'user')).toBeNull();
     expect(normalizeSubagent(null, 'user')).toBeNull();
   });

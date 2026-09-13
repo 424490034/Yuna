@@ -32,8 +32,23 @@ const MAX_AUTO_SKILLS = 50;
 /** 单次抽取送入模型的源文本上限 */
 const MAX_SOURCE_CHARS = 16_000;
 
-/** 抽取防重入登记（按工作区根）：同工作区密集轮不并发重复抽取（对齐 Async inFlight 合并语义） */
+/** 抽取防重入登记（按线程 id）：同线程密集轮不并发重复抽取（对齐 Async inFlight 合并语义） */
 const extractionInFlight = new Set<string>();
+
+/** 被防重入丢弃的最后一次请求（key → params；抽取完成后补跑一次，对齐 Async rerunRequested 语义） */
+let pendingRerun: { key: string; params: ExtractSkillParams } | null = null;
+
+/** 技能抽取入参形状（extractSkillAfterTurn 参数的内部引用） */
+type ExtractSkillParams = {
+  workspaceRoot: string;
+  threadId: string;
+  config: AIAssistantRuntimeConfig;
+  conversationText: string;
+  toolCallsSinceBaseline: number;
+  skillExtraction?: ResolvedSkillExtractionSettings;
+  existingSkillSlugs?: string[];
+  totalToolCalls?: number;
+};
 
 /** 技能草稿（LLM JSON 输出归一化后形状） */
 export type ExtractedSkillDraft = {
@@ -396,28 +411,22 @@ export async function countExistingAutoSkills(skillsRoot: string): Promise<numbe
 /**
  * 执行一次技能抽取（fire-and-forget 调用；失败静默记日志）
  * @param workspaceRoot 工作区根（技能落盘目标）
+ * @param threadId 线程 id（防重入 key：同线程密集轮合并，跨线程互不抑制）
  * @param config 已解析的模型运行配置（与 ide chat 同栈）
  * @param conversationText 会话文本（用户消息 + 工具调用摘要）
  * @param toolCallsSinceBaseline 自上次抽取以来的工具调用数
  * @param skillExtraction 提炼配置（生效值；缺省走默认阈值与上限）
  */
-export async function extractSkillAfterTurn(params: {
-  workspaceRoot: string;
-  config: AIAssistantRuntimeConfig;
-  conversationText: string;
-  toolCallsSinceBaseline: number;
-  skillExtraction?: ResolvedSkillExtractionSettings;
-  /** 现存 auto_created 技能 slug 清单（对齐 Async Existing auto skills 注入；近重复时优先更新） */
-  existingSkillSlugs?: string[];
-  /** 线程累计工具调用数（对齐 Async Total tool calls 注入；辅助判定技能成熟度） */
-  totalToolCalls?: number;
-}): Promise<boolean> {
-  // info 防重入（对齐 Async queueExtractSkills inFlight 合并语义）：同线程密集轮不并发重复
-  // info LLM 调用与写盘竞态；返回 false 保留基线，下轮自然重试
-  if (extractionInFlight.has(params.workspaceRoot)) {
+export async function extractSkillAfterTurn(
+  params: ExtractSkillParams,
+): Promise<boolean> {
+  // info 防重入（对齐 Async queueExtractSkills inFlight 合并语义）：key 为线程 id——
+  // info 同线程密集轮不并发重复 LLM 调用与写盘竞态；被丢弃时记录 rerun 请求，完成后自动补跑一次
+  if (extractionInFlight.has(params.threadId)) {
+    pendingRerun = { key: params.threadId, params };
     return false;
   }
-  extractionInFlight.add(params.workspaceRoot);
+  extractionInFlight.add(params.threadId);
   try {
     // info 提炼配置生效值（未传时走默认：enabled/5/50）
     const settings =
@@ -465,7 +474,11 @@ export async function extractSkillAfterTurn(params: {
       last_used: null,
       success_rate: 1,
     });
-    const rendered = renderSkillFile(parsed.skill, params.toolCallsSinceBaseline);
+    // info tool_calls 口径对齐 Async：写线程累计调用数（缺失时回退基线增量）
+    const rendered = renderSkillFile(
+      parsed.skill,
+      params.totalToolCalls ?? params.toolCallsSinceBaseline,
+    );
     const withStats = rendered
       .replace(/uses_count:\s*\d+/, `uses_count: ${mergedStats.uses_count}`)
       .replace(
@@ -486,6 +499,14 @@ export async function extractSkillAfterTurn(params: {
     // info 失败返回 false（调用方不重置基线，下轮重试——对齐 Async 写盘失败保留基线语义）
     return false;
   } finally {
-    extractionInFlight.delete(params.workspaceRoot);
+    extractionInFlight.delete(params.threadId);
+    // info rerun 补跑（对齐 Async rerunRequested）：被防重入丢弃的最后一次请求在完成后自动补跑
+    const rerun = pendingRerun;
+    if (rerun && rerun.key === params.threadId) {
+      pendingRerun = null;
+      void extractSkillAfterTurn(rerun.params).catch(() => {
+        /* 补跑异常已在内部兜底 */
+      });
+    }
   }
 }

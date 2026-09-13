@@ -22,10 +22,10 @@ describe('resolveInRoot', () => {
     expect(resolveInRoot('D:\\ws', 'C:\\evil.txt')).toBeNull();
   });
 
-  it('纯上跳路径剥除前导 .. 后落入根内（安全但不越界）', () => {
-    // info 剥除语义：../x 归一为根内 x，不可能逃出根目录
-    expect(resolveInRoot('D:\\ws', '..\\x.txt')).toBe('D:\\ws\\x.txt');
-    expect(resolveInRoot('D:\\ws', '..\\..\\etc')).toBe('D:\\ws\\etc');
+  it('纯上跳路径拒绝（对齐 Async：不剥除前导 ..，防写错位置无感知）', () => {
+    // info 新语义：../x 不再剥除重映射为根内 x，而是明确拒绝返回 null
+    expect(resolveInRoot('D:\\ws', '..\\x.txt')).toBeNull();
+    expect(resolveInRoot('D:\\ws', '..\\..\\etc')).toBeNull();
   });
 
   it('中段上跳被 normalize 收敛后仍受根前缀校验约束', () => {
@@ -40,6 +40,6 @@ describe('resolveInRoot', () => {
   it('根路径为正斜杠形式时仍正确解析（openPath 存储值未经 normalize 的场景）', () => {
     expect(resolveInRoot('D:/code/ws', 'a.txt')).toBe('D:\\code\\ws\\a.txt');
     expect(resolveInRoot('D:/code/ws', '')).toBe('D:\\code\\ws');
-    expect(resolveInRoot('D:/code/ws', '..\\x.txt')).toBe('D:\\code\\ws\\x.txt');
+    expect(resolveInRoot('D:/code/ws', '..\\x.txt')).toBeNull();
   });
 });

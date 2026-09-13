@@ -634,7 +634,8 @@ export function getSnapshotPreviousContent(
  * 种子快照（渲染层 agent:seedFileSnapshot：登记已知原内容）
  * 带 diff 时对齐 Async：逆补丁还原「变更前基线」作为 previousContent——
  * 直接拿当前内容当基线会让 revert 变成静默 no-op、accept 状态机基线错误。
- * 新文件（diff 头 --- /dev/null）基线记 null；逆推失败回落登记当前内容并告警。
+ * 新文件（diff 头 --- /dev/null 或 new file mode）基线记 null；
+ * 逆推失败对齐 Async 返回 ok:false（不污染快照：错误基线会让 revert/accept 静默出错）。
  */
 export async function seedSnapshot(
   threadId: string,
@@ -648,7 +649,9 @@ export async function seedSnapshot(
   }
   let baseline = content;
   if (typeof diff === 'string' && diff.trim() && content !== null) {
-    const isNewFile = /^---\s+\/dev\/null$/m.test(diff);
+    // info 新文件检测：/dev/null 头 + git new file mode 头（对齐 Async 双口径）
+    const isNewFile =
+      /^---\s+\/dev\/null$/m.test(diff) || /^new file mode\s/m.test(diff);
     if (isNewFile) {
       baseline = null;
     } else {
@@ -657,9 +660,15 @@ export async function seedSnapshot(
       if (reverted.ok && reverted.content !== undefined) {
         baseline = reverted.content;
       } else {
+        // info 逆推失败返回 ok:false（对齐 Async 'apply-failed'/'reverse-failed'）：静默回落会把
+        // 当前内容登记为基线，revert 变 no-op、accept 基线错误——不污染快照，渲染层提示重试
         aiLogger.warn(
-          `[ide-agent] 种子快照逆推基线失败（回落登记当前内容）: ${relPath}: ${reverted.error ?? 'apply-failed'}`,
+          `[ide-agent] 种子快照逆推基线失败（拒绝登记）: ${relPath}: ${reverted.error ?? 'apply-failed'}`,
         );
+        return {
+          ok: false,
+          error: reverted.error ?? 'apply-failed',
+        };
       }
     }
   }

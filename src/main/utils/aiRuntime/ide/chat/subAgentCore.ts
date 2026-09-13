@@ -14,6 +14,8 @@ export interface SubAgentTask {
   id: string;
   /** 派发 prompt */
   prompt: string;
+  /** 委派目标定义名（subagentType；resume 重派时回传，恢复定义提示/记忆/只读 profile） */
+  subagentType?: string;
   /** 当前状态 */
   status: SubAgentTaskStatus;
   /** 结果文本（终态回填） */

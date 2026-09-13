@@ -30,8 +30,9 @@ function readString(v: unknown): string {
 }
 
 /**
- * 子代理定义归一：id/name 必填；memoryScope 枚举校验回退 none；enabled 默认 true
- * 非法输入（缺 id/name 或非对象）返回 null
+ * 子代理定义归一：name 必填；id 缺失时以 name 兜底（对齐 Async 允许仅 name 命中）；
+ * memoryScope 枚举校验回退 none；enabled 默认 true
+ * 非法输入（缺 name 或非对象）返回 null
  */
 export function normalizeSubagent(
   raw: unknown,
@@ -41,11 +42,12 @@ export function normalizeSubagent(
     return null;
   }
   const rec = raw as Record<string, unknown>;
-  const id = readString(rec.id);
   const name = readString(rec.name);
-  if (!id || !name) {
+  if (!name) {
     return null;
   }
+  // info id 缺失时以 name 兜底（对齐 Async：设置域手写定义可省 id，不静默丢弃）
+  const id = readString(rec.id) || name;
   const scopeRaw = readString(rec.memoryScope) as AgentMemoryScope;
   const memoryScope: AgentMemoryScope = MEMORY_SCOPES.includes(scopeRaw) ? scopeRaw : 'none';
   return {
@@ -60,7 +62,8 @@ export function normalizeSubagent(
 }
 
 /**
- * 合并定义来源：settings（user/project 双轨）按 name 优先于 disk
+ * 合并定义来源：settings（user/project 双轨）按 name 优先于 disk；
+ * 合并 key 大小写不敏感（与 matchSubagentByType 归一口径一致，防同名大小写变体重复入池）
  */
 export function mergeDefinitionSources(
   settings: RuntimeSubagentDefinition[],
@@ -68,11 +71,12 @@ export function mergeDefinitionSources(
 ): RuntimeSubagentDefinition[] {
   const byName = new Map<string, RuntimeSubagentDefinition>();
   for (const def of settings) {
-    byName.set(def.name, def);
+    byName.set(def.name.toLowerCase(), def);
   }
   for (const def of disk) {
-    if (!byName.has(def.name)) {
-      byName.set(def.name, def);
+    const key = def.name.toLowerCase();
+    if (!byName.has(key)) {
+      byName.set(key, def);
     }
   }
   return [...byName.values()];
@@ -94,10 +98,18 @@ export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): s
   if (enabled.length === 0) {
     return '';
   }
-  const lines = enabled.map(
-    (d) =>
-      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`,
-  );
+  const lines = enabled.map((d) => {
+    // info 附加指令首行摘要（对齐 Async 清单含 instructions：父模型据此判断委派适配度）
+    const instructionHead =
+      d.instructions
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)[0] ?? '';
+    return (
+      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}` +
+      (instructionHead ? `｜指令摘要: ${instructionHead.slice(0, 80)}` : '')
+    );
+  });
   return [
     '#### Subagents',
     '',

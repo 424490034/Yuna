@@ -37,16 +37,22 @@ export function filterToolsForProfile(
 }
 
 /**
- * 构建子代理运行系统提示（定义提示 + 可选长期记忆块）
+ * 构建子代理运行系统提示（定义提示 + 可选长期记忆块 + 可选工作区基座段）
  * @param def 命中的子代理定义
  * @param memoryBlock 该代理记忆作用域下的 MEMORY.md 内容（空串省略段落）
+ * @param workspaceRoot 工作区根（传入时注入路径基座段，子代理相对路径解析有锚点）
  */
 export function buildSubagentSystemPrompt(
   def: RuntimeSubagentDefinition,
   memoryBlock: string,
+  workspaceRoot?: string,
 ): string {
   const sections: string[] = [
     `你是工作区内执行的子代理【${def.name}】，独立完成分配的任务。`,
+    // info 基座段：路径锚点 + 核心纪律（对齐 Async 子代理继承基座系统提示的最小等价集）
+    workspaceRoot
+      ? `工作区根目录：${workspaceRoot}（工具的相对路径均基于此解析；改动前先读取现状，不做超出任务范围的修改）。`
+      : '',
     def.description ? `职责：${def.description}` : '',
     `工作指令：\n${def.instructions || '按任务目标自主执行。'}`,
     memoryBlock.trim() ? `【长期记忆】\n${memoryBlock.trim()}` : '',

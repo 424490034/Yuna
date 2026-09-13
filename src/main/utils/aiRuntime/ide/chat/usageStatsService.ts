@@ -1,8 +1,15 @@
 /**
  * usageStatsService — IDE 用量统计 Service 层
- * 统一持有 ide-async-usage electron-store 实例（tokenEvents + agentLineByDay 同键承载，
- * 单实例 read-modify-write 防双实例互踩），供轮次统计与写文件统计两路调用。
+ * 统一持有用量存储（tokenEvents + agentLineByDay 同承载，单实例 read-modify-write 防双实例互踩），
+ * 供轮次统计与写文件统计两路调用。
+ * 存储目标（对齐 Async resolveUsageStatsDataDir 语义）：
+ * - 设置关闭（enabled=false）：全链短路，写入直接丢弃（对齐 Async statsDir=null）
+ * - 配置 dataDir：读写 <dataDir>/usage-stats.json 文件
+ * - 未配置 dataDir：回落 electron-store（ide-yuna-usage）
  */
+
+import fs from 'node:fs';
+import path from 'node:path';
 
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
@@ -27,9 +34,17 @@ export interface IdeUsageEvent {
 /** 用量事件保留上限（超出淘汰最旧） */
 export const MAX_USAGE_EVENTS = 500;
 
+/** 用量保留天数（30 天裁剪，对齐 Async retention 语义） */
+const USAGE_RETENTION_DAYS = 30;
+
 /** 用量统计 electron-store（与 ideChatService 拆分实例，避免交叉写覆盖） */
 const usageStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-usage',
+});
+
+/** IDE 设置存储实例（与 settingsRpc/ideChatService 同文件，读取 usageStats 域） */
+const ideSettingsReader = new Store<Record<string, unknown>>({
+  name: 'ide-yuna-settings',
 });
 
 /** 用量快照形状（tokenEvents + agentLineByDay） */
@@ -38,8 +53,86 @@ interface UsageStoreShape {
   agentLineByDay: AgentLineByDay;
 }
 
-/** 读取全量快照（缺省兜底） */
+/** 读取用量统计设置（settings.usageStats；与 ideChatService readIdeUsageStatsSetting 同语义，避免反向依赖） */
+function readLocalUsageSetting(): { enabled: boolean; dataDir: string } {
+  const snapshot = ideSettingsReader.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as { usageStats?: { enabled?: unknown; dataDir?: unknown } } | undefined;
+  const usage = snapshot?.usageStats;
+  return {
+    enabled: usage?.enabled === true,
+    dataDir: typeof usage?.dataDir === 'string' ? usage.dataDir : '',
+  };
+}
+
+/** 设置读取源（测试可注入替代源；生产恒用 readLocalUsageSetting） */
+let settingReader = readLocalUsageSetting;
+
+/** 测试钩子：替换设置读取源（返回 null 恢复默认） */
+export function overrideUsageSettingReaderForTest(
+  reader: (() => { enabled: boolean; dataDir: string }) | null,
+): void {
+  settingReader = reader ?? readLocalUsageSetting;
+}
+
+/** 存储目标解析结果 */
+type UsageStorageTarget =
+  | { mode: 'disabled' }
+  | { mode: 'file'; file: string }
+  | { mode: 'store' };
+
+/**
+ * 解析当前存储目标：
+ * 关闭 → disabled（写入短路）；配置 dataDir → 文件；否则 → electron-store
+ */
+function resolveStorageTarget(): UsageStorageTarget {
+  const setting = settingReader();
+  if (!setting.enabled) {
+    return { mode: 'disabled' };
+  }
+  const dataDir = setting.dataDir.trim();
+  if (dataDir) {
+    return { mode: 'file', file: path.join(dataDir, 'usage-stats.json') };
+  }
+  return { mode: 'store' };
+}
+
+/** 从磁盘文件读取快照（失败/缺省兜底空形状） */
+function readShapeFromFile(file: string): UsageStoreShape {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<UsageStoreShape>;
+    return {
+      tokenEvents: Array.isArray(raw?.tokenEvents) ? (raw.tokenEvents as IdeUsageEvent[]) : [],
+      agentLineByDay: raw?.agentLineByDay && typeof raw.agentLineByDay === 'object'
+        ? (raw.agentLineByDay as AgentLineByDay)
+        : {},
+    };
+  } catch {
+    return { tokenEvents: [], agentLineByDay: {} };
+  }
+}
+
+/** 写快照到磁盘文件（原子写：tmp + rename；失败静默不阻塞统计消费方） */
+function writeShapeToFile(file: string, shape: UsageStoreShape): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(shape), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {
+    /* 统计落盘失败静默（非关键数据） */
+  }
+}
+
+/** 读取全量快照（按存储目标分发；缺省兜底） */
 function readUsageSnapshot(): UsageStoreShape {
+  const target = resolveStorageTarget();
+  if (target.mode === 'disabled') {
+    return { tokenEvents: [], agentLineByDay: {} };
+  }
+  if (target.mode === 'file') {
+    return readShapeFromFile(target.file);
+  }
   const raw = usageStore.get(StoreStorageKey.IdeYunaUsageStore) as
     | Partial<UsageStoreShape>
     | undefined;
@@ -51,41 +144,90 @@ function readUsageSnapshot(): UsageStoreShape {
   };
 }
 
-/** 写入全量快照 */
+/** 写入全量快照（按存储目标分发；disabled 直接丢弃） */
 function writeUsageSnapshot(shape: UsageStoreShape): void {
+  const target = resolveStorageTarget();
+  if (target.mode === 'disabled') {
+    return;
+  }
+  if (target.mode === 'file') {
+    writeShapeToFile(target.file, shape);
+    return;
+  }
   usageStore.set(
     StoreStorageKey.IdeYunaUsageStore,
     shape as unknown as Record<string, unknown>,
   );
 }
 
-/** 读取全部 Token 用量事件（按时间升序；形状对齐渲染端 UsageStatsTokenEvent） */
+/** 保留窗口起点（30 天前零点） */
+function retentionCutoffMs(): number {
+  return Date.now() - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/** 读取全部 Token 用量事件（按时间升序；30 天外旧事件淘汰） */
 export function readIdeUsageEvents(): IdeUsageEvent[] {
-  return readUsageSnapshot().tokenEvents.filter(
-    (e): e is IdeUsageEvent => Boolean(e) && typeof e.at === 'number',
-  );
+  const cutoff = retentionCutoffMs();
+  return readUsageSnapshot()
+    .tokenEvents.filter(
+      (e): e is IdeUsageEvent =>
+        Boolean(e) && typeof e.at === 'number' && e.at >= cutoff,
+    )
+    .sort((a, b) => a.at - b.at);
 }
 
-/** 追加一条 Token 用量事件（超额淘汰最旧） */
+/** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口） */
 export function recordUsageEvent(event: IdeUsageEvent): void {
+  if (resolveStorageTarget().mode === 'disabled') {
+    return;
+  }
+  const cutoff = retentionCutoffMs();
   const shape = readUsageSnapshot();
-  shape.tokenEvents = [...shape.tokenEvents, event].slice(-MAX_USAGE_EVENTS);
+  shape.tokenEvents = [...shape.tokenEvents, event]
+    .filter((e) => typeof e.at !== 'number' || e.at >= cutoff)
+    .slice(-MAX_USAGE_EVENTS);
   writeUsageSnapshot(shape);
 }
 
-/** 读取 agent 行变更按日统计（热力图数据源） */
+/** 读取 agent 行变更按日统计（热力图数据源；30 天外旧日期淘汰） */
 export function readAgentLineByDay(): AgentLineByDay {
-  return readUsageSnapshot().agentLineByDay;
+  const shape = readUsageSnapshot();
+  return pruneAgentLineByDay(shape.agentLineByDay);
 }
 
-/** 记录一次 agent 写文件的行变更（按当日累加） */
+/** 记录一次 agent 写文件的行变更（按当日累加；disabled 短路） */
 export function recordAgentLineDelta(atMs: number, add: number, del: number): void {
+  if (resolveStorageTarget().mode === 'disabled') {
+    return;
+  }
   const shape = readUsageSnapshot();
-  shape.agentLineByDay = applyAgentLineDelta(shape.agentLineByDay, atMs, { add, del });
+  shape.agentLineByDay = pruneAgentLineByDay(
+    applyAgentLineDelta(shape.agentLineByDay, atMs, { add, del }),
+  );
   writeUsageSnapshot(shape);
 }
 
-/** 清空用量存储（IDE 数据目录重置用） */
+/** agentLineByDay 保留窗口裁剪（仅保留 30 天内的日期键） */
+function pruneAgentLineByDay(byDay: AgentLineByDay): AgentLineByDay {
+  const cutoffDay = new Date(retentionCutoffMs()).toISOString().slice(0, 10);
+  const out: AgentLineByDay = {};
+  for (const [day, value] of Object.entries(byDay)) {
+    if (day >= cutoffDay) {
+      out[day] = value;
+    }
+  }
+  return out;
+}
+
+/** 清空用量存储（IDE 数据目录重置用；两种存储目标都清） */
 export function clearIdeUsageStore(): void {
   usageStore.delete(StoreStorageKey.IdeYunaUsageStore);
+  const target = resolveStorageTarget();
+  if (target.mode === 'file') {
+    try {
+      fs.rmSync(target.file, { force: true });
+    } catch {
+      /* 文件清理失败静默 */
+    }
+  }
 }

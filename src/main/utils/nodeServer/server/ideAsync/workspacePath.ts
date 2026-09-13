@@ -10,6 +10,7 @@ import path from 'node:path';
 /**
  * 将相对路径解析到工作区根内。
  * @returns 根内绝对路径；空串/`.` 返回根本身；越界或非法返回 null
+ * （leading `../` 不做剥离重映射——对齐 Async 明确拒绝语义，防止写错位置无感知）
  */
 export function resolveInRoot(root: string, rel: string): string | null {
   if (path.isAbsolute(rel)) {
@@ -17,7 +18,7 @@ export function resolveInRoot(root: string, rel: string): string | null {
   }
   // info 统一根路径分隔符（openPath 可存正斜杠形式，Windows 下与 target 反斜杠不一致会误判越界）
   const normalizedRoot = path.normalize(root);
-  const normalized = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+  const normalized = path.normalize(rel);
   if (normalized === '' || normalized === '.') {
     return normalizedRoot;
   }

@@ -1862,6 +1862,7 @@ export const messagesEn: Record<string, string> = {
 	'agent.session.waitDone': 'Agent status: {{status}}',
 	'agent.session.resumeFailed': 'Could not resume this agent.',
 	'agent.session.resumeDone': 'Agent resumed.',
+	'agent.session.resumePanelOnly': 'Session restored (no active turn); send a message to continue.',
 	'agent.session.closeFailed': 'Could not close this agent.',
 	'agent.session.closeDone': 'Agent closed.',
 	'agent.userInput.dialogTitle': 'Waiting For Your Input',

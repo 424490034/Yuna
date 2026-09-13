@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import { existsSync as nodeFsExistsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
@@ -23,6 +24,10 @@ import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsComp
 import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
+import {
+  decodeTextBuffer,
+  encodeTextBuffer,
+} from '../../../aiRuntime/core/textEncoding';
 import {
   DIR_LIST_MAX_ENTRIES,
   EDITOR_READ_MAX_BYTES,
@@ -641,7 +646,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         if (isLikelyBinaryBuffer(buf)) {
           return { ok: false, error: 'binary-file' };
         }
-        return { ok: true, content: buf.toString('utf-8') };
+        // info 编码嗅探（对齐 Async readTextFileSyncWithMetadata）：非 UTF-8 文件返回实际编码，
+        // 渲染层写回时透传 encoding 即可按原编码落盘，避免 GBK/UTF-16 编辑重编码乱码
+        const decoded = decodeTextBuffer(buf);
+        return { ok: true, content: decoded.text, encoding: decoded.encoding };
       } catch (err) {
         return {
           ok: false,
@@ -701,7 +709,23 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       try {
         await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, content, 'utf-8');
+        // info 写入编码（对齐 Async 写前嗅探保留原编码）：
+        // 显式 encoding 参数优先（渲染层从读响应透传）；未传且覆盖已有文件时嗅探原编码回写，
+        // 避免 GBK/UTF-16 文件被强制 utf-8 重编码；新建文件恒 utf-8
+        let writeEncoding = asString(argAt(args, 2)).trim();
+        if (!writeEncoding) {
+          try {
+            const existing = await fs.readFile(abs);
+            writeEncoding = decodeTextBuffer(existing).encoding;
+          } catch {
+            writeEncoding = 'utf8';
+          }
+        }
+        const outBuf =
+          writeEncoding && writeEncoding.toLowerCase() !== 'utf-8' && writeEncoding.toLowerCase() !== 'utf8'
+            ? encodeTextBuffer(content, writeEncoding)
+            : Buffer.from(content, 'utf8');
+        await fs.writeFile(abs, outBuf);
         // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动）
         void lspService
           .syncDocument(root, rel, content)
@@ -739,6 +763,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!resolveInRoot(root, path.relative(root, nextAbs))) {
         return { ok: false, error: 'path-outside-workspace' };
       }
+      // info 目标已存在显式拒绝（对齐 Async 'destination exists'）：直接 rename 会静默覆盖
+      if (nodeFsExistsSync(nextAbs)) {
+        return { ok: false, error: 'destination exists' };
+      }
       try {
         await fs.rename(abs, nextAbs);
         const parentRel = path.dirname(rel);
@@ -753,7 +781,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 删除（文件/目录递归；越界拒绝）
+    // info 删除（文件/目录递归；越界拒绝；目标不存在显式报错）
     case 'fs:removeEntry': {
       const rel = asString(argAt(args, 0));
       if (!root) {
@@ -762,6 +790,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const abs = resolveInRoot(root, rel);
       if (!abs) {
         return { ok: false, error: 'path-outside-workspace' };
+      }
+      // info 存在性检查（对齐 Async 'not found'）：force 删除对不存在路径假成功会掩盖状态
+      if (!nodeFsExistsSync(abs)) {
+        return { ok: false, error: 'not found' };
       }
       try {
         await fs.rm(abs, { recursive: true, force: true });

@@ -116,10 +116,9 @@ function extractDiffRelPath(chunk: string): string | null {
 }
 
 /**
- * 补丁应用脚注回写最后一条助手消息（对齐 Async appendToLastAssistant）：
- * 应用记录在对话内可见；结构化消息追加 text part，纯文本消息原样追加
+ * 任意行文本回写最后一条助手消息（结构化消息追加 text part，纯文本消息原样追加）
  */
-function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): void {
+function appendLineToLastAssistant(threadId: string, line: string): void {
   const snapshot = readSnapshot();
   const msgs = snapshot.messages[threadId];
   if (!msgs || msgs.length === 0) {
@@ -129,7 +128,6 @@ function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): 
   if (!last || last.role !== 'assistant') {
     return;
   }
-  const line = `\n[已应用补丁: ${relPath}]`;
   const parsed = parseAgentAssistantPayload(last.content);
   if (parsed) {
     parsed.parts.push({ type: 'text', text: line });
@@ -138,6 +136,34 @@ function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): 
     last.content += line;
   }
   writeSnapshot(snapshot);
+}
+
+/**
+ * 补丁应用脚注回写最后一条助手消息（对齐 Async appendToLastAssistant）：
+ * 应用记录在对话内可见
+ */
+function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): void {
+  appendLineToLastAssistant(threadId, `\n[已应用补丁: ${relPath}]`);
+}
+
+/**
+ * 补丁未应用脚注（对齐 Async 失败路径也写脚注：失败项在对话内可见）
+ * @param failures 失败清单（path 缺失以 (unknown)/(invalid) 占位）
+ */
+function appendApplyFailureFootnote(
+  threadId: string,
+  failures: Array<{ path: string; reason: string }>,
+): void {
+  if (failures.length === 0) {
+    return;
+  }
+  const list = failures
+    .map((f) => `${f.path || '(unknown)'}（${f.reason}）`)
+    .join('；');
+  appendLineToLastAssistant(
+    threadId,
+    `\n[补丁未应用 ${failures.length} 项: ${list}]`,
+  );
 }
 
 /** 统计 diff chunk 的增删行数（+/- 前缀行，排除 +++/--- 头），用量面板行数增量数据源 */
@@ -1404,6 +1430,9 @@ function startChatSend(
 /** plan markdown 文件存储目录（userData/async-plans） */
 const getPlanDir = (): string => path.join(app.getPath('userData'), 'yuna-plans');
 
+/** composer 附件大小上限（8MB，对齐 Async COMPOSER_ATTACH_MAX_BYTES） */
+const COMPOSER_ATTACH_MAX_BYTES = 8 * 1024 * 1024;
+
 /** plan 虚拟路径前缀（渲染层 relPath 约定，与真实文件目录映射） */
 const PLAN_RELPATH_PREFIX = '.yuna/plans/';
 
@@ -1733,7 +1762,13 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         writeSnapshot(snapshot);
         scheduleAgentSessionSync(yunaWinId, threadId);
       }
-      return { ok: true, changed: derived.changed };
+      // info 附带真实轮次状态：resume 仅重置面板态（续跑由用户重发消息），
+      // 无运行轮时渲染层明确提示，避免「running 但实际无轮」的幽灵态误导
+      return {
+        ok: true,
+        changed: derived.changed,
+        runningTurnActive: isIdeChatRunning(threadId),
+      };
     }
     // info 子 agent 关闭：中止运行轮 + 落库 closed 终态
     case 'agent:close': {
@@ -1875,7 +1910,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           ok: false,
           error: 'relpath-not-found-in-diff',
           applied: [],
-          failed: [{ path: '', reason: 'relpath-not-found-in-diff' }],
+          failed: [{ path: '(unknown)', reason: 'relpath-not-found-in-diff' }],
         };
       }
       const r = await applyChunkToWorkspace(tid, relPath, chunk);
@@ -1884,6 +1919,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         const { add, del } = countDiffLineDelta(chunk);
         recordAgentLineDelta(Date.now(), add, del);
         appendApplyFootnoteToLastAssistant(tid, relPath);
+      } else {
+        // info 失败路径也写脚注（对齐 Async：失败项在对话内可见）
+        appendApplyFailureFootnote(tid, [
+          { path: relPath, reason: r.error ?? 'apply-failed' },
+        ]);
       }
       return r.ok
         ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
@@ -1939,7 +1979,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         const chunk = asString(rec.chunk);
         const relPath = extractDiffRelPath(chunk);
         if (!relPath) {
-          failed.push({ path: asString(rec.id), reason: 'relpath-not-found-in-diff' });
+          // info path 占位对齐 Async：缺 id 用 (invalid)，无法解析路径用 (unknown)
+          failed.push({
+            path: typeof rec.id === 'string' && rec.id ? rec.id : '(invalid)',
+            reason: 'relpath-not-found-in-diff',
+          });
           continue;
         }
         const r = await applyChunkToWorkspace(tid, relPath, chunk);
@@ -1956,6 +2000,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           failed.push({ path: relPath, reason: r.error ?? 'apply-failed' });
         }
       }
+      // info 批量失败汇总脚注（对齐 Async：单条汇总 footer）
+      appendApplyFailureFootnote(tid, failed);
       return { ok: failed.length === 0, applied, failed, succeededIds };
     }
     // info 保留整轮变更（快照清除、不回滚）；hadSnapshots 对齐 Async 返回形状
@@ -1968,15 +2014,17 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       await keepSnapshots(tid);
       return { ok: true, hadSnapshots };
     }
-    // info 保留单文件变更
+    // info 保留单文件变更（hadSnapshot 对齐 Async 返回形状）
     case 'agent:keepFile': {
       const tid = asString(argAt(args, 0));
       const relPath = asString(argAt(args, 1));
       if (!tid || !relPath) {
         return { ok: false, error: 'invalid-payload' };
       }
+      const normalized = relPath.replace(/\\/g, '/');
+      const hadSnapshot = listSnapshotPaths(tid).includes(normalized);
       await keepSnapshots(tid, relPath);
-      return { ok: true };
+      return { ok: true, hadSnapshot };
     }
     // info 回滚整轮（全部条目写回原内容）
     case 'agent:revertLastTurn': {
@@ -2144,12 +2192,23 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!base64) {
         return { ok: false, error: 'invalid-attachment-payload' };
       }
+      const buf = Buffer.from(base64, 'base64');
+      // info 空 buffer 拒绝（非法 base64 解码 0 字节会写出空文件）+ 8MB 上限（对齐 Async COMPOSER_ATTACH_MAX_BYTES）
+      if (buf.length === 0) {
+        return { ok: false, error: 'empty' };
+      }
+      if (buf.length > COMPOSER_ATTACH_MAX_BYTES) {
+        return { ok: false, error: 'too-large' };
+      }
       try {
         await fs.mkdir(getAttachmentDir(), { recursive: true });
-        // info 文件名保留中英文数字与常用符号，附加时间戳与随机段防碰撞
-        const safeName = fileName.replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
+        // info 文件名保留中英文数字与常用符号，附加时间戳与随机段防碰撞；
+        // info 120 上限 + 尾点/空格清洗（Windows 保留名语义，防写盘报原始错误）
+        const safeName = fileName
+          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_')
+          .replace(/[. ]+$/, '')
+          .slice(0, 120) || 'attachment';
         const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
-        const buf = Buffer.from(base64, 'base64');
         await fs.writeFile(path.join(getAttachmentDir(), path.basename(relPath)), buf);
         // info 图片附件探测元数据附在响应（非图片/解析失败不带该字段）
         const imageMeta = await probeImageMeta(buf, relPath);
@@ -2168,11 +2227,22 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!fullPath) {
         return { ok: false, error: 'invalid-dropped-file-payload' };
       }
+      // info isFile 预检（对齐 Async 'not-file'）：目录/不存在路径直接 copyFile 会报原始 fs 错误
+      try {
+        const st = await fs.stat(fullPath);
+        if (!st.isFile()) {
+          return { ok: false, error: 'not-file' };
+        }
+      } catch {
+        return { ok: false, error: 'not-file' };
+      }
       try {
         await fs.mkdir(getAttachmentDir(), { recursive: true });
         const safeName = path
           .basename(fullPath)
-          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
+          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_')
+          .replace(/[. ]+$/, '')
+          .slice(0, 120) || 'attachment';
         const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
         await fs.copyFile(fullPath, path.join(getAttachmentDir(), path.basename(relPath)));
         // info 拖拽图片文件探测元数据附在响应（非图片/解析失败不带该字段）
@@ -2212,9 +2282,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ? { ok: true, plan }
         : { ok: false, error: 'plan-not-found' };
     }
-    // info 已执行 plan 的 pathKey 列表
+    // info 已执行 plan 的 pathKey 列表（空 threadId 拒绝，对齐 Async）
     case 'threads:getExecutedPlanKeys': {
       const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
       const snapshot = readSnapshot();
       return { ok: true, keys: snapshot.executedPlanKeys[threadId] ?? [] };
     }

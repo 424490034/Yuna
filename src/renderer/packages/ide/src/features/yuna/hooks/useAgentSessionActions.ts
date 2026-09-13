@@ -197,12 +197,18 @@ export function useAgentSessionActions(
 			const result = (await shell.invoke('agent:resume', {
 				threadId: currentId,
 				agentId,
-			})) as { ok?: boolean; error?: string };
+			})) as { ok?: boolean; error?: string; runningTurnActive?: boolean };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('agent.session.resumeFailed'));
 				return false;
 			}
-			showTransientToast(true, t('agent.session.resumeDone'));
+			// info 无运行中轮次时明确提示（resume 仅重置面板态，续跑需重发消息）
+			showTransientToast(
+				true,
+				result.runningTurnActive
+					? t('agent.session.resumeDone')
+					: t('agent.session.resumePanelOnly')
+			);
 			return true;
 		},
 		[currentId, shell, showTransientToast, t]

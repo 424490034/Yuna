@@ -1838,6 +1838,7 @@ export const messagesZhCN: Record<string, string> = {
 	'agent.session.waitDone': 'Agent 状态：{{status}}',
 	'agent.session.resumeFailed': '恢复该 Agent 失败。',
 	'agent.session.resumeDone': 'Agent 已恢复。',
+	'agent.session.resumePanelOnly': '会话已恢复（无运行中轮次）；重发消息以继续执行。',
 	'agent.session.closeFailed': '关闭该 Agent 失败。',
 	'agent.session.closeDone': 'Agent 已关闭。',
 	'agent.userInput.dialogTitle': '等待你的输入',
