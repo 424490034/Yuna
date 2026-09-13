@@ -156,6 +156,7 @@ import {
 import { formatTodoDiff, setTodos } from './todoCore';
 import {
   extractSkillAfterTurn,
+  listExistingAutoSkillSlugsForWorkspace,
   migrateLegacyAutoSkillDirs,
   resolveSkillExtractionSettings,
   shouldRunSkillExtraction,
@@ -634,6 +635,8 @@ function buildExtractiveHistoryFallback(
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
   history: CompactHistoryItem[],
+  /** 轮次中止信号（对齐 Async compressOptions.signal）：用户中止轮次后摘要随之取消 */
+  signal?: AbortSignal,
 ): Promise<string | null> {
   // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）
   if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
@@ -653,21 +656,29 @@ async function generateHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered;
   try {
-    // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起
-    const res = await withLlmTransportRetry(async () =>
-      generateText({
-        model: createLanguageModel(config),
-        system:
-          '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
-          '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
-          '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——这些是后续任务执行的关键线索，禁止改写或省略。\n' +
-          '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
-        prompt: budgeted,
-        // info 输出预算对齐 Async（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
-        maxOutputTokens: 4000,
-        temperature: 0,
-        abortSignal: AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
-      }),
+    // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起；
+    // info 轮次中止信号联动（对齐 Async）：用户中止后摘要立即取消，不再空跑满 60s + 重试
+    const res = await withLlmTransportRetry(
+      async () =>
+        generateText({
+          model: createLanguageModel(config),
+          system:
+            '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
+            '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
+            '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——这些是后续任务执行的关键线索，禁止改写或省略。\n' +
+            '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
+          prompt: budgeted,
+          // info 输出预算对齐 Async（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
+          maxOutputTokens: 4000,
+          temperature: 0,
+          abortSignal: signal
+            ? AbortSignal.any([
+                signal,
+                AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+              ])
+            : AbortSignal.timeout(HISTORY_SUMMARY_TIMEOUT_MS),
+        }),
+      { signal },
     );
     const text = res.text.trim();
     if (text) {
@@ -710,6 +721,8 @@ async function compactHistoryForModelSend(
   contextWindowTokens: number,
   /** 跨轮摘要缓存（compactState 持久化透传；无则退化为每轮生成） */
   cachedSummary?: SummaryCache,
+  /** 轮次中止信号：透传至摘要 LLM 调用，用户中止后立即取消（对齐 Async compressOptions） */
+  signal?: AbortSignal,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -749,6 +762,7 @@ async function compactHistoryForModelSend(
     summaryText = await generateHistorySummary(
       config,
       history.slice(0, history.length - recentKeep),
+      signal,
     );
   }
   // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
@@ -992,10 +1006,21 @@ export async function generateIdeThreadTitle(
   assistantPreview?: string,
 ): Promise<string | null> {
   try {
+    // info OAuth 凭证临期时先刷新（对齐 Async threadTitle 主链与团队路径；失败不阻断）
+    await ensureFreshIdeProviderToken(modelId);
     const resolution = resolveIdeModelRuntimeConfig(modelId);
     if (!resolution.ok) {
       return null;
     }
+    // info 身份预设请求头注入（对齐主轮 5791 语义）：通用设置身份域随标题请求下发
+    resolution.config.headers = {
+      ...buildProviderIdentityHeaders(
+        readAgentSettingsSnapshot().providerIdentity as
+          Parameters<typeof buildProviderIdentityHeaders>[0] | undefined,
+        app.getVersion(),
+      ),
+      ...(resolution.config.headers ?? {}),
+    };
     const res = await generateText({
       model: createLanguageModel(resolution.config),
       system: THREAD_TITLE_SYSTEM_PROMPT,
@@ -1013,6 +1038,9 @@ export async function generateIdeThreadTitle(
 /** 轮次上下文块总大小上限（技能正文 80k；规则合计 20k） */
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULES_TOTAL_MAX_CHARS = 20_000;
+
+/** 技能抽取源窗口消息数（对齐 Async buildRecentConversationBlock 最后 12 条非系统消息） */
+const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 
 /** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
 const USER_SKILLS_DIR = '.yuna/skills';
@@ -1677,9 +1705,14 @@ export async function buildIdeToolSet(
             return `error: offset ${offset} is past end of file (${rendered.totalLines} lines total)`;
           }
           const shownEnd = offset - 1 + rendered.text.split('\n').length;
-          // info 满页 header（对齐 Async First N of M lines：首页即截断时前置提示）
+          const effectiveLimit = limit ?? READ_DEFAULT_LIMIT;
+          // info 满页 header（对齐 Async First N of M lines：仅首页 + 默认/满页 limit 时前置提示；
+          // info 显式小 limit 的定向读取加 header 会误导模型「需要分页」）
           const header =
-            offset === 1 && rendered.truncated
+            offset === 1 &&
+            rendered.truncated &&
+            effectiveLimit >= READ_DEFAULT_LIMIT &&
+            rendered.totalLines > effectiveLimit
               ? `(First ${shownEnd} of ${rendered.totalLines} lines; use offset and limit to paginate.)\n`
               : '';
           // info 截断 footer 附分页指引（对齐 Async：提示用 offset 继续读取）
@@ -2058,22 +2091,24 @@ export async function buildIdeToolSet(
           const paged = paths.slice(offset, offset + limit);
           if (paged.length === 0) {
             return skippedOversized > 0
-              ? `No matches.${oversizedNote}`
-              : 'No matches.';
+              ? `No matches found.${oversizedNote}`
+              : 'No matches found.';
           }
+          // info Found N files 汇总前缀（对齐 Async files_with_matches 输出）
+          const summary = `Found ${paths.length} file${paths.length > 1 ? 's' : ''}:`;
           const note =
             paths.length > offset + paged.length
               ? `\n(${paths.length} files total; showing ${paged.length})`
               : '';
-          return `${paged.join('\n')}${note}${truncatedNote}${oversizedNote}`;
+          return `${summary}\n${paged.join('\n')}${note}${truncatedNote}${oversizedNote}`;
         }
         if (mode === 'count') {
           // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
           const paged = countRows.slice(offset, offset + limit);
           if (paged.length === 0) {
             return skippedOversized > 0
-              ? `No matches.${oversizedNote}`
-              : 'No matches.';
+              ? `No matches found.${oversizedNote}`
+              : 'No matches found.';
           }
           const totalOccurrences = countRows.reduce(
             (sum, r) => sum + r.count,
@@ -5828,6 +5863,7 @@ export async function runIdeChatTurn(
       resolution.config,
       contextWindowTokens,
       options.compactState,
+      controller.signal,
     );
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
@@ -6464,6 +6500,13 @@ export async function runIdeChatTurn(
         cacheWrite: usage.cacheWriteTokens,
         mode: options.mode ?? 'agent',
       });
+      // info 线程级用量回调（对齐 Async accumulateTokenUsage）：chatRpc 累加落库侧栏徽标；
+      // info 此前回调接线断裂导致 thread.tokenUsage 恒 0
+      options.onUsage?.({
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.inputTokens + usage.outputTokens,
+      });
     }
 
     // info 本轮有文件写入时生成待审阅补丁（渲染层审阅卡数据源）
@@ -6547,11 +6590,19 @@ export async function runIdeChatTurn(
         void extractSkillAfterTurn({
           workspaceRoot,
           config: resolution.config,
-          conversationText: history
+          // info 源窗口对齐 Async（最后 12 条消息）：全量头部截断在长会话丢最新对话；
+          // info 并入本轮 assistant 产出（Async 数据源含本轮回复）
+          conversationText: [
+            ...history.slice(-SKILL_EXTRACTION_SOURCE_MESSAGES),
+            { role: 'assistant', content: textAcc.text },
+          ]
             .map((h) => `### ${h.role}\n${h.content}`)
             .join('\n\n'),
           toolCallsSinceBaseline: since,
           skillExtraction: skillExtractionSettings,
+          existingSkillSlugs:
+            await listExistingAutoSkillSlugsForWorkspace(workspaceRoot),
+          totalToolCalls: completed,
         })
           .then((ok) => {
             if (ok) {

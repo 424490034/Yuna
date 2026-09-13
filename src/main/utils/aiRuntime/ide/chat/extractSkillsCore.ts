@@ -32,6 +32,9 @@ const MAX_AUTO_SKILLS = 50;
 /** 单次抽取送入模型的源文本上限 */
 const MAX_SOURCE_CHARS = 16_000;
 
+/** 抽取防重入登记（按工作区根）：同工作区密集轮不并发重复抽取（对齐 Async inFlight 合并语义） */
+const extractionInFlight = new Set<string>();
+
 /** 技能草稿（LLM JSON 输出归一化后形状） */
 export type ExtractedSkillDraft = {
   slug: string;
@@ -347,28 +350,47 @@ async function enforceMaxAutoSkills(
   }
 }
 
-/** 统计现存 auto_created 技能数（配置消费与测试辅助） */
-export async function countExistingAutoSkills(skillsRoot: string): Promise<number> {
+/** 列举现存 auto_created 技能 slug（抽取 prompt 注入既有清单，辅助模型优先更新近重复技能） */
+export async function listExistingAutoSkillSlugs(
+  skillsRoot: string,
+): Promise<string[]> {
+  return listAutoSkillSlugsInRoot(skillsRoot);
+}
+
+/** 按工作区列举现存 auto_created 技能 slug（调用方免感知技能目录结构） */
+export async function listExistingAutoSkillSlugsForWorkspace(
+  workspaceRoot: string,
+): Promise<string[]> {
+  return listAutoSkillSlugsInRoot(getAutoSkillsRoot(workspaceRoot));
+}
+
+/** 实际目录扫描：返回含 auto_created frontmatter 的技能 slug */
+async function listAutoSkillSlugsInRoot(skillsRoot: string): Promise<string[]> {
   let entries: string[] = [];
   try {
     entries = (await fs.readdir(skillsRoot, { withFileTypes: true }))
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
-    return 0;
+    return [];
   }
-  let count = 0;
+  const slugs: string[] = [];
   for (const slug of entries) {
     try {
       const raw = await fs.readFile(path.join(skillsRoot, slug, 'SKILL.md'), 'utf8');
       if (/auto_created:\s*true/.test(raw.split('---')[1] ?? '')) {
-        count += 1;
+        slugs.push(slug);
       }
     } catch {
       continue;
     }
   }
-  return count;
+  return slugs;
+}
+
+/** 统计现存 auto_created 技能数（配置消费与测试辅助） */
+export async function countExistingAutoSkills(skillsRoot: string): Promise<number> {
+  return (await listExistingAutoSkillSlugs(skillsRoot)).length;
 }
 
 /**
@@ -385,7 +407,17 @@ export async function extractSkillAfterTurn(params: {
   conversationText: string;
   toolCallsSinceBaseline: number;
   skillExtraction?: ResolvedSkillExtractionSettings;
+  /** 现存 auto_created 技能 slug 清单（对齐 Async Existing auto skills 注入；近重复时优先更新） */
+  existingSkillSlugs?: string[];
+  /** 线程累计工具调用数（对齐 Async Total tool calls 注入；辅助判定技能成熟度） */
+  totalToolCalls?: number;
 }): Promise<boolean> {
+  // info 防重入（对齐 Async queueExtractSkills inFlight 合并语义）：同线程密集轮不并发重复
+  // info LLM 调用与写盘竞态；返回 false 保留基线，下轮自然重试
+  if (extractionInFlight.has(params.workspaceRoot)) {
+    return false;
+  }
+  extractionInFlight.add(params.workspaceRoot);
   try {
     // info 提炼配置生效值（未传时走默认：enabled/5/50）
     const settings =
@@ -394,10 +426,19 @@ export async function extractSkillAfterTurn(params: {
       params.conversationText.length > MAX_SOURCE_CHARS
         ? `${params.conversationText.slice(0, MAX_SOURCE_CHARS)}\n...(truncated)`
         : params.conversationText;
+    // info 既有技能清单与累计工具调用注入（对齐 Async userPrompt 附加段）
+    const existingSection =
+      params.existingSkillSlugs && params.existingSkillSlugs.length > 0
+        ? `\n\n【Existing auto skills】\n${params.existingSkillSlugs.join('\n')}`
+        : '';
+    const totalCallsSection =
+      typeof params.totalToolCalls === 'number'
+        ? `\n\n【Total tool calls in this thread】${params.totalToolCalls}`
+        : '';
     const result = await generateText({
       model: createLanguageModel(params.config),
       system: SKILL_EXTRACTION_SYSTEM_PROMPT,
-      prompt: `【最近会话（含工具调用标记）】\n${clipped}\n\n请判定是否值得蒸馏为一个可复用技能，按系统提示输出严格 JSON。`,
+      prompt: `【最近会话（含工具调用标记）】\n${clipped}${existingSection}${totalCallsSection}\n\n请判定是否值得蒸馏为一个可复用技能，按系统提示输出严格 JSON。`,
       // info 判定任务确定性输出（对齐 Async temp 0）+ 输出上限防 JSON 失控（Async 700）
       temperature: 0,
       maxOutputTokens: 700,
@@ -408,7 +449,6 @@ export async function extractSkillAfterTurn(params: {
       // info 判定不创建：等同成功（基线重置，下轮从新基线累计）
       return true;
     }
-    await enforceMaxAutoSkills(params.workspaceRoot, settings.maxAutoSkills);
     // info 同 slug 已存在则覆盖更新（auto_created 技能可被后续会话迭代）；合并保留既有使用统计
     const skillsRoot = getAutoSkillsRoot(params.workspaceRoot);
     const skillDir = path.join(skillsRoot, parsed.skill.slug);
@@ -434,6 +474,9 @@ export async function extractSkillAfterTurn(params: {
       )
       .replace(/success_rate:\s*[\d.]+/, `success_rate: ${mergedStats.success_rate}`);
     await fs.writeFile(path.join(skillDir, 'SKILL.md'), withStats, 'utf8');
+    // info 上限淘汰后置（对齐 Async：写盘成功后再 enforce）——先删后写会在写盘失败时
+    // info 丢掉已被删除的旧技能且新技能未落盘，造成净损失
+    await enforceMaxAutoSkills(params.workspaceRoot, settings.maxAutoSkills);
     aiLogger.info(`[ide-agent] 技能自提取完成: ${parsed.skill.slug}`);
     return true;
   } catch (err) {
@@ -442,5 +485,7 @@ export async function extractSkillAfterTurn(params: {
     );
     // info 失败返回 false（调用方不重置基线，下轮重试——对齐 Async 写盘失败保留基线语义）
     return false;
+  } finally {
+    extractionInFlight.delete(params.workspaceRoot);
   }
 }

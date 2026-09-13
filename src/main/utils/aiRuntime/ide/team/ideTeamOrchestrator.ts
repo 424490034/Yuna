@@ -595,6 +595,40 @@ function buildDiscussFallbackTask(
   }
 }
 
+/** 非流式 generateText 用量统计（对齐 Async runAgentLoop onDone 事件级统计）：逐 step 累加落盘用量面板 */
+function recordTeamGenerateUsage(
+  res: { steps?: unknown[] },
+  modelId: string,
+): void {
+  try {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    for (const step of res.steps ?? []) {
+      const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
+      if (!u) continue;
+      inputTokens += u.inputTokens;
+      outputTokens += u.outputTokens;
+      cacheReadTokens += u.cachedTokens;
+      cacheWriteTokens += u.cachedWriteTokens;
+    }
+    if (inputTokens > 0 || outputTokens > 0) {
+      recordUsageEvent({
+        at: Date.now(),
+        modelId,
+        input: inputTokens,
+        output: outputTokens,
+        cacheRead: cacheReadTokens,
+        cacheWrite: cacheWriteTokens,
+        mode: 'team',
+      });
+    }
+  } catch {
+    // info 中止等场景无用量可取，静默跳过
+  }
+}
+
 /**
  * lead 规划期用户澄清回路（规划阶段澄清语义）：
  * lead 带只读工具 + ask_plan_question 规划；提问经 plan_question_request 挂起等渲染层 respond，
@@ -775,6 +809,8 @@ async function runLeadPlanningWithClarification(
         { signal: ctx.controller.signal },
       );
       const assistantText = res.text ?? '';
+      // info 规划阶段 usage 统计（非流式调用此前不计费）
+      recordTeamGenerateUsage(res, resolution.config.modelId);
       // info 模型直接产出计划（未调提问工具或最终轮）：结束澄清回路
       if (!res.toolCalls || res.toolCalls.length === 0 || isFinalRound) {
         return assistantText || null;
@@ -890,6 +926,8 @@ async function runExpertCompletion(
       { signal: ctx.controller.signal },
     );
     // info 预算内停在 tool-calls 且无文本：追加无工具收尾调用，强制产出结论文本（与专家任务收尾同语义）
+    // info completion 主调用 usage 统计（非流式调用此前不计费）
+    recordTeamGenerateUsage(result, resolution.config.modelId);
     if (result.finishReason === 'tool-calls' && !result.text.trim() && !ctx.controller.signal.aborted) {
       // info 工具轨迹注入：收尾基于已执行的工具调用而非凭空推断
       const toolTrace = (result.steps ?? [])
@@ -927,6 +965,8 @@ async function runExpertCompletion(
         { signal: ctx.controller.signal },
       );
       const wrapUpText = wrapUp.text.trim();
+      // info completion 收尾调用 usage 统计（非流式调用此前不计费）
+      recordTeamGenerateUsage(wrapUp, resolution.config.modelId);
       if (wrapUpText) {
         return wrapUpText;
       }
@@ -1381,20 +1421,12 @@ async function runExpertTask(
         throw new Error(evt.message);
       }
     }
-    // info 专家完成：带 scope 的 done 事件归档工作流流式区
-    pushIdeChatEvent(ctx.yunaWinId, {
-      type: 'done',
-      threadId: ctx.record.threadId,
-      text: textAcc.text.trim(),
-      teamRoleScope: scope,
-    });
-
     // info 按 step 累加 token 用量并落盘（与单 agent 轮次同源，用量面板含团队消耗）
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
     try {
-      let inputTokens = 0;
-      let outputTokens = 0;
-      let cacheReadTokens = 0;
-      let cacheWriteTokens = 0;
       for (const step of (await streamResult.steps) ?? []) {
         const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
         if (!u) continue;
@@ -1417,6 +1449,24 @@ async function runExpertTask(
     } catch {
       // info 中止等场景无用量可取，静默跳过
     }
+    // info 专家完成：带 scope 的 done 事件归档工作流流式区；
+    // info 附 usage（对齐 Async 各阶段 done 事件）供渲染层 workflow.lastTurnUsage 展示
+    pushIdeChatEvent(ctx.yunaWinId, {
+      type: 'done',
+      threadId: ctx.record.threadId,
+      text: textAcc.text.trim(),
+      teamRoleScope: scope,
+      ...(inputTokens > 0 || outputTokens > 0
+        ? {
+            usage: {
+              inputTokens,
+              outputTokens,
+              cacheReadTokens,
+              cacheWriteTokens,
+            },
+          }
+        : {}),
+    });
 
     // info 步数耗尽收尾（无工具纯文本产出）：
     // info finishReason 停在 tool-calls 说明预算用尽且模型仍想继续调工具，最终结论从未生成；
@@ -1463,6 +1513,8 @@ async function runExpertTask(
           { signal: ctx.controller.signal },
         );
         const wrapUpText = wrapUp.text.trim();
+        // info 专家任务收尾调用 usage 统计（非流式调用此前不计费）
+        recordTeamGenerateUsage(wrapUp, resolution.config.modelId);
         if (wrapUpText) {
           // info 过程旁白与收尾结论都保留（全量文本 result 语义），结论在后
           result = result

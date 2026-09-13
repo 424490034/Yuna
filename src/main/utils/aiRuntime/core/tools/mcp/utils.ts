@@ -62,5 +62,13 @@ export function mcpResultToTextSummary(result: McpCallToolResponse): string {
     }
   }
 
-  return parts.join('\n');
+  const summary = parts.join('\n');
+  // info 正常分支同受上限约束（此前仅异常分支截断，注释与实现不符）：超大结果撑爆模型上下文
+  if (summary.length > MAX_MCP_RESULT_SUMMARY_LENGTH) {
+    return (
+      summary.slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH) +
+      `\n...[MCP 工具结果过长已截断，原始长度 ${summary.length} 字符]`
+    );
+  }
+  return summary;
 }

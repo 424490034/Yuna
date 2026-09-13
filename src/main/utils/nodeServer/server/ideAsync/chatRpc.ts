@@ -1041,6 +1041,9 @@ function startChatSendForTeam(
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
+  // info 用户消息落库即置位（对齐 Async 实时扫描语义）：团队中止/空产出时 onFinish 不落库，
+  // info 收尾置位缺口会让侧栏过滤丢掉活动线程行
+  thread.hasUserMessages = true;
   writeSnapshot(snapshot);
   return dispatchTeamTurn(yunaWinId, threadId, text, payload);
 }
@@ -1311,7 +1314,9 @@ function startChatSend(
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
   }
-  if (isIdeChatRunning(threadId)) {
+  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    // info 对齐 Async 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）
+    // info 拒绝并发 agent 轮，避免新轮写库与团队 onFinish 落库交错乱序
     return { ok: false, error: 'chat-in-flight' };
   }
 
@@ -1335,6 +1340,9 @@ function startChatSend(
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
+  // info 用户消息落库即置位（对齐 Async 列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
+  // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
+  thread.hasUserMessages = true;
   writeSnapshot(snapshot);
 
   return dispatchTurn(
