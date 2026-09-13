@@ -2311,12 +2311,13 @@ export async function buildIdeToolSet(
         }
       },
     });
-    // info LSP 多操作工具（对齐 Async LSP 工具：单工具参数化操作；diagnostics/definition/references/implementation/hover/symbols）
+    // info LSP 多操作工具（对齐 Async LSP 工具：单工具参数化操作；diagnostics/definition/references/implementation/hover/symbols/documentSymbol）
     set['lsp'] = aiTool({
       description:
         'TypeScript/JavaScript language-service operations. ' +
         'diagnostics: syntax+semantic errors for a file; definition/references/implementation: resolve positions (1-based line/character); ' +
-        'hover: type info at a position; symbols: workspace-wide symbol search by name query.',
+        'hover: type info at a position; symbols: workspace-wide symbol search by name query; ' +
+        'documentSymbol: list symbols (name/line/kind) inside a file.',
       inputSchema: z.object({
         operation: z
           .enum([
@@ -2326,6 +2327,7 @@ export async function buildIdeToolSet(
             'implementation',
             'hover',
             'symbols',
+            'documentSymbol',
           ])
           .describe('Language-service operation'),
         relPath: z
@@ -2358,7 +2360,8 @@ export async function buildIdeToolSet(
           | 'references'
           | 'implementation'
           | 'hover'
-          | 'symbols';
+          | 'symbols'
+          | 'documentSymbol';
         relPath?: string;
         line?: number;
         character?: number;
@@ -2460,6 +2463,28 @@ export async function buildIdeToolSet(
                 return `No hover info at ${input.relPath}:${line}:${character}.`;
               }
               return `${h.display}${h.documentation ? `\n${h.documentation}` : ''}`;
+            }
+            case 'documentSymbol': {
+              // info 前置校验：与 diagnostics 一致，仅支持 TS/JS 源文件
+              if (
+                !nodeFsExistsSync(path.resolve(workspaceRoot, input.relPath))
+              ) {
+                return `error: file not found: ${input.relPath}`;
+              }
+              if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
+                return `error: documentSymbol only supports TypeScript/JavaScript files, got: ${input.relPath}`;
+              }
+              const syms = await lspService.documentSymbol(
+                workspaceRoot,
+                input.relPath,
+                60,
+              );
+              if (syms.length === 0) {
+                return `No symbols found in file ${input.relPath}.`;
+              }
+              return syms
+                .map((it) => `${it.path}:${it.line} [${it.kind}] ${it.name}`)
+                .join('\n');
             }
             default:
               return `error: unknown operation`;
@@ -2667,7 +2692,9 @@ export async function buildIdeToolSet(
         'specifically need a saved Universal Terminal profile. You can also enumerate saved Universal Terminal ' +
         'profiles, then open one in the background by profile id or name. This is the supported way to reuse saved ' +
         'SSH profiles without opening the terminal window.\n\nActions: **open** (spawn a new session, optionally ' +
-        'from a saved profile, returns id), **write** (send keystrokes/data; include \\r or \\n to submit a line), ' +
+        'from a saved profile, returns id), **write** (send keystrokes/data; include \\r or \\n to submit a line; ' +
+        'control characters may be sent literally, e.g. \\x03 = Ctrl+C to interrupt a running process, ' +
+        '\\x04 = Ctrl+D for EOF), ' +
         '**read** (return the tail of the output buffer), **list** (enumerate active sessions), **list_profiles** ' +
         '(enumerate saved terminal profiles, including SSH), **resize** (change cols/rows), **close** (kill session), ' +
         '**run** (one-shot convenience for local/non-interactive shells), **exec** (execute a one-shot command ' +
@@ -2781,26 +2808,30 @@ export async function buildIdeToolSet(
         const svc = await import('../terminal/terminalSessionService');
         const store = await import('../terminal/terminalProfileStore');
         const timeoutMs = clampCommandTimeout(input.timeout_ms);
-        // 工作区 cwd 解析：相对路径基于工作区根，越界拒绝；存在性校验（对齐 Async "cwd does not exist"）
+        // 工作区 cwd 解析：相对路径基于工作区根，绝对/相对路径统一以 path.relative 严格判定越界（防 startsWith 前缀误判与 ../ 逃逸）；存在性校验（对齐 Async "cwd does not exist"）
         const resolveCwd = (raw?: string): string | undefined => {
           const trimmed = (raw ?? '').trim();
           if (!trimmed) {
             return workspaceRoot;
           }
-          let resolved: string;
-          if (path.isAbsolute(trimmed)) {
-            resolved = path.resolve(trimmed);
-            if (
-              workspaceRoot &&
-              !resolved.startsWith(path.resolve(workspaceRoot))
-            ) {
+          const resolved = path.isAbsolute(trimmed)
+            ? path.resolve(trimmed)
+            : (() => {
+                if (!workspaceRoot) {
+                  throw new Error('cwd is relative but no workspace is open.');
+                }
+                return path.resolve(workspaceRoot, trimmed);
+              })();
+          // info 越界判定：relative 结果为空/以 .. 开头/为绝对路径均视为逃逸工作区
+          if (workspaceRoot) {
+            const rel = path.relative(path.resolve(workspaceRoot), resolved);
+            if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
               throw new Error(`cwd escapes workspace boundary: ${trimmed}`);
             }
+          } else if (path.isAbsolute(trimmed)) {
+            // info 无工作区时仅放行绝对路径
           } else {
-            if (!workspaceRoot) {
-              throw new Error('cwd is relative but no workspace is open.');
-            }
-            resolved = path.resolve(workspaceRoot, trimmed);
+            throw new Error('cwd is relative but no workspace is open.');
           }
           // info cwd 目录存在性校验（不存在时报错，避免终端会话启动后 shell 静默回退到其他目录）
           if (!nodeFsExistsSync(resolved)) {
@@ -3012,7 +3043,10 @@ export async function buildIdeToolSet(
                 timeoutMs,
                 preserveOnTimeout: true,
               });
-              const header = `session_id=${res.id} exit_code=${res.exitCode ?? 'null'} timed_out=${res.timedOut}\n---\n`;
+              // info 仅在会话保留（超时挂起）时输出 session_id；正常退出会话已删除，输出 id 会误导模型继续读取
+              const header =
+                (res.sessionKept ? `session_id=${res.id} ` : '') +
+                `exit_code=${res.exitCode ?? 'null'} timed_out=${res.timedOut}\n---\n`;
               return header + truncateCommandOutput(res.output);
             }
             case 'exec': {
@@ -3084,10 +3118,18 @@ export async function buildIdeToolSet(
                 timeoutMs,
                 preserveOnTimeout: true,
               });
-              const header =
-                `session_id=${res.id} profile=${resolved.profile.name} exit_code=${res.exitCode ?? 'null'} ` +
+              // info 仅在会话保留时输出 session_id；正常退出会话已删除
+              let execHeader =
+                (res.sessionKept ? `session_id=${res.id} ` : '') +
+                `profile=${resolved.profile.name} exit_code=${res.exitCode ?? 'null'} ` +
                 `timed_out=${res.timedOut}\n---\n`;
-              return header + truncateCommandOutput(res.output);
+              // info 认证提示透出：SSH/sudo 等检测到 authPrompt 时提示模型需要交互（对齐 Async 认证检测语义）
+              if (res.authPrompt) {
+                execHeader +=
+                  `\n(warning: an authentication prompt was detected in the output: "${res.authPrompt}". ` +
+                  `The session is preserved — use terminal write/read with session_id=${res.id} to respond, or ask the user for credentials.)\n`;
+              }
+              return execHeader + truncateCommandOutput(res.output);
             }
             default:
               return `error: unknown action "${input.action}"`;
@@ -6180,7 +6222,8 @@ export async function runIdeChatTurn(
       // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
       options.mode,
     );
-    // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致
+    // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致；
+    // info 同时剥离 MCP 动态工具与 tool_search（plan 不挂载外部能力，对齐 Async plan 工具面）
     if (options.mode === 'plan') {
       const planToolSet = tools as Record<string, unknown>;
       for (const writeTool of [
@@ -6199,6 +6242,11 @@ export async function runIdeChatTurn(
         'close_agent',
       ]) {
         delete planToolSet[writeTool];
+      }
+      for (const toolName of Object.keys(planToolSet)) {
+        if (shouldStripMcpToolName(toolName)) {
+          delete planToolSet[toolName];
+        }
       }
     }
     // info Ask/Debug 模式工具门控（仅 agent/team 挂载 MCP 动态工具；内置工具保持全量）

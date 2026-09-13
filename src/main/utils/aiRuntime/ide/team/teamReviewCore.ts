@@ -18,8 +18,8 @@ export function extractRevisionFeedback(reviewText: string): string {
 /**
  * 从评审文本解析 verdict：
  * 1. "### Verdict:" 锚定（允许行首空白/引用前缀，避免摘要正文误触发）；
- * 2. 锚定未命中时全文宽松兜底（对齐 Async 全文 test：wrap-up 收尾/正文句中 Verdict 也能命中，
- *    防止「模型明确要求返工但格式行丢失」被静默判 approved）
+ * 2. 锚定未命中时仅做 NEEDS_REVISION 全文兜底（防「模型明确要求返工但格式行丢失」被静默判通过；
+ *    不做 APPROVED 全文兜底——「NOT APPROVED」等否定表达会被误判为通过，未命中走 failedCount 兜底）
  * @returns approved / revision_needed / 两级均未命中返回 null（走 failedCount 兜底）
  */
 export function parseReviewVerdict(reviewText: string): 'approved' | 'revision_needed' | null {
@@ -29,12 +29,9 @@ export function parseReviewVerdict(reviewText: string): 'approved' | 'revision_n
   if (/(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*APPROVED/im.test(reviewText)) {
     return 'approved';
   }
-  // info 锚定未命中：全文宽松兜底（与 Async 全文 test 同面）
+  // info 锚定未命中：仅 NEEDS_REVISION 全文宽松兜底（APPROVED 全文兜底存在否定表达误判面，已移除）
   if (/NEEDS_REVISION/i.test(reviewText)) {
     return 'revision_needed';
-  }
-  if (/APPROVED/i.test(reviewText)) {
-    return 'approved';
   }
   return null;
 }

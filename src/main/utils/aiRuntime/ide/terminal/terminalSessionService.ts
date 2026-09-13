@@ -356,16 +356,6 @@ export function respondToTerminalSessionAuthPrompt(id: string, data: string): bo
 	}
 }
 
-// 清除会话的认证提示状态
-export function clearTerminalSessionAuthPrompt(id: string): boolean {
-	const s = sessions.get(id);
-	if (!s) {
-		return false;
-	}
-	resetSessionAuthPromptState(s);
-	return true;
-}
-
 // 调整会话终端尺寸
 export function resizeTerminalSession(id: string, cols: number, rows: number): boolean {
 	const s = sessions.get(id);

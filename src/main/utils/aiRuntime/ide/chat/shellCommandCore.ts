@@ -153,7 +153,7 @@ export function truncateCommandOutput(output: string): string {
     return output;
   }
   const omitted = output.length - COMMAND_MAX_OUTPUT_CHARS;
-  return `…（头部 ${omitted} 字符已省略）\n${output.slice(-COMMAND_MAX_OUTPUT_CHARS)}\n…（输出超限，保留尾部 ${COMMAND_MAX_OUTPUT_CHARS} 字符）`;
+  return `...(head ${omitted} characters omitted)\n${output.slice(-COMMAND_MAX_OUTPUT_CHARS)}\n...(output truncated; kept last ${COMMAND_MAX_OUTPUT_CHARS} characters)`;
 }
 
 /**

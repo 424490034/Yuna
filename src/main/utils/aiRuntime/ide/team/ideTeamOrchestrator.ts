@@ -411,6 +411,11 @@ function buildFullPlanBreakdown(
 /** lead 计划解析结果（宽松形状） */
 interface LeadPlanJson {
   summary?: string;
+  /** 直答模式标记：mode=answer 时无需任务拆解（问候/简单问答，对齐 Async answer 出口） */
+  mode?: string;
+  /** 直答内容（mode=answer 时的交付文本） */
+  text?: string;
+  answer?: string;
   tasks?: Array<{
     expertId?: string;
     expertName?: string;
@@ -466,6 +471,15 @@ function parseLeadPlan(raw: string): LeadPlanJson | null {
   } catch {
     return null;
   }
+}
+
+/** lead 直答出口提取：mode=answer 且文本非空时返回交付文本，否则 null */
+function leadAnswerText(plan: LeadPlanJson | null): string | null {
+  if (!plan || String(plan.mode ?? '').trim().toLowerCase() !== 'answer') {
+    return null;
+  }
+  const text = String(plan.text ?? plan.answer ?? '').trim();
+  return text || null;
 }
 
 /**
@@ -1672,6 +1686,7 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
       : []),
     '只输出一个 JSON 对象（禁止 markdown 代码块包裹），形状：',
     '{"summary": string, "tasks": [{"expertId": string, "expertName": string, "roleType": "frontend"|"backend"|"qa"|"reviewer"|"custom", "kind": "discuss"|"deliver", "task": string, "dependencies": string[], "acceptanceCriteria": string[]}]}',
+    '若用户请求根本不需要团队执行（纯问候、闲聊、可一句话直答的简单问题），输出直答对象：{"mode": "answer", "text": "你的完整答复"}，tasks 省略。',
     'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件，产出观点/权衡/风险/建议）；deliver=需要产出或修改交付物（代码/配置/脚本/文档）。缺省 deliver。',
     'kind 判定对齐用户意图：用户在要思路/想法/方案对比/头脑风暴（"给我一点思路""有什么想法""你觉得""方向""options"）时，所有任务必须为 discuss，禁止直接派 deliver 写码；用户明确要求实现/修复/交付（"帮我实现""写一下""修一下""build""fix"）或已确认此前的讨论方案时，才用 deliver。',
     'acceptanceCriteria 尽量给出具体可判定的验收标准并显式声明 dependencies；discuss 类任务的验收标准描述「期望专家发表什么观点」（如「列出 3 种方案并比较优劣」），而非交付物。',
@@ -1846,9 +1861,12 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     const timer = setTimeout(() => {
       pendingApprovals.delete(proposalId);
       ctx.controller.signal.removeEventListener('abort', onAbort);
+      // info 超时语义 = 中止（非用户驳回）：aborted 走上层 cancelTeamSession 终态，
+      // 不以「自动放行」文案驱动驳回→修订的无监督重规划（对齐 Async 审批超时终止语义）
       finish({
         approved: false,
-        feedbackText: '计划审批超时（600 秒无响应），已自动放行；如需继续请重新发起。',
+        aborted: true,
+        feedbackText: '计划审批超时（600 秒无响应），会话已终止；如需继续请重新发起。',
       });
     }, COMPLETION_TIMEOUT_MS);
     if (ctx.controller.signal.aborted) {
@@ -2606,10 +2624,11 @@ async function runTailPhases(
   transitionPhase(ctx, 'reviewing');
   const reviewResults = await runReviews(ctx);
   if (ctx.controller.signal.aborted) return;
-  // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且评审重规划预算未耗尽时重规划并重跑尾段
+  // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且评审重规划预算未耗尽时重规划并重跑尾段；
+  // info revision 终态（升级兜底「保留给 lead 汇总」）不触发回流（对齐 Async 触发面：仅 failed/verdict）
   const lastReview = reviewResults[reviewResults.length - 1] ?? '';
   const hasFailedTasks = ctx.record.tasks.some(
-    (t) => t.status === 'failed' || t.status === 'revision',
+    (t) => t.status === 'failed',
   );
   if (
     (parseReviewVerdict(lastReview) === 'revision_needed' || hasFailedTasks) &&
@@ -2694,10 +2713,11 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     '否则直接输出 JSON 计划。';
   let rawPlan = await runLeadPlanningWithClarification(ctx, lead, planPromptBase);
   let planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
-  // info 计划解析重试（≤2 次）：解析失败时附加纠正反馈重新规划
+  // info 计划解析重试（≤2 次）：解析失败时附加纠正反馈重新规划（直答输出不算解析失败）
   let planRetry = 0;
   while (
     !ctx.controller.signal.aborted &&
+    !leadAnswerText(planJson) &&
     (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) &&
     planRetry < 2
   ) {
@@ -2712,6 +2732,21 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
   }
   if (ctx.controller.signal.aborted) return;
+
+  // info lead 直答出口（首跑或重试命中）：请求无需团队执行时跳过拆解与审批，直接交付答复（对齐 Async answer 模式）
+  const directAnswer = leadAnswerText(planJson);
+  if (directAnswer) {
+    aiLogger.info('[ide-team] lead 直答命中，跳过任务拆解直接交付');
+    ctx.record.planSummary = directAnswer;
+    persistRecord(ctx.record);
+    pushTeamEvent(ctx, { type: 'team_plan_summary', summary: directAnswer });
+    transitionPhase(ctx, 'synthesizing');
+    pushTeamEvent(ctx, { type: 'team_lead_final', summary: directAnswer });
+    transitionPhase(ctx, 'delivering');
+    ctx.onFinish(directAnswer);
+    runtimeSessions.delete(ctx.record.threadId);
+    return;
+  }
 
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
     // info 讨论型降级（对齐 Async buildDiscussionFallbackPlan）：分析/建议类请求规划失败时，
@@ -2839,7 +2874,13 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     // info 中止（abort）与用户驳回语义分离：aborted/信号中止直接终止状态机，
     // 不再走修订分支（否则 abort 被当驳回 → 修订 → 新提案 → 自我续命循环）
     if (decision.aborted || ctx.controller.signal.aborted) {
-      cancelTeamSession(ctx.record.threadId, '用户中止');
+      cancelTeamSession(
+        ctx.record.threadId,
+        // info 中止原因区分：审批超时带原因文案，用户 abort 用默认文案
+        decision.aborted && decision.feedbackText
+          ? decision.feedbackText
+          : '用户中止',
+      );
       return;
     }
     // info 审批反馈并入原始请求：批准附言/驳回理由均下沉到任务包与汇总

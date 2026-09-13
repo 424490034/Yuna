@@ -14,6 +14,9 @@ import { lspWorkerSource } from './lspWorkerSource';
 /** 空闲回收阈值（毫秒；LS 冷启动代价高，10 分钟） */
 const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** 单请求超时（毫秒；worker 卡死自愈：超时即终止 worker，下次请求懒重启） */
+const LSP_REQUEST_TIMEOUT_MS = 30_000;
+
 /** 预解析 typescript 包入口绝对路径（主进程解析一次，规避 worker 内 pnpm 符号链接解析差异） */
 function resolveTsMainPath(): string {
   // info 以当前模块为基准 createRequire（构建产物为 cjs，路径即 dist-electron 内真实文件）
@@ -156,12 +159,29 @@ class LspService {
     }
   }
 
-  /** 立即发送（懒启动 worker + id 关联） */
+  /** 立即发送（懒启动 worker + id 关联 + 请求超时自愈） */
   private requestNow(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
     const worker = this.ensureWorker();
     const id = String(++this.idSeq);
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      // info 请求超时兜底（对齐 Async 独立子进程的隔离性补偿）：worker 卡死会让串行队列
+      // 恒非空、空闲回收永不触发、全部 LSP 工具永久挂起——超时即终止 worker，下次请求懒重启
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        this.logger.error(`[ide-lsp] 请求超时，终止 worker 自愈: op=${op}`);
+        void this.terminate().catch(() => undefined);
+        reject(new Error(`lsp request timeout: ${op}`));
+      }, LSP_REQUEST_TIMEOUT_MS);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
       worker.postMessage({ type: 'req', id, op, ...params });
     });
   }
@@ -229,6 +249,12 @@ class LspService {
   async symbols(root: string, query: string, limit = 60): Promise<LspSymbolItem[]> {
     const r = await this.request('symbols', { root, query, limit });
     return r.items ?? [];
+  }
+
+  /** 查询文件内符号（documentSymbol：navigation tree，name/line/kind/container） */
+  async documentSymbol(root: string, relPath: string, limit = 60): Promise<LspSymbolItem[]> {
+    const r = await this.request('documentSymbol', { root, relPath, limit });
+    return (r.items ?? []) as LspSymbolItem[];
   }
 
   /** 终止 worker（空闲回收 / 关停） */

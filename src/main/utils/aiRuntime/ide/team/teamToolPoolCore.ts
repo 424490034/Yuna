@@ -25,6 +25,9 @@ export const READ_ONLY_TOOL_NAMES = new Set([
 /** 团队通信工具（白名单过滤后强制补回，防止专家失联） */
 const TEAM_COMM_TOOLS = new Set(['request_from_peer', 'escalate_to_lead']);
 
+/** 团队专家强制剥离的工具（plan_submit_draft 为主对话 plan 模式专属；团队计划走提案审批门，不经该工具） */
+const TEAM_EXCLUDED_TOOLS = new Set(['plan_submit_draft']);
+
 /**
  * Async 工具名 → 本项目工具名映射（预设/旧配置沿用 Async 名域：
  * Read/Glob/Grep/LSP/Write/Edit/Bash 等；双向兼容，原名命中的场景不受影响）
@@ -73,6 +76,8 @@ export function buildSpecialistToolNames(
     ? new Set(expandAllowedToolAliases(allowedTools))
     : null;
   let filtered = allow ? toolNames.filter((n) => allow.has(n)) : [...toolNames];
+  // info 强制剥离主对话专属工具（团队专家不应见到 plan_submit_draft）
+  filtered = filtered.filter((n) => !TEAM_EXCLUDED_TOOLS.has(n));
   if (taskKind === 'discuss') {
     filtered = filtered.filter((n) => READ_ONLY_TOOL_NAMES.has(n));
   }

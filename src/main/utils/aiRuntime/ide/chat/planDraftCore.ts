@@ -147,7 +147,9 @@ export function normalizePlanDraft(args: Record<string, unknown>): PlanDraftSubm
         status,
       };
     })
-    .filter((t): t is { id?: string; content: string; status: 'pending' | 'completed' } => t !== null);
+    .filter((t): t is { id?: string; content: string; status: 'pending' | 'completed' } => t !== null)
+    // info 模型漏带 id 时自动补齐（渲染层按 id 渲染勾选状态，缺 id 会破坏交互）
+    .map((t, i) => ({ id: t.id ?? `todo-${i + 1}`, content: t.content, status: t.status }));
   if (steps.length === 0 || todos.length === 0) {
     return null;
   }
@@ -156,7 +158,9 @@ export function normalizePlanDraft(args: Record<string, unknown>): PlanDraftSubm
         .map((f) => {
           const record = f as { path?: unknown; action?: unknown; description?: unknown };
           const filePath = String(record.path ?? '').trim();
-          const action = String(record.action ?? '');
+          // info action 缺省 Edit（模型漏带动作时按编辑处理，防整条记录被拒导致计划文件清单残缺）
+          const rawAction = String(record.action ?? '').trim();
+          const action = rawAction || 'Edit';
           if (!filePath || !['Edit', 'New', 'Delete'].includes(action)) {
             return null;
           }

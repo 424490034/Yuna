@@ -28,8 +28,50 @@ const ts = requireFromTs(tsMainPath);
 /** 工作区根（打开文件时锁定；多根以 last-win 处理，一期单工作区） */
 let workspaceRoot = null;
 
-/** 文档快照：relPath → {content, version}（打开/变更由主进程推送，读取回落磁盘） */
+/** 文档快照：relPath → {content, version, mtimeMs}（打开/变更由主进程推送，读取回落磁盘） */
 const snapshots = new Map();
+
+/** tsconfig 编译选项缓存（per-root；首次查询时从项目 tsconfig 注入，失败回落宽松默认） */
+let tsConfigOptions = null;
+let tsConfigRoot = null;
+
+/**
+ * 加载工作区 tsconfig 编译选项（对齐 Async 真实 LSP 读项目配置语义）：
+ * paths/strict/target 等随项目走，避免硬编码选项误报（如 @/_ 别名）漏报（strict）
+ */
+function loadCompilerOptions(root) {
+  if (tsConfigRoot === root && tsConfigOptions) {
+    return tsConfigOptions;
+  }
+  let options = null;
+  try {
+    const configPath = path.join(root, 'tsconfig.json');
+    const config = ts.readConfigFile(configPath, ts.sys.readFile);
+    if (!config.error) {
+      const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
+      options = parsed.options;
+    }
+  } catch {
+    options = null;
+  }
+  if (!options) {
+    options = {
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeJs,
+      allowNonTsExtensions: true,
+      jsx: ts.JsxEmit.ReactJSX,
+      strict: false,
+      allowJs: true,
+      esModuleInterop: true,
+      skipLibCheck: true,
+      noEmit: true,
+    };
+  }
+  tsConfigOptions = options;
+  tsConfigRoot = root;
+  return options;
+}
 
 /** LanguageService 单例（懒创建；root 变化时重建） */
 let languageService = null;
@@ -62,18 +104,7 @@ function createHost(root) {
       return root;
     },
     getCompilationSettings() {
-      return {
-        target: ts.ScriptTarget.ESNext,
-        module: ts.ModuleKind.ESNext,
-        moduleResolution: ts.ModuleResolutionKind.NodeJs,
-        allowNonTsExtensions: true,
-        jsx: ts.JsxEmit.ReactJSX,
-        strict: false,
-        allowJs: true,
-        esModuleInterop: true,
-        skipLibCheck: true,
-        noEmit: true,
-      };
+      return loadCompilerOptions(root);
     },
     getDefaultLibFileName(options) {
       return ts.getDefaultLibFilePath(options);
@@ -161,6 +192,19 @@ function normalizeDiagnostics(fileName, diags, content) {
   });
 }
 
+/** 记录快照（附当前磁盘 mtime，供查询前失效检测） */
+function putSnapshot(rel, content) {
+  let mtimeMs = null;
+  try {
+    if (workspaceRoot && fs.existsSync(path.resolve(workspaceRoot, rel))) {
+      mtimeMs = fs.statSync(path.resolve(workspaceRoot, rel)).mtimeMs;
+    }
+  } catch {
+    mtimeMs = null;
+  }
+  snapshots.set(rel, { content, version: ++versionSeq, mtimeMs });
+}
+
 /** 消息处理主入口 */
 parentPort.on('message', (msg) => {
   if (!msg || msg.type !== 'req') return;
@@ -178,7 +222,7 @@ parentPort.on('message', (msg) => {
           typeof msg.content === 'string'
             ? msg.content
             : fs.readFileSync(path.resolve(workspaceRoot, msg.relPath), 'utf-8');
-        snapshots.set(msg.relPath, { content, version: ++versionSeq });
+        putSnapshot(msg.relPath, content);
       }
       parentPort.postMessage({ type: 'result', id, ok: true });
       return;
@@ -193,13 +237,34 @@ parentPort.on('message', (msg) => {
     const abs = path.resolve(root, msg.relPath);
     const rel = msg.relPath;
 
-    // info 查询前确保目标文档有快照（无则从磁盘载入）
-    if (!snapshots.has(rel) && fs.existsSync(abs)) {
-      const content = fs.readFileSync(abs, 'utf-8');
-      snapshots.set(rel, { content, version: ++versionSeq });
+    // info 查询前确保目标文档有快照（无则从磁盘载入；有则 mtime 失效检测——
+    // info 外部编辑/git 操作改盘后旧快照会产出陈旧诊断与跳转，对齐 Async 每次读盘强一致）
+    let snapEntry = snapshots.get(rel);
+    if (fs.existsSync(abs)) {
+      const diskMtime = fs.statSync(abs).mtimeMs;
+      if (!snapEntry) {
+        putSnapshot(rel, fs.readFileSync(abs, 'utf-8'));
+        snapEntry = snapshots.get(rel);
+      } else if (snapEntry.mtimeMs !== null && snapEntry.mtimeMs !== diskMtime) {
+        putSnapshot(rel, fs.readFileSync(abs, 'utf-8'));
+        snapEntry = snapshots.get(rel);
+      }
     }
-    const snapEntry = snapshots.get(rel);
     const content = snapEntry ? snapEntry.content : '';
+
+    // info 位置换算用文档内容：快照优先，未快照文件回落磁盘读取（node_modules 内 .d.ts 等无快照场景，
+    // info 缺兜底会让 definition/references 行号恒为 1:1）
+    function readDocFor(fileName) {
+      const rel2 = toRel(root, fileName) || '';
+      if (snapshots.has(rel2)) {
+        return snapshots.get(rel2).content;
+      }
+      try {
+        return fs.readFileSync(fileName, 'utf-8');
+      } catch {
+        return '';
+      }
+    }
 
     if (op === 'diagnostics') {
       const syntactic = service.getSyntacticDiagnostics(abs);
@@ -220,7 +285,7 @@ parentPort.on('message', (msg) => {
           type: 'result',
           id,
           locations: found.map((loc) => {
-            const doc = snapshots.get(toRel(root, loc.fileName) || '')?.content || '';
+            const doc = readDocFor(loc.fileName);
             const pre = doc.slice(0, loc.textSpan.start());
             const lines = pre.split('\n');
             return {
@@ -259,7 +324,7 @@ parentPort.on('message', (msg) => {
         type: 'result',
         id,
         locations: found.map((loc) => {
-          const doc = snapshots.get(toRel(root, loc.fileName) || '')?.content || '';
+          const doc = readDocFor(loc.fileName);
           const pre = doc.slice(0, loc.textSpan.start());
           const lines = pre.split('\n');
           return {
@@ -272,15 +337,43 @@ parentPort.on('message', (msg) => {
       return;
     }
 
+    // info 文件内符号（对齐 Async documentSymbol：navigation tree 遍历，name/line/kind/container）
+    if (op === 'documentSymbol') {
+      const tree = service.getNavigationTree(abs);
+      const items = [];
+      const walk = (node, container) => {
+        if (node.name && node.name.text) {
+          const doc = content;
+          const pre = doc.slice(0, node.name.textSpan ? node.name.textSpan.start() : 0);
+          const lines = pre.split('\n');
+          items.push({
+            name: node.name.text,
+            path: rel,
+            line: lines.length,
+            kind: String(node.kind || ''),
+            ...(container ? { container } : {}),
+          });
+        }
+        (node.childItems || []).forEach((child) =>
+          walk(child, node.name && node.name.text ? node.name.text : container),
+        );
+      };
+      walk(tree, '');
+      parentPort.postMessage({
+        type: 'result',
+        id,
+        items: items.slice(0, Math.min(msg.limit || 60, 200)),
+      });
+      return;
+    }
+
     if (op === 'symbols') {
       const items = service.getNavigateToItems(msg.query || '', Math.min(msg.limit || 60, 200)) || [];
       parentPort.postMessage({
         type: 'result',
         id,
         items: items.map((it) => {
-          const doc =
-            snapshots.get(toRel(root, it.fileName) || '')?.content ||
-            (fs.existsSync(it.fileName) ? fs.readFileSync(it.fileName, 'utf-8') : '');
+          const doc = readDocFor(it.fileName);
           const pre = doc.slice(0, it.textSpan.start());
           const lines = pre.split('\n');
           return {

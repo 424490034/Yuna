@@ -39,9 +39,9 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(truncateCommandOutput('short')).toBe('short');
     const long = `${'x'.repeat(99_999)}tail`;
     const truncated = truncateCommandOutput(long);
-    // info 保尾部语义（对齐 Async 环形缓冲）：尾部原文保留 + 头部省略提示
-    expect(truncated).toContain('头部');
-    expect(truncated).toContain('已省略');
+    // info 保尾部语义（对齐 Async 环形缓冲）：尾部原文保留 + 头部省略提示（英文，对齐工具输出语言约定）
+    expect(truncated).toContain('head');
+    expect(truncated).toContain('omitted');
     expect(truncated).toContain('tail');
   });
 });
@@ -81,5 +81,15 @@ describe('teamToolPoolCore 专家工具池', () => {
     const deliver = buildSpecialistToolNames(base, ['read_file', 'write_file'], 'deliver');
     expect(deliver).toContain('write_file');
     expect(deliver).not.toContain('run_command');
+  });
+
+  it('主对话专属工具强制剥离（plan_submit_draft）', () => {
+    const withPlanTool = [...base, 'plan_submit_draft'];
+    // info 空白名单全量路径同样剥离（对齐 Async 团队专家工具面）
+    expect(buildSpecialistToolNames(withPlanTool, undefined)).not.toContain('plan_submit_draft');
+    // info 白名单显式携带也无法进入（强制剥离优先于白名单）
+    expect(buildSpecialistToolNames(withPlanTool, ['plan_submit_draft'])).not.toContain(
+      'plan_submit_draft',
+    );
   });
 });
