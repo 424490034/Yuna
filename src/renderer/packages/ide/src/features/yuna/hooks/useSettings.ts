@@ -274,6 +274,7 @@ export function useSettings(
 					maxConsecutiveMistakes: next.maxConsecutiveMistakes,
 					mistakeLimitEnabled: next.mistakeLimitEnabled,
 					backgroundForkAgent: next.backgroundForkAgent,
+					maxToolRounds: next.maxToolRounds,
 					toolPermissionRules: next.toolPermissionRules ?? [],
 					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
 					memoryExtraction: next.memoryExtraction,

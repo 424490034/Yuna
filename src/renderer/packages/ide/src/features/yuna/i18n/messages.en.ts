@@ -2302,6 +2302,7 @@ export const messagesEn: Record<string, string> = {
 	'team.phase.synthesizing': 'Synthesizing',
 	'team.phase.delivering': 'Delivering',
 	'team.phase.cancelled': 'Cancelled',
+	'team.restoreInterrupted': 'Interrupted after session restore.',
 	'team.taskProgress': '{{done}} / {{total}} tasks completed',
 	'team.timeline.leadLabel': 'Team lead',
 	'team.timeline.rolesLabel': 'Assigned roles',

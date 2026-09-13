@@ -2271,6 +2271,7 @@ export const messagesZhCN: Record<string, string> = {
 	'team.phase.synthesizing': '汇总中',
 	'team.phase.delivering': '交付中',
 	'team.phase.cancelled': '已取消',
+	'team.restoreInterrupted': '会话恢复后中断，未完成。',
 	'team.taskProgress': '已完成 {{done}} / {{total}} 个任务',
 	'team.timeline.leadLabel': '团队负责人',
 	'team.timeline.rolesLabel': '已分派角色',

@@ -8,6 +8,7 @@ import {
 	type LiveAgentBlocksState,
 } from '../utils/liveAgentBlocks';
 import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
+import { useI18nOptional } from '../i18n';
 import type { PlanQuestion } from '../utils/planParser';
 import { extractTeamLeadNarrative } from '../utils/teamWorkflowText';
 
@@ -103,6 +104,12 @@ export type TeamSessionSnapshot = {
 	reviewSummary: string;
 	reviewVerdict: 'approved' | 'revision_needed' | null;
 	finalSummary?: string;
+	/** 挂起中的计划提案 id（审批挂起期间窗口重载后重建审批卡；无挂起不下发） */
+	pendingProposalId?: string;
+	/** 预检结论（记录有值才下发） */
+	preflightVerdict?: 'ok' | 'needs_clarification';
+	/** 预检摘要（记录有值才下发） */
+	preflightSummary?: string;
 	timelineEntries?: TeamTimelineEntry[];
 };
 
@@ -610,6 +617,7 @@ function snapshotSession(session: TeamSessionState): TeamSessionState {
 }
 
 export function useTeamSession() {
+	const i18n = useI18nOptional();
 	const [sessionsByThread, setSessionsByThread] = useState<Record<string, TeamSessionState>>({});
 
 	const sessionsRef = useRef<Record<string, TeamSessionState>>({});
@@ -1077,6 +1085,27 @@ export function useTeamSession() {
 			}
 			const session: TeamSessionState = {
 				phase: snapshot.phase,
+				// info 审批挂起态重建（审批挂起中窗口重载）：phase==='proposing' 且带 pendingProposalId
+				// 时重建 planProposal，时间线提案卡重新接上审批卡——否则「等待确认中」无卡可点成死局
+				planProposal:
+					snapshot.phase === 'proposing' && snapshot.pendingProposalId
+						? {
+								proposalId: snapshot.pendingProposalId,
+								summary: snapshot.planSummary,
+								tasks: snapshot.tasks.map((t) => ({
+									id: t.id,
+									expert: t.expertId,
+									expertName: t.expertName,
+									roleType: (t.roleType as TeamRoleType) || 'custom',
+									task: t.description,
+									dependencies: t.dependencies,
+									acceptanceCriteria: t.acceptanceCriteria ?? [],
+								})),
+								preflightSummary: snapshot.preflightSummary || undefined,
+								preflightVerdict: snapshot.preflightVerdict ?? undefined,
+								awaitingApproval: true,
+							}
+						: null,
 				tasks: snapshot.tasks.map((t) => {
 					const normalizedTaskResult = normalizeTeamSummary(t.result ?? '');
 					const rawStatus = (t.status as TeamTaskStatus) || 'completed';
@@ -1085,7 +1114,11 @@ export function useTeamSession() {
 						rawStatus === 'pending' || rawStatus === 'in_progress'
 							? 'failed'
 							: rawStatus;
-					const restoredResult = normalizedTaskResult || (status === 'failed' ? '会话恢复后中断，未完成。' : '');
+					const restoredResult =
+						normalizedTaskResult ||
+						(status === 'failed'
+							? i18n?.t('team.restoreInterrupted') ?? '会话恢复后中断，未完成。'
+							: '');
 					return {
 						id: t.id,
 						expertId: t.expertId,
@@ -1107,9 +1140,8 @@ export function useTeamSession() {
 				finalSummary: snapshot.finalSummary ?? '',
 				reviewSummary: normalizeTeamSummary(snapshot.reviewSummary),
 				reviewVerdict: snapshot.reviewVerdict,
-				preflightSummary: '',
-				preflightVerdict: null,
-				planProposal: null,
+				preflightSummary: snapshot.preflightSummary || '',
+				preflightVerdict: snapshot.preflightVerdict ?? null,
 				planRevisions: [],
 				pendingQuestion: null,
 				pendingQuestionRequestId: null,
@@ -1117,9 +1149,25 @@ export function useTeamSession() {
 				selectedTaskId: snapshot.tasks[0]?.id ?? null,
 				reviewerTaskId,
 				roleWorkflowByTaskId,
-				timelineEntries:
-					snapshot.timelineEntries?.map((entry) => ({ ...entry })) ??
-					[
+				timelineEntries: (() => {
+					// info 主进程落库条目优先（plan 提案/修订/任务卡），前置补 lead 叙事卡；无落库记录走原 fallback 合成
+					const persisted = snapshot.timelineEntries ?? [];
+					if (persisted.length > 0) {
+						const leaderText = normalizeLeaderTimelineText(snapshot.leaderMessage);
+						return [
+							...(leaderText
+								? [
+										{
+											id: 'team-leader-msg-restored',
+											kind: 'leader_message' as const,
+											content: leaderText,
+										},
+									]
+								: []),
+							...persisted.map((entry) => ({ ...entry })),
+						];
+					}
+					return [
 						...(normalizeLeaderTimelineText(snapshot.leaderMessage)
 							? [
 									{
@@ -1134,7 +1182,8 @@ export function useTeamSession() {
 							kind: 'task_card' as const,
 							taskId: task.id,
 						})),
-					],
+					];
+				})(),
 				updatedAt: Date.now(),
 			};
 			sessionsRef.current[threadId] = session;
@@ -1143,7 +1192,7 @@ export function useTeamSession() {
 				[threadId]: snapshotSession(session),
 			}));
 		},
-		[]
+		[i18n]
 	);
 
 	return useMemo(

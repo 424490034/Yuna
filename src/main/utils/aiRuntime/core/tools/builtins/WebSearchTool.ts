@@ -80,13 +80,35 @@ async function localFetchUrl(input: {
       redirect: 'follow',
       signal: controller.signal,
     });
-    const buf = Buffer.from(await res.arrayBuffer());
-    // info 200KB 截断（对齐 Async：保头部 + 截断提示）
-    const truncated = buf.length > FETCH_MAX_BYTES;
-    const text = buf.subarray(0, FETCH_MAX_BYTES).toString('utf-8');
+    // info 流式读取响应体并按 200KB 上限提前中止（对齐 Async：避免超大响应全量缓冲占内存）
+    let truncated = false;
+    const chunks: Buffer[] = [];
+    let received = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          chunks.push(Buffer.from(value));
+          received += value.byteLength;
+          if (received >= FETCH_MAX_BYTES) {
+            truncated = true;
+            // info 达到上限即中止底层连接，不再继续下载剩余字节
+            controller.abort();
+            break;
+          }
+        }
+      }
+    }
+    const text = Buffer.concat(chunks)
+      .subarray(0, FETCH_MAX_BYTES)
+      .toString('utf-8');
     // info status ≥400 isError（对齐 Async：非 2xx 以错误语义返回，模型可据此重试或换 URL）
     if (res.status >= 400) {
-      return `error: HTTP ${res.status} ${res.statusText} fetching ${input.url}\n${text.slice(0, 2000)}`;
+      return `error: HTTP ${res.status} ${res.statusText} fetching ${input.url}\n${text}`;
     }
     return [
       `URL: ${res.url}`,
@@ -138,6 +160,7 @@ export function createWebFetchToolEntry(): ToolEntry {
     namespace: 'web',
     description:
       'Fetch the readable content from one or more known web page URLs. ' +
+      'Redirects are followed automatically. ' +
       'Use this when you already have specific URLs from the user, prior context, or web__search. ' +
       "Don't use this when you only have a topic or question; call web__search first. " +
       'Cite sources by URL in your final answer.',
@@ -242,6 +265,11 @@ export function createWebSearchToolEntry(): ToolEntry {
           aiLogger.info(
             `[web__search] 搜索成功: query=${input.query}, results=${results.length}`,
           );
+
+          // info 空结果返回明确文案（对齐 Async：引导模型换关键词重试而非解读空 JSON）
+          if (results.length === 0) {
+            return `No search results found for "${input.query}". Try different or more specific keywords.`;
+          }
 
           const output: WebSearchSuccessOutput = { results };
           return JSON.stringify(output);

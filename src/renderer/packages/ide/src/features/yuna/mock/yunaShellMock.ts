@@ -1217,7 +1217,12 @@ const invokeHandler = async (
     case channel === 'threads:messages': {
       const threadId = String(args[0] ?? '');
       const hit = messageStore.get(threadId);
-      return hit ?? { ok: true, messages: [] };
+      // info 形状对齐主进程 chatRpc（agentSession/teamSession 恢复钩子消费，无会话时显式 null）
+      return {
+        ...(hit ?? { ok: true, messages: [] }),
+        agentSession: null,
+        teamSession: null,
+      };
     }
     case channel === 'threads:select':
       return { ok: true };
@@ -1694,8 +1699,18 @@ const invokeHandler = async (
       return { ok: true, cleared: true };
     case channel === 'agent:getFileSnapshot':
       return { ok: true, hasSnapshot: false };
-    case channel === 'agent:wait':
-      return { ok: true, timedOut: true, statuses: {} };
+    case channel === 'agent:wait': {
+      // info 形状对齐主进程：全部 agent 已完成（timedOut=false + 各 id completed），避免 mock 下假性等待态
+      const payload = (args[0] ?? {}) as { agentIds?: unknown[] };
+      const ids = Array.isArray(payload.agentIds)
+        ? payload.agentIds.map((id) => String(id))
+        : [];
+      const statuses: Record<string, { status: string }> = {};
+      for (const id of ids) {
+        statuses[id] = { status: 'completed' };
+      }
+      return { ok: true, timedOut: false, statuses };
+    }
 
     // info 线程与 plan
     case channel === 'threads:delete':

@@ -2077,8 +2077,13 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     // info 保存 plan markdown 文件（userData/async-plans；文件名剥离路径段防穿越）
     case 'plan:save': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      // info 文件名清洗：剥路径后替换 Windows 保留字符并限制长度（对齐 Async）
       const filename =
-        path.basename(asString(payload.filename)).trim() || `plan-${Date.now()}.md`;
+        path
+          .basename(asString(payload.filename))
+          .trim()
+          .replace(/[<>:"/\\|?*]/g, '_')
+          .slice(0, 120) || `plan-${Date.now()}.md`;
       const content = asString(payload.content);
       if (!content) {
         return { ok: false, error: 'invalid-plan-save-payload' };
@@ -2195,11 +2200,17 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       writeSnapshot(snapshot);
       return { ok: true };
     }
-    // info 读取线程 plan（含 sourcePath/sourceRelPath 供编辑器定位与执行标记）
+    // info 读取线程 plan（含 sourcePath/sourceRelPath 供编辑器定位与执行标记；无 plan 时对齐 Async 返回 ok:false）
     case 'threads:getPlan': {
       const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
       const snapshot = readSnapshot();
-      return { ok: true, plan: snapshot.plans[threadId] ?? null };
+      const plan = snapshot.plans[threadId];
+      return plan
+        ? { ok: true, plan }
+        : { ok: false, error: 'plan-not-found' };
     }
     // info 已执行 plan 的 pathKey 列表
     case 'threads:getExecutedPlanKeys': {
@@ -2207,11 +2218,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       return { ok: true, keys: snapshot.executedPlanKeys[threadId] ?? [] };
     }
-    // info 标记 plan 已执行（pathKey 去重入库）
+    // info 标记 plan 已执行（pathKey 归一与渲染层 planExecutedKey 同形态：trim + 小写 + 统一分隔符，防大小写变体重复入库）
     case 'threads:markPlanExecuted': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
-      const pathKey = asString(payload.pathKey);
+      const pathKey = asString(payload.pathKey)
+        .trim()
+        .replace(/\\/g, '/')
+        .toLowerCase();
       if (!threadId || !pathKey) {
         return { ok: false, error: 'invalid-plan-executed-payload' };
       }

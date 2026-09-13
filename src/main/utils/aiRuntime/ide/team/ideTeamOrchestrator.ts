@@ -138,12 +138,23 @@ export interface IdeTeamSessionRecord {
   finalSummary: string;
   /** 审批提案 id（挂起时有值） */
   pendingProposalId: string | null;
+  /** 时间线落库条目（plan 提案/修订/任务卡事件点写入；恢复后渲染层重建时间线） */
+  timeline?: TeamTimelineRecordEntry[];
   /** 已用修订轮次 */
   revisions: number;
   /** 开始时间 */
   startedAt: number;
   /** 更新时间 */
   updatedAt: number;
+}
+
+/** 时间线落库条目（渲染层 TeamTimelineEntry 的主进程持久化形态） */
+export interface TeamTimelineRecordEntry {
+  id: string;
+  kind: 'plan_proposal' | 'plan_revision' | 'task_card';
+  proposalId?: string;
+  revisionId?: string;
+  taskId?: string;
 }
 
 /** 审批挂起 resolver */
@@ -1742,6 +1753,38 @@ function proposalTasksView(tasks: TeamCoreTask[]): Array<Record<string, unknown>
   }));
 }
 
+/** 时间线落库条目上限（防长会话无限增长；超限裁剪最老条目） */
+const TEAM_TIMELINE_MAX_ENTRIES = 200;
+
+/**
+ * 追加时间线落库条目（按 id 去重；超限裁剪最老）
+ */
+function appendTeamTimelineEntry(
+  record: IdeTeamSessionRecord,
+  entry: TeamTimelineRecordEntry,
+): void {
+  if (!Array.isArray(record.timeline)) {
+    record.timeline = [];
+  }
+  if (record.timeline.some((e) => e.id === entry.id)) {
+    return;
+  }
+  record.timeline = [...record.timeline, entry].slice(-TEAM_TIMELINE_MAX_ENTRIES);
+}
+
+/**
+ * 同步任务卡时间线条目（每个任务幂等落一条；规划/修订后调用）
+ */
+function syncTaskTimelineEntries(record: IdeTeamSessionRecord): void {
+  for (const task of record.tasks) {
+    appendTeamTimelineEntry(record, {
+      id: `team-task-card-${task.id}`,
+      kind: 'task_card',
+      taskId: task.id,
+    });
+  }
+}
+
 /**
  * 推送提案并挂起等待审批
  * @returns 审批决定；免审批直接返回 approved
@@ -1749,6 +1792,13 @@ function proposalTasksView(tasks: TeamCoreTask[]): Array<Record<string, unknown>
 async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<ApprovalDecision> {
   const proposalId = makeProposalId();
   ctx.record.pendingProposalId = proposalId;
+  // info 时间线落库：提案卡 + 任务卡（恢复后渲染层重建时间线；fallback 不再生成 plan 卡，必须落库）
+  syncTaskTimelineEntries(ctx.record);
+  appendTeamTimelineEntry(ctx.record, {
+    id: `team-plan-proposal-${proposalId}`,
+    kind: 'plan_proposal',
+    proposalId,
+  });
   persistRecord(ctx.record);
   pushTeamEvent(ctx, {
     type: 'team_plan_proposed',
@@ -1770,12 +1820,29 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     return { approved: true };
   }
 
-  // info 挂起等待渲染层 team:planApprovalRespond resolve；abort 时立即放行避免状态机悬挂
+  // info 挂起等待渲染层 team:planApprovalRespond resolve；abort 时立即放行避免状态机悬挂；
+  // info 600s 超时兜底：渲染层重载/事件丢失时 Promise 无限挂起会卡死状态机，超时按未批准放行
   const decision = await new Promise<ApprovalDecision>((resolve) => {
+    let settled = false;
+    const finish = (d: ApprovalDecision): void => {
+      if (!settled) {
+        settled = true;
+        resolve(d);
+      }
+    };
     const onAbort = () => {
       pendingApprovals.delete(proposalId);
-      resolve({ approved: false });
+      clearTimeout(timer);
+      finish({ approved: false });
     };
+    const timer = setTimeout(() => {
+      pendingApprovals.delete(proposalId);
+      ctx.controller.signal.removeEventListener('abort', onAbort);
+      finish({
+        approved: false,
+        feedbackText: '计划审批超时（600 秒无响应），已自动放行；如需继续请重新发起。',
+      });
+    }, COMPLETION_TIMEOUT_MS);
     if (ctx.controller.signal.aborted) {
       onAbort();
       return;
@@ -1785,8 +1852,9 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
       threadId: ctx.record.threadId,
       proposalId,
       resolve: (approved, feedbackText) => {
+        clearTimeout(timer);
         ctx.controller.signal.removeEventListener('abort', onAbort);
-        resolve({ approved, feedbackText });
+        finish({ approved, feedbackText });
       },
     });
   });
@@ -1975,10 +2043,18 @@ async function runLeadRevision(
   ctx.record.tasks = [...keptTasks, ...addedTasks];
   ctx.record.planSummary = String(planJson.summary ?? '').trim() || ctx.record.planSummary;
   ctx.record.leaderMessage = ctx.record.planSummary;
+  // info 时间线落库：修订卡 + 新增任务卡（恢复后渲染层重建时间线）
+  const revisionId = makeRevisionId();
+  syncTaskTimelineEntries(ctx.record);
+  appendTeamTimelineEntry(ctx.record, {
+    id: `team-plan-revision-${revisionId}`,
+    kind: 'plan_revision',
+    revisionId,
+  });
   persistRecord(ctx.record);
   pushTeamEvent(ctx, {
     type: 'team_plan_revised',
-    revisionId: makeRevisionId(),
+    revisionId,
     summary: ctx.record.planSummary,
     reason: feedbackText?.trim() || '用户驳回',
     // info payload 只下发非终态任务（对齐 Async serializeTeamPlanTasks(pending)）：
@@ -2959,6 +3035,14 @@ interface TeamSnapshotView {
   reviewVerdict: 'approved' | 'revision_needed' | null;
   /** lead 最终综合总结（记录有值才下发） */
   finalSummary?: string;
+  /** 挂起中的计划提案 id（审批挂起期间窗口重载后重建审批卡；无挂起不下发） */
+  pendingProposalId?: string;
+  /** 预检结论（记录有值才下发） */
+  preflightVerdict?: 'ok' | 'needs_clarification';
+  /** 预检摘要（记录有值才下发） */
+  preflightSummary?: string;
+  /** 时间线落库条目（记录有值才下发；渲染层恢复时间线用） */
+  timelineEntries?: TeamTimelineRecordEntry[];
 }
 
 /**
@@ -3008,6 +3092,17 @@ export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unkn
         : null,
     ...(typeof record.finalSummary === 'string' && record.finalSummary
       ? { finalSummary: record.finalSummary }
+      : {}),
+    // info 审批挂起态下发（对齐审批挂起中窗口重载的审批卡重建）：proposing 态无审批卡会让
+    // 用户陷入「等待确认中」死局（重发被 chat-in-flight 拒、审批 Promise 无响应可走）
+    ...(record.pendingProposalId ? { pendingProposalId: record.pendingProposalId } : {}),
+    ...(record.preflightVerdict ? { preflightVerdict: record.preflightVerdict } : {}),
+    ...(typeof record.preflightSummary === 'string' && record.preflightSummary
+      ? { preflightSummary: record.preflightSummary }
+      : {}),
+    // info 时间线条目下发（恢复后渲染层重建 plan 提案/修订/任务卡；空记录走渲染层 fallback）
+    ...(Array.isArray(record.timeline) && record.timeline.length > 0
+      ? { timelineEntries: record.timeline }
       : {}),
   };
   return view as unknown as Record<string, unknown>;

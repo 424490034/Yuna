@@ -424,28 +424,32 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
-/** 工具循环最大步数默认值（对齐 Async maxRounds 宽预算语义：默认大幅放宽，
- * 设置域 maxToolRounds 可覆盖；10 步对复杂任务明显不足） */
-const IDE_AGENT_MAX_STEPS = 50;
+/** LSP 诊断支持的源文件扩展名（对齐 Async：仅 TS/JS 族文件走 LSP 诊断） */
+const LSP_DIAGNOSTICS_FILE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
+
+/** 计划执行模式计划全文注入上限（字符，对齐 Async MAX_PLAN_EXECUTE_INJECT_CHARS） */
+const PLAN_EXECUTE_INJECT_MAX_CHARS = 200_000;
 
 /**
- * 解析主对话工具步数上限：设置域 maxToolRounds > 默认 50
- * （渲染层「Agent 最大工具轮次」设置此前未接入主进程，属死配置；主进程读取同一设置域生效）
- * 0/unlimited/off = 不限制（对齐 Async resolveAgentMaxRounds 返回 Infinity 等效无 stopWhen 上限）
+ * 解析主对话工具步数上限：设置域 maxToolRounds 显式数字生效；
+ * 未设置/空值 = 不限制（对齐 Async resolveAgentMaxRounds 未设置返回 Infinity 等效无 stopWhen 上限）；
+ * 0/unlimited/off = 不限制
  */
 function resolveIdeAgentMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
   if (
+    raw === undefined ||
+    raw === null ||
     raw === 0 ||
     raw === 'unlimited' ||
     raw === 'off' ||
     (typeof raw === 'string' &&
-      ['0', 'unlimited', 'off'].includes(raw.trim().toLowerCase()))
+      ['0', 'unlimited', 'off', ''].includes(raw.trim().toLowerCase()))
   ) {
     return Number.POSITIVE_INFINITY;
   }
   const n = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : IDE_AGENT_MAX_STEPS;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
 }
 
 /** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
@@ -2272,6 +2276,14 @@ export async function buildIdeToolSet(
           ),
       }),
       execute: async (input: { relPath: string }): Promise<string> => {
+        // info 前置校验：文件不存在或非 TS/JS 源文件时直接报错（LSP 对此类输入恒返回空诊断，会造成假阴性）
+        const absPath = path.resolve(workspaceRoot, input.relPath);
+        if (!nodeFsExistsSync(absPath)) {
+          return `error: file not found: ${input.relPath}`;
+        }
+        if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
+          return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
+        }
         try {
           const diagnostics = await lspService.diagnostics(
             workspaceRoot,
@@ -2364,6 +2376,14 @@ export async function buildIdeToolSet(
           }
           switch (input.operation) {
             case 'diagnostics': {
+              // info 前置校验：文件不存在或非 TS/JS 源文件时直接报错（LSP 对此类输入恒返回空诊断，会造成假阴性）
+              const diagAbsPath = path.resolve(workspaceRoot, input.relPath);
+              if (!nodeFsExistsSync(diagAbsPath)) {
+                return `error: file not found: ${input.relPath}`;
+              }
+              if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
+                return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
+              }
               const diagnostics = await lspService.diagnostics(
                 workspaceRoot,
                 input.relPath,
@@ -2858,11 +2878,11 @@ export async function buildIdeToolSet(
                 if (!resolved) {
                   return `error: terminal profile not found: ${input.profile_id}`;
                 }
+                // info profile 配置的 cwd 一并过 resolveCwd 校验（配置可能失效，避免 pty 静默回退到其他目录；异常由顶层 catch 转 error 文本）
+                const effectiveCwd = input.cwd ?? resolved.createOpts.cwd;
                 createOpts = {
                   ...resolved.createOpts,
-                  cwd: input.cwd
-                    ? resolveCwd(input.cwd)
-                    : resolved.createOpts.cwd,
+                  cwd: effectiveCwd ? resolveCwd(effectiveCwd) : undefined,
                   cols:
                     typeof input.cols === 'number'
                       ? input.cols
@@ -3006,6 +3026,11 @@ export async function buildIdeToolSet(
               if ('error' in resolved) {
                 return `error: ${resolved.error}`;
               }
+              // info profile 配置的 cwd 一并过 resolveCwd 校验（配置可能失效，避免 pty 静默回退到其他目录）
+              const execEffectiveCwd = input.cwd ?? resolved.createOpts.cwd;
+              const execResolvedCwd = execEffectiveCwd
+                ? resolveCwd(execEffectiveCwd)
+                : undefined;
               const execGateError = await gateTerminal(
                 'exec',
                 command,
@@ -3017,9 +3042,7 @@ export async function buildIdeToolSet(
               if (input.run_in_background) {
                 const info = svc.createTerminalSession({
                   ...resolved.createOpts,
-                  cwd: input.cwd
-                    ? resolveCwd(input.cwd)
-                    : resolved.createOpts.cwd,
+                  cwd: execResolvedCwd,
                   cols:
                     typeof input.cols === 'number'
                       ? input.cols
@@ -3037,9 +3060,7 @@ export async function buildIdeToolSet(
               const res = await svc.runTerminalSessionToExit({
                 createOpts: {
                   ...resolved.createOpts,
-                  cwd: input.cwd
-                    ? resolveCwd(input.cwd)
-                    : resolved.createOpts.cwd,
+                  cwd: execResolvedCwd,
                   cols:
                     typeof input.cols === 'number'
                       ? input.cols
@@ -5176,10 +5197,17 @@ async function buildIdeSystemPrompt(
   // info 计划执行模式：注入计划全文（渲染端 inlineMarkdown 恒为最新计划内容）
   if (planExecute?.inlineMarkdown?.trim()) {
     const title = planExecute.planTitle?.trim() || '执行计划';
+    // info 注入前截断保护（对齐 Async MAX_PLAN_EXECUTE_INJECT_CHARS 200K：防超大计划挤占上下文预算）
+    let planMarkdown = planExecute.inlineMarkdown;
+    if (planMarkdown.length > PLAN_EXECUTE_INJECT_MAX_CHARS) {
+      planMarkdown =
+        planMarkdown.slice(0, PLAN_EXECUTE_INJECT_MAX_CHARS) +
+        `\n\n…（计划全文超 ${PLAN_EXECUTE_INJECT_MAX_CHARS} 字符，已截断；请用 read_file 读取计划文件获取完整内容）`;
+    }
     sections.push(
       `【当前执行计划：${title}】\n` +
         '请严格按以下计划逐步执行，每完成一步汇报进度；计划与实际情况冲突时先说明再调整：\n' +
-        planExecute.inlineMarkdown,
+        planMarkdown,
     );
   }
   if (workspaceRoot) {
