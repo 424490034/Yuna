@@ -91,33 +91,30 @@ export function filterEnabledDefinitions(
 
 /**
  * 渲染 `#### Subagents` 系统提示区块（仅 enabled 项；空池返回空串不注入）
- * 语义对齐原版 agentMessagePrep：每项 name/description/memoryScope + 委派方式说明
+ * 每项条目头（name/description/memoryScope）+ 委派方式说明 + 完整工作指令正文（不截断）
  */
 export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): string {
   const enabled = filterEnabledDefinitions(pool);
   if (enabled.length === 0) {
     return '';
   }
-  const lines = enabled.map((d) => {
-    // info 附加指令首行摘要（对齐 Async 清单含 instructions：父模型据此判断委派适配度）
-    const instructionHead =
-      d.instructions
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)[0] ?? '';
-    return (
-      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}` +
-      (instructionHead ? `｜指令摘要: ${instructionHead.slice(0, 80)}` : '')
-    );
+  const items = enabled.map((d) => {
+    // info 条目头：来源 + 描述 + 记忆作用域
+    const head =
+      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
+    // info 工作指令完整正文（多行原文保留；缺省时仅条目头）
+    const instructions = d.instructions.trim();
+    return instructions ? `${head}\n工作指令：\n${instructions}` : head;
   });
-  return [
+  // info 条目独立成段（空行分隔），防多行指令与相邻条目粘连
+  const parts = [
     '#### Subagents',
     '',
     '以下为已配置的子代理。需要委派独立任务时，调用 TaskCreate 并传入 subagentType=<name> 与 prompt（任务目标与必要上下文）；',
     '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。',
-    ...lines,
-    '',
-  ].join('\n');
+    ...items.flatMap((item) => ['', item]),
+  ];
+  return [...parts, ''].join('\n');
 }
 
 /**

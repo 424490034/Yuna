@@ -111,6 +111,22 @@ describe('buildSubagentsSystemAppend', () => {
     expect(block).toContain('TaskCreate');
     expect(block).not.toContain('disabled-one');
   });
+
+  it('工作指令渲染完整正文（多行不截断）', () => {
+    const pool = [
+      makeDef({ name: 'writer', instructions: '第一行指令\n第二行指令\n第三行指令' }),
+    ];
+    const block = buildSubagentsSystemAppend(pool);
+    expect(block).toContain('工作指令：');
+    expect(block).toContain('第一行指令\n第二行指令\n第三行指令');
+    expect(block).not.toContain('指令摘要');
+  });
+
+  it('指令缺省时仅渲染条目头', () => {
+    const block = buildSubagentsSystemAppend([makeDef({ name: 'bare', instructions: '' })]);
+    expect(block).toContain('bare');
+    expect(block).not.toContain('工作指令：');
+  });
 });
 
 describe('matchSubagentByType', () => {
