@@ -1598,6 +1598,8 @@ export async function buildIdeToolSet(
   threadModelId?: string,
   /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
   onFileTouch?: (relPath: string) => void,
+  /** 本轮会话模式（plan_submit_draft 门控：仅 plan 模式可用，对齐 Async 按模式注册） */
+  mode?: string,
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -3745,10 +3747,15 @@ export async function buildIdeToolSet(
           'After calling, stop generating and wait for the result. Do not repeat the same question.',
         inputSchema: z.object({
           question: z.string().min(1).describe('A single decision question'),
+          // info freeform=true 时 options 可空（对齐 Async planQuestionTool 空取默认 custom label）——
+          // info 硬性 length(3) 与 freeform 语义自相矛盾，模型按 freeform 调用即被 schema 拒绝
           options: z
             .array(z.string().min(1))
             .length(3)
-            .describe('Exactly 3 concrete recommended option labels'),
+            .optional()
+            .describe(
+              'Exactly 3 concrete recommended option labels (omit when freeform=true)',
+            ),
           freeform: z
             .boolean()
             .optional()
@@ -3758,7 +3765,7 @@ export async function buildIdeToolSet(
         }),
         execute: async (input: {
           question: string;
-          options: string[];
+          options?: string[];
           freeform?: boolean;
         }): Promise<string> => {
           const normalized = normalizePlanQuestionArgs(input);
@@ -3846,6 +3853,11 @@ export async function buildIdeToolSet(
             .describe('Open questions for the user'),
         }),
         execute: async (input: Record<string, unknown>): Promise<string> => {
+          // info plan 模式门控（对齐 Async planDraftTool：非 plan 会话 isError）——
+          // info agent/ask 模式误调用会把 plan 草稿标记注入正文污染渲染；mode 未传保持旧行为
+          if (mode !== undefined && mode !== 'plan') {
+            return 'error: plan_submit_draft is only available during Plan mode sessions.';
+          }
           const draft = normalizePlanDraft(input);
           if (!draft) {
             return 'error: title/goal/≥1 implementationStep/≥1 todo are required';
@@ -5843,9 +5855,14 @@ export async function runIdeChatTurn(
   const streamTimeoutConfig = resolveStreamTimeoutConfig(
     readAgentSettingsSnapshot(),
   );
-  const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () =>
-    controller.abort(),
-  );
+  // info watchdog 超时标记：idle/hard 超时触发的 abort 与用户主动 abort 区分记账
+  let timedOut = false;
+  const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () => {
+    // info 标记超时来源（对齐 Async 超时与用户中止分离语义）：收尾分支据此推错误提示，
+    // info 不再静默记为「用户中止」（Async：timeoutAc 独立 → onError 提示用户）
+    timedOut = true;
+    controller.abort();
+  });
   // info 中止收尾 done 防重入标志：正常路径 abort 短路推 done 后，若 onPersistPartial/onSettled
   // 同步抛错进入 catch，catch 分支不再二次推 done/落库/settle
   let abortDonePushed = false;
@@ -5961,6 +5978,8 @@ export async function runIdeChatTurn(
       options.modelId,
       // info 写类工具触碰登记透传：侧栏文件数徽标数据源（对齐 Async touchFileInThread）
       options.onFileTouch,
+      // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
+      options.mode,
     );
     // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致
     if (options.mode === 'plan') {
@@ -6082,6 +6101,40 @@ export async function runIdeChatTurn(
     interaction.notifyUserRejection = () => {
       consecutiveToolFailures += 1;
     };
+    // info 待回灌模型 hint（错误上限门用户补充说明；对齐 Async conversation.push user feedback——
+    // info SDK 内部循环无法插消息，附加到下一个工具结果文本是下一轮模型必然读取的通道）
+    let pendingModelHint = '';
+    /** 错误上限门公共实现（tool-error 与 error: 前缀结果共用） */
+    const runMistakeLimitGate = async (): Promise<void> => {
+      if (
+        interaction.mistakeLimitEnabled &&
+        consecutiveToolFailures >= interaction.mistakeThreshold
+      ) {
+        // info 用户决策窗挂起不受 idle 计时约束（同工具执行窗口语义），防决策期间被 watchdog 误杀
+        timeoutManager.pause();
+        const decision = await waitMistakeLimit({
+          threadId,
+          signal: controller.signal,
+          emit: (payload) =>
+            pushIdeChatEvent(yunaWinId, {
+              type: 'agent_mistake_limit',
+              threadId,
+              ...payload,
+            }),
+          consecutiveFailures: consecutiveToolFailures,
+          threshold: interaction.mistakeThreshold,
+        });
+        timeoutManager.resume();
+        if (decision.action === 'stop') {
+          throw new Error(decision.message ?? '用户已选择停止生成。');
+        }
+        if (decision.action === 'hint' && decision.userText.trim()) {
+          pendingModelHint = decision.userText.trim();
+          turnBuilder.appendText(`\n[用户补充说明] ${pendingModelHint}\n`);
+        }
+        consecutiveToolFailures = 0;
+      }
+    };
     // info 当前参数流式中的工具调用 id（空串表示无活跃增量；仅写类工具登记）
     let activeStreamingToolCallId = '';
     // info 已发射的参数增量字符计数（超上限后静默停止）
@@ -6193,31 +6246,48 @@ export async function runIdeChatTurn(
           timeoutManager.resume();
           // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
           const extracted = extractToolResultPayload(evt.result);
+          // info hint 回灌：错误上限门用户补充说明附加到本工具结果（模型下一轮读取）
+          const hintText = pendingModelHint
+            ? `\n[用户补充说明] ${pendingModelHint}`
+            : '';
+          pendingModelHint = '';
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
-            extracted.resultText,
+            extracted.resultText + hintText,
             true,
             extracted.resultStructured,
           );
-          consecutiveToolFailures = 0;
+          // info error: 前缀结果计入连续失败（对齐 Async result.isError 计数口径——
+          // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
+          if (extracted.resultText.startsWith('error:') || hintText) {
+            consecutiveToolFailures += 1;
+          } else {
+            consecutiveToolFailures = 0;
+          }
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
             name: evt.toolName,
-            result: extracted.resultText,
+            result: extracted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
+          await runMistakeLimitGate();
           break;
         }
         case 'tool-error': {
           // info 工具执行结束恢复 idle watchdog
           timeoutManager.resume();
+          // info hint 回灌：错误上限门用户补充说明附加到本失败结果（模型下一轮读取）
+          const errHintText = pendingModelHint
+            ? `\n[用户补充说明] ${pendingModelHint}`
+            : '';
+          pendingModelHint = '';
           // info 失败结果同样回填（中断判定依赖 success=false 且 result 非空）
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
-            String(evt.error),
+            String(evt.error) + errHintText,
             false,
           );
           consecutiveToolFailures += 1;
@@ -6225,41 +6295,13 @@ export async function runIdeChatTurn(
             type: 'tool_result',
             threadId,
             name: evt.toolName,
-            result: String(evt.error),
+            result: String(evt.error) + errHintText,
             success: false,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 错误上限门：连续失败达阈值时暂停轮次，等待用户选择继续/停止/补充说明
-          if (
-            interaction.mistakeLimitEnabled &&
-            consecutiveToolFailures >= interaction.mistakeThreshold
-          ) {
-            // info 用户决策窗挂起不受 idle 计时约束（同工具执行窗口语义），防决策期间被 watchdog 误杀
-            timeoutManager.pause();
-            const decision = await waitMistakeLimit({
-              threadId,
-              signal: controller.signal,
-              emit: (payload) =>
-                pushIdeChatEvent(yunaWinId, {
-                  type: 'agent_mistake_limit',
-                  threadId,
-                  ...payload,
-                }),
-              consecutiveFailures: consecutiveToolFailures,
-              threshold: interaction.mistakeThreshold,
-            });
-            timeoutManager.resume();
-            if (decision.action === 'stop') {
-              throw new Error(decision.message ?? '用户已选择停止生成。');
-            }
-            if (decision.action === 'hint' && decision.userText.trim()) {
-              turnBuilder.appendText(
-                `\n[用户补充说明] ${decision.userText.trim()}\n`,
-              );
-            }
-            consecutiveToolFailures = 0;
-          }
+          await runMistakeLimitGate();
           break;
         }
         case 'error':
@@ -6389,7 +6431,9 @@ export async function runIdeChatTurn(
     // info done 事件仍需推送：渲染层 abort 流程「由后端 done/error 收尾正文流式状态」，部分产出
     // info 提交进消息列表、文件变更审阅卡也依赖该事件；onSettled('aborted') 保证轮次记账不记 completed
     if (controller.signal.aborted) {
-      aiLogger.info(`[ide-agent] 对话轮被用户中止: threadId=${threadId}`);
+      aiLogger.info(
+        `[ide-agent] 对话轮${timedOut ? '流超时自动中止' : '被用户中止'}: threadId=${threadId}`,
+      );
       let abortedPatches: Awaited<
         ReturnType<typeof buildPendingPatchesForThread>
       > = [];
@@ -6410,6 +6454,15 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
+      // info 超时中止补推错误提示（对齐 Async onError「连接超时」语义）；用户中止无提示
+      if (timedOut) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'error',
+          threadId,
+          message: '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留',
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+      }
       // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
       // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
       try {
@@ -6423,7 +6476,7 @@ export async function runIdeChatTurn(
         /* 落库失败静默 */
       }
       try {
-        onSettled?.('aborted', turnBuilder.flattenText());
+        onSettled?.(timedOut ? 'failed' : 'aborted', turnBuilder.flattenText());
       } catch {
         /* 记账失败静默 */
       }
@@ -6642,6 +6695,15 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
+      // info 超时中止补推错误提示（与主中止分支同语义）
+      if (timedOut) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'error',
+          threadId,
+          message: '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留',
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+      }
       // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
       // info catch 内收尾抛错会成为未处理 rejection，降级为静默
       try {
@@ -6655,7 +6717,7 @@ export async function runIdeChatTurn(
         /* 落库失败静默 */
       }
       try {
-        onSettled?.('aborted', turnBuilder.flattenText());
+        onSettled?.(timedOut ? 'failed' : 'aborted', turnBuilder.flattenText());
       } catch {
         /* 记账失败静默 */
       }

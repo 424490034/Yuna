@@ -225,6 +225,9 @@ export function buildResponsesBody(
     model: modelId,
     input,
     stream,
+    // info 关闭服务端留存（对齐 Async codexOAuthAdapter store:false）：官方 Responses API
+    // info store 默认 true 会在服务端保留输入输出副本
+    store: false,
   };
 
   if (instructions) {

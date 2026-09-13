@@ -26,7 +26,7 @@ const CUSTOM_OPTION_LABEL = '其他（请填写）';
  */
 export function normalizePlanQuestionArgs(args: {
   question: string;
-  options: Array<string | { id?: string; label: string }>;
+  options?: Array<string | { id?: string; label: string }>;
   freeform?: boolean;
 }): PlanQuestionPayload | null {
   const text = String(args.question ?? '').trim();
@@ -39,6 +39,10 @@ export function normalizePlanQuestionArgs(args: {
       options: [{ id: 'custom', label: CUSTOM_OPTION_LABEL }],
       freeform: true,
     };
+  }
+  // info 非 freeform 缺 options 判无效（execute 回错误文本；schema 可空后防 map 崩溃）
+  if (!Array.isArray(args.options)) {
+    return null;
   }
   const normalized = args.options.map((o, i) => {
     if (typeof o === 'string') {

@@ -24,6 +24,11 @@ interface ResponsesSseEvent {
   arguments?: string;
   item_id?: string;
   output_index?: number;
+  /** 顶层 error 帧（部分网关以 type:'error' 报告中途错误，对齐 Async codexOAuthAdapter） */
+  error?: {
+    message?: string;
+    code?: string;
+  };
   response?: {
     id?: string;
     model?: string;
@@ -301,6 +306,34 @@ function* handleResponsesEvent(
         state.textEnded = true;
       }
       return;
+
+    // info 思考摘要增量（o 系/GPT-5 Responses 流式；对齐 Async codexOAuthAdapter
+    // info response.reasoning_summary_text.delta → onThinkingDelta；含 reasoning_text 变体）
+    case 'response.reasoning_summary_text.delta':
+    case 'response.reasoning_text.delta': {
+      if (!event.delta) {
+        return;
+      }
+      if (!state.reasoningStarted) {
+        yield { type: 'reasoning-start', id: state.reasoningId };
+        state.reasoningStarted = true;
+      }
+      yield {
+        type: 'reasoning-delta',
+        id: state.reasoningId,
+        delta: event.delta,
+      };
+      return;
+    }
+
+    // info 顶层 error 帧（部分网关中途报错时流「正常」结束、无 usage 无结论——显式上报终止）
+    case 'error': {
+      state.finishReason = mapFinishReason('failed');
+      yield createErrorPart(
+        new Error(event.error?.message ?? 'Responses API 流式错误'),
+      );
+      return;
+    }
 
     case 'response.output_item.added': {
       if (!event.item) {

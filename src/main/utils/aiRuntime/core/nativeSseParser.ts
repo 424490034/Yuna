@@ -50,6 +50,12 @@ interface StreamState {
   textStarted: boolean;
   reasoningId: string;
   reasoningStarted: boolean;
+  /** <think> 围栏状态（QWQ/DeepSeek-R1/GLM 等 OpenAI 兼容网关内联思考；对齐 Async openaiAdapter） */
+  thinkMode: 'none' | 'think';
+  /** <think>/</think> 半标签跨帧缓冲 */
+  thinkPending: string;
+  /** 围栏思考 reasoning-start 已发出 */
+  fenceStarted: boolean;
   toolCalls: Map<number, ToolCallState>;
   finishReason: LanguageModelV3FinishReason;
   usage: LanguageModelV3Usage;
@@ -94,6 +100,9 @@ function createStreamState(): StreamState {
     textStarted: false,
     reasoningId: 'reasoning-0',
     reasoningStarted: false,
+    thinkMode: 'none',
+    thinkPending: '',
+    fenceStarted: false,
     toolCalls: new Map(),
     finishReason: { unified: 'other', raw: undefined },
     usage: createEmptyUsage(),
@@ -105,6 +114,104 @@ function createErrorPart(error: unknown): LanguageModelV3StreamPart {
     type: 'error',
     error,
   };
+}
+
+const THINK_OPEN = '<think>';
+const THINK_CLOSE = '</think>';
+const THINK_FENCE_ID = 'reasoning-fence';
+
+/** 流式工具参数累计上限（对齐 Async maxStreamingToolArgChars 默认 2M，env 可覆盖、下限 10k） */
+const DEFAULT_MAX_STREAMING_TOOL_ARG_CHARS = 2_000_000;
+
+function maxStreamingToolArgChars(): number {
+  const raw = process.env.YUNA_MAX_STREAMING_TOOL_ARG_CHARS?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 10_000
+    ? n
+    : DEFAULT_MAX_STREAMING_TOOL_ARG_CHARS;
+}
+
+/** 尾部可能构成 <think>/</think> 前缀的长度（半标签缓冲，防标签跨帧截断丢识别） */
+function partialTagSuffixLength(buffer: string): number {
+  const maxLen = Math.min(buffer.length, THINK_CLOSE.length - 1);
+  for (let len = maxLen; len >= 1; len -= 1) {
+    const tail = buffer.slice(-len);
+    if (THINK_OPEN.startsWith(tail) || THINK_CLOSE.startsWith(tail)) {
+      return len;
+    }
+  }
+  return 0;
+}
+
+/**
+ * 正文增量经 <think> 围栏状态机分发（对齐 Async openaiAdapter content 状态机）：
+ * <think>…</think> 内文本映射为 reasoning 流，其余为正文；半标签跨帧缓冲保序。
+ */
+function* emitTextOrThink(
+  state: StreamState,
+  content: string,
+): Generator<LanguageModelV3StreamPart> {
+  let buffer = state.thinkPending + content;
+  state.thinkPending = '';
+  while (buffer.length > 0) {
+    if (state.thinkMode === 'think') {
+      const endIdx = buffer.indexOf(THINK_CLOSE);
+      if (endIdx >= 0) {
+        const inside = buffer.slice(0, endIdx);
+        if (inside) {
+          yield {
+            type: 'reasoning-delta',
+            id: THINK_FENCE_ID,
+            delta: inside,
+          };
+        }
+        yield { type: 'reasoning-end', id: THINK_FENCE_ID };
+        state.fenceStarted = false;
+        state.thinkMode = 'none';
+        buffer = buffer.slice(endIdx + THINK_CLOSE.length);
+      } else {
+        const hold = partialTagSuffixLength(buffer);
+        const emit = hold > 0 ? buffer.slice(0, buffer.length - hold) : buffer;
+        if (emit) {
+          yield {
+            type: 'reasoning-delta',
+            id: THINK_FENCE_ID,
+            delta: emit,
+          };
+        }
+        state.thinkPending = hold > 0 ? buffer.slice(buffer.length - hold) : '';
+        buffer = '';
+      }
+    } else {
+      const startIdx = buffer.indexOf(THINK_OPEN);
+      if (startIdx >= 0) {
+        const before = buffer.slice(0, startIdx);
+        if (before) {
+          if (!state.textStarted) {
+            yield { type: 'text-start', id: state.textId };
+            state.textStarted = true;
+          }
+          yield { type: 'text-delta', id: state.textId, delta: before };
+        }
+        yield { type: 'reasoning-start', id: THINK_FENCE_ID };
+        state.fenceStarted = true;
+        state.thinkMode = 'think';
+        buffer = buffer.slice(startIdx + THINK_OPEN.length);
+      } else {
+        const hold = partialTagSuffixLength(buffer);
+        const emit = hold > 0 ? buffer.slice(0, buffer.length - hold) : buffer;
+        if (emit) {
+          if (!state.textStarted) {
+            yield { type: 'text-start', id: state.textId };
+            state.textStarted = true;
+          }
+          yield { type: 'text-delta', id: state.textId, delta: emit };
+        }
+        state.thinkPending = hold > 0 ? buffer.slice(buffer.length - hold) : '';
+        buffer = '';
+      }
+    }
+  }
 }
 
 export async function* parseSseStream(
@@ -181,19 +288,36 @@ export async function* parseSseStream(
     }
 
     if (chunk.usage) {
+      // info cache/reasoning 明细提取（对齐 openai 兼容 details 与 DeepSeek 字段；
+      // info extractStepUsage 的 cacheRead/reasoningTokens 对 native 模型此前恒 0）
+      const usageRec = chunk.usage as SseChunk['usage'] & {
+        prompt_tokens_details?: { cached_tokens?: number };
+        completion_tokens_details?: { reasoning_tokens?: number };
+        prompt_cache_hit_tokens?: number;
+      };
+      const cacheRead =
+        usageRec.prompt_tokens_details?.cached_tokens ??
+        usageRec.prompt_cache_hit_tokens;
+      const reasoning = usageRec.completion_tokens_details?.reasoning_tokens;
       state.usage = {
         inputTokens: {
-          total: chunk.usage.prompt_tokens,
-          noCache: chunk.usage.prompt_tokens,
-          cacheRead: undefined,
+          total: usageRec.prompt_tokens,
+          noCache:
+            cacheRead !== undefined && usageRec.prompt_tokens !== undefined
+              ? Math.max(0, usageRec.prompt_tokens - cacheRead)
+              : usageRec.prompt_tokens,
+          cacheRead,
           cacheWrite: undefined,
         },
         outputTokens: {
-          total: chunk.usage.completion_tokens,
-          text: chunk.usage.completion_tokens,
-          reasoning: undefined,
+          total: usageRec.completion_tokens,
+          text:
+            reasoning !== undefined && usageRec.completion_tokens !== undefined
+              ? Math.max(0, usageRec.completion_tokens - reasoning)
+              : usageRec.completion_tokens,
+          reasoning,
         },
-        raw: chunk.usage as unknown as JSONObject,
+        raw: usageRec as unknown as JSONObject,
       };
     }
 
@@ -204,19 +328,8 @@ export async function* parseSseStream(
       }
 
       if (typeof delta.content === 'string' && delta.content.length > 0) {
-        if (!state.textStarted) {
-          yield {
-            type: 'text-start',
-            id: state.textId,
-          };
-          state.textStarted = true;
-        }
-
-        yield {
-          type: 'text-delta',
-          id: state.textId,
-          delta: delta.content,
-        };
+        // info <think> 围栏状态机分发（QWQ/DeepSeek-R1/GLM 内联思考不再混入正文）
+        yield* emitTextOrThink(state, delta.content);
       }
 
       if (
@@ -275,6 +388,13 @@ export async function* parseSseStream(
         }
 
         toolCallState.argsAcc += deltaArguments;
+        // info 参数累计上限（对齐 Async maxStreamingToolArgChars）：异常/恶意网关防内存失控；
+        // info 抛错终止整个流（外层 catch 统一产出 error part 与 error finishReason）
+        if (toolCallState.argsAcc.length > maxStreamingToolArgChars()) {
+          throw new Error(
+            `流式工具参数超过 ${maxStreamingToolArgChars()} 字符上限，已中止（工具 ${toolCallState.name || 'unknown'}）`,
+          );
+        }
         yield {
           type: 'tool-input-delta',
           id: toolCallState.id,
@@ -341,6 +461,25 @@ export async function* parseSseStream(
       type: 'text-end',
       id: state.textId,
     };
+  }
+
+  // info <think> 围栏收尾 flush：半标签缓冲残留按当前模式冲刷 + 未闭合围栏补 end
+  if (state.thinkPending) {
+    const pending = state.thinkPending;
+    state.thinkPending = '';
+    if (state.thinkMode === 'think') {
+      yield { type: 'reasoning-delta', id: THINK_FENCE_ID, delta: pending };
+    } else if (pending) {
+      if (!state.textStarted) {
+        yield { type: 'text-start', id: state.textId };
+        state.textStarted = true;
+      }
+      yield { type: 'text-delta', id: state.textId, delta: pending };
+    }
+  }
+  if (state.fenceStarted) {
+    yield { type: 'reasoning-end', id: THINK_FENCE_ID };
+    state.fenceStarted = false;
   }
 
   if (state.reasoningStarted) {

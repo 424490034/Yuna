@@ -2005,13 +2005,12 @@ function AppMainWorkspaceInner() {
 				restoreTeamSession(threadId, extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot);
 			}
 			if (extra?.agentSession && typeof extra.agentSession === 'object') {
+				// info 会话快照已随消息载荷恢复；不再 void invoke agent:getSession（纯查询无副作用，
+				// 丢弃结果属无效调用；Async 同场景经 attach emitter 附带推送，此处无等价机制）
 				restoreAgentSession(threadId, extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot);
-				if (shell) {
-					void shell.invoke('agent:getSession', threadId);
-				}
 			}
 		},
-		[restoreFileChangesState, restoreTeamSession, restoreAgentSession, refreshRevertableSnapshots, setRevertNotice, shell]
+		[restoreFileChangesState, restoreTeamSession, restoreAgentSession, refreshRevertableSnapshots, setRevertNotice]
 	);
 
 	/** 会话切换后加载对应消息（与 onSelectThread 的手动调用去重） */

@@ -13,6 +13,7 @@ import type {
   SharedV3Headers,
 } from '@ai-sdk/provider';
 import type { AIAssistantRuntimeConfig } from './types';
+import { addAnthropicHeaders } from './anthropicHeaders';
 import { createNativeLanguageModel } from './nativeLanguageModel';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
@@ -128,10 +129,21 @@ export function createLanguageModel(
               return res;
             }) as unknown as typeof fetch
           : undefined;
+      // info anthropic-beta 头（对齐 Async applyAnthropicProviderIdentity）：
+      // info Claude 4.5 reasoning + native function-calling 场景官方 API 要求 interleaved-thinking 标志，
+      // info 缺头会被官方端点 400 或网关降级；IDE 对话全量开启工具集，按模型判定注入
+      const betaFlags = addAnthropicHeaders(
+        undefined,
+        modelId,
+        { id: vendorId || 'anthropic' },
+      );
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
-        headers,
+        headers: {
+          ...headers,
+          ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
+        },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；调试 dump 内层复用同款重试 fetch
         ...(debugFetch
           ? { fetch: debugFetch }

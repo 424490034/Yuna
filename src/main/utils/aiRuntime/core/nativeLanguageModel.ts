@@ -115,9 +115,14 @@ function sleepBackoff(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-// info 429/408/5xx 为可退避重试状态；401/403 不退避（直接返回响应交上层抛错触发 Key 轮转）
+// info 429/409/408/5xx 为可退避重试状态（409 对齐 Async llmTransportRetry）；401/403 不退避（直接返回响应交上层抛错触发 Key 轮转）
 function isRetryableBackoffStatus(status: number): boolean {
-  return status === 429 || status === 408 || (status >= 500 && status <= 599);
+  return (
+    status === 429 ||
+    status === 409 ||
+    status === 408 ||
+    (status >= 500 && status <= 599)
+  );
 }
 
 /**
@@ -220,19 +225,35 @@ function buildUsage(data: Record<string, unknown>): LanguageModelV3Usage {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    // info cache/reasoning 明细（对齐 Async openaiAdapter 既有缺口在本侧补齐）：
+    // info OpenAI 兼容 prompt_tokens_details.cached_tokens、completion_tokens_details.reasoning_tokens、
+    // info DeepSeek prompt_cache_hit_tokens
+    prompt_tokens_details?: { cached_tokens?: number };
+    completion_tokens_details?: { reasoning_tokens?: number };
+    prompt_cache_hit_tokens?: number;
   };
+
+  const cacheRead =
+    usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
 
   return {
     inputTokens: {
       total: usage.prompt_tokens,
-      noCache: usage.prompt_tokens,
-      cacheRead: undefined,
+      noCache:
+        cacheRead !== undefined && usage.prompt_tokens !== undefined
+          ? Math.max(0, usage.prompt_tokens - cacheRead)
+          : usage.prompt_tokens,
+      cacheRead,
       cacheWrite: undefined,
     },
     outputTokens: {
       total: usage.completion_tokens,
-      text: usage.completion_tokens,
-      reasoning: undefined,
+      text:
+        reasoning !== undefined && usage.completion_tokens !== undefined
+          ? Math.max(0, usage.completion_tokens - reasoning)
+          : usage.completion_tokens,
+      reasoning,
     },
     raw: usage as unknown as JSONObject,
   };

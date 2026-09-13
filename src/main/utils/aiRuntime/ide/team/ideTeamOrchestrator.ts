@@ -716,14 +716,21 @@ async function runLeadPlanningWithClarification(
           if (!normalized.ok) {
             return `error: ${normalized.error}`;
           }
-          // info 挂起等渲染层 respond（user_input_request 事件下发）；中止抛 AbortError 由外层捕获
+          // info 挂起等渲染层 respond（user_input_request 事件下发）；中止抛 AbortError 由外层捕获；
+          // info teamRoleScope 必带（对齐 Async requestUserInputTool emitExtras）：缺失会被渲染层
+          // info 落到根对话框而非团队工作流卡片（lead 作用域）
+          const leadScope = buildRoleScope(lead, '', 'lead');
           return waitUserInput({
             threadId: ctx.record.threadId,
             signal: ctx.controller.signal,
+            // info 身份透传（对齐 Async）：渲染层卡片标题显示真实发起者（lead 名称）
+            agentId: lead.id,
+            agentTitle: lead.name || 'Team Lead',
             emit: (req) =>
               pushIdeChatEvent(ctx.yunaWinId, {
                 type: 'user_input_request',
                 threadId: ctx.record.threadId,
+                teamRoleScope: leadScope,
                 request: {
                   requestId: req.requestId,
                   agentId: req.agentId,
@@ -883,8 +890,15 @@ async function runExpertCompletion(
       const fullTools: ToolSet = await buildIdeToolSet(
         ctx.workspaceRoot,
         ctx.record.threadId,
-        // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）
-        buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal),
+        // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）；
+        // info agentId 传专家 id：审批事件标识来源并启用 120s 超时兜底（对齐专家任务路径 1243，
+        // info 否则审批卡成无超时僵尸卡——600s timeout 只中止请求不清理挂在 controller 上的等待器）
+        buildTeamInteractionContext(
+          ctx.yunaWinId,
+          ctx.record.threadId,
+          ctx.controller.signal,
+          expert.id,
+        ),
       );
       // info 角色白名单裁剪（与专家任务同语义：空白名单全量 + 通信工具补回）
       const allowedNames = buildSpecialistToolNames(Object.keys(fullTools), allowedTools);

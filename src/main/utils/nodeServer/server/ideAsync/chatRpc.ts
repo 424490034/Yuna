@@ -75,6 +75,7 @@ import {
   resolveUserInput,
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
 import {
+  acceptFileHunkInWorkspace,
   applyChunkToWorkspace,
   revertFileHunkInWorkspace,
   clearThreadSnapshots,
@@ -1624,10 +1625,17 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       const agentIds = Array.isArray(payload.agentIds) ? payload.agentIds.map(asString) : [];
-      const timeoutMs = typeof payload.timeoutMs === 'number' ? payload.timeoutMs : 30_000;
-      if (!threadId) {
+      // info 参数归一（对齐 Async register.ts）：agentIds 空即无效载荷；timeoutMs 非正数回落 30s
+      // info （负值/NaN 直通会令 deadline 立即过期 → 恒 timedOut）
+      if (!threadId || agentIds.length === 0) {
         return { ok: false, error: 'invalid-wait-payload' };
       }
+      const timeoutMs =
+        typeof payload.timeoutMs === 'number' &&
+        Number.isFinite(payload.timeoutMs) &&
+        payload.timeoutMs > 0
+          ? payload.timeoutMs
+          : 30_000;
       // info 单次快照判定：已非运行态直接返回；运行中做有限轮询（异步不阻塞事件循环）
       const pollOnce = (): boolean => isIdeChatRunning(threadId);
       if (!pollOnce()) {
@@ -1807,9 +1815,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return { ok: true, hasAny: paths.length > 0, paths };
     }
     // info 应用单个 diff chunk（从 chunk 头解析 relPath，以快照原内容为基准应用）
-    // info agent:acceptFileHunk 为渲染层单 hunk 接受的别名（载荷多带 relPath 字段，忽略）
-    case 'agent:applyDiffChunk':
-    case 'agent:acceptFileHunk': {
+    case 'agent:applyDiffChunk': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const tid = asString(payload.threadId);
       const chunk = asString(payload.chunk);
@@ -1829,6 +1835,21 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return r.ok
         ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
         : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
+    }
+    // info 单 hunk 接受（对齐 Async accept 状态机）：仅推进快照基线不写盘，
+    // info 磁盘已含全部变更（git diff 驱动审阅）时逐 hunk 推进互不覆盖
+    case 'agent:acceptFileHunk': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const tid = asString(payload.threadId);
+      const chunk = asString(payload.chunk);
+      const relPath = asString(payload.relPath) || extractDiffRelPath(chunk);
+      if (!tid || !chunk || !relPath) {
+        return { ok: false, error: 'invalid-apply-payload', cleared: false };
+      }
+      const r = await acceptFileHunkInWorkspace(tid, relPath, chunk);
+      return r.ok
+        ? { ok: true, cleared: r.cleared ?? false }
+        : { ok: false, error: r.error ?? 'apply-failed', cleared: false };
     }
     // info 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async applyPatch(currentText, reversed)）；
     // 旧实现复用 applyChunkToWorkspace 把逆补丁打到快照基线上，含 +/- 行的 hunk 必然校验失败
@@ -1880,14 +1901,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       return { ok: failed.length === 0, applied, failed, succeededIds };
     }
-    // info 保留整轮变更（快照清除、不回滚）
+    // info 保留整轮变更（快照清除、不回滚）；hadSnapshots 对齐 Async 返回形状
     case 'agent:keepLastTurn': {
       const tid = asString(argAt(args, 0));
       if (!tid) {
         return { ok: false, error: 'invalid-thread-id' };
       }
+      const hadSnapshots = listSnapshotPaths(tid).length > 0;
       await keepSnapshots(tid);
-      return { ok: true };
+      return { ok: true, hadSnapshots };
     }
     // info 保留单文件变更
     case 'agent:keepFile': {
@@ -1940,7 +1962,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       const content =
         typeof payload.content === 'string' ? payload.content : null;
-      return seedSnapshot(tid, relPath, content);
+      // info diff 透传（对齐 Async）：逆补丁还原变更前基线，revert/accept 状态机才有正确基准
+      const diff = typeof payload.diff === 'string' ? payload.diff : undefined;
+      return seedSnapshot(tid, relPath, content, diff);
     }
     // info 从指定用户消息重发（截断后续消息后重新派发）
     case 'chat:editResend': {

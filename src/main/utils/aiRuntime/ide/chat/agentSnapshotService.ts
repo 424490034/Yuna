@@ -19,6 +19,7 @@ import { decodeTextBuffer, writeTextFileAtomicSync, type TextEncoding } from '..
 import {
   applySnapshot,
   applyUnifiedDiff,
+  buildInverseUnifiedDiff,
   buildPendingPatches,
   buildUnifiedDiff,
   keepSnapshot,
@@ -430,6 +431,48 @@ export async function applyChunkToWorkspace(
 }
 
 /**
+ * 单 hunk 接受（对齐 Async register.ts accept 状态机）：接受=确认保留的基线推进，从不写磁盘。
+ * 磁盘已含全部变更（git diff 驱动审阅的常态）时逐 hunk 推进基线即可——写盘会把后续
+ * hunk 的磁盘内容覆盖掉，随后逐个接受必然冲突；磁盘内容推进到与基线一致时清除条目。
+ * @param threadId 线程 id
+ * @param relPath 相对路径
+ * @param chunk unified diff 文本（单个 hunk）
+ */
+export async function acceptFileHunkInWorkspace(
+  threadId: string,
+  relPath: string,
+  chunk: string,
+): Promise<{ ok: boolean; cleared?: boolean; error?: string }> {
+  const session = getSession(threadId);
+  const normalized = relPath.replace(/\\/g, '/');
+  const entry = session.entries.find((e) => e.relPath === normalized);
+  if (!entry) {
+    return { ok: false, error: 'snapshot-not-found' };
+  }
+  const next = applyUnifiedDiff(entry.previousContent, chunk);
+  if (!next.ok || next.content === undefined) {
+    return { ok: false, error: next.error ?? 'apply-failed' };
+  }
+  let diskText: string | null = null;
+  try {
+    diskText = decodeTextBuffer(await fs.readFile(entry.absPath)).text;
+  } catch {
+    diskText = null;
+  }
+  if (diskText !== null && diskText === next.content) {
+    // info 磁盘与推进后基线一致：全部变更已确认保留，清除条目（对齐 Async cleared 语义）
+    applySnapshot(session, entry.relPath);
+    persistSession(threadId, session);
+    return { ok: true, cleared: true };
+  }
+  // info 仅推进快照基线（nextBaseline），磁盘不动
+  entry.previousContent = next.content;
+  entry.previousExists = next.content !== null;
+  persistSession(threadId, session);
+  return { ok: true, cleared: false };
+}
+
+/**
  * 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async register.ts revert 状态机）
  * 成功后内容回到登记前原内容 → 条目清除；否则保留 pending（文件还残留其他变更）
  * @param threadId 线程 id
@@ -537,7 +580,8 @@ export async function revertAllToSnapshot(threadId: string): Promise<{
 }> {
   const session = getSession(threadId);
   let reverted = 0;
-  for (const entry of [...session.entries]) {
+  // info 逆序写回（对齐 Async Array.from(...).reverse()）：目录级联新建场景先删深层再删浅层
+  for (const entry of [...session.entries].reverse()) {
     const r = await revertFileToSnapshot(threadId, entry.relPath);
     if (r.ok && r.reverted) {
       reverted += 1;
@@ -587,21 +631,42 @@ export function getSnapshotPreviousContent(
 }
 
 /**
- * 种子快照（渲染层 agent:seedFileSnapshot：手动登记一份已知原内容）
+ * 种子快照（渲染层 agent:seedFileSnapshot：登记已知原内容）
+ * 带 diff 时对齐 Async：逆补丁还原「变更前基线」作为 previousContent——
+ * 直接拿当前内容当基线会让 revert 变成静默 no-op、accept 状态机基线错误。
+ * 新文件（diff 头 --- /dev/null）基线记 null；逆推失败回落登记当前内容并告警。
  */
 export async function seedSnapshot(
   threadId: string,
   relPath: string,
   content: string | null,
-): Promise<{ ok: boolean; seeded?: boolean; error?: string }> {
+  diff?: string,
+): Promise<{ ok: boolean; seeded?: boolean; previousLength?: number; error?: string }> {
   const resolved = resolveWorkspaceAbs(relPath);
   if (!resolved) {
     return { ok: false, error: 'no-workspace-or-outside' };
   }
+  let baseline = content;
+  if (typeof diff === 'string' && diff.trim() && content !== null) {
+    const isNewFile = /^---\s+\/dev\/null$/m.test(diff);
+    if (isNewFile) {
+      baseline = null;
+    } else {
+      const inverse = buildInverseUnifiedDiff(diff);
+      const reverted = applyUnifiedDiff(content, inverse);
+      if (reverted.ok && reverted.content !== undefined) {
+        baseline = reverted.content;
+      } else {
+        aiLogger.warn(
+          `[ide-agent] 种子快照逆推基线失败（回落登记当前内容）: ${relPath}: ${reverted.error ?? 'apply-failed'}`,
+        );
+      }
+    }
+  }
   const session = getSession(threadId);
-  registerSnapshot(session, relPath, resolved.absPath, content, content !== null);
+  registerSnapshot(session, relPath, resolved.absPath, baseline, baseline !== null);
   persistSession(threadId, session);
-  return { ok: true, seeded: true };
+  return { ok: true, seeded: true, previousLength: baseline?.length ?? 0 };
 }
 
 /** 导出 diff 生成（ideChatService 的 patch_file 工具用） */
