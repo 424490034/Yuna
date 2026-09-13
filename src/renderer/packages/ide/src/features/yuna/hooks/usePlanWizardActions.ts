@@ -399,6 +399,8 @@ export function usePlanWizardActions(
 			const baseName = fp.split('/').pop() ?? 'plan.plan.md';
 			const planTitle = parsed?.name ?? baseName.replace(/\.plan\.md$/i, '');
 			const planExecute: ChatPlanExecutePayload = {
+				// info 编辑器内计划文件即工作区真实文件（fromAbsPath 供服务端读盘取最新内容）
+				fromAbsPath: workspace ? `${workspace.replace(/\\/g, '/').replace(/\/+$/, '')}/${fp}` : undefined,
 				inlineMarkdown: parsed ? toPlanMd(parsed) : editorValue,
 				planTitle,
 			};

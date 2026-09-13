@@ -12,9 +12,6 @@ const MEMORY_BODY_MAX_LINES = 120;
 /** 单条记忆正文字节上限 */
 const MEMORY_BODY_MAX_BYTES = 12 * 1024;
 
-/** Relevant memories 块总预算（字节） */
-export const RELEVANT_MEMORY_BLOCK_BUDGET_BYTES = 16 * 1024;
-
 /** 类型权重（user 最高：用户级记忆长期有效） */
 const TYPE_WEIGHTS: Record<MemoryType, number> = {
   user: 3,
@@ -70,38 +67,56 @@ export function truncateUtf8Safe(content: string, maxBytes: number): string {
 }
 
 /**
- * 记忆正文截断（120 行 / 12KB；截断附警告行）
+ * 记忆正文截断（120 行 / 12KB；截断附英文标记，对齐 Async 输出语言约定）
  */
 export function truncateMemoryBody(content: string): string {
   const lines = content.split('\n');
   let out = lines.slice(0, MEMORY_BODY_MAX_LINES).join('\n');
   if (lines.length > MEMORY_BODY_MAX_LINES) {
-    out += `\n…（正文超 ${MEMORY_BODY_MAX_LINES} 行已截断）`;
+    out += `\n... (truncated at ${MEMORY_BODY_MAX_LINES} lines)`;
   }
   if (Buffer.byteLength(out, 'utf8') > MEMORY_BODY_MAX_BYTES) {
-    out = `${truncateUtf8Safe(out, MEMORY_BODY_MAX_BYTES)}\n…（正文超 12KB 已截断）`;
+    out = `${truncateUtf8Safe(out, MEMORY_BODY_MAX_BYTES)}\n... (truncated at 12KB)`;
   }
   return out;
 }
 
 /** Relevant memories 块条目 */
-export type RelevantMemoryEntry = { name: string; content: string };
+export type RelevantMemoryEntry = {
+  name: string;
+  content: string;
+  /** 文件更新时间（毫秒；注入块展示 updated ISO 时间） */
+  mtimeMs?: number;
+  /** 展示用相对路径（缺省用 name） */
+  relPath?: string;
+};
 
 /**
- * 组装 "Relevant memories" 注入块（逐条截断；总量超预算时按序丢弃后续条目）
+ * 组装 "Relevant memories" 注入块（对齐 Async buildRelevantMemoryContextBlock：
+ * 引导句 + 逐条「Memory N: 相对路径 (updated ISO)」+ md 围栏；默认无总预算全量注入，
+ * 预算仅作为调用方可选兜底）
  */
 export function buildRelevantMemoryBlock(
   entries: RelevantMemoryEntry[],
-  budgetBytes: number = RELEVANT_MEMORY_BLOCK_BUDGET_BYTES,
+  budgetBytes: number = Number.POSITIVE_INFINITY,
+  label: string = 'Relevant memories',
 ): string {
   if (entries.length === 0) {
     return '';
   }
-  const sections: string[] = ['#### Relevant memories', ''];
-  let used = Buffer.byteLength(sections.join('\n'), 'utf8');
-  for (const entry of entries) {
+  const header =
+    `## ${label}\n` +
+    'The following memory files were selected from persistent memory because they may help with this request.';
+  const sections: string[] = [header];
+  let used = Buffer.byteLength(header, 'utf8');
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
     const body = truncateMemoryBody(entry.content);
-    const section = `【${entry.name}】\n${body}`;
+    const rel = entry.relPath ?? entry.name;
+    const updated = entry.mtimeMs
+      ? ` (updated ${new Date(entry.mtimeMs).toISOString()})`
+      : '';
+    const section = `### Memory ${i + 1}: ${rel}${updated}\n\`\`\`md\n${body}\n\`\`\``;
     const cost = Buffer.byteLength(section, 'utf8') + 2;
     if (used + cost > budgetBytes) {
       break;
@@ -109,5 +124,5 @@ export function buildRelevantMemoryBlock(
     sections.push(section);
     used += cost;
   }
-  return sections.length > 2 ? sections.join('\n\n') : '';
+  return sections.length > 1 ? sections.join('\n\n') : '';
 }

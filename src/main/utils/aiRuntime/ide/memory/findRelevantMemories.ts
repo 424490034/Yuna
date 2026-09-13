@@ -4,6 +4,7 @@
  * 逐条正文截断（120 行/12KB）→ 组装 Relevant memories 块；任何失败静默返回空数组
  */
 
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { generateText } from 'ai';
 
@@ -33,22 +34,62 @@ export type FindRelevantMemoriesInput = {
   workspaceRoot: string;
   query: string;
   config: AIAssistantRuntimeConfig;
+  /** 记忆目录覆盖（子代理记忆域精选用；缺省为工作区 .yuna/memory） */
+  memoryDirOverride?: string;
 };
 
-/** 带超时的 LLM 文件名精选（返回 null 表示失败/超时） */
+/** 从指定记忆目录读取主题文件（路径逃逸校验；override 目录数据源） */
+async function readTopicFileFromDir(
+  dir: string,
+  filename: string,
+): Promise<string | null> {
+  const normalized = filename.replace(/\\/g, '/');
+  if (normalized.includes('..')) {
+    return null;
+  }
+  const target = path.resolve(dir, normalized);
+  const dirWithSep = dir.endsWith(path.sep) ? dir : dir + path.sep;
+  if (target !== dir && !target.startsWith(dirWithSep)) {
+    return null;
+  }
+  try {
+    return await fs.readFile(target, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/** 带超时的 LLM 文件名精选（返回 null 表示失败/超时；显式空选返回 []） */
 async function selectByLlm(
   input: FindRelevantMemoriesInput,
-  candidates: Array<{ filename: string; description: string; type: MemoryType }>,
+  candidates: Array<{
+    filename: string;
+    description: string;
+    type: MemoryType;
+    title?: string | null;
+    mtimeMs: number;
+  }>,
 ): Promise<string[] | null> {
   try {
+    // info 清单行对齐 Async formatMemoryManifest：[type] filename [title] (ISO时间): description
     const listText = candidates
-      .map((c) => `- ${c.filename} [${c.type}] ${c.description}`)
+      .map((c) => {
+        const ts = new Date(c.mtimeMs).toISOString();
+        const display = c.title ? `${c.filename} [${c.title}]` : c.filename;
+        return c.description
+          ? `- [${c.type}] ${display} (${ts}): ${c.description}`
+          : `- [${c.type}] ${display} (${ts})`;
+      })
       .join('\n');
     const result = await generateText({
       model: createLanguageModel(input.config),
+      // info 系统提示对齐 Async SELECT_MEMORIES_SYSTEM_PROMPT：精确优先/禁止编造文件名/无相关返回空数组
       system:
-        '你是记忆检索器。根据用户当前查询，从记忆文件清单中选出最相关的文件名（最多 5 个）。\n' +
-        '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。没有相关文件时输出 {"files": []}。禁止其他文本。',
+        "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +
+        'Rules: select at most 5 files; only choose files that are clearly useful right now; ' +
+        'prefer precision over recall; if nothing looks clearly useful, return an empty array; ' +
+        'do not invent filenames that are not in the manifest.\n' +
+        '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。禁止其他文本。',
       prompt: `【当前查询】\n${input.query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
       // info 输出预算对齐 Async findRelevantMemories（256）
       maxOutputTokens: 256,
@@ -79,13 +120,18 @@ export async function findRelevantMemoriesInDir(
   input: FindRelevantMemoriesInput,
 ): Promise<RelevantMemoryEntry[]> {
   try {
-    const memoryDir = path.join(input.workspaceRoot, '.yuna', 'memory');
+    const memoryDir =
+      input.memoryDirOverride ?? path.join(input.workspaceRoot, '.yuna', 'memory');
     const headers = await scanMemoryTopicFiles(memoryDir);
     if (headers.length === 0) {
       return [];
     }
     // info 索引存在性门卫（无 MEMORY.md 说明记忆域未初始化；内容本身不参与打分）
-    const entrypoint = await readMemoryTopicFile(input.workspaceRoot, MEMORY_ENTRYPOINT_NAME);
+    const readFileFrom = (filename: string): Promise<string | null> =>
+      input.memoryDirOverride
+        ? readTopicFileFromDir(memoryDir, filename)
+        : readMemoryTopicFile(input.workspaceRoot, filename);
+    const entrypoint = await readFileFrom(MEMORY_ENTRYPOINT_NAME);
     if (!entrypoint) {
       return [];
     }
@@ -93,6 +139,7 @@ export async function findRelevantMemoriesInDir(
       filename: h.filename,
       description: h.description ?? '',
       type: parseMemoryType(h.type),
+      title: h.title,
       mtimeMs: h.mtimeMs,
     }));
     // info LLM 精选（超时/失败 → 启发式兜底）
@@ -123,16 +170,25 @@ export async function findRelevantMemoriesInDir(
             ).length,
           }),
         }))
-        .sort((a, b) => b.score - a.score)
+        // info 门卫对齐 Async：无关键词重合（仅类型保底分）不强制注入（precision over recall）
+        .filter((s) => s.score > 0)
+        .sort((a, b) => b.score - a.score || a.filename.localeCompare(b.filename))
         .slice(0, RELEVANT_MEMORY_TOP_K)
         .map((s) => s.filename);
     }
-    // info 读取正文（逐条截断）；读取失败的条目跳过
+    // info 读取正文（逐条截断）；读取失败的条目跳过；条目附 mtime 供注入块展示更新时间
+    const mtimeByName = new Map(candidates.map((c) => [c.filename, c.mtimeMs]));
     const entries: RelevantMemoryEntry[] = [];
     for (const filename of selected.slice(0, RELEVANT_MEMORY_TOP_K)) {
-      const content = await readMemoryTopicFile(input.workspaceRoot, filename);
+      const content = await readFileFrom(filename);
       if (content) {
-        entries.push({ name: filename, content });
+        entries.push({ name: filename, content, relPath: filename });
+      }
+    }
+    for (const entry of entries) {
+      const mtimeMs = mtimeByName.get(entry.name);
+      if (mtimeMs !== undefined) {
+        entry.mtimeMs = mtimeMs;
       }
     }
     return entries;
@@ -144,10 +200,14 @@ export async function findRelevantMemoriesInDir(
   }
 }
 
-/** 组装注入块（透出 relevantMemoryCore 组装器，供 service 一站式调用） */
+/** 组装注入块（透出 relevantMemoryCore 组装器，供 service 一站式调用；label 供子代理记忆域区分） */
 export async function buildRelevantMemoryContext(
-  input: FindRelevantMemoriesInput,
+  input: FindRelevantMemoriesInput & { label?: string },
 ): Promise<string> {
   const entries = await findRelevantMemoriesInDir(input);
-  return buildRelevantMemoryBlock(entries);
+  return buildRelevantMemoryBlock(
+    entries,
+    Number.POSITIVE_INFINITY,
+    input.label ?? 'Relevant memories',
+  );
 }

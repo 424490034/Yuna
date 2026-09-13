@@ -162,6 +162,8 @@ type StreamingSubscriptionRuntime = {
 		snapshot: import('../hooks/useTeamSession').TeamSessionSnapshot | null | undefined
 	) => void;
 	markThreadUnread: (threadId: string) => void;
+	/** 当前工作区根（plan:save 透传，计划文件优先落工作区 .yuna/plans 使 read_file 可达） */
+	workspaceRoot: string | null;
 };
 
 function humanizeBuiltinExpertId(expertId: string): string {
@@ -793,7 +795,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 							rt.setParsedPlan(parsedPlan);
 							void (async () => {
 								const filename = generatePlanFilename(parsedPlan.name);
-								const result = (await rt.shell!.invoke('plan:save', { filename, content: toPlanMd(parsedPlan) })) as
+								const result = (await rt.shell!.invoke('plan:save', {
+									filename,
+									content: toPlanMd(parsedPlan),
+									workspaceRoot: rt.workspaceRoot ?? '',
+								})) as
 									| { ok: true; path: string; relPath?: string }
 									| { ok: false };
 								if (result.ok) {
@@ -960,7 +966,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						const markdown = toPlanMd(plan);
 						if (rt.shell) {
 							void (async () => {
-								const result = (await rt.shell!.invoke('plan:save', { filename, content: markdown })) as
+								const result = (await rt.shell!.invoke('plan:save', {
+									filename,
+									content: markdown,
+									workspaceRoot: rt.workspaceRoot ?? '',
+								})) as
 									| { ok: true; path: string; relPath?: string }
 									| { ok: false };
 								if (result.ok) {

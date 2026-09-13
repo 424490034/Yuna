@@ -1053,6 +1053,7 @@ function AppMainWorkspaceInner() {
 		applyTeamPayload,
 		syncTeamSessionIfDrifted,
 		markThreadUnread: markAgentThreadUnread,
+		workspaceRoot: workspace,
 	});
 
 	/** 当前布局模式（agent / editor） */

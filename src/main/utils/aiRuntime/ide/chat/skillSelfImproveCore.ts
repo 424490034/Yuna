@@ -91,3 +91,37 @@ export async function recordSkillUsage(skillsRoot: string, slug: string): Promis
     /* 文件不存在或读写失败静默（统计不阻塞主流程） */
   }
 }
+
+/**
+ * 回写技能成功率（IO；读改写 frontmatter success_rate，EMA 平滑；失败静默）
+ * 对齐 Async botRuntime：技能触发后按轮次结果调用（成功/失败各计一次）
+ * @param skillsRoot 技能根目录
+ * @param slug 技能 slug
+ * @param ok 本轮是否成功
+ */
+export async function recordSkillSuccessRate(
+  skillsRoot: string,
+  slug: string,
+  ok: boolean,
+): Promise<void> {
+  const skillPath = path.join(skillsRoot, slug, 'SKILL.md');
+  try {
+    const raw = await fs.readFile(skillPath, 'utf8');
+    const stats = parseSkillUsageStats(raw);
+    const nextRate = updateSkillSuccessRate(stats.success_rate, ok);
+    const updated = raw.replace(
+      /success_rate:\s*[\d.]+/,
+      `success_rate: ${nextRate}`,
+    );
+    // info 无既有 success_rate 字段时在 frontmatter 内追加（防 replace 空转）
+    await fs.writeFile(
+      skillPath,
+      updated === raw && !/success_rate:/.test(raw)
+        ? raw.replace(/(---\r?\n)/, `$1success_rate: ${nextRate}\n`)
+        : updated,
+      'utf8',
+    );
+  } catch {
+    /* 文件不存在或读写失败静默（统计不阻塞主流程） */
+  }
+}

@@ -223,24 +223,41 @@ export function createSubAgentRegistry(): SubAgentRegistry {
   return registry;
 }
 
-/** 任务状态视图（工具出参形状；runtime 不外泄） */
+/** 任务状态视图（工具出参形状；runtime 不外泄；对齐 Async TaskGet full metadata 语义） */
 export type SubAgentTaskView = {
   id: string;
   status: SubAgentTaskStatus;
   prompt: string;
+  /** 委派目标定义名（subagentType 委派时存在） */
+  subagentType?: string;
   result?: string;
   createdAt: number;
+  updatedAt?: number;
   finishedAt?: number;
+  /** token 用量（用量面板与成本核算数据源） */
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+  };
+  /** 结果摘要（终态时前 200 字符；TaskList 行渲染用） */
+  resultSummary?: string;
 };
 
-/** 条目 → 视图（剥离 runtime） */
+/** 条目 → 视图（剥离 runtime；补全 subagentType/updatedAt/usage/结果摘要） */
 export function toSubAgentTaskView(task: SubAgentTask): SubAgentTaskView {
   return {
     id: task.id,
     status: task.status,
     prompt: task.prompt,
+    ...(task.subagentType ? { subagentType: task.subagentType } : {}),
     ...(task.result !== undefined ? { result: task.result } : {}),
     createdAt: task.createdAt,
+    ...(task.updatedAt !== undefined ? { updatedAt: task.updatedAt } : {}),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
+    ...(task.usage ? { usage: task.usage } : {}),
+    ...(task.result
+      ? { resultSummary: task.result.slice(0, 200).trim() }
+      : {}),
   };
 }

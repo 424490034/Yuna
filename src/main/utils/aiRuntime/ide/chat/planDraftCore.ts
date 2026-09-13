@@ -34,9 +34,17 @@ export function normalizePlanQuestionArgs(args: {
     return null;
   }
   if (args.freeform === true) {
+    // info freeform 分支（对齐 Async planQuestionTool）：取模型自带 options 首项作 custom label（字符串或 {label}），缺失才回退默认
+    const firstOption = Array.isArray(args.options) ? args.options[0] : undefined;
+    const label =
+      (typeof firstOption === 'string'
+        ? firstOption.trim()
+        : firstOption && typeof firstOption === 'object'
+          ? String(firstOption.label ?? '').trim()
+          : '') || CUSTOM_OPTION_LABEL;
     return {
       text,
-      options: [{ id: 'custom', label: CUSTOM_OPTION_LABEL }],
+      options: [{ id: 'custom', label }],
       freeform: true,
     };
   }
@@ -53,17 +61,19 @@ export function normalizePlanQuestionArgs(args: {
   // info 拆分具体选项与 custom 项
   const concrete = normalized.filter((o) => !CUSTOM_OPTION_RE.test(o.label));
   const custom = normalized.filter((o) => CUSTOM_OPTION_RE.test(o.label));
-  if (concrete.length < 3 || concrete.length > 3) {
+  // info 具体选项 >3 时截取前 3（对齐 Async 容忍超量不报错；<3 才判无效）
+  const pickedConcrete = concrete.slice(0, 3);
+  if (pickedConcrete.length < 3) {
     return null;
   }
-  const concreteIds = new Set(concrete.map((o) => o.id));
-  if (concreteIds.size !== concrete.length) {
+  const concreteIds = new Set(pickedConcrete.map((o) => o.id));
+  if (concreteIds.size !== pickedConcrete.length) {
     return null;
   }
   return {
     text,
     options: [
-      ...concrete,
+      ...pickedConcrete,
       { id: 'custom', label: custom[0]?.label ?? CUSTOM_OPTION_LABEL },
     ],
   };

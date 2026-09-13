@@ -247,7 +247,7 @@ export function usePlanSystem(
 					await shell.invoke('fs:writeFile', planFileRelPath ?? planFilePath ?? '', content);
 				} else {
 					const filename = generatePlanFilename(plan.name);
-					const r = (await shell.invoke('plan:save', { filename, content })) as
+					const r = (await shell.invoke('plan:save', { filename, content, workspaceRoot: workspace ?? '' })) as
 						| { ok: true; path: string; relPath?: string }
 						| { ok: false; error?: string };
 					if (r.ok) {
@@ -266,7 +266,7 @@ export function usePlanSystem(
 				console.error('[plan:draftPersist]', error);
 			}
 		},
-		[shell, planFileRelPath, planFilePath, planToStructuredDraft, currentIdRef]
+		[shell, planFileRelPath, planFilePath, planToStructuredDraft, currentIdRef, workspace]
 	);
 
 	const updatePlanDraft = useCallback(

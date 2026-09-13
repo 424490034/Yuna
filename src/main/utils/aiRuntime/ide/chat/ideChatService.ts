@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ideChatService — IDE 内置 agent 对话服务。
  *
  * 模型经 IDE 设置（ide-async-settings）解析后由 aiRuntime core 的
@@ -184,13 +184,18 @@ import {
 } from './threadTitleCore';
 import {
   matchSkillPrefix,
+  parseFrontmatterMeta,
   prepareAgentUserTurn,
+  renderRulesSystemBlock,
   stripFrontmatter,
   type AgentPrepCommand,
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
-import { recordSkillUsage } from './skillSelfImproveCore';
+import {
+  recordSkillUsage,
+  recordSkillSuccessRate,
+} from './skillSelfImproveCore';
 import { listDiskSkillsCompat } from './diskSkillsCompatCore';
 import {
   buildSubagentsSystemAppend,
@@ -516,15 +521,20 @@ function registerThreadRecentMessages(
   }
 }
 
+/** fork 上下文窗口消息数与单条字符上限（对齐 Async buildInitialMessages 全量保真语义的放宽版） */
+const FORK_CONTEXT_MAX_MESSAGES = 50;
+const FORK_CONTEXT_MESSAGE_MAX_CHARS = 4_000;
+
 /**
- * 渲染父对话可见历史为子代理 fork 上下文块（最近 12 条；复杂 part 内容折叠占位）
+ * 渲染父对话可见历史为子代理 fork 上下文块（最近 50 条；单条截 4K 字符；
+ * 复杂 part 提取文本段保留语义，整体不丢弃）
  */
 function renderForkContext(messages: ModelMessage[] | undefined): string {
   if (!messages || messages.length === 0) {
     return '';
   }
   const rendered = messages
-    .slice(-12)
+    .slice(-FORK_CONTEXT_MAX_MESSAGES)
     .map((m) => {
       const role =
         m.role === 'user'
@@ -533,9 +543,29 @@ function renderForkContext(messages: ModelMessage[] | undefined): string {
             ? '助手'
             : String(m.role);
       const text =
-        typeof m.content === 'string' ? m.content : '[复杂内容已省略]';
+        typeof m.content === 'string'
+          ? m.content
+          : Array.isArray(m.content)
+            ? m.content
+                .map((part) => {
+                  // info 结构化 part 提取文本段（多模态/工具上下文不再整体折叠丢弃）
+                  if (
+                    part &&
+                    typeof part === 'object' &&
+                    'text' in part &&
+                    typeof (part as { text?: unknown }).text === 'string'
+                  ) {
+                    return (part as { text: string }).text;
+                  }
+                  return '';
+                })
+                .filter(Boolean)
+                .join('\n')
+            : '';
       const clipped =
-        text.length > 600 ? `${text.slice(0, 600)}…（已截断）` : text;
+        text.length > FORK_CONTEXT_MESSAGE_MAX_CHARS
+          ? `${text.slice(0, FORK_CONTEXT_MESSAGE_MAX_CHARS)}…（已截断）`
+          : text;
       return clipped ? `[${role}] ${clipped}` : null;
     })
     .filter((s): s is string => s !== null)
@@ -1154,9 +1184,9 @@ export async function generateIdeThreadTitle(
   }
 }
 
-/** 轮次上下文块总大小上限（技能正文 80k；规则合计 20k） */
+/** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k，对齐 Async MAX_MARKDOWN_IMPORT_CHARS） */
 const SKILL_BODY_MAX_CHARS = 80_000;
-const RULES_TOTAL_MAX_CHARS = 20_000;
+const RULE_FILE_MAX_CHARS = 120_000;
 
 /** 技能抽取源窗口消息数（对齐 Async buildRecentConversationBlock 最后 12 条非系统消息） */
 const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
@@ -1183,9 +1213,14 @@ async function scanSkillsFromRoot(
         path.join(skillsRoot, slug, 'SKILL.md'),
         'utf-8',
       );
+      const meta = parseFrontmatterMeta(content);
       out.push({
         slug,
         content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
+        // info 目录与 frontmatter 元数据（对齐 Async renderSkillContent 头部与宏替换数据源）
+        skillDir: path.join(skillsRoot, slug),
+        ...(meta.name ? { name: meta.name } : {}),
+        ...(meta.description ? { description: meta.description } : {}),
       });
     } catch {
       continue;
@@ -1239,47 +1274,59 @@ async function loadWorkspaceDiskSkills(
   return merged;
 }
 
-/** 扫描工作区规则（.yuna/rules/*.md + 根 CLAUDE.md；frontmatter 剥离，合计封顶） */
+/**
+ * 扫描工作区规则（对齐 Async 规则面）：
+ * 根 CLAUDE.md + .claude/CLAUDE.md + 规则目录（.yuna/rules 优先，.claude/rules、.cursor/rules 兼容补位）；
+ * frontmatter 剥离，单文件封顶 RULE_FILE_MAX_CHARS
+ */
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   const out: AgentPrepRule[] = [];
-  let total = 0;
+  const seen = new Set<string>();
   const push = (relPath: string, content: string): void => {
-    if (total >= RULES_TOTAL_MAX_CHARS) {
+    if (seen.has(relPath)) {
       return;
     }
-    const body = stripFrontmatter(content).slice(
-      0,
-      RULES_TOTAL_MAX_CHARS - total,
-    );
-    total += body.length;
-    out.push({ relPath, content: body });
+    seen.add(relPath);
+    out.push({
+      relPath,
+      content: stripFrontmatter(content).slice(0, RULE_FILE_MAX_CHARS),
+    });
   };
-  // info CLAUDE.md（根级兼容层）
-  try {
-    push('CLAUDE.md', await fs.readFile(path.join(root, 'CLAUDE.md'), 'utf-8'));
-  } catch {
-    /* 无该文件静默 */
-  }
-  let ruleFiles: string[] = [];
-  try {
-    ruleFiles = (
-      await fs.readdir(path.join(root, '.yuna', 'rules'), {
-        withFileTypes: true,
-      })
-    )
-      .filter((e) => e.isFile() && /\.(md|mdc)$/i.test(e.name))
-      .map((e) => e.name);
-  } catch {
-    return out;
-  }
-  for (const name of ruleFiles) {
+  // info 根级 CLAUDE.md 与 .claude/CLAUDE.md 兼容层（对齐 Async 双根加载）
+  for (const [relPath, absPath] of [
+    ['CLAUDE.md', path.join(root, 'CLAUDE.md')],
+    ['.claude/CLAUDE.md', path.join(root, '.claude', 'CLAUDE.md')],
+  ] as const) {
     try {
-      push(
-        `.yuna/rules/${name}`,
-        await fs.readFile(path.join(root, '.yuna', 'rules', name), 'utf-8'),
-      );
+      push(relPath, await fs.readFile(absPath, 'utf-8'));
+    } catch {
+      /* 无该文件静默 */
+    }
+  }
+  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor 生态目录补位
+  const ruleDirs: Array<[string, string]> = [
+    ['.yuna/rules', path.join(root, '.yuna', 'rules')],
+    ['.claude/rules', path.join(root, '.claude', 'rules')],
+    ['.cursor/rules', path.join(root, '.cursor', 'rules')],
+  ];
+  for (const [dirPrefix, dirAbs] of ruleDirs) {
+    let names: string[] = [];
+    try {
+      names = (await fs.readdir(dirAbs, { withFileTypes: true }))
+        .filter((e) => e.isFile() && /\.(md|mdc)$/i.test(e.name))
+        .map((e) => e.name);
     } catch {
       continue;
+    }
+    for (const name of names) {
+      try {
+        push(
+          `${dirPrefix}/${name}`,
+          await fs.readFile(path.join(dirAbs, name), 'utf-8'),
+        );
+      } catch {
+        continue;
+      }
     }
   }
   return out;
@@ -1344,6 +1391,24 @@ async function loadConfiguredSubagents(
 }
 
 /**
+ * 子代理基座系统段（对齐 Async managedSubagents 继承语义）：
+ * 语言纪律 + 工具使用约定（子代理与主代理同受约束；不含 begin_outcome/Task 族主循环专属内容）
+ */
+const SUBAGENT_BASE_SYSTEM_PROMPT = [
+  '你是集成在 IDE 中的子代理（subagent），独立完成委派给你的任务。',
+  '回复、工具参数文本与代码注释跟随任务描述的语言；技术名词与代码 token 保持原文不翻译。',
+  '## Rules',
+  '- edit_file 前必须先用 read_file 读取目标文件，确认确切内容。',
+  '- edit_file 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit_file 失败时：读取更大范围，用更唯一的片段重试；必要时对整个文件用 write_file 重写。',
+  '- 已有文件的局部修改优先 edit_file 而非 write_file 整文件覆盖。',
+  '- 检查代码库优先用 read_file/glob/grep。',
+  '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
+  '- 无法确定的信息明确说明，禁止编造。',
+  '- 完成后输出简洁的结果摘要（结论 + 关键变更/发现列表），不复述任务描述。',
+].join('\n');
+
+/**
  * 匹配委派目标子代理（subagentType → 定义池）并读取其 memoryScope 记忆：
  * 未命中返回 null（回退固定提示）；命中返回定义 + 记忆块（scope=none 时为空串）
  */
@@ -1359,8 +1424,8 @@ async function matchConfiguredSubagent(
   if (!def) {
     return null;
   }
-  // info memoryScope 记忆注入：scope≠none 时建目录并读 per-agent MEMORY.md（失败静默空块）；
-  // info 注入前截断（200 行/25KB，对齐记忆入口截断语义）防超长记忆挤占子代理上下文，附 scope 说明
+  // info memoryScope 记忆注入（对齐 Async loadAgentMemoryPrompt）：目录路径 + scope 语义说明 +
+  // info 用法指南 + MEMORY.md 正文（空态明示）；注入前截断（200 行/25KB）防超长记忆挤占子代理上下文
   let memoryBlock = '';
   if (def.memoryScope !== 'none') {
     try {
@@ -1372,13 +1437,22 @@ async function matchConfiguredSubagent(
       });
       if (dir) {
         const raw = await ensureAgentMemoryReady(dir);
-        if (raw.trim()) {
-          const scopeNote =
-            def.memoryScope === 'user'
-              ? '（记忆作用域: user，跨工作区共享）'
-              : `（记忆作用域: ${def.memoryScope}，限本工作区）`;
-          memoryBlock = `${scopeNote}\n${truncateEntrypointContent(raw)}`;
-        }
+        const scopeNote =
+          def.memoryScope === 'user'
+            ? '记忆作用域为 user：跨工作区共享，内容保持跨项目通用。'
+            : def.memoryScope === 'local'
+              ? '记忆作用域为 local：仅本仓库本机可见，贴合本机环境约定。'
+              : '记忆作用域为 project：仅本仓库可见，贴合本仓库与团队约定。';
+        memoryBlock =
+          '# Persistent agent memory\n\n' +
+          `该子代理拥有独立持久记忆目录：\`${dir.replace(/\\/g, '/')}\`。\n\n` +
+          `${scopeNote}\n\n` +
+          `${MEMORY_USAGE_GUIDE}\n\n` +
+          `## MEMORY.md\n\n${
+            raw.trim()
+              ? truncateEntrypointContent(raw)
+              : 'This agent memory is currently empty.'
+          }`;
       }
     } catch {
       /* 记忆读取失败不阻塞委派 */
@@ -1427,7 +1501,11 @@ function loadUserCommands(): AgentPrepCommand[] {
 async function buildTurnSystemAppend(
   workspaceRoot: string,
   userText: string,
-): Promise<{ systemAppend: string | null; preparedUserText: string }> {
+): Promise<{
+  systemAppend: string | null;
+  preparedUserText: string;
+  usedSkillSlug?: string;
+}> {
   try {
     const [diskSkills, rules, gitBlock, subagentPool] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
@@ -1529,6 +1607,10 @@ async function buildTurnSystemAppend(
     return {
       systemAppend: blocks.length > 0 ? blocks.join('\n\n') : null,
       preparedUserText: prep.userText,
+      // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
+      ...(skillHitForStats
+        ? { usedSkillSlug: skillHitForStats.skill.slug }
+        : {}),
     };
   } catch {
     return { systemAppend: null, preparedUserText: userText };
@@ -4279,23 +4361,59 @@ export async function buildIdeToolSet(
                   }
                 }
               }
+              // info 子代理基座继承（对齐 Async managedSubagents agentSystemAppend 合并语义）：
+              // info 语言/工具纪律段 + 工作区规则块（子代理与主代理同受项目规则约束）
+              const subRulesBlock = await loadWorkspaceRules(
+                workspaceRoot,
+              ).then((rules) => renderRulesSystemBlock(rules) ?? '');
+              const subBaseBlock = [SUBAGENT_BASE_SYSTEM_PROMPT, subRulesBlock]
+                .filter(Boolean)
+                .join('\n\n');
+              // info 子代理相关记忆精选（对齐 Async buildRelevantMemoryContextBlock：
+              // info 按任务 prompt 在该子代理记忆域内 LLM 精选，scope≠none 时执行，失败静默）
+              let relevantAgentMemories = '';
+              if (matchedDef && matchedDef.memoryScope !== 'none') {
+                try {
+                  const agentDir = resolveAgentMemoryDir({
+                    scope: matchedDef.memoryScope,
+                    workspaceRoot,
+                    homeDir: os.homedir(),
+                    agentName: matchedDef.name,
+                  });
+                  if (agentDir) {
+                    relevantAgentMemories = await buildRelevantMemoryContext({
+                      workspaceRoot,
+                      query: task.prompt.slice(0, 2000),
+                      config: resolution.config,
+                      memoryDirOverride: agentDir,
+                      label: 'Relevant agent memories',
+                    });
+                  }
+                } catch {
+                  relevantAgentMemories = '';
+                }
+              }
               // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
               // info 建连重试已下沉到 native model fetchWithTransportRetry（对齐 Async agentLoop 重试位置）
               const subStream = streamText({
                 model: createLanguageModel(resolution.config),
-                system:
-                  (matchedDef
+                system: [
+                  subBaseBlock,
+                  matchedDef
                     ? buildSubagentSystemPrompt(
                         matchedDef,
                         matchedMemoryBlock,
                         workspaceRoot,
                       )
-                    : null) ??
-                  (exploreProfileActive
-                    ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
-                      '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
-                    : '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                      '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。'),
+                    : exploreProfileActive
+                      ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                        '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
+                      : '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                  relevantAgentMemories || null,
+                ]
+                  .filter(Boolean)
+                  .join('\n\n'),
                 prompt: task.prompt,
                 tools: subToolSet as ToolSet,
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
@@ -4528,7 +4646,8 @@ export async function buildIdeToolSet(
               subAgentRegistry.finish(task.id, 'completed', resultText);
               // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
               clearSubAgentLiveSink(nestedWinId, threadId, task.id);
-              // info memoryScope 记忆沉淀（fire-and-forget）：scope≠none 时按任务结果追写 per-agent MEMORY.md
+              // info memoryScope 记忆沉淀（fire-and-forget；对齐 Async extractMemoriesToDir 蒸馏语义）：
+              // info scope≠none 时 LLM 提炼可复用经验后追写 per-agent MEMORY.md，无产出/失败回退结果头部原始追加
               if (matchedDef && matchedDef.memoryScope !== 'none') {
                 try {
                   const memDir = resolveAgentMemoryDir({
@@ -4538,10 +4657,36 @@ export async function buildIdeToolSet(
                     agentName: matchedDef.name,
                   });
                   if (memDir) {
-                    void appendAgentMemoryEntry(
-                      memDir,
-                      `${new Date().toISOString().slice(0, 10)} ${resultText.slice(0, 300)}`,
-                    );
+                    void distillAgentMemoryEntries({
+                      config: resolution.config,
+                      taskPrompt: task.prompt,
+                      resultText,
+                    })
+                      .then((entries) => {
+                        const datePrefix = new Date()
+                          .toISOString()
+                          .slice(0, 10);
+                        if (entries && entries.length > 0) {
+                          // info 蒸馏产出：逐条追写（fire-and-forget）
+                          void Promise.all(
+                            entries.map((e) =>
+                              appendAgentMemoryEntry(
+                                memDir,
+                                `${datePrefix} ${e}`,
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        // info 蒸馏无产出：回退结果头部原始追加（保底不丢沉淀）
+                        return appendAgentMemoryEntry(
+                          memDir,
+                          `${datePrefix} ${resultText.slice(0, 300)}`,
+                        );
+                      })
+                      .catch(() => {
+                        /* 记忆沉淀失败静默 */
+                      });
                   }
                 } catch {
                   /* 记忆沉淀失败静默 */
@@ -4599,7 +4744,13 @@ export async function buildIdeToolSet(
               : '（本会话暂无子任务）';
           }
           return tasks
-            .map((t) => `- [${t.status}] ${t.id}: ${t.prompt.slice(0, 80)}`)
+            .map((rawTask) => {
+              // info 行格式对齐 Async TaskList：状态 + id + subagentType + 摘要（prompt 头/结果摘要，含终态产出线索）
+              const v = toSubAgentTaskView(rawTask);
+              const typeTag = v.subagentType ? ` (${v.subagentType})` : '';
+              const summary = v.resultSummary || v.prompt.slice(0, 80);
+              return `- [${v.status}] ${v.id}${typeTag}: ${summary}`;
+            })
             .join('\n');
         },
       });
@@ -5256,15 +5407,42 @@ async function buildIdeSystemPrompt(
   if (roleDefinition) {
     sections.push(roleDefinition);
   }
-  // info 计划执行模式：注入计划全文（渲染端 inlineMarkdown 恒为最新计划内容）
-  if (planExecute?.inlineMarkdown?.trim()) {
+  // info 计划执行模式：优先按 fromAbsPath 读盘上最新计划（对齐 Async register fromAbsPath 优先语义；
+  // info 渲染端 inlineMarkdown 是提交时快照，计划保存后可能已再编辑），读盘失败回退快照
+  if (planExecute?.inlineMarkdown?.trim() || planExecute?.fromAbsPath?.trim()) {
     const title = planExecute.planTitle?.trim() || '执行计划';
+    let planMarkdown = '';
+    let planRelPath: string | null = null;
+    const fromPath = planExecute.fromAbsPath?.trim();
+    if (fromPath) {
+      try {
+        if (nodeFsExistsSync(fromPath)) {
+          planMarkdown = await fs.readFile(fromPath, 'utf-8');
+          // info 计划文件在工作区内时计算相对路径（截断提示指向 read_file 可达路径）
+          if (workspaceRoot) {
+            const rel = path.relative(
+              path.resolve(workspaceRoot),
+              path.resolve(fromPath),
+            );
+            if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+              planRelPath = rel.replace(/\\/g, '/');
+            }
+          }
+        }
+      } catch {
+        planMarkdown = '';
+      }
+    }
+    if (!planMarkdown.trim()) {
+      planMarkdown = planExecute.inlineMarkdown ?? '';
+    }
     // info 注入前截断保护（对齐 Async MAX_PLAN_EXECUTE_INJECT_CHARS 200K：防超大计划挤占上下文预算）
-    let planMarkdown = planExecute.inlineMarkdown;
     if (planMarkdown.length > PLAN_EXECUTE_INJECT_MAX_CHARS) {
       planMarkdown =
         planMarkdown.slice(0, PLAN_EXECUTE_INJECT_MAX_CHARS) +
-        `\n\n…（计划全文超 ${PLAN_EXECUTE_INJECT_MAX_CHARS} 字符，已截断；请用 read_file 读取计划文件获取完整内容）`;
+        (planRelPath
+          ? `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated. Use read_file on ${planRelPath} to get the full content)`
+          : `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated)`);
     }
     sections.push(
       `【当前执行计划：${title}】\n` +
@@ -5878,6 +6056,45 @@ async function extractMemoriesAfterTurn(params: {
   });
 }
 
+/**
+ * 子代理记忆蒸馏（对齐 Async managedSubagents extractMemoriesToDir）：
+ * 任务完成后按任务 prompt + 结果提炼可复用经验（≤2 条），失败返回 null 由调用方回退原始追加
+ */
+async function distillAgentMemoryEntries(params: {
+  config: AIAssistantRuntimeConfig;
+  taskPrompt: string;
+  resultText: string;
+}): Promise<string[] | null> {
+  try {
+    const result = await generateText({
+      model: createLanguageModel(params.config),
+      system:
+        '你是子代理记忆蒸馏器。从子代理任务执行中提炼「可复用经验」' +
+        '（后续同类任务可直接受用的结论/路径/坑点/偏好）。\n' +
+        '禁止流水账式复述任务结果；没有值得沉淀的经验时输出 {"entries": []}。\n' +
+        '只输出严格 JSON：{"entries": ["一行经验"]}，最多 2 条，每条不超过 160 字。禁止其他文本。',
+      prompt: `【任务】\n${params.taskPrompt.slice(0, 2000)}\n\n【执行结果】\n${params.resultText.slice(0, 4000)}`,
+      maxOutputTokens: 256,
+      // info 蒸馏任务确定性输出（对齐 Async 抽取 temp 0）
+      temperature: 0,
+    });
+    const match = /\{[\s\S]*\}/.exec(result.text);
+    if (!match) {
+      return null;
+    }
+    const parsed = JSON.parse(match[0]) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) {
+      return null;
+    }
+    return parsed.entries
+      .map((e) => String(e ?? '').trim())
+      .filter((e) => e.length > 0)
+      .slice(0, 2);
+  } catch {
+    return null;
+  }
+}
+
 /** 运行中对话轮条目（控制器 + 启动时间，供会话快照派生） */
 export interface IdeRunningTurnEntry {
   /** 中止控制器 */
@@ -6098,6 +6315,8 @@ export async function runIdeChatTurn(
   );
   // info watchdog 超时标记：idle/hard 超时触发的 abort 与用户主动 abort 区分记账
   let timedOut = false;
+  // info 本轮显式触发的技能 slug（成功/失败路径回写成功率共用；作用域提升到 try 外供 catch 读取）
+  let turnUsedSkillSlug: string | undefined;
   const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () => {
     // info 标记超时来源（对齐 Async 超时与用户中止分离语义）：收尾分支据此推错误提示，
     // info 不再静默记为「用户中止」（Async：timeoutAc 独立 → onError 提示用户）
@@ -6141,9 +6360,14 @@ export async function runIdeChatTurn(
     const lastUserText =
       [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ??
       '';
-    const prep = workspaceRoot
+    const prep: {
+      systemAppend: string | null;
+      preparedUserText: string;
+      usedSkillSlug?: string;
+    } = workspaceRoot
       ? await buildTurnSystemAppend(workspaceRoot, lastUserText)
       : { systemAppend: null, preparedUserText: lastUserText };
+    turnUsedSkillSlug = prep.usedSkillSlug;
     // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
     const expandedHistory = cloneMessagesWithExpandedLastUser(
       compactedHistory,
@@ -6834,6 +7058,15 @@ export async function runIdeChatTurn(
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     onSettled?.('completed', turnBuilder.flattenText());
 
+    // info 技能触发轮次成功：回写 success_rate EMA（fire-and-forget，对齐 Async botRuntime 按结果调用）
+    if (workspaceRoot && turnUsedSkillSlug) {
+      void recordSkillSuccessRate(
+        path.join(workspaceRoot, '.yuna', 'skills'),
+        turnUsedSkillSlug,
+        true,
+      );
+    }
+
     // info 会话记忆抽取（fire-and-forget；不阻塞事件收尾与窗口关闭；节奏由存储层判定）
     if (
       workspaceRoot &&
@@ -6994,6 +7227,14 @@ export async function runIdeChatTurn(
       onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
     }
     onSettled?.('failed', turnBuilder.flattenText());
+    // info 技能触发轮次失败：回写 success_rate EMA（中止轮不计，避免用户操作污染统计）
+    if (workspaceRoot && turnUsedSkillSlug) {
+      void recordSkillSuccessRate(
+        path.join(workspaceRoot, '.yuna', 'skills'),
+        turnUsedSkillSlug,
+        false,
+      );
+    }
   } finally {
     runningTurns.delete(threadId);
   }

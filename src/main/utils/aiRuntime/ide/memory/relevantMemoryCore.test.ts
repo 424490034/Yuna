@@ -74,14 +74,14 @@ describe('truncateMemoryBody', () => {
     const long = Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n');
     const cut = truncateMemoryBody(long);
     expect(cut.split('\n').length).toBeLessThanOrEqual(121);
-    expect(cut).toContain('截断');
+    expect(cut).toContain('truncated');
   });
 
   it('超 12KB 截断', () => {
     const long = 'x'.repeat(13 * 1024);
     const cut = truncateMemoryBody(long);
     expect(cut.length).toBeLessThan(13 * 1024);
-    expect(cut).toContain('截断');
+    expect(cut).toContain('truncated');
   });
 
   it('超 12KB 截断且切点为 UTF-8 多字节字符时不产生乱码', () => {
@@ -89,7 +89,7 @@ describe('truncateMemoryBody', () => {
     const long = '汉'.repeat(4096) + 'a'.repeat(500);
     const cut = truncateMemoryBody(long);
     expect(cut).not.toContain('\uFFFD');
-    expect(cut).toContain('截断');
+    expect(cut).toContain('truncated');
   });
 });
 

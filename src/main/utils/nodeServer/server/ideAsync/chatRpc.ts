@@ -2122,7 +2122,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       return dispatchTurn(yunaWinId, threadId, text, payload);
     }
-    // info 保存 plan markdown 文件（userData/async-plans；文件名剥离路径段防穿越）
+    // info 保存 plan markdown 文件（有工作区时落 <ws>/.yuna/plans/（read_file 可达，对齐 Async
+    // info 工作区计划目录语义）；无工作区回退 userData；文件名剥离路径段防穿越）
     case 'plan:save': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       // info 文件名清洗：剥路径后替换 Windows 保留字符并限制长度（对齐 Async）
@@ -2136,9 +2137,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!content) {
         return { ok: false, error: 'invalid-plan-save-payload' };
       }
+      // info 工作区计划目录优先（payload.workspaceRoot 由渲染层透传；无效时回退 userData）
+      const wsCandidate = asString(payload.workspaceRoot).trim();
+      const planDir =
+        wsCandidate && isValidWorkspaceDir(wsCandidate)
+          ? path.join(wsCandidate, '.yuna', 'plans')
+          : getPlanDir();
       try {
-        await fs.mkdir(getPlanDir(), { recursive: true });
-        const target = path.join(getPlanDir(), filename);
+        await fs.mkdir(planDir, { recursive: true });
+        const target = path.join(planDir, filename);
         await fs.writeFile(target, content, 'utf-8');
         return { ok: true, path: target, relPath: `${PLAN_RELPATH_PREFIX}${filename}` };
       } catch (err) {
