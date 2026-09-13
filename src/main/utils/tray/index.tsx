@@ -26,6 +26,7 @@ import {
   openRecorderFullScreenWin,
 } from '../routerWin/recorderFullScreen/win';
 import { openIdeWin, openIdeWinForDebug } from '../routerWin/ide/win';
+import { sendTrayCommand } from '../routerWin/ide/yunaAppTray';
 
 let tray: Tray | null = null,
   globalMainWindow: BrowserWindow | null = null;
@@ -128,6 +129,31 @@ export const handleRegisterTray = async ({
 
   const computerList = await getComputerTray();
 
+  // info IDE 子菜单：并入主托盘的原 IDE 独立托盘内容（退出复用主托盘全局退出，不再重复）
+  const ideMenu: Electron.MenuItemConstructorOptions = {
+    label: ' IDE ',
+    submenu: [
+      {
+        label: '打开 Yuna IDE',
+        click: () => {
+          openIdeWin();
+        },
+      },
+      {
+        label: '新建对话',
+        click: () => {
+          sendTrayCommand('newThread');
+        },
+      },
+      {
+        label: '打开设置',
+        click: () => {
+          sendTrayCommand('openSettings');
+        },
+      },
+    ],
+  };
+
   const windowConfig = [
     {
       type: 'separator',
@@ -217,6 +243,7 @@ export const handleRegisterTray = async ({
       autoStart,
       openWallpaper,
       openGameMode,
+      ideMenu,
       ...windowConfig,
     ] as Array<Electron.MenuItemConstructorOptions | Electron.MenuItem>);
 
@@ -239,6 +266,7 @@ export const handleRegisterTray = async ({
     ...projectList,
     autoStart,
     openWallpaper,
+    ideMenu,
     {
       type: 'separator',
     },

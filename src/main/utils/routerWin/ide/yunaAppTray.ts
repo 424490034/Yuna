@@ -1,11 +1,8 @@
-import { BrowserWindow, Menu, Tray } from 'electron';
+import { BrowserWindow } from 'electron';
 import type { YunaWindowSurface } from './yunaAppWindow';
 
 /** yuna 托盘命令广播通道（渲染层 subscribeTrayCommand 消费） */
 export const YUNA_SHELL_TRAY_COMMAND_CHANNEL = 'yuna-shell:trayCommand';
-
-/** yuna 托盘实例（进程内单例） */
-let tray: Tray | null = null;
 
 /** 托盘命令类型（新建会话/打开设置） */
 type TrayCommand = 'newThread' | 'openSettings';
@@ -55,7 +52,7 @@ const showMainYunaWindow = (): BrowserWindow | null => {
 };
 
 /** 向主窗口广播托盘命令（窗口加载中则等 did-finish-load 再发） */
-const sendTrayCommand = (command: TrayCommand): void => {
+export const sendTrayCommand = (command: TrayCommand): void => {
   const win = showMainYunaWindow();
   if (!win) {
     return;
@@ -68,56 +65,4 @@ const sendTrayCommand = (command: TrayCommand): void => {
   if (!win.webContents.isLoading()) {
     win.webContents.send(YUNA_SHELL_TRAY_COMMAND_CHANNEL, { command });
   }
-};
-
-/**
- * 初始化 yuna 托盘（宿主托盘之外的 IDE 专属托盘）
- * @param iconPath 托盘图标绝对路径
- * @param quitApp 退出回调（应用退出由调用方决定）
- */
-export const initYunaAppTray = (
-  iconPath: string | undefined,
-  quitApp: () => void,
-): void => {
-  // info Windows 任务栏角标能力已覆盖常驻入口，托盘仅 darwin 缺失场景初始化
-  if (tray || process.platform === 'darwin') {
-    return;
-  }
-  if (!iconPath) {
-    return;
-  }
-  tray = new Tray(iconPath);
-  tray.setToolTip('Yuna IDE');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      {
-        label: '打开 Yuna IDE',
-        click: () => {
-          showMainYunaWindow();
-        },
-      },
-      {
-        label: '新建对话',
-        click: () => sendTrayCommand('newThread'),
-      },
-      {
-        label: '打开设置',
-        click: () => sendTrayCommand('openSettings'),
-      },
-      { type: 'separator' },
-      {
-        label: '退出',
-        click: () => quitApp(),
-      },
-    ]),
-  );
-  tray.on('click', () => {
-    showMainYunaWindow();
-  });
-};
-
-/** 销毁 yuna 托盘（应用退出时清理） */
-export const disposeYunaAppTray = (): void => {
-  tray?.destroy();
-  tray = null;
 };
