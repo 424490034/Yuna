@@ -99,6 +99,12 @@ import {
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
+// info 侧栏线程摘要（签名指纹 + LRU 缓存 + diff 统计 + 副标题提取）
+import {
+  isTimestampToday,
+  pruneSummaryCache,
+  summarizeThreadForSidebarWithMeta,
+} from './threadListSummary';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -1471,6 +1477,109 @@ function isValidWorkspaceDir(p: string): boolean {
   }
 }
 
+// info 侧栏摘要批量让出阈值：批量 diff 扫描时定期让出事件循环，防窗口拖动卡顿
+const THREAD_SUMMARIZE_BATCH = 8;
+const THREAD_CACHED_ROW_BATCH = 64;
+
+/** 事件循环让出（setImmediate 一次） */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 渲染层传入的线程版本指纹（id → updatedAt） */
+type ThreadListVersion = {
+  id: string;
+  updatedAt: number;
+};
+
+/** 侧栏轻量行（不扫 diff；形状对齐渲染层 ThreadInfo） */
+type ThreadSidebarLightRow = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  createdAt: number;
+  previewCount: number;
+  hasUserMessages: boolean;
+  isAwaitingReply: boolean;
+  isToday: boolean;
+  tokenUsage?: { totalInput: number; totalOutput: number };
+  fileStateCount: number;
+};
+
+/** 侧栏摘要行（轻量行 + diff 统计 + 副标题） */
+type ThreadSidebarDetailRow = ThreadSidebarLightRow & ThreadRowSummaryShape;
+
+/** ThreadRowSummary 的本地别名（避免值导入类型） */
+type ThreadRowSummaryShape = import('./threadListSummary').ThreadRowSummary;
+
+/** 解析渲染层线程版本参数（空/畸形返回 null → 全量重算） */
+function parseRequestedThreadVersions(rawVersions: unknown): Map<string, number> | null {
+  if (!Array.isArray(rawVersions) || rawVersions.length === 0) {
+    return null;
+  }
+  const versions = new Map<string, number>();
+  for (const item of rawVersions) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const rec = item as Partial<ThreadListVersion>;
+    const id = typeof rec.id === 'string' ? rec.id : '';
+    const updatedAt = typeof rec.updatedAt === 'number' ? rec.updatedAt : Number.NaN;
+    if (id && Number.isFinite(updatedAt)) {
+      versions.set(id, updatedAt);
+    }
+  }
+  return versions.size > 0 ? versions : null;
+}
+
+/** 构建侧栏轻量行（单遍轻扫描：只看角色与非空判定，不解析内容） */
+function buildThreadSidebarLightRow(
+  t: IdeChatThread,
+  messages: IdeChatMessage[],
+  now: number
+): ThreadSidebarLightRow {
+  let previewCount = 0;
+  let hasUserMessages = false;
+  let lastVisibleRole: 'user' | 'assistant' | null = null;
+  for (const message of messages) {
+    previewCount += 1;
+    if (message.role === 'user' && !hasUserMessages && /\S/.test(message.content)) {
+      hasUserMessages = true;
+    }
+    lastVisibleRole = message.role;
+  }
+  const tu = t.tokenUsage;
+  return {
+    id: t.id,
+    title: t.title,
+    updatedAt: t.updatedAt,
+    createdAt: t.createdAt,
+    previewCount,
+    hasUserMessages,
+    isAwaitingReply: lastVisibleRole === 'user',
+    isToday: isTimestampToday(t.updatedAt, now),
+    // info 快照 tokenUsage(inputTokens/outputTokens) 映射为渲染层形状(totalInput/totalOutput)
+    ...(tu
+      ? { tokenUsage: { totalInput: tu.inputTokens, totalOutput: tu.outputTokens } }
+      : {}),
+    fileStateCount: t.fileStates ? Object.keys(t.fileStates).length : 0,
+  };
+}
+
+/** 构建侧栏摘要行（轻量行 + 带缓存摘要；cacheHit 供批量让出判定） */
+function buildThreadSidebarRow(
+  t: IdeChatThread,
+  messages: IdeChatMessage[],
+  now: number
+): { row: ThreadSidebarDetailRow; cacheHit: boolean } {
+  const light = buildThreadSidebarLightRow(t, messages, now);
+  const { summary, cacheHit } = summarizeThreadForSidebarWithMeta({
+    id: t.id,
+    messages,
+  });
+  return { cacheHit, row: { ...light, ...summary } };
+}
+
 /** /ide/chat/rpc 入口：IDE 内置 agent 线程管理与流式对话派发 */
 export default async function (props: Props): Promise<IdeChatRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -1479,27 +1588,60 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
   const args = Array.isArray(body.args) ? body.args : [];
 
   switch (action) {
-    // info 线程列表（轻量；焦点线程按窗口隔离）
+    // info 线程列表（轻量；焦点线程按窗口隔离；不扫 diff，摘要由 listDetails 异步补齐）
     case 'threads:listLight': {
       const snapshot = readSnapshot();
+      const now = Date.now();
+      const threads = snapshot.threads.map((t) =>
+        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
+      );
       return {
         ok: true,
-        threads: snapshot.threads,
+        threads,
         currentId:
           readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
       };
     }
-    // info 线程详情（单存储形态与 listLight 同源，消费端按行合并详情）
+    // info 线程详情（按渲染层版本指纹增量重算摘要；签名命中走 LRU 缓存）
     case 'threads:listDetails': {
       const snapshot = readSnapshot();
+      const now = Date.now();
+      const raw = snapshot.threads;
+      const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
+      const threads: ThreadSidebarDetailRow[] = [];
+      let cacheMissesSinceYield = 0;
+      let rowsSinceYield = 0;
+      for (const t of raw) {
+        if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
+          continue;
+        }
+        const { row, cacheHit } = buildThreadSidebarRow(
+          t,
+          snapshot.messages[t.id] ?? [],
+          now
+        );
+        threads.push(row);
+        cacheMissesSinceYield += cacheHit ? 0 : 1;
+        rowsSinceYield += 1;
+        if (
+          cacheMissesSinceYield >= THREAD_SUMMARIZE_BATCH ||
+          rowsSinceYield >= THREAD_CACHED_ROW_BATCH
+        ) {
+          cacheMissesSinceYield = 0;
+          rowsSinceYield = 0;
+          await yieldToEventLoop();
+        }
+      }
+      // info 已删除线程的摘要缓存随列表刷新清理
+      pruneSummaryCache(new Set(raw.map((t) => t.id)));
       return {
         ok: true,
-        threads: snapshot.threads,
+        threads,
         currentId:
           readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
       };
     }
-    // info agent 侧栏线程列表（按请求工作区 path 逐一回显，单存储形态）
+    // info agent 侧栏线程列表（按请求工作区 path 逐一回显，单存储形态；带缓存摘要）
     case 'threads:listAgentSidebar': {
       const snapshot = readSnapshot();
       const paths = Array.isArray(argAt(args, 0))
@@ -1508,13 +1650,41 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 当前焦点线程（与 listLight 同源：按窗口隔离，未选择时回退首个线程）
       const currentId =
         readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null;
-      const workspaces = paths.map((p) => ({
-        requestedPath: p,
+      const now = Date.now();
+      const raw = snapshot.threads;
+      const workspaces: Array<{
+        requestedPath: string;
+        resolvedPath: string | null;
+        threads: ThreadSidebarDetailRow[];
+        currentId: string | null;
+      }> = [];
+      for (const p of paths) {
         // info 无效 path 回 null（渲染层按 requestedPath 兜底作键，语义标记无效）
-        resolvedPath: isValidWorkspaceDir(p) ? p : null,
-        threads: snapshot.threads,
-        currentId,
-      }));
+        const resolvedPath = isValidWorkspaceDir(p) ? p : null;
+        const threads: ThreadSidebarDetailRow[] = [];
+        let cacheMissesSinceYield = 0;
+        let rowsSinceYield = 0;
+        for (const t of raw) {
+          const { row, cacheHit } = buildThreadSidebarRow(
+            t,
+            snapshot.messages[t.id] ?? [],
+            now
+          );
+          threads.push(row);
+          cacheMissesSinceYield += cacheHit ? 0 : 1;
+          rowsSinceYield += 1;
+          if (
+            cacheMissesSinceYield >= THREAD_SUMMARIZE_BATCH ||
+            rowsSinceYield >= THREAD_CACHED_ROW_BATCH
+          ) {
+            cacheMissesSinceYield = 0;
+            rowsSinceYield = 0;
+            await yieldToEventLoop();
+          }
+        }
+        workspaces.push({ requestedPath: p, resolvedPath, threads, currentId });
+      }
+      pruneSummaryCache(new Set(raw.map((t) => t.id)));
       return { ok: true, workspaces };
     }
     // info 新建线程
