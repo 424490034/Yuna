@@ -430,7 +430,10 @@ class McpClientRuntimeClass {
     transport: SSEClientTransport | StreamableHTTPClientTransport,
     managed: ManagedServer,
   ): Promise<void> {
-    const config = await McpServerStore.getById(serverId);
+    // info 配置解析:IDE 临时(ephemeral)server 优先(内存)，与 _connect 同语义
+    // info （临时 server 不落库，只读 SQLite store 会让其触发 OAuth 时必抛"OAuth 获取配置失败"）
+    const config =
+      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
     if (!config) throw new Error('OAuth 获取配置失败');
 
     // info 1. 启动本地回调服务器
@@ -452,6 +455,8 @@ class McpClientRuntimeClass {
         serverUrlHash: config.baseUrl ? crypto.createHash('md5').update(config.baseUrl).digest('hex') : config.id,
         callbackUrl,
       });
+      // info state 防伪：SDK 经 provider.state() 把 state 携带到授权 URL，回调侧据此强校验（防 CSRF）
+      callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
 
       // info 3. 重新创建 transport(附上 authProvider,SDK 自动处理浏览器打开+token 管理)
       const { buildSseTransport, buildStreamableHttpTransport } = await import('./transport/index');
@@ -473,8 +478,14 @@ class McpClientRuntimeClass {
         managed.client = authClient;
         return;
       } catch (authErr) {
-        // info 预期行为:SDK 打开浏览器后抛出 UnauthorizedError
-        const _authMsg = authErr instanceof Error ? authErr.message : String(authErr);
+        // info 仅 UnauthorizedError 属预期（SDK 打开浏览器后抛出）：进入等待浏览器授权
+        const isUnauthorized = authErr instanceof Error &&
+          (authErr.name === 'UnauthorizedError' || authErr.message.includes('Unauthorized'));
+        if (!isUnauthorized) {
+          // info 非授权错误（DNS/网络/openExternal 失败）直接上抛：吞掉会空等 5 分钟且真实错误被超时掩盖
+          await authFinishable.close().catch(() => {});
+          throw authErr;
+        }
         aiLogger.info(`[McpRuntime] ${config.name} 等待浏览器授权...`);
       }
 
@@ -485,8 +496,10 @@ class McpClientRuntimeClass {
       await authFinishable.finishAuth(code);
 
       // info 7. 创建最终 transport + Client 重建连接(此时 token 已通过 provider 持久化)
-      const { createTransport } = await import('./transport/index');
-      const finalTransport = await createTransport(config as unknown as McpServerConfig);
+      // info 最终 transport 必须携带 authProvider：无 provider 不会附加 Authorization 头，首轮必 401（靠重连自愈）
+      const finalTransport = config.transport === 'sse'
+        ? await buildSseTransport(config as unknown as McpServerConfig, provider)
+        : await buildStreamableHttpTransport(config as unknown as McpServerConfig, provider);
       const finalClient = new Client(
         { name: 'yuna-platform', version: '1.0.0' },
         { capabilities: {} },

@@ -3070,7 +3070,12 @@ export async function buildIdeToolSet(
                 }
               : {}),
           });
-          return approved ? null : `error: ${failText}`;
+          if (!approved) {
+            // info 用户拒绝计入连续失败（错误上限门数据源，对齐 run_command/write_file/edit_file）
+            interaction.notifyUserRejection?.();
+            return `error: ${failText}`;
+          }
+          return null;
         };
         try {
           switch (input.action) {

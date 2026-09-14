@@ -12,7 +12,7 @@ import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/
 import { BinaryManager } from '../../../../binary/BinaryManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
-import { probeSystemExecutable, refreshSystemProbe, clearSystemProbeCache } from '../../../../aiRuntime/codeCli/systemProbe';
+import { probeSystemExecutable, refreshSystemProbe } from '../../../../aiRuntime/codeCli/systemProbe';
 import {
   enqueueWrite,
   createEmptyState,
@@ -27,11 +27,11 @@ export { launchToolHandler } from './launch';
 
 // info 获取配置（per-tool map）
 // info 每次打开面板实时探测系统安装（对齐原版 availability 现场计算语义，不依赖持久化标记）：
-// info - 清空探测缓存：会话内外部新装/卸载系统 CLI 可被感知（PATH 字符串仍用 shell env 缓存）
+// info - 失效探测缓存并刷新 shell env：PATH 字符串同步取最新值（否则外部新装 CLI 落在新 PATH 目录时探测永远查不到）
 // info - not-installed 工具探测系统 PATH，命中则置为 installed-system（面板识别但不受托管）
 // info - installed-system 工具复查：系统安装已消失则降级 not-installed，允许面板重新安装
 export async function getConfigHandler(): Promise<{ data: CodeCliConfigs }> {
-  clearSystemProbeCache();
+  await refreshSystemProbe();
   const states = await BinaryPreferenceStore.getToolStates();
   const pending = (Object.keys(CODE_CLI_TOOL_PRESET_MAP) as CodeCliId[]).filter(
     (id) => {

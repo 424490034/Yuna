@@ -2,6 +2,7 @@
 // info 实现 @modelcontextprotocol/sdk 的 OAuthClientProvider 接口
 // info 负责:token 读写、浏览器重定向、PKCE 验证器管理、令牌过期清理
 
+import crypto from 'node:crypto';
 import { shell } from 'electron';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth';
 import type {
@@ -24,10 +25,25 @@ export interface McpOAuthClientProviderOptions {
 export class McpOAuthClientProvider implements OAuthClientProvider {
   private storage: ElectronOAuthStorage;
   public readonly callbackUrl: string;
+  // info OAuth state（防 CSRF：SDK 下发到授权 URL，回调服务器据此强校验）
+  private oauthState: string | null = null;
 
   constructor(options: McpOAuthClientProviderOptions) {
     this.storage = new ElectronOAuthStorage(options.serverUrlHash);
     this.callbackUrl = options.callbackUrl;
+  }
+
+  // info 生成/返回 OAuth state（SDK 构建授权 URL 时调用，同一轮授权复用同一值）
+  async state(): Promise<string> {
+    if (!this.oauthState) {
+      this.oauthState = crypto.randomUUID();
+    }
+    return this.oauthState;
+  }
+
+  // info 读取当前 OAuth state（回调服务器校验用；SDK 尚未生成时为 null，跳过校验）
+  getAuthorizationState(): string | null {
+    return this.oauthState;
   }
 
   // info 回调 URL(SDK transport 用此作为 OAuth 重定向目标)

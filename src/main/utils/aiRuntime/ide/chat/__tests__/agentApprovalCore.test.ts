@@ -16,7 +16,7 @@ describe('resolveToolPermissionFromRules', () => {
   ] as never[];
 
   it('deny wins over ask and allow', () => {
-    const call = { name: 'run_command', arguments: { command: 'rm -rf /tmp/x' } };
+    const call = { name: 'run_command', arguments: { command: 'rm -rf tmpx' } };
     expect(resolveToolPermissionFromRules(call, rules)).toBe('deny');
   });
 
@@ -60,6 +60,30 @@ describe('resolveToolPermissionFromRules', () => {
       { behavior: 'allow', toolName: 'run_command', ruleContent: 'git commit*' },
     ] as never[];
     expect(resolveToolPermissionFromRules(call, permit)).toBe('allow');
+  });
+
+  it("single '*' does not cross path separators (minimatch segment semantics)", () => {
+    // info 对齐 minimatch：单 '*' 不跨 '/'，allow 规则不得意外放行多段路径
+    const writeRules = [
+      { behavior: 'allow', toolName: 'write_file', ruleContent: 'docs/*' },
+    ] as never[];
+    const call = (path: string) => ({
+      name: 'write_file',
+      arguments: { file_path: path },
+    });
+    expect(resolveToolPermissionFromRules(call('docs/a.md'), writeRules)).toBe('allow');
+    expect(resolveToolPermissionFromRules(call('docs/sub/a.md'), writeRules)).toBe('delegate');
+  });
+
+  it("'**' crosses path segments (globstar semantics)", () => {
+    const writeRules = [
+      { behavior: 'allow', toolName: 'write_file', ruleContent: 'docs/**' },
+    ] as never[];
+    const call = {
+      name: 'write_file',
+      arguments: { file_path: 'docs/sub/deep/a.md' },
+    };
+    expect(resolveToolPermissionFromRules(call, writeRules)).toBe('allow');
   });
 });
 

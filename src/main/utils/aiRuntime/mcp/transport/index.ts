@@ -100,6 +100,12 @@ const VALID_COMMAND_NAME_REGEX = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/;
 // info shell 环境缓存(进程内单例)
 let cachedShellEnv: Record<string, string> | null = null;
 
+// info 缓存写入时间戳（TTL 兜底：显式刷新触发器全部失联时防止整会话使用过期环境）
+let cachedShellEnvAt = 0;
+
+// info shell 环境缓存 TTL（登录 shell 探测较重：Unix 最多 15s，低频兜底即可）
+const SHELL_ENV_TTL_MS = 5 * 60_000;
+
 // info 进行中的 shell 环境获取 promise(并发去重)
 let inflightShellEnv: Promise<Record<string, string>> | null = null;
 
@@ -279,11 +285,14 @@ async function fetchShellEnv(): Promise<Record<string, string>> {
 // info 获取登录 shell 环境变量(带缓存与并发去重)
 // info 返回浅拷贝，调用方可安全修改
 export async function getShellEnv(): Promise<Record<string, string>> {
-  if (cachedShellEnv) return { ...cachedShellEnv };
+  if (cachedShellEnv && Date.now() - cachedShellEnvAt < SHELL_ENV_TTL_MS) {
+    return { ...cachedShellEnv };
+  }
   if (inflightShellEnv) return { ...(await inflightShellEnv) };
   inflightShellEnv = fetchShellEnv()
     .then((env) => {
       cachedShellEnv = env;
+      cachedShellEnvAt = Date.now();
       return env;
     })
     .finally(() => {

@@ -21,11 +21,18 @@ export class OAuthCallbackServer {
   private events: EventEmitter;
   private authError: string | null = null;
   private closed = false;
+  // info state 期望值提供器（防 CSRF，回调时求值；未注入或尚未生成时跳过校验）
+  private expectedStateProvider: (() => string | null) | null = null;
 
   constructor(options: OAuthCallbackServerOptions) {
     this.port = options.port;
     this.path = options.path;
     this.events = options.events;
+  }
+
+  // info 注入 state 期望值提供器（provider 生成 state 后由调用方接线）
+  setExpectedStateProvider(provider: () => string | null): void {
+    this.expectedStateProvider = provider;
   }
 
   // info 启动服务器(开始监听)
@@ -42,6 +49,15 @@ export class OAuthCallbackServer {
         if (parsed.pathname !== this.path) {
           res.writeHead(404);
           res.end('Not Found');
+          return;
+        }
+
+        // info state 强校验（防 CSRF）：SDK 携带 state 到授权 URL，回调必须原样返回（对齐参考实现严格校验）
+        const expectedState = this.expectedStateProvider?.() ?? null;
+        if (expectedState && parsed.searchParams.get('state') !== expectedState) {
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(ERROR_HTML);
+          this.events.emit('error', 'state 校验失败');
           return;
         }
 

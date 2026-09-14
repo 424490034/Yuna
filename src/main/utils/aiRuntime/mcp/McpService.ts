@@ -3,6 +3,7 @@
 
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { McpClientRuntime } from './McpClientRuntime';
+import { refreshShellEnv } from './transport/index';
 import { BuiltinMcpRegistry } from './builtins/registry';
 import {
   registerMcpTools,
@@ -34,6 +35,9 @@ export async function getMcpList(): Promise<McpListResponse> {
 export async function addMcpServer(
   params: CreateMcpServerParams,
 ): Promise<McpServerConfig> {
+  // info 失效 shell 环境缓存：用户常在安装 CLI 后新增 server，确保 stdio 命令解析用最新 PATH
+  // info 缓存置空同步生效，紧随的连接经并发去重复用同一次刷新结果
+  void refreshShellEnv().catch(() => {});
   return McpServerStore.createConfig(params);
 }
 
@@ -60,6 +64,8 @@ export async function updateMcpServer(
   }
 
   await McpServerStore.updateConfig(serverId, patch);
+  // info 保存后失效 shell 环境缓存（同 addMcpServer：确保重连用最新 PATH）
+  void refreshShellEnv().catch(() => {});
 }
 
 // info 删除 server
