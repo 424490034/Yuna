@@ -39,17 +39,21 @@ async function resolveNetFetch(): Promise<typeof globalThis.fetch | null> {
 // info customFetch — AI provider HTTP 调用的底层 fetch
 // info 包装 Electron net.fetch 为 AI SDK FetchFunction
 // info net.fetch 仅接受 string | Request，FetchFunction 可能传入 URL，需转换
-export const customFetch = async (
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): Promise<Response> => {
-  const netFetch = await resolveNetFetch();
-  // info Electron 环境：使用 net.fetch 走 Chromium 网络栈
-  if (netFetch) {
-    // info net.fetch 仅接受 string | Request，URL 需转换为 href
-    const target = input instanceof URL ? input.href : input;
-    return netFetch(target, init);
-  }
-  // info 非 Electron 环境（测试）：回退到 globalThis.fetch
-  return globalThis.fetch(input, init);
-};
+// info AI SDK FetchFunction 形状（= typeof fetch）要求 preconnect 属性，补 noop 满足形状
+export const customFetch = Object.assign(
+  async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const netFetch = await resolveNetFetch();
+    // info Electron 环境：使用 net.fetch 走 Chromium 网络栈
+    if (netFetch) {
+      // info net.fetch 仅接受 string | Request，URL 需转换为 href
+      const target = input instanceof URL ? input.href : input;
+      return netFetch(target, init);
+    }
+    // info 非 Electron 环境（测试）：回退到 globalThis.fetch
+    return globalThis.fetch(input, init);
+  },
+  { preconnect: async (): Promise<void> => {} },
+);

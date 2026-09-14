@@ -1,4 +1,4 @@
-/**
+﻿/**
  * providerTokenRefreshCore — OAuth provider token 刷新纯逻辑（可注入 fetch，无 Electron 依赖）
  *
  * 三通道刷新端点（与各登录流程同源）：
@@ -45,11 +45,14 @@ export function isTokenExpiring(
   );
 }
 
+/** 宽松 fetch 形态（兼容 Electron net.fetch 包装——其缺 preconnect 属性，不满足完整 typeof fetch） */
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
 /** 发起刷新请求并解析响应（非 2xx/字段缺失抛错） */
 async function postTokenRequest(
   url: string,
   init: { headers: Record<string, string>; body: string },
-  fetchImpl: typeof fetch,
+  fetchImpl: FetchLike,
 ): Promise<ProviderTokenRefreshResult> {
   const response = await fetchImpl(url, {
     method: 'POST',
@@ -79,7 +82,7 @@ async function postTokenRequest(
  */
 export async function refreshCodexToken(
   refreshToken: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: FetchLike = fetch,
 ): Promise<ProviderTokenRefreshResult> {
   return postTokenRequest(
     'https://auth.openai.com/oauth/token',
@@ -100,7 +103,7 @@ export async function refreshCodexToken(
  */
 export async function refreshClaudeToken(
   refreshToken: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: FetchLike = fetch,
 ): Promise<ProviderTokenRefreshResult> {
   return postTokenRequest(
     'https://platform.claude.com/v1/oauth/token',
@@ -121,7 +124,7 @@ export async function refreshClaudeToken(
  */
 export async function refreshAntigravityToken(
   refreshToken: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: FetchLike = fetch,
 ): Promise<ProviderTokenRefreshResult> {
   const clientId = Buffer.from(
     'Njc4NzA2NzMzOTQyLXI0MnVxOGlwNzA4c2UyYWJqZ3V0bzN0c3R0dTJ1c3M0YXQuYXBwcy5nb29nbGV1c2VyY29udGVudC5jb20=',

@@ -9,6 +9,7 @@
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
+import { customFetch } from '../../observability/customFetch';
 import {
   isTokenExpiring,
   refreshAntigravityToken,
@@ -178,18 +179,19 @@ function extractRefreshTarget(
   return null;
 }
 
-/** 按通道分发刷新调用 */
+/** 按通道分发刷新调用（fetchImpl 注入 customFetch：OAuth 刷新走 Chromium 网络栈继承系统代理，
+ * 修复系统代理环境下 token 刷新直连失败导致登录态中断） */
 async function dispatchRefresh(
   kind: OauthKind,
   refreshToken: string,
 ): Promise<ProviderTokenRefreshResult> {
   if (kind === 'codex') {
-    return refreshCodexToken(refreshToken);
+    return refreshCodexToken(refreshToken, customFetch);
   }
   if (kind === 'claude') {
-    return refreshClaudeToken(refreshToken);
+    return refreshClaudeToken(refreshToken, customFetch);
   }
-  return refreshAntigravityToken(refreshToken);
+  return refreshAntigravityToken(refreshToken, customFetch);
 }
 
 /** 刷新并写回 store（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */

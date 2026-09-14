@@ -20,6 +20,7 @@ import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
 import { aiLogger } from '../../logger';
+import { customFetch } from '../observability/customFetch';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
 import {
@@ -85,13 +86,15 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
 // info Anthropic/Google SDK 路径建连重试（对齐 Async withLlmTransportRetry 统一兜底；
 // info native 路径已在 fetchWithTransportRetry 覆盖内，SDK 路径此前仅有 AI SDK 默认 maxReties 且无 Retry-After 感知）
+// info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
+// info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
 function createSdkRetryFetch(label: string): typeof fetch {
   return ((url: string | URL | globalThis.Request, init?: RequestInit) =>
     fetchWithTransportRetry(
       label,
       typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url,
       init ?? {},
-      fetch,
+      customFetch,
     )) as unknown as typeof fetch;
 }
 
@@ -322,10 +325,11 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   }> {
     const { documents, query, topN, abortSignal, headers: extraHeaders } = options;
 
-    // info 传输重试包装（对齐主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断
+    // info 传输重试包装（对齐主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
+    // info fetch 走 customFetch（Electron net.fetch）继承系统代理
     const response = await withLlmTransportRetry(
       () =>
-        fetch(`${this.baseURL}/rerank`, {
+        customFetch(`${this.baseURL}/rerank`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

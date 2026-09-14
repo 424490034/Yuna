@@ -1227,9 +1227,15 @@ export async function generateIdeThreadTitle(
       maxOutputTokens: 120,
       // info 标题生成确定性输出（对齐 Async threadTitle 三协议 temp 0）
       temperature: 0,
+      // info 非关键路径超时保护：网络挂死时 60s 自动放弃（fire-and-forget Promise 不再长期悬置）
+      abortSignal: AbortSignal.timeout(60_000),
     });
     return parseGeneratedThreadTitle(res.text);
-  } catch {
+  } catch (err) {
+    // info 失败留痕（修复零可观测性）：标题降级为截断兜底，失败率需可排查
+    aiLogger.warn(
+      `[ide-agent] 标题模型生成失败（回落截断标题）: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }
@@ -1960,10 +1966,16 @@ export async function buildIdeToolSet(
           ) {
             limit = Math.max(1, Math.floor(input.end_line) - offset + 1);
           }
+          // info 单次读取行数硬上限（对齐 Async Read limit 硬上限 2000）：
+          // 防超大 limit 一次性回注整文件，大文件按 offset 分页读取
+          const pagedLimit = Math.min(
+            Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT)),
+            READ_DEFAULT_LIMIT,
+          );
           const rendered = renderReadFileWithLineNumbers(
             meta.text,
             offset,
-            limit ?? READ_DEFAULT_LIMIT,
+            pagedLimit,
           );
           // info 越界报错（对齐 Async：明确提示 past end of file 而非静默空正文）
           if (rendered.pastEnd) {
@@ -2667,6 +2679,7 @@ export async function buildIdeToolSet(
         'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
         'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
         'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
+        'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
         'Requires user approval before each execution.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
@@ -5718,6 +5731,23 @@ function loadIdeCreatorRoleDefinition(
   );
 }
 
+/** 工作区树摘要枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏对齐 gitContext 缓存） */
+const treeFilesCacheByRoot = new Map<string, { files: string[]; ts: number }>();
+const TREE_FILES_CACHE_TTL_MS = 30_000;
+
+/** 带缓存的树摘要文件枚举（同 root 30s 内复用枚举结果；工具侧 glob/grep 不走此缓存保持文件新鲜度） */
+function listWorkspaceFilesCached(root: string): string[] {
+  const key = path.normalize(path.resolve(root));
+  const cached = treeFilesCacheByRoot.get(key);
+  const now = Date.now();
+  if (cached && now - cached.ts < TREE_FILES_CACHE_TTL_MS) {
+    return cached.files;
+  }
+  const files = listWorkspaceRelativeFiles(root, Infinity);
+  treeFilesCacheByRoot.set(key, { files, ts: now });
+  return files;
+}
+
 /** 构建含工作区记忆索引与计划执行上下文的系统提示词 */
 async function buildIdeSystemPrompt(
   workspaceRoot?: string,
@@ -5811,9 +5841,10 @@ async function buildIdeSystemPrompt(
     );
   }
   if (workspaceRoot) {
-    // info 工作区树摘要注入（模型开局即知项目结构；全量枚举防深层大目录挤掉浅层结构）
+    // info 工作区树摘要注入（模型开局即知项目结构；全量枚举防深层大目录挤掉浅层结构；
+    // info 30s TTL 缓存防每轮同步枚举阻塞主进程，陈旧窗口与 gitContext 快照同节奏）
     try {
-      const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+      const files = listWorkspaceFilesCached(workspaceRoot);
       if (files.length > 0) {
         sections.push(
           '【工作区结构摘要】\n' +
