@@ -42,6 +42,7 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
+import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -4607,12 +4608,17 @@ export async function buildIdeToolSet(
               }
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
               // info 嵌套副本携带 agentId：审批事件自动标识「来自子任务」并启用超时兜底（主轮 interaction 不受影响）
+              // info 继承主线程已发现 MCP 工具名单（修复能力悬崖：>10 剥离阈值下子代理与主线程工具面不一致；
+              // info 发现写回主线程快照，主线程后续轮受益；新发现对子代理本任务不生效——工具集为单次构建）
               const subTools = await buildIdeToolSet(
                 workspaceRoot,
                 threadId,
                 interaction
                   ? { ...interaction, agentId: task.id }
                   : interaction,
+                undefined,
+                discoveredTools,
+                onDiscoverTools,
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/命令执行/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
@@ -5462,10 +5468,14 @@ export async function buildIdeToolSet(
     for (const mcpTool of tools) {
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
-      // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单
+      // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单；
+      // info 源级 force-prompt 优先于一切自动批准（对齐 host 路径 McpToolAdapter：disabledAutoApproveTools
+      // info 命中的工具必须走审批，修复 IDE 循环绕过源级强制审批策略的安全缺口）
+      const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
       const autoApproved =
-        server.id.startsWith('ide.') ||
-        (server.autoApproveTools ?? []).includes(mcpTool.name);
+        !forcePrompt &&
+        (server.id.startsWith('ide.') ||
+          (server.autoApproveTools ?? []).includes(mcpTool.name));
       if (!autoApproved) continue;
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
       const props = mcpTool.inputSchema?.properties;
@@ -5474,45 +5484,74 @@ export async function buildIdeToolSet(
           ? Object.keys(props).join(', ')
           : '（无参数）';
       const fullName = buildToolName(server.name, mcpTool.name);
+      // info 命名碰撞检测（server 名含 __ / 跨 server 消毒后同名时产生）：warn 留痕，
+      // 静默覆盖会让先注册工具无解释消失且执行路由到错误 server
+      if (set[fullName]) {
+        aiLogger.warn(
+          `[McpRuntime] MCP 工具名碰撞，后注册者覆盖: ${fullName} (server=${server.id})`,
+        );
+      }
       registeredMcpMeta.push({
         name: fullName,
         description: mcpTool.description || mcpTool.name,
         paramsSummary,
       });
-      set[fullName] = aiTool({
-        description: mcpTool.description || mcpTool.name,
-        inputSchema: jsonSchema(mcpTool.inputSchema),
-        execute: async (input) => {
-          // info 取消传播（对齐 Async execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
-          // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
-          const callId = `ide-${server.id}-${mcpTool.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          const onSessionAbort = (): void => {
-            void McpClientRuntime.abortTool(callId);
-          };
-          interaction?.signal?.addEventListener('abort', onSessionAbort, {
-            once: true,
+      // info 逐工具隔离（修复畸形 schema 致整轮 MCP 全灭）：单工具 schema 构造失败仅跳过该工具
+      const toolEntry = (() => {
+        try {
+          return aiTool({
+            description: mcpTool.description || mcpTool.name,
+            inputSchema: jsonSchema(mcpTool.inputSchema),
+            execute: async (input) => {
+              // info aborted 预检（对齐 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
+              if (interaction?.signal?.aborted) {
+                return 'error: session aborted';
+              }
+              // info 取消传播（对齐 Async execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
+              // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
+              const callId = `ide-${server.id}-${mcpTool.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+              const onSessionAbort = (): void => {
+                void McpClientRuntime.abortTool(callId);
+              };
+              interaction?.signal?.addEventListener('abort', onSessionAbort, {
+                once: true,
+              });
+              try {
+                const result = await McpClientRuntime.callTool(
+                  server.id,
+                  mcpTool.name,
+                  input,
+                  callId,
+                );
+                if (result.isError) {
+                  const errorTexts = result.content
+                    .filter((c) => c.type === 'text')
+                    .map((c) => (c as { text: string }).text);
+                  throw new Error(
+                    errorTexts.join('\n') ||
+                      `MCP 工具 "${mcpTool.name}" 调用失败`,
+                  );
+                }
+                return mcpResultToTextSummary(result);
+              } finally {
+                interaction?.signal?.removeEventListener(
+                  'abort',
+                  onSessionAbort,
+                );
+              }
+            },
           });
-          try {
-            const result = await McpClientRuntime.callTool(
-              server.id,
-              mcpTool.name,
-              input,
-              callId,
-            );
-            if (result.isError) {
-              const errorTexts = result.content
-                .filter((c) => c.type === 'text')
-                .map((c) => (c as { text: string }).text);
-              throw new Error(
-                errorTexts.join('\n') || `MCP 工具 "${mcpTool.name}" 调用失败`,
-              );
-            }
-            return mcpResultToTextSummary(result);
-          } finally {
-            interaction?.signal?.removeEventListener('abort', onSessionAbort);
-          }
-        },
-      });
+        } catch (err) {
+          aiLogger.warn(
+            `[McpRuntime] MCP 工具 schema 无效，跳过注册: ${fullName}, ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return null;
+        }
+      })();
+      if (!toolEntry) {
+        continue;
+      }
+      set[fullName] = toolEntry;
     }
     // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
     const discovered = discoveredTools ?? [];
@@ -5533,7 +5572,9 @@ export async function buildIdeToolSet(
           server: z
             .string()
             .optional()
-            .describe('Filter results by MCP server id'),
+            .describe(
+              'Filter results by MCP server name fragment (matched within the mcp__<server>__ prefix; this is the server NAME, not its id)',
+            ),
           limit: z
             .number()
             .optional()
@@ -5598,12 +5639,16 @@ export async function buildIdeToolSet(
             // 模型可区分「关键词不对」与「池为空」
             return `未找到匹配 "${input.query}" 的 MCP 工具（当前可发现工具共 ${registeredMcpMeta.length} 个，可换关键词重试）`;
           }
-          return hits
-            .map(
-              (h) =>
-                `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
-            )
-            .join('\n');
+          // info 命中同样附池总数（对齐 Async availableDeferredTools 字段）：模型可感知池规模
+          return (
+            `（当前可发现工具共 ${registeredMcpMeta.length} 个）\n` +
+            hits
+              .map(
+                (h) =>
+                  `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
+              )
+              .join('\n')
+          );
         },
       });
     }

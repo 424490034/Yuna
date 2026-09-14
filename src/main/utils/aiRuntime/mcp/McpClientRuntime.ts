@@ -73,6 +73,20 @@ const DEFAULT_TOOL_TIMEOUT = 60_000;
 // info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
 
+/** 空 object schema 兜底（server 返回残缺 schema 时的标准替换形状） */
+const EMPTY_OBJECT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {},
+  required: [],
+};
+
+/** MCP inputSchema 规范化兜底：undefined 与非对象真值（字符串/布尔等）统一替换为空 object schema */
+function normalizeMcpInputSchema(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : EMPTY_OBJECT_SCHEMA;
+}
+
 class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
   // info 防止并发重复连接
@@ -627,12 +641,9 @@ class McpClientRuntimeClass {
       this.writeToolsCache(config.id, allTools.map((t) => ({
         name: t.name,
         description: t.description,
-        // info 畸形 schema 兜底（对齐 Async mcpManager）：防 undefined 直通 jsonSchema() 抛错
-        inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
-          type: 'object',
-          properties: {},
-          required: [],
-        },
+        // info 畸形 schema 兜底（对齐 Async mcpManager）：undefined 与非对象真值（字符串/布尔）
+        // 均替换为空 object schema，防直通 jsonSchema() 抛错致整轮 MCP 工具全灭
+        inputSchema: normalizeMcpInputSchema(t.inputSchema),
         serverId: config.id,
         serverName: config.name,
       })));
@@ -702,11 +713,7 @@ class McpClientRuntimeClass {
           this.writeToolsCache(serverId, all.map((t) => ({
             name: t.name,
             description: t.description,
-            inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
-              type: 'object',
-              properties: {},
-              required: [],
-            },
+            inputSchema: normalizeMcpInputSchema(t.inputSchema),
             serverId: managed.config.id,
             serverName: managed.config.name,
           })));
