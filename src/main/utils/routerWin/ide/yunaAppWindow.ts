@@ -158,6 +158,14 @@ const bindChildToHost = (
   children.set(childKey, yunaWinId);
 };
 
+/** 窗口销毁后回收无存活订阅者的全能终端孤儿会话（避免重开窗口时残留上次窗口生命周期的终端） */
+const reapOrphanTerminalSessions = (): void => {
+  // info 延迟加载会话服务：规避 routerWin 与 aiRuntime/terminal 间的静态循环依赖
+  void import('../../aiRuntime/ide/terminal/terminalSessionService')
+    .then((m) => m.reapIdleTerminalSessions())
+    .catch(() => undefined);
+};
+
 /** 窗口关闭时清理注册表与 host 索引 */
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
@@ -169,6 +177,7 @@ const cleanupEntry = (entry: YunaWindowEntry): void => {
       childIdsByHost.delete(entry.hostYunaWinId);
     }
   }
+  reapOrphanTerminalSessions();
 };
 
 /** 注册宿主 ide 窗口（宿主自身身份，供 nodeServer 按窗口定位） */
@@ -184,6 +193,7 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
   win.once('closed', () => {
     entriesByYunaId.delete(yunaWinId);
     childIdsByHost.delete(yunaWinId);
+    reapOrphanTerminalSessions();
   });
   return yunaWinId;
 };
@@ -392,6 +402,20 @@ export const broadcastToYunaWindows = (channel: string, payload?: unknown): void
   for (const entry of entriesByYunaId.values()) {
     if (!entry.win.isDestroyed()) {
       entry.win.webContents.send(channel, payload);
+    }
+  }
+};
+
+/**
+ * 关闭全部存活的 async 窗口（IDE 菜单"退出"语义）：
+ * 仅退出 IDE 体系窗口（host/layout/browser/terminal），不影响平台宿主应用；
+ * 走 win.close() 保留未保存修改确认等正常关闭流程
+ */
+export const closeAllYunaWindows = (): void => {
+  // 快照后关闭：close 触发 closed 事件同步清理注册表，避免遍历中修改集合
+  for (const entry of Array.from(entriesByYunaId.values())) {
+    if (!entry.win.isDestroyed()) {
+      entry.win.close();
     }
   }
 };

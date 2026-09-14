@@ -14,6 +14,9 @@ const STRUCTURED_TOOL_IMAGE_TOKENS = 2000;
 /** 与主进程 `modelContext.ts` 中 `MODEL_CONTEXT_WINDOW_DEFAULT` 一致，用于 UI 未填写时的展示上限 */
 export const DEFAULT_CONTEXT_WINDOW_TOKENS_UI = 200_000;
 
+/** 与主进程 `modelContextWindowCore.ts` 中 `IDE_MAX_CONTEXT_TOKENS` 一致："更大上下文"开启后的展示上限 */
+export const MAX_CONTEXT_WINDOW_TOKENS_UI = 1_000_000;
+
 /** 估算置信度：high=纯文本或图片元数据齐全，medium=图片尺寸缺失使用保守兜底，low=未知模型计价等更弱估算。 */
 export type EstimateConfidence = 'high' | 'medium' | 'low';
 

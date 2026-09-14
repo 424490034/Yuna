@@ -228,6 +228,11 @@ export function injectBrowserMock(): void {
       setCurrentWindowBounds: async (_bounds: IdeWindowBounds) => {
         warn('ide.setCurrentWindowBounds');
       },
+      // info 浏览器 mock 无主进程参数推送：返回空取消订阅函数保持接口形状
+      onOpenWindowParams: (_func: (params?: IdeOpenWindowParams) => void) => {
+        warn('ide.onOpenWindowParams');
+        return () => {};
+      },
     } satisfies IdeWindowApi,
     desktopApp: {
       openRecycleBin: () => {

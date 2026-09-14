@@ -3,7 +3,7 @@ import { debugLog } from '../../utils/debugLog';
 import type { Dispatch, SetStateAction } from 'react';
 import { hideBootSplash } from '../../utils/bootSplash';
 import { normalizeAppearanceSettings, appearanceToUiPatch, type AppAppearanceSettings } from '../../utils/appearanceSettings';
-import { readInitialWindowThemeSnapshot } from '../../utils/initialWindowTheme';
+import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from '../../utils/initialWindowTheme';
 import {
 	readPrefersDark,
 	readStoredColorMode,
@@ -170,7 +170,7 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	// 避免 settings:get 返回的空外观被 normalize 成默认值覆盖用户已配置的主题
 	const snapshotAppearance =
 		st.ui?.themePresetId == null
-			? readInitialWindowThemeSnapshot(window.location.search)?.appearanceSettings
+			? readInitialWindowThemeSnapshot(readWindowThemeSearchString())?.appearanceSettings
 			: null;
 	if (snapshotAppearance) {
 		setAppearanceSettings(snapshotAppearance);

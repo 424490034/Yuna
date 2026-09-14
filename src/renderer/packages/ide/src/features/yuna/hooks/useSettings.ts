@@ -30,7 +30,7 @@ import {
 	type AgentSubagent,
 } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
-import { coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
+import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
@@ -87,6 +87,7 @@ export type LoadedSettingsSnapshot = {
 		entries?: UserModelEntry[];
 		enabledIds?: string[];
 		thinkingByModelId?: Record<string, unknown>;
+		maxContextByModelId?: Record<string, unknown>;
 	};
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
@@ -117,6 +118,7 @@ export function useSettings(
 	const [modelEntries, setModelEntries] = useState<UserModelEntry[]>([]);
 	const [enabledModelIds, setEnabledModelIds] = useState<string[]>([]);
 	const [thinkingByModelId, setThinkingByModelId] = useState<Record<string, ThinkingLevel>>({});
+	const [maxContextByModelId, setMaxContextByModelId] = useState<Record<string, boolean>>({});
 	const [providerIdentity, setProviderIdentity] = useState<ProviderIdentitySettings>(() => defaultProviderIdentitySettings());
 
 	// ── Agent customization ──
@@ -515,6 +517,7 @@ export function useSettings(
 		setEnabledModelIds(saneEnabled);
 		setDefaultModel(coerceDefaultModel(st?.defaultModel, rawEntries, saneEnabled));
 		setThinkingByModelId(coerceThinkingByModelId(st?.models?.thinkingByModelId));
+		setMaxContextByModelId(coerceOnOffByModelId(st?.models?.maxContextByModelId));
 		const rawProviderIdentity = st?.providerIdentity;
 		if (rawProviderIdentity == null) {
 			setProviderIdentity(defaultProviderIdentitySettings());
@@ -709,6 +712,7 @@ export function useSettings(
 		modelEntries, setModelEntries,
 		enabledModelIds, setEnabledModelIds,
 		thinkingByModelId, setThinkingByModelId,
+		maxContextByModelId, setMaxContextByModelId,
 		providerIdentity, setProviderIdentity,
 		hasSelectedModel,
 		modelPickerItems,

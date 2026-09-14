@@ -77,6 +77,7 @@ import type { AgentSessionState } from '../../hooks/useAgentSession';
 import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
 import {
 	filterDuplicateSubAgentReplies,
+	hasSubAgentContent,
 	subAgentCardBodyLabel,
 } from '../../utils/subAgentChatProjection';
 
@@ -367,11 +368,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
 	);
-	// 是否存在活动中子 Agent（Agent 工具产物）：区分「子任务执行中」与主循环「执行工具中」指示文案
+	// 是否存在活动中子 Agent（Agent 工具产物）：区分「子任务执行中」与主循环「执行工具中」指示文案；
+	// 宿主条目（主循环会话，恒 running）无子任务内容，必须排除，否则文案永远显示「子任务执行中」
 	const hasActiveSubAgent = useMemo(
 		() =>
 			Object.values(agentSession?.agentsById ?? {}).some(
-				(agent) => agent.status === 'running' || agent.status === 'waiting_input'
+				(agent) =>
+					hasSubAgentContent(agent) &&
+					(agent.status === 'running' || agent.status === 'waiting_input')
 			),
 		[agentSession]
 	);
@@ -481,7 +485,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			return null;
 		}
 		const agents = Object.values(agentSession?.agentsById ?? {})
-			.filter((agent) => agent.parentAgentId === null)
+			// info 宿主条目（主循环会话）无子任务内容，不得渲染子 Agent 卡片（对齐 Async：主循环不产生子 Agent）
+			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
 			.sort((a, b) => a.startedAt - b.startedAt);
 		if (agents.length === 0) {
 			return null;
@@ -2364,4 +2369,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				className={`ref-chat-drop-zone ${chatPanelFileDragOver ? 'is-file-drag-over' : ''}`}
 				onDragEnter={onChatPanelDragEnter}
 				onDragLeave={onChatPanelDragLeave}
-				onDragOver={onCha
+				onDragOver={onChatPanelDragOver}
+				onDropCapture={onChatPanelDropCapture}
+				onDrop={onChatPanelDrop}
+			>
+				{messagesEl}
+				{!hasConversation ? <div className="ref-hero-spacer" /> : null}
+				{sharedOverlays}
+				{commandStack}
+			</div>
+		</>
+	);
+});

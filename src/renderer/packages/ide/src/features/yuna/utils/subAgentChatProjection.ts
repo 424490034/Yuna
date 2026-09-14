@@ -79,3 +79,20 @@ export function subAgentCardBodyLabel(t: TFunction, status: AgentLifecycleStatus
 			return t('agent.session.card.default');
 	}
 }
+
+/**
+ * 判定快照 agent 条目是否承载真实子任务内容。
+ * 本项目主循环会话登记 id=threadId 的宿主条目（无 messages/live/存档/轨迹），
+ * 该条目并非子 Agent；卡片投影、抽屉、活动判定必须将其视为空态
+ * （对齐 Async 原版：主循环不产生子 Agent，侧栏显示空态引导）。
+ */
+export function hasSubAgentContent(agent: AgentSessionSnapshotAgent): boolean {
+	return (
+		agent.messages.length > 0 ||
+		Boolean(agent.liveThinking?.trim()) ||
+		Boolean(agent.liveOutput?.trim()) ||
+		Boolean(agent.liveAssistantContent?.trim()) ||
+		Boolean(agent.lastAssistantFullContent?.trim()) ||
+		Boolean(agent.transcriptPath)
+	);
+}

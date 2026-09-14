@@ -88,6 +88,8 @@ export type AppShellSettingsValue = Pick<
 	| 'enabledModelIds'
 	| 'thinkingByModelId'
 	| 'setThinkingByModelId'
+	| 'maxContextByModelId'
+	| 'setMaxContextByModelId'
 	| 'providerIdentity'
 	| 'setProviderIdentity'
 	| 'hasSelectedModel'

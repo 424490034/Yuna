@@ -5,6 +5,8 @@ export type ComposerContextMeterProps = {
 	maxTokens: number;
 	usedEstimate: ContextEstimate;
 	isDefaultMax: boolean;
+	/** 已开启"更大上下文"：详情与无障碍文案优先于 isDefaultMax 分支 */
+	isMaxContext?: boolean;
 	t: TFunction;
 };
 
@@ -18,6 +20,7 @@ export function ComposerContextMeter({
 	maxTokens,
 	usedEstimate,
 	isDefaultMax,
+	isMaxContext = false,
 	t,
 }: ComposerContextMeterProps) {
 	const max = Math.max(1, maxTokens);
@@ -33,7 +36,11 @@ export function ComposerContextMeter({
 
 	const usedStr = formatTokenCountShort(tokens);
 	const maxStr = formatTokenCountShort(maxTokens);
-	const detailKey = isDefaultMax ? 'app.contextMeter.detailDefault' : 'app.contextMeter.detailCustom';
+	const detailKey = isMaxContext
+		? 'app.contextMeter.detailMaxContext'
+		: isDefaultMax
+			? 'app.contextMeter.detailDefault'
+			: 'app.contextMeter.detailCustom';
 	const detailRaw = t(detailKey, { used: usedStr, max: maxStr });
 	const detailLines = detailRaw.split('\n').map((line) => line.trim()).filter(Boolean);
 	if (usedEstimate.confidence !== 'high') {
@@ -46,10 +53,15 @@ export function ComposerContextMeter({
 			detailLines.push(confNote);
 		}
 	}
+	const ariaNote = isMaxContext
+		? t('app.contextMeter.ariaMaxContextNote')
+		: isDefaultMax
+			? t('app.contextMeter.ariaDefaultNote')
+			: t('app.contextMeter.ariaCustomNote');
 	const ariaSummary = t('app.contextMeter.ariaSummary', {
 		used: usedStr,
 		max: maxStr,
-		note: isDefaultMax ? t('app.contextMeter.ariaDefaultNote') : t('app.contextMeter.ariaCustomNote'),
+		note: ariaNote,
 	});
 
 	return (

@@ -7,6 +7,7 @@ import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
 import { parseAgentAssistantPayload } from '../../utils/agentStructuredMessage';
+import { hasSubAgentContent } from '../../utils/subAgentChatProjection';
 
 type Props = {
 	t: TFunction;
@@ -321,7 +322,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 			>
 				<IconCloseSmall />
 			</button>
-			{!threadId || !session || !selectedAgent ? (
+			{// info 宿主条目（主循环会话）无子任务内容时按空态展示（对齐 Async：主循环不产生子 Agent，
+			// info 侧栏应显示「启动后台 Agent…」引导而非空白详情）
+			!threadId || !session || !selectedAgent || !hasSubAgentContent(selectedAgent) ? (
 				<div className="ref-team-sidebar-empty">
 					<div className="ref-agent-plan-status-main">
 						<div className="ref-agent-plan-status-title">{t('agent.session.emptyTitle')}</div>

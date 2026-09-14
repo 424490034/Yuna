@@ -1010,6 +1010,7 @@ export const messagesZhCN: Record<string, string> = {
 	'app.jumpToLatest': '跳转到底部',
 	'app.userMsgGenerating': '回复生成中…',
 	'app.assistantWorking': '子任务执行中，等待回复输出…',
+	'app.assistantWorkingTools': '正在执行工具，请留意对话窗口进度…',
 	'app.miseTerminalTitle': 'mise 终端',
 	'app.menuNewMiseTerminal': '新建 mise 终端',
 	'app.newTerminalMenuAria': '新建终端菜单',

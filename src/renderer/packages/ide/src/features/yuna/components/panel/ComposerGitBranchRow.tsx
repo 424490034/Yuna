@@ -21,6 +21,8 @@ export type ComposerContextMeterState = {
 	usedEstimate: ContextEstimate;
 	/** 未在设置中填写上下文窗口，UI 使用默认 200K */
 	isDefaultMax: boolean;
+	/** 已开启"更大上下文"：上限扩展至不低于 1M（文案优先于 isDefaultMax） */
+	isMaxContext?: boolean;
 };
 
 export type ComposerGitBranchRowProps = {
@@ -77,6 +79,7 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 							maxTokens={contextMeter.maxTokens}
 							usedEstimate={contextMeter.usedEstimate}
 							isDefaultMax={contextMeter.isDefaultMax}
+							isMaxContext={contextMeter.isMaxContext}
 							t={t}
 						/>
 					) : null}

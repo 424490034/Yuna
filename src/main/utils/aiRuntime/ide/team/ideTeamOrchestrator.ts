@@ -763,10 +763,25 @@ async function runLeadPlanningWithClarification(
   ctx: TeamRuntimeContext,
   lead: IdeTeamExpert,
   basePrompt: string,
+  /** 致命失败回传（模型解析不可用等重试无法恢复的错误；调用方据此跳过重试走兜底） */
+  failNote?: { fatalError?: string },
 ): Promise<string | null> {
+  // info 重置回传（防御：上一轮致命失败后本轮成功时调用方不应误判）
+  if (failNote) {
+    failNote.fatalError = undefined;
+  }
   const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, lead));
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] lead「${lead.name}」模型解析失败: ${resolution.error}`);
+    // info 显式失败事件：渲染层 toast 提示用户模型不可用（原仅日志，前端零感知）
+    pushTeamEvent(ctx, {
+      type: 'team_error',
+      scope: 'lead',
+      message: `lead「${lead.name}」模型不可用：${resolution.error}`,
+    });
+    if (failNote) {
+      failNote.fatalError = resolution.error;
+    }
     return null;
   }
   // info 澄清会话消息流（user 需求起手，回答/计划以 assistant 产出衔接）
@@ -1057,6 +1072,12 @@ async function runExpertCompletion(
   const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, expert));
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] 专家「${expert.name}」模型解析失败: ${resolution.error}`);
+    // info 显式失败事件：评审/汇总/直答等 completion 链路失败对用户可见（原仅日志）
+    pushTeamEvent(ctx, {
+      type: 'team_error',
+      scope: 'expert',
+      message: `「${expert.name}」模型不可用：${resolution.error}`,
+    });
     return null;
   }
   try {
@@ -2903,7 +2924,9 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       .join('\n') +
     '\n\n若存在影响任务拆分的关键决策不清晰，先用 ask_plan_question 向用户澄清（≤2 问）；' +
     '否则直接输出 JSON 计划。';
-  let rawPlan = await runLeadPlanningWithClarification(ctx, lead, planPromptBase);
+  // info 致命失败回传：lead 模型不可用等重试无法恢复的错误（跳过重试与讨论降级，兜底直出原因）
+  const leadFailNote: { fatalError?: string } = {};
+  let rawPlan = await runLeadPlanningWithClarification(ctx, lead, planPromptBase, leadFailNote);
   let planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
   // info 计划解析重试（≤2 次）：解析失败时附加纠正反馈重新规划（直答输出不算解析失败）
   let planRetry = 0;
@@ -2915,6 +2938,11 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) &&
     planRetry < 2
   ) {
+    // info 模型不可用属致命失败：重试必然复现，直接走兜底（避免用户白等 2 轮后仍看到模糊文案）
+    if (leadFailNote.fatalError) {
+      aiLogger.warn(`[ide-team] lead 模型不可用，跳过计划重试: ${leadFailNote.fatalError}`);
+      break;
+    }
     planRetry += 1;
     aiLogger.warn(`[ide-team] 计划解析失败，第 ${planRetry}/2 次重试`);
     rawPlan = await runLeadPlanningWithClarification(
@@ -2922,6 +2950,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       lead,
       `${planPromptBase}\n\n【纠正反馈】\n上一轮输出无法解析为有效 JSON 计划（缺少 summary/tasks 或格式不符）。` +
         '请严格只输出 JSON 计划对象，不要输出任何其他文本。',
+      leadFailNote,
     );
     planJson = rawPlan ? parseLeadPlan(rawPlan) : null;
   }
@@ -2964,7 +2993,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     const discussExperts = (ctx.settings.experts ?? [])
       .filter((e) => e.enabled !== false && e.roleType !== 'team_lead')
       .slice(0, 3);
-    if (isDiscussIntentGoal(ctx.record.originalUserRequest) && discussExperts.length > 0) {
+    // info 模型不可用为致命失败：讨论降级的专家任务同样会失败，不再降级直接走兜底
+    if (!leadFailNote.fatalError && isDiscussIntentGoal(ctx.record.originalUserRequest) && discussExperts.length > 0) {
       const hasCjkRequest = /[\u3400-\u9fff]/.test(ctx.record.originalUserRequest);
       aiLogger.warn(
         `[ide-team] 计划解析失败且命中讨论意图，降级为 ${discussExperts.length} 专家并行讨论`,
@@ -2991,9 +3021,14 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   }
 
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
-    // info 计划解析失败兜底：lead 输出经叙述清洗后作为答复交付（跳过中间阶段）
+    // info 计划解析失败兜底：lead 输出经叙述清洗后作为答复交付（跳过中间阶段）；
+    // info 致命失败（模型不可用）直接给出原因，替代模糊的「任务拆解失败」
     const fallback =
-      extractNarrative(rawPlan ?? '') || '任务拆解失败，请重试或直接描述需求。';
+      (leadFailNote.fatalError
+        ? `模型不可用：${leadFailNote.fatalError}，请检查模型配置后重试。`
+        : '') ||
+      extractNarrative(rawPlan ?? '') ||
+      '任务拆解失败，请重试或直接描述需求。';
     ctx.record.planSummary = fallback;
     pushTeamEvent(ctx, { type: 'team_plan_summary', summary: fallback });
     transitionPhase(ctx, 'synthesizing');

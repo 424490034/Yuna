@@ -45,6 +45,7 @@ export type UseSettingsPersistenceParams = {
 	modelEntries: UserModelEntry[];
 	enabledModelIds: string[];
 	thinkingByModelId: Record<string, ThinkingLevel>;
+	maxContextByModelId: Record<string, boolean>;
 	agentCustomization: AgentCustomization;
 	editorSettings: EditorSettings;
 	teamSettings: TeamSettings;
@@ -95,6 +96,7 @@ export function useSettingsPersistence(
 		modelEntries,
 		enabledModelIds,
 		thinkingByModelId,
+		maxContextByModelId,
 		agentCustomization,
 		editorSettings,
 		teamSettings,
@@ -197,6 +199,7 @@ export function useSettingsPersistence(
 				entries: modelEntries,
 				enabledIds: enabledModelIds,
 				thinkingByModelId,
+				maxContextByModelId,
 			},
 			agent: {
 				importThirdPartyConfigs: true,
@@ -247,6 +250,7 @@ export function useSettingsPersistence(
 		modelEntries,
 		enabledModelIds,
 		thinkingByModelId,
+		maxContextByModelId,
 		providerIdentity,
 		agentCustomization,
 		editorSettings,

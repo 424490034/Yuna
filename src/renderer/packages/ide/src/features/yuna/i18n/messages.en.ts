@@ -1034,6 +1034,7 @@ export const messagesEn: Record<string, string> = {
 	'app.jumpToLatest': 'Jump to latest',
 	'app.userMsgGenerating': 'Generating reply…',
 	'app.assistantWorking': 'Subtasks running, waiting for reply…',
+	'app.assistantWorkingTools': 'Running tools, check the chat for progress…',
 	'app.miseTerminalTitle': 'mise Terminal',
 	'app.menuNewMiseTerminal': 'New mise Terminal',
 	'app.newTerminalMenuAria': 'New terminal menu',

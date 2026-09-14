@@ -1146,7 +1146,9 @@ export function useTeamSession() {
 				pendingQuestion: null,
 				pendingQuestionRequestId: null,
 				pendingUserInput: null,
-				selectedTaskId: snapshot.tasks[0]?.id ?? null,
+				// info 恢复不自动选中任务：历史线程打开时中央区应保持代码文件（对话在右侧聊天面板），
+				// 避免编辑器布局被团队工作流劫持；活动运行中由 payload 回填选中态，点击任务卡可显式选中
+				selectedTaskId: null,
 				reviewerTaskId,
 				roleWorkflowByTaskId,
 				timelineEntries: (() => {

@@ -1,4 +1,8 @@
 import { LogicFuncProps } from '../../router';
+import {
+  clearYunaQuitInProgress,
+  markYunaQuitInProgress,
+} from '../../../routerWin/ide/yunaQuitState';
 // info 类型仅编译期引入（会被擦除），实现体在 handler 内动态引入，避免 main ↔ nodeServer 模块循环
 import type { YunaWindowSurface } from '../../../routerWin/ide/yunaAppWindow';
 // info 角标图标类型仅编译期引入，运行时经动态 import 获取 electron 模块
@@ -69,10 +73,14 @@ export default async function (props: Props): Promise<YunaWindowManageResp> {
   if (!action || !callerWinId) {
     return { ok: false, error: 'invalid-params' };
   }
-  // info 退出宿主应用不依赖调用方窗口注册，先行处理
+  // info IDE"退出"：仅关闭全部 IDE 体系窗口（注册表内 host/layout/browser/terminal），不退出平台宿主应用，不依赖调用方窗口注册
   if (action === 'quit') {
-    const { app } = await import('electron');
-    app.quit();
+    const factory = await import('../../../routerWin/ide/yunaAppWindow');
+    // info 标记 IDE 主动退出：平台主窗口已销毁而仅剩 IDE 窗口时，避免 window-all-closed 连带退出整个应用
+    markYunaQuitInProgress();
+    factory.closeAllYunaWindows();
+    // info 平台主窗口仍存活时 window-all-closed 不会触发，延迟清除标记避免污染后续自然退出语义
+    setTimeout(() => clearYunaQuitInProgress(), 500);
     return { ok: true };
   }
   // info 应用级未读徽标：win32 定位调用方窗口挂任务栏数字角标（查不到窗口回落徽标数），其余平台直接设置 dock 徽标数

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { loadYunaProjects, type YunaProjectOption } from './openWorkspaceProjects';
 
 type YunaShell = NonNullable<Window['yunaShell']>;
 
 type Row =
 	| { kind: 'recent'; path: string }
-	| { kind: 'home'; path: string };
+	| { kind: 'home'; path: string }
+	| { kind: 'project'; id: number; name: string; path: string };
 
 type Props = {
 	open: boolean;
@@ -77,10 +79,22 @@ function IconChevronRight({ className }: { className?: string }) {
 	);
 }
 
+function IconProject({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+			<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" strokeLinejoin="round" />
+			<polyline points="3.27 6.96 12 12.01 20.73 6.96" strokeLinejoin="round" />
+			<line x1="12" y1="22.08" x2="12" y2="12" />
+		</svg>
+	);
+}
+
 export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspaceOpened }: Props) {
 	const { t } = useI18n();
 	const [query, setQuery] = useState('');
 	const [recents, setRecents] = useState<string[]>([]);
+	const [projects, setProjects] = useState<YunaProjectOption[]>([]);
+	const [projectsLoading, setProjectsLoading] = useState(false);
 	const [selected, setSelected] = useState(0);
 	const [footerHint, setFooterHint] = useState<string | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -93,6 +107,14 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		setRecents(Array.isArray(r.paths) ? r.paths : []);
 	}, [shell]);
 
+	/** 拉取平台已配置项目（每次打开弹框刷新，保证数据新鲜） */
+	const reloadProjects = useCallback(async () => {
+		setProjectsLoading(true);
+		const options = await loadYunaProjects();
+		setProjects(options);
+		setProjectsLoading(false);
+	}, []);
+
 	useEffect(() => {
 		if (!open) {
 			return;
@@ -100,10 +122,11 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		setQuery('');
 		setFooterHint(null);
 		void reloadRecents();
+		void reloadProjects();
 		setSelected(0);
 		const t = window.setTimeout(() => inputRef.current?.focus(), 50);
 		return () => window.clearTimeout(t);
-	}, [open, reloadRecents]);
+	}, [open, reloadRecents, reloadProjects]);
 
 	const rows: Row[] = useMemo(() => {
 		const q = query.trim().toLowerCase();
@@ -118,8 +141,17 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		if (homePath && homeMatch) {
 			tail.push({ kind: 'home', path: homePath });
 		}
-		return [...recentRows, ...tail];
-	}, [recents, query, homePath]);
+		/** 平台项目行：按名称或路径过滤顶部搜索词 */
+		const projectRows: Row[] = projects
+			.filter((p) => !q || p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q))
+			.map((p) => ({ kind: 'project' as const, id: p.id, name: p.name, path: p.path }));
+		return [...recentRows, ...tail, ...projectRows];
+	}, [recents, query, homePath, projects]);
+
+	/** 最近列表 + 主目录行数（平台项目行全局索引偏移基准） */
+	const listRowCount = rows.filter((row) => row.kind !== 'project').length;
+	/** 平台项目行（渲染于运行环境区，索引接续最近列表之后） */
+	const projectRows = useMemo(() => rows.filter((row): row is Extract<Row, { kind: 'project' }> => row.kind === 'project'), [rows]);
 
 	useEffect(() => {
 		if (selected >= rows.length) {
@@ -246,10 +278,10 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 				<div className="ws-modal-scroll">
 					<div className="ws-modal-section-label">{t('ws.recents')}</div>
 					<div className="ws-modal-list" role="listbox" aria-label={t('ws.recentsAria')}>
-						{rows.length === 0 ? (
+						{listRowCount === 0 ? (
 							<div className="ws-modal-empty">{t('ws.empty')}</div>
 						) : (
-							rows.map((row, i) => (
+							rows.slice(0, listRowCount).map((row, i) => (
 								<button
 									key={row.kind === 'home' ? 'home' : row.path}
 									type="button"
@@ -279,6 +311,39 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 							<IconChevronRight className="ws-modal-chev" />
 						</button>
 					</div>
+
+					{projectsLoading && projects.length === 0 ? (
+						<div className="ws-modal-empty">{t('ws.projectsLoading')}</div>
+					) : projects.length > 0 ? (
+						<>
+							<div className="ws-modal-section-label">{t('ws.platformProjects')}</div>
+							<div className="ws-modal-projects" role="listbox" aria-label={t('ws.platformProjects')}>
+								{projectRows.length === 0 ? (
+									<div className="ws-modal-empty">{t('ws.noProjectsMatch')}</div>
+								) : (
+									projectRows.map((row, i) => {
+										/** 全局行索引（接续最近列表，保证键盘导航与高亮一致） */
+										const globalIndex = listRowCount + i;
+										return (
+											<button
+												key={`project-${row.id}`}
+												type="button"
+												role="option"
+												aria-selected={globalIndex === selected}
+												className={`ws-modal-row ${globalIndex === selected ? 'is-selected' : ''}`}
+												title={row.path}
+												onMouseEnter={() => setSelected(globalIndex)}
+												onClick={() => void openRow(row)}
+											>
+												<IconProject className="ws-modal-row-icon" />
+												<span className="ws-modal-row-text">{row.name}</span>
+											</button>
+										);
+									})
+								)}
+							</div>
+						</>
+					) : null}
 				</div>
 
 				<div className="ws-modal-footer">

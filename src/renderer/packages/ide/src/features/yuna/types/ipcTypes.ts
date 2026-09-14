@@ -17,9 +17,10 @@ export const THINKING_EFFORT_IDS: Exclude<ThinkingLevel, 'off'>[] = ['low', 'med
 const ALL_THINKING: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max'];
 
 export function coerceThinkingLevel(v: unknown): ThinkingLevel {
-	const s = typeof v === 'string' ? v.toLowerCase().trim() : 'off';
+	// info 非法/缺失回退 high（默认开启思考且强度为高），与主进程 coerceIdeThinkingLevel 缺省一致
+	const s = typeof v === 'string' ? v.toLowerCase().trim() : '';
 	if (s === 'minimal') return 'low';
-	return ALL_THINKING.includes(s as ThinkingLevel) ? (s as ThinkingLevel) : 'off';
+	return ALL_THINKING.includes(s as ThinkingLevel) ? (s as ThinkingLevel) : 'high';
 }
 
 export function coerceThinkingByModelId(raw: unknown): Record<string, ThinkingLevel> {
@@ -29,6 +30,18 @@ export function coerceThinkingByModelId(raw: unknown): Record<string, ThinkingLe
 	const out: Record<string, ThinkingLevel> = {};
 	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
 		out[k] = coerceThinkingLevel(v);
+	}
+	return out;
+}
+
+/** 收窄"更大上下文"开关表：仅字面 true 视为开启，其余回退关闭 */
+export function coerceOnOffByModelId(raw: unknown): Record<string, boolean> {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return {};
+	}
+	const out: Record<string, boolean> = {};
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		out[k] = v === true;
 	}
 	return out;
 }
@@ -220,6 +233,14 @@ type ChatStreamPayloadCore =
 			type: 'team_preflight_review';
 			verdict: 'ok' | 'needs_clarification';
 			summary: string;
+	  }
+	| {
+			threadId: string;
+			type: 'team_error';
+			/** 错误来源（lead 规划 / 专家生成） */
+			scope: 'lead' | 'expert';
+			/** 用户可读的错误原因（如模型未配置） */
+			message: string;
 	  }
 	| {
 			threadId: string;

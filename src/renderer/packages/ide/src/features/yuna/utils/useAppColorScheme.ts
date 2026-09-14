@@ -27,8 +27,8 @@ function applyThemeTransitionOrigin(origin?: ThemeTransitionOrigin | null): void
 }
 
 /**
- * ?? View Transitions ???????????????
- * Monaco ??? `theme` prop ???????? effectiveScheme ????????
+ * 主题切换动画控制：仅用户主动切换（带触发原点）且未开启减弱动效时启用 View Transitions；
+ * Monaco 等组件的 `theme` prop 由订阅方依据 effectiveScheme 自行更新，无需在此处理
  */
 function shouldAnimateThemeSwitch(origin?: ThemeTransitionOrigin | null): boolean {
 	if (!origin) {

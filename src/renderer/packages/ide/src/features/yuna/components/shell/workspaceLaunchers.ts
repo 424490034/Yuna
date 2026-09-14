@@ -1,13 +1,14 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
 import type { TFunction } from '../../i18n';
 
-export type WorkspaceLauncherTool = 'vscode' | 'cursor' | 'antigravity' | 'explorer' | 'terminal';
+export type WorkspaceLauncherTool = 'vscode' | 'cursor' | 'trae' | 'antigravity' | 'explorer' | 'terminal';
 
 export const DEFAULT_WORKSPACE_LAUNCHER: WorkspaceLauncherTool = 'vscode';
 export const AGENT_WORKSPACE_LAUNCHER_STORAGE_KEY = 'yuna:agent-workspace-launcher-v1';
 export const WORKSPACE_LAUNCHER_ORDER: readonly WorkspaceLauncherTool[] = [
 	'vscode',
 	'cursor',
+	'trae',
 	'antigravity',
 	'explorer',
 	'terminal',
@@ -17,6 +18,7 @@ export function isWorkspaceLauncherTool(value: unknown): value is WorkspaceLaunc
 	return (
 		value === 'vscode' ||
 		value === 'cursor' ||
+		value === 'trae' ||
 		value === 'antigravity' ||
 		value === 'explorer' ||
 		value === 'terminal'
@@ -52,6 +54,8 @@ export function workspaceLauncherLabel(t: TFunction, tool: WorkspaceLauncherTool
 			return t('app.workspaceLauncher.vscode');
 		case 'cursor':
 			return t('app.workspaceLauncher.cursor');
+		case 'trae':
+			return t('app.workspaceLauncher.trae');
 		case 'antigravity':
 			return t('app.workspaceLauncher.antigravity');
 		case 'explorer':

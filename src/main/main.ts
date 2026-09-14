@@ -102,6 +102,10 @@ import { processErrorListen } from './utils/logger';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
 import { openIdeWin } from './utils/routerWin/ide/win';
+import {
+  clearYunaQuitInProgress,
+  isYunaQuitInProgress,
+} from './utils/routerWin/ide/yunaQuitState';
 import { ClipboardManager } from './utils/clipboard/ClipboardManager';
 import {
   flushQuickStartPending,
@@ -730,7 +734,7 @@ const createIdeDebugSession = async () => {
 
   Store.initRenderer();
 
-  // IDE 窗口关闭时释放 Express 端口（随后 window-all-closed 触发 app.quit 退出应用）
+  // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {
     if (closeExpress) closeExpress();
   });
@@ -880,6 +884,15 @@ app.on('window-all-closed', () => {
   // Respect the OSX convention of having the application in memory even
   // after all windows have been closed
   if ((process as unknown as NodeJS.Process).platform !== 'darwin') {
+    // info IDE 菜单"退出"仅关闭 IDE 体系窗口：平台主窗口已销毁而最后一批窗口为 IDE 窗口时，
+    // 保持应用驻留（托盘常在）而非连带退出整个 Yuna；消费后立即清除避免影响后续自然退出
+    if (isYunaQuitInProgress()) {
+      clearYunaQuitInProgress();
+      // info IDE 专属调试会话无平台托盘，豁免驻留以维持 pnpm start:debug:ide 自动化自然结束
+      if (!isIdeOnlyDebugMode()) {
+        return;
+      }
+    }
     destroyTray();
     VideoInfoCacheModel.clearAllTimeoutData();
     app.quit();

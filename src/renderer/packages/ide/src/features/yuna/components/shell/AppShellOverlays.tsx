@@ -4,6 +4,7 @@ import {
 	lazy,
 	memo,
 	useCallback,
+	useRef,
 	type ComponentProps,
 	type Dispatch,
 	type RefObject,
@@ -152,6 +153,8 @@ export type AppShellOverlaysProps = {
 	handleOpenSettingsModels: () => void;
 	thinkingByModelId: Record<string, ThinkingLevel>;
 	setThinkingByModelId: Dispatch<SetStateAction<Record<string, ThinkingLevel>>>;
+	maxContextByModelId: Record<string, boolean>;
+	setMaxContextByModelId: Dispatch<SetStateAction<Record<string, boolean>>>;
 	atMenuOpen: boolean;
 	atMenuItems: AtMenuItem[];
 	atMenuFileSearchLoading?: boolean;
@@ -255,6 +258,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	handleOpenSettingsModels,
 	thinkingByModelId,
 	setThinkingByModelId,
+	maxContextByModelId,
+	setMaxContextByModelId,
 	atMenuOpen,
 	atMenuItems,
 	atMenuFileSearchLoading = false,
@@ -290,6 +295,12 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	composerAttachErr,
 	onSubAgentToastClick,
 }: AppShellOverlaysProps) {
+	/** 思考档位最新全表 ref（写入整表落盘用；invoke 须在 setState updater 外执行） */
+	const thinkingByModelIdRef = useRef(thinkingByModelId);
+	thinkingByModelIdRef.current = thinkingByModelId;
+	/** 更大上下文开关最新全表 ref（语义同上） */
+	const maxContextByModelIdRef = useRef(maxContextByModelId);
+	maxContextByModelIdRef.current = maxContextByModelId;
 	return (
 		<>
 			{activeWorkspaceMenuItem && workspaceMenuPosition ? (
@@ -450,17 +461,27 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onSelectCatalogModel={(item) => onPickCatalogModel(item)}
 				onNavigateToSettings={handleOpenSettingsModels}
 				onAddModels={handleOpenSettingsModels}
-				// info 缺省 off 对齐主进程 IDE_THINKING_DEFAULT_LEVEL（未配置不默认开思考）
-				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'off'}
+				// info 缺省 high：未配置的模型默认开启思考且强度为高，与主进程 IDE_THINKING_DEFAULT_LEVEL 一致
+				getThinkingLevel={(id) => thinkingByModelId[id] ?? 'high'}
 				onThinkingLevelChange={(modelId, v) => {
-					// info settingsRpc 的 merge 为一级合并，thinkingByModelId 必须整表写入（增量单条会覆盖其余模型档位）
-					setThinkingByModelId((prev) => {
-						const next = { ...prev, [modelId]: v };
-						if (shell) {
-							void shell.invoke('settings:set', { models: { thinkingByModelId: next } });
-						}
-						return next;
-					});
+					// info 整表写入（settingsRpc merge 为一级合并，增量单条会覆盖其余模型档位）；
+					// info invoke 放在 updater 外：updater 须为纯函数（StrictMode 双调用会重复触发写入）
+					const next = { ...thinkingByModelIdRef.current, [modelId]: v };
+					thinkingByModelIdRef.current = next;
+					setThinkingByModelId(next);
+					if (shell) {
+						void shell.invoke('settings:set', { models: { thinkingByModelId: next } });
+					}
+				}}
+				// info 更大上下文开关缺省关闭；整表写入语义同思考档位
+				getMaxContext={(id) => maxContextByModelId[id] === true}
+				onMaxContextChange={(modelId, on) => {
+					const next = { ...maxContextByModelIdRef.current, [modelId]: on };
+					maxContextByModelIdRef.current = next;
+					setMaxContextByModelId(next);
+					if (shell) {
+						void shell.invoke('settings:set', { models: { maxContextByModelId: next } });
+					}
 				}}
 			/>
 

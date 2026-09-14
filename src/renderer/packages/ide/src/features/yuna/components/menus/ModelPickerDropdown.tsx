@@ -51,6 +51,10 @@ type Props = {
 	/** 按选择器 id（`auto` 或模型条目 id）读取/写入思考档位 */
 	getThinkingLevel: (modelId: string) => ThinkingLevel;
 	onThinkingLevelChange: (modelId: string, level: ThinkingLevel) => void;
+	/** 按模型条目 id 读取"更大上下文"开关 */
+	getMaxContext: (modelId: string) => boolean;
+	/** 切换"更大上下文"开关（per-model 整表持久化由父组件处理） */
+	onMaxContextChange: (modelId: string, on: boolean) => void;
 };
 
 type MenuLayout = ClampedPopoverLayout & { minWidth: number; listMinW: number };
@@ -68,6 +72,8 @@ export function ModelPickerDropdown({
 	onAddModels,
 	getThinkingLevel,
 	onThinkingLevelChange,
+	getMaxContext,
+	onMaxContextChange,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -90,6 +96,8 @@ export function ModelPickerDropdown({
 	const panelModelId = optsOpen ? (optsModelId ?? selectedId) : selectedId;
 	const thinkingLevel = getThinkingLevel(panelModelId);
 	const thinkingOn = thinkingLevel !== 'off';
+	/** 更大上下文开关（per-model，缺省关闭） */
+	const maxContextOn = getMaxContext(panelModelId);
 
 	useEffect(() => {
 		if (open) {
@@ -205,7 +213,8 @@ export function ModelPickerDropdown({
 	const setThinkingToggle = (modelId: string, on: boolean) => {
 		const cur = getThinkingLevel(modelId);
 		if (on) {
-			onThinkingLevelChange(modelId, cur === 'off' ? 'medium' : cur);
+			// info off → on 恢复为缺省高强度（与全局缺省一致），已配置档位保持原值
+			onThinkingLevelChange(modelId, cur === 'off' ? 'high' : cur);
 		} else {
 			onThinkingLevelChange(modelId, 'off');
 		}
@@ -384,28 +393,37 @@ export function ModelPickerDropdown({
 							</div>
 
 							<div className="ref-model-opts-section">{t('thinking.section.effort')}</div>
-							<div className={`ref-model-opts-effort ${!thinkingOn ? 'is-disabled' : ''}`}>
+							<div className={`ref-model-opts-effort-tags ${!thinkingOn ? 'is-disabled' : ''}`}>
 								{THINKING_EFFORT_IDS.map((id) => {
 									const active = thinkingOn && thinkingLevel === id;
 									return (
 										<button
 											key={id}
 											type="button"
-											className={`ref-model-opts-effort-row ${active ? 'is-active' : ''}`}
+											className={`ref-model-opts-effort-tag ${active ? 'is-active' : ''}`}
 											disabled={!thinkingOn}
 											onClick={() => onThinkingLevelChange(panelModelId, id)}
 										>
-											<span>{t(`thinking.effort.${id}`)}</span>
-											{active ? (
-												<span className="ref-model-opts-effort-check" aria-hidden>
-													<IconCheck />
-												</span>
-											) : (
-												<span className="ref-model-opts-effort-check-placeholder" aria-hidden />
-											)}
+											{t(`thinking.effort.${id}`)}
 										</button>
 									);
 								})}
+							</div>
+
+							<div className="ref-model-opts-maxctx">
+								<div className="ref-model-opts-maxctx-row">
+									<span className="ref-model-opts-maxctx-label">{t('modelPicker.maxContextTitle')}</span>
+									<button
+										type="button"
+										className={`ref-model-opts-switch ${maxContextOn ? 'is-on' : ''}`}
+										role="switch"
+										aria-checked={maxContextOn}
+										onClick={() => onMaxContextChange(panelModelId, !maxContextOn)}
+									>
+										<span className="ref-model-opts-switch-knob" />
+									</button>
+								</div>
+								<p className="ref-model-opts-maxctx-desc">{t('modelPicker.maxContextDesc')}</p>
 							</div>
 
 							<button

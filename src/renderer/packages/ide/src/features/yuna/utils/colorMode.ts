@@ -1,5 +1,5 @@
 import { readLocal, writeLocal } from './localStore';
-/** ???? `ShellColorMode` ??????????? main-src ??? */
+/** 应用配色模式与生效配色方案类型定义 */
 export type AppColorMode = 'light' | 'dark' | 'system';
 export type EffectiveColorScheme = 'light' | 'dark';
 export type ThemeTransitionOrigin = { x: number; y: number };
@@ -58,7 +58,7 @@ export function getVoidMonacoTheme(effective: EffectiveColorScheme): 'void-light
 	return effective === 'light' ? 'void-light' : 'void-dark';
 }
 
-/** Agent ????????????? DOM */
+/** 依据当前 DOM 生效配色推导 Monaco 主题 */
 export function getVoidMonacoThemeFromDom(): 'void-light' | 'void-dark' {
 	return getVoidMonacoTheme(readDomColorScheme());
 }

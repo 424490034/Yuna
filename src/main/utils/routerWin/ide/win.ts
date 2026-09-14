@@ -1,8 +1,9 @@
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, nativeTheme } from 'electron';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
-import { IpcMainKey } from '../../../consts';
+import { IpcMainKey, StoreStorageKey } from '../../../consts';
+import { settingsStore } from '../../nodeServer/server/ideAsync/settingsRpc';
 import {
   attachPreventUnloadConfirm,
   registerYunaHostWindow,
@@ -28,6 +29,48 @@ const IDE_WIN_MIN_WIDTH = 900;
 const IDE_WIN_MIN_HEIGHT = 600;
 const IDE_WIN_MAX_WIDTH = 10000;
 const IDE_WIN_MAX_HEIGHT = 10000;
+
+/** 窗口初始配色方案 */
+type IdeWindowScheme = 'light' | 'dark';
+
+/** 窗口初始背景色（对齐渲染层主题画布色，避免首帧闪暗/闪白） */
+const IDE_WINDOW_BACKGROUND: Record<IdeWindowScheme, string> = {
+  light: '#e8edf5',
+  dark: '#11171c',
+};
+
+/** 读取持久化设置中的 UI 外观域（未保存过时为空对象） */
+const readIdeUiSettings = (): Record<string, unknown> => {
+  try {
+    const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+      | { ui?: Record<string, unknown> }
+      | undefined;
+    return stored?.ui ?? {};
+  } catch {
+    return {};
+  }
+};
+
+/** 读取设置中的配色模式（非法值回落 system） */
+const readIdeColorMode = (ui: Record<string, unknown>): 'light' | 'dark' | 'system' => {
+  const raw = ui.colorMode;
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+};
+
+/** 解析窗口初始配色方案（system 跟随系统深浅色） */
+const resolveIdeWindowScheme = (colorMode: 'light' | 'dark' | 'system'): IdeWindowScheme => {
+  if (colorMode === 'light' || colorMode === 'dark') {
+    return colorMode;
+  }
+  return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+};
+
+/** 序列化初始主题参数（渲染层 readInitialWindowThemeSnapshot 按 search 段解析） */
+const serializeIdeWindowTheme = (
+  colorMode: 'light' | 'dark' | 'system',
+  scheme: IdeWindowScheme,
+  ui: Record<string, unknown>,
+): string => JSON.stringify({ colorMode, scheme, ui });
 
 /** IDE 窗口实例集合 */
 const ideWins = new Set<BrowserWindow>();
@@ -70,6 +113,10 @@ const createIdeUrl = (params?: IdeOpenWindowParams): string => {
 
 /** 创建 IDE 窗口 */
 function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
+  // info 依据持久化设置解析初始主题，首帧即正确深浅色（欢迎页不再闪暗色）
+  const uiSettings = readIdeUiSettings();
+  const colorMode = readIdeColorMode(uiSettings);
+  const scheme = resolveIdeWindowScheme(colorMode);
   const ideWin = new BrowserWindow({
     title: 'Yuna IDE',
     icon: ideIconPath,
@@ -81,7 +128,7 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
     frame: false,
     resizable: true,
     movable: true,
-    backgroundColor: '#1e1f22',
+    backgroundColor: IDE_WINDOW_BACKGROUND[scheme],
     webPreferences: {
       webSecurity: true,
       devTools: true,
@@ -101,6 +148,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   attachPreventUnloadConfirm(ideWin);
   const url = new URL(createIdeUrl(params));
   url.searchParams.set('yunaWinId', yunaWinId);
+  // info 携带初始主题快照，渲染层首帧按此应用配色与外观字段
+  url.searchParams.set('initialWindowTheme', serializeIdeWindowTheme(colorMode, scheme, uiSettings));
   ideWin.loadURL(url.toString());
   ideWin.once('ready-to-show', () => {
     ideWin.show();

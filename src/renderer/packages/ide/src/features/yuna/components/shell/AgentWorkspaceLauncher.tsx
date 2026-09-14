@@ -38,6 +38,15 @@ function IconCursorApp({ className }: { className?: string }) {
 	);
 }
 
+function IconTraeApp({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+			<path d="M12 3 21.4 21h-5L12 13.1 7.6 21h-5L12 3Z" fill="currentColor" />
+			<path d="M12 16.4 14.1 20.4H9.9L12 16.4Z" fill="currentColor" opacity="0.45" />
+		</svg>
+	);
+}
+
 function IconAntigravityApp({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -73,6 +82,8 @@ function vectorIconForTool(tool: WorkspaceLauncherTool) {
 	switch (tool) {
 		case 'cursor':
 			return IconCursorApp;
+		case 'trae':
+			return IconTraeApp;
 		case 'antigravity':
 			return IconAntigravityApp;
 		case 'explorer':

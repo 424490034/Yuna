@@ -13,6 +13,26 @@ import {
 export const INITIAL_WINDOW_THEME_QUERY_PARAM = 'initialWindowTheme';
 export const INITIAL_WINDOW_THEME_STORAGE_KEY = 'yuna:initial-window-theme-v1';
 
+/**
+ * 读取当前窗口查询串：兼容 search 段（Electron 独立窗口）与
+ * hash 段（HashRouter 场景 ide.html#/yuna?x=1）
+ */
+export function readWindowThemeSearchString(): string {
+	try {
+		if (typeof window === 'undefined') {
+			return '';
+		}
+		if (window.location.search) {
+			return window.location.search;
+		}
+		const hash = window.location.hash || '';
+		const queryIdx = hash.indexOf('?');
+		return queryIdx >= 0 ? hash.slice(queryIdx + 1) : '';
+	} catch {
+		return '';
+	}
+}
+
 type InitialWindowThemePayload = {
 	colorMode?: unknown;
 	scheme?: unknown;
