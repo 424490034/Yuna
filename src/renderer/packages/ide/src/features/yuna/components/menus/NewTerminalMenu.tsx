@@ -58,10 +58,11 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal, anc
 		};
 	}, [anchorEl]);
 
-	// 点击菜单外部或 Escape 时关闭菜单
+	// 点击菜单外部或 Escape 时关闭菜单；锚点（+按钮）点击豁免，交由宿主 toggle 正常切换
 	useEffect(() => {
 		const handlePointerDown = (event: MouseEvent) => {
-			if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+			const target = event.target as Node;
+			if (rootRef.current && !rootRef.current.contains(target) && !(anchorEl && anchorEl.contains(target))) {
 				onClose();
 			}
 		};
@@ -76,7 +77,7 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal, anc
 			document.removeEventListener('mousedown', handlePointerDown);
 			document.removeEventListener('keydown', handleKeyDown);
 		};
-	}, [onClose]);
+	}, [onClose, anchorEl]);
 
 	return createPortal(
 		<div
@@ -88,8 +89,12 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal, anc
 				position: 'fixed',
 				top: pos?.top ?? -9999,
 				left: pos?.left ?? -9999,
-				// info 对齐 portal 级下拉约定（~20001+），盖过聊天面板等层叠上下文
-				zIndex: 20100,
+				// info 双保险：收缩适应内容宽度，防任何全局规则把菜单拉成全屏宽
+				width: 'fit-content',
+				// info 对齐 Async 顶层菜单下拉约定（.ref-menu-dropdown z-index 30000）：
+				// 编辑器右栏聊天区存在同层 20100 的内联提升元素，20001 级输入区浮层约定压不过，
+				// 顶层操作下拉必须使用菜单级 30000（勿内联覆盖为更低值）
+				zIndex: 30000,
 				visibility: pos ? 'visible' : 'hidden',
 			}}
 		>
@@ -116,6 +121,8 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal, anc
 				<span>{t('app.menuNewMiseTerminal')}</span>
 			</button>
 		</div>,
-		document.body,
+		// info 禁止直接挂 document.body：Main.style.ts 的 `body > div { width: 100vw; height: 100vh }`
+		// 会把 body 直子节点强制全屏（曾导致本菜单覆盖整个软件屏幕）；挂 #root 内脱离该规则命中
+		document.getElementById('root') ?? document.body,
 	);
 }

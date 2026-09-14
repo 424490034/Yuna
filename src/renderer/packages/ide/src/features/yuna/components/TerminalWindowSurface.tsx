@@ -941,31 +941,9 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const [menuOpen, setMenuOpen] = useState(false);
 	// 新建终端下拉菜单开关（+ 按钮触发：常规 / mise）
 	const [newTerminalMenuOpen, setNewTerminalMenuOpen] = useState(false);
-	// 菜单锚点引用：定位 + 点击外部关闭判定
+	// 菜单锚点引用（仅定位用；点击外部关闭/Escape 由 NewTerminalMenu 内部监听统一处理，
+	// 不得挂 wrap.contains 判定——菜单经 portal 渲染在包裹外，会被误判外部点击并在 mousedown 阶段抢先卸载，吞掉菜单项 click）
 	const newTerminalMenuWrapRef = useRef<HTMLDivElement | null>(null);
-
-	// 点击菜单外部或 Escape 时关闭新建终端菜单
-	useEffect(() => {
-		if (!newTerminalMenuOpen) {
-			return;
-		}
-		const handlePointerDown = (event: MouseEvent) => {
-			if (newTerminalMenuWrapRef.current && !newTerminalMenuWrapRef.current.contains(event.target as Node)) {
-				setNewTerminalMenuOpen(false);
-			}
-		};
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				setNewTerminalMenuOpen(false);
-			}
-		};
-		document.addEventListener('mousedown', handlePointerDown);
-		document.addEventListener('keydown', handleKeyDown);
-		return () => {
-			document.removeEventListener('mousedown', handlePointerDown);
-			document.removeEventListener('keydown', handleKeyDown);
-		};
-	}, [newTerminalMenuOpen]);
 	const [contextMenu, setContextMenu] = useState<TerminalContextMenuState | null>(null);
 	const [tabHeaderContextMenu, setTabHeaderContextMenu] = useState<TabHeaderContextMenuState | null>(null);
 	// 标签重命名弹窗目标：null 表示弹窗隐藏

@@ -171,31 +171,9 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	const lspMonacoRef = useRef<typeof import('monaco-editor') | null>(null);
 	// 新建终端下拉菜单开关状态
 	const [terminalMenuOpen, setTerminalMenuOpen] = useState(false);
-	// 「+」按钮外层包裹引用（弹出菜单定位锚点 + 点击外部关闭判定）
+	// 「+」按钮外层包裹引用（仅作弹出菜单定位锚点；点击外部关闭/Escape 由 NewTerminalMenu 内部监听统一处理，
+	// 此处不得再挂 wrap.contains 判定——菜单经 portal 渲染在包裹外，会被误判外部点击并在 mousedown 阶段抢先卸载，吞掉菜单项 click）
 	const terminalMenuWrapRef = useRef<HTMLDivElement | null>(null);
-
-	// 点击菜单外部或 Escape 时关闭新建终端菜单
-	useEffect(() => {
-		if (!terminalMenuOpen) {
-			return;
-		}
-		const handlePointerDown = (event: MouseEvent) => {
-			if (terminalMenuWrapRef.current && !terminalMenuWrapRef.current.contains(event.target as Node)) {
-				setTerminalMenuOpen(false);
-			}
-		};
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				setTerminalMenuOpen(false);
-			}
-		};
-		document.addEventListener('mousedown', handlePointerDown);
-		document.addEventListener('keydown', handleKeyDown);
-		return () => {
-			document.removeEventListener('mousedown', handlePointerDown);
-			document.removeEventListener('keydown', handleKeyDown);
-		};
-	}, [terminalMenuOpen]);
 
 	// 包装编辑器挂载回调：登记编辑器/Monaco 引用并注册主进程 LSP 桥（桥内部幂等，重复注册先清理旧注册）
 	const handleMonacoMount = useCallback(
