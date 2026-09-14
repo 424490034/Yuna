@@ -1370,6 +1370,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		document.addEventListener('pointerup', onPointerUp);
 	}, [splitLayout.enabled, splitLayout.orientation]);
 
+	// 窗口挂载：拉取会话列表（孤儿会话已由主进程在窗口销毁时回收）
 	useEffect(() => {
 		void refreshList();
 	}, [refreshList]);
@@ -1962,6 +1963,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 							</button>
 							{newTerminalMenuOpen ? (
 								<NewTerminalMenu
+									anchorEl={newTerminalMenuWrapRef.current}
 									onClose={() => setNewTerminalMenuOpen(false)}
 									onNewTerminal={() => void createSession()}
 									onNewMiseTerminal={() => void createSession(undefined, { mise: true })}

@@ -22,6 +22,7 @@ import {
 import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
+import { getSoftwareInfo } from '../../utils/getAppToolPath';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
 import {
@@ -530,10 +531,25 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true };
     }
 
-    // info 最近工作区列表
+    // info 最近工作区列表（逐项存在性过滤：已删除/不可达目录不再返回并同步修剪持久化列表，
+    // info 对齐 Async 逐项 fs.existsSync 语义）
     case 'workspace:listRecents': {
       const snapshot = readSnapshot();
-      return { ok: true, paths: snapshot.recents };
+      const checks = await Promise.all(
+        snapshot.recents.map(async (p) => {
+          try {
+            return (await fs.stat(p)).isDirectory() ? p : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const paths = checks.filter((p): p is string => Boolean(p));
+      if (paths.length !== snapshot.recents.length) {
+        snapshot.recents = paths;
+        writeSnapshot(snapshot);
+      }
+      return { ok: true, paths };
     }
 
     // info 移除最近列表项
@@ -963,6 +979,24 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           return (await launchExternalTerminal(root))
             ? { ok: true }
             : { ok: false, code: 'tool-unavailable' };
+        }
+        // info Trae 打开工作区：对齐平台 project 功能 openTraeOrder——优先已安装 exe，回退 PATH 内 trae CLI
+        if (tool === 'trae') {
+          const traeInfo = getSoftwareInfo('trae');
+          if (traeInfo?.exePath && nodeFsExistsSync(traeInfo.exePath)) {
+            spawnDetached(traeInfo.exePath, [targetPath ?? root], root);
+            return { ok: true };
+          }
+          if (await commandExists('trae')) {
+            const traeTarget = targetPath ?? root;
+            const traeArg =
+              targetPath && typeof revealLine === 'number' && revealLine > 0
+                ? `${traeTarget}:${Math.floor(revealLine)}`
+                : traeTarget;
+            spawnDetached('trae', ['-n', traeArg], root);
+            return { ok: true };
+          }
+          return { ok: false, code: 'tool-unavailable' };
         }
         const candidates = EDITOR_CLI_CANDIDATES[tool];
         if (!candidates) {

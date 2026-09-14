@@ -2306,9 +2306,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div className="ref-editor-chat-body">
 						{!hasConversation ? (
 							<>
-								{editorRailHeroComposer}
+								{/* info 空状态贴底布局：上下文条居顶充当欢迎位，弹簧居中吸走剩余空间，hero 输入栏沉底（对齐主流 AI 聊天面板与有会话态） */}
 								{editorContextStrip}
 								<div className="ref-editor-rail-message-spring" aria-hidden />
+								{editorRailHeroComposer}
 							</>
 						) : (
 							<>

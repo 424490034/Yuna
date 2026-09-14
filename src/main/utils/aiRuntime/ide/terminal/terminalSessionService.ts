@@ -16,6 +16,7 @@ import * as pty from '@lydell/node-pty';
 import { readdirSync } from 'node:fs';
 import { getBinaryEnv, getMiseShimsDir } from '../../../binary/binaryEnv';
 import { appendTerminalAuthPromptTail, detectTerminalAuthPrompt, type TerminalSessionAuthPromptKind } from './terminalAuthPrompt';
+import { selectOrphanTerminalSessionIds } from './terminalSessionReapCore';
 
 // 是否为 Windows 平台（进程启动后不会变化，模块加载时求值一次）
 const IS_WINDOWS = os.platform() === 'win32';
@@ -189,14 +190,37 @@ function resolveShell(requested?: string): { shell: string; args: string[] } {
 	return { shell, args };
 }
 
-// 同步探测系统可用的 PowerShell，返回可执行名或 null
+// 同步探测系统可用的 PowerShell，返回可执行名或绝对路径；两者皆不可用时返回 null
 function findPowerShellSync(): string | null {
 	try {
-		return execFileSyncPowerShellProbe('pwsh.exe') ? 'pwsh.exe' : execFileSyncPowerShellProbe('powershell.exe') ? 'powershell.exe' : null;
+		if (execFileSyncPowerShellProbe('pwsh.exe')) {
+			return 'pwsh.exe';
+		}
+		if (execFileSyncPowerShellProbe('powershell.exe')) {
+			return 'powershell.exe';
+		}
 	} catch {
-		return null;
+		// 探测异常继续走绝对路径兜底
 	}
+	// info PATH 异常/进程冷启动导致 spawn 探测失败的兜底：Windows PowerShell v5.1 系统内置、
+	// pwsh 7 为常见安装位置；命中避免回落 cmd.exe（无 ls 等常用命令，用户侧表现为"命令不识别"）
+	for (const candidate of WINDOWS_POWERSHELL_FALLBACK_PATHS) {
+		try {
+			if (existsSync(candidate)) {
+				return candidate;
+			}
+		} catch {
+			// 单个候选路径异常不影响其余候选
+		}
+	}
+	return null;
 }
+
+// info Windows PowerShell 绝对路径兜底候选（pwsh 7 常见安装位 + 系统内置 v5.1）
+const WINDOWS_POWERSHELL_FALLBACK_PATHS = [
+	'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+	'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+];
 
 // 以执行 `-Version` 的方式探测 PowerShell 是否可用
 function execFileSyncPowerShellProbe(command: string): boolean {
@@ -388,6 +412,21 @@ export function killTerminalSession(id: string): boolean {
 	sessions.delete(id);
 	broadcastListChanged();
 	return true;
+}
+
+// 清理无任何存活窗口订阅的孤儿会话，返回清理数量
+// info yuna 窗口销毁时调用：该窗口生命周期的会话已无订阅者，及时回收，避免重开窗口时残留旧终端标签与输出
+export function reapIdleTerminalSessions(): number {
+	// 组装判定视图，孤儿筛选逻辑由 reapCore 纯函数承担
+	const views = [...sessions.values()].map((s) => ({ id: s.id, subscribers: s.subscribers }));
+	const orphanIds = selectOrphanTerminalSessionIds(views);
+	let killed = 0;
+	for (const id of orphanIds) {
+		if (killTerminalSession(id)) {
+			killed += 1;
+		}
+	}
+	return killed;
 }
 
 // 列出全部会话信息

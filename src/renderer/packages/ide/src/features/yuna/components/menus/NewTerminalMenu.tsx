@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 
 type NewTerminalMenuProps = {
@@ -8,16 +9,54 @@ type NewTerminalMenuProps = {
 	onNewTerminal: () => void;
 	/** 新建 mise 终端（注入 CodeCli 工具环境） */
 	onNewMiseTerminal: () => void;
+	/** 锚点元素（「+」按钮包装节点）：portal 后按其矩形计算 fixed 定位 */
+	anchorEl?: HTMLElement | null;
 };
 
 /**
  * 新建终端下拉操作框：复刻顶部文件菜单的 ref-menu-dropdown 结构，
  * 由「+」按钮触发展开，提供「新建终端 / 新建 mise 终端」两个入口。
+ * 经 portal 挂载到 document.body：终端面板的 overflow:hidden 祖先会裁剪内联下拉，
+ * 且右侧聊天栏层叠上下文会压过中间列内部 z-index，内联渲染会被聊天面板遮挡。
  */
-export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal }: NewTerminalMenuProps) {
+export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal, anchorEl }: NewTerminalMenuProps) {
 	const { t } = useI18n();
 	// 菜单根节点引用：点击外部关闭的判定锚点
 	const rootRef = useRef<HTMLDivElement | null>(null);
+	// info portal 后脱离锚点容器，按锚点矩形计算 fixed 坐标（右/下缘溢出时向内翻转）
+	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+	// 依据锚点矩形计算 fixed 坐标（窗口尺寸/滚动变化时重算）
+	useLayoutEffect(() => {
+		if (!anchorEl) {
+			setPos(null);
+			return;
+		}
+		const compute = () => {
+			const rect = anchorEl.getBoundingClientRect();
+			const menu = rootRef.current;
+			const menuW = menu?.offsetWidth ?? 176;
+			const menuH = menu?.offsetHeight ?? 96;
+			const margin = 8;
+			let left = rect.left;
+			if (left + menuW > window.innerWidth - margin) {
+				left = Math.max(margin, rect.right - menuW);
+			}
+			let top = rect.bottom + 6;
+			if (top + menuH > window.innerHeight - margin) {
+				top = Math.max(margin, rect.top - menuH - 6);
+			}
+			setPos({ top, left });
+		};
+		compute();
+		const onWin = () => compute();
+		window.addEventListener('resize', onWin);
+		window.addEventListener('scroll', onWin, true);
+		return () => {
+			window.removeEventListener('resize', onWin);
+			window.removeEventListener('scroll', onWin, true);
+		};
+	}, [anchorEl]);
 
 	// 点击菜单外部或 Escape 时关闭菜单
 	useEffect(() => {
@@ -39,8 +78,21 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal }: N
 		};
 	}, [onClose]);
 
-	return (
-		<div className="ref-menu-dropdown" role="menu" aria-label={t('app.newTerminalMenuAria')} ref={rootRef}>
+	return createPortal(
+		<div
+			className="ref-menu-dropdown"
+			role="menu"
+			aria-label={t('app.newTerminalMenuAria')}
+			ref={rootRef}
+			style={{
+				position: 'fixed',
+				top: pos?.top ?? -9999,
+				left: pos?.left ?? -9999,
+				// info 对齐 portal 级下拉约定（~20001+），盖过聊天面板等层叠上下文
+				zIndex: 20100,
+				visibility: pos ? 'visible' : 'hidden',
+			}}
+		>
 			<button
 				type="button"
 				role="menuitem"
@@ -63,6 +115,7 @@ export function NewTerminalMenu({ onClose, onNewTerminal, onNewMiseTerminal }: N
 			>
 				<span>{t('app.menuNewMiseTerminal')}</span>
 			</button>
-		</div>
+		</div>,
+		document.body,
 	);
 }

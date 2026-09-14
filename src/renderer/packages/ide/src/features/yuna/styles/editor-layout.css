@@ -1,4 +1,4 @@
-﻿/* ??? Editor Layout Mode ??? */
+/* 编辑器布局模式样式 */
 
 /* In editor layout, the center becomes the code editor and top-level grid stays the same */
 
@@ -1849,7 +1849,7 @@
 }
 
 .ref-capsule--editor-rail-hero {
-	margin: 12px 16px 0;
+	margin: 12px 16px 12px;
 	flex-shrink: 0;
 }
 

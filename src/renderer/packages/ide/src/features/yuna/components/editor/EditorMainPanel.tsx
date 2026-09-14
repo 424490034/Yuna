@@ -570,6 +570,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 								</button>
 								{terminalMenuOpen ? (
 									<NewTerminalMenu
+										anchorEl={terminalMenuWrapRef.current}
 										onClose={() => setTerminalMenuOpen(false)}
 										onNewTerminal={appendEditorTerminal}
 										onNewMiseTerminal={onNewMiseTerminal}

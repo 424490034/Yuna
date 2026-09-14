@@ -735,22 +735,34 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	const fileMenuOpenFile = useCallback(async () => {
 		if (!shell || !workspace) {
+			// info 无工作区时选择文件无从谈起：引导先打开工作区（对齐打开文件夹的可见反馈）
+			setWorkspacePickerOpen(true);
 			return;
 		}
-		const r = (await shell.invoke('fs:pickOpenFile')) as { ok?: boolean; relPath?: string };
+		const r = (await shell.invoke('fs:pickOpenFile')) as { ok?: boolean; canceled?: boolean; relPath?: string };
 		if (r?.ok && r.relPath) {
 			await openFileInTab(r.relPath);
+			return;
 		}
-	}, [shell, workspace, openFileInTab]);
+		// info 非 用户取消 的失败不再静默：回退打开工作区选择器给出可见反馈（选择器自带错误提示）
+		if (r?.canceled !== true) {
+			setWorkspacePickerOpen(true);
+		}
+	}, [shell, workspace, openFileInTab, setWorkspacePickerOpen]);
 
 	const fileMenuOpenFolder = useCallback(async () => {
 		if (!shell) {
 			setWorkspacePickerOpen(true);
 			return;
 		}
-		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; path?: string };
+		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; canceled?: boolean; path?: string };
 		if (r?.ok && r.path) {
 			await applyWorkspacePath(r.path);
+			return;
+		}
+		// info 非 用户取消 的失败不再静默：回退打开应用内工作区选择器（可见反馈 + 可重试）
+		if (r?.canceled !== true) {
+			setWorkspacePickerOpen(true);
 		}
 	}, [shell, applyWorkspacePath, setWorkspacePickerOpen]);
 
