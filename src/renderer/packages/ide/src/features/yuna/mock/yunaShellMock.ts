@@ -73,6 +73,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:markPlanExecuted',
   'chat:send',
   'chat:abort',
+  'chat:pendingInteractions',
   'chat:editResend',
   'agent:getSession',
   'agent:hasSnapshots',
@@ -1683,6 +1684,9 @@ const invokeHandler = async (
     case channel === 'plan:toolQuestionRespond':
       // info 平台环境不会到达（转发集合优先）；浏览器 E2E 保持 mock 成功
       return { ok: true };
+    case channel === 'chat:pendingInteractions':
+      // info 浏览器 mock 模式无挂起交互门：返回空集（平台环境已走真实 RPC 不会到达此处）
+      return { ok: true, items: [] };
     case channel === 'agent:keepLastTurn':
     case channel === 'agent:keepFile':
     case channel === 'agent:sendInput':
@@ -1797,7 +1801,7 @@ const invokeHandler = async (
     case channel === 'shell:revealAbsolutePath':
       return { ok: false, error: 'mock 环境不支持系统调用' };
     case channel === 'app:quit': {
-      // info 平台环境：经窗口管理路由退出宿主应用；浏览器模式假成功无害
+      // info 平台环境：经窗口管理路由关闭全部 IDE 窗口（不退出平台宿主）；浏览器模式假成功无害
       if (getPlatformElectron()) {
         const result = await postNodeServer('/yuna/window/manage', {
           action: 'quit',

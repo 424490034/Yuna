@@ -40,6 +40,7 @@ import {
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
+import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
@@ -980,7 +981,7 @@ async function compactHistoryForModelSend(
 /** 按字符预算压缩历史：超限时丢弃最旧消息（保留最近 N 条），并注入压缩摘要标记 */
 
 /** IDE 设置快照中 LLM Provider 形状（与渲染层 UserLlmProvider 对齐） */
-interface IdeLlmProviderSnapshot {
+export interface IdeLlmProviderSnapshot {
   id: string;
   displayName?: string;
   paradigm?: string;
@@ -995,7 +996,7 @@ interface IdeLlmProviderSnapshot {
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 对齐） */
-interface IdeModelEntrySnapshot {
+export interface IdeModelEntrySnapshot {
   id: string;
   providerId: string;
   displayName?: string;
@@ -1006,13 +1007,15 @@ interface IdeModelEntrySnapshot {
 }
 
 /** IDE 设置快照中模型配置段形状 */
-interface IdeModelSettingsSnapshot {
+export interface IdeModelSettingsSnapshot {
   defaultModel?: string;
   models?: {
     providers?: IdeLlmProviderSnapshot[];
     entries?: IdeModelEntrySnapshot[];
     /** 模型条目思考档位（渲染层模型选择器写入；key=entry.id，值 'off'|'low'|'medium'|'high'|'max'） */
     thinkingByModelId?: Record<string, unknown>;
+    /** 模型条目"更大上下文"开关（渲染层模型选择器写入；开启后上下文窗口扩展至不低于 1M） */
+    maxContextByModelId?: Record<string, unknown>;
   };
 }
 
@@ -2721,6 +2724,10 @@ export async function buildIdeToolSet(
                     }),
                   toolName: 'run_command',
                   command: input.command,
+                  // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
                   // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
                   ...(interaction.agentId
                     ? {
@@ -3056,6 +3063,7 @@ export async function buildIdeToolSet(
               decisionCommand !== undefined
                 ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
                 : `terminal ${label}`,
+            ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
             // info agentId 作用域（团队/子任务）启用超时兜底，防止无人响应永久挂起
             ...(interaction.agentId
               ? {
@@ -3999,6 +4007,10 @@ export async function buildIdeToolSet(
                       }),
                     toolName: 'write_file',
                     path: normalized,
+                    // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
                     // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
                     ...(interaction.agentId
                       ? {
@@ -4181,6 +4193,10 @@ export async function buildIdeToolSet(
                       }),
                     toolName: 'edit_file',
                     path: normalized,
+                    // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
                     // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
                     ...(interaction.agentId
                       ? {
@@ -6126,12 +6142,8 @@ function buildIdePlatformResolution(
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
         ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
         : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
-    // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
-    contextWindowTokens:
-      typeof entry.contextWindowTokens === 'number' &&
-      entry.contextWindowTokens > 0
-        ? entry.contextWindowTokens
-        : undefined,
+    // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
+    contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
     // info 档位收窄（非法/未配置回退缺省 high，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
@@ -6282,12 +6294,8 @@ export function resolveIdeModelRuntimeConfig(
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
         ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
         : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
-    // info 上下文窗口透传（三级压缩预算折算数据源；未配置时由消费侧缺省）
-    contextWindowTokens:
-      typeof entry.contextWindowTokens === 'number' &&
-      entry.contextWindowTokens > 0
-        ? entry.contextWindowTokens
-        : undefined,
+    // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
+    contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
     // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };

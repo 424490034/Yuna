@@ -84,7 +84,7 @@ import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agen
 import { writeStoredColorMode } from '../utils/colorMode';
 import { debugLog } from '../utils/debugLog';
 import { type ComposerMode } from './menus/ComposerPlusMenu';
-import { pendingPlanQuestionFromMessages } from '../utils/planParser';
+import { pendingPlanQuestionFromMessages, type PlanQuestion } from '../utils/planParser';
 import {
 	getLeadingWizardCommand,
 	newSegmentId,
@@ -184,6 +184,7 @@ import {
 } from './editor/terminalShared/terminalSettings';
 import {
 	readInitialWindowThemeSnapshot,
+	readWindowThemeSearchString,
 	type InitialWindowThemeSnapshot,
 } from '../utils/initialWindowTheme';
 import { useI18n } from '../i18n';
@@ -276,9 +277,9 @@ export function AppMainWorkspace() {
 	const shellLayoutStorageKey = `${shellLsPrefix}${DEFAULT_SHELL_LAYOUT_MODE_KEY}`;
 	/** 侧栏宽度存储 key */
 	const sidebarLayoutStorageKey = `${shellLsPrefix}${DEFAULT_SIDEBAR_LAYOUT_KEY}`;
-	/** 初始窗口主题快照（查询参数或 localStorage 恢复，仅初始化一次） */
+	/** 初始窗口主题快照（查询参数或 localStorage 恢复，仅初始化一次；兼容 search 与 hash 段） */
 	const [initialThemeSnapshot] = useState<InitialWindowThemeSnapshot | null>(() =>
-		readInitialWindowThemeSnapshot(window.location.search)
+		readInitialWindowThemeSnapshot(readWindowThemeSearchString())
 	);
 
 	/** 独立终端窗口标志（hash 查询参数 terminalWindow=1，仅初始化一次） */
@@ -524,6 +525,8 @@ function AppMainWorkspaceInner() {
 		enabledModelIds,
 		thinkingByModelId,
 		setThinkingByModelId,
+		maxContextByModelId,
+		setMaxContextByModelId,
 		providerIdentity,
 		hasSelectedModel,
 		modelPickerItems,
@@ -1706,7 +1709,7 @@ function AppMainWorkspaceInner() {
 		beginWorkspaceAliasEdit,
 		cancelWorkspaceAliasEdit,
 		commitWorkspaceAliasEdit,
-		handleWorkspacePrimaryAction,
+		handleWorkspacePrimaryAction: handleWorkspacePrimaryActionBase,
 	} = useWorkspaceActions({
 		shell,
 		t,
@@ -1996,6 +1999,99 @@ function AppMainWorkspaceInner() {
 		}
 	}, [awaitingReply, currentId, refreshRevertableSnapshots]);
 
+	/** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状对齐） */
+	type PendingInteractionSnapshot =
+		| {
+				kind: 'tool_approval';
+				id: string;
+				threadId: string;
+				createdAt: number;
+				request: { approvalId: string; toolName: string; command?: string; path?: string };
+				agentId?: string;
+		  }
+		| {
+				kind: 'user_input';
+				id: string;
+				threadId: string;
+				createdAt: number;
+				request: import('../types/agentSessionTypes').AgentUserInputRequest;
+		  }
+		| {
+				kind: 'plan_question';
+				id: string;
+				threadId: string;
+				createdAt: number;
+				request: { requestId: string; question: PlanQuestion };
+		  }
+		| {
+				kind: 'mistake_limit';
+				id: string;
+				threadId: string;
+				createdAt: number;
+				request: { recoveryId: string; consecutiveFailures: number; threshold: number };
+		  };
+
+	/**
+	 * 拉取并恢复当前线程的挂起交互门（跨线程切换/窗口刷新后审批卡重绘的数据源）。
+	 * 空档位时清上一线程残留卡；await 期间线程已切换时丢弃结果（与 loadMessages stale 语义一致）。
+	 */
+	const hydratePendingInteractions = useCallback(
+		async (threadId: string) => {
+			if (!shell || !threadId) {
+				return;
+			}
+			let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null = null;
+			try {
+				r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
+					ok?: boolean;
+					items?: PendingInteractionSnapshot[];
+				} | null;
+			} catch {
+				return;
+			}
+			if (!r?.ok || !Array.isArray(r.items)) {
+				return;
+			}
+			if (currentIdRef.current !== threadId) {
+				return;
+			}
+			const kinds = new Set<string>();
+			for (const item of r.items) {
+				kinds.add(item.kind);
+				if (item.kind === 'tool_approval') {
+					setToolApprovalRequest({
+						approvalId: item.request.approvalId,
+						toolName: item.request.toolName,
+						...(item.request.command ? { command: item.request.command } : {}),
+						...(item.request.path ? { path: item.request.path } : {}),
+						...(item.agentId ? { agentId: item.agentId } : {}),
+					});
+				} else if (item.kind === 'plan_question') {
+					setPlanQuestion(item.request.question);
+					setPlanQuestionRequestId(item.request.requestId);
+				} else if (item.kind === 'user_input') {
+					setRootUserInputRequest(threadId, item.request);
+				} else if (item.kind === 'mistake_limit') {
+					setMistakeLimitRequest(item.request);
+				}
+			}
+			if (!kinds.has('tool_approval')) {
+				setToolApprovalRequest(null);
+			}
+			if (!kinds.has('plan_question')) {
+				setPlanQuestion(null);
+				setPlanQuestionRequestId(null);
+			}
+			if (!kinds.has('user_input')) {
+				setRootUserInputRequest(threadId, null);
+			}
+			if (!kinds.has('mistake_limit')) {
+				setMistakeLimitRequest(null);
+			}
+		},
+		[shell, currentIdRef, setToolApprovalRequest, setPlanQuestion, setPlanQuestionRequestId, setRootUserInputRequest, setMistakeLimitRequest]
+	);
+
 	/** 消息加载完成回调：恢复 fileChanges、撤销快照、Team/Agent 会话快照 */
 	const onMessagesLoaded = useCallback(
 		(msgs: ChatMessage[], threadId: string, extra?: { teamSession?: unknown; agentSession?: unknown }) => {
@@ -2012,8 +2108,11 @@ function AppMainWorkspaceInner() {
 				// 丢弃结果属无效调用；Async 同场景经 attach emitter 附带推送，此处无等价机制）
 				restoreAgentSession(threadId, extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot);
 			}
+			// info 挂起交互门恢复：线程展示时拉取主进程仍挂起的审批/提问/输入/错误上限门并重绘
+			// （覆盖线程切换、窗口刷新、工作区切换全部展示路径；空档位清上一线程残留卡）
+			void hydratePendingInteractions(threadId);
 		},
-		[restoreFileChangesState, restoreTeamSession, restoreAgentSession, refreshRevertableSnapshots, setRevertNotice]
+		[restoreFileChangesState, restoreTeamSession, restoreAgentSession, refreshRevertableSnapshots, setRevertNotice, hydratePendingInteractions]
 	);
 
 	/** 会话切换后加载对应消息（与 onSelectThread 的手动调用去重） */
@@ -2127,6 +2226,23 @@ function AppMainWorkspaceInner() {
 			return false;
 		},
 		[shell, applyWorkspacePath, workspace]
+	);
+
+	/** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
+	const handleWorkspacePrimaryAction = useCallback(
+		(path: string) => {
+			if (!workspace || normWorkspaceRootKey(path) !== normWorkspaceRootKey(workspace)) {
+				closeWorkspaceMenu();
+				const pathKey = normWorkspaceRootKey(path);
+				setCollapsedAgentWorkspacePaths((prev) =>
+					prev.filter((item) => normWorkspaceRootKey(item) !== pathKey)
+				);
+				void openWorkspaceByPath(path);
+				return;
+			}
+			handleWorkspacePrimaryActionBase(path);
+		},
+		[workspace, closeWorkspaceMenu, setCollapsedAgentWorkspacePaths, openWorkspaceByPath, handleWorkspacePrimaryActionBase]
 	);
 
 	const { executeEditAction } = useEditCommands({
@@ -2510,6 +2626,7 @@ function AppMainWorkspaceInner() {
 		modelEntries,
 		enabledModelIds,
 		thinkingByModelId,
+		maxContextByModelId,
 		agentCustomization,
 		editorSettings,
 		teamSettings,
@@ -5022,6 +5139,8 @@ function AppMainWorkspaceInner() {
 				handleOpenSettingsModels={handleOpenSettingsModels}
 				thinkingByModelId={thinkingByModelId}
 				setThinkingByModelId={setThinkingByModelId}
+				maxContextByModelId={maxContextByModelId}
+				setMaxContextByModelId={setMaxContextByModelId}
 				atMenuOpen={atMention.atMenuOpen}
 				atMenuItems={atMention.atMenuItems}
 				atMenuFileSearchLoading={atMention.atMenuFileSearchLoading}

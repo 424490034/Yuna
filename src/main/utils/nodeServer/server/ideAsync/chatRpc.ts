@@ -69,6 +69,7 @@ import {
 import { aiLogger } from '../../../logger';
 import {
   abortInteractionWaitersForThread,
+  listPendingInteractionsForThread,
   resolveMistakeLimit,
   resolvePlanQuestion,
   resolveToolApproval,
@@ -1835,6 +1836,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         typeof payload.feedbackText === 'string' ? payload.feedbackText : undefined,
       );
       return { ok: resolved, ...(resolved ? {} : { error: 'proposal-not-pending' }) };
+    }
+    // info 挂起交互门查询（跨线程切换/窗口重载恢复审批卡的数据源；resolve/中止后自动移除）
+    case 'chat:pendingInteractions': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      return { ok: true, items: listPendingInteractionsForThread(threadId) };
     }
     // info 工具审批响应（解锁 agentInteractionCore 挂起的审批等待）
     case 'agent:toolApprovalRespond': {

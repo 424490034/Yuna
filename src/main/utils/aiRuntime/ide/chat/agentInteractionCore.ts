@@ -50,11 +50,94 @@ type PlanQuestionWaiter = (payload: { answerText: string; skipped?: boolean }) =
 /** 错误上限等待器 */
 type MistakeLimitWaiter = (decision: MistakeLimitDecision) => void;
 
+/** 工具审批等待条目（载荷供跨线程/窗口重载恢复审批卡） */
+interface ApprovalEntry {
+	fn: ApprovalWaiter;
+	threadId: string;
+	createdAt: number;
+	request: InteractionApprovalRequest;
+	agentId?: string;
+}
+/** 用户输入等待条目 */
+interface UserInputEntry {
+	fn: UserInputWaiter;
+	threadId: string;
+	createdAt: number;
+	request: InteractionUserInputRequest;
+}
+/** 计划提问等待条目 */
+interface PlanQuestionEntry {
+	fn: PlanQuestionWaiter;
+	threadId: string;
+	createdAt: number;
+	request: InteractionPlanQuestion;
+}
+/** 错误上限等待条目 */
+interface MistakeLimitEntry {
+	fn: MistakeLimitWaiter;
+	threadId: string;
+	createdAt: number;
+	payload: { recoveryId: string; consecutiveFailures: number; threshold: number };
+}
+
 /** 四类等待器注册表（模块级单例，chatRpc respond 通道经 resolve 系列函数解锁） */
-const approvalWaiters = new Map<string, ApprovalWaiter>();
-const userInputWaiters = new Map<string, UserInputWaiter>();
-const planQuestionWaiters = new Map<string, PlanQuestionWaiter>();
-const mistakeLimitWaiters = new Map<string, MistakeLimitWaiter>();
+const approvalWaiters = new Map<string, ApprovalEntry>();
+const userInputWaiters = new Map<string, UserInputEntry>();
+const planQuestionWaiters = new Map<string, PlanQuestionEntry>();
+const mistakeLimitWaiters = new Map<string, MistakeLimitEntry>();
+
+/** 挂起交互门快照（渲染层跨线程切换/窗口重载恢复审批卡的数据源） */
+export type PendingInteractionSnapshot =
+	| {
+			kind: 'tool_approval';
+			id: string;
+			threadId: string;
+			createdAt: number;
+			request: InteractionApprovalRequest;
+			agentId?: string;
+	  }
+	| { kind: 'user_input'; id: string; threadId: string; createdAt: number; request: InteractionUserInputRequest }
+	| { kind: 'plan_question'; id: string; threadId: string; createdAt: number; request: InteractionPlanQuestion }
+	| {
+			kind: 'mistake_limit';
+			id: string;
+			threadId: string;
+			createdAt: number;
+			request: { recoveryId: string; consecutiveFailures: number; threshold: number };
+	  };
+
+/** 枚举指定线程的全部挂起交互门（按创建时间升序；resolve/中止后自动移除） */
+export function listPendingInteractionsForThread(threadId: string): PendingInteractionSnapshot[] {
+	const out: PendingInteractionSnapshot[] = [];
+	for (const [id, e] of approvalWaiters) {
+		if (e.threadId === threadId) {
+			out.push({
+				kind: 'tool_approval',
+				id,
+				threadId,
+				createdAt: e.createdAt,
+				request: e.request,
+				...(e.agentId ? { agentId: e.agentId } : {}),
+			});
+		}
+	}
+	for (const [id, e] of userInputWaiters) {
+		if (e.threadId === threadId) {
+			out.push({ kind: 'user_input', id, threadId, createdAt: e.createdAt, request: e.request });
+		}
+	}
+	for (const [id, e] of planQuestionWaiters) {
+		if (e.threadId === threadId) {
+			out.push({ kind: 'plan_question', id, threadId, createdAt: e.createdAt, request: e.request });
+		}
+	}
+	for (const [id, e] of mistakeLimitWaiters) {
+		if (e.threadId === threadId) {
+			out.push({ kind: 'mistake_limit', id, threadId, createdAt: e.createdAt, request: e.payload });
+		}
+	}
+	return out.sort((a, b) => a.createdAt - b.createdAt);
+}
 
 /** 生成线程前缀 key（多线程隔离） */
 const key = (threadId: string, tag: string, seq: number): string =>
@@ -62,28 +145,28 @@ const key = (threadId: string, tag: string, seq: number): string =>
 
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
-	for (const [id, fn] of [...approvalWaiters]) {
-		if (id.includes(`:${threadId}:`)) {
+	for (const [id, entry] of [...approvalWaiters]) {
+		if (entry.threadId === threadId) {
 			approvalWaiters.delete(id);
-			fn(false);
+			entry.fn(false);
 		}
 	}
-	for (const [id, fn] of [...userInputWaiters]) {
-		if (id.includes(`:${threadId}:`)) {
+	for (const [id, entry] of [...userInputWaiters]) {
+		if (entry.threadId === threadId) {
 			userInputWaiters.delete(id);
-			fn({ answers: { _status: 'aborted' } });
+			entry.fn({ answers: { _status: 'aborted' } });
 		}
 	}
-	for (const [id, fn] of [...planQuestionWaiters]) {
-		if (id.includes(`:${threadId}:`)) {
+	for (const [id, entry] of [...planQuestionWaiters]) {
+		if (entry.threadId === threadId) {
 			planQuestionWaiters.delete(id);
-			fn({ answerText: '', skipped: true });
+			entry.fn({ answerText: '', skipped: true });
 		}
 	}
-	for (const [id, fn] of [...mistakeLimitWaiters]) {
-		if (id.includes(`:${threadId}:`)) {
+	for (const [id, entry] of [...mistakeLimitWaiters]) {
+		if (entry.threadId === threadId) {
 			mistakeLimitWaiters.delete(id);
-			fn({ action: 'stop', message: '已中止生成。' });
+			entry.fn({ action: 'stop', message: '已中止生成。' });
 		}
 	}
 }
@@ -102,6 +185,8 @@ export function waitToolApproval(params: {
 	toolName: string;
 	command?: string;
 	path?: string;
+	/** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
+	agentId?: string;
 	/** 超时兜底配置（主轮不传则保持原行为：无限等待直至用户响应/中止） */
 	options?: {
 		/** 超时兜底毫秒数（超时未决按拒绝解锁，防止后台任务永久挂起） */
@@ -117,12 +202,13 @@ export function waitToolApproval(params: {
 			return;
 		}
 		// info 已中止轮次不再下发审批载荷（对齐 Async toolApprovalGate：先查 aborted 再 emit），防悬空审批卡
-		params.emit({
+		const request: InteractionApprovalRequest = {
 			approvalId: id,
 			toolName: params.toolName,
 			...(params.command ? { command: params.command } : {}),
 			...(params.path ? { path: params.path } : {}),
-		});
+		};
+		params.emit(request);
 		// info 超时兜底定时器：到时若 waiter 仍在 Map 中则按拒绝解锁（防后台 Promise 永久挂起）
 		let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 		const onAbort = () => {
@@ -135,14 +221,20 @@ export function waitToolApproval(params: {
 			resolve(false);
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
-		approvalWaiters.set(id, (approved) => {
-			if (timeoutTimer !== null) {
-				clearTimeout(timeoutTimer);
-				timeoutTimer = null;
-			}
-			params.signal.removeEventListener('abort', onAbort);
-			approvalWaiters.delete(id);
-			resolve(approved);
+		approvalWaiters.set(id, {
+			fn: (approved) => {
+				if (timeoutTimer !== null) {
+					clearTimeout(timeoutTimer);
+					timeoutTimer = null;
+				}
+				params.signal.removeEventListener('abort', onAbort);
+				approvalWaiters.delete(id);
+				resolve(approved);
+			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request,
+			...(params.agentId ? { agentId: params.agentId } : {}),
 		});
 		// info timeoutMs 存在时注册超时：复用 resolveToolApproval 既有语义（拒绝解锁 + 清 Map）
 		const timeoutMs = params.options?.timeoutMs;
@@ -159,12 +251,12 @@ let waitToolApprovalSeq = 0;
 
 /** 由 RPC 通道解析工具审批（无对应等待器时返回 false） */
 export function resolveToolApproval(approvalId: string, approved: boolean): boolean {
-	const fn = approvalWaiters.get(approvalId);
-	if (!fn) {
+	const entry = approvalWaiters.get(approvalId);
+	if (!entry) {
 		return false;
 	}
 	approvalWaiters.delete(approvalId);
-	fn(approved);
+	entry.fn(approved);
 	return true;
 }
 
@@ -265,10 +357,15 @@ export function waitUserInput(params: {
 			finish({ answers: { _status: 'aborted' } });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
-		userInputWaiters.set(requestId, (payload) => {
-			params.signal.removeEventListener('abort', onAbort);
-			userInputWaiters.delete(requestId);
-			finish(payload);
+		userInputWaiters.set(requestId, {
+			fn: (payload) => {
+				params.signal.removeEventListener('abort', onAbort);
+				userInputWaiters.delete(requestId);
+				finish(payload);
+			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request,
 		});
 	});
 }
@@ -295,12 +392,12 @@ export function resolveUserInput(
 	requestId: string,
 	answers: unknown
 ): boolean {
-	const fn = userInputWaiters.get(requestId);
-	if (!fn) {
+	const entry = userInputWaiters.get(requestId);
+	if (!entry) {
 		return false;
 	}
 	userInputWaiters.delete(requestId);
-	fn({ answers: normalizeAnswersMap(answers) });
+	entry.fn({ answers: normalizeAnswersMap(answers) });
 	return true;
 }
 
@@ -330,10 +427,15 @@ export function waitPlanQuestion(params: {
 			resolve({ answerText: '', skipped: true });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
-		planQuestionWaiters.set(requestId, (p) => {
-			params.signal.removeEventListener('abort', onAbort);
-			planQuestionWaiters.delete(requestId);
-			resolve({ answerText: p.answerText, skipped: p.skipped === true });
+		planQuestionWaiters.set(requestId, {
+			fn: (p) => {
+				params.signal.removeEventListener('abort', onAbort);
+				planQuestionWaiters.delete(requestId);
+				resolve({ answerText: p.answerText, skipped: p.skipped === true });
+			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request: payload,
 		});
 	});
 }
@@ -345,12 +447,12 @@ export function resolvePlanQuestion(
 	answerText: string,
 	skipped?: boolean
 ): boolean {
-	const fn = planQuestionWaiters.get(requestId);
-	if (!fn) {
+	const entry = planQuestionWaiters.get(requestId);
+	if (!entry) {
 		return false;
 	}
 	planQuestionWaiters.delete(requestId);
-	fn({ answerText, skipped });
+	entry.fn({ answerText, skipped });
 	return true;
 }
 
@@ -387,10 +489,19 @@ export function waitMistakeLimit(params: {
 			resolve({ action: 'stop', message: '已中止生成。' });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
-		mistakeLimitWaiters.set(recoveryId, (d) => {
-			params.signal.removeEventListener('abort', onAbort);
-			mistakeLimitWaiters.delete(recoveryId);
-			resolve(d);
+		mistakeLimitWaiters.set(recoveryId, {
+			fn: (d) => {
+				params.signal.removeEventListener('abort', onAbort);
+				mistakeLimitWaiters.delete(recoveryId);
+				resolve(d);
+			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			payload: {
+				recoveryId,
+				consecutiveFailures: params.consecutiveFailures,
+				threshold: params.threshold,
+			},
 		});
 	});
 }
@@ -402,12 +513,12 @@ export function resolveMistakeLimit(
 	action: 'continue' | 'stop' | 'hint',
 	hint: string
 ): boolean {
-	const fn = mistakeLimitWaiters.get(recoveryId);
-	if (!fn) {
+	const entry = mistakeLimitWaiters.get(recoveryId);
+	if (!entry) {
 		return false;
 	}
 	mistakeLimitWaiters.delete(recoveryId);
-	fn(
+	entry.fn(
 		action === 'continue'
 			? { action: 'continue' }
 			: action === 'hint'
