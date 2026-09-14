@@ -20,9 +20,14 @@ describe('chatModeCore 会话模式纯核心', () => {
     expect(parseIdeComposerMode(undefined)).toBe('agent');
     expect(parseIdeComposerMode(null)).toBe('agent');
     expect(parseIdeComposerMode('')).toBe('agent');
-    expect(parseIdeComposerMode('PLAN')).toBe('agent');
     expect(parseIdeComposerMode(123)).toBe('agent');
     expect(parseIdeComposerMode({ mode: 'plan' })).toBe('agent');
+  });
+
+  it('parseIdeComposerMode 大小写不敏感', () => {
+    // info 第三方/调试调用传大写不再静默放宽为 agent（门控方向失效防护）
+    expect(parseIdeComposerMode('PLAN')).toBe('plan');
+    expect(parseIdeComposerMode(' Ask ')).toBe('ask');
   });
 
   it('temperatureForIdeComposerMode 输出固定温度映射', () => {

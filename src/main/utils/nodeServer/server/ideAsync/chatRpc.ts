@@ -285,8 +285,8 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
 const DEFAULT_THREAD_TITLE = '新会话';
 
-/** 线程标题自动命名截取长度 */
-const AUTO_TITLE_MAX_CHARS = 24;
+/** 线程标题自动命名截取长度（与 threadTitleCore THREAD_TITLE_MAX_CHARS=30 统一口径） */
+const AUTO_TITLE_MAX_CHARS = 30;
 
 /** IDE 内置 agent 会话存储（线程/消息持久化，独立窗口共享） */
 const chatStore = new Store<Record<string, unknown>>({
@@ -1878,10 +1878,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!recoveryId || !['continue', 'stop', 'hint'].includes(action)) {
         return { ok: false, error: 'invalid-recovery-payload' };
       }
+      // info hint 截断防直灌：hint 会作为用户补充说明进入模型历史，超长文本无意义且挤占预算
+      const rawHint = asString(payload.hint);
       const resolved = resolveMistakeLimit(
         recoveryId,
         action as 'continue' | 'stop' | 'hint',
-        asString(payload.hint),
+        rawHint ? rawHint.slice(0, 2000) : rawHint,
       );
       return { ok: resolved, ...(resolved ? {} : { error: 'recovery-not-pending' }) };
     }

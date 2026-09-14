@@ -86,11 +86,11 @@ export type PlanDraftFileChange = {
   description?: string;
 };
 
-/** 结构化计划草稿（与渲染层 planDraft.ts PlanDraftSubmission 契约对齐） */
+/** 结构化计划草稿（与渲染层 planDraft.ts PlanDraftSubmission 契约对齐；steps description 必填对齐 Async 硬校验） */
 export type PlanDraftSubmission = {
   title: string;
   goal: string;
-  implementationSteps: Array<{ title: string; description?: string }>;
+  implementationSteps: Array<{ title: string; description: string }>;
   todos: Array<{ id?: string; content: string; status?: 'pending' | 'completed' }>;
   scopeContext?: string[];
   executionOverview?: string[];
@@ -124,20 +124,21 @@ export function normalizePlanDraft(args: Record<string, unknown>): PlanDraftSubm
   const steps = rawSteps
     .map((s) => {
       if (typeof s === 'string') {
-        return { title: s.trim() };
+        // info 纯字符串 step：title 即全文，description 补同文（渲染层要求非空，缺省会整条丢弃）
+        const text = s.trim();
+        return text ? { title: text, description: text } : null;
       }
       const record = s as { title?: unknown; description?: unknown };
       const stepTitle = String(record.title ?? '').trim();
-      if (!stepTitle) {
+      const description = String(record.description ?? '').trim();
+      // info description 必填（对齐 Async normalizePlanDraftSubmission 硬校验：title+description 均非空），
+      // 否则主进程放行、渲染层整条丢弃的契约裂缝会让草稿面板解析失败
+      if (!stepTitle || !description) {
         return null;
       }
-      const description = String(record.description ?? '').trim();
-      return {
-        title: stepTitle,
-        ...(description ? { description } : {}),
-      };
+      return { title: stepTitle, description };
     })
-    .filter((s): s is { title: string; description?: string } => s !== null);
+    .filter((s): s is { title: string; description: string } => s !== null);
   const rawTodos = Array.isArray(args.todos) ? args.todos : [];
   const todos = rawTodos
     .map((t) => {

@@ -33,23 +33,27 @@ describe('planDraftCore Plan 模式工具纯核心', () => {
     const ok = normalizePlanDraft({
       title: '重构登录',
       goal: '拆分登录模块',
-      implementationSteps: [{ title: '抽离 service' }, '补测试'],
+      // info steps description 必填（对齐 Async 硬校验）；字符串形式补同文
+      implementationSteps: [{ title: '抽离 service', description: '拆出独立认证模块' }, '补测试'],
       todos: [{ content: 'step1', status: 'pending' }],
       filesToChange: [{ path: 'src/login.ts', action: 'Edit' }],
     });
     expect(ok).not.toBeNull();
     expect(ok!.implementationSteps.length).toBe(2);
+    expect(ok!.implementationSteps[0].description).toBe('拆出独立认证模块');
+    expect(ok!.implementationSteps[1].description).toBe('补测试');
     expect(ok!.todos[0].status).toBe('pending');
     expect(ok!.filesToChange?.[0].action).toBe('Edit');
     // info 缺 steps / 缺 todos / 缺 title 均拒绝
-    expect(normalizePlanDraft({ title: 't', goal: 'g', implementationSteps: [], todos: [{ content: 'x' }] })).toBeNull();
-    expect(normalizePlanDraft({ title: 't', goal: 'g', implementationSteps: [{ title: 's' }], todos: [] })).toBeNull();
-    expect(normalizePlanDraft({ title: '', goal: 'g', implementationSteps: [{ title: 's' }], todos: [{ content: 'x' }] })).toBeNull();
+    // info description 缺失的 step 被拒绝（对齐 Async 硬校验）
+    expect(normalizePlanDraft({ title: 't', goal: 'g', implementationSteps: [{ title: 's' }], todos: [{ content: 'x' }] })).toBeNull();
+    expect(normalizePlanDraft({ title: 't', goal: 'g', implementationSteps: [{ title: 's', description: 'd' }], todos: [] })).toBeNull();
+    expect(normalizePlanDraft({ title: '', goal: 'g', implementationSteps: [{ title: 's', description: 'd' }], todos: [{ content: 'x' }] })).toBeNull();
     // info 非法 filesToChange 被过滤为 undefined
     const noFiles = normalizePlanDraft({
       title: 't',
       goal: 'g',
-      implementationSteps: [{ title: 's' }],
+      implementationSteps: [{ title: 's', description: 'd' }],
       todos: [{ content: 'x' }],
       filesToChange: [{ path: '', action: 'Edit' }],
     });

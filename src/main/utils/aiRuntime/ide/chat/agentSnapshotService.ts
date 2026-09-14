@@ -142,7 +142,17 @@ export async function registerSnapshotBeforeWrite(
     const decoded = decodeTextBuffer(buf);
     previous = decoded.text;
     encoding = decoded.encoding;
-  } catch {
+  } catch (err) {
+    // info 防呆（对齐 Async 快照语义：previousContent=null 表示新建，回滚会删除文件）：
+    // 仅 ENOENT（文件真不存在）按新建登记；其余读取失败（占用/权限/IO 抖动）拒绝写入，
+    // 防止「读取失败误判为不存在 → 写入成功 → 回滚误删真实文件」
+    const code = (err as { code?: unknown }).code;
+    if (code !== 'ENOENT') {
+      return {
+        ok: false,
+        error: `snapshot-baseline-read-failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
     previous = null;
   }
   const session = getSession(threadId);

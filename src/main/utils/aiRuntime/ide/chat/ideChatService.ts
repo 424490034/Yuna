@@ -145,6 +145,7 @@ import {
 import {
   IDE_ASK_MODE_PROMPT,
   IDE_DEBUG_MODE_PROMPT,
+  IDE_READONLY_MODE_STRIP_TOOLS,
   isModeWithoutMcpTools,
   parseIdeComposerMode,
   shouldStripMcpToolName,
@@ -4405,9 +4406,9 @@ export async function buildIdeToolSet(
             .describe('Open questions for the user'),
         }),
         execute: async (input: Record<string, unknown>): Promise<string> => {
-          // info plan 模式门控（对齐 Async planDraftTool：非 plan 会话 isError）——
-          // info agent/ask 模式误调用会把 plan 草稿标记注入正文污染渲染；mode 未传保持旧行为
-          if (mode !== undefined && mode !== 'plan') {
+          // info plan 模式门控（对齐 Async planDraftTool runtime 仅 plan 注册：非 plan 会话无此工具）——
+          // info agent/ask 模式误调用会把 plan 草稿标记注入正文污染渲染；mode 未传同样拒绝（不再走旧行为放行）
+          if (mode !== 'plan') {
             return 'error: plan_submit_draft is only available during Plan mode sessions.';
           }
           const draft = normalizePlanDraft(input);
@@ -6878,39 +6879,18 @@ export async function runIdeChatTurn(
       // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
       options.mode,
     );
-    // info Plan 模式只读硬约束：剥离全部写类工具（写文件/编辑/清单/命令/终端），与 modePrompts 语义一致；
-    // info 同时剥离 MCP 动态工具与 tool_search（plan 不挂载外部能力，对齐 Async plan 工具面）
-    if (options.mode === 'plan') {
-      const planToolSet = tools as Record<string, unknown>;
-      for (const writeTool of [
-        'write_file',
-        'edit_file',
-        'TodoWrite',
-        'run_command',
-        'terminal',
-        'TaskCreate',
-        'TaskList',
-        'TaskGet',
-        'TaskOutput',
-        'TaskStop',
-        'wait_agent',
-        'resume_agent',
-        'close_agent',
-      ]) {
-        delete planToolSet[writeTool];
+    // info 非全量模式只读硬约束（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
+    // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
+    // info 同时剥离 MCP 动态工具与 tool_search（不挂载外部能力）；
+    // info 修复：ask/debug 此前仅剥 MCP 保留内置写类工具，prompt 声明「没有工作区工具」与实际矛盾
+    if (options.mode === 'plan' || isModeWithoutMcpTools(options.mode)) {
+      const readonlyToolSet = tools as Record<string, unknown>;
+      for (const writeTool of IDE_READONLY_MODE_STRIP_TOOLS) {
+        delete readonlyToolSet[writeTool];
       }
-      for (const toolName of Object.keys(planToolSet)) {
+      for (const toolName of Object.keys(readonlyToolSet)) {
         if (shouldStripMcpToolName(toolName)) {
-          delete planToolSet[toolName];
-        }
-      }
-    }
-    // info Ask/Debug 模式工具门控（仅 agent/team 挂载 MCP 动态工具；内置工具保持全量）
-    if (isModeWithoutMcpTools(options.mode)) {
-      const mcpGatedToolSet = tools as Record<string, unknown>;
-      for (const toolName of Object.keys(mcpGatedToolSet)) {
-        if (shouldStripMcpToolName(toolName)) {
-          delete mcpGatedToolSet[toolName];
+          delete readonlyToolSet[toolName];
         }
       }
     }

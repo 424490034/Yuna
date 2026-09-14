@@ -7,12 +7,35 @@
 /** 会话模式类型（与渲染层 ComposerMode 一致） */
 export type IdeComposerMode = 'agent' | 'plan' | 'team' | 'debug' | 'ask';
 
-/** 解析渲染层透传的会话模式（非法值回退 agent） */
+/** 解析渲染层透传的会话模式（大小写不敏感；非法值回退 agent） */
 export function parseIdeComposerMode(raw: unknown): IdeComposerMode {
-  return raw === 'plan' || raw === 'team' || raw === 'debug' || raw === 'ask'
-    ? raw
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+  return value === 'plan' || value === 'team' || value === 'debug' || value === 'ask'
+    ? (value as IdeComposerMode)
     : 'agent';
 }
+
+/**
+ * 非全量模式（plan/ask/debug）剥离的写类工具清单（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
+ * 写文件/编辑/清单/命令/终端/子任务族/playwright（含 evaluate 任意 JS 等同写能力）/流程边界标记
+ */
+export const IDE_READONLY_MODE_STRIP_TOOLS = [
+  'write_file',
+  'edit_file',
+  'TodoWrite',
+  'run_command',
+  'terminal',
+  'TaskCreate',
+  'TaskList',
+  'TaskGet',
+  'TaskOutput',
+  'TaskStop',
+  'wait_agent',
+  'resume_agent',
+  'close_agent',
+  'playwright',
+  'begin_outcome',
+] as const;
 
 /** Ask 模式提示词块（无工作区工具/依赖粘贴/解释优先/不主动改仓库） */
 export const IDE_ASK_MODE_PROMPT =
