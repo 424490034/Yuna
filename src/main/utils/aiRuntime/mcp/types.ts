@@ -143,6 +143,13 @@ export interface McpResourceContent {
   mimeType?: string;
   text?: string;
   blob?: string;
+  /** 全部 content 块（多块资源完整返回；首块字段平铺兼容既有消费方） */
+  contents?: Array<{
+    uri: string;
+    mimeType?: string;
+    text?: string;
+    blob?: string;
+  }>;
 }
 
 // info MCP 提示模板

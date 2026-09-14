@@ -332,7 +332,9 @@ export interface DeferredMcpToolsResult {
 /**
  * MCP 工具延迟装配（纯函数；不修改输入对象）：
  * mcp__ 前缀工具数超阈值时剥离全部 MCP 工具并注入 tool_search 发现工具骨架，
- * 防多 server 场景每轮请求 schema 爆炸；discovered 名单内的 MCP 工具跨轮保留在初始集直接可用
+ * 防多 server 场景每轮请求 schema 爆炸；discovered 名单内的 MCP 工具跨轮保留在初始集直接可用。
+ * 【有意偏离 Async】Async 对全部 mcp__ 工具无条件 defer（agentToolPool shouldDefer 恒 true）；
+ * IDE 保留「少量 MCP 工具直接内联」以省一次发现往返，阈值由调用方传入，属有意设计（有测试固化）
  */
 export function deferredMcpTools(
   tools: Record<string, unknown>,

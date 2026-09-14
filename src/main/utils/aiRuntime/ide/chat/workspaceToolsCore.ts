@@ -5,6 +5,7 @@
  */
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
+import path from 'path';
 
 /** 读取分页默认/上限（行） */
 export const READ_DEFAULT_LIMIT = 2000;
@@ -15,8 +16,28 @@ export const GLOB_MAX_RESULTS = 100;
 /** grep 返回上限（命中条数） */
 export const GREP_MAX_HITS = 200;
 
+/** grep 扫描硬护栏（head_limit=0 不限量时的防御性上限；对齐 Async 全量收集语义的可控版） */
+export const GREP_SCAN_HARD_GUARD = 5000;
+
+/** grep 结果输出预算（字符；超限截断附明示，兜底 Async toolResultBudget 语义） */
+export const GREP_OUTPUT_MAX_CHARS = 20_000;
+
 /** grep 单行截断阈值（对齐 Async rg --max-columns 500） */
 export const GREP_MAX_LINE_CHARS = 500;
+
+/**
+ * 判定绝对路径是否位于根目录内部（含等于根目录；对齐 Async isPathInsideRoot）
+ * 使用 path.relative 而非 startsWith 前缀比较：规避 Windows 盘符/大小写漂移误报
+ * 与 sibling 前缀误报（如 root=abc 时 abcd 被误判内部）
+ */
+export function isPathInsideRoot(rootAbs: string, abs: string): boolean {
+  // info Windows 文件系统大小写不敏感：比较统一降小写（仅用于判定，不影响返回值）
+  const norm = (p: string): string =>
+    process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const rel = path.relative(norm(rootAbs), norm(abs));
+  // info rel 为空 = 等于根；非 ../ 开头且非绝对 = 内部（跨盘符时 relative 返回绝对路径，isAbsolute 兜住）
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
 
 /** 单文件内容读取上限（字节；对齐 Async 2MB） */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
@@ -354,9 +375,9 @@ export type EditMatchResult = {
   strategy: EditMatchStrategy;
 };
 
-/** 行尾空白剥离（层四容差匹配用） */
+/** 行尾空白剥离（层四容差匹配用；含 \r——CRLF 文件 split('\n') 后行尾残留 \r，不剥会导致 trim 容差失效） */
 function stripTrailingWhitespace(line: string): string {
-  return line.replace(/[ \t]+$/, '');
+  return line.replace(/[ \t\r]+$/, '');
 }
 
 /**

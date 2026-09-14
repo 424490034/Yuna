@@ -48,20 +48,22 @@ export function normalizeTodoItems(raw: unknown): TodoItem[] {
 
 /**
  * 写入 todo 列表（空列表删除记录）
- * @returns 新旧列表（供工具结果反馈模型 diff）
+ * @returns 新旧列表（供工具结果反馈模型 diff）+ 被上限截断的项数（非 0 时结果需回告模型）
  */
 export function setTodos(
   key: string,
   raw: unknown,
-): { oldTodos: TodoItem[]; newTodos: TodoItem[] } {
+): { oldTodos: TodoItem[]; newTodos: TodoItem[]; truncated: number } {
   const oldTodos = todosByKey.get(key) ?? [];
   const newTodos = normalizeTodoItems(raw);
+  // info 有效项数与截断后存入数的差值 = 被静默丢弃的项数（回告模型防误判已全量登记）
+  const truncated = Math.max(0, Array.isArray(raw) ? raw.length - newTodos.length : 0);
   if (newTodos.length === 0) {
     todosByKey.delete(key);
   } else {
     todosByKey.set(key, newTodos);
   }
-  return { oldTodos, newTodos };
+  return { oldTodos, newTodos, truncated };
 }
 
 /** 清空指定线程的 todo 列表 */

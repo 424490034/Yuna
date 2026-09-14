@@ -46,6 +46,7 @@ import {
 import { buildToolName } from '../../core/tools/mcp/mcpTools';
 import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantMcpTools';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
+import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig } from '../../mcp/types';
 import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 import {
@@ -111,6 +112,7 @@ import {
   formatGrepHits,
   grepFileContent,
   isBinaryFileExtension,
+  isPathInsideRoot,
   renderReadFileWithLineNumbers,
   resolveEditMatch,
   matchGlobPattern,
@@ -119,6 +121,8 @@ import {
   READ_MAX_BYTES,
   GLOB_MAX_RESULTS,
   GREP_MAX_HITS,
+  GREP_SCAN_HARD_GUARD,
+  GREP_OUTPUT_MAX_CHARS,
   compileGrepRegExp,
   type GrepHit,
   type GrepOptions,
@@ -1883,7 +1887,7 @@ export async function buildIdeToolSet(
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         const rootAbs = path.resolve(workspaceRoot);
-        if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+        if (!isPathInsideRoot(rootAbs, abs)) {
           return `error: path is outside the workspace (${normalized})`;
         }
         if (isBinaryFileExtension(normalized)) {
@@ -1964,7 +1968,7 @@ export async function buildIdeToolSet(
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         const rootAbs = path.resolve(workspaceRoot);
-        if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+        if (!isPathInsideRoot(rootAbs, abs)) {
           return `error: path is outside the workspace (${normalized})`;
         }
         if (!isViewableImageExtension(normalized)) {
@@ -2036,10 +2040,7 @@ export async function buildIdeToolSet(
           if (path.isAbsolute(scopeDir)) {
             const resolvedScope = path.resolve(scopeDir);
             const rootAbs = path.resolve(workspaceRoot ?? '.');
-            if (
-              !resolvedScope.startsWith(rootAbs + path.sep) &&
-              resolvedScope !== rootAbs
-            ) {
+            if (!isPathInsideRoot(rootAbs, resolvedScope)) {
               return `error: path is outside the workspace (${scopeDir})`;
             }
             scopeDir = path
@@ -2076,7 +2077,8 @@ export async function buildIdeToolSet(
         'Search file contents across the workspace with a regular expression. ' +
         'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions. ' +
         'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command. ' +
-        'Output defaults to files_with_matches (sorted by modification time); use output_mode "content" for line-level hits with head_limit/offset pagination.',
+        'Output defaults to files_with_matches (sorted by modification time); use output_mode "content" for line-level hits with head_limit/offset pagination. ' +
+        'Note: .gitignore rules are NOT honored — dependency/vendor directories (node_modules etc.) are skipped by built-in ignore list; narrow with path/glob/type for precise scoping.',
       inputSchema: z.object({
         pattern: z.string().min(1).describe('JavaScript regular expression'),
         path: z
@@ -2188,7 +2190,7 @@ export async function buildIdeToolSet(
           if (path.isAbsolute(rawScope)) {
             const rootAbs = path.resolve(workspaceRoot);
             const resolvedScope = path.resolve(rawScope);
-            if (!resolvedScope.startsWith(rootAbs + path.sep)) {
+            if (!isPathInsideRoot(rootAbs, resolvedScope)) {
               return `error: path is outside the workspace (${rawScope})`;
             }
             relScope = path
@@ -2251,14 +2253,25 @@ export async function buildIdeToolSet(
         let skippedOversized = 0;
         // info 防爆护栏触发标志（files 模式截断后 total 计数不再增长，提示截断防误判已看全）
         let hitsTruncated = false;
+        // info 扫描护栏与 head_limit 解耦（对齐 Async 全量收集→排序→limit 语义）：
+        // head_limit 显式给定时护栏取 max(head_limit, 200)（分页可见全量）；0=不限量时用
+        // 防御性硬顶 5000 防全库读盘失控；files 模式排序发生在完整收集集上（非「先截断后排序」）
+        const requestedLimit =
+          input.head_limit === 0
+            ? Number.POSITIVE_INFINITY
+            : Math.max(1, Math.floor(input.head_limit ?? 250));
+        const scanGuard =
+          requestedLimit === Number.POSITIVE_INFINITY
+            ? GREP_SCAN_HARD_GUARD
+            : Math.max(requestedLimit, GREP_MAX_HITS);
         for (const rel of candidates) {
           // info 防爆护栏（files/count/content 三模式均生效）：无上限时全库 JS 读盘可达秒级
           // info （count 模式护栏作用于命中文件数 countRows，防全量计数读盘无界）
           if (
-            (mode !== 'count' && allHits.length >= GREP_MAX_HITS) ||
+            (mode !== 'count' && allHits.length >= scanGuard) ||
             (mode === 'files_with_matches' &&
-              matchedFiles.length >= GREP_MAX_HITS) ||
-            (mode === 'count' && countRows.length >= GREP_MAX_HITS)
+              matchedFiles.length >= scanGuard) ||
+            (mode === 'count' && countRows.length >= scanGuard)
           ) {
             hitsTruncated = true;
             break;
@@ -2290,10 +2303,7 @@ export async function buildIdeToolSet(
         }
         // info head_limit 语义对齐 Async：0 = 不限量；缺省 250
         const offset = Math.max(0, Math.floor(input.offset ?? 0));
-        const limit =
-          input.head_limit === 0
-            ? Number.POSITIVE_INFINITY
-            : Math.max(1, Math.floor(input.head_limit ?? 250));
+        const limit = requestedLimit;
         // info 超限文件提示（命中静默丢失防误判）
         const oversizedNote =
           skippedOversized > 0
@@ -2301,13 +2311,23 @@ export async function buildIdeToolSet(
             : '';
         // info 防爆护栏截断提示（total 计数停在截断时刻，显式声明防误判已看全）
         const truncatedNote = hitsTruncated
-          ? `\n(results truncated at ${GREP_MAX_HITS} limit; narrow with path/glob/type)`
+          ? `\n(results truncated at ${scanGuard} limit; narrow with path/glob/type)`
           : '';
+        // info 结果输出预算（对齐 Async toolResultBudget 摘要兜底）：超 20K 字符截断附明示，
+        // 引导分页或收窄而非整包灌入上下文
+        const clipOutput = (text: string): string =>
+          text.length > GREP_OUTPUT_MAX_CHARS
+            ? `${text.slice(0, GREP_OUTPUT_MAX_CHARS)}\n(output truncated at ${GREP_OUTPUT_MAX_CHARS} chars; narrow with path/glob/type or paginate with head_limit/offset)`
+            : text;
         if (mode === 'files_with_matches') {
-          // info mtime 降序排序后格式化（占位行仅路径）
+          // info mtime 降序排序后格式化（占位行仅路径；排序发生在完整收集集上）
           matchedFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
           const paths = matchedFiles.map((f) => f.rel);
-          const paged = paths.slice(offset, offset + limit);
+          // info 分页 end 先行计算：Number.isFinite 守卫避免 Infinity 参与加法运算
+          const end = Number.isFinite(limit)
+            ? offset + Number(limit)
+            : undefined;
+          const paged = paths.slice(offset, end);
           if (paged.length === 0) {
             return skippedOversized > 0
               ? `No matches found.${oversizedNote}`
@@ -2316,14 +2336,18 @@ export async function buildIdeToolSet(
           // info Found N files 汇总前缀（对齐 Async files_with_matches 输出）
           const summary = `Found ${paths.length} file${paths.length > 1 ? 's' : ''}:`;
           const note =
-            paths.length > offset + paged.length
+            Number.isFinite(limit) && paths.length > offset + paged.length
               ? `\n(${paths.length} files total; showing ${paged.length})`
               : '';
-          return `${summary}\n${paged.join('\n')}${note}${truncatedNote}${oversizedNote}`;
+          return clipOutput(
+            `${summary}\n${paged.join('\n')}${note}${truncatedNote}${oversizedNote}`,
+          );
         }
         if (mode === 'count') {
           // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
-          const paged = countRows.slice(offset, offset + limit);
+          const paged = Number.isFinite(limit)
+            ? countRows.slice(offset, offset + Number(limit))
+            : countRows.slice(offset);
           if (paged.length === 0) {
             return skippedOversized > 0
               ? `No matches found.${oversizedNote}`
@@ -2334,26 +2358,31 @@ export async function buildIdeToolSet(
             0,
           );
           const note =
-            countRows.length > offset + paged.length
+            Number.isFinite(limit) && countRows.length > offset + paged.length
               ? `\n(${countRows.length} files total; showing ${paged.length})`
               : '';
-          return `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}${oversizedNote}`;
+          return clipOutput(
+            `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}${oversizedNote}`,
+          );
         }
         // info head_limit/offset 分页（对齐 Async：应用于输出条目数）
-        const paged = allHits.slice(offset, offset + limit);
+        const paged = allHits.slice(
+          offset,
+          Number.isFinite(limit) ? offset + Number(limit) : undefined,
+        );
         if (paged.length === 0 && allHits.length > 0) {
           return `(no entries in offset range; ${allHits.length} hits total)`;
         }
         // info 静默截断显式提示（对齐 Async pagination 提示）；hitsTruncated 兜底
-        // （默认 head_limit 250 > GREP_MAX_HITS 200，分页条件在命中恰为 200 截断时恒 false）
         const truncateNote =
-          (allHits.length >= GREP_MAX_HITS &&
-            offset + limit < allHits.length) ||
+          (Number.isFinite(limit) && allHits.length > offset + paged.length) ||
           hitsTruncated
             ? `\n[showing entries ${offset + 1}-${offset + paged.length} of ${allHits.length}; use offset to paginate]`
             : '';
         // info 双提示互斥：防爆截断生效时只展示截断提示，避免再叠加分页 note 冗余
-        return `${formatGrepHits(paged)}${truncatedNote || truncateNote}${oversizedNote}`;
+        return clipOutput(
+          `${formatGrepHits(paged)}${truncatedNote || truncateNote}${oversizedNote}`,
+        );
       },
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
@@ -3873,7 +3902,7 @@ export async function buildIdeToolSet(
           const normalized = input.relPath.replace(/\\/g, '/');
           const abs = path.resolve(workspaceRoot, normalized);
           const rootAbs = path.resolve(workspaceRoot);
-          if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+          if (!isPathInsideRoot(rootAbs, abs)) {
             return `error: path is outside the workspace (${normalized})`;
           }
           // info 写入审批门：权限规则（deny/ask/allow）→ confirmWrites 开关两级判定
@@ -3969,6 +3998,9 @@ export async function buildIdeToolSet(
             /* LSP 未就绪时静默 */
           }
           // info Created/Updated 区分 + 行数反馈（对齐 Async "Updated/Created X (N lines)"；空内容计 1 行）
+          // info 写类触碰登记（对齐 Async touchFileInThread Write/Edit 统一触发；edit_file 同款）：
+          // 侧栏文件数徽标对 write 新建文件同样计数
+          onFileTouch?.(normalized);
           const lineCount = input.content.split('\n').length;
           const verb = previousBuffer ? 'updated' : 'created';
           return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)`;
@@ -4008,7 +4040,7 @@ export async function buildIdeToolSet(
           const normalized = input.relPath.replace(/\\/g, '/');
           const abs = path.resolve(workspaceRoot, normalized);
           const rootAbs = path.resolve(workspaceRoot);
-          if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+          if (!isPathInsideRoot(rootAbs, abs)) {
             return `error: path is outside the workspace (${normalized})`;
           }
           let meta: ReturnType<typeof readTextFileSyncWithMetadata>;
@@ -4373,14 +4405,19 @@ export async function buildIdeToolSet(
             activeForm?: string;
           }>;
         }): Promise<string> => {
-          const { oldTodos, newTodos } = setTodos(
+          const { oldTodos, newTodos, truncated } = setTodos(
             interaction.threadId,
             input.todos,
           );
           if (newTodos.length === 0) {
             return 'ok: todo list cleared';
           }
-          return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}`;
+          // info 截断/丢弃回告：有项未被登记时显式声明防模型误判全量生效
+          const truncatedNote =
+            truncated > 0
+              ? `\n(note: ${truncated} item${truncated > 1 ? 's' : ''} dropped — invalid or over the 50-item limit)`
+              : '';
+          return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}${truncatedNote}`;
         },
       });
     }
@@ -5198,9 +5235,26 @@ export async function buildIdeToolSet(
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
   try {
     const runtimeInfos = McpClientRuntime.getAllRuntimeInfos();
-    const connectedServerIds = Object.entries(runtimeInfos)
+    // info 连接中 server 的 id/显示名双口径表（对齐 Async getClientByServerRef：模型从工具名
+    // 看到的是 name，按 name 传入时需可解析）
+    const allServerConfigs = await McpServerStore.getAll();
+    const nameById = new Map(allServerConfigs.map((s) => [s.id, s.name]));
+    const connectedServers = Object.entries(runtimeInfos)
       .filter(([, info]) => info.status === 'connected')
-      .map(([id]) => id);
+      .map(([id, info]) => ({
+        id,
+        name: nameById.get(id) || String(info.serverId || id),
+      }));
+    const connectedServerIds = connectedServers.map((s) => s.id);
+    // info server 引用解析：id 或显示名均可命中（对齐 Async getClientByServerRef）
+    const resolveConnectedServerRef = (ref: string): string | null => {
+      const byId = connectedServers.find((s) => s.id === ref);
+      if (byId) {
+        return byId.id;
+      }
+      const byName = connectedServers.find((s) => s.name === ref);
+      return byName ? byName.id : null;
+    };
     if (connectedServerIds.length > 0) {
       set['list_mcp_resources'] = aiTool({
         description:
@@ -5210,15 +5264,20 @@ export async function buildIdeToolSet(
           server: z
             .string()
             .optional()
-            .describe('MCP server id (omit for all)'),
+            .describe('MCP server id or display name (omit for all)'),
         }),
         execute: async (input: { server?: string }): Promise<string> => {
           // info server 存在性校验（对齐 Async No connected server matches 文案）：
           // 区分「server 不存在/未连接」与「无资源」，防模型把配置错误当空池
-          if (input.server && !connectedServerIds.includes(input.server)) {
-            return `error: No connected MCP server matches "${input.server}"（已连接: ${connectedServerIds.join(', ') || '无'}）`;
+          const resolvedServer = input.server
+            ? resolveConnectedServerRef(input.server)
+            : null;
+          if (input.server && !resolvedServer) {
+            return `error: No connected MCP server matches "${input.server}"（已连接: ${connectedServers.map((s) => `${s.id}(${s.name})`).join(', ') || '无'}）`;
           }
-          const targets = input.server ? [input.server] : connectedServerIds;
+          const targets = resolvedServer
+            ? [resolvedServer]
+            : connectedServerIds;
           const lines: string[] = [];
           for (const serverId of targets) {
             const resources =
@@ -5234,9 +5293,9 @@ export async function buildIdeToolSet(
       });
       set['read_mcp_resource'] = aiTool({
         description:
-          'Read one MCP resource content by server id + uri (discover URIs via list_mcp_resources first).',
+          'Read one MCP resource content by server (id or display name) + uri (discover URIs via list_mcp_resources first).',
         inputSchema: z.object({
-          server: z.string().min(1).describe('MCP server id'),
+          server: z.string().min(1).describe('MCP server id or display name'),
           uri: z.string().min(1).describe('Resource URI'),
         }),
         execute: async (input: {
@@ -5244,14 +5303,34 @@ export async function buildIdeToolSet(
           uri: string;
         }): Promise<string> => {
           // info 区分「不存在/未连接」（对齐 Async MCP server not found / not connected 文案）
-          if (!connectedServerIds.includes(input.server)) {
-            return `error: MCP server not found: ${input.server}（已连接: ${connectedServerIds.join(', ') || '无'}）`;
+          const resolvedServer = resolveConnectedServerRef(input.server);
+          if (!resolvedServer) {
+            return `error: MCP server not found: ${input.server}（已连接: ${connectedServers.map((s) => `${s.id}(${s.name})`).join(', ') || '无'}）`;
           }
           try {
             const content = await McpClientRuntime.readResource(
-              input.server,
+              resolvedServer,
               input.uri,
             );
+            // info 多 content 块资源逐块序列化拼接（对齐 Async 整体返回语义，多块不再静默丢弃）
+            const blocks = content.contents ?? [];
+            if (blocks.length > 1) {
+              const parts = blocks.map((block, i) => {
+                const header = `[block ${i + 1}/${blocks.length}] ${block.uri}${block.mimeType ? ` (${block.mimeType})` : ''}`;
+                if (typeof block.text === 'string') {
+                  const clipped =
+                    block.text.length > MAX_MCP_RESULT_SUMMARY_LENGTH
+                      ? `${block.text.slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH)}\n...[该块过长已截断，原始长度 ${block.text.length} 字符]`
+                      : block.text;
+                  return `${header}\n${clipped}`;
+                }
+                if (block.blob) {
+                  return `${header}\n(binary content, ${block.blob.length} base64 chars)`;
+                }
+                return `${header}\n(empty)`;
+              });
+              return parts.join('\n\n');
+            }
             if (typeof content.text === 'string') {
               // info 32KB 截断（与 mcpResultToTextSummary 同口径，对齐 Async 资源落盘阈值）：
               // 防超大资源文本撑爆模型上下文
@@ -5381,10 +5460,12 @@ export async function buildIdeToolSet(
           server?: string;
           limit?: number;
         }): Promise<string> => {
-          // info 多词分词 + 评分排序（对齐 Async toolSearchTool 打分语义）：
-          // 名称精确命中 > 名称包含 > 描述包含；多词任一命中即候选，按总分排序
+          // info 评分对齐 Async toolSearchTool scoreTool 双层结构：
+          // 整查询 name=== +120 / name.includes +60 / text.includes +25；
+          // 逐词 name.startsWith +20 / name.includes +12 / text.includes +6；
+          // text = 名称 + 描述 + 参数名概要
           const rawQuery = input.query.trim().toLowerCase();
-          const words = rawQuery.split(/\s+/).filter(Boolean);
+          const terms = rawQuery.split(/\s+/).filter(Boolean);
           const limit = Math.min(12, Math.max(1, Math.floor(input.limit ?? 8)));
           const scored = registeredMcpMeta
             .filter(
@@ -5392,23 +5473,32 @@ export async function buildIdeToolSet(
                 !input.server ||
                 m.name
                   .toLowerCase()
-                  .startsWith(`mcp__${input.server.toLowerCase()}`),
+                  .includes(`mcp__${input.server.toLowerCase()}__`),
             )
             .map((m) => {
               const name = m.name.toLowerCase();
-              const desc = m.description.toLowerCase();
+              const text =
+                `${m.name} ${m.description} ${m.paramsSummary}`.toLowerCase();
               let score = 0;
-              for (const w of words) {
-                // info 评分档（对齐 Async toolSearchTool）：名称精确 > 名称前缀 > 名称包含 > 描述包含
-                if (name === w) score += 120;
-                else if (name.startsWith(w)) score += 60;
-                else if (name.includes(w)) score += 40;
-                if (desc.includes(w)) score += 25;
+              if (rawQuery) {
+                if (name === rawQuery) score += 120;
+                if (name.includes(rawQuery)) score += 60;
+                if (text.includes(rawQuery)) score += 25;
+                for (const term of terms) {
+                  if (!term) continue;
+                  if (name.startsWith(term)) score += 20;
+                  if (name.includes(term)) score += 12;
+                  if (text.includes(term)) score += 6;
+                }
+              } else {
+                score = 1;
               }
               return { m, score };
             })
             .filter((s) => s.score > 0)
-            .sort((a, b) => b.score - a.score)
+            .sort(
+              (a, b) => b.score - a.score || a.m.name.localeCompare(b.m.name),
+            )
             .slice(0, limit);
           const hits = scored.map((s) => s.m);
           // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单

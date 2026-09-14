@@ -816,36 +816,49 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 列出资源
+  // info 列出资源（cursor 分页聚合，对齐 Async mcpClient loadCapabilities：分页型 server 防静默缺资源）
   async listDiscoveredResources(serverId: string): Promise<McpResource[]> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) return [];
     try {
-      const result = await managed.client.listResources();
-      return (result.resources || []).map((r) => ({
-        uri: r.uri,
-        name: r.name,
-        description: r.description,
-        mimeType: r.mimeType,
-      }));
+      const all: McpResource[] = [];
+      let cursor: string | undefined = undefined;
+      do {
+        const result = await managed.client.listResources({ cursor });
+        all.push(...(result.resources || []).map((r) => ({
+          uri: r.uri,
+          name: r.name,
+          description: r.description,
+          mimeType: r.mimeType,
+        })));
+        cursor = result.nextCursor;
+      } while (cursor);
+      return all;
     } catch {
       return [];
     }
   }
 
-  // info 读取资源
+  // info 读取资源（返回全部 content 块：多块资源不再静默丢弃，对齐 Async 整体返回语义）
   async readResource(serverId: string, uri: string): Promise<McpResourceContent> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
 
     const result = await managed.client.readResource({ uri });
-    const content = result.contents?.[0];
-    const raw = content as Record<string, unknown>;
+    const contents = (result.contents ?? []) as Array<Record<string, unknown>>;
+    const first = contents[0];
+    // info 兼容形状：首块字段平铺（既有消费方），全部块附 contents 数组
     return {
-      uri: content?.uri || uri,
-      mimeType: content?.mimeType,
-      text: typeof raw.text === 'string' ? raw.text : undefined,
-      blob: typeof raw.blob === 'string' ? raw.blob : undefined,
+      uri: typeof first?.uri === 'string' && first.uri ? first.uri : uri,
+      mimeType: typeof first?.mimeType === 'string' ? first.mimeType : undefined,
+      text: typeof first?.text === 'string' ? first.text : undefined,
+      blob: typeof first?.blob === 'string' ? first.blob : undefined,
+      contents: contents.map((c) => ({
+        uri: typeof c.uri === 'string' ? c.uri : uri,
+        mimeType: typeof c.mimeType === 'string' ? c.mimeType : undefined,
+        text: typeof c.text === 'string' ? c.text : undefined,
+        blob: typeof c.blob === 'string' ? c.blob : undefined,
+      })),
     };
   }
 

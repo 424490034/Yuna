@@ -128,11 +128,28 @@ function buildMcpToolEntry(
       // info 在源头包装，避免依赖 schemaResolver 的兜底逻辑
       // info jsonSchema() 返回带 schemaSymbol 的包装对象，AI SDK 内部 asSchema() 可直接识别
       inputSchema: jsonSchema(mcpTool.inputSchema),
-      execute: async (input) => {
+      execute: async (
+        input,
+        // info 中止传播（对齐 Async mcpManager：signal 端到端透传进 callTool 的 RequestOptions）：
+        // 会话中止时联动 abortTool，中止后 MCP 调用不再跑到超时
+        options?: { abortSignal?: AbortSignal; toolCallId?: string },
+      ) => {
+        const callId = `mcp-adapter-${options?.toolCallId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+        if (options?.abortSignal) {
+          const onAbort = (): void => {
+            void McpClientRuntime.abortTool(callId);
+          };
+          if (options.abortSignal.aborted) {
+            onAbort();
+          } else {
+            options.abortSignal.addEventListener('abort', onAbort, { once: true });
+          }
+        }
         const result = await McpClientRuntime.callTool(
           server.id,
           mcpTool.name,
           input,
+          callId,
         );
         // info P0: MCP 工具返回 isError 时显式抛出错误
         // info 避免错误被静默吞掉导致模型反复调用失败工具或返回空内容
