@@ -367,6 +367,13 @@ export async function shutdownMcpService(): Promise<void> {
 // info 1. 连接所有 autoStart=true 的 server
 // info 2. 有界预热 MCP 工具缓存(超时 3000ms 后跳过)
 // info 3. 启动 10s 定时器自动重连失败的 autoStart server
+// info 重连退避（修复机制 B 无退避无上限）：连续失败按 10s×2^n 指数退避、300s 封顶，连接成功清零；
+// info crashed（机制 A 重连耗尽）同样接手形成自愈通道
+const reconnectFailureCounts = new Map<string, number>();
+const reconnectLastAttemptAt = new Map<string, number>();
+const RECONNECT_BASE_INTERVAL_MS = 10_000;
+const RECONNECT_MAX_INTERVAL_MS = 300_000;
+
 export async function initMcpService(): Promise<void> {
   // info 首次连接
   await connectAllAutoStart();
@@ -374,7 +381,7 @@ export async function initMcpService(): Promise<void> {
   // info 有界预热:不阻塞启动,超时的 server 在会话启动后异步刷新
   void prewarmActiveServerTools();
 
-  // info 启动动态重连定时器（每 10s 检查并重连）
+  // info 启动动态重连定时器（每 10s 检查，退避间隔控制实际尝试频率）
   if (reconnectTimer) {
     clearInterval(reconnectTimer);
   }
@@ -382,19 +389,48 @@ export async function initMcpService(): Promise<void> {
     try {
       const servers = await McpServerStore.getAll();
       const autoStartServers = servers.filter((s) => s.autoStart);
+      const now = Date.now();
       for (const server of autoStartServers) {
         // info 内置 server 跳过重连（inMemory transport 一次性，重连必失败）
         if (server.isBuiltin) {
           continue;
         }
         const info = McpClientRuntime.getRuntimeInfo(server.id);
-        if (info.status === 'disconnected' || info.status === 'error') {
-          aiLogger.info(`[McpService] 自动重连 ${server.name}...`);
-          try {
-            await connectMcpServer(server.id);
-          } catch {
-            // 重连失败等下一轮
+        if (
+          info.status !== 'disconnected' &&
+          info.status !== 'error' &&
+          info.status !== 'crashed'
+        ) {
+          // info 已连接/连接中：清零退避计数
+          if (info.status === 'connected') {
+            reconnectFailureCounts.delete(server.id);
+            reconnectLastAttemptAt.delete(server.id);
           }
+          continue;
+        }
+        // info 退避判定：距上次尝试的间隔 = 10s×2^连续失败数（封顶 300s），未到期跳过本轮
+        const failures = reconnectFailureCounts.get(server.id) ?? 0;
+        const interval = Math.min(
+          RECONNECT_BASE_INTERVAL_MS * 2 ** failures,
+          RECONNECT_MAX_INTERVAL_MS,
+        );
+        const lastAttempt = reconnectLastAttemptAt.get(server.id) ?? 0;
+        if (now - lastAttempt < interval) {
+          continue;
+        }
+        reconnectLastAttemptAt.set(server.id, now);
+        aiLogger.info(`[McpService] 自动重连 ${server.name}...`);
+        try {
+          const result = await connectMcpServer(server.id);
+          if (result.status === 'connected') {
+            reconnectFailureCounts.delete(server.id);
+            reconnectLastAttemptAt.delete(server.id);
+          } else {
+            reconnectFailureCounts.set(server.id, failures + 1);
+          }
+        } catch {
+          // 重连失败：递增失败计数进入下一档退避
+          reconnectFailureCounts.set(server.id, failures + 1);
         }
       }
     } catch {

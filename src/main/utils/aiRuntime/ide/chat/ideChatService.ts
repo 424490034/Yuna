@@ -5451,6 +5451,34 @@ export async function buildIdeToolSet(
     description: string;
     paramsSummary: string;
   }> = [];
+  // info 单工具 schema 序列化体积上限（字符；对齐结果侧 32K 摘要口径）——
+  // 延迟装配只解决工具数量爆炸，超大 schema（如 server 内嵌大枚举/长描述）被内联或发现后
+  // 仍会每轮请求全量携带，此处骨架化：保留参数键名/类型/required，丢弃细节约束与描述
+  const MCP_TOOL_SCHEMA_MAX_CHARS = 32_768;
+  const normalizeOversizedMcpSchema = (
+    raw: unknown,
+  ): Record<string, unknown> => {
+    const fallback = { type: 'object', properties: {}, required: [] };
+    if (!raw || typeof raw !== 'object') {
+      return fallback;
+    }
+    const schema = raw as {
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    if (JSON.stringify(schema).length <= MCP_TOOL_SCHEMA_MAX_CHARS) {
+      return schema as Record<string, unknown>;
+    }
+    const skeleton: Record<string, unknown> = {};
+    for (const [key, def] of Object.entries(schema.properties ?? {})) {
+      skeleton[key] = { type: (def as { type?: unknown })?.type ?? 'string' };
+    }
+    return {
+      type: 'object',
+      properties: skeleton,
+      required: Array.isArray(schema.required) ? schema.required : [],
+    };
+  };
   try {
     // info 洋葱圈合并：auto 模式注入继承 server（应用 IDE 级禁用覆盖）+ IDE 专属 server（extraServers）
     const onion = readIdeMcpOnionSnapshot();
@@ -5501,7 +5529,9 @@ export async function buildIdeToolSet(
         try {
           return aiTool({
             description: mcpTool.description || mcpTool.name,
-            inputSchema: jsonSchema(mcpTool.inputSchema),
+            inputSchema: jsonSchema(
+              normalizeOversizedMcpSchema(mcpTool.inputSchema),
+            ),
             execute: async (input) => {
               // info aborted 预检（对齐 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
               if (interaction?.signal?.aborted) {

@@ -37,10 +37,27 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
   if (!isAnthropicPromptCachingEnabled()) {
     return messages;
   }
+  // info stripExistingCacheControls（对齐 Async anthropicPromptCache）：先剥离全部既有标记再挂唯一断点，
+  // 保证「恰好一条消息挂断点」不变量——任何路径带入的 cacheControl（缓存复用/回放/未来调用方）
+  // 不会累积成多断点触发 provider 400
+  const stripped = messages.map((m) => {
+    const anthropic = (m.providerOptions as Record<string, unknown> | undefined)?.anthropic as
+      | Record<string, unknown>
+      | undefined;
+    if (!anthropic || !('cacheControl' in anthropic)) {
+      return m;
+    }
+    const nextAnthropic = { ...anthropic };
+    delete nextAnthropic.cacheControl;
+    return {
+      ...m,
+      providerOptions: { ...(m.providerOptions ?? {}), anthropic: nextAnthropic },
+    } as T;
+  });
   // info 从尾向前收集非 assistant 消息位置：indexes[0]=本轮新 user/tool_result，indexes[1]=上轮边界
   const nonAssistantIndexes: number[] = [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role !== 'assistant') {
+  for (let i = stripped.length - 1; i >= 0; i -= 1) {
+    if (stripped[i].role !== 'assistant') {
       nonAssistantIndexes.push(i);
       if (nonAssistantIndexes.length >= 2) {
         break;
@@ -55,7 +72,7 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
     nonAssistantIndexes.length >= 2
       ? nonAssistantIndexes[1]
       : nonAssistantIndexes[0];
-  return messages.map((m, idx) => {
+  return stripped.map((m, idx) => {
     if (idx !== target) {
       return m;
     }
