@@ -96,6 +96,7 @@ import { partsToSegments, type UserMessagePart } from '../utils/messageParts';
 import {
 	computeComposerContextUsedEstimate,
 	DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
+	MAX_CONTEXT_WINDOW_TOKENS_UI,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../utils/composerRichDom';
@@ -4064,24 +4065,28 @@ function AppMainWorkspaceInner() {
 		setModelPickerOpen(false);
 	}, []);
 
-	/** 上下文用量估算（上下文计量条数据） */
+	/** 上下文用量估算（上下文计量条数据；开启"更大上下文"时上限扩展至不低于 1M，与主进程发送语义一致） */
 	const composerContextMeter = useMemo(() => {
 		if (!hasSelectedModel || !defaultModel.trim()) {
 			return null;
 		}
 		const entry = modelEntries.find((e) => e.id === defaultModel);
 		const raw = entry?.contextWindowTokens;
-		const isDefaultMax = raw == null || !Number.isFinite(raw) || raw <= 0;
-		const maxTokens = isDefaultMax ? DEFAULT_CONTEXT_WINDOW_TOKENS_UI : Math.floor(raw);
+		const base = raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+		const isMaxContext = maxContextByModelId[defaultModel] === true;
+		const maxTokens = isMaxContext
+			? Math.max(base ?? 0, MAX_CONTEXT_WINDOW_TOKENS_UI)
+			: base ?? DEFAULT_CONTEXT_WINDOW_TOKENS_UI;
 		const usedEstimate = computeComposerContextUsedEstimate({
 			messages,
 			composerSegments,
 		});
-		return { maxTokens, usedEstimate, isDefaultMax };
+		return { maxTokens, usedEstimate, isDefaultMax: base == null, isMaxContext };
 	}, [
 		hasSelectedModel,
 		defaultModel,
 		modelEntries,
+		maxContextByModelId,
 		messages,
 		composerSegments,
 	]);
@@ -4192,6 +4197,32 @@ function AppMainWorkspaceInner() {
 			setResendFromUserIndex,
 			setInlineResendSegments,
 		]
+	);
+
+	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发（复用内联重发覆盖语义） */
+	const onRetryFailedAssistant = useCallback(
+		(assistantMessageIndex: number) => {
+			if (awaitingReply || ipcInFlightChatThreadIdRef.current) {
+				return;
+			}
+			let userIdx = -1;
+			for (let i = assistantMessageIndex - 1; i >= 0; i--) {
+				if (messages[i]?.role === 'user') {
+					userIdx = i;
+					break;
+				}
+			}
+			if (userIdx < 0) {
+				return;
+			}
+			const userMsg = messages[userIdx]!;
+			onStartInlineResend(userIdx, userMsg.content, userMsg.parts);
+			// info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
+			window.setTimeout(() => {
+				void onSendRef.current();
+			}, 0);
+		},
+		[awaitingReply, ipcInFlightChatThreadIdRef, messages, onStartInlineResend]
 	);
 
 	/** Plus 菜单锚点 ref（按槽位选择） */
@@ -4421,6 +4452,7 @@ function AppMainWorkspaceInner() {
 		sharedComposerProps,
 		onChatPanelDropFiles,
 		onStartInlineResend,
+		onRetryFailedAssistant,
 		shell,
 		onExplorerOpenFile,
 		onAgentConversationOpenFile,

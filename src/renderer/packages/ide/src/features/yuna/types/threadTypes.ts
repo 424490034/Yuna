@@ -27,6 +27,8 @@ import type { UserMessagePart } from '../utils/messageParts';
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
+	/** 部分落盘轮的终态标记（failed=失败轮/aborted=用户中止轮）；正常完成轮无此字段 */
+	status?: 'failed' | 'aborted';
 	/** Present on v2 user messages. When set, `parts` is the source of truth for
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];

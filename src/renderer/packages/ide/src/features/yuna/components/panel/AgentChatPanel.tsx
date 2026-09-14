@@ -117,6 +117,8 @@ export type AgentChatPanelProps = {
 	canSendInlineResend: boolean;
 	sharedComposerProps: SharedComposerProps;
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
+	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
+	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
 	onOpenWorkspaceFile: (rel: string) => void;
 	onOpenAgentConversationFile: (
 		rel: string,
@@ -300,6 +302,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	canSendInlineResend,
 	sharedComposerProps,
 	onStartInlineResend,
+	onRetryFailedAssistant,
 	onOpenWorkspaceFile,
 	onOpenAgentConversationFile,
 	onRunCommand,
@@ -363,6 +366,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const chatVisiblePersistedMessages = useMemo(
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
+	);
+	// 是否存在活动中子 Agent（Agent 工具产物）：区分「子任务执行中」与主循环「执行工具中」指示文案
+	const hasActiveSubAgent = useMemo(
+		() =>
+			Object.values(agentSession?.agentsById ?? {}).some(
+				(agent) => agent.status === 'running' || agent.status === 'waiting_input'
+			),
+		[agentSession]
 	);
 	const persistedMessageCount = chatVisiblePersistedMessages.length;
 	const displayMessages = useMemo<ChatMessage[]>(() => {
@@ -1411,17 +1422,22 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			const chatRenderMode: ComponentProps<typeof ChatMarkdown>['renderMode'] = useAgentSplit
 				? 'outcome'
 				: 'all';
+			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
+			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
 
 			return (
 				<div key={`a-${convoKey}-${i}`} className="ref-msg-slot ref-msg-slot--assistant">
 					<div className="ref-msg-assistant-body">
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
+							// info 文案按活动来源区分：有子 Agent 会话在跑才提示「子任务」，否则为主循环工具执行，避免误导用户去侧栏找子 Agent
 							<span className="ref-bubble-working" aria-live="polite">
 								<span className="ref-bubble-pending-dot" />
 								<span className="ref-bubble-pending-dot" />
 								<span className="ref-bubble-pending-dot" />
-								<span className="ref-bubble-working-text">{t('app.assistantWorking')}</span>
+								<span className="ref-bubble-working-text">
+									{hasActiveSubAgent ? t('app.assistantWorking') : t('app.assistantWorkingTools')}
+								</span>
 							</span>
 						) : pendingEmptyAssistant ? (
 							<>
@@ -1448,10 +1464,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									assistantMessageUsesAgentToolProtocol(m.content)
 								}
 								assistantBubbleVariant={
-									m.role === 'assistant' && isChatAssistantErrorLine(m.content, t)
-										? 'error'
-										: 'default'
-								}
+								m.role === 'assistant' &&
+								(isChatAssistantErrorLine(m.content, t) || isFailedPartial)
+									? 'error'
+									: 'default'
+							}
 								planUi={composerMode === 'plan'}
 								workspaceRoot={workspace}
 								onOpenAgentFile={onOpenAgentConversationFile}
@@ -1470,8 +1487,24 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								renderMode={chatRenderMode}
 								typewriter={isLast && awaitingReply}
 								turnFocusFillPx={assistantTurnFocusFillPx}
-							/>
+						/>
 						)}
+						{isFailedPartial && onRetryFailedAssistant ? (
+							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
+							<div className="ref-msg-failed-row">
+								<button
+									type="button"
+									className="ref-msg-retry-btn"
+									disabled={awaitingReply}
+									onClick={() => onRetryFailedAssistant(i)}
+								>
+									{t('app.msgRetryBtn')}
+								</button>
+							</div>
+						) : null}
+						{m.role === 'assistant' && m.status === 'aborted' ? (
+							<div className="ref-msg-aborted-tag">{t('app.msgAbortedTag')}</div>
+						) : null}
 					</div>
 				</div>
 			);
@@ -2331,15 +2364,4 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				className={`ref-chat-drop-zone ${chatPanelFileDragOver ? 'is-file-drag-over' : ''}`}
 				onDragEnter={onChatPanelDragEnter}
 				onDragLeave={onChatPanelDragLeave}
-				onDragOver={onChatPanelDragOver}
-				onDropCapture={onChatPanelDropCapture}
-				onDrop={onChatPanelDrop}
-			>
-				{messagesEl}
-				{!hasConversation ? <div className="ref-hero-spacer" /> : null}
-				{sharedOverlays}
-				{commandStack}
-			</div>
-		</>
-	);
-});
+				onDragOver={onCha

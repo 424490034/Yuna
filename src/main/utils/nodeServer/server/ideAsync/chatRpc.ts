@@ -205,6 +205,8 @@ interface IdeChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  /** 部分落盘轮的终态标记（failed/aborted）；正常完成轮无此字段（渲染层据其渲染失败态与重试） */
+  status?: 'failed' | 'aborted';
   parts?: unknown[];
 }
 
@@ -1289,8 +1291,9 @@ function dispatchTurn(
         writeSnapshot(next);
       }
     },
-    onPersistPartial: (structuredContent) => {
-      // info 中断/失败轮部分落盘：保留已产生轨迹；不触发自动命名与记忆节奏更新
+    onPersistPartial: (structuredContent, _flattenedText, status) => {
+      // info 中断/失败轮部分落盘：保留已产生轨迹并带终态标记（渲染层据其渲染失败态与重试）；
+      // info 不触发自动命名与记忆节奏更新
       const next = readSnapshot();
       const target = next.threads.find((t) => t.id === threadId);
       if (target && hasPayload(structuredContent)) {
@@ -1299,6 +1302,7 @@ function dispatchTurn(
           id: createIdeChatMessageId('assistant'),
           role: 'assistant',
           content: structuredContent,
+          ...(status ? { status } : {}),
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();

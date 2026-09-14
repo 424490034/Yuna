@@ -567,6 +567,7 @@ export const messagesEn: Record<string, string> = {
 	'app.workspaceMenuOpenInExplorer': 'Open in Explorer',
 	'app.workspaceLauncher.vscode': 'VS Code',
 	'app.workspaceLauncher.cursor': 'Cursor',
+	'app.workspaceLauncher.trae': 'Trae',
 	'app.workspaceLauncher.antigravity': 'Antigravity',
 	'app.workspaceLauncher.explorer': 'File Explorer',
 	'app.workspaceLauncher.terminal': 'Terminal',
@@ -1016,9 +1017,12 @@ export const messagesEn: Record<string, string> = {
 		'Used (estimate): {{used}}\nMax: {{max}} (default context — not set in Settings; matches app 200K default)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
 	'app.contextMeter.detailCustom':
 		'Used (estimate): {{used}}\nMax: {{max}} (from Settings → Models → Advanced)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
+	'app.contextMeter.detailMaxContext':
+		'Used (estimate): {{used}}\nMax: {{max}} (Larger context is on — expanded to 1M)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
 	'app.contextMeter.ariaSummary': 'Context: {{used}} used, {{max}} max. {{note}}',
 	'app.contextMeter.ariaDefaultNote': 'Using the app default limit.',
 	'app.contextMeter.ariaCustomNote': 'Limit comes from model settings.',
+	'app.contextMeter.ariaMaxContextNote': 'Larger context is enabled.',
 	'app.contextMeter.confidenceMedium':
 		'Image tokens are priced from known dimensions — treat as an upper bound.',
 	'app.contextMeter.confidenceLow':
@@ -1034,6 +1038,8 @@ export const messagesEn: Record<string, string> = {
 	'app.menuNewMiseTerminal': 'New mise Terminal',
 	'app.newTerminalMenuAria': 'New terminal menu',
 	'app.userMsgEditHint': 'Open the full composer here to edit and resend (replaces messages after this one)',
+	'app.msgRetryBtn': 'Retry this turn',
+	'app.msgAbortedTag': 'Stopped, partial output kept',
 	'app.errorPrefix': 'Error: {{message}}',
 	'app.readFileFailed': '// Read failed: {{detail}}',
 
@@ -1094,6 +1100,9 @@ export const messagesEn: Record<string, string> = {
 	'modelPicker.edit': 'Edit',
 	'modelPicker.addModels': 'Add models',
 	'modelPicker.manageInSettings': 'Manage models & API keys in Settings…',
+	'modelPicker.maxContextTitle': 'Larger context (Max)',
+	'modelPicker.maxContextDesc':
+		'Expands the context window to 1M for complex long-running tasks; costs more credits.',
 	'modelPicker.speed.fast': 'Fast',
 	'modelPicker.speed.medium': 'Medium',
 	'modelPicker.speed.high': 'High',
@@ -1106,7 +1115,7 @@ export const messagesEn: Record<string, string> = {
 	'thinking.panelHint':
 		'Extended thinking: Anthropic uses a thinking budget; OpenAI-compatible uses reasoning_effort. Unsupported models/gateways may ignore. Gemini may not apply.',
 	'thinking.section.options': 'Options',
-	'thinking.section.effort': 'Effort',
+	'thinking.section.effort': 'Thinking effort',
 	'thinking.toggleLabel': 'Thinking',
 	'thinking.effort.low': 'Low',
 	'thinking.effort.medium': 'Medium',
@@ -1925,6 +1934,9 @@ export const messagesEn: Record<string, string> = {
 	'ws.runOn': 'Run on',
 	'ws.thisPc': 'This PC',
 	'ws.yunaCloud': 'Yuna Cloud',
+	'ws.platformProjects': 'Platform projects',
+	'ws.projectsLoading': 'Loading platform projects…',
+	'ws.noProjectsMatch': 'No matching platform projects',
 	'ws.openFolder': 'Open folder',
 	'ws.connectSsh': 'Connect SSH',
 	'ws.home': 'Home',

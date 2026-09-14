@@ -6342,7 +6342,11 @@ export interface IdeChatTurnOptions {
   /** 本轮结束后回调（结构化落库内容 + 纯文本摘要；用于存储层收尾与自动命名） */
   onFinish?: (structuredContent: string, flattenedText: string) => void;
   /** 非完成终态（aborted/failed）部分落盘回调：已有结构化内容非空时由实现侧调用 */
-  onPersistPartial?: (structuredContent: string, flattenedText: string) => void;
+  onPersistPartial?: (
+    structuredContent: string,
+    flattenedText: string,
+    status: 'failed' | 'aborted',
+  ) => void;
   /** 本轮终态回调（completed=正常完成 failed=错误 aborted=中止；会话快照收尾用） */
   onSettled?: (
     outcome: 'completed' | 'failed' | 'aborted',
@@ -7369,11 +7373,12 @@ export async function runIdeChatTurn(
             message: formatIdeStreamErrorMessage(evt),
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
+          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
           if (!turnBuilder.isEmpty()) {
             onPersistPartial?.(
               turnBuilder.serialize(),
               turnBuilder.flattenText(),
+              'failed',
             );
           }
           onSettled?.('failed', turnBuilder.flattenText());
@@ -7483,11 +7488,12 @@ export async function runIdeChatTurn(
             message: formatIdeStreamErrorMessage(evt),
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
+          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
           if (!turnBuilder.isEmpty()) {
             onPersistPartial?.(
               turnBuilder.serialize(),
               turnBuilder.flattenText(),
+              'failed',
             );
           }
           onSettled?.('failed', turnBuilder.flattenText());
@@ -7539,13 +7545,14 @@ export async function runIdeChatTurn(
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
-      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
+      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
       // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
       try {
         if (!turnBuilder.isEmpty()) {
           onPersistPartial?.(
             turnBuilder.serialize(),
             turnBuilder.flattenText(),
+            timedOut ? 'failed' : 'aborted',
           );
         }
       } catch {
@@ -7798,13 +7805,14 @@ export async function runIdeChatTurn(
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
-      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果）；
+      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
       // info catch 内收尾抛错会成为未处理 rejection，降级为静默
       try {
         if (!turnBuilder.isEmpty()) {
           onPersistPartial?.(
             turnBuilder.serialize(),
             turnBuilder.flattenText(),
+            timedOut ? 'failed' : 'aborted',
           );
         }
       } catch {
@@ -7828,9 +7836,13 @@ export async function runIdeChatTurn(
       message,
       ...(hasNonce ? { streamNonce } : {}),
     });
-    // info 失败轮兜底：部分内容落库（结构化非空时）+ 快照收尾
+    // info 失败轮兜底：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
     if (!turnBuilder.isEmpty()) {
-      onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText());
+      onPersistPartial?.(
+        turnBuilder.serialize(),
+        turnBuilder.flattenText(),
+        'failed',
+      );
     }
     onSettled?.('failed', turnBuilder.flattenText());
     // info 技能触发轮次失败：回写 success_rate EMA（中止轮不计，避免用户操作污染统计）
