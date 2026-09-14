@@ -97,6 +97,8 @@ import {
   parseAgentAssistantPayload,
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
+// info 防抖持久化核心（合并高频快照写入，对齐 Async threadStore save 语义）
+import { createDebouncedPersist } from '../../../aiRuntime/ide/chat/chatPersistCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 // info 侧栏线程摘要（签名指纹 + LRU 缓存 + diff 统计 + 副标题提取）
@@ -302,8 +304,27 @@ const chatStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-chat',
 });
 
-/** 读取快照（缺省字段兜底，防历史脏数据缺键） */
-function readSnapshot(): IdeChatSnapshot {
+// info 防抖落盘窗口（毫秒；对齐 Async threadStore SAVE_DEBOUNCE=100）
+const CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS = 100;
+
+/** 防抖落盘器：窗口内高频 writeSnapshot 合并为最后一次写盘 */
+const chatSnapshotPersist = createDebouncedPersist<IdeChatSnapshot>(
+  (snapshot) => {
+    try {
+      chatStore.set(StoreStorageKey.IdeYunaChatStore, snapshot);
+    } catch (err) {
+      // info 落盘失败仅留痕不中断：内存权威仍可用，下次写入重试
+      aiLogger.error(`[ideChat] snapshot persist failed: ${err}`);
+    }
+  },
+  CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS
+);
+
+/** 内存权威快照（惰性首载；readSnapshot/writeSnapshot 均走此缓存，防抖窗口内读-改-写不丢更新） */
+let snapshotCache: IdeChatSnapshot | null = null;
+
+/** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
+function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
     | Partial<IdeChatSnapshot>
     | undefined;
@@ -345,9 +366,23 @@ function normalizeMessageMap(
   return out;
 }
 
-/** 写入快照 */
+/** 读取快照（内存权威：返回缓存引用，调用方读-改-写回写不丢更新） */
+function readSnapshot(): IdeChatSnapshot {
+  if (!snapshotCache) {
+    snapshotCache = loadSnapshotFromStore();
+  }
+  return snapshotCache;
+}
+
+/** 写入快照（更新内存权威 + 防抖落盘镜像） */
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
-  chatStore.set(StoreStorageKey.IdeYunaChatStore, snapshot);
+  snapshotCache = snapshot;
+  chatSnapshotPersist.push(snapshot);
+}
+
+/** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */
+export function flushIdeChatStore(): void {
+  chatSnapshotPersist.flush();
 }
 
 /** 清空会话存储（重置 IDE 数据目录用：中止运行轮/交互门后删除持久化键） */
@@ -356,7 +391,10 @@ export function clearIdeChatStore(): void {
     abortIdeChat(t.id);
     abortInteractionWaitersForThread(t.id);
   }
+  // info 丢弃挂起写入防清空后复活，再删盘上键并重置内存权威
+  chatSnapshotPersist.cancel();
   chatStore.delete(StoreStorageKey.IdeYunaChatStore);
+  snapshotCache = EMPTY_SNAPSHOT();
 }
 
 /** agent_session_sync 推送防抖（毫秒；同线程连续变化仅推一次） */

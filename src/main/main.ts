@@ -741,6 +741,16 @@ app.on('before-quit', async (event) => {
   event.preventDefault();
 
   try {
+    // info IDE 会话快照防抖落盘兜底（退出前强制刷盘，防挂起窗口丢失最近变更）
+    try {
+      const { flushIdeChatStore } = await import(
+        './utils/nodeServer/server/ideAsync/chatRpc'
+      );
+      flushIdeChatStore();
+    } catch (flushErr) {
+      log.error(`[shutdown] 刷新 IDE 会话快照失败: ${flushErr}`);
+    }
+
     log.info('[shutdown] 停止性能检查');
     stopGameModeCheck();
 
