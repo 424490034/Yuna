@@ -39,6 +39,7 @@ import {
   adaptChatStream,
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
+import { describeStreamError } from '../../core/streamErrorHandler';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -283,6 +284,28 @@ import {
   type InteractionSafetySettings,
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
+
+/**
+ * 流错误事件消息友好化（对齐 Async formatLlmSdkError 主进程侧语义）：
+ * 已分类 code（AiRuntimeError 中文 message / 流空闲超时）保留原文不二次处理；
+ * 未分类原始错误（如 native buildModelHttpError 英文消息）经 describeStreamError 二次分类转中文
+ */
+function formatIdeStreamErrorMessage(evt: {
+  message: string;
+  code?: string;
+  statusCode?: number;
+}): string {
+  if (
+    evt.code &&
+    (evt.code.startsWith('AIRUNTIME_') || evt.code === 'STREAM_IDLE_TIMEOUT')
+  ) {
+    return evt.message;
+  }
+  return describeStreamError({
+    message: evt.message,
+    statusCode: evt.statusCode,
+  }).message;
+}
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
@@ -7126,7 +7149,7 @@ export async function runIdeChatTurn(
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: evt.message,
+            message: formatIdeStreamErrorMessage(evt),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
@@ -7218,7 +7241,7 @@ export async function runIdeChatTurn(
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: evt.message,
+            message: formatIdeStreamErrorMessage(evt),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 失败轮：部分内容落库（结构化非空时）+ 快照收尾
@@ -7555,9 +7578,10 @@ export async function runIdeChatTurn(
       }
       return;
     }
-    const message = err instanceof Error ? err.message : String(err);
+    // info 错误友好化（对齐 Async formatLlmSdkError）：分类后中文消息推送，原始信息留 detail/日志
+    const message = describeStreamError(err).message;
     aiLogger.error(
-      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${message}`,
+      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
     );
     pushIdeChatEvent(yunaWinId, {
       type: 'error',

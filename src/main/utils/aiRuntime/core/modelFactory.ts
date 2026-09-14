@@ -17,6 +17,7 @@ import { addAnthropicHeaders } from './anthropicHeaders';
 import { createNativeLanguageModel } from './nativeLanguageModel';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
+import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
 import { aiLogger } from '../../logger';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
@@ -276,6 +277,8 @@ export function createEmbeddingModel(
         apiKey,
         baseURL: resolvedBaseUrl,
         headers,
+        // info 建连重试 + 响应头超时兜底（对齐主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
+        fetch: createSdkRetryFetch('EmbeddingSDK'),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
@@ -319,30 +322,39 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   }> {
     const { documents, query, topN, abortSignal, headers: extraHeaders } = options;
 
-    const response = await fetch(`${this.baseURL}/rerank`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
-        ...this.headers,
-        ...(extraHeaders as Record<string, string>),
-      },
-      body: JSON.stringify({
-        model: this.modelId,
-        query,
-        documents:
-          documents.type === 'text'
-            ? documents.values
-            : documents.values.map((v) => JSON.stringify(v)),
-        top_n: topN,
-      }),
-      signal: abortSignal,
-    });
+    // info 传输重试包装（对齐主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断
+    const response = await withLlmTransportRetry(
+      () =>
+        fetch(`${this.baseURL}/rerank`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+            ...this.headers,
+            ...(extraHeaders as Record<string, string>),
+          },
+          body: JSON.stringify({
+            model: this.modelId,
+            query,
+            documents:
+              documents.type === 'text'
+                ? documents.values
+                : documents.values.map((v) => JSON.stringify(v)),
+            top_n: topN,
+          }),
+          signal: abortSignal,
+        }),
+      { signal: abortSignal },
+    );
 
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '');
-      throw new Error(
-        `Rerank API 请求失败: ${response.status} ${response.statusText}${errorBody ? ` - ${errorBody}` : ''}`,
+      // info status 挂载错误对象：外层 isRetryableTransportError/分类层据此识别可重试（5xx/429）
+      throw Object.assign(
+        new Error(
+          `Rerank API 请求失败: ${response.status} ${response.statusText}${errorBody ? ` - ${errorBody}` : ''}`,
+        ),
+        { status: response.status },
       );
     }
 

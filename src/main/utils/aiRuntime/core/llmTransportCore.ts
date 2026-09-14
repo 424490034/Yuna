@@ -101,6 +101,58 @@ export async function withLlmTransportRetry<T>(
   throw last;
 }
 
+/** 宽松 fetch 形态（兼容 AI SDK FetchFunction 与全局 fetch） */
+type FetchLike = (
+  url: string | URL | globalThis.Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+/**
+ * 解析响应头超时：env YUNA_API_TIMEOUT_MS > 默认 600s
+ * 对齐 Async API_TIMEOUT_MS（SDK timeout 承担「连接 + 等待响应头」窗口，防建连黑洞永久挂起）
+ */
+export function resolveHeadersTimeoutMs(): number {
+  const env = parseInt(process.env.YUNA_API_TIMEOUT_MS || '', 10);
+  if (Number.isFinite(env) && env > 0) {
+    return env;
+  }
+  return 600_000;
+}
+
+/**
+ * fetch 响应头超时包装：仅覆盖「发起请求 → 响应头到达」窗口，fetch resolve 后立即解除，
+ * body 流读取不受影响（对齐 Async SDK client timeout 语义）。
+ * 超时错误消息含 timeout 关键词 → 命中 isRetryableTransportError 与 classifyStreamError 可重试分类；
+ * 外部 signal 中止时保持原始 AbortError 语义（不误报超时）
+ */
+export async function fetchWithHeadersTimeout(
+  fetchFn: FetchLike,
+  url: string | URL | globalThis.Request,
+  init: RequestInit,
+): Promise<Response> {
+  const timeoutMs = resolveHeadersTimeoutMs();
+  const headersAc = new AbortController();
+  const timer = setTimeout(() => {
+    headersAc.abort(new Error(`LLM response headers timeout after ${timeoutMs}ms`));
+  }, timeoutMs);
+  // info N10: unref 防止定时器阻止进程退出
+  timer.unref?.();
+  const outer = init.signal ?? undefined;
+  // info 组合外部中止信号与响应头超时信号（任一触发即中止请求）
+  const combined = outer ? AbortSignal.any([outer, headersAc.signal]) : headersAc.signal;
+  try {
+    return await fetchFn(url, { ...init, signal: combined });
+  } catch (err) {
+    // info 仅当超时信号触发且外部 signal 未中止时才转译为超时错误（避免掩盖用户中止）
+    if (headersAc.signal.aborted && !outer?.aborted) {
+      throw new Error(`LLM response headers timeout after ${timeoutMs}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 流超时配置（毫秒） */
 export type StreamTimeoutConfig = {
   /** 无新 chunk 空闲超时（默认 15 分钟；大工具 JSON 可能长时间无 SSE） */

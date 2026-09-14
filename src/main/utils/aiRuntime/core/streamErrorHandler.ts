@@ -11,19 +11,25 @@ interface HttpErrorFields {
   retryAfterMs?: number;
 }
 
-/** 从 Error 对象中安全提取 HTTP 结构化字段 */
+// info 从 Error 对象中提取 HTTP 结构化字段
 function extractHttpFields(error: unknown): HttpErrorFields {
-  if (error instanceof Error) {
-    const record = error as unknown as Record<string, unknown>;
-    return {
-      statusCode: typeof record.statusCode === 'number' ? record.statusCode : undefined,
-      status: typeof record.status === 'number' ? record.status : undefined,
-      retryAfter: typeof record.retryAfter === 'number' || typeof record.retryAfter === 'string' ? record.retryAfter : undefined,
-      retry_after: typeof record.retry_after === 'number' || typeof record.retry_after === 'string' ? record.retry_after : undefined,
-      retryAfterMs: typeof record.retryAfterMs === 'number' ? record.retryAfterMs : undefined,
-    };
+  // info 兼容非 Error 的结构化对象（如从 error chunk 重建的 {message, statusCode} 伪错误）
+  const record =
+    error instanceof Error
+      ? (error as unknown as Record<string, unknown>)
+      : error && typeof error === 'object'
+        ? (error as Record<string, unknown>)
+        : undefined;
+  if (!record) {
+    return {};
   }
-  return {};
+  return {
+    statusCode: typeof record.statusCode === 'number' ? record.statusCode : undefined,
+    status: typeof record.status === 'number' ? record.status : undefined,
+    retryAfter: typeof record.retryAfter === 'number' || typeof record.retryAfter === 'string' ? record.retryAfter : undefined,
+    retry_after: typeof record.retry_after === 'number' || typeof record.retry_after === 'string' ? record.retry_after : undefined,
+    retryAfterMs: typeof record.retryAfterMs === 'number' ? record.retryAfterMs : undefined,
+  };
 }
 
 // info 从 Error 对象中提取 HTTP 状态码
@@ -50,30 +56,25 @@ function extractRetryAfterMs(error: unknown): number | undefined {
   return undefined;
 }
 
-// info 对 streamChat 中的异常进行分类和包装
-// info 优先使用 HTTP 状态码分类，回退到文本匹配
-// info context 用于日志描述（流式/非流式调用），默认保持原语义
-export function classifyStreamError(
-  error: unknown,
-  elapsed: number,
-  context = '流式对话失败',
-): never {
-  aiLogger.error(
-    `[AiRuntimeCore] ${context}: elapsed=${elapsed}ms, error=${String(error)}`,
-  );
-
+// info 纯分类（无副作用、不抛出）：错误 → 分类后的 AiRuntimeError
+// info 分支优先级：HTTP 状态码优先，回退文本匹配（对齐 Async formatLlmSdkError 分类语义）
+function buildClassifiedError(error: unknown): AiRuntimeError {
   if (error instanceof AiRuntimeError) {
-    throw error;
+    return error;
   }
 
-  const errorMsg =
-    error instanceof Error ? error.message : String(error);
+  // info 兼容非 Error 的结构化对象：有 message 字段则取用（如从 error chunk 重建的伪错误）
+  const messageOf =
+    error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+      ? (error as { message: string }).message
+      : undefined;
+  const errorMsg = error instanceof Error ? error.message : (messageOf ?? String(error));
   const statusCode = extractStatusCode(error);
   const retryAfterMs = extractRetryAfterMs(error);
 
   // info 按 HTTP 状态码分类（结构化，优先级高于文本匹配）
   if (statusCode === 429) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_RATE_LIMITED',
       'AI 请求过于频繁，请稍后重试',
       errorMsg,
@@ -84,7 +85,7 @@ export function classifyStreamError(
   }
 
   if (statusCode === 401 || statusCode === 403) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_UNAUTHORIZED',
       'AI 服务认证失败，请检查 API Key',
       errorMsg,
@@ -95,7 +96,7 @@ export function classifyStreamError(
 
   // info 5xx 服务端错误可重试
   if (statusCode && statusCode >= 500 && statusCode < 600) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_SERVER_ERROR',
       'AI 服务暂时不可用，请稍后重试',
       errorMsg,
@@ -108,7 +109,7 @@ export function classifyStreamError(
   // info B-P2-10: 明确的 4xx 状态码（非 429/401/403）直接分类为永久性参数错误，
   // info 避免消息含 timeout/rate 等关键词时被下方文本匹配误分类为网络错误
   if (statusCode && statusCode >= 400 && statusCode < 500) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_BAD_REQUEST',
       `AI 请求被拒绝（HTTP ${statusCode}）`,
       errorMsg,
@@ -126,9 +127,19 @@ export function classifyStreamError(
     errorMsg.includes('ENOTFOUND') ||
     errorMsg.includes('fetch failed')
   ) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_NETWORK_ERROR',
       'AI 调用超时，请检查网络后重试',
+      errorMsg,
+      true,
+    );
+  }
+
+  // info overloaded（Anthropic 529 过载等文本形态）归服务端错误可重试（对齐 Async 5xx 可重试覆盖语义）
+  if (errorMsg.includes('overloaded') || errorMsg.includes('Overloaded')) {
+    return new AiRuntimeError(
+      'AIRUNTIME_SERVER_ERROR',
+      'AI 服务暂时不可用，请稍后重试',
       errorMsg,
       true,
     );
@@ -138,7 +149,7 @@ export function classifyStreamError(
     errorMsg.includes('rate') ||
     errorMsg.includes('Rate')
   ) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_RATE_LIMITED',
       'AI 请求过于频繁，请稍后重试',
       errorMsg,
@@ -150,16 +161,50 @@ export function classifyStreamError(
     errorMsg.includes('unauthorized') ||
     errorMsg.includes('Unauthorized')
   ) {
-    throw new AiRuntimeError(
+    return new AiRuntimeError(
       'AIRUNTIME_UNAUTHORIZED',
       'AI 服务认证失败，请检查 API Key',
       errorMsg,
     );
   }
 
-  throw new AiRuntimeError(
+  return new AiRuntimeError(
     'AIRUNTIME_TOOL_CALL_FAILED',
     'AI 调用失败，请重试',
     errorMsg,
   );
+}
+
+// info 对 streamChat 中的异常进行分类和包装
+// info 优先使用 HTTP 状态码分类，回退到文本匹配
+// info context 用于日志描述（流式/非流式调用），默认保持原语义
+export function classifyStreamError(
+  error: unknown,
+  elapsed: number,
+  context = '流式对话失败',
+): never {
+  aiLogger.error(
+    `[AiRuntimeCore] ${context}: elapsed=${elapsed}ms, error=${String(error)}`,
+  );
+
+  throw buildClassifiedError(error);
+}
+
+/**
+ * 非抛出版错误描述（对齐 Async 主进程侧 formatLlmSdkError 友好化语义）：
+ * 分类错误 → 用户可读中文消息 + 结构化字段，供事件推送路径（不抛出场景）复用
+ */
+export function describeStreamError(error: unknown): {
+  message: string;
+  code: string;
+  retryable?: boolean;
+  statusCode?: number;
+} {
+  const classified = buildClassifiedError(error);
+  return {
+    message: classified.message,
+    code: classified.code,
+    retryable: classified.retryable,
+    statusCode: classified.statusCode,
+  };
 }

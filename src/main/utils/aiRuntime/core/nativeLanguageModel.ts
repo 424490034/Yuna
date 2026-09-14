@@ -25,7 +25,11 @@ import {
   customFetch,
   isTracePreferenceEnabled,
 } from '../observability';
-import { isRetryableTransportError, parseTransportMaxAttempts } from './llmTransportCore';
+import {
+  fetchWithHeadersTimeout,
+  isRetryableTransportError,
+  parseTransportMaxAttempts,
+} from './llmTransportCore';
 
 // info HTTP 请求 trace 上下文（用于在 native model 中包装 fetch 生成 http.request span）
 // info topicId: 会话 ID — span 归属的会话
@@ -142,7 +146,9 @@ export async function fetchWithTransportRetry(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const isLast = attempt >= maxAttempts;
     try {
-      const response = await fetchFn(url, init);
+      // info 响应头超时注入（对齐 Async API_TIMEOUT_MS）：防建连黑洞/响应头等待永久挂起，
+      // fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
+      const response = await fetchWithHeadersTimeout(fetchFn, url, init);
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
         return response;
       }
