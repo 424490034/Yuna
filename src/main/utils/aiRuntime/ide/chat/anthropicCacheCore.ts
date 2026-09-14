@@ -14,6 +14,16 @@ export type CacheBreakpointMessage = {
 };
 
 /**
+ * prompt cache 是否启用（对齐 Async isAnthropicPromptCachingEnabled）：
+ * env DISABLE_PROMPT_CACHING 真值（1/true/on/yes）时全局关闭——
+ * 第三方 Anthropic 兼容网关不支持 cache_control 时可经此开关降级为普通请求
+ */
+export function isAnthropicPromptCachingEnabled(): boolean {
+  const raw = (process.env.DISABLE_PROMPT_CACHING ?? '').trim().toLowerCase();
+  return !['1', 'true', 'on', 'yes'].includes(raw);
+}
+
+/**
  * 消息序列挂 ephemeral cache 断点（浅拷贝，不改原数组）
  * stable-prefix 策略（对齐 Async anthropicPromptCache chooseMarkerIndex）：断点挂「易变尾部之前」
  * 的第二条非 assistant 消息——使断点前缀与上一轮写入的缓存条目重合，跨轮命中整段对话历史。
@@ -23,6 +33,10 @@ export type CacheBreakpointMessage = {
 export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>(
   messages: T[],
 ): T[] {
+  // info env 关闭：原样返回，不挂任何断点
+  if (!isAnthropicPromptCachingEnabled()) {
+    return messages;
+  }
   // info 从尾向前收集非 assistant 消息位置：indexes[0]=本轮新 user/tool_result，indexes[1]=上轮边界
   const nonAssistantIndexes: number[] = [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {

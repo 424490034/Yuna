@@ -134,6 +134,59 @@ export function estimateHistoryTokens(
   return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
 }
 
+/** 模型家族上下文窗口启发式（对齐 Async modelContext 启发式表） */
+function heuristicContextWindow(modelId: string): number | undefined {
+  const id = modelId.toLowerCase();
+  // info Gemini：2.x/1.5 实测 1,048,576；其余版本按 1M 计
+  if (id.includes('gemini')) {
+    return /gemini-(2\.|1\.5)/.test(id) ? 1_048_576 : 1_000_000;
+  }
+  // info Claude 全系 200k
+  if (id.includes('claude')) {
+    return 200_000;
+  }
+  // info GPT 家族分代窗口
+  if (/gpt-4o|gpt-4-turbo|o1|o3|o4/.test(id)) {
+    return 128_000;
+  }
+  if (id.includes('gpt-3.5-turbo')) {
+    return 16_385;
+  }
+  if (id.includes('gpt-4-32k')) {
+    return 32_768;
+  }
+  if (id.includes('gpt-4')) {
+    return 8_192;
+  }
+  return undefined;
+}
+
+/**
+ * 模型上下文窗口解析（对齐 Async getContextWindowForModel，能力缓存 defer 后取四级）：
+ * env YUNA_MAX_CONTEXT_TOKENS > 模型名 [1m] 后缀（1M 上下文标记）> 用户条目手填 > 模型家族启发式；
+ * 全部未命中返回 undefined（调用方保留既有 100k 缺省，行为不回退）
+ */
+export function resolveModelContextWindow(
+  modelId: string,
+  userContextWindowTokens: number | undefined,
+): number | undefined {
+  const env = parseInt(process.env.YUNA_MAX_CONTEXT_TOKENS || '', 10);
+  if (Number.isFinite(env) && env > 0) {
+    return env;
+  }
+  if (/\[1m\]/i.test(modelId)) {
+    return 1_000_000;
+  }
+  if (
+    typeof userContextWindowTokens === 'number' &&
+    Number.isFinite(userContextWindowTokens) &&
+    userContextWindowTokens > 0
+  ) {
+    return Math.floor(userContextWindowTokens);
+  }
+  return heuristicContextWindow(modelId);
+}
+
 /**
  * 三级上下文压缩（纯函数；不修改输入数组，落库原文由调用方保证不变）：
  * 0. 常规单轮工具结果预算（P1 行为保留：未压缩也裁剪超长结果正文，无变化时保持原引用）
@@ -223,7 +276,8 @@ export function compactHistoryForSend(
   let compactCount = 0;
   let remaining = estimateHistoryTokens(tightened);
   for (let i = 0; i < keepStart; i += 1) {
-    remaining -= Math.ceil(tightened[i].content.length / 4);
+    // info 单条扣减与主估算同口径（CJK 加权，含图片档）——chars/4 行内估算会让中文会话丢消息数量偏少
+    remaining -= estimateHistoryTokens([tightened[i]]);
     compactCount += 1;
     // info 移除到预算内即停
     if (remaining <= tokenLimit) {

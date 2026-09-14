@@ -40,6 +40,7 @@ import {
   type TextAccumulator,
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
+import { preprocessImageForSend } from './imagePreprocessCore';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -93,6 +94,7 @@ import {
   deferredMcpTools,
   estimateHistoryTokens,
   formatMessageForSummary,
+  resolveModelContextWindow,
   shouldRegenerateSummary,
   type CompactHistoryItem,
   type SummaryCache,
@@ -136,7 +138,10 @@ import {
   decodeShellOutput,
   type TextEncoding,
 } from '../../core/textEncoding';
-import { applyAnthropicCacheBreakpoints } from './anthropicCacheCore';
+import {
+  applyAnthropicCacheBreakpoints,
+  isAnthropicPromptCachingEnabled,
+} from './anthropicCacheCore';
 import {
   IDE_ASK_MODE_PROMPT,
   IDE_DEBUG_MODE_PROMPT,
@@ -224,6 +229,7 @@ import {
   buildIdeThinkingProviderOptions,
   buildIdeThinkingApply,
   coerceIdeThinkingLevel,
+  isReasoningModelFixedTemperature,
   resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
@@ -843,14 +849,20 @@ async function extendHistorySummary(
 }
 
 /** 计算压缩 token 阈值（大窗口固定 13k 预留；小窗口按 10% 比例预留防阈值断崖掉底） */
-function computeCompactTokenLimit(contextWindowTokens: number): number {
+function computeCompactTokenLimit(
+  contextWindowTokens: number,
+  // info 摘要输出预留（对齐 Async COMPACT_MAX_OUTPUT_TOKENS=20k）：压缩摘要本身的生成预算先从窗口扣除
+  maxOutputTokens?: number,
+): number {
+  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
+  const effectiveWindow = contextWindowTokens - summaryReserve;
   const reserveBuffer =
-    contextWindowTokens - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
+    effectiveWindow - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
       ? CONTEXT_WINDOW_BUFFER_TOKENS
-      : Math.floor(contextWindowTokens * 0.1);
+      : Math.floor(effectiveWindow * 0.1);
   return Math.max(
     MIN_COMPACT_TOKEN_LIMIT,
-    Math.floor(contextWindowTokens - reserveBuffer),
+    Math.floor(effectiveWindow - reserveBuffer),
   );
 }
 
@@ -867,15 +879,20 @@ async function compactHistoryForModelSend(
   cachedSummary?: SummaryCache,
   /** 轮次中止信号：透传至摘要 LLM 调用，用户中止后立即取消（对齐 Async compressOptions） */
   signal?: AbortSignal,
+  /** 输出上限（压缩阈值扣除摘要输出预留用，对齐 Async modelContext） */
+  maxOutputTokens?: number,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
   summarizedUpTo?: number;
   lastSummary?: string;
 }> {
-  // info token 上限 = 有效上下文窗口（对齐 Async modelContext：窗口 − 13k 预留 buffer；
+  // info token 上限 = 有效上下文窗口（对齐 Async modelContext：窗口 − 摘要输出预留 − 13k 预留 buffer；
   // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
-  const tokenLimit = computeCompactTokenLimit(contextWindowTokens);
+  const tokenLimit = computeCompactTokenLimit(
+    contextWindowTokens,
+    maxOutputTokens,
+  );
   const recentKeep = COMPACT_RECENT_KEEP;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
@@ -2006,14 +2023,23 @@ export async function buildIdeToolSet(
           if (stat.size === 0) {
             return `error: ${normalized} 是空图片文件（0 字节）`;
           }
-          if (stat.size > VIEW_IMAGE_MAX_BYTES) {
-            return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}）`;
-          }
           const buf = await fs.readFile(abs);
           // info sha256 去重（对齐 Async）：用户已在本会话附加同一图片时不重发 base64（省上万 token）
           const hash = createHash('sha256').update(buf).digest('hex');
           if (collectThreadUserImageHashes(threadId).has(hash)) {
             return `ok (deduped): ${normalized} 与用户已附加的图片相同（sha256 命中），直接复用会话中已有的图片即可，无需再次加载。`;
+          }
+          // info 超限大图降级压缩（对齐 Async 压缩后总能拿到视觉信息）：5MB 上限内直读；
+          // 超限时预处理缩到 4MB/2048 内再回注，压缩失败才拒绝（原图直发必 400 无意义）
+          if (stat.size > VIEW_IMAGE_MAX_BYTES) {
+            const pre = await preprocessImageForSend(buf);
+            if (!pre.ok) {
+              return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}），且压缩失败（${pre.kind}: ${pre.detail}），请缩小后重试`;
+            }
+            return buildImageToolResultContent(
+              normalized,
+              pre.buffer.toString('base64'),
+            );
           }
           return buildImageToolResultContent(
             normalized,
@@ -5842,7 +5868,7 @@ interface IdeRefPart {
   relPath?: unknown;
 }
 
-/** 读取附件图片为 dataURL（虚拟路径越界/文件缺失返回 null） */
+/** 读取附件图片为 dataURL（虚拟路径越界/文件缺失返回 null；发送前压缩防 provider base64 限制） */
 async function readAttachmentDataUrl(relPath: string): Promise<string | null> {
   if (!relPath.startsWith(ATTACHMENT_RELPATH_PREFIX)) {
     return null;
@@ -5857,7 +5883,20 @@ async function readAttachmentDataUrl(relPath: string): Promise<string | null> {
         : ['png', 'webp', 'gif'].includes(ext)
           ? `image/${ext}`
           : 'application/octet-stream';
-    return `data:${mime};base64,${buf.toString('base64')}`;
+    // info 发送前预处理（对齐 Async preprocessImageForSend）：长边 2048/4MB 内压缩，
+    // 超限大图不再直发 base64（Anthropic 5MB/8000px 直接 400）；失败回退原图尽力交付
+    let outBuf: Buffer = buf;
+    let outMime = mime;
+    const pre = await preprocessImageForSend(buf);
+    if (pre.ok) {
+      outBuf = pre.buffer;
+      outMime = pre.mimeType;
+    } else {
+      aiLogger.warn(
+        `[ide-agent] 附件图片预处理降级为原图: ${relPath}, kind=${pre.kind}, detail=${pre.detail}`,
+      );
+    }
+    return `data:${outMime};base64,${outBuf.toString('base64')}`;
   } catch {
     return null;
   }
@@ -5910,7 +5949,7 @@ type IdeModelResolution =
       maxOutputTokens?: number;
       /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
       contextWindowTokens?: number;
-      /** thinking 档位（models.thinkingByModelId[modelId]；缺省 off 对齐 Async thinkingLevel） */
+      /** thinking 档位（models.thinkingByModelId[modelId]；未配置/非法值回退 medium，对齐 Async resolveThinkingLevelForSelection） */
       thinkingLevel: IdeThinkingLevel;
     }
   | { ok: false; error: string };
@@ -6716,22 +6755,25 @@ export async function runIdeChatTurn(
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
+    // info 窗口解析链（对齐 Async getContextWindowForModel）：env > [1m] > 用户手填 > 模型家族启发式 > 100k 缺省
     const contextWindowTokens =
       typeof resolution.contextWindowTokens === 'number' &&
       resolution.contextWindowTokens > 0
         ? resolution.contextWindowTokens
-        : DEFAULT_CONTEXT_WINDOW_TOKENS;
+        : (resolveModelContextWindow(resolution.config.modelId, undefined) ??
+          DEFAULT_CONTEXT_WINDOW_TOKENS);
     const compacted = await compactHistoryForModelSend(
       history,
       resolution.config,
       contextWindowTokens,
       options.compactState,
       controller.signal,
+      resolution.maxOutputTokens,
     );
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
       aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens)} tokens`,
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, resolution.maxOutputTokens)} tokens`,
       );
     }
     if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
@@ -6883,7 +6925,11 @@ export async function runIdeChatTurn(
     const dynamicTail = [prep.systemAppend, mcpHintBlock]
       .filter(Boolean)
       .join('\n\n');
-    const cacheSystem = isAnthropicProtocol
+    // info Anthropic prompt cache 开关（对齐 Async isAnthropicPromptCachingEnabled）：
+    // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
+    const anthropicCacheEnabled =
+      isAnthropicProtocol && isAnthropicPromptCachingEnabled();
+    const cacheSystem = anthropicCacheEnabled
       ? [
           {
             role: 'system' as const,
@@ -6899,7 +6945,7 @@ export async function runIdeChatTurn(
       : dynamicTail
         ? `${baseSystem}\n\n${dynamicTail}`
         : baseSystem;
-    const cacheMessages = isAnthropicProtocol
+    const cacheMessages = anthropicCacheEnabled
       ? (applyAnthropicCacheBreakpoints(messages) as typeof messages)
       : messages;
 
@@ -6931,7 +6977,10 @@ export async function runIdeChatTurn(
       maxRetries: 0,
       temperature:
         anthropicThinkingConstraints?.temperature ??
-        temperatureForIdeComposerMode(parseIdeComposerMode(options.mode)),
+        // info OpenAI 推理模型（gpt-5/o1/o3/o4）温度强制 1（对齐 Async thinkingLevel，非 1 值官方 API 400）
+        (isReasoningModelFixedTemperature(resolution.config.modelId)
+          ? 1
+          : temperatureForIdeComposerMode(parseIdeComposerMode(options.mode))),
       ...(thinkingProviderOptions
         ? { providerOptions: thinkingProviderOptions }
         : {}),

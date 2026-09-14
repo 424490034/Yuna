@@ -53,9 +53,22 @@ const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
 
 /** 收窄未知值为合法档位（未配置/非法值回退缺省 medium，对齐 Async resolveThinkingLevelForSelection） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
+  // info minimal 别名折为 low（对齐 Async normalizeThinkingLevel）
+  if (value === 'minimal') {
+    return 'low';
+  }
   return IDE_THINKING_LEVELS.includes(value as IdeThinkingLevel)
     ? (value as IdeThinkingLevel)
     : IDE_THINKING_DEFAULT_LEVEL;
+}
+
+/**
+ * OpenAI 推理模型温度强制判定（对齐 Async thinkingLevel openAICompatibleEffectiveTemperature）：
+ * gpt-5/o1/o3/o4 系列 API 仅接受 temperature=1，非 1 值官方端点 400
+ */
+export function isReasoningModelFixedTemperature(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  return /gpt-5|o1|o3|o4/.test(id);
 }
 
 /**
@@ -156,12 +169,20 @@ export function resolveAnthropicThinkingConstraints(
     EFFORT_RATIO,
     { fallbackOnUnknown: true },
   );
-  // info budget 未知时仅强制温度；输出上限抬到 budget+1024（给正文输出留最小余量）
+  // info budget 未知时仅强制温度；输出上限按 Async anthropicMaxTokensWithThinking 公式：
+  // 基线 min(64k, max(budget+16384, 24576))，与用户上限取小，仍 ≤ budget 时抬到 min(64k, budget+1024) 保 API 合法
+  if (budget === undefined) {
+    return { temperature: 1 };
+  }
+  const baseMax = Math.min(64_000, Math.max(budget + 16_384, 24_576));
+  const effectiveMax =
+    maxOutputTokens !== undefined && maxOutputTokens > 0
+      ? Math.min(baseMax, maxOutputTokens)
+      : baseMax;
   return {
     temperature: 1,
-    ...(budget !== undefined
-      ? { maxOutputTokens: Math.max(maxOutputTokens ?? 0, budget + 1024) }
-      : {}),
+    maxOutputTokens:
+      effectiveMax <= budget ? Math.min(64_000, budget + 1024) : effectiveMax,
   };
 }
 
