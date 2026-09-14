@@ -42,6 +42,7 @@ import { isSimpleGoal } from './simpleGoalCore';
 import { isDiscussIntentGoal } from './discussIntentCore';
 import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
+import { extractNarrative, normalizeAgentSummary } from './teamNarrativeCore';
 import { buildSpecialistToolNames } from './teamToolPoolCore';
 import { extractStepUsage } from '../../core/usageObserver';
 import { adaptChatStream } from '../../core/chatStreamAdapter';
@@ -78,6 +79,8 @@ export interface IdeTeamExpert {
   assignmentKey?: string;
   /** 专家 system prompt */
   systemPrompt: string;
+  /** 专家简介（花名册与讨论降级视角判定素材；渲染层提供） */
+  summary?: string;
   /** 首选模型（缺省回退全局模型 → 会话模型） */
   preferredModelId?: string;
   /** 是否启用 */
@@ -411,7 +414,7 @@ function buildFullPlanBreakdown(
 /** lead 计划解析结果（宽松形状） */
 interface LeadPlanJson {
   summary?: string;
-  /** 直答模式标记：mode=answer 时无需任务拆解（问候/简单问答，对齐 Async answer 出口） */
+  /** 模式标记：answer=直答；clarify=需向用户澄清（三态决策语义） */
   mode?: string;
   /** 直答内容（mode=answer 时的交付文本） */
   text?: string;
@@ -459,18 +462,34 @@ function toRoleType(raw: unknown): TeamCoreTask['roleType'] {
     : 'custom';
 }
 
-/** 从 lead 输出提取 JSON 计划（宽松截取首尾大括号） */
+/** 从 lead 输出提取 JSON 计划（宽松截取首尾大括号 + 任务条目必填校验） */
 function parseLeadPlan(raw: string): LeadPlanJson | null {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) {
     return null;
   }
+  let parsed: LeadPlanJson;
   try {
-    return JSON.parse(raw.slice(start, end + 1)) as LeadPlanJson;
+    parsed = JSON.parse(raw.slice(start, end + 1)) as LeadPlanJson;
   } catch {
     return null;
   }
+  // info 任务条目必填校验（决策工具 schema 同款约束）：缺任务描述或承接专家的条目整条丢弃，
+  // info 防脏计划静默流入调度；全部非法且非直答/澄清模式时视为解析失败走重试
+  if (Array.isArray(parsed.tasks)) {
+    const validTasks = (parsed.tasks ?? []).filter((t) => {
+      const taskText = String(t?.task ?? t?.description ?? '').trim();
+      const expertRef =
+        String(t?.expertId ?? '').trim() || String(t?.expertName ?? '').trim();
+      return taskText !== '' && expertRef !== '';
+    });
+    if (validTasks.length === 0 && !parsed.mode) {
+      return null;
+    }
+    return { ...parsed, tasks: validTasks };
+  }
+  return parsed;
 }
 
 /** lead 直答出口提取：mode=answer 且文本非空时返回交付文本，否则 null */
@@ -565,61 +584,138 @@ function thinkingOptionsForResolution(resolution: {
 }
 
 /**
- * 讨论型降级任务模板（对齐 Async classifyDiscussFallbackAngle + buildDiscussionFallbackPlan）：
- * 按角色视角定制任务描述并附验收标准——统一文案 + 空标准会让专家视角无从分化、评审无锚点
+ * 讨论型降级任务模板（统一文案 + 空标准会让专家视角无从分化、评审无锚点）：
+ * 按专家画像关键词（分派键/名称/简介/角色）划分五类视角，任务文案与验收标准按请求语言输出
  */
-function buildDiscussFallbackTask(
-  request: string,
-  roleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom',
-): { task: string; acceptanceCriteria: string[] } {
-  const brief = request.slice(0, 200);
-  switch (roleType) {
-    case 'frontend':
-      return {
-        task: `从用户体验与交互设计视角分析「${brief}」：评估可用性、信息架构与交互权衡，给出实现方向建议（只读讨论，不修改文件）。`,
-        acceptanceCriteria: [
-          '提出不少于 3 个具体方向或方案候选',
-          '说明每个方向的权衡依据（成本/收益/风险）',
-          '给出明确的推荐方向及其适用条件',
-        ],
-      };
-    case 'backend':
-      return {
-        task: `从技术架构与数据流视角分析「${brief}」：评估方案可行性、关键依赖与扩展性（只读讨论，不修改文件）。`,
-        acceptanceCriteria: [
-          '列出方案的关键组件与依赖',
-          '指出主要技术风险与应对思路',
-          '给出可分期落地的实现路径建议',
-        ],
-      };
-    case 'qa':
-      return {
-        task: `从质量与风险视角分析「${brief}」：识别边界情况、潜在坑点与需要验证的事项（只读讨论，不修改文件）。`,
-        acceptanceCriteria: [
-          '识别不少于 3 个风险点或边界情况',
-          '对每个风险给出对应的验证/验收建议',
-          '指出最优先需要验证的一项及理由',
-        ],
-      };
-    case 'reviewer':
-      return {
-        task: `从决策评审视角分析「${brief}」：评估候选方案优劣、决策标准并给出推荐方向（只读讨论，不修改文件）。`,
-        acceptanceCriteria: [
-          '给出明确的决策标准清单',
-          '对比至少 2 个候选方向的优劣',
-          '给出清晰的推荐结论',
-        ],
-      };
-    default:
-      return {
-        task: `围绕用户需求「${brief}」展开分析讨论：给出你的专业观点、可选方案与权衡建议（只读讨论，不修改文件）。`,
-        acceptanceCriteria: [
-          '提出不少于 3 个具体观点或方向',
-          '说明依据与权衡理由',
-          '给出下一步行动建议',
-        ],
-      };
+type DiscussFallbackAngle = 'design' | 'psychology' | 'marketing' | 'technical' | 'general';
+
+/** 画像关键词视角判定：分派键/名称/简介/角色拼串后按领域词命中 */
+function classifyDiscussFallbackAngle(
+  expert: Pick<IdeTeamExpert, 'assignmentKey' | 'name' | 'summary' | 'roleType'>,
+): DiscussFallbackAngle {
+  const haystack = [expert.assignmentKey, expert.name, expert.summary, expert.roleType]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (/game|design|designer|玩法|机制|策划|product|ux|interaction|creative/.test(haystack)) {
+    return 'design';
   }
+  if (/psych|behavior|research|mind|emotion|心理|行为|认知/.test(haystack)) {
+    return 'psychology';
+  }
+  if (/market|growth|content|brand|social|viral|xiaohongshu|douyin|传播|营销|增长|社交|内容/.test(haystack)) {
+    return 'marketing';
+  }
+  if (/frontend|backend|qa|engineer|developer|test|risk|可靠|技术|工程|测试/.test(haystack)) {
+    return 'technical';
+  }
+  return 'general';
+}
+
+/** 按视角生成讨论降级任务（任务描述 + 验收标准；hasCjk 决定语言） */
+function buildDiscussFallbackTask(
+  expert: Pick<IdeTeamExpert, 'assignmentKey' | 'name' | 'summary' | 'roleType'>,
+  hasCjk: boolean,
+): { task: string; acceptanceCriteria: string[] } {
+  const angle = classifyDiscussFallbackAngle(expert);
+  if (hasCjk) {
+    if (angle === 'design') {
+      return {
+        task: '从核心机制与体验设计角度，提出 3 个最容易形成话题传播的方向，并比较优缺点。（只读讨论，不修改文件）',
+        acceptanceCriteria: [
+          '至少提出 3 个具体方向或机制',
+          '说明每个方向为什么容易引发讨论、分享或吐槽',
+          '比较主要优缺点与风险',
+        ],
+      };
+    }
+    if (angle === 'psychology') {
+      return {
+        task: '从用户心理、情绪触发与行为动机角度，分析什么样的设计最容易驱动分享、复玩和社交扩散。（只读讨论，不修改文件）',
+        acceptanceCriteria: [
+          '总结至少 3 种有效的心理或情绪触发机制',
+          '解释这些机制为什么会促发讨论、分享或复玩',
+          '指出潜在反噬风险或用户厌恶点',
+        ],
+      };
+    }
+    if (angle === 'marketing') {
+      return {
+        task: '从传播裂变、社交平台话题与内容包装角度，提出最容易形成扩散的传播钩子与玩法包装方式。（只读讨论，不修改文件）',
+        acceptanceCriteria: [
+          '提出至少 5 个可传播的话题钩子或挑战方向',
+          '说明这些钩子适合在哪类社交场景扩散',
+          '指出最大的执行风险或平台限制',
+        ],
+      };
+    }
+    if (angle === 'technical') {
+      return {
+        task: '从可实现性、节奏控制、作弊风险与长期新鲜感角度，指出哪些思路更稳妥，哪些坑需要避免。（只读讨论，不修改文件）',
+        acceptanceCriteria: [
+          '指出最值得保留的 3 个方向或机制',
+          '说明每个方向的主要实现或运营风险',
+          '提醒最容易翻车的设计点',
+        ],
+      };
+    }
+    return {
+      task: '从你的专业视角给出 3 个能够显著提升话题性的具体方向，并说明为什么值得优先考虑。（只读讨论，不修改文件）',
+      acceptanceCriteria: [
+        '至少提出 3 个具体方向',
+        '说明每个方向为何有传播或讨论潜力',
+        '指出最大的风险或副作用',
+      ],
+    };
+  }
+  if (angle === 'design') {
+    return {
+      task: 'From the mechanism and experience-design angle, propose 3 distinct directions that could naturally generate discussion and sharing, then compare the trade-offs. (Read-only discussion; do not modify files.)',
+      acceptanceCriteria: [
+        'Propose at least 3 concrete directions or mechanics',
+        'Explain why each direction could trigger discussion or sharing',
+        'Compare the main trade-offs and risks',
+      ],
+    };
+  }
+  if (angle === 'psychology') {
+    return {
+      task: 'From the user-psychology and emotional-trigger angle, analyze which designs are most likely to drive sharing, replay, and social spread. (Read-only discussion; do not modify files.)',
+      acceptanceCriteria: [
+        'Name at least 3 strong psychological or emotional triggers',
+        'Explain why each trigger drives sharing or replay',
+        'Call out backlash risks or fatigue risks',
+      ],
+    };
+  }
+  if (angle === 'marketing') {
+    return {
+      task: 'From the distribution, social-spread, and packaging angle, propose the strongest hooks or framing devices for organic discussion. (Read-only discussion; do not modify files.)',
+      acceptanceCriteria: [
+        'Propose at least 5 discussion hooks or challenge formats',
+        'Explain where each hook spreads best',
+        'Call out the main execution risk or platform constraint',
+      ],
+    };
+  }
+  if (angle === 'technical') {
+    return {
+      task: 'From the feasibility, pacing, anti-abuse, and longevity angle, identify which directions are safest to pursue and which traps to avoid. (Read-only discussion; do not modify files.)',
+      acceptanceCriteria: [
+        'Highlight 3 directions or mechanics worth keeping',
+        'Explain the main execution or operational risk for each',
+        'Flag the easiest ways the concept could fail',
+      ],
+    };
+  }
+  return {
+    task: 'From your specialty, propose 3 concrete directions that could materially increase discussion value, and explain why they are worth prioritizing. (Read-only discussion; do not modify files.)',
+    acceptanceCriteria: [
+      'Propose at least 3 concrete directions',
+      'Explain why each one has discussion or sharing potential',
+      'Call out the biggest downside or risk',
+    ],
+  };
 }
 
 /** 非流式 generateText 用量统计（对齐 Async runAgentLoop onDone 事件级统计）：逐 step 累加落盘用量面板 */
@@ -677,11 +773,24 @@ async function runLeadPlanningWithClarification(
     { role: 'user', content: basePrompt },
   ];
   const planSystem = buildLeadPlanSystem(ctx.settings.experts ?? []);
-  // info 规划只读探查工具（对齐 Async buildPlannerToolPool）：lead 拆任务前可读工作区核实现状
+  // info 规划只读探查工具（覆盖主对话只读全集）：lead 拆任务前可读文件/图片/网页/LSP/MCP 资源核实现状；
+  // info Task 族与 tool_search 为主对话/延迟装配专属，规划单轮场景不注册
   const readOnlyTools: Record<string, unknown> = {};
   try {
     const fullTools = await buildIdeToolSet(ctx.workspaceRoot, ctx.record.threadId);
-    for (const name of ['read_file', 'glob', 'grep', 'memory_read']) {
+    for (const name of [
+      'read_file',
+      'view_image',
+      'glob',
+      'grep',
+      'lsp_diagnostics',
+      'lsp',
+      'list_mcp_resources',
+      'read_mcp_resource',
+      'web__search',
+      'web__fetch',
+      'memory_read',
+    ]) {
       if (fullTools[name]) {
         readOnlyTools[name] = fullTools[name];
       }
@@ -817,7 +926,8 @@ async function runLeadPlanningWithClarification(
         async () =>
           generateText({
             model: createLanguageModel(resolution.config),
-            system: planSystem,
+            // info lead 角色提示注入规划系统提示：lead 定制指令在规划阶段同样生效
+            system: [planSystem, lead.systemPrompt?.trim()].filter(Boolean).join('\n\n'),
             messages,
             tools: planToolSet as ToolSet,
             // info 规划步数与专家同档（Async 规划走完整 agent loop；大仓库探查 6 步不够拆准计划）
@@ -847,6 +957,48 @@ async function runLeadPlanningWithClarification(
       recordTeamGenerateUsage(res, resolution.config.modelId);
       // info 模型直接产出计划（未调提问工具或最终轮）：结束澄清回路
       if (!res.toolCalls || res.toolCalls.length === 0 || isFinalRound) {
+        // info 结构化澄清兜底：lead 声明 mode=clarify 却未调用提问工具时，
+        // 以其澄清问题强制追问一轮（freeform），回答注入后继续规划
+        const clarifyPlan = parseLeadPlan(assistantText);
+        const clarifyQuestion =
+          String(clarifyPlan?.mode ?? '').trim().toLowerCase() === 'clarify'
+            ? String(clarifyPlan?.text ?? clarifyPlan?.answer ?? '').trim()
+            : '';
+        if (clarifyQuestion && !isFinalRound && !ctx.controller.signal.aborted) {
+          const forcedQuestion = normalizePlanQuestionArgs({
+            question: clarifyQuestion,
+            freeform: true,
+            options: [{ label: '请补充说明' }],
+          });
+          if (forcedQuestion) {
+            const scope = buildRoleScope(lead, '', 'lead');
+            const { answerText, skipped } = await waitPlanQuestion({
+              threadId: ctx.record.threadId,
+              signal: ctx.controller.signal,
+              emit: (q) =>
+                pushIdeChatEvent(ctx.yunaWinId, {
+                  type: 'plan_question_request',
+                  threadId: ctx.record.threadId,
+                  requestId: q.requestId,
+                  question: q.question,
+                  teamRoleScope: scope,
+                }),
+              question: forcedQuestion,
+            });
+            if (!skipped && answerText.trim()) {
+              messages.push({ role: 'assistant', content: assistantText || '（澄清中）' });
+              messages.push({
+                role: 'user',
+                content: `【用户澄清回答】\n${answerText.trim()}\n\n请基于补充信息继续输出计划。`,
+              });
+              ctx.record.clarifiedUserRequest = ctx.record.clarifiedUserRequest
+                ? `${ctx.record.clarifiedUserRequest}\n\n【用户澄清回答】\n${answerText.trim()}`
+                : `${ctx.record.originalUserRequest}\n\n【用户澄清回答】\n${answerText.trim()}`;
+              persistRecord(ctx.record);
+              continue;
+            }
+          }
+        }
         return assistantText || null;
       }
       // info 收集提问工具结果（execute 返回字符串 → output.text.value）
@@ -948,7 +1100,8 @@ async function runExpertCompletion(
           system,
           prompt,
           ...(tools ? { tools } : {}),
-          // info 工具步数：缺省 3（评审/汇总小步快跑）；重规划等探查型调用由调用方放宽
+          // info 工具步数：缺省 3（peer 咨询/升级直答小步快跑）；评审/预检/简单直答/重规划等
+          // info 探查型调用由调用方放宽至专家同档（resolveExpertMaxSteps），与完整 agent 循环语义一致
           stopWhen: stepCountIs(opts?.maxSteps ?? 3),
           abortSignal: timeoutSignal,
           // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
@@ -1537,6 +1690,8 @@ async function runExpertTask(
     // info finishReason 停在 tool-calls 说明预算用尽且模型仍想继续调工具，最终结论从未生成；
     // info 追加一轮无工具收尾调用，基于已完成的探查强制产出结论文本
     let result = textAcc.text.trim();
+    // info 产出叙述清洗（剥离围栏/折叠块/尾部 JSON 残余；全剥离失败回退原文）
+    result = normalizeAgentSummary(result, result);
     try {
       if ((await streamResult.finishReason) === 'tool-calls' && !ctx.controller.signal.aborted) {
         pushTeamEvent(ctx, {
@@ -1577,7 +1732,7 @@ async function runExpertTask(
             }),
           { signal: ctx.controller.signal },
         );
-        const wrapUpText = wrapUp.text.trim();
+        const wrapUpText = extractNarrative(wrapUp.text);
         // info 专家任务收尾调用 usage 统计（非流式调用此前不计费）
         recordTeamGenerateUsage(wrapUp, resolution.config.modelId);
         if (wrapUpText) {
@@ -1673,7 +1828,8 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
     .map(
       (e) =>
         `- expertId: ${e.id} | 名称: ${e.name} | 角色类型: ${e.roleType}` +
-        `${e.assignmentKey ? ` | 分派键: ${e.assignmentKey}` : ''}`,
+        `${e.assignmentKey ? ` | 分派键: ${e.assignmentKey}` : ''}` +
+        `${e.summary?.trim() ? ` | 简介: ${e.summary.trim()}` : ''}`,
     )
     .join('\n');
   return [
@@ -1687,6 +1843,7 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
     '只输出一个 JSON 对象（禁止 markdown 代码块包裹），形状：',
     '{"summary": string, "tasks": [{"expertId": string, "expertName": string, "roleType": "frontend"|"backend"|"qa"|"reviewer"|"custom", "kind": "discuss"|"deliver", "task": string, "dependencies": string[], "acceptanceCriteria": string[]}]}',
     '若用户请求根本不需要团队执行（纯问候、闲聊、可一句话直答的简单问题），输出直答对象：{"mode": "answer", "text": "你的完整答复"}，tasks 省略。',
+    '若需求存在无法自行合理假设的关键决策（技术选型未定/范围/优先级不明），输出澄清对象：{"mode": "clarify", "text": "向用户提出的一个澄清问题"}，tasks 省略；其余情况一律输出任务计划。',
     'kind：discuss=纯讨论/调研/方案分析类任务（专家只读分析不改文件，产出观点/权衡/风险/建议）；deliver=需要产出或修改交付物（代码/配置/脚本/文档）。缺省 deliver。',
     'kind 判定对齐用户意图：用户在要思路/想法/方案对比/头脑风暴（"给我一点思路""有什么想法""你觉得""方向""options"）时，所有任务必须为 discuss，禁止直接派 deliver 写码；用户明确要求实现/修复/交付（"帮我实现""写一下""修一下""build""fix"）或已确认此前的讨论方案时，才用 deliver。',
     'acceptanceCriteria 尽量给出具体可判定的验收标准并显式声明 dependencies；discuss 类任务的验收标准描述「期望专家发表什么观点」（如「列出 3 种方案并比较优劣」），而非交付物。',
@@ -1718,7 +1875,7 @@ function buildTasksFromPlan(plan: LeadPlanJson, revision: number): TeamCoreTask[
     dependencies: [],
     ...(String(t.kind ?? '') === 'discuss' ? { kind: 'discuss' as const } : {}),
     ...(Array.isArray(t.acceptanceCriteria) && t.acceptanceCriteria.length > 0
-      ? { acceptanceCriteria: t.acceptanceCriteria.map(String).slice(0, 5) }
+      ? { acceptanceCriteria: t.acceptanceCriteria.map(String) }
       : {}),
   }));
   // info 依赖下标 → 任务 id 映射
@@ -2144,7 +2301,15 @@ function findExpertForTask(
             e.name.toLowerCase().includes(name) ||
             name.includes(e.name.toLowerCase()),
         )
-      : undefined)
+      : undefined) ??
+    // info 双向子串回退：roleType/分派键与计划引用互为子串也命中（防前缀/后缀变体漏配）
+    enabled.find(
+      (e) => e.roleType.toLowerCase().includes(role) || role.includes(e.roleType.toLowerCase()),
+    ) ??
+    enabled.find((e) => {
+      const key = (e.assignmentKey ?? '').toLowerCase();
+      return (key !== '' && (key.includes(id) || id.includes(key)));
+    })
   );
 }
 
@@ -2309,8 +2474,12 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
     // info 不被传输层重试间隙悬挂；后台任务收尾由 signal 传播与 cancel 路径负责
     const batchWork = Promise.all(
       batch.map(async (task) => {
-        // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称兜底
-        const expert = findExpertForTask(experts, task);
+        // info 多级回退匹配：Lead 自创 expertId 时按分派键/角色/名称/子串兜底；
+        // info 全部未命中时降级派给首个可用专家（不因 id 引用偏差而废任务），无任何可用专家才判失败
+        const fallbackEnabled = experts.filter(
+          (e) => e.enabled !== false && e.roleType !== 'team_lead',
+        );
+        const expert = findExpertForTask(experts, task) ?? fallbackEnabled[0];
         if (!expert) {
           const available = experts
             .filter((e) => e.enabled !== false)
@@ -2491,6 +2660,8 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
         `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
         '评审结论行必须以 "### Verdict: APPROVED" 或 "### Verdict: NEEDS_REVISION" 开头，随后给出评审摘要。',
       reviewer.allowedTools,
+      // info 步数与专家同档：交付评审需逐任务读码核对产出，3 步小预算核不全即下 verdict
+      { maxSteps: resolveExpertMaxSteps() },
     );
     // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
     // info 仅 failed 强制 revision_needed（对齐 Async 评审路径仅计 failed；revision 由重规划循环处理）
@@ -2554,7 +2725,7 @@ async function runLeadSynthesis(
         ? '- 这是一次讨论（非交付），不要写任何代码或建议"我们已经修改了文件"之类的话术。'
         : '- 如果有失败或需要返工的任务，诚实指出并说明影响。',
       '- 不要以 "## " 或 "# " 标题开头，直接写正文即可；必要时可使用简短的小标题或项目符号。',
-      '- 控制篇幅，紧凑表达，避免冗长。',
+      '- 控制在 250 字以内的紧凑总结，避免冗长。',
       '',
       '## 原始用户请求',
       // info 澄清后需求优先（对齐 Async effectiveUserText）：汇总陈述不得与澄清后的需求相悖
@@ -2567,7 +2738,12 @@ async function runLeadSynthesis(
       taskBlocks || '(无)',
       '',
       ...(reviewResults.length > 0
-        ? ['## 评审意见', reviewResults.join('\n---\n'), '']
+        ? [
+            '## 评审意见',
+            // info 评审意见逐条截断（防超长评审挤占汇总上下文）
+            reviewResults.map((r) => clampTeamPacketText(r, 600)).join('\n---\n'),
+            '',
+          ]
         : []),
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
     ].join('\n'),
@@ -2575,8 +2751,11 @@ async function runLeadSynthesis(
     undefined,
     { zeroTools: true },
   );
-  // info 汇总失败兜底 planSummary（对齐 Async leadBody 回退：有信息量的计划摘要优于固定文案）
-  const finalText = synthesis?.trim() || ctx.record.planSummary?.trim() || '团队任务已完成。';
+  // info 汇总输出经叙述清洗（剥离围栏/折叠块/尾部 JSON 残余）后交付
+  const finalText =
+    extractNarrative(synthesis ?? '') ||
+    ctx.record.planSummary?.trim() ||
+    '团队任务已完成。';
   // info 结构化交付文档（对齐 Async buildTeamDeliveryText）：lead 综合 + 任务状态总览 + 评审结论节
   const statusIcon: Record<TeamCoreTask['status'], string> = {
     pending: '•',
@@ -2631,7 +2810,11 @@ async function runTailPhases(
     (t) => t.status === 'failed',
   );
   if (
-    (parseReviewVerdict(lastReview) === 'revision_needed' || hasFailedTasks) &&
+    (parseReviewVerdict(lastReview) === 'revision_needed' ||
+      hasFailedTasks ||
+      // info 兜底判定回流：评审缺席路径的 revision_needed verdict（计 failed+revision）同样驱动重规划，
+      // info 否则仅剩 revision 任务且无 failed 时会漏掉修订轮
+      ctx.record.reviewVerdict === 'revision_needed') &&
     ctx.reviewReplanBudget > 0
   ) {
     transitionPhase(ctx, 'planning');
@@ -2680,9 +2863,13 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       lead,
       buildExpertSystemPrompt(lead),
       `【用户请求】\n${ctx.record.originalUserRequest}\n\n该请求较简单，无需团队协作拆分，请直接回答或完成（需要修改文件时直接说明结论与建议方案）。`,
+      // info 步数与专家同档：直答前常需读码核实，3 步小预算会得出残缺结论
+      undefined,
+      { maxSteps: resolveExpertMaxSteps() },
     );
     if (ctx.controller.signal.aborted) return;
-    const directText = direct?.trim() ?? '';
+    // info 直答叙述清洗（剥离围栏/折叠块/尾部 JSON 残余）
+    const directText = extractNarrative(direct ?? '');
     if (directText) {
       ctx.record.planSummary = '（简单请求：已由 Team Lead 直接处理）';
       pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
@@ -2718,6 +2905,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   while (
     !ctx.controller.signal.aborted &&
     !leadAnswerText(planJson) &&
+    // info clarify 模式豁免重试：澄清意图走强制追问/澄清出口，纠正反馈与其意图相悖
+    (!planJson || String(planJson.mode ?? '').trim().toLowerCase() !== 'clarify') &&
     (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) &&
     planRetry < 2
   ) {
@@ -2748,6 +2937,22 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
+  // info 澄清模式出口：lead 判定需求不清时把澄清问题交付用户（上游三态决策的 CLARIFY 语义）
+  if (planJson && String(planJson.mode ?? '').trim().toLowerCase() === 'clarify') {
+    const clarifyText =
+      String(planJson.text ?? planJson.answer ?? '').trim() ||
+      '当前需求还不够具体，请补充你最想解决的问题、聚焦方向、限制条件与期望产出。';
+    ctx.record.planSummary = clarifyText;
+    persistRecord(ctx.record);
+    pushTeamEvent(ctx, { type: 'team_plan_summary', summary: clarifyText });
+    transitionPhase(ctx, 'synthesizing');
+    pushTeamEvent(ctx, { type: 'team_lead_final', summary: clarifyText });
+    transitionPhase(ctx, 'delivering');
+    ctx.onFinish(clarifyText);
+    runtimeSessions.delete(ctx.record.threadId);
+    return;
+  }
+
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
     // info 讨论型降级（对齐 Async buildDiscussionFallbackPlan）：分析/建议类请求规划失败时，
     // info 构造最多 3 个只读讨论任务并行分派（走正常审批流程，用户可见降级计划并可驳回）
@@ -2755,14 +2960,17 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       .filter((e) => e.enabled !== false && e.roleType !== 'team_lead')
       .slice(0, 3);
     if (isDiscussIntentGoal(ctx.record.originalUserRequest) && discussExperts.length > 0) {
+      const hasCjkRequest = /[\u3400-\u9fff]/.test(ctx.record.originalUserRequest);
       aiLogger.warn(
         `[ide-team] 计划解析失败且命中讨论意图，降级为 ${discussExperts.length} 专家并行讨论`,
       );
       planJson = {
-        summary: '（讨论型降级计划：规划未产出有效拆解，已按分析类请求降级为多专家并行讨论）',
+        summary: hasCjkRequest
+          ? '这个请求明显是在要思路和方向，适合先做一轮多专家头脑风暴，而不是先卡在补充细节上。我会让几位专家分别从各自视角提出具体方向、传播机制和主要风险。'
+          : 'This request is clearly asking for ideas and directions, so it is better to start with a multi-expert brainstorm instead of blocking on clarification. I will have a few specialists contribute concrete angles, spread mechanisms, and key risks.',
         tasks: discussExperts.map((e) => {
-          // info 按角色视角定制任务文案与验收标准（对齐 Async 五类视角），评审/执行有锚点可依
-          const tpl = buildDiscussFallbackTask(ctx.record.originalUserRequest, e.roleType);
+          // info 按专家画像关键词分五类视角定制任务文案与验收标准，评审/执行有锚点可依
+          const tpl = buildDiscussFallbackTask(e, hasCjkRequest);
           return {
             expertId: e.id,
             expertName: e.name,
@@ -2778,8 +2986,9 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   }
 
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
-    // info 计划解析失败兜底：lead 输出直接作为答复交付（跳过中间阶段）
-    const fallback = rawPlan?.trim() || '任务拆解失败，请重试或直接描述需求。';
+    // info 计划解析失败兜底：lead 输出经叙述清洗后作为答复交付（跳过中间阶段）
+    const fallback =
+      extractNarrative(rawPlan ?? '') || '任务拆解失败，请重试或直接描述需求。';
     ctx.record.planSummary = fallback;
     pushTeamEvent(ctx, { type: 'team_plan_summary', summary: fallback });
     transitionPhase(ctx, 'synthesizing');
@@ -2809,7 +3018,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       ctx,
       ctx.settings.planReviewer,
       buildExpertSystemPrompt(ctx.settings.planReviewer),
-      `【用户需求】\n${ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest}\n\n【执行计划】\n${ctx.record.planSummary}\n\n` +
+      `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n【执行计划】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
         // info 逐任务附验收标准与依赖（对齐 Async buildPreflightReviewerPacket）：评审员评判
         // info 「验收标准可判定」「角色匹配」需要看到这些数据而非空转评
         `【任务分派】\n${(ctx.record.tasks || [])
@@ -2836,6 +3045,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
         '### Suggestions\n（补充信息建议，无则写"无"）\n' +
         '### Summary\n（一句话总评）',
       ctx.settings.planReviewer.allowedTools,
+      // info 步数与专家同档：预检需逐任务核验收标准与依赖，3 步小预算评不深
+      { maxSteps: resolveExpertMaxSteps() },
     );
     if (ctx.controller.signal.aborted) return;
     // info verdict 两级解析（对齐 Async 全文 test 容错）：锚定行优先，未命中回退全文关键词；

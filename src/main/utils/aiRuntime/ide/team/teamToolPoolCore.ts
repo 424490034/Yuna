@@ -4,9 +4,10 @@
  * + 团队通信工具强制补回。纯函数无 IO。
  */
 
-/** 只读工具名单（专家任务强制只读子集） */
+/** 只读工具名单（专家任务强制只读子集；讨论型专家可读取图片证据） */
 export const READ_ONLY_TOOL_NAMES = new Set([
   'read_file',
+  'view_image',
   'glob',
   'grep',
   'list_mcp_resources',

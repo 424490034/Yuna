@@ -213,18 +213,20 @@ export interface RevisionDiffResult {
 }
 
 /**
- * 修订任务 diff：按 expertId + 描述文本匹配判定保留/移除/新增
- * 匹配规则：expertId 相同且描述文本一致视为同一任务（保留）
+ * 修订任务 diff：按专家键 + 描述文本匹配判定保留/移除/新增
+ * 匹配规则：专家键（小写归一）相同且描述文本一致视为同一任务（保留）
  */
 export function diffRevisionTasks(
   current: TeamCoreTask[],
   revised: RevisionCandidateTask[],
 ): RevisionDiffResult {
   const currentKeys = new Map(
-    current.map((t) => [`${t.expertId}::${t.description.trim()}`, t.id] as const),
+    current.map(
+      (t) => [`${t.expertId.trim().toLowerCase()}::${t.description.trim()}`, t.id] as const,
+    ),
   );
   const revisedKeys = new Set(
-    revised.map((r) => `${r.expertId}::${r.task.trim()}`),
+    revised.map((r) => `${r.expertId.trim().toLowerCase()}::${r.task.trim()}`),
   );
   const keptTaskIds: string[] = [];
   const removedTaskIds: string[] = [];

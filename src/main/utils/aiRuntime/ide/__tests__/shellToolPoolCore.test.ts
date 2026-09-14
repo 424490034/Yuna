@@ -77,6 +77,12 @@ describe('teamToolPoolCore 专家工具池', () => {
     expect(discuss).not.toContain('run_command');
   });
 
+  it('discuss 只读子集含 view_image（图片证据可读）', () => {
+    const withImage = [...base, 'view_image'];
+    const discuss = buildSpecialistToolNames(withImage, undefined, 'discuss');
+    expect(discuss).toContain('view_image');
+  });
+
   it('deliver 任务白名单含写工具时保留', () => {
     const deliver = buildSpecialistToolNames(base, ['read_file', 'write_file'], 'deliver');
     expect(deliver).toContain('write_file');
