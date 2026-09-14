@@ -118,6 +118,7 @@ import {
   formatGrepHits,
   grepFileContent,
   isBinaryFileExtension,
+  isPathAllowedRead,
   isPathInsideRoot,
   renderReadFileWithLineNumbers,
   resolveEditMatch,
@@ -198,8 +199,10 @@ import {
 } from './threadTitleCore';
 import {
   matchSkillPrefix,
+  normalizeConfiguredRules,
   parseFrontmatterMeta,
   prepareAgentUserTurn,
+  renderAlwaysRuleBlocks,
   renderRulesSystemBlock,
   stripFrontmatter,
   type AgentPrepCommand,
@@ -1555,8 +1558,8 @@ function loadUserCommands(): AgentPrepCommand[] {
 }
 
 /**
- * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文）
- * @returns systemAppend 追加块 + 处理后的用户文本（template 命令整段替换后）
+ * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
+ * @returns systemAppend 追加块 + 处理后的用户文本（template 命令整段替换后）+ 可读资源根（readableRoots）
  */
 async function buildTurnSystemAppend(
   workspaceRoot: string,
@@ -1565,6 +1568,8 @@ async function buildTurnSystemAppend(
   systemAppend: string | null;
   preparedUserText: string;
   usedSkillSlug?: string;
+  /** 本轮激活的可读资源根（skill/command 目录；工具层只读白名单数据源） */
+  readableRoots: string[];
 }> {
   try {
     const [diskSkills, rules, gitBlock, subagentPool] = await Promise.all([
@@ -1616,6 +1621,12 @@ async function buildTurnSystemAppend(
       commands,
       skills,
       rules,
+      // info 设置域规则三 scope（always/glob/manual；宽松校验后喂入核心）
+      configuredRules: normalizeConfiguredRules(
+        readAgentSettingsSnapshot().rules,
+      ),
+      // info @ 路径收集与 glob 规则匹配源（全量枚举对齐 @ 引用展开行为）
+      workspaceFiles: listWorkspaceRelativeFiles(workspaceRoot, Infinity),
     });
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
@@ -1628,6 +1639,12 @@ async function buildTurnSystemAppend(
     const blocks: string[] = [];
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
+    }
+    // info 设置域规则块（always 恒注入 → glob @ 路径命中 → manual @rule 调用）
+    for (const ruleBlock of prep.configuredRuleBlocks) {
+      if (ruleBlock.trim()) {
+        blocks.push(ruleBlock);
+      }
     }
     if (prep.skillSystemBlock) {
       blocks.push(prep.skillSystemBlock);
@@ -1671,9 +1688,11 @@ async function buildTurnSystemAppend(
       ...(skillHitForStats
         ? { usedSkillSlug: skillHitForStats.skill.slug }
         : {}),
+      // info 本轮可读资源根（skill/command 目录；工具层只读白名单数据源）
+      readableRoots: prep.readableRoots,
     };
   } catch {
-    return { systemAppend: null, preparedUserText: userText };
+    return { systemAppend: null, preparedUserText: userText, readableRoots: [] };
   }
 }
 
@@ -1870,6 +1889,8 @@ export async function buildIdeToolSet(
   onFileTouch?: (relPath: string) => void,
   /** 本轮会话模式（plan_submit_draft 门控：仅 plan 模式可用，对齐 Async 按模式注册） */
   mode?: string,
+  /** 本轮额外可读资源根（skill/command 目录；只读工具白名单扩展，对齐 Async extraReadableRoots） */
+  extraReadableRoots?: string[],
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -1939,8 +1960,8 @@ export async function buildIdeToolSet(
       }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
-        const rootAbs = path.resolve(workspaceRoot);
-        if (!isPathInsideRoot(rootAbs, abs)) {
+        // info 只读白名单：工作区根内或本轮激活的 skill/command 资源根内均放行（readableRoots 语义）
+        if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
           return `error: path is outside the workspace (${normalized})`;
         }
         if (isBinaryFileExtension(normalized)) {
@@ -2026,8 +2047,8 @@ export async function buildIdeToolSet(
       execute: async (input: { relPath: string; detail?: 'original' }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
-        const rootAbs = path.resolve(workspaceRoot);
-        if (!isPathInsideRoot(rootAbs, abs)) {
+        // info 只读白名单：工作区根内或本轮激活的 skill/command 资源根内均放行（readableRoots 语义）
+        if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
           return `error: path is outside the workspace (${normalized})`;
         }
         if (!isViewableImageExtension(normalized)) {
@@ -4690,10 +4711,22 @@ export async function buildIdeToolSet(
                 }
               }
               // info 子代理基座继承（对齐 Async managedSubagents agentSystemAppend 合并语义）：
-              // info 语言/工具纪律段 + 工作区规则块（子代理与主代理同受项目规则约束）
-              const subRulesBlock = await loadWorkspaceRules(
-                workspaceRoot,
-              ).then((rules) => renderRulesSystemBlock(rules) ?? '');
+              // info 语言/工具纪律段 + 工作区规则块 + 设置域 always 规则（子代理与主代理同受规则约束；
+              // info glob/manual 依赖用户消息上下文，子代理轮不适用）
+              const [subRules, subAlwaysBlocks] = await Promise.all([
+                loadWorkspaceRules(workspaceRoot),
+                Promise.resolve(
+                  renderAlwaysRuleBlocks(
+                    normalizeConfiguredRules(readAgentSettingsSnapshot().rules),
+                  ),
+                ),
+              ]);
+              const subRulesBlock = [
+                renderRulesSystemBlock(subRules) ?? '',
+                ...subAlwaysBlocks,
+              ]
+                .filter(Boolean)
+                .join('\n\n');
               const subBaseBlock = [SUBAGENT_BASE_SYSTEM_PROMPT, subRulesBlock]
                 .filter(Boolean)
                 .join('\n\n');
@@ -6951,9 +6984,10 @@ export async function runIdeChatTurn(
       systemAppend: string | null;
       preparedUserText: string;
       usedSkillSlug?: string;
+      readableRoots: string[];
     } = workspaceRoot
       ? await buildTurnSystemAppend(workspaceRoot, lastUserText)
-      : { systemAppend: null, preparedUserText: lastUserText };
+      : { systemAppend: null, preparedUserText: lastUserText, readableRoots: [] };
     turnUsedSkillSlug = prep.usedSkillSlug;
     // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
     const expandedHistory = cloneMessagesWithExpandedLastUser(
@@ -7036,6 +7070,8 @@ export async function runIdeChatTurn(
       options.onFileTouch,
       // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
       options.mode,
+      // info 本轮可读资源根透传：skill/command 目录只读白名单（对齐 Async extraReadableRoots）
+      prep.readableRoots,
     );
     // info 非全量模式只读硬约束（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），

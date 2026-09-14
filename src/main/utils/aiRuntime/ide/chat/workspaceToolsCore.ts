@@ -39,6 +39,27 @@ export function isPathInsideRoot(rootAbs: string, abs: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+/**
+ * 只读路径白名单判定：工作区根内或任一额外可读根（readableRoots）内均放行
+ * （对齐 Async readableRootCandidates：skill/command 激活轮允许读取其资源目录；
+ * 写类工具不适用——写入仍限定工作区根内）
+ */
+export function isPathAllowedRead(
+  abs: string,
+  workspaceRoot: string,
+  extraReadableRoots?: string[],
+): boolean {
+  if (workspaceRoot && isPathInsideRoot(workspaceRoot, abs)) {
+    return true;
+  }
+  for (const root of extraReadableRoots ?? []) {
+    if (root && isPathInsideRoot(root, abs)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 单文件内容读取上限（字节；对齐 Async 2MB） */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
 

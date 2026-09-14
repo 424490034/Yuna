@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   isBinaryFileExtension,
+  isPathAllowedRead,
   renderReadFileWithLineNumbers,
   matchGlobPattern,
   filterGlobMatches,
@@ -13,6 +14,21 @@ import {
 import { listWorkspaceRelativeFiles } from '../chat/workspaceContextCore';
 
 describe('workspaceToolsCore 读/搜工具纯核心', () => {
+  it('isPathAllowedRead 工作区根与额外可读根白名单', () => {
+    const ws = path.resolve('/ws');
+    const skillDir = path.resolve('/ws/.yuna/skills/demo');
+    // info 工作区内路径恒放行
+    expect(isPathAllowedRead(path.join(ws, 'src/a.ts'), ws)).toBe(true);
+    // info 工作区外且无额外根：拒绝
+    expect(isPathAllowedRead(path.resolve('/outside/f.txt'), ws)).toBe(false);
+    // info 激活 skill 目录后其资源放行（readableRoots 语义）
+    expect(isPathAllowedRead(path.join(skillDir, 'ref.md'), ws, [skillDir])).toBe(true);
+    // info 额外根外的路径仍拒绝
+    expect(isPathAllowedRead(path.resolve('/outside/f.txt'), ws, [skillDir])).toBe(false);
+    // info 空根条目跳过不误放行
+    expect(isPathAllowedRead(path.resolve('/outside/f.txt'), ws, ['', skillDir])).toBe(false);
+  });
+
   it('isBinaryFileExtension 判定二进制扩展名', () => {
     expect(isBinaryFileExtension('a/b.png')).toBe(true);
     expect(isBinaryFileExtension('a/b.WEBP')).toBe(true);

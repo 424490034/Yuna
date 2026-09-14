@@ -1,8 +1,13 @@
 import {
+  applyManualRuleInvocationsCore,
   matchSlashCommand,
   matchSkillPrefix,
+  normalizeConfiguredRules,
+  pathMatchesGlobCore,
   prepareAgentUserTurn,
+  renderAlwaysRuleBlocks,
   renderCommandBody,
+  renderGlobMatchedRuleBlocks,
   stripFrontmatter,
 } from '../chat/agentMessagePrepCore';
 
@@ -77,5 +82,189 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.skillSystemBlock).toContain('审查步骤正文');
     expect(prep.rulesSystemBlock).toContain('使用中文注释');
     expect(prep.rulesSystemBlock).toContain('Style.md');
+  });
+});
+
+describe('agentMessagePrepCore 设置域规则三 scope', () => {
+  /** 构造规则条目（测试简写） */
+  const rule = (overrides: Record<string, unknown>) =>
+    ({ id: 'r1', name: '命名规范', content: '组件大驼峰', scope: 'always', enabled: true, ...overrides });
+
+  it('normalizeConfiguredRules 宽松校验丢弃非法条目', () => {
+    const out = normalizeConfiguredRules([
+      rule({}),
+      rule({ id: 'r2', name: '无正文', content: '  ', scope: 'always' }),
+      rule({ id: 'r3', name: '非法scope', content: 'x', scope: 'bogus' }),
+      // info 禁用条目合法保留（注入层过滤 enabled），非对象直接丢弃
+      rule({ id: 'r4', name: '禁用', content: 'x', scope: 'always', enabled: false }),
+      'junk',
+      null,
+    ]);
+    expect(out.map((r) => r.id)).toEqual(['r1', 'r4']);
+    expect(out.find((r) => r.id === 'r4')?.enabled).toBe(false);
+  });
+
+  it('normalizeConfiguredRules enabled 缺省视为启用', () => {
+    const out = normalizeConfiguredRules([rule({ enabled: undefined })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.enabled).toBe(true);
+  });
+
+  it('renderAlwaysRuleBlocks 仅输出 enabled+always', () => {
+    const rules = normalizeConfiguredRules([
+      rule({}),
+      rule({ id: 'r2', name: 'glob规则', scope: 'glob', globPattern: '**/*.ts' }),
+      rule({ id: 'r3', name: '禁用always', enabled: false }),
+    ]);
+    const blocks = renderAlwaysRuleBlocks(rules);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toBe('#### Rule: 命名规范\n组件大驼峰');
+  });
+
+  it('pathMatchesGlobCore 完整路径与 basename 两级匹配', () => {
+    expect(pathMatchesGlobCore('src/a.ts', '**/*.ts')).toBe(true);
+    expect(pathMatchesGlobCore('src/components/Button.tsx', '**/*.tsx')).toBe(true);
+    // info basename 兜底：模式只写文件名时任意目录下同名文件命中（对齐 Async pathMatchesGlob）
+    expect(pathMatchesGlobCore('deep/nest/README.md', 'README.md')).toBe(true);
+    expect(pathMatchesGlobCore('src/a.js', '**/*.ts')).toBe(false);
+    expect(pathMatchesGlobCore('src/a.ts', '')).toBe(false);
+  });
+
+  it('renderGlobMatchedRuleBlocks 按 atPaths 命中注入', () => {
+    const rules = normalizeConfiguredRules([
+      rule({ id: 'r1', name: 'TS规范', scope: 'glob', globPattern: '**/*.ts' }),
+      rule({ id: 'r2', name: 'MD规范', scope: 'glob', globPattern: '**/*.md' }),
+      rule({ id: 'r3', name: '无模式glob', scope: 'glob' }),
+    ]);
+    const blocks = renderGlobMatchedRuleBlocks(rules, ['src/a.ts']);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toBe('#### Rule（路径匹配）: TS规范\n组件大驼峰');
+    // info 空 atPaths 不注入
+    expect(renderGlobMatchedRuleBlocks(rules, [])).toHaveLength(0);
+  });
+});
+
+describe('agentMessagePrepCore manual 规则 @rule 调用', () => {
+  const rules = normalizeConfiguredRules([
+    { id: '6f1c2a34-0000-4000-8000-000000000001', name: '安全审查', content: '检查注入风险', scope: 'manual', enabled: true },
+    { id: 'm2', name: '禁用手动', content: '不应出现', scope: 'manual', enabled: false },
+    { id: 'm3', name: 'always规则', content: '不应被 @rule 命中', scope: 'always', enabled: true },
+  ]);
+
+  it('引号名称命中并剥离标记', () => {
+    const r = applyManualRuleInvocationsCore('请执行 @rule:"安全审查" 任务', rules);
+    expect(r.userText).toBe('请执行 任务');
+    expect(r.manualBlocks).toEqual(['#### Rule（手动 @rule）: 安全审查\n检查注入风险']);
+  });
+
+  it('裸 token 与 id 均可命中', () => {
+    const byName = applyManualRuleInvocationsCore('@rule:安全审查 开始', rules);
+    expect(byName.userText).toBe('开始');
+    expect(byName.manualBlocks[0]).toContain('检查注入风险');
+    const byId = applyManualRuleInvocationsCore(
+      '@rule:6f1c2a34-0000-4000-8000-000000000001 开始',
+      rules,
+    );
+    expect(byId.userText).toBe('开始');
+    expect(byId.manualBlocks[0]).toContain('检查注入风险');
+  });
+
+  it('未命中名称输出占位提示块', () => {
+    const r = applyManualRuleInvocationsCore('@rule:不存在 x', rules);
+    expect(r.manualBlocks[0]).toContain('未找到匹配项');
+  });
+
+  it('禁用与非 manual 规则不被命中', () => {
+    const disabled = applyManualRuleInvocationsCore('@rule:禁用手动 x', rules);
+    expect(disabled.manualBlocks[0]).toContain('未找到匹配项');
+    const always = applyManualRuleInvocationsCore('@rule:always规则 x', rules);
+    expect(always.manualBlocks[0]).toContain('未找到匹配项');
+  });
+
+  it('无 manual 规则时原样返回', () => {
+    const r = applyManualRuleInvocationsCore('@rule:x 保持原样', []);
+    expect(r.userText).toBe('@rule:x 保持原样');
+    expect(r.manualBlocks).toEqual([]);
+  });
+});
+
+describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
+  const commands = [
+    {
+      name: '计划',
+      slash: 'plan',
+      body: '按需说明',
+      invocation: 'prompt' as const,
+      commandDir: 'D:/ws/.yuna/commands/plan',
+    },
+  ];
+  const skills = [
+    { slug: 'code-review', content: '审查步骤正文', skillDir: 'D:/ws/.yuna/skills/code-review' },
+  ];
+  const configuredRules = normalizeConfiguredRules([
+    { id: 'a1', name: '总规范', content: '恒注入', scope: 'always', enabled: true },
+    {
+      id: 'g1',
+      name: 'TS规范',
+      content: 'ts 命中注入',
+      scope: 'glob',
+      globPattern: '**/*.ts',
+      enabled: true,
+    },
+    { id: 'm1', name: '安全审查', content: '手动注入', scope: 'manual', enabled: true },
+  ]);
+
+  it('always 恒注入、glob 按 @ 路径命中、manual 剥离标记', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '检查 @src/a.ts 并 @rule:安全审查',
+      commands,
+      skills,
+      rules: [],
+      configuredRules,
+      workspaceFiles: ['src/a.ts', 'docs/b.md'],
+    });
+    expect(prep.configuredRuleBlocks).toHaveLength(3);
+    expect(prep.configuredRuleBlocks[0]).toContain('#### Rule: 总规范');
+    expect(prep.configuredRuleBlocks[1]).toContain('#### Rule（路径匹配）: TS规范');
+    expect(prep.configuredRuleBlocks[2]).toContain('#### Rule（手动 @rule）: 安全审查');
+    expect(prep.userText).toBe('检查 @src/a.ts 并');
+    expect(prep.atPaths).toEqual(['src/a.ts']);
+  });
+
+  it('skill 命中收集 skillDir 为 readableRoots', () => {
+    const prep = prepareAgentUserTurn({
+      userText: './code-review 检查',
+      commands,
+      skills,
+      rules: [],
+      configuredRules,
+      workspaceFiles: [],
+    });
+    expect(prep.readableRoots).toEqual(['D:/ws/.yuna/skills/code-review']);
+    expect(prep.configuredRuleBlocks[0]).toContain('总规范');
+  });
+
+  it('prompt 命令命中收集 commandDir 为 readableRoots', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '/plan 做登录',
+      commands,
+      skills,
+      rules: [],
+      workspaceFiles: [],
+    });
+    expect(prep.readableRoots).toEqual(['D:/ws/.yuna/commands/plan']);
+  });
+
+  it('无触发时 readableRoots 为空且无 workspaceFiles 跳过 atPaths', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands,
+      skills,
+      rules: [],
+      configuredRules,
+    });
+    expect(prep.readableRoots).toEqual([]);
+    expect(prep.atPaths).toEqual([]);
+    expect(prep.configuredRuleBlocks).toHaveLength(1);
   });
 });
