@@ -106,25 +106,32 @@ const SUMMARY_TOOL_SNIP_CHARS = 900;
 /** 多模态图片 low-detail 下限档 token（渲染层 tile 公式最小档 85+170×1=255 的保守取整） */
 const IMAGE_LOW_DETAIL_TOKENS = 256;
 
+/** CJK 表意字符（中日韩文本/扩展A/兼容表意）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
+const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
+
 /**
- * 历史消息 token 估算（chars/4 启发式；与渲染层 contextMeterFormat 同口径）：
+ * 历史消息 token 估算（CJK 加权混合启发式）：
+ * CJK 表意字符按 1 token/字计，其余字符维持 chars/4（纯英文口径与渲染层 contextMeterFormat 一致）；
+ * 渲染层 meter 仅做字符级显示粗估，压缩触发判定以本函数为准
  * parts 中 image_ref 按图片 low-detail 下限档逐图固定计入
  */
 export function estimateHistoryTokens(
   items: Array<{ role: string; content: string; parts?: unknown[] }>,
 ): number {
-  // info 文本部分维持 chars/4 启发式
-  const totalChars = items.reduce((acc, h) => acc + h.content.length, 0);
-  // info 多模态图片按 low-detail 下限档计入（主进程无尺寸信息，保守估计）
-  const imageCount = items.reduce(
-    (acc, h) =>
-      acc +
+  let textTokens = 0;
+  let imageCount = 0;
+  for (const h of items) {
+    const content = h.content ?? '';
+    // info CJK 字符按 1 token/字计，其余字符 chars/4：中文长会话不再因低估 4 倍导致压缩触发过晚
+    const cjkCount = content.match(CJK_CHAR_PATTERN)?.length ?? 0;
+    textTokens += cjkCount + Math.ceil((content.length - cjkCount) / 4);
+    // info 多模态图片按 low-detail 下限档计入（主进程无尺寸信息，保守估计）
+    imageCount +=
       ((h.parts as Array<{ kind?: unknown }> | undefined)?.filter(
         (p) => p && typeof p === 'object' && (p as { kind?: unknown }).kind === 'image_ref',
-      ).length ?? 0),
-    0,
-  );
-  return Math.ceil(totalChars / 4) + imageCount * IMAGE_LOW_DETAIL_TOKENS;
+      ).length ?? 0);
+  }
+  return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
 }
 
 /**

@@ -4960,11 +4960,21 @@ export async function buildIdeToolSet(
             } catch (err) {
               // info 异常路径清理：停止超时计时器
               subTimeoutManager.stop();
+              // info 中断语义映射（对齐 Async managedSubagents）：AbortError/中止信号 → 「已由用户中断」，
+              // 与普通失败（网络/参数错误）区分，避免用户中止被误报为任务失败
+              const rawMessage =
+                err instanceof Error ? err.message : String(err);
+              const failedMessage =
+                (err instanceof Error && err.name === 'AbortError') ||
+                rawMessage.includes('aborted') ||
+                rawMessage.includes('已中止')
+                  ? '已由用户中断'
+                  : rawMessage;
               // info 仅当本次真正转为失败态时发射（已被 TaskStop 标记停止的场景由停止侧负责通知，避免双重 toast）
               const finished = subAgentRegistry.finish(
                 task.id,
                 'failed',
-                err instanceof Error ? err.message : String(err),
+                failedMessage,
               );
               if (finished) {
                 // info 失败终态清理：live 三字段收敛（transcript 文件保留）
@@ -4973,7 +4983,7 @@ export async function buildIdeToolSet(
                 onBackgroundTaskDone?.({
                   agentId: task.id,
                   success: false,
-                  result: err instanceof Error ? err.message : String(err),
+                  result: failedMessage,
                 });
               }
             }
@@ -5122,16 +5132,23 @@ export async function buildIdeToolSet(
             .optional()
             .describe('Max wait in ms (default 120000, max 300000)'),
         }),
-        execute: async (input: {
-          taskId: string;
-          timeoutMs?: number;
-        }): Promise<string> => {
+        execute: async (
+          input: {
+            taskId: string;
+            timeoutMs?: number;
+          },
+          // info abort 联动（对齐 Async executeAgentWait）：轮次中止时立即退出轮询，防 Promise 泄漏
+          options?: { abortSignal?: AbortSignal },
+        ): Promise<string> => {
           const maxWait = Math.min(
             Math.max(1, Math.floor(input.timeoutMs ?? 120_000)),
             300_000,
           );
           const deadline = Date.now() + maxWait;
           for (;;) {
+            if (options?.abortSignal?.aborted) {
+              return 'error: wait aborted (round interrupted)';
+            }
             const task = subAgentRegistry.get(input.taskId);
             if (!task) {
               return `error: task not found (${input.taskId})`;
@@ -5372,8 +5389,11 @@ export async function buildIdeToolSet(
         },
       });
     }
-  } catch {
-    // info MCP 运行态不可用时静默跳过（与工具注入同语义）
+  } catch (err) {
+    // info MCP 资源工具组注册失败：warn 留痕（全量静默会让 MCP 能力无解释地消失，排障无从下手）
+    aiLogger.warn(
+      `[ide-agent] MCP 资源工具注册失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   // info MCP 工具注入：接入宿主已配置且活跃的 server 工具（auto 模式）
   // info IDE 对话循环无审批 UI，仅注入宿主 autoApproveTools 显式授权的工具以保留安全语义
@@ -6750,9 +6770,13 @@ export async function runIdeChatTurn(
         : expandedHistory;
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
+    // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
+    const seenToolCallIds = new Set<string>();
     for (const item of modelHistory) {
       if (item.role === 'assistant') {
-        messages.push(...buildAssistantModelMessages(item.content));
+        messages.push(
+          ...buildAssistantModelMessages(item.content, seenToolCallIds),
+        );
         continue;
       }
       messages.push(await buildModelMessage(item));
@@ -7204,14 +7228,36 @@ export async function runIdeChatTurn(
       );
       for await (const evt of contEvents) {
         timeoutManager.onChunk();
-        // info 续写轮精简事件处理：仅文本/思考透传（结构与主循环一致，但不涉审批门）；
-        // info 工具事件虽不透传但工具仍会执行——同样接入 pause/resume 防 idle 误杀执行窗口
+        // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
+        // info 工具事件不透传 UI 卡片（续写轮以补文本为主），但登记进结构化构建器——
+        // info 对齐 Async「执行痕迹必须完整记录」：漏记会导致落库回放丢失该调用与结果
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
+          turnBuilder.pushTool(
+            evt.toolCallId ?? randomUUID(),
+            evt.toolName,
+            (evt.args ?? {}) as Record<string, unknown>,
+          );
           continue;
         }
         if (evt.type === 'tool-result' || evt.type === 'tool-error') {
           timeoutManager.resume();
+          // info 结果回填（成功/失败分支与主循环同构；hint 回灌不参与续写轮）
+          if (evt.type === 'tool-result') {
+            const extracted = extractToolResultPayload(evt.result);
+            turnBuilder.fillResult(
+              evt.toolCallId ?? '',
+              extracted.resultText,
+              true,
+              extracted.resultStructured,
+            );
+          } else {
+            turnBuilder.fillResult(
+              evt.toolCallId ?? '',
+              String(evt.error),
+              false,
+            );
+          }
           continue;
         }
         if (evt.type === 'text-delta') {
