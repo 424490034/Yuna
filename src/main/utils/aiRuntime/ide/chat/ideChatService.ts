@@ -6133,10 +6133,12 @@ export function resolveIdeModelRuntimeConfig(
         : undefined;
   const oauthHeaders: Record<string, string> | undefined = isCodexOauth
     ? {
-        // info Codex 客户端标识（对齐 Async buildCodexOAuthHeaders：Originator/UA/账户 id）
+        // info Codex 客户端标识（对齐 Async buildCodexOAuthHeaders：Originator/UA/Session_id/账户 id）
         Originator: 'codex-tui',
         'User-Agent':
           'codex-tui/0.118.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (codex-tui; 0.118.0)',
+        // info 每请求会话 id（对齐 Async Session_id: randomUUID）
+        Session_id: randomUUID(),
         ...(typeof oauthRecord?.accountId === 'string' && oauthRecord.accountId
           ? { 'Chatgpt-Account-Id': oauthRecord.accountId }
           : {}),

@@ -144,12 +144,14 @@ function buildUsage(usage?: ResponsesUsage): LanguageModelV3Usage {
   };
 }
 
-// info 构建 Responses API 请求头
+// info 构建 Responses API 请求头（Accept 按流式区分，对齐 Async codexOAuthAdapter：流式 text/event-stream）
 function buildRequestHeaders(
   config: OpenAIResponsesLanguageModelConfig,
+  isStream: boolean,
 ): Record<string, string> {
   return {
     'Content-Type': 'application/json',
+    Accept: isStream ? 'text/event-stream' : 'application/json',
     Authorization: `Bearer ${config.apiKey}`,
     ...config.headers,
   };
@@ -243,7 +245,7 @@ export function createOpenAIResponsesLanguageModel(
         responsesUrl,
         {
           method: 'POST',
-          headers: buildRequestHeaders(config),
+          headers: buildRequestHeaders(config, false),
           body: JSON.stringify(body),
           signal: options.abortSignal,
         },
@@ -299,7 +301,7 @@ export function createOpenAIResponsesLanguageModel(
         responsesUrl,
         {
           method: 'POST',
-          headers: buildRequestHeaders(config),
+          headers: buildRequestHeaders(config, true),
           body: JSON.stringify(body),
           signal: options.abortSignal,
         },

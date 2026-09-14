@@ -196,7 +196,9 @@ export function formatResolvedProviderIdentityUserAgent(
     return `claude-cli/${CLAUDE_CODE_EMULATED_VERSION} (external, cli)`;
   }
   if (settings.userAgentMode === 'codex') {
-    return `${CODEX_ORIGINATOR}/${version} (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (${CODEX_ORIGINATOR}; ${version})`;
+    // info Codex UA 用模拟版本常量（与 ideChatService oauthHeaders 硬编码一致）：
+    // 调用方传入的 appVersion 是 IDE 应用版本，拼进 codex-tui 指纹会与主链路 OAuth 头漂移
+    return `${CODEX_ORIGINATOR}/${CODEX_EMULATED_VERSION} (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (${CODEX_ORIGINATOR}; ${CODEX_EMULATED_VERSION})`;
   }
   if (settings.userAgentMode === 'antigravity') {
     return ANTIGRAVITY_USER_AGENT;

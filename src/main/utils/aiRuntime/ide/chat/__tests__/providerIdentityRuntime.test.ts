@@ -57,9 +57,10 @@ describe('formatResolvedProviderIdentityUserAgent', () => {
     expect(formatResolvedProviderIdentityUserAgent(r, '9.9.9')).toMatch(/^claude-cli\//);
   });
 
-  it('formats codex fingerprint containing version', () => {
+  it('formats codex fingerprint with emulated version (not app version)', () => {
     const r = resolveProviderIdentitySettings({ preset: 'codex' });
-    expect(formatResolvedProviderIdentityUserAgent(r, '1.2.3')).toContain('codex-tui/1.2.3');
+    // info Codex UA 用模拟版本常量（0.118.0）而非应用版本——与主链路 oauthHeaders 硬编码指纹一致
+    expect(formatResolvedProviderIdentityUserAgent(r, '1.2.3')).toContain('codex-tui/0.118.0');
   });
 
   it('formats antigravity fixed UA', () => {

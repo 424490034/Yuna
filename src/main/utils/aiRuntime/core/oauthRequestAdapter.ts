@@ -18,8 +18,12 @@ export function isClaudeOAuthAccessToken(token: string | undefined | null): bool
   return String(token ?? '').includes('sk-ant-oat');
 }
 
-/** claude OAuth 必需的 beta 标志（OAuth 鉴权 + Claude Code 客户端标识） */
-const CLAUDE_OAUTH_BETA_FLAGS = 'claude-code-20250219,oauth-2025-04-20';
+/**
+ * claude OAuth 完整 beta 标志全集（对齐 Async CLAUDE_CODE_ANTHROPIC_BETA：claude-code 在首，
+ * 含缓存 scope/结构化输出/高效工具等能力声明——beta 为能力声明多发无害，缺失反而成指纹差异）
+ */
+const CLAUDE_OAUTH_BETA_FLAGS =
+  'claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28';
 
 /** metadata.user_id 伪装形状（对齐 Async generateClaudeCodeUserId：user_<64hex>_account_<uuid>_session_<uuid>） */
 function generateClaudeCodeUserId(): string {
@@ -60,7 +64,21 @@ export function createClaudeOAuthFetch(
         .filter(Boolean),
     );
     headers.set('anthropic-beta', [...flagSet].join(','));
-    // info body 注入 metadata.user_id（缺省伪装；计费归因用，缺省不影响鉴权）
+    // info Claude Code 指纹头族（对齐 Async prepareRequest X-Stainless 全套 + x-client-request-id）：
+    // AI SDK 非 Stainless 系不产生这些头，缺失即成为 UA 之外最强的客户端识别信号
+    headers.set('x-app', 'cli');
+    headers.set('x-stainless-retry-count', '0');
+    headers.set('x-stainless-runtime', 'node');
+    headers.set('x-stainless-lang', 'js');
+    headers.set('x-stainless-timeout', '600');
+    headers.set('x-stainless-package-version', '0.74.0');
+    headers.set('x-stainless-runtime-version', 'v24.3.0');
+    headers.set('x-stainless-os', 'MacOS');
+    headers.set('x-stainless-arch', 'arm64');
+    headers.set('x-client-request-id', randomUUID());
+    headers.set('connection', 'keep-alive');
+    // info body 注入 metadata.user_id（缺省伪装；计费归因用，缺省不影响鉴权；
+    // 每请求随机与 Async wire 层 cloak 的 ensureClaudeCodeMetadata 行为一致——非匹配形态即重新生成）
     let body = typeof init?.body === 'string' ? init.body : undefined;
     if (body && body.trim().startsWith('{')) {
       try {
