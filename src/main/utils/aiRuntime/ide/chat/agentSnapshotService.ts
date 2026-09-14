@@ -30,10 +30,14 @@ import {
 } from './agentSnapshotCore';
 import { readIdeWorkspaceRoot } from '../../../nodeServer/server/ideAsync/workspaceRpc';
 
-/** 持久化快照形状（threadId → 会话条目） */
+/** 持久化快照形状（threadId → 会话条目；v 为结构版本——对齐 Async agentSnapshotStore v:1 校验语义） */
 interface SnapshotStoreShape {
+  v?: number;
   sessions: Record<string, SnapshotEntry[]>;
 }
+
+/** 快照存储结构版本（结构漂移时读取端清空重建，防旧/损坏结构导致运行时异常） */
+const SNAPSHOT_STORE_VERSION = 1;
 
 /** 快照持久化（electron-store 单键；条目内容随 store 落盘） */
 const snapshotStore = new Store<Record<string, unknown>>({
@@ -45,15 +49,25 @@ function readStore(): SnapshotStoreShape {
   const raw = snapshotStore.get(StoreStorageKey.IdeYunaAgentSnapshots) as
     | Partial<SnapshotStoreShape>
     | undefined;
-  return { sessions: raw?.sessions ?? {} };
+  // info 版本校验（对齐 Async agentSnapshotStore）：显式不匹配的版本号清空重建；
+  // 缺失版本号视为存量旧数据按当前结构兼容解析（不清空用户可回滚记录）
+  if (
+    raw &&
+    typeof raw.v === 'number' &&
+    raw.v !== SNAPSHOT_STORE_VERSION
+  ) {
+    aiLogger.warn('[agentSnapshot] 快照存储版本不匹配，清空重建');
+    return { v: SNAPSHOT_STORE_VERSION, sessions: {} };
+  }
+  return { v: SNAPSHOT_STORE_VERSION, sessions: raw?.sessions ?? {} };
 }
 
-/** 写入全量快照 */
+/** 写入全量快照（带结构版本号） */
 function writeStore(store: SnapshotStoreShape): void {
-  snapshotStore.set(
-    StoreStorageKey.IdeYunaAgentSnapshots,
-    store as unknown as Record<string, unknown>,
-  );
+  snapshotStore.set(StoreStorageKey.IdeYunaAgentSnapshots, {
+    v: SNAPSHOT_STORE_VERSION,
+    ...store,
+  } as unknown as Record<string, unknown>);
 }
 
 /** 清空快照存储与内存缓存（IDE 数据目录重置用） */

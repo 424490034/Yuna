@@ -5974,16 +5974,28 @@ export interface IdeChatHistoryItem {
 interface IdeRefPart {
   kind?: unknown;
   relPath?: unknown;
+  /** 附加时的图片内容指纹（渲染层写入；与磁盘不符说明附件文件在附加后已被修改） */
+  sha256?: unknown;
 }
 
-/** 读取附件图片为 dataURL（虚拟路径越界/文件缺失返回 null；发送前压缩防 provider base64 限制） */
-async function readAttachmentDataUrl(relPath: string): Promise<string | null> {
+/**
+ * 读取附件图片为 dataURL（虚拟路径越界/文件缺失返回 null；发送前压缩防 provider base64 限制）
+ * @returns stale = 附加时缓存 sha256 非空且与磁盘当前内容不符（对齐 Async sendResolved stale 语义）
+ */
+async function readAttachmentDataUrl(
+  relPath: string,
+  expectedSha256?: string,
+): Promise<{ dataUrl: string | null; stale: boolean }> {
   if (!relPath.startsWith(ATTACHMENT_RELPATH_PREFIX)) {
-    return null;
+    return { dataUrl: null, stale: false };
   }
   try {
     const target = path.join(getAttachmentDir(), path.basename(relPath));
     const buf = await fs.readFile(target);
+    // info stale 判定（对齐 Async sendResolved resolveImagePart）：附加时缓存指纹与磁盘不符 =
+    // 附件文件在附加后已被修改——模型按当前内容理解，附提示防新旧视觉信息混淆
+    const diskSha256 = createHash('sha256').update(buf).digest('hex');
+    const stale = Boolean(expectedSha256) && expectedSha256 !== diskSha256;
     const ext = path.extname(target).slice(1).toLowerCase();
     const mime =
       ext === 'jpg'
@@ -6004,9 +6016,12 @@ async function readAttachmentDataUrl(relPath: string): Promise<string | null> {
         `[ide-agent] 附件图片预处理降级为原图: ${relPath}, kind=${pre.kind}, detail=${pre.detail}`,
       );
     }
-    return `data:${outMime};base64,${outBuf.toString('base64')}`;
+    return {
+      dataUrl: `data:${outMime};base64,${outBuf.toString('base64')}`,
+      stale,
+    };
   } catch {
-    return null;
+    return { dataUrl: null, stale: false };
   }
 }
 
@@ -6021,12 +6036,17 @@ async function buildModelMessage(
   ) {
     return { role: item.role, content: item.content };
   }
-  const imageRefs: string[] = [];
+  const imageRefs: Array<{ relPath: string; sha256?: string }> = [];
   const notes: string[] = [];
   for (const part of item.parts) {
     const p = part as IdeRefPart;
     if (p && p.kind === 'image_ref' && typeof p.relPath === 'string') {
-      imageRefs.push(p.relPath);
+      imageRefs.push({
+        relPath: p.relPath,
+        ...(typeof p.sha256 === 'string' && p.sha256
+          ? { sha256: p.sha256 }
+          : {}),
+      });
     } else if (p && p.kind === 'file_ref' && typeof p.relPath === 'string') {
       notes.push(`[附件文件: ${p.relPath}]`);
     }
@@ -6039,11 +6059,22 @@ async function buildModelMessage(
     sections.push({ type: 'text', text: note });
   }
   for (const ref of imageRefs) {
-    const dataUrl = await readAttachmentDataUrl(ref);
+    const { dataUrl, stale } = await readAttachmentDataUrl(
+      ref.relPath,
+      ref.sha256,
+    );
     if (dataUrl) {
+      // info stale 提示（对齐 Async sendResolved stale 语义）：附件文件已被修改时显式声明，
+      // 防模型把当前内容当作附加时的原始版本
+      if (stale) {
+        sections.push({
+          type: 'text',
+          text: `[附件图片 ${ref.relPath} 在附加后内容已变化，以下为磁盘当前版本]`,
+        });
+      }
       sections.push({ type: 'image', image: dataUrl });
     } else {
-      sections.push({ type: 'text', text: `[图片读取失败: ${ref}]` });
+      sections.push({ type: 'text', text: `[图片读取失败: ${ref.relPath}]` });
     }
   }
   return { role: 'user', content: sections };
