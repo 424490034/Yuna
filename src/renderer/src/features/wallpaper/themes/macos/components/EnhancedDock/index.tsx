@@ -44,6 +44,7 @@ import {
   LAUNCHPAD_APP_DRAG_MIME,
   parseLaunchpadDragPayload,
 } from '../../utils/launchpadDragPayload';
+import { useIdeAppFileDrop } from '../../hooks/useIdeAppFileDrop';
 
 // info 顶部Dock最小留白
 const DOCK_TOP_MARGIN = 10;
@@ -62,6 +63,8 @@ type DockButtonProps = {
   size: IconSize;
   // info 是否支持文件拖放
   enableFileDrop: boolean;
+  // info 拖放整包委托处理（IDE 拖放打开项目等场景；命中后不走默认单文件打开）
+  onDropFiles?: (files: File[]) => void | Promise<void>;
   // info 运行状态
   runningState?: DockRunningState;
   // info 移入回收站回调
@@ -75,6 +78,7 @@ const DockButton: React.FC<DockButtonProps> = ({
   menuKey,
   size,
   enableFileDrop,
+  onDropFiles,
   runningState = DockRunningState.NotRunning,
   onTrashFiles,
 }) => {
@@ -122,6 +126,12 @@ const DockButton: React.FC<DockButtonProps> = ({
       const files = Array.from(e.dataTransfer.files);
       if (files.length === 0) return;
 
+      // info 拖放整包委托（IDE 打开项目等），命中后不走默认单文件打开
+      if (onDropFiles) {
+        await onDropFiles(files);
+        return;
+      }
+
       if (isRecycleBin) {
         const filePaths = files
           .map((file) => window.electron?.utils.onQueryFilePath(file))
@@ -140,7 +150,7 @@ const DockButton: React.FC<DockButtonProps> = ({
         onOpen(filePath);
       }
     },
-    [isRecycleBin, onOpen, onTrashFiles],
+    [isRecycleBin, onDropFiles, onOpen, onTrashFiles],
   );
 
   return (
@@ -228,6 +238,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     setMacOSKKOrbPosition,
   } = useContextMenu();
   const [, trashFilesRequest] = useDesktopTrashFile();
+  const { onIdeFileDrop } = useIdeAppFileDrop();
 
   const desktopLnkPaths = useMemo(() => {
     const resp = desktopLnkData as DesktopLnkQueryResponse | undefined;
@@ -585,7 +596,13 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                   >
                     <DockButton
                       item={item}
-                      enableFileDrop={false}
+                      enableFileDrop={item.id === DockInitMenuNames.IdeApp}
+                      // info Yuna IDE 支持拖放文件夹/文件直接打开对应项目
+                      onDropFiles={
+                        item.id === DockInitMenuNames.IdeApp
+                          ? onIdeFileDrop
+                          : undefined
+                      }
                       onOpen={(_filePath, rect) => {
                         // info Edge浏览器/Yuna IDE使用独立Electron窗口打开
                         if (

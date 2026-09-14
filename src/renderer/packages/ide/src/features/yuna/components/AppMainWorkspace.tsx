@@ -2136,6 +2136,19 @@ function AppMainWorkspaceInner() {
 		flashComposerAttachErr,
 	});
 
+	/** 订阅主进程 IDE 打开参数推送（Dock 拖放项目 → 已开窗口切换工作区） */
+	useEffect(() => {
+		if (!shell?.subscribeIdeOpenParams) {
+			return undefined;
+		}
+		return shell.subscribeIdeOpenParams((payload) => {
+			const projectPath = payload?.projectPath;
+			if (projectPath) {
+				void openWorkspaceByPath(projectPath);
+			}
+		});
+	}, [shell, openWorkspaceByPath]);
+
 	// 优化的回调函数,避免 JSX 中创建内联函数
 	const handleCloseWorkspacePicker = useCallback(() => setWorkspacePickerOpen(false), []);
 	const handleCloseQuickOpen = useCallback(() => {

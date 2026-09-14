@@ -179,6 +179,10 @@ export type IdeWindowApi = {
   isCurrentWindowMaximized: () => Promise<boolean>;
   getCurrentWindowBounds: () => Promise<IdeWindowBounds | null>;
   setCurrentWindowBounds: (bounds: IdeWindowBounds) => Promise<void>;
+  // info 订阅 IDE 窗口打开参数推送（单例复用窗口时联动切换工作区）
+  onOpenWindowParams: (
+    func: (params?: IdeOpenWindowParams) => void,
+  ) => () => void;
 };
 
 export type AIKKSafeEventApi = {

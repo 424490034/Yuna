@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
+import { IpcMainKey } from '../../../consts';
 import {
   attachPreventUnloadConfirm,
   registerYunaHostWindow,
@@ -112,7 +113,7 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   return ideWin;
 }
 
-/** 打开 IDE 窗口（单例复用：已有存活窗口时置前聚焦，避免多窗口造成视图/状态分裂） */
+/** 打开 IDE 窗口（单例复用：已有存活窗口时置前聚焦并推送打开参数，避免多窗口造成视图/状态分裂） */
 function openIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   for (const win of ideWins) {
     if (!win.isDestroyed()) {
@@ -121,6 +122,10 @@ function openIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       }
       win.show();
       win.focus();
+      // info 复用窗口时 URL 参数无法生效，携带项目路径则推送渲染层切换工作区
+      if (params?.projectPath) {
+        win.webContents.send(IpcMainKey.IdeWindowOpenParams, params);
+      }
       return win;
     }
   }

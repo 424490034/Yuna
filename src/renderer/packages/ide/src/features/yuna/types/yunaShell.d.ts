@@ -34,6 +34,10 @@ export interface YunaShellAPI {
   /** 布局窗口尺寸 / 折叠状态变更通知（fixed 元素场景） */
   subscribeLayout?(callback: () => void): () => void;
   subscribeThemeMode?(callback: (payload: unknown) => void): () => void;
+  /** IDE 窗口打开参数推送（Dock 拖放项目路径，单例复用窗口时联动切换工作区） */
+  subscribeIdeOpenParams?(
+    callback: (payload: { projectPath?: string; filePath?: string }) => void,
+  ): () => void;
   /** 工作区文件索引就绪通知（带规范化 workspace root） */
   subscribeWorkspaceFileIndexReady?(callback: (workspaceRootNorm: string) => void): () => void;
   /** 插件运行时状态变更通知 */

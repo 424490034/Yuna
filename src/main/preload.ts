@@ -253,6 +253,15 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke(IpcMainKey.IdeWindowGetBounds),
     setCurrentWindowBounds: (bounds: IdeWindowBounds) =>
       ipcRenderer.invoke(IpcMainKey.IdeWindowSetBounds, bounds),
+    onOpenWindowParams: (func: (params?: IdeOpenWindowParams) => void) => {
+      const subscription = (_event: IpcRendererEvent, params?: IdeOpenWindowParams) =>
+        func(params);
+      ipcRenderer.on(IpcMainKey.IdeWindowOpenParams, subscription);
+
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.IdeWindowOpenParams, subscription);
+      };
+    },
   },
   aiKK: {
     onEvent(channel: string, func: (payload: unknown) => void) {

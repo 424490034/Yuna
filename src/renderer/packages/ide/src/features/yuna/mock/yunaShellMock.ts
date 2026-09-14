@@ -2160,6 +2160,15 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:themeMode', (payload) =>
       callback(payload),
     ),
+  // info 主进程 IDE 打开参数推送（Dock 拖放项目路径，单例复用窗口时切换工作区）
+  subscribeIdeOpenParams: (
+    callback: (payload: { projectPath?: string; filePath?: string }) => void,
+  ) =>
+    subscribePlatformChannel('ide-window-open-params', (payload) =>
+      callback(
+        (payload ?? {}) as { projectPath?: string; filePath?: string },
+      ),
+    ),
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>

@@ -109,8 +109,30 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	]);
 	_lap('batch1 (ping/workspace/paths/settings)');
 	setIpcOk(p.ok ? t('app.ipcReady', { message: p.message }) : t('app.ipcError'));
+	// info Dock 拖放打开：URL 携带 projectPath 时优先挂载该目录（校验失败回落持久化工作区）
+	let initialRoot = w.root;
+	const initialProjectPath = (() => {
+		try {
+			return new URLSearchParams(window.location.search).get('projectPath') || null;
+		} catch {
+			return null;
+		}
+	})();
+	if (!isBlankWindow && initialProjectPath) {
+		try {
+			const openRes = (await shell.invoke('workspace:openPath', initialProjectPath)) as {
+				ok: boolean;
+				path?: string;
+			};
+			if (openRes?.ok && openRes.path) {
+				initialRoot = openRes.path;
+			}
+		} catch {
+			// info 挂载请求异常回落持久化工作区，不阻断首启初始化
+		}
+	}
 	if (!isBlankWindow) {
-		setWorkspace(w.root);
+		setWorkspace(initialRoot);
 	}
 	if (paths.home) {
 		setHomePath(paths.home);
