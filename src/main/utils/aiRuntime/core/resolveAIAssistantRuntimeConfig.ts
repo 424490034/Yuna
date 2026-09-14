@@ -236,6 +236,7 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     apiKey,
     apiProtocol,
     headers: account.headers,
+    proxyUrl: account.proxyUrl,
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     capabilities: {
       ...resolveModelCapabilities(resolvedModelId, account.vendorId),
@@ -367,6 +368,7 @@ export async function resolveRuntimeConfigForAccount(
     apiKey,
     apiProtocol,
     headers: account.headers,
+    proxyUrl: account.proxyUrl,
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     capabilities: {
       ...resolveModelCapabilities(modelId, account.vendorId),

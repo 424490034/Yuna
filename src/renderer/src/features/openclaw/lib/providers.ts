@@ -55,6 +55,8 @@ export interface ProviderConfig {
     | 'anthropic-messages'
     | 'google-gemini';
   headers?: Record<string, string>;
+  // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port；空走系统代理）
+  proxyUrl?: string;
   model?: string;
   fallbackModels?: string[];
   fallbackProviderIds?: string[];
@@ -138,6 +140,8 @@ export interface ProviderAccount {
     | 'anthropic-messages'
     | 'google-gemini';
   headers?: Record<string, string>;
+  // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port；空走系统代理）
+  proxyUrl?: string;
   model?: string;
   fallbackModels?: string[];
   fallbackAccountIds?: string[];

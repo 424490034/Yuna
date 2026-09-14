@@ -25,6 +25,7 @@ import {
   customFetch,
   isTracePreferenceEnabled,
 } from '../observability';
+import { resolveProxyFetch } from './proxyFetch';
 import {
   fetchWithHeadersTimeout,
   isRetryableTransportError,
@@ -53,6 +54,8 @@ export interface NativeLanguageModelConfig {
   // info 仅在 trace 偏好启用（isTracePreferenceEnabled() === true）时生效
   // info 偏好关闭时回退到原生 fetch，零 trace 开销
   traceContext?: NativeModelTraceContext;
+  // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 session，空走默认 fetch 链
+  proxyUrl?: string;
 }
 
 function asyncIterableToStream(
@@ -355,16 +358,25 @@ function buildRequestHeaders(
 // info 解析 fetch 实现 — 根据 traceContext 决定是否包装为 traced fetch
 // info 返回值始终满足 FetchFunction 接口
 // info 底层使用 customFetch（Electron net.fetch）走 Chromium 网络栈，复用 session 代理
-// info traceContext 不存在 → customFetch（无 trace 开销，但仍走 Electron net）
+// info traceContext 不存在 → base fetch（无 trace 开销，但仍走 Electron net）
 // info traceContext 存在 + 偏好启用 → traced fetch（每个请求生成 http.request span）
-// info traceContext 存在 + 偏好关闭 → customFetch（动态判断，避免初始化时锁定偏好状态）
+// info traceContext 存在 + 偏好关闭 → base fetch（动态判断，避免初始化时锁定偏好状态）
+// info proxyUrl 存在（专项 F）→ base fetch 切换为 per-provider 代理 fetch（内部惰性解析并缓存）
 // info 此函数为 nativeLanguageModel 与 nativeResponsesLanguageModel 共享
 export function resolveFetchFn(
   traceContext: NativeModelTraceContext | undefined,
+  proxyUrl?: string,
 ): FetchFunction {
-  // info 第四轮同步：底层 fetch 改用 customFetch（Electron net.fetch）
-  // info 让 AI 流量走 Chromium 网络 stack，复用 session 代理（PAC/SOCKS/proxy auth）
-  const baseFetch = customFetch as FetchFunction;
+  // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
+  const hasProxy = Boolean(proxyUrl?.trim());
+  // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
+  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  const baseFetch = (hasProxy
+    ? (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const proxyFetch = (await proxyFetchPromise) ?? customFetch;
+        return proxyFetch(input, init);
+      })
+    : customFetch) as FetchFunction;
   if (!traceContext) return baseFetch;
 
   // info 预构建 traced fetch — 内部已做错误兜底，不影响真实请求
@@ -431,7 +443,8 @@ export function createNativeLanguageModel(
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
-  const fetchFn = resolveFetchFn(config.traceContext);
+  // info proxyUrl 存在时切换为 per-provider 代理 fetch（专项 F）
+  const fetchFn = resolveFetchFn(config.traceContext, config.proxyUrl);
 
   return {
     specificationVersion: 'v3',

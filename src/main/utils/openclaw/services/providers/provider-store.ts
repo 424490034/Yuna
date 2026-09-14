@@ -37,6 +37,7 @@ export function providerConfigToAccount(
         ? 'openai-completions'
         : getProviderDefinition(config.type)?.providerConfig?.api),
     headers: config.headers,
+    proxyUrl: config.proxyUrl,
     model: config.model,
     fallbackModels: config.fallbackModels,
     fallbackAccountIds: config.fallbackProviderIds,
@@ -58,6 +59,7 @@ export function providerAccountToConfig(
     baseUrl: account.baseUrl,
     apiProtocol: account.apiProtocol,
     headers: account.headers,
+    proxyUrl: account.proxyUrl,
     model: account.model,
     fallbackModels: account.fallbackModels,
     fallbackProviderIds: account.fallbackAccountIds,

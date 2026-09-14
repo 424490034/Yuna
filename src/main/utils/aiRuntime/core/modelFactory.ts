@@ -21,6 +21,7 @@ import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
 import { aiLogger } from '../../logger';
 import { customFetch } from '../observability/customFetch';
+import { resolveProxyFetch } from './proxyFetch';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
 import {
@@ -88,14 +89,24 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 // info native 路径已在 fetchWithTransportRetry 覆盖内，SDK 路径此前仅有 AI SDK 默认 maxReties 且无 Retry-After 感知）
 // info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
 // info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
-function createSdkRetryFetch(label: string): typeof fetch {
-  return ((url: string | URL | globalThis.Request, init?: RequestInit) =>
-    fetchWithTransportRetry(
+// info proxyUrl 存在（专项 F）→ base fetch 切换为 per-provider 代理 fetch（惰性解析 + 缓存，失败回退 customFetch）
+function createSdkRetryFetch(label: string, proxyUrl?: string): typeof fetch {
+  // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
+  const hasProxy = Boolean(proxyUrl?.trim());
+  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  return (async (
+    url: string | URL | globalThis.Request,
+    init?: RequestInit,
+  ) => {
+    const baseFetch =
+      (hasProxy ? await proxyFetchPromise : null) ?? customFetch;
+    return fetchWithTransportRetry(
       label,
       typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url,
       init ?? {},
-      customFetch,
-    )) as unknown as typeof fetch;
+      baseFetch,
+    );
+  }) as unknown as typeof fetch;
 }
 
 // info 根据 apiProtocol 创建对应的 LanguageModelV3 实例
@@ -163,13 +174,15 @@ export function createLanguageModel(
           ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
-        // info 调试 dump 内层复用同款重试 fetch
+        // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
         ...(debugFetch
           ? { fetch: debugFetch }
           : {
               fetch: oauthToken
-                ? createClaudeOAuthFetch(createSdkRetryFetch('AnthropicSDK-OAuth'))
-                : createSdkRetryFetch('AnthropicSDK'),
+                ? createClaudeOAuthFetch(
+                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl),
+                  )
+                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl),
             }),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
@@ -189,9 +202,9 @@ export function createLanguageModel(
               modelId,
               projectId: antigravityOauth.projectId ?? '',
               accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth'),
+              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl),
             })
-          : createSdkRetryFetch('GeminiSDK'),
+          : createSdkRetryFetch('GeminiSDK', config.proxyUrl),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
@@ -210,6 +223,7 @@ export function createLanguageModel(
         headers,
         provider: vendorId || 'openai',
         traceContext,
+        proxyUrl: config.proxyUrl,
       });
     }
 
@@ -236,6 +250,7 @@ export function createLanguageModel(
         compatContext,
         capabilities: config.capabilities,
         traceContext,
+        proxyUrl: config.proxyUrl,
       });
     }
   }
@@ -281,7 +296,8 @@ export function createEmbeddingModel(
         baseURL: resolvedBaseUrl,
         headers,
         // info 建连重试 + 响应头超时兜底（对齐主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
-        fetch: createSdkRetryFetch('EmbeddingSDK'),
+        // info proxyUrl 存在时走 per-provider 代理（专项 F）
+        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
@@ -298,6 +314,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   private readonly baseURL: string;
   private readonly apiKey?: string;
   private readonly headers?: Record<string, string>;
+  // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 fetch
+  private readonly proxyUrl?: string;
 
   constructor(
     modelId: string,
@@ -306,6 +324,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
       baseURL: string;
       apiKey?: string;
       headers?: Record<string, string>;
+      proxyUrl?: string;
     },
   ) {
     this.modelId = modelId;
@@ -313,6 +332,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     this.baseURL = config.baseURL.replace(/\/+$/, '');
     this.apiKey = config.apiKey;
     this.headers = config.headers;
+    this.proxyUrl = config.proxyUrl;
   }
 
   async doRerank(
@@ -326,10 +346,14 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     const { documents, query, topN, abortSignal, headers: extraHeaders } = options;
 
     // info 传输重试包装（对齐主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
-    // info fetch 走 customFetch（Electron net.fetch）继承系统代理
+    // info fetch 走 customFetch（Electron net.fetch）继承系统代理；proxyUrl 存在时切换 per-provider 代理 fetch
+    const proxyFetchPromise = this.proxyUrl?.trim()
+      ? resolveProxyFetch(this.proxyUrl)
+      : null;
     const response = await withLlmTransportRetry(
-      () =>
-        customFetch(`${this.baseURL}/rerank`, {
+      async () => {
+        const fetchImpl = (await proxyFetchPromise) ?? customFetch;
+        return fetchImpl(`${this.baseURL}/rerank`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -347,7 +371,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
             top_n: topN,
           }),
           signal: abortSignal,
-        }),
+        });
+      },
       { signal: abortSignal },
     );
 
@@ -404,5 +429,6 @@ export function createRerankModel(
     baseURL: resolvedBaseUrl,
     apiKey,
     headers,
+    proxyUrl: config.proxyUrl,
   });
 }

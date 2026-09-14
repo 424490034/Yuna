@@ -211,6 +211,7 @@ export function ProvidersSettings() {
     apiKey: string,
     options?: {
       baseUrl?: string;
+      proxyUrl?: string;
       model?: string;
       fallbackModels?: string[];
       authMode?: ProviderAccount['authMode'];
@@ -239,6 +240,7 @@ export function ProvidersSettings() {
             baseUrl: options?.baseUrl,
             apiProtocol: options?.apiProtocol,
             headers: options?.headers,
+            proxyUrl: options?.proxyUrl,
             model: options?.model,
             fallbackModels: options?.fallbackModels,
             metadata: options?.metadata,
@@ -477,6 +479,8 @@ function ProviderCard({
   const { account, vendor, status } = item;
   const [newKey, setNewKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(account.baseUrl || '');
+  // info Provider 级 HTTP(S) 代理（专项 F）：空走 session 默认代理
+  const [proxyUrl, setProxyUrl] = useState(account.proxyUrl || '');
   const [apiProtocol, setApiProtocol] = useState<
     ProviderAccount['apiProtocol']
   >(account.apiProtocol || 'openai-completions');
@@ -521,6 +525,7 @@ function ProviderCard({
       setNewKey('');
       setShowKey(false);
       setBaseUrl(account.baseUrl || '');
+      setProxyUrl(account.proxyUrl || '');
       setApiProtocol(account.apiProtocol || 'openai-completions');
       setUserAgent(getUserAgentHeader(account.headers));
       setModelId(account.model || '');
@@ -545,6 +550,7 @@ function ProviderCard({
   }, [
     isEditing,
     account.baseUrl,
+    account.proxyUrl,
     account.headers,
     account.fallbackModels,
     account.fallbackAccountIds,
@@ -639,6 +645,9 @@ function ProviderCard({
           (baseUrl.trim() || undefined) !== (account.baseUrl || undefined)
         ) {
           updates.baseUrl = baseUrl.trim() || undefined;
+        }
+        if ((proxyUrl.trim() || undefined) !== (account.proxyUrl || undefined)) {
+          updates.proxyUrl = proxyUrl.trim() || undefined;
         }
         if (
           (account.vendorId === 'custom' || account.vendorId === 'ollama') &&
@@ -1074,6 +1083,19 @@ function ProviderCard({
               className="rounded border-border text-blue-500 focus:ring-blue-500/50"
             />
           </label>
+          {/* Provider 级 HTTP 代理（专项 F）：所有 AI 请求走该代理，留空走系统默认代理策略 */}
+          <div className="space-y-1.5">
+            <Label className={currentLabelClasses}>HTTP 代理</Label>
+            <Input
+              value={proxyUrl}
+              onChange={(e) => setProxyUrl(e.target.value)}
+              placeholder="http://127.0.0.1:7890（留空走系统代理）"
+              className={currentInputClasses}
+            />
+            <p className="text-[12px] text-muted-foreground">
+              仅对该提供商生效，支持 http/https/socks5
+            </p>
+          </div>
           {/* 多模型配置区块：主模型 + 模型列表显式展示，备用提供商保留折叠 */}
           <div className="space-y-3">
             <p className={currentSectionLabelClasses}>多模型配置</p>
@@ -1312,6 +1334,7 @@ interface AddProviderDialogProps {
     apiKey: string,
     options?: {
       baseUrl?: string;
+      proxyUrl?: string;
       model?: string;
       fallbackModels?: string[];
       authMode?: ProviderAccount['authMode'];
@@ -1354,6 +1377,8 @@ function AddProviderDialog({
   const [name, setName] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
+  // info Provider 级 HTTP(S) 代理（专项 F）：空走 session 默认代理
+  const [proxyUrl, setProxyUrl] = useState('');
   const [modelId, setModelId] = useState('');
   /* 多模型列表（每行一个模型 ID，复用 fallbackModels 存储） */
   const [modelsText, setModelsText] = useState('');
@@ -1728,6 +1753,7 @@ function AddProviderDialog({
         apiKey.trim(),
         {
           baseUrl: baseUrl.trim() || undefined,
+          proxyUrl: proxyUrl.trim() || undefined,
           apiProtocol:
             selectedType === 'custom' || selectedType === 'ollama'
               ? apiProtocol
@@ -1844,6 +1870,7 @@ function AddProviderDialog({
                   setSelectedType(null);
                   setValidationError(null);
                   setBaseUrl('');
+                  setProxyUrl('');
                   setModelId('');
                   setModelsText('');
                   setUserAgent('');
@@ -2184,38 +2211,57 @@ function AddProviderDialog({
                 </div>
               </div>
             )}
-            {showUserAgentInAddDialog && (
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedConfig((value) => !value)}
-                  className="flex items-center justify-between w-full text-[14px] font-bold text-foreground/80 hover:text-foreground transition-colors"
-                >
-                  <span>高级配置</span>
-                  <DownOutlined
-                    style={{ fontSize: 16 }}
-                    className={cn(
-                      'transition-transform',
-                      showAdvancedConfig && 'rotate-180',
-                    )}
-                  />
-                </button>
-                {showAdvancedConfig && (
-                  <div className="space-y-2.5 pt-1">
-                    <Label htmlFor="userAgent" className={labelClasses}>
-                      User-Agent
+            {/* 高级配置：HTTP 代理始终提供，User-Agent 按厂商能力显示 */}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedConfig((value) => !value)}
+                className="flex items-center justify-between w-full text-[14px] font-bold text-foreground/80 hover:text-foreground transition-colors"
+              >
+                <span>高级配置</span>
+                <DownOutlined
+                  style={{ fontSize: 16 }}
+                  className={cn(
+                    'transition-transform',
+                    showAdvancedConfig && 'rotate-180',
+                  )}
+                />
+              </button>
+              {showAdvancedConfig && (
+                <div className="space-y-2.5 pt-1">
+                  {showUserAgentInAddDialog && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="userAgent" className={labelClasses}>
+                        User-Agent
+                      </Label>
+                      <Input
+                        id="userAgent"
+                        placeholder="自定义 User-Agent 头"
+                        value={userAgent}
+                        onChange={(e) => setUserAgent(e.target.value)}
+                        className={inputClasses}
+                      />
+                    </div>
+                  )}
+                  {/* Provider 级 HTTP 代理（专项 F）：留空走系统默认代理策略 */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="proxyUrl" className={labelClasses}>
+                      HTTP 代理
                     </Label>
                     <Input
-                      id="userAgent"
-                      placeholder="自定义 User-Agent 头"
-                      value={userAgent}
-                      onChange={(e) => setUserAgent(e.target.value)}
+                      id="proxyUrl"
+                      placeholder="http://127.0.0.1:7890（留空走系统代理）"
+                      value={proxyUrl}
+                      onChange={(e) => setProxyUrl(e.target.value)}
                       className={inputClasses}
                     />
+                    <p className="text-[12px] text-muted-foreground">
+                      仅对该提供商生效，支持 http/https/socks5
+                    </p>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
             {useOAuthFlow && (
               <div className="space-y-4 pt-2">
                 <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-5 text-center">

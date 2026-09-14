@@ -30,6 +30,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   // info 仅在 trace 偏好启用（isTracePreferenceEnabled() === true）时生效
   // info 偏好关闭时回退到原生 fetch，零 trace 开销
   traceContext?: NativeModelTraceContext;
+  // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 session，空走默认 fetch 链
+  proxyUrl?: string;
 }
 
 interface ResponsesUsage {
@@ -224,7 +226,7 @@ export function createOpenAIResponsesLanguageModel(
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
-  const fetchFn: FetchFunction = resolveFetchFn(config.traceContext);
+  const fetchFn: FetchFunction = resolveFetchFn(config.traceContext, config.proxyUrl);
 
   return {
     specificationVersion: 'v3',
