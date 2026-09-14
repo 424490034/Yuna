@@ -74,21 +74,23 @@ describe('structuredAssistantCore', () => {
     expect(createStructuredTurnBuilder().isEmpty()).toBe(true);
   });
 
-  it('budgetToolResults: 超限 tool result 裁剪并带 truncated 标记', () => {
+  it('budgetToolResults: 超预算从旧到新整条替换，最新块恒保留', () => {
     const raw = stringifyAgentAssistantPayload({
       _asyncAssistant: 1,
       v: 1,
       parts: [
         { type: 'text', text: '轮1' },
         { type: 'tool', toolUseId: 'c1', name: 'read_file', args: {}, result: 'x'.repeat(50), success: true },
+        { type: 'tool', toolUseId: 'c2', name: 'grep', args: {}, result: 'keep', success: true },
       ],
     });
     const p = parseAgentAssistantPayload(raw)!;
-    // info 预算 20：50 字符结果超限 → 裁剪为 20 字符 + truncated 标记
+    // info 总和超预算：旧块整条替换为占位（含原长度），最新块恒保留
     const out = budgetToolResults(p, 20);
     expect((out.parts[1] as { type: 'tool'; result: string }).result).toBe(
-      'x'.repeat(20) + '\n... (truncated for context budget)',
+      '...(truncated for context budget; original 50 chars)',
     );
+    expect((out.parts[2] as { type: 'tool'; result: string }).result).toBe('keep');
     // info 文本块不受预算影响
     expect(out.parts[0]).toMatchObject({ type: 'text', text: '轮1' });
   });
@@ -104,7 +106,7 @@ describe('structuredAssistantCore', () => {
     expect(budgetToolResults(p, 40000)).toBe(p);
   });
 
-  it('budgetToolResults: 仅裁剪超限工具块，未超限块原样', () => {
+  it('budgetToolResults: 超预算从最旧块开始替换，最新块恒保留', () => {
     const raw = stringifyAgentAssistantPayload({
       _asyncAssistant: 1,
       v: 1,
@@ -115,8 +117,11 @@ describe('structuredAssistantCore', () => {
     });
     const p = parseAgentAssistantPayload(raw)!;
     const out = budgetToolResults(p, 30);
-    expect((out.parts[0] as { type: 'tool'; result: string }).result).toBe('short');
-    expect((out.parts[1] as { type: 'tool'; result: string }).result).toContain('truncated');
+    // info 总和超预算：最旧块整条替换为占位；最新块恒保留（即使更大——当前回合结果需完整读取）
+    expect((out.parts[0] as { type: 'tool'; result: string }).result).toBe(
+      '...(truncated for context budget; original 5 chars)',
+    );
+    expect((out.parts[1] as { type: 'tool'; result: string }).result).toBe('z'.repeat(80));
   });
 
   // info 协议扩展字段（resultStructured/subParent/subDepth）：与渲染层 agentStructuredMessage 及统一数据源互通

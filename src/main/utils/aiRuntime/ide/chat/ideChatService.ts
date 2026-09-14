@@ -41,6 +41,7 @@ import {
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { preprocessImageForSend } from './imagePreprocessCore';
+import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -7136,6 +7137,15 @@ export async function runIdeChatTurn(
           timeoutManager.resume();
           // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
           const extracted = extractToolResultPayload(evt.result);
+          // info 超大结果落盘（对齐 Async toolResultPersistence）：写盘 + preview 替换，
+          // 模型经 read_file 回读完整原文；失败降级内存截断不中断回合
+          const persisted = await persistLargeToolResultIfNeeded({
+            toolName: evt.toolName,
+            toolCallId: evt.toolCallId ?? '',
+            resultText: extracted.resultText,
+            workspaceRoot,
+            threadId,
+          });
           // info hint 回灌：错误上限门用户补充说明附加到本工具结果（模型下一轮读取）
           const hintText = pendingModelHint
             ? `\n[用户补充说明] ${pendingModelHint}`
@@ -7143,9 +7153,10 @@ export async function runIdeChatTurn(
           pendingModelHint = '';
           turnBuilder.fillResult(
             evt.toolCallId ?? '',
-            extracted.resultText + hintText,
+            persisted.resultText + hintText,
             true,
-            extracted.resultStructured,
+            // info 持久化发生时清空结构化结果（对齐 Async structuredContent 清空，防预算旁路）
+            persisted.persisted ? undefined : extracted.resultStructured,
           );
           // info error: 前缀结果计入连续失败（对齐 Async result.isError 计数口径——
           // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
@@ -7158,7 +7169,7 @@ export async function runIdeChatTurn(
             type: 'tool_result',
             threadId,
             name: evt.toolName,
-            result: extracted.resultText + hintText,
+            result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),

@@ -27,17 +27,33 @@ function structuredContent(resultLen: number, text = '轮1'): string {
   return stringifyAgentAssistantPayload(payload);
 }
 
+/** 构建带两个工具结果（旧超长 + 新保留）的结构化助手消息字符串（总和口径测试用） */
+function dualToolContent(oldLen: number, newLen: number, text = '轮1'): string {
+  const payload: AgentAssistantPayload = {
+    _asyncAssistant: 1,
+    v: 1,
+    parts: [
+      { type: 'text', text },
+      { type: 'tool', toolUseId: 'c1', name: 'read_file', args: {}, result: 'x'.repeat(oldLen), success: true },
+      { type: 'tool', toolUseId: 'c2', name: 'grep', args: {}, result: 'y'.repeat(newLen), success: true },
+    ],
+  };
+  return stringifyAgentAssistantPayload(payload);
+}
+
 /** chatContextCore 双格式工具结果预算 */
 describe('chatContextCore applyTurnToolResultBudget', () => {
-  it('结构化消息：超预算裁剪 tool result 并保留 truncated 标记', () => {
-    const raw = structuredContent(600);
+  it('结构化消息：超预算从旧到新整条替换，最新结果保留（总和口径对齐 XML 路径）', () => {
+    const raw = dualToolContent(600, 4);
     const out = applyTurnToolResultBudget(raw, 100);
     const p = parseAgentAssistantPayload(out)!;
-    // info 结果被裁到 100 字符 + truncated 标记
+    // info 旧结果整条替换为占位摘要（含原长度），最新结果恒保留
     expect(p.parts[1]).toMatchObject({
       type: 'tool',
-      result: 'x'.repeat(100) + '\n... (truncated for context budget)',
+      result: expect.stringContaining('truncated for context budget'),
     });
+    expect((p.parts[1] as { result: string }).result).toContain('original 600 chars');
+    expect(p.parts[2]).toMatchObject({ type: 'tool', result: 'yyyy' });
     // info 文本块保持不变
     expect(p.parts[0]).toMatchObject({ type: 'text', text: '轮1' });
   });
@@ -87,8 +103,8 @@ describe('chatContextCore 三级压缩', () => {
   });
 
   it('用例2：超限但预算裁剪工具结果后达标返回 budget（结构化消息）', () => {
-    // info 结构化 assistant：文本 10 字符 + 超长 tool result（6000 字符 ≈ 1500 token）
-    const big = structuredContent(6000, '早期轮次');
+    // info 结构化 assistant：旧轮 tool result 6000 字符（可牺牲）+ 最新结果 100 字符（恒保留）
+    const big = dualToolContent(6000, 100, '早期轮次');
     const history: CompactHistoryItem[] = [
       { role: 'assistant', content: big },
       hist('user', 'u2'),
@@ -97,13 +113,14 @@ describe('chatContextCore 三级压缩', () => {
       hist('assistant', 'a3'),
       hist('user', 'u4'),
     ];
-    // info tokenLimit=300：原始约 1510 token 超限；裁剪后 tool result 100 字符 → 总 610 字符 ≈ 153 token 达标
+    // info tokenLimit=300：原始约 1530 token 超限；L1 收紧预算后旧结果整条替换为占位达标
     const result = compactHistoryForSend(history, { tokenLimit: 300, recentKeep: 4 });
     expect(result.level).toBe('budget');
     expect(result.summarizedUpTo).toBeUndefined();
     const p = parseAgentAssistantPayload(result.items[0].content)!;
-    // info 超长结果被裁到预算内
+    // info 旧结果整条替换为占位（总和口径最后一条恒保留）
     expect((p.parts[1] as { result: string }).result).toContain('truncated');
+    expect((p.parts[2] as { result: string }).result).toBe('y'.repeat(100));
     // info 最近 4 条保持原文
     expect(result.items[1].content).toBe('u2');
     expect(result.items[5].content).toBe('u4');
@@ -201,7 +218,7 @@ describe('chatContextCore 三级压缩', () => {
   });
 
   it('用例3变体：预算裁剪可达标时即使提供 summaryText 也不触发摘要', () => {
-    const big = structuredContent(6000, '早期轮次');
+    const big = dualToolContent(6000, 100, '早期轮次');
     const history: CompactHistoryItem[] = [
       { role: 'assistant', content: big },
       hist('user', 'u2'),

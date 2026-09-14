@@ -15,6 +15,7 @@ import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import {
   applyAgentLineDelta,
+  localDateKey,
   type AgentLineByDay,
 } from './usageStatsCore';
 
@@ -209,7 +210,8 @@ export function recordAgentLineDelta(atMs: number, add: number, del: number): vo
 
 /** agentLineByDay 保留窗口裁剪（仅保留 30 天内的日期键） */
 function pruneAgentLineByDay(byDay: AgentLineByDay): AgentLineByDay {
-  const cutoffDay = new Date(retentionCutoffMs()).toISOString().slice(0, 10);
+  // info 与写入侧 localDateKey 同口径（本地时区）；toISOString 为 UTC，UTC+8 下边界日期会错位一天
+  const cutoffDay = localDateKey(retentionCutoffMs());
   const out: AgentLineByDay = {};
   for (const [day, value] of Object.entries(byDay)) {
     if (day >= cutoffDay) {

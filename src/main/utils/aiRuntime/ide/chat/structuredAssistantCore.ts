@@ -163,23 +163,43 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
   return { ...payload, parts };
 }
 
-/** 按预算裁剪全部超限 tool 块 result（与渲染层 budgetStructuredAssistantToolResults 语义对齐，未变化返回原引用） */
+/**
+ * 按预算裁剪 tool 块 result（统一「单条 assistant 内全部 tool 结果总和」口径，
+ * 与 XML 路径 applyTurnToolResultBudget 对齐——旧 per-part 各自裁 maxChars 会让
+ * N 个 tool part 达 N×maxChars 总量，预算语义随消息格式漂移）：
+ * 超预算从最旧开始整条替换为占位摘要，最后一条 tool 恒保留（当前回合结果模型需完整读取）。
+ * 未变化返回原引用避免多余序列化
+ */
 export function budgetToolResults(
   payload: AgentAssistantPayload,
   maxChars: number,
 ): AgentAssistantPayload {
-  // info 标记是否有块被裁剪，无变化时直接返回原引用避免多余序列化
-  let changed = false;
-  const parts = payload.parts.map((part) => {
-    if (part.type !== 'tool' || part.result.length <= maxChars) {
-      return part;
+  if (maxChars <= 0) {
+    return payload;
+  }
+  // info 统计全部 tool 块 result 总和
+  const toolIndexes: number[] = [];
+  let total = 0;
+  payload.parts.forEach((part, idx) => {
+    if (part.type === 'tool') {
+      toolIndexes.push(idx);
+      total += part.result.length;
     }
-    changed = true;
-    return {
-      ...part,
-      result: part.result.slice(0, maxChars) + '\n... (truncated for context budget)',
-    };
   });
+  if (total <= maxChars || toolIndexes.length === 0) {
+    return payload;
+  }
+  // info 从最旧开始整条替换（最后一条恒保留），占位长度计入预算口径（对齐 Async 替换消息计入总量）
+  let changed = false;
+  const parts = [...payload.parts];
+  for (let i = 0; i < toolIndexes.length - 1 && total > maxChars; i += 1) {
+    const idx = toolIndexes[i];
+    const part = parts[idx] as AgentAssistantToolPart;
+    const placeholder = `...(truncated for context budget; original ${part.result.length} chars)`;
+    total = total - part.result.length + placeholder.length;
+    parts[idx] = { ...part, result: placeholder };
+    changed = true;
+  }
   if (!changed) {
     return payload;
   }
