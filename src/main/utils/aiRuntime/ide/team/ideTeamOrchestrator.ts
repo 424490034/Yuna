@@ -548,7 +548,8 @@ function buildRoleScope(
 function buildExpertSystemPrompt(expert: IdeTeamExpert): string {
   return [
     `你是 IDE 团队中的专家「${expert.name}」（角色：${expert.roleType}）。`,
-    '与团队其他专家协作完成任务，输出聚焦、务实，使用中文。',
+    // info 语言跟随（对齐 Async team 模式块）：全部自然语言输出跟随用户请求语言，非固定中文
+    '与团队其他专家协作完成任务，输出聚焦、务实；全部叙述使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。',
     '需要工作区信息时可调用工具检索；不要重复执行其他专家已完成的工作。',
     expert.systemPrompt,
   ]
@@ -1850,6 +1851,10 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
     '分派前可用只读工具（read_file/glob/grep）核实关键假设，避免基于过时信息拆分任务。',
     '绝不要为了推进流程而硬凑前后端分工；按真实需求决定是否需要多专家。',
     '持续综合各专家进度、调和专家间观点冲突，保证最终交付是单一连贯的整体；用户中途干预或要求重排优先级时，立即调整当前计划。',
+    // info 编排原则（对齐 Async team 模式块）：相互独立的任务应当并行分派（调度器按依赖图并发执行），
+    // 仅存在真实依赖关系的任务才串行排队——避免 Lead 习惯性全串行拖慢整体交付
+    '相互独立（无依赖关系）的任务应当并行分派，仅真正存在依赖的任务才通过 dependencies 串行排队。',
+    '全部叙述、任务文案与验收标准使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。',
     roster
       ? 'expertId 必须使用上方清单中的 expertId 原文；'
       : 'expertId 使用稳定英文标识（如 frontend-1）；',
