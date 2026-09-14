@@ -497,7 +497,6 @@ class McpClientRuntimeClass {
       }
       managed.client = null;
     }
-
     managed.status = 'disconnected';
     // info 通过统一写入入口清空缓存,触发 onToolsCacheUpdated 事件
     this.writeToolsCache(serverId, []);
@@ -505,6 +504,16 @@ class McpClientRuntimeClass {
     managed.prompts = [];
     managed.reconnectAttempts = 0;
     mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '已断开连接' });
+  }
+
+  /** 移除 server 配置后清理运行时条目与日志缓冲（修复幽灵 runtime：getMcpList 持续返回已删除 server） */
+  removeRuntimeEntry(serverId: string): void {
+    const managed = this.servers.get(serverId);
+    if (managed) {
+      this.clearTimers(managed);
+      this.servers.delete(serverId);
+    }
+    mcpServerLogBuffer.remove(serverId);
   }
 
   private async doConnect(
@@ -537,37 +546,74 @@ class McpClientRuntimeClass {
         { capabilities: {} },
       );
 
+      // info 事件驱动断线检测（修复 60s 健康检查盲区）：transport 断开立即翻转状态并触发重连；
+      // 守卫 managed.client === client 防旧 transport 误伤 OAuth 重连后的新 client；正常 disconnect 已先置 disconnected 不触发
+      transport.onclose = () => {
+        const m = this.servers.get(config.id);
+        if (!m || m.client !== client || m.status !== 'connected') {
+          return;
+        }
+        aiLogger.warn(`[McpRuntime] ${config.name} 连接关闭（transport onclose）`);
+        mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'warn', message: '连接关闭（transport onclose）' });
+        m.status = 'disconnected';
+        m.client = null;
+        this.scheduleReconnect(m);
+      };
+      transport.onerror = (err: Error) => {
+        aiLogger.warn(`[McpRuntime] ${config.name} transport 错误: ${err?.message ?? String(err)}`);
+      };
+
       // info 连接前挂载通知处理器
       this.setupNotificationHandlers(client, config.id);
 
       // info 带超时的连接（至少 120s，npx 下载包可能较慢）
       // info 若为 SSE/HTTP 且连接失败携带 auth 错误，触发 OAuth 授权流程
       const timeoutMs = Math.max(config.timeout || 120_000, 120_000);
+      // info 超时 timer 句柄（成功/失败路径都要清理，防 120s 后空触发）
+      let connectTimeout: ReturnType<typeof setTimeout> | undefined;
+      let usedOAuthClient = false;
       try {
         await Promise.race([
           client.connect(transport),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(`连接超时 ${timeoutMs}ms`)), timeoutMs),
+            connectTimeout = setTimeout(() => reject(new Error(`连接超时 ${timeoutMs}ms`)), timeoutMs),
           ),
         ]);
       } catch (connectErr) {
+        clearTimeout(connectTimeout);
         const errMsg = connectErr instanceof Error ? connectErr.message : String(connectErr);
         const errName = connectErr instanceof Error ? connectErr.name : '';
         // info 仅在 SSE/HTTP 传输的 auth 错误时触发 OAuth
         if ((errName === 'UnauthorizedError' || errMsg.includes('Unauthorized')) &&
             (config.transport === 'sse' || config.transport === 'streamableHttp')) {
           aiLogger.info(`[McpRuntime] ${config.name} 需要 OAuth 授权，启动回调服务器...`);
+          // info 失败清理：旧 transport 已不可用（stdio 子进程/SSE socket 防泄漏），OAuth 走全新 transport
+          await transport.close().catch(() => {});
           await this.handleOAuthFlow(
             config.id,
             client,
             transport as SSEClientTransport | StreamableHTTPClientTransport,
             managed,
           );
+          // info OAuth 成功路径（修复：授权结果被旧 client 覆盖回 error）：
+          // handleOAuthFlow 已将授权后的新 client 挂入 managed.client，本函数改用新 client 继续工具发现
+          if (!managed.client) {
+            throw new Error('OAuth 流程未产出可用 client');
+          }
+          usedOAuthClient = true;
+          const oauthClient = managed.client;
+          managed.client = oauthClient;
         } else {
+          // info 失败清理：连接超时/失败时关闭 transport（stdio 子进程继续存活/SSE socket 未关的泄漏源）
+          await transport.close().catch(() => {});
           throw connectErr;
         }
+      } finally {
+        clearTimeout(connectTimeout);
       }
-      managed.client = client;
+      if (!usedOAuthClient) {
+        managed.client = client;
+      }
 
       // info 发现工具（cursor 循环分页聚合，对齐 Async mcpClient：单次请求在 server 自定义
       // pageSize 时静默缺工具）
@@ -627,6 +673,11 @@ class McpClientRuntimeClass {
       managed.status = 'error';
       managed.lastError = errorMsg;
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'error', message: `连接失败: ${errorMsg}` });
+      // info 重连链续接（修复退避第一步即断）：健康检查/断线触发的重连失败继续按退避序列重试直至 crashed；
+      // 手动首连（reconnectAttempts=0）不自动续接，由调用方决策
+      if (managed.reconnectAttempts > 0) {
+        this.scheduleReconnect(managed);
+      }
       return { serverId: config.id, status: 'error', error: errorMsg };
     }
   }
@@ -715,6 +766,12 @@ class McpClientRuntimeClass {
   ): Promise<McpCallToolResponse> {
     const managed = this.servers.get(serverId);
     if (!managed || !managed.client) throw new Error(`MCP server ${serverId} 未连接`);
+    // info 快速失败（修复 reconnecting/error 半死 client 走满超时）：仅 connected 状态放行调用
+    if (managed.status !== 'connected') {
+      throw new Error(
+        `MCP server ${serverId} 未连接（当前状态: ${managed.status}${managed.lastError ? `, ${managed.lastError}` : ''}）`,
+      );
+    }
 
     // info 工具级管理:检查该工具是否被禁用
     if (managed.config.disabledTools?.includes(toolName)) {
@@ -759,8 +816,8 @@ class McpClientRuntimeClass {
       resetTimeoutOnProgress: isLongRunning,
       maxTotalTimeout: isLongRunning ? MAX_TOTAL_TIMEOUT_LONG_RUNNING : undefined,
       onprogress: (progress: Progress) => {
-        // info 计算进度比率（0-1）
-        const ratio = progress.progress / (progress.total || 1);
+        // info 计算进度比率（0-1）；total 缺失/为 0 时分母退化 + clamp 防越界（total 可靠时恒 ≤1）
+        const ratio = Math.min(1, Math.max(0, progress.progress / (progress.total || 1)));
         // info 通知调用方回调（如 StreamManager）
         try {
           onProgress?.(ratio);
@@ -925,18 +982,22 @@ class McpClientRuntimeClass {
     this.clearTimers(managed);
     managed.healthCheckTimer = setInterval(async () => {
       if (!managed.client) return;
+      // info ping 超时 timer 清理（修复每 60s 泄漏一个 5s timer 的慢性累积）
+      let pingTimeout: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
           managed.client.ping(),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('ping 超时')), 5000),
-          ),
+          new Promise<never>((_, reject) => {
+            pingTimeout = setTimeout(() => reject(new Error('ping 超时')), 5000);
+          }),
         ]);
       } catch {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 健康检查失败，触发重连`);
         mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'warn', message: '健康检查失败，触发重连' });
         managed.status = 'reconnecting';
         this.scheduleReconnect(managed);
+      } finally {
+        clearTimeout(pingTimeout);
       }
     }, HEALTH_CHECK_INTERVAL);
   }
@@ -960,6 +1021,12 @@ class McpClientRuntimeClass {
       return;
     }
 
+    // info 重连窗口暂停健康检查 ping（reconnectTimer 覆盖风险防护：clearTimers 会连重连 timer 一起清）
+    if (managed.healthCheckTimer) {
+      clearInterval(managed.healthCheckTimer);
+      managed.healthCheckTimer = null;
+    }
+
     const delay = RECONNECT_DELAYS[managed.reconnectAttempts] * 1000;
     managed.reconnectAttempts += 1;
     managed.status = 'reconnecting';
@@ -969,9 +1036,11 @@ class McpClientRuntimeClass {
       message: `${delay / 1000}s 后重连（第 ${managed.reconnectAttempts} 次）`,
     });
 
+    // info 重连走 connect() 公共入口（pendingConnects 去重 + 信任门控），
+    // 修复 timer 直调 doConnect 绕过去重与用户手动连接并发产生双 transport 双 client
     managed.reconnectTimer = setTimeout(async () => {
       managed.reconnectTimer = null;
-      await this.doConnect(managed);
+      await this.connect(managed.config.id);
     }, delay);
   }
 

@@ -42,10 +42,14 @@ export async function updateMcpServer(
   serverId: string,
   patch: UpdateMcpServerParams,
 ): Promise<void> {
-  // info 内置 server 纵深防御：禁止修改
+  // info 内置/插件托管 server 纵深防御：禁止修改（修复防御顺序：校验必须先于断连/注销等破坏性操作，
+  // 否则插件 server 校验抛错时连接已被断、工具已被注销且无法自愈）
   const config = await McpServerStore.getById(serverId);
   if (config?.isBuiltin) {
     throw new Error('内置 server 不可修改');
+  }
+  if (serverId.startsWith('plugin-mcp:')) {
+    throw new Error('插件托管 server 不可修改（由插件运行时管理）');
   }
 
   // info 如果已连接，先断开再更新配置
@@ -60,15 +64,21 @@ export async function updateMcpServer(
 
 // info 删除 server
 export async function removeMcpServer(serverId: string): Promise<void> {
-  // info 内置 server 纵深防御：禁止删除
+  // info 内置/插件托管 server 纵深防御：禁止删除（校验先于破坏性操作，同 updateMcpServer）
   const config = await McpServerStore.getById(serverId);
   if (config?.isBuiltin) {
     throw new Error('内置 server 不可删除');
+  }
+  if (serverId.startsWith('plugin-mcp:')) {
+    throw new Error('插件托管 server 不可删除（由插件运行时管理）');
   }
 
   await McpClientRuntime.disconnect(serverId);
   await unregisterMcpTools(serverId);
   await McpServerStore.deleteConfig(serverId);
+  // info 幽灵 runtime 清理（修复 getMcpList 继续返回已删除 server）：
+  // disconnect 只断连接不清 servers Map 条目，已删除配置的 runtime 会永久残留
+  McpClientRuntime.removeRuntimeEntry(serverId);
 }
 
 // info 连接 server

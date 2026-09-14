@@ -207,9 +207,9 @@ class McpServerStoreClass extends ListModel {
       baseUrl: row.baseUrl || undefined,
       headers: row.headers ? safeJsonParse<Record<string, string>>(row.headers) : undefined,
       autoStart: row.autoStart === 1,
-      autoApproveTools: row.autoApproveTools ? safeJsonParse<string[]>(row.autoApproveTools) : [],
-      disabledTools: row.disabledTools ? safeJsonParse<string[]>(row.disabledTools) : [],
-      disabledAutoApproveTools: row.disabledAutoApproveTools ? safeJsonParse<string[]>(row.disabledAutoApproveTools) : [],
+      autoApproveTools: (row.autoApproveTools ? safeJsonParse<string[]>(row.autoApproveTools) : undefined) ?? [],
+      disabledTools: (row.disabledTools ? safeJsonParse<string[]>(row.disabledTools) : undefined) ?? [],
+      disabledAutoApproveTools: (row.disabledAutoApproveTools ? safeJsonParse<string[]>(row.disabledAutoApproveTools) : undefined) ?? [],
       isTrusted: row.isTrusted === 1,
       sortOrder: row.sortOrder ?? 0,
       isActive: row.isActive === 1,
@@ -469,12 +469,13 @@ class McpServerStoreClass extends ListModel {
   }
 }
 
-// info 安全 JSON 解析
-function safeJsonParse<T>(raw: string): T {
+// info 安全 JSON 解析（失败回退 undefined 由调用方缺省语义兜底——
+// 旧实现回退 [] 会让对象型字段（env/headers）解析失败时变成数组，下游展开成索引 key）
+function safeJsonParse<T>(raw: string): T | undefined {
   try {
     return JSON.parse(raw) as T;
   } catch {
-    return [] as unknown as T;
+    return undefined;
   }
 }
 

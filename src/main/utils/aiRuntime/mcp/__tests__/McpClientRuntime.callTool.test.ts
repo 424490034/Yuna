@@ -206,8 +206,8 @@ describe('P1-1: callTool 进度上报', () => {
     expect(received).toEqual([0.5]);
   });
 
-  // info 测试用例 2: total 缺失时按 progress/(total||1) 计算
-  it('total 为 0 时比率按 progress/(total||1) 计算', async () => {
+  // info 测试用例 2: total 缺失/为 0 时分母退化为 1，比率 clamp 到 [0,1] 防越界
+  it('total 为 0 时比率退化按 progress/1 计算并 clamp 到 1', async () => {
     const mockClient = makeMockClient(
       {},
       { triggerProgress: { progress: 3, total: 0 } },
@@ -219,8 +219,8 @@ describe('P1-1: callTool 进度上报', () => {
       received.push(ratio);
     });
 
-    // info total=0 -> 3/(0||1)=3/1=3
-    expect(received).toEqual([3]);
+    // info total=0 -> 3/(0||1)=3 → clamp 到 1（比率语义 0-1，越界值会误导进度展示）
+    expect(received).toEqual([1]);
   });
 
   // info 测试用例 3: 不传 onProgress 时 SDK 触发进度不抛错
