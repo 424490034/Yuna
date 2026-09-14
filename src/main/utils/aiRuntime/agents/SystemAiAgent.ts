@@ -2,7 +2,11 @@ import type { ModelMessage, ToolChoice } from 'ai';
 import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import { getAiRuntimeCore, AiRuntimeCore } from '../core/AiRuntimeCore';
 import { createToolAdapter } from '../core/toolAdapter';
-import type { AiRuntimeStreamResult, UserMessageContent } from '../core/types';
+import type {
+  AiRuntimeStreamResult,
+  HeadlessToolGate,
+  UserMessageContent,
+} from '../core/types';
 import { aiLogger } from '../../logger';
 import {
   buildAgentChatHooks,
@@ -67,6 +71,8 @@ export interface SystemChatOptions {
   toolChoice?: ToolChoice<Record<string, unknown>>;
   // info 最大 Agent 步数（默认 10）
   maxSteps?: number;
+  // info 无头工具门（渠道权限门控）：透传至 AiRuntimeCore 最终 ToolSet 包装层
+  headlessToolGate?: HeadlessToolGate;
 }
 
 // info 从多模态用户内容提取纯文本（用于 token 估算 / 提示词组装）
@@ -361,6 +367,8 @@ export class SystemAiAgent {
       providerOptions: chatOptions?.providerOptions,
       // info C-P1-2: 透传工具选择策略（网关 tool_choice 参数映射）
       toolChoice: chatOptions?.toolChoice,
+      // info 渠道无头权限门：透传至 core 最终 ToolSet 包装层（未提供时行为不变）
+      headlessToolGate: chatOptions?.headlessToolGate,
     });
   }
 

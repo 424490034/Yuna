@@ -1701,7 +1701,8 @@ export interface IdeInteractionContext {
 }
 
 /** 读取交互与安全设置（写确认/错误上限 + Bash 三档策略/规则引擎入参，宽松归一） */
-function readIdeInteractionSettings(): {
+// info 导出供渠道无头权限门（ChannelAdapterRegistry）复用同一设置源
+export function readIdeInteractionSettings(): {
   confirmWrites: boolean;
   mistakeLimitEnabled: boolean;
   mistakeThreshold: number;
@@ -6093,7 +6094,7 @@ type IdeModelResolution =
       maxOutputTokens?: number;
       /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
       contextWindowTokens?: number;
-      /** thinking 档位（models.thinkingByModelId[modelId]；未配置/非法值回退 medium，对齐 Async resolveThinkingLevelForSelection） */
+      /** thinking 档位（models.thinkingByModelId[modelId]；未配置/非法值回退 high：默认开启思考且强度为高） */
       thinkingLevel: IdeThinkingLevel;
     }
   | { ok: false; error: string };
@@ -6131,7 +6132,7 @@ function buildIdePlatformResolution(
       entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
-    // info 档位收窄（非法/未配置回退 off，与渲染层 UI 展示语义一致）
+    // info 档位收窄（非法/未配置回退缺省 high，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }
@@ -6256,7 +6257,7 @@ export function resolveIdeModelRuntimeConfig(
       }
     : undefined;
 
-  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 medium 对齐 Async）
+  // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 high 默认开启思考）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
 
   return {
@@ -6287,7 +6288,7 @@ export function resolveIdeModelRuntimeConfig(
       entry.contextWindowTokens > 0
         ? entry.contextWindowTokens
         : undefined,
-    // info 档位收窄（非法/未配置回退缺省 medium，对齐 Async resolveThinkingLevelForSelection）
+    // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
   };
 }

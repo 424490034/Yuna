@@ -395,6 +395,44 @@ export interface ToolExecutionHooks {
   }) => Promise<void>;
 }
 
+// info 为 ToolSet 中每个工具的 execute 包装无头工具门（渠道等无 UI 场景权限门控）
+// info 拒绝路径返回 rejectionMessage 字符串作为工具结果（对齐 Async beforeExecuteTool
+// info 的 rejectionMessage → 工具结果语义），放行路径调用原 execute，行为不变
+export function wrapToolsWithHeadlessGate(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  tools: Record<string, any>,
+  gate: (
+    toolName: string,
+    input: unknown,
+  ) =>
+    | { proceed: true }
+    | { proceed: false; rejectionMessage: string }
+    | Promise<{ proceed: true } | { proceed: false; rejectionMessage: string }>,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Record<string, any> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const wrapped: Record<string, any> = {};
+  for (const [name, tool] of Object.entries(tools)) {
+    const originalExecute = (tool as Record<string, unknown>).execute;
+    if (typeof originalExecute !== 'function') {
+      wrapped[name] = tool;
+      continue;
+    }
+    wrapped[name] = {
+      ...tool,
+      execute: async (input: unknown, options: Record<string, unknown>) => {
+        const decision = await gate(name, input);
+        if (decision && decision.proceed === false) {
+          return decision.rejectionMessage;
+        }
+        const execFn = originalExecute as (...args: unknown[]) => unknown;
+        return execFn(input, options);
+      },
+    };
+  }
+  return wrapped;
+}
+
 // info 为 ToolSet 中每个工具的 execute 包装 onToolExecutionStart / onToolExecutionEnd 钩子
 // info  src/main/ai/runtime/aiSdk/loop/internal.ts:wrapToolsWithExecutionHooks
 // info 若无钩子注册则直接返回原 ToolSet（零开销），错误在 end 钩子之后重新抛出

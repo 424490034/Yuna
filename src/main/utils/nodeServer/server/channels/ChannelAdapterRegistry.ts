@@ -388,6 +388,19 @@ class ChannelAdapterRegistry {
         // info 创建工具适配器
         const toolAdapter = agent.createToolAdapter(tools);
 
+        // info 渠道无头权限门（对齐 Async botRuntime readonly_auto 默认策略）：
+        // info 无 UI 场景 shell/写类工具按规则引擎与三档策略判定，拒绝路径返回明确文案，
+        // info 经 chatOptions 透传至 AiRuntimeCore 最终 ToolSet 包装层（覆盖内置+MCP+自定义工具）
+        const { createChannelHeadlessGate } = await import(
+          '../../../aiRuntime/ide/chat/channelHeadlessGateCore'
+        );
+        const { readIdeInteractionSettings } = await import(
+          '../../../aiRuntime/ide/chat/ideChatService'
+        );
+        const headlessToolGate = createChannelHeadlessGate(
+          readIdeInteractionSettings(),
+        );
+
         // info 创建 AbortController 并注册会话运行时
         const { agentSessionRuntimeService } =
           await import('../../services/agentSessionRuntimeService');
@@ -404,6 +417,8 @@ class ChannelAdapterRegistry {
           undefined, // runtimeConfigOverride
           tools, // rawTools
           hooks, // hooks
+          undefined, // permissionMode
+          { headlessToolGate }, // chatOptions
         );
 
         // info 使用 OutboundChunkCollector 进行流式输出

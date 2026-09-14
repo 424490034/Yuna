@@ -1,0 +1,179 @@
+/**
+ * 渠道（飞书等无头消息入口）工具权限门纯核心。
+ * 对齐 Async bots/botRuntime.ts createHeadlessBeforeExecuteTool 语义：
+ * 规则引擎（avoidPrompt 时 ask 降级 deny）→ 只读白名单（strict 外放行）→
+ * shell 三档策略 + 安全白名单 → 写类按 confirmWrites 开关 → 其余放行；
+ * 全部拒绝路径返回明确的"无 UI"文案。无 IO / 无事件，便于单测；
+ * 调用方（ChannelAdapterRegistry）负责装配并经 SystemAiAgent 透传至 ToolSet 包装层。
+ */
+
+import type { HeadlessToolGate } from '../../core/types';
+import {
+  isSafeShellCommandForAutoApprove,
+  resolveToolPermissionFromRules,
+  type AgentToolPermissionRule,
+} from './agentApprovalCore';
+
+/** 渠道权限策略（对齐 Async resolveBotPermissionPolicy 三档） */
+export type ChannelPermissionPolicy = 'strict' | 'readonly_auto' | 'permissive';
+
+/** 渠道门判定结果（proceed=false 时 rejectionMessage 作为工具结果返回给模型） */
+export type ChannelGateDecision =
+  | { proceed: true }
+  | { proceed: false; rejectionMessage: string };
+
+/** 门控所需的安全设置快照（readIdeInteractionSettings 归一结果子集） */
+export interface ChannelGateSafetySettings {
+  confirmWrites: boolean;
+  shellPermissionMode: 'always' | 'rules' | 'ask_every_time';
+  toolPermissionRules: AgentToolPermissionRule[];
+}
+
+/** 解析渠道权限策略（对齐 Async：非法/缺省值回落 readonly_auto） */
+export function resolveChannelHeadlessPolicy(raw: unknown): ChannelPermissionPolicy {
+  const v = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (v === 'permissive' || v === 'readonly_auto' || v === 'strict') {
+    return v;
+  }
+  return 'readonly_auto';
+}
+
+/** shell 类工具名（对齐 Async Bash 分支）：IDE 主工具 + 系统注册表执行命令/开终端面 */
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'run_command',
+  'terminal',
+  'Bash',
+  'executeCommand',
+  'openCmd',
+  'openPowerShell',
+  'openProjectTerminal',
+]);
+
+/** 写类工具名（对齐 Async Write/Edit 分支）：文件与路径变更面 */
+const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'write_file',
+  'edit_file',
+  'Write',
+  'Edit',
+  'writeFile',
+  'appendFile',
+  'deletePath',
+  'movePath',
+  'copyPath',
+  'createDirectories',
+  'downloadFile',
+  'installCli',
+]);
+
+/** 只读白名单（对齐 Async READONLY_TOOLS，收录明确观察类工具；仅 strict 档产生差异） */
+const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'read_file',
+  'Read',
+  'grep',
+  'glob',
+  'Grep',
+  'Glob',
+  'readFile',
+  'listDirectory',
+  'checkPathExists',
+  'searchInFiles',
+  'searchInFilesRg',
+  'getCurrentTime',
+  'getSystemInfo',
+  'checkCliInstalled',
+]);
+
+/**
+ * 渠道无头门单次判定。
+ * 结构对齐 Async createHeadlessBeforeExecuteTool（strict 档关闭只读白名单快速路径；
+ * 未知工具恒放行——与参考实现默认分支一致）。
+ */
+export function resolveChannelHeadlessDecision(args: {
+  toolName: string;
+  input: Record<string, unknown> | undefined;
+  policy: ChannelPermissionPolicy;
+  safety: ChannelGateSafetySettings;
+}): ChannelGateDecision {
+  const { toolName, input, policy, safety } = args;
+  const call = { name: toolName, arguments: input ?? {} };
+
+  // info 1. 权限规则引擎：deny 优先；无 UI 场景 ask 视为 deny（avoidPermissionPrompts）
+  const permission = resolveToolPermissionFromRules(call, safety.toolPermissionRules, {
+    avoidPermissionPrompts: true,
+  });
+  if (permission === 'deny') {
+    return { proceed: false, rejectionMessage: '工具调用被当前权限规则拒绝。' };
+  }
+
+  // info 2. 只读白名单：strict 外直接放行（对齐 Async READONLY_TOOLS 快速路径）
+  if (READONLY_TOOL_NAMES.has(toolName) && policy !== 'strict') {
+    return { proceed: true };
+  }
+
+  // info 3. shell 分支（对齐 Async Bash）：三档策略 + 安全白名单；
+  // info allow 规则在 ask_every_time 档仍拒绝（无 UI 无法确认）
+  if (SHELL_TOOL_NAMES.has(toolName)) {
+    const mode = safety.shellPermissionMode;
+    const command = String(input?.command ?? '').trim();
+    if (permission === 'allow') {
+      return mode === 'ask_every_time'
+        ? { proceed: false, rejectionMessage: '当前机器人会话无法处理 shell 执行确认。' }
+        : { proceed: true };
+    }
+    if (mode === 'always') {
+      return { proceed: true };
+    }
+    if (mode === 'rules' && isSafeShellCommandForAutoApprove(command)) {
+      return { proceed: true };
+    }
+    if (policy === 'permissive' && isSafeShellCommandForAutoApprove(command)) {
+      return { proceed: true };
+    }
+    return {
+      proceed: false,
+      rejectionMessage:
+        '当前机器人会话不会弹出 shell 执行确认，请在桌面端放宽权限后重试。',
+    };
+  }
+
+  // info 4. 写类分支（对齐 Async Write/Edit）：confirmWrites 关闭即放行，permissive 放行
+  if (WRITE_TOOL_NAMES.has(toolName)) {
+    if (permission === 'allow' || safety.confirmWrites !== true) {
+      return { proceed: true };
+    }
+    if (policy === 'permissive') {
+      return { proceed: true };
+    }
+    return {
+      proceed: false,
+      rejectionMessage:
+        '当前机器人会话不会弹出写入确认，请关闭写入确认或改在桌面端执行。',
+    };
+  }
+
+  // info 5. 其余工具放行（对齐 Async 默认分支）
+  return { proceed: true };
+}
+
+/**
+ * 构建渠道无头门回调（ChannelAdapterRegistry 装配，经 SystemChatOptions 透传至
+ * AiRuntimeCore 最终 ToolSet 包装层）。policyRaw 缺省时取 readonly_auto。
+ */
+export function createChannelHeadlessGate(
+  safety: ChannelGateSafetySettings,
+  policyRaw?: unknown,
+): HeadlessToolGate {
+  const policy = resolveChannelHeadlessPolicy(policyRaw);
+  return (toolName, input) =>
+    resolveChannelHeadlessDecision({
+      toolName,
+      input:
+        input && typeof input === 'object'
+          ? (input as Record<string, unknown>)
+          : {},
+      policy,
+      safety,
+    });
+}

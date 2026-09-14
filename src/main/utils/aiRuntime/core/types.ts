@@ -82,6 +82,17 @@ export interface DeferredToolEntry {
   defer: string;
 }
 
+// info 无头工具门决策（渠道等无 UI 场景：proceed=false 时 rejectionMessage 作为工具结果返回给模型）
+export type HeadlessToolGateDecision =
+  | { proceed: true }
+  | { proceed: false; rejectionMessage: string };
+
+// info 无头工具门回调 — 工具执行前判定（对齐 Async beforeExecuteTool 语义），由调用方按需注入
+export type HeadlessToolGate = (
+  toolName: string,
+  input: unknown,
+) => HeadlessToolGateDecision | Promise<HeadlessToolGateDecision>;
+
 // info 流式对话参数
 export interface AiRuntimeStreamParams {
   // info 系统提示词
@@ -117,6 +128,9 @@ export interface AiRuntimeStreamParams {
 
   // info Agent 生命周期钩子（F14 新增，由 HooksCollector 收集后传入）
   hooks?: HooksRunner;
+
+  // info 无头工具门（渠道权限门控）：提供时最终 ToolSet 逐工具包装，拒绝路径返回文案
+  headlessToolGate?: HeadlessToolGate;
 
   // info N16: 最大工具调用次数（启用后追加基于工具调用次数的 stopWhen 条件）
   maxToolCalls?: number;

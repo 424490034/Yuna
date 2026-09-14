@@ -11,7 +11,7 @@ import {
 } from './types';
 import type { AccumulatedUsage } from './usageObserver';
 import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
-import { createToolAdapter, createNeedsApproval } from './toolAdapter';
+import { createToolAdapter, createNeedsApproval, wrapToolsWithHeadlessGate } from './toolAdapter';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createLanguageModel } from './modelFactory';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -285,6 +285,30 @@ export class AiRuntimeCore {
     return fullToolSet as ToolSet;
   }
 
+  // info 装配最终 ToolSet（内置+MCP+自定义，经全局 ToolRegistry 选择）：
+  // info 渠道无头权限门（headlessToolGate）提供时在此唯一咽喉点逐工具包装，
+  // info 拒绝路径以文案字符串作为工具结果返回模型（对齐 Async beforeExecuteTool 语义）
+  private buildStreamToolSet(
+    rawTools: AnyAgentTool[],
+    params: AiRuntimeStreamParams,
+    runtimeConfig: AIAssistantRuntimeConfig,
+    deferredCollector: { deferredEntries?: DeferredToolEntry[] },
+  ): ToolSet {
+    const adapted = this.createToolAdapter(
+      rawTools,
+      runtimeConfig,
+      this.buildToolScope(),
+      runtimeConfig.capabilities?.contextWindow,
+      typeof params.requestContext?.conversationId === 'string'
+        ? params.requestContext.conversationId
+        : undefined,
+      deferredCollector,
+    );
+    return params.headlessToolGate
+      ? wrapToolsWithHeadlessGate(adapted, params.headlessToolGate)
+      : adapted;
+  }
+
   // info 流式对话
   // info 基于 ToolLoopAgent.stream() 实现，支持工具调用、多步推理
   // info F14: 支持 hooks 参数（onStart / onStepFinish / onFinish / onError）
@@ -445,14 +469,10 @@ export class AiRuntimeCore {
           const runtimeParams = params.rawTools
             ? {
                 ...params,
-                tools: this.createToolAdapter(
+                tools: this.buildStreamToolSet(
                   params.rawTools,
+                  params,
                   runtimeConfig,
-                  this.buildToolScope(),
-                  runtimeConfig.capabilities?.contextWindow,
-                  typeof params.requestContext?.conversationId === 'string'
-                    ? params.requestContext.conversationId
-                    : undefined,
                   deferredCollector,
                 ),
                 // info B-P1-3: 注入已解析的模型能力（调用方未传 runtimeConfigOverride 时
@@ -803,14 +823,10 @@ export class AiRuntimeCore {
             const runtimeParams = params.rawTools
               ? {
                   ...params,
-                  tools: this.createToolAdapter(
+                  tools: this.buildStreamToolSet(
                     params.rawTools,
+                    params,
                     runtimeConfig,
-                    this.buildToolScope(),
-                    runtimeConfig.capabilities?.contextWindow,
-                    typeof params.requestContext?.conversationId === 'string'
-                      ? params.requestContext.conversationId
-                      : undefined,
                     deferredCollector,
                   ),
                   // info B-P1-3: 注入已解析的模型能力（默认配置路径附件路由/媒体剥离生效）
