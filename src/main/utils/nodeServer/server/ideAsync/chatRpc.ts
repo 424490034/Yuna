@@ -108,8 +108,9 @@ import {
   resumeIdeTurnFromGate,
   setPendingGateSink,
 } from '../../../aiRuntime/ide/chat/ideChatService';
-// info 结构化助手消息解析（工具计数与空判定）
+// info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
+  flattenStructuredAssistantText,
   parseAgentAssistantPayload,
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
@@ -1238,7 +1239,12 @@ function renderThreadHistoryForPlanning(threadId: string): string | undefined {
   const rendered = recent
     .map((m) => {
       const role = m.role === 'user' ? '用户' : '助手';
-      const content = String(m.content ?? '').trim();
+      // info 结构化 assistant 消息先展开为可读轨迹：序列化 JSON 噪声会挤掉有效文本并污染规划输入
+      const content = (
+        m.role === 'assistant'
+          ? flattenStructuredAssistantText(m.content ?? '')
+          : String(m.content ?? '')
+      ).trim();
       if (!content) {
         return null;
       }
@@ -1260,7 +1266,8 @@ function dispatchTeamTurn(
   text: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
-  const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
+  // info 工作区根按线程归属解析（对齐 Async session.workspaceRoot）：切工作区不漂移团队会话作用域
+  const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId);
   // info 线程对话历史渲染（规划上下文；对齐 Async llmPlanTasks 完整 messages 语义）
   const threadHistoryText = renderThreadHistoryForPlanning(threadId);
   return startTeamTurn({
@@ -1403,6 +1410,19 @@ function readCreatorDetail(payload: Record<string, unknown>): {
 }
 
 /**
+ * 线程绑定工作区根解析（对齐 Async session.workspaceRoot 语义）：
+ * 注入与抽取一律按线程归属工作区，兜底回退当前全局根——
+ * 切换工作区不再漂移进行中/历史会话的记忆作用域与工具根目录
+ */
+function resolveThreadWorkspaceRoot(
+  snapshot: IdeChatSnapshot,
+  threadId: string,
+): string | undefined {
+  const bound = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot;
+  return bound ?? readIdeWorkspaceRoot() ?? undefined;
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -1415,7 +1435,8 @@ function dispatchTurn(
   const history = snapshot.messages[threadId] ?? [];
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
-  const workspaceRoot = readIdeWorkspaceRoot() ?? undefined;
+  // info 工作区根按线程归属解析（对齐 Async session.workspaceRoot）：切工作区不漂移记忆作用域
+  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId);
   const memoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
     extractedAt: 0,

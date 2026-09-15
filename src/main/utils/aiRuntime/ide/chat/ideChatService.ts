@@ -298,9 +298,16 @@ import {
 // info 结构化轮次构建器与历史回放置核
 import {
   createStructuredTurnBuilder,
+  flattenStructuredAssistantText,
   type AgentToolResultContent,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
+// info 会话记忆抽取源置核（结构化 assistant 消息展开 + 抽取源预算裁剪）
+import {
+  collectBaselineMemoryMessages,
+  MEMORY_SOURCE_MAX_CHARS,
+  type MemorySourceMessage,
+} from './memoryExtractionCore';
 // info 子 agent 轨迹三通道：legacy 工具标记（抽屉活动块渲染数据源）+ transcript 落盘 appender
 import {
   toolCallMarkerLegacy,
@@ -711,12 +718,16 @@ function buildExtractiveHistoryFallback(
 ): string | null {
   const lines = history
     .slice(-24)
-    .map(
-      (h) =>
-        `[${h.role === 'user' ? '用户' : '助手'}] ${String(h.content ?? '')
-          .slice(0, 400)
-          .trim()}`,
-    )
+    .map((h) => {
+      // info 结构化 assistant 消息先展开为可读轨迹：JSON 头部会占满截断预算丢失有效文本
+      const content =
+        h.role === 'assistant'
+          ? flattenStructuredAssistantText(String(h.content ?? ''))
+          : String(h.content ?? '');
+      return `[${h.role === 'user' ? '用户' : '助手'}] ${content
+        .slice(0, 400)
+        .trim()}`;
+    })
     .filter((l) => l.length > 4);
   if (lines.length === 0) {
     return null;
@@ -6640,37 +6651,6 @@ function enqueueMemoryExtraction(
     });
 }
 
-/** 抽取源消息（自基线起的非系统消息，调用方裁剪） */
-export type MemorySourceMessage = {
-  role: 'user' | 'assistant';
-  content: string;
-};
-
-/** 抽取源容量常量（对齐原版：≤12 条 / 16000 字符） */
-const MEMORY_SOURCE_MAX_MESSAGES = 12;
-const MEMORY_SOURCE_MAX_CHARS = 16_000;
-
-/** 抽取源裁剪纯函数（保留最近消息，总量截断） */
-export function collectBaselineMessages(
-  messages: MemorySourceMessage[],
-): MemorySourceMessage[] {
-  const recent = messages.slice(-MEMORY_SOURCE_MAX_MESSAGES);
-  const picked: MemorySourceMessage[] = [];
-  let total = 0;
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
-    const msg = recent[i];
-    if (!msg) {
-      continue;
-    }
-    total += msg.content.length;
-    if (total > MEMORY_SOURCE_MAX_CHARS) {
-      break;
-    }
-    picked.unshift(msg);
-  }
-  return picked;
-}
-
 /** 抽取响应条目形状 */
 type ExtractedMemoryNote = {
   title: string;
@@ -6811,6 +6791,11 @@ async function extractMemoriesAfterTurn(params: {
       if (written.length > 0 || forget.length > 0) {
         aiLogger.info(
           `[ide-agent] 记忆抽取完成: written=${written.length}, forget=${forget.length}`,
+        );
+      } else {
+        // info 空产出可观测（对齐 Async 空抽取推进基线语义）：区分模型认为无可记忆与解析失败
+        aiLogger.info(
+          `[ide-agent] 记忆抽取空产出: notes=0, forget=0, 响应 ${result.text.length} 字符, 来源 ${params.sourceMessages.length} 条`,
         );
       }
     } catch (err) {
@@ -8113,11 +8098,12 @@ export async function runIdeChatTurn(
       // info 抽取源：自基线（extractedAt）切片后的最近消息（≤12 条 / 16000 字符），
       // info 并入本轮 assistant 产出（对齐 Async：thread 数据源含本轮回复）——
       // info 旧实现全局取最后 12 条：两轮抽取间新增 >12 条时窗口外永久漏抽、已抽取旧消息反复重抽
+      // info 结构化 assistant 消息在置核内展开为可读轨迹：序列化 JSON 噪声会挤占预算并让模型无从提取
       const memoryBaseline = Math.max(
         0,
         Math.min(options.memoryExtractedAt ?? 0, history.length),
       );
-      const sourceMessages = collectBaselineMessages([
+      const sourceMessages = collectBaselineMemoryMessages([
         ...history
           .slice(memoryBaseline)
           .filter(
@@ -8170,12 +8156,19 @@ export async function runIdeChatTurn(
           threadId,
           config: resolution.config,
           // info 源窗口对齐 Async（最后 12 条消息）：全量头部截断在长会话丢最新对话；
-          // info 并入本轮 assistant 产出（Async 数据源含本轮回复）
+          // info 并入本轮 assistant 产出（Async 数据源含本轮回复）；
+          // info 结构化 assistant 消息先展开为可读轨迹（对齐记忆抽取源修复，防 JSON 噪声污染抽取输入）
           conversationText: [
             ...history.slice(-SKILL_EXTRACTION_SOURCE_MESSAGES),
             { role: 'assistant', content: textAcc.text },
           ]
-            .map((h) => `### ${h.role}\n${h.content}`)
+            .map((h) =>
+              `### ${h.role}\n${
+                h.role === 'assistant'
+                  ? flattenStructuredAssistantText(h.content ?? '')
+                  : h.content ?? ''
+              }`,
+            )
             .join('\n\n'),
           toolCallsSinceBaseline: since,
           skillExtraction: skillExtractionSettings,

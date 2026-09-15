@@ -302,3 +302,57 @@ export function createStructuredTurnBuilder(): StructuredTurnBuilder {
     },
   };
 }
+
+/** 工具调用结果展开时的单条裁剪长度（结果多为文件内容/命令输出，保留摘要即可） */
+const READABLE_TOOL_RESULT_CLIP_CHARS = 400;
+
+/** 工具调用参数展开时的裁剪长度 */
+const READABLE_TOOL_ARGS_CLIP_CHARS = 200;
+
+/**
+ * 结构化 assistant 消息展开为可读轨迹文本（协议的可读视图）：
+ * text 原文保留；tool 展开为单行摘要（参数/成败/结果裁剪）；
+ * 子代理嵌套轨迹（subDepth>0）为下游消费噪声直接跳过；
+ * 非结构化内容（旧文本消息）原样返回。
+ * 供记忆/技能抽取源、团队规划上下文、extractive 摘要兜底等
+ * 「把落库消息当纯文本消费」的组装点统一使用，防止序列化 JSON 噪声泄漏进 LLM 输入。
+ */
+export function flattenStructuredAssistantText(
+  raw: string,
+  toolResultClip = READABLE_TOOL_RESULT_CLIP_CHARS,
+): string {
+  const payload = parseAgentAssistantPayload(raw);
+  if (!payload) {
+    return raw;
+  }
+  const lines: string[] = [];
+  for (const part of payload.parts as AgentAssistantPart[]) {
+    if (part.type === 'text') {
+      const text = part.text.trim();
+      if (text) {
+        lines.push(text);
+      }
+      continue;
+    }
+    if (part.subDepth !== undefined && part.subDepth > 0) {
+      continue;
+    }
+    let argsText: string;
+    try {
+      argsText = JSON.stringify(part.args ?? {});
+    } catch {
+      argsText = '{}';
+    }
+    if (argsText.length > READABLE_TOOL_ARGS_CLIP_CHARS) {
+      argsText = `${argsText.slice(0, READABLE_TOOL_ARGS_CLIP_CHARS)}…`;
+    }
+    const result =
+      part.result.length > toolResultClip
+        ? `${part.result.slice(0, toolResultClip)}…（已截断）`
+        : part.result;
+    lines.push(
+      `[工具调用 ${part.name}] 参数: ${argsText}; ${part.success ? '成功' : '失败'}; 结果: ${result}`,
+    );
+  }
+  return lines.join('\n');
+}

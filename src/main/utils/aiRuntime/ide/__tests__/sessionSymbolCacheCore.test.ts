@@ -1,4 +1,5 @@
 import { extractSearchSnippet, searchSessionHistory } from '../chat/sessionSearchCore';
+import { stringifyAgentAssistantPayload } from '../chat/structuredAssistantCore';
 import {
   createSymbolIndexStore,
   extractSymbolsFromContent,
@@ -35,6 +36,28 @@ describe('sessionSearchCore 会话历史搜索', () => {
   it('空关键词与超限 limit 返回空', () => {
     expect(searchSessionHistory(threads, messages, '  ', 20)).toEqual([]);
     expect(searchSessionHistory(threads, messages, 'token', 2).length).toBe(2);
+  });
+
+  it('结构化 assistant 消息展开后再搜索：JSON 字段名不误命中、正文可命中', () => {
+    // JSON 噪声消息：原文含 "_asyncAssistant" 字段名，正文是可读结论
+    const structured = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'text', text: '构建流程结论：先 build 再打包' }],
+    });
+    const messages2 = {
+      t1: [
+        { id: 'm1', role: 'assistant', content: structured },
+        { id: 'm2', role: 'assistant', content: structured },
+      ],
+    };
+    // 展开：正文关键词可命中，snippet 展示可读文本而非 JSON
+    const hits = searchSessionHistory([threads[0]!], messages2, '构建流程', 20);
+    expect(hits.length).toBe(2);
+    expect(hits[0]!.snippet).toContain('构建流程结论');
+    expect(hits[0]!.snippet).not.toContain('_asyncAssistant');
+    // JSON 字段名不再是搜索命中源
+    expect(searchSessionHistory([threads[0]!], messages2, 'asyncassistant', 20)).toEqual([]);
   });
 
   it('snippet 超长截断并保留命中上下文', () => {

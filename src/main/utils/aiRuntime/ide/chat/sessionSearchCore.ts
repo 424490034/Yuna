@@ -5,6 +5,8 @@
  * 采用内存扫描实现（免 SQLite FTS 迁移；后端未来迁库时仅此文件需换实现）。
  */
 
+import { flattenStructuredAssistantText } from './structuredAssistantCore';
+
 /** 单条历史搜索命中 */
 export type SessionSearchHit = {
   /** 线程 id */
@@ -91,10 +93,15 @@ export function searchSessionHistory(
       if (m.role !== 'user' && m.role !== 'assistant') {
         continue;
       }
-      if (!m.content || !m.content.toLowerCase().includes(q)) {
+      // info 结构化 assistant 消息先展开为可读轨迹：防止命中 JSON 字段名、片段展示序列化原文
+      const searchable =
+        m.role === 'assistant'
+          ? flattenStructuredAssistantText(m.content ?? '')
+          : m.content ?? '';
+      if (!searchable || !searchable.toLowerCase().includes(q)) {
         continue;
       }
-      const snippet = extractSearchSnippet(m.content, q);
+      const snippet = extractSearchSnippet(searchable, q);
       if (snippet === null) {
         continue;
       }
