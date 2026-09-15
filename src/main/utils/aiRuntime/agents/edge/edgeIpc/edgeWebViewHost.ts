@@ -1522,6 +1522,11 @@ export function getEdgeViewWebContentsId(tabId: string): number | undefined {
 const CAPTURE_RETRY_MAX = 5;
 const CAPTURE_RETRY_DELAY_MS = 16;
 
+// info 快照推送通道：隐藏前截图完成后主动推给宿主渲染层，
+// info 事件驱动刷新铺底（替代渲染层固定延迟轮询，消除纯色窗口期）
+const PLACEHOLDER_SCREENSHOT_UPDATED_CHANNEL =
+  'edge:placeholder-screenshot-updated';
+
 async function capturePlaceholderScreenshot(tabId: string): Promise<void> {
   const entry = hostEntries.get(tabId);
   const wc = entry?.view.webContents;
@@ -1547,6 +1552,18 @@ async function capturePlaceholderScreenshot(tabId: string): Promise<void> {
       entry.lastScreenshot = `data:image/png;base64,${image
         .toPNG()
         .toString('base64')}`;
+      // info 截图留档即推送渲染层（浮层遮挡链路依赖此事件即时铺底）
+      const hostWin = entry.currentWindow;
+      if (
+        hostWin &&
+        !hostWin.isDestroyed() &&
+        !hostWin.webContents.isDestroyed()
+      ) {
+        hostWin.webContents.send(PLACEHOLDER_SCREENSHOT_UPDATED_CHANNEL, {
+          tabId,
+          dataUrl: entry.lastScreenshot,
+        });
+      }
       return;
     } catch (error) {
       // info 仅合成器未就绪类错误重试，其余立即放弃

@@ -70,6 +70,11 @@ const isExcludedFromHitTest = (element: Element): boolean => {
   );
 };
 
+// info 遮挡消失去抖时长（ms）：退场动画/React 重渲染会瞬时移除再重建浮层节点，
+// info 若立即通知恢复会触发"隐藏→恢复→再隐藏"的截图风暴与视觉抖动，
+// info 恢复通知延迟确认（遮挡出现仍立即通知，保证浮层尽快可见）
+const OBSCURED_FALSE_DEBOUNCE_MS = 50;
+
 export class OverlayDetector {
   // info 目标容器（浏览器视图占位元素）
   private container: HTMLElement | null = null;
@@ -90,6 +95,8 @@ export class OverlayDetector {
   private destroyed = false;
   // info 上次通知结果（去重，仅状态变化时通知）
   private lastObscured = false;
+  // info 遮挡消失去抖定时器（挂起期间的恢复通知被延迟确认）
+  private falseDebounceTimer: number | null = null;
   // info 最近一次遮挡判定细节（诊断用）
   private lastHits: OverlayHit[] = [];
 
@@ -116,6 +123,11 @@ export class OverlayDetector {
   /** 解绑容器并停止监听 */
   detach(): void {
     this.stopObservers();
+    // info 清理挂起的恢复确认（detach 后状态归零，防过期回调触发）
+    if (this.falseDebounceTimer !== null) {
+      window.clearTimeout(this.falseDebounceTimer);
+      this.falseDebounceTimer = null;
+    }
     this.container = null;
     this.trackedOverlays.clear();
     this.lastHits = [];
@@ -252,12 +264,47 @@ export class OverlayDetector {
     this.lastHits = hits;
 
     // info 4. 状态变化才通知（避免重复触发截图/显隐抖动）
-    const obscured = hits.length > 0;
-    if (obscured !== this.lastObscured) {
-      this.lastObscured = obscured;
-      for (const listener of this.listeners) {
-        listener(obscured);
+    this.notifyIfChanged(hits.length > 0);
+  }
+
+  /** 通知遮挡状态变化（true 立即 / false 去抖确认，防退场动画引发的抖动） */
+  private notifyIfChanged(obscured: boolean): void {
+    if (obscured) {
+      // info 遮挡出现：取消挂起的恢复确认并立即通知（浮层尽快可见）
+      if (this.falseDebounceTimer !== null) {
+        window.clearTimeout(this.falseDebounceTimer);
+        this.falseDebounceTimer = null;
       }
+      if (this.lastObscured) {
+        return;
+      }
+      this.lastObscured = true;
+      this.emitChanged();
+      return;
+    }
+    // info 遮挡消失：仅当上次通知为 true 时才需要恢复
+    if (!this.lastObscured) {
+      return;
+    }
+    // info 已有挂起的恢复确认（等待稳定），不重复起定时器
+    if (this.falseDebounceTimer !== null) {
+      return;
+    }
+    this.falseDebounceTimer = window.setTimeout(() => {
+      this.falseDebounceTimer = null;
+      // info 挂起期间可能已 detach/destroy 或重新出现遮挡，二次确认
+      if (this.destroyed || !this.lastObscured) {
+        return;
+      }
+      this.lastObscured = false;
+      this.emitChanged();
+    }, OBSCURED_FALSE_DEBOUNCE_MS);
+  }
+
+  /** 向全部监听器广播当前遮挡状态 */
+  private emitChanged(): void {
+    for (const listener of this.listeners) {
+      listener(this.lastObscured);
     }
   }
 
