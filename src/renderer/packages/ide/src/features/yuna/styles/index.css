@@ -767,6 +767,12 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	flex-shrink: 0;
 }
 
+/* info Yuna 窗口统一 frame:false 且未启用 titleBarOverlay（右上角无原生控制按钮），
+   win32 不沿用 180px WCO 预留：布局切换/设置按钮回归 14px 安全边距（浏览器窗口表面不受影响） */
+:root[data-platform='win32'] .ref-menubar {
+	padding-right: 14px;
+}
+
 .ref-menubar--agent {
 	grid-template-columns: 1fr auto;
 }

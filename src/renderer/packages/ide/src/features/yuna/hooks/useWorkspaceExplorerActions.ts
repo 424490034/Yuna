@@ -172,6 +172,8 @@ export function useWorkspaceExplorerActions(
 				}
 			},
 			addToChat: (rel) => {
+				// info 文件段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局直接进
+				// 右侧模型对话（editor-rail 渲染同一 composer，hero/bottom ref 双槽位可用）
 				setComposerSegments((prev) => {
 					const next = [...prev];
 					const last = next[next.length - 1];
@@ -182,7 +184,6 @@ export function useWorkspaceExplorerActions(
 					next.push({ id: newSegmentId(), kind: 'text', text: '' });
 					return next;
 				});
-				setLayoutMode('agent');
 				queueMicrotask(() => {
 					if (composerRichBottomRef.current) {
 						composerRichBottomRef.current.focus();
@@ -215,7 +216,7 @@ export function useWorkspaceExplorerActions(
 				]);
 				setInlineResendSegments([]);
 				setResendFromUserIndex(null);
-				setLayoutMode('agent');
+				// info 不切布局：新线程在当前布局激活（editor 布局右侧对话标签栏同步新线程）
 				queueMicrotask(() => {
 					if (composerRichBottomRef.current) {
 						composerRichBottomRef.current.focus();
