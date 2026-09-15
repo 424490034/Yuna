@@ -5,11 +5,13 @@ import {
 	resolvePlanQuestion,
 	resolveToolApproval,
 	resolveUserInput,
+	setPendingGateObserverForThread,
 	waitMistakeLimit,
 	waitPlanQuestion,
 	waitToolApproval,
 	waitUserInput,
 } from '../agentInteractionCore';
+import type { PendingGateEvent } from '../gateResumeCore';
 
 /** 构造已中止的 AbortSignal */
 function abortedSignal(): AbortSignal {
@@ -160,5 +162,145 @@ describe('user_input / plan_question / mistake_limit pending snapshot', () => {
 		}
 		expect(listPendingInteractionsForThread('t7')).toHaveLength(0);
 		return expect(p1).resolves.toEqual({ action: 'continue' });
+	});
+});
+
+/** 门观察者注入：挂起/移除事件回调（SP-1 持久化联动数据源） */
+describe('pending gate observer events', () => {
+	/** 收集事件的观察者句柄 */
+	function collector(threadId: string) {
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread(threadId, (evt) => events.push(evt));
+		return events;
+	}
+
+	it('tool_approval 挂起收 add、resolve 收 remove（含 agentId 与请求载荷）', () => {
+		const events = collector('ot1');
+		const promise = waitToolApproval({
+			threadId: 'ot1',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+			command: 'pnpm test',
+			agentId: 'agent-x',
+		});
+		expect(events).toHaveLength(1);
+		expect(events[0]).toMatchObject({
+			action: 'add',
+			kind: 'tool_approval',
+			threadId: 'ot1',
+			agentId: 'agent-x',
+			request: { toolName: 'run_command', command: 'pnpm test' },
+		});
+		const id = (events[0] as { id: string }).id;
+		resolveToolApproval(id, true);
+		expect(events).toHaveLength(2);
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'tool_approval', id, threadId: 'ot1' });
+		return expect(promise).resolves.toBe(true);
+	});
+
+	it('user_input 挂起收 add、resolveUserInput 收 remove', () => {
+		const events = collector('ot2');
+		const promise = waitUserInput({
+			threadId: 'ot2',
+			signal: new AbortController().signal,
+			emit: () => {},
+			questions: [
+				{ id: 'q1', header: 'H', question: '选一个', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
+			],
+		});
+		expect(events).toHaveLength(1);
+		expect(events[0]).toMatchObject({ action: 'add', kind: 'user_input', threadId: 'ot2' });
+		const id = (events[0] as { id: string }).id;
+		resolveUserInput(id, { q1: 'A' });
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'user_input', id });
+		return expect(promise).resolves.toBe(JSON.stringify({ answers: { q1: 'A' } }, null, 2));
+	});
+
+	it('plan_question 挂起收 add、resolvePlanQuestion 收 remove', () => {
+		const events = collector('ot3');
+		const promise = waitPlanQuestion({
+			threadId: 'ot3',
+			signal: new AbortController().signal,
+			emit: () => {},
+			question: { text: '继续吗', options: [{ id: 'y', label: '是' }, { id: 'n', label: '否' }] },
+		});
+		expect(events).toHaveLength(1);
+		expect(events[0]).toMatchObject({ action: 'add', kind: 'plan_question', threadId: 'ot3' });
+		const id = (events[0] as { id: string }).id;
+		resolvePlanQuestion(id, '是', false);
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'plan_question', id });
+		return expect(promise).resolves.toEqual({ answerText: '是', skipped: false });
+	});
+
+	it('mistake_limit 挂起收 add、resolveMistakeLimit 收 remove', () => {
+		const events = collector('ot4');
+		const promise = waitMistakeLimit({
+			threadId: 'ot4',
+			signal: new AbortController().signal,
+			emit: () => {},
+			consecutiveFailures: 3,
+			threshold: 3,
+		});
+		expect(events).toHaveLength(1);
+		expect(events[0]).toMatchObject({ action: 'add', kind: 'mistake_limit', threadId: 'ot4' });
+		const id = (events[0] as { id: string }).id;
+		resolveMistakeLimit(id, 'stop', '');
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'mistake_limit', id });
+		return expect(promise).resolves.toEqual({ action: 'stop' });
+	});
+
+	it('abortInteractionWaitersForThread 对全部挂起门发 remove', () => {
+		const events = collector('ot5');
+		waitToolApproval({
+			threadId: 'ot5',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		waitPlanQuestion({
+			threadId: 'ot5',
+			signal: new AbortController().signal,
+			emit: () => {},
+			question: { text: 'q', options: [{ id: 'y', label: '是' }, { id: 'n', label: '否' }] },
+		});
+		expect(events).toHaveLength(2);
+		abortInteractionWaitersForThread('ot5');
+		expect(events).toHaveLength(4);
+		expect(events.filter((e) => e.action === 'remove')).toHaveLength(2);
+	});
+
+	it('signal abort 后发 remove（onAbort 路径）', () => {
+		const events = collector('ot6');
+		const controller = new AbortController();
+		waitToolApproval({
+			threadId: 'ot6',
+			signal: controller.signal,
+			emit: () => {},
+			toolName: 'write_file',
+		});
+		expect(events).toHaveLength(1);
+		controller.abort();
+		expect(events).toHaveLength(2);
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'tool_approval' });
+	});
+
+	it('未注册线程的门不触发观察者；注销后停止接收', () => {
+		const events = collector('ot7');
+		waitToolApproval({
+			threadId: 'other-thread',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		expect(events).toHaveLength(0);
+		setPendingGateObserverForThread('ot7', null);
+		waitToolApproval({
+			threadId: 'ot7',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		expect(events).toHaveLength(0);
 	});
 });

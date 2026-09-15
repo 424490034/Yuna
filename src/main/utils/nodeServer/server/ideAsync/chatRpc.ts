@@ -75,6 +75,15 @@ import {
   resolveToolApproval,
   resolveUserInput,
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
+// info 交互门持久化纯核（快照归一化/对账/合并两源；SP-1 断点续跑数据源）
+import {
+  findPendingGateRecordById,
+  mergePendingInteractionSources,
+  normalizePendingInteractionsMap,
+  reconcilePendingInteractions,
+  refreshPendingGateRecords,
+  type PendingGateRecord,
+} from '../../../aiRuntime/ide/chat/gateResumeCore';
 import {
   acceptFileHunkInWorkspace,
   applyChunkToWorkspace,
@@ -91,7 +100,12 @@ import { settingsStore } from './settingsRpc';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
-import { generateIdeThreadTitle } from '../../../aiRuntime/ide/chat/ideChatService';
+// info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
+import {
+  generateIdeThreadTitle,
+  resumeIdeTurnFromGate,
+  setPendingGateSink,
+} from '../../../aiRuntime/ide/chat/ideChatService';
 // info 结构化助手消息解析（工具计数与空判定）
 import {
   parseAgentAssistantPayload,
@@ -107,6 +121,8 @@ import {
   pruneSummaryCache,
   summarizeThreadForSidebarWithMeta,
 } from './threadListSummary';
+// info 恢复态门响应组装（respond 载荷 → 续跑响应；SP-1）
+import { buildGateResumeResponse } from '../../../aiRuntime/ide/chat/gateResumeCore';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -261,6 +277,8 @@ interface IdeChatSnapshot {
   skillToolState: Record<string, { completed: number; baseline: number }>;
   /** 子 agent 任务表持久化（threadId → 任务列表；registry 快照，重启恢复回放用） */
   subAgentTasks: Record<string, unknown>;
+  /** 每线程挂起交互门记录（threadId → 门记录列表；SP-1 重启续跑数据源） */
+  pendingInteractions: Record<string, PendingGateRecord[]>;
 }
 
 /** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
@@ -291,6 +309,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   discoveredTools: {},
   skillToolState: {},
   subAgentTasks: {},
+  pendingInteractions: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -328,7 +347,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
     | Partial<IdeChatSnapshot>
     | undefined;
-  return {
+  const snapshot: IdeChatSnapshot = {
     threads: Array.isArray(raw?.threads) ? raw.threads : EMPTY_SNAPSHOT().threads,
     messages: normalizeMessageMap(raw?.messages),
     currentId: raw?.currentId ?? null,
@@ -347,7 +366,16 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.subAgentTasks && typeof raw.subAgentTasks === 'object'
         ? raw.subAgentTasks
         : EMPTY_SNAPSHOT().subAgentTasks,
+    pendingInteractions: normalizePendingInteractionsMap(raw?.pendingInteractions),
   };
+  // info 启动对账：孤儿线程键删除 + 无活 waiter 的门标记恢复态（SP-1 重启恢复）
+  reconcilePendingInteractions(
+    snapshot,
+    (threadId) => snapshot.threads.some((t) => t.id === threadId),
+    (threadId) =>
+      new Set(listPendingInteractionsForThread(threadId).map((item) => item.id)),
+  );
+  return snapshot;
 }
 
 /** 消息表形状归一化（对齐 Async normalizeLoadedThread 思路）：非数组脏数据条目剔除防下游 TypeError */
@@ -383,6 +411,123 @@ function writeSnapshot(snapshot: IdeChatSnapshot): void {
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */
 export function flushIdeChatStore(): void {
   chatSnapshotPersist.flush();
+}
+
+/** 门记录写入快照并强制落盘（挂起时追加；线程无列表则建键） */
+function addPendingGateRecord(record: PendingGateRecord): void {
+  const snapshot = readSnapshot();
+  const list = snapshot.pendingInteractions[record.threadId];
+  if (list) {
+    list.push(record);
+  } else {
+    snapshot.pendingInteractions[record.threadId] = [record];
+  }
+  writeSnapshot(snapshot);
+  // info 门挂起必须即时落盘（防抖窗口内崩溃会丢续跑数据）
+  chatSnapshotPersist.flush();
+}
+
+/** 门记录从快照移除并强制落盘（解除/消费时；空列表删键防残留） */
+function removePendingGateRecord(threadId: string, id: string): void {
+  const snapshot = readSnapshot();
+  const list = snapshot.pendingInteractions[threadId];
+  if (!list) {
+    return;
+  }
+  const next = list.filter((r) => r.id !== id);
+  // info 空列表删键防残留（对账时同样以无键为干净态）
+  if (next.length > 0) {
+    snapshot.pendingInteractions[threadId] = next;
+  } else {
+    delete snapshot.pendingInteractions[threadId];
+  }
+  writeSnapshot(snapshot);
+  chatSnapshotPersist.flush();
+}
+
+/**
+ * 竞态补偿刷新落盘（SP-1）：
+ * SDK 先启动工具 execute 再等消费端处理 tool-call，门可能先于 pushTool 挂起导致快照缺工具块；
+ * 消费端 pushTool 落定后以最新轮次序列化覆写该线程活门记录（无挂起门/无差异时早退不落盘）
+ */
+function refreshThreadPendingGateRecords(threadId: string, partialTurn: string): void {
+  const snapshot = readSnapshot();
+  const list = snapshot.pendingInteractions[threadId];
+  if (!list || list.length === 0) {
+    return;
+  }
+  const next = refreshPendingGateRecords(list, partialTurn);
+  if (!next) {
+    return;
+  }
+  snapshot.pendingInteractions[threadId] = next;
+  writeSnapshot(snapshot);
+  // info 门快照补齐必须即时落盘（此窗口内崩溃会导致续跑缺工具块降级）
+  chatSnapshotPersist.flush();
+}
+
+// info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
+setPendingGateSink({
+  add: addPendingGateRecord,
+  remove: removePendingGateRecord,
+  refresh: refreshThreadPendingGateRecords,
+});
+
+/**
+ * 恢复态门续跑分流（SP-1 两段式续跑）：
+ * 活 waiter 未命中时按 id 全表查快照恢复态门记录，命中即组装响应并触发续跑（异步不阻塞 RPC 返回）；
+ * 未命中维持 not-pending 错误（二次响应幂等 no-op，不重复执行）
+ */
+function respondRestoredGate(
+  kind: PendingGateRecord['kind'],
+  id: string,
+  payload: Record<string, unknown>,
+  missError: string,
+): { ok: boolean; error?: string } {
+  // info 组装响应先于 remove：非法载荷直接拒绝，记录保留（防先删后败丢门）
+  const response = buildGateResumeResponse(kind, payload);
+  if (!response) {
+    return { ok: false, error: 'invalid-recovery-payload' };
+  }
+  const snapshot = readSnapshot();
+  // info id 全局唯一：纯函数按 id+kind 全表定位恢复态记录（活 waiter 未命中才会走到此路径）
+  const hit = findPendingGateRecordById(snapshot, kind, id);
+  if (!hit) {
+    return { ok: false, error: missError };
+  }
+  const found = hit.record;
+  const foundThreadId = hit.threadId;
+  // info 幂等 remove 先行：防续跑窗口内二次响应重复执行（降级重挂经 sink.add 补偿）
+  removePendingGateRecord(foundThreadId, id);
+  void resumeIdeTurnFromGate({
+    // info 门挂起时刻的发起窗口 id（缺失时事件推送静默丢弃，不影响续跑落库）
+    yunaWinId: found.turnMeta.yunaWinId ?? '',
+    threadId: foundThreadId,
+    record: found,
+    response,
+    // info 线程存活判定在续跑入口评估：查删与执行间窗口的线程删除放弃工具副作用
+    isKnownThread: (tid) => readSnapshot().threads.some((t) => t.id === tid),
+    persistResumedTurn: (structuredContent, _flattenedText) => {
+      // info 续跑轮次落库（结构化助手消息追加；不触发自动命名/记忆抽取）
+      const next = readSnapshot();
+      const target = next.threads.find((t) => t.id === foundThreadId);
+      if (!target) {
+        return;
+      }
+      const assistantMessages = next.messages[foundThreadId] ?? [];
+      assistantMessages.push({
+        id: createIdeChatMessageId('assistant'),
+        role: 'assistant',
+        content: structuredContent,
+      });
+      next.messages[foundThreadId] = assistantMessages;
+      target.updatedAt = Date.now();
+      target.previewCount = assistantMessages.length;
+      target.hasUserMessages = true;
+      writeSnapshot(next);
+    },
+  });
+  return { ok: true };
 }
 
 /** 清空会话存储（重置 IDE 数据目录用：中止运行轮/交互门后删除持久化键） */
@@ -1790,6 +1935,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.agentSessions[threadId];
       // info 联动清理记忆抽取节奏基线
       delete snapshot.memoryState[threadId];
+      // info 联动清理挂起交互门记录（线程已删，残留门会在启动对账时复活为孤儿）
+      delete snapshot.pendingInteractions[threadId];
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
@@ -2050,14 +2197,21 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return { ok: resolved, ...(resolved ? {} : { error: 'proposal-not-pending' }) };
     }
     // info 挂起交互门查询（跨线程切换/窗口重载恢复审批卡的数据源；resolve/中止后自动移除）
+    // info SP-1：合并活 waiter 与快照恢复态门（interrupted 标注），渲染层据此区分可操作门与恢复门
     case 'chat:pendingInteractions': {
       const threadId = asString(argAt(args, 0));
       if (!threadId) {
         return { ok: false, error: 'invalid-thread-id' };
       }
-      return { ok: true, items: listPendingInteractionsForThread(threadId) };
+      return {
+        ok: true,
+        items: mergePendingInteractionSources(
+          listPendingInteractionsForThread(threadId),
+          readSnapshot().pendingInteractions[threadId] ?? [],
+        ),
+      };
     }
-    // info 工具审批响应（解锁 agentInteractionCore 挂起的审批等待）
+    // info 工具审批响应（解锁 agentInteractionCore 挂起的审批等待；未命中走快照恢复态门续跑）
     case 'agent:toolApprovalRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const approvalId = asString(payload.approvalId);
@@ -2065,9 +2219,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-approval-id' };
       }
       const resolved = resolveToolApproval(approvalId, payload.approved === true);
-      return { ok: resolved, ...(resolved ? {} : { error: 'approval-not-pending' }) };
+      if (resolved) {
+        return { ok: true };
+      }
+      return respondRestoredGate('tool_approval', approvalId, payload, 'approval-not-pending');
     }
-    // info 用户输入响应（解锁 request_user_input 工具挂起）
+    // info 用户输入响应（解锁 request_user_input 工具挂起；未命中走快照恢复态门续跑）
     case 'agent:userInputRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const requestId = asString(payload.requestId);
@@ -2075,9 +2232,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-request-id' };
       }
       const resolved = resolveUserInput(requestId, payload.answers);
-      return { ok: resolved, ...(resolved ? {} : { error: 'request-not-pending' }) };
+      if (resolved) {
+        return { ok: true };
+      }
+      return respondRestoredGate('user_input', requestId, payload, 'request-not-pending');
     }
-    // info 计划提问响应（解锁计划模式提问等待）
+    // info 计划提问响应（解锁计划模式提问等待；未命中走快照恢复态门续跑）
     case 'plan:toolQuestionRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const requestId = asString(payload.requestId);
@@ -2089,9 +2249,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         asString(payload.answerText),
         payload.skipped === true,
       );
-      return { ok: resolved, ...(resolved ? {} : { error: 'request-not-pending' }) };
+      if (resolved) {
+        return { ok: true };
+      }
+      return respondRestoredGate('plan_question', requestId, payload, 'request-not-pending');
     }
-    // info 错误上限恢复响应（解锁连续失败门等待）
+    // info 错误上限恢复响应（解锁连续失败门等待；未命中走快照恢复态门续跑）
     case 'agent:mistakeLimitRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const recoveryId = asString(payload.recoveryId);
@@ -2101,12 +2264,21 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       // info hint 截断防直灌：hint 会作为用户补充说明进入模型历史，超长文本无意义且挤占预算
       const rawHint = asString(payload.hint);
+      const hint = rawHint ? rawHint.slice(0, 2000) : rawHint;
       const resolved = resolveMistakeLimit(
         recoveryId,
         action as 'continue' | 'stop' | 'hint',
-        rawHint ? rawHint.slice(0, 2000) : rawHint,
+        hint,
       );
-      return { ok: resolved, ...(resolved ? {} : { error: 'recovery-not-pending' }) };
+      if (resolved) {
+        return { ok: true };
+      }
+      return respondRestoredGate(
+        'mistake_limit',
+        recoveryId,
+        { ...payload, hint },
+        'recovery-not-pending',
+      );
     }
     // info 内置团队专家目录
     case 'team:getBuiltinCatalog': {

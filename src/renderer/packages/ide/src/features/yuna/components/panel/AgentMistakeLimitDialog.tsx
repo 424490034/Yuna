@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useI18n } from '../../i18n/I18nContext';
 
 export type MistakeLimitPayload = {
 	recoveryId: string;
 	consecutiveFailures: number;
 	threshold: number;
+	/** true=恢复态门（重启后无活 waiter，可两段式续跑） */
+	interrupted?: boolean;
+	/** 存在=降级灰态（快照损坏/上下文缺失，禁用操作按钮并提示原因） */
+	interruptedReason?: string;
 };
 
 type Props = {
@@ -37,6 +42,9 @@ export function AgentMistakeLimitDialog({
 	hintPlaceholder,
 }: Props) {
 	const [hint, setHint] = useState('');
+	const { t } = useI18n();
+	// info 降级灰态（快照损坏/上下文缺失）：禁用全部操作按钮并展示原因提示
+	const degraded = !!payload?.interruptedReason;
 
 	if (!open || !payload) {
 		return null;
@@ -55,6 +63,11 @@ export function AgentMistakeLimitDialog({
 					{title}
 				</h2>
 				<p className="ref-mistake-limit-body">{body}</p>
+				{degraded ? (
+					<p className="ref-mistake-limit-notice">
+						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
+					</p>
+				) : null}
 				<label className="ref-mistake-limit-hint-label" htmlFor="ref-mistake-limit-ta">
 					{hintFieldLabel}
 				</label>
@@ -64,19 +77,30 @@ export function AgentMistakeLimitDialog({
 					rows={3}
 					value={hint}
 					placeholder={hintPlaceholder}
+					disabled={degraded}
 					onChange={(e) => setHint(e.target.value)}
 				/>
 				<div className="ref-tool-approval-actions ref-mistake-limit-actions">
-					<button type="button" className="ref-tool-approval-btn ref-tool-approval-btn--deny" onClick={onStop}>
+					<button
+						type="button"
+						className="ref-tool-approval-btn ref-tool-approval-btn--deny"
+						disabled={degraded}
+						onClick={onStop}
+					>
 						{stopLabel}
 					</button>
-					<button type="button" className="ref-tool-approval-btn ref-tool-approval-btn--allow" onClick={onContinue}>
+					<button
+						type="button"
+						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
+						disabled={degraded}
+						onClick={onContinue}
+					>
 						{continueLabel}
 					</button>
 					<button
 						type="button"
 						className="ref-tool-approval-btn ref-mistake-limit-btn-hint"
-						disabled={!hint.trim()}
+						disabled={degraded || !hint.trim()}
 						onClick={() => {
 							const t = hint.trim();
 							if (!t) return;

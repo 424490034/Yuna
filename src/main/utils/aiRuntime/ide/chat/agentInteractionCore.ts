@@ -4,6 +4,9 @@
  * 四类门：工具审批（Bash/Write）/ 用户输入 / 计划提问 / 连续失败上限
  */
 
+// info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
+import type { PendingGateEvent } from './gateResumeCore';
+
 /** 工具审批请求载荷（ 渲染层 ChatStreamPayload.tool_approval_request 对齐） */
 export type InteractionApprovalRequest = {
 	approvalId: string;
@@ -86,6 +89,26 @@ const userInputWaiters = new Map<string, UserInputEntry>();
 const planQuestionWaiters = new Map<string, PlanQuestionEntry>();
 const mistakeLimitWaiters = new Map<string, MistakeLimitEntry>();
 
+/** 线程级门观察者注册表（并发轮各注册各的，互不覆盖） */
+const gateObservers = new Map<string, (evt: PendingGateEvent) => void>();
+
+/** 注册/注销指定线程的门观察者（cb 为 null 时注销） */
+export function setPendingGateObserverForThread(
+	threadId: string,
+	cb: ((evt: PendingGateEvent) => void) | null,
+): void {
+	if (cb) {
+		gateObservers.set(threadId, cb);
+	} else {
+		gateObservers.delete(threadId);
+	}
+}
+
+/** 向指定线程观察者发射门事件（未注册时静默） */
+function notifyGate(evt: PendingGateEvent): void {
+	gateObservers.get(evt.threadId)?.(evt);
+}
+
 /** 挂起交互门快照（渲染层跨线程切换/窗口重载恢复审批卡的数据源） */
 export type PendingInteractionSnapshot =
 	| {
@@ -148,24 +171,28 @@ export function abortInteractionWaitersForThread(threadId: string): void {
 	for (const [id, entry] of [...approvalWaiters]) {
 		if (entry.threadId === threadId) {
 			approvalWaiters.delete(id);
+			notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId });
 			entry.fn(false);
 		}
 	}
 	for (const [id, entry] of [...userInputWaiters]) {
 		if (entry.threadId === threadId) {
 			userInputWaiters.delete(id);
+			notifyGate({ action: 'remove', kind: 'user_input', id, threadId });
 			entry.fn({ answers: { _status: 'aborted' } });
 		}
 	}
 	for (const [id, entry] of [...planQuestionWaiters]) {
 		if (entry.threadId === threadId) {
 			planQuestionWaiters.delete(id);
+			notifyGate({ action: 'remove', kind: 'plan_question', id, threadId });
 			entry.fn({ answerText: '', skipped: true });
 		}
 	}
 	for (const [id, entry] of [...mistakeLimitWaiters]) {
 		if (entry.threadId === threadId) {
 			mistakeLimitWaiters.delete(id);
+			notifyGate({ action: 'remove', kind: 'mistake_limit', id, threadId });
 			entry.fn({ action: 'stop', message: '已中止生成。' });
 		}
 	}
@@ -218,6 +245,7 @@ export function waitToolApproval(params: {
 				timeoutTimer = null;
 			}
 			approvalWaiters.delete(id);
+			notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId: params.threadId });
 			resolve(false);
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
@@ -231,6 +259,16 @@ export function waitToolApproval(params: {
 				approvalWaiters.delete(id);
 				resolve(approved);
 			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request,
+			...(params.agentId ? { agentId: params.agentId } : {}),
+		});
+		// info 挂起成功通知观察者（持久化联动数据源）
+		notifyGate({
+			action: 'add',
+			kind: 'tool_approval',
+			id,
 			threadId: params.threadId,
 			createdAt: Date.now(),
 			request,
@@ -256,6 +294,12 @@ export function resolveToolApproval(approvalId: string, approved: boolean): bool
 		return false;
 	}
 	approvalWaiters.delete(approvalId);
+	notifyGate({
+		action: 'remove',
+		kind: 'tool_approval',
+		id: approvalId,
+		threadId: entry.threadId,
+	});
 	entry.fn(approved);
 	return true;
 }
@@ -354,6 +398,7 @@ export function waitUserInput(params: {
 		params.emit(request);
 		const onAbort = () => {
 			userInputWaiters.delete(requestId);
+			notifyGate({ action: 'remove', kind: 'user_input', id: requestId, threadId: params.threadId });
 			finish({ answers: { _status: 'aborted' } });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
@@ -363,6 +408,15 @@ export function waitUserInput(params: {
 				userInputWaiters.delete(requestId);
 				finish(payload);
 			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request,
+		});
+		// info 挂起成功通知观察者（持久化联动数据源）
+		notifyGate({
+			action: 'add',
+			kind: 'user_input',
+			id: requestId,
 			threadId: params.threadId,
 			createdAt: Date.now(),
 			request,
@@ -397,6 +451,7 @@ export function resolveUserInput(
 		return false;
 	}
 	userInputWaiters.delete(requestId);
+	notifyGate({ action: 'remove', kind: 'user_input', id: requestId, threadId: entry.threadId });
 	entry.fn({ answers: normalizeAnswersMap(answers) });
 	return true;
 }
@@ -424,6 +479,7 @@ export function waitPlanQuestion(params: {
 		params.emit(payload);
 		const onAbort = () => {
 			planQuestionWaiters.delete(requestId);
+			notifyGate({ action: 'remove', kind: 'plan_question', id: requestId, threadId: params.threadId });
 			resolve({ answerText: '', skipped: true });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
@@ -433,6 +489,15 @@ export function waitPlanQuestion(params: {
 				planQuestionWaiters.delete(requestId);
 				resolve({ answerText: p.answerText, skipped: p.skipped === true });
 			},
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request: payload,
+		});
+		// info 挂起成功通知观察者（持久化联动数据源）
+		notifyGate({
+			action: 'add',
+			kind: 'plan_question',
+			id: requestId,
 			threadId: params.threadId,
 			createdAt: Date.now(),
 			request: payload,
@@ -452,6 +517,7 @@ export function resolvePlanQuestion(
 		return false;
 	}
 	planQuestionWaiters.delete(requestId);
+	notifyGate({ action: 'remove', kind: 'plan_question', id: requestId, threadId: entry.threadId });
 	entry.fn({ answerText, skipped });
 	return true;
 }
@@ -486,6 +552,7 @@ export function waitMistakeLimit(params: {
 		});
 		const onAbort = () => {
 			mistakeLimitWaiters.delete(recoveryId);
+			notifyGate({ action: 'remove', kind: 'mistake_limit', id: recoveryId, threadId: params.threadId });
 			resolve({ action: 'stop', message: '已中止生成。' });
 		};
 		params.signal.addEventListener('abort', onAbort, { once: true });
@@ -498,6 +565,19 @@ export function waitMistakeLimit(params: {
 			threadId: params.threadId,
 			createdAt: Date.now(),
 			payload: {
+				recoveryId,
+				consecutiveFailures: params.consecutiveFailures,
+				threshold: params.threshold,
+			},
+		});
+		// info 挂起成功通知观察者（持久化联动数据源）
+		notifyGate({
+			action: 'add',
+			kind: 'mistake_limit',
+			id: recoveryId,
+			threadId: params.threadId,
+			createdAt: Date.now(),
+			request: {
 				recoveryId,
 				consecutiveFailures: params.consecutiveFailures,
 				threshold: params.threshold,
@@ -518,6 +598,7 @@ export function resolveMistakeLimit(
 		return false;
 	}
 	mistakeLimitWaiters.delete(recoveryId);
+	notifyGate({ action: 'remove', kind: 'mistake_limit', id: recoveryId, threadId: entry.threadId });
 	entry.fn(
 		action === 'continue'
 			? { action: 'continue' }

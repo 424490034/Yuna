@@ -20,6 +20,7 @@ import {
   pushIdeChatEvent,
   buildIdeToolSet,
   buildTeamInteractionContext,
+  registerTeamGateObserver,
 } from '../chat/ideChatService';
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
@@ -223,6 +224,8 @@ interface TeamRuntimeContext {
   escalationReplanBudget: number;
   /** 评审重规划剩余预算（独立预算，不与审批修订轮次共享） */
   reviewReplanBudget: number;
+  /** 团队门持久化观察者注销函数（SP-1；会话终态调用） */
+  unregisterTeamGates?: () => void;
 }
 
 /** 团队会话存储（electron-store 单键） */
@@ -3223,6 +3226,14 @@ export function startTeamTurn(input: {
   runtimeSessions.set(input.threadId, ctx);
   persistRecord(record);
 
+  // info 团队门持久化观察者（SP-1）：lead 澄清/用户输入与子任务审批统一经 agentInteractionCore
+  // info 挂起，注册线程观察者写快照；团队轮不支持自动续跑，重启后按降级灰态展示
+  const unregisterTeamGates = registerTeamGateObserver(input.threadId, {
+    yunaWinId: input.yunaWinId,
+    ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+  });
+  ctx.unregisterTeamGates = unregisterTeamGates;
+
   void runTeamStateMachine(ctx).catch((err) => {
     if (ctx.controller.signal.aborted) {
       return;
@@ -3285,6 +3296,9 @@ export function cancelTeamSession(threadId: string, reason: string): void {
   }
   persistRecord(ctx.record);
   transitionPhase(ctx, 'cancelled');
+  // info 团队门观察者注销（SP-1）：会话终止后不再持久化门事件；
+  // info 正常交付路径未显式注销时由后续轮次观察者注册覆盖，无泄漏风险
+  ctx.unregisterTeamGates?.();
   // info 聊天流收尾（对齐 Async：任何退出路径必经 onDone/onError，聊天轮次一定有终态）：
   // info 取消/异常路径推送 assistant 终态消息（onFinish 负责落库与 done 事件），避免聊天轮次悬挂
   const cancelNotice = reason

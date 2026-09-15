@@ -9,9 +9,23 @@ jest.mock('electron-store', () => ({
   __esModule: true,
   default: class MockStore {
     get = (key: string): unknown => mockStoreData.get(key);
+
     set = (key: string, value: unknown): void => {
       mockStoreData.set(key, value);
     };
+
+    // info electron-store 全量读写 API：openclawControl 单例 import 期经 getAllSettings 访问
+    constructor() {
+      Object.defineProperty(this, 'store', {
+        get: () => Object.fromEntries(mockStoreData),
+        set: (value: Record<string, unknown>) => {
+          mockStoreData.clear();
+          for (const [k, v] of Object.entries(value)) {
+            mockStoreData.set(k, v);
+          }
+        },
+      });
+    }
   },
 }));
 

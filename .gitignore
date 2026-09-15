@@ -61,6 +61,9 @@ output.txt
 output-debug.txt
 output-debug-*.txt
 scripts/aihelper/*.txt
+# Pulse 脚本执行的临时日志与中间脚本
+.pulse-*.txt
+.pulse-*.sh
 
 # 构建缓存
 *.tsbuildinfo

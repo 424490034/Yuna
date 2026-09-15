@@ -2009,6 +2009,8 @@ function AppMainWorkspaceInner() {
 				createdAt: number;
 				request: { approvalId: string; toolName: string; command?: string; path?: string };
 				agentId?: string;
+				interrupted?: boolean;
+				interruptedReason?: string;
 		  }
 		| {
 				kind: 'user_input';
@@ -2016,6 +2018,8 @@ function AppMainWorkspaceInner() {
 				threadId: string;
 				createdAt: number;
 				request: import('../types/agentSessionTypes').AgentUserInputRequest;
+				interrupted?: boolean;
+				interruptedReason?: string;
 		  }
 		| {
 				kind: 'plan_question';
@@ -2023,6 +2027,8 @@ function AppMainWorkspaceInner() {
 				threadId: string;
 				createdAt: number;
 				request: { requestId: string; question: PlanQuestion };
+				interrupted?: boolean;
+				interruptedReason?: string;
 		  }
 		| {
 				kind: 'mistake_limit';
@@ -2030,6 +2036,8 @@ function AppMainWorkspaceInner() {
 				threadId: string;
 				createdAt: number;
 				request: { recoveryId: string; consecutiveFailures: number; threshold: number };
+				interrupted?: boolean;
+				interruptedReason?: string;
 		  };
 
 	/**
@@ -2041,6 +2049,11 @@ function AppMainWorkspaceInner() {
 			if (!shell || !threadId) {
 				return;
 			}
+			/** 门恢复态标注（interrupted/降级原因；仅快照恢复态条目携带，活 waiter 不带） */
+			const interruptedFields = (item: PendingInteractionSnapshot) => ({
+				...(item.interrupted ? { interrupted: true } : {}),
+				...(item.interruptedReason ? { interruptedReason: item.interruptedReason } : {}),
+			});
 			let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null = null;
 			try {
 				r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
@@ -2066,14 +2079,24 @@ function AppMainWorkspaceInner() {
 						...(item.request.command ? { command: item.request.command } : {}),
 						...(item.request.path ? { path: item.request.path } : {}),
 						...(item.agentId ? { agentId: item.agentId } : {}),
+						...interruptedFields(item),
 					});
 				} else if (item.kind === 'plan_question') {
-					setPlanQuestion(item.request.question);
+					setPlanQuestion({
+						...item.request.question,
+						...interruptedFields(item),
+					});
 					setPlanQuestionRequestId(item.request.requestId);
 				} else if (item.kind === 'user_input') {
-					setRootUserInputRequest(threadId, item.request);
+					setRootUserInputRequest(threadId, {
+						...item.request,
+						...interruptedFields(item),
+					});
 				} else if (item.kind === 'mistake_limit') {
-					setMistakeLimitRequest(item.request);
+					setMistakeLimitRequest({
+						...item.request,
+						...interruptedFields(item),
+					});
 				}
 			}
 			if (!kinds.has('tool_approval')) {

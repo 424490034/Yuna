@@ -1868,6 +1868,7 @@ export const messagesZhCN: Record<string, string> = {
 	'agent.toolApproval.deny': '拒绝',
 	'agent.approvalFromSubTask': '子任务请求批准',
 	'agent.approvalTimeout': '子任务审批超时，已自动拒绝',
+	'agent.gateInterrupted': '已中断：{{reason}}',
 	'agent.mistakeLimit.title': '工具连续失败',
 	'agent.mistakeLimit.body': '已连续 {{count}} 次工具调用失败（阈值 {{threshold}}）。可继续尝试、补充说明，或停止本轮生成。',
 	'agent.mistakeLimit.continue': '继续尝试',

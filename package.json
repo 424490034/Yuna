@@ -160,7 +160,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?:\\.pnpm/[^/]+/node_modules/)?(?!(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue)/)"
+      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|@agentclientprotocol\\+sdk)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|@agentclientprotocol/sdk)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",

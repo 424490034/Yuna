@@ -25,6 +25,8 @@ export function PlanQuestionDialog({ question, onSubmit, onSkip }: Props) {
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [customText, setCustomText] = useState('');
 	const customInputRef = useRef<HTMLInputElement>(null);
+	// info 降级灰态（快照损坏/上下文缺失）：禁用操作按钮并展示原因提示
+	const degraded = !!question.interruptedReason;
 
 	const lastOption = question.options[question.options.length - 1];
 	const isSingleCustomOption =
@@ -85,6 +87,11 @@ export function PlanQuestionDialog({ question, onSubmit, onSkip }: Props) {
 			</div>
 			<div className="ref-plan-q-body">
 				<p className="ref-plan-q-text">{renderBoldMarkdown(question.text)}</p>
+				{degraded ? (
+					<p className="ref-plan-q-notice">
+						{t('agent.gateInterrupted', { reason: question.interruptedReason ?? '' })}
+					</p>
+				) : null}
 				{isFreeform ? (
 					<div className="ref-plan-q-options">
 						<div className="ref-plan-q-opt is-selected ref-plan-q-opt--freeform">
@@ -161,13 +168,18 @@ export function PlanQuestionDialog({ question, onSubmit, onSkip }: Props) {
 				)}
 			</div>
 			<div className="ref-plan-q-foot">
-				<button type="button" className="ref-plan-q-btn ref-plan-q-btn--ghost" onClick={onSkip}>
+				<button
+					type="button"
+					className="ref-plan-q-btn ref-plan-q-btn--ghost"
+					disabled={degraded}
+					onClick={onSkip}
+				>
 					{t('common.skip')}
 				</button>
 				<button
 					type="button"
 					className="ref-plan-q-btn ref-plan-q-btn--primary"
-					disabled={!canContinue}
+					disabled={degraded || !canContinue}
 					onClick={handleContinue}
 				>
 					{t('common.continue')}

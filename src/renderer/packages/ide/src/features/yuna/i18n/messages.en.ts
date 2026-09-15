@@ -1893,6 +1893,7 @@ export const messagesEn: Record<string, string> = {
 	'agent.toolApproval.deny': 'Deny',
 	'agent.approvalFromSubTask': 'Approval requested by sub-task',
 	'agent.approvalTimeout': 'Sub-task approval timed out; auto-denied',
+	'agent.gateInterrupted': 'Interrupted: {{reason}}',
 	'agent.commandPermission.aria': 'Command execution permission',
 	'agent.commandPermission.always': 'Always run',
 	'agent.commandPermission.rules': 'Allow within rules',

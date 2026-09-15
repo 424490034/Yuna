@@ -87,11 +87,24 @@ import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 import {
   abortInteractionWaitersForThread,
   normalizeInteractionQuestions,
+  setPendingGateObserverForThread,
   waitToolApproval,
   waitUserInput,
   waitPlanQuestion,
   waitMistakeLimit,
 } from './agentInteractionCore';
+// info 交互门持久化纯核（门记录构造 + sink 类型 + 续跑辅助；SP-1 断点续跑）
+import {
+  buildPendingGateRecord,
+  markGateRecordDegraded,
+  replayPartsIntoBuilder,
+  resolveResumeAgentContext,
+  validateGateRecordForResume,
+  type PendingGateEvent,
+  type PendingGateRecord,
+  type PendingGateResume,
+  type PendingGateSink,
+} from './gateResumeCore';
 import {
   compactHistoryForSend,
   deferredMcpTools,
@@ -1720,6 +1733,11 @@ export interface IdeInteractionContext {
    * 工具 execute 作用域无法直接访问事件循环的计数闭包，经此回调桥接。
    */
   notifyUserRejection?: () => void;
+  /**
+   * 续跑门响应注入（SP-1 两段式续跑）：恢复态门响应由 resume 重建的上下文携带，
+   * 门站点命中即按注入决策返回并跳过二次挂起（一次性消费，消费后置空）
+   */
+  gateResume?: PendingGateResume;
 }
 
 /** 读取交互与安全设置（写确认/错误上限 + Bash 三档策略/规则引擎入参，宽松归一） */
@@ -1797,6 +1815,42 @@ export function buildTeamInteractionContext(
 ): IdeInteractionContext {
   const base = buildIdeInteractionContext(yunaWinId, threadId, signal);
   return { ...base, ...(agentId ? { agentId } : {}) };
+}
+
+/** 消费恢复态工具审批响应（命中返回 approved 决策并置空；非续跑轮返回 undefined 走正常挂起） */
+function consumeGateResumeApproval(
+  interaction: IdeInteractionContext,
+): boolean | undefined {
+  if (interaction.gateResume?.kind !== 'tool_approval') {
+    return undefined;
+  }
+  const approved = interaction.gateResume.approved;
+  delete interaction.gateResume;
+  return approved;
+}
+
+/** 消费恢复态用户输入响应（命中返回 answers 并置空；非续跑轮返回 undefined） */
+function consumeGateResumeUserInput(
+  interaction: IdeInteractionContext,
+): Record<string, string> | undefined {
+  if (interaction.gateResume?.kind !== 'user_input') {
+    return undefined;
+  }
+  const answers = interaction.gateResume.answers;
+  delete interaction.gateResume;
+  return answers;
+}
+
+/** 消费恢复态计划提问响应（命中返回 answerText/skipped 并置空；非续跑轮返回 undefined） */
+function consumeGateResumePlanQuestion(
+  interaction: IdeInteractionContext,
+): { answerText: string; skipped: boolean } | undefined {
+  if (interaction.gateResume?.kind !== 'plan_question') {
+    return undefined;
+  }
+  const { answerText, skipped } = interaction.gateResume;
+  delete interaction.gateResume;
+  return { answerText, skipped };
 }
 
 /** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
@@ -2730,7 +2784,9 @@ export async function buildIdeToolSet(
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
-              : await waitToolApproval({
+              : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+                consumeGateResumeApproval(interaction) ??
+                (await waitToolApproval({
                   threadId: interaction.threadId,
                   signal: interaction.signal,
                   emit: (req) =>
@@ -2764,7 +2820,7 @@ export async function buildIdeToolSet(
                         },
                       }
                     : {}),
-                });
+                }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
             interaction.notifyUserRejection?.();
@@ -3067,39 +3123,42 @@ export async function buildIdeToolSet(
               ? null
               : `error: ${gate.reason ?? failText}`;
           }
-          const approved = await waitToolApproval({
-            threadId: interaction.threadId,
-            signal: interaction.signal,
-            emit: (req) =>
-              pushIdeChatEvent(interaction.yunaWinId, {
-                type: 'tool_approval_request',
-                threadId: interaction.threadId,
-                ...(interaction.agentId
-                  ? { agentId: interaction.agentId }
-                  : {}),
-                ...req,
-              }),
-            toolName: 'terminal',
-            command:
-              decisionCommand !== undefined
-                ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
-                : `terminal ${label}`,
-            ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-            // info agentId 作用域（团队/子任务）启用超时兜底，防止无人响应永久挂起
-            ...(interaction.agentId
-              ? {
-                  options: {
-                    timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                    onTimeout: () =>
-                      pushIdeChatEvent(interaction.yunaWinId, {
-                        type: 'approval_timeout',
-                        threadId: interaction.threadId,
-                        agentId: interaction.agentId,
-                      }),
-                  },
-                }
-              : {}),
-          });
+          const approved =
+            // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+            consumeGateResumeApproval(interaction) ??
+            (await waitToolApproval({
+              threadId: interaction.threadId,
+              signal: interaction.signal,
+              emit: (req) =>
+                pushIdeChatEvent(interaction.yunaWinId, {
+                  type: 'tool_approval_request',
+                  threadId: interaction.threadId,
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
+                  ...req,
+                }),
+              toolName: 'terminal',
+              command:
+                decisionCommand !== undefined
+                  ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
+                  : `terminal ${label}`,
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              // info agentId 作用域（团队/子任务）启用超时兜底，防止无人响应永久挂起
+              ...(interaction.agentId
+                ? {
+                    options: {
+                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
+                      onTimeout: () =>
+                        pushIdeChatEvent(interaction.yunaWinId, {
+                          type: 'approval_timeout',
+                          threadId: interaction.threadId,
+                          agentId: interaction.agentId,
+                        }),
+                    },
+                  }
+                : {}),
+            }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源，对齐 run_command/write_file/edit_file）
             interaction.notifyUserRejection?.();
@@ -4013,7 +4072,9 @@ export async function buildIdeToolSet(
             const approved =
               gate.action !== 'ask'
                 ? gate.action === 'pass'
-                : await waitToolApproval({
+                : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+                  consumeGateResumeApproval(interaction) ??
+                  (await waitToolApproval({
                     threadId: interaction.threadId,
                     signal: interaction.signal,
                     emit: (req) =>
@@ -4047,7 +4108,7 @@ export async function buildIdeToolSet(
                           },
                         }
                       : {}),
-                  });
+                  }));
             if (!approved) {
               // info 用户拒绝计入连续失败（错误上限门数据源）
               interaction.notifyUserRejection?.();
@@ -4199,7 +4260,9 @@ export async function buildIdeToolSet(
             const approved =
               gate.action !== 'ask'
                 ? gate.action === 'pass'
-                : await waitToolApproval({
+                : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+                  consumeGateResumeApproval(interaction) ??
+                  (await waitToolApproval({
                     threadId: interaction.threadId,
                     signal: interaction.signal,
                     emit: (req) =>
@@ -4233,7 +4296,7 @@ export async function buildIdeToolSet(
                           },
                         }
                       : {}),
-                  });
+                  }));
             if (!approved) {
               // info 用户拒绝计入连续失败（错误上限门数据源）
               interaction.notifyUserRejection?.();
@@ -4328,6 +4391,11 @@ export async function buildIdeToolSet(
           if (!normalized.ok) {
             return `error: ${normalized.error}`;
           }
+          // info 续跑注入命中：按恢复响应直接返回答案，跳过二次挂起（SP-1 两段式续跑）
+          const resumedInput = consumeGateResumeUserInput(interaction);
+          if (resumedInput) {
+            return JSON.stringify({ answers: resumedInput }, null, 2);
+          }
           return waitUserInput({
             threadId: interaction.threadId,
             signal: interaction.signal,
@@ -4382,6 +4450,14 @@ export async function buildIdeToolSet(
           const normalized = normalizePlanQuestionArgs(input);
           if (!normalized) {
             return 'error: exactly 3 concrete options are required (plus the auto-added custom option)';
+          }
+          // info 续跑注入命中：按恢复响应直接返回答案，跳过二次挂起（SP-1 两段式续跑）
+          const resumedQuestion = consumeGateResumePlanQuestion(interaction);
+          if (resumedQuestion) {
+            if (resumedQuestion.skipped) {
+              return '[用户已跳过 — 采用你的推荐默认方案并继续]';
+            }
+            return resumedQuestion.answerText || '[用户未填写内容]';
           }
           const { answerText, skipped } = await waitPlanQuestion({
             threadId: interaction.threadId,
@@ -6861,6 +6937,181 @@ export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
 }
 
+/** 门记录持久化 sink 持有者（chatRpc 模块初始化注入；未注入时门事件静默跳过持久化） */
+let pendingGateSink: PendingGateSink | null = null;
+
+/** 注入门记录持久化 sink（模块初始化调用一次；传 null 解绑） */
+export function setPendingGateSink(sink: PendingGateSink | null): void {
+  pendingGateSink = sink;
+}
+
+/** 续跑轮次公共收尾：落库 + 推 done 事件（两段式语义终点，不自动发起下一轮 LLM） */
+function finishResumedTurn(
+  yunaWinId: string,
+  threadId: string,
+  turnBuilder: ReturnType<typeof createStructuredTurnBuilder>,
+  persistResumedTurn: (structuredContent: string, flattenedText: string) => void,
+): void {
+  persistResumedTurn(turnBuilder.serialize(), turnBuilder.flattenText());
+  pushIdeChatEvent(yunaWinId, {
+    type: 'done',
+    threadId,
+    text: turnBuilder.flattenText(),
+  });
+}
+
+/**
+ * 恢复态门两段式续跑（SP-1）：
+ * 校验 → 回放 partialTurn 重建 turnBuilder → 按门 kind 执行（工具真实执行/响应补齐）→
+ * 落库并推 done 即止。活 waiter 未命中时由 chatRpc respond 分流调用（重启后恢复的门）。
+ */
+export async function resumeIdeTurnFromGate(params: {
+  yunaWinId: string;
+  threadId: string;
+  record: PendingGateRecord;
+  response: PendingGateResume;
+  persistResumedTurn: (structuredContent: string, flattenedText: string) => void;
+  /** 线程存活判定（响应窗口内线程被删除时放弃执行防副作用孤儿；缺省跳过判定） */
+  isKnownThread?: (threadId: string) => boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { yunaWinId, threadId, record, response, persistResumedTurn } = params;
+  // info 同线程运行轮冲突拒绝（续跑窗口与新发起轮互斥，runningTurns 为权威）
+  if (runningTurns.has(threadId)) {
+    return { ok: false, error: 'resume-turn-conflict' };
+  }
+  // info 线程缺失兜底：查删与续跑异步之间的窗口内线程被删除时放弃执行（防工具副作用孤儿）；
+  // info 记录已随删除处理器清键，此处不再重挂（重挂会复活孤儿键，下次启动对账才回收）
+  if (params.isKnownThread && !params.isKnownThread(threadId)) {
+    return { ok: false, error: 'resume-thread-missing' };
+  }
+  // info 快照校验失败降级灰态：重挂降级记录供渲染层展示禁用卡（响应已消费不复活挂起）
+  const validation = validateGateRecordForResume(record);
+  if (!validation.ok) {
+    pendingGateSink?.add(markGateRecordDegraded(record, validation.reason));
+    return { ok: false, error: 'resume-snapshot-corrupt' };
+  }
+  // info 子任务门续跑：agentId 存在时先定位子任务注册表任务（随快照恢复），缺失降级灰态
+  const agentCtx = resolveResumeAgentContext(record, (id) => subAgentRegistry.get(id) !== undefined);
+  if (!agentCtx.ok) {
+    pendingGateSink?.add(markGateRecordDegraded(record, agentCtx.reason));
+    return { ok: false, error: 'resume-agent-missing' };
+  }
+  // info 回放 partialTurn 重建轮次构建器（文本与已完成工具块原样保留）
+  const turnBuilder = createStructuredTurnBuilder();
+  replayPartsIntoBuilder(turnBuilder, validation.payload);
+  // info 登记运行轮（续跑窗口内 abort/会话快照可见；finally 必注销防残留）
+  const controller = new AbortController();
+  runningTurns.set(threadId, { controller, startedAt: Date.now() });
+  try {
+    switch (response.kind) {
+      case 'tool_approval':
+      case 'user_input':
+      case 'plan_question': {
+        // info 快照缺少待续工具块时降级（无工具可续跑）
+        const pendingPart = validation.pendingToolPart;
+        if (!pendingPart) {
+          pendingGateSink?.add(
+            markGateRecordDegraded(record, '恢复失败：轮次快照缺少待续工具'),
+          );
+          return { ok: false, error: 'resume-tool-missing' };
+        }
+        // info 重建交互上下文并注入续跑响应（门站点一次性消费，跳过二次挂起）
+        const interaction = buildIdeInteractionContext(
+          yunaWinId,
+          threadId,
+          controller.signal,
+        );
+        interaction.gateResume = response;
+        // info 子任务门透传 agentId：审批事件继续携带「来自子任务」标识并启用超时兜底
+        if (agentCtx.agentId) {
+          interaction.agentId = agentCtx.agentId;
+        }
+        // info 重建工具集（待续门工具均为内置工具；MCP 延迟装配工具缺失走降级分支）
+        const toolset = await buildIdeToolSet(
+          record.turnMeta.workspaceRoot,
+          threadId,
+          interaction,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          record.turnMeta.mode,
+        );
+        // info 待续工具不在重建集内（上下文变化）时降级灰态
+        const tool = toolset[pendingPart.name] as
+          | { execute?: (input: unknown) => Promise<unknown> }
+          | undefined;
+        if (!tool || typeof tool.execute !== 'function') {
+          pendingGateSink?.add(
+            markGateRecordDegraded(record, '恢复失败：工具上下文缺失'),
+          );
+          return { ok: false, error: 'resume-tool-missing' };
+        }
+        // info 真实执行工具：approved 路径执行副作用；denied 路径门站点返回既有拒绝文案
+        const rawResult = await tool.execute(pendingPart.args);
+        const result = extractToolResultPayload(rawResult).resultText;
+        turnBuilder.fillResult(
+          pendingPart.toolUseId,
+          result,
+          !result.startsWith('error:'),
+        );
+        finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
+        return { ok: true };
+      }
+      case 'mistake_limit': {
+        // info 错误上限门无工具执行：continue/stop 仅落库；hint 追加用户补充说明后落库
+        if (
+          response.decision.action === 'hint' &&
+          response.decision.userText.trim()
+        ) {
+          turnBuilder.appendText(
+            `\n[用户补充说明] ${response.decision.userText.trim()}\n`,
+          );
+        }
+        finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
+        return { ok: true };
+      }
+    }
+  } finally {
+    runningTurns.delete(threadId);
+  }
+}
+
+/**
+ * 注册团队轮门观察者（SP-1）：
+ * 团队门（lead 澄清/用户输入 + 子任务审批）统一经 agentInteractionCore 挂起，
+ * 注册线程级观察者把门事件写入快照；团队轮无结构化 turnBuilder，partialTurn 仅携带说明文本，
+ * 重启对账时按降级灰态展示（团队状态机已终止，不支持自动续跑）。
+ * @returns 注销函数（团队会话终态时调用；未调用时由后续轮次观察者注册覆盖）
+ */
+export function registerTeamGateObserver(
+  threadId: string,
+  meta: { yunaWinId: string; workspaceRoot?: string },
+): () => void {
+  // info 团队轮无 turnBuilder：partialTurn 为说明文本载荷，续跑校验按无待续工具降级
+  const teamBuilder = createStructuredTurnBuilder();
+  teamBuilder.appendText('[团队会话交互门]');
+  const partialTurn = teamBuilder.serialize();
+  const observer = (evt: PendingGateEvent): void => {
+    if (evt.action === 'add') {
+      const record = buildPendingGateRecord(evt, partialTurn, {
+        mode: 'team',
+        ...(meta.workspaceRoot ? { workspaceRoot: meta.workspaceRoot } : {}),
+        consecutiveToolFailures: 0,
+        ...(meta.yunaWinId ? { yunaWinId: meta.yunaWinId } : {}),
+      });
+      if (record) {
+        pendingGateSink?.add(record);
+      }
+      return;
+    }
+    pendingGateSink?.remove(evt.threadId, evt.id);
+  };
+  setPendingGateObserverForThread(threadId, observer);
+  return () => setPendingGateObserverForThread(threadId, null);
+}
+
 /**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
@@ -6924,6 +7175,29 @@ export async function runIdeChatTurn(
   const textAcc: TextAccumulator = { text: '' };
   // info 结构化轮次构建器（持久化数据源：text/tool parts）
   const turnBuilder = createStructuredTurnBuilder();
+  // info consecutiveToolFailures 读取器（变量声明于 try 内工具循环段；getter 读取当前值规避 TDZ）
+  let readConsecutiveToolFailures = (): number => 0;
+  // info 门观察者：挂起时构造持久化记录（partialTurn 自包含），解除时通知 sink 清除（SP-1）
+  const gateObserver = (evt: PendingGateEvent): void => {
+    if (evt.action === 'add') {
+      const record = buildPendingGateRecord(evt, turnBuilder.serialize(), {
+        mode: options.mode === 'team' ? 'team' : 'chat',
+        ...(options.planExecute ? { planExecute: options.planExecute } : {}),
+        ...(options.builtinRole ? { builtinRole: options.builtinRole } : {}),
+        ...(options.creatorDetail ? { creatorDetail: options.creatorDetail } : {}),
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+        consecutiveToolFailures: readConsecutiveToolFailures(),
+        ...(yunaWinId ? { yunaWinId } : {}),
+      });
+      // info 超限/无效记录为 null：放弃续跑（重启后按恢复态门处理但无 partialTurn 降级）
+      if (record) {
+        pendingGateSink?.add(record);
+      }
+      return;
+    }
+    pendingGateSink?.remove(evt.threadId, evt.id);
+  };
+  setPendingGateObserverForThread(threadId, gateObserver);
   const hasNonce = streamNonce !== undefined;
   // info 流超时 watchdog（作用域提升：异常路径也需 stop 清理计时器）
   // info 超时配置三级来源：env（部署级覆盖）> 设置域 streamIdleTimeoutMs/roundHardTimeoutMs > 默认值
@@ -7181,6 +7455,8 @@ export async function runIdeChatTurn(
 
     // info 交互统计：连续工具失败计数（成功清零；用户拒绝同样计数；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
+    // info 门观察者读取当前连续失败数（门挂起时刻快照进 turnMeta）
+    readConsecutiveToolFailures = () => consecutiveToolFailures;
     /** 用户拒绝审批时递增连续失败计数（拒绝计入错误上限） */
     interaction.notifyUserRejection = () => {
       consecutiveToolFailures += 1;
@@ -7305,6 +7581,10 @@ export async function runIdeChatTurn(
             evt.toolName,
             (evt.args ?? {}) as Record<string, unknown>,
           );
+          // info 竞态补偿刷新（SP-1）：SDK 在 tool-call part 入队后不等待消费端即启动工具 execute，
+          // 审批门可能先于本次 pushTool 挂起并写快照（partialTurn 缺工具块）；
+          // pushTool 落定后以最新序列化覆写该线程活门记录（无挂起门时 sink 早退零开销）
+          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_call',
             threadId,
@@ -7472,6 +7752,8 @@ export async function runIdeChatTurn(
             evt.toolName,
             (evt.args ?? {}) as Record<string, unknown>,
           );
+          // info 竞态补偿刷新（SP-1）：续写轮工具同样会挂审批门，pushTool 落定后补齐快照工具块
+          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
           continue;
         }
         if (evt.type === 'tool-result' || evt.type === 'tool-error') {
@@ -7890,6 +8172,8 @@ export async function runIdeChatTurn(
       );
     }
   } finally {
+    // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
+    setPendingGateObserverForThread(threadId, null);
     runningTurns.delete(threadId);
   }
 }

@@ -27,6 +27,10 @@ export type AgentUserInputRequest = {
 	agentTitle: string;
 	questions: AgentUserInputQuestion[];
 	createdAt: number;
+	/** true=恢复态门（重启后无活 waiter，可两段式续跑；hydrate 时由快照标注） */
+	interrupted?: boolean;
+	/** 存在=降级灰态（快照损坏/上下文缺失，禁用操作按钮并提示原因） */
+	interruptedReason?: string;
 };
 
 export type AgentSessionSnapshotAgent = {

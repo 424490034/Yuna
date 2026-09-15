@@ -28,6 +28,8 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 	const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>(() => buildInitialDrafts(request));
 	const [submitting, setSubmitting] = useState(false);
 	const customInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+	// info 降级灰态（快照损坏/上下文缺失）：禁用提交并展示原因提示
+	const degraded = !!request.interruptedReason;
 
 	/** 以 ref 捕获最新 request：effect 仅随 requestId 变化重置草稿，避免 request 引用每次刷新重建导致用户草稿被清空 */
 	const requestRef = useRef(request);
@@ -78,7 +80,7 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 	};
 
 	const handleSubmit = async () => {
-		if (!canSubmit || submitting) {
+		if (!canSubmit || submitting || degraded) {
 			return;
 		}
 		const answers: Record<string, string> = {};
@@ -107,6 +109,11 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 				</div>
 			</div>
 			<div className="ref-user-input-body">
+				{degraded ? (
+					<p className="ref-plan-q-notice">
+						{t('agent.gateInterrupted', { reason: request.interruptedReason ?? '' })}
+					</p>
+				) : null}
 				{request.questions.map((question, index) => {
 					const draft = drafts[question.id] ?? { selected: null, custom: '' };
 					const otherSelected = draft.selected === '__other__';
@@ -181,7 +188,7 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 				<button
 					type="button"
 					className="ref-plan-q-btn ref-plan-q-btn--primary"
-					disabled={!canSubmit || submitting}
+					disabled={degraded || !canSubmit || submitting}
 					onClick={() => void handleSubmit()}
 				>
 					{submitLabel}

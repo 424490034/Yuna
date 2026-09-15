@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 
 export type ToolApprovalPayload = {
 	approvalId: string;
@@ -7,6 +8,10 @@ export type ToolApprovalPayload = {
 	path?: string;
 	/** 子任务审批标识（存在时标题下方展示「来自子任务」副标题） */
 	agentId?: string;
+	/** true=恢复态门（重启后无活 waiter，可两段式续跑） */
+	interrupted?: boolean;
+	/** 存在=降级灰态（快照损坏/上下文缺失，禁用操作按钮并提示原因） */
+	interruptedReason?: string;
 };
 
 type Props = {
@@ -23,6 +28,9 @@ type Props = {
 export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtitle, allowLabel, denyLabel }: Props) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const denyBtnRef = useRef<HTMLButtonElement>(null);
+	const { t } = useI18n();
+	// info 降级灰态（快照损坏/上下文缺失）：禁用操作按钮并展示原因提示
+	const degraded = !!payload?.interruptedReason;
 
 	useEffect(() => {
 		if (!payload) {
@@ -33,7 +41,7 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 	}, [payload]);
 
 	useEffect(() => {
-		if (!payload) {
+		if (!payload || degraded) {
 			return;
 		}
 		const onKey = (e: KeyboardEvent) => {
@@ -44,7 +52,7 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [payload, onDeny]);
+	}, [payload, degraded, onDeny]);
 
 	if (!payload) {
 		return null;
@@ -64,7 +72,7 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 	return (
 		<div
 			ref={rootRef}
-			className="ref-tool-approval-inline"
+			className={`ref-tool-approval-inline ${degraded ? 'is-interrupted' : ''}`}
 			role="region"
 			aria-labelledby="ref-tool-approval-inline-title"
 		>
@@ -75,12 +83,28 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 				{subtitle ? (
 					<p className="ref-tool-approval-inline-subtitle">{subtitle}</p>
 				) : null}
+				{degraded ? (
+					<p className="ref-tool-approval-inline-notice">
+						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
+					</p>
+				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
 				<div className="ref-tool-approval-inline-actions">
-					<button ref={denyBtnRef} type="button" className="ref-tool-approval-btn ref-tool-approval-btn--deny" onClick={onDeny}>
+					<button
+						ref={denyBtnRef}
+						type="button"
+						className="ref-tool-approval-btn ref-tool-approval-btn--deny"
+						disabled={degraded}
+						onClick={onDeny}
+					>
 						{denyLabel}
 					</button>
-					<button type="button" className="ref-tool-approval-btn ref-tool-approval-btn--allow" onClick={onAllow}>
+					<button
+						type="button"
+						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
+						disabled={degraded}
+						onClick={onAllow}
+					>
 						{allowLabel}
 					</button>
 				</div>
