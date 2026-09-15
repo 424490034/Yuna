@@ -84,7 +84,7 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 	return true;
 }
 
-/** 列表项引用或 role/content 均相同则视为相等，供 loadMessages 避免无意义的新数组引用 */
+/** 列表项引用或渲染语义字段（role/content/status/parts）均相同则视为相等，供 loadMessages 避免无意义的新数组引用 */
 export function chatMessagesListEqual(a: ChatMessage[], b: ChatMessage[]): boolean {
 	if (a.length !== b.length) {
 		return false;
@@ -95,7 +95,8 @@ export function chatMessagesListEqual(a: ChatMessage[], b: ChatMessage[]): boole
 		if (x === y) {
 			continue;
 		}
-		if (x.role !== y.role || x.content !== y.content || !sameUserParts(x.parts, y.parts)) {
+		// info status 纳入比较（hotfix）：终态标记变化（失败/中止落库）必须触发列表刷新，否则失败态 UI 不呈现
+		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || !sameUserParts(x.parts, y.parts)) {
 			return false;
 		}
 	}
