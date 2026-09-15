@@ -2,8 +2,9 @@
  * chatContextCore — IDE 内置 agent 上下文治理纯核心（洋葱圈 Core 层）
  * 参考 Yuna toolResultBudget/conversationCompress：
  * 1. 单轮工具结果字符预算（超限的历史结果替换为占位摘要）
- * 2. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
- * 3. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
+ * 2. 跨轮工具结果 token 总预算（压缩区内合计不超过有效窗口 × 15%，从最旧整条替换）
+ * 3. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
+ * 4. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
  */
 
 import {
@@ -97,6 +98,206 @@ export interface CompactResult {
 /** L1 收紧裁剪的最小单轮预算（字符；对半收紧到此为止） */
 const TURN_TOOL_RESULT_BUDGET_FLOOR_CHARS = 200;
 
+/** 跨轮工具结果总预算比例：压缩区内工具结果合计不得超过有效窗口的该比例（token 口径） */
+export const HISTORY_TOOL_RESULT_BUDGET_RATIO = 0.15;
+
+/** 跨轮工具结果总预算缺省值（token；调用方未传有效窗口时的回退，≈ 原 80k 字符的 chars/4 口径） */
+export const HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT = 20_000;
+
+// ─── 压缩触发上限（比例收紧） ───
+
+/** 上下文窗口预留 buffer（token）：压缩预算在窗口基础上再让出的绝对余量 */
+const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
+
+/** 最小压缩预算下限（token）：极小窗口兜底 */
+const MIN_COMPACT_TOKEN_LIMIT = 2_048;
+
+/** 压缩触发比例：历史估算超过有效窗口的该比例即触发压缩（收紧大窗口下历史贴满增长） */
+const COMPACTION_TRIGGER_RATIO = 0.6;
+
+/** 有效窗口（token）：上下文窗口扣除摘要输出预留（输出上限封顶 20k），压缩与预算共用同一口径 */
+export function computeEffectiveWindowTokens(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+): number {
+  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
+  return contextWindowTokens - summaryReserve;
+}
+
+/**
+ * 计算跨轮工具结果总预算（token）：有效窗口 × 15%。
+ * 替代原固定 80k 字符预算——大窗口（1M）随之放宽、小窗口（32k）随之收紧，
+ * 使工具结果在请求体量中的占比恒定
+ */
+export function computeHistoryToolResultBudgetTokens(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+): number {
+  return Math.max(
+    1,
+    Math.floor(
+      computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens) *
+        HISTORY_TOOL_RESULT_BUDGET_RATIO,
+    ),
+  );
+}
+
+/**
+ * 计算历史压缩触发上限（token）：
+ * 有效窗口 = 窗口 − 摘要输出预留（≤20k）；上限 = min(有效窗口 − 13k buffer, 有效窗口 × 60%)，
+ * 双重上限防大窗口（如开启"更大上下文"扩到 1M）下历史贴满导致单请求 token 无节制增长
+ */
+export function computeCompactTokenLimit(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+): number {
+  const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
+  const reserveBuffer =
+    effectiveWindow - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
+      ? CONTEXT_WINDOW_BUFFER_TOKENS
+      : Math.floor(effectiveWindow * 0.1);
+  // info 双重上限：窗口−buffer 与 窗口×触发比例 取较小值
+  const ratioCap = Math.max(
+    MIN_COMPACT_TOKEN_LIMIT,
+    Math.floor(effectiveWindow * COMPACTION_TRIGGER_RATIO),
+  );
+  return Math.max(
+    MIN_COMPACT_TOKEN_LIMIT,
+    Math.min(Math.floor(effectiveWindow - reserveBuffer), ratioCap),
+  );
+}
+
+// ─── 跨轮工具结果总预算 ───
+
+/** 跨轮预算裁剪的占位摘要文本前缀 */
+const HISTORY_TRIM_PLACEHOLDER = '（早期工具结果已按预算裁剪，';
+
+/**
+ * 判定工具结果是否已被裁剪为占位（单轮预算英文占位 / 跨轮预算中文占位）
+ * 已占位条目不再参与跨轮预算的计量与替换——保证裁剪决策单调收敛，
+ * 占位文本冻结后前缀字节严格稳定（防占位文本自身滚动破坏前缀缓存）
+ */
+function isTrimmedResultBody(body: string): boolean {
+  return (
+    body.includes(HISTORY_TRIM_PLACEHOLDER) ||
+    body.includes('truncated for context budget')
+  );
+}
+
+/** 单条消息工具结果引用（跨轮预算的定位与计量单元；tokens 为计量口径，chars 仅用于占位文本回显） */
+interface ToolResultRef {
+  msgIdx: number;
+  partIdx: number;
+  tool: string;
+  tokens: number;
+  chars: number;
+}
+
+/**
+ * 跨轮工具结果总预算：把 [0, keepStart) 压缩区内的工具结果按从旧到新**整条**替换为占位摘要，
+ * 直至合计 token 数 ≤ 总预算（豁免区最近 recentKeep 条不动）。
+ * 同输入输出逐字节确定（裁剪决策只取决于历史内容本身），是前缀缓存跨轮稳定的前提。
+ * @returns 裁剪后的历史与是否发生替换（落库原文不变，仅影响发往模型副本）
+ */
+function applyHistoryToolResultBudget(
+  history: CompactHistoryItem[],
+  keepStart: number,
+  totalBudgetTokens: number,
+): { items: CompactHistoryItem[]; changed: boolean } {
+  // info 按时间序收集压缩区内全部工具结果引用（消息序 → 消息内序）
+  const refs: ToolResultRef[] = [];
+  for (let i = 0; i < keepStart && i < history.length; i += 1) {
+    const h = history[i];
+    if (h.role !== 'assistant') {
+      continue;
+    }
+    const payload = parseAgentAssistantPayload(h.content);
+    if (payload) {
+      for (let pi = 0; pi < payload.parts.length; pi += 1) {
+        const part = payload.parts[pi];
+        if (part && part.type === 'tool' && !isTrimmedResultBody(part.result)) {
+          refs.push({
+            msgIdx: i,
+            partIdx: pi,
+            tool: part.name,
+            tokens: estimateTextTokens(part.result),
+            chars: part.result.length,
+          });
+        }
+      }
+      continue;
+    }
+    const ranges = extractToolResultRanges(h.content);
+    for (let ri = 0; ri < ranges.length; ri += 1) {
+      if (!isTrimmedResultBody(ranges[ri].body)) {
+        refs.push({
+          msgIdx: i,
+          partIdx: ri,
+          tool: ranges[ri].tool,
+          tokens: estimateTextTokens(ranges[ri].body),
+          chars: ranges[ri].body.length,
+        });
+      }
+    }
+  }
+  const total = refs.reduce((acc, r) => acc + r.tokens, 0);
+  let excess = total - totalBudgetTokens;
+  if (excess <= 0) {
+    return { items: history, changed: false };
+  }
+  // info 从最旧开始标记整条替换（消息内序即时间序），预算回收即停
+  const replaceByMsg = new Map<number, Map<number, string>>();
+  for (const ref of refs) {
+    if (excess <= 0) {
+      break;
+    }
+    let byPart = replaceByMsg.get(ref.msgIdx);
+    if (!byPart) {
+      byPart = new Map<number, string>();
+      replaceByMsg.set(ref.msgIdx, byPart);
+    }
+    byPart.set(ref.partIdx, `${HISTORY_TRIM_PLACEHOLDER}原内容 ${ref.chars} 字符）`);
+    excess -= ref.tokens;
+  }
+  const items = history.map((h, i) => {
+    const byPart = replaceByMsg.get(i);
+    if (!byPart) {
+      return h;
+    }
+    const payload = parseAgentAssistantPayload(h.content);
+    if (payload) {
+      // info 结构化路径：按 part 序号替换 result 并整体重序列化
+      const parts = payload.parts.map((part, pi) => {
+        const placeholder = byPart.get(pi);
+        if (!placeholder || part.type !== 'tool') {
+          return part;
+        }
+        return { ...part, result: placeholder };
+      });
+      return { ...h, content: stringifyAgentAssistantPayload({ ...payload, parts }) };
+    }
+    // info 旧 XML 路径：partIdx 即正则区间序号，重建字符串
+    const ranges = extractToolResultRanges(h.content);
+    let out = '';
+    let cursor = 0;
+    for (let ri = 0; ri < ranges.length; ri += 1) {
+      const r = ranges[ri];
+      const placeholder = byPart.get(ri);
+      if (placeholder) {
+        out +=
+          h.content.slice(cursor, r.start) +
+          `<tool_result tool="${r.tool}" success="(budget-trimmed)">${placeholder}</tool_result>\n`;
+      } else {
+        out += h.content.slice(cursor, r.end);
+      }
+      cursor = r.end;
+    }
+    out += h.content.slice(cursor);
+    return { ...h, content: out };
+  });
+  return { items, changed: true };
+}
+
 /** 历史消息摘要渲染默认单消息字符上限 */
 const SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
@@ -108,6 +309,12 @@ const IMAGE_LOW_DETAIL_TOKENS = 256;
 
 /** CJK 表意字符（中日韩文本/扩展A/兼容表意）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
 const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
+
+/** 文本 token 估算（CJK 表意字符 1 token/字，其余 chars/4；历史估算与工具结果预算共用同一口径） */
+export function estimateTextTokens(text: string): number {
+  const cjkCount = text.match(CJK_CHAR_PATTERN)?.length ?? 0;
+  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
+}
 
 /**
  * 历史消息 token 估算（CJK 加权混合启发式）：
@@ -123,8 +330,7 @@ export function estimateHistoryTokens(
   for (const h of items) {
     const content = h.content ?? '';
     // info CJK 字符按 1 token/字计，其余字符 chars/4：中文长会话不再因低估 4 倍导致压缩触发过晚
-    const cjkCount = content.match(CJK_CHAR_PATTERN)?.length ?? 0;
-    textTokens += cjkCount + Math.ceil((content.length - cjkCount) / 4);
+    textTokens += estimateTextTokens(content);
     // info 多模态图片按 low-detail 下限档计入（主进程无尺寸信息，保守估计）
     imageCount +=
       ((h.parts as Array<{ kind?: unknown }> | undefined)?.filter(
@@ -197,15 +403,29 @@ export function resolveModelContextWindow(
  * @param options.tokenLimit 发往模型历史的 token 上限
  * @param options.recentKeep 始终保留原文的最近消息条数
  * @param options.summaryText L2 摘要文本（null/空串时跳过 L2 直接 L3）
+ * @param options.toolResultBudgetTokens 跨轮工具结果总预算（token；缺省走 HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT）
  */
 export function compactHistoryForSend(
   history: CompactHistoryItem[],
-  options: { tokenLimit: number; recentKeep: number; summaryText?: string | null },
+  options: {
+    tokenLimit: number;
+    recentKeep: number;
+    summaryText?: string | null;
+    toolResultBudgetTokens?: number;
+  },
 ): CompactResult {
   const { tokenLimit, recentKeep, summaryText } = options;
+  const toolResultBudgetTokens =
+    options.toolResultBudgetTokens ?? HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT;
   // info 空历史或保留窗口覆盖全部：不压缩原样返回
   if (history.length === 0 || history.length <= recentKeep) {
     return { items: history, level: 'none' };
+  }
+  // info 压缩区间起点（此索引及之后为保留原文的最近 recentKeep 条）——跨轮预算与 L1 共用切点
+  // info 切点对齐 user 消息边界（对齐 Async）：保留窗口以 user 消息开头，不拦腰截断轮次
+  let keepStart = history.length - recentKeep;
+  while (keepStart > 0 && history[keepStart].role !== 'user') {
+    keepStart -= 1;
   }
   // info 常规单轮工具结果预算：超长结果正文裁剪（无变化保持原引用，满足"原样"语义）
   let base = history;
@@ -222,15 +442,12 @@ export function compactHistoryForSend(
       base[i] = { ...h, content: trimmed };
     }
   }
-  // info 未超限：常规预算处理即为终点（不算压缩级别）
+  // info 跨轮工具结果总预算：压缩区内从最旧结果整条替换为占位（体量控制，先于 tokenLimit 判定执行）
+  const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
+  base = globalBudget.items;
+  // info 未超限：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
   if (estimateHistoryTokens(base) <= tokenLimit) {
-    return { items: base, level: 'none' };
-  }
-  // info 压缩区间起点（此索引及之后为保留原文的最近 recentKeep 条）
-  let keepStart = history.length - recentKeep;
-  // info 切点对齐 user 消息边界（对齐 Async）：保留窗口以 user 消息开头，不拦腰截断轮次
-  while (keepStart > 0 && history[keepStart].role !== 'user') {
-    keepStart -= 1;
+    return { items: base, level: globalBudget.changed ? 'budget' : 'none' };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
   let tightened = base;

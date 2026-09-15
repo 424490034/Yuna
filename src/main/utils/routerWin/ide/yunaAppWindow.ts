@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
+import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -426,11 +427,19 @@ export const YUNA_SHELL_LAYOUT_CHANNEL = 'yuna-shell:layout';
 export const YUNA_SHELL_THEME_CHANNEL = 'yuna-shell:themeMode';
 
 /**
- * 主题模式变更广播（settingsRpc set 写入 colorMode 后调用）
- * @param colorMode 目标主题（light/dark/system）
+ * ui 外观域变更广播（settingsRpc set 写入 ui 域后调用）
+ * 经 pickYunaUiAppearance 裁剪：仅当补丁含外观键时广播，布局键不跨窗口
+ * @param ui 本次写入的 ui 域补丁
  */
-export const broadcastYunaThemeMode = (colorMode: string): void => {
-  broadcastToYunaWindows(YUNA_SHELL_THEME_CHANNEL, { colorMode });
+export const broadcastYunaUiSettings = (ui: Record<string, unknown>): void => {
+  const appearance = pickYunaUiAppearance(ui);
+  if (!appearance) {
+    return;
+  }
+  broadcastToYunaWindows(YUNA_SHELL_THEME_CHANNEL, {
+    colorMode: typeof appearance.colorMode === 'string' ? appearance.colorMode : undefined,
+    ui: appearance,
+  });
 };
 
 /** 按宿主 + 种子查找存活的子窗口实例（供控制命令推送等跨窗口联动） */

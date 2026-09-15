@@ -1,7 +1,7 @@
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
-import { broadcastYunaThemeMode } from '../../../routerWin/ide/yunaAppWindow';
+import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 
 export type IdeSettingsRpcReq = {
@@ -83,10 +83,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     if ((body.settings as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
     }
-    // info 主题模式变更广播（多窗口主题跟随；与 Yuna settings:set 广播语义一致）
-    const colorMode = (body.settings as { ui?: { colorMode?: unknown } }).ui?.colorMode;
-    if (colorMode === 'light' || colorMode === 'dark' || colorMode === 'system') {
-      broadcastYunaThemeMode(colorMode);
+    // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
+    const ui = (body.settings as { ui?: unknown }).ui;
+    if (ui && typeof ui === 'object') {
+      broadcastYunaUiSettings(ui as Record<string, unknown>);
     }
     return { ok: true };
   }

@@ -109,6 +109,8 @@ import {
 } from './gateResumeCore';
 import {
   compactHistoryForSend,
+  computeCompactTokenLimit,
+  computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
   estimateHistoryTokens,
   formatMessageForSummary,
@@ -161,6 +163,11 @@ import {
   applyAnthropicCacheBreakpoints,
   isAnthropicPromptCachingEnabled,
 } from './anthropicCacheCore';
+import {
+  appendTurnContextToLastUser,
+  buildTurnContextSection,
+  createThreadScopedSnapshotCache,
+} from './turnContextCore';
 import {
   IDE_ASK_MODE_PROMPT,
   IDE_DEBUG_MODE_PROMPT,
@@ -523,12 +530,6 @@ const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 /** 压缩时保留的最近消息条数（对齐 Async KEEP_RECENT_TURNS=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
 
-/** 上下文窗口预留 buffer（token；对齐 Async modelContext 有效窗口 −13k） */
-const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
-
-/** 压缩阈值最小预算（token；窗口再小也至少保留该预算给模型输出历史） */
-const MIN_COMPACT_TOKEN_LIMIT = 2048;
-
 /** 输出上限缺省值（token；对齐 Async modelResolve DEFAULT_MAX_OUTPUT_TOKENS） */
 const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
 
@@ -872,24 +873,6 @@ async function extendHistorySummary(
   }
 }
 
-/** 计算压缩 token 阈值（大窗口固定 13k 预留；小窗口按 10% 比例预留防阈值断崖掉底） */
-function computeCompactTokenLimit(
-  contextWindowTokens: number,
-  // info 摘要输出预留（对齐 Async COMPACT_MAX_OUTPUT_TOKENS=20k）：压缩摘要本身的生成预算先从窗口扣除
-  maxOutputTokens?: number,
-): number {
-  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
-  const effectiveWindow = contextWindowTokens - summaryReserve;
-  const reserveBuffer =
-    effectiveWindow - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
-      ? CONTEXT_WINDOW_BUFFER_TOKENS
-      : Math.floor(effectiveWindow * 0.1);
-  return Math.max(
-    MIN_COMPACT_TOKEN_LIMIT,
-    Math.floor(effectiveWindow - reserveBuffer),
-  );
-}
-
 /**
  * 三级压缩历史组装（只作用于发往模型副本，落库原文不变）：
  * 估算超限 → L1 预算裁剪 → 仍超限时优先复用跨轮缓存摘要（跳过 LLM）→ 否则 L2 LLM 生成摘要替换 → 兜底丢最旧（L3）
@@ -917,12 +900,18 @@ async function compactHistoryForModelSend(
     contextWindowTokens,
     maxOutputTokens,
   );
+  // info 跨轮工具结果总预算（token）= 有效窗口 × 15%：随窗口伸缩，替代原固定 80k 字符
+  const toolResultBudgetTokens = computeHistoryToolResultBudgetTokens(
+    contextWindowTokens,
+    maxOutputTokens,
+  );
   const recentKeep = COMPACT_RECENT_KEEP;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
     const result = compactHistoryForSend(history, {
       tokenLimit,
       recentKeep,
+      toolResultBudgetTokens,
       summaryText: null,
     });
     return { items: result.items, level: result.level };
@@ -931,6 +920,7 @@ async function compactHistoryForModelSend(
   const afterBudget = compactHistoryForSend(history, {
     tokenLimit,
     recentKeep,
+    toolResultBudgetTokens,
     summaryText: null,
   });
   if (afterBudget.level === 'budget') {
@@ -985,6 +975,7 @@ async function compactHistoryForModelSend(
   const result = compactHistoryForSend(history, {
     tokenLimit,
     recentKeep,
+    toolResultBudgetTokens,
     summaryText,
   });
   return {
@@ -1617,13 +1608,15 @@ function loadUserCommands(): AgentPrepCommand[] {
 
 /**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
- * @returns systemAppend 追加块 + 处理后的用户文本（template 命令整段替换后）+ 可读资源根（readableRoots）
+ * @returns systemAppend 追加块（跨轮稳定内容）+ turnContextBlocks 轮次易变块（git 快照/记忆召回，
+ *          注入到最后一条 user 消息而非 system，保住前缀缓存）+ 处理后的用户文本 + 可读资源根
  */
 async function buildTurnSystemAppend(
   workspaceRoot: string,
   userText: string,
 ): Promise<{
   systemAppend: string | null;
+  turnContextBlocks: string[];
   preparedUserText: string;
   usedSkillSlug?: string;
   /** 本轮激活的可读资源根（skill/command 目录；工具层只读白名单数据源） */
@@ -1693,6 +1686,8 @@ async function buildTurnSystemAppend(
       );
     }
     const blocks: string[] = [];
+    // info 轮次易变块（git 快照 + 记忆召回）：每轮必变，注入 user 消息而非 system，防前缀缓存逐轮失效
+    const turnContextBlocks: string[] = [];
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
     }
@@ -1708,16 +1703,16 @@ async function buildTurnSystemAppend(
     if (prep.slashSystemBlock) {
       blocks.push(prep.slashSystemBlock);
     }
-    // info git 快照块（分支/未提交改动/最近提交；非仓库或 git 不可用时为空不注入）
+    // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
     if (gitBlock) {
-      blocks.push(gitBlock);
+      turnContextBlocks.push(gitBlock);
     }
     // info 子代理清单区块（enabled 项；空池不注入）——模型据此可用 TaskCreate(subagentType) 委派
     const subagentsBlock = buildSubagentsSystemAppend(subagentPool);
     if (subagentsBlock) {
       blocks.push(subagentsBlock);
     }
-    // info 相关性记忆精选注入（LLM 精选 + 启发式兜底；失败静默不影响主对话）
+    // info 相关性记忆精选注入（LLM 精选 + 启发式兜底）随每轮 query 变化 → 归入轮次易变块
     try {
       const queryText = userText.trim().slice(0, 2000);
       if (queryText) {
@@ -1731,7 +1726,7 @@ async function buildTurnSystemAppend(
               })
             : null;
         if (relevantBlock) {
-          blocks.push(relevantBlock);
+          turnContextBlocks.push(relevantBlock);
         }
       }
     } catch {
@@ -1739,6 +1734,7 @@ async function buildTurnSystemAppend(
     }
     return {
       systemAppend: blocks.length > 0 ? blocks.join('\n\n') : null,
+      turnContextBlocks,
       preparedUserText: prep.userText,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
       ...(skillHitForStats
@@ -1748,7 +1744,12 @@ async function buildTurnSystemAppend(
       readableRoots: prep.readableRoots,
     };
   } catch {
-    return { systemAppend: null, preparedUserText: userText, readableRoots: [] };
+    return {
+      systemAppend: null,
+      turnContextBlocks: [],
+      preparedUserText: userText,
+      readableRoots: [],
+    };
   }
 }
 
@@ -5995,7 +5996,46 @@ function listWorkspaceFilesCached(root: string): string[] {
 }
 
 /** 构建含工作区记忆索引与计划执行上下文的系统提示词 */
+/** 线程级工作区上下文快照缓存（树摘要+记忆索引按线程首次计算后跨轮复用，保前缀缓存字节稳定） */
+const threadWorkspaceContextCache = createThreadScopedSnapshotCache<{
+  treeBlock: string;
+  memoryBlock: string;
+}>();
+
+/**
+ * 构建记忆索引注入块（索引非空走索引版，空态走冷启动教学版）
+ * @returns 记忆注入块文本（readMemoryEntrypoint 失败按空态降级）
+ */
+async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
+  let index = '';
+  try {
+    index = (await readMemoryEntrypoint(workspaceRoot)) ?? '';
+  } catch {
+    index = '';
+  }
+  if (index && index.trim().length > 0) {
+    // info 索引截断保护（200 行 / 25KB，对齐原版 memdir 语义）
+    const safeIndex = truncateEntrypointContent(index);
+    return (
+      `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
+      MEMORY_USAGE_GUIDE +
+      '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
+      '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
+      safeIndex
+    );
+  }
+  // info 空态冷启动（对齐 Async memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
+  // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
+  return (
+    `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
+    MEMORY_USAGE_GUIDE +
+    '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
+    '可用 write_file 保存新记忆文件并创建索引。'
+  );
+}
+
 async function buildIdeSystemPrompt(
+  threadId: string,
   workspaceRoot?: string,
   planExecute?: IdePlanExecutePayload,
   builtinRole?: string,
@@ -6087,40 +6127,33 @@ async function buildIdeSystemPrompt(
     );
   }
   if (workspaceRoot) {
-    // info 工作区树摘要注入（模型开局即知项目结构；全量枚举防深层大目录挤掉浅层结构；
-    // info 30s TTL 缓存防每轮同步枚举阻塞主进程，陈旧窗口与 gitContext 快照同节奏）
-    try {
-      const files = listWorkspaceFilesCached(workspaceRoot);
-      if (files.length > 0) {
-        sections.push(
-          '【工作区结构摘要】\n' +
-            '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read_file 按需检索细节）\n' +
-            buildWorkspaceTreeSummary(files),
-        );
-      }
-    } catch {
-      // info 树摘要失败不影响轮次
+    // info 线程级快照：树摘要 + 记忆索引按线程首次计算后跨轮复用（原每轮重算导致 system 逐轮漂移、
+    // info provider 前缀缓存失效）；同一会话内字节稳定，新线程/新进程自动重建
+    const snapshot = await threadWorkspaceContextCache.get(
+      `${workspaceRoot}::${threadId}`,
+      async () => {
+        // info 树摘要构建（全量枚举防深层大目录挤掉浅层结构；失败按空块降级）
+        let treeBlock = '';
+        try {
+          const files = listWorkspaceFilesCached(workspaceRoot);
+          if (files.length > 0) {
+            treeBlock =
+              '【工作区结构摘要】\n' +
+              '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read_file 按需检索细节）\n' +
+              buildWorkspaceTreeSummary(files);
+          }
+        } catch {
+          // info 树摘要失败不影响轮次
+        }
+        const memoryBlock = await buildMemoryIndexBlock(workspaceRoot);
+        return { treeBlock, memoryBlock };
+      },
+    );
+    if (snapshot.treeBlock) {
+      sections.push(snapshot.treeBlock);
     }
-    const index = await readMemoryEntrypoint(workspaceRoot);
-    if (index && index.trim().length > 0) {
-      // info 索引截断保护（200 行 / 25KB，对齐原版 memdir 语义）
-      const safeIndex = truncateEntrypointContent(index);
-      sections.push(
-        `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
-          MEMORY_USAGE_GUIDE +
-          '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
-          '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
-          safeIndex,
-      );
-    } else {
-      // info 空态冷启动（对齐 Async memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
-      // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
-      sections.push(
-        `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
-          MEMORY_USAGE_GUIDE +
-          '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
-          '可用 write_file 保存新记忆文件并创建索引。',
-      );
+    if (snapshot.memoryBlock) {
+      sections.push(snapshot.memoryBlock);
     }
   }
   // info 插件贡献已改为轮次预处理的结构化合并（skills ./slug 触发 + slash 命令模板展开），不再注入文本索引
@@ -7317,12 +7350,18 @@ export async function runIdeChatTurn(
       '';
     const prep: {
       systemAppend: string | null;
+      turnContextBlocks: string[];
       preparedUserText: string;
       usedSkillSlug?: string;
       readableRoots: string[];
     } = workspaceRoot
       ? await buildTurnSystemAppend(workspaceRoot, lastUserText)
-      : { systemAppend: null, preparedUserText: lastUserText, readableRoots: [] };
+      : {
+          systemAppend: null,
+          turnContextBlocks: [],
+          preparedUserText: lastUserText,
+          readableRoots: [],
+        };
     turnUsedSkillSlug = prep.usedSkillSlug;
     // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
     const expandedHistory = cloneMessagesWithExpandedLastUser(
@@ -7338,11 +7377,17 @@ export async function runIdeChatTurn(
               : h,
           )
         : expandedHistory;
+    // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
+    // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
+    const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
+    const contextInjectedHistory = turnContextSection
+      ? appendTurnContextToLastUser(modelHistory, turnContextSection)
+      : modelHistory;
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
     // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
     const seenToolCallIds = new Set<string>();
-    for (const item of modelHistory) {
+    for (const item of contextInjectedHistory) {
       if (item.role === 'assistant') {
         messages.push(
           ...buildAssistantModelMessages(item.content, seenToolCallIds),
@@ -7357,6 +7402,7 @@ export async function runIdeChatTurn(
       readAgentSettingsSnapshot().providerIdentity as
         Parameters<typeof prependProviderIdentitySystemPrompt>[0] | undefined,
       await buildIdeSystemPrompt(
+        threadId,
         workspaceRoot,
         options.planExecute,
         options.builtinRole,

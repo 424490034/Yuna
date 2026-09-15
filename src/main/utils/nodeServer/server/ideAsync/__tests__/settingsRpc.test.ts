@@ -1,6 +1,6 @@
-// info 隔离窗口模块重依赖链（仅消费 broadcastYunaThemeMode，测试中无需真实广播）
+// info 隔离窗口模块重依赖链（仅消费 broadcastYunaUiSettings，测试中断言广播载荷）
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
-  broadcastYunaThemeMode: jest.fn(),
+  broadcastYunaUiSettings: jest.fn(),
 }));
 // info 隔离存量迁移重依赖链（迁移行为由 yunaProviderMigration.test.ts 覆盖）
 jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
@@ -10,8 +10,12 @@ jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';
 import { settingsStore } from '../settingsRpc';
+import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
+
+/** 广播 mock（jest.fn 断言用） */
+const mockBroadcast = jest.mocked(broadcastYunaUiSettings);
 
 /** 构造 RPC 入参 */
 function makeProps(body: Record<string, unknown>): Props {
@@ -20,6 +24,7 @@ function makeProps(body: Record<string, unknown>): Props {
 
 beforeEach(() => {
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+  mockBroadcast.mockClear();
 });
 
 /** 二级合并：ui 子键部分补丁不得互相清场 */
@@ -87,5 +92,41 @@ describe('ideSettingsRpc mergeSettings', () => {
   it('rejects invalid payloads', async () => {
     expect((await ideSettingsRpc(makeProps({ action: 'set' }))).ok).toBe(false);
     expect((await ideSettingsRpc(makeProps({ action: 'unknown' }))).ok).toBe(false);
+  });
+});
+
+/** 多窗口主题跟随：ui 域写入触发外观广播 */
+describe('ideSettingsRpc ui broadcast', () => {
+  it('broadcasts full ui domain on set for multi-window appearance sync', async () => {
+    const ui = { colorMode: 'dark', themePresetId: 'cursor', accentColor: '#0169CC', uiFontPreset: 'inter' };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
+  it('broadcasts ui domain even without colorMode (appearance-only patches)', async () => {
+    const ui = { themePresetId: 'forest', accentColor: '#2F9E5C' };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
+  it('forwards mixed ui patches to broadcast layer (layout keys filtered downstream)', async () => {
+    const ui = { colorMode: 'light', layoutMode: 'agent', sidebarLayout: { left: 200 } };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
+  it('forwards layout-only ui patches too (whitelist owned by broadcast layer)', async () => {
+    const ui = { sidebarLayout: { left: 200, right: 300 } };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
+  it('does not broadcast when set has no ui domain', async () => {
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
+    expect(mockBroadcast).not.toHaveBeenCalled();
   });
 });

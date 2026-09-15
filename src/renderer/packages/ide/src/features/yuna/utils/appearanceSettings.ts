@@ -392,6 +392,32 @@ export function isAppearanceFactoryDefault(appearance: AppAppearanceSettings, co
 	return keys.every((k) => n[k] === d[k]);
 }
 
+/** 外观设置全量字段（相等性比较用，与内置默认判定同源） */
+const APPEARANCE_COMPARE_KEYS: (keyof AppAppearanceSettings)[] = [
+	'accentColor',
+	'backgroundColor',
+	'foregroundColor',
+	'themePresetId',
+	'uiFontPreset',
+	'codeFontPreset',
+	'translucentSidebar',
+	'contrast',
+	'usePointerCursors',
+	'uiFontSize',
+	'codeFontSize',
+];
+
+/** 判定两份外观设置归一化后是否一致（多窗口广播防回环、抑制冗余落盘） */
+export function isSameAppearanceSettings(
+	a: AppAppearanceSettings,
+	b: AppAppearanceSettings,
+	scheme: 'light' | 'dark'
+): boolean {
+	const na = normalizeAppearanceSettings(a, scheme);
+	const nb = normalizeAppearanceSettings(b, scheme);
+	return APPEARANCE_COMPARE_KEYS.every((k) => na[k] === nb[k]);
+}
+
 export function normalizeUiFontPreset(raw: unknown): UiFontPresetId {
 	if (raw === 'apple' || raw === 'inter' || raw === 'segoe') {
 		return raw;
@@ -501,6 +527,7 @@ export function normalizeAppearanceSettings(
  * 外观设置转 `settings:set` 的 ui 域补丁。
  * 字段与 useSettingsPersistence.persistSettings 的 ui 外观域保持一致，
  * 供外观即时持久化与快照自愈回写两处共用，避免字段漂移。
+ * 注意：主进程跨窗口广播白名单见 yunaUiAppearanceBroadcast.ts 的 UI_APPEARANCE_KEYS，新增键需同步。
  */
 export function appearanceToUiPatch(
 	appearance: AppAppearanceSettings,
