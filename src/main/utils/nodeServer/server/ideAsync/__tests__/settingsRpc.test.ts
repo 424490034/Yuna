@@ -111,6 +111,20 @@ describe('ideSettingsRpc ui broadcast', () => {
     expect(mockBroadcast).toHaveBeenCalledWith(ui);
   });
 
+  it('forwards mixed ui patches to broadcast layer (layout keys filtered downstream)', async () => {
+    const ui = { colorMode: 'light', layoutMode: 'agent', sidebarLayout: { left: 200 } };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
+  it('forwards layout-only ui patches too (whitelist owned by broadcast layer)', async () => {
+    const ui = { sidebarLayout: { left: 200, right: 300 } };
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui } }));
+    expect(mockBroadcast).toHaveBeenCalledTimes(1);
+    expect(mockBroadcast).toHaveBeenCalledWith(ui);
+  });
+
   it('does not broadcast when set has no ui domain', async () => {
     await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
     expect(mockBroadcast).not.toHaveBeenCalled();

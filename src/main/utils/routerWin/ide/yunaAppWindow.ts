@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
+import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -427,13 +428,17 @@ export const YUNA_SHELL_THEME_CHANNEL = 'yuna-shell:themeMode';
 
 /**
  * ui 外观域变更广播（settingsRpc set 写入 ui 域后调用）
- * 多窗口主题/配色/字体跟随；载荷同时携带 colorMode 快捷字段与完整 ui 补丁
- * @param ui 本次写入的 ui 域补丁（含 colorMode 时同步亮暗，其余字段驱动外观跟随）
+ * 经 pickYunaUiAppearance 裁剪：仅当补丁含外观键时广播，布局键不跨窗口
+ * @param ui 本次写入的 ui 域补丁
  */
 export const broadcastYunaUiSettings = (ui: Record<string, unknown>): void => {
+  const appearance = pickYunaUiAppearance(ui);
+  if (!appearance) {
+    return;
+  }
   broadcastToYunaWindows(YUNA_SHELL_THEME_CHANNEL, {
-    colorMode: typeof ui.colorMode === 'string' ? ui.colorMode : undefined,
-    ui,
+    colorMode: typeof appearance.colorMode === 'string' ? appearance.colorMode : undefined,
+    ui: appearance,
   });
 };
 

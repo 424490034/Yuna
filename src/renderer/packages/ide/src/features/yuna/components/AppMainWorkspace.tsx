@@ -175,7 +175,11 @@ import {
 	readStoredColorMode,
 	resolveEffectiveScheme,
 } from '../utils/colorMode';
-import { isSameAppearanceSettings, normalizeAppearanceSettings } from '../utils/appearanceSettings';
+import {
+	appearanceToUiPatch,
+	isSameAppearanceSettings,
+	normalizeAppearanceSettings,
+} from '../utils/appearanceSettings';
 import type { AgentUserInputRequest } from '../types/agentSessionTypes';
 import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
 import {
@@ -1899,18 +1903,24 @@ function AppMainWorkspaceInner() {
 				setColorMode(next);
 				writeStoredColorMode(next);
 			}
-			// info 外观域同步（主题预设/配色/字体）：归一化后与当前一致则跳过，防止广播回环
+			// info 外观域同步（主题预设/配色/字体）：补丁须与外观键有交集，纯布局键补丁不参与
 			if (raw?.ui && typeof raw.ui === 'object') {
-				const incomingScheme = resolveEffectiveScheme(
-					next === 'light' || next === 'dark' || next === 'system' ? next : colorMode,
-					readPrefersDark(),
-				);
-				const incoming = normalizeAppearanceSettings(
-					raw.ui as Partial<Record<string, unknown>>,
-					incomingScheme,
-				);
-				if (!isSameAppearanceSettings(incoming, appearanceSettings, incomingScheme)) {
-					setAppearanceSettings(incoming);
+				const patch = raw.ui as Record<string, unknown>;
+				// info 外观键交集基准与 appearanceToUiPatch 持久化字段同源，避免键列表漂移；hasOwn 防原型链键误放行
+				const appearanceKeys = appearanceToUiPatch(appearanceSettings, colorMode);
+				if (Object.keys(patch).some((k) => Object.hasOwn(appearanceKeys, k))) {
+					const incomingScheme = resolveEffectiveScheme(
+						next === 'light' || next === 'dark' || next === 'system' ? next : colorMode,
+						readPrefersDark(),
+					);
+					// info 以当前外观为基底叠加补丁外观键（缺失字段保留当前值，部分补丁不重置外观）
+					const incoming = normalizeAppearanceSettings(
+						{ ...appearanceSettings, ...patch },
+						incomingScheme,
+					);
+					if (!isSameAppearanceSettings(incoming, appearanceSettings, incomingScheme)) {
+						setAppearanceSettings(incoming);
+					}
 				}
 			}
 		});

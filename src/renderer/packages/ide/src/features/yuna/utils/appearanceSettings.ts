@@ -527,6 +527,7 @@ export function normalizeAppearanceSettings(
  * 外观设置转 `settings:set` 的 ui 域补丁。
  * 字段与 useSettingsPersistence.persistSettings 的 ui 外观域保持一致，
  * 供外观即时持久化与快照自愈回写两处共用，避免字段漂移。
+ * 注意：主进程跨窗口广播白名单见 yunaUiAppearanceBroadcast.ts 的 UI_APPEARANCE_KEYS，新增键需同步。
  */
 export function appearanceToUiPatch(
 	appearance: AppAppearanceSettings,
