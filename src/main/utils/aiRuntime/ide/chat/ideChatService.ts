@@ -214,16 +214,18 @@ import {
 } from './threadTitleCore';
 import {
   matchSkillPrefix,
-  normalizeConfiguredRules,
+  normalizeConfiguredRulesFromOrigin,
   parseFrontmatterMeta,
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
   renderRulesSystemBlock,
   stripFrontmatter,
+  type AgentConfiguredRule,
   type AgentPrepCommand,
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
   recordSkillUsage,
   recordSkillSuccessRate,
@@ -1469,6 +1471,47 @@ async function loadConfiguredSubagents(
 }
 
 /**
+ * 读取设置域规则（user/project 双轨合并）：
+ * user 级来自 settings store 的 agent.rules；project 级来自工作区 .yuna/agent.json；
+ * 合并顺序 user 在前 project 在后（对齐 Async mergeAgentWithProjectSlice），同 scope 内保持数组顺序
+ */
+async function loadConfiguredRules(
+  workspaceRoot: string,
+): Promise<AgentConfiguredRule[]> {
+  const rawUser = readAgentSettingsSnapshot().rules;
+  const userOut = normalizeConfiguredRulesFromOrigin(rawUser, 'user');
+  if (userOut.droppedCount > 0) {
+    aiLogger.warn(`[ide-agent] user 级规则归一丢弃 ${userOut.droppedCount} 条非法条目`);
+  }
+  const projectRules: AgentConfiguredRule[] = [];
+  try {
+    const filePath = path.join(workspaceRoot, '.yuna', 'agent.json');
+    const raw = await fs.readFile(filePath, 'utf-8');
+    const parsed = parseWorkspaceAgentJson(raw);
+    if (parsed.quarantined) {
+      // info 静默隔离：改名 .corrupt-<ts>.bak 留痕，空配置继续轮次（与 workspaceAgent:get 同语义）
+      const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+      await fs.rename(filePath, backupPath).catch(() => {});
+      aiLogger.error(`[ide-agent] .yuna/agent.json 损坏已隔离: ${backupPath}`);
+    } else {
+      const projectOut = normalizeConfiguredRulesFromOrigin(
+        parsed.slice.rules,
+        'project',
+      );
+      if (projectOut.droppedCount > 0) {
+        aiLogger.warn(
+          `[ide-agent] project 级规则归一丢弃 ${projectOut.droppedCount} 条非法条目`,
+        );
+      }
+      projectRules.push(...projectOut.rules);
+    }
+  } catch {
+    /* 无 agent.json 或读取失败：项目级切片视为空 */
+  }
+  return [...userOut.rules, ...projectRules];
+}
+
+/**
  * 子代理基座系统段（对齐 Async managedSubagents 继承语义）：
  * 语言纪律 + 工具使用约定（子代理与主代理同受约束；不含 begin_outcome/Task 族主循环专属内容）
  */
@@ -1636,10 +1679,8 @@ async function buildTurnSystemAppend(
       commands,
       skills,
       rules,
-      // info 设置域规则三 scope（always/glob/manual；宽松校验后喂入核心）
-      configuredRules: normalizeConfiguredRules(
-        readAgentSettingsSnapshot().rules,
-      ),
+      // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
+      configuredRules: await loadConfiguredRules(workspaceRoot),
       // info @ 路径收集与 glob 规则匹配源（全量枚举对齐 @ 引用展开行为）
       workspaceFiles: listWorkspaceRelativeFiles(workspaceRoot, Infinity),
     });
@@ -4791,17 +4832,14 @@ export async function buildIdeToolSet(
               // info 子代理基座继承（对齐 Async managedSubagents agentSystemAppend 合并语义）：
               // info 语言/工具纪律段 + 工作区规则块 + 设置域 always 规则（子代理与主代理同受规则约束；
               // info glob/manual 依赖用户消息上下文，子代理轮不适用）
-              const [subRules, subAlwaysBlocks] = await Promise.all([
+              const [subRules, subConfiguredRules] = await Promise.all([
                 loadWorkspaceRules(workspaceRoot),
-                Promise.resolve(
-                  renderAlwaysRuleBlocks(
-                    normalizeConfiguredRules(readAgentSettingsSnapshot().rules),
-                  ),
-                ),
+                loadConfiguredRules(workspaceRoot),
               ]);
               const subRulesBlock = [
                 renderRulesSystemBlock(subRules) ?? '',
-                ...subAlwaysBlocks,
+                // info 子代理与主代理同受 always 规则约束（含 project 级）
+                ...renderAlwaysRuleBlocks(subConfiguredRules),
               ]
                 .filter(Boolean)
                 .join('\n\n');

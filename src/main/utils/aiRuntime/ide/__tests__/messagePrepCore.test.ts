@@ -3,11 +3,13 @@ import {
   matchSlashCommand,
   matchSkillPrefix,
   normalizeConfiguredRules,
+  normalizeConfiguredRulesFromOrigin,
   pathMatchesGlobCore,
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
   renderCommandBody,
   renderGlobMatchedRuleBlocks,
+  renderRulesSystemBlock,
   stripFrontmatter,
 } from '../chat/agentMessagePrepCore';
 
@@ -244,7 +246,76 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     expect(prep.configuredRuleBlocks[0]).toContain('总规范');
   });
 
-  it('prompt 命令命中收集 commandDir 为 readableRoots', () => {
+  it('user 级：合法条目透传并标记 origin=user', () => {
+    const out = normalizeConfiguredRulesFromOrigin(
+      [{ id: 'r1', name: 'N', content: 'C', scope: 'always', enabled: true }],
+      'user',
+    );
+    expect(out.rules).toEqual([
+      { id: 'r1', name: 'N', content: 'C', scope: 'always', enabled: true, origin: 'user' },
+    ]);
+    expect(out.droppedCount).toBe(0);
+  });
+
+  it('project 级：非法条目剔除并计数（缺 content/scope 非法/非对象）', () => {
+    const out = normalizeConfiguredRulesFromOrigin(
+      [
+        { id: 'r1', name: 'N', content: 'C', scope: 'always' },
+        { id: 'r2', name: 'N', scope: 'always' },
+        { id: 'r3', name: 'N', content: 'C', scope: 'bogus' },
+        'junk',
+        null,
+      ],
+      'project',
+    );
+    expect(out.rules).toHaveLength(1);
+    expect(out.rules[0]!.origin).toBe('project');
+    expect(out.droppedCount).toBe(4);
+  });
+
+  it('globPattern 非字符串丢弃该字段但保留条目', () => {
+    const out = normalizeConfiguredRulesFromOrigin(
+      [{ id: 'r1', name: 'N', content: 'C', scope: 'glob', globPattern: 123 }],
+      'project',
+    );
+    expect(out.rules[0]!.globPattern).toBeUndefined();
+    expect(out.droppedCount).toBe(0);
+  });
+
+  it('非数组输入返回空并计 0 丢弃', () => {
+    expect(normalizeConfiguredRulesFromOrigin('bad', 'user')).toEqual({
+      rules: [],
+      droppedCount: 0,
+    });
+  });
+
+  it('renderRulesSystemBlock 块头标注来源目录清单', () => {
+    const block = renderRulesSystemBlock([
+      { relPath: '.yuna/rules/Style.md', content: '使用中文注释' },
+    ]);
+    expect(block).toContain('来源 .yuna/rules、.claude/rules、.cursor/rules、CLAUDE.md');
+    expect(block).toContain('--- .yuna/rules/Style.md ---');
+  });
+
+  it('project 轨规则名追加（项目级）后缀，user 轨维持原样', () => {
+    const list = [
+      { id: 'u1', name: '用户规范', content: 'CU', scope: 'always' as const, enabled: true, origin: 'user' as const },
+      { id: 'p1', name: '项目规范', content: 'CP', scope: 'always' as const, enabled: true, origin: 'project' as const },
+    ];
+    const blocks = renderAlwaysRuleBlocks(list);
+    expect(blocks[0]).toBe('#### Rule: 用户规范\nCU');
+    expect(blocks[1]).toBe('#### Rule: 项目规范（项目级）\nCP');
+  });
+
+  it('glob/manual 块同样应用（项目级）标注', () => {
+    const project = { id: 'p1', name: 'P', content: 'C', scope: 'glob' as const, globPattern: 'src/**', enabled: true, origin: 'project' as const };
+    expect(renderGlobMatchedRuleBlocks([project], ['src/a.ts'])[0]).toContain('#### Rule（路径匹配）: P（项目级）');
+    const manual = { id: 'm1', name: 'M', content: 'C', scope: 'manual' as const, enabled: true, origin: 'project' as const };
+    const out = applyManualRuleInvocationsCore('@rule:M', [manual]);
+    expect(out.manualBlocks[0]).toContain('#### Rule（手动 @rule）: M（项目级）');
+  });
+
+  it('prompt 命中收集 commandDir 为 readableRoots', () => {
     const prep = prepareAgentUserTurn({
       userText: '/plan 做登录',
       commands,

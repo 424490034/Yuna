@@ -14,6 +14,9 @@ import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
 import { readIdeWorkspaceRoot } from './workspaceRpc';
 import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
+import { normalizeConfiguredRulesFromOrigin } from '../../../aiRuntime/ide/chat/agentMessagePrepCore';
+import { parseWorkspaceAgentJson } from '../../../aiRuntime/ide/chat/workspaceAgentJsonCore';
+import { aiLogger } from '../../../logger';
 
 export type IdeSettingsActionsReq = {
   action?: string;
@@ -165,29 +168,31 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return botChannelStatus(payload);
     }
 
-    // info 项目级 agent 配置读取（.yuna/agent.json）
+    // info 项目级 agent 配置读取（.yuna/agent.json）：解析走纯核心；损坏文件改名隔离（.corrupt-<ts>.bak）防反复解析失败
     case 'workspaceAgent:get': {
       const root = readIdeWorkspaceRoot();
       if (!root) {
         return { ok: true, slice: {} };
       }
+      const filePath = path.join(root, '.yuna', 'agent.json');
       try {
-        const raw = await fs.readFile(path.join(root, '.yuna', 'agent.json'), 'utf-8');
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        return {
-          ok: true,
-          slice: {
-            rules: Array.isArray(parsed.rules) ? parsed.rules : [],
-            skills: Array.isArray(parsed.skills) ? parsed.skills : [],
-            subagents: Array.isArray(parsed.subagents) ? parsed.subagents : [],
-          },
-        };
+        const raw = await fs.readFile(filePath, 'utf-8');
+        const parsed = parseWorkspaceAgentJson(raw);
+        if (parsed.quarantined) {
+          // info 静默隔离：改名 .corrupt-<ts>.bak 留痕原始内容，返回空配置继续（不抛错不中断）
+          const backupPath = `${filePath}.corrupt-${Date.now()}.bak`;
+          await fs.rename(filePath, backupPath).catch(() => {});
+          aiLogger.error(`[settings] .yuna/agent.json 损坏已隔离: ${backupPath}`);
+          return { ok: true, slice: {} };
+        }
+        return { ok: true, slice: parsed.slice };
       } catch {
+        // info 文件不存在等读取失败：项目级切片视为空
         return { ok: true, slice: {} };
       }
     }
 
-    // info 项目级 agent 配置写入（subagents 元素经核心归一：非法剔除 / memoryScope 回退 / enabled 默认）
+    // info 项目级 agent 配置写入（subagents/rules 元素经核心归一：非法剔除 / 字段回退 / enabled 默认）
     case 'workspaceAgent:set': {
       const root = readIdeWorkspaceRoot();
       if (!root) {
@@ -199,8 +204,17 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             .map((s) => normalizeSubagent(s, 'project'))
             .filter((s): s is NonNullable<typeof s> => s !== null)
         : [];
+      // info rules 与 subagents 同级归一：非法条目剔除（防御脏数据落盘），数量差异留痕
+      const rawRules = Array.isArray(slice.rules) ? slice.rules : [];
+      const { rules, droppedCount } = normalizeConfiguredRulesFromOrigin(
+        rawRules,
+        'project',
+      );
+      if (droppedCount > 0) {
+        aiLogger.warn(`[settings] workspaceAgent:set 丢弃 ${droppedCount} 条非法规则`);
+      }
       const normalized = {
-        rules: Array.isArray(slice.rules) ? slice.rules : [],
+        rules,
         skills: Array.isArray(slice.skills) ? slice.skills : [],
         subagents,
       };

@@ -107,6 +107,8 @@ export type AgentConfiguredRule = {
   globPattern?: string;
   /** 是否启用（缺省视为启用） */
   enabled: boolean;
+  /** 来源轨（user=全局设置；project=工作区 .yuna/agent.json）；undefined=未标注轨 */
+  origin?: 'user' | 'project';
 };
 
 /** 消息预处理结果（system 追加块集合） */
@@ -170,12 +172,13 @@ export function renderCommandBody(body: string, args: string): string {
 }
 
 /**
- * 规则全文块渲染（主轮与子代理基座共用）
+ * 规则全文块渲染（主轮与子代理基座共用）：
+ * 块头标注来源目录清单（对齐 Async「从项目导入的规则」语义），逐条路径见各行
  */
 export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
   return rules.length > 0
     ? [
-        `【项目规则】（${rules.length} 条；请遵循）`,
+        `【项目规则】（${rules.length} 条；来源 .yuna/rules、.claude/rules、.cursor/rules、CLAUDE.md；请遵循）`,
         ...rules.map((r) => `--- ${r.relPath} ---\n${r.content}`),
       ].join('\n\n')
     : null;
@@ -301,32 +304,57 @@ export function prepareAgentUserTurn(args: {
  * enabled 缺省视为启用；globPattern 仅在字符串非空时保留。
  */
 export function normalizeConfiguredRules(raw: unknown): AgentConfiguredRule[] {
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  const out: AgentConfiguredRule[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
-    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
-    const content = typeof rec.content === 'string' ? rec.content.trim() : '';
-    const scope = rec.scope;
-    if (!id || !name || !content) {
-      continue;
-    }
-    if (scope !== 'always' && scope !== 'glob' && scope !== 'manual') {
-      continue;
-    }
-    const globPattern =
-      typeof rec.globPattern === 'string' && rec.globPattern.trim()
-        ? rec.globPattern.trim()
-        : undefined;
-    out.push({ id, name, content, scope, globPattern, enabled: rec.enabled !== false });
-  }
-  return out;
+	return normalizeConfiguredRulesFromOrigin(raw, 'user').rules.filter(
+		// info 兼容既有签名：委托归一后剔除 origin 标记（原消费方不感知来源轨）
+		({ origin: _origin, ...rest }) => rest,
+	);
+}
+
+/** 单条设置域规则校验：合法返回归一条目，非法返回 null（字段语义与既有宽松校验一致） */
+function normalizeConfiguredRuleItem(item: unknown): AgentConfiguredRule | null {
+	if (!item || typeof item !== 'object') {
+		return null;
+	}
+	const rec = item as Record<string, unknown>;
+	const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+	const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+	const content = typeof rec.content === 'string' ? rec.content.trim() : '';
+	const scope = rec.scope;
+	if (!id || !name || !content) {
+		return null;
+	}
+	if (scope !== 'always' && scope !== 'glob' && scope !== 'manual') {
+		return null;
+	}
+	const globPattern =
+		typeof rec.globPattern === 'string' && rec.globPattern.trim()
+			? rec.globPattern.trim()
+			: undefined;
+	return { id, name, content, scope, globPattern, enabled: rec.enabled !== false };
+}
+
+/**
+ * 带来源轨的设置域规则归一：逐字段校验 + origin 标记 + 丢弃计数；
+ * 非法条目剔除（调用方按 droppedCount 告警），防御 .yuna/agent.json 原样落盘的历史脏数据
+ */
+export function normalizeConfiguredRulesFromOrigin(
+	raw: unknown,
+	origin: 'user' | 'project',
+): { rules: AgentConfiguredRule[]; droppedCount: number } {
+	if (!Array.isArray(raw)) {
+		return { rules: [], droppedCount: 0 };
+	}
+	const rules: AgentConfiguredRule[] = [];
+	let droppedCount = 0;
+	for (const item of raw) {
+		const rule = normalizeConfiguredRuleItem(item);
+		if (rule) {
+			rules.push({ ...rule, origin });
+		} else {
+			droppedCount += 1;
+		}
+	}
+	return { rules, droppedCount };
 }
 
 /** manual 规则调用标记：@rule:"名称" / @rule:<uuid> / @rule:裸token（对齐 Async MANUAL_RULE_RE） */
@@ -363,7 +391,9 @@ export function applyManualRuleInvocationsCore(
         const key = (q1 ?? q2 ?? q3 ?? '').trim();
         const rule = resolveRule(key);
         if (rule) {
-          blocks.push(`#### Rule（手动 @rule）: ${rule.name}\n${rule.content}`);
+          blocks.push(
+            `#### Rule（手动 @rule）: ${ruleNameWithOrigin(rule.name, rule.origin)}\n${rule.content}`,
+          );
         } else {
           blocks.push(
             `#### Rule（手动 @rule）: 未找到匹配项 "${key}"\n（请检查规则 id 或名称是否与设置中 Manual 规则一致。）`,
@@ -416,11 +446,18 @@ export function pathMatchesGlobCore(relPath: string, pattern: string): boolean {
   return re.test(base);
 }
 
+/** 规则名来源标注（project 轨追加「（项目级）」；user 轨维持原样） */
+function ruleNameWithOrigin(name: string, origin: AgentConfiguredRule['origin']): string {
+  return origin === 'project' ? `${name}（项目级）` : name;
+}
+
 /** always 规则块渲染（仅 enabled+always；对齐 Async buildEnabledAlwaysRuleBlocks 标题格式） */
 export function renderAlwaysRuleBlocks(rules: AgentConfiguredRule[]): string[] {
   return rules
     .filter((r) => r.enabled && r.scope === 'always')
-    .map((r) => `#### Rule: ${r.name}\n${r.content}`);
+    .map(
+      (r) => `#### Rule: ${ruleNameWithOrigin(r.name, r.origin)}\n${r.content}`,
+    );
 }
 
 /** glob 规则块渲染（atPaths 任一路径命中模式即注入；对齐 Async 路径匹配块标题） */
@@ -437,7 +474,9 @@ export function renderGlobMatchedRuleBlocks(
       continue;
     }
     if (atPaths.some((p) => pathMatchesGlobCore(p, r.globPattern ?? ''))) {
-      blocks.push(`#### Rule（路径匹配）: ${r.name}\n${r.content}`);
+      blocks.push(
+        `#### Rule（路径匹配）: ${ruleNameWithOrigin(r.name, r.origin)}\n${r.content}`,
+      );
     }
   }
   return blocks;
