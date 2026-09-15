@@ -546,6 +546,9 @@ function respondRestoredGate(
       target.hasUserMessages = true;
       writeSnapshot(next);
     },
+  }).catch((err) => {
+    // info 元失败兜底（复审 N1）：降级路径自身写盘异常逃逸时留痕，防未处理 rejection
+    aiLogger.error(`[ideChat] resume gate unhandled: ${err}`);
   });
   return { ok: true };
 }
