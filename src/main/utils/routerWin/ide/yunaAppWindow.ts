@@ -3,12 +3,13 @@
 // info 窗口身份通过 URL query 参数 yunaWinId 传递给渲染层，nodeServer 调用凭此定位窗口
 // info 每 host 维度复用：同 host 同 kind(+surface) 已有存活窗口时聚焦，否则新建
 
-import { BrowserWindow, dialog, screen, type Rectangle } from 'electron';
+import { BrowserWindow, dialog, screen, shell, type Rectangle } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
+import { isGoogleLoginUrl } from './googleLoginHosts';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -242,6 +243,19 @@ const createYunaWindow = (opts: {
   };
   entriesByYunaId.set(yunaWinId, entry);
   win.once('closed', () => cleanupEntry(entry));
+  // info 对齐主窗口 setWindowOpenHandler 处理方法（main.ts openExternal 同款）：
+  // 拦截本窗口 embedder 层新窗口请求：Google 登录 URL 强拦截外开；
+  // 其余转发渲染层 browserNewWindow（webview guest 弹窗另由 web-contents-created
+  // 钩子的同款 handler 转发，见 webview/index.ts）
+  win.webContents.setWindowOpenHandler(({ url, disposition }) => {
+    if (isGoogleLoginUrl(url)) {
+      void shell.openExternal(url);
+      win.webContents.send('yuna-shell:googleLoginExternal', { url, error: null });
+      return { action: 'deny' };
+    }
+    win.webContents.send('yuna-shell:browserNewWindow', { url, disposition });
+    return { action: 'deny' };
+  });
   // info 挂载未保存修改关闭确认（渲染层 beforeunload 拦截时弹窗兜底）
   attachPreventUnloadConfirm(win);
 

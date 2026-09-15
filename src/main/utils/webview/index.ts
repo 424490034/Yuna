@@ -3,9 +3,9 @@ import { WebViewType, WindowOpenDisposition } from './types';
 import {
   parseWebViewType,
   handleEdgeNewWindow,
-  handleGeneralNewWindow,
   handleConsoleNewWindow,
 } from './handlers';
+import { handleGoogleLoginWindowOpen } from '../routerWin/ide/googleLoginPolicy';
 
 /**
  * 初始化 WebView 监听器
@@ -22,49 +22,40 @@ export function initializeWebViewListener(): void {
     // 统一设置窗口打开处理器
     // 在回调触发时（页面已导航）再判断 UA 类型，确保自定义 UserAgent 已生效
     contents.setWindowOpenHandler(({ url, disposition }) => {
-      // info async 独立浏览器窗口内的 webview：外链新窗口转发给浏览器 surface 自行开标签
+      // info Google 登录 URL 优先强拦截（任何 webview 场景一致）：经系统浏览器打开
+      // （嵌入式登录被 Google 拒绝），渲染层经 googleLoginExternal 通道收到 notice
+      if (handleGoogleLoginWindowOpen(contents, url).handled) {
+        return { action: 'deny' };
+      }
+
+      // info Edge 专用 webview：保留既有标签语义（edge:new-tab-request 由宿主标签管理消费）
+      if (webViewTypeIs(contents, WebViewType.EDGE_BROWSER)) {
+        handleEdgeNewWindow(contents, url, disposition as WindowOpenDisposition);
+        return { action: 'deny' };
+      }
+
+      // info 控制台 webview：外开系统浏览器
+      if (webViewTypeIs(contents, WebViewType.CONSOLE)) {
+        handleConsoleNewWindow(url);
+        return { action: 'deny' };
+      }
+
+      // info 浏览器 surface（General/未识别 UA）：对齐 main.ts 主窗口处理方法，
+      // 转发给宿主渲染层由 openInNewTab 开新 tab（allowpopups 生效后 guest 弹窗会
+      // 进入本 handler，此前静默 deny 导致点击开新 tab 无反应）
       const hostWebContents = contents.hostWebContents;
-      if (hostWebContents && !hostWebContents.isDestroyed()) {
-        // info Google 登录 URL 优先强拦截：经系统浏览器打开（嵌入式登录被 Google 拒绝），
-        // info 不再转发 surface 开内嵌标签；渲染层经 googleLoginExternal 通道收到 notice
-        void import('../routerWin/ide/yunaAppWindow').then(({ isYunaBrowserEmbedder }) => {
-          if (isYunaBrowserEmbedder(hostWebContents.id)) {
-            void import('../routerWin/ide/googleLoginPolicy').then(({ handleGoogleLoginWindowOpen }) => {
-              if (handleGoogleLoginWindowOpen(contents, url).handled) {
-                return;
-              }
-              hostWebContents.send('yuna-shell:browserNewWindow', { url, disposition });
-            });
-          }
+      if (hostWebContents) {
+        hostWebContents.send('yuna-shell:browserNewWindow', {
+          url,
+          disposition,
         });
       }
-
-      const userAgent = contents.getUserAgent();
-      const webViewType = parseWebViewType(userAgent);
-
-      switch (webViewType) {
-        case WebViewType.EDGE_BROWSER:
-          // Edge 浏览器：拦截新窗口，在新标签页打开
-          handleEdgeNewWindow(contents, url, disposition as WindowOpenDisposition);
-          break;
-
-        case WebViewType.GENERAL:
-          // 通用 WebView：拦截新窗口，在当前页面打开
-          handleGeneralNewWindow(contents, url);
-          break;
-
-        case WebViewType.CONSOLE:
-          // 控制台 WebView：在外部浏览器打开
-          handleConsoleNewWindow(url);
-          break;
-
-        default:
-          // eslint-disable-next-line no-console
-          console.warn('[WebView] 未识别的 WebView 类型:', userAgent);
-          break;
-      }
-
       return { action: 'deny' };
     });
   });
+}
+
+/** 按当前 UA 延迟判定 webview 类型（回调触发时自定义 UA 已生效） */
+function webViewTypeIs(contents: WebContents, expected: WebViewType): boolean {
+  return parseWebViewType(contents.getUserAgent()) === expected;
 }

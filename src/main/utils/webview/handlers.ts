@@ -120,20 +120,6 @@ export function handleEdgeNewWindow(
 }
 
 /**
- * 处理通用 WebView 的新窗口事件
- * @param contents WebContents 实例
- * @param url 要打开的 URL
- */
-export function handleGeneralNewWindow(
-  contents: WebContents,
-  url: string,
-): void {
-  // eslint-disable-next-line no-console
-  console.log('[General] 新窗口请求:', url);
-  contents.loadURL(url);
-}
-
-/**
  * 处理控制台 WebView 的新窗口事件
  * @param url 要打开的 URL
  */
