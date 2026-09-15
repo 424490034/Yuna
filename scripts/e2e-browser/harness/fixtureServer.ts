@@ -29,6 +29,9 @@ const mockScripts = new Map<string, CaseMockState>();
 // info 最近一次收到的 chat/completions 请求原文（诊断用）
 let lastLlmRequest: unknown = null;
 
+// info 最近一次携带工具的请求（主轮次；自动命名等旁路调用不覆盖，供系统提示断言）
+let lastToolLlmRequest: unknown = null;
+
 // info 实际监听端口
 let boundPort = 0;
 
@@ -346,6 +349,9 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
   try {
     const body = JSON.parse(raw || '{}') as Record<string, unknown>;
     lastLlmRequest = body;
+    if (Array.isArray(body.tools) && body.tools.length > 0) {
+      lastToolLlmRequest = body;
+    }
 
     // info 流式请求统一以非流式 SSE 单帧应答（AI SDK 兼容 stream:true 场景）
     const wantsStream = body.stream === true;
@@ -562,6 +568,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   if (req.method === 'POST' && pathOnly === '/mock/reset') {
     resetMockAndState();
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  // info Mock LLM 诊断：最近一次带工具请求的 system 文本（规则注入等系统提示断言用）
+  if (req.method === 'GET' && pathOnly === '/mock/last-system') {
+    const source = (lastToolLlmRequest ?? lastLlmRequest) as Record<string, unknown> | null;
+    sendJson(res, 200, {
+      system: source ? extractSystemText(source) : '',
+    });
     return;
   }
 
