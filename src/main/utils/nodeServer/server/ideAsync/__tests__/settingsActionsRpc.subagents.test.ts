@@ -5,7 +5,7 @@
 
 // info 隔离窗口模块重依赖链与工作区读取（本套件仅测归一逻辑路径）
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
-  broadcastYunaThemeMode: jest.fn(),
+  broadcastYunaUiSettings: jest.fn(),
 }));
 jest.mock('../workspaceRpc', () => ({
   readIdeWorkspaceRoot: () => '/tmp/yuna-fake-ws',

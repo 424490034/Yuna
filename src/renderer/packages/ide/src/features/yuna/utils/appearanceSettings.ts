@@ -392,6 +392,32 @@ export function isAppearanceFactoryDefault(appearance: AppAppearanceSettings, co
 	return keys.every((k) => n[k] === d[k]);
 }
 
+/** 外观设置全量字段（相等性比较用，与内置默认判定同源） */
+const APPEARANCE_COMPARE_KEYS: (keyof AppAppearanceSettings)[] = [
+	'accentColor',
+	'backgroundColor',
+	'foregroundColor',
+	'themePresetId',
+	'uiFontPreset',
+	'codeFontPreset',
+	'translucentSidebar',
+	'contrast',
+	'usePointerCursors',
+	'uiFontSize',
+	'codeFontSize',
+];
+
+/** 判定两份外观设置归一化后是否一致（多窗口广播防回环、抑制冗余落盘） */
+export function isSameAppearanceSettings(
+	a: AppAppearanceSettings,
+	b: AppAppearanceSettings,
+	scheme: 'light' | 'dark'
+): boolean {
+	const na = normalizeAppearanceSettings(a, scheme);
+	const nb = normalizeAppearanceSettings(b, scheme);
+	return APPEARANCE_COMPARE_KEYS.every((k) => na[k] === nb[k]);
+}
+
 export function normalizeUiFontPreset(raw: unknown): UiFontPresetId {
 	if (raw === 'apple' || raw === 'inter' || raw === 'segoe') {
 		return raw;

@@ -175,7 +175,7 @@ import {
 	readStoredColorMode,
 	resolveEffectiveScheme,
 } from '../utils/colorMode';
-import { normalizeAppearanceSettings } from '../utils/appearanceSettings';
+import { isSameAppearanceSettings, normalizeAppearanceSettings } from '../utils/appearanceSettings';
 import type { AgentUserInputRequest } from '../types/agentSessionTypes';
 import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
 import {
@@ -1885,20 +1885,36 @@ function AppMainWorkspaceInner() {
 		setMcpStatuses,
 	]);
 
-	/** 订阅主进程主题变更通知（跟随系统/托盘切换） */
+	/** 订阅主进程主题/外观变更通知（多窗口跟随；载荷含完整 ui 外观域） */
 	useEffect(() => {
 		if (!shell?.subscribeThemeMode) {
 			return;
 		}
 		return shell.subscribeThemeMode((payload) => {
-			const next = (payload as { colorMode?: unknown } | null)?.colorMode;
+			const raw = payload as { colorMode?: unknown; ui?: unknown } | null;
+			const next = raw?.colorMode;
+			// info 亮/暗同步：跟随广播 colorMode（用户驱动与系统驱动同链路生效）
 			if ((next === 'light' || next === 'dark' || next === 'system') && next !== colorMode) {
 				setTransitionOrigin(undefined);
 				setColorMode(next);
 				writeStoredColorMode(next);
 			}
+			// info 外观域同步（主题预设/配色/字体）：归一化后与当前一致则跳过，防止广播回环
+			if (raw?.ui && typeof raw.ui === 'object') {
+				const incomingScheme = resolveEffectiveScheme(
+					next === 'light' || next === 'dark' || next === 'system' ? next : colorMode,
+					readPrefersDark(),
+				);
+				const incoming = normalizeAppearanceSettings(
+					raw.ui as Partial<Record<string, unknown>>,
+					incomingScheme,
+				);
+				if (!isSameAppearanceSettings(incoming, appearanceSettings, incomingScheme)) {
+					setAppearanceSettings(incoming);
+				}
+			}
 		});
-	}, [shell, setTransitionOrigin, colorMode, setColorMode]);
+	}, [shell, setTransitionOrigin, colorMode, setColorMode, appearanceSettings, setAppearanceSettings]);
 
 	/** 搜索视图激活时聚焦搜索输入框 */
 	useEffect(() => {

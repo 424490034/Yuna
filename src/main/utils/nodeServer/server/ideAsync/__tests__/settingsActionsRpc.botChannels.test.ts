@@ -5,7 +5,7 @@
 
 // info 隔离窗口模块重依赖链（本套件仅测桥接 action 逻辑路径）
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
-  broadcastYunaThemeMode: jest.fn(),
+  broadcastYunaUiSettings: jest.fn(),
 }));
 // info 隔离 workspaceRpc 重依赖链（undici/MCP 全局缺失问题），readIdeWorkspaceRoot 返回 null（无工作区）
 jest.mock('../workspaceRpc', () => ({

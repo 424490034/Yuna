@@ -32,7 +32,7 @@ jest.mock('electron-store', () => ({
 // info 隔离窗口广播模块：yunaAppWindow 依赖 electron 运行时与全量 main.ts，
 // info 单测仅验证 feishu 续签逻辑，主题广播副作用直接置空
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
-  broadcastYunaThemeMode: jest.fn(),
+  broadcastYunaUiSettings: jest.fn(),
 }));
 
 jest.mock('electron', () => ({
