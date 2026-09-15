@@ -100,7 +100,11 @@ interface EdgeWebViewProps {
   onPermissionRequest?: (permission: string, requestingOrigin: string) => void;
 
   /** 页内查找结果计数（N/M 计数；finalUpdate=true 表示查找完成） */
-  onFoundInPage?: (activeMatchOrdinal: number, matches: number, finalUpdate: boolean) => void;
+  onFoundInPage?: (
+    activeMatchOrdinal: number,
+    matches: number,
+    finalUpdate: boolean,
+  ) => void;
 
   /** 缩放档位变更（did-navigate 重放后同步渲染层指示） */
   onZoomChange?: (zoomIndex: number) => void;
@@ -396,6 +400,11 @@ const PlaceholderLayer = styled.div<{ $visible: boolean; $image: string }>`
 // info 主进程 guest 事件通道（对齐 edgeWebViewHost 的 GUEST_EVENT_CHANNEL）
 const GUEST_EVENT_CHANNEL = 'edge:guest-event';
 
+// info 快照推送通道（与 edgeWebViewHost 的 PLACEHOLDER_SCREENSHOT_UPDATED_CHANNEL 保持一致）：
+// info 主进程隐藏前截图留档完成后推送新快照，渲染层事件驱动刷新遮挡铺底
+const PlaceholderScreenshotUpdatedChannel =
+  'edge:placeholder-screenshot-updated';
+
 // info 欢迎页容器（about:blank 新 tab 引导，对齐 VS Code browserWelcomeFeature）
 const WelcomeLayer = styled.div`
   position: absolute;
@@ -538,6 +547,8 @@ export const EdgeWebView = memo(
       const [obscuredSnapshot, setObscuredSnapshot] = useState<string | null>(
         null,
       );
+      // info 快照时序令牌：拉取响应/主进程推送共用，迟到响应不覆盖更新数据
+      const snapshotTokenRef = useRef(0);
 
       // info 挂载时拉取主进程占位截图缓存（切回 tab 立即铺底防白屏，对齐 VS Code lastScreenshot 初始化）
       useEffect(() => {
@@ -597,11 +608,7 @@ export const EdgeWebView = memo(
       // info 有效可见态：激活 且 未被浮层遮挡 且 无加载错误
       // info （错误页是 DOM overlay，原生视图必须隐藏才能露出，否则被 guest 白页盖住）
       const isViewEffectivelyVisible = useCallback(() => {
-        return (
-          isActive &&
-          !overlayObscuredRef.current &&
-          !loadErrorRef.current
-        );
+        return isActive && !overlayObscuredRef.current && !loadErrorRef.current;
       }, [isActive]);
 
       // info 挂载后首报 bounds（配合主进程 hasBeenLaidOut 门控，视图就位后显示）。
@@ -643,15 +650,37 @@ export const EdgeWebView = memo(
         reportViewBounds(isViewEffectivelyVisible());
       }, [reportViewBounds, isViewEffectivelyVisible]);
 
-      // info 浮层遮挡链路（对齐 VS Code _refreshOverlayObscured → screenshot → setVisible(false)）：
-      // info 遮挡出现：主进程按 visible:false 隐藏前自动截图留档 → 渲染层拉快照铺底 → 浮层期间的
-      // info 页面像素由截图承担，DOM 浮层（权限弹窗/书签浮框/地址栏候选）不再被原生视图盖住
+      // info 浮层遮挡链路（与 VS Code _refreshOverlayObscured → screenshot → setVisible(false) 思路一致）：
+      // info 遮挡出现：立即拉取主进程留档快照铺底（网页画面冻结而非闪纯色）→ 主进程隐藏前
+      // info 截图完成后主动推送新快照（事件驱动）→ 浮层期间的页面像素由快照承担，
+      // info DOM 浮层（权限弹窗/书签浮框/地址栏候选）不再被原生视图盖住
       // info 遮挡消失：上报可见恢复原生视图 → 延迟清快照（保留一帧防闪烁）
       useEffect(() => {
         if (!isActive) {
           // info 非激活 tab 不参与检测（浮层只可能遮挡当前激活视图）
           return;
         }
+        // info detector 重建时复位遮挡态（防上次遮挡期间切走 tab 的残留状态导致视图持续隐藏）
+        overlayObscuredRef.current = false;
+        setOverlayObscured(false);
+        // info 拉取主进程快照留档（立即调用拿旧缓存先铺底；主进程推送/兜底重试覆盖为新图）
+        const pullSnapshot = (): void => {
+          const token = ++snapshotTokenRef.current;
+          void window.electron?.ipcRenderer
+            .invokeMessage('edge:view-op', [tabId, 'getPlaceholderScreenshot'])
+            .then((dataUrl: unknown) => {
+              // info 期间已有推送更新则丢弃迟到响应（防旧图覆盖新图）
+              if (token !== snapshotTokenRef.current) {
+                return;
+              }
+              if (typeof dataUrl === 'string' && dataUrl) {
+                setObscuredSnapshot(dataUrl);
+              }
+            })
+            .catch(() => {
+              // info 视图未就绪时静默跳过（浮层自身已可见，仅缺铺底）
+            });
+        };
         const detector = new OverlayDetector();
         overlayDetectorRef.current = detector;
         const detach = detector.onDidChange((obscured) => {
@@ -659,30 +688,34 @@ export const EdgeWebView = memo(
           overlayObscuredRef.current = obscured;
           setOverlayObscured(obscured);
           if (obscured) {
-            // info 拉取主进程隐藏前留档的快照（applyBounds 隐藏路径已完成截图）
-            const pull = () => {
-              void window.electron?.ipcRenderer
-                .invokeMessage('edge:view-op', [
-                  tabId,
-                  'getPlaceholderScreenshot',
-                ])
-                .then((dataUrl: unknown) => {
-                  if (typeof dataUrl === 'string' && dataUrl) {
-                    setObscuredSnapshot(dataUrl);
-                  }
-                })
-                .catch(() => {
-                  // info 视图未就绪时静默跳过（浮层自身已可见，仅缺铺底）
-                });
-            };
-            // info 主进程隐藏是异步链（bounds IPC → capturePage await → setVisible），
-            // info 立即拉取可能早于截图完成，延迟重试两次确保拿到留档
-            window.setTimeout(pull, 80);
-            window.setTimeout(pull, 300);
+            // info 立即拉取（主进程 lastScreenshot 旧缓存，数毫秒返回先铺底）+ 兜底重试；
+            // info 新截图由主进程完成后主动推送到达，无需猜测固定延迟
+            pullSnapshot();
+            window.setTimeout(pullSnapshot, 300);
           } else {
-            // info 恢复可见后延迟清快照（等原生视图绘制完成，防闪烁）
-            window.setTimeout(() => setObscuredSnapshot(null), 150);
+            // info 恢复可见后延迟清快照（令牌门控：期间重新遮挡拉到的新图不被过期清除误删）
+            const clearToken = snapshotTokenRef.current;
+            window.setTimeout(() => {
+              if (clearToken === snapshotTokenRef.current) {
+                setObscuredSnapshot(null);
+              }
+            }, 150);
           }
+        });
+        // info 订阅主进程快照推送（隐藏前截图完成后事件驱动刷新，消除纯色窗口期）
+        const offPush = window.electron?.ipcRenderer.on<{
+          tabId: string;
+          dataUrl: string;
+        }>(PlaceholderScreenshotUpdatedChannel, (payload) => {
+          if (!payload || payload.tabId !== tabId) {
+            return;
+          }
+          if (typeof payload.dataUrl !== 'string' || !payload.dataUrl) {
+            return;
+          }
+          // info 推送即最新数据：令牌递增使在途拉取响应全部失效
+          snapshotTokenRef.current += 1;
+          setObscuredSnapshot(payload.dataUrl);
         });
         const container = webviewContainerRef.current;
         if (container) {
@@ -690,6 +723,7 @@ export const EdgeWebView = memo(
         }
         return () => {
           detach();
+          offPush?.();
           detector.destroy();
           overlayDetectorRef.current = null;
         };
@@ -752,7 +786,8 @@ export const EdgeWebView = memo(
               case 'did-finish-load': {
                 // info 失败后的 stop-loading 也会补发 finish-load（Chromium 错误页同样触发完成），
                 // info 携带 loadError 时保持错误态（否则错误页被瞬间清掉只剩空白页面）
-                const finishError = data.loadError as GuestLoadError | undefined;
+                const finishError = data.loadError as
+                  GuestLoadError | undefined;
                 if (finishError) {
                   setLoadError(finishError);
                 } else {
@@ -765,10 +800,14 @@ export const EdgeWebView = memo(
                 // info 加载失败不同步 URL/元信息（防 did-fail-load 回写死循环）
                 onLoadingChangeRef.current?.(false);
                 // info 主帧失败展示错误页（errorCode 非零时；-3 已在主进程过滤）
-                const failCode = typeof data.errorCode === 'number' ? data.errorCode : 0;
+                const failCode =
+                  typeof data.errorCode === 'number' ? data.errorCode : 0;
                 if (failCode !== 0) {
                   const failError: GuestLoadError = {
-                    url: typeof data.url === 'string' ? data.url : currentUrlRef.current,
+                    url:
+                      typeof data.url === 'string'
+                        ? data.url
+                        : currentUrlRef.current,
                     errorCode: failCode,
                     errorDescription:
                       typeof data.errorDescription === 'string'
@@ -776,7 +815,10 @@ export const EdgeWebView = memo(
                         : '加载失败',
                   };
                   // info 证书类错误透传证书详情（驱动信任提示 UI）
-                  if (data.certificateError && typeof data.certificateError === 'object') {
+                  if (
+                    data.certificateError &&
+                    typeof data.certificateError === 'object'
+                  ) {
                     failError.certificateError =
                       data.certificateError as GuestLoadError['certificateError'];
                   }
@@ -808,8 +850,7 @@ export const EdgeWebView = memo(
                 // info 证书不可信态：https 且证书错误未恢复（对齐 VS Code Not Secure 指示数据源）
                 {
                   const navCert = data.certificateError as
-                    | { hasTrustedException?: boolean }
-                    | undefined;
+                    { hasTrustedException?: boolean } | undefined;
                   const insecure =
                     typeof data.url === 'string' &&
                     data.url.startsWith('https://') &&
@@ -820,7 +861,11 @@ export const EdgeWebView = memo(
                 break;
               }
               case 'did-navigate-in-page': {
-                if (data.isMainFrame !== false && typeof data.url === 'string' && data.url) {
+                if (
+                  data.isMainFrame !== false &&
+                  typeof data.url === 'string' &&
+                  data.url
+                ) {
                   currentUrlRef.current = data.url;
                   onUrlChangeRef.current?.(data.url);
                 }
@@ -835,19 +880,24 @@ export const EdgeWebView = memo(
                 onNewTabRequestRef.current?.({
                   url: targetUrl,
                   disposition:
-                    typeof data.disposition === 'string' ? data.disposition : 'new-window',
+                    typeof data.disposition === 'string'
+                      ? data.disposition
+                      : 'new-window',
                   timestamp: Date.now(),
                 });
                 break;
               }
               // info 元素选择消息（主进程 console-message 转发，带前缀的消息在此解析）
               case 'console-message': {
-                const msg = typeof data.message === 'string' ? data.message : '';
+                const msg =
+                  typeof data.message === 'string' ? data.message : '';
                 if (!msg.startsWith(ElementSelectionMessagePrefix)) {
                   break;
                 }
                 try {
-                  const jsonStr = msg.slice(ElementSelectionMessagePrefix.length);
+                  const jsonStr = msg.slice(
+                    ElementSelectionMessagePrefix.length,
+                  );
                   const parsed = JSON.parse(jsonStr) as {
                     type?: string;
                     element?: CapturedElement;
@@ -865,7 +915,10 @@ export const EdgeWebView = memo(
               // info 渲染进程崩溃 → 错误页（对齐 VS Code render-process-gone 错误态）
               case 'render-process-gone': {
                 const crashError: GuestLoadError = {
-                  url: typeof data.url === 'string' ? data.url : currentUrlRef.current,
+                  url:
+                    typeof data.url === 'string'
+                      ? data.url
+                      : currentUrlRef.current,
                   errorCode:
                     typeof data.exitCode === 'number' ? data.exitCode : 0,
                   errorDescription:
@@ -879,7 +932,9 @@ export const EdgeWebView = memo(
               }
               // info DevTools 开关状态（驱动宿主 UI 联动，如地址栏按钮态）
               case 'devtools-state': {
-                onDevToolsStateChangeRef.current?.(Boolean(data.isDevToolsOpen));
+                onDevToolsStateChangeRef.current?.(
+                  Boolean(data.isDevToolsOpen),
+                );
                 break;
               }
               // info 站点权限请求 → 渲染层弹 PermissionDialog（决策经 setPermissionDecision 回传）
@@ -1054,20 +1109,20 @@ export const EdgeWebView = memo(
             ]);
           },
           getZoomIndex: () =>
-            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+            (window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
               tabId,
               'getZoomIndex',
-            ]) as Promise<number> ?? Promise.resolve(7),
+            ]) as Promise<number>) ?? Promise.resolve(7),
           getSelectedText: () =>
-            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+            (window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
               tabId,
               'getSelectedText',
-            ]) as Promise<string> ?? Promise.resolve(''),
+            ]) as Promise<string>) ?? Promise.resolve(''),
           getState: () =>
-            window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
+            (window.electron?.ipcRenderer.invokeMessage('edge:view-op', [
               tabId,
               'getState',
-            ]) as Promise<Record<string, unknown>> ?? Promise.resolve({}),
+            ]) as Promise<Record<string, unknown>>) ?? Promise.resolve({}),
           getURL: () => currentUrlRef.current,
           getTitle: () => currentTitleRef.current,
           enableElementSelection: () => {
@@ -1190,7 +1245,9 @@ export const EdgeWebView = memo(
             <WelcomeLayer>
               <WelcomeIcon>🌐</WelcomeIcon>
               <WelcomeTitle>Edge 浏览器</WelcomeTitle>
-              <WelcomeSubtitle>在上方地址栏输入网址，或搜索关键词开始浏览</WelcomeSubtitle>
+              <WelcomeSubtitle>
+                在上方地址栏输入网址，或搜索关键词开始浏览
+              </WelcomeSubtitle>
             </WelcomeLayer>
           ) : null}
           {loadError ? (
