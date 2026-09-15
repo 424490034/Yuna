@@ -165,14 +165,6 @@
 	-webkit-backdrop-filter: none;
 }
 
-:root[data-ui-style='mac-codex'][data-platform='win32'] .ref-browser-window-root .ref-agent-review-head {
-	padding-right: max(
-		180px,
-		var(--ref-titlebar-right-safe, 180px),
-		calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px))
-	);
-}
-
 :root[data-ui-style='mac-codex'] .ref-browser-window-root .ref-agent-review-actions {
 	gap: 8px;
 }

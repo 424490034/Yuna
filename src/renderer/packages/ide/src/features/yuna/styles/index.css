@@ -767,11 +767,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	flex-shrink: 0;
 }
 
-/* info Yuna 窗口统一 frame:false 且未启用 titleBarOverlay（右上角无原生控制按钮），
-   win32 不沿用 180px WCO 预留：布局切换/设置按钮回归 14px 安全边距（浏览器窗口表面不受影响） */
-:root[data-platform='win32'] .ref-menubar {
-	padding-right: 14px;
-}
+/* info Yuna 全部窗口（主窗口/终端/浏览器）统一 frame:false 且未启用 titleBarOverlay
+   （主进程无任何 titleBarOverlay 配置，右上角无原生控制按钮）：
+   win32 不设 WCO 预留，--ref-titlebar-right-safe 保持全局默认 0px，
+   各表面 padding-right 回归各自安全边距（menubar 14px / 浏览器 16px / 终端 10px） */
 
 .ref-menubar--agent {
 	grid-template-columns: 1fr auto;
@@ -9381,14 +9380,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	backdrop-filter: blur(18px);
 	-webkit-backdrop-filter: blur(18px);
 	box-shadow: inset 0 1px 0 color-mix(in srgb, var(--void-fg-0) 4%, transparent);
-}
-
-:root[data-platform='win32'] .ref-browser-window-root .ref-agent-review-head {
-	padding-right: max(
-		180px,
-		var(--ref-titlebar-right-safe, 180px),
-		calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px))
-	);
 }
 
 .ref-browser-window-root button,
@@ -23851,11 +23842,6 @@ select.ref-settings-native-select:focus {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
-
-:root[data-platform='win32'] {
-	--ref-titlebar-right-safe: 180px;
-}
-
 
 .ref-md-root pre,
 .ref-md-root code,

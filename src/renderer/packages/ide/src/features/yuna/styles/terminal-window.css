@@ -34,13 +34,11 @@
 	flex: 0 0 var(--ref-uterm-titlebar-height);
 	min-height: var(--ref-uterm-titlebar-height);
 	padding: 0 10px 0 8px;
+	/* info 终端窗口与主窗口同为 frame:false 无 titleBarOverlay（右上角无原生控制按钮），
+	   win32 不设 WCO 预留，右侧回归基础安全边距 */
 	border-bottom: 1px solid transparent;
 	background: var(--ref-menubar-chrome-bg, var(--void-bg-0));
 	user-select: none;
-}
-
-:root[data-platform='win32'] .ref-uterm-titlebar {
-	padding-right: max(148px, var(--ref-titlebar-right-safe, 148px));
 }
 
 :root[data-platform='darwin'] .ref-uterm-titlebar {
