@@ -67,6 +67,9 @@ export function AgentMistakeLimitDialog({
 					<p className="ref-mistake-limit-notice">
 						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
 					</p>
+				) : payload.interrupted ? (
+					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+					<p className="ref-mistake-limit-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				<label className="ref-mistake-limit-hint-label" htmlFor="ref-mistake-limit-ta">
 					{hintFieldLabel}

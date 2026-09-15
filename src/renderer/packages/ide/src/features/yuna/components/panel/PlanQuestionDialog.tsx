@@ -67,6 +67,8 @@ export function PlanQuestionDialog({ question, onSubmit, onSkip }: Props) {
 	);
 
 	const handleContinue = () => {
+		// info 灰态守卫（审查修复 R1）：输入框 Enter 路径绕过按钮 disabled，此处单点拦截
+		if (degraded) return;
 		if (isFreeform) {
 			onSubmit(customText.trim());
 			return;
@@ -91,6 +93,9 @@ export function PlanQuestionDialog({ question, onSubmit, onSkip }: Props) {
 					<p className="ref-plan-q-notice">
 						{t('agent.gateInterrupted', { reason: question.interruptedReason ?? '' })}
 					</p>
+				) : question.interrupted ? (
+					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+					<p className="ref-plan-q-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				{isFreeform ? (
 					<div className="ref-plan-q-options">

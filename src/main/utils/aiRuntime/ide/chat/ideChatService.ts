@@ -96,9 +96,11 @@ import {
 // info 交互门持久化纯核（门记录构造 + sink 类型 + 续跑辅助；SP-1 断点续跑）
 import {
   buildPendingGateRecord,
+  evaluateGateResumeEntry,
   markGateRecordDegraded,
   replayPartsIntoBuilder,
   resolveResumeAgentContext,
+  runGateToolResume,
   validateGateRecordForResume,
   type PendingGateEvent,
   type PendingGateRecord,
@@ -6960,6 +6962,11 @@ function finishResumedTurn(
   });
 }
 
+/** 查询线程是否有运行中的 agent 轮（chatRpc respondRestoredGate 前置冲突检查用，审查修复 M3.1） */
+export function hasRunningIdeTurn(threadId: string): boolean {
+  return runningTurns.has(threadId);
+}
+
 /**
  * 恢复态门两段式续跑（SP-1）：
  * 校验 → 回放 partialTurn 重建 turnBuilder → 按门 kind 执行（工具真实执行/响应补齐）→
@@ -6975,14 +6982,19 @@ export async function resumeIdeTurnFromGate(params: {
   isKnownThread?: (threadId: string) => boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   const { yunaWinId, threadId, record, response, persistResumedTurn } = params;
-  // info 同线程运行轮冲突拒绝（续跑窗口与新发起轮互斥，runningTurns 为权威）
-  if (runningTurns.has(threadId)) {
+  // info 入口决策收敛纯函数（审查修复 F1/M3.1+M3.4）：冲突重挂 / 线程缺失 / 灰态拒绝三分支
+  const entry = evaluateGateResumeEntry(record, {
+    turnRunning: runningTurns.has(threadId),
+    threadKnown: params.isKnownThread ? params.isKnownThread(threadId) : true,
+  });
+  // info 冲突路径重挂原记录（审查修复 M3.1）：respondRestoredGate 已先删后跑，
+  // 此窗口内新发起轮命中冲突时若不重挂，恢复门记录将永久丢失（卡片消失且重启无法找回）
+  if (entry.action === 'conflict-remount') {
+    pendingGateSink?.add(record);
     return { ok: false, error: 'resume-turn-conflict' };
   }
-  // info 线程缺失兜底：查删与续跑异步之间的窗口内线程被删除时放弃执行（防工具副作用孤儿）；
-  // info 记录已随删除处理器清键，此处不再重挂（重挂会复活孤儿键，下次启动对账才回收）
-  if (params.isKnownThread && !params.isKnownThread(threadId)) {
-    return { ok: false, error: 'resume-thread-missing' };
+  if (entry.action === 'reject') {
+    return { ok: false, error: entry.error };
   }
   // info 快照校验失败降级灰态：重挂降级记录供渲染层展示禁用卡（响应已消费不复活挂起）
   const validation = validateGateRecordForResume(record);
@@ -7026,38 +7038,40 @@ export async function resumeIdeTurnFromGate(params: {
         if (agentCtx.agentId) {
           interaction.agentId = agentCtx.agentId;
         }
-        // info 重建工具集（待续门工具均为内置工具；MCP 延迟装配工具缺失走降级分支）
-        const toolset = await buildIdeToolSet(
-          record.turnMeta.workspaceRoot,
-          threadId,
+        // info 工具重执行编排收敛（审查修复 F2/M3.2+M3.5）：
+        // 工具缺失/构建异常/执行异常统一在 runGateToolResume 内降级重挂，消除裸执行无 catch 防主进程崩溃
+        const outcome = await runGateToolResume({
+          record,
+          pendingPart,
+          response,
+          turnBuilder,
           interaction,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          record.turnMeta.mode,
-        );
-        // info 待续工具不在重建集内（上下文变化）时降级灰态
-        const tool = toolset[pendingPart.name] as
-          | { execute?: (input: unknown) => Promise<unknown> }
-          | undefined;
-        if (!tool || typeof tool.execute !== 'function') {
-          pendingGateSink?.add(
-            markGateRecordDegraded(record, '恢复失败：工具上下文缺失'),
-          );
-          return { ok: false, error: 'resume-tool-missing' };
-        }
-        // info 真实执行工具：approved 路径执行副作用；denied 路径门站点返回既有拒绝文案
-        const rawResult = await tool.execute(pendingPart.args);
-        const result = extractToolResultPayload(rawResult).resultText;
-        turnBuilder.fillResult(
-          pendingPart.toolUseId,
-          result,
-          !result.startsWith('error:'),
-        );
-        finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
-        return { ok: true };
+          buildToolset: async () => {
+            // info 重建工具集（待续门工具均为内置工具；MCP 延迟装配工具缺失走降级分支）
+            const toolset = await buildIdeToolSet(
+              record.turnMeta.workspaceRoot,
+              threadId,
+              interaction,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              record.turnMeta.mode,
+            );
+            return toolset as Record<
+              string,
+              { execute?: (input: unknown) => Promise<unknown> } | undefined
+            >;
+          },
+          extractResultText: (raw) => extractToolResultPayload(raw).resultText,
+          onDegraded: (rec, reason) => {
+            pendingGateSink?.add(markGateRecordDegraded(rec, reason));
+          },
+          finishTurn: () =>
+            finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn),
+        });
+        return outcome;
       }
       case 'mistake_limit': {
         // info 错误上限门无工具执行：continue/stop 仅落库；hint 追加用户补充说明后落库
@@ -7073,6 +7087,15 @@ export async function resumeIdeTurnFromGate(params: {
         return { ok: true };
       }
     }
+  } catch (err) {
+    // info 续跑兜底降级（审查修复 M3.2）：编排外异常一律降级重挂，响应已消费不复活挂起、不留半跑轮次
+    pendingGateSink?.add(
+      markGateRecordDegraded(
+        record,
+        `恢复失败：续跑处理异常（${err instanceof Error ? err.message : String(err)}）`,
+      ),
+    );
+    return { ok: false, error: 'resume-failed' };
   } finally {
     runningTurns.delete(threadId);
   }

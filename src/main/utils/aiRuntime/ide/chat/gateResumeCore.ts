@@ -245,6 +245,15 @@ export function reconcilePendingInteractions(
 			if (liveIds.has(r.id)) {
 				return r;
 			}
+			// info 子任务门恢复不安全（审查修复 M3.3）：门记录 partialTurn 为主轮快照，
+			// 续跑会以审批决策错位重执行主轮工具；重启后一律灰态，子任务由用户重新发起
+			if (r.agentId) {
+				return {
+					...r,
+					interrupted: true,
+					interruptedReason: '恢复失败：子任务交互门暂不支持跨重启续跑，请重新发起子任务',
+				};
+			}
 			// info 团队门恢复无意义（状态机已终止）：直接灰态并给出原因，防死端可点击卡片
 			if (r.turnMeta.mode === 'team') {
 				return {
@@ -364,6 +373,124 @@ export function findPendingGateRecordById(
 	return null;
 }
 
+/** 门续跑入口决策结果：放行 / 冲突重挂 / 拒绝（携带错误码） */
+export type GateResumeEntryDecision =
+	| { action: 'proceed' }
+	| { action: 'conflict-remount' }
+	| { action: 'reject'; error: string };
+
+/**
+ * 门续跑入口决策（纯函数，审查修复 F1/M3.1+M3.4）：
+ * 轮次冲突 → conflict-remount（调用方经 sink 重挂原记录防门丢失，闭合先删后跑竞态窗口）；
+ * 线程缺失 → 拒绝且不重挂（孤儿键由对账清理，重挂会复活孤儿）；
+ * 降级灰态 → 拒绝（后端兜底拒绝灰态门续跑，防渲染层禁卡防线失效后落库垃圾消息）
+ */
+export function evaluateGateResumeEntry(
+	record: PendingGateRecord,
+	ctx: { turnRunning: boolean; threadKnown: boolean },
+): GateResumeEntryDecision {
+	// info 冲突优先判定：重挂语义仅对冲突成立，其余路径各有明确的记录去向
+	if (ctx.turnRunning) {
+		return { action: 'conflict-remount' };
+	}
+	if (!ctx.threadKnown) {
+		return { action: 'reject', error: 'resume-thread-missing' };
+	}
+	if (record.interruptedReason) {
+		return { action: 'reject', error: 'gate-degraded' };
+	}
+	return { action: 'proceed' };
+}
+
+/**
+ * 门快照补齐落盘节流判定（纯函数，审查修复 F7/M4.1）：
+ * 首刷立即落盘；节流窗口内跳过（内存权威已更新，仅磁盘短暂滞后）；
+ * 窗口过后恢复落盘——长轮多工具时避免逐 tool-call 全量写盘放大 IO
+ */
+export function shouldFlushGateRefresh(
+	now: number,
+	lastFlushAt: number,
+	intervalMs: number,
+): boolean {
+	return now - lastFlushAt >= intervalMs;
+}
+
+/** 门续跑工具重执行注入依赖集（审查修复 F2/M3.2+M3.5：与调用方解耦，编排逻辑可单测） */
+export type GateResumeToolIo = {
+	/** 门记录（降级时透传给 onDegraded 重挂灰态） */
+	record: PendingGateRecord;
+	/** 待续工具块（门挂起时刻未完成的工具调用） */
+	pendingPart: AgentAssistantToolPart;
+	/** 续跑响应载荷（触发本次工具重执行的门响应） */
+	response: PendingGateResume;
+	/** 回放构建器（回放完成后回填工具结果并落库） */
+	turnBuilder: GateResumeReplayBuilder;
+	/** 工具执行上下文（主轮传线程上下文、子任务传 agent 执行段） */
+	interaction: unknown;
+	/** 构建工具表（依赖注入，调用方按上下文提供真实工具集） */
+	buildToolset: (
+		interaction: unknown,
+	) => Promise<
+		Record<
+			string,
+			{ execute?: (input: unknown) => Promise<unknown> } | undefined
+		>
+	>;
+	/** 从工具原始结果提取文本 */
+	extractResultText: (raw: unknown) => string;
+	/** 降级回调（重挂灰态记录并通知渲染层） */
+	onDegraded: (record: PendingGateRecord, reason: string) => void;
+	/** 落库回调（完成轮次持久化） */
+	finishTurn: () => void;
+};
+
+/**
+ * 门续跑工具重执行编排（审查修复 F2/M3.2+M3.5）：
+ * 构建工具表 → 定位待续工具 → 执行并回填结果 → 落库；
+ * 工具缺失或执行异常一律降级重挂（onDegraded），不向上抛出，防主进程崩溃与门记录丢失
+ */
+export async function runGateToolResume(
+	io: GateResumeToolIo,
+): Promise<{ ok: boolean; error?: string }> {
+	// 工具表构建失败同样按异常路径降级，防续跑半途崩溃
+	let toolset: Record<
+		string,
+		{ execute?: (input: unknown) => Promise<unknown> } | undefined
+	>;
+	try {
+		toolset = await io.buildToolset(io.interaction);
+	} catch (err) {
+		io.onDegraded(
+			io.record,
+			`恢复失败：工具上下文构建异常（${err instanceof Error ? err.message : String(err)}）`,
+		);
+		return { ok: false, error: 'resume-tool-execute-failed' };
+	}
+	const tool = toolset[io.pendingPart.name];
+	if (!tool?.execute) {
+		io.onDegraded(io.record, '恢复失败：工具上下文缺失');
+		return { ok: false, error: 'resume-tool-missing' };
+	}
+	try {
+		const rawResult = await tool.execute(io.pendingPart.args);
+		const resultText = io.extractResultText(rawResult);
+		// error: 前缀为拒绝/失败语义，按失败回填但仍落库（轮次完整性优先）
+		io.turnBuilder.fillResult(
+			io.pendingPart.toolUseId,
+			resultText,
+			!resultText.startsWith('error:'),
+		);
+		io.finishTurn();
+		return { ok: true };
+	} catch (err) {
+		io.onDegraded(
+			io.record,
+			`恢复失败：工具执行异常（${err instanceof Error ? err.message : String(err)}）`,
+		);
+		return { ok: false, error: 'resume-tool-execute-failed' };
+	}
+}
+
 /**
  * 由各 respond RPC 载荷组装续跑响应（活 waiter 未命中时走快照续跑的数据桥）：
  * 各门载荷形状与 chatRpc respond case 解构一致；非法载荷返回 null
@@ -375,14 +502,25 @@ export function buildGateResumeResponse(
 	switch (kind) {
 		case 'tool_approval':
 			return { kind: 'tool_approval', approved: payload.approved === true };
-		case 'user_input':
-			return {
-				kind: 'user_input',
-				answers:
-					payload.answers && typeof payload.answers === 'object' && !Array.isArray(payload.answers)
-						? (payload.answers as Record<string, string>)
-						: {},
-			};
+		case 'user_input': {
+			// info answers 逐值收窄（审查修复 M1.1）：仅保留字符串值，畸形快照/RPC 载荷防御
+			const rawAnswers = payload.answers;
+			const answers: Record<string, string> = {};
+			if (
+				rawAnswers &&
+				typeof rawAnswers === 'object' &&
+				!Array.isArray(rawAnswers)
+			) {
+				for (const [key, value] of Object.entries(
+					rawAnswers as Record<string, unknown>,
+				)) {
+					if (typeof value === 'string') {
+						answers[key] = value;
+					}
+				}
+			}
+			return { kind: 'user_input', answers };
+		}
 		case 'plan_question':
 			return {
 				kind: 'plan_question',

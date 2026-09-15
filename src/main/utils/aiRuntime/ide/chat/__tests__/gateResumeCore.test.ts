@@ -2,6 +2,7 @@ import {
 	MAX_PARTIAL_TURN_CHARS,
 	buildGateResumeResponse,
 	buildPendingGateRecord,
+	evaluateGateResumeEntry,
 	findPendingGateRecordById,
 	findPendingToolPart,
 	markGateRecordDegraded,
@@ -10,6 +11,8 @@ import {
 	reconcilePendingInteractions,
 	replayPartsIntoBuilder,
 	refreshPendingGateRecords,
+	runGateToolResume,
+	shouldFlushGateRefresh,
 	resolveResumeAgentContext,
 	validateGateRecordForResume,
 	type PendingGateRecord,
@@ -524,5 +527,186 @@ describe('refreshPendingGateRecords', () => {
 		// info 无差异与恢复态记录保持原引用（最小写入面，恢复态快照不被活轮改写）
 		expect(out?.[1]).toBe(same);
 		expect(out?.[2]).toBe(restored);
+	});
+});
+
+describe('evaluateGateResumeEntry', () => {
+	it('轮次冲突返回 conflict-remount（调用方重挂记录防门丢失）', () => {
+		expect(
+			evaluateGateResumeEntry(makeRecord(), { turnRunning: true, threadKnown: true }),
+		).toEqual({ action: 'conflict-remount' });
+	});
+
+	it('线程缺失返回 reject resume-thread-missing（不重挂防孤儿键复活）', () => {
+		expect(
+			evaluateGateResumeEntry(makeRecord(), { turnRunning: false, threadKnown: false }),
+		).toEqual({ action: 'reject', error: 'resume-thread-missing' });
+	});
+
+	it('降级灰态记录返回 reject gate-degraded（后端拒绝灰态门续跑）', () => {
+		const degraded = makeRecord({
+			interrupted: true,
+			interruptedReason: '恢复失败：轮次快照损坏',
+		});
+		expect(
+			evaluateGateResumeEntry(degraded, { turnRunning: false, threadKnown: true }),
+		).toEqual({ action: 'reject', error: 'gate-degraded' });
+	});
+
+	it('恢复态门（仅 interrupted 无 reason）正常放行', () => {
+		const restored = makeRecord({ interrupted: true });
+		expect(
+			evaluateGateResumeEntry(restored, { turnRunning: false, threadKnown: true }),
+		).toEqual({ action: 'proceed' });
+	});
+
+	it('活门记录（无恢复标注）正常放行', () => {
+		expect(
+			evaluateGateResumeEntry(makeRecord(), { turnRunning: false, threadKnown: true }),
+		).toEqual({ action: 'proceed' });
+	});
+});
+
+describe('shouldFlushGateRefresh', () => {
+	it('从未刷过（lastFlushAt=0）立即落盘', () => {
+		expect(shouldFlushGateRefresh(1000, 0, 800)).toBe(true);
+	});
+
+	it('距上次落盘不足间隔跳过（节流窗口内不写盘）', () => {
+		expect(shouldFlushGateRefresh(1000, 500, 800)).toBe(false);
+	});
+
+	it('距上次落盘达到间隔恢复落盘', () => {
+		expect(shouldFlushGateRefresh(1000, 200, 800)).toBe(true);
+	});
+});
+
+describe('runGateToolResume', () => {
+	/** 构造待续工具块（工具审批门基线） */
+	function makePendingPart(): ReturnType<typeof findPendingToolPart> {
+		const raw = JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [
+				{ type: 'text', text: 'a' },
+				{ type: 'tool', toolUseId: 'tu1', name: 'write_file', args: { relPath: 'a.txt' }, result: '', success: false },
+			],
+		});
+		return findPendingToolPart(parseAgentAssistantPayload(raw)!);
+	}
+
+	/** 构造注入依赖（假工具表 + jest 探针） */
+	function makeIo(overrides: {
+		toolset?: Record<string, { execute?: (input: unknown) => Promise<unknown> } | undefined>;
+		execute?: (input: unknown) => Promise<unknown>;
+	}) {
+		const fillResult = jest.fn();
+		const finishTurn = jest.fn();
+		const onDegraded = jest.fn();
+		const io = {
+			record: makeRecord(),
+			pendingPart: makePendingPart()!,
+			response: { kind: 'tool_approval', approved: true } as const,
+			turnBuilder: { fillResult } as unknown as Parameters<typeof replayPartsIntoBuilder>[0],
+			interaction: { threadId: 't1' },
+			buildToolset: jest.fn().mockResolvedValue(
+				overrides.toolset ?? { write_file: { execute: overrides.execute } },
+			),
+			extractResultText: (raw: unknown) =>
+				typeof raw === 'object' && raw !== null && 'resultText' in raw
+					? String((raw as { resultText: unknown }).resultText)
+					: String(raw),
+			onDegraded,
+			finishTurn,
+		};
+		return { io, fillResult, finishTurn, onDegraded };
+	}
+
+	it('approved：执行工具 → fillResult 成功回填 → finishTurn → ok', async () => {
+		const { io, fillResult, finishTurn, onDegraded } = makeIo({
+			execute: jest.fn().mockResolvedValue({ resultText: 'ok: created' }),
+		});
+		const out = await runGateToolResume(io);
+		expect(out).toEqual({ ok: true });
+		expect(fillResult).toHaveBeenCalledWith('tu1', 'ok: created', true);
+		expect(finishTurn).toHaveBeenCalledTimes(1);
+		expect(onDegraded).not.toHaveBeenCalled();
+	});
+
+	it('error: 前缀结果按失败回填但仍落库 ok（拒绝/失败语义）', async () => {
+		const { io, fillResult, finishTurn } = makeIo({
+			execute: jest.fn().mockResolvedValue({ resultText: 'error: 用户拒绝执行' }),
+		});
+		const out = await runGateToolResume(io);
+		expect(out).toEqual({ ok: true });
+		expect(fillResult).toHaveBeenCalledWith('tu1', 'error: 用户拒绝执行', false);
+		expect(finishTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it('工具缺失：降级重挂并返回 resume-tool-missing（不 finishTurn）', async () => {
+		const { io, finishTurn, onDegraded } = makeIo({ toolset: {} });
+		const out = await runGateToolResume(io);
+		expect(out).toEqual({ ok: false, error: 'resume-tool-missing' });
+		expect(onDegraded).toHaveBeenCalledTimes(1);
+		expect(onDegraded.mock.calls[0][1]).toContain('工具上下文缺失');
+		expect(finishTurn).not.toHaveBeenCalled();
+	});
+
+	it('工具抛非预期异常：降级重挂并返回 resume-tool-execute-failed（不向上抛出）', async () => {
+		const { io, finishTurn, onDegraded } = makeIo({
+			execute: jest.fn().mockRejectedValue(new TypeError('boom')),
+		});
+		const out = await runGateToolResume(io);
+		expect(out).toEqual({ ok: false, error: 'resume-tool-execute-failed' });
+		expect(onDegraded).toHaveBeenCalledTimes(1);
+		expect(onDegraded.mock.calls[0][1]).toContain('工具执行异常');
+		expect(onDegraded.mock.calls[0][1]).toContain('boom');
+		expect(finishTurn).not.toHaveBeenCalled();
+	});
+});
+
+describe('reconcilePendingInteractions 子任务门降级', () => {
+	it('agentId 记录对账时直接灰态（重启后子任务门不支持续跑，防执行对象错位）', () => {
+		const snapshot = {
+			pendingInteractions: {
+				t1: [makeRecord({ agentId: 'agent-x' })],
+			},
+		};
+		reconcilePendingInteractions(snapshot, (id) => id === 't1', () => new Set());
+		const out = snapshot.pendingInteractions.t1[0];
+		expect(out.interrupted).toBe(true);
+		expect(out.interruptedReason).toContain('子任务');
+	});
+
+	it('无 agentId 的 chat 恢复门仅标记 interrupted（可两段式续跑）', () => {
+		const snapshot = {
+			pendingInteractions: {
+				t1: [makeRecord()],
+			},
+		};
+		reconcilePendingInteractions(snapshot, (id) => id === 't1', () => new Set());
+		const out = snapshot.pendingInteractions.t1[0];
+		expect(out.interrupted).toBe(true);
+		expect(out.interruptedReason).toBeUndefined();
+	});
+});
+
+describe('buildGateResumeResponse answers 收窄', () => {
+	it('answers 非字符串值被剔除（畸形快照/RPC 载荷防御）', () => {
+		const out = buildGateResumeResponse('user_input', {
+			answers: { a: 'ok', b: 123, c: { d: 1 }, d: null },
+		});
+		expect(out).toEqual({ kind: 'user_input', answers: { a: 'ok' } });
+	});
+
+	it('answers 为数组或原始值时退化为空表', () => {
+		expect(buildGateResumeResponse('user_input', { answers: ['x'] })).toEqual({
+			kind: 'user_input',
+			answers: {},
+		});
+		expect(buildGateResumeResponse('user_input', { answers: 'bad' })).toEqual({
+			kind: 'user_input',
+			answers: {},
+		});
 	});
 });

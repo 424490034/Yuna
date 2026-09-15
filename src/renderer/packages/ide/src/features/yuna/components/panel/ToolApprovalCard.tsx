@@ -87,6 +87,9 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 					<p className="ref-tool-approval-inline-notice">
 						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
 					</p>
+				) : payload.interrupted ? (
+					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+					<p className="ref-tool-approval-inline-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
 				<div className="ref-tool-approval-inline-actions">

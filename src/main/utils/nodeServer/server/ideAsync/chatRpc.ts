@@ -82,6 +82,7 @@ import {
   normalizePendingInteractionsMap,
   reconcilePendingInteractions,
   refreshPendingGateRecords,
+  shouldFlushGateRefresh,
   type PendingGateRecord,
 } from '../../../aiRuntime/ide/chat/gateResumeCore';
 import {
@@ -103,6 +104,7 @@ import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
 import {
   generateIdeThreadTitle,
+  hasRunningIdeTurn,
   resumeIdeTurnFromGate,
   setPendingGateSink,
 } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -450,6 +452,11 @@ function removePendingGateRecord(threadId: string, id: string): void {
  * SDK 先启动工具 execute 再等消费端处理 tool-call，门可能先于 pushTool 挂起导致快照缺工具块；
  * 消费端 pushTool 落定后以最新轮次序列化覆写该线程活门记录（无挂起门/无差异时早退不落盘）
  */
+/** 门快照 refresh 落盘节流窗口（毫秒，审查修复 F7/M4.1）：窗口内仅更新内存权威，磁盘短暂滞后 */
+const GATE_REFRESH_FLUSH_INTERVAL_MS = 800;
+/** 上次 refresh 强制落盘时间戳（0 表示从未刷过，首刷立即落盘） */
+let lastGateRefreshFlushAt = 0;
+
 function refreshThreadPendingGateRecords(threadId: string, partialTurn: string): void {
   const snapshot = readSnapshot();
   const list = snapshot.pendingInteractions[threadId];
@@ -462,8 +469,13 @@ function refreshThreadPendingGateRecords(threadId: string, partialTurn: string):
   }
   snapshot.pendingInteractions[threadId] = next;
   writeSnapshot(snapshot);
-  // info 门快照补齐必须即时落盘（此窗口内崩溃会导致续跑缺工具块降级）
-  chatSnapshotPersist.flush();
+  // info 落盘节流（审查修复 F7/M4.1）：长轮多工具时避免逐 tool-call 全量写盘放大 IO；
+  // 节流窗口内崩溃仅丢失 partialTurn 尾部补齐，续跑按原快照校验降级（不丢门记录）
+  const now = Date.now();
+  if (shouldFlushGateRefresh(now, lastGateRefreshFlushAt, GATE_REFRESH_FLUSH_INTERVAL_MS)) {
+    chatSnapshotPersist.flush();
+    lastGateRefreshFlushAt = now;
+  }
 }
 
 // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
@@ -497,7 +509,15 @@ function respondRestoredGate(
   }
   const found = hit.record;
   const foundThreadId = hit.threadId;
-  // info 幂等 remove 先行：防续跑窗口内二次响应重复执行（降级重挂经 sink.add 补偿）
+  // info 前置冲突检查（审查修复 M3.1）：轮次运行中保留记录直接拒绝，防先删后败丢门
+  if (hasRunningIdeTurn(foundThreadId)) {
+    return { ok: false, error: 'resume-turn-conflict' };
+  }
+  // info 前置降级检查（审查修复 M3.4）：灰态门后端拒绝续跑，记录保留供灰态卡展示
+  if (found.interruptedReason) {
+    return { ok: false, error: 'gate-degraded' };
+  }
+  // info 幂等 remove 先行：防续跑窗口内二次响应重复执行（冲突窗口由续跑入口 sink.add 重挂补偿）
   removePendingGateRecord(foundThreadId, id);
   void resumeIdeTurnFromGate({
     // info 门挂起时刻的发起窗口 id（缺失时事件推送静默丢弃，不影响续跑落库）

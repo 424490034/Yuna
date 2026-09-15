@@ -1894,6 +1894,7 @@ export const messagesEn: Record<string, string> = {
 	'agent.approvalFromSubTask': 'Approval requested by sub-task',
 	'agent.approvalTimeout': 'Sub-task approval timed out; auto-denied',
 	'agent.gateInterrupted': 'Interrupted: {{reason}}',
+	'agent.gateRestored': 'Restored from previous session (pending before restart); actions available',
 	'agent.commandPermission.aria': 'Command execution permission',
 	'agent.commandPermission.always': 'Always run',
 	'agent.commandPermission.rules': 'Allow within rules',

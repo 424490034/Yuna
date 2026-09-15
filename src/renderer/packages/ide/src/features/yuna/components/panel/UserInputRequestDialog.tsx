@@ -113,6 +113,9 @@ function RequestUserInputForm({ request, onSubmit, compact = false, submitLabel,
 					<p className="ref-plan-q-notice">
 						{t('agent.gateInterrupted', { reason: request.interruptedReason ?? '' })}
 					</p>
+				) : request.interrupted ? (
+					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+					<p className="ref-plan-q-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				{request.questions.map((question, index) => {
 					const draft = drafts[question.id] ?? { selected: null, custom: '' };
