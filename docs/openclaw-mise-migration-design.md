@@ -45,17 +45,21 @@ OpenClaw 引擎（npm 包 `openclaw@2026.7.1-2`）目前以「构建期全量打
 3. **BinaryManager 已有成熟的 npm 后端工具管理**：`mise use -g npm:<pkg>@<ver>` + reshim + 升级/卸载/进程锁/中国镜像，claude、codex、qwen、kimi 等生产在用；npm 后端安装布局为 `installs/npm-<pkg>/<version>/node_modules/<pkg>`（`src/main/utils/aiRuntime/codeCli/packageManager.ts`）
 4. **Gateway 启动方式不变**：Gateway 本体通过 Electron `utilityProcess.fork(openclaw.mjs)` 启动（`process-launcher.ts`），不依赖系统 node 二进制 → mise 安装后仅需替换入口路径
 
-### 2.3 构建期补丁是核心资产（迁移后必须补齐）
+### 2.3 定制化代码全量清单（按生命周期阶段）
 
-| 补丁 | 来源 | 必要性 |
-|------|------|--------|
-| ACP replay 修复（15 个 dist chunk） | pnpm patch | 功能修复，版本锁死哈希文件名 |
-| PTY `windowsHide` + Windows 禁用 PTY | bundle 脚本（缺失即抛错） | 必须，否则 Windows 弹控制台窗口 |
-| node-domexception / lru-cache CJS-ESM 互操作 shim | bundle 脚本 | Node 22+ 必须 |
-| plugin-sdk 自引用导入重写 | `scripts/openclaw-self-import-patch.mjs` | 插件 SDK 正常解析 |
-| 浏览器工具提示 / OpenAI 图片 `response_format` / discord opusscript 版本 | bundle 脚本 | 功能 / UX |
-| `EXTRA_BUNDLED_PACKAGES`（14 个扩展依赖，`scripts/openclaw-bundle-config.mjs`） | bundle 脚本 | **npm 装不出来**：openclaw 的 `dist/extensions/*/package.json` 声明的依赖 npm 不会安装（npm 不读嵌套 package.json） |
-| 内置技能修剪（仅留 skill-creator）/ docs、tests 清理 | bundle 脚本 | 磁盘占用 |
+对 openclaw 的定制化修改分布在五个阶段，迁移时需逐项映射到 provisioner 或删除：
+
+| 阶段 | 定制点 | 位置 | 内容 | 迁移去向 |
+|------|--------|------|------|---------|
+| **install** | pnpm patchedDependencies | `pnpm-workspace.yaml` + `patches/openclaw@2026.7.1-2.patch` | `pnpm install` 自动应用：15 个 dist chunk 功能修复（ACP replay 等），文件名为版本锁定的 chunk 哈希 | patcher 迁移清单 #2（内容锚点化） |
+| **postinstall** | patch-browser-hint | `scripts/patch-browser-hint.mjs`（package.json postinstall 链） | dev 模式修补 `node_modules/openclaw/dist` 浏览器工具提示词（允许瞬态错误重试一次） | 并入 patcher（迁移清单 #5），脚本删除 |
+| **dev 运行时** | 扩展依赖链接 | `config-sync.ts` `ensureExtensionDepsResolvable` / `linkExtensionDepsFromProjectRoot` | 每次 Gateway 启动：dev 清理 openclaw/node_modules 影子目录；打包模式创建 node_modules/openclaw 自引用 junction + 扩展依赖预填充 | 逻辑与安装来源无关（操作 getOpenClawDir()），**自动存续**；自引用 junction 在 mise 目录同样需要 |
+| **打包期** | bundle 八类补丁 | `scripts/bundle-openclaw.mjs` | PTY windowsHide/win32 禁用、browser hint、OpenAI 图片 response_format、node-domexception/lru-cache shim、plugin-sdk 自引用重写、discord opusscript 版本、skills 修剪、npm-cli.js 复制、sessionExtension 校验 | 全部平移至 provisioner/patcher（见 5.1/5.2） |
+| **打包期** | 主进程 NODE_PATH 注入 | `vite.config.ts`（主进程产物注入运行时代码段） | 运行时把 `app.asar.unpacked/node_modules/openclaw/node_modules` 与 `resources/openclaw/node_modules` 加入 NODE_PATH | **改造**：resources/openclaw 不复存在，需按 mise 安装目录在运行时计算（见风险 #10） |
+| **打包期** | NSIS 陈旧 chunk 清理 | `scripts/patch-nsis-extract.mjs` | 安装/升级时执行 `rd /s /q resources\openclaw\dist`，清理旧版本残留 chunk | 删除（迁移后无 resources/openclaw 产物） |
+| **App 运行时** | 技能修剪 / fetch 补丁 | `startup.ts trimBundledOpenClawSkillsAndConfigs`；`process-launcher.ts ensureGatewayFetchPreload`（dev NODE_OPTIONS require 注入） | 运行时修剪内置技能；dev 注入 OpenRouter headers + windowsHide 补丁 | 与安装来源无关，自动存续 |
+
+> 补充：after-pack.cjs 的 `patchBrokenModules` 与 `cleanupKnownRuntimeJunk` 在打包期对 `resources/openclaw` 二次执行 shim 与垃圾清理，随打包链路一并删除（逻辑已并入 patcher）。
 
 ### 2.4 直接引用 OpenClaw 路径的代码点（需收口）
 
@@ -231,7 +235,9 @@ ensureOpenClawReady(onProgress?): Promise<ProvisionResult>
 | `after-pack.cjs` openclaw node_modules 复制 + `ELECTRON_MAIN_RUNTIME_PACKAGES` 校验 | 删除（**openclaw-plugins 打包保留**） | M4 |
 | after-pack bundled npm 生态复制（npm/corepack） | 待 M1 spike 验证：provisioner 模式下 mise node 自带 npm，预计可删 | M1→M4 |
 | `scripts/bundle-openclaw.mjs` / `openclaw-bundle-config.mjs` / `openclaw-self-import-patch.mjs` | 删除（逻辑已迁移） | M4 |
-| postinstall `patch-browser-hint.mjs` | 逻辑并入 patcher 后删除 | M4 |
+| postinstall `patch-browser-hint.mjs` | 逻辑并入 patcher 后删除（postinstall 链同步移除该节点） | M4 |
+| `vite.config.ts` 主进程产物 NODE_PATH 注入段（指向 `resources/openclaw/node_modules` 等） | 改造：resources 路径失效，注入段需按 mise 安装目录在运行时计算（`homedir()` 依赖，构建期无法写死） | M2 |
+| `scripts/patch-nsis-extract.mjs`（NSIS 安装器清理 `resources/openclaw/dist` 陈旧 chunk） | 删除（迁移后无该产物；注意其可能由 prepackage 链调用，一并解绑） | M4 |
 | `scripts/install-all.mjs`（pnpm install:all） | **无结构改动** | — |
 | `build/.openclaw-bundle-cache.json` / `build/openclaw/` | 历史产物，构建清理 | M4 |
 
@@ -264,6 +270,7 @@ ensureOpenClawReady(onProgress?): Promise<ProvisionResult>
 | 7 | renderer/main 存在未发现的 openclaw 静态类型导入 | M2 前全局 grep `from 'openclaw`（含 src/renderer）确认 |
 | 8 | CodeCli 引擎卡安装/升级与 Gateway 启停状态竞争（安装中误启 Gateway） | 卡片状态机统一：provisioning 中禁用启停；BinaryManager `runExclusive` 与 GatewayManager 启停互斥 |
 | 9 | CLI 终端会话内 spawn 的 node/npm 解析到系统 node（spec 无 env） | `getOpenClawCliSpawnSpec` 补齐 PATH 前置 mise node bin（对齐 embedded fork spec，见 5.6.3 #4） |
+| 10 | `vite.config.ts` 注入的 NODE_PATH 段指向已不存在的 `resources/openclaw/node_modules`，主进程裸模块解析退化 | M2 改造注入段：运行时以 `homedir()/.yuan-platform/bin/mise/installs/...` 计算；spike 验证 NODE_PATH 对 mise 深路径的有效性，无效则改由 `getOpenClawDir()` 显式 createRequire 解析 |
 
 ---
 
