@@ -14,6 +14,14 @@ const CHIP_CLASS = 'ref-inline-file-chip';
 export const SLASH_CMD_CLASS = 'ref-inline-slash-chip';
 export const SKILL_INVOKE_CLASS = 'ref-inline-skill-chip';
 
+/** 技能 chip 图标（sparkles 线稿，stroke=currentColor 继承 chip 紫色） */
+const SKILL_CHIP_ICON_HTML =
+	'<svg class="ref-inline-skill-chip-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+	'<path d="M12 3L14.5 8.5L20 11L14.5 13.5L12 19L9.5 13.5L4 11L9.5 8.5Z" />' +
+	'<path d="M5 3L5.5 4.5L7 5L5.5 5.5L5 7L4.5 5.5L3 5L4.5 4.5Z" />' +
+	'<path d="M19 15L19.5 16.5L21 17L19.5 17.5L19 19L18.5 17.5L17 17L18.5 16.5Z" />' +
+	'</svg>';
+
 function fileBasename(path: string): string {
 	const n = path.replace(/\\/g, '/');
 	return n.split('/').pop() || n;
@@ -308,8 +316,7 @@ export function createSlashCommandChipElement(
 export function createSkillInvokeChipElement(
 	segId: string,
 	slug: string,
-	name: string,
-	h: FileChipDomHandlers
+	name: string
 ): HTMLElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
@@ -320,32 +327,23 @@ export function createSkillInvokeChipElement(
 	span.setAttribute('role', 'presentation');
 	span.title = name ? `${name} · ${skillInvocationWire(slug)}` : skillInvocationWire(slug);
 
+	// info 技能图标：与文件 chip 同规格 ico 槽位，sparkles 线稿继承 chip 紫色
+	const ico = document.createElement('span');
+	ico.className = 'ref-inline-skill-chip-ico';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = SKILL_CHIP_ICON_HTML;
+
 	const label = document.createElement('span');
 	label.className = 'ref-inline-skill-chip-label';
 	label.textContent = name || skillInvocationWire(slug);
 
-	const btn = document.createElement('button');
-	btn.type = 'button';
-	btn.className = 'ref-inline-skill-chip-x';
-	btn.setAttribute('aria-label', 'Remove skill');
-	btn.textContent = '×';
-	btn.addEventListener('mousedown', (e) => e.preventDefault());
-	btn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		span.remove();
-		h.onStructureChange();
-	});
-
+	// info 不设删除按钮：Backspace/Delete 像删文字一样整块删除（input → emitFromDom 同步 segments）
 	span.addEventListener('mousedown', (e) => {
-		if ((e.target as HTMLElement).closest('.ref-inline-skill-chip-x')) {
-			return;
-		}
 		e.preventDefault();
 	});
 
+	span.appendChild(ico);
 	span.appendChild(label);
-	span.appendChild(btn);
 	return span;
 }
 
@@ -581,7 +579,7 @@ export function writeSegmentsToRoot(
 		} else if (s.kind === 'command') {
 			root.appendChild(createSlashCommandChipElement(s.id, s.command, h));
 		} else if (s.kind === 'skill') {
-			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name, h));
+			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
 		} else if (s.kind === 'file') {
 			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta));
 		}

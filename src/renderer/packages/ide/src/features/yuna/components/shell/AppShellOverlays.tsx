@@ -18,7 +18,6 @@ import {
 	type ComposerPlusMcpItem,
 	type ComposerPlusSkillItem,
 } from '../menus/ComposerPlusMenu';
-import { ComposerSkillMenu } from '../menus/ComposerSkillMenu';
 import { ComposerSlashMenu } from '../menus/ComposerSlashMenu';
 import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
 import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
@@ -163,22 +162,16 @@ export type AppShellOverlaysProps = {
 	setAtMenuHighlight: (i: number) => void;
 	applyAtSelection: (item: AtMenuItem) => void;
 	closeAtMenu: () => void;
-	skillMenuOpen: boolean;
-	skillQuery: string;
-	skillMenuItems: ComponentProps<typeof ComposerSkillMenu>['items'];
-	skillMenuHighlight: number;
-	skillCaretRect: CaretRectSnapshot | null;
-	setSkillMenuHighlight: (i: number) => void;
-	applySkillSelection: ComponentProps<typeof ComposerSkillMenu>['onSelect'];
-	closeSkillMenu: () => void;
 	slashMenuOpen: boolean;
 	slashQuery: string;
-	slashMenuItems: ComponentProps<typeof ComposerSlashMenu>['items'];
+	slashMenuRows: ComponentProps<typeof ComposerSlashMenu>['rows'];
 	slashMenuHighlight: number;
 	slashCaretRect: CaretRectSnapshot | null;
 	setSlashMenuHighlight: (i: number) => void;
 	applySlashSelection: ComponentProps<typeof ComposerSlashMenu>['onSelect'];
 	closeSlashMenu: () => void;
+	/** 打开技能管理设置页（合并菜单底部「管理技能」入口） */
+	onOpenManageSkills: () => void;
 	/** 斜杠命令帮助弹层（由 slash 菜单「查看全部」入口触发） */
 	slashHelpOpen: boolean;
 	slashHelpAnchorRect: DOMRect | null;
@@ -268,22 +261,15 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	setAtMenuHighlight,
 	applyAtSelection,
 	closeAtMenu,
-	skillMenuOpen,
-	skillQuery,
-	skillMenuItems,
-	skillMenuHighlight,
-	skillCaretRect,
-	setSkillMenuHighlight,
-	applySkillSelection,
-	closeSkillMenu,
 	slashMenuOpen,
 	slashQuery,
-	slashMenuItems,
+	slashMenuRows,
 	slashMenuHighlight,
 	slashCaretRect,
 	setSlashMenuHighlight,
 	applySlashSelection,
 	closeSlashMenu,
+	onOpenManageSkills,
 	slashHelpOpen,
 	slashHelpAnchorRect,
 	slashHelpRows,
@@ -499,13 +485,14 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 			<ComposerSlashMenu
 				open={slashMenuOpen}
 				query={slashQuery}
-				items={slashMenuItems}
+				rows={slashMenuRows}
 				highlightIndex={slashMenuHighlight}
 				caretRect={slashCaretRect}
 				onHighlight={setSlashMenuHighlight}
 				onSelect={applySlashSelection}
 				onClose={closeSlashMenu}
 				onOpenHelp={onOpenSlashHelp}
+				onOpenManageSkills={onOpenManageSkills}
 			/>
 
 			<SlashCommandsHelpPop
@@ -513,17 +500,6 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				anchorRect={slashHelpAnchorRect}
 				rows={slashHelpRows}
 				onClose={onCloseSlashHelp}
-			/>
-
-			<ComposerSkillMenu
-				open={skillMenuOpen}
-				query={skillQuery}
-				items={skillMenuItems}
-				highlightIndex={skillMenuHighlight}
-				caretRect={skillCaretRect}
-				onHighlight={setSkillMenuHighlight}
-				onSelect={applySkillSelection}
-				onClose={closeSkillMenu}
 			/>
 
 			{saveToastVisible ? <div key={saveToastKey} className="ref-save-toast">Saved ✓</div> : null}

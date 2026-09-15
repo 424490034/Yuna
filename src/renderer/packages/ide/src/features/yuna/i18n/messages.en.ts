@@ -2080,8 +2080,9 @@ export const messagesEn: Record<string, string> = {
 
 	'slashCmd.menuAria': 'Slash commands',
 	'slashCmd.noMatch': 'No matching commands',
-	'skillInvoke.menuAria': 'Callable skills',
-	'skillInvoke.noMatch': 'No matching skills',
+	'slashCmd.sectionCommands': 'Commands',
+	'slashCmd.sectionSkills': 'Skills',
+	'slashCmd.manageSkills': 'Manage skills',
 	'slashCmd.createSkillDesc':
 		'Create a Skill: scope picker, then Agent mode—prefer writing `.yuna/skills/.../SKILL.md` with tools.',
 	'slashCmd.createRuleDesc':

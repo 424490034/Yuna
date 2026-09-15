@@ -224,6 +224,8 @@ interface IdeChatThread {
   tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens?: number };
   /** 线程触碰文件表（relPath → 最近触碰时间；对齐 Async touchFileInThread，文件数徽标数据源） */
   fileStates?: Record<string, number>;
+  /** 线程归属工作区根（对齐 Async 按工作区 scope 存取线程；null=无工作区时段创建） */
+  workspaceRoot?: string | null;
 }
 
 /** 消息记录（形状对齐渲染层 ChatMessage 契约；parts 承载图片/文件引用元数据） */
@@ -377,6 +379,17 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     (threadId) =>
       new Set(listPendingInteractionsForThread(threadId).map((item) => item.id)),
   );
+  // info 存量迁移：无 workspaceRoot 归属的旧线程回填当前工作区根（对齐 Async 线程按工作区
+  // scope 归属语义），避免升级后旧会话在每个项目下重复出现；迁移仅在字段缺失时执行一次
+  if (snapshot.threads.some((t) => t.workspaceRoot === undefined)) {
+    const migrateRoot = readIdeWorkspaceRoot();
+    for (const t of snapshot.threads) {
+      if (t.workspaceRoot === undefined) {
+        t.workspaceRoot = migrateRoot;
+      }
+    }
+    writeSnapshot(snapshot);
+  }
   return snapshot;
 }
 
@@ -1683,6 +1696,46 @@ function isValidWorkspaceDir(p: string): boolean {
   }
 }
 
+/** 工作区根等价比较（对齐 Async workspaceRootsEqual：resolve 规范化 + 分隔符统一 + Windows 忽略大小写） */
+function workspaceRootsEqual(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  const na = path.resolve(a).replace(/\\/g, '/').toLowerCase();
+  const nb = path.resolve(b).replace(/\\/g, '/').toLowerCase();
+  return na === nb;
+}
+
+/** 按归属工作区过滤线程（对齐 Async listThreads(resolved) scope 语义；无根时段线程归 null scope） */
+function threadsForWorkspaceRoot(
+  snapshot: IdeChatSnapshot,
+  root: string | null
+): IdeChatThread[] {
+  if (!root) {
+    return snapshot.threads.filter((t) => !t.workspaceRoot);
+  }
+  return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root));
+}
+
+/**
+ * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持，否则回退该工作区首个线程。
+ * 对齐 Async getCurrentThreadId(scope) 的 scope 校验语义，防止切工作区后焦点残留加载他项目会话。
+ */
+function resolveScopedCurrentId(
+  snapshot: IdeChatSnapshot,
+  yunaWinId: string,
+  scoped: IdeChatThread[]
+): string | null {
+  const focusedId = readCurrentId(snapshot, yunaWinId);
+  if (focusedId && scoped.some((t) => t.id === focusedId)) {
+    return focusedId;
+  }
+  return scoped[0]?.id ?? null;
+}
+
 // info 侧栏摘要批量让出阈值：批量 diff 扫描时定期让出事件循环，防窗口拖动卡顿
 const THREAD_SUMMARIZE_BATCH = 8;
 const THREAD_CACHED_ROW_BATCH = 64;
@@ -1795,24 +1848,26 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
 
   switch (action) {
     // info 线程列表（轻量；焦点线程按窗口隔离；不扫 diff，摘要由 listDetails 异步补齐）
+    // info 按当前工作区根过滤（对齐 Async threads:list 的 sender scope 语义）
     case 'threads:listLight': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      const threads = snapshot.threads.map((t) =>
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
+      const threads = scoped.map((t) =>
         buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
       );
       return {
         ok: true,
         threads,
-        currentId:
-          readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
+        currentId: resolveScopedCurrentId(snapshot, yunaWinId, scoped),
       };
     }
     // info 线程详情（按渲染层版本指纹增量重算摘要；签名命中走 LRU 缓存）
     case 'threads:listDetails': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      const raw = snapshot.threads;
+      // info 与 listLight 同源按当前工作区根过滤；摘要缓存按全量清理防其他工作区命中抖动
+      const raw = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
@@ -1838,26 +1893,27 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           await yieldToEventLoop();
         }
       }
-      // info 已删除线程的摘要缓存随列表刷新清理
-      pruneSummaryCache(new Set(raw.map((t) => t.id)));
+      // info 已删除线程的摘要缓存随列表刷新清理（全量清理防其他工作区缓存被误剪）
+      pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
       return {
         ok: true,
         threads,
-        currentId:
-          readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null,
+        currentId: resolveScopedCurrentId(snapshot, yunaWinId, raw),
       };
     }
-    // info agent 侧栏线程列表（按请求工作区 path 逐一回显，单存储形态；带缓存摘要）
+    // info agent 侧栏线程列表（按请求工作区 path 逐项过滤各自归属线程；对齐 Async listThreads(resolved) scope 语义）
     case 'threads:listAgentSidebar': {
       const snapshot = readSnapshot();
       const paths = Array.isArray(argAt(args, 0))
         ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
         : [];
-      // info 当前焦点线程（与 listLight 同源：按窗口隔离，未选择时回退首个线程）
-      const currentId =
-        readCurrentId(snapshot, yunaWinId) ?? snapshot.threads[0]?.id ?? null;
+      // info 当前焦点线程（scope 校验：焦点不属于当前工作区时回退该工作区首个线程）
+      const currentId = resolveScopedCurrentId(
+        snapshot,
+        yunaWinId,
+        threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot())
+      );
       const now = Date.now();
-      const raw = snapshot.threads;
       const workspaces: Array<{
         requestedPath: string;
         resolvedPath: string | null;
@@ -1865,12 +1921,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         currentId: string | null;
       }> = [];
       for (const p of paths) {
-        // info 无效 path 回 null（渲染层按 requestedPath 兜底作键，语义标记无效）
+        // info 无效 path 回 null + 空列表（对齐 Async：目录不存在/非目录不给任何线程）
         const resolvedPath = isValidWorkspaceDir(p) ? p : null;
+        const scoped = resolvedPath
+          ? threadsForWorkspaceRoot(snapshot, resolvedPath)
+          : [];
         const threads: ThreadSidebarDetailRow[] = [];
         let cacheMissesSinceYield = 0;
         let rowsSinceYield = 0;
-        for (const t of raw) {
+        for (const t of scoped) {
           const { row, cacheHit } = buildThreadSidebarRow(
             t,
             snapshot.messages[t.id] ?? [],
@@ -1890,7 +1949,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         }
         workspaces.push({ requestedPath: p, resolvedPath, threads, currentId });
       }
-      pruneSummaryCache(new Set(raw.map((t) => t.id)));
+      // info 摘要缓存按全量线程清理（防止过滤后误剪其他工作区条目引发重复重算）
+      pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
       return { ok: true, workspaces };
     }
     // info 新建线程
@@ -1905,6 +1965,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
+        // info 归属创建时工作区（对齐 Async createThread(senderWorkspaceRoot)）；
+        // 渲染层切换工作区先落库全局根，此处以主进程权威根为准避免渲染层闭包旧值
+        workspaceRoot: readIdeWorkspaceRoot(),
       };
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
@@ -1947,6 +2010,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
+      // info 先记被删线程归属（焦点回退需在同一工作区内取首个，对齐 Async scope 语义）
+      const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
@@ -1964,14 +2029,16 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
       removeSubAgentTasksForThread(threadId);
-      // info 清理各窗口指向被删线程的焦点（回退到列表首个）
+      // info 清理各窗口指向被删线程的焦点（回退到同工作区列表首个）
+      const fallbackId =
+        threadsForWorkspaceRoot(snapshot, deletedRoot)[0]?.id ?? null;
       for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
         if (cur === threadId) {
-          snapshot.currentIdByWin[winId] = snapshot.threads[0]?.id ?? null;
+          snapshot.currentIdByWin[winId] = fallbackId;
         }
       }
       if (snapshot.currentId === threadId) {
-        snapshot.currentId = snapshot.threads[0]?.id ?? null;
+        snapshot.currentId = fallbackId;
       }
       writeSnapshot(snapshot);
       return { ok: true };
@@ -1994,13 +2061,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ...(teamSession ? { teamSession } : {}),
       };
     }
-    // info 会话历史全文搜索（内存扫描 electron-store 快照，最新线程优先）
+    // info 会话历史全文搜索（内存扫描 electron-store 快照，最新线程优先；按当前工作区过滤）
     case 'threads:searchHistory': {
       const query = asString(argAt(args, 0));
       const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
       const snapshot = readSnapshot();
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
       const hits = searchSessionHistory(
-        snapshot.threads.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
+        scoped.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
         snapshot.messages,
         query,
         limit,

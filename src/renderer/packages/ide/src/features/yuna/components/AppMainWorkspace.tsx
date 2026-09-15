@@ -101,7 +101,6 @@ import {
 import { getAtMentionRange } from '../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../utils/composerRichDom';
 import { useComposerAtMention, type AtComposerSlot } from '../hooks/useComposerAtMention';
-import { useComposerSkillInvoke } from '../hooks/useComposerSkillInvoke';
 import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
 import { buildSlashCommandListRows } from '../utils/composerSlashCommands';
 
@@ -305,8 +304,8 @@ export function AppMainWorkspace() {
 	const { t, setLocale, locale } = useI18n();
 	/** 工作区管理（路径、文件索引、最近列表） */
 	const workspaceManager = useWorkspaceManager(shell);
-	/** 设置中心状态 */
-	const settings = useSettings(shell, t);
+	/** 设置中心状态（感知工作区：项目切片/磁盘技能随项目切换重载） */
+	const settings = useSettings(shell, t, workspaceManager.workspace);
 
 	const {
 		chromeCoreSlice,
@@ -3586,12 +3585,16 @@ function AppMainWorkspaceInner() {
 		layoutMode,
 		editorPreviewFile: editorSidebarSelectedRel,
 	});
-	const skillInvoke = useComposerSkillInvoke(getComposerSegmentsSetter, composerRichSurface, {
-		skills: composerPlusSkills,
-	});
+	/** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
+	const slashMenuSectionLabels = useMemo(
+		() => ({ commands: t('slashCmd.sectionCommands'), skills: t('slashCmd.sectionSkills') }),
+		[t]
+	);
 	const slashCommand = useComposerSlashCommand(getComposerSegmentsSetter, composerRichSurface, {
 		t,
 		userCommands: mergedAgentCustomization.commands,
+		skills: composerPlusSkills,
+		sectionLabels: slashMenuSectionLabels,
 	});
 	/** 斜杠命令帮助弹层：开启状态与锚点（由 slash 菜单尾部「查看全部」入口触发） */
 	const [slashHelpOpen, setSlashHelpOpen] = useState(false);
@@ -3612,22 +3615,20 @@ function AppMainWorkspaceInner() {
 	);
 	/** 关闭帮助弹层 */
 	const closeSlashHelp = useCallback(() => setSlashHelpOpen(false), []);
-	/** at/skill/slash 三个菜单控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
-	const composerOverlayCtrlsRef = useRef({ atMention, skillInvoke, slashCommand });
-	composerOverlayCtrlsRef.current = { atMention, skillInvoke, slashCommand };
-	/** 富输入框焦点变化时同步三个弹出菜单（@/skill/slash 互斥） */
+	/** at/合并菜单两个控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
+	const composerOverlayCtrlsRef = useRef({ atMention, slashCommand });
+	composerOverlayCtrlsRef.current = { atMention, slashCommand };
+	/** 富输入框焦点变化时同步弹出菜单（@ 与合并菜单互斥；合并菜单 = 命令 + 技能分组） */
 	const syncComposerOverlays = useCallback(
 		(root: HTMLElement, slot: AtComposerSlot) => {
 			const slice = textBeforeCaretForAt(root);
 			const caret = slice.length;
 			if (getAtMentionRange(slice, caret)) {
-				composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
 				composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
 				composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
 				return;
 			}
 			composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
-			composerOverlayCtrlsRef.current.skillInvoke.syncSkillFromRich(root, slot);
 			composerOverlayCtrlsRef.current.slashCommand.syncSlashFromRich(root, slot);
 		},
 		[]
@@ -3651,7 +3652,6 @@ function AppMainWorkspaceInner() {
 				return;
 			}
 			closeAtMenuLatestRef.current();
-			composerOverlayCtrlsRef.current.skillInvoke.closeSkillMenu();
 			composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
 			composerRichInlineRef.current?.blur();
 			setResendFromUserIndex(null);
@@ -4146,7 +4146,6 @@ function AppMainWorkspaceInner() {
 			syncComposerOverlays,
 			setResendFromUserIndex,
 			setInlineResendSegments,
-			skillInvokeKeyDown: skillInvoke.handleSkillKeyDown,
 			slashCommandKeyDown: slashCommand.handleSlashKeyDown,
 			atMentionKeyDown: atMention.handleAtKeyDown,
 		}),
@@ -4180,7 +4179,6 @@ function AppMainWorkspaceInner() {
 			syncComposerOverlays,
 			setResendFromUserIndex,
 			setInlineResendSegments,
-			skillInvoke.handleSkillKeyDown,
 			slashCommand.handleSlashKeyDown,
 			atMention.handleAtKeyDown,
 		]
@@ -5204,22 +5202,15 @@ function AppMainWorkspaceInner() {
 				setAtMenuHighlight={atMention.setAtMenuHighlight}
 				applyAtSelection={atMention.applyAtSelection}
 				closeAtMenu={atMention.closeAtMenu}
-				skillMenuOpen={skillInvoke.skillMenuOpen}
-				skillQuery={skillInvoke.skillQuery}
-				skillMenuItems={skillInvoke.skillMenuItems}
-				skillMenuHighlight={skillInvoke.skillMenuHighlight}
-				skillCaretRect={skillInvoke.skillCaretRect}
-				setSkillMenuHighlight={skillInvoke.setSkillMenuHighlight}
-				applySkillSelection={skillInvoke.applySkillSelection}
-				closeSkillMenu={skillInvoke.closeSkillMenu}
 				slashMenuOpen={slashCommand.slashMenuOpen}
 				slashQuery={slashCommand.slashQuery}
-				slashMenuItems={slashCommand.slashMenuItems}
+				slashMenuRows={slashCommand.slashMenuRows}
 				slashMenuHighlight={slashCommand.slashMenuHighlight}
 				slashCaretRect={slashCommand.slashCaretRect}
 				setSlashMenuHighlight={slashCommand.setSlashMenuHighlight}
 				applySlashSelection={slashCommand.applySlashSelection}
 				closeSlashMenu={slashCommand.closeSlashMenu}
+				onOpenManageSkills={handleOpenSettingsRules}
 				slashHelpOpen={slashHelpOpen}
 				slashHelpAnchorRect={slashHelpAnchorRect}
 				slashHelpRows={slashHelpRows}

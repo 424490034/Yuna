@@ -111,6 +111,8 @@ export function tagProjectOrigin<T extends { origin?: AgentItemOrigin }>(items: 
 export function useSettings(
 	shell: NonNullable<Window['yunaShell']> | undefined,
 	t: TFunction,
+	/** info 当前工作区路径：项目切片与磁盘技能按工作区存取，切换时触发重载 */
+	workspace?: string | null,
 ) {
 	// ── Model state ──
 	const [modelProviders, setModelProviders] = useState<UserLlmProvider[]>([]);
@@ -126,6 +128,8 @@ export function useSettings(
 	const [projectAgentSlice, setProjectAgentSlice] = useState<ProjectAgentSliceState>(EMPTY_PROJECT_AGENT);
 	const [workspaceDiskSkills, setWorkspaceDiskSkills] = useState<AgentSkill[]>([]);
 	const [diskSkillsRefreshTicker, setDiskSkillsRefreshTicker] = useState(0);
+	/** 上次加载磁盘技能时的工作区（仅工作区变化时清空防串项目） */
+	const prevDiskSkillsWorkspaceRef = useRef<string | null | undefined>(undefined);
 	const [pluginRuntimeState, setPluginRuntimeState] = useState<PluginRuntimeState>(EMPTY_PLUGIN_RUNTIME_STATE);
 	const [pluginRuntimeRefreshTicker, setPluginRuntimeRefreshTicker] = useState(0);
 
@@ -574,6 +578,8 @@ export function useSettings(
 			setProjectAgentSlice(EMPTY_PROJECT_AGENT);
 			return;
 		}
+		// info 工作区切换即清陈旧切片：防旧项目 rules/skills/subagents 在新项目短暂可见
+		setProjectAgentSlice(EMPTY_PROJECT_AGENT);
 		let cancelled = false;
 		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
 			void (async () => {
@@ -596,14 +602,20 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell]);
+	}, [shell, workspace]);
 
 	useEffect(() => {
 		// info 主进程按全局工作区存储返回磁盘技能（无工作区返回空数组），渲染层仅以 shell 判定
 		if (!shell) {
 			setWorkspaceDiskSkills([]);
+			prevDiskSkillsWorkspaceRef.current = workspace;
 			return;
 		}
+		// info 工作区切换即清陈旧磁盘技能（ticker 刷新不清理，避免设置页闪空）
+		if (prevDiskSkillsWorkspaceRef.current !== workspace) {
+			setWorkspaceDiskSkills([]);
+		}
+		prevDiskSkillsWorkspaceRef.current = workspace;
 		let cancelled = false;
 		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
 			void (async () => {
@@ -624,7 +636,7 @@ export function useSettings(
 			cancelled = true;
 			cancelIdle();
 		};
-	}, [shell, diskSkillsRefreshTicker]);
+	}, [shell, workspace, diskSkillsRefreshTicker]);
 
 	useEffect(() => {
 		if (!shell) {

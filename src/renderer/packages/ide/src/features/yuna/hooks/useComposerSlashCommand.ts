@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentCommand } from '../types/agentSettingsTypes';
+import type { ComposerPlusSkillItem } from '../components/menus/ComposerPlusMenu';
 import type { TFunction } from '../i18n';
 import {
+	buildComposerCommandMenuRows,
 	filterSlashMenuEntries,
 	getLeadingSlashCommandQuery,
 	mergeSlashMenuEntries,
 	resolveSlashMenuRow,
+	type ComposerCommandMenuRow,
 	type SlashMenuRowItem,
 } from '../utils/composerSlashCommands';
+import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import { getCaretRectFromRichRoot, readSegmentsFromRoot, textBeforeCaretForAt } from '../utils/composerRichDom';
@@ -19,14 +23,27 @@ type RichRefs = {
 	inline: React.RefObject<HTMLDivElement | null>;
 };
 
+/** 键盘/选中面向的可执行行（不含分组标题） */
+export type ComposerMenuActionRow =
+	| { kind: 'command'; row: SlashMenuRowItem }
+	| { kind: 'skill'; row: SkillInvokeMenuItem };
+
 export function useComposerSlashCommand(
 	getSegmentsSetter: (slot: AtComposerSlot) => React.Dispatch<React.SetStateAction<ComposerSegment[]>>,
 	richRefs: RichRefs,
-	opts: { t: TFunction; userCommands?: AgentCommand[] }
+	opts: {
+		t: TFunction;
+		userCommands?: AgentCommand[];
+		/** 技能清单（合并菜单「技能」分组数据源，复用 Plus 菜单同源数据） */
+		skills: ComposerPlusSkillItem[];
+		sectionLabels: { commands: string; skills: string };
+	}
 ) {
 	const slashSlotRef = useRef<AtComposerSlot>('bottom');
 	const [slashOpen, setSlashOpen] = useState(false);
 	const [slashQuery, setSlashQuery] = useState('');
+	// info 触发前缀语义：`./` 技能组优先，单 `/` 命令组优先
+	const [preferSkills, setPreferSkills] = useState(false);
 	const [slashHighlight, setSlashHighlight] = useState(0);
 	const [slashCaretRect, setSlashCaretRect] = useState<CaretRectSnapshot | null>(null);
 	const lastSlashQueryRef = useRef('');
@@ -36,10 +53,33 @@ export function useComposerSlashCommand(
 		[opts.userCommands]
 	);
 
-	const items = useMemo(() => {
+	const commandRows = useMemo(() => {
 		const filtered = filterSlashMenuEntries(mergedEntries, slashQuery);
 		return filtered.map((c) => resolveSlashMenuRow(c, opts.t));
 	}, [mergedEntries, slashQuery, opts.t]);
+
+	const skillItems = useMemo(
+		() => filterSkillInvokeMenuItems(opts.skills, slashQuery),
+		[opts.skills, slashQuery]
+	);
+
+	/** 含分组标题的展示行 */
+	const menuRows = useMemo(
+		() =>
+			buildComposerCommandMenuRows({
+				commandRows,
+				skillItems,
+				preferSkills,
+				labels: opts.sectionLabels,
+			}),
+		[commandRows, skillItems, preferSkills, opts.sectionLabels]
+	);
+
+	/** 可执行行（键盘高亮/选中面向；与 menuRows 顺序一致，跳过标题） */
+	const items = useMemo<ComposerMenuActionRow[]>(
+		() => menuRows.filter((row): row is Exclude<ComposerCommandMenuRow, { kind: 'header' }> => row.kind !== 'header'),
+		[menuRows]
+	);
 
 	const itemsRef = useRef(items);
 	const hiRef = useRef(slashHighlight);
@@ -71,11 +111,13 @@ export function useComposerSlashCommand(
 		(root: HTMLElement, slot: AtComposerSlot) => {
 			slashSlotRef.current = slot;
 			const segs = readSegmentsFromRoot(root);
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !segs[0].text.startsWith('/')) {
+			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
+			// info 合并菜单触发前缀：单 `/` 或 `./`（`//` 转义不触发）
+			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
 				closeSlashMenu();
 				return;
 			}
-			const firstText = segs[0].text;
 			const plainPrefix = textBeforeCaretForAt(root);
 			const q = getLeadingSlashCommandQuery(firstText, plainPrefix);
 			if (q === null) {
@@ -85,6 +127,7 @@ export function useComposerSlashCommand(
 			const prevQ = lastSlashQueryRef.current;
 			lastSlashQueryRef.current = q;
 			setSlashQuery(q);
+			setPreferSkills(firstText.startsWith('./'));
 			setSlashCaretRect(snapshotDomRect(getCaretRectFromRichRoot(root)));
 			setSlashOpen(true);
 			if (prevQ !== q) {
@@ -111,12 +154,14 @@ export function useComposerSlashCommand(
 				return;
 			}
 			const segs = readSegmentsFromRoot(r);
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !segs[0].text.startsWith('/')) {
+			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
+			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
 				closeSlashMenu();
 				return;
 			}
 			const plainPrefix = textBeforeCaretForAt(r);
-			if (getLeadingSlashCommandQuery(segs[0].text, plainPrefix) === null) {
+			if (getLeadingSlashCommandQuery(firstText, plainPrefix) === null) {
 				closeSlashMenu();
 				return;
 			}
@@ -170,30 +215,41 @@ export function useComposerSlashCommand(
 	}, [slashOpen, getRich, closeSlashMenu]);
 
 	const applySlashSelection = useCallback(
-		(picked: SlashMenuRowItem) => {
+		(picked: ComposerMenuActionRow) => {
 			const root = getRich();
 			if (!root) {
 				closeSlashMenu();
 				return;
 			}
 			const segs = readSegmentsFromRoot(root);
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !segs[0].text.startsWith('/')) {
+			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
+			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
 				closeSlashMenu();
 				return;
 			}
-			const t = segs[0].text;
-			const cmdTok = t.match(/^\/\S*/);
+			// info 剥离前缀 token（`/slug` 或 `./slug`），余文作为参数区保留
+			const cmdTok = firstText.match(/^(?:\.\/|\/)\S*/);
 			const cmdLen = cmdTok ? cmdTok[0]!.length : 1;
-			const tail = t.slice(cmdLen);
+			const tail = firstText.slice(cmdLen);
 			const setSeg = getSegmentsSetter(slashSlotRef.current);
-			if (picked.insert.type === 'chip') {
+			if (picked.kind === 'skill') {
+				// info 技能行：转为 skill segment（wire 前缀 `./slug`），与 Plus 菜单插入产物一致
 				setSeg([
-					{ id: newSegmentId(), kind: 'command', command: picked.insert.chip },
+					{ id: newSegmentId(), kind: 'skill', slug: picked.row.slug, name: picked.row.name },
 					{ id: newSegmentId(), kind: 'text', text: tail.replace(/^\s+/, '') },
 				]);
-			} else if (picked.insert.type === 'text') {
+				closeSlashMenu();
+				return;
+			}
+			if (picked.row.insert.type === 'chip') {
+				setSeg([
+					{ id: newSegmentId(), kind: 'command', command: picked.row.insert.chip },
+					{ id: newSegmentId(), kind: 'text', text: tail.replace(/^\s+/, '') },
+				]);
+			} else if (picked.row.insert.type === 'text') {
 				const rest = tail.replace(/^\s+/, '');
-				setSeg([{ id: newSegmentId(), kind: 'text', text: picked.insert.text + rest }]);
+				setSeg([{ id: newSegmentId(), kind: 'text', text: picked.row.insert.text + rest }]);
 			}
 			closeSlashMenu();
 		},
@@ -265,6 +321,9 @@ export function useComposerSlashCommand(
 	return {
 		slashMenuOpen: slashOpen,
 		slashQuery,
+		/** 含分组标题的展示行（命令 + 技能） */
+		slashMenuRows: menuRows,
+		/** 可执行行（键盘高亮/选中面向；不含标题） */
 		slashMenuItems: items,
 		slashMenuHighlight: slashHighlight,
 		slashCaretRect,

@@ -2052,8 +2052,9 @@ export const messagesZhCN: Record<string, string> = {
 
 	'slashCmd.menuAria': '斜杠命令',
 	'slashCmd.noMatch': '无匹配命令',
-	'skillInvoke.menuAria': '可调用技能',
-	'skillInvoke.noMatch': '无匹配技能',
+	'slashCmd.sectionCommands': '命令',
+	'slashCmd.sectionSkills': '技能',
+	'slashCmd.manageSkills': '管理技能',
 	'slashCmd.createSkillDesc': '创建 Skill：选范围后走 Agent，尽量在工作区落盘 .yuna/skills/…/SKILL.md。',
 	'slashCmd.createRuleDesc':
 		'引导创建 Rule：选作用域后自动切到 Agent，并由助手用工具写入 `.yuna/rules/*.mdc`（非仅聊天内粘贴）。',

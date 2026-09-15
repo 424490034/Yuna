@@ -7160,14 +7160,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	cursor: default;
 }
 
-/* 技能调用 chip：沿用 slash chip 骨架，改用紫色以便与 slash 命令区分 */
+/* 技能调用 chip：沿用 slash chip 骨架，改用紫色以便与 slash 命令区分；
+   无删除按钮（Backspace 像删文字一样整块删除），左右 padding 对称 */
 .ref-inline-skill-chip {
 	display: inline-flex;
 	vertical-align: middle;
 	align-items: center;
 	gap: 4px;
 	margin: 0 2px 0 0;
-	padding: 2px 4px 2px 8px;
+	padding: 2px 8px;
 	border-radius: 8px;
 	font-size: 13px;
 	font-weight: 600;
@@ -7186,27 +7187,21 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	text-overflow: ellipsis;
 }
 
-.ref-inline-skill-chip-x {
+/* info 技能 chip 图标槽位：与文件 chip ico 同规格 */
+.ref-inline-skill-chip-ico {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 20px;
-	height: 20px;
-	margin: 0 -2px 0 0;
-	padding: 0;
-	border: none;
-	border-radius: 50%;
-	background: rgba(0, 0, 0, 0.22);
-	color: inherit;
-	cursor: pointer;
-	font-size: 14px;
-	line-height: 1;
-	font-family: inherit;
+	width: 16px;
+	height: 16px;
 	flex-shrink: 0;
 }
 
-.ref-inline-skill-chip-x:hover {
-	background: rgba(0, 0, 0, 0.38);
+.ref-inline-skill-chip-svg {
+	width: 14px;
+	height: 14px;
+	display: block;
+	flex-shrink: 0;
 }
 
 :root[data-color-scheme='light'] .ref-inline-skill-chip {
@@ -7220,14 +7215,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	color: #5b21b6;
 	border-color: color-mix(in srgb, #7c3aed 22%, transparent);
 	box-shadow: 0 0 0 1px color-mix(in srgb, #7c3aed 7%, transparent) inset;
-}
-
-:root[data-color-scheme='light'] .ref-inline-skill-chip-x {
-	background: rgba(109, 40, 217, 0.14);
-}
-
-:root[data-color-scheme='light'] .ref-inline-skill-chip-x:hover {
-	background: rgba(109, 40, 217, 0.24);
 }
 
 .ref-composer-stacked-body {
@@ -8279,27 +8266,55 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	padding: 12px 14px;
 }
 
+/* info 合并菜单分组标题（命令 / 技能） */
+.ref-slash-menu-section-head {
+	padding: 8px 10px 2px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	color: var(--void-fg-3);
+	user-select: none;
+}
+
 .ref-slash-menu-empty {
 	font-size: 12px;
 	color: var(--void-fg-3);
 	text-align: center;
 }
 
-/* slash 菜单尾部「查看全部命令」入口 */
-.ref-slash-menu-help-entry {
-	margin: 4px 2px 0;
+/* info 菜单底部通栏 footer：上分隔线贯穿整行，两入口各占一半；
+   负边距抵消容器内边距（非空态 padding 6px），block+负 margin 才能真正撑满 */
+.ref-slash-menu-footer {
+	display: flex;
+	align-items: stretch;
+	margin: 4px -6px -6px;
+	border-top: 1px solid var(--void-border-2, rgba(128, 128, 128, 0.25));
+}
+
+/* info 空态容器 padding 为 12px 14px，负边距同步放大保持通栏 */
+.ref-slash-menu--empty .ref-slash-menu-footer {
+	margin: 8px -14px -12px;
+}
+
+.ref-slash-menu-footer-btn {
+	flex: 1 1 50%;
+	min-width: 0;
 	padding: 8px 10px;
 	border: none;
-	border-top: 1px solid var(--void-border-2, rgba(128, 128, 128, 0.25));
 	border-radius: 0;
 	background: transparent;
 	color: var(--void-fg-2);
 	font-size: 12px;
 	text-align: center;
 	cursor: pointer;
+	white-space: nowrap;
 }
 
-.ref-slash-menu-help-entry:hover {
+.ref-slash-menu-footer-btn + .ref-slash-menu-footer-btn {
+	border-left: 1px solid var(--void-border-2, rgba(128, 128, 128, 0.25));
+}
+
+.ref-slash-menu-footer-btn:hover {
 	color: var(--void-fg-0);
 	background: var(--void-bg-hover, rgba(128, 128, 128, 0.12));
 }
@@ -8364,6 +8379,12 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	line-height: 1.45;
 	word-break: break-word;
 	padding-left: 0;
+	/* info 描述最多 2 行，全文经行 title 悬停查看，避免长技能描述撑爆面板 */
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
 }
 
 .ref-slash-menu-kbd {

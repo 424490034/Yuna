@@ -1,0 +1,95 @@
+/**
+ * 合并 composer 菜单（命令 + 技能分组）构建与前缀查询测试
+ *
+ * 对应修复：/ 前缀曾同时触发技能菜单与命令菜单（双面板上下裂开）；
+ * 现由单一合并菜单按前缀语义排序分组（/ 命令组优先、./ 技能组优先）。
+ */
+import {
+	buildComposerCommandMenuRows,
+	getLeadingSlashCommandQuery,
+	type SlashMenuRowItem,
+} from '../composerSlashCommands';
+import type { SkillInvokeMenuItem } from '../composerSkillInvocations';
+
+const commandRows: SlashMenuRowItem[] = [
+	{
+		id: 'create-skill',
+		name: 'create-skill',
+		insert: { type: 'chip', chip: 'create-skill' },
+		source: 'builtin',
+		label: '/create-skill',
+		description: '创建 Skill',
+	},
+];
+
+const skillItems: SkillInvokeMenuItem[] = [
+	{ id: 'docx', slug: 'docx', name: 'Word Suite', description: 'Manipulate Word documents' },
+];
+
+describe('buildComposerCommandMenuRows', () => {
+	it('非 preferSkills：命令组在前，技能组在后，各带分组标题', () => {
+		const rows = buildComposerCommandMenuRows({
+			commandRows,
+			skillItems,
+			preferSkills: false,
+			labels: { commands: '命令', skills: '技能' },
+		});
+
+		expect(rows.map((r) => r.kind)).toEqual(['header', 'command', 'header', 'skill']);
+		expect(rows[0]).toMatchObject({ kind: 'header', label: '命令' });
+		expect(rows[2]).toMatchObject({ kind: 'header', label: '技能' });
+	});
+
+	it('preferSkills（./ 前缀）：技能组翻到最前', () => {
+		const rows = buildComposerCommandMenuRows({
+			commandRows,
+			skillItems,
+			preferSkills: true,
+			labels: { commands: '命令', skills: '技能' },
+		});
+
+		expect(rows.map((r) => r.kind)).toEqual(['header', 'skill', 'header', 'command']);
+	});
+
+	it('空分组不出现（含标题不悬空）', () => {
+		const rows = buildComposerCommandMenuRows({
+			commandRows,
+			skillItems: [],
+			preferSkills: false,
+			labels: { commands: '命令', skills: '技能' },
+		});
+
+		expect(rows.map((r) => r.kind)).toEqual(['header', 'command']);
+	});
+
+	it('两组全空返回空数组（菜单走无匹配空态）', () => {
+		const rows = buildComposerCommandMenuRows({
+			commandRows: [],
+			skillItems: [],
+			preferSkills: false,
+			labels: { commands: '命令', skills: '技能' },
+		});
+
+		expect(rows).toEqual([]);
+	});
+});
+
+describe('getLeadingSlashCommandQuery 合并前缀', () => {
+	it('单 / 前缀返回命令查询词', () => {
+		expect(getLeadingSlashCommandQuery('/cre', '/cre')).toBe('cre');
+	});
+
+	it('./ 前缀返回技能查询词（合并菜单同样触发）', () => {
+		expect(getLeadingSlashCommandQuery('./doc', './doc')).toBe('doc');
+		expect(getLeadingSlashCommandQuery('./', './')).toBe('');
+	});
+
+	it('// 转义不触发', () => {
+		expect(getLeadingSlashCommandQuery('//x', '//x')).toBeNull();
+	});
+
+	it('光标进入参数区（token 后有空格）不再返回查询词', () => {
+		expect(getLeadingSlashCommandQuery('/cre done', '/cre ')).toBeNull();
+		expect(getLeadingSlashCommandQuery('./doc done', './doc ')).toBeNull();
+	});
+});

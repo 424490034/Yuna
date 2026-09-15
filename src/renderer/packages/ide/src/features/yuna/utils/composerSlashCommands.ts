@@ -1,4 +1,5 @@
 import { isPluginImportedCommand, type AgentCommand } from '../types/agentSettingsTypes';
+import type { SkillInvokeMenuItem } from './composerSkillInvocations';
 import type { SlashCommandToken } from '../utils/composerSegments';
 import type { TFunction } from '../i18n';
 
@@ -121,17 +122,20 @@ export function resolveSlashMenuRow(entry: SlashMenuEntry, t: TFunction): SlashM
 }
 
 /**
- * 首段为 `/...` 且光标仍在「命令名」内（未到空格后的参数区）时返回查询词（不含 /）。
+ * 首段为 `/...` 或 `./...` 且光标仍在「token」内（未到空格后的参数区）时返回查询词（不含前缀）。
+ * 合并菜单（命令+技能）触发前缀：单 `/` 命令组优先，`./` 技能组优先；`//` 为转义不触发。
  * plainPrefix：caret 前由 DOM 采样的纯文本前缀，须与首段文本对齐。
  */
 export function getLeadingSlashCommandQuery(
 	firstSegmentText: string,
 	plainPrefix: string
 ): string | null {
-	if (!firstSegmentText.startsWith('/') || plainPrefix.length === 0 || !firstSegmentText.startsWith(plainPrefix)) {
+	const isDotSlash = firstSegmentText.startsWith('./');
+	const isSlash = firstSegmentText.startsWith('/') && !firstSegmentText.startsWith('//');
+	if ((!isDotSlash && !isSlash) || plainPrefix.length === 0 || !firstSegmentText.startsWith(plainPrefix)) {
 		return null;
 	}
-	const cmdToken = firstSegmentText.match(/^\/(\S*)/);
+	const cmdToken = firstSegmentText.match(isDotSlash ? /^\.\/(\S*)/ : /^\/(\S*)/);
 	if (!cmdToken) {
 		return null;
 	}
@@ -139,11 +143,40 @@ export function getLeadingSlashCommandQuery(
 	if (plainPrefix.length > cmdEnd) {
 		return null;
 	}
-	const afterSlash = plainPrefix.slice(1);
+	const afterSlash = plainPrefix.slice(isDotSlash ? 2 : 1);
 	if (/\s/u.test(afterSlash)) {
 		return null;
 	}
 	return afterSlash;
+}
+
+/** 合并菜单行：分组标题 / 命令行 / 技能行 */
+export type ComposerCommandMenuRow =
+	| { kind: 'header'; id: string; label: string }
+	| { kind: 'command'; row: SlashMenuRowItem }
+	| { kind: 'skill'; row: SkillInvokeMenuItem };
+
+/**
+ * 构建合并菜单行（命令 + 技能分组）：
+ * - 空分组不出行（含标题）；
+ * - preferSkills 时技能组在前（`./` 前缀语义），否则命令组在前（`/` 前缀语义）。
+ */
+export function buildComposerCommandMenuRows(args: {
+	commandRows: SlashMenuRowItem[];
+	skillItems: SkillInvokeMenuItem[];
+	preferSkills: boolean;
+	labels: { commands: string; skills: string };
+}): ComposerCommandMenuRow[] {
+	const { commandRows, skillItems, preferSkills, labels } = args;
+	const commandSection: ComposerCommandMenuRow[] =
+		commandRows.length > 0
+			? [{ kind: 'header', id: 'header-commands', label: labels.commands }, ...commandRows.map((row) => ({ kind: 'command' as const, row }))]
+			: [];
+	const skillSection: ComposerCommandMenuRow[] =
+		skillItems.length > 0
+			? [{ kind: 'header', id: 'header-skills', label: labels.skills }, ...skillItems.map((row) => ({ kind: 'skill' as const, row }))]
+			: [];
+	return preferSkills ? [...skillSection, ...commandSection] : [...commandSection, ...skillSection];
 }
 
 /** @deprecated 使用 mergeSlashMenuEntries + filterSlashMenuEntries */
