@@ -110,6 +110,11 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 		.join(SEG_CONTENT_KEY_SEP);
 }
 
+/** 菜单触发前缀的全角→半角归一（仅用于 DOM 文本与 wire 的前缀比对，不改写 wire 输出） */
+function normalizeMenuTriggerPrefix(tx: string): string {
+	return tx.replace(/^。\/|^．\/|^。／|^．／/, './').replace(/^／/, '/');
+}
+
 /** props 已是某 slash chip，DOM 仍为纯文本 `/…`（含无空格紧贴后缀） */
 export function isSlashCommandDomPendingUpgrade(
 	segments: ComposerSegment[],
@@ -125,7 +130,7 @@ export function isSlashCommandDomPendingUpgrade(
 		return false;
 	}
 	const wire = slashCommandWire(p0.command);
-	const tx = d0.text;
+	const tx = normalizeMenuTriggerPrefix(d0.text);
 	if (tx === wire || tx.startsWith(wire)) {
 		return true;
 	}
@@ -143,7 +148,7 @@ export function isSlashCommandDomPendingUpgrade(
 	return domTail === propTail;
 }
 
-/** props 已是某 skill chip，DOM 仍为纯文本 `./...`（含无空格紧贴后缀） */
+/** props 已是某 skill chip，DOM 仍为纯文本 `./...`（含无空格紧贴后缀；全角前缀已归一） */
 export function isSkillInvocationDomPendingUpgrade(
 	segments: ComposerSegment[],
 	domSegs: ComposerSegment[]
@@ -158,7 +163,7 @@ export function isSkillInvocationDomPendingUpgrade(
 		return false;
 	}
 	const wire = skillInvocationWire(p0.slug);
-	const tx = d0.text;
+	const tx = normalizeMenuTriggerPrefix(d0.text);
 	if (tx === wire || tx.startsWith(wire)) {
 		return true;
 	}

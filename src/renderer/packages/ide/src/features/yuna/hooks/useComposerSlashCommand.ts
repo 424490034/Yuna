@@ -6,6 +6,7 @@ import {
 	buildComposerCommandMenuRows,
 	filterSlashMenuEntries,
 	getLeadingSlashCommandQuery,
+	matchMenuPrefix,
 	mergeSlashMenuEntries,
 	resolveSlashMenuRow,
 	type ComposerCommandMenuRow,
@@ -112,9 +113,9 @@ export function useComposerSlashCommand(
 			slashSlotRef.current = slot;
 			const segs = readSegmentsFromRoot(root);
 			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			// info 合并菜单触发前缀：单 `/` 或 `./`（`//` 转义不触发）
-			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
+			// info 合并菜单触发前缀：`/`／`./` 及全角变体（matchMenuPrefix 统一判定）
+			const prefixMatch = matchMenuPrefix(firstText);
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !prefixMatch) {
 				closeSlashMenu();
 				return;
 			}
@@ -127,7 +128,7 @@ export function useComposerSlashCommand(
 			const prevQ = lastSlashQueryRef.current;
 			lastSlashQueryRef.current = q;
 			setSlashQuery(q);
-			setPreferSkills(firstText.startsWith('./'));
+			setPreferSkills(prefixMatch.dotSlash);
 			setSlashCaretRect(snapshotDomRect(getCaretRectFromRichRoot(root)));
 			setSlashOpen(true);
 			if (prevQ !== q) {
@@ -155,8 +156,7 @@ export function useComposerSlashCommand(
 			}
 			const segs = readSegmentsFromRoot(r);
 			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !matchMenuPrefix(firstText)) {
 				closeSlashMenu();
 				return;
 			}
@@ -223,14 +223,14 @@ export function useComposerSlashCommand(
 			}
 			const segs = readSegmentsFromRoot(root);
 			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			const isMenuPrefix = firstText.startsWith('/') || firstText.startsWith('./');
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !isMenuPrefix) {
+			const prefixMatch = matchMenuPrefix(firstText);
+			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !prefixMatch) {
 				closeSlashMenu();
 				return;
 			}
-			// info 剥离前缀 token（`/slug` 或 `./slug`），余文作为参数区保留
-			const cmdTok = firstText.match(/^(?:\.\/|\/)\S*/);
-			const cmdLen = cmdTok ? cmdTok[0]!.length : 1;
+			// info 剥离前缀 token（含全角变体），余文作为参数区保留
+			const nonSpaceAfter = firstText.slice(prefixMatch.len).match(/^\S*/);
+			const cmdLen = prefixMatch.len + (nonSpaceAfter ? nonSpaceAfter[0]!.length : 0);
 			const tail = firstText.slice(cmdLen);
 			const setSeg = getSegmentsSetter(slashSlotRef.current);
 			if (picked.kind === 'skill') {

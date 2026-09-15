@@ -92,4 +92,17 @@ describe('getLeadingSlashCommandQuery 合并前缀', () => {
 		expect(getLeadingSlashCommandQuery('/cre done', '/cre ')).toBeNull();
 		expect(getLeadingSlashCommandQuery('./doc done', './doc ')).toBeNull();
 	});
+
+	it('中文输入法全角变体可触发：／ 与 。／ ／．组合', () => {
+		// info 中文标点模式下按 / 产出全角 ／（U+FF0F），按 . 产出 。（U+3002）或 ．（U+FF0E）
+		expect(getLeadingSlashCommandQuery('／cre', '／cre')).toBe('cre');
+		expect(getLeadingSlashCommandQuery('。／', '。／')).toBe('');
+		expect(getLeadingSlashCommandQuery('．／doc', '．／doc')).toBe('doc');
+		expect(getLeadingSlashCommandQuery('。/doc', '。/doc')).toBe('doc');
+	});
+
+	it('非触发字符（如句号单独出现）不返回查询词', () => {
+		expect(getLeadingSlashCommandQuery('。', '。')).toBeNull();
+		expect(getLeadingSlashCommandQuery('普通文本', '普通文本')).toBeNull();
+	});
 });

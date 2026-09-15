@@ -122,32 +122,53 @@ export function resolveSlashMenuRow(entry: SlashMenuEntry, t: TFunction): SlashM
 }
 
 /**
- * 首段为 `/...` 或 `./...` 且光标仍在「token」内（未到空格后的参数区）时返回查询词（不含前缀）。
- * 合并菜单（命令+技能）触发前缀：单 `/` 命令组优先，`./` 技能组优先；`//` 为转义不触发。
+ * 合并菜单触发前缀匹配（对齐 @ 菜单的全角兼容先例）：
+ * - 技能组前缀：`./` 及中文输入法全角变体 `．/` `。/` `．／` `。／`；
+ * - 命令组前缀：`/` 及全角 `／`；
+ * - `//` 仍为转义不触发。
+ * @returns 前缀长度与是否技能组前缀；非触发前缀返回 null
+ */
+export function matchMenuPrefix(s: string): { len: number; dotSlash: boolean } | null {
+	if (s.startsWith('//')) {
+		return null;
+	}
+	const dotSlashPrefixes = ['./', '．/', '。/', '．／', '。／'];
+	for (const p of dotSlashPrefixes) {
+		if (s.startsWith(p)) {
+			return { len: 2, dotSlash: true };
+		}
+	}
+	if (s.startsWith('/') || s.startsWith('／')) {
+		return { len: 1, dotSlash: false };
+	}
+	return null;
+}
+
+/**
+ * 首段为 `/...` 或 `./...`（含全角变体）且光标仍在「token」内（未到空格后的参数区）时返回查询词（不含前缀）。
  * plainPrefix：caret 前由 DOM 采样的纯文本前缀，须与首段文本对齐。
  */
 export function getLeadingSlashCommandQuery(
 	firstSegmentText: string,
 	plainPrefix: string
 ): string | null {
-	const isDotSlash = firstSegmentText.startsWith('./');
-	const isSlash = firstSegmentText.startsWith('/') && !firstSegmentText.startsWith('//');
-	if ((!isDotSlash && !isSlash) || plainPrefix.length === 0 || !firstSegmentText.startsWith(plainPrefix)) {
+	const m = matchMenuPrefix(firstSegmentText);
+	if (!m || plainPrefix.length === 0 || !firstSegmentText.startsWith(plainPrefix)) {
 		return null;
 	}
-	const cmdToken = firstSegmentText.match(isDotSlash ? /^\.\/(\S*)/ : /^\/(\S*)/);
-	if (!cmdToken) {
+	const nonSpaceAfter = firstSegmentText.slice(m.len).match(/^\S*/);
+	if (!nonSpaceAfter) {
 		return null;
 	}
-	const cmdEnd = cmdToken[0]!.length;
-	if (plainPrefix.length > cmdEnd) {
+	const tokenLen = m.len + nonSpaceAfter[0]!.length;
+	if (plainPrefix.length > tokenLen) {
 		return null;
 	}
-	const afterSlash = plainPrefix.slice(isDotSlash ? 2 : 1);
-	if (/\s/u.test(afterSlash)) {
+	const afterPrefix = plainPrefix.slice(m.len);
+	if (/\s/u.test(afterPrefix)) {
 		return null;
 	}
-	return afterSlash;
+	return afterPrefix;
 }
 
 /** 合并菜单行：分组标题 / 命令行 / 技能行 */
