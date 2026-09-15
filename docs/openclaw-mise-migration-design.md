@@ -289,3 +289,25 @@ ensureOpenClawReady(onProgress?): Promise<ProvisionResult>
   8. CodeCli 引擎卡：未安装 → 安装（进度阶段）→ 版本显示 → 升级 → 异常重试全链路；安装中启停按钮禁用
   9. openclaw 功能页门禁：未就绪阻断并显示进度卡 → 就绪自动进入；失败重试与「前往 CodeCli 管理」跳转
   10. CLI 终端：未安装时引导文案；安装后 openclaw 命令直接执行成功；会话内 `node -v` 输出为 mise 托管版本（PATH 前置生效）
+
+---
+
+## 十、非阻塞性优化建议
+
+> 本节为方案可行性评审补充的建议，不阻塞里程碑推进、不改变既有决策，在对应阶段顺带落实即可。
+
+### 10.1 下载体积预期管理（关联 5.6.1 / 5.6.2 / 风险 #3）
+
+D1 纯联网策略下，用户首次启动需在线下载 openclaw 主包及全量传递依赖（安装后 ~2.4 GB，压缩下载体积略小，具体以 M1 spike 实测为准），即使走 npmmirror 也需数分钟。为避免「长时间无反馈」被误判为卡死：
+
+- 安装进度卡在触发安装前显示预估下载体积与当前镜像源（npmmirror / 官方源），管理用户预期
+- 「主包安装」阶段是耗时大头且 mise 无细粒度进度回调，建议以 M1 spike 实测耗时设置阶段化提示文案（如「正在下载引擎，约需 X 分钟」），避免不确定 spinner
+- 若 M1 spike 确认 mise 下载不支持断点续传，进度卡需提示「下载中断将重新开始」，失败重试文案同步体现
+
+### 10.2 M1 spike 补充验证项（关联七、M1）
+
+M1 spike 除既定验证项外，低成本补充验证隔离 `MISE_CONFIG_DIR` 下 `mise use -g` 的多工具共存行为：
+
+- 生产环境 BinaryManager 已在同一 config.toml 中维护 claude/codex/qwen/kimi 等多个工具 pin（`mise use -g` 增量写入），预期 openclaw 追加 pin 互不干扰——此项为低成本确认，非开放风险
+- 验证方法：隔离 MISE_CONFIG_DIR 中先 `mise use -g` 任一既有工具，再 `mise use -g npm:openclaw@2026.7.1-2`，确认既有 pin 保留、`mise ls` 两工具并存、reshim 后 shims 目录同时含两工具入口
+- 若实测出现覆盖行为（理论上不应发生），provisioner 需改用独立 config 文件（mise 支持 `MISE_GLOBAL_CONFIG_FILE` 覆盖全局配置路径），并回填 5.1 节安装管线设计
