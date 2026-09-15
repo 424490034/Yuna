@@ -109,6 +109,8 @@ import {
 } from './gateResumeCore';
 import {
   compactHistoryForSend,
+  computeCompactTokenLimit,
+  computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
   estimateHistoryTokens,
   formatMessageForSummary,
@@ -526,12 +528,6 @@ const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 /** 压缩时保留的最近消息条数（对齐 Async KEEP_RECENT_TURNS=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
 
-/** 上下文窗口预留 buffer（token；对齐 Async modelContext 有效窗口 −13k） */
-const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
-
-/** 压缩阈值最小预算（token；窗口再小也至少保留该预算给模型输出历史） */
-const MIN_COMPACT_TOKEN_LIMIT = 2048;
-
 /** 输出上限缺省值（token；对齐 Async modelResolve DEFAULT_MAX_OUTPUT_TOKENS） */
 const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
 
@@ -875,24 +871,6 @@ async function extendHistorySummary(
   }
 }
 
-/** 计算压缩 token 阈值（大窗口固定 13k 预留；小窗口按 10% 比例预留防阈值断崖掉底） */
-function computeCompactTokenLimit(
-  contextWindowTokens: number,
-  // info 摘要输出预留（对齐 Async COMPACT_MAX_OUTPUT_TOKENS=20k）：压缩摘要本身的生成预算先从窗口扣除
-  maxOutputTokens?: number,
-): number {
-  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
-  const effectiveWindow = contextWindowTokens - summaryReserve;
-  const reserveBuffer =
-    effectiveWindow - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
-      ? CONTEXT_WINDOW_BUFFER_TOKENS
-      : Math.floor(effectiveWindow * 0.1);
-  return Math.max(
-    MIN_COMPACT_TOKEN_LIMIT,
-    Math.floor(effectiveWindow - reserveBuffer),
-  );
-}
-
 /**
  * 三级压缩历史组装（只作用于发往模型副本，落库原文不变）：
  * 估算超限 → L1 预算裁剪 → 仍超限时优先复用跨轮缓存摘要（跳过 LLM）→ 否则 L2 LLM 生成摘要替换 → 兜底丢最旧（L3）
@@ -920,12 +898,18 @@ async function compactHistoryForModelSend(
     contextWindowTokens,
     maxOutputTokens,
   );
+  // info 跨轮工具结果总预算（token）= 有效窗口 × 15%：随窗口伸缩，替代原固定 80k 字符
+  const toolResultBudgetTokens = computeHistoryToolResultBudgetTokens(
+    contextWindowTokens,
+    maxOutputTokens,
+  );
   const recentKeep = COMPACT_RECENT_KEEP;
   // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (estimateHistoryTokens(history) <= tokenLimit) {
     const result = compactHistoryForSend(history, {
       tokenLimit,
       recentKeep,
+      toolResultBudgetTokens,
       summaryText: null,
     });
     return { items: result.items, level: result.level };
@@ -934,6 +918,7 @@ async function compactHistoryForModelSend(
   const afterBudget = compactHistoryForSend(history, {
     tokenLimit,
     recentKeep,
+    toolResultBudgetTokens,
     summaryText: null,
   });
   if (afterBudget.level === 'budget') {
@@ -988,6 +973,7 @@ async function compactHistoryForModelSend(
   const result = compactHistoryForSend(history, {
     tokenLimit,
     recentKeep,
+    toolResultBudgetTokens,
     summaryText,
   });
   return {

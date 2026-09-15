@@ -1,9 +1,12 @@
 // src/main/utils/aiRuntime/ide/__tests__/chatContextCore.test.ts
 import {
   applyTurnToolResultBudget,
+  computeCompactTokenLimit,
+  computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
   estimateHistoryTokens,
   compactHistoryForSend,
+  HISTORY_TOOL_RESULT_BUDGET_RATIO,
   shouldRegenerateSummary,
   type CompactHistoryItem,
   type SummaryCache,
@@ -378,5 +381,183 @@ describe('chatContextCore shouldRegenerateSummary', () => {
       lastSummaryAt: Date.now(),
     };
     expect(shouldRegenerateSummary(cache, history, 20)).toBe(true);
+  });
+});
+
+/** computeCompactTokenLimit：60% 触发比例收紧 */
+describe('chatContextCore computeCompactTokenLimit 触发比例', () => {
+  it('大窗口（1M）：受 60% 比例上限约束', () => {
+    // info 原实现 ≈ 1M − 13k ≈ 98.7 万；收紧后取 min(窗口−buffer, 窗口×0.6) = 60 万
+    expect(computeCompactTokenLimit(1_000_000)).toBe(600_000);
+  });
+
+  it('中窗口（128K）：受 60% 比例上限约束', () => {
+    expect(computeCompactTokenLimit(128_000)).toBe(76_800);
+  });
+
+  it('小窗口（32K）：窗口−buffer 已低于比例上限，行为不变', () => {
+    // info 32k：effective 32k，buffer 13k → base 19k；ratioCap 19.2k → 取 19k
+    expect(computeCompactTokenLimit(32_000)).toBe(19_000);
+  });
+
+  it('摘要输出预留从窗口扣除后再套比例上限', () => {
+    // info maxOutput 20k：effective 180k → base 167k；ratioCap 108k → 取 108k
+    expect(computeCompactTokenLimit(200_000, 20_000)).toBe(108_000);
+  });
+
+  it('结果不低于最小压缩下限', () => {
+    expect(computeCompactTokenLimit(4_000)).toBeGreaterThanOrEqual(2_048);
+  });
+});
+
+/** 跨轮工具结果总预算（有效窗口 × 15%，token 口径）：压缩区内从最旧裁剪 */
+describe('chatContextCore 跨轮工具结果总预算', () => {
+  /** 构建旧区（压缩区内）n 条各含大结果的结构化消息 + 尾部 recentKeep 条豁免消息 */
+  function buildHistory(oldCount: number, perResultChars: number): CompactHistoryItem[] {
+    const items: CompactHistoryItem[] = [];
+    for (let i = 0; i < oldCount; i += 1) {
+      items.push({ role: 'user', content: `旧问题${i}` });
+      items.push({ role: 'assistant', content: structuredContent(perResultChars, `旧回答${i}`) });
+    }
+    // info 尾部 8 条（recentKeep 默认）豁免区：含一条大结果消息也不应被裁
+    items.push({ role: 'user', content: '近1' });
+    items.push({ role: 'assistant', content: structuredContent(perResultChars, '近回答1') });
+    for (let i = 0; i < 3; i += 1) {
+      items.push({ role: 'user', content: `近问题${i}` });
+      items.push({ role: 'assistant', content: `近回答${i}` });
+    }
+    return items;
+  }
+
+  /** 构建尾部豁免区 8 条（首条为 user，保证 keepStart 落在轮次边界） */
+  function exemptTail(): CompactHistoryItem[] {
+    return [
+      { role: 'user', content: '近1' },
+      { role: 'assistant', content: '近回答1' },
+      { role: 'user', content: '近问题1' },
+      { role: 'assistant', content: '近回答2' },
+      { role: 'user', content: '近问题2' },
+      { role: 'assistant', content: '近回答3' },
+      { role: 'user', content: '近问题3' },
+      { role: 'assistant', content: '近回答4' },
+    ];
+  }
+
+  it('旧区结果超总预算：从最旧开始整条替换，预算内即停，豁免区不动', () => {
+    // info 3 条旧消息各 40k 字符（每条约 10k token），合计 30k token > 预算 10k → 前两条被整条替换
+    const history = buildHistory(3, 40_000);
+    const snapshot = history.map((h) => h.content);
+    const result = compactHistoryForSend(history, {
+      tokenLimit: Number.MAX_SAFE_INTEGER,
+      recentKeep: 8,
+      toolResultBudgetTokens: 10_000,
+    });
+    // info 全局预算裁剪生效即 level=budget（即便未超 tokenLimit）
+    expect(result.level).toBe('budget');
+    // info 条数不变（替换不删除）
+    expect(result.items).toHaveLength(history.length);
+    const old0 = parseAgentAssistantPayload(result.items[1].content)!;
+    const old1 = parseAgentAssistantPayload(result.items[3].content)!;
+    const old2 = parseAgentAssistantPayload(result.items[5].content)!;
+    // info 第 1、2 条旧结果被替换为占位
+    expect((old0.parts[1] as { result: string }).result).toContain('早期工具结果');
+    expect((old1.parts[1] as { result: string }).result).toContain('早期工具结果');
+    // info 第 3 条旧结果（替换后恰在预算内）保留原文
+    expect((old2.parts[1] as { result: string }).result).toBe('x'.repeat(40_000));
+    // info 豁免区（尾部 recentKeep）大结果原文保留
+    const recentAssistant = result.items[result.items.length - 7].content;
+    const recentPayload = parseAgentAssistantPayload(recentAssistant)!;
+    expect((recentPayload.parts[1] as { result: string }).result).toBe('x'.repeat(40_000));
+    // info 输入数组未被修改（落库原文不变硬性验收）
+    expect(history.map((h) => h.content)).toEqual(snapshot);
+  });
+
+  it('旧区结果合计在预算内：不裁剪（level none 原样返回）', () => {
+    // info 1 条 10k 字符 ≈ 2.5k token < 预算 20k
+    const history = buildHistory(1, 10_000);
+    const result = compactHistoryForSend(history, {
+      tokenLimit: Number.MAX_SAFE_INTEGER,
+      recentKeep: 8,
+      toolResultBudgetTokens: 20_000,
+    });
+    expect(result.level).toBe('none');
+    expect(result.items).toBe(history);
+  });
+
+  it('裁剪结果确定性：同输入两次运行输出逐字节一致（前缀缓存稳定性前提）', () => {
+    const history = buildHistory(4, 30_000);
+    const options = { tokenLimit: Number.MAX_SAFE_INTEGER, recentKeep: 8, toolResultBudgetTokens: 10_000 };
+    const a = compactHistoryForSend(history, options);
+    const b = compactHistoryForSend(history, options);
+    expect(a.items.map((h) => h.content)).toEqual(b.items.map((h) => h.content));
+  });
+
+  it('已占位条目不再被替换（幂等收敛：第二轮起前缀字节严格稳定）', () => {
+    // info 第一轮：3×40k 字符（30k token）超 20k 预算 → 裁掉最旧 1 条，剩 2 条原文合计恰 20k
+    const history = buildHistory(3, 40_000);
+    const options = { tokenLimit: Number.MAX_SAFE_INTEGER, recentKeep: 8, toolResultBudgetTokens: 20_000 };
+    const round1 = compactHistoryForSend(history, options);
+    expect(round1.level).toBe('budget');
+    // info 第二轮输入为第一轮输出（含占位）：占位条目跳过计量，2 条原文合计 = 预算 → 不再裁剪
+    const round2 = compactHistoryForSend(round1.items, options);
+    expect(round2.level).toBe('none');
+    // info 前缀字节严格一致：占位文本冻结，不再滚动
+    expect(round2.items.map((h) => h.content)).toEqual(round1.items.map((h) => h.content));
+  });
+
+  it('旧 XML 格式消息同样受跨轮总预算约束', () => {
+    // info 每条 50k 字符 ≈ 12.5k token：预算 12.5k 时最旧一条被裁
+    const xmlOld = `<tool_result tool="read_file" success="true">${'x'.repeat(50_000)}</tool_result>\n`;
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: xmlOld },
+      { role: 'user', content: 'q2' },
+      { role: 'assistant', content: xmlOld },
+      ...exemptTail(),
+    ];
+    const result = compactHistoryForSend(history, {
+      tokenLimit: Number.MAX_SAFE_INTEGER,
+      recentKeep: 8,
+      toolResultBudgetTokens: 12_500,
+    });
+    expect(result.level).toBe('budget');
+    // info 最旧一条 XML 结果被替换为 budget-trimmed 占位，第二条保留
+    expect(result.items[1].content).toContain('budget-trimmed');
+    expect(result.items[3].content).toContain('x'.repeat(50_000));
+  });
+
+  it('CJK 结果按 1 token/字 计量（预算口径与字符数解耦）', () => {
+    // info 2 万 CJK 字符 = 2 万 token：预算 19_999 时被裁，预算 20_000 时保留
+    const cjk = `<tool_result tool="read_file" success="true">${'中'.repeat(20_000)}</tool_result>\n`;
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: cjk },
+      ...exemptTail(),
+    ];
+    const trimmed = compactHistoryForSend(history, {
+      tokenLimit: Number.MAX_SAFE_INTEGER,
+      recentKeep: 8,
+      toolResultBudgetTokens: 19_999,
+    });
+    expect(trimmed.level).toBe('budget');
+    expect(trimmed.items[1].content).toContain('budget-trimmed');
+    const kept = compactHistoryForSend(history, {
+      tokenLimit: Number.MAX_SAFE_INTEGER,
+      recentKeep: 8,
+      toolResultBudgetTokens: 20_000,
+    });
+    expect(kept.level).toBe('none');
+    expect(kept.items[1].content).toContain('中'.repeat(20_000));
+  });
+
+  it('预算比例：有效窗口 × 15%，随窗口伸缩（替代原固定 80k 字符）', () => {
+    expect(HISTORY_TOOL_RESULT_BUDGET_RATIO).toBe(0.15);
+    // info 200k 窗口扣 20k 输出预留 → 有效 180k × 15% = 27k
+    expect(computeHistoryToolResultBudgetTokens(200_000, 20_000)).toBe(27_000);
+    expect(computeHistoryToolResultBudgetTokens(128_000)).toBe(19_200);
+    expect(computeHistoryToolResultBudgetTokens(1_000_000)).toBe(150_000);
+    // info 小窗口同样按比例收紧（32k → 4.8k；4k → 600）
+    expect(computeHistoryToolResultBudgetTokens(32_000)).toBe(4_800);
+    expect(computeHistoryToolResultBudgetTokens(4_000)).toBe(600);
   });
 });
