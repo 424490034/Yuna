@@ -101,6 +101,120 @@ describe('waitToolApproval + listPendingInteractionsForThread', () => {
 	});
 });
 
+/** 审批串行化：同线程并发工具审批排队单活门逐个提升（对齐 Async 写类工具串行语义） */
+describe('waitToolApproval serialization per thread', () => {
+	it('queues concurrent approvals and promotes next on resolve', () => {
+		const emitted: string[] = [];
+		const p1 = waitToolApproval({
+			threadId: 'sq1',
+			signal: new AbortController().signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'a.md',
+		});
+		const p2 = waitToolApproval({
+			threadId: 'sq1',
+			signal: new AbortController().signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'b.md',
+		});
+		// 并发挂起时只有队头成为活门：单事件、单快照记录
+		expect(emitted).toHaveLength(1);
+		const items = listPendingInteractionsForThread('sq1');
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ request: { path: 'a.md' } });
+		// resolve 活门后队头自动提升：第二门 emit 并可见
+		expect(resolveToolApproval((items[0] as { id: string }).id, true)).toBe(true);
+		expect(emitted).toHaveLength(2);
+		const promoted = listPendingInteractionsForThread('sq1');
+		expect(promoted).toHaveLength(1);
+		expect(promoted[0]).toMatchObject({ request: { path: 'b.md' } });
+		expect(resolveToolApproval((promoted[0] as { id: string }).id, true)).toBe(true);
+		expect(listPendingInteractionsForThread('sq1')).toHaveLength(0);
+		return Promise.all([
+			expect(p1).resolves.toBe(true),
+			expect(p2).resolves.toBe(true),
+		]);
+	});
+
+	it('three concurrent approvals settle in queue order with single active gate', async () => {
+		const emitted: string[] = [];
+		const settled: string[] = [];
+		const promises = ['x.md', 'y.md', 'z.md'].map((path) =>
+			waitToolApproval({
+				threadId: 'sq2',
+				signal: new AbortController().signal,
+				emit: (req) => emitted.push(req.approvalId),
+				toolName: 'write_file',
+				path,
+			}).then((v) => {
+				settled.push(path);
+				return v;
+			})
+		);
+		expect(listPendingInteractionsForThread('sq2')).toHaveLength(1);
+		// 逐个批准当前活门（每轮恒单门可见）
+		for (let round = 0; round < 3; round++) {
+			const items = listPendingInteractionsForThread('sq2');
+			expect(items).toHaveLength(1);
+			resolveToolApproval((items[0] as { id: string }).id, true);
+		}
+		const results = await Promise.all(promises);
+		expect(results).toEqual([true, true, true]);
+		expect(emitted).toHaveLength(3);
+		expect(settled).toEqual(['x.md', 'y.md', 'z.md']);
+	});
+
+	it('abort clears queue: queued approval resolves denied and never emits', async () => {
+		const emitted: string[] = [];
+		const controller = new AbortController();
+		const p1 = waitToolApproval({
+			threadId: 'sq3',
+			signal: controller.signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'a.md',
+		});
+		const p2 = waitToolApproval({
+			threadId: 'sq3',
+			signal: controller.signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'b.md',
+		});
+		controller.abort();
+		await expect(p1).resolves.toBe(false);
+		await expect(p2).resolves.toBe(false);
+		expect(emitted).toHaveLength(1);
+		expect(listPendingInteractionsForThread('sq3')).toHaveLength(0);
+	});
+
+	it('different threads gate independently', () => {
+		const emittedB: string[] = [];
+		waitToolApproval({
+			threadId: 'sq4a',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'write_file',
+			path: 'a.md',
+		});
+		const pB = waitToolApproval({
+			threadId: 'sq4b',
+			signal: new AbortController().signal,
+			emit: (req) => emittedB.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'b.md',
+		});
+		// thread B 不受 thread A 活门影响：立即成为活门
+		expect(emittedB).toHaveLength(1);
+		const items = listPendingInteractionsForThread('sq4b');
+		expect(items).toHaveLength(1);
+		expect(resolveToolApproval((items[0] as { id: string }).id, true)).toBe(true);
+		return expect(pB).resolves.toBe(true);
+	});
+});
+
 /** 其余三类门：注册/查询/resolve 语义 */
 describe('user_input / plan_question / mistake_limit pending snapshot', () => {
 	it('user_input registers full request payload', () => {

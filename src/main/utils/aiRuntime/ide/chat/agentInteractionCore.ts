@@ -168,6 +168,8 @@ const key = (threadId: string, tag: string, seq: number): string =>
 
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
+	// info 先清排队队列：防活门 fn(false) 完成时 promoteNext 提升新门导致中止后残留活卡
+	denyQueuedApprovals(threadId);
 	for (const [id, entry] of [...approvalWaiters]) {
 		if (entry.threadId === threadId) {
 			approvalWaiters.delete(id);
@@ -199,6 +201,52 @@ export function abortInteractionWaitersForThread(threadId: string): void {
 }
 
 // ── 工具审批门 ──
+
+/** 线程级审批串行化：每线程同时至多一个活门（对齐 Async 写类工具串行语义），活门 id 标记 */
+const activeApprovalIdByThread = new Map<string, string>();
+
+/** 排队审批条目：提升时 activate（emit+注册等待器+快照登记），中止时 deny（直接拒绝） */
+interface QueuedApproval {
+	id: string;
+	settled: boolean;
+	activate: () => void;
+	deny: () => void;
+}
+
+/** 线程级审批排队队列（活门存在时新到审批入队，不 emit 不进快照） */
+const approvalQueuesByThread = new Map<string, QueuedApproval[]>();
+
+/** 拒绝并清空线程排队队列（轮次中止/线程删除时调用；逐条标记 settled 防 promote 复活） */
+function denyQueuedApprovals(threadId: string): void {
+	const queue = approvalQueuesByThread.get(threadId);
+	if (!queue) {
+		return;
+	}
+	for (const item of queue.splice(0)) {
+		item.settled = true;
+		item.deny();
+	}
+	approvalQueuesByThread.delete(threadId);
+}
+
+/** 活门完成后提升队头为活门（跳过已中止条目；队列耗尽时清空活门标记） */
+function promoteNextApproval(threadId: string): void {
+	const queue = approvalQueuesByThread.get(threadId);
+	if (!queue) {
+		return;
+	}
+	while (queue.length > 0) {
+		const next = queue.shift()!;
+		if (next.settled) {
+			continue;
+		}
+		activeApprovalIdByThread.set(threadId, next.id);
+		next.activate();
+		return;
+	}
+	approvalQueuesByThread.delete(threadId);
+	activeApprovalIdByThread.delete(threadId);
+}
 
 /**
  * 发起工具审批等待（返回 Promise；用户响应/中止后 resolve）
@@ -235,54 +283,100 @@ export function waitToolApproval(params: {
 			...(params.command ? { command: params.command } : {}),
 			...(params.path ? { path: params.path } : {}),
 		};
-		params.emit(request);
-		// info 超时兜底定时器：到时若 waiter 仍在 Map 中则按拒绝解锁（防后台 Promise 永久挂起）
-		let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-		const onAbort = () => {
-			// info 中止时清理超时定时器（防定时器泄漏）
-			if (timeoutTimer !== null) {
-				clearTimeout(timeoutTimer);
-				timeoutTimer = null;
-			}
-			approvalWaiters.delete(id);
-			notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId: params.threadId });
-			resolve(false);
-		};
-		params.signal.addEventListener('abort', onAbort, { once: true });
-		approvalWaiters.set(id, {
-			fn: (approved) => {
+
+		// info 提升为活门：emit 审批请求 + 注册等待器 + 快照登记 + 启动超时兜底
+		const activate = () => {
+			activeApprovalIdByThread.set(params.threadId, id);
+			params.emit(request);
+			let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+			const onAbort = () => {
 				if (timeoutTimer !== null) {
 					clearTimeout(timeoutTimer);
 					timeoutTimer = null;
 				}
-				params.signal.removeEventListener('abort', onAbort);
 				approvalWaiters.delete(id);
-				resolve(approved);
-			},
-			threadId: params.threadId,
-			createdAt: Date.now(),
-			request,
-			...(params.agentId ? { agentId: params.agentId } : {}),
-		});
-		// info 挂起成功通知观察者（持久化联动数据源）
-		notifyGate({
-			action: 'add',
-			kind: 'tool_approval',
-			id,
-			threadId: params.threadId,
-			createdAt: Date.now(),
-			request,
-			...(params.agentId ? { agentId: params.agentId } : {}),
-		});
-		// info timeoutMs 存在时注册超时：复用 resolveToolApproval 既有语义（拒绝解锁 + 清 Map）
-		const timeoutMs = params.options?.timeoutMs;
-		if (typeof timeoutMs === 'number' && timeoutMs > 0) {
-			timeoutTimer = setTimeout(() => {
-				if (resolveToolApproval(id, false)) {
-					params.options?.onTimeout?.();
+				if (activeApprovalIdByThread.get(params.threadId) === id) {
+					activeApprovalIdByThread.delete(params.threadId);
 				}
-			}, timeoutMs);
+				notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId: params.threadId });
+				// info 轮次中止语义：活门拒绝且全部排队门一并拒绝（对齐 Async 全清），不再提升
+				denyQueuedApprovals(params.threadId);
+				resolve(false);
+			};
+			params.signal.addEventListener('abort', onAbort, { once: true });
+			approvalWaiters.set(id, {
+				fn: (approved) => {
+					if (timeoutTimer !== null) {
+						clearTimeout(timeoutTimer);
+						timeoutTimer = null;
+					}
+					params.signal.removeEventListener('abort', onAbort);
+					approvalWaiters.delete(id);
+					if (activeApprovalIdByThread.get(params.threadId) === id) {
+						activeApprovalIdByThread.delete(params.threadId);
+					}
+					resolve(approved);
+					// info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
+					promoteNextApproval(params.threadId);
+				},
+				threadId: params.threadId,
+				createdAt: Date.now(),
+				request,
+				...(params.agentId ? { agentId: params.agentId } : {}),
+			});
+			// info 挂起成功通知观察者（持久化联动数据源）
+			notifyGate({
+				action: 'add',
+				kind: 'tool_approval',
+				id,
+				threadId: params.threadId,
+				createdAt: Date.now(),
+				request,
+				...(params.agentId ? { agentId: params.agentId } : {}),
+			});
+			// info timeoutMs 存在时注册超时：复用 resolveToolApproval 既有语义（拒绝解锁 + 清 Map）
+			const timeoutMs = params.options?.timeoutMs;
+			if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+				timeoutTimer = setTimeout(() => {
+					if (resolveToolApproval(id, false)) {
+						params.options?.onTimeout?.();
+					}
+				}, timeoutMs);
+			}
+		};
+
+		// info 串行化：已有活门且等待器在册时排队（不 emit/不进快照），活门完成时按序提升；
+		// info 标记存在但等待器缺失属异常残留，直接自愈为活门防死锁
+		const activeId = activeApprovalIdByThread.get(params.threadId);
+		if (activeId && approvalWaiters.has(activeId)) {
+			const entry: QueuedApproval = {
+				id,
+				settled: false,
+				activate,
+				deny: () => {
+					resolve(false);
+				},
+			};
+			const queue = approvalQueuesByThread.get(params.threadId) ?? [];
+			queue.push(entry);
+			approvalQueuesByThread.set(params.threadId, queue);
+			// info 排队期间轮次中止：脱离队列并按拒绝解锁（与活门 onAbort 的全清语义汇合，幂等）
+			const onAbortQueued = () => {
+				if (entry.settled) {
+					return;
+				}
+				entry.settled = true;
+				const queueNow = approvalQueuesByThread.get(params.threadId);
+				const idx = queueNow ? queueNow.indexOf(entry) : -1;
+				if (queueNow && idx >= 0) {
+					queueNow.splice(idx, 1);
+				}
+				resolve(false);
+			};
+			params.signal.addEventListener('abort', onAbortQueued, { once: true });
+			return;
 		}
+		activate();
 	});
 }
 let waitToolApprovalSeq = 0;

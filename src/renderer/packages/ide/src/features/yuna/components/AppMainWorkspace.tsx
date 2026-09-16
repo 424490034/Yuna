@@ -1237,11 +1237,19 @@ function AppMainWorkspaceInner() {
 			if (!req) {
 				return;
 			}
-			setToolApprovalRequest(null);
 			try {
-				await shell.invoke('agent:toolApprovalRespond', { approvalId: req.approvalId, approved });
+				const resp = (await shell.invoke('agent:toolApprovalRespond', {
+					approvalId: req.approvalId,
+					approved,
+				})) as { ok?: boolean } | null;
+				// info 主进程确认响应成功后才清卡（函数式更新按 id 匹配，防误清活门提升后的新卡）；失败保留卡供重试
+				if (resp?.ok !== false) {
+					setToolApprovalRequest((cur) =>
+						cur && cur.approvalId === req.approvalId ? null : cur
+					);
+				}
 			} catch {
-				/* ignore */
+				/* invoke 异常时保留卡片，用户可重试 */
 			}
 		},
 		[shell, toolApprovalRequest, setToolApprovalRequest]
