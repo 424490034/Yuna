@@ -304,10 +304,12 @@ import {
   type AgentToolResultContent,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
-// info 会话记忆抽取源置核（结构化 assistant 消息展开 + 抽取源预算裁剪）
+// info 会话记忆抽取源置核（结构化 assistant 消息展开 + 抽取源预算裁剪 + 结局判定）
 import {
   collectBaselineMemoryMessages,
   MEMORY_SOURCE_MAX_CHARS,
+  resolveMemoryExtractionOutcome,
+  type MemoryExtractionOutcome,
   type MemorySourceMessage,
 } from './memoryExtractionCore';
 // info 子 agent 轨迹三通道：legacy 工具标记（抽屉活动块渲染数据源）+ transcript 落盘 appender
@@ -6574,6 +6576,8 @@ export interface IdeChatTurnOptions {
   }) => void;
   /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
   onFileTouch?: (relPath: string) => void;
+  /** 记忆抽取结算回调（对齐 Async runExtractionOnce：success/empty 推进基线，failed 不推进下轮重抽） */
+  onMemoryExtractSettled?: (outcome: MemoryExtractionOutcome) => void;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -6737,12 +6741,16 @@ async function extractMemoriesAfterTurn(params: {
   /** 自抽取基线起的非系统消息（调用方经 collectBaselineMessages 裁剪） */
   sourceMessages: MemorySourceMessage[];
   threadKey: string;
+  /** 结算回调（对齐 Async：success/empty 由调用方推进基线，failed 不推进下轮重抽；无新增消息不结算） */
+  onSettled?: (outcome: MemoryExtractionOutcome) => void;
 }): Promise<void> {
   enqueueMemoryExtraction(params.threadKey, async () => {
+    // info 无新增可抽消息：不结算基线（对齐 Async recentBlock 空 → 直接返回，下轮判定自然覆盖）
+    if (params.sourceMessages.length === 0) {
+      return;
+    }
+    let outcome: MemoryExtractionOutcome = 'failed';
     try {
-      if (params.sourceMessages.length === 0) {
-        return;
-      }
       const sourceText = params.sourceMessages
         .map((m) => `### ${m.role}\n${m.content}`)
         .join('\n\n')
@@ -6796,6 +6804,11 @@ async function extractMemoriesAfterTurn(params: {
       const written = await appendMemoryNotes(params.root, notesWithCategory);
       // info 用户画像重建（聚合 type=user 记忆）
       await rebuildUserProfile(params.root);
+      // info 结局判定（纯核心统一口径）：写入或遗忘任一发生 = success，否则 empty
+      outcome = resolveMemoryExtractionOutcome({
+        writtenCount: written.length,
+        forgetCount: forget.length,
+      });
       if (written.length > 0 || forget.length > 0) {
         aiLogger.info(
           `[ide-agent] 记忆抽取完成: written=${written.length}, forget=${forget.length}`,
@@ -6811,6 +6824,9 @@ async function extractMemoriesAfterTurn(params: {
       aiLogger.warn(
         `[ide-agent] 记忆抽取失败: ${err instanceof Error ? err.message : String(err)}`,
       );
+    } finally {
+      // info 结算上报：调用方据结局推进基线（对齐 Async failed 不推进 → 下轮重抽）
+      params.onSettled?.(outcome);
     }
   });
 }
@@ -8126,6 +8142,7 @@ export async function runIdeChatTurn(
         config: resolution.config,
         sourceMessages,
         threadKey: threadId,
+        onSettled: options.onMemoryExtractSettled,
       }).finally(() => {
         /* 抽取异常已在内部兜底 */
       });

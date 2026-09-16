@@ -1,5 +1,9 @@
 // memoryExtractionCore 测试：抽取源展开（结构化 assistant 消息 → 可读轨迹文本）
-import { collectBaselineMemoryMessages } from '../memoryExtractionCore';
+import {
+  collectBaselineMemoryMessages,
+  resolveMemoryExtractionOutcome,
+  shouldAdvanceMemoryExtractionBaseline,
+} from '../memoryExtractionCore';
 import {
   flattenStructuredAssistantText as flattenAssistantContentForMemory,
   stringifyAgentAssistantPayload,
@@ -142,5 +146,22 @@ describe('collectBaselineMemoryMessages', () => {
     expect(joined).not.toContain('"_asyncAssistant"');
     expect(joined).toContain('最早的偏好：喜欢简洁回复');
     expect(joined).toContain('最新结论');
+  });
+});
+
+describe('记忆抽取结局判定与基线推进（对齐 Async runExtractionOnce）', () => {
+  it('有写入或有遗忘 → success', () => {
+    expect(resolveMemoryExtractionOutcome({ writtenCount: 2, forgetCount: 0 })).toBe('success');
+    expect(resolveMemoryExtractionOutcome({ writtenCount: 0, forgetCount: 1 })).toBe('success');
+  });
+
+  it('零写入零遗忘 → empty（模型判定无可记）', () => {
+    expect(resolveMemoryExtractionOutcome({ writtenCount: 0, forgetCount: 0 })).toBe('empty');
+  });
+
+  it('success/empty 推进基线，failed 不推进（失败下轮重抽）', () => {
+    expect(shouldAdvanceMemoryExtractionBaseline('success')).toBe(true);
+    expect(shouldAdvanceMemoryExtractionBaseline('empty')).toBe(true);
+    expect(shouldAdvanceMemoryExtractionBaseline('failed')).toBe(false);
   });
 });

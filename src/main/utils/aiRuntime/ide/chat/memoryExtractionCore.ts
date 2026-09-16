@@ -56,3 +56,29 @@ export function collectBaselineMemoryMessages(
   }
   return picked;
 }
+
+/** 抽取尝试结局（success=有写入或遗忘 empty=模型判定无可记 failed=调用/落库异常） */
+export type MemoryExtractionOutcome = 'success' | 'empty' | 'failed';
+
+/**
+ * 结局判定纯函数：成功（写入或遗忘任一发生）与空产出都视为「调用成功」，
+ * 仅异常归为 failed（对齐 Async runExtractionOnce：extracted==null 才是不推进基线的失败）
+ */
+export function resolveMemoryExtractionOutcome(result: {
+  writtenCount: number;
+  forgetCount: number;
+}): MemoryExtractionOutcome {
+  return result.writtenCount > 0 || result.forgetCount > 0
+    ? 'success'
+    : 'empty';
+}
+
+/**
+ * 基线推进决策纯函数（对齐 Async 失败重抽语义）：
+ * 成功与空产出推进基线；failed 不推进——失败区间留在基线之上，下轮判定自动重抽
+ */
+export function shouldAdvanceMemoryExtractionBaseline(
+  outcome: MemoryExtractionOutcome,
+): boolean {
+  return outcome !== 'failed';
+}

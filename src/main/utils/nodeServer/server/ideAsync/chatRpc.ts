@@ -26,6 +26,8 @@ import {
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
+// info 记忆抽取结算决策（对齐 Async：failed 不推进基线，下轮重抽）
+import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
   createTranscriptAppender,
@@ -1476,6 +1478,12 @@ function dispatchTurn(
     ...(m.parts ? { parts: m.parts } : {}),
   }));
 
+  // info 记忆抽取基线候选（轮末快照；仅当抽取结算为 success/empty 时写入 memoryState）
+  let memoryBaselinePending: {
+    extractedAt: number;
+    toolCallsSince: number;
+  } | null = null;
+
   // info 轮次开始：登记会话快照 running 条目（agent:getSession 数据源）
   beginAgentSessionEntry(yunaWinId, threadId, text);
 
@@ -1526,16 +1534,29 @@ function dispatchTurn(
           writeSnapshot(next);
           void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
         }
-        // info 记录抽取进度（抽取后重置节奏计数；工具计数兼容结构化）
+        // info 记录抽取基线候选（对齐 Async：仅当抽取成功/空产出结算时推进，失败保留下轮重抽）
         if (shouldExtract) {
-          next.memoryState[threadId] = {
-            hasExtracted: true,
+          memoryBaselinePending = {
             extractedAt: assistantMessages.length,
             toolCallsSince: countToolCallMarkers(assistantMessages),
           };
         }
         writeSnapshot(next);
       }
+    },
+    // info 记忆抽取结算（对齐 Async runExtractionOnce 失败重抽语义）：failed 不推进基线，
+    // info 失败区间留在基线之上由下轮判定自动重抽；成功/空产出按轮末快照推进
+    onMemoryExtractSettled: (outcome) => {
+      if (!shouldAdvanceMemoryExtractionBaseline(outcome) || !memoryBaselinePending) {
+        return;
+      }
+      const settled = readSnapshot();
+      settled.memoryState[threadId] = {
+        hasExtracted: true,
+        extractedAt: memoryBaselinePending.extractedAt,
+        toolCallsSince: memoryBaselinePending.toolCallsSince,
+      };
+      writeSnapshot(settled);
     },
     onPersistPartial: (structuredContent, _flattenedText, status) => {
       // info 中断/失败轮部分落盘：保留已产生轨迹并带终态标记（渲染层据其渲染失败态与重试）；
