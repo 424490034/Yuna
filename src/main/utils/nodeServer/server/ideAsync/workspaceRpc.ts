@@ -1,6 +1,5 @@
 import Store from 'electron-store';
 import { app, dialog, shell } from 'electron';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -23,6 +22,12 @@ import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractS
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
 import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import { getSoftwareInfo } from '../../utils/getAppToolPath';
+import {
+  EDITOR_CLI_CANDIDATES,
+  commandExists,
+  launchExternalTerminal,
+  spawnDetached,
+} from './externalToolLaunchCore';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
 import {
@@ -238,74 +243,7 @@ async function copyIntoAttachments(absPath: string): Promise<string | null> {
   }
 }
 
-/** 外部编辑器工具 → CLI 命令候选（取首个 PATH 内可用的命令） */
-const EDITOR_CLI_CANDIDATES: Record<string, string[]> = {
-  vscode: ['code'],
-  cursor: ['cursor'],
-  antigravity: ['antigravity'],
-};
-
-/** 检测命令在 PATH 内是否可用（Windows 用 where，POSIX 用 which） */
-function commandExists(command: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const checker = process.platform === 'win32' ? 'where' : 'which';
-    const child = spawn(checker, [command], {
-      windowsHide: true,
-      shell: process.platform === 'win32',
-    });
-    child.on('close', (code) => resolve(code === 0));
-    child.on('error', () => resolve(false));
-  });
-}
-
-/** 以分离进程启动外部命令（Windows 下 .cmd 需经 shell 启动；含空格参数加引号） */
-function spawnDetached(command: string, args: string[], cwd: string): void {
-  const useShell = process.platform === 'win32';
-  const safeArgs = useShell
-    ? args.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '')}"` : a))
-    : args;
-  const child = spawn(command, safeArgs, {
-    cwd,
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    shell: useShell,
-  });
-  child.unref();
-}
-
-/** 在外部终端打开工作区目录（Windows: wt→PowerShell 回退；macOS/Linux 按平台候选） */
-async function launchExternalTerminal(root: string): Promise<boolean> {
-  if (process.platform === 'win32') {
-    if (await commandExists('wt')) {
-      spawnDetached('wt', ['-d', root], root);
-      return true;
-    }
-    spawnDetached(
-      'powershell.exe',
-      ['-NoExit', '-Command', `Set-Location -LiteralPath '${root.replace(/'/g, "''")}'`],
-      root,
-    );
-    return true;
-  }
-  if (process.platform === 'darwin') {
-    spawnDetached('open', ['-a', 'Terminal', root], root);
-    return true;
-  }
-  const candidates: Array<{ command: string; args: string[] }> = [
-    { command: 'x-terminal-emulator', args: ['--working-directory', root] },
-    { command: 'gnome-terminal', args: [`--working-directory=${root}`] },
-    { command: 'konsole', args: ['--workdir', root] },
-    { command: 'xfce4-terminal', args: ['--working-directory', root] },
-  ];
-  for (const candidate of candidates) {
-    if (await commandExists(candidate.command)) {
-      spawnDetached(candidate.command, candidate.args, root);
-      return true;
-    }
-  }
-  return false;
-}
+/** 外部工具启动核心（编辑器 CLI 候选/命令检测/分离进程启动/外部终端）已抽离 externalToolLaunchCore */
 
 /** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
 function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
@@ -984,7 +922,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         if (tool === 'trae') {
           const traeInfo = getSoftwareInfo('trae');
           if (traeInfo?.exePath && nodeFsExistsSync(traeInfo.exePath)) {
-            spawnDetached(traeInfo.exePath, [targetPath ?? root], root);
+            // info 启动失败显式上报（含空格安装路径曾被 cmd 分词截断导致静默失效）
+            if (!(await spawnDetached(traeInfo.exePath, [targetPath ?? root], root))) {
+              return { ok: false, code: 'launch-failed', error: `failed to spawn: ${traeInfo.exePath}` };
+            }
             return { ok: true };
           }
           if (await commandExists('trae')) {
@@ -993,7 +934,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
               targetPath && typeof revealLine === 'number' && revealLine > 0
                 ? `${traeTarget}:${Math.floor(revealLine)}`
                 : traeTarget;
-            spawnDetached('trae', ['-n', traeArg], root);
+            if (!(await spawnDetached('trae', ['-n', traeArg], root))) {
+              return { ok: false, code: 'launch-failed', error: 'failed to spawn trae cli' };
+            }
             return { ok: true };
           }
           return { ok: false, code: 'tool-unavailable' };
@@ -1017,7 +960,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           targetPath && typeof revealLine === 'number' && revealLine > 0
             ? `${target}:${Math.floor(revealLine)}`
             : target;
-        spawnDetached(command, ['-n', targetArg], root);
+        if (!(await spawnDetached(command, ['-n', targetArg], root))) {
+          return { ok: false, code: 'launch-failed', error: `failed to spawn: ${command}` };
+        }
         return { ok: true };
       } catch (err) {
         return {
