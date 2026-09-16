@@ -112,7 +112,11 @@ export const THUMBAR_FOLDER_PATH = path.join(
 
 export const DOCS_PATH = path.join(homedir(), 'Documents');
 
-export const PEAR_FILES_PATH = path.join(DOCS_PATH, 'Yuna Files');
+// info 用户文件目录：按环境隔离，避免开发与生产数据混写（生产路径保持 Yuna Files 不变）
+export const PEAR_FILES_PATH = path.join(
+  DOCS_PATH,
+  isDevelopment ? 'Yuna Files (Dev)' : 'Yuna Files',
+);
 
 export const LOG_PATH = path.join(PEAR_FILES_PATH, 'log');
 

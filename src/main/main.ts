@@ -12,6 +12,8 @@
  * 汇编、通过信息网络向公众传播本软件。
  *
  */
+// info userData 环境隔离引导：必须置于所有 import 之前，先于业务模块与单实例锁执行
+import './bootstrapUserData';
 import path from 'path';
 import {
   app,
@@ -148,7 +150,7 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 (process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
   'true';
 // info 主进程/渲染进程/工具进程 native crash 本地转储（不上传）；
-// info 用于排查 Edge WebContentsView 场景 exit 4294930435 崩溃，产出 %APPDATA%/Yuna/crashDumps 下的 .dmp
+// info 用于排查 Edge WebContentsView 场景 exit 4294930435 崩溃，产出 <userData>/crashDumps 下的 .dmp
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 // info 反指纹基线：抑制 Chromium AutomationControlled/webdriver 信号（内置浏览器反检测，须在 app ready 前设置）
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
