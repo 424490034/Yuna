@@ -9,8 +9,16 @@ import path from 'node:path';
 
 import { normalizeSubagent, type RuntimeSubagentDefinition } from './subagentProfileCore';
 
-/** 磁盘子代理来源目录（工作区下；.yuna 为写域，.claude/.cursor 只读兼容） */
-const DISK_AGENT_DIR_NAMES = ['.yuna', '.claude', '.cursor'] as const;
+/** 磁盘子代理来源目录（工作区下；.yuna 为写域，.claude/.cursor/.opencode 只读兼容） */
+const DISK_AGENT_DIR_NAMES = ['.yuna', '.claude', '.cursor', '.opencode'] as const;
+
+/** 各兼容生态的 agents 子目录名候选（Claude/Cursor 复数 agents；OpenCode 官方单数 agent，兼容复数） */
+const AGENTS_SUBDIR_CANDIDATES: Readonly<Record<(typeof DISK_AGENT_DIR_NAMES)[number], string[]>> = {
+  '.yuna': ['agents'],
+  '.claude': ['agents'],
+  '.cursor': ['agents'],
+  '.opencode': ['agent', 'agents'],
+};
 
 /** 单个子代理 md 文件读取字符上限（对齐 Async agentMessagePrep MAX_SKILL_FILE_CHARS 80_000） */
 const MAX_AGENT_FILE_CHARS = 80_000;
@@ -43,52 +51,59 @@ function parseAgentMarkdown(
 }
 
 /**
- * 扫描单根下 agents 目录（`<baseRoot>/<dirName>/agents/*.md`）
- * @param origin 来源标记：.yuna → disk（写域产物），.claude/.cursor → disk（只读兼容）
+ * 扫描单根下 agents 目录（`<baseRoot>/<dirName>/<agentsSubDir>/*.md`；OpenCode 兼容单数 agent 与复数 agents）
+ * @param origin 来源标记：.yuna → disk（写域产物），.claude/.cursor/.opencode → disk（只读兼容）
  */
 async function scanAgentDir(
   baseRoot: string,
   dirName: string,
 ): Promise<RuntimeSubagentDefinition[]> {
-  const agentsRoot = path.join(baseRoot, dirName, 'agents');
-  let files: string[];
-  try {
-    files = (await fs.readdir(agentsRoot, { withFileTypes: true }))
-      .filter((e) => e.isFile() && /\.md$/i.test(e.name))
-      .map((e) => e.name);
-  } catch {
-    return [];
-  }
   const out: RuntimeSubagentDefinition[] = [];
-  for (const fileName of files) {
+  const seen = new Set<string>();
+  for (const agentsSubDir of AGENTS_SUBDIR_CANDIDATES[dirName as keyof typeof AGENTS_SUBDIR_CANDIDATES] ?? ['agents']) {
+    const agentsRoot = path.join(baseRoot, dirName, agentsSubDir);
+    let files: string[];
     try {
-      const raw = await readTextFileSafe(path.join(agentsRoot, fileName), MAX_AGENT_FILE_CHARS);
-      const { frontmatter, body } = parseAgentMarkdown(raw);
-      // info name 缺省回退文件名（去扩展名）；frontmatter instructions 优先于正文
-      const name = frontmatter.name || fileName.replace(/\.md$/i, '');
-      const def = normalizeSubagent(
-        {
-          id: `${dirName}-agent-${name}`,
-          name,
-          description: frontmatter.description ?? '',
-          instructions: frontmatter.instructions || body,
-          memoryScope: frontmatter.memoryScope,
-          enabled: frontmatter.enabled !== 'false',
-        },
-        'disk',
-      );
-      if (def) {
-        out.push(def);
-      }
+      files = (await fs.readdir(agentsRoot, { withFileTypes: true }))
+        .filter((e) => e.isFile() && /\.md$/i.test(e.name))
+        .map((e) => e.name);
     } catch {
       continue;
+    }
+    for (const fileName of files) {
+      if (seen.has(fileName)) {
+        continue;
+      }
+      try {
+        const raw = await readTextFileSafe(path.join(agentsRoot, fileName), MAX_AGENT_FILE_CHARS);
+        const { frontmatter, body } = parseAgentMarkdown(raw);
+        // info name 缺省回退文件名（去扩展名）；frontmatter instructions 优先于正文
+        const name = frontmatter.name || fileName.replace(/\.md$/i, '');
+        const def = normalizeSubagent(
+          {
+            id: `${dirName}-agent-${name}`,
+            name,
+            description: frontmatter.description ?? '',
+            instructions: frontmatter.instructions || body,
+            memoryScope: frontmatter.memoryScope,
+            enabled: frontmatter.enabled !== 'false',
+          },
+          'disk',
+        );
+        if (def) {
+          seen.add(fileName);
+          out.push(def);
+        }
+      } catch {
+        continue;
+      }
     }
   }
   return out;
 }
 
 /**
- * 扫描工作区全部磁盘子代理（.yuna > .claude > .cursor；同 name 首胜去重）
+ * 扫描工作区全部磁盘子代理（.yuna > .claude > .cursor > .opencode；同 name 首胜去重）
  */
 export async function loadDiskSubagents(
   workspaceRoot: string,

@@ -391,7 +391,7 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     const block = renderRulesSystemBlock([
       { relPath: '.yuna/rules/Style.md', content: '使用中文注释' },
     ]);
-    expect(block).toContain('来源 .yuna/rules、.claude/rules、.cursor/rules、CLAUDE.md');
+    expect(block).toContain('来源 AGENTS.md、.yuna/rules、.claude/rules、.cursor/rules、.opencode/rules、CLAUDE.md');
     expect(block).toContain('--- .yuna/rules/Style.md ---');
   });
 

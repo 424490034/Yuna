@@ -1362,7 +1362,7 @@ async function loadWorkspaceDiskSkills(
 
 /**
  * 扫描工作区规则（对齐 Async 规则面）：
- * 根 CLAUDE.md + .claude/CLAUDE.md + 规则目录（.yuna/rules 优先，.claude/rules、.cursor/rules 兼容补位）；
+ * 根 AGENTS.md + 根 CLAUDE.md + .claude/CLAUDE.md + 规则目录（.yuna/rules 优先，.claude/rules、.cursor/rules、.opencode/rules 兼容补位）；
  * frontmatter 剥离，单文件封顶 RULE_FILE_MAX_CHARS
  */
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
@@ -1378,8 +1378,9 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       content: stripFrontmatter(content).slice(0, RULE_FILE_MAX_CHARS),
     });
   };
-  // info 根级 CLAUDE.md 与 .claude/CLAUDE.md 兼容层（对齐 Async 双根加载）
+  // info 根级 AGENTS.md（项目规范主源，AI 工具中立约定）+ CLAUDE.md 与 .claude/CLAUDE.md 兼容层
   for (const [relPath, absPath] of [
+    ['AGENTS.md', path.join(root, 'AGENTS.md')],
     ['CLAUDE.md', path.join(root, 'CLAUDE.md')],
     ['.claude/CLAUDE.md', path.join(root, '.claude', 'CLAUDE.md')],
   ] as const) {
@@ -1389,11 +1390,12 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       /* 无该文件静默 */
     }
   }
-  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor 生态目录补位
+  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode 生态目录补位
   const ruleDirs: Array<[string, string]> = [
     ['.yuna/rules', path.join(root, '.yuna', 'rules')],
     ['.claude/rules', path.join(root, '.claude', 'rules')],
     ['.cursor/rules', path.join(root, '.cursor', 'rules')],
+    ['.opencode/rules', path.join(root, '.opencode', 'rules')],
   ];
   for (const [dirPrefix, dirAbs] of ruleDirs) {
     let names: string[] = [];

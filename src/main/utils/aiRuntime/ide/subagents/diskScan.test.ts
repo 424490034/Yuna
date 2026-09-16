@@ -14,14 +14,15 @@ async function makeTmpWorkspace(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), 'yuna-subagent-scan-'));
 }
 
-/** 写入一个 agents/*.md 子代理定义 */
+/** 写入一个子代理 md 定义（`<ws>/<dirName>/<agentsDirName>/*.md`；OpenCode 官方为单数 agent） */
 async function writeAgentMd(
   ws: string,
   dirName: string,
   fileName: string,
   content: string,
+  agentsDirName = 'agents',
 ): Promise<void> {
-  const dir = path.join(ws, dirName, 'agents');
+  const dir = path.join(ws, dirName, agentsDirName);
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, fileName), content, 'utf8');
 }
@@ -84,18 +85,33 @@ describe('loadDiskSubagents', () => {
     expect(defs[0]?.instructions).toBe('');
   });
 
-  it('多根扫描去重：.yuna 优先于 .claude/.cursor', async () => {
+  it('多根扫描去重：.yuna 优先于 .claude/.cursor/.opencode', async () => {
     const ws = await makeTmpWorkspace();
     await writeAgentMd(ws, '.claude', 'shared.md', '---\nname: shared\ndescription: claude 版\n---\nc');
     await writeAgentMd(ws, '.yuna', 'shared.md', '---\nname: shared\ndescription: yuna 版\n---\ny');
     await writeAgentMd(ws, '.cursor', 'cursor-only.md', '---\nname: cursor-only\n---\nx');
+    await writeAgentMd(ws, '.opencode', 'oc-only.md', '---\nname: oc-only\n---\no');
 
     const defs = await loadDiskSubagents(ws);
 
     const names = defs.map((d) => d.name).sort();
-    expect(names).toEqual(['cursor-only', 'shared']);
+    expect(names).toEqual(['cursor-only', 'oc-only', 'shared']);
     const shared = defs.find((d) => d.name === 'shared');
     expect(shared?.description).toBe('yuna 版');
+  });
+
+  it('opencode 兼容：官方单数 agent 目录与复数 agents 目录均识别', async () => {
+    const ws = await makeTmpWorkspace();
+    // info OpenCode 官方文档约定 .opencode/agent/（单数）
+    await writeAgentMd(ws, '.opencode', 'novelist.md', '---\nname: novelist\ndescription: 写作代理\n---\n写正文', 'agent');
+    // info 部分生态沿用复数 agents/
+    await writeAgentMd(ws, '.opencode', 'reviewer.md', '---\nname: reviewer\ndescription: 审查代理\n---\n审代码', 'agents');
+
+    const defs = await loadDiskSubagents(ws);
+
+    const names = defs.map((d) => d.name).sort();
+    expect(names).toEqual(['novelist', 'reviewer']);
+    expect(defs.find((d) => d.name === 'novelist')?.description).toBe('写作代理');
   });
 
   it('无 agents 目录时返回空数组', async () => {

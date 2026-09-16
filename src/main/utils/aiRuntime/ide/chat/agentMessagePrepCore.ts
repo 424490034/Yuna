@@ -251,7 +251,7 @@ export function renderCommandBody(body: string, args: string): string {
 export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
   return rules.length > 0
     ? [
-        `【项目规则】（${rules.length} 条；来源 .yuna/rules、.claude/rules、.cursor/rules、CLAUDE.md；请遵循）`,
+        `【项目规则】（${rules.length} 条；来源 AGENTS.md、.yuna/rules、.claude/rules、.cursor/rules、.opencode/rules、CLAUDE.md；请遵循）`,
         ...rules.map((r) => `--- ${r.relPath} ---\n${r.content}`),
       ].join('\n\n')
     : null;

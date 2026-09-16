@@ -1,5 +1,5 @@
 /**
- * diskSkillsCompat.test — .claude/.cursor 技能目录只读兼容扫描测试
+ * diskSkillsCompat.test — .claude/.cursor/.opencode 技能目录只读兼容扫描测试
  * 覆盖：兼容根识别、同 slug 首源优先、损坏目录跳过、空目录静默
  */
 
@@ -17,14 +17,15 @@ async function makeTmpWorkspace(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), 'yuna-skill-compat-'));
 }
 
-/** 写入一个技能目录（`<ws>/<dirName>/skills/<slug>/SKILL.md`） */
+/** 写入一个技能目录（`<ws>/<dirName>/<skillsDirName>/<slug>/SKILL.md`；OpenCode 为单数 skill） */
 async function writeSkill(
   ws: string,
   dirName: string,
   slug: string,
   name: string,
+  skillsDirName = 'skills',
 ): Promise<void> {
-  const dir = path.join(ws, dirName, 'skills', slug);
+  const dir = path.join(ws, dirName, skillsDirName, slug);
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(
     path.join(dir, 'SKILL.md'),
@@ -34,24 +35,48 @@ async function writeSkill(
 }
 
 describe('COMPAT_SKILLS_DIR_NAMES', () => {
-  it('只包含 claude/cursor 目录', () => {
-    expect(COMPAT_SKILLS_DIR_NAMES).toEqual(['.claude', '.cursor']);
+  it('包含 claude/cursor/opencode 目录（.yuna 写域不在此列）', () => {
+    expect(COMPAT_SKILLS_DIR_NAMES).toEqual(['.claude', '.cursor', '.opencode']);
   });
 });
 
 describe('listDiskSkillsCompat', () => {
-  it('识别 .claude/.cursor 既有技能', async () => {
+  it('识别 .claude/.cursor/.opencode 既有技能', async () => {
     const ws = await makeTmpWorkspace();
     await writeSkill(ws, '.claude', 'alpha', 'claude-skill');
     await writeSkill(ws, '.cursor', 'beta', 'cursor-skill');
+    // info OpenCode 官方约定单数 skill 目录
+    await writeSkill(ws, '.opencode', 'gamma', 'opencode-skill', 'skill');
 
     const skills = await listDiskSkillsCompat(ws, 'project');
 
     const slugs = skills.map((s) => s.slug).sort();
-    expect(slugs).toEqual(['alpha', 'beta']);
+    expect(slugs).toEqual(['alpha', 'beta', 'gamma']);
     const claude = skills.find((s) => s.sourceDir === '.claude');
     expect(claude?.name).toBe('claude-skill');
     expect(claude?.description).toBe('.claude skill');
+    expect(claude?.skillsSubDir).toBe('skills');
+    const opencode = skills.find((s) => s.sourceDir === '.opencode');
+    expect(opencode?.name).toBe('opencode-skill');
+    expect(opencode?.description).toBe('.opencode skill');
+    // info 单数 skill 目录命中时透出实际子目录名（消费方按此推导路径）
+    expect(opencode?.skillsSubDir).toBe('skill');
+  });
+
+  it('.opencode 复数 skills 目录同样识别且单数 skill 同 slug 首胜', async () => {
+    const ws = await makeTmpWorkspace();
+    await writeSkill(ws, '.opencode', 'plural', 'plural-skill', 'skills');
+    // info 同 slug 同时存在单数与复数目录：单数优先（官方约定）
+    await writeSkill(ws, '.opencode', 'shared', 'singular-version', 'skill');
+    await writeSkill(ws, '.opencode', 'shared', 'plural-version', 'skills');
+
+    const skills = await listDiskSkillsCompat(ws, 'project');
+
+    const slugs = skills.map((s) => s.slug).sort();
+    expect(slugs).toEqual(['plural', 'shared']);
+    const shared = skills.find((s) => s.slug === 'shared');
+    expect(shared?.name).toBe('singular-version');
+    expect(shared?.skillsSubDir).toBe('skill');
   });
 
   it('同 slug 时首源 .claude 胜出（内部去重；.yuna 优先由调用方合并）', async () => {

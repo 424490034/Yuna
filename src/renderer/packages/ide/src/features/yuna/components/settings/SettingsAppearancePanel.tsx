@@ -1,4 +1,5 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { AppColorMode, ThemeTransitionOrigin } from '../../utils/colorMode';
 import {
 	APPEARANCE_THEME_PRESETS,
@@ -80,6 +81,196 @@ function ThemeField({
 			</div>
 			<div className="ref-appearance-theme-row-control">{children}</div>
 		</div>
+	);
+}
+
+/** 预设项类型（ThemePresetPicker 数据源） */
+type ThemePresetOption = {
+	id: ThemePresetId;
+	label: string;
+	light: { backgroundColor: string; foregroundColor: string; accentColor: string };
+	dark: { backgroundColor: string; foregroundColor: string; accentColor: string };
+};
+
+/** 预设双色预览块（浅/暗并排） */
+function PresetPreviewPair({ preset }: { preset: ThemePresetOption }) {
+	return (
+		<span className="ref-appearance-preset-previews" aria-hidden>
+			<span
+				className="ref-appearance-preset-mini"
+				style={
+					{
+						'--preset-bg': preset.light.backgroundColor,
+						'--preset-fg': preset.light.foregroundColor,
+						'--preset-accent': preset.light.accentColor,
+					} as CSSProperties
+				}
+			/>
+			<span
+				className="ref-appearance-preset-mini"
+				style={
+					{
+						'--preset-bg': preset.dark.backgroundColor,
+						'--preset-fg': preset.dark.foregroundColor,
+						'--preset-accent': preset.dark.accentColor,
+					} as CSSProperties
+				}
+			/>
+		</span>
+	);
+}
+
+/**
+ * 主题预设选择器：触发卡片显示当前选中预设，点击弹出 at-menu 风格浮框，
+ * 浮框内预设纵向滚动，当前选中项边框高亮（点外/Esc 关闭）
+ */
+function ThemePresetPicker({
+	themePresets,
+	selectedId,
+	onSelect,
+	ariaLabel,
+}: {
+	themePresets: ThemePresetOption[];
+	selectedId: AppAppearanceSettings['themePresetId'];
+	onSelect: (presetId: ThemePresetId) => void;
+	ariaLabel: string;
+}) {
+	const [open, setOpen] = useState(false);
+	const anchorRef = useRef<HTMLButtonElement | null>(null);
+	const popoverRef = useRef<HTMLDivElement | null>(null);
+	const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
+
+	/** 当前选中预设（custom 兜底显示第一个，浮框内无高亮项） */
+	const selected = useMemo(
+		() => themePresets.find((p) => p.id === selectedId) ?? null,
+		[themePresets, selectedId]
+	);
+
+	/** 浮框定位：锚点下方展开，越界翻转+视口夹取 */
+	const updatePos = useCallback(() => {
+		const anchor = anchorRef.current;
+		if (!anchor) {
+			return;
+		}
+		const r = anchor.getBoundingClientRect();
+		const width = Math.max(r.width, 240);
+		const margin = 12;
+		const maxH = Math.min(Math.round(window.innerHeight * 0.45), 464);
+		let left = r.left;
+		if (left + width > window.innerWidth - margin) {
+			left = Math.max(margin, window.innerWidth - margin - width);
+		}
+		const below = r.bottom + 8 + maxH <= window.innerHeight - margin;
+		const top = below ? r.bottom + 8 : Math.max(margin, r.top - 8 - maxH);
+		setPos({ left, top, width });
+	}, []);
+
+	useLayoutEffect(() => {
+		if (open) {
+			updatePos();
+		}
+	}, [open, updatePos]);
+
+	useEffect(() => {
+		if (!open) {
+			return;
+		}
+		const onDocMouseDown = (e: MouseEvent) => {
+			const target = e.target as Node;
+			if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+				return;
+			}
+			setOpen(false);
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				e.stopPropagation();
+				setOpen(false);
+			}
+		};
+		document.addEventListener('mousedown', onDocMouseDown);
+		document.addEventListener('keydown', onKey);
+		window.addEventListener('resize', updatePos);
+		window.addEventListener('scroll', updatePos, true);
+		return () => {
+			document.removeEventListener('mousedown', onDocMouseDown);
+			document.removeEventListener('keydown', onKey);
+			window.removeEventListener('resize', updatePos);
+			window.removeEventListener('scroll', updatePos, true);
+		};
+	}, [open, updatePos]);
+
+	/** 打开时滚动到选中项 */
+	useEffect(() => {
+		if (!open) {
+			return;
+		}
+		const raf = requestAnimationFrame(() => {
+			popoverRef.current
+				?.querySelector('.ref-appearance-preset-opt.is-selected')
+				?.scrollIntoView({ block: 'center' });
+		});
+		return () => cancelAnimationFrame(raf);
+	}, [open]);
+
+	return (
+		<>
+			<button
+				ref={anchorRef}
+				type="button"
+				className={`ref-appearance-preset-trigger${open ? ' is-open' : ''}`}
+				onClick={() => setOpen((v) => !v)}
+				aria-haspopup="listbox"
+				aria-expanded={open}
+				aria-label={ariaLabel}
+			>
+				{selected ? (
+					<>
+						<PresetPreviewPair preset={selected} />
+						<span className="ref-appearance-preset-trigger-name">{selected.label}</span>
+					</>
+				) : (
+					<span className="ref-appearance-preset-trigger-name">
+						{selectedId === 'custom' ? 'Custom' : themePresets[0]?.label ?? ''}
+					</span>
+				)}
+				<svg className="ref-appearance-preset-trigger-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+					<path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+				</svg>
+			</button>
+			{open && pos
+				? createPortal(
+						<div
+							ref={popoverRef}
+							className="ref-appearance-preset-pop"
+							role="listbox"
+							aria-label={ariaLabel}
+							style={{ position: 'fixed', left: pos.left, top: pos.top, width: pos.width }}
+						>
+							{themePresets.map((preset) => {
+								const isSelected = preset.id === selectedId;
+								return (
+									<button
+										key={preset.id}
+										type="button"
+										role="option"
+										aria-selected={isSelected}
+										className={`ref-appearance-preset-opt${isSelected ? ' is-selected' : ''}`}
+										onClick={() => {
+											onSelect(preset.id);
+											setOpen(false);
+										}}
+									>
+										<PresetPreviewPair preset={preset} />
+										<span className="ref-appearance-preset-opt-name">{preset.label}</span>
+									</button>
+								);
+							})}
+						</div>,
+						document.body
+					)
+				: null}
+		</>
 	);
 }
 
@@ -222,45 +413,14 @@ export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme,
 							label={t('settings.appearance.themePreset')}
 							description={t('settings.appearance.themePresetDesc')}
 						>
-							<div className="ref-appearance-preset-grid" role="list" aria-label={t('settings.appearance.themePreset')}>
-								{themePresets.map((preset) => {
-									const active = appearance.themePresetId === preset.id;
-									return (
-										<button
-											key={preset.id}
-											type="button"
-											role="listitem"
-											className={`ref-appearance-preset-btn${active ? ' is-active' : ''}`}
-											onClick={() => void onChangeAppearance(applyThemePresetToAppearance(appearance, preset.id, effectiveColorScheme))}
-											aria-pressed={active}
-										>
-											<span className="ref-appearance-preset-previews" aria-hidden>
-												<span
-													className="ref-appearance-preset-mini"
-													style={
-														{
-															'--preset-bg': preset.light.backgroundColor,
-															'--preset-fg': preset.light.foregroundColor,
-															'--preset-accent': preset.light.accentColor,
-														} as CSSProperties
-													}
-												/>
-												<span
-													className="ref-appearance-preset-mini"
-													style={
-														{
-															'--preset-bg': preset.dark.backgroundColor,
-															'--preset-fg': preset.dark.foregroundColor,
-															'--preset-accent': preset.dark.accentColor,
-														} as CSSProperties
-													}
-												/>
-											</span>
-											<span className="ref-appearance-preset-name">{preset.label}</span>
-										</button>
-									);
-								})}
-							</div>
+							<ThemePresetPicker
+								themePresets={themePresets}
+								selectedId={appearance.themePresetId}
+								onSelect={(presetId) =>
+									void onChangeAppearance(applyThemePresetToAppearance(appearance, presetId, effectiveColorScheme))
+								}
+								ariaLabel={t('settings.appearance.themePreset')}
+							/>
 						</ThemeField>
 						<ThemeField label={t('settings.appearance.accent')}>
 							<div className="ref-appearance-color-control">

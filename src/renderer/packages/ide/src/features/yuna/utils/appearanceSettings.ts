@@ -1,6 +1,21 @@
 export type UiFontPresetId = 'apple' | 'inter' | 'segoe';
 export type CodeFontPresetId = 'sfmono' | 'monospace' | 'jetbrains';
-export type ThemePresetId = 'yuna' | 'cursor' | 'graphite' | 'forest' | 'sunset';
+export type ThemePresetId =
+	| 'yuna'
+	| 'cursor'
+	| 'graphite'
+	| 'forest'
+	| 'sunset'
+	| 'rose'
+	| 'violet'
+	| 'amber'
+	| 'ocean'
+	| 'nord'
+	| 'dracula'
+	| 'solarized'
+	| 'mono'
+	| 'sakura'
+	| 'matcha';
 export type ThemePresetSelectionId = ThemePresetId | 'custom';
 
 type AppearanceChromeSeed = {
@@ -39,7 +54,23 @@ export const MONOSPACE_CODE_FONT_STACK =
 export const JETBRAINS_CODE_FONT_STACK =
 	'"JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace';
 
-export const THEME_PRESET_IDS: readonly ThemePresetId[] = ['yuna', 'cursor', 'graphite', 'forest', 'sunset'];
+export const THEME_PRESET_IDS: readonly ThemePresetId[] = [
+	'yuna',
+	'cursor',
+	'graphite',
+	'forest',
+	'sunset',
+	'rose',
+	'violet',
+	'amber',
+	'ocean',
+	'nord',
+	'dracula',
+	'solarized',
+	'mono',
+	'sakura',
+	'matcha',
+];
 
 /**
  * 与 `styles/theme-dark.css` / `theme-light.css` 中 mac-codex 的 `--void-*` 一致（另补 `--void-accent` = `--void-ring`）。
@@ -312,6 +343,166 @@ export const APPEARANCE_THEME_PRESETS: Record<ThemePresetId, Record<'light' | 'd
 			foregroundColor: '#3E2617',
 			accentColor: '#E97A2F',
 			contrast: 52,
+			translucentSidebar: true,
+		},
+	},
+	rose: {
+		dark: {
+			backgroundColor: '#1A1216',
+			foregroundColor: '#EEF0F4',
+			accentColor: '#F26D9C',
+			contrast: 56,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#FDF0F4',
+			foregroundColor: '#3B1D2A',
+			accentColor: '#D14E7E',
+			contrast: 50,
+			translucentSidebar: true,
+		},
+	},
+	violet: {
+		dark: {
+			backgroundColor: '#14121D',
+			foregroundColor: '#F0EEF8',
+			accentColor: '#A78BFA',
+			contrast: 56,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#F2EFFB',
+			foregroundColor: '#26203B',
+			accentColor: '#7C5CE0',
+			contrast: 52,
+			translucentSidebar: true,
+		},
+	},
+	amber: {
+		dark: {
+			backgroundColor: '#191510',
+			foregroundColor: '#F8F2E4',
+			accentColor: '#F2C94C',
+			contrast: 57,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#FDF8EC',
+			foregroundColor: '#3A2F14',
+			accentColor: '#B8860B',
+			contrast: 51,
+			translucentSidebar: true,
+		},
+	},
+	ocean: {
+		dark: {
+			backgroundColor: '#0E1A1E',
+			foregroundColor: '#E8F4F2',
+			accentColor: '#2DD4BF',
+			contrast: 58,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#EDF7F6',
+			foregroundColor: '#12332F',
+			accentColor: '#0E9488',
+			contrast: 53,
+			translucentSidebar: true,
+		},
+	},
+	nord: {
+		dark: {
+			backgroundColor: '#2E3440',
+			foregroundColor: '#ECEFF4',
+			accentColor: '#88C0D0',
+			contrast: 55,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#ECEFF4',
+			foregroundColor: '#2E3440',
+			accentColor: '#5E81AC',
+			contrast: 50,
+			translucentSidebar: true,
+		},
+	},
+	dracula: {
+		dark: {
+			backgroundColor: '#282A36',
+			foregroundColor: '#F8F8F2',
+			accentColor: '#BD93F9',
+			contrast: 58,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#F8F8F2',
+			foregroundColor: '#282A36',
+			accentColor: '#6E4AA8',
+			contrast: 52,
+			translucentSidebar: true,
+		},
+	},
+	solarized: {
+		dark: {
+			backgroundColor: '#002B36',
+			foregroundColor: '#EEE8D5',
+			accentColor: '#2AA198',
+			contrast: 55,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#FDF6E3',
+			foregroundColor: '#586E75',
+			accentColor: '#268BD2',
+			contrast: 48,
+			translucentSidebar: true,
+		},
+	},
+	mono: {
+		dark: {
+			backgroundColor: '#151515',
+			foregroundColor: '#EDEDED',
+			accentColor: '#A8A8A8',
+			contrast: 56,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#FAFAFA',
+			foregroundColor: '#1A1A1A',
+			accentColor: '#555555',
+			contrast: 50,
+			translucentSidebar: true,
+		},
+	},
+	sakura: {
+		dark: {
+			backgroundColor: '#1E1618',
+			foregroundColor: '#F5EEF0',
+			accentColor: '#E89BB4',
+			contrast: 55,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#FBF3F5',
+			foregroundColor: '#4A3038',
+			accentColor: '#C96A8E',
+			contrast: 50,
+			translucentSidebar: true,
+		},
+	},
+	matcha: {
+		dark: {
+			backgroundColor: '#171A12',
+			foregroundColor: '#F0F4E8',
+			accentColor: '#A8C256',
+			contrast: 56,
+			translucentSidebar: true,
+		},
+		light: {
+			backgroundColor: '#F5F8EC',
+			foregroundColor: '#333D1E',
+			accentColor: '#7A9427',
+			contrast: 51,
 			translucentSidebar: true,
 		},
 	},
