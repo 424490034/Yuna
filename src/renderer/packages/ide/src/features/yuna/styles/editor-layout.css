@@ -544,6 +544,165 @@
 	padding: 0 0 10px;
 }
 
+/* info 多根工作区：参考项目 section（样式与主 section 同源，全部走主题变量） */
+.ref-reference-section {
+	margin-top: 10px;
+	border-top: 1px solid var(--void-border-soft);
+	padding-top: 6px;
+}
+
+.ref-reference-section-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 10px 4px;
+}
+
+.ref-reference-section-toggle {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	background: none;
+	border: none;
+	padding: 2px;
+	cursor: pointer;
+	color: var(--void-fg-1);
+	min-width: 0;
+}
+
+.ref-reference-section-name {
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ref-reference-section-chevron {
+	transition: transform 150ms ease;
+}
+
+.ref-reference-section-chevron.is-collapsed {
+	transform: rotate(0deg);
+}
+
+.ref-reference-badge {
+	flex: none;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 14px;
+	color: var(--void-fg-2);
+	background: var(--surface-tint-soft);
+	border: 1px solid var(--void-border-soft);
+}
+
+.ref-reference-remove {
+	flex: none;
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border: none;
+	border-radius: 5px;
+	background: none;
+	color: var(--void-fg-3);
+	font-size: 14px;
+	line-height: 1;
+	cursor: pointer;
+	opacity: 0;
+	transition: color 150ms ease, opacity 150ms ease, background 150ms ease;
+}
+
+.ref-reference-section:hover .ref-reference-remove {
+	opacity: 1;
+}
+
+.ref-reference-remove:hover {
+	color: var(--void-fg-1);
+	background: var(--surface-control-bg-hover);
+}
+
+.ref-reference-remove:disabled {
+	cursor: default;
+	opacity: 0.4;
+}
+
+/* info 拖拽投放态：虚线高亮 + 居中提示 */
+.ref-editor-sidebar-scroll--explorer.is-drag-over {
+	outline: 1px dashed var(--void-ring);
+	outline-offset: -3px;
+	background: var(--surface-tint-soft);
+}
+
+.ref-reference-drop-hint {
+	padding: 14px 10px;
+	text-align: center;
+	font-size: 11px;
+	color: var(--void-fg-2);
+}
+
+/* info untitled 组合工作区保存询问弹窗（Linear 配方：单决策二选一，全主题变量） */
+.ref-untitled-save-body {
+	margin: 0;
+}
+
+.ref-untitled-save-main {
+	margin: 0 0 6px;
+	font-size: 13px;
+	color: var(--void-fg-1);
+}
+
+.ref-untitled-save-sub {
+	margin: 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-btn-secondary {
+	padding: 5px 14px;
+	border-radius: 8px;
+	border: 1px solid var(--void-border);
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: 12px;
+	cursor: pointer;
+	transition: background 150ms ease, border-color 150ms ease;
+}
+
+.ref-btn-secondary:hover:not(:disabled) {
+	background: var(--surface-control-bg-hover);
+}
+
+.ref-btn-secondary:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.ref-btn-primary {
+	padding: 5px 14px;
+	border-radius: 8px;
+	border: 1px solid transparent;
+	background: var(--void-ring);
+	color: var(--void-bg-0);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: opacity 150ms ease;
+}
+
+.ref-btn-primary:hover:not(:disabled) {
+	opacity: 0.88;
+}
+
+.ref-btn-primary:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
 .ref-editor-sidebar-scroll--list {
 	padding: 0 4px 10px;
 }

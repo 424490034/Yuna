@@ -7,9 +7,14 @@ jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
   runYunaProviderMigrationOnce: jest.fn(),
 }));
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { app } from 'electron';
+
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';
-import { settingsStore } from '../settingsRpc';
+import { settingsStore, readIdeSettingsFromDisk } from '../settingsRpc';
 import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
@@ -128,5 +133,81 @@ describe('ideSettingsRpc ui broadcast', () => {
   it('does not broadcast when set has no ui domain', async () => {
     await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
     expect(mockBroadcast).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 磁盘直读：跨 chunk 实例隔离问题的修复验证。
+ *
+ * 背景：打包产物中同名 store 可能被复制进多个 chunk 形成独立实例，
+ * 写入方（settingsRpc）落盘后其他 chunk 的读取方（workspaceRpc 门禁等）
+ * 内存缓存感知不到 → 必须支持绕过实例缓存直读磁盘。
+ */
+describe('readIdeSettingsFromDisk', () => {
+  /** 磁盘直读专用临时 userData 目录（每个用例独立） */
+  let tmpUserData = '';
+  /** 原始 app.getPath spy（用例后恢复） */
+  let getPathSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    getPathSpy = jest
+      .spyOn(app, 'getPath')
+      .mockImplementation((name: string) =>
+        name === 'userData' ? tmpUserData : `/tmp-${name}`,
+      );
+  });
+
+  afterEach(() => {
+    getPathSpy.mockRestore();
+    if (tmpUserData) {
+      fs.rmSync(tmpUserData, { recursive: true, force: true });
+      tmpUserData = '';
+    }
+  });
+
+  it('writes via rpc then reads from disk file without instance cache', async () => {
+    tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-settings-disk-'));
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { referencesEditable: true } } }),
+    );
+    const stored = readIdeSettingsFromDisk();
+    const agent = stored?.agent as Record<string, unknown> | undefined;
+    expect(agent?.referencesEditable).toBe(true);
+  });
+
+  it('returns undefined when nothing persisted (disk file absent and memory empty)', () => {
+    tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-settings-disk-'));
+    settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+    expect(readIdeSettingsFromDisk()).toBeUndefined();
+  });
+
+  it('falls back to memory instance when disk file is corrupted', () => {
+    tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-settings-disk-'));
+    fs.writeFileSync(path.join(tmpUserData, 'ide-yuna-settings.json'), '{broken json', 'utf-8');
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { referencesEditable: true },
+    });
+    const stored = readIdeSettingsFromDisk();
+    const agent = stored?.agent as Record<string, unknown> | undefined;
+    expect(agent?.referencesEditable).toBe(true);
+  });
+
+  it('reflects cross-instance disk writes invisible to memory cache', () => {
+    tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-settings-disk-'));
+    // info 模拟另一 chunk 的独立实例直接落盘（内存实例毫无感知）
+    fs.writeFileSync(
+      path.join(tmpUserData, 'ide-yuna-settings.json'),
+      JSON.stringify({
+        [StoreStorageKey.IdeYunaSettingsStore]: { agent: { referencesEditable: true } },
+      }),
+      'utf-8',
+    );
+    expect(
+      ((settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>)
+        ?.agent as Record<string, unknown> | undefined)?.referencesEditable,
+    ).toBeUndefined();
+    const stored = readIdeSettingsFromDisk();
+    const agent = stored?.agent as Record<string, unknown> | undefined;
+    expect(agent?.referencesEditable).toBe(true);
   });
 });

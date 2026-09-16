@@ -1,11 +1,15 @@
 import { readLocal, writeLocal } from '../utils/localStore';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import type { YunaFolder } from '../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
 const AGENT_WORKSPACE_ALIASES_KEY = 'yuna:agent-workspace-aliases-v1';
 const AGENT_WORKSPACE_HIDDEN_KEY = 'yuna:agent-workspace-hidden-v2';
 const AGENT_WORKSPACE_COLLAPSED_KEY = 'yuna:agent-workspace-collapsed-v2';
+
+/** 参考项目增删结果（error 为主进程错误码，供 UI toast 归类提示） */
+export type ReferenceActionResult = { ok: boolean; error?: string };
 
 function readJsonStorage<T>(key: string, fallback: T): T {
 	try {
@@ -71,6 +75,83 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		writeJsonStorage(AGENT_WORKSPACE_COLLAPSED_KEY, collapsedAgentWorkspacePaths);
 	}, [collapsedAgentWorkspacePaths]);
 
+	// ── 多根工作区 folder 状态 ────────────────────────────────────────────────
+	const [folders, setFolders] = useState<YunaFolder[]>([]);
+	const [foldersVersion, setFoldersVersion] = useState(0);
+	// 参考项目增删请求进行中（按钮 loading 防重复提交）
+	const [referenceActionBusy, setReferenceActionBusy] = useState(false);
+
+	/** 从主进程刷新 folder 列表（workspace:get；未挂载时清空） */
+	const refreshFolders = useCallback(async (): Promise<YunaFolder[]> => {
+		if (!shell || !workspace) {
+			setFolders([]);
+			setFoldersVersion((v) => v + 1);
+			return [];
+		}
+		const r = (await shell.invoke('workspace:get')) as { ok?: boolean; folders?: YunaFolder[] };
+		const next = r?.ok && Array.isArray(r.folders) ? r.folders : [];
+		setFolders(next);
+		setFoldersVersion((v) => v + 1);
+		return next;
+	}, [shell, workspace]);
+
+	// info 工作区切换时同步刷新 folder 列表（含主项目自身）
+	useEffect(() => {
+		void refreshFolders();
+	}, [refreshFolders]);
+
+	/** 添加参考项目（主进程校验嵌套/去重；成功后刷新 folder 列表） */
+	const addReferenceFolder = useCallback(
+		async (absPath: string): Promise<ReferenceActionResult> => {
+			if (!shell || !workspace || referenceActionBusy) {
+				return { ok: false, error: 'busy' };
+			}
+			setReferenceActionBusy(true);
+			try {
+				const r = (await shell.invoke('workspace:addReference', absPath)) as {
+					ok?: boolean;
+					error?: string;
+				};
+				if (r?.ok) {
+					await refreshFolders();
+					return { ok: true };
+				}
+				return { ok: false, error: r?.error ?? 'unknown' };
+			} catch (e) {
+				return { ok: false, error: e instanceof Error ? e.message : String(e) };
+			} finally {
+				setReferenceActionBusy(false);
+			}
+		},
+		[shell, workspace, referenceActionBusy, refreshFolders]
+	);
+
+	/** 移除参考项目（主项目不可移除；成功后刷新 folder 列表） */
+	const removeReferenceFolder = useCallback(
+		async (rootKey: string): Promise<ReferenceActionResult> => {
+			if (!shell || !workspace || referenceActionBusy) {
+				return { ok: false, error: 'busy' };
+			}
+			setReferenceActionBusy(true);
+			try {
+				const r = (await shell.invoke('workspace:removeReference', rootKey)) as {
+					ok?: boolean;
+					error?: string;
+				};
+				if (r?.ok) {
+					await refreshFolders();
+					return { ok: true };
+				}
+				return { ok: false, error: r?.error ?? 'unknown' };
+			} catch (e) {
+				return { ok: false, error: e instanceof Error ? e.message : String(e) };
+			} finally {
+				setReferenceActionBusy(false);
+			}
+		},
+		[shell, workspace, referenceActionBusy, refreshFolders]
+	);
+
 	// ── 文件列表（按需拉取）──────────────────────────────────────────────────
 	const workspaceFileListRef = useRef<string[]>([]);
 	const listLoadPromiseRef = useRef<Promise<string[]> | null>(null);
@@ -111,6 +192,11 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 
 	// ── 按需搜索 ─────────────────────────────────────────────────────────────
 
+	/**
+	 * 按需搜索工作区文件（主项目 + 参考项目聚合；用于 @ 提及与侧栏搜索）。
+	 * 参考项目结果的 path 带前缀 `rootKey::rel`（rootKey 内含冒号，双冒号作分隔），
+	 * 消费方以 `name • rel` 展示、以带前缀 path 回传 openFile（解析出 rootKey 后路由）。
+	 */
 	const searchFiles = useCallback(
 		async (query: string, gitChangedPaths: string[], limit = 60): Promise<WorkspaceFileSearchItem[]> => {
 			if (!shell || !workspace) return [];
@@ -119,12 +205,36 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 					ok: boolean;
 					items: WorkspaceFileSearchItem[];
 				};
-				return r.ok ? r.items : [];
+				const mainItems = r.ok ? r.items : [];
+				// info 参考项目搜索：逐根子串匹配（沿用主进程同一通道），前缀化合并
+				const refs = folders.filter((f) => f.kind === 'reference');
+				if (refs.length === 0) {
+					return mainItems;
+				}
+				const refResults = await Promise.all(
+					refs.map(async (f) => {
+						const rr = (await shell.invoke('workspace:searchFiles', {
+							query,
+							limit: Math.max(10, Math.floor(limit / 3)),
+							rootKey: f.rootKey,
+						})) as { ok: boolean; items: WorkspaceFileSearchItem[] };
+						if (!rr?.ok) {
+							return [] as WorkspaceFileSearchItem[];
+						}
+						return rr.items.map((item) => ({
+							...item,
+							path: `${f.rootKey}::${item.path}`,
+							label: item.label,
+							description: `${f.name} • ${item.path}`,
+						}));
+					}),
+				);
+				return [...mainItems, ...refResults.flat()];
 			} catch {
 				return [];
 			}
 		},
-		[shell, workspace]
+		[shell, workspace, folders]
 	);
 
 	// ── 最近工作区 ────────────────────────────────────────────────────────────
@@ -159,6 +269,18 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 	return {
 		workspace,
 		setWorkspace,
+		/** 多根 folder 列表（主项目在前 + 参考项目；随工作区切换与增删刷新） */
+		folders,
+		/** folders 变更序号（依赖此列表的 UI 重读信号） */
+		foldersVersion,
+		/** 主动刷新 folder 列表 */
+		refreshFolders,
+		/** 添加参考项目（请求期间 busy） */
+		addReferenceFolder,
+		/** 移除参考项目（请求期间 busy） */
+		removeReferenceFolder,
+		/** 参考项目增删请求进行中 */
+		referenceActionBusy,
 		workspaceFileListRef: workspaceFileListRef as MutableRefObject<string[]>,
 		/** 在 `workspaceFileListRef` 更新后递增，供依赖全量列表的 UI（如快速打开）重读 ref */
 		workspaceFileListVersion,

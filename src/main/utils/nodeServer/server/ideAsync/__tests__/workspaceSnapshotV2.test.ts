@@ -1,0 +1,118 @@
+import { StoreStorageKey } from '../../../../../consts';
+import {
+  buildCurrentFolders,
+  clearWorkspaceSnapshotStore,
+  readWorkspaceSnapshotV2,
+  writeWorkspaceSnapshotV2,
+  workspaceStore,
+  type IdeWorkspaceSnapshotV2,
+} from '../workspaceSnapshot';
+
+/** 空快照工厂 */
+function emptySnapshot(): IdeWorkspaceSnapshotV2 {
+  return { root: null, recents: [], refsByProject: {}, untitledConfigPath: null };
+}
+
+beforeEach(() => {
+  clearWorkspaceSnapshotStore();
+});
+
+describe('workspaceSnapshot V2', () => {
+  it('旧格式 V1 数据读出补齐默认字段', () => {
+    // info 模拟存量 electron-store 数据：仅 root + recents
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: 'D:\\work\\main-project',
+      recents: ['D:\\work\\main-project', 'D:\\work\\old'],
+    });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.root).toBe('D:\\work\\main-project');
+    expect(snapshot.recents).toEqual(['D:\\work\\main-project', 'D:\\work\\old']);
+    expect(snapshot.refsByProject).toEqual({});
+    expect(snapshot.untitledConfigPath).toBeNull();
+  });
+
+  it('写读往返保留 refs 与 untitled 字段', () => {
+    const snapshot: IdeWorkspaceSnapshotV2 = {
+      root: 'D:\\work\\main-project',
+      recents: ['D:\\work\\main-project'],
+      refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main'] },
+      untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
+    };
+    writeWorkspaceSnapshotV2(snapshot);
+    expect(readWorkspaceSnapshotV2()).toEqual(snapshot);
+  });
+
+  it('非法 refsByProject 条目被过滤（非数组 / 含非字符串 / 空键）', () => {
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: 'D:\\work\\main',
+      recents: [],
+      refsByProject: {
+        'd:/work/main': ['D:\\code\\ref-a', 42, null, 'D:\\code\\ref-b'],
+        '': ['D:\\code\\junk'],
+        'd:/broken': 'not-an-array',
+      },
+    });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.refsByProject).toEqual({
+      'd:/work/main': ['D:\\code\\ref-a', 'D:\\code\\ref-b'],
+    });
+  });
+
+  it('root 置空时 untitled 归 null（组合失效）但 refs 记忆保留', () => {
+    writeWorkspaceSnapshotV2({
+      root: 'D:\\work\\main-project',
+      recents: [],
+      refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main'] },
+      untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
+    });
+    writeWorkspaceSnapshotV2({
+      root: null,
+      recents: [],
+      refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main'] },
+      untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
+    });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.root).toBeNull();
+    expect(snapshot.untitledConfigPath).toBeNull();
+    expect(snapshot.refsByProject['d:/work/main-project']).toEqual(['D:\\code\\vscode-main']);
+  });
+
+  it('buildCurrentFolders 物化主项目 + 参考项目（main 在前）', () => {
+    const folders = buildCurrentFolders({
+      root: 'D:\\Work\\Main-Project',
+      recents: [],
+      refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main', 'D:\\code\\lib'] },
+      untitledConfigPath: null,
+    });
+    expect(folders).toHaveLength(3);
+    expect(folders[0]).toMatchObject({ rootKey: 'main', kind: 'main', name: 'Main-Project' });
+    expect(folders[1]).toMatchObject({ rootKey: 'd:/code/vscode-main', kind: 'reference' });
+    expect(folders[2]).toMatchObject({ rootKey: 'd:/code/lib', kind: 'reference' });
+  });
+
+  it('buildCurrentFolders 无 root 或无 refs 时退化为空/单元素', () => {
+    expect(buildCurrentFolders(emptySnapshot())).toEqual([]);
+    const onlyMain = buildCurrentFolders({
+      root: 'D:\\work\\main',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+    });
+    expect(onlyMain).toHaveLength(1);
+    expect(onlyMain[0].rootKey).toBe('main');
+  });
+
+  it('buildCurrentFolders 参考项目读取当前主项目键的记忆', () => {
+    const folders = buildCurrentFolders({
+      root: 'D:\\work\\project-a',
+      recents: [],
+      refsByProject: {
+        'd:/work/project-a': ['D:\\code\\ref-a'],
+        'd:/work/project-b': ['D:\\code\\ref-b'],
+      },
+      untitledConfigPath: null,
+    });
+    // info 只物化当前主项目的 refs，其它主项目的记忆不出现
+    expect(folders.map((f) => f.rootKey)).toEqual(['main', 'd:/code/ref-a']);
+  });
+});

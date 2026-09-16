@@ -1,11 +1,9 @@
-import Store from 'electron-store';
 import { app, dialog, shell } from 'electron';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import { existsSync as nodeFsExistsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import {
   ATTACHMENT_RELPATH_PREFIX,
@@ -30,10 +28,29 @@ import {
 } from './externalToolLaunchCore';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
+import { readIdeSettingsFromDisk } from './settingsRpc';
+import {
+  readWorkspaceSnapshotV2,
+  writeWorkspaceSnapshotV2,
+  clearWorkspaceSnapshotStore,
+  buildCurrentFolders,
+} from './workspaceSnapshot';
+import {
+  MAIN_ROOT_KEY,
+  buildFolder,
+  isNestedPath,
+  normRootKey,
+  type YunaFolder,
+} from '../../types/ide/workspaceFolders';
 import {
   decodeTextBuffer,
   encodeTextBuffer,
 } from '../../../aiRuntime/core/textEncoding';
+import {
+  parseWorkspaceFileContent,
+  serializeUntitledFolders,
+  serializeWorkspaceFoldersForSave,
+} from './workspaceFileCore';
 import {
   DIR_LIST_MAX_ENTRIES,
   EDITOR_READ_MAX_BYTES,
@@ -74,51 +91,25 @@ const IGNORED_DIR_NAMES = new Set([
 /** 工作区磁盘技能固定目录（相对工作区根） */
 const DISK_SKILLS_DIR = '.yuna/skills';
 
+/** .yuna-workspace 工作区文件扩展名 */
+const WORKSPACE_FILE_EXT = '.yuna-workspace';
+
 /** 用户级磁盘技能固定目录（相对用户主目录；与 agent 落盘引导路径一致） */
 const USER_DISK_SKILLS_DIR = '.yuna/skills';
 
-/** 工作区持久化快照（当前目录 + 最近列表） */
-interface IdeWorkspaceSnapshot {
-  root: string | null;
-  recents: string[];
-}
+/** 读取快照（V2 语义：含 refsByProject 与 untitledConfigPath，V1 脏数据自动兜底） */
+const readSnapshot = readWorkspaceSnapshotV2;
 
-/** 空快照工厂（避免模块常量被调用方变异） */
-const EMPTY_SNAPSHOT: () => IdeWorkspaceSnapshot = () => ({
-  root: null,
-  recents: [],
-});
+/** 写入快照（canonical 化见 workspaceSnapshot） */
+const writeSnapshot = writeWorkspaceSnapshotV2;
 
-/** 工作区状态 electron-store（独立窗口共享） */
-const workspaceStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-workspace',
-});
-
-/** 读取快照（缺省字段兜底，防历史脏数据缺键） */
-function readSnapshot(): IdeWorkspaceSnapshot {
-  const raw = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as
-    | Partial<IdeWorkspaceSnapshot>
-    | undefined;
-  return {
-    root: typeof raw?.root === 'string' && raw.root ? raw.root : null,
-    recents: Array.isArray(raw?.recents)
-      ? raw.recents
-      : EMPTY_SNAPSHOT().recents,
-  };
-}
-
-/** 写入快照 */
-function writeSnapshot(snapshot: IdeWorkspaceSnapshot): void {
-  workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, snapshot);
-}
-
-/** 读取当前工作区根（供 gitRpc 等兄弟服务复用同一存储实例，避免双实例写覆盖） */
-export const readIdeWorkspaceRoot = (): string | null => readSnapshot().root;
+/** 读取当前工作区根（实现下沉 workspaceSnapshot；此处 re-export 供 gitRpc 等兄弟服务兼容） */
+export { readIdeWorkspaceRoot } from './workspaceSnapshot';
 
 /** 清空工作区存储（重置 IDE 数据目录用；符号索引缓存联动失效） */
 export function clearIdeWorkspaceStore(): void {
   symbolIndexStore.clearAll();
-  workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+  clearWorkspaceSnapshotStore();
 }
 
 /** RPC 请求动作 → 参数元组 */
@@ -154,11 +145,96 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/** 从通道 options 对象读取可选 rootKey（缺省/空值一律视为主项目，保证旧调用零改动） */
+function rootKeyFromOptions(options: unknown): string {
+  const rec = asRecord(options);
+  return typeof rec.rootKey === 'string' && rec.rootKey ? rec.rootKey : MAIN_ROOT_KEY;
+}
+
+/**
+ * 写类通道从 args 元组提取 options（防参数错位绕过门禁）：
+ * 约定 options 是最后一个对象参数（末位优先），其余为位置参数。
+ * 旧调用（无 options）返回 undefined → 视为主项目，零改动兼容。
+ */
+function writeOptionsFromArgs(args: unknown[]): unknown {
+  for (let i = args.length - 1; i >= 0; i -= 1) {
+    const candidate = args[i];
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** 按键定位 folder；未命中返回 null */
+function folderByKey(folders: YunaFolder[], rootKey: string): YunaFolder | null {
+  return folders.find((f) => f.rootKey === rootKey) ?? null;
+}
+
+/** 读取「允许编辑参考项目」设置（agent.referencesEditable，缺省关闭；磁盘直读防跨 chunk 实例缓存失联） */
+function isReferencesEditable(): boolean {
+  const stored = readIdeSettingsFromDisk();
+  const agent = stored?.agent;
+  if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
+    return false;
+  }
+  return (agent as Record<string, unknown>).referencesEditable === true;
+}
+
+/** 参考项目写门禁：主项目放行；参考项目按设置放行，默认拒绝（对 agent 语义无开关） */
+function assertFolderWritable(folder: YunaFolder): string | null {
+  if (folder.kind === 'main') {
+    return null;
+  }
+  return isReferencesEditable() ? null : 'path-readonly';
+}
+
+/** 通道目标解析结果：命中 folder + 沙箱内绝对路径 */
+type ChannelTarget = { folder: YunaFolder; abs: string };
+
+/** 解析通道目标：按 rootKey 定位 folder 并将相对路径解析到其根内；folder 不存在或越界返回 null */
+function resolveChannelTarget(
+  folders: YunaFolder[],
+  rootKey: string,
+  rel: string,
+): ChannelTarget | null {
+  const folder = folderByKey(folders, rootKey);
+  if (!folder) {
+    return null;
+  }
+  const abs = resolveInRoot(folder.absPath, rel);
+  if (!abs) {
+    return null;
+  }
+  return { folder, abs };
+}
+
 /** 登记工作区根目录并写入最近列表（去重置顶；resolve 规范化防脏路径落库），返回规范化后的根 */
 function updateRoot(rootRaw: string): string {
   const root = path.resolve(rootRaw);
   const snapshot = readSnapshot();
   snapshot.root = root;
+  snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
+    0,
+    MAX_RECENTS,
+  );
+  writeSnapshot(snapshot);
+  return root;
+}
+
+/** untitled 组合工作区临时目录（userData/workspaces） */
+const untitledWorkspacesDir = (): string => path.join(app.getPath('userData'), 'workspaces');
+
+/** 将 folder 列表登记为当前工作区（写 root + refs 记忆 + recents 去重置顶），folders[0]=主项目 */
+function applyFoldersToSnapshot(mainRoot: string, refPaths: string[]): string {
+  const root = path.resolve(mainRoot);
+  const snapshot = readSnapshot();
+  const mainKey = normRootKey(root);
+  snapshot.root = root;
+  snapshot.refsByProject = {
+    ...snapshot.refsByProject,
+    [mainKey]: refPaths.map((p) => path.resolve(p)),
+  };
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
     MAX_RECENTS,
@@ -338,11 +414,11 @@ async function listDiskSkills(root: string): Promise<unknown[]> {
       content: compat.content,
       enabled: true,
       origin: compat.origin,
-      skillSourceRelPath: `${compat.sourceDir}/skills/${compat.slug}/SKILL.md`,
+      skillSourceRelPath: `${compat.sourceDir}/${compat.skillsSubDir}/${compat.slug}/SKILL.md`,
       skillBaseDirAbs: path.join(
         compat.origin === 'user' ? os.homedir() : root,
         compat.sourceDir,
-        'skills',
+        compat.skillsSubDir,
         compat.slug,
       ),
     });
@@ -423,12 +499,191 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   const action = asString(body.action);
   const yunaWinId = asString(body.yunaWinId);
   const args = Array.isArray(body.args) ? body.args : [];
-  const { root } = readSnapshot();
+  const snapshot = readSnapshot();
+  const { root } = snapshot;
+  // info 物化当前 folder 列表（主项目在前 + 当前主项目记忆中的参考项目），供各通道按 rootKey 解析
+  const folders = buildCurrentFolders(snapshot);
 
   switch (action) {
-    // info 当前工作区根（无挂载时 root 为 null，渲染层展示欢迎引导）
+    // info 当前工作区根与 folder 列表（无挂载时 root 为 null，渲染层展示欢迎引导）
     case 'workspace:get':
-      return { ok: true, root };
+      return { ok: true, root, folders, untitledConfigPath: snapshot.untitledConfigPath };
+
+    // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
+    case 'workspace:addReference': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const raw = asString(argAt(args, 0)).trim();
+      if (!raw) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      if (!path.isAbsolute(raw)) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      const abs = path.resolve(raw);
+      try {
+        const stat = await fs.stat(abs);
+        if (!stat.isDirectory()) {
+          return { ok: false, error: 'not-a-directory' };
+        }
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      if (normRootKey(abs) === normRootKey(root)) {
+        return { ok: false, error: 'same-as-main' };
+      }
+      if (isNestedPath(abs, root)) {
+        return { ok: false, error: 'nested-with-main' };
+      }
+      const mainKey = normRootKey(root);
+      const existing = snapshot.refsByProject[mainKey] ?? [];
+      if (existing.some((p) => normRootKey(p) === normRootKey(abs))) {
+        return { ok: false, error: 'already-referenced' };
+      }
+      if (existing.some((p) => isNestedPath(abs, p))) {
+        return { ok: false, error: 'nested-with-reference' };
+      }
+      snapshot.refsByProject = {
+        ...snapshot.refsByProject,
+        [mainKey]: [...existing, abs],
+      };
+      writeSnapshot(snapshot);
+      return { ok: true, folder: buildFolder('reference', abs) };
+    }
+
+    // info 移除参考项目（主项目禁止移除；未知键拒绝；记忆同步收缩）
+    case 'workspace:removeReference': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const key = asString(argAt(args, 0)).trim();
+      if (!key) {
+        return { ok: false, error: 'invalid-path' };
+      }
+      if (key === MAIN_ROOT_KEY) {
+        return { ok: false, error: 'cannot-remove-main' };
+      }
+      const mainKey = normRootKey(root);
+      const existing = snapshot.refsByProject[mainKey] ?? [];
+      const next = existing.filter((p) => normRootKey(p) !== key);
+      if (next.length === existing.length) {
+        return { ok: false, error: 'not-referenced' };
+      }
+      snapshot.refsByProject = { ...snapshot.refsByProject, [mainKey]: next };
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+
+    // info 创建 untitled 组合工作区（folders[0]=主项目；写临时 .yuna-workspace 绝对路径版本）
+    case 'workspace:createUntitled': {
+      const rawFolders = Array.isArray(argAt(args, 0)) ? (argAt(args, 0) as unknown[]) : [];
+      const folderPaths = rawFolders
+        .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+        .map((p) => path.resolve(p));
+      if (folderPaths.length === 0) {
+        return { ok: false, error: 'invalid-folders' };
+      }
+      // info 逐目录存在性校验（主项目与参考项目都必须存在且为目录）
+      for (const dir of folderPaths) {
+        try {
+          const stat = await fs.stat(dir);
+          if (!stat.isDirectory()) {
+            return { ok: false, error: 'not-a-directory' };
+          }
+        } catch {
+          return { ok: false, error: 'path-not-found' };
+        }
+      }
+      const [mainRoot, ...refs] = folderPaths;
+      const dir = untitledWorkspacesDir();
+      await fs.mkdir(dir, { recursive: true });
+      const configPath = path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.yuna-workspace`);
+      await fs.writeFile(configPath, serializeUntitledFolders(folderPaths), 'utf-8');
+      applyFoldersToSnapshot(mainRoot, refs);
+      const after = readSnapshot();
+      after.untitledConfigPath = configPath;
+      writeSnapshot(after);
+      return { ok: true, configPath, root: path.resolve(mainRoot) };
+    }
+
+    // info 保存 untitled 组合工作区（默认主项目父目录；绝对路径改写相对基准=文件所在目录；加入 recents）
+    case 'workspace:saveUntitled': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const current = readSnapshot();
+      const refPaths = current.refsByProject[normRootKey(root)] ?? [];
+      const rawTarget = asString(argAt(args, 0)).trim();
+      const targetPath = path.resolve(
+        rawTarget || path.join(path.dirname(root), `${path.basename(root)}.yuna-workspace`),
+      );
+      if (!targetPath.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
+        return { ok: false, error: 'invalid-workspace-file-ext' };
+      }
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.writeFile(
+        targetPath,
+        serializeWorkspaceFoldersForSave({
+          mainRoot: root,
+          refPaths,
+          targetDir: path.dirname(targetPath),
+        }),
+        'utf-8',
+      );
+      // info 保存后 untitled 临时态清除，身份转为稳定文件路径；文件加入最近列表
+      current.untitledConfigPath = null;
+      current.recents = [targetPath, ...current.recents.filter((p) => p !== targetPath)].slice(
+        0,
+        MAX_RECENTS,
+      );
+      writeSnapshot(current);
+      return { ok: true, configPath: targetPath };
+    }
+
+    // info 丢弃 untitled 组合工作区（删临时文件 + 清快照标记；参考项目记忆保留由用户手动移除）
+    case 'workspace:discardUntitled': {
+      const current = readSnapshot();
+      const tempPath = current.untitledConfigPath;
+      if (tempPath) {
+        await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      }
+      current.untitledConfigPath = null;
+      writeSnapshot(current);
+      return { ok: true };
+    }
+
+    // info 打开 .yuna-workspace 文件（相对路径基准=文件所在目录；文件内容优先组装 folders）
+    case 'workspace:openWorkspaceFile': {
+      const target = asString(argAt(args, 0)).trim();
+      if (!target) {
+        return { ok: false, error: 'invalid-open-path' };
+      }
+      const abs = path.resolve(target);
+      let content: string;
+      try {
+        content = await fs.readFile(abs, 'utf-8');
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      const parsed = parseWorkspaceFileContent(content, abs);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      try {
+        const stat = await fs.stat(parsed.mainRoot);
+        if (!stat.isDirectory()) {
+          return { ok: false, error: 'not-a-directory' };
+        }
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths);
+      const after = readSnapshot();
+      after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, MAX_RECENTS);
+      writeSnapshot(after);
+      return { ok: true, root: path.resolve(parsed.mainRoot), configPath: abs };
+    }
 
     // info 原生目录选择并挂载
     case 'workspace:pickFolder': {
@@ -499,22 +754,30 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true };
     }
 
-    // info 全量相对路径列表（按需拉取；仅文件，目录项由文件树按需加载）
+    // info 全量相对路径列表（按需拉取；仅文件，目录项由文件树按需加载；可选 rootKey 指向参考项目）
     case 'workspace:listFiles': {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const all = await collectFiles(root);
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(argAt(args, 0)), '');
+      if (!target) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const all = await collectFiles(target.abs);
       const paths = all.filter((p) => !p.endsWith('/'));
       return { ok: true, paths };
     }
 
-    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空；git 变更文件提权置顶）
+    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空；git 变更文件提权置顶；可选 rootKey 指向参考项目）
     case 'workspace:searchFiles': {
       const payload = asRecord(argAt(args, 0));
       const query = asString(payload.query).trim().toLowerCase();
       const limit = typeof payload.limit === 'number' ? payload.limit : 60;
       if (!root || !query) {
+        return { ok: true, items: [] };
+      }
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(payload), '');
+      if (!target) {
         return { ok: true, items: [] };
       }
       // info 读取渲染层透传的 git 变更路径（正斜杠相对路径），归一化为 Set 加速命中判断
@@ -523,7 +786,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           ? payload.gitChangedPaths.filter((p): p is string => typeof p === 'string')
           : []
       );
-      const all = await collectFiles(root);
+      const all = await collectFiles(target.abs);
       const matched = all.filter((p) => !p.endsWith('/') && p.toLowerCase().includes(query));
       // info 提权必须在截断前执行：git 命中文件按原相对顺序置前，其余文件跟后
       const promoted = gitSet.size
@@ -544,18 +807,18 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     case 'workspaceFileIndex:status':
       return { ok: true, ready: !!root, root };
 
-    // info 目录条目（文件树按需加载；目录优先按名排序）
+    // info 目录条目（文件树按需加载；目录优先按名排序；可选 rootKey 指向参考项目）
     case 'fs:listDir': {
       const rel = asString(argAt(args, 0));
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(argAt(args, 1)), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
-        const dirents = await fs.readdir(abs, { withFileTypes: true });
+        const dirents = await fs.readdir(target.abs, { withFileTypes: true });
         // info 忽略 node_modules/.git 等重目录名，防文件树全量渲染卡顿
         const filtered = dirents.filter((ent) => !IGNORED_DIR_NAMES.has(ent.name));
         const entries = filtered
@@ -579,24 +842,24 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 读取文本文件（编辑器主路径，越界拒绝）
+    // info 读取文本文件（编辑器主路径，越界拒绝；可选 rootKey 指向参考项目）
     case 'fs:readFile': {
       const rel = asString(argAt(args, 0));
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(argAt(args, 1)), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
         // info 大小上限（2MB）：编辑器场景拒绝全量读取，防超大文件拖垮渲染层
-        const stat = await fs.stat(abs);
+        const stat = await fs.stat(target.abs);
         if (stat.size > EDITOR_READ_MAX_BYTES) {
           return { ok: false, error: 'file-too-large' };
         }
         // info 二进制粗检（头部 8KB NUL 字节）：拒绝二进制文件进编辑器
-        const buf = await fs.readFile(abs);
+        const buf = await fs.readFile(target.abs);
         if (isLikelyBinaryBuffer(buf)) {
           return { ok: false, error: 'binary-file' };
         }
@@ -612,7 +875,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 文本预览（侧栏预览面板；对齐渲染端 SafeTextPreviewReadResult 契约，按 maxBytes 字节截断）
+    // info 文本预览（侧栏预览面板；对齐渲染端 SafeTextPreviewReadResult 契约，按 maxBytes 字节截断；可选 rootKey 指向参考项目）
     case 'fs:readTextPreview': {
       const rel = asString(argAt(args, 0));
       const options = asRecord(argAt(args, 1));
@@ -623,12 +886,12 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(options), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
-        const buf = await fs.readFile(abs);
+        const buf = await fs.readFile(target.abs);
         const fileSize = buf.byteLength;
         // info 二进制粗检：头部 8KB 含 NUL 字节判定为不可预览文本（复用公共检测函数）
         if (isLikelyBinaryBuffer(buf)) {
@@ -650,26 +913,30 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 写文件（新建/覆盖；父目录自动创建）
+    // info 写文件（新建/覆盖；父目录自动创建；可选 rootKey 指向参考项目，受只读门禁约束）
     case 'fs:writeFile': {
       const rel = asString(argAt(args, 0));
       const content = asString(argAt(args, 1));
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
+      const gateError = assertFolderWritable(target.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
       try {
-        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.mkdir(path.dirname(target.abs), { recursive: true });
         // info 写入编码（对齐 Async 写前嗅探保留原编码）：
         // 显式 encoding 参数优先（渲染层从读响应透传）；未传且覆盖已有文件时嗅探原编码回写，
         // 避免 GBK/UTF-16 文件被强制 utf-8 重编码；新建文件恒 utf-8
         let writeEncoding = asString(argAt(args, 2)).trim();
         if (!writeEncoding) {
           try {
-            const existing = await fs.readFile(abs);
+            const existing = await fs.readFile(target.abs);
             writeEncoding = decodeTextBuffer(existing).encoding;
           } catch {
             writeEncoding = 'utf8';
@@ -679,10 +946,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           writeEncoding && writeEncoding.toLowerCase() !== 'utf-8' && writeEncoding.toLowerCase() !== 'utf8'
             ? encodeTextBuffer(content, writeEncoding)
             : Buffer.from(content, 'utf8');
-        await fs.writeFile(abs, outBuf);
-        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动）
+        await fs.writeFile(target.abs, outBuf);
+        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动；参考项目按其根同步）
         void lspService
-          .syncDocument(root, rel, content)
+          .syncDocument(target.folder.absPath, rel, content)
           .catch((err) => console.warn('[ide-workspace] LSP 文档同步失败:', err instanceof Error ? err.message : err));
         return { ok: true };
       } catch (err) {
@@ -693,7 +960,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 重命名（同目录内；返回新相对路径供渲染层更新标签页）
+    // info 重命名（同目录内；返回新相对路径供渲染层更新标签页；可选 rootKey 指向参考项目，受只读门禁约束）
     case 'fs:renameEntry': {
       const rel = asString(argAt(args, 0));
       const nextName = asString(argAt(args, 1)).trim();
@@ -708,13 +975,18 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       ) {
         return { ok: false, error: 'invalid-rename-payload' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
+      const gateError = assertFolderWritable(target.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      const abs = target.abs;
       const parentDir = path.dirname(abs);
       const nextAbs = path.join(parentDir, nextName);
-      if (!resolveInRoot(root, path.relative(root, nextAbs))) {
+      if (!resolveInRoot(target.folder.absPath, path.relative(target.folder.absPath, nextAbs))) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       // info 目标已存在显式拒绝（对齐 Async 'destination exists'）：直接 rename 会静默覆盖
@@ -735,16 +1007,21 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 删除（文件/目录递归；越界拒绝；目标不存在显式报错）
+    // info 删除（文件/目录递归；越界拒绝；目标不存在显式报错；可选 rootKey 指向参考项目，受只读门禁约束）
     case 'fs:removeEntry': {
       const rel = asString(argAt(args, 0));
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
-      const abs = resolveInRoot(root, rel);
-      if (!abs) {
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), rel);
+      if (!target) {
         return { ok: false, error: 'path-outside-workspace' };
       }
+      const gateError = assertFolderWritable(target.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      const abs = target.abs;
       // info 存在性检查（对齐 Async 'not found'）：force 删除对不存在路径假成功会掩盖状态
       if (!nodeFsExistsSync(abs)) {
         return { ok: false, error: 'not found' };

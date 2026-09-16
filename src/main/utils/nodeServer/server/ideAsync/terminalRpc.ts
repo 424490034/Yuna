@@ -1,5 +1,4 @@
 import net from 'node:net';
-import path from 'node:path';
 import type { LogicFuncProps } from '../../router';
 
 export type IdeTerminalRpcReq = {
@@ -70,16 +69,15 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
         }
       }
       // info cwd 缺省/相对路径时按 IDE 工作区根解析（对齐 Async resolveCwdForSender：
-      // info 新会话默认落在工作区根，修复"新建终端不在项目目录"）；SSH 会话不参与本地 cwd 解析
+      // info 新会话默认落在工作区根，修复"新建终端不在项目目录"）；SSH 会话不参与本地 cwd 解析；
+      // info 参考项目根以绝对路径直通（终端持有 OS 级全盘权限）
       const rawCwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
       const isSshShell = payload.shell === 'ssh.exe' || payload.shell === 'ssh';
       if (!isSshShell) {
-        const { readIdeWorkspaceRoot } = await import('./workspaceRpc');
-        const wsRoot = readIdeWorkspaceRoot();
-        if (rawCwd) {
-          payload.cwd = path.isAbsolute(rawCwd) ? rawCwd : wsRoot ? path.join(wsRoot, rawCwd) : rawCwd;
-        } else if (wsRoot) {
-          payload.cwd = wsRoot;
+        const { resolveTerminalCwd } = await import('./workspaceSnapshot');
+        const resolved = resolveTerminalCwd(rawCwd);
+        if (resolved) {
+          payload.cwd = resolved;
         }
       }
       const session = sessionService.createTerminalSession(

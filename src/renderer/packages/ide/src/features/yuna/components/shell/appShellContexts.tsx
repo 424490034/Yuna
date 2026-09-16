@@ -57,7 +57,12 @@ export type AppShellGitValue = ReturnType<typeof useGitIntegration>;
 /** 回调与 setter：引用在 fullStatus 前后保持稳定，仅订阅此层的组件不会在 Git 大对象更新时重渲 */
 export type AppShellGitActionsValue = Pick<
 	AppShellGitValue,
-	'refreshGit' | 'onGitBranchListFresh' | 'setGitActionError' | 'setGitBranchPickerOpen'
+	| 'refreshGit'
+	| 'onGitBranchListFresh'
+	| 'setGitActionError'
+	| 'setGitBranchPickerOpen'
+	| 'refreshReferenceStatus'
+	| 'clearReferenceStatus'
 >;
 
 /** 分支/列表/可用性等中等体积状态 */
@@ -77,7 +82,12 @@ export type AppShellGitMetaValue = Pick<
 /** 工作区路径状态与 diff 预览等大对象 */
 export type AppShellGitFilesValue = Pick<
 	AppShellGitValue,
-	'gitPathStatus' | 'gitChangedPaths' | 'diffPreviews' | 'diffTotals' | 'loadGitDiffPreviews'
+	| 'gitPathStatus'
+	| 'gitChangedPaths'
+	| 'diffPreviews'
+	| 'diffTotals'
+	| 'loadGitDiffPreviews'
+	| 'referencePathStatus'
 >;
 
 export type AppShellSettingsValue = Pick<
@@ -276,6 +286,9 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		refreshGit,
 		loadGitDiffPreviews,
 		onGitBranchListFresh,
+		referencePathStatus,
+		refreshReferenceStatus,
+		clearReferenceStatus,
 	} = useGitIntegration(shell, workspace);
 
 	const gitActionsValue = useMemo(
@@ -284,8 +297,10 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			onGitBranchListFresh,
 			setGitActionError,
 			setGitBranchPickerOpen,
+			refreshReferenceStatus,
+			clearReferenceStatus,
 		}),
-		[refreshGit, onGitBranchListFresh, setGitActionError, setGitBranchPickerOpen]
+		[refreshGit, onGitBranchListFresh, setGitActionError, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus]
 	);
 
 	const gitMetaValue = useMemo(
@@ -320,8 +335,9 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			diffPreviews,
 			diffTotals,
 			loadGitDiffPreviews,
+			referencePathStatus,
 		}),
-		[gitPathStatus, gitChangedPaths, diffPreviews, diffTotals, loadGitDiffPreviews]
+		[gitPathStatus, gitChangedPaths, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus]
 	);
 
 	return (

@@ -3,7 +3,11 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
-import { readIdeWorkspaceRoot } from './workspaceRpc';
+import {
+  readIdeWorkspaceRoot,
+  readWorkspaceSnapshotV2,
+  buildCurrentFolders,
+} from './workspaceSnapshot';
 import {
   assertSafeBranchSegment,
   countDiffLineStats,
@@ -95,10 +99,10 @@ interface GitDiffPreview {
   deletions: number;
 }
 
-/** 探测结果：成功返回仓库根，失败返回归类后文案 */
+/** 探测结果：成功返回仓库根，失败返回归类后文案与原始失败文本 */
 type GitProbeResult =
   | { ok: true; topLevel: string }
-  | { ok: false; message: string };
+  | { ok: false; message: string; detail?: string };
 
 /** 仓库探测缓存（含失败结果，避免 git 未安装时每次面板刷新都重试 spawn） */
 const gitProbeCache = new Map<
@@ -125,7 +129,12 @@ async function probeGitContext(root: string): Promise<GitProbeResult> {
     const errorText = probe.ok
       ? new Error('git rev-parse --show-toplevel produced no output')
       : new Error(probe.stderr);
-    result = { ok: false, message: normalizeGitFailureMessage(errorText) };
+    result = {
+      ok: false,
+      message: normalizeGitFailureMessage(errorText),
+      // info 原始失败文本（截断），供上层诊断与精细化提示；成功时无此字段
+      detail: errorText.message.slice(0, 300),
+    };
   }
   gitProbeCache.set(key, { expiresAt: now + PROBE_CACHE_TTL_MS, result });
   return result;
@@ -215,6 +224,42 @@ const noRootResp = (): IdeGitRpcResp => ({
   error: 'no-workspace',
 });
 
+/** 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用） */
+async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
+  const ctx = await probeGitContext(root);
+  if (!ctx.ok) {
+    return probeFailedResp(ctx);
+  }
+  const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const status = await runGit(ctx.topLevel, ['status', '--porcelain=v1']);
+  const changedPaths: string[] = [];
+  const pathStatus: Record<string, { xy: string; label: string }> = {};
+  const lines: string[] = [];
+  if (status.ok) {
+    for (const line of status.stdout.split('\n')) {
+      if (line.length < 4) continue;
+      const xy = line.slice(0, 2);
+      const repoRel = parsePorcelainPath(line.slice(3));
+      if (!repoRel) continue;
+      const wsRel = repoRelToWsRel(repoRel, root, ctx.topLevel);
+      if (!wsRel) continue;
+      changedPaths.push(wsRel);
+      pathStatus[wsRel] = {
+        xy,
+        label: statusLabelFromXy(xy),
+      };
+      lines.push(`${xy} ${wsRel}`);
+    }
+  }
+  return {
+    ok: true,
+    branch: branch.ok ? branch.stdout.trim() : '',
+    lines,
+    pathStatus,
+    changedPaths,
+  };
+}
+
 /** /ide/git/rpc 入口：IDE 工作区 Git 状态、diff 预览与分支/提交/推送操作 */
 export default async function (props: Props): Promise<IdeGitRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -228,39 +273,25 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
   switch (action) {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
-    case 'git:status': {
-      const ctx = await probeGitContext(root);
+    case 'git:status':
+      return collectGitStatus(root);
+
+    // info 参考项目只读状态探测（文件树徽标数据源；无任何写操作/分支操作入口）
+    case 'git:statusForRoot': {
+      const rootKey = asString(argAt(args, 0)).trim() || 'main';
+      const folders = buildCurrentFolders(readWorkspaceSnapshotV2());
+      const folder = folders.find((f) => f.rootKey === rootKey);
+      if (!folder) {
+        return { ok: false, error: 'unknown-root' };
+      }
+      const ctx = await probeGitContext(folder.absPath);
       if (!ctx.ok) {
-        return probeFailedResp(ctx);
+        // info 非 git 仓库对徽标是正常态而非错误：ok:true + isRepo:false 供渲染层降级；
+        // reason 透传失败归类（missing/not_repo/unknown），detail 携带原始 stderr 便于诊断
+        return { ok: true, isRepo: false, reason: ctx.message, detail: ctx.detail };
       }
-      const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-      const status = await runGit(ctx.topLevel, ['status', '--porcelain=v1']);
-      const changedPaths: string[] = [];
-      const pathStatus: Record<string, { xy: string; label: string }> = {};
-      const lines: string[] = [];
-      if (status.ok) {
-        for (const line of status.stdout.split('\n')) {
-          if (line.length < 4) continue;
-          const xy = line.slice(0, 2);
-          const repoRel = parsePorcelainPath(line.slice(3));
-          if (!repoRel) continue;
-          const wsRel = repoRelToWsRel(repoRel, root, ctx.topLevel);
-          if (!wsRel) continue;
-          changedPaths.push(wsRel);
-          pathStatus[wsRel] = {
-            xy,
-            label: statusLabelFromXy(xy),
-          };
-          lines.push(`${xy} ${wsRel}`);
-        }
-      }
-      return {
-        ok: true,
-        branch: branch.ok ? branch.stdout.trim() : '',
-        lines,
-        pathStatus,
-        changedPaths,
-      };
+      const status = await collectGitStatus(folder.absPath);
+      return { ...status, isRepo: true };
     }
 
     // info 本地分支列表 + 当前分支（按最近提交排序，与原版对齐）

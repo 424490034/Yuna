@@ -7,6 +7,10 @@ export type EditorTab = {
 	id: string;
 	filePath: string;
 	dirty: boolean;
+	/** 所属 folder 键；缺省为主项目（旧 tab 无该字段，保持兼容） */
+	rootKey?: string;
+	/** 参考项目 tab 的消歧展示名（`项目名 • 相对路径`），主项目 tab 不设置 */
+	displayName?: string;
 	/** 未保存内容缓冲，切页恢复用（保存成功或还原后清空） */
 	draft?: string;
 	/** 编辑器内容加载失败标记（大文件/二进制等占位提示禁止落盘） */
@@ -31,6 +35,8 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 		<div className="ref-tab-bar" role="tablist">
 			{tabs.map((tab) => {
 				const basename = tab.filePath.split(/[\\/]/).pop() ?? tab.filePath;
+				// info 参考项目 tab 显示消歧名（项目名 • 相对路径），主项目 tab 保持纯文件名
+				const label = tab.displayName ?? basename;
 				const isActive = tab.id === activeTabId;
 				return (
 					<div
@@ -68,7 +74,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 							<span className="ref-tab-icon">
 								<FileTypeIcon fileName={basename} isDirectory={false} />
 							</span>
-							<span className="ref-tab-label">{basename}</span>
+							<span className="ref-tab-label">{label}</span>
 							{tab.dirty ? <span className="ref-tab-dot" aria-label="unsaved" /> : null}
 						</div>
 						<button

@@ -87,15 +87,16 @@ describe('spawnDetached Windows shell 模式', () => {
   });
 
   it('spawn 事件触发时解析 true 并 unref 分离进程', async () => {
-    let created: (EventEmitter & { unref: jest.Mock }) | null = null;
+    // info 用对象容器持有子进程（闭包内赋值不参与 TS 控制流收窄，避免 null→never 误报）
+    const created: { child: (EventEmitter & { unref: jest.Mock }) | null } = { child: null };
     spawnMock.mockImplementation(() => {
       const c = makeFakeChild();
-      created = c;
+      created.child = c;
       queueMicrotask(() => c.emit('spawn'));
       return c;
     });
     await expect(spawnDetached('code', ['-n', 'D:\\ws'], 'D:\\ws')).resolves.toBe(true);
-    expect(created?.unref).toHaveBeenCalled();
+    expect(created.child?.unref).toHaveBeenCalled();
   });
 
   it('spawn 失败（error 事件）时解析 false 而非静默假成功', async () => {

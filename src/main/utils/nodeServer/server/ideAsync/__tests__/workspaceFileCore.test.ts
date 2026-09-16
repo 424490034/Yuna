@@ -1,0 +1,94 @@
+/**
+ * workspaceFileCore 测试 — .yuna-workspace 文件序列化/解析纯函数。
+ *
+ * 覆盖：untitled 序列化（绝对路径）、保存时绝对→相对改写（基准=文件所在目录，主项目写 "."）、
+ * 解析（相对基准还原绝对路径）、损坏 JSON/空 folders 容错。
+ */
+
+import {
+  parseWorkspaceFileContent,
+  serializeUntitledFolders,
+  serializeWorkspaceFoldersForSave,
+} from '../workspaceFileCore';
+
+describe('workspaceFileCore 序列化', () => {
+  it('untitled 序列化：folders 绝对路径，主项目在前', () => {
+    const json = serializeUntitledFolders(['D:\\work\\main', 'D:\\code\\vscode-main']);
+    const parsed = JSON.parse(json) as { folders: Array<{ path: string }> };
+    expect(parsed.folders).toEqual([
+      { path: 'D:\\work\\main' },
+      { path: 'D:\\code\\vscode-main' },
+    ]);
+  });
+
+  it('保存序列化：主项目写 "."，参考项目写相对文件所在目录的路径', () => {
+    const json = serializeWorkspaceFoldersForSave({
+      mainRoot: 'D:\\work\\main',
+      refPaths: ['D:\\work\\vscode-main', 'D:\\other\\lib'],
+      targetDir: 'D:\\work',
+    });
+    const parsed = JSON.parse(json) as { folders: Array<{ path: string }> };
+    expect(parsed.folders).toEqual([
+      { path: '.', name: 'main' },
+      { path: 'vscode-main', name: 'vscode-main' },
+      { path: '../other/lib', name: 'lib' },
+    ]);
+  });
+
+  it('保存序列化：同盘符外目录用相对路径；跨盘符回退绝对路径', () => {
+    const sameDrive = JSON.parse(
+      serializeWorkspaceFoldersForSave({
+        mainRoot: 'D:\\work\\main',
+        refPaths: ['D:\\lib\\shared'],
+        targetDir: 'D:\\work',
+      }),
+    ) as { folders: Array<{ path: string }> };
+    expect(sameDrive.folders[1].path).toBe('../lib/shared');
+
+    const crossDrive = JSON.parse(
+      serializeWorkspaceFoldersForSave({
+        mainRoot: 'D:\\work\\main',
+        refPaths: ['E:\\other\\proj'],
+        targetDir: 'D:\\work',
+      }),
+    ) as { folders: Array<{ path: string }> };
+    expect(crossDrive.folders[1].path).toBe('E:\\other\\proj');
+  });
+});
+
+describe('workspaceFileCore 解析', () => {
+  it('相对路径按文件所在目录解析还原绝对路径；主项目取 folders[0]', () => {
+    const content = JSON.stringify({
+      folders: [{ path: '.', name: 'main' }, { path: '../other/lib' }],
+    });
+    const r = parseWorkspaceFileContent(content, 'D:\\work\\main.yuna-workspace');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.mainRoot).toBe('D:\\work');
+      expect(r.refPaths).toEqual(['D:\\other\\lib']);
+    }
+  });
+
+  it('绝对路径条目原样保留', () => {
+    const content = JSON.stringify({
+      folders: [{ path: 'D:\\work\\main' }, { path: 'E:\\other\\proj' }],
+    });
+    const r = parseWorkspaceFileContent(content, 'C:\\any\\ws.yuna-workspace');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.mainRoot).toBe('D:\\work\\main');
+      expect(r.refPaths).toEqual(['E:\\other\\proj']);
+    }
+  });
+
+  it('损坏 JSON / 非数组 folders / 空 folders 均拒绝', () => {
+    expect(parseWorkspaceFileContent('{broken', 'D:\\a.yuna-workspace').ok).toBe(false);
+    expect(parseWorkspaceFileContent('{"folders":{}}', 'D:\\a.yuna-workspace').ok).toBe(false);
+    expect(parseWorkspaceFileContent('{"folders":[]}', 'D:\\a.yuna-workspace').ok).toBe(false);
+  });
+
+  it('folders 条目缺 path 拒绝（防脏文件静默丢项目）', () => {
+    const content = JSON.stringify({ folders: [{ name: 'no-path' }] });
+    expect(parseWorkspaceFileContent(content, 'D:\\a.yuna-workspace').ok).toBe(false);
+  });
+});

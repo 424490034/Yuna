@@ -109,6 +109,21 @@ export function SettingsAgentBehaviorPanel({ value, onChange }: Props) {
 				</div>
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.referencesEditableTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.referencesEditableDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.referencesEditable === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.referencesEditable === true}
+						onClick={() => patch({ referencesEditable: v.referencesEditable !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundForkTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundForkDesc')}</p>
 					</div>

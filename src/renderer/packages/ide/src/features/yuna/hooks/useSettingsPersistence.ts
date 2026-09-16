@@ -211,6 +211,7 @@ export function useSettingsPersistence(
 				confirmShellCommands: agentCustomization.confirmShellCommands,
 				skipSafeShellCommandsConfirm: agentCustomization.skipSafeShellCommandsConfirm,
 				confirmWritesBeforeExecute: agentCustomization.confirmWritesBeforeExecute,
+				referencesEditable: agentCustomization.referencesEditable,
 				maxConsecutiveMistakes: agentCustomization.maxConsecutiveMistakes,
 				mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
 				backgroundForkAgent: agentCustomization.backgroundForkAgent,

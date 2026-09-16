@@ -133,6 +133,8 @@ type Props = {
 	indentStep?: number;
 	/** 右键菜单；未传则不显示上下文菜单 */
 	explorerActions?: WorkspaceExplorerActions | null;
+	/** 所属 folder 键；缺省主项目，参考项目实例携带其 rootKey（fs:listDir 按 rootKey 解析） */
+	rootKey?: string;
 };
 
 function CtxMenuDivider() {
@@ -149,6 +151,7 @@ export function WorkspaceExplorer({
 	indentBase = 10,
 	indentStep = 14,
 	explorerActions: actions,
+	rootKey,
 }: Props) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['']));
@@ -177,7 +180,11 @@ export function WorkspaceExplorer({
 		async (rel: string) => {
 			setLoading((s) => new Set(s).add(rel));
 			try {
-				const r = (await shell.invoke('fs:listDir', rel)) as
+				const r = (await shell.invoke(
+					'fs:listDir',
+					rel,
+					rootKey ? { rootKey } : undefined
+				)) as
 					| { ok: true; entries: DirEntry[]; truncated?: boolean; total?: number }
 					| { ok: false; error?: string };
 				if (r.ok) {
@@ -197,7 +204,7 @@ export function WorkspaceExplorer({
 				});
 			}
 		},
-		[shell]
+		[shell, rootKey]
 	);
 
 	useEffect(() => {

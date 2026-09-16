@@ -39,10 +39,43 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [gitActionError, setGitActionError] = useState<string | null>(null);
 	const [treeEpoch, setTreeEpoch] = useState(0);
 	const [gitBranchPickerOpen, setGitBranchPickerOpen] = useState(false);
+	/** 参考项目只读 git 徽标：rootKey → 该根的 pathStatus（仅驱动树徽标，无任何 git 操作入口） */
+	const [referencePathStatus, setReferencePathStatus] = useState<Record<string, GitPathStatusMap>>({});
 	const diffLoadRunIdRef = useRef(0);
 	const previewLoadActiveCountRef = useRef(0);
 	const previewPathsInFlightRef = useRef<Set<string>>(new Set());
 	const previewPathsLoadedRef = useRef<Set<string>>(new Set());
+
+	/** 拉取单个参考项目根的只读状态（非 git 目录优雅降级为空徽标） */
+	const refreshReferenceStatus = useCallback(
+		async (rootKey: string) => {
+			if (!shell) {
+				return;
+			}
+			const r = (await shell.invoke('git:statusForRoot', rootKey)) as {
+				ok?: boolean;
+				isRepo?: boolean;
+				pathStatus?: GitPathStatusMap;
+			};
+			setReferencePathStatus((prev) => ({
+				...prev,
+				[rootKey]: r?.ok && r.isRepo ? (r.pathStatus ?? {}) : {},
+			}));
+		},
+		[shell]
+	);
+
+	/** 移除参考项目后清理其徽标状态 */
+	const clearReferenceStatus = useCallback((rootKey: string) => {
+		setReferencePathStatus((prev) => {
+			if (!(rootKey in prev)) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[rootKey];
+			return next;
+		});
+	}, []);
 
 	const refreshGit = useCallback(async () => {
 		if (!shell) {
@@ -227,5 +260,9 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		refreshGit,
 		loadGitDiffPreviews,
 		onGitBranchListFresh,
+		/** 参考项目只读 git 徽标（rootKey → pathStatus）与其刷新/清理 */
+		referencePathStatus,
+		refreshReferenceStatus,
+		clearReferenceStatus,
 	};
 }

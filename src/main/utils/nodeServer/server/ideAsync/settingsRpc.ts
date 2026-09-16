@@ -1,4 +1,7 @@
 import Store from 'electron-store';
+import fs from 'node:fs';
+import path from 'node:path';
+import { app } from 'electron';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
@@ -24,6 +27,46 @@ type Props = LogicFuncProps<IdeSettingsRpcReq, IdeSettingsRpcResp>;
 export const settingsStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-settings',
 });
+
+/**
+ * 从磁盘直读设置快照（绕过 electron-store 实例内存缓存）。
+ *
+ * 背景：主进程产物按 chunk 切分后，settingsStore 可能被打包进多个 chunk 形成
+ * 独立实例（各有内存缓存），写入方与读取方跨 chunk 时互不可见。
+ * 读取顺序：store.path 落盘文件 → userData 目录约定路径 → 内存实例兜底。
+ * 磁盘不可读时回退内存实例值，保证功能永不劣化。
+ */
+export function readIdeSettingsFromDisk(): Record<string, unknown> | undefined {
+  // info 候选落盘路径：优先实例自身 path，缺失时按 electron-store 约定拼 userData 路径
+  const candidates: string[] = [];
+  const storePath = (settingsStore as unknown as { path?: string }).path;
+  if (typeof storePath === 'string' && storePath) {
+    candidates.push(storePath);
+  }
+  try {
+    candidates.push(path.join(app.getPath('userData'), 'ide-yuna-settings.json'));
+  } catch {
+    // info app 未就绪（如 jest 环境）时忽略该候选
+  }
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+      const stored = parsed?.[StoreStorageKey.IdeYunaSettingsStore];
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        return stored as Record<string, unknown>;
+      }
+    } catch {
+      // info 单个候选解析失败继续尝试下一个，最终回退内存实例
+    }
+  }
+  // info 兜底：内存实例（跨 chunk 隔离问题不存在时与磁盘等价）
+  return settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+}
 
 /**
  * 二级合并写入：

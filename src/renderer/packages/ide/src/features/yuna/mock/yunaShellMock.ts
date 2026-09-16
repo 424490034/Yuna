@@ -269,7 +269,7 @@ const invokeIdeChatRpc = async (
   });
 };
 
-/** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写） */
+/** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写/多根工作区） */
 const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:get',
   'workspace:pickFolder',
@@ -279,6 +279,13 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:removeRecent',
   'workspace:listFiles',
   'workspace:searchFiles',
+  // info 多根工作区：参考项目管理与组合工作区生命周期
+  'workspace:addReference',
+  'workspace:removeReference',
+  'workspace:createUntitled',
+  'workspace:saveUntitled',
+  'workspace:discardUntitled',
+  'workspace:openWorkspaceFile',
   'workspaceFileIndex:status',
   'workspace:pickComposerImages',
   'workspace:listDiskSkills',
@@ -324,9 +331,10 @@ const invokeIdeWorkspaceRpc = async (
   });
 };
 
-/** 平台环境下走真实 Git RPC 的通道集合（状态/diff/分支/提交/推送） */
+/** 平台环境下走真实 Git RPC 的通道集合（状态/diff/分支/提交/推送/参考根只读探测） */
 const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:status',
+  'git:statusForRoot',
   'git:listBranches',
   'git:diffPreviews',
   'git:diffPreview',

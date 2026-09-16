@@ -7,6 +7,11 @@ jest.mock('../../../../aiRuntime/ide/terminal/terminalSessionService', () => ({
   respondToTerminalSessionAuthPrompt: jest.fn(),
   getTerminalBuffer: jest.fn(),
   getTerminalSession: jest.fn(),
+  createTerminalSession: jest.fn(),
+  listTerminalSessions: jest.fn(() => []),
+  writeTerminalSession: jest.fn(() => false),
+  resizeTerminalSession: jest.fn(() => false),
+  killTerminalSession: jest.fn(() => false),
 }));
 
 // info 隔离其余延迟加载依赖：避免拉入 electron / ssh2 / 窗口工厂等运行时
@@ -22,7 +27,10 @@ import {
   respondToTerminalSessionAuthPrompt,
   getTerminalBuffer,
   getTerminalSession,
+  createTerminalSession,
 } from '../../../../aiRuntime/ide/terminal/terminalSessionService';
+import { workspaceStore } from '../workspaceSnapshot';
+import { StoreStorageKey } from '../../../../../consts';
 
 /** 认证提示写入 mock（按具体函数类型收窄，规避宽泛 Mock 类型） */
 const mockRespondToPrompt = respondToTerminalSessionAuthPrompt as jest.MockedFunction<
@@ -110,5 +118,54 @@ describe('terminalRpc 终端三动作', () => {
     mockGetSession.mockReturnValue(null);
     const resp = await terminalRpcHandler(makeProps(makeBody('sessionInfo', ['ghost'])));
     expect(resp).toEqual({ ok: true, session: null });
+  });
+});
+
+/** sessionCreate cwd 语义（含参考项目根绝对路径直通；PTY 创建由 service 层自身覆盖） */
+describe('terminalRpc sessionCreate cwd 解析', () => {
+  const MAIN_ROOT = 'D:\\work\\main-project';
+
+  beforeEach(() => {
+    (createTerminalSession as jest.Mock).mockReset();
+    (createTerminalSession as jest.Mock).mockReturnValue({ id: 't1', title: '终端 1' });
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: MAIN_ROOT,
+      recents: [MAIN_ROOT],
+      refsByProject: {},
+      untitledConfigPath: null,
+    });
+  });
+
+  afterEach(() => {
+    workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+  });
+
+  it('参考项目根绝对路径 cwd 直通（不拼接主根）', async () => {
+    const refCwd = 'D:\\code\\vscode-main\\src';
+    await terminalRpcHandler(makeProps(makeBody('sessionCreate', [{ cwd: refCwd }])));
+    expect(createTerminalSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: refCwd }));
+  });
+
+  it('相对 cwd 拼接主项目根（现有语义保护）', async () => {
+    await terminalRpcHandler(makeProps(makeBody('sessionCreate', [{ cwd: 'src' }])));
+    expect(createTerminalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: `${MAIN_ROOT}\\src` }),
+    );
+  });
+
+  it('空 cwd 缺省主项目根', async () => {
+    await terminalRpcHandler(makeProps(makeBody('sessionCreate', [{}])));
+    expect(createTerminalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: MAIN_ROOT }),
+    );
+  });
+
+  it('SSH 会话不做本地 cwd 解析', async () => {
+    await terminalRpcHandler(
+      makeProps(makeBody('sessionCreate', [{ shell: 'ssh.exe', cwd: 'relative/x' }])),
+    );
+    expect(createTerminalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: 'relative/x' }),
+    );
   });
 });

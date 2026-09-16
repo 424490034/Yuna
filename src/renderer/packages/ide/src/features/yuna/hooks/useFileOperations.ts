@@ -1,9 +1,15 @@
-import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
 import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
 import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
 import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
+import {
+	displayNameFor,
+	fileIdFor,
+	MAIN_ROOT_KEY,
+	type YunaFolder,
+} from '../utils/workspaceFolders';
 import type { TFunction } from '../i18n';
 import {
 	type EditorInlineDiffState,
@@ -34,6 +40,8 @@ export type UseFileOperationsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	t: TFunction;
 	workspace: string | null;
+	/** 多根 folder 列表（参考项目 tab 消歧与 rootKey 解析用） */
+	folders: YunaFolder[];
 	layoutMode: ShellLayoutMode;
 	setLayoutMode: (mode: ShellLayoutMode) => void;
 	currentId: string | null;
@@ -72,6 +80,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		shell,
 		t,
 		workspace,
+		folders,
 		layoutMode,
 		setLayoutMode,
 		currentId,
@@ -127,10 +136,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[setEditorInlineDiffByPath]
 	);
 
-	/** 同步 tab 加载失败标记：加载失败的占位内容禁止经「保存并关闭」落盘 */
+	// 同步 tab 加载失败标记：加载失败的占位内容禁止经「保存并关闭」落盘（rootKey 缺省视为主项目）
 	const markTabLoadError = useCallback(
-		(relPath: string, hasError: boolean) => {
-			const tid = tabIdFromPath(relPath);
+		(relPath: string, hasError: boolean, rootKey?: string) => {
+			const tid = fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
 			setOpenTabs((prev) => {
 				if (!prev.some((tab) => tab.id === tid)) {
 					return prev;
@@ -248,20 +257,29 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[currentId, gitChangedPaths, gitStatusOk, shell]
 	);
 
+	// 激活 tab 的 folder 键：主项目 tab 无 rootKey 字段（旧数据兼容），参考项目 tab 携带
+	const activeRootKey = useMemo(
+		() => openTabs.find((tab) => tab.id === activeTabId)?.rootKey ?? MAIN_ROOT_KEY,
+		[openTabs, activeTabId]
+	);
+
 	const loadFileIntoEditor = useCallback(
 		async (
 			relPath: string,
 			revealLine?: number,
 			revealEndLine?: number,
-			options?: AgentConversationFileOpenOptions
+			options?: AgentConversationFileOpenOptions & { rootKey?: string }
 		) => {
 			if (!shell) {
 				return;
 			}
 			const requestId = ++editorLoadRequestRef.current;
 			const normalizedRel = normalizeWorkspaceRelPath(relPath);
+			const rootKey = options?.rootKey ?? MAIN_ROOT_KEY;
+			// info inline diff 键：主项目保持纯 rel（agent diff 链路兼容），参考项目按 fileId 隔离
+			const diffKey = rootKey === MAIN_ROOT_KEY ? normalizedRel : fileIdFor(rootKey, normalizedRel);
 			try {
-				const r = (await shell.invoke('fs:readFile', normalizedRel)) as {
+				const r = (await shell.invoke('fs:readFile', normalizedRel, { rootKey })) as {
 					ok: boolean;
 					content?: string;
 					error?: string;
@@ -272,37 +290,34 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (r.ok && r.content !== undefined) {
 					// info 加载成功清除失败标记，恢复保存链路
 					editorLoadErrorRef.current = false;
-					markTabLoadError(normalizedRel, false);
+					markTabLoadError(normalizedRel, false, rootKey);
 					setEditorValue(r.content);
-					const inlineDiff = await resolveEditorInlineDiff(
-						normalizedRel,
-						r.content,
-						revealLine,
-						revealEndLine,
-						options
-					);
+					const inlineDiff =
+						rootKey === MAIN_ROOT_KEY
+							? await resolveEditorInlineDiff(normalizedRel, r.content, revealLine, revealEndLine, options)
+							: null;
 					if (requestId !== editorLoadRequestRef.current) {
 						return;
 					}
-					setEditorInlineDiffState(normalizedRel, inlineDiff);
+					setEditorInlineDiffState(diffKey, inlineDiff);
 				} else if (r.ok === false && r.error === 'file-too-large') {
 					// info 文件超过 2MB 上限：编辑器显示不可打开提示而非空白，同时阻断保存链路
 					editorLoadErrorRef.current = true;
-					markTabLoadError(normalizedRel, true);
+					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue(t('editor.fileTooLarge'));
-					setEditorInlineDiffState(normalizedRel, null);
+					setEditorInlineDiffState(diffKey, null);
 				} else if (r.ok === false && r.error === 'binary-file') {
 					// info 二进制文件：编辑器显示不支持查看提示而非乱码，同时阻断保存链路
 					editorLoadErrorRef.current = true;
-					markTabLoadError(normalizedRel, true);
+					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue(t('editor.binaryFile'));
-					setEditorInlineDiffState(normalizedRel, null);
+					setEditorInlineDiffState(diffKey, null);
 				} else {
 					// info 读取失败：阻断保存链路，防止残留内容覆盖真实文件
 					editorLoadErrorRef.current = true;
-					markTabLoadError(normalizedRel, true);
+					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue('');
-					setEditorInlineDiffState(normalizedRel, null);
+					setEditorInlineDiffState(diffKey, null);
 				}
 			} catch (err) {
 				if (requestId !== editorLoadRequestRef.current) {
@@ -310,9 +325,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				}
 				// info 读取异常同样阻断保存链路，防止失败提示文案落盘
 				editorLoadErrorRef.current = true;
-				markTabLoadError(normalizedRel, true);
+				markTabLoadError(normalizedRel, true, rootKey);
 				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
-				setEditorInlineDiffState(normalizedRel, null);
+				setEditorInlineDiffState(diffKey, null);
 			}
 		},
 		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue, markTabLoadError]
@@ -322,8 +337,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !filePath.trim()) {
 			return;
 		}
+		const rootKey = activeRootKey;
+		// info inline diff 键与 loadFileIntoEditor 保持一致（主项目纯 rel / 参考项目 fileId）
+		const diffKey = rootKey === MAIN_ROOT_KEY ? filePath.trim() : fileIdFor(rootKey, filePath.trim());
 		try {
-			const r = (await shell.invoke('fs:readFile', filePath.trim())) as {
+			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey })) as {
 				ok: boolean;
 				content?: string;
 				error?: string;
@@ -331,31 +349,32 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (r.ok && r.content !== undefined) {
 				// info 加载成功清除失败标记，恢复保存链路
 				editorLoadErrorRef.current = false;
-				markTabLoadError(filePath.trim(), false);
+				markTabLoadError(filePath.trim(), false, rootKey);
 				setEditorValue(r.content);
-				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), r.content);
-				setEditorInlineDiffState(filePath.trim(), inlineDiff);
+				const inlineDiff =
+					rootKey === MAIN_ROOT_KEY ? await resolveEditorInlineDiff(filePath.trim(), r.content) : null;
+				setEditorInlineDiffState(diffKey, inlineDiff);
 			} else if (r.ok === false && r.error === 'file-too-large') {
 				// info 文件超过 2MB 上限：编辑器显示不可打开提示，同时阻断保存链路
 				editorLoadErrorRef.current = true;
-				markTabLoadError(filePath.trim(), true);
+				markTabLoadError(filePath.trim(), true, rootKey);
 				setEditorValue(t('editor.fileTooLarge'));
-				setEditorInlineDiffState(filePath.trim(), null);
+				setEditorInlineDiffState(diffKey, null);
 			} else if (r.ok === false && r.error === 'binary-file') {
 				// info 二进制文件：编辑器显示不支持查看提示，同时阻断保存链路
 				editorLoadErrorRef.current = true;
-				markTabLoadError(filePath.trim(), true);
+				markTabLoadError(filePath.trim(), true, rootKey);
 				setEditorValue(t('editor.binaryFile'));
-				setEditorInlineDiffState(filePath.trim(), null);
+				setEditorInlineDiffState(diffKey, null);
 			}
 		} catch (e) {
 			// info 读取异常同样阻断保存链路，防止失败提示文案落盘
 			editorLoadErrorRef.current = true;
-			markTabLoadError(filePath.trim(), true);
+			markTabLoadError(filePath.trim(), true, rootKey);
 			setEditorValue(t('app.readFileFailed', { detail: String(e) }));
-			setEditorInlineDiffState(filePath.trim(), null);
+			setEditorInlineDiffState(diffKey, null);
 		}
-	}, [shell, filePath, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
+	}, [shell, filePath, activeRootKey, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
 
 	const onSaveFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
@@ -372,7 +391,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgressRef.current = true;
 		setSaveInProgress(true);
 		try {
-			const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue)) as {
+			const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue, '', {
+				rootKey: activeRootKey,
+			})) as {
 				ok?: boolean;
 				error?: string;
 			};
@@ -384,14 +405,19 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			}
 			// info 写盘成功：清 dirty 与 draft（内容已落盘，切页无需再恢复缓冲）
 			setOpenTabs((prev) =>
-				prev.map((tab) => (tab.filePath === filePath.trim() ? { ...tab, dirty: false, draft: undefined } : tab))
+				prev.map((tab) => (tab.id === activeTabId ? { ...tab, dirty: false, draft: undefined } : tab))
 			);
 			setSaveToastKey((k) => k + 1);
 			setSaveToastVisible(true);
 			setTimeout(() => setSaveToastVisible(false), 1900);
-			await refreshGit();
-			const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
-			setEditorInlineDiffState(filePath.trim(), inlineDiff);
+			// info 参考项目文件不参与 git 与 agent diff，主项目保持原刷新语义
+			if (activeRootKey === MAIN_ROOT_KEY) {
+				await refreshGit();
+				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
+				setEditorInlineDiffState(filePath.trim(), inlineDiff);
+			} else {
+				setEditorInlineDiffState(fileIdFor(activeRootKey, filePath.trim()), null);
+			}
 		} finally {
 			saveInProgressRef.current = false;
 			setSaveInProgress(false);
@@ -400,6 +426,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		shell,
 		filePath,
 		editorValue,
+		activeTabId,
+		activeRootKey,
 		setOpenTabs,
 		setSaveToastKey,
 		setSaveToastVisible,
@@ -413,11 +441,18 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			rel: string,
 			revealLine?: number,
 			revealEndLine?: number,
-			opts?: { background?: boolean } & AgentConversationFileOpenOptions
+			opts?: { background?: boolean; rootKey?: string } & AgentConversationFileOpenOptions
 		) => {
 			if (!shell) return;
-			const tid = tabIdFromPath(rel);
+			// info tab 身份双轨制：主项目 tab:<rel>（旧格式兼容），参考项目 tab:ref:<rootKey>:<rel>
+			const rootKey = opts?.rootKey;
+			const tid = fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
 			const background = opts?.background === true;
+			// info 参考项目 tab 预计算消歧展示名（项目名 • 相对路径）
+			const displayName =
+				rootKey && rootKey !== MAIN_ROOT_KEY
+					? displayNameFor(folders, rootKey, rel)
+					: undefined;
 			setOpenTabs((prev) => {
 				if (prev.some((t2) => t2.id === tid)) {
 					return prev;
@@ -429,6 +464,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 						id: tid,
 						filePath: rel,
 						dirty: false,
+						...(rootKey && rootKey !== MAIN_ROOT_KEY ? { rootKey } : {}),
+						...(displayName ? { displayName } : {}),
 						...(mdView != null ? { markdownView: mdView } : {}),
 					},
 				];
@@ -459,7 +496,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				pendingEditorHighlightRangeRef.current = null;
 			}
 			try {
-				await loadFileIntoEditor(rel, revealLine, revealEndLine, opts);
+				await loadFileIntoEditor(rel, revealLine, revealEndLine, { ...opts, rootKey });
 			} catch (err) {
 				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
 				setEditorInlineDiffState(rel, null);
@@ -467,6 +504,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		},
 		[
 			layoutMode,
+			folders,
 			loadFileIntoEditor,
 			setEditorInlineDiffState,
 			shell,
@@ -510,7 +548,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					editorLoadErrorRef.current = newActive.loadError === true;
 					setEditorValue(newActive.draft);
 				} else {
-					void loadFileIntoEditor(newActive.filePath);
+					void loadFileIntoEditor(newActive.filePath, undefined, undefined, {
+						rootKey: newActive.rootKey,
+					});
 				}
 			} else {
 				setFilePath('');
@@ -575,7 +615,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		try {
 			// info dirty 必有 draft（onEditorValueChange 同步写入的不变式），直接落盘 draft，防跨文件污染
 			const contentToSave = tab.draft ?? '';
-			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave)) as {
+			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave, '', {
+				rootKey: tab.rootKey,
+			})) as {
 				ok?: boolean;
 				error?: string;
 			};
@@ -629,7 +671,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					// info inline diff 基于磁盘原文与打开时内容派生，draft 属编辑态内容，恢复时保持 diff 现状不重算
 					return;
 				}
-				void loadFileIntoEditor(tab.filePath);
+				void loadFileIntoEditor(tab.filePath, undefined, undefined, { rootKey: tab.rootKey });
 			}
 		},
 		[openTabs, loadFileIntoEditor, setActiveTabId, setFilePath, pendingEditorHighlightRangeRef, setEditorValue]

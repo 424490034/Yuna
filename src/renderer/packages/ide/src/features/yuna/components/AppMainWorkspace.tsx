@@ -48,6 +48,7 @@ import {
 import { AppShellMenubar } from './shell/AppShellMenubar';
 import { AppShellOverlays } from './shell/AppShellOverlays';
 import { CloseDirtyConfirmDialog } from './editor/CloseDirtyConfirmDialog';
+import { UntitledWorkspaceSaveDialog } from './shell/UntitledWorkspaceSaveDialog';
 import type { ShellLeftRailGroupProps, ShellCenterRightGroupProps } from './shell/ShellWorkspaceColumns';
 import { ShellWorkspaceGrid } from './shell/ShellWorkspaceGrid';
 import { ThreadItem } from './shell/ThreadItem';
@@ -482,6 +483,10 @@ function AppMainWorkspaceInner() {
 	const {
 		workspace,
 		setWorkspace,
+		folders,
+		addReferenceFolder,
+		removeReferenceFolder,
+		referenceActionBusy,
 		workspaceFileListRef,
 		ensureWorkspaceFileListLoaded,
 		searchFiles,
@@ -514,9 +519,10 @@ function AppMainWorkspaceInner() {
 		});
 	}, [shell, workspace]);
 
-	const { refreshGit, setGitActionError, setGitBranchPickerOpen } = useAppShellGitActions();
+	const { refreshGit, setGitActionError, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus } =
+		useAppShellGitActions();
 	const { gitStatusOk } = useAppShellGitMeta();
-	const { gitChangedPaths, diffPreviews } = useAppShellGitFiles();
+	const { gitChangedPaths, diffPreviews, referencePathStatus } = useAppShellGitFiles();
 
 	/** Git 大对象经 ref 供长生命周期回调读取，避免 fullStatus 引用抖动连带 chat/composer props 失效 */
 	const agentGitPackRef = useRef({ gitStatusOk, gitChangedPaths, diffPreviews });
@@ -2184,6 +2190,91 @@ function AppMainWorkspaceInner() {
 
 	/** 工作区切换序号（丢弃过期切换的后续处理） */
 	const workspaceSwitchSeqRef = useRef(0);
+
+	// ── untitled 组合工作区生命周期（保存询问）───────────────────────────────
+	/** 主进程 untitled 临时文件路径（非空 = 存在未保存组合） */
+	const [untitledConfigPath, setUntitledConfigPath] = useState<string | null>(null);
+	/** 保存询问弹窗可见 */
+	const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+	/** 保存请求进行中（主按钮 loading） */
+	const [saveDialogBusy, setSaveDialogBusy] = useState(false);
+	/** 确认（保存/丢弃）后待执行的继续动作（如继续切换工作区） */
+	const pendingAfterSaveActionRef = useRef<(() => Promise<void> | void) | null>(null);
+
+	// info 工作区变化后同步 untitled 标记（workspace:get 返回 untitledConfigPath）
+	useEffect(() => {
+		if (!shell || !workspace) {
+			setUntitledConfigPath(null);
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			const r = (await shell.invoke('workspace:get')) as { untitledConfigPath?: string | null };
+			if (!cancelled) {
+				setUntitledConfigPath(r?.untitledConfigPath ?? null);
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, workspace]);
+
+	// info 未保存组合存在时拦截窗口关闭（与 dirty tab 同通道；渲染层 beforeunload → will-prevent-unload）
+	useEffect(() => {
+		if (!untitledConfigPath) {
+			return;
+		}
+		const handler = (e: BeforeUnloadEvent) => {
+			e.preventDefault();
+			e.returnValue = true;
+			setSaveDialogOpen(true);
+		};
+		window.addEventListener('beforeunload', handler);
+		return () => window.removeEventListener('beforeunload', handler);
+	}, [untitledConfigPath]);
+
+	/** 保存确认：生成 .yuna-workspace 后解除组合态并执行挂起的继续动作 */
+	const handleSaveDialogSave = useCallback(async () => {
+		if (!shell || saveDialogBusy) {
+			return;
+		}
+		setSaveDialogBusy(true);
+		try {
+			const r = (await shell.invoke('workspace:saveUntitled')) as { ok?: boolean; configPath?: string };
+			if (r?.ok) {
+				setUntitledConfigPath(null);
+				setSaveDialogOpen(false);
+				const pending = pendingAfterSaveActionRef.current;
+				pendingAfterSaveActionRef.current = null;
+				if (pending) {
+					await pending();
+				}
+			}
+		} finally {
+			setSaveDialogBusy(false);
+		}
+	}, [shell, saveDialogBusy]);
+
+	/** 不保存确认：丢弃组合（删临时文件）并执行挂起的继续动作 */
+	const handleSaveDialogDiscard = useCallback(async () => {
+		if (!shell || saveDialogBusy) {
+			return;
+		}
+		setSaveDialogBusy(true);
+		try {
+			await shell.invoke('workspace:discardUntitled');
+			setUntitledConfigPath(null);
+			setSaveDialogOpen(false);
+			const pending = pendingAfterSaveActionRef.current;
+			pendingAfterSaveActionRef.current = null;
+			if (pending) {
+				await pending();
+			}
+		} finally {
+			setSaveDialogBusy(false);
+		}
+	}, [shell, saveDialogBusy]);
+
 	/** 应用工作区路径：缓存/恢复线程状态并后台补齐消息 */
 	const applyWorkspacePath = useCallback(
 		async (next: string) => {
@@ -2255,12 +2346,12 @@ function AppMainWorkspaceInner() {
 		]
 	);
 
-	/** 按绝对路径打开工作区（无壳时降级打开选择器） */
-	const openWorkspaceByPath = useCallback(
-		async (path: string): Promise<boolean> => {
+	/** 按绝对路径打开工作区（无壳时降级打开选择器；存在未保存组合时先走保存询问） */
+	const openWorkspaceByPathDirect = useCallback(
+		async (path: string): Promise<void> => {
 			if (!shell) {
 				setWorkspacePickerOpen(true);
-				return false;
+				return;
 			}
 			const r = (await shell.invoke('workspace:openPath', path)) as {
 				ok: boolean;
@@ -2274,15 +2365,34 @@ function AppMainWorkspaceInner() {
 					if (import.meta.env.DEV) {
 						debugLog('[perf] openWorkspaceByPath: skip apply (resolved path matches current workspace)');
 					}
-					return true;
+					return;
 				}
 				await applyWorkspacePath(r.path);
-				return true;
+				return;
 			}
 			setWorkspacePickerOpen(true);
-			return false;
 		},
 		[shell, applyWorkspacePath, workspace]
+	);
+
+	const openWorkspaceByPath = useCallback(
+		async (path: string): Promise<boolean> => {
+			if (!shell) {
+				setWorkspacePickerOpen(true);
+				return false;
+			}
+			// info 未保存组合拦截：记录待执行切换，弹窗确认（保存/丢弃）后再继续
+			if (untitledConfigPath && !saveDialogBusy) {
+				pendingAfterSaveActionRef.current = async () => {
+					await openWorkspaceByPathDirect(path);
+				};
+				setSaveDialogOpen(true);
+				return false;
+			}
+			await openWorkspaceByPathDirect(path);
+			return true;
+		},
+		[shell, untitledConfigPath, saveDialogBusy, openWorkspaceByPathDirect]
 	);
 
 	/** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
@@ -2790,6 +2900,7 @@ function AppMainWorkspaceInner() {
 		shell,
 		t,
 		workspace,
+		folders,
 		layoutMode,
 		setLayoutMode,
 		currentId,
@@ -3042,21 +3153,91 @@ function AppMainWorkspaceInner() {
 		]
 	);
 
-	/** 资源管理器/快捷面板打开文件（按布局分流） */
+	/** 资源管理器/快捷面板打开文件（按布局分流；参考项目结果带 `rootKey::rel` 前缀，解析后路由） */
 	const onExplorerOpenFile = useCallback(
 		async (
-			rel: string,
+			rawRel: string,
 			revealLine?: number,
 			revealEndLine?: number,
 			options?: AgentConversationFileOpenOptions
 		) => {
-			if (layoutMode === 'agent') {
-				await openAgentSidebarFilePreview(rel, revealLine, revealEndLine, options);
+			const sepIndex = rawRel.indexOf('::');
+			if (sepIndex > 0) {
+				// info 参考项目文件（搜索聚合结果）：剥离前缀后按 rootKey 打开
+				const rootKey = rawRel.slice(0, sepIndex);
+				const rel = rawRel.slice(sepIndex + 2);
+				await openFileInTab(rel, revealLine, revealEndLine, { ...options, rootKey });
 				return;
 			}
-			await openFileInTab(rel, revealLine, revealEndLine, options);
+			if (layoutMode === 'agent') {
+				await openAgentSidebarFilePreview(rawRel, revealLine, revealEndLine, options);
+				return;
+			}
+			await openFileInTab(rawRel, revealLine, revealEndLine, options);
 		},
 		[layoutMode, openAgentSidebarFilePreview, openFileInTab]
+	);
+
+	/** 打开参考项目内文件（编辑器 tab 携带 rootKey；agent 布局下走侧栏预览主项目语义不适用，直接开 tab） */
+	const onExplorerReferenceOpenFile = useCallback(
+		(rel: string, rootKey: string) => {
+			void openFileInTab(rel, undefined, undefined, { rootKey });
+		},
+		[openFileInTab]
+	);
+
+	/** 添加参考项目错误码 → 提示文案映射 */
+	const mapReferenceError = useCallback(
+		(code?: string): string => {
+			switch (code) {
+				case 'already-referenced':
+					return t('app.referenceErrAlready');
+				case 'nested-with-main':
+				case 'nested-with-reference':
+				case 'same-as-main':
+					return t('app.referenceErrNested');
+				case 'not-a-directory':
+					return t('app.referenceErrNotDir');
+				case 'path-not-found':
+					return t('app.referenceErrNotFound');
+				default:
+					return code ?? t('app.referenceErrUnknown');
+			}
+		},
+		[t]
+	);
+
+	/** 添加参考项目入口（toast 统一反馈；供侧栏拖拽与"+"按钮调用） */
+	const onAddReferenceFolder = useCallback(
+		async (absPath: string): Promise<boolean> => {
+			const r = await addReferenceFolder(absPath);
+			if (r.ok) {
+				const name = absPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? absPath;
+				showTransientToast(true, t('app.referenceAddSuccess', { name }));
+				// info 添加成功后拉取该根的只读 git 徽标
+				const key = absPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+				void refreshReferenceStatus(key);
+				return true;
+			}
+			showTransientToast(false, t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }));
+			return false;
+		},
+		[addReferenceFolder, mapReferenceError, showTransientToast, t, refreshReferenceStatus]
+	);
+
+	/** 移除参考项目入口（toast 统一反馈） */
+	const onRemoveReferenceFolder = useCallback(
+		async (rootKey: string): Promise<boolean> => {
+			const r = await removeReferenceFolder(rootKey);
+			if (r.ok) {
+				showTransientToast(true, t('app.referenceRemoveSuccess'));
+				clearReferenceStatus(rootKey);
+			} else {
+				showTransientToast(false, t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }));
+			}
+			return r.ok;
+		},
+		[removeReferenceFolder, mapReferenceError, showTransientToast, t, clearReferenceStatus]
 	);
 
 	/** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
@@ -4701,6 +4882,13 @@ function AppMainWorkspaceInner() {
 			onExplorerOpenFile,
 			setWorkspacePickerOpen,
 			openSettingsPage,
+			folders,
+			referenceActionBusy,
+			onAddReferenceFolder,
+			onRemoveReferenceFolder,
+			onExplorerReferenceOpenFile,
+			referencePathStatus,
+			onRefreshReferenceStatus: refreshReferenceStatus,
 		}),
 		[
 			shell,
@@ -4725,6 +4913,13 @@ function AppMainWorkspaceInner() {
 			onExplorerOpenFile,
 			setWorkspacePickerOpen,
 			openSettingsPage,
+			folders,
+			referenceActionBusy,
+			onAddReferenceFolder,
+			onRemoveReferenceFolder,
+			onExplorerReferenceOpenFile,
+			referencePathStatus,
+			refreshReferenceStatus,
 		]
 	);
 
@@ -5163,6 +5358,18 @@ function AppMainWorkspaceInner() {
 				onSaveAndClose={saveAndCloseDirty}
 				onDiscard={discardAndCloseDirty}
 				onCancel={cancelCloseDirty}
+			/>
+
+			{/* untitled 组合工作区保存询问弹窗（切换工作区/关窗拦截；单决策二选一） */}
+			<UntitledWorkspaceSaveDialog
+				open={saveDialogOpen}
+				saveBusy={saveDialogBusy}
+				onSave={() => {
+					void handleSaveDialogSave();
+				}}
+				onDiscard={() => {
+					void handleSaveDialogDiscard();
+				}}
 			/>
 
 			<AppShellOverlays

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type DragEvent, type RefObject } from 'react';
 import {
 	useAppShellChromeCore,
 	useAppShellGitActions,
@@ -24,6 +24,7 @@ import {
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { EditorGitScmPathList } from '../common/GitScmVirtualLists';
 import { WorkspaceExplorer, type WorkspaceExplorerActions } from './WorkspaceExplorer';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
 type SearchResult = { rel: string; fileName: string; dir: string };
@@ -232,6 +233,20 @@ interface EditorLeftSidebarProps {
 	onExplorerOpenFile: (rel: string) => void;
 	setWorkspacePickerOpen: (v: boolean) => void;
 	openSettingsPage: (nav: SettingsNavId) => void;
+	/** 多根 folder 列表（主项目 + 参考项目） */
+	folders: YunaFolder[];
+	/** 参考项目增删请求进行中（按钮 loading） */
+	referenceActionBusy: boolean;
+	/** 添加参考项目（toast 由父层统一反馈），返回成功与否 */
+	onAddReferenceFolder: (absPath: string) => Promise<boolean>;
+	/** 移除参考项目（toast 由父层统一反馈） */
+	onRemoveReferenceFolder: (rootKey: string) => Promise<boolean>;
+	/** 打开参考项目内文件（编辑器 tab 携带 rootKey） */
+	onExplorerReferenceOpenFile: (rel: string, rootKey: string) => void;
+	/** 参考项目只读 git 徽标（rootKey → pathStatus；仅驱动树行徽标） */
+	referencePathStatus: Record<string, Record<string, { xy: string; label: string }>>;
+	/** 参考项目徽标状态刷新（添加/折叠展开时调用） */
+	onRefreshReferenceStatus: (rootKey: string) => void;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -257,12 +272,93 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	onExplorerOpenFile,
 	setWorkspacePickerOpen,
 	openSettingsPage,
+	folders,
+	referenceActionBusy,
+	onAddReferenceFolder,
+	onRemoveReferenceFolder,
+	onExplorerReferenceOpenFile,
+	referencePathStatus,
+	onRefreshReferenceStatus,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	const hasShellAndWorkspace = Boolean(shell && workspace);
 	const activateGitView = useCallback(() => {
 		setEditorLeftSidebarView('git');
 	}, [setEditorLeftSidebarView]);
+
+	// 参考项目列表（主项目不在此渲染，主 section 恒在顶部）
+	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
+	// 参考项目 section 折叠状态（rootKey 集合，默认展开）
+	const [collapsedRefKeys, setCollapsedRefKeys] = useState<ReadonlySet<string>>(new Set());
+	// 拖拽悬停高亮（仅 Files 类型触发）
+	const [dragOver, setDragOver] = useState(false);
+	// 添加参考项目弹层选择器请求进行中
+	const [pickerBusy, setPickerBusy] = useState(false);
+
+	/** 拖拽悬停：仅当拖入包含文件时显示可投放态 */
+	const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+		if (!Array.from(e.dataTransfer.types).includes('Files')) {
+			return;
+		}
+		e.preventDefault();
+		setDragOver(true);
+	}, []);
+
+	/** 拖离/放下后清除高亮 */
+	const handleDragLeave = useCallback(() => {
+		setDragOver(false);
+	}, []);
+
+	/** 放下：取首个文件的真实路径（目录校验由主进程完成），交由父层添加并反馈 */
+	const handleDrop = useCallback(
+		async (e: DragEvent<HTMLDivElement>) => {
+			e.preventDefault();
+			setDragOver(false);
+			const file = e.dataTransfer.files?.[0];
+			if (!file || !shell) {
+				return;
+			}
+			const absPath = shell.getPathForFile?.(file) ?? null;
+			if (!absPath) {
+				return;
+			}
+			await onAddReferenceFolder(absPath);
+		},
+		[shell, onAddReferenceFolder]
+	);
+
+	/** "+" 按钮：原生目录选择 → 添加为参考项目 */
+	const handlePickReferenceFolder = useCallback(async () => {
+		if (!shell || pickerBusy || referenceActionBusy) {
+			return;
+		}
+		setPickerBusy(true);
+		try {
+			const r = (await shell.invoke('workspace:pickFolder')) as {
+				ok?: boolean;
+				canceled?: boolean;
+				path?: string;
+			};
+			if (r?.ok && r.path) {
+				await onAddReferenceFolder(r.path);
+			}
+		} finally {
+			setPickerBusy(false);
+		}
+	}, [shell, pickerBusy, referenceActionBusy, onAddReferenceFolder]);
+
+	/** 切换参考项目 section 折叠 */
+	const toggleRefCollapsed = useCallback((rootKey: string) => {
+		setCollapsedRefKeys((prev) => {
+			const next = new Set(prev);
+			if (next.has(rootKey)) {
+				next.delete(rootKey);
+			} else {
+				next.add(rootKey);
+			}
+			return next;
+		});
+	}, []);
 
 	return (
 		<div className="ref-left-editor-nest">
@@ -344,11 +440,23 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									<button
 										type="button"
 										className="ref-editor-sidebar-action"
+										title={t('app.addReferenceFolderTitle')}
+										aria-label={t('app.addReferenceFolderTitle')}
+										disabled={referenceActionBusy || pickerBusy}
+										onClick={() => {
+											void handlePickReferenceFolder();
+										}}
+									>
+										<IconNewFolder />
+									</button>
+									<button
+										type="button"
+										className="ref-editor-sidebar-action"
 										title={t('app.openWorkspace')}
 										aria-label={t('app.openWorkspace')}
 										onClick={() => setWorkspacePickerOpen(true)}
 									>
-										<IconNewFolder />
+										<IconChevron />
 									</button>
 									<EditorExplorerGitRefreshButton />
 									<button
@@ -367,16 +475,76 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							ref={editorExplorerScrollRef}
 							className={`ref-editor-sidebar-scroll ref-editor-sidebar-scroll--explorer ${
 								editorExplorerCollapsed ? 'is-collapsed' : ''
-							}`}
+							} ${dragOver ? 'is-drag-over' : ''}`}
+							onDragOver={handleDragOver}
+							onDragLeave={handleDragLeave}
+							onDrop={(e) => {
+								void handleDrop(e);
+							}}
 						>
 							{hasShellAndWorkspace ? (
-								<EditorWorkspaceExplorerGate
-									shell={shell!}
-									workspace={workspace!}
-									editorSidebarSelectedRel={editorSidebarSelectedRel}
-									workspaceExplorerActions={workspaceExplorerActions}
-									onExplorerOpenFile={onExplorerOpenFile}
-								/>
+								<>
+									<EditorWorkspaceExplorerGate
+										shell={shell!}
+										workspace={workspace!}
+										editorSidebarSelectedRel={editorSidebarSelectedRel}
+										workspaceExplorerActions={workspaceExplorerActions}
+										onExplorerOpenFile={onExplorerOpenFile}
+									/>
+									{referenceFolders.map((ref) => {
+										const refCollapsed = collapsedRefKeys.has(ref.rootKey);
+										return (
+											<div className="ref-reference-section" key={ref.rootKey}>
+												<div className="ref-reference-section-bar">
+													<button
+														type="button"
+														className="ref-reference-section-toggle"
+														onClick={() => {
+															toggleRefCollapsed(ref.rootKey);
+															// info 展开时刷新只读徽标（懒加载，避免无谓轮询）
+															if (collapsedRefKeys.has(ref.rootKey)) {
+																onRefreshReferenceStatus(ref.rootKey);
+															}
+														}}
+														aria-expanded={!refCollapsed}
+													>
+														<IconChevron className={`ref-editor-sidebar-section-chevron ${refCollapsed ? 'is-collapsed' : ''}`} />
+														<span className="ref-reference-section-name">{ref.name}</span>
+													</button>
+													<span className="ref-reference-badge">{t('app.referenceBadge')}</span>
+													<button
+														type="button"
+														className="ref-reference-remove"
+														title={t('app.referenceRemoveTitle')}
+														aria-label={t('app.referenceRemoveTitle')}
+														disabled={referenceActionBusy}
+														onClick={() => {
+															void onRemoveReferenceFolder(ref.rootKey);
+														}}
+													>
+														×
+													</button>
+												</div>
+												{!refCollapsed ? (
+													<WorkspaceExplorer
+														shell={shell!}
+														pathStatus={referencePathStatus[ref.rootKey] ?? {}}
+														selectedRel=""
+														treeEpoch={0}
+														onOpenFile={(rel) => onExplorerReferenceOpenFile(rel, ref.rootKey)}
+														directoryIconMode="hidden"
+														indentBase={0}
+														indentStep={8}
+														rootKey={ref.rootKey}
+													/>
+												) : null}
+											</div>
+										);
+									})}
+									{dragOver ? (
+										<div className="ref-reference-drop-hint">{t('app.dropToAddReference')}</div>
+									) : null}
+								</>
 							) : (
 								<div className="ref-editor-sidebar-empty">
 									<p className="ref-editor-sidebar-empty-copy">{t('app.explorerPlaceholder')}</p>

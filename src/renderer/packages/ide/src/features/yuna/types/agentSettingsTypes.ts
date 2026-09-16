@@ -152,6 +152,8 @@ export type AgentCustomization = {
 	confirmShellCommands?: boolean;
 	/** 写入文件前确认，默认 false */
 	confirmWritesBeforeExecute?: boolean;
+	/** 允许手动编辑参考项目（多根工作区），默认 false；agent 对参考项目始终只读，不受此开关影响 */
+	referencesEditable?: boolean;
 	/** 低风险 shell 命令跳过确认，默认 true */
 	skipSafeShellCommandsConfirm?: boolean;
 	/** 连续工具失败多少次后暂停询问（默认 5） */
