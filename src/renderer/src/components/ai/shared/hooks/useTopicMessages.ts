@@ -131,7 +131,8 @@ export function useTopicMessages(
   // info 展平 BranchMessage[] → DisplayBranchMessage[]
   const displayMessages = useMemo(() => {
     if (!pages) return [];
-    const allMessages = pages.flatMap((page) => page.messages);
+    // info SWR 缓存恢复/请求失败时页对象可能缺 messages（如端点不可达返回异常形状），过滤防崩
+    const allMessages = pages.flatMap((page) => page?.messages ?? []);
     return flattenBranchMessages(allMessages);
   }, [pages]);
 

@@ -50,7 +50,8 @@ export const useEdgeHistory = (): UseEdgeHistoryReturn => {
         keyword: keyword.trim() || undefined,
       },
     });
-    setHistoryItems(response.data.data.list);
+    // info 接口失败/形状异常时保守空列表，防 undefined 链式崩溃
+    setHistoryItems(response.data?.data?.list ?? []);
   }, [keyword, queryHistoryRequest]);
 
   const recordVisit = useCallback(

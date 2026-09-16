@@ -230,10 +230,11 @@ function UnifiedAiChatPanelInner(props: UnifiedAiChatPanelProps): JSX.Element {
     ],
   );
 
-  // info 转换消息格式（AiChatMessage → V2ChatContent 期望的格式）
+  // info 转换消息格式（AiChatMessage → V2ChatContent 期望的格式）；
+  // info 独立模式（无 chat 注入）messages 为 undefined，V2ChatContentChat 内部自管消息，此处按空列表兜底
   const formattedMessages = useMemo(
     () =>
-      messages.map((m) => ({
+      (messages ?? []).map((m) => ({
         id: m.id,
         role: m.role as 'user' | 'assistant',
         content: m.content,

@@ -279,7 +279,8 @@ export const useBookmarks = (): UseBookmarksReturn => {
 
   const refreshBookmarks = useCallback(async () => {
     const response = await queryBookmarks();
-    const nextStore = response.data.data;
+    // info 接口失败/形状异常时保守空库兜底，防 undefined 链式崩溃
+    const nextStore = response.data?.data ?? createEmptyBookmarkStore();
     setStore(nextStore);
 
     return nextStore;
@@ -341,7 +342,8 @@ export const useBookmarks = (): UseBookmarksReturn => {
 
     initializedRef.current = true;
     void queryBookmarksRef.current().then((response) => {
-      const nextStore = response.data.data;
+      // info 接口失败/形状异常时保守空库兜底，防 undefined 链式崩溃
+      const nextStore = response.data?.data ?? createEmptyBookmarkStore();
       setStore(nextStore);
       void migrateLegacyBookmarksRef.current(nextStore);
     });

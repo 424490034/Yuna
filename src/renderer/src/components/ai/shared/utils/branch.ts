@@ -49,6 +49,8 @@ export function flattenBranchMessages(
   const result: DisplayBranchMessage[] = [];
 
   for (const item of items) {
+    // info 页数据异常形状时可能混入空项，跳过防整树崩溃
+    if (!item) continue;
     const { message, siblingsGroup } = item;
 
     // 用户消息直接通过
@@ -97,6 +99,8 @@ export function buildSiblingsMap(
   const map: Record<string, PersistentMessage[]> = {};
 
   for (const item of branchMessages) {
+    // info 页数据异常形状时可能混入空项，跳过防整树崩溃
+    if (!item) continue;
     const { message, siblingsGroup } = item;
 
     // 用户消息：按 siblingsGroupId 分组

@@ -14,8 +14,8 @@ import type { PendingApproval } from '../../../hooks/useAiChat';
 
 // info Hook 选项类型
 export interface ToolApprovalComposerOverridesOptions {
-  // info 待审批列表
-  pendingApprovals: PendingApproval[];
+  // info 待审批列表（独立模式无 chat 注入时可能为 undefined，内部按空列表兜底）
+  pendingApprovals?: PendingApproval[];
   // info 同意审批
   approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
   // info 拒绝审批
@@ -59,7 +59,9 @@ export function useToolApprovalComposerOverrides({
   onToggleSessionAutoApprove,
 }: ToolApprovalComposerOverridesOptions): readonly ComposerOverride[] {
   return useMemo(() => {
-    if (!pendingApprovals.length) return [];
+    // info 独立模式（chatId，无 chat 注入）下解构自空对象兜底的 pendingApprovals 为 undefined：
+    // info 审批覆盖层仅桥接模式消费，按空列表兜底防整页崩溃（edge/终端等独立模式窗口白屏）
+    if (!pendingApprovals?.length) return [];
 
     const overrides: ComposerOverride[] = pendingApprovals.map((approval) => {
       const isAskUserQuestion = approval.toolName === 'askUserQuestion';
