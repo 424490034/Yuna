@@ -7110,7 +7110,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	align-items: center;
 	gap: 4px;
 	margin: 0 2px 0 0;
-	padding: 2px 4px 2px 8px;
+	padding: 2px 8px;
 	border-radius: 8px;
 	font-size: 13px;
 	font-weight: 600;
@@ -7124,29 +7124,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-inline-slash-chip-label {
 	white-space: nowrap;
-}
-
-.ref-inline-slash-chip-x {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 20px;
-	height: 20px;
-	margin: 0 -2px 0 0;
-	padding: 0;
-	border: none;
-	border-radius: 50%;
-	background: rgba(0, 0, 0, 0.22);
-	color: inherit;
-	cursor: pointer;
-	font-size: 14px;
-	line-height: 1;
-	font-family: inherit;
-	flex-shrink: 0;
-}
-
-.ref-inline-slash-chip-x:hover {
-	background: rgba(0, 0, 0, 0.38);
 }
 
 .ref-inline-slash-chip.ref-inline-slash-chip--readonly {

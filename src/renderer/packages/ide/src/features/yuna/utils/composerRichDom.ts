@@ -274,8 +274,7 @@ export function createFileChipElement(
 
 export function createSlashCommandChipElement(
 	segId: string,
-	command: SlashCommandToken,
-	h: FileChipDomHandlers
+	command: SlashCommandToken
 ): HTMLElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
@@ -288,28 +287,12 @@ export function createSlashCommandChipElement(
 	label.className = 'ref-inline-slash-chip-label';
 	label.textContent = slashCommandWire(command);
 
-	const btn = document.createElement('button');
-	btn.type = 'button';
-	btn.className = 'ref-inline-slash-chip-x';
-	btn.setAttribute('aria-label', 'Remove slash command');
-	btn.textContent = '×';
-	btn.addEventListener('mousedown', (e) => e.preventDefault());
-	btn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		span.remove();
-		h.onStructureChange();
-	});
-
+	// info 不设删除按钮（对齐技能 chip）：Backspace/Delete 像删文字一样整块删除
 	span.addEventListener('mousedown', (e) => {
-		if ((e.target as HTMLElement).closest('.ref-inline-slash-chip-x')) {
-			return;
-		}
 		e.preventDefault();
 	});
 
 	span.appendChild(label);
-	span.appendChild(btn);
 	return span;
 }
 
@@ -577,7 +560,7 @@ export function writeSegmentsToRoot(
 				root.appendChild(document.createTextNode(parts[i]!));
 			}
 		} else if (s.kind === 'command') {
-			root.appendChild(createSlashCommandChipElement(s.id, s.command, h));
+			root.appendChild(createSlashCommandChipElement(s.id, s.command));
 		} else if (s.kind === 'skill') {
 			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
 		} else if (s.kind === 'file') {

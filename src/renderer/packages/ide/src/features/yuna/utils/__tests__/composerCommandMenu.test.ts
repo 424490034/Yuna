@@ -9,6 +9,10 @@ import {
 	getLeadingSlashCommandQuery,
 	type SlashMenuRowItem,
 } from '../composerSlashCommands';
+import {
+	isSlashCommandDomPendingUpgrade,
+	isSkillInvocationDomPendingUpgrade,
+} from '../composerSegments';
 import type { SkillInvokeMenuItem } from '../composerSkillInvocations';
 
 const commandRows: SlashMenuRowItem[] = [
@@ -104,5 +108,43 @@ describe('getLeadingSlashCommandQuery 合并前缀', () => {
 	it('非触发字符（如句号单独出现）不返回查询词', () => {
 		expect(getLeadingSlashCommandQuery('。', '。')).toBeNull();
 		expect(getLeadingSlashCommandQuery('普通文本', '普通文本')).toBeNull();
+	});
+});
+
+describe('菜单选中后 DOM 升级放行判定', () => {
+	const skillSegments = [{ id: 's1', kind: 'skill' as const, slug: 'docx', name: 'Word Suite' }];
+	const commandSegments = [{ id: 'c1', kind: 'command' as const, command: 'create-skill' }];
+	const textSeg = (text: string) => [{ id: 't1', kind: 'text' as const, text }];
+
+	it('单 / 触发态选技能行：DOM 为纯 / 时放行升级', () => {
+		expect(isSkillInvocationDomPendingUpgrade(skillSegments, textSeg('/'))).toBe(true);
+	});
+
+	it('/查询词 态选技能行：余文一致时放行升级', () => {
+		expect(isSkillInvocationDomPendingUpgrade(skillSegments, textSeg('/docx'))).toBe(true);
+		// info 真实菜单选择场景：props 含 chip + tail 文本（applySlashSelection 产物）
+		const withTail = [
+			{ id: 's1', kind: 'skill' as const, slug: 'docx', name: 'Word Suite' },
+			{ id: 't9', kind: 'text' as const, text: '帮我转 PDF' },
+		];
+		expect(isSkillInvocationDomPendingUpgrade(withTail, textSeg('/docx 帮我转 PDF'))).toBe(true);
+	});
+
+	it('/ 查询词与技能无关时不放行', () => {
+		expect(isSkillInvocationDomPendingUpgrade(skillSegments, textSeg('/other tail'))).toBe(false);
+	});
+
+	it('./ 前缀态选技能行：原有路径仍放行', () => {
+		expect(isSkillInvocationDomPendingUpgrade(skillSegments, textSeg('./docx'))).toBe(true);
+	});
+
+	it('./ 触发态选命令行：放行升级（对称场景）', () => {
+		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('./'))).toBe(true);
+		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('./create-skill'))).toBe(true);
+	});
+
+	it('单 / 态选命令行：原有路径仍放行', () => {
+		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('/'))).toBe(true);
+		expect(isSlashCommandDomPendingUpgrade(commandSegments, textSeg('/cr'))).toBe(true);
 	});
 });

@@ -136,10 +136,11 @@ export function isSlashCommandDomPendingUpgrade(
 	}
 	// 菜单里通过键盘选中了“非前缀扩展”的命令时，DOM 里仍可能是旧的 `/cr`，
 	// 这时也应该允许把纯文本升级成真正的 slash chip。
-	if (!tx.startsWith('/')) {
+	// info 合并菜单 `./` 触发态选中命令行同理（DOM 为 `./查询词`），一并放行
+	if (!tx.startsWith('/') && !tx.startsWith('./')) {
 		return false;
 	}
-	const domSlashToken = tx.match(/^\/\S*/)?.[0] ?? '';
+	const domSlashToken = tx.match(/^\.?\/\S*/)?.[0] ?? '';
 	if (!domSlashToken) {
 		return false;
 	}
@@ -148,7 +149,7 @@ export function isSlashCommandDomPendingUpgrade(
 	return domTail === propTail;
 }
 
-/** props 已是某 skill chip，DOM 仍为纯文本 `./...`（含无空格紧贴后缀；全角前缀已归一） */
+/** props 已是某 skill chip，DOM 仍为菜单触发前缀纯文本（`./...` / `/查询词`；全角前缀已归一） */
 export function isSkillInvocationDomPendingUpgrade(
 	segments: ComposerSegment[],
 	domSegs: ComposerSegment[]
@@ -167,10 +168,12 @@ export function isSkillInvocationDomPendingUpgrade(
 	if (tx === wire || tx.startsWith(wire)) {
 		return true;
 	}
-	if (!tx.startsWith('./')) {
+	// info 合并菜单单 `/` 触发时 DOM 仍是 `/查询词`（非 `./` 前缀）：
+	// info 键盘/鼠标选中技能行后须允许把纯文本升级成 skill chip（对齐 slash 分支兜底）
+	if (!tx.startsWith('./') && !tx.startsWith('/')) {
 		return false;
 	}
-	const domSkillToken = tx.match(/^\.\/\S*/)?.[0] ?? '';
+	const domSkillToken = tx.match(/^\.?\/\S*/)?.[0] ?? '';
 	if (!domSkillToken) {
 		return false;
 	}
