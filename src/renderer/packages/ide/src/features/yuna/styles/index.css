@@ -14946,6 +14946,23 @@ body.is-resizing-browser-capture-dock {
 	gap: 4px;
 }
 
+/* info 独立窗口右上角窗口操作按钮：Windows 标题栏惯例（方角、关闭 hover 红） */
+.ref-window-ctl-btn {
+	border-radius: 0;
+	width: 36px;
+	height: 32px;
+}
+
+.ref-window-ctl-btn:hover {
+	transform: none;
+	background: rgba(255, 255, 255, 0.09);
+}
+
+.ref-window-ctl-btn--close:hover {
+	background: #e81123;
+	color: #fff;
+}
+
 /* Commit Modal */
 .ref-commit-modal-overlay {
 	position: fixed;

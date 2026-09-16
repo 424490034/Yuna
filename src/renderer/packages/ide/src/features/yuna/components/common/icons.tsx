@@ -332,6 +332,34 @@ export function IconCloseSmall({ className }: { className?: string }) {
 	);
 }
 
+/** 窗口控制：最小化（底部横线） */
+export function IconWindowMinimize({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M5 12h14" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+/** 窗口控制：最大化（方形） */
+export function IconWindowMaximize({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="5" y="5" width="14" height="14" rx="1.5" />
+		</svg>
+	);
+}
+
+/** 窗口控制：还原（双层错位方框） */
+export function IconWindowRestore({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="8" y="4" width="12" height="12" rx="1.5" />
+			<path d="M16 19.5H6.5A2.5 2.5 0 0 1 4 17V8" strokeLinecap="round" />
+		</svg>
+	);
+}
+
 export function IconPencil({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>

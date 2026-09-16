@@ -36,6 +36,9 @@ import {
   IconTrash,
   IconArrowUp,
   IconArrowUpRight,
+  IconWindowMaximize,
+  IconWindowMinimize,
+  IconWindowRestore,
 } from './common/icons';
 import type { TFunction } from '../i18n';
 import type { YunaShellWebviewElement } from '../types/yunaShell';
@@ -1433,6 +1436,39 @@ const AgentRightSidebarBrowserPanel = memo(
     const webviewsRef = useRef<Map<string, YunaShellWebviewElement>>(new Map());
     const addressInputRef = useRef<HTMLInputElement | null>(null);
     const defaultUserAgentRef = useRef('');
+
+    // info 独立窗口最大化状态（窗口操作按钮的还原/最大化图标切换）
+    const [windowMaximized, setWindowMaximized] = useState(false);
+    // info 挂载时读取一次窗口状态（仅 window variant 需要终端外的独立窗口语义）
+    useEffect(() => {
+      if (variant !== 'window' || !shell) {
+        return;
+      }
+      void shell
+        .invoke('app:windowGetState')
+        .then((result) => {
+          const state = result as { ok?: boolean; maximized?: boolean } | null;
+          if (state?.ok && typeof state.maximized === 'boolean') {
+            setWindowMaximized(state.maximized);
+          }
+        })
+        .catch(() => {
+          /* ignore */
+        });
+    }, [variant, shell]);
+    // info 切换最大化并同步状态（对齐终端窗口 onToggleMaximize 模式）
+    const onToggleWindowMaximize = useCallback(async () => {
+      if (!shell) {
+        return;
+      }
+      await shell.invoke('app:windowToggleMaximize').catch(() => {});
+      const result = (await shell
+        .invoke('app:windowGetState')
+        .catch(() => null)) as { ok?: boolean; maximized?: boolean } | null;
+      if (result?.ok && typeof result.maximized === 'boolean') {
+        setWindowMaximized(result.maximized);
+      }
+    }, [shell]);
 
     const initialTab = useMemo(() => createBrowserTab(), []);
     const [tabs, setTabs] = useState<BrowserTab[]>([initialTab]);
@@ -4574,6 +4610,52 @@ const AgentRightSidebarBrowserPanel = memo(
                 onClick={onOpenBrowserSettings}
               >
                 <IconSettings />
+              </button>
+              {/* info 独立窗口右上角窗口操作按钮组：与系统标题栏同语义（frame:false 自绘） */}
+              <button
+                type="button"
+                aria-label={t('app.window.minimize')}
+                title={t('app.window.minimize')}
+                className="ref-right-icon-tab ref-window-ctl-btn"
+                onClick={() => {
+                  void shell?.invoke('app:windowMinimize').catch(() => {});
+                }}
+              >
+                <IconWindowMinimize />
+              </button>
+              <button
+                type="button"
+                aria-label={
+                  windowMaximized
+                    ? t('app.window.restore')
+                    : t('app.window.maximize')
+                }
+                title={
+                  windowMaximized
+                    ? t('app.window.restore')
+                    : t('app.window.maximize')
+                }
+                className="ref-right-icon-tab ref-window-ctl-btn"
+                onClick={() => {
+                  void onToggleWindowMaximize();
+                }}
+              >
+                {windowMaximized ? (
+                  <IconWindowRestore />
+                ) : (
+                  <IconWindowMaximize />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label={t('app.window.close')}
+                title={t('app.window.close')}
+                className="ref-right-icon-tab ref-window-ctl-btn ref-window-ctl-btn--close"
+                onClick={() => {
+                  void shell?.invoke('app:windowClose').catch(() => {});
+                }}
+              >
+                <IconCloseSmall />
               </button>
             </div>
           ) : (
