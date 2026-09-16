@@ -89,32 +89,56 @@ export function filterEnabledDefinitions(
   return pool.filter((d) => d.enabled);
 }
 
+/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；必要偏离：Async 原版无聚合上限，实测 97 个子代理注入 1.4MB 撑爆首问） */
+const SUBAGENT_INSTRUCTIONS_MAX_CHARS = 2_000;
+
+/** Subagents 注入块总字节预算（超出后剩余条目仅渲染条目头不渲染正文） */
+const SUBAGENTS_BLOCK_MAX_BYTES = 24_000;
+
+/** 截断单个子代理 instructions 并附按需读取引导 */
+function truncateInstructions(instructions: string): string {
+  if (instructions.length <= SUBAGENT_INSTRUCTIONS_MAX_CHARS) {
+    return instructions;
+  }
+  return (
+    instructions.slice(0, SUBAGENT_INSTRUCTIONS_MAX_CHARS) +
+    '\n… (instructions truncated; read the agent definition file for the full text if needed)'
+  );
+}
+
 /**
  * 渲染 `#### Subagents` 系统提示区块（仅 enabled 项；空池返回空串不注入）
- * 每项条目头（name/description/memoryScope）+ 委派方式说明 + 完整工作指令正文（不截断）
+ * 每项条目头（name/description/memoryScope）+ 截断后的工作指令正文；
+ * 块总字节预算兜底：超预算后剩余条目仅渲染条目头（防大规模子代理池撑爆首问前缀）
  */
 export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): string {
   const enabled = filterEnabledDefinitions(pool);
   if (enabled.length === 0) {
     return '';
   }
-  const items = enabled.map((d) => {
+  const header =
+    '#### Subagents\n\n' +
+    '以下为已配置的子代理。需要委派独立任务时，调用 TaskCreate 并传入 subagentType=<name> 与 prompt（任务目标与必要上下文）；\n' +
+    '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。';
+  let used = Buffer.byteLength(header, 'utf8');
+  const items: string[] = [];
+  for (const d of enabled) {
     // info 条目头：来源 + 描述 + 记忆作用域
     const head =
       `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
-    // info 工作指令完整正文（多行原文保留；缺省时仅条目头）
-    const instructions = d.instructions.trim();
-    return instructions ? `${head}\n工作指令：\n${instructions}` : head;
-  });
+    // info 工作指令截断渲染（超限附 read_file 引导）；块超预算后仅条目头
+    const body = d.instructions.trim() ? `\n工作指令：\n${truncateInstructions(d.instructions)}` : '';
+    const cost = Buffer.byteLength(head + body, 'utf8');
+    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES && items.length > 0 && body) {
+      items.push(head);
+      used += Buffer.byteLength(head, 'utf8');
+      continue;
+    }
+    items.push(`${head}${body}`);
+    used += cost;
+  }
   // info 条目独立成段（空行分隔），防多行指令与相邻条目粘连
-  const parts = [
-    '#### Subagents',
-    '',
-    '以下为已配置的子代理。需要委派独立任务时，调用 TaskCreate 并传入 subagentType=<name> 与 prompt（任务目标与必要上下文）；',
-    '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。',
-    ...items.flatMap((item) => ['', item]),
-  ];
-  return [...parts, ''].join('\n');
+  return [header, ...items].join('\n\n');
 }
 
 /**

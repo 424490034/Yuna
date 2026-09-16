@@ -112,14 +112,37 @@ describe('buildSubagentsSystemAppend', () => {
     expect(block).not.toContain('disabled-one');
   });
 
-  it('工作指令渲染完整正文（多行不截断）', () => {
+  it('工作指令渲染正文（限额内完整保留多行）', () => {
     const pool = [
       makeDef({ name: 'writer', instructions: '第一行指令\n第二行指令\n第三行指令' }),
     ];
     const block = buildSubagentsSystemAppend(pool);
     expect(block).toContain('工作指令：');
     expect(block).toContain('第一行指令\n第二行指令\n第三行指令');
-    expect(block).not.toContain('指令摘要');
+  });
+
+  it('超长 instructions 截断并附 read_file 引导（防前缀膨胀）', () => {
+    const pool = [
+      makeDef({ name: 'huge', instructions: '长'.repeat(5_000) }),
+    ];
+    const block = buildSubagentsSystemAppend(pool);
+    expect(block).toContain('instructions truncated');
+    expect(block.length).toBeLessThan(3_000);
+  });
+
+  it('块总字节预算兜底：超预算条目仅渲染条目头', () => {
+    const pool = Array.from({ length: 30 }, (_, i) =>
+      makeDef({
+        name: `agent-${i}`,
+        instructions: '指令'.repeat(1_200),
+        origin: 'disk',
+      }),
+    );
+    const block = buildSubagentsSystemAppend(pool);
+    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(40_000);
+    // info 全部条目头可见（委派能力不丢失）
+    expect(block).toContain('agent-0');
+    expect(block).toContain('agent-29');
   });
 
   it('指令缺省时仅渲染条目头', () => {

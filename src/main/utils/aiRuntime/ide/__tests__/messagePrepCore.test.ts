@@ -1,5 +1,8 @@
 import {
   applyManualRuleInvocationsCore,
+  enforceConfiguredRuleBlocksBudget,
+  enforceRulesTotalBudget,
+  enforceSystemPromptBudget,
   matchSlashCommand,
   matchSkillPrefix,
   normalizeConfiguredRules,
@@ -84,6 +87,101 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.skillSystemBlock).toContain('审查步骤正文');
     expect(prep.rulesSystemBlock).toContain('使用中文注释');
     expect(prep.rulesSystemBlock).toContain('Style.md');
+  });
+});
+
+describe('agentMessagePrepCore 注入总量护栏', () => {
+  it('enforceRulesTotalBudget 预算内全量保留', () => {
+    const rules = [
+      { relPath: 'a.md', content: '规则甲' },
+      { relPath: 'b.md', content: '规则乙' },
+    ];
+    const out = enforceRulesTotalBudget(rules, 10_000);
+    expect(out.rules).toHaveLength(2);
+    expect(out.droppedCount).toBe(0);
+  });
+
+  it('enforceRulesTotalBudget 超预算丢弃剩余条目并附截断提示', () => {
+    const rules = [
+      { relPath: 'a.md', content: 'x'.repeat(6_000) },
+      { relPath: 'b.md', content: 'y'.repeat(6_000) },
+      { relPath: 'c.md', content: 'z'.repeat(6_000) },
+    ];
+    const out = enforceRulesTotalBudget(rules, 8_000);
+    // info 首条恒保留，超预算条目丢弃
+    expect(out.rules[0]?.relPath).toBe('a.md');
+    expect(out.droppedCount).toBe(2);
+    const tail = out.rules[out.rules.length - 1];
+    expect(tail?.relPath).toBe('（规则总量截断）');
+    expect(tail?.content).toContain('read_file');
+  });
+
+  it('enforceRulesTotalBudget 空列表零开销', () => {
+    const out = enforceRulesTotalBudget([], 1_000);
+    expect(out.rules).toHaveLength(0);
+    expect(out.droppedCount).toBe(0);
+  });
+
+  it('enforceSystemPromptBudget 预算内 sections 全保留', () => {
+    const sections = ['身份指令', '结构摘要', '记忆索引'];
+    const out = enforceSystemPromptBudget(sections, 10_000);
+    expect(out).toEqual(sections);
+  });
+
+  it('enforceSystemPromptBudget 超预算丢弃后续段且首段恒保留', () => {
+    const sections = [
+      '你是 IDE 智能助手。',
+      `大段A：${'a'.repeat(50_000)}`,
+      `大段B：${'b'.repeat(50_000)}`,
+    ];
+    const out = enforceSystemPromptBudget(sections, 60_000);
+    expect(out[0]).toBe('你是 IDE 智能助手。');
+    expect(out.some((s) => s.startsWith('大段A'))).toBe(true);
+    expect(out.some((s) => s.startsWith('大段B'))).toBe(false);
+    expect(out[out.length - 1]).toContain('系统提示超过');
+  });
+
+  it('enforceSystemPromptBudget 空数组原样返回', () => {
+    expect(enforceSystemPromptBudget([])).toEqual([]);
+  });
+
+  it('enforceConfiguredRuleBlocksBudget 预算内全保留', () => {
+    const blocks = ['#### Rule: 甲\n短规则', '#### Rule: 乙\n短规则'];
+    const out = enforceConfiguredRuleBlocksBudget(blocks);
+    expect(out).toEqual(blocks);
+  });
+
+  it('enforceConfiguredRuleBlocksBudget 超预算丢弃后续块并附提示', () => {
+    const blocks = [
+      `#### Rule: 甲\n${'a'.repeat(30_000)}`,
+      `#### Rule: 乙\n${'b'.repeat(30_000)}`,
+    ];
+    const out = enforceConfiguredRuleBlocksBudget(blocks, 40_000);
+    expect(out.some((b) => b.includes('甲'))).toBe(true);
+    expect(out.some((b) => b.includes('乙'))).toBe(false);
+    expect(out[out.length - 1]).toContain('设置规则总预算');
+  });
+
+  it('prepareAgentUserTurn 超长 always 规则正文被截断', () => {
+    const huge = [
+      {
+        id: 'r-huge',
+        name: '巨型规则',
+        content: '长'.repeat(30_000),
+        scope: 'always' as const,
+        enabled: true,
+      },
+    ];
+    const prep = prepareAgentUserTurn({
+      userText: '正常提问',
+      commands: [],
+      skills: [],
+      rules: [],
+      configuredRules: huge,
+    });
+    expect(prep.configuredRuleBlocks).toHaveLength(1);
+    expect(prep.configuredRuleBlocks[0]).toContain('规则正文截断');
+    expect(prep.configuredRuleBlocks[0].length).toBeLessThan(21_000);
   });
 });
 

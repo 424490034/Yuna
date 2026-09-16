@@ -33,6 +33,79 @@ export type AgentPrepRule = {
   content: string;
 };
 
+/** 规则聚合总预算（字符；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
+export const RULES_TOTAL_BUDGET_CHARS = 64_000;
+
+/**
+ * 规则聚合总量预算（目录级护栏）：按序保留规则，累计正文超预算后丢弃剩余条目并附截断提示。
+ * 防御「单文件有上限、多文件聚合无上限」的同构风险（规则目录文件数量不受控）。
+ * @param rules 单文件上限已生效的规则列表
+ * @param budgetChars 聚合预算（缺省 64K）
+ * @returns 预算内规则与被丢弃数量
+ */
+export function enforceRulesTotalBudget(
+  rules: AgentPrepRule[],
+  budgetChars = RULES_TOTAL_BUDGET_CHARS,
+): { rules: AgentPrepRule[]; droppedCount: number } {
+  const out: AgentPrepRule[] = [];
+  let used = 0;
+  let droppedCount = 0;
+  for (const rule of rules) {
+    const cost = rule.content.length + rule.relPath.length + 8;
+    if (used + cost > budgetChars && out.length > 0) {
+      droppedCount += 1;
+      continue;
+    }
+    out.push(rule);
+    used += cost;
+  }
+  if (droppedCount > 0) {
+    out.push({
+      relPath: '（规则总量截断）',
+      content: `…（规则聚合超过 ${Math.round(budgetChars / 1024)}KB 预算，已丢弃 ${droppedCount} 条；可用 read_file 按需读取对应规则文件全文）`,
+    });
+  }
+  return { rules: out, droppedCount };
+}
+
+/** 系统提示端到端总预算（字节；各段独立护栏之外的最终断路器，防新增注入块无声绕过） */
+export const SYSTEM_PROMPT_BUDGET_BYTES = 96 * 1024;
+
+/**
+ * 系统提示端到端总断路器：sections 按序保留，累计字节超预算后丢弃剩余 sections 并插警告行。
+ * 任何未来新增的注入块超预算时在此被拦下（留 warn 供排查），不再可能无声膨胀。
+ * @param sections 系统提示各段（按优先级排序）
+ * @param budgetBytes 总预算（缺省 96KB）
+ * @returns 裁剪后的 sections（至少保留首段）
+ */
+export function enforceSystemPromptBudget(
+  sections: string[],
+  budgetBytes = SYSTEM_PROMPT_BUDGET_BYTES,
+): string[] {
+  if (sections.length === 0) {
+    return sections;
+  }
+  const out: string[] = [];
+  let used = 0;
+  let dropped = 0;
+  for (const section of sections) {
+    const cost = Buffer.byteLength(section, 'utf8');
+    // info 首段恒保留（核心身份指令不可丢），其余段超预算即止
+    if (out.length > 0 && used + cost > budgetBytes) {
+      dropped += 1;
+      continue;
+    }
+    out.push(section);
+    used += cost + 2;
+  }
+  if (dropped > 0) {
+    out.push(
+      `…（系统提示超过 ${Math.round(budgetBytes / 1024)}KB 预算，已省略 ${dropped} 个上下文段；需要细节时用 glob/grep/read_file 检索）`,
+    );
+  }
+  return out;
+}
+
 /** 斜杠命令条目（与渲染层 AgentCommand 契约对齐的宽松形状） */
 export type AgentPrepCommand = {
   /** 命令名（不含 /） */
@@ -278,12 +351,24 @@ export function prepareAgentUserTurn(args: {
   // info 5. 规则全文恒注入（有规则才有块；渲染与子代理基座共用）
   const rulesSystemBlock = renderRulesSystemBlock(rules);
 
-  // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（对齐 Async buildAgentSystemAppend 顺序）
-  const configuredRuleBlocks = [
-    ...renderAlwaysRuleBlocks(configuredRules),
-    ...renderGlobMatchedRuleBlocks(configuredRules, atPaths),
-    ...manualBlocks,
-  ];
+  // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（对齐 Async buildAgentSystemAppend 顺序）；
+  // info 单条正文截断（设置存储内容不受控）+ 聚合预算（防多条规则叠加膨胀）
+  const configuredRuleBlocks = enforceConfiguredRuleBlocksBudget(
+    [
+      ...renderAlwaysRuleBlocks(configuredRules),
+      ...renderGlobMatchedRuleBlocks(configuredRules, atPaths),
+      ...manualBlocks,
+    ].map((block) => {
+      // info 块结构固定为「头行\n正文」，按首个换行拆分只截正文（头行含规则名恒保留）
+      const sep = block.indexOf('\n');
+      if (sep < 0) {
+        return block;
+      }
+      const head = block.slice(0, sep);
+      const body = block.slice(sep + 1);
+      return `${head}\n${truncateConfiguredRuleContent(body)}`;
+    }),
+  );
 
   // info 可读资源根规范化（resolve + 正斜杠 + 大小写不敏感去重）
   const readableRoots = collectPrepReadableRoots(readableRootDirs);
@@ -449,6 +534,53 @@ export function pathMatchesGlobCore(relPath: string, pattern: string): boolean {
 /** 规则名来源标注（project 轨追加「（项目级）」；user 轨维持原样） */
 function ruleNameWithOrigin(name: string, origin: AgentConfiguredRule['origin']): string {
   return origin === 'project' ? `${name}（项目级）` : name;
+}
+
+/** 单条设置域规则正文字符上限（设置存储内容不受控，粘贴超长规则同样撑爆前缀） */
+export const CONFIGURED_RULE_CONTENT_MAX_CHARS = 20_000;
+
+/** 配置规则块聚合总预算（字节；always/glob/manual 块合成后的目录级护栏） */
+export const CONFIGURED_RULE_BLOCKS_BUDGET_BYTES = 48 * 1024;
+
+/** 截断单条规则正文并附按需提示（内容来自设置存储，超限附截断标记） */
+function truncateConfiguredRuleContent(content: string): string {
+  if (content.length <= CONFIGURED_RULE_CONTENT_MAX_CHARS) {
+    return content;
+  }
+  return `${content.slice(0, CONFIGURED_RULE_CONTENT_MAX_CHARS)}\n…（规则正文截断；可在设置中精简本条规则，或改用 read_file 读取外部文件全文）`;
+}
+
+/**
+ * 配置规则块聚合预算（always/glob/manual 块合成后的总量护栏）：
+ * 按序保留块，累计字节超预算后丢弃剩余块并附提示（首块恒保留）。
+ * @param blocks 渲染后的规则块（每块含 `#### Rule:` 头与正文）
+ * @param budgetBytes 聚合预算（缺省 48KB）
+ */
+export function enforceConfiguredRuleBlocksBudget(
+  blocks: string[],
+  budgetBytes = CONFIGURED_RULE_BLOCKS_BUDGET_BYTES,
+): string[] {
+  if (blocks.length === 0) {
+    return blocks;
+  }
+  const out: string[] = [];
+  let used = 0;
+  let dropped = 0;
+  for (const block of blocks) {
+    const cost = Buffer.byteLength(block, 'utf8');
+    if (out.length > 0 && used + cost > budgetBytes) {
+      dropped += 1;
+      continue;
+    }
+    out.push(block);
+    used += cost + 2;
+  }
+  if (dropped > 0) {
+    out.push(
+      `…（设置规则总预算 ${Math.round(budgetBytes / 1024)}KB 已超，省略 ${dropped} 条规则块；请在设置中启停规则或精简内容）`,
+    );
+  }
+  return out;
 }
 
 /** always 规则块渲染（仅 enabled+always；对齐 Async buildEnabledAlwaysRuleBlocks 标题格式） */

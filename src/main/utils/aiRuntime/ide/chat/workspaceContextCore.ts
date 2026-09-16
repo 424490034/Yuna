@@ -209,14 +209,39 @@ function isLockFileBasename(basename: string): boolean {
   );
 }
 
+/** 树摘要 Trie 节点（对齐 Async workspaceContextExpand 的 children Map 结构） */
+interface TreeSummaryNode {
+  children: Map<string, TreeSummaryNode>;
+  isFile: boolean;
+}
+
+/** 新建 Trie 节点 */
+function newTreeNode(): TreeSummaryNode {
+  return { children: new Map(), isFile: false };
+}
+
+/** 统计子树内文件数（聚合展示用，对齐 Async countFiles） */
+function countTreeFiles(node: TreeSummaryNode): number {
+  let n = 0;
+  for (const child of node.children.values()) {
+    if (child.isFile && child.children.size === 0) {
+      n += 1;
+    } else {
+      n += countTreeFiles(child);
+    }
+  }
+  return n;
+}
+
 /**
- * 工作区树状摘要（压缩缩进树：目录聚合 + 每目录文件行 + 资产/二进制过滤 + 行数上限）
- * 服务系统提示注入，让模型开局即知项目结构
+ * 工作区树状摘要（对齐 Async workspaceContextExpand 原版结构）：
+ * 一行一文件 + depth>=3 且文件数>10 的目录聚合为 `dir/ (N files)` +
+ * maxLines 硬顶 + truncated 标记；资产/lock 文件过滤后仅在总数缺失上体现
  * @param files 工作区相对路径列表（listWorkspaceRelativeFiles 产出）
- * @param maxLines 摘要行数上限
+ * @param maxLines 摘要行数上限（原版默认 150）
  */
-export function buildWorkspaceTreeSummary(files: string[], maxLines = 120): string {
-  // info 资产/二进制/lock 文件先过滤
+export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): string {
+  // info 资产/二进制/lock 文件先过滤（与原版 ASSET_EXTS 语义一致）
   const codeFiles = files.filter((f) => {
     const idx = f.lastIndexOf('.');
     if (idx >= 0 && TREE_SUMMARY_ASSET_EXTS.has(f.slice(idx + 1).toLowerCase())) {
@@ -226,36 +251,63 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 120): stri
     const basename = slashIdx < 0 ? f : f.slice(slashIdx + 1);
     return !isLockFileBasename(basename);
   });
-  // info 按目录分桶（根级文件归 '(root)'）
-  const byDir = new Map<string, string[]>();
+  // info 路径插入 Trie（原版 TreeNode { children: Map, isFile }）
+  const root = newTreeNode();
   for (const f of codeFiles) {
-    const idx = f.lastIndexOf('/');
-    const dir = idx < 0 ? '(root)' : f.slice(0, idx);
-    const name = idx < 0 ? f : f.slice(idx + 1);
-    const list = byDir.get(dir) ?? [];
-    list.push(name);
-    byDir.set(dir, list);
-  }
-  const lines: string[] = [];
-  // info 目录按深度优先字典序输出（浅层在前），目录内文件聚合为一行
-  const dirs = [...byDir.keys()].sort((a, b) => {
-    const depthA = a === '(root)' ? -1 : a.split('/').length;
-    const depthB = b === '(root)' ? -1 : b.split('/').length;
-    return depthA - depthB || a.localeCompare(b);
-  });
-  const totalDirs = dirs.length;
-  for (const dir of dirs) {
-    if (lines.length >= maxLines) {
-      break;
+    const segments = f.split('/');
+    let node = root;
+    for (const seg of segments) {
+      let child = node.children.get(seg);
+      if (!child) {
+        child = newTreeNode();
+        node.children.set(seg, child);
+      }
+      node = child;
     }
-    const names = byDir.get(dir)!;
-    const joined = names.join(' ');
-    lines.push(`${dir}/  ${joined}`);
+    node.isFile = true;
   }
-  if (totalDirs > maxLines) {
-    lines.push('…（结构超限，已截断；可用 glob 工具按需检索）');
+  // info DFS 渲染：文件优先于目录（base 排序）；行满硬停并打 truncated 标记
+  const lines: string[] = [];
+  let truncated = false;
+  const walk = (node: TreeSummaryNode, prefix: string, depth: number): void => {
+    if (truncated) {
+      return;
+    }
+    const entries = [...node.children.entries()].sort((a, b) => {
+      const fileA = a[1].isFile && a[1].children.size === 0 ? 0 : 1;
+      const fileB = b[1].isFile && b[1].children.size === 0 ? 0 : 1;
+      return fileA - fileB || a[0].localeCompare(b[0], 'en', { sensitivity: 'base' });
+    });
+    for (const [name, child] of entries) {
+      if (lines.length >= maxLines) {
+        truncated = true;
+        return;
+      }
+      const isLeafFile = child.isFile && child.children.size === 0;
+      if (isLeafFile) {
+        lines.push(`${prefix}${name}`);
+        continue;
+      }
+      const fc = countTreeFiles(child);
+      // info 深层大目录聚合（对齐 Async：depth>=3 且 >10 文件不再展开）
+      if (depth >= 3 && fc > 10) {
+        lines.push(`${prefix}${name}/ (${fc} files)`);
+      } else {
+        lines.push(`${prefix}${name}/`);
+        walk(child, `${prefix}  `, depth + 1);
+      }
+      if (lines.length >= maxLines) {
+        truncated = true;
+        return;
+      }
+    }
+  };
+  walk(root, '', 0);
+  const parts = [...lines];
+  if (truncated) {
+    parts.push(`… (truncated, ${codeFiles.length} code files total)`);
   }
-  return lines.join('\n');
+  return parts.join('\n');
 }
 
 /**

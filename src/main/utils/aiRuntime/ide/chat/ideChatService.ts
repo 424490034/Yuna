@@ -220,6 +220,8 @@ import {
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
 import {
+  enforceRulesTotalBudget,
+  enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   parseFrontmatterMeta,
@@ -1411,7 +1413,8 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       }
     }
   }
-  return out;
+  // info 目录级聚合护栏：单文件上限之外防多规则文件叠加膨胀（同构风险加固）
+  return enforceRulesTotalBudget(out).rules;
 }
 
 /** 读取 agent 域设置快照（agent 键；兼容历史 agentCustomization 键回退） */
@@ -1744,7 +1747,11 @@ async function buildTurnSystemAppend(
       /* 相关性检索失败静默 */
     }
     return {
-      systemAppend: blocks.length > 0 ? blocks.join('\n\n') : null,
+      // info 动态尾同受端到端总断路器约束（规则/技能/子代理清单块聚合防线）
+      systemAppend:
+        blocks.length > 0
+          ? enforceSystemPromptBudget(blocks).join('\n\n')
+          : null,
       turnContextBlocks,
       preparedUserText: prep.userText,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
@@ -6167,8 +6174,9 @@ async function buildIdeSystemPrompt(
       sections.push(snapshot.memoryBlock);
     }
   }
-  // info 插件贡献已改为轮次预处理的结构化合并（skills ./slug 触发 + slash 命令模板展开），不再注入文本索引
-  return sections.join('\n\n');
+  // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
+  // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
+  return enforceSystemPromptBudget(sections).join('\n\n');
 }
 
 /** 附件存储目录（userData/async-attachments，供 composer 附件落盘与 agent 读图共用） */

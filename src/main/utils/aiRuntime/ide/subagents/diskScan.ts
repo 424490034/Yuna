@@ -12,6 +12,18 @@ import { normalizeSubagent, type RuntimeSubagentDefinition } from './subagentPro
 /** 磁盘子代理来源目录（工作区下；.yuna 为写域，.claude/.cursor 只读兼容） */
 const DISK_AGENT_DIR_NAMES = ['.yuna', '.claude', '.cursor'] as const;
 
+/** 单个子代理 md 文件读取字符上限（对齐 Async agentMessagePrep MAX_SKILL_FILE_CHARS 80_000） */
+const MAX_AGENT_FILE_CHARS = 80_000;
+
+/** 读取文本文件并按字符上限截断（对齐 Async readTextFileSafe；超限附截断标记） */
+async function readTextFileSafe(fullPath: string, maxChars: number): Promise<string> {
+  const raw = await fs.readFile(fullPath, 'utf8');
+  if (raw.length > maxChars) {
+    return `${raw.slice(0, maxChars)}\n\n… (truncated)`;
+  }
+  return raw;
+}
+
 /** 解析 markdown frontmatter（key: value 简单键值；正文为 instructions；行首锚定切分防值内 --- 干扰） */
 function parseAgentMarkdown(
   raw: string,
@@ -50,7 +62,7 @@ async function scanAgentDir(
   const out: RuntimeSubagentDefinition[] = [];
   for (const fileName of files) {
     try {
-      const raw = await fs.readFile(path.join(agentsRoot, fileName), 'utf8');
+      const raw = await readTextFileSafe(path.join(agentsRoot, fileName), MAX_AGENT_FILE_CHARS);
       const { frontmatter, body } = parseAgentMarkdown(raw);
       // info name 缺省回退文件名（去扩展名）；frontmatter instructions 优先于正文
       const name = frontmatter.name || fileName.replace(/\.md$/i, '');
