@@ -6,6 +6,7 @@ type YunaShell = NonNullable<Window['yunaShell']>;
 
 type Row =
 	| { kind: 'recent'; path: string }
+	| { kind: 'wsfile'; path: string }
 	| { kind: 'home'; path: string }
 	| { kind: 'project'; id: number; name: string; path: string };
 
@@ -93,6 +94,8 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 	const { t } = useI18n();
 	const [query, setQuery] = useState('');
 	const [recents, setRecents] = useState<string[]>([]);
+	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份） */
+	const [wsFileRecents, setWsFileRecents] = useState<string[]>([]);
 	const [projects, setProjects] = useState<YunaProjectOption[]>([]);
 	const [projectsLoading, setProjectsLoading] = useState(false);
 	const [selected, setSelected] = useState(0);
@@ -103,8 +106,12 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		if (!shell) {
 			return;
 		}
-		const r = (await shell.invoke('workspace:listRecents')) as { paths?: string[] };
+		const r = (await shell.invoke('workspace:listRecents')) as {
+			paths?: string[];
+			workspaceFiles?: string[];
+		};
 		setRecents(Array.isArray(r.paths) ? r.paths : []);
+		setWsFileRecents(Array.isArray(r.workspaceFiles) ? r.workspaceFiles : []);
 	}, [shell]);
 
 	/** 拉取平台已配置项目（每次打开弹框刷新，保证数据新鲜） */
@@ -132,6 +139,9 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		const q = query.trim().toLowerCase();
 		const match = (p: string) => !q || p.toLowerCase().includes(q);
 		const recentRows: Row[] = recents.filter(match).map((path) => ({ kind: 'recent' as const, path }));
+		const wsFileRows: Row[] = wsFileRecents
+			.filter(match)
+			.map((path) => ({ kind: 'wsfile' as const, path }));
 		const homeMatch =
 			!q ||
 			q.includes('home') ||
@@ -145,8 +155,8 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 		const projectRows: Row[] = projects
 			.filter((p) => !q || p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q))
 			.map((p) => ({ kind: 'project' as const, id: p.id, name: p.name, path: p.path }));
-		return [...recentRows, ...tail, ...projectRows];
-	}, [recents, query, homePath, projects]);
+		return [...recentRows, ...wsFileRows, ...tail, ...projectRows];
+	}, [recents, wsFileRecents, query, homePath, projects]);
 
 	/** 最近列表 + 主目录行数（平台项目行全局索引偏移基准） */
 	const listRowCount = rows.filter((row) => row.kind !== 'project').length;
@@ -292,7 +302,14 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 									onClick={() => void openRow(row)}
 								>
 									{row.kind === 'home' ? <IconHome className="ws-modal-row-icon" /> : <IconFolder className="ws-modal-row-icon" />}
-									<span className="ws-modal-row-text">{row.kind === 'home' ? t('ws.home') : row.path}</span>
+									<span className="ws-modal-row-text">
+										{row.kind === 'home'
+											? t('ws.home')
+											: row.kind === 'wsfile'
+												? `${row.path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? row.path}`.replace(/\.yuna-workspace$/i, '')
+												: row.path}
+										{row.kind === 'wsfile' ? <span className="ws-modal-row-badge">{t('ws.workspaceBadge')}</span> : null}
+									</span>
 								</button>
 							))
 						)}

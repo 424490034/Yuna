@@ -21,6 +21,12 @@ export type UseAgentLeftSidebarPropsParams = {
 	openWorkspaceMenu: (path: string, anchor: HTMLButtonElement) => void;
 	onNewThread: () => void | Promise<void>;
 	onNewThreadForWorkspace: (path: string) => void | Promise<void>;
+	/** 为指定工作区（主项目）绑定参考项目 */
+	onBindReferenceForWorkspace: (mainPath: string) => void;
+	/** 移除当前工作区的参考项目 */
+	onRemoveReferenceForWorkspace: (rootKey: string) => void;
+	/** 绑定/移除请求进行中 */
+	referenceActionBusy: boolean;
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	openQuickOpen: (seed?: string) => void;
 	openSettingsPage: (nav: SettingsNavId) => void;
@@ -69,6 +75,20 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 		[p]
 	);
 
+	const onBindReferenceForWorkspace = useCallback(
+		(mainPath: string) => {
+			p.onBindReferenceForWorkspace(mainPath);
+		},
+		[p]
+	);
+
+	const onRemoveReferenceForWorkspace = useCallback(
+		(rootKey: string) => {
+			p.onRemoveReferenceForWorkspace(rootKey);
+		},
+		[p]
+	);
+
 	const openQuickOpen = useCallback(() => {
 		p.openQuickOpen();
 	}, [p]);
@@ -90,6 +110,9 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			openWorkspaceMenu: p.openWorkspaceMenu,
 			onNewThread,
 			onNewThreadForWorkspace,
+			onBindReferenceForWorkspace,
+			onRemoveReferenceForWorkspace,
+			referenceActionBusy: p.referenceActionBusy,
 			openWorkspacePicker,
 			openQuickOpen,
 			openPluginSettings,
@@ -113,6 +136,9 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			p.openWorkspaceMenu,
 			onNewThread,
 			onNewThreadForWorkspace,
+			onBindReferenceForWorkspace,
+			onRemoveReferenceForWorkspace,
+			p.referenceActionBusy,
 			openWorkspacePicker,
 			openQuickOpen,
 			openPluginSettings,

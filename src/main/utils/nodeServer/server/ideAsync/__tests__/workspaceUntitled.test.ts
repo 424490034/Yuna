@@ -109,8 +109,11 @@ describe('untitled 组合工作区生命周期', () => {
     const content = JSON.parse(await fs.readFile(savedPath, 'utf-8')) as {
       folders: Array<{ path: string; name?: string }>;
     };
-    // info 主项目写 "."；参考项目为同盘符相对路径
-    expect(content.folders[0]).toEqual({ path: '.', name: path.basename(mainRoot) });
+    // info 主项目写相对父目录路径（"main"）；参考项目为同盘符相对路径
+    expect(content.folders[0]).toEqual({
+      path: path.basename(mainRoot),
+      name: path.basename(mainRoot),
+    });
     expect(content.folders[1].path).toBe('ref');
     const snapshot = readWorkspaceSnapshotV2();
     expect(snapshot.untitledConfigPath).toBeNull();
@@ -158,5 +161,73 @@ describe('untitled 组合工作区生命周期', () => {
     expect(dr.ok).toBe(true);
     expect(fsSync.existsSync(tempPath)).toBe(false);
     expect(readWorkspaceSnapshotV2().untitledConfigPath).toBeNull();
+  });
+});
+
+describe('listRecents 工作区文件身份保留', () => {
+  it('保存的 .yuna-workspace 文件不被剪枝，响应拆分 paths 与 workspaceFiles', async () => {
+    // info 前置：openWorkspaceFile 已把 wsFile 写入 recents（前一组用例）；再造一个目录条目
+    await workspaceRpc(makeProps('workspace:openPath', [mainRoot]));
+    const wsFile = path.join(base, 'combo.yuna-workspace');
+    // info 确保文件条目在 recents（上面 openWorkspaceFile 用例已含；若被剪掉则手动补）
+    const snap = readWorkspaceSnapshotV2();
+    if (!snap.recents.includes(wsFile)) {
+      const next = { ...snap, recents: [wsFile, ...snap.recents] };
+      workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, next as unknown as Record<string, unknown>);
+    }
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    expect(r.ok).toBe(true);
+    const paths = (r.paths ?? []) as string[];
+    const wsFiles = (r.workspaceFiles ?? []) as string[];
+    expect(paths).toContain(path.resolve(mainRoot));
+    expect(wsFiles).toContain(wsFile);
+    // info 目录条目与文件条目互不混入
+    expect(paths.some((p) => p.endsWith('.yuna-workspace'))).toBe(false);
+    // info 持久层未剪掉文件条目（再次读取仍在）
+    const again = await workspaceRpc(makeProps('workspace:listRecents', []));
+    expect(((again.workspaceFiles ?? []) as string[])).toContain(wsFile);
+  });
+
+  it('listRecents 返回 refsByPath（目录存在的参考记忆）', async () => {
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    const refsByPath = (r.refsByPath ?? {}) as Record<string, string[]>;
+    const mainKey = path.resolve(base).replace(/\\/g, '/').toLowerCase();
+    // info openWorkspaceFile 用例把 ref 挂在了 base 主项目下
+    expect(refsByPath[mainKey]).toEqual([path.resolve(refRoot)]);
+  });
+
+  it('listRecents 剪掉已删除的 workspace 文件条目', async () => {
+    const ghost = path.join(base, 'ghost.yuna-workspace');
+    const snap = readWorkspaceSnapshotV2();
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      ...snap,
+      recents: [ghost, ...snap.recents],
+    } as unknown as Record<string, unknown>);
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    expect(((r.workspaceFiles ?? []) as string[])).not.toContain(ghost);
+  });
+
+  it('openPath 对 .yuna-workspace 文件自动路由组合工作区语义', async () => {
+    const wsFile = path.join(base, 'auto.yuna-workspace');
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: '.', name: 'auto-main' }, { path: './ref' }] }),
+      'utf-8',
+    );
+    const r = await workspaceRpc(makeProps('workspace:openPath', [wsFile]));
+    expect(r.ok).toBe(true);
+    expect(r.root).toBe(path.resolve(base));
+    expect(r.configPath).toBe(path.resolve(wsFile));
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.root).toBe(path.resolve(base));
+    expect(snapshot.refsByProject[path.resolve(base).replace(/\\/g, '/').toLowerCase()]).toEqual([
+      path.resolve(refRoot),
+    ]);
+  });
+
+  it('openPath 目录语义不受影响', async () => {
+    const r = await workspaceRpc(makeProps('workspace:openPath', [refRoot]));
+    expect(r.ok).toBe(true);
+    expect(r.path).toBe(path.resolve(refRoot));
   });
 });

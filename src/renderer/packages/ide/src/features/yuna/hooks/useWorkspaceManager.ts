@@ -100,15 +100,22 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		void refreshFolders();
 	}, [refreshFolders]);
 
-	/** 添加参考项目（主进程校验嵌套/去重；成功后刷新 folder 列表） */
+	/**
+	 * 添加参考项目（主进程校验嵌套/去重；成功后刷新 folder 列表）。
+	 * mainPath 指定时为历史主项目绑定（不要求当前已挂载工作区）；缺省作用于当前工作区。
+	 */
 	const addReferenceFolder = useCallback(
-		async (absPath: string): Promise<ReferenceActionResult> => {
-			if (!shell || !workspace || referenceActionBusy) {
+		async (absPath: string, mainPath?: string): Promise<ReferenceActionResult> => {
+			if (!shell || referenceActionBusy) {
 				return { ok: false, error: 'busy' };
+			}
+			if (!workspace && !mainPath) {
+				return { ok: false, error: 'no-workspace' };
 			}
 			setReferenceActionBusy(true);
 			try {
-				const r = (await shell.invoke('workspace:addReference', absPath)) as {
+				const args = mainPath ? [absPath, mainPath] : [absPath];
+				const r = (await shell.invoke('workspace:addReference', args)) as {
 					ok?: boolean;
 					error?: string;
 				};
@@ -239,25 +246,42 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 
 	// ── 最近工作区 ────────────────────────────────────────────────────────────
 
+	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份，点击可恢复完整组合） */
+	const [workspaceFileRecents, setWorkspaceFileRecents] = useState<string[]>([]);
+	/** 主项目 → 参考项目记忆（agent 侧栏树级展示数据源） */
+	const [refsByPath, setRefsByPath] = useState<Record<string, string[]>>({});
+
 	useEffect(() => {
 		if (!shell) {
 			setHomeRecents([]);
 			setFolderRecents([]);
+			setWorkspaceFileRecents([]);
+			setRefsByPath({});
 			return;
 		}
 		if (workspace) setHomeRecents([]);
 		let cancelled = false;
 		void (async () => {
 			try {
-				const r = (await shell.invoke('workspace:listRecents')) as { paths?: string[] };
+				const r = (await shell.invoke('workspace:listRecents')) as {
+					paths?: string[];
+					workspaceFiles?: string[];
+					refsByPath?: Record<string, string[]>;
+				};
 				if (cancelled) return;
 				const paths = Array.isArray(r.paths) ? r.paths : [];
+				const wsFiles = Array.isArray(r.workspaceFiles) ? r.workspaceFiles : [];
+				const refs = r.refsByPath && typeof r.refsByPath === 'object' ? r.refsByPath : {};
 				if (!workspace) setHomeRecents(paths);
 				setFolderRecents(paths);
+				setWorkspaceFileRecents(wsFiles);
+				setRefsByPath(refs);
 			} catch {
 				if (!cancelled) {
 					setHomeRecents([]);
 					setFolderRecents([]);
+					setWorkspaceFileRecents([]);
+					setRefsByPath({});
 				}
 			}
 		})();
@@ -292,6 +316,10 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		setHomeRecents,
 		folderRecents,
 		setFolderRecents,
+		/** 最近列表中的 .yuna-workspace 文件条目 */
+		workspaceFileRecents,
+		/** 主项目 → 参考项目记忆（agent 侧栏树级展示） */
+		refsByPath,
 		workspaceAliases,
 		setWorkspaceAliases,
 		hiddenAgentWorkspacePaths,

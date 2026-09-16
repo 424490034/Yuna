@@ -44,8 +44,8 @@ export function serializeUntitledFolders(folderAbsPaths: string[]): string {
 }
 
 /**
- * 保存序列化：主项目写 "."（文件保存于主项目父目录语义下即指向主项目自身），
- * 参考项目改写为相对目标目录的路径（跨盘符回退绝对），name 取目录名。
+ * 保存序列化：主项目与参考项目统一写相对 targetDir 的路径（跨盘符回退绝对），
+ * name 取目录名；文件保存在主项目内部时主项目路径自然退化为 "."。
  */
 export function serializeWorkspaceFoldersForSave(params: {
   mainRoot: string;
@@ -56,7 +56,7 @@ export function serializeWorkspaceFoldersForSave(params: {
   return JSON.stringify(
     {
       folders: [
-        { path: '.', name: basenameOf(mainRoot) },
+        { path: relativize(targetDir, mainRoot), name: basenameOf(mainRoot) },
         ...refPaths.map((abs) => ({ path: relativize(targetDir, abs), name: basenameOf(abs) })),
       ],
     },

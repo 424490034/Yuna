@@ -324,6 +324,16 @@ export function IconPlus({ className }: { className?: string }) {
 	);
 }
 
+/** 文件夹+ 号（绑定子项目按钮） */
+export function IconFolderPlus({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+			<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" strokeLinejoin="round" />
+			<path d="M12 11v6M9 14h6" strokeLinecap="round" />
+		</svg>
+	);
+}
+
 export function IconCloseSmall({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>

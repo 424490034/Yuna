@@ -109,10 +109,15 @@ export function getPreloadPath(): string {
  * Get OpenClaw package directory
  * - Production (packaged): from resources/openclaw (copied by electron-builder extraResources)
  * - Development: from node_modules/openclaw
+ * - 兼容 Electron >= 42.11：dev 下 `electron .` 运行时 app.isPackaged 可能为 true，
+ *   因此 packaged 分支必须校验目录真实存在，否则回退到 dev 路径
  */
 export function getOpenClawDir(): string {
   if (getElectronApp().isPackaged) {
-    return join(process.resourcesPath, 'openclaw');
+    const packagedDir = join(process.resourcesPath, 'openclaw');
+    if (existsSync(packagedDir)) {
+      return packagedDir;
+    }
   }
   // Development: use node_modules/openclaw from project root
   return join(getElectronApp().getAppPath(), 'node_modules/openclaw');

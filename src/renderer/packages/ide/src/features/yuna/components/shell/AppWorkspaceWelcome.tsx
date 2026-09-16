@@ -22,14 +22,24 @@ function workspacePathParent(full: string): string {
 export type AppWorkspaceWelcomeProps = {
 	t: TFunction;
 	homeRecents: string[];
+	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份） */
+	workspaceFileRecents: string[];
 	onOpenWorkspacePicker: () => void;
 	onOpenWorkspacePath: (path: string) => void;
 };
+
+/** 工作区文件展示名：去 .yuna-workspace 后缀 */
+function workspaceFileDisplayName(full: string): string {
+	const norm = full.replace(/\\/g, '/');
+	const base = norm.split('/').filter(Boolean).pop() ?? full;
+	return base.replace(/\.yuna-workspace$/i, '');
+}
 
 /** 未打开工作区时的欢迎页（Agent / Editor 共用），独立 memo 避免主壳其它状态更新时整页 reconcile */
 export const AppWorkspaceWelcome = memo(function AppWorkspaceWelcome({
 	t,
 	homeRecents,
+	workspaceFileRecents,
 	onOpenWorkspacePicker,
 	onOpenWorkspacePath,
 }: AppWorkspaceWelcomeProps) {
@@ -91,30 +101,51 @@ export const AppWorkspaceWelcome = memo(function AppWorkspaceWelcome({
 								{t('app.viewAllRecents', { count: String(homeRecents.length) })}
 							</button>
 						</div>
-						{homeRecents.length === 0 ? (
-							<p className="ref-editor-welcome-recents-empty muted">{t('app.noRecentsYet')}</p>
-						) : (
-							<div className="ref-editor-welcome-recents-list" role="list">
-								{homeRecents.slice(0, 6).map((p) => (
-									<button
-										key={p}
-										type="button"
-										className="ref-welcome-recent-card"
-										role="listitem"
-										title={p}
-										onClick={() => void onOpenWorkspacePath(p)}
-									>
-										<span className="ref-welcome-recent-card-icon" aria-hidden>
-											<IconExplorer />
+						{homeRecents.length === 0 && workspaceFileRecents.length === 0 ? (
+						<p className="ref-editor-welcome-recents-empty muted">{t('app.noRecentsYet')}</p>
+					) : (
+						<div className="ref-editor-welcome-recents-list" role="list">
+							{homeRecents.slice(0, 6).map((p) => (
+								<button
+									key={p}
+									type="button"
+									className="ref-welcome-recent-card"
+									role="listitem"
+									title={p}
+									onClick={() => void onOpenWorkspacePath(p)}
+								>
+									<span className="ref-welcome-recent-card-icon" aria-hidden>
+										<IconExplorer />
+									</span>
+									<span className="ref-welcome-recent-card-copy">
+										<span className="ref-welcome-recent-card-name">{workspacePathDisplayName(p)}</span>
+										<span className="ref-welcome-recent-card-path muted">{workspacePathParent(p) || '—'}</span>
+									</span>
+								</button>
+							))}
+							{workspaceFileRecents.slice(0, 6).map((p) => (
+								<button
+									key={p}
+									type="button"
+									className="ref-welcome-recent-card"
+									role="listitem"
+									title={p}
+									onClick={() => void onOpenWorkspacePath(p)}
+								>
+									<span className="ref-welcome-recent-card-icon" aria-hidden>
+										<IconExplorer />
+									</span>
+									<span className="ref-welcome-recent-card-copy">
+										<span className="ref-welcome-recent-card-name">
+											{workspaceFileDisplayName(p)}
+											<span className="ref-welcome-recent-card-wsbadge">{t('app.workspaceBadge')}</span>
 										</span>
-										<span className="ref-welcome-recent-card-copy">
-											<span className="ref-welcome-recent-card-name">{workspacePathDisplayName(p)}</span>
-											<span className="ref-welcome-recent-card-path muted">{workspacePathParent(p) || '—'}</span>
-										</span>
-									</button>
-								))}
-							</div>
-						)}
+										<span className="ref-welcome-recent-card-path muted">{workspacePathParent(p) || '—'}</span>
+									</span>
+								</button>
+							))}
+						</div>
+					)}
 					</section>
 				</div>
 			</main>

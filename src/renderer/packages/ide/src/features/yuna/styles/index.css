@@ -1903,6 +1903,150 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	flex-shrink: 0;
 }
 
+/* ── agent 侧栏项目树（主项目 + 参考项目树级连线） ───────────────────────── */
+
+.ref-agent-project-tree {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 2px 6px 6px 22px;
+}
+
+.ref-agent-project-tree.is-hidden {
+	display: none;
+}
+
+/* 树行：左缘竖线由 .ref-agent-project-tree-line::before 承担，行本身做横线 */
+.ref-agent-project-tree-main,
+.ref-agent-project-tree-ref {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	min-height: 22px;
+	padding: 1px 4px 1px 12px;
+	font-size: 12px;
+	color: var(--void-fg-2);
+	border-radius: 6px;
+}
+
+.ref-agent-project-tree-line {
+	position: relative;
+	align-self: stretch;
+	width: 10px;
+	flex-shrink: 0;
+}
+
+/* 树级连线：竖线（左缘）+ 横线（行中点，├─ / └─） */
+.ref-agent-project-tree-line::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: -3px;
+	bottom: -3px;
+	width: 1px;
+	background: var(--void-border-soft);
+}
+
+.ref-agent-project-tree-line::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 50%;
+	width: 8px;
+	height: 1px;
+	background: var(--void-border-soft);
+}
+
+/* 末行竖线止于横线处（└─ 语义） */
+.ref-agent-project-tree-ref .ref-agent-project-tree-line.is-last::before {
+	bottom: 50%;
+}
+
+.ref-agent-project-tree-icon {
+	width: 12px;
+	height: 12px;
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+}
+
+.ref-agent-project-tree-icon.is-ref {
+	color: var(--void-fg-3);
+	opacity: 0.85;
+}
+
+.ref-agent-project-tree-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--void-fg-2);
+}
+
+.ref-agent-project-tree-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 5px;
+	height: 15px;
+	border-radius: 999px;
+	background: var(--void-bg-2);
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 1;
+	flex-shrink: 0;
+}
+
+/* 参考行移除按钮：仅当前分组渲染，hover 出现 */
+.ref-agent-project-tree-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	margin-left: auto;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	font-size: 12px;
+	line-height: 1;
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 0.14s ease, background 0.14s ease;
+	flex-shrink: 0;
+}
+
+.ref-agent-project-tree-ref.is-current-group:hover .ref-agent-project-tree-remove {
+	opacity: 1;
+}
+
+.ref-agent-project-tree-remove:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+}
+
+/* workspace 文件身份分组徽标 */
+.ref-agent-workspace-file-badge {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 6px;
+	padding: 0 5px;
+	height: 14px;
+	border-radius: 999px;
+	background: var(--void-bg-2);
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 1;
+	flex-shrink: 0;
+}
+
 .ref-agent-workspace-row-shell.is-active .ref-agent-workspace-row-badge {
 	color: var(--void-fg-1);
 	border-color: var(--void-border);
@@ -15572,6 +15716,23 @@ body.is-resizing-browser-capture-dock {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* 工作区文件身份徽标（打开弹框最近列表组合工作区条目） */
+.ws-modal-row-badge {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 7px;
+	padding: 0 6px;
+	height: 15px;
+	border-radius: 999px;
+	background: var(--void-bg-2);
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 1;
+	vertical-align: 1px;
 }
 
 .ws-modal-runon {

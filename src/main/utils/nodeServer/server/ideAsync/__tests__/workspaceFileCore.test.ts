@@ -21,7 +21,8 @@ describe('workspaceFileCore 序列化', () => {
     ]);
   });
 
-  it('保存序列化：主项目写 "."，参考项目写相对文件所在目录的路径', () => {
+  it('保存序列化：主项目写相对 targetDir 路径（文件在主项目内时为 "."），参考项目写相对文件所在目录的路径', () => {
+    // info 典型场景：文件保存于主项目父目录（saveUntitled 默认位置），主项目须写 "main" 而非 "."
     const json = serializeWorkspaceFoldersForSave({
       mainRoot: 'D:\\work\\main',
       refPaths: ['D:\\work\\vscode-main', 'D:\\other\\lib'],
@@ -29,10 +30,20 @@ describe('workspaceFileCore 序列化', () => {
     });
     const parsed = JSON.parse(json) as { folders: Array<{ path: string }> };
     expect(parsed.folders).toEqual([
-      { path: '.', name: 'main' },
+      { path: 'main', name: 'main' },
       { path: 'vscode-main', name: 'vscode-main' },
       { path: '../other/lib', name: 'lib' },
     ]);
+  });
+
+  it('保存序列化：文件保存在主项目内部时主项目写 "."（round-trip 一致）', () => {
+    const json = serializeWorkspaceFoldersForSave({
+      mainRoot: 'D:\\work\\main',
+      refPaths: [],
+      targetDir: 'D:\\work\\main',
+    });
+    const parsed = JSON.parse(json) as { folders: Array<{ path: string }> };
+    expect(parsed.folders).toEqual([{ path: '.', name: 'main' }]);
   });
 
   it('保存序列化：同盘符外目录用相对路径；跨盘符回退绝对路径', () => {

@@ -158,3 +158,58 @@ describe('workspace:removeReference', () => {
     expect(keys).not.toContain(refB.replace(/\\/g, '/').toLowerCase());
   });
 });
+
+describe('workspace:addReference 指定 mainPath（历史工作区绑定）', () => {
+  let histRoot = '';
+  let histRef = '';
+
+  beforeAll(async () => {
+    const base = path.dirname(mainRoot);
+    histRoot = path.join(base, 'hist-main');
+    histRef = path.join(base, 'hist-ref');
+    await fs.mkdir(histRoot, { recursive: true });
+    await fs.mkdir(histRef, { recursive: true });
+  });
+
+  it('为历史主项目添加参考项目（不影响当前 root 的 refs）', async () => {
+    // info 当前 root=mainRoot，refs 里已无 refB（上一组用例移除）
+    const r = await workspaceRpc(makeProps('workspace:addReference', [histRef, histRoot]));
+    expect(r.ok).toBe(true);
+    const snap = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as {
+      refsByProject: Record<string, string[]>;
+    };
+    const histKey = histRoot.replace(/\\/g, '/').toLowerCase();
+    const curKey = mainRoot.replace(/\\/g, '/').toLowerCase();
+    expect(snap.refsByProject[histKey]).toEqual([histRef]);
+    // info 当前主项目的 refs 未被污染（不含 histRef）
+    expect((snap.refsByProject[curKey] ?? []).some((p) => p === histRef)).toBe(false);
+  });
+
+  it('mainPath 校验矩阵以指定主项目为基准', async () => {
+    const same = await workspaceRpc(makeProps('workspace:addReference', [histRoot, histRoot]));
+    expect(same).toMatchObject({ ok: false, error: 'same-as-main' });
+
+    // info refA 与 histRoot 同级不嵌套，但与 histRef 嵌套校验独立——用 refA 内子目录命中 nested-with-reference
+    await fs.mkdir(path.join(histRef, 'inner'), { recursive: true });
+    const nestedRef = await workspaceRpc(
+      makeProps('workspace:addReference', [path.join(histRef, 'inner'), histRoot]),
+    );
+    expect(nestedRef).toMatchObject({ ok: false, error: 'nested-with-reference' });
+
+    // info mainPath 自身不存在 → path-not-found（主项目校验）
+    const ghostMain = await workspaceRpc(
+      makeProps('workspace:addReference', [refA, path.join(path.dirname(mainRoot), 'ghost-main')]),
+    );
+    expect(ghostMain).toMatchObject({ ok: false, error: 'path-not-found' });
+  });
+
+  it('mainPath 省略时回落当前 root（既有语义回归）', async () => {
+    const r = await workspaceRpc(makeProps('workspace:addReference', [refB]));
+    expect(r.ok).toBe(true);
+    const snap = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as {
+      refsByProject: Record<string, string[]>;
+    };
+    const curKey = mainRoot.replace(/\\/g, '/').toLowerCase();
+    expect(snap.refsByProject[curKey]).toContain(refB);
+  });
+});

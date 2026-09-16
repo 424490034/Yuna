@@ -331,6 +331,23 @@
 	white-space: nowrap;
 }
 
+/* 工作区文件身份徽标（欢迎页最近列表组合工作区条目） */
+.ref-welcome-recent-card-wsbadge {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 7px;
+	padding: 0 6px;
+	height: 15px;
+	border-radius: 999px;
+	background: var(--surface-2, var(--void-bg-2));
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 1;
+	vertical-align: 1px;
+}
+
 .ref-project-block--editor {
 	display: flex;
 	flex-direction: column;

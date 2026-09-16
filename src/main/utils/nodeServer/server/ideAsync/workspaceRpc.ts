@@ -493,6 +493,39 @@ async function searchSymbolsInWorkspace(
   return matchSymbolHits(allSymbols, query, limit);
 }
 
+/**
+ * 读取并挂载 .yuna-workspace 组合工作区文件（openWorkspaceFile 与 openPath 自动路由共用）：
+ * 文件内容优先组装 folders，主项目目录校验通过后写快照并把文件路径置顶 recents。
+ */
+async function openWorkspaceFileByPath(
+  target: string,
+): Promise<IdeWorkspaceRpcResp> {
+  const abs = path.resolve(target);
+  let content: string;
+  try {
+    content = await fs.readFile(abs, 'utf-8');
+  } catch {
+    return { ok: false, error: 'path-not-found' };
+  }
+  const parsed = parseWorkspaceFileContent(content, abs);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
+  }
+  try {
+    const stat = await fs.stat(parsed.mainRoot);
+    if (!stat.isDirectory()) {
+      return { ok: false, error: 'not-a-directory' };
+    }
+  } catch {
+    return { ok: false, error: 'path-not-found' };
+  }
+  applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths);
+  const after = readSnapshot();
+  after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, MAX_RECENTS);
+  writeSnapshot(after);
+  return { ok: true, root: path.resolve(parsed.mainRoot), configPath: abs };
+}
+
 /** /ide/workspace/rpc 入口：IDE 工作区目录挂载、文件树与磁盘读写 */
 export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -511,7 +544,25 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
     case 'workspace:addReference': {
-      if (!root) {
+      // info args[1]=mainPath（可选）：为历史主项目绑定参考项目；缺省回落当前 root（既有语义）
+      const mainPathRaw = asString(argAt(args, 1)).trim();
+      let baseMain = root;
+      if (mainPathRaw) {
+        if (!path.isAbsolute(mainPathRaw)) {
+          return { ok: false, error: 'invalid-path' };
+        }
+        const mainAbs = path.resolve(mainPathRaw);
+        try {
+          const mainStat = await fs.stat(mainAbs);
+          if (!mainStat.isDirectory()) {
+            return { ok: false, error: 'not-a-directory' };
+          }
+        } catch {
+          return { ok: false, error: 'path-not-found' };
+        }
+        baseMain = mainAbs;
+      }
+      if (!baseMain) {
         return { ok: false, error: 'no-workspace' };
       }
       const raw = asString(argAt(args, 0)).trim();
@@ -530,13 +581,13 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       } catch {
         return { ok: false, error: 'path-not-found' };
       }
-      if (normRootKey(abs) === normRootKey(root)) {
+      if (normRootKey(abs) === normRootKey(baseMain)) {
         return { ok: false, error: 'same-as-main' };
       }
-      if (isNestedPath(abs, root)) {
+      if (isNestedPath(abs, baseMain)) {
         return { ok: false, error: 'nested-with-main' };
       }
-      const mainKey = normRootKey(root);
+      const mainKey = normRootKey(baseMain);
       const existing = snapshot.refsByProject[mainKey] ?? [];
       if (existing.some((p) => normRootKey(p) === normRootKey(abs))) {
         return { ok: false, error: 'already-referenced' };
@@ -659,30 +710,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!target) {
         return { ok: false, error: 'invalid-open-path' };
       }
-      const abs = path.resolve(target);
-      let content: string;
-      try {
-        content = await fs.readFile(abs, 'utf-8');
-      } catch {
-        return { ok: false, error: 'path-not-found' };
-      }
-      const parsed = parseWorkspaceFileContent(content, abs);
-      if (!parsed.ok) {
-        return { ok: false, error: parsed.error };
-      }
-      try {
-        const stat = await fs.stat(parsed.mainRoot);
-        if (!stat.isDirectory()) {
-          return { ok: false, error: 'not-a-directory' };
-        }
-      } catch {
-        return { ok: false, error: 'path-not-found' };
-      }
-      applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths);
-      const after = readSnapshot();
-      after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, MAX_RECENTS);
-      writeSnapshot(after);
-      return { ok: true, root: path.resolve(parsed.mainRoot), configPath: abs };
+      return openWorkspaceFileByPath(target);
     }
 
     // info 原生目录选择并挂载
@@ -695,11 +723,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, path: root };
     }
 
-    // info 打开指定目录为工作区（最近列表项复选）
+    // info 打开指定目录为工作区（最近列表项复选）；.yuna-workspace 文件自动路由组合工作区语义
     case 'workspace:openPath': {
       const target = asString(argAt(args, 0));
       if (!target) {
         return { ok: false, error: 'invalid-open-path' };
+      }
+      // info workspace 文件后缀 → 直接走组合工作区打开（渲染层无需区分调用）
+      if (target.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
+        return openWorkspaceFileByPath(target);
       }
       try {
         const stat = await fs.stat(target);
@@ -724,25 +756,53 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true };
     }
 
-    // info 最近工作区列表（逐项存在性过滤：已删除/不可达目录不再返回并同步修剪持久化列表，
-    // info 对齐 Async 逐项 fs.existsSync 语义）
+    // info 最近工作区列表（逐项存在性过滤：已删除/不可达条目不再返回并同步修剪持久化列表。
+    // info 目录条目返回 paths；.yuna-workspace 文件条目返回 workspaceFiles（组合工作区身份保留，
+    // info 不再按 isDirectory 误删——对齐 VS Code 最近列表的 workspace 文件身份语义）
     case 'workspace:listRecents': {
       const snapshot = readSnapshot();
+      // info 逐项分类：目录条目 / workspace 文件条目 / 失效（null）
       const checks = await Promise.all(
-        snapshot.recents.map(async (p) => {
+        snapshot.recents.map(async (p): Promise<{ dir: string | null; wsFile: string | null } | null> => {
+          const isWsFile = p.toLowerCase().endsWith(WORKSPACE_FILE_EXT);
           try {
-            return (await fs.stat(p)).isDirectory() ? p : null;
+            const stat = await fs.stat(p);
+            if (isWsFile) {
+              // info workspace 文件按文件存在性判定
+              return stat.isFile() ? { dir: null, wsFile: p } : null;
+            }
+            return stat.isDirectory() ? { dir: p, wsFile: null } : null;
           } catch {
             return null;
           }
         }),
       );
-      const paths = checks.filter((p): p is string => Boolean(p));
-      if (paths.length !== snapshot.recents.length) {
-        snapshot.recents = paths;
+      const kept = checks.filter((c): c is { dir: string | null; wsFile: string | null } => Boolean(c));
+      const keptPaths = kept.map((c) => c.dir ?? c.wsFile ?? '');
+      if (keptPaths.length !== snapshot.recents.length) {
+        snapshot.recents = keptPaths;
         writeSnapshot(snapshot);
       }
-      return { ok: true, paths };
+      const paths = kept.map((c) => c.dir).filter((p): p is string => Boolean(p));
+      const workspaceFiles = kept.map((c) => c.wsFile).filter((p): p is string => Boolean(p));
+      // info refsByPath：目录存在的主项目 → 参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取）
+      const refsByPath: Record<string, string[]> = {};
+      for (const [key, refs] of Object.entries(snapshot.refsByProject)) {
+        const validRefs: string[] = [];
+        for (const ref of refs) {
+          try {
+            if ((await fs.stat(ref)).isDirectory()) {
+              validRefs.push(ref);
+            }
+          } catch {
+            // info 已删除的参考项目不返回
+          }
+        }
+        if (validRefs.length > 0) {
+          refsByPath[key] = validRefs;
+        }
+      }
+      return { ok: true, paths, workspaceFiles, refsByPath };
     }
 
     // info 移除最近列表项

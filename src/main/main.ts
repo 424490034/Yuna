@@ -15,6 +15,7 @@
 // info userData 环境隔离引导：必须置于所有 import 之前，先于业务模块与单实例锁执行
 import './bootstrapUserData';
 import path from 'path';
+import fs from 'fs';
 import {
   app,
   BrowserWindow,
@@ -251,10 +252,22 @@ export const TerminalIntegrationPath = resolveHtmlPath(
   WindowRoute.TerminalIntegrationRoute,
 );
 
+// info Electron >= 42.11 下 dev 运行 app.isPackaged 可能为 true，packaged 路径需存在性校验
+const resolveAssetsRoot = (): string => {
+  if (app.isPackaged) {
+    const packagedAssets = path.join(
+      (process as unknown as NodeJS.Process).resourcesPath,
+      'assets',
+    );
+    if (fs.existsSync(packagedAssets)) {
+      return packagedAssets;
+    }
+  }
+  return path.join(appPath, 'assets');
+};
+
 export const getAssetPath = (...paths: string[]): string => {
-  const RESOURCES_PATH = app.isPackaged
-    ? path.join((process as unknown as NodeJS.Process).resourcesPath, 'assets')
-    : path.join(appPath, 'assets');
+  const RESOURCES_PATH = resolveAssetsRoot();
 
   return path.join(RESOURCES_PATH, ...paths);
 };
@@ -328,10 +341,8 @@ if (!gotTheLock) {
   });
 }
 
-// 静态资源路径
-export const RESOURCES_PATH = app.isPackaged
-  ? path.join((process as unknown as NodeJS.Process).resourcesPath, 'assets')
-  : path.join(appPath, 'assets');
+// 静态资源路径（同 resolveAssetsRoot：packaged 路径存在性校验，兼容 Electron >= 42.11 dev）
+export const RESOURCES_PATH = resolveAssetsRoot();
 
 let mainWindow: BrowserWindow | null = null;
 

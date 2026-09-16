@@ -5,6 +5,7 @@ import {
 	IconChevron,
 	IconDotsHorizontal,
 	IconExplorer,
+	IconFolderPlus,
 	IconPlus,
 	IconPlugin,
 	IconSearch,
@@ -14,12 +15,24 @@ import {
 	IconNewItem,
 } from '../common/icons';
 
+/** agent 侧栏参考项目行（树级子节点） */
+export type AgentSidebarRefRow = {
+	/** 参考项目绝对路径（rootKey） */
+	rootKey: string;
+	/** 展示名（basename） */
+	name: string;
+};
+
 export type AgentSidebarWorkspace = {
 	path: string;
 	name: string;
 	parent: string;
 	isCurrent: boolean;
 	isCollapsed: boolean;
+	/** 该分组是否为 .yuna-workspace 文件身份（组合工作区） */
+	isWorkspaceFile: boolean;
+	/** 参考项目列表（树级子节点；仅主项目目录身份时有效） */
+	refs: AgentSidebarRefRow[];
 	threadCount: number;
 	todayThreads: ThreadInfo[];
 	archivedThreads: ThreadInfo[];
@@ -41,6 +54,12 @@ export type AgentLeftSidebarProps = {
 	openWorkspaceMenu: (path: string, anchor: HTMLButtonElement) => void;
 	onNewThread: () => void;
 	onNewThreadForWorkspace: (path: string) => void;
+	/** 为指定工作区（主项目）绑定参考项目：弹目录选择框 → addReference(mainPath) */
+	onBindReferenceForWorkspace: (mainPath: string) => void;
+	/** 移除当前工作区的参考项目（仅当前分组渲染入口） */
+	onRemoveReferenceForWorkspace: (rootKey: string) => void;
+	/** 绑定请求进行中（按钮禁用防重复） */
+	referenceActionBusy: boolean;
 	openWorkspacePicker: () => void;
 	openQuickOpen: () => void;
 	openPluginSettings: () => void;
@@ -65,6 +84,9 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	openWorkspaceMenu,
 	onNewThread,
 	onNewThreadForWorkspace,
+	onBindReferenceForWorkspace,
+	onRemoveReferenceForWorkspace,
+	referenceActionBusy,
 	openWorkspacePicker,
 	openQuickOpen,
 	openPluginSettings,
@@ -72,6 +94,9 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	openSkillsSettings,
 	openUniversalTerminal,
 }: AgentLeftSidebarProps) {
+	/** 分组展示名：workspace 文件身份去 .yuna-workspace 后缀 */
+	const groupDisplayName = (ws: AgentSidebarWorkspace): string =>
+		ws.isWorkspaceFile ? ws.name.replace(/\.yuna-workspace$/i, '') : ws.name;
 	return (
 		<div className="ref-left-agent-nest">
 			<div className="ref-left-scroll">
@@ -227,17 +252,34 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 															<IconExplorer />
 														</span>
 														<span className="ref-agent-workspace-row-copy">
-															<span className="ref-agent-workspace-row-label" title={ws.path}>
-																{ws.name}
-															</span>
+														<span className="ref-agent-workspace-row-label" title={ws.path}>
+															{groupDisplayName(ws)}
+															{ws.isWorkspaceFile ? (
+																<span className="ref-agent-workspace-file-badge">{t('app.workspaceBadge')}</span>
+															) : null}
 														</span>
-														{ws.threadCount > 0 ? (
+													</span>
+													{ws.threadCount > 0 ? (
 															<span className="ref-agent-workspace-row-badge">{ws.threadCount}</span>
 														) : null}
 													</button>
 												)}
 
 												<div className="ref-agent-workspace-actions">
+													<button
+														type="button"
+														className="ref-agent-workspace-action-btn"
+														title={t('app.bindReferenceTitle')}
+														aria-label={t('app.bindReferenceTitle')}
+														disabled={referenceActionBusy}
+														onClick={(e) => {
+															e.stopPropagation();
+															if (referenceActionBusy) return;
+															onBindReferenceForWorkspace(ws.path);
+														}}
+													>
+														<IconFolderPlus />
+													</button>
 													<button
 														type="button"
 														className="ref-agent-workspace-action-btn"
@@ -273,6 +315,52 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 													</button>
 												</div>
 											</div>
+
+											{/* 项目树：主项目 + 参考项目（树级连线；展开时可见） */}
+											{!ws.isWorkspaceFile && ws.refs.length > 0 ? (
+												<div className={`ref-agent-project-tree ${showThreads ? '' : 'is-hidden'}`} aria-hidden={!showThreads}>
+													<div className="ref-agent-project-tree-main" title={ws.path}>
+														<span className="ref-agent-project-tree-line" aria-hidden />
+														<IconExplorer className="ref-agent-project-tree-icon" />
+														<span className="ref-agent-project-tree-name">{groupDisplayName(ws)}</span>
+														<span className="ref-agent-project-tree-badge">{t('app.mainProjectBadge')}</span>
+													</div>
+													{ws.refs.map((ref, idx) => {
+														const isLast = idx === ws.refs.length - 1;
+														return (
+															<div
+																key={ref.rootKey}
+																className={`ref-agent-project-tree-ref ${isLast ? 'is-last' : ''} ${
+																	ws.isCurrent ? 'is-current-group' : ''
+																}`}
+															>
+																<span className={`ref-agent-project-tree-line ${isLast ? 'is-last' : ''}`} aria-hidden />
+																<IconExplorer className="ref-agent-project-tree-icon is-ref" />
+																<span className="ref-agent-project-tree-name" title={ref.rootKey}>
+																	{ref.name}
+																</span>
+																<span className="ref-agent-project-tree-badge">{t('app.referenceBadge')}</span>
+																{ws.isCurrent ? (
+																	<button
+																		type="button"
+																		className="ref-agent-project-tree-remove"
+																		title={t('app.referenceRemoveTitle')}
+																		aria-label={t('app.referenceRemoveTitle')}
+																		disabled={referenceActionBusy}
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			if (referenceActionBusy) return;
+																			onRemoveReferenceForWorkspace(ref.rootKey);
+																		}}
+																	>
+																		×
+																	</button>
+																) : null}
+															</div>
+														);
+													})}
+												</div>
+											) : null}
 
 											<div className={`ref-collapse-grid ${showThreads ? 'is-open' : ''}`}>
 												<div className="ref-collapse-inner">

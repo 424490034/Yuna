@@ -494,6 +494,10 @@ function AppMainWorkspaceInner() {
 		setHomeRecents,
 		folderRecents,
 		setFolderRecents,
+		/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份） */
+		workspaceFileRecents,
+		/** 主项目 → 参考项目记忆（agent 侧栏树级展示） */
+		refsByPath,
 		workspaceAliases,
 		setWorkspaceAliases,
 		hiddenAgentWorkspacePaths,
@@ -1559,6 +1563,13 @@ function AppMainWorkspaceInner() {
 				parent: workspacePathParent(path),
 				isCurrent: !!workspace && normWorkspaceRootKey(path) === normWorkspaceRootKey(workspace),
 				isCollapsed: isAgentWorkspaceCollapsed(path, collapsedAgentWorkspacePaths),
+				/** .yuna-workspace 文件身份（组合工作区分组） */
+				isWorkspaceFile: /\.yuna-workspace$/i.test(path),
+				/** 参考项目树（来自 listRecents 的 refsByPath 记忆） */
+				refs: (refsByPath[path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()] ?? []).map((refPath) => ({
+					rootKey: refPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(),
+					name: refPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? refPath,
+				})),
 				threadCount: list.length,
 				todayThreads: today,
 				archivedThreads: archived,
@@ -1573,6 +1584,7 @@ function AppMainWorkspaceInner() {
 		threadSearch,
 		workspaceAliases,
 		collapsedAgentWorkspacePaths,
+		refsByPath,
 	]);
 
 	/** 是否已有会话内容（消息或等待回复） */
@@ -3240,6 +3252,35 @@ function AppMainWorkspaceInner() {
 		[removeReferenceFolder, mapReferenceError, showTransientToast, t, clearReferenceStatus]
 	);
 
+	/** agent 侧栏：为指定工作区（主项目）绑定参考项目（弹目录选择框 → addReference mainPath） */
+	const onBindReferenceForWorkspace = useCallback(
+		async (mainPath: string): Promise<void> => {
+			if (!shell) {
+				return;
+			}
+			const picked = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; canceled?: boolean; path?: string };
+			if (!picked.ok || !picked.path) {
+				return;
+			}
+			const r = await addReferenceFolder(picked.path, mainPath);
+			if (r.ok) {
+				const name = picked.path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? picked.path;
+				showTransientToast(true, t('app.referenceAddSuccess', { name }));
+			} else {
+				showTransientToast(false, t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }));
+			}
+		},
+		[shell, addReferenceFolder, mapReferenceError, showTransientToast, t]
+	);
+
+	/** agent 侧栏：移除当前工作区的参考项目（toast 统一反馈） */
+	const onRemoveReferenceForWorkspace = useCallback(
+		(rootKey: string): void => {
+			void onRemoveReferenceFolder(rootKey);
+		},
+		[onRemoveReferenceFolder]
+	);
+
 	/** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
 	const onAtMentionFileChipPreview = useCallback(
 		(relPath: string) => {
@@ -4585,6 +4626,9 @@ function AppMainWorkspaceInner() {
 		openWorkspaceMenu,
 		onNewThread: composerInvokeNewThread,
 		onNewThreadForWorkspace,
+		onBindReferenceForWorkspace,
+		onRemoveReferenceForWorkspace,
+		referenceActionBusy,
 		setWorkspacePickerOpen,
 		openQuickOpen,
 		openSettingsPage,
@@ -5336,6 +5380,7 @@ function AppMainWorkspaceInner() {
 				<AppWorkspaceWelcome
 					t={t}
 					homeRecents={homeRecents}
+					workspaceFileRecents={workspaceFileRecents}
 					onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
 					onOpenWorkspacePath={(p) => void openWorkspaceByPath(p)}
 				/>
