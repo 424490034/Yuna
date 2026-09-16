@@ -105,6 +105,8 @@ export const messagesZhCN: Record<string, string> = {
 	'app.fileMenu.openFolder': '打开文件夹…',
 	'app.fileMenu.openRecent': '打开最近的文件夹',
 	'app.fileMenu.openRecentEmpty': '无最近文件夹',
+	'app.fileMenu.removeRecent': '从最近打开中移除',
+	'app.fileMenu.clearRecents': '清除最近打开',
 	'app.fileMenu.save': '保存',
 	'app.fileMenu.saveAs': '另存为…',
 	'app.fileMenu.saveAsDialogTitle': '另存为',

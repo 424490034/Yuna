@@ -1192,12 +1192,18 @@ const invokeHandler = async (
     case channel === 'workspace:get':
       return { root: mockWorkspace.currentRoot };
     case channel === 'workspace:listRecents':
-      // info paths=目录条目；workspaceFiles=组合工作区文件条目；refsByPath=主项目参考记忆
+      // info paths=目录条目；workspaceFiles=组合工作区文件条目；recents=统一 MRU 条目；refsByPath=主项目参考记忆
       return {
         paths: mockWorkspace.recents.map((r: { root: string }) => r.root),
         workspaceFiles: [],
+        recents: mockWorkspace.recents.map((r: { root: string }) => ({
+          path: r.root,
+          kind: 'folder' as const,
+        })),
         refsByPath: {},
       };
+    case channel === 'workspace:clearRecents':
+      return { ok: true };
     case channel === 'workspace:listFiles':
       return mockWorkspace.files;
     case channel === 'workspace:searchFiles':

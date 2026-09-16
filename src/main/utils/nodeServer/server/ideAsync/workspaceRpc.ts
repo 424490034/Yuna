@@ -785,6 +785,13 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       const paths = kept.map((c) => c.dir).filter((p): p is string => Boolean(p));
       const workspaceFiles = kept.map((c) => c.wsFile).filter((p): p is string => Boolean(p));
+      // info 统一 MRU 序条目列表（对齐 VS Code IRecentlyOpened.workspaces 语义：目录与 workspace 文件
+      // info 混排、保留原始最近打开顺序），供顶部菜单等需完整顺序的 UI 消费
+      const recents = kept.map((c) =>
+        c.wsFile
+          ? { path: c.wsFile, kind: 'workspace' as const }
+          : { path: c.dir as string, kind: 'folder' as const },
+      );
       // info refsByPath：目录存在的主项目 → 参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取）
       const refsByPath: Record<string, string[]> = {};
       for (const [key, refs] of Object.entries(snapshot.refsByProject)) {
@@ -802,7 +809,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           refsByPath[key] = validRefs;
         }
       }
-      return { ok: true, paths, workspaceFiles, refsByPath };
+      return { ok: true, paths, workspaceFiles, recents, refsByPath };
+    }
+
+    // info 清空最近打开列表（对齐 VS Code Clear Recently Opened 语义）
+    case 'workspace:clearRecents': {
+      const snapshot = readSnapshot();
+      snapshot.recents = [];
+      writeSnapshot(snapshot);
+      return { ok: true };
     }
 
     // info 移除最近列表项

@@ -494,6 +494,9 @@ function AppMainWorkspaceInner() {
 		setHomeRecents,
 		folderRecents,
 		setFolderRecents,
+		recentEntries,
+		clearRecents,
+		removeRecentByPath,
 		/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份） */
 		workspaceFileRecents,
 		/** 主项目 → 参考项目记忆（agent 侧栏树级展示） */
@@ -5312,6 +5315,9 @@ function AppMainWorkspaceInner() {
 				shell={shell}
 				workspace={workspace}
 				folderRecents={folderRecents}
+				recentEntries={recentEntries}
+				removeRecentByPath={removeRecentByPath}
+				clearRecents={clearRecents}
 				activeTabId={activeTabId}
 				windowMaximized={windowMaximized}
 				fileMenuRef={fileMenuRef}

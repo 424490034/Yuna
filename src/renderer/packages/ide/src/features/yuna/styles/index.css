@@ -1339,6 +1339,115 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	white-space: nowrap;
 }
 
+/* ── 最近打开条目（名称 + 父路径两行 + 工作区徽标 + 当前项标记 + hover 移除） ── */
+
+.ref-menu-recent-item {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	padding: 0 4px 0 0;
+}
+
+.ref-menu-recent-item-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 1px;
+	padding: 6px 8px 6px 14px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: 12px;
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+	border-radius: 6px;
+}
+
+.ref-menu-recent-item-main:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-menu-recent-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+}
+
+.ref-menu-recent-parent {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
+.ref-menu-recent-wsbadge {
+	flex-shrink: 0;
+	padding: 0 5px;
+	border-radius: 4px;
+	background: var(--void-bg-3);
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 15px;
+}
+
+.ref-menu-recent-dot {
+	flex-shrink: 0;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--void-accent, var(--void-fg-2));
+}
+
+.ref-menu-recent-item.is-current .ref-menu-recent-name {
+	color: var(--void-fg-0);
+}
+
+.ref-menu-recent-remove {
+	flex-shrink: 0;
+	align-self: center;
+	display: none;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-fg-3);
+	cursor: pointer;
+}
+
+.ref-menu-recent-item:hover .ref-menu-recent-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.ref-menu-recent-remove:hover {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+.ref-menu-recent-clear {
+	color: var(--void-fg-3);
+}
+
+.ref-menu-recent-clear:hover {
+	color: var(--void-fg-0);
+}
+
 .ref-icon-tile {
 	display: flex;
 	align-items: center;

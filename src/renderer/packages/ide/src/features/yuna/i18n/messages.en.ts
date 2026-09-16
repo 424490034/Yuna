@@ -101,6 +101,8 @@ export const messagesEn: Record<string, string> = {
 	'app.fileMenu.openFolder': 'Open Folder…',
 	'app.fileMenu.openRecent': 'Open Recent',
 	'app.fileMenu.openRecentEmpty': 'No recent folders',
+	'app.fileMenu.removeRecent': 'Remove from Recently Opened',
+	'app.fileMenu.clearRecents': 'Clear Recently Opened',
 	'app.fileMenu.save': 'Save',
 	'app.fileMenu.saveAs': 'Save As…',
 	'app.fileMenu.saveAsDialogTitle': 'Save As',

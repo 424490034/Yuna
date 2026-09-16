@@ -17,6 +17,12 @@ export type AppShellMenubarProps = {
 	shell: Window['yunaShell'] | undefined;
 	workspace: string | null;
 	folderRecents: string[];
+	/** 最近打开统一条目（MRU 序，目录与 .yuna-workspace 文件混排） */
+	recentEntries: Array<{ path: string; kind: 'folder' | 'workspace' }>;
+	/** 移除最近列表单条 */
+	removeRecentByPath: (target: string) => void;
+	/** 清空最近列表 */
+	clearRecents: () => boolean | void | Promise<boolean | void>;
 	activeTabId: string | null;
 	windowMaximized: boolean;
 	fileMenuRef: RefObject<HTMLDivElement | null>;
@@ -92,6 +98,9 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 	shell,
 	workspace,
 	folderRecents,
+	recentEntries,
+	removeRecentByPath,
+	clearRecents,
 	activeTabId,
 	windowMaximized,
 	fileMenuRef,
@@ -185,6 +194,10 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 								isDesktopShell={!!shell}
 								hasWorkspace={!!workspace}
 								folderRecents={folderRecents}
+							recentEntries={recentEntries}
+							currentWorkspace={workspace}
+							onRemoveRecent={removeRecentByPath}
+							onClearRecents={() => void clearRecents()}
 								canSave={!!activeTabId}
 								canEditorClose={!!activeTabId}
 								canCloseFolder={!!shell && !!workspace}

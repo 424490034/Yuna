@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n';
 
 function IconChevronSub({ className }: { className?: string }) {
@@ -9,11 +9,23 @@ function IconChevronSub({ className }: { className?: string }) {
 	);
 }
 
+function IconCloseX({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+			<path d="M8 8.707l3.646 3.647.708-.708L8.707 8l3.647-3.646-.708-.708L8 7.293 4.354 3.646l-.708.708L7.293 8l-3.647 3.646.708.708L8 8.707z" />
+		</svg>
+	);
+}
+
 export type MenubarFileMenuProps = {
 	onClose: () => void;
 	isDesktopShell: boolean;
 	hasWorkspace: boolean;
 	folderRecents: string[];
+	/** 最近打开统一条目（MRU 序，目录与 .yuna-workspace 文件混排） */
+	recentEntries: Array<{ path: string; kind: 'folder' | 'workspace' }>;
+	/** 当前打开的工作区主项目路径（命中时条目打点标记） */
+	currentWorkspace: string | null;
 	canSave: boolean;
 	canEditorClose: boolean;
 	canCloseFolder: boolean;
@@ -24,6 +36,8 @@ export type MenubarFileMenuProps = {
 	onOpenFile: () => void;
 	onOpenFolder: () => void;
 	onOpenRecentPath: (absPath: string) => void;
+	onRemoveRecent: (absPath: string) => void;
+	onClearRecents: () => void;
 	onSave: () => void;
 	onSaveAs: () => void;
 	onRevert: () => void;
@@ -32,11 +46,28 @@ export type MenubarFileMenuProps = {
 	onQuit: () => void;
 };
 
-function displayRecentPath(p: string, maxLen: number): string {
-	if (p.length <= maxLen) {
-		return p;
+/** 菜单内最近条目最大展示数（对齐 VS Code MAX_MENU_RECENT_ENTRIES） */
+const MAX_MENU_RECENT_ENTRIES = 10;
+
+/** 路径拆为「名称 + 父路径」（对齐 VS Code splitRecentLabel 的 Quick Pick 展示语义） */
+function splitRecentPath(p: string): { name: string; parent: string } {
+	const norm = p.replace(/\\/g, '/');
+	const idx = norm.lastIndexOf('/');
+	if (idx <= 0) {
+		return { name: p, parent: '' };
 	}
-	return `…${p.slice(-(maxLen - 1))}`;
+	// info Windows 盘根（如 D:/foo）保留盘符到父路径
+	const isDriveRoot = idx === 2;
+	return {
+		name: norm.slice(idx + 1) || p,
+		parent: isDriveRoot ? norm.slice(0, 3) : norm.slice(0, idx),
+	};
+}
+
+/** 工作区文件条目展示名：去 .yuna-workspace 后缀（对齐 VS Code getWorkspaceLabel） */
+function workspaceDisplayName(p: string): string {
+	const base = p.replace(/\\/g, '/').split('/').pop() ?? p;
+	return base.replace(/\.yuna-workspace$/i, '');
 }
 
 export function MenubarFileMenu({
@@ -44,6 +75,8 @@ export function MenubarFileMenu({
 	isDesktopShell,
 	hasWorkspace,
 	folderRecents,
+	recentEntries,
+	currentWorkspace,
 	canSave,
 	canEditorClose,
 	canCloseFolder,
@@ -54,6 +87,8 @@ export function MenubarFileMenu({
 	onOpenFile,
 	onOpenFolder,
 	onOpenRecentPath,
+	onRemoveRecent,
+	onClearRecents,
 	onSave,
 	onSaveAs,
 	onRevert,
@@ -66,6 +101,22 @@ export function MenubarFileMenu({
 
 	const needWs = !isDesktopShell || !hasWorkspace;
 
+	/** 关闭整个菜单（先收子菜单再回调外层关闭） */
+	const closeAll = useCallback(() => {
+		setRecentOpen(false);
+		onClose();
+	}, [onClose]);
+
+	/** 统一条目列表：优先消费 recents（MRU 序混排），兜底回落 folderRecents（旧数据源） */
+	const items = (
+		recentEntries.length > 0
+			? recentEntries
+			: folderRecents.map((p) => ({ path: p, kind: 'folder' as const }))
+	).slice(0, MAX_MENU_RECENT_ENTRIES);
+
+	/** 当前工作区路径归一化（Windows 大小写 + 反斜杠） */
+	const normalizedCurrent = currentWorkspace?.replace(/\\/g, '/').toLowerCase() ?? null;
+
 	return (
 		<div className="ref-menu-dropdown" role="menu" aria-label={t('app.fileMenu.aria')}>
 			<button
@@ -75,7 +126,7 @@ export function MenubarFileMenu({
 				disabled={needWs}
 				onClick={() => {
 					onNewFile();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.newFile')}</span>
@@ -87,7 +138,7 @@ export function MenubarFileMenu({
 				disabled={!isDesktopShell}
 				onClick={() => {
 					onNewWindow();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.newWindow')}</span>
@@ -99,7 +150,7 @@ export function MenubarFileMenu({
 				disabled={!isDesktopShell}
 				onClick={() => {
 					onNewEditorWindow();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.newEditorWindow')}</span>
@@ -112,7 +163,7 @@ export function MenubarFileMenu({
 				disabled={needWs}
 				onClick={() => {
 					onOpenFile();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.openFile')}</span>
@@ -124,7 +175,7 @@ export function MenubarFileMenu({
 				disabled={!isDesktopShell}
 				onClick={() => {
 					onOpenFolder();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.openFolder')}</span>
@@ -147,26 +198,76 @@ export function MenubarFileMenu({
 				</button>
 				{recentOpen && isDesktopShell ? (
 					<div className="ref-menu-submenu" role="menu" aria-label={t('app.fileMenu.openRecent')}>
-						{folderRecents.length === 0 ? (
+						{items.length === 0 ? (
 							<div className="ref-menu-submenu-empty">{t('app.fileMenu.openRecentEmpty')}</div>
 						) : (
-							folderRecents.map((p) => (
+							items.map((entry) => {
+								const isWs = entry.kind === 'workspace';
+								const name = isWs ? workspaceDisplayName(entry.path) : splitRecentPath(entry.path).name;
+								const parent = isWs ? splitRecentPath(entry.path).parent : splitRecentPath(entry.path).parent;
+								const isCurrent =
+									normalizedCurrent !== null &&
+									entry.path.replace(/\\/g, '/').toLowerCase() === normalizedCurrent;
+								return (
+									<div
+										key={entry.path}
+										className={`ref-menu-recent-item${isCurrent ? ' is-current' : ''}`}
+									>
+										<button
+											type="button"
+											role="menuitem"
+											className="ref-menu-recent-item-main"
+											title={entry.path}
+											onClick={() => {
+												onOpenRecentPath(entry.path);
+												closeAll();
+											}}
+										>
+											<span className="ref-menu-recent-name">
+												{name}
+												{isWs ? (
+													<span className="ref-menu-recent-wsbadge">
+														{t('app.workspaceBadge')}
+													</span>
+												) : null}
+												{isCurrent ? <span className="ref-menu-recent-dot" aria-hidden /> : null}
+											</span>
+											{parent ? (
+												<span className="ref-menu-recent-parent">{parent}</span>
+											) : null}
+										</button>
+										<button
+											type="button"
+											className="ref-menu-recent-remove"
+											aria-label={t('app.fileMenu.removeRecent')}
+											title={t('app.fileMenu.removeRecent')}
+											onClick={(e) => {
+												e.stopPropagation();
+												onRemoveRecent(entry.path);
+											}}
+										>
+											<IconCloseX />
+										</button>
+									</div>
+								);
+							})
+						)}
+						{items.length > 0 ? (
+							<>
+								<div className="ref-menu-dropdown-sep" role="separator" />
 								<button
-									key={p}
 									type="button"
 									role="menuitem"
-									className="ref-menu-dropdown-item ref-menu-submenu-path-item"
-									title={p}
+									className="ref-menu-dropdown-item ref-menu-recent-clear"
 									onClick={() => {
-										onOpenRecentPath(p);
-										onClose();
-										setRecentOpen(false);
+										onClearRecents();
+										closeAll();
 									}}
 								>
-									{displayRecentPath(p, 44)}
+									<span>{t('app.fileMenu.clearRecents')}</span>
 								</button>
-							))
-						)}
+							</>
+						) : null}
 					</div>
 				) : null}
 			</div>
@@ -178,7 +279,7 @@ export function MenubarFileMenu({
 				disabled={!canSave}
 				onClick={() => {
 					onSave();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.save')}</span>
@@ -191,7 +292,7 @@ export function MenubarFileMenu({
 				disabled={needWs || !canSave}
 				onClick={() => {
 					onSaveAs();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.saveAs')}</span>
@@ -203,7 +304,7 @@ export function MenubarFileMenu({
 				disabled={!canSave}
 				onClick={() => {
 					onRevert();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.revertFile')}</span>
@@ -216,7 +317,7 @@ export function MenubarFileMenu({
 				disabled={!canEditorClose}
 				onClick={() => {
 					onCloseEditor();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.closeEditor')}</span>
@@ -228,7 +329,7 @@ export function MenubarFileMenu({
 				disabled={!canCloseFolder}
 				onClick={() => {
 					onCloseFolder();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.closeFolder')}</span>
@@ -241,7 +342,7 @@ export function MenubarFileMenu({
 				disabled={!isDesktopShell}
 				onClick={() => {
 					onQuit();
-					onClose();
+					closeAll();
 				}}
 			>
 				<span>{t('app.fileMenu.quit')}</span>

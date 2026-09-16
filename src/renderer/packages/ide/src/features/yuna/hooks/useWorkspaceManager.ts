@@ -37,6 +37,14 @@ export type WorkspaceFileSearchItem = {
 	description: string;
 };
 
+/** 最近打开统一条目（对齐 VS Code IRecentFolder/IRecentWorkspace：目录与工作区文件混排 MRU 序） */
+export type RecentWorkspaceEntry = {
+	/** 绝对路径（目录或 .yuna-workspace 文件） */
+	path: string;
+	/** 条目身份：folder=普通目录；workspace=.yuna-workspace 组合工作区文件 */
+	kind: 'folder' | 'workspace';
+};
+
 /**
  * 管理工作区核心状态：路径、最近列表、别名。
  *
@@ -51,6 +59,8 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 	const [homeRecents, setHomeRecents] = useState<string[]>([]);
 	/** 文件菜单「打开最近的文件夹」：与是否打开工作区无关 */
 	const [folderRecents, setFolderRecents] = useState<string[]>([]);
+	/** 最近打开统一条目（MRU 序，含目录与 .yuna-workspace 文件；供顶部菜单消费） */
+	const [recentEntries, setRecentEntries] = useState<RecentWorkspaceEntry[]>([]);
 	const [workspaceAliases, setWorkspaceAliases] = useState<Record<string, string>>(() =>
 		readJsonStorage<Record<string, string>>(AGENT_WORKSPACE_ALIASES_KEY, {})
 	);
@@ -255,6 +265,7 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		if (!shell) {
 			setHomeRecents([]);
 			setFolderRecents([]);
+			setRecentEntries([]);
 			setWorkspaceFileRecents([]);
 			setRefsByPath({});
 			return;
@@ -266,20 +277,24 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 				const r = (await shell.invoke('workspace:listRecents')) as {
 					paths?: string[];
 					workspaceFiles?: string[];
+					recents?: RecentWorkspaceEntry[];
 					refsByPath?: Record<string, string[]>;
 				};
 				if (cancelled) return;
 				const paths = Array.isArray(r.paths) ? r.paths : [];
 				const wsFiles = Array.isArray(r.workspaceFiles) ? r.workspaceFiles : [];
+				const entries = Array.isArray(r.recents) ? r.recents : [];
 				const refs = r.refsByPath && typeof r.refsByPath === 'object' ? r.refsByPath : {};
 				if (!workspace) setHomeRecents(paths);
 				setFolderRecents(paths);
+				setRecentEntries(entries);
 				setWorkspaceFileRecents(wsFiles);
 				setRefsByPath(refs);
 			} catch {
 				if (!cancelled) {
 					setHomeRecents([]);
 					setFolderRecents([]);
+					setRecentEntries([]);
 					setWorkspaceFileRecents([]);
 					setRefsByPath({});
 				}
@@ -289,6 +304,43 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 			cancelled = true;
 		};
 	}, [shell, workspace]);
+
+	/** 清空最近打开列表（顶部菜单「清除最近打开」入口） */
+	const clearRecents = useCallback(async (): Promise<boolean> => {
+		if (!shell) return false;
+		try {
+			const r = (await shell.invoke('workspace:clearRecents')) as { ok?: boolean };
+			if (r?.ok) {
+				setRecentEntries([]);
+				setFolderRecents([]);
+				setWorkspaceFileRecents([]);
+				setHomeRecents([]);
+				return true;
+			}
+			return false;
+		} catch {
+			return false;
+		}
+	}, [shell]);
+
+	/** 从最近列表移除单条（目录或工作区文件路径精确匹配） */
+	const removeRecentByPath = useCallback(
+		(target: string): void => {
+			setRecentEntries((prev) => prev.filter((e) => e.path !== target));
+			setFolderRecents((prev) => prev.filter((p) => p !== target));
+			setWorkspaceFileRecents((prev) => prev.filter((p) => p !== target));
+			setHomeRecents((prev) => prev.filter((p) => p !== target));
+			if (!shell) return;
+			void (async () => {
+				try {
+					await shell.invoke('workspace:removeRecent', target);
+				} catch {
+					// info 主进程移除失败不打断 UI（下次拉取会以持久层为准）
+				}
+			})();
+		},
+		[shell],
+	);
 
 	return {
 		workspace,
@@ -316,6 +368,12 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		setHomeRecents,
 		folderRecents,
 		setFolderRecents,
+		/** 最近打开统一条目（MRU 序，目录与工作区文件混排；供顶部菜单消费） */
+		recentEntries,
+		/** 清空最近打开列表 */
+		clearRecents,
+		/** 移除最近列表单条 */
+		removeRecentByPath,
 		/** 最近列表中的 .yuna-workspace 文件条目 */
 		workspaceFileRecents,
 		/** 主项目 → 参考项目记忆（agent 侧栏树级展示） */

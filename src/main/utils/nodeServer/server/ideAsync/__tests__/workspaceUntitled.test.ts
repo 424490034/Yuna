@@ -207,6 +207,52 @@ describe('listRecents 工作区文件身份保留', () => {
     expect(((r.workspaceFiles ?? []) as string[])).not.toContain(ghost);
   });
 
+  it('listRecents 返回统一 MRU 序 recents 条目（kind 区分 folder/workspace）', async () => {
+    // info 造两个目录 + 一个 ws 文件按 MRU 序写入 recents
+    const dirA = path.join(base, 'mru-a');
+    const dirB = path.join(base, 'mru-b');
+    const wsMru = path.join(base, 'mru.yuna-workspace');
+    await fs.mkdir(dirA, { recursive: true });
+    await fs.mkdir(dirB, { recursive: true });
+    await fs.writeFile(wsMru, JSON.stringify({ folders: [{ path: dirA }] }), 'utf-8');
+    const snap = readWorkspaceSnapshotV2();
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      ...snap,
+      recents: [wsMru, dirB, dirA],
+    } as unknown as Record<string, unknown>);
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    const list = (r.recents ?? []) as Array<{ path: string; kind: string }>;
+    expect(list.map((e) => path.resolve(e.path))).toEqual([
+      path.resolve(wsMru),
+      path.resolve(dirB),
+      path.resolve(dirA),
+    ]);
+    expect(list.map((e) => e.kind)).toEqual(['workspace', 'folder', 'folder']);
+  });
+
+  it('clearRecents 清空最近列表并持久化', async () => {
+    const r0 = await workspaceRpc(makeProps('workspace:clearRecents', []));
+    expect(r0.ok).toBe(true);
+    expect(readWorkspaceSnapshotV2().recents).toEqual([]);
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    expect(((r.recents ?? []) as unknown[])).toEqual([]);
+  });
+
+  it('removeRecent 支持 kind=workspace 文件条目移除（按路径精确匹配）', async () => {
+    const dirA = path.join(base, 'mru-a');
+    const wsMru = path.join(base, 'mru2.yuna-workspace');
+    await fs.writeFile(wsMru, JSON.stringify({ folders: [{ path: dirA }] }), 'utf-8');
+    const snap = readWorkspaceSnapshotV2();
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      ...snap,
+      recents: [wsMru, dirA],
+    } as unknown as Record<string, unknown>);
+    const r = await workspaceRpc(makeProps('workspace:removeRecent', [wsMru]));
+    expect(r.ok).toBe(true);
+    expect(readWorkspaceSnapshotV2().recents).not.toContain(wsMru);
+    expect(readWorkspaceSnapshotV2().recents).toContain(dirA);
+  });
+
   it('openPath 对 .yuna-workspace 文件自动路由组合工作区语义', async () => {
     const wsFile = path.join(base, 'auto.yuna-workspace');
     await fs.writeFile(
