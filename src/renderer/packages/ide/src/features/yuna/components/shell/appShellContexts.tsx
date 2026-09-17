@@ -88,6 +88,7 @@ export type AppShellGitFilesValue = Pick<
 	| 'diffTotals'
 	| 'loadGitDiffPreviews'
 	| 'referencePathStatus'
+	| 'referenceChangedPaths'
 >;
 
 export type AppShellSettingsValue = Pick<
@@ -287,6 +288,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		loadGitDiffPreviews,
 		onGitBranchListFresh,
 		referencePathStatus,
+		referenceChangedPaths,
 		refreshReferenceStatus,
 		clearReferenceStatus,
 	} = useGitIntegration(shell, workspace);
@@ -336,8 +338,9 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			diffTotals,
 			loadGitDiffPreviews,
 			referencePathStatus,
+			referenceChangedPaths,
 		}),
-		[gitPathStatus, gitChangedPaths, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus]
+		[gitPathStatus, gitChangedPaths, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths]
 	);
 
 	return (

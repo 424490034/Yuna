@@ -41,6 +41,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [gitBranchPickerOpen, setGitBranchPickerOpen] = useState(false);
 	/** 参考项目只读 git 徽标：rootKey → 该根的 pathStatus（仅驱动树徽标，无任何 git 操作入口） */
 	const [referencePathStatus, setReferencePathStatus] = useState<Record<string, GitPathStatusMap>>({});
+	/** 参考项目只读变更列表：rootKey → changedPaths（SCM 面板按根分组展示，无写操作） */
+	const [referenceChangedPaths, setReferenceChangedPaths] = useState<Record<string, string[]>>({});
 	const diffLoadRunIdRef = useRef(0);
 	const previewLoadActiveCountRef = useRef(0);
 	const previewPathsInFlightRef = useRef<Set<string>>(new Set());
@@ -56,10 +58,17 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				ok?: boolean;
 				isRepo?: boolean;
 				pathStatus?: GitPathStatusMap;
+				changedPaths?: string[];
 			};
+			const isRepo = r?.ok && r.isRepo;
 			setReferencePathStatus((prev) => ({
 				...prev,
-				[rootKey]: r?.ok && r.isRepo ? (r.pathStatus ?? {}) : {},
+				[rootKey]: isRepo ? (r.pathStatus ?? {}) : {},
+			}));
+			// info 同步采集变更列表（SCM 分组展示）；非仓库置空
+			setReferenceChangedPaths((prev) => ({
+				...prev,
+				[rootKey]: isRepo ? (r.changedPaths ?? []) : [],
 			}));
 		},
 		[shell]
@@ -68,6 +77,14 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	/** 移除参考项目后清理其徽标状态 */
 	const clearReferenceStatus = useCallback((rootKey: string) => {
 		setReferencePathStatus((prev) => {
+			if (!(rootKey in prev)) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[rootKey];
+			return next;
+		});
+		setReferenceChangedPaths((prev) => {
 			if (!(rootKey in prev)) {
 				return prev;
 			}
@@ -262,6 +279,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		onGitBranchListFresh,
 		/** 参考项目只读 git 徽标（rootKey → pathStatus）与其刷新/清理 */
 		referencePathStatus,
+		/** 参考项目只读变更列表（rootKey → changedPaths；SCM 分组展示） */
+		referenceChangedPaths,
 		refreshReferenceStatus,
 		clearReferenceStatus,
 	};

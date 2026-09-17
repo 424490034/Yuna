@@ -75,23 +75,42 @@ const EditorGitTabButton = memo(function EditorGitTabButton({
 
 /** 仅挂载于 Git 视图时订阅 Git context，与 explorer/search 重渲解耦。 */
 const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
+	folders,
 	hasShellAndWorkspace,
 	workspaceBasename,
 	editorSidebarSelectedRel,
 	onExplorerOpenFile,
+	onExplorerReferenceOpenFile,
 	setWorkspacePickerOpen,
 }: {
+	/** 多根 folder 列表（主项目 + 参考项目；参考项目用于 SCM 分组） */
+	folders: YunaFolder[];
 	hasShellAndWorkspace: boolean;
 	workspaceBasename: string;
 	editorSidebarSelectedRel: string;
 	onExplorerOpenFile: (rel: string) => void;
+	onExplorerReferenceOpenFile: (rel: string, rootKey: string) => void;
 	setWorkspacePickerOpen: (v: boolean) => void;
 }) {
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
-	const { refreshGit } = useAppShellGitActions();
+	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
 	const { gitLines, gitStatusOk, diffLoading } = useAppShellGitMeta();
-	const { gitChangedPaths, gitPathStatus, diffPreviews, loadGitDiffPreviews } = useAppShellGitFiles();
+	const { gitChangedPaths, gitPathStatus, diffPreviews, loadGitDiffPreviews, referenceChangedPaths } =
+		useAppShellGitFiles();
+
+	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，对齐 VS Code 多根 SCM 语义）
+	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
+
+	// info Git 视图挂载时拉取全部参考根的只读状态（含变更列表；非仓库根自动置空隐藏）
+	useEffect(() => {
+		if (!hasShellAndWorkspace) {
+			return;
+		}
+		for (const ref of referenceFolders) {
+			void refreshReferenceStatus(ref.rootKey);
+		}
+	}, [hasShellAndWorkspace, referenceFolders, refreshReferenceStatus]);
 
 	const gitUnavailableReason: GitUnavailableReason = gitStatusOk
 		? 'none'
@@ -119,6 +138,58 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		loadGitDiffPreviews,
 	]);
 
+	/** 参考组行渲染：组头（名称 + 计数）+ 简化变更列表（只读打开，不加载 diff 预览） */
+	const renderReferenceGroup = useCallback(
+		(ref: YunaFolder) => {
+			const paths = referenceChangedPaths[ref.rootKey] ?? [];
+			if (paths.length === 0) {
+				// info 非仓库或无变更的参考根不占 SCM 空间（对齐 VS Code：非 git 文件夹不出现）
+				return null;
+			}
+			return (
+				<div className="ref-scm-ref-group" key={ref.rootKey}>
+					<div className="ref-scm-group-head">
+						<span className="ref-scm-group-name" title={ref.name}>
+							{ref.name}
+						</span>
+						<span className="ref-scm-group-count">{paths.length}</span>
+					</div>
+					<div className="ref-editor-sidebar-file-list">
+						{paths.map((rel) => {
+							const normalizedRel = rel.replace(/\\/g, '/');
+							const fileName = normalizedRel.includes('/')
+								? normalizedRel.slice(normalizedRel.lastIndexOf('/') + 1)
+								: normalizedRel;
+							const dir = normalizedRel.includes('/')
+								? normalizedRel.slice(0, normalizedRel.lastIndexOf('/'))
+								: ref.name;
+							return (
+								<button
+									key={rel}
+									type="button"
+									className="ref-editor-sidebar-file-row"
+									onClick={() => onExplorerReferenceOpenFile(rel, ref.rootKey)}
+									title={`${ref.name} • ${normalizedRel}`}
+								>
+									<span className="ref-editor-sidebar-file-icon" aria-hidden>
+										<FileTypeIcon fileName={fileName} isDirectory={false} />
+									</span>
+									<span className="ref-editor-sidebar-file-main">
+										<span className="ref-editor-sidebar-file-name">{fileName}</span>
+										<span className="ref-editor-sidebar-file-path">{dir}</span>
+									</span>
+								</button>
+							);
+						})}
+					</div>
+				</div>
+			);
+		},
+		[referenceChangedPaths, onExplorerReferenceOpenFile]
+	);
+
+	const hasRefChanges = referenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
+
 	return (
 		<>
 			<div className="ref-editor-sidebar-section-bar">
@@ -132,47 +203,72 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							className="ref-editor-sidebar-action"
 							aria-label={t('app.explorerRefreshAria')}
 							title={t('common.refresh')}
-							onClick={() => void refreshGit()}
+							onClick={() => {
+								void refreshGit();
+								// info 刷新时同步重拉全部参考根的只读状态
+								for (const ref of referenceFolders) {
+									void refreshReferenceStatus(ref.rootKey);
+								}
+							}}
 						>
 							<IconRefresh />
 						</button>
 					</div>
 				) : null}
 			</div>
-			{!hasShellAndWorkspace || gitUnavailableReason !== 'none' || gitChangedPaths.length === 0 ? (
+			{!hasShellAndWorkspace ? (
 				<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">
 					<div className="ref-editor-sidebar-file-list">
-						{!hasShellAndWorkspace ? (
-							<div className="ref-editor-sidebar-empty">
-								<p className="ref-editor-sidebar-empty-copy">{t('app.explorerPlaceholder')}</p>
-								<button
-									type="button"
-									className="ref-open-workspace ref-open-workspace--inline"
-									onClick={() => setWorkspacePickerOpen(true)}
-								>
-									{t('app.openWorkspace')}
-								</button>
-							</div>
-						) : gitUnavailableReason !== 'none' ? (
-							<div className="ref-editor-sidebar-empty">
-								<GitUnavailableState t={t} reason={gitUnavailableReason} detail={gitLines[0] ?? ''} />
-							</div>
-						) : (
-							<div className="ref-editor-sidebar-empty">
-								<p className="ref-editor-sidebar-empty-copy">{t('app.gitNoChanges')}</p>
-							</div>
-						)}
+						<div className="ref-editor-sidebar-empty">
+							<p className="ref-editor-sidebar-empty-copy">{t('app.explorerPlaceholder')}</p>
+							<button
+								type="button"
+								className="ref-open-workspace ref-open-workspace--inline"
+								onClick={() => setWorkspacePickerOpen(true)}
+							>
+								{t('app.openWorkspace')}
+							</button>
+						</div>
 					</div>
 				</div>
 			) : (
-				<EditorGitScmPathList
-					paths={gitChangedPaths}
-					gitPathStatus={gitPathStatus}
-					workspaceBasename={workspaceBasename}
-					editorSidebarSelectedRel={editorSidebarSelectedRel.replace(/\\/g, '/')}
-					onExplorerOpenFile={onExplorerOpenFile}
-					t={t}
-				/>
+				<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">
+					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（对齐 VS Code 多根 SCM 聚合语义） */}
+					{gitUnavailableReason !== 'none' ? (
+						<div className="ref-editor-sidebar-file-list">
+							<div className="ref-editor-sidebar-empty">
+								<GitUnavailableState t={t} reason={gitUnavailableReason} detail={gitLines[0] ?? ''} />
+							</div>
+						</div>
+					) : gitChangedPaths.length > 0 ? (
+						<div className="ref-scm-main-group">
+							<div className="ref-scm-group-head">
+								<span className="ref-scm-group-name" title={workspace ?? undefined}>
+									{workspaceBasename}
+								</span>
+								<span className="ref-scm-group-count">{gitChangedPaths.length}</span>
+							</div>
+							<EditorGitScmPathList
+								paths={gitChangedPaths}
+								gitPathStatus={gitPathStatus}
+								workspaceBasename={workspaceBasename}
+								editorSidebarSelectedRel={editorSidebarSelectedRel.replace(/\\/g, '/')}
+								onExplorerOpenFile={onExplorerOpenFile}
+								t={t}
+							/>
+						</div>
+					) : null}
+					{/* 参考项目组 × N（有变更才显示） */}
+					{referenceFolders.map((ref) => renderReferenceGroup(ref))}
+					{/* 全部无变更的空态 */}
+					{gitUnavailableReason === 'none' && gitChangedPaths.length === 0 && !hasRefChanges ? (
+						<div className="ref-editor-sidebar-file-list">
+							<div className="ref-editor-sidebar-empty">
+								<p className="ref-editor-sidebar-empty-copy">{t('app.gitNoChanges')}</p>
+							</div>
+						</div>
+					) : null}
+				</div>
 			)}
 		</>
 	);
@@ -628,10 +724,12 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 
 				{editorLeftSidebarView === 'git' ? (
 					<EditorLeftSidebarGitPane
+						folders={folders}
 						hasShellAndWorkspace={hasShellAndWorkspace}
 						workspaceBasename={workspaceBasename}
 						editorSidebarSelectedRel={editorSidebarSelectedRel}
 						onExplorerOpenFile={onExplorerOpenFile}
+						onExplorerReferenceOpenFile={onExplorerReferenceOpenFile}
 						setWorkspacePickerOpen={setWorkspacePickerOpen}
 					/>
 				) : null}

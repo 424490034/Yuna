@@ -36,7 +36,7 @@ import {
 } from '../../utils/gitAvailability';
 import type { AgentFilePreviewState } from '../../hooks/useAgentFileReview';
 import { AgentGitScmChangedCards } from '../common/GitScmVirtualLists';
-import { useAppShellChromeCore, useAppShellGit, useAppShellSettings } from '../shell/appShellContexts';
+import { useAppShellChromeCore, useAppShellGit, useAppShellSettings, useAppShellWorkspace } from '../shell/appShellContexts';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
@@ -955,6 +955,8 @@ const AgentRightSidebarGitPanel = memo(function AgentRightSidebarGitPanel({
 		refreshGit,
 		diffTotals,
 		loadGitDiffPreviews,
+		referenceChangedPaths,
+		refreshReferenceStatus,
 	} = useAppShellGit();
 	const { openSettingsPageBase } = useAppShellSettings();
 
@@ -962,6 +964,20 @@ const AgentRightSidebarGitPanel = memo(function AgentRightSidebarGitPanel({
 	const stagedCount = useMemo(
 		() => gitChangedPaths.reduce((acc, p) => (isStagedXy(gitPathStatus[p]?.xy) ? acc + 1 : acc), 0),
 		[gitChangedPaths, gitPathStatus]
+	);
+	// info 参考项目组聚合数据：git 视图激活时拉取全部参考根只读状态（含变更列表）
+	const { folders: wsFolders } = useAppShellWorkspace();
+	const referenceFolders = useMemo(() => wsFolders.filter((f) => f.kind === 'reference'), [wsFolders]);
+	useEffect(() => {
+		if (!gitViewActive) {
+			return;
+		}
+		for (const ref of referenceFolders) {
+			void refreshReferenceStatus(ref.rootKey);
+		}
+	}, [gitViewActive, referenceFolders, refreshReferenceStatus]);
+	const hasRefChanges = referenceFolders.some(
+		(ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0
 	);
 	const gitUnavailableReason: GitUnavailableReason = gitStatusOk
 		? 'none'
@@ -1102,6 +1118,43 @@ const AgentRightSidebarGitPanel = memo(function AgentRightSidebarGitPanel({
 									}}
 									grouped={scmGrouped}
 								/>
+							) : null}
+							{/* info 参考项目组 × N（只读变更列表；有变更才显示，不依赖主项目 git 状态，对齐 VS Code 多根 SCM 聚合） */}
+							{referenceFolders.length > 0 && (changeCount > 0 || hasRefChanges) ? (
+								referenceFolders.map((ref) => {
+									const refPaths = referenceChangedPaths[ref.rootKey] ?? [];
+									if (refPaths.length === 0) {
+										return null;
+									}
+									return (
+										<div className="ref-scm-ref-group" key={ref.rootKey}>
+											<div className="ref-scm-group-head">
+												<span className="ref-scm-group-name" title={ref.name}>
+													{ref.name}
+												</span>
+												<span className="ref-scm-group-count">{refPaths.length}</span>
+											</div>
+											<div className="ref-scm-ref-files">
+												{refPaths.map((rel) => {
+													const normalizedRel = rel.replace(/\\/g, '/');
+													const fileName = normalizedRel.includes('/')
+														? normalizedRel.slice(normalizedRel.lastIndexOf('/') + 1)
+														: normalizedRel;
+													return (
+														<div
+															key={rel}
+															className="ref-scm-ref-file"
+															title={`${ref.name} • ${normalizedRel}`}
+														>
+															<span className="ref-scm-ref-file-name">{fileName}</span>
+															<span className="ref-scm-ref-file-path">{normalizedRel}</span>
+														</div>
+													);
+												})}
+											</div>
+										</div>
+									);
+								})
 							) : null}
 							{gitUnavailableReason === 'none' && gitActionError ? (
 								<p className="ref-git-action-error">{gitActionError}</p>

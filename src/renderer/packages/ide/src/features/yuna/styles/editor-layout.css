@@ -648,6 +648,92 @@
 	opacity: 0.4;
 }
 
+/* ── SCM 多根分组（主项目组 + 参考项目组；对齐 VS Code 源代码管理分组语义） ── */
+
+.ref-scm-main-group {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ref-scm-ref-group {
+	margin-top: 8px;
+	padding-top: 6px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-group-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 10px 4px;
+	min-width: 0;
+}
+
+.ref-scm-group-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--void-fg-1);
+}
+
+.ref-scm-group-count {
+	flex: none;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--void-bg-2);
+	border: 1px solid var(--void-border-soft);
+	color: var(--void-fg-3);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 15px;
+}
+
+/* 参考项目组文件行（agent 右侧栏只读列表） */
+.ref-scm-ref-files {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 0 4px;
+}
+
+.ref-scm-ref-file {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 3px 6px;
+	border-radius: 5px;
+}
+
+.ref-scm-ref-file:hover {
+	background: var(--surface-control-bg-hover);
+}
+
+.ref-scm-ref-file-name {
+	flex: none;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--void-fg-1);
+}
+
+.ref-scm-ref-file-path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
 /* info 拖拽投放态：虚线高亮 + 居中提示 */
 .ref-editor-sidebar-scroll--explorer.is-drag-over {
 	outline: 1px dashed var(--void-ring);
