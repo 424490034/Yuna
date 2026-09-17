@@ -147,6 +147,8 @@ describe('untitled 组合工作区生命周期', () => {
     const r = await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
     expect(r.ok).toBe(true);
     expect(r.root).toBe(path.resolve(base));
+    // info path 与 root 同值：渲染层统一按 r.path 消费（目录/文件挂载响应形状一致）
+    expect(r.path).toBe(path.resolve(base));
     const snapshot = readWorkspaceSnapshotV2();
     // info 打开 .yuna-workspace 文件 → file 身份键，refs 记忆挂该键下
     expect(snapshot.identity).toBe(`file:${wsFile.replace(/\\/g, '/').toLowerCase()}`);
@@ -154,6 +156,15 @@ describe('untitled 组合工作区生命周期', () => {
       path.resolve(refRoot),
     ]);
     expect(snapshot.recents).toContain(wsFile);
+  });
+
+  it('openWorkspaceFile：同身份重复打开幂等短路并回传 path', async () => {
+    const wsFile = path.join(base, 'combo.yuna-workspace');
+    // info 上一用例已挂载同身份工作区；重复打开应短路（不重写快照/recents）
+    const r = await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(r.ok).toBe(true);
+    expect(r.alreadyOpen).toBe(true);
+    expect(r.path).toBe(path.resolve(base));
   });
 
   it('openWorkspaceFile：损坏文件拒绝', async () => {

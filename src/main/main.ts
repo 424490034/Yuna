@@ -104,7 +104,10 @@ import { getFfmpegPath } from './utils/node/ffmpeg';
 import { processErrorListen } from './utils/logger';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
-import { openIdeWin } from './utils/routerWin/ide/win';
+import {
+  openIdeWin,
+  openIdeWinForWorkspaceFileArgv,
+} from './utils/routerWin/ide/win';
 import {
   clearYunaQuitInProgress,
   isYunaQuitInProgress,
@@ -317,7 +320,7 @@ if (!gotTheLock) {
   // info 初始化 MCP 协议安装监听
   initMcpProtocolHandler();
   // 创建主窗口
-  app.on('ready', () => {
+  app.on('ready', async () => {
     processErrorListen();
     // info 网络优化预热（非阻塞），提前缓存 Google 204 探测结果，避免 Gateway 启动时等待 2 秒超时
     void warmupNetworkOptimization();
@@ -334,10 +337,13 @@ if (!gotTheLock) {
     if (isIdeOnlyDebugMode()) {
       // info IDE 专属调试会话：跳过主窗口与主窗口链路初始化，仅拉起 IDE 窗口，
       // info 降低自动化测试启动开销（配合 pnpm start:debug:ide 使用）
-      createIdeDebugSession();
+      await createIdeDebugSession();
     } else {
       createWindow();
     }
+    // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
+    // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
+    openIdeWinForWorkspaceFileArgv(process.argv);
   });
 }
 
@@ -979,6 +985,11 @@ app.on('second-instance', async (_, argv) => {
   await handleQuickStartArgv(argv, mainWindow);
   // info 处理 second-instance 中可能的 MCP 协议安装链接
   await handleMcpArgv(argv, mainWindow);
+  // info 文件关联 second-instance：.yuna-workspace 文件双击时已有实例锁定，
+  // info argv 携带文件路径，转发到 IDE 窗口挂载并跳过主窗口的通用文件分发
+  if (openIdeWinForWorkspaceFileArgv(argv)) {
+    return;
+  }
   // 如果有文件路径，则发送到主窗口
   if (argv.length > 1 && mainWindow) {
     const fileFilter = argv.filter(

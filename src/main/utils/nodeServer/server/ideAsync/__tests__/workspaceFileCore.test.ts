@@ -5,7 +5,10 @@
  * 解析（相对基准还原绝对路径）、损坏 JSON/空 folders 容错。
  */
 
+import path from 'node:path';
+
 import {
+  extractWorkspaceFilePathsFromArgv,
   parseWorkspaceFileContent,
   serializeUntitledFolders,
   serializeWorkspaceFoldersForSave,
@@ -153,5 +156,34 @@ describe('workspaceFileCore 解析', () => {
       // info refPaths 与 refEntries 同序同位（快照落库仍用纯路径形态）
       expect(r.refPaths).toEqual(['D:\\other\\lib', 'D:\\other\\anon', 'D:\\other\\blank']);
     }
+  });
+});
+
+describe('workspaceFileCore extractWorkspaceFilePathsFromArgv', () => {
+  it('提取绝对路径的 .yuna-workspace 参数（大小写不敏感）', () => {
+    const r = extractWorkspaceFilePathsFromArgv([
+      'D:\\work\\combo.YUNA-WORKSPACE',
+      'C:\\other\\a.yuna-workspace',
+    ]);
+    expect(r).toEqual([
+      path.resolve('D:\\work\\combo.YUNA-WORKSPACE'),
+      path.resolve('C:\\other\\a.yuna-workspace'),
+    ]);
+  });
+
+  it('忽略相对路径/其它扩展名/开关参数，剥离引号包裹', () => {
+    const r = extractWorkspaceFilePathsFromArgv([
+      '--hidden',
+      '"C:\\my dir\\ws.yuna-workspace"',
+      'combo.yuna-workspace',
+      'D:\\work\\notes.txt',
+      'C:\\app\\config.json',
+    ]);
+    expect(r).toEqual([path.resolve('C:\\my dir\\ws.yuna-workspace')]);
+  });
+
+  it('空 argv 或全不匹配返回空数组', () => {
+    expect(extractWorkspaceFilePathsFromArgv([])).toEqual([]);
+    expect(extractWorkspaceFilePathsFromArgv(['--flag', 'D:\\x.txt'])).toEqual([]);
   });
 });

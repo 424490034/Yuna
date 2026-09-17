@@ -10,6 +10,30 @@
 
 import path from 'node:path';
 
+/** 组合工作区文件扩展名（文件关联注册与 argv 识别共用） */
+export const WORKSPACE_FILE_EXT = '.yuna-workspace';
+
+/**
+ * info 从命令行参数提取 .yuna-workspace 组合工作区文件绝对路径
+ *
+ * Windows 文件关联双击/右键打开时系统以 argv 形式传入绝对路径；
+ * 仅接受绝对路径且后缀匹配（大小写不敏感），自动剥离引号包裹。
+ */
+export function extractWorkspaceFilePathsFromArgv(argv: string[]): string[] {
+  const result: string[] = [];
+  for (const raw of argv) {
+    const trimmed = raw.trim().replace(/^"(.*)"$/, '$1');
+    if (!path.isAbsolute(trimmed)) {
+      continue;
+    }
+    if (!trimmed.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
+      continue;
+    }
+    result.push(path.resolve(trimmed));
+  }
+  return result;
+}
+
 /** path 相对化：同盘符返回正斜杠相对路径（含 `../` 上跳）；跨盘符返回规范化绝对路径；同目录写 "." */
 function relativize(fromDir: string, toPath: string): string {
   const rel = path.relative(fromDir, toPath);

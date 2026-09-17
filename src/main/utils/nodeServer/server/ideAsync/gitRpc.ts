@@ -306,6 +306,8 @@ async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
   }
   return {
     ok: true,
+    // info 仓库可用性显式回传：渲染层按 ok && isRepo 判定（成功路径缺省 undefined 会让参考组恒灰态）
+    isRepo: true,
     branch: branch.ok ? branch.stdout.trim() : '',
     lines,
     pathStatus,

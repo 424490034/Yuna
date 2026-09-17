@@ -698,6 +698,15 @@
       "legalTrademarks": "YunaPlatform",
       "verifyUpdateCodeSignature": false,
       "icon": "assets/icon.ico",
+      "fileAssociations": [
+        {
+          "ext": "yuna-workspace",
+          "name": "Yuna Workspace",
+          "description": "Yuna 组合工作区文件",
+          "role": "Editor",
+          "icon": "assets/icon.ico"
+        }
+      ],
       "extraResources": [
         {
           "from": "resources/bin/win32-${arch}/",

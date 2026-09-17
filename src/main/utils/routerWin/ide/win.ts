@@ -5,6 +5,9 @@ import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey, StoreStorageKey } from '../../../consts';
 import { settingsStore } from '../../nodeServer/server/ideAsync/settingsRpc';
 import {
+  extractWorkspaceFilePathsFromArgv,
+} from '../../nodeServer/server/ideAsync/workspaceFileCore';
+import {
   attachPreventUnloadConfirm,
   registerYunaHostWindow,
 } from './yunaAppWindow';
@@ -190,6 +193,22 @@ function openIdeWinForDebug(params?: IdeOpenWindowParams): BrowserWindow {
   return ideWin;
 }
 
+/**
+ * info 打开命令行参数中的组合工作区文件（second-instance / 通用入口）
+ *
+ * 有工作区文件时打开或复用 IDE 窗口挂载（openPath 自动路由组合工作区语义），
+ * 返回 true 供调用方跳过主窗口的通用文件分发，避免 .yuna-workspace 被当作未知文件处理。
+ */
+function openIdeWinForWorkspaceFileArgv(argv: string[]): boolean {
+  const wsFiles = extractWorkspaceFilePathsFromArgv(argv);
+  if (wsFiles.length === 0) {
+    return false;
+  }
+  // info 多文件取最后一个（与主窗口通用文件分发语义一致）
+  openIdeWin({ projectPath: wsFiles[wsFiles.length - 1] });
+  return true;
+}
+
 /** 获取当前调用方 IDE 窗口 */
 function getCurrentIdeWin(webContents: Electron.WebContents): BrowserWindow | null {
   const targetWindow = BrowserWindow.fromWebContents(webContents);
@@ -289,6 +308,7 @@ export {
   minimizeCurrentIdeWin,
   openIdeWin,
   openIdeWinForDebug,
+  openIdeWinForWorkspaceFileArgv,
   setCurrentIdeWinBounds,
   toggleMaximizeCurrentIdeWin,
 };

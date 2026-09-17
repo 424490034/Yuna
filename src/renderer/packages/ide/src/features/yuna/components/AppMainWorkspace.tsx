@@ -2473,12 +2473,15 @@ function AppMainWorkspaceInner() {
 			const r = (await shell.invoke('workspace:openPath', path)) as {
 				ok: boolean;
 				path?: string;
+				configPath?: string;
 				error?: string;
 			};
 			if (r.ok && r.path) {
 				// 主进程解析后的根路径与当前 workspace 相同时勿再 applyWorkspacePath，否则会 clearWorkspaceConversationState
 				// 把消息清空（侧栏 threadWorkspaceRoot 与 workspace 字符串略不一致时易误触发）。
-				if (workspace && normWorkspaceRootKey(r.path) === normWorkspaceRootKey(workspace)) {
+				// info 例外：响应携带 configPath 说明是 .yuna-workspace 文件挂载——即使主 root 相同，
+				// 身份也已切换为 file（参考项目列表可能变化），必须刷新 folders 展示
+				if (workspace && normWorkspaceRootKey(r.path) === normWorkspaceRootKey(workspace) && !r.configPath) {
 					if (import.meta.env.DEV) {
 						debugLog('[perf] openWorkspaceByPath: skip apply (resolved path matches current workspace)');
 					}

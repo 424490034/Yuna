@@ -54,6 +54,7 @@ import {
   parseWorkspaceFileContent,
   serializeUntitledFolders,
   serializeWorkspaceFoldersForSave,
+  WORKSPACE_FILE_EXT,
 } from './workspaceFileCore';
 import {
   DIR_LIST_MAX_ENTRIES,
@@ -95,9 +96,6 @@ const IGNORED_DIR_NAMES = new Set([
 
 /** 工作区磁盘技能固定目录（相对工作区根） */
 const DISK_SKILLS_DIR = '.yuna/skills';
-
-/** .yuna-workspace 工作区文件扩展名 */
-const WORKSPACE_FILE_EXT = '.yuna-workspace';
 
 /** 用户级磁盘技能固定目录（相对用户主目录；与 agent 落盘引导路径一致） */
 const USER_DISK_SKILLS_DIR = '.yuna/skills';
@@ -590,6 +588,8 @@ async function openWorkspaceFileByPath(
     return {
       ok: true,
       root: path.resolve(parsed.mainRoot),
+      // info path 与 root 同值：渲染层统一按 r.path 消费（目录/文件挂载响应形状一致）
+      path: path.resolve(parsed.mainRoot),
       configPath: abs,
       alreadyOpen: true,
     };
@@ -610,6 +610,8 @@ async function openWorkspaceFileByPath(
   return {
     ok: true,
     root: path.resolve(parsed.mainRoot),
+    // info path 与 root 同值：渲染层统一按 r.path 消费（目录/文件挂载响应形状一致）
+    path: path.resolve(parsed.mainRoot),
     configPath: abs,
     ...(hasCustomName ? { folders: respFolders } : {}),
   };
