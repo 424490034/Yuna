@@ -31,7 +31,7 @@ describe('workspaceSnapshot V2', () => {
     expect(snapshot.untitledConfigPath).toBeNull();
   });
 
-  it('写读往返保留 refs 与 untitled 字段', () => {
+  it('写读往返保留 refs 与 untitled 字段（identity 缺省按 untitled 推导）', () => {
     const snapshot: IdeWorkspaceSnapshotV2 = {
       root: 'D:\\work\\main-project',
       recents: ['D:\\work\\main-project'],
@@ -39,7 +39,11 @@ describe('workspaceSnapshot V2', () => {
       untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
     };
     writeWorkspaceSnapshotV2(snapshot);
-    expect(readWorkspaceSnapshotV2()).toEqual(snapshot);
+    // info 存量快照无 identity：读取侧按 untitled 临时文件推导身份键（V3 零迁移语义）
+    expect(readWorkspaceSnapshotV2()).toEqual({
+      ...snapshot,
+      identity: 'untitled:c:/userdata/workspaces/123.yuna-workspace',
+    });
   });
 
   it('非法 refsByProject 条目被过滤（非数组 / 含非字符串 / 空键）', () => {

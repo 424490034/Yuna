@@ -90,7 +90,8 @@ describe('workspace:addReference', () => {
     expect(folders).toHaveLength(2);
     expect(folders[0]).toMatchObject({ rootKey: 'main', kind: 'main' });
     expect(folders[1]).toMatchObject({ kind: 'reference', absPath: refA });
-    expect((get as { untitledConfigPath?: string | null }).untitledConfigPath).toBeNull();
+    // info 单向身份升级：folder 态绑定首个子项目即创建 untitled 临时工作区（对齐 VS Code）
+    expect((get as { untitledConfigPath?: string | null }).untitledConfigPath).toBeTruthy();
   });
 
   it('路径不存在 / 非目录 / 非绝对路径均拒绝', async () => {
@@ -176,13 +177,15 @@ describe('workspace:addReference 指定 mainPath（历史工作区绑定）', ()
     const r = await workspaceRpc(makeProps('workspace:addReference', [histRef, histRoot]));
     expect(r.ok).toBe(true);
     const snap = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as {
+      identity?: string | null;
       refsByProject: Record<string, string[]>;
     };
-    const histKey = histRoot.replace(/\\/g, '/').toLowerCase();
-    const curKey = mainRoot.replace(/\\/g, '/').toLowerCase();
+    // info 历史主项目按其 folder 身份键落位（历史项目自身身份，与当前挂载身份无关）
+    const histKey = `folder:${histRoot.replace(/\\/g, '/').toLowerCase()}`;
     expect(snap.refsByProject[histKey]).toEqual([histRef]);
-    // info 当前主项目的 refs 未被污染（不含 histRef）
-    expect((snap.refsByProject[curKey] ?? []).some((p) => p === histRef)).toBe(false);
+    // info 当前工作区（untitled 身份）的 refs 未被污染（不含 histRef）
+    const curIdentity = snap.identity ?? '';
+    expect((snap.refsByProject[curIdentity] ?? []).some((p) => p === histRef)).toBe(false);
   });
 
   it('mainPath 校验矩阵以指定主项目为基准', async () => {
@@ -203,13 +206,15 @@ describe('workspace:addReference 指定 mainPath（历史工作区绑定）', ()
     expect(ghostMain).toMatchObject({ ok: false, error: 'path-not-found' });
   });
 
-  it('mainPath 省略时回落当前 root（既有语义回归）', async () => {
+  it('mainPath 省略时回落当前 root（untitled 身份键写入）', async () => {
     const r = await workspaceRpc(makeProps('workspace:addReference', [refB]));
     expect(r.ok).toBe(true);
     const snap = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as {
+      identity?: string | null;
       refsByProject: Record<string, string[]>;
     };
-    const curKey = mainRoot.replace(/\\/g, '/').toLowerCase();
-    expect(snap.refsByProject[curKey]).toContain(refB);
+    // info 当前身份已升级为 untitled：refs 记忆落 untitled 身份键
+    const curIdentity = snap.identity ?? '';
+    expect(snap.refsByProject[curIdentity]).toContain(refB);
   });
 });

@@ -34,6 +34,10 @@ import {
   writeWorkspaceSnapshotV2,
   clearWorkspaceSnapshotStore,
   buildCurrentFolders,
+  folderIdentityOf,
+  workspaceFileIdentityOf,
+  readRefsForIdentity,
+  readIdeWorkspaceIdentity,
 } from './workspaceSnapshot';
 import {
   MAIN_ROOT_KEY,
@@ -103,8 +107,11 @@ const readSnapshot = readWorkspaceSnapshotV2;
 /** 写入快照（canonical 化见 workspaceSnapshot） */
 const writeSnapshot = writeWorkspaceSnapshotV2;
 
-/** 读取当前工作区根（实现下沉 workspaceSnapshot；此处 re-export 供 gitRpc 等兄弟服务兼容） */
-export { readIdeWorkspaceRoot } from './workspaceSnapshot';
+/** 读取当前工作区根与身份键（re-export 供 chatRpc 等兄弟服务兼容；新代码直接从 workspaceSnapshot 导入） */
+export {
+  readIdeWorkspaceRoot,
+  readIdeWorkspaceIdentity,
+} from './workspaceSnapshot';
 
 /** 清空工作区存储（重置 IDE 数据目录用；符号索引缓存联动失效） */
 export function clearIdeWorkspaceStore(): void {
@@ -214,6 +221,8 @@ function updateRoot(rootRaw: string): string {
   const root = path.resolve(rootRaw);
   const snapshot = readSnapshot();
   snapshot.root = root;
+  // info 挂载目录即 folder 身份（原工作区身份随切走而弃，对齐 VS Code 切换语义）
+  snapshot.identity = folderIdentityOf(root);
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
     MAX_RECENTS,
@@ -225,15 +234,33 @@ function updateRoot(rootRaw: string): string {
 /** untitled 组合工作区临时目录（userData/workspaces） */
 const untitledWorkspacesDir = (): string => path.join(app.getPath('userData'), 'workspaces');
 
+/** 身份迁移 sink 类型：fromIdentity 身份下的归属数据迁移到 toIdentity（threads 等按身份索引的数据） */
+type IdentityMigrationSink = (fromIdentity: string, toIdentity: string) => void;
+const identityMigrationSinks: IdentityMigrationSink[] = [];
+
+/** 注册身份迁移 sink（chatRpc 等身份数据持有方在模块初始化时注册；避免反向依赖成环） */
+export function registerIdentityMigrationSink(sink: IdentityMigrationSink): void {
+  identityMigrationSinks.push(sink);
+}
+
+/** 触发全部已注册 sink（无注册时静默跳过——测试环境/未加载 chat 模块的场景） */
+function runIdentityMigrationSinks(fromIdentity: string, toIdentity: string): void {
+  for (const sink of identityMigrationSinks) {
+    sink(fromIdentity, toIdentity);
+  }
+}
+
 /** 将 folder 列表登记为当前工作区（写 root + refs 记忆 + recents 去重置顶），folders[0]=主项目 */
-function applyFoldersToSnapshot(mainRoot: string, refPaths: string[]): string {
+function applyFoldersToSnapshot(mainRoot: string, refPaths: string[], identity?: string): string {
   const root = path.resolve(mainRoot);
   const snapshot = readSnapshot();
-  const mainKey = normRootKey(root);
+  // info refs 记忆按身份键落位（folder/file/untitled 态天然隔离；显式 identity 缺省为 folder 键）
+  const identityKey = identity ?? folderIdentityOf(root);
   snapshot.root = root;
+  snapshot.identity = identityKey;
   snapshot.refsByProject = {
     ...snapshot.refsByProject,
-    [mainKey]: refPaths.map((p) => path.resolve(p)),
+    [identityKey]: refPaths.map((p) => path.resolve(p)),
   };
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
@@ -519,8 +546,11 @@ async function openWorkspaceFileByPath(
   } catch {
     return { ok: false, error: 'path-not-found' };
   }
-  applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths);
+  // info 打开 .yuna-workspace 文件 → file 身份：refs 记忆直接挂 file 键（applyFolders 传身份键）
+  const identity = workspaceFileIdentityOf(abs);
+  applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths, identity);
   const after = readSnapshot();
+  after.untitledConfigPath = null;
   after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, MAX_RECENTS);
   writeSnapshot(after);
   return { ok: true, root: path.resolve(parsed.mainRoot), configPath: abs };
@@ -587,8 +617,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (isNestedPath(abs, baseMain)) {
         return { ok: false, error: 'nested-with-main' };
       }
-      const mainKey = normRootKey(baseMain);
-      const existing = snapshot.refsByProject[mainKey] ?? [];
+      // info 参考记忆按身份键读取（存量裸键兼容回退）；查重/嵌套/写入统一用同一份列表。
+      // info mainPath 指定历史主项目时用其 folder 键（历史项目自身身份，与当前挂载身份无关）
+      const identityBefore = readIdeWorkspaceIdentity();
+      const currentKey = mainPathRaw ? folderIdentityOf(baseMain) : identityBefore ?? folderIdentityOf(baseMain);
+      const existing = readRefsForIdentity(snapshot, currentKey);
       if (existing.some((p) => normRootKey(p) === normRootKey(abs))) {
         return { ok: false, error: 'already-referenced' };
       }
@@ -597,13 +630,47 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       snapshot.refsByProject = {
         ...snapshot.refsByProject,
-        [mainKey]: [...existing, abs],
+        [currentKey]: [...existing, abs],
       };
+      // info 单向身份升级（仅作用于当前挂载工作区；mainPath 历史绑定不升级当前身份）：
+      // folder 态绑定首个子项目 → 创建 untitled 临时工作区文件，身份随之切换；
+      // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界，对齐 VS Code）；
+      // untitled 态再添加 → 同步重写临时文件内容（保持 refs 与文件一致，保存时不丢）
+      if (!mainPathRaw && !snapshot.untitledConfigPath) {
+        const dir = untitledWorkspacesDir();
+        await fs.mkdir(dir, { recursive: true });
+        const configPath = path.join(
+          dir,
+          `${Date.now()}-${randomUUID().slice(0, 8)}.yuna-workspace`,
+        );
+        const nextRefs = snapshot.refsByProject[currentKey] ?? [];
+        await fs.writeFile(
+          configPath,
+          serializeUntitledFolders([baseMain, ...nextRefs]),
+          'utf-8',
+        );
+        snapshot.untitledConfigPath = configPath;
+        const identityAfter = workspaceFileIdentityOf(configPath);
+        if (currentKey !== identityAfter) {
+          delete snapshot.refsByProject[currentKey];
+          snapshot.refsByProject[identityAfter] = nextRefs;
+          // info 升级即迁移：主项目 folder 键下的会话等归属数据随身份切换搬到 untitled 键
+          // （用户决策：绑定子项目升级为工作区，对话记录绑定新工作区，与原主项目独立）
+          runIdentityMigrationSinks(currentKey, identityAfter);
+        }
+        snapshot.identity = identityAfter;
+      } else if (!mainPathRaw && snapshot.untitledConfigPath && root) {
+        await fs.writeFile(
+          snapshot.untitledConfigPath,
+          serializeUntitledFolders([root, ...snapshot.refsByProject[currentKey] ?? []]),
+          'utf-8',
+        );
+      }
       writeSnapshot(snapshot);
       return { ok: true, folder: buildFolder('reference', abs) };
     }
 
-    // info 移除参考项目（主项目禁止移除；未知键拒绝；记忆同步收缩）
+    // info 移除参考项目（主项目禁止移除；未知键拒绝；记忆按当前身份键收缩；身份单向不降级）
     case 'workspace:removeReference': {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
@@ -615,13 +682,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (key === MAIN_ROOT_KEY) {
         return { ok: false, error: 'cannot-remove-main' };
       }
-      const mainKey = normRootKey(root);
-      const existing = snapshot.refsByProject[mainKey] ?? [];
+      const identity = readIdeWorkspaceIdentity();
+      const mainKey = identity ?? folderIdentityOf(root);
+      const existing = readRefsForIdentity(snapshot, mainKey);
       const next = existing.filter((p) => normRootKey(p) !== key);
       if (next.length === existing.length) {
         return { ok: false, error: 'not-referenced' };
       }
       snapshot.refsByProject = { ...snapshot.refsByProject, [mainKey]: next };
+      // info 单向语义：移除全部子项目不降级身份（untitled 临时文件保留，可继续保存或继续编辑）
       writeSnapshot(snapshot);
       return { ok: true };
     }
@@ -651,9 +720,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       await fs.mkdir(dir, { recursive: true });
       const configPath = path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.yuna-workspace`);
       await fs.writeFile(configPath, serializeUntitledFolders(folderPaths), 'utf-8');
-      applyFoldersToSnapshot(mainRoot, refs);
+      // info untitled 身份：refs 记忆挂 untitled 键（与 folder 态隔离）
+      applyFoldersToSnapshot(mainRoot, refs, workspaceFileIdentityOf(configPath));
       const after = readSnapshot();
       after.untitledConfigPath = configPath;
+      after.identity = workspaceFileIdentityOf(configPath);
       writeSnapshot(after);
       return { ok: true, configPath, root: path.resolve(mainRoot) };
     }
@@ -664,7 +735,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'no-workspace' };
       }
       const current = readSnapshot();
-      const refPaths = current.refsByProject[normRootKey(root)] ?? [];
+      // info 参考记忆按当前身份键取（untitled 态）
+      const identityBefore = readIdeWorkspaceIdentity();
+      const refPaths = identityBefore
+        ? readRefsForIdentity(current, identityBefore)
+        : (current.refsByProject[normRootKey(root)] ?? []);
       const rawTarget = asString(argAt(args, 0)).trim();
       const targetPath = path.resolve(
         rawTarget || path.join(path.dirname(root), `${path.basename(root)}.yuna-workspace`),
@@ -682,8 +757,19 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         }),
         'utf-8',
       );
+      // info 身份迁移：untitled:<tmp> → file:<target>；refs 记忆与 threads 会话一并搬移（保留用户数据）
+      const identityAfter = workspaceFileIdentityOf(targetPath);
+      if (identityBefore && identityBefore !== identityAfter) {
+        const refs = current.refsByProject[identityBefore];
+        if (refs) {
+          delete current.refsByProject[identityBefore];
+          current.refsByProject[identityAfter] = refs;
+        }
+        runIdentityMigrationSinks(identityBefore, identityAfter);
+      }
       // info 保存后 untitled 临时态清除，身份转为稳定文件路径；文件加入最近列表
       current.untitledConfigPath = null;
+      current.identity = identityAfter;
       current.recents = [targetPath, ...current.recents.filter((p) => p !== targetPath)].slice(
         0,
         MAX_RECENTS,
@@ -792,9 +878,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           ? { path: c.wsFile, kind: 'workspace' as const }
           : { path: c.dir as string, kind: 'folder' as const },
       );
-      // info refsByPath：目录存在的主项目 → 参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取）
+      // info refsByPath：身份键 → 目录存在的参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取；
+      // 存量裸键迁移为 folder 身份键后输出，键形统一）
       const refsByPath: Record<string, string[]> = {};
-      for (const [key, refs] of Object.entries(snapshot.refsByProject)) {
+      for (const [rawKey, refs] of Object.entries(snapshot.refsByProject)) {
+        const key = rawKey.startsWith('folder:') ||
+          rawKey.startsWith('untitled:') ||
+          rawKey.startsWith('file:')
+          ? rawKey
+          : `folder:${rawKey}`;
         const validRefs: string[] = [];
         for (const ref of refs) {
           try {

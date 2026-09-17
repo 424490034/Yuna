@@ -114,10 +114,14 @@ describe('untitled 组合工作区生命周期', () => {
       path: path.basename(mainRoot),
       name: path.basename(mainRoot),
     });
-    expect(content.folders[1].path).toBe('ref');
+    // info 保存时参考记忆按 untitled 身份键取（saveUntitled 读当前身份键下的记忆）
+    expect(content.folders[1].path).toBe(path.basename(refRoot));
     const snapshot = readWorkspaceSnapshotV2();
     expect(snapshot.untitledConfigPath).toBeNull();
-    expect(snapshot.recents).toContain(savedPath);
+    // info 身份迁移到 file 键：refs 记忆随保存搬到 file:<savedPath>
+    const identityKey = `file:${savedPath.replace(/\\/g, '/').toLowerCase()}`;
+    expect(snapshot.identity).toBe(identityKey);
+    expect(snapshot.refsByProject[identityKey]).toEqual([path.resolve(refRoot)]);
   });
 
   it('saveUntitled：非 .yuna-workspace 扩展名拒绝', async () => {
@@ -139,7 +143,9 @@ describe('untitled 组合工作区生命周期', () => {
     expect(r.ok).toBe(true);
     expect(r.root).toBe(path.resolve(base));
     const snapshot = readWorkspaceSnapshotV2();
-    expect(snapshot.refsByProject[path.resolve(base).replace(/\\/g, '/').toLowerCase()]).toEqual([
+    // info 打开 .yuna-workspace 文件 → file 身份键，refs 记忆挂该键下
+    expect(snapshot.identity).toBe(`file:${wsFile.replace(/\\/g, '/').toLowerCase()}`);
+    expect(snapshot.refsByProject[`file:${wsFile.replace(/\\/g, '/').toLowerCase()}`]).toEqual([
       path.resolve(refRoot),
     ]);
     expect(snapshot.recents).toContain(wsFile);
@@ -188,12 +194,15 @@ describe('listRecents 工作区文件身份保留', () => {
     expect(((again.workspaceFiles ?? []) as string[])).toContain(wsFile);
   });
 
-  it('listRecents 返回 refsByPath（目录存在的参考记忆）', async () => {
+  it('listRecents 返回 refsByPath（目录存在的参考记忆，键为身份键）', async () => {
     const r = await workspaceRpc(makeProps('workspace:listRecents', []));
     const refsByPath = (r.refsByPath ?? {}) as Record<string, string[]>;
-    const mainKey = path.resolve(base).replace(/\\/g, '/').toLowerCase();
-    // info openWorkspaceFile 用例把 ref 挂在了 base 主项目下
-    expect(refsByPath[mainKey]).toEqual([path.resolve(refRoot)]);
+    // info openWorkspaceFile 用例把 ref 挂在了 file:<wsFile> 身份键下
+    const identityKey = `file:${path
+      .join(base, 'combo.yuna-workspace')
+      .replace(/\\/g, '/')
+      .toLowerCase()}`;
+    expect(refsByPath[identityKey]).toEqual([path.resolve(refRoot)]);
   });
 
   it('listRecents 剪掉已删除的 workspace 文件条目', async () => {
@@ -266,7 +275,9 @@ describe('listRecents 工作区文件身份保留', () => {
     expect(r.configPath).toBe(path.resolve(wsFile));
     const snapshot = readWorkspaceSnapshotV2();
     expect(snapshot.root).toBe(path.resolve(base));
-    expect(snapshot.refsByProject[path.resolve(base).replace(/\\/g, '/').toLowerCase()]).toEqual([
+    // info 打开 .yuna-workspace 文件 → file 身份键，refs 记忆挂该键下
+    expect(snapshot.identity).toBe(`file:${wsFile.replace(/\\/g, '/').toLowerCase()}`);
+    expect(snapshot.refsByProject[`file:${wsFile.replace(/\\/g, '/').toLowerCase()}`]).toEqual([
       path.resolve(refRoot),
     ]);
   });

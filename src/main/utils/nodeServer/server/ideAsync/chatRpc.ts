@@ -100,7 +100,7 @@ import {
   seedSnapshot,
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore } from './settingsRpc';
-import { readIdeWorkspaceRoot } from './workspaceRpc';
+import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
@@ -393,6 +393,32 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     }
     writeSnapshot(snapshot);
   }
+  // info 存量迁移：裸路径归属 → folder 身份键（对齐 VS Code 身份语义升级；
+  // folder:<normRootKey(路径)> 与旧路径归一比较等价，查询侧 workspaceRootsEqual 已双向兼容，
+  // 此处显式回填仅为统一存储形态，避免双形态长期并存）
+  if (
+    snapshot.threads.some(
+      (t) =>
+        typeof t.workspaceRoot === 'string' &&
+        t.workspaceRoot !== '' &&
+        !t.workspaceRoot.startsWith('folder:') &&
+        !t.workspaceRoot.startsWith('untitled:') &&
+        !t.workspaceRoot.startsWith('file:'),
+    )
+  ) {
+    for (const t of snapshot.threads) {
+      if (
+        typeof t.workspaceRoot === 'string' &&
+        t.workspaceRoot !== '' &&
+        !t.workspaceRoot.startsWith('folder:') &&
+        !t.workspaceRoot.startsWith('untitled:') &&
+        !t.workspaceRoot.startsWith('file:')
+      ) {
+        t.workspaceRoot = `folder:${path.resolve(t.workspaceRoot).replace(/\\/g, '/').toLowerCase()}`;
+      }
+    }
+    writeSnapshot(snapshot);
+  }
   return snapshot;
 }
 
@@ -499,6 +525,22 @@ setPendingGateSink({
   add: addPendingGateRecord,
   remove: removePendingGateRecord,
   refresh: refreshThreadPendingGateRecords,
+});
+
+// info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
+// threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
+registerIdentityMigrationSink((fromIdentity, toIdentity) => {
+  const snapshot = readSnapshot();
+  let migrated = 0;
+  for (const t of snapshot.threads) {
+    if (t.workspaceRoot === fromIdentity) {
+      t.workspaceRoot = toIdentity;
+      migrated += 1;
+    }
+  }
+  if (migrated > 0) {
+    writeSnapshot(snapshot);
+  }
 });
 
 /**
@@ -1414,14 +1456,21 @@ function readCreatorDetail(payload: Record<string, unknown>): {
 /**
  * 线程绑定工作区根解析（对齐 Async session.workspaceRoot 语义）：
  * 注入与抽取一律按线程归属工作区，兜底回退当前全局根——
- * 切换工作区不再漂移进行中/历史会话的记忆作用域与工具根目录
+ * 切换工作区不再漂移进行中/历史会话的记忆作用域与工具根目录。
+ * 线程归属存储为身份键（folder:/untitled:/file: 前缀），此处还原为文件系统路径
+ * 供下游 path.join 消费方（工具沙箱/记忆抽取/技能扫描）使用。
  */
 function resolveThreadWorkspaceRoot(
   snapshot: IdeChatSnapshot,
   threadId: string,
 ): string | undefined {
   const bound = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot;
-  return bound ?? readIdeWorkspaceRoot() ?? undefined;
+  return (
+    workspaceRootFromIdentity(bound) ??
+    workspaceRootFromIdentity(readIdeWorkspaceIdentity()) ??
+    readIdeWorkspaceRoot() ??
+    undefined
+  );
 }
 
 /**
@@ -1738,7 +1787,45 @@ function isValidWorkspaceDir(p: string): boolean {
   }
 }
 
-/** 工作区根等价比较（对齐 Async workspaceRootsEqual：resolve 规范化 + 分隔符统一 + Windows 忽略大小写） */
+/** 身份键前缀集合（与 workspaceSnapshot 三形态一致） */
+const IDENTITY_PREFIXES = ['folder:', 'untitled:', 'file:'] as const;
+
+/** 判断给定值为身份键形态（folder:/untitled:/file: 前缀） */
+function isIdentityKey(v: string): boolean {
+  return IDENTITY_PREFIXES.some((p) => v.startsWith(p));
+}
+
+/**
+ * 请求路径 → 身份键解析（对齐设计文档 3.4：主进程负责映射，渲染层传路径不变）：
+ * 路径归一后与当前身份键的路径部分一致 → 当前身份键（untitled/file 态线程可被路径查询命中）；
+ * 否则按 folder 键兜底（独立打开的其它历史项目）。
+ */
+function identityKeyForPath(snapshotRoot: string | null, identity: string | null, p: string): string {
+  const norm = path.resolve(p).replace(/\\/g, '/').toLowerCase();
+  if (
+    identity &&
+    snapshotRoot &&
+    path.resolve(snapshotRoot).replace(/\\/g, '/').toLowerCase() === norm
+  ) {
+    return identity;
+  }
+  return `folder:${norm}`;
+}
+
+/** 身份键 → 工作区实际根路径（剥离前缀；供文件系统消费方还原路径，如工具沙箱/记忆抽取） */
+function workspaceRootFromIdentity(identity: string | null | undefined): string | undefined {
+  if (!identity) {
+    return undefined;
+  }
+  if (!isIdentityKey(identity)) {
+    // info 存量裸路径直通
+    return identity;
+  }
+  const stripped = identity.slice(identity.indexOf(':') + 1);
+  return stripped ? path.resolve(stripped) : undefined;
+}
+
+/** 工作区根等价比较（兼容两种形态：身份键 folder:/untitled:/file: 前缀精确比较；存量裸路径归一比较） */
 function workspaceRootsEqual(
   a: string | null | undefined,
   b: string | null | undefined
@@ -1746,12 +1833,23 @@ function workspaceRootsEqual(
   if (!a || !b) {
     return false;
   }
-  const na = path.resolve(a).replace(/\\/g, '/').toLowerCase();
-  const nb = path.resolve(b).replace(/\\/g, '/').toLowerCase();
-  return na === nb;
+  // info 身份键形态：前缀一致且前缀后部分归一相等（键本身已归一，无需再 resolve）
+  const aKey = isIdentityKey(a) ? a : null;
+  const bKey = isIdentityKey(b) ? b : null;
+  if (aKey && bKey) {
+    return aKey === bKey;
+  }
+  // info 存量兼容：裸路径 ↔ folder 身份键（folder:<normRootKey(路径)> 等价于旧路径归一比较）
+  const normalize = (v: string): string => {
+    const stripped = v.startsWith('folder:')
+      ? v.slice('folder:'.length)
+      : v;
+    return path.resolve(stripped).replace(/\\/g, '/').toLowerCase();
+  };
+  return normalize(a) === normalize(b);
 }
 
-/** 按归属工作区过滤线程（对齐 Async listThreads(resolved) scope 语义；无根时段线程归 null scope） */
+/** 按归属工作区过滤线程（身份键或存量裸路径；无根时段线程归 null scope） */
 function threadsForWorkspaceRoot(
   snapshot: IdeChatSnapshot,
   root: string | null
@@ -1894,7 +1992,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:listLight': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
+      // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
       const threads = scoped.map((t) =>
         buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
       );
@@ -1908,8 +2007,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:listDetails': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      // info 与 listLight 同源按当前工作区根过滤；摘要缓存按全量清理防其他工作区命中抖动
-      const raw = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
+      // info 与 listLight 同源按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
+      const raw = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
@@ -1949,13 +2048,17 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const paths = Array.isArray(argAt(args, 0))
         ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
         : [];
-      // info 当前焦点线程（scope 校验：焦点不属于当前工作区时回退该工作区首个线程）
+      // info 当前焦点线程（scope 校验：焦点不属于当前工作区时回退该工作区首个线程）；
+      // info 按当前身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
       const currentId = resolveScopedCurrentId(
         snapshot,
         yunaWinId,
-        threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot())
+        threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot())
       );
       const now = Date.now();
+      // info 当前挂载态（路径→身份键映射数据源；设计文档 3.4）
+      const snapIdentity = readIdeWorkspaceIdentity();
+      const snapWsRoot = readIdeWorkspaceRoot();
       const workspaces: Array<{
         requestedPath: string;
         resolvedPath: string | null;
@@ -1965,8 +2068,13 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       for (const p of paths) {
         // info 无效 path 回 null + 空列表（对齐 Async：目录不存在/非目录不给任何线程）
         const resolvedPath = isValidWorkspaceDir(p) ? p : null;
+        // info 请求路径 → 身份键映射：当前挂载 root 命中当前身份（untitled/file 态），
+        // 其余路径按 folder 键兜底（独立打开的其它历史项目）
         const scoped = resolvedPath
-          ? threadsForWorkspaceRoot(snapshot, resolvedPath)
+          ? threadsForWorkspaceRoot(
+              snapshot,
+              identityKeyForPath(snapWsRoot, snapIdentity, resolvedPath)
+            )
           : [];
         const threads: ThreadSidebarDetailRow[] = [];
         let cacheMissesSinceYield = 0;
@@ -2007,9 +2115,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
-        // info 归属创建时工作区（对齐 Async createThread(senderWorkspaceRoot)）；
-        // 渲染层切换工作区先落库全局根，此处以主进程权威根为准避免渲染层闭包旧值
-        workspaceRoot: readIdeWorkspaceRoot(),
+        // info 归属创建时工作区身份键（folder:/untitled:/file: 前缀；对齐 VS Code 身份即隔离边界）；
+        // 主进程权威身份为准，避免渲染层闭包旧值
+        workspaceRoot: readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot(),
       };
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
@@ -2108,7 +2216,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const query = asString(argAt(args, 0));
       const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
       const snapshot = readSnapshot();
-      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceRoot());
+      // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
       const hits = searchSessionHistory(
         scoped.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
         snapshot.messages,
