@@ -1172,9 +1172,12 @@ const invokeHandler = async (
     case channel === 'settings:set': {
       // info 平台环境：全量持久化设置快照（独立窗口与宿主共享）
       if (getPlatformElectron()) {
+        // info args[1] 可选携带写入层级（scope:'workspace' → 当前工作区身份覆盖层，主进程按 identity 存补丁）
+        const options = (args[1] ?? {}) as { scope?: 'global' | 'workspace' };
         const result = await postNodeServer('/ide/settings/rpc', {
           action: 'set',
           settings: (args[0] ?? {}) as Record<string, unknown>,
+          ...(options?.scope ? { scope: options.scope } : {}),
         });
         return result ?? { ok: false };
       }

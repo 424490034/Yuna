@@ -63,6 +63,15 @@ function normPath(p: string): string {
 	return p.replace(/\\/g, '/').toLowerCase();
 }
 
+/** 拆分参考项目路径前缀：`rootKey::rel` → { rootKey, rel }；主项目路径返回 null（与 searchFiles 前缀约定一致） */
+function splitReferencePrefix(path: string): { rootKey: string; rel: string } | null {
+	const i = path.indexOf('::');
+	if (i <= 0) {
+		return null;
+	}
+	return { rootKey: path.slice(0, i), rel: path.slice(i + 2) };
+}
+
 function pathMatchesFilter(rel: string, filter: string): boolean {
 	if (!filter) {
 		return true;
@@ -161,6 +170,8 @@ export type QuickOpenPaletteProps = {
 	initialQuery?: string;
 	/** `@` 符号模式：按名称搜索工作区导出符号（主进程索引） */
 	searchWorkspaceSymbols?: (query: string) => Promise<{ name: string; path: string; line: number; kind: string }[]>;
+	/** 参考项目名映射（rootKey → 展示名）：参考条目 description 显示项目名前缀 */
+	referenceNames?: Record<string, string>;
 	t: TFunction;
 };
 
@@ -180,6 +191,7 @@ export function QuickOpenPalette({
 	onGoToLine,
 	initialQuery = '',
 	searchWorkspaceSymbols,
+	referenceNames,
 	t,
 }: QuickOpenPaletteProps) {
 	const [query, setQuery] = useState('');
@@ -618,8 +630,12 @@ export function QuickOpenPalette({
 										</Fragment>
 									);
 								}
-								const base = fileBasename(row.path);
-								const parent = parentDir(row.path);
+								const refSplit = splitReferencePrefix(row.path);
+								const base = fileBasename(refSplit ? refSplit.rel : row.path);
+								// info 参考条目 description 带项目名前缀（对齐 searchFiles 的 `name • rel` 展示约定）
+								const parent = refSplit
+									? `${referenceNames?.[refSplit.rootKey] ?? refSplit.rootKey} • ${parentDir(refSplit.rel)}`
+									: parentDir(row.path);
 								const showLineHint =
 									parsed.line != null &&
 									parsed.line > 0 &&

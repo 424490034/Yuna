@@ -43,8 +43,13 @@ jest.mock('../../../utils/getAppToolPath', () => ({
 }));
 
 import fsSync from 'node:fs';
+import electron from 'electron';
 import workspaceRpc from '../workspaceRpc';
-import { workspaceStore, readWorkspaceSnapshotV2 } from '../workspaceSnapshot';
+import {
+  workspaceStore,
+  readWorkspaceSnapshotV2,
+  writeWorkspaceSnapshotV2,
+} from '../workspaceSnapshot';
 import { StoreStorageKey } from '../../../../../consts';
 
 type Props = Parameters<typeof workspaceRpc>[0];
@@ -167,6 +172,45 @@ describe('untitled 组合工作区生命周期', () => {
     expect(dr.ok).toBe(true);
     expect(fsSync.existsSync(tempPath)).toBe(false);
     expect(readWorkspaceSnapshotV2().untitledConfigPath).toBeNull();
+  });
+});
+
+describe('pickSaveUntitledPath 原生保存对话框', () => {
+  // info 与 workspaceRpc 同源引用（moduleNameMapper 单例）：直接改写 dialog.showSaveDialog
+  const saveDialog = (electron as unknown as {
+    dialog: { showSaveDialog: unknown };
+  }).dialog;
+
+  afterEach(() => {
+    // info 还原 mock 默认行为（canceled），避免污染同文件后续用例
+    (saveDialog as { showSaveDialog: unknown }).showSaveDialog = () =>
+      Promise.resolve({ canceled: true, filePath: '' });
+  });
+
+  it('无工作区拒绝', async () => {
+    // info 置空挂载态制造未挂载（保留 refs 记忆供后续用例，不 delete 清库）
+    writeWorkspaceSnapshotV2({
+      root: null,
+      recents: [],
+      refsByProject: readWorkspaceSnapshotV2().refsByProject,
+      untitledConfigPath: null,
+    });
+    const r = await workspaceRpc(makeProps('workspace:pickSaveUntitledPath', []));
+    expect(r).toMatchObject({ ok: false, error: 'no-workspace' });
+  });
+
+  it('对话框确认返回所选绝对路径', async () => {
+    await workspaceRpc(makeProps('workspace:openPath', [mainRoot]));
+    const target = path.join(base, 'picked.yuna-workspace');
+    (saveDialog as { showSaveDialog: unknown }).showSaveDialog = () =>
+      Promise.resolve({ canceled: false, filePath: target });
+    const r = await workspaceRpc(makeProps('workspace:pickSaveUntitledPath', []));
+    expect(r).toMatchObject({ ok: true, path: path.resolve(target) });
+  });
+
+  it('对话框取消返回 canceled', async () => {
+    const r = await workspaceRpc(makeProps('workspace:pickSaveUntitledPath', []));
+    expect(r).toMatchObject({ ok: false, canceled: true });
   });
 });
 

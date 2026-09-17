@@ -86,6 +86,8 @@ export type AppShellOverlaysProps = {
 	workspace: string | null;
 	homePath: string;
 	workspaceFileList: string[];
+	/** 参考项目名映射（rootKey → 展示名；快速打开参考条目 description 前缀用） */
+	referenceNames: Record<string, string>;
 	homeRecents: string[];
 	filePath: string;
 	searchWorkspaceSymbolsFn:
@@ -198,6 +200,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	workspace,
 	homePath,
 	workspaceFileList,
+	referenceNames,
 	homeRecents,
 	filePath,
 	searchWorkspaceSymbolsFn,
@@ -398,6 +401,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onGoToLine={goToLineInEditor}
 				initialQuery={quickOpenSeed}
 				searchWorkspaceSymbols={shell ? searchWorkspaceSymbolsFn : undefined}
+				referenceNames={referenceNames}
 				t={t}
 			/>
 

@@ -161,6 +161,7 @@ import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions } from '../hooks/useWorkspaceExplorerActions';
+import { useReferenceExplorerActions } from '../hooks/useReferenceExplorerActions';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -484,6 +485,8 @@ function AppMainWorkspaceInner() {
 		workspace,
 		setWorkspace,
 		folders,
+		/** folders 变更序号（参考项目增删成功后递增；untitled 态同步依赖此信号） */
+		foldersVersion,
 		addReferenceFolder,
 		removeReferenceFolder,
 		referenceActionBusy,
@@ -2209,14 +2212,23 @@ function AppMainWorkspaceInner() {
 	// ── untitled 组合工作区生命周期（保存询问）───────────────────────────────
 	/** 主进程 untitled 临时文件路径（非空 = 存在未保存组合） */
 	const [untitledConfigPath, setUntitledConfigPath] = useState<string | null>(null);
+	/** untitled 态同步引用（beforeunload 拦截判定用，规避 state 闭包旧值） */
+	const untitledConfigPathRef = useRef<string | null>(null);
 	/** 保存询问弹窗可见 */
 	const [saveDialogOpen, setSaveDialogOpen] = useState(false);
 	/** 保存请求进行中（主按钮 loading） */
 	const [saveDialogBusy, setSaveDialogBusy] = useState(false);
-	/** 确认（保存/丢弃）后待执行的继续动作（如继续切换工作区） */
+	/** 确认（保存/丢弃）后待执行的继续动作（如继续切换工作区/继续关闭窗口） */
 	const pendingAfterSaveActionRef = useRef<(() => Promise<void> | void) | null>(null);
+	/** 「不再询问（本工作区）」勾选状态（弹窗 checkbox 驱动；保存/丢弃任一确认时写 settings） */
+	const [noAskChecked, setNoAskChecked] = useState(false);
+	/** confirmSaveUntitled 设置值（settings workspace 域；初始未加载完成按 true 处理拦截） */
+	const [confirmSaveUntitled, setConfirmSaveUntitled] = useState(true);
+	/** confirmSaveUntitled ref（beforeunload 拦截判定用，规避 state 闭包旧值） */
+	const confirmSaveUntitledRef = useRef(true);
 
-	// info 工作区变化后同步 untitled 标记（workspace:get 返回 untitledConfigPath）
+	// info 工作区变化后同步 untitled 标记（workspace:get 返回 untitledConfigPath）；
+	// info foldersVersion 变化（绑定/移除子项目成功）时同步刷新，保证退出拦截判定拿到最新态
 	useEffect(() => {
 		if (!shell || !workspace) {
 			setUntitledConfigPath(null);
@@ -2232,43 +2244,128 @@ function AppMainWorkspaceInner() {
 		return () => {
 			cancelled = true;
 		};
-	}, [shell, workspace]);
+	}, [shell, workspace, foldersVersion]);
 
-	// info 未保存组合存在时拦截窗口关闭（与 dirty tab 同通道；渲染层 beforeunload → will-prevent-unload）
+	// info ref 与 state 同步：beforeunload 拦截判定读 ref（决策完成后立即清位，续行关闭不再被拦）
 	useEffect(() => {
-		if (!untitledConfigPath) {
+		untitledConfigPathRef.current = untitledConfigPath;
+	}, [untitledConfigPath]);
+
+	// info confirmSaveUntitled 从 settings workspace 域读取（主进程按当前工作区身份合并覆盖层）；
+	// info 随 workspace 重读（每工作区覆盖层不同）；未加载完成/读取失败按 true 保持拦截，宁多问不丢数据
+	useEffect(() => {
+		if (!shell) {
 			return;
 		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const s = (await shell.invoke('settings:get')) as {
+					workspace?: { confirmSaveUntitled?: boolean };
+				};
+				if (!cancelled) {
+					setConfirmSaveUntitled(s?.workspace?.confirmSaveUntitled !== false);
+				}
+			} catch {
+				if (!cancelled) {
+					setConfirmSaveUntitled(true);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell, workspace]);
+
+	// info ref 与 state 同步：beforeunload 拦截判定读 ref
+	useEffect(() => {
+		confirmSaveUntitledRef.current = confirmSaveUntitled;
+	}, [confirmSaveUntitled]);
+
+	// info 未保存组合存在时拦截窗口关闭（退出应用/关窗/菜单退出统一经 win.close() 到此）：
+	// info 挂守卫标记供主进程 will-prevent-unload 分流（跳过 dirty 原生框），弹层内决策后续行关闭；
+	// info confirmSaveUntitled=false（用户勾选「不再询问」）时不拦截直接放行（untitled 态保留，下次启动恢复询问）
+	useEffect(() => {
 		const handler = (e: BeforeUnloadEvent) => {
+			if (!untitledConfigPathRef.current || !confirmSaveUntitledRef.current) {
+				return;
+			}
 			e.preventDefault();
+			// info Chromium 要求 returnValue 赋值才稳定触发卸载拦截（含 web 预览环境）
 			e.returnValue = true;
+			(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = true;
+			// info 关闭场景挂起续行动作：保存/丢弃成功后解除拦截并继续关闭（对齐 VS Code 决策后关窗）
+			pendingAfterSaveActionRef.current = () => {
+				window.close();
+			};
 			setSaveDialogOpen(true);
 		};
 		window.addEventListener('beforeunload', handler);
 		return () => window.removeEventListener('beforeunload', handler);
-	}, [untitledConfigPath]);
+	}, []);
 
-	/** 保存确认：生成 .yuna-workspace 后解除组合态并执行挂起的继续动作 */
+	/** 决策完成收尾：清 untitled 态 + 守卫标记，执行挂起的继续动作（切工作区/关窗口） */
+	const finishSaveDialogDecision = useCallback(
+		async (clearUntitled: boolean) => {
+			setSaveDialogOpen(false);
+			if (clearUntitled) {
+				setUntitledConfigPath(null);
+				untitledConfigPathRef.current = null;
+			}
+			(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = false;
+			const pending = pendingAfterSaveActionRef.current;
+			pendingAfterSaveActionRef.current = null;
+			if (pending) {
+				await pending();
+			}
+		},
+		[]
+	);
+
+	/** 勾选「不再询问」时落地设置：scope:'workspace' 写入当前工作区身份覆盖层（每工作区独立记忆） */
+	const persistNoAskIfChecked = useCallback(async () => {
+		if (!shell || !noAskChecked) {
+			return;
+		}
+		try {
+			await shell.invoke(
+				'settings:set',
+				{ workspace: { confirmSaveUntitled: false } },
+				{ scope: 'workspace' }
+			);
+		} catch {
+			// info 设置写入失败不影响保存/丢弃主流程（下次仍会询问，行为安全侧）
+		}
+		setNoAskChecked(false);
+	}, [shell, noAskChecked]);
+
+	/** 保存确认：先弹原生对话框选保存路径（取消即中止），落盘 .yuna-workspace 后续行 */
 	const handleSaveDialogSave = useCallback(async () => {
 		if (!shell || saveDialogBusy) {
 			return;
 		}
 		setSaveDialogBusy(true);
 		try {
-			const r = (await shell.invoke('workspace:saveUntitled')) as { ok?: boolean; configPath?: string };
+			const picked = (await shell.invoke('workspace:pickSaveUntitledPath')) as {
+				ok?: boolean;
+				canceled?: boolean;
+				path?: string;
+			};
+			// info 用户取消保存对话框：保持弹窗与未保存态，不执行落盘
+			if (!picked?.ok || !picked.path) {
+				return;
+			}
+			const r = (await shell.invoke('workspace:saveUntitled', [picked.path])) as {
+				ok?: boolean;
+			};
 			if (r?.ok) {
-				setUntitledConfigPath(null);
-				setSaveDialogOpen(false);
-				const pending = pendingAfterSaveActionRef.current;
-				pendingAfterSaveActionRef.current = null;
-				if (pending) {
-					await pending();
-				}
+				await persistNoAskIfChecked();
+				await finishSaveDialogDecision(true);
 			}
 		} finally {
 			setSaveDialogBusy(false);
 		}
-	}, [shell, saveDialogBusy]);
+	}, [shell, saveDialogBusy, finishSaveDialogDecision, persistNoAskIfChecked]);
 
 	/** 不保存确认：丢弃组合（删临时文件）并执行挂起的继续动作 */
 	const handleSaveDialogDiscard = useCallback(async () => {
@@ -2278,17 +2375,22 @@ function AppMainWorkspaceInner() {
 		setSaveDialogBusy(true);
 		try {
 			await shell.invoke('workspace:discardUntitled');
-			setUntitledConfigPath(null);
-			setSaveDialogOpen(false);
-			const pending = pendingAfterSaveActionRef.current;
-			pendingAfterSaveActionRef.current = null;
-			if (pending) {
-				await pending();
-			}
+			await persistNoAskIfChecked();
+			await finishSaveDialogDecision(true);
 		} finally {
 			setSaveDialogBusy(false);
 		}
-	}, [shell, saveDialogBusy]);
+	}, [shell, saveDialogBusy, finishSaveDialogDecision, persistNoAskIfChecked]);
+
+	/** 取消：仅关闭弹窗回到应用，挂起的继续动作一并放弃（不切工作区不关窗，对齐 VS Code Cancel 键） */
+	const handleSaveDialogCancel = useCallback(() => {
+		if (saveDialogBusy) {
+			return;
+		}
+		setSaveDialogOpen(false);
+		(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = false;
+		pendingAfterSaveActionRef.current = null;
+	}, [saveDialogBusy]);
 
 	/** 应用工作区路径：缓存/恢复线程状态并后台补齐消息 */
 	const applyWorkspacePath = useCallback(
@@ -3503,6 +3605,7 @@ function AppMainWorkspaceInner() {
 		workspace,
 		t,
 		flashComposerAttachErr,
+		folders,
 		openFileInTab,
 		setOpenTabs,
 		activeTabId,
@@ -3535,6 +3638,17 @@ function AppMainWorkspaceInner() {
 		setInlineResendSegments,
 		setResendFromUserIndex,
 		refreshGit,
+	});
+
+	/** 参考树右键动作子集：在集成终端中打开 / 在外部编辑器中打开 / 复制相对路径（绝对路径走主进程直通通道） */
+	const referenceExplorerActions = useReferenceExplorerActions({
+		shell,
+		folders,
+		t,
+		notifyError: flashComposerAttachErr,
+		appendEditorTerminal,
+		setLayoutMode,
+		setEditorTerminalVisible,
 	});
 
 	/** 终端面板可见时确保至少一个终端会话 */
@@ -4905,6 +5019,17 @@ function AppMainWorkspaceInner() {
 		revertedChangeKeys,
 	});
 
+	/** 参考项目名映射（rootKey → 展示名；快速打开参考条目 description 前缀用） */
+	const referenceNames = useMemo(() => {
+		const map: Record<string, string> = {};
+		for (const f of folders) {
+			if (f.kind === 'reference') {
+				map[f.rootKey] = f.name;
+			}
+		}
+		return map;
+	}, [folders]);
+
 	const editorLeftSidebarProps = useMemo(
 		() => ({
 			shell,
@@ -4919,6 +5044,7 @@ function AppMainWorkspaceInner() {
 			editorSidebarSelectedRel,
 			editorExplorerScrollRef,
 			workspaceExplorerActions,
+			referenceExplorerActions,
 			editorSidebarSearchQuery,
 			setEditorSidebarSearchQuery,
 			normalizedEditorSidebarSearchQuery,
@@ -4936,6 +5062,7 @@ function AppMainWorkspaceInner() {
 			onExplorerReferenceOpenFile,
 			referencePathStatus,
 			onRefreshReferenceStatus: refreshReferenceStatus,
+			onGitActionError: flashComposerAttachErr,
 		}),
 		[
 			shell,
@@ -4950,6 +5077,7 @@ function AppMainWorkspaceInner() {
 			editorSidebarSelectedRel,
 			editorExplorerScrollRef,
 			workspaceExplorerActions,
+			referenceExplorerActions,
 			editorSidebarSearchQuery,
 			setEditorSidebarSearchQuery,
 			normalizedEditorSidebarSearchQuery,
@@ -4967,6 +5095,7 @@ function AppMainWorkspaceInner() {
 			onExplorerReferenceOpenFile,
 			referencePathStatus,
 			refreshReferenceStatus,
+			flashComposerAttachErr,
 		]
 	);
 
@@ -5411,16 +5540,19 @@ function AppMainWorkspaceInner() {
 				onCancel={cancelCloseDirty}
 			/>
 
-			{/* untitled 组合工作区保存询问弹窗（切换工作区/关窗拦截；单决策二选一） */}
+			{/* untitled 组合工作区保存询问弹窗（切换工作区/关窗拦截；三键：保存选路径/不保存/取消） */}
 			<UntitledWorkspaceSaveDialog
 				open={saveDialogOpen}
 				saveBusy={saveDialogBusy}
+				noAskChecked={noAskChecked}
+				onNoAskChange={setNoAskChecked}
 				onSave={() => {
 					void handleSaveDialogSave();
 				}}
 				onDiscard={() => {
 					void handleSaveDialogDiscard();
 				}}
+				onCancel={handleSaveDialogCancel}
 			/>
 
 			<AppShellOverlays
@@ -5429,6 +5561,7 @@ function AppMainWorkspaceInner() {
 				workspace={workspace}
 				homePath={homePath}
 				workspaceFileList={workspaceFileListRef.current}
+				referenceNames={referenceNames}
 				homeRecents={homeRecents}
 				filePath={filePath}
 				searchWorkspaceSymbolsFn={searchWorkspaceSymbolsFn}

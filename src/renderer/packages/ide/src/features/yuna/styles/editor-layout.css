@@ -595,6 +595,13 @@
 	text-overflow: ellipsis;
 }
 
+/* info 失联 folder 标题灰态（文件树/主 section 分组标题后缀「（未找到）」） */
+.ref-reference-section-name.is-missing,
+.ref-editor-sidebar-section-name.is-missing {
+	color: var(--void-fg-3);
+	font-weight: 500;
+}
+
 .ref-reference-section-chevron {
 	transition: transform 150ms ease;
 }
@@ -693,6 +700,62 @@
 	line-height: 15px;
 }
 
+/* info 参考组 SCM 写操作（暂存/提交/推送/切分支）：紧凑文字按钮组 */
+.ref-scm-ref-actions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.ref-scm-action-btn {
+	padding: 1px 6px;
+	border: none;
+	border-radius: 5px;
+	background: none;
+	color: var(--void-fg-2);
+	font-size: 11px;
+	line-height: 16px;
+	cursor: pointer;
+	transition: color 150ms ease, background 150ms ease;
+}
+
+.ref-scm-action-btn:hover:not(:disabled) {
+	color: var(--void-fg-1);
+	background: var(--surface-control-bg-hover);
+}
+
+.ref-scm-action-btn:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+/* info 参考根非 git 仓库灰态文案 */
+.ref-scm-not-repo {
+	flex: none;
+	font-size: 10px;
+	color: var(--void-fg-3);
+	opacity: 0.8;
+}
+
+.ref-scm-commit-form {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.ref-scm-commit-hint {
+	margin: 0;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
+.ref-scm-commit-error {
+	margin: 0;
+	font-size: 12px;
+	color: var(--void-danger, #e5534b);
+}
+
 /* 参考项目组文件行（agent 右侧栏只读列表） */
 .ref-scm-ref-files {
 	display: flex;
@@ -762,6 +825,20 @@
 .ref-untitled-save-sub {
 	margin: 0;
 	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+/* info untitled 弹窗「不再询问（本工作区）」checkbox 区 */
+.ref-untitled-save-noask {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-untitled-save-noask-hint {
+	margin: 4px 0 0;
+	padding-left: 22px;
+	font-size: 11px;
 	color: var(--void-fg-3);
 }
 

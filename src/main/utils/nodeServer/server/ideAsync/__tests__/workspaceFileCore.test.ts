@@ -102,4 +102,56 @@ describe('workspaceFileCore 解析', () => {
     const content = JSON.stringify({ folders: [{ name: 'no-path' }] });
     expect(parseWorkspaceFileContent(content, 'D:\\a.yuna-workspace').ok).toBe(false);
   });
+
+  it('容错解析：// 注释与尾逗号剥离后可解析', () => {
+    const content = [
+      '{',
+      '  // 主项目说明注释',
+      '  "folders": [',
+      '    { "path": ".", "name": "main" }, // 行尾注释',
+      '    { "path": "../other/lib", },',
+      '  ],',
+      '}',
+    ].join('\n');
+    const r = parseWorkspaceFileContent(content, 'D:\\work\\main.yuna-workspace');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.mainRoot).toBe('D:\\work');
+      expect(r.refPaths).toEqual(['D:\\other\\lib']);
+    }
+  });
+
+  it('容错解析不误伤：字符串值内含 http://x 原样保留，仅尾部注释被剥', () => {
+    const content =
+      '{ "folders": [ { "path": "D:\\\\proj", "name": "docs at http://x.y/z" } ] } // trailing';
+    const r = parseWorkspaceFileContent(content, 'D:\\a.yuna-workspace');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.mainRoot).toBe('D:\\proj');
+      expect(r.mainName).toBe('docs at http://x.y/z');
+    }
+  });
+
+  it('name 字段解析：主项目 mainName 与参考条目 name 保留，空串/缺省回落', () => {
+    const content = JSON.stringify({
+      folders: [
+        { path: '.', name: '自定义主项目' },
+        { path: '../other/lib', name: '参考库' },
+        { path: '../other/anon' },
+        { path: '../other/blank', name: '   ' },
+      ],
+    });
+    const r = parseWorkspaceFileContent(content, 'D:\\work\\main.yuna-workspace');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.mainName).toBe('自定义主项目');
+      expect(r.refEntries).toEqual([
+        { absPath: 'D:\\other\\lib', name: '参考库' },
+        { absPath: 'D:\\other\\anon' },
+        { absPath: 'D:\\other\\blank' },
+      ]);
+      // info refPaths 与 refEntries 同序同位（快照落库仍用纯路径形态）
+      expect(r.refPaths).toEqual(['D:\\other\\lib', 'D:\\other\\anon', 'D:\\other\\blank']);
+    }
+  });
 });

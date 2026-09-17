@@ -27,8 +27,8 @@ export type WorkspaceExplorerActions = {
 	openInBrowser: (rel: string) => void;
 	openWithDefault: (rel: string) => void;
 	revealInOs: (rel: string) => void;
-	/** 传入作为 PTY 工作目录的相对路径（文件则为所在目录） */
-	openInTerminal: (cwdRel: string) => void;
+	/** 传入作为 PTY 工作目录的相对路径（文件则为所在目录）；rootKey 由树实例透传，参考根解析为该根下绝对路径 */
+	openInTerminal: (cwdRel: string, rootKey?: string) => void;
 	copyAbsolutePath: (rel: string) => void;
 	copyRelativePath: (rel: string) => void;
 	copyFileName: (rel: string) => void;
@@ -38,7 +38,12 @@ export type WorkspaceExplorerActions = {
 	rename: (rel: string, isDirectory: boolean, nextName: string) => Promise<boolean>;
 	/** 删除条目：成功返回 true（失败经错误提示反馈后保留弹窗可重试） */
 	delete: (rel: string, isDirectory: boolean) => Promise<boolean>;
+	/** 在外部编辑器中打开（参考树提供；主树动作集未提供时不渲染对应菜单项） */
+	openInExternalEditor?: (rel: string, rootKey?: string) => void | Promise<void>;
 };
+
+/** 只读动作子集（参考项目树）：仅提供部分动作时右键菜单按存在性渲染（缺省动作不出现） */
+export type WorkspaceExplorerReadonlyActions = Partial<WorkspaceExplorerActions>;
 
 /** 重命名弹窗目标（rel + 目录标记 + 初始名称） */
 type RenameModalTarget = { rel: string; isDir: boolean; initial: string };
@@ -131,10 +136,12 @@ type Props = {
 	directoryIconMode?: 'all' | 'hidden';
 	indentBase?: number;
 	indentStep?: number;
-	/** 右键菜单；未传则不显示上下文菜单 */
-	explorerActions?: WorkspaceExplorerActions | null;
+	/** 右键菜单；未传则不显示上下文菜单。传只读子集（Partial）时菜单仅渲染出现的动作 */
+	explorerActions?: WorkspaceExplorerActions | WorkspaceExplorerReadonlyActions | null;
 	/** 所属 folder 键；缺省主项目，参考项目实例携带其 rootKey（fs:listDir 按 rootKey 解析） */
 	rootKey?: string;
+	/** folder 失联（exists=false）：渲染灰态提示且不发起 fs:listDir 请求 */
+	folderMissing?: boolean;
 };
 
 function CtxMenuDivider() {
@@ -152,6 +159,7 @@ export function WorkspaceExplorer({
 	indentStep = 14,
 	explorerActions: actions,
 	rootKey,
+	folderMissing = false,
 }: Props) {
 	const { t } = useI18n();
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['']));
@@ -178,6 +186,10 @@ export function WorkspaceExplorer({
 
 	const loadDir = useCallback(
 		async (rel: string) => {
+			// info 失联 folder 不发起 fs:listDir 请求（磁盘不可达，避免无效 IPC 与错误态）
+			if (folderMissing) {
+				return;
+			}
 			setLoading((s) => new Set(s).add(rel));
 			try {
 				const r = (await shell.invoke(
@@ -204,19 +216,25 @@ export function WorkspaceExplorer({
 				});
 			}
 		},
-		[shell, rootKey]
+		[shell, rootKey, folderMissing]
 	);
 
 	useEffect(() => {
 		setCache({});
 		setExpanded(new Set(['']));
+		if (folderMissing) {
+			return;
+		}
 		void loadDir('');
-	}, [shell, loadDir]);
+	}, [shell, loadDir, folderMissing]);
 
 	useEffect(() => {
+		if (folderMissing) {
+			return;
+		}
 		const dirs = [...new Set(['', ...Array.from(expandedRef.current)])];
 		void Promise.all(dirs.map((d) => loadDir(d)));
-	}, [treeEpoch, loadDir]);
+	}, [treeEpoch, loadDir, folderMissing]);
 
 	useEffect(() => {
 		if (!menu) {
@@ -279,7 +297,8 @@ export function WorkspaceExplorer({
 	// 确认重命名：空值或未变化直接关闭；请求期间确定按钮保持 loading，失败时保留弹窗等待重试
 	const confirmRename = useCallback(async () => {
 		const target = renameTarget;
-		if (!target || renameBusy || !actions) {
+		const renameAct = actions?.rename;
+		if (!target || renameBusy || !renameAct) {
 			return;
 		}
 		const next = renameValue.trim();
@@ -289,7 +308,7 @@ export function WorkspaceExplorer({
 		}
 		setRenameBusy(true);
 		try {
-			const ok = await actions.rename(target.rel, target.isDir, next);
+			const ok = await renameAct(target.rel, target.isDir, next);
 			if (ok) {
 				closeRenameModal();
 			}
@@ -307,12 +326,13 @@ export function WorkspaceExplorer({
 	// 确认删除：请求期间确定按钮保持 loading，失败时保留弹窗等待重试
 	const confirmDelete = useCallback(async () => {
 		const target = deleteTarget;
-		if (!target || deleteBusy || !actions) {
+		const deleteAct = actions?.delete;
+		if (!target || deleteBusy || !deleteAct) {
 			return;
 		}
 		setDeleteBusy(true);
 		try {
-			const ok = await actions.delete(target.rel, target.isDir);
+			const ok = await deleteAct(target.rel, target.isDir);
 			if (ok) {
 				closeDeleteModal();
 			}
@@ -442,6 +462,29 @@ export function WorkspaceExplorer({
 	const menuCanBrowser = menuEnt
 		? !menuEnt.isDirectory && ['.html', '.htm', '.svg'].includes(fileExtLower(menuEnt.name))
 		: false;
+	// info 菜单按动作存在性渲染：完整动作集（主项目树）与只读子集（参考项目树）共用同一菜单模板
+	const actOpenToSide = actions?.openToSide;
+	const actOpenInBrowser = actions?.openInBrowser;
+	const actOpenWithDefault = actions?.openWithDefault;
+	const actRevealInOs = actions?.revealInOs;
+	const actOpenInTerminal = actions?.openInTerminal;
+	const actOpenInExternalEditor = actions?.openInExternalEditor;
+	const actAddToChat = actions?.addToChat;
+	const actAddToNewChat = actions?.addToNewChat;
+	const actCopyFileName = actions?.copyFileName;
+	const actCopyAbsolutePath = actions?.copyAbsolutePath;
+	const actCopyRelativePath = actions?.copyRelativePath;
+	const actRename = actions?.rename;
+	const actDelete = actions?.delete;
+	// info 装饰性禁用项（共享/比较/时间线/剪切）仅在完整动作集下渲染，参考树最小菜单不出现
+	const isFullMenu = typeof actRename === 'function';
+	const hasOpenGroup = Boolean(
+		actOpenToSide || actOpenInBrowser || actOpenWithDefault || actRevealInOs || actOpenInTerminal || actOpenInExternalEditor
+	);
+	const hasChatGroup = Boolean(actAddToChat || actAddToNewChat || isFullMenu);
+	const hasCopyGroup = Boolean(actCopyFileName || actCopyAbsolutePath || actCopyRelativePath || isFullMenu);
+	const hasEditGroup = Boolean(actRename || actDelete);
+	const hasDecorGroup = isFullMenu;
 	const treeRenderStartedAt = import.meta.env.DEV ? performance.now() : 0;
 	const treeNodes = renderDir('', 0);
 	if (import.meta.env.DEV) {
@@ -456,9 +499,16 @@ export function WorkspaceExplorer({
 
 	return (
 		<div className="ref-explorer-tree-wrap">
-			<div className="ref-explorer-tree" role="tree">
-				{treeNodes}
-			</div>
+			{/* info 失联 folder：灰态提示替代文件树（不发起任何 fs 请求） */}
+			{folderMissing ? (
+				<div className="ref-explorer-tree" role="tree">
+					<div className="ref-explorer-empty is-missing">{t('app.folderMissingHint')}</div>
+				</div>
+			) : (
+				<div className="ref-explorer-tree" role="tree">
+					{treeNodes}
+				</div>
+			)}
 			{menu && actions && menuEnt ? (
 				<div
 					ref={menuRef}
@@ -467,133 +517,167 @@ export function WorkspaceExplorer({
 					style={{ left: menu.x, top: menu.y }}
 					onMouseDown={(e) => e.stopPropagation()}
 				>
-					{!menuEnt.isDirectory ? (
+					{!menuEnt.isDirectory && actOpenToSide ? (
 						<button
 							type="button"
 							role="menuitem"
 							className="ref-explorer-ctx-item"
-							onClick={() => runMenu(() => actions.openToSide(menuEnt.rel))}
+							onClick={() => runMenu(() => actOpenToSide(menuEnt.rel))}
 						>
 							{t('explorer.ctx.openToSide')}
 						</button>
 					) : null}
-					{!menuEnt.isDirectory ? (
+					{!menuEnt.isDirectory && actOpenInBrowser ? (
 						<button
 							type="button"
 							role="menuitem"
 							className={`ref-explorer-ctx-item ${!menuCanBrowser ? 'is-disabled' : ''}`}
 							disabled={!menuCanBrowser}
 							onClick={() =>
-								menuCanBrowser ? runMenu(() => actions.openInBrowser(menuEnt.rel)) : undefined
+								menuCanBrowser ? runMenu(() => actOpenInBrowser(menuEnt.rel)) : undefined
 							}
 						>
 							{t('explorer.ctx.openInBrowser')}
 						</button>
 					) : null}
-					{!menuEnt.isDirectory ? (
+					{!menuEnt.isDirectory && actOpenWithDefault ? (
 						<button
 							type="button"
 							role="menuitem"
 							className="ref-explorer-ctx-item"
-							onClick={() => runMenu(() => actions.openWithDefault(menuEnt.rel))}
+							onClick={() => runMenu(() => actOpenWithDefault(menuEnt.rel))}
 						>
 							{t('explorer.ctx.openWith')}
 						</button>
 					) : null}
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => actions.revealInOs(menuEnt.rel))}
-					>
-						{t('explorer.ctx.revealInExplorer')}
-					</button>
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() =>
-							runMenu(() => actions.openInTerminal(terminalCwdRelForEntry(menuEnt)))
-						}
-					>
-						{t('explorer.ctx.openInTerminal')}
-					</button>
-					<CtxMenuDivider />
-					<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
-						{t('explorer.ctx.share')}
-					</div>
-					<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
-						{t('explorer.ctx.selectForCompare')}
-					</div>
-					<CtxMenuDivider />
-					{!menuEnt.isDirectory ? (
+					{actRevealInOs ? (
 						<button
 							type="button"
 							role="menuitem"
 							className="ref-explorer-ctx-item"
-							onClick={() => runMenu(() => actions.addToChat(menuEnt.rel))}
+							onClick={() => runMenu(() => actRevealInOs(menuEnt.rel))}
+						>
+							{t('explorer.ctx.revealInExplorer')}
+						</button>
+					) : null}
+					{actOpenInTerminal ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() =>
+								runMenu(() => actOpenInTerminal(terminalCwdRelForEntry(menuEnt), rootKey))
+							}
+						>
+							{t('explorer.ctx.openInTerminal')}
+						</button>
+					) : null}
+					{actOpenInExternalEditor ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => actOpenInExternalEditor(menuEnt.rel, rootKey))}
+						>
+							{t('explorer.ctx.openInExternalEditor')}
+						</button>
+					) : null}
+					{hasOpenGroup && (hasDecorGroup || hasChatGroup || hasCopyGroup || hasEditGroup) ? (
+						<CtxMenuDivider />
+					) : null}
+					{hasDecorGroup ? (
+						<>
+							<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
+								{t('explorer.ctx.share')}
+							</div>
+							<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
+								{t('explorer.ctx.selectForCompare')}
+							</div>
+						</>
+					) : null}
+					{hasDecorGroup && hasChatGroup ? <CtxMenuDivider /> : null}
+					{!menuEnt.isDirectory && actAddToChat ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => actAddToChat(menuEnt.rel))}
 						>
 							{t('explorer.ctx.addToChat')}
 						</button>
 					) : null}
-					{!menuEnt.isDirectory ? (
+					{!menuEnt.isDirectory && actAddToNewChat ? (
 						<button
 							type="button"
 							role="menuitem"
 							className="ref-explorer-ctx-item"
-							onClick={() => runMenu(() => actions.addToNewChat(menuEnt.rel))}
+							onClick={() => runMenu(() => actAddToNewChat(menuEnt.rel))}
 						>
 							{t('explorer.ctx.addToNewChat')}
 						</button>
 					) : null}
-					<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
-						{t('explorer.ctx.openTimeline')}
-					</div>
-					<CtxMenuDivider />
-					<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
-						{t('explorer.ctx.cut')}
-					</div>
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => actions.copyFileName(menuEnt.rel))}
-					>
-						{t('explorer.ctx.copy')}
-					</button>
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => actions.copyAbsolutePath(menuEnt.rel))}
-					>
-						{t('explorer.ctx.copyPath')}
-					</button>
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => actions.copyRelativePath(menuEnt.rel))}
-					>
-						{t('explorer.ctx.copyRelPath')}
-					</button>
-					<CtxMenuDivider />
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item"
-						onClick={() => runMenu(() => openRenameModal(menuEnt.rel, menuEnt.isDirectory, menuEnt.name))}
-					>
-						{t('explorer.ctx.rename')}
-					</button>
-					<button
-						type="button"
-						role="menuitem"
-						className="ref-explorer-ctx-item ref-explorer-ctx-item--danger"
-						onClick={() => runMenu(() => setDeleteTarget({ rel: menuEnt.rel, isDir: menuEnt.isDirectory }))}
-					>
-						{t('explorer.ctx.delete')}
-					</button>
+					{isFullMenu ? (
+						<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
+							{t('explorer.ctx.openTimeline')}
+						</div>
+					) : null}
+					{hasChatGroup && hasCopyGroup ? <CtxMenuDivider /> : null}
+					{isFullMenu ? (
+						<div className="ref-explorer-ctx-item is-disabled" role="menuitem" aria-disabled>
+							{t('explorer.ctx.cut')}
+						</div>
+					) : null}
+					{actCopyFileName ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => actCopyFileName(menuEnt.rel))}
+						>
+							{t('explorer.ctx.copy')}
+						</button>
+					) : null}
+					{actCopyAbsolutePath ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => actCopyAbsolutePath(menuEnt.rel))}
+						>
+							{t('explorer.ctx.copyPath')}
+						</button>
+					) : null}
+					{actCopyRelativePath ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => actCopyRelativePath(menuEnt.rel))}
+						>
+							{t('explorer.ctx.copyRelPath')}
+						</button>
+					) : null}
+					{hasCopyGroup && hasEditGroup ? <CtxMenuDivider /> : null}
+					{actRename ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item"
+							onClick={() => runMenu(() => openRenameModal(menuEnt.rel, menuEnt.isDirectory, menuEnt.name))}
+						>
+							{t('explorer.ctx.rename')}
+						</button>
+					) : null}
+					{actDelete ? (
+						<button
+							type="button"
+							role="menuitem"
+							className="ref-explorer-ctx-item ref-explorer-ctx-item--danger"
+							onClick={() => runMenu(() => setDeleteTarget({ rel: menuEnt.rel, isDir: menuEnt.isDirectory }))}
+						>
+							{t('explorer.ctx.delete')}
+						</button>
+					) : null}
 				</div>
 			) : null}
 			{/* 重命名弹窗：getContainer=false 内联渲染在当前窗口组件树内，等价挂载到当前窗口容器 */}

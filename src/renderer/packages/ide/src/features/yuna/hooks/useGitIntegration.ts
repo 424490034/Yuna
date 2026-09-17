@@ -43,6 +43,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [referencePathStatus, setReferencePathStatus] = useState<Record<string, GitPathStatusMap>>({});
 	/** 参考项目只读变更列表：rootKey → changedPaths（SCM 面板按根分组展示，无写操作） */
 	const [referenceChangedPaths, setReferenceChangedPaths] = useState<Record<string, string[]>>({});
+	/** 参考项目 git 仓库可用性：rootKey → 是否 git 仓库（SCM 分组「非 git 仓库」灰态与写操作入口判定） */
+	const [referenceIsRepo, setReferenceIsRepo] = useState<Record<string, boolean>>({});
 	const diffLoadRunIdRef = useRef(0);
 	const previewLoadActiveCountRef = useRef(0);
 	const previewPathsInFlightRef = useRef<Set<string>>(new Set());
@@ -60,7 +62,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				pathStatus?: GitPathStatusMap;
 				changedPaths?: string[];
 			};
-			const isRepo = r?.ok && r.isRepo;
+			const isRepo = Boolean(r?.ok && r.isRepo);
 			setReferencePathStatus((prev) => ({
 				...prev,
 				[rootKey]: isRepo ? (r.pathStatus ?? {}) : {},
@@ -70,6 +72,13 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				...prev,
 				[rootKey]: isRepo ? (r.changedPaths ?? []) : [],
 			}));
+			// info 同步记录仓库可用性（SCM 分组灰态展示；仅在值变化时 setState 避免无谓重渲）
+			setReferenceIsRepo((prev) => {
+				if (prev[rootKey] === isRepo) {
+					return prev;
+				}
+				return { ...prev, [rootKey]: isRepo };
+			});
 		},
 		[shell]
 	);
@@ -85,6 +94,14 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			return next;
 		});
 		setReferenceChangedPaths((prev) => {
+			if (!(rootKey in prev)) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[rootKey];
+			return next;
+		});
+		setReferenceIsRepo((prev) => {
 			if (!(rootKey in prev)) {
 				return prev;
 			}
@@ -281,6 +298,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		referencePathStatus,
 		/** 参考项目只读变更列表（rootKey → changedPaths；SCM 分组展示） */
 		referenceChangedPaths,
+		/** 参考项目 git 仓库可用性（rootKey → isRepo；SCM 分组灰态与写操作入口判定） */
+		referenceIsRepo,
 		refreshReferenceStatus,
 		clearReferenceStatus,
 	};
