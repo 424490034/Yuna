@@ -1,0 +1,229 @@
+// info 本地 API 网关配置弹窗（选择底层供应商 + 模型）
+// info 网关模式将 baseUrl/apiKey 指向本地网关，真实 key 不落盘；底层供应商 id 记录于 config
+import { useEffect, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import { Alert, Button, Select, Spin } from 'antd';
+import { FontSize } from '../../../../../../styles/FontSize';
+import { codeCliTheme } from '../codeCliTheme';
+import { useI18n } from '../../../../i18n';
+import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
+import type { ProviderAccount } from '../../../../types/codeCli';
+import { FieldLabel, FormSection, ThemeModal } from './configEdit.styles';
+import { getPopupContainerOfTrigger } from './configEdit.utils';
+import type { ConfigEditModelMeta } from './configEdit.types';
+
+// info 提交参数（providerId 为底层真实供应商，modelId 为所选模型）
+export interface GatewayConfigSubmitInput {
+  // info 所选模型 id
+  modelId: string;
+  // info 底层供应商 id
+  providerId: string;
+  // info 网关配置对象（记录 gatewayProviderId）
+  config: Record<string, unknown>;
+  // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
+  modelMeta?: {
+    modelLabel?: string;
+    contextWindow?: number;
+    supportsReasoning?: boolean;
+    supportsImage?: boolean;
+  };
+}
+
+// info 网关配置弹窗接口
+export interface GatewayConfigDialogProps {
+  // info 是否可见
+  open: boolean;
+  // info 关闭回调
+  onClose: () => void;
+  // info 工具名称
+  toolName: string;
+  // info 候选底层供应商（已过滤 + 启用，不含虚拟条目）
+  providers: ProviderAccount[];
+  // info 网关已有配置（含 config.gatewayProviderId 记录）
+  providerConfig?: CliProviderConfig;
+  // info 模型列表（全量）
+  models: ConfigEditModelMeta[];
+  // info 模型过滤函数（按供应商生成过滤条件）
+  modelFilter: (providerId: string) => (model: ConfigEditModelMeta) => boolean;
+  // info 模型列表加载中
+  isModelsLoading: boolean;
+  // info 提交回调（上层负责持久化 + 写配置文件）
+  onSubmit: (input: GatewayConfigSubmitInput) => Promise<void> | void;
+  // info 弹窗挂载容器（独立窗口内挂到窗口容器，未传时走 antd 默认）
+  containerEl?: HTMLElement | null;
+}
+
+// info 面板说明
+const Hint = styled.div`
+  margin-bottom: 16px;
+  font-size: ${FontSize.XSmall};
+  color: ${codeCliTheme.textSecondary};
+  line-height: 1.6;
+`;
+
+// info 供应商/模型下拉（占满整行，显式 string 泛型保持 onChange 推断）
+const StyledSelect = styled(Select<string>)`
+  width: 100%;
+`;
+
+// info 本地 API 网关配置弹窗
+export function GatewayConfigDialog({
+  open,
+  onClose,
+  toolName,
+  providers,
+  providerConfig,
+  models,
+  modelFilter,
+  isModelsLoading,
+  onSubmit,
+  containerEl,
+}: GatewayConfigDialogProps) {
+  // info i18n 翻译函数
+  const { t } = useI18n();
+  // info 选中的底层供应商 id
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
+  // info 选中的模型 id
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  // info 校验错误提示
+  const [configError, setConfigError] = useState('');
+  // info 提交中
+  const [submitting, setSubmitting] = useState(false);
+
+  // info 弹窗打开/切换时初始化表单（回显已有 providerId 与 modelId）
+  useEffect(() => {
+    if (!open) return;
+    // info 已保存的底层供应商 id（config.gatewayProviderId）
+    const savedProviderId =
+      typeof providerConfig?.config?.gatewayProviderId === 'string'
+        ? providerConfig.config.gatewayProviderId
+        : null;
+    setSelectedProviderId(savedProviderId);
+    setSelectedModelId(providerConfig?.modelId ?? null);
+    setConfigError('');
+    setSubmitting(false);
+  }, [open, providerConfig]);
+
+  // info 底层供应商选项（虚拟条目已由调用方剔除）
+  const providerOptions = useMemo(
+    () => providers.map((provider) => ({ label: provider.label, value: provider.id })),
+    [providers],
+  );
+
+  // info 当前供应商可选的模型选项
+  const modelOptions = useMemo(() => {
+    if (!selectedProviderId) return [];
+    return models
+      .filter(modelFilter(selectedProviderId))
+      .map((model) => ({ label: model.name, value: model.id }));
+  }, [models, modelFilter, selectedProviderId]);
+
+  // info 切换底层供应商时重置已选模型
+  const handleProviderChange = (providerId: string) => {
+    setSelectedProviderId(providerId);
+    setSelectedModelId(null);
+    setConfigError('');
+  };
+
+  // info 提交表单：校验供应商 + 模型，成功后交给上层持久化
+  const handleSubmit = async () => {
+    if (!selectedProviderId) {
+      setConfigError(t('settings.codeCli.dialog.gateway.selectProviderFirst'));
+      return;
+    }
+    if (!selectedModelId) {
+      setConfigError(t('settings.codeCli.dialog.selectModelFirst'));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      // info 选中模型的元数据（模型目录透传，供后端写入 modelLabel/contextWindow/reasoning）
+      const modelMeta = models.find((model) => model.id === selectedModelId);
+      await onSubmit({
+        modelId: selectedModelId,
+        providerId: selectedProviderId,
+        config: { gatewayProviderId: selectedProviderId },
+        ...(modelMeta
+          ? {
+              modelMeta: {
+                modelLabel: modelMeta.name,
+                contextWindow: modelMeta.contextWindow,
+                supportsReasoning: modelMeta.supportsReasoning,
+                supportsImage: modelMeta.supportsImage,
+              },
+            }
+          : {}),
+      });
+      onClose();
+    } catch {
+      setConfigError(t('settings.codeCli.dialog.saveFailedRetry'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ThemeModal
+      open={open}
+      onCancel={onClose}
+      title={t('settings.codeCli.dialog.gateway.title', { tool: toolName })}
+      maskClosable={false}
+      getContainer={containerEl ?? undefined}
+      footer={[
+        <Button key="cancel" onClick={onClose} disabled={submitting}>
+          {t('settings.codeCli.panel.cancelText')}
+        </Button>,
+        <Button key="save" type="primary" onClick={handleSubmit} loading={submitting}>
+          {t('settings.codeCli.dialog.save')}
+        </Button>,
+      ]}
+    >
+      <Hint>{t('settings.codeCli.dialog.gateway.hint')}</Hint>
+      <FormSection>
+        <FieldLabel>{t('settings.codeCli.dialog.gateway.providerLabel')}</FieldLabel>
+        {providerOptions.length === 0 ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={t('settings.codeCli.dialog.gateway.noProviders')}
+          />
+        ) : (
+          <StyledSelect
+            placeholder={t('settings.codeCli.dialog.gateway.providerPlaceholder')}
+            value={selectedProviderId ?? undefined}
+            onChange={handleProviderChange}
+            options={providerOptions}
+            showSearch
+            optionFilterProp="label"
+            getPopupContainer={getPopupContainerOfTrigger}
+          />
+        )}
+      </FormSection>
+      <FormSection>
+        <FieldLabel>{t('settings.codeCli.dialog.modelLabel')}</FieldLabel>
+        {isModelsLoading ? (
+          <Spin size="small" />
+        ) : (
+          <StyledSelect
+            placeholder={
+              selectedProviderId
+                ? t('settings.codeCli.dialog.selectModelPlaceholder')
+                : t('settings.codeCli.dialog.gateway.selectModelBlocked')
+            }
+            value={selectedModelId ?? undefined}
+            onChange={(value: string) => {
+              setSelectedModelId(value);
+              setConfigError('');
+            }}
+            options={modelOptions}
+            showSearch
+            optionFilterProp="label"
+            disabled={!selectedProviderId}
+            getPopupContainer={getPopupContainerOfTrigger}
+          />
+        )}
+      </FormSection>
+      {configError && <Alert type="error" showIcon message={configError} />}
+    </ThemeModal>
+  );
+}
