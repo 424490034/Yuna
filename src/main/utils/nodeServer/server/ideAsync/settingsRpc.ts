@@ -6,6 +6,7 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
+import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
@@ -108,19 +109,26 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
       | Record<string, unknown>
       | undefined;
-    return { ok: true, settings: stored ?? null };
+    // info 剥离历史 mock 泄漏条目（幂等；发生剥离时回写，保证本次返回已干净）
+    const stripped = stripLeakedMockModels(stored);
+    if (stripped.changed) {
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
+    }
+    return { ok: true, settings: stripped.next ?? null };
   }
   if (action === 'set') {
     if (!body.settings || typeof body.settings !== 'object') {
       return { ok: false, error: 'invalid-settings' };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
-    const next = mergeSettings(
+    const merged = mergeSettings(
       settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
         | Record<string, unknown>
         | undefined,
       body.settings as Record<string, unknown>,
     );
+    // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
+    const { next } = stripLeakedMockModels(merged);
     settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
     // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
     if ((body.settings as { models?: unknown }).models) {

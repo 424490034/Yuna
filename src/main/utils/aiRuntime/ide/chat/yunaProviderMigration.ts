@@ -25,6 +25,7 @@ import { providerAccountToConfig } from '../../../openclaw/services/providers/pr
 import { getGatewayManager } from '../../../nodeServer/server/openclaw/instance';
 import type { ProviderAccount } from '../../../openclaw/shared/providers/types';
 import { refreshOpenClawAccountCache } from './openclawAccountCache';
+import { stripLeakedMockModels } from '../../../nodeServer/server/ideAsync/settingsSnapshotSanitize';
 import { aiLogger } from '../../../logger';
 
 /** IDE 设置 electron-store（与 settingsRpc / ideChatService 同一存储文件） */
@@ -175,7 +176,7 @@ export async function runYunaProviderMigrationOnce(): Promise<void> {
           }
         }
 
-        // info 回写前重读最新快照，按 provider.id 合并迁移标记：
+        // info 写回前重读最新快照，按 provider.id 合并迁移标记：
         // info 迁移窗口内渲染层并发保存的 providers 变更（新增/删除/编辑）不被覆盖
         const fresh = migrationStore.get(StoreStorageKey.IdeYunaSettingsStore) as
           | { models?: { providers?: MigratableProvider[] } }
@@ -190,13 +191,15 @@ export async function runYunaProviderMigrationOnce(): Promise<void> {
           const mark = markById.get(item.id);
           return mark ? { ...item, migratedToAccountId: mark } : item;
         });
-        migrationStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+        // info 写回前剥离 mock 泄漏条目（独立实例内存缓存可能为污染态，防瞬态再污染）
+        const { next: sanitized } = stripLeakedMockModels({
           ...(fresh ?? {}),
           models: {
             ...(fresh?.models ?? {}),
             providers: mergedProviders,
           },
         });
+        migrationStore.set(StoreStorageKey.IdeYunaSettingsStore, sanitized);
       }
 
       // info 迁移后刷新平台账户缓存，IDE 同步解析立即可用

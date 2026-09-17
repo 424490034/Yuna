@@ -15,6 +15,7 @@ import { app } from 'electron';
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';
 import { settingsStore, readIdeSettingsFromDisk } from '../settingsRpc';
+import { stripLeakedMockModels } from '../settingsSnapshotSanitize';
 import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
@@ -133,6 +134,204 @@ describe('ideSettingsRpc ui broadcast', () => {
   it('does not broadcast when set has no ui domain', async () => {
     await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
     expect(mockBroadcast).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * mock 泄漏清理：历史版本 settings:get 在平台环境用 mockSettings 兜底，
+ * 且目录落地把当前 state 整域回写，导致 3 个示例模型/提供商被持久化进真实快照。
+ */
+describe('ideSettingsRpc leaked mock models cleanup', () => {
+  /** 构造被污染快照：3 个 mock 条目/提供商 + 1 条真实条目 */
+  function buildPollutedSnapshot(): Record<string, unknown> {
+    return {
+      language: 'zh-CN',
+      defaultModel: 'model-deepseek-chat',
+      models: {
+        providers: [
+          { id: 'provider-deepseek', displayName: 'DeepSeek', paradigm: 'openai-compatible' },
+          { id: 'provider-poe', displayName: 'Poe', paradigm: 'openai-compatible' },
+          { id: 'provider-anthropic', displayName: 'Anthropic', paradigm: 'anthropic' },
+          { id: 'custom-abc', displayName: '自建网关', paradigm: 'openai-compatible' },
+        ],
+        entries: [
+          {
+            id: 'model-deepseek-chat',
+            providerId: 'provider-deepseek',
+            displayName: 'DeepSeek Chat',
+            requestName: 'deepseek-chat',
+          },
+          {
+            id: 'model-poe-llama',
+            providerId: 'provider-poe',
+            displayName: 'Poe Llama',
+            requestName: 'llama-3-70b',
+          },
+          {
+            id: 'model-claude-sonnet',
+            providerId: 'provider-anthropic',
+            displayName: 'Claude Sonnet',
+            requestName: 'claude-sonnet-4',
+          },
+          {
+            id: 'entry-real-1',
+            providerId: 'custom-abc',
+            displayName: 'GLM',
+            requestName: 'glm-5.3-flash',
+          },
+        ],
+        enabledIds: ['model-deepseek-chat', 'model-poe-llama', 'model-claude-sonnet', 'entry-real-1'],
+        thinkingByModelId: { 'model-deepseek-chat': 'high', 'entry-real-1': 'low' },
+        maxContextByModelId: { 'model-poe-llama': true, 'entry-real-1': false },
+      },
+      team: {
+        builtinGlobalModelId: 'model-claude-sonnet',
+        builtinExpertModelOverrides: { leader: 'model-poe-llama', frontend: 'entry-real-1' },
+      },
+    };
+  }
+
+  it('get strips leaked mock entries/providers/enabledIds and keeps real ones', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, buildPollutedSnapshot());
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(r.ok).toBe(true);
+    const models = r.settings?.models as Record<string, unknown>;
+    expect((models.entries as Array<{ id: string }>).map((e) => e.id)).toEqual(['entry-real-1']);
+    expect((models.providers as Array<{ id: string }>).map((p) => p.id)).toEqual(['custom-abc']);
+    expect(models.enabledIds).toEqual(['entry-real-1']);
+    // info defaultModel 指向泄漏条目时回退到首个保留的启用条目
+    expect(r.settings?.defaultModel).toBe('entry-real-1');
+    // info 剥离结果同步回写持久化
+    const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>;
+    expect(((stored.models as Record<string, unknown>).entries as Array<{ id: string }>).map((e) => e.id)).toEqual([
+      'entry-real-1',
+    ]);
+  });
+
+  it('get cleans per-model maps and team model references', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, buildPollutedSnapshot());
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const models = r.settings?.models as Record<string, unknown>;
+    expect(models.thinkingByModelId).toEqual({ 'entry-real-1': 'low' });
+    expect(models.maxContextByModelId).toEqual({ 'entry-real-1': false });
+    const team = r.settings?.team as Record<string, unknown>;
+    expect(team.builtinGlobalModelId).toBeUndefined();
+    expect(team.builtinExpertModelOverrides).toEqual({ frontend: 'entry-real-1' });
+  });
+
+  it('get keeps a mock provider still referenced by a kept entry (defensive)', async () => {
+    const snapshot = buildPollutedSnapshot();
+    const models = snapshot.models as Record<string, unknown>;
+    // info 真实条目引用 mock 提供商 id 时保留该提供商，避免条目悬空
+    (models.entries as Array<Record<string, unknown>>)[3].providerId = 'provider-anthropic';
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, snapshot);
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const nextModels = r.settings?.models as Record<string, unknown>;
+    expect((nextModels.providers as Array<{ id: string }>).map((p) => p.id)).toEqual([
+      'provider-anthropic',
+      'custom-abc',
+    ]);
+  });
+
+  it('get leaves snapshot untouched when there is no leak', async () => {
+    const clean = {
+      language: 'zh-CN',
+      models: { providers: [{ id: 'custom-abc' }], entries: [{ id: 'entry-real-1' }], enabledIds: ['entry-real-1'] },
+    };
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, clean);
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(r.settings).toEqual(clean);
+  });
+
+  it('get returns null when nothing persisted', async () => {
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(r.settings).toBeNull();
+  });
+
+  it('set strips leaked mock models from incoming patch (re-pollution guard)', async () => {
+    // info 预置被污染快照（含指向 mock 条目的 defaultModel），模拟陈旧渲染层整域回写
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, buildPollutedSnapshot());
+    const polluted = buildPollutedSnapshot();
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { models: polluted.models as Record<string, unknown> } }),
+    );
+    const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>;
+    const models = stored.models as Record<string, unknown>;
+    expect((models.entries as Array<{ id: string }>).map((e) => e.id)).toEqual(['entry-real-1']);
+    expect((models.providers as Array<{ id: string }>).map((p) => p.id)).toEqual(['custom-abc']);
+    expect(models.enabledIds).toEqual(['entry-real-1']);
+    expect(stored.defaultModel).toBe('entry-real-1');
+  });
+
+  it('stripLeakedMockModels resets defaultModel to empty when no kept entry remains', () => {
+    const snapshot = {
+      defaultModel: 'model-poe-llama',
+      models: {
+        providers: [{ id: 'provider-poe' }],
+        entries: [{ id: 'model-poe-llama', providerId: 'provider-poe' }],
+        enabledIds: ['model-poe-llama'],
+      },
+    };
+    const { next, changed } = stripLeakedMockModels(snapshot);
+    expect(changed).toBe(true);
+    expect(next?.defaultModel).toBe('');
+    const models = next?.models as Record<string, unknown>;
+    expect(models.entries).toEqual([]);
+    expect(models.providers).toEqual([]);
+    expect(models.enabledIds).toEqual([]);
+  });
+
+  it('stripLeakedMockModels keeps original reference when no leak detected', () => {
+    const snapshot = { language: 'zh-CN' };
+    const { next, changed } = stripLeakedMockModels(snapshot);
+    expect(changed).toBe(false);
+    expect(next).toBe(snapshot);
+  });
+
+  it('stripLeakedMockModels resets leaked defaultModel even without models domain', () => {
+    const snapshot = { defaultModel: 'model-deepseek-chat', language: 'zh-CN' };
+    const { next, changed } = stripLeakedMockModels(snapshot);
+    expect(changed).toBe(true);
+    expect(next?.defaultModel).toBe('');
+    expect(next?.models).toBeUndefined();
+  });
+
+  it('stripLeakedMockModels tolerates malformed models domain without mutation', () => {
+    // info models 为非对象（字符串）时不剥离整域，也不崩溃
+    const snapshot = { models: 'broken', language: 'zh-CN' };
+    const { next, changed } = stripLeakedMockModels(snapshot as unknown as Record<string, unknown>);
+    expect(changed).toBe(false);
+    expect(next?.models).toBe('broken');
+  });
+
+  it('stripLeakedMockModels keeps non-object entries members untouched', () => {
+    const snapshot = {
+      models: {
+        providers: [],
+        entries: ['garbage', { id: 'model-poe-llama' }, { id: 'entry-real-1' }],
+        enabledIds: [],
+      },
+    };
+    const { next, changed } = stripLeakedMockModels(snapshot);
+    expect(changed).toBe(true);
+    const models = next?.models as Record<string, unknown>;
+    // info 非对象成员保留（不误删），仅剥离泄漏条目
+    expect(models.entries).toEqual(['garbage', { id: 'entry-real-1' }]);
+  });
+
+  it('stripLeakedMockModels keeps non-string enabledIds members untouched', () => {
+    const snapshot = {
+      models: {
+        providers: [],
+        entries: [{ id: 'entry-real-1' }],
+        enabledIds: ['model-poe-llama', 42, null, 'entry-real-1'],
+      },
+    };
+    const { next, changed } = stripLeakedMockModels(snapshot);
+    expect(changed).toBe(true);
+    const models = next?.models as Record<string, unknown>;
+    // info 非字符串成员保留，仅剥离泄漏 id
+    expect(models.enabledIds).toEqual([42, null, 'entry-real-1']);
   });
 });
 

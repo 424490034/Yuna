@@ -1150,7 +1150,7 @@ const invokeHandler = async (
 
     // info 设置
     case channel === 'settings:get': {
-      // info 平台环境：读主进程持久化设置并与默认值合并（独立窗口语言/配色随用户真实设置）
+      // info 平台环境：读主进程持久化设置（独立窗口语言/配色随用户真实设置）
       if (getPlatformElectron()) {
         const result = await postNodeServer('/ide/settings/rpc', {
           action: 'get',
@@ -1163,7 +1163,9 @@ const invokeHandler = async (
           string,
           unknown
         > | null;
-        return { ...mockSettings, ...(saved ?? {}) };
+        // info 仅返回真实持久化快照（未保存过时为空对象，各设置域由渲染层默认值兜底）；
+        // info 禁止与 mockSettings 合并，避免示例模型/提供商泄漏进真实配置
+        return saved ?? {};
       }
       return { ...mockSettings };
     }

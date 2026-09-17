@@ -18,6 +18,7 @@ import {
   type ProviderTokenRefreshResult,
 } from './providerTokenRefreshCore';
 import { fetchAntigravityProjectId } from '../../../nodeServer/server/ideAsync/antigravityOauth';
+import { stripLeakedMockModels } from '../../../nodeServer/server/ideAsync/settingsSnapshotSanitize';
 
 /** provider 的 codexAuth 宽松形状 */
 interface CodexAuthLike {
@@ -245,7 +246,9 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
       ...(antigravityProjectId ? { projectId: antigravityProjectId } : {}),
     };
   }
-  store.set(StoreStorageKey.IdeYunaSettingsStore, snapshot as unknown as Record<string, unknown>);
+  // info 写回前剥离 mock 泄漏条目（独立实例内存缓存可能为污染态，防瞬态再污染）
+  const { next: sanitized } = stripLeakedMockModels(snapshot as unknown as Record<string, unknown>);
+  store.set(StoreStorageKey.IdeYunaSettingsStore, sanitized);
   aiLogger.info(`[ide-token] provider 凭证已刷新: providerId=${providerId} kind=${kind}`);
 }
 
