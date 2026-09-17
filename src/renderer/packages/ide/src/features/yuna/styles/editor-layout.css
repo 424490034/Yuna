@@ -857,7 +857,8 @@
 	color: var(--void-fg-1);
 	font-size: 12px;
 	cursor: pointer;
-	transition: background 150ms ease, border-color 150ms ease;
+	/* info Chromium 对被 transition 捕获的 border-color 不重解析 var()（主题切换后边框值冻结），禁止把 border-color 加入过渡 */
+	transition: background 150ms ease;
 }
 
 .ref-btn-secondary:hover:not(:disabled) {
