@@ -50,6 +50,9 @@ const SettingsTeamPanel = lazy(() => import('./SettingsTeamPanel').then((m) => (
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
 const SettingsBrowserPanel = lazy(() => import('./SettingsBrowserPanel').then((m) => ({ default: m.SettingsBrowserPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
+const SettingsCodeCliPanel = lazy(() =>
+	import('./codeCli/SettingsCodeCliPanel').then((m) => ({ default: m.SettingsCodeCliPanel }))
+);
 
 export type SettingsNavId =
 	| 'general'
@@ -60,6 +63,7 @@ export type SettingsNavId =
 	| 'bots'
 	| 'agents'
 	| 'models'
+	| 'codeCli'
 	| 'plugins'
 	| 'rules'
 	| 'tools'
@@ -73,6 +77,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'appearance',
 	'editor',
 	'models',
+	'codeCli',
 	'plugins',
 	'agents',
 	'bots',
@@ -214,6 +219,7 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'appearance', label: t('settings.nav.appearance') },
 		{ id: 'editor', label: t('settings.nav.editor') },
 		{ id: 'models', label: t('settings.nav.models') },
+		{ id: 'codeCli', label: t('settings.codeCli.navLabel') },
 		{ id: 'plugins', label: t('settings.nav.plugins') },
 		{ id: 'agents', label: t('settings.nav.agents') },
 		{ id: 'bots', label: t('settings.nav.bots') },
@@ -282,6 +288,15 @@ function IconChip({ className }: { className?: string }) {
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<rect x="4" y="8" width="16" height="8" rx="2" />
 			<path d="M9 12h.01M15 12h.01" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+function IconTerminalNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="3" y="4" width="18" height="16" rx="2" />
+			<path d="m7 9 3 3-3 3M13 15h4" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	);
 }
@@ -483,6 +498,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconBotNav />;
 		case 'models':
 			return <IconChip />;
+		case 'codeCli':
+			return <IconTerminalNav />;
 		case 'rules':
 			return <IconListChecks />;
 		case 'tools':
@@ -1291,6 +1308,7 @@ export function SettingsPage({
 								{nav === 'appearance' ? t('settings.title.appearance') : null}
 								{nav === 'agents' ? t('settings.title.agents') : null}
 								{nav === 'models' ? t('settings.title.models') : null}
+								{nav === 'codeCli' ? t('settings.title.codeCli') : null}
 								{nav === 'rules' ? t('settings.title.rules') : null}
 								{nav === 'editor' ? t('settings.title.editor') : null}
 								{nav === 'tools' ? t('settings.title.tools') : null}
@@ -2052,6 +2070,12 @@ export function SettingsPage({
 							</div>
 						) : null}
 
+						{nav === 'codeCli' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsCodeCliPanel />
+							</Suspense>
+						) : null}
+
 						{nav === 'rules' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<SettingsAgentPanel
@@ -2145,6 +2169,7 @@ export function SettingsPage({
 						nav !== 'agents' &&
 						nav !== 'bots' &&
 						nav !== 'models' &&
+						nav !== 'codeCli' &&
 						nav !== 'rules' &&
 						nav !== 'editor' &&
 						nav !== 'tools' &&

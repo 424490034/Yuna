@@ -98,6 +98,8 @@ export interface ToolViewModel {
   launchModelId: string | null;
   // info 启动对话框可选模型
   launchModelOptions: { id: string; name: string }[];
+  // info 启动对话框模型选择回调（写入本次启动模型）
+  onSelectLaunchModel: (modelId: string) => void;
   // info 连接对账不一致警示数据
   connectionMismatch: { currentModel: string; onDiskModel: string | null } | null;
   // info 连接对账手动刷新

@@ -51,6 +51,8 @@ export function useLaunchDialogState({
     launchOpen,
     setLaunchOpen,
     launchModelId,
+    // info 启动对话框模型选择（Task 11 弹窗接线消费）
+    setLaunchModelId,
     gatewayConfigOpen,
     setGatewayConfigOpen,
     currentLaunchProvider,

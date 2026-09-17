@@ -152,6 +152,7 @@ export function useToolPanelViewModel(
     launchOpen: runtime.launchOpen,
     launchModelId: runtime.launchModelId,
     launchModelOptions: runtime.launchModelOptions,
+    onSelectLaunchModel: runtime.setLaunchModelId,
     connectionMismatch,
     mismatchRefresh,
     claudeLoginStatus,

@@ -1,13 +1,13 @@
-// info 编码 CLI 面板展开体组件（版本状态卡 + 连接对账警示条 + 供应商配置区）
+// info 编码 CLI 面板展开体组件（版本状态卡 + 连接对账警示条 + 供应商配置区 + 弹窗簇）
 // info 差异：下载源条与 CustomToolManager 全局块移至设置页全局区（Task 11 接线）
-// info BinaryInstallErrorDialog 为 Task 10 组件：错误详情入口本任务不接，Task 11 一并接入
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Popover } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
 import type { CodeCliCore } from '../../../hooks/codeCli/useCodeCliCore';
 import type { ToolViewModel } from '../../../hooks/codeCli/panel/toolViewModel.types';
 import { CLI_TOOL_PROTOCOL_REQUIREMENT } from './cliTools';
+import { CodeCliPanelDialogs } from './CodeCliPanelDialogs';
 import { ConfigList } from './ConfigList';
 import { VersionStatusCard } from './VersionStatusCard';
 import { useAntdStatic } from './useAntdStatic';
@@ -44,6 +44,12 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
   const { message } = useAntdStatic();
   // info 供应商搜索关键字
   const [providerSearch, setProviderSearch] = useState('');
+  // info 安装/升级错误详情弹窗可见（版本卡错误行触发）
+  const [showInstallError, setShowInstallError] = useState(false);
+  // info 打开错误详情弹窗
+  const handleShowError = useCallback(() => setShowInstallError(true), []);
+  // info 关闭错误详情弹窗
+  const handleCloseError = useCallback(() => setShowInstallError(false), []);
   // info 浮层挂载容器获取函数（独立窗口内挂到面板容器，未传时走默认 body）
   const getPopupContainer = useMemo(
     () => (containerEl ? () => containerEl : undefined),
@@ -109,6 +115,7 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
             stopping={vm.versionCard.stopping}
             launchDisabledHint={launchDisabledHint}
             installError={vm.currentInstallError}
+            onShowError={handleShowError}
             gatewayMode={vm.versionCard.gatewayMode}
             gatewayRunning={vm.versionCard.gatewayRunning}
             gatewayBusy={vm.versionCard.gatewayBusy}
@@ -117,7 +124,13 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
           />
         )}
 
-        {/* TODO(Task 10/11)：BinaryInstallErrorDialog 在此渲染，onShowError 错误详情入口届时接入 */}
+        {/* info 弹窗簇（配置编辑 / 网关配置 / 启动 / 安装错误详情，全部挂载面板容器内） */}
+        <CodeCliPanelDialogs
+          vm={vm}
+          containerEl={containerEl}
+          showError={showInstallError}
+          onCloseError={handleCloseError}
+        />
 
         {vm.connectionMismatch && (
           // info 连接对账不一致警示条（磁盘配置与面板所选不一致时展示）

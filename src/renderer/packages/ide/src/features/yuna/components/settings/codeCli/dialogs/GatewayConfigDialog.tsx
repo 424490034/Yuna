@@ -1,6 +1,6 @@
 // info 本地 API 网关配置弹窗（选择底层供应商 + 模型）
 // info 网关模式将 baseUrl/apiKey 指向本地网关，真实 key 不落盘；底层供应商 id 记录于 config
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Alert, Button, Select, Spin } from 'antd';
 import { FontSize } from '../../../../../../styles/FontSize';
@@ -89,20 +89,26 @@ export function GatewayConfigDialog({
   const [configError, setConfigError] = useState('');
   // info 提交中
   const [submitting, setSubmitting] = useState(false);
+  // info 最新网关供应商配置引用（effect 初始化读取，避免轮询换引用触发重置）
+  const providerConfigRef = useRef(providerConfig);
+  // info 每次渲染同步最新配置到 ref
+  providerConfigRef.current = providerConfig;
 
-  // info 弹窗打开/切换时初始化表单（回显已有 providerId 与 modelId）
+  // info 弹窗打开时初始化表单（回显已有 providerId 与 modelId，关闭时保持状态语义不变）
   useEffect(() => {
     if (!open) return;
+    // info 最新配置快照（打开瞬间读取，编辑态轮询换引用不再重置已选项）
+    const latestConfig = providerConfigRef.current;
     // info 已保存的底层供应商 id（config.gatewayProviderId）
     const savedProviderId =
-      typeof providerConfig?.config?.gatewayProviderId === 'string'
-        ? providerConfig.config.gatewayProviderId
+      typeof latestConfig?.config?.gatewayProviderId === 'string'
+        ? latestConfig.config.gatewayProviderId
         : null;
     setSelectedProviderId(savedProviderId);
-    setSelectedModelId(providerConfig?.modelId ?? null);
+    setSelectedModelId(latestConfig?.modelId ?? null);
     setConfigError('');
     setSubmitting(false);
-  }, [open, providerConfig]);
+  }, [open]);
 
   // info 底层供应商选项（虚拟条目已由调用方剔除）
   const providerOptions = useMemo(
