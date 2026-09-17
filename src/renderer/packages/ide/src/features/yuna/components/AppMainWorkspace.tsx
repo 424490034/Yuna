@@ -5440,6 +5440,7 @@ function AppMainWorkspaceInner() {
 				revealWorkspaceInOs={revealWorkspaceInOs}
 				beginWorkspaceAliasEdit={beginWorkspaceAliasEdit}
 				removeWorkspaceFromSidebar={removeWorkspaceFromSidebar}
+				onBindReferenceFromMenu={(p) => void onBindReferenceForWorkspace(p)}
 				workspaceToolsOpen={workspaceToolsOpen}
 				handleCloseWorkspaceTools={handleCloseWorkspaceTools}
 				workspacePickerOpen={workspacePickerOpen}

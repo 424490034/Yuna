@@ -31,7 +31,7 @@ import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
 import type { TFunction } from '../../i18n';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import type { StreamingToast } from '../../hooks/useStreamingChat';
-import { IconArrowUpRight, IconPencil, IconTrash } from '../common/icons';
+import { IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../common/icons';
 import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 import { useAppShellGitActions, useAppShellGitMeta } from './appShellContexts';
@@ -100,6 +100,8 @@ export type AppShellOverlaysProps = {
 	revealWorkspaceInOs: (path: string) => void | Promise<void>;
 	beginWorkspaceAliasEdit: (path: string) => void;
 	removeWorkspaceFromSidebar: (path: string) => void;
+	/** 从「···」菜单为该工作区绑定子项目（打开目录选择） */
+	onBindReferenceFromMenu: (path: string) => void;
 	/** 终端抽屉 */
 	workspaceToolsOpen: boolean;
 	handleCloseWorkspaceTools: () => void;
@@ -207,6 +209,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	revealWorkspaceInOs,
 	beginWorkspaceAliasEdit,
 	removeWorkspaceFromSidebar,
+	onBindReferenceFromMenu,
 	workspaceToolsOpen,
 	handleCloseWorkspaceTools,
 	workspacePickerOpen,
@@ -324,6 +327,19 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 						</span>
 						<span className="ref-agent-workspace-menu-item-copy">
 							<span className="ref-agent-workspace-menu-item-label">{t('app.workspaceMenuEditName')}</span>
+						</span>
+					</button>
+					<button
+						type="button"
+						className="ref-agent-workspace-menu-item"
+						role="menuitem"
+						onClick={() => onBindReferenceFromMenu(activeWorkspaceMenuItem.path)}
+					>
+						<span className="ref-agent-workspace-menu-item-icon" aria-hidden>
+							<IconFolderPlus />
+						</span>
+						<span className="ref-agent-workspace-menu-item-copy">
+							<span className="ref-agent-workspace-menu-item-label">{t('app.bindReferenceTitle')}</span>
 						</span>
 					</button>
 					<button
