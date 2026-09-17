@@ -38,6 +38,7 @@ export function UntitledWorkspaceSaveDialog({
 			open={open}
 			title={t('app.untitledSaveTitle')}
 			width={420}
+			className="ref-untitled-save-modal"
 			keyboard
 			maskClosable={false}
 			onCancel={onCancel}

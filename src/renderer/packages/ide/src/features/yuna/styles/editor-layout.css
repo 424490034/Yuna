@@ -842,6 +842,13 @@
 	color: var(--void-fg-3);
 }
 
+/* info untitled 弹窗 footer 按钮间距（antd v5 footer 数组不自动加 margin） */
+.ref-untitled-save-modal .ant-modal-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
 .ref-btn-secondary {
 	padding: 5px 14px;
 	border-radius: 8px;
