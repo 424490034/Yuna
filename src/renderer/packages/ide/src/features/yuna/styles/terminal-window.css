@@ -72,7 +72,8 @@
 	max-width: 260px;
 	border-bottom: 2px solid transparent;
 	color: var(--void-fg-2);
-	transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 140ms ease, color 140ms ease;
 }
 
 .ref-uterm-tab:hover {
@@ -741,7 +742,8 @@
 	white-space: nowrap;
 	border-radius: 10px;
 	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease, color 120ms ease, transform 120ms ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 120ms ease, color 120ms ease, transform 120ms ease;
 }
 
 .ref-uterm-sftp-head-btn:hover {
@@ -785,7 +787,8 @@
 	background: color-mix(in srgb, var(--void-bg-0) 76%, transparent);
 	color: var(--void-fg-1);
 	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease, color 120ms ease, transform 120ms ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 120ms ease, color 120ms ease, transform 120ms ease;
 }
 
 .ref-uterm-sftp-close:hover {
@@ -1959,7 +1962,8 @@
 	font: inherit;
 	font-size: 13px;
 	cursor: pointer;
-	transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 0.12s ease, color 0.12s ease;
 }
 
 .ref-uterm-hotkeys-reset-btn:hover {
@@ -2982,7 +2986,8 @@
 	font: inherit;
 	text-align: left;
 	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 120ms ease, transform 120ms ease;
 }
 
 .ref-uterm-settings-profile-list-item:hover {
@@ -3106,7 +3111,8 @@
 	background: transparent;
 	color: var(--void-fg-2);
 	cursor: pointer;
-	transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+	/* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
+	transition: background 120ms ease, color 120ms ease;
 }
 
 .ref-uterm-settings-profile-action-btn:hover,

@@ -1285,34 +1285,56 @@ export function resolveAppearanceChromeColorVars(
 	return appearanceSettingsColorVars(normalizeAppearanceSettings(appearance, scheme));
 }
 
+/**
+ * 主题变量写入期间禁用全局过渡，写入完成后立即恢复。
+ * Chromium 对被 transition 捕获的 border-color 不重解析 var()（主题切换后边框值冻结滞后一个周期），
+ * 故所有 documentElement 自定义属性写入都必须在该 guard 内进行，禁止在 guard 外直接写主题变量。
+ */
+function withThemeTransitionGuard(apply: () => void): void {
+	let guard = document.getElementById('void-theme-transition-guard') as HTMLStyleElement | null;
+	if (!guard) {
+		guard = document.createElement('style');
+		guard.id = 'void-theme-transition-guard';
+		document.head.appendChild(guard);
+	}
+	guard.textContent = '*, *::before, *::after { transition: none !important; }';
+	apply();
+	// info 强制同步样式重算：变量替换在禁用过渡状态下完成（无过渡捕获），随后立即恢复过渡
+	// info 禁用 rAF 恢复（后台/遮挡窗口下 rAF 被节流会导致 guard 永不恢复，全局过渡失效）
+	void getComputedStyle(document.documentElement).getPropertyValue('--void-accent-glow');
+	guard.textContent = '';
+}
+
 export function applyAppearanceSettingsToDom(settings: AppAppearanceSettings, colorScheme: 'light' | 'dark'): void {
 	if (typeof document === 'undefined') {
 		return;
 	}
 
-	const root = document.documentElement;
-	if (appearanceMatchesBuiltinChromeSeed(settings, colorScheme)) {
-		for (const key of APPEARANCE_CHROME_CSS_VAR_KEYS) {
-			root.style.removeProperty(key);
-		}
-	} else {
-		const vars = appearanceSettingsColorVars(normalizeAppearanceSettings(settings, colorScheme));
-		for (const key of APPEARANCE_CHROME_CSS_VAR_KEYS) {
-			if (!(key in vars)) {
+	withThemeTransitionGuard(() => {
+		const root = document.documentElement;
+		if (appearanceMatchesBuiltinChromeSeed(settings, colorScheme)) {
+			for (const key of APPEARANCE_CHROME_CSS_VAR_KEYS) {
 				root.style.removeProperty(key);
 			}
+		} else {
+			const vars = appearanceSettingsColorVars(normalizeAppearanceSettings(settings, colorScheme));
+			for (const key of APPEARANCE_CHROME_CSS_VAR_KEYS) {
+				if (!(key in vars)) {
+					root.style.removeProperty(key);
+				}
+			}
+			for (const [key, val] of Object.entries(vars)) {
+				root.style.setProperty(key, val);
+			}
 		}
-		for (const [key, val] of Object.entries(vars)) {
-			root.style.setProperty(key, val);
-		}
-	}
 
-	root.style.setProperty('--void-ui-font-family', resolveUiFontFamily(settings.uiFontPreset));
-	root.style.setProperty('--void-code-font-family', resolveCodeFontFamily(settings.codeFontPreset));
-	root.style.setProperty('--void-ui-font-size-px', `${settings.uiFontSize}px`);
-	root.style.setProperty('--void-code-font-size-px', `${settings.codeFontSize}px`);
-	root.setAttribute('data-ui-font', settings.uiFontPreset);
-	root.setAttribute('data-code-font', settings.codeFontPreset);
-	root.setAttribute('data-pointer-cursors', settings.usePointerCursors ? 'true' : 'false');
-	root.setAttribute('data-translucent-sidebar', settings.translucentSidebar ? 'true' : 'false');
+		root.style.setProperty('--void-ui-font-family', resolveUiFontFamily(settings.uiFontPreset));
+		root.style.setProperty('--void-code-font-family', resolveCodeFontFamily(settings.codeFontPreset));
+		root.style.setProperty('--void-ui-font-size-px', `${settings.uiFontSize}px`);
+		root.style.setProperty('--void-code-font-size-px', `${settings.codeFontSize}px`);
+		root.setAttribute('data-ui-font', settings.uiFontPreset);
+		root.setAttribute('data-code-font', settings.codeFontPreset);
+		root.setAttribute('data-pointer-cursors', settings.usePointerCursors ? 'true' : 'false');
+		root.setAttribute('data-translucent-sidebar', settings.translucentSidebar ? 'true' : 'false');
+	});
 }

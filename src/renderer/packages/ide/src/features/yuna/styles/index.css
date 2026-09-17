@@ -5518,7 +5518,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   overflow: hidden;
   background: color-mix(in srgb, var(--void-bg-2) 84%, transparent);
   border: 1px solid var(--void-border-soft);
-  transition: border-color 0.2s ease;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-activity-group.is-pending {
@@ -16261,7 +16261,7 @@ body.is-resizing-browser-capture-dock {
   font-family: inherit;
   resize: vertical;
   outline: none;
-  transition: border-color 0.15s ease;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-commit-modal-textarea:focus {
@@ -21839,7 +21839,7 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-1, #d4d4d4);
   font-size: 12.5px;
   outline: none;
-  transition: border-color 0.12s;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-plan-q-custom-input:focus {
@@ -23985,7 +23985,7 @@ select.ref-settings-native-select:focus {
   border: 1px solid var(--void-border-soft);
   background: var(--void-bg-1);
   overflow: hidden;
-  transition: border-color 0.15s;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-mcp-server-row:hover {
@@ -24312,7 +24312,7 @@ select.ref-settings-native-select:focus {
   font-size: 13px;
   font-family: inherit;
   outline: none;
-  transition: border-color 0.12s;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-mcp-edit-field input[type='number'] {
@@ -24438,7 +24438,7 @@ select.ref-settings-native-select:focus {
   font-size: 12px;
   font-family: ui-monospace, monospace;
   outline: none;
-  transition: border-color 0.12s;
+  /* info Chromium：border-color 被过渡捕获会冻结 var()（主题切换后不重解析），禁止加入过渡 */
 }
 
 .ref-mcp-edit-env-row input:focus {
