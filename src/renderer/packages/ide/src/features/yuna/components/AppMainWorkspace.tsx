@@ -49,6 +49,7 @@ import { AppShellMenubar } from './shell/AppShellMenubar';
 import { AppShellOverlays } from './shell/AppShellOverlays';
 import { CloseDirtyConfirmDialog } from './editor/CloseDirtyConfirmDialog';
 import { UntitledWorkspaceSaveDialog } from './shell/UntitledWorkspaceSaveDialog';
+import { EditorTerminalFolderPickerModal } from './shell/EditorTerminalFolderPickerModal';
 import type { ShellLeftRailGroupProps, ShellCenterRightGroupProps } from './shell/ShellWorkspaceColumns';
 import { ShellWorkspaceGrid } from './shell/ShellWorkspaceGrid';
 import { ThreadItem } from './shell/ThreadItem';
@@ -136,6 +137,7 @@ import {
 import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
 import { useWizardPending } from '../hooks/useWizardPending';
 import { useFileOperations, type AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
+import type { YunaFolder } from '../utils/workspaceFolders';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
 import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
@@ -3654,6 +3656,58 @@ function AppMainWorkspaceInner() {
 		setEditorTerminalVisible,
 	});
 
+	// info 多根工作区新建终端的文件夹选择弹窗（对齐 VS Code：多根时让用户选择 cwd 所在文件夹）
+	/** 弹窗可见性（appendEditorTerminalSmart 判定多根且未指定 cwd 时打开） */
+	const [terminalFolderPickerOpen, setTerminalFolderPickerOpen] = useState(false);
+	/** 弹窗打开时暂存的创建参数（选中文件夹后按 mise 标记继续创建） */
+	const pendingTerminalCreateRef = useRef<{ mise?: boolean } | null>(null);
+
+	/** 可作为终端 cwd 的 folder 数（主项目 + 可达参考项目；失联目录不能作为 cwd） */
+	const terminalCwdFolderCount = useMemo(
+		() => folders.filter((f) => f.exists !== false).length,
+		[folders]
+	);
+
+	/**
+	 * editor 终端智能创建入口（EditorMainPanel「+」菜单与桌面终端菜单共用）：
+	 * 显式 cwd 或单根工作区直接创建；多根且未指定 cwd 时弹选择弹窗（VS Code 行为）。
+	 */
+	const appendEditorTerminalSmart = useCallback(
+		(opts?: { cwdRel?: string; mise?: boolean }) => {
+			if (!opts?.cwdRel && terminalCwdFolderCount > 1) {
+				pendingTerminalCreateRef.current = { mise: opts?.mise };
+				setTerminalFolderPickerOpen(true);
+				return;
+			}
+			void appendEditorTerminal(opts);
+		},
+		[appendEditorTerminal, terminalCwdFolderCount]
+	);
+
+	/** 弹窗选中文件夹：以绝对路径为 cwd 继续创建（绝对路径经主进程 resolveTerminalCwd 直通） */
+	const handleTerminalFolderPick = useCallback(
+		(folder: YunaFolder) => {
+			setTerminalFolderPickerOpen(false);
+			const pending = pendingTerminalCreateRef.current;
+			pendingTerminalCreateRef.current = null;
+			void appendEditorTerminal({ cwdRel: folder.absPath, mise: pending?.mise });
+		},
+		[appendEditorTerminal]
+	);
+
+	/** 弹窗取消：仅关闭并清空暂存参数，不创建终端 */
+	const handleTerminalFolderPickerCancel = useCallback(() => {
+		setTerminalFolderPickerOpen(false);
+		pendingTerminalCreateRef.current = null;
+	}, []);
+
+	/** 桌面「终端」菜单新建入口：先显示终端面板，再走多根智能创建 */
+	const spawnEditorTerminalSmart = useCallback(() => {
+		setEditorTerminalVisible(true);
+		setTerminalMenuOpen(false);
+		appendEditorTerminalSmart();
+	}, [appendEditorTerminalSmart, setEditorTerminalVisible, setTerminalMenuOpen]);
+
 	/** 终端面板可见时确保至少一个终端会话 */
 	useEffect(() => {
 		if (!editorTerminalVisible || !workspace || layoutMode !== 'editor') {
@@ -5008,8 +5062,8 @@ function AppMainWorkspaceInner() {
 		onLoadFile,
 		onSaveFile,
 		saveInProgress,
-		appendEditorTerminal,
-		onNewMiseTerminal: () => appendEditorTerminal({ mise: true }),
+		appendEditorTerminal: appendEditorTerminalSmart,
+		onNewMiseTerminal: () => appendEditorTerminalSmart({ mise: true }),
 		setEditorValue,
 		setOpenTabs,
 		onSelectTab,
@@ -5507,7 +5561,7 @@ function AppMainWorkspaceInner() {
 				windowMenuMinimize={windowMenuMinimize}
 				windowMenuToggleMaximize={windowMenuToggleMaximize}
 				windowMenuCloseWindow={windowMenuCloseWindow}
-				spawnEditorTerminal={spawnEditorTerminal}
+				spawnEditorTerminal={spawnEditorTerminalSmart}
 				onReturnToAgentLayout={() => void handleOpenAgentLayoutWindow()}
 				onEnterEditorLayout={() => void handleOpenEditorLayoutWindow()}
 				handleOpenSettingsGeneral={handleOpenSettingsGeneral}
@@ -5556,6 +5610,14 @@ function AppMainWorkspaceInner() {
 					void handleSaveDialogDiscard();
 				}}
 				onCancel={handleSaveDialogCancel}
+			/>
+
+			{/* 多根工作区新建终端的文件夹选择弹窗（对齐 VS Code 多根 Quick Pick） */}
+			<EditorTerminalFolderPickerModal
+				open={terminalFolderPickerOpen}
+				folders={folders}
+				onPick={handleTerminalFolderPick}
+				onCancel={handleTerminalFolderPickerCancel}
 			/>
 
 			<AppShellOverlays

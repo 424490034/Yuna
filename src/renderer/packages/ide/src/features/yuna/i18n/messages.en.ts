@@ -592,6 +592,9 @@ export const messagesEn: Record<string, string> = {
   'app.untitledSaveNoAsk': "Don't ask again (this workspace)",
   'app.untitledSaveNoAskHint':
   	"When checked, closing this workspace won't ask again; the combination is still restored on next launch and can be saved later.",
+  'app.terminalFolderPickerTitle': 'Open Terminal in Folder',
+  'app.terminalFolderPickerSub': 'This workspace contains multiple projects. Choose the working directory for the new terminal.',
+  'app.terminalFolderPickerMainBadge': 'Main',
   'app.workspaceMenuOpenInExplorer': 'Open in Explorer',
   'app.workspaceLauncher.vscode': 'VS Code',
   'app.workspaceLauncher.cursor': 'Cursor',

@@ -85,7 +85,7 @@ export type EditorMainPanelProps = {
 	activeEditorTerminalId: string | null;
 	setActiveEditorTerminalId: (id: string) => void;
 	closeEditorTerminalSession: (id: string) => void;
-	appendEditorTerminal: () => void;
+	appendEditorTerminal: (opts?: { cwdRel?: string; mise?: boolean }) => void;
 	/** 新建 mise 终端（注入 CodeCli 工具环境） */
 	onNewMiseTerminal: () => void;
 	closeEditorTerminalPanel: () => void;

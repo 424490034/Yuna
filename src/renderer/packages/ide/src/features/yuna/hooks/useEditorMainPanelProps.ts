@@ -15,7 +15,7 @@ export type UseEditorMainPanelPropsParams = Omit<
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	onLoadFile: () => void | Promise<void>;
 	onSaveFile: () => void | Promise<void>;
-	appendEditorTerminal: (opts?: { cwdRel?: string }) => void | Promise<void>;
+	appendEditorTerminal: (opts?: { cwdRel?: string; mise?: boolean }) => void | Promise<void>;
 	/** 新建 mise 终端（注入 CodeCli 工具环境） */
 	onNewMiseTerminal: () => void | Promise<void>;
 	onSelectTab: (id: string) => void | Promise<void>;
@@ -44,9 +44,12 @@ export function useEditorMainPanelProps({
 		void onSaveFileIn();
 	}, [onSaveFileIn]);
 
-	const appendEditorTerminal = useCallback(() => {
-		void appendEditorTerminalIn();
-	}, [appendEditorTerminalIn]);
+	const appendEditorTerminal = useCallback(
+		(opts?: { cwdRel?: string; mise?: boolean }) => {
+			void appendEditorTerminalIn(opts);
+		},
+		[appendEditorTerminalIn]
+	);
 
 	// 新建 mise 终端回调（注入 CodeCli 工具环境）
 	const onNewMiseTerminal = useCallback(() => {

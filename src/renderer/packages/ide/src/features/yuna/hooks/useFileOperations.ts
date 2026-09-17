@@ -685,6 +685,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			editorTerminalCreateLockRef.current = true;
 			try {
 				// mise 终端：传标记由主进程注入 mise 环境；标题区分显示
+				// info cwd 支持绝对路径（主进程 resolveTerminalCwd 直通）——多根工作区选择文件夹后传 folder.absPath
 				const payload: Record<string, unknown> = {};
 				if (opts?.cwdRel) {
 					payload.cwd = opts.cwdRel;

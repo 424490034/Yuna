@@ -891,6 +891,66 @@
 	cursor: default;
 }
 
+/* info editor 终端新建时的工作区文件夹选择弹窗（对齐 VS Code 多根 Quick Pick） */
+.ref-terminal-folder-picker-sub {
+	margin: 0 0 12px;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-terminal-folder-picker-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-height: 280px;
+	overflow-y: auto;
+}
+
+.ref-terminal-folder-picker-item {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	width: 100%;
+	padding: 8px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--void-border);
+	background: transparent;
+	color: var(--void-fg-1);
+	text-align: left;
+	cursor: pointer;
+	/* info Chromium 对被 transition 捕获的 border-color 不重解析 var()（主题切换后边框值冻结），禁止把 border-color 加入过渡 */
+	transition: background 120ms ease;
+}
+
+.ref-terminal-folder-picker-item:hover {
+	background: var(--surface-control-bg-hover);
+}
+
+.ref-terminal-folder-picker-item-name {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-0);
+}
+
+.ref-terminal-folder-picker-item-path {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
+.ref-terminal-folder-picker-item-badge {
+	margin-top: 4px;
+	padding: 1px 8px;
+	border-radius: 999px;
+	border: 1px solid var(--void-border-soft);
+	font-size: 10px;
+	color: var(--void-fg-2);
+}
+
 .ref-editor-sidebar-scroll--list {
 	padding: 0 4px 10px;
 }
