@@ -23,7 +23,13 @@ import {
 } from '../common/icons';
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { EditorGitScmPathList } from '../common/GitScmVirtualLists';
-import { WorkspaceExplorer, type WorkspaceExplorerActions } from './WorkspaceExplorer';
+import {
+	WorkspaceExplorer,
+	type WorkspaceExplorerActions,
+	type WorkspaceExplorerReadonlyActions,
+} from './WorkspaceExplorer';
+import { ReferenceScmGroup } from './ReferenceScmGroup';
+import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -75,6 +81,7 @@ const EditorGitTabButton = memo(function EditorGitTabButton({
 
 /** 仅挂载于 Git 视图时订阅 Git context，与 explorer/search 重渲解耦。 */
 const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
+	shell,
 	folders,
 	hasShellAndWorkspace,
 	workspaceBasename,
@@ -82,8 +89,10 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	onExplorerOpenFile,
 	onExplorerReferenceOpenFile,
 	setWorkspacePickerOpen,
+	onGitActionError,
 }: {
 	/** 多根 folder 列表（主项目 + 参考项目；参考项目用于 SCM 分组） */
+	shell: Shell | undefined;
 	folders: YunaFolder[];
 	hasShellAndWorkspace: boolean;
 	workspaceBasename: string;
@@ -91,18 +100,30 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	onExplorerOpenFile: (rel: string) => void;
 	onExplorerReferenceOpenFile: (rel: string, rootKey: string) => void;
 	setWorkspacePickerOpen: (v: boolean) => void;
+	/** 参考组 git 写操作失败提示（沿用 composer 错误 toast 通道） */
+	onGitActionError: (msg: string) => void;
 }) {
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
 	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
 	const { gitLines, gitStatusOk, diffLoading } = useAppShellGitMeta();
-	const { gitChangedPaths, gitPathStatus, diffPreviews, loadGitDiffPreviews, referenceChangedPaths } =
+	const { gitChangedPaths, gitPathStatus, diffPreviews, loadGitDiffPreviews, referenceChangedPaths, referenceIsRepo } =
 		useAppShellGitFiles();
+	// info 参考组 SCM 写操作（暂存/提交/推送/切分支）：按 rootKey 透传 gitRpc 多根通道
+	const referenceGit = useReferenceGitActions({
+		shell,
+		t,
+		notifyError: onGitActionError,
+		refreshStatus: refreshReferenceStatus,
+	});
 
-	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，对齐 VS Code 多根 SCM 语义）
-	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
+	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，对齐 VS Code 多根 SCM 语义）；失联 folder 跳过
+	const referenceFolders = useMemo(
+		() => folders.filter((f) => f.kind === 'reference' && f.exists !== false),
+		[folders]
+	);
 
-	// info Git 视图挂载时拉取全部参考根的只读状态（含变更列表；非仓库根自动置空隐藏）
+	// info Git 视图挂载时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
 	useEffect(() => {
 		if (!hasShellAndWorkspace) {
 			return;
@@ -138,54 +159,28 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		loadGitDiffPreviews,
 	]);
 
-	/** 参考组行渲染：组头（名称 + 计数）+ 简化变更列表（只读打开，不加载 diff 预览） */
+	/** 参考组渲染：组头（名称 + 计数 + 写操作）+ 简化变更列表（只读打开，不加载 diff 预览） */
 	const renderReferenceGroup = useCallback(
 		(ref: YunaFolder) => {
 			const paths = referenceChangedPaths[ref.rootKey] ?? [];
-			if (paths.length === 0) {
-				// info 非仓库或无变更的参考根不占 SCM 空间（对齐 VS Code：非 git 文件夹不出现）
+			const isRepo = referenceIsRepo[ref.rootKey];
+			// info 仓库根无变更时不占 SCM 空间（对齐 VS Code）；非 git 仓库根显示灰态文案
+			if (paths.length === 0 && isRepo !== false) {
 				return null;
 			}
 			return (
-				<div className="ref-scm-ref-group" key={ref.rootKey}>
-					<div className="ref-scm-group-head">
-						<span className="ref-scm-group-name" title={ref.name}>
-							{ref.name}
-						</span>
-						<span className="ref-scm-group-count">{paths.length}</span>
-					</div>
-					<div className="ref-editor-sidebar-file-list">
-						{paths.map((rel) => {
-							const normalizedRel = rel.replace(/\\/g, '/');
-							const fileName = normalizedRel.includes('/')
-								? normalizedRel.slice(normalizedRel.lastIndexOf('/') + 1)
-								: normalizedRel;
-							const dir = normalizedRel.includes('/')
-								? normalizedRel.slice(0, normalizedRel.lastIndexOf('/'))
-								: ref.name;
-							return (
-								<button
-									key={rel}
-									type="button"
-									className="ref-editor-sidebar-file-row"
-									onClick={() => onExplorerReferenceOpenFile(rel, ref.rootKey)}
-									title={`${ref.name} • ${normalizedRel}`}
-								>
-									<span className="ref-editor-sidebar-file-icon" aria-hidden>
-										<FileTypeIcon fileName={fileName} isDirectory={false} />
-									</span>
-									<span className="ref-editor-sidebar-file-main">
-										<span className="ref-editor-sidebar-file-name">{fileName}</span>
-										<span className="ref-editor-sidebar-file-path">{dir}</span>
-									</span>
-								</button>
-							);
-						})}
-					</div>
-				</div>
+				<ReferenceScmGroup
+					key={ref.rootKey}
+					folder={ref}
+					paths={paths}
+					isRepo={isRepo}
+					busy={referenceGit.busyByRoot[ref.rootKey] === true}
+					actions={referenceGit}
+					onOpenFile={onExplorerReferenceOpenFile}
+				/>
 			);
 		},
-		[referenceChangedPaths, onExplorerReferenceOpenFile]
+		[referenceChangedPaths, referenceIsRepo, referenceGit, onExplorerReferenceOpenFile]
 	);
 
 	const hasRefChanges = referenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -319,6 +314,8 @@ interface EditorLeftSidebarProps {
 	editorSidebarSelectedRel: string;
 	editorExplorerScrollRef: RefObject<HTMLDivElement | null>;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
+	/** 参考项目树右键动作子集（终端/外部编辑器/复制相对路径） */
+	referenceExplorerActions: WorkspaceExplorerReadonlyActions | null;
 	editorSidebarSearchQuery: string;
 	setEditorSidebarSearchQuery: (q: string) => void;
 	normalizedEditorSidebarSearchQuery: string;
@@ -343,6 +340,8 @@ interface EditorLeftSidebarProps {
 	referencePathStatus: Record<string, Record<string, { xy: string; label: string }>>;
 	/** 参考项目徽标状态刷新（添加/折叠展开时调用） */
 	onRefreshReferenceStatus: (rootKey: string) => void;
+	/** 参考组 git 写操作失败提示（沿用 composer 错误 toast 通道） */
+	onGitActionError: (msg: string) => void;
 }
 
 export const EditorLeftSidebar = memo(function EditorLeftSidebar({
@@ -375,9 +374,16 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	onExplorerReferenceOpenFile,
 	referencePathStatus,
 	onRefreshReferenceStatus,
+	referenceExplorerActions,
+	onGitActionError,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	const hasShellAndWorkspace = Boolean(shell && workspace);
+	// 主项目失联（exists=false）：主树降级灰态提示，不再渲染文件树（不发起 fs 请求）
+	const mainFolderMissing = useMemo(
+		() => folders.some((f) => f.kind === 'main' && f.exists === false),
+		[folders]
+	);
 	const activateGitView = useCallback(() => {
 		setEditorLeftSidebarView('git');
 	}, [setEditorLeftSidebarView]);
@@ -519,7 +525,12 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							>
 								<div className="ref-editor-sidebar-section-title">
 									<IconChevron className="ref-editor-sidebar-section-chevron" />
-									<span className="ref-editor-sidebar-section-name">{editorSidebarWorkspaceLabel}</span>
+									<span
+										className={`ref-editor-sidebar-section-name ${mainFolderMissing ? 'is-missing' : ''}`}
+									>
+										{editorSidebarWorkspaceLabel}
+										{mainFolderMissing ? t('app.folderMissingSuffix') : ''}
+									</span>
 								</div>
 							</button>
 							{hasShellAndWorkspace ? (
@@ -580,13 +591,20 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						>
 							{hasShellAndWorkspace ? (
 								<>
-									<EditorWorkspaceExplorerGate
-										shell={shell!}
-										workspace={workspace!}
-										editorSidebarSelectedRel={editorSidebarSelectedRel}
-										workspaceExplorerActions={workspaceExplorerActions}
-										onExplorerOpenFile={onExplorerOpenFile}
-									/>
+									{mainFolderMissing ? (
+										// info 主项目失联：灰态提示替代文件树（不发起 fs 请求）
+										<div className="ref-explorer-tree">
+											<div className="ref-explorer-empty is-missing">{t('app.folderMissingHint')}</div>
+										</div>
+									) : (
+										<EditorWorkspaceExplorerGate
+											shell={shell!}
+											workspace={workspace!}
+											editorSidebarSelectedRel={editorSidebarSelectedRel}
+											workspaceExplorerActions={workspaceExplorerActions}
+											onExplorerOpenFile={onExplorerOpenFile}
+										/>
+									)}
 									{referenceFolders.map((ref) => {
 										const refCollapsed = collapsedRefKeys.has(ref.rootKey);
 										return (
@@ -597,15 +615,20 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 														className="ref-reference-section-toggle"
 														onClick={() => {
 															toggleRefCollapsed(ref.rootKey);
-															// info 展开时刷新只读徽标（懒加载，避免无谓轮询）
-															if (collapsedRefKeys.has(ref.rootKey)) {
+															// info 展开时刷新只读徽标（懒加载，避免无谓轮询）；失联 folder 不发起请求
+															if (ref.exists !== false && collapsedRefKeys.has(ref.rootKey)) {
 																onRefreshReferenceStatus(ref.rootKey);
 															}
 														}}
 														aria-expanded={!refCollapsed}
 													>
 														<IconChevron className={`ref-editor-sidebar-section-chevron ${refCollapsed ? 'is-collapsed' : ''}`} />
-														<span className="ref-reference-section-name">{ref.name}</span>
+														<span
+															className={`ref-reference-section-name ${ref.exists === false ? 'is-missing' : ''}`}
+														>
+															{ref.name}
+															{ref.exists === false ? t('app.folderMissingSuffix') : ''}
+														</span>
 													</button>
 													<span className="ref-reference-badge">{t('app.referenceBadge')}</span>
 													<button
@@ -632,6 +655,10 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 														indentBase={0}
 														indentStep={8}
 														rootKey={ref.rootKey}
+														// info 失联 folder 降级：灰态提示且不发起 fs 请求
+														folderMissing={ref.exists === false}
+														// info 参考树只读动作子集（终端/外部编辑器/复制相对路径）
+														explorerActions={referenceExplorerActions}
 													/>
 												) : null}
 											</div>
@@ -724,6 +751,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 
 				{editorLeftSidebarView === 'git' ? (
 					<EditorLeftSidebarGitPane
+						shell={shell}
 						folders={folders}
 						hasShellAndWorkspace={hasShellAndWorkspace}
 						workspaceBasename={workspaceBasename}
@@ -731,6 +759,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						onExplorerOpenFile={onExplorerOpenFile}
 						onExplorerReferenceOpenFile={onExplorerReferenceOpenFile}
 						setWorkspacePickerOpen={setWorkspacePickerOpen}
+						onGitActionError={onGitActionError}
 					/>
 				) : null}
 			</div>

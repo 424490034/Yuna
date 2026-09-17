@@ -208,6 +208,10 @@ interface TeamRuntimeContext {
   streamNonce?: number;
   /** 工作区根 */
   workspaceRoot?: string;
+  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展；对齐单 agent 链路） */
+  referenceRoots?: string[];
+  /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁；写工具白名单扩展） */
+  writableExtraRoots?: string[];
   /** 会话模型 id（专家模型兜底） */
   sessionModelId?: string;
   /** 团队设置 */
@@ -796,7 +800,7 @@ async function runLeadPlanningWithClarification(
   // info Task 族与 tool_search 为主对话/延迟装配专属，规划单轮场景不注册
   const readOnlyTools: Record<string, unknown> = {};
   try {
-    const fullTools = await buildIdeToolSet(ctx.workspaceRoot, ctx.record.threadId);
+    const fullTools = await buildTeamToolSet(ctx);
     for (const name of [
       'read_file',
       'view_image',
@@ -1091,9 +1095,8 @@ async function runExpertCompletion(
     ]);
     let tools: ToolSet | undefined;
     if (!opts?.zeroTools) {
-      const fullTools: ToolSet = await buildIdeToolSet(
-        ctx.workspaceRoot,
-        ctx.record.threadId,
+      const fullTools: ToolSet = await buildTeamToolSet(
+        ctx,
         // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）；
         // info agentId 传专家 id：审批事件标识来源并启用 120s 超时兜底（对齐专家任务路径 1243，
         // info 否则审批卡成无超时僵尸卡——600s timeout 只中止请求不清理挂在 controller 上的等待器）
@@ -1473,9 +1476,8 @@ async function runExpertTask(
   try {
     // info 专家完整工具集（threadId 使 write_file/edit_file/快照登记可用；与单 agent 同栈）
     // info 交互门按任务作用域挂载（agentId=taskId）：审批事件带标识并启用超时兜底
-    const fullTools = await buildIdeToolSet(
-      ctx.workspaceRoot,
-      ctx.record.threadId,
+    const fullTools = await buildTeamToolSet(
+      ctx,
       buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal, task.id),
     );
     // info 白名单过滤：allowedTools 非空才过滤；discuss 任务强制只读；通信工具强制补回
@@ -3169,6 +3171,32 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
 }
 
 /**
+ * 团队链路工具集构建薄封装：透传多根参考根与可写根（对齐单 agent 链路能力）。
+ * interaction 为可选审批门上下文（规划只读轮不挂审批门）。
+ */
+async function buildTeamToolSet(
+  ctx: TeamRuntimeContext,
+  interaction?: Parameters<typeof buildIdeToolSet>[2],
+): Promise<ToolSet> {
+  return buildIdeToolSet(
+    ctx.workspaceRoot,
+    ctx.record.threadId,
+    interaction,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // info 多根可写额外根：参考项目根（referencesEditable 门禁由 chatRpc 过滤后传入）
+    ctx.writableExtraRoots,
+    // info 多根参考项目根：glob/grep 候选扩展与工具描述呈现
+    ctx.referenceRoots,
+  );
+}
+
+/**
  * 启动团队轮次（chat:send mode:'team' 分流入口；立即返回，状态机异步推进）
  */
 export function startTeamTurn(input: {
@@ -3178,6 +3206,10 @@ export function startTeamTurn(input: {
   settings: IdeTeamSettings;
   sessionModelId?: string;
   workspaceRoot?: string;
+  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展；透传 ctx 供专家/规划轮使用） */
+  referenceRoots?: string[];
+  /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁；写工具白名单扩展） */
+  writableExtraRoots?: string[];
   streamNonce?: number;
   /** 线程对话历史文本块（规划上下文；调用方从聊天存储渲染） */
   threadHistoryText?: string;
@@ -3214,6 +3246,8 @@ export function startTeamTurn(input: {
     yunaWinId: input.yunaWinId,
     streamNonce: input.streamNonce,
     workspaceRoot: input.workspaceRoot,
+    referenceRoots: input.referenceRoots,
+    writableExtraRoots: input.writableExtraRoots,
     sessionModelId: input.sessionModelId,
     settings: input.settings,
     controller,

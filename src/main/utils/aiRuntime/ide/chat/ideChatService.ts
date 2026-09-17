@@ -1988,6 +1988,52 @@ function resolveToolGateDecision(
   return { action: 'pass' };
 }
 
+/** 多根工作区 glob/grep 候选枚举选项（对齐主根枚举语义：点目录纳入 + 忽略构建产物） */
+const MULTI_ROOT_ENUMERATE_OPTS = {
+  includeDotDirs: true,
+  ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'] as string[],
+};
+
+/**
+ * 多根候选集组装：主根相对路径条目 + 参考项目根「根绝对路径 + / + 相对」绝对路径条目。
+ * 参考候选以绝对路径形态天然与主根相对模式隔离（相对 scope/pattern 不会误命中）。
+ */
+function collectMultiRootCandidateFiles(
+  workspaceRoot: string | undefined,
+  referenceRoots?: string[],
+): string[] {
+  const mainFiles = workspaceRoot
+    ? listWorkspaceRelativeFiles(workspaceRoot, Infinity, MULTI_ROOT_ENUMERATE_OPTS)
+    : [];
+  const refFiles = (referenceRoots ?? [])
+    .filter((r) => r && r.trim())
+    .flatMap((r) => {
+      const prefix = `${path.resolve(r).replace(/\\/g, '/').replace(/\/+$/, '')}/`;
+      return listWorkspaceRelativeFiles(r, Infinity, MULTI_ROOT_ENUMERATE_OPTS).map(
+        (rel) => `${prefix}${rel}`,
+      );
+    });
+  return [...mainFiles, ...refFiles];
+}
+
+/** 判定绝对路径是否落在任一额外根内（多根可写/可读白名单用） */
+function isInsideAnyRoot(abs: string, roots?: string[]): boolean {
+  return (roots ?? []).some((r) => r && isPathInsideRoot(r, abs));
+}
+
+/** 多根工作区参考项目工具描述段（列出根绝对路径，模型以绝对路径跨根寻址） */
+function renderReferenceRootsHint(referenceRoots?: string[]): string {
+  const roots = (referenceRoots ?? []).filter((r) => r && r.trim());
+  if (roots.length === 0) {
+    return '';
+  }
+  return (
+    ' Reference project roots (multi-root workspace): ' +
+    `${roots.map((r) => path.resolve(r).replace(/\\/g, '/')).join('; ')}. ` +
+    'Use absolute paths to read/glob/grep files inside them (results carry absolute paths).'
+  );
+}
+
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
 export async function buildIdeToolSet(
   workspaceRoot?: string,
@@ -2011,6 +2057,10 @@ export async function buildIdeToolSet(
   mode?: string,
   /** 本轮额外可读资源根（skill/command 目录；只读工具白名单扩展，对齐 Async extraReadableRoots） */
   extraReadableRoots?: string[],
+  /** 多根工作区可写额外根（参考项目根；write_file/str_replace 白名单扩展，主根恒可写） */
+  writableExtraRoots?: string[],
+  /** 多根工作区参考项目根（glob/grep 候选扩展 + 工具描述呈现；只读寻址用绝对路径） */
+  referenceRoots?: string[],
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -2215,7 +2265,9 @@ export async function buildIdeToolSet(
       description:
         'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.{json,md}", "src/[ab]*.ts"). ' +
         'Supports ** (cross-directory), * , ?, {a,b} alternation and [abc] character classes. ' +
-        'Returns sorted workspace-relative paths, up to 100 matches.',
+        'Returns sorted workspace-relative paths, up to 100 matches.' +
+        // info 多根工作区：参考项目以绝对路径寻址（候选与结果均带绝对路径）
+        renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
         pattern: z
           .string()
@@ -2238,23 +2290,26 @@ export async function buildIdeToolSet(
         // info 忽略集对齐 Async GLOB_IGNORE_DIR_NAMES（dist/out 等构建产物目录可被 glob 命中）
         // info 无上限全量枚举（对齐 Async executeGlob）：候选不截断，结果按 GLOB_MAX_RESULTS 截断——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
-        const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity, {
-          includeDotDirs: true,
-          ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
-        });
+        // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集
+        const files = collectMultiRootCandidateFiles(workspaceRoot, referenceRoots);
         // info 可选子目录限定：模式拼接子目录前缀（与 Async 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
         if (scopeDir) {
           if (path.isAbsolute(scopeDir)) {
             const resolvedScope = path.resolve(scopeDir);
-            const rootAbs = path.resolve(workspaceRoot ?? '.');
-            if (!isPathInsideRoot(rootAbs, resolvedScope)) {
-              return `error: path is outside the workspace (${scopeDir})`;
+            // info 绝对 scope 命中参考项目根：scopeDir 保持绝对前缀（参考候选本就是绝对路径形态）
+            if (isInsideAnyRoot(resolvedScope, referenceRoots)) {
+              scopeDir = resolvedScope.replace(/\\/g, '/').replace(/\/+$/, '');
+            } else {
+              const rootAbs = path.resolve(workspaceRoot ?? '.');
+              if (!isPathInsideRoot(rootAbs, resolvedScope)) {
+                return `error: path is outside the workspace (${scopeDir})`;
+              }
+              scopeDir = path
+                .relative(rootAbs, resolvedScope)
+                .replace(/\\/g, '/');
             }
-            scopeDir = path
-              .relative(rootAbs, resolvedScope)
-              .replace(/\\/g, '/');
           }
           scopeDir = scopeDir.replace(/^\.\//, '').replace(/\/+$/, '');
         }
@@ -2287,7 +2342,9 @@ export async function buildIdeToolSet(
         'Returns "path:line: text" hits (ripgrep style). Use it to find symbols, usages, and definitions. ' +
         'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command. ' +
         'Output defaults to files_with_matches (sorted by modification time); use output_mode "content" for line-level hits with head_limit/offset pagination. ' +
-        'Note: .gitignore rules are NOT honored — dependency/vendor directories (node_modules etc.) are skipped by built-in ignore list; narrow with path/glob/type for precise scoping.',
+        'Note: .gitignore rules are NOT honored — dependency/vendor directories (node_modules etc.) are skipped by built-in ignore list; narrow with path/glob/type for precise scoping.' +
+        // info 多根工作区：参考项目以绝对路径寻址（候选与结果均带绝对路径）
+        renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
         pattern: z.string().min(1).describe('JavaScript regular expression'),
         path: z
@@ -2383,10 +2440,8 @@ export async function buildIdeToolSet(
         };
         // info 候选文件集：全枚举（忽略集对齐 Async VCS 排除），再按 path/glob/type 过滤；
         // info 无上限全量枚举（对齐 Async），枚举阶段截断会让后字母序目录整树漏出候选集
-        const files = listWorkspaceRelativeFiles(workspaceRoot, Infinity, {
-          includeDotDirs: true,
-          ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'],
-        });
+        // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集
+        const files = collectMultiRootCandidateFiles(workspaceRoot, referenceRoots);
         // info path 过滤：子目录前缀限定或单文件精确匹配（./ 前缀与绝对路径规范化）
         let scopeDir: string | null = null;
         let scopeFile: string | null = null;
@@ -2397,14 +2452,19 @@ export async function buildIdeToolSet(
             .replace(/^\.\//, '');
           let relScope = rawScope;
           if (path.isAbsolute(rawScope)) {
-            const rootAbs = path.resolve(workspaceRoot);
             const resolvedScope = path.resolve(rawScope);
-            if (!isPathInsideRoot(rootAbs, resolvedScope)) {
-              return `error: path is outside the workspace (${rawScope})`;
+            // info 绝对 scope 命中参考项目根：scope 以绝对前缀匹配参考候选（条目本就是绝对路径形态）
+            if (isInsideAnyRoot(resolvedScope, referenceRoots)) {
+              relScope = resolvedScope.replace(/\\/g, '/').replace(/\/+$/, '');
+            } else {
+              const rootAbs = path.resolve(workspaceRoot);
+              if (!isPathInsideRoot(rootAbs, resolvedScope)) {
+                return `error: path is outside the workspace (${rawScope})`;
+              }
+              relScope = path
+                .relative(rootAbs, resolvedScope)
+                .replace(/\\/g, '/');
             }
-            relScope = path
-              .relative(rootAbs, resolvedScope)
-              .replace(/\\/g, '/');
           }
           scopeFile = relScope;
           scopeDir = relScope.replace(/\/$/, '');
@@ -4127,7 +4187,9 @@ export async function buildIdeToolSet(
           const normalized = input.relPath.replace(/\\/g, '/');
           const abs = path.resolve(workspaceRoot, normalized);
           const rootAbs = path.resolve(workspaceRoot);
-          if (!isPathInsideRoot(rootAbs, abs)) {
+          // info 多根可写白名单：主根恒可写；参考项目根经 writableExtraRoots（referencesEditable 门禁）放行
+          const inMainRoot = isPathInsideRoot(rootAbs, abs);
+          if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
           // info 写入审批门：权限规则（deny/ask/allow）→ confirmWrites 开关两级判定
@@ -4187,12 +4249,14 @@ export async function buildIdeToolSet(
           if (targetStat && !targetStat.isFile()) {
             return `error: Not a file: ${normalized}`;
           }
-          // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）
-          const reg = await registerSnapshotBeforeWrite(threadId, normalized);
-          if (!reg.ok) {
-            aiLogger.warn(
-              `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
-            );
+          // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）；参考根写入不走审阅快照
+          if (inMainRoot) {
+            const reg = await registerSnapshotBeforeWrite(threadId, normalized);
+            if (!reg.ok) {
+              aiLogger.warn(
+                `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
+              );
+            }
           }
           // info 写入前读旧内容（编码检测 + 用量统计 add/del 基线；读失败按空串=新建文件）
           const previousBuffer = await fs.readFile(abs).catch(() => null);
@@ -4271,7 +4335,9 @@ export async function buildIdeToolSet(
           const normalized = input.relPath.replace(/\\/g, '/');
           const abs = path.resolve(workspaceRoot, normalized);
           const rootAbs = path.resolve(workspaceRoot);
-          if (!isPathInsideRoot(rootAbs, abs)) {
+          // info 多根可写白名单：主根恒可写；参考项目根经 writableExtraRoots（referencesEditable 门禁）放行
+          const inMainRoot = isPathInsideRoot(rootAbs, abs);
+          if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
           let meta: ReturnType<typeof readTextFileSyncWithMetadata>;
@@ -4369,12 +4435,14 @@ export async function buildIdeToolSet(
               return `error: ${gate.reason ?? '用户未批准此次文件编辑。'}`;
             }
           }
-          // info 编辑前快照登记（首写为准；失败不阻塞但记录告警）
-          const reg = await registerSnapshotBeforeWrite(threadId, normalized);
-          if (!reg.ok) {
-            aiLogger.warn(
-              `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
-            );
+          // info 编辑前快照登记（首写为准；失败不阻塞但记录告警）；参考根写入不走审阅快照
+          if (inMainRoot) {
+            const reg = await registerSnapshotBeforeWrite(threadId, normalized);
+            if (!reg.ok) {
+              aiLogger.warn(
+                `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
+              );
+            }
           }
           try {
             // info 原子写 + 编码保留（按读入时检测到的编码写回）
@@ -4389,9 +4457,17 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 编辑后同步 LSP 置存文档（诊断即时可用）
+          // info 编辑后同步 LSP 置存文档（诊断即时可用；参考根写入按其自身根同步）
           try {
-            await lspService.syncDocument(rootAbs, normalized, nextContent);
+            const syncRoot = inMainRoot
+              ? rootAbs
+              : (writableExtraRoots ?? []).find((r) => r && isPathInsideRoot(r, abs));
+            if (syncRoot) {
+              const syncRel = inMainRoot
+                ? normalized
+                : path.relative(path.resolve(syncRoot), abs).replace(/\\/g, '/');
+              await lspService.syncDocument(syncRoot, syncRel, nextContent);
+            }
           } catch {
             /* LSP 未就绪时静默 */
           }
@@ -4795,6 +4871,7 @@ export async function buildIdeToolSet(
               // info 嵌套副本携带 agentId：审批事件自动标识「来自子任务」并启用超时兜底（主轮 interaction 不受影响）
               // info 继承主线程已发现 MCP 工具名单（修复能力悬崖：>10 剥离阈值下子代理与主线程工具面不一致；
               // info 发现写回主线程快照，主线程后续轮受益；新发现对子代理本任务不生效——工具集为单次构建）
+              // info 多根参考根透传：子代理与主线程同能力面（只读参考根 + 可写根按门禁）
               const subTools = await buildIdeToolSet(
                 workspaceRoot,
                 threadId,
@@ -4804,6 +4881,13 @@ export async function buildIdeToolSet(
                 undefined,
                 discoveredTools,
                 onDiscoverTools,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
+                writableExtraRoots,
+                referenceRoots,
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/命令执行/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
@@ -6527,6 +6611,10 @@ export interface IdeChatTurnOptions {
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
   workspaceRoot?: string;
+  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展 + 工具提示呈现；对齐 VS Code 多根 folder 语义） */
+  referenceRoots?: string[];
+  /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁由调用方过滤后传入；写工具白名单扩展） */
+  writableExtraRoots?: string[];
   /** 是否在本轮结束后执行记忆抽取（由存储层按节奏阈值判定） */
   extractMemory?: boolean;
   /** 记忆抽取基线（memoryState.extractedAt；抽取源自基线切片，防窗口外消息永久漏抽/已抽取重抽） */
@@ -7130,6 +7218,7 @@ export async function resumeIdeTurnFromGate(params: {
           interaction,
           buildToolset: async () => {
             // info 重建工具集（待续门工具均为内置工具；MCP 延迟装配工具缺失走降级分支）
+            // info 多根参考根未持久化进 turnMeta：恢复轮降级为主根（参考根寻址待续轮会被白名单拒绝，安全优先）
             const toolset = await buildIdeToolSet(
               record.turnMeta.workspaceRoot,
               threadId,
@@ -7462,8 +7551,12 @@ export async function runIdeChatTurn(
       options.onFileTouch,
       // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
       options.mode,
-      // info 本轮可读资源根透传：skill/command 目录只读白名单（对齐 Async extraReadableRoots）
-      prep.readableRoots,
+      // info 本轮可读资源根透传：skill/command 目录 + 多根参考项目根（只读白名单）
+      [...prep.readableRoots, ...(options.referenceRoots ?? [])],
+      // info 多根可写额外根透传：参考项目根（referencesEditable 门禁由调用方过滤）
+      options.writableExtraRoots,
+      // info 多根参考项目根透传：glob/grep 候选扩展与工具描述呈现
+      options.referenceRoots,
     );
     // info 非全量模式只读硬约束（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），

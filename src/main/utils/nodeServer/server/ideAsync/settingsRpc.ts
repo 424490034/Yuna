@@ -6,12 +6,15 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
+import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
   action?: 'get' | 'set';
   /** set 动作的设置快照（全量覆盖） */
   settings?: Record<string, unknown>;
+  /** set 动作写入层级：global=全局（缺省）/ workspace=当前工作区覆盖层 */
+  scope?: 'global' | 'workspace';
 };
 
 export type IdeSettingsRpcResp = {
@@ -27,6 +30,116 @@ type Props = LogicFuncProps<IdeSettingsRpcReq, IdeSettingsRpcResp>;
 export const settingsStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-settings',
 });
+
+/**
+ * IDE Yuna 工作区级设置覆盖层持久化。
+ * 值形状：{ [identityKey: string]: Record<string, unknown> }——按工作区身份键存补丁，
+ * 读取时与全局设置浅合并（工作区覆盖优先），name 级自定义不落全局 store。
+ */
+export const settingsWorkspaceStore = new Store<Record<string, unknown>>({
+  name: 'ide-yuna-settings-workspace',
+});
+
+/** workspace 设置域磁盘直读形状（主进程消费侧缺省兜底后的稳定形状） */
+export interface IdeWorkspaceSettingsDisk {
+  /** 最近工作区列表上限（clamp 10..500，缺省 20） */
+  recentsLimit: number;
+  /** untitled 工作区关闭/切换前是否弹保存确认（缺省 true） */
+  confirmSaveUntitled: boolean;
+}
+
+/** workspace 设置域缺省值与 clamp 边界（唯一权威来源） */
+const WORKSPACE_SETTINGS_DEFAULTS = {
+  recentsLimit: 20,
+  recentsLimitMin: 10,
+  recentsLimitMax: 500,
+  confirmSaveUntitled: true,
+} as const;
+
+/** 将未知值 clamp 为区间内整数（非数值回退缺省） */
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  const n = Math.floor(value);
+  return Math.min(max, Math.max(min, n));
+}
+
+/**
+ * 读取 workspace 设置域（磁盘直读 + 合并 workspace 覆盖层）。
+ * 供兄弟模块免 import store 实例使用（与 readIdeSettingsFromDisk 同一跨 chunk 兜底语义）。
+ */
+export function readWorkspaceSettingsFromDisk(): IdeWorkspaceSettingsDisk {
+  const stored = readIdeSettingsFromDisk();
+  const domain =
+    stored?.workspace && typeof stored.workspace === 'object' && !Array.isArray(stored.workspace)
+      ? (stored.workspace as Record<string, unknown>)
+      : {};
+  return {
+    recentsLimit: clampNumber(
+      domain.recentsLimit,
+      WORKSPACE_SETTINGS_DEFAULTS.recentsLimitMin,
+      WORKSPACE_SETTINGS_DEFAULTS.recentsLimitMax,
+      WORKSPACE_SETTINGS_DEFAULTS.recentsLimit,
+    ),
+    confirmSaveUntitled:
+      typeof domain.confirmSaveUntitled === 'boolean'
+        ? domain.confirmSaveUntitled
+        : WORKSPACE_SETTINGS_DEFAULTS.confirmSaveUntitled,
+  };
+}
+
+/**
+ * 读取当前工作区身份键下的覆盖层补丁（内存实例；无身份/无层返回空 patch）。
+ * workspace 覆盖优先：调用方与全局设置浅合并。
+ */
+function workspaceOverridePatch(
+  map: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const identity = readIdeWorkspaceIdentity();
+  if (!identity || !map || typeof map !== 'object') {
+    return {};
+  }
+  const patch = map[identity];
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return {};
+  }
+  return patch as Record<string, unknown>;
+}
+
+/**
+ * 从磁盘直读工作区覆盖层映射表（身份键 → 设置补丁），绕过实例内存缓存。
+ * 读取顺序：store.path 落盘文件 → userData 目录约定路径 → 内存实例兜底；未持久化时 undefined。
+ */
+function readWorkspaceOverridesStoreFromDisk(): Record<string, unknown> | undefined {
+  const candidates: string[] = [];
+  const storePath = (settingsWorkspaceStore as unknown as { path?: string }).path;
+  if (typeof storePath === 'string' && storePath) {
+    candidates.push(storePath);
+  }
+  try {
+    candidates.push(path.join(app.getPath('userData'), 'ide-yuna-settings-workspace.json'));
+  } catch {
+    // info app 未就绪（如 jest 环境）时忽略该候选
+  }
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+      const stored = parsed?.[StoreStorageKey.IdeYunaSettingsWorkspaceStore];
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        return stored as Record<string, unknown>;
+      }
+    } catch {
+      // info 单个候选解析失败继续尝试下一个，最终回退内存实例
+    }
+  }
+  return settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+    | Record<string, unknown>
+    | undefined;
+}
 
 /**
  * 从磁盘直读设置快照（绕过 electron-store 实例内存缓存）。
@@ -63,9 +176,21 @@ export function readIdeSettingsFromDisk(): Record<string, unknown> | undefined {
     }
   }
   // info 兜底：内存实例（跨 chunk 隔离问题不存在时与磁盘等价）
-  return settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+  const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
     | Record<string, unknown>
     | undefined;
+  return mergeWithWorkspaceOverrides(stored);
+}
+
+/** 与工作区覆盖层浅合并（工作区覆盖优先；无身份或无覆盖数据时原样返回） */
+function mergeWithWorkspaceOverrides(
+  stored: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const overrides = workspaceOverridePatch(readWorkspaceOverridesStoreFromDisk());
+  if (Object.keys(overrides).length === 0) {
+    return stored;
+  }
+  return { ...(stored ?? {}), ...overrides };
 }
 
 /**
@@ -108,11 +233,40 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
       | Record<string, unknown>
       | undefined;
-    return { ok: true, settings: stored ?? null };
+    // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局）
+    const overrides = workspaceOverridePatch(
+      settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+        | Record<string, unknown>
+        | undefined,
+    );
+    if (Object.keys(overrides).length === 0) {
+      return { ok: true, settings: stored ?? null };
+    }
+    return { ok: true, settings: { ...(stored ?? {}), ...overrides } };
   }
   if (action === 'set') {
     if (!body.settings || typeof body.settings !== 'object') {
       return { ok: false, error: 'invalid-settings' };
+    }
+    // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
+    if (body.scope === 'workspace') {
+      const identity = readIdeWorkspaceIdentity();
+      if (!identity) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const prev = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+        | Record<string, unknown>
+        | undefined;
+      const layer = prev && typeof prev === 'object' ? prev : {};
+      const current =
+        layer[identity] && typeof layer[identity] === 'object' && !Array.isArray(layer[identity])
+          ? (layer[identity] as Record<string, unknown>)
+          : {};
+      settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
+        ...layer,
+        [identity]: mergeSettings(current, body.settings as Record<string, unknown>),
+      });
+      return { ok: true };
     }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
     const next = mergeSettings(

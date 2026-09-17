@@ -65,14 +65,114 @@ export function serializeWorkspaceFoldersForSave(params: {
   );
 }
 
-/** 解析成功结果：主项目根 + 参考项目绝对路径列表（保持文件顺序） */
+/** 解析成功结果：主项目根 + 参考项目绝对路径列表（保持文件顺序）；name 为条目携带的自定义展示名（缺失时缺省） */
 export type ParsedWorkspaceFile =
-  | { ok: true; mainRoot: string; refPaths: string[] }
+  | {
+      ok: true;
+      mainRoot: string;
+      /** folders[0] 的自定义名（无/非串时缺省） */
+      mainName?: string;
+      refPaths: string[];
+      /** 参考项目条目（绝对路径 + 可选自定义名，保持文件顺序） */
+      refEntries: Array<{ absPath: string; name?: string }>;
+    }
   | { ok: false; error: string };
 
 /**
+ * 容错剥离 JSON 文本中的注释：// 行注释与 /* 块注释。
+ * 逐字符状态机实现，字符串字面量（含转义）内的 // 与 /* 不误剥。
+ */
+function stripJsonComments(text: string): string {
+  let out = '';
+  // info inString：当前处于字符串字面量内；escaped：上一字符为反斜杠转义
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    // info 行注释：吞到换行为止（换行保留，维持行号可读性）
+    if (ch === '/' && next === '/') {
+      i += 1;
+      while (i + 1 < text.length && text[i + 1] !== '\n') {
+        i += 1;
+      }
+      continue;
+    }
+    // info 块注释：吞到 */ 为止（替换为空格避免相邻记号粘连）
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i + 1 < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        i += 1;
+      }
+      i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * 剥离对象/数组字面量中的尾逗号（`, }` / `, ]` → `}` / `]`）。
+ * 逐字符状态机跳过字符串字面量内容，字符串内的逗号与括号不参与判定。
+ */
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    // info 逗号前瞻：跳过空白后的下一个非空字符为 }/] 时判定为尾逗号，丢弃
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) {
+        j += 1;
+      }
+      const following = text[j];
+      if (following === '}' || following === ']') {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
  * 解析 .yuna-workspace 文件内容：相对路径按文件所在目录还原为绝对路径。
- * 损坏 JSON / folders 非数组 / 空 folders / 条目缺 path 均拒绝。
+ * JSON.parse 失败时容错重试（剥离 // 与块注释、剥对象/数组尾逗号后重 parse），
+ * 仍失败 / folders 非数组 / 空 folders / 条目缺 path 均拒绝。
  */
 export function parseWorkspaceFileContent(
   content: string,
@@ -82,29 +182,44 @@ export function parseWorkspaceFileContent(
   try {
     raw = JSON.parse(content);
   } catch {
-    return { ok: false, error: 'invalid-workspace-file' };
+    // info 容错重试：手工编辑常见残缺（注释/尾逗号）剥离后再 parse；仍失败才拒绝
+    try {
+      raw = JSON.parse(stripTrailingCommas(stripJsonComments(content)));
+    } catch {
+      return { ok: false, error: 'invalid-workspace-file' };
+    }
   }
   const folders = (raw as { folders?: unknown })?.folders;
   if (!Array.isArray(folders) || folders.length === 0) {
     return { ok: false, error: 'invalid-workspace-file' };
   }
   const baseDir = path.dirname(configAbsPath);
-  const entries: Array<{ path: string }> = [];
+  // info 条目收集：path 必填校验 + 可选 name 收窄（空串/非串丢弃）
+  const entries: Array<{ path: string; name?: string }> = [];
   for (const item of folders) {
     if (!item || typeof item !== 'object') {
       return { ok: false, error: 'invalid-workspace-file' };
     }
-    const p = (item as { path?: unknown }).path;
-    if (typeof p !== 'string' || !p.trim()) {
+    const rec = item as { path?: unknown; name?: unknown };
+    if (typeof rec.path !== 'string' || !rec.path.trim()) {
       return { ok: false, error: 'invalid-workspace-file' };
     }
-    entries.push({ path: p });
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : undefined;
+    entries.push(name ? { path: rec.path, name } : { path: rec.path });
   }
-  const mainRoot = path.isAbsolute(entries[0].path)
-    ? path.normalize(entries[0].path)
-    : path.resolve(baseDir, entries[0].path);
-  const refPaths = entries.slice(1).map((e) =>
-    path.isAbsolute(e.path) ? path.normalize(e.path) : path.resolve(baseDir, e.path),
+  // info 解析产物：主根 + 参考条目双形态（refPaths 供快照落库，refEntries 供响应层带 name 展示）
+  const toAbs = (p: string): string =>
+    path.isAbsolute(p) ? path.normalize(p) : path.resolve(baseDir, p);
+  const mainName = entries[0].name;
+  const mainRoot = toAbs(entries[0].path);
+  const refEntries = entries.slice(1).map((e) =>
+    e.name ? { absPath: toAbs(e.path), name: e.name } : { absPath: toAbs(e.path) },
   );
-  return { ok: true, mainRoot, refPaths };
+  return {
+    ok: true,
+    mainRoot,
+    ...(mainName ? { mainName } : {}),
+    refPaths: refEntries.map((e) => e.absPath),
+    refEntries,
+  };
 }

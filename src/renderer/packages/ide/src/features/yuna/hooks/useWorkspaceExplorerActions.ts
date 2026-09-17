@@ -9,12 +9,15 @@ import type { ParsedPlan } from '../utils/planParser';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { WorkspaceExplorerActions } from '../components/sidebar/WorkspaceExplorer';
 import type { AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
 
 export type UseWorkspaceExplorerActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	workspace: string | null;
 	t: TFunction;
 	flashComposerAttachErr: (msg: string) => void;
+	/** 多根 folder 列表（参考根终端 cwd 解析为该根下绝对路径用） */
+	folders?: YunaFolder[];
 
 	// editor tabs
 	openFileInTab: (
@@ -33,6 +36,7 @@ export type UseWorkspaceExplorerActionsParams = {
 	setEditorInlineDiffByPath: Dispatch<SetStateAction<Record<string, EditorInlineDiffState>>>;
 
 	// terminal
+	/** 打开集成终端：cwdRel 为主根相对路径；rootKey 提供时解析为该参考根下绝对路径（主进程对绝对路径直通） */
 	appendEditorTerminal: (init?: { cwdRel?: string }) => Promise<void> | void;
 	setEditorTerminalVisible: (visible: boolean) => void;
 
@@ -80,6 +84,7 @@ export function useWorkspaceExplorerActions(
 		workspace,
 		t,
 		flashComposerAttachErr,
+		folders = [],
 		openFileInTab,
 		setOpenTabs,
 		activeTabId,
@@ -123,6 +128,20 @@ export function useWorkspaceExplorerActions(
 			const sub = rel.replace(/\\/g, '/').replace(/^\//, '');
 			return `${root}/${sub}`;
 		};
+		/** 将终端 cwd 解析为参考根下绝对路径（rootKey 缺省/主根返回 null，走主根相对路径语义） */
+		const joinAbsForRoot = (cwdRel: string, rootKey?: string): string | null => {
+			const key = (rootKey ?? '').trim();
+			if (!key || key === MAIN_ROOT_KEY) {
+				return null;
+			}
+			const folder = folders.find((f) => f.rootKey === key);
+			if (!folder) {
+				return null;
+			}
+			const root = folder.absPath.replace(/\\/g, '/').replace(/\/$/, '');
+			const sub = cwdRel.replace(/\\/g, '/').replace(/^\//, '');
+			return sub ? `${root}/${sub}` : root;
+		};
 		const normPath = (p: string) => p.replace(/\\/g, '/');
 		return {
 			openToSide: (rel) => void openFileInTab(rel, undefined, undefined, { background: true }),
@@ -144,10 +163,13 @@ export function useWorkspaceExplorerActions(
 					flashComposerAttachErr(r?.error ?? t('explorer.errReveal'));
 				}
 			},
-			openInTerminal: async (cwdRel) => {
+			openInTerminal: async (cwdRel, rootKey) => {
 				setLayoutMode('editor');
 				setEditorTerminalVisible(true);
-				await appendEditorTerminal(cwdRel !== '' ? { cwdRel } : undefined);
+				// info 参考根：cwd 解析为该根下绝对路径（主进程 resolveTerminalCwd 对绝对路径直通）
+				const refCwd = joinAbsForRoot(cwdRel, rootKey);
+				const effectiveCwd = refCwd ?? cwdRel;
+				await appendEditorTerminal(effectiveCwd !== '' ? { cwdRel: effectiveCwd } : undefined);
 			},
 			copyAbsolutePath: async (rel) => {
 				const r = (await shell.invoke('clipboard:writeText', joinAbs(rel))) as { ok?: boolean; error?: string };
@@ -351,6 +373,7 @@ export function useWorkspaceExplorerActions(
 		shell,
 		workspace,
 		t,
+		folders,
 		openFileInTab,
 		appendEditorTerminal,
 		setEditorTerminalVisible,

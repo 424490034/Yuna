@@ -196,16 +196,31 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 					| { ok: true; paths: string[] }
 					| { ok: false; error?: string };
 				const paths = r.ok && Array.isArray(r.paths) ? r.paths : [];
-				workspaceFileListRef.current = paths;
+				// info 参考项目跨根聚合：逐根拉取并拼 `rootKey::rel` 前缀（与 searchFiles 参考结果约定一致）；
+				// info 失联 folder（exists=false）跳过，不发起无效请求
+				const refs = folders.filter((f) => f.kind === 'reference' && f.exists !== false);
+				const refResults = await Promise.all(
+					refs.map(async (f) => {
+						const rr = (await shell.invoke('workspace:listFiles', { rootKey: f.rootKey })) as
+							| { ok: true; paths: string[] }
+							| { ok: false; error?: string };
+						if (!rr?.ok || !Array.isArray(rr.paths)) {
+							return [] as string[];
+						}
+						return rr.paths.map((p) => `${f.rootKey}::${p}`);
+					}),
+				);
+				const merged = [...paths, ...refResults.flat()];
+				workspaceFileListRef.current = merged;
 				setWorkspaceFileListVersion((v) => v + 1);
-				return paths;
+				return merged;
 			} finally {
 				listLoadPromiseRef.current = null;
 			}
 		})();
 		listLoadPromiseRef.current = p;
 		return p;
-	}, [shell, workspace]);
+	}, [shell, workspace, folders]);
 
 	// ── 按需搜索 ─────────────────────────────────────────────────────────────
 

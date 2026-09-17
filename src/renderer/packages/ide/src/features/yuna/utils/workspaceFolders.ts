@@ -22,6 +22,8 @@ export interface YunaFolder {
   name: string;
   /** folder 类型 */
   kind: YunaFolderKind;
+  /** 目录可达性：false 表示主进程快照有记忆但磁盘已失联（渲染层降级展示且不再发起 fs/git 请求） */
+  exists?: boolean;
 }
 
 /** 参考项目文件 tab id 前缀 */

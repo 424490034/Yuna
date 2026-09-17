@@ -99,8 +99,26 @@ import {
   revertFileToSnapshot,
   seedSnapshot,
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
-import { settingsStore } from './settingsRpc';
+import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
+import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
+
+/** 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源 */
+function resolveReferenceRoots(): string[] {
+  return buildCurrentFolders(readWorkspaceSnapshotV2())
+    .filter((f) => f.kind === 'reference')
+    .map((f) => f.absPath);
+}
+
+/** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关） */
+function isReferencesEditableEnabled(): boolean {
+  const stored = readIdeSettingsFromDisk();
+  const agent = stored?.agent;
+  if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
+    return false;
+  }
+  return (agent as Record<string, unknown>).referencesEditable === true;
+}
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
@@ -1312,6 +1330,8 @@ function dispatchTeamTurn(
 ): IdeChatRpcResp {
   // info 工作区根按线程归属解析（对齐 Async session.workspaceRoot）：切工作区不漂移团队会话作用域
   const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId);
+  // info 多根参考根：只读清单全量透传，可写根按 referencesEditable 门禁过滤
+  const referenceRoots = resolveReferenceRoots();
   // info 线程对话历史渲染（规划上下文；对齐 Async llmPlanTasks 完整 messages 语义）
   const threadHistoryText = renderThreadHistoryForPlanning(threadId);
   return startTeamTurn({
@@ -1324,6 +1344,8 @@ function dispatchTeamTurn(
         ? payload.modelId.trim()
         : undefined,
     workspaceRoot,
+    referenceRoots,
+    writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
     streamNonce: typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     threadHistoryText,
     // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
@@ -1551,6 +1573,9 @@ function dispatchTurn(
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
+    // info 多根参考根：参考项目只读可寻址；可写根按 referencesEditable 门禁过滤
+    referenceRoots: resolveReferenceRoots(),
+    writableExtraRoots: isReferencesEditableEnabled() ? resolveReferenceRoots() : [],
     extractMemory: shouldExtract,
     // info 记忆抽取基线透传（对齐 Async 基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
     memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,

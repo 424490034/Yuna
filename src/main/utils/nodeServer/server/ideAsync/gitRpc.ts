@@ -8,6 +8,7 @@ import {
   readWorkspaceSnapshotV2,
   buildCurrentFolders,
 } from './workspaceSnapshot';
+import { MAIN_ROOT_KEY } from '../../types/ide/workspaceFolders';
 import {
   assertSafeBranchSegment,
   countDiffLineStats,
@@ -224,6 +225,58 @@ const noRootResp = (): IdeGitRpcResp => ({
   error: 'no-workspace',
 });
 
+/** rootKey 定位结果：cwd 为 git 命令执行根；isRef 标记参考项目根（决定非 git 仓库降级语义） */
+interface ResolvedGitCwd {
+  cwd: string;
+  isRef: boolean;
+}
+
+/**
+ * 按 rootKey 定位 git 执行根：缺省或 'main' → 主根；
+ * 否则按 folders 匹配参考项目根（与 git:statusForRoot 同一模式）；未命中返回 null
+ */
+function resolveGitCwd(mainRoot: string, rootKey?: string): ResolvedGitCwd | null {
+  const key = (rootKey ?? '').trim();
+  if (!key || key === MAIN_ROOT_KEY) {
+    return { cwd: mainRoot, isRef: false };
+  }
+  const folders = buildCurrentFolders(readWorkspaceSnapshotV2());
+  const folder = folders.find((f) => f.rootKey === key);
+  if (!folder) {
+    return null;
+  }
+  return { cwd: folder.absPath, isRef: folder.kind === 'reference' };
+}
+
+/** rootKey 解析 + git 探测结果：成功携带执行根与仓库顶层目录；失败携带统一 RPC 响应 */
+type ResolveProbeResult =
+  | { ok: true; cwd: string; topLevel: string }
+  | { ok: false; resp: IdeGitRpcResp };
+
+/**
+ * 解析 rootKey 并探测 git 上下文：
+ * 键未命中返回 unknown-root；参考根非 git 仓库按 statusForRoot 同款降级（ok:true + isRepo:false）；
+ * 主根维持现有失败语义（ok:false + 归类文案）
+ */
+async function resolveAndProbeGitRoot(
+  mainRoot: string,
+  rootKey?: string,
+): Promise<ResolveProbeResult> {
+  const target = resolveGitCwd(mainRoot, rootKey);
+  if (!target) {
+    return { ok: false, resp: { ok: false, error: 'unknown-root' } };
+  }
+  const ctx = await probeGitContext(target.cwd);
+  if (!ctx.ok) {
+    // info 参考根非 git 仓库是正常态而非错误：ok:true + isRepo:false 供渲染层禁用写操作入口
+    const resp: IdeGitRpcResp = target.isRef
+      ? { ok: true, isRepo: false, reason: ctx.message, detail: ctx.detail }
+      : probeFailedResp(ctx);
+    return { ok: false, resp };
+  }
+  return { ok: true, cwd: target.cwd, topLevel: ctx.topLevel };
+}
+
 /** 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用） */
 async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
   const ctx = await probeGitContext(root);
@@ -273,8 +326,13 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
   switch (action) {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
-    case 'git:status':
-      return collectGitStatus(root);
+    case 'git:status': {
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      return collectGitStatus(probe.cwd);
+    }
 
     // info 参考项目只读状态探测（文件树徽标数据源；无任何写操作/分支操作入口）
     case 'git:statusForRoot': {
@@ -294,13 +352,13 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       return { ...status, isRepo: true };
     }
 
-    // info 本地分支列表 + 当前分支（按最近提交排序，与原版对齐）
+    // info 本地分支列表 + 当前分支（按最近提交排序）；rootKey 可选指定工作区 folder
     case 'git:listBranches': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const list = await runGit(ctx.topLevel, [
+      const list = await runGit(probe.topLevel, [
         '-c',
         'color.ui=false',
         'branch',
@@ -313,18 +371,18 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       const parsed = parseBranchList(list.stdout);
       let current = parsed.current;
       if (!current) {
-        const cur = await runGit(root, ['branch', '--show-current']);
+        const cur = await runGit(probe.cwd, ['branch', '--show-current']);
         current = cur.ok ? cur.stdout.trim() : '';
       }
       return { ok: true, branches: parsed.branches, current };
     }
 
     // info 批量 diff 预览：一次全量 diff 内存切分（避免逐文件起 git 进程）；
-    // info 全量 diff 中无对应块的路径（untracked 等）返回空预览（与原版一致，避免 N 次回退子进程阻塞大仓库）
+    // info 全量 diff 中无对应块的路径（untracked 等）返回空预览（避免 N 次回退子进程阻塞大仓库）
     case 'git:diffPreviews': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      if (!probe.ok) {
+        return probe.resp;
       }
       const paths = Array.isArray(argAt(args, 0))
         ? (argAt(args, 0) as unknown[]).map((p) => asString(p)).filter((p) => p.length > 0)
@@ -333,7 +391,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (paths.length === 0) {
         return { ok: true, previews };
       }
-      const fullDiff = await runGit(ctx.topLevel, [
+      const fullDiff = await runGit(probe.topLevel, [
         'diff',
         'HEAD',
         '--no-ext-diff',
@@ -341,7 +399,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       ]);
       const split = fullDiff.ok ? splitUnifiedDiff(fullDiff.stdout) : {};
       for (const wsRel of paths) {
-        const repoRel = wsRelToRepoRel(wsRel, root, ctx.topLevel);
+        const repoRel = wsRelToRepoRel(wsRel, probe.cwd, probe.topLevel);
         const chunk = repoRel ? split[repoRel] : undefined;
         if (chunk && isBinaryDiffChunk(chunk)) {
           previews[wsRel] = {
@@ -372,22 +430,23 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       return { ok: true, previews };
     }
 
-    // info 单文件完整 diff（预览面板；full 参数保留兼容，恒返回全量）
+    // info 单文件完整 diff（预览面板；full 参数保留兼容，恒返回全量）；rootKey 随 payload 透传
     case 'git:diffPreview': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const relPath = asString(payload.relPath);
+      const rootKey = asString(payload.rootKey);
       if (!relPath) {
         return { ok: false, error: 'invalid-diff-payload' };
       }
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, rootKey);
+      if (!probe.ok) {
+        return probe.resp;
       }
       return {
         ok: true,
         preview: await buildDiffPreviewForPath(
-          root,
-          wsRelToRepoRel(relPath, root, ctx.topLevel),
+          probe.cwd,
+          wsRelToRepoRel(relPath, probe.cwd, probe.topLevel),
           relPath,
         ),
       };
@@ -395,38 +454,38 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 暂存全部变更（含 untracked；在仓库根执行保证子目录工作区全量覆盖）
     case 'git:stageAll': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['add', '-A']);
+      const r = await runGit(probe.topLevel, ['add', '-A']);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
     // info 探测暂存区是否有内容（提交前校验）
     case 'git:hasStaged': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['diff', '--cached', '--name-only']);
+      const r = await runGit(probe.topLevel, ['diff', '--cached', '--name-only']);
       if (!r.ok) {
         return { ok: false, error: readableError(r.stderr) };
       }
       return { ok: true, hasStaged: r.stdout.trim().length > 0 };
     }
 
-    // info 提交（消息经 -m 传入，避免 shell 注入）
+    // info 提交（消息经 -m 传入，避免 shell 注入）；rootKey 追加在 args[1]
     case 'git:commit': {
       const message = asString(argAt(args, 0)).trim();
       if (!message) {
         return { ok: false, error: 'Empty commit message' };
       }
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['commit', '-m', message]);
+      const r = await runGit(probe.topLevel, ['commit', '-m', message]);
       if (!r.ok) {
         aiLogger.warn(`[ide-git] commit 失败: ${readableError(r.stderr)}`);
         return {
@@ -442,24 +501,24 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 远端信息（分支/上游/remote url/默认分支；供 commit-push 流程决策）
     case 'git:remoteInfo': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const branchR = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+      const branchR = await runGit(probe.cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
       const branch = branchR.ok ? branchR.stdout.trim() : '';
-      const upstream = await runGit(root, [
+      const upstream = await runGit(probe.cwd, [
         'rev-parse',
         '--abbrev-ref',
         '--symbolic-full-name',
         '@{u}',
       ]);
-      const url = await runGit(ctx.topLevel, [
+      const url = await runGit(probe.topLevel, [
         'config',
         '--get',
         'remote.origin.url',
       ]);
-      const def = await runGit(ctx.topLevel, [
+      const def = await runGit(probe.topLevel, [
         'symbolic-ref',
         '--short',
         'refs/remotes/origin/HEAD',
@@ -477,19 +536,20 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 推送（沿用已配置的上游）
     case 'git:push': {
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['push'], true);
+      const r = await runGit(probe.topLevel, ['push'], true);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 首次推送并建立上游（分支名经安全校验，防选项注入）
+    // info 首次推送并建立上游（分支名经安全校验，防选项注入）；rootKey 随 payload 透传
     case 'git:pushSetUpstream': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const branch = asString(payload.branch);
       const remote = asString(payload.remote) || 'origin';
+      const rootKey = asString(payload.rootKey);
       let safeBranch: string;
       let safeRemote: string;
       try {
@@ -498,19 +558,19 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, rootKey);
+      if (!probe.ok) {
+        return probe.resp;
       }
       const r = await runGit(
-        ctx.topLevel,
+        probe.topLevel,
         ['push', '--set-upstream', safeRemote, safeBranch],
         true,
       );
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 切换分支（switch -- 分隔 + 安全校验，防分支名注入）
+    // info 切换分支（switch -- 分隔 + 安全校验，防分支名注入）；rootKey 追加在 args[1]
     case 'git:checkoutBranch': {
       const name = asString(argAt(args, 0));
       let safeName: string;
@@ -519,15 +579,15 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['switch', '--', safeName]);
+      const r = await runGit(probe.topLevel, ['switch', '--', safeName]);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 新建并切换分支（switch -c -- 分隔 + 安全校验）
+    // info 新建并切换分支（switch -c -- 分隔 + 安全校验）；rootKey 追加在 args[1]
     case 'git:createBranch': {
       const name = asString(argAt(args, 0));
       let safeName: string;
@@ -536,11 +596,11 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const ctx = await probeGitContext(root);
-      if (!ctx.ok) {
-        return probeFailedResp(ctx);
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      if (!probe.ok) {
+        return probe.resp;
       }
-      const r = await runGit(ctx.topLevel, ['switch', '-c', '--', safeName]);
+      const r = await runGit(probe.topLevel, ['switch', '-c', '--', safeName]);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 

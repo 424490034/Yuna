@@ -14602,6 +14602,11 @@ body.is-resizing-browser-capture-dock {
 	padding: 8px 14px;
 }
 
+/* info 失联 folder 灰态提示（文件树降级展示） */
+.ref-explorer-empty.is-missing {
+	font-style: italic;
+}
+
 .ref-right-toolbar {
 	display: flex;
 	align-items: center;

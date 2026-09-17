@@ -1,4 +1,4 @@
-import { Modal } from 'antd';
+import { Checkbox, Modal } from 'antd';
 import { useI18n } from '../../i18n';
 
 type Props = {
@@ -6,6 +6,10 @@ type Props = {
 	open: boolean;
 	/** 保存请求进行中（主按钮 loading，防重复提交） */
 	saveBusy: boolean;
+	/** 「不再询问（本工作区）」勾选状态（父层管理，确认动作落地时写 settings） */
+	noAskChecked: boolean;
+	/** 勾选状态变更 */
+	onNoAskChange: (checked: boolean) => void;
 	/** 保存：弹原生对话框选路径，落盘 .yuna-workspace 后自动解除组合态 */
 	onSave: () => void;
 	/** 不保存：丢弃组合（删临时文件）并继续挂起动作 */
@@ -16,9 +20,18 @@ type Props = {
 
 /**
  * untitled 组合工作区保存询问弹窗（对齐 VS Code 三键：Save / Don't Save / Cancel）。
+ * body 区附「不再询问（本工作区）」checkbox（每工作区独立记忆，经 settings workspace 覆盖层）。
  * getContainer 由父层 Modal 上下文决定；挂载当前窗口容器避免被其他窗口遮挡。
  */
-export function UntitledWorkspaceSaveDialog({ open, saveBusy, onSave, onDiscard, onCancel }: Props) {
+export function UntitledWorkspaceSaveDialog({
+	open,
+	saveBusy,
+	noAskChecked,
+	onNoAskChange,
+	onSave,
+	onDiscard,
+	onCancel,
+}: Props) {
 	const { t } = useI18n();
 	return (
 		<Modal
@@ -43,6 +56,16 @@ export function UntitledWorkspaceSaveDialog({ open, saveBusy, onSave, onDiscard,
 			<div className="ref-untitled-save-body">
 				<p className="ref-untitled-save-main">{t('app.untitledSaveMain')}</p>
 				<p className="ref-untitled-save-sub">{t('app.untitledSaveSub')}</p>
+				<div className="ref-untitled-save-noask">
+					<Checkbox
+						checked={noAskChecked}
+						disabled={saveBusy}
+						onChange={(e) => onNoAskChange(e.target.checked)}
+					>
+						{t('app.untitledSaveNoAsk')}
+					</Checkbox>
+					<p className="ref-untitled-save-noask-hint">{t('app.untitledSaveNoAskHint')}</p>
+				</div>
 			</div>
 		</Modal>
 	);

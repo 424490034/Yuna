@@ -14,7 +14,13 @@ import { app } from 'electron';
 
 import ideSettingsRpc from '../settingsRpc';
 import { StoreStorageKey } from '../../../../../consts';
-import { settingsStore, readIdeSettingsFromDisk } from '../settingsRpc';
+import {
+  settingsStore,
+  settingsWorkspaceStore,
+  readIdeSettingsFromDisk,
+  readWorkspaceSettingsFromDisk,
+} from '../settingsRpc';
+import { workspaceStore } from '../workspaceSnapshot';
 import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
@@ -209,5 +215,90 @@ describe('readIdeSettingsFromDisk', () => {
     const stored = readIdeSettingsFromDisk();
     const agent = stored?.agent as Record<string, unknown> | undefined;
     expect(agent?.referencesEditable).toBe(true);
+  });
+});
+
+/**
+ * settings 分层（workspace 覆盖）：工作区身份键下的覆盖层补丁与全局设置浅合并，
+ * 工作区覆盖优先；无挂载身份时 workspace 层写入直接拒绝。
+ */
+describe('ideSettingsRpc workspace scope', () => {
+  /** 测试用工作区身份键（显式 identity 落快照） */
+  const TEST_IDENTITY = 'file:d:/work/demo.yuna-workspace';
+
+  beforeEach(() => {
+    workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+    settingsWorkspaceStore.clear();
+  });
+
+  it('scope=workspace 写入后 get 合并生效（workspace 覆盖 global，其余域保留）', async () => {
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: 'D:\\work\\demo',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      identity: TEST_IDENTITY,
+    });
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { editor: { fontSize: 14 }, language: 'zh-CN' } }),
+    );
+    const setResp = await ideSettingsRpc(
+      makeProps({ action: 'set', scope: 'workspace', settings: { editor: { fontSize: 18 } } }),
+    );
+    expect(setResp.ok).toBe(true);
+    const r = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(r.settings?.language).toBe('zh-CN');
+    expect((r.settings?.editor as Record<string, unknown>).fontSize).toBe(18);
+  });
+
+  it('无身份时 scope=workspace 拒绝（no-workspace）', async () => {
+    const r = await ideSettingsRpc(
+      makeProps({ action: 'set', scope: 'workspace', settings: { editor: { fontSize: 18 } } }),
+    );
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe('no-workspace');
+  });
+
+  it('workspace 域归一化：recentsLimit clamp 10..500 缺省 20，confirmSaveUntitled 缺省 true', () => {
+    // info 无任何持久化：双字段走缺省值
+    expect(readWorkspaceSettingsFromDisk()).toEqual({
+      recentsLimit: 20,
+      confirmSaveUntitled: true,
+    });
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      workspace: { recentsLimit: 9999, confirmSaveUntitled: false },
+    });
+    expect(readWorkspaceSettingsFromDisk()).toEqual({
+      recentsLimit: 500,
+      confirmSaveUntitled: false,
+    });
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      workspace: { recentsLimit: 3 },
+    });
+    expect(readWorkspaceSettingsFromDisk()).toEqual({
+      recentsLimit: 10,
+      confirmSaveUntitled: true,
+    });
+  });
+
+  it('readIdeSettingsFromDisk 同步合并 workspace 覆盖层（磁盘直读兜底语义一致）', () => {
+    workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+      root: 'D:\\work\\demo',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      identity: TEST_IDENTITY,
+    });
+    settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
+      [TEST_IDENTITY]: { language: 'en' },
+    });
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, { language: 'zh-CN' });
+    const stored = readIdeSettingsFromDisk();
+    expect(stored?.language).toBe('en');
+  });
+
+  it('无覆盖层时 readIdeSettingsFromDisk 行为不变（返回原快照）', () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, { language: 'zh-CN' });
+    expect(readIdeSettingsFromDisk()?.language).toBe('zh-CN');
   });
 });

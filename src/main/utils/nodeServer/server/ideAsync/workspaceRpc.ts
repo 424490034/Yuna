@@ -28,7 +28,7 @@ import {
 } from './externalToolLaunchCore';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { resolveInRoot } from './workspacePath';
-import { readIdeSettingsFromDisk } from './settingsRpc';
+import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import {
   readWorkspaceSnapshotV2,
   writeWorkspaceSnapshotV2,
@@ -77,8 +77,9 @@ import {
 const MAX_LIST_FILES = 5000;
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
-/** 最近工作区列表上限 */
-const MAX_RECENTS = 20;
+
+/** 最近工作区列表上限：读 workspace 设置域 recentsLimit（clamp 10..500，缺省 20，settings 分层唯一权威来源） */
+const recentsLimit = (): number => readWorkspaceSettingsFromDisk().recentsLimit;
 /** 文件树扫描忽略的目录名（构建产物/依赖/隐私目录） */
 const IGNORED_DIR_NAMES = new Set([
   'node_modules',
@@ -227,7 +228,7 @@ function updateRoot(rootRaw: string): string {
   snapshot.identity = folderIdentityOf(root);
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
-    MAX_RECENTS,
+    recentsLimit(),
   );
   writeSnapshot(snapshot);
   return root;
@@ -266,10 +267,43 @@ function applyFoldersToSnapshot(mainRoot: string, refPaths: string[], identity?:
   };
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
-    MAX_RECENTS,
+    recentsLimit(),
   );
   writeSnapshot(snapshot);
   return root;
+}
+
+/** .yuna-workspace 文件 folder 条目（解析产物：绝对路径 + 可选自定义名） */
+type WorkspaceFileFolderEntry = { absPath: string; name?: string };
+
+/**
+ * .yuna-workspace 文件 folder 组装通路（与 applyFoldersToSnapshot 落库等价）：
+ * refs 按身份键存绝对路径（name 不入库，仅响应层展示），并返回带 name 的 folder 列表供渲染层立即展示。
+ */
+function applyWorkspaceFileFolders(
+  mainRoot: string,
+  mainName: string | undefined,
+  refs: WorkspaceFileFolderEntry[],
+  identity: string,
+): YunaFolder[] {
+  const root = path.resolve(mainRoot);
+  const snapshot = readSnapshot();
+  snapshot.root = root;
+  snapshot.identity = identity;
+  snapshot.refsByProject = {
+    ...snapshot.refsByProject,
+    [identity]: refs.map((r) => path.resolve(r.absPath)),
+  };
+  snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
+    0,
+    recentsLimit(),
+  );
+  writeSnapshot(snapshot);
+  // info 响应层组装：主项目在前，自定义 name 覆盖 basename 缺省（buildFolder 对空串自动回落 basename）
+  return [
+    buildFolder('main', root, mainName),
+    ...refs.map((r) => buildFolder('reference', r.absPath, r.name)),
+  ];
 }
 
 /** 递归收集工作区内相对路径（忽略重目录，超上限即止；目录路径带尾斜杠） */
@@ -525,6 +559,7 @@ async function searchSymbolsInWorkspace(
 /**
  * 读取并挂载 .yuna-workspace 组合工作区文件（openWorkspaceFile 与 openPath 自动路由共用）：
  * 文件内容优先组装 folders，主项目目录校验通过后写快照并把文件路径置顶 recents。
+ * 同身份工作区已在当前挂载态时幂等短路（不重写快照/recents，防止第二窗口重置全局快照）。
  */
 async function openWorkspaceFileByPath(
   target: string,
@@ -550,12 +585,34 @@ async function openWorkspaceFileByPath(
   }
   // info 打开 .yuna-workspace 文件 → file 身份：refs 记忆直接挂 file 键（applyFolders 传身份键）
   const identity = workspaceFileIdentityOf(abs);
-  applyFoldersToSnapshot(parsed.mainRoot, parsed.refPaths, identity);
+  // info 同身份工作区已在当前挂载态，幂等短路防止第二窗口重置全局快照（不重写快照/recents）
+  if (identity === readIdeWorkspaceIdentity()) {
+    return {
+      ok: true,
+      root: path.resolve(parsed.mainRoot),
+      configPath: abs,
+      alreadyOpen: true,
+    };
+  }
+  // info 文件夹自定义名响应层组装（name 不入库；parsed folders 带 name 时渲染层立即展示）
+  const respFolders = applyWorkspaceFileFolders(
+    parsed.mainRoot,
+    parsed.mainName,
+    parsed.refEntries,
+    identity,
+  );
   const after = readSnapshot();
   after.untitledConfigPath = null;
-  after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, MAX_RECENTS);
+  after.recents = [abs, ...after.recents.filter((p) => p !== abs)].slice(0, recentsLimit());
   writeSnapshot(after);
-  return { ok: true, root: path.resolve(parsed.mainRoot), configPath: abs };
+  // info folders 仅在文件携带自定义名时返回（纯路径文件的渲染层消费 workspace:get 即可）
+  const hasCustomName = Boolean(parsed.mainName) || parsed.refEntries.some((e) => e.name);
+  return {
+    ok: true,
+    root: path.resolve(parsed.mainRoot),
+    configPath: abs,
+    ...(hasCustomName ? { folders: respFolders } : {}),
+  };
 }
 
 /** /ide/workspace/rpc 入口：IDE 工作区目录挂载、文件树与磁盘读写 */
@@ -572,7 +629,13 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   switch (action) {
     // info 当前工作区根与 folder 列表（无挂载时 root 为 null，渲染层展示欢迎引导）
     case 'workspace:get':
-      return { ok: true, root, folders, untitledConfigPath: snapshot.untitledConfigPath };
+      return {
+        ok: true,
+        root,
+        // info 逐 folder 同步存在性检查（失联检测：目录不可达时保留条目，由渲染层降级展示）
+        folders: folders.map((f) => ({ ...f, exists: nodeFsExistsSync(f.absPath) })),
+        untitledConfigPath: snapshot.untitledConfigPath,
+      };
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
     case 'workspace:addReference': {
@@ -774,7 +837,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       current.identity = identityAfter;
       current.recents = [targetPath, ...current.recents.filter((p) => p !== targetPath)].slice(
         0,
-        MAX_RECENTS,
+        recentsLimit(),
       );
       writeSnapshot(current);
       return { ok: true, configPath: targetPath };
@@ -1365,11 +1428,17 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const relPath = asString(payload.relPath).trim();
       let targetPath: string | undefined;
       if (relPath) {
-        const abs = resolveInRoot(root, relPath.replace(/\\/g, '/'));
-        if (!abs) {
-          return { ok: false, code: 'outside-workspace', error: 'path is outside workspace' };
+        // info 多根工作区参考项目场景：绝对路径直通使用（渲染层已解析为参考根下绝对路径；
+        // info 终端通道 resolveTerminalCwd 同语义对绝对路径直通）。相对路径维持主根沙箱解析不变。
+        if (path.isAbsolute(relPath)) {
+          targetPath = path.resolve(relPath);
+        } else {
+          const abs = resolveInRoot(root, relPath.replace(/\\/g, '/'));
+          if (!abs) {
+            return { ok: false, code: 'outside-workspace', error: 'path is outside workspace' };
+          }
+          targetPath = abs;
         }
-        targetPath = abs;
       }
       const revealLine =
         typeof payload.revealLine === 'number' ? payload.revealLine : undefined;
@@ -1513,22 +1582,38 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     // info 工作区符号搜索（快速打开 @ 符号模式；轻量文本扫描，无 LSP 依赖）
     case 'workspace:searchSymbols': {
       const query = asString(argAt(args, 0)).trim();
-      if (!root || !query) {
+      // info 跨根搜索：主根 + 参考根全部参与（folders 为空 ⇔ 未挂载），无 query 直接空命中
+      if (!query || folders.length === 0) {
         return { ok: true, hits: [] };
       }
-      // info 一期策略：LSP 符号（项目级 TS 分析）优先，不足回落正则行扫描（覆盖其余语言）
-      let hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
-      try {
-        const lspItems = await lspService.symbols(root, query, MAX_SYMBOL_HITS);
-        hits = lspItems.map((it) => ({ name: it.name, path: it.path, line: it.line, kind: it.kind }));
-      } catch (err) {
-        console.warn('[ide-workspace] LSP 符号查询失败，回落正则扫描:', err instanceof Error ? err.message : err);
-      }
-      if (hits.length < MAX_SYMBOL_HITS) {
-        const regexHits = await searchSymbolsInWorkspace(root, query, MAX_SYMBOL_HITS);
-        const seen = new Set(hits.map((h) => `${h.path}:${h.name}`));
-        for (const hit of regexHits) {
-          if (hits.length >= MAX_SYMBOL_HITS) break;
+      // info 逐根 await 顺序执行避免 LSP 并发压力；单根失败跳过不阻塞其他根
+      const hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+      const seen = new Set<string>();
+      for (const folder of folders) {
+        if (hits.length >= MAX_SYMBOL_HITS) {
+          break;
+        }
+        // info 一期策略：LSP 符号（项目级 TS 分析）优先，不足回落正则行扫描（覆盖其余语言）
+        let rootHits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+        try {
+          const lspItems = await lspService.symbols(folder.absPath, query, MAX_SYMBOL_HITS);
+          rootHits = lspItems.map((it) => ({ name: it.name, path: it.path, line: it.line, kind: it.kind }));
+        } catch (err) {
+          console.warn('[ide-workspace] LSP 符号查询失败，回落正则扫描:', err instanceof Error ? err.message : err);
+        }
+        if (rootHits.length < MAX_SYMBOL_HITS) {
+          const regexHits = await searchSymbolsInWorkspace(
+            folder.absPath,
+            query,
+            MAX_SYMBOL_HITS - hits.length,
+          );
+          rootHits = [...rootHits, ...regexHits];
+        }
+        // info 合并去重（键=path:name），跨根重复符号只保留首个命中
+        for (const hit of rootHits) {
+          if (hits.length >= MAX_SYMBOL_HITS) {
+            break;
+          }
           const key = `${hit.path}:${hit.name}`;
           if (!seen.has(key)) {
             hits.push(hit);
