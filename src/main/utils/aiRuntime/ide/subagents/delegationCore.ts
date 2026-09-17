@@ -8,6 +8,7 @@ import type { RuntimeSubagentDefinition, SubagentProfileKind } from './subagentP
 /** explore profile 只读工具名单（∩ 现有工具集后生效；禁写/禁执行/禁二次派发） */
 export const EXPLORE_TOOL_NAMES: readonly string[] = [
   'read_file',
+  'list_dir',
   'glob',
   'grep',
   'view_image',

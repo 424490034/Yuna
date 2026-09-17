@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
 import { proxyAwareFetch } from './proxy-fetch';
 
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
@@ -41,7 +41,7 @@ interface OpenAICodexAuthorizationFlow {
 
 interface OpenAICodexLocalServer {
   close: () => void;
-  waitForCode: () => Promise<{ code: string } | null>;
+  waitForCode: (options?: { timeoutMs?: number; shouldAbort?: () => boolean }) => Promise<{ code: string } | null>;
 }
 
 function toBase64Url(buffer: Buffer): string {
@@ -130,6 +130,79 @@ function getAccountIdFromAccessToken(accessToken: string): string | null {
   return accountId;
 }
 
+/** 从 id_token claims 提取账户 email（对齐 Async emailFromIdToken） */
+function getEmailFromIdToken(idToken: string): string | null {
+  const payload = decodeJwtPayload(idToken);
+  const email = payload?.email;
+  return typeof email === 'string' && email.trim() ? email : null;
+}
+
+/**
+ * 通知旧实例自取消（照搬 Async sendCancelRequest）：端口被残留实例占用时，
+ * 请求其 /cancel 端点使其主动退出并释放端口，随后本实例即可成功绑定
+ */
+function sendCancelRequest(port: number): Promise<void> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/cancel',
+        method: 'GET',
+        timeout: 2_000,
+        headers: { Connection: 'close' },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve();
+    });
+    req.on('error', () => resolve());
+    req.end();
+  });
+}
+
+/**
+ * 带重试与自取消的端口绑定（照搬 Async listenServer）：bind 127.0.0.1；
+ * EADDRINUSE 时先请求残留实例 /cancel 自关闭，再重试绑定（最多 10 次）
+ */
+async function listenServer(server: import('node:http').Server, port: number): Promise<boolean> {
+  let cancelAttempted = false;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: NodeJS.ErrnoException) => {
+          server.off('error', onError);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        // info bind 127.0.0.1（照搬 Async）：回调 redirect_uri 主机名为 localhost，
+        // Chrome 等浏览器对 localhost 默认按 IPv4 回环解析，单栈 IPv4 绑定即可稳定接收
+        server.listen(port, '127.0.0.1');
+      });
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EADDRINUSE' || cancelAttempted) {
+        return false;
+      }
+      cancelAttempted = true;
+      await sendCancelRequest(port);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  return false;
+}
+
 async function createAuthorizationFlow(): Promise<OpenAICodexAuthorizationFlow> {
   const { verifier, challenge } = createPkce();
   const state = createState();
@@ -154,6 +227,14 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
   const server = createServer((req, res) => {
     try {
       const url = new URL(req.url || '', 'http://localhost');
+      // info 照搬 Async：/cancel 端点供新登录实例通知旧实例自关闭释放端口
+      if (url.pathname === '/cancel') {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end('<!doctype html><html><body><p>Cancelled. You can close this window.</p></body></html>');
+        server.close();
+        return;
+      }
       if (url.pathname !== '/auth/callback') {
         res.statusCode = 404;
         res.end('Not found');
@@ -183,33 +264,41 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
     }
   });
 
-  return new Promise((resolve) => {
-    server
-      .listen(1455, 'localhost', () => {
-        resolve({
-          close: () => server.close(),
-          waitForCode: async () => {
-            const sleep = () => new Promise((r) => setTimeout(r, 100));
-            for (let i = 0; i < 600; i += 1) {
-              if (lastCode) {
-                return { code: lastCode };
-              }
-              await sleep();
-            }
+  // info 对齐 Async：listen 重试后再判失败，错误不再被静默吞掉（重试耗尽才返回 null）
+  // info 照搬 Async listenServer：bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
+  // info 重试耗尽才返回 null，错误不再被静默吞掉
+  return (async () => {
+    const bound = await listenServer(server, 1455);
+    if (!bound) {
+      return null;
+    }
+    return {
+      close: () => server.close(),
+      waitForCode: async (options?: { timeoutMs?: number; shouldAbort?: () => boolean }) => {
+        // info 缺省 60s 保持宿主既有行为；IDE 登录按 Async 语义透传 UI 超时（5 分钟）
+        const timeoutMs = options?.timeoutMs ?? 60_000;
+        const deadline = Date.now() + timeoutMs;
+        const sleep = () => new Promise((r) => setTimeout(r, 100));
+        while (Date.now() < deadline) {
+          // info 硬取消检查（对齐 Async cancel 闭包立即 settle 语义）：取消时不再等待回调
+          if (options?.shouldAbort?.()) {
             return null;
-          },
-        });
-      })
-      .on('error', () => {
-        resolve(null);
-      });
-  });
+          }
+          if (lastCode) {
+            return { code: lastCode };
+          }
+          await sleep();
+        }
+        return null;
+      },
+    };
+  })();
 }
 
 async function exchangeAuthorizationCode(
   code: string,
   verifier: string,
-): Promise<{ access: string; refresh: string; expires: number }> {
+): Promise<{ access: string; refresh: string; expires: number; idToken?: string }> {
   const response = await proxyAwareFetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -250,6 +339,10 @@ export async function loginOpenAICodexOAuth(options: {
   onProgress?: (message: string) => void;
   onManualCodeRequired?: (payload: { authorizationUrl: string; reason: 'port_in_use' | 'callback_timeout' }) => void;
   onManualCodeInput?: () => Promise<string>;
+  /** 回调等待超时毫秒（缺省 60s 保持宿主既有行为；IDE 登录对齐 Async 透传 UI 超时） */
+  callbackTimeoutMs?: number;
+  /** 硬取消探针（返回 true 时立即停止等待，对齐 Async cancel 闭包语义） */
+  shouldAbort?: () => boolean;
 }): Promise<OpenAICodexOAuthCredentials> {
   const { verifier, state, url } = await createAuthorizationFlow();
   options.onProgress?.('Opening OpenAI sign-in page…');
@@ -264,7 +357,10 @@ export async function loginOpenAICodexOAuth(options: {
 
     let code: string | undefined;
     if (server) {
-      const result = await server.waitForCode();
+      const result = await server.waitForCode({
+        timeoutMs: options.callbackTimeoutMs,
+        shouldAbort: options.shouldAbort,
+      });
       code = result?.code ?? undefined;
       if (!code && options.onManualCodeInput) {
         options.onManualCodeRequired?.({ authorizationUrl: url, reason: 'callback_timeout' });
@@ -303,6 +399,9 @@ export async function loginOpenAICodexOAuth(options: {
       refresh: token.refresh,
       expires: token.expires,
       accountId,
+      // info 凭证完整留存（对齐 Async ProviderOAuthAuthRecord）：idToken 参与 plan/email 推导
+      ...(token.idToken ? { idToken: token.idToken } : {}),
+      ...(token.idToken ? { email: getEmailFromIdToken(token.idToken) ?? undefined } : {}),
     };
   } finally {
     server?.close();

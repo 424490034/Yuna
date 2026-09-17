@@ -586,21 +586,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					threadId: payload.threadId,
 					agentId: payload.agentId,
 				});
-				return;
-			}
-			if (payload.type === 'approval_timeout') {
-				// info 子任务审批超时自动拒绝：前置区处理（跨轮可达，toast 提示防用户无感知挂起）
-				rt.showTransientToast(false, rt.t('agent.approvalTimeout'), undefined, {
-					threadId: payload.threadId,
-					agentId: payload.agentId,
-				});
-				// info 超时审批卡清理：当前卡为同一子任务的审批（agentId 匹配）时移除，防残留失效卡；
-				// info 主轮审批（无 agentId）不受影响
-				if (payload.threadId === rt.currentIdRef.current) {
-					rt.setToolApprovalRequest((prev) =>
-						prev && prev.agentId && prev.agentId === payload.agentId ? null : prev,
-					);
-				}
+				// info 子任务终态审批卡对账：当前卡为同一子任务的审批（agentId 匹配）时移除，防任务结束后失效卡残留；
+				// info 主轮审批（无 agentId）不受影响（对齐 Async：清卡由主轮 done/error + 终态对账驱动，无审批超时）
+				rt.setToolApprovalRequest((prev) =>
+					prev && prev.agentId && prev.agentId === payload.agentId ? null : prev,
+				);
 				return;
 			}
 			if (payload.type === 'tool_approval_request') {

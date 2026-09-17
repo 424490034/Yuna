@@ -145,12 +145,6 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
-			type: 'approval_timeout';
-			/** 超时自动拒绝所归属的子任务 id */
-			agentId: string;
-	  }
-	| {
-			threadId: string;
 			type: 'thread_title_updated';
 			title: string;
 	  }

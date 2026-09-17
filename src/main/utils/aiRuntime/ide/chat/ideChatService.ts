@@ -87,6 +87,7 @@ import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 import {
   abortInteractionWaitersForThread,
   normalizeInteractionQuestions,
+  resolveApprovalWaitersForAgent,
   setPendingGateObserverForThread,
   waitToolApproval,
   waitUserInput,
@@ -531,9 +532,6 @@ function resolveIdeAgentMaxSteps(): number {
   const n = typeof raw === 'number' ? raw : Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
 }
-
-/** 子任务审批等待超时兜底（跨轮无人响应时自动拒绝，防止后台 Promise 永久挂起） */
-const SUB_AGENT_APPROVAL_TIMEOUT_MS = 120_000;
 
 /** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口） */
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
@@ -2041,6 +2039,57 @@ export async function buildIdeToolSet(
         return truncateMemoryBody(content);
       },
     });
+    // info 工作区目录列举工具（对齐 Async executeListDir：单层目录条目，目录优先排序，无上限）
+    set['list_dir'] = aiTool({
+      description:
+        'List the entries of a workspace directory (single level, directories first). ' +
+        'Use it to explore the workspace structure before glob/grep. ' +
+        'Use workspace-relative paths; omit relPath to list the workspace root.',
+      inputSchema: z.object({
+        relPath: z
+          .string()
+          .optional()
+          .describe('Workspace-relative directory path, e.g. "src/components"; defaults to the workspace root'),
+      }),
+      execute: async (input: { relPath?: string }): Promise<string> => {
+        const normalized = (input.relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+        const abs = path.resolve(workspaceRoot, normalized);
+        // info 只读白名单：与 read_file 同源判定（工作区根内或本轮激活的 skill/command 资源根内）
+        if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
+          return `error: path is outside the workspace (${normalized || '.'})`;
+        }
+        // info 结构化最小类型（Dirent 满足）：规避 readdir 重载 ReturnType 推断漂移
+        let entries: Array<{ name: string; isDirectory(): boolean }>;
+        try {
+          entries = await fs.readdir(abs, { withFileTypes: true });
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code ?? '';
+          if (code === 'ENOENT') {
+            return `error: directory not found (${normalized || '.'})`;
+          }
+          if (code === 'ENOTDIR') {
+            return `error: Not a directory: ${normalized}`;
+          }
+          return `error: failed to list directory (${normalized || '.'}): ${err instanceof Error ? err.message : String(err)}`;
+        }
+        // info 目录优先 + 大小写不敏感字典序（对齐 Async executeListDir 排序语义）
+        const sorted = entries
+          .filter((e) => e.name !== '.' && e.name !== '..')
+          .sort((a, b) => {
+            if (a.isDirectory() !== b.isDirectory()) {
+              return a.isDirectory() ? -1 : 1;
+            }
+            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+          });
+        if (sorted.length === 0) {
+          return '(empty directory)';
+        }
+        const lines = sorted.map((e) =>
+          e.isDirectory() ? `[dir]  ${e.name}/` : `[file] ${e.name}`,
+        );
+        return lines.join('\n');
+      },
+    });
     // info 工作区文件读取工具：带行号分页读取（模型自行读代码用；仅工作区内路径）
     set['read_file'] = aiTool({
       description:
@@ -2871,21 +2920,6 @@ export async function buildIdeToolSet(
                   ...(interaction.agentId
                     ? { agentId: interaction.agentId }
                     : {}),
-                  // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-                  ...(interaction.agentId
-                    ? {
-                        options: {
-                          timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                          // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                          onTimeout: () =>
-                            pushIdeChatEvent(interaction.yunaWinId, {
-                              type: 'approval_timeout',
-                              threadId: interaction.threadId,
-                              agentId: interaction.agentId,
-                            }),
-                        },
-                      }
-                    : {}),
                 }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
@@ -3210,20 +3244,6 @@ export async function buildIdeToolSet(
                   ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
                   : `terminal ${label}`,
               ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-              // info agentId 作用域（团队/子任务）启用超时兜底，防止无人响应永久挂起
-              ...(interaction.agentId
-                ? {
-                    options: {
-                      timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                      onTimeout: () =>
-                        pushIdeChatEvent(interaction.yunaWinId, {
-                          type: 'approval_timeout',
-                          threadId: interaction.threadId,
-                          agentId: interaction.agentId,
-                        }),
-                    },
-                  }
-                : {}),
             }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源，对齐 run_command/write_file/edit_file）
@@ -4159,21 +4179,6 @@ export async function buildIdeToolSet(
                     ...(interaction.agentId
                       ? { agentId: interaction.agentId }
                       : {}),
-                    // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-                    ...(interaction.agentId
-                      ? {
-                          options: {
-                            timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                            // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                            onTimeout: () =>
-                              pushIdeChatEvent(interaction.yunaWinId, {
-                                type: 'approval_timeout',
-                                threadId: interaction.threadId,
-                                agentId: interaction.agentId,
-                              }),
-                          },
-                        }
-                      : {}),
                   }));
             if (!approved) {
               // info 用户拒绝计入连续失败（错误上限门数据源）
@@ -4346,21 +4351,6 @@ export async function buildIdeToolSet(
                     // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
                     ...(interaction.agentId
                       ? { agentId: interaction.agentId }
-                      : {}),
-                    // info 嵌套子任务审批启用超时兜底：防止主轮结束后无人响应导致后台 Promise 永久挂起
-                    ...(interaction.agentId
-                      ? {
-                          options: {
-                            timeoutMs: SUB_AGENT_APPROVAL_TIMEOUT_MS,
-                            // info 超时自动拒绝：专用事件通知渲染层 toast 提示（防用户无感知挂起）
-                            onTimeout: () =>
-                              pushIdeChatEvent(interaction.yunaWinId, {
-                                type: 'approval_timeout',
-                                threadId: interaction.threadId,
-                                agentId: interaction.agentId,
-                              }),
-                          },
-                        }
                       : {}),
                   }));
             if (!approved) {
@@ -4685,6 +4675,8 @@ export async function buildIdeToolSet(
       execute: async (): Promise<string> => 'outcome phase started',
     });
     // info 子 agent 任务族：后台派发/查询/停止（创建/列表/查询/输出/停止）
+    // info 子代理单任务续跑轮上限（send_input 排队续跑；防排队风暴无限续跑）
+    const SUB_AGENT_ROUND_MAX = 5;
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
         description:
@@ -4772,7 +4764,17 @@ export async function buildIdeToolSet(
               () => controller.abort(),
             );
             subTimeoutManager.start();
-            try {
+            // info 轮循环（对齐 Async managedSubagents queuedInputs 续跑）：首轮 prompt，后续轮以
+            // info 「历史消息 + 排队输入」续跑；interrupt 中断（队列非空）不落终态，自动进入下一轮
+            // info 首轮流消息（续跑轮在其后追加 assistant 产出与排队 user 消息；跨轮持续追加不重置）
+            const subTurnMessages: ModelMessage[] = [];
+            // info 续跑轮上限（对齐主循环 IDE_CHAT_CONTINUATION_MAX 思路；防排队风暴无限续跑）
+            let subRound = 0;
+            // info 轮循环包裹 try/catch：每轮流独立超时/异常处理，continue 续跑、break 退出
+            for (;;) {
+              subRound += 1;
+              const isContinuation = subRound > 1;
+              try {
               // info 模型继承（对齐 Async options 透传）：子代理回退本轮主对话模型，
               // 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
               const resolution = resolveIdeModelRuntimeConfig(threadModelId);
@@ -4806,9 +4808,11 @@ export async function buildIdeToolSet(
                 onDiscoverTools,
               );
               const subToolSet = subTools as Record<string, unknown>;
-              // info 嵌套剥离：任务族/命令执行/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
+              // info 嵌套剥离：任务族/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
               // info 交互工具经 interaction 透传会对子 agent 开放，引发清单覆盖与跨轮挂起风险
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
+              // info run_command/terminal 不剥离（对齐 Async full profile）：子 agent 与主会话共用三档策略与
+              // info 同一审批流——ask 档经 agentId 审批事件透传（含超时兜底），always 档直行（与主会话一致）
               for (const nested of [
                 'TaskCreate',
                 'TaskList',
@@ -4818,9 +4822,7 @@ export async function buildIdeToolSet(
                 'wait_agent',
                 'resume_agent',
                 'close_agent',
-                'run_command',
-                // info terminal 与 run_command 双轨同剥：三档 always 档下无门可绕过子代理审批隔离
-                'terminal',
+                'send_input',
                 'TodoWrite',
                 'request_user_input',
                 'ask_plan_question',
@@ -4914,7 +4916,22 @@ export async function buildIdeToolSet(
                 ]
                   .filter(Boolean)
                   .join('\n\n'),
-                prompt: task.prompt,
+                ...(isContinuation
+                  ? {
+                      messages: [
+                        ...subTurnMessages,
+                        // info 上一轮产出（含 interrupt 截断的部分文本）作为 assistant 回灌，衔接上下文
+                        {
+                          role: 'assistant' as const,
+                          content: (task.liveOutput ?? '').trim(),
+                        },
+                        // info 排队输入逐条入 user 消息（触发续跑）
+                        ...subAgentRegistry
+                          .drainQueuedInputs(task.id)
+                          .map((text) => ({ role: 'user' as const, content: text })),
+                      ].filter((m) => m.content),
+                    }
+                  : { prompt: task.prompt }),
                 tools: subToolSet as ToolSet,
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
@@ -5120,6 +5137,13 @@ export async function buildIdeToolSet(
                 (task.liveOutput ?? '').trim() ||
                 finalText.trim() ||
                 '（子 agent 无输出）';
+              // info 本轮流文本快照入续跑历史（liveOutput 跨轮累积，续跑轮 assistant 回灌用）
+              if (resultText && resultText !== '（子 agent 无输出）') {
+                subTurnMessages.push({
+                  role: 'assistant',
+                  content: resultText,
+                });
+              }
               // info token 用量回填（对齐 Async lastUsage）：随快照持久化，用量面板含子代理消耗
               try {
                 const u = (await subResult.totalUsage) as
@@ -5141,9 +5165,21 @@ export async function buildIdeToolSet(
               } catch {
                 /* usage 不可用时静默（非关键数据） */
               }
+              // info 排队输入续跑判定（对齐 Async managedSubagents 流结束检查 queuedInputs）：
+              // info 非空则将排队消息入对话骨架并进入下一轮（不落 completed 终态）
+              const queuedFollowUps = subAgentRegistry.drainQueuedInputs(task.id);
+              if (queuedFollowUps.length > 0 && subRound < SUB_AGENT_ROUND_MAX) {
+                subAgentRegistry.appendUserMessages(task.id, queuedFollowUps);
+                // info live 三字段跨轮衔接：清空本轮流文本，下一轮 text-delta 从头累积新一轮产出
+                subAgentRegistry.clearLive(task.id);
+                continue;
+              }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
-              subAgentRegistry.finish(task.id, 'completed', resultText);
+              // info running 守卫：stopThread/TaskStop 已落终态时不再覆盖（终态收敛只此一次）
+              if (task.status === 'running') {
+                subAgentRegistry.finish(task.id, 'completed', resultText);
+              }
               // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
               clearSubAgentLiveSink(nestedWinId, threadId, task.id);
               // info memoryScope 记忆沉淀（fire-and-forget；对齐 Async extractMemoriesToDir 蒸馏语义）：
@@ -5205,12 +5241,22 @@ export async function buildIdeToolSet(
               // 与普通失败（网络/参数错误）区分，避免用户中止被误报为任务失败
               const rawMessage =
                 err instanceof Error ? err.message : String(err);
-              const failedMessage =
+              const isAbortLike =
                 (err instanceof Error && err.name === 'AbortError') ||
                 rawMessage.includes('aborted') ||
-                rawMessage.includes('已中止')
-                  ? '已由用户中断'
-                  : rawMessage;
+                rawMessage.includes('已中止');
+              const failedMessage = isAbortLike ? '已由用户中断' : rawMessage;
+              // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
+              // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（对齐 Async abort 抢占语义）
+              if (
+                isAbortLike &&
+                task.status === 'running' &&
+                subAgentRegistry.peekQueuedInputs(task.id).length > 0
+              ) {
+                // info 产出累积清零（liveOutput 跨轮语义：下一轮从空累计，上一轮文本已入 subTurnMessages）
+                subAgentRegistry.clearLive(task.id);
+                continue;
+              }
               // info 仅当本次真正转为失败态时发射（已被 TaskStop 标记停止的场景由停止侧负责通知，避免双重 toast）
               const finished = subAgentRegistry.finish(
                 task.id,
@@ -5228,6 +5274,8 @@ export async function buildIdeToolSet(
                 });
               }
             }
+            break;
+          }
           })();
           return `ok: 子任务已派发（taskId=${task.id}），完成后可用 TaskOutput 读取结果`;
         },
@@ -5342,6 +5390,8 @@ export async function buildIdeToolSet(
           );
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
+            // info 子任务终态时拒绝解锁其全部挂起审批（对齐 Async closeManagedAgent → abort → gate 清理，防等待器泄漏）
+            resolveApprovalWaitersForAgent(task.id);
             // info 停止的子任务清空 live 三字段（与 completed/failed 终态对齐）
             clearSubAgentLiveSink(
               interaction?.yunaWinId ?? '',
@@ -5428,6 +5478,8 @@ export async function buildIdeToolSet(
             '已被主 agent 关闭',
           );
           if (stopped) {
+            // info 子任务终态时拒绝解锁其全部挂起审批（对齐 Async closeManagedAgent → abort → gate 清理，防等待器泄漏）
+            resolveApprovalWaitersForAgent(task.id);
             clearSubAgentLiveSink(
               interaction?.yunaWinId ?? '',
               threadId,
@@ -5509,6 +5561,53 @@ export async function buildIdeToolSet(
             },
             { toolCallId: options.toolCallId },
           );
+        },
+      });
+      // info 向运行中子任务注入输入（对齐 Async send_input：排队 + interrupt 抢占续跑；
+      // info 终态任务不受理——原地重启属 resume_agent 语义，二者互补）
+      set['send_input'] = aiTool({
+        description:
+          'Send a follow-up message to a running sub-agent task. The message is queued and the task ' +
+          'continues with it after its current round finishes. Set interrupt=true to abort the current ' +
+          'run immediately and prioritize this message. Finished tasks are NOT accepted — use resume_agent instead.',
+        inputSchema: z.object({
+          target: z
+            .string()
+            .min(1)
+            .describe('Task id of the target sub-agent (from TaskCreate/TaskList)'),
+          message: z
+            .string()
+            .min(1)
+            .describe('Plain text follow-up message to deliver to the sub-agent'),
+          interrupt: z
+            .boolean()
+            .optional()
+            .describe(
+              'If true, abort the current round immediately and continue with this message',
+            ),
+        }),
+        execute: async (input: {
+          target: string;
+          message: string;
+          interrupt?: boolean;
+        }): Promise<string> => {
+          const task = subAgentRegistry.get(input.target);
+          if (!task) {
+            return `error: task not found (${input.target})`;
+          }
+          // info 入队受理（running 校验在 Core 层：终态任务明确指引 resume_agent）
+          const queued = subAgentRegistry.queueInput(input.target, input.message);
+          if (!queued.ok) {
+            return `error: ${queued.error ?? 'queue failed'}`;
+          }
+          // info interrupt 抢占：中止当前轮，后台循环识别「中断 + 队列非空」自动续跑（不落 failed）
+          if (input.interrupt === true) {
+            const runtime = task.runtime as
+              | { controller?: AbortController }
+              | undefined;
+            runtime?.controller?.abort();
+          }
+          return `ok: message queued for ${input.target}${input.interrupt ? ' (interrupted current run)' : ' (continues after current round)'}`;
         },
       });
     }
@@ -5897,7 +5996,7 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '纯一问一答、没有任何工具调用的回复无需调用该工具。',
   '',
   '## Workflow',
-  '1. 先理解任务；需要时用 read_file/glob/grep 探索代码库。',
+  '1. 先理解任务；需要时用 read_file/glob/grep/list_dir 探索代码库。',
   '2. 探索完成准备交付时，恰好调用一次 begin_outcome 标记边界。',
   '3. 用 edit_file（局部修改）或 write_file（新文件/整文件重写）实施变更。',
   '4. 变更后按需验证（跑测试/lint/构建），并把结果如实汇报。',
@@ -5913,10 +6012,11 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '- 遇到无法从仓库或当前对话推断的用户决策时，用 ask_plan_question 提问而不是猜测；需要多个结构化答案时用 request_user_input。',
   '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
   '',
-  '## 子任务（TaskCreate/TaskList/TaskGet/TaskOutput/wait_agent/resume_agent/TaskStop）',
+  '## 子任务（TaskCreate/TaskList/TaskGet/TaskOutput/wait_agent/send_input/resume_agent/TaskStop）',
   '- 适用：用户明确要求并行调研/后台任务；需要隔离的独立工作（深度探查、单模块多点修改）以保持主上下文干净。',
   '- 不适用：不要把 TaskCreate 当 todo list 用——单步或短任务直接内联完成；不要只为「追踪进度」派任务。',
   '- 派发后继续自己的工作；需要进展时用 TaskList/TaskGet/TaskOutput 或 wait_agent；不再需要的任务用 TaskStop 释放。',
+  '- 运行中的子任务需要补充指令/纠偏时用 send_input（interrupt=true 立即抢占）；已结束的任务续做用 resume_agent。',
   '',
   '## Language',
   '- thinking、最终回复、工具参数中的文本（TaskCreate 的 prompt 等）与代码注释，全部跟随用户当前消息的语言。',
@@ -6907,6 +7007,7 @@ export function isIdeChatRunning(threadId: string): boolean {
 // info 只读工具集合：跳过参数增量发射（照搬上游节流策略，防 IPC 风暴；与团队专家只读子集对齐）
 const READ_ONLY_IDE_TOOLS = new Set<string>([
   'read_file',
+  'list_dir',
   'glob',
   'grep',
   'list_mcp_resources',

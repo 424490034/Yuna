@@ -8,7 +8,7 @@
  * 客户端 ID 为 Claude Code CLI 公开 client_id；回调走本地 loopback server。
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
 
 /** Claude Code CLI 公开 client_id */
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -40,6 +40,75 @@ interface ClaudeAuthorizeFlow {
   verifier: string;
   state: string;
   url: string;
+}
+
+/**
+ * 通知旧实例自取消（照搬 Async sendCancelRequest）：端口被残留实例占用时，
+ * 请求其 /cancel 端点使其主动退出并释放端口，随后本实例即可成功绑定
+ */
+function sendCancelRequest(port: number): Promise<void> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/cancel',
+        method: 'GET',
+        timeout: 2_000,
+        headers: { Connection: 'close' },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve();
+    });
+    req.on('error', () => resolve());
+    req.end();
+  });
+}
+
+/**
+ * 带重试与自取消的端口绑定（照搬 Async listenServer）：bind 127.0.0.1；
+ * EADDRINUSE 时先请求残留实例 /cancel 自关闭，再重试绑定（最多 10 次）
+ */
+async function listenServer(
+  server: import('node:http').Server,
+  port: number,
+): Promise<void> {
+  let cancelAttempted = false;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: NodeJS.ErrnoException) => {
+          server.off('error', onError);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        // info bind 127.0.0.1（照搬 Async）：回调 redirect_uri 主机名为 localhost，
+        // Chrome 等浏览器对 localhost 默认按 IPv4 回环解析，单栈 IPv4 绑定即可稳定接收
+        server.listen(port, '127.0.0.1');
+      });
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EADDRINUSE' || cancelAttempted) {
+        throw err;
+      }
+      cancelAttempted = true;
+      await sendCancelRequest(port);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  throw new Error(`Port 127.0.0.1:${port} is already in use.`);
 }
 
 /** token 端点响应 */
@@ -79,7 +148,10 @@ export function buildClaudeAuthorizeFlow(): ClaudeAuthorizeFlow {
   url.searchParams.set('code', 'true');
   url.searchParams.set('client_id', CLIENT_ID);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('redirect_uri', `http://localhost:${CLAUDE_OAUTH_PORT}${CLAUDE_OAUTH_PATH}`);
+  url.searchParams.set(
+    'redirect_uri',
+    `http://localhost:${CLAUDE_OAUTH_PORT}${CLAUDE_OAUTH_PATH}`,
+  );
   url.searchParams.set('scope', SCOPES);
   url.searchParams.set('code_challenge', challenge);
   url.searchParams.set('code_challenge_method', 'S256');
@@ -90,16 +162,31 @@ export function buildClaudeAuthorizeFlow(): ClaudeAuthorizeFlow {
 /** 本地回调 server */
 export interface ClaudeLocalServer {
   close: () => void;
-  waitForCode: (timeoutMs: number) => Promise<{ code: string } | null>;
+  waitForCode: (
+    timeoutMs: number,
+    shouldAbort?: () => boolean,
+  ) => Promise<{ code: string } | null>;
 }
 
 /** 启动本地回调 server（端口占用返回 null） */
-export function startClaudeLocalServer(state: string): Promise<ClaudeLocalServer | null> {
+export function startClaudeLocalServer(
+  state: string,
+): Promise<ClaudeLocalServer | null> {
   let lastCode: string | null = null;
 
   const server = createServer((req, res) => {
     try {
       const url = new URL(req.url || '', 'http://localhost');
+      // info 照搬 Async：/cancel 端点供新登录实例通知旧实例自关闭释放端口
+      if (url.pathname === '/cancel') {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(
+          '<!doctype html><html><body><p>已取消，请关闭此页面。</p></body></html>',
+        );
+        server.close();
+        return;
+      }
       if (url.pathname !== CLAUDE_OAUTH_PATH) {
         res.statusCode = 404;
         res.end('Not found');
@@ -119,34 +206,41 @@ export function startClaudeLocalServer(state: string): Promise<ClaudeLocalServer
       lastCode = code;
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.end('<!doctype html><html><body><p>授权成功，请返回应用继续。</p></body></html>');
+      res.end(
+        '<!doctype html><html><body><p>授权成功，请返回应用继续。</p></body></html>',
+      );
     } catch {
       res.statusCode = 500;
       res.end('Internal error');
     }
   });
 
-  return new Promise((resolve) => {
-    server
-      .listen(CLAUDE_OAUTH_PORT, 'localhost', () => {
-        resolve({
-          close: () => server.close(),
-          waitForCode: async (timeoutMs: number) => {
-            const step = 100;
-            for (let waited = 0; waited < timeoutMs; waited += step) {
-              if (lastCode) {
-                return { code: lastCode };
-              }
-              await new Promise((r) => setTimeout(r, step));
-            }
+  // info 照搬 Async listenServer：bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
+  // info 重试耗尽才返回 null，错误不再被静默吞掉
+  return (async () => {
+    try {
+      await listenServer(server, CLAUDE_OAUTH_PORT);
+    } catch {
+      return null;
+    }
+    return {
+      close: () => server.close(),
+      waitForCode: async (timeoutMs: number, shouldAbort?: () => boolean) => {
+        const step = 100;
+        for (let waited = 0; waited < timeoutMs; waited += step) {
+          // info 硬取消检查（对齐 Async cancel 闭包立即 settle 语义）：取消时不再等待回调
+          if (shouldAbort?.()) {
             return null;
-          },
-        });
-      })
-      .on('error', () => {
-        resolve(null);
-      });
-  });
+          }
+          if (lastCode) {
+            return { code: lastCode };
+          }
+          await new Promise((r) => setTimeout(r, step));
+        }
+        return null;
+      },
+    };
+  })();
 }
 
 /** 授权码换 token */
@@ -154,7 +248,12 @@ export async function exchangeClaudeCode(input: {
   code: string;
   verifier: string;
   state: string;
-}): Promise<{ accessToken: string; refreshToken: string; expiresAtMs: number; scopes?: string[] }> {
+}): Promise<{
+  accessToken: string;
+  refreshToken: string;
+  expiresAtMs: number;
+  scopes?: string[];
+}> {
   const response = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -179,12 +278,16 @@ export async function exchangeClaudeCode(input: {
     accessToken: json.access_token,
     refreshToken: json.refresh_token,
     expiresAtMs: Date.now() + (json.expires_in ?? 3600) * 1000,
-    ...(typeof json.scope === 'string' ? { scopes: json.scope.split(' ') } : {}),
+    ...(typeof json.scope === 'string'
+      ? { scopes: json.scope.split(' ') }
+      : {}),
   };
 }
 
 /** 拉取用户 email（失败不阻断主流程） */
-export async function fetchClaudeEmail(accessToken: string): Promise<string | undefined> {
+export async function fetchClaudeEmail(
+  accessToken: string,
+): Promise<string | undefined> {
   try {
     const response = await fetch(PROFILE_URL, {
       headers: { Authorization: `Bearer ${accessToken}` },

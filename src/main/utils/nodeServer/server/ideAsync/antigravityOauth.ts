@@ -8,7 +8,7 @@
  * client credentials 为 Antigravity CLI 公开 client_id/secret（base64 对）。
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
 
 /** Antigravity CLI 公开 client credentials（base64 对，CLI 内置） */
 const CLIENT_ID_B64 = 'Njc4NzA2NzMzOTQyLXI0MnVxOGlwNzA4c2UyYWJqZ3V0bzN0c3R0dTJ1c3M0YXQuYXBwcy5nb29nbGV1c2VyY29udGVudC5jb20=';
@@ -87,6 +87,72 @@ function clientId(): string {
   return Buffer.from(CLIENT_ID_B64, 'base64').toString('utf8');
 }
 
+/**
+ * 通知旧实例自取消（照搬 Async sendCancelRequest）：端口被残留实例占用时，
+ * 请求其 /cancel 端点使其主动退出并释放端口，随后本实例即可成功绑定
+ */
+function sendCancelRequest(port: number): Promise<void> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/cancel',
+        method: 'GET',
+        timeout: 2_000,
+        headers: { Connection: 'close' },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve();
+    });
+    req.on('error', () => resolve());
+    req.end();
+  });
+}
+
+/**
+ * 带重试与自取消的端口绑定（照搬 Async listenServer）：bind 127.0.0.1；
+ * EADDRINUSE 时先请求残留实例 /cancel 自关闭，再重试绑定（最多 10 次）
+ */
+async function listenServer(server: import('node:http').Server, port: number): Promise<void> {
+  let cancelAttempted = false;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: NodeJS.ErrnoException) => {
+          server.off('error', onError);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        // info bind 127.0.0.1（照搬 Async）：回调 redirect_uri 主机名为 localhost，
+        // Chrome 等浏览器对 localhost 默认按 IPv4 回环解析，单栈 IPv4 绑定即可稳定接收
+        server.listen(port, '127.0.0.1');
+      });
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EADDRINUSE' || cancelAttempted) {
+        throw err;
+      }
+      cancelAttempted = true;
+      await sendCancelRequest(port);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  throw new Error(`Port 127.0.0.1:${port} is already in use.`);
+}
+
 function clientSecret(): string {
   return Buffer.from(CLIENT_SECRET_B64, 'base64').toString('utf8');
 }
@@ -111,7 +177,7 @@ export function buildAntigravityAuthorizeFlow(): AntigravityAuthorizeFlow {
 /** 本地回调 server */
 export interface AntigravityLocalServer {
   close: () => void;
-  waitForCode: (timeoutMs: number) => Promise<{ code: string } | null>;
+  waitForCode: (timeoutMs: number, shouldAbort?: () => boolean) => Promise<{ code: string } | null>;
 }
 
 /** 启动本地回调 server（端口占用返回 null） */
@@ -121,6 +187,14 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
   const server = createServer((req, res) => {
     try {
       const url = new URL(req.url || '', 'http://localhost');
+      // info 照搬 Async：/cancel 端点供新登录实例通知旧实例自关闭释放端口
+      if (url.pathname === '/cancel') {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end('<!doctype html><html><body><p>已取消，请关闭此页面。</p></body></html>');
+        server.close();
+        return;
+      }
       if (url.pathname !== ANTIGRAVITY_OAUTH_PATH) {
         res.statusCode = 404;
         res.end('Not found');
@@ -147,27 +221,32 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
     }
   });
 
-  return new Promise((resolve) => {
-    server
-      .listen(ANTIGRAVITY_OAUTH_PORT, 'localhost', () => {
-        resolve({
-          close: () => server.close(),
-          waitForCode: async (timeoutMs: number) => {
-            const step = 100;
-            for (let waited = 0; waited < timeoutMs; waited += step) {
-              if (lastCode) {
-                return { code: lastCode };
-              }
-              await new Promise((r) => setTimeout(r, step));
-            }
+  // info 照搬 Async listenServer：bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
+  // info 重试耗尽才返回 null，错误不再被静默吞掉
+  return (async () => {
+    try {
+      await listenServer(server, ANTIGRAVITY_OAUTH_PORT);
+    } catch {
+      return null;
+    }
+    return {
+      close: () => server.close(),
+      waitForCode: async (timeoutMs: number, shouldAbort?: () => boolean) => {
+        const step = 100;
+        for (let waited = 0; waited < timeoutMs; waited += step) {
+          // info 硬取消检查（对齐 Async cancel 闭包立即 settle 语义）：取消时不再等待回调
+          if (shouldAbort?.()) {
             return null;
-          },
-        });
-      })
-      .on('error', () => {
-        resolve(null);
-      });
-  });
+          }
+          if (lastCode) {
+            return { code: lastCode };
+          }
+          await new Promise((r) => setTimeout(r, step));
+        }
+        return null;
+      },
+    };
+  })();
 }
 
 /** 授权码换 token */

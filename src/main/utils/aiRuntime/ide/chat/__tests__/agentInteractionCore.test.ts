@@ -1,6 +1,7 @@
 import {
 	abortInteractionWaitersForThread,
 	listPendingInteractionsForThread,
+	resolveApprovalWaitersForAgent,
 	resolveMistakeLimit,
 	resolvePlanQuestion,
 	resolveToolApproval,
@@ -82,22 +83,21 @@ describe('waitToolApproval + listPendingInteractionsForThread', () => {
 		await expect(promise).resolves.toBe(false);
 	});
 
-	it('timeout clears pending entry', async () => {
-		jest.useFakeTimers();
+	it('resolveApprovalWaitersForAgent denies pending approvals by agentId', async () => {
 		const promise = waitToolApproval({
 			threadId: 't4',
 			signal: new AbortController().signal,
 			emit: () => {},
 			toolName: 'run_command',
-			options: { timeoutMs: 50 },
+			agentId: 'agent-1',
 		});
-		const p = promise.then((v) => {
-			expect(listPendingInteractionsForThread('t4')).toHaveLength(0);
-			return v;
-		});
-		await jest.advanceTimersByTimeAsync(60);
-		await expect(p).resolves.toBe(false);
-		jest.useRealTimers();
+		expect(listPendingInteractionsForThread('t4')).toHaveLength(1);
+		// info 命中 agentId：解锁为拒绝且从挂起清单移除
+		expect(resolveApprovalWaitersForAgent('agent-1')).toBe(1);
+		expect(listPendingInteractionsForThread('t4')).toHaveLength(0);
+		await expect(promise).resolves.toBe(false);
+		// info 未命中 agentId 与主轮审批（无 agentId）不受影响
+		expect(resolveApprovalWaitersForAgent('agent-other')).toBe(0);
 	});
 });
 

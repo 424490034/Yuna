@@ -136,6 +136,28 @@ curl http://127.0.0.1:<servePort>/api/<路由>
 
 `servePort` 以 ready.json 为准；`/api` 路由受内网回环校验保护，本机请求可正常访问。
 
+RPC 调用约定（避坑）：
+
+- **所有业务 RPC 路由统一挂在 `/api` 前缀下**（渲染层 axios `baseURL` 已自动携带）；裸路径直连必 404，如 `POST /ide/chat/rpc` 会 404，正确写法为 `POST /api/ide/chat/rpc`
+- RPC 请求体为统一信封：`{ "action": "<动作名>", "args": [<按位入参>], "yunaWinId": "<窗口身份，部分动作可省略>" }`
+- 实测示例（IDE 内置 agent 对话 RPC，路由常量定义见 `src/main/utils/nodeServer/consts/router.ts` 的 `NodeIPCServerUrl`）：
+
+```bash
+curl -X POST http://127.0.0.1:13114/api/ide/chat/rpc \
+  -H "Content-Type: application/json" \
+  -d '{"action":"threads:listLight","args":[{}],"yunaWinId":""}'
+```
+
+- 探测服务是否存活时不要用 `/api/health`（无此路由），改用任一真实 RPC 的 `threads:listLight` 等轻量动作
+- **`chat:send` 必须携带真实 `yunaWinId`，否则轮内按窗口路由的交互事件（`tool_approval_request` 等）推不到渲染层**：表现为消息流正常展示、但审批卡/提问卡等单实例 UI 状态不渲染（事件按发起轮保存的 `yunaWinId` 定向推送，空值即丢失）。正确做法是先从 CDP 读取真实窗口身份再发起：
+
+```bash
+node scripts/cdp-driver.mjs eval --port 9223 "new URLSearchParams(location.search).get('yunaWinId')"
+```
+
+  实测案例（2026-09-17 审批无超时语义验证）：用空 `yunaWinId` 派发子任务，主进程 `chat:pendingInteractions` 可见审批挂起、但 DOM 中无审批卡，曾误判为 UI 未刷新；改用真实 `yunaWinId` 重新派发后审批卡正常渲染。**验证涉及 UI 展示的交互门时，主进程状态与 DOM 必须双重取证，缺一不可**
+- **审批门设计语义（对齐 Async `toolApprovalGate`）**：审批等待器无时间超时——后台子任务发起审批后需一直等待用户操作，哪怕长时间无响应也不得自动拒绝/清理（超时兜底 `SUB_AGENT_APPROVAL_TIMEOUT_MS` 与 `approval_timeout` 事件已全链路移除）；等待器仅在用户响应、轮次 signal 中止、子任务终态对账（`resolveApprovalWaitersForAgent`）时释放
+
 主进程逻辑层修改遵循 TDD：优先补 `pnpm test -- <测试文件路径>` 单测，再进行运行时验证。
 
 ## 五、主进程改动与重启语义

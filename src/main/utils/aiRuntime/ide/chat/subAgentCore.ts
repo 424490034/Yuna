@@ -40,6 +40,8 @@ export interface SubAgentTask {
     outputTokens: number;
     totalTokens?: number;
   };
+  /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
+  queuedInputs?: string[];
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
   runtime?: unknown;
 }
@@ -57,6 +59,7 @@ export function createSubAgentTask(seq: number, prompt: string, runtime?: unknow
     liveThinking: '',
     liveOutput: '',
     liveAssistantContent: '',
+    queuedInputs: [],
     runtime,
   };
 }
@@ -82,6 +85,14 @@ export type SubAgentRegistry = {
   clearLive(taskId: string): void;
   /** 终止某线程全部 running 任务（线程删除/主对话中止联动；返回被终止任务，Service 层对其 runtime abort） */
   stopThread(threadId: string, result: string): SubAgentTask[];
+  /** 排队输入（send_input 注入；仅 running 任务受理，返回受理结果说明） */
+  queueInput(taskId: string, message: string): { ok: boolean; error?: string };
+  /** 取空输入队列（续跑轮消费；返回排队消息列表） */
+  drainQueuedInputs(taskId: string): string[];
+  /** 只读查看输入队列（interrupt 中断判定用，不清空） */
+  peekQueuedInputs(taskId: string): string[];
+  /** 续跑轮 user 消息入对话骨架（TaskOutput/快照回放可见） */
+  appendUserMessages(taskId: string, texts: string[]): void;
   /** 移除某线程全部任务条目（线程删除联动；持久化随快照重写自然清理） */
   removeThread(threadId: string): void;
   /** 导出全部任务（持久化用；剥离 runtime 执行上下文） */
@@ -178,16 +189,70 @@ export function createSubAgentRegistry(): SubAgentRegistry {
     removeThread(threadId) {
       byThread.delete(threadId);
     },
+    queueInput(taskId, message) {
+      const task = registry.get(taskId);
+      const text = message.trim();
+      if (!text) {
+        return { ok: false, error: 'Message is required.' };
+      }
+      if (!task) {
+        return { ok: false, error: `task not found (${taskId})` };
+      }
+      // info 仅 running 受理：终态任务由 resume_agent 重派负责（职责分离，对齐 Async Agent is closed 分支）
+      if (task.status !== 'running') {
+        return { ok: false, error: `task ${taskId} 已结束（${task.status}），续写请用 resume_agent` };
+      }
+      task.queuedInputs = task.queuedInputs ?? [];
+      task.queuedInputs.push(text);
+      task.updatedAt = Date.now();
+      return { ok: true };
+    },
+    drainQueuedInputs(taskId) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return [];
+      }
+      // info 取空语义（splice 原子性）：每条排队消息只消费一次，重复 drain 返回空集
+      const drained = task.queuedInputs ?? [];
+      task.queuedInputs = [];
+      return drained;
+    },
+    peekQueuedInputs(taskId) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return [];
+      }
+      return [...(task.queuedInputs ?? [])];
+    },
+    appendUserMessages(taskId, texts) {
+      const task = registry.get(taskId);
+      if (!task || texts.length === 0) {
+        return;
+      }
+      task.messages = task.messages ?? [];
+      for (const text of texts) {
+        task.messages.push({ role: 'user', content: text });
+      }
+      task.updatedAt = Date.now();
+    },
     snapshot() {
       const out: Record<string, SubAgentTask[]> = {};
       for (const [threadId, list] of byThread) {
-        // info 剥离 runtime 执行上下文（AbortController 不可序列化）与流式 thinking/output；
+        // info 剥离 runtime 执行上下文（AbortController 不可序列化）、流式 thinking/output
+        // info 与 queuedInputs（进程内存态排队消息，重启无续跑主体，随任务归档语义不落盘）；
         // info liveAssistantContent 为终态轨迹存档（legacy 工具标记），持久化供重启后回放
         out[threadId] = list.map((task) => {
-          const { runtime: _runtime, liveThinking: _lt, liveOutput: _lo, ...rest } = task;
+          const {
+            runtime: _runtime,
+            liveThinking: _lt,
+            liveOutput: _lo,
+            queuedInputs: _qi,
+            ...rest
+          } = task;
           void _runtime;
           void _lt;
           void _lo;
+          void _qi;
           return { ...rest };
         });
       }

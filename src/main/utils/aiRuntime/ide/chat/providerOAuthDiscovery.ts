@@ -42,17 +42,29 @@ export interface ProviderOAuthUsageSummary {
 /** OAuth provider 种类 */
 export type OAuthDiscoveryKind = 'codex' | 'claude' | 'antigravity';
 
-/** Claude OAuth 静态模型表（订阅登录可用全量） */
+/** Claude OAuth 静态模型表（订阅登录可用全量；2026-09 对齐官方当前在售阵容） */
 export const CLAUDE_OAUTH_MODELS: ProviderOAuthDiscoveredModel[] = [
+  {
+    id: 'claude-fable-5-1',
+    displayName: 'Claude Fable 5.1',
+    contextWindowTokens: 1_000_000,
+    maxOutputTokens: 128_000,
+  },
+  {
+    id: 'claude-opus-5',
+    displayName: 'Claude Opus 5',
+    contextWindowTokens: 1_000_000,
+    maxOutputTokens: 128_000,
+  },
+  {
+    id: 'claude-sonnet-5',
+    displayName: 'Claude Sonnet 5',
+    contextWindowTokens: 1_000_000,
+    maxOutputTokens: 128_000,
+  },
   {
     id: 'claude-haiku-4-5-20251001',
     displayName: 'Claude 4.5 Haiku',
-    contextWindowTokens: 200_000,
-    maxOutputTokens: 64_000,
-  },
-  {
-    id: 'claude-sonnet-4-5-20250929',
-    displayName: 'Claude 4.5 Sonnet',
     contextWindowTokens: 200_000,
     maxOutputTokens: 64_000,
   },
@@ -80,52 +92,10 @@ export const CLAUDE_OAUTH_MODELS: ProviderOAuthDiscoveredModel[] = [
     contextWindowTokens: 200_000,
     maxOutputTokens: 64_000,
   },
-  {
-    id: 'claude-opus-4-1-20250805',
-    displayName: 'Claude 4.1 Opus',
-    contextWindowTokens: 200_000,
-    maxOutputTokens: 32_000,
-  },
-  {
-    id: 'claude-opus-4-20250514',
-    displayName: 'Claude 4 Opus',
-    contextWindowTokens: 200_000,
-    maxOutputTokens: 32_000,
-  },
-  {
-    id: 'claude-sonnet-4-20250514',
-    displayName: 'Claude 4 Sonnet',
-    contextWindowTokens: 200_000,
-    maxOutputTokens: 64_000,
-  },
-  {
-    id: 'claude-3-7-sonnet-20250219',
-    displayName: 'Claude 3.7 Sonnet',
-    contextWindowTokens: 128_000,
-    maxOutputTokens: 8_192,
-  },
-  {
-    id: 'claude-3-5-haiku-20241022',
-    displayName: 'Claude 3.5 Haiku',
-    contextWindowTokens: 128_000,
-    maxOutputTokens: 8_192,
-  },
 ];
 
-/** Codex 基础模型表（free 档及拼接基底） */
+/** Codex 基础模型表（free 档及拼接基底；2026-09 对齐 Codex OAuth 后端当前清单） */
 const CODEX_BASE_MODELS: ProviderOAuthDiscoveredModel[] = [
-  {
-    id: 'gpt-5.2',
-    displayName: 'GPT 5.2',
-    contextWindowTokens: 400_000,
-    maxOutputTokens: 128_000,
-  },
-  {
-    id: 'gpt-5.3-codex',
-    displayName: 'GPT 5.3 Codex',
-    contextWindowTokens: 400_000,
-    maxOutputTokens: 128_000,
-  },
   {
     id: 'gpt-5.4',
     displayName: 'GPT 5.4',
@@ -138,32 +108,66 @@ const CODEX_BASE_MODELS: ProviderOAuthDiscoveredModel[] = [
     contextWindowTokens: 400_000,
     maxOutputTokens: 128_000,
   },
+  {
+    id: 'gpt-5.3-codex',
+    displayName: 'GPT 5.3 Codex',
+    contextWindowTokens: 400_000,
+    maxOutputTokens: 128_000,
+  },
 ];
 
-/** Codex plus/pro 完整模型表（含 spark 与 5.5） */
+/** Codex plus/pro 完整模型表（含 5.5 与 5.6 系旗舰） */
 const CODEX_PLUS_MODELS: ProviderOAuthDiscoveredModel[] = [
   CODEX_BASE_MODELS[0]!,
   CODEX_BASE_MODELS[1]!,
+  CODEX_BASE_MODELS[2]!,
   {
     id: 'gpt-5.3-codex-spark',
     displayName: 'GPT 5.3 Codex Spark',
     contextWindowTokens: 128_000,
     maxOutputTokens: 128_000,
   },
-  CODEX_BASE_MODELS[2]!,
-  CODEX_BASE_MODELS[3]!,
   {
     id: 'gpt-5.5',
     displayName: 'GPT 5.5',
     contextWindowTokens: 272_000,
     maxOutputTokens: 128_000,
   },
+  {
+    id: 'gpt-5.6-sol',
+    displayName: 'GPT 5.6 Sol',
+    contextWindowTokens: 400_000,
+    maxOutputTokens: 128_000,
+  },
+  {
+    id: 'gpt-5.6-terra',
+    displayName: 'GPT 5.6 Terra',
+    contextWindowTokens: 400_000,
+    maxOutputTokens: 128_000,
+  },
+  {
+    id: 'gpt-5.6-luna',
+    displayName: 'GPT 5.6 Luna',
+    contextWindowTokens: 400_000,
+    maxOutputTokens: 128_000,
+  },
 ];
 
+/** Codex team 档追加模型（基础表 + 5.5） */
+const CODEX_TEAM_EXTRA_MODEL: ProviderOAuthDiscoveredModel = {
+  id: 'gpt-5.5',
+  displayName: 'GPT 5.5',
+  contextWindowTokens: 272_000,
+  maxOutputTokens: 128_000,
+};
+
 /** 按 plan 归一化后的 codex 模型表 */
-const CODEX_OAUTH_MODELS_BY_PLAN: Record<string, ProviderOAuthDiscoveredModel[]> = {
+const CODEX_OAUTH_MODELS_BY_PLAN: Record<
+  string,
+  ProviderOAuthDiscoveredModel[]
+> = {
   free: CODEX_BASE_MODELS,
-  team: [...CODEX_BASE_MODELS, CODEX_PLUS_MODELS[5]!],
+  team: [...CODEX_BASE_MODELS, CODEX_TEAM_EXTRA_MODEL],
   plus: CODEX_PLUS_MODELS,
   pro: CODEX_PLUS_MODELS,
 };
@@ -212,9 +216,13 @@ function normalizeCodexPlanType(planType: string | undefined): string {
 }
 
 /** 按 plan 类型返回 codex 模型表（每项拷贝，防外部改写静态表） */
-export function codexOAuthModelsForPlan(planType: string | undefined): ProviderOAuthDiscoveredModel[] {
+export function codexOAuthModelsForPlan(
+  planType: string | undefined,
+): ProviderOAuthDiscoveredModel[] {
   const normalized = normalizeCodexPlanType(planType);
-  return (CODEX_OAUTH_MODELS_BY_PLAN[normalized] ?? CODEX_OAUTH_MODELS_BY_PLAN.pro).map((model) => ({
+  return (
+    CODEX_OAUTH_MODELS_BY_PLAN[normalized] ?? CODEX_OAUTH_MODELS_BY_PLAN.pro
+  ).map((model) => ({
     ...model,
   }));
 }
@@ -278,11 +286,14 @@ export async function discoverAntigravityModels(
   let lastError = '';
   for (const baseURL of ANTIGRAVITY_MODEL_BASE_URLS) {
     try {
-      const response = await fetchImpl(`${baseURL}/${ANTIGRAVITY_API_VERSION}:fetchAvailableModels`, {
-        method: 'POST',
-        headers: antigravityApiHeaders(token),
-        body: JSON.stringify(payload),
-      });
+      const response = await fetchImpl(
+        `${baseURL}/${ANTIGRAVITY_API_VERSION}:fetchAvailableModels`,
+        {
+          method: 'POST',
+          headers: antigravityApiHeaders(token),
+          body: JSON.stringify(payload),
+        },
+      );
       const raw = await response.text();
       if (!response.ok) {
         lastError = raw.trim() || response.statusText;
@@ -302,11 +313,14 @@ export async function discoverAntigravityModels(
         }
         const modelData = objectRecord(modelDataRaw) ?? {};
         const displayName =
-          typeof modelData.displayName === 'string' && modelData.displayName.trim()
+          typeof modelData.displayName === 'string' &&
+          modelData.displayName.trim()
             ? modelData.displayName.trim()
             : id;
         const contextWindowTokens = positiveIntFromUnknown(modelData.maxTokens);
-        const maxOutputTokens = positiveIntFromUnknown(modelData.maxOutputTokens);
+        const maxOutputTokens = positiveIntFromUnknown(
+          modelData.maxOutputTokens,
+        );
         discovered.push({
           id,
           displayName,
@@ -314,7 +328,9 @@ export async function discoverAntigravityModels(
           ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
         });
       }
-      discovered.sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: 'base' }));
+      discovered.sort((a, b) =>
+        a.id.localeCompare(b.id, undefined, { sensitivity: 'base' }),
+      );
       return discovered;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
@@ -335,24 +351,30 @@ export async function fetchAntigravityUsageSummary(
   if (!token) {
     return undefined;
   }
-  const response = await fetchImpl(`${ANTIGRAVITY_API_ENDPOINT}/${ANTIGRAVITY_API_VERSION}:loadCodeAssist`, {
-    method: 'POST',
-    headers: antigravityApiHeaders(token),
-    body: JSON.stringify({
-      metadata: {
-        ideType: 'ANTIGRAVITY',
-        platform: 'PLATFORM_UNSPECIFIED',
-        pluginType: 'GEMINI',
-      },
-    }),
-  });
+  const response = await fetchImpl(
+    `${ANTIGRAVITY_API_ENDPOINT}/${ANTIGRAVITY_API_VERSION}:loadCodeAssist`,
+    {
+      method: 'POST',
+      headers: antigravityApiHeaders(token),
+      body: JSON.stringify({
+        metadata: {
+          ideType: 'ANTIGRAVITY',
+          platform: 'PLATFORM_UNSPECIFIED',
+          pluginType: 'GEMINI',
+        },
+      }),
+    },
+  );
   const raw = await response.text();
   if (!response.ok) {
-    throw new Error(`antigravity loadCodeAssist returned ${response.status}: ${raw.trim()}`);
+    throw new Error(
+      `antigravity loadCodeAssist returned ${response.status}: ${raw.trim()}`,
+    );
   }
   const body = JSON.parse(raw) as Record<string, unknown>;
   const paidTier = objectRecord(body.paidTier);
-  const paidTierId = typeof paidTier?.id === 'string' ? paidTier.id.trim() : undefined;
+  const paidTierId =
+    typeof paidTier?.id === 'string' ? paidTier.id.trim() : undefined;
   const credits = paidTier?.availableCredits;
   if (!Array.isArray(credits)) {
     return {
@@ -365,11 +387,18 @@ export async function fetchAntigravityUsageSummary(
   }
   for (const rawCredit of credits) {
     const credit = objectRecord(rawCredit);
-    if (!credit || String(credit.creditType ?? '').trim().toUpperCase() !== 'GOOGLE_ONE_AI') {
+    if (
+      !credit ||
+      String(credit.creditType ?? '')
+        .trim()
+        .toUpperCase() !== 'GOOGLE_ONE_AI'
+    ) {
       continue;
     }
     const creditAmount = floatFromUnknown(credit.creditAmount);
-    const minCreditAmount = floatFromUnknown(credit.minimumCreditAmountForUsage);
+    const minCreditAmount = floatFromUnknown(
+      credit.minimumCreditAmountForUsage,
+    );
     const known = creditAmount != null && minCreditAmount != null;
     return {
       provider: 'antigravity',
@@ -412,13 +441,19 @@ const LEGACY_ANTIGRAVITY_PROJECT_RES = [
 /**
  * 归一 antigravity project id：剔除历史登录写入的合成 id（发给发现端点必然异常）
  */
-export function normalizeAntigravityProjectId(projectId: string | undefined): string {
+export function normalizeAntigravityProjectId(
+  projectId: string | undefined,
+): string {
   const trimmed = projectId?.trim() ?? '';
-  return LEGACY_ANTIGRAVITY_PROJECT_RES.some((re) => re.test(trimmed)) ? '' : trimmed;
+  return LEGACY_ANTIGRAVITY_PROJECT_RES.some((re) => re.test(trimmed))
+    ? ''
+    : trimmed;
 }
 
 /** 从 codex id_token claims 推导 plan 类型（失败返回 undefined） */
-function codexPlanTypeFromIdToken(idToken: string | undefined): string | undefined {
+function codexPlanTypeFromIdToken(
+  idToken: string | undefined,
+): string | undefined {
   if (!idToken || !idToken.trim()) {
     return undefined;
   }
@@ -429,8 +464,13 @@ function codexPlanTypeFromIdToken(idToken: string | undefined): string | undefin
     }
     const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-    const claims = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>;
-    const auth = (claims['https://api.openai.com/auth'] ?? {}) as Record<string, unknown>;
+    const claims = JSON.parse(
+      Buffer.from(padded, 'base64').toString('utf8'),
+    ) as Record<string, unknown>;
+    const auth = (claims['https://api.openai.com/auth'] ?? {}) as Record<
+      string,
+      unknown
+    >;
     return typeof auth.chatgpt_plan_type === 'string' && auth.chatgpt_plan_type
       ? auth.chatgpt_plan_type
       : undefined;
@@ -449,7 +489,9 @@ export async function discoverModelsForOAuthKind(
 ): Promise<ProviderOAuthDiscoveredModel[]> {
   if (kind === 'codex') {
     // info plan 兜底：planType 缺失时从 id_token claims 推导（防 free 用户按 pro 全表看到不可用模型）
-    return codexOAuthModelsForPlan(auth.planType ?? codexPlanTypeFromIdToken(auth.idToken));
+    return codexOAuthModelsForPlan(
+      auth.planType ?? codexPlanTypeFromIdToken(auth.idToken),
+    );
   }
   if (kind === 'claude') {
     return CLAUDE_OAUTH_MODELS.map((model) => ({ ...model }));

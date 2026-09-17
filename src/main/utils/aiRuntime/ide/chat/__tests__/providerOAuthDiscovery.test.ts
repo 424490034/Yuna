@@ -43,25 +43,26 @@ const neverFetch = (async () => {
 }) as unknown as typeof fetch;
 
 describe('codexOAuthModelsForPlan', () => {
-  it('free 档返回 4 个基础模型', () => {
+  it('free 档返回 3 个基础模型', () => {
     const models = codexOAuthModelsForPlan('free');
     expect(models.map((m) => m.id)).toEqual([
-      'gpt-5.2',
-      'gpt-5.3-codex',
       'gpt-5.4',
       'gpt-5.4-mini',
+      'gpt-5.3-codex',
     ]);
   });
 
-  it('plus 档返回 6 个完整模型（含 spark 与 5.5）', () => {
+  it('plus 档返回 8 个完整模型（含 spark/5.5/5.6 系）', () => {
     const models = codexOAuthModelsForPlan('plus');
     expect(models.map((m) => m.id)).toEqual([
-      'gpt-5.2',
-      'gpt-5.3-codex',
-      'gpt-5.3-codex-spark',
       'gpt-5.4',
       'gpt-5.4-mini',
+      'gpt-5.3-codex',
+      'gpt-5.3-codex-spark',
       'gpt-5.5',
+      'gpt-5.6-sol',
+      'gpt-5.6-terra',
+      'gpt-5.6-luna',
     ]);
   });
 
@@ -74,10 +75,9 @@ describe('codexOAuthModelsForPlan', () => {
   it('team/business/go 档为基础表追加 gpt-5.5', () => {
     for (const plan of ['team', 'business', 'go']) {
       expect(codexOAuthModelsForPlan(plan).map((m) => m.id)).toEqual([
-        'gpt-5.2',
-        'gpt-5.3-codex',
         'gpt-5.4',
         'gpt-5.4-mini',
+        'gpt-5.3-codex',
         'gpt-5.5',
       ]);
     }
@@ -100,17 +100,17 @@ describe('codexOAuthModelsForPlan', () => {
 });
 
 describe('CLAUDE_OAUTH_MODELS', () => {
-  it('全表 11 项且 id 唯一', () => {
-    expect(CLAUDE_OAUTH_MODELS).toHaveLength(11);
+  it('全表 8 项且 id 唯一', () => {
+    expect(CLAUDE_OAUTH_MODELS).toHaveLength(8);
     const ids = CLAUDE_OAUTH_MODELS.map((m) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('包含 opus 4.7 与 1M 上下文', () => {
-    const opus47 = CLAUDE_OAUTH_MODELS.find((m) => m.id === 'claude-opus-4-7');
-    expect(opus47?.displayName).toBe('Claude Opus 4.7');
-    expect(opus47?.contextWindowTokens).toBe(1_000_000);
-    expect(opus47?.maxOutputTokens).toBe(128_000);
+  it('包含 opus 5 旗舰与 1M 上下文', () => {
+    const opus5 = CLAUDE_OAUTH_MODELS.find((m) => m.id === 'claude-opus-5');
+    expect(opus5?.displayName).toBe('Claude Opus 5');
+    expect(opus5?.contextWindowTokens).toBe(1_000_000);
+    expect(opus5?.maxOutputTokens).toBe(128_000);
   });
 
   it('discoverModelsForOAuthKind(claude) 返回全表拷贝', async () => {
@@ -313,7 +313,7 @@ describe('统一入口分发', () => {
       { accessToken: 'x', planType: 'free' },
       fetchMock as unknown as typeof fetch,
     );
-    expect(models).toHaveLength(4);
+    expect(models).toHaveLength(3);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
