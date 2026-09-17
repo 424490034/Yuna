@@ -316,15 +316,9 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 												</div>
 											</div>
 
-											{/* 项目树：主项目 + 参考项目（树级连线；展开时可见） */}
+											{/* 项目树：仅子项目（主项目由分组行本身承载；树级连线；展开时可见） */}
 											{!ws.isWorkspaceFile && ws.refs.length > 0 ? (
 												<div className={`ref-agent-project-tree ${showThreads ? '' : 'is-hidden'}`} aria-hidden={!showThreads}>
-													<div className="ref-agent-project-tree-main" title={ws.path}>
-														<span className="ref-agent-project-tree-line" aria-hidden />
-														<IconExplorer className="ref-agent-project-tree-icon" />
-														<span className="ref-agent-project-tree-name">{groupDisplayName(ws)}</span>
-														<span className="ref-agent-project-tree-badge">{t('app.mainProjectBadge')}</span>
-													</div>
 													{ws.refs.map((ref, idx) => {
 														const isLast = idx === ws.refs.length - 1;
 														return (
@@ -339,7 +333,6 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 																<span className="ref-agent-project-tree-name" title={ref.rootKey}>
 																	{ref.name}
 																</span>
-																<span className="ref-agent-project-tree-badge">{t('app.referenceBadge')}</span>
 																{ws.isCurrent ? (
 																	<button
 																		type="button"

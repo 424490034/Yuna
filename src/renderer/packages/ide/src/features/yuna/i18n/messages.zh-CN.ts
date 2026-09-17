@@ -559,7 +559,6 @@ export const messagesZhCN: Record<string, string> = {
 	'app.dropToAddReference': '松开以添加为参考项目',
 	'app.bindReferenceTitle': '绑定子项目',
 	'app.workspaceBadge': '工作区',
-	'app.mainProjectBadge': '主项目',
 	'app.referenceAddSuccess': '已添加参考项目：{name}',
 	'app.referenceAddFailed': '添加参考项目失败：{reason}',
 	'app.referenceRemoveSuccess': '已移除参考项目',

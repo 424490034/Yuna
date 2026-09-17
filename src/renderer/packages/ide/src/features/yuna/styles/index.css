@@ -2025,8 +2025,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	display: none;
 }
 
-/* 树行：左缘竖线由 .ref-agent-project-tree-line::before 承担，行本身做横线 */
-.ref-agent-project-tree-main,
+/* 树行（仅子项目）：左缘竖线由 .ref-agent-project-tree-line::before 承担，行本身做横线 */
 .ref-agent-project-tree-ref {
 	position: relative;
 	display: flex;
@@ -2093,21 +2092,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--void-fg-2);
-}
-
-.ref-agent-project-tree-badge {
-	display: inline-flex;
-	align-items: center;
-	padding: 0 5px;
-	height: 15px;
-	border-radius: 999px;
-	background: var(--void-bg-2);
-	border: 1px solid var(--void-border-soft);
-	color: var(--void-fg-3);
-	font-size: 9px;
-	font-weight: 700;
-	line-height: 1;
-	flex-shrink: 0;
 }
 
 /* 参考行移除按钮：仅当前分组渲染，hover 出现 */

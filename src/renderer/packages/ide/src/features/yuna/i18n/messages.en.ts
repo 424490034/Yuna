@@ -572,7 +572,6 @@ export const messagesEn: Record<string, string> = {
 	'app.dropToAddReference': 'Drop to add as reference project',
 	'app.bindReferenceTitle': 'Bind sub-project',
 	'app.workspaceBadge': 'Workspace',
-	'app.mainProjectBadge': 'Main',
 	'app.referenceAddSuccess': 'Reference project added: {name}',
 	'app.referenceAddFailed': 'Failed to add reference project: {reason}',
 	'app.referenceRemoveSuccess': 'Reference project removed',
