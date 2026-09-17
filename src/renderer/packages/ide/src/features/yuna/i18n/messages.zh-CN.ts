@@ -573,6 +573,7 @@ export const messagesZhCN: Record<string, string> = {
 	'app.untitledSaveConfirm': '保存',
 	'app.untitledSaveSaving': '保存中…',
 	'app.untitledSaveDiscard': '不保存',
+	'app.untitledSaveCancel': '取消',
 	'app.workspaceMenuOpenInExplorer': '\u5728\u8d44\u6e90\u7ba1\u7406\u5668\u4e2d\u6253\u5f00',
 	'app.workspaceLauncher.vscode': 'VS Code',
 	'app.workspaceLauncher.cursor': 'Cursor',

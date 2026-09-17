@@ -107,25 +107,36 @@ const resolveCenteredBounds = (): Rectangle => {
 
 /**
  * 挂载未保存修改关闭确认：渲染层 beforeunload 拦截（存在未保存编辑内容）时弹确认框
- * 确认 → 解除拦截并强制关闭；取消 → 维持现状（数据不丢）
+ * 确认 → 解除拦截并强制关闭；取消 → 维持现状（数据不丢）。
+ * untitled 工作区拦截（window.__YUNA_UNTITLED_GUARD__）不弹此框：
+ * 保存/丢弃决策由渲染层保存询问弹窗处理（对齐 VS Code Save/Don't Save/Cancel 语义）。
  */
 export const attachPreventUnloadConfirm = (win: BrowserWindow): void => {
   win.webContents.on('will-prevent-unload', (event) => {
-    const options: Electron.MessageBoxOptions = {
-      type: 'warning',
-      buttons: ['放弃更改并关闭', '取消'],
-      defaultId: 1,
-      cancelId: 1,
-      title: '未保存的修改',
-      message: '编辑器存在未保存的修改，关闭后将丢失。确定要关闭吗？',
-    };
-    void dialog.showMessageBox(win, options).then(({ response }) => {
-      if (response === 0) {
-        // info 用户确认放弃：解除 beforeunload 拦截并重新执行关闭
-        event.preventDefault();
-        win.destroy();
-      }
-    });
+    // info 先查渲染层 untitled 守卫标记：命中则由渲染层弹窗决策（保存选路径/丢弃/取消）
+    void win.webContents
+      .executeJavaScript('window.__YUNA_UNTITLED_GUARD__ === true', true)
+      .then((untitledGuard) => {
+        if (untitledGuard === true) {
+          return;
+        }
+        const options: Electron.MessageBoxOptions = {
+          type: 'warning',
+          buttons: ['放弃更改并关闭', '取消'],
+          defaultId: 1,
+          cancelId: 1,
+          title: '未保存的修改',
+          message: '编辑器存在未保存的修改，关闭后将丢失。确定要关闭吗？',
+        };
+        return dialog.showMessageBox(win, options).then(({ response }) => {
+          if (response === 0) {
+            // info 用户确认放弃：解除 beforeunload 拦截并重新执行关闭
+            event.preventDefault();
+            win.destroy();
+          }
+        });
+      })
+      .catch(() => undefined);
   });
 };
 

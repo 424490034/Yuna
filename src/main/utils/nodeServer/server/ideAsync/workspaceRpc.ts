@@ -221,7 +221,9 @@ function updateRoot(rootRaw: string): string {
   const root = path.resolve(rootRaw);
   const snapshot = readSnapshot();
   snapshot.root = root;
-  // info 挂载目录即 folder 身份（原工作区身份随切走而弃，对齐 VS Code 切换语义）
+  // info 挂载目录即 folder 身份（原工作区身份随切走而弃，对齐 VS Code 切换语义）：
+  // info untitled 临时标记一并清除（切走即弃），否则残留标记会让后续 addReference 误判 untitled 态
+  snapshot.untitledConfigPath = null;
   snapshot.identity = folderIdentityOf(root);
   snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
     0,
@@ -776,6 +778,27 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       );
       writeSnapshot(current);
       return { ok: true, configPath: targetPath };
+    }
+
+    // info 原生保存对话框：untitled 组合工作区另存路径选择（默认主项目父目录/<主项目名>.yuna-workspace；
+    // info 对齐 VS Code 退出保存链路：Save 键 → 系统对话框选路径 → saveUntitled 落盘）
+    case 'workspace:pickSaveUntitledPath': {
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const parent = getYunaWindowById(yunaWinId) ?? undefined;
+      const options = {
+        title: '保存工作区',
+        defaultPath: path.join(path.dirname(root), `${path.basename(root)}${WORKSPACE_FILE_EXT}`),
+        filters: [{ name: 'Yuna Workspace', extensions: ['yuna-workspace'] }],
+      };
+      const result = parent
+        ? await dialog.showSaveDialog(parent, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) {
+        return { ok: false, canceled: true };
+      }
+      return { ok: true, path: result.filePath };
     }
 
     // info 丢弃 untitled 组合工作区（删临时文件 + 清快照标记；参考项目记忆保留由用户手动移除）

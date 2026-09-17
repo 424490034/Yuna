@@ -484,6 +484,8 @@ function AppMainWorkspaceInner() {
 		workspace,
 		setWorkspace,
 		folders,
+		/** folders 变更序号（参考项目增删成功后递增；untitled 态同步依赖此信号） */
+		foldersVersion,
 		addReferenceFolder,
 		removeReferenceFolder,
 		referenceActionBusy,
@@ -2209,14 +2211,17 @@ function AppMainWorkspaceInner() {
 	// ── untitled 组合工作区生命周期（保存询问）───────────────────────────────
 	/** 主进程 untitled 临时文件路径（非空 = 存在未保存组合） */
 	const [untitledConfigPath, setUntitledConfigPath] = useState<string | null>(null);
+	/** untitled 态同步引用（beforeunload 拦截判定用，规避 state 闭包旧值） */
+	const untitledConfigPathRef = useRef<string | null>(null);
 	/** 保存询问弹窗可见 */
 	const [saveDialogOpen, setSaveDialogOpen] = useState(false);
 	/** 保存请求进行中（主按钮 loading） */
 	const [saveDialogBusy, setSaveDialogBusy] = useState(false);
-	/** 确认（保存/丢弃）后待执行的继续动作（如继续切换工作区） */
+	/** 确认（保存/丢弃）后待执行的继续动作（如继续切换工作区/继续关闭窗口） */
 	const pendingAfterSaveActionRef = useRef<(() => Promise<void> | void) | null>(null);
 
-	// info 工作区变化后同步 untitled 标记（workspace:get 返回 untitledConfigPath）
+	// info 工作区变化后同步 untitled 标记（workspace:get 返回 untitledConfigPath）；
+	// info foldersVersion 变化（绑定/移除子项目成功）时同步刷新，保证退出拦截判定拿到最新态
 	useEffect(() => {
 		if (!shell || !workspace) {
 			setUntitledConfigPath(null);
@@ -2232,43 +2237,78 @@ function AppMainWorkspaceInner() {
 		return () => {
 			cancelled = true;
 		};
-	}, [shell, workspace]);
+	}, [shell, workspace, foldersVersion]);
 
-	// info 未保存组合存在时拦截窗口关闭（与 dirty tab 同通道；渲染层 beforeunload → will-prevent-unload）
+	// info ref 与 state 同步：beforeunload 拦截判定读 ref（决策完成后立即清位，续行关闭不再被拦）
 	useEffect(() => {
-		if (!untitledConfigPath) {
-			return;
-		}
+		untitledConfigPathRef.current = untitledConfigPath;
+	}, [untitledConfigPath]);
+
+	// info 未保存组合存在时拦截窗口关闭（退出应用/关窗/菜单退出统一经 win.close() 到此）：
+	// info 挂守卫标记供主进程 will-prevent-unload 分流（跳过 dirty 原生框），弹层内决策后续行关闭
+	useEffect(() => {
 		const handler = (e: BeforeUnloadEvent) => {
+			if (!untitledConfigPathRef.current) {
+				return;
+			}
 			e.preventDefault();
+			// info Chromium 要求 returnValue 赋值才稳定触发卸载拦截（含 web 预览环境）
 			e.returnValue = true;
+			(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = true;
+			// info 关闭场景挂起续行动作：保存/丢弃成功后解除拦截并继续关闭（对齐 VS Code 决策后关窗）
+			pendingAfterSaveActionRef.current = () => {
+				window.close();
+			};
 			setSaveDialogOpen(true);
 		};
 		window.addEventListener('beforeunload', handler);
 		return () => window.removeEventListener('beforeunload', handler);
-	}, [untitledConfigPath]);
+	}, []);
 
-	/** 保存确认：生成 .yuna-workspace 后解除组合态并执行挂起的继续动作 */
+	/** 决策完成收尾：清 untitled 态 + 守卫标记，执行挂起的继续动作（切工作区/关窗口） */
+	const finishSaveDialogDecision = useCallback(
+		async (clearUntitled: boolean) => {
+			setSaveDialogOpen(false);
+			if (clearUntitled) {
+				setUntitledConfigPath(null);
+				untitledConfigPathRef.current = null;
+			}
+			(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = false;
+			const pending = pendingAfterSaveActionRef.current;
+			pendingAfterSaveActionRef.current = null;
+			if (pending) {
+				await pending();
+			}
+		},
+		[]
+	);
+
+	/** 保存确认：先弹原生对话框选保存路径（取消即中止），落盘 .yuna-workspace 后续行 */
 	const handleSaveDialogSave = useCallback(async () => {
 		if (!shell || saveDialogBusy) {
 			return;
 		}
 		setSaveDialogBusy(true);
 		try {
-			const r = (await shell.invoke('workspace:saveUntitled')) as { ok?: boolean; configPath?: string };
+			const picked = (await shell.invoke('workspace:pickSaveUntitledPath')) as {
+				ok?: boolean;
+				canceled?: boolean;
+				path?: string;
+			};
+			// info 用户取消保存对话框：保持弹窗与未保存态，不执行落盘
+			if (!picked?.ok || !picked.path) {
+				return;
+			}
+			const r = (await shell.invoke('workspace:saveUntitled', [picked.path])) as {
+				ok?: boolean;
+			};
 			if (r?.ok) {
-				setUntitledConfigPath(null);
-				setSaveDialogOpen(false);
-				const pending = pendingAfterSaveActionRef.current;
-				pendingAfterSaveActionRef.current = null;
-				if (pending) {
-					await pending();
-				}
+				await finishSaveDialogDecision(true);
 			}
 		} finally {
 			setSaveDialogBusy(false);
 		}
-	}, [shell, saveDialogBusy]);
+	}, [shell, saveDialogBusy, finishSaveDialogDecision]);
 
 	/** 不保存确认：丢弃组合（删临时文件）并执行挂起的继续动作 */
 	const handleSaveDialogDiscard = useCallback(async () => {
@@ -2278,17 +2318,21 @@ function AppMainWorkspaceInner() {
 		setSaveDialogBusy(true);
 		try {
 			await shell.invoke('workspace:discardUntitled');
-			setUntitledConfigPath(null);
-			setSaveDialogOpen(false);
-			const pending = pendingAfterSaveActionRef.current;
-			pendingAfterSaveActionRef.current = null;
-			if (pending) {
-				await pending();
-			}
+			await finishSaveDialogDecision(true);
 		} finally {
 			setSaveDialogBusy(false);
 		}
-	}, [shell, saveDialogBusy]);
+	}, [shell, saveDialogBusy, finishSaveDialogDecision]);
+
+	/** 取消：仅关闭弹窗回到应用，挂起的继续动作一并放弃（不切工作区不关窗，对齐 VS Code Cancel 键） */
+	const handleSaveDialogCancel = useCallback(() => {
+		if (saveDialogBusy) {
+			return;
+		}
+		setSaveDialogOpen(false);
+		(window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ = false;
+		pendingAfterSaveActionRef.current = null;
+	}, [saveDialogBusy]);
 
 	/** 应用工作区路径：缓存/恢复线程状态并后台补齐消息 */
 	const applyWorkspacePath = useCallback(
@@ -5411,7 +5455,7 @@ function AppMainWorkspaceInner() {
 				onCancel={cancelCloseDirty}
 			/>
 
-			{/* untitled 组合工作区保存询问弹窗（切换工作区/关窗拦截；单决策二选一） */}
+			{/* untitled 组合工作区保存询问弹窗（切换工作区/关窗拦截；三键：保存选路径/不保存/取消） */}
 			<UntitledWorkspaceSaveDialog
 				open={saveDialogOpen}
 				saveBusy={saveDialogBusy}
@@ -5421,6 +5465,7 @@ function AppMainWorkspaceInner() {
 				onDiscard={() => {
 					void handleSaveDialogDiscard();
 				}}
+				onCancel={handleSaveDialogCancel}
 			/>
 
 			<AppShellOverlays

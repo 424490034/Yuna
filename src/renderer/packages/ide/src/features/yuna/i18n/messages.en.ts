@@ -586,6 +586,7 @@ export const messagesEn: Record<string, string> = {
 	'app.untitledSaveConfirm': 'Save',
 	'app.untitledSaveSaving': 'Saving…',
 	'app.untitledSaveDiscard': "Don't Save",
+	'app.untitledSaveCancel': 'Cancel',
 	'app.workspaceMenuOpenInExplorer': 'Open in Explorer',
 	'app.workspaceLauncher.vscode': 'VS Code',
 	'app.workspaceLauncher.cursor': 'Cursor',

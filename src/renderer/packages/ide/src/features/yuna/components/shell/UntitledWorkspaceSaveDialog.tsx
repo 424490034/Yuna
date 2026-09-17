@@ -6,17 +6,19 @@ type Props = {
 	open: boolean;
 	/** 保存请求进行中（主按钮 loading，防重复提交） */
 	saveBusy: boolean;
-	/** 保存：生成 .yuna-workspace 后自动解除组合态 */
+	/** 保存：弹原生对话框选路径，落盘 .yuna-workspace 后自动解除组合态 */
 	onSave: () => void;
-	/** 不保存：丢弃组合（删临时文件） */
+	/** 不保存：丢弃组合（删临时文件）并继续挂起动作 */
 	onDiscard: () => void;
+	/** 取消：仅关闭弹窗回到应用（不保存不丢弃），Esc/关闭键同此 */
+	onCancel: () => void;
 };
 
 /**
- * untitled 组合工作区保存询问弹窗（Linear 配方：单决策二选一，Esc=不保存）。
+ * untitled 组合工作区保存询问弹窗（对齐 VS Code 三键：Save / Don't Save / Cancel）。
  * getContainer 由父层 Modal 上下文决定；挂载当前窗口容器避免被其他窗口遮挡。
  */
-export function UntitledWorkspaceSaveDialog({ open, saveBusy, onSave, onDiscard }: Props) {
+export function UntitledWorkspaceSaveDialog({ open, saveBusy, onSave, onDiscard, onCancel }: Props) {
 	const { t } = useI18n();
 	return (
 		<Modal
@@ -25,10 +27,13 @@ export function UntitledWorkspaceSaveDialog({ open, saveBusy, onSave, onDiscard 
 			width={420}
 			keyboard
 			maskClosable={false}
-			onCancel={onDiscard}
+			onCancel={onCancel}
 			footer={[
 				<button key="discard" type="button" className="ref-btn-secondary" onClick={onDiscard} disabled={saveBusy}>
 					{t('app.untitledSaveDiscard')}
+				</button>,
+				<button key="cancel" type="button" className="ref-btn-secondary" onClick={onCancel} disabled={saveBusy}>
+					{t('app.untitledSaveCancel')}
 				</button>,
 				<button key="save" type="button" className="ref-btn-primary" onClick={onSave} disabled={saveBusy}>
 					{saveBusy ? t('app.untitledSaveSaving') : t('app.untitledSaveConfirm')}
