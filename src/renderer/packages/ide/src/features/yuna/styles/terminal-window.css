@@ -4591,3 +4591,56 @@
 	background: color-mix(in srgb, var(--void-border) 32%, transparent);
 	color: var(--void-fg-2);
 }
+
+/* 终端窗口 antd 弹窗主题化（关闭确认/标签重命名）：面板与文字读全局主题变量，
+   亮暗切换自动响应（与编码 CLI 弹窗 .codecli-confirm-theme 同做法）；
+   antd v6 中 .ant-modal 自身即内容容器（无 .ant-modal-content 包装层） */
+.ref-uterm-root .ant-modal-mask {
+	background: color-mix(in srgb, var(--void-bg-0) 55%, transparent);
+}
+
+.ref-uterm-root .ant-modal {
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border);
+	border-radius: 12px;
+}
+
+/* info antd v6 内容包装层：持有默认 #1f1f1f 黑底与 8px 圆角，需置透明继承外层 */
+.ref-uterm-root .ant-modal-container {
+	background: transparent;
+	border-radius: inherit;
+}
+
+/* info 弹窗按钮主题化：取消钮同终端 ghost 按钮语言（透明底+主题描边），
+   危险主钮用主题错误色（--void-status-error 随亮暗主题切换），替换 antd 固定红 */
+.ref-uterm-root .ant-modal-footer .ant-btn-default {
+	background: transparent;
+	border-color: color-mix(in srgb, var(--void-border) 72%, transparent);
+	color: var(--void-fg-1);
+}
+
+.ref-uterm-root .ant-modal-footer .ant-btn-default:hover {
+	background: color-mix(in srgb, var(--void-bg-2) 82%, transparent);
+	border-color: var(--void-border);
+	color: var(--void-fg-0);
+}
+
+.ref-uterm-root .ant-modal-footer .ant-btn-primary.ant-btn-dangerous {
+	background: var(--void-status-error);
+	border-color: transparent;
+	color: #fff;
+}
+
+.ref-uterm-root .ant-modal-footer .ant-btn-primary.ant-btn-dangerous:hover {
+	background: var(--void-status-error);
+	filter: brightness(1.08);
+	color: #fff;
+}
+
+.ref-uterm-root .ant-modal-title {
+	color: var(--void-fg-0);
+}
+
+.ref-uterm-root .ant-modal-body {
+	color: var(--void-fg-1);
+}

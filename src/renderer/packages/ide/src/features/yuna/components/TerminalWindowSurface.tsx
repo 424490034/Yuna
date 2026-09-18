@@ -967,6 +967,9 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	const [toolbarRevealed, setToolbarRevealed] = useState(() => loadTerminalToolbarPinned());
 	const creatingRef = useRef(false);
 	const initialListLoadedRef = useRef(false);
+	// info 首轮内置 Profile 加载门（含 codeCli 动态枚举）：未就绪前显示 loading，避免 profile 列表滞后补齐
+	const [profilesLoading, setProfilesLoading] = useState(true);
+	const profilesLoadedRef = useRef(false);
 	const createSessionRef = useRef<(profileId?: string, options?: { activate?: boolean }) => Promise<string | null>>(async () => null);
 	const builtinProfilesRef = useRef<TerminalProfile[]>(builtinProfiles);
 	const menuWrapRef = useRef<HTMLDivElement>(null);
@@ -1112,19 +1115,31 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 	}, []);
 
 	const reloadBuiltinProfiles = useCallback(async (): Promise<TerminalProfile[]> => {
+		// info 首轮拉取（成功或失败）都解除 loading 门，避免异常时永久停在加载页
+		const releaseLoadingGate = () => {
+			if (!profilesLoadedRef.current) {
+				profilesLoadedRef.current = true;
+				setProfilesLoading(false);
+			}
+		};
 		if (!shell) {
+			releaseLoadingGate();
 			return builtinProfilesRef.current;
 		}
 		try {
 			const raw = (await shell.invoke('term:listBuiltinProfiles')) as { ok?: boolean; profiles?: unknown[] };
 			if (!raw?.ok || !Array.isArray(raw.profiles)) {
+				releaseLoadingGate();
 				return builtinProfilesRef.current;
 			}
 			const next = raw.profiles.map((profile) => profile as TerminalProfile);
 			builtinProfilesRef.current = next;
 			setBuiltinProfiles(next);
+			// info 首次拉取成功即解除 loading 门（后续刷新静默更新，不再阻塞页面）
+			releaseLoadingGate();
 			return next;
 		} catch {
+			releaseLoadingGate();
 			return builtinProfilesRef.current;
 		}
 	}, [shell]);
@@ -1886,6 +1901,15 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 
 	if (!shell) {
 		return <div className="ref-uterm-root ref-uterm-root--empty">{t('app.universalTerminalUnavailable')}</div>;
+	}
+
+	// info 内置 Profile（含 codeCli 动态条目）首轮加载中：显示加载页，避免列表滞后补齐
+	if (profilesLoading) {
+		return (
+			<div className="ref-uterm-root ref-uterm-root--empty" role="status">
+				{t('app.universalTerminalProfilesLoading')}
+			</div>
+		);
 	}
 
 	return (

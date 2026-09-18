@@ -20,6 +20,7 @@ export const GlobalCss = createGlobalStyle`
 
     height: 100vh;
     width: 100vw;
+    overflow: hidden;
   }
 
   div::-webkit-scrollbar {

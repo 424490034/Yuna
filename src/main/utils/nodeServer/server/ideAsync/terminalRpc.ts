@@ -1,5 +1,6 @@
 import net from 'node:net';
 import type { LogicFuncProps } from '../../router';
+import { aiLogger } from '../../../logger';
 
 export type IdeTerminalRpcReq = {
   /** 终端动作（sessionCreate/sessionWrite/.../sftp* 等） */
@@ -141,8 +142,23 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       return { ok: sessionService.renameTerminalSession(str(0), str(1)) };
     case 'sessionClearPrompt':
       return { ok: sessionService.clearTerminalAuthPrompt(str(0)) };
-    case 'listBuiltinProfiles':
-      return { ok: true, profiles: await builtinProfiles.listBuiltinTerminalProfiles() };
+    case 'listBuiltinProfiles': {
+      // info 静态内置 Profile + codeCli 动态条目（已安装且已配置模型的编码 CLI，
+      // info 凭据 env 仅注入 pty 进程不落渲染层；构建失败静默跳过不影响静态列表）
+      const staticProfiles = await builtinProfiles.listBuiltinTerminalProfiles();
+      let profiles = staticProfiles;
+      try {
+        const { listCodeCliTerminalProfiles } = await import(
+          '../../../aiRuntime/ide/terminal/terminalCodeCliProfiles'
+        );
+        profiles = [...staticProfiles, ...(await listCodeCliTerminalProfiles())];
+      } catch (error) {
+        aiLogger.warn(
+          `[terminalRpc] codeCli 动态 Profile 枚举失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return { ok: true, profiles };
+    }
     case 'profilePasswordState':
       return { ok: true, hasPassword: secrets.hasTerminalProfilePassword(str(0)) };
     case 'profilePasswordSet':

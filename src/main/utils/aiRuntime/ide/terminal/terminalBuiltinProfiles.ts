@@ -525,3 +525,22 @@ function findUnixShellCandidates(): string[] {
 	}
 	return Array.from(candidates);
 }
+
+// info codeCli 动态 Profile 工厂（terminalCodeCliProfiles 消费）：
+// info id 取 builtin:codecli-<toolId>（渲染层按 builtin: 前缀归入"已安装的命令端"分组），
+// info 不设 builtinKey（避免 withTerminalWindowProfileLabel 用内置 i18n 名覆盖工具名）
+export function createCodeCliBuiltinProfile(
+	preset: { id: string; name: string },
+	shell: string,
+	env: string,
+	args = ''
+): BuiltinTerminalProfileDescriptor {
+	return createBuiltinProfile(`codecli-${preset.id}`, {
+		name: preset.name,
+		shell,
+		args,
+		env,
+		disableDynamicTitle: true,
+		behaviorOnSessionEnd: 'auto',
+	});
+}

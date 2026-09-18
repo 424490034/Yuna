@@ -163,6 +163,7 @@ export const messagesEn: Record<string, string> = {
   'app.universalTerminalEmpty': 'No terminal sessions yet. Click + above to create one.',
   'app.universalTerminalSessionExited': '(process exited {{code}})',
   'app.universalTerminalUnavailable': 'Terminal service unavailable',
+  'app.universalTerminalProfilesLoading': 'Loading terminal environment…',
   'app.universalTerminalToolbarReconnect': 'Reconnect',
   'app.universalTerminalToolbarSftp': 'SFTP',
   'app.universalTerminalToolbarPorts': 'Ports',

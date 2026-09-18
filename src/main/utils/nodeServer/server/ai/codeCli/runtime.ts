@@ -13,6 +13,7 @@ import type {
 } from '../../../../../../shared/types/codeCli';
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
+import { getProviderApiKeyFromOpenClaw } from '../../../../openclaw/utils/openclaw-auth';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { QWEN_API_KEY_ENV } from '../../../../aiRuntime/codeCli/constants';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
@@ -122,7 +123,10 @@ export async function resolveProviderConfig(
       }
     }
     if (!account) return null;
-    const apiKey = await getApiKey(account.id);
+    // info 密钥读取：yuanx store 优先；空时回退 OpenClaw auth-profiles
+    // info （openclaw.json 种子账户的 key 由 gateway 托管在 auth-profiles，
+    // info  从未写入 yuanx store，缺此回退会导致启用/启动误报"未配置 API Key"）
+    const apiKey = (await getApiKey(account.id)) ?? (await getProviderApiKeyFromOpenClaw(account.id));
     // info 供应商多模型列表：去前缀去重并排除主模型，供 OpenCode/Pi builder 展开写入
     const primaryModel = stripModelProviderPrefix(
       account.model ?? '',

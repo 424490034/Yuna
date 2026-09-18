@@ -165,6 +165,7 @@ export const messagesZhCN: Record<string, string> = {
   'app.universalTerminalEmpty': '暂无终端会话，点击上方 + 创建',
   'app.universalTerminalSessionExited': '(进程已退出 {{code}})',
   'app.universalTerminalUnavailable': '终端服务不可用',
+  'app.universalTerminalProfilesLoading': '正在加载终端环境…',
   'app.universalTerminalToolbarReconnect': '重连',
   'app.universalTerminalToolbarSftp': 'SFTP',
   'app.universalTerminalToolbarPorts': '端口',

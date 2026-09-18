@@ -36,6 +36,11 @@ jest.mock('../../../../openclaw/utils/secure-storage', () => ({
   getApiKey: jest.fn(),
 }));
 
+// info OpenClaw auth-profiles 密钥回退读取（openclaw.json 种子账户的 key 托管在 gateway 侧）
+jest.mock('../../../../openclaw/utils/openclaw-auth', () => ({
+  getProviderApiKeyFromOpenClaw: jest.fn(),
+}));
+
 const presetFixture = (id: string, overrides: Partial<CodeCliToolPreset> = {}): CodeCliToolPreset => ({
   id: id as CodeCliToolPreset['id'],
   name: id,
@@ -130,6 +135,7 @@ jest.mock('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder', () => ({
 
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
+import { getProviderApiKeyFromOpenClaw } from '../../../../openclaw/utils/openclaw-auth';
 import { installPackage, getInstalledVersion } from '../../../../aiRuntime/codeCli/packageManager';
 import { BinaryManager } from '../../../../binary/BinaryManager';
 import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../../../../aiRuntime/codeCli/configBuilders';
@@ -165,6 +171,7 @@ const makeRequest = <T>(body: T) => ({ requestBody: { body } });
 const mocked = {
   getProviderService: getProviderService as jest.Mock,
   getApiKey: getApiKey as jest.Mock,
+  getProviderApiKeyFromOpenClaw: getProviderApiKeyFromOpenClaw as jest.Mock,
   installPackage: installPackage as jest.Mock,
   getInstalledVersion: getInstalledVersion as jest.Mock,
   buildConfigFiles: buildConfigFiles as jest.Mock,
@@ -210,6 +217,8 @@ beforeEach(() => {
   mockBinaryPreferenceStore.edit.mockResolvedValue(undefined);
   // info 默认判定为托管安装（probe 未命中系统路径），保持既有启动语义
   mocked.probeSystemExecutable.mockResolvedValue(null);
+  // info 默认无 OpenClaw auth-profiles 回退密钥（yuanx store 有 key 的既有用例语义不变）
+  mocked.getProviderApiKeyFromOpenClaw.mockResolvedValue(null);
 });
 
 describe('getConfigHandler / saveConfigHandler', () => {
@@ -996,6 +1005,36 @@ describe('writeConfigFilesHandler', () => {
     const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', providerId: 'p1' }));
     expect(result.data.success).toBe(false);
     expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
+  });
+
+  it('yuanx store 无 key 时回退 OpenClaw auth-profiles 取钥（openclaw.json 种子账户）', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { 'custom-customc3': { modelId: 'deepseek-v4-flash' } }, current: 'custom-customc3', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'custom-customc3', label: 'Custom', baseUrl: 'https://real.example', model: 'deepseek-v4-flash' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    // info yuanx store 空（种子账户特征），OpenClaw auth-profiles 有 key
+    mocked.getApiKey.mockResolvedValue(null);
+    mocked.getProviderApiKeyFromOpenClaw.mockResolvedValue('sk-from-auth-profiles');
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'claude-settings', content: '{}' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', providerId: 'custom-customc3' }));
+    expect(result.data.success).toBe(true);
+    expect(mocked.getProviderApiKeyFromOpenClaw).toHaveBeenCalledWith('custom-customc3');
+  });
+
+  it('yuanx store 有 key 时不触发 OpenClaw 回退（优先既有存储）', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: { modelId: 'claude-3' } }, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://x', model: 'm1' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk-from-store');
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'claude-settings', content: '{}' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', providerId: 'p1' }));
+    expect(result.data.success).toBe(true);
+    expect(mocked.getProviderApiKeyFromOpenClaw).not.toHaveBeenCalled();
   });
 
   it('无文件配置型工具返回失败', async () => {
