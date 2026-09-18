@@ -29,7 +29,8 @@ import {
 	type TerminalSshAuthMode,
 } from './terminalSettings';
 import { TerminalHotkeysSettingsStage } from './TerminalHotkeysSettingsStage';
-import { IconProfilesConnections } from '../common/icons';
+import { IconProfilesConnections, IconRefresh } from '../common/icons';
+import { getCodeCliProfileIconComponent } from './codeCliProfileIcon';
 import { VoidSelect, type VoidSelectOption } from '../common/VoidSelect';
 
 type SettingsNav = 'profilesConnections' | 'appearance' | 'terminal' | 'hotkeys';
@@ -52,6 +53,9 @@ type Props = {
 	builtinProfiles: TerminalProfile[];
 	onChange(next: TerminalAppSettings): void;
 	onLaunchProfile(profileId: string): void;
+	// info codeCli 动态枚举缓存刷新（设置页"新建"右侧刷新按钮）
+	onRefreshProfiles: () => void;
+	refreshingProfiles: boolean;
 	openProfileRequest?: TerminalSettingsPanelOpenProfileRequest | null;
 };
 
@@ -158,6 +162,8 @@ export const TerminalSettingsPanel = memo(function TerminalSettingsPanel({
 	builtinProfiles,
 	onChange,
 	onLaunchProfile,
+	onRefreshProfiles,
+	refreshingProfiles,
 	openProfileRequest,
 }: Props) {
 	const [nav, setNav] = useState<SettingsNav>('profilesConnections');
@@ -312,6 +318,8 @@ export const TerminalSettingsPanel = memo(function TerminalSettingsPanel({
 						onSelectProfile={setActiveProfileId}
 						onPatchSettings={patch}
 						onLaunchProfile={onLaunchProfile}
+						onRefreshProfiles={onRefreshProfiles}
+						refreshingProfiles={refreshingProfiles}
 						builtinProfiles={builtinProfiles}
 						openProfileRequest={openProfileRequest}
 					/>
@@ -347,6 +355,9 @@ type ProfilesSettingsStageProps = {
 	onSelectProfile(id: string): void;
 	onPatchSettings(partial: Partial<TerminalAppSettings>): void;
 	onLaunchProfile(profileId: string): void;
+	// info codeCli 动态枚举缓存刷新（"新建"右侧按钮）
+	onRefreshProfiles: () => void;
+	refreshingProfiles: boolean;
 	builtinProfiles: TerminalProfile[];
 	openProfileRequest?: TerminalSettingsPanelOpenProfileRequest | null;
 };
@@ -364,6 +375,8 @@ function ProfilesSettingsStage({
 	onSelectProfile,
 	onPatchSettings,
 	onLaunchProfile,
+	onRefreshProfiles,
+	refreshingProfiles,
 	builtinProfiles,
 	openProfileRequest,
 }: ProfilesSettingsStageProps) {
@@ -1019,6 +1032,17 @@ function ProfilesSettingsStage({
 							>
 								<span className="ref-uterm-settings-primary-btn-plus">+</span>
 								<span>{t('app.universalTerminalSettings.profiles.newButton')}</span>
+							</button>
+							{/* info codeCli 动态枚举缓存刷新：枚举结果缓存 15min，此按钮强制失效重建 */}
+							<button
+								type="button"
+								className="ref-uterm-settings-icon-btn"
+								onClick={onRefreshProfiles}
+								disabled={refreshingProfiles}
+								title={t('app.universalTerminalSettings.profiles.refreshButton')}
+								aria-label={t('app.universalTerminalSettings.profiles.refreshButton')}
+							>
+								<IconRefresh className={`ref-uterm-settings-refresh-icon ${refreshingProfiles ? 'is-spinning' : ''}`} />
 							</button>
 						</div>
 					</div>
@@ -2945,6 +2969,18 @@ function getTerminalProfileVisual(profile: TerminalProfile): { icon: ReactNode; 
 		return {
 			icon: <IconProfileMonitor />,
 			tone: 'ssh',
+		};
+	}
+	// info codeCli 动态 profile：品牌 icon 优先（@lobehub 单色 SVG），缺失回退 shell 形态图标
+	const BrandIcon = getCodeCliProfileIconComponent(profile.id);
+	if (BrandIcon) {
+		return {
+			icon: (
+				<span className="ref-uterm-brand-icon" aria-hidden>
+					<BrandIcon />
+				</span>
+			),
+			tone: 'terminal',
 		};
 	}
 	const shellHint = `${profile.name} ${profile.shell}`.toLowerCase();

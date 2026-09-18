@@ -24,6 +24,55 @@
 	color: var(--void-fg-1);
 }
 
+/* info profile 目录首轮加载：设置页同款 spinner 卡片居中展示 */
+.ref-uterm-root--profiles-loading {
+	align-items: center;
+	justify-content: center;
+}
+
+.ref-uterm-profiles-loading-card {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+	color: var(--void-fg-1);
+}
+
+/* info 设置面板工具栏图标按钮（刷新缓存） */
+.ref-uterm-settings-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	border: 1px solid var(--void-border-soft);
+	background: transparent;
+	color: var(--void-fg-1);
+	cursor: pointer;
+	transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ref-uterm-settings-icon-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-fg-0) 8%, transparent);
+	color: var(--void-fg-0);
+}
+
+.ref-uterm-settings-icon-btn:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.ref-uterm-settings-refresh-icon.is-spinning {
+	animation: ref-uterm-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes ref-uterm-refresh-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .ref-uterm-titlebar {
 	-webkit-app-region: drag;
 	position: relative;
@@ -1731,6 +1780,20 @@
 }
 
 .ref-uterm-profile-selector-row-ico-svg {
+	width: 16px;
+	height: 16px;
+}
+
+/* info codeCli 动态 profile 品牌图标（@lobehub 单色 SVG，跟随容器文字色），对齐 16px 常规图标 */
+.ref-uterm-brand-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+}
+
+.ref-uterm-brand-icon svg {
 	width: 16px;
 	height: 16px;
 }

@@ -8,6 +8,7 @@ import type { InputRef } from 'antd';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import {
 	IconDotsHorizontal,
@@ -546,6 +547,9 @@ function useXtermTerminal(opts: {
 		term.loadAddon(fit);
 		term.loadAddon(searchAddon);
 		term.open(el);
+		// info WebGL 渲染器：box-drawing/block 字符矢量绘制跨 cell 无缝（对齐其余终端实现），
+		// info DOM 渲染器逐格独立绘制字符 glyph，TUI 边框竖线在格间断裂撕裂
+		term.loadAddon(new WebglAddon());
 		termRef.current = term;
 		fitRef.current = fit;
 		searchAddonRef.current = searchAddon;
@@ -1144,6 +1148,27 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		}
 	}, [shell]);
 
+	// info 设置页刷新按钮：强制失效 codeCli 动态枚举缓存后重建 profile 目录（带刷新中状态防重复点击）
+	const [refreshingProfiles, setRefreshingProfiles] = useState(false);
+	const refreshBuiltinProfilesForce = useCallback(async (): Promise<void> => {
+		if (!shell || refreshingProfiles) {
+			return;
+		}
+		setRefreshingProfiles(true);
+		try {
+			const raw = (await shell.invoke('term:refreshBuiltinProfiles')) as { ok?: boolean; profiles?: unknown[] };
+			if (raw?.ok && Array.isArray(raw.profiles)) {
+				const next = raw.profiles.map((profile) => profile as TerminalProfile);
+				builtinProfilesRef.current = next;
+				setBuiltinProfiles(next);
+			}
+		} catch {
+			/* ignore */
+		} finally {
+			setRefreshingProfiles(false);
+		}
+	}, [shell, refreshingProfiles]);
+
 	const refreshList = useCallback(async () => {
 		if (!shell) {
 			return;
@@ -1180,7 +1205,10 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 				initialListLoadedRef.current = true;
 			}
 			if (firstCycle && result.sessions.length === 0) {
-				await reloadBuiltinProfiles();
+				// info 挂载流程已先行加载 profile 目录，此处仅在其失败（列表为空）时重试，避免重复枚举
+				if (builtinProfilesRef.current.length === 0) {
+					await reloadBuiltinProfiles();
+				}
 				const restored = !forceStartPage && terminalSettings.restoreTabs ? await restoreSavedTabs() : false;
 				if (!restored && !forceStartPage && terminalSettings.autoOpen) {
 					await createSessionRef.current();
@@ -1363,10 +1391,14 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		document.addEventListener('pointerup', onPointerUp);
 	}, [splitLayout.enabled, splitLayout.orientation]);
 
-	// 窗口挂载：拉取会话列表（孤儿会话已由主进程在窗口销毁时回收）
+	// 窗口挂载：先加载内置 Profile（含 codeCli 动态枚举，解除 loading 门）再拉会话列表，
+	// 保证首轮恢复标签/自动打开时 profile 目录已就绪
 	useEffect(() => {
-		void refreshList();
-	}, [refreshList]);
+		void (async () => {
+			await reloadBuiltinProfiles();
+			await refreshList();
+		})();
+	}, [refreshList, reloadBuiltinProfiles]);
 
 	useEffect(() => {
 		const unsubscribe = shell?.subscribeTerminalSessionListChanged?.(() => {
@@ -1389,10 +1421,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		});
 	}, []);
 
-	useEffect(() => {
-		void reloadBuiltinProfiles();
-	}, [reloadBuiltinProfiles]);
-
+	// info 设置面板打开时刷新内置 Profile 目录（动态条目可能已变化；loading 门已解除，静默更新）
 	useEffect(() => {
 		if (!settingsOpen) {
 			return;
@@ -1903,11 +1932,14 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		return <div className="ref-uterm-root ref-uterm-root--empty">{t('app.universalTerminalUnavailable')}</div>;
 	}
 
-	// info 内置 Profile（含 codeCli 动态条目）首轮加载中：显示加载页，避免列表滞后补齐
+	// info 内置 Profile（含 codeCli 动态条目）首轮加载中：设置页同款 spinner 卡片，列表就绪后进入
 	if (profilesLoading) {
 		return (
-			<div className="ref-uterm-root ref-uterm-root--empty" role="status">
-				{t('app.universalTerminalProfilesLoading')}
+			<div className="ref-uterm-root ref-uterm-root--profiles-loading" role="status">
+				<div className="ref-settings-open-loading ref-uterm-profiles-loading-card">
+					<div className="ref-settings-open-loading-spinner" aria-hidden />
+					<span>{t('app.universalTerminalProfilesLoading')}</span>
+				</div>
 			</div>
 		);
 	}
@@ -2211,6 +2243,8 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 					builtinProfiles={builtinProfiles}
 					onChange={persistSettings}
 					onLaunchProfile={(profileId) => void createSession(profileId)}
+					onRefreshProfiles={() => void refreshBuiltinProfilesForce()}
+					refreshingProfiles={refreshingProfiles}
 					openProfileRequest={settingsOpenProfileRequest}
 				/>
 			</div>

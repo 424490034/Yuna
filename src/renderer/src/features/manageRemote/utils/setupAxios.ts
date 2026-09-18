@@ -39,10 +39,10 @@ axiosInstance.interceptors.response.use(
       /* 请求取消，静默处理 */
     } else {
       const messageStr =
-        typeof error?.response?.data === 'string'
-          ? error.response?.data
-          : '请求失败';
-      message.error(messageStr);
+        typeof error?.response?.data === 'string' ? error.response?.data : '';
+      if (messageStr) {
+        message.error(messageStr);
+      }
     }
 
     return Promise.reject(error);

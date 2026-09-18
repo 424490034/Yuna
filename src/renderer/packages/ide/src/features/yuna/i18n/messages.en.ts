@@ -164,6 +164,7 @@ export const messagesEn: Record<string, string> = {
   'app.universalTerminalSessionExited': '(process exited {{code}})',
   'app.universalTerminalUnavailable': 'Terminal service unavailable',
   'app.universalTerminalProfilesLoading': 'Loading terminal environment…',
+  'app.universalTerminalSettings.profiles.refreshButton': 'Refresh command terminals cache',
   'app.universalTerminalToolbarReconnect': 'Reconnect',
   'app.universalTerminalToolbarSftp': 'SFTP',
   'app.universalTerminalToolbarPorts': 'Ports',

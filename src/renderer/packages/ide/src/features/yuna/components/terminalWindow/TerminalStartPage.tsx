@@ -1,6 +1,7 @@
 import { BrandLogo } from '../common/BrandLogo';
 import type { TFunction } from '../../i18n';
 import { IconPlus, IconServerOutline, IconSettings, IconTerminal } from '../common/icons';
+import { CodeCliProfileBrandIcon } from './codeCliProfileIcon';
 
 export type TerminalStartPageProfile = {
 	id: string;
@@ -93,7 +94,10 @@ export function TerminalStartPage({
 										{profile.kind === 'ssh' ? (
 											<IconServerOutline className="ref-uterm-start-page-profile-icon-svg" />
 										) : (
-											<IconTerminal className="ref-uterm-start-page-profile-icon-svg" />
+											<CodeCliProfileBrandIcon
+												profileId={profile.id}
+												fallback={<IconTerminal className="ref-uterm-start-page-profile-icon-svg" />}
+											/>
 										)}
 									</span>
 									<span className="ref-uterm-start-page-profile-copy">

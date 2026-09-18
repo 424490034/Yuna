@@ -6,10 +6,13 @@
  */
 
 // info mock codeCli 运行时：编排层仅验证调用与装配，探测/解析/env 构建细节由各自模块覆盖
+// info stripModelProviderPrefix 内联真实剥前缀语义（实现侧模型判定依赖它）
 jest.mock('../../../../nodeServer/server/ai/codeCli/runtime', () => ({
   detectToolSource: jest.fn(),
   resolveToolProvider: jest.fn(),
   buildLaunchEnv: jest.fn(),
+  stripModelProviderPrefix: (modelId: string, providerId?: string) =>
+    providerId && modelId.startsWith(`${providerId}/`) ? modelId.slice(providerId.length + 1) : modelId,
 }));
 
 // info mock 系统可执行探测（system 来源路径回填）
@@ -57,13 +60,23 @@ jest.mock('../../../../../../shared/data/presets/codeCliTools', () => ({
   ],
 }));
 
-import { listCodeCliTerminalProfiles } from '../terminalCodeCliProfiles';
+// info mock 工具状态存储：面板 provider 绑定与所选模型（对齐 launch.ts 启动语义）
+// info 工厂内联 mock（避免引用外部变量受 ts-jest hoisting 时序影响），经模块引用取 jest.Mock
+jest.mock('../../../../nodeServer/store/ai/binaryPreference', () => ({
+  BinaryPreferenceStore: { getToolStates: jest.fn() },
+}));
+
+import { listCodeCliTerminalProfiles, invalidateCodeCliProfileCache, refreshCodeCliTerminalProfiles } from '../terminalCodeCliProfiles';
 import {
   detectToolSource,
   resolveToolProvider,
   buildLaunchEnv,
 } from '../../../../nodeServer/server/ai/codeCli/runtime';
+import { BinaryPreferenceStore } from '../../../../nodeServer/store/ai/binaryPreference';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
+
+/** 工具状态读取 mock（面板 provider 绑定数据源） */
+const mockGetToolStates = BinaryPreferenceStore.getToolStates as jest.Mock;
 
 /** 安装来源探测 mock */
 const mockDetect = detectToolSource as jest.MockedFunction<typeof detectToolSource>;
@@ -91,6 +104,14 @@ beforeEach(() => {
   mockProbe.mockReset();
   existsSyncMock.mockReset();
   existsSyncMock.mockReturnValue(true);
+  // info 缓存跨用例共享（模块级），每用例前强制失效保证 mock 场景独立
+  invalidateCodeCliProfileCache();
+  // info 默认面板绑定：两工具均已有 current（账户自带主模型，面板未显式选模型）
+  mockGetToolStates.mockReset();
+  mockGetToolStates.mockResolvedValue({
+    'claude-code': { current: 'claude-provider', providers: {} },
+    'qwen-code': { current: 'qwen-provider', providers: {} },
+  });
   // info claude-code=托管已装；qwen-code=系统已装（默认场景，.cmd shim）
   mockDetect.mockImplementation(async (toolId: string) => {
     if (toolId === 'claude-code') return 'managed' as const;
@@ -126,12 +147,17 @@ describe('listCodeCliTerminalProfiles', () => {
     ]);
   });
 
-  it('managed：shell 为 mise shim 绝对路径（win32 补 .exe），env 含隔离环境与凭据', async () => {
+  it('managed：win32 PowerShell 宿主展开（登录脚本敲入 CLI），env 含隔离环境与凭据', async () => {
     const profiles = await listCodeCliTerminalProfiles();
     const claude = profiles.find((p) => p.id === 'builtin:codecli-claude-code');
     expect(claude).toBeDefined();
-    expect(claude?.shell).toBe('C:\\isolated\\shims\\claude.exe');
-    expect(claude?.args).toBe('');
+    // info existsSync mock=true → PowerShell 7 候选路径命中
+    expect(claude?.shell).toBe('C:\\Program Files\\PowerShell\\7\\pwsh.exe');
+    // info 宿主仅 -NoLogo 交互态，CLI 启动命令经登录脚本敲入（规避 -Command 自动执行 TTY 静默退出）
+    expect(claude?.args).toBe('-NoLogo');
+    expect(claude?.loginScripts).toEqual([
+      { expect: '', send: `& 'C:\\isolated\\shims\\claude.exe'`, isRegex: false, optional: false },
+    ]);
     const envLines = (claude?.env ?? '').split('\n');
     expect(envLines).toContain('MISE_DATA_DIR=C:\\isolated\\mise');
     expect(envLines).toContain('PATH=C:\\isolated\\shims;C:\\Windows');
@@ -139,26 +165,32 @@ describe('listCodeCliTerminalProfiles', () => {
     expect(claude?.name).toBe('Claude Code');
   });
 
-  it('system + .cmd shim：cmd 宿主承载（/d /k call），env 仅凭据（ambient 由 pty 基底提供）', async () => {
-    process.env.ComSpec = 'C:\\Windows\\system32\\cmd.exe';
-    try {
-      const profiles = await listCodeCliTerminalProfiles();
-      const qwen = profiles.find((p) => p.id === 'builtin:codecli-qwen-code');
-      expect(qwen?.shell).toBe('C:\\Windows\\system32\\cmd.exe');
-      expect(qwen?.args).toBe('/d /k call "C:\\npm\\qwen.cmd"');
-      const envLines = (qwen?.env ?? '').split('\n').filter(Boolean);
-      expect(envLines).toEqual(['QWEN_API_KEY_ENV_X=k']);
-    } finally {
-      delete process.env.ComSpec;
-    }
+  it('system + .cmd shim：PowerShell 宿主展开，env 仅凭据（ambient 由 pty 基底提供）', async () => {
+    const profiles = await listCodeCliTerminalProfiles();
+    const qwen = profiles.find((p) => p.id === 'builtin:codecli-qwen-code');
+    expect(qwen?.shell).toBe('C:\\Program Files\\PowerShell\\7\\pwsh.exe');
+    expect(qwen?.args).toBe('-NoLogo');
+    expect(qwen?.loginScripts).toEqual([
+      { expect: '', send: `& 'C:\\npm\\qwen.cmd'`, isRegex: false, optional: false },
+    ]);
+    const envLines = (qwen?.env ?? '').split('\n').filter(Boolean);
+    expect(envLines).toEqual(['QWEN_API_KEY_ENV_X=k']);
   });
 
-  it('system + .exe 路径：pty 直接 spawn，无宿主包装', async () => {
+  it('system + .exe 路径：同样 PowerShell 宿主展开（win32 统一宿主）', async () => {
     mockProbe.mockResolvedValue('C:\\npm\\qwen.exe');
     const profiles = await listCodeCliTerminalProfiles();
     const qwen = profiles.find((p) => p.id === 'builtin:codecli-qwen-code');
-    expect(qwen?.shell).toBe('C:\\npm\\qwen.exe');
-    expect(qwen?.args).toBe('');
+    expect(qwen?.shell).toBe('C:\\Program Files\\PowerShell\\7\\pwsh.exe');
+    expect(qwen?.args).toBe('-NoLogo');
+    expect(qwen?.loginScripts?.[0]?.send).toBe(`& 'C:\\npm\\qwen.exe'`);
+  });
+
+  it('PowerShell 7 缺失时回退系统 powershell.exe', async () => {
+    existsSyncMock.mockImplementation((path: string) => !String(path).includes('PowerShell'));
+    const profiles = await listCodeCliTerminalProfiles();
+    const claude = profiles.find((p) => p.id === 'builtin:codecli-claude-code');
+    expect(claude?.shell).toBe('powershell.exe');
   });
 
   it('未安装工具跳过（不触发安装）', async () => {
@@ -176,6 +208,50 @@ describe('listCodeCliTerminalProfiles', () => {
     );
     const profiles = await listCodeCliTerminalProfiles();
     expect(profiles.map((p) => p.id)).toEqual(['builtin:codecli-qwen-code']);
+  });
+
+  it('无面板绑定（current 空）跳过', async () => {
+    mockGetToolStates.mockResolvedValue({});
+    const profiles = await listCodeCliTerminalProfiles();
+    expect(profiles).toEqual([]);
+  });
+
+  it('账户无主模型但面板已选模型 → 展示且注入剥前缀的面板模型（对齐启动语义）', async () => {
+    mockGetToolStates.mockResolvedValue({
+      'claude-code': {
+        current: 'custom-customcb',
+        providers: { 'custom-customcb': { modelId: 'custom-customcb/deepseek-v4-flash' } },
+      },
+    });
+    mockDetect.mockResolvedValue('system' as const);
+    mockProbe.mockResolvedValue('C:\\npm\\claude.exe');
+    mockResolve.mockResolvedValue({ apiKey: 'k', baseUrl: 'u', model: null, providerName: 'p' });
+    const profiles = await listCodeCliTerminalProfiles();
+    const claude = profiles.find((p) => p.id === 'builtin:codecli-claude-code');
+    expect(claude).toBeDefined();
+    // info win32 统一 PowerShell 宿主，CLI 路径经登录脚本敲入
+    expect(claude?.loginScripts?.[0]?.send).toContain('C:\\npm\\claude.exe');
+    // info buildLaunchEnv 第三参为面板所选模型（目录 id 已剥 provider 前缀）
+    expect(mockBuildEnv).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'claude-code' }),
+      expect.objectContaining({ model: null }),
+      'deepseek-v4-flash',
+    );
+  });
+
+  it('面板所选模型优先于账户主模型', async () => {
+    mockGetToolStates.mockResolvedValue({
+      'claude-code': {
+        current: 'p1',
+        providers: { p1: { modelId: 'p1/panel-model' } },
+      },
+    });
+    await listCodeCliTerminalProfiles();
+    expect(mockBuildEnv).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'claude-code' }),
+      expect.objectContaining({ model: 'claude-sonnet-5' }),
+      'panel-model',
+    );
   });
 
   it('web 型工具跳过（Hermes/DSH 无终端 CLI 形态）', async () => {
@@ -218,5 +294,23 @@ describe('listCodeCliTerminalProfiles', () => {
         Object.defineProperty(process, 'platform', originalDescriptor);
       }
     }
+  });
+});
+
+describe('codeCli profile 缓存（15min TTL）', () => {
+  it('TTL 内重复枚举命中缓存（不重复探测），refresh 强制失效重建', async () => {
+    invalidateCodeCliProfileCache();
+    await listCodeCliTerminalProfiles();
+    const callsAfterFirst = mockDetect.mock.calls.length;
+    // info TTL 内第二次枚举：命中缓存，不再触发探测
+    await listCodeCliTerminalProfiles();
+    expect(mockDetect.mock.calls.length).toBe(callsAfterFirst);
+    // info 强制刷新：失效缓存后重建（探测重新执行）
+    const refreshed = await refreshCodeCliTerminalProfiles();
+    expect(mockDetect.mock.calls.length).toBe(callsAfterFirst + 2);
+    expect(refreshed.map((p) => p.id)).toEqual([
+      'builtin:codecli-claude-code',
+      'builtin:codecli-qwen-code',
+    ]);
   });
 });

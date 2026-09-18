@@ -144,7 +144,8 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       return { ok: sessionService.clearTerminalAuthPrompt(str(0)) };
     case 'listBuiltinProfiles': {
       // info 静态内置 Profile + codeCli 动态条目（已安装且已配置模型的编码 CLI，
-      // info 凭据 env 仅注入 pty 进程不落渲染层；构建失败静默跳过不影响静态列表）
+      // info 凭据 env 仅注入 pty 进程不落渲染层；构建失败静默跳过不影响静态列表；
+      // info 动态枚举结果缓存 15min，命中时直接复用）
       const staticProfiles = await builtinProfiles.listBuiltinTerminalProfiles();
       let profiles = staticProfiles;
       try {
@@ -155,6 +156,22 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       } catch (error) {
         aiLogger.warn(
           `[terminalRpc] codeCli 动态 Profile 枚举失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return { ok: true, profiles };
+    }
+    case 'refreshBuiltinProfiles': {
+      // info 设置页刷新按钮：强制失效 codeCli 动态枚举缓存后重建完整列表（结构与 listBuiltinProfiles 一致）
+      const staticProfiles = await builtinProfiles.listBuiltinTerminalProfiles();
+      let profiles = staticProfiles;
+      try {
+        const { refreshCodeCliTerminalProfiles } = await import(
+          '../../../aiRuntime/ide/terminal/terminalCodeCliProfiles'
+        );
+        profiles = [...staticProfiles, ...(await refreshCodeCliTerminalProfiles())];
+      } catch (error) {
+        aiLogger.warn(
+          `[terminalRpc] codeCli 动态 Profile 刷新失败: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       return { ok: true, profiles };

@@ -533,13 +533,15 @@ export function createCodeCliBuiltinProfile(
 	preset: { id: string; name: string },
 	shell: string,
 	env: string,
-	args = ''
+	args = '',
+	loginScripts: Array<{ expect: string; send: string; isRegex: boolean; optional: boolean }> = []
 ): BuiltinTerminalProfileDescriptor {
 	return createBuiltinProfile(`codecli-${preset.id}`, {
 		name: preset.name,
 		shell,
 		args,
 		env,
+		loginScripts,
 		disableDynamicTitle: true,
 		behaviorOnSessionEnd: 'auto',
 	});

@@ -5,6 +5,7 @@ import {
 	appearanceToUiPatch,
 	defaultAppearanceSettings,
 	nativeWindowChromeFromAppearance,
+	normalizeAppearanceSettings,
 	replaceBuiltinChromeColorsForScheme,
 	shouldMigrateChromeWhenLeavingScheme,
 	type AppAppearanceSettings,
@@ -13,9 +14,13 @@ import { useAppColorScheme } from '../utils/useAppColorScheme';
 import {
 	type AppColorMode,
 	getVoidMonacoTheme,
+	normalizeColorMode,
+	readPrefersDark,
 	readStoredColorMode,
+	resolveEffectiveScheme,
 } from '../utils/colorMode';
 import {
+	INITIAL_WINDOW_THEME_STORAGE_KEY,
 	persistInitialWindowThemeSnapshot,
 	type InitialWindowThemeSnapshot,
 } from '../utils/initialWindowTheme';
@@ -197,6 +202,46 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			symbolColor: c.symbolColor,
 		});
 	}, [shell, colorMode, appearanceSettings, effectiveScheme, settings.settingsPageOpen]);
+
+	// info 跨窗口主题同步：主窗口外观变更写入共享 localStorage 快照（同 origin 所有 yuna 窗口可见），
+	// info 独立窗口（全能终端/浏览器）经 storage 事件解析新快照并跟随切换。
+	// info 防环：收到的快照与当前主题签名一致时跳过 setState（本窗口写回相同值不再级联）。
+	const crossWindowThemeSigRef = useRef<string | null>(null);
+	useEffect(() => {
+		crossWindowThemeSigRef.current = JSON.stringify([colorMode, appearanceSettings]);
+	}, [colorMode, appearanceSettings]);
+
+	useEffect(() => {
+		const onStorage = (event: StorageEvent) => {
+			if (event.key !== INITIAL_WINDOW_THEME_STORAGE_KEY || !event.newValue) {
+				return;
+			}
+			try {
+				const payload = JSON.parse(event.newValue) as { colorMode?: unknown; scheme?: unknown; ui?: unknown };
+				const colorMode = normalizeColorMode(payload.colorMode);
+				const prefersDark = readPrefersDark();
+				const effectiveScheme =
+					payload.scheme === 'light' || payload.scheme === 'dark'
+						? payload.scheme
+						: resolveEffectiveScheme(colorMode, prefersDark);
+				const appearanceSettings = normalizeAppearanceSettings(
+					payload.ui as Partial<Record<string, unknown>> | null,
+					effectiveScheme
+				);
+				const sig = JSON.stringify([colorMode, appearanceSettings]);
+				if (crossWindowThemeSigRef.current === sig) {
+					return;
+				}
+				crossWindowThemeSigRef.current = sig;
+				setColorMode(colorMode);
+				setAppearanceSettings(appearanceSettings);
+			} catch {
+				/* ignore */
+			}
+		};
+		window.addEventListener('storage', onStorage);
+		return () => window.removeEventListener('storage', onStorage);
+	}, [setColorMode, setAppearanceSettings]);
 
 	const [ipcOk, setIpcOk] = useState<string>('…');
 

@@ -16,15 +16,19 @@ export const getServePort = (): number => {
 
 const isHttpOrigin = () =>
   typeof window !== 'undefined' &&
-  (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+  (window.location.protocol === 'http:' ||
+    window.location.protocol === 'https:');
 
 // 判断当前页面是否为 DLNA 手机遥控器入口
 const isDLNARemotePage = () =>
   typeof window !== 'undefined' &&
-  (window.location.pathname.endsWith('/dlna-remote') || window.location.pathname.endsWith('/dlna-remote.html'));
+  (window.location.pathname.endsWith('/dlna-remote') ||
+    window.location.pathname.endsWith('/dlna-remote.html'));
 
 export const getPublicApiBaseURL = (): string => {
-  const apiOrigin = new URLSearchParams(window.location.search).get('apiOrigin');
+  const apiOrigin = new URLSearchParams(window.location.search).get(
+    'apiOrigin',
+  );
 
   if (apiOrigin) {
     try {
@@ -74,10 +78,8 @@ axiosInstance.interceptors.response.use(
       /* 请求取消，静默处理 */
     } else {
       const messageStr =
-        typeof error?.response?.data === 'string'
-          ? error.response?.data
-          : '请求失败';
-      message.error(messageStr);
+        typeof error?.response?.data === 'string' ? error.response?.data : '';
+      messageStr && message.error(messageStr);
     }
     return Promise.reject(error);
   },

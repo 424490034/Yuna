@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { TFunction } from '../../i18n';
 import { IconHistory, IconServerOutline, IconSettings, IconTerminal, IconTrash } from '../common/icons';
 import { isBuiltinTerminalProfileId, type TerminalProfile } from './terminalSettings';
+import { CodeCliProfileBrandIcon } from './codeCliProfileIcon';
 import {
 	clearRecentTerminalProfileIds,
 	readRecentTerminalProfileIds,
@@ -312,7 +313,10 @@ export function TerminalProfileSelectorModal({
 												) : row.profile.kind === 'ssh' ? (
 													<IconServerOutline className="ref-uterm-profile-selector-row-ico-svg" />
 												) : (
-													<IconTerminal className="ref-uterm-profile-selector-row-ico-svg" />
+													<CodeCliProfileBrandIcon
+														profileId={row.profile.id}
+														fallback={<IconTerminal className="ref-uterm-profile-selector-row-ico-svg" />}
+													/>
 												)
 											) : row.kind === 'clearRecent' ? (
 												<IconTrash className="ref-uterm-profile-selector-row-ico-svg" />

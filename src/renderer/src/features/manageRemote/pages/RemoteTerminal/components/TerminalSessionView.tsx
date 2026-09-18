@@ -50,7 +50,9 @@ const termOptions: ITerminalOptions = {
   fontFamily: "'Cascadia Code', 'Consolas', 'Courier New', monospace",
   theme: {
     foreground: '#ffffff',
-    background: 'rgba(0,0,0,0)',
+    // info 必须使用不透明背景：透明背景(alpha<1)会触发 xterm WebGL 渲染器滚动残留/重影（xtermjs#5847）
+    // info 取色对齐主终端 components/Terminal 的 #0c0c0c
+    background: '#0c0c0c',
     cursor: '#ffffff',
     black: '#000000',
     red: '#e06c75',
@@ -158,6 +160,10 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       terminal.loadAddon(new ProgressAddon());
       const unicode11Addon = new Unicode11Addon();
       unicode11Addon.activate(terminal);
+      // info 显式切到 Unicode 11：activate 仅注册宽度 provider；不切版本则 CJK/emoji 宽度
+      // info 仍按 v6 计算，与 agent TUI（opencode/claude code 等）的 v11 列定位不一致，
+      // info 差分重绘时行边缘出现旧帧残留碎片
+      terminal.unicode.activeVersion = '11';
       // 网页链接插件：浏览器原生打开（无 Electron API）
       terminal.loadAddon(
         new WebLinksAddon((_event, uri) => {

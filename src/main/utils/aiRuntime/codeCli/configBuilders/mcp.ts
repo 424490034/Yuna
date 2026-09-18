@@ -99,14 +99,18 @@ function projectServerCodex(config: McpServerConfig): Record<string, unknown> | 
 }
 
 // info OpenCode 方言（顶层 mcp）：local=stdio、remote=远程，headers 字段名
+// info opencode schema 差异（与其余 CLI 不同）：local 条目 command 必须为完整 argv 数组
+// info （"npx" 字符串 + args 分离会被校验拒绝 "Expected array"）、environment 字段名、enabled 必填
 function projectServerOpenCode(config: McpServerConfig): Record<string, unknown> | null {
   if (config.transport === 'stdio') {
     if (!config.command) return null;
     return {
       type: 'local',
-      command: config.command,
-      args: config.args ?? [],
-      ...(config.env && Object.keys(config.env).length > 0 ? { env: config.env } : {}),
+      command: [config.command, ...(config.args ?? [])],
+      ...(config.env && Object.keys(config.env).length > 0
+        ? { environment: config.env }
+        : {}),
+      enabled: true,
     };
   }
   if (config.transport === 'sse' || config.transport === 'streamableHttp') {
@@ -117,6 +121,7 @@ function projectServerOpenCode(config: McpServerConfig): Record<string, unknown>
       ...(config.headers && Object.keys(config.headers).length > 0
         ? { headers: config.headers }
         : {}),
+      enabled: true,
     };
   }
   return null;

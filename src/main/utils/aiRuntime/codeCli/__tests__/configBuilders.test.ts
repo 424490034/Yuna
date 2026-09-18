@@ -81,22 +81,66 @@ describe('buildConfigFiles', () => {
   });
 
   // info MCP 分方言注入：opencode 顶层 mcp（local/remote 类型）
-  it('opencode 合并平台 MCP 投影到顶层 mcp', () => {
+  // info opencode schema：local command 为完整 argv 数组 + environment 字段名 + enabled 必填
+  it('opencode 合并平台 MCP 投影到顶层 mcp（argv 数组形状）', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
       providerName: 'test',
       resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com/v1', model: 'm-1' },
       platformMcp: {
         map: {
-          'local-svc': { type: 'local', command: 'npx', args: [] },
-          'remote-svc': { type: 'remote', url: 'https://mcp.example.com' },
+          'local-svc': { type: 'local', command: ['npx', '-y', 'svc'], enabled: true },
+          'remote-svc': { type: 'remote', url: 'https://mcp.example.com', enabled: true },
         },
       },
     });
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
     expect(obj.mcp).toEqual({
-      'local-svc': { type: 'local', command: 'npx', args: [] },
-      'remote-svc': { type: 'remote', url: 'https://mcp.example.com' },
+      'local-svc': { type: 'local', command: ['npx', '-y', 'svc'], enabled: true },
+      'remote-svc': { type: 'remote', url: 'https://mcp.example.com', enabled: true },
+    });
+  });
+
+  // info 存量坏条目自愈：历史投影曾写 command:"npx" 字符串 + args 分离 + env + 无 enabled，
+  // info 合并前归一化为合法形状，避免"用户手修 → 平台写回坏条目"复发
+  it('opencode 磁盘存量坏条目自愈归一化（argv 合并 / environment 迁移 / 补 enabled）', () => {
+    const files = buildConfigFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+        providerName: 'test',
+        resolved: { apiKey: 'sk', baseUrl: 'https://api.example.com/v1', model: 'm-1' },
+      },
+      {
+        'opencode-config': JSON.stringify({
+          mcp: {
+            'desktop-commander': {
+              type: 'local',
+              command: 'npx',
+              args: ['-y', '@wonderwhy-er/desktop-commander'],
+              env: { LEGACY: '1' },
+            },
+            'zai-mcp-server': {
+              type: 'local',
+              command: ['npx', '-y', '@z_ai/mcp-server'],
+              environment: { Z_AI_MODE: 'ZHIPU' },
+            },
+          },
+        }),
+      },
+    );
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.mcp['desktop-commander']).toEqual({
+      type: 'local',
+      command: ['npx', '-y', '@wonderwhy-er/desktop-commander'],
+      environment: { LEGACY: '1' },
+      enabled: true,
+    });
+    // info 合法条目原样保留（command 已为数组不并入 args，最小干预）
+    expect(obj.mcp['zai-mcp-server']).toEqual({
+      type: 'local',
+      command: ['npx', '-y', '@z_ai/mcp-server'],
+      environment: { Z_AI_MODE: 'ZHIPU' },
+      enabled: true,
     });
   });
 

@@ -102,6 +102,33 @@ function buildOpenCodeModelConfig(
   return modelConfig;
 }
 
+// info 存量坏条目自愈：历史版本 stdio 投影曾写 command:"npx" 字符串 + args 分离 + env 字段名 +
+// info 无 enabled（opencode 校验拒绝 "Expected array" / "Missing key enabled"）。
+// info 归一化磁盘既有条目为合法形状（argv 合并 / environment 迁移 / local 补 enabled），
+// info 避免合并"磁盘优先"让坏条目永生（用户手修后仍被覆盖感知为复发）。
+function normalizeOpenCodeMcpEntry(entry: unknown): unknown {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+    return entry;
+  }
+  const next: Record<string, unknown> = { ...(entry as Record<string, unknown>) };
+  // info command 字符串 → argv 数组合并（command 已为数组时不并入 args，最小干预用户手写条目）
+  if (typeof next.command === 'string') {
+    const args = Array.isArray(next.args) ? next.args : [];
+    next.command = [next.command, ...args];
+    delete next.args;
+  }
+  // info env → environment 字段名迁移
+  if (next.env && !next.environment) {
+    next.environment = next.env;
+    delete next.env;
+  }
+  // info local 条目补 enabled 缺省（opencode 校验必填，缺省语义即启用）
+  if (next.type === 'local' && next.enabled === undefined) {
+    next.enabled = true;
+  }
+  return next;
+}
+
 export function buildOpenCodeFiles(
   ctx: BuildConfigContext,
   existing: ExistingContent,
@@ -160,11 +187,14 @@ export function buildOpenCodeFiles(
   if (Object.keys(compaction).length > 0) merged.compaction = compaction;
   if (isOpenCodePermissionMode(options.permissionMode))
     merged.permission = options.permissionMode;
-  // info 平台 MCP 注入：顶层 mcp 映射合并（磁盘已有 → 平台目录，平台同名让步已有）
+  // info 平台 MCP 注入：顶层 mcp 映射合并（磁盘已有先归一化自愈坏条目 → 平台目录，平台同名让步已有）
   const baseMcp = asRecord(base.mcp);
+  const normalizedBaseMcp = Object.fromEntries(
+    Object.entries(baseMcp).map(([name, entry]) => [name, normalizeOpenCodeMcpEntry(entry)]),
+  );
   const platformMcp = asRecord(ctx.platformMcp?.map);
   const mergedMcp = mergeMcpServers(
-    Object.keys(baseMcp).length > 0 ? baseMcp : undefined,
+    Object.keys(normalizedBaseMcp).length > 0 ? normalizedBaseMcp : undefined,
     platformMcp,
   );
   if (mergedMcp) merged.mcp = mergedMcp;
