@@ -188,9 +188,7 @@ export function RawConfigEditor({
       open={open}
       onCancel={onClose}
       title={t('settings.codeCli.dialog.rawEditor.title', { tool: toolName })}
-      width={720}
       maskClosable={false}
-      zIndex={1005}
       getContainer={containerEl ?? undefined}
       footer={[
         <Button key="reload" icon={<ReloadOutlined />} onClick={handleReload}>

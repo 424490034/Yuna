@@ -1623,6 +1623,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   /* ??? App ?? gridTemplateColumns??? | ?? | ?? | ?? | ????? */
   min-height: 0;
   min-width: 0;
+  /* info 主壳裁剪溢出：grid 子项（pill/.handle 等）可见溢出不应产生页面级横向滚动条 */
+  overflow: hidden;
   transition: grid-template-columns 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -15392,7 +15394,7 @@ body.is-resizing-browser-capture-dock {
 
 /* info 失联 folder 灰态提示（文件树降级展示） */
 .ref-explorer-empty.is-missing {
-	font-style: italic;
+  font-style: italic;
 }
 
 .ref-right-toolbar {
@@ -19360,6 +19362,18 @@ body.is-resizing-browser-capture-dock {
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.12);
   color: var(--void-fg-3);
+  flex-shrink: 0;
+}
+
+/* info 编码 CLI 工具行品牌图标（@lobehub/icons 单色 SVG，跟随主题强调色，亮暗主题自动切换） */
+.ref-settings-codecli-tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 14px;
+  color: var(--color-accent);
   flex-shrink: 0;
 }
 
@@ -24350,6 +24364,33 @@ select.ref-settings-native-select:focus {
   min-width: 0;
   width: auto;
   max-width: none;
+}
+
+/* 编码 CLI 弹窗：挂载于设置浮层根（backdrop），层级须高于设置根（z-index 2000） */
+.ref-settings-backdrop .ant-modal-wrap,
+.ref-settings-backdrop .ant-modal-root {
+  z-index: 2100;
+}
+
+/* 编码 CLI 弹窗遮罩：页面同色系半透明（替代 antd 默认黑蒙层） */
+.ref-settings-backdrop .ant-modal-mask {
+  background: color-mix(in srgb, var(--void-bg-0) 55%, transparent);
+}
+
+/* 编码 CLI 确认弹窗（modal.confirm）主题化：与设置页同底色同文字色 */
+.codecli-confirm-theme .ant-modal-content {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.codecli-confirm-theme .ant-modal-confirm-title {
+  color: var(--color-text-primary);
+}
+
+.codecli-confirm-theme .ant-modal-confirm-content {
+  color: var(--color-text-secondary);
 }
 
 .ref-mcp-edit-unit {

@@ -1,17 +1,47 @@
-// info 配置编辑弹窗样式（统一弹窗外壳 + 表单区域 / 字段标签 / 模式头部 / 参数编辑器 / 模型下拉）
+// info 统一弹窗外壳：全屏覆盖设置浮层 + 外部主题变量注入（其余弹窗复用同一外壳）
+// info 配色与设置页完全一致（背景/文字/描边均读全局 CSS 变量，亮暗切换自动响应）
+// info antd v6 结构：.ant-modal 自身即内容容器（无 .ant-modal-content 包装层）
 import styled from 'styled-components';
 import { Input, Modal, Select } from 'antd';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { codeCliTheme } from '../codeCliTheme';
 
-// info 统一弹窗外壳：居中 Modal + 主题变量注入（其余弹窗复用同一外壳）
+// info 统一弹窗外壳：覆盖整个设置浮层（含导航），无阴影，与页面同底色
 export const ThemeModal = styled(Modal)`
-  /* info 弹窗主体圆角与描边（主题变量） */
-  .ant-modal-content {
-    border-radius: 12px;
-    border: 1px solid ${codeCliTheme.borderDefault};
-    background: ${codeCliTheme.bgElevated};
-    box-shadow: ${codeCliTheme.shadowModal};
+  /* info 弹窗本体（styled 类挂于自身）：撑满视口、页面同底色、无阴影 */
+  &.ant-modal {
+    display: flex;
+    flex-direction: column;
+    inset: 0;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 100vh;
+    max-height: none;
+    border-radius: 0;
+    background: ${codeCliTheme.bgSurface};
+    box-shadow: none;
+  }
+
+  /* info antd v6 容器层：撑满视口 */
+  .ant-modal-container {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 100vh;
+    background: ${codeCliTheme.bgSurface};
+  }
+
+  /* info 弹窗头部（标题 + 关闭钮）：与页面同底色，底部描边分隔 */
+  .ant-modal-header {
+    flex-shrink: 0;
+    background: transparent;
+    border-bottom: 1px solid ${codeCliTheme.borderDefault};
+    padding: 16px 24px;
+    margin: 0;
   }
 
   /* info 弹窗标题文字色 */
@@ -24,6 +54,119 @@ export const ThemeModal = styled(Modal)`
   .ant-modal-confirm-content {
     color: ${codeCliTheme.textSecondary};
   }
+
+  /* info 弹窗主体内容区：居中限宽（与设置页内容栏同节奏），纵向撑满可滚 */
+  .ant-modal-body {
+    flex: 1;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 24px 24px 32px;
+    overflow-y: auto;
+    color: ${codeCliTheme.textPrimary};
+  }
+
+  /* info 弹窗底部按钮条：与页面同底色，顶部描边分隔，贴底 */
+  .ant-modal-footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin: 0;
+    padding: 12px 24px;
+    border-top: 1px solid ${codeCliTheme.borderDefault};
+    background: ${codeCliTheme.bgSurface};
+  }
+
+  /* info 关闭按钮颜色（跟随主题文字色） */
+  .ant-modal-close {
+    top: 14px;
+    color: ${codeCliTheme.textSecondary};
+  }
+
+  .ant-modal-close:hover {
+    color: ${codeCliTheme.textPrimary};
+    background: ${codeCliTheme.bgHover};
+  }
+
+  /* info 输入框/文本域：与设置页搜索框同范式（透明底 + 主题描边 + 聚焦强调色） */
+  .ant-input,
+  .ant-input-affix-wrapper,
+  .ant-input-number,
+  textarea.ant-input {
+    background: transparent;
+    border-color: ${codeCliTheme.borderDefault};
+    color: ${codeCliTheme.textPrimary};
+  }
+
+  .ant-input::placeholder,
+  textarea.ant-input::placeholder {
+    color: ${codeCliTheme.textSecondary};
+  }
+
+  .ant-input:focus,
+  .ant-input-focused,
+  .ant-input-affix-wrapper:focus,
+  .ant-input-affix-wrapper-focused,
+  .ant-input-number:focus,
+  .ant-input-number-focused {
+    border-color: ${codeCliTheme.accent};
+    box-shadow: none;
+  }
+
+  .ant-input:hover,
+  .ant-input-affix-wrapper:hover,
+  .ant-input-number:hover {
+    border-color: ${codeCliTheme.accent};
+  }
+
+  /* info 下拉选择器：同输入框范式 */
+  .ant-select .ant-select-selector {
+    background: transparent !important;
+    border-color: ${codeCliTheme.borderDefault} !important;
+    color: ${codeCliTheme.textPrimary} !important;
+  }
+
+  .ant-select .ant-select-selector .ant-select-selection-placeholder {
+    color: ${codeCliTheme.textSecondary} !important;
+  }
+
+  .ant-select-focused .ant-select-selector,
+  .ant-select:hover .ant-select-selector {
+    border-color: ${codeCliTheme.accent} !important;
+  }
+
+  .ant-select-dropdown {
+    background: ${codeCliTheme.bgElevated};
+    border: 1px solid ${codeCliTheme.borderDefault};
+    box-shadow: none;
+  }
+
+  .ant-select-item {
+    color: ${codeCliTheme.textPrimary};
+  }
+
+  .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+    background: ${codeCliTheme.tintSoft};
+    color: ${codeCliTheme.accent};
+  }
+
+  .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+    background: ${codeCliTheme.bgHover};
+  }
+
+  /* info 表单标签文字色 */
+  .ant-form-item .ant-form-item-label > label {
+    color: ${codeCliTheme.textSecondary};
+  }
+
+  /* info 开关选中色（强调色） */
+  .ant-switch.ant-switch-checked {
+    background: ${codeCliTheme.accent};
+  }
+
+  /* info 底部按钮条内主按钮/次按钮由 antd token（colorPrimary）驱动，无需覆写 */
 `;
 
 // info 表单区域容器

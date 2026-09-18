@@ -68,6 +68,10 @@ export function ToolAccordionItem({
           onClick={handleToggle}
         >
           <span className="ref-settings-provider-summary-chev" aria-hidden />
+          {/* info 工具品牌图标（@lobehub/icons 单色 SVG，跟随主题文字色） */}
+          <span className="ref-settings-codecli-tool-icon" aria-hidden>
+            <tool.icon />
+          </span>
           <span className="ref-settings-provider-summary-text">{tool.label}</span>
           <span className="ref-settings-provider-summary-tag">
             {resolveStatusLabel(core, tool.value, t)}

@@ -1,4 +1,4 @@
-﻿// info 自定义工具管理组件（列表 + 添加/编辑/删除对话框）
+// info 自定义工具管理组件（列表 + 添加/编辑/删除对话框）
 // info customTools 为全局数据，独立于当前选中工具；编辑 = remove + add 两调（复用后端 add 校验权威）
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Form } from 'antd';
@@ -151,8 +151,9 @@ export function CustomToolManager({ onCustomToolsChanged, containerEl }: CustomT
         okText: t('settings.codeCli.dialog.customTool.delete'),
         okType: 'danger',
         cancelText: t('settings.codeCli.panel.cancelText'),
-        // info 挂载到当前窗口容器内，避免被其他窗口遮挡
+        // info 挂载到当前窗口容器内，避免被其他窗口遮挡；className 接入设置页主题配色
         getContainer: containerEl ?? undefined,
+        className: 'codecli-confirm-theme',
         onOk: async () => {
           setBusy(true);
           try {

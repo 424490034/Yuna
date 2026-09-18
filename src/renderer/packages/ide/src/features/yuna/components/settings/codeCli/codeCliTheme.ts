@@ -37,6 +37,4 @@ export const codeCliTheme = {
   fontMono: "'Cascadia Code', 'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace",
   /** 卡片圆角 */
   radiusCard: '12px',
-  /** 弹窗阴影（与 ref-model-dd 弹出层一致） */
-  shadowModal: '0 24px 80px rgba(0, 0, 0, 0.55)',
 } as const;

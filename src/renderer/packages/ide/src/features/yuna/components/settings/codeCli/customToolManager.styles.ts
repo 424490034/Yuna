@@ -5,11 +5,12 @@ import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import { codeCliTheme } from './codeCliTheme';
 
-// info 自定义工具管理区容器
+// info 自定义工具管理区容器（底部与工具折叠列表保持 16px 间距）
 export const CustomToolSection = styled.div`
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin-bottom: 16px;
 `;
 
 // info 区标题行（标题 + 操作区预留）

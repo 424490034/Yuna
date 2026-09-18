@@ -42,7 +42,11 @@ export function SettingsCodeCliPanel() {
   // info 面板根容器（弹窗挂载点；state 化确保挂载后回填触发重渲染）
   const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
   // info 根容器回调 ref（首渲染 ref.current 为 null，state 化后弹窗容器随挂载更新）
-  const attachRoot = useCallback((node: HTMLDivElement | null) => setContainerEl(node), []);
+  // info 弹窗挂载点上溯到设置浮层根（ref-settings-backdrop）：中间祖先含 transform 会把 fixed
+  //      弹窗限制在内容区内，挂到浮层根才能全屏覆盖（含左侧导航）
+  const attachRoot = useCallback((node: HTMLDivElement | null) => {
+    setContainerEl(node?.closest<HTMLElement>('.ref-settings-backdrop') ?? node);
+  }, []);
   // info 面板业务核心层（配置/供应商/版本/摘要全局单例）
   const core = useCodeCliCore({ expandSignal });
   // info 延迟搜索词（重过滤不阻塞输入）

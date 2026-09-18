@@ -17,23 +17,38 @@ import { App as AntdApp, ConfigProvider, theme } from 'antd';
 import { IdeLayout } from './features/ide';
 import { readDomColorScheme } from './features/yuna/utils/colorMode';
 
+/** 读取当前主题强调色实际值（antd token 需具体色值派生 hover/active，不能传 CSS var 字符串） */
+function readDomAccentColor(): string {
+  // info 从根节点读取 --void-ring 的计算值（--color-accent 即引用该变量）
+  const value = getComputedStyle(document.documentElement).getPropertyValue('--void-ring').trim();
+  return value || '#139cff';
+}
+
 /** IDE 根组件 */
 export default function App() {
   // antd 主题算法跟随 DOM data-color-scheme（Yuna 主题切换只改该属性，初始渲染后同步一次）
   const [antdScheme, setAntdScheme] = useState<'light' | 'dark'>(() =>
     readDomColorScheme(),
   );
+  // antd 主色跟随 Yuna 主题强调色（与设置页/导航选中态同色）
+  const [accentColor, setAccentColor] = useState<string>(() =>
+    readDomAccentColor(),
+  );
 
   // 监听 data-color-scheme 属性变化，驱动 antd 算法切换
   useEffect(() => {
     // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到过期值
     setAntdScheme(readDomColorScheme());
+    // info 同步一次强调色实际值（主题系统异步注入 CSS 变量）
+    setAccentColor(readDomAccentColor());
     const observer = new MutationObserver(() => {
       setAntdScheme(readDomColorScheme());
+      // info 强调色随主题切换刷新（CSS 变量写入晚于属性变更，延迟一帧读取）
+      requestAnimationFrame(() => setAccentColor(readDomAccentColor()));
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-color-scheme'],
+      attributeFilter: ['data-color-scheme', 'style'],
     });
     return () => observer.disconnect();
   }, []);
@@ -50,6 +65,8 @@ export default function App() {
                   antdScheme === 'dark'
                     ? theme.darkAlgorithm
                     : theme.defaultAlgorithm,
+                // 主色对齐 Yuna 主题强调色（按钮/输入框聚焦/开关等全量跟随）
+                token: { colorPrimary: accentColor },
               }}
             >
               <AntdApp style={{ height: '100%', width: '100%' }}>
