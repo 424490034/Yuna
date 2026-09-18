@@ -85,6 +85,25 @@ class BuiltinMcpRegistryClass {
     return entry.clientTransport;
   }
 
+  // info 为单个会话构建全新的内置 server 实例（不注册进注册表、不占用全局 transport）
+  // info 全局实例的 server 端已连接全局 transport，client 端 transport 为一次性消费，
+  // info 均无法被会话级工具桥二次连接；per-session 重建与外部 server 桥接语义一致
+  // info 仅覆盖已就绪条目（inMemory + autoStart + createAll 成功），未就绪 builtin 返回 undefined
+  async createSessionInstance(
+    builtinId: string,
+  ): Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer | undefined> {
+    const entry = this.entries.get(builtinId);
+    if (!entry?.def.factory) {
+      return undefined;
+    }
+    try {
+      return await entry.def.factory();
+    } catch (err) {
+      aiLogger.error(`[BuiltinMcpRegistry] 会话级实例创建失败 ${builtinId}: ${String(err)}`);
+      return undefined;
+    }
+  }
+
   // info 重建单个内置 server(关闭旧实例→重新 factory→createLinkedPair→server.connect)
   // info 用于 reconnection 场景(inMemory transport 一次性消费后,需重建才能再次连接)
   async recreate(builtinId: string): Promise<void> {

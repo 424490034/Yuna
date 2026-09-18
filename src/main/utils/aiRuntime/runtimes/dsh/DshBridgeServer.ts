@@ -270,6 +270,8 @@ export class DshBridgeServer {
 
   // info 已认证请求分发
   private handleRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+    // info 诊断临时：打印所有 plugin→host 请求方法（验证后移除）
+    logger.info(`[DshBridgeServer] plugin→host: ${method}`);
     switch (method) {
       case 'tool/call':
         return this.handleToolCall(params as BridgePluginRequestMap['tool/call']['params']);
@@ -323,7 +325,13 @@ export class DshBridgeServer {
           if (decision.approved && decision.updatedInput) {
             logger.warn(`[DshBridgeServer] dsh 运行时不支持编辑工具输入，拒绝: tool=${toolName}`);
           }
-          resolve({ outcome: decision.approved && !decision.updatedInput ? 'allowed-once' : 'rejected' });
+          // info 拒绝原因透传插件 — 插件经 agent.inject 将其回注为工具反馈
+          const rejectionReason =
+            decision.approved && !decision.updatedInput ? undefined : (decision.reason?.trim() || undefined);
+          resolve({
+            outcome: decision.approved && !decision.updatedInput ? 'allowed-once' : 'rejected',
+            ...(rejectionReason !== undefined ? { rejectionReason } : {}),
+          });
         },
       };
       dshApprovalRegistry.register(entry);
@@ -353,7 +361,9 @@ export class DshBridgeServer {
     }
     const review = ask.questions.length === 1 ? ask.questions[0] : undefined;
     const intent = review?.intent;
+    // info 诊断临时：打印被拒 question 的完整意图（验证后移除）
     if (!review || intent?.kind !== 'plan-review' || typeof review.detail !== 'string') {
+      logger.warn(`[DshBridgeServer] question/ask 被拒: questions=${JSON.stringify(ask.questions).slice(0, 500)}`);
       return Promise.reject(new Error('only plan-review questions are bridged to the host'));
     }
     if (!ask.callId) return Promise.reject(new Error('dsh bridge plan review is missing its tool call id'));

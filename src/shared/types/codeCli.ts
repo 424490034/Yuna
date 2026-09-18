@@ -47,6 +47,9 @@ export interface CodeCliToolPreset {
   // info npm 后端强制 --ignore-scripts=true 跳过 postinstall，wrapper 的 bin 为 stub，
   // info 安装完成后从 npm registry 下载平台二进制包（npmmirror 可达）解压覆盖，绕开 GCS 慢源
   npmNativeBinary?: boolean;
+  // info npm 后端必需的 peer 依赖校验对：传递性 peer 不会被 npm 自动安装，
+  // info 安装/升级复验时从已装目录按运行时解析链校验，缺失判定安装不完整（如 DSH 的 dsh-scope）
+  requiredPeer?: { host: string; peer: string };
 }
 
 // info 工具定义（除派生字段 miseTool 外），pipx extras 由推导消费后不落入 preset

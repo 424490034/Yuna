@@ -2,6 +2,8 @@
 // info 统一二进制工具生命周期管理器（首期接管编码 CLI 安装/升级/卸载/版本）
 // info 以应用事实为唯一决策依据；解包器已改名 binaryUnpacker.ts（Task 1.5），本文件不与解包器重名
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { CODE_CLI_TOOL_PRESETS } from '../../../shared/data/presets/codeCliTools';
 import { validateBinaryToolDefinition } from '../../../shared/data/presets/binaryTools';
@@ -23,6 +25,7 @@ import { computeApplicationFact } from './binaryFacts';
 import { findRunningPids } from './processLock';
 import {
   MISE_NODE_VERSION,
+  getMiseInstallsDir,
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
 } from './binaryEnv';
@@ -428,6 +431,42 @@ class BinaryManagerClass {
     }
   }
 
+  // info 必需 peer 依赖完整性校验（声明 requiredPeer 的 preset 才生效，否则零成本通过）：
+  // info 传递性 peer 不会被 npm 自动安装，安装可能「报成功」但实际缺失；从已装目录按运行时解析链校验
+  // info host 不可解析视为上游重构了包结构，不能据此判定本机安装损坏（fail-open）
+  private verifyRequiredPeer(
+    def: ToolRecipe,
+    version: string | undefined,
+  ): { ok: true } | { ok: false; message: string } {
+    const required = def.preset?.requiredPeer;
+    const packageName = def.preset?.packageName;
+    if (!required || !packageName || !version) return { ok: true };
+    // info mise npm 后端 wrapper 安装目录（与 npmNativeBinary 补装同布局规则）
+    const installDirName = `npm-${packageName.replace(/^@/, '').replace(/\//g, '-')}`;
+    const wrapperDir = join(
+      getMiseInstallsDir(),
+      installDirName,
+      version,
+      'node_modules',
+      packageName,
+    );
+    let hostEntry: string;
+    try {
+      hostEntry = createRequire(join(wrapperDir, 'package.json')).resolve(required.host);
+    } catch {
+      return { ok: true };
+    }
+    try {
+      createRequire(hostEntry).resolve(required.peer);
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        message: `安装不完整：必需依赖 ${required.peer} 缺失（${required.host} 运行时解析失败），请重新安装后重试`,
+      };
+    }
+  }
+
   // info 安装工具（applied 且无 target → no-op；applied 但 target 不同 → 定向安装）
   async installTool(
     name: string,
@@ -557,6 +596,12 @@ class BinaryManagerClass {
           message: `安装验证失败：${name} 未按 ${requested} 就绪`,
         };
       }
+      // info 必需 peer 依赖复验（版本命中后按已装目录校验，缺失判定安装不完整）
+      const peerCheck = this.verifyRequiredPeer(
+        def,
+        this.pickReportedVersion(after.entries),
+      );
+      if (!peerCheck.ok) return peerCheck;
       // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
       this.emitChange({
@@ -600,7 +645,7 @@ class BinaryManagerClass {
       const providePython = opts?.inject?.providePython ?? provideManagedPython;
       // info 进程占用检测（默认 tasklist 实现，可注入 mock）
       const findPids = opts?.inject?.findRunningPids ?? findRunningPids;
-      const requested = this.computeRequested(def, opts?.targetVersion);
+      let requested = this.computeRequested(def, opts?.targetVersion);
       // info requested 严格 semver 校验（latest 除外）
       try {
         this.assertValidRequested(requested);
@@ -617,6 +662,23 @@ class BinaryManagerClass {
           ok: false,
           message: `${this.executableNameOf(def)} 正在运行（PID: ${runningPids.join(', ')}），请先关闭运行中的 CLI 终端后重试升级`,
         };
+      }
+      // info 升级必须定向：无显式 target 时先解析 registry latest（prerelease 工具走预发布查询线），解析失败拒绝升级（不盲升 @latest）；
+      // info 置于占用拦截之后，避免运行中工具白做网络查询
+      if (requested === 'latest') {
+        const latest = await this.getLatestVersion(
+          name,
+          opts?.inject?.runMise
+            ? { inject: { runMise: opts.inject.runMise } }
+            : undefined,
+        );
+        if (!latest) {
+          return {
+            ok: false,
+            message: '无法获取最新版本（registry 查询失败），请稍后重试',
+          };
+        }
+        requested = latest;
       }
       // info 执行升级：mise use -g <runtime> <tool>@<requested> + prune 清理旧版本 + reshim
       try {
@@ -708,6 +770,12 @@ class BinaryManagerClass {
           message: `升级验证失败：${name} 未按 ${requested} 就绪`,
         };
       }
+      // info 必需 peer 依赖复验（版本命中后按已装目录校验，缺失判定安装不完整）
+      const peerCheck = this.verifyRequiredPeer(
+        def,
+        this.pickReportedVersion(after.entries),
+      );
+      if (!peerCheck.ok) return peerCheck;
       // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
       this.emitChange({

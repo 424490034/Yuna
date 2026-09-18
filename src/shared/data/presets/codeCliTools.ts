@@ -146,8 +146,10 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     launchKind: 'web',
     // info DSH 当前走预发布版本安装
     misePrerelease: true,
-    // info DSH npm 包需 shell-out 方式包装为可执行文件
+    // info DSH npm 包需 shell-out 方式包装为可执行文件（mise 解析 DSH 递归 peer 图超定点上限）
     miseNpmShellOut: true,
+    // info dsh-scope 仅是传递性 peer，npm 平铺安装可能报成功但实际漏装；安装/升级复验按运行时解析链校验兜底
+    requiredPeer: { host: '@deepseek-ai/dsh-agent-loop', peer: '@deepseek-ai/dsh-scope' },
   }),
 ];
 

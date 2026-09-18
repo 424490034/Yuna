@@ -3,3 +3,4 @@ packages:
 
 patchedDependencies:
   openclaw@2026.7.1-2: patches/openclaw@2026.7.1-2.patch
+  '@deepseek-ai/dsh-sdk-client@0.1.2-rc.1': patches/@deepseek-ai__dsh-sdk-client@0.1.2-rc.1.patch

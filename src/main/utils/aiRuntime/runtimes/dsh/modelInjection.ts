@@ -50,7 +50,7 @@ export class DshMissingContextWindowError extends Error {
   }
 }
 
-// info 模型显式声明无文本输入时抛出（DSH rc.7 强制要求）
+// info 模型显式声明无文本输入时抛出（DSH 运行时强制要求）
 export class DshUnsupportedModelInputError extends Error {
   readonly modelId: string;
 
@@ -132,7 +132,7 @@ export function buildDshProviderInjection(
   const safeContextWindow = Math.min(contextWindow as number, MAX_CONTEXT_WINDOW);
 
   return {
-    // info rc.7 通过 pi-ai 内建 google 目录路由访问 Google Generate Content
+    // info 通过 pi-ai 内建 google 目录路由访问 Google Generate Content
     providerName: api === 'google-generative-ai' ? 'google' : config.providerKey,
     api,
     baseUrl: formatDshBaseUrl(config.baseUrl, api),

@@ -27,23 +27,14 @@ export function getBundledBinariesDir(): string {
   if (process.resourcesPath) {
     const platformed = resolve(join(process.resourcesPath, 'binaries', platformDir));
     // win32 extraResources 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），缺失时回退根目录
-    return existsSync(platformed)
-      ? platformed
-      : resolve(join(process.resourcesPath, 'binaries'));
+    if (existsSync(platformed)) return platformed;
+    if (existsSync(resolve(join(process.resourcesPath, 'binaries')))) {
+      return resolve(join(process.resourcesPath, 'binaries'));
+    }
   }
-  // 开发环境
-  return resolve(
-    join(
-      __dirname,
-      '..',
-      '..',
-      '..',
-      '..',
-      'resources',
-      'binaries',
-      platformDir,
-    ),
-  );
+  // 开发环境：electron dev 的 resourcesPath 指向 electron 发行目录（无 bundled binaries），
+  // 探测缺失时回退仓库 resources/binaries/<platform>/（dev 下 cwd 恒为 appRoot，规避 bundle 目录层级差异）
+  return resolve(process.cwd(), 'resources', 'binaries', platformDir);
 }
 
 /**
@@ -59,13 +50,14 @@ export function getBundledBinDir(): string {
   if (process.resourcesPath) {
     const platformed = resolve(join(process.resourcesPath, 'bin', platformDir));
     // win32 extraResources 的 from 带尾斜杠会平铺内容（无 <platform> 子目录），缺失时回退根目录
-    return existsSync(platformed)
-      ? platformed
-      : resolve(join(process.resourcesPath, 'bin'));
+    if (existsSync(platformed)) return platformed;
+    if (existsSync(resolve(join(process.resourcesPath, 'bin')))) {
+      return resolve(join(process.resourcesPath, 'bin'));
+    }
   }
-  return resolve(
-    join(__dirname, '..', '..', '..', '..', 'resources', 'bin', platformDir),
-  );
+  // 开发环境：electron dev 的 resourcesPath 指向 electron 发行目录（无 bundled binaries），
+  // 探测缺失时回退仓库 resources/bin/<platform>/（dev 下 cwd 恒为 appRoot，规避 bundle 目录层级差异）
+  return resolve(process.cwd(), 'resources', 'bin', platformDir);
 }
 
 /**

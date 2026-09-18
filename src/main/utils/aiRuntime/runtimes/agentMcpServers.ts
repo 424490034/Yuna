@@ -43,21 +43,18 @@ const BUILTIN_NAME_TO_ID: Record<string, string> = {
 };
 
 // info 构建会话级 MCP server 集合
-// info builtin：从 BuiltinMcpRegistry 取已连接实例的 McpServer（server 端对象，可被 InMemoryTransport 二次桥接）
+// info builtin：经 BuiltinMcpRegistry.createSessionInstance 按会话重建全新实例（全局单例的 server 端已连接全局
+// info transport、client 端 transport 已被全局客户端一次性消费，均无法被工具桥二次连接）
 // info 外部 server：createExternalMcpBridgeServer 建进程内代理，工具调用经 McpClientRuntime 转发
 // info BuiltinMcpRegistry / externalMcpBridge 延迟导入：其依赖链（undici 等）在部分 jest 测试环境不可用，仅在真实连接时加载
-export function buildAgentMcpServers(
+// info 动态 import 而非同步 require：主进程产物为 chunk 打包，同步 require 的相对路径在产物中失效且目标模块不会被 rollup 打包
+export async function buildAgentMcpServers(
   params: BuildAgentMcpServersParams,
-): Record<string, AgentMcpServer> {
+): Promise<Record<string, AgentMcpServer>> {
   // info 延迟加载内置注册表（副作用：拉起 builtin 依赖链）
-  // info require 而非 import：依赖链（undici 等）在部分 jest 测试环境不可用，需按需加载
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { BuiltinMcpRegistry } = require('../mcp/builtins/registry') as
-    typeof import('../mcp/builtins/registry');
+  const { BuiltinMcpRegistry } = await import('../mcp/builtins/registry');
   // info 延迟加载外部桥接模块（依赖 McpClientRuntime）
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { createExternalMcpBridgeServer } = require('./externalMcpBridge') as
-    typeof import('./externalMcpBridge');
+  const { createExternalMcpBridgeServer } = await import('./externalMcpBridge');
 
   const servers: Record<string, AgentMcpServer> = {};
 
@@ -77,7 +74,8 @@ export function buildAgentMcpServers(
       continue;
     }
     try {
-      const server = BuiltinMcpRegistry.getServer(builtinId);
+      // info 按会话重建全新实例：全局单例不可被工具桥二次连接（见方法头注释）
+      const server = await BuiltinMcpRegistry.createSessionInstance(builtinId);
       if (server) {
         servers[name] = { name, instance: server };
         usedNames.add(name.toLowerCase());

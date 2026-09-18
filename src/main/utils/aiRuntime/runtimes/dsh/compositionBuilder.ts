@@ -2,13 +2,18 @@
 // info composition 以类型化条目列表组装、用 yaml 库序列化 — 缩进与引号由序列化器负责
 // info 全部内联为具体值；仅有的环境变量间接引用为 apiKeyEnv: YUAN_DSH_API_KEY
 // info （密钥不入文件）与 bridge socket（插件自行从 YUAN_DSH_BRIDGE_SOCK 读取）
-// info 所有插件 name 在生成时解析为绝对 file URL：打包后应用从外部配置目录运行 composition，
-// info 裸包名无法解析
+// info 所有插件 name 在生成时解析为预打包运行时产物的绝对 file URL：
+// info 打包后应用从外部配置目录运行 composition，裸包名无法解析
+// info 0.1.2 起 agent-spine-demo 已停发 — spine 拆分为显式插件条目组合
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { type BridgePermissionMode, resolveDshRuntimeEntry } from '@yuan-platform/dsh-bridge';
+import {
+  type BridgePermissionMode,
+  type DshRuntimeEntrySpecifier,
+  resolveBundledDshRuntimeEntry,
+} from '@yuan-platform/dsh-bridge';
 import { stringify } from 'yaml';
 
 import type { DshApi } from '../../../../../shared/ai/dshModelCompatibility';
@@ -39,9 +44,9 @@ function toAsarUnpackedPath(filePath: string): string {
   }
 }
 
-// info 解析 composition 插件标识符到打包后的磁盘入口路径
-export function resolveDshPluginPath(specifier: string): string {
-  return toAsarUnpackedPath(resolveDshRuntimeEntry(specifier));
+// info 解析 composition 插件标识符到预打包运行时产物的磁盘入口路径
+export function resolveDshPluginPath(specifier: DshRuntimeEntrySpecifier): string {
+  return toAsarUnpackedPath(resolveBundledDshRuntimeEntry(specifier));
 }
 
 // info 将插件入口路径转换为 Node ESM 加载器要求的 URL 形式
@@ -49,9 +54,9 @@ export function toDshPluginUrl(pluginPath: string, windows = isWindowsPlatform()
   return pathToFileURL(pluginPath, { windows }).href;
 }
 
-// info 解析通过 ELECTRON_RUN_AS_NODE 拉起的 dsh-jsonrpc-agent 运行时 bin
+// info 解析由运行时执行器（Bun 或 Electron-as-Node）拉起的 dsh 运行时 bin（自建 boot entry）
 export function resolveDshRuntimeBinPath(): string {
-  return resolveDshPluginPath('@deepseek-ai/dsh-sdk-jsonrpc-demo/bin');
+  return resolveDshPluginPath('@yuan-platform/dsh-bridge/bin');
 }
 
 // info composition 输入参数
@@ -109,7 +114,7 @@ const DSH_PLAN_MODE_SECTION = [
 function buildProviderRoute(input: DshCompositionInput): Record<string, unknown> {
   return {
     apiKeyEnv: 'YUAN_DSH_API_KEY',
-    // info Google 为目录 Provider 复用：显式声明其协议会被 rc.7 拒绝
+    // info Google 为目录 Provider 复用：显式声明其协议会被 dsh 拒绝
     ...(input.api === 'google-generative-ai' ? {} : { api: input.api }),
     baseURL: input.baseUrl,
     ...(input.headers && Object.keys(input.headers).length ? { headers: input.headers } : {}),
@@ -126,38 +131,22 @@ function buildProviderRoute(input: DshCompositionInput): Record<string, unknown>
   };
 }
 
-// info 构建 agent-spine 配置块
-function buildSpineConfig(input: DshCompositionInput, isWindows: boolean): Record<string, unknown> {
+// info 构建 system-prompt 配置块（人格基底与身份句开关）
+function buildSystemPromptConfig(input: DshCompositionInput): Record<string, unknown> {
   return {
     // info dsh 在渲染时严格插值 {{var}}（未知引用会抛错）；yuan 文本不使用 dsh 变量，
     // info 破坏所有开括号避免回合崩溃
     ...(input.persona ? { persona: input.persona.replaceAll('{{', '{ {') } : {}),
     // info 工作区 system.md 替换人格基底时仅丢弃 dsh 身份句 — 工具指引段保留
     ...(input.customBase ? { includeHarnessIdentity: false } : {}),
-    // info AGENTS.md/CLAUDE.md 为受信工作区文本
-    workspaceContext: { maxBytes: 32768 },
-    // info 技能目录：yuan 拥有根列表（fail-closed 发现），成员变化经签名触发重建
-    skills: input.skillDirs.length
-      ? {
-          enabled: true,
-          filesystem: {
-            includeDefaultRoots: false,
-            customSkillDirs: [...input.skillDirs],
-            watch: false,
-          },
-        }
-      : { enabled: false },
-    // info Windows 无 bash 工具，其余平台禁用后台运行
-    toolBash: isWindows ? false : { enableRunInBackground: false },
-    toolJobs: false,
   };
 }
 
 // info 构建 dsh composition YAML 字符串
 export function buildDshCompositionYaml(input: DshCompositionInput): string {
   const isWindows = input.platform === undefined ? isWindowsPlatform() : input.platform === 'win32';
-  // info 条目工厂：解析插件路径并转 URL
-  const entry = (id: string, specifier: string, config?: Record<string, unknown>): DshCompositionEntry => ({
+  // info 条目工厂：解析预打包产物路径并转 URL
+  const entry = (id: string, specifier: DshRuntimeEntrySpecifier, config?: Record<string, unknown>): DshCompositionEntry => ({
     id,
     name: toDshPluginUrl(resolveDshPluginPath(specifier), isWindows),
     ...(config ? { config } : {}),
@@ -165,7 +154,7 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
 
   const entries: DshCompositionEntry[] = [
     entry('sdk-jsonrpc-server', '@deepseek-ai/dsh-sdk-jsonrpc-server', { maxTokensAsSuccess: false }),
-    entry('llm', '@deepseek-ai/dsh-llm-pi-ai', { providers: { [input.providerName]: buildProviderRoute(input) } }),
+    entry('llm-pi-ai', '@deepseek-ai/dsh-llm-pi-ai', { providers: { [input.providerName]: buildProviderRoute(input) } }),
     // info 无配置 = 普通模式：空/限流/服务端/超时/传输错误重试 2 次，500ms→10s 退避
     entry('llm-retry', '@deepseek-ai/dsh-llm-retry'),
     entry('sandbox', '@deepseek-ai/dsh-sandbox-local'),
@@ -179,13 +168,46 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     }),
     // info policy 恒为 ask — bypass 由 bridge 插件的 allow-all 表达，绝不使用 never
     entry('approval', '@deepseek-ai/dsh-user-approval', { policy: 'ask' }),
-    entry('agent-spine', '@deepseek-ai/dsh-agent-spine-demo', buildSpineConfig(input, isWindows)),
-    ...(isWindows
+    // info 以下为 0.1.2 拆分后的 agent spine 显式条目（替代已停发的 agent-spine-demo）
+    entry('timer', '@deepseek-ai/cordis-plugin-timer'),
+    entry('llm', '@deepseek-ai/dsh-llm'),
+    entry('session', '@deepseek-ai/dsh-session'),
+    entry('session-title', '@deepseek-ai/dsh-session-title', {
+      fallbackMaxWords: 5,
+      fallbackMaxBytes: 40,
+      maxTitleBytes: 80,
+    }),
+    entry('system-prompt', '@deepseek-ai/dsh-system-prompt', buildSystemPromptConfig(input)),
+    entry('tools', '@deepseek-ai/dsh-tools'),
+    entry('agent', '@deepseek-ai/dsh-agent'),
+    entry('invariants', '@deepseek-ai/dsh-invariants'),
+    entry('session-invariant', '@deepseek-ai/dsh-session/invariant'),
+    entry('agent-invariant', '@deepseek-ai/dsh-agent/invariant'),
+    entry('scope-invariant', '@deepseek-ai/dsh-scope/invariant'),
+    entry('agent-loop-invariant', '@deepseek-ai/dsh-agent-loop/invariant'),
+    entry('agent-loop', '@deepseek-ai/dsh-agent-loop', { agents: [] }),
+    // info AGENTS.md/CLAUDE.md 为受信工作区文本
+    entry('workspace-context', '@deepseek-ai/dsh-agent-instructions', { dshHome: input.dshRoot, maxBytes: 32768 }),
+    // info 技能目录：yuan 拥有根列表（fail-closed 发现），成员变化经签名触发重建
+    ...(input.skillDirs.length
       ? [
-          entry('shell-env', '@deepseek-ai/dsh-shell-env', { dshHome: input.dshRoot }),
-          entry('tool-pwsh', '@deepseek-ai/dsh-tool-pwsh', { enableRunInBackground: false }),
+          entry('skill', '@deepseek-ai/dsh-skill'),
+          entry('skill-filesystem', '@deepseek-ai/dsh-skill-filesystem', {
+            dshHome: input.dshRoot,
+            includeDefaultRoots: false,
+            customSkillDirs: [...input.skillDirs],
+            watch: false,
+          }),
+          entry('tool-skill', '@deepseek-ai/dsh-tool-skill'),
         ]
       : []),
+    entry('shell-env', '@deepseek-ai/dsh-shell-env', { dshHome: input.dshRoot }),
+    // info 每平台恰好一个 shell 工具；无后台运行
+    entry(
+      isWindows ? 'tool-pwsh' : 'tool-bash',
+      isWindows ? '@deepseek-ai/dsh-tool-pwsh' : '@deepseek-ai/dsh-tool-bash',
+      { enableRunInBackground: false },
+    ),
     entry('fs', '@deepseek-ai/dsh-fs-local', { cwd: input.workspacePath }),
     entry('attachments', '@deepseek-ai/dsh-attachment-local', { dshHome: input.dshRoot }),
     entry('tool-fs', '@deepseek-ai/dsh-tool-fs'),
@@ -194,6 +216,8 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     // info token-meter 拒绝任何配置键；contextBreakdown 单位由 session-projection 携带
     entry('token-meter', '@deepseek-ai/dsh-token-meter'),
     entry('session-projection', '@deepseek-ai/dsh-session-projection'),
+    // info 可继续子代理的 list_agents 与 send_message 解析 sessionQuery（0.1.2 前走 sessionProjections）
+    entry('session-query', '@deepseek-ai/dsh-session-query'),
     // info 均无配置：pruner 默认值与 dsh 基础包一致（8192/4096/1024 字符）；
     // info compaction 在 contextWindow 的 80% 自动触发并经路由模型摘要
     entry('tool-result-pruner', '@deepseek-ai/dsh-compaction-tool-result-pruner'),
@@ -212,6 +236,7 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
     entry('subagent-spawn', '@deepseek-ai/dsh-subagent-spawn-in-process', { providerName: 'spawn' }),
     entry('subagent-fork', '@deepseek-ai/dsh-subagent-fork-in-process', { providerName: 'fork' }),
     // info send_message + interrupt_agent，以及 list_agents 背后的持久子代理目录
+    // info（0.1.2 起 tool-subagent-report 已并入 tool-subagent-control）
     entry('tool-subagent-control', '@deepseek-ai/dsh-tool-subagent-control'),
     entry('tool-subagent-list-agents', '@deepseek-ai/dsh-tool-subagent-control/list-agents'),
     // info 工厂拆分：spawn 子代理可延续后台优先；fork 子代理保持一次性前台
@@ -228,8 +253,7 @@ export function buildDshCompositionYaml(input: DshCompositionInput): string {
       enableRunInBackground: false,
       toolFilter: { deny: ['exit_plan_mode'] },
     }),
-    entry('tool-subagent-report', '@deepseek-ai/dsh-tool-subagent-report'),
-    // info plan 审阅经 bridge 的 userQuestions provider 到达宿主；
+    // info plan 审阅经 bridge 的 user-questions 请求到达宿主；
     // info plan 强制本身位于 bridge 策略（dsh plan-mode 仅为指引）
     entry('user-questions', '@deepseek-ai/dsh-user-questions'),
     entry('plan-mode', '@deepseek-ai/dsh-plan-mode', { section: DSH_PLAN_MODE_SECTION }),

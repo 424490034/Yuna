@@ -18,6 +18,7 @@ const { execFileSync } = require('child_process');
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.11.16';
+const BUN_VERSION = '1.4.2';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -31,6 +32,13 @@ function miseUrl(file) {
 }
 function mingitUrl(asset) {
   return `https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/${asset}`;
+}
+function bunUrl(asset) {
+  // GitHub 直连慢时可设 YUAN_BUN_MIRROR=1 走 npmmirror 镜像（文件内容与官方一致，SHA 校验不变）
+  if (process.env.YUAN_BUN_MIRROR === '1') {
+    return `https://registry.npmmirror.com/-/binary/bun/bun-v${BUN_VERSION}/${asset}.zip`;
+  }
+  return `https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${asset}.zip`;
 }
 
 // ── 工具定义 ─────────────────────────────────────────────────────────────────
@@ -82,6 +90,58 @@ const TOOLS = [
         binaries: ['rg.exe'],
         strip: `ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc`,
         sha256: 'd0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1',
+      },
+    },
+  },
+  {
+    // bun — DSH 子进程执行器（dsh 0.1.2+ 预期 Bun 运行时），下载到 resources/binaries/<platform>/
+    // info 1.4.x 为 Rust 重写版：修复 1.3.14（Zig 末代）被宿主 spawn 时的 Windows segfault（exit 3）
+    name: 'bun',
+    version: BUN_VERSION,
+    versionFile: '.bun-version',
+    enabled: true,
+    packages: {
+      'darwin-arm64': {
+        url: bunUrl('bun-darwin-aarch64'),
+        archive: 'zip',
+        binaries: ['bun'],
+        strip: 'bun-darwin-aarch64',
+        sha256: '90987a3a16d7db556d886ac3d551e7b6d3edf0a1cf43acaed622e8676be1d12f',
+      },
+      'darwin-x64': {
+        url: bunUrl('bun-darwin-x64'),
+        archive: 'zip',
+        binaries: ['bun'],
+        strip: 'bun-darwin-x64',
+        sha256: '80520d7e17526308c9185d261679ac6d27798d3803a0e9f7ff9121ab8affb012',
+      },
+      'linux-arm64': {
+        url: bunUrl('bun-linux-aarch64'),
+        archive: 'zip',
+        binaries: ['bun'],
+        strip: 'bun-linux-aarch64',
+        sha256: '54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7',
+      },
+      'linux-x64': {
+        url: bunUrl('bun-linux-x64'),
+        archive: 'zip',
+        binaries: ['bun'],
+        strip: 'bun-linux-x64',
+        sha256: '36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913',
+      },
+      'win32-x64': {
+        url: bunUrl('bun-windows-x64'),
+        archive: 'zip',
+        binaries: ['bun.exe'],
+        strip: 'bun-windows-x64',
+        sha256: 'ce4c17497b2f29712a99d3d53f028de28cd42e3bacb8589599e7f000e49b6405',
+      },
+      'win32-arm64': {
+        url: bunUrl('bun-windows-aarch64'),
+        archive: 'zip',
+        binaries: ['bun.exe'],
+        strip: 'bun-windows-aarch64',
+        sha256: 'a7a16b876a305fd1029c66dbd27007b4f6112ae896532f675878731a21e50cfd',
       },
     },
   },

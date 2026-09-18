@@ -202,7 +202,7 @@ export function apply(ctx: Context): void {
     const controller = new AbortController()
     pendingCommands.set(params.sessionId, controller)
     try {
-      const execution = await commands.execute(agent, params.line, controller.signal)
+      const execution = await commands.execute(agent, params.line, [], controller.signal)
       if (execution === undefined) return { handled: false }
       return {
         handled: true,
@@ -303,34 +303,28 @@ export function apply(ctx: Context): void {
     }
   }
 
-  // 将 `ctx.userQuestions` 询问（plan 审阅）中继到宿主 UI；中止即调用
+  // 将 `ctx.userQuestions` 的询问（plan 审阅）中继到宿主 UI；中止即调用
   // 方的拆除/取消，必须以该缝自身的错误码浮出
-  ctx.effect(
-    () =>
-      ctx.userQuestions.registerProvider({
-        async ask(request) {
-          try {
-            return await link.request(
-              'question/ask',
-              {
-                sessionId: request.agent?.id ?? '',
-                callId: correlatePlanReviewCallId(request),
-                questions: request.questions
-              },
-              request.signal
-            )
-          } catch (error) {
-            if (request.signal?.aborted) {
-              throw new UserQuestionError('the ask was aborted before the user answered', 'ASK_ABORTED', {
-                cause: error instanceof Error ? error : undefined
-              })
-            }
-            throw error
-          }
-        }
-      }),
-    'dsh-bridge.userQuestions'
-  )
+  ctx.on('user-questions/request', async (request) => {
+    try {
+      return await link.request(
+        'question/ask',
+        {
+          sessionId: request.agent?.id ?? '',
+          ...correlatePlanReviewCall(request),
+          questions: request.questions
+        },
+        request.signal
+      )
+    } catch (error) {
+      if (request.signal?.aborted) {
+        throw new UserQuestionError('the ask was aborted before the user answered', 'ASK_ABORTED', {
+          cause: error instanceof Error ? error : undefined
+        })
+      }
+      throw error
+    }
+  })
 
   // 每纪元驻留边（冷恢复开启新纪元）。父 id 在 start 时子 agent 存活期间读取并缓存供 end 使用
   const subagentRunParents = new Map<string, string>()
@@ -404,15 +398,16 @@ export function apply(ctx: Context): void {
     return `Blocked to avoid cross-agent dependency pollution: ${reason}. Install into the current project instead (e.g. \`bun install <pkg>\`, or \`uv run --with <pkg> python\`); for one-off tools use \`bun x <tool>\` / \`uvx <tool>\`.`
   })
 
-  // 审批请求回环到宿主
+  // 审批请求回环到宿主；拒绝原因在当前轮次内以用户消息回注模型
   ctx.on('approval/request', async (req) => {
     if (req.signal?.aborted) return 'cancelled'
     if (!link.connected) return 'rejected'
     try {
-      const { outcome } = await link.request(
+      const { outcome, rejectionReason } = await link.request(
         'approval/ask',
         {
           sessionId: req.agent.id,
+          sessionEventSeq: req.agent.session.snapshotEvents().at(-1)!.seq,
           toolName: req.toolName,
           callId: req.callId,
           args: correlateCallArguments(req),
@@ -420,6 +415,19 @@ export function apply(ctx: Context): void {
         },
         req.signal
       )
+      if (req.signal?.aborted) return 'cancelled'
+      if (outcome === 'rejected' && rejectionReason) {
+        try {
+          req.agent.inject(
+            createUserMessage({
+              content: [{ type: 'text', text: `Tool approval feedback for "${req.toolName}":\n${rejectionReason}` }],
+              source: { kind: 'user' }
+            })
+          )
+        } catch (error) {
+          console.error('[dsh-bridge] failed to deliver tool rejection feedback:', error)
+        }
+      }
       return outcome
     } catch {
       // 故障关闭：宿主断连（或错误响应）拒绝该调用
@@ -437,7 +445,7 @@ function isMissingSessionError(error: unknown): boolean {
 /** 附上被询问调用的参数：最新且 callId 匹配的 `tool/call`。 */
 function correlateCallArguments(req: ApprovalRequest): unknown {
   if (req.callId === undefined) return undefined
-  const events = req.agent.session.events
+  const events = req.agent.session.snapshotEvents()
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (event.type !== 'tool/call' || event.data.callId !== req.callId) continue
@@ -450,21 +458,23 @@ function correlateCallArguments(req: ApprovalRequest): unknown {
   return undefined
 }
 
-/** 将 plan 审阅问题与最新的匹配持久工具调用关联。 */
-function correlatePlanReviewCallId(request: AskUserQuestionRequest): string {
+/** 将 plan 审阅问题与最新的匹配持久工具调用关联（callId + 最末事件序号）。 */
+function correlatePlanReviewCall(
+  request: AskUserQuestionRequest
+): Pick<BridgePluginRequestMap['question/ask']['params'], 'callId' | 'sessionEventSeq'> {
   const review = request.questions.length === 1 ? request.questions[0] : undefined
   const plan = review?.intent?.kind === 'plan-review' ? review.detail : undefined
   if (!request.agent || typeof plan !== 'string') {
     throw new UserQuestionError('only an agent plan review can cross the bridge', 'UNSUPPORTED_QUESTION')
   }
 
-  const events = request.agent.session.events
+  const events = request.agent.session.snapshotEvents()
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (event.type !== 'tool/call' || event.data.name !== 'exit_plan_mode') continue
     try {
       const args = JSON.parse(event.data.arguments) as { plan?: unknown } | null
-      if (args?.plan === plan) return String(event.data.callId)
+      if (args?.plan === plan) return { callId: event.data.callId, sessionEventSeq: event.seq }
     } catch {
       continue
     }

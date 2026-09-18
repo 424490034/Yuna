@@ -84,9 +84,23 @@ describe('binaryResolver', () => {
         value: resolve('C:/fake/resources'),
         configurable: true,
       });
-      // 模拟 <platform> 子目录不存在（win32 打包平铺到 binaries/ 根目录）
-      (existsSync as jest.Mock).mockReturnValue(false);
+      // 模拟 <platform> 子目录不存在但平铺根目录存在（win32 打包形态）
+      (existsSync as jest.Mock).mockImplementation(
+        (p: string) => resolve('C:/fake/resources/binaries') === resolve(String(p)),
+      );
       expect(getBundledBinariesDir()).toBe(resolve('C:/fake/resources/binaries'));
+    });
+    it('should fall back to repo resources dir when packaged binaries missing (electron dev)', () => {
+      Object.defineProperty(process, 'resourcesPath', {
+        value: resolve('C:/fake/electron/dist/resources'),
+        configurable: true,
+      });
+      // 模拟 electron dev：resourcesPath 下无任何 binaries 目录 → 回退仓库路径
+      (existsSync as jest.Mock).mockReturnValue(false);
+      const dir = getBundledBinariesDir();
+      expect(dir).toContain('resources');
+      expect(dir).toContain('binaries');
+      expect(dir).toContain(process.platform + '-' + process.arch);
     });
   });
 

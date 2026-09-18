@@ -7,7 +7,7 @@
 
 // info dsh-compaction-basic / dsh-llm-retry 的类型导入加载其 SessionEventMap 合并
 import type {} from '@deepseek-ai/dsh-compaction-basic';
-import type { CallId, TokenUsage } from '@deepseek-ai/dsh-llm';
+import type { ToolCallId, TokenUsage } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-llm-retry';
 import type { SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session';
 import type { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval';
@@ -70,9 +70,9 @@ export class DshTraceRecorder {
   // info `${turn}:${step}` → provider span
   private readonly stepSpans = new Map<string, Span>();
   // info 等待结果的工具调用
-  private readonly pendingTools = new Map<CallId, PendingToolCall>();
+  private readonly pendingTools = new Map<ToolCallId, PendingToolCall>();
   // info approvalId → callId；approval/decided 只携带审批身份
-  private readonly approvalCalls = new Map<ApprovalRequestId, CallId>();
+  private readonly approvalCalls = new Map<ApprovalRequestId, ToolCallId>();
   // info 打开中的压缩 span
   private readonly compactionSpans = new Map<string, Span>();
 
@@ -226,7 +226,7 @@ export class DshTraceRecorder {
 
   // info 发射工具 span（以 pending.startTime 为开始时刻）
   private emitToolSpan(
-    toolCallId: CallId,
+    toolCallId: ToolCallId,
     pending: PendingToolCall,
     status: { code: SpanStatusCode; message?: string },
   ): void {

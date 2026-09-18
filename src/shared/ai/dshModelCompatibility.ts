@@ -2,7 +2,7 @@
 // info 纯函数模块：将 yuan 的 apiProtocol 协议映射为 dsh 可驱动的 api 协议
 // info 渲染层模型过滤与主进程校验共享同一份映射，避免两侧漂移
 
-// info dsh 可驱动的传输协议族（dsh-llm-pi-ai 0.1.0-rc.7）
+// info dsh 可驱动的传输协议族（dsh-llm-pi-ai 0.1.2-rc.1）
 export type DshApi =
   | 'anthropic-messages'
   | 'google-generative-ai'
@@ -37,7 +37,7 @@ export function hasKnownDshContextWindow(contextWindow: unknown): boolean {
   );
 }
 
-// info DSH rc.7 始终要求文本输入能力
+// info DSH 运行时始终要求文本输入能力
 // info yuan 体系中文本输入是隐含默认能力，故恒返回 true；保留签名供后续接入模态目录
 export function hasDshTextInput(_supportsVision: boolean | undefined): boolean {
   return true;

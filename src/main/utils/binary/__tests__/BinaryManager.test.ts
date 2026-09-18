@@ -12,6 +12,24 @@ jest.mock('../processLock', () => ({
 // info 测试隔离：node runtime 存在性探测走真实文件系统（开发机可能已装 mise node 致 shell-out 前置分支短路），恒定视为缺失
 jest.mock('node:fs', () => ({ existsSync: () => false }));
 
+// info 测试隔离：createRequire 替换为可编程 resolve（requiredPeer 校验链路）；
+// info 默认抛错 = host 缺失 fail-open，用例内经 __setPeerResolve 定向配置
+jest.mock('node:module', () => {
+  const state = {
+    impl: (request: string): string => {
+      throw new Error(`Cannot find module '${request}'`);
+    },
+  };
+  return {
+    __setPeerResolve: (fn: (request: string) => string) => {
+      state.impl = fn;
+    },
+    createRequire: () => ({
+      resolve: (request: string) => state.impl(request),
+    }),
+  };
+});
+
 // info 测试隔离：better-sqlite3 原生模块按 Electron ABI 编译，系统 Node 下 jest 无法加载（NODE_MODULE_VERSION 失配）。
 // info 直接以内存实现替换 BinaryPreferenceStore（BinaryManager 仅消费 customTools 读写），绕开 SQLite 依赖链。
 jest.mock('../../nodeServer/store/ai/binaryPreference', () => {
@@ -222,23 +240,45 @@ describe('BinaryManager', () => {
     expect(calls.some((args) => args.includes('prune'))).toBe(true);
   });
 
-  it('upgradeTool 无 target（升级到 latest）也执行 prune（清理升级残留）', async () => {
+  it('upgradeTool 无 target → 先解析 registry latest 再定向升级并 prune（不盲升 @latest）', async () => {
     const calls: string[][] = [];
     const inject = {
+      // info 首次快照为旧版本（触发升级）；复验为新版本（命中解析出的 latest）
       getInstalled: async () =>
-        calls.length === 0
-          ? { entries: [{ version: '1.0.0', active: true }], runnable: true }
-          : { entries: [{ version: '2.0.0', active: true }], runnable: true },
+        calls.some((args) => args[0] === 'use')
+          ? { entries: [{ version: '2.0.0', active: true }], runnable: true }
+          : { entries: [{ version: '1.0.0', active: true }], runnable: true },
       runMise: async (args: string[]) => {
         calls.push(args);
-        return '';
+        // info latest 查询返回 2.0.0，其余命令（use/reshim/prune）返回空
+        return args[0] === 'latest' ? '2.0.0' : '';
       },
       patchNativeBinary: async () => undefined,
     };
     const result = await BinaryManager.upgradeTool('claude-code', { inject });
     expect(result.ok).toBe(true);
-    // info 无显式 target 的升级同样清理旧版本（避免多版本残留）
+    // info 升级 spec 为解析后的具体版本（非 @latest）
+    const useCall = calls.find((args) => args[0] === 'use');
+    expect(useCall?.includes('npm:@anthropic-ai/claude-code@2.0.0')).toBe(true);
+    // info 升级序列含 prune（清理旧版本）
     expect(calls.some((args) => args.includes('prune'))).toBe(true);
+  });
+
+  it('upgradeTool 无 target 且 latest 查询失败 → 拒绝升级且不执行 mise use（不盲升）', async () => {
+    const calls: string[][] = [];
+    const inject = {
+      getInstalled: async () => ({ entries: [{ version: '1.0.0', active: true }], runnable: true }),
+      runMise: async (args: string[]) => {
+        calls.push(args);
+        // info latest 查询返回空（registry 瞬时故障）→ 解析失败
+        return '';
+      },
+      patchNativeBinary: async () => undefined,
+    };
+    const result = await BinaryManager.upgradeTool('openai-codex', { inject });
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/最新版本/);
+    expect(calls.some((args) => args[0] === 'use')).toBe(false);
   });
 
   it('upgradeTool prune 失败不连坐升级（容错告警，复验仍通过）', async () => {
@@ -449,27 +489,38 @@ describe('BinaryManager', () => {
     expect(installCall?.opts.includePrerelease).toBe(true);
   });
 
-  it('upgradeTool DSH 传 prerelease 标志（--minimum-release-age + includePrerelease）', async () => {
+  it('upgradeTool DSH 无 target → 解析 prerelease latest 定向升级（--minimum-release-age + includePrerelease）', async () => {
     interface MiseCall {
       args: string[];
       opts: { includePrerelease?: boolean };
     }
     const calls: MiseCall[] = [];
+    let useCount = 0;
     const inject = {
-      // info 复验恒 applied（命中 requested）
-      getInstalled: async () => ({ entries: [{ version: '0.2.0', active: true }], runnable: true }),
+      // info 首次快照为旧 rc（触发升级）；复验为解析出的 latest（命中 requested）
+      getInstalled: async () =>
+        useCount === 0
+          ? { entries: [{ version: '0.1.0-rc.7', active: true }], runnable: true }
+          : { entries: [{ version: '0.1.1-rc.2', active: true }], runnable: true },
       runMise: async (args: string[], opts?: { includePrerelease?: boolean }) => {
         calls.push({ args, opts: opts ?? {} });
-        return '';
+        if (args[0] === 'use') useCount += 1;
+        // info latest 查询返回含预发布的最高版本，其余命令返回空
+        return args[0] === 'latest' ? '0.1.1-rc.2' : '';
       },
     };
     const result = await BinaryManager.upgradeTool('deepseek-harness', { inject });
     expect(result.ok).toBe(true);
-    // info 升级 use 调用含 prerelease 标志（--minimum-release-age）且 opts.includePrerelease 为 true
+    // info latest 解析走 prerelease 查询线（--minimum-release-age 0s + npm: 前缀 spec）
+    const latestCall = calls.find((c) => c.args[0] === 'latest');
+    expect(latestCall?.args).toEqual(['latest', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh']);
+    expect(latestCall?.opts.includePrerelease).toBe(true);
+    // info 升级 use 调用：spec 为解析后的版本（非 @latest）且 opts.includePrerelease 为 true
     const installCall = calls.find(
       (c) => c.args[0] === 'use' && c.args.includes('--minimum-release-age'),
     );
     expect(installCall).toBeDefined();
+    expect(installCall?.args.some((a) => a === 'npm:@deepseek-ai/dsh@0.1.1-rc.2')).toBe(true);
     expect(installCall?.opts.includePrerelease).toBe(true);
   });
 
@@ -490,6 +541,103 @@ describe('BinaryManager', () => {
     // info prerelease 查询线：latest 带 --minimum-release-age 0s，spec 为 npm: 前缀
     expect(calls[0].args).toEqual(['latest', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh']);
     expect(calls[0].opts.includePrerelease).toBe(true);
+  });
+
+  describe('必需 peer 依赖校验（requiredPeer）', () => {
+    // info 取 mock 模块的 resolve 配置钩子（各用例自配置；默认抛错 = host 缺失 fail-open）
+    const moduleMock = jest.requireMock('node:module') as {
+      __setPeerResolve: (fn: (request: string) => string) => void;
+    };
+    beforeEach(() => {
+      moduleMock.__setPeerResolve((request) => {
+        throw new Error(`Cannot find module '${request}'`);
+      });
+    });
+
+    it('installTool DSH peer 缺失 → 判定安装不完整失败（传递 peer 漏装场景）', async () => {
+      moduleMock.__setPeerResolve((request) => {
+        if (request === '@deepseek-ai/dsh-agent-loop') return '/fake/dsh-agent-loop/lib/index.js';
+        // info dsh-scope 仅是传递 peer：npm 平铺安装可能漏装
+        throw new Error(`Cannot find module '${request}'`);
+      });
+      let snapshotCount = 0;
+      const inject = {
+        // info 首次 absent 触发安装；复验 applied（版本命中）但 peer 缺失
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '0.1.1-rc.2', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+      };
+      const result = await BinaryManager.installTool('deepseek-harness', {
+        targetVersion: '0.1.1-rc.2',
+        inject,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('dsh-scope');
+    });
+
+    it('installTool DSH peer 完整 → 安装成功', async () => {
+      moduleMock.__setPeerResolve((request) => `/fake/${request}/lib/index.js`);
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '0.1.1-rc.2', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+      };
+      const result = await BinaryManager.installTool('deepseek-harness', {
+        targetVersion: '0.1.1-rc.2',
+        inject,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.version).toBe('0.1.1-rc.2');
+    });
+
+    it('host 不可解析（上游重构包结构）→ fail-open 不据此判失败', async () => {
+      // info beforeEach 默认：resolve 恒抛错（host 缺失）
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '0.1.1-rc.2', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+      };
+      const result = await BinaryManager.installTool('deepseek-harness', {
+        targetVersion: '0.1.1-rc.2',
+        inject,
+      });
+      expect(result.ok).toBe(true);
+    });
+
+    it('无 requiredPeer 的 preset（qwen-code）不触发 peer 校验', async () => {
+      const resolveCalls: string[] = [];
+      moduleMock.__setPeerResolve((request) => {
+        resolveCalls.push(request);
+        return `/fake/${request}/lib/index.js`;
+      });
+      let snapshotCount = 0;
+      const inject = {
+        getInstalled: async () => {
+          snapshotCount += 1;
+          return snapshotCount === 1
+            ? { entries: [], runnable: false }
+            : { entries: [{ version: '0.1.0', active: true }], runnable: true };
+        },
+        runMise: async () => '',
+      };
+      const result = await BinaryManager.installTool('qwen-code', { inject });
+      expect(result.ok).toBe(true);
+      expect(resolveCalls).toEqual([]);
+    });
   });
 
   it('installTool pipx 后端：自供 Python + 不注入 node runtime + 释放全局 python 选择（hermes）', async () => {
@@ -742,7 +890,7 @@ describe('BinaryManager', () => {
       const inject = {
         // info 复验恒 applied（命中 requested）
         getInstalled: async () => ({ entries: [{ version: '2.0.0', active: true }], runnable: true }),
-        runMise: async () => '',
+        runMise: async (args: string[]) => (args[0] === 'latest' ? '2.0.0' : ''),
         patchNativeBinary: async () => undefined,
       };
       const result = await BinaryManager.upgradeTool('claude-code', { inject });

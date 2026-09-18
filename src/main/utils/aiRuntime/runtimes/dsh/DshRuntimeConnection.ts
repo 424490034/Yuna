@@ -18,6 +18,7 @@ import type { HarnessClient, NotificationSubscription } from '@deepseek-ai/dsh-s
 import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session';
 import { app } from 'electron';
 
+import { mergeBinaryExecutionEnv } from '../../../binary/binaryEnv';
 import { aiLogger } from '../../../logger';
 import { ensureAgentDataDirectory, getAgentsDataRoot } from '../../agents/agentDataDirectory';
 import { buildAgentMcpServers } from '../agentMcpServers';
@@ -36,6 +37,7 @@ import { deriveDshConnectionFacts, computeDshConnectionSignature } from './dshCo
 import { loadDshSdk } from './dshSdk';
 import { DshStreamAdapter, type DshInvocationMetrics } from './dshStreamAdapter';
 import { DshTraceRecorder } from './dshTrace';
+import { resolveDshBunRuntime } from './bunRuntime';
 import type { DshProviderInjection } from './modelInjection';
 
 // info 日志实例
@@ -294,12 +296,11 @@ export class DshRuntimeConnection {
     await writeFile(this.compositionPath, yaml, { encoding: 'utf8', mode: 0o600 });
 
     try {
-      // info 工具桥：MCP server 投影为 dsh 原生工具（mcp__server__tool）
-      // info builtin 按名称挂载；外部 server（stdio/sse/http）经进程内代理桥接
+      // info 工具桥：MCP server 投影为 dsh 原生工具（mcp__server__tool）；builtin 按名称挂载，外部 server（stdio/sse/http）经进程内代理桥接
       const mcpConfigs = this.input.mcpConfigs ?? [];
       const mountedServers = new Set(mcpConfigs.map((config) => config.name));
       const toolBridge = await buildDshMcpToolBridge(
-        buildAgentMcpServers({
+        await buildAgentMcpServers({
           mountedServers,
           externalServers: mcpConfigs.filter((config) => !config.isBuiltin),
         }),
@@ -320,20 +321,35 @@ export class DshRuntimeConnection {
       await this.bridge.listen();
 
       const sdk = await loadDshSdk();
-      // info 完整替换 env — 子进程仅见路由密钥与 bridge socket
+      // info 执行器解析：捆绑 Bun 为唯一执行器（对齐 cherry 硬失败语义），缺失时 start 失败并提示补齐
+      const runtimeExecutable = await resolveDshBunRuntime();
+      const dshBin = resolveDshRuntimeBinPath();
+      // info SDK 的 env 语义为全量替换（options.env ?? process.env），env 必须自给自足
+      // info 0.1.2 起 composition 经 YUAN_DSH_CONFIG 环境变量传入（boot entry 自行读取）
       const client = new sdk.HarnessClient({
-        command: process.execPath,
-        args: [resolveDshRuntimeBinPath(), this.compositionPath],
-        cwd: this.workspacePath,
-        env: {
-          ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
-          ...(process.env.HOME !== undefined ? { HOME: process.env.HOME } : {}),
-          ELECTRON_RUN_AS_NODE: '1',
-          [DSH_API_KEY_ENV]: injection.apiKey,
-          [BRIDGE_SOCKET_ENV]: this.bridge.socketPath,
-          [BRIDGE_TOKEN_ENV]: this.bridge.authenticationToken,
-          DSH_HOME: dshRoot,
-        },
+        runtimeExecutable,
+        // info --no-env-file 阻止 Bun 读取工作区 bunfig/env 文件绕过权限门
+        runtimeArgs: ['--no-env-file'],
+        dshBin,
+        profile: 'yuan',
+        // info Bun 在运行时产物目录启动，避免 workspace preload
+        processCwd: path.dirname(dshBin),
+        env: (() => {
+          // info 最小 env（对齐 cherry）：子进程仅能看到托管二进制 PATH、路由密钥、
+          // info composition、bridge 与 DSH 隔离目录，凭据面收敛且不受宿主污染变量影响
+          // info （全量继承会带入 HTTP_PROXY 等宿主变量，曾致 agent-loop 在 LLM 请求前静默挂起）
+          const childEnv: NodeJS.ProcessEnv = {
+            PATH: mergeBinaryExecutionEnv(process.env.PATH ?? ''),
+            [DSH_API_KEY_ENV]: injection.apiKey,
+            [BRIDGE_SOCKET_ENV]: this.bridge.socketPath,
+            [BRIDGE_TOKEN_ENV]: this.bridge.authenticationToken,
+            DSH_HOME: dshRoot,
+            YUAN_DSH_CONFIG: this.compositionPath,
+          };
+          // info 家目录透传（macOS/Linux 必需；Windows 下通常无 HOME，bun/dsh 走 USERPROFILE）
+          if (process.env.HOME !== undefined) childEnv.HOME = process.env.HOME;
+          return childEnv;
+        })(),
       });
       this.client = client;
       client.start();
@@ -612,7 +628,7 @@ export class DshRuntimeConnection {
         if (notification.method !== 'session.event') continue;
         const params = notification.params as { sessionId?: unknown; event?: unknown };
         if (typeof params?.sessionId !== 'string') continue;
-        // info wire 边界处一次性断言（rc.7 pin 保证类型可靠）
+        // info wire 边界处一次性断言（SDK 版本 pin 保证类型可靠）
         const event = params.event as SessionEvent;
         if (params.sessionId !== this.input.sessionId) {
           // info 本进程中其余会话均为后代（或与 started/lifecycle 信号竞态）；协调器先缓冲

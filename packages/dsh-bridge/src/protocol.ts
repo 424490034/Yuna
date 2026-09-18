@@ -11,6 +11,8 @@
 
 // 线安全设计（dsh 保持该子路径不引入 cordis），且两端锁定同一 rc —
 // 可以安全上线传输，不同于更宽泛的 ContentBlock。
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { AskUserQuestionAnswer, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 
 export type {
@@ -141,8 +143,16 @@ export interface BridgeHostRequestMap {
 export interface BridgePluginRequestMap {
   ready: { params: { pid: number; token: string }; result: Record<string, never> }
   'approval/ask': {
-    params: { sessionId: string; toolName: string; callId?: string; args?: unknown; reason?: string }
-    result: { outcome: 'allowed-once' | 'rejected' }
+    params: {
+      sessionId: string
+      /** 请求发出时该会话日志的最末事件序号（宿主据此对齐审批与流式块） */
+      sessionEventSeq: SessionEvent['seq']
+      toolName: string
+      callId?: ToolCallId
+      args?: unknown
+      reason?: string
+    }
+    result: { outcome: 'allowed-once' | 'rejected'; rejectionReason?: string }
   }
   'tool/call': {
     /** `sessionId` 恒为根会话 id — 宿主拒绝子会话 id。 */
@@ -153,8 +163,10 @@ export interface BridgePluginRequestMap {
   'question/ask': {
     params: {
       sessionId: string
+      /** 请求发出时该会话日志的最末事件序号 */
+      sessionEventSeq: SessionEvent['seq']
       /** 从插件权威会话日志关联出的精确 `exit_plan_mode` 调用。 */
-      callId: string
+      callId: ToolCallId
       questions: AskUserQuestionItem[]
     }
     result: AskUserQuestionAnswer
