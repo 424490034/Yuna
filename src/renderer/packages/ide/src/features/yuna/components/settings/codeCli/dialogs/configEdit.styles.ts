@@ -7,7 +7,9 @@ import { FontSize } from '../../../../../../styles/FontSize';
 import { codeCliTheme } from '../codeCliTheme';
 
 // info 统一弹窗外壳：覆盖整个设置浮层（含导航），无阴影，与页面同底色
-export const ThemeModal = styled(Modal)`
+// info destroyOnHidden：关闭即卸载 Dialog 内容——规避设置页 Activity 重连时 motion 回调重放
+// info 命中 @rc-component/dialog「contentRef.current?.focus is not a function」上游竞态（内容卸载后 contentRef 为 null，崩溃点变无害）
+export const ThemeModal = styled(Modal).attrs({ destroyOnHidden: true })`
   /* info 弹窗本体（styled 类挂于自身）：撑满视口、页面同底色、无阴影 */
   &.ant-modal {
     display: flex;

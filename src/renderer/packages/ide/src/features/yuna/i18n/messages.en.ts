@@ -2958,6 +2958,8 @@ export const messagesEn: Record<string, string> = {
   'common.no': 'No',
   'common.edit': 'Edit',
   'common.loading': 'Loading…',
+  'common.settingsCrashText': 'The settings page hit an unexpected error. You can retry to recover.',
+  'common.settingsCrashRetry': 'Retry',
 
   // relative time
   'time.justNow': 'Just now',

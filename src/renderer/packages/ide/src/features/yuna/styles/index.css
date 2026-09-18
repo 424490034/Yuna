@@ -17930,6 +17930,37 @@ body.is-resizing-browser-capture-dock {
   padding: 0;
 }
 
+/* info 设置页子树错误兜底：与 backdrop 同底色、居中可恢复 */
+.ref-settings-crash-fallback {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+
+/* info 兜底文案色 */
+.ref-settings-crash-fallback-text {
+  margin: 0;
+  color: var(--void-fg-2, currentColor);
+  font-size: 14px;
+}
+
+/* info 重试按钮：透明底 + 主题强调色描边与文字 */
+.ref-settings-crash-fallback-retry {
+  min-width: 96px;
+  padding: 6px 16px;
+  border: 1px solid var(--void-ring, currentColor);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-ring, currentColor);
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .ref-settings-root {
   display: flex;
   flex-direction: column;

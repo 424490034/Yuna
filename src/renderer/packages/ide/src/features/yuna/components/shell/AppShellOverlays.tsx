@@ -24,6 +24,7 @@ import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerD
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
+import { SettingsErrorBoundary } from './SettingsErrorBoundary';
 import type { SettingsPageProps } from '../settings/SettingsPage';
 import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
 import type { AtMenuItem } from '../../utils/composerAtMention';
@@ -408,16 +409,21 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 			<Activity mode={settingsPageOpen || settingsOpenPending ? 'visible' : 'hidden'}>
 				<div className="ref-settings-backdrop" role="presentation" onClick={() => void closeSettingsPage()}>
 					<div className="ref-settings-mount" onClick={(e) => e.stopPropagation()}>
-						<Suspense
-							fallback={
-								<div className="ref-settings-open-loading" role="status" aria-live="polite">
-									<span className="ref-settings-open-loading-spinner" aria-hidden />
-									<span>{t('common.loading')}</span>
-								</div>
-							}
+						<SettingsErrorBoundary
+							message={t('common.settingsCrashText')}
+							retryLabel={t('common.settingsCrashRetry')}
 						>
-							<SettingsPage {...settingsPageProps} />
-						</Suspense>
+							<Suspense
+								fallback={
+									<div className="ref-settings-open-loading" role="status" aria-live="polite">
+										<span className="ref-settings-open-loading-spinner" aria-hidden />
+										<span>{t('common.loading')}</span>
+									</div>
+								}
+							>
+								<SettingsPage {...settingsPageProps} />
+							</Suspense>
+						</SettingsErrorBoundary>
 					</div>
 				</div>
 			</Activity>

@@ -2890,6 +2890,8 @@ export const messagesZhCN: Record<string, string> = {
   'common.no': '否',
   'common.edit': '编辑',
   'common.loading': '加载中…',
+  'common.settingsCrashText': '设置页出现异常，可重试恢复。',
+  'common.settingsCrashRetry': '重试',
   'agent.commandPermission.aria': '执行命令权限',
   'agent.commandPermission.always': '总是执行',
   'agent.commandPermission.rules': '规则内放行',
