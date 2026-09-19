@@ -5,7 +5,7 @@
  *
  * 打包计时脚本：
  *   阶段 1：清理构建目录（串行）
- *   阶段 2：Vite 构建 + OpenClaw 打包 + 预装技能打包（并行）
+ *   阶段 2：Vite 构建 + OpenClaw 打包 + 预装技能打包 + OMP Worker 打包（并行）
  *   阶段 3：预打包处理（串行）
  *   阶段 4：Electron Builder 打包（串行）
  *
@@ -15,7 +15,7 @@
  *   node scripts/package-timer.mjs --mac            仅打包 macOS
  *   node scripts/package-timer.mjs --linux          仅打包 Linux
  *   node scripts/package-timer.mjs --win --mac      打包 Windows + macOS
- *   node scripts/package-timer.mjs --test           测试打包（跳过 OpenClaw 与预装技能打包）
+ *   node scripts/package-timer.mjs --test           测试打包（跳过 OpenClaw、预装技能与 OMP Worker 打包）
  *   node scripts/package-timer.mjs --force-bundle   强制重新打包 OpenClaw（跳过缓存）
  */
 
@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 
-// 是否为测试模式（跳过 OpenClaw 与预装技能打包）
+// 是否为测试模式（跳过 OpenClaw、预装技能与 OMP Worker 打包）
 const isTestMode = process.argv.includes('--test');
 
 // 是否强制重新打包 OpenClaw（跳过缓存）
@@ -206,7 +206,7 @@ try {
     { name: 'Vite 构建', cmd: 'pnpm run build' },
   ];
 
-  // 完整打包模式才需要 OpenClaw 与预装技能
+  // 完整打包模式才需要 OpenClaw、预装技能与 OMP Worker
   if (!isTestMode) {
     const openclawCmd = forceBundle
       ? 'node scripts/bundle-openclaw.mjs --force-bundle'
@@ -215,6 +215,7 @@ try {
     parallelTasks.push(
       { name: '打包 OpenClaw', cmd: openclawCmd },
       { name: '打包预装技能', cmd: 'node scripts/bundle-preinstalled-skills.mjs' },
+      { name: '打包 OMP Worker', cmd: 'node scripts/bundle-omp.mjs' },
     );
   }
 
