@@ -1,11 +1,23 @@
 #!/usr/bin/env node
 
 import { path, fs, os, echo, chalk, argv } from 'zx';
+import { fileURLToPath } from 'url';
+import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 
-const ROOT_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_BROWSER_VERSION = 'v0.27.0';
 const BASE_URL = `https://github.com/vercel-labs/agent-browser/releases/download/${AGENT_BROWSER_VERSION}`;
 const OUTPUT_BASE = path.join(ROOT_DIR, 'resources', 'bin');
+
+// info 存在代理环境变量时启用代理（install:all 会注入，亦可用户手动设置），与 curl 系下载脚本行为对齐
+if (
+  process.env.HTTPS_PROXY ||
+  process.env.https_proxy ||
+  process.env.HTTP_PROXY ||
+  process.env.http_proxy
+) {
+  setGlobalDispatcher(new EnvHttpProxyAgent());
+}
 
 // 平台/架构到 agent-browser 发布资源的映射
 // win32-arm64 没有原生资源，复用 win32-x64 二进制（通过 WoA 模拟运行）

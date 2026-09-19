@@ -2,18 +2,24 @@
 /**
  * install-all.mjs
  *
- * 一键安装入口（替代 package.json 中的 install:all）：
+ * 一键安装入口（替代 package.json 中的 install:all），覆盖项目全部依赖安装环节：
  *   1. 自动检测本地代理（默认 127.0.0.1:10808）
  *   2. 代理可用 → 设置 HTTP_PROXY/HTTPS_PROXY，并配置 git SSH 经代理连接
  *   3. 代理不可用 → 直连（不配置代理，SSH 连接器自动回退直连）
- *   4. 依次执行 pnpm install 与 pnpm run rebuild-all
+ *   4. pnpm install（根依赖，含 postinstall 的 dsh-bridge 构建与 husky）
+ *   5. pnpm run rebuild-all（better-sqlite3 electron-rebuild + src 原生模块 node-gyp）
+ *   6. pnpm run binaries:download（rg/uv/mise/bun，脚本自带版本标记幂等；不用 download:binaries，其会串联无幂等的 ffmpeg 全量下载）
+ *   7. pnpm run install:exe（Windows: ffmpeg/ffprobe/ncmdump-go → assets/，产物齐全时跳过）
+ *   8. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
+ *   9. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
+ *   10. node scripts/bundle-omp.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
  *   node scripts/install-all.mjs --port 7890
  */
 
-import { execSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -171,6 +177,52 @@ if (!run('pnpm', ['install'])) {
 /* rebuild-all */
 if (!run('pnpm', ['run', 'rebuild-all'])) {
   console.error('\x1b[31m❌ pnpm run rebuild-all 失败\x1b[0m');
+  process.exit(1);
+}
+
+/* bundled 二进制（rg/uv/mise/bun），脚本自带版本标记，已安装时自动跳过 */
+if (!run('pnpm', ['run', 'binaries:download'])) {
+  console.error('\x1b[31m❌ bundled 二进制下载失败（rg/uv/mise/bun）\x1b[0m');
+  process.exit(1);
+}
+
+/* Windows 运行时二进制（ffmpeg/ffprobe/ncmdump-go → assets/），产物齐全时跳过 */
+if (process.platform === 'win32') {
+  const assetBinaries = ['video.exe', 'ffprobe.exe', 'ncmdump-go.exe'];
+  const assetsReady = assetBinaries.every((name) => existsSync(join(PROJECT_ROOT, 'assets', name)));
+  if (assetsReady) {
+    console.log('\x1b[33m⏭️  assets 下 ffmpeg/ffprobe/ncmdump-go 已存在，跳过下载\x1b[0m');
+  } else if (!run('pnpm', ['run', 'install:exe'])) {
+    console.error('\x1b[31m❌ ffmpeg/ffprobe/ncmdump-go 下载失败\x1b[0m');
+    process.exit(1);
+  }
+}
+
+/* agent-browser 二进制（当前平台），已存在时跳过 */
+const agentBrowserName = process.platform === 'win32' ? 'agent-browser.exe' : 'agent-browser';
+const agentBrowserPath = join(
+  PROJECT_ROOT,
+  'resources',
+  'bin',
+  `${process.platform}-${process.arch}`,
+  agentBrowserName,
+);
+if (existsSync(agentBrowserPath)) {
+  console.log(`\x1b[33m⏭️  agent-browser 已存在，跳过下载: ${agentBrowserPath}\x1b[0m`);
+} else if (!run('pnpm', ['run', 'agent-browser:download'])) {
+  console.error('\x1b[31m❌ agent-browser 下载失败\x1b[0m');
+  process.exit(1);
+}
+
+/* 预装技能缓存（build/.preinstalled-skills-cache），打包步骤只读该缓存，缺失会直接报错 */
+if (!run('pnpm', ['run', 'skills:update'])) {
+  console.error('\x1b[31m❌ 预装技能缓存更新失败\x1b[0m');
+  process.exit(1);
+}
+
+/* OMP Worker staging 依赖（捆绑 Bun 安装，natives 缺失自动修复并完成产物握手自检） */
+if (!run('node', ['scripts/bundle-omp.mjs'])) {
+  console.error('\x1b[31m❌ OMP Worker 依赖安装/自检失败\x1b[0m');
   process.exit(1);
 }
 
