@@ -23,6 +23,7 @@ import {
 	isPluginImportedSkill,
 	mergeSkillsBySlug,
 	type TeamSettings,
+	type RoleModelSettings,
 	type AgentCustomization,
 	type AgentItemOrigin,
 	type AgentRule,
@@ -92,6 +93,8 @@ export type LoadedSettingsSnapshot = {
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
 	team?: TeamSettings;
+	/** 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型） */
+	roleModels?: RoleModelSettings;
 	/** IDE 专属 MCP（洋葱圈外圈）：ideServers 仅存 IDE 专属项；overrides 为继承 server 的 IDE 级启停覆盖 */
 	mcp?: {
 		ideServers?: McpServerConfig[];
@@ -150,6 +153,8 @@ export function useSettings(
 	const [teamSettings, setTeamSettings] = useState<TeamSettings>({
 		...normalizeTeamSettings(undefined),
 	});
+	// info 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型）
+	const [roleModelSettings, setRoleModelSettings] = useState<RoleModelSettings>({});
 	const [botIntegrations, setBotIntegrations] = useState<BotIntegrationConfig[]>([]);
 
 	// ── Settings page UI ──
@@ -401,6 +406,15 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 辅助角色模型变更即时落盘
+	const onChangeRoleModelSettings = useCallback(
+		(next: RoleModelSettings) => {
+			setRoleModelSettings(next);
+			persistDomainDebounced('roleModels', { roleModels: next });
+		},
+		[persistDomainDebounced]
+	);
+
 	const onRefreshMcpStatuses = useCallback(async () => {
 		if (!shell) return;
 		const r = (await shell.invoke('mcp:getStatuses')) as { statuses?: McpServerStatus[] } | undefined;
@@ -560,6 +574,11 @@ export function useSettings(
 			setEditorSettings({ ...defaultEditorSettings(), ...st.editor });
 		}
 		setTeamSettings(normalizeTeamSettings(st?.team));
+		setRoleModelSettings({
+			title: String(st?.roleModels?.title ?? '').trim() || undefined,
+			memory: String(st?.roleModels?.memory ?? '').trim() || undefined,
+			summary: String(st?.roleModels?.summary ?? '').trim() || undefined,
+		});
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
@@ -751,6 +770,7 @@ export function useSettings(
 		globalSkills, setGlobalSkills,
 		refreshGlobalSkills,
 		teamSettings, setTeamSettings,
+		roleModelSettings, setRoleModelSettings,
 		botIntegrations, setBotIntegrations,
 		// Settings page
 		settingsPageOpen, setSettingsPageOpen,
@@ -764,6 +784,7 @@ export function useSettings(
 		onChangeProviderIdentity,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
+		onChangeRoleModelSettings,
 		onRefreshMcpStatuses,
 		onStartMcpServer,
 		onStopMcpServer,

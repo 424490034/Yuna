@@ -1,0 +1,57 @@
+/**
+ * ideRoleModels — 辅助角色模型解析（对齐 omp model-roles 的角色分模型思想，单模型场景零破坏）：
+ * 标题/记忆/摘要等边角 LLM 任务可单独指定模型条目；未配置时回退主对话模型解析链
+ * （resolveIdeModelRuntimeConfig 的 显式 id → defaultModel → 首条目 语义自带兜底）。
+ */
+
+/** 辅助角色 → 模型条目 id 配置（渲染层设置页写入 settings:roleModels 域） */
+export interface IdeAuxiliaryRoleModels {
+  /** 线程标题生成 */
+  title?: string;
+  /** 记忆抽取与相关性精选 */
+  memory?: string;
+  /** compact / L2 历史摘要 */
+  summary?: string;
+}
+
+/** 辅助角色枚举（keyof 收敛，防拼写漂移） */
+export type IdeAuxiliaryRole = keyof IdeAuxiliaryRoleModels;
+
+/** 合法角色键集合（归一化白名单数据源） */
+const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
+  'title',
+  'memory',
+  'summary',
+];
+
+/**
+ * 从设置快照解析角色对应的模型条目 id：
+ * 显式配置（trim 后非空）优先返回；未配置返回 undefined，
+ * 消费点直接透传给 resolveIdeModelRuntimeConfig 即保持既有解析链兜底（主模型语义）。
+ */
+export function resolveIdeRoleModelId(
+  snapshot: { roleModels?: IdeAuxiliaryRoleModels } | undefined,
+  role: IdeAuxiliaryRole,
+): string | undefined {
+  const explicit = snapshot?.roleModels?.[role]?.trim();
+  return explicit || undefined;
+}
+
+/**
+ * 归一化渲染层写入的 roleModels 域：剥空白、丢弃非法角色键与非字符串值
+ * （settings:get 回显与消费点读取共用，坏数据不进入解析链）。
+ */
+export function normalizeRoleModels(raw: unknown): IdeAuxiliaryRoleModels {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const input = raw as Record<string, unknown>;
+  const out: IdeAuxiliaryRoleModels = {};
+  for (const role of AUXILIARY_ROLES) {
+    const value = input[role];
+    if (typeof value === 'string' && value.trim()) {
+      out[role] = value.trim();
+    }
+  }
+  return out;
+}

@@ -136,6 +136,7 @@ export type AppShellSettingsValue = Pick<
 	| 'onChangeProviderIdentity'
 	| 'onChangeEditorSettings'
 	| 'onChangeTeamSettings'
+	| 'onChangeRoleModelSettings'
 	| 'onRefreshMcpStatuses'
 	| 'onStartMcpServer'
 	| 'onStopMcpServer'
@@ -150,6 +151,7 @@ export type AppShellSettingsValue = Pick<
 	| 'applyLoadedSettings'
 	| 'teamSettings'
 	| 'setTeamSettings'
+	| 'roleModelSettings'
 	| 'botIntegrations'
 	| 'setBotIntegrations'
 > & { openSettingsPageBase: SettingsHook['openSettingsPage'] };

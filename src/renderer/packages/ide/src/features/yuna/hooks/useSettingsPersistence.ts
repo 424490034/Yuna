@@ -9,6 +9,7 @@ import type { AppAppearanceSettings } from '../utils/appearanceSettings';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type {
 	AgentCustomization,
+	RoleModelSettings,
 	TeamSettings,
 } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
@@ -49,6 +50,7 @@ export type UseSettingsPersistenceParams = {
 	agentCustomization: AgentCustomization;
 	editorSettings: EditorSettings;
 	teamSettings: TeamSettings;
+	roleModelSettings: RoleModelSettings;
 	botIntegrations: BotIntegrationConfig[];
 	setBotIntegrations: Dispatch<SetStateAction<BotIntegrationConfig[]>>;
 	/** IDE 专属 MCP（洋葱圈外圈）；全量落盘时随 mcp 域写入，替代旧版 mcp.servers 遗留双写 */
@@ -100,6 +102,7 @@ export function useSettingsPersistence(
 		agentCustomization,
 		editorSettings,
 		teamSettings,
+		roleModelSettings,
 		botIntegrations,
 		setBotIntegrations,
 		ideMcpServers,
@@ -224,6 +227,7 @@ export function useSettingsPersistence(
 			},
 			editor: editorSettings,
 			team: teamSettings,
+			roleModels: roleModelSettings,
 			bots: { integrations: botIntegrations },
 			// info 洋葱圈 mcp 域：仅写 IDE 专属与覆盖层数据，不再回写宿主全局 server 列表
 			mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },
@@ -259,6 +263,7 @@ export function useSettingsPersistence(
 		ideMcpServers,
 		mcpOverrides,
 		teamSettings,
+		roleModelSettings,
 		botIntegrations,
 		colorMode,
 		appearanceSettings,

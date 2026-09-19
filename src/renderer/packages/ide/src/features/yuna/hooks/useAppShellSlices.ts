@@ -319,6 +319,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		onChangeProviderIdentity,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
+		onChangeRoleModelSettings,
 		onRefreshMcpStatuses,
 		onStartMcpServer,
 		onStopMcpServer,
@@ -333,6 +334,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		applyLoadedSettings,
 		teamSettings,
 		setTeamSettings,
+		roleModelSettings,
 		botIntegrations,
 		setBotIntegrations,
 	} = settings;
@@ -465,6 +467,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			onChangeMergedAgentCustomization,
 			teamSettings,
 			setTeamSettings,
+			roleModelSettings,
 			botIntegrations,
 			setBotIntegrations,
 			editorSettings,
@@ -492,6 +495,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			onChangeProviderIdentity,
 			onChangeEditorSettings,
 			onChangeTeamSettings,
+			onChangeRoleModelSettings,
 			onRefreshMcpStatuses,
 			onStartMcpServer,
 			onStopMcpServer,
@@ -551,6 +555,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			onChangeProviderIdentity,
 			onChangeEditorSettings,
 			onChangeTeamSettings,
+			onChangeRoleModelSettings,
 			onRefreshMcpStatuses,
 			onStartMcpServer,
 			onStopMcpServer,
@@ -565,6 +570,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			applyLoadedSettings,
 			teamSettings,
 			setTeamSettings,
+			roleModelSettings,
 		]
 	);
 

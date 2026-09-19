@@ -131,6 +131,13 @@ export type TeamSettings = {
 	taskSchedulingStrategy?: 'fifo' | 'round-robin' | 'least-busy' | 'dependency-first' | 'capability-match';
 };
 
+/** 辅助角色模型配置（标题/记忆/摘要各自指定模型条目 id；空 = 继承会话模型，与主进程 ideRoleModels 对齐） */
+export type RoleModelSettings = {
+	title?: string;
+	memory?: string;
+	summary?: string;
+};
+
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
 export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
 

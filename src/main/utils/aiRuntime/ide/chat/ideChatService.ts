@@ -59,6 +59,15 @@ import {
   mcpResultToTextSummary,
 } from '../../core/tools/mcp/utils';
 import { tool as aiTool } from 'ai';
+import {
+  IdeToolCallLoopGuard,
+  type IdeToolCallLoopGuardOptions,
+} from './ideToolCallLoopGuard';
+import {
+  normalizeRoleModels,
+  type IdeAuxiliaryRole,
+  type IdeAuxiliaryRoleModels,
+} from './ideRoleModels';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import {
   appendMemoryNotes,
@@ -1052,6 +1061,8 @@ export interface IdeModelEntrySnapshot {
 /** IDE 设置快照中模型配置段形状 */
 export interface IdeModelSettingsSnapshot {
   defaultModel?: string;
+  /** 辅助角色模型（渲染层设置页 roleModels 域写入；未配置的角色回退主对话模型解析链） */
+  roleModels?: IdeAuxiliaryRoleModels;
   models?: {
     providers?: IdeLlmProviderSnapshot[];
     entries?: IdeModelEntrySnapshot[];
@@ -1254,7 +1265,10 @@ export async function generateIdeThreadTitle(
   try {
     // info OAuth 凭证临期时先刷新（对齐 Async threadTitle 主链与团队路径；失败不阻断）
     await ensureFreshIdeProviderToken(modelId);
-    const resolution = resolveIdeModelRuntimeConfig(modelId);
+    // info 标题角色模型优先（设置页 roleModels.title），未配置回退调用方透传的会话模型
+    const resolution = resolveIdeModelRuntimeConfig(
+      resolveIdeAuxiliaryModelId('title') ?? modelId,
+    );
     if (!resolution.ok) {
       return null;
     }
@@ -1751,7 +1765,10 @@ async function buildTurnSystemAppend(
     try {
       const queryText = userText.trim().slice(0, 2000);
       if (queryText) {
-        const resolution = resolveIdeModelRuntimeConfig();
+        // info 记忆角色模型优先（设置页 roleModels.memory），未配置回退主对话模型
+        const resolution = resolveIdeModelRuntimeConfig(
+          resolveIdeAuxiliaryModelId('memory'),
+        );
         const relevantBlock =
           resolution.ok && 'config' in resolution
             ? await buildRelevantMemoryContext({
@@ -2078,6 +2095,8 @@ export async function buildIdeToolSet(
   writableExtraRoots?: string[],
   /** 多根工作区参考项目根（glob/grep 候选扩展 + 工具描述呈现；只读寻址用绝对路径） */
   referenceRoots?: string[],
+  /** 工具循环防护硬停回调（halt 判定时中止当前轮次；恢复链路等无法 abort 的调用方可省略） */
+  onToolLoopGuardHalt?: () => void,
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -5056,6 +5075,8 @@ export async function buildIdeToolSet(
                 // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
                 writableExtraRoots,
                 referenceRoots,
+                // info 工具循环防护硬停联动子代理中止（对齐主轮二次即杀语义）
+                () => controller.abort(),
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
@@ -5133,10 +5154,13 @@ export async function buildIdeToolSet(
                     agentName: matchedDef.name,
                   });
                   if (agentDir) {
+                    // info 子代理记忆相关性同样走记忆角色模型（未配置回退主对话模型）
                     relevantAgentMemories = await buildRelevantMemoryContext({
                       workspaceRoot,
                       query: task.prompt.slice(0, 2000),
-                      config: resolution.config,
+                      config:
+                        resolveIdeAuxiliaryModelConfig('memory') ??
+                        resolution.config,
                       memoryDirOverride: agentDir,
                       label: 'Relevant agent memories',
                     });
@@ -6265,7 +6289,60 @@ export async function buildIdeToolSet(
       }),
     );
   }
+  applyToolLoopGuardWrap(set, onToolLoopGuardHalt);
   return set as ToolSet;
+}
+
+/**
+ * 工具循环防护配置解析：env 阈值覆盖（YUAN_TOOL_LOOP_GUARD_THRESHOLD），
+ * '0'/'off' 显式关闭返回 null（不包装）；默认阈值 3（连续 3 次完全相同调用触发软纠正）。
+ */
+function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
+  const raw = process.env.YUAN_TOOL_LOOP_GUARD_THRESHOLD;
+  if (raw === '0' || raw === 'off') {
+    return null;
+  }
+  const parsed = raw ? Number(raw) : NaN;
+  const threshold =
+    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 3;
+  return { threshold };
+}
+
+/**
+ * 工具调用死循环防护统一包装（buildIdeToolSet 出口调用）：
+ * 每个带 execute 的工具在真实执行前经 guard 判定——
+ * redirect = 跳过执行以纠正文本作工具结果回灌；halt = 硬停回调 + 纠正文本兜底落结果。
+ */
+function applyToolLoopGuardWrap(
+  set: Record<string, unknown>,
+  onToolLoopGuardHalt?: () => void,
+): void {
+  const options = resolveToolLoopGuardOptions();
+  if (!options) {
+    return;
+  }
+  const guard = new IdeToolCallLoopGuard(options);
+  for (const toolName of Object.keys(set)) {
+    const entry = set[toolName] as Record<string, unknown> | undefined;
+    const execute = entry?.execute;
+    if (!entry || typeof execute !== 'function') {
+      continue;
+    }
+    const boundExecute = execute.bind(entry);
+    entry.execute = (...wrapArgs: unknown[]) => {
+      const input = wrapArgs[0];
+      const verdict = guard.record(toolName, input);
+      if (verdict.kind === 'redirect') {
+        return Promise.resolve(verdict.message);
+      }
+      if (verdict.kind === 'halt') {
+        // info 硬停：中止轮次（ abort 后 SDK 停止收流，message 作为兜底结果尽力落库）
+        onToolLoopGuardHalt?.();
+        return Promise.resolve(verdict.message);
+      }
+      return boundExecute(...wrapArgs);
+    };
+  }
 }
 
 /** IDE 内置 agent 基础系统提示词 */
@@ -6751,6 +6828,37 @@ function buildIdePlatformResolution(
 }
 
 /** 从 IDE 设置解析指定模型（未指定时回退默认模型）的运行时配置 */
+/** 读取 IDE 设置快照中辅助角色模型域（归一化清洗，坏数据不进解析链） */
+function readIdeRoleModelsSnapshot(): IdeAuxiliaryRoleModels {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  return normalizeRoleModels(snapshot?.roleModels);
+}
+
+/**
+ * 解析辅助角色模型条目 id：设置页显式配置优先；未配置返回 undefined
+ * （消费点透传给 resolveIdeModelRuntimeConfig 保持主模型解析链兜底）。
+ */
+function resolveIdeAuxiliaryModelId(role: IdeAuxiliaryRole): string | undefined {
+  return readIdeRoleModelsSnapshot()[role];
+}
+
+/**
+ * 解析辅助角色模型的运行时配置：仅当该角色显式配置且解析成功时返回 config，
+ * 否则返回 null（消费点回落主对话模型 config，保证单模型场景零行为变化）。
+ */
+function resolveIdeAuxiliaryModelConfig(
+  role: IdeAuxiliaryRole,
+): AIAssistantRuntimeConfig | null {
+  const modelId = resolveIdeAuxiliaryModelId(role);
+  if (!modelId) {
+    return null;
+  }
+  const resolution = resolveIdeModelRuntimeConfig(modelId);
+  return resolution.ok && 'config' in resolution ? resolution.config : null;
+}
+
 export function resolveIdeModelRuntimeConfig(
   modelId?: string,
 ): IdeModelResolution {
@@ -7545,8 +7653,9 @@ export async function resumeIdeTurnFromGate(params: {
               undefined,
               undefined,
               undefined,
-              record.turnMeta.mode,
-            );
+                record.turnMeta.mode,
+                // info 恢复链路无轮次控制器（单工具补齐语义）：halt 仅回灌纠正文本不 abort
+              );
             return toolset as Record<
               string,
               { execute?: (input: unknown) => Promise<unknown> } | undefined
@@ -7741,7 +7850,9 @@ export async function runIdeChatTurn(
           DEFAULT_CONTEXT_WINDOW_TOKENS);
     const compacted = await compactHistoryForModelSend(
       history,
-      resolution.config,
+      // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
+      // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
+      resolveIdeAuxiliaryModelConfig('summary') ?? resolution.config,
       contextWindowTokens,
       options.compactState,
       controller.signal,
@@ -7874,6 +7985,8 @@ export async function runIdeChatTurn(
       options.writableExtraRoots,
       // info 多根参考项目根透传：glob/grep 候选扩展与工具描述呈现
       options.referenceRoots,
+      // info 工具循环防护硬停：halt 判定时中止当前轮次（对齐 omp 二次即杀语义）
+      () => controller.abort(),
     );
     // info 非全量模式只读硬约束（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
@@ -8551,7 +8664,8 @@ export async function runIdeChatTurn(
       ]);
       void extractMemoriesAfterTurn({
         root: workspaceRoot,
-        config: resolution.config,
+        // info 记忆抽取走记忆角色模型（未配置回退主对话模型 config）
+        config: resolveIdeAuxiliaryModelConfig('memory') ?? resolution.config,
         sourceMessages,
         threadKey: threadId,
         onSettled: options.onMemoryExtractSettled,

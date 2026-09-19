@@ -1,7 +1,7 @@
 /** 设置页导航类型与常量（设置 UI 面板在后续 change 迁移，此处仅保留类型契约） */
 import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
-import type { AgentCustomization, TeamSettings } from '../types/agentSettingsTypes';
+import type { AgentCustomization, RoleModelSettings, TeamSettings } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import type { AppColorMode, ThemeTransitionOrigin } from '../utils/colorMode';
@@ -16,6 +16,7 @@ export type SettingsNavId =
   | 'editor'
   | 'plan'
   | 'team'
+  | 'roleModels'
   | 'bots'
   | 'agents'
   | 'models'
@@ -44,6 +45,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'tools',
   'plan',
   'team',
+  'roleModels',
 ];
 
 /** 设置页属性（设置 UI 面板迁移前仅作为类型契约使用） */
@@ -62,6 +64,9 @@ export type SettingsPageProps = {
   onChangeAgentCustomization: (v: AgentCustomization) => void;
   teamSettings: TeamSettings;
   onChangeTeamSettings: (v: TeamSettings) => void;
+  /** 辅助角色模型（标题/记忆/摘要各自指定模型条目；空 = 继承会话模型） */
+  roleModelSettings: RoleModelSettings;
+  onChangeRoleModelSettings: (v: RoleModelSettings) => void;
   botIntegrations: BotIntegrationConfig[];
   onChangeBotIntegrations: (v: BotIntegrationConfig[]) => void;
   /** 打开 Skill Creator：新建对话并发送引导消息 */
