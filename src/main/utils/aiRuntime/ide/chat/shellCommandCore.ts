@@ -102,7 +102,7 @@ function teeWritesFile(inspected: string): boolean {
  * 引号字符本身保留、引号内内容替换为空格、反斜杠转义按 shell 规则处理——
  * 保证 `> "out.txt"`（掩码后 `\S+` 命中引号字符）仍被拦截
  */
-function maskShellQuotedText(command: string): string {
+export function maskShellQuotedText(command: string): string {
   let out = '';
   let quote: '"' | "'" | null = null;
   let escaped = false;

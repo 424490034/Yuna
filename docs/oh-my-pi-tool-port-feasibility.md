@@ -4,6 +4,8 @@
 > 研究对象：[can1357/oh-my-pi](https://github.com/can1357/oh-my-pi)（MIT 协议）
 > 研究目标：评估将 yuan-platform 自研文件增删改查工具替换/增强为 omp 内置工具的可行性
 > 结论先行：**直接替换不可行；算法移植（hashline 哈希锚定编辑协议）可行，建议分两阶段实施；捆绑 Bun 供应链落地后，omp 整体 sidecar 接入（形态 A）成为获得原版能力的推荐路径**
+>
+> **⚠️ 2026-09-19 更新：**「直接替换不可行」的三障碍在捆绑 Bun 前提下均已有解（omp 官方存在最小 ToolSession mock 先例，见新方案文档第二章）；推荐路径已更新为**形态 B（常驻 Bun worker + 工具级 RPC）**，详见 [oh-my-pi-tool-integration-plan.md](./oh-my-pi-tool-integration-plan.md)；形态 A 降为能力并存备选。第六章旧算法移植方案与该文档 Tier 方案均已废弃。
 
 ---
 
@@ -208,6 +210,8 @@ duplicated or truncated lines). Do not revert the intended change.
 ---
 
 ## 六、移植实施方案
+
+> **⚠️ 本章为 2026-09-17 旧方案，已被阶段一实测否决（根因：只有校验层没有协议闭环）。新方案见 [oh-my-pi-edit-protocol-plan-v2.md](./oh-my-pi-edit-protocol-plan-v2.md)（Tier 1/Tier 2 分档设计），本章仅作历史存档。**
 
 ### 6.1 涉及修改的工具清单
 

@@ -1,0 +1,206 @@
+﻿// info ideOmpTools 单测：omp 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
+// info OmpWorkerClient 经 options.client 注入 mock，不拉起真实进程
+
+import path from 'node:path';
+import os from 'node:os';
+
+import type { OmpCallInput } from '../../../../ai/tools/omp/clientTypes';
+import type { OmpWorkerClient } from '../../../../ai/tools/omp/OmpWorkerClient';
+import { getRequestContextValue } from '../../../core/requestContext';
+import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from '../ideOmpTools';
+
+/** 构造 mock omp worker 客户端（记录调用并返回预设结果） */
+function createMockClient(result: unknown): OmpWorkerClient & { calls: OmpCallInput[] } {
+  const calls: OmpCallInput[] = [];
+  return {
+    calls,
+    call: jest.fn(async (input: OmpCallInput) => {
+      calls.push(input);
+      return result;
+    }),
+  } as unknown as OmpWorkerClient & { calls: OmpCallInput[] };
+}
+
+/** 基础构建选项（注入 mock client 与采集器） */
+function buildOptions(overrides?: Record<string, unknown>) {
+  const touches: string[] = [];
+  const options = {
+    workspaceRoot: os.tmpdir(),
+    threadId: 'thread-1',
+    waitApproval: jest.fn(async () => true),
+    emitApproval: jest.fn(),
+    resolveGate: jest.fn(() => ({ action: 'pass' as const })),
+    onFileTouch: (relPath: string) => touches.push(relPath),
+    ...overrides,
+  };
+  return { options, touches };
+}
+
+describe('ideOmpTools', () => {
+  it('构建五件套工具（omp 原名）且描述含工作区提示', async () => {
+    const { options } = buildOptions();
+    const entries = await buildIdeOmpToolEntries(options);
+    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(String(entries.read.description)).toContain('Workspace root:');
+  });
+
+  it('isIdeOmpMode 依据模式开关返回布尔值', () => {
+    expect(typeof isIdeOmpMode()).toBe('boolean');
+  });
+
+  it('read 执行：透传参数并携带 cwd/sessionKey，结果转文本', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '文件内容行' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.read.execute({ path: 'src/index.ts:1-10' });
+    expect(output).toBe('文件内容行');
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].tool).toBe('read');
+    expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
+    expect(mock.calls[0].sessionKey).toBe('thread-1');
+    expect(mock.calls[0].params).toEqual({ path: 'src/index.ts:1-10' });
+  });
+
+  it('read 白名单：工作区外绝对路径被拒绝且不进入 worker', async () => {
+    const mock = createMockClient({ content: [] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.read.execute({ path: 'D:/elsewhere/secret.txt' });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('write 审批拒绝：返回错误且不进入 worker', async () => {
+    const mock = createMockClient({ content: [] });
+    const { options, touches } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '用户未批准' })),
+      waitApproval: jest.fn(async () => false),
+    });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.write.execute({ path: 'a.txt', content: 'hi' });
+    expect(String(output)).toContain('error: 用户未批准');
+    expect(mock.calls).toHaveLength(0);
+    expect(touches).toHaveLength(0);
+  });
+
+  it('write 审批通过：进入 worker 且触发触碰登记', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok: created a.txt' }] });
+    const { options, touches } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+    });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.write.execute({ path: path.join(os.tmpdir(), 'a.txt'), content: 'hi' });
+    expect(output).toBe('ok: created a.txt');
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].tool).toBe('write');
+    expect(touches).toEqual(['a.txt']);
+  });
+
+  it('edit 参数原样透传（input patch 文本）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
+    expect(mock.calls[0].tool).toBe('edit');
+    expect(mock.calls[0].params).toEqual({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
+  });
+
+  it('构建时经 describe 刷新 edit 分档描述（omp 原生机制）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as OmpWorkerClient & {
+      describe: jest.Mock;
+    };
+    mock.describe = jest.fn(async (tool: string) => ({
+      description: `replace 分档描述:${tool}`,
+      parameters: { type: 'object', properties: { input: { type: 'string' } } },
+    }));
+    const { options } = buildOptions({ client: mock, model: 'deepseek-chat' });
+    const entries = await buildIdeOmpToolEntries(options);
+    expect(mock.describe).toHaveBeenCalledWith('edit', 'deepseek-chat');
+    expect(String(entries.edit.description)).toContain('replace 分档描述:edit');
+    // info 其余四件为静态描述，不参与 describe
+    expect(mock.describe).toHaveBeenCalledTimes(1);
+  });
+
+  it('describe 不可用时 fail-open：保留 catalog 静态描述构建成功', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(String(entries.edit.description)).toContain('Workspace root:');
+  });
+
+  it('edit hashline input 工作区外路径被拦截且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.edit.execute({
+      input: '[D:/elsewhere/secret.txt#AB12]\nPUT 1.=1:\n+篡改内容',
+    });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('read file:// URI 工作区外路径被拦截（file:// 不属于内部资源放行）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'leak' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.read.execute({ path: 'file:///D:/elsewhere/secret.txt' });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('read file:// URI 工作区内路径放行且参数原样透传', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '内容' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const inside = path.join(os.tmpdir(), 'inside.txt').replace(/\\/g, '/');
+    const output = await entries.read.execute({ path: `file:///${inside}` });
+    expect(output).toBe('内容');
+    expect(mock.calls[0].params).toEqual({ path: `file:///${inside}` });
+  });
+
+  it('resolveOmpTierModelName：条目 id 精确命中时取裸请求模型名', () => {
+    const resolved = resolveOmpTierModelName('custom-gw-6iz4mw', (modelId) =>
+      modelId === 'custom-gw-6iz4mw'
+        ? { ok: true, config: { modelId: 'deepseek-v4-flash', accountId: 'custom-gw-6iz4mw' } }
+        : { ok: false },
+    );
+    expect(resolved).toBe('deepseek-v4-flash');
+  });
+
+  it('resolveOmpTierModelName：裸模型名原样透传且解析失败回退原值', () => {
+    const passthrough = resolveOmpTierModelName('deepseek-v4-flash', () => ({
+      ok: true,
+      config: { modelId: 'other-model', accountId: 'another-entry' },
+    }));
+    expect(passthrough).toBe('deepseek-v4-flash');
+    expect(resolveOmpTierModelName('deepseek-v4-flash', () => ({ ok: false }))).toBe('deepseek-v4-flash');
+  });
+
+  it('resolveOmpTierModelName：缺省模型解析默认条目裸请求名', () => {
+    const resolved = resolveOmpTierModelName(undefined, (modelId) =>
+      modelId === undefined
+        ? { ok: true, config: { modelId: 'deepseek-v4-flash', accountId: 'default-entry' } }
+        : { ok: false },
+    );
+    expect(resolved).toBe('deepseek-v4-flash');
+  });
+
+  it('execute 期间注入 requestContext.modelId（omp call 帧执行态分档挂点）', async () => {
+    const ctxModels: Array<string | undefined> = [];
+    const mock = createMockClient({ content: [{ type: 'text', text: '内容' }] });
+    const callsCollector = mock.calls;
+    mock.call = jest.fn(async (input: OmpCallInput) => {
+      callsCollector.push(input);
+      ctxModels.push(getRequestContextValue<string>('modelId'));
+      return { content: [{ type: 'text', text: '内容' }] };
+    });
+    const { options } = buildOptions({ client: mock, model: 'deepseek-v4-flash' });
+    const entries = await buildIdeOmpToolEntries(options);
+    await entries.read.execute({ path: 'a.txt' });
+    expect(ctxModels).toEqual(['deepseek-v4-flash']);
+  });
+});

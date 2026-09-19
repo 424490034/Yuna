@@ -1,0 +1,260 @@
+// info IDE 侧 omp 工具适配：omp 模式下把 omp 原版五件套（read/write/edit/grep/glob）接入 IDE agent 工具集
+// info 模型契约与 omp 官方一致（原名 + 原版描述 + 原版参数），执行经 OmpWorkerClient RPC
+// info write/edit 复用 IDE 既有审批门（gate key 沿用 write_file/edit_file，权限规则存量兼容）+ 写前快照 + 触碰徽标
+
+import { tool as aiTool } from 'ai';
+import path from 'node:path';
+
+import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
+import { createOmpProxyTools, refreshOmpProxyDescriptions } from '../../../ai/tools/omp/proxy/ompProxyTools';
+import type { OmpWorkerClient } from '../../../ai/tools/omp/OmpWorkerClient';
+import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
+import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
+import { runWithRequestContext } from '../../core/requestContext';
+// info type-only 引用（编译期擦除，不产生对 ideChatService 的运行时依赖）
+import type { IdeInteractionContext } from './ideChatService';
+import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
+
+/** IDE 侧 omp 工具交互面（从 IdeInteractionContext 提取的最小结构） */
+export interface IdeOmpInteraction {
+  /** 轮次中止信号 */
+  signal?: AbortSignal;
+  /** 线程 id */
+  threadId?: string;
+  /** 子任务 id */
+  agentId?: string;
+}
+
+/** IDE omp 工具条目（aiTool 产物的最小使用面） */
+export interface IdeOmpToolEntry {
+  /** 工具描述（aiTool 声明为可选，构建时恒传入） */
+  description?: unknown;
+  /** 工具执行（模型入参 → 模型可见文本） */
+  execute: (input: unknown) => Promise<unknown>;
+}
+
+/** 工具门决策（与 ideChatService.resolveToolGateDecision 返回形状一致） */
+export interface IdeToolGateDecision {
+  action: 'pass' | 'ask' | 'reject';
+  reason?: string;
+}
+
+/** omp 工具构建选项（审批/触碰管线由调用方注入，避免反向依赖大文件） */
+export interface IdeOmpToolOptions {
+  /** 工作区根（omp 会话 cwd 与白名单主根） */
+  workspaceRoot: string;
+  /** 线程 id（omp sessionKey + 快照登记归属） */
+  threadId?: string;
+  /** 交互上下文（存在时写类工具走审批门；透传 signal 与线程身份） */
+  interaction?: IdeOmpInteraction;
+  /** 审批门决策回调（注入 ideChatService.resolveToolGateDecision） */
+  resolveGate?: (
+    interaction: IdeInteractionContext,
+    toolName: string,
+    args: { path?: string },
+  ) => IdeToolGateDecision;
+  /** 续跑注入审批消费回调（注入 ideChatService.consumeGateResumeApproval） */
+  consumeResume?: (interaction: IdeInteractionContext) => boolean | undefined;
+  /** 审批等待回调（必传：调用方组装 pushIdeChatEvent emit，保证审批卡渲染） */
+  waitApproval: typeof import('./agentInteractionCore').waitToolApproval;
+  /** 审批请求发射回调（必传：推送 tool_approval_request 到渲染层，缺省将导致审批永久挂起） */
+  emitApproval: (req: unknown) => void;
+  /** 写类触碰回调（侧栏文件徽标） */
+  onFileTouch?: (relPath: string) => void;
+  /** 写前快照登记回调（注入 registerSnapshotBeforeWrite；保持本模块零重依赖） */
+  registerSnapshot?: (
+    threadId: string,
+    relPath: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  /** omp worker 客户端（测试注入 mock，缺省走进程单例） */
+  client?: OmpWorkerClient;
+  /** 本轮活跃模型名（omp describe 分档：edit hashline/replace 变体按模型产出） */
+  model?: string;
+  /** 可写额外根（多根工作区参考项目根，referencesEditable 放行语义） */
+  writableExtraRoots?: string[];
+  /** 只读额外根（skill/command 资源根） */
+  extraReadableRoots?: string[];
+}
+
+/** 判定路径值是否为非本地路径（内部 URI/URL 放行白名单，本地路径才校验） */
+function isNonLocalPath(value: string): boolean {
+  if (value.startsWith('attachment://') || value.startsWith('local://')) return true;
+  // info file:// 是本地路径的 URI 形式而非内部资源：转本地路径走白名单（防工作区外读取绕过）
+  if (/^file:\/\//i.test(value)) return false;
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value);
+}
+
+/** file:// URI 转本地路径（file:///D:/x → D:/x；解码失败按原始串处理） */
+function fileUriToLocalPath(uri: string): string {
+  let rest = uri.replace(/^file:\/\//i, '');
+  const queryCut = rest.search(/[?#]/);
+  if (queryCut >= 0) rest = rest.slice(0, queryCut);
+  try {
+    rest = decodeURIComponent(rest);
+  } catch {
+    // info 解码失败按原始串处理
+  }
+  const driveMatch = /^\/([a-zA-Z]:[\\/].*)$/.exec(rest);
+  return driveMatch ? driveMatch[1] : rest;
+}
+
+/** edit hashline input 首行快照头：[path#hash]（path 不含 ] [ 换行 #） */
+const EDIT_INPUT_PATH_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
+
+/** 从 edit 参数提取路径候选：path 字段优先；hashline 形态路径嵌在 input 首行快照头 */
+function extractPathCandidate(params: Record<string, unknown>): string | undefined {
+  const direct = extractMainPath(params);
+  if (direct) return direct;
+  const input = params.input;
+  if (typeof input !== 'string') return undefined;
+  return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim();
+}
+
+/** omp 结果转模型可见文本（content[].text 拼接；isError 结果原样返回错误文本） */
+function ompResultToText(result: unknown): string {
+  const shaped = result as { content?: Array<{ text?: string }> } | null;
+  return (shaped?.content ?? [])
+    .map((block) => block.text ?? '')
+    .filter((part) => part !== '')
+    .join('\n');
+}
+
+/** 从 omp 参数提取主路径字段（read/write 用 path；grep/glob 用 path 可选） */
+function extractMainPath(params: Record<string, unknown>): string | undefined {
+  const value = params.path;
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** 相对路径换算（供快照登记/LSP/触碰使用；绝对路径转工作区相对，非本地路径原样） */
+function toRelativePath(rawPath: string, workspaceRoot: string): string {
+  if (isNonLocalPath(rawPath)) return rawPath;
+  const abs = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspaceRoot, rawPath);
+  const rel = path.relative(path.resolve(workspaceRoot), abs);
+  return rel.replace(/\\/g, '/');
+}
+
+/** 审批等待兜底信号（无轮次 signal 时使用，永不中止） */
+const NEVER_ABORTED_SIGNAL = new AbortController().signal;
+
+/** 构建单个 omp 工具的 IDE aiTool 包装 */
+function buildIdeOmpTool(
+  proxyTool: AnyAgentTool,
+  options: IdeOmpToolOptions,
+): IdeOmpToolEntry {
+  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit';
+  const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
+  return aiTool({
+    description: `${proxyTool.description}${workspaceHint}`,
+    inputSchema: resolveToolInputSchema(proxyTool.parameters) as Parameters<
+      typeof aiTool
+    >[0]['inputSchema'],
+    execute: async (params: Record<string, unknown>) => {
+      // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
+      // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
+      const rawPath = extractPathCandidate(params);
+      // info file:// URI 归一为本地路径参与判定（传给 worker 的 params 保持原样，维持 omp 原生行为）
+      const guardPath =
+        rawPath && /^file:\/\//i.test(rawPath) ? fileUriToLocalPath(rawPath) : rawPath;
+      // info 只读工具白名单校验（write/edit 走可写白名单）
+      if (guardPath && !isNonLocalPath(guardPath)) {
+        const abs = path.isAbsolute(guardPath)
+          ? guardPath
+          : path.resolve(options.workspaceRoot, guardPath);
+        if (isMutating) {
+          const inMainRoot = isPathInsideRoot(path.resolve(options.workspaceRoot), abs);
+          const inExtraRoot = (options.writableExtraRoots ?? []).some(
+            (root) => root && isPathInsideRoot(path.resolve(root), abs),
+          );
+          if (!inMainRoot && !inExtraRoot) {
+            return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
+          }
+        } else if (
+          !isPathAllowedRead(abs, options.workspaceRoot, options.extraReadableRoots)
+        ) {
+          return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
+        }
+      }
+      const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
+      // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
+      if (isMutating && options.interaction && options.resolveGate) {
+        const gateKey = proxyTool.name === 'edit' ? 'edit_file' : 'write_file';
+        const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, { path: relPath });
+        const approved =
+          gate.action !== 'ask'
+            ? gate.action === 'pass'
+            : (options.consumeResume?.(options.interaction as IdeInteractionContext) ??
+              (await options.waitApproval({
+                threadId: options.interaction.threadId ?? options.threadId ?? '',
+                signal: options.interaction.signal ?? NEVER_ABORTED_SIGNAL,
+                emit: options.emitApproval,
+                toolName: gateKey,
+                path: relPath,
+              })));
+        if (!approved) {
+          return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
+        }
+      }
+      // info 写前快照登记（首写为准；失败不阻塞写入，与 IDE 自建 write_file 管线一致）
+      if (isMutating && options.threadId && relPath) {
+        await options.registerSnapshot?.(options.threadId, relPath);
+      }
+      // info 经 omp 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
+      const context: ToolExecutionContext = {
+        toolCallId: `ide-omp-${proxyTool.name}`,
+        runId: options.threadId ?? 'omp-ide',
+        sessionKey: options.threadId ?? 'omp-ide',
+        workspaceDir: options.workspaceRoot,
+        signal: options.interaction?.signal,
+        timestamp: Date.now(),
+      };
+      // info 执行态分档挂点：omp call 帧经 requestContext.modelId 读活跃模型（IDE 无全局轮次上下文，就地注入）
+      const result = await runWithRequestContext<unknown>(
+        { modelId: options.model, conversationId: options.threadId },
+        async () => await proxyTool.executeWithContext?.(params, context),
+      );
+      // info 写类成功后触碰登记（侧栏文件数徽标；对齐 IDE 自建 write_file/edit_file）
+      if (isMutating && relPath) {
+        options.onFileTouch?.(relPath);
+      }
+      return ompResultToText(result);
+    },
+    // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeOmpToolEntry
+  }) as unknown as IdeOmpToolEntry;
+}
+
+/** 判定 IDE 是否处于 omp 文件工具模式（未启用时 IDE 自建五件保持原样） */
+export function isIdeOmpMode(): boolean {
+  return getAiToolsMode() === 'omp';
+}
+
+/** omp 分档模型名解析：渲染层条目 id（或缺省默认条目）换裸请求模型名（omp classifyModel 仅识别裸模型名） */
+export function resolveOmpTierModelName(
+  threadModelId: string | undefined,
+  resolve: (modelId?: string) => {
+    ok: boolean;
+    config?: { modelId: string; accountId: string };
+  },
+): string | undefined {
+  const resolution = resolve(threadModelId);
+  if (!resolution.ok || !resolution.config) return threadModelId;
+  // info 未显式选模型时走默认条目：直接取其裸请求名；显式指定时须精确命中条目 id 才换名（防裸名被误解析到别的条目）
+  if (!threadModelId || resolution.config.accountId === threadModelId) {
+    return resolution.config.modelId;
+  }
+  return threadModelId;
+}
+
+/** 构建 IDE 侧 omp 五件套工具集（omp 原名：read/write/edit/grep/glob；edit 描述按活跃模型分档刷新） */
+export async function buildIdeOmpToolEntries(
+  options: IdeOmpToolOptions,
+): Promise<Record<string, IdeOmpToolEntry>> {
+  const proxies = createOmpProxyTools({ client: options.client });
+  // info omp describe 分档刷新（omp 原生机制）：edit 描述/参数 schema 按活跃模型动态产出
+  // info fail-open：worker 未就绪/超时时保留 catalog 静态值（full 密度 hashline 变体），不阻塞工具集构建
+  await refreshOmpProxyDescriptions(proxies, { model: options.model, client: options.client });
+  const entries: Record<string, IdeOmpToolEntry> = {};
+  for (const proxyTool of proxies) {
+    entries[proxyTool.name] = buildIdeOmpTool(proxyTool, options);
+  }
+  return entries;
+}

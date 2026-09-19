@@ -142,7 +142,11 @@ async function readFileLines(
   filePath: string,
   offset: number,
   limit: number,
-): Promise<{ lines: string[]; totalLines: number; startIndex: number }> {
+): Promise<{
+  lines: string[];
+  totalLines: number;
+  startIndex: number;
+}> {
   const content = await fs.readFile(filePath, 'utf-8');
   const allLines = content.split('\n');
   const totalLines = allLines.length;
@@ -306,11 +310,8 @@ export const readFile: AnyAgentTool<ReadFileParams> = {
       const useLineMode = startLine > 1 || lineLimit > 0;
 
       if (useLineMode) {
-        const { lines, totalLines, startIndex } = await readFileLines(
-          resolvedPath,
-          startLine,
-          lineLimit,
-        );
+        const { lines, totalLines, startIndex } =
+          await readFileLines(resolvedPath, startLine, lineLimit);
         const resultContent = lines.join('\n');
         const truncated = truncateText({
           text: resultContent,

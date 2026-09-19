@@ -1,0 +1,245 @@
+// info omp worker 打包脚本：staging(build/omp) → bun add 依赖 → bun build --target=bun → natives 拷贝 → 握手自检
+// info 产物 build/omp/dist/omp-worker.js + dist/node_modules/{pi-natives,pi-natives-win32-x64}
+// info electron-builder 经 package.json extraResources 将 dist/ 拷入安装目录 omp/
+// info 用法：node scripts/bundle-omp.mjs
+
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// info 仓库根目录（脚本位于 scripts/ 下）
+const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+
+// info staging 与源码路径
+const staging = path.join(appRoot, 'build', 'omp');
+const distDir = path.join(staging, 'dist');
+const srcOmpDir = path.join(appRoot, 'src', 'main', 'utils', 'ai', 'tools', 'omp');
+const ompPocPackageJson = path.join(appRoot, 'build', 'omp-poc', 'package.json');
+
+// info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
+const bunExe = path.join(
+  appRoot,
+  'resources',
+  'binaries',
+  `${process.platform}-${process.arch}`,
+  process.platform === 'win32' ? 'bun.exe' : 'bun',
+);
+
+// info 需随产物分发的外置 natives：主包 + 按当前平台动态探测的 pi-natives-* 子包（跨平台打包不硬编码）
+// info pi-natives optionalDependencies 声明 linux/darwin/win32 × x64/arm64 六个平台包，bun install 只装当前平台
+
+/** 探测 staging 实际安装的 natives 包名（主包 + 平台子包；缺失平台包时 fail-loud） */
+function detectNativePackages() {
+  const scopeDir = path.join(staging, 'node_modules', '@oh-my-pi');
+  if (!existsSync(scopeDir)) {
+    console.error('[bundle-omp] staging node_modules 未安装，请先执行 bun install');
+    process.exit(1);
+  }
+  const packages = readdirSync(scopeDir)
+    .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
+    .sort();
+  const hasPlatformPackage = packages.some((name) => name.startsWith('pi-natives-'));
+  if (!hasPlatformPackage) {
+    console.error(
+      `[bundle-omp] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
+    );
+    process.exit(1);
+  }
+  return packages;
+}
+
+/** 探测结果（build 与 vendor 拷贝共用；调用时机在 node_modules 就绪之后） */
+let detectedNativePackages = null;
+/** 取探测结果（缓存一次） */
+function getNativePackages() {
+  if (!detectedNativePackages) detectedNativePackages = detectNativePackages();
+  return detectedNativePackages;
+}
+
+/** 握手自检超时（毫秒） */
+const HANDSHAKE_TIMEOUT_MS = 30_000;
+
+// info fail-loud：捆绑 Bun 缺失时直接终止并给出修复指引
+if (!existsSync(bunExe)) {
+  console.error(`[bundle-omp] 捆绑 Bun 缺失: ${bunExe}`);
+  console.error('[bundle-omp] 请先执行 pnpm run download:binaries 安装二进制依赖');
+  process.exit(1);
+}
+
+// info 1. staging 清理与源码重拷贝（保留 node_modules / bun.lock / package.json）
+rmSync(path.join(staging, 'worker'), { recursive: true, force: true });
+rmSync(path.join(staging, 'protocol.ts'), { force: true });
+rmSync(path.join(staging, 'dist'), { recursive: true, force: true });
+mkdirSync(path.join(staging, 'worker'), { recursive: true });
+cpSync(
+  path.join(srcOmpDir, 'worker', 'ompWorker.ts'),
+  path.join(staging, 'worker', 'ompWorker.ts'),
+);
+cpSync(path.join(srcOmpDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
+console.log('[bundle-omp] staging 源码已同步');
+
+// info 2. package.json 缺失时从 omp-poc 读取 omp 版本写入（bun add 用）
+const stagingPackageJson = path.join(staging, 'package.json');
+if (!existsSync(stagingPackageJson)) {
+  const pocManifest = JSON.parse(readFileSync(ompPocPackageJson, 'utf-8'));
+  const ompVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
+  if (!ompVersion) {
+    console.error('[bundle-omp] 无法从 omp-poc 解析 omp 版本，请先执行 build/omp-poc 的安装');
+    process.exit(1);
+  }
+  writeFileSync(
+    stagingPackageJson,
+    `${JSON.stringify(
+      {
+        name: 'omp-worker-staging',
+        private: true,
+        type: 'module',
+        dependencies: { '@oh-my-pi/pi-coding-agent': ompVersion },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  console.log(`[bundle-omp] package.json 已生成 (omp ${ompVersion})`);
+}
+
+// info 3. node_modules 缺失时 bun install 安装依赖（bun add 无参不读 package.json，install 才会）
+if (!existsSync(path.join(staging, 'node_modules'))) {
+  const addResult = spawnSync(bunExe, ['install'], {
+    cwd: staging,
+    stdio: 'inherit',
+  });
+  if (addResult.status !== 0) {
+    console.error('[bundle-omp] bun add 失败');
+    process.exit(1);
+  }
+}
+
+// info 4. bun build 打包 worker（Bun 专属 API 保留 target=bun；natives 全部外置；omp 自打包虚拟模块外置且仅 legacy pi 插件懒加载触发）
+// info pi-coding-agent 含 text 资源导入（模板/tool-views 等），产物必然多文件，必须 --outdir 而非 --outfile
+const externalArgs = getNativePackages().flatMap((packageName) => ['--external', `@oh-my-pi/${packageName}`]);
+const buildResult = spawnSync(
+  bunExe,
+  [
+    'build',
+    '--target=bun',
+    ...externalArgs,
+    '--external=omp-legacy-pi-modules',
+    'worker/ompWorker.ts',
+    '--outdir',
+    'dist',
+  ],
+  { cwd: staging, stdio: 'inherit' },
+);
+if (buildResult.status !== 0) {
+  console.error('[bundle-omp] bun build 失败');
+  process.exit(1);
+}
+
+// info 入口文件统一为 omp-worker.js（workerPaths 约定名；资源文件按哈希名独立存在，重命名入口不影响引用）
+const bunEntry = path.join(distDir, 'ompWorker.js');
+const workerEntry = path.join(distDir, 'omp-worker.js');
+if (!existsSync(bunEntry)) {
+  console.error('[bundle-omp] bun build 未产出 ompWorker.js');
+  process.exit(1);
+}
+rmSync(workerEntry, { force: true });
+cpSync(bunEntry, workerEntry);
+rmSync(bunEntry, { force: true });
+
+// info 5. 拷贝 natives 到 vendor 目录（electron-builder extraResources 默认排除 node_modules 目录名，
+// info 因此产物侧用 omp/vendor 承载、extraResources 以 to: omp/node_modules/ 映射；每次全量重拷杜绝残留）
+rmSync(path.join(staging, 'vendor'), { recursive: true, force: true });
+for (const packageName of getNativePackages()) {
+  const source = path.join(staging, 'node_modules', '@oh-my-pi', packageName);
+  if (!existsSync(source)) {
+    console.error(`[bundle-omp] natives 包缺失: ${packageName}（bun install 产物异常）`);
+    process.exit(1);
+  }
+  const target = path.join(staging, 'vendor', '@oh-my-pi', packageName);
+  mkdirSync(path.dirname(target), { recursive: true });
+  cpSync(source, target, { recursive: true });
+}
+console.log('[bundle-omp] natives 已拷贝到 staging/vendor');
+
+// info 5.1 自检解析准备：vendor 临时映射为 dist/node_modules（Bun 从 worker 同级 node_modules 解析 natives）
+const distNodeModules = path.join(distDir, 'node_modules');
+rmSync(distNodeModules, { recursive: true, force: true });
+cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
+
+// info 6. 握手自检：spawn dist 产物，等 ready 帧后 ping，收 ok 即通过
+/** 握手自检：以 dist 为 cwd 启动产物并完成 ready+ping 往返 */
+function handshakeSelfCheck() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bunExe, ['--no-env-file', 'dist/omp-worker.js'], {
+      cwd: staging,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let buffered = '';
+    let settled = false;
+
+    /** 收口（防重复 resolve/reject） */
+    const finalize = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      if (error) reject(new Error(`[bundle-omp] 握手自检失败: ${error}`));
+      else resolve(value);
+    };
+
+    const timer = setTimeout(
+      () => finalize(`超时（${HANDSHAKE_TIMEOUT_MS}ms 内未完成 ready+ping 往返）`),
+      HANDSHAKE_TIMEOUT_MS,
+    );
+
+    child.stdout.on('data', (chunk) => {
+      buffered += chunk.toString('utf-8');
+      let newlineIndex = buffered.indexOf('\n');
+      while (newlineIndex !== -1 && !settled) {
+        const line = buffered.slice(0, newlineIndex).trim();
+        buffered = buffered.slice(newlineIndex + 1);
+        newlineIndex = buffered.indexOf('\n');
+        if (line === '') continue;
+        let frame;
+        try {
+          frame = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (frame.type === 'ready') {
+          console.log(
+            `[bundle-omp] worker ready (omp ${frame.ompVersion}, tools: ${frame.tools.join(',')})`,
+          );
+          child.stdin.write(`${JSON.stringify({ op: 'ping', id: 1 })}\n`);
+        } else if (frame.type === 'ok' && frame.id === 1) {
+          finalize(null, true);
+        } else if (frame.type === 'error') {
+          finalize(`worker 报错: ${frame.code} ${frame.message}`);
+        }
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      process.stderr.write(`[bundle-omp][worker-stderr] ${chunk}`);
+    });
+    child.on('exit', (code) => {
+      finalize(`worker 提前退出 (exit ${code})`);
+    });
+  });
+}
+
+await handshakeSelfCheck();
+// info 自检后清理临时解析目录，保持 dist 纯净（产物映射由 extraResources vendor → omp/node_modules 完成）
+rmSync(distNodeModules, { recursive: true, force: true });
+console.log('[bundle-omp] 握手自检通过');
+console.log(`[bundle-omp] 完成: ${path.join(distDir, 'omp-worker.js')}`);

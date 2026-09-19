@@ -128,7 +128,10 @@ export const writeFile: AnyAgentTool<WriteFileParams> = {
             // 确保目录存在
             await fs.mkdir(pathMod.dirname(resolvedPath), { recursive: true });
             await fs.writeFile(resolvedPath, item.content, 'utf-8');
-            results.push({ path: item.path, ok: true });
+            results.push({
+              path: item.path,
+              ok: true,
+            });
           } catch (e) {
             results.push({
               path: item.path,
@@ -159,7 +162,10 @@ export const writeFile: AnyAgentTool<WriteFileParams> = {
       await fs.writeFile(resolvedPath, content, 'utf-8');
       return toolOk({
         summary: '写入完成',
-        details: { path, bytes: Buffer.byteLength(content, 'utf8') },
+        details: {
+          path,
+          bytes: Buffer.byteLength(content, 'utf8'),
+        },
       });
     } catch (error) {
       // info D5: 返回原始 error（不含前缀），由 toModelOutput 统一加前缀避免双重前缀

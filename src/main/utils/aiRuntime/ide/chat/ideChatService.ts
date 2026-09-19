@@ -83,7 +83,13 @@ import {
   recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
+// info omp 文件工具灰度接入（omp 模式替换 read_file/write_file/edit_file/glob/grep 五件）
+import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
+import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
+// info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
+import { detectCriticalShellCommand } from './commandCriticalGuard';
+import { createShellOutputSpillWriter } from './commandOutputSpill';
 import {
   abortInteractionWaitersForThread,
   normalizeInteractionQuestions,
@@ -2951,14 +2957,21 @@ export async function buildIdeToolSet(
         if (guard) {
           return `error: ${guard}`;
         }
+        // info CRITICAL 危险模式检测（rm -rf 根路径/dd 写盘/fork 炸弹/远程脚本执行/关机等）
+        const criticalReason = detectCriticalShellCommand(input.command);
         // info 审批门两级判定：权限规则 → 三档策略（always 放行 / rules 安全白名单跳过 / ask 恒拦截）
         if (interaction) {
           const gate = resolveToolGateDecision(interaction, 'run_command', {
             command: input.command,
           });
+          // info CRITICAL 命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底（对齐 omp 提权审批语义，避免直接拒绝误拦不可恢复）
+          const effectiveGate =
+            criticalReason && gate.action === 'pass'
+              ? { action: 'ask' as const, reason: `危险命令（${criticalReason}）需要用户确认` }
+              : gate;
           const approved =
-            gate.action !== 'ask'
-              ? gate.action === 'pass'
+            effectiveGate.action !== 'ask'
+              ? effectiveGate.action === 'pass'
               : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
                 consumeGateResumeApproval(interaction) ??
                 (await waitToolApproval({
@@ -2984,7 +2997,7 @@ export async function buildIdeToolSet(
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
             interaction.notifyUserRejection?.();
-            return `error: ${gate.reason ?? '用户未批准此次命令执行。'}`;
+            return `error: ${effectiveGate.reason ?? gate.reason ?? '用户未批准此次命令执行。'}`;
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
@@ -3046,6 +3059,8 @@ export async function buildIdeToolSet(
           // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
           const stdoutBuf = new TailBuffer();
           const stderrBuf = new TailBuffer();
+          // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
+          const spillWriter = createShellOutputSpillWriter(workspaceRoot);
           let settled = false;
           const snapshotShellChanges = async (): Promise<void> => {
             // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
@@ -3071,10 +3086,15 @@ export async function buildIdeToolSet(
             if (abortSignal) {
               abortSignal.removeEventListener('abort', onAbortKill);
             }
-            // info 快照对账完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
-            void snapshotShellChanges().finally(() =>
-              resolve(truncateCommandOutput(result)),
-            );
+            // info 快照对账 + 溢出落盘判定完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
+            void snapshotShellChanges().finally(() => {
+              const spillResult = spillWriter?.finalize();
+              const spillNotice =
+                spillResult?.spilled === true
+                  ? `\n[full output written to ${spillResult.logRelPath} (${spillResult.totalBytes} bytes); use read/grep on it for earlier output]`
+                  : '';
+              resolve(truncateCommandOutput(result) + spillNotice);
+            });
           };
           const timer = setTimeout(() => {
             killChildTree();
@@ -3085,9 +3105,11 @@ export async function buildIdeToolSet(
           }, timeoutMs);
           child.stdout.on('data', (chunk: Buffer) => {
             stdoutBuf.append(chunk);
+            spillWriter?.append(chunk);
           });
           child.stderr.on('data', (chunk: Buffer) => {
             stderrBuf.append(chunk);
+            spillWriter?.append(chunk);
           });
           child.on('error', (err) => {
             finish(`error: ${err.message}`);
@@ -6064,6 +6086,41 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 工具注入失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  // info omp 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 omp 原版五件套接管
+  // info omp 工具以原名注入（read/write/edit/grep/glob），描述/参数与 omp 官方契约一致；执行经 Bun worker RPC
+  if (workspaceRoot && getAiToolsMode() === 'omp') {
+    delete set.read_file;
+    delete set.write_file;
+    delete set.edit_file;
+    delete set.glob;
+    delete set.grep;
+    Object.assign(
+      set,
+      await buildIdeOmpToolEntries({
+        workspaceRoot: path.resolve(workspaceRoot),
+        threadId,
+        interaction,
+        resolveGate: (ctx, toolName, args) =>
+          resolveToolGateDecision(ctx, toolName, args),
+        consumeResume: (ctx) => consumeGateResumeApproval(ctx),
+        waitApproval: waitToolApproval,
+        emitApproval: (req) =>
+          pushIdeChatEvent(interaction?.yunaWinId ?? '', {
+            type: 'tool_approval_request',
+            threadId: interaction?.threadId,
+            ...(interaction?.agentId ? { agentId: interaction.agentId } : {}),
+            ...(req as Record<string, unknown>),
+          }),
+        registerSnapshot: registerSnapshotBeforeWrite,
+        onFileTouch,
+        writableExtraRoots,
+        extraReadableRoots,
+        // info 本轮活跃模型：omp describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
+        // info 渲染层 modelId 为条目 id，须换裸请求模型名（omp classifyModel 仅识别裸名）
+        model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
+      }),
+    );
+  }
   return set as ToolSet;
 }
 
@@ -7095,6 +7152,7 @@ export function isIdeChatRunning(threadId: string): boolean {
 // info 只读工具集合：跳过参数增量发射（照搬上游节流策略，防 IPC 风暴；与团队专家只读子集对齐）
 const READ_ONLY_IDE_TOOLS = new Set<string>([
   'read_file',
+  'read',
   'list_dir',
   'glob',
   'grep',

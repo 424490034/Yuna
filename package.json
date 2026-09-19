@@ -763,6 +763,14 @@
         ]
       },
       {
+        "from": "./build/omp/dist/",
+        "to": "omp/"
+      },
+      {
+        "from": "./build/omp/vendor/",
+        "to": "omp/node_modules/"
+      },
+      {
         "from": "./build/preinstalled-skills/",
         "to": "resources/preinstalled-skills/"
       },

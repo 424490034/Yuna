@@ -98,7 +98,6 @@ export const openclawEditTool: AnyAgentTool<EditToolParams> = {
         const dir = path.dirname(resolvedPath);
         await fs.mkdir(dir, { recursive: true });
 
-        // 写入新文件
         await fs.writeFile(resolvedPath, newText, { encoding: (encoding || 'utf-8') as BufferEncoding });
 
         aiLogger.info(`Created new file: ${resolvedPath}`);

@@ -251,6 +251,7 @@ function resolvePackageManifest(packageName, require_) {
  * 收集 DSH 运行时完整依赖闭包
  * 从 @yuan-platform/dsh-bridge 出发递归遍历 dependencies/optionalDependencies/peerDependencies，
  * 非可选 peer 缺失时直接报错（DSH 子进程运行时加载需要完整闭包）
+ * pnpm.overrides 中值 '-' 的依赖视为项目有意删除，跳过检查（如 dsh-sdk-client>@deepseek-ai/dsh）
  */
 function collectDshRuntimePackageNames(projectRoot) {
   const rootRequire = createRequire(join(projectRoot, 'package.json'));
@@ -258,7 +259,16 @@ function collectDshRuntimePackageNames(projectRoot) {
   const requiredPeers = new Set();
   const visitedManifests = new Set();
 
+  // info 解析 pnpm.overrides："<owner>@<ver>?><dep>" 形式值为 '-' 表示该依赖被项目移除
+  const rootManifest = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+  const deletedOverrides = new Set();
+  for (const [key, value] of Object.entries(rootManifest.pnpm?.overrides ?? {})) {
+    if (value !== '-') continue;
+    deletedOverrides.add(key.includes('>') ? key.split('>').pop() : key);
+  }
+
   const visit = (packageName, require_, optional = false) => {
+    if (deletedOverrides.has(packageName)) return;
     const resolved = resolvePackageManifest(packageName, require_);
     if (!resolved) {
       if (optional) return;
@@ -283,7 +293,13 @@ function collectDshRuntimePackageNames(projectRoot) {
 
   visit('@yuan-platform/dsh-bridge', rootRequire);
 
-  const missingPeers = [...requiredPeers].filter((peer) => !packageNames.has(peer)).sort();
+  // info pnpm peer 语义：required peer 由宿主提升（shamefully-hoist）或嵌套解析提供，
+  // 不一定出现在 dependencies 闭包内（DSH 0.1.2-rc.1 新增 required peers 先例）；
+  // 只要能实际解析到 manifest 即视为满足，仅真正无法解析时报错
+  const missingPeers = [...requiredPeers]
+    .filter((peer) => !packageNames.has(peer))
+    .filter((peer) => resolvePackageManifest(peer, rootRequire) === null)
+    .sort();
   if (missingPeers.length) {
     throw new Error(`Missing production DSH peer dependencies: ${missingPeers.join(', ')}`);
   }
