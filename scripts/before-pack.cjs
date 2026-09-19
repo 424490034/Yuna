@@ -23,6 +23,7 @@ const { existsSync, readFileSync, realpathSync } = require('fs');
 const { join } = require('path');
 const { execFileSync } = require('child_process');
 const { createRequire } = require('module');
+const semver = require('semver');
 const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
 
 /**
@@ -248,27 +249,77 @@ function resolvePackageManifest(packageName, require_) {
 }
 
 /**
+ * 解析根 package.json 中 pnpm.overrides 的移除型规则（值为 "-"）
+ * 支持两种选择器：全局 "dep": "-" 与父作用域 "parent[@range]>dep": "-"
+ * 返回 { globalRemoved: Set<包名>, scopedRemoved: Array<{ name, range, dep }> }
+ */
+function buildOverrideRemovals(projectRoot) {
+  const rootManifest = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+  const overrides = rootManifest.pnpm?.overrides ?? {};
+  const globalRemoved = new Set();
+  const scopedRemoved = [];
+
+  for (const [selector, value] of Object.entries(overrides)) {
+    // 仅处理移除型 override，替换型（指定新版本）不影响依赖存在性
+    if (value !== '-') continue;
+    const gtIndex = selector.indexOf('>');
+    if (gtIndex === -1) {
+      globalRemoved.add(selector);
+      continue;
+    }
+    // 拆分父选择器为包名与版本范围（scoped 包名从第 1 个字符之后查找版本分隔符）
+    const parentSpec = selector.slice(0, gtIndex);
+    const dep = selector.slice(gtIndex + 1);
+    const atIndex = parentSpec.indexOf('@', 1);
+    const name = atIndex === -1 ? parentSpec : parentSpec.slice(0, atIndex);
+    const range = atIndex === -1 ? '*' : parentSpec.slice(atIndex + 1);
+    scopedRemoved.push({ name, range, dep });
+  }
+
+  return { globalRemoved, scopedRemoved };
+}
+
+/**
+ * 判断父包对指定依赖的声明是否被 pnpm override 移除
+ */
+function isRemovedByOverride(removals, parentManifest, depName) {
+  if (removals.globalRemoved.has(depName)) return true;
+  return removals.scopedRemoved.some(
+    (rule) =>
+      rule.name === parentManifest.name &&
+      rule.dep === depName &&
+      satisfiesVersionRange(parentManifest.version, rule.range)
+  );
+}
+
+/**
+ * 校验包版本是否满足 override 选择器中的版本范围
+ */
+function satisfiesVersionRange(version, range) {
+  if (!range || range === '*') return true;
+  try {
+    return semver.satisfies(version, range, { includePrerelease: true });
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 收集 DSH 运行时完整依赖闭包
  * 从 @yuan-platform/dsh-bridge 出发递归遍历 dependencies/optionalDependencies/peerDependencies，
- * 非可选 peer 缺失时直接报错（DSH 子进程运行时加载需要完整闭包）
- * pnpm.overrides 中值 '-' 的依赖视为项目有意删除，跳过检查（如 dsh-sdk-client>@deepseek-ai/dsh）
+ * 非可选 peer 缺失时直接报错（DSH 子进程运行时加载需要完整闭包）；
+ * 被 pnpm override 移除的依赖（值为 "-"）不参与闭包遍历
  */
 function collectDshRuntimePackageNames(projectRoot) {
   const rootRequire = createRequire(join(projectRoot, 'package.json'));
+  const removals = buildOverrideRemovals(projectRoot);
   const packageNames = new Set();
   const requiredPeers = new Set();
   const visitedManifests = new Set();
 
-  // info 解析 pnpm.overrides："<owner>@<ver>?><dep>" 形式值为 '-' 表示该依赖被项目移除
-  const rootManifest = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
-  const deletedOverrides = new Set();
-  for (const [key, value] of Object.entries(rootManifest.pnpm?.overrides ?? {})) {
-    if (value !== '-') continue;
-    deletedOverrides.add(key.includes('>') ? key.split('>').pop() : key);
-  }
-
-  const visit = (packageName, require_, optional = false) => {
-    if (deletedOverrides.has(packageName)) return;
+  const visit = (packageName, require_, optional = false, parentManifest = null) => {
+    // 父包对该依赖的声明已被 override 移除时跳过
+    if (parentManifest && isRemovedByOverride(removals, parentManifest, packageName)) return;
     const resolved = resolvePackageManifest(packageName, require_);
     if (!resolved) {
       if (optional) return;
@@ -281,13 +332,21 @@ function collectDshRuntimePackageNames(projectRoot) {
 
     const packageRequire = createRequire(resolved.manifestPath);
     for (const dependency of Object.keys(resolved.manifest.dependencies ?? {})) {
-      visit(dependency, packageRequire);
+      visit(dependency, packageRequire, false, resolved.manifest);
     }
     for (const dependency of Object.keys(resolved.manifest.optionalDependencies ?? {})) {
-      visit(dependency, packageRequire, true);
+      visit(dependency, packageRequire, true, resolved.manifest);
     }
     for (const peer of Object.keys(resolved.manifest.peerDependencies ?? {})) {
-      if (!resolved.manifest.peerDependenciesMeta?.[peer]?.optional) requiredPeers.add(peer);
+      const isOptionalPeer = resolved.manifest.peerDependenciesMeta?.[peer]?.optional;
+      // 被 override 移除的 peer 视为不存在，不参与闭包与缺失校验
+      if (isRemovedByOverride(removals, resolved.manifest, peer)) continue;
+      if (isOptionalPeer) continue;
+      requiredPeers.add(peer);
+      // peer 已被 pnpm 实际安装（如 auto-install-peers）时纳入闭包遍历，确保其子依赖也被打包
+      if (resolvePackageManifest(peer, packageRequire)) {
+        visit(peer, packageRequire, false, resolved.manifest);
+      }
     }
   };
 
