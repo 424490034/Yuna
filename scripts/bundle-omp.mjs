@@ -37,18 +37,37 @@ const bunExe = path.join(
 // info 需随产物分发的外置 natives：主包 + 按当前平台动态探测的 pi-natives-* 子包（跨平台打包不硬编码）
 // info pi-natives optionalDependencies 声明 linux/darwin/win32 × x64/arm64 六个平台包，bun install 只装当前平台
 
-/** 探测 staging 实际安装的 natives 包名（主包 + 平台子包；缺失平台包时 fail-loud） */
-function detectNativePackages() {
+/** 探测 staging 实际安装的 natives 包名（主包 + 按当前平台动态探测的 pi-natives-* 子包；跨平台打包不硬编码） */
+function listNativePackages() {
   const scopeDir = path.join(staging, 'node_modules', '@oh-my-pi');
-  if (!existsSync(scopeDir)) {
-    console.error('[bundle-omp] staging node_modules 未安装，请先执行 bun install');
-    process.exit(1);
-  }
-  const packages = readdirSync(scopeDir)
+  if (!existsSync(scopeDir)) return [];
+  return readdirSync(scopeDir)
     .filter((name) => name === 'pi-natives' || name.startsWith('pi-natives-'))
     .sort();
-  const hasPlatformPackage = packages.some((name) => name.startsWith('pi-natives-'));
-  if (!hasPlatformPackage) {
+}
+
+/** 执行 bun install（初次安装与残缺修复共用） */
+function runBunInstall() {
+  const installResult = spawnSync(bunExe, ['install'], {
+    cwd: staging,
+    stdio: 'inherit',
+  });
+  if (installResult.status !== 0) {
+    console.error('[bundle-omp] bun install 失败');
+    process.exit(1);
+  }
+}
+
+/** 探测 natives 包名（平台子包缺失时视为残缺安装，自动 bun install 修复一次，仍缺失则 fail-loud） */
+function detectNativePackages() {
+  // info 残缺 node_modules（安装中断/手工清理）会缺平台子包，先补装再复查
+  let packages = listNativePackages();
+  if (!packages.some((name) => name.startsWith('pi-natives-'))) {
+    console.log('[bundle-omp] 未检测到 pi-natives 平台子包，执行 bun install 修复...');
+    runBunInstall();
+    packages = listNativePackages();
+  }
+  if (!packages.some((name) => name.startsWith('pi-natives-'))) {
     console.error(
       `[bundle-omp] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
     );
@@ -114,14 +133,7 @@ if (!existsSync(stagingPackageJson)) {
 
 // info 3. node_modules 缺失时 bun install 安装依赖（bun add 无参不读 package.json，install 才会）
 if (!existsSync(path.join(staging, 'node_modules'))) {
-  const addResult = spawnSync(bunExe, ['install'], {
-    cwd: staging,
-    stdio: 'inherit',
-  });
-  if (addResult.status !== 0) {
-    console.error('[bundle-omp] bun add 失败');
-    process.exit(1);
-  }
+  runBunInstall();
 }
 
 // info 4. bun build 打包 worker（Bun 专属 API 保留 target=bun；natives 全部外置；omp 自打包虚拟模块外置且仅 legacy pi 插件懒加载触发）
