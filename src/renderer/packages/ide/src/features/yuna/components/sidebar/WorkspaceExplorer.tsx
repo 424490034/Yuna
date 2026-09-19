@@ -2,6 +2,7 @@ import {
 	Fragment,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -167,6 +168,8 @@ export function WorkspaceExplorer({
 	const [loading, setLoading] = useState<Set<string>>(() => new Set());
 	const [menu, setMenu] = useState<CtxMenuState | null>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
+	// 右键菜单钳制后的位置（按菜单实际尺寸收进视口，未测量前为 null 表示隐藏等待）
+	const [menuPos, setMenuPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
 	// 重命名弹窗目标：null 表示弹窗隐藏
 	const [renameTarget, setRenameTarget] = useState<RenameModalTarget | null>(null);
 	// 重命名输入值（受控）
@@ -260,6 +263,21 @@ export function WorkspaceExplorer({
 			window.removeEventListener('scroll', onScroll, true);
 			window.removeEventListener('keydown', onKey);
 		};
+	}, [menu]);
+
+	// 菜单弹出后按实际尺寸钳制在视口内：右侧/底部贴边时向内收，超高时交给 CSS max-height 滚动
+	useLayoutEffect(() => {
+		if (!menu || !menuRef.current || typeof window === 'undefined') {
+			setMenuPos(null);
+			return;
+		}
+		const el = menuRef.current;
+		const margin = 8;
+		setMenuPos({
+			left: Math.max(margin, Math.min(menu.x, window.innerWidth - el.offsetWidth - margin)),
+			top: Math.max(margin, Math.min(menu.y, window.innerHeight - el.offsetHeight - margin)),
+			maxHeight: Math.max(160, window.innerHeight - margin * 2),
+		});
 	}, [menu]);
 
 	const toggleDir = (rel: string) => {
@@ -391,6 +409,7 @@ export function WorkspaceExplorer({
 								? (e) => {
 										e.preventDefault();
 										e.stopPropagation();
+										setMenuPos(null);
 										setMenu({ x: e.clientX, y: e.clientY, ent });
 									}
 								: undefined
@@ -514,7 +533,13 @@ export function WorkspaceExplorer({
 					ref={menuRef}
 					className="ref-explorer-ctx-menu"
 					role="menu"
-					style={{ left: menu.x, top: menu.y }}
+					style={{
+						left: menuPos?.left ?? menu.x,
+						top: menuPos?.top ?? menu.y,
+						maxHeight: menuPos?.maxHeight,
+						// 未完成测量前先隐藏，避免按原始坐标闪现后再跳动
+						visibility: menuPos ? 'visible' : 'hidden',
+					}}
 					onMouseDown={(e) => e.stopPropagation()}
 				>
 					{!menuEnt.isDirectory && actOpenToSide ? (

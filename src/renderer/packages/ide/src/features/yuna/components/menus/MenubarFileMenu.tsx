@@ -118,7 +118,7 @@ export function MenubarFileMenu({
 	const normalizedCurrent = currentWorkspace?.replace(/\\/g, '/').toLowerCase() ?? null;
 
 	return (
-		<div className="ref-menu-dropdown" role="menu" aria-label={t('app.fileMenu.aria')}>
+		<div className="ref-menu-dropdown ref-menu-dropdown--with-submenu" role="menu" aria-label={t('app.fileMenu.aria')}>
 			<button
 				type="button"
 				role="menuitem"

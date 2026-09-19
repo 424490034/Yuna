@@ -1776,7 +1776,8 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({ t, fo
 		}
 		const padding = 8;
 		const estimatedWidth = 240;
-		const estimatedHeight = 52;
+		// 菜单含 7 个条目 + 2 个分隔线，估算高度需接近实际值，否则贴底右键时仍会溢出屏幕
+		const estimatedHeight = 300;
 		return {
 			position: 'fixed',
 			zIndex: 170,

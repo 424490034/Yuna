@@ -1247,11 +1247,21 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   margin-top: 4px;
   min-width: 188px;
   padding: 4px 0;
+  /* 顶栏锚点下探钳制：小窗口时条目过多改为菜单内滚动 */
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(22, 22, 28, 0.98);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
   z-index: 30000;
+}
+
+/* 含 hover 子菜单的下拉豁免滚动裁剪，避免子菜单被 overflow 截断 */
+.ref-menu-dropdown--with-submenu {
+  max-height: none;
+  overflow-y: visible;
 }
 
 .ref-menu-dropdown-item {
@@ -15257,6 +15267,10 @@ body.is-resizing-browser-capture-dock {
   z-index: 12000;
   min-width: 220px;
   max-width: min(320px, calc(100vw - 16px));
+  /* 超高时滚动，配合组件内视口钳制避免溢出屏幕底部 */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 0;
   border-radius: 6px;
   border: 1px solid var(--void-border);

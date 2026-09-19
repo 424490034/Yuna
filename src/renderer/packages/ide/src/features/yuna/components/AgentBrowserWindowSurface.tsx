@@ -43,6 +43,7 @@ import {
 import type { TFunction } from '../i18n';
 import type { YunaShellWebviewElement } from '../types/yunaShell';
 import { useAppShellChromeCore } from './shell/appShellContexts';
+import { AnchoredPopover } from './common/AnchoredPopover';
 import { hideBootSplash } from '../utils/bootSplash';
 import {
   BROWSER_SIDEBAR_CONFIG_SYNC_EVENT,
@@ -3105,87 +3106,6 @@ const AgentRightSidebarBrowserPanel = memo(
     }, [captureDetailVisible]);
 
     useEffect(() => {
-      if (!captureExportMenuOpen) {
-        return;
-      }
-      const handle = (event: MouseEvent) => {
-        const node = captureExportMenuRef.current;
-        if (
-          node &&
-          event.target instanceof Node &&
-          !node.contains(event.target)
-        ) {
-          setCaptureExportMenuOpen(false);
-        }
-      };
-      const handleKey = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          setCaptureExportMenuOpen(false);
-        }
-      };
-      window.addEventListener('mousedown', handle);
-      window.addEventListener('keydown', handleKey);
-      return () => {
-        window.removeEventListener('mousedown', handle);
-        window.removeEventListener('keydown', handleKey);
-      };
-    }, [captureExportMenuOpen]);
-
-    useEffect(() => {
-      if (!captureSessionsMenuOpen) {
-        return;
-      }
-      const handle = (event: MouseEvent) => {
-        const node = captureSessionsMenuRef.current;
-        if (
-          node &&
-          event.target instanceof Node &&
-          !node.contains(event.target)
-        ) {
-          setCaptureSessionsMenuOpen(false);
-        }
-      };
-      const handleKey = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          setCaptureSessionsMenuOpen(false);
-        }
-      };
-      window.addEventListener('mousedown', handle);
-      window.addEventListener('keydown', handleKey);
-      return () => {
-        window.removeEventListener('mousedown', handle);
-        window.removeEventListener('keydown', handleKey);
-      };
-    }, [captureSessionsMenuOpen]);
-
-    useEffect(() => {
-      if (!captureAnalyzeMenuOpen) {
-        return;
-      }
-      const handle = (event: MouseEvent) => {
-        const node = captureAnalyzeMenuRef.current;
-        if (
-          node &&
-          event.target instanceof Node &&
-          !node.contains(event.target)
-        ) {
-          setCaptureAnalyzeMenuOpen(false);
-        }
-      };
-      const handleKey = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          setCaptureAnalyzeMenuOpen(false);
-        }
-      };
-      window.addEventListener('mousedown', handle);
-      window.addEventListener('keydown', handleKey);
-      return () => {
-        window.removeEventListener('mousedown', handle);
-        window.removeEventListener('keydown', handleKey);
-      };
-    }, [captureAnalyzeMenuOpen]);
-
-    useEffect(() => {
       return () => {
         if (copiedCaptureFieldTimerRef.current != null) {
           window.clearTimeout(copiedCaptureFieldTimerRef.current);
@@ -5140,9 +5060,12 @@ const AgentRightSidebarBrowserPanel = memo(
                       {t('app.browserCaptureSessionsLabel')}
                     </button>
                     {captureSessionsMenuOpen ? (
-                      <div
+                      <AnchoredPopover
+                        anchorEl={captureSessionsMenuRef.current}
+                        onClose={() => setCaptureSessionsMenuOpen(false)}
                         className="ref-browser-capture-sessions-popover"
-                        role="menu"
+                        estimatedWidth={320}
+                        estimatedHeight={360}
                       >
                         <div className="ref-browser-capture-sessions-popover-head">
                           <input
@@ -5223,7 +5146,7 @@ const AgentRightSidebarBrowserPanel = memo(
                             </div>
                           )}
                         </div>
-                      </div>
+                      </AnchoredPopover>
                     ) : null}
                   </div>
                 </div>
@@ -5357,9 +5280,14 @@ const AgentRightSidebarBrowserPanel = memo(
                                     </span>
                                   </button>
                                   {captureAnalyzeMenuOpen ? (
-                                    <div
+                                    <AnchoredPopover
+                                      anchorEl={captureAnalyzeMenuRef.current}
+                                      onClose={() =>
+                                        setCaptureAnalyzeMenuOpen(false)
+                                      }
                                       className="ref-browser-capture-analyze-popover"
-                                      role="menu"
+                                      estimatedWidth={280}
+                                      estimatedHeight={340}
                                     >
                                       <div className="ref-browser-capture-analyze-popover-head">
                                         {t('app.browserCaptureAnalyzeHeading')}
@@ -5488,7 +5416,7 @@ const AgentRightSidebarBrowserPanel = memo(
                                           </div>
                                         </>
                                       ) : null}
-                                    </div>
+                                    </AnchoredPopover>
                                   ) : null}
                                 </div>
                                 <button
@@ -5527,9 +5455,14 @@ const AgentRightSidebarBrowserPanel = memo(
                                     <IconDownload />
                                   </button>
                                   {captureExportMenuOpen ? (
-                                    <div
+                                    <AnchoredPopover
+                                      anchorEl={captureExportMenuRef.current}
+                                      onClose={() =>
+                                        setCaptureExportMenuOpen(false)
+                                      }
                                       className="ref-browser-capture-export-popover"
-                                      role="menu"
+                                      estimatedWidth={170}
+                                      estimatedHeight={76}
                                     >
                                       <button
                                         type="button"
@@ -5561,7 +5494,7 @@ const AgentRightSidebarBrowserPanel = memo(
                                           ? t('app.browserCaptureExporting')
                                           : t('app.browserCaptureExportHar')}
                                       </button>
-                                    </div>
+                                    </AnchoredPopover>
                                   ) : null}
                                 </div>
                               </div>

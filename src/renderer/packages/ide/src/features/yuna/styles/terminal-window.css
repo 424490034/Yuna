@@ -292,6 +292,10 @@
 	right: 0;
 	z-index: 50;
 	min-width: 220px;
+	/* 视口约束：锚点在标题栏下沿，钳制最大高度避免 profile 过多时溢出屏幕底部 */
+	max-height: calc(100vh - var(--ref-uterm-titlebar-height) - 20px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 6px;
 	border-radius: 10px;
 	border: 1px solid color-mix(in srgb, var(--void-border) 80%, transparent);
