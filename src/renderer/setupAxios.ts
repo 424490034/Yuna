@@ -79,7 +79,9 @@ axiosInstance.interceptors.response.use(
     } else {
       const messageStr =
         typeof error?.response?.data === 'string' ? error.response?.data : '';
-      if(messageStr)  {message.error(messageStr);}
+      if (messageStr) {
+        message.error(messageStr);
+      }
     }
     return Promise.reject(error);
   },
