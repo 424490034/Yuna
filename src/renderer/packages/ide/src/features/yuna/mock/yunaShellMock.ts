@@ -73,6 +73,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:markPlanExecuted',
   'chat:send',
   'chat:abort',
+  'chat:steer',
   'chat:pendingInteractions',
   'chat:editResend',
   'agent:getSession',
@@ -1305,6 +1306,12 @@ const invokeHandler = async (
     }
     case channel === 'chat:abort':
       return { ok: true };
+    case channel === 'chat:steer': {
+      // info steer：mock 线程无真实运行态，直接按入队成功返回（args=[threadId, text]）
+      const threadId = String(args[0] ?? '');
+      appendMockChatMessage(threadId, args[1]);
+      return { ok: true, queued: true };
+    }
     case channel === 'agent:getSession':
       return { ok: true, session: null };
 

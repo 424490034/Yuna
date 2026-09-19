@@ -24,6 +24,15 @@ export type ThreadListVersion = {
 
 import type { UserMessagePart } from '../utils/messageParts';
 
+/** aside 消息任务元数据（后台任务结果投递卡片数据源；与主进程 IdeChatAsyncJobMeta 字段对齐） */
+export type ChatAsyncJobMeta = {
+	jobId: string;
+	type: string;
+	status: string;
+	startTime: number;
+	label: string;
+};
+
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
@@ -32,6 +41,8 @@ export type ChatMessage = {
 	/** Present on v2 user messages. When set, `parts` is the source of truth for
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];
+	/** aside 标记（后台任务结果投递消息）；渲染层据此渲染任务卡片而非普通用户气泡 */
+	meta?: { asyncJob?: ChatAsyncJobMeta };
 };
 
 function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | undefined): boolean {
