@@ -23,6 +23,7 @@ import {
   listSubAgentSnapshotViews,
   snapshotSubAgentRegistry,
   restoreSubAgentRegistry,
+  type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
@@ -146,6 +147,14 @@ import {
 } from './threadListSummary';
 // info 恢复态门响应组装（respond 载荷 → 续跑响应；SP-1）
 import { buildGateResumeResponse } from '../../../aiRuntime/ide/chat/gateResumeCore';
+// info 后台任务接线（auto-background 结果投递 + steer 续跑）：装配 sink 与线程运行态查询
+import {
+  dropFollowUpsForThread,
+  enqueueFollowUpAndWaitIdle,
+  fireSteer,
+  initIdeAsyncJobs,
+  type IdeFollowUpEntry,
+} from '../../../aiRuntime/ide/chat/ideAsyncJobs';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -257,6 +266,8 @@ interface IdeChatMessage {
   /** 部分落盘轮的终态标记（failed/aborted）；正常完成轮无此字段（渲染层据其渲染失败态与重试） */
   status?: 'failed' | 'aborted';
   parts?: unknown[];
+  /** aside 标记（后台任务结果投递消息；渲染层据此渲染任务卡片而非普通用户气泡） */
+  meta?: { asyncJob?: IdeChatAsyncJobMeta };
 }
 
 /** 线程结构化 plan（宽松承载渲染层 ThreadPlanDraft；sourcePath 供编辑器定位） */
@@ -1495,6 +1506,93 @@ function resolveThreadWorkspaceRoot(
   );
 }
 
+/** 线程最近派发窗口记忆（后台任务投递/steer 续跑的事件路由与 dispatchTurn 窗口身份来源） */
+const threadWinByThread = new Map<string, string>();
+
+/** 记录线程最近派发窗口（dispatchTurn/chat:steer 调用点写入） */
+function rememberThreadWin(threadId: string, yunaWinId: string): void {
+  if (yunaWinId) {
+    threadWinByThread.set(threadId, yunaWinId);
+  }
+}
+
+/** 读取线程派发窗口（未记忆时回退当前聚焦该线程的窗口） */
+function readThreadWin(threadId: string): string {
+  const remembered = threadWinByThread.get(threadId);
+  if (remembered) {
+    return remembered;
+  }
+  const snapshot = readSnapshot();
+  for (const [winId, cur] of Object.entries(snapshot.currentIdByWin)) {
+    if (cur === threadId) {
+      return winId;
+    }
+  }
+  return '';
+}
+
+/**
+ * 后续轮派发（后台任务结果投递 / steer 消息续跑共用出口）：
+ * 消息先行落库（async_result 携带 aside meta）→ 推事件触发渲染层刷新 → dispatchTurn 开新轮。
+ * 抛错由调用方（派发泵/投递重试）按退避重试。
+ */
+async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === entry.threadId);
+  if (!thread) {
+    // info 线程已删除：抛错触发重试链（管理器死信上限兜底），不静默丢结果
+    throw new Error('thread-not-found');
+  }
+  const history = snapshot.messages[entry.threadId] ?? [];
+  const message: IdeChatMessage = {
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: entry.text,
+    ...(entry.kind === 'async_result' && entry.job
+      ? {
+          meta: {
+            asyncJob: {
+              jobId: entry.job.id,
+              type: entry.job.type,
+              status: entry.job.status,
+              startTime: entry.job.startTime,
+              label: entry.job.label,
+            },
+          },
+        }
+      : {}),
+  };
+  history.push(message);
+  snapshot.messages[entry.threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  const winId = readThreadWin(entry.threadId);
+  // info 渲染层刷新事件：投递卡片可见化 + 线程列表预览更新（载荷与轮级事件形状解耦）
+  pushIdeChatEvent(winId, {
+    type: 'async_job_update',
+    threadId: entry.threadId,
+    kind: entry.kind,
+  });
+  dispatchTurn(winId, entry.threadId, entry.text, {});
+}
+
+// info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
+initIdeAsyncJobs({
+  isThreadRunning: (threadId) => isIdeChatRunning(threadId),
+  dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
+  onJobSettled: (info) => {
+    pushIdeChatEvent(readThreadWin(info.threadId), {
+      type: 'async_job_update',
+      threadId: info.threadId,
+      kind: 'job_settled',
+      jobId: info.jobId,
+      status: info.status,
+      label: info.label,
+    });
+  },
+});
+
 /**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
@@ -1504,6 +1602,7 @@ function dispatchTurn(
   text: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
+  rememberThreadWin(threadId, yunaWinId);
   const snapshot = readSnapshot();
   const history = snapshot.messages[threadId] ?? [];
 
@@ -2204,6 +2303,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
       removeSubAgentTasksForThread(threadId);
+      // info 联动清理后台任务与待投递 follow-up：abortIdeChat 已取消 job，此处补投递队列（防已删线程复活轮次）
+      dropFollowUpsForThread(threadId);
       // info 清理各窗口指向被删线程的焦点（回退到同工作区列表首个）
       const fallbackId =
         threadsForWorkspaceRoot(snapshot, deletedRoot)[0]?.id ?? null;
@@ -2448,6 +2549,24 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 团队会话联动取消（无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       return { ok: true };
+    }
+    // info steer：运行中用户追加消息 → 唤醒转后台等待 + 空闲后续跑轮（对齐 omp steer 语义）
+    case 'chat:steer': {
+      const threadId = asString(argAt(args, 0));
+      const text = asString(argAt(args, 1));
+      if (!threadId || !text) {
+        return { ok: false, error: 'invalid-steer-payload' };
+      }
+      // info 线程未运行时无前台等待可中断：渲染层回落到常规发送路径
+      if (!isIdeChatRunning(threadId)) {
+        return { ok: false, error: 'not-running' };
+      }
+      rememberThreadWin(threadId, yunaWinId);
+      // info 唤醒该线程全部在等 run_command 前台等待（无等待者时 no-op，仅续跑轮）
+      fireSteer(threadId);
+      // info steer 消息以普通 user 消息入队，当前轮结束后经空闲泵派发续跑轮
+      void enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId, text });
+      return { ok: true, queued: true };
     }
     // info 团队计划审批响应（resolve 编排器挂起）
     case 'team:planApprovalRespond': {

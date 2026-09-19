@@ -150,6 +150,18 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'async_job_update';
+			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 */
+			kind: 'async_result' | 'steer' | 'job_settled';
+			/** job_settled 附带的任务标识 */
+			jobId?: string;
+			/** job_settled 附带的结算状态 */
+			status?: 'completed' | 'failed';
+			/** job_settled 附带的任务标签 */
+			label?: string;
+	  }
+	| {
+			threadId: string;
 			type: 'agent_session_sync';
 			session: AgentSessionSnapshot;
 	  }

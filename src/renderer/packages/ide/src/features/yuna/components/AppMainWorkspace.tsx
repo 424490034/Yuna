@@ -1154,6 +1154,9 @@ function AppMainWorkspaceInner() {
     markFirstToken,
     setStreaming,
     setStreamingThinking,
+    // info 后台任务续跑轮进行态恢复（async_job_update 事件重挂路由时使用）
+    setAwaitingReply,
+    setStreamingThreadId,
     setToolApprovalRequest,
     setRootUserInputRequest,
     setPlanQuestion,

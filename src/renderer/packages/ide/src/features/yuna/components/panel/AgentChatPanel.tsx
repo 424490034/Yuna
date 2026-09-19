@@ -16,6 +16,7 @@ import {
 	type SetStateAction,
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
+import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { AgentReviewPanel } from './AgentReviewPanel';
 import { AgentFileChangesPanel } from './AgentFileChanges';
 import {
@@ -1391,6 +1392,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info aside 消息（后台任务结果投递）：渲染任务卡片，不提供 inline-resend 编辑入口
+				if (m.meta?.asyncJob) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<AsyncJobAsideCard meta={m.meta.asyncJob} content={m.content} />
+						</div>
+					);
+				}
 				const userSegs = cachedUserMessageToSegments(m.content, m.parts);
 
 				return (

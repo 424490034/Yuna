@@ -4297,6 +4297,76 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   cursor: not-allowed;
 }
 
+/* 后台任务结果投递卡片（aside 消息）：只读展示，与用户气泡区分的轻量边框样式 */
+.ref-msg-aside {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border: 1px dashed var(--void-border-soft);
+  border-radius: 14px;
+  background: var(--void-bg-1);
+}
+
+.ref-msg-aside-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ref-msg-aside-title {
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ref-msg-aside-badge {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ref-msg-aside-badge--ok {
+  color: var(--void-accent);
+  background: color-mix(in srgb, var(--void-accent) 10%, transparent);
+}
+
+.ref-msg-aside-badge--err {
+  color: var(--void-danger, #ef4444);
+  background: color-mix(in srgb, var(--void-danger, #ef4444) 10%, transparent);
+}
+
+.ref-msg-aside-label {
+  margin-top: 4px;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.ref-msg-aside-body {
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-msg-aside-foot {
+  margin-top: 6px;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  user-select: text;
+}
+
 .ref-msg-user-rich {
   display: -webkit-box;
   -webkit-box-orient: vertical;

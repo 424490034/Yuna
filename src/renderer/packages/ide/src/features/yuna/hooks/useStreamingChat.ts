@@ -113,6 +113,9 @@ type StreamingSubscriptionRuntime = {
 	markFirstToken: () => void;
 	setStreaming: Dispatch<SetStateAction<string>>;
 	setStreamingThinking: Dispatch<SetStateAction<string>>;
+	/** 续跑轮进行态恢复（async_job_update 重挂路由时置回等待/流式线程标识） */
+	setAwaitingReply: Dispatch<SetStateAction<boolean>>;
+	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
 	setToolApprovalRequest: Dispatch<
 		SetStateAction<{
 			approvalId: string;
@@ -369,6 +372,38 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			}
 		}
 
+		const structuredParts: UserMessagePart[] | undefined = opts?.segments
+			? segmentsToParts(opts.segments)
+			: undefined;
+		const partsPayload =
+			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
+
+		// info steer 前置判定：本窗口持有该线程 in-flight 流且非 resend/team 时，用户消息并入「后续消息」队列：
+		// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（对齐 omp steer 语义）。
+		// info 此分支不清 planQuestion / 审批卡等挂起交互（当前轮仍在跑，门前置语义不受影响）
+		if (
+			rt.resendFromUserIndex === null &&
+			effectiveMode !== 'team' &&
+			rt.ipcInFlightChatThreadIdRef.current === targetThreadId
+		) {
+			const steerResult = (await rt.shell.invoke('chat:steer', targetThreadId, text)) as
+				| { ok?: boolean; error?: string }
+				| undefined;
+			if (steerResult?.ok) {
+				// info 乐观追加但不 beginStream：当前轮事件路由（nonce/awaitingReply）保持原状；
+				// 续跑轮派发时主进程推 async_job_update 事件，渲染层重挂路由并 loadMessages 对账
+				rt.setComposerSegments([]);
+				rt.setMessages((messages) => [
+					...messages,
+					partsPayload
+						? { role: 'user' as const, content: text, parts: partsPayload }
+						: { role: 'user' as const, content: text },
+				]);
+				return;
+			}
+			// info not-running（轮次恰好结束的竞态）：落回下方常规发送路径
+		}
+
 		rt.clearPlanQuestion();
 		rt.clearRootUserInputRequest(targetThreadId);
 
@@ -382,11 +417,6 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (effectiveMode === 'team') {
 			rt.startTeamSession(targetThreadId, text);
 		}
-		const structuredParts: UserMessagePart[] | undefined = opts?.segments
-			? segmentsToParts(opts.segments)
-			: undefined;
-		const partsPayload =
-			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
 		const optimisticUserMessage = partsPayload
 			? { role: 'user' as const, content: text, parts: partsPayload }
 			: { role: 'user' as const, content: text };
@@ -557,6 +587,34 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			const rt = runtimeRef.current;
 			const payload = raw as ChatStreamPayload;
 			if (payload.type === 'thread_title_updated') {
+				void rt.refreshThreads();
+				return;
+			}
+			if (payload.type === 'async_job_update') {
+				// info 后台任务事件（旁路 inFlight/nonce 门控）：
+				// job_settled=任务结算 → toast 提示（可点击跳转线程）；
+				// async_result/steer=结果投递或续跑轮派发 → 重挂 in-flight 路由，
+				// 让主进程 dispatchTurn 推出的无 streamNonce 轮级事件通过门控进入正常流式渲染
+				if (payload.kind === 'job_settled') {
+					const ok = payload.status !== 'failed';
+					const label = payload.label || payload.jobId || '';
+					rt.showTransientToast(
+						ok,
+						ok
+							? rt.t('agent.asyncJob.settled', { label })
+							: rt.t('agent.asyncJob.settleFailed', { label }),
+						undefined,
+						{ threadId: payload.threadId }
+					);
+				} else {
+					rt.ipcInFlightChatThreadIdRef.current = payload.threadId;
+					if (payload.threadId === rt.currentIdRef.current) {
+						rt.setAwaitingReply(true);
+						rt.setStreamingThreadId(payload.threadId);
+						// info 消息对账：投递/steer 消息已由主进程先行落库（乐观消息替换为持久化版本）
+						void rt.loadMessages(payload.threadId);
+					}
+				}
 				void rt.refreshThreads();
 				return;
 			}

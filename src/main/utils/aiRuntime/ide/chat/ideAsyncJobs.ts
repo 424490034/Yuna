@@ -1,0 +1,226 @@
+/**
+ * IDE 后台任务接线层：管理器单例 + steer 信号注册表 + 后续轮派发泵。
+ * 依赖全部注入（线程运行态查询/落库派发/事件通知），本模块不做存储与窗口操作。
+ */
+
+import {
+  IdeAsyncJobManagerCore,
+  type IdeAsyncJob,
+  type IdeAsyncJobDeliveryInfo,
+} from './asyncJobManagerCore';
+import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
+
+/** 后续轮派发条目类型：async_result=后台任务结果投递；steer=等待期用户消息续跑 */
+export type IdeFollowUpKind = 'async_result' | 'steer';
+
+/** 后续轮派发条目（FIFO 顺序派发，等线程空闲后落库 + 开新轮） */
+export interface IdeFollowUpEntry {
+  kind: IdeFollowUpKind;
+  threadId: string;
+  /** 派发文本（投递=结果 notice；steer=用户消息原文） */
+  text: string;
+  /** async_result 附带的任务快照（aside 消息 meta 数据源） */
+  job?: Pick<
+    IdeAsyncJob,
+    'id' | 'type' | 'status' | 'startTime' | 'label'
+  >;
+}
+
+/** 宿主环境注入接口（chatRpc 初始化时装配） */
+export interface IdeAsyncJobsWiring {
+  /** 线程是否有运行中对话轮（投递等待空闲的判据） */
+  isThreadRunning: (threadId: string) => boolean;
+  /** 落库 aside/steer 消息并派发新轮；抛错视为本轮派发失败（重试） */
+  dispatchFollowUp: (entry: IdeFollowUpEntry) => Promise<void>;
+  /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
+  onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
+}
+
+/** 全局装配（未初始化时降级 no-op：任务不注册，前台直跑） */
+let wiring: IdeAsyncJobsWiring | null = null;
+/** 管理器单例（懒创建；依赖 wiring 的 sink 在派发时才触达） */
+let manager: IdeAsyncJobManagerCore | null = null;
+
+/** 每线程 steer 控制器表（同一轮多个前台等待共享一次 fire） */
+const steerControllersByThread = new Map<string, Set<AbortController>>();
+/** 每线程后续轮队列 */
+const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
+/** 每线程派发泵占用标记（单消费者防重复派发） */
+const pumpBusy = new Set<string>();
+
+/** 装配宿主环境（chatRpc 模块加载时调用一次；重复调用以最后一次为准） */
+export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
+  wiring = next;
+}
+
+/** 阈值环境变量（部署级覆盖；非法/非正值回落默认） */
+export const AUTO_BACKGROUND_THRESHOLD_ENV = 'YUAN_AUTO_BACKGROUND_THRESHOLD_MS';
+
+/** 读取自动转后台阈值（毫秒）：env 覆盖 > 默认 60s（对齐 omp DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS） */
+export function getAutoBackgroundThresholdMs(): number {
+  const raw = process.env[AUTO_BACKGROUND_THRESHOLD_ENV];
+  const parsed = raw ? Number(raw) : NaN;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS;
+}
+
+/** 后台化 notice 文案（对齐 omp formatBackgroundNotice 语义；steer 前缀区分触发原因） */
+export function formatIdeBackgroundNotice(jobId: string, steer: boolean): string {
+  const reason = steer ? 'Backgrounded early due to a new user message.\n' : '';
+  return (
+    `${reason}[command backgrounded: id=${jobId}]\n` +
+    '(still running without timeout; the full result will be delivered automatically as a new message when it finishes — do not re-run it. Check status with job_status if needed.)'
+  );
+}
+
+/** 任务行单条渲染（job_status 工具输出格式；状态行 + 结果尾部裁剪） */
+export function formatIdeJobRow(job: {
+  id: string;
+  status: IdeAsyncJob['status'];
+  startTime: number;
+  label: string;
+  resultText?: string;
+  errorText?: string;
+}): string {
+  const head = `[${job.id}] ${job.status} — ${job.label}`;
+  const tail =
+    job.status === 'completed'
+      ? (job.resultText ?? '')
+      : job.status === 'failed'
+        ? (job.errorText ?? '')
+        : '';
+  const trimmed = tail.length > 2000 ? `${tail.slice(0, 2000)}\n…(truncated)` : tail;
+  return trimmed ? `${head}\n${trimmed}` : head;
+}
+
+/** 获取管理器单例；未装配 wiring 时返回 null（调用方回退前台直跑） */
+export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
+  if (!wiring) {
+    return null;
+  }
+  if (!manager) {
+    manager = new IdeAsyncJobManagerCore({
+      onSettle: (info) => {
+        wiring?.onJobSettled?.(info);
+      },
+      onDeliver: async (info, text) => {
+        await enqueueFollowUpAndWaitIdle({
+          kind: 'async_result',
+          threadId: info.threadId,
+          text,
+          job: {
+            id: info.jobId,
+            type: info.type,
+            status: info.status,
+            startTime: info.startTime,
+            label: info.label,
+          },
+        });
+      },
+    });
+  }
+  return manager;
+}
+
+/**
+ * 领取线程的 steer 信号（每次 run_command 前台等待独立领取；
+ * fireSteer 一次性中止该线程全部在等信号，对齐 omp 单消息唤醒全部 waiter）。
+ */
+export function acquireSteerSignal(threadId: string): AbortSignal {
+  const controller = new AbortController();
+  let set = steerControllersByThread.get(threadId);
+  if (!set) {
+    set = new Set();
+    steerControllersByThread.set(threadId, set);
+  }
+  set.add(controller);
+  // info 信号终止时自动注销（防长会话表泄漏；fireSteer 与 dispose 均触发 abort）
+  controller.signal.addEventListener(
+    'abort',
+    () => {
+      set?.delete(controller);
+      if (set && set.size === 0) {
+        steerControllersByThread.delete(threadId);
+      }
+    },
+    { once: true },
+  );
+  return controller.signal;
+}
+
+/** 触发线程 steer：中止全部在等前台等待并返回是否确有等待者 */
+export function fireSteer(threadId: string): boolean {
+  const set = steerControllersByThread.get(threadId);
+  if (!set || set.size === 0) {
+    return false;
+  }
+  const controllers = [...set];
+  for (const c of controllers) {
+    c.abort();
+  }
+  steerControllersByThread.delete(threadId);
+  return true;
+}
+
+/**
+ * 入队后续轮并等待线程空闲后派发（投递 sink 与 steer 续跑共用）。
+ * Promise 在「成功派发」时 resolve；线程忙时轮询等待（管理器退避重试兜底）。
+ */
+export async function enqueueFollowUpAndWaitIdle(
+  entry: IdeFollowUpEntry,
+): Promise<void> {
+  const queue = followUpQueue.get(entry.threadId) ?? [];
+  queue.push(entry);
+  followUpQueue.set(entry.threadId, queue);
+  await pumpFollowUps(entry.threadId);
+}
+
+/** 派发泵：单消费者串行派发；等线程空闲（300ms 轮询）→ 派发 → 下一轮 */
+async function pumpFollowUps(threadId: string): Promise<void> {
+  if (pumpBusy.has(threadId)) {
+    // info 已有泵在跑：它会消费包括新条目在内的整个队列
+    return;
+  }
+  pumpBusy.add(threadId);
+  try {
+    for (;;) {
+      const queue = followUpQueue.get(threadId);
+      const entry = queue?.[0];
+      if (!entry) {
+        followUpQueue.delete(threadId);
+        return;
+      }
+      // info 等线程空闲：投递/steer 与运行中轮次互斥，防双轮写库交错
+      while (wiring?.isThreadRunning(threadId)) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (!wiring) {
+        return;
+      }
+      try {
+        await wiring.dispatchFollowUp(entry);
+        queue?.shift();
+      } catch {
+        // info 派发失败（线程被删等）：退避后重试，由管理器死信上限兜底
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  } finally {
+    pumpBusy.delete(threadId);
+  }
+}
+
+/** 取消线程全部运行中任务（主对话中止/线程删除联动） */
+export function cancelIdeAsyncJobsForThread(
+  threadId: string,
+  reason?: string,
+): number {
+  return manager?.cancelAllForThread(threadId, reason) ?? 0;
+}
+
+/** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次） */
+export function dropFollowUpsForThread(threadId: string): void {
+  followUpQueue.delete(threadId);
+}

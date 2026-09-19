@@ -90,6 +90,19 @@ import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 import { createShellOutputSpillWriter } from './commandOutputSpill';
+// info run_command 自动转后台（对齐 omp auto-background）：阈值竞速 + 任务管理器 + steer 信号
+import {
+  raceJobSettlement,
+  resolveAutoBackgroundWaitMs,
+} from './asyncAutoBackground';
+import {
+  acquireSteerSignal,
+  cancelIdeAsyncJobsForThread,
+  formatIdeBackgroundNotice,
+  formatIdeJobRow,
+  getAutoBackgroundThresholdMs,
+  getIdeAsyncJobManager,
+} from './ideAsyncJobs';
 import {
   abortInteractionWaitersForThread,
   normalizeInteractionQuestions,
@@ -2941,17 +2954,24 @@ export async function buildIdeToolSet(
         'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
         'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
         'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
+        'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
+        'the full result is delivered as a new message when done — do not re-run it. Pass async:true to background immediately. ' +
         'Requires user approval before each execution.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
         timeoutMs: z
           .number()
           .optional()
-          .describe(`Timeout in ms (default 120000, max 600000)`),
+          .describe(`Timeout in ms (default 120000, max 600000; foreground waiting only)`),
+        async: z
+          .boolean()
+          .optional()
+          .describe('Background immediately without foreground waiting'),
       }),
       execute: async (input: {
         command: string;
         timeoutMs?: number;
+        async?: boolean;
       }): Promise<string> => {
         const guard = checkCommandSideEffects(input.command);
         if (guard) {
@@ -3022,110 +3042,234 @@ export async function buildIdeToolSet(
               ['-lc', input.command]
             : ['/d', '/s', '/c', input.command]
           : ['-c', input.command];
-        return new Promise<string>((resolve) => {
-          // info windowsHide 对齐 Async commandExecutor：GUI 主进程下 spawn 不闪控制台黑框
-          const child = spawn(shellCommand, shellArgs, {
-            cwd: workspaceRoot,
-            env: process.env,
-            windowsHide: true,
-            ...(process.platform !== 'win32' ? { detached: true } : {}),
-          });
-          // info 用户中止联动：abort 后杀进程树（对齐 Async commandExecutor abort 即 kill），
-          // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
-          const onAbortKill = (): void => {
-            try {
-              if (process.platform === 'win32') {
-                spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-                  windowsHide: true,
-                });
-              } else if (child.pid) {
-                process.kill(-child.pid, 'SIGKILL');
+        // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
+        // info abortSignal 挂 kill 监听（用户中止→杀进程树）；withTimeout=false 用于后台任务（无超时上限）
+        const startCommandProcess = (
+          abortSignal: AbortSignal | undefined,
+          withTimeout: boolean,
+        ): {
+          promise: Promise<string>;
+          cancelTimeout: () => void;
+          kill: () => void;
+          /** 读取进程退出码（close 后有效；后台任务失败结算判定数据源） */
+          getExitCode: () => number | null;
+        } => {
+          // info kill/计时器句柄（promise 执行体同步赋值；供后台路由转接控制权）
+          let killChildTree = (): void => undefined;
+          let cancelTimer = (): void => undefined;
+          // info 退出码记录（close 事件写入；后台 run 闭包据此映射 failed 结算）
+          let exitCode: number | null = null;
+          const promise = new Promise<string>((resolve) => {
+            // info windowsHide 对齐 Async commandExecutor：GUI 主进程下 spawn 不闪控制台黑框
+            const child = spawn(shellCommand, shellArgs, {
+              cwd: workspaceRoot,
+              env: process.env,
+              windowsHide: true,
+              ...(process.platform !== 'win32' ? { detached: true } : {}),
+            });
+            // info 用户中止联动：abort 后杀进程树（对齐 Async commandExecutor abort 即 kill），
+            // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
+            const onAbortKill = (): void => {
+              try {
+                if (process.platform === 'win32') {
+                  spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+                    windowsHide: true,
+                  });
+                } else if (child.pid) {
+                  process.kill(-child.pid, 'SIGKILL');
+                }
+              } catch {
+                /* 进程已退出时静默 */
               }
-            } catch {
-              /* 进程已退出时静默 */
+            };
+            killChildTree = onAbortKill;
+            if (abortSignal) {
+              if (abortSignal.aborted) {
+                onAbortKill();
+              } else {
+                abortSignal.addEventListener('abort', onAbortKill, {
+                  once: true,
+                });
+              }
             }
+            // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
+            const stdoutBuf = new TailBuffer();
+            const stderrBuf = new TailBuffer();
+            // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
+            const spillWriter = createShellOutputSpillWriter(workspaceRoot);
+            let settled = false;
+            const snapshotShellChanges = async (): Promise<void> => {
+              // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
+              try {
+                if (workspaceRoot && threadId) {
+                  await recordShellWorkspaceSnapshots(
+                    threadId,
+                    workspaceRoot,
+                    shellGitBeforeState,
+                    await captureShellGitState(workspaceRoot),
+                  );
+                }
+              } catch {
+                // info 快照钩子失败不阻塞命令结果返回
+              }
+            };
+            const finish = (result: string): void => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              cancelTimer();
+              if (abortSignal) {
+                abortSignal.removeEventListener('abort', onAbortKill);
+              }
+              // info 快照对账 + 溢出落盘判定完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
+              void snapshotShellChanges().finally(() => {
+                const spillResult = spillWriter?.finalize();
+                const spillNotice =
+                  spillResult?.spilled === true
+                    ? `\n[full output written to ${spillResult.logRelPath} (${spillResult.totalBytes} bytes); use read/grep on it for earlier output]`
+                    : '';
+                resolve(truncateCommandOutput(result) + spillNotice);
+              });
+            };
+            if (withTimeout) {
+              const timer = setTimeout(() => {
+                onAbortKill();
+                // info 超时输出同走编码嗅探解码（对齐 Async commandExecutor：GBK 输出不乱码）
+                finish(
+                  `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
+                );
+              }, timeoutMs);
+              cancelTimer = () => clearTimeout(timer);
+            }
+            child.stdout.on('data', (chunk: Buffer) => {
+              stdoutBuf.append(chunk);
+              spillWriter?.append(chunk);
+            });
+            child.stderr.on('data', (chunk: Buffer) => {
+              stderrBuf.append(chunk);
+              spillWriter?.append(chunk);
+            });
+            child.on('error', (err) => {
+              finish(`error: ${err.message}`);
+            });
+            child.on('close', (code) => {
+              exitCode = code;
+              const output =
+                `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
+              // info 非零退出码标记错误语义（对齐 Async isError: exitCode 非 0/非 null），模型可识别失败而非当成功推进
+              const isFailed = code !== 0 && code !== null;
+              const body =
+                output.length > 0
+                  ? `${output}\n[exit code: ${code ?? 0}]`
+                  : `[exit code: ${code ?? 0}]（无输出）`;
+              finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
+            });
+          });
+          return {
+            promise,
+            cancelTimeout: () => cancelTimer(),
+            kill: () => killChildTree(),
+            getExitCode: () => exitCode,
           };
-          const killChildTree = onAbortKill;
-          const abortSignal = interaction?.signal;
-          if (abortSignal) {
-            if (abortSignal.aborted) {
-              onAbortKill();
+        };
+        // info 后台路由前置判定：无线程归属/未装配管理器/容量满 → 全程前台直跑（对齐 omp atCapacity）；
+        // 捕获非空 threadId 供后续注册使用
+        const jobThreadId: string | null = threadId ?? null;
+        const jobManager = jobThreadId ? getIdeAsyncJobManager() : null;
+        if (!jobManager || !jobManager.hasRunningCapacity() || !jobThreadId) {
+          return startCommandProcess(interaction?.signal, true).promise;
+        }
+        // info 显式 async 参数立即转后台；否则按阈值前台等待（受工具超时预算约束，防临界抖动）
+        const waitMs =
+          input.async === true
+            ? 0
+            : resolveAutoBackgroundWaitMs(
+                getAutoBackgroundThresholdMs(),
+                timeoutMs,
+              );
+        // info steer 信号：等待期用户消息到来时立即转后台（对齐 omp steeringSignal）
+        const steerSignal = interaction
+          ? acquireSteerSignal(jobThreadId)
+          : undefined;
+        const started = startCommandProcess(interaction?.signal, true);
+        const settlement = await raceJobSettlement(
+          started.promise,
+          waitMs,
+          interaction?.signal,
+          steerSignal,
+        );
+        if (typeof settlement === 'string') {
+          // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）
+          return settlement;
+        }
+        if (settlement.kind === 'aborted') {
+          started.kill();
+          return 'error: 已由用户中止。';
+        }
+        // info 转后台：解除超时上限（对齐 omp 后台任务无 deadline），任务信号接管 kill
+        started.cancelTimeout();
+        const backgroundJob = jobManager.register({
+          threadId: jobThreadId,
+          label: input.command.replace(/\s+/g, ' ').slice(0, 80),
+          run: async (jobSignal) => {
+            if (jobSignal.aborted) {
+              started.kill();
             } else {
-              abortSignal.addEventListener('abort', onAbortKill, {
+              jobSignal.addEventListener('abort', () => started.kill(), {
                 once: true,
               });
             }
-          }
-          // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
-          const stdoutBuf = new TailBuffer();
-          const stderrBuf = new TailBuffer();
-          // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
-          const spillWriter = createShellOutputSpillWriter(workspaceRoot);
-          let settled = false;
-          const snapshotShellChanges = async (): Promise<void> => {
-            // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
-            try {
-              if (workspaceRoot && threadId) {
-                await recordShellWorkspaceSnapshots(
-                  threadId,
-                  workspaceRoot,
-                  shellGitBeforeState,
-                  await captureShellGitState(workspaceRoot),
-                );
-              }
-            } catch {
-              // info 快照钩子失败不阻塞命令结果返回
+            const text = await started.promise;
+            // info 非零退出码映射失败结算（对齐前台 error: 前缀语义与 omp bash exit≠0 → failed；
+            // 用户中止杀进程同样走 close 非 0 → 抛错后由管理器按 aborted 判 cancelled，不投递）
+            const code = started.getExitCode();
+            if (code !== null && code !== 0) {
+              throw new Error(text);
             }
-          };
-          const finish = (result: string): void => {
-            if (settled) {
-              return;
-            }
-            settled = true;
-            clearTimeout(timer);
-            if (abortSignal) {
-              abortSignal.removeEventListener('abort', onAbortKill);
-            }
-            // info 快照对账 + 溢出落盘判定完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
-            void snapshotShellChanges().finally(() => {
-              const spillResult = spillWriter?.finalize();
-              const spillNotice =
-                spillResult?.spilled === true
-                  ? `\n[full output written to ${spillResult.logRelPath} (${spillResult.totalBytes} bytes); use read/grep on it for earlier output]`
-                  : '';
-              resolve(truncateCommandOutput(result) + spillNotice);
-            });
-          };
-          const timer = setTimeout(() => {
-            killChildTree();
-            // info 超时输出同走编码嗅探解码（对齐 Async commandExecutor：GBK 输出不乱码）
-            finish(
-              `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
-            );
-          }, timeoutMs);
-          child.stdout.on('data', (chunk: Buffer) => {
-            stdoutBuf.append(chunk);
-            spillWriter?.append(chunk);
-          });
-          child.stderr.on('data', (chunk: Buffer) => {
-            stderrBuf.append(chunk);
-            spillWriter?.append(chunk);
-          });
-          child.on('error', (err) => {
-            finish(`error: ${err.message}`);
-          });
-          child.on('close', (code) => {
-            const output =
-              `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
-            // info 非零退出码标记错误语义（对齐 Async isError: exitCode 非 0/非 null），模型可识别失败而非当成功推进
-            const isFailed = code !== 0 && code !== null;
-            const body =
-              output.length > 0
-                ? `${output}\n[exit code: ${code ?? 0}]`
-                : `[exit code: ${code ?? 0}]（无输出）`;
-            finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
-          });
+            return text;
+          },
         });
+        if (!backgroundJob) {
+          // info 竞速窗口内容量被占满：回退前台等完（罕见路径，不丢结果）
+          return await started.promise;
+        }
+        return formatIdeBackgroundNotice(
+          backgroundJob.id,
+          settlement.kind === 'steer',
+        );
+      },
+    });
+    // info 后台任务查询工具（对齐 omp hub jobs 语义精简版）：模型可核对转后台命令的状态与结果
+    set['job_status'] = aiTool({
+      description:
+        'List background command jobs for this conversation (auto-backgrounded or async commands). ' +
+        'Shows status (running/completed/failed/cancelled) and result text when available. ' +
+        'Results of completed jobs are also delivered automatically as new messages.',
+      inputSchema: z.object({
+        jobId: z
+          .string()
+          .optional()
+          .describe('Specific job id to inspect; omit to list recent jobs'),
+      }),
+      execute: async (input: { jobId?: string }): Promise<string> => {
+        const mgr = getIdeAsyncJobManager();
+        if (!mgr) {
+          return '(no background job support in this session)';
+        }
+        // info 指定 id 查询单条；未指定按线程过滤列出最近任务（新任务靠前，封顶 10 条防上下文膨胀）
+        if (input.jobId?.trim()) {
+          const job = mgr.get(input.jobId.trim());
+          if (!job) {
+            return `(job not found or already cleaned up: ${input.jobId.trim()})`;
+          }
+          return formatIdeJobRow(job);
+        }
+        const rows = mgr.list(threadId).slice(0, 10);
+        if (rows.length === 0) {
+          return '(no background jobs for this conversation)';
+        }
+        return rows.map((job) => formatIdeJobRow(job)).join('\n\n');
       },
     });
     // info 终端工具：驱动共享 Universal Terminal 会话（九动作契约）。
@@ -6431,11 +6575,22 @@ export const getAttachmentDir = (): string =>
 /** 附件虚拟路径前缀（渲染层 relPath 约定，与 plan 虚拟路径同款模式） */
 export const ATTACHMENT_RELPATH_PREFIX = '.yuna/attachments/';
 
-/** 对话历史条目（content 为可见文本；parts 可选承载渲染层结构化消息） */
+/** aside 消息任务元数据（后台任务结果投递卡片的渲染数据源；不进入模型上下文额外通道） */
+export interface IdeChatAsyncJobMeta {
+  jobId: string;
+  type: string;
+  status: string;
+  startTime: number;
+  label: string;
+}
+
+/** 对话历史条目（content 为可见文本；parts 可选承载渲染层结构化消息；meta 承载 aside 标记） */
 export interface IdeChatHistoryItem {
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
+  /** aside 标记（async_result 投递消息；渲染层据此渲染任务卡片而非普通气泡） */
+  meta?: { asyncJob?: IdeChatAsyncJobMeta };
 }
 
 /** 渲染层结构化 part 的最小读取形状（宽松承载） */
@@ -7239,6 +7394,9 @@ export function abortIdeChat(threadId: string): void {
   // info 联动中止后台子代理任务（对齐 Async closeManagedAgentsForThread）：否则用户中止主对话后
   // info 子任务继续消耗 token 并执行写类工具直到自然结束
   stopSubAgentTasksForThread(threadId, '主对话已中止');
+  // info 联动取消后台任务（auto-background 命令）：中止语义对齐 omp（会话终止即取消全部任务），
+  // 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU
+  cancelIdeAsyncJobsForThread(threadId, '主对话已中止');
 }
 
 /** 终止某线程全部 running 子代理任务并对其 runtime abort（主对话中止/线程删除联动） */
