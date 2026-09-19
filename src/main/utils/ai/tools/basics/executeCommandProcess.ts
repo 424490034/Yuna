@@ -18,6 +18,7 @@ import {
   getMiseNodeDir,
   getShellConfig,
   resolveChildProcessInvocation,
+  translateCommandForShell,
 } from './executeCommandShell';
 
 /** 默认输出最大字节数（16 MB） */
@@ -157,12 +158,14 @@ function resolveProcessExitCode(params: {
 
 /**
  * 通过命令字符串构造 spawn argv（用 shell 解析）
+ * Windows PowerShell 环境下先做语法兼容翻译（cd /d、PS5.1 的 && / ||）
  * @param command - 原始命令字符串
  * @returns argv 数组（首项为 shell 可执行文件，依次为 shell args 与命令字符串）
  */
 function buildArgvFromCommand(command: string): string[] {
   const { shell, args: shellArgs } = getShellConfig();
-  return [shell, ...shellArgs, command];
+  const translated = translateCommandForShell(command, shell);
+  return [shell, ...shellArgs, translated];
 }
 
 /**

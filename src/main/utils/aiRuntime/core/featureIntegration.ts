@@ -11,7 +11,6 @@ import type { RequestScope, ModelCapabilities } from '../../aiHelper/ai/feature/
 import type { AIAssistantRuntimeConfig, AiRuntimeStreamParams } from './types';
 import { getFeatureSettings } from './featureSettings';
 import { getToolRegistry } from './tools';
-import type { ToolFilter } from './tools/types';
 import { aiLogger } from '../../logger';
 
 // info Feature 集成管线结果
@@ -27,10 +26,9 @@ function collectMcpToolIds(): Set<string> {
   const ids = new Set<string>();
   try {
     const registry = getToolRegistry();
-    const filter: ToolFilter = { namespace: 'mcp:' };
-    const namespaceMap = registry.getByNamespace(filter);
-    for (const [, entries] of namespaceMap) {
-      for (const entry of entries) {
+    // info MCP 条目的 namespace 为 mcp:<serverName>，需前缀匹配（getByNamespace 为精确相等会落空）
+    for (const entry of registry.getAll()) {
+      if (entry.namespace.startsWith('mcp:')) {
         ids.add(entry.name);
       }
     }

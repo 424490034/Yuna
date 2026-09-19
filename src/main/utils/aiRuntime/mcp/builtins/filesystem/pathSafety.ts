@@ -89,6 +89,13 @@ export async function validatePath(
     }
   }
 
-  throw new Error(`访问被拒绝:路径不在允许的目录内: ${requestedPath}`);
+  // info 拒绝时列出允许目录（截断展示），让模型可自行纠正路径
+  const rootsPreview =
+    allowedRoots.length > 8
+      ? `${allowedRoots.slice(0, 8).join(', ')} 等 ${allowedRoots.length} 个目录`
+      : allowedRoots.join(', ');
+  throw new Error(
+    `访问被拒绝:路径不在允许的目录内: ${requestedPath}（允许目录: ${rootsPreview}）`,
+  );
 }
 

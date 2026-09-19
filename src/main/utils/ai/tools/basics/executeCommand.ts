@@ -1,9 +1,13 @@
 import * as z from 'zod';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 // info 命令执行输出可能含敏感信息（token/密钥/环境变量），toModelOutput 控制模型视图
 // info 参考 openclaw 实现：PowerShell、Windows 编码处理、taskkill 进程树、字节级截断
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { requestConfirmation } from '../../utils/interaction';
 import { toolError, toolOk } from '../_shared/toolResult';
+import { getShellConfig } from './executeCommandShell';
 import windowClass from '../../../nodeServer/mainWindow';
 import { runCommandWithTimeout } from './executeCommandProcess';
 
@@ -45,6 +49,24 @@ const parameters = z.object({
     .optional(),
 });
 
+/**
+ * 解析命令执行的工作目录
+ * 优先 AI 助手工作区（OpenClaw 工作区语义）；目录不存在时兜底用户主目录，
+ * 保证 spawn 不会因 cwd 指向打包资源目录或缺失目录而失败
+ * @returns 可用的工作目录
+ */
+export async function resolveExecuteCommandCwd(): Promise<string> {
+  try {
+    const workspaceDir = await windowClass.resolveAiHelperWorkspaceDir();
+    if (workspaceDir && fs.existsSync(workspaceDir)) {
+      return workspaceDir;
+    }
+  } catch {
+    // info 解析失败走兜底目录
+  }
+  return os.homedir();
+}
+
 // info D5: 命令执行成功输出 Schema — 结构化 stdout/stderr/exitCode
 const executeCommandSuccessSchema = z.object({
   status: z.literal('ok'),
@@ -55,6 +77,7 @@ const executeCommandSuccessSchema = z.object({
   details: z.object({
     command: z.string().describe('执行的命令'),
     cwd: z.string().describe('工作目录'),
+    shell: z.string().describe('执行使用的 shell 可执行文件名'),
     timeoutMs: z.number().describe('超时时间（毫秒）'),
     exitCode: z.number().nullable().describe('退出码（null 表示被信号终止）'),
     signal: z.string().nullable().describe('终止信号（null 表示正常退出）'),
@@ -116,7 +139,9 @@ function executeCommandModelOutput(output: unknown): ToolModelOutput {
 export const executeCommand: AnyAgentTool<ExecuteCommandParams> = {
   name: 'executeCommand',
   description:
-    '在宿主机器上执行命令。该工具能力极强，默认会请求用户确认；返回结构化 stdout/stderr/exitCode，并对输出做预算截断。',
+    '在宿主机器上执行命令。该工具能力极强，默认会请求用户确认；返回结构化 stdout/stderr/exitCode，并对输出做预算截断。' +
+    'Windows 上命令通过 PowerShell 执行（结果 details.shell 可确认具体 shell）；' +
+    'PowerShell 7 之前的版本不支持 && / ||，cmd 语法的 cd /d 也不可用，这些常见写法会自动转换，其余请使用 PowerShell 语法（如用 ; 分隔、Set-Location 切换目录）。',
   parameters,
   // info D5: 输出 schema 约束 — 让 provider 做结构化输出
   outputSchema: executeCommandOutputSchema,
@@ -126,7 +151,8 @@ export const executeCommand: AnyAgentTool<ExecuteCommandParams> = {
   toModelOutput: ({ output }) => executeCommandModelOutput(output),
   execute: async (params) => {
     const { command, timeoutMs, needConfirm, maxOutputChars } = params;
-    const cwd = windowClass.getAiHelperWorkspaceDir();
+    const cwd = await resolveExecuteCommandCwd();
+    const shellName = path.basename(getShellConfig().shell);
 
     try {
       // 检查是否需要用户确认
@@ -161,6 +187,7 @@ export const executeCommand: AnyAgentTool<ExecuteCommandParams> = {
       const details = {
         command,
         cwd,
+        shell: shellName,
         timeoutMs: effectiveTimeout,
         exitCode: result.code,
         signal: result.signal,

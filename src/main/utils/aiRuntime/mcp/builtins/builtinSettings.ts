@@ -4,6 +4,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
+import fs from 'node:fs';
 import { z } from 'zod';
 import { store } from '../../../nodeServer/store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
@@ -66,12 +67,49 @@ export interface BuiltinMcpSettings {
   didiMcp: DiDiMcpBuiltinSettings;
 }
 
+/**
+ * 收集 Windows 下当前存在的盘符根目录（A:\ ... Z:\）
+ * @param existsFn - 存在性探测函数（默认 fs.existsSync，测试可注入）
+ * @returns 存在的盘符根目录列表
+ */
+export function collectWindowsDriveRoots(
+  existsFn: (p: string) => boolean = (p) => fs.existsSync(p),
+): string[] {
+  const roots: string[] = [];
+  for (let code = 65; code <= 90; code++) {
+    const drive = `${String.fromCharCode(code)}:\\`;
+    if (existsFn(drive)) {
+      roots.push(drive);
+    }
+  }
+  return roots;
+}
+
+/**
+ * filesystem 默认允许目录
+ * 家目录 + 本机全部存在的盘符根（Windows）或文件系统根（POSIX）：
+ * 生产环境 process.cwd() 指向安装目录，仅放开其盘根/家目录会导致
+ * 用户工作区位于其他盘时文件读写全被拒（"filesystem MCP 受限"）
+ * @returns 允许目录列表
+ */
+export function defaultFilesystemAllowedRoots(): string[] {
+  const roots = new Set<string>([os.homedir()]);
+  if (process.platform === 'win32') {
+    for (const driveRoot of collectWindowsDriveRoots()) {
+      roots.add(driveRoot);
+    }
+  } else {
+    roots.add(path.parse(process.cwd()).root || '/');
+  }
+  return Array.from(roots);
+}
+
 // info 默认设置
 export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
   return {
     filesystem: {
-      // info 暂不限制:允许家目录(覆盖 C:\Users\用户名\) + 项目根目录驱动
-      allowedRoots: [os.homedir(), path.parse(process.cwd()).root],
+      // info 暂不限制：允许家目录 + 本机全部现存盘符根（覆盖用户工作区所在盘）
+      allowedRoots: defaultFilesystemAllowedRoots(),
     },
     fetch: {
       timeoutMs: 30000,

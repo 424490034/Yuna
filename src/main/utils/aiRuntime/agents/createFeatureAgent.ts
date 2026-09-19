@@ -7,6 +7,7 @@ import type { FeatureAgent, FeatureAgentConfig } from './shared/featureAgent';
 import { AiRuntimeCore, getAiRuntimeCore } from '../core/AiRuntimeCore';
 import { getSqliteBackend } from '../core/session';
 import { createToolAdapter, clearApprovedTools, clearAllApprovedTools } from '../core/toolAdapter';
+import { getToolRegistry } from '../core/tools';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { OpenClawSkill } from '../core/types';
 import { AiRuntimeError } from '../core/types';
@@ -117,6 +118,35 @@ const DEFAULT_SESSION_TTL = 60 * 60 * 1000; // 1小时
 
 // ─── 通用 FeatureAgent 创建工厂 ───
 
+/**
+ * 从 ToolRegistry 查找单个 MCP 工具（审批后主动执行的兜底路径）
+ * 说明：对话 ToolSet 中的 MCP 工具由 AiRuntimeCore.buildStreamToolSet 经
+ * registry.selectActive 注入（rawTools 机制），此处仅负责审批后主动执行的按名查找
+ * @param name - 工具名（mcp__<server>__<tool> 命名格式）
+ * @returns 兼容 AnyAgentTool.execute 的工具包装；未找到时返回 undefined
+ */
+function findRegistryMcpTool(name: string): AnyAgentTool | undefined {
+  if (!name.startsWith('mcp__')) {
+    return undefined;
+  }
+  try {
+    const entry = getToolRegistry().getByName(name);
+    const sdkTool = entry?.tool as
+      | { execute?: (input: Record<string, unknown>) => Promise<unknown> }
+      | undefined;
+    if (!sdkTool || typeof sdkTool.execute !== 'function') {
+      return undefined;
+    }
+    return {
+      name,
+      description: entry?.description ?? '',
+      execute: (input: Record<string, unknown>) => sdkTool.execute!(input),
+    } as AnyAgentTool;
+  } catch {
+    return undefined;
+  }
+}
+
 // info 创建 FeatureAgent — 所有 Feature 共用此工厂
 // info 核心 chat() 流式对话逻辑在此统一实现
 export function createFeatureAgent(
@@ -174,13 +204,20 @@ export function createFeatureAgent(
 
     // info 按名称查找工具 — 审批通过后主动执行工具时使用
     // info 透传 featureKey/mode 以保证过滤逻辑与 chat() 内部一致
+    // info Feature 工具池未命中时兜底 ToolRegistry 的 mcp:* 工具
+    // info （MCP 工具由 AiRuntimeCore.buildStreamToolSet 注入 ToolSet，但不在 Feature 工具池内，
+    // info  缺此兜底会导致"MCP 工具审批通过后不真实执行"）
     findTool(
       name: string,
       featureKey?: string,
       mode?: string,
     ): AnyAgentTool | undefined {
       const tools = getFeatureTools(featureKey, mode);
-      return tools.find((t) => t.name === name);
+      const found = tools.find((t) => t.name === name);
+      if (found) {
+        return found;
+      }
+      return findRegistryMcpTool(name);
     },
 
     // info 获取可用 Skills（默认从 skillLoader 加载，Agent 可覆盖）
@@ -361,6 +398,10 @@ export function createFeatureAgent(
               conversationId,
               effectivePermissionMode,
             );
+
+            // info MCP 工具由 streamChat 的 rawTools 机制注入：
+            // info AiRuntimeCore.buildStreamToolSet 会经 registry.selectActive 全量取活跃条目（含 mcp:*），
+            // info 因此此处无需（也不应）手动合并 MCP 工具
 
             // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
             // info 多模态附件上下文由 DB 中 user 消息的 parts 字段保留，getMessages 返回纯文本时附件丢失为已知限制

@@ -131,6 +131,232 @@ function isNonInteractiveShell(shellPath: string): boolean {
 }
 
 /**
+ * 判断 shell 是否为旧版 Windows PowerShell 5.1（不支持 && / || 链操作符）
+ * @param shellPath - shell 可执行文件路径
+ * @returns true 表示 Windows PowerShell 5.1
+ */
+export function isLegacyWindowsPowerShell(shellPath: string): boolean {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  return path.basename(shellPath).toLowerCase().startsWith('powershell');
+}
+
+/**
+ * 判断 shell 是否为 PowerShell 系列（Windows 命令兼容翻译的适用范围）
+ * @param shellPath - shell 可执行文件路径
+ * @returns true 表示 pwsh / powershell
+ */
+function isPowerShellFamily(shellPath: string): boolean {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  const base = path.basename(shellPath).toLowerCase();
+  return base.startsWith('pwsh') || base.startsWith('powershell');
+}
+
+/** 命令链切分结果：引号外按 && / || 切分后的片段与操作符序列 */
+type CommandChain = {
+  /** 片段列表（保留原始空白） */
+  segments: string[];
+  /** 片段间的操作符序列（长度 = segments.length - 1） */
+  operators: Array<'&&' | '||'>;
+};
+
+/**
+ * 在引号外按 && / || 切分命令字符串
+ * 单引号/双引号内的 && 与 || 不参与切分，双引号内的反引号转义跳过下一字符
+ * @param command - 原始命令字符串
+ * @returns 切分结果；无顶层链操作符时返回 null
+ */
+function splitCommandChain(command: string): CommandChain | null {
+  const segments: string[] = [];
+  const operators: Array<'&&' | '||'> = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i];
+
+    // info 双引号内反引号为转义符，跳过下一字符
+    if (inDouble && char === '`' && i + 1 < command.length) {
+      current += char + command[i + 1];
+      i++;
+      continue;
+    }
+
+    // info 引号状态切换（PowerShell 单双引号不互相嵌套）
+    if (char === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (char === '"' && !inSingle) {
+      inDouble = !inDouble;
+    }
+
+    // info 引号外遇到链操作符则切分
+    if (!inSingle && !inDouble) {
+      const twoChars = command.slice(i, i + 2);
+      if (twoChars === '&&' || twoChars === '||') {
+        segments.push(current);
+        operators.push(twoChars);
+        current = '';
+        i++;
+        continue;
+      }
+    }
+
+    current += char;
+  }
+
+  // info 无顶层链操作符：不翻译
+  if (operators.length === 0) {
+    return null;
+  }
+
+  segments.push(current);
+  return { segments, operators };
+}
+
+/**
+ * 改写单个片段中的 cmd 语法 cd /d（所有 PowerShell 版本均不识别 /d 参数）
+ * 保留命令名大小写，仅移除 /d 标志
+ * @param segment - 命令片段
+ * @returns 改写后的片段
+ */
+function rewriteCdDrive(segment: string): string {
+  return segment.replace(/^(\s*(?:cd|chdir))\s+\/[dD]\b/i, '$1');
+}
+
+/**
+ * 规范化片段中的重定向符号空格（引号外）
+ * PowerShell 5.1 对 `word>file`（无空格重定向）按字面量参数处理且不报错（cmd/bash 习惯写法），
+ * 在重定向符前补空格（`word >file`，运算符后无需空格）；`2>`/`2>&1` 等流重定向与引号内内容不受影响
+ * @param segment - 命令片段
+ * @returns 规范化后的片段
+ */
+function normalizeRedirection(segment: string): string {
+  let out = '';
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < segment.length; i++) {
+    const char = segment[i];
+
+    // info 双引号内反引号为转义符，跳过下一字符
+    if (inDouble && char === '`' && i + 1 < segment.length) {
+      out += char + segment[i + 1];
+      i++;
+      continue;
+    }
+
+    // info 引号状态切换
+    if (char === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (char === '"' && !inSingle) {
+      inDouble = !inDouble;
+    }
+
+    if (!inSingle && !inDouble && char === '>') {
+      // info 前一字符为空白/数字（流重定向 2>）/其他重定向符号时不补空格
+      const prev = out.slice(-1);
+      const isStreamOrSpaced = /[\s\d>&|<({]/.test(prev);
+      if (!isStreamOrSpaced) {
+        out += ' ';
+      }
+      // info 追加重定向 >>
+      if (segment[i + 1] === '>') {
+        out += '>>';
+        i++;
+        continue;
+      }
+    }
+
+    out += char;
+  }
+
+  return out;
+}
+
+/**
+ * 片段级兼容改写：cd /d + 重定向空格规范化
+ * @param segment - 命令片段
+ * @returns 改写后的片段
+ */
+function normalizeSegment(segment: string): string {
+  return normalizeRedirection(rewriteCdDrive(segment));
+}
+
+/**
+ * 把引号外的 && / || 链翻译为 PowerShell 5.1 兼容形式
+ * 使用跟踪变量平铺展开，完整保持 cmd 左结合语义：
+ *   A && B || C → A; $v = $?; if ($v) { B; $v = $? }; if (-not $v) { C }
+ * @param chain - 切分结果
+ * @returns 翻译后的命令字符串
+ */
+function buildPowerShell51Chain(chain: CommandChain): string {
+  const varName = '$yunaChainOk';
+  const parts: string[] = [
+    `${normalizeSegment(chain.segments[0]).trim()}; ${varName} = $?`,
+  ];
+
+  for (let i = 1; i < chain.segments.length; i++) {
+    const operator = chain.operators[i - 1];
+    const condition = operator === '&&' ? varName : `-not ${varName}`;
+    const segment = normalizeSegment(chain.segments[i]).trim();
+    parts.push(`if (${condition}) { ${segment}; ${varName} = $? }`);
+  }
+
+  return parts.join('; ');
+}
+
+/**
+ * Windows PowerShell 命令兼容翻译
+ * 解决模型输出 cmd/bash 习惯语法与 PowerShell 执行环境不匹配的问题：
+ * 1. 所有 PowerShell 版本：cd /d X（cmd 专属）→ cd X（Set-Location 别名，跨盘等价）
+ * 2. 所有 PowerShell 版本：word>file（无空格重定向，PS 5.1 按字面量静默处理）→ word > file
+ * 3. Windows PowerShell 5.1：&& / ||（PS 7 起才支持）→ 跟踪变量平铺翻译，语义与 cmd 一致
+ * 引号内的 && 与 || 不参与翻译
+ * @param command - 原始命令字符串
+ * @param shellPath - shell 可执行文件路径
+ * @returns 翻译后的命令字符串（无需翻译时原样返回）
+ */
+export function translateCommandForShell(
+  command: string,
+  shellPath: string,
+): string {
+  if (!command || !isPowerShellFamily(shellPath)) {
+    return command;
+  }
+
+  // info 切分顶层链；无 && / || 时仅需处理 cd /d 与重定向规范化
+  const chain = splitCommandChain(command);
+  if (!chain) {
+    const normalized = normalizeSegment(command);
+    return normalized === command ? command : normalized;
+  }
+
+  // info PS 7+ 原生支持 && / ||，仅当存在兼容改写点时才重建命令
+  if (!isLegacyWindowsPowerShell(shellPath)) {
+    const rewritten = chain.segments.map((segment) => normalizeSegment(segment));
+    const changed = rewritten.some(
+      (segment, index) => segment !== chain.segments[index],
+    );
+    if (!changed) {
+      return command;
+    }
+    return rewritten.reduce(
+      (acc, segment, index) =>
+        index === 0
+          ? segment.trim()
+          : `${acc} ${chain.operators[index - 1]} ${segment.trim()}`,
+      '',
+    );
+  }
+
+  return buildPowerShell51Chain(chain);
+}
+
+/**
  * 获取 shell 配置
  * Windows 上使用 PowerShell，POSIX 上根据 SHELL 环境变量或 PATH 解析
  * @returns shell 配置 { shell, args }
