@@ -274,6 +274,7 @@ const invokeIdeChatRpc = async (
 const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:get',
   'workspace:pickFolder',
+  'workspace:pickDirectory',
   'workspace:openPath',
   'workspace:closeFolder',
   'workspace:listRecents',
@@ -1219,6 +1220,8 @@ const invokeHandler = async (
           .includes(String(args[1] ?? '').toLowerCase()),
       );
     case channel === 'workspace:pickFolder':
+      return mockWorkspace.currentRoot;
+    case channel === 'workspace:pickDirectory':
       return mockWorkspace.currentRoot;
     case channel === 'workspace:closeFolder':
       return { ok: true };

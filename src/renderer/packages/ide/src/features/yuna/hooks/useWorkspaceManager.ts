@@ -110,6 +110,48 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		void refreshFolders();
 	}, [refreshFolders]);
 
+	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份，点击可恢复完整组合） */
+	const [workspaceFileRecents, setWorkspaceFileRecents] = useState<string[]>([]);
+	/** 主项目 → 参考项目记忆（agent 侧栏树级展示数据源） */
+	const [refsByPath, setRefsByPath] = useState<Record<string, string[]>>({});
+
+	/** 拉取最近列表与主项目参考记忆（错误/无 shell 返回 null，由调用方决定兜底行为） */
+	const fetchWorkspaceRecents = useCallback(async (): Promise<{
+		paths: string[];
+		workspaceFiles: string[];
+		entries: RecentWorkspaceEntry[];
+		refs: Record<string, string[]>;
+	} | null> => {
+		if (!shell) return null;
+		try {
+			const r = (await shell.invoke('workspace:listRecents')) as {
+				paths?: string[];
+				workspaceFiles?: string[];
+				recents?: RecentWorkspaceEntry[];
+				refsByPath?: Record<string, string[]>;
+			};
+			return {
+				paths: Array.isArray(r.paths) ? r.paths : [],
+				workspaceFiles: Array.isArray(r.workspaceFiles) ? r.workspaceFiles : [],
+				entries: Array.isArray(r.recents) ? r.recents : [],
+				refs:
+					r.refsByPath && typeof r.refsByPath === 'object' ? r.refsByPath : {},
+			};
+		} catch {
+			return null;
+		}
+	}, [shell]);
+
+	/** 刷新最近列表与参考记忆（参考项目增删成功后同步 agent 侧栏，无需切换工作区） */
+	const refreshWorkspaceRecents = useCallback(async (): Promise<void> => {
+		const state = await fetchWorkspaceRecents();
+		if (!state) return;
+		setFolderRecents(state.paths);
+		setRecentEntries(state.entries);
+		setWorkspaceFileRecents(state.workspaceFiles);
+		setRefsByPath(state.refs);
+	}, [fetchWorkspaceRecents]);
+
 	/**
 	 * 添加参考项目（主进程校验嵌套/去重；成功后刷新 folder 列表）。
 	 * mainPath 指定时为历史主项目绑定（不要求当前已挂载工作区）；缺省作用于当前工作区。
@@ -125,12 +167,15 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 			setReferenceActionBusy(true);
 			try {
 				const args = mainPath ? [absPath, mainPath] : [absPath];
-				const r = (await shell.invoke('workspace:addReference', args)) as {
+				// info shell.invoke 为变参语义（channel, ...args），必须逐参展开传递；整体传数组会在主进程侧解析为嵌套数组导致路径判空
+				const r = (await shell.invoke('workspace:addReference', ...args)) as {
 					ok?: boolean;
 					error?: string;
 				};
 				if (r?.ok) {
 					await refreshFolders();
+					// info 同步刷新参考记忆 refsByPath，agent 侧栏参考树即时反映新增
+					await refreshWorkspaceRecents();
 					return { ok: true };
 				}
 				return { ok: false, error: r?.error ?? 'unknown' };
@@ -140,7 +185,7 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 				setReferenceActionBusy(false);
 			}
 		},
-		[shell, workspace, referenceActionBusy, refreshFolders]
+		[shell, workspace, referenceActionBusy, refreshFolders, refreshWorkspaceRecents]
 	);
 
 	/** 移除参考项目（主项目不可移除；成功后刷新 folder 列表） */
@@ -157,6 +202,8 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 				};
 				if (r?.ok) {
 					await refreshFolders();
+					// info 同步刷新参考记忆 refsByPath，agent 侧栏参考树即时反映移除
+					await refreshWorkspaceRecents();
 					return { ok: true };
 				}
 				return { ok: false, error: r?.error ?? 'unknown' };
@@ -166,7 +213,7 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 				setReferenceActionBusy(false);
 			}
 		},
-		[shell, workspace, referenceActionBusy, refreshFolders]
+		[shell, workspace, referenceActionBusy, refreshFolders, refreshWorkspaceRecents]
 	);
 
 	// ── 文件列表（按需拉取）──────────────────────────────────────────────────
@@ -271,11 +318,7 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 
 	// ── 最近工作区 ────────────────────────────────────────────────────────────
 
-	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份，点击可恢复完整组合） */
-	const [workspaceFileRecents, setWorkspaceFileRecents] = useState<string[]>([]);
-	/** 主项目 → 参考项目记忆（agent 侧栏树级展示数据源） */
-	const [refsByPath, setRefsByPath] = useState<Record<string, string[]>>({});
-
+	// info 工作区切换时重拉最近列表与参考记忆（agent 侧栏数据源）
 	useEffect(() => {
 		if (!shell) {
 			setHomeRecents([]);
@@ -288,37 +331,26 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		if (workspace) setHomeRecents([]);
 		let cancelled = false;
 		void (async () => {
-			try {
-				const r = (await shell.invoke('workspace:listRecents')) as {
-					paths?: string[];
-					workspaceFiles?: string[];
-					recents?: RecentWorkspaceEntry[];
-					refsByPath?: Record<string, string[]>;
-				};
-				if (cancelled) return;
-				const paths = Array.isArray(r.paths) ? r.paths : [];
-				const wsFiles = Array.isArray(r.workspaceFiles) ? r.workspaceFiles : [];
-				const entries = Array.isArray(r.recents) ? r.recents : [];
-				const refs = r.refsByPath && typeof r.refsByPath === 'object' ? r.refsByPath : {};
-				if (!workspace) setHomeRecents(paths);
-				setFolderRecents(paths);
-				setRecentEntries(entries);
-				setWorkspaceFileRecents(wsFiles);
-				setRefsByPath(refs);
-			} catch {
-				if (!cancelled) {
-					setHomeRecents([]);
-					setFolderRecents([]);
-					setRecentEntries([]);
-					setWorkspaceFileRecents([]);
-					setRefsByPath({});
-				}
+			const state = await fetchWorkspaceRecents();
+			if (cancelled) return;
+			if (!state) {
+				setHomeRecents([]);
+				setFolderRecents([]);
+				setRecentEntries([]);
+				setWorkspaceFileRecents([]);
+				setRefsByPath({});
+				return;
 			}
+			if (!workspace) setHomeRecents(state.paths);
+			setFolderRecents(state.paths);
+			setRecentEntries(state.entries);
+			setWorkspaceFileRecents(state.workspaceFiles);
+			setRefsByPath(state.refs);
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [shell, workspace]);
+	}, [shell, workspace, fetchWorkspaceRecents]);
 
 	/** 清空最近打开列表（顶部菜单「清除最近打开」入口） */
 	const clearRecents = useCallback(async (): Promise<boolean> => {

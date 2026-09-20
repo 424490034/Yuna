@@ -436,7 +436,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		}
 		setPickerBusy(true);
 		try {
-			const r = (await shell.invoke('workspace:pickFolder')) as {
+			// info 添加参考项目仅需路径：用纯选择语义 pickDirectory，避免 pickFolder 的挂载副作用把所选目录顶成主项目
+			const r = (await shell.invoke('workspace:pickDirectory')) as {
 				ok?: boolean;
 				canceled?: boolean;
 				path?: string;

@@ -887,7 +887,16 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return openWorkspaceFileByPath(target);
     }
 
-    // info 原生目录选择并挂载
+    // info 纯目录选择（无挂载副作用）：仅返回所选路径；需要「选择即挂载为主项目」语义时用 workspace:pickFolder
+    case 'workspace:pickDirectory': {
+      const picked = await pickDirectory(yunaWinId);
+      if (!picked.ok || !picked.path) {
+        return { ok: false, canceled: picked.canceled === true };
+      }
+      return { ok: true, path: picked.path };
+    }
+
+    // info 原生目录选择并挂载为主项目
     case 'workspace:pickFolder': {
       const picked = await pickDirectory(yunaWinId);
       if (!picked.ok || !picked.path) {

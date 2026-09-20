@@ -1712,33 +1712,42 @@ function AppMainWorkspaceInner() {
           archived.push(t);
         }
       }
+      // info 当前行判定（参考树数据源选择：当前行走 folders 实时数据）
+      const isCurrentRow =
+        !!workspace && pathKey === normWorkspaceRootKey(workspace);
+      // info 行身份键（与主进程 normRootKey 同构：归一 + 尾斜杠剥离）
+      const rowIdentityKey = pathKey.replace(/\/+$/, '');
       return {
         path,
         name: workspaceAliases[path]?.trim() || workspacePathDisplayName(path),
         parent: workspacePathParent(path),
-        isCurrent:
-          !!workspace &&
-          normWorkspaceRootKey(path) === normWorkspaceRootKey(workspace),
+        isCurrent: isCurrentRow,
         isCollapsed: isAgentWorkspaceCollapsed(
           path,
           collapsedAgentWorkspacePaths,
         ),
         /** .yuna-workspace 文件身份（组合工作区分组） */
         isWorkspaceFile: /\.yuna-workspace$/i.test(path),
-        /** 参考项目树（来自 listRecents 的 refsByPath 记忆） */
-        refs: (
-          refsByPath[
-            path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-          ] ?? []
-        ).map((refPath) => ({
-          rootKey: refPath
-            .replace(/\\/g, '/')
-            .replace(/\/+$/, '')
-            .toLowerCase(),
-          name:
-            refPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ??
-            refPath,
-        })),
+        /** 参考项目树：当前行读 folders 实时数据（身份升级后 refsByPath 记忆键随身份迁移，行路径不可反查）；历史行按身份键查 refsByPath 记忆 */
+        refs: isCurrentRow
+          ? folders
+              .filter((f) => f.kind === 'reference')
+              .map((f) => ({ rootKey: f.rootKey, name: f.name }))
+          : (
+              refsByPath[`folder:${rowIdentityKey}`] ??
+              refsByPath[`file:${rowIdentityKey}`] ??
+              refsByPath[`untitled:${rowIdentityKey}`] ??
+              refsByPath[rowIdentityKey] ??
+              []
+            ).map((refPath) => ({
+              rootKey: refPath
+                .replace(/\\/g, '/')
+                .replace(/\/+$/, '')
+                .toLowerCase(),
+              name:
+                refPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ??
+                refPath,
+            })),
         threadCount: list.length,
         todayThreads: today,
         archivedThreads: archived,
@@ -1754,6 +1763,7 @@ function AppMainWorkspaceInner() {
     workspaceAliases,
     collapsedAgentWorkspacePaths,
     refsByPath,
+    folders,
   ]);
 
   /** 是否已有会话内容（消息或等待回复） */
@@ -2666,9 +2676,8 @@ function AppMainWorkspaceInner() {
       if (!picked?.ok || !picked.path) {
         return;
       }
-      const r = (await shell.invoke('workspace:saveUntitled', [
-        picked.path,
-      ])) as {
+      // info shell.invoke 为变参语义：路径逐参传递，数组包裹会被主进程解析为空串并静默回落默认保存路径
+      const r = (await shell.invoke('workspace:saveUntitled', picked.path)) as {
         ok?: boolean;
       };
       if (r?.ok) {
@@ -3816,6 +3825,8 @@ function AppMainWorkspaceInner() {
           return t('app.referenceErrNotDir');
         case 'path-not-found':
           return t('app.referenceErrNotFound');
+        case 'invalid-path':
+          return t('app.referenceErrInvalidPath');
         default:
           return code ?? t('app.referenceErrUnknown');
       }
@@ -3865,7 +3876,7 @@ function AppMainWorkspaceInner() {
       } else {
         showTransientToast(
           false,
-          t('app.referenceAddFailed', { reason: mapReferenceError(r.error) }),
+          t('app.referenceRemoveFailed', { reason: mapReferenceError(r.error) }),
         );
       }
       return r.ok;
@@ -3885,7 +3896,8 @@ function AppMainWorkspaceInner() {
       if (!shell) {
         return;
       }
-      const picked = (await shell.invoke('workspace:pickFolder')) as {
+      // info 绑定参考项目仅需路径：用纯选择语义 pickDirectory，避免 pickFolder 的挂载副作用把所选目录顶成主项目
+      const picked = (await shell.invoke('workspace:pickDirectory')) as {
         ok?: boolean;
         canceled?: boolean;
         path?: string;

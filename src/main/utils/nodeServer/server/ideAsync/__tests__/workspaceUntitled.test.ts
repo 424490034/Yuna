@@ -225,6 +225,47 @@ describe('pickSaveUntitledPath 原生保存对话框', () => {
   });
 });
 
+describe('workspace:pickDirectory 纯选择语义', () => {
+  // info 与 workspaceRpc 同源引用（moduleNameMapper 单例）：直接改写 dialog.showOpenDialog
+  const openDialog = (electron as unknown as {
+    dialog: { showOpenDialog: unknown };
+  }).dialog;
+
+  afterEach(() => {
+    (openDialog as { showOpenDialog: unknown }).showOpenDialog = () =>
+      Promise.resolve({ canceled: true, filePaths: [] });
+  });
+
+  it('确认后仅返回路径，不改变 root 与 recents（无挂载副作用）', async () => {
+    await workspaceRpc(makeProps('workspace:openPath', [mainRoot]));
+    const before = readWorkspaceSnapshotV2();
+    const target = path.join(base, 'just-pick');
+    await fs.mkdir(target, { recursive: true });
+    (openDialog as { showOpenDialog: unknown }).showOpenDialog = () =>
+      Promise.resolve({ canceled: false, filePaths: [target] });
+    const r = await workspaceRpc(makeProps('workspace:pickDirectory', []));
+    expect(r).toMatchObject({ ok: true, path: target });
+    const after = readWorkspaceSnapshotV2();
+    expect(after.root).toBe(before.root);
+    expect(after.recents).toEqual(before.recents);
+  });
+
+  it('取消返回 canceled', async () => {
+    const r = await workspaceRpc(makeProps('workspace:pickDirectory', []));
+    expect(r).toMatchObject({ ok: false, canceled: true });
+  });
+
+  it('对照：pickFolder 确认后挂载为主项目（既有语义保护）', async () => {
+    const target = path.join(base, 'mount-on-pick');
+    await fs.mkdir(target, { recursive: true });
+    (openDialog as { showOpenDialog: unknown }).showOpenDialog = () =>
+      Promise.resolve({ canceled: false, filePaths: [target] });
+    const r = await workspaceRpc(makeProps('workspace:pickFolder', []));
+    expect(r).toMatchObject({ ok: true, path: path.resolve(target) });
+    expect(readWorkspaceSnapshotV2().root).toBe(path.resolve(target));
+  });
+});
+
 describe('listRecents 工作区文件身份保留', () => {
   it('保存的 .yuna-workspace 文件不被剪枝，响应拆分 paths 与 workspaceFiles', async () => {
     // info 前置：openWorkspaceFile 已把 wsFile 写入 recents（前一组用例）；再造一个目录条目
