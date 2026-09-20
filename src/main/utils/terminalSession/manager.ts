@@ -3,7 +3,10 @@ import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import kill from 'tree-kill';
-import { buildPtyEnv, resolvePowerShellPath } from '../shell';
+import {
+  buildPowerShellInteractiveArgs,
+  resolvePowerShellPath,
+} from '../shell';
 import { IpcMainKey } from '../../consts';
 import type {
   TerminalSessionCreateParams,
@@ -17,6 +20,9 @@ import type {
 
 // 终端输出缓存最大长度
 const TERMINAL_OUTPUT_BUFFER_LIMIT = 200000;
+
+// 输出广播攒批上限字符数（对齐全能终端链路 terminalSessionService 的同款机制）
+const MAX_BROADCAST_CHUNK_CHARS = 64 * 1024;
 
 // 默认终端列数
 const DEFAULT_TERMINAL_COLS = 120;
@@ -33,6 +39,12 @@ interface TerminalSessionEntity {
   term: pty.IPty;
   attachedWebContents: Set<Electron.WebContents>;
   outputBuffer: string;
+  // info 攒批广播待发数据块队列（合并高频小 chunk，减少 IPC 碎片写入）
+  pendingBroadcastChunks: string[];
+  // info 攒批队列当前累计字符数
+  pendingBroadcastChars: number;
+  // info 是否已调度 setImmediate 的延迟 flush
+  broadcastScheduled: boolean;
   exitCode?: number;
   signal?: number;
 }
@@ -89,10 +101,15 @@ class TerminalSessionManager {
 
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const cwd = resolveTerminalCwd(params.cwd);
-    const term = pty.spawn(shell, [], {
+    // info PowerShell 强制 UTF-8 编码启动（对齐全能终端链路）：中文 Windows 默认 GBK，
+    // info agent TUI 的 UTF-8 输出被 conpty 按 GBK 解码会多字节边界错乱，TUI 内容错位
+    const spawnArgs =
+      os.platform() === 'win32' ? buildPowerShellInteractiveArgs() : [];
+    // info 环境变量仅继承主进程环境，不额外注入 TERM 声明
+    const term = pty.spawn(shell, spawnArgs, {
       name: 'xterm-256color',
       cwd,
-      env: buildPtyEnv(),
+      env: { ...(process as unknown as NodeJS.Process).env },
       cols: params.cols || DEFAULT_TERMINAL_COLS,
       rows: params.rows || DEFAULT_TERMINAL_ROWS,
     });
@@ -104,6 +121,9 @@ class TerminalSessionManager {
       term,
       attachedWebContents: new Set<Electron.WebContents>(),
       outputBuffer: '',
+      pendingBroadcastChunks: [],
+      pendingBroadcastChars: 0,
+      broadcastScheduled: false,
     };
 
     this.sessions.set(sessionId, session);
@@ -114,12 +134,14 @@ class TerminalSessionManager {
 
     term.onData((data) => {
       this.appendOutput(session, data);
-      this.broadcastOutput(session, data);
+      this.queueBroadcastOutput(session, data);
     });
     term.onExit(({ exitCode, signal }) => {
       session.status = 'exited';
       session.exitCode = exitCode;
       session.signal = signal;
+      // info 退出前刷出攒批队列中残留的输出，保证尾部数据不丢失
+      this.flushPendingBroadcast(session);
       this.broadcastExit(session, exitCode, signal);
     });
 
@@ -219,8 +241,39 @@ class TerminalSessionManager {
     }
   }
 
-  // 广播终端输出
-  private broadcastOutput(session: TerminalSessionEntity, data: string): void {
+  // 排队广播输出：攒批合并（对齐全能终端链路），超过上限立即刷出，否则等下一个 setImmediate
+  private queueBroadcastOutput(
+    session: TerminalSessionEntity,
+    data: string,
+  ): void {
+    session.pendingBroadcastChunks.push(data);
+    session.pendingBroadcastChars += data.length;
+
+    if (session.pendingBroadcastChars >= MAX_BROADCAST_CHUNK_CHARS) {
+      this.flushPendingBroadcast(session);
+      return;
+    }
+
+    if (session.broadcastScheduled) {
+      return;
+    }
+
+    session.broadcastScheduled = true;
+    setImmediate(() => this.flushPendingBroadcast(session));
+  }
+
+  // 立即刷出攒批队列中待广播的输出数据
+  private flushPendingBroadcast(session: TerminalSessionEntity): void {
+    session.broadcastScheduled = false;
+
+    if (session.pendingBroadcastChars === 0) {
+      return;
+    }
+
+    const data = session.pendingBroadcastChunks.join('');
+    session.pendingBroadcastChunks = [];
+    session.pendingBroadcastChars = 0;
+
     session.attachedWebContents.forEach((webContents) => {
       if (webContents.isDestroyed()) {
         session.attachedWebContents.delete(webContents);

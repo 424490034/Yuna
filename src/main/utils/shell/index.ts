@@ -93,6 +93,25 @@ export function resolvePowerShellPath(): string {
 }
 
 /**
+ * 构建 PowerShell 交互式启动参数（强制 UTF-8 编码）
+ * 中文 Windows 默认 console 编码为 GBK，agent TUI（opencode 等）输出 UTF-8 字节流
+ * 会被 conpty 按 GBK 解码，多字节序列边界错乱导致 TUI 菜单内容错位与滚动残留；
+ * 启动时强制 Input/Output/$OutputEncoding 均为 UTF-8 以对齐全能终端链路
+ * @returns PowerShell 启动参数数组
+ */
+export function buildPowerShellInteractiveArgs(): string[] {
+  return [
+    '-NoLogo',
+    '-NoExit',
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-Command',
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+  ];
+}
+
+/**
  * 构建 PTY 进程环境变量
  * 在继承父进程环境的基础上注入终端能力声明：
  * - TERM=xterm-256color：声明 256 色终端类型

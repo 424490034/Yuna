@@ -71,7 +71,8 @@ const termOptions: ITerminalOptions = {
     brightBlack: '#808080',
     brightWhite: '#ffffff',
   },
-  convertEol: true,
+  // info 不设 convertEol：agent TUI（opencode 等）的裸 LF 期望"下移保列"语义，
+  // info 转成 CRLF 会列归零，TUI 差分重绘时内容错位与行边缘残留
   cursorBlink: true,
   cursorStyle: 'bar',
   cursorWidth: 7,

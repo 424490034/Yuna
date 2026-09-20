@@ -1,7 +1,11 @@
 import * as pty from '@lydell/node-pty';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { buildPtyEnv, resolvePowerShellPath } from '../shell';
+import {
+  buildPtyEnv,
+  buildPowerShellInteractiveArgs,
+  resolvePowerShellPath,
+} from '../shell';
 import { NodeIPCServerUrl } from '../nodeServer/consts/router';
 import type { Socket } from 'socket.io';
 
@@ -92,13 +96,19 @@ export class RemoteTerminalManager {
   create(params: RemoteTerminalCreateParams, socket?: Socket): { sessionId: string; pid: number; cwd?: string; createdAt: number } {
     const sessionId = randomUUID();
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
-    const term = pty.spawn(shell, [], {
-      name: 'xterm-256color',
-      cols: params.cols || DEFAULT_TERMINAL_COLS,
-      rows: params.rows || DEFAULT_TERMINAL_ROWS,
-      cwd: params.cwd,
-      env: buildPtyEnv(),
-    });
+    // info PowerShell 强制 UTF-8 编码启动（对齐其他终端链路）：中文 Windows 默认 GBK，
+    // info agent TUI 的 UTF-8 输出会被 conpty 错误解码导致 TUI 内容错位
+    const term = pty.spawn(
+      shell,
+      os.platform() === 'win32' ? buildPowerShellInteractiveArgs() : [],
+      {
+        name: 'xterm-256color',
+        cols: params.cols || DEFAULT_TERMINAL_COLS,
+        rows: params.rows || DEFAULT_TERMINAL_ROWS,
+        cwd: params.cwd,
+        env: buildPtyEnv(),
+      },
+    );
     const session: RemoteTerminalSession = {
       sessionId,
       term,

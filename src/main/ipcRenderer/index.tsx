@@ -8,6 +8,7 @@ import path from 'node:path';
 import kill from 'tree-kill';
 import { ipcMainHandle, ipcMainOn } from './ipcMain';
 import { IpcMainKey } from '../consts';
+import { buildPowerShellInteractiveArgs } from '../utils/shell';
 import { isExistFile } from '../utils/node/utils';
 import { RECORDING_PATH } from '../config/folderAssets';
 import { registerOrderListen } from './order';
@@ -157,9 +158,16 @@ export const terminalCreate = (
   extraEnv?: Record<string, string>,
   spawnOpts?: { shell?: string; args?: string[] },
 ) => {
-  const defaultShell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
+  const isWin = os.platform() === 'win32';
+  const defaultShell = isWin ? 'powershell.exe' : 'bash';
   const shell = spawnOpts?.shell && spawnOpts.shell.trim() ? spawnOpts.shell.trim() : defaultShell;
-  const spawnArgs = Array.isArray(spawnOpts?.args) ? spawnOpts.args : [];
+  // info 未指定 args 时 PowerShell 强制 UTF-8 编码启动（对齐其他终端链路）：
+  // info 中文 Windows 默认 GBK，agent TUI 的 UTF-8 输出会被 conpty 错误解码
+  const spawnArgs = Array.isArray(spawnOpts?.args) && spawnOpts.args.length > 0
+    ? spawnOpts.args
+    : isWin && /powershell|pwsh/i.test(shell)
+      ? buildPowerShellInteractiveArgs()
+      : [];
 
   // info 合并注入 env 到终端进程（未传时仅继承主进程 env，兼容普通终端）
   const env = {

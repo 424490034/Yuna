@@ -75,7 +75,8 @@ const termOptions: ITerminalOptions = {
     brightBlack: '#808080',
     brightWhite: '#ffffff',
   },
-  convertEol: true,
+  // info 不设 convertEol：agent TUI（opencode 等）的裸 LF 期望"下移保列"语义，
+  // info 转成 CRLF 会列归零，TUI 差分重绘时内容错位与行边缘残留
   cursorBlink: true, // 光标是否闪烁
   cursorStyle: 'bar',
   cursorWidth: 7,
@@ -329,6 +330,10 @@ export const TerminalCard = ({
 
       // Unicode 11 支持
       unicode11Addon.current?.activate(xtermInit);
+      // info 显式切到 Unicode 11：activate 仅注册宽度 provider；不切版本则 CJK/emoji 宽度
+      // info 仍按 v6 计算，与 agent TUI（opencode/claude code 等）的 v11 列定位不一致，
+      // info 差分重绘时行边缘出现旧帧残留碎片
+      xtermInit.unicode.activeVersion = '11';
 
       const copyFunc = () => {
         return xtermInit.getSelection();
