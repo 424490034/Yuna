@@ -1,4 +1,4 @@
-import { memo, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useState, type ReactNode, type RefObject } from 'react';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import {
@@ -8,6 +8,7 @@ import {
 	IconFolderPlus,
 	IconPlus,
 	IconPlugin,
+	IconRefresh,
 	IconSearch,
 	IconSettings,
 	IconSparkles,
@@ -60,6 +61,8 @@ export type AgentLeftSidebarProps = {
 	onRemoveReferenceForWorkspace: (rootKey: string) => void;
 	/** 绑定请求进行中（按钮禁用防重复） */
 	referenceActionBusy: boolean;
+	/** 刷新项目数据（folder 列表 + 最近列表 + refs 记忆） */
+	onRefreshWorkspaces: () => void | Promise<void>;
 	openWorkspacePicker: () => void;
 	openQuickOpen: () => void;
 	openPluginSettings: () => void;
@@ -87,6 +90,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	onBindReferenceForWorkspace,
 	onRemoveReferenceForWorkspace,
 	referenceActionBusy,
+	onRefreshWorkspaces,
 	openWorkspacePicker,
 	openQuickOpen,
 	openPluginSettings,
@@ -94,6 +98,18 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	openSkillsSettings,
 	openUniversalTerminal,
 }: AgentLeftSidebarProps) {
+	/** 刷新请求进行中（按钮禁用 + 图标旋转） */
+	const [refreshBusy, setRefreshBusy] = useState(false);
+	/** 刷新项目数据：请求期间锁定按钮，完成后复位 */
+	const handleRefreshWorkspaces = useCallback(async () => {
+		if (refreshBusy) return;
+		setRefreshBusy(true);
+		try {
+			await onRefreshWorkspaces();
+		} finally {
+			setRefreshBusy(false);
+		}
+	}, [refreshBusy, onRefreshWorkspaces]);
 	/** 分组展示名：workspace 文件身份去 .yuna-workspace 后缀 */
 	const groupDisplayName = (ws: AgentSidebarWorkspace): string =>
 		ws.isWorkspaceFile ? ws.name.replace(/\.yuna-workspace$/i, '') : ws.name;
@@ -140,6 +156,18 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 									onClick={openWorkspacePicker}
 								>
 									<IconExplorer />
+								</button>
+								<button
+									type="button"
+									className="ref-agent-sidebar-icon-btn"
+									title={t('common.refresh')}
+									aria-label={t('common.refresh')}
+									disabled={refreshBusy}
+									onClick={() => {
+										void handleRefreshWorkspaces();
+									}}
+								>
+									<IconRefresh className={refreshBusy ? 'is-spinning' : ''} />
 								</button>
 								<button
 									type="button"

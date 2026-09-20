@@ -528,6 +528,10 @@ function AppMainWorkspaceInner() {
     folders,
     /** folders 变更序号（参考项目增删成功后递增；untitled 态同步依赖此信号） */
     foldersVersion,
+    /** 主动刷新 folder 列表（agent 侧栏刷新按钮数据源之一） */
+    refreshFolders,
+    /** 主动刷新最近列表与参考项目记忆（agent 侧栏刷新按钮数据源之一） */
+    refreshWorkspaceRecents,
     addReferenceFolder,
     removeReferenceFolder,
     referenceActionBusy,
@@ -5434,6 +5438,11 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  // info agent 侧栏刷新：并行刷新 folder 列表（当前行 refs 树）与最近列表（行列表 + refs 记忆）
+  const onRefreshSidebarWorkspaces = useCallback(async () => {
+    await Promise.all([refreshFolders(), refreshWorkspaceRecents()]);
+  }, [refreshFolders, refreshWorkspaceRecents]);
+
   const agentLeftSidebarProps = useAgentLeftSidebarProps({
     t,
     agentSidebarWorkspaces,
@@ -5457,6 +5466,7 @@ function AppMainWorkspaceInner() {
     setWorkspacePickerOpen,
     openQuickOpen,
     openSettingsPage,
+    onRefreshWorkspaces: onRefreshSidebarWorkspaces,
     openUniversalTerminal: () => {
       void shell?.invoke('terminalWindow:open', { startPage: true });
     },

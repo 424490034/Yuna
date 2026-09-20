@@ -27,6 +27,8 @@ export type UseAgentLeftSidebarPropsParams = {
 	onRemoveReferenceForWorkspace: (rootKey: string) => void;
 	/** 绑定/移除请求进行中 */
 	referenceActionBusy: boolean;
+	/** 刷新项目数据（folder 列表 + 最近列表 + refs 记忆） */
+	onRefreshWorkspaces: () => void | Promise<void>;
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	openQuickOpen: (seed?: string) => void;
 	openSettingsPage: (nav: SettingsNavId) => void;
@@ -89,6 +91,10 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 		[p]
 	);
 
+	const onRefreshWorkspaces = useCallback(() => {
+		void p.onRefreshWorkspaces();
+	}, [p]);
+
 	const openQuickOpen = useCallback(() => {
 		p.openQuickOpen();
 	}, [p]);
@@ -113,6 +119,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			onBindReferenceForWorkspace,
 			onRemoveReferenceForWorkspace,
 			referenceActionBusy: p.referenceActionBusy,
+			onRefreshWorkspaces,
 			openWorkspacePicker,
 			openQuickOpen,
 			openPluginSettings,
@@ -139,6 +146,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			onBindReferenceForWorkspace,
 			onRemoveReferenceForWorkspace,
 			p.referenceActionBusy,
+			onRefreshWorkspaces,
 			openWorkspacePicker,
 			openQuickOpen,
 			openPluginSettings,

@@ -398,6 +398,8 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		foldersVersion,
 		/** 主动刷新 folder 列表 */
 		refreshFolders,
+		/** 主动刷新最近列表与参考项目记忆（agent 侧栏刷新按钮数据源） */
+		refreshWorkspaceRecents,
 		/** 添加参考项目（请求期间 busy） */
 		addReferenceFolder,
 		/** 移除参考项目（请求期间 busy） */
