@@ -249,14 +249,14 @@ import {
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
 import {
-  enforceRulesTotalBudget,
   enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   parseFrontmatterMeta,
+  parseRuleFrontmatter,
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
-  renderRulesSystemBlock,
+  renderDiskAlwaysRulesBlock,
   stripFrontmatter,
   type AgentConfiguredRule,
   type AgentPrepCommand,
@@ -1391,10 +1391,42 @@ async function loadWorkspaceDiskSkills(
   return merged;
 }
 
+/** 规则目录递归扫描文件数上限（防巨型目录树拖慢每轮规则加载） */
+const RULE_DIR_SCAN_MAX_FILES = 400;
+
+/** 递归收集规则目录下的 .md/.mdc 文件（relPath 保留子目录结构，总量受 RULE_DIR_SCAN_MAX_FILES 护栏） */
+async function collectRuleDirFiles(
+  dirAbs: string,
+  relPrefix: string,
+  out: Array<{ relPath: string; absPath: string }>,
+): Promise<void> {
+  if (out.length >= RULE_DIR_SCAN_MAX_FILES) {
+    return;
+  }
+  let entries: import('fs').Dirent[];
+  try {
+    entries = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= RULE_DIR_SCAN_MAX_FILES) {
+      return;
+    }
+    const abs = path.join(dirAbs, entry.name);
+    if (entry.isDirectory()) {
+      await collectRuleDirFiles(abs, `${relPrefix}${entry.name}/`, out);
+    } else if (entry.isFile() && /\.(md|mdc)$/i.test(entry.name)) {
+      out.push({ relPath: `${relPrefix}${entry.name}`, absPath: abs });
+    }
+  }
+}
+
 /**
- * 扫描工作区规则（对齐 Async 规则面）：
- * 根 AGENTS.md + 根 CLAUDE.md + .claude/CLAUDE.md + 规则目录（.yuna/rules 优先，.claude/rules、.cursor/rules、.opencode/rules 兼容补位）；
- * frontmatter 剥离，单文件封顶 RULE_FILE_MAX_CHARS
+ * 加载工作区磁盘规则（含 frontmatter 元数据，分桶由 core 完成）：
+ * 根级 AGENTS.md（项目规范主源）+ CLAUDE.md 兼容层恒注入；
+ * 规则目录兼容层递归扫描（.yuna 优先去重，.claude/.cursor/.opencode 生态目录补位），
+ * .mdc 等 frontmatter 的 alwaysApply/globs 语义由 core 按 always/glob/rulebook 分桶尊重
  */
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   const out: AgentPrepRule[] = [];
@@ -1404,9 +1436,14 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       return;
     }
     seen.add(relPath);
+    // info frontmatter 元数据解析（alwaysApply/globs/description），正文剥离 frontmatter 并截断
+    const parsed = parseRuleFrontmatter(content);
     out.push({
       relPath,
-      content: stripFrontmatter(content).slice(0, RULE_FILE_MAX_CHARS),
+      content: parsed.body.slice(0, RULE_FILE_MAX_CHARS),
+      alwaysApply: parsed.alwaysApply,
+      globPatterns: parsed.globPatterns,
+      description: parsed.description,
     });
   };
   // info 根级 AGENTS.md（项目规范主源，AI 工具中立约定）+ CLAUDE.md 与 .claude/CLAUDE.md 兼容层
@@ -1421,7 +1458,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       /* 无该文件静默 */
     }
   }
-  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode 生态目录补位
+  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode 生态目录补位（递归扫描）
   const ruleDirs: Array<[string, string]> = [
     ['.yuna/rules', path.join(root, '.yuna', 'rules')],
     ['.claude/rules', path.join(root, '.claude', 'rules')],
@@ -1429,27 +1466,17 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     ['.opencode/rules', path.join(root, '.opencode', 'rules')],
   ];
   for (const [dirPrefix, dirAbs] of ruleDirs) {
-    let names: string[] = [];
-    try {
-      names = (await fs.readdir(dirAbs, { withFileTypes: true }))
-        .filter((e) => e.isFile() && /\.(md|mdc)$/i.test(e.name))
-        .map((e) => e.name);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
+    const files: Array<{ relPath: string; absPath: string }> = [];
+    await collectRuleDirFiles(dirAbs, `${dirPrefix}/`, files);
+    for (const file of files) {
       try {
-        push(
-          `${dirPrefix}/${name}`,
-          await fs.readFile(path.join(dirAbs, name), 'utf-8'),
-        );
+        push(file.relPath, await fs.readFile(file.absPath, 'utf-8'));
       } catch {
         continue;
       }
     }
   }
-  // info 目录级聚合护栏：单文件上限之外防多规则文件叠加膨胀（同构风险加固）
-  return enforceRulesTotalBudget(out).rules;
+  return out;
 }
 
 /** 读取 agent 域设置快照（agent 键；兼容历史 agentCustomization 键回退） */
@@ -1745,6 +1772,16 @@ async function buildTurnSystemAppend(
       if (ruleBlock.trim()) {
         blocks.push(ruleBlock);
       }
+    }
+    // info 磁盘 glob 规则命中块（frontmatter 显式非恒注入、@ 路径命中时全文注入）
+    for (const ruleBlock of prep.diskGlobRuleBlocks) {
+      if (ruleBlock.trim()) {
+        blocks.push(ruleBlock);
+      }
+    }
+    // info 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
+    if (prep.rulesIndexBlock) {
+      blocks.push(prep.rulesIndexBlock);
     }
     if (prep.skillSystemBlock) {
       blocks.push(prep.skillSystemBlock);
@@ -5133,7 +5170,8 @@ export async function buildIdeToolSet(
                 loadConfiguredRules(workspaceRoot),
               ]);
               const subRulesBlock = [
-                renderRulesSystemBlock(subRules) ?? '',
+                // info 分桶取恒注入规则（frontmatter 显式非恒注入的 .mdc 不随子代理继承）
+                renderDiskAlwaysRulesBlock(subRules) ?? '',
                 // info 子代理与主代理同受 always 规则约束（含 project 级）
                 ...renderAlwaysRuleBlocks(subConfiguredRules),
               ]

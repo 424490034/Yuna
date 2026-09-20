@@ -31,6 +31,15 @@ export type AgentPrepRule = {
   relPath: string;
   /** 正文（frontmatter 剥离） */
   content: string;
+  /**
+   * frontmatter alwaysApply：true=恒注入；false=非恒注入；
+   * 缺省=未标注 frontmatter（纯 md 规则兼容，视作恒注入）
+   */
+  alwaysApply?: boolean;
+  /** frontmatter globs（非恒注入时按 @ 引用路径匹配，命中任一模式即注入） */
+  globPatterns?: string[];
+  /** frontmatter description（规则清单展示用） */
+  description?: string;
 };
 
 /** 规则聚合总预算（字符；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
@@ -127,6 +136,60 @@ export function stripFrontmatter(content: string): string {
   return m ? content.slice(m[0].length) : content;
 }
 
+/** 解析单行 frontmatter 值：去引号 + 逗号/单行数组拆分为字符串列表 */
+function parseFrontmatterListValue(value: string): string[] {
+  const raw = value.trim().replace(/^["']|["']$/g, '').trim();
+  if (!raw) {
+    return [];
+  }
+  const inner = /^\[(.*)\]$/.exec(raw)?.[1] ?? raw;
+  return inner
+    .split(',')
+    .map((item) => item.trim().replace(/^["']|["']$/g, ''))
+    .filter((item) => item.length > 0);
+}
+
+/**
+ * 解析规则文件 frontmatter 元数据（globs/alwaysApply/description）：
+ * 仅支持 `key: value` 单行宽松解析（YAML 单行数组与逗号串兼容）；
+ * 无 frontmatter 时 body 即原文、元数据缺省（纯 md 规则视作恒注入）
+ */
+export function parseRuleFrontmatter(content: string): {
+  body: string;
+  alwaysApply?: boolean;
+  globPatterns?: string[];
+  description?: string;
+} {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
+  if (!m) {
+    return { body: content };
+  }
+  let alwaysApply: boolean | undefined;
+  let globPatterns: string[] | undefined;
+  let description: string | undefined;
+  for (const line of m[1].split('\n')) {
+    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
+    if (!kv) {
+      continue;
+    }
+    const key = kv[1].toLowerCase();
+    const value = kv[2].trim();
+    if (key === 'alwaysapply') {
+      alwaysApply = value === 'true' ? true : value === 'false' ? false : undefined;
+    } else if (key === 'globs') {
+      globPatterns = parseFrontmatterListValue(value);
+    } else if (key === 'description') {
+      description = value.replace(/^["']|["']$/g, '').trim() || undefined;
+    }
+  }
+  return {
+    body: content.slice(m[0].length),
+    alwaysApply,
+    globPatterns: globPatterns && globPatterns.length > 0 ? globPatterns : undefined,
+    description,
+  };
+}
+
 /** 解析 frontmatter 简单键值（name/title/description；供技能块头部展示） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
@@ -196,6 +259,10 @@ export type AgentMessagePrepResult = {
   userText: string;
   /** 设置域规则块（always→glob 命中→manual 顺序合成；无配置规则时为空） */
   configuredRuleBlocks: string[];
+  /** 磁盘 glob 规则命中块（frontmatter 显式非恒注入且 @ 路径命中时） */
+  diskGlobRuleBlocks: string[];
+  /** 规则可见性清单块（manual/glob 未命中/磁盘按需规则；无内容时为 null） */
+  rulesIndexBlock: string | null;
   /** 本轮激活的可读资源根（skill/command 目录绝对路径，正斜杠规范化去重） */
   readableRoots: string[];
   /** 用户文本中 @ 引用收集到的工作区相对路径（glob 规则匹配源） */
@@ -255,6 +322,109 @@ export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
         ...rules.map((r) => `--- ${r.relPath} ---\n${r.content}`),
       ].join('\n\n')
     : null;
+}
+
+/**
+ * 磁盘规则分桶：按 frontmatter 元数据拆为恒注入 / glob 匹配 / 清单可见三桶。
+ * 未标注 frontmatter（纯 md，如 AGENTS.md、.yuna/rules/*.md）与 alwaysApply: true 恒注入；
+ * 显式 alwaysApply: false 时有 globs 走路径匹配，无 globs 仅进清单（按需读取）。
+ */
+export function bucketDiskRules(rules: AgentPrepRule[]): {
+  alwaysRules: AgentPrepRule[];
+  globRules: AgentPrepRule[];
+  rulebookRules: AgentPrepRule[];
+} {
+  const alwaysRules: AgentPrepRule[] = [];
+  const globRules: AgentPrepRule[] = [];
+  const rulebookRules: AgentPrepRule[] = [];
+  for (const rule of rules) {
+    if (rule.alwaysApply !== false) {
+      alwaysRules.push(rule);
+    } else if (rule.globPatterns && rule.globPatterns.length > 0) {
+      globRules.push(rule);
+    } else {
+      rulebookRules.push(rule);
+    }
+  }
+  return { alwaysRules, globRules, rulebookRules };
+}
+
+/** 磁盘规则恒注入块：分桶取 always + 聚合预算后渲染（主轮与子代理基座共用） */
+export function renderDiskAlwaysRulesBlock(rules: AgentPrepRule[]): string | null {
+  const { alwaysRules } = bucketDiskRules(rules);
+  return renderRulesSystemBlock(enforceRulesTotalBudget(alwaysRules).rules);
+}
+
+/** 磁盘 glob 规则命中块渲染（atPaths 任一路径命中任一模式即注入，块头用 relPath 便于溯源） */
+export function renderDiskGlobRuleBlocks(
+  rules: AgentPrepRule[],
+  atPaths: string[],
+): string[] {
+  if (atPaths.length === 0) {
+    return [];
+  }
+  const blocks: string[] = [];
+  for (const r of rules) {
+    if (!r.globPatterns?.length) {
+      continue;
+    }
+    if (r.globPatterns.some((p) => atPaths.some((path) => pathMatchesGlobCore(path, p)))) {
+      blocks.push(`#### Rule（路径匹配）: ${r.relPath}\n${r.content}`);
+    }
+  }
+  return blocks;
+}
+
+/**
+ * 规则可见性清单块（G2）：磁盘 rulebook + 未命中磁盘 glob + 设置域 manual + 未命中设置域 glob。
+ * 作用是让模型知道存在哪些非恒注入规则，便于建议用户 @ 引用文件或 @rule 显式调用；
+ * 全部为空时返回 null（不注入）。
+ */
+export function renderRulesIndexBlock(args: {
+  diskRulebookRules: AgentPrepRule[];
+  unmatchedDiskGlobRules?: AgentPrepRule[];
+  configuredRules: AgentConfiguredRule[];
+  matchedConfiguredGlobNames: ReadonlySet<string>;
+}): string | null {
+  const sections: string[] = [];
+  const manualNames = args.configuredRules
+    .filter((r) => r.enabled && r.scope === 'manual')
+    .map((r) => `\`@rule:${r.name}\``);
+  if (manualNames.length > 0) {
+    sections.push(`- 手动规则（用户 \`@rule:名称\` 显式调用）：${manualNames.join('、')}`);
+  }
+  const unmatchedGlobs = args.configuredRules
+    .filter(
+      (r) =>
+        r.enabled &&
+        r.scope === 'glob' &&
+        r.globPattern?.trim() &&
+        !args.matchedConfiguredGlobNames.has(r.name),
+    )
+    .map((r) => `${r.name}（globs: ${r.globPattern}）`);
+  if (unmatchedGlobs.length > 0) {
+    sections.push(
+      `- 路径规则（用户 @ 引用命中路径后自动注入，本轮未命中）：${unmatchedGlobs.join('、')}`,
+    );
+  }
+  const unmatchedDiskGlobEntries = (args.unmatchedDiskGlobRules ?? []).map(
+    (r) => `${r.relPath}${r.description ? ` — ${r.description}` : ''}（globs: ${r.globPatterns?.join(', ')}）`,
+  );
+  const rulebookEntries = [
+    ...unmatchedDiskGlobEntries,
+    ...args.diskRulebookRules.map(
+      (r) => `${r.relPath}${r.description ? ` — ${r.description}` : ''}`,
+    ),
+  ];
+  if (rulebookEntries.length > 0) {
+    sections.push(
+      `- 按需读取的规则文件（编辑相关目录前可先用 read_file 读取）：${rulebookEntries.join('、')}`,
+    );
+  }
+  if (sections.length === 0) {
+    return null;
+  }
+  return `【可用规则索引】（未恒注入的规则；涉及相关内容时可提示用户启用或按需读取）\n${sections.join('\n')}`;
 }
 
 /**
@@ -348,8 +518,10 @@ export function prepareAgentUserTurn(args: {
     ? collectAtWorkspacePathsInText(userText, args.workspaceFiles)
     : [];
 
-  // info 5. 规则全文恒注入（有规则才有块；渲染与子代理基座共用）
-  const rulesSystemBlock = renderRulesSystemBlock(rules);
+  // info 5. 磁盘规则分桶注入：always 恒注入（分桶 + 聚合预算后渲染）；显式非恒注入按 globs 命中或进清单
+  const { globRules: diskGlobRules, rulebookRules: diskRulebookRules } =
+    bucketDiskRules(rules);
+  const rulesSystemBlock = renderDiskAlwaysRulesBlock(rules);
 
   // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（对齐 Async buildAgentSystemAppend 顺序）；
   // info 单条正文截断（设置存储内容不受控）+ 聚合预算（防多条规则叠加膨胀）
@@ -370,6 +542,39 @@ export function prepareAgentUserTurn(args: {
     }),
   );
 
+  // info 7. 磁盘 glob 规则命中块：@ 路径命中时注入全文（同款单条截断 + 聚合预算护栏）
+  const matchedDiskGlob = renderDiskGlobRuleBlocks(diskGlobRules, atPaths);
+  const diskGlobRuleBlocks = enforceConfiguredRuleBlocksBudget(
+    matchedDiskGlob.map((block) => {
+      const sep = block.indexOf('\n');
+      if (sep < 0) {
+        return block;
+      }
+      const head = block.slice(0, sep);
+      const body = block.slice(sep + 1);
+      return `${head}\n${truncateConfiguredRuleContent(body)}`;
+    }),
+  );
+
+  // info 8. 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
+  const rulesIndexBlock = renderRulesIndexBlock({
+    diskRulebookRules: diskRulebookRules,
+    // info 未命中的磁盘 glob 规则同样进清单（命中者已全文注入，不重复列出）
+    unmatchedDiskGlobRules:
+      matchedDiskGlob.length > 0
+        ? diskGlobRules.filter(
+            (r) =>
+              !r.globPatterns?.some((p) =>
+                atPaths.some((path) => pathMatchesGlobCore(path, p)),
+              ),
+          )
+        : diskGlobRules,
+    configuredRules,
+    matchedConfiguredGlobNames: new Set(
+      matchConfiguredGlobRules(configuredRules, atPaths).map((r) => r.name),
+    ),
+  });
+
   // info 可读资源根规范化（resolve + 正斜杠 + 大小写不敏感去重）
   const readableRoots = collectPrepReadableRoots(readableRootDirs);
 
@@ -379,6 +584,8 @@ export function prepareAgentUserTurn(args: {
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,
+    diskGlobRuleBlocks,
+    rulesIndexBlock,
     readableRoots,
     atPaths,
   };
@@ -592,26 +799,32 @@ export function renderAlwaysRuleBlocks(rules: AgentConfiguredRule[]): string[] {
     );
 }
 
+/** 配置规则 glob 命中筛取（atPaths 任一路径命中模式即命中；供渲染与清单互斥共用） */
+export function matchConfiguredGlobRules(
+  rules: AgentConfiguredRule[],
+  atPaths: string[],
+): AgentConfiguredRule[] {
+  if (atPaths.length === 0) {
+    return [];
+  }
+  return rules.filter(
+    (r) =>
+      r.enabled &&
+      r.scope === 'glob' &&
+      r.globPattern?.trim() &&
+      atPaths.some((p) => pathMatchesGlobCore(p, r.globPattern ?? '')),
+  );
+}
+
 /** glob 规则块渲染（atPaths 任一路径命中模式即注入；对齐 Async 路径匹配块标题） */
 export function renderGlobMatchedRuleBlocks(
   rules: AgentConfiguredRule[],
   atPaths: string[],
 ): string[] {
-  if (atPaths.length === 0) {
-    return [];
-  }
-  const blocks: string[] = [];
-  for (const r of rules) {
-    if (!r.enabled || r.scope !== 'glob' || !r.globPattern?.trim()) {
-      continue;
-    }
-    if (atPaths.some((p) => pathMatchesGlobCore(p, r.globPattern ?? ''))) {
-      blocks.push(
-        `#### Rule（路径匹配）: ${ruleNameWithOrigin(r.name, r.origin)}\n${r.content}`,
-      );
-    }
-  }
-  return blocks;
+  return matchConfiguredGlobRules(rules, atPaths).map(
+    (r) =>
+      `#### Rule（路径匹配）: ${ruleNameWithOrigin(r.name, r.origin)}\n${r.content}`,
+  );
 }
 
 /**

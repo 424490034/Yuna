@@ -1,5 +1,6 @@
 import {
   applyManualRuleInvocationsCore,
+  bucketDiskRules,
   enforceConfiguredRuleBlocksBudget,
   enforceRulesTotalBudget,
   enforceSystemPromptBudget,
@@ -7,11 +8,14 @@ import {
   matchSkillPrefix,
   normalizeConfiguredRules,
   normalizeConfiguredRulesFromOrigin,
+  parseRuleFrontmatter,
   pathMatchesGlobCore,
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
   renderCommandBody,
+  renderDiskAlwaysRulesBlock,
   renderGlobMatchedRuleBlocks,
+  renderRulesIndexBlock,
   renderRulesSystemBlock,
   stripFrontmatter,
 } from '../chat/agentMessagePrepCore';
@@ -435,5 +439,133 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     expect(prep.readableRoots).toEqual([]);
     expect(prep.atPaths).toEqual([]);
     expect(prep.configuredRuleBlocks).toHaveLength(1);
+  });
+});
+
+describe('agentMessagePrepCore 磁盘规则 frontmatter 分桶（G1）', () => {
+  it('parseRuleFrontmatter 解析 alwaysApply/globs/description 并剥离 frontmatter', () => {
+    const parsed = parseRuleFrontmatter(
+      '---\ndescription: TS 约定\nalwaysApply: false\nglobs: "**/*.ts"\n---\n正文A',
+    );
+    expect(parsed.body).toBe('正文A');
+    expect(parsed.alwaysApply).toBe(false);
+    expect(parsed.globPatterns).toEqual(['**/*.ts']);
+    expect(parsed.description).toBe('TS 约定');
+  });
+
+  it('parseRuleFrontmatter 兼容单行数组与逗号串 globs', () => {
+    const arr = parseRuleFrontmatter('---\nglobs: ["src/**/*.ts", "*.tsx"]\n---\nx');
+    expect(arr.globPatterns).toEqual(['src/**/*.ts', '*.tsx']);
+    const csv = parseRuleFrontmatter('---\nglobs: src/**/*.ts, *.tsx\n---\nx');
+    expect(csv.globPatterns).toEqual(['src/**/*.ts', '*.tsx']);
+  });
+
+  it('parseRuleFrontmatter 无 frontmatter 时 body 即原文且元数据缺省', () => {
+    const parsed = parseRuleFrontmatter('纯 md 规则正文');
+    expect(parsed.body).toBe('纯 md 规则正文');
+    expect(parsed.alwaysApply).toBeUndefined();
+    expect(parsed.globPatterns).toBeUndefined();
+    expect(parsed.description).toBeUndefined();
+  });
+
+  it('bucketDiskRules 三桶拆分：缺省恒注入 / false+globs 走路径 / false 无 globs 进清单', () => {
+    const rules = [
+      { relPath: 'AGENTS.md', content: '主规范' },
+      { relPath: 'always.md', content: 'A', alwaysApply: true as const },
+      { relPath: 'ts.mdc', content: 'G', alwaysApply: false as const, globPatterns: ['**/*.ts'] },
+      { relPath: 'manual-md.mdc', content: 'R', alwaysApply: false as const, description: '按需读' },
+    ];
+    const buckets = bucketDiskRules(rules);
+    expect(buckets.alwaysRules.map((r) => r.relPath)).toEqual(['AGENTS.md', 'always.md']);
+    expect(buckets.globRules.map((r) => r.relPath)).toEqual(['ts.mdc']);
+    expect(buckets.rulebookRules.map((r) => r.relPath)).toEqual(['manual-md.mdc']);
+  });
+
+  it('renderDiskAlwaysRulesBlock 仅恒注入桶且带预算截断', () => {
+    const block = renderDiskAlwaysRulesBlock([
+      { relPath: 'AGENTS.md', content: '主规范' },
+      { relPath: 'lazy.mdc', content: '不应出现', alwaysApply: false, description: '按需' },
+    ]);
+    expect(block).toContain('主规范');
+    expect(block).not.toContain('不应出现');
+  });
+
+  it('prepareAgentUserTurn 磁盘 glob 规则 @ 路径命中注入、未命中进索引清单', () => {
+    const diskRules = [
+      { relPath: 'AGENTS.md', content: '主规范' },
+      {
+        relPath: '.cursor/rules/ts.mdc',
+        content: 'ts 命中规则正文',
+        alwaysApply: false as const,
+        globPatterns: ['**/*.ts'],
+        description: 'TS 约定',
+      },
+      {
+        relPath: '.cursor/rules/lazy.mdc',
+        content: '按需规则正文',
+        alwaysApply: false as const,
+        description: '迁移说明',
+      },
+    ];
+    const hit = prepareAgentUserTurn({
+      userText: '检查 @src/a.ts',
+      commands: [],
+      skills: [],
+      rules: diskRules,
+      workspaceFiles: ['src/a.ts'],
+    });
+    expect(hit.rulesSystemBlock).toContain('主规范');
+    expect(hit.rulesSystemBlock).not.toContain('ts 命中规则正文');
+    expect(hit.diskGlobRuleBlocks).toHaveLength(1);
+    expect(hit.diskGlobRuleBlocks[0]).toContain('#### Rule（路径匹配）: .cursor/rules/ts.mdc');
+    expect(hit.diskGlobRuleBlocks[0]).toContain('ts 命中规则正文');
+    // info 未命中文件不出现在清单（已注入），按需规则出现在清单
+    expect(hit.rulesIndexBlock).toContain('.cursor/rules/lazy.mdc');
+    expect(hit.rulesIndexBlock).toContain('迁移说明');
+    expect(hit.rulesIndexBlock).not.toContain('ts.mdc');
+
+    const miss = prepareAgentUserTurn({
+      userText: '普通问题不涉及文件',
+      commands: [],
+      skills: [],
+      rules: diskRules,
+      workspaceFiles: ['docs/readme.md'],
+    });
+    expect(miss.diskGlobRuleBlocks).toHaveLength(0);
+    expect(miss.rulesIndexBlock).toContain('ts.mdc');
+    expect(miss.rulesIndexBlock).toContain('TS 约定');
+    expect(miss.rulesSystemBlock).toContain('主规范');
+  });
+
+  it('rulesIndexBlock 输出 manual 与未命中 glob 设置域规则名称', () => {
+    const configuredRules = normalizeConfiguredRules([
+      { id: 'm1', name: '安全审查', content: '手动注入', scope: 'manual', enabled: true },
+      {
+        id: 'g1',
+        name: 'TS规范',
+        content: '命中注入',
+        scope: 'glob',
+        globPattern: '**/*.ts',
+        enabled: true,
+      },
+    ]);
+    const block = renderRulesIndexBlock({
+      diskRulebookRules: [{ relPath: 'docs/lazy.md', content: 'x', alwaysApply: false }],
+      configuredRules,
+      matchedConfiguredGlobNames: new Set(['TS规范']),
+    });
+    expect(block).toContain('@rule:安全审查');
+    // info 已命中的 glob 规则不重复出现在清单
+    expect(block).not.toContain('TS规范');
+    expect(block).toContain('docs/lazy.md');
+
+    // info 全部为空时返回 null（不注入）
+    expect(
+      renderRulesIndexBlock({
+        diskRulebookRules: [],
+        configuredRules: [],
+        matchedConfiguredGlobNames: new Set(),
+      }),
+    ).toBeNull();
   });
 });
