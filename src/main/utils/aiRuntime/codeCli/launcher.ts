@@ -15,6 +15,7 @@ import {
   dedupePathSegments,
 } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
+import { getShellEnv } from '../mcp/transport';
 import {
   buildEnvPrefix,
   buildAntigravityParams,
@@ -223,14 +224,11 @@ function pickPathValue(env: Record<string, string>): string | undefined {
  * 获取登录 shell 环境作为启动基底（Windows 注册表重读 PATH / Unix 登录 shell），
  * 对齐原版 getRawShellEnv 语义；GUI 进程 env 是启动时快照，不含用户之后新增的 PATH 目录。
  * 失败时回退 GUI 进程 env。
- * info 动态 import mcp/transport：其依赖 undici，jest 环境缺少 MessagePort，
- * info 顶层引入会连锁拖垮测试套件；运行时调用实际执行时才加载（模块级缓存，无性能损失）。
- * info 必须用动态 import 而非 require：require 路径会被打包工具原样保留，
- * info 产物中相对 chunk 解析失败（MODULE_NOT_FOUND）导致取不到 shell 环境而静默回退。
+ * info transport 随主入口静态加载，此处直接静态引入（rolldown 下动态 import 静态可达模块
+ * info 会触发跨 chunk 孤儿符号 panic，见 OAUTH_CALLBACK_TIMEOUT_MS 案例）
  */
 async function getBaseEnv(): Promise<Record<string, string>> {
   try {
-    const { getShellEnv } = await import('../mcp/transport');
     const env = await getShellEnv();
     if (Object.keys(env).length > 0) return env;
   } catch (err) {

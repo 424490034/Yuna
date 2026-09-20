@@ -1,4 +1,4 @@
-import { defineConfig, createLogger, Logger } from 'vite';
+import { defineConfig, createLogger, Logger, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import renderer from 'vite-plugin-electron-renderer';
@@ -37,7 +37,7 @@ net.Socket.prototype.emit = function patchedSocketEmit(
       console.warn(
         `[yuna-dev-guard] 忽略连接中断错误 ${err.code}` +
           ` (local=${this.localAddress}:${this.localPort}` +
-          ` remote=${this.remoteAddress}:${this.remotePort})`
+          ` remote=${this.remoteAddress}:${this.remotePort})`,
       );
       this.on('error', () => {});
     }
@@ -59,7 +59,9 @@ interface ElectronMonInstance {
   restart: () => Promise<void>;
 }
 declare module 'electronmon' {
-  const electronmon: (options?: ElectronMonOptions) => Promise<ElectronMonInstance>;
+  const electronmon: (
+    options?: ElectronMonOptions,
+  ) => Promise<ElectronMonInstance>;
   export default electronmon;
 }
 
@@ -164,6 +166,45 @@ customLogger.warn = (msg, options) => {
   originalWarn(msg, options);
 };
 
+// info 构建进度日志插件：
+// info Rollup 转换阶段默认静默输出，大模块图（本仓库 ~3 万模块）下会数分钟无任何输出，
+// info 极易被误判为构建卡死；此处每 10 秒输出一次已转换模块数与当前模块名，
+// info 仅在生产构建进程生效（apply: 'build'），不影响 dev 常驻进程。
+function createTransformProgressPlugin(): Plugin {
+  // 已转换模块计数（每次 buildStart 重置，支持 watch 场景复用）
+  let transformedCount = 0;
+
+  // 上一次输出进度的时间戳
+  let lastLogAt = 0;
+
+  // 本轮构建起始时间戳，用于输出已耗时
+  let startedAt = 0;
+
+  return {
+    name: 'yuna:transform-progress',
+    apply: 'build',
+    buildStart() {
+      transformedCount = 0;
+      startedAt = Date.now();
+      lastLogAt = startedAt;
+    },
+    transform(_code, id) {
+      transformedCount += 1;
+
+      const now = Date.now();
+      if (now - lastLogAt < 10_000) return;
+      lastLogAt = now;
+
+      // 仅展示文件名，避免超长路径刷屏
+      const fileName = id.split(/[\\/]/).pop() ?? id;
+      const elapsed = Math.round((now - startedAt) / 1000);
+      console.log(
+        `[构建进度] ${elapsed}s: 已转换 ${transformedCount} 个模块，当前 ${fileName}`,
+      );
+    },
+  };
+}
+
 // 外部化所有 npm 包，运行时从 node_modules 加载
 // 这样可选依赖（sqlite3, bufferutil 等）会被自然忽略
 // openclaw 相关依赖通过 bundle-openclaw.mjs 和 after-pack.cjs 单独处理
@@ -186,6 +227,12 @@ export default defineConfig({
   customLogger,
 
   plugins: [
+    // info 渲染层 node 内置模块安全桩（经 renderer 插件官方 resolve.build 通道注入）：
+    // info vite-plugin-electron-renderer v1 将内置模块（crypto 等）生成为运行时 require shim，
+    // info 而 contextIsolation 窗口的页面世界不存在 require，导入即抛 ReferenceError；
+    // info 此处将 crypto 的 shim 替换为惰性 webcrypto 透传桩，
+    // info 恢复 Vite 7 时代“导入不报错、未使用的能力不受影响”的行为。
+    createTransformProgressPlugin(),
     react(),
     electron([
       {
@@ -199,7 +246,10 @@ export default defineConfig({
           const debugPort = process.env.YUNA_DEBUG_CDP_PORT;
           if (debugPort) {
             const inspectPort = process.env.YUNA_DEBUG_INSPECT_PORT || '9229';
-            args.push(`--remote-debugging-port=${debugPort}`, `--inspect=${inspectPort}`);
+            args.push(
+              `--remote-debugging-port=${debugPort}`,
+              `--inspect=${inspectPort}`,
+            );
           }
 
           // info 首次构建完成后启动 electronmon 托管应用；
@@ -214,7 +264,7 @@ export default defineConfig({
           customLogger,
           build: {
             outDir: resolve(__dirname, 'dist-electron/main'),
-            rollupOptions: {
+            rolldownOptions: {
               external: isMainProcessExternal,
               onwarn(warning, defaultHandler) {
                 if (
@@ -229,6 +279,8 @@ export default defineConfig({
                 format: 'cjs',
                 entryFileNames: '[name].js',
                 chunkFileNames: 'chunks/[name]-[hash].cjs',
+                // rolldown-vite@7.3.1 类型声明尚未覆盖 interop（运行时兼容，回退 Rollup 时仍需此配置）
+                // @ts-expect-error rolldown 类型声明滞后，待升级补齐后移除
                 interop: 'auto',
                 exports: 'auto',
                 // 在 main.js 最顶部注入 NODE_PATH 设置，确保在任何 require() 之前执行。
@@ -281,7 +333,7 @@ export default defineConfig({
           customLogger,
           build: {
             outDir: resolve(__dirname, 'dist-electron/preload'),
-            rollupOptions: {
+            rolldownOptions: {
               external: ['electron'],
               output: {
                 format: 'cjs',
@@ -292,7 +344,27 @@ export default defineConfig({
         },
       },
     ]),
-    renderer(),
+    renderer({
+      resolve: {
+        // info crypto 安全桩：Electron contextIsolation 页面世界无 require，
+        // info 仅透传 WebCrypto 能力，未覆盖的属性在使用时才报错
+        crypto: {
+          type: 'cjs',
+          build: async () =>
+            [
+              'const _crypto = globalThis.crypto;',
+              'export default new Proxy(_crypto, {',
+              '  get(target, key) {',
+              `    if (!(key in target)) throw new Error('[crypto-stub] 渲染层不支持 crypto.' + String(key));`,
+              `    const value = target[key];`,
+              `    return typeof value === 'function' ? value.bind(target) : value;`,
+              '  },',
+              '});',
+              'export const { randomUUID, getRandomValues, subtle, webcrypto } = _crypto;',
+            ].join('\n'),
+        },
+      },
+    }),
   ],
 
   resolve: {
@@ -309,7 +381,7 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, 'dist-electron/renderer'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       onwarn(warning, defaultHandler) {
         if (warning.code === 'INVALID_ANNOTATION') {
           return;
@@ -328,17 +400,42 @@ export default defineConfig({
         chunkFileNames: 'chunks/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
         // info Async 迁移重依赖分包，避免 ide 入口产物过大
-        manualChunks: {
-          monaco: ['monaco-editor'],
-          xterm: ['@xterm/xterm', '@xterm/addon-fit'],
-          markdown: ['react-markdown', 'remark-gfm'],
-          charts: ['recharts'],
-          shiki: ['shiki'],
+        // info 注意：rolldown（rolldown-vite/Vite 8）仅支持函数形式的 manualChunks，
+        // info 等价改写原对象配置：monaco/xterm/markdown/charts/shiki 五个独立分包
+        manualChunks(id: string): string | undefined {
+          // monaco 编辑器及其 React 封装
+          if (id.includes('monaco-editor')) return 'monaco';
+          // xterm 终端核心与全部插件
+          if (id.includes('@xterm')) return 'xterm';
+          // shiki 代码高亮核心与语言/主题包
+          if (id.includes('shiki') || id.includes('@shikijs')) return 'shiki';
+          // markdown 渲染链路（react-markdown 及 unified 生态）
+          if (
+            id.includes('react-markdown') ||
+            id.includes('remark-') ||
+            id.includes('rehype-') ||
+            id.includes('micromark') ||
+            id.includes('mdast-') ||
+            id.includes('hast') ||
+            id.includes('unist') ||
+            id.includes('vfile') ||
+            id.includes('unified')
+          ) {
+            return 'markdown';
+          }
+          // 图表依赖（recharts 及其 d3 底层）
+          if (
+            id.includes('recharts') ||
+            id.includes('victory-vendor') ||
+            id.includes('d3-')
+          ) {
+            return 'charts';
+          }
+          return undefined;
         },
       },
     },
     target: 'esnext',
-    minify: 'esbuild',
     sourcemap: false,
   },
 
@@ -348,6 +445,8 @@ export default defineConfig({
     },
     preprocessorOptions: {
       scss: {
+        // rolldown-vite@7.3.1 类型声明尚未覆盖 sass api 选项（运行时兼容）
+        // @ts-expect-error rolldown 类型声明滞后，待升级补齐后移除
         api: 'modern-compiler',
       },
     },

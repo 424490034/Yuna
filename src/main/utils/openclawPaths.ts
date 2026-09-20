@@ -7,7 +7,8 @@ import { join } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
 
-const require = createRequire(import.meta.url);
+// rolldown 打包 CJS 时会把 import.meta.url 求值为 undefined，改用 __filename 作为等价解析基准
+const require = createRequire(__filename);
 
 type ElectronAppLike = Pick<
   typeof import('electron').app,

@@ -3,6 +3,7 @@
 import { resolve } from 'node:path';
 import { aiLogger } from '../../logger';
 import { getRuntimeBinDir } from '../../binary/binaryEnv';
+import { findCommandInShellEnv, getShellEnv, refreshShellEnv } from '../mcp/transport';
 
 // info 进程级缓存：executable -> 系统路径 | null（声明式缓存本次会话探测结果）
 const SYSTEM_PROBE_CACHE = new Map<string, string | null>();
@@ -27,14 +28,11 @@ function isUnderOwnPrefix(candidate: string): boolean {
 /**
  * 探测系统 PATH 上的 CLI 可执行文件（排除自家前缀）
  * 命中返回系统绝对路径；未命中返回 null。异常记录日志后降级为未命中。
- * info 动态 import mcp/transport：其依赖 undici，jest 环境缺少 MessagePort，
- * info 顶层引入会连锁拖垮测试套件；运行时调用实际执行时才加载（模块级缓存，无性能损失）。
- * info 必须用动态 import 而非 require：require 路径会被打包工具原样保留，
- * info 产物中相对 chunk 解析失败（MODULE_NOT_FOUND）导致探测整链静默失效。
+ * info transport 随主入口静态加载，此处直接静态引入（rolldown 下动态 import 静态可达模块
+ * info 会触发跨 chunk 孤儿符号 panic，见 OAUTH_CALLBACK_TIMEOUT_MS 案例）
  */
 async function doProbe(executable: string): Promise<string | null> {
   try {
-    const { findCommandInShellEnv, getShellEnv } = await import('../mcp/transport');
     // info 用登录 shell 完整环境解析 PATH（GUI 进程 env 可能缺失用户 shell 配置）
     const env = await getShellEnv();
     const found = await findCommandInShellEnv(executable, env);
@@ -77,12 +75,9 @@ export function clearSystemProbeCache(): void {
 
 // info 失效系统探测缓存并刷新 shell 环境（安装/升级/卸载后调用）
 // info 防止本次会话复用旧 PATH 下的探测结果（如用户新装系统 CLI 后仍判定未安装）
-// info 动态 import mcp/transport：避免 jest 环境顶层引入 undici/MessagePort 连锁问题，
-// info 且 require 路径在打包产物中相对 chunk 解析失败，必须用动态 import
 export async function refreshSystemProbe(): Promise<void> {
   clearSystemProbeCache();
   try {
-    const { refreshShellEnv } = await import('../mcp/transport');
     await refreshShellEnv();
   } catch (err) {
     // info 刷新失败不阻断：下一次探测会重新获取 shell 环境，留痕便于排查

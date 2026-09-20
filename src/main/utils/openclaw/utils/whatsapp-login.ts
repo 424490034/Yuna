@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, rmSync, readdirSync } from 'fs';
 import { deflateSync } from 'zlib';
 import { getOpenClawDir, getOpenClawResolvedDir } from './paths';
 
-const require = createRequire(import.meta.url);
+// rolldown 打包 CJS 时会把 import.meta.url 求值为 undefined，改用 __filename 作为等价解析基准
+const require = createRequire(__filename);
 
 // Resolve dependencies from OpenClaw package context (pnpm-safe)
 const openclawPath = getOpenClawDir();

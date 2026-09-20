@@ -1,24 +1,12 @@
 // info 内置 MCP Server 默认定义清单(含工厂)
 // info BUILTIN_SEED 纯数据已分离到 seed.ts,持久层只 import seed.ts(零依赖,不引入 server 工厂)
+// info 工厂一律通过动态 import 惰性加载 server 模块：
+// info 1) registry 动态 chunk 不与主入口静态共享服务模块，规避 rolldown 跨 chunk 初始化 panic
+// info 2) 未启用的内置 server 模块不加载，降低启动开销
 
 import os from 'node:os';
 import path from 'node:path';
 import type { BuiltinServerDef } from './types';
-import { createSequentialThinkingServer } from './sequentialthinking';
-import { createFetchServer } from './fetch';
-import { createMemoryServer } from './memory';
-import { createFilesystemServer } from './filesystem';
-import { createSkillsServer } from './skills';
-import { createPythonServer } from './python/index';
-import { createBraveSearchServer } from './braveSearch/index';
-import { createDifyKnowledgeServer } from './difyKnowledge/index';
-import { createDiDiMcpServer } from './didiMcp/index';
-import { createBrowserServer } from './browser/index';
-import { BrowserController } from './browser/controller';
-import { createWorkspaceMemoryServer } from './workspaceMemory/index';
-import { createYunaBuiltinToolsServer } from './builtinTools/index';
-import { createYunaAutonomyToolsServer } from './autonomyTools/index';
-import { createYunaCliToolsServer } from './cliTools/index';
 
 import { getBuiltinMcpSettings } from './builtinSettings';
 
@@ -51,7 +39,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info 纯内存无副作用,全部自动批准
     defaultAutoApproveTools: ['sequentialthinking'],
-    factory: async () => createSequentialThinkingServer(),
+    factory: async () =>
+      (await import('./sequentialthinking')).createSequentialThinkingServer(),
   },
   {
     builtinId: 'builtin.fetch',
@@ -62,7 +51,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info fetch 默认不自动批准(SSRF 风险),每个 URL 需人工确认
     defaultAutoApproveTools: [],
-    factory: async () => createFetchServer(),
+    factory: async () => (await import('./fetch')).createFetchServer(),
   },
   {
     builtinId: 'builtin.memory',
@@ -72,7 +61,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     transport: 'inMemory',
     autoStart: true,
     defaultAutoApproveTools: MEMORY_AUTO_APPROVE_TOOLS,
-    factory: async () => createMemoryServer(),
+    factory: async () => (await import('./memory')).createMemoryServer(),
   },
   {
     builtinId: 'builtin.filesystem',
@@ -85,9 +74,11 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     defaultAutoApproveTools: ['read', 'ls', 'glob', 'grep'],
     factory: async () => {
       const settings = getBuiltinMcpSettings();
-      const roots = settings.filesystem.allowedRoots.length > 0
-        ? settings.filesystem.allowedRoots
-        : defaultFilesystemRoots();
+      const roots =
+        settings.filesystem.allowedRoots.length > 0
+          ? settings.filesystem.allowedRoots
+          : defaultFilesystemRoots();
+      const { createFilesystemServer } = await import('./filesystem');
       return createFilesystemServer({ allowedRoots: roots });
     },
   },
@@ -100,7 +91,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info 技能管理工具安全,全部自动批准
     defaultAutoApproveTools: ['skills'],
-    factory: async () => createSkillsServer(),
+    factory: async () => (await import('./skills')).createSkillsServer(),
   },
   {
     builtinId: 'builtin.python',
@@ -110,13 +101,14 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     transport: 'inMemory',
     autoStart: true,
     defaultAutoApproveTools: [],
-    factory: async () => createPythonServer(),
+    factory: async () => (await import('./python/index')).createPythonServer(),
   },
   {
     builtinId: 'builtin.brave-search',
     name: 'brave-search',
     displayName: 'Brave 搜索',
-    description: '通过 Brave Search API 进行网页搜索和本地搜索，需要 BRAVE_API_KEY',
+    description:
+      '通过 Brave Search API 进行网页搜索和本地搜索，需要 BRAVE_API_KEY',
     transport: 'inMemory',
     autoStart: true,
     defaultAutoApproveTools: ['brave_web_search', 'brave_local_search'],
@@ -124,7 +116,9 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     factory: async () => {
       const settings = getBuiltinMcpSettings();
       // info 优先级：UI 配置 > 环境变量 BRAVE_API_KEY > 空字符串
-      const key = settings.braveSearch?.apiKey || process.env.BRAVE_API_KEY || '';
+      const key =
+        settings.braveSearch?.apiKey || process.env.BRAVE_API_KEY || '';
+      const { createBraveSearchServer } = await import('./braveSearch/index');
       return createBraveSearchServer({ BRAVE_API_KEY: key });
     },
   },
@@ -132,7 +126,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     builtinId: 'builtin.dify-knowledge',
     name: 'dify-knowledge',
     displayName: 'Dify 知识库',
-    description: '连接 Dify 知识库进行知识检索和搜索，需要 DIFY_KEY 和 DIFY_API_HOST',
+    description:
+      '连接 Dify 知识库进行知识检索和搜索，需要 DIFY_KEY 和 DIFY_API_HOST',
     transport: 'inMemory',
     autoStart: false,
     defaultAutoApproveTools: [],
@@ -140,14 +135,19 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     factory: async () => {
       const settings = getBuiltinMcpSettings();
       const config = settings.difyKnowledge;
-      return createDifyKnowledgeServer({ DIFY_KEY: config?.apiKey ?? '', DIFY_API_HOST: config?.apiHost ?? '' });
+      const { createDifyKnowledgeServer } = await import('./difyKnowledge/index');
+      return createDifyKnowledgeServer({
+        DIFY_KEY: config?.apiKey ?? '',
+        DIFY_API_HOST: config?.apiHost ?? '',
+      });
     },
   },
   {
     builtinId: 'builtin.didi-mcp',
     name: 'didi-mcp',
     displayName: '滴滴出行',
-    description: '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆）',
+    description:
+      '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆）',
     transport: 'inMemory',
     autoStart: false,
     defaultAutoApproveTools: [],
@@ -155,6 +155,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     factory: async () => {
       const settings = getBuiltinMcpSettings();
       const key = settings.didiMcp?.apiKey ?? '';
+      const { createDiDiMcpServer } = await import('./didiMcp/index');
       return createDiDiMcpServer({ DIDI_API_KEY: key });
     },
   },
@@ -162,7 +163,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     builtinId: 'builtin.browser',
     name: 'browser',
     displayName: '浏览器',
-    description: '控制内置浏览器进行页面导航、内容抓取、截图、执行 JS 等操作，支持多标签与隐私模式',
+    description:
+      '控制内置浏览器进行页面导航、内容抓取、截图、执行 JS 等操作，支持多标签与隐私模式',
     transport: 'inMemory',
     autoStart: true,
     // info open/list_tabs/switch_tab/close_tab/screenshot/snapshot 为读/低风险操作自动批准
@@ -175,7 +177,13 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
       'screenshot',
       'snapshot',
     ],
-    factory: async () => createBrowserServer({ controller: new BrowserController() }),
+    factory: async () => {
+      const [{ createBrowserServer }, { BrowserController }] = await Promise.all([
+        import('./browser/index'),
+        import('./browser/controller'),
+      ]);
+      return createBrowserServer({ controller: new BrowserController() });
+    },
   },
   {
     builtinId: 'builtin.workspace-memory',
@@ -185,7 +193,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     transport: 'inMemory',
     autoStart: true,
     defaultAutoApproveTools: [],
-    factory: async () => createWorkspaceMemoryServer(os.homedir()),
+    factory: async () => (await import('./workspaceMemory/index')).createWorkspaceMemoryServer(os.homedir()),
   },
   {
     builtinId: 'builtin.builtin-tools',
@@ -195,8 +203,15 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     transport: 'inMemory',
     autoStart: true,
     // info 读操作自动批准, kb_manage/generate_image 涉及副作用需审批
-    defaultAutoApproveTools: ['web_search', 'web_fetch', 'kb_search', 'kb_read', 'kb_list', 'report_artifacts'],
-    factory: async () => createYunaBuiltinToolsServer(),
+    defaultAutoApproveTools: [
+      'web_search',
+      'web_fetch',
+      'kb_search',
+      'kb_read',
+      'kb_list',
+      'report_artifacts',
+    ],
+    factory: async () => (await import('./builtinTools/index')).createYunaBuiltinToolsServer(),
   },
   {
     builtinId: 'builtin.autonomy-tools',
@@ -207,7 +222,7 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info 读操作自动批准, cron_create/delete/trigger 和 notify 需审批
     defaultAutoApproveTools: ['cron_list', 'config_get'],
-    factory: async () => createYunaAutonomyToolsServer({ agentId: 'default' }),
+    factory: async () => (await import('./autonomyTools/index')).createYunaAutonomyToolsServer({ agentId: 'default' }),
   },
   {
     builtinId: 'builtin.cli-tools',
@@ -218,9 +233,8 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: true,
     // info cli_list/cli_search 为读操作自动批准(与运行时 builtinApproval 白名单一致), cli_install 需审批
     defaultAutoApproveTools: ['cli_list', 'cli_search'],
-    factory: async () => createYunaCliToolsServer(),
+    factory: async () => (await import('./cliTools/index')).createYunaCliToolsServer(),
   },
 ];
 
 export { defaultFilesystemRoots, MEMORY_AUTO_APPROVE_TOOLS };
-

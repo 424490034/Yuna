@@ -16,7 +16,7 @@ import type { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
-import { createTransport, getTransportCandidates, isTransportFallbackError, runTransportFallback } from './transport/index';
+import { buildSseTransport, buildStreamableHttpTransport, createTransport, getTransportCandidates, isTransportFallbackError, runTransportFallback } from './transport/index';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
@@ -459,7 +459,6 @@ class McpClientRuntimeClass {
       callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
 
       // info 3. 重新创建 transport(附上 authProvider,SDK 自动处理浏览器打开+token 管理)
-      const { buildSseTransport, buildStreamableHttpTransport } = await import('./transport/index');
       const authTransport = config.transport === 'sse'
         ? await buildSseTransport(config as unknown as McpServerConfig, provider)
         : await buildStreamableHttpTransport(config as unknown as McpServerConfig, provider);

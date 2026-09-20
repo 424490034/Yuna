@@ -13,7 +13,6 @@ import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingServi
 import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
-import { SeedreamImageAgent } from '../../../../ai/aiImage/seedreamImage';
 
 // info 工具名常量(对齐审批白名单)
 export const WEB_SEARCH_TOOL_NAME = 'web_search';
@@ -618,6 +617,10 @@ export async function executeGenerateImage(args: {
       };
       return { content: [{ type: 'text', text: JSON.stringify(output) }] };
     }
+
+    // info 惰性加载 SeedreamImageAgent：避免 registry 动态 chunk 与主 chunk 静态共享该模块，
+    // info 规避 rolldown 跨 chunk 初始化缺陷（未加前缀的 init_seedreamImage 调用导致 ReferenceError）
+    const { SeedreamImageAgent } = await import('../../../../ai/aiImage/seedreamImage');
 
     // info 调用 SeedreamImageAgent 生成图像
     const agent = SeedreamImageAgent.getInstance();

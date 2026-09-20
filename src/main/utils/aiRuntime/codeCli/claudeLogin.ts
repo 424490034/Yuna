@@ -3,6 +3,7 @@ import { exec } from 'child_process';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
+import { getShellEnv } from '../mcp/transport';
 
 // info 登录探测结果（source 标记探测途径，none 表示探测过程失败）
 export interface ClaudeLoginStatus {
@@ -15,7 +16,6 @@ export interface ClaudeLoginStatus {
 async function credentialsPath(): Promise<string> {
   let configDir: string | undefined;
   try {
-    const { getShellEnv } = await import('../mcp/transport');
     configDir =
       (await getShellEnv()).CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR;
   } catch {
