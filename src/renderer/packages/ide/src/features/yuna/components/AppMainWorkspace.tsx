@@ -3151,10 +3151,34 @@ function AppMainWorkspaceInner() {
       textOverride.trim().length > 0
         ? textOverride.trim()
         : fromSegments;
-    const targetThreadId = opts?.threadId ?? currentId;
-    if (!shell || !targetThreadId) {
+    if (!shell) {
       return;
     }
+    let targetThreadId = opts?.threadId ?? currentId;
+    /** 本轮发送是否自动创建了会话（新项目无会话时免去手动点击「新会话」） */
+    let autoCreatedThreadId: string | null = null;
+    /** 确保存在目标会话：无会话时先自动创建，再同步侧栏列表与选中态 */
+    const ensureThreadId = async (): Promise<string | null> => {
+      if (targetThreadId) {
+        return targetThreadId;
+      }
+      try {
+        const created = (await shell.invoke('threads:create')) as {
+          id: string;
+        };
+        if (!created?.id) {
+          return null;
+        }
+        targetThreadId = created.id;
+        autoCreatedThreadId = created.id;
+        await refreshThreads();
+        setCurrentId(created.id);
+        return created.id;
+      } catch (err) {
+        console.error('[composer-autocreate-thread]', err);
+        return null;
+      }
+    };
 
     const wizardSlug =
       resendIdx === null &&
@@ -3165,6 +3189,10 @@ function AppMainWorkspaceInner() {
       if (segmentsTrimmedEmpty(composerSegments)) {
         return;
       }
+      const ensuredThreadId = await ensureThreadId();
+      if (!ensuredThreadId) {
+        return;
+      }
       /* 关闭 portaled 菜单（slash 等 z-index ~20001），否则会盖在内嵌向导上导致选项无法点击 */
       slashCommand.closeSlashMenu();
       atMention.closeAtMenu();
@@ -3172,7 +3200,7 @@ function AppMainWorkspaceInner() {
       setModelPickerOpen(false);
       setWizardPending({
         kind: wizardSlug,
-        targetThreadId,
+        targetThreadId: ensuredThreadId,
         tailSegments: composerSegments.slice(1),
       });
       return;
@@ -3186,7 +3214,15 @@ function AppMainWorkspaceInner() {
       flashComposerAttachErr(t('app.noModelSelected'));
       return;
     }
-    await sendMessage(text, { ...opts, segments });
+    const ensuredThreadId = await ensureThreadId();
+    if (!ensuredThreadId) {
+      return;
+    }
+    await sendMessage(text, {
+      ...opts,
+      ...(autoCreatedThreadId ? { threadId: autoCreatedThreadId } : null),
+      segments,
+    });
   };
 
   /** 发送当前输入（支持文本覆盖与发送选项） */
