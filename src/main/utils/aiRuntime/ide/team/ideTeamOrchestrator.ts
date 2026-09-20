@@ -23,6 +23,7 @@ import {
   registerTeamGateObserver,
 } from '../chat/ideChatService';
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
+import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
 import {
   buildIdeThinkingApply,
@@ -311,9 +312,8 @@ const COMPLETION_TIMEOUT_MS = 600_000;
 const EXPERT_MAX_STEPS = 25;
 
 // info agent 设置域快照存储（专家步数预算读取源；与渲染层设置同文件）
-const agentSettingsStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+// info 进程级单例：与 settingsRpc/审批门共享实例，设置写入即时生效
+const agentSettingsStore = getIdeYunaSettingsStore();
 
 /** 读取 agent 设置域快照（历史键回退与 ideChatService 同语义） */
 function readAgentSettingsSnapshot(): Record<string, unknown> {

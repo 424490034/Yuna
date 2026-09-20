@@ -6,10 +6,10 @@
  * 做「到期前 5 分钟刷新 → RMW 写回 store」。刷新失败不阻断轮次（沿用旧 token，
  * 由既有请求错误路径兜底）。
  */
-import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { customFetch } from '../../observability/customFetch';
+import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   isTokenExpiring,
   refreshAntigravityToken,
@@ -113,10 +113,9 @@ function extractCodexClaims(
   };
 }
 
-/** IDE 设置存储（与 ideChatService/settingsRpc 同一文件；conf 文件监视保持跨实例可见） */
-const store = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+/** IDE 设置存储（与 settingsRpc/ideChatService 共享进程级单例）：
+ * 修复跨实例内存缓存导致读陈旧快照后全量覆盖写回、回滚用户刚写入设置的问题 */
+const store = getIdeYunaSettingsStore();
 
 /** in-flight 刷新去重（providerId → 进行中 Promise；并发轮次共享同一次刷新） */
 const inflight = new Map<string, Promise<void>>();

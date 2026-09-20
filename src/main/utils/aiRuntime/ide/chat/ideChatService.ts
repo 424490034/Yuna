@@ -7,7 +7,6 @@
  * 推送到宿主 IDE 窗口渲染层（ide-chat:event 通道）。
  */
 
-import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
 import os from 'node:os';
@@ -95,6 +94,7 @@ import {
 // info omp 文件工具灰度接入（omp 模式替换 read_file/write_file/edit_file/glob/grep 五件）
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
 import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
+import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
@@ -1073,10 +1073,10 @@ export interface IdeModelSettingsSnapshot {
   };
 }
 
-/** IDE 设置 electron-store（与 settingsRpc 同一存储文件） */
-const ideSettingsStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+/** IDE 设置 electron-store（与 settingsRpc 同一存储文件）；
+ * 进程级单例：审批门每轮经此读取最新设置，修复跨实例内存缓存导致
+ * 「总是执行」等设置写入后重启前不生效的问题 */
+const ideSettingsStore = getIdeYunaSettingsStore();
 
 /** Token 用量事件存储（usageStatsService 统一承载 ide-async-usage；此处仅转发消费） */
 import { recordUsageEvent } from './usageStatsService';

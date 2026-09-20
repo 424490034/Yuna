@@ -18,6 +18,7 @@ import {
   localDateKey,
   type AgentLineByDay,
 } from './usageStatsCore';
+import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 
 /** Token 用量事件（形状对齐渲染端 UsageStatsTokenEvent） */
 export interface IdeUsageEvent {
@@ -43,10 +44,8 @@ const usageStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-usage',
 });
 
-/** IDE 设置存储实例（与 settingsRpc/ideChatService 同文件，读取 usageStats 域） */
-const ideSettingsReader = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+/** IDE 设置存储实例（与 settingsRpc/ideChatService 共享进程级单例，读取 usageStats 域） */
+const ideSettingsReader = getIdeYunaSettingsStore();
 
 /** 用量快照形状（tokenEvents + agentLineByDay） */
 interface UsageStoreShape {

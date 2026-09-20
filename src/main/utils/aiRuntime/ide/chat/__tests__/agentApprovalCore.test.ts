@@ -87,6 +87,76 @@ describe('resolveToolPermissionFromRules', () => {
   });
 });
 
+/** 规则工具名别名归一：渲染层旧名/通用名等价主进程实际工具名 */
+describe('rule tool name alias normalization', () => {
+  const bashAllow = [{ behavior: 'allow', toolName: 'Bash' }] as never[];
+
+  it("'Bash' rule matches run_command", () => {
+    const call = { name: 'run_command', arguments: { command: 'git status' } };
+    expect(resolveToolPermissionFromRules(call, bashAllow)).toBe('allow');
+  });
+
+  it("'Bash' rule matches terminal", () => {
+    const call = { name: 'terminal', arguments: { command: 'git status' } };
+    expect(resolveToolPermissionFromRules(call, bashAllow)).toBe('allow');
+  });
+
+  it("lowercase 'bash' rule also matches", () => {
+    const rules = [{ behavior: 'allow', toolName: 'bash' }] as never[];
+    const call = { name: 'run_command', arguments: { command: 'git status' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('allow');
+  });
+
+  it("'Write' rule matches write_file and 'Edit' matches edit_file", () => {
+    const writeRules = [{ behavior: 'allow', toolName: 'Write' }] as never[];
+    const editRules = [{ behavior: 'allow', toolName: 'Edit' }] as never[];
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'write_file', arguments: { file_path: 'a.md' } },
+        writeRules,
+      ),
+    ).toBe('allow');
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'edit_file', arguments: { file_path: 'a.md' } },
+        editRules,
+      ),
+    ).toBe('allow');
+  });
+
+  it("'Bash' rule does not match unrelated tools", () => {
+    const call = { name: 'write_file', arguments: { file_path: 'a.md' } };
+    expect(resolveToolPermissionFromRules(call, bashAllow)).toBe('delegate');
+  });
+
+  it("alias deny keeps deny precedence over exact allow", () => {
+    const rules = [
+      { behavior: 'deny', toolName: 'Bash', ruleContent: 'rm *' },
+      { behavior: 'allow', toolName: 'run_command' },
+    ] as never[];
+    const call = { name: 'run_command', arguments: { command: 'rm -rf x' } };
+    expect(resolveToolPermissionFromRules(call, rules)).toBe('deny');
+  });
+
+  it("'Bash' rule content applies command matching to terminal calls", () => {
+    const rules = [
+      { behavior: 'allow', toolName: 'Bash', ruleContent: 'git status' },
+    ] as never[];
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'terminal', arguments: { command: 'git status' } },
+        rules,
+      ),
+    ).toBe('allow');
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'terminal', arguments: { command: 'node build.js' } },
+        rules,
+      ),
+    ).toBe('delegate');
+  });
+});
+
 /** isSafeShellCommandForAutoApprove：低风险命令白名单 */
 describe('isSafeShellCommandForAutoApprove', () => {
   it('allows read-only git and package-manager test/lint/build commands', () => {

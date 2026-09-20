@@ -6,6 +6,7 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
+import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 
@@ -27,10 +28,10 @@ export type IdeSettingsRpcResp = {
 
 type Props = LogicFuncProps<IdeSettingsRpcReq, IdeSettingsRpcResp>;
 
-/** IDE Yuna 设置持久化（独立终端/浏览器窗口 宿主共享同一份） */
-export const settingsStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+/** IDE Yuna 设置持久化（独立终端/浏览器窗口 宿主共享同一份）；
+ * 进程级单例：跨 chunk 各模块副本经 globalThis 共享同一 electron-store 实例，
+ * 写入即时对审批门/token 刷新等读取方可见（修复跨实例内存缓存隔离） */
+export const settingsStore = getIdeYunaSettingsStore();
 
 /**
  * IDE Yuna 工作区级设置覆盖层持久化。

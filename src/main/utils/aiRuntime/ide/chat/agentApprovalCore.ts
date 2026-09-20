@@ -35,11 +35,22 @@ export interface InteractionSafetySettings {
   toolPermissionRules: AgentToolPermissionRule[];
 }
 
-/** 规则工具名匹配：空或 * 通配任意；尾部 * 前缀匹配 */
+/** 规则工具名别名表（小写键）：渲染层旧名/通用名 → 主进程实际工具名 */
+const TOOL_NAME_ALIASES: Record<string, readonly string[]> = {
+  bash: ['run_command', 'terminal'],
+  write: ['write_file'],
+  edit: ['edit_file'],
+};
+
+/** 规则工具名匹配：空或 * 通配任意；尾部 * 前缀匹配；别名归一（Bash/Write/Edit 等） */
 function toolNameMatches(callName: string, ruleToolName: string): boolean {
   const r = ruleToolName.trim();
   if (!r || r === '*') return true;
   if (callName === r) return true;
+  // info 别名归一：设置页默认名/旧名（Bash/Write/Edit）等价主进程实际工具名，
+  // 否则按默认名配置的 allow/deny 规则永不命中
+  const aliases = TOOL_NAME_ALIASES[r.toLowerCase()];
+  if (aliases?.includes(callName)) return true;
   if (r.endsWith('*')) {
     return callName.startsWith(r.slice(0, -1));
   }
@@ -98,7 +109,12 @@ function ruleContentMatches(
   if (ruleContent == null || ruleContent === '') return true;
   const rc = ruleContent.trim();
 
-  if (call.name === 'run_command' || call.name === 'Bash') {
+  // info terminal 与 run_command 同为 shell 通道：Bash 规则的命令匹配语义对两者一致
+  if (
+    call.name === 'run_command' ||
+    call.name === 'Bash' ||
+    call.name === 'terminal'
+  ) {
     const cmd = String(call.arguments.command ?? '').trim();
     if (!cmd) return false;
     if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {

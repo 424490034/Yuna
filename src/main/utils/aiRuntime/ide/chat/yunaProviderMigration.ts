@@ -13,9 +13,9 @@
  *   请求参数叠加层继续由条目本地配置承载）；
  * - 无默认账户时把首个迁移账户设为默认；完成后刷新平台账户缓存。
  */
-import Store from 'electron-store';
 import { randomUUID } from 'crypto';
 import { StoreStorageKey } from '../../../../consts';
+import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import {
   syncDefaultProviderToRuntime,
@@ -28,10 +28,8 @@ import { refreshOpenClawAccountCache } from './openclawAccountCache';
 import { stripLeakedMockModels } from '../../../nodeServer/server/ideAsync/settingsSnapshotSanitize';
 import { aiLogger } from '../../../logger';
 
-/** IDE 设置 electron-store（与 settingsRpc / ideChatService 同一存储文件） */
-const migrationStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings',
-});
+/** IDE 设置 electron-store（与 settingsRpc / ideChatService 共享进程级单例，写回即时全局可见） */
+const migrationStore = getIdeYunaSettingsStore();
 
 /** 待迁移本地 provider 快照形状（与渲染层 UserLlmProvider 对齐的最小集合） */
 interface MigratableProvider {
