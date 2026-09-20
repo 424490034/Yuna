@@ -65,16 +65,23 @@ function mimeForInlineImage(ext: string): string {
 
 /**
  * 展开单条用户文本中的 @ 引用为文件内容块（图片转 base64 内联，二进制仅报元信息）
+ * @param knownFiles 可选的工作区文件相对路径列表（同轮已枚举时传入复用，避免重复全量扫描；缺省时自枚举）
  * @returns 展开后的文本（无命中时原样返回）
  */
 export function expandUserTextWithWorkspaceFiles(
   text: string,
   workspaceRoot: string,
+  knownFiles?: string[],
 ): string {
   let known: string[];
   try {
-    // info 全量枚举：@ 引用需精确验证路径存在，配额截断会让根级/后字母序路径（如 package.json）展开失败
-    known = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+    if (knownFiles) {
+      // info 同轮复用调用方已枚举的文件列表（毫秒窗口内文件系统不变，结果等价）
+      known = knownFiles;
+    } else {
+      // info 全量枚举：@ 引用需精确验证路径存在，配额截断会让根级/后字母序路径（如 package.json）展开失败
+      known = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+    }
   } catch {
     return text;
   }
@@ -312,10 +319,11 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): stri
 
 /**
  * 深拷贝消息列表并将最后一条 user 消息展开（仅影响发往模型的副本）
+ * @param knownFiles 可选的工作区文件列表（透传给 @ 引用展开复用，缺省时自枚举）
  */
 export function cloneMessagesWithExpandedLastUser<
   T extends { role: string; content: string },
->(messages: T[], workspaceRoot?: string): T[] {
+>(messages: T[], workspaceRoot?: string, knownFiles?: string[]): T[] {
   if (!workspaceRoot) {
     return messages;
   }
@@ -324,7 +332,11 @@ export function cloneMessagesWithExpandedLastUser<
     if (clone[i].role === 'user') {
       clone[i] = {
         ...clone[i],
-        content: expandUserTextWithWorkspaceFiles(clone[i].content, workspaceRoot),
+        content: expandUserTextWithWorkspaceFiles(
+          clone[i].content,
+          workspaceRoot,
+          knownFiles,
+        ),
       };
       break;
     }

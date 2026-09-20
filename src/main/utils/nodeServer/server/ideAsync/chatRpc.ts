@@ -1845,6 +1845,7 @@ function startChatSend(
     return { ok: false, error: 'thread-not-found' };
   }
 
+  // info 落库门
   // info 用户消息先行落库（渲染层已乐观展示，此处保证存储权威；parts 随行持久化）
   const history = snapshot.messages[threadId] ?? [];
   const userVisible =

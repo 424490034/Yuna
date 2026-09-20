@@ -1684,12 +1684,14 @@ function loadUserCommands(): AgentPrepCommand[] {
 
 /**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
+ * @param workspaceFiles 可选的工作区文件列表（同轮已枚举时传入复用；缺省时内部自枚举）
  * @returns systemAppend 追加块（跨轮稳定内容）+ turnContextBlocks 轮次易变块（git 快照/记忆召回，
  *          注入到最后一条 user 消息而非 system，保住前缀缓存）+ 处理后的用户文本 + 可读资源根
  */
 async function buildTurnSystemAppend(
   workspaceRoot: string,
   userText: string,
+  workspaceFiles?: string[],
 ): Promise<{
   systemAppend: string | null;
   turnContextBlocks: string[];
@@ -1743,15 +1745,18 @@ async function buildTurnSystemAppend(
         `[ide-agent] 继承 skills 合并失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
+    const configuredRules = await loadConfiguredRules(workspaceRoot);
+    // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；配额 Infinity 对齐 @ 引用展开行为）
+    const files =
+      workspaceFiles ?? listWorkspaceRelativeFiles(workspaceRoot, Infinity);
     const prep = prepareAgentUserTurn({
       userText,
       commands,
       skills,
       rules,
-      // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
-      configuredRules: await loadConfiguredRules(workspaceRoot),
-      // info @ 路径收集与 glob 规则匹配源（全量枚举对齐 @ 引用展开行为）
-      workspaceFiles: listWorkspaceRelativeFiles(workspaceRoot, Infinity),
+      configuredRules,
+      workspaceFiles: files,
     });
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
@@ -7914,6 +7919,15 @@ export async function runIdeChatTurn(
     const lastUserText =
       [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ??
       '';
+    // info 轮内单次枚举：prep（@ 匹配/规则 glob）与 @ 引用展开共用（同轮文件系统不变，结果等价；失败降级为各自自枚举）
+    let turnWorkspaceFiles: string[] | undefined;
+    if (workspaceRoot) {
+      try {
+        turnWorkspaceFiles = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+      } catch {
+        turnWorkspaceFiles = undefined;
+      }
+    }
     const prep: {
       systemAppend: string | null;
       turnContextBlocks: string[];
@@ -7921,7 +7935,7 @@ export async function runIdeChatTurn(
       usedSkillSlug?: string;
       readableRoots: string[];
     } = workspaceRoot
-      ? await buildTurnSystemAppend(workspaceRoot, lastUserText)
+      ? await buildTurnSystemAppend(workspaceRoot, lastUserText, turnWorkspaceFiles)
       : {
           systemAppend: null,
           turnContextBlocks: [],
@@ -7933,6 +7947,7 @@ export async function runIdeChatTurn(
     const expandedHistory = cloneMessagesWithExpandedLastUser(
       compactedHistory,
       workspaceRoot,
+      turnWorkspaceFiles,
     );
     // info 消息落库副本不变；template 命令整段替换仅作用于发往模型的副本
     const modelHistory =
@@ -8192,7 +8207,6 @@ export async function runIdeChatTurn(
       },
       textAcc,
     );
-
     for await (const evt of events) {
       timeoutManager.onChunk();
       switch (evt.type) {
