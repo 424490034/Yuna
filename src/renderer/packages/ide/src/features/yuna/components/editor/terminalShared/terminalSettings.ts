@@ -151,6 +151,8 @@ export type TerminalAppSettings = {
 	profileTypeDefaults: TerminalProfileTypeDefaults;
 	/** 逻辑 id → 若干组合键字符串（如 Ctrl-Shift-C）。 */
 	hotkeys: TerminalHotkeysUserMap;
+	/** 全局展示顺序表（自定义 + 内置 + codeCli 的 profile id）；未登记 id 按默认规则追加尾部。 */
+	profileOrder: string[];
 };
 
 export const DEFAULT_PROFILE_ID = 'default';
@@ -283,6 +285,7 @@ export function defaultTerminalSettings(): TerminalAppSettings {
 		profileSelectorShowBuiltin: true,
 		profileTypeDefaults: { local: {}, ssh: {} },
 		hotkeys: {},
+		profileOrder: [],
 	};
 }
 
@@ -396,6 +399,7 @@ export function normalizeTerminalSettings(raw: unknown): TerminalAppSettings {
 		profileSelectorShowBuiltin: toBoolean(obj.profileSelectorShowBuiltin, def.profileSelectorShowBuiltin),
 		profileTypeDefaults,
 		hotkeys: normalizeTerminalHotkeysUserMap(obj.hotkeys),
+		profileOrder: normalizeProfileOrder(obj.profileOrder),
 	};
 }
 
@@ -808,6 +812,44 @@ export function isBuiltinTerminalProfileId(profileId: string): boolean {
 	return profileId.startsWith(BUILTIN_PROFILE_PREFIX);
 }
 
+/** profile 默认排序权重：内置后置、组名字母序、名称字母序（与既有展示规则一致）。 */
+function compareTerminalProfilesByDefault(a: TerminalProfile, b: TerminalProfile): number {
+	const da = isBuiltinTerminalProfileId(a.id) ? 1 : 0;
+	const db = isBuiltinTerminalProfileId(b.id) ? 1 : 0;
+	if (da !== db) {
+		return da - db;
+	}
+	const ga = (a.group?.trim() || '').localeCompare(b.group?.trim() || '');
+	if (ga !== 0) {
+		return ga;
+	}
+	return (a.name || a.id).localeCompare(b.name || b.id, undefined, { sensitivity: 'base' });
+}
+
+/** 按用户自定义顺序表排序 profile 列表；未登记 id 按默认规则（内置后置、组名/名称字母序）追加尾部。 */
+export function sortTerminalProfilesByOrder(profiles: TerminalProfile[], order: string[]): TerminalProfile[] {
+	const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+	const ordered: TerminalProfile[] = [];
+	const seen = new Set<string>();
+	for (const id of order) {
+		const profile = byId.get(id);
+		if (profile && !seen.has(id)) {
+			seen.add(id);
+			ordered.push(profile);
+		}
+	}
+	const rest = profiles.filter((profile) => !seen.has(profile.id));
+	rest.sort(compareTerminalProfilesByDefault);
+	return [...ordered, ...rest];
+}
+
+/** 组内拖拽重排：从顺序表移除该组全部 id 后将新组内序列追加尾部（展示按组过滤，组间相对位置无语义）。 */
+export function applyTerminalProfileGroupReorder(order: string[], groupIds: string[], nextGroupIds: string[]): string[] {
+	const removed = new Set(groupIds);
+	const kept = order.filter((id) => !removed.has(id));
+	return [...kept, ...nextGroupIds];
+}
+
 function getPlatformTerminalBehaviorDefaults(): Pick<
 	TerminalAppSettings,
 	'copyOnSelect' | 'rightClickAction' | 'pasteOnMiddleClick'
@@ -1124,6 +1166,20 @@ function appendSshForwardingArgs(args: string[], forwards: TerminalPortForward[]
 
 function matchesAlgorithmDefault(items: string[], defaults: string[]): boolean {
 	return items.length === defaults.length && items.every((item, index) => item === defaults[index]);
+}
+
+/** 清洗 profile 顺序表：仅保留非空字符串 id 并去重（不校验存在性，内置/codeCli 运行时才可知）。 */
+function normalizeProfileOrder(value: unknown): string[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item === 'string' && item.trim()) {
+			seen.add(item.trim());
+		}
+	}
+	return Array.from(seen);
 }
 
 function normalizeTerminalHotkeysUserMap(value: unknown): TerminalHotkeysUserMap {

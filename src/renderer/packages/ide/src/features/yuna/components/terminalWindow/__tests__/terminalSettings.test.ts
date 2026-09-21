@@ -1,5 +1,5 @@
 /**
- * terminalSettings 测试 — 终端设置归一化/迁移/预览/预设（对齐上游 terminalSettings.test.ts）
+ * terminalSettings 测试 — 终端设置归一化/迁移/预览/预设
  *
  * 覆盖：profile 选择器字段夹取 / 遗留字段迁移 / SSH 启动预览 / 显示预设隔离 /
  * env 计数 / 扩展交互字段 / win32 平台默认 / 内置 profile id 保留 / 身份文件迁移 /
@@ -8,6 +8,7 @@
 
 import {
 	applyTerminalDisplayPreset,
+	applyTerminalProfileGroupReorder,
 	buildTerminalProfileLaunchPreview,
 	cloneTerminalProfile,
 	countTerminalProfileEnvEntries,
@@ -15,6 +16,8 @@ import {
 	getBuiltinTerminalProfiles,
 	normalizeTerminalSettings,
 	resolveTerminalProfile,
+	sortTerminalProfilesByOrder,
+	type TerminalProfile,
 } from '../terminalSettings';
 
 describe('terminalSettings', () => {
@@ -187,5 +190,72 @@ describe('terminalSettings', () => {
 		const builtin = getBuiltinTerminalProfiles()[0];
 		const resolved = resolveTerminalProfile(defaultTerminalSettings().profiles, builtin.id);
 		expect(resolved?.id).toBe(builtin.id);
+	});
+});
+
+describe('terminalSettings profileOrder', () => {
+	/** 构造测试用自定义 profile（仅覆盖排序相关字段）。 */
+	function makeCustomProfile(id: string, name: string, group = ''): TerminalProfile {
+		return {
+			...defaultTerminalSettings().profiles[0],
+			id,
+			name,
+			group,
+		};
+	}
+
+	it('orders profiles by the saved order table and appends unknown ids by default rules', () => {
+		const customA = makeCustomProfile('a', 'Alpha', 'web');
+		const customB = makeCustomProfile('b', 'Beta', 'web');
+		const customC = makeCustomProfile('c', 'Gamma', 'ops');
+		const builtin = getBuiltinTerminalProfiles()[0];
+		const profiles = [customA, customB, customC, builtin];
+
+		const ordered = sortTerminalProfilesByOrder(profiles, [builtin.id, 'c', 'b']);
+
+		expect(ordered.map((profile) => profile.id)).toEqual([builtin.id, 'c', 'b', 'a']);
+	});
+
+	it('falls back to default ordering (builtin last, group/name alphabetical) with an empty order', () => {
+		const customC = makeCustomProfile('c', 'Gamma', 'ops');
+		const customA = makeCustomProfile('a', 'Alpha', 'web');
+		const customB = makeCustomProfile('b', 'Beta', 'web');
+		const builtin = getBuiltinTerminalProfiles()[0];
+
+		const ordered = sortTerminalProfilesByOrder([customC, customA, builtin, customB], []);
+
+		expect(ordered.map((profile) => profile.id)).toEqual(['c', 'a', 'b', builtin.id]);
+	});
+
+	it('ignores unknown ids and duplicated ids in the order table', () => {
+		const customA = makeCustomProfile('a', 'Alpha');
+		const customB = makeCustomProfile('b', 'Beta');
+
+		const ordered = sortTerminalProfilesByOrder([customA, customB], ['a', 'ghost', 'a']);
+
+		expect(ordered.map((profile) => profile.id)).toEqual(['a', 'b']);
+	});
+
+	it('reorders a group inside the order table by removing member ids then appending', () => {
+		const order = ['a', 'x', 'b', 'y', 'c'];
+
+		const next = applyTerminalProfileGroupReorder(order, ['a', 'b', 'c'], ['c', 'a', 'b']);
+
+		expect(next).toEqual(['x', 'y', 'c', 'a', 'b']);
+	});
+
+	it('appends the group ids when they were never registered in the order table', () => {
+		const next = applyTerminalProfileGroupReorder(['x', 'y'], ['m', 'n'], ['n', 'm']);
+
+		expect(next).toEqual(['x', 'y', 'n', 'm']);
+	});
+
+	it('normalizes the persisted profileOrder by trimming, deduplicating and dropping invalid entries', () => {
+		const settings = normalizeTerminalSettings({
+			profileOrder: ['  a  ', '', 42, 'a', null, 'b'],
+		});
+
+		expect(settings.profileOrder).toEqual(['a', 'b']);
+		expect(defaultTerminalSettings().profileOrder).toEqual([]);
 	});
 });

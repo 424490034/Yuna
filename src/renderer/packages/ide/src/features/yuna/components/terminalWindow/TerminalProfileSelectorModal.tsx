@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from 'react-dom';
 import type { TFunction } from '../../i18n';
 import { IconHistory, IconServerOutline, IconSettings, IconTerminal, IconTrash } from '../common/icons';
-import { isBuiltinTerminalProfileId, type TerminalProfile } from './terminalSettings';
+import { isBuiltinTerminalProfileId, sortTerminalProfilesByOrder, type TerminalProfile } from './terminalSettings';
 import { CodeCliProfileBrandIcon } from './codeCliProfileIcon';
 import {
 	clearRecentTerminalProfileIds,
@@ -31,10 +31,17 @@ type Props = {
 	profileSelectorRecentMax: number;
 	/** 是否在列表中展示内置配置（最近分组仍可解析已记录的内置 id）。 */
 	profileSelectorShowBuiltin: boolean;
+	/** 用户自定义全局顺序表（设置页拖拽排序结果）。 */
+	profileOrder: string[];
 	describeTarget(profile: TerminalProfile): string;
 };
 
-function mergeProfiles(custom: TerminalProfile[], builtin: TerminalProfile[]): TerminalProfile[] {
+/** 合并自定义与内置（id 去重，自定义优先），并复用统一顺序表排序。 */
+function mergeProfiles(
+	custom: TerminalProfile[],
+	builtin: TerminalProfile[],
+	order: string[]
+): TerminalProfile[] {
 	const byId = new Map<string, TerminalProfile>();
 	for (const p of custom) {
 		byId.set(p.id, p);
@@ -44,20 +51,7 @@ function mergeProfiles(custom: TerminalProfile[], builtin: TerminalProfile[]): T
 			byId.set(p.id, p);
 		}
 	}
-	const list = [...byId.values()];
-	list.sort((a, b) => {
-		const da = isBuiltinTerminalProfileId(a.id) ? 1 : 0;
-		const db = isBuiltinTerminalProfileId(b.id) ? 1 : 0;
-		if (da !== db) {
-			return da - db;
-		}
-		const ga = (a.group?.trim() || '').localeCompare(b.group?.trim() || '');
-		if (ga !== 0) {
-			return ga;
-		}
-		return (a.name || a.id).localeCompare(b.name || b.id, undefined, { sensitivity: 'base' });
-	});
-	return list;
+	return sortTerminalProfilesByOrder([...byId.values()], order);
 }
 
 function rowMatchesFilter(
@@ -90,6 +84,7 @@ export function TerminalProfileSelectorModal({
 	defaultProfileId,
 	profileSelectorRecentMax,
 	profileSelectorShowBuiltin,
+	profileOrder,
 	describeTarget,
 }: Props) {
 	const [filter, setFilter] = useState('');
@@ -98,12 +93,17 @@ export function TerminalProfileSelectorModal({
 	const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
 	const mergedForResolve = useMemo(
-		() => mergeProfiles(customProfiles, displayBuiltinProfiles),
-		[customProfiles, displayBuiltinProfiles]
+		() => mergeProfiles(customProfiles, displayBuiltinProfiles, profileOrder),
+		[customProfiles, displayBuiltinProfiles, profileOrder]
 	);
 	const mergedForList = useMemo(
-		() => mergeProfiles(customProfiles, profileSelectorShowBuiltin ? displayBuiltinProfiles : []),
-		[customProfiles, displayBuiltinProfiles, profileSelectorShowBuiltin]
+		() =>
+			mergeProfiles(
+				customProfiles,
+				profileSelectorShowBuiltin ? displayBuiltinProfiles : [],
+				profileOrder
+			),
+		[customProfiles, displayBuiltinProfiles, profileOrder, profileSelectorShowBuiltin]
 	);
 
 	const baseRows = useMemo((): Row[] => {

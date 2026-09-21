@@ -167,6 +167,7 @@ export const messagesZhCN: Record<string, string> = {
   'app.universalTerminalUnavailable': '终端服务不可用',
   'app.universalTerminalProfilesLoading': '正在加载终端环境…',
   'app.universalTerminalSettings.profiles.refreshButton': '刷新命令端缓存',
+  'app.universalTerminalSettings.profiles.dragHandle': '拖拽调整配置顺序',
   'app.universalTerminalToolbarReconnect': '重连',
   'app.universalTerminalToolbarSftp': 'SFTP',
   'app.universalTerminalToolbarPorts': '端口',
@@ -1408,7 +1409,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.lead3': ' 配置。',
   'settings.general.identityTitle': '模型提供商标识',
   'settings.general.identityLead':
-  	'为请求选择一套身份信号预设。你可以直接使用 Yuna 默认方案，也可以切换到 Claude Code 源码同款方案；只有在选择“自定义”时才需要手动填写具体值。',
+  	'为请求选择一套身份信号预设。你可以直接使用 Yuna 默认方案，也可以切换到 Claude Code 预设方案；只有在选择“自定义”时才需要手动填写具体值。',
   'settings.general.identityPreset': '标识预设',
   'settings.general.identityPresetHint': '预设会同时决定 User-Agent、请求头、Anthropic metadata 与系统提示前缀的生成方式。',
   'settings.general.identityPreset.yuna': 'Yuna 默认',

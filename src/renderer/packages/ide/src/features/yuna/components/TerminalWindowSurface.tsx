@@ -47,6 +47,7 @@ import {
   mergeResolvedTerminalHotkeysMap,
   resolveTerminalProfile,
   saveTerminalSettings,
+  sortTerminalProfilesByOrder,
   subscribeTerminalSettings,
   type TerminalAppSettings,
   type TerminalInputBackspaceMode,
@@ -498,7 +499,7 @@ function TerminalTabView({
         className="ref-uterm-viewport"
         aria-hidden={!active}
       />
-      {/* 多行粘贴驻留确认卡（对齐提问卡形态）：替代阻塞式 window.confirm */}
+      {/* 多行粘贴驻留确认卡（与提问卡形态一致）：替代阻塞式 window.confirm */}
       {pasteConfirmPreview != null ? (
         <div
           className="ref-uterm-paste-confirm"
@@ -611,7 +612,7 @@ function useXtermTerminal(opts: {
     term.loadAddon(fit);
     term.loadAddon(searchAddon);
     term.open(el);
-    // info WebGL 渲染器：box-drawing/block 字符矢量绘制跨 cell 无缝（对齐其余终端实现），
+    // info WebGL 渲染器：box-drawing/block 字符矢量绘制跨 cell 无缝（与其余终端实现一致），
     // info DOM 渲染器逐格独立绘制字符 glyph，TUI 边框竖线在格间断裂撕裂；
     // info 上下文丢失（GPU 重置/休眠唤醒）时销毁插件回退默认渲染器，初始化失败静默跳过
     try {
@@ -623,7 +624,7 @@ function useXtermTerminal(opts: {
     } catch {
       /* info WebGL2 不可用时保持默认渲染器 */
     }
-    // info Unicode 11 宽字符标准：CJK/emoji 宽度对齐（activate 仅注册 provider，需显式切 activeVersion）
+    // info Unicode 11 宽字符标准：CJK/emoji 宽度按该标准计算（activate 仅注册 provider，需显式切 activeVersion）
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
     // info 终端内链接可点击：经 shell 通道打开外部浏览器，失败回退 window.open
@@ -1972,14 +1973,27 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     };
 
     appendProfile(defaultProfile);
-    for (const profile of terminalSettings.profiles) {
+    // info 起始页列表与设置页/选择器一致：按用户拖拽顺序表展示（默认项仍置顶）
+    for (const profile of sortTerminalProfilesByOrder(
+      terminalSettings.profiles,
+      terminalSettings.profileOrder,
+    )) {
       appendProfile(profile);
     }
-    for (const profile of displayBuiltinProfiles) {
+    for (const profile of sortTerminalProfilesByOrder(
+      displayBuiltinProfiles,
+      terminalSettings.profileOrder,
+    )) {
       appendProfile(profile);
     }
     return next;
-  }, [defaultProfile, displayBuiltinProfiles, t, terminalSettings.profiles]);
+  }, [
+    defaultProfile,
+    displayBuiltinProfiles,
+    t,
+    terminalSettings.profileOrder,
+    terminalSettings.profiles,
+  ]);
   const startPageDefaultMeta = useMemo(() => {
     const profile =
       startPageProfiles.find((item) => item.isDefault) ??
@@ -2511,34 +2525,41 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
                     <div className="ref-uterm-dropdown-label">
                       {t('app.universalTerminalMenu.newWithProfile')}
                     </div>
-                    {[
-                      ...terminalSettings.profiles,
-                      ...displayBuiltinProfiles,
-                    ].map((profile) => (
-                      <button
-                        key={profile.id}
-                        type="button"
-                        role="menuitem"
-                        className="ref-uterm-dropdown-item ref-uterm-dropdown-item--stack"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          void createSession(profile.id);
-                        }}
-                      >
-                        <span>
-                          {profile.name ||
-                            t(
-                              'app.universalTerminalSettings.profiles.untitled',
-                            )}
-                        </span>
-                        <span className="ref-uterm-dropdown-item-meta">
-                          {describeTerminalProfileTarget(profile, t)}
-                          {profile.id === defaultProfile?.id
-                            ? ` 路 ${t('app.universalTerminalMenu.defaultSuffix')}`
-                            : ''}
-                        </span>
-                      </button>
-                    ))}
+                    {sortTerminalProfilesByOrder(
+                      terminalSettings.profiles,
+                      terminalSettings.profileOrder,
+                    )
+                      .concat(
+                        sortTerminalProfilesByOrder(
+                          displayBuiltinProfiles,
+                          terminalSettings.profileOrder,
+                        ),
+                      )
+                      .map((profile) => (
+                        <button
+                          key={profile.id}
+                          type="button"
+                          role="menuitem"
+                          className="ref-uterm-dropdown-item ref-uterm-dropdown-item--stack"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void createSession(profile.id);
+                          }}
+                        >
+                          <span>
+                            {profile.name ||
+                              t(
+                                'app.universalTerminalSettings.profiles.untitled',
+                              )}
+                          </span>
+                          <span className="ref-uterm-dropdown-item-meta">
+                            {describeTerminalProfileTarget(profile, t)}
+                            {profile.id === defaultProfile?.id
+                              ? ` · ${t('app.universalTerminalMenu.defaultSuffix')}`
+                              : ''}
+                          </span>
+                        </button>
+                      ))}
                   </>
                 ) : null}
                 <div className="ref-uterm-dropdown-sep" role="separator" />
@@ -2909,6 +2930,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
           profileSelectorShowBuiltin={
             terminalSettings.profileSelectorShowBuiltin
           }
+          profileOrder={terminalSettings.profileOrder}
           describeTarget={(p) => describeTerminalProfileTarget(p, t)}
         />
       ) : null}

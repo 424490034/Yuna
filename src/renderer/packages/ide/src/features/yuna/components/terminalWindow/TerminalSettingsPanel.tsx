@@ -1,11 +1,27 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { TFunction } from '../../i18n';
+import {
+	DndContext,
+	PointerSensor,
+	closestCenter,
+	useSensor,
+	useSensors,
+} from '@dnd-kit/core';
+import type { DragEndEvent } from '@dnd-kit/core';
+import {
+	SortableContext,
+	arrayMove,
+	useSortable,
+	verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
 	DEFAULT_PROFILE_ID,
 	FONT_FAMILY_CHOICES,
 	TERMINAL_COLOR_SCHEMES,
 	TERMINAL_SSH_ALGORITHM_OPTIONS,
 	applyTerminalDisplayPreset,
+	applyTerminalProfileGroupReorder,
 	buildTerminalProfileLaunchPreview,
 	buildTerminalProfileTarget,
 	cloneTerminalProfile,
@@ -18,6 +34,7 @@ import {
 	newProfileId,
 	normalizeTerminalSettings,
 	resolveTerminalProfile,
+	sortTerminalProfilesByOrder,
 	type TerminalAppSettings,
 	type TerminalLoginScript,
 	type TerminalPortForward,
@@ -153,6 +170,285 @@ function IconMoreVerticalSmall() {
 			<circle cx="12" cy="12" r="1.9" />
 			<circle cx="12" cy="19" r="1.9" />
 		</svg>
+	);
+}
+
+function IconDragHandle() {
+	return (
+		<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+			<circle cx="9" cy="6" r="1.6" />
+			<circle cx="15" cy="6" r="1.6" />
+			<circle cx="9" cy="12" r="1.6" />
+			<circle cx="15" cy="12" r="1.6" />
+			<circle cx="9" cy="18" r="1.6" />
+			<circle cx="15" cy="18" r="1.6" />
+		</svg>
+	);
+}
+
+// info 组内可拖拽行包装：仅把手可拖（attributes/listeners 绑把手），位移样式由 dnd-kit 提供
+function SortableProfileRow({ profileId, handleLabel, disabled, children }: { profileId: string; handleLabel: string; disabled: boolean; children: ReactNode }) {
+	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+		useSortable({ id: profileId, disabled });
+	return (
+		<div
+			ref={setNodeRef}
+			className="ref-uterm-settings-sortable-row"
+			style={{
+				transform: CSS.Translate.toString(transform),
+				transition,
+				position: 'relative',
+				zIndex: isDragging ? 1 : undefined,
+			}}
+		>
+			{/* info 把手为纯拖拽控件：阻断 click 冒泡避免触发行编辑；禁用拖拽（搜索过滤）时不渲染 */}
+			{!disabled ? (
+				<button
+					type="button"
+					className="ref-uterm-settings-drag-handle"
+					aria-label={handleLabel}
+					title={handleLabel}
+					ref={setActivatorNodeRef}
+					onClick={(event) => event.stopPropagation()}
+					{...attributes}
+					{...listeners}
+				>
+					<IconDragHandle />
+				</button>
+			) : null}
+			{children}
+		</div>
+	);
+}
+
+// info 组内拖拽列表：包 DndContext + SortableContext，拖拽结束回调新组内序列
+function SortableProfileGroup({
+	groupId,
+	itemIds,
+	disabled,
+	onReorder,
+	children,
+}: {
+	groupId: string;
+	itemIds: string[];
+	disabled: boolean;
+	onReorder(groupId: string, nextGroupIds: string[]): void;
+	children: ReactNode;
+}) {
+	const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+	const handleDragEnd = useCallback(
+		(event: DragEndEvent) => {
+			const { active, over } = event;
+			if (!over || active.id === over.id) {
+				return;
+			}
+			const oldIndex = itemIds.indexOf(String(active.id));
+			const newIndex = itemIds.indexOf(String(over.id));
+			if (oldIndex < 0 || newIndex < 0) {
+				return;
+			}
+			onReorder(groupId, arrayMove(itemIds, oldIndex, newIndex));
+		},
+		[groupId, itemIds, onReorder]
+	);
+	if (disabled) {
+		return <>{children}</>;
+	}
+	return (
+		<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+			<SortableContext items={itemIds} strategy={verticalListSortingStrategy}>
+				{children}
+			</SortableContext>
+		</DndContext>
+	);
+}
+
+// info 设置页 profile 行：图标 + 名称/目标 + 启动/更多操作 + 徽标（内置行不可编辑但可拖拽）
+function ProfileListRow({
+	profile,
+	t,
+	activeProfileId,
+	rowMenuProfileId,
+	defaultProfileId,
+	profileCount,
+	onOpenProfile,
+	onLaunchProfile,
+	onDuplicateProfile,
+	onToggleRowMenu,
+	onSetDefault,
+	onRemoveProfile,
+	rowMenuRef,
+}: {
+	profile: TerminalProfile;
+	t: TFunction;
+	activeProfileId: string;
+	rowMenuProfileId: string | null;
+	defaultProfileId: string;
+	profileCount: number;
+	onOpenProfile(id: string): void;
+	onLaunchProfile(id: string): void;
+	onDuplicateProfile(id: string): void;
+	onToggleRowMenu(id: string): void;
+	onSetDefault(id: string): void;
+	onRemoveProfile(profile: TerminalProfile): void;
+	rowMenuRef: RefObject<HTMLDivElement | null>;
+}) {
+	// info 行展示态：内置行名称走 i18n、不可点击编辑
+	const displayProfile = withTerminalProfileDisplayName(profile, t);
+	const isBuiltin = isBuiltinTerminalProfileId(profile.id);
+	const isActive = !isBuiltin && profile.id === activeProfileId;
+	const visual = getTerminalProfileVisual(displayProfile);
+	const menuOpen = rowMenuProfileId === profile.id;
+	const canRemove = !isBuiltin && profileCount > 1 && profile.id !== DEFAULT_PROFILE_ID;
+	return (
+		<div
+			role={isBuiltin ? undefined : 'button'}
+			tabIndex={isBuiltin ? undefined : 0}
+			className={`ref-uterm-settings-profile-list-item ${isActive ? 'is-active' : ''} ${menuOpen ? 'has-menu-open' : ''} ${isBuiltin ? 'is-builtin' : ''}`}
+			onClick={() => {
+				if (!isBuiltin) {
+					onOpenProfile(profile.id);
+				}
+			}}
+			onKeyDown={(event) => {
+				if (isBuiltin) {
+					return;
+				}
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					onOpenProfile(profile.id);
+				}
+			}}
+		>
+			<span className={`ref-uterm-settings-profile-list-item-icon is-${visual.tone}`}>
+				{visual.icon}
+			</span>
+			<div className="ref-uterm-settings-profile-list-item-main">
+				<span className="ref-uterm-settings-profile-list-item-title">
+					{displayProfile.name || t('app.universalTerminalSettings.profiles.untitled')}
+				</span>
+				<span className="ref-uterm-settings-profile-list-item-meta" title={describeProfileTarget(displayProfile, t)}>
+					{describeProfileTarget(displayProfile, t)}
+				</span>
+			</div>
+			<div className="ref-uterm-settings-profile-list-item-actions">
+				<button
+					type="button"
+					className="ref-uterm-settings-profile-action-btn"
+					title={t('app.universalTerminalSettings.profiles.open')}
+					aria-label={t('app.universalTerminalSettings.profiles.open')}
+					onClick={(event) => {
+						event.stopPropagation();
+						onLaunchProfile(profile.id);
+					}}
+				>
+					<IconPlaySmall />
+				</button>
+				<div
+					className="ref-uterm-settings-profile-action-menu"
+					ref={menuOpen ? rowMenuRef : null}
+				>
+					<button
+						type="button"
+						className={`ref-uterm-settings-profile-action-btn ${menuOpen ? 'is-active' : ''}`}
+						title={t('app.universalTerminalSettings.profileActions')}
+						aria-label={t('app.universalTerminalSettings.profileActions')}
+						onClick={(event) => {
+							event.stopPropagation();
+							onToggleRowMenu(profile.id);
+						}}
+					>
+						<IconMoreVerticalSmall />
+					</button>
+					{menuOpen ? (
+						<div className="ref-uterm-dropdown ref-uterm-settings-row-dropdown" role="menu">
+							<button
+								type="button"
+								role="menuitem"
+								className="ref-uterm-dropdown-item"
+								onClick={(event) => {
+									event.stopPropagation();
+									onToggleRowMenu(profile.id);
+									onLaunchProfile(profile.id);
+								}}
+							>
+								{t('app.universalTerminalSettings.profiles.open')}
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								className="ref-uterm-dropdown-item"
+								onClick={(event) => {
+									event.stopPropagation();
+									onToggleRowMenu(profile.id);
+									onDuplicateProfile(profile.id);
+								}}
+							>
+								{t('app.universalTerminalSettings.duplicateProfile')}
+							</button>
+							{defaultProfileId !== profile.id ? (
+								<button
+									type="button"
+									role="menuitem"
+									className="ref-uterm-dropdown-item"
+									onClick={(event) => {
+										event.stopPropagation();
+										onToggleRowMenu(profile.id);
+										onSetDefault(profile.id);
+									}}
+								>
+									{t('app.universalTerminalSettings.profiles.setDefault')}
+								</button>
+							) : null}
+							{!isBuiltin ? (
+								<button
+									type="button"
+									role="menuitem"
+									className="ref-uterm-dropdown-item"
+									onClick={(event) => {
+										event.stopPropagation();
+										onToggleRowMenu(profile.id);
+										onOpenProfile(profile.id);
+									}}
+								>
+									{t('app.universalTerminalSettings.profiles.edit')}
+								</button>
+							) : null}
+							{!isBuiltin ? (
+								<button
+									type="button"
+									role="menuitem"
+									className="ref-uterm-dropdown-item ref-uterm-dropdown-item--danger"
+									disabled={!canRemove}
+									onClick={(event) => {
+										event.stopPropagation();
+										onToggleRowMenu(profile.id);
+										if (!canRemove) {
+											return;
+										}
+										onRemoveProfile(profile);
+									}}
+								>
+									{t('app.universalTerminalSettings.profiles.remove')}
+								</button>
+							) : null}
+						</div>
+					) : null}
+				</div>
+			</div>
+			<div className="ref-uterm-settings-profile-list-item-side">
+				{defaultProfileId === profile.id ? (
+					<span className="ref-uterm-settings-badge ref-uterm-settings-badge--accent">
+						{t('app.universalTerminalSettings.profiles.defaultBadge')}
+					</span>
+				) : null}
+				{displayProfile.kind === 'ssh' ? (
+					<span className="ref-uterm-settings-badge ref-uterm-settings-badge--ssh">
+						{t('app.universalTerminalSettings.profiles.kindBadge.ssh')}
+					</span>
+				) : null}
+			</div>
+		</div>
 	);
 }
 
@@ -399,9 +695,17 @@ function ProfilesSettingsStage({
 		() => builtinProfiles.map((profile) => withTerminalProfileDisplayName(profile, t)),
 		[builtinProfiles, t]
 	);
+	// info 用户自定义顺序表驱动的展示序（自定义 + 内置统一消费；先全量排序，后按搜索过滤保持顺序）
+	const displayOrder = settings.profileOrder;
+	const orderedCustomProfiles = useMemo(() => {
+		return sortTerminalProfilesByOrder(settings.profiles, displayOrder);
+	}, [displayOrder, settings.profiles]);
+	const orderedBuiltinProfiles = useMemo(() => {
+		return sortTerminalProfilesByOrder(displayBuiltinProfiles, displayOrder);
+	}, [displayBuiltinProfiles, displayOrder]);
 	const defaultProfileSelectOptions = useMemo((): VoidSelectOption[] => {
 		const rows: VoidSelectOption[] = [];
-		if (settings.profiles.length > 0) {
+		if (orderedCustomProfiles.length > 0) {
 			rows.push({
 				value: '__void_optgroup_custom__',
 				label: (
@@ -411,7 +715,7 @@ function ProfilesSettingsStage({
 				),
 				disabled: true,
 			});
-			for (const profile of settings.profiles) {
+			for (const profile of orderedCustomProfiles) {
 				rows.push({
 					value: profile.id,
 					label:
@@ -420,7 +724,7 @@ function ProfilesSettingsStage({
 				});
 			}
 		}
-		if (displayBuiltinProfiles.length > 0) {
+		if (orderedBuiltinProfiles.length > 0) {
 			rows.push({
 				value: '__void_optgroup_builtin__',
 				label: (
@@ -430,7 +734,7 @@ function ProfilesSettingsStage({
 				),
 				disabled: true,
 			});
-			for (const profile of displayBuiltinProfiles) {
+			for (const profile of orderedBuiltinProfiles) {
 				rows.push({ value: profile.id, label: profile.name });
 			}
 		}
@@ -444,37 +748,88 @@ function ProfilesSettingsStage({
 			];
 		}
 		return rows;
-	}, [displayBuiltinProfiles, settings.defaultProfileId, settings.profiles, t]);
+	}, [orderedBuiltinProfiles, orderedCustomProfiles, settings.defaultProfileId, t]);
 	const filteredCustomProfiles = useMemo(() => {
-		return filterProfilesByQuery(settings.profiles, filter, t);
-	}, [filter, settings.profiles, t]);
+		return filterProfilesByQuery(orderedCustomProfiles, filter, t);
+	}, [filter, orderedCustomProfiles, t]);
+	const filteredBuiltinProfiles = useMemo(() => {
+		return filterProfilesByQuery(orderedBuiltinProfiles, filter, t);
+	}, [filter, orderedBuiltinProfiles, t]);
 	const customProfileGroups = useMemo(
 		() => groupProfilesByCustomGroup(filteredCustomProfiles, t),
 		[filteredCustomProfiles, t]
 	);
-	const filteredBuiltinProfiles = useMemo(() => {
-		return filterProfilesByQuery(displayBuiltinProfiles, filter, t);
-	}, [displayBuiltinProfiles, filter, t]);
 	const createDialogGroups = useMemo(
 		() =>
 			[
 				{
 					id: 'builtin' as const,
 					label: t('app.universalTerminalSettings.profiles.group.builtin'),
-					items: filterProfilesByQuery(displayBuiltinProfiles, createFilter, t),
+					items: filterProfilesByQuery(orderedBuiltinProfiles, createFilter, t),
 				},
 				{
 					id: 'custom' as const,
 					label: t('app.universalTerminalSettings.profiles.group.custom'),
-					items: filterProfilesByQuery(settings.profiles, createFilter, t),
+					items: filterProfilesByQuery(orderedCustomProfiles, createFilter, t),
 				},
 			].filter((group) => group.items.length > 0),
-		[createFilter, displayBuiltinProfiles, settings.profiles, t]
+		[createFilter, orderedBuiltinProfiles, orderedCustomProfiles, t]
 	);
 	const editorOpen = Boolean(editorDraft);
 	const editorVisual = editorDraft ? getTerminalProfileVisual(editorDraft) : null;
 	const sshIncomplete =
 		editorDraft?.kind === 'ssh' && (!editorDraft.sshHost.trim() || !editorDraft.sshUser.trim());
+
+	// info 组内拖拽重排：以全局顺序表写入 profileOrder（组间相对位置无语义，组内序即全局过滤序）
+	const handleGroupReorder = useCallback(
+		(groupId: string, nextGroupIds: string[]) => {
+			const previousOrder = groupId === 'builtin'
+				? orderedBuiltinProfiles.map((profile) => profile.id)
+				: groupId.startsWith('custom:')
+					? (customProfileGroups.find((group) => group.id === groupId)?.items.map((profile) => profile.id) ?? [])
+					: [];
+			if (!previousOrder.length) {
+				return;
+			}
+			onPatchSettings({
+				profileOrder: applyTerminalProfileGroupReorder(settings.profileOrder, previousOrder, nextGroupIds),
+			});
+		},
+		[customProfileGroups, onPatchSettings, orderedBuiltinProfiles, settings.profileOrder]
+	);
+	// info 搜索过滤激活时禁用拖拽（可见子集重排会破坏全量组序的映射语义）
+	const dragDisabled = filter.trim().length > 0;
+
+	// info 行内删除：回退默认配置、清理顺序表残留 id、清理已存密码，并在删除当前选中项时切换选中
+	const handleRemoveProfile = useCallback(
+		(profile: TerminalProfile) => {
+			const remaining = settings.profiles.filter((item) => item.id !== profile.id);
+			const nextDefaultProfileId =
+				settings.defaultProfileId === profile.id
+					? remaining[0]?.id ?? DEFAULT_PROFILE_ID
+					: settings.defaultProfileId;
+			onPatchSettings({
+				profiles: remaining,
+				defaultProfileId: nextDefaultProfileId,
+				profileOrder: settings.profileOrder.filter((id) => id !== profile.id),
+			});
+			void window.yunaShell?.invoke('term:profilePasswordClear', profile.id);
+			if (!isBuiltinTerminalProfileId(profile.id) && profile.id === activeProfile.id) {
+				setEditorDraft(null);
+				onSelectProfile(remaining[0]?.id ?? DEFAULT_PROFILE_ID);
+			}
+		},
+		[activeProfile.id, onPatchSettings, onSelectProfile, settings.defaultProfileId, settings.profileOrder, settings.profiles]
+	);
+
+	// info 行内更多菜单开关（函数式更新，避免依赖闭包旧值）
+	const handleToggleRowMenu = useCallback(
+		(profileId: string) => {
+			setRowMenuProfileId((prev) => (prev === profileId ? null : profileId));
+		},
+		[]
+	);
+
 	const canDeleteDraft =
 		editorMode !== 'defaults' && editorDraft
 			? settings.profiles.length > 1 &&
@@ -886,13 +1241,14 @@ function ProfilesSettingsStage({
 		onPatchSettings({
 			profiles: remaining,
 			defaultProfileId: nextDefaultProfileId,
+			profileOrder: settings.profileOrder.filter((id) => id !== editorDraft.id),
 		});
 		void window.yunaShell?.invoke('term:profilePasswordClear', editorDraft.id);
 		onSelectProfile(remaining[0].id);
 		setEditorDraft(null);
 		setDefaultsKind(null);
 		setEditorHasSavedPassword(false);
-	}, [canDeleteDraft, editorDraft, onPatchSettings, onSelectProfile, settings.defaultProfileId, settings.profiles]);
+	}, [canDeleteDraft, editorDraft, onPatchSettings, onSelectProfile, settings.defaultProfileId, settings.profileOrder, settings.profiles]);
 
 	useEffect(() => {
 		if (!rowMenuProfileId) {
@@ -1075,181 +1431,39 @@ function ProfilesSettingsStage({
 									</button>
 									{!collapsedGroups[group.id] ? (
 										group.items.length > 0 ? (
-											<div className="ref-uterm-settings-profile-group-body">
-												{group.items.map((profile) => {
-													const displayProfile = withTerminalProfileDisplayName(profile, t);
-													const isBuiltin = isBuiltinTerminalProfileId(profile.id);
-													const isActive = !isBuiltin && profile.id === activeProfile.id;
-													const visual = getTerminalProfileVisual(displayProfile);
-													const menuOpen = rowMenuProfileId === profile.id;
-													const canRemove =
-														!isBuiltin && settings.profiles.length > 1 && profile.id !== DEFAULT_PROFILE_ID;
-													return (
-														<div
+											<SortableProfileGroup
+												groupId={group.id}
+												itemIds={group.items.map((profile) => profile.id)}
+												disabled={dragDisabled}
+												onReorder={handleGroupReorder}
+											>
+												<div className="ref-uterm-settings-profile-group-body">
+													{group.items.map((profile) => (
+														<SortableProfileRow
 															key={profile.id}
-															role={isBuiltin ? undefined : 'button'}
-															tabIndex={isBuiltin ? undefined : 0}
-															className={`ref-uterm-settings-profile-list-item ${isActive ? 'is-active' : ''} ${menuOpen ? 'has-menu-open' : ''} ${isBuiltin ? 'is-builtin' : ''}`}
-															onClick={() => {
-																if (!isBuiltin) {
-																	openProfileEditor(profile.id);
-																}
-															}}
-															onKeyDown={(event) => {
-																if (isBuiltin) {
-																	return;
-																}
-																if (event.key === 'Enter' || event.key === ' ') {
-																	event.preventDefault();
-																	openProfileEditor(profile.id);
-																}
-															}}
+															profileId={profile.id}
+															handleLabel={t('app.universalTerminalSettings.profiles.dragHandle')}
+															disabled={dragDisabled}
 														>
-															<span className={`ref-uterm-settings-profile-list-item-icon is-${visual.tone}`}>
-																{visual.icon}
-															</span>
-															<div className="ref-uterm-settings-profile-list-item-main">
-																<span className="ref-uterm-settings-profile-list-item-title">
-																	{displayProfile.name || t('app.universalTerminalSettings.profiles.untitled')}
-																</span>
-																<span className="ref-uterm-settings-profile-list-item-meta" title={describeProfileTarget(displayProfile, t)}>
-																	{describeProfileTarget(displayProfile, t)}
-																</span>
-															</div>
-															<div className="ref-uterm-settings-profile-list-item-actions">
-																<button
-																	type="button"
-																	className="ref-uterm-settings-profile-action-btn"
-																	title={t('app.universalTerminalSettings.profiles.open')}
-																	aria-label={t('app.universalTerminalSettings.profiles.open')}
-																	onClick={(event) => {
-																		event.stopPropagation();
-																		onLaunchProfile(profile.id);
-																	}}
-																>
-																	<IconPlaySmall />
-																</button>
-																<div
-																	className="ref-uterm-settings-profile-action-menu"
-																	ref={menuOpen ? rowMenuRef : null}
-																>
-																	<button
-																		type="button"
-																		className={`ref-uterm-settings-profile-action-btn ${menuOpen ? 'is-active' : ''}`}
-																		title={t('app.universalTerminalSettings.profileActions')}
-																		aria-label={t('app.universalTerminalSettings.profileActions')}
-																		onClick={(event) => {
-																			event.stopPropagation();
-																			setRowMenuProfileId((prev) => (prev === profile.id ? null : profile.id));
-																		}}
-																	>
-																		<IconMoreVerticalSmall />
-																	</button>
-																	{menuOpen ? (
-																		<div className="ref-uterm-dropdown ref-uterm-settings-row-dropdown" role="menu">
-																			<button
-																				type="button"
-																				role="menuitem"
-																				className="ref-uterm-dropdown-item"
-																				onClick={(event) => {
-																					event.stopPropagation();
-																					setRowMenuProfileId(null);
-																					onLaunchProfile(profile.id);
-																				}}
-																			>
-																				{t('app.universalTerminalSettings.profiles.open')}
-																			</button>
-																			<button
-																				type="button"
-																				role="menuitem"
-																				className="ref-uterm-dropdown-item"
-																				onClick={(event) => {
-																					event.stopPropagation();
-																					setRowMenuProfileId(null);
-																					openTemplateEditor(profile.id);
-																				}}
-																			>
-																				{t('app.universalTerminalSettings.duplicateProfile')}
-																			</button>
-																			{settings.defaultProfileId !== profile.id ? (
-																				<button
-																					type="button"
-																					role="menuitem"
-																					className="ref-uterm-dropdown-item"
-																					onClick={(event) => {
-																						event.stopPropagation();
-																						setRowMenuProfileId(null);
-																						onPatchSettings({ defaultProfileId: profile.id });
-																					}}
-																				>
-																					{t('app.universalTerminalSettings.profiles.setDefault')}
-																				</button>
-																			) : null}
-																			{!isBuiltin ? (
-																				<button
-																					type="button"
-																					role="menuitem"
-																					className="ref-uterm-dropdown-item"
-																					onClick={(event) => {
-																						event.stopPropagation();
-																						setRowMenuProfileId(null);
-																						openProfileEditor(profile.id);
-																					}}
-																				>
-																					{t('app.universalTerminalSettings.profiles.edit')}
-																				</button>
-																			) : null}
-																			{!isBuiltin ? (
-																				<button
-																					type="button"
-																					role="menuitem"
-																					className="ref-uterm-dropdown-item ref-uterm-dropdown-item--danger"
-																					disabled={!canRemove}
-																					onClick={(event) => {
-																						event.stopPropagation();
-																						setRowMenuProfileId(null);
-																						if (!canRemove) {
-																							return;
-																						}
-																						const remaining = settings.profiles.filter((item) => item.id !== profile.id);
-																						const nextDefaultProfileId =
-																							settings.defaultProfileId === profile.id
-																								? remaining[0]?.id ?? DEFAULT_PROFILE_ID
-																								: settings.defaultProfileId;
-																						onPatchSettings({
-																							profiles: remaining,
-																							defaultProfileId: nextDefaultProfileId,
-																						});
-																						void window.yunaShell?.invoke('term:profilePasswordClear', profile.id);
-																						if (isActive) {
-																							setEditorDraft(null);
-																							onSelectProfile(remaining[0]?.id ?? DEFAULT_PROFILE_ID);
-																						}
-																					}}
-																				>
-																					{t('app.universalTerminalSettings.profiles.remove')}
-																				</button>
-																			) : null}
-																		</div>
-																	) : null}
-																</div>
-															</div>
-															<div className="ref-uterm-settings-profile-list-item-side">
-																{settings.defaultProfileId === profile.id ? (
-																	<span className="ref-uterm-settings-badge ref-uterm-settings-badge--accent">
-																		{t('app.universalTerminalSettings.profiles.defaultBadge')}
-																	</span>
-																) : null}
-																{displayProfile.kind === 'ssh' ? (
-																	<span className="ref-uterm-settings-badge ref-uterm-settings-badge--ssh">
-																		{t('app.universalTerminalSettings.profiles.kindBadge.ssh')}
-																	</span>
-																) : null}
-															</div>
-														</div>
-													);
-												})}
-											</div>
+															<ProfileListRow
+																profile={profile}
+																t={t}
+																activeProfileId={activeProfile.id}
+																rowMenuProfileId={rowMenuProfileId}
+																defaultProfileId={settings.defaultProfileId}
+																profileCount={settings.profiles.length}
+																onOpenProfile={openProfileEditor}
+																onLaunchProfile={onLaunchProfile}
+																onDuplicateProfile={openTemplateEditor}
+																onToggleRowMenu={handleToggleRowMenu}
+																onSetDefault={(id) => onPatchSettings({ defaultProfileId: id })}
+																onRemoveProfile={handleRemoveProfile}
+																rowMenuRef={rowMenuRef}
+															/>
+														</SortableProfileRow>
+													))}
+												</div>
+											</SortableProfileGroup>
 										) : (
 											<div className="ref-uterm-settings-empty-list">{t('app.universalTerminalSettings.profiles.emptyGroup')}</div>
 										)
@@ -2810,7 +3024,8 @@ function groupProfilesByCustomGroup(
 		.map(([groupName, items]) => ({
 			id: `custom:${groupName || 'ungrouped'}`,
 			label: groupName || t('app.universalTerminalSettings.profiles.group.custom'),
-			items: [...items].sort((a, b) => a.name.localeCompare(b.name)),
+			// info 组内保持用户拖拽顺序（profileOrder），不再按名称重排
+			items,
 		}));
 }
 

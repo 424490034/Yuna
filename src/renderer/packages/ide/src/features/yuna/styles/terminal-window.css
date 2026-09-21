@@ -1597,7 +1597,7 @@
 	cursor: default;
 }
 
-/* 多行粘贴驻留确认卡（对齐提问卡视觉语言：边框卡 + ghost/primary 按钮 + 内容内滚） */
+/* 多行粘贴驻留确认卡（提问卡视觉语言：边框卡 + ghost/primary 按钮 + 内容内滚） */
 .ref-uterm-paste-confirm {
 	position: absolute;
 	left: 12px;
@@ -1788,7 +1788,7 @@
 	height: 16px;
 }
 
-/* info codeCli 动态 profile 品牌图标（@lobehub 单色 SVG，跟随容器文字色），对齐 16px 常规图标 */
+/* info codeCli 动态 profile 品牌图标（@lobehub 单色 SVG，跟随容器文字色），与 16px 常规图标等高 */
 .ref-uterm-brand-icon {
 	display: inline-flex;
 	align-items: center;
@@ -2062,12 +2062,12 @@
 }
 
 /*
- * 两列表格：所有行的 name 占同一列、input 占同一列 —— 竖直方向看 input 左缘对齐。
+ * 两列表格：所有行的 name 占同一列、input 占同一列 —— 竖直方向看 input 左缘成一条直线。
  * 行用 display:contents，格子由 .ref-uterm-hotkeys-table 的 grid 生成。
  */
 .ref-uterm-hotkeys-table {
 	display: grid;
-	/* 左列随「本列最宽描述」定宽，右列占剩余；比 1fr/1fr 对半分更贴文案，input 仍同列对齐 */
+	/* 左列随「本列最宽描述」定宽，右列占剩余；比 1fr/1fr 对半分更贴文案，input 仍保持同列 */
 	grid-template-columns: minmax(0, max-content) minmax(12rem, 1fr);
 	column-gap: 0;
 	row-gap: 0.35rem;
@@ -2342,7 +2342,7 @@
 }
 
 /*
- * Copied toast：对齐 Tabby toast-bottom-center 布局；字号与内边距略大于 toastr 默认以便阅读。
+ * Copied toast：底部居中布局；字号与内边距略大于 toastr 默认以便阅读。
  * 配色用 void 面板色，不用固定 #555 / #2f96b4。
  */
 .ref-uterm-notice-toast {
@@ -2604,7 +2604,7 @@
 }
 
 /*
- * 配置 / 高级设置：对齐 Tabby settings（profilesSettingsTab + global .form-line）
+ * 配置 / 高级设置（profilesSettingsTab + global .form-line）
  * — nav-tabs：无整条底栏线，仅活动项 2px 下划线；form-line：无行间分割线；右侧控件列 width 33%；
  * — .content-box：max-width 600px；说明文案 13px + opacity（见 .form-line .description）
  */
@@ -3038,6 +3038,52 @@
 	display: grid;
 	gap: 5px;
 	padding: 8px 0 0;
+}
+
+/* info 配置行拖拽把手：悬停行时浮现于左侧，拖拽中常显 */
+.ref-uterm-settings-drag-handle {
+	position: absolute;
+	top: 50%;
+	left: 2px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 28px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--void-fg-2);
+	cursor: grab;
+	opacity: 0;
+	transform: translateY(-50%);
+	transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.ref-uterm-settings-drag-handle:hover {
+	background: color-mix(in srgb, var(--void-bg-3) 80%, transparent);
+	color: var(--void-fg-0);
+}
+
+.ref-uterm-settings-drag-handle:active {
+	cursor: grabbing;
+}
+
+.ref-uterm-settings-drag-handle:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--void-accent-cool) 40%, transparent);
+	opacity: 1;
+}
+
+.ref-uterm-settings-profile-group-body > div:hover > .ref-uterm-settings-drag-handle,
+.ref-uterm-settings-drag-handle:focus-visible {
+	opacity: 1;
+}
+
+/* info 把手占位缩进仅作用于可拖拽行（模板行等无把手行不受影响） */
+.ref-uterm-settings-sortable-row > .ref-uterm-settings-profile-list-item {
+	padding-left: 24px;
 }
 
 .ref-uterm-settings-profile-list-item {

@@ -165,6 +165,7 @@ export const messagesEn: Record<string, string> = {
   'app.universalTerminalUnavailable': 'Terminal service unavailable',
   'app.universalTerminalProfilesLoading': 'Loading terminal environment…',
   'app.universalTerminalSettings.profiles.refreshButton': 'Refresh command terminals cache',
+  'app.universalTerminalSettings.profiles.dragHandle': 'Drag to reorder profiles',
   'app.universalTerminalToolbarReconnect': 'Reconnect',
   'app.universalTerminalToolbarSftp': 'SFTP',
   'app.universalTerminalToolbarPorts': 'Ports',
