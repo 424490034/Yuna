@@ -5,8 +5,8 @@
 // info → sendApplyConfigToBrowserWindow（已开窗口热更新）
 
 import Store from "electron-store";
-import { session } from "electron";
 import { StoreStorageKey } from "../../../../consts";
+import { resolveChromeLikeUserAgent } from "../../../../../shared/browser/chromeUserAgent";
 import {
   applyBrowserSessionConfig,
   buildBrowserPartition,
@@ -403,12 +403,8 @@ export const readYunaBrowserConfigPayload = async (
   hostKey: string,
 ): Promise<{ partition: string; config: YunaBrowserSettingsConfig; defaultUserAgent: string }> => {
   const partition = buildBrowserPartition(hostKey);
-  let defaultUserAgent = "";
-  try {
-    defaultUserAgent = session.fromPartition(partition).getUserAgent();
-  } catch {
-    defaultUserAgent = "";
-  }
+  // info 默认 UA 使用权威 Chrome UA（与 session 层回落一致，避免向渲染层下发 Electron 指纹 UA）
+  const defaultUserAgent = resolveChromeLikeUserAgent();
   return {
     partition,
     config: readYunaBrowserConfigForHost(hostKey),

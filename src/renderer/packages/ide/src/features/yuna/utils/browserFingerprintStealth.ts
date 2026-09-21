@@ -92,6 +92,45 @@ Object.defineProperty(navigator,'plugins',{get:makeNative(function(){return plug
 
 if(__patch.platform!=null)overrideGetter(navigator,'platform',__patch.platform);
 
+if(__patch.uaBrands&&__patch.uaBrands.length){
+try{
+var origUaData=navigator.userAgentData;
+var uaBrands=[];
+for(var bi=0;bi<__patch.uaBrands.length;bi++){
+uaBrands.push({brand:String(__patch.uaBrands[bi].brand),version:String(__patch.uaBrands[bi].version)});
+}
+var uaFullVer=String(__patch.uaFullVersion||'');
+var uaFullBrands=uaBrands.map(function(b){
+var v=(b.brand==='Chromium'||b.brand==='Google Chrome')&&uaFullVer?uaFullVer:(b.version.indexOf('.')>=0?b.version:b.version+'.0.0.0');
+return {brand:b.brand,version:v};
+});
+var uaData={
+brands:uaBrands,
+mobile:!!__patch.uaMobile,
+platform:String(__patch.uaPlatform||'')
+};
+uaData.toJSON=makeNative(function(){return {brands:uaData.brands,mobile:uaData.mobile,platform:uaData.platform};},'toJSON');
+uaData.getHighEntropyValues=makeNative(function(hints){
+var wanted=Array.isArray(hints)?hints.map(String):[];
+var finish=function(orig){
+var out={};
+for(var wi=0;wi<wanted.length;wi++){
+var k=wanted[wi];
+if(k==='uaFullVersion'){out[k]=uaFullVer;}
+else if(k==='fullVersionList'){out[k]=uaFullBrands;}
+else{out[k]=orig?orig[k]:undefined;}
+}
+return out;
+};
+if(origUaData&&typeof origUaData.getHighEntropyValues==='function'){
+return origUaData.getHighEntropyValues(wanted).then(finish,function(){return finish(null);});
+}
+return Promise.resolve(finish(null));
+},'getHighEntropyValues');
+overrideGetter(navigator,'userAgentData',uaData);
+}catch(e){}
+}
+
 if(__patch.languages&&__patch.languages.length){
 var langs=Object.freeze(__patch.languages.slice());
 overrideGetter(navigator,'languages',langs);

@@ -2,7 +2,16 @@ import { readLocal, writeLocal } from '../utils/localStore';
 import { debugLog } from '../utils/debugLog';
 import { buildBrowserFingerprintStealthScript } from '../utils/browserFingerprintStealth';
 import { getBrowserHookScript } from '../utils/browserHookScript';
-import { fingerprintSettingsToInjectPatch } from '../utils/browserFingerprintNormalize';
+import {
+  fingerprintSettingsToInjectPatch,
+  type FingerprintInjectPatch,
+} from '../utils/browserFingerprintNormalize';
+import {
+  resolveSecChUaPlatform,
+  resolveUserAgentBrands,
+  resolveUserAgentFullVersionBrands,
+  resolveChromeLikeUserAgent,
+} from '../../../../../../../shared/browser/chromeUserAgent';
 import { isGoogleLoginUrl } from '../utils/googleLoginHosts';
 import { humanCursorInitScript } from '../utils/humanCursor';
 import {
@@ -1436,7 +1445,6 @@ const AgentRightSidebarBrowserPanel = memo(
     const { t, shell } = useAppShellChromeCore();
     const webviewsRef = useRef<Map<string, YunaShellWebviewElement>>(new Map());
     const addressInputRef = useRef<HTMLInputElement | null>(null);
-    const defaultUserAgentRef = useRef('');
 
     // info 独立窗口最大化状态（窗口操作按钮的还原/最大化图标切换）
     const [windowMaximized, setWindowMaximized] = useState(false);
@@ -1617,20 +1625,16 @@ const AgentRightSidebarBrowserPanel = memo(
     const captureIsActive = captureState?.capturing === true;
 
     const applyBrowserConfigLocally = useCallback(
-      (
-        rawConfig: Partial<BrowserSidebarSettingsConfig>,
-        defaultUserAgent?: string,
-      ) => {
+      (rawConfig: Partial<BrowserSidebarSettingsConfig>) => {
         let nextConfig = DEFAULT_BROWSER_SIDEBAR_CONFIG;
         setBrowserConfig((prev) => {
           nextConfig = normalizeBrowserSidebarConfig(rawConfig, prev);
           return nextConfig;
         });
-        if (typeof defaultUserAgent === 'string') {
-          defaultUserAgentRef.current = defaultUserAgent.trim();
-        }
+        // info UA 双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同源，覆盖
+        // node.setUserAgent 与 webview attribute 两条生效路径；不读 mock 下发的宿主脏 UA）
         const nextUserAgent =
-          nextConfig.userAgent.trim() || defaultUserAgentRef.current;
+          nextConfig.userAgent.trim() || resolveChromeLikeUserAgent();
         webviewsRef.current.forEach((node) => {
           if (nextUserAgent) {
             try {
@@ -3010,15 +3014,11 @@ const AgentRightSidebarBrowserPanel = memo(
             ok?: boolean;
             partition?: string;
             config?: Partial<BrowserSidebarSettingsConfig>;
-            defaultUserAgent?: string;
           };
           if (response.ok && response.partition) {
             const nextConfig = normalizeBrowserSidebarConfig(response.config);
             setBrowserPartition(response.partition);
             setBrowserConfig(nextConfig);
-            defaultUserAgentRef.current = String(
-              response.defaultUserAgent ?? '',
-            ).trim();
           } else {
             setBrowserPartition('yuna-agent-browser-fallback');
           }
@@ -3593,15 +3593,6 @@ const AgentRightSidebarBrowserPanel = memo(
       (id: string, node: YunaShellWebviewElement | null) => {
         if (node) {
           webviewsRef.current.set(id, node);
-          if (!defaultUserAgentRef.current) {
-            try {
-              defaultUserAgentRef.current = String(
-                node.getUserAgent?.() ?? '',
-              ).trim();
-            } catch {
-              /* ignore */
-            }
-          }
         } else {
           webviewsRef.current.delete(id);
         }
@@ -3998,7 +3989,7 @@ const AgentRightSidebarBrowserPanel = memo(
         if (!detail) {
           return;
         }
-        applyBrowserConfigLocally(detail.config, detail.defaultUserAgent);
+        applyBrowserConfigLocally(detail.config);
       };
       window.addEventListener(BROWSER_SIDEBAR_CONFIG_SYNC_EVENT, onSync);
       return () => {
@@ -4077,7 +4068,7 @@ const AgentRightSidebarBrowserPanel = memo(
         return;
       }
       if (command.type === 'applyConfig') {
-        applyBrowserConfigLocally(command.config, command.defaultUserAgent);
+        applyBrowserConfigLocally(command.config);
         finish();
         return;
       }
@@ -4276,13 +4267,27 @@ const AgentRightSidebarBrowserPanel = memo(
           t('app.tabBrowser')
       : t('app.tabBrowser');
     const headerUrl = activeTab?.currentUrl ?? '';
-    const userAgentProp = browserConfig.userAgent.trim() || undefined;
+    // info UA 属性双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同源；
+    // 空值会让 webview 属性被 React 省略，guest 回落到 Electron 默认 UA 被站点风控识别）
+    const userAgentProp =
+      browserConfig.userAgent.trim() || resolveChromeLikeUserAgent();
     // 指纹配置来自 state（引用仅在设置变更时更新），直接作为依赖；
     // 脚本为纯字符串构建，重复计算无副作用
     const fingerprintScript = useMemo(() => {
       const patch = fingerprintSettingsToInjectPatch(browserConfig.fingerprint);
-      return buildBrowserFingerprintStealthScript(patch);
-    }, [browserConfig.fingerprint]);
+      // info UA-CH 伪装与权威 Chrome UA 自洽（用户自定义 UA 时不注入避免冲突）
+      if (browserConfig.userAgent.trim()) {
+        return buildBrowserFingerprintStealthScript(patch);
+      }
+      const enriched: FingerprintInjectPatch = { ...(patch ?? {}) };
+      enriched.uaBrands = resolveUserAgentBrands();
+      enriched.uaPlatform = resolveSecChUaPlatform();
+      enriched.uaMobile = false;
+      enriched.uaFullVersion =
+        resolveUserAgentFullVersionBrands().find((b) => b.brand === 'Chromium')?.version ??
+        resolveChromeLikeUserAgent();
+      return buildBrowserFingerprintStealthScript(enriched);
+    }, [browserConfig.fingerprint, browserConfig.userAgent]);
     const captureRequestCount = captureState?.requestCount ?? 0;
     const capturePendingCount = captureState?.pendingRequestCount ?? 0;
     const captureTotalCount = captureRequestCount + capturePendingCount;

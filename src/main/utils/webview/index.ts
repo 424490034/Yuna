@@ -1,16 +1,18 @@
-import { app, WebContents } from 'electron';
+import { app, session, WebContents } from 'electron';
 import { WebViewType, WindowOpenDisposition } from './types';
 import {
-  parseWebViewType,
   handleEdgeNewWindow,
   handleConsoleNewWindow,
 } from './handlers';
 import { handleGoogleLoginWindowOpen } from '../routerWin/ide/googleLoginPolicy';
 
+// info Edge 浏览器 guest 会话分区（与 edgeWebViewHost 的 EDGE_GUEST_PARTITION 保持一致）
+const EDGE_BROWSER_PARTITION = 'persist:edge-browser';
+
 /**
  * 初始化 WebView 监听器
  * 监听 web-contents-created 事件，为所有 webview 统一设置窗口打开处理器
- * UA 类型判断延迟到 setWindowOpenHandler 回调触发时执行，确保自定义 UA 已生效
+ * 类型判定按会话分区执行，不依赖 UA 后缀（webview UA 已统一为纯 Chrome 指纹）
  */
 export function initializeWebViewListener(): void {
   app.on('web-contents-created', (_event, contents: WebContents) => {
@@ -55,7 +57,16 @@ export function initializeWebViewListener(): void {
   });
 }
 
-/** 按当前 UA 延迟判定 webview 类型（回调触发时自定义 UA 已生效） */
+/** 按会话分区判定 webview 类型（UA 已改为纯 Chrome 指纹，不再携带类型后缀） */
 function webViewTypeIs(contents: WebContents, expected: WebViewType): boolean {
-  return parseWebViewType(contents.getUserAgent()) === expected;
+  // info 仅 Edge 有独立分区标识；CONSOLE 标识已废弃、通用 webview 无需识别，一律走兜底分支
+  if (expected !== WebViewType.EDGE_BROWSER) {
+    return false;
+  }
+  try {
+    // info 同分区的 session 对象进程内唯一，身份比对即可判定
+    return contents.session === session.fromPartition(EDGE_BROWSER_PARTITION);
+  } catch {
+    return false;
+  }
 }

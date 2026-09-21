@@ -147,6 +147,14 @@ export type FingerprintInjectPatch = {
 	audioNoiseSeed?: number;
 	webrtcPolicy?: 'block';
 	maskWebdriver?: boolean;
+	/** UA 客户端提示品牌列表（与权威 Chrome UA 自洽；由 UA 解析器派生，不落用户配置） */
+	uaBrands?: Array<{ brand: string; version: string }>;
+	/** Sec-CH-UA-Platform 值（Windows/macOS/Linux，与 UA 平台段一致） */
+	uaPlatform?: string;
+	/** 移动端标记（桌面恒为 false） */
+	uaMobile?: boolean;
+	/** Chrome 全版本号（getHighEntropyValues 的 uaFullVersion/fullVersionList 使用） */
+	uaFullVersion?: string;
 };
 
 export function fingerprintSettingsToInjectPatch(fp: BrowserFingerprintSpoofSettings): FingerprintInjectPatch | null {

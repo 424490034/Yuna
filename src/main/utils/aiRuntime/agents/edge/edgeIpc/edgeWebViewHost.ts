@@ -16,6 +16,7 @@ import {
   WebContentsView,
 } from 'electron';
 import { aiLogger } from '../../../../logger';
+import { resolveChromeLikeUserAgent } from '../../../../../../shared/browser/chromeUserAgent';
 import {
   getEdgePreloadPath,
   getEdgeSessionCertificateError,
@@ -325,6 +326,10 @@ export function createEdgeView(
 
   const wc = view.webContents;
   tabIdByContentsId.set(wc.id, tabId);
+
+  // info UA 伪装前置：首次 loadURL 前同步设置纯 Chrome UA（session 安全接线走异步动态 import，
+  // info 若等其完成再设 UA，首个导航会以 Electron 默认 UA 发出被站点风控识别）
+  wc.session.setUserAgent(resolveChromeLikeUserAgent());
 
   // info guest 分区 session 安全接线：证书信任/权限/file 信任根 handler 安装（同 session 幂等复用）
   // info partition 隔离后 guest session 独立于主应用 session，必须显式安装安全配置

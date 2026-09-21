@@ -2,6 +2,13 @@
 // info 定位：把证书信任、页面权限、file:// 信任根三大 handler 统一安装到 Electron session 上，
 // info 使集成浏览器对自签名证书、敏感权限与本地文件访问具备可控的真实安全策略（非 mock）。
 
+import {
+  resolveChromeLikeUserAgent,
+  resolveSecChUaPlatform,
+  resolveUserAgentBrands,
+  serializeSecChUa,
+} from '../../../../../../shared/browser/chromeUserAgent';
+
 // info 安全权限分类：仅在显式允许时放行，其余一律拒绝
 type EdgePermissionState = 'allow' | 'deny';
 
@@ -107,6 +114,22 @@ export class EdgeSessionConfig {
         return;
       }
       callback({});
+    });
+
+    // info ⑤ UA 伪装：纯 Chrome UA + Sec-CH-UA 客户端提示（去除 Electron 指纹，规避站点风控识别）
+    // info 出站 UA 与权威 UA 不一致时跳过注入（设备仿真等自定义 UA 场景由 CDP 元数据接管）
+    const chromeUserAgent = resolveChromeLikeUserAgent();
+    const secChUaValue = serializeSecChUa(resolveUserAgentBrands());
+    const secChUaPlatformValue = `"${resolveSecChUaPlatform()}"`;
+    session.setUserAgent(chromeUserAgent);
+    session.webRequest.onBeforeSendHeaders((details, callback) => {
+      const requestHeaders = { ...details.requestHeaders };
+      if (requestHeaders['User-Agent'] === chromeUserAgent && details.url.startsWith('http')) {
+        requestHeaders['Sec-CH-UA'] = secChUaValue;
+        requestHeaders['Sec-CH-UA-Mobile'] = '?0';
+        requestHeaders['Sec-CH-UA-Platform'] = secChUaPlatformValue;
+      }
+      callback({ requestHeaders });
     });
   }
 

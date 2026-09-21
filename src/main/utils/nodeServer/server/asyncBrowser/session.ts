@@ -3,6 +3,12 @@
 // info UA/Accept-Language 经 setUserAgent，代理经 setProxy，附加请求头与追踪拦截经 webRequest
 
 import { session } from 'electron';
+import {
+  resolveChromeLikeUserAgent,
+  resolveSecChUaPlatform,
+  resolveUserAgentBrands,
+  serializeSecChUa,
+} from '../../../../../shared/browser/chromeUserAgent';
 import type { LogicFuncProps } from '../../router';
 
 /** 按宿主窗口解析浏览器会话分区名（多宿主 cookie/登录态互不干扰） */
@@ -83,7 +89,7 @@ const isTrackerHost = (url: string): boolean => {
   }
 };
 
-/** 浏览器会话默认 UA 缓存（按分区隔离；首次 apply 前必为真实默认值，用于“清空即还原”） */
+/** 浏览器会话默认 UA 缓存（按分区隔离；值为权威 Chrome UA，用于“清空自定义 UA 即还原”） */
 const defaultUaCacheByPartition = new Map<string, string>();
 
 /** 应用配置到浏览器会话分区 */
@@ -105,10 +111,11 @@ export const applyBrowserSessionConfig = async (
 
   const ses = session.fromPartition(partition);
 
-  // info UA / Accept-Language：默认 UA 取自该分区首次访问时的缓存，保证清空自定义 UA 后可还原
+  // info UA / Accept-Language：默认 UA 使用权威 Chrome UA（与 Sec-CH-UA 自洽，去除 Electron 指纹），
+  // info 保留按分区缓存语义：清空自定义 UA 后仍还原为权威 Chrome UA
   let defaultUaCache = defaultUaCacheByPartition.get(partition) ?? null;
   if (defaultUaCache === null) {
-    defaultUaCache = ses.getUserAgent();
+    defaultUaCache = resolveChromeLikeUserAgent();
     defaultUaCacheByPartition.set(partition, defaultUaCache);
   }
   const ua =
@@ -140,6 +147,12 @@ export const applyBrowserSessionConfig = async (
 
   const urlFilter = { urls: ['*://*/*'] };
 
+  // info UA 客户端提示：生效 UA 为权威 Chrome UA 时注入一致的 Sec-CH-UA*（单监听器语义，
+  // info 必须合并在本回调内，禁止另行注册覆盖）；用户自定义 UA 时不注入避免冲突
+  const usingDefaultUa = ua === defaultUaCache;
+  const secChUaValue = usingDefaultUa ? serializeSecChUa(resolveUserAgentBrands()) : '';
+  const secChUaPlatformValue = usingDefaultUa ? `"${resolveSecChUaPlatform()}"` : '';
+
   // info 附加请求头 + Accept-Language 实际注入
   const extraHeaders = validatedHeaders;
   ses.webRequest.onBeforeSendHeaders(null);
@@ -147,6 +160,11 @@ export const applyBrowserSessionConfig = async (
     const requestHeaders = { ...details.requestHeaders };
     if (acceptLanguage) {
       requestHeaders['Accept-Language'] = acceptLanguage;
+    }
+    if (secChUaValue) {
+      requestHeaders['Sec-CH-UA'] = secChUaValue;
+      requestHeaders['Sec-CH-UA-Mobile'] = '?0';
+      requestHeaders['Sec-CH-UA-Platform'] = secChUaPlatformValue;
     }
     for (const [key, value] of extraHeaders) {
       requestHeaders[key] = value;
