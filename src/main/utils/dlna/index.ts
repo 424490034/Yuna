@@ -262,11 +262,21 @@ export class DLNAManager {
 
   /**
    * 构造函数
-   * 初始化管理器，获取本地 IP 地址
+   * 初始化管理器；网卡探测延迟到首个宏任务（启动关键路径零阻塞）
    */
   constructor() {
-    this.serverIP = this.getLocalIP();
-    void this.initGateway();
+    // info 启动去阻塞：os.networkInterfaces（Windows GetAdaptersAddresses）与
+    // info default-gateway 同步探测可能阻塞分钟级，若在模块求值期同步调用会卡死
+    // info 应用启动（窗口/CDP 全部延迟）。此处先用 localhost 兜底，探测延后执行
+    this.serverIP = 'localhost';
+    setTimeout(() => {
+      try {
+        this.serverIP = this.getLocalIP();
+      } catch {
+        /* 网卡枚举失败保持 localhost 兜底 */
+      }
+      void this.initGateway();
+    }, 0);
   }
 
   /**
