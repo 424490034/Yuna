@@ -5,6 +5,7 @@ import {
   formatResolvedProviderIdentityUserAgent,
   OPENCODE_EMULATED_VERSION,
   resolveProviderIdentitySettings,
+  resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from '../providerIdentityRuntime';
 
@@ -203,6 +204,34 @@ describe('custom preset header customization', () => {
   it('keeps runtime uuid session value for custom preset', () => {
     const headers = buildProviderIdentityHeaders({ preset: 'custom' });
     expect(headers['X-Yuna-Session-Id']).not.toMatch(/^ses_/);
+  });
+});
+
+/** 每提供商覆盖归并：覆盖优先，inherit/缺省回退全局（与渲染层语义一致） */
+describe('resolveProviderIdentityWithOverride', () => {
+  it('returns global when override is missing or inherit', () => {
+    expect(resolveProviderIdentityWithOverride({ preset: 'opencode' }, undefined)).toEqual({
+      preset: 'opencode',
+    });
+    expect(resolveProviderIdentityWithOverride({ preset: 'opencode' }, { preset: 'inherit' })).toEqual({
+      preset: 'opencode',
+    });
+  });
+
+  it('prefers per-provider override when set', () => {
+    expect(
+      resolveProviderIdentityWithOverride({ preset: 'yuna-default' }, { preset: 'claude-code' }),
+    ).toEqual({ preset: 'claude-code' });
+  });
+
+  it('treats preset-less override objects as inherit (renderer parity)', () => {
+    expect(
+      resolveProviderIdentityWithOverride({ preset: 'yuna-default' }, { userAgentProduct: 'my-agent' }),
+    ).toEqual({ preset: 'yuna-default' });
+  });
+
+  it('returns undefined when neither global nor override exists', () => {
+    expect(resolveProviderIdentityWithOverride(undefined, undefined)).toBeUndefined();
   });
 });
 

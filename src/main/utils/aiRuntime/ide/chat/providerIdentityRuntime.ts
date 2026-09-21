@@ -274,6 +274,26 @@ export function resolveProviderIdentitySettings(
   return { ...YUNA_DEFAULT_IDENTITY };
 }
 
+/**
+ * 解析带每提供商覆盖的有效身份原始设置（与渲染层同名函数语义一致）：
+ * 覆盖存在且 preset 非 inherit/缺省时用覆盖，否则回退全局；双缺返回 undefined。
+ */
+export function resolveProviderIdentityWithOverride(
+  global?: ProviderIdentitySettings | null,
+  override?: ProviderIdentitySettings | null,
+): ProviderIdentitySettings | undefined {
+  if (
+    override &&
+    typeof override === 'object' &&
+    !Array.isArray(override) &&
+    override.preset !== 'inherit' &&
+    override.preset !== undefined
+  ) {
+    return override;
+  }
+  return global ?? undefined;
+}
+
 /** UA 格式化：claude-code/codex/antigravity 固定指纹，generic 由 product/version/entrypoint 组合 */
 export function formatResolvedProviderIdentityUserAgent(
   settings: ResolvedProviderIdentitySettings,

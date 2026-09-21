@@ -376,6 +376,7 @@ import {
   buildProviderIdentityHeaders,
   deriveOpencodeThreadIdSessionId,
   prependProviderIdentitySystemPrompt,
+  resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
 import {
@@ -1071,6 +1072,8 @@ export interface IdeLlmProviderSnapshot {
   codexAuth?: unknown;
   /** claude/antigravity OAuth 凭证（providerOauthRpc 登录后写入；请求期形态适配用） */
   oauthAuth?: unknown;
+  /** 每提供商身份预设覆盖（渲染层模型提供商卡片写入；inherit/缺省跟随全局） */
+  providerIdentity?: unknown;
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致） */
@@ -1298,10 +1301,10 @@ export async function generateIdeThreadTitle(
     if (!resolution.ok) {
       return null;
     }
-    // info 身份预设请求头注入（与主轮同语义）：通用设置身份域随标题请求下发
+    // info 身份预设请求头注入（与主轮同语义）：覆盖归并后的身份域随标题请求下发
     resolution.config.headers = {
       ...buildProviderIdentityHeaders(
-        readProviderIdentitySettings(),
+        resolution.providerIdentity,
         app.getVersion(),
       ),
       ...(resolution.config.headers ?? {}),
@@ -6934,6 +6937,8 @@ type IdeModelResolution =
       contextWindowTokens?: number;
       /** thinking 档位（models.thinkingByModelId[modelId]；未配置/非法值回退 high：默认开启思考且强度为高） */
       thinkingLevel: IdeThinkingLevel;
+      /** 身份原始设置（覆盖归并后：该模型所属提供商覆盖优先，否则全局；双缺 undefined） */
+      providerIdentity?: ProviderIdentitySettings;
     }
   | { ok: false; error: string };
 
@@ -6942,6 +6947,7 @@ function buildIdePlatformResolution(
   snapshot: IdeModelSettingsSnapshot | undefined,
   entry: IdeModelEntrySnapshot,
   platform: IdePlatformResolveResult,
+  providerIdentity?: ProviderIdentitySettings,
 ): IdeModelResolution {
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
   return {
@@ -6968,6 +6974,7 @@ function buildIdePlatformResolution(
     contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
     // info 档位收窄（非法/未配置回退缺省 high，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
+    ...(providerIdentity ? { providerIdentity } : {}),
   };
 }
 
@@ -7022,6 +7029,19 @@ export function resolveIdeModelRuntimeConfig(
   }
   const provider = providers.find((p) => p.id === entry.providerId);
 
+  // info 身份原始设置按覆盖语义归并：该提供商覆盖优先，否则回退通用全局身份（inherit/缺省跟随全局）
+  const identityOverride =
+    provider &&
+    provider.providerIdentity &&
+    typeof provider.providerIdentity === 'object' &&
+    !Array.isArray(provider.providerIdentity)
+      ? (provider.providerIdentity as ProviderIdentitySettings)
+      : undefined;
+  const providerIdentity = resolveProviderIdentityWithOverride(
+    readProviderIdentitySettings(),
+    identityOverride,
+  );
+
   // info 平台（OpenClaw）账户解析：桥接/已迁移/无本地凭证条目优先走平台账户，
   // info 未命中时回退本地 provider 解析（保持存量行为不变）
   ensureOpenClawAccountCacheFresh();
@@ -7039,7 +7059,7 @@ export function resolveIdeModelRuntimeConfig(
     getCachedOpenClawAccounts(),
   );
   if (platformConfig) {
-    return buildIdePlatformResolution(snapshot, entry, platformConfig);
+    return buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity);
   }
 
   if (!provider) {
@@ -7148,6 +7168,8 @@ export function resolveIdeModelRuntimeConfig(
     contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
     // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
+    // info 身份原始设置透传（覆盖归并后；消费点构造身份头与系统提示前缀）
+    ...(providerIdentity ? { providerIdentity } : {}),
   };
 }
 
@@ -7960,12 +7982,12 @@ export async function runIdeChatTurn(
     onSettled?.('failed', '');
     return;
   }
-  // info 身份预设请求头注入：通用设置的「身份预设」域（User-Agent/x-app/会话头等）
+  // info 身份预设请求头注入：覆盖归并后的「身份预设」域（User-Agent/x-app/会话头等）
   // info opencode 预设按 threadId 派生每会话稳定 ses_ 会话 id（OpenCode Go 网关要求）
   // info 账户自定义头优先（identity 头在底层，账户头覆盖同键）
   resolution.config.headers = {
     ...buildProviderIdentityHeaders(
-      readProviderIdentitySettings(),
+      resolution.providerIdentity,
       app.getVersion(),
       deriveOpencodeThreadIdSessionId(threadId),
     ),
@@ -8130,9 +8152,9 @@ export async function runIdeChatTurn(
       messages.push(await buildModelMessage(item));
     }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
-    // info 身份预设 systemPromptPrefix 前置（通用设置的「身份预设」域；重复前缀幂等跳过）
+    // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
     const baseSystem = prependProviderIdentitySystemPrompt(
-      readProviderIdentitySettings(),
+      resolution.providerIdentity,
       await buildIdeSystemPrompt(
         threadId,
         workspaceRoot,
