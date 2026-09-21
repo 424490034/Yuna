@@ -1,12 +1,12 @@
 /**
  * Yuna IDE 独立入口脚本
  * 完全独立的 Electron 加载页面，与 src/renderer/src 无任何依赖
- * 对齐主应用 index.tsx 的包裹层角色：初始化 axios + 渲染根组件 App
+ * 承担与主应用 index.tsx 相同的包裹层角色：初始化 axios + 渲染根组件 App
  */
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './src/App';
 import { setupIdeAxios } from './src/config/setupAxios';
+import { initMonacoNls } from './src/config/monacoNls';
 import { applyAppearanceSettingsToDom } from './src/features/yuna/utils/appearanceSettings';
 import {
   APP_UI_STYLE,
@@ -58,7 +58,13 @@ document.documentElement.setAttribute('data-platform', platform);
 /** IDE 根节点 */
 const container = document.getElementById('root') as HTMLElement;
 
-/** React 根实例 */
+/** React 根实例（提前创建，语言包注入完成后立即挂载，减少白屏时间） */
 const root = createRoot(container);
 
-root.render(<App />);
+// info 异步引导：App 依赖图内包含 monaco-editor，动态导入保证语言包注入先于其模块求值，
+// 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用
+void (async () => {
+  await initMonacoNls();
+  const { default: IdeApp } = await import('./src/App');
+  root.render(<IdeApp />);
+})();

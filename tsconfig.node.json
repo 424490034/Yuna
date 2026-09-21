@@ -19,5 +19,5 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/main", "vite.config.ts"]
+  "include": ["src/main", "vite.config.ts", "scripts/vite-plugin-monaco-nls-bare.ts"]
 }

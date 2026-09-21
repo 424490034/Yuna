@@ -77,7 +77,7 @@
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
-    "rules:check": "node scripts/check-rules.mjs && node scripts/check-dependency-placement.mjs",
+    "rules:check": "node scripts/check-rules.mjs && node scripts/check-dependency-placement.mjs && node scripts/check-comment-sanitize.mjs",
     "sync:builtin-team": "node scripts/sync-builtin-team-repo.mjs",
     "docs:lint": "node scripts/docs-lint.mjs",
     "docs:status": "node scripts/docs-status.mjs",
@@ -554,6 +554,7 @@
     "mathjs": "^11.8.0",
     "mermaid": "^11.12.3",
     "monaco-editor": "^0.52.2",
+    "monaco-editor-nls-adapter": "^2.3.1",
     "mpg123-decoder": "^1.0.3",
     "ms": "^2.1.3",
     "node-abi": "^4.31.0",
@@ -642,7 +643,6 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
-      
       "package.json"
     ],
     "mac": {

@@ -25,7 +25,6 @@ import React from 'react';
 import locale from 'antd/lib/locale/zh_CN';
 import store from './src/reducers';
 import { Provider } from 'react-redux';
-import App from './App';
 import './setupAxios';
 import { UserLayoutConfigProvider } from './src/providers/Layout/userLayoutConfig';
 import 'animate.css';
@@ -42,17 +41,29 @@ message.config({
   stack: true,
 });
 
-root.render(
-  // <React.StrictMode>
-  <UserLayoutConfigProvider>
-    <XProvider locale={locale}>
-      <Provider store={store}>
-        <App />
-      </Provider>
-    </XProvider>
-  </UserLayoutConfigProvider>,
-  // </React.StrictMode>
-);
+/** 渲染根组件（App 依赖图内包含 monaco-editor，需在语言包注入后动态导入） */
+function renderApp(App: React.ComponentType): void {
+  root.render(
+    // <React.StrictMode>
+    <UserLayoutConfigProvider>
+      <XProvider locale={locale}>
+        <Provider store={store}>
+          <App />
+        </Provider>
+      </XProvider>
+    </UserLayoutConfigProvider>,
+    // </React.StrictMode>
+  );
+}
+
+// info 异步引导：主应用界面固定简体中文，先注入 Monaco 中文语言包（编辑器右键菜单等内置 UI 汉化），
+// 再动态导入 App 渲染，保证注入先于 monaco 模块求值
+void (async () => {
+  const nlsAdapter = await import('monaco-editor-nls-adapter');
+  await nlsAdapter.initAsync('zh-hans');
+  const { default: App } = await import('./App');
+  renderApp(App);
+})();
 
 // // calling IPC exposed from preload script
 // window.electron.ipcRenderer.once(IpcMainKey.IpcExample, (arg) => {
