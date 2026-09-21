@@ -223,11 +223,33 @@ describe('shouldGateShellCommand', () => {
   });
 });
 
-/** shouldGateWriteTool：写文件确认开关 */
+/** shouldGateWriteTool：写类工具三档闸门（对齐 run_command 语义） */
 describe('shouldGateWriteTool', () => {
-  it('gates only when confirmWritesBeforeExecute is true', () => {
-    expect(shouldGateWriteTool(true)).toBe(true);
-    expect(shouldGateWriteTool(false)).toBe(false);
+  const base = {
+    confirmWrites: false,
+    mistakeLimitEnabled: true,
+    mistakeThreshold: 5,
+    shellPermissionMode: 'rules' as const,
+    skipSafeShellCommandsConfirm: true,
+    shouldAvoidPermissionPrompts: false,
+    toolPermissionRules: [],
+  };
+
+  it('rules mode follows confirmWrites switch', () => {
+    expect(shouldGateWriteTool(base)).toBe(false);
+    expect(shouldGateWriteTool({ ...base, confirmWrites: true })).toBe(true);
+  });
+
+  it('always mode never gates writes (no review needed)', () => {
+    expect(
+      shouldGateWriteTool({ ...base, shellPermissionMode: 'always', confirmWrites: true }),
+    ).toBe(false);
+  });
+
+  it('ask_every_time always gates writes', () => {
+    expect(
+      shouldGateWriteTool({ ...base, shellPermissionMode: 'ask_every_time' }),
+    ).toBe(true);
   });
 });
 

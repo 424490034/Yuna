@@ -53,7 +53,7 @@ export type ComposerImageMeta = {
 
 export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
-	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta }
+	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean }
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string };
 

@@ -7,6 +7,7 @@ import {
 import {
 	isStructuredAssistantMessage,
 	parseAgentAssistantPayload,
+	parseAgentAssistantPayloadRepaired,
 	structuredToLegacyAgentXml,
 } from '../utils/agentStructuredMessage';
 import {
@@ -1786,7 +1787,9 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
 	const t0 = dbg ? performance.now() : 0;
-	const p = parseAgentAssistantPayload(content);
+	// info 修复性解析兜底：历史脏数据（合法包络 + 尾部裸文本）严格 parse 失败时按最长可解析前缀恢复，
+	// 防止协议 JSON 原文直接展示给用户（对齐 Async：写端单一恒合法，此兜底为移植端历史数据兼容）
+	const p = parseAgentAssistantPayload(content) ?? parseAgentAssistantPayloadRepaired(content);
 	let out: AssistantSegment[];
 	if (p) {
 		const merged: AssistantSegment[] = [];
@@ -1952,7 +1955,8 @@ export function extractLastTodosFromContent(
 	content: string
 ): Array<{ id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }> | null {
 	// info 结构化 JSON 消息（新协议落盘）优先：倒序找最后一个 TodoWrite 工具块，从其 args 提取
-	const payload = parseAgentAssistantPayload(content);
+	// info（修复性解析兜底：历史脏数据按最长可解析前缀恢复）
+	const payload = parseAgentAssistantPayload(content) ?? parseAgentAssistantPayloadRepaired(content);
 	if (payload) {
 		for (let i = payload.parts.length - 1; i >= 0; i--) {
 			const part = payload.parts[i];

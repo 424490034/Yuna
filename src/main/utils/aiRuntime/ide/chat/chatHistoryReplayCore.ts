@@ -10,6 +10,7 @@ import type { ToolResultOutput } from '@ai-sdk/provider-utils';
 import {
   isStructuredAssistantMessage,
   parseAgentAssistantPayload,
+  parseAgentAssistantPayloadRepaired,
   dedupeToolUseIds,
   type AgentAssistantToolPart,
   type AgentToolResultContentBlock,
@@ -69,7 +70,11 @@ export function buildAssistantModelMessages(
   if (!isStructuredAssistantMessage(content)) {
     return [{ role: 'assistant', content }];
   }
-  const payload = parseAgentAssistantPayload(content);
+  // info 修复性解析兜底：历史脏数据（合法包络 + 尾部裸文本）按最长可解析前缀恢复，
+  // 避免整条降级纯文本回放（协议 JSON 会以原文混入模型上下文）
+  const payload =
+    parseAgentAssistantPayload(content) ??
+    parseAgentAssistantPayloadRepaired(content);
   if (!payload) {
     // info 畸形 JSON：整条按纯文本回放，避免历史丢失
     return [{ role: 'assistant', content }];

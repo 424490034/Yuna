@@ -40,6 +40,10 @@ export interface YunaShellAPI {
   ): () => void;
   /** 工作区文件索引就绪通知（带规范化 workspace root） */
   subscribeWorkspaceFileIndexReady?(callback: (workspaceRootNorm: string) => void): () => void;
+  /** 工作区文件系统变更推送（rootKey 标识变更根；资源管理器自动刷新用） */
+  subscribeWorkspaceFsChanged?(
+    callback: (payload: { rootKey?: string }) => void,
+  ): () => void;
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;

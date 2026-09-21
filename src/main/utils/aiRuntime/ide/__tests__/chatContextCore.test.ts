@@ -1,5 +1,6 @@
 // src/main/utils/aiRuntime/ide/__tests__/chatContextCore.test.ts
 import {
+  applySupersededReadPruning,
   applyTurnToolResultBudget,
   computeCompactTokenLimit,
   computeHistoryToolResultBudgetTokens,
@@ -8,6 +9,7 @@ import {
   compactHistoryForSend,
   HISTORY_TOOL_RESULT_BUDGET_RATIO,
   shouldRegenerateSummary,
+  SUPERSEDED_READ_PLACEHOLDER,
   type CompactHistoryItem,
   type SummaryCache,
 } from '../chat/chatContextCore';
@@ -559,5 +561,207 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
     // info 小窗口同样按比例收紧（32k → 4.8k；4k → 600）
     expect(computeHistoryToolResultBudgetTokens(32_000)).toBe(4_800);
     expect(computeHistoryToolResultBudgetTokens(4_000)).toBe(600);
+  });
+});
+
+/** 构建含单条工具块的结构化历史条目（工具名/参数/结果/成败/调用 id 可定制） */
+function toolMsg(
+  name: string,
+  args: Record<string, unknown>,
+  result: string,
+  success = true,
+  toolUseId = 'c1',
+): CompactHistoryItem {
+  return {
+    role: 'assistant',
+    content: stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'tool', toolUseId, name, args, result, success }],
+    }),
+  };
+}
+
+/** applySupersededReadPruning：superseded read 工具结果裁剪（对齐 omp supersede 语义） */
+describe('chatContextCore applySupersededReadPruning', () => {
+  it('用例1：同路径多读，除最新外旧结果替换为占位，最新读保留', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'c'.repeat(500), true, 'c3'),
+    ];
+    const out = applySupersededReadPruning(history);
+    // info 旧读与中间读整条替换为占位，最新读原文保留
+    expect(
+      (parseAgentAssistantPayload(out[0].content)!.parts[0] as { result: string }).result,
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(out[1].content)!.parts[0] as { result: string }).result,
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(out[2].content)!.parts[0] as { result: string }).result,
+    ).toBe('c'.repeat(500));
+  });
+
+  it('用例2：offset/limit 分页变体同路径同样被新读覆盖（按 relPath 归一化去重）', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts', offset: 1, limit: 100 }, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    const out = applySupersededReadPruning(history);
+    expect(
+      (parseAgentAssistantPayload(out[0].content)!.parts[0] as { result: string }).result,
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(out[1].content)!.parts[0] as { result: string }).result,
+    ).toBe('b'.repeat(500));
+  });
+
+  it('用例3：不同路径互不影响，单次读不裁（原引用返回）', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/b.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    expect(applySupersededReadPruning(history)).toBe(history);
+    const single = [history[0]];
+    expect(applySupersededReadPruning(single)).toBe(single);
+  });
+
+  it('用例4：短结果（≤200 字符）不裁，太短替换无收益', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(200)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    expect(applySupersededReadPruning(history)).toBe(history);
+  });
+
+  it('用例5：配对保护——仅替换 result，toolUseId/name/args 恒不变', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500), true, 'keep-id'),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    const out = applySupersededReadPruning(history);
+    const part = parseAgentAssistantPayload(out[0].content)!.parts[0];
+    expect(part).toMatchObject({
+      type: 'tool',
+      toolUseId: 'keep-id',
+      name: 'read_file',
+      args: { relPath: 'src/a.ts' },
+    });
+    expect((part as { result: string }).result).toBe(SUPERSEDED_READ_PLACEHOLDER);
+  });
+
+  it('用例6：无参数（args 缺 relPath/path）跳过不裁（错误配对保护）', () => {
+    const history = [
+      toolMsg('read_file', {}, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    // info 旧读缺路径参数无法归组：整体跳过
+    expect(applySupersededReadPruning(history)).toBe(history);
+  });
+
+  it('用例7：失败读既不覆盖旧读也不被裁（重读失败时旧内容仍是模型唯一可见内容）', () => {
+    // info 旧成功读 + 新失败读：失败读不作为最新读，旧成功读保留
+    const failNew = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'error: boom', false, 'c2'),
+    ];
+    expect(applySupersededReadPruning(failNew)).toBe(failNew);
+    // info 旧失败读 + 新成功读：失败读不参与归组，无裁剪发生
+    const failOld = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'error: boom', false),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    expect(applySupersededReadPruning(failOld)).toBe(failOld);
+  });
+
+  it('用例8：omp read 工具（path 参数）同样生效，反斜杠路径归一化归组', () => {
+    const history = [
+      toolMsg('read', { path: 'src\\a.ts' }, 'a'.repeat(500)),
+      toolMsg('read', { path: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    const out = applySupersededReadPruning(history);
+    expect(
+      (parseAgentAssistantPayload(out[0].content)!.parts[0] as { result: string }).result,
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(out[1].content)!.parts[0] as { result: string }).result,
+    ).toBe('b'.repeat(500));
+  });
+
+  it('用例9：非 read 工具与旧 XML 消息跳过（无法可靠配对），不误伤', () => {
+    const xml = `<tool_result tool="read_file" success="true">${'x'.repeat(500)}</tool_result>\n`;
+    const history: CompactHistoryItem[] = [
+      { role: 'assistant', content: xml },
+      toolMsg('grep', { pattern: 'x' }, 'y'.repeat(500), true, 'c2'),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500), true, 'c3'),
+    ];
+    // info XML 与 grep 均不参与归组：仅一条可归组 read → 原引用返回
+    expect(applySupersededReadPruning(history)).toBe(history);
+  });
+
+  it('用例10：幂等——裁剪输出回喂不再变化（原引用返回，前缀字节稳定）', () => {
+    const history = [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(500)),
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
+    ];
+    const round1 = applySupersededReadPruning(history);
+    const round2 = applySupersededReadPruning(round1);
+    expect(round2).toBe(round1);
+  });
+});
+
+/** 压缩集成：superseded read 裁剪仅在压缩已触发时执行（不单独触发） */
+describe('chatContextCore 压缩集成 superseded read', () => {
+  /** 构建同路径两次读取的历史（旧读在压缩区，最新读在保留区） */
+  function readHistory(): CompactHistoryItem[] {
+    return [
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'a'.repeat(2000)),
+      { role: 'user', content: 'q1' },
+      toolMsg('read_file', { relPath: 'src/a.ts' }, 'b'.repeat(2000), true, 'c2'),
+      { role: 'user', content: 'q2' },
+      { role: 'assistant', content: '收尾回答' },
+    ];
+  }
+
+  it('压缩未触发：不执行裁剪（原样返回，防破坏未压缩请求前缀缓存）', () => {
+    const history = readHistory();
+    const result = compactHistoryForSend(history, { tokenLimit: 2000, recentKeep: 4 });
+    expect(result.level).toBe('none');
+    expect(result.items).toBe(history);
+    // info 旧读原文保留（未被占位）
+    expect(
+      (parseAgentAssistantPayload(result.items[0].content)!.parts[0] as { result: string })
+        .result,
+    ).toBe('a'.repeat(2000));
+  });
+
+  it('压缩触发：补充裁剪生效，旧读占位后达标返回 budget，最新读保留', () => {
+    const history = readHistory();
+    const snapshot = history.map((h) => h.content);
+    // info 原始约 1050 token > 900：跨轮预算（默认 20k）与单轮预算（40k）均不动，
+    // info superseded 裁剪把旧读替换为占位后达标 → budget 级即为终点
+    const result = compactHistoryForSend(history, { tokenLimit: 900, recentKeep: 4 });
+    expect(result.level).toBe('budget');
+    expect(
+      (parseAgentAssistantPayload(result.items[0].content)!.parts[0] as { result: string })
+        .result,
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(result.items[2].content)!.parts[0] as { result: string })
+        .result,
+    ).toBe('b'.repeat(2000));
+    // info 输入数组未被修改（落库原文不变硬性验收）
+    expect(history.map((h) => h.content)).toEqual(snapshot);
+  });
+
+  it('裁剪输出回喂：占位不再滚动，前缀字节严格稳定', () => {
+    const options = { tokenLimit: 900, recentKeep: 4 };
+    const round1 = compactHistoryForSend(readHistory(), options);
+    expect(round1.level).toBe('budget');
+    // info 回喂后未超限：不再发生任何替换，字节严格一致
+    const round2 = compactHistoryForSend(round1.items, options);
+    expect(round2.level).toBe('none');
+    expect(round2.items.map((h) => h.content)).toEqual(round1.items.map((h) => h.content));
   });
 });

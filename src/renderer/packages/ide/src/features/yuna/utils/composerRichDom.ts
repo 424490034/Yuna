@@ -202,13 +202,18 @@ export function createFileChipElement(
 	relPath: string,
 	segId: string,
 	h: FileChipDomHandlers,
-	imageMeta?: ComposerImageMeta
+	imageMeta?: ComposerImageMeta,
+	isDirectory?: boolean
 ): HTMLElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
 	span.dataset.voidRel = relPath;
 	span.dataset.segId = segId;
 	span.className = CHIP_CLASS;
+	if (isDirectory) {
+		span.classList.add('ref-inline-file-chip--dir');
+		span.dataset.voidIsDir = '1';
+	}
 	if (isRasterImageRelPath(relPath)) {
 		span.classList.add('ref-inline-file-chip--image');
 	}
@@ -226,7 +231,7 @@ export function createFileChipElement(
 	const ico = document.createElement('span');
 	ico.className = 'ref-inline-file-chip-ico';
 	ico.setAttribute('aria-hidden', 'true');
-	ico.innerHTML = fileTypeIconHtmlForRelPath(relPath, false);
+	ico.innerHTML = fileTypeIconHtmlForRelPath(relPath, isDirectory === true);
 
 	const name = document.createElement('span');
 	name.className = 'ref-inline-file-chip-name';
@@ -482,9 +487,10 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 					/* ignore malformed */
 				}
 			}
+			const isDirChip = e.dataset.voidIsDir === '1';
 			const seg: ComposerSegment = imageMeta
-				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta }
-				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel };
+				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}) }
+				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}) };
 			out.push(seg);
 			return;
 		}
@@ -564,7 +570,7 @@ export function writeSegmentsToRoot(
 		} else if (s.kind === 'skill') {
 			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
 		} else if (s.kind === 'file') {
-			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta));
+			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true));
 		}
 	}
 }

@@ -85,6 +85,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // info 清空 watcher 集合（watchSync 用例建立的真实 fs.watch 句柄会挂住 jest 退出）
+  await workspaceRpc(makeProps('fs:watchSync', [[]]));
   workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   await fs.rm(path.dirname(mainRoot), { recursive: true, force: true });
@@ -147,50 +149,156 @@ describe('fs 写类通道只读门禁', () => {
     );
   });
 
-  it('参考项目默认只读：writeFile 返回 path-readonly', async () => {
+  it('参考项目默认放行（referencesEditable 缺省开启）：writeFile 可写', async () => {
+    settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+    const r = await workspaceRpc(
+      makeProps('fs:writeFile', ['ref-default.md', 'x', '', { rootKey: refRootKey }]),
+    );
+    expect(r.ok).toBe(true);
+    await expect(fs.readFile(path.join(refRoot, 'ref-default.md'), 'utf-8')).resolves.toBe('x');
+  });
+
+  it('参考项目显式 referencesEditable=false 时 writeFile 返回 path-readonly', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { referencesEditable: false },
+    });
     const r = await workspaceRpc(
       makeProps('fs:writeFile', ['ref.md', 'x', '', { rootKey: refRootKey }]),
     );
     expect(r.ok).toBe(false);
     expect(r.error).toBe('path-readonly');
+    settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   });
 
-  it('参考项目门禁防参数错位：省略 encoding 位（options 在末位）仍拒绝', async () => {
+  it('参考项目显式关闭门禁防参数错位：省略 encoding 位（options 在末位）仍拒绝', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { referencesEditable: false },
+    });
     const r = await workspaceRpc(
       makeProps('fs:writeFile', ['ref.md', 'tampered', { rootKey: refRootKey }]),
     );
     expect(r).toMatchObject({ ok: false, error: 'path-readonly' });
+    settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   });
 
-  it('参考项目默认只读：removeEntry / renameEntry 返回 path-readonly', async () => {
+  it('参考项目显式关闭门禁：removeEntry / renameEntry 返回 path-readonly', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      agent: { referencesEditable: false },
+    });
     const rm = await workspaceRpc(makeProps('fs:removeEntry', ['ref.md', { rootKey: refRootKey }]));
     expect(rm).toMatchObject({ ok: false, error: 'path-readonly' });
     const rn = await workspaceRpc(
       makeProps('fs:renameEntry', ['ref.md', 'renamed.md', { rootKey: refRootKey }]),
     );
     expect(rn).toMatchObject({ ok: false, error: 'path-readonly' });
-  });
-
-  it('referencesEditable=true 后参考项目手动写放行', async () => {
-    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
-      agent: { referencesEditable: true },
-    });
-    const r = await workspaceRpc(
-      makeProps('fs:writeFile', ['ref.md', '# edited\n', '', { rootKey: refRootKey }]),
-    );
-    expect(r.ok).toBe(true);
-    await expect(fs.readFile(path.join(refRoot, 'ref.md'), 'utf-8')).resolves.toBe('# edited\n');
     settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   });
 
   it('参考项目内越界仍拒绝（门禁不放松沙箱）', async () => {
-    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
-      agent: { referencesEditable: true },
-    });
     const r = await workspaceRpc(
       makeProps('fs:writeFile', ['../escape.txt', 'x', '', { rootKey: refRootKey }]),
     );
     expect(r).toMatchObject({ ok: false, error: 'path-outside-workspace' });
+  });
+});
+
+describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
+  afterEach(() => {
     settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+  });
+
+  it('createEntry 多级路径一次创建文件（父目录自动创建）', async () => {
+    const r = await workspaceRpc(makeProps('fs:createEntry', ['src/deep/new-file.ts', 'file']));
+    expect(r.ok).toBe(true);
+    await expect(fs.readFile(path.join(mainRoot, 'src', 'deep', 'new-file.ts'), 'utf-8')).resolves.toBe(
+      '',
+    );
+  });
+
+  it('createEntry 创建目录（含多级）', async () => {
+    const r = await workspaceRpc(makeProps('fs:createEntry', ['docs/api/guide', 'dir']));
+    expect(r.ok).toBe(true);
+    await expect(fs.stat(path.join(mainRoot, 'docs', 'api', 'guide'))).resolves.toMatchObject({
+      isDirectory: expect.any(Function),
+    });
+  });
+
+  it('createEntry 目标已存在拒绝', async () => {
+    const r = await workspaceRpc(makeProps('fs:createEntry', ['src/a.ts', 'file']));
+    expect(r).toMatchObject({ ok: false, error: 'destination exists' });
+  });
+
+  it('createEntry 非法文件名拒绝（非法字符/段尾点/..）', async () => {
+    for (const bad of ['a<b.ts', 'bad.', 'x/../y', '']) {
+      const r = await workspaceRpc(makeProps('fs:createEntry', [bad, 'file']));
+      expect(r.ok).toBe(false);
+    }
+  });
+
+  it('copyEntry 递归复制目录到另一目录', async () => {
+    const r = await workspaceRpc(makeProps('fs:copyEntry', ['src', '', 'src-copy']));
+    expect(r.ok).toBe(true);
+    await expect(fs.readFile(path.join(mainRoot, 'src-copy', 'a.ts'), 'utf-8')).resolves.toBe(
+      'export const a = 1;\n',
+    );
+  });
+
+  it('copyEntry 目标已存在拒绝', async () => {
+    const r = await workspaceRpc(makeProps('fs:copyEntry', ['src/a.ts', '', 'src-copy']));
+    expect(r).toMatchObject({ ok: false, error: 'destination exists' });
+  });
+
+  it('copyEntry 复制目录进自身子目录拒绝', async () => {
+    const r = await workspaceRpc(makeProps('fs:copyEntry', ['src', 'src', 'inner']));
+    expect(r).toMatchObject({ ok: false, error: 'invalid-copy-target' });
+  });
+
+  it('moveEntry 同根移动后源不存在', async () => {
+    const mk = await workspaceRpc(makeProps('fs:createEntry', ['move-src.txt', 'file']));
+    expect(mk.ok).toBe(true);
+    const r = await workspaceRpc(makeProps('fs:moveEntry', ['move-src.txt', 'src', 'move-dst.txt']));
+    expect(r.ok).toBe(true);
+    await expect(fs.stat(path.join(mainRoot, 'move-src.txt'))).rejects.toThrow();
+    await expect(fs.readFile(path.join(mainRoot, 'src', 'move-dst.txt'), 'utf-8')).resolves.toBe('');
+  });
+
+  it('moveEntry 目标已存在拒绝', async () => {
+    const r = await workspaceRpc(makeProps('fs:moveEntry', ['src/a.ts', '', 'src-copy']));
+    expect(r).toMatchObject({ ok: false, error: 'destination exists' });
+  });
+
+  it('trashEntry 将条目移入回收站（electron mock resolve 视为成功）', async () => {
+    const mk = await workspaceRpc(makeProps('fs:createEntry', ['trash-me.txt', 'file']));
+    expect(mk.ok).toBe(true);
+    const r = await workspaceRpc(makeProps('fs:trashEntry', ['trash-me.txt']));
+    expect(r.ok).toBe(true);
+  });
+
+  it('trashEntry 不存在的路径返回 not found', async () => {
+    const r = await workspaceRpc(makeProps('fs:trashEntry', ['no-such-entry.txt']));
+    expect(r).toMatchObject({ ok: false, error: 'not found' });
+  });
+
+  it('参考项目内新通道默认放行且沙箱不放松', async () => {
+    const mk = await workspaceRpc(
+      makeProps('fs:createEntry', ['created-in-ref.md', 'file', { rootKey: refRootKey }]),
+    );
+    expect(mk.ok).toBe(true);
+    const escape = await workspaceRpc(
+      makeProps('fs:createEntry', ['../escape-by-create.txt', 'file', { rootKey: refRootKey }]),
+    );
+    expect(escape).toMatchObject({ ok: false });
+  });
+
+  it('watchSync 接受 folder 摘要并返回 ok', async () => {
+    const r = await workspaceRpc(
+      makeProps('fs:watchSync', [
+        [
+          { rootKey: 'main', absPath: mainRoot, exists: true },
+          { rootKey: refRootKey, absPath: refRoot, exists: true },
+        ],
+      ]),
+    );
+    expect(r.ok).toBe(true);
   });
 });

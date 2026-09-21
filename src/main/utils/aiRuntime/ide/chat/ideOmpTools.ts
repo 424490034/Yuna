@@ -3,6 +3,7 @@
 // info write/edit 复用 IDE 既有审批门（gate key 沿用 write_file/edit_file，权限规则存量兼容）+ 写前快照 + 触碰徽标
 
 import { tool as aiTool } from 'ai';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
@@ -14,6 +15,8 @@ import { runWithRequestContext } from '../../core/requestContext';
 // info type-only 引用（编译期擦除，不产生对 ideChatService 的运行时依赖）
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
+// info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
+import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
 
 /** IDE 侧 omp 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeOmpInteraction {
@@ -155,11 +158,15 @@ function buildIdeOmpTool(
       // info file:// URI 归一为本地路径参与判定（传给 worker 的 params 保持原样，维持 omp 原生行为）
       const guardPath =
         rawPath && /^file:\/\//i.test(rawPath) ? fileUriToLocalPath(rawPath) : rawPath;
+      // info 本地绝对路径统一换算（白名单校验 / 防过期编辑门 / seen 登记共用）
+      const abs =
+        guardPath && !isNonLocalPath(guardPath)
+          ? path.isAbsolute(guardPath)
+            ? guardPath
+            : path.resolve(options.workspaceRoot, guardPath)
+          : undefined;
       // info 只读工具白名单校验（write/edit 走可写白名单）
-      if (guardPath && !isNonLocalPath(guardPath)) {
-        const abs = path.isAbsolute(guardPath)
-          ? guardPath
-          : path.resolve(options.workspaceRoot, guardPath);
+      if (abs && guardPath) {
         if (isMutating) {
           const inMainRoot = isPathInsideRoot(path.resolve(options.workspaceRoot), abs);
           const inExtraRoot = (options.writableExtraRoots ?? []).some(
@@ -194,6 +201,21 @@ function buildIdeOmpTool(
           return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
+      // info 防过期编辑门（对齐 omp enforceSeenLines）：edit 校验模型读过当前版本，
+      // info 未读过或读到的是旧版（文件被命令/外部修改）时拒绝并指引重读
+      if (proxyTool.name === 'edit' && abs) {
+        try {
+          const currentStat = await fs.stat(abs);
+          if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
+            return (
+              `error: ${relPath} has changed since your last read (or was never read). ` +
+              `Read it first, then retry the edit matching the current content.`
+            );
+          }
+        } catch {
+          // info stat 失败（文件不存在等）交由 worker 原路径给出精确错误
+        }
+      }
       // info 写前快照登记（首写为准；失败不阻塞写入，与 IDE 自建 write_file 管线一致）
       if (isMutating && options.threadId && relPath) {
         await options.registerSnapshot?.(options.threadId, relPath);
@@ -215,6 +237,18 @@ function buildIdeOmpTool(
       // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
+      }
+      // info seen 登记（防过期编辑门数据源）：read 成功登记当前版本；write/edit 写成功登记写后版本
+      if (abs) {
+        try {
+          const shapedResult = result as { isError?: boolean } | null;
+          const succeeded = !shapedResult?.isError;
+          if (succeeded && (isMutating || proxyTool.name === 'read')) {
+            markFileSeen(abs, await fs.stat(abs));
+          }
+        } catch {
+          // info stat 失败静默：seen 缺失时后续 edit 门引导重读
+        }
       }
       return ompResultToText(result);
     },

@@ -1,25 +1,27 @@
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
-import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
-import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
+import type { EditorTab } from '../components/editor/EditorTabBar';
+import { readStoredWorkspaceLauncher } from '../components/shell/workspaceLaunchers';
+import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { EditorInlineDiffState } from './useEditorTabs';
+import { createExplorerMutations } from './useExplorerMutations';
 import type { TFunction } from '../i18n';
 import type { TurnTokenUsage } from '../types/ipcTypes';
 import type { ParsedPlan } from '../utils/planParser';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { WorkspaceExplorerActions } from '../components/sidebar/WorkspaceExplorer';
-import type { AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
+import type { WorkspaceExplorerActions } from '../components/sidebar/explorerTypes';
+import type { AgentConversationFileOpenOptions } from './useFileOperations';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
 
-export type UseWorkspaceExplorerActionsParams = {
-	shell: NonNullable<Window['yunaShell']> | undefined;
+/** 动作集工厂依赖（主树与参考树共用；setter 引用稳定） */
+export type WorkspaceExplorerActionDeps = {
+	shell: NonNullable<Window['yunaShell']>;
 	workspace: string | null;
 	t: TFunction;
+	/** 本树所属根键：缺省/主项目为 MAIN_ROOT_KEY；参考树传对应 rootKey */
+	rootKey?: string;
 	flashComposerAttachErr: (msg: string) => void;
-	/** 多根 folder 列表（参考根终端 cwd 解析为该根下绝对路径用） */
 	folders?: YunaFolder[];
 
-	// editor tabs
 	openFileInTab: (
 		rel: string,
 		revealLine?: number,
@@ -32,23 +34,16 @@ export type UseWorkspaceExplorerActionsParams = {
 	filePath: string;
 	setFilePath: (path: string) => void;
 	setEditorValue: Dispatch<SetStateAction<string>>;
-	// 内联 diff 按路径键控的状态更新（目录重命名时同步其下子文件条目）
 	setEditorInlineDiffByPath: Dispatch<SetStateAction<Record<string, EditorInlineDiffState>>>;
 
-	// terminal
-	/** 打开集成终端：cwdRel 为主根相对路径；rootKey 提供时解析为该参考根下绝对路径（主进程对绝对路径直通） */
 	appendEditorTerminal: (init?: { cwdRel?: string }) => Promise<void> | void;
 	setEditorTerminalVisible: (visible: boolean) => void;
-
-	// layout
 	setLayoutMode: Dispatch<SetStateAction<ShellLayoutMode>>;
 
-	// composer
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	composerRichBottomRef: RefObject<HTMLDivElement | null>;
 	composerRichHeroRef: RefObject<HTMLDivElement | null>;
 
-	// thread + streaming reset (addToNewChat)
 	refreshThreads: () => void | Promise<unknown>;
 	loadMessages: (id: string) => Promise<unknown>;
 	setCurrentId: Dispatch<SetStateAction<string | null>>;
@@ -67,345 +62,208 @@ export type UseWorkspaceExplorerActionsParams = {
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
 
-	// git
 	refreshGit: () => void | Promise<unknown>;
 };
 
 /**
- * `WorkspaceExplorer` 的右键 / 双击动作集合（openInBrowser / 复制路径 / rename / delete / addToChat 等）。
+ * 资源管理器动作集工厂（纯函数）：主树与参考树共用同一构造，动作集完全一致。
  *
- * 仅当 shell + workspace 都存在时返回非空对象，否则返回 null。
+ * - rootKey 缺省为主项目；参考树传入对应 rootKey 后全部路径/终端/外部编辑器按该根解析
+ * - 写操作（新建/重命名/粘贴/删除）由 createExplorerMutations 提供（含打开标签同步）
+ * - 主树经 useWorkspaceExplorerActions（useMemo 包裹）复用；参考树直接调用工厂
+ */
+export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps): WorkspaceExplorerActions | null {
+	const { shell, workspace, t, rootKey, flashComposerAttachErr, folders = [] } = deps;
+	if (!shell || !workspace) {
+		return null;
+	}
+	const effectiveRootKey = rootKey && rootKey !== MAIN_ROOT_KEY ? rootKey : MAIN_ROOT_KEY;
+	const mutations = createExplorerMutations({
+		shell,
+		t,
+		rootKey,
+		folders,
+		workspace,
+		notifyError: flashComposerAttachErr,
+		setOpenTabs: deps.setOpenTabs,
+		activeTabId: deps.activeTabId,
+		setActiveTabId: deps.setActiveTabId,
+		filePath: deps.filePath,
+		setFilePath: deps.setFilePath,
+		setEditorValue: deps.setEditorValue,
+		setEditorInlineDiffByPath: deps.setEditorInlineDiffByPath,
+		refreshGit: deps.refreshGit,
+	});
+	/** 相对路径 → 本根绝对路径（复制路径/外部编辑器用） */
+	const joinAbs = (rel: string) => mutations.joinAbs(rel);
+	const normPath = (p: string) => p.replace(/\\/g, '/');
+	const focusComposer = () => {
+		queueMicrotask(() => {
+			if (deps.composerRichBottomRef.current) {
+				deps.composerRichBottomRef.current.focus();
+			} else {
+				deps.composerRichHeroRef.current?.focus();
+			}
+		});
+	};
+	return {
+		openToSide: (rel) => void deps.openFileInTab(rel, undefined, undefined, { background: true }),
+		openInBrowser: async (rel) => {
+			const r = (await shell.invoke('shell:openInBrowser', rel)) as { ok?: boolean; error?: string };
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errOpenBrowser'));
+			}
+		},
+		openWithDefault: async (rel) => {
+			const r = (await shell.invoke('shell:openDefault', rel)) as { ok?: boolean; error?: string };
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errOpenDefault'));
+			}
+		},
+		revealInOs: async (rel) => {
+			const r = (await shell.invoke('shell:revealInFolder', rel)) as { ok?: boolean; error?: string };
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errReveal'));
+			}
+		},
+		openInTerminal: async (cwdRel) => {
+			deps.setLayoutMode('editor');
+			deps.setEditorTerminalVisible(true);
+			// info 参考根：cwd 解析为该根下绝对路径（主进程对绝对路径直通）；主根走相对路径语义
+			const refCwd = effectiveRootKey !== MAIN_ROOT_KEY ? joinAbs(cwdRel) : null;
+			const effectiveCwd = refCwd ?? cwdRel;
+			await deps.appendEditorTerminal(effectiveCwd !== '' ? { cwdRel: effectiveCwd } : undefined);
+		},
+		openInExternalEditor: async (rel) => {
+			const r = (await shell.invoke('workspace:openInExternalTool', {
+				tool: readStoredWorkspaceLauncher(),
+				// info 绝对路径直通（主进程 resolveInRoot 拒绝相对外路径；绝对路径走直通分支）
+				relPath: joinAbs(rel),
+			})) as { ok?: boolean; error?: string };
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errOpenExternal'));
+			}
+		},
+		copyAbsolutePath: async (rel) => {
+			const r = (await shell.invoke('clipboard:writeText', joinAbs(rel))) as { ok?: boolean; error?: string };
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
+			}
+		},
+		copyRelativePath: async (rel) => {
+			const r = (await shell.invoke('clipboard:writeText', normPath(rel))) as {
+				ok?: boolean;
+				error?: string;
+			};
+			if (!r?.ok) {
+				flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
+			}
+		},
+		createEntry: mutations.createEntry,
+		rename: mutations.rename,
+		pasteEntries: mutations.pasteEntries,
+		trashEntries: mutations.trashEntries,
+		deletePermanentEntries: mutations.deletePermanentEntries,
+		addToChat: (rel, isDir) => {
+			// info 文件/目录段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局进右侧模型对话
+			deps.setComposerSegments((prev) => {
+				const next = [...prev];
+				const last = next[next.length - 1];
+				if (last?.kind === 'text' && last.text.length > 0 && !/\s$/.test(last.text)) {
+					next[next.length - 1] = { ...last, text: `${last.text} ` };
+				}
+				next.push({ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}) });
+				next.push({ id: newSegmentId(), kind: 'text', text: '' });
+				return next;
+			});
+			focusComposer();
+		},
+		addToNewChat: async (rel, isDir) => {
+			const r = (await shell.invoke('threads:create')) as { id: string };
+			await deps.refreshThreads();
+			await shell.invoke('threads:select', r.id);
+			deps.setCurrentId(r.id);
+			deps.setLastTurnUsage(null);
+			deps.setAwaitingReply(false);
+			deps.setStreamingThreadId(null);
+			deps.setStreaming('');
+			deps.setStreamingThinking('');
+			deps.clearStreamingToolPreviewNow();
+			deps.resetLiveAgentBlocks();
+			deps.streamStartedAtRef.current = null;
+			deps.firstTokenAtRef.current = null;
+			deps.setParsedPlan(null);
+			deps.setPlanFilePath(null);
+			deps.setPlanFileRelPath(null);
+			await deps.loadMessages(r.id);
+			deps.setComposerSegments([
+				{ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}) },
+				{ id: newSegmentId(), kind: 'text', text: '' },
+			]);
+			deps.setInlineResendSegments([]);
+			deps.setResendFromUserIndex(null);
+			// info 不切布局：新线程在当前布局激活（editor 布局右侧对话标签栏同步新线程）
+			focusComposer();
+		},
+	};
+}
+
+/** useWorkspaceExplorerActions 参数（与工厂依赖一致；workspace/shell 允许 null 供渐进挂载） */
+export type UseWorkspaceExplorerActionsParams = Partial<WorkspaceExplorerActionDeps> & {
+	shell: NonNullable<Window['yunaShell']> | undefined;
+	workspace: string | null;
+	t: TFunction;
+	flashComposerAttachErr: (msg: string) => void;
+};
+
+/**
+ * 主树右键动作集合 hook（useMemo 包裹纯工厂；依赖未就绪时返回 null）。
+ * 参考树动作集由 EditorLeftSidebar 在参考项渲染处直接调用工厂构造（无需 hooks）。
  */
 export function useWorkspaceExplorerActions(
 	params: UseWorkspaceExplorerActionsParams
 ): WorkspaceExplorerActions | null {
-	const {
-		shell,
-		workspace,
-		t,
-		flashComposerAttachErr,
-		folders = [],
-		openFileInTab,
-		setOpenTabs,
-		activeTabId,
-		setActiveTabId,
-		filePath,
-		setFilePath,
-		setEditorValue,
-		setEditorInlineDiffByPath,
-		appendEditorTerminal,
-		setEditorTerminalVisible,
-		setLayoutMode,
-		setComposerSegments,
-		composerRichBottomRef,
-		composerRichHeroRef,
-		refreshThreads,
-		loadMessages,
-		setCurrentId,
-		setLastTurnUsage,
-		setAwaitingReply,
-		setStreamingThreadId,
-		setStreaming,
-		setStreamingThinking,
-		clearStreamingToolPreviewNow,
-		resetLiveAgentBlocks,
-		streamStartedAtRef,
-		firstTokenAtRef,
-		setParsedPlan,
-		setPlanFilePath,
-		setPlanFileRelPath,
-		setInlineResendSegments,
-		setResendFromUserIndex,
-		refreshGit,
-	} = params;
-
-	return useMemo((): WorkspaceExplorerActions | null => {
-		if (!shell || !workspace) {
-			return null;
-		}
-		const joinAbs = (rel: string) => {
-			const root = workspace.replace(/\\/g, '/').replace(/\/$/, '');
-			const sub = rel.replace(/\\/g, '/').replace(/^\//, '');
-			return `${root}/${sub}`;
-		};
-		/** 将终端 cwd 解析为参考根下绝对路径（rootKey 缺省/主根返回 null，走主根相对路径语义） */
-		const joinAbsForRoot = (cwdRel: string, rootKey?: string): string | null => {
-			const key = (rootKey ?? '').trim();
-			if (!key || key === MAIN_ROOT_KEY) {
-				return null;
-			}
-			const folder = folders.find((f) => f.rootKey === key);
-			if (!folder) {
-				return null;
-			}
-			const root = folder.absPath.replace(/\\/g, '/').replace(/\/$/, '');
-			const sub = cwdRel.replace(/\\/g, '/').replace(/^\//, '');
-			return sub ? `${root}/${sub}` : root;
-		};
-		const normPath = (p: string) => p.replace(/\\/g, '/');
-		return {
-			openToSide: (rel) => void openFileInTab(rel, undefined, undefined, { background: true }),
-			openInBrowser: async (rel) => {
-				const r = (await shell.invoke('shell:openInBrowser', rel)) as { ok?: boolean; error?: string };
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errOpenBrowser'));
-				}
-			},
-			openWithDefault: async (rel) => {
-				const r = (await shell.invoke('shell:openDefault', rel)) as { ok?: boolean; error?: string };
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errOpenDefault'));
-				}
-			},
-			revealInOs: async (rel) => {
-				const r = (await shell.invoke('shell:revealInFolder', rel)) as { ok?: boolean; error?: string };
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errReveal'));
-				}
-			},
-			openInTerminal: async (cwdRel, rootKey) => {
-				setLayoutMode('editor');
-				setEditorTerminalVisible(true);
-				// info 参考根：cwd 解析为该根下绝对路径（主进程 resolveTerminalCwd 对绝对路径直通）
-				const refCwd = joinAbsForRoot(cwdRel, rootKey);
-				const effectiveCwd = refCwd ?? cwdRel;
-				await appendEditorTerminal(effectiveCwd !== '' ? { cwdRel: effectiveCwd } : undefined);
-			},
-			copyAbsolutePath: async (rel) => {
-				const r = (await shell.invoke('clipboard:writeText', joinAbs(rel))) as { ok?: boolean; error?: string };
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
-				}
-			},
-			copyRelativePath: async (rel) => {
-				const r = (await shell.invoke('clipboard:writeText', rel.replace(/\\/g, '/'))) as {
-					ok?: boolean;
-					error?: string;
-				};
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
-				}
-			},
-			copyFileName: async (rel) => {
-				const base = normPath(rel).split('/').pop() ?? rel;
-				const r = (await shell.invoke('clipboard:writeText', base)) as { ok?: boolean; error?: string };
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errClipboard'));
-				}
-			},
-			addToChat: (rel) => {
-				// info 文件段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局直接进
-				// 右侧模型对话（editor-rail 渲染同一 composer，hero/bottom ref 双槽位可用）
-				setComposerSegments((prev) => {
-					const next = [...prev];
-					const last = next[next.length - 1];
-					if (last?.kind === 'text' && last.text.length > 0 && !/\s$/.test(last.text)) {
-						next[next.length - 1] = { ...last, text: `${last.text} ` };
-					}
-					next.push({ id: newSegmentId(), kind: 'file', path: rel });
-					next.push({ id: newSegmentId(), kind: 'text', text: '' });
-					return next;
-				});
-				queueMicrotask(() => {
-					if (composerRichBottomRef.current) {
-						composerRichBottomRef.current.focus();
-					} else {
-						composerRichHeroRef.current?.focus();
-					}
-				});
-			},
-			addToNewChat: async (rel) => {
-				const r = (await shell.invoke('threads:create')) as { id: string };
-				await refreshThreads();
-				await shell.invoke('threads:select', r.id);
-				setCurrentId(r.id);
-				setLastTurnUsage(null);
-				setAwaitingReply(false);
-				setStreamingThreadId(null);
-				setStreaming('');
-				setStreamingThinking('');
-				clearStreamingToolPreviewNow();
-				resetLiveAgentBlocks();
-				streamStartedAtRef.current = null;
-				firstTokenAtRef.current = null;
-				setParsedPlan(null);
-				setPlanFilePath(null);
-				setPlanFileRelPath(null);
-				await loadMessages(r.id);
-				setComposerSegments([
-					{ id: newSegmentId(), kind: 'file', path: rel },
-					{ id: newSegmentId(), kind: 'text', text: '' },
-				]);
-				setInlineResendSegments([]);
-				setResendFromUserIndex(null);
-				// info 不切布局：新线程在当前布局激活（editor 布局右侧对话标签栏同步新线程）
-				queueMicrotask(() => {
-					if (composerRichBottomRef.current) {
-						composerRichBottomRef.current.focus();
-					} else {
-						composerRichHeroRef.current?.focus();
-					}
-				});
-			},
-			rename: async (rel, isDir, nextName) => {
-				// 新名称为空时忽略（未变化场景由弹窗层拦截）
-				const next = nextName.trim();
-				if (next === '') {
-					return false;
-				}
-				const r = (await shell.invoke('fs:renameEntry', rel, next)) as {
-					ok?: boolean;
-					newRel?: string;
-					error?: string;
-				};
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errRename'));
-					return false;
-				}
-				const nr = r.newRel ?? rel;
-				// 归一化路径并按路径段构造旧目录前缀（含结尾分隔符），防止同前缀目录误伤
-				const oldDir = normPath(rel).replace(/\/+$/, '');
-				const oldDirPrefix = `${oldDir}/`;
-				const newDir = normPath(nr).replace(/\/+$/, '');
-				// 将被重命名条目相关路径映射到新路径：条目本身精确匹配；目录重命名时其下子路径按前缀映射
-				const remapUnderRenamed = (p: string): string | null => {
-					const np = normPath(p);
-					if (np === oldDir) {
-						return newDir;
-					}
-					if (isDir && np.startsWith(oldDirPrefix)) {
-						return `${newDir}/${np.slice(oldDirPrefix.length)}`;
-					}
-					return null;
-				};
-				// 已打开标签：目录/文件本身及其下子文件一并更新为新路径，dirty/draft 等字段经 spread 保留
-				setOpenTabs((prev) =>
-					prev.map((tab) => {
-						const remapped = remapUnderRenamed(tab.filePath);
-						return remapped != null ? { ...tab, filePath: remapped, id: tabIdFromPath(remapped) } : tab;
-					})
-				);
-				// 活动标签 id 由路径派生，路径更新后同步重算
-				const activePathPart =
-					activeTabId != null && activeTabId.startsWith('tab:') ? activeTabId.slice('tab:'.length) : null;
-				const remappedActive = activePathPart != null ? remapUnderRenamed(activePathPart) : null;
-				if (remappedActive != null) {
-					setActiveTabId(tabIdFromPath(remappedActive));
-				}
-				// 当前编辑器路径同步（保存落盘依赖该状态）
-				const remappedEditorPath = remapUnderRenamed(filePath.trim());
-				if (remappedEditorPath != null) {
-					setFilePath(remappedEditorPath);
-				}
-				// 内联 diff 状态按路径键控：目录重命名后同步重映射键与条目内 filePath
-				setEditorInlineDiffByPath((prev) => {
-					let changed = false;
-					const nextMap: Record<string, EditorInlineDiffState> = {};
-					for (const [key, state] of Object.entries(prev)) {
-						const remapped = remapUnderRenamed(key);
-						if (remapped == null) {
-							nextMap[key] = state;
-							continue;
-						}
-						changed = true;
-						const newKey = normalizeWorkspaceRelPath(remapped);
-						nextMap[newKey] = { ...state, filePath: newKey };
-					}
-					return changed ? nextMap : prev;
-				});
-				await refreshGit();
-				return true;
-			},
-			delete: async (rel, isDir) => {
-				const r = (await shell.invoke('fs:removeEntry', rel, isDir)) as {
-					ok?: boolean;
-					error?: string;
-				};
-				if (!r?.ok) {
-					flashComposerAttachErr(r?.error ?? t('explorer.errDelete'));
-					return false;
-				}
-				const norm = normPath(rel);
-				const curActive = activeTabId;
-				setOpenTabs((prev) => {
-					const next = prev.filter((tab) => {
-						const p = normPath(tab.filePath);
-						if (isDir) {
-							const pref = norm.endsWith('/') ? norm : `${norm}/`;
-							return p !== norm && !p.startsWith(pref);
-						}
-						return p !== norm;
-					});
-					const activeGone = curActive != null && !next.some((tab) => tab.id === curActive);
-					if (activeGone) {
-						const oldIdx = prev.findIndex((tab) => tab.id === curActive);
-						const pick = next[Math.min(oldIdx, Math.max(0, next.length - 1))] ?? null;
-						queueMicrotask(() => {
-							setActiveTabId(pick?.id ?? null);
-							if (pick) {
-								setFilePath(pick.filePath);
-								void (async () => {
-									try {
-										const rr = (await shell.invoke('fs:readFile', pick.filePath)) as {
-											ok?: boolean;
-											content?: string;
-										};
-										if (rr.ok && rr.content !== undefined) {
-											setEditorValue(rr.content);
-										}
-									} catch {
-										setEditorValue('');
-									}
-								})();
-							} else {
-								setFilePath('');
-								setEditorValue('');
-							}
-						});
-					}
-					return next;
-				});
-				await refreshGit();
-				return true;
-			},
-		};
-	}, [
-		shell,
-		workspace,
-		t,
-		folders,
-		openFileInTab,
-		appendEditorTerminal,
-		setEditorTerminalVisible,
-		setLayoutMode,
-		setComposerSegments,
-		flashComposerAttachErr,
-		refreshThreads,
-		loadMessages,
-		setCurrentId,
-		setLastTurnUsage,
-		setAwaitingReply,
-		setStreamingThreadId,
-		setStreaming,
-		setStreamingThinking,
-		clearStreamingToolPreviewNow,
-		resetLiveAgentBlocks,
-		setParsedPlan,
-		setPlanFilePath,
-		setPlanFileRelPath,
-		setInlineResendSegments,
-		setResendFromUserIndex,
-		activeTabId,
-		setOpenTabs,
-		setActiveTabId,
-		setFilePath,
-		setEditorValue,
-		setEditorInlineDiffByPath,
-		refreshGit,
-		filePath,
-		composerRichBottomRef,
-		composerRichHeroRef,
-		streamStartedAtRef,
-		firstTokenAtRef,
-	]);
+	// info 调用方在 shell+workspace 就绪后必传全量字段；Partial 仅承载渐进挂载的空态
+	const deps = params as WorkspaceExplorerActionDeps;
+	return useMemo(
+		() => (deps.shell && deps.workspace ? buildWorkspaceExplorerActions(deps) : null),
+		[
+			deps.shell,
+			deps.workspace,
+			deps.t,
+			deps.rootKey,
+			deps.folders,
+			deps.flashComposerAttachErr,
+			deps.openFileInTab,
+			deps.setOpenTabs,
+			deps.activeTabId,
+			deps.setActiveTabId,
+			deps.filePath,
+			deps.setFilePath,
+			deps.setEditorValue,
+			deps.setEditorInlineDiffByPath,
+			deps.appendEditorTerminal,
+			deps.setEditorTerminalVisible,
+			deps.setLayoutMode,
+			deps.setComposerSegments,
+			deps.composerRichBottomRef,
+			deps.composerRichHeroRef,
+			deps.refreshThreads,
+			deps.loadMessages,
+			deps.setCurrentId,
+			deps.setLastTurnUsage,
+			deps.setAwaitingReply,
+			deps.setStreamingThreadId,
+			deps.setStreaming,
+			deps.setStreamingThinking,
+			deps.clearStreamingToolPreviewNow,
+			deps.resetLiveAgentBlocks,
+			deps.setParsedPlan,
+			deps.setPlanFilePath,
+			deps.setPlanFileRelPath,
+			deps.setInlineResendSegments,
+			deps.setResendFromUserIndex,
+			deps.refreshGit,
+		]
+	);
 }

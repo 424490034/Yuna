@@ -111,14 +111,14 @@ function resolveReferenceRoots(): string[] {
     .map((f) => f.absPath);
 }
 
-/** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关） */
+/** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */
 function isReferencesEditableEnabled(): boolean {
   const stored = readIdeSettingsFromDisk();
   const agent = stored?.agent;
   if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
-    return false;
+    return true;
   }
-  return (agent as Record<string, unknown>).referencesEditable === true;
+  return (agent as Record<string, unknown>).referencesEditable !== false;
 }
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
@@ -127,12 +127,15 @@ import {
   generateIdeThreadTitle,
   hasRunningIdeTurn,
   resumeIdeTurnFromGate,
+  setAbortReconcileSink,
   setPendingGateSink,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
   flattenStructuredAssistantText,
+  isStructuredAssistantMessage,
   parseAgentAssistantPayload,
+  parseAgentAssistantPayloadRepaired,
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 防抖持久化核心（合并高频快照写入）
@@ -174,6 +177,8 @@ function extractDiffRelPath(chunk: string): string | null {
 
 /**
  * 任意行文本回写最后一条助手消息（结构化消息追加 text part，纯文本消息原样追加）
+ * 畸形包络（历史脏数据：合法包络 + 尾部裸文本）经修复性解析追加进前缀包络；
+ * 修复也失败时放弃追加并告警，禁止裸拼继续恶化 JSON（裸拼会让渲染层整条原文直出）
  */
 function appendLineToLastAssistant(threadId: string, line: string): void {
   const snapshot = readSnapshot();
@@ -185,10 +190,17 @@ function appendLineToLastAssistant(threadId: string, line: string): void {
   if (!last || last.role !== 'assistant') {
     return;
   }
-  const parsed = parseAgentAssistantPayload(last.content);
+  const parsed =
+    parseAgentAssistantPayload(last.content) ??
+    parseAgentAssistantPayloadRepaired(last.content);
   if (parsed) {
     parsed.parts.push({ type: 'text', text: line });
     last.content = stringifyAgentAssistantPayload(parsed);
+  } else if (isStructuredAssistantMessage(last.content)) {
+    aiLogger.warn(
+      `[ide-chat] 脚注追加放弃：畸形结构化消息不可修复 threadId=${threadId}`,
+    );
+    return;
   } else {
     last.content += line;
   }
@@ -556,6 +568,17 @@ setPendingGateSink({
   refresh: refreshThreadPendingGateRecords,
 });
 
+// info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
+// info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
+setAbortReconcileSink((threadId) => {
+  finishAgentSessionEntry(readThreadWin(threadId), threadId, {
+    outcome: 'aborted',
+    error: '主对话已中止（对账强制收敛）',
+    lastUserText: '',
+    lastAssistantText: '',
+  });
+});
+
 // info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
 // threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
 registerIdentityMigrationSink((fromIdentity, toIdentity) => {
@@ -710,79 +733,56 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
 });
 
 /**
- * 为会话快照注入子 agent 轨迹（推送与拉取路径共用）
- * 本项目快照为单 agent（id=threadId），而 registry 子任务 id 为 ta-N（一对多）：
- * 因此把该线程全部子任务的 live 三字段/messages 聚合注入线程级 agent 条目，
- * liveAssistantContent 以【ta-N】段前缀区分多任务（多 agent 字典语义的单 agent 适配）。
+ * 为会话快照注入子 agent 条目（推送与拉取路径共用；对齐 Async managedSubagents 多 agent 字典语义）
+ * 每个子任务作为独立 agent 条目（id=ta-N，title=任务名，status/live/messages 各自带）挂进
+ * session.agents；宿主条目（id=threadId）保持空态不被注入 —— 渲染层 hasSubAgentContent
+ * 据此隐藏宿主、显示真实子任务卡片（归属正确、状态随任务收敛，不再出现「IDE Agent 卡在运行中」）。
  */
-function attachSubAgentLiveOutput(session: Record<string, unknown>): void {
+function attachSubAgentLiveOutput(
+  session: Record<string, unknown>,
+): Record<string, unknown> {
   const agents = session.agents as Record<string, Record<string, unknown>> | undefined;
-  const agentId = agents && Object.keys(agents)[0];
-  if (!agentId) {
-    return;
+  const hostId = agents && Object.keys(agents)[0];
+  if (!hostId) {
+    return session;
   }
-  const views = listSubAgentSnapshotViews(agentId);
+  const views = listSubAgentSnapshotViews(hostId);
   if (views.length === 0) {
-    return;
+    return session;
   }
-  const agent = agents[agentId]!;
-  // info live 三字段聚合：仅收集运行中任务的 live，段前缀区分多任务
-  let liveAssistantContent = '';
-  let liveOutput = '';
-  let liveThinking = '';
-  // info 终态任务轨迹存档聚合（legacy 工具标记；回放数据源）
-  let archivedAssistantContent = '';
   for (const view of views) {
-    const prefix = views.length > 1 ? `【${view.id}】` : '';
-    const hasLive =
-      view.liveThinking || view.liveOutput || view.liveAssistantContent;
-    if (hasLive) {
-      liveAssistantContent += `${prefix}${view.liveAssistantContent}`;
-      liveOutput += `${prefix}${view.liveOutput}`;
-      liveThinking += `${prefix}${view.liveThinking}`;
-    }
-    if (view.archivedAssistantContent) {
-      archivedAssistantContent += `${prefix}${view.archivedAssistantContent}`;
-    }
+    agents[view.id] = {
+      id: view.id,
+      parentAgentId: null,
+      parentToolCallId: '',
+      // info 任务名取 prompt 截断（对齐 Async runtime.title 语义），替代宿主条目错误的「IDE Agent」标题
+      title: view.title.slice(0, 60),
+      runProfile: 'full',
+      background: true,
+      // info 状态随任务收敛：running/completed/failed/stopped 直透，不再依附主轮会话条目
+      status: view.status,
+      lastOutputSummary: '',
+      lastInputSummary:
+        view.messages.find((m) => m.role === 'user')?.content.slice(0, 120) ?? '',
+      lastResultSummary: view.lastResultSummary,
+      lastAssistantFullContent: view.archivedAssistantContent,
+      transcriptPath: getAgentTranscriptPath(subAgentTranscriptRoot(), hostId, view.id),
+      startedAt: view.startedAt,
+      updatedAt: view.updatedAt,
+      closedAt: view.status === 'running' ? null : view.updatedAt,
+      contextMode: 'none',
+      contextTurns: null,
+      childAgentIds: [],
+      lastError: view.lastError,
+      messages: view.messages.map((m) => ({ ...m })),
+      ...(view.liveThinking ? { liveThinking: view.liveThinking } : {}),
+      ...(view.liveOutput ? { liveOutput: view.liveOutput } : {}),
+      ...(view.liveAssistantContent
+        ? { liveAssistantContent: view.liveAssistantContent }
+        : {}),
+    };
   }
-  if (liveAssistantContent) {
-    agent.liveAssistantContent = liveAssistantContent;
-  }
-  if (liveOutput) {
-    agent.liveOutput = liveOutput;
-  }
-  if (liveThinking) {
-    agent.liveThinking = liveThinking;
-  }
-  // info messages 聚合：终态任务缺 assistant 骨架消息时以结果/失败原因补齐（避免抽屉空态）
-  const aggregated = views.flatMap((view) => {
-    const msgs = view.messages.map((m) => ({ ...m }));
-    const hasAssistant = msgs.some((m) => m.role === 'assistant');
-    if (!hasAssistant && view.status !== 'running' && view.lastResultSummary) {
-      msgs.push({ role: 'assistant', content: view.lastResultSummary });
-    }
-    return msgs;
-  });
-  if (aggregated.length > 0) {
-    agent.messages = aggregated;
-  }
-  // info lastAssistantFullContent：轨迹存档优先（含工具标记，前端识别后回放过程区），
-  // info 无存档时退化为最后一条 assistant 文本
-  if (archivedAssistantContent) {
-    agent.lastAssistantFullContent = archivedAssistantContent;
-  } else {
-    agent.lastAssistantFullContent =
-      [...aggregated].reverse().find((m) => m.role === 'assistant')?.content ?? '';
-  }
-  // info transcriptPath：指向最新子任务的落盘 .md（抽屉「打开轨迹」入口）
-  const latest = views[views.length - 1];
-  agent.transcriptPath = getAgentTranscriptPath(
-    subAgentTranscriptRoot(),
-    agentId,
-    latest.id,
-  );
-  // info updatedAt 取最新子任务的活动时间（后台收尾晚于主轮时保证抽屉排序正确）
-  agent.updatedAt = Math.max(latest.updatedAt, Number(agent.updatedAt ?? 0));
+  return session;
 }
 
 /** 会话快照变更推送到宿主窗口（载荷形状与渲染层 agent_session_sync 消费契约一致） */
@@ -2333,7 +2333,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ok: true,
         messages: snapshot.messages[threadId] ?? [],
         agentSession: sessionEntry
-          ? buildAgentSessionSnapshot(threadId, sessionEntry)
+          ? attachSubAgentLiveOutput(
+              buildAgentSessionSnapshot(threadId, sessionEntry),
+            )
           : null,
         ...(teamSession ? { teamSession } : {}),
       };

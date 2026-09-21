@@ -64,7 +64,25 @@ function mimeForInlineImage(ext: string): string {
 }
 
 /**
- * 展开单条用户文本中的 @ 引用为文件内容块（图片转 base64 内联，二进制仅报元信息）
+ * 从文件相对路径列表推导目录前缀集合（`a/b/c.ts` → `a`、`a/b`），
+ * 供 @ 目录引用匹配（knownFiles 仅含文件，目录需单独参与匹配）
+ */
+export function collectDirPrefixesFromFiles(files: readonly string[]): string[] {
+  const set = new Set<string>();
+  for (const f of files) {
+    const norm = f.replace(/\\/g, '/');
+    let idx = norm.indexOf('/');
+    while (idx > 0) {
+      set.add(norm.slice(0, idx));
+      idx = norm.indexOf('/', idx + 1);
+    }
+  }
+  return [...set];
+}
+
+/**
+ * 展开单条用户文本中的 @ 引用为文件内容块（图片转 base64 内联，二进制仅报元信息；
+ * 目录引用仅注入路径提示块，不展开内容——目录上下文按轻量语义告知模型路径与文件数）
  * @param knownFiles 可选的工作区文件相对路径列表（同轮已枚举时传入复用，避免重复全量扫描；缺省时自枚举）
  * @returns 展开后的文本（无命中时原样返回）
  */
@@ -85,12 +103,22 @@ export function expandUserTextWithWorkspaceFiles(
   } catch {
     return text;
   }
-  const refs = collectAtWorkspacePathsInText(text, known);
+  // info 目录前缀集合参与匹配：文件引用优先（同前缀时文件路径更长先命中），目录仅注入提示
+  const matchable = [...known, ...collectDirPrefixesFromFiles(known)];
+  const refs = collectAtWorkspacePathsInText(text, matchable);
   if (refs.length === 0) {
     return text;
   }
+  const knownSet = new Set(known);
   const blocks: string[] = [];
   for (const rel of refs) {
+    // info 目录引用：注入提示块（文件数从 knownFiles 前缀计数；不读取任何目录内容）
+    if (!knownSet.has(rel)) {
+      const prefix = `${rel}/`;
+      const fileCount = known.filter((f) => f === rel || f.startsWith(prefix)).length;
+      blocks.push(`### 工作区目录: ${rel}\n（目录引用，包含 ${fileCount} 个文件；如需文件内容请用工具读取。）\n`);
+      continue;
+    }
     try {
       const full = path.resolve(workspaceRoot, rel);
       const rootAbs = path.resolve(workspaceRoot);

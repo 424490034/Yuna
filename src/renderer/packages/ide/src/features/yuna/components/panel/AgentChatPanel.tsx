@@ -2158,15 +2158,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 
-			{/* 提问卡单 slot 互斥：多题结构化输入优先；工具审批待处理时暂缓提问卡，避免底部多卡堆叠挤压 */}
-			{hasConversation && userInputRequest && !toolApprovalRequest ? (
-				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
-			) : hasConversation && planQuestion && !toolApprovalRequest && (composerMode === 'plan' || composerMode === 'team') ? (
+			{/* 提问卡独立渲染（对齐 Async）：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
+			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
 					question={planQuestion}
 					onSubmit={onPlanQuestionSubmit}
 					onSkip={onPlanQuestionSkip}
 				/>
+			) : null}
+			{hasConversation && userInputRequest ? (
+				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
 			) : null}
 
 			{wizardPending?.kind === 'create-skill' ? (

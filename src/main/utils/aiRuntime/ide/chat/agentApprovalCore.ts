@@ -219,9 +219,19 @@ export function shouldGateShellCommand(
   return true;
 }
 
-/** 写类工具是否需要审批门（confirmWritesBeforeExecute 开关） */
-export function shouldGateWriteTool(confirmWrites: boolean): boolean {
-  return confirmWrites;
+/**
+ * 写类工具是否需要审批门（规则 delegate 之后调用，对齐 run_command 三档语义）：
+ * always 恒放行（「总是执行」模式下写文件不再审阅）；ask_every_time 恒拦截；
+ * rules 档沿用 confirmWritesBeforeExecute 开关（细粒度 allow 规则已在一级规则引擎放行）。
+ */
+export function shouldGateWriteTool(settings: InteractionSafetySettings): boolean {
+  if (settings.shellPermissionMode === 'always') {
+    return false;
+  }
+  if (settings.shellPermissionMode === 'ask_every_time') {
+    return true;
+  }
+  return settings.confirmWrites;
 }
 
 /** 审批卡片展示语义：shell 显示命令正文，write 显示路径正文 */

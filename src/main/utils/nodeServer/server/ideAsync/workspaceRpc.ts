@@ -59,9 +59,12 @@ import {
 import {
   DIR_LIST_MAX_ENTRIES,
   EDITOR_READ_MAX_BYTES,
+  IGNORED_DIR_NAMES,
   isLikelyBinaryBuffer,
   truncateWithTotal,
+  validateEntryName,
 } from './workspaceGuardCore';
+import { syncWorkspaceWatchers } from './workspaceFsWatcher';
 import {
   createSymbolIndexStore,
   extractSymbolsFromContent,
@@ -81,18 +84,6 @@ const MAX_PREVIEW_BYTES = 1_500_000;
 
 /** 最近工作区列表上限：读 workspace 设置域 recentsLimit（clamp 10..500，缺省 20，settings 分层唯一权威来源） */
 const recentsLimit = (): number => readWorkspaceSettingsFromDisk().recentsLimit;
-/** 文件树扫描忽略的目录名（构建产物/依赖/隐私目录） */
-const IGNORED_DIR_NAMES = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'out',
-  'build',
-  'coverage',
-  '.next',
-  '.cache',
-  '.yuna',
-]);
 
 /** 工作区磁盘技能固定目录（相对工作区根） */
 const DISK_SKILLS_DIR = '.yuna/skills';
@@ -177,14 +168,14 @@ function folderByKey(folders: YunaFolder[], rootKey: string): YunaFolder | null 
   return folders.find((f) => f.rootKey === rootKey) ?? null;
 }
 
-/** 读取「允许编辑参考项目」设置（agent.referencesEditable，缺省关闭；磁盘直读防跨 chunk 实例缓存失联） */
+/** 读取「允许编辑参考项目」设置（agent.referencesEditable，缺省开启；磁盘直读防跨 chunk 实例缓存失联） */
 function isReferencesEditable(): boolean {
   const stored = readIdeSettingsFromDisk();
   const agent = stored?.agent;
   if (!agent || typeof agent !== 'object' || Array.isArray(agent)) {
-    return false;
+    return true;
   }
-  return (agent as Record<string, unknown>).referencesEditable === true;
+  return (agent as Record<string, unknown>).referencesEditable !== false;
 }
 
 /** 参考项目写门禁：主项目放行；参考项目按设置放行，默认拒绝（对 agent 语义无开关） */
@@ -1299,6 +1290,200 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    }
+
+    // info 移到回收站（shell.trashItem；对齐 VS Code moveFileToTrash 主删除语义；可选 rootKey，受只读门禁约束）
+    case 'fs:trashEntry': {
+      const rel = asString(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), rel);
+      if (!target) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const gateError = assertFolderWritable(target.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      if (!nodeFsExistsSync(target.abs)) {
+        return { ok: false, error: 'not found' };
+      }
+      try {
+        // info shell.trashItem 成功 resolve（Promise<void>），失败 reject——resolve 即视为成功
+        await shell.trashItem(target.abs);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 创建条目（文件/目录；支持 `a/b/c` 多级路径一次创建；段级非法名校验；目标存在拒绝；受只读门禁约束）
+    case 'fs:createEntry': {
+      const relRaw = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const kind = asString(argAt(args, 1)) === 'dir' ? 'dir' : 'file';
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      // info 段级校验：拆段逐一校验（中间段同规则），空 rel 拒绝
+      const segments = relRaw.split('/').filter((s) => s !== '');
+      if (segments.length === 0) {
+        return { ok: false, error: 'invalid-entry-name' };
+      }
+      for (const seg of segments) {
+        const invalid = validateEntryName(seg);
+        if (invalid) {
+          return { ok: false, error: invalid };
+        }
+      }
+      const cleanRel = segments.join('/');
+      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), cleanRel);
+      if (!target) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const gateError = assertFolderWritable(target.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      // info 目标已存在显式拒绝（对齐 VS Code 'already exists' 提示语义；中间路径允许已存在）
+      if (nodeFsExistsSync(target.abs)) {
+        return { ok: false, error: 'destination exists' };
+      }
+      try {
+        if (kind === 'dir') {
+          await fs.mkdir(target.abs, { recursive: true });
+        } else {
+          await fs.mkdir(path.dirname(target.abs), { recursive: true });
+          await fs.writeFile(target.abs, '');
+        }
+        return { ok: true, rel: cleanRel };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 复制条目（递归；同根内 src → destDir/nextName；目标存在拒绝；复制进自身子目录拒绝；受只读门禁约束）
+    case 'fs:copyEntry': {
+      const srcRel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const destDirRel = asString(argAt(args, 1)).replace(/\\/g, '/');
+      const nextName = asString(argAt(args, 2));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const invalidName = validateEntryName(nextName);
+      if (invalidName) {
+        return { ok: false, error: invalidName };
+      }
+      const src = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), srcRel);
+      if (!src) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const gateError = assertFolderWritable(src.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      if (!nodeFsExistsSync(src.abs)) {
+        return { ok: false, error: 'not found' };
+      }
+      const destRel = destDirRel ? `${destDirRel}/${nextName}` : nextName;
+      const dest = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), destRel);
+      if (!dest) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      // info src === dest 或 dest 位于 src 内部（目录复制进自身）拒绝
+      if (dest.abs === src.abs || dest.abs.startsWith(src.abs + path.sep)) {
+        return { ok: false, error: 'invalid-copy-target' };
+      }
+      if (nodeFsExistsSync(dest.abs)) {
+        return { ok: false, error: 'destination exists' };
+      }
+      try {
+        await fs.cp(src.abs, dest.abs, { recursive: true, errorOnExist: true, force: false });
+        return { ok: true, rel: destRel };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 移动条目（同根内 rename；优先原子 rename，跨盘符降级 cp+rm；其余校验对齐 copyEntry）
+    case 'fs:moveEntry': {
+      const srcRel = asString(argAt(args, 0)).replace(/\\/g, '/');
+      const destDirRel = asString(argAt(args, 1)).replace(/\\/g, '/');
+      const nextName = asString(argAt(args, 2));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const invalidName = validateEntryName(nextName);
+      if (invalidName) {
+        return { ok: false, error: invalidName };
+      }
+      const src = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), srcRel);
+      if (!src) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const gateError = assertFolderWritable(src.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      if (!nodeFsExistsSync(src.abs)) {
+        return { ok: false, error: 'not found' };
+      }
+      const destRel = destDirRel ? `${destDirRel}/${nextName}` : nextName;
+      const dest = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), destRel);
+      if (!dest) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      if (dest.abs === src.abs || dest.abs.startsWith(src.abs + path.sep)) {
+        return { ok: false, error: 'invalid-move-target' };
+      }
+      if (nodeFsExistsSync(dest.abs)) {
+        return { ok: false, error: 'destination exists' };
+      }
+      try {
+        try {
+          await fs.rename(src.abs, dest.abs);
+        } catch (err) {
+          // info 跨盘符 EXDEV：rename 原子性不可用，降级复制后删除源
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'EXDEV') {
+            throw err;
+          }
+          await fs.cp(src.abs, dest.abs, { recursive: true, errorOnExist: true, force: false });
+          await fs.rm(src.abs, { recursive: true, force: true });
+        }
+        return { ok: true, rel: destRel };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // info 文件监听集合同步（渲染层在 folders 变化时全量对齐；watcher 模块防抖广播 workspaceFsChanged）
+    case 'fs:watchSync': {
+      const rawEntries = Array.isArray(argAt(args, 0)) ? (argAt(args, 0) as unknown[]) : [];
+      const entries = rawEntries
+        .map((raw) => {
+          const rec = asRecord(raw);
+          return {
+            rootKey: asString(rec.rootKey),
+            absPath: asString(rec.absPath),
+            exists: typeof rec.exists === 'boolean' ? rec.exists : undefined,
+          };
+        })
+        .filter((e) => e.rootKey && e.absPath);
+      syncWorkspaceWatchers(entries);
+      return { ok: true };
     }
 
     // info 原生选文件（工作区内返回相对路径）

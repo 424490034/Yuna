@@ -116,6 +116,31 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		[shell, setRevertableSnapshotPaths]
 	);
 
+	/** 将传输失败/逐文件失败归并为用户可见提示（原先被静默吞掉，表现为「点了没反应」） */
+	const applyFailureNotice = useCallback(
+		(
+			ar: {
+				applied?: string[];
+				failed?: { path: string; reason: string }[];
+				error?: string;
+			} | null
+		) => {
+			const failedRows = Array.isArray(ar?.failed) ? ar.failed : [];
+			if (!ar?.error && failedRows.length === 0) {
+				return false;
+			}
+			const detail = ar?.error
+				? String(ar.error)
+				: failedRows
+						.slice(0, 3)
+						.map((f) => `${f.path} (${f.reason})`)
+						.join('；');
+			setRevertNotice(t('agent.apply.failedNotice', { detail }));
+			return true;
+		},
+		[setRevertNotice, t]
+	);
+
 	const onApplyAgentPatchOne = useCallback(
 		async (id: string) => {
 			const cid = currentIdRef.current;
@@ -132,7 +157,7 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 				const ar = (await shell.invoke('agent:applyDiffChunk', {
 					threadId: cid,
 					chunk: patch.chunk,
-				})) as { applied: string[]; failed: { path: string; reason: string }[] };
+				})) as { applied: string[]; failed: { path: string; reason: string }[]; error?: string };
 				if (ar.applied.length > 0) {
 					setAgentReviewPendingByThread((prev) => ({
 						...prev,
@@ -141,6 +166,10 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 				}
 				await loadMessages(cid);
 				await refreshGit();
+				// info 失败显式反馈；成功时清残留提示
+				if (!applyFailureNotice(ar)) {
+					setRevertNotice(null);
+				}
 			} finally {
 				setAgentReviewBusy(false);
 			}
@@ -153,6 +182,8 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 			agentReviewPendingByThreadRef,
 			setAgentReviewBusy,
 			setAgentReviewPendingByThread,
+			applyFailureNotice,
+			setRevertNotice,
 		]
 	);
 
@@ -174,6 +205,7 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 				applied: string[];
 				failed: { path: string; reason: string }[];
 				succeededIds: string[];
+				error?: string;
 			};
 			const okIds = new Set(ar.succeededIds ?? []);
 			setAgentReviewPendingByThread((prev) => ({
@@ -182,6 +214,10 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 			}));
 			await loadMessages(cid);
 			await refreshGit();
+			// info 失败显式反馈（含 30s 传输超时被吞的场景）；成功时清残留提示
+			if (!applyFailureNotice(ar)) {
+				setRevertNotice(null);
+			}
 		} finally {
 			setAgentReviewBusy(false);
 		}
@@ -193,6 +229,8 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		agentReviewPendingByThreadRef,
 		setAgentReviewBusy,
 		setAgentReviewPendingByThread,
+		applyFailureNotice,
+		setRevertNotice,
 	]);
 
 	const onDiscardAgentReview = useCallback(() => {

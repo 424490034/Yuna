@@ -32,6 +32,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   generateIdeThreadTitle: jest.fn(),
   hasRunningIdeTurn: jest.fn(() => false),
   resumeIdeTurnFromGate: jest.fn(),
+  setAbortReconcileSink: jest.fn(),
   setPendingGateSink: jest.fn(),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({

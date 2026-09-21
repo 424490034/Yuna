@@ -1,0 +1,71 @@
+/**
+ * workspaceContextCore 目录引用展开测试：
+ * - collectDirPrefixesFromFiles 前缀推导
+ * - expandUserTextWithWorkspaceFiles：@文件 注入内容；@目录 注入提示块（不读内容）；
+ *   目录命中文件数计数；文件与目录同名前缀时文件优先
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  collectDirPrefixesFromFiles,
+  expandUserTextWithWorkspaceFiles,
+} from '../workspaceContextCore';
+
+describe('collectDirPrefixesFromFiles', () => {
+  it('从文件路径推导全部父目录前缀链', () => {
+    expect(collectDirPrefixesFromFiles(['a/b/c.ts', 'a/d.md'])).toEqual(
+      expect.arrayContaining(['a', 'a/b']),
+    );
+    expect(collectDirPrefixesFromFiles(['a/b/c.ts', 'a/d.md'])).toHaveLength(2);
+  });
+
+  it('根级文件不产生目录前缀；反斜杠归一化', () => {
+    expect(collectDirPrefixesFromFiles(['README.md'])).toEqual([]);
+    expect(collectDirPrefixesFromFiles(['a\\b\\c.ts'])).toEqual(['a', 'a/b']);
+  });
+});
+
+describe('expandUserTextWithWorkspaceFiles 目录引用', () => {
+  let root = '';
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-ctx-core-'));
+    fs.mkdirSync(path.join(root, 'src', 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(root, 'src', 'nested', 'b.ts'), 'export const b = 2;\n');
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const known = ['README.md', 'src/a.ts', 'src/nested/b.ts'];
+
+  it('@目录引用 注入提示块（含文件计数），不展开内容', () => {
+    const out = expandUserTextWithWorkspaceFiles('帮我分析 @src 这个目录', root, known);
+    expect(out).toContain('### 工作区目录: src');
+    expect(out).toContain('包含 2 个文件');
+    expect(out).not.toContain('```');
+    expect(out).not.toContain('export const a');
+  });
+
+  it('@文件引用 仍注入文件内容块', () => {
+    const out = expandUserTextWithWorkspaceFiles('看看 @src/a.ts', root, known);
+    expect(out).toContain('### 工作区文件: src/a.ts');
+    expect(out).toContain('export const a = 1;');
+  });
+
+  it('目录与文件前缀并存：@文件精确路径优先命中文件', () => {
+    const out = expandUserTextWithWorkspaceFiles('看 @src/a.ts 与 @src', root, known);
+    expect(out).toContain('### 工作区文件: src/a.ts');
+    expect(out).toContain('### 工作区目录: src');
+  });
+
+  it('无命中时原文返回', () => {
+    const text = '没有任何引用的消息';
+    expect(expandUserTextWithWorkspaceFiles(text, root, known)).toBe(text);
+  });
+});

@@ -2,6 +2,28 @@
 
 /* In editor layout, the center becomes the code editor and top-level grid stays the same */
 
+/* editor 布局子任务详情浮层抽屉（右栏仅在 agent 布局渲染，此处承载同一 AgentSessionPanel） */
+.ref-editor-subagent-drawer {
+  position: fixed;
+  top: 40px;
+  right: 12px;
+  bottom: 12px;
+  width: min(460px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--surface-glass-stroke);
+  background: var(--surface-panel-bg-strong);
+  box-shadow: var(--shadow-popover);
+  z-index: 9000;
+  overflow: hidden;
+}
+
+.ref-editor-subagent-drawer > * {
+  flex: 1;
+  min-height: 0;
+}
+
 .ref-body.ref-body--editor-home {
 	min-height: 0;
 	background:

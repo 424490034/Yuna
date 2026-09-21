@@ -12,6 +12,8 @@ export type TextPart = {
 export type FileRefPart = {
 	kind: 'file_ref';
 	relPath: string;
+	/** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */
+	isDir?: boolean;
 };
 
 export type ImageRefPart = {
@@ -126,7 +128,7 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			});
 			continue;
 		}
-		out.push({ kind: 'file_ref', relPath: s.path });
+		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}) });
 	}
 	return out;
 }
@@ -191,7 +193,7 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			});
 			continue;
 		}
-		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath });
+		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}) });
 	}
 	return out;
 }

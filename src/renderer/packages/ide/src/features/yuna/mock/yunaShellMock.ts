@@ -193,13 +193,18 @@ const readYunaWinId = (): string => {
   }
 };
 
-/** nodeServer POST 便捷封装（失败返回 null，由调用方决定降级行为） */
+/** nodeServer POST 便捷封装（失败返回 null，由调用方决定降级行为；timeoutMs 覆盖默认超时） */
 const postNodeServer = async (
   url: string,
   body: Record<string, unknown>,
+  timeoutMs?: number,
 ): Promise<Record<string, unknown> | null> => {
   try {
-    const resp = await axiosInstance.post(url, body);
+    const resp = await axiosInstance.post(
+      url,
+      body,
+      timeoutMs ? { timeout: timeoutMs } : undefined,
+    );
     return (resp.data ?? null) as Record<string, unknown> | null;
   } catch {
     return null;
@@ -263,11 +268,17 @@ const invokeIdeChatRpc = async (
   if (!getPlatformElectron()) {
     return null;
   }
-  return postNodeServer(IDE_CHAT_RPC_URL, {
-    action: channel,
-    args: rpcArgs,
-    yunaWinId: readYunaWinId(),
-  });
+  // info 300s 独立超时：agent:applyDiffChunks（批量写文件+快照）、threads:messages（长会话全量）
+  // info 等重操作可超 axios 全局默认 30s，全局超时会让「全部应用」表现为静默无反应
+  return postNodeServer(
+    IDE_CHAT_RPC_URL,
+    {
+      action: channel,
+      args: rpcArgs,
+      yunaWinId: readYunaWinId(),
+    },
+    300_000,
+  );
 };
 
 /** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写/多根工作区） */
@@ -2208,6 +2219,13 @@ export const createYunaShellMock = () => ({
       ),
     ),
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
+  // info 主进程 workspaceFsWatcher 变更广播（资源管理器自动刷新；payload 带 rootKey）
+  subscribeWorkspaceFsChanged: (
+    callback: (payload: { rootKey?: string }) => void,
+  ) =>
+    subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
+      callback((payload ?? {}) as { rootKey?: string }),
+    ),
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>
     subscribePlatformChannel('yuna-shell:pluginsChanged', () => callback()),

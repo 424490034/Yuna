@@ -48,6 +48,7 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						className={[
 							'ref-inline-file-chip',
 							'ref-inline-file-chip--readonly',
+							s.isDirectory ? 'ref-inline-file-chip--dir' : '',
 							isRasterImageRelPath(s.path) ? 'ref-inline-file-chip--image' : '',
 						]
 							.filter(Boolean)
@@ -67,7 +68,7 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						}}
 					>
 						<span className="ref-inline-file-chip-ico" aria-hidden>
-							<FileTypeIcon fileName={fileBasename(s.path)} isDirectory={false} className="ref-inline-file-chip-svg" />
+							<FileTypeIcon fileName={fileBasename(s.path)} isDirectory={s.isDirectory === true} className="ref-inline-file-chip-svg" />
 						</span>
 						<span className="ref-inline-file-chip-name">{fileBasename(s.path)}</span>
 					</span>

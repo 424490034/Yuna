@@ -583,11 +583,23 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 		if (!shell) {
 			return;
 		}
+		// info 高频事件线程刷新节流（500ms 合并）：标题更新/后台任务事件风暴下
+		// info 每次 refreshThreads 都走全量 IPC + setState，合并为窗口期内一次
+		let refreshThreadsTimer: ReturnType<typeof setTimeout> | null = null;
+		const refreshThreadsThrottled = (): void => {
+			if (refreshThreadsTimer !== null) {
+				return;
+			}
+			refreshThreadsTimer = setTimeout(() => {
+				refreshThreadsTimer = null;
+				void runtimeRef.current.refreshThreads();
+			}, 500);
+		};
 		const unsub = shell.subscribeChat((raw: unknown) => {
 			const rt = runtimeRef.current;
 			const payload = raw as ChatStreamPayload;
 			if (payload.type === 'thread_title_updated') {
-				void rt.refreshThreads();
+				refreshThreadsThrottled();
 				return;
 			}
 			if (payload.type === 'async_job_update') {
@@ -615,7 +627,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						void rt.loadMessages(payload.threadId);
 					}
 				}
-				void rt.refreshThreads();
+				refreshThreadsThrottled();
 				return;
 			}
 			if (payload.type === 'agent_session_sync') {
@@ -635,7 +647,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			if (payload.type === 'sub_agent_background_done') {
 				// info 后台子 agent 完成：刷新线程 + 弹出可点击跳转 toast（threadId/agentId 齐备激活点击分支）
-				void rt.refreshThreads();
+				refreshThreadsThrottled();
 				const label =
 					payload.success
 						? rt.t('agent.backgroundTaskDone', { taskId: payload.agentId })
@@ -1092,6 +1104,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 
 		return () => {
 			unsub();
+			// info 退订时清掉挂起的节流计时器（防卸载后仍触发 refreshThreads）
+			if (refreshThreadsTimer !== null) {
+				clearTimeout(refreshThreadsTimer);
+				refreshThreadsTimer = null;
+			}
 		};
 	}, [runtime.shell]);
 }

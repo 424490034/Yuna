@@ -1,0 +1,230 @@
+// info 工具并发调度层单测：shared/exclusive 分类 / 屏障语义 / 错误隔离 / 限流 / 字段透传
+import {
+  IDE_MAX_SHARED_TOOL_CONCURRENCY,
+  classifyIdeToolConcurrency,
+  wrapToolsWithConcurrencySchedule,
+} from '../toolConcurrencyScheduler';
+
+/** 构造带 execute 的假工具定义（只需 execute 字段参与调度） */
+function makeTool(
+  execute: (input: unknown, options: unknown) => Promise<unknown>,
+): {
+  description: string;
+  inputSchema: Record<string, string>;
+  execute: (input: unknown, options: unknown) => Promise<unknown>;
+} {
+  return { description: 'stub', inputSchema: { kind: 'stub' }, execute };
+}
+
+/** 等待微任务队列排空（屏障链推进） */
+const flushMicrotasks = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+describe('classifyIdeToolConcurrency', () => {
+  it('白名单内只读工具判定为 shared', () => {
+    expect(classifyIdeToolConcurrency('read_file')).toBe('shared');
+    expect(classifyIdeToolConcurrency('glob')).toBe('shared');
+    expect(classifyIdeToolConcurrency('grep')).toBe('shared');
+    expect(classifyIdeToolConcurrency('web__search')).toBe('shared');
+    expect(classifyIdeToolConcurrency('begin_outcome')).toBe('shared');
+  });
+
+  it('写类/交互类工具判定为 exclusive', () => {
+    expect(classifyIdeToolConcurrency('edit_file')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('write_file')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('run_command')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('terminal')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('request_user_input')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('ask_plan_question')).toBe('exclusive');
+  });
+
+  it('未知新工具 fail-safe 判定为 exclusive', () => {
+    expect(classifyIdeToolConcurrency('some_future_tool')).toBe('exclusive');
+  });
+});
+
+describe('wrapToolsWithConcurrencySchedule', () => {
+  it('同批 shared 工具并发执行（时间窗重叠）', async () => {
+    let running = 0;
+    let maxObserved = 0;
+    const toolSet = {
+      glob: makeTool(async () => {
+        running += 1;
+        maxObserved = Math.max(maxObserved, running);
+        await flushMicrotasks();
+        running -= 1;
+        return 'glob-ok';
+      }),
+      grep: makeTool(async () => {
+        running += 1;
+        maxObserved = Math.max(maxObserved, running);
+        await flushMicrotasks();
+        running -= 1;
+        return 'grep-ok';
+      }),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet);
+    const globWrapped = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    ).glob;
+    const grepWrapped = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    ).grep;
+    const [a, b] = await Promise.all([
+      globWrapped.execute({}, {}),
+      grepWrapped.execute({}, {}),
+    ]);
+    expect(a).toBe('glob-ok');
+    expect(b).toBe('grep-ok');
+    expect(maxObserved).toBe(2);
+  });
+
+  it('exclusive 执行期间后续 shared 不启动（独占屏障）', async () => {
+    const events: string[] = [];
+    let resolveWrite!: () => void;
+    const toolSet = {
+      write_file: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('write-start');
+            resolveWrite = () => resolve('write-done');
+          }),
+      ),
+      read_file: makeTool(async () => {
+        events.push('read-start');
+        return 'read-ok';
+      }),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet);
+    const byName = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    );
+    const writePromise = byName.write_file.execute({}, {});
+    const readPromise = byName.read_file.execute({}, {});
+    await flushMicrotasks();
+    // info exclusive 未完成前 shared 不得启动
+    expect(events).toEqual(['write-start']);
+    resolveWrite();
+    await Promise.all([writePromise, readPromise]);
+    expect(events).toEqual(['write-start', 'read-start']);
+  });
+
+  it('exclusive 启动前等待全部已排队 shared 完成', async () => {
+    const events: string[] = [];
+    let resolveRead!: () => void;
+    const toolSet = {
+      read_file: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('read-start');
+            resolveRead = () => resolve('read-ok');
+          }),
+      ),
+      edit_file: makeTool(async () => {
+        events.push('edit-start');
+        return 'edit-ok';
+      }),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet);
+    const byName = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    );
+    const readPromise = byName.read_file.execute({}, {});
+    const editPromise = byName.edit_file.execute({}, {});
+    await flushMicrotasks();
+    // info shared 未完成前 exclusive 不得启动
+    expect(events).toEqual(['read-start']);
+    resolveRead();
+    await Promise.all([readPromise, editPromise]);
+    expect(events).toEqual(['read-start', 'edit-start']);
+  });
+
+  it('工具抛错不破坏屏障链：后续工具正常调度', async () => {
+    const toolSet = {
+      edit_file: makeTool(async () => {
+        throw new Error('edit failed');
+      }),
+      run_command: makeTool(async () => 'cmd-ok'),
+      read_file: makeTool(async () => 'read-ok'),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet);
+    const byName = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    );
+    await expect(byName.edit_file.execute({}, {})).rejects.toThrow(
+      'edit failed',
+    );
+    await expect(byName.run_command.execute({}, {})).resolves.toBe('cmd-ok');
+    await expect(byName.read_file.execute({}, {})).resolves.toBe('read-ok');
+  });
+
+  it('shared 并发受上限约束（limit=2 时第三个排队）', async () => {
+    let running = 0;
+    let maxObserved = 0;
+    const slowTask = async (): Promise<string> => {
+      running += 1;
+      maxObserved = Math.max(maxObserved, running);
+      await flushMicrotasks();
+      running -= 1;
+      return 'ok';
+    };
+    const toolSet = {
+      glob: makeTool(slowTask),
+      grep: makeTool(slowTask),
+      list_dir: makeTool(slowTask),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet, {
+      maxSharedConcurrency: 2,
+    });
+    const byName = (
+      wrapped as unknown as Record<
+        string,
+        { execute: (i: unknown, o: unknown) => Promise<unknown> }
+      >
+    );
+    await Promise.all([
+      byName.glob.execute({}, {}),
+      byName.grep.execute({}, {}),
+      byName.list_dir.execute({}, {}),
+    ]);
+    expect(maxObserved).toBe(2);
+  });
+
+  it('默认并发上限常量为 10', () => {
+    expect(IDE_MAX_SHARED_TOOL_CONCURRENCY).toBe(10);
+  });
+
+  it('包装保留 execute 外的其他字段', () => {
+    const toolSet = {
+      read_file: makeTool(async () => 'ok'),
+    } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet) as unknown as {
+      read_file: { description: string; inputSchema: Record<string, string> };
+    };
+    expect(wrapped.read_file.description).toBe('stub');
+    expect(wrapped.read_file.inputSchema).toEqual({ kind: 'stub' });
+  });
+
+  it('无 execute 的工具原样保留不被包装', () => {
+    const passthrough = { description: 'no-execute' };
+    const toolSet = { meta_tool: passthrough } as never;
+    const wrapped = wrapToolsWithConcurrencySchedule(toolSet) as unknown as {
+      meta_tool: unknown;
+    };
+    expect(wrapped.meta_tool).toBe(passthrough);
+  });
+});

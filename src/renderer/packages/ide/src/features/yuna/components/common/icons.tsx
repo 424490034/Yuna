@@ -281,6 +281,29 @@ export function IconNewFolder({ className }: { className?: string }) {
 	);
 }
 
+/** Collapse all — explorer 折叠全部（对齐 VS Code collapse-all 双向汇聚箭头） */
+export function IconCollapseAll({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="15"
+			height="15"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.9"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<path d="M8 3v5H3" />
+			<path d="M3 3l5 5" />
+			<path d="M16 21v-5h5" />
+			<path d="M21 21l-5-5" />
+		</svg>
+	);
+}
+
 export function IconChevron({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

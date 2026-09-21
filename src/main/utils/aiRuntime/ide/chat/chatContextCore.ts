@@ -5,6 +5,7 @@
  * 2. 跨轮工具结果 token 总预算（压缩区内合计不超过有效窗口 × 15%，从最旧整条替换）
  * 3. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
  * 4. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
+ * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，对齐 omp supersede 语义）
  */
 
 import {
@@ -172,15 +173,19 @@ export function computeCompactTokenLimit(
 /** 跨轮预算裁剪的占位摘要文本前缀 */
 const HISTORY_TRIM_PLACEHOLDER = '（早期工具结果已按预算裁剪，';
 
+/** superseded read 裁剪占位文本（逐字节对齐 omp SUPERSEDED_NOTICE，冻结防前缀字节滚动） */
+export const SUPERSEDED_READ_PLACEHOLDER = '[Superseded by a newer read of this file]';
+
 /**
- * 判定工具结果是否已被裁剪为占位（单轮预算英文占位 / 跨轮预算中文占位）
+ * 判定工具结果是否已被裁剪为占位（单轮预算英文占位 / 跨轮预算中文占位 / superseded read 占位）
  * 已占位条目不再参与跨轮预算的计量与替换——保证裁剪决策单调收敛，
  * 占位文本冻结后前缀字节严格稳定（防占位文本自身滚动破坏前缀缓存）
  */
 function isTrimmedResultBody(body: string): boolean {
   return (
     body.includes(HISTORY_TRIM_PLACEHOLDER) ||
-    body.includes('truncated for context budget')
+    body.includes('truncated for context budget') ||
+    body.includes(SUPERSEDED_READ_PLACEHOLDER)
   );
 }
 
@@ -298,6 +303,115 @@ function applyHistoryToolResultBudget(
   return { items, changed: true };
 }
 
+// ─── superseded read 裁剪（对齐 omp pruneSupersededToolResults 的 supersede 语义） ───
+
+/** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（对齐 omp 收益门槛） */
+const SUPERSEDED_MIN_RESULT_CHARS = 200;
+
+/**
+ * read 类工具的 supersede key：归一化路径（反斜杠转正斜杠）。
+ * 同一路径无论 offset/limit 分页参数如何，新读覆盖旧读（简化 omp 的选择器前缀语义）；
+ * 非 read 工具 / 路径参数缺失 / 内部 scheme（含 ://）返回 undefined 豁免
+ */
+function readSupersedeKey(name: string, args: Record<string, unknown>): string | undefined {
+  // info IDE 内置 read_file（relPath）与 omp 模式 read（path）双工具名兼容
+  if (name !== 'read_file' && name !== 'read') {
+    return undefined;
+  }
+  const raw = args.relPath ?? args.path;
+  if (typeof raw !== 'string' || raw.length === 0 || raw.includes('://')) {
+    return undefined;
+  }
+  return raw.replace(/\\/g, '/');
+}
+
+/** 单条 read 工具结果引用（supersede 计量单元） */
+interface SupersededReadRef {
+  msgIdx: number;
+  partIdx: number;
+  key: string;
+  chars: number;
+}
+
+/**
+ * superseded read 裁剪（纯函数；不修改输入数组，仅影响发往模型副本）：
+ * 历史中同一文件被多次 read_file/read 读取时，除最新一次外旧结果文本替换为短占位符。
+ * 仅处理结构化协议消息（tool 块自带 args 与结果，调用-结果配对天然成立）；旧 XML 消息
+ * 结果标记无 toolUseId/参数、无法可靠配对，整体跳过（错误配对保护）。
+ * 失败读（success=false）既不覆盖旧读也不被裁——重读失败时旧内容仍是模型唯一可见的文件内容。
+ * 已占位（预算裁剪/superseded）结果跳过，保证幂等收敛与前缀字节稳定。
+ * @returns 裁剪后的历史（无替换时返回原引用）
+ */
+export function applySupersededReadPruning(history: CompactHistoryItem[]): CompactHistoryItem[] {
+  // info 倒序扫描：同 key 首次出现即最新读（永不替换），其后更旧的出现均为裁剪候选
+  const newestByKey = new Map<string, SupersededReadRef>();
+  const refs: SupersededReadRef[] = [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const h = history[i];
+    if (h.role !== 'assistant') {
+      continue;
+    }
+    const payload = parseAgentAssistantPayload(h.content);
+    if (!payload) {
+      // info 旧 XML/无法解析消息：结果无法配对到调用参数，整体跳过（错误配对保护）
+      continue;
+    }
+    for (let pi = payload.parts.length - 1; pi >= 0; pi -= 1) {
+      const part = payload.parts[pi];
+      if (part.type !== 'tool' || !part.success || part.resultStructured !== undefined) {
+        continue;
+      }
+      if (isTrimmedResultBody(part.result) || part.result === SUPERSEDED_READ_PLACEHOLDER) {
+        continue;
+      }
+      const key = readSupersedeKey(part.name, part.args);
+      if (key === undefined) {
+        continue;
+      }
+      const ref: SupersededReadRef = { msgIdx: i, partIdx: pi, key, chars: part.result.length };
+      refs.push(ref);
+      if (!newestByKey.has(key)) {
+        newestByKey.set(key, ref);
+      }
+    }
+  }
+  // info 收集替换目标：非最新读且结果足够长（短结果替换无收益，最新读永不替换）
+  const replaceByMsg = new Map<number, Map<number, string>>();
+  for (const ref of refs) {
+    if (newestByKey.get(ref.key) === ref || ref.chars <= SUPERSEDED_MIN_RESULT_CHARS) {
+      continue;
+    }
+    let byPart = replaceByMsg.get(ref.msgIdx);
+    if (!byPart) {
+      byPart = new Map<number, string>();
+      replaceByMsg.set(ref.msgIdx, byPart);
+    }
+    byPart.set(ref.partIdx, SUPERSEDED_READ_PLACEHOLDER);
+  }
+  if (replaceByMsg.size === 0) {
+    return history;
+  }
+  // info 结构化重建：仅替换 result 字段，toolUseId/name/args 恒不动（保 tool_use/tool_result 配对不变量）
+  return history.map((h, i) => {
+    const byPart = replaceByMsg.get(i);
+    if (!byPart) {
+      return h;
+    }
+    const payload = parseAgentAssistantPayload(h.content);
+    if (!payload) {
+      return h;
+    }
+    const parts = payload.parts.map((part, pi) => {
+      const placeholder = byPart.get(pi);
+      if (placeholder === undefined || part.type !== 'tool') {
+        return part;
+      }
+      return { ...part, result: placeholder };
+    });
+    return { ...h, content: stringifyAgentAssistantPayload({ ...payload, parts }) };
+  });
+}
+
 /** 历史消息摘要渲染默认单消息字符上限 */
 const SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
@@ -399,6 +513,8 @@ export function resolveModelContextWindow(
  * L1 microcompact：估算超限时对压缩区间（recentKeep 条除外）逐步收紧单轮预算
  * L2 summary：summaryText 非空时将被压缩区间（0..len-recentKeep）替换为单条 user 摘要消息
  * L3 fallback：丢最旧直到达标（recentKeep 条除外），注入压缩标记说明
+ * 补充步骤：压缩已触发时对全量历史执行 superseded read 裁剪（同路径旧读占位替换），
+ * 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀
  * @param history 原始历史（只读，不做任何修改）
  * @param options.tokenLimit 发往模型历史的 token 上限
  * @param options.recentKeep 始终保留原文的最近消息条数
@@ -448,6 +564,13 @@ export function compactHistoryForSend(
   // info 未超限：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
   if (estimateHistoryTokens(base) <= tokenLimit) {
     return { items: base, level: globalBudget.changed ? 'budget' : 'none' };
+  }
+  // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
+  // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
+  base = applySupersededReadPruning(base);
+  // info 补充裁剪后达标：budget 级即为终点（省去 L1 收紧）
+  if (estimateHistoryTokens(base) <= tokenLimit) {
+    return { items: base, level: 'budget' };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
   let tightened = base;

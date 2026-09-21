@@ -19,6 +19,7 @@ import type { editor as MonacoEditorNS } from 'monaco-editor';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
+import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
@@ -160,7 +161,7 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import type { YunaFolder } from '../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
 import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
@@ -189,8 +190,9 @@ import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
-import { useWorkspaceExplorerActions } from '../hooks/useWorkspaceExplorerActions';
-import { useReferenceExplorerActions } from '../hooks/useReferenceExplorerActions';
+import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
+import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
+import type { ExplorerClipboardState, ExplorerFindScope } from './sidebar/explorerTypes';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -1786,6 +1788,10 @@ function AppMainWorkspaceInner() {
       pathIndex: number;
     }[]
   >([]);
+  // info 资源管理器剪贴板状态（主树与参考树共享；粘贴仅同根启用）
+  const [explorerClipboard, setExplorerClipboard] = useState<ExplorerClipboardState>(null);
+  // info Find in Folder 搜索范围（rootKey + 目录相对路径；null 表示全工作区）
+  const [explorerFindScope, setExplorerFindScope] = useState<ExplorerFindScope>(null);
   /** 侧栏搜索防抖查询（120ms） */
   useEffect(() => {
     if (!normalizedEditorSidebarSearchQuery) {
@@ -1801,14 +1807,36 @@ function AppMainWorkspaceInner() {
           120,
         );
         if (cancelled) return;
+        // info Find in Folder 范围过滤：主根 scope 匹配纯 rel；参考根 scope 匹配 `rootKey::rel` 形态
+        const scope = explorerFindScope;
+        const inScope = (p: string): boolean => {
+          if (!scope) {
+            return true;
+          }
+          if (scope.rootKey === MAIN_ROOT_KEY) {
+            const norm = p.replace(/\\/g, '/');
+            if (norm.includes('::')) {
+              return false;
+            }
+            return scope.dirRel === '' ? true : norm === scope.dirRel || norm.startsWith(`${scope.dirRel}/`);
+          }
+          const prefix = `${scope.rootKey}::`;
+          if (!p.startsWith(prefix)) {
+            return false;
+          }
+          const rel = p.slice(prefix.length);
+          return scope.dirRel === '' ? true : rel === scope.dirRel || rel.startsWith(`${scope.dirRel}/`);
+        };
         setEditorSidebarSearchResults(
-          items.map((it) => ({
-            rel: it.path,
-            fileName: it.label,
-            dir: it.description,
-            fileIndex: 0,
-            pathIndex: 0,
-          })),
+          items
+            .filter((it) => inScope(it.path))
+            .map((it) => ({
+              rel: it.path,
+              fileName: it.label,
+              dir: it.description,
+              fileIndex: 0,
+              pathIndex: 0,
+            })),
         );
       })();
     }, 120);
@@ -1816,7 +1844,7 @@ function AppMainWorkspaceInner() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [normalizedEditorSidebarSearchQuery, searchFiles]);
+  }, [normalizedEditorSidebarSearchQuery, searchFiles, explorerFindScope]);
   /** 编辑器侧栏当前选中文件相对路径 */
   const editorSidebarSelectedRel = filePath.trim().replace(/\\/g, '/');
   /** 编辑器侧栏工作区标签 */
@@ -4227,15 +4255,63 @@ function AppMainWorkspaceInner() {
     refreshGit,
   });
 
-  /** 参考树右键动作子集：在集成终端中打开 / 在外部编辑器中打开 / 复制相对路径（绝对路径走主进程直通通道） */
-  const referenceExplorerActions = useReferenceExplorerActions({
+  /** 参考树动作集工厂依赖包（EditorLeftSidebar 参考项渲染处按 rootKey 调纯工厂构造，操作项与主树一致） */
+  const referenceActionDeps = useMemo<WorkspaceExplorerActionDeps>(
+    () => ({
+      shell: shell as NonNullable<Window['yunaShell']>,
+      workspace,
+      t,
+      flashComposerAttachErr,
+      folders,
+      openFileInTab,
+      setOpenTabs,
+      activeTabId,
+      setActiveTabId,
+      filePath,
+      setFilePath,
+      setEditorValue,
+      setEditorInlineDiffByPath,
+      appendEditorTerminal,
+      setEditorTerminalVisible,
+      setLayoutMode,
+      setComposerSegments,
+      composerRichBottomRef,
+      composerRichHeroRef,
+      refreshThreads,
+      loadMessages,
+      setCurrentId,
+      setLastTurnUsage,
+      setAwaitingReply,
+      setStreamingThreadId,
+      setStreaming,
+      setStreamingThinking,
+      clearStreamingToolPreviewNow,
+      resetLiveAgentBlocks,
+      streamStartedAtRef,
+      firstTokenAtRef,
+      setParsedPlan,
+      setPlanFilePath,
+      setPlanFileRelPath,
+      setInlineResendSegments,
+      setResendFromUserIndex,
+      refreshGit,
+    }),
+    [
+      shell, workspace, t, flashComposerAttachErr, folders, openFileInTab, setOpenTabs, activeTabId,
+      setActiveTabId, filePath, setFilePath, setEditorValue, setEditorInlineDiffByPath,
+      appendEditorTerminal, setEditorTerminalVisible, setLayoutMode, setComposerSegments,
+      composerRichBottomRef, composerRichHeroRef, refreshThreads, loadMessages, setCurrentId,
+      setLastTurnUsage, setAwaitingReply, setStreamingThreadId, setStreaming, setStreamingThinking,
+      clearStreamingToolPreviewNow, resetLiveAgentBlocks, setParsedPlan, setPlanFilePath,
+      setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
+    ],
+  );
+
+  // info 文件 watcher：外部变更 → 防抖刷新 git/树（treeEpoch 联动重载已展开目录）
+  useWorkspaceFileWatcher({
     shell,
     folders,
-    t,
-    notifyError: flashComposerAttachErr,
-    appendEditorTerminal,
-    setLayoutMode,
-    setEditorTerminalVisible,
+    onFsChanged: refreshGit,
   });
 
   // info 多根工作区新建终端的文件夹选择弹窗（多根时让用户选择 cwd 所在文件夹）
@@ -5105,6 +5181,21 @@ function AppMainWorkspaceInner() {
     showTransientToast,
   });
 
+  /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏 */
+  const onThreadToastClick = useCallback(
+    async (threadId: string) => {
+      if (!shell) {
+        return;
+      }
+      if (threadId !== currentIdRef.current) {
+        await shell.invoke('threads:select', threadId);
+        setCurrentId(threadId);
+        await loadMessages(threadId, onMessagesLoaded);
+      }
+    },
+    [shell, currentIdRef, setCurrentId, loadMessages, onMessagesLoaded],
+  );
+
   /** 窗口尺寸变化时钳制侧栏与终端高度 */
   useEffect(() => {
     const onResize = () => {
@@ -5772,7 +5863,11 @@ function AppMainWorkspaceInner() {
       editorSidebarSelectedRel,
       editorExplorerScrollRef,
       workspaceExplorerActions,
-      referenceExplorerActions,
+      referenceActionDeps,
+      explorerClipboard,
+      setExplorerClipboard,
+      explorerFindScope,
+      setExplorerFindScope,
       editorSidebarSearchQuery,
       setEditorSidebarSearchQuery,
       normalizedEditorSidebarSearchQuery,
@@ -5805,7 +5900,11 @@ function AppMainWorkspaceInner() {
       editorSidebarSelectedRel,
       editorExplorerScrollRef,
       workspaceExplorerActions,
-      referenceExplorerActions,
+      referenceActionDeps,
+      explorerClipboard,
+      setExplorerClipboard,
+      explorerFindScope,
+      setExplorerFindScope,
       editorSidebarSearchQuery,
       setEditorSidebarSearchQuery,
       normalizedEditorSidebarSearchQuery,
@@ -6409,7 +6508,33 @@ function AppMainWorkspaceInner() {
             subAgentBgToast={subAgentBgToast}
             composerAttachErr={composerAttachErr}
             onSubAgentToastClick={onSubAgentToastClick}
+            onThreadToastClick={onThreadToastClick}
           />
+
+          {/* editor 布局子任务详情降级出口：右侧栏仅在 agent 布局渲染（ShellWorkspaceColumns），
+              editor 布局下子任务卡/toast 的「查看详情」以浮层抽屉承载同一 AgentSessionPanel */}
+          {layoutMode === 'editor' &&
+          agentRightSidebarOpen &&
+          agentRightSidebarView === 'agents' ? (
+            <div className="ref-editor-subagent-drawer">
+              <AgentSessionPanel
+                t={t}
+                session={agentSession}
+                threadId={currentId}
+                onClose={() => setAgentRightSidebarOpen(false)}
+                workspaceRoot={workspace}
+                onOpenAgentFile={onAgentConversationOpenFile}
+                revertedPaths={revertedFiles}
+                revertedChangeKeys={revertedChangeKeys}
+                onSendAgentInput={onSendAgentInput}
+                onWaitAgent={onWaitAgent}
+                onResumeAgent={onResumeAgent}
+                onCloseAgent={onCloseAgent}
+                onOpenAgentTranscript={onOpenAgentTranscript}
+                onRefreshAgentSession={onRefreshAgentSession}
+              />
+            </div>
+          ) : null}
 
           {updateStatus?.state === 'downloaded' ? (
             <UpdateReadyToast

@@ -24,6 +24,8 @@ module.exports = {
   shell: {
     openPath: () => Promise.resolve(),
     openExternal: () => Promise.resolve(),
+    showItemInFolder: () => {},
+    trashItem: () => Promise.resolve(),
   },
   dialog: {
     showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),

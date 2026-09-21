@@ -784,3 +784,42 @@ export function resolveMistakeLimit(
   );
   return true;
 }
+
+// ── 主轮门终态收敛 ──
+
+/**
+ * 收敛指定线程的「主轮」交互门（轮次终态时调用，防死审批卡残留）：
+ * 仅清理无子任务归属的门（审批无 agentId / 用户输入 agentId=ide-agent 默认值 /
+ * 计划提问与错误上限为主轮专属）；子任务门（agentId=ta-N）与团队门（agentId=任务 id）
+ * 可存活于主轮 completed 之后，不得误杀。
+ */
+export function abortMainThreadWaitersForThread(threadId: string): void {
+  for (const [id, entry] of [...approvalWaiters]) {
+    if (entry.threadId === threadId && entry.agentId == null) {
+      approvalWaiters.delete(id);
+      notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId });
+      entry.fn(false);
+    }
+  }
+  for (const [id, entry] of [...userInputWaiters]) {
+    if (entry.threadId === threadId && entry.request.agentId === 'ide-agent') {
+      userInputWaiters.delete(id);
+      notifyGate({ action: 'remove', kind: 'user_input', id, threadId });
+      entry.fn({ answers: { _status: 'aborted' } });
+    }
+  }
+  for (const [id, entry] of [...planQuestionWaiters]) {
+    if (entry.threadId === threadId) {
+      planQuestionWaiters.delete(id);
+      notifyGate({ action: 'remove', kind: 'plan_question', id, threadId });
+      entry.fn({ answerText: '', skipped: true });
+    }
+  }
+  for (const [id, entry] of [...mistakeLimitWaiters]) {
+    if (entry.threadId === threadId) {
+      mistakeLimitWaiters.delete(id);
+      notifyGate({ action: 'remove', kind: 'mistake_limit', id, threadId });
+      entry.fn({ action: 'stop', message: '已中止生成。' });
+    }
+  }
+}

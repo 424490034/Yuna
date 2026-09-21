@@ -3180,7 +3180,9 @@ async function buildTeamToolSet(
     undefined,
     undefined,
     undefined,
-    undefined,
+    // info 多根参考根透传（修复漏传）：专家轮 read_file/list_dir/view_image 只读白名单
+    // 与单 agent 链路同面，否则专家读参考项目报 path outside workspace
+    [...(ctx.referenceRoots ?? [])],
     // info 多根可写额外根：参考项目根（referencesEditable 门禁由 chatRpc 过滤后传入）
     ctx.writableExtraRoots,
     // info 多根参考项目根：glob/grep 候选扩展与工具描述呈现

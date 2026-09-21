@@ -147,6 +147,41 @@ export function stringifyAgentAssistantPayload(payload: AgentAssistantPayload): 
   return JSON.stringify(payload);
 }
 
+/** 包络闭合样式的候选截断点（从尾部向头部回扫；与渲染层 agentStructuredMessage 同款） */
+const STRUCTURED_CLOSE_PATTERN = /"\}?\]?\}|\]\}/g;
+
+/**
+ * 修复性解析（与渲染层 agentStructuredMessage.parseAgentAssistantPayloadRepaired 同款）：
+ * 历史数据可能存在「合法包络 + 尾部裸文本」（旧版脚注裸拼等污染），整体 parse 失败时
+ * 从尾部向头部回扫包络闭合边界取最长可解析前缀恢复；严格 parse 成功原样返回；
+ * 非结构化内容返回 null。
+ */
+export function parseAgentAssistantPayloadRepaired(raw: string): AgentAssistantPayload | null {
+  if (!isStructuredAssistantMessage(raw)) {
+    return null;
+  }
+  const strict = parseAgentAssistantPayload(raw);
+  if (strict) {
+    return strict;
+  }
+  STRUCTURED_CLOSE_PATTERN.lastIndex = 0;
+  const candidates: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = STRUCTURED_CLOSE_PATTERN.exec(raw)) !== null) {
+    candidates.push(m.index + m[0].length);
+  }
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const cut = candidates[i];
+    if (cut < raw.length) {
+      const parsed = parseAgentAssistantPayload(raw.slice(0, cut));
+      if (parsed) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
 /** 去除重复 toolUseId 的工具块（保留首次出现），避免回放时 tool_use id 冲突 */
 export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistantPayload {
   const seen = new Set<string>();

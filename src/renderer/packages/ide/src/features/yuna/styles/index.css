@@ -7687,6 +7687,18 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-color: var(--void-border);
 }
 
+/* info 目录引用 chip：与文件 chip（浅蓝）/skill chip（紫）区分的绿色 tag（文件夹添加到对话） */
+.ref-inline-file-chip--dir {
+  color: #6ee7b7;
+  background: rgba(110, 231, 183, 0.1);
+  border-color: rgba(110, 231, 183, 0.28);
+}
+
+.ref-inline-file-chip--dir:hover {
+  background: rgba(110, 231, 183, 0.16);
+  border-color: rgba(110, 231, 183, 0.4);
+}
+
 .ref-composer-rich-input .ref-inline-file-chip--image {
   display: flex;
   inline-size: fit-content;
@@ -15479,6 +15491,115 @@ body.is-resizing-browser-capture-dock {
 /* info 失联 folder 灰态提示（文件树降级展示） */
 .ref-explorer-empty.is-missing {
   font-style: italic;
+}
+
+/* info 树内 inline 输入行（新建文件/文件夹/重命名；对齐 VS Code 行内编辑） */
+.ref-explorer-inline-row {
+  padding-right: 8px;
+}
+
+.ref-explorer-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--void-border);
+  border-radius: 4px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.ref-explorer-inline-input:focus {
+  border-color: var(--void-fg-3);
+}
+
+.ref-explorer-inline-error {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--void-git-deleted, #e35);
+}
+
+/* info 剪切中的条目半透明（对齐 VS Code .cut 样式） */
+.ref-explorer-row.is-cut > .ref-explorer-label,
+.ref-explorer-row.is-cut > .ref-explorer-icon-cell {
+  opacity: 0.45;
+}
+
+/* info 键盘焦点行：选中态叠加描边（roving tabindex 容器模式下区分多选与焦点） */
+.ref-explorer-row.is-focused {
+  outline: 1px solid var(--void-fg-3);
+  outline-offset: -1px;
+}
+
+/* info 参考项目区尾部添加按钮 */
+.ref-reference-add-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 26px;
+  margin: 2px 0 6px;
+  padding: 3px 0;
+  border: 1px dashed var(--void-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+}
+
+.ref-reference-add-btn:hover:not(:disabled) {
+  color: var(--void-fg-0);
+  background: var(--void-bg-2);
+}
+
+.ref-reference-add-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* info Find in Folder 范围 chip（搜索视图；可清除） */
+.ref-search-scope-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 14px 0;
+  padding: 3px 8px;
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  border-radius: var(--void-pill);
+  background: rgba(110, 231, 183, 0.1);
+  color: #6ee7b7;
+  font-size: 11px;
+}
+
+.ref-search-scope-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-search-scope-clear {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ref-search-scope-clear:hover {
+  background: rgba(110, 231, 183, 0.18);
 }
 
 .ref-right-toolbar {

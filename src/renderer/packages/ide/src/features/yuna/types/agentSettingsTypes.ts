@@ -159,7 +159,7 @@ export type AgentCustomization = {
 	confirmShellCommands?: boolean;
 	/** 写入文件前确认，默认 false */
 	confirmWritesBeforeExecute?: boolean;
-	/** 允许手动编辑参考项目（多根工作区），默认 false；agent 对参考项目始终只读，不受此开关影响 */
+	/** 允许编辑参考项目（多根工作区），默认 true；参考项目与主项目对等（增删改查），仅显式关闭才只读（同时约束手动编辑与智能体） */
 	referencesEditable?: boolean;
 	/** 低风险 shell 命令跳过确认，默认 true */
 	skipSafeShellCommandsConfirm?: boolean;
@@ -192,6 +192,7 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	skills: [],
 	subagents: [],
 	commands: [],
+	referencesEditable: true,
 	maxConsecutiveMistakes: 5,
 	mistakeLimitEnabled: true,
 	backgroundForkAgent: false,

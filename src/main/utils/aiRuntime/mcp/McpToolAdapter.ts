@@ -6,6 +6,7 @@ import { getToolRegistry } from '../core/tools';
 import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
+import { sanitizeMcpToolResult } from './mcpResultSanitizer';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
 import { aiLogger } from '../../logger';
@@ -174,9 +175,10 @@ function buildMcpToolEntry(
       // info D3: toModelOutput 把 execute 返回的 McpCallToolResponse 转为模型可读文本
       // info 非文本 content 用占位符标注（[Image: ...] / [Resource: ...]），模型据此理解上下文
       // info 不提供此钩子时 AI SDK 会把对象 JSON 序列化发给模型，可读性差且浪费 token
+      // info 消毒收口：malformed 结果（undefined/空内容/超长）统一规整，防污染对话历史
       toModelOutput: ({ output }) => ({
         type: 'text' as const,
-        value: mcpResultToTextSummary(output),
+        value: sanitizeMcpToolResult(() => mcpResultToTextSummary(output)),
       }),
       // info 审批门控：非 autoApprove 或源级强制审批的 MCP 工具触发审批弹窗
       // info 恢复完整审批后,敏感 MCP 工具（读写文件/执行命令等）需用户确认后才执行

@@ -189,6 +189,8 @@ export type AppShellOverlaysProps = {
 	subAgentBgToast: StreamingToast;
 	composerAttachErr: string | null;
 	onSubAgentToastClick?: (threadId: string, agentId: string) => void;
+	/** 仅凭 threadId 跳转（后台任务/async job toast 无 agentId 时的点击出口；缺失则退化为纯提示） */
+	onThreadToastClick?: (threadId: string) => void;
 };
 
 /**
@@ -287,6 +289,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	subAgentBgToast,
 	composerAttachErr,
 	onSubAgentToastClick,
+	onThreadToastClick,
 }: AppShellOverlaysProps) {
 	/** 思考档位最新全表 ref（写入整表落盘用；invoke 须在 setState updater 外执行） */
 	const thinkingByModelIdRef = useRef(thinkingByModelId);
@@ -530,26 +533,37 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 
 			{saveToastVisible ? <div key={saveToastKey} className="ref-save-toast">Saved ✓</div> : null}
 			{subAgentBgToast ? (
-				subAgentBgToast.threadId && subAgentBgToast.agentId && onSubAgentToastClick ? (
-					<button
-						key={subAgentBgToast.key}
-						type="button"
-						className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
-						role="status"
-						onClick={() => onSubAgentToastClick(subAgentBgToast.threadId!, subAgentBgToast.agentId!)}
-					>
-						{subAgentBgToast.text}
-					</button>
-				) : (
-					<div
-						key={subAgentBgToast.key}
-						className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
-						role="status"
-					>
-						{subAgentBgToast.text}
-					</div>
-				)
-			) : null}
+			subAgentBgToast.threadId && subAgentBgToast.agentId && onSubAgentToastClick ? (
+				<button
+					key={subAgentBgToast.key}
+					type="button"
+					className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
+					role="status"
+					onClick={() => onSubAgentToastClick(subAgentBgToast.threadId!, subAgentBgToast.agentId!)}
+				>
+					{subAgentBgToast.text}
+				</button>
+			) : subAgentBgToast.threadId && onThreadToastClick ? (
+				// info 后台任务/async job toast：仅带 threadId，点击跳转对应线程（结果投递卡在该线程消息流内）
+				<button
+					key={subAgentBgToast.key}
+					type="button"
+					className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
+					role="status"
+					onClick={() => onThreadToastClick(subAgentBgToast.threadId!)}
+				>
+					{subAgentBgToast.text}
+				</button>
+			) : (
+				<div
+					key={subAgentBgToast.key}
+					className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
+					role="status"
+				>
+					{subAgentBgToast.text}
+				</div>
+			)
+		) : null}
 			{composerAttachErr ? (
 				<div className="ref-sub-agent-bg-toast is-err" role="alert">
 					{composerAttachErr}

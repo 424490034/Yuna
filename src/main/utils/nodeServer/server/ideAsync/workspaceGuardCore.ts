@@ -6,6 +6,19 @@
 /** 单目录列出条目上限（超过则截断，前端尾部显示占位提示行） */
 export const DIR_LIST_MAX_ENTRIES = 500;
 
+/** 文件树扫描/文件监听忽略的目录名（构建产物/依赖/隐私目录） */
+export const IGNORED_DIR_NAMES: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'build',
+  'coverage',
+  '.next',
+  '.cache',
+  '.yuna',
+]);
+
 /** 编辑器读取文件字节上限（2MB），超过拒绝全量读入渲染层 */
 export const EDITOR_READ_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -28,4 +41,29 @@ export function truncateWithTotal<T>(
     truncated: total > limit,
     total,
   };
+}
+
+/**
+ * 校验单个文件/目录名段（对齐 Windows 非法字符语义 + 常见可移植性约束）：
+ * 空名、`.`/`..`、含路径分隔符、非法字符 `< > : " | ? *` 与控制字符、段尾空格或点均拒绝
+ * @returns 合法返回 null；非法返回错误码
+ */
+export function validateEntryName(name: string): string | null {
+  if (!name || name === '.' || name === '..') {
+    return 'invalid-entry-name';
+  }
+  if (name.includes('/') || name.includes('\\')) {
+    return 'invalid-entry-name';
+  }
+  for (const ch of name) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || '<>:"|?*'.includes(ch)) {
+      return 'invalid-entry-name';
+    }
+  }
+  const last = name[name.length - 1];
+  if (last === ' ' || last === '.') {
+    return 'invalid-entry-name';
+  }
+  return null;
 }

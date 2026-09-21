@@ -114,6 +114,42 @@ export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload |
 	}
 }
 
+/** 包络闭合样式的候选截断点（从尾部向头部回扫） */
+const STRUCTURED_CLOSE_PATTERN = /"\}?\]?\}|\]\}/g;
+
+/**
+ * 修复性解析：历史数据可能存在「合法包络 + 尾部裸文本追加」（旧版脚注裸拼、降级路径污染），
+ * JSON.parse 整体失败导致渲染层把协议原文直接展示给用户。
+ * 此处从尾部向头部回扫包络闭合边界，取最长可解析前缀恢复（尾部垃圾安全丢弃）。
+ * 严格 parse 成功时原样返回；非结构化内容返回 null。
+ */
+export function parseAgentAssistantPayloadRepaired(raw: string): AgentAssistantPayload | null {
+	if (!isStructuredAssistantMessage(raw)) {
+		return null;
+	}
+	const strict = parseAgentAssistantPayload(raw);
+	if (strict) {
+		return strict;
+	}
+	STRUCTURED_CLOSE_PATTERN.lastIndex = 0;
+	const candidates: number[] = [];
+	let m: RegExpExecArray | null;
+	while ((m = STRUCTURED_CLOSE_PATTERN.exec(raw)) !== null) {
+		candidates.push(m.index + m[0].length);
+	}
+	// info 从最长前缀向短尝试：保留尽可能多的 parts
+	for (let i = candidates.length - 1; i >= 0; i--) {
+		const cut = candidates[i];
+		if (cut < raw.length) {
+			const parsed = parseAgentAssistantPayload(raw.slice(0, cut));
+			if (parsed) {
+				return parsed;
+			}
+		}
+	}
+	return null;
+}
+
 export function stringifyAgentAssistantPayload(payload: AgentAssistantPayload): string {
 	return JSON.stringify(payload);
 }
