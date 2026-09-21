@@ -20928,6 +20928,70 @@ select.ref-settings-native-select:focus {
   opacity: 0.9;
 }
 
+/* 身份预设（custom）：额外请求头行（名字 + 值 + 移除） */
+.ref-settings-identity-extra-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ref-settings-identity-extra-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.ref-settings-identity-extra-row input:focus {
+  outline: none;
+  border-color: var(--void-input-focus-border, var(--void-fg-3));
+  box-shadow: var(--void-input-focus-shadow, none);
+}
+
+.ref-settings-identity-extra-remove {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ref-settings-identity-extra-remove:hover {
+  color: #f87171;
+  border-color: color-mix(in srgb, #f87171 35%, var(--void-border-soft));
+  background: color-mix(in srgb, #f87171 6%, var(--void-bg-1));
+}
+
+.ref-settings-identity-extra-add {
+  align-self: flex-start;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ref-settings-identity-extra-add:hover {
+  color: var(--void-fg-0);
+  border-color: var(--void-border);
+}
+
 .ref-settings-agent-empty {
   margin: 8px 0 0;
   font-size: 12px;

@@ -1467,6 +1467,7 @@ export const messagesEn: Record<string, string> = {
   'settings.general.identityPreset.claudeCode': 'Claude Code',
   'settings.general.identityPreset.codex': 'Codex CLI',
   'settings.general.identityPreset.antigravity': 'Antigravity',
+  'settings.general.identityPreset.opencode': 'OpenCode',
   'settings.general.identityPreset.custom': 'Custom',
   'settings.general.identityPresetYunaHint':
   	'Uses Yuna defaults: the Yuna-style User-Agent, X-Yuna-Session-Id, Yuna metadata, and the Yuna system prompt prefix.',
@@ -1476,6 +1477,8 @@ export const messagesEn: Record<string, string> = {
   	'Matches CLIProxyAPI Codex TUI: User-Agent codex-tui/0.118.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (codex-tui; 0.118.0), plus Originator: codex-tui.',
   'settings.general.identityPresetAntigravityHint':
   	'Matches CLIProxyAPI Antigravity: User-Agent antigravity/1.21.9 darwin/arm64, with the Antigravity agent system prompt style.',
+  'settings.general.identityPresetOpenCodeHint':
+  	'Aligned with OpenCode Go gateway requirements: User-Agent opencode/1.18.31 plus x-opencode-session (stable per conversation; required by the gateway, which rejects requests without it).',
   'settings.general.identityEnabled': 'Enable provider identity signals',
   'settings.general.identityEnabledDesc':
   	'Controls User-Agent, extra request headers, Anthropic metadata, and the system prompt prefix together. If a strict gateway rejects custom headers, disable this first and re-enable parts gradually.',
@@ -1498,9 +1501,23 @@ export const messagesEn: Record<string, string> = {
   'settings.general.identityEntrypointHint':
   	'Used in User-Agent and Anthropic metadata. Defaults to `desktop`.',
   'settings.general.identityAppHeader': 'x-app value',
+  'settings.general.identityAppHeaderName': 'x-app header name & value',
+  'settings.general.identityAppHeaderNameHint':
+  	'Header key on the left, value on the right; a blank key restores the default x-app, a blank value restores the default desktop.',
   'settings.general.identityClientApp': 'x-client-app value',
-  'settings.general.identityClientAppHint':
-  	'If a gateway rejects unknown headers, turn off "Attach HTTP headers" or replace these values with ones your gateway expects.',
+  'settings.general.identityClientAppHeaderName': 'x-client-app header name & value',
+  'settings.general.identityClientAppHeaderNameHint':
+  	'Header key on the left, value on the right; a blank key restores the default x-client-app, a blank value restores the default yuna-ide.',
+  'settings.general.identitySessionHeaderName': 'Session header name',
+  'settings.general.identitySessionHeaderNameHint':
+  	'Customizes the session header key; leave blank to restore the default X-Yuna-Session-Id. The header value is generated at runtime.',
+  'settings.general.identityExtraHeaders': 'Extra headers',
+  'settings.general.identityExtraHeadersHint':
+  	'Appends arbitrary headers (name + value) alongside the identity signals; blank names are ignored, and duplicates override built-in identity headers.',
+  'settings.general.identityExtraHeaderAdd': 'Add header',
+  'settings.general.identityExtraHeaderRemove': 'Remove this header',
+  'settings.general.identityExtraHeaderNamePlaceholder': 'Header name (e.g. X-Custom-Auth)',
+  'settings.general.identityExtraHeaderValuePlaceholder': 'Header value',
   'settings.general.identitySystemPromptText': 'System prompt prefix',
   'settings.general.identitySystemPromptTextHint':
   	'The default tells the model it is running inside Yuna IDE. You can rewrite it to match your own product positioning.',

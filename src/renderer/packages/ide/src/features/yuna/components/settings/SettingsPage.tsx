@@ -14,6 +14,7 @@ import {
 	buildProviderIdentityPreview,
 	resolveProviderIdentitySettings,
 	resolveProviderIdentityWithOverride,
+	type ProviderIdentityExtraHeader,
 	type ProviderIdentityPreset,
 	type ProviderIdentitySettings,
 } from '../../utils/providerIdentitySettings';
@@ -991,6 +992,37 @@ export function SettingsPage({
 		[providerIdentity, onChangeProviderIdentity]
 	);
 
+	// info 额外请求头（custom 预设）：新增一行空白头
+	const addIdentityExtraHeader = useCallback(() => {
+		const next = [
+			...(providerIdentity.extraHeaders ?? []),
+			{ id: crypto.randomUUID(), name: '', value: '' },
+		];
+		patchProviderIdentity({ extraHeaders: next });
+	}, [providerIdentity, patchProviderIdentity]);
+
+	// info 额外请求头（custom 预设）：按 id 移除一行
+	const removeIdentityExtraHeader = useCallback(
+		(id: string) => {
+			patchProviderIdentity({
+				extraHeaders: (providerIdentity.extraHeaders ?? []).filter((header) => header.id !== id),
+			});
+		},
+		[providerIdentity, patchProviderIdentity]
+	);
+
+	// info 额外请求头（custom 预设）：按 id 更新名字或值
+	const patchIdentityExtraHeader = useCallback(
+		(id: string, patch: Partial<ProviderIdentityExtraHeader>) => {
+			patchProviderIdentity({
+				extraHeaders: (providerIdentity.extraHeaders ?? []).map((header) =>
+					header.id === id ? { ...header, ...patch } : header
+				),
+			});
+		},
+		[providerIdentity, patchProviderIdentity]
+	);
+
 	const providerIdentityOverridePreset = useCallback((provider: UserLlmProvider): ProviderIdentityPreset => {
 		if (!provider.providerIdentity) {
 			return 'inherit';
@@ -1404,6 +1436,10 @@ export function SettingsPage({
 														label: t('settings.general.identityPreset.antigravity'),
 													},
 													{
+														value: 'opencode',
+														label: t('settings.general.identityPreset.opencode'),
+													},
+													{
 														value: 'custom',
 														label: t('settings.general.identityPreset.custom'),
 													},
@@ -1446,35 +1482,82 @@ export function SettingsPage({
 													</p>
 												</div>
 
-												<div className="ref-settings-field">
-													<span>{t('settings.general.identityAppHeader')}</span>
+											<div className="ref-settings-field">
+												<span>{t('settings.general.identityAppHeaderName')}</span>
+												<div className="ref-settings-identity-extra-row">
 													<input
 														type="text"
-														value={resolvedProviderIdentity.appHeaderValue}
+														value={providerIdentity.appHeaderName ?? ''}
 														spellCheck={false}
+														aria-label={t('settings.general.identityAppHeaderName')}
+														placeholder="x-app"
+														onChange={(event) =>
+															patchProviderIdentity({ appHeaderName: event.target.value })
+														}
+													/>
+													<input
+														type="text"
+														value={providerIdentity.appHeaderValue ?? ''}
+														spellCheck={false}
+														aria-label={t('settings.general.identityAppHeader')}
+														placeholder="desktop"
 														onChange={(event) =>
 															patchProviderIdentity({ appHeaderValue: event.target.value })
 														}
 													/>
 												</div>
+												<p className="ref-settings-field-hint">
+													{t('settings.general.identityAppHeaderNameHint')}
+												</p>
+											</div>
 
-												<div className="ref-settings-field">
-													<span>{t('settings.general.identityClientApp')}</span>
+											<div className="ref-settings-field">
+												<span>{t('settings.general.identityClientAppHeaderName')}</span>
+												<div className="ref-settings-identity-extra-row">
 													<input
 														type="text"
-														value={resolvedProviderIdentity.clientAppValue}
+														value={providerIdentity.clientAppHeaderName ?? ''}
 														spellCheck={false}
+														aria-label={t('settings.general.identityClientAppHeaderName')}
+														placeholder="x-client-app"
+														onChange={(event) =>
+															patchProviderIdentity({ clientAppHeaderName: event.target.value })
+														}
+													/>
+													<input
+														type="text"
+														value={providerIdentity.clientAppValue ?? ''}
+														spellCheck={false}
+														aria-label={t('settings.general.identityClientApp')}
+														placeholder="yuna-ide"
 														onChange={(event) =>
 															patchProviderIdentity({ clientAppValue: event.target.value })
 														}
 													/>
-													<p className="ref-settings-field-hint">
-														{t('settings.general.identityClientAppHint')}
-													</p>
 												</div>
+												<p className="ref-settings-field-hint">
+													{t('settings.general.identityClientAppHeaderNameHint')}
+												</p>
+											</div>
 
-												<div className="ref-settings-field">
-													<span>{t('settings.general.identitySystemPromptText')}</span>
+											<div className="ref-settings-field">
+												<span>{t('settings.general.identitySessionHeaderName')}</span>
+												<input
+													type="text"
+													value={providerIdentity.sessionHeaderName ?? ''}
+													spellCheck={false}
+													placeholder="X-Yuna-Session-Id"
+													onChange={(event) =>
+														patchProviderIdentity({ sessionHeaderName: event.target.value })
+													}
+												/>
+												<p className="ref-settings-field-hint">
+													{t('settings.general.identitySessionHeaderNameHint')}
+												</p>
+											</div>
+
+											<div className="ref-settings-field">
+												<span>{t('settings.general.identitySystemPromptText')}</span>
 													<textarea
 														value={resolvedProviderIdentity.systemPromptPrefix}
 														spellCheck={false}
@@ -1483,20 +1566,66 @@ export function SettingsPage({
 														}
 													/>
 													<p className="ref-settings-field-hint">
-														{t('settings.general.identitySystemPromptTextHint')}
-													</p>
-												</div>
-											</>
-										) : (
+													{t('settings.general.identitySystemPromptTextHint')}
+												</p>
+											</div>
+
+											<div className="ref-settings-field">
+												<span>{t('settings.general.identityExtraHeaders')}</span>
+												{(providerIdentity.extraHeaders ?? []).map((header) => (
+													<div key={header.id} className="ref-settings-identity-extra-row">
+														<input
+															type="text"
+															value={header.name}
+															spellCheck={false}
+															placeholder={t('settings.general.identityExtraHeaderNamePlaceholder')}
+															onChange={(event) =>
+																patchIdentityExtraHeader(header.id, { name: event.target.value })
+															}
+														/>
+														<input
+															type="text"
+															value={header.value}
+															spellCheck={false}
+															placeholder={t('settings.general.identityExtraHeaderValuePlaceholder')}
+															onChange={(event) =>
+																patchIdentityExtraHeader(header.id, { value: event.target.value })
+															}
+														/>
+														<button
+															type="button"
+															className="ref-settings-identity-extra-remove"
+															aria-label={t('settings.general.identityExtraHeaderRemove')}
+															onClick={() => removeIdentityExtraHeader(header.id)}
+														>
+															×
+														</button>
+													</div>
+												))}
+												<button
+													type="button"
+													className="ref-settings-identity-extra-add"
+													onClick={addIdentityExtraHeader}
+												>
+													{t('settings.general.identityExtraHeaderAdd')}
+												</button>
+												<p className="ref-settings-field-hint">
+													{t('settings.general.identityExtraHeadersHint')}
+												</p>
+											</div>
+										</>
+									) : (
 											<p className="ref-settings-field-hint" style={{ marginTop: 4 }}>
-												{resolvedProviderIdentity.preset === 'claude-code'
-													? t('settings.general.identityPresetClaudeCodeHint')
-													: resolvedProviderIdentity.preset === 'codex'
-													? t('settings.general.identityPresetCodexHint')
-													: resolvedProviderIdentity.preset === 'antigravity'
-													? t('settings.general.identityPresetAntigravityHint')
-													: t('settings.general.identityPresetYunaHint')}
-											</p>
+											{resolvedProviderIdentity.preset === 'claude-code'
+												? t('settings.general.identityPresetClaudeCodeHint')
+												: resolvedProviderIdentity.preset === 'codex'
+												? t('settings.general.identityPresetCodexHint')
+												: resolvedProviderIdentity.preset === 'antigravity'
+												? t('settings.general.identityPresetAntigravityHint')
+												: resolvedProviderIdentity.preset === 'opencode'
+												? t('settings.general.identityPresetOpenCodeHint')
+												: t('settings.general.identityPresetYunaHint')}
+										</p>
 										)}
 									</div>
 
@@ -1789,13 +1918,14 @@ export function SettingsPage({
 																		patchProviderIdentityOverride(prov.id, { preset });
 																	}}
 																	options={[
-																		{ value: 'inherit', label: t('settings.providerIdentityInherit') },
-																		{ value: 'yuna-default', label: t('settings.general.identityPreset.yuna') },
-																		{ value: 'claude-code', label: t('settings.general.identityPreset.claudeCode') },
-																		{ value: 'codex', label: t('settings.general.identityPreset.codex') },
-																		{ value: 'antigravity', label: t('settings.general.identityPreset.antigravity') },
-																		{ value: 'custom', label: t('settings.general.identityPreset.custom') },
-																	]}
+																	{ value: 'inherit', label: t('settings.providerIdentityInherit') },
+																	{ value: 'yuna-default', label: t('settings.general.identityPreset.yuna') },
+																	{ value: 'claude-code', label: t('settings.general.identityPreset.claudeCode') },
+																	{ value: 'codex', label: t('settings.general.identityPreset.codex') },
+																	{ value: 'antigravity', label: t('settings.general.identityPreset.antigravity') },
+																	{ value: 'opencode', label: t('settings.general.identityPreset.opencode') },
+																	{ value: 'custom', label: t('settings.general.identityPreset.custom') },
+																]}
 																/>
 																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
 																	{identityPreset === 'inherit'

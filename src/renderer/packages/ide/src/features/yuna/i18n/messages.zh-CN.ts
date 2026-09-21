@@ -1438,6 +1438,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.identityPreset.claudeCode': 'Claude Code',
   'settings.general.identityPreset.codex': 'Codex CLI',
   'settings.general.identityPreset.antigravity': 'Antigravity',
+  'settings.general.identityPreset.opencode': 'OpenCode',
   'settings.general.identityPreset.custom': '自定义',
   'settings.general.identityPresetYunaHint':
   	'使用 Yuna 的默认标识格式：Yuna 风格的 User-Agent、X-Yuna-Session-Id、Yuna metadata 和 Yuna 系统提示前缀。',
@@ -1447,6 +1448,8 @@ export const messagesZhCN: Record<string, string> = {
   	'与 CLIProxyAPI 的 Codex TUI 指纹对齐：User-Agent 为 codex-tui/0.118.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (codex-tui; 0.118.0)，并附带 Originator: codex-tui。',
   'settings.general.identityPresetAntigravityHint':
   	'与 CLIProxyAPI 的 Antigravity 指纹对齐：User-Agent 为 antigravity/1.21.9 darwin/arm64，系统提示切到 Antigravity agent 风格。',
+  'settings.general.identityPresetOpenCodeHint':
+  	'与 OpenCode Go 网关要求对齐：User-Agent 为 opencode/1.18.31，并携带 x-opencode-session（每个会话稳定，网关必需，缺失将被拒绝）。',
   'settings.general.identityEnabled': '启用提供商身份信号',
   'settings.general.identityEnabledDesc':
   	'统一控制 User-Agent、额外请求头、Anthropic metadata 和系统提示前缀。某些严格网关不接受自定义头时，可以先关闭后再逐项启用。',
@@ -1469,9 +1472,23 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.identityEntrypointHint':
   	'用于 User-Agent 和 Anthropic metadata，默认 `desktop`。',
   'settings.general.identityAppHeader': 'x-app 值',
+  'settings.general.identityAppHeaderName': 'x-app 头名与值',
+  'settings.general.identityAppHeaderNameHint':
+  	'左侧为请求头 key 名、右侧为值；头名留空恢复默认 x-app，值留空恢复默认 desktop。',
   'settings.general.identityClientApp': 'x-client-app 值',
-  'settings.general.identityClientAppHint':
-  	'如果某些网关会对未知头报错，可以关闭「附加 HTTP 头」或将值改成你自己的网关约定。',
+  'settings.general.identityClientAppHeaderName': 'x-client-app 头名与值',
+  'settings.general.identityClientAppHeaderNameHint':
+  	'左侧为请求头 key 名、右侧为值；头名留空恢复默认 x-client-app，值留空恢复默认 yuna-ide。',
+  'settings.general.identitySessionHeaderName': '会话头名',
+  'settings.general.identitySessionHeaderNameHint':
+  	'自定义会话头的 key 名；留空恢复默认 X-Yuna-Session-Id。头值由运行时自动生成，无需手填。',
+  'settings.general.identityExtraHeaders': '额外请求头',
+  'settings.general.identityExtraHeadersHint':
+  	'追加任意请求头（名字 + 值），随身份信号一并发送；名字为空的行会被忽略，同名头会覆盖内置身份头。',
+  'settings.general.identityExtraHeaderAdd': '添加请求头',
+  'settings.general.identityExtraHeaderRemove': '移除该请求头',
+  'settings.general.identityExtraHeaderNamePlaceholder': '请求头名（如 X-Custom-Auth）',
+  'settings.general.identityExtraHeaderValuePlaceholder': '请求头值',
   'settings.general.identitySystemPromptText': '系统提示前缀',
   'settings.general.identitySystemPromptTextHint':
   	'默认值会告诉模型“你正在 Yuna IDE 中运行”；你也可以按自己的产品口径改写。',

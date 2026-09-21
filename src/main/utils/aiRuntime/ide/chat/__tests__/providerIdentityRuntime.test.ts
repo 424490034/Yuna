@@ -1,9 +1,15 @@
 import {
+  buildProviderIdentityHeaders,
   defaultProviderIdentitySettings,
+  deriveOpencodeThreadIdSessionId,
   formatResolvedProviderIdentityUserAgent,
+  OPENCODE_EMULATED_VERSION,
   resolveProviderIdentitySettings,
   type ProviderIdentitySettings,
 } from '../providerIdentityRuntime';
+
+/** opencode 会话 ID 格式：ses_ 前缀 + 26 位 [A-Za-z0-9_-] */
+const OPENCODE_SESSION_PATTERN = /^ses_[A-Za-z0-9_-]{26}$/;
 
 /** preset 推断与字段回退 */
 describe('resolveProviderIdentitySettings', () => {
@@ -66,6 +72,137 @@ describe('formatResolvedProviderIdentityUserAgent', () => {
   it('formats antigravity fixed UA', () => {
     const r = resolveProviderIdentitySettings({ preset: 'antigravity' });
     expect(formatResolvedProviderIdentityUserAgent(r, '1.2.3')).toMatch(/^antigravity\//);
+  });
+});
+
+/** opencode 预设：OpenCode Go 网关指纹（UA + x-opencode-session） */
+describe('opencode preset', () => {
+  it('resolves opencode preset with x-opencode-session header name', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'opencode' });
+    expect(r.preset).toBe('opencode');
+    expect(r.userAgentMode).toBe('opencode');
+    expect(r.userAgentProduct).toBe('opencode');
+    expect(r.sessionHeaderName).toBe('x-opencode-session');
+    expect(r.appHeaderValue).toBe('');
+    expect(r.clientAppValue).toBe('');
+    expect(r.systemPromptPrefix).toContain('OpenCode');
+  });
+
+  it('formats opencode UA with emulated version (not app version)', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'opencode' });
+    expect(formatResolvedProviderIdentityUserAgent(r, '1.2.3')).toBe(
+      `opencode/${OPENCODE_EMULATED_VERSION}`,
+    );
+  });
+});
+
+/** 每线程稳定会话 ID：确定性派生，重启后同线程不变 */
+describe('deriveOpencodeThreadIdSessionId', () => {
+  it('derives a stable ses_ id for the same threadId', () => {
+    const first = deriveOpencodeThreadIdSessionId('thread-1');
+    const second = deriveOpencodeThreadIdSessionId('thread-1');
+    expect(first).toBe(second);
+    expect(first).toMatch(OPENCODE_SESSION_PATTERN);
+  });
+
+  it('derives different ids for different threadIds', () => {
+    const first = deriveOpencodeThreadIdSessionId('thread-1');
+    const second = deriveOpencodeThreadIdSessionId('thread-2');
+    expect(first).not.toBe(second);
+    expect(second).toMatch(OPENCODE_SESSION_PATTERN);
+  });
+});
+
+/** opencode 请求头构造：会话头注入与每线程优先级 */
+describe('buildProviderIdentityHeaders opencode', () => {
+  it('injects ses_ fallback session header without explicit sessionId', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'opencode' });
+    expect(headers['x-opencode-session']).toMatch(OPENCODE_SESSION_PATTERN);
+    expect(headers['User-Agent']).toBe(`opencode/${OPENCODE_EMULATED_VERSION}`);
+    expect(headers['x-app']).toBeUndefined();
+    expect(headers['x-client-app']).toBeUndefined();
+    expect(headers['originator']).toBeUndefined();
+  });
+
+  it('prefers per-thread sessionId for opencode preset', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', 'ses_thread-1');
+    expect(headers['x-opencode-session']).toBe('ses_thread-1');
+  });
+
+  it('falls back to ses_ id when explicit sessionId is blank', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', '   ');
+    expect(headers['x-opencode-session']).toMatch(OPENCODE_SESSION_PATTERN);
+  });
+
+  it('keeps legacy uuid session header for claude-code even with sessionId', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'claude-code' }, '1.2.3', 'ses_thread-1');
+    expect(headers['X-Claude-Code-Session-Id']).not.toBe('ses_thread-1');
+  });
+});
+
+/** 自定义预设请求头扩展：key 名可编辑 + 额外请求头 */
+describe('custom preset header customization', () => {
+  it('uses default header names when custom names are blank', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'custom', appHeaderValue: 'desktop' });
+    expect(r.appHeaderName).toBe('x-app');
+    expect(r.clientAppHeaderName).toBe('x-client-app');
+    expect(r.sessionHeaderName).toBe('X-Yuna-Session-Id');
+    expect(r.extraHeaders).toEqual([]);
+  });
+
+  it('resolves custom header names and session header name', () => {
+    const r = resolveProviderIdentitySettings({
+      preset: 'custom',
+      appHeaderName: 'X-My-App',
+      clientAppHeaderName: 'X-My-Client',
+      sessionHeaderName: 'X-My-Session',
+    });
+    expect(r.appHeaderName).toBe('X-My-App');
+    expect(r.clientAppHeaderName).toBe('X-My-Client');
+    expect(r.sessionHeaderName).toBe('X-My-Session');
+  });
+
+  it('builds headers with custom names and extra headers', () => {
+    const headers = buildProviderIdentityHeaders({
+      preset: 'custom',
+      appHeaderName: 'X-My-App',
+      appHeaderValue: 'desktop',
+      clientAppHeaderName: 'X-My-Client',
+      clientAppValue: 'my-client',
+      sessionHeaderName: 'X-My-Session',
+      extraHeaders: [
+        { id: 'h1', name: 'X-Custom-Auth', value: 'token' },
+        { id: 'h2', name: '   ', value: 'skipped' },
+      ],
+    });
+    expect(headers['X-My-App']).toBe('desktop');
+    expect(headers['X-My-Client']).toBe('my-client');
+    expect(headers['X-My-Session']).toBeTruthy();
+    expect(headers['X-Custom-Auth']).toBe('token');
+    expect(headers['x-app']).toBeUndefined();
+    expect(headers['x-client-app']).toBeUndefined();
+  });
+
+  it('falls back to default header name when custom name has invalid chars', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'custom', appHeaderName: 'bad name' });
+    expect(r.appHeaderName).toBe('x-app');
+  });
+
+  it('filters extra headers with blank or invalid names before sending', () => {
+    const headers = buildProviderIdentityHeaders({
+      preset: 'custom',
+      extraHeaders: [
+        { id: 'h1', name: 'bad name', value: 'x' },
+        { id: 'h2', name: 'X-Ok', value: 'y' },
+      ],
+    });
+    expect(headers['X-Ok']).toBe('y');
+    expect(Object.keys(headers).some((key) => key.includes(' '))).toBe(false);
+  });
+
+  it('keeps runtime uuid session value for custom preset', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'custom' });
+    expect(headers['X-Yuna-Session-Id']).not.toMatch(/^ses_/);
   });
 });
 

@@ -374,7 +374,9 @@ import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
   buildProviderIdentityHeaders,
+  deriveOpencodeThreadIdSessionId,
   prependProviderIdentitySystemPrompt,
+  type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
 import {
   resolveToolPermissionFromRules,
@@ -1299,8 +1301,7 @@ export async function generateIdeThreadTitle(
     // info 身份预设请求头注入（与主轮同语义）：通用设置身份域随标题请求下发
     resolution.config.headers = {
       ...buildProviderIdentityHeaders(
-        readAgentSettingsSnapshot().providerIdentity as
-          Parameters<typeof buildProviderIdentityHeaders>[0] | undefined,
+        readProviderIdentitySettings(),
         app.getVersion(),
       ),
       ...(resolution.config.headers ?? {}),
@@ -1521,6 +1522,24 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
     return legacy as Record<string, unknown>;
   }
   return {};
+}
+
+/**
+ * 读取「身份预设」域设置（渲染层经 settings:set 写在快照顶层 providerIdentity 键，非 agent 域）。
+ * 非对象形状时返回 undefined，由身份运行时回退默认预设。
+ */
+function readProviderIdentitySettings(): ProviderIdentitySettings | undefined {
+  try {
+    const snapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as { providerIdentity?: unknown } | undefined;
+    const raw = snapshot?.providerIdentity;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as ProviderIdentitySettings)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -7942,12 +7961,13 @@ export async function runIdeChatTurn(
     return;
   }
   // info 身份预设请求头注入：通用设置的「身份预设」域（User-Agent/x-app/会话头等）
+  // info opencode 预设按 threadId 派生每会话稳定 ses_ 会话 id（OpenCode Go 网关要求）
   // info 账户自定义头优先（identity 头在底层，账户头覆盖同键）
   resolution.config.headers = {
     ...buildProviderIdentityHeaders(
-      readAgentSettingsSnapshot().providerIdentity as
-        Parameters<typeof buildProviderIdentityHeaders>[0] | undefined,
+      readProviderIdentitySettings(),
       app.getVersion(),
+      deriveOpencodeThreadIdSessionId(threadId),
     ),
     ...(resolution.config.headers ?? {}),
   };
@@ -8112,8 +8132,7 @@ export async function runIdeChatTurn(
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（通用设置的「身份预设」域；重复前缀幂等跳过）
     const baseSystem = prependProviderIdentitySystemPrompt(
-      readAgentSettingsSnapshot().providerIdentity as
-        Parameters<typeof prependProviderIdentitySystemPrompt>[0] | undefined,
+      readProviderIdentitySettings(),
       await buildIdeSystemPrompt(
         threadId,
         workspaceRoot,

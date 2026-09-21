@@ -3,31 +3,56 @@ export type ProviderIdentityPreset =
 	| 'antigravity'
 	| 'claude-code'
 	| 'codex'
+	| 'opencode'
 	| 'custom'
 	| 'inherit';
+
+/** 额外请求头（custom 预设追加发送） */
+export type ProviderIdentityExtraHeader = {
+	id: string;
+	name: string;
+	value: string;
+};
 
 export type ProviderIdentitySettings = {
 	preset?: ProviderIdentityPreset;
 	userAgentProduct?: string;
 	entrypoint?: string;
+	/** x-app 头的 key 名（仅 custom 预设消费） */
+	appHeaderName?: string;
 	appHeaderValue?: string;
+	/** x-client-app 头的 key 名（仅 custom 预设消费） */
+	clientAppHeaderName?: string;
 	clientAppValue?: string;
+	/** 会话头 key 名（仅 custom 预设消费；其余预设由指纹固定） */
+	sessionHeaderName?: string;
 	systemPromptPrefix?: string;
+	/** 任意追加请求头（仅 custom 预设消费） */
+	extraHeaders?: ProviderIdentityExtraHeader[];
 };
 
 export type ResolvedProviderIdentitySettings = {
 	preset: ProviderIdentityPreset;
-	userAgentMode: 'generic' | 'antigravity' | 'claude-code' | 'codex';
+	userAgentMode: 'generic' | 'antigravity' | 'claude-code' | 'codex' | 'opencode';
 	userAgentProduct: string;
 	entrypoint: string;
+	appHeaderName: string;
 	appHeaderValue: string;
+	clientAppHeaderName: string;
 	clientAppValue: string;
 	sessionHeaderName: string;
 	systemPromptPrefix: string;
 	anthropicMetadataMode: 'async' | 'claude-code';
 	/** Optional value for the upstream `originator` header (used by Codex). */
 	originatorHeaderValue?: string;
+	/** 追加请求头（custom 预设；其余预设恒空） */
+	extraHeaders: ProviderIdentityExtraHeader[];
 };
+
+/** x-app 头默认 key 名 */
+export const DEFAULT_APP_HEADER_NAME = 'x-app';
+/** x-client-app 头默认 key 名 */
+export const DEFAULT_CLIENT_APP_HEADER_NAME = 'x-client-app';
 
 export const PROVIDER_IDENTITY_VERSION_PREVIEW = '<version>';
 export const PROVIDER_IDENTITY_SESSION_PREVIEW = '<runtime-session-id>';
@@ -36,6 +61,8 @@ export const PROVIDER_IDENTITY_DEVICE_ID_PREVIEW = '<device-id>';
 export const CLAUDE_CODE_EMULATED_VERSION = '2.1.63';
 export const CODEX_EMULATED_VERSION = '0.118.0';
 export const ANTIGRAVITY_EMULATED_VERSION = '1.21.9';
+/** OpenCode CLI 模拟版本（OpenCode Go 网关指纹用） */
+export const OPENCODE_EMULATED_VERSION = '1.18.31';
 /**
  * CLIProxyAPI's Codex executor defaults to the Codex TUI fingerprint:
  * `codex-tui/0.118.0 (...)` plus `Originator: codex-tui`.
@@ -48,11 +75,14 @@ const ASYNC_DEFAULT_IDENTITY: ResolvedProviderIdentitySettings = {
 	userAgentMode: 'generic',
 	userAgentProduct: 'yuna-ide',
 	entrypoint: 'desktop',
+	appHeaderName: DEFAULT_APP_HEADER_NAME,
 	appHeaderValue: 'desktop',
+	clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
 	clientAppValue: 'yuna-ide',
 	sessionHeaderName: 'X-Yuna-Session-Id',
 	systemPromptPrefix: 'You are Yuna, the AI coding assistant running inside Yuna IDE.',
 	anthropicMetadataMode: 'async',
+	extraHeaders: [],
 };
 
 const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -60,11 +90,14 @@ const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
 	userAgentMode: 'claude-code',
 	userAgentProduct: 'claude-cli',
 	entrypoint: 'cli',
+	appHeaderName: DEFAULT_APP_HEADER_NAME,
 	appHeaderValue: 'cli',
+	clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
 	clientAppValue: '',
 	sessionHeaderName: 'X-Claude-Code-Session-Id',
 	systemPromptPrefix: "You are Claude Code, Anthropic's official CLI for Claude.",
 	anthropicMetadataMode: 'claude-code',
+	extraHeaders: [],
 };
 
 const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -75,7 +108,9 @@ const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
 	// CLIProxyAPI's Codex executor doesn't send `x-app` / `x-client-app`. We keep these fields
 	// because they're required by the shared shape, but leave them blank so
 	// the identity-headers builder skips them.
+	appHeaderName: DEFAULT_APP_HEADER_NAME,
 	appHeaderValue: '',
+	clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
 	clientAppValue: '',
 	// CLIProxyAPI sets Session_id on Mac-like Codex-TUI requests at runtime;
 	// this shared preset leaves the generic session header empty.
@@ -84,6 +119,7 @@ const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
 		'You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open source project led by OpenAI. You are expected to be precise, safe, and helpful.',
 	anthropicMetadataMode: 'async',
 	originatorHeaderValue: CODEX_ORIGINATOR,
+	extraHeaders: [],
 };
 
 const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -91,17 +127,61 @@ const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
 	userAgentMode: 'antigravity',
 	userAgentProduct: 'antigravity',
 	entrypoint: 'desktop',
+	appHeaderName: DEFAULT_APP_HEADER_NAME,
 	appHeaderValue: '',
+	clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
 	clientAppValue: '',
 	sessionHeaderName: '',
 	systemPromptPrefix:
 		'You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.',
 	anthropicMetadataMode: 'async',
+	extraHeaders: [],
+};
+
+const OPENCODE_IDENTITY: ResolvedProviderIdentitySettings = {
+	preset: 'opencode',
+	userAgentMode: 'opencode',
+	userAgentProduct: 'opencode',
+	entrypoint: 'desktop',
+	// OpenCode Go 网关仅要求自识别 UA 与 x-opencode-session，无 x-app / x-client-app / originator
+	appHeaderName: DEFAULT_APP_HEADER_NAME,
+	appHeaderValue: '',
+	clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
+	clientAppValue: '',
+	sessionHeaderName: 'x-opencode-session',
+	systemPromptPrefix: 'You are OpenCode, an open source AI coding agent.',
+	anthropicMetadataMode: 'async',
+	extraHeaders: [],
 };
 
 function cleanToken(value: unknown, fallback: string): string {
 	const raw = typeof value === 'string' ? value.trim() : '';
 	return raw || fallback;
+}
+
+/** HTTP 头名合法性（RFC token 字符集；非法名会被底层 HTTP 栈拒绝整个请求） */
+function isValidHeaderName(name: string): boolean {
+	return /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name);
+}
+
+/** 头名净化：空值或含非法字符时回退默认 */
+function normalizeHeaderName(value: unknown, fallback: string): string {
+	const name = cleanToken(value, fallback);
+	return isValidHeaderName(name) ? name : fallback;
+}
+
+/** 额外请求头净化：丢弃空名/非法名条目，名字与值去首尾空白 */
+function sanitizeExtraHeaders(raw?: ProviderIdentityExtraHeader[]): ProviderIdentityExtraHeader[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return raw
+		.map((item, index) => ({
+			id: cleanToken(item?.id, `extra-header-${index}`),
+			name: typeof item?.name === 'string' ? item.name.trim() : '',
+			value: typeof item?.value === 'string' ? item.value.trim() : '',
+		}))
+		.filter((item) => item.name.length > 0 && isValidHeaderName(item.name));
 }
 
 function isPreset(value: unknown): value is ProviderIdentityPreset {
@@ -110,6 +190,7 @@ function isPreset(value: unknown): value is ProviderIdentityPreset {
 		value === 'antigravity' ||
 		value === 'claude-code' ||
 		value === 'codex' ||
+		value === 'opencode' ||
 		value === 'custom' ||
 		value === 'inherit'
 	);
@@ -189,17 +270,23 @@ export function resolveProviderIdentitySettings(
 	if (preset === 'codex') {
 		return { ...CODEX_IDENTITY };
 	}
+	if (preset === 'opencode') {
+		return { ...OPENCODE_IDENTITY };
+	}
 	if (preset === 'custom') {
 		return {
 			preset,
 			userAgentMode: 'generic',
 			userAgentProduct: cleanToken(raw?.userAgentProduct, ASYNC_DEFAULT_IDENTITY.userAgentProduct),
 			entrypoint: cleanToken(raw?.entrypoint, ASYNC_DEFAULT_IDENTITY.entrypoint),
+			appHeaderName: normalizeHeaderName(raw?.appHeaderName, DEFAULT_APP_HEADER_NAME),
 			appHeaderValue: cleanToken(raw?.appHeaderValue, ASYNC_DEFAULT_IDENTITY.appHeaderValue),
+			clientAppHeaderName: normalizeHeaderName(raw?.clientAppHeaderName, DEFAULT_CLIENT_APP_HEADER_NAME),
 			clientAppValue: cleanToken(raw?.clientAppValue, ASYNC_DEFAULT_IDENTITY.clientAppValue),
-			sessionHeaderName: ASYNC_DEFAULT_IDENTITY.sessionHeaderName,
+			sessionHeaderName: normalizeHeaderName(raw?.sessionHeaderName, ASYNC_DEFAULT_IDENTITY.sessionHeaderName),
 			systemPromptPrefix: cleanToken(raw?.systemPromptPrefix, ASYNC_DEFAULT_IDENTITY.systemPromptPrefix),
 			anthropicMetadataMode: 'async',
+			extraHeaders: sanitizeExtraHeaders(raw?.extraHeaders),
 		};
 	}
 	return { ...ASYNC_DEFAULT_IDENTITY };
@@ -223,7 +310,7 @@ export function resolveProviderIdentityWithOverride(
 
 export function providerIdentityPresetOptions(): Array<{
 	id: ProviderIdentityPreset;
-	userAgentMode: 'generic' | 'antigravity' | 'claude-code' | 'codex';
+	userAgentMode: 'generic' | 'antigravity' | 'claude-code' | 'codex' | 'opencode';
 	label: string;
 }> {
 	return [
@@ -231,6 +318,7 @@ export function providerIdentityPresetOptions(): Array<{
 		{ id: 'claude-code', userAgentMode: 'claude-code', label: 'Claude Code' },
 		{ id: 'codex', userAgentMode: 'codex', label: 'Codex CLI' },
 		{ id: 'antigravity', userAgentMode: 'antigravity', label: 'Antigravity' },
+		{ id: 'opencode', userAgentMode: 'opencode', label: 'OpenCode' },
 		{ id: 'custom', userAgentMode: 'generic', label: 'Custom' },
 	];
 }
@@ -249,6 +337,10 @@ export function formatResolvedProviderIdentityUserAgent(
 	}
 	if (settings.userAgentMode === 'antigravity') {
 		return ANTIGRAVITY_USER_AGENT;
+	}
+	if (settings.userAgentMode === 'opencode') {
+		// OpenCode UA 用模拟版本常量（与 codex/claude-code 预设同策略），形如 opencode/1.18.31
+		return `opencode/${OPENCODE_EMULATED_VERSION}`;
 	}
 	const parts = [settings.entrypoint];
 	if (settings.clientAppValue.trim()) {
@@ -269,16 +361,28 @@ export function buildProviderIdentityPreview(raw?: ProviderIdentitySettings | nu
 		['User-Agent', formatResolvedProviderIdentityUserAgent(settings)],
 	];
 	if (settings.appHeaderValue.trim()) {
-		headers.push(['x-app', settings.appHeaderValue]);
+		headers.push([settings.appHeaderName || DEFAULT_APP_HEADER_NAME, settings.appHeaderValue]);
 	}
 	if (settings.clientAppValue.trim()) {
-		headers.push(['x-client-app', settings.clientAppValue]);
+		headers.push([settings.clientAppHeaderName || DEFAULT_CLIENT_APP_HEADER_NAME, settings.clientAppValue]);
 	}
 	if (settings.originatorHeaderValue) {
 		headers.push(['originator', settings.originatorHeaderValue]);
 	}
 	if (settings.sessionHeaderName.trim()) {
-		headers.push([settings.sessionHeaderName, PROVIDER_IDENTITY_SESSION_PREVIEW]);
+		// opencode 会话 id 为 ses_ 前缀格式，预览需体现 OpenCode Go 的格式要求
+		headers.push([
+			settings.sessionHeaderName,
+			settings.userAgentMode === 'opencode'
+				? `ses_${PROVIDER_IDENTITY_SESSION_PREVIEW}`
+				: PROVIDER_IDENTITY_SESSION_PREVIEW,
+		]);
+	}
+	// custom 预设追加的额外请求头（与运行时构造顺序一致）
+	for (const extra of settings.extraHeaders) {
+		if (extra.name) {
+			headers.push([extra.name, extra.value]);
+		}
 	}
 	return {
 		preset: settings.preset,
