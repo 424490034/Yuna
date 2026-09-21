@@ -367,14 +367,22 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 						</div>
 					) : null}
 					<header className="ref-agent-session-single-head">
-						<div className="ref-agent-session-single-title-stack">
-							<span className="ref-agent-session-kicker">{t('agent.session.kicker')}</span>
-							<strong className="ref-agent-session-single-title">{selectedAgent.title}</strong>
-							<span className={`ref-agent-session-status ref-agent-session-status--${selectedAgent.status}`}>
-								{statusLabel(t, selectedAgent.status)}
+					<div className="ref-agent-session-single-title-stack">
+						<span className="ref-agent-session-kicker">{t('agent.session.kicker')}</span>
+						<strong className="ref-agent-session-single-title">{selectedAgent.title}</strong>
+						<span className={`ref-agent-session-status ref-agent-session-status--${selectedAgent.status}`}>
+							{statusLabel(t, selectedAgent.status)}
+						</span>
+						{selectedAgent.usage ? (
+							<span className="ref-agent-session-usage" title={t('agent.session.usageTitle')}>
+								{t('agent.session.usageLabel', {
+									input: selectedAgent.usage.inputTokens,
+									output: selectedAgent.usage.outputTokens,
+								})}
 							</span>
-						</div>
-						{canInteract ? (
+						) : null}
+					</div>
+					{canInteract ? (
 							<div className="ref-agent-session-actions">
 								{onOpenAgentTranscript && selectedAgent.transcriptPath ? (
 									<button

@@ -451,10 +451,18 @@ export function registerSubAgentLiveTextSink(
 /** 子 agent 快照视图（live/messages 语义与运行时快照一致） */
 export type SubAgentSnapshotView = {
   id: string;
-  status: 'running' | 'completed' | 'failed' | 'stopped';
+  status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'stopped';
   title: string;
   lastResultSummary: string;
+  /** 输出摘要（最后 assistant 骨架/live/结果；面板卡片悬浮摘要数据源） */
+  lastOutputSummary: string;
   lastError: string | null;
+  /** 本轮 token 用量（抽屉用量展示数据源；未采集时缺省） */
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+  };
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   liveThinking: string;
   liveOutput: string;
@@ -481,13 +489,23 @@ export function getSubAgentSnapshotView(
     return null;
   }
   const running = task.status === 'running';
+  // info 输出摘要（对齐上游 summaryText 语义）：最后 assistant 骨架优先，回退 live 正文/终态结果
+  const lastAssistant = [...(task.messages ?? [])]
+    .reverse()
+    .find((m) => m.role === 'assistant' && m.content.trim());
+  const outputSummarySource =
+    lastAssistant?.content ?? task.liveOutput ?? task.result ?? '';
   return {
     id: task.id,
     status: task.status,
     title: subAgentTaskTitle(task),
     lastResultSummary: task.result ?? '',
+    // info 面板卡片悬浮摘要数据源（此前恒空，快照契约缩水点补齐）
+    lastOutputSummary: tailLiveText(outputSummarySource, 200),
     lastError: task.status === 'failed' ? (task.result ?? null) : null,
     messages: (task.messages ?? []).map((m) => ({ ...m })),
+    // info 用量随快照透传（抽屉 token 展示数据源；usage 面板含子代理消耗）
+    ...(task.usage ? { usage: task.usage } : {}),
     // info live 字段仅运行中透传（exposeLiveTail = Boolean(runtime.runPromise)）
     liveThinking: running ? tailLiveText(task.liveThinking ?? '') : '',
     liveOutput: running ? tailLiveText(task.liveOutput ?? '') : '',
@@ -523,6 +541,72 @@ export function restoreSubAgentRegistry(data: unknown): void {
   subAgentRegistry.restore(
     data as Parameters<typeof subAgentRegistry.restore>[0],
   );
+}
+
+/** 面板通道：向运行中子任务注入输入（排队 + interrupt 抢占；复用 send_input 工具语义） */
+export function sendSubAgentTaskInput(
+  taskId: string,
+  message: string,
+  interrupt: boolean,
+): { ok: boolean; error?: string } {
+  const task = subAgentRegistry.get(taskId);
+  if (!task) {
+    return { ok: false, error: `task not found (${taskId})` };
+  }
+  // info 入队受理（running 校验在 Core 层：终态任务明确指引 resume_agent）
+  const queued = subAgentRegistry.queueInput(taskId, message);
+  if (!queued.ok) {
+    return queued;
+  }
+  // info interrupt 抢占：中止当前轮，后台循环识别「中断 + 队列非空」自动续跑（不落 failed）
+  if (interrupt) {
+    const runtime = task.runtime as
+      | { controller?: AbortController }
+      | undefined;
+    runtime?.controller?.abort();
+  }
+  return { ok: true };
+}
+
+/** 面板通道：查询子任务是否处于活跃运行（wait 轮询判定；waiting_input 同样在等） */
+export function isSubAgentTaskActive(taskId: string): boolean {
+  const status = subAgentRegistry.get(taskId)?.status;
+  return status === 'running' || status === 'waiting_input';
+}
+
+/** 面板通道：查询子任务状态（wait 状态表数据源；不存在返回 null） */
+export function getSubAgentTaskStatus(taskId: string): string | null {
+  return subAgentRegistry.get(taskId)?.status ?? null;
+}
+
+/** 面板通道：关闭运行中子任务（abort + stopped 终态 + 审批清理 + live 清段；对齐 close_agent 工具语义） */
+export function closeSubAgentTask(
+  yunaWinId: string,
+  threadId: string,
+  taskId: string,
+): { ok: boolean; changed: boolean; error?: string } {
+  const task = subAgentRegistry.get(taskId);
+  if (!task) {
+    return { ok: false, changed: false, error: `task not found (${taskId})` };
+  }
+  // info 幂等：已终态直接成功
+  if (task.status !== 'running' && task.status !== 'waiting_input') {
+    return { ok: true, changed: false };
+  }
+  const runtime = task.runtime as { controller?: AbortController } | undefined;
+  runtime?.controller?.abort();
+  const stopped = subAgentRegistry.finish(taskId, 'stopped', '已被用户关闭');
+  if (stopped) {
+    // info 终态时拒绝解锁其全部挂起审批（gate 清理，防等待器泄漏）+ live 清段
+    resolveApprovalWaitersForAgent(taskId);
+    clearSubAgentLiveSink(yunaWinId, threadId, taskId);
+  }
+  return { ok: true, changed: stopped };
+}
+
+/** 面板通道：子任务等待用户输入标记（提问门挂起/解除，卡片即时切换） */
+export function markSubAgentTaskWaiting(taskId: string, waiting: boolean): void {
+  subAgentRegistry.markWaiting(taskId, waiting);
 }
 
 /** 子 agent 终态清段（live 三字段收敛 + 快照推送；transcript 落盘文件保留） */
@@ -4838,30 +4922,40 @@ export async function buildIdeToolSet(
           if (resumedInput) {
             return JSON.stringify({ answers: resumedInput }, null, 2);
           }
-          return waitUserInput({
-            threadId: interaction.threadId,
-            signal: interaction.signal,
-            emit: (req) =>
-              pushIdeChatEvent(interaction.yunaWinId, {
-                type: 'user_input_request',
-                threadId: interaction.threadId,
-                request: {
-                  requestId: req.requestId,
-                  agentId: req.agentId,
-                  agentTitle: req.agentTitle,
-                  questions: req.questions,
-                  createdAt: req.createdAt,
-                },
-              }),
-            questions: normalized.questions,
-            // info 子代理发起的提问：透传 agentId/agentTitle，渲染层弹框标注「来自子任务」
-            ...(interaction.agentId
-              ? {
-                  agentId: interaction.agentId,
-                  agentTitle: interaction.agentTitle ?? interaction.agentId,
-                }
-              : {}),
-          });
+          // info 子任务发起的提问：挂起期间任务标记 waiting_input（面板卡片即时切换，门解除回 running）
+          if (interaction.agentId) {
+            markSubAgentTaskWaiting(interaction.agentId, true);
+          }
+          try {
+            return await waitUserInput({
+              threadId: interaction.threadId,
+              signal: interaction.signal,
+              emit: (req) =>
+                pushIdeChatEvent(interaction.yunaWinId, {
+                  type: 'user_input_request',
+                  threadId: interaction.threadId,
+                  request: {
+                    requestId: req.requestId,
+                    agentId: req.agentId,
+                    agentTitle: req.agentTitle,
+                    questions: req.questions,
+                    createdAt: req.createdAt,
+                  },
+                }),
+              questions: normalized.questions,
+              // info 子代理发起的提问：透传 agentId/agentTitle，渲染层弹框标注「来自子任务」
+              ...(interaction.agentId
+                ? {
+                    agentId: interaction.agentId,
+                    agentTitle: interaction.agentTitle ?? interaction.agentId,
+                  }
+                : {}),
+            });
+          } finally {
+            if (interaction.agentId) {
+              markSubAgentTaskWaiting(interaction.agentId, false);
+            }
+          }
         },
       });
     }
@@ -5736,14 +5830,24 @@ export async function buildIdeToolSet(
       });
       set['TaskGet'] = aiTool({
         description:
-          'Read sub-agent task metadata (status/prompt/result) by taskId.',
+          'Read sub-agent task metadata (status/prompt/result/type/timing/usage) by taskId.',
         inputSchema: z.object({ taskId: z.string().min(1) }),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
           if (!task) {
             return `error: task not found (${input.taskId})`;
           }
-          return JSON.stringify(toSubAgentTaskView(task), null, 2);
+          const v = toSubAgentTaskView(task);
+          // info 出参补全（对齐上游全量 meta）：委派类型/耗时窗口/用量/排队数，供主 agent 判断进度
+          return JSON.stringify(
+            {
+              ...v,
+              queuedInputs: subAgentRegistry.peekQueuedInputs(task.id).length,
+              lastActivityAt: v.updatedAt ?? v.createdAt,
+            },
+            null,
+            2,
+          );
         },
       });
       set['TaskOutput'] = aiTool({

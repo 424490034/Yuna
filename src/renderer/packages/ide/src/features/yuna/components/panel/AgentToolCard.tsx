@@ -101,6 +101,17 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 	}
 }
 
+/** 工具结果预览字符预算：超长截断防渲染卡顿，展开按钮可见全文 */
+const RESULT_PREVIEW_CHARS = 2000;
+
+/** 结果文本格式化：默认截断预览，expandedAll 时全量直出 */
+function formatResult(result: string, expandedAll: boolean): string {
+	if (expandedAll || result.length <= RESULT_PREVIEW_CHARS) {
+		return result;
+	}
+	return `${result.slice(0, RESULT_PREVIEW_CHARS)}\n... (${result.length - RESULT_PREVIEW_CHARS} chars truncated)`;
+}
+
 type Props = {
 	segment: ToolCallSegment;
 };
@@ -110,11 +121,15 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 	const { t } = useI18n();
 	/** 展开态（参数与结果详情可见性） */
 	const [expanded, setExpanded] = useState(false);
+	/** 结果全文展开态（超长结果默认截断预览，点击展开全部） */
+	const [resultExpanded, setResultExpanded] = useState(false);
 	const icon = TOOL_ICONS[segment.name] ?? '🔧';
 	const toolKey = `agent.tool.${segment.name}`;
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
 	const summary = summarizeArgs(segment.name, segment.args);
+	const resultText = typeof segment.result === 'string' ? segment.result : '';
+	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
 	const hasResult = segment.result !== undefined;
 	const isSuccess = segment.success !== false;
 
@@ -151,11 +166,20 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 						<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
 					</div>
 					{hasResult && (
-						<div className="ref-tool-card-section">
-							<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
-							<pre className="ref-tool-card-pre">{segment.result}</pre>
-						</div>
-					)}
+					<div className="ref-tool-card-section">
+						<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
+						<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
+						{resultTruncated && (
+							<button
+								type="button"
+								className="ref-tool-card-expand"
+								onClick={() => setResultExpanded((v) => !v)}
+							>
+								{resultExpanded ? t('agent.toolCard.resultCollapse') : t('agent.toolCard.resultExpandAll')}
+							</button>
+						)}
+					</div>
+				)}
 				</div>
 			)}
 		</div>

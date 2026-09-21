@@ -145,6 +145,8 @@ export function ChatComposer({
 				? modelPillBottomRef
 				: modelPillInlineRef;
 	const isBottomSlot = slot === 'bottom';
+	// info team 模式模型由团队会话配置决定，底部胶囊不显示模型选择器（对齐上游 team 态守卫）
+	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
 	const sendTitle = awaitingReply ? t('app.stopGeneration') : t('app.send');
@@ -214,6 +216,7 @@ export function ChatComposer({
 							<IconChevron className="ref-mode-chip-menu-chev" />
 						</button>
 					</div>
+					{showModelPicker ? (
 					<div className="ref-model-pill-anchor" ref={modelRef}>
 						<button
 							type="button"
@@ -230,7 +233,8 @@ export function ChatComposer({
 							<IconChevron className="ref-model-chev" />
 						</button>
 					</div>
-				</div>
+				) : null}
+			</div>
 				{isHero ? <div className="ref-capsule-bar-spacer" /> : null}
 				<div className={isHero ? 'ref-editor-rail-bar-right' : 'ref-capsule-bar-end'}>
 					{isHero ? (

@@ -60,6 +60,12 @@ export type AgentSessionSnapshotAgent = {
 	contextTurns: number | null;
 	childAgentIds: string[];
 	lastError: string | null;
+	/** 本轮 token 用量（子代理消耗展示数据源；未采集时缺省） */
+	usage?: {
+		inputTokens: number;
+		outputTokens: number;
+		totalTokens?: number;
+	};
 	messages: AgentSessionMessage[];
 	liveThinking?: string;
 	liveOutput?: string;

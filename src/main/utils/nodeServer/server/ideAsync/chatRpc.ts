@@ -124,12 +124,17 @@ import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchC
 import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
 import {
+  closeSubAgentTask,
   generateIdeThreadTitle,
+  getSubAgentTaskStatus,
   hasRunningIdeTurn,
+  isSubAgentTaskActive,
   resumeIdeTurnFromGate,
+  sendSubAgentTaskInput,
   setAbortReconcileSink,
   setPendingGateSink,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import type { AgentWaitStatus } from '../../../aiRuntime/ide/chat/agentActionsCore';
 // info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
   flattenStructuredAssistantText,
@@ -759,13 +764,15 @@ function attachSubAgentLiveOutput(
       title: view.title,
       runProfile: 'full',
       background: true,
-      // info 状态随任务收敛：running/completed/failed/stopped 直透，不再依附主轮会话条目
+      // info 状态随任务收敛：running/waiting_input/completed/failed/stopped 直透，不再依附主轮会话条目
       status: view.status,
-      lastOutputSummary: '',
+      // info 输出摘要直透（此前写死空串，快照契约缩水点）
+      lastOutputSummary: view.lastOutputSummary,
       lastInputSummary:
         view.messages.find((m) => m.role === 'user')?.content.slice(0, 120) ?? '',
       lastResultSummary: view.lastResultSummary,
       lastAssistantFullContent: view.archivedAssistantContent,
+      ...(view.usage ? { usage: view.usage } : {}),
       transcriptPath: getAgentTranscriptPath(subAgentTranscriptRoot(), hostId, view.id),
       startedAt: view.startedAt,
       updatedAt: view.updatedAt,
@@ -2408,6 +2415,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!params.threadId || !params.message) {
         return { ok: false, error: 'invalid-send-input-payload' };
       }
+      // info 子任务分流：agentId 为子任务（ta-N）时注入该任务的输入队列（interrupt 抢占续跑），
+      // 不再误落主线程消息列表——面板输入框直达选中子任务
+      if (params.agentId !== params.threadId) {
+        return sendSubAgentTaskInput(params.agentId, params.message, params.interrupt);
+      }
       const running = isIdeChatRunning(params.threadId);
       const derived = deriveSendInput(running, params);
       if (!derived.ok) {
@@ -2443,38 +2455,60 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         payload.timeoutMs > 0
           ? payload.timeoutMs
           : 30_000;
-      // info 单次快照判定：已非运行态直接返回；运行中做有限轮询（异步不阻塞事件循环）
-      const pollOnce = (): boolean => isIdeChatRunning(threadId);
+      // info 子任务分流：agentIds 含子任务（ta-N）时轮询条件并入子任务活跃态
+      const subTaskIds = agentIds.filter((id) => id !== threadId);
+      const pollOnce = (): boolean =>
+        isIdeChatRunning(threadId) ||
+        subTaskIds.some((id) => isSubAgentTaskActive(id));
+      const buildStatuses = (
+        running: boolean,
+      ): Record<string, AgentWaitStatus> => {
+        const statuses = deriveWaitStatuses(
+          agentIds,
+          threadId,
+          readSnapshot().agentSessions[threadId],
+          running,
+        );
+        // info 子任务状态覆盖：按注册表实际状态映射（宿主单 agent 模型下 derive 只认 threadId）
+        for (const id of subTaskIds) {
+          const st = getSubAgentTaskStatus(id);
+          statuses[id] = {
+            status: (st as AgentWaitStatus['status'] | null) ?? 'unknown',
+          };
+        }
+        return statuses;
+      };
       if (!pollOnce()) {
-        const snapshot = readSnapshot();
-        return {
-          ok: true,
-          timedOut: false,
-          statuses: deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], false),
-        };
+        return { ok: true, timedOut: false, statuses: buildStatuses(false) };
       }
       const deadline = Date.now() + timeoutMs;
       // info 200ms 步进轮询；await 让出事件循环，不阻塞其他 RPC
       for (;;) {
         await new Promise((r) => setTimeout(r, 200));
-        if (!isIdeChatRunning(threadId)) {
-          const snapshot = readSnapshot();
-          const statuses = deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], false);
-          return { ok: true, timedOut: false, statuses };
+        if (!pollOnce()) {
+          return { ok: true, timedOut: false, statuses: buildStatuses(false) };
         }
         if (Date.now() >= deadline) {
-          const snapshot = readSnapshot();
-          const statuses = deriveWaitStatuses(agentIds, threadId, snapshot.agentSessions[threadId], true);
-          return { ok: true, timedOut: true, statuses };
+          return { ok: true, timedOut: true, statuses: buildStatuses(true) };
         }
       }
     }
-    // info 子 agent 恢复：终态条目重置为 running（会话面板重新激活；续跑由用户重发消息）
+    // info 子 agent 恢复：宿主条目重置为 running；子任务（ta-N）不适用——恢复走 Agent 的 resume_agent 重派
     case 'agent:resume': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       if (!threadId) {
         return { ok: false, error: 'invalid-resume-payload' };
+      }
+      const agentId = asString(payload.agentId) || threadId;
+      // info 子任务分流：面板 resume 对子任务不产生幽灵态（重派由 resume_agent 工具承担），明确指引
+      if (agentId !== threadId) {
+        return {
+          ok: true,
+          changed: false,
+          runningTurnActive: isSubAgentTaskActive(agentId),
+          subagentResumeHint: true,
+        };
       }
       const snapshot = readSnapshot();
       const entry = snapshot.agentSessions[threadId];
@@ -2501,12 +2535,24 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         runningTurnActive: isIdeChatRunning(threadId),
       };
     }
-    // info 子 agent 关闭：中止运行轮 + 落库 closed 终态
+    // info 子 agent 关闭：中止运行轮 + 落库 closed 终态；子任务（ta-N）走注册表通道
     case 'agent:close': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       if (!threadId) {
         return { ok: false, error: 'invalid-close-payload' };
+      }
+      const agentId = asString(payload.agentId) || threadId;
+      // info 子任务分流：abort + stopped 终态（对齐 close_agent 工具语义），不误停主会话轮
+      if (agentId !== threadId) {
+        const sub = closeSubAgentTask(yunaWinId, threadId, agentId);
+        if (!sub.ok) {
+          return { ok: false, error: sub.error };
+        }
+        if (sub.changed) {
+          scheduleAgentSessionSync(yunaWinId, threadId);
+        }
+        return { ok: true, changed: sub.changed };
       }
       const snapshot = readSnapshot();
       const entry = snapshot.agentSessions[threadId];

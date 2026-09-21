@@ -32,7 +32,7 @@ export interface AgentWaitParams {
 
 /** wait 动作返回的单 agent 状态 */
 export interface AgentWaitStatus {
-  status: 'running' | 'completed' | 'failed' | 'closed' | 'unknown';
+  status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'closed' | 'unknown';
 }
 
 /** wait 动作结果 */

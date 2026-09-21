@@ -197,10 +197,21 @@ export function useAgentSessionActions(
 			const result = (await shell.invoke('agent:resume', {
 				threadId: currentId,
 				agentId,
-			})) as { ok?: boolean; error?: string; runningTurnActive?: boolean };
+			})) as {
+				ok?: boolean;
+				error?: string;
+				runningTurnActive?: boolean;
+				/** true=子任务恢复不适用（避免幽灵态），指引走 Agent 的 resume_agent 重派 */
+				subagentResumeHint?: boolean;
+			};
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('agent.session.resumeFailed'));
 				return false;
+			}
+			// info 子任务恢复：明确指引 resume_agent 重派（面板重置态对子任务无意义）
+			if (result.subagentResumeHint) {
+				showTransientToast(true, t('agent.session.resumeSubagentHint'));
+				return true;
 			}
 			// info 无运行中轮次时明确提示（resume 仅重置面板态，续跑需重发消息）
 			showTransientToast(

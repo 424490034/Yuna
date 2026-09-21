@@ -98,6 +98,43 @@ describe('subAgentCore — snapshot/restore 持久化', () => {
   });
 });
 
+describe('subAgentCore — waiting_input 状态机', () => {
+  it('markWaiting 在 running ↔ waiting_input 间双向迁移', () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '会提问的任务');
+    registry.markWaiting(task.id, true);
+    expect(registry.get(task.id)?.status).toBe('waiting_input');
+    registry.markWaiting(task.id, false);
+    expect(registry.get(task.id)?.status).toBe('running');
+  });
+
+  it('markWaiting 不影响终态任务（终态不可逆）', () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '已完成的任务');
+    registry.finish(task.id, 'completed', '完成');
+    registry.markWaiting(task.id, true);
+    expect(registry.get(task.id)?.status).toBe('completed');
+  });
+
+  it('waiting_input 任务可被 finish/stopThread 终止（活跃态均可迁移）', () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '等待中任务');
+    registry.markWaiting(task.id, true);
+    const stopped = registry.stopThread('t1', '主轮中止联动');
+    expect(stopped).toHaveLength(1);
+    expect(registry.get(task.id)?.status).toBe('stopped');
+  });
+
+  it('waiting_input 任务快照恢复收敛为 failed', () => {
+    const src = createSubAgentRegistry();
+    const task = src.create('t1', '重启时正在等待输入');
+    src.markWaiting(task.id, true);
+    const target = createSubAgentRegistry();
+    target.restore(src.snapshot());
+    expect(target.get(task.id)?.status).toBe('failed');
+  });
+});
+
 /** 辅助：向指定 registry 任务累积轨迹（缩短用例篇幅） */
 function registry_appendLive(
   registry: ReturnType<typeof createSubAgentRegistry>,

@@ -4495,6 +4495,23 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-word;
 }
 
+/* 工具卡结果展开/收起按钮（超长结果截断护栏配套） */
+.ref-tool-card-expand {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-tool-card-expand:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+}
+
 .ref-msg-aside-label {
   margin-top: 4px;
   color: var(--void-fg-1);
@@ -28245,6 +28262,13 @@ select.ref-settings-native-select:focus {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--void-fg-2);
+}
+
+/* 子任务详情头 token 用量行（usage 透传配套展示） */
+.ref-agent-session-usage {
+  font-size: 11px;
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .ref-agent-session-title {

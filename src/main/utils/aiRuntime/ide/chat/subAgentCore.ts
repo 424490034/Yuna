@@ -5,8 +5,16 @@
  * 纯逻辑无 IO：执行器由 Service 层注入。
  */
 
-/** 子 agent 任务状态 */
-export type SubAgentTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
+/** 子 agent 任务状态（waiting_input：提问门挂起，面板卡片即时切换） */
+export type SubAgentTaskStatus =
+  | 'running'
+  | 'waiting_input'
+  | 'completed'
+  | 'failed'
+  | 'stopped';
+
+/** 可终态迁移的活跃态集合（finish/stopThread/恢复收敛共用） */
+const ACTIVE_STATUSES: readonly SubAgentTaskStatus[] = ['running', 'waiting_input'];
 
 /** 子 agent 任务（注册表条目） */
 export interface SubAgentTask {
@@ -100,6 +108,8 @@ export type SubAgentRegistry = {
   clearLive(taskId: string): void;
   /** 终止某线程全部 running 任务（线程删除/主对话中止联动；返回被终止任务，Service 层对其 runtime abort） */
   stopThread(threadId: string, result: string): SubAgentTask[];
+  /** 等待用户输入标记（提问门挂起/解除；仅活跃态间迁移，不动终态） */
+  markWaiting(taskId: string, waiting: boolean): void;
   /** 排队输入（send_input 注入；仅 running 任务受理，返回受理结果说明） */
   queueInput(taskId: string, message: string): { ok: boolean; error?: string };
   /** 取空输入队列（续跑轮消费；返回排队消息列表） */
@@ -144,7 +154,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
     },
     finish(taskId, status, result) {
       const task = registry.get(taskId);
-      if (!task || task.status !== 'running') {
+      if (!task || !ACTIVE_STATUSES.includes(task.status)) {
         return false;
       }
       task.status = status;
@@ -191,7 +201,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       const list = byThread.get(threadId) ?? [];
       const stopped: SubAgentTask[] = [];
       for (const task of list) {
-        if (task.status === 'running') {
+        if (ACTIVE_STATUSES.includes(task.status)) {
           task.status = 'stopped';
           task.result = result;
           task.finishedAt = Date.now();
@@ -200,6 +210,20 @@ export function createSubAgentRegistry(): SubAgentRegistry {
         }
       }
       return stopped;
+    },
+    markWaiting(taskId, waiting) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return;
+      }
+      // info 仅活跃态间双向迁移：running ↔ waiting_input；终态不可逆
+      if (waiting && task.status === 'running') {
+        task.status = 'waiting_input';
+        task.updatedAt = Date.now();
+      } else if (!waiting && task.status === 'waiting_input') {
+        task.status = 'running';
+        task.updatedAt = Date.now();
+      }
     },
     removeThread(threadId) {
       byThread.delete(threadId);
@@ -281,12 +305,15 @@ export function createSubAgentRegistry(): SubAgentRegistry {
         if (!Array.isArray(list) || list.length === 0) {
           continue;
         }
-        // info 重启恢复的任务统一收敛为终态（进程已不在，不可能仍在运行）；
+        // info 重启恢复的任务统一收敛为终态（进程已不在，不可能仍在运行/等待）；
         // info liveAssistantContent 为轨迹存档，随持久化数据恢复供抽屉回放
         const restored = list.map((t) => ({
           ...t,
-          status: t.status === 'running' ? ('failed' as const) : t.status,
-          ...(t.status === 'running'
+          status:
+            t.status === 'running' || t.status === 'waiting_input'
+              ? ('failed' as const)
+              : t.status,
+          ...(t.status === 'running' || t.status === 'waiting_input'
             ? { result: '应用重启导致任务中断' }
             : {}),
           liveThinking: '',
