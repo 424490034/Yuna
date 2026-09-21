@@ -1,72 +1,66 @@
 # IDE Yuna 内置浏览器 CDP 实测交接文档
 
-> 状态：测试中断待续（页面白屏卡死）。本文档供新会话接手，覆盖已完成结论、关键机制、卡点与环境清理清单。
-> 测试日期：2026-09-20。测试方式：`pnpm start:debug:ide` 调试会话 + `scripts/cdp-driver.mjs` CDP 驱动 + nodeServer RPC + 真实模型（用户自备网关账户）。
+> 状态：**已完成（2026-09-21）**。核心链路「会话发送 → 真实模型 → 工具调用 → 内置浏览器操作」全链路验证通过。
+> 历史：2026-09-20 测试中断（页面白屏 + 无 doStream 卡点），2026-09-21 经插桩取证定位根因并修复。
+> 测试方式：`pnpm start:debug:ide` 调试会话 + `scripts/cdp-driver.mjs` CDP 驱动 + nodeServer RPC + 真实模型（deepseek-v4-flash 网关账户）。
 
 ## 一、环境与入口速查
 
-| 项 | 值 |
-| --- | --- |
-| 启动命令 | `pnpm start:debug:ide`（长驻进程，stdout → `output-debug-ide.txt`） |
-| 就绪标记 | `node_modules/.cache/yuna-debug/ready-ide.json`（pid 稳定约 6 秒后再连） |
-| CDP 端口 | 9223（主窗口会话是 9222，勿混） |
-| nodeServer | `http://127.0.0.1:<ready-ide.json 的 servePort>/api/...`（本次为 13114） |
-| yunaWinId | 每次**重启会话都会变**，从 `node scripts/cdp-driver.mjs list --port 9223` 的页面 URL 里取 |
-| 浏览器视图入口 | 右栏 `button[title=浏览器]`（`ref-agent-rail-toggle`） |
-| 关键 RPC | `POST /api/ide/chat/rpc`，信封 `{action, args, yunaWinId}`；线程消息用 `threads:messages`（args 传 threadId） |
+| 项             | 值                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------- |
+| 启动命令       | `pnpm start:debug:ide`（长驻进程，stdout → `output-debug-ide.txt`）                                           |
+| 就绪标记       | `node_modules/.cache/yuna-debug/ready-ide.json`（pid 稳定约 6 秒后再连）                                      |
+| CDP 端口       | 9223（主窗口会话是 9222，勿混）；eval 需 `--target "Yuna IDE"`（存在浏览器页面 target 时默认选取会落错）      |
+| nodeServer     | `http://127.0.0.1:<ready-ide.json 的 servePort>/api/...`（本次为 13114）                                      |
+| yunaWinId      | 每次**重启会话都会变**，从页面 URL `yunaWinId=` 参数取                                                        |
+| 浏览器视图入口 | 右栏 `button[title=浏览器]`（`ref-agent-rail-toggle`）                                                        |
+| 关键 RPC       | `POST /api/ide/chat/rpc`，信封 `{action, args, yunaWinId}`；线程消息用 `threads:messages`（args 传 threadId） |
+| ai.log 位置    | `C:\ProgramData\YuanPlatform-Dev\logFolder\<yyyy-M-d>\ai.log`（LOG_PATH=ProgramData，非 userData）            |
 
-CDP 驱动命令注意：`--port` 必须放在子命令之后；含空格的 title 选择器不可用（用 eval 直接 `.click()`）。
+CDP 驱动命令注意：`--port`/`--target` 必须放在子命令之后；含空格的 title 选择器不可用（用 eval 直接 `.click()`）。
 
-## 二、已验证结论（无需重测）
+## 二、历史已验证结论（无需重测）
 
-### A. 内置浏览器 UI 功能 —— 10/10 全通过
+### A. 内置浏览器 UI 功能 —— 10/10 全通过（2026-09-20）
 
-1. 右栏「浏览器」入口打开视图（地址栏 + 标签栏 + 抓包 dock）
-2. 地址栏导航：填 `ref-browser-address-input` 后点击 `button.ref-browser-address-go`（form submit，Enter dispatch 无效），webview.src 与地址栏双向同步
-3. 页面真实加载（title=Example Domain，标签显示页面标题）
-4. 新建标签 `.ref-browser-tabstrip-add`（多 webview 独立共存）
-5. 标签切换（地址栏/视口跟随活动标签）
-6. 抓包启动/停止（「抓包中」状态、dock 展开为 网络请求/JS Hook/存储/外部设备 4 tab）
-7. 请求捕获（httpbin.org/html → `GET 200 565ms`，请求头/响应详情完整）
-8. 请求筛选器（状态/方法/来源/资源类型）
-9. 「AI 分析」弹层渲染正常（5 种分析模式；附带验证了此前 AnchoredPopover 修复）
-10. **抓包→Agent→真实模型分析闭环**：分析弹层「自动判断」→ 自动建会话（标题 `Capture · Auto-detect`）→ 结构化 brief（含请求头/body）→ 模型返回四维度分析 → assistant 落库
+地址栏导航 / 多标签 / 抓包 dock（网络请求/JS Hook/存储/外部设备）/ 请求筛选 / AI 分析弹层 / 抓包→Agent→真实模型分析闭环（`Capture · Auto-detect`）。
 
-### B. 对话驱动 browser 工具链路 —— 机制已摸清
+### B. browser 工具链机制
 
-- browser 工具由内置 MCP server 提供（`builtin.browser`，9 个工具：open/list_tabs/switch_tab/close_tab/screenshot/snapshot/execute/reset 等，前 6 个默认自动批准），启动日志 `已注册 9 个工具来自 browser`
-- **关键机制**：IDE 对话轮 MCP 工具总数 > 10 时触发 `tool_search` 延迟装配（`ideChatService.ts` 的 `deferredMcpTools`），browser 工具被剥离出初始工具集（防 schema 爆炸的设计行为）；系统提示有 `mcpHintBlock` 引导模型先搜后调
-- 验证手段：向线程快照 `ide-yuna-chat.json` 的 `IDE_YUNA_CHAT_STORE.discoveredTools[threadId]` 注入 6 个 `mcp__browser__*` 工具名后重启会话，模型下一轮工具列表即含 browser 工具
-- **已证实工具 schema 传达到模型**：模型准确输出了 `mcp__browser__open` + `{"url": "https://example.com"}`
+- `builtin.browser` MCP server 9 个工具（open/list_tabs/switch_tab/close_tab/screenshot/snapshot/execute/reset 等），启动日志 `已注册 9 个工具来自 browser`
+- 对话轮 MCP 工具总数 > 10 时触发 `tool_search` 延迟装配（`ideChatService.ts` 的 `deferredMcpTools`）：browser 工具被剥离出初始工具集，需模型先 `tool_search` 发现，**发现后下一轮才可调用**（本轮调用报 unavailable tool；此为设计取舍，hint 有声明）
 
-## 三、当前卡点（新会话主攻方向）
+## 三、2026-09-21 根因定位与修复（原「17 分钟无 doStream」卡点）
 
-1. **gpt-4.1-mini（弱模型）把工具调用写成 JSON 文本而非原生 tool_call**，`toolCalls=0`。这是模型/网关协议行为，不是应用链路缺陷。
-2. 切换 `deepseek-v4-flash`（真实 key 账户）重试：user 消息落库但 **17 分钟无 doStream、无 assistant、渲染层事件为空**，原因未定位。两个嫌疑：
-   - 手动编辑 `ide-yuna-chat.json` 注入 discoveredTools 时 PowerShell 往返可能使 JSON 结构变形，`readSnapshot` 归一化后 `runIdeChatTurn` 静默抛错（`void` 调用无日志）
-   - `runningTurns` 残留（已执行过一次 `chat:abort`，未复验）
-3. 中断时 CDP 页面白屏，`location.reload()` 后 Runtime.evaluate 超时，需整体重启会话。
+### 根因（插桩实锤）
 
-### 建议接手步骤（按序）
+`resolveIdeModelRuntimeConfig` 失败早退：桥接条目（requestName `custom-gw-6iz4mw/deepseek-v4-flash`、providerId 带 `oc-` 前缀）走平台账户解析，但该账户只存在于 electron-store（yuanx-providers.json）、**从未注册进 openclaw.json**（平台唯一数据源）→ 未命中 → 回退本地 provider（桥接条目无 apiKey）→ 报「未配置 API Key」→ 轮次 **11ms 内失败**（agentSession status=failed）。error 事件实际有推送，测试会话未观测到。
 
-1. 重启调试会话（杀 pid → `pnpm start:debug:ide` → 等 ready-ide.json → 取新 yunaWinId）
-2. 清理线程级脏状态：删除 `ide-yuna-chat.json` 中该测试线程的 discoveredTools 注入（或直接新建线程测试）
-3. 用**渲染层 UI 输入框**发消息（避开 RPC 事件路由疑点），消息明示「直接调用 mcp__browser__open 打开 https://example.com」
-4. 验证点：`ai.log` 出现 doStream → `toolCalls>=1` → 内置浏览器 webview.src 变为 example.com → 模型汇报页面标题
-5. 若弱模型仍不调工具：结论定为「链路通、模型能力不足」，换强模型账户，或考虑在 mcpHintBlock 中直接列出 browser 工具名（产品改进项）
+### 修复
 
-## 四、环境状态与清理清单
+1. 经正规 API `POST /api/openclaw/providers/upsert`（`{account, apiKey}`）把账户注册进 openclaw.json（runtime key `custom-customgw`，model deepseek-v4-flash，baseUrl `https://api.ai.996day.com/v1`）。**注意 schema 必须用 ProviderAccount 形状：`vendorId`/`label`/`authMode`**；误用 `type`/`name` 会使 runtimeKey 计算出 `undefined` 脏键（已清理，备份 `C:\Users\徐立\.openclaw\openclaw.json.bak-dostream-cleanup`）。
+2. IDE settings models 指向该桥接（现已可用），保持为调试实例默认模型。
 
-- IDE 调试会话进程：可能仍在跑（重启前需杀干净，`taskkill /F /T /PID <pid>`）
-- **模型配置未还原**：调试实例 models 当前指向 `custom-gw-6iz4mw/deepseek-v4-flash` 桥接（原始为 `approval-e2e-model` / e2e mock）。还原方式：`POST /api/ide/settings/rpc`，`action:"set"`、`settings.models` 写回原 providers/entries/defaultModel（原始值见本文件末尾「原始模型配置」或调试实例 gitignore 的存储文件）
-- **discoveredTools 注入未清理**：`ide-yuna-chat.json` 中 `thread-1789888863729-bb73fb` 残留 6 个 `mcp__browser__*`
-- 临时 payload 未删：`node_modules/.cache/yuna-browser-model.json`、`yuna-browser-drive.json`、`yuna-browser-drive2.json`、`yuna-browser-tools-ask.json`、`yuna-drive3.json`
-- 测试会话/抓包数据均在隔离 userData（`node_modules/.cache/yuna-debug-userdata-ide`），可整目录删除重置
-- **仓库源码**：仅含上一轮「规则 frontmatter 分桶（P1+P2）」的 3 个文件改动（已过 45/45 jest + eslint + typecheck + CDP 实测），本轮浏览器测试未改任何源码；均未提交
+### post-fix 验证（全通过）
+
+- doStream 正常（`[NativeModel/custom] doStream url=https://api.ai.996day.com/v1/chat/completions`）
+- 轮1：toolCalls=4（tool_search("browser") → 尝试 mcp__browser__open（本轮不可用，报错被模型消化）→ browser_control.navigate（报 browser-window-not-open）→ **web__fetch 兜底成功**，自主汇报标题 Example Domain）
+- 轮2（发现后下一轮）：`mcp__browser__open {url, showWindow:true}` **直接成功**，返回 `{currentUrl, title: "Example Domain", tabId}`；CDP targets 出现真实页面
+- 清理插桩后无痕冒烟：doStream → finishReason=stop
+
+## 四、附带发现与处理状态
+
+| 项                                                                                                                                                           | 状态                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| DLNA 启动阻塞：`dlna/index.ts` 顶层单例同步 `os.networkInterfaces()` + `default-gateway.v4.sync()` 在 Windows 可阻塞主进程启动 10+ 分钟（窗口/CDP 全部延迟） | **已修**：构造函数零网络探测，探测延迟到宏任务；TDD 回归测试 `src/main/utils/dlna/__tests__/dlnaStartup.test.ts`（3/3 绿） |
+| tool_search 发现的工具当轮不可调用（弱模型易当轮尝试）                                                                                                       | 设计取舍（hint 已声明），如需当轮可用可评估 AI SDK dynamic tools（中等工作量，未实施）                                     |
+| 上游创建链路应保证 openclaw.json 与 electron-store 账户同步（本次根因）                                                                                      | 已在修复中绕过（正规 upsert API 两边同写），系统性方案待产品决策                                                           |
 
 ## 五、事故与教训（务必遵守）
 
-- **PowerShell `Set-Content -Encoding UTF8` 写 JSON 带 BOM** → electron-store `JSON.parse` 失败 → 应用崩溃循环（electronmon 只监听源码变更，改 userData 文件不会自动重启）。修复：无 BOM 重写后重启会话。
-- **规则**：所有 JSON payload 一律用 Write 工具创建，或 `[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding($false)))`
+- **PowerShell `Set-Content -Encoding UTF8` 写 JSON 带 BOM** → electron-store `JSON.parse` 失败 → 应用崩溃循环。规则：所有 JSON payload 一律用 Write 工具创建，或 `[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding($false)))`
 - CDP 首次加载偶发白屏：`eval "location.reload()"` + 等数秒；若 eval 超时则整体重启会话
 - 验证涉及 UI 的交互事件时，主进程状态与 DOM 必须双重取证（SOP 既有约定）
+- **Node Inspector（--inspect 端口）探针必须在退出前 `Debugger.resume`**，否则主进程被遗留暂停态卡死（本次亲测：resume 后应用数秒内完成启动）
+- **应用启动慢勿盲目等待**：先用 9230 Inspector 抓暂停栈定位（本次即抓到 DLNAManager 构造阻塞）
+- electronmon 由构建产物变更触发重启；手工 touch 源文件即可触发重建；重启竞争可能出现 `app exited due to signal (SIGINT)` 需再次触发
