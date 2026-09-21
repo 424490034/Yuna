@@ -73,6 +73,8 @@ export function subAgentCardBodyLabel(t: TFunction, status: AgentLifecycleStatus
 			return t('agent.session.card.completed');
 		case 'failed':
 			return t('agent.session.card.failed');
+		case 'stopped':
+			return t('agent.session.card.stopped');
 		case 'closed':
 			return t('agent.session.card.closed');
 		default:

@@ -46,6 +46,21 @@ export interface SubAgentTask {
   runtime?: unknown;
 }
 
+/** 子任务展示标题：取 prompt 首行截断，空则回退委派定义名/通用名（防止拼接上下文混入卡片标题） */
+export function subAgentTaskTitle(
+  task: Pick<SubAgentTask, 'prompt' | 'subagentType'>,
+): string {
+  const first =
+    String(task.prompt ?? '')
+      .replace(/\r/g, '')
+      .split('\n')[0]
+      ?.trim() ?? '';
+  if (first) {
+    return first.length > 60 ? `${first.slice(0, 60)}…` : first;
+  }
+  return task.subagentType?.trim() || 'Agent';
+}
+
 /** 创建子 agent 任务条目 */
 export function createSubAgentTask(seq: number, prompt: string, runtime?: unknown): SubAgentTask {
   return {

@@ -12,8 +12,8 @@ export interface IdeAgentSessionEntry {
   id: string;
   /** 归属线程 id */
   threadId: string;
-  /** 运行状态 */
-  status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'closed';
+  /** 运行状态（stopped=用户手动中止；closed=用户关闭会话） */
+  status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'stopped' | 'closed';
   /** 最近输入摘要 */
   lastInputSummary: string;
   /** 最近输出摘要 */
@@ -161,7 +161,13 @@ export function deriveFinishedEntry(
     updatedAt: params.now,
     closedAt: null,
   };
-  const status = params.outcome === 'completed' ? 'completed' : 'failed';
+  // info 用户手动中止收敛为独立 stopped 态（不再并入 failed，渲染层展示「已停止」徽标而非「失败」）
+  const status =
+    params.outcome === 'completed'
+      ? 'completed'
+      : params.outcome === 'aborted'
+        ? 'stopped'
+        : 'failed';
   const defaultResult =
     params.outcome === 'completed'
       ? summarize(params.sample.lastAssistantText)

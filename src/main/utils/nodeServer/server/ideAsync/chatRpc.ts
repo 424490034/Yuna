@@ -755,8 +755,8 @@ function attachSubAgentLiveOutput(
       id: view.id,
       parentAgentId: null,
       parentToolCallId: '',
-      // info 任务名取 prompt 截断（对齐 Async runtime.title 语义），替代宿主条目错误的「IDE Agent」标题
-      title: view.title.slice(0, 60),
+      // info 任务名经 subAgentTaskTitle 规整（首行截断+回退），替代宿主条目错误的「IDE Agent」标题
+      title: view.title,
       runProfile: 'full',
       background: true,
       // info 状态随任务收敛：running/completed/failed/stopped 直透，不再依附主轮会话条目

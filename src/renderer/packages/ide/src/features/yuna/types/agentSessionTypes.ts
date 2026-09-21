@@ -3,7 +3,13 @@ export type AgentSessionMessage = {
 	content: string;
 };
 
-export type AgentLifecycleStatus = 'running' | 'waiting_input' | 'completed' | 'failed' | 'closed';
+export type AgentLifecycleStatus =
+	| 'running'
+	| 'waiting_input'
+	| 'completed'
+	| 'failed'
+	| 'stopped'
+	| 'closed';
 
 export type AgentContextMode = 'none' | 'full' | 'recent_n';
 

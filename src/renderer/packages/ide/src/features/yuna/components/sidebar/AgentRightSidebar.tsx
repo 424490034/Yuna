@@ -107,6 +107,8 @@ export type AgentRightSidebarProps = {
 	agentSession: AgentSessionState | null;
 	currentThreadId: string | null;
 	onSelectAgentSession: (agentId: string | null) => void;
+	/** 面板内切换子任务（顶部导航 chips；不改右栏开合状态） */
+	onSelectAgent: (agentId: string) => void;
 	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
 	onSubmitAgentUserInput: (requestId: string, answers: Record<string, string>) => Promise<void>;
 	onWaitAgent: (agentId: string) => Promise<boolean>;
@@ -1315,6 +1317,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onCloseAgent,
 	onOpenAgentTranscript,
 	onRefreshAgentSession,
+	onSelectAgent,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
@@ -1389,6 +1392,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				onCloseAgent={onCloseAgent}
 				onOpenAgentTranscript={onOpenAgentTranscript}
 				onRefreshAgentSession={onRefreshAgentSession}
+				onSelectAgent={onSelectAgent}
 			/>
 		);
 	} else if (view === 'team') {

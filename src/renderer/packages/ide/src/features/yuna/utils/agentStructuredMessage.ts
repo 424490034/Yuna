@@ -254,7 +254,10 @@ export function formatChatMessageForCompactionSummary(
 	const toolSnip = opts?.toolSnip ?? 900;
 	const head = `[${role.toUpperCase()}]`;
 	if (role === 'assistant' && isStructuredAssistantMessage(content)) {
-		const p = parseAgentAssistantPayload(content);
+		// info 严格 ?? 修复两级解析：脏包络（尾部截断/夹带裸文本）不再把 JSON 原文注入压缩摘要
+		const p =
+			parseAgentAssistantPayload(content) ??
+			parseAgentAssistantPayloadRepaired(content);
 		if (!p) return `${head}: ${content}`.slice(0, maxChars);
 		const lines: string[] = [];
 		let budget = maxChars;

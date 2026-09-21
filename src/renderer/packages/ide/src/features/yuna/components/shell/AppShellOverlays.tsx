@@ -190,7 +190,7 @@ export type AppShellOverlaysProps = {
 	composerAttachErr: string | null;
 	onSubAgentToastClick?: (threadId: string, agentId: string) => void;
 	/** 仅凭 threadId 跳转（后台任务/async job toast 无 agentId 时的点击出口；缺失则退化为纯提示） */
-	onThreadToastClick?: (threadId: string) => void;
+	onThreadToastClick?: (threadId: string, jobId?: string) => void;
 };
 
 /**
@@ -550,7 +550,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 					type="button"
 					className={`ref-sub-agent-bg-toast ${subAgentBgToast.ok ? 'is-ok' : 'is-err'}`}
 					role="status"
-					onClick={() => onThreadToastClick(subAgentBgToast.threadId!)}
+					onClick={() => onThreadToastClick(subAgentBgToast.threadId!, subAgentBgToast.jobId)}
 				>
 					{subAgentBgToast.text}
 				</button>

@@ -2,14 +2,16 @@ import { readLocal } from './localStore';
 /* eslint-disable no-console -- 仅调试开关开启时输出 */
 /**
  * 调试 Agent 消息分段 / 流式围栏渲染。
- * 在 DevTools 执行：writeLocal('ASYNC_DEBUG_AGENT_SEGMENTS', '1') 后刷新。
- * 关闭：removeLocal('ASYNC_DEBUG_AGENT_SEGMENTS')
+ * 在 DevTools 执行：writeLocal('YUNA_DEBUG_AGENT_SEGMENTS', '1') 后刷新。
+ * 关闭：removeLocal('YUNA_DEBUG_AGENT_SEGMENTS')
  */
-const STORAGE_KEY = 'ASYNC_DEBUG_AGENT_SEGMENTS';
+const STORAGE_KEY = 'YUNA_DEBUG_AGENT_SEGMENTS';
+/** 旧调试键（历史残留命名）：保留兼容读取，避免旧开关静默失效 */
+const LEGACY_STORAGE_KEY = 'ASYNC_DEBUG_AGENT_SEGMENTS';
 
 export function agentSegmentDebugEnabled(): boolean {
 	try {
-		return readLocal(STORAGE_KEY) === '1';
+		return readLocal(STORAGE_KEY) === '1' || readLocal(LEGACY_STORAGE_KEY) === '1';
 	} catch {
 		return false;
 	}

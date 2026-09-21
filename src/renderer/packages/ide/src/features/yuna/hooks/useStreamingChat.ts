@@ -49,6 +49,8 @@ export type StreamingToast = {
 	text: string;
 	threadId?: string;
 	agentId?: string;
+	/** job_settled 附带：点击后滚动定位消息流内对应投递卡（data-job-id） */
+	jobId?: string;
 } | null;
 
 export type StreamingSendOptions = {
@@ -138,7 +140,7 @@ type StreamingSubscriptionRuntime = {
 		ok: boolean,
 		text: string,
 		durationMs?: number,
-		extra?: { threadId?: string; agentId?: string }
+		extra?: { threadId?: string; agentId?: string; jobId?: string }
 	) => void;
 	restoreAgentSession: (threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => void;
 	recordThoughtSeconds: (threadId: string, fallbackSeconds: number) => number;
@@ -221,7 +223,7 @@ export function useStreamingChat() {
 	}, []);
 
 	const showTransientToast = useCallback(
-		(ok: boolean, text: string, durationMs = 4200, extra?: { threadId?: string; agentId?: string }) => {
+		(ok: boolean, text: string, durationMs = 4200, extra?: { threadId?: string; agentId?: string; jobId?: string }) => {
 			clearToastTimer();
 			setSubAgentBgToast((prev) => ({
 				key: (prev?.key ?? 0) + 1,
@@ -229,6 +231,7 @@ export function useStreamingChat() {
 				text,
 				threadId: extra?.threadId,
 				agentId: extra?.agentId,
+				jobId: extra?.jobId,
 			}));
 			subAgentBgToastTimerRef.current = window.setTimeout(() => {
 				setSubAgentBgToast(null);
@@ -616,7 +619,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 							? rt.t('agent.asyncJob.settled', { label })
 							: rt.t('agent.asyncJob.settleFailed', { label }),
 						undefined,
-						{ threadId: payload.threadId }
+						{ threadId: payload.threadId, jobId: payload.jobId }
 					);
 				} else {
 					rt.ipcInFlightChatThreadIdRef.current = payload.threadId;
@@ -676,6 +679,22 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					});
 				}
 				return;
+			}
+			if (payload.type === 'user_input_request') {
+				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃（对齐审批旁路）；
+				// info 主轮提问（agentId=ide-agent）与团队提问（teamRoleScope）维持门内原路径，行为不变
+				const isTeamScopedQuestion =
+					'teamRoleScope' in payload && !!payload.teamRoleScope;
+				const isSubAgentQuestion =
+					!isTeamScopedQuestion &&
+					payload.request.agentId !== 'ide-agent' &&
+					payload.request.agentId.length > 0;
+				if (isSubAgentQuestion) {
+					if (payload.threadId === rt.currentIdRef.current) {
+						rt.setRootUserInputRequest(payload.threadId, payload.request);
+					}
+					return;
+				}
 			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
 			if (!inFlight || payload.threadId !== inFlight) {

@@ -87,7 +87,7 @@ describe('deriveFinishedEntry', () => {
     expect(entry.lastResultSummary).toBe('模型未配置');
   });
 
-  it('aborted：状态记为 failed、结果摘要为已中止、保留既有错误', () => {
+  it('aborted：状态收敛为独立 stopped、结果摘要为已中止、保留既有错误', () => {
     const prev = makeEntry({ lastError: '旧错误' });
     const entry = deriveFinishedEntry(prev, {
       threadId: 'thread-1',
@@ -95,7 +95,7 @@ describe('deriveFinishedEntry', () => {
       sample: { lastUserText: '', lastAssistantText: '部分输出' },
       now: 3000,
     });
-    expect(entry.status).toBe('failed');
+    expect(entry.status).toBe('stopped');
     expect(entry.lastResultSummary).toBe('已中止');
     expect(entry.lastError).toBe('旧错误');
     expect(entry.lastOutputSummary).toBe('部分输出');

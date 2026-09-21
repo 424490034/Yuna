@@ -252,6 +252,7 @@ import {
 } from './creatorPrompts';
 import {
   createSubAgentRegistry,
+  subAgentTaskTitle,
   toSubAgentTaskView,
   type SubAgentTask,
 } from './subAgentCore';
@@ -480,7 +481,7 @@ export function getSubAgentSnapshotView(
   return {
     id: task.id,
     status: task.status,
-    title: task.prompt,
+    title: subAgentTaskTitle(task),
     lastResultSummary: task.result ?? '',
     lastError: task.status === 'failed' ? (task.result ?? null) : null,
     messages: (task.messages ?? []).map((m) => ({ ...m })),
@@ -1894,7 +1895,7 @@ export interface IdeInteractionContext {
   safety: InteractionSafetySettings;
   /** 流式正文追加器（plan_submit_draft 等工具向落库正文注入 tool_call 标记用） */
   appendStreamText?: (text: string) => void;
-  /** 子任务 id（嵌套子 agent 审批标识；主轮不传，存在时审批事件携带并启用超时兜底） */
+  /** 子任务 id（嵌套子 agent 审批标识；主轮不传，存在时审批事件携带「来自子任务」标识） */
   agentId?: string;
   /** 子任务标题（嵌套子 agent 发起用户输入时渲染层展示来源；主轮不传） */
   agentTitle?: string;
@@ -1975,7 +1976,7 @@ function buildIdeInteractionContext(
 
 /**
  * 构建团队编排交互门上下文（团队专家工具审批：规则引擎 + 三档/写确认全量生效）
- * agentId 传任务作用域 id 时审批事件携带标识并启用超时兜底（防无人响应永久挂起）
+ * agentId 传任务作用域 id 时审批事件携带「来自子任务」标识（设计上必须等待用户操作，不设超时）
  */
 export function buildTeamInteractionContext(
   yunaWinId: string,
@@ -3519,7 +3520,7 @@ export async function buildIdeToolSet(
           }
           return resolved;
         };
-        // info terminal 审批门（规则引擎两级判定 + ask 交互确认；agentId 任务作用域带超时兜底）
+        // info terminal 审批门（规则引擎两级判定 + ask 交互确认；agentId 任务作用域标识「来自子任务」）
         const gateTerminal = async (
           label: string,
           decisionCommand: string | undefined,
@@ -4843,7 +4844,9 @@ export async function buildIdeToolSet(
       });
     }
     // info 计划模式工具组：提问门（3+1 选项协议）与结构化草稿提交（渲染层 PlanReviewPanel 消费）
-    if (interaction) {
+    // info 提问门仅 plan/team 模式注册：渲染层提问卡仅覆盖这两模式，chat/agent 模式注册即死等
+    // info （无 UI 承载直到轮终态清门）；非计划场景的结构化提问由 request_user_input 承担
+    if (interaction && (mode === 'plan' || mode === 'team')) {
       set['ask_plan_question'] = aiTool({
         description:
           'Ask the user ONE decision question during plan mode and wait for the answer. ' +
@@ -4902,6 +4905,8 @@ export async function buildIdeToolSet(
           return answerText || '[用户未填写内容]';
         },
       });
+    }
+    if (interaction) {
       set['plan_submit_draft'] = aiTool({
         description:
           'Submit the structured plan draft when the plan is ready (call exactly once per plan). ' +
@@ -5161,7 +5166,7 @@ export async function buildIdeToolSet(
                 return;
               }
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
-              // info 嵌套副本携带 agentId/agentTitle：审批/提问事件自动标识「来自子任务」并启用超时兜底（主轮 interaction 不受影响）
+              // info 嵌套副本携带 agentId/agentTitle：审批/提问事件自动标识「来自子任务」（主轮 interaction 不受影响）
               // info signal 换绑子代理自身 controller：TaskStop/子流超时立即解锁子代理挂起门（原先误用主轮信号，主轮不中止则门永不解锁）
               // info 继承主线程已发现 MCP 工具名单（修复能力悬崖：>10 剥离阈值下子代理与主线程工具面不一致；
               // info 发现写回主线程快照，主线程后续轮受益；新发现对子代理本任务不生效——工具集为单次构建）
@@ -5196,8 +5201,8 @@ export async function buildIdeToolSet(
               // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门对齐 Async managedSubagents
               // info 注册 request_user_input，子 agent 可向用户发起结构化提问；其余多轮主循环工具剥离）
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
-              // info run_command/terminal 不剥离（full profile）：子 agent 与主会话共用三档策略与
-              // info 同一审批流——ask 档经 agentId 审批事件透传（含超时兜底），always 档直行（与主会话一致）
+              // info run_command/terminal 不剥离（对齐 Async full profile）：子 agent 与主会话共用三档策略与
+              // info 同一审批流——ask 档经 agentId 审批事件透传，always 档直行（与主会话一致）
               for (const nested of [
                 'TaskCreate',
                 'TaskList',
@@ -6491,7 +6496,7 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '- 无依赖关系的多个工具调用应在同一轮并行发起（如同时读多个文件、多路 glob/grep、并行派发多个子任务），减少逐个往返等待；',
   '- 有数据依赖（后一步需要前一步结果）或写操作（edit_file/write_file/run_command/terminal 等）时仍按顺序逐步执行。',
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
-  '- 遇到无法从仓库或当前对话推断的用户决策时，用 ask_plan_question 提问而不是猜测；需要多个结构化答案时用 request_user_input。',
+  '- 遇到无法从仓库或当前对话推断的用户决策时，用 request_user_input 向用户提问而不是猜测（单问也可，结构化选项更清晰）；不要自行假设关键设计决策。',
   '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
   '',
   '## 子任务（TaskCreate/TaskList/TaskGet/TaskOutput/wait_agent/send_input/resume_agent/TaskStop）',
@@ -7799,7 +7804,7 @@ export async function resumeIdeTurnFromGate(params: {
           controller.signal,
         );
         interaction.gateResume = response;
-        // info 子任务门透传 agentId：审批事件继续携带「来自子任务」标识并启用超时兜底
+        // info 子任务门透传 agentId：审批事件继续携带「来自子任务」标识
         if (agentCtx.agentId) {
           interaction.agentId = agentCtx.agentId;
         }

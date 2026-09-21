@@ -1096,8 +1096,7 @@ async function runExpertCompletion(
       const fullTools: ToolSet = await buildTeamToolSet(
         ctx,
         // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）；
-        // info agentId 传专家 id：审批事件标识来源并启用 120s 超时兜底（采用专家任务路径 1243，
-        // info 否则审批卡成无超时僵尸卡——600s timeout 只中止请求不清理挂在 controller 上的等待器）
+        // info agentId 传专家 id：审批事件标识「来自专家任务」（设计上必须等待用户操作，不设超时）
         buildTeamInteractionContext(
           ctx.yunaWinId,
           ctx.record.threadId,
@@ -1473,7 +1472,7 @@ async function runExpertTask(
 
   try {
     // info 专家完整工具集（threadId 使 write_file/edit_file/快照登记可用；与单 agent 同栈）
-    // info 交互门按任务作用域挂载（agentId=taskId）：审批事件带标识并启用超时兜底
+    // info 交互门按任务作用域挂载（agentId=taskId）：审批事件带「来自专家任务」标识
     const fullTools = await buildTeamToolSet(
       ctx,
       buildTeamInteractionContext(ctx.yunaWinId, ctx.record.threadId, ctx.controller.signal, task.id),
@@ -3179,7 +3178,8 @@ async function buildTeamToolSet(
     undefined,
     undefined,
     undefined,
-    undefined,
+    // info 会话模式：team（ask_plan_question 提问门按模式注册，team 提问卡在渲染层有承载）
+    'team',
     // info 多根参考根透传（修复漏传）：专家轮 read_file/list_dir/view_image 只读白名单
     // 与单 agent 链路同面，否则专家读参考项目报 path outside workspace
     [...(ctx.referenceRoots ?? [])],

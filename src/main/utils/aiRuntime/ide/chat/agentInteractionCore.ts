@@ -295,7 +295,7 @@ function promoteNextApproval(threadId: string): void {
   activeApprovalIdByThread.delete(threadId);
 }
 
-/** 发起工具审批等待（返回 Promise；用户响应/中止后 resolve；无时间超时） */
+/** 发起工具审批等待（返回 Promise；用户响应/中止后 resolve；设计上必须等待用户操作，不设时间超时） */
 export function waitToolApproval(params: {
   threadId: string;
   signal: AbortSignal;

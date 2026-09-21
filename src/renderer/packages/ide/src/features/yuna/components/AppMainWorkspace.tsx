@@ -20,6 +20,7 @@ import type { editor as MonacoEditorNS } from 'monaco-editor';
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
+import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
@@ -4114,8 +4115,11 @@ function AppMainWorkspaceInner() {
     setEditorPlanBuildModelId((prev) => (prev.trim() ? prev : defaultModel));
   }, [defaultModel, showEditorPlanDocumentInCenter, setEditorPlanBuildModelId]);
 
-  /** 有 plan 侧栏内容时自动展开 plan 视图 */
+  /** 有 plan 侧栏内容时自动展开 plan 视图（仅 agent 布局：editor 布局右栏为 chat rail，展开无效） */
   useEffect(() => {
+    if (layoutMode !== 'agent') {
+      return;
+    }
     if (!hasAgentPlanSidebarContent) {
       agentPlanSidebarAutopenRef.current = false;
       return;
@@ -4125,7 +4129,7 @@ function AppMainWorkspaceInner() {
       setAgentRightSidebarOpen(true);
     }
     agentPlanSidebarAutopenRef.current = true;
-  }, [hasAgentPlanSidebarContent]);
+  }, [hasAgentPlanSidebarContent, layoutMode]);
 
   /** plan 视图内容清空后回退 git 视图 */
   useEffect(() => {
@@ -5181,9 +5185,21 @@ function AppMainWorkspaceInner() {
     showTransientToast,
   });
 
-  /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏 */
+  /** 子任务面板内导航 chips 点击：仅切换当前展示的子任务，不改右栏开合状态 */
+  const handleSelectAgentInPanel = useCallback(
+    (agentId: string) => {
+      if (!currentIdRef.current) {
+        return;
+      }
+      setSelectedAgent(currentIdRef.current, agentId);
+    },
+    [setSelectedAgent, currentIdRef],
+  );
+
+  /** 后台任务/async job toast 跳转（仅 threadId）：切线程并加载消息，不打开子会话侧栏；
+   *  带 jobId 时滚动定位消息流内对应投递卡并短暂高亮（同线程点击也有可见反馈） */
   const onThreadToastClick = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, jobId?: string) => {
       if (!shell) {
         return;
       }
@@ -5192,6 +5208,26 @@ function AppMainWorkspaceInner() {
         setCurrentId(threadId);
         await loadMessages(threadId, onMessagesLoaded);
       }
+      if (!jobId) {
+        return;
+      }
+      // 消息列表异步渲染，等两帧后再定位投递卡并加高亮动画
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const card = document.querySelector(
+            `[data-job-id="${CSS.escape(jobId)}"]`,
+          );
+          if (!card) {
+            return;
+          }
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          card.classList.add('ref-msg-aside--flash');
+          window.setTimeout(
+            () => card.classList.remove('ref-msg-aside--flash'),
+            2400,
+          );
+        });
+      });
     },
     [shell, currentIdRef, setCurrentId, loadMessages, onMessagesLoaded],
   );
@@ -5770,6 +5806,7 @@ function AppMainWorkspaceInner() {
     agentSession,
     currentThreadId: currentId,
     onSelectAgentSession,
+    onSelectAgent: handleSelectAgentInPanel,
     onSendAgentInput,
     onSubmitAgentUserInput,
     onWaitAgent,
@@ -6511,28 +6548,58 @@ function AppMainWorkspaceInner() {
             onThreadToastClick={onThreadToastClick}
           />
 
-          {/* editor 布局子任务详情降级出口：右侧栏仅在 agent 布局渲染（ShellWorkspaceColumns），
-              editor 布局下子任务卡/toast 的「查看详情」以浮层抽屉承载同一 AgentSessionPanel */}
+          {/* editor 布局子任务/团队详情降级出口：右侧栏仅在 agent 布局渲染（ShellWorkspaceColumns），
+              editor 布局下子任务卡/toast 的「查看详情」以浮层抽屉承载同一面板（agents/team 两视图） */}
           {layoutMode === 'editor' &&
           agentRightSidebarOpen &&
-          agentRightSidebarView === 'agents' ? (
+          (agentRightSidebarView === 'agents' || agentRightSidebarView === 'team') ? (
             <div className="ref-editor-subagent-drawer">
-              <AgentSessionPanel
-                t={t}
-                session={agentSession}
-                threadId={currentId}
-                onClose={() => setAgentRightSidebarOpen(false)}
-                workspaceRoot={workspace}
-                onOpenAgentFile={onAgentConversationOpenFile}
-                revertedPaths={revertedFiles}
-                revertedChangeKeys={revertedChangeKeys}
-                onSendAgentInput={onSendAgentInput}
-                onWaitAgent={onWaitAgent}
-                onResumeAgent={onResumeAgent}
-                onCloseAgent={onCloseAgent}
-                onOpenAgentTranscript={onOpenAgentTranscript}
-                onRefreshAgentSession={onRefreshAgentSession}
-              />
+              {agentRightSidebarView === 'agents' ? (
+                <AgentSessionPanel
+                  t={t}
+                  session={agentSession}
+                  threadId={currentId}
+                  onClose={() => setAgentRightSidebarOpen(false)}
+                  workspaceRoot={workspace}
+                  onOpenAgentFile={onAgentConversationOpenFile}
+                  revertedPaths={revertedFiles}
+                  revertedChangeKeys={revertedChangeKeys}
+                  onSendAgentInput={onSendAgentInput}
+                  onWaitAgent={onWaitAgent}
+                  onResumeAgent={onResumeAgent}
+                  onCloseAgent={onCloseAgent}
+                  onOpenAgentTranscript={onOpenAgentTranscript}
+                  onRefreshAgentSession={onRefreshAgentSession}
+                  onSelectAgent={handleSelectAgentInPanel}
+                />
+              ) : buildTeamWorkflowItems(teamSession).length ? (
+                <div className="ref-team-sidebar-shell">
+                  <div className="ref-team-right-sidebar-layout">
+                    <TeamRoleWorkflowPanel
+                      t={t}
+                      session={teamSession}
+                      selectedTaskId={teamSession?.selectedTaskId ?? null}
+                      onSelectTask={onSelectTeamTask}
+                      layout="agent-sidebar"
+                      isVisible
+                      workspaceRoot={workspace}
+                      onOpenAgentFile={onAgentConversationOpenFile}
+                      revertedPaths={revertedFiles}
+                      revertedChangeKeys={revertedChangeKeys}
+                      allowAgentFileActions
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="ref-team-sidebar-shell">
+                  <div className="ref-team-sidebar-empty">
+                    <div className="ref-agent-plan-status-main">
+                      <div className="ref-agent-plan-status-title">{t('composer.mode.team')}</div>
+                      <p className="ref-agent-plan-status-body">{t('settings.team.empty')}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : null}
 

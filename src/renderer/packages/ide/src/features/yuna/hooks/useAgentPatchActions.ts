@@ -170,6 +170,9 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 				if (!applyFailureNotice(ar)) {
 					setRevertNotice(null);
 				}
+			} catch (err) {
+				// info 传输异常兜底：显式提示而非静默（防「点了没反应」）
+				applyFailureNotice({ error: err instanceof Error ? err.message : String(err) });
 			} finally {
 				setAgentReviewBusy(false);
 			}
@@ -218,6 +221,9 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 			if (!applyFailureNotice(ar)) {
 				setRevertNotice(null);
 			}
+		} catch (err) {
+			// info 传输异常兜底：显式提示而非静默（防「点了没反应」）
+			applyFailureNotice({ error: err instanceof Error ? err.message : String(err) });
 		} finally {
 			setAgentReviewBusy(false);
 		}

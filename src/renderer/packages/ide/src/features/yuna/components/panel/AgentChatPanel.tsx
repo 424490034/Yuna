@@ -247,6 +247,21 @@ function sanitizeTeamCriteria(criteria?: readonly string[]): string[] {
 	return criteria.map((item) => String(item ?? '').trim()).filter(Boolean);
 }
 
+/** 子任务耗时格式化：<60s 显示秒，<60min 显示分秒，否则显示时分 */
+function formatTaskElapsed(startedAt: number, closedAt: number | null): string {
+	const end = closedAt ?? Date.now();
+	const totalSec = Math.max(0, Math.round((end - startedAt) / 1000));
+	if (totalSec < 60) {
+		return `${totalSec}s`;
+	}
+	const min = Math.floor(totalSec / 60);
+	const sec = totalSec % 60;
+	if (min < 60) {
+		return `${min}m ${sec}s`;
+	}
+	return `${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
 function agentStatusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 	switch (status) {
 		case 'running':
@@ -257,6 +272,8 @@ function agentStatusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 			return t('agent.session.status.completed');
 		case 'failed':
 			return t('agent.session.status.failed');
+		case 'stopped':
+			return t('agent.session.status.stopped');
 		case 'closed':
 			return t('agent.session.status.closed');
 		default:
@@ -509,6 +526,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								{agentStatusLabel(t, agent.status)}
 							</span>
 							<span className="ref-sub-agent-task-card-title">{agent.title}</span>
+							<span className="ref-sub-agent-task-card-elapsed">
+								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
+							</span>
 							<span className="ref-sub-agent-task-card-summary">{summary}</span>
 							<span className="ref-sub-agent-task-card-action">{t('agent.session.openDetails')}</span>
 						</button>

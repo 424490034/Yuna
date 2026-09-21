@@ -22,6 +22,7 @@ import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentResultCard } from './AgentResultCard';
+import { AgentToolCard } from './AgentToolCard';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
 import {
 	buildStreamingToolSegments,
@@ -30,6 +31,11 @@ import {
 	type AssistantSegment,
 	type StreamingToolPreview,
 } from '../../utils/agentChatSegments';
+import {
+	isStructuredAssistantMessage,
+	parseAgentAssistantPayload,
+	parseAgentAssistantPayloadRepaired,
+} from '../../utils/agentStructuredMessage';
 import { useI18n } from '../../i18n';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
@@ -41,6 +47,29 @@ type RenderUnit =
 	| Exclude<AssistantSegment, { type: 'thinking' }>
 	| { type: 'thinking_group'; chunks: ThinkingSegment[] };
 type MarkdownComponents = ComponentProps<typeof ReactMarkdown>['components'];
+
+/**
+ * 结构化协议原文防御：识别 `{"_asyncAssistant":1,...}` 包络并返回可读文本。
+ * 返回 null 表示非包络内容（调用方走原渲染路径）；
+ * 返回空串表示包络命中但无文本块（调用方渲染空态占位文案）。
+ * 解析采用「严格 ?? 修复」两级兜底，脏历史（尾部截断/夹带裸文本）同样可提取。
+ */
+function readableTextFromRawEnvelope(content: string): string | null {
+	if (!isStructuredAssistantMessage(content)) {
+		return null;
+	}
+	const payload =
+		parseAgentAssistantPayload(content) ??
+		parseAgentAssistantPayloadRepaired(content);
+	if (!payload) {
+		return '';
+	}
+	return payload.parts
+		.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+		.map((p) => p.text)
+		.join('\n\n')
+		.trim();
+}
 
 function hasVisibleMarkdownNode(node: ReactNode): boolean {
 	if (node == null || typeof node === 'boolean') {
@@ -553,6 +582,26 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		turnFocusFillPx > 0 ? { paddingBottom: `${Math.max(0, turnFocusFillPx)}px` } : undefined;
 
 	if (!agentMarkdown) {
+		// info 协议原文防御：failed/error 变体等非 agent 渲染路径收到包络时改渲染可读文本，防 JSON 直出
+		const envelopeText = readableTextFromRawEnvelope(content);
+		if (envelopeText !== null) {
+			const envelopeClass =
+				assistantBubbleVariant === 'error'
+					? `ref-md-root ref-md-root--chat-error${agentUi ? ' ref-md-root--agent-chat' : ''}`
+					: 'ref-md-root';
+			return (
+				<div
+					className={envelopeClass}
+					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+					style={rootTurnFocusFillStyle}
+				>
+					<TypewriterMd
+						text={envelopeText || t('agent.emptyStructuredReply')}
+						enabled={false}
+					/>
+				</div>
+			);
+		}
 		const plainClass =
 			assistantBubbleVariant === 'error'
 				? `ref-md-root ref-md-root--chat-error${agentUi ? ' ref-md-root--agent-chat' : ''}`
@@ -688,11 +737,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				if (hidePendingActivityTextCluster && showAgentWorking) {
 					return null;
 				}
-				return (
-					<p key={`u-${i}`} className="ref-agent-activity">
-						{t('agent.toolPending', { name: seg.name })}
-					</p>
-				);
+				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情
+				return <AgentToolCard key={`u-${i}`} segment={seg} />;
 			case 'plan_todo':
 				if (skipPlanTodo) return null;
 				return (
@@ -832,6 +878,22 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	if (renderUnits.length === 0) {
 		if (content.trim()) {
+			// info 协议原文防御：分段结果为空但内容是包络时，渲染可读文本而非 JSON 原文
+			const envelopeText = readableTextFromRawEnvelope(content);
+			if (envelopeText !== null) {
+				return (
+					<div
+						className={agentRootClass}
+						data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+						style={rootTurnFocusFillStyle}
+					>
+						<TypewriterMd
+							text={envelopeText || t('agent.emptyStructuredReply')}
+							enabled={false}
+						/>
+					</div>
+				);
+			}
 			return (
 				<div
 					className={agentRootClass}

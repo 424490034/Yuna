@@ -6,7 +6,7 @@ import { IconCloseSmall } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
-import { parseAgentAssistantPayload } from '../../utils/agentStructuredMessage';
+import { parseAgentAssistantPayload, parseAgentAssistantPayloadRepaired } from '../../utils/agentStructuredMessage';
 import { hasSubAgentContent } from '../../utils/subAgentChatProjection';
 
 type Props = {
@@ -35,6 +35,8 @@ type Props = {
 	onOpenAgentTranscript?: (absPath: string) => void;
 	/** 主动拉取当前线程会话快照（挂载/线程切换时刷新，兜住被动推送错过的后台收尾） */
 	onRefreshAgentSession?: (threadId: string) => Promise<void> | void;
+	/** 切换当前展示的子任务（顶部任务导航 chips 点击；未传则不渲染导航） */
+	onSelectAgent?: (agentId: string) => void;
 };
 
 function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
@@ -47,6 +49,8 @@ function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 			return t('agent.session.status.completed');
 		case 'failed':
 			return t('agent.session.status.failed');
+		case 'stopped':
+			return t('agent.session.status.stopped');
 		case 'closed':
 			return t('agent.session.status.closed');
 		default:
@@ -67,7 +71,9 @@ function hasHistoricalPreflightContent(content: string): boolean {
 	if (!trimmed) {
 		return false;
 	}
-	const payload = parseAgentAssistantPayload(trimmed);
+	// info 严格 ?? 修复两级解析：脏包络同样识别出工具段（防历史回放少渲染 preflight）
+	const payload =
+		parseAgentAssistantPayload(trimmed) ?? parseAgentAssistantPayloadRepaired(trimmed);
 	if (payload) {
 		return payload.parts.some((part) => part.type === 'tool');
 	}
@@ -150,6 +156,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	onCloseAgent,
 	onOpenAgentTranscript,
 	onRefreshAgentSession,
+	onSelectAgent,
 }: Props) {
 	// info 挂载与线程切换时主动拉取会话快照：后台子任务常在主轮 completed 后才收尾，
 	// info 被动的 agent_session_sync 推送可能已错过，重开抽屉时必须补一次拉取
@@ -160,6 +167,12 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		void onRefreshAgentSession(threadId);
 	}, [threadId, onRefreshAgentSession]);
 	const selectedAgent = latestAgent(session);
+	// info 子任务导航 chips：多个子任务时顶部可快速切换（数据源与卡片投影同源，过滤宿主条目）
+	const navAgents = useMemo(() => {
+		return Object.values(session?.agentsById ?? {})
+			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
+			.sort((a, b) => a.startedAt - b.startedAt);
+	}, [session]);
 	const assistantMessages = useMemo(() => {
 		if (!selectedAgent) {
 			return [];
@@ -333,6 +346,26 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 				</div>
 			) : (
 				<section className="ref-agent-session-single-detail">
+					{onSelectAgent && navAgents.length > 1 ? (
+						<div className="ref-agent-session-nav" role="tablist" aria-label={t('agent.session.kicker')}>
+							{navAgents.map((agent) => (
+								<button
+									key={agent.id}
+									type="button"
+									role="tab"
+									aria-selected={agent.id === selectedAgent?.id}
+									className={`ref-agent-session-nav-chip${agent.id === selectedAgent?.id ? ' is-active' : ''}`}
+									title={agent.title}
+									onClick={() => onSelectAgent(agent.id)}
+								>
+									<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
+										{statusLabel(t, agent.status)}
+									</span>
+									<span className="ref-agent-session-nav-chip-title">{agent.title}</span>
+								</button>
+							))}
+						</div>
+					) : null}
 					<header className="ref-agent-session-single-head">
 						<div className="ref-agent-session-single-title-stack">
 							<span className="ref-agent-session-kicker">{t('agent.session.kicker')}</span>
