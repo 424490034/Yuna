@@ -1,5 +1,4 @@
 // info Webview IPC 路由 Schema 定义
-// info 与 cherry-studio 的 src/shared/ipc/schemas/webview.ts 对齐
 // info 定义 MiniApp <webview> 宿主端控制的路由
 
 import type { WebviewKeyEvent } from '../../types/webview';

@@ -50,7 +50,7 @@ export const isLocalAddress = (str: string): boolean => {
   return false;
 };
 
-// info 搜索服务商搜索 URL 模板（对齐 VS Code browserSearch buildSearchUrl）
+// info 搜索服务商搜索 URL 模板
 const SEARCH_URL_BUILDERS: Record<string, (query: string) => string> = {
   bing: (query) => `https://www.bing.com/search?q=${encodeURIComponent(query)}`,
   google: (query) =>
@@ -65,7 +65,7 @@ export const processUrl = (
   // info 去除首尾空白
   const trimmedInput = input.trim();
 
-  // info 检查是否为本地地址（localhost/私有 IP 走 http，对齐 VS Code localhost 补 http:// 语义）
+  // info 检查是否为本地地址（localhost/私有 IP 走 http）
   if (isLocalAddress(trimmedInput)) {
     return trimmedInput.startsWith('http') ? trimmedInput : `http://${trimmedInput}`;
   }

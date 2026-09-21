@@ -229,7 +229,7 @@ export function CustomToolManager({ onCustomToolsChanged, containerEl }: CustomT
         </ToolList>
       )}
 
-      {/* info 添加自定义工具入口（虚线通栏，对齐添加供应商先例） */}
+      {/* info 添加自定义工具入口（虚线通栏，沿用添加供应商先例） */}
       <AddButton size="small" icon={<PlusOutlined />} onClick={openAdd}>
         {t('settings.codeCli.dialog.customTool.add')}
       </AddButton>

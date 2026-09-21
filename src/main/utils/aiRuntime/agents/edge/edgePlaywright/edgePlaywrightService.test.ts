@@ -374,7 +374,7 @@ describe('EdgePlaywrightService（vm 沙箱加固）', () => {
     const { service } = createService();
     setupWithPage();
 
-    // info fnDef 参数契约：(page, ...args) spread（对齐 VS Code），第二参数起为逐个入参
+    // info fnDef 参数契约：(page, ...args) spread，第二参数起为逐个入参
     const res = await service.invokeFunction(
       'conv-1',
       'tab-1',

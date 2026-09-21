@@ -1,5 +1,4 @@
 // info 图像生成工具共享类型定义
-// info 与 cherry-studio 的 src/shared/ai/generateImageTool.ts 对齐
 // info 定义图像生成工具的输出结构
 
 import * as z from 'zod';

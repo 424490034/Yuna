@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { useRequest } from '../../../../../../../hooks/useRequest';
 
-// info 内置 featureType 白名单（与主进程 featureAgent list 对齐）
+// info 内置 featureType 白名单（对应主进程 featureAgent list）
 const FEATURE_TYPES = new Set([
   'edge',
   'app',

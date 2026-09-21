@@ -1,7 +1,6 @@
 /**
  * 提及通知面板组件
  * 展示提及事件列表，支持标记已读、跳转定位
- * 参照Botgroup.chat的通知面板设计
  */
 import React, { useCallback, useEffect, useRef } from 'react';
 import { CloseOutlined } from '@ant-design/icons';

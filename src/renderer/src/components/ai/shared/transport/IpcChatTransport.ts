@@ -24,7 +24,7 @@ const CHUNK_CHANNEL = 'edge-ai-stream:chunk';
 const DONE_CHANNEL = 'edge-ai-stream:done';
 const ERROR_CHANNEL = 'edge-ai-stream:error';
 
-// info Agent Session 主题前缀（与主进程 agentSession/topic.ts 对齐）
+// info Agent Session 主题前缀（与主进程 agentSession/topic.ts 保持一致）
 const AGENT_SESSION_PREFIX = 'agent-session:';
 
 // info Edge AI 主题前缀
@@ -58,7 +58,7 @@ interface TransportRequestBody {
   [key: string]: unknown;
 }
 
-// info 统一流式对话请求体（与主进程 UnifiedStreamChatRequest 结构对齐）
+// info 统一流式对话请求体（与主进程 UnifiedStreamChatRequest 结构保持一致）
 interface UnifiedStreamChatRequestBody {
   // info 会话主题标识（agent-session:<id> 或 edge:<chatId>）
   topicId: string;

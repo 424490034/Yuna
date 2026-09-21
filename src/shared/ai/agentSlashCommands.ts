@@ -1,5 +1,4 @@
 // info Agent 内置斜杠命令定义
-// info 与 cherry-studio 的 src/shared/ai/agentSlashCommands.ts 对齐
 // info 按 Agent 类型提供内置斜杠命令列表
 
 import type { SlashCommand } from './slashCommands';

@@ -324,7 +324,7 @@ export async function runPackageInstall(
           ? await BinaryManager.installTool(name, { targetVersion })
           : await BinaryManager.installTool(name);
     if (!install.ok) {
-      // info 持久化失败原因（重启后错误行仍在，对齐原版 failed operation）
+      // info 持久化失败原因（重启后错误行仍在，failed operation 可见）
       await saveInstallStatus(name, 'error', undefined, install.message);
       return { ok: false, message: install.message };
     }

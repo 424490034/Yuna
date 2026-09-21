@@ -3,7 +3,6 @@
  */
 // info SkillService 系统技能发现/导入/本地技能列表 TDD 测试
 // info 覆盖:discoverSystem / importSystem / listLocal / listLocalFolderNames
-// info 基准参照: cherry-studio SkillService.ts
 
 // info mock logger 避免 Electron 依赖链加载失败
 jest.mock('../../../logger', () => ({
@@ -101,7 +100,7 @@ function createSkillDir(parentDir: string, name: string, content?: string): stri
 
 // ============================================================================
 // info discoverSystem — 系统技能发现
-// info 参照 cherry-studio: 扫描 14 个外部 CLI 工具目录(Cursor/Gemini/Claude Code 等)
+// info 扫描 14 个外部 CLI 工具目录(Cursor/Gemini/Claude Code 等)
 // ============================================================================
 describe('discoverSystem — 系统技能发现', () => {
   let tmpHome: string;
@@ -280,7 +279,7 @@ describe('discoverSystem — 系统技能发现', () => {
 
 // ============================================================================
 // info importSystem — 系统技能导入
-// info 参照 cherry-studio: 将发现的系统技能导入托管库
+// info 将发现的系统技能导入托管库
 // ============================================================================
 describe('importSystem — 系统技能导入', () => {
   let tmpHome: string;
@@ -378,7 +377,7 @@ describe('importSystem — 系统技能导入', () => {
 
 // ============================================================================
 // info listLocal — 本地技能列表
-// info 参照 cherry-studio: 扫描工作区 .claude/skills/ 目录
+// info 扫描工作区 .claude/skills/ 目录
 // ============================================================================
 describe('listLocal — 本地技能列表', () => {
   let tmpWorkdir: string;

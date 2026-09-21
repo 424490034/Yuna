@@ -115,10 +115,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const reader = stream.getReader();
 
       // info H3: 流空闲超时（毫秒）— driver 挂起时防止 start() 永久挂起导致应用退出卡死
-      // info 语义对齐 cherry AiStreamManager：空闲按 chunk 重置；默认 30 分钟（cherry DEFAULT_TIMEOUT），
+      // info 语义：空闲按 chunk 重置；默认 30 分钟，
       // info 慢首包后端（中转网关 + 巨型系统提示词 TTFT 可达 30s+）不应被秒级守卫误杀
       const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-      // info 审批等待延长边界（cherry approvalIdleTimeoutMs）：tool-approval-request 之后
+      // info 审批等待延长边界：tool-approval-request 之后
       // info 用户决策期间无 chunk 属合法长等待，切换到延长边界防止审批会话被空闲守卫终止
       const APPROVAL_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 
@@ -163,7 +163,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         while (true) {
           const { done, value } = await readWithTimeout();
           if (done) break;
-          // info 空闲边界按 chunk 类型切换（cherry 同款）：审批请求后用户决策期属合法长等待，
+          // info 空闲边界按 chunk 类型切换（ 同款）：审批请求后用户决策期属合法长等待，
           // info 切到审批延长边界；其余 chunk 恢复默认边界
           idleTimeoutMs =
             value.type === 'tool-approval-request'

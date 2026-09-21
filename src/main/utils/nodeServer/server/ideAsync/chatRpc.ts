@@ -27,7 +27,7 @@ import {
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
-// info 记忆抽取结算决策（对齐 Async：failed 不推进基线，下轮重抽）
+// info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
@@ -135,7 +135,7 @@ import {
   parseAgentAssistantPayload,
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
-// info 防抖持久化核心（合并高频快照写入，对齐 Async threadStore save 语义）
+// info 防抖持久化核心（合并高频快照写入）
 import { createDebouncedPersist } from '../../../aiRuntime/ide/chat/chatPersistCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
@@ -196,7 +196,7 @@ function appendLineToLastAssistant(threadId: string, line: string): void {
 }
 
 /**
- * 补丁应用脚注回写最后一条助手消息（对齐 Async appendToLastAssistant）：
+ * 补丁应用脚注回写最后一条助手消息：
  * 应用记录在对话内可见
  */
 function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): void {
@@ -204,7 +204,7 @@ function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): 
 }
 
 /**
- * 补丁未应用脚注（对齐 Async 失败路径也写脚注：失败项在对话内可见）
+ * 补丁未应用脚注（失败路径也写脚注：失败项在对话内可见）
  * @param failures 失败清单（path 缺失以 (unknown)/(invalid) 占位）
  */
 function appendApplyFailureFootnote(
@@ -240,7 +240,7 @@ function countDiffLineDelta(chunk: string): { add: number; del: number } {
   return { add, del };
 }
 
-/** 线程摘要（形状对齐渲染层 ThreadInfo 契约） */
+/** 线程摘要（形状与渲染层 ThreadInfo 契约一致） */
 interface IdeChatThread {
   id: string;
   title: string;
@@ -248,17 +248,17 @@ interface IdeChatThread {
   updatedAt: number;
   previewCount: number;
   hasUserMessages: boolean;
-  /** 标题来源（对齐 Async titleSource）：manual 手动重命名后自动命名不再覆盖 */
+  /** 标题来源（titleSource 状态）：manual 手动重命名后自动命名不再覆盖 */
   titleSource?: 'auto' | 'manual';
-  /** 线程级 token 用量累计（对齐 Async accumulateTokenUsage；侧栏用量徽标数据源） */
+  /** 线程级 token 用量累计（侧栏用量徽标数据源） */
   tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens?: number };
-  /** 线程触碰文件表（relPath → 最近触碰时间；对齐 Async touchFileInThread，文件数徽标数据源） */
+  /** 线程触碰文件表（relPath → 最近触碰时间；文件数徽标数据源） */
   fileStates?: Record<string, number>;
-  /** 线程归属工作区根（对齐 Async 按工作区 scope 存取线程；null=无工作区时段创建） */
+  /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
 }
 
-/** 消息记录（形状对齐渲染层 ChatMessage 契约；parts 承载图片/文件引用元数据） */
+/** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据） */
 interface IdeChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -359,7 +359,7 @@ const chatStore = new Store<Record<string, unknown>>({
   name: 'ide-yuna-chat',
 });
 
-// info 防抖落盘窗口（毫秒；对齐 Async threadStore SAVE_DEBOUNCE=100）
+// info 防抖落盘窗口（毫秒，值为 100）
 const CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS = 100;
 
 /** 防抖落盘器：窗口内高频 writeSnapshot 合并为最后一次写盘 */
@@ -411,8 +411,8 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     (threadId) =>
       new Set(listPendingInteractionsForThread(threadId).map((item) => item.id)),
   );
-  // info 存量迁移：无 workspaceRoot 归属的旧线程回填当前工作区根（对齐 Async 线程按工作区
-  // scope 归属语义），避免升级后旧会话在每个项目下重复出现；迁移仅在字段缺失时执行一次
+  // info 存量迁移：无 workspaceRoot 归属的旧线程回填当前工作区根（线程按工作区
+  // scope 归属），避免升级后旧会话在每个项目下重复出现；迁移仅在字段缺失时执行一次
   if (snapshot.threads.some((t) => t.workspaceRoot === undefined)) {
     const migrateRoot = readIdeWorkspaceRoot();
     for (const t of snapshot.threads) {
@@ -422,7 +422,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     }
     writeSnapshot(snapshot);
   }
-  // info 存量迁移：裸路径归属 → folder 身份键（对齐 VS Code 身份语义升级；
+  // info 存量迁移：裸路径归属 → folder 身份键（身份语义升级；
   // folder:<normRootKey(路径)> 与旧路径归一比较等价，查询侧 workspaceRootsEqual 已双向兼容，
   // 此处显式回填仅为统一存储形态，避免双形态长期并存）
   if (
@@ -451,7 +451,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
   return snapshot;
 }
 
-/** 消息表形状归一化（对齐 Async normalizeLoadedThread 思路）：非数组脏数据条目剔除防下游 TypeError */
+/** 消息表形状归一化（脏数据防御）：非数组脏数据条目剔除防下游 TypeError */
 function normalizeMessageMap(
   raw: unknown,
 ): Record<string, IdeChatMessage[]> {
@@ -675,7 +675,7 @@ function subAgentTranscriptRoot(): string | null {
   }
 }
 
-/** transcript 落盘 appender（对齐原版 appendAgentTranscript） */
+/** transcript 落盘 appender */
 const subAgentTranscriptAppender = createTranscriptAppender(subAgentTranscriptRoot(), (file, chunk) => {
   mkdirSync(path.dirname(file), { recursive: true });
   appendFileSync(file, chunk, 'utf8');
@@ -710,7 +710,7 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
 });
 
 /**
- * 为会话快照注入子 agent 轨迹（推送与拉取路径共用；对齐原版 snapshotFromRuntime）
+ * 为会话快照注入子 agent 轨迹（推送与拉取路径共用）
  * 本项目快照为单 agent（id=threadId），而 registry 子任务 id 为 ta-N（一对多）：
  * 因此把该线程全部子任务的 live 三字段/messages 聚合注入线程级 agent 条目，
  * liveAssistantContent 以【ta-N】段前缀区分多任务（多 agent 字典语义的单 agent 适配）。
@@ -726,11 +726,11 @@ function attachSubAgentLiveOutput(session: Record<string, unknown>): void {
     return;
   }
   const agent = agents[agentId]!;
-  // info live 三字段聚合：仅收集运行中任务的 live（对齐 exposeLiveTail），段前缀区分多任务
+  // info live 三字段聚合：仅收集运行中任务的 live，段前缀区分多任务
   let liveAssistantContent = '';
   let liveOutput = '';
   let liveThinking = '';
-  // info 终态任务轨迹存档聚合（legacy 工具标记；对齐原版 lastAssistantFullContent 回放数据源）
+  // info 终态任务轨迹存档聚合（legacy 工具标记；回放数据源）
   let archivedAssistantContent = '';
   for (const view of views) {
     const prefix = views.length > 1 ? `【${view.id}】` : '';
@@ -767,7 +767,7 @@ function attachSubAgentLiveOutput(session: Record<string, unknown>): void {
     agent.messages = aggregated;
   }
   // info lastAssistantFullContent：轨迹存档优先（含工具标记，前端识别后回放过程区），
-  // info 无存档时退化为最后一条 assistant 文本（对齐原版 lastAssistantFullContent 语义）
+  // info 无存档时退化为最后一条 assistant 文本
   if (archivedAssistantContent) {
     agent.lastAssistantFullContent = archivedAssistantContent;
   } else {
@@ -785,7 +785,7 @@ function attachSubAgentLiveOutput(session: Record<string, unknown>): void {
   agent.updatedAt = Math.max(latest.updatedAt, Number(agent.updatedAt ?? 0));
 }
 
-/** 会话快照变更推送到宿主窗口（载荷形状对齐渲染层 agent_session_sync 消费契约） */
+/** 会话快照变更推送到宿主窗口（载荷形状与渲染层 agent_session_sync 消费契约一致） */
 function pushAgentSessionSync(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
   const entry = snapshot.agentSessions[threadId];
@@ -1147,7 +1147,7 @@ function toIdeTeamExpert(raw: unknown): {
   };
 }
 
-/** 团队来源推断（对齐渲染层 inferTeamSource：builtin 为缺省） */
+/** 团队来源推断（与渲染层 inferTeamSource 一致：builtin 为缺省） */
 function inferIdeTeamSource(team: IdeTeamSettingsSnapshot): 'builtin' | 'custom' {
   if (team.source === 'builtin' || team.source === 'custom') {
     return team.source;
@@ -1164,7 +1164,7 @@ function inferIdeTeamSource(team: IdeTeamSettingsSnapshot): 'builtin' | 'custom'
   return 'builtin';
 }
 
-/** 内置角色级模型覆盖解析：override → 全局模型 → 专家自带首选模型（与渲染层保存语义对齐） */
+/** 内置角色级模型覆盖解析：override → 全局模型 → 专家自带首选模型（与渲染层保存语义一致） */
 function resolveBuiltinPreferredModelId(
   team: IdeTeamSettingsSnapshot,
   expertId: string,
@@ -1339,11 +1339,11 @@ function dispatchTeamTurn(
   text: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
-  // info 工作区根按线程归属解析（对齐 Async session.workspaceRoot）：切工作区不漂移团队会话作用域
+  // info 工作区根按线程归属解析：切工作区不漂移团队会话作用域
   const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId);
   // info 多根参考根：只读清单全量透传，可写根按 referencesEditable 门禁过滤
   const referenceRoots = resolveReferenceRoots();
-  // info 线程对话历史渲染（规划上下文；对齐 Async llmPlanTasks 完整 messages 语义）
+  // info 线程对话历史渲染（规划上下文；完整 messages 语义）
   const threadHistoryText = renderThreadHistoryForPlanning(threadId);
   return startTeamTurn({
     yunaWinId,
@@ -1425,7 +1425,7 @@ function startChatSendForTeam(
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
-  // info 用户消息落库即置位（对齐 Async 实时扫描语义）：团队中止/空产出时 onFinish 不落库，
+  // info 用户消息落库即置位（实时扫描语义）：团队中止/空产出时 onFinish 不落库，
   // info 收尾置位缺口会让侧栏过滤丢掉活动线程行
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
@@ -1449,7 +1449,7 @@ function resolveCreatorBuiltinRole(payload: Record<string, unknown>): string | u
   return undefined;
 }
 
-/** 读取 creator 向导载荷中的用户附注（对齐上游：userNote 为模型真实轮次输入） */
+/** 读取 creator 向导载荷中的用户附注（userNote 为模型真实轮次输入） */
 function readCreatorUserNote(payload: Record<string, unknown>): string {
   for (const key of ['skillCreator', 'ruleCreator', 'subagentCreator'] as const) {
     const entry = payload[key];
@@ -1487,7 +1487,7 @@ function readCreatorDetail(payload: Record<string, unknown>): {
 }
 
 /**
- * 线程绑定工作区根解析（对齐 Async session.workspaceRoot 语义）：
+ * 线程绑定工作区根解析（按线程归属解析作用域）：
  * 注入与抽取一律按线程归属工作区，兜底回退当前全局根——
  * 切换工作区不再漂移进行中/历史会话的记忆作用域与工具根目录。
  * 线程归属存储为身份键（folder:/untitled:/file: 前缀），此处还原为文件系统路径
@@ -1607,7 +1607,7 @@ function dispatchTurn(
   const history = snapshot.messages[threadId] ?? [];
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
-  // info 工作区根按线程归属解析（对齐 Async session.workspaceRoot）：切工作区不漂移记忆作用域
+  // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
   const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId);
   const memoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
@@ -1620,7 +1620,7 @@ function dispatchTurn(
   const messageQuotaMet = memoryState.hasExtracted
     ? messageCount - memoryState.extractedAt >= thresholds.between
     : messageCount >= thresholds.beforeFirst;
-  // info 纯文本收尾轮兜底（对齐 Async noToolsLastTurn）：基线后最后一条 assistant
+  // info 纯文本收尾轮兜底：基线后最后一条 assistant
   // 不含工具调用时无视工具阈值触发——对话已自然结束的信号，纯聊天会话不再被工具阈值卡住
   const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant');
   const noToolsLastTurn =
@@ -1676,7 +1676,7 @@ function dispatchTurn(
     referenceRoots: resolveReferenceRoots(),
     writableExtraRoots: isReferencesEditableEnabled() ? resolveReferenceRoots() : [],
     extractMemory: shouldExtract,
-    // info 记忆抽取基线透传（对齐 Async 基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
+    // info 记忆抽取基线透传（基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
     memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,
     planExecute,
     builtinRole,
@@ -1707,7 +1707,7 @@ function dispatchTurn(
           writeSnapshot(next);
           void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
         }
-        // info 记录抽取基线候选（对齐 Async：仅当抽取成功/空产出结算时推进，失败保留下轮重抽）
+        // info 记录抽取基线候选（仅当抽取成功/空产出结算时推进，失败保留下轮重抽）
         if (shouldExtract) {
           memoryBaselinePending = {
             extractedAt: assistantMessages.length,
@@ -1717,7 +1717,7 @@ function dispatchTurn(
         writeSnapshot(next);
       }
     },
-    // info 记忆抽取结算（对齐 Async runExtractionOnce 失败重抽语义）：failed 不推进基线，
+    // info 记忆抽取结算（失败重抽语义）：failed 不推进基线，
     // info 失败区间留在基线之上由下轮判定自动重抽；成功/空产出按轮末快照推进
     onMemoryExtractSettled: (outcome) => {
       if (!shouldAdvanceMemoryExtractionBaseline(outcome) || !memoryBaselinePending) {
@@ -1778,14 +1778,14 @@ function dispatchTurn(
       next.discoveredTools[threadId] = [...new Set([...existing, ...names])];
       writeSnapshot(next);
     },
-    // info 技能抽取跨轮累计透传与落库（对齐 Async agentToolCallsCompleted/skillExtractedToolBaseline）
+    // info 技能抽取跨轮累计透传与落库
     skillToolState: snapshot.skillToolState[threadId],
     onSkillToolState: (state) => {
       const next = readSnapshot();
       next.skillToolState[threadId] = state;
       writeSnapshot(next);
     },
-    // info 线程级 token 用量累加落库（对齐 Async accumulateTokenUsage；侧栏用量徽标数据源）
+    // info 线程级 token 用量累加落库（侧栏用量徽标数据源）
     onUsage: (usage) => {
       const next = readSnapshot();
       const thread = next.threads.find((t) => t.id === threadId);
@@ -1801,7 +1801,7 @@ function dispatchTurn(
       };
       writeSnapshot(next);
     },
-    // info 线程文件触碰登记（对齐 Async touchFileInThread；侧栏文件数徽标数据源）
+    // info 线程文件触碰登记（侧栏文件数徽标数据源）
     onFileTouch: (relPath) => {
       const next = readSnapshot();
       const thread = next.threads.find((t) => t.id === threadId);
@@ -1826,7 +1826,7 @@ function startChatSend(
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
   const text = asString(payload.text);
-  // info creator 向导轮（对齐上游）：text 允许为空，userNote 为模型真实轮次输入；
+  // info creator 向导轮：text 允许为空，userNote 为模型真实轮次输入；
   // info 气泡文案经 bubbleText 透传供落库（渲染层乐观气泡同源，不进入模型用户轮）
   const creatorRole = resolveCreatorBuiltinRole(payload);
   const creatorUserNote = creatorRole ? readCreatorUserNote(payload) : '';
@@ -1834,7 +1834,7 @@ function startChatSend(
     return { ok: false, error: 'invalid-chat-send-payload' };
   }
   if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
-    // info 对齐 Async 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）
+    // info 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）
     // info 拒绝并发 agent 轮，避免新轮写库与团队 onFinish 落库交错乱序
     return { ok: false, error: 'chat-in-flight' };
   }
@@ -1860,7 +1860,7 @@ function startChatSend(
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
-  // info 用户消息落库即置位（对齐 Async 列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
+  // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
@@ -1876,7 +1876,7 @@ function startChatSend(
 /** plan markdown 文件存储目录（userData/async-plans） */
 const getPlanDir = (): string => path.join(app.getPath('userData'), 'yuna-plans');
 
-/** composer 附件大小上限（8MB，对齐 Async COMPOSER_ATTACH_MAX_BYTES） */
+/** composer 附件大小上限（8MB） */
 const COMPOSER_ATTACH_MAX_BYTES = 8 * 1024 * 1024;
 
 /** plan 虚拟路径前缀（渲染层 relPath 约定，与真实文件目录映射） */
@@ -1903,7 +1903,7 @@ function writeCurrentId(
   snapshot.currentId = threadId;
 }
 
-/** 校验工作区 path 是否为真实存在的目录（对齐上游语义：不存在或非目录均判无效） */
+/** 校验工作区 path 是否为真实存在的目录（不存在或非目录均判无效） */
 function isValidWorkspaceDir(p: string): boolean {
   try {
     return existsSync(p) && statSync(p).isDirectory();
@@ -1921,7 +1921,7 @@ function isIdentityKey(v: string): boolean {
 }
 
 /**
- * 请求路径 → 身份键解析（对齐设计文档 3.4：主进程负责映射，渲染层传路径不变）：
+ * 请求路径 → 身份键解析（设计文档 3.4：主进程负责映射，渲染层传路径不变）：
  * 路径归一后与当前身份键的路径部分一致 → 当前身份键（untitled/file 态线程可被路径查询命中）；
  * 否则按 folder 键兜底（独立打开的其它历史项目）。
  */
@@ -1987,7 +1987,7 @@ function threadsForWorkspaceRoot(
 
 /**
  * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持，否则回退该工作区首个线程。
- * 对齐 Async getCurrentThreadId(scope) 的 scope 校验语义，防止切工作区后焦点残留加载他项目会话。
+ * 按 getCurrentThreadId(scope) 的 scope 校验语义，防止切工作区后焦点残留加载他项目会话。
  */
 function resolveScopedCurrentId(
   snapshot: IdeChatSnapshot,
@@ -2016,7 +2016,7 @@ type ThreadListVersion = {
   updatedAt: number;
 };
 
-/** 侧栏轻量行（不扫 diff；形状对齐渲染层 ThreadInfo） */
+/** 侧栏轻量行（不扫 diff；形状与渲染层 ThreadInfo 一致） */
 type ThreadSidebarLightRow = {
   id: string;
   title: string;
@@ -2113,7 +2113,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
 
   switch (action) {
     // info 线程列表（轻量；焦点线程按窗口隔离；不扫 diff，摘要由 listDetails 异步补齐）
-    // info 按当前工作区根过滤（对齐 Async threads:list 的 sender scope 语义）
+    // info 按当前工作区根过滤（threads:list 的 sender scope 语义）
     case 'threads:listLight': {
       const snapshot = readSnapshot();
       const now = Date.now();
@@ -2167,7 +2167,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         currentId: resolveScopedCurrentId(snapshot, yunaWinId, raw),
       };
     }
-    // info agent 侧栏线程列表（按请求工作区 path 逐项过滤各自归属线程；对齐 Async listThreads(resolved) scope 语义）
+    // info agent 侧栏线程列表（按请求工作区 path 逐项过滤各自归属线程；listThreads(resolved) scope 语义）
     case 'threads:listAgentSidebar': {
       const snapshot = readSnapshot();
       const paths = Array.isArray(argAt(args, 0))
@@ -2191,7 +2191,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         currentId: string | null;
       }> = [];
       for (const p of paths) {
-        // info 无效 path 回 null + 空列表（对齐 Async：目录不存在/非目录不给任何线程）
+        // info 无效 path 回 null + 空列表（目录不存在/非目录不给任何线程）
         const resolvedPath = isValidWorkspaceDir(p) ? p : null;
         // info 请求路径 → 身份键映射：当前挂载 root 命中当前身份（untitled/file 态），
         // 其余路径按 folder 键兜底（独立打开的其它历史项目）
@@ -2240,7 +2240,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
-        // info 归属创建时工作区身份键（folder:/untitled:/file: 前缀；对齐 VS Code 身份即隔离边界）；
+        // info 归属创建时工作区身份键（folder:/untitled:/file: 前缀；身份即隔离边界）；
         // 主进程权威身份为准，避免渲染层闭包旧值
         workspaceRoot: readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot(),
       };
@@ -2261,9 +2261,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!thread) {
         return { ok: false, error: 'thread-not-found' };
       }
-      // info 标题长度上限（对齐 Async MAX_THREAD_TITLE_LEN=200）
+      // info 标题长度上限（200 字符）
       thread.title = title.slice(0, 200);
-      // info 手动重命名锁定自动命名（titleSource 状态机，对齐 Async titleSource=manual）
+      // info 手动重命名锁定自动命名（titleSource 状态机）
       thread.titleSource = 'manual';
       thread.updatedAt = Date.now();
       writeSnapshot(snapshot);
@@ -2285,7 +2285,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
-      // info 先记被删线程归属（焦点回退需在同一工作区内取首个，对齐 Async scope 语义）
+      // info 先记被删线程归属（焦点回退需在同一工作区内取首个）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
@@ -2430,7 +2430,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       const agentIds = Array.isArray(payload.agentIds) ? payload.agentIds.map(asString) : [];
-      // info 参数归一（对齐 Async register.ts）：agentIds 空即无效载荷；timeoutMs 非正数回落 30s
+      // info 参数归一：agentIds 空即无效载荷；timeoutMs 非正数回落 30s
       // info （负值/NaN 直通会令 deadline 立即过期 → 恒 timedOut）
       if (!threadId || agentIds.length === 0) {
         return { ok: false, error: 'invalid-wait-payload' };
@@ -2551,7 +2551,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       abortTeamSessionIfRunning(threadId);
       return { ok: true };
     }
-    // info steer：运行中用户追加消息 → 唤醒转后台等待 + 空闲后续跑轮（对齐 omp steer 语义）
+    // info steer：运行中用户追加消息 → 唤醒转后台等待 + 空闲后续跑轮
     case 'chat:steer': {
       const threadId = asString(argAt(args, 0));
       const text = asString(argAt(args, 1));
@@ -2697,12 +2697,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       const r = await applyChunkToWorkspace(tid, relPath, chunk);
       if (r.ok) {
-        // info 行数增量统计 + 对话脚注（对齐 Async applyDiffChunk 成功路径）
+        // info 行数增量统计 + 对话脚注（单 hunk 成功路径）
         const { add, del } = countDiffLineDelta(chunk);
         recordAgentLineDelta(Date.now(), add, del);
         appendApplyFootnoteToLastAssistant(tid, relPath);
       } else {
-        // info 失败路径也写脚注（对齐 Async：失败项在对话内可见）
+        // info 失败路径也写脚注（失败项在对话内可见）
         appendApplyFailureFootnote(tid, [
           { path: relPath, reason: r.error ?? 'apply-failed' },
         ]);
@@ -2711,7 +2711,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ? { ok: true, applied: [relPath], failed: [], cleared: r.ok }
         : { ok: false, applied: [], failed: [{ path: relPath, reason: r.error ?? 'apply-failed' }] };
     }
-    // info 单 hunk 接受（对齐 Async accept 状态机）：仅推进快照基线不写盘，
+    // info 单 hunk 接受（accept 状态机）：仅推进快照基线不写盘，
     // info 磁盘已含全部变更（git diff 驱动审阅）时逐 hunk 推进互不覆盖
     case 'agent:acceptFileHunk': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
@@ -2726,7 +2726,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ? { ok: true, cleared: r.cleared ?? false }
         : { ok: false, error: r.error ?? 'apply-failed', cleared: false };
     }
-    // info 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async applyPatch(currentText, reversed)）；
+    // info 单 hunk 撤销：逆补丁作用于当前磁盘内容（currentText 套用 reversed）；
     // 旧实现复用 applyChunkToWorkspace 把逆补丁打到快照基线上，含 +/- 行的 hunk 必然校验失败
     case 'agent:revertFileHunk': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
@@ -2761,7 +2761,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         const chunk = asString(rec.chunk);
         const relPath = extractDiffRelPath(chunk);
         if (!relPath) {
-          // info path 占位对齐 Async：缺 id 用 (invalid)，无法解析路径用 (unknown)
+          // info path 占位：缺 id 用 (invalid)，无法解析路径用 (unknown)
           failed.push({
             path: typeof rec.id === 'string' && rec.id ? rec.id : '(invalid)',
             reason: 'relpath-not-found-in-diff',
@@ -2774,7 +2774,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           if (typeof rec.id === 'string') {
             succeededIds.push(rec.id);
           }
-          // info 行数增量统计 + 对话脚注（对齐 Async applyDiffChunks 成功路径）
+          // info 行数增量统计 + 对话脚注（批量成功路径）
           const { add, del } = countDiffLineDelta(chunk);
           recordAgentLineDelta(Date.now(), add, del);
           appendApplyFootnoteToLastAssistant(tid, relPath);
@@ -2782,11 +2782,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           failed.push({ path: relPath, reason: r.error ?? 'apply-failed' });
         }
       }
-      // info 批量失败汇总脚注（对齐 Async：单条汇总 footer）
+      // info 批量失败汇总脚注（单条汇总 footer）
       appendApplyFailureFootnote(tid, failed);
       return { ok: failed.length === 0, applied, failed, succeededIds };
     }
-    // info 保留整轮变更（快照清除、不回滚）；hadSnapshots 对齐 Async 返回形状
+    // info 保留整轮变更（快照清除、不回滚）；hadSnapshots 为返回形状字段
     case 'agent:keepLastTurn': {
       const tid = asString(argAt(args, 0));
       if (!tid) {
@@ -2796,7 +2796,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       await keepSnapshots(tid);
       return { ok: true, hadSnapshots };
     }
-    // info 保留单文件变更（hadSnapshot 对齐 Async 返回形状）
+    // info 保留单文件变更（hadSnapshot 为返回形状字段）
     case 'agent:keepFile': {
       const tid = asString(argAt(args, 0));
       const relPath = asString(argAt(args, 1));
@@ -2849,7 +2849,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       const content =
         typeof payload.content === 'string' ? payload.content : null;
-      // info diff 透传（对齐 Async）：逆补丁还原变更前基线，revert/accept 状态机才有正确基准
+      // info diff 透传：逆补丁还原变更前基线，revert/accept 状态机才有正确基准
       const diff = typeof payload.diff === 'string' ? payload.diff : undefined;
       return seedSnapshot(tid, relPath, content, diff);
     }
@@ -2892,7 +2892,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           toolCallsSince: countToolCallMarkers(nextHistory),
         };
       }
-      // info 重发视作线程活跃：同步 updatedAt 使列表排序前置（对齐 Async replaceFromUserVisibleIndex）
+      // info 重发视作线程活跃：同步 updatedAt 使列表排序前置
       const thread = snapshot.threads.find((t) => t.id === threadId);
       if (thread) {
         thread.updatedAt = Date.now();
@@ -2904,11 +2904,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       return dispatchTurn(yunaWinId, threadId, text, payload);
     }
-    // info 保存 plan markdown 文件（有工作区时落 <ws>/.yuna/plans/（read_file 可达，对齐 Async
+    // info 保存 plan markdown 文件（有工作区时落 <ws>/.yuna/plans/（read_file 可达，
     // info 工作区计划目录语义）；无工作区回退 userData；文件名剥离路径段防穿越）
     case 'plan:save': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
-      // info 文件名清洗：剥路径后替换 Windows 保留字符并限制长度（对齐 Async）
+      // info 文件名清洗：剥路径后替换 Windows 保留字符并限制长度
       const filename =
         path
           .basename(asString(payload.filename))
@@ -2982,7 +2982,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-attachment-payload' };
       }
       const buf = Buffer.from(base64, 'base64');
-      // info 空 buffer 拒绝（非法 base64 解码 0 字节会写出空文件）+ 8MB 上限（对齐 Async COMPOSER_ATTACH_MAX_BYTES）
+      // info 空 buffer 拒绝（非法 base64 解码 0 字节会写出空文件）+ 8MB 上限
       if (buf.length === 0) {
         return { ok: false, error: 'empty' };
       }
@@ -3016,7 +3016,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!fullPath) {
         return { ok: false, error: 'invalid-dropped-file-payload' };
       }
-      // info isFile 预检（对齐 Async 'not-file'）：目录/不存在路径直接 copyFile 会报原始 fs 错误
+      // info isFile 预检（not-file 拒绝）：目录/不存在路径直接 copyFile 会报原始 fs 错误
       try {
         const st = await fs.stat(fullPath);
         if (!st.isFile()) {
@@ -3059,7 +3059,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       writeSnapshot(snapshot);
       return { ok: true };
     }
-    // info 读取线程 plan（含 sourcePath/sourceRelPath 供编辑器定位与执行标记；无 plan 时对齐 Async 返回 ok:false）
+    // info 读取线程 plan（含 sourcePath/sourceRelPath 供编辑器定位与执行标记；无 plan 时返回 ok:false）
     case 'threads:getPlan': {
       const threadId = asString(argAt(args, 0));
       if (!threadId) {
@@ -3071,7 +3071,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ? { ok: true, plan }
         : { ok: false, error: 'plan-not-found' };
     }
-    // info 已执行 plan 的 pathKey 列表（空 threadId 拒绝，对齐 Async）
+    // info 已执行 plan 的 pathKey 列表（空 threadId 拒绝）
     case 'threads:getExecutedPlanKeys': {
       const threadId = asString(argAt(args, 0));
       if (!threadId) {

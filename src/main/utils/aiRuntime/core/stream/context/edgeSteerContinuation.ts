@@ -1,4 +1,4 @@
-// info Edge steer 延续 handler — StreamManager 链式调度回调（对齐 cherry startNextChatTurn 续跑）
+// info Edge steer 延续 handler — StreamManager 链式调度回调（startNextChatTurn 续跑）
 // info 职责：取回 steer 行 → 校验（存在/归属/role）→ 构造 steer-continuation req → dispatch
 // info 失败一律 throw，由 StreamManager.failChatContinuation 收口并通知 carried listener
 

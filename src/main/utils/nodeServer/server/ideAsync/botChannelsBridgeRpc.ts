@@ -4,13 +4,13 @@
  */
 import { syncPlan } from './botChannelBridgeCore';
 
-/** 支持的平台清单（与 botChannelBridgeCore.SUPPORTED 对齐） */
+/** 支持的平台清单（与 botChannelBridgeCore.SUPPORTED 一致） */
 const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack'];
 
 /** 同步结果单项 */
 export type BotChannelSyncResult = { id: string; ok: boolean; error?: string };
 
-/** 读取现有 bot 配置（四平台并集，形状对齐转换产物；SQLite 不可用视为空） */
+/** 读取现有 bot 配置（四平台并集，形状与转换产物一致；SQLite 不可用视为空） */
 async function readCurrentBots(): Promise<Array<Record<string, unknown>>> {
   const { agentChannelService } = await import(
     '../../../../data/services/AgentChannelService'

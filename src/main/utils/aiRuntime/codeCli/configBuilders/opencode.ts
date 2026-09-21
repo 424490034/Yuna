@@ -34,7 +34,7 @@ function buildOpenCodeModelLimit(
   return undefined;
 }
 
-// info OpenCode 供应商请求 options：headers 过滤出 string 值条目（对齐原版空对象不写）
+// info OpenCode 供应商请求 options：headers 过滤出 string 值条目（空对象不写）
 function buildOpenCodeProviderOptions(
   resolved: BuildConfigContext['resolved'],
 ): { apiKey: string; baseURL: string; headers?: Record<string, string> } {

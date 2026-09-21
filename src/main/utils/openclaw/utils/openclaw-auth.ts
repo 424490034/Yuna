@@ -845,8 +845,8 @@ function normalizeAgentsDefaultsCompactionMode(
 }
 
 /**
- * Seed agents.defaults.compaction when ClawX / yuan-platform has not yet
- * written one. Mirrors ClawX PR #1154: safeguard mode + a 50k
+ * Seed agents.defaults.compaction when yuan-platform has not yet
+ * written one. Applies safeguard mode + a 50k
  * reserveTokensFloor that matches OpenClaw's 200k+ context-window
  * recommendation, plus the compaction safety policy fields.
  *
@@ -1629,8 +1629,7 @@ function removeLegacyMoonshotProviderEntry(
  * Deliberately scoped to `custom-` keys: registry providers own their
  * metadata, and small local models (ollama) must not inherit a large window.
  *
- * info v0.5.3 同步：从 ClawX head 完整移植（yuan 此前为简化实现，缺此函数）。
- * 使用 yuan 已有的 isPlainRecord 与 2 参 inferCustomModelContextWindow。
+ * info 使用 yuan 已有的 isPlainRecord 与 2 参 inferCustomModelContextWindow。
  *
  * @returns 已回填的 `providerKey/modelId` 列表（用于日志输出）
  */
@@ -2472,7 +2471,7 @@ export async function syncOpenAiCompatibleImageRelay(params: {
   });
 
   // info yuan 定制：关闭图片生成只停用 runtime provider，不清理已保存的 API Key。
-  // （与 ClawX v0.5.3 不同：ClawX 在 disable 时会 removeProviderKeyFromOpenClaw，
+  // （disable 时不调用 removeProviderKeyFromOpenClaw，
   //  yuan 选择保留 API Key 以便用户下次重新启用时无需重新输入）
   if (params.apiKey?.trim()) {
     await saveProviderKeyToOpenClaw(
@@ -2904,7 +2903,7 @@ const SKILL_WORKSHOP_TOOL_DENY_ENTRY = 'skill_workshop';
 
 /**
  * web_search 工具的 deny 列表条目名
- * info ClawX/yuan 使用托管 browser + web_fetch 做显式导航，
+ * info yuan 使用托管 browser + web_fetch 做显式导航，
  * 但不向 agent 暴露通用 internet 搜索（v0.5.3 起 OpenClaw 6.x 默认开启 web_search，
  * 桌面端需要显式禁用以避免行为漂移）。
  */
@@ -3262,7 +3261,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     }
 
     // ── tools.deny web_search (v0.5.3 / OpenClaw 6.x) ─────────────
-    // info ClawX/yuan 使用托管 browser + web_fetch 做显式导航，
+    // info yuan 使用托管 browser + web_fetch 做显式导航，
     // 但不向 agent 暴露通用 internet 搜索。OpenClaw 6.x 默认开启 web_search，
     // 桌面端需要显式加入 tools.deny 避免行为漂移。
     const webSearchDenyResult = ensureToolDenyIncludes(
@@ -3362,7 +3361,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       gatewayTools.deny = gatewayDenyResult.deny;
       gatewayModified = true;
     }
-    // info v0.5.3：gateway.tools.deny 也加入 web_search，与顶层 tools.deny 对齐
+    // info v0.5.3：gateway.tools.deny 也加入 web_search，与顶层 tools.deny 保持一致
     const gatewayWebSearchDenyResult = ensureToolDenyIncludes(
       normalizeToolDenyList(gatewayTools.deny),
       WEB_SEARCH_TOOL_DENY_ENTRY,
@@ -3381,7 +3380,7 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       gatewayModified = true;
     }
 
-    // info 控制平面工具（gateway/nodes/goal）加入 gateway.tools.deny，与顶层 tools.deny 对齐
+    // info 控制平面工具（gateway/nodes/goal）加入 gateway.tools.deny，与顶层 tools.deny 保持一致
     const gatewayControlPlaneToolDenyResult = ensureToolDenyIncludesAll(
       normalizeToolDenyList(gatewayTools.deny),
       CONTROL_PLANE_TOOL_DENY_ENTRIES,

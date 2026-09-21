@@ -169,7 +169,7 @@ export function isSkillInvocationDomPendingUpgrade(
 		return true;
 	}
 	// info 合并菜单单 `/` 触发时 DOM 仍是 `/查询词`（非 `./` 前缀）：
-	// info 键盘/鼠标选中技能行后须允许把纯文本升级成 skill chip（对齐 slash 分支兜底）
+	// info 键盘/鼠标选中技能行后须允许把纯文本升级成 skill chip（同 slash 分支兜底）
 	if (!tx.startsWith('./') && !tx.startsWith('/')) {
 		return false;
 	}

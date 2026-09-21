@@ -1,5 +1,5 @@
 // info Agent Session 消息 SQLite 持久化服务
-// info 对齐 cherry-studio AgentSessionMessageService：线性链 + upsert + resumeToken 入列 + boot reconcile
+// info ：线性链 + upsert + resumeToken 入列 + boot reconcile
 // info 存储层抽象为 AgentSessionMessageStore 接口：生产用 KnexAgentSessionMessageStore，测试用内存实现
 
 import { BasicsModel } from '../../../nodeServer/store/basicsModel';
@@ -7,10 +7,8 @@ import { aiLogger } from '../../../logger';
 
 const logger = aiLogger;
 
-// info 表名常量（对齐 cherry agent_session_message）
 const TABLE_NAME = 'agent_session_message';
 
-// info 存储记录（列结构对齐 cherry，裁剪 delivery/FTS5/messageSnapshot）
 export interface AgentSessionMessageRecord {
   // info 消息唯一标识（UUID，渲染端可指定 = upsert 语义）
   id: string;
@@ -28,7 +26,6 @@ export interface AgentSessionMessageRecord {
   modelId?: string;
   // info token 用量 / 语义时间（JSON 序列化存储）
   stats?: Record<string, unknown>;
-  // info resumeToken（cherry 同款入列）
   runtimeResumeToken?: string;
   // info 创建时间戳
   createdAt: number;
@@ -462,7 +459,7 @@ export class AgentSessionMessageService {
   }
 
   // info 列出崩溃孤儿 assistant 行（pending 状态，service 层补齐 data 供终端化覆写）
-  // info 差异说明：cherry 还判定 data.parts 中 approval-requested part；
+  // info 差异说明：另需判定 data.parts 中 approval-requested part；
   // info yuan Entity 无该 part 体系，一期仅按 status=pending 判定
   async findCrashOrphanedAssistantMessages(): Promise<
     Array<{ id: string; sessionId: string; data: { parts: unknown[] } }>
@@ -495,7 +492,7 @@ export class AgentSessionMessageService {
   }
 
   // info boot reconcile 编排：查出 pending assistant 孤儿 → 置 error + 覆写 data + 清 token
-  // info 对齐 cherry AgentSessionRuntimeService 启动期崩溃恢复语义
+  // info AgentSessionRuntimeService 启动期崩溃恢复语义
   // info 返回终态化的孤儿行数（0 表示无孤儿）
   async reconcileCrashOrphaned(): Promise<number> {
     const orphaned = await this.findCrashOrphanedAssistantMessages();

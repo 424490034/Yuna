@@ -499,7 +499,7 @@ export async function buildStdioTransport(
   }
 
   // info 合并 shell 环境、连接 env 与 process.env；
-  // info win32 补 PYTHONUTF8=1 兜底（对齐 Async mergeStdioEnv：防 Python 系 server 以 GBK
+  // info win32 补 PYTHONUTF8=1 兜底（防 Python 系 server 以 GBK
   // 输出 JSON-RPC 导致解析乱码；用户显式配置时不覆盖）
   const env: Record<string, string> = {
     ...loginShellEnv,

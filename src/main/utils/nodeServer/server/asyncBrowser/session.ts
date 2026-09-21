@@ -5,7 +5,7 @@
 import { session } from 'electron';
 import type { LogicFuncProps } from '../../router';
 
-/** 按宿主窗口解析浏览器会话分区名（多宿主 cookie/登录态互不干扰，对齐 Async） */
+/** 按宿主窗口解析浏览器会话分区名（多宿主 cookie/登录态互不干扰） */
 export const buildBrowserPartition = (hostKey: string): string =>
   `persist:yuna-ide-browser-${hostKey}`;
 
@@ -38,7 +38,7 @@ const TRACKER_HOSTS = [
   'agkn.com',
 ];
 
-/** 浏览器配置（与渲染层 BrowserSidebarSettingsConfig 对齐的可消费子集） */
+/** 浏览器配置（与渲染层 BrowserSidebarSettingsConfig 一致的可消费子集） */
 export interface YunaBrowserSessionConfig {
   userAgent?: unknown;
   acceptLanguage?: unknown;

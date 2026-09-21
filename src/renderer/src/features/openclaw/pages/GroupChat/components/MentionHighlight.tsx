@@ -1,7 +1,6 @@
 /**
  * 提及高亮渲染组件
  * 解析消息文本中的@提及，生成高亮渲染数据
- * 参照Botgroup.chat的提及标签渲染
  */
 import React, { useMemo } from 'react';
 import styled from 'styled-components';

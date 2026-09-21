@@ -97,7 +97,7 @@ async function createProxyFetchInner(
         input: RequestInfo | URL,
         init?: RequestInit,
       ): Promise<Response> => {
-        // info ses.fetch 仅接受 string | Request，URL 需转换（对齐 customFetch）
+        // info ses.fetch 仅接受 string | Request，URL 需转换（采用 customFetch）
         const target = input instanceof URL ? input.href : input;
         return proxySession.fetch(target as string, init);
       };

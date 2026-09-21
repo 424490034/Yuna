@@ -60,7 +60,7 @@ jest.mock('../../../../../../shared/data/presets/codeCliTools', () => ({
   ],
 }));
 
-// info mock 工具状态存储：面板 provider 绑定与所选模型（对齐 launch.ts 启动语义）
+// info mock 工具状态存储：面板 provider 绑定与所选模型（采用 launch.ts 启动语义）
 // info 工厂内联 mock（避免引用外部变量受 ts-jest hoisting 时序影响），经模块引用取 jest.Mock
 jest.mock('../../../../nodeServer/store/ai/binaryPreference', () => ({
   BinaryPreferenceStore: { getToolStates: jest.fn() },

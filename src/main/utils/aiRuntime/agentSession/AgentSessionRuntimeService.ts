@@ -420,7 +420,7 @@ export class AgentSessionRuntimeService {
     void this.reconcileStalePendingMessages();
 
     // info boot reconcile：崩溃遗留的 pending assistant 行终态化（error + 清 resumeToken）
-    // info 对齐 cherry AgentSessionRuntimeService 启动期恢复语义，失败不阻塞启动
+    // info AgentSessionRuntimeService 启动期恢复语义，失败不阻塞启动
     void getAgentSessionMessageService()
       .reconcileCrashOrphaned()
       .then((count) => {
@@ -1761,7 +1761,7 @@ export class AgentSessionRuntimeService {
   // info 从持久化存储恢复 resumeToken
   // info 仅在 entry 内存中无 token 时从存储读取
   // info 用于冷启动恢复：entry 关闭后重建时，从存储中恢复上一次的 SDK session_id
-  // info 存储源已切换为 agent_session_message 表列（cherry 同款），失败静默返回
+  // info 存储源已切换为 agent_session_message 表列（ 同款），失败静默返回
   private async hydrateResumeToken(
     entry: AgentSessionRuntimeEntry,
   ): Promise<void> {
@@ -1904,7 +1904,7 @@ export class AgentSessionRuntimeService {
         // info 更新最后恢复 token
         if (event.token) {
           entry.lastResumeToken = event.token;
-          // info 持久化到 agent_session_message 表列（cherry 同款：token 存于最新消息行）
+          // info 持久化到 agent_session_message 表列（ 同款：token 存于最新消息行）
           getAgentSessionMessageService()
             .updateLatestMessageToken(entry.sessionId, event.token)
             .catch((error) => {

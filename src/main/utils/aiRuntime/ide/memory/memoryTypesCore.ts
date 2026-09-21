@@ -1,6 +1,6 @@
 /**
  * memoryTypesCore — 记忆类型体系（洋葱圈纯函数）
- * 基准：原版 memdir/memoryTypes 五类语义还原（user/feedback/project/reference/session）
+ * memdir/memoryTypes 五类语义还原（user/feedback/project/reference/session）
  */
 
 /** 记忆类型五类 */

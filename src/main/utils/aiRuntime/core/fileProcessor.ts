@@ -9,7 +9,6 @@ import { resolve, isAbsolute, normalize } from 'path';
 import { aiLogger } from '../../logger';
 import { inferMediaType } from './mediaTypeInference';
 
-// info 支持的 part 类型（与 AI SDK TextPart/ImagePart/FilePart 对齐）
 interface ImageLikePart {
   type: 'image';
   image: string | Uint8Array | Buffer | URL;

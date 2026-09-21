@@ -1,7 +1,7 @@
-// info 全模块类型契约（对齐 VS Code 集成浏览器 common 层；注释已按开源脱敏规则重写）
+// info 全模块类型契约（集成浏览器 common 层；注释已按开源脱敏规则重写）
 // info 定位：types.ts 是本模块的单一规范源，其余文件统一从这里 import 类型与错误码，
 // info 避免各处重复定义导致契约漂移。owner/audience/组过滤/CDP 消息/工具参数全部在此。
-// info 命名采用 Edge- 前缀以区分于 VS Code 原语；语义等价，架构对齐。
+// info 命名采用 Edge- 前缀以区分于 VS Code 原语；语义等价，架构一致。
 
 // ---------------------------------------------------------------------------
 // info 共享类型
@@ -60,7 +60,6 @@ export interface EdgeIElementAncestor {
   readonly classNames?: string[];
 }
 
-// info 元素数据（对齐 VS Code IElementData；由元素上下文检查产出）
 export interface EdgeIElementData {
   readonly url?: string;
   readonly elementId?: string;
@@ -130,7 +129,6 @@ export interface EdgeViewQueryResult {
 }
 
 // ---------------------------------------------------------------------------
-// info CDP 消息契约（对齐 VS Code cdp/types.ts）
 // ---------------------------------------------------------------------------
 
 // info CDP 请求（JSON-RPC 消息结构）
@@ -173,8 +171,8 @@ export function isEdgeCdpRequest(value: unknown): value is EdgeCdpRequest {
   return true;
 }
 
-// info CDP 目标信息（对齐 VS Code CDPTargetInfo；edgeViewId 为自有注入字段，
-// info 用于 Page↔viewId 匹配对齐 vscodeBrowserViewId 方案）
+// info CDP 目标信息（；edgeViewId 为自有注入字段，
+// info 用于 Page↔viewId 匹配采用 vscodeBrowserViewId 方案）
 export interface EdgeCDPTargetInfo {
   targetId: string;
   type: string;
@@ -217,7 +215,6 @@ export const EdgeErrorCode = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// info 组机制契约（对齐 VS Code IBrowserViewGroup / IBrowserViewGroupService）
 // ---------------------------------------------------------------------------
 
 // info 组过滤条件：按 audience 匹配或显式 browserId 白名单（二者择一或并存）
@@ -226,7 +223,7 @@ export interface EdgeViewGroupFilter {
   readonly browserIds?: readonly string[];
 }
 
-// info 判断某视图是否应纳入组（对齐 matchesBrowserViewGroupFilter）
+// info 判断某视图是否应纳入组（采用 matchesBrowserViewGroupFilter）
 // info @param browserId 视图 ID
 // info @param audiences 视图当前授权的 audience 列表
 // info @param filter 组过滤条件
@@ -264,7 +261,7 @@ export interface EdgeViewGroupLike {
   dispose(): void;
 }
 
-// info 组生命周期服务契约（对齐 IBrowserViewGroupService）
+// info 组生命周期服务契约（采用 IBrowserViewGroupService）
 export interface EdgeViewGroupServiceLike {
   // info 监听某组销毁
   onDynamicDidDestroy(groupId: string, listener: EdgeGenericListener): void;
@@ -323,7 +320,6 @@ export interface EdgeElementContext {
 // info 服务层（PlaywrightService）产出
 // ---------------------------------------------------------------------------
 
-// info invokeFunction 结果（对齐 IInvokeFunctionResult）
 export interface EdgeInvokeFunctionResult {
   result?: unknown;
   error?: string;
@@ -332,7 +328,7 @@ export interface EdgeInvokeFunctionResult {
   deferredResultId?: string;
 }
 
-// info 截图目标矩形（CSS 像素坐标，对齐 VS Code IBrowserViewCaptureScreenshotOptions.pageRect）
+// info 截图目标矩形（CSS 像素坐标）
 export interface EdgePageRect {
   readonly x: number;
   readonly y: number;
@@ -347,7 +343,7 @@ export interface EdgeScreenshotResult {
 }
 
 // info 截图换算所需的仿真信息提供者（wire 注入，避免服务与 wire 循环依赖）
-// info 对齐 VS Code：screenRect = pageRect × visualViewportScale × zoomFactor × emulationScale
+// info ：screenRect = pageRect × visualViewportScale × zoomFactor × emulationScale
 export interface EdgeScreenshotScaleProvider {
   // info 仿真缩放系数（布局缩放 × 宿主缩放；无仿真器回退 1）
   getEmulationScale(webContentsId: number): number;
@@ -382,7 +378,6 @@ export interface EdgeElementTargetParams {
   readonly element?: string;
 }
 
-// info 审批级别（对齐 F36 审批链与 AnyAgentTool.forceApproval）
 export type EdgeToolApproval = 'none' | 'confirm' | 'force' | 'first-use';
 
 // info 工具公共元信息（供 createEdgeBrowserTools 聚合与审批分发）

@@ -1,6 +1,6 @@
 /**
  * agentMemoryCore — 子代理 memoryScope 持久记忆（目录解析纯函数 + 轻量 IO）
- * 基准：原版 agentMemory 三级目录语义（user→全局 / project→工作区 / local→工作区本地）
+ * agentMemory 三级目录语义（user→全局 / project→工作区 / local→工作区本地）
  */
 
 import fs from 'node:fs/promises';

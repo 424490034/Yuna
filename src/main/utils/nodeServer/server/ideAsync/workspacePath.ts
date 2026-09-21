@@ -10,7 +10,7 @@ import path from 'node:path';
 /**
  * 将相对路径解析到工作区根内。
  * @returns 根内绝对路径；空串/`.` 返回根本身；越界或非法返回 null
- * （leading `../` 不做剥离重映射——对齐 Async 明确拒绝语义，防止写错位置无感知）
+ * （leading `../` 不做剥离重映射——明确拒绝语义，防止写错位置无感知）
  */
 export function resolveInRoot(root: string, rel: string): string | null {
   if (path.isAbsolute(rel)) {

@@ -77,7 +77,6 @@ export function splitModelRef(
 
 /**
  * 去除 modelId 的 runtime provider 前缀（如 "zai/glm-5.2" → "glm-5.2"）
- * 对齐 ClawX v0.5.0 同名 helper，便于后续 model-options 同步保持一致行为
  * @param modelId - 原始 modelId（可能携带 provider 前缀）
  * @param runtimeProviderKey - 运行时 provider key（用于判断前缀）
  * @returns 去除前缀后的 modelId
@@ -202,7 +201,7 @@ export function buildRuntimeProviderOptions(
     if (!runtimeProviderKey || deduped.has(runtimeProviderKey)) continue;
     const vendor = vendorMap.get(account.vendorId);
     const label = `${account.label} (${vendor?.name || account.vendorId})`;
-    // info OAuth 浏览器模式仅返回选中模型（对齐 ClawX v0.5.0 buildConfiguredModelOptions）
+    // info OAuth 浏览器模式仅返回选中模型
     if (account.authMode === 'oauth_browser') {
       const oauthModelId = normalizeModelIdForRuntimeProvider(
         account.model,
@@ -242,7 +241,6 @@ export function buildRuntimeProviderOptions(
 
 /**
  * 格式化 modelRef 的显示标签（仅返回 modelId 部分）
- * 对齐 ClawX v0.5.3 `formatModelRefLabel`
  */
 export function formatModelRefLabel(
   modelRef: string | null | undefined,
@@ -277,7 +275,6 @@ function formatConfiguredModelLabel(
 
 /**
  * 构建已配置模型的选项列表（用于 composer 模型切换）
- * 对齐 ClawX v0.5.3 `buildConfiguredModelOptions`
  */
 export function buildConfiguredModelOptions(
   providerAccounts: ProviderAccount[],

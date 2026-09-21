@@ -1,6 +1,5 @@
 /**
  * 编排策略工厂
- * 参照agentUniverse的PatternFactory + AutoGen的SelectorGroupChat
  * 可注册/可扩展的编排策略，支持运行时热切换
  */
 
@@ -20,8 +19,7 @@ export interface IOrchestrationStrategy {
   readonly supportsHotSwitch: boolean;
   /**
    * 选择下一个执行的Agent
-   * 参照AutoGen的SelectorGroupChat.select_next_speaker
-   * 参照LangGraph的并行节点执行模式，返回数组支持并行派发
+   * 返回数组支持并行派发
    * @param readyTaskIds 就绪的子任务ID列表
    * @param recentMessages 最近消息列表
    * @returns 选中的Agent和子任务列表（并行策略返回多个，顺序策略返回一个）
@@ -40,7 +38,6 @@ export interface IOrchestrationStrategy {
 
 /**
  * 顺序执行策略
- * 参照CrewAI的Sequential Process
  */
 class SequentialStrategy implements IOrchestrationStrategy {
   readonly name = 'sequential';
@@ -65,7 +62,6 @@ class SequentialStrategy implements IOrchestrationStrategy {
 
 /**
  * 并行执行策略
- * 参照CrewAI的并行模式
  */
 class ParallelStrategy implements IOrchestrationStrategy {
   readonly name = 'parallel';
@@ -78,7 +74,7 @@ class ParallelStrategy implements IOrchestrationStrategy {
     readyTaskIds: Array<{ subTaskId: string; agentId: string; order: number }>,
     _recentMessages: Array<{ senderType: string; content: string; mentionAgentIds: string[]; agentId?: string }>,
   ): Array<{ agentId: string; subTaskId: string }> {
-    /* 参照LangGraph的并行节点执行模式，返回所有就绪任务 */
+    /* 返回所有就绪任务 */
     return readyTaskIds.map((t) => ({ agentId: t.agentId, subTaskId: t.subTaskId }));
   }
 
@@ -89,7 +85,6 @@ class ParallelStrategy implements IOrchestrationStrategy {
 
 /**
  * 自动编排策略
- * 参照AutoGen的SelectorGroupChat动态选择 + CrewAI的Hierarchical Process
  * 增强功能：@提及强制响应 + 发言频率均衡 + 任务相关性匹配
  */
 class AutoStrategy implements IOrchestrationStrategy {
@@ -105,7 +100,7 @@ class AutoStrategy implements IOrchestrationStrategy {
   ): Array<{ agentId: string; subTaskId: string }> {
     if (readyTaskIds.length === 0) return [];
 
-    /* 优先级1：被@提及的Agent（参照AutoGen的mention检测，强制响应） */
+    /* 优先级1：被@提及的Agent（强制响应） */
     const lastUserMsg = recentMessages
       .filter((m) => m.senderType === 'user')
       .pop();
@@ -118,7 +113,7 @@ class AutoStrategy implements IOrchestrationStrategy {
       }
     }
 
-    /* 优先级2：发言频率均衡（参照AutoGen的轮询机制，最近发言少的Agent优先） */
+    /* 优先级2：发言频率均衡（最近发言少的Agent优先） */
     const agentSpeakCounts = new Map<string, number>();
     for (const msg of recentMessages.slice(-20)) {
       if (msg.agentId) {
@@ -179,7 +174,6 @@ class ManualStrategy implements IOrchestrationStrategy {
 
 /**
  * 编排策略工厂
- * 参照agentUniverse的PatternFactory
  * 支持注册自定义策略和创建策略实例
  */
 export class StrategyFactory {
@@ -188,7 +182,6 @@ export class StrategyFactory {
 
   /**
    * 注册策略
-   * 参照agentUniverse的PatternFactory.register
    * @param name 策略名称
    * @param factory 策略工厂函数
    */
@@ -198,7 +191,6 @@ export class StrategyFactory {
 
   /**
    * 创建策略实例
-   * 参照agentUniverse的PatternFactory.create
    * @param name 策略名称
    * @returns 策略实例
    */
@@ -236,7 +228,6 @@ StrategyFactory.register('manual', () => new ManualStrategy());
 
 /**
  * 终止条件检测器
- * 参照AutoGen的TerminationCondition（MaxMessageTermination + TextMentionTermination + TimeoutTermination）
  */
 export class TerminationChecker {
   /* 最大消息数 */
@@ -249,7 +240,7 @@ export class TerminationChecker {
   private timeoutMs: number;
   /* 开始时间戳 */
   private startTime: number;
-  /* 最大无进展轮数（参照AutoGen的stagnation检测） */
+  /* 最大无进展轮数 */
   private maxStagnationRounds: number;
   /* 上一轮的消息数 */
   private lastRoundMessageCount: number;
@@ -284,18 +275,17 @@ export class TerminationChecker {
 
   /**
    * 检查是否应终止
-   * 参照AutoGen的TerminationCondition.should_terminate
    * @param messageCount 当前消息数
    * @param lastContent 最后一条消息内容
    * @param round 当前轮数
    * @returns 终止结果（含是否终止和原因）
    */
   shouldTerminate(messageCount: number, lastContent: string, round: number): TerminationResult {
-    /* 条件1：超过最大消息数（参照AutoGen MaxMessageTermination） */
+    /* 条件1：超过最大消息数 */
     if (messageCount >= this.maxMessages) {
       return { shouldTerminate: true, reason: 'max_messages', detail: `消息数(${messageCount})达到上限(${this.maxMessages})` };
     }
-    /* 条件2：检测终止关键词（参照AutoGen TextMentionTermination） */
+    /* 条件2：检测终止关键词 */
     const matchedKeyword = this.keywords.find((kw) => lastContent.includes(kw));
     if (matchedKeyword) {
       return { shouldTerminate: true, reason: 'keyword', detail: `检测到终止关键词: ${matchedKeyword}` };
@@ -304,11 +294,11 @@ export class TerminationChecker {
     if (round >= this.maxRounds) {
       return { shouldTerminate: true, reason: 'max_rounds', detail: `轮数(${round})达到上限(${this.maxRounds})` };
     }
-    /* 条件4：超时（参照AutoGen TimeoutTermination） */
+    /* 条件4：超时 */
     if (Date.now() - this.startTime > this.timeoutMs) {
       return { shouldTerminate: true, reason: 'timeout', detail: `执行超时(${this.timeoutMs}ms)` };
     }
-    /* 条件5：无进展检测（参照AutoGen stagnation检测） */
+    /* 条件5：无进展检测 */
     if (messageCount === this.lastRoundMessageCount) {
       this.stagnationCount++;
       if (this.stagnationCount >= this.maxStagnationRounds) {

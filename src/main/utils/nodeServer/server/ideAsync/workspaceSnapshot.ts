@@ -25,7 +25,7 @@ export interface IdeWorkspaceSnapshotV2 {
   identity?: string | null;
 }
 
-/** 身份键前缀（对齐 VS Code 工作区三形态语义） */
+/** 身份键前缀（工作区三形态语义） */
 const IDENTITY_FOLDER = 'folder:';
 const IDENTITY_UNTITLED = 'untitled:';
 const IDENTITY_FILE = 'file:';
@@ -135,7 +135,7 @@ export function isUntitledConfigPath(configPath: string): boolean {
 
 /**
  * 读取当前工作区身份键（显式 identity 优先；缺省按 untitled/root 推导）：
- * 对齐 VS Code「身份即目录」——绑定子项目升级 untitled，保存转 file，重开目录回 folder。
+ * 身份即目录——绑定子项目升级 untitled，保存转 file，重开目录回 folder。
  */
 export function readIdeWorkspaceIdentity(): string | null {
   const snapshot = readWorkspaceSnapshotV2();

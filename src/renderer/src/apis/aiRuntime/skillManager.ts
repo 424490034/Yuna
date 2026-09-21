@@ -9,7 +9,7 @@ import type {
   SetSkillEnabledRequest,
 } from '../../../../main/utils/aiRuntime/skills/types';
 
-// info Skill 管理器列表项类型（与后端 SkillManagerSkill 对齐）
+// info Skill 管理器列表项类型（对应后端 SkillManagerSkill）
 export type SkillItem = {
   slug: string;
   name: string;
@@ -65,7 +65,7 @@ export const useSkillManagerSetSkillEnabled = () =>
     { manual: true },
   );
 
-// info 市场搜索结果项(与后端 MarketSkill 对齐,兼容 MarketplaceSkill 字段)
+// info 市场搜索结果项(对应后端 MarketSkill,兼容 MarketplaceSkill 字段)
 export type MarketSkill = {
   slug: string;
   name: string;
@@ -91,7 +91,7 @@ export const useSkillManagerSearch = () =>
     { manual: true },
   );
 
-// info 安装来源类型(与后端 SkillService InstallSource 对齐)
+// info 安装来源类型(对应后端 SkillService InstallSource)
 export type SkillInstallSource = 'clawhub' | 'claude-plugins' | 'skills.sh' | 'zip' | 'directory';
 
 // info 安装技能(手动触发,走 SkillService.install)
@@ -200,7 +200,7 @@ export type SystemSkillPlacement = {
   directoryPath: string;
 };
 
-// info 系统技能候选类型（与后端 SkillService.SystemSkillCandidate 对齐）
+// info 系统技能候选类型（对应后端 SkillService.SystemSkillCandidate）
 export type SystemSkillCandidate = {
   id: string;
   name: string;

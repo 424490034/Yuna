@@ -1,6 +1,6 @@
 // info 通用助手 AI 流式对话 API
 // info 通过 SSE 方式连接到主进程 AppAiAgent，获取流式 AI 回复
-// info 范式对齐 fetchTerminalAiStream / fetchEdgeAiStream
+// info 范式沿用 fetchTerminalAiStream / fetchEdgeAiStream
 
 import { NodeIPCServerUrl } from '../../consts/request';
 import { getServePort } from '../../../setupAxios';

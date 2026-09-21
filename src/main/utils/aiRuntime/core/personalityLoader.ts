@@ -131,7 +131,6 @@ export const PersonalityLoader = new PersonalityLoaderImpl();
 /**
  * 构建性格系统提示词段（优先级最高，置于 basePrompt 之前）
  * 从 PERSONALITY_FOLDER_PATH 读取性格文件并拼装为 system prompt 片段
- * 格式对齐 generators（SOUL.md / AGENTS.md / USER.md 原文注入）
  * 文件不存在时返回空字符串，aiRuntime 将使用默认 prompt
  */
 export async function buildPersonalitySection(): Promise<string> {
@@ -150,7 +149,6 @@ export async function buildPersonalitySection(): Promise<string> {
   const sections: string[] = [];
 
   /**
-   * 注入顺序（对齐 generators 格式，原文注入）：
    * 1. IDENTITY.md → 身份标识（名称/主题）
    * 2. SOUL.md → 核心人设（性格特质/说话风格/示例对话/核心原则）
    * 3. USER.md → 用户偏好（称呼方式/交互偏好）
@@ -162,17 +160,17 @@ export async function buildPersonalitySection(): Promise<string> {
     sections.push(personality.identityMd);
   }
 
-  // info SOUL.md：核心人设 — 原文注入（对齐 generators/soulMd.ts 格式）
+  // info SOUL.md：核心人设 — 原文注入（采用 generators/soulMd.ts 格式）
   if (personality.soulMd) {
     sections.push(personality.soulMd);
   }
 
-  // info USER.md：用户偏好 — 原文注入（对齐 generators/userMd.ts 格式）
+  // info USER.md：用户偏好 — 原文注入（采用 generators/userMd.ts 格式）
   if (personality.userMd) {
     sections.push(personality.userMd);
   }
 
-  // info AGENTS.md：操作规则/回复规则 — 原文注入（对齐 generators/agentsMd.ts 格式）
+  // info AGENTS.md：操作规则/回复规则 — 原文注入（采用 generators/agentsMd.ts 格式）
   if (personality.agentsMd) {
     sections.push(personality.agentsMd);
   }

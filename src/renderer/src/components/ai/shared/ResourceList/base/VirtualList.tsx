@@ -25,7 +25,7 @@ import { CSS } from '@dnd-kit/utilities';
 
 // info 虚拟列表对外暴露的命令式句柄
 export interface DynamicVirtualListRef {
-  // info 滚动到指定全局 item 序号，可指定对齐方式
+  // info 滚动到指定全局 item 序号，可指定停靠位置（start/center/end）
   scrollToIndex: (index: number, align?: 'start' | 'center' | 'end') => void;
 }
 
@@ -57,7 +57,7 @@ const VirtualItemWrapper = styled.div`
   right: 0;
 `;
 
-// info 分组头部容器 - 固定高度，居中对齐
+// info 分组头部容器 - 固定高度，内容居中
 const GroupHeaderWrapper = styled.div`
   height: 38px;
   display: flex;
@@ -67,7 +67,7 @@ const GroupHeaderWrapper = styled.div`
   color: var(--text-secondary);
 `;
 
-// info 分组底部容器 - 固定高度，居中对齐
+// info 分组底部容器 - 固定高度，内容居中
 const GroupFooterWrapper = styled.div`
   height: 28px;
   display: flex;
@@ -265,7 +265,7 @@ const DynamicVirtualListInner = forwardRef(
       [],
     );
 
-    // info 命令式句柄 - 滚动到指定序号并对齐
+    // info 命令式句柄 - 滚动到指定序号并按指定位置停靠
     useImperativeHandle(
       ref,
       (): DynamicVirtualListRef => ({
@@ -283,7 +283,7 @@ const DynamicVirtualListInner = forwardRef(
           // info 视口可见高度
           const viewport = node.clientHeight;
 
-          // info 按对齐方式计算目标 scrollTop
+          // info 按停靠位置计算目标 scrollTop
           let targetScrollTop = itemTop;
           if (align === 'center') {
             targetScrollTop = itemTop - (viewport - itemSize) / 2;

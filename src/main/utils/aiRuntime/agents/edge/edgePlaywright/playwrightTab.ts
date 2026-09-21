@@ -1,4 +1,4 @@
-// info playwrightTab：单页感知层（对齐 VS Code playwrightTab.ts，零旧代码）
+// info playwrightTab：单页感知层（零旧代码）
 // info 定位：包装单个 Playwright Page，负责事件环形缓冲、safeRunAgainstPage 守护、getSummary 观测输出。
 // info 职责：订阅页面事件并分类缓存（控制台/错误/失败请求/下载/对话框/文件选择器），
 // info 提供在主 frame 导航后清空缓冲的纪元管理，以及带五步守护的页面动作安全执行。
@@ -187,7 +187,7 @@ export class PlaywrightTab implements PlaywrightTabLike {
     }
   }
 
-  // info 检测对话框关闭（对齐 VS Code：waitForFunction 在对话框关闭、JS 恢复执行后立即成功）
+  // info 检测对话框关闭（waitForFunction 在对话框关闭、JS 恢复执行后立即成功）
   // info @param dialog 已记录的对话框实例，仅当仍是当前活动对话框时清空（避免误清后续对话框）
   private async _detectDialogClose(dialog: Dialog): Promise<void> {
     try {
@@ -243,7 +243,7 @@ export class PlaywrightTab implements PlaywrightTabLike {
       };
     }
 
-    // info P0: 页面快照限时 + 轻量降级（对齐 VS Code playwrightTab：快照始终提供给模型，
+    // info P0: 页面快照限时 + 轻量降级（快照始终提供给模型，
     // info 完整 ariaSnapshot 对复杂页面可能挂起/超时，降级为「可交互元素」轻量快照，
     // info 让模型仍能感知输入框/按钮等元素完成操作，而非拿到空快照无从下手）
     const runTimed = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
@@ -290,10 +290,10 @@ export class PlaywrightTab implements PlaywrightTabLike {
     };
   }
 
-  // info 安全执行动作：网络策略/对话框/竞态/稳定等待守护（对齐 VS Code safeRunAgainstPage）
+  // info 安全执行动作：网络策略/对话框/竞态/稳定等待守护
   async safeRunAgainstPage<T>(fn: () => Promise<T>): Promise<T> {
     // info ① 网络策略：当前 URL 被拒绝时阻断一切 agent 动作。
-    // info fix：对齐 VS Code——getSummary 仅掩盖摘要不足以防绕过（模型仍可直接操作被拒页面），
+    // info fix：——getSummary 仅掩盖摘要不足以防绕过（模型仍可直接操作被拒页面），
     // info 此处与感知层掩码形成双层防护；默认 enabled=false 放行一切，仅显式配置策略后生效。
     const policyError = this._policyError(this.page.url());
     if (policyError) {

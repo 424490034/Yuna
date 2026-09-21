@@ -75,7 +75,7 @@ export const groupChatTaskRoutes = {
   [NodeIPCServerUrl.OpenClawGroupChatTaskPublish]: async ({ requestBody }: LogicFuncProps<{
     roomId: string;
     description: string;
-    /* 任务优先级（对齐前端PublishTaskParams.priority必填） */
+    /* 任务优先级（前端PublishTaskParams.priority必填） */
     priority: string;
     context?: string | null;
   }, unknown>) => {
@@ -122,7 +122,7 @@ export const groupChatTaskRoutes = {
     if (!savedTask) {
       return { success: false, data: null, error: { code: 'CREATE_FAILED', message: '创建失败' } };
     }
-    /* 触发协调者Agent进行任务拆解（参照ChatDev的chat_chain.py任务分发） */
+    /* 触发协调者Agent进行任务拆解 */
     if (coordinator) {
       try {
         /* 查询协调者绑定的角色信息 */
@@ -314,7 +314,7 @@ export const groupChatTaskRoutes = {
   },
 };
 
-/* 构建任务拆解指令（参照CrewAI Planning Agent _parse_steps + ChatDev chat_chain.py）
+/* 构建任务拆解指令
  * 要求协调者Agent将任务拆解为结构化子任务JSON
  * @param taskId 任务ID
  * @param description 任务描述

@@ -96,7 +96,7 @@ export function resolvePowerShellPath(): string {
  * 构建 PowerShell 交互式启动参数（强制 UTF-8 编码）
  * 中文 Windows 默认 console 编码为 GBK，agent TUI（opencode 等）输出 UTF-8 字节流
  * 会被 conpty 按 GBK 解码，多字节序列边界错乱导致 TUI 菜单内容错位与滚动残留；
- * 启动时强制 Input/Output/$OutputEncoding 均为 UTF-8 以对齐全能终端链路
+ * 启动时强制 Input/Output/$OutputEncoding 均为 UTF-8，保证终端输出编码一致
  * @returns PowerShell 启动参数数组
  */
 export function buildPowerShellInteractiveArgs(): string[] {

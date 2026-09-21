@@ -21,7 +21,7 @@ for (const [path, url] of Object.entries(iconModules)) {
 	}
 }
 
-/** vendor id → 图标文件名（与主应用 PROVIDER_ICON_MAP 对齐） */
+/** vendor id → 图标文件名（与主应用 PROVIDER_ICON_MAP 一致） */
 const PROVIDER_ICON_FILE: Record<string, string> = {
 	zai: 'zhipu.svg',
 	'zai-global': 'zhipu.svg',

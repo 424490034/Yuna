@@ -88,7 +88,7 @@ export const EmptyHint = styled.div`
   background: ${Color.Background};
 `;
 
-// info 添加自定义工具按钮（虚线通栏，对齐添加供应商先例）
+// info 添加自定义工具按钮（虚线通栏，与添加供应商入口一致）
 export const AddButton = styled(Button)`
   width: 100%;
   height: 44px;

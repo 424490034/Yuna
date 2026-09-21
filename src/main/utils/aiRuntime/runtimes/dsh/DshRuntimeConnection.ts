@@ -1,7 +1,7 @@
 // info DSH 运行时连接 — 单个 dsh agent 会话的完整生命周期管理
 // info 职责：composition 生成与子进程拉起、bridge 控制面、工具桥投影、
 // info 通知泵（主流 + 子代理流）、策略热更新（reconcile）、上下文用量查询
-// info 事件经回调（onChunk/onEvent）转发到服务层，替代 cherry 的 AsyncEventQueue 拉模式
+// info 事件经回调（onChunk/onEvent）转发到服务层（推模式）
 
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -321,7 +321,7 @@ export class DshRuntimeConnection {
       await this.bridge.listen();
 
       const sdk = await loadDshSdk();
-      // info 执行器解析：捆绑 Bun 为唯一执行器（对齐 cherry 硬失败语义），缺失时 start 失败并提示补齐
+      // info 执行器解析：捆绑 Bun 为唯一执行器（硬失败语义），缺失时 start 失败并提示补齐
       const runtimeExecutable = await resolveDshBunRuntime();
       const dshBin = resolveDshRuntimeBinPath();
       // info SDK 的 env 语义为全量替换（options.env ?? process.env），env 必须自给自足
@@ -335,7 +335,7 @@ export class DshRuntimeConnection {
         // info Bun 在运行时产物目录启动，避免 workspace preload
         processCwd: path.dirname(dshBin),
         env: (() => {
-          // info 最小 env（对齐 cherry）：子进程仅能看到托管二进制 PATH、路由密钥、
+          // info 最小 env：子进程仅能看到托管二进制 PATH、路由密钥、
           // info composition、bridge 与 DSH 隔离目录，凭据面收敛且不受宿主污染变量影响
           // info （全量继承会带入 HTTP_PROXY 等宿主变量，曾致 agent-loop 在 LLM 请求前静默挂起）
           const childEnv: NodeJS.ProcessEnv = {

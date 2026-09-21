@@ -5,13 +5,13 @@ import { NodeIPCServerUrl } from '../../consts/request';
 import type { BinaryApplication, CustomToolDefinition } from '../../../../shared/types/binary';
 import type { CodeCliToolState } from '../../../../shared/types/codeCli';
 
-// info 二进制偏好数据（对齐后端 BinaryPreferenceStore 响应形状；字段来自 shared 契约，渲染层不 import 主进程实现）
+// info 二进制偏好数据（后端 BinaryPreferenceStore 响应形状；字段来自 shared 契约，渲染层不 import 主进程实现）
 export interface BinaryPreferenceData {
   customTools: CustomToolDefinition[];
   toolStates: Record<string, CodeCliToolState>;
 }
 
-// info 全量工具应用事实快照（对齐后端 BinaryManager.getToolSnapshots 响应形状）
+// info 全量工具应用事实快照（后端 BinaryManager.getToolSnapshots 响应形状）
 export type BinaryToolSnapshots = Record<
   string,
   { fact: BinaryApplication; version?: string; latestVersion?: string }

@@ -54,13 +54,12 @@ interface MemoryDbRow {
 // info 文件名白名单校验（防止路径遍历）
 const FILE_NAME_PATTERN = /^[0-9]+-[a-zA-Z0-9_-]+\.md$/;
 
-// info ─── MEMORY.md 治理常量（对齐 openclaw memory-budget.ts + bootstrap.ts）───
+// info ─── MEMORY.md 治理常量───
 // info 写入预算：MEMORY.md 在磁盘上的最大字符数，超限时按日期 FIFO 淘汰自动段落
 // info 选 10K 是为了安全低于注入上限（20K），确保自动段落能完整注入而非被截断丢弃
 const MEMORY_FILE_MAX_CHARS = 10_000;
 // info 注入上限：MEMORY.md 注入 system prompt 时的最大字符数
 const MEMORY_INJECTION_MAX_CHARS = 20_000;
-// info head/tail 截断比例（对齐 openclaw bootstrap.ts BOOTSTRAP_HEAD_RATIO/TAIL_RATIO）
 // info 75% 头部保留最新重要内容，25% 尾部保留末尾条目
 const MEMORY_HEAD_RATIO = 0.75;
 const MEMORY_TAIL_RATIO = 0.25;
@@ -98,7 +97,7 @@ class MemoryServiceClass {
     this.ensureDirs();
     const db = new Database(getDbPath());
 
-    // info 设置 busy_timeout 对齐项目基线（openclaw-auth-sqlite.ts）
+    // info 设置 busy_timeout 采用项目基线（openclaw-auth-sqlite.ts）
     db.pragma('busy_timeout = 5000');
 
     // info 创建 metadata 表
@@ -130,7 +129,6 @@ class MemoryServiceClass {
     return db;
   }
 
-  // info 关闭 SQLite 连接（供 before-quit 调用，对齐项目基线）
   close(): void {
     if (this.db) {
       try {
@@ -152,18 +150,18 @@ class MemoryServiceClass {
     renameSync(tmpPath, filePath);
   }
 
-  // info MEMORY.md 预算压缩 — 超限时按日期 FIFO 淘汰自动段落（对齐 openclaw compactMemoryForBudget）
+  // info MEMORY.md 预算压缩 — 超限时按日期 FIFO 淘汰自动段落
   // info 策略：自动段落（## Auto-Saved (DATE)）可淘汰，用户手写内容永不丢失
   // info 淘汰顺序：日期升序（最旧的自动段落先淘汰），一旦满足预算即停止
-  // info 不重排段落顺序：仅删除被淘汰的自动块，保持原文件顺序（对齐 openclaw）
-  // info 块解析对齐 openclaw memory-budget.ts:66-80：遇到任何 ## 标题都 flush
+  // info 不重排段落顺序：仅删除被淘汰的自动块，保持原文件顺序
+  // info 块解析
   // info 若用户块本身已超预算，保留所有内容（log and continue）
   private compactMemoryForBudget(content: string, budgetChars: number): string {
     if (content.length <= budgetChars) {
       return content;
     }
 
-    // info 解析内容为块：遇到任何 ## 标题都 flush（对齐 openclaw，避免用户手写段落被误归入自动块）
+    // info 解析内容为块：遇到任何 ## 标题都 flush（避免用户手写段落被误归入自动块）
     // info 根据是否匹配 AUTO_SAVED_HEADING_RE 决定块类型（自动块 vs 用户块）
     const lines = content.split('\n');
     const blocks: Array<{ isAuto: boolean; date: string; text: string }> = [];
@@ -184,7 +182,7 @@ class MemoryServiceClass {
     };
 
     for (const line of lines) {
-      // info 遇到任何 ## 标题都 flush（对齐 openclaw memory-budget.ts:66-80）
+      // info 遇到任何 ## 标题都 flush
       if (/^## /.test(line)) {
         flushBlock();
         const match = line.match(AUTO_SAVED_HEADING_RE);
@@ -214,7 +212,7 @@ class MemoryServiceClass {
       return content.replace(/\n+$/, '\n');
     }
 
-    // info FIFO 淘汰：从最旧的自动块开始淘汰，一旦满足预算即停止（对齐 openclaw memory-budget.ts:149-156）
+    // info FIFO 淘汰：从最旧的自动块开始淘汰，一旦满足预算即停止
     const evicted = new Set<number>();
     if (userBlocksLen + autoBlocksLen > budgetChars) {
       // info 按日期升序遍历自动块（最旧在前），逐个淘汰
@@ -230,7 +228,7 @@ class MemoryServiceClass {
       }
     }
 
-    // info 重组内容：保持原顺序，仅删除被淘汰的自动块（不重排，对齐 openclaw）
+    // info 重组内容：保持原顺序，仅删除被淘汰的自动块（不重排）
     const survivingBlocks = blocks.filter((_, i) => !evicted.has(i));
     const result = survivingBlocks.map((b) => b.text).join('\n');
 
@@ -241,11 +239,11 @@ class MemoryServiceClass {
       );
     }
 
-    // info 只 trim 末尾换行再补一个（保留用户有意的首部空行，对齐 openclaw 行为）
+    // info 只 trim 末尾换行再补一个（保留用户有意的首部空行）
     return result.replace(/\n+$/, '\n');
   }
 
-  // info MEMORY.md 注入截断 — 超长时 head/tail 智能截断（对齐 openclaw bootstrap.ts trimBootstrapContent）
+  // info MEMORY.md 注入截断 — 超长时 head/tail 智能截断
   // info 策略：75% 头部 + 25% 尾部，中间插入截断告警标记
   // info 头部保留标题和最新重要内容，尾部保留末尾条目
   private trimForInjection(content: string, maxChars: number): string {
@@ -259,7 +257,7 @@ class MemoryServiceClass {
     const head = content.slice(0, headChars);
     const tail = content.slice(content.length - tailChars);
 
-    // info 截断告警标记（对齐 openclaw bootstrap truncation warning）
+    // info 截断告警标记
     const warning = `\n\n[... MEMORY.md 已截断，完整内容请直接读取文件 ...]\n\n`;
 
     const trimmed = `${head}${warning}${tail}`;
@@ -271,7 +269,7 @@ class MemoryServiceClass {
 
   // info 读取长期记忆文件（MEMORY.md），用于对话开始时注入 system prompt
   // info 文件不存在则返回空串，不阻断
-  // info TD-001：注入时做长度截断（对齐 openclaw bootstrap.ts），防止 MEMORY.md 超长撑爆上下文
+  // info TD-001：注入时做长度截断，防止 MEMORY.md 超长撑爆上下文
   readLongTermMemory(): string {
     try {
       const file = getMemoryFilePath();
@@ -449,7 +447,7 @@ ${input.body}
         const sectionStart = match.index;
         // info 查找下一个 ## 标题或文件末尾
         // info 阻塞修复：原 /\n## (?!Auto-Saved)/ 会跳过 Auto-Saved 段落，导致 sectionEnd 错误
-        // info 改为匹配任何 ## 标题，对齐 compactMemoryForBudget 的块解析逻辑
+        // info 改为匹配任何 ## 标题，采用 compactMemoryForBudget 的块解析逻辑
         const afterSection = existing.slice(sectionStart);
         const nextHeadingMatch = afterSection.match(/\n## /);
         const sectionEnd =

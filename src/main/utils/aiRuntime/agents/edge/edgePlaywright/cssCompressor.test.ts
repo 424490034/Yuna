@@ -1,4 +1,3 @@
-// info cssCompressor 纯函数单测（对齐 VS Code cssHelpers 的表达式与脱敏注释）
 // info 覆盖：box 简写 1-4 值合并矩阵、全默认值丢弃、background 折叠、border 统一合并、
 // info 逗号列表括号嵌套安全分割、var(--x) 收集、UA 来源值标注、可继承属性过滤。
 

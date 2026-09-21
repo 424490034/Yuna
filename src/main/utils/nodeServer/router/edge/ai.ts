@@ -86,7 +86,7 @@ export default {
   [NodeIPCServerUrl.EdgeAIChat]: EdgeAIChatFunc,
   [NodeIPCServerUrl.EdgeAIChatStream]: edgeStreamChatAdapter,
   [NodeIPCServerUrl.EdgeAIChatAbort]: edgeAbortAdapter,
-  // info TD6: 流诊断与跨窗口重连（与 chat/* 风格对齐）
+  // info TD6: 流诊断与跨窗口重连（与 chat/* 风格一致）
   [NodeIPCServerUrl.EdgeAIChatStreamInspect]: edgeStreamInspectAdapter,
   [NodeIPCServerUrl.EdgeAIChatStreamAttach]: edgeStreamAttachAdapter,
   [NodeIPCServerUrl.EdgeAIIntent]: EdgeAIIntentFunc,

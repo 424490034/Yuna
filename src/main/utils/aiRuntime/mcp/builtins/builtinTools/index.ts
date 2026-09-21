@@ -1,7 +1,7 @@
 // info 内置工具 MCP Server
 // info 暴露网页搜索/抓取、知识库检索/读取/列表/管理、图像生成等内置能力
 // info 让 Claude Code 等外部 Agent 能通过 MCP 协议调用本平台已有的工具核心逻辑
-// info 工具命名与审批白名单(cherryBuiltinApproval.ts)保持一致,便于策略统一管理
+// info 工具命名与审批白名单保持一致,便于策略统一管理
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -14,7 +14,6 @@ import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
 
-// info 工具名常量(对齐审批白名单)
 export const WEB_SEARCH_TOOL_NAME = 'web_search';
 export const WEB_FETCH_TOOL_NAME = 'web_fetch';
 export const KB_SEARCH_TOOL_NAME = 'kb_search';
@@ -704,7 +703,7 @@ function extractImageUrls(response: unknown): string[] {
 }
 
 // info 执行 report_artifacts 工具
-// info 对标 cherry-studio report_artifacts,声明最终交付物文件
+// info 声明最终交付物文件
 // info 纯声明式工具,确认记录即可
 export async function executeReportArtifacts(args: {
   artifacts: Array<{ path: string; description?: string }>;
@@ -912,7 +911,7 @@ export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
   );
 
   // info 注册 report_artifacts 工具
-  // info 对标 cherry-studio report_artifacts,声明最终交付物文件
+  // info 声明最终交付物文件
   server.registerTool(
     REPORT_ARTIFACTS_TOOL_NAME,
     {

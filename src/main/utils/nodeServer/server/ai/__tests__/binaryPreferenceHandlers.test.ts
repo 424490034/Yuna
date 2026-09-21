@@ -17,7 +17,7 @@ import {
   getBinaryToolDependentsHandler,
 } from '../binaryPreference';
 
-// info mocked 引用（对齐 codeCli.test.ts 的 `as jest.Mock` 模式，禁止 any）
+// info mocked 引用（与 codeCli.test.ts 的 `as jest.Mock` 模式一致，禁止 any）
 const mockedBinary = {
   getToolSnapshots: BinaryManager.getToolSnapshots as jest.Mock,
   addCustomTool: BinaryManager.addCustomTool as jest.Mock,

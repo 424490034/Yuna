@@ -1,5 +1,5 @@
 // info MCP Server 配置 SQLite 持久层
-// info 参照 SkillManagerStoreClass 模式，继承 ListModel
+// info 继承 ListModel，与其他 Store 类模式一致
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 import type { BuiltinSeedRow } from '../../../aiRuntime/mcp/builtins/types';
@@ -359,9 +359,9 @@ class McpServerStoreClass extends ListModel {
     });
   }
 
-  // info 幂等写入内置 server 配置（参照 roleModel.ensureBuiltinTemplates）
+  // info 幂等写入内置 server 配置（与 roleModel.ensureBuiltinTemplates 一致）
   // info 仅当 builtinId 不存在时插入，使用确定性 serverId，保证 seed 幂等
-  // info 修复:builtinId 已存在但 name/serverId 与 seed 不一致时更新(修复旧版 cherry-tools 等存量残留)
+  // info 修复:builtinId 已存在但 name/serverId 与 seed 不一致时更新(修复旧版内置 server 存量残留)
   async ensureBuiltinServers(defs: BuiltinSeedRow[]): Promise<string[]> {
     const existing = await this.getAll();
     const existingByBuiltinId = new Map(
@@ -418,7 +418,7 @@ class McpServerStoreClass extends ListModel {
       }
 
       // info builtinId 已存在:校验 name/serverId/autoStart 是否与 seed 一致,不一致则修复
-      // info 场景:旧版内置 server 名称为 cherry-tools,现统一为 yuna-tools,需迁移存量数据
+      // info 场景:旧版内置 server 名称与现名(yuna-tools)不一致,需迁移存量数据
       // info 场景:browser 等未实现控制器的内置 server 需同步为不注册(autoStart=0)
       // info 仅更新 name、serverId 与 autoStart,保留 builtinId 与用户自定义字段(autoApproveTools 等)
       // info 存量修复:autoStart 缺省视为 true,显式 false 才不注册(避免 undefined 误判为 true)

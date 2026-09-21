@@ -1,7 +1,7 @@
 // info page_run_playwright_code 工具：运行 Playwright 代码片段或续等 deferred 结果（零旧代码）
 // info 定位：在 vm 隔离页上下文执行模型提供的 Playwright 代码；deferredResultId 用于续等先前中断的执行。
 // info 审批：首次执行需确认；续等 deferred 结果无需确认。
-// info 对齐 VS Code：参数采用 camelCase（code/deferredResultId/timeoutMs），代码包装为 async (page) => { ... }。
+// info ：参数采用 camelCase（code/deferredResultId/timeoutMs），代码包装为 async (page) => { ... }。
 
 import * as z from 'zod';
 import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';

@@ -258,7 +258,7 @@ export const groupChatSummaryRoutes = {
     roomId: string;
     sessionKey: string;
     taskDescription: string;
-    /* 架构师技术汇总结果（对齐前端PmStartRequest.architectSummary: ArchitectSummary） */
+    /* 架构师技术汇总结果（前端PmStartRequest.architectSummary: ArchitectSummary） */
     architectSummary: {
       /* 汇总ID */
       summaryId: string;
@@ -511,7 +511,6 @@ export const groupChatSummaryRoutes = {
 
 /**
  * 可配置汇总链Prompt构建器
- * 参照ChatDev的ChatChain.aggregate_results + agentUniverse的PEER模式
  * 支持多步骤汇总链：summarize → review → approve
  */
 
@@ -525,7 +524,7 @@ interface AggregationStep {
   promptTemplate: string;
 }
 
-/* 默认汇总链：架构师汇总 → 产品经理审查（参照ChatDev研讨会 + agentUniverse PEER） */
+/* 默认汇总链：架构师汇总 → 产品经理审查 */
 const DEFAULT_AGGREGATION_CHAIN: AggregationStep[] = [
   {
     roleId: 'architect',
@@ -561,7 +560,6 @@ const DEFAULT_AGGREGATION_CHAIN: AggregationStep[] = [
 
 /**
  * 构建汇总链Prompt
- * 参照ChatDev的研讨会 + agentUniverse的PEER模式
  * @param step 汇总链步骤
  * @param originalTask 原始任务描述
  * @param agentOutputs 各Agent输出
@@ -589,8 +587,7 @@ export function getDefaultAggregationChain(): AggregationStep[] {
 }
 
 /**
- * 构建PEER模式汇总链
- * 参照agentUniverse的Plan→Execute→Express→Review
+ * 构建PEER模式汇总链（Plan→Execute→Express→Review四阶段）
  * @param plannerRoleId 规划者角色ID
  * @param executorRoleId 执行者角色ID
  * @param expresserRoleId 表达者角色ID

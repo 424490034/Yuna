@@ -1,5 +1,5 @@
 /**
- * 前台等待共享辅助（对齐 omp auto-background 语义）：
+ * 前台等待共享辅助（auto-background 语义）：
  * 阈值-超时等待预算 + 结算四方竞速（完成/阈值/中止/steer）。
  * 纯函数模块，无 Node/Electron 依赖，可直接单测。
  */

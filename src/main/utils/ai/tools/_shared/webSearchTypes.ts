@@ -157,7 +157,7 @@ export interface WebSearchCheckProviderResponse {
   error?: string;
 }
 
-// Cherry 厂商原生搜索配置
+// 厂商原生搜索配置
 export interface CherryWebSearchConfig {
   /** 最大结果数 */
   maxResults: number;

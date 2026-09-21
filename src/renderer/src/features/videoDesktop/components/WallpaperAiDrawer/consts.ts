@@ -1,4 +1,4 @@
-// info 壁纸 AI 快捷操作常量（对齐终端 terminalPrompts.ts 模式）
+// info 壁纸 AI 快捷操作常量（与终端 terminalPrompts.ts 模式保持一致）
 
 // info 快捷操作定义
 export interface WallpaperQuickAction {

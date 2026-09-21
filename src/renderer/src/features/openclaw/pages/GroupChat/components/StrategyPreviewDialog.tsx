@@ -1,7 +1,6 @@
 /**
  * 策略预览对话框组件
  * 展示策略切换影响分析、变更历史、确认后执行切换
- * 参照CrewAI的Process枚举和AutoGen的SelectorGroupChat设计
  */
 import React, { useCallback, useEffect } from 'react';
 import { Modal } from 'antd';

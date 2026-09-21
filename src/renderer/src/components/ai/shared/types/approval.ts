@@ -1,5 +1,5 @@
 // info 审批类型定义 — F36 渲染进程审批共享类型
-// info 与主进程 approvalTypes.ts 对齐
+// info 与主进程 approvalTypes.ts 保持一致
 
 // info 权限模式
 export type PermissionMode = 'default' | 'plan' | 'acceptEdits' | 'bypassPermissions';

@@ -6,7 +6,7 @@ import { RoomModel } from '../../../store/groupChat/roomModel';
 import { RoleModel } from '../../../store/groupChat/roleModel';
 import { injectToAgent } from './gatewayRpc';
 
-/* 强制响应超时时间(ms) - 参照AutoGen SelectorGroupChat超时机制 */
+/* 强制响应超时时间(ms) */
 const FORCE_RESPONSE_TIMEOUT_MS = 60_000;
 
 /* 强制响应重试最大次数 */
@@ -28,7 +28,6 @@ function sqlToEvent(row: MentionEventSql) {
 
 /**
  * 构建强制响应注入消息
- * 参照AutoGen的SelectorGroupChat强制响应机制
  * @param roleName 被提及的角色名称
  * @param message 原始消息内容
  * @param context 上下文信息
@@ -57,7 +56,7 @@ function buildForceResponseMessage(
 
 /* 提及路由处理 */
 export const groupChatMentionRoutes = {
-  /* 触发强制响应（参照AutoGen SelectorGroupChat强制响应机制） */
+  /* 触发强制响应 */
   [NodeIPCServerUrl.OpenClawGroupChatMentionForceResponse]: async ({ requestBody }: LogicFuncProps<{
     agentId: string;
     roleId: string;
@@ -96,7 +95,7 @@ export const groupChatMentionRoutes = {
       timestamp: Date.now(),
       isRead: 0,
     });
-    /* 强制响应保障：通过chat.inject注入强制响应指令到Agent（参照AutoGen SelectorGroupChat） */
+    /* 强制响应保障：通过chat.inject注入强制响应指令到Agent */
     const forceMessage = buildForceResponseMessage(role.name, data.message, data.context);
     try {
       await injectToAgent(

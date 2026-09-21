@@ -17,7 +17,7 @@ export type YunaWindowPickReq = {
   filters?: Array<{ name: string; extensions: string[] }>;
 };
 
-/** 与 term:pickPath / term:pickSavePath 渲染层期望形状对齐 */
+/** 与 term:pickPath / term:pickSavePath 渲染层期望形状一致 */
 export type YunaWindowPickResp = {
   ok: boolean;
   path?: string;

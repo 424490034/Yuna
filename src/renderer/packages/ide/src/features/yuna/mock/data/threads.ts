@@ -1,4 +1,4 @@
-/** mock 数据 — 会话线程与消息（形状对齐 ThreadInfo / ChatMessage 契约） */
+/** mock 数据 — 会话线程与消息（形状与 ThreadInfo / ChatMessage 契约一致） */
 
 /** mock 线程信息（threads:listAgentSidebar 返回值） */
 export const mockThreads = [

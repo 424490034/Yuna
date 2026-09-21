@@ -364,7 +364,7 @@ function cleanupUnconfiguredChannelPlugins(
 /**
  * 清理未配置频道的插件安装元数据记录。
  * 元数据可能在目录已被删除后仍然残留（例如 2026.6.10 → 2026.7.1 迁移被中断后）。
- * OpenClaw 即使在频道未配置时也会校验已追踪的记录，因此每次启动都需对齐，
+ * OpenClaw 即使在频道未配置时也会校验已追踪的记录，因此每次启动都需同步清理，
  * 而不是将其隐藏在目录维护缓存之后。
  */
 async function cleanupUnconfiguredChannelPluginInstallRecords(

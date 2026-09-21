@@ -10,7 +10,7 @@ import type { ToolChoice, ToolSet, UIMessage } from 'ai';
 // info 唯一模型 ID（格式：providerId::modelId）
 export type UniqueModelId = string;
 
-// info 推理努力选项（与 reasoningConstants 对齐）
+// info 推理努力选项（与 reasoningConstants 一致）
 export type ReasoningEffortOption =
   | 'default'
   | 'none'

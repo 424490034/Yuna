@@ -1246,7 +1246,7 @@ const invokeHandler = async (
     case channel === 'threads:messages': {
       const threadId = String(args[0] ?? '');
       const hit = messageStore.get(threadId);
-      // info 形状对齐主进程 chatRpc（agentSession/teamSession 恢复钩子消费，无会话时显式 null）
+      // info 形状与主进程 chatRpc 一致（agentSession/teamSession 恢复钩子消费，无会话时显式 null）
       return {
         ...(hit ?? { ok: true, messages: [] }),
         agentSession: null,
@@ -1335,7 +1335,7 @@ const invokeHandler = async (
     }
     case channel === 'fs:readTextPreview': {
       const path = String(args[0] ?? '');
-      // info 对齐渲染端 SafeTextPreviewReadResult 契约（mock 数据恒为文本）
+      // info 符合渲染端 SafeTextPreviewReadResult 契约（mock 数据恒为文本）
       return {
         ok: true,
         canReadText: true,
@@ -1428,7 +1428,7 @@ const invokeHandler = async (
       return { ok: true };
     }
     case channel === 'app:openOrFocusWindowSurface': {
-      // info mock 单窗环境：整页导航模拟打开/聚焦布局 surface 窗口（原版不带 blank）
+      // info mock 单窗环境：整页导航模拟打开/聚焦布局 surface 窗口（不带 blank）
       const surface = args[0] === 'editor' ? 'editor' : 'agent';
       navigateToSurfaceUrl({ surface });
       return { ok: true };
@@ -1738,7 +1738,7 @@ const invokeHandler = async (
     case channel === 'agent:getFileSnapshot':
       return { ok: true, hasSnapshot: false };
     case channel === 'agent:wait': {
-      // info 形状对齐主进程：全部 agent 已完成（timedOut=false + 各 id completed），避免 mock 下假性等待态
+      // info 形状与主进程一致：全部 agent 已完成（timedOut=false + 各 id completed），避免 mock 下假性等待态
       const payload = (args[0] ?? {}) as { agentIds?: unknown[] };
       const ids = Array.isArray(payload.agentIds)
         ? payload.agentIds.map((id) => String(id))

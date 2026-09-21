@@ -1,7 +1,6 @@
 /**
  * 交付报告卡片组件
  * 展示最终交付报告，提供采纳/修改/重新执行操作
- * 参照ChatDev 2.0的CEO确认和CrewAI的Task输出设计
  */
 import React, { useCallback, useMemo } from 'react';
 import {

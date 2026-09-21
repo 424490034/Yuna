@@ -1,5 +1,5 @@
 /**
- * ideRoleModels — 辅助角色模型解析（对齐 omp model-roles 的角色分模型思想，单模型场景零破坏）：
+ * ideRoleModels — 辅助角色模型解析（model-roles 的角色分模型思想，单模型场景零破坏）：
  * 标题/记忆/摘要等边角 LLM 任务可单独指定模型条目；未配置时回退主对话模型解析链
  * （resolveIdeModelRuntimeConfig 的 显式 id → defaultModel → 首条目 语义自带兜底）。
  */

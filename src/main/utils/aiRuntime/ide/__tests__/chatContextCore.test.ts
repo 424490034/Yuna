@@ -153,7 +153,7 @@ describe('chatContextCore 三级压缩', () => {
     // info 最近 recentKeep 条保留原文
     expect(result.items[1].content).toBe('近5');
     expect(result.items[2].content).toBe('近6');
-    // info summarizedUpTo 为摘要覆盖条数（新语义，对齐 SummaryCache 基线）：压缩区间 0..keepStart 共 4 条
+    // info summarizedUpTo 为摘要覆盖条数（新语义，采用 SummaryCache 基线）：压缩区间 0..keepStart 共 4 条
     expect(result.summarizedUpTo).toBe(4);
     // info 输入数组未被修改（落库原文不变硬性验收）
     expect(history).toHaveLength(6);
@@ -169,7 +169,7 @@ describe('chatContextCore 三级压缩', () => {
       hist('assistant', 'a'.repeat(400)),
       hist('user', 'newest'),
     ];
-    // info 总约 402 token；recentKeep=2：keepStart 对齐 user 边界（索引 3 为 assistant 回滑到 2），
+    // info 总约 402 token；recentKeep=2：keepStart 采用 user 边界（索引 3 为 assistant 回滑到 2），
     // info 丢最旧 2 条后剩 [标记, user400, assistant400, newest]——保留窗口以 user 开头不拦腰截断轮次
     const result = compactHistoryForSend(history, { tokenLimit: 200, recentKeep: 2 });
     expect(result.level).toBe('fallback');

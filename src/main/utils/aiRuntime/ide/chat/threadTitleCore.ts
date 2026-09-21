@@ -24,7 +24,6 @@ export function parseGeneratedThreadTitle(raw: string): string | null {
   if (fenced) {
     text = fenced[1].trim();
   }
-  // info JSON 形态兜底（对齐 Async threadTitle：模型输出 {"title": "..."} 时解析 title 字段）
   if (text.startsWith('{') && text.endsWith('}')) {
     try {
       const parsed = JSON.parse(text) as { title?: unknown };

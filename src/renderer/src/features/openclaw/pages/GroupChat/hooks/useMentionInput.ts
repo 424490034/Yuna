@@ -1,7 +1,6 @@
 /**
  * @提及输入处理 Hook
  * 检测@触发、管理提及标签、处理键盘事件
- * 参照Botgroup.chat的ChatInput @触发逻辑
  */
 import { useCallback } from 'react';
 import { useMentionStore } from '../stores/mentionStore';

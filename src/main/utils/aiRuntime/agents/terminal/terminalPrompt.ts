@@ -1,5 +1,5 @@
 // info 构建终端场景系统提示词
-// info 三种模式的静态提示词主体从 prompts/*.md 导入（XML 标签结构，对齐 page-agent 风格）
+// info 三种模式的静态提示词主体从 prompts/*.md 导入（XML 标签结构，采用 page-agent 风格）
 // info 动态部分（cwd、terminalTitle）在此处追加
 
 // info 静态提示词主体（三种工作模式）

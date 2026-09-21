@@ -90,7 +90,7 @@ export type HeadlessToolGateDecision =
   | { proceed: true }
   | { proceed: false; rejectionMessage: string };
 
-// info 无头工具门回调 — 工具执行前判定（对齐 Async beforeExecuteTool 语义），由调用方按需注入
+// info 无头工具门回调 — 工具执行前判定（beforeExecuteTool 语义），由调用方按需注入
 export type HeadlessToolGate = (
   toolName: string,
   input: unknown,

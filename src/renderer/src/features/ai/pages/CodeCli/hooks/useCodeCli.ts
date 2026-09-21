@@ -17,7 +17,7 @@ import {
 // info 默认选中的工具
 const DEFAULT_TOOL = CodeCli.CLAUDE_CODE;
 
-// info 配置轮询间隔（面板活跃期 5s，对齐 DSH/网关轮询模式）
+// info 配置轮询间隔（面板活跃期 5s）
 const CONFIG_POLL_MS = 5000;
 
 // info 空工具状态（installStatus 为必填字段，默认未安装）
@@ -82,7 +82,7 @@ export function useCodeCli() {
     }
   }, [configsRes.data]);
 
-  // info 面板活跃期轻量轮询：每 5s 同步后端 store 快照（对齐 DSH/网关轮询模式），
+  // info 面板活跃期轻量轮询：每 5s 同步后端 store 快照，
   // info 收敛安装/升级/卸载状态机、外部 mise 变更与其他窗口改动；面板卸载即停止
   // info 拉取前等待写队列排空，避免未落盘写操作被旧快照覆盖
   useEffect(() => {

@@ -98,7 +98,7 @@ export interface AiChatPanelProps {
   isStreaming: boolean;
   // info 对话错误
   error: string | null;
-  // info 发送消息回调（files 为可选附件列表，类型对齐 useAiChat 的 FileUIPart）
+  // info 发送消息回调（files 为可选附件列表，类型同 useAiChat 的 FileUIPart）
   onSendMessage: (message: string, modelId?: string, files?: FileUIPart[]) => void;
   // info 停止生成回调
   onStopGeneration: () => void;

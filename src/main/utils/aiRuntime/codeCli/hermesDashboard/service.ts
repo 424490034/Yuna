@@ -1,5 +1,5 @@
 // info Hermes Dashboard 托管服务：spawn `hermes dashboard` + 幂等 start/stop + 状态轮询
-// info 对齐 DSH 托管架构：模块单例 + Mutex 串行化 + abort 取消 + taskkill 进程树终止
+// info 采用 DSH 托管架构：模块单例 + Mutex 串行化 + abort 取消 + taskkill 进程树终止
 
 import { spawn, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';

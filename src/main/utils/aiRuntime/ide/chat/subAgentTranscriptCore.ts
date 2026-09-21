@@ -1,6 +1,6 @@
 /**
  * subAgentTranscriptCore — 子 agent 运行轨迹 transcript 落盘纯核心（洋葱圈 Core 层）
- * 对齐原版 threadStore.appendAgentTranscript 语义：
+ * threadStore.appendAgentTranscript 语义：
  *  - 路径：<store 目录>/subagent_transcripts/<sanitize(threadId)>/<sanitize(agentId)>.md
  *  - 内容：正文/thinking 全文、[tool] 名 + 截断 args、[result] 名 + success 标志
  * 纯逻辑无 IO：写盘执行器由 Service 层注入，便于单测。
@@ -13,7 +13,7 @@ export type SubAgentTranscriptChunk =
   | { kind: 'tool-call'; name: string; argsJson: string }
   | { kind: 'tool-result'; name: string; success: boolean };
 
-/** 路径清洗（对齐原版 sanitizeTranscriptFilePart：非法字符转 _，限长 120） */
+/** 路径清洗（非法字符转 _，限长 120） */
 export function sanitizeTranscriptFilePart(input: string): string {
   return input.replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 120);
 }
@@ -39,7 +39,7 @@ export function getAgentTranscriptPath(
   return `${root}/${sanitizeTranscriptFilePart(threadId)}/${sanitizeTranscriptFilePart(agentId)}.md`;
 }
 
-/** 工具调用 args 序列化截断（对齐原版 200 字符上限） */
+/** 工具调用 args 序列化截断（200 字符上限） */
 export function truncateToolCallArgs(argsJson: string, max = 200): string {
   return argsJson.length > max ? `${argsJson.slice(0, max)}` : argsJson;
 }
@@ -62,7 +62,7 @@ export function escapeToolResultForMarker(raw: string): string {
   return raw.split('</tool_result>').join('</tool\u200c_result>');
 }
 
-/** legacy 工具调用标记（对齐原版 toolCallMarkerLegacy；渲染层解析为活动块） */
+/** legacy 工具调用标记（渲染层解析为活动块） */
 export function toolCallMarkerLegacy(
   name: string,
   args: Record<string, unknown>,
@@ -71,7 +71,7 @@ export function toolCallMarkerLegacy(
   return `\n<tool_call tool="${name}">${safeArgs}</tool_call>\n`;
 }
 
-/** legacy 工具结果标记（对齐原版 toolResultMarkerLegacy：截断 3000 + 转义） */
+/** legacy 工具结果标记（截断 3000 + 转义） */
 export function toolResultMarkerLegacy(
   name: string,
   result: string,

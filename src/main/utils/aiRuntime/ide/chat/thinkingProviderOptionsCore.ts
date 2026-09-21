@@ -19,7 +19,7 @@ import {
 import { getThinkingBudget } from '../../core/reasoningBudget';
 import { EFFORT_RATIO } from '../../core/reasoningConstants';
 
-/** IDE 渲染层思考档位（与渲染层 ThinkingLevel 对齐） */
+/** IDE 渲染层思考档位（与渲染层 ThinkingLevel 一致） */
 export type IdeThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'max';
 
 /** 全部合法档位（读取设置时收窄用） */
@@ -34,7 +34,7 @@ const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
 /** 思考档位缺省值（未配置/无记录默认开启思考且强度为高，与渲染层选择器缺省一致） */
 export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'high';
 
-/** 档位 → 核心推理力度词表（budget 比例计算用；max 对齐 EFFORT_RATIO.xhigh=0.9 最高档） */
+/** 档位 → 核心推理力度词表（budget 比例计算用；max 取 EFFORT_RATIO.xhigh=0.9 最高档） */
 const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
   low: 'low',
   medium: 'medium',
@@ -53,7 +53,6 @@ const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
 
 /** 收窄未知值为合法档位（未配置/非法值回退缺省 high：默认开启思考且强度为高） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
-  // info minimal 别名折为 low（对齐 Async normalizeThinkingLevel）
   if (value === 'minimal') {
     return 'low';
   }
@@ -63,7 +62,7 @@ export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
 }
 
 /**
- * OpenAI 推理模型温度强制判定（对齐 Async thinkingLevel openAICompatibleEffectiveTemperature）：
+ * OpenAI 推理模型温度强制判定（thinkingLevel openAICompatibleEffectiveTemperature）：
  * gpt-5/o1/o3/o4 系列 API 仅接受 temperature=1，非 1 值官方端点 400
  */
 export function isReasoningModelFixedTemperature(modelId: string): boolean {
@@ -143,7 +142,7 @@ export function buildIdeThinkingProviderOptions(
 }
 
 /**
- * Anthropic 开启思考时的请求参数联动约束（对齐 Async anthropicEffectiveTemperature/MaxTokens）：
+ * Anthropic 开启思考时的请求参数联动约束（anthropicEffectiveTemperature/MaxTokens）：
  * 温度强制 1（thinking 与采样温度互斥，非 1 值官方 API 400）、输出上限须大于 budget_tokens
  * @returns 条件不满足（off / Claude 4.6/4.7 不注入 thinking）返回 undefined，调用方保持原参数
  */
@@ -169,7 +168,7 @@ export function resolveAnthropicThinkingConstraints(
     EFFORT_RATIO,
     { fallbackOnUnknown: true },
   );
-  // info budget 未知时仅强制温度；输出上限按 Async anthropicMaxTokensWithThinking 公式：
+  // info budget 未知时仅强制温度；输出上限按 anthropicMaxTokensWithThinking 公式：
   // 基线 min(64k, max(budget+16384, 24576))，与用户上限取小，仍 ≤ budget 时抬到 min(64k, budget+1024) 保 API 合法
   if (budget === undefined) {
     return { temperature: 1 };

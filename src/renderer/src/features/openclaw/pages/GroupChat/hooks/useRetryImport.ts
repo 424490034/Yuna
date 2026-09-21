@@ -108,7 +108,7 @@ export function useRetryImport(): {
           }
           const items = [...prev.items];
           for (const entry of retryEntries) {
-            /* 与后端data.name.trim()对齐的名称匹配 */
+            /* 名称匹配与后端 data.name.trim() 一致 */
             const matchName = entry.agent.name.trim().slice(0, 20).trim();
             if (createdNames.has(matchName)) {
               items[entry.progressIndex] = {

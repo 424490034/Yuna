@@ -281,9 +281,9 @@ export function extractOpenClawMediaTurns(
 }
 
 function userPromptText(item: MessageSegmentItem): string {
-  // OpenClaw ACP does not project assistant MEDIA attachments, so ClawX reads a
-  // bounded transcript supplement. Use the prompt text OpenClaw flattened from
-  // structured ACP blocks to align that evidence without parsing user prose.
+  // OpenClaw ACP does not project assistant MEDIA attachments, so the renderer
+  // reads a bounded transcript supplement. Use the prompt text OpenClaw
+  // flattened from structured ACP blocks as evidence without parsing user prose.
   if (item.userPromptTextBlocks) return item.userPromptTextBlocks.join('\n');
   return item.parts
     .flatMap((part) => part.kind === 'markdown' ? [part.text] : [])

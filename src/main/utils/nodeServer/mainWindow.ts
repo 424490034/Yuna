@@ -23,7 +23,7 @@ class WindowClass {
 
   /**
    * 解析 AI 助手工作目录（异步）
-   * 语义与 aiKK 部署链路对齐：优先绑定 Agent / main Agent 的 OpenClaw 工作区，
+   * 语义与 aiKK 部署链路一致：优先绑定 Agent / main Agent 的 OpenClaw 工作区，
    * 未配置时回退 OpenClaw 默认工作区；解析失败兜底用户主目录，
    * 避免 executeCommand 以打包资源目录（kkSkills）为 cwd 导致"目录跑偏"
    */

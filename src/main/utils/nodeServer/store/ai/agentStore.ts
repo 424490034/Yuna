@@ -1,5 +1,5 @@
 // info Agent / 渠道 / 渠道任务订阅 统一 SQLite 持久层
-// info 参照 McpServerStoreClass 模式，继承 ListModel
+// info 继承 ListModel，与其他 Store 类模式一致
 // info 建表经 registerSqlCreate 注册，KnexDatabase.connect() 时统一执行（含老库补列迁移）
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';

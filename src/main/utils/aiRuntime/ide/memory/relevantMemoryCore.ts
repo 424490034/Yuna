@@ -1,6 +1,6 @@
 /**
  * relevantMemoryCore — 相关性记忆精选核心（洋葱圈纯函数）
- * 基准：原版 findRelevantMemories 的启发式打分兜底、正文截断（120 行/12KB）与
+ * findRelevantMemories 的启发式打分兜底、正文截断（120 行/12KB）与
  * "Relevant memories" 上下文块组装（块预算 16KB）语义还原
  */
 
@@ -67,7 +67,7 @@ export function truncateUtf8Safe(content: string, maxBytes: number): string {
 }
 
 /**
- * 记忆正文截断（120 行 / 12KB；截断附英文标记，对齐 Async 输出语言约定）
+ * 记忆正文截断（120 行 / 12KB；截断附英文标记，输出语言约定）
  */
 export function truncateMemoryBody(content: string): string {
   const lines = content.split('\n');
@@ -92,7 +92,7 @@ export type RelevantMemoryEntry = {
 };
 
 /**
- * 组装 "Relevant memories" 注入块（对齐 Async buildRelevantMemoryContextBlock：
+ * 组装 "Relevant memories" 注入块（
  * 引导句 + 逐条「Memory N: 相对路径 (updated ISO)」+ md 围栏；默认无总预算全量注入，
  * 预算仅作为调用方可选兜底）
  */

@@ -49,7 +49,7 @@ jest.mock('../../channels/index', () => ({
   },
 }));
 
-// info SQLite 服务 mock：元素形状对齐真实列（{ type, config, agentId, isActive }），首次空、二次含首次写入
+// info SQLite 服务 mock：元素形状与真实列一致（{ type, config, agentId, isActive }），首次空、二次含首次写入
 let stored: Array<{ type: string; config: Record<string, unknown>; agentId?: string; isActive?: boolean }> = [];
 jest.mock('../../../../../data/services/AgentChannelService', () => ({
   agentChannelService: {

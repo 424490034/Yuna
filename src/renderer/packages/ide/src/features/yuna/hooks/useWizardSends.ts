@@ -120,7 +120,7 @@ export function useWizardSends(params: UseWizardSendsParams): UseWizardSendsResu
 
 			const r = (await shell.invoke('chat:send', {
 				threadId: targetThreadId,
-				// info 对齐上游：向导轮次发空 text + 结构化载荷，气泡文案经 bubbleText 供服务端落库
+				// info 向导轮次发空 text + 结构化载荷，气泡文案经 bubbleText 供服务端落库
 				text: '',
 				bubbleText: visible,
 				mode: 'agent',

@@ -112,7 +112,7 @@ export function V2ChatContentChat({
   // info 发送消息
   // info 独立模式：capabilities（files/knowledgeBaseIds/references/webSearch/plan 等）
   // info 合并进请求体 — reasoningEffort/parentAnchorId 进顶层，其余并入 edgeParams
-  // info （对齐 IpcChatTransport 的 transportBody 结构：顶层键 + edgeParams 子对象）
+  // info （与 IpcChatTransport 的 transportBody 结构保持一致：顶层键 + edgeParams 子对象）
   const handleSendMessage = useCallback(
     (
       message: string,

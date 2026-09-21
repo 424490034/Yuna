@@ -21,7 +21,7 @@ function approximateTokenSize(text: string): number {
 }
 
 // info Gemini countTokens 请求体中的估算（parts 文本 + inline_data 图片）
-// info 响应格式对齐官方：{ totalTokens: number }
+// info 响应格式采用官方：{ totalTokens: number }
 function estimateGeminiTokenCount(body: unknown): number {
   const input = body as {
     contents?: Array<{

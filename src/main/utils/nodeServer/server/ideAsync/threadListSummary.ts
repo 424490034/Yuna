@@ -3,7 +3,7 @@ import type {
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 import { parseAgentAssistantPayload } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 
-/** 线程行摘要（形状对齐渲染层 ThreadInfo 侧栏消费字段） */
+/** 线程行摘要（形状与渲染层 ThreadInfo 侧栏消费字段一致） */
 export type ThreadRowSummary = {
   /** 非系统可见消息条数 */
   previewCount: number;

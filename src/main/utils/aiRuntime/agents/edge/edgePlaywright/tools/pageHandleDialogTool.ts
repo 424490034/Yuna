@@ -1,7 +1,7 @@
 // info page_handle_dialog 工具：应答页面模态对话框或文件选择器（零旧代码）
 // info 定位：对 alert/confirm/prompt 做接受/拒绝与 prompt 文本注入；对文件选择器注入文件路径列表。
 // info 约束：selectFiles 与 acceptModal/promptText 互斥。
-// info 对齐 VS Code：参数采用 camelCase（acceptModal/promptText/selectFiles），无效参数返回错误而非抛错。
+// info ：参数采用 camelCase（acceptModal/promptText/selectFiles），无效参数返回错误而非抛错。
 
 import * as z from 'zod';
 import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';

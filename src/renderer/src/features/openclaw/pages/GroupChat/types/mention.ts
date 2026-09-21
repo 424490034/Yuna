@@ -1,6 +1,5 @@
 /**
  * @提及与通知类型定义
- * 参照Botgroup.chat的ChatInput和AutoGen的SelectorGroupChat设计
  * 包含提及标签、提及事件、提及高亮、强制响应、通知等类型
  */
 

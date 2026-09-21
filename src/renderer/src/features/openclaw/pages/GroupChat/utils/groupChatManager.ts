@@ -1,6 +1,5 @@
 /**
  * 群聊管理器工具
- * 参照 AutoGen GroupChatManager 与 LangGraph checkpoint 设计
  * 提供策略别名解析、编排快照创建和人工决策点创建能力
  */
 import type {

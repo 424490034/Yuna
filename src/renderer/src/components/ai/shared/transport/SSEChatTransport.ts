@@ -6,7 +6,7 @@ import type { ChatTransport, UIMessageChunk } from 'ai';
 import { parseSSEStream } from './EventSourceStream';
 import type { YuanUIMessage } from '../types/message';
 
-// info sendMessages 的 options 类型（扩展对齐 ChatTransport<YuanUIMessage> 接口）
+// info sendMessages 的 options 类型（在 ChatTransport<YuanUIMessage> 接口基础上扩展）
 interface SendMessagesOptions {
   messages: YuanUIMessage[];
   chatId: string;

@@ -774,7 +774,7 @@ describe('launchToolHandler', () => {
 
   it('双装（托管 + 系统 PATH）时托管优先，isSystemInstall=false', async () => {
     mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: {} }, current: 'p1', installStatus: 'installed' } });
-    // info 托管探测命中版本，即使系统 PATH 也命中，仍判定托管（对齐 availability.source 托管优先）
+    // info 托管探测命中版本，即使系统 PATH 也命中，仍判定托管（availability.source 托管优先）
     mockedBinary.getInstalledVersion.mockResolvedValue('1.2.3');
     mocked.probeSystemExecutable.mockResolvedValue('/usr/local/bin/claude');
     mocked.launchTool.mockResolvedValue({ success: true });

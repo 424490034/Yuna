@@ -98,7 +98,7 @@ export function hasClaudeDetailedModels(config: Record<string, unknown>): boolea
   });
 }
 
-/** 从配置中剥离角色模型 env 键（detailed→common 切换用；保留 subagent 用户选择，对齐原版语义） */
+/** 从配置中剥离角色模型 env 键（detailed→common 切换用；保留 subagent 用户选择） */
 export function stripClaudeDetailedModels(config: Record<string, unknown>): Record<string, unknown> {
   const env = getEnv(config);
   if (Object.keys(env).length === 0) return config;

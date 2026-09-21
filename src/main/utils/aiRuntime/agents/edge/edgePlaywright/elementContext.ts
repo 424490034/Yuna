@@ -1,4 +1,4 @@
-// info elementContext：元素上下文调度（对齐 VS Code elementContext 提取流程，零旧代码）
+// info elementContext：元素上下文调度（elementContext 提取流程，零旧代码）
 // info 定位：把视图内的元素定位参数（ref / selector）解析为面向 LLM 的紧凑元素上下文，
 // info 含 htmlPath / outerHTML / 压缩 CSS / 尺寸位置 / 属性与可见性。跨 frame 的定位与提取
 // info 委托给 edgeViewInspector 提供的元素解析器（调度 FrameInspector）。
@@ -14,7 +14,7 @@ export interface EdgeElementContextOptions {
 
 // info 把 aria-ref 展开为 Playwright 选择器
 // info 说明：ariaSnapshot({ ref: true }) 生成的 ref 由 Playwright 内置 aria-ref 选择器引擎解析，
-// info 必须用引擎语法 aria-ref=<ref>（对齐 VS Code），而非 CSS 属性选择器——页面 DOM 上并无该属性，
+// info 必须用引擎语法 aria-ref=<ref>，而非 CSS 属性选择器——页面 DOM 上并无该属性，
 // info 误用 [aria-ref="..."] 会导致 locator 定位不到元素而超时
 // info @param ref aria-ref 值（来自快照，如 e36）
 // info @returns 形如 aria-ref=e36 的选择器
@@ -22,7 +22,7 @@ export function refToSelector(ref: string): string {
   return `aria-ref=${ref}`;
 }
 
-// info 由祖先链构建 DOM 路径（对齐 VS Code htmlPath 表达：tag#id.class）
+// info 由祖先链构建 DOM 路径（htmlPath 表达：tag#id.class）
 // info @param ancestors 祖先片段（含元素自身，自根向下）
 // info @returns 以 '>' 连接的路径字符串
 export function buildHtmlPath(

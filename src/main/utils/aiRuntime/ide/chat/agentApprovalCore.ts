@@ -59,7 +59,7 @@ function toolNameMatches(callName: string, ruleToolName: string): boolean {
 
 /**
  * 轻量 glob 匹配（支持 * ? ** [seq] [!seq]，忽略大小写）。
- * 对齐 minimatch nocase+dot 语义：单 '*'/'?' 不跨越路径分隔符 '/'（单段匹配），
+ * 采用 minimatch nocase+dot 语义：单 '*'/'?' 不跨越路径分隔符 '/'（单段匹配），
  * 双星 '**' 跨目录段（后随分隔符时可匹配零个目录段）；规则匹配场景（路径/命令）够用且零依赖。
  */
 function globMatch(pattern: string, value: string): boolean {

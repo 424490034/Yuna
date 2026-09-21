@@ -1,6 +1,6 @@
 /**
  * diskScan — 磁盘子代理定义扫描（IO 层）
- * 语义：原版 agentMessagePrep.loadClaudeWorkspaceSubagents 还原
+ * 语义：agentMessagePrep.loadClaudeWorkspaceSubagents 还原
  * 扫描 `<root>/agents/*.md` frontmatter 定义；损坏/缺 name 文件静默跳过
  */
 
@@ -20,10 +20,10 @@ const AGENTS_SUBDIR_CANDIDATES: Readonly<Record<(typeof DISK_AGENT_DIR_NAMES)[nu
   '.opencode': ['agent', 'agents'],
 };
 
-/** 单个子代理 md 文件读取字符上限（对齐 Async agentMessagePrep MAX_SKILL_FILE_CHARS 80_000） */
+/** 单个子代理 md 文件读取字符上限 */
 const MAX_AGENT_FILE_CHARS = 80_000;
 
-/** 读取文本文件并按字符上限截断（对齐 Async readTextFileSafe；超限附截断标记） */
+/** 读取文本文件并按字符上限截断（超限附截断标记） */
 async function readTextFileSafe(fullPath: string, maxChars: number): Promise<string> {
   const raw = await fs.readFile(fullPath, 'utf8');
   if (raw.length > maxChars) {

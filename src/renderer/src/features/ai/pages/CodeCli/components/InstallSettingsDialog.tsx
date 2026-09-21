@@ -71,7 +71,7 @@ const UrlInput = styled(Input)`
   flex: 1;
 `;
 
-// info 开关行（标签区 + 开关两端对齐）
+// info 开关行（标签区 + 开关两端分布）
 const SwitchRow = styled.div`
   display: flex;
   align-items: center;

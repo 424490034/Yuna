@@ -15,7 +15,7 @@ import { extractReadableContent } from '../../../utils/webFetchUtils';
  * 最后转换为 Markdown 格式
  */
 
-/** 抓取响应体字节上限（对齐 Async toolExecutor fetch 200KB 截断） */
+/** 抓取响应体字节上限（200KB，超出即截断） */
 const FETCH_MAX_BYTES = 200 * 1024;
 
 /** 流式读取响应体（达到字节上限即截断并取消连接，防大文件全量缓冲内存膨胀） */
@@ -113,7 +113,7 @@ export class FetchProvider extends BaseWebSearchProvider {
         throw new Error(`HTTP error: ${response.status} ${response.statusText}`);
       }
 
-      // info 200KB 上限流式读取（对齐 Async toolExecutor 截断语义）
+      // info 200KB 上限流式读取（超出按截断语义处理）
       const html = await readBodyWithLimit(response, FETCH_MAX_BYTES);
 
       // 3. linkedom + Readability 提取正文

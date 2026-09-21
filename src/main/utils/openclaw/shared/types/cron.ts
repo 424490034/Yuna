@@ -1,5 +1,4 @@
 // Shared types for cron jobs
-// Stub: full types from ClawX v0.5.0
 
 export interface CronJob {
   id: string;

@@ -6,14 +6,14 @@
  * 且目录落地把当前 state 整域回写，导致 3 个示例模型/提供商被持久化进真实快照。
  */
 
-/** mock 泄漏的固定提供商 id 集合（与渲染层 features/yuna/mock/data/settings.ts 的 mockModelProviders 对齐） */
+/** mock 泄漏的固定提供商 id 集合（与渲染层 features/yuna/mock/data/settings.ts 的 mockModelProviders 一致） */
 const LEAKED_MOCK_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'provider-deepseek',
   'provider-poe',
   'provider-anthropic',
 ]);
 
-/** mock 泄漏的固定模型条目 id 集合（与渲染层 mockModelEntries 对齐；真实 id 由 randomUUID 生成不会碰撞） */
+/** mock 泄漏的固定模型条目 id 集合（与渲染层 mockModelEntries 一致；真实 id 由 randomUUID 生成不会碰撞） */
 const LEAKED_MOCK_ENTRY_IDS: ReadonlySet<string> = new Set([
   'model-deepseek-chat',
   'model-poe-llama',

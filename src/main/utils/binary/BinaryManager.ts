@@ -81,7 +81,7 @@ function pipIndexEnv(index: string): Record<string, string> {
   };
 }
 
-// info preset 安装超时（对齐 packageManager.INSTALL_TIMEOUT_MS：大包 + runtime 首次下载）
+// info preset 安装超时：大包 + runtime 首次下载耗时更长
 const INSTALL_TIMEOUT_MS = 900_000;
 
 // info 内部结构：安装查询结果
@@ -118,7 +118,7 @@ class BinaryManagerClass {
   private readonly changeEmitter = new EventEmitter();
   private static readonly CHANGE_EVENT = 'tool-change';
 
-  // info 最新版本缓存 TTL（10min，对齐原版）
+  // info 最新版本缓存 TTL（10min）
   private static readonly LATEST_TTL_MS = 10 * 60 * 1000;
 
   // info mise registry 缓存 TTL（10min）
@@ -921,7 +921,7 @@ class BinaryManagerClass {
       opts?.inject?.runMise ??
       ((args: string[], mopts?: MiseRunOptions) => this.execMise(args, mopts));
     try {
-      // info prerelease 查询线：latest 加 releaseAge 标志（对齐 packageManager.getLatestVersion）
+      // info prerelease 查询线：latest 加 releaseAge 标志
       const includePrerelease = def.misePrerelease ?? false;
       const releaseAgeArgs = includePrerelease
         ? ['--minimum-release-age', '0s']

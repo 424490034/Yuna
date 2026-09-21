@@ -14,7 +14,7 @@ export interface McpServer {
 }
 
 // info 服务器列表响应
-// info 与后端 McpListResponse 对齐:axios 响应 → body{ data: { servers, runtimes } }
+// info 对应后端 McpListResponse:axios 响应 → body{ data: { servers, runtimes } }
 interface McpListResponse {
   data?: {
     servers?: McpServer[];

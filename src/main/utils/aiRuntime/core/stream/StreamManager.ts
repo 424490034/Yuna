@@ -79,7 +79,7 @@ class NoopStreamSpan implements StreamSpan {
 }
 
 // info GenAI 标准属性 - OTel GenAI 语义约定
-// info 参考 turnSpanAttributes 实现，对齐 chat 操作的标准属性集
+// info 参考 turnSpanAttributes 实现，采用 chat 操作的标准属性集
 // info 捕获的 prompt/answer 文本上限 - 调试内容，仅在 trace store 激活时可见
 const MAX_CONTENT_CHARS = 8 * 1024;
 
@@ -306,7 +306,7 @@ export interface PendingSteerItem {
 // info StreamManager 只负责队列与调度时机，具体启动逻辑由 handler 实现
 // info 对 Agent Session：handler 委托给 AgentSessionRuntimeService
 // info 对 Edge AI：handler 从 userMessageId 取回消息内容并重新调度
-// info carriedListeners：旧流中的渲染端 listener（D10，对齐 cherry carried listeners），
+// info carriedListeners：旧流中的渲染端 listener（D10，carried listeners），
 // info   续跑轮启动时应将其重新挂载，保证渲染端窗口继续接收流式事件
 export type SteerContinuationHandler = (
   topicId: string,
@@ -803,7 +803,6 @@ export class StreamManager {
       return;
     }
 
-    // info D10: 捕获渲染端 listener（对齐 cherry carried renderer listeners）
     // info 仅携带 ipc listener，persistence/sse/channel 由续跑轮 prepareDispatch 重建
     const carriedListeners = previous
       ? [...previous.listeners.values()].filter(
@@ -812,8 +811,8 @@ export class StreamManager {
       : undefined;
 
     // info D10: 旧流已落非 live 终态，先 evict 再启动续跑
-    // info createStream 幂等会返回 done 状态旧流，必须先清（对齐 cherry evictStream）
-    // info evict 不走 lifecycle.onTerminal（对齐 cherry），宽限期定时器一并清理
+    // info createStream 幂等会返回 done 状态旧流，必须先清
+    // info evict 不走 lifecycle.onTerminal，宽限期定时器一并清理
     if (previous) {
       this.evictStreamImmediately(topicId);
     }

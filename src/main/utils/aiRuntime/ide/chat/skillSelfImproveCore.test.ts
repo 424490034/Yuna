@@ -1,6 +1,5 @@
 /**
  * skillSelfImproveCore.test — 技能自我改进统计纯函数与 IO 测试
- * 基准：原版 skillSelfImprove（uses_count 自增 / last_used / success_rate EMA α=0.2）
  */
 
 import fs from 'node:fs/promises';

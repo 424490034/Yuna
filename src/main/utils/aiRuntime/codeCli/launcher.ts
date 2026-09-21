@@ -62,7 +62,7 @@ function scheduleBatCleanup(batPath: string): void {
 /** 启动参数安全正则（白名单：字母数字/空白/CLI 常见字符，不含换行与 shell 元字符，防命令注入） */
 const SAFE_PARAMETERS = /^[A-Za-z0-9 \t\-_.:/=@,]+$/;
 
-/** 判断启动参数是否仅含安全字符（参照 isShellSafeModelId 的白名单校验风格） */
+/** 判断启动参数是否仅含安全字符（采用 isShellSafeModelId 的白名单校验风格） */
 function isShellSafeParameters(value: string): boolean {
   return SAFE_PARAMETERS.test(value);
 }
@@ -213,7 +213,7 @@ async function spawnWindowsTerminal(
 /**
  * 大小写不敏感提取环境对象的 PATH 键值
  * Windows 下 process.env 键名可能为 Path/PATH（Node 代理访问大小写不敏感，但 getProcessEnvCopy
- * 复制为普通对象后大小写敏感），统一按 key.toLowerCase() === 'path' 匹配（对齐 transport 既有模式）
+ * 复制为普通对象后大小写敏感），统一按 key.toLowerCase() === 'path' 匹配（采用 transport 既有模式）
  */
 function pickPathValue(env: Record<string, string>): string | undefined {
   const key = Object.keys(env).find((k) => k.toLowerCase() === 'path');
@@ -222,7 +222,7 @@ function pickPathValue(env: Record<string, string>): string | undefined {
 
 /**
  * 获取登录 shell 环境作为启动基底（Windows 注册表重读 PATH / Unix 登录 shell），
- * 对齐原版 getRawShellEnv 语义；GUI 进程 env 是启动时快照，不含用户之后新增的 PATH 目录。
+ * getRawShellEnv 语义；GUI 进程 env 是启动时快照，不含用户之后新增的 PATH 目录。
  * 失败时回退 GUI 进程 env。
  * info transport 随主入口静态加载，此处直接静态引入（rolldown 下动态 import 静态可达模块
  * info 会触发跨 chunk 孤儿符号 panic，见 OAUTH_CALLBACK_TIMEOUT_MS 案例）
@@ -248,7 +248,6 @@ async function getBaseEnv(): Promise<Record<string, string>> {
  * - win32：生成 bat（0600）→ 终端命令拉起，60s 后清理 bat
  * - macOS/Linux：内联脚本（env 注入 + 单引号引用）交给终端执行
  * - options.isSystemInstall：系统 PATH 已有安装时仅用登录 shell 环境，不注入平台隔离 MISE_*、
- *   不前置 mise shims（避免 redirect 用户自己的 mise shim，对齐原版 availability.source=system 语义）
  */
 export async function launchTool(
   input: LaunchToolInput,

@@ -59,7 +59,7 @@ const termOptions: ITerminalOptions = {
     brightBlack: '#808080',
     brightWhite: '#ffffff',
   },
-  // info 不设 convertEol（对齐全能终端）：agent TUI 的裸 LF 期望"下移保列"语义，
+  // info 不设 convertEol（与全能终端一致）：agent TUI 的裸 LF 期望“下移保列”语义，
   // info 转成 CRLF 会列归零，擦除序列错位执行导致内容错位与残留碎片
   cursorBlink: true,
   cursorStyle: 'bar',
@@ -220,7 +220,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       progressAddonRef.current = new ProgressAddon();
       terminal.loadAddon(progressAddonRef.current);
 
-      // info Unicode 11 宽字符标准：CJK/emoji 宽度对齐 agent TUI 的列定位
+      // info Unicode 11 宽字符标准：CJK/emoji 宽度按该标准计算，保证 agent TUI 的列定位
       // info （activate 仅注册 provider，需显式切 activeVersion 才生效）
       unicode11AddonRef.current = new Unicode11Addon();
       unicode11AddonRef.current.activate(terminal);

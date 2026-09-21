@@ -1,6 +1,6 @@
 // info 工具权限请求 Composer 组件
 // info 在 Composer 覆盖层中替换主 Inputbar，展示工具审批 UI
-// info 布局对齐 AskUserQuestionComposer 分步问答卡片：卡片容器 + 头部 + 参数内容 + 右下角操作按钮
+// info 布局沿用 AskUserQuestionComposer 分步问答卡片：卡片容器 + 头部 + 参数内容 + 右下角操作按钮
 
 import React, { useState } from 'react';
 import { Button, Checkbox, Typography } from 'antd';
@@ -81,7 +81,7 @@ const FooterRow = styled.div`
   gap: 8px;
 `;
 
-// info 自动审批复选框（字号对齐审批卡片小号文案）
+// info 自动审批复选框（字号与审批卡片小号文案一致）
 const AutoApproveCheckbox = styled(Checkbox)`
   margin-right: 4px;
   font-size: 12px;

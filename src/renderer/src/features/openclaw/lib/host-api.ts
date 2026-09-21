@@ -49,7 +49,7 @@ import type {
 import { NodeIPCServerUrl } from '../../../consts/request';
 import type { GatewayStatus } from '../types/gateway';
 
-// Re-export the types so consumers can import them from host-api as in ClawX.
+// Re-export the types so consumers can import them from host-api.
 export type {
   AcpChatCancelPayload,
   AcpChatLoadPayload,
@@ -315,8 +315,8 @@ export function getHostApiBase(): string {
 /*
  * Structured `hostApi` adapter.
  *
- * ClawX exposes a `hostApi` object whose methods dispatch through a structured
- * `host:invoke` IPC bridge into in-process Electron services. yuan-platform has
+ * The host API exposes a `hostApi` object whose methods dispatch through a
+ * structured bridge into in-process Electron services. yuan-platform has
  * no equivalent bridge — instead the renderer talks to the node IPC HTTP server
  * via axios (`axiosInstance`) and to the OpenClaw gateway via `hostApiFetch`.
  *

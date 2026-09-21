@@ -1,10 +1,10 @@
 /**
- * 线程级后台任务管理器精简版（对齐 omp AsyncJobManager 核心语义，剥离 pi 依赖）：
+ * 线程级后台任务管理器精简版（AsyncJobManager 核心语义，剥离 pi 依赖）：
  * job 注册/结算/取消、投递重试退避、retention 与 consumed 双档回收。
  * 纯依赖注入设计（定时/投递 sink 均外部提供），可直接单测。
  */
 
-/** 后台任务类型（当前仅 bash 命令；对齐 omp AsyncJobType 预留扩展位） */
+/** 后台任务类型（当前仅 bash 命令；预留扩展位） */
 export type IdeAsyncJobType = 'bash';
 
 /** 后台任务行（投递与查询的单一数据载体） */
@@ -62,7 +62,7 @@ export interface IdeAsyncJobManagerOptions {
   onSettle?: (info: IdeAsyncJobDeliveryInfo) => void;
 }
 
-/** 待投递条目（自包含快照 + 重试退避状态机；job 行回收不影响投递完成，对齐 omp jobSnapshot） */
+/** 待投递条目（自包含快照 + 重试退避状态机；job 行回收不影响投递完成） */
 interface PendingDelivery {
   info: IdeAsyncJobDeliveryInfo;
   text: string;
@@ -72,15 +72,15 @@ interface PendingDelivery {
 /** 单条投递最大尝试次数（超限死信丢弃；兜底防线程被删后无限重试泄漏） */
 const MAX_DELIVERY_ATTEMPTS = 100;
 
-/** 投递重试基础退避（毫秒，对齐 omp DELIVERY_RETRY_BASE_MS） */
+/** 投递重试基础退避（毫秒） */
 const RETRY_BASE_MS = 500;
-/** 投递重试最大退避（毫秒，对齐 omp DELIVERY_RETRY_MAX_MS） */
+/** 投递重试最大退避（毫秒） */
 const RETRY_MAX_MS = 30_000;
-/** 默认同时运行任务上限（对齐 omp DEFAULT_MAX_RUNNING_JOBS） */
+/** 默认同时运行任务上限 */
 const MAX_RUNNING_JOBS = 15;
-/** 未投递结算行默认保留窗口（对齐 omp DEFAULT_RETENTION_MS） */
+/** 未投递结算行默认保留窗口 */
 const RETENTION_MS = 5 * 60 * 1000;
-/** 已投递行默认宽限回收窗口（对齐 omp CONSUMED_RESULT_EVICTION_MS） */
+/** 已投递行默认宽限回收窗口 */
 const CONSUMED_EVICTION_MS = 30_000;
 
 export class IdeAsyncJobManagerCore {
@@ -114,7 +114,7 @@ export class IdeAsyncJobManagerCore {
 
   /**
    * 注册后台任务并立即启动工作体；同时运行数达上限时返回 null（调用方回退前台直跑，
-   * 对齐 omp atCapacity 语义：不排队等待，避免用户感知为卡死）。
+   * atCapacity 语义：不排队等待，避免用户感知为卡死）。
    */
   register(input: {
     threadId: string;
@@ -213,7 +213,7 @@ export class IdeAsyncJobManagerCore {
       return;
     }
     this.delivering = true;
-    // info 语义对齐 omp jobSnapshot：job 行可能已被 retention 回收，投递仍以自包含快照完成
+    // info 语义：job 行可能已被 retention 回收，投递仍以自包含快照完成
     this.opts
       .onDeliver(entry.info, entry.text)
       .then(() => {
@@ -235,7 +235,7 @@ export class IdeAsyncJobManagerCore {
       })
       .catch(() => {
         this.delivering = false;
-        // info 指数退避 + 上限封顶（对齐 omp base 500ms / max 30s）：线程忙时等待空闲后重试
+        // info 指数退避 + 上限封顶（base 500ms / max 30s）：线程忙时等待空闲后重试
         entry.attempt += 1;
         if (entry.attempt >= MAX_DELIVERY_ATTEMPTS) {
           // info 死信：超限丢弃（线程长期不可达，行按 retention 自然回收）
@@ -273,7 +273,7 @@ export class IdeAsyncJobManagerCore {
     this.evictionTimers.set(jobId, timer);
   }
 
-  /** 是否还有运行容量（false 时调用方回退前台直跑，对齐 omp atCapacity） */
+  /** 是否还有运行容量（false 时调用方回退前台直跑） */
   hasRunningCapacity(): boolean {
     let running = 0;
     for (const job of this.jobs.values()) {

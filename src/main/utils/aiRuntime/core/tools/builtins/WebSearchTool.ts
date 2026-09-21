@@ -47,10 +47,10 @@ const webFetchInputSchema = z.object({
     .describe('Request body string (POST/PUT/PATCH; only valid with url)'),
 });
 
-/** 单链接本地抓取超时（毫秒，对齐 Async Fetch 30s） */
+/** 单链接本地抓取超时（毫秒） */
 const FETCH_TIMEOUT_MS = 30_000;
 
-/** 单链接本地抓取大小上限（字节，对齐 Async Fetch 200KB） */
+/** 单链接本地抓取大小上限（字节） */
 const FETCH_MAX_BYTES = 200 * 1024;
 
 /**
@@ -79,7 +79,7 @@ async function localFetchUrl(input: {
       redirect: 'follow',
       signal: controller.signal,
     });
-    // info 流式读取响应体并按 200KB 上限提前中止（对齐 Async：避免超大响应全量缓冲占内存）
+    // info 流式读取响应体并按 200KB 上限提前中止（避免超大响应全量缓冲占内存）
     let truncated = false;
     const chunks: Buffer[] = [];
     let received = 0;
@@ -105,7 +105,6 @@ async function localFetchUrl(input: {
     const text = Buffer.concat(chunks)
       .subarray(0, FETCH_MAX_BYTES)
       .toString('utf-8');
-    // info status ≥400 isError（对齐 Async：非 2xx 以错误语义返回，模型可据此重试或换 URL）
     if (res.status >= 400) {
       return `error: HTTP ${res.status} ${res.statusText} fetching ${input.url}\n${text}`;
     }
@@ -272,7 +271,7 @@ export function createWebSearchToolEntry(): ToolEntry {
             `[web__search] 搜索成功: query=${input.query}, results=${results.length}`,
           );
 
-          // info 空结果返回明确文案（对齐 Async：引导模型换关键词重试而非解读空 JSON）
+          // info 空结果返回明确文案（引导模型换关键词重试而非解读空 JSON）
           if (results.length === 0) {
             return `No search results found for "${input.query}". Try different or more specific keywords.`;
           }

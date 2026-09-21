@@ -1,5 +1,5 @@
 // info DeepSeek Harness 工具参数字段（Agent 预设 + 权限模式 + 危险模式警告）
-// info 字段平铺在 config 顶层（agentPreset / permissionMode），与 shared types 的 DeepSeekHarnessSettings 对齐
+// info 字段平铺在 config 顶层（agentPreset / permissionMode），与 shared types 的 DeepSeekHarnessSettings 保持一致
 import { useMemo } from 'react';
 import { Alert } from 'antd';
 import { ExclamationCircleOutlined } from '@ant-design/icons';

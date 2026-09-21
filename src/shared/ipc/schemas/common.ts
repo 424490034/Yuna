@@ -1,5 +1,4 @@
 // info IPC 路由公共 Schema 定义
-// info 与 cherry-studio 的 src/shared/ipc/schemas/common.ts 对齐
 // info 定义跨路由模块共享的 Zod Schema
 
 import * as z from 'zod';

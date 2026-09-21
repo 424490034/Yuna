@@ -1,7 +1,7 @@
 import { NodeIPCServerUrl } from '../../../consts/request';
 import { useRequest } from '../../../hooks/useRequest';
 
-/* 设置数据类型（与后端 OpenClawControl 对齐） */
+/* 设置数据类型（与后端 OpenClawControl 保持一致） */
 export type SettingsData = {
   /* 主题 */
   theme?: 'light' | 'dark' | 'system';
@@ -66,7 +66,7 @@ export type { LogsQueryResponse, LogsDirResponse };
 
 /**
  * 获取全部设置配置（自动触发）
- * 页面进入时自动请求，参照 useAgentList 模式
+ * 页面进入时自动请求
  */
 export const useSettingsGet = () =>
   useRequest<SettingsData>({

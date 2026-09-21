@@ -18,7 +18,7 @@ const DEFAULT_CONFIG: RemoteTerminalAccessConfig = {
   authVersion: 1,
 };
 
-/** electron-store 实例（对齐 io/index.ts 的 store 模式） */
+/** electron-store 实例，存储键与访问控制配置解耦 */
 const store = new Store<Record<StoreStorageKey, unknown>>({
   projectName: 'Yuna',
 } as Options<Record<StoreStorageKey, unknown>>);

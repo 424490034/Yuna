@@ -109,7 +109,7 @@ async function buildLocalCatalog(): Promise<ModelCatalogItem[]> {
   }
 }
 
-/* 合并本地账户目录与网关目录（本地优先：provider 与前端账户 id 对齐；网关按 id 补充能力信息与额外模型） */
+/* 合并本地账户目录与网关目录（本地优先：provider 与前端账户 id 一致；网关按 id 补充能力信息与额外模型） */
 function mergeCatalogs(
   localItems: ModelCatalogItem[],
   gatewayItems: ModelCatalogItem[],
@@ -123,7 +123,7 @@ function mergeCatalogs(
     if (!existing) {
       byId.set(item.id, { ...item });
     } else {
-      /* 本地项保留 provider（账户对齐），网关项补齐缺失的能力字段 */
+      /* 本地项保留 provider（与账户 id 一致），网关项补齐缺失的能力字段 */
       byId.set(item.id, { ...existing, ...item, id: existing.id, provider: existing.provider });
     }
   }
@@ -134,7 +134,7 @@ function mergeCatalogs(
 export default async function ({ requestBody }: LogicFuncProps<ModelsCatalogResponse, ModelsCatalogRequest>) {
   const manager = getGatewayManager();
 
-  /* 本地账户目录始终作为结果基础（provider = 账户 id，与前端账户对齐，保证配置弹框模型下拉可用） */
+  /* 本地账户目录始终作为结果基础（provider = 账户 id，与前端账户一致，保证配置弹框模型下拉可用） */
   const localItems = await buildLocalCatalog();
 
   /* Gateway 未连接时直接返回本地目录 */

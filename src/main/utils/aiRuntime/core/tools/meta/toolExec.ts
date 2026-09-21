@@ -86,7 +86,6 @@ export function createToolExecEntry(): ToolEntry {
         options?: {
           toolCallId?: string;
           abortSignal?: AbortSignal;
-          // info 类型对齐 SDK ToolExecutionOptions.messages（ModelMessage[]）
           // info 用于 isToolApprovalGated 决策（needsApproval 函数可能读取消息历史）
           messages?: ModelMessage[];
         },

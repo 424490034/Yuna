@@ -2,7 +2,7 @@
  * teamCore — IDE 团队编排纯逻辑（DAG 拓扑排序 + 状态机转移 + 修订 diff）
  *
  * 无 Electron/Node 依赖，供 ideTeamOrchestrator 落地与单测使用。
- * 阶段契约对齐渲染层 TeamSessionPhase（useTeamSession.ts）：
+ * 阶段契约采用渲染层 TeamSessionPhase（useTeamSession.ts）：
  *   researching → planning → preflight(可选) → proposing → executing
  *   → reviewing → synthesizing → delivering；任意阶段 → cancelled（终态）
  */
@@ -160,7 +160,7 @@ export interface BlockedStatusChange {
 }
 
 /**
- * 同步 blocked 观测状态（对齐 Async TeamTaskQueue 显式 blocked 语义）：
+ * 同步 blocked 观测状态（TeamTaskQueue 显式 blocked 语义）：
  * pending 且依赖未满足 → blocked；blocked 且依赖已满足（completed/revision）→ 回 pending。
  * 只触碰 pending/blocked 两态，不干扰执行中的状态流转。
  * @returns 本次状态变更集（调用方推送 team_task_status 事件）

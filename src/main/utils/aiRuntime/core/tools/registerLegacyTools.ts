@@ -108,7 +108,7 @@ import { openclawEditTool } from '../../../ai/tools/openclaw/edit/tool';
 import { openclawGlobTool } from '../../../ai/tools/openclaw/glob/tool';
 import { openclawGrepTool } from '../../../ai/tools/openclaw/grep/tool';
 
-// info omp 灰度开关：omp 模式下旧文件工具被 omp 原版代理五件套（read/write/edit/grep/glob）替代
+// info omp 灰度开关：omp 模式下旧文件工具被 omp 代理五件套（read/write/edit/grep/glob）替代
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
 import {
   createOmpProxyTools,

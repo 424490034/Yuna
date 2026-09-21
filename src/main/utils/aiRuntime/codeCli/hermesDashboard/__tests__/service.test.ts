@@ -1,5 +1,5 @@
 // info Hermes Dashboard 托管服务单元测试
-// info 对齐 DSH 托管架构的模块单例 + Mutex 串行化 + abort 取消 + taskkill 进程树终止
+// info 采用 DSH 托管架构的模块单例 + Mutex 串行化 + abort 取消 + taskkill 进程树终止
 
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
@@ -69,7 +69,7 @@ if (typeof AbortSignal.timeout !== 'function') {
   };
 }
 
-// info 仿真的可读流（EventEmitter + off/resume，对齐 node 子进程 stdout/stderr 行为）
+// info 仿真的可读流（EventEmitter + off/resume，采用 node 子进程 stdout/stderr 行为）
 function streamLike(): EventEmitter {
   return Object.assign(new EventEmitter(), { resume: (): void => undefined });
 }

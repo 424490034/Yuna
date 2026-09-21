@@ -1,6 +1,5 @@
 // info MCP 共享工具函数
 // info 定义主进程与渲染进程之间共享的 MCP 工具函数
-// info 与 cherry-studio 的 src/shared/utils/mcp.ts 对齐
 
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js';
 import { ContentBlockSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -42,7 +41,7 @@ export const isBuiltinMcpServerName = (
 };
 
 // info MCP ContentBlock 类型守卫
-// info 使用 MCP SDK 的 ContentBlockSchema 进行规范对齐的校验
+// info 使用 MCP SDK 的 ContentBlockSchema 进行规范化校验
 export const isMcpContentBlock = (value: unknown): value is ContentBlock => {
   return ContentBlockSchema.safeParse(value).success;
 };

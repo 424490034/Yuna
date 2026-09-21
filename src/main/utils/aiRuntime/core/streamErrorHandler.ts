@@ -57,7 +57,7 @@ function extractRetryAfterMs(error: unknown): number | undefined {
 }
 
 // info 纯分类（无副作用、不抛出）：错误 → 分类后的 AiRuntimeError
-// info 分支优先级：HTTP 状态码优先，回退文本匹配（对齐 Async formatLlmSdkError 分类语义）
+// info 分支优先级：HTTP 状态码优先，回退文本匹配（formatLlmSdkError 分类语义）
 function buildClassifiedError(error: unknown): AiRuntimeError {
   if (error instanceof AiRuntimeError) {
     return error;
@@ -135,7 +135,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
-  // info overloaded（Anthropic 529 过载等文本形态）归服务端错误可重试（对齐 Async 5xx 可重试覆盖语义）
+  // info overloaded（Anthropic 529 过载等文本形态）归服务端错误可重试（5xx 可重试覆盖语义）
   if (errorMsg.includes('overloaded') || errorMsg.includes('Overloaded')) {
     return new AiRuntimeError(
       'AIRUNTIME_SERVER_ERROR',
@@ -191,7 +191,7 @@ export function classifyStreamError(
 }
 
 /**
- * 非抛出版错误描述（对齐 Async 主进程侧 formatLlmSdkError 友好化语义）：
+ * 非抛出版错误描述（主进程侧 formatLlmSdkError 友好化语义）：
  * 分类错误 → 用户可读中文消息 + 结构化字段，供事件推送路径（不抛出场景）复用
  */
 export function describeStreamError(error: unknown): {

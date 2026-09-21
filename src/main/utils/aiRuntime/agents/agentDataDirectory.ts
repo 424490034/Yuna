@@ -1,6 +1,6 @@
 // info Agent 数据目录管理
 // info 负责 Agent 数据目录的创建、验证、删除，以及存储路径安全校验
-// info 参考 cherry-studio 实现，适配 yuan-platform 工具链
+// info 参考 实现，适配 yuan-platform 工具链
 
 import { open } from 'node:fs/promises';
 import { lstat, mkdir, realpath, rm } from 'node:fs/promises';

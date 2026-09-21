@@ -86,7 +86,7 @@ export interface UnifiedAiChatPanelProps {
   // info 独立模式：对话 ID（与 chat 互斥；提供时走 V2ChatContentChat 统一流独立模式，
   // info 消息/流式/审批/重生成全部由 V2ChatContentChat 内部状态管理）
   chatId?: string;
-  // info 独立模式：发送时透传的请求体扩展（如 edgeParams，与 IpcChatTransport transportBody 对齐）
+  // info 独立模式：发送时透传的请求体扩展（如 edgeParams，与 IpcChatTransport transportBody 保持一致）
   sendExtraBody?: Record<string, unknown>;
   // info 独立模式：历史加载主题（如 edge:<conversationId>，useTopicMessages 分页拉取）
   chatTopicId?: string;

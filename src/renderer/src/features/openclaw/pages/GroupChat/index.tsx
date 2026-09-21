@@ -128,7 +128,7 @@ export function GroupChat() {
     setCompanyPanelVisible(false);
   }, []);
 
-  /* 跳转到提及消息（参照Botgroup.chat的ChatBubble滚动定位逻辑） */
+  /* 跳转到提及消息（滚动定位到目标消息） */
   const handleNavigateToMention = useCallback((messageId: string) => {
     if (!messageId) return;
     /* 通过DOM ID定位消息元素并滚动到可见区域 */

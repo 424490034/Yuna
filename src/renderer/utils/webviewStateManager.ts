@@ -1,5 +1,4 @@
 // info Webview 状态管理器
-// info 与 cherry-studio 的 src/renderer/utils/webviewStateManager.ts 对齐
 // info 管理 WebView 加载状态的全局状态，支持事件订阅
 
 // info 全局 WebView 加载状态映射

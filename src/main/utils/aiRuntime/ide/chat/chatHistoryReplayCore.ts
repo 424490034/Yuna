@@ -49,7 +49,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (part.success === false) {
     return { type: 'error-text', value: part.result };
   }
-  // info 多模态结构化结果：展开为 AI SDK content 输出（对齐原版 Anthropic 循环 structuredContent 优先发回语义）
+  // info 多模态结构化结果：展开为 AI SDK content 输出（Anthropic 循环 structuredContent 优先发回语义）
   if (Array.isArray(part.resultStructured) && part.resultStructured.length > 0) {
     return {
       type: 'content',
@@ -62,7 +62,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
 /** 结构化（或纯文本）助手内容 → ModelMessage 数组 */
 export function buildAssistantModelMessages(
   content: string,
-  // info 跨消息 toolCallId 全局去重（对齐 Async apiConversationRepair globalSeenToolCallIds）：
+  // info 跨消息 toolCallId 全局去重（apiConversationRepair globalSeenToolCallIds）：
   // 消息分支/恢复/复制场景的跨消息重复 id 会触发 provider tool_use 冲突，由调用方跨消息持有共享 set
   seenToolCallIds?: Set<string>,
 ): ModelMessage[] {

@@ -1,4 +1,4 @@
-// info edgePreload：自有 preload 脚本生成（对齐 VS Code browserView preload-browserView.js 的职责，零旧代码）
+// info edgePreload：自有 preload 脚本生成（browserView preload-browserView.js 的职责，零旧代码）
 // info 定位：生成注入到 Edge webview 的 preload 脚本源码，负责：
 // info ① frame token 生成与上报（供 edgeViewInspector 建立 preload token ↔ session 绑定）；
 // info ② 元素拾取协议 expose（在页面内开启/关闭元素选择与上报拾取结果）。
@@ -14,7 +14,7 @@ export const EDGE_PRELOAD_CHANNEL = {
   KEY_COMMAND: 'edge:preload:key-command',
 } as const;
 
-// info 原生编辑快捷键白名单（放行给页面处理，不转发宿主，对齐 VS Code nativeCtrlCmdKeybindings）
+// info 原生编辑快捷键白名单（放行给页面处理，不转发宿主）
 const NATIVE_EDIT_KEYBINDINGS = [
   'KeyC',
   'KeyV',
@@ -128,7 +128,7 @@ export function getEdgePreloadScript(): string {
     "    require('electron').ipcRenderer.send(CH.FRAME_READY, { token });",
     '  } catch (e) { /* 忽略 */ }',
     '  // 键盘主通道转发：页面未消费的宿主级按键（带修饰键/功能键）上报主进程，',
-    '  // 主进程经 edge:guest-event 转渲染层回放进宿主快捷键系统（对齐 VS Code preload keydown）',
+    '  //主进程经 edge:guest-event 转渲染层回放进宿主快捷键系统（preload keydown）',
     '  const NATIVE_EDIT = ' + JSON.stringify(NATIVE_EDIT_KEYBINDINGS) + ';',
     '  function isHostKeydown(ev) {',
     '    if (!ev.isTrusted) return false;',

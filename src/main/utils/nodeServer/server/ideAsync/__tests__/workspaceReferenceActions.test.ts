@@ -90,7 +90,7 @@ describe('workspace:addReference', () => {
     expect(folders).toHaveLength(2);
     expect(folders[0]).toMatchObject({ rootKey: 'main', kind: 'main' });
     expect(folders[1]).toMatchObject({ kind: 'reference', absPath: refA });
-    // info 单向身份升级：folder 态绑定首个子项目即创建 untitled 临时工作区（对齐 VS Code）
+    // info 单向身份升级：folder 态绑定首个子项目即创建 untitled 临时工作区
     expect((get as { untitledConfigPath?: string | null }).untitledConfigPath).toBeTruthy();
   });
 

@@ -33,7 +33,7 @@ const NON_CHAT_MODEL_TYPES = new Set([
   'video',
 ]);
 
-// info OAuth 登录型账户（device/browser 流）：无 API Key 可注入，CLI 场景排除（对齐原版 isLoginBasedProvider，引导 own-login/网关）
+// info OAuth 登录型账户（device/browser 流）：无 API Key 可注入，CLI 场景排除（引导走 own-login/网关）
 const isOAuthAccount = (p: ProviderAccount): boolean =>
   p.authMode === 'oauth_device' || p.authMode === 'oauth_browser';
 

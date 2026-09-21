@@ -1,13 +1,13 @@
 /**
  * memoryExtractionCore — 会话记忆抽取源纯核心（洋葱圈 Core 层）：
  * 抽取源裁剪：assistant 消息先展开为可读轨迹（structuredAssistantCore 的可读视图），
- * 再按预算从最新向前收取（对齐 Async clipText 语义），
+ * 再按预算从最新向前收取（clipText 语义），
  * 防止序列化 JSON 噪声挤占抽取源字符预算、导致模型无法提取记忆。
  */
 
 import { flattenStructuredAssistantText } from './structuredAssistantCore';
 
-/** 抽取源容量常量（对齐原版：≤12 条 / 16000 字符） */
+/** 抽取源容量常量（≤12 条 / 16000 字符） */
 export const MEMORY_SOURCE_MAX_MESSAGES = 12;
 export const MEMORY_SOURCE_MAX_CHARS = 16_000;
 
@@ -62,7 +62,6 @@ export type MemoryExtractionOutcome = 'success' | 'empty' | 'failed';
 
 /**
  * 结局判定纯函数：成功（写入或遗忘任一发生）与空产出都视为「调用成功」，
- * 仅异常归为 failed（对齐 Async runExtractionOnce：extracted==null 才是不推进基线的失败）
  */
 export function resolveMemoryExtractionOutcome(result: {
   writtenCount: number;
@@ -74,7 +73,7 @@ export function resolveMemoryExtractionOutcome(result: {
 }
 
 /**
- * 基线推进决策纯函数（对齐 Async 失败重抽语义）：
+ * 基线推进决策纯函数（失败重抽语义）：
  * 成功与空产出推进基线；failed 不推进——失败区间留在基线之上，下轮判定自动重抽
  */
 export function shouldAdvanceMemoryExtractionBaseline(

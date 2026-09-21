@@ -1,5 +1,5 @@
 // info Skills 管理器 SQLite 持久层
-// info 参照 AIConversationStoreClass 模式，继承 ListModel
+// info 继承 ListModel，与其他 Store 类模式一致
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 

@@ -92,7 +92,7 @@ describe('entityToRecord 映射', () => {
     expect(without.stats).toEqual({ turnId: 'turn-1' });
   });
 
-  // 测试用例: role 直接透传，turnId 映射（cherry 无 turn 列，一期并入 stats.turnId 便于诊断）
+  // 测试用例: role 直接透传，turnId 映射（无独立 turn 列，一期并入 stats.turnId 便于诊断）
   it('turnId 并入 stats', () => {
     const record = entityToRecord(makeEntity({ turnId: 'turn-9' }));
     expect(record.stats?.turnId).toBe('turn-9');

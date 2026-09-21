@@ -42,7 +42,7 @@ function defaultRunMise(args: string[]): Promise<string> {
 }
 
 // info 扫描已安装依赖：返回卸载 tool 后被牵连（依赖该 tool）的已安装工具名列表
-// info 语义对齐 cherry installedRuntimeDependents fail-closed：扫描即预检，失败抛错
+// info fail-closed 语义：扫描即预检，失败抛错
 // info 实现：RUNTIME_DEPS 中命中被卸载包为运行时依赖的后端，其已安装工具（spec: 前缀）计入，排除被卸载工具自身
 export async function installedRuntimeDependents(
   tool: string,

@@ -58,7 +58,7 @@ function IconRotateCcw({ className }: { className?: string }) {
 type Props = {
 	value: AppColorMode;
 	onChange: (next: AppColorMode, origin?: ThemeTransitionOrigin) => void | Promise<void>;
-	/** 当前有效亮/暗（含「跟随系统」解析结果），用于恢复默认配色与内置 CSS 对齐 */
+	/** 当前有效亮/暗（含「跟随系统」解析结果），用于恢复默认配色与内置 CSS 匹配 */
 	effectiveColorScheme: 'light' | 'dark';
 	appearance: AppAppearanceSettings;
 	onChangeAppearance: (next: AppAppearanceSettings) => void | Promise<void>;

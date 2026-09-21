@@ -1,4 +1,4 @@
-// info playwrightTab 单测：对话框自动关闭检测（对齐 VS Code playwrightTab.ts 的 identity 语义）
+// info playwrightTab 单测：对话框自动关闭检测（playwrightTab.ts 的 identity 语义）
 // info 覆盖：对话框应答后 activeDialog 自动清空、新对话框覆盖旧对话框时旧检测不误清、
 // info waitForFunction 抛错（导航/关闭）时仍按 identity 清空活动对话框。
 

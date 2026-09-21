@@ -236,7 +236,7 @@ export class PersistenceListener implements StreamListener {
     try {
       // info TD5: 移除 as Parameters<PersistenceBackend['updateMessage']>[1] 类型断言
       // info onPaused/onError/checkpoint 同结构调用均无需断言，此处属冗余防御性代码
-      // info 若 TS 报错应优先考察 statsFromTerminal 返回类型是否对齐 PersistentMessage 字段
+      // info 若 TS 报错应优先考察 statsFromTerminal 返回类型是否采用 PersistentMessage 字段
       await this.backend.updateMessage(this.messageId, {
         content: finalContent,
         status: 'complete',

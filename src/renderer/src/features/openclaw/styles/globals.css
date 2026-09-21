@@ -11,7 +11,7 @@
   :root {
     color-scheme: light;
 
-    /* === 基础色（对齐 cherry-studio oklch 语义） === */
+    /* === 基础色 === */
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
@@ -48,7 +48,7 @@
     --ring: oklch(0.77 0.208 146 / 0.4);
     --radius: 0.75rem;
 
-    /* === 侧边栏专用色（完全对齐 cherry-studio sidebar） === */
+    /* === 侧边栏专用色 === */
     --sidebar: oklch(0.9672 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-background: oklch(0.9672 0 0);
@@ -116,7 +116,7 @@
   html[class~="dark"] {
     color-scheme: dark;
 
-    /* === 基础色（对齐 cherry-studio oklch 语义） === */
+    /* === 基础色 === */
     --background: oklch(0.209 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.27 0 0);
@@ -153,7 +153,7 @@
     --ring: oklch(0.77 0.208 146 / 0.4);
     --radius: 0.75rem;
 
-    /* === 侧边栏专用色 - 深色模式（完全对齐 cherry-studio sidebar） === */
+    /* === 侧边栏专用色 - 深色模式 === */
     --sidebar: oklch(0.2393 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-background: oklch(0.2393 0 0);
@@ -329,7 +329,7 @@
   margin-bottom: 0.25em;
 }
 
-/* ACP 思考动画 - 从 ClawX v0.5.0 同步（thinking-dot-pulse） */
+/* ACP 思考动画（thinking-dot-pulse） */
 @media (prefers-reduced-motion: reduce) {
   .clawx-chat-thinking-dot-pulse-dot,
   .clawx-chat-thinking-dot-pulse-inner::before,

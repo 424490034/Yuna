@@ -1,7 +1,7 @@
 // info 智能体管理页前端类型
 import type { CreateCustomSubagentParams } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
 
-// info 新增/编辑表单值类型（与后端 CreateCustomSubagentParams 对齐）
+// info 新增/编辑表单值类型（与后端 CreateCustomSubagentParams 保持一致）
 export interface AgentFormValues {
   // info 显示名称
   name: string;

@@ -233,7 +233,7 @@ export async function* adaptChatStream(
 
       if (part.type === 'tool-call') {
         const args = readToolArgs(part.input);
-        // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义对齐）
+        // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义一致）
         activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
         const toolCallId = (part as unknown as { toolCallId?: string }).toolCallId;

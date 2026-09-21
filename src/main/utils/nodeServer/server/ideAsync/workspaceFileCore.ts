@@ -1,7 +1,7 @@
 /**
  * workspaceFileCore — .yuna-workspace 工作区文件序列化/解析纯函数（无 Electron 依赖）。
  *
- * 文件格式（对齐 VS Code .code-workspace 语义）：
+ * 文件格式（.yuna-workspace 工作区文件语义）：
  *   { "folders": [{ "path": "." , "name": "main" }, { "path": "../lib" }] }
  * - folders[0] 恒为主项目
  * - 相对路径基准 = 工作区文件所在目录；"." 表示文件所在目录自身

@@ -1,5 +1,4 @@
 // info MCP 源策略工具
-// info 与 cherry-studio 的 src/shared/ai/tools/mcpSourcePolicy.ts 对齐
 // info 判断 MCP 工具是否被禁用、是否需要审批等
 
 import { buildFunctionCallToolName, toCamelCase } from './mcpToolName';

@@ -11,7 +11,7 @@ import {
 } from './types';
 
 // info 键入/按键函数定义：优先按键；否则输入文本并按需回车提交
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_TYPE_FN = `async (page, selector, text, submit, key) => {
   if (key) {
     if (selector) {

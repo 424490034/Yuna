@@ -14,7 +14,7 @@ export type SkillUsageStats = {
   success_rate: number;
 };
 
-/** 成功率 EMA 平滑系数（原版语义：new = old * 0.8 + delta * 0.2） */
+/** 成功率 EMA 平滑系数（new = old * 0.8 + delta * 0.2） */
 const EMA_ALPHA = 0.2;
 
 /**
@@ -94,7 +94,7 @@ export async function recordSkillUsage(skillsRoot: string, slug: string): Promis
 
 /**
  * 回写技能成功率（IO；读改写 frontmatter success_rate，EMA 平滑；失败静默）
- * 对齐 Async botRuntime：技能触发后按轮次结果调用（成功/失败各计一次）
+ * ：技能触发后按轮次结果调用（成功/失败各计一次）
  * @param skillsRoot 技能根目录
  * @param slug 技能 slug
  * @param ok 本轮是否成功

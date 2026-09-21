@@ -1,5 +1,4 @@
 // info AI 提示词模板
-// info 与 cherry-studio 的 src/shared/ai/prompts.ts 对齐
 // info 定义 Agent 生成、摘要、翻译、语言检测等提示词模板
 
 export const AGENT_PROMPT = `

@@ -170,7 +170,7 @@ const FindCloseButton = styled.button`
   }
 `;
 
-// info 查找区分大小写开关（Aa 切换，对齐 VS Code match case toggle）
+// info 查找区分大小写开关（Aa 切换）
 const FindCaseToggle = styled.button<{ $active: boolean }>`
   min-width: 26px;
   height: 22px;
@@ -212,7 +212,7 @@ const FindNavButton = styled.button`
   }
 `;
 
-// info 页内查找计数（N/M 显示，对齐 VS Code FindBar 计数）
+// info 页内查找计数（N/M 显示）
 const FindMatchCount = styled.span`
   font-size: 12px;
   color: ${Color.TextGray};
@@ -251,7 +251,7 @@ export const Content = memo<ContentProps>(
     // info 页内查找条状态
     const [isFindBarOpen, setIsFindBarOpen] = useState(false);
     const [findKeyword, setFindKeyword] = useState('');
-    // info 查找区分大小写开关（对齐 VS Code showCommonFindToggles）
+    // info 查找区分大小写开关
     const [findMatchCase, setFindMatchCase] = useState(false);
     // info DevTools 开关状态（同步 AddressBar 按钮激活态）
     const [isDevToolsOpen, setIsDevToolsOpen] = useState(false);
@@ -387,7 +387,7 @@ export const Content = memo<ContentProps>(
     );
 
     /**
-     * 处理历史记录写入（explicit：地址栏/后退等用户主动导航，对齐 VS Code）
+     * 处理历史记录写入（explicit：地址栏/后退等用户主动导航）
      */
     const handleRecordVisit = useCallback(
       (params: {
@@ -567,7 +567,7 @@ export const Content = memo<ContentProps>(
       [findKeyword, findMatchCase, getActiveWebviewRef],
     );
 
-    // info 打开查找条（选中文本预填，对齐 VS Code showFind → getSelectedText）
+    // info 打开查找条（选中文本预填）
     const handleOpenFindBar = useCallback(() => {
       setIsFindBarOpen(true);
       // info 有选中文本且无换行时预填输入框（异步拉取，加载中返回空串）

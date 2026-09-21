@@ -5,7 +5,7 @@ export type OAuthProviderKind = 'codex' | 'claude' | 'antigravity';
 
 export type UserModelTemperatureMode = 'auto' | 'custom';
 
-/** 与主进程 `UserLlmProvider` 对齐 */
+/** 与主进程 `UserLlmProvider` 结构一致 */
 export type UserLlmProvider = {
 	id: string;
 	displayName: string;
@@ -72,7 +72,7 @@ export type ProviderOAuthUsageSummary = {
 	paidTierId?: string;
 };
 
-/** 与主进程 `UserModelEntry` 对齐 */
+/** 与主进程 `UserModelEntry` 结构一致 */
 export const DEFAULT_MODEL_MAX_OUTPUT_TOKENS = 16384;
 
 export type UserModelEntry = {

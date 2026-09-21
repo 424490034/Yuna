@@ -14,7 +14,7 @@ const shimmerAnimation = keyframes`
   }
 `;
 
-/** 占位容器 - flex 列布局，居中对齐 */
+/** 占位容器 - flex 列布局，内容居中排列 */
 export const PlaceholderContainer = styled.div`
   display: flex;
   flex-direction: column;

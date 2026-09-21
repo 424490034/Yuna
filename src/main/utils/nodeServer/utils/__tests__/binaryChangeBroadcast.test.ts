@@ -26,7 +26,7 @@ jest.mock('../../store/ai/binaryPreference', () => {
   };
 });
 
-// info 测试隔离：node runtime 存在性探测走真实文件系统，恒定视为缺失（与 BinaryManager.test 对齐）
+// info 测试隔离：node runtime 存在性探测走真实文件系统，恒定视为缺失（与 BinaryManager.test 保持一致）
 jest.mock('node:fs', () => ({ existsSync: () => false }));
 
 import { registerBinaryChangeBroadcast } from '../binaryChangeBroadcast';

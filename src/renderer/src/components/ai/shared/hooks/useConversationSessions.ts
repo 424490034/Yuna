@@ -69,7 +69,7 @@ export interface UseConversationSessionsOptions {
   onSessionChange?: (id: string) => void;
 }
 
-// info IPC 自动命名事件通道（与主进程 sessionNamingService.SESSION_AUTO_RENAMED_CHANNEL 对齐）
+// info IPC 自动命名事件通道（对应主进程 sessionNamingService.SESSION_AUTO_RENAMED_CHANNEL）
 const SESSION_AUTO_RENAMED_CHANNEL = 'ai:session-auto-renamed';
 
 export function useConversationSessions(
@@ -376,7 +376,7 @@ export function useConversationSessions(
 
   // info 流结束后自动刷新会话列表（同步 title/messageCount 变更）
   // info 通知源双轨：桥接模式（chat 注入）用 chat.isStreaming；独立模式用 unifiedStreamSending store
-  // info （topic 形态 = <featureType>:<conversationId>，与 IpcChatTransport buildEdgeTopicId 对齐）
+  // info （topic 形态 = <featureType>:<conversationId>，与 IpcChatTransport buildEdgeTopicId 一致）
   const unifiedTopicId = activeSessionId ? `${featureType}:${activeSessionId}` : '';
   const unifiedSending = useUnifiedStreamSendingStore((s: UnifiedStreamSendingState) =>
     unifiedTopicId ? (s.sendingByTopic[unifiedTopicId] ?? false) : false,

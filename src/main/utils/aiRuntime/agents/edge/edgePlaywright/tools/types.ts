@@ -40,7 +40,7 @@ export interface EdgeBrowserViewLike {
   readonly title: string;
   // info 是否已授予当前 agent audience（共享）
   readonly shared: boolean;
-  // info 是否为当前活动（聚焦）视图（对齐 VS Code (active) 提示；未知时省略）
+  // info 是否为当前活动（聚焦）视图（(active) 提示；未知时省略）
   readonly active?: boolean;
 }
 
@@ -65,7 +65,7 @@ export function elementSelector(ref?: string, selector?: string): string | undef
   return selector;
 }
 
-// info 网络过滤前置拦截 + URL 规范化（对齐 VS Code prepareToolInvocation）：
+// info 网络过滤前置拦截 + URL 规范化：
 // info ① 校验 URL 合法并规范化为 href（无效 URL 直接抛错，防止 goto 收到脏地址）；
 // info ② http(s) 目标被拒时抛错；非网络 URL（file/custom 协议）规范化后原样放行。
 // info @param deps 工具依赖
@@ -92,7 +92,6 @@ export function ensureNavigationAllowed(deps: EdgeBrowserToolDeps, rawUrl: strin
   return url;
 }
 
-// info URL host 匹配（对齐 VS Code browserViewUrlMatches）：
 // info ① file: 协议按协议匹配；② http(s) 按 host 精确或子域后缀匹配（www.example.com 与 example.com 互认）；
 // info ③ includeBlank 时 about:blank/空 URL 视为匹配（用于"同 host 的空白新页可复用"判断）
 // info @param candidateUrl 候选页面 URL
@@ -131,7 +130,7 @@ export function browserViewUrlMatches(candidateUrl: string | undefined, targetUr
   );
 }
 
-// info 查找与目标 URL 同 host 的浏览器视图（对齐 VS Code findExistingPagesByHost）
+// info 查找与目标 URL 同 host 的浏览器视图
 // info @param views 全部候选视图
 // info @param url 目标 URL
 // info @param options includeBlank 空白页匹配 / sharedOnly 仅已共享视图
@@ -146,7 +145,7 @@ export function findViewsByHost(
   );
 }
 
-// info 格式化浏览器视图清单为面向模型的纯文本（对齐 VS Code formatBrowserEditorList）：
+// info 格式化浏览器视图清单为面向模型的纯文本：
 // info 被网络策略拒绝的页面屏蔽标题与 URL（不向模型泄露），活动页附加 (active) 提示
 // info @param views 视图列表
 // info @param options networkFilter 网络过滤（屏蔽被拒页面）/ indent 缩进前缀
@@ -159,7 +158,7 @@ export function formatBrowserViewList(
   const filter = options?.networkFilter;
   return views
     .map((view) => {
-      // info 网络策略屏蔽：命中拒绝策略时隐藏标题与 URL（对齐 VS Code "Blocked by network domain policy"）
+      // info 网络策略屏蔽：命中拒绝策略时隐藏标题与 URL（"Blocked by network domain policy"）
       let blocked = false;
       if (filter && view.url !== 'about:blank') {
         try {
@@ -176,7 +175,7 @@ export function formatBrowserViewList(
     .join('\n');
 }
 
-// info 构建"当前共享页面上下文"文本（对齐 VS Code getBrowserPagesContext）：
+// info 构建"当前共享页面上下文"文本：
 // info 无共享页面时返回 undefined；有共享则列出；存在未共享页面时附带提示
 // info @param views 全部候选视图
 // info @param canPromptUser 是否可提示用户共享（当前仅做提示，不触发交互）

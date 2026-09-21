@@ -1,13 +1,13 @@
 /**
  * providerOauthDefaultModel — OAuth 登录后默认模型决策纯核
- * 对齐 Async appendOAuthLoginProvider 语义：已有默认模型保持不变（返回 undefined 不覆盖用户选择）；
+ * appendOAuthLoginProvider 语义：已有默认模型保持不变（返回 undefined 不覆盖用户选择）；
  * 无默认时在该 provider 名下条目中选偏好 requestName 命中项，回落首个条目
  */
 
 /** OAuth provider 种类 */
 export type ProviderOauthKind = 'codex' | 'claude' | 'antigravity';
 
-/** 各 provider 的偏好默认模型 requestName（2026-09 对齐官方当前主力：codex 编程旗舰 / claude Sonnet 5 / antigravity Gemini 3 Pro Preview） */
+/** 各 provider 的偏好默认模型 requestName（2026-09 官方当前主力：codex 编程旗舰 / claude Sonnet 5 / antigravity Gemini 3 Pro Preview） */
 export const PREFERRED_OAUTH_MODEL_REQUEST_NAME: Record<ProviderOauthKind, string> = {
   codex: 'gpt-5.3-codex',
   claude: 'claude-sonnet-5',
@@ -32,7 +32,7 @@ export function computeDefaultModel(input: {
   providerId: string;
   entries: DefaultModelEntryLike[];
 }): string | undefined {
-  // info 已有默认模型：保持用户既有选择（对齐 Async currentDefault 优先）
+  // info 已有默认模型：保持用户既有选择（currentDefault 优先）
   const current = typeof input.currentDefault === 'string' ? input.currentDefault.trim() : '';
   if (current) {
     return undefined;
@@ -44,7 +44,7 @@ export function computeDefaultModel(input: {
     return undefined;
   }
 
-  // info 偏好 requestName 命中优先，回落首个条目（对齐 Async preferredModelEntry）
+  // info 偏好 requestName 命中优先，回落首个条目
   const preferredRequestName = PREFERRED_OAUTH_MODEL_REQUEST_NAME[input.kind];
   const preferred = scoped.find(
     (entry) => String(entry.requestName ?? '').trim() === preferredRequestName,

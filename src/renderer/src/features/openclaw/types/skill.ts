@@ -39,7 +39,6 @@ export interface Skill {
 
 /**
  * Quick-access skill (shown in the chat composer skill picker).
- * Mirrors ClawX v0.5.3 `shared/types/skill.ts`.
  */
 export interface QuickAccessSkill {
   name: string;

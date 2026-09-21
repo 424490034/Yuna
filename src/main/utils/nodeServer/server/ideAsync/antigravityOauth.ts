@@ -88,7 +88,7 @@ function clientId(): string {
 }
 
 /**
- * 通知旧实例自取消（照搬 Async sendCancelRequest）：端口被残留实例占用时，
+ * 通知旧实例自取消：端口被残留实例占用时，
  * 请求其 /cancel 端点使其主动退出并释放端口，随后本实例即可成功绑定
  */
 function sendCancelRequest(port: number): Promise<void> {
@@ -117,7 +117,7 @@ function sendCancelRequest(port: number): Promise<void> {
 }
 
 /**
- * 带重试与自取消的端口绑定（照搬 Async listenServer）：bind 127.0.0.1；
+ * 带重试与自取消的端口绑定：bind 127.0.0.1；
  * EADDRINUSE 时先请求残留实例 /cancel 自关闭，再重试绑定（最多 10 次）
  */
 async function listenServer(server: import('node:http').Server, port: number): Promise<void> {
@@ -135,7 +135,7 @@ async function listenServer(server: import('node:http').Server, port: number): P
         };
         server.once('error', onError);
         server.once('listening', onListening);
-        // info bind 127.0.0.1（照搬 Async）：回调 redirect_uri 主机名为 localhost，
+        // info bind 127.0.0.1：回调 redirect_uri 主机名为 localhost，
         // Chrome 等浏览器对 localhost 默认按 IPv4 回环解析，单栈 IPv4 绑定即可稳定接收
         server.listen(port, '127.0.0.1');
       });
@@ -187,7 +187,7 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
   const server = createServer((req, res) => {
     try {
       const url = new URL(req.url || '', 'http://localhost');
-      // info 照搬 Async：/cancel 端点供新登录实例通知旧实例自关闭释放端口
+      // info /cancel 端点供新登录实例通知旧实例自关闭释放端口
       if (url.pathname === '/cancel') {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -221,7 +221,7 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
     }
   });
 
-  // info 照搬 Async listenServer：bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
+  // info bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
   // info 重试耗尽才返回 null，错误不再被静默吞掉
   return (async () => {
     try {
@@ -234,7 +234,7 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
       waitForCode: async (timeoutMs: number, shouldAbort?: () => boolean) => {
         const step = 100;
         for (let waited = 0; waited < timeoutMs; waited += step) {
-          // info 硬取消检查（对齐 Async cancel 闭包立即 settle 语义）：取消时不再等待回调
+          // info 硬取消检查（cancel 闭包立即 settle 语义）：取消时不再等待回调
           if (shouldAbort?.()) {
             return null;
           }

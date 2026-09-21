@@ -76,7 +76,7 @@ export interface OmpCallInput {
   onUpdate?: (partial: unknown) => void;
 }
 
-/** worker 子进程允许继承的最小 env 键清单（对齐 DSH 约定，防宿主污染变量） */
+/** worker 子进程允许继承的最小 env 键清单（与 DSH 约定保持一致，防宿主污染变量） */
 export const OMP_WORKER_ENV_KEYS = [
   'PATH',
   'SYSTEMROOT',

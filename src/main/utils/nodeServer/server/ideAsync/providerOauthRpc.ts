@@ -79,7 +79,7 @@ type Props = LogicFuncProps<IdeProviderOauthRpcReq, IdeProviderOauthRpcResp>;
 /** 进行中的登录会话（同一时刻仅一个；cancel 置位） */
 let cancelRequested = false;
 
-/** 活跃登录序号（新登录开始即递增，旧登录探针立即失效，对齐 Async activeLoginCancel 换代取消语义） */
+/** 活跃登录序号（新登录开始即递增，旧登录探针立即失效，换代取消语义） */
 let activeLoginSeq = 0;
 
 /** 构造当前登录的取消探针（用户主动取消或新登录开启时终止等待） */
@@ -127,7 +127,7 @@ function extractAccountInfo(idToken: string, accessToken: string): {
   };
 }
 
-/** 组装 codex 登录后的 CodexAuthRecord 形状（与渲染层 modelCatalog.ts 对齐） */
+/** 组装 codex 登录后的 CodexAuthRecord 形状（与渲染层 modelCatalog.ts 一致） */
 function buildCodexAuth(credentials: {
   access: string;
   refresh: string;
@@ -136,7 +136,7 @@ function buildCodexAuth(credentials: {
   email?: string;
   idToken?: string;
 }): Record<string, unknown> {
-  // info idToken 优先参与账户信息推导（planType 缺失时 claims 兜底，对齐 Async）
+  // info idToken 优先参与账户信息推导（planType 缺失时 claims 兜底）
   const info = extractAccountInfo(credentials.idToken ?? '', credentials.access);
   return {
     idToken: credentials.idToken ?? '',
@@ -248,7 +248,7 @@ async function runCodexLogin(payload: Record<string, unknown>): Promise<IdeProvi
       openUrl: async (url) => {
         await shell.openExternal(url);
       },
-      // info 对齐 Async runProviderOAuthLogin：透传 UI 超时（下限 30s），回调等待与 UI 等待一致
+      // info 透传 UI 超时（下限 30s），回调等待与 UI 等待一致
       callbackTimeoutMs:
         typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
           ? Math.max(30_000, payload.timeoutMs)
@@ -279,7 +279,7 @@ async function runCodexLogin(payload: Record<string, unknown>): Promise<IdeProvi
       ...(email ? { email } : {}),
     };
 
-    // info 对齐 Async appendOAuthLoginProvider：登录后自动选中偏好默认模型（已有默认则不覆盖）
+    // info 登录后自动选中偏好默认模型（已有默认则不覆盖）
     const defaultModel = computeDefaultModel({
       kind: 'codex',
       currentDefault: payload.defaultModel,
@@ -319,7 +319,7 @@ async function runClaudeLogin(payload: Record<string, unknown>): Promise<IdeProv
     const server = await startClaudeLocalServer(flow.state);
     try {
       await shell.openExternal(flow.url);
-      // info 硬取消探针透传（对齐 Async cancel 闭包立即 settle 语义）：取消/换代时立即停止等待
+      // info 硬取消探针透传（cancel 闭包立即 settle 语义）：取消/换代时立即停止等待
       const probe = createAbortProbe(seq);
       const code = server ? (await server.waitForCode(300_000, probe))?.code : undefined;
       if (probe()) {
@@ -360,7 +360,7 @@ async function runAntigravityLogin(payload: Record<string, unknown>): Promise<Id
     const server = await startAntigravityLocalServer(flow.state);
     try {
       await shell.openExternal(flow.url);
-      // info 硬取消探针透传（对齐 Async cancel 闭包立即 settle 语义）：取消/换代时立即停止等待
+      // info 硬取消探针透传（cancel 闭包立即 settle 语义）：取消/换代时立即停止等待
       const probe = createAbortProbe(seq);
       const code = server ? (await server.waitForCode(300_000, probe))?.code : undefined;
       if (probe()) {
@@ -468,7 +468,7 @@ async function finishOauthLogin(
           requestName: model.id,
         })),
       ];
-  // info 对齐 Async appendOAuthLoginProvider：登录后自动选中偏好默认模型（已有默认则不覆盖）
+  // info 登录后自动选中偏好默认模型（已有默认则不覆盖）
   const defaultModel = computeDefaultModel({
     kind,
     currentDefault: payload.defaultModel,

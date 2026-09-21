@@ -1,5 +1,4 @@
 // info Tab（分离子窗口）IPC 路由 Schema 定义
-// info 与 cherry-studio 的 src/shared/ipc/schemas/tab.ts 对齐
 // info 定义子窗口的分离/附加/拖拽结束路由
 
 import * as z from 'zod';

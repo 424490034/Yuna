@@ -10,7 +10,7 @@ import type { TokenUsage } from '../../../aiHelper/ai/feature/types';
 export type TerminalStatus = 'success' | 'paused' | 'error';
 
 // info statsFromTerminal 返回的更新补丁
-// info 与 PersistenceBackend.updateMessage 的 patch 字段对齐
+// info 与 PersistenceBackend.updateMessage 的 patch 字段一致
 export interface StatsPatch {
   // info Token 用量（input/output/cached/reasoning/total）
   tokenUsage?: TokenUsage;

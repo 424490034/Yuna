@@ -1,4 +1,4 @@
-// info Composer Token 种类（对齐）
+// info Composer Token 种类
 export type ComposerTokenKind =
   | 'file'
   | 'model'

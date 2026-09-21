@@ -250,7 +250,7 @@ export function VersionStatusCard({
         </InfoArea>
         <Actions>
           {isInstalled && canUpgrade && (
-            // info 升级按钮（仅已安装且可升级时展示；携带面板展示的 latest 目标版本，对齐 cherry 升级链路）
+            // info 升级按钮（仅已安装且可升级时展示；携带面板展示的 latest 目标版本）
             <Button
               size="small"
               icon={<ArrowUpOutlined />}

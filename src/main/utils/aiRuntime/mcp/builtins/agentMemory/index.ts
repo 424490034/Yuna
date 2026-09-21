@@ -1,6 +1,6 @@
 // info AgentMemory 内置 MCP Server
 // info 管理 Agent 的持久记忆:FACT.md(长期知识) + JOURNAL.jsonl(事件日志)
-// info 对标 cherry-studio AgentMemoryServer,每个 Agent 独立实例
+// info 每个 Agent 独立实例
 
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';

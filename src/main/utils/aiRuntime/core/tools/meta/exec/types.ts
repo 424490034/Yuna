@@ -14,7 +14,7 @@ export interface ToolExecContext {
   parentToolCallId: string;
   // info 父级 abortSignal（用于取消信号透传）
   parentAbortSignal?: AbortSignal;
-  // info 父级消息历史（用于 isToolApprovalGated 决策，类型对齐 SDK ToolExecutionOptions.messages）
+  // info 父级消息历史（用于 isToolApprovalGated 决策，类型采用 SDK ToolExecutionOptions.messages）
   parentMessages?: ModelMessage[];
 }
 

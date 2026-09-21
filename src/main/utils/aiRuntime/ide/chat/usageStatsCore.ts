@@ -4,7 +4,7 @@
  * IO（electron-store 读写）由 Service 层完成。
  */
 
-/** 单日 agent 行变更桶（对齐渲染层 UsageStatsAgentDay 契约） */
+/** 单日 agent 行变更桶（与渲染层 UsageStatsAgentDay 契约一致） */
 export type AgentLineDayBucket = {
   /** 新增行数 */
   add: number;
@@ -15,7 +15,7 @@ export type AgentLineDayBucket = {
 /** 按日桶集合（键为本地日期 YYYY-MM-DD） */
 export type AgentLineByDay = Record<string, AgentLineDayBucket>;
 
-/** 本地日期键（对齐渲染层 parseDayKeyLocal 正则 ^\d{4}-\d{2}-\d{2}$） */
+/** 本地日期键（与渲染层 parseDayKeyLocal 正则 ^\d{4}-\d{2}-\d{2}$ 一致） */
 export function localDateKey(atMs: number): string {
   const d = new Date(atMs);
   const mm = String(d.getMonth() + 1).padStart(2, '0');

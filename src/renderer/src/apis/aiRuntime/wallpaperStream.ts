@@ -5,7 +5,7 @@ import { NodeIPCServerUrl } from '../../consts/request';
 import { getServePort } from '../../../setupAxios';
 import type { AttachmentFile } from '../../../../main/utils/aiRuntime/agents/shared/fileUtils';
 
-// info 壁纸对话请求（对齐后端 WallpaperChatRequest）
+// info 壁纸对话请求（对应后端 WallpaperChatRequest）
 export interface WallpaperChatRequest {
   // info 用户消息
   message: string;

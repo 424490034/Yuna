@@ -64,7 +64,7 @@ interface SafeMarkdownState {
   contentSnapshot: string;
 }
 
-// info SafeMarkdown Props — 与 XMarkdown 主要 props 对齐
+// info SafeMarkdown Props — 与 XMarkdown 主要 props 保持一致
 export interface SafeMarkdownProps {
   // info Markdown 文本内容
   children: string;

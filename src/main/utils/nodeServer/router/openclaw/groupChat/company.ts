@@ -44,10 +44,10 @@ export const groupChatCompanyRoutes = {
   /* 创建公司 */
   [NodeIPCServerUrl.OpenClawGroupChatCompanyCreate]: async ({ requestBody }: LogicFuncProps<{
     name: string;
-    /* 公司描述（对齐前端CreateCompanyParams.description必填） */
+    /* 公司描述（前端CreateCompanyParams.description必填） */
     description: string;
     templateId?: string | null;
-    /* 自定义策略（对齐前端CreateCompanyParams.policy: Partial<CompanyPolicy>必填） */
+    /* 自定义策略（前端CreateCompanyParams.policy: Partial<CompanyPolicy>必填） */
     policy: {
       /* 最大并发Agent数 */
       maxConcurrentAgents?: number;
@@ -333,7 +333,7 @@ export const groupChatCompanyRoutes = {
     return { success: true, data: templates, error: null };
   },
 
-  /* 公司环境初始化（参照CrewAI _validate_inputs + ChatDev set_roster） */
+  /* 公司环境初始化（校验输入与Agent名册） */
   [NodeIPCServerUrl.OpenClawGroupChatCompanyInitEnvironment]: async ({ requestBody }: LogicFuncProps<{
     companyId: string;
     roomId: string;
@@ -348,7 +348,7 @@ export const groupChatCompanyRoutes = {
       return { success: false, data: null, error: { code: 'COMPANY_NOT_FOUND', message: '公司不存在' } };
     }
     const policy = await CompanyModel.queryPolicyByMainId(company.id);
-    /* 配置兼容性验证（参照CrewAI _validate_inputs） */
+    /* 配置兼容性验证（并发上限与协作模式约束） */
     const validationErrors: string[] = [];
     const maxAgents = policy?.maxConcurrentAgents ?? DEFAULT_POLICY.maxConcurrentAgents;
     /* 查询房间已绑定的Agent数量 */
@@ -361,7 +361,7 @@ export const groupChatCompanyRoutes = {
     if (collabMode === 'waterfall' && bindings.list.length < 2) {
       validationErrors.push('瀑布流模式至少需要2个Agent');
     }
-    /* 为每个绑定的Agent创建SessionKey并写入SOUL.md（参照agents-uni/chat） */
+    /* 为每个绑定的Agent创建SessionKey并写入SOUL.md */
     const initializedAgents: Array<{ agentId: string; sessionKey: string; soulMdWritten: boolean }> = [];
     for (const binding of bindings.list) {
       const sessionKey = `agent:${binding.agentId}:groupchat:${data.roomId}`;

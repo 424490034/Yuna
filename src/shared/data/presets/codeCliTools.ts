@@ -1,12 +1,11 @@
 // info 编码 CLI 工具预设定义
-// info 与 cherry-studio 的 src/shared/data/presets/codeCliTools.ts 对齐
 // info 可执行文件名、npm 包和模型协议的单一事实来源
 
 import { CodeCli, CodeCliToolPreset } from '../../types/codeCli';
 import type { CodeCliToolDefinition } from '../../types/codeCli';
 
 // info 推导 mise 安装 recipe：npm 后端为 npm:<pkg>，registry 后端为可执行名，
-// info pipx 后端为 pipx:<pkg>[extras=a,b]（extras 由 pipxExtras 提供并对齐原版 defineCodeCliTool）
+// info pipx 后端为 pipx:<pkg>[extras=a,b]（extras 由 pipxExtras 提供，与 defineCodeCliTool 推导逻辑保持一致）
 function defineCodeCliTool(definition: CodeCliToolDefinition): Readonly<CodeCliToolPreset> {
   const { pipxExtras, ...rest } = definition;
   const packageTool =

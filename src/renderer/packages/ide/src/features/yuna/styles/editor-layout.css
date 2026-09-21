@@ -655,7 +655,7 @@
 	opacity: 0.4;
 }
 
-/* ── SCM 多根分组（主项目组 + 参考项目组；对齐 VS Code 源代码管理分组语义） ── */
+/* ── SCM 多根分组（主项目组 + 参考项目组；多根源代码管理分组语义） ── */
 
 .ref-scm-main-group {
 	display: flex;
@@ -891,7 +891,7 @@
 	cursor: default;
 }
 
-/* info editor 终端新建时的工作区文件夹选择弹窗（对齐 VS Code 多根 Quick Pick） */
+/* info editor 终端新建时的工作区文件夹选择弹窗 */
 .ref-terminal-folder-picker-sub {
 	margin: 0 0 12px;
 	font-size: 12px;

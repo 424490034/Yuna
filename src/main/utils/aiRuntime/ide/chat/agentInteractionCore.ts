@@ -7,7 +7,7 @@
 // info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
 import type { PendingGateEvent } from './gateResumeCore';
 
-/** 工具审批请求载荷（ 渲染层 ChatStreamPayload.tool_approval_request 对齐） */
+/** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 一致） */
 export type InteractionApprovalRequest = {
   approvalId: string;
   toolName: string;
@@ -15,7 +15,7 @@ export type InteractionApprovalRequest = {
   path?: string;
 };
 
-/** 用户输入问题（ 渲染层 AgentUserInputQuestion 对齐） */
+/** 用户输入问题（与渲染层 AgentUserInputQuestion 一致） */
 export type InteractionUserQuestion = {
   id: string;
   header: string;
@@ -23,7 +23,7 @@ export type InteractionUserQuestion = {
   options: { label: string; description: string }[];
 };
 
-/** 用户输入请求（ 渲染层 AgentUserInputRequest 对齐） */
+/** 用户输入请求（与渲染层 AgentUserInputRequest 一致） */
 export type InteractionUserInputRequest = {
   requestId: string;
   agentId: string;
@@ -32,7 +32,7 @@ export type InteractionUserInputRequest = {
   createdAt: number;
 };
 
-/** 计划提问载荷（ 渲染层 ChatStreamPayload.plan_question_request 对齐） */
+/** 计划提问载荷（与渲染层 ChatStreamPayload.plan_question_request 一致） */
 export type InteractionPlanQuestion = {
   requestId: string;
   question: {
@@ -249,7 +249,7 @@ export function abortInteractionWaitersForThread(threadId: string): void {
 
 // ── 工具审批门 ──
 
-/** 线程级审批串行化：每线程同时至多一个活门（对齐 Async 写类工具串行语义），活门 id 标记 */
+/** 线程级审批串行化：每线程同时至多一个活门，活门 id 标记 */
 const activeApprovalIdByThread = new Map<string, string>();
 
 /** 排队审批条目：提升时 activate（emit+注册等待器+快照登记），中止时 deny（直接拒绝） */
@@ -295,7 +295,7 @@ function promoteNextApproval(threadId: string): void {
   activeApprovalIdByThread.delete(threadId);
 }
 
-/** 发起工具审批等待（返回 Promise；用户响应/中止后 resolve；无时间超时，对齐 Async toolApprovalGate） */
+/** 发起工具审批等待（返回 Promise；用户响应/中止后 resolve；无时间超时） */
 export function waitToolApproval(params: {
   threadId: string;
   signal: AbortSignal;
@@ -312,7 +312,7 @@ export function waitToolApproval(params: {
       resolve(false);
       return;
     }
-    // info 已中止轮次不再下发审批载荷（对齐 Async toolApprovalGate：先查 aborted 再 emit），防悬空审批卡
+    // info 已中止轮次不再下发审批载荷（先查 aborted 再 emit），防悬空审批卡
     const request: InteractionApprovalRequest = {
       approvalId: id,
       toolName: params.toolName,
@@ -334,7 +334,7 @@ export function waitToolApproval(params: {
           id,
           threadId: params.threadId,
         });
-        // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（对齐 Async 全清），不再提升
+        // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（全清），不再提升
         denyQueuedApprovals(params.threadId);
         resolve(false);
       };
@@ -404,7 +404,7 @@ export function waitToolApproval(params: {
 let waitToolApprovalSeq = 0;
 
 /**
- * 按子任务 agentId 拒绝解锁其全部挂起审批（对齐 Async 终态 abort 链路：
+ * 按子任务 agentId 拒绝解锁其全部挂起审批（终态 abort 链路：
  * closeManagedAgent → signal abort → gate 清理；子任务终态时调用防审批等待器泄漏）
  * @param agentId 子任务 id
  * @returns 实际解锁的等待器数量
@@ -515,7 +515,6 @@ export function normalizeInteractionQuestions(raw: unknown): {
 
 /**
  * 发起用户输入等待（工具 execute 内调用，阻塞到用户提交）
- * @returns JSON 字符串 { answers }（与 Yuna 参考实现的工具结果格式一致）
  */
 export function waitUserInput(params: {
   threadId: string;

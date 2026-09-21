@@ -36,7 +36,7 @@ let tsConfigOptions = null;
 let tsConfigRoot = null;
 
 /**
- * 加载工作区 tsconfig 编译选项（对齐 Async 真实 LSP 读项目配置语义）：
+ * 加载工作区 tsconfig 编译选项（真实 LSP 读项目配置语义）：
  * paths/strict/target 等随项目走，避免硬编码选项误报（如 @/_ 别名）漏报（strict）
  */
 function loadCompilerOptions(root) {
@@ -238,7 +238,7 @@ parentPort.on('message', (msg) => {
     const rel = msg.relPath;
 
     // info 查询前确保目标文档有快照（无则从磁盘载入；有则 mtime 失效检测——
-    // info 外部编辑/git 操作改盘后旧快照会产出陈旧诊断与跳转，对齐 Async 每次读盘强一致）
+    // info 外部编辑/git 操作改盘后旧快照会产出陈旧诊断与跳转，每次读盘强一致）
     let snapEntry = snapshots.get(rel);
     if (fs.existsSync(abs)) {
       const diskMtime = fs.statSync(abs).mtimeMs;
@@ -337,7 +337,6 @@ parentPort.on('message', (msg) => {
       return;
     }
 
-    // info 文件内符号（对齐 Async documentSymbol：navigation tree 遍历，name/line/kind/container）
     if (op === 'documentSymbol') {
       const tree = service.getNavigationTree(abs);
       const items = [];

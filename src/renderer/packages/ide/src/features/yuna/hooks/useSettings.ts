@@ -209,7 +209,7 @@ export function useSettings(
 	const domainPersistPendingRef = useRef(new Map<string, Record<string, unknown>>());
 
 	// info 设置域延迟批量落盘：静止 500ms 后把该域最新 payload 写入 settings:set，
-	// 让各设置域变更不再依赖"关闭设置页"时机（对齐外观域的即时持久化模式）
+	// 让各设置域变更不再依赖"关闭设置页"时机（沿用外观域的即时持久化模式）
 	const persistDomainDebounced = useCallback(
 		(domain: string, payload: Record<string, unknown>) => {
 			if (!shell) {

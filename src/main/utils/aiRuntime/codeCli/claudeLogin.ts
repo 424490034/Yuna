@@ -11,8 +11,8 @@ export interface ClaudeLoginStatus {
   source: 'keychain' | 'file' | 'none';
 }
 
-// info 凭据文件路径（与终端启动 CLI 的实际读取路径对齐）
-// info GUI 进程不继承 shell rc 导出的变量，须经 getShellEnv（登录 shell 环境）解析，否则会误报未登录（对齐原版）
+// info 凭据文件路径（与终端启动 CLI 的实际读取路径一致）
+// info GUI 进程不继承 shell rc 导出的变量，须经 getShellEnv（登录 shell 环境）解析，否则会误报未登录
 async function credentialsPath(): Promise<string> {
   let configDir: string | undefined;
   try {

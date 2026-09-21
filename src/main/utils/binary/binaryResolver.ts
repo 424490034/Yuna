@@ -1,6 +1,6 @@
 /**
  * 二进制路径解析器
- * 按 shims → cherry.bin 顺序查找二进制文件
+ * 按 shims → 运行时二进制目录顺序查找二进制文件
  */
 import { join, resolve } from 'path';
 import { existsSync } from 'fs';
@@ -62,7 +62,7 @@ export function getBundledBinDir(): string {
 
 /**
  * 按优先级顺序查找二进制文件路径
- * 搜索顺序：shims → cherry.bin（运行时目录）
+ * 搜索顺序：shims → 运行时二进制目录（~/.yuan-platform/bin）
  * @param name - 二进制名称（不含平台后缀）
  * @returns 完整路径，如果未找到则返回 null
  */

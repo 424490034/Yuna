@@ -287,7 +287,7 @@ export function createSlashCommandChipElement(
 	label.className = 'ref-inline-slash-chip-label';
 	label.textContent = slashCommandWire(command);
 
-	// info 不设删除按钮（对齐技能 chip）：Backspace/Delete 像删文字一样整块删除
+	// info 不设删除按钮（同技能 chip）：Backspace/Delete 像删文字一样整块删除
 	span.addEventListener('mousedown', (e) => {
 		e.preventDefault();
 	});

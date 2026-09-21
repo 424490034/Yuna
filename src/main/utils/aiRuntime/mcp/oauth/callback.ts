@@ -52,7 +52,7 @@ export class OAuthCallbackServer {
           return;
         }
 
-        // info state 强校验（防 CSRF）：SDK 携带 state 到授权 URL，回调必须原样返回（对齐参考实现严格校验）
+        // info state 强校验（防 CSRF）：SDK 携带 state 到授权 URL，回调必须原样返回（严格校验）
         const expectedState = this.expectedStateProvider?.() ?? null;
         if (expectedState && parsed.searchParams.get('state') !== expectedState) {
           res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });

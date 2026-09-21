@@ -36,7 +36,7 @@ export const groupChatRoomRoutes = {
   /* 创建房间 */
   [NodeIPCServerUrl.OpenClawGroupChatRoomCreate]: async ({ requestBody }: LogicFuncProps<{
     name: string;
-    /* 房间描述（对齐前端CreateRoomParams.description必填） */
+    /* 房间描述（前端CreateRoomParams.description必填） */
     description: string;
     companyId?: string;
     members?: unknown[];
@@ -197,7 +197,7 @@ export const groupChatRoomRoutes = {
     return { success: true, data: null, error: null };
   },
 
-  /* 暂停会话（参照agents-uni/chat的ChatEngine暂停机制） */
+  /* 暂停会话 */
   [NodeIPCServerUrl.OpenClawGroupChatRoomPause]: async ({ requestBody }: LogicFuncProps<{
     roomId: string;
     reason?: string;
@@ -238,7 +238,7 @@ export const groupChatRoomRoutes = {
     };
   },
 
-  /* 恢复会话（参照agents-uni/chat的ChatEngine恢复机制） */
+  /* 恢复会话 */
   [NodeIPCServerUrl.OpenClawGroupChatRoomResume]: async ({ requestBody }: LogicFuncProps<{
     roomId: string;
   }, unknown>) => {

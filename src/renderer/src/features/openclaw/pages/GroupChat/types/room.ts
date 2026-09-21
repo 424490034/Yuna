@@ -11,7 +11,7 @@ export type { MemberStatusInfo, MemberOnlineStatus } from './member';
 /* 本地导入 RoomMember 用于 GroupRoom 接口 */
 import type { RoomMember as RoomMemberType } from './member';
 
-/* 群聊房间状态（含暂停状态，参照agents-uni/chat的ChatEngine暂停机制） */
+/* 群聊房间状态（含暂停状态） */
 export type RoomStatus = 'active' | 'paused' | 'archived';
 
 /* 房间状态常量 */

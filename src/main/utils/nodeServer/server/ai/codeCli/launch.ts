@@ -73,7 +73,7 @@ export async function launchToolHandler({
   const installCheck = await ensureToolInstalled(input.toolId, preset?.executable);
   if (!installCheck.ok)
     return { data: { success: false, message: installCheck.message } };
-  // info 判定来源：系统 PATH 命中时不注入平台隔离 env（对齐原版 availability.source=system 语义）
+  // info 判定来源：系统 PATH 命中时不注入平台隔离 env（availability.source=system 语义）
   // info ensureToolInstalled 已按托管优先判定 source（双装时托管版优先），此处直接复用不重复探测
   const isSystemInstall = installCheck.source === 'system';
   // info 系统安装：用探测到的绝对路径启动（npm 全局安装产物为 .cmd/.bat shim，裸名启动会因
@@ -140,7 +140,7 @@ export async function launchToolHandler({
       input.modelId,
     );
   }
-  // info 非网关常规启动校验（对齐原版：provider-less / own-login / 网关 豁免，其余要求 provider + model）
+  // info 非网关常规启动校验（provider-less / own-login / 网关 豁免，其余要求 provider + model）
   // info 避免缺 provider/model 时静默无凭据拉起终端，用户误以为配置已生效
   if (!input.gateway) {
     // info 自定义工具视为 provider-less：跳过 provider/model 校验，直接走 LaunchDialog 启动

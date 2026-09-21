@@ -1,27 +1,27 @@
 /**
  * toolResultPersistenceCore — 超大工具结果落盘持久化纯核心（洋葱圈 Core 层）
- * 对齐 Async toolResultPersistence：超阈值结果写盘、结果替换为可回读的 preview 消息，
+ * ：超阈值结果写盘、结果替换为可回读的 preview 消息，
  * 模型可经 read_file 回读完整原文（落盘目录位于工作区内，read_file 边界覆盖）。
- * 修复此前「注释声明对齐、实现缺位」：grep 20K/MCP 32K/命令 100K 均为内存截断原文即弃。
+ * 修复此前「注释声明与实现不符」：grep 20K/MCP 32K/命令 100K 均为内存截断原文即弃。
  */
 
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 
-/** 替换消息中 preview 的最大字符数（对齐 Async PERSIST_PREVIEW_CHARS） */
+/** 替换消息中 preview 的最大字符数 */
 export const PERSIST_PREVIEW_CHARS = 4_000;
 
-/** MCP/LSP 类默认阈值（对齐 Async DEFAULT_THRESHOLD_CHARS） */
+/** MCP/LSP 类默认阈值 */
 const DEFAULT_THRESHOLD_CHARS = 100_000;
 
-/** 命令/浏览器类阈值（对齐 Async BASH_THRESHOLD_CHARS） */
+/** 命令/浏览器类阈值 */
 const COMMAND_THRESHOLD_CHARS = 30_000;
 
-/** 搜索类阈值（对齐 Async SEARCH_THRESHOLD_CHARS，与 grep 内存输出预算一致） */
+/** 搜索类阈值（与 grep 内存输出预算一致） */
 const SEARCH_THRESHOLD_CHARS = 20_000;
 
 /**
- * 单工具结果持久化阈值（对齐 Async maxResultSizeCharsForTool）：
+ * 单工具结果持久化阈值：
  * null = 永不持久化（结果本身有上限或必须完整，如 read_file 分页 / view_image 已压缩）
  */
 export function thresholdCharsForTool(toolName: string): number | null {
@@ -45,7 +45,7 @@ export function thresholdCharsForTool(toolName: string): number | null {
   return null;
 }
 
-/** 路径段清洗（对齐 Async sanitizePathPart：非法字符折叠为 _，截 80，空回退字面量） */
+/** 路径段清洗（非法字符折叠为 _，截 80，空回退字面量） */
 export function sanitizePathPart(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80);
   return cleaned || 'item';
@@ -77,7 +77,7 @@ export function persistPathFor(
   return { fullPath, displayPath: fullPath };
 }
 
-/** 构建 preview 替换消息（对齐 Async buildPersistedPreviewMessage 模板） */
+/** 构建 preview 替换消息 */
 export function buildPersistedPreviewMessage(
   toolName: string,
   displayPath: string,
@@ -100,7 +100,7 @@ export function buildPersistedPreviewMessage(
   ].join('\n');
 }
 
-/** 持久化失败降级的内存截断 preview（对齐 Async 失败降级语义：错误不吞也不致命） */
+/** 持久化失败降级的内存截断 preview（错误不吞也不致命） */
 function truncatedFallback(resultText: string): string {
   return `${resultText.slice(0, PERSIST_PREVIEW_CHARS)}\n... (truncated after persistence fallback)`;
 }

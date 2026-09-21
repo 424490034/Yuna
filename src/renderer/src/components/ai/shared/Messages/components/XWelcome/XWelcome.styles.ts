@@ -20,7 +20,7 @@ export const WelcomeWrapper = styled.div`
   color: var(--text-primary);
 `;
 
-// info Welcome 区域 — 限制最大宽度，居中对齐
+// info Welcome 区域 — 限制最大宽度，内容居中排列
 export const WelcomeSection = styled.div`
   width: 100%;
   max-width: 720px;

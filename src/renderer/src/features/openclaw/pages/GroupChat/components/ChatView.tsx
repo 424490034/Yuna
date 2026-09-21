@@ -122,7 +122,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   /* 强制响应Hook */
   const { trigger: triggerForceResponse } = useForceResponse(roomId);
 
-  /* 关系事件追踪（参照agents-uni/chat的RelTracker） */
+  /* 关系事件追踪 */
   const { inferFromMessage } = useRelTracker();
 
   /* 用ref保存loadHistoryFetch避免useEffect无限循环 */

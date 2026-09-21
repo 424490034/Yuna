@@ -1,4 +1,4 @@
-// info Edge AI SSE 流式对话 — 对齐终端方案，使用共享 SSE 处理器
+// info Edge AI SSE 流式对话 — 与终端方案一致，使用共享 SSE 处理器
 // info Edge 特有差异：elementContext / tabUrl / skillFilter → 构造 chatParams
 
 import type { LogicFuncProps } from '../../../router';

@@ -1,4 +1,4 @@
-// info electronDebuggerTransport：Electron webContents.debugger 真实传输层（对齐 VS Code debugTransport，零旧代码）
+// info electronDebuggerTransport：Electron webContents.debugger 真实传输层（零旧代码）
 // info 定位：把 Electron 的 WebContents.debugger API 适配为 EdgeDebuggerTransport 契约，
 // info 供 edgeViewDebugger 使用。消息回流（method/params/sessionId）由 message 事件转发给已注册监听。
 // info 注意：Electron 要求 attach 前必须存在至少一个 message 监听，否则抛错，故 attach 前强制校验。
@@ -11,7 +11,7 @@ import {
 } from './types';
 import { EdgeDebuggerTransport } from './edgeViewDebugger';
 
-// info 底层回流消息监听签名（对齐 Electron debugger message 事件：method/params/sessionId）
+// info 底层回流消息监听签名（采用 Electron debugger message 事件：method/params/sessionId）
 type TransportMessageListener = (method: string, params: unknown, sessionId?: string) => void;
 
 // info 基于 Electron WebContents.debugger 的真实传输实现

@@ -2,7 +2,6 @@
  * 策略选择器组件
  * 展示可用策略列表，支持预览和切换
  * 面板可见时自动加载策略列表和当前策略
- * 参照CrewAI的Process枚举和AutoGen的SelectorGroupChat设计
  */
 import React, { useCallback, useEffect, useRef } from 'react';
 import { CheckCircleFilled } from '@ant-design/icons';

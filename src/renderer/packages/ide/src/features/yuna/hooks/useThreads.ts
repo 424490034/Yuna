@@ -53,7 +53,7 @@ function sameSidebarThreadsByPath(
 /**
  * startTransition 里 setMsgState 只完成调度时，若 loadMessages 的 Promise 立刻 resolve，
  * 外层 await 返回后 messagesRef / messagesThreadIdRef 仍是上一帧——onSelectThread 会误判需重复拉消息。
- * microtask + 双 rAF 与现有 toPaint 日志对齐，让 transition 有机会先提交再结束 await。
+ * microtask + 双 rAF 与现有 toPaint 日志节奏一致，让 transition 有机会先提交再结束 await。
  */
 function awaitTransitionPaintCommitted(): Promise<void> {
 	return new Promise((resolve) => {

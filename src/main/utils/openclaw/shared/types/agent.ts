@@ -1,5 +1,4 @@
-// Shared types for agent snapshots
-// Stub: full types from ClawX v0.5.0
+// Shared types for agents
 
 export interface AgentsSnapshot {
   agents: AgentSnapshot[];

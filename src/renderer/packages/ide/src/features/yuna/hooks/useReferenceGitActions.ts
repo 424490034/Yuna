@@ -167,7 +167,7 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
-	/** 推送：先查远端信息，有上游直推，无上游按当前分支建立上游（对齐主组 push 流程） */
+	/** 推送：先查远端信息，有上游直推，无上游按当前分支建立上游（与主组 push 流程一致） */
 	const push = useCallback(
 		async (rootKey: string): Promise<boolean> => {
 			if (!shell || !beginBusy(rootKey)) {

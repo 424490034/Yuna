@@ -21,7 +21,7 @@ const OrbButton = styled.button`
   }
 `;
 
-/** 原版精灵球缩放容器 */
+/** 精灵球缩放容器 */
 const OrbScale = styled.div`
   width: 67px;
   height: 67px;

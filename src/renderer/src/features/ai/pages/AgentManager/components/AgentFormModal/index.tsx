@@ -1,4 +1,4 @@
-// info 智能体新增/编辑表单弹窗 — 4-Tab 布局，对齐 AgentConfig 全部字段
+// info 智能体新增/编辑表单弹窗 — 4-Tab 布局，覆盖 AgentConfig 全部字段
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Form, Tabs, Button } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';

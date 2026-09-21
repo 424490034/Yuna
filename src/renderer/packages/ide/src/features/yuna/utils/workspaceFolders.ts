@@ -49,7 +49,7 @@ export function fileIdFor(rootKey: string, rel: string): string {
 /**
  * 解析文件 tab 标识；非法格式返回 null。
  * 参考项目 id 的 rootKey 内含冒号（如 `d:/code/x`），采用「已知 folders 最长前缀匹配」还原，
- * 对齐 VS Code foldersMap.findSubstr 思想；folders 未提供时回退盘符正则/首个冒号启发式。
+ * folders 未提供时回退盘符正则/首个冒号启发式。
  */
 export function parseFileId(
   fileId: string,
@@ -90,7 +90,7 @@ export function parseFileId(
 }
 
 /**
- * 展示名消歧：主项目返回纯相对路径；参考项目返回 `项目名 • 相对路径`（对齐 VS Code 多根 label 语义）。
+ * 展示名消歧：主项目返回纯相对路径；参考项目返回 `项目名 • 相对路径`（多根 label 语义）。
  * 未知参考项目降级为纯相对路径。
  */
 export function displayNameFor(folders: YunaFolder[], rootKey: string, rel: string): string {

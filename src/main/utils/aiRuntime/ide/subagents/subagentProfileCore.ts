@@ -1,6 +1,6 @@
 /**
  * subagentProfileCore — 子代理定义池核心（洋葱圈纯函数）
- * 基准：原版 subagentProfile（normalize/match/explore-full profile）与
+ * subagentProfile（normalize/match/explore-full profile）与
  * agentMessagePrep（#### Subagents 系统提示注入区块）的语义还原
  */
 
@@ -30,7 +30,7 @@ function readString(v: unknown): string {
 }
 
 /**
- * 子代理定义归一：name 必填；id 缺失时以 name 兜底（对齐 Async 允许仅 name 命中）；
+ * 子代理定义归一：name 必填；id 缺失时以 name 兜底（允许仅 name 命中）；
  * memoryScope 枚举校验回退 none；enabled 默认 true
  * 非法输入（缺 name 或非对象）返回 null
  */
@@ -46,7 +46,7 @@ export function normalizeSubagent(
   if (!name) {
     return null;
   }
-  // info id 缺失时以 name 兜底（对齐 Async：设置域手写定义可省 id，不静默丢弃）
+  // info id 缺失时以 name 兜底（设置域手写定义可省 id，不静默丢弃）
   const id = readString(rec.id) || name;
   const scopeRaw = readString(rec.memoryScope) as AgentMemoryScope;
   const memoryScope: AgentMemoryScope = MEMORY_SCOPES.includes(scopeRaw) ? scopeRaw : 'none';
@@ -89,7 +89,7 @@ export function filterEnabledDefinitions(
   return pool.filter((d) => d.enabled);
 }
 
-/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；必要偏离：Async 原版无聚合上限，实测 97 个子代理注入 1.4MB 撑爆首问） */
+/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；防大规模子代理池注入撑爆首问） */
 const SUBAGENT_INSTRUCTIONS_MAX_CHARS = 2_000;
 
 /** Subagents 注入块总字节预算（超出后剩余条目仅渲染条目头不渲染正文） */
@@ -143,7 +143,7 @@ export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): s
 
 /**
  * 按 subagent_type 匹配定义池（enabled !== false 才命中；未命中返回 null）
- * 归一化（对齐 Async subagentProfile）：大小写不敏感 + 空格转下划线 + id 命中——
+ * 归一化：大小写不敏感 + 空格转下划线 + id 命中——
  * 模型传 "Explore"/"explore agent"/定义 id 均可命中，防大小写差异静默 miss
  */
 export function matchSubagentByType(

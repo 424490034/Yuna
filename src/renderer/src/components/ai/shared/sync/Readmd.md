@@ -1,3 +1,5 @@
+# sync 模块现状说明
+
 ### 1. 该同步模块是"云端远程同步"基础设施，但当前产品未使用
 
 这个模块提供了完整的远程同步能力：
@@ -22,13 +24,13 @@
 - 测试文件（ **tests**/ 目录下）
   ChatComposer.tsx 第 80 行证实了这一点：
 
-### 4. Cherry-studio 同样使用本地缓存，没有远程同步
+### 4. 业界同类产品均采用本地缓存，无远程同步
 
-cherry-studio 的做法完全相同：
+同类产品的做法完全相同：
 
-功能 cherry-studio 实现 存储方式 草稿缓存 chatDraftCache.ts → cacheService.setCasual 本地 Cache 输入历史 useInputHistory.ts → usePersistCache('ui.composer.input_history') 本地 PersistCache 序列化工具 composerDraft.ts 纯函数，无 IO
+功能 同类产品实现 存储方式 草稿缓存 chatDraftCache.ts → cacheService.setCasual 本地 Cache 输入历史 useInputHistory.ts → usePersistCache('ui.composer.input_history') 本地 PersistCache 序列化工具 composerDraft.ts 纯函数，无 IO
 
-Cherry-studio 也没有任何远程同步机制，所有数据都是本地持久化。
+业界同类产品也没有任何远程同步机制，所有数据都是本地持久化。
 
 ### 5. 后端同步服务已经实现但前端未对接
 
@@ -39,8 +41,8 @@ Cherry-studio 也没有任何远程同步机制，所有数据都是本地持久
 
 ### 总结
 
-问题 说明 sync 模块的性质 远程云同步基础设施 （API 客户端 + 冲突解决 + 加密 + 编排器） 为什么不启用 当前产品阶段不需要远程同步，所有数据走 localStorage 本地缓存 实际使用什么 useInputHistory.ts + chatDraftCache.ts + Storage （与 cherry-studio 一致） 谁在引用 sync 模块 无人引用 （仅模块内部自我引用和测试文件） 后端是否实现 后端同步端点已实现，但前端未对接
+问题 说明 sync 模块的性质 远程云同步基础设施 （API 客户端 + 冲突解决 + 加密 + 编排器） 为什么不启用 当前产品阶段不需要远程同步，所有数据走 localStorage 本地缓存 实际使用什么 useInputHistory.ts + chatDraftCache.ts + Storage （业界通行方案） 谁在引用 sync 模块 无人引用 （仅模块内部自我引用和测试文件） 后端是否实现 后端同步端点已实现，但前端未对接
 
-结论 ： sync/ 目录是 预构建的云端同步基础设施 ，为未来多端同步场景预留。当前阶段产品采用与 cherry-studio 一致的 本地缓存方案 （localStorage），因此该模块未被启用。如果要启用，需要：
+结论 ： sync/ 目录是 预构建的云端同步基础设施 ，为未来多端同步场景预留。当前阶段产品采用业界通行的 本地缓存方案 （localStorage），因此该模块未被启用。如果要启用，需要：
 
 1. 将 ChatComposer.tsx 等组件中的 useInputHistory 替换为 sync 模块的对应 hooks

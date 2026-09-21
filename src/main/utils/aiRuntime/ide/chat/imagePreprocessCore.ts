@@ -1,23 +1,23 @@
 /**
  * imagePreprocessCore — 发送前图片预处理纯核心（洋葱圈 Core 层）
- * 对齐 Async imagePreprocess 语义：长边 2048 上限缩放 + 4MB 目标体积 + JPEG 六轮降质，
+ * imagePreprocess 语义：长边 2048 上限缩放 + 4MB 目标体积 + JPEG 六轮降质，
  * 防止超大截图/照片以 base64 直发触发 provider 限制（Anthropic base64 5MB / 8000px 直接 400）。
  * sharp 内存变换无文件 IO；GIF 不重编码（保动画帧）。
  */
 
 import sharp from 'sharp';
 
-/** 长边上限（px；对齐 Async IMAGE_LONG_EDGE_CAP） */
+/** 长边上限（px） */
 const IMAGE_LONG_EDGE_CAP = 2048;
 
-/** 目标体积上限（字节；对齐 Async IMAGE_TARGET_BYTES） */
+/** 目标体积上限（字节） */
 const IMAGE_TARGET_BYTES = 4 * 1024 * 1024;
 
 /** JPEG 质量起始值 / 地板值（每轮 -15） */
 const JPEG_QUALITY_START = 85;
 const JPEG_QUALITY_FLOOR = 40;
 
-/** 最大压缩轮次（质量降档 + 尺寸缩减合计；对齐 Async 六轮上限） */
+/** 最大压缩轮次（质量降档 + 尺寸缩减合计；六轮上限） */
 const MAX_COMPRESS_ROUNDS = 6;
 
 /** 尺寸缩减系数（质量到地板后每轮 ×0.75） */
@@ -29,7 +29,7 @@ const MIN_LONG_EDGE = 512;
 /** 支持预处理的输入格式（与 provider 可接受集一致；GIF 直通另行处理） */
 const SUPPORTED_FORMATS = new Set(['png', 'jpeg', 'jpg', 'webp']);
 
-/** 预处理失败类型（对齐 Async ImageProcessError 四类，io_error 由读文件层承担） */
+/** 预处理失败类型（四类，io_error 由读文件层承担） */
 export type ImagePreprocessErrorKind =
   | 'unsupported_format'
   | 'decode_failed'
@@ -92,7 +92,7 @@ export async function preprocessImageForSend(
     return { ok: false, kind: 'decode_failed', detail: 'missing dimensions' };
   }
 
-  // info GIF 直通：不重编码保动画帧；超预算显式报错（对齐 Async）
+  // info GIF 直通：不重编码保动画帧；超预算显式报错
   if (format === 'gif') {
     if (raw.length > IMAGE_TARGET_BYTES) {
       return {
@@ -133,7 +133,7 @@ export async function preprocessImageForSend(
         fit: 'inside',
         withoutEnlargement: true,
       });
-      // info 有透明通道保 PNG，不透明统一转 JPEG（对齐 Async 输出策略）
+      // info 有透明通道保 PNG，不透明统一转 JPEG（输出策略）
       out = hasAlpha
         ? await pipeline.png({ compressionLevel: 9 }).toBuffer()
         : await pipeline

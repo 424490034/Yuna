@@ -29,7 +29,7 @@ export interface OpenAICodexOAuthCredentials {
   expires: number;
   accountId: string;
   email?: string;
-  /** id_token（plan/账户 claims 兜底推导数据源，对齐 Async 登录留存语义） */
+  /** id_token（plan/账户 claims 兜底推导数据源，登录态完整留存） */
   idToken?: string;
 }
 
@@ -130,7 +130,7 @@ function getAccountIdFromAccessToken(accessToken: string): string | null {
   return accountId;
 }
 
-/** 从 id_token claims 提取账户 email（对齐 Async emailFromIdToken） */
+/** 从 id_token claims 提取账户 email */
 function getEmailFromIdToken(idToken: string): string | null {
   const payload = decodeJwtPayload(idToken);
   const email = payload?.email;
@@ -138,7 +138,7 @@ function getEmailFromIdToken(idToken: string): string | null {
 }
 
 /**
- * 通知旧实例自取消（照搬 Async sendCancelRequest）：端口被残留实例占用时，
+ * 通知旧实例自取消：端口被残留实例占用时，
  * 请求其 /cancel 端点使其主动退出并释放端口，随后本实例即可成功绑定
  */
 function sendCancelRequest(port: number): Promise<void> {
@@ -167,7 +167,7 @@ function sendCancelRequest(port: number): Promise<void> {
 }
 
 /**
- * 带重试与自取消的端口绑定（照搬 Async listenServer）：bind 127.0.0.1；
+ * 带重试与自取消的端口绑定：bind 127.0.0.1；
  * EADDRINUSE 时先请求残留实例 /cancel 自关闭，再重试绑定（最多 10 次）
  */
 async function listenServer(server: import('node:http').Server, port: number): Promise<boolean> {
@@ -185,7 +185,7 @@ async function listenServer(server: import('node:http').Server, port: number): P
         };
         server.once('error', onError);
         server.once('listening', onListening);
-        // info bind 127.0.0.1（照搬 Async）：回调 redirect_uri 主机名为 localhost，
+        // info bind 127.0.0.1：回调 redirect_uri 主机名为 localhost，
         // Chrome 等浏览器对 localhost 默认按 IPv4 回环解析，单栈 IPv4 绑定即可稳定接收
         server.listen(port, '127.0.0.1');
       });
@@ -227,7 +227,7 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
   const server = createServer((req, res) => {
     try {
       const url = new URL(req.url || '', 'http://localhost');
-      // info 照搬 Async：/cancel 端点供新登录实例通知旧实例自关闭释放端口
+      // info /cancel 端点供新登录实例通知旧实例自关闭释放端口
       if (url.pathname === '/cancel') {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -264,8 +264,8 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
     }
   });
 
-  // info 对齐 Async：listen 重试后再判失败，错误不再被静默吞掉（重试耗尽才返回 null）
-  // info 照搬 Async listenServer：bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
+  // info listen 重试后再判失败，错误不再被静默吞掉（重试耗尽才返回 null）
+  // info bind 127.0.0.1 + EADDRINUSE 时通知残留实例自取消再重试；
   // info 重试耗尽才返回 null，错误不再被静默吞掉
   return (async () => {
     const bound = await listenServer(server, 1455);
@@ -275,12 +275,12 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
     return {
       close: () => server.close(),
       waitForCode: async (options?: { timeoutMs?: number; shouldAbort?: () => boolean }) => {
-        // info 缺省 60s 保持宿主既有行为；IDE 登录按 Async 语义透传 UI 超时（5 分钟）
+        // info 缺省 60s 保持宿主既有行为；IDE 登录透传 UI 超时（5 分钟）
         const timeoutMs = options?.timeoutMs ?? 60_000;
         const deadline = Date.now() + timeoutMs;
         const sleep = () => new Promise((r) => setTimeout(r, 100));
         while (Date.now() < deadline) {
-          // info 硬取消检查（对齐 Async cancel 闭包立即 settle 语义）：取消时不再等待回调
+          // info 硬取消检查：取消时立即停止等待回调
           if (options?.shouldAbort?.()) {
             return null;
           }
@@ -339,9 +339,9 @@ export async function loginOpenAICodexOAuth(options: {
   onProgress?: (message: string) => void;
   onManualCodeRequired?: (payload: { authorizationUrl: string; reason: 'port_in_use' | 'callback_timeout' }) => void;
   onManualCodeInput?: () => Promise<string>;
-  /** 回调等待超时毫秒（缺省 60s 保持宿主既有行为；IDE 登录对齐 Async 透传 UI 超时） */
+  /** 回调等待超时毫秒（缺省 60s 保持宿主既有行为；IDE 登录透传 UI 超时） */
   callbackTimeoutMs?: number;
-  /** 硬取消探针（返回 true 时立即停止等待，对齐 Async cancel 闭包语义） */
+  /** 硬取消探针（返回 true 时立即停止等待） */
   shouldAbort?: () => boolean;
 }): Promise<OpenAICodexOAuthCredentials> {
   const { verifier, state, url } = await createAuthorizationFlow();
@@ -399,7 +399,7 @@ export async function loginOpenAICodexOAuth(options: {
       refresh: token.refresh,
       expires: token.expires,
       accountId,
-      // info 凭证完整留存（对齐 Async ProviderOAuthAuthRecord）：idToken 参与 plan/email 推导
+      // info 凭证完整留存：idToken 参与 plan/email 推导
       ...(token.idToken ? { idToken: token.idToken } : {}),
       ...(token.idToken ? { email: getEmailFromIdToken(token.idToken) ?? undefined } : {}),
     };

@@ -21,7 +21,7 @@ const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey
 export function SettingsRoleModelsPanel({ value, onChange, modelEntries, modelProviders = [] }: Props) {
 	const { t } = useI18n();
 
-	// info 模型条目下拉选项（模型名 + 提供商展示，对齐团队面板范式）
+	// info 模型条目下拉选项（模型名 + 提供商展示，沿用团队面板范式）
 	const modelOptions = modelEntries.map((entry) => {
 		const providerName = providerDisplayLabel(entry.providerId, modelProviders);
 		const modelName = (entry.displayName ?? '').trim() || entry.requestName || entry.id;

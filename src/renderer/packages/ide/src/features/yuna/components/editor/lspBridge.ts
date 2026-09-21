@@ -86,7 +86,7 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
           return null;
         }
         try {
-          // 位置参数契约：relPath, line, character（按 workspaceRpc 实测对齐）
+          // 位置参数契约：relPath, line, character（按 workspaceRpc 实测确认）
           const r = (await shell.invoke(
             'workspace:lsp:hover',
             rel,

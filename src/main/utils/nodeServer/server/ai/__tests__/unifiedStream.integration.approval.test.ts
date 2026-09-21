@@ -96,7 +96,7 @@ jest.mock('../../../../aiRuntime/runtimes/dsh/DshRuntimeDriver', () => ({
   DshRuntimeDriver: jest.fn(),
 }));
 
-// info 审批响应载荷类型（对齐 ToolApprovalRespondPayload 必需面）
+// info 审批响应载荷类型（与 ToolApprovalRespondPayload 必需面一致）
 interface ApprovalRespondPayload {
   approvalId: string;
   approved: boolean;

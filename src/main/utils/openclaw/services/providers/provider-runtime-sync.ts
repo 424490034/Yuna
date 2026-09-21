@@ -249,7 +249,7 @@ export async function syncAllProviderAuthToRuntime(): Promise<void> {
     }
   }
 
-  // info 启动同步链末端自愈：确保 agents.defaults.model.primary 对齐 store 默认账户，
+  // info 启动同步链末端自愈：确保 agents.defaults.model.primary 与 store 默认账户一致，
   // 避免历史或异常路径把非默认 provider 错绑为主模型导致渠道无响应
   await reconcileDefaultModelToStoreDefault();
 }
@@ -731,7 +731,7 @@ async function isProviderOwnedByAnyAccount(runtimeProviderKey: string): Promise<
 }
 
 /**
- * 默认主模型对齐动作
+ * 默认主模型纠正动作
  * - noop：当前 primary 已与默认账户一致（幂等）
  * - declared-default：primary 偏离默认账户，需纠正为默认账户
  * - remove-orphan：无默认账户时，primary 指向孤儿 provider，需清除其默认绑定
@@ -769,11 +769,11 @@ export function decidePrimaryReconcileDefault(config: {
 }
 
 /**
- * 启动/默认同步后的自愈校验：将 agents.defaults.model.primary 对齐 store 真正的默认账户。
+ * 启动/默认同步后的自愈校验：将 agents.defaults.model.primary 纠正为 store 真正的默认账户。
  *
  * 背景：历史或异常路径可能把非默认 provider（例如用户为 Claude Code 新增的 anthropic
  * custom 账户）错绑为主模型，导致 main agent 走错协议、渠道消息无响应。此函数是
- * 产品级防御，随每次启动同步自动纠正，无需用户手工改 openclaw.json。
+ * 产品级防御，随每次启动自动纠正，无需用户手工改 openclaw.json。
  */
 export async function reconcileDefaultModelToStoreDefault(): Promise<void> {
   const defaultAccountId = await getDefaultProviderAccountId();

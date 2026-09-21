@@ -142,7 +142,7 @@ function slugify(title: string): string {
 
 /**
  * 写入记忆条目并重建入口索引。
- * 支持可选 category 子目录（单层、清洗后合法名，防穿越）；单次上限 5 条（对齐原版）。
+ * 支持可选 category 子目录（单层、清洗后合法名，防穿越）；单次上限 5 条。
  * 返回本次新写入的相对文件名列表；失败抛出由调用方兜底。
  */
 export async function appendMemoryNotes(
@@ -160,7 +160,7 @@ export async function appendMemoryNotes(
       continue;
     }
     await fs.mkdir(targetDir, { recursive: true });
-    // info 确定性文件名（标题 slug，对齐 Async 模型 filename 同名覆盖语义）：
+    // info 确定性文件名（标题 slug，模型 filename 同名覆盖语义）：
     // info 旧实现日期+随机串命名导致同主题记忆每轮新建重复文件、索引无限膨胀
     const filename = category
       ? `${category}/${slugify(note.title)}.md`
@@ -281,7 +281,7 @@ export async function readMemoryTopicFile(
     return null;
   }
   try {
-    // info 编码嗅探解码（对齐 read_file）：GBK/UTF-16 记忆文件不再被 utf-8 硬读读坏
+    // info 编码嗅探解码（采用 read_file）：GBK/UTF-16 记忆文件不再被 utf-8 硬读读坏
     const buf = await fs.readFile(target);
     return decodeTextBuffer(buf).text;
   } catch {
@@ -296,7 +296,7 @@ const ENTRYPOINT_MAX_LINES = 200;
 const ENTRYPOINT_MAX_BYTES = 25 * 1024;
 
 /**
- * 索引注入截断保护（200 行 / 25KB；截断附警告行，UTF-8 边界安全，对齐原版 memdir 语义）
+ * 索引注入截断保护（200 行 / 25KB；截断附警告行，UTF-8 边界安全，memdir 语义）
  */
 export function truncateEntrypointContent(
   content: string,
@@ -322,7 +322,7 @@ export function truncateEntrypointContent(
 }
 
 /**
- * 记忆使用教学（注入系统提示与子代理记忆块；对齐 Async buildMemoryLines：
+ * 记忆使用教学（注入系统提示与子代理记忆块；：
  * 类型语义 + 禁止保存 + 两步保存法 + 使用时机，防模型写入不合规格式破坏索引/画像管线）
  */
 export const MEMORY_USAGE_GUIDE = [

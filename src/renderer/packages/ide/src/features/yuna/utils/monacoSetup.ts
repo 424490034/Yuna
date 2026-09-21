@@ -11,7 +11,7 @@ export { monaco };
 let tsDefaultsInitialized = false;
 
 /**
- * 初始化 TypeScript/JavaScript 语言智能（诊断全开 + 编译选项对齐前端工程惯例）
+ * 初始化 TypeScript/JavaScript 语言智能（诊断全开 + 编译选项按前端工程惯例设置）
  * 幂等：编辑器挂载前调用一次即可
  */
 export function ensureTsLanguageDefaults(): void {

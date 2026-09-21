@@ -36,7 +36,7 @@ export type {
 // info 此处按后端上限放宽，保证请求能等到安装真实完成/失败后再结算
 const CODE_CLI_INSTALL_TIMEOUT_MS = 960_000;
 
-// info 配置写入入参（与后端 WriteConfigInput 对齐）
+// info 配置写入入参（对应后端 WriteConfigInput）
 export interface WriteCliConfigInput {
   toolId: string;
   providerId?: string;
@@ -182,7 +182,7 @@ export const useGetAvailableTerminals = () =>
     { manual: false },
   );
 
-// info 构建终端内启动编码 CLI 的命令结果（与后端 terminalSwitch.CodeCliTerminalOrder 对齐）
+// info 构建终端内启动编码 CLI 的命令结果（对应后端 terminalSwitch.CodeCliTerminalOrder）
 export interface CodeCliTerminalOrderResult {
   // info 完整命令串（含 env 赋值，新窗口 EncodedCommand 等无 env 注入场景使用）
   order: string;

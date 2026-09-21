@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-// info useChatWithHistory 测试 — regenerateFrom（D5）+ deleteMessage（review R2 能力对齐）
+// info useChatWithHistory 测试 — regenerateFrom（D5）+ deleteMessage（review R2 能力补充）
 // info 覆盖：锚点定位与本地修剪 / parentAnchorId + regenerate-message 触发体 / DB 删除 + 本地同步
 
 // info mock axios（transport 底层 POST + deleteMessage 端点）

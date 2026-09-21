@@ -6,7 +6,7 @@
  * 零运行时依赖：供 ideChatService 与单测共享，避免拖入主进程服务模块图。
  */
 
-/** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 对齐；编译期引用） */
+/** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致；编译期引用） */
 export type IdeModelEntrySnapshotShape = {
   id: string;
   providerId: string;

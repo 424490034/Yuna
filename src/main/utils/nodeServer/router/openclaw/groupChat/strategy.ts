@@ -63,7 +63,7 @@ const BUILTIN_STRATEGIES = [
   },
 ];
 
-/* 模型时间估算系数（参照CrewAI Task预估模型 + LangGraph执行时间预测） */
+/* 模型时间估算系数（按模型档位区分） */
 const MODEL_TIME_COEFFICIENT: Record<string, number> = {
   standard: 15,
   advanced: 25,
@@ -198,7 +198,7 @@ export const groupChatStrategyRoutes = {
     };
   },
 
-  /* 预览策略切换影响（参照agentUniverse的PatternFactory策略预览） */
+  /* 预览策略切换影响（基于目标策略参数估算） */
   [NodeIPCServerUrl.OpenClawGroupChatStrategyPreview]: async ({ requestBody }: LogicFuncProps<{
     roomId: string;
     targetStrategyId: string;
@@ -212,7 +212,7 @@ export const groupChatStrategyRoutes = {
     if (!target) {
       return { success: false, data: null, error: { code: 'STRATEGY_NOT_FOUND', message: '策略不存在' } };
     }
-    /* 查询当前运行中和待执行的子任务（参照AutoGen的SelectorGroupChat状态快照） */
+    /* 查询当前运行中和待执行的子任务（状态快照） */
     const runningSubTasks = await TaskModel.querySubTasksByStatus(
       data.roomId,
       'in_progress',
@@ -224,7 +224,7 @@ export const groupChatStrategyRoutes = {
     /* 计算预估并行分组数 */
     const maxConcurrency = target.defaultMaxConcurrency;
     const parallelGroupCount = Math.ceil(pendingSubTasks.length / maxConcurrency) || 0;
-    /* 估算时间变化（参照CrewAI Task预估模型 + LangGraph执行时间预测）
+    /* 估算时间变化
      * 基于子任务描述长度和模型复杂度系数计算预估耗时
      * 基础耗时 = 描述长度 * 模型系数(ms/字符)
      */

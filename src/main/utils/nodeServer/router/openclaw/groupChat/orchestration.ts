@@ -230,10 +230,10 @@ function buildDAGFromSubTasks(subTasks: SubTaskSql[]): DAGGraphSnapshot {
     inDegree.set(node.subTaskId, 0);
   }
 
-  /* 计算入度（参照LangGraph的图编排，使用实际dependencies字段） */
+  /* 计算入度（使用实际dependencies字段） */
   for (const st of subTasks) {
     if (st.assignedRoleId) {
-      /* 使用子任务的实际依赖关系（参照LangGraph的边定义模式） */
+      /* 使用子任务的实际依赖关系（边定义模式） */
       const deps: string[] = st.dependencies
         ? JSON.parse(st.dependencies)
         : [];
@@ -549,7 +549,7 @@ export const groupChatOrchestrationRoutes = {
     return { success: true, data: { success: true }, error: null };
   },
 
-  /* 上下文注入（参照agents-uni/chat的ContextManager滑动窗口+Token预算控制） */
+  /* 上下文注入（滑动窗口+Token预算控制） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationInjectContext]: async ({ requestBody }: LogicFuncProps<{
     targetSubTaskId: string;
     targetAgentId: string;
@@ -581,7 +581,7 @@ export const groupChatOrchestrationRoutes = {
         }
         return a.tokenCount - b.tokenCount;
       });
-    /* 按预算裁剪（参照agents-uni/chat的ContextManager Token预算控制） */
+    /* 按预算裁剪（Token预算控制） */
     const prunedOutputs: typeof data.precedingOutputs = [];
     let usedTokens = baseTokens;
     for (const output of sorted) {
@@ -608,7 +608,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 动态重编排（参照CrewAI Planning Agent replan机制） */
+  /* 动态重编排（replan机制） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationReplan]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     roomId: string;
@@ -680,7 +680,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 移除失败节点并解锁下游（参照LangGraph的条件边和动态图修改） */
+  /* 移除失败节点并解锁下游（条件边与动态图修改） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationRemoveNode]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     subTaskId: string;
@@ -730,7 +730,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 添加依赖关系（参照LangGraph的动态边添加） */
+  /* 添加依赖关系（动态边添加） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationAddDependency]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     fromSubTaskId: string;
@@ -773,7 +773,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 移除依赖关系（参照LangGraph的动态边移除） */
+  /* 移除依赖关系（动态边移除） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationRemoveDependency]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     fromSubTaskId: string;
@@ -804,7 +804,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 滑动窗口上下文选择（参照agents-uni/chat的ContextManager滑动窗口） */
+  /* 滑动窗口上下文选择（按完成时间取最近 N 条） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationContextBySlidingWindow]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     windowSize: number;
@@ -832,7 +832,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* Token预算上下文选择（参照agents-uni/chat的ContextManager Token预算） */
+  /* Token预算上下文选择（按预算裁剪） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationContextByTokenBudget]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     maxTokens: number;
@@ -882,7 +882,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* 摘要模式上下文选择（参照agentUniverse的Express阶段） */
+  /* 摘要模式上下文选择（按字符上限截断摘要） */
   [NodeIPCServerUrl.OpenClawGroupChatOrchestrationContextBySummary]: async ({ requestBody }: LogicFuncProps<{
     taskId: string;
     maxChars: number;
@@ -913,7 +913,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* Agent间委托子任务（参照CrewAI delegation + LangGraph create_handoff_tool）
+  /* Agent间委托子任务
    * 允许Agent将当前子任务委托给另一个Agent执行
    * 委托后原Agent的子任务状态变为delegated，新Agent获得新子任务
    */
@@ -943,7 +943,7 @@ export const groupChatOrchestrationRoutes = {
       completedAt: Date.now(),
       resultSummary: `[已委托给${data.toAgentId}] ${data.delegationReason}`,
     });
-    /* 创建委托子任务（参照CrewAI的allow_delegation机制） */
+    /* 创建委托子任务（被委托Agent获得新子任务） */
     const delegatedSubTaskId = `st_del_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const now = Date.now();
     await TaskModel.createSubTask({
@@ -980,7 +980,7 @@ export const groupChatOrchestrationRoutes = {
     };
   },
 
-  /* Agent间切换（参照LangGraph create_handoff_tool）
+  /* Agent间切换
    * 将当前正在执行的子任务从一个Agent切换到另一个Agent
    * 与委托不同，切换不创建新子任务，而是修改现有子任务的负责人
    */
@@ -1003,7 +1003,7 @@ export const groupChatOrchestrationRoutes = {
     if (subTask.status === 'completed') {
       return { success: false, data: null, error: { code: 'SUBTASK_ALREADY_COMPLETED', message: 'SUBTASK_ALREADY_COMPLETED' } };
     }
-    /* 更新子任务负责人（参照LangGraph的handoff机制） */
+    /* 更新子任务负责人（切换后状态回到pending） */
     await TaskModel.updateSubTask(data.subTaskId, {
       assignedAgentId: data.toAgentId,
       assignedRoleId: data.toRoleId,

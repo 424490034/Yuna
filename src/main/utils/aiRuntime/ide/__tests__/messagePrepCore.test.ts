@@ -66,7 +66,7 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
 
   it('prepareAgentUserTurn prompt 模式剥离前缀注入说明', () => {
     const prep = prepareAgentUserTurn({ userText: '/plan 做登录', commands, skills, rules: [] });
-    // info 对齐 Async：prompt 模式剥离 slash 前缀，userText 为参数
+    // info ：prompt 模式剥离 slash 前缀，userText 为参数
     expect(prep.userText).toBe('做登录');
     expect(prep.slashSystemBlock).toContain('按需说明');
     expect(prep.slashSystemBlock).toContain('/plan');
@@ -74,7 +74,7 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
 
   it('prepareAgentUserTurn 技能触发空参占位', () => {
     const prep = prepareAgentUserTurn({ userText: './code-review', commands, skills, rules: [] });
-    // info 对齐 Async：仅 ./slug 无正文时 userText 占位，禁止空串发模型
+    // info ：仅 ./slug 无正文时 userText 占位，禁止空串发模型
     expect(prep.userText).toBe('（已调用 Skill，请按下列说明执行。）');
     expect(prep.skillSystemBlock).toContain('#### Skill: code-review');
     expect(prep.skillSystemBlock).toContain('审查步骤正文');
@@ -228,7 +228,7 @@ describe('agentMessagePrepCore 设置域规则三 scope', () => {
   it('pathMatchesGlobCore 完整路径与 basename 两级匹配', () => {
     expect(pathMatchesGlobCore('src/a.ts', '**/*.ts')).toBe(true);
     expect(pathMatchesGlobCore('src/components/Button.tsx', '**/*.tsx')).toBe(true);
-    // info basename 兜底：模式只写文件名时任意目录下同名文件命中（对齐 Async pathMatchesGlob）
+    // info basename 兜底：模式只写文件名时任意目录下同名文件命中
     expect(pathMatchesGlobCore('deep/nest/README.md', 'README.md')).toBe(true);
     expect(pathMatchesGlobCore('src/a.js', '**/*.ts')).toBe(false);
     expect(pathMatchesGlobCore('src/a.ts', '')).toBe(false);

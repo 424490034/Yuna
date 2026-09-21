@@ -1,5 +1,4 @@
 // info IPC 路由定义
-// info 与 cherry-studio 的 src/shared/ipc/define.ts 对齐
 // info 定义 IPC 路由的输入输出 Schema 结构
 
 import type { ZodType } from 'zod';

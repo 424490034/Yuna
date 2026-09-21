@@ -33,7 +33,7 @@ type Props = {
 	onOpenFile: (rel: string, rootKey: string) => void;
 };
 
-/** 提交信息留空时按该根变更路径自动生成（对齐主组提交动作的自动生成语义） */
+/** 提交信息留空时按该根变更路径自动生成（沿用主组提交动作的自动生成语义） */
 function buildRefCommitMessage(paths: readonly string[]): string {
 	const cleaned = paths.map((p) => p.trim()).filter(Boolean);
 	if (cleaned.length === 0) {
@@ -180,7 +180,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 						trigger={['click']}
 						open={branchOpen}
 						onOpenChange={handleBranchOpenChange}
-						// info 挂载到父容器内，避免跨窗口遮挡（对齐 Modal getContainer 约定）
+						// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
 						getPopupContainer={(node) => node.parentElement ?? document.body}
 						menu={{
 							items:

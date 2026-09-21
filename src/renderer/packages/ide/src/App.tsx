@@ -65,7 +65,7 @@ export default function App() {
                   antdScheme === 'dark'
                     ? theme.darkAlgorithm
                     : theme.defaultAlgorithm,
-                // 主色对齐 Yuna 主题强调色（按钮/输入框聚焦/开关等全量跟随）
+                // 主色采用 Yuna 主题强调色（按钮/输入框聚焦/开关等全量跟随）
                 token: { colorPrimary: accentColor },
               }}
             >

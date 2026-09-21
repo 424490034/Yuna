@@ -131,7 +131,7 @@ export type TeamSettings = {
 	taskSchedulingStrategy?: 'fifo' | 'round-robin' | 'least-busy' | 'dependency-first' | 'capability-match';
 };
 
-/** 辅助角色模型配置（标题/记忆/摘要各自指定模型条目 id；空 = 继承会话模型，与主进程 ideRoleModels 对齐） */
+/** 辅助角色模型配置（标题/记忆/摘要各自指定模型条目 id；空 = 继承会话模型，与主进程 ideRoleModels 一致） */
 export type RoleModelSettings = {
 	title?: string;
 	memory?: string;

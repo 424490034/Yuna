@@ -223,7 +223,7 @@ export const TerminalIntegrationPage = () => {
     initialMessages: initialAiMessages as AiChatMessage[],
   });
 
-  // info 终端集成 AI 会话状态管理器（featureType='terminal'，与会话历史对齐）
+  // info 终端集成 AI 会话状态管理器（featureType='terminal'，与会话历史保持一致）
   const conversationSessions = useTerminalConversationSessions(chat, (id) => {
     setSessionKey(id);
   });

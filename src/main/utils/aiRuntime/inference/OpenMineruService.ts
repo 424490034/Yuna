@@ -4,7 +4,7 @@ import { FileProcessorFeature } from './FileProcessorHandler'
 /**
  * Open MinerU 文档解析服务
  * MinerU 开源版，轻量文档解析
- * 注意：原版语义为自托管 HTTP 服务（apiHost + apiKey），当前未接入服务端配置，
+ * 注意：语义为自托管 HTTP 服务（apiHost + apiKey），当前未接入服务端配置，
  * 故 isAvailable 恒返回 false，不向用户声明可用
  */
 export class OpenMineruService implements FileProcessorHandler {

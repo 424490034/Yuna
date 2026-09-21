@@ -1,5 +1,4 @@
 // info 会话问候语验证
-// info 与 cherry-studio 的 src/shared/ai/conversationGreeting.ts 对齐
 // info 验证并清理会话问候语，防止格式控制字符和表情符号等
 
 const MAX_GREETING_LENGTH = 120;

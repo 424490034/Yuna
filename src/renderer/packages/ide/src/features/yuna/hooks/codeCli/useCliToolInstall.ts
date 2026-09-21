@@ -28,7 +28,7 @@ export function useCliToolInstall() {
   const [, removeTool] = useRemoveCodeCliTool();
 
   // info 安装/升级共用流程：标记 busy → 调后端 → 成功 toast → 清理 busy
-  // info targetVersion：升级定向版本（失败重试保留原目标，对齐原版 Retry 语义）
+  // info targetVersion：升级定向版本（失败重试保留原目标，沿用通用 Retry 语义）
   const runInstallTool = useCallback(
     async (toolId: string, mode: InstallMode, targetVersion?: string) => {
       const setBusy = mode === 'upgrade' ? setUpgradingTools : setInstallingTools;

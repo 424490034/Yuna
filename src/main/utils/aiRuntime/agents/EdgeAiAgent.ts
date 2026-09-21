@@ -43,7 +43,7 @@ function getContextTabId(): string {
 }
 
 // info 创建 EdgeAI FeatureAgent（共享循环配置模式）
-// info chat() 不再覆盖 —— 对齐 TerminalAiAgent/WallpaperAiAgent 的配置化调用底层
+// info chat() 不再覆盖 —— 采用 TerminalAiAgent/WallpaperAiAgent 的配置化调用底层
 export function createEdgeAiAgent(): FeatureAgent {
   // info F38 spawn_subagent 工具：供主循环外的通用工具发现路径（子智能体继承/MCP 注入）使用
   const spawnTool = createSpawnSubagentTool({

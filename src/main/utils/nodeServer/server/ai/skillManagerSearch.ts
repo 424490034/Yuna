@@ -14,7 +14,7 @@ interface CacheEntry {
 const searchCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 30_000;
 
-// info 统一搜索结果(与前端 MarketplaceSkill 对齐)
+// info 统一搜索结果(与前端 MarketplaceSkill 一致)
 interface MarketSkill {
   slug: string;
   name: string;

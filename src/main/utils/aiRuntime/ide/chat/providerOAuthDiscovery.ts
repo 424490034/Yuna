@@ -42,7 +42,7 @@ export interface ProviderOAuthUsageSummary {
 /** OAuth provider 种类 */
 export type OAuthDiscoveryKind = 'codex' | 'claude' | 'antigravity';
 
-/** Claude OAuth 静态模型表（订阅登录可用全量；2026-09 对齐官方当前在售阵容） */
+/** Claude OAuth 静态模型表（订阅登录可用全量；2026-09 更新至官方当前在售阵容） */
 export const CLAUDE_OAUTH_MODELS: ProviderOAuthDiscoveredModel[] = [
   {
     id: 'claude-fable-5-1',
@@ -94,7 +94,7 @@ export const CLAUDE_OAUTH_MODELS: ProviderOAuthDiscoveredModel[] = [
   },
 ];
 
-/** Codex 基础模型表（free 档及拼接基底；2026-09 对齐 Codex OAuth 后端当前清单） */
+/** Codex 基础模型表（free 档及拼接基底；2026-09 更新至 Codex OAuth 后端当前清单） */
 const CODEX_BASE_MODELS: ProviderOAuthDiscoveredModel[] = [
   {
     id: 'gpt-5.4',
@@ -426,13 +426,13 @@ export interface OAuthDiscoveryAuth {
   accessToken: string;
   /** codex plan 类型 */
   planType?: string;
-  /** codex id_token（planType 缺失时从 claims 兜底推导，对齐 Async codexPlanTypeFromIdToken） */
+  /** codex id_token（planType 缺失时从 claims 兜底推导） */
   idToken?: string;
   /** antigravity Google Cloud 项目 id */
   projectId?: string;
 }
 
-/** legacy 合成 antigravity project id 特征（对齐 Async antigravityProject.ts） */
+/** legacy 合成 antigravity project id 特征 */
 const LEGACY_ANTIGRAVITY_PROJECT_RES = [
   /^async-[0-9a-f]{8}$/i,
   /^(useful|bright|swift|calm|bold)-(fuze|wave|spark|flow|core)-[0-9a-f]{5}$/i,

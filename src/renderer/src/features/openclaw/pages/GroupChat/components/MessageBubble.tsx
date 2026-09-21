@@ -1,6 +1,5 @@
 /**
  * 消息气泡组件
- * 仿造Botgroup.chat的ChatBubble组件
  * 支持多种内容块：文本（含@提及高亮）、代码、思考过程、工具调用
  */
 import React, { useCallback, useMemo, useState } from 'react';

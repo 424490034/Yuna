@@ -17,7 +17,7 @@ export interface ScannedAgentFile {
   parentDir: string | null;
 }
 
-/** 解析后的Agent定义（前后端共用，与渲染进程types/repoImport.ts中ParsedAgentDefinition对齐） */
+/** 解析后的Agent定义（前后端共用，与渲染进程types/repoImport.ts中ParsedAgentDefinition一致） */
 export interface ParsedAgentDefinition {
   /* 来源文件相对路径 */
   sourcePath: string;

@@ -1,5 +1,4 @@
 // info Webview 状态管理器单元测试
-// info 与 cherry-studio 的 webviewStateManager 行为对齐
 
 import {
   setWebviewLoaded,

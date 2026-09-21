@@ -19,7 +19,7 @@ export interface SessionTurnTimingCandidate {
 }
 
 /**
- * 将历史轮次计时候选列表与 ACP 轮次对齐
+ * 将历史轮次计时候选列表匹配到对应的 ACP 轮次
  * 使用 turnMatchKey 匹配 ACP 轮次，排除歧义匹配
  */
 export function alignHistoricalTurnTimings(

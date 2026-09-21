@@ -228,7 +228,7 @@ export const SubMenus = ({
   );
 };
 
-// info 内容区容器：撑满 main 剩余高度，为 SwitchTransition 提供确定高度参照
+// info 内容区容器：撑满 main 剩余高度，为 SwitchTransition 提供确定的高度依据
 const ContentWrapper = styled.div`
   flex: 1;
   min-height: 0;

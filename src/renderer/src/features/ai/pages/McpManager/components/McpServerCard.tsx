@@ -75,7 +75,7 @@ const DetailRow = styled.div`
   text-overflow: ellipsis;
 `;
 
-// info 操作栏容器 — 靠右对齐
+// info 操作栏容器 — 靠右排布
 const ActionBar = styled.div`
   display: flex;
   align-items: center;

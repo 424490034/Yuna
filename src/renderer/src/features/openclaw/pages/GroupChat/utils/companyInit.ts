@@ -1,6 +1,5 @@
 /**
  * 公司环境初始化验证器
- * 参照CrewAI的_validate_inputs + ChatDev的set_roster
  * 创建公司时验证配置兼容性 + 为每个Agent创建SessionKey + 注入SOUL.md
  */
 
@@ -28,7 +27,6 @@ interface ValidationResult {
 
 /**
  * 验证公司配置兼容性
- * 参照CrewAI的_validate_inputs
  * @param bindings 角色绑定列表
  * @param collaborationMode 协作模式
  * @returns 验证结果
@@ -75,7 +73,6 @@ export function validateCompanyConfig(
 
 /**
  * 为Agent生成群聊SessionKey
- * 参照agents-uni/chat的SessionKey格式
  * @param agentId Agent ID
  * @param companyId 公司ID
  * @returns SessionKey字符串
@@ -89,7 +86,6 @@ export function buildGroupChatSessionKey(
 
 /**
  * 构建群组级系统提示词
- * 参照ChatDev的ChatEnv配置
  * @param companyName 公司名称
  * @param companyDesc 公司描述
  * @param collaborationMode 协作模式

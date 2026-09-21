@@ -52,7 +52,7 @@ export function createGatewayGeminiImageModel(
         ReturnType<ImageModelV3['doGenerate']>
       >['warnings'] = [];
 
-      // info Gemini 通过全图 prompt 编辑，不支持蒙版（对齐 @ai-sdk/google 行为）
+      // info Gemini 通过全图 prompt 编辑，不支持蒙版（与 @ai-sdk/google 行为一致）
       if (mask != null) {
         throw new Error('Gemini 图像模型不支持基于蒙版的图像编辑');
       }

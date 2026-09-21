@@ -1,6 +1,6 @@
 // info page_screenshot_page 工具：截图当前视图或指定元素，返回 JPEG Base64（零旧代码）
 // info 定位：ref/selector 指向元素则截元素框，否则截视口；`element` 仅作人类描述（审批展示）使用。
-// info 对齐 VS Code：先用 locator.boundingBox() 定位元素（可先滚动），再走服务层 webContents 捕获
+// info ：先用 locator.boundingBox() 定位元素（可先滚动），再走服务层 webContents 捕获
 // info （规避 Playwright 截图闪烁并支持 zoomFactor 换算），webContents 未注册时回退 Playwright。
 
 import * as z from 'zod';
@@ -13,7 +13,7 @@ import {
 } from './types';
 
 // info 定位函数定义：返回元素 CSS 像素框（scrollIntoViewIfNeeded 先滚动）；无 selector 返回 null（视口截图）
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code playwrightInvokeRaw）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_SCREENSHOT_FN = `async (page, selector, scrollIntoViewIfNeeded) => {
   if (!selector) return null;
   const locator = page.locator(selector);

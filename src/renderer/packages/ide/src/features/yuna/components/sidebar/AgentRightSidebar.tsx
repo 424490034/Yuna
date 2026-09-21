@@ -1119,7 +1119,7 @@ const AgentRightSidebarGitPanel = memo(function AgentRightSidebarGitPanel({
 									grouped={scmGrouped}
 								/>
 							) : null}
-							{/* info 参考项目组 × N（只读变更列表；有变更才显示，不依赖主项目 git 状态，对齐 VS Code 多根 SCM 聚合） */}
+							{/* info 参考项目组 × N（只读变更列表；有变更才显示，不依赖主项目 git 状态，按多根 SCM 聚合） */}
 							{referenceFolders.length > 0 && (changeCount > 0 || hasRefChanges) ? (
 								referenceFolders.map((ref) => {
 									const refPaths = referenceChangedPaths[ref.rootKey] ?? [];

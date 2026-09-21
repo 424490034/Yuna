@@ -1,6 +1,5 @@
 /**
  * DAG算法工具函数
- * 参照CrewAI的Process模式和LangGraph的图编排
  * 包含拓扑排序、循环检测、并行分组等算法
  */
 import type { DAGNode, DAGEdge, DAGGraph } from '../types/orchestration';
@@ -18,7 +17,6 @@ interface TopologicalResult {
 
 /**
  * Kahn算法拓扑排序，同时检测循环依赖
- * 参照LangGraph的图编排算法
  */
 export function topologicalSort(
   nodes: Map<string, DAGNode>,
@@ -145,7 +143,6 @@ export function estimateTokens(
 
 /**
  * 按优先级裁剪上下文，控制在Token预算内
- * 参照agents-uni/chat的ContextManager
  */
 export function pruneContextByPriority<T extends { tokenCount: number; isDirectDependency: boolean }>(
   items: T[],
@@ -195,7 +192,6 @@ export function dagToSnapshot(dag: DAGGraph) {
 
 /**
  * 可变DAG操作：移除失败节点并解锁下游
- * 参照LangGraph的条件边和动态图修改
  * @param nodes DAG节点Map
  * @param edges DAG边列表
  * @param failedNodeId 失败的节点ID
@@ -248,7 +244,6 @@ export function removeNodeAndUnlockDownstream(
 
 /**
  * 可变DAG操作：合并重编排结果
- * 参照CrewAI Planning Agent的动态重编排
  * @param nodes 现有DAG节点Map
  * @param edges 现有DAG边列表
  * @param newSubTasks 新的子任务列表
@@ -320,7 +315,6 @@ export function mergeReplannedSubTasks(
 
 /**
  * 多策略上下文注入：滑动窗口选择
- * 参照agents-uni/chat的ContextManager滑动窗口
  * @param results 所有已完成的子任务结果
  * @param windowSize 窗口大小（保留最近N个结果）
  * @returns 选中的结果列表
@@ -336,7 +330,6 @@ export function selectContextBySlidingWindow<T extends { completedAt: number }>(
 
 /**
  * 多策略上下文注入：Token预算控制
- * 参照agents-uni/chat的ContextManager Token预算
  * @param results 所有已完成的子任务结果
  * @param maxTokens 最大Token预算
  * @param directDepIds 直接依赖的子任务ID集合
@@ -378,7 +371,6 @@ export function selectContextByTokenBudget<T extends {
 
 /**
  * 多策略上下文注入：摘要模式
- * 参照agentUniverse的Express阶段
  * @param results 所有已完成的子任务结果
  * @param maxChars 每个结果的最大字符数
  * @returns 截断后的结果列表

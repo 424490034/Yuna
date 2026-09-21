@@ -1,5 +1,4 @@
 // info 二进制工具共享类型定义
-// info 与 cherry-studio 的 src/shared/types/binary.ts 对齐
 // info 定义 BinaryTool 安装、移除、可用性等跨进程契约类型
 
 // info 自定义工具定义（从 preferenceTypes 内联，保持跨进程类型契约）
@@ -65,7 +64,7 @@ export interface BinaryToolChangeEvent {
 
 // info 二进制/编码 CLI 安装下载源设置（镜像源 + GitHub 加速 + 签名校验开关）
 // info 存储于 AIControl.feature.binary.install_settings（BINARY_INSTALL_PREFERENCE_KEY）
-// info 与 cherry-studio 的 BinaryInstallSettings 对齐，字段留空表示不覆盖、走自动选择
+// info 字段留空表示不覆盖、走自动选择
 export interface BinaryInstallSettings {
   // npm registry 镜像（如 https://registry.npmmirror.com；留空自动选择）
   npmRegistry: string;

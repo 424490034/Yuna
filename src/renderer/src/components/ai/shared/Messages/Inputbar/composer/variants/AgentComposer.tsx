@@ -58,7 +58,7 @@ import type {
 import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue';
 import { useInputHistory } from '../useInputHistory';
 
-// info 共享类型（与 composerQueuedPayload 对齐）
+// info 共享类型（与 composerQueuedPayload 一致）
 import type { FileUIPart } from '../../types';
 
 // info agent 变体专属导入
@@ -239,7 +239,7 @@ interface Model {
   };
 }
 
-// info 非聊天模型类型集合（对齐原版 isNonChatModel：embedding/rerank/图片/语音生成等不可作为对话目标）
+// info 非聊天模型类型集合（embedding/rerank/图片/语音生成等不可作为对话目标）
 const NON_CHAT_MODEL_TYPES = new Set([
   'embedding',
   'rerank',
@@ -606,7 +606,7 @@ const buildAgentFilePartsForAttachments = async (
     buildFilePartsForAttachments(internalizedAttachments),
   ]);
 
-  // info 将通用 CherryMessagePart 文件部件映射为 AgentFilePart
+  // info 将通用消息部件中的文件/图片部件映射为 AgentFilePart
   const toAgentFilePart = (
     part: CherryMessagePart,
   ): AgentFilePart | null => {
@@ -1009,7 +1009,7 @@ const AgentComposerInner = ({
     },
     [updateAgent],
   );
-  // info 非聊天模型类型集合（对齐原版 isNonChatModel 语义：embedding/rerank/图片/语音生成等不可作为对话目标）
+  // info 非聊天模型类型集合（embedding/rerank/图片/语音生成等不可作为对话目标）
   const agentModelFilter = useCallback(
     (model: Model): boolean => {
       const modelType = model.modelType;

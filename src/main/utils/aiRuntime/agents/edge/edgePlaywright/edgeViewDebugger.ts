@@ -1,4 +1,3 @@
-// info edgeViewDebugger：CDP debugger 封装（对齐 VS Code browserViewDebugger 的职责拆分与结构）
 // info 定位：负责一次 webContents.debugger 连接的生命周期管理、命令拦截器链、CDP 消息路由、
 // info 子 target 发现（Target.setAutoAttach/setDiscoverTargets）与会话注册表。
 // info 目标级抽象（sub-target 句柄）由 edgeViewCDPTarget 包装本类，本类仅持有扁平会话注册表与事件。

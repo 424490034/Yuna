@@ -191,7 +191,7 @@ export type AgentChatPanelProps = {
 	onChatPanelDropFiles: (files: File[]) => Promise<void>;
 };
 
-/** 未测量行时用于高度预算的估算高度（与旧虚拟列表 estimate 对齐） */
+/** 未测量行时用于高度预算的估算高度（与旧虚拟列表 estimate 取值一致） */
 const ESTIMATED_MESSAGE_ROW_PX = 160;
 /** 目标：已渲染轨道总高度至少为视口高度的倍数 + 额外缓冲，避免首屏过短 */
 const HEIGHT_BUDGET_VIEWPORT_MULT = 2;
@@ -486,7 +486,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			return null;
 		}
 		const agents = Object.values(agentSession?.agentsById ?? {})
-			// info 宿主条目（主循环会话）无子任务内容，不得渲染子 Agent 卡片（对齐 Async：主循环不产生子 Agent）
+			// info 宿主条目（主循环会话）无子任务内容，不得渲染子 Agent 卡片（主循环不产生子 Agent）
 			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
 			.sort((a, b) => a.startedAt - b.startedAt);
 		if (agents.length === 0) {
@@ -2158,7 +2158,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 
-			{/* 提问卡单 slot 互斥（对齐 Async）：多题结构化输入优先；工具审批待处理时暂缓提问卡，避免底部多卡堆叠挤压 */}
+			{/* 提问卡单 slot 互斥：多题结构化输入优先；工具审批待处理时暂缓提问卡，避免底部多卡堆叠挤压 */}
 			{hasConversation && userInputRequest && !toolApprovalRequest ? (
 				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
 			) : hasConversation && planQuestion && !toolApprovalRequest && (composerMode === 'plan' || composerMode === 'team') ? (
@@ -2353,7 +2353,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div className="ref-editor-chat-body">
 						{!hasConversation ? (
 							<>
-								{/* info 空状态贴底布局：上下文条居顶充当欢迎位，弹簧居中吸走剩余空间，hero 输入栏沉底（对齐主流 AI 聊天面板与有会话态） */}
+								{/* info 空状态贴底布局：上下文条居顶充当欢迎位，弹簧居中吸走剩余空间，hero 输入栏沉底（与主流 AI 聊天面板与有会话态一致） */}
 								{editorContextStrip}
 								<div className="ref-editor-rail-message-spring" aria-hidden />
 								{editorRailHeroComposer}

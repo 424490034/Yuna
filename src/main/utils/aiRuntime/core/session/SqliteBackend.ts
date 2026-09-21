@@ -399,7 +399,6 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     return row ? this.rowToMessage(row) : null;
   }
 
-  // info 删除消息（重挂子节点到被删行的父节点，对齐 cherry non-cascade delete 的 linear splice，避免孤儿行）
   async deleteMessage(messageId: string): Promise<void> {
     await this.ensureTables();
     const target = await this.getMessage(messageId);
@@ -520,7 +519,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     };
 
     // info 事务：插入新消息 + 回填源消息 siblingsGroupId + 源行及其子孙行标记为非活跃
-    // info 级联停用子孙行（对齐 cherry fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
+    // info 级联停用子孙行（fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
     const allRows = await this.listMessages(source.topicId);
     const childrenByParent = new Map<string, string[]>();
     for (const r of allRows) {

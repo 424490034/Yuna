@@ -76,7 +76,7 @@ export function toProvider(item: {
   type?: string;
 }): AdapterProvider {
   return {
-    // info id 使用供应商标识（type），与 AdapterModel.providerId（vendorId）对齐，便于按供应商匹配
+    // info id 使用供应商标识（type），与 AdapterModel.providerId（vendorId）保持一致，便于按供应商匹配
     id: item.type ?? item.id,
     name: item.name,
   };

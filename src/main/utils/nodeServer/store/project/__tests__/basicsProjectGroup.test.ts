@@ -1,5 +1,5 @@
 // info basicsProjectGroup 测试
-// info better-sqlite3 原生模块按 Electron ABI 编译，系统 Node 下 jest 无法加载（对齐 binaryChangeBroadcast 测试的隔离策略），
+// info better-sqlite3 原生模块按 Electron ABI 编译，系统 Node 下 jest 无法加载（与 binaryChangeBroadcast 测试的隔离策略一致），
 // info 以内存实现替换 KnexDatabase：用 Map 模拟两张表，校验 CRUD 编排、全量覆盖、级联解绑、组内去重与入参校验逻辑
 
 // info 内存表结构

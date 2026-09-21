@@ -1,5 +1,5 @@
 /**
- * workspaceIdentity 测试 — 工作区身份键推导/流转/存量迁移（对齐 VS Code 身份语义）。
+ * workspaceIdentity 测试 — 工作区身份键推导/流转/存量迁移（工作区身份语义）。
  *
  * 覆盖：身份键格式（folder:/untitled:/file: 前缀）、读取推导（存量快照零迁移）、
  * refsByProject 键升级迁移、身份流转（升级/保存迁移/重开 folder 找回）。

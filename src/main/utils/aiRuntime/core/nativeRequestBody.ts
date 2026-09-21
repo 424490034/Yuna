@@ -314,7 +314,7 @@ export function toOpenAiTools(
 // info 处理：temperature 不支持则移除、temperature 范围钳位、topP/topK 不支持则移除、tools 不支持则移除
 // info o1/o3/o4/gpt-5 系推理模型名判定（温度恒为 1，不依赖能力表）
 export function isReasoningModelFixedTemperature(modelId: string): boolean {
-  // info 剥 vendor 前缀（openai/o3-mini 类自定义 id），对齐 sanitizeBodyForModel 的归一方式
+  // info 剥 vendor 前缀（openai/o3-mini 类自定义 id），采用 sanitizeBodyForModel 的归一方式
   const name = modelId.trim().split('/').pop() ?? modelId.trim();
   // info gpt-5-chat 系为非推理对话模型，接受自定义温度
   if (/^gpt-5-chat/i.test(name)) {
@@ -379,7 +379,7 @@ export function buildChatCompletionsBody(
     stream,
   };
 
-  // info 流式请求显式声明回传 usage（对齐 Async openaiAdapter）：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
+  // info 流式请求显式声明回传 usage：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
   if (stream) {
     body.stream_options = { include_usage: true };
   }
@@ -389,7 +389,7 @@ export function buildChatCompletionsBody(
     body.tools = tools;
   }
 
-  // info P2 修复：传递 tool_choice 参数（对齐 page-agent: 有 tools 时默认 required）
+  // info P2 修复：传递 tool_choice 参数（ 有 tools 时默认 required）
   // info AI SDK 的 ToolChoice 类型向下兼容 OpenAI
   if (tools.length > 0) {
     if (options.toolChoice) {
@@ -417,7 +417,7 @@ export function buildChatCompletionsBody(
   }
 
   if (options.temperature !== undefined) {
-    // info o 系/GPT-5 推理模型仅支持默认温度 1（对齐 Async thinkingLevel 强制规则），
+    // info o 系/GPT-5 推理模型仅支持默认温度 1（thinkingLevel 强制规则），
     // info 经兼容网关下发其他温度值会 400（Unsupported value: temperature），不依赖能力表登记
     if (isReasoningModelFixedTemperature(modelId)) {
       body.temperature = 1;
@@ -431,7 +431,7 @@ export function buildChatCompletionsBody(
   }
 
   if (options.maxOutputTokens !== undefined) {
-    // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens（对齐 Async agentLoop），max_tokens 会被 400 拒绝
+    // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
     if (isReasoningModelFixedTemperature(modelId)) {
       body.max_completion_tokens = options.maxOutputTokens;
     } else {

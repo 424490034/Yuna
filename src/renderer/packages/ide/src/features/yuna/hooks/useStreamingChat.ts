@@ -207,7 +207,7 @@ export function useStreamingChat() {
 	const streamThreadRef = useRef<string | null>(null);
 	/** 与主进程流式 IPC 路由：切工作区时勿清空，否则后台仍在跑但前端丢事件 */
 	const ipcInFlightChatThreadIdRef = useRef<string | null>(null);
-	/** 每次 beginStream 递增，与主进程回包 streamNonce 对齐，丢弃上一轮迟到的 done/error */
+	/** 每次 beginStream 递增，与主进程回包 streamNonce 保持一致，丢弃上一轮迟到的 done/error */
 	const ipcStreamNonceRef = useRef(0);
 	const offThreadStreamDraftsRef = useRef<Record<string, OffThreadStreamDraft>>({});
 	const streamStartedAtRef = useRef<number | null>(null);
@@ -379,7 +379,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
 
 		// info steer 前置判定：本窗口持有该线程 in-flight 流且非 resend/team 时，用户消息并入「后续消息」队列：
-		// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（对齐 omp steer 语义）。
+		// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（沿用通用 steer 语义）。
 		// info 此分支不清 planQuestion / 审批卡等挂起交互（当前轮仍在跑，门前置语义不受影响）
 		if (
 			rt.resendFromUserIndex === null &&
@@ -645,7 +645,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					agentId: payload.agentId,
 				});
 				// info 子任务终态审批卡对账：当前卡为同一子任务的审批（agentId 匹配）时移除，防任务结束后失效卡残留；
-				// info 主轮审批（无 agentId）不受影响（对齐 Async：清卡由主轮 done/error + 终态对账驱动，无审批超时）
+				// info 主轮审批（无 agentId）不受影响（清卡由主轮 done/error + 终态对账驱动，无审批超时）
 				rt.setToolApprovalRequest((prev) =>
 					prev && prev.agentId && prev.agentId === payload.agentId ? null : prev,
 				);

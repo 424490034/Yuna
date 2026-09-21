@@ -71,7 +71,7 @@ async function selectByLlm(
   }>,
 ): Promise<string[] | null> {
   try {
-    // info 清单行对齐 Async formatMemoryManifest：[type] filename [title] (ISO时间): description
+    // info 清单行：[type] filename [title] (ISO时间): description
     const listText = candidates
       .map((c) => {
         const ts = new Date(c.mtimeMs).toISOString();
@@ -83,7 +83,7 @@ async function selectByLlm(
       .join('\n');
     const result = await generateText({
       model: createLanguageModel(input.config),
-      // info 系统提示对齐 Async SELECT_MEMORIES_SYSTEM_PROMPT：精确优先/禁止编造文件名/无相关返回空数组
+      // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
       system:
         "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +
         'Rules: select at most 5 files; only choose files that are clearly useful right now; ' +
@@ -91,9 +91,9 @@ async function selectByLlm(
         'do not invent filenames that are not in the manifest.\n' +
         '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。禁止其他文本。',
       prompt: `【当前查询】\n${input.query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
-      // info 输出预算对齐 Async findRelevantMemories（256）
+      // info 输出预算上限 256
       maxOutputTokens: 256,
-      // info 检索任务确定性输出（对齐 Async temp 0）
+      // info 检索任务确定性输出（temp 0）
       temperature: 0,
       abortSignal: AbortSignal.timeout(LLM_SELECT_TIMEOUT_MS),
     });
@@ -170,7 +170,7 @@ export async function findRelevantMemoriesInDir(
             ).length,
           }),
         }))
-        // info 门卫对齐 Async：无关键词重合（仅类型保底分）不强制注入（precision over recall）
+        // info 门卫：无关键词重合（仅类型保底分）不强制注入（precision over recall）
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score || a.filename.localeCompare(b.filename))
         .slice(0, RELEVANT_MEMORY_TOP_K)

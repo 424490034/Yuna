@@ -1,12 +1,12 @@
 /**
- * DOM 浮层遮挡检测器（对齐 VS Code browserView overlayManager）
+ * DOM 浮层遮挡检测器
  *
  * 背景：原生 WebContentsView 永远绘制在窗口所有 DOM 之上（原生层级），
  * z-index 对其无效。任何悬浮在视图上方的 DOM 浮层（弹窗/菜单/下拉候选）
  * 都会被原生视图盖住。
  *
  * 解法：检测「存在浮层与视图容器相交」→ 通知宿主截图并隐藏原生视图，
- * 浮层关闭后恢复。检测算法对齐 VS Code overlayManager.ts：
+ * 浮层关闭后恢复。检测算法分三步：
  * 1. 类名清单标记候选浮层（我们用 data-edge-overlay 属性，语义更明确）
  * 2. MutationObserver 监听结构/属性变化，浮层出现/消失/移动时发事件
  * 3. 几何相交 + elementFromPoint 命中测试（确认浮层真实绘制在最上层，
@@ -31,7 +31,7 @@ interface ContainerRect {
   height: number;
 }
 
-// info 计算元素页面坐标（对齐 VS Code getDomNodePagePosition）
+// info 计算元素页面坐标
 const getPagePosition = (element: HTMLElement): ContainerRect => {
   const rect = element.getBoundingClientRect();
   return {
@@ -58,7 +58,7 @@ const getOverlapCenterPoint = (
 };
 
 // info 命中测试排除类名：透明全屏点击捕获层（ z-index 高但非真实浮层，跳过后才能
-// info 找到其下方真实绘制的浮层，对齐 VS Code HIT_TEST_EXCLUDED_CLASSES）
+// info 找到其下方真实绘制的浮层）
 const HIT_TEST_EXCLUDED_CLASSES = [
   'edge-overlay-hit-exclude',
 ];
@@ -232,7 +232,7 @@ export class OverlayDetector {
     }
     this.trackedOverlays = seen;
 
-    // info 3. 几何相交 + 命中测试（对齐 VS Code getOverlappingOverlays）
+    // info 3. 几何相交 + 命中测试
     const containerRect = getPagePosition(this.container);
     const hits: OverlayHit[] = [];
     for (const element of elements) {

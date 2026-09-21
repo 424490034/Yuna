@@ -1,5 +1,5 @@
 // info pageOpenTool.test.ts：page_open_page 工具行为单测（同 host 复用检测/forceNew/无 url 分支）
-// info 定位：以伪 service + 伪视图清单注入依赖，验证对齐 VS Code open_browser_page 的三个核心分支，
+// info 定位：以伪 service + 伪视图清单注入依赖，验证open_browser_page 的三个核心分支，
 // info 确保模型打开 URL 时智能复用已有共享页面而非盲目新建。
 
 import type { EdgeNetworkFilterLike } from '../types';

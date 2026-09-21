@@ -1,4 +1,4 @@
-// info edgePlaywrightWire：Edge Playwright 内核运行接线（对齐 VS Code browser 服务装配，零旧代码）
+// info edgePlaywrightWire：Edge Playwright 内核运行接线（browser 服务装配，零旧代码）
 // info 定位：一次性装配组服务依赖（registry/debugger 工厂/视图创建销毁）并构造全局
 // info EdgePlaywrightService；同时提供「向视图授予 agent audience」与「网络过滤配置」入口。
 // info 挂载点：EdgeAiAgent 挂载新循环前调用 configureEdgePlaywrightInfra() 完成装配。
@@ -25,7 +25,7 @@ import {
 import { EdgeNetworkFilter, EdgeNetworkFilterConfig } from './networkFilter';
 import { EdgePlaywrightService } from './edgePlaywrightService';
 
-// info 网络过滤配置提供者（对接应用设置；缺省 enabled=false = 放行一切，对齐 VS Code 行为）
+// info 网络过滤配置提供者（对接应用设置；缺省 enabled=false = 放行一切，行为）
 // info 仅当调用方显式配置 enabled 且设置 allow/deny 后才启用过滤，避免默认拦截所有导航
 export type EdgeNetworkConfigProvider = () => EdgeNetworkFilterConfig;
 
@@ -34,7 +34,7 @@ let infrastructureConfigured = false;
 let serviceInstance: EdgePlaywrightService | undefined;
 let networkConfigProvider: EdgeNetworkConfigProvider = () => ({ allowed: [], denied: [], enabled: false });
 // info 共享网络过滤器（唯一实例热更新：设置变更时 update() 原地刷新，已建服务/Tab 引用同步生效）
-// info 始终存在；enabled=false 时放行一切（语义等价于不过滤，对齐 VS Code 默认行为）
+// info 始终存在；enabled=false 时放行一切（语义等价于不过滤，默认行为）
 let sharedNetworkFilter: EdgeNetworkFilter | undefined;
 // info 会话安全配置缓存（按 Session 对象复用同一实例，避免重复注册 handler 覆盖信任/权限状态）
 const sessionConfigs = new Map<Electron.Session, EdgeSessionConfig>();

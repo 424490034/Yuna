@@ -1,5 +1,4 @@
 // info AI 域 IPC 错误码
-// info 与 cherry-studio 的 src/shared/ipc/errors/ai.ts 对齐
 // info 定义 AI 请求失败、Agent 任务未找到等错误码
 
 import { IpcError } from './IpcError';

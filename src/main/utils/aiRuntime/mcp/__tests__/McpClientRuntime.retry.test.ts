@@ -3,7 +3,6 @@
  */
 // info McpClientRuntime 重试退避机制 TDD 测试
 // info 覆盖:空工具列表 5 分钟退避 / 失败连接 30 秒退避 / 成功清除退避
-// info 基准参照: cherry-studio McpCatalogService.ts
 
 // info mock logger 避免 Electron 依赖链加载失败
 jest.mock('../../../logger', () => ({

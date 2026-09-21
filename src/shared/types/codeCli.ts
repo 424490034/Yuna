@@ -1,5 +1,4 @@
 // info 编码 CLI 工具共享类型定义
-// info 与 cherry-studio 的 src/shared/types/codeCli.ts 对齐
 // info 定义 Code CLI 工具枚举、终端类型等跨进程契约类型
 
 // info 编码 CLI 工具枚举（含 OpenClaw 快捷卡片；OpenClaw 不走二进制安装/配置写盘链路）
@@ -21,7 +20,7 @@ export enum CodeCli {
 // info 工具 ID 类型
 export type CodeCliId = CodeCli;
 
-// info 工具 preset（对齐原版 CODE_CLI_TOOL_PRESETS，9 项，含中文展示信息与模型协议）
+// info 工具 preset（9 项，含中文展示信息与模型协议）
 export interface CodeCliToolPreset {
   id: CodeCliId;
   name: string;
@@ -29,7 +28,7 @@ export interface CodeCliToolPreset {
   executable: string;
   packageName: string;
   // info mise 安装后端：registry（aqua 原生二进制）、npm（npm 包）或 pipx（uv 安装 Python 包）
-  // info npm 后端不执行 postinstall，claude-code 等需下载原生二进制的包必须走 registry（对齐原版）
+  // info npm 后端不执行 postinstall，claude-code 等需下载原生二进制的包必须走 registry
   install: 'registry' | 'npm' | 'pipx';
   // info mise 安装 recipe 工具 spec（npm 后端为 npm:<pkg>，registry 后端为可执行名）
   miseTool: string;
@@ -58,7 +57,7 @@ export type CodeCliToolDefinition = Omit<CodeCliToolPreset, 'miseTool'> & {
   pipxExtras?: readonly string[];
 };
 
-// info per-provider 配置（对齐原版 CliProviderConfig）
+// info per-provider 配置
 export interface CliProviderConfig {
   modelId: string | null;
   config?: Record<string, unknown>;
@@ -90,7 +89,7 @@ export interface DeepSeekHarnessSettings {
   permissionMode: DeepSeekHarnessPermissionMode;
 }
 
-// info DSH 默认设置（对齐原版默认值）
+// info DSH 默认设置（遵循默认值约定）
 export const DEFAULT_DEEPSEEK_HARNESS_SETTINGS: DeepSeekHarnessSettings = {
   agentPreset: 'inherit',
   permissionMode: 'workspace-write',
@@ -111,7 +110,7 @@ export function normalizeDeepSeekHarnessSettings(
   };
 }
 
-// info DSH 状态枚举（运行状态机，对齐原版 useDeepSeekHarnessController）
+// info DSH 状态枚举（运行状态机）
 export type DeepSeekHarnessStatus = 'stopped' | 'starting' | 'running' | 'error';
 
 // info DSH 启动模式（direct：直连供应商端点；gateway：经由本地 API 网关转发）
@@ -150,7 +149,7 @@ function isDeepSeekHarnessPermissionMode(value: unknown): value is DeepSeekHarne
 
 // ====== Hermes（Dashboard 托管）专属类型 ======
 
-// info Hermes 状态枚举（运行状态机，对齐原版 Hermes Dashboard 控制器）
+// info Hermes 状态枚举（运行状态机，驱动 Hermes Dashboard 控制器）
 export type HermesDashboardStatus = 'stopped' | 'starting' | 'running' | 'error';
 
 // info Hermes 启动失败原因枚举
@@ -181,7 +180,7 @@ export type InstallStatus =
   | 'updating'
   | 'error';
 
-// info per-tool 状态（对齐原版 CodeCliToolState）
+// info per-tool 状态
 export interface CodeCliToolState {
   providers: Record<string, CliProviderConfig>;
   current: string | null;
@@ -234,7 +233,7 @@ export interface TerminalConfigWithCommand extends TerminalConfig {
   command: (directory: string, fullCommand: string) => { command: string; args: string[] };
 }
 
-// ====== CLI 配置文件 target 定义（对齐原版 src/shared/utils/cliConfig.ts） ======
+// ====== CLI 配置文件 target 定义 ======
 
 // info 配置文件 target 枚举
 export const CLI_CONFIG_TARGET_IDS = [
@@ -338,7 +337,7 @@ export function isApiGatewayProviderId(id: string): boolean {
 }
 
 // info 可走自身登录（own-login）的工具（显示「使用 CLI 自身登录」虚拟条目）
-// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型对齐
+// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型保持一致
 export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,
@@ -350,7 +349,7 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 // info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目；DSH 支持 gateway/direct 双模式）
-// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型对齐
+// info 放宽 ReadonlySet<string>：selectedCliTool 放宽 string 后 .has 参数类型保持一致
 export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.CLAUDE_CODE,
   CodeCli.OPENAI_CODEX,

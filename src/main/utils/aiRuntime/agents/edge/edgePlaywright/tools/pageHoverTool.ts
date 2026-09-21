@@ -11,7 +11,7 @@ import {
 } from './types';
 
 // info 悬停函数定义：定位元素后触发 hover
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_HOVER_FN = `async (page, selector) => {
   await page.locator(selector).hover();
   return 'hovered';

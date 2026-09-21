@@ -34,7 +34,7 @@ export type SchedulerExpertLoad = {
   [expertId: string]: number;
 };
 
-/** 调度策略（与渲染层 TeamSettings.taskSchedulingStrategy 枚举对齐） */
+/** 调度策略（与渲染层 TeamSettings.taskSchedulingStrategy 枚举一致） */
 export type TaskSchedulingStrategy =
   | 'fifo'
   | 'round-robin'

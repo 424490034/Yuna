@@ -2,7 +2,7 @@
  * agentSessionCore — IDE 内置 agent 会话快照纯逻辑（派生 / reconcile / 防抖推送）
  *
  * 独立纯模块（无 Electron 依赖），供 chatRpc 落库与单测使用。
- * 快照形状对齐渲染层 AgentSessionSnapshot（agentSessionTypes.ts），
+ * 快照形状采用渲染层 AgentSessionSnapshot（agentSessionTypes.ts），
  * 单 agent 场景：threadId 即 agent id。
  */
 

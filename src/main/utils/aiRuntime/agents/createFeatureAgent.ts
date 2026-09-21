@@ -405,7 +405,7 @@ export function createFeatureAgent(
 
             // info 统一从后端 DB 读取历史消息（单一权威源，不再信任前端注入的 history）
             // info 多模态附件上下文由 DB 中 user 消息的 parts 字段保留，getMessages 返回纯文本时附件丢失为已知限制
-            // info 按活跃分支路径取数（对齐 cherry-studio activeNode）：被重新生成停用的旧兄弟行不进入上下文
+            // info 按活跃分支路径取数：被重新生成停用的旧兄弟行不进入上下文
             // info D8：steer 续跑轮排除 steer 行（steer 文本经 userMessage 参数注入，避免模型看到两次）
             const contextMessages = await sessionManager.getActiveBranchMessages(
               conversationId,
@@ -623,8 +623,8 @@ export function createFeatureAgent(
               });
 
             // info 分支场景（regenerate/resend）：前端已通过 createSibling 创建用户消息分支
-            // info 此处跳过用户消息写入，仅将 assistant 关联到 parentAnchorId（对齐 cherry-studio/Edge 语义）
-            // info 审批续轮（skipUserPersist）：继续消息为合成上下文，不落库（对齐 cherry continue-conversation）
+            // info 此处跳过用户消息写入，仅将 assistant 关联到 parentAnchorId
+            // info 审批续轮（skipUserPersist）：继续消息为合成上下文，不落库
             const hasParentAnchor = !!params.parentAnchorId;
             if (!hasParentAnchor && !params.skipUserPersist) {
               // info 追加用户消息到会话历史

@@ -46,7 +46,7 @@ export function useConfigMetadata() {
   runRef.current = run;
   // info 模型目录本地状态（挂载时加载一次）
   const [catalog, setCatalog] = useState<ModelCatalogItem[]>([]);
-  // info 目录加载中（对齐旧版 res?.loading 语义：仅首查期间为 true）
+  // info 目录加载中（沿旧版 res?.loading 语义：仅首查期间为 true）
   const [isLoading, setIsLoading] = useState(false);
 
   // info 挂载时加载一次模型目录，失败静默保留空列表

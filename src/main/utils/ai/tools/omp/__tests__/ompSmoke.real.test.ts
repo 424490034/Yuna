@@ -108,7 +108,7 @@ maybe('omp worker 真实冒烟', () => {
   });
 
   it('大结果读取：按 omp 原生 150KB 字节预算截断且透传 truncation 元数据', async () => {
-    // info omp 原版语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
+    // info omp 上游语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
     const bigContent = `${'A'.repeat(2 * 1024 * 1024)}\nEND-MARKER`;
     writeFileSync(join(cwd, 'big.txt'), bigContent, 'utf-8');
     const result = (await callTool('read', { path: 'big.txt:raw' })) as {

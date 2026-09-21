@@ -313,7 +313,7 @@ export const groupChatRoleRoutes = {
       data.id,
       updateData as Partial<Omit<GroupRoleSql, 'id' | 'roleId'>>,
     );
-    /* 角色更新后重新注入SOUL.md到绑定的Agent（参照AC-F03-006） */
+    /* 角色更新后重新注入SOUL.md到绑定的Agent（对应AC-F03-006） */
     if (result) {
       try {
         /* 查询该角色绑定的Agent列表 */
@@ -373,7 +373,7 @@ export const groupChatRoleRoutes = {
     return { success: result, data: result, error: null };
   },
 
-  /* 查询角色模板列表（参照ChatDev的roster.py + CrewAI的Agent定义）
+  /* 查询角色模板列表
    * 优先从数据库加载用户自定义模板，内置模板作为兜底
    */
   [NodeIPCServerUrl.OpenClawGroupChatRoleTemplateList]: async (

@@ -51,7 +51,7 @@ export const useEdgeAIChat = () => {
   return { data, chat };
 };
 
-// ─── SSE 流式（对齐终端）───
+// ─── SSE 流式（同终端）───
 
 // info 解析 SSE 数据行
 function parseSseChunk(chunk: string): AiChatSseEvent[] {
@@ -67,7 +67,7 @@ function parseSseChunk(chunk: string): AiChatSseEvent[] {
   return events;
 }
 
-// info Edge AI SSE 流式对话（对齐终端 fetchTerminalAiStream）
+// info Edge AI SSE 流式对话（同终端 fetchTerminalAiStream）
 export async function fetchEdgeAiStream(
   params: Record<string, unknown>,
   signal: AbortSignal,

@@ -16,7 +16,7 @@ import mainWindowHolder from '../../../../nodeServer/mainWindow';
 // info 新内核：自有页面注册表（接收 edge:view-register 上报，零旧代码）
 import { getEdgeViewRegistry } from '../edgePlaywright/edgeViewRegistry';
 
-/** EdgeIpcBridge — Edge 页面 IPC 桥接单例，对齐 TerminalIpcBridge 设计模式 */
+/** EdgeIpcBridge — Edge 页面 IPC 桥接单例，与 TerminalIpcBridge 设计模式一致 */
 export class EdgeIpcBridge {
   // info 会话 → 标签页映射（conversationId → SessionMapping）
   private sessionMappings = new Map<string, SessionMapping>();
@@ -338,7 +338,6 @@ export class EdgeIpcBridge {
   }
 }
 
-// info 全局单例（对齐 TerminalIpcBridge 的 getTerminalIpcBridge 模式）
 let bridgeInstance: EdgeIpcBridge | null = null;
 
 // info 获取 EdgeIpcBridge 单例

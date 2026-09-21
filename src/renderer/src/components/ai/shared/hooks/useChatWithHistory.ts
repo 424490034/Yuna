@@ -15,7 +15,7 @@ import { NodeIPCServerUrl } from '../../../../consts/request';
 import { getServePort } from '../../../../../setupAxios';
 import type { YuanMessagePart } from '../types/parts';
 
-// info 消息类型（与 AiChatMessage 对齐）
+// info 消息类型（与 AiChatMessage 一致）
 export interface ChatHistoryMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -164,7 +164,7 @@ function safeStringify(value: unknown): string {
   }
 }
 
-// info 待审批工具信息（与 useAiChat 的 PendingApproval 对齐）
+// info 待审批工具信息（与 useAiChat 的 PendingApproval 一致）
 export interface ChatPendingApproval {
   approvalId: string;
   toolCallId: string;
@@ -447,7 +447,7 @@ export function useChatWithHistory(
   );
 
   // info 锚点重生成：本地消息修剪到锚点 user 行，经统一流 regenerate-message trigger 重发
-  // info 主进程 EdgeChatContextProvider 按 parentAnchorId 建 assistant 兄弟分支（对齐直连 SSE anchor 语义）
+  // info 主进程 EdgeChatContextProvider 按 parentAnchorId 建 assistant 兄弟分支（与直连 SSE anchor 语义一致）
   const regenerateFrom = useCallback(
     (messageId: string) => {
       // info 在派生消息列表中定位锚点（须为 user 行）
@@ -472,7 +472,7 @@ export function useChatWithHistory(
   );
 
   // info 删除消息：主进程单行硬删除（子节点重挂父）+ 本地列表同步移除
-  // info 能力对齐桥接模式 onDeleteMessage（独立模式交付面，review R2）
+  // info 删除消息能力与桥接模式 onDeleteMessage 相同（独立模式交付面，review R2）
   const deleteMessage = useCallback(
     async (messageId: string) => {
       const idx = chatMessages.findIndex((m) => m.id === messageId);

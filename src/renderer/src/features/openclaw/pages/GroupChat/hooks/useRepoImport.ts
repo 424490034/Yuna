@@ -133,7 +133,7 @@ export function useRepoImport(): UseRepoImportReturn {
           failedMap.set(f.name, f.reason);
         }
 
-        /* 更新每项进度（使用与后端trim对齐的名称匹配） */
+        /* 更新每项进度（名称匹配与后端 trim 规则一致） */
         const updatedItems: ImportProgressItem[] = selectedEntries.map(
           (entry) => {
             const matchName = entry.agent.name.trim().slice(0, 20).trim();

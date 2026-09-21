@@ -122,7 +122,7 @@ export function resolveSlashMenuRow(entry: SlashMenuEntry, t: TFunction): SlashM
 }
 
 /**
- * 合并菜单触发前缀匹配（对齐 @ 菜单的全角兼容先例）：
+ * 合并菜单触发前缀匹配（沿用 @ 菜单的全角兼容先例）：
  * - 技能组前缀：`./` 及中文输入法全角变体 `．/` `。/` `．／` `。／`；
  * - 命令组前缀：`/` 及全角 `／`；
  * - `//` 仍为转义不触发。
@@ -146,7 +146,7 @@ export function matchMenuPrefix(s: string): { len: number; dotSlash: boolean } |
 
 /**
  * 首段为 `/...` 或 `./...`（含全角变体）且光标仍在「token」内（未到空格后的参数区）时返回查询词（不含前缀）。
- * plainPrefix：caret 前由 DOM 采样的纯文本前缀，须与首段文本对齐。
+ * plainPrefix：caret 前由 DOM 采样的纯文本前缀，须与首段文本一致。
  */
 export function getLeadingSlashCommandQuery(
 	firstSegmentText: string,

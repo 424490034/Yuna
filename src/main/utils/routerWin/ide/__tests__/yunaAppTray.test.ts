@@ -21,7 +21,7 @@ const createFakeWindow = (
     isMinimized?: boolean;
   },
 ) => {
-  // info 一次性事件监听表（挂在 webContents 上，与真实 API 对齐）
+  // info 一次性事件监听表（挂在 webContents 上，与真实 API 行为一致）
   const listeners = new Map<string, () => void>();
   return {
     isDestroyed: jest.fn(() => false),

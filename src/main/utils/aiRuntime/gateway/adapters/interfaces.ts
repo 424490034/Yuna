@@ -13,7 +13,6 @@ import type { ToolSet, UIMessage, UIMessageChunk } from 'ai'
 
 /**
  * Token usage projection carried on `message-metadata` UIMessageChunks emitted
- * by main's `AiService.streamText`. Mirrors the Cherry `MessageStats` projection
  * (`promptTokens` = input, `completionTokens` = output, `thoughtsTokens` =
  * reasoning). There is no raw input/output token field and no cache-token
  * breakdown on this channel.

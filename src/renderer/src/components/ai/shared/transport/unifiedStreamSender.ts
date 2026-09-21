@@ -4,7 +4,7 @@
 // info 发送能力（含 capabilities → edgeParams 合并语义，与组件内发送完全一致）
 // info 生命周期：组件挂载注册、卸载注销；多实例并存时最后注册者生效（单活跃面板场景）
 
-// info 发送函数签名（与 V2ChatContentChat.handleSendMessage 对齐）
+// info 发送函数签名（与 V2ChatContentChat.handleSendMessage 保持一致）
 export type UnifiedStreamSender = (
   text: string,
   modelId?: string,

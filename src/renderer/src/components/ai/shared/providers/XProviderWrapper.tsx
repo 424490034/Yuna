@@ -1,6 +1,6 @@
 // info XProviderWrapper — 使用 @ant-design/x 的 XProvider + antd ConfigProvider 包裹子组件
 // info 根据 useAiSharedThemeContext 动态切换 darkAlgorithm / defaultAlgorithm，保证 AI 对话 UI 适配深色/浅色主题
-// info 参考实现：features/wallpaper/themes/macos/index.tsx MacOSThemeWrapper
+// info 结构与 features/wallpaper/themes/macos/index.tsx 的 MacOSThemeWrapper 保持一致
 
 import { useEffect, useMemo } from 'react';
 import { XProvider } from '@ant-design/x';

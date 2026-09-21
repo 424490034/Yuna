@@ -232,7 +232,7 @@ export const EdgeElectronPage = () => {
     },
   });
 
-  // info 统一流发送状态（E2E 诊断源，对齐 useChatWithHistory 的 per-topic 状态同步）
+  // info 统一流发送状态（E2E 诊断源，与 useChatWithHistory 的 per-topic 状态同步保持一致）
   const e2eTopicId = conversationSessions.activeSessionId
     ? `edge:${conversationSessions.activeSessionId}`
     : '';

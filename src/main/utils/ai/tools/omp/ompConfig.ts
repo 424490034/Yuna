@@ -1,4 +1,4 @@
-// info AI 文件工具实现模式开关（灰度）：legacy=手写工具，omp=omp 原版代理工具（经 Bun worker）
+// info AI 文件工具实现模式开关（灰度）：legacy=手写工具，omp=omp 上游代理工具（经 Bun worker）
 // info env 优先（YUAN_AI_TOOLS_MODE=omp|legacy，开发/调试用），否则读 electron-store（默认 legacy）
 
 import Store from 'electron-store';

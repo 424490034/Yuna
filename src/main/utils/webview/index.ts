@@ -40,7 +40,7 @@ export function initializeWebViewListener(): void {
         return { action: 'deny' };
       }
 
-      // info 浏览器 surface（General/未识别 UA）：对齐 main.ts 主窗口处理方法，
+      // info 浏览器 surface（General/未识别 UA）：与主窗口处理方法一致，
       // 转发给宿主渲染层由 openInNewTab 开新 tab（allowpopups 生效后 guest 弹窗会
       // 进入本 handler，此前静默 deny 导致点击开新 tab 无反应）
       const hostWebContents = contents.hostWebContents;

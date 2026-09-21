@@ -1,5 +1,5 @@
 // info CLI 工具管理 MCP Server
-// info 对标 cherry-studio cherryCliTools，提供 cli_list/cli_search/cli_install 三工具
+// info 提供 cli_list/cli_search/cli_install 三工具
 // info cli_search 查询 mise registry 推荐安装配方；cli_install 委托 BinaryManager 按需安装（需审批）
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -10,7 +10,6 @@ import { getRuntimeBinDir } from '../../../../binary/binaryEnv';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
-// info 工具名常量(对齐 cherry-studio cherryCliTools)
 export const CLI_LIST_TOOL_NAME = 'cli_list';
 export const CLI_SEARCH_TOOL_NAME = 'cli_search';
 export const CLI_INSTALL_TOOL_NAME = 'cli_install';
@@ -44,7 +43,7 @@ function toJsonResult(value: unknown, isError = false): {
 }
 
 // info 工具清单条目类型（recipe 为 mise 安装配方，version 为当前应用版本）
-// info status 对齐 cherry ManagedCliStatus 语义：ready/not_installed 之外归为 unavailable
+// info status ManagedCliStatus 语义：ready/not_installed 之外归为 unavailable
 interface ToolInventoryEntry {
   name: string;
   path?: string;
@@ -74,7 +73,7 @@ async function executeCliList(): Promise<{
       });
     }
 
-    // info 聚合受管工具定义与应用快照（对齐 cherry getToolInventory：完整清单而非仅 bundled）
+    // info 聚合受管工具定义与应用快照（完整清单而非仅 bundled）
     const definitions = await BinaryManager.getToolDefinitions();
     const snapshots = await BinaryManager.getToolSnapshots();
     for (const definition of definitions) {

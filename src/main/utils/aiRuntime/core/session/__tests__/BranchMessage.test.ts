@@ -403,7 +403,7 @@ describe('handleSetActiveBranch', () => {
   });
 });
 
-// ─── createSibling 级联停用（fork 语义对齐 cherry）───
+// ─── createSibling 级联停用（fork 语义）───
 
 describe('createSibling 级联停用子孙行', () => {
   // 测试用例: fork 中间 user 消息时，源行及其整棵旧子树被停用
@@ -438,7 +438,7 @@ describe('createSibling 级联停用子孙行', () => {
   });
 });
 
-// ─── deleteMessage 重挂语义（对齐 cherry non-cascade delete）───
+// ─── deleteMessage 重挂语义（non-cascade delete）───
 
 describe('deleteMessage 重挂子节点', () => {
   // 测试用例: 删除中间行时，其子节点重挂到被删行的父节点

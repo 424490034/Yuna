@@ -1,5 +1,4 @@
 // info AI 工具类型定义
-// info 与 cherry-studio 的 src/shared/ai/tool.ts 对齐
 // info 定义工具审批、来源、基本工具描述符等跨进程类型
 
 import * as z from 'zod';

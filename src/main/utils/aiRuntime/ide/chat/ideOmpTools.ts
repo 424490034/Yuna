@@ -1,5 +1,5 @@
-// info IDE 侧 omp 工具适配：omp 模式下把 omp 原版五件套（read/write/edit/grep/glob）接入 IDE agent 工具集
-// info 模型契约与 omp 官方一致（原名 + 原版描述 + 原版参数），执行经 OmpWorkerClient RPC
+// info IDE 侧 omp 工具适配：omp 模式下把 omp 五件套（read/write/edit/grep/glob）接入 IDE agent 工具集
+// info 模型契约与 omp 官方一致（原名 + 描述 + 参数），执行经 OmpWorkerClient RPC
 // info write/edit 复用 IDE 既有审批门（gate key 沿用 write_file/edit_file，权限规则存量兼容）+ 写前快照 + 触碰徽标
 
 import { tool as aiTool } from 'ai';
@@ -212,7 +212,7 @@ function buildIdeOmpTool(
         { modelId: options.model, conversationId: options.threadId },
         async () => await proxyTool.executeWithContext?.(params, context),
       );
-      // info 写类成功后触碰登记（侧栏文件数徽标；对齐 IDE 自建 write_file/edit_file）
+      // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
       }

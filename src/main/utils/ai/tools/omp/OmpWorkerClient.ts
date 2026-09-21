@@ -1,4 +1,4 @@
-// info omp worker 主进程侧客户端：spawn 捆绑 Bun 常驻 worker，JSONL RPC 调用 omp 原版工具
+// info omp worker 主进程侧客户端：spawn 捆绑 Bun 常驻 worker，JSONL RPC 调用 omp 上游工具
 // info 生命周期：懒启动 → ready 握手 → 请求路由（超时/中止/流式）→ 崩溃自愈（退出后下次调用自动重启）
 
 import { spawn, type SpawnOptions } from 'node:child_process';

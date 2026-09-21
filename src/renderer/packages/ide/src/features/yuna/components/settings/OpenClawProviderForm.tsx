@@ -4,7 +4,7 @@
  * 与主应用「模型」页写入同一数据格式（ProviderAccount）与同一数据源（openclaw.json）：
  * - 新增：预设网格（vendors 动态拉取，仅 api_key/local 类）或自定义（custom）；
  * - 编辑：预填账户配置，密钥仅展示掩码 + 替换输入；
- * - 字段对齐 openclaw：显示名称 / API 密钥 / Base URL / 模型 ID / 多模型列表 /
+ * - 字段沿用 openclaw：显示名称 / API 密钥 / Base URL / 模型 ID / 多模型列表 /
  *   协议（custom·ollama）/ 多模态开关。
  */
 import { useCallback, useMemo, useState } from 'react';
@@ -43,7 +43,7 @@ export interface OpenClawProviderFormProps {
 	onCancel: () => void;
 }
 
-/** 协议选项（custom/ollama 可选，与 openclaw 对齐） */
+/** 协议选项（custom/ollama 可选，与 openclaw 保持一致） */
 const PROTOCOL_OPTIONS = [
 	'openai-completions',
 	'openai-responses',
@@ -154,7 +154,7 @@ export function OpenClawProviderForm({
 		}
 	}, [apiKey, apiProtocol, baseUrl, editing?.id, isCustomish, onValidate, selectedVendor, t]);
 
-	/** 提交保存（新增/编辑共用，字段校验对齐 openclaw 规则） */
+	/** 提交保存（新增/编辑共用，字段校验沿用 openclaw 规则） */
 	const handleSubmit = useCallback(async () => {
 		if (!selectedVendor) {
 			return;

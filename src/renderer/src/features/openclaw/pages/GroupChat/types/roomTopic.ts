@@ -1,6 +1,5 @@
 /**
  * 房间主题事件类型定义
- * 参照 AutoGen Group Chat Topic 与 UI Topic 设计
  * 将消息、流式响应、任务事件、通知事件统一归入 roomId 主题
  */
 import type { GroupMessage } from './message';

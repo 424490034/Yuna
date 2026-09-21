@@ -28,7 +28,7 @@ export type SettingsNavId =
   | 'autoUpdate'
   | 'browser';
 
-/** 与 `app:requestOpenSettings` 白名单及侧栏顺序对齐，供运行时校验导航 id */
+/** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'general',
   'appearance',
@@ -99,7 +99,7 @@ export type SettingsPageProps = {
   workspaceOpen: boolean;
   colorMode: AppColorMode;
   onChangeColorMode: (next: AppColorMode, origin?: ThemeTransitionOrigin) => void | Promise<void>;
-  /** 当前有效亮/暗，用于外观「恢复默认」与内置主题对齐 */
+  /** 当前有效亮/暗，用于外观「恢复默认」与内置主题保持一致 */
   effectiveColorScheme: 'light' | 'dark';
   appearanceSettings: AppAppearanceSettings;
   onChangeAppearanceSettings: (next: AppAppearanceSettings) => void | Promise<void>;

@@ -1,6 +1,5 @@
 // info 系统技能发现弹窗组件
 // info 扫描外部 CLI 工具技能目录，展示可导入的系统技能
-// info 参照 cherry-studio SystemSkillDialog
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Input, Button, Empty, Spin, Tag, message } from 'antd';
 import { SearchOutlined, ImportOutlined, CheckOutlined, ExclamationCircleOutlined, FolderOpenOutlined } from '@ant-design/icons';

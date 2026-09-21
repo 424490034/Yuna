@@ -2,7 +2,6 @@
 /**
  * 编排面板组件
  * 展示任务编排执行状态、子任务列表、并发指示器
- * 参照CrewAI的Process模式和LangGraph Supervisor设计
  */
 import React, { useCallback, useEffect, useRef, useMemo } from 'react';
 import {

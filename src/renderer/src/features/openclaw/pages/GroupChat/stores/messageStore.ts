@@ -1,7 +1,7 @@
 /**
  * 群聊消息 Store
  * Zustand状态管理，含消息列表、流式响应状态、分页游标等
- * 集成流式渲染节流器（参照Botgroup.chat）和消息去重器
+ * 集成流式渲染节流器和消息去重器
  */
 import { create } from 'zustand';
 import type {
@@ -85,7 +85,7 @@ const initialStreamingState: StreamingState = {
 
 /* 消息Store */
 export const useMessageStore = create<MessageState>((set, get) => {
-  /* 初始化流式渲染节流器（参照Botgroup.chat） */
+  /* 初始化流式渲染节流器 */
   const streamingRenderer = getStreamingRenderer();
   /* 初始化消息去重器 */
   const deduplicator = getMessageDeduplicator();
@@ -236,7 +236,7 @@ export const useMessageStore = create<MessageState>((set, get) => {
       }
       return;
     }
-    /* 文本和思考增量走节流器（参照Botgroup.chat的流式处理） */
+    /* 文本和思考增量走节流器 */
     streamingRenderer.appendDelta(roomId, agentId, deltaText, deltaType, payload);
   },
 

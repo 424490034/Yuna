@@ -7,7 +7,7 @@ import { homedir } from 'os';
 import { existsSync, mkdirSync } from 'fs';
 
 /**
- * 获取运行时二进制目录（cherry.bin 等价）
+ * 获取运行时二进制目录
  * 路径：~/.yuan-platform/bin
  */
 export function getRuntimeBinDir(): string {

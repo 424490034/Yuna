@@ -30,7 +30,7 @@ export interface TemporaryMessage {
 // info appendMessage 的输入 - 省略 id/createdAt/topicId（由后端生成）
 export type AppendMessageInput = Omit<TemporaryMessage, 'id' | 'createdAt' | 'topicId'>;
 
-// info persistAssistant 的输入 - 与持久化后端接口对齐
+// info persistAssistant 的输入 - 与持久化后端接口一致
 export interface PersistAssistantInput {
   // info 最终消息（流结束时的累积内容，可选 - 流错误时可能为空）
   finalMessage?: { content: string; parts?: PersistentMessagePart[] };

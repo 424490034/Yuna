@@ -3,7 +3,6 @@
  */
 // info McpClientRuntime 批量并发预热 TDD 测试
 // info 覆盖: 批量预热 / 并发限制 / 失败隔离 / 已预热跳过 / 超时处理 / 空列表 / 混合状态
-// info 基准参照: cherry-studio McpCatalogService.prewarmActiveServerTools
 
 // info mock logger 避免 Electron 依赖链加载失败
 jest.mock('../../../logger', () => ({

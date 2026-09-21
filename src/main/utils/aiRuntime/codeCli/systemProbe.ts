@@ -1,4 +1,4 @@
-// info 系统 PATH 已安装 CLI 探测（对齐原版 availability.source=system 语义）
+// info 系统 PATH 已安装 CLI 探测（availability.source=system 语义）
 // info 识别用户系统已有安装，避免面板重复安装；命中即视为「已安装（系统）」，不参与升级/卸载
 import { resolve } from 'node:path';
 import { aiLogger } from '../../logger';

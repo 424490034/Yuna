@@ -1,6 +1,5 @@
 /**
  * 消息输入组件
- * 仿造Botgroup.chat的ChatInput组件
  * 支持文本输入、回复引用、@提及选择器、发送消息、快捷键
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';

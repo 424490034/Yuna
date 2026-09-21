@@ -63,7 +63,7 @@ export function isClawXDesktopSessionKey(sessionKey: string): boolean {
 
 /**
  * Gateway may register channel sessions before any real user message (e.g. bot
- * added to a group, webhook ping). Hide those placeholder entries from ClawX
+ * added to a group, webhook ping). Hide those placeholder entries from the
  * sidebar — they have no preview text, no derived title, and no display name.
  */
 export function isPlaceholderChannelSession(session: ChatSession): boolean {

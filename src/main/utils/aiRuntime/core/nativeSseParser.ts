@@ -50,7 +50,7 @@ interface StreamState {
   textStarted: boolean;
   reasoningId: string;
   reasoningStarted: boolean;
-  /** <think> 围栏状态（QWQ/DeepSeek-R1/GLM 等 OpenAI 兼容网关内联思考；对齐 Async openaiAdapter） */
+  /** <think> 围栏状态（QWQ/DeepSeek-R1/GLM 等 OpenAI 兼容网关内联思考） */
   thinkMode: 'none' | 'think';
   /** <think>/</think> 半标签跨帧缓冲 */
   thinkPending: string;
@@ -120,7 +120,7 @@ const THINK_OPEN = '<think>';
 const THINK_CLOSE = '</think>';
 const THINK_FENCE_ID = 'reasoning-fence';
 
-/** 流式工具参数累计上限（对齐 Async maxStreamingToolArgChars 默认 2M，env 可覆盖、下限 10k） */
+/** 流式工具参数累计上限（默认 2M，env 可覆盖、下限 10k） */
 const DEFAULT_MAX_STREAMING_TOOL_ARG_CHARS = 2_000_000;
 
 function maxStreamingToolArgChars(): number {
@@ -144,7 +144,7 @@ function partialTagSuffixLength(buffer: string): number {
 }
 
 /**
- * 正文增量经 <think> 围栏状态机分发（对齐 Async openaiAdapter content 状态机）：
+ * 正文增量经 <think> 围栏状态机分发（openaiAdapter content 状态机）：
  * <think>…</think> 内文本映射为 reasoning 流，其余为正文；半标签跨帧缓冲保序。
  */
 function* emitTextOrThink(
@@ -288,7 +288,7 @@ export async function* parseSseStream(
     }
 
     if (chunk.usage) {
-      // info cache/reasoning 明细提取（对齐 openai 兼容 details 与 DeepSeek 字段；
+      // info cache/reasoning 明细提取（采用 openai 兼容 details 与 DeepSeek 字段；
       // info extractStepUsage 的 cacheRead/reasoningTokens 对 native 模型此前恒 0）
       const usageRec = chunk.usage as SseChunk['usage'] & {
         prompt_tokens_details?: { cached_tokens?: number };
@@ -388,7 +388,7 @@ export async function* parseSseStream(
         }
 
         toolCallState.argsAcc += deltaArguments;
-        // info 参数累计上限（对齐 Async maxStreamingToolArgChars）：异常/恶意网关防内存失控；
+        // info 参数累计上限：异常/恶意网关防内存失控；
         // info 抛错终止整个流（外层 catch 统一产出 error part 与 error finishReason）
         if (toolCallState.argsAcc.length > maxStreamingToolArgChars()) {
           throw new Error(

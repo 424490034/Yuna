@@ -9,7 +9,7 @@ import { getYunaChildWindow, getYunaWindowById } from '../../../routerWin/ide/yu
 /** 控制命令推送通道（渲染层 subscribeBrowserControl 监听） */
 export const YUNA_BROWSER_CONTROL_CHANNEL = 'yuna-shell:browserControl';
 
-/** 浏览器配置形状（与渲染层 BrowserSidebarSettingsConfig 结构对齐的服务端子集） */
+/** 浏览器配置形状（与渲染层 BrowserSidebarSettingsConfig 结构一致的服务端子集） */
 export type YunaBrowserConfigLike = {
   userAgent?: string;
   acceptLanguage?: string;
@@ -21,7 +21,7 @@ export type YunaBrowserConfigLike = {
   fingerprint?: Record<string, unknown>;
 };
 
-/** 控制命令类型（与 AgentBrowserWindowSurface 的 BrowserControlPayload 对齐） */
+/** 控制命令类型（与 AgentBrowserWindowSurface 的 BrowserControlPayload 一致） */
 export type YunaBrowserControlCommand = {
   commandId: string;
   type:

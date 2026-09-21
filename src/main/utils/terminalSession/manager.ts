@@ -21,7 +21,7 @@ import type {
 // 终端输出缓存最大长度
 const TERMINAL_OUTPUT_BUFFER_LIMIT = 200000;
 
-// 输出广播攒批上限字符数（对齐全能终端链路 terminalSessionService 的同款机制）
+// 输出广播攒批上限字符数（与 terminalSessionService 的同款机制）
 const MAX_BROADCAST_CHUNK_CHARS = 64 * 1024;
 
 // 默认终端列数
@@ -101,7 +101,7 @@ class TerminalSessionManager {
 
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const cwd = resolveTerminalCwd(params.cwd);
-    // info PowerShell 强制 UTF-8 编码启动（对齐全能终端链路）：中文 Windows 默认 GBK，
+    // info PowerShell 强制 UTF-8 编码启动：中文 Windows 默认 GBK，
     // info agent TUI 的 UTF-8 输出被 conpty 按 GBK 解码会多字节边界错乱，TUI 内容错位
     const spawnArgs =
       os.platform() === 'win32' ? buildPowerShellInteractiveArgs() : [];
@@ -241,7 +241,7 @@ class TerminalSessionManager {
     }
   }
 
-  // 排队广播输出：攒批合并（对齐全能终端链路），超过上限立即刷出，否则等下一个 setImmediate
+  // 排队广播输出：攒批合并，超过上限立即刷出，否则等下一个 setImmediate
   private queueBroadcastOutput(
     session: TerminalSessionEntity,
     data: string,

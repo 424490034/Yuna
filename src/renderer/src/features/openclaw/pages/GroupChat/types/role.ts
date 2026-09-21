@@ -1,7 +1,7 @@
 /**
  * 角色配置与绑定类型定义
  * 包含角色实体、能力标签、模型层级、绑定关系、模板、请求参数、响应类型等
- * 参照 CrewAI Agent=Role+Goal+Backstory 三段式定义
+ * 角色实体采用 角色/目标/背景 三段式描述
  */
 
 /* 角色能力标签枚举 */
@@ -58,11 +58,11 @@ export interface RoleDefinition {
   name: string;
   /* 角色描述 */
   description: string;
-  /* 角色标签 Role（CrewAI 三段式之一） */
+  /* 角色标签 Role（三段式之一） */
   role: string;
-  /* 角色目标 Goal（CrewAI 三段式之二） */
+  /* 角色目标 Goal（三段式之二） */
   goal: string;
-  /* 角色背景 Backstory（CrewAI 三段式之三） */
+  /* 角色背景 Backstory（三段式之三） */
   backstory: string;
   /* 能力标签列表 */
   capabilities: RoleCapability[];
@@ -122,7 +122,7 @@ export interface AgentBinding {
   customSystemPrompt: string | null;
 }
 
-/* Agent简要信息（对齐 OpenClaw AgentSummary 实际结构） */
+/* Agent简要信息（与 OpenClaw AgentSummary 结构保持一致） */
 export interface AgentSummary {
   /* Agent唯一标识 */
   id: string;

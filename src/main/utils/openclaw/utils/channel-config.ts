@@ -31,11 +31,11 @@ const FEISHU_PLUGIN_ID_CANDIDATES = ['feishu-openclaw-plugin', 'openclaw-lark'] 
 const DEFAULT_ACCOUNT_ID = 'default';
 // info 顶层 schema (additionalProperties:false) 不包含 `defaultAccount` 的渠道集合。
 // 这些渠道仍使用多账号 `accounts` 映射，但在持久化前剥离 `defaultAccount`，
-// 避免插件 schema 校验失败。ClawX 在 `defaultAccount` 缺失时回退到 DEFAULT_ACCOUNT_ID。
+// 避免插件 schema 校验失败。插件在 `defaultAccount` 缺失时回退到 DEFAULT_ACCOUNT_ID。
 const CHANNELS_OMIT_DEFAULT_ACCOUNT_KEY = new Set(['dingtalk']);
 
 // info 账号 payload 内含嵌套严格 schema 对象的渠道集合。
-// ClawX 在保存时可能意外加入 UI 便利字段而破坏这些嵌套映射的 schema，
+// 插件在保存时可能意外加入 UI 便利字段而破坏这些嵌套映射的 schema，
 // 因此将 sanitize 范围严格限定在已知嵌套映射，保证本地配置保存后仍兼容 OpenClaw。
 const DISCORD_GUILD_CHANNEL_KEYS_TO_KEEP = new Set([
     'autoArchiveDuration',
@@ -98,7 +98,7 @@ function sanitizeDiscordGuildChannelConfig(channelConfig: unknown): void {
 
     const record = channelConfig as Record<string, unknown>;
 
-    // info 兼容旧版 ClawX 生成的形态: { allow: true, requireMention: true }
+    // info 兼容旧版插件生成的形态: { allow: true, requireMention: true }
     // OpenClaw 当前 DiscordGuildChannelConfig 不含 `allow`，用 `enabled` 表达 deny/allow。
     if (record.allow === false && record.enabled === undefined) {
         record.enabled = false;

@@ -1,6 +1,5 @@
 /**
  * MCP (Model Context Protocol) 设置面板
- * 对标 Cursor 的 MCP 配置界面
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

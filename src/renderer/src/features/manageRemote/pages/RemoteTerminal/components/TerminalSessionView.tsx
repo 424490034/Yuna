@@ -51,7 +51,7 @@ const termOptions: ITerminalOptions = {
   theme: {
     foreground: '#ffffff',
     // info 必须使用不透明背景：透明背景(alpha<1)会触发 xterm WebGL 渲染器滚动残留/重影（xtermjs#5847）
-    // info 取色对齐主终端 components/Terminal 的 #0c0c0c
+    // info 取色与主终端 components/Terminal 的 #0c0c0c 保持一致
     background: '#0c0c0c',
     cursor: '#ffffff',
     black: '#000000',

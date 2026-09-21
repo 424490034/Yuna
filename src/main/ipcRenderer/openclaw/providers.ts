@@ -4,8 +4,7 @@ import { getGatewayManager } from '../../utils/nodeServer/server/openclaw/instan
 
 /**
  * Provider configuration (matches Gateway RPC `providers.*` payload shape).
- * Inline definition — ClawX v0.5.3 removed the shared `ProviderConfig` from
- * gateway/client.ts; this local copy covers the IPC handler's needs.
+ * Inline definition — this local copy covers the IPC handler's needs.
  */
 export interface ProviderConfig {
   id: string;

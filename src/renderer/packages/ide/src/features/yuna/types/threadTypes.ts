@@ -24,7 +24,7 @@ export type ThreadListVersion = {
 
 import type { UserMessagePart } from '../utils/messageParts';
 
-/** aside 消息任务元数据（后台任务结果投递卡片数据源；与主进程 IdeChatAsyncJobMeta 字段对齐） */
+/** aside 消息任务元数据（后台任务结果投递卡片数据源；与主进程 IdeChatAsyncJobMeta 字段一致） */
 export type ChatAsyncJobMeta = {
 	jobId: string;
 	type: string;

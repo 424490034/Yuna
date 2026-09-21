@@ -250,7 +250,7 @@ export function payloadsOf(
   return sent.filter((entry) => entry.channel === channel).map((e) => e.payload);
 }
 
-// info IPC 通道常量（与 IpcWebContentsListener 对齐）
+// info IPC 通道常量（与 IpcWebContentsListener 一致）
 export const IPC_CHANNELS = {
   chunk: 'edge-ai-stream:chunk',
   done: 'edge-ai-stream:done',

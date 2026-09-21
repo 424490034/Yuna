@@ -172,7 +172,7 @@ export function trimComposerDraftBoundaryBlankLines(
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope';
 
 // info 合并知识库作用域部件（替换既有作用域部件，保留全部内容部件）
-// info 与 cherry-studio-main 的 uiParts.withKnowledgeScopePart 对齐：
+// info 处理方式与 uiParts.withKnowledgeScopePart 相同：
 // info   有选中知识库时追加 data-knowledge-scope 部件；无选中时移除旧作用域部件
 export function withKnowledgeScopePart(
   parts: CherryMessagePart[],

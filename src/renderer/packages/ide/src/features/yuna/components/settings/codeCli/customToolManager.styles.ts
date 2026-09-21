@@ -88,7 +88,7 @@ export const EmptyHint = styled.div`
   background: ${codeCliTheme.bgSurface};
 `;
 
-// info 添加自定义工具按钮（虚线通栏，对齐添加供应商先例）
+// info 添加自定义工具按钮（虚线通栏，沿用添加供应商先例）
 export const AddButton = styled(Button)`
   width: 100%;
   height: 44px;

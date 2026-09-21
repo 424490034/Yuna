@@ -117,7 +117,7 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		refreshStatus: refreshReferenceStatus,
 	});
 
-	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，对齐 VS Code 多根 SCM 语义）；失联 folder 跳过
+	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，多根 SCM 语义）；失联 folder 跳过
 	const referenceFolders = useMemo(
 		() => folders.filter((f) => f.kind === 'reference' && f.exists !== false),
 		[folders]
@@ -164,7 +164,7 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		(ref: YunaFolder) => {
 			const paths = referenceChangedPaths[ref.rootKey] ?? [];
 			const isRepo = referenceIsRepo[ref.rootKey];
-			// info 仓库根无变更时不占 SCM 空间（对齐 VS Code）；非 git 仓库根显示灰态文案
+			// info 仓库根无变更时不占 SCM 空间；非 git 仓库根显示灰态文案
 			if (paths.length === 0 && isRepo !== false) {
 				return null;
 			}
@@ -228,7 +228,7 @@ const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				</div>
 			) : (
 				<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">
-					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（对齐 VS Code 多根 SCM 聚合语义） */}
+					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（多根 SCM 聚合语义） */}
 					{gitUnavailableReason !== 'none' ? (
 						<div className="ref-editor-sidebar-file-list">
 							<div className="ref-editor-sidebar-empty">

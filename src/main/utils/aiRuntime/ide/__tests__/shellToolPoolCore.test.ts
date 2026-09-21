@@ -20,7 +20,7 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(checkCommandSideEffects('git status')).toBeNull();
     expect(checkCommandSideEffects('npm test')).toBeNull();
     expect(checkCommandSideEffects('echo "a > b"')).toBeNull();
-    // info 无副作用重定向目标放行（对齐 Async allowedRedirectTarget）
+    // info 无副作用重定向目标放行
     expect(checkCommandSideEffects('npm test >/dev/null 2>&1')).toBeNull();
     expect(checkCommandSideEffects('node build.js > NUL')).toBeNull();
     expect(checkCommandSideEffects('prog 2>/dev/null')).toBeNull();
@@ -39,7 +39,7 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(truncateCommandOutput('short')).toBe('short');
     const long = `${'x'.repeat(99_999)}tail`;
     const truncated = truncateCommandOutput(long);
-    // info 保尾部语义（对齐 Async 环形缓冲）：尾部原文保留 + 头部省略提示（英文，对齐工具输出语言约定）
+    // info 保尾部语义（环形缓冲）：尾部原文保留 + 头部省略提示（英文，采用工具输出语言约定）
     expect(truncated).toContain('head');
     expect(truncated).toContain('omitted');
     expect(truncated).toContain('tail');
@@ -91,7 +91,7 @@ describe('teamToolPoolCore 专家工具池', () => {
 
   it('主对话专属工具强制剥离（plan_submit_draft）', () => {
     const withPlanTool = [...base, 'plan_submit_draft'];
-    // info 空白名单全量路径同样剥离（对齐 Async 团队专家工具面）
+    // info 空白名单全量路径同样剥离（团队专家工具面）
     expect(buildSpecialistToolNames(withPlanTool, undefined)).not.toContain('plan_submit_draft');
     // info 白名单显式携带也无法进入（强制剥离优先于白名单）
     expect(buildSpecialistToolNames(withPlanTool, ['plan_submit_draft'])).not.toContain(

@@ -1,4 +1,4 @@
-// info DevicePicker：设备选择浮层（对齐 VS Code showDevicePicker QuickPick 交互）
+// info DevicePicker：设备选择浮层
 // info 定位：主进程 select-usb-device 等事件触发后推送 device-request，本组件展示候选列表；
 // info 用户点选 → selectDevice op 回传 deviceId；取消/关闭 → 回传空值由主进程 callback 取消请求。
 // info 置于 Content 层渲染（EdgeWebView 容器 display:none 时浮层仍可见）
@@ -7,14 +7,14 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 
-// info 设备候选（对齐主进程 BrowserDeviceCandidate 数据契约）
+// info 设备候选（与主进程 BrowserDeviceCandidate 数据契约保持一致）
 export interface BrowserDeviceCandidate {
   deviceId: string;
   label: string;
   detail?: string;
 }
 
-// info 设备选择请求负载（对齐主进程 device-request 事件 payload）
+// info 设备选择请求负载（与主进程 device-request 事件 payload 保持一致）
 export interface DeviceRequestPayload {
   deviceType: 'usb' | 'serial' | 'hid' | 'bluetooth';
   requestId: string;
@@ -175,7 +175,7 @@ export const DevicePicker = memo<DevicePickerProps>(
       setDevices(request?.devices ?? []);
     }, [request]);
 
-    // info Esc 关闭 = 取消请求（对齐 QuickPick onDidHide → selectDevice(requestId, null)）
+    // info Esc 关闭 = 取消请求（触发 selectDevice(requestId, null)）
     useEffect(() => {
       if (!request) {
         return;

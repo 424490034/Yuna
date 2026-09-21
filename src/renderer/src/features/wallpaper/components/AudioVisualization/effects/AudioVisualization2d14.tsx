@@ -42,7 +42,6 @@ const darkenRgb = (c: Rgb, amountRaw: number): Rgb => {
   };
 };
 
-// 魔法阵音频可视化 - 移植自 magic.html
 export const AudioVisualization2d14 = ({ className, style }: CommonProps) => {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);

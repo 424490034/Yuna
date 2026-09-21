@@ -1,7 +1,6 @@
 /**
  * @jest-environment node
  */
-// info appendSiblingAssistant 单元测试（regenerate-message 语义，对齐 cherry-studio）
 // info 覆盖：锚点下创建 assistant 占位、siblings group 继承/分配/回填、非法锚点拒绝
 
 // info mock logger 避免 Electron 依赖链加载失败
@@ -149,7 +148,7 @@ describe('appendSiblingAssistant', () => {
     expect(result).toBeUndefined();
   });
 
-  // info 原位重试：锚点下最新失败 assistant 行被重置复用，不新建行（cherry retryMessageId 语义）
+  // info 原位重试：锚点下最新失败 assistant 行被重置复用，不新建行（原位重试语义）
   it('失败 assistant 行原位重试', async () => {
     const { manager, backend, topicId } = await setup();
     const anchor = await createMessage(backend, topicId, { role: 'user', content: 'q' });

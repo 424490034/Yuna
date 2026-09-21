@@ -295,7 +295,7 @@ function buildMiseEnv(): Record<string, string | undefined> {
 /**
  * 执行 mise 命令（隔离环境 + 超时）
  * 返回 stdout；失败以 stderr 摘要抛出。mise 二进制未就绪时抛出可读错误
- * info opts.includePrerelease：启用预发布版本（MISE_PRERELEASES=1，对齐原版 DSH 安装）
+ * info opts.includePrerelease：启用预发布版本（MISE_PRERELEASES=1，DSH 安装）
  * info opts.shellOutNpm：npm 包以 shell-out 包装（MISE_NPM_SHELL_OUT=1 + MISE_NPM_PACKAGE_MANAGER=npm）
  * info opts.prependPath：将指定目录前置到 PATH（shell-out 场景注入 node runtime bin）
  * info opts.extraEnv：附加子进程环境（pipx 后端注入 UV_PYTHON 解释器指定等，覆盖同名默认变量）
@@ -346,7 +346,7 @@ export async function runMise(
 /**
  * 将 npm 包 spec（`name` 或 `name@version`）转换为 mise 安装工具 spec
  * info registry（aqua）后端：以 preset.executable 为工具名，版本号从包 spec 尾部提取（无版本时 latest）
- * info npm 后端：保留 `npm:` 前缀（无版本号显式 `@latest`，对齐原版 requested 默认值）
+ * info npm 后端：保留 `npm:` 前缀（无版本号显式 `@latest`，requested 默认值）
  */
 function toMiseToolSpec(pkgSpec: string, preset?: CodeCliToolPreset): string {
   const hasVersion = /@\d/.test(pkgSpec);
@@ -381,7 +381,7 @@ function parseInstalledVersion(stdout: string): string | null {
 /**
  * shell-out 安装前置：确保 node runtime 已安装并返回其 bin 目录
  * info MISE_NPM_SHELL_OUT=1 时 mise 生成的 npm shim 依赖 PATH 中可用的 node/npm，
- * info 故需先将 runtime 单独就绪（对齐原版 prepareNpmRuntime 的 prependPath 语义）
+ * info 故需先将 runtime 单独就绪（prepareNpmRuntime 的 prependPath 语义）
  */
 async function ensureNodeRuntimeForShellOut(): Promise<string> {
   if (!existsSync(getMiseNodeExecutablePath())) {
@@ -396,7 +396,6 @@ async function ensureNodeRuntimeForShellOut(): Promise<string> {
 /**
  * 安装/升级 CLI 工具（mise 托管）
  * pkg 支持 `name@version` 定向版本（未指定则 latest）
- * info 命令序列：mise use -g <runtime> <toolSpec> + mise reshim（对齐原版安装配方）
  * info preset.install === 'registry'：aqua 原生二进制安装（miseTool 为可执行名，无需 node runtime）
  * info preset.misePrerelease：安装预发布版本（--minimum-release-age 0s + MISE_PRERELEASES=1）
  * info preset.miseNpmShellOut：npm 包以 shell-out 包装，node runtime 单独就绪并前置 PATH
@@ -584,7 +583,7 @@ async function resolveNativeBinaryPatch(
         { optionalDependencies?: Record<string, string> }
       >;
     };
-    // info 优先实际安装版本对应的元数据条目（对齐 wrapper 版本），缺失时回退 dist-tags.latest
+    // info 优先实际安装版本对应的元数据条目（采用 wrapper 版本），缺失时回退 dist-tags.latest
     const versionEntry =
       meta.versions?.[mainVersion] ??
       meta.versions?.[meta['dist-tags']?.latest ?? ''];
@@ -697,7 +696,6 @@ export async function patchNpmNativeBinary(
 
 /**
  * 卸载 CLI 工具（mise 托管）
- * info 命令序列：mise unuse -g + mise uninstall --all + mise reshim（对齐原版清理）
  * info registry 后端同样以 preset.miseTool（可执行名）作为 spec
  */
 export async function uninstallPackage(
@@ -791,7 +789,7 @@ export async function getLatestVersion(
 }
 
 /**
- * 清理工具不再使用的旧版本安装（升级后回收磁盘空间，对齐原版 upgrade 配方）
+ * 清理工具不再使用的旧版本安装（升级后回收磁盘空间，upgrade 配方）
  * info mise prune <tool>：仅保留当前 config 所需版本，删除其余废弃版本
  * info 容错：prune 失败不影响升级结果（GC 属尽力而为，由调用方吞错）
  */

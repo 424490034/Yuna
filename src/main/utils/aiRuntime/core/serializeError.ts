@@ -3,7 +3,7 @@
 // info   - 兼容 AI SDK 各类错误（AI_APICallError / AI_NoSuchToolError 等），提取其专属字段
 // info   - 兼容 yuan-platform 的 AiRuntimeError（code/detail/retryable/statusCode）
 // info   - 处理循环引用和 bigint，保证 JSON.stringify 安全
-// info   - 字段提取顺序与 renderer 端 type guards 对齐（discriminant 字段必传）
+// info   - 字段提取顺序与 renderer 端 type guards 一致（discriminant 字段必传）
 
 // info 可序列化的值类型
 export type Serializable =

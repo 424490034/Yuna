@@ -2,7 +2,6 @@
  * Notepad 文件读写 API
  *
  * 封装文件读取和写入的自定义 hooks，遵循项目规范强制使用 useRequest。
- * 参照 project/apis 的模块组织模式。
  */
 import { NodeIPCServerUrl } from '../../../../src/consts/request';
 import { useRequest } from '../../../hooks/useRequest';

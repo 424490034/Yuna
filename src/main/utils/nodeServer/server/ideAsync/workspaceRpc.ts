@@ -220,7 +220,7 @@ function updateRoot(rootRaw: string): string {
   const root = path.resolve(rootRaw);
   const snapshot = readSnapshot();
   snapshot.root = root;
-  // info 挂载目录即 folder 身份（原工作区身份随切走而弃，对齐 VS Code 切换语义）：
+  // info 挂载目录即 folder 身份（原工作区身份随切走而弃）：
   // info untitled 临时标记一并清除（切走即弃），否则残留标记会让后续 addReference 误判 untitled 态
   snapshot.untitledConfigPath = null;
   snapshot.identity = folderIdentityOf(root);
@@ -419,7 +419,7 @@ async function scanSkillRoot(
       const content = await fs.readFile(path.join(baseDirAbs, slug, 'SKILL.md'), 'utf-8');
       const meta = parseSkillFrontmatter(content);
       skills.push({
-        // info id 前缀与渲染层约定对齐：ws-skill-*（项目级）/ global-skill-*（用户级）
+        // info id 前缀与渲染层约定一致：ws-skill-*（项目级）/ global-skill-*（用户级）
         id: `${origin === 'user' ? 'global-skill' : 'ws-skill'}-${slug}`,
         slug,
         name: meta.name ?? slug,
@@ -701,7 +701,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       };
       // info 单向身份升级（仅作用于当前挂载工作区；mainPath 历史绑定不升级当前身份）：
       // folder 态绑定首个子项目 → 创建 untitled 临时工作区文件，身份随之切换；
-      // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界，对齐 VS Code）；
+      // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界）；
       // untitled 态再添加 → 同步重写临时文件内容（保持 refs 与文件一致，保存时不丢）
       if (!mainPathRaw && !snapshot.untitledConfigPath) {
         const dir = untitledWorkspacesDir();
@@ -846,7 +846,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     }
 
     // info 原生保存对话框：untitled 组合工作区另存路径选择（默认主项目父目录/<主项目名>.yuna-workspace；
-    // info 对齐 VS Code 退出保存链路：Save 键 → 系统对话框选路径 → saveUntitled 落盘）
+    // info 退出保存链路：Save 键 → 系统对话框选路径 → saveUntitled 落盘）
     case 'workspace:pickSaveUntitledPath': {
       if (!root) {
         return { ok: false, error: 'no-workspace' };
@@ -941,7 +941,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 最近工作区列表（逐项存在性过滤：已删除/不可达条目不再返回并同步修剪持久化列表。
     // info 目录条目返回 paths；.yuna-workspace 文件条目返回 workspaceFiles（组合工作区身份保留，
-    // info 不再按 isDirectory 误删——对齐 VS Code 最近列表的 workspace 文件身份语义）
+    // info 不再按 isDirectory 误删——最近列表的 workspace 文件身份语义）
     case 'workspace:listRecents': {
       const snapshot = readSnapshot();
       // info 逐项分类：目录条目 / workspace 文件条目 / 失效（null）
@@ -968,7 +968,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       const paths = kept.map((c) => c.dir).filter((p): p is string => Boolean(p));
       const workspaceFiles = kept.map((c) => c.wsFile).filter((p): p is string => Boolean(p));
-      // info 统一 MRU 序条目列表（对齐 VS Code IRecentlyOpened.workspaces 语义：目录与 workspace 文件
+      // info 统一 MRU 序条目列表（IRecentlyOpened.workspaces 语义：目录与 workspace 文件
       // info 混排、保留原始最近打开顺序），供顶部菜单等需完整顺序的 UI 消费
       const recents = kept.map((c) =>
         c.wsFile
@@ -1001,7 +1001,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, paths, workspaceFiles, recents, refsByPath };
     }
 
-    // info 清空最近打开列表（对齐 VS Code Clear Recently Opened 语义）
+    // info 清空最近打开列表（Clear Recently Opened 语义）
     case 'workspace:clearRecents': {
       const snapshot = readSnapshot();
       snapshot.recents = [];
@@ -1127,7 +1127,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         if (isLikelyBinaryBuffer(buf)) {
           return { ok: false, error: 'binary-file' };
         }
-        // info 编码嗅探（对齐 Async readTextFileSyncWithMetadata）：非 UTF-8 文件返回实际编码，
+        // info 编码嗅探（readTextFileSyncWithMetadata）：非 UTF-8 文件返回实际编码，
         // 渲染层写回时透传 encoding 即可按原编码落盘，避免 GBK/UTF-16 编辑重编码乱码
         const decoded = decodeTextBuffer(buf);
         return { ok: true, content: decoded.text, encoding: decoded.encoding };
@@ -1139,7 +1139,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 文本预览（侧栏预览面板；对齐渲染端 SafeTextPreviewReadResult 契约，按 maxBytes 字节截断；可选 rootKey 指向参考项目）
+    // info 文本预览（侧栏预览面板；与渲染端 SafeTextPreviewReadResult 契约一致，按 maxBytes 字节截断；可选 rootKey 指向参考项目）
     case 'fs:readTextPreview': {
       const rel = asString(argAt(args, 0));
       const options = asRecord(argAt(args, 1));
@@ -1194,7 +1194,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       try {
         await fs.mkdir(path.dirname(target.abs), { recursive: true });
-        // info 写入编码（对齐 Async 写前嗅探保留原编码）：
+        // info 写入编码（写前嗅探保留原编码）：
         // 显式 encoding 参数优先（渲染层从读响应透传）；未传且覆盖已有文件时嗅探原编码回写，
         // 避免 GBK/UTF-16 文件被强制 utf-8 重编码；新建文件恒 utf-8
         let writeEncoding = asString(argAt(args, 2)).trim();
@@ -1253,7 +1253,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!resolveInRoot(target.folder.absPath, path.relative(target.folder.absPath, nextAbs))) {
         return { ok: false, error: 'path-outside-workspace' };
       }
-      // info 目标已存在显式拒绝（对齐 Async 'destination exists'）：直接 rename 会静默覆盖
+      // info 目标已存在显式拒绝（destination exists）：直接 rename 会静默覆盖
       if (nodeFsExistsSync(nextAbs)) {
         return { ok: false, error: 'destination exists' };
       }
@@ -1286,7 +1286,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: gateError };
       }
       const abs = target.abs;
-      // info 存在性检查（对齐 Async 'not found'）：force 删除对不存在路径假成功会掩盖状态
+      // info 存在性检查（not found 拒绝）：force 删除对不存在路径假成功会掩盖状态
       if (!nodeFsExistsSync(abs)) {
         return { ok: false, error: 'not found' };
       }
@@ -1465,7 +1465,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             ? { ok: true }
             : { ok: false, code: 'tool-unavailable' };
         }
-        // info Trae 打开工作区：对齐平台 project 功能 openTraeOrder——优先已安装 exe，回退 PATH 内 trae CLI
+        // info Trae 打开工作区：优先已安装 exe，回退 PATH 内 trae CLI
         if (tool === 'trae') {
           const traeInfo = getSoftwareInfo('trae');
           if (traeInfo?.exePath && nodeFsExistsSync(traeInfo.exePath)) {
@@ -1521,7 +1521,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     }
 
     // info 系统调用：默认程序打开（相对路径 → 沙箱解析；绝对路径直接使用，
-    // info 支持 transcript 等应用自身数据文件（位于 workspace 之外；对齐原版 shellHandlers 语义））
+    // info 支持 transcript 等应用自身数据文件（位于 workspace 之外；shellHandlers 语义））
     case 'shell:openDefault': {
       const rel = asString(argAt(args, 0)).replace(/\\/g, '/');
       if (!rel) {

@@ -1,5 +1,5 @@
 // info 编码 CLI 工具常量定义
-// info 11 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案（原版为 i18n key），图标使用 @lobehub/icons 品牌图标
+// info 11 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为中文文案，图标使用 @lobehub/icons 品牌图标
 import {
   ClaudeCode,
   Codex,
@@ -86,7 +86,7 @@ export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
   [CodeCli.DEEPSEEK_HARNESS]: '缺少 Anthropic 或 OpenAI 兼容协议的模型供应商',
 };
 
-// info 协议兼容判断（与后端 configBuilders 注入逻辑对齐）
+// info 协议兼容判断（与后端 configBuilders 注入逻辑保持一致）
 const hasAnthropic = (p: ProviderAccount): boolean =>
   p.apiProtocol === 'anthropic-messages';
 const hasChat = (p: ProviderAccount): boolean =>

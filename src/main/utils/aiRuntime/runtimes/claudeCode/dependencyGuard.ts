@@ -109,7 +109,7 @@ export function detectGlobalInstall(command: string): { isGlobalInstall: boolean
   return { isGlobalInstall: false };
 }
 
-// info 兼容参考实现的 string | null 返回契约
+// info 兼容 string | null 返回契约
 // info null 表示安全（非全局安装），非空字符串表示命中的规则名称
 // info 内部复用 detectGlobalInstall 的解析结果，保证两种 API 行为一致
 export function dependencyGuardReason(command: string): string | null {

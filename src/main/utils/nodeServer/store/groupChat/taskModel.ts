@@ -67,7 +67,7 @@ interface SubTaskSql {
   startedAt: number | null;
   /* 完成时间 */
   completedAt: number | null;
-  /* 依赖的前置子任务ID列表（JSON数组，参照LangGraph的边定义） */
+  /* 依赖的前置子任务ID列表（JSON数组，构成任务依赖边） */
   dependencies: string | null;
 }
 
@@ -256,7 +256,7 @@ class TaskModelClass extends ListModel {
     return result.list[0] ?? null;
   }
 
-  /* 按房间和状态查询子任务列表（参照AutoGen的SelectorGroupChat状态快照） */
+  /* 按房间和状态查询子任务列表（用于状态快照） */
   public async querySubTasksByStatus(
     roomId: string,
     status: string,

@@ -1,4 +1,3 @@
-// info edgeViewEmulator：仿真机制（对齐 VS Code browserViewEmulator 职责，零旧代码）
 // info 定位：渲染端是屏幕尺寸与缩放的权威方；本类从设备画像推导仿真视口并下发给
 // info webContents.enableDeviceEmulation，同时拦截 CDP 的 Emulation/Input 命令——
 // info 把直接改写视口的命令折叠进单一设备画像，坐标类 Input 命令按仿真缩放系数就地放大。
@@ -7,7 +6,6 @@ import {
   EdgeViewDebugger,
 } from './edgeViewDebugger';
 
-// info 设备画像（对齐 IBrowserDeviceProfile；字段缺失视为回退到容器尺寸/缩放）
 export interface EdgeDeviceProfile {
   readonly width?: number;
   readonly height?: number;
@@ -144,7 +142,6 @@ export class EdgeViewEmulator {
     return !this.webContents.isDestroyed() && !!this.webContents.getURL();
   }
 
-  // info 拦截 CDP Emulation/Input 命令（对齐 VS Code _intercept 语义）
   private intercept(method: string, params: unknown, sessionId?: string): Promise<unknown> | undefined {
     void sessionId;
     switch (method) {

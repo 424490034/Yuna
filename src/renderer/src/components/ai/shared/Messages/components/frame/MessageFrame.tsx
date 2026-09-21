@@ -19,7 +19,7 @@ const FrameContainer = styled.div<{ $role: string }>`
   padding: 8px 12px;
   max-width: 100%;
 
-  /* info 用户消息右对齐 */
+  /* info 用户消息靠右显示 */
   ${({ $role }) =>
     $role === 'user'
       ? `

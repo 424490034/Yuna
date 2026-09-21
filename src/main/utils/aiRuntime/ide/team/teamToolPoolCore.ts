@@ -30,7 +30,7 @@ const TEAM_COMM_TOOLS = new Set(['request_from_peer', 'escalate_to_lead']);
 const TEAM_EXCLUDED_TOOLS = new Set(['plan_submit_draft']);
 
 /**
- * Async 工具名 → 本项目工具名映射（预设/旧配置沿用 Async 名域：
+ * 工具名 → 本项目工具名映射（预设/旧配置沿用 名域：
  * Read/Glob/Grep/LSP/Write/Edit/Bash 等；双向兼容，原名命中的场景不受影响）
  */
 const TOOL_NAME_ALIASES: Record<string, string> = {
@@ -65,7 +65,6 @@ function expandAllowedToolAliases(allowed: string[]): string[] {
 /**
  * 专家工具池过滤（白名单过滤 + discuss 强制只读）
  * @param toolNames 基础工具集全部工具名
- * @param allowedTools 专家白名单（缺省/空 = 全量；兼容 Async 名域别名）
  * @param taskKind 任务类型（discuss 强制只读子集）
  */
 export function buildSpecialistToolNames(

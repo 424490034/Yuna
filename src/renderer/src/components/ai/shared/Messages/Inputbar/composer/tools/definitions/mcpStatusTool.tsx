@@ -15,7 +15,7 @@ import type { McpRuntimeStatus } from '../../adapter/useMcpRuntimeStatusMap';
 // info MCP 状态启动器 ID
 const MCP_STATUS_LAUNCHER_ID = 'mcp-status';
 
-// info 聊天默认 MCP 模式（与参考实现 DEFAULT_MCP_MODE 对齐）
+// info 聊天默认 MCP 模式（与 MCP 面板 DEFAULT_MCP_MODE 一致）
 const DEFAULT_MCP_MODE = 'auto';
 
 // info 创建空 MCP 状态项

@@ -28,7 +28,7 @@ const openaiEnvelope = (type: string, message: string, code: string) => ({
   error: { message, type, code },
 })
 
-/** Cherry REST envelope. */
+/** REST dialect envelope. */
 const restEnvelope = (code: string, message: string, details?: Record<string, unknown>) => ({
   error: { code, message, ...(details ? { details } : {}) },
 })

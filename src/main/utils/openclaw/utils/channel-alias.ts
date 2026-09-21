@@ -9,7 +9,7 @@ export const OPENCLAW_WECHAT_CHANNEL_TYPE = 'openclaw-weixin';
 
 export type QrChannelEvent = 'qr' | 'success' | 'error';
 
-// OpenClaw 渠道别名映射（与 OpenClaw extensions/feishu/package.json 中 channel.aliases 对齐）
+// OpenClaw 渠道别名映射（与 OpenClaw extensions/feishu/package.json 中 channel.aliases 保持一致）
 const CHANNEL_ALIASES: Record<string, string> = {
   lark: 'feishu',
 };

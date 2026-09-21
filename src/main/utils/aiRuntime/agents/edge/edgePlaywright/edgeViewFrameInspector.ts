@@ -1,4 +1,4 @@
-// info edgeViewFrameInspector：单 frame 元素检查（对齐 VS Code browserViewFrameInspector 职责，零旧代码）
+// info edgeViewFrameInspector：单 frame 元素检查（browserViewFrameInspector 职责，零旧代码）
 // info 定位：对一个 CDP 会话所辖的单 frame 执行 DOM/CSS/Overlay 域检查，
 // info 提取节点数据（outerHTML/CSS 压缩文本/尺寸/祖先链），供 elementContext 与拾取复用。
 // info 跨 frame 编排（preload token ↔ session 绑定）由 edgeViewInspector 负责。
@@ -271,7 +271,7 @@ export class EdgeViewFrameInspector {
     this.discoveredNodesByNodeId.clear();
   }
 
-  // info 提取完整节点数据（对齐 VS Code extractNodeData 流程）
+  // info 提取完整节点数据（extractNodeData 流程）
   // info @param target 定位入口：backendNodeId 或 objectId
   async extractNodeData(target: EdgeNodeTarget): Promise<EdgeIElementData> {
     await this.getDocument();

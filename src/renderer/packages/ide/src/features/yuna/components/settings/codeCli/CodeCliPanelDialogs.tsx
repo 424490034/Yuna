@@ -60,7 +60,7 @@ export function CodeCliPanelDialogs({ vm, containerEl, showError, onCloseError }
     (modelId: string) => vm.onSelectLaunchModel(modelId),
     [vm],
   );
-  // info 安装/升级失败详情（仅内存态错误展示；展示时机对齐版本卡错误行）
+  // info 安装/升级失败详情（仅内存态错误展示；展示时机与版本卡错误行一致）
   const installErrorDetail =
     showError && vm.currentInstallError
       ? {

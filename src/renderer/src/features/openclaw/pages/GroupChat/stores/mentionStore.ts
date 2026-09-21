@@ -2,7 +2,6 @@
 /**
  * @提及与通知 Store
  * Zustand状态管理，含提及选择器、提及事件、强制响应等待状态等
- * 参照Botgroup.chat和AutoGen的SelectorGroupChat设计
  */
 import { create } from 'zustand';
 import type {

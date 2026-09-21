@@ -7,7 +7,7 @@ export type ProjectGroupModel = {
   id: number;
   name: string; // desc 项目集名称（允许重名）
   description?: string; // desc 描述（可空）
-  isTop?: number; // info 置顶（对齐项目主表，预留）
+  isTop?: number; // info 置顶（与项目主表一致，预留）
   createTime?: number;
   updateTime?: number;
 };

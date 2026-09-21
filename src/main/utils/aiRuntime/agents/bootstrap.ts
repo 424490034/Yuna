@@ -46,7 +46,6 @@ export interface BootstrapState {
 }
 
 // info 判断当前状态是否需要运行首次启动引导(独立模块版本)
-// info 决策优先级(对齐 promptBuilder 中已实现的语义):
 // info 1. state.bootstrap_completed === true -> 跳过(已完成)
 // info 2. state.bootstrap_completed === false -> 运行(显式重置)
 // info 3. hasUserInstructions -> 跳过(用户已主动配置角色)

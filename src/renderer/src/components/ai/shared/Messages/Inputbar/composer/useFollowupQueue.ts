@@ -197,7 +197,7 @@ export function useFollowupQueue({
     [persist],
   );
 
-  // info 立即发送指定队列项（steer 直发，对齐 cherry 手动 steer 路径）
+  // info 立即发送指定队列项（steer 直发，与手动 steer 路径一致）
   // info 经 onDrainRef 走 sendMessage 路径；成功出队返回 true，失败触发 onDrainFailed 返回 false
   const steerNow = useCallback(
     async (id: string): Promise<boolean> => {

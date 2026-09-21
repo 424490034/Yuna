@@ -11,7 +11,7 @@ export type AttributeValue =
   | { [key: string]: string | number | boolean }
   | Array<null | undefined | { [key: string]: string | number | boolean }>
 
-// info Attributes 类型对齐 OTel SDK 的 Attributes 定义
+// info Attributes 类型采用 OTel SDK 的 Attributes 定义
 // info OTel SDK 允许 undefined 值（表示已删除/未设置的 attribute）
 // info Y2 修复：移除类型孔洞 — spanConvert.ts 的 { ...span.attributes } 不再需要 cast
 export type Attributes = {

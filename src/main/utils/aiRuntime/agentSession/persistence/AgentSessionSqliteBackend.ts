@@ -1,5 +1,5 @@
 // info Agent Session 消息 SQLite 持久化后端（适配器）
-// info 实现 PersistenceBackend 接口，内部委托 AgentSessionMessageService（对齐 cherry Sessions 表）
+// info 实现 PersistenceBackend 接口，内部委托 AgentSessionMessageService（Sessions 表）
 // info 映射规则（Design 3.3）：content→text part、toolCalls→tool part、usage/semanticTimings→stats
 
 import { randomUUID } from 'crypto';
@@ -71,7 +71,6 @@ export function entityToRecord(
   };
 }
 
-// info SQLite 后端实现（对齐 cherry upsert 语义：同 turn 重持久化 merge 不重复插入）
 export class AgentSessionSqliteBackend implements PersistenceBackend {
   // info 持久化服务
   private readonly service: AgentSessionMessageService;

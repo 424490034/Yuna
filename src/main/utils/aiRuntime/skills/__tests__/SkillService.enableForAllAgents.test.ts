@@ -3,7 +3,6 @@
  */
 // info SkillService enableForAllAgents TDD 测试
 // info 覆盖: 全 Agent 启用技能 — 新内置技能安装时自动为所有 Agent 启用
-// info 基准参照: cherry-studio SkillService.enableForAllAgents
 
 // info mock logger
 jest.mock('../../../logger', () => ({

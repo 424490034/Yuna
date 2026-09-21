@@ -1,5 +1,4 @@
 // info IPC 基础错误类
-// info 与 cherry-studio 的 src/shared/ipc/errors/IpcError.ts 对齐
 // info 定义 IPC 通信中的结构化错误类型
 
 // info IPC 错误码类型

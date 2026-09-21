@@ -135,7 +135,7 @@ const OptionList = styled.div`
   gap: 6px;
 `;
 
-// info 选项行（按钮样式，全宽左对齐；label 加粗 + 描述弱化的双层结构由调用方文本自带）
+// info 选项行（按钮样式，全宽靠左排列；label 加粗 + 描述弱化的双层结构由调用方文本自带）
 const OptionRow = styled(Button)<{ $active?: boolean }>`
   display: flex;
   height: auto;

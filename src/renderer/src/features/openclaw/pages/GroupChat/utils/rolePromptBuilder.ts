@@ -1,6 +1,5 @@
 /**
  * 角色Prompt构建器
- * 参照CrewAI的Agent._build_system_prompt + ChatDev的prompts/模板体系 + agents-uni/chat的SOUL.md
  * 将简单拼接改为五段式结构：身份→目标→背景→协作规则→输出规范
  */
 import type { RoleDefinition } from '../types/role';
@@ -26,7 +25,7 @@ interface PromptBuildResult {
 
 /**
  * 构建完整的角色系统提示词
- * 参照CrewAI的五段式结构：身份→目标→背景→协作规则→输出规范
+ * 五段式结构：身份→目标→背景→协作规则→输出规范
  * @param role 角色定义
  * @param company 公司简要信息
  * @returns 包含systemPrompt和soulMdContent的构建结果
@@ -50,7 +49,6 @@ export function buildRolePrompt(
 
 /**
  * 五段式Prompt构建
- * 参照CrewAI Agent._build_system_prompt + ChatDev角色Prompt模板
  * @param role 角色定义
  * @param company 公司简要信息
  * @returns 完整的系统提示词
@@ -84,7 +82,6 @@ ${role.backstory}
 
 /**
  * 构建SOUL.md内容
- * 参照agents-uni/chat的SOUL.md写入方式
  * 通过agents.files.set持久化到Agent workspace
  * @param role 角色定义
  * @returns SOUL.md文件内容
@@ -131,7 +128,6 @@ function interpolateTemplate(
 
 /**
  * 构建群组级系统提示词（运行时注入，补充群组信息）
- * 参照agents-uni/chat的chat.inject注入方式
  * @param company 公司简要信息
  * @param memberNames 成员名称列表
  * @returns 群组上下文提示词

@@ -92,7 +92,7 @@ export function agentEditCodeColumnWidthPx(previewClientWidth: number): number {
 export type EditPreviewLine = { text: string };
 
 /**
- * 流式尾部 / 折叠头部：在最大像素高度内截取预览行（每行单独 pre-wrap 测量，对齐 DOM）。
+ * 流式尾部 / 折叠头部：在最大像素高度内截取预览行（每行单独 pre-wrap 测量，与 DOM 实际渲染一致）。
  */
 export function sliceAgentEditPreviewLines<T extends EditPreviewLine>(
 	lines: readonly T[],

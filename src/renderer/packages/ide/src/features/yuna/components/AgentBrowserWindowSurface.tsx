@@ -1383,7 +1383,7 @@ const BrowserTabView = memo(
         ? { width: `${webviewSize.width}px`, height: `${webviewSize.height}px` }
         : { width: '100%', height: '100%' },
       onLoad: () => debugLog('[BrowserTab] webview onLoad event fired'),
-      // info Electron webview 的 allowpopups 必须以 attribute 形式在 attach 前存在（对齐 Async 'true' 写法）：
+      // info Electron webview 的 allowpopups 必须以 attribute 形式在 attach 前存在（'true' 字符串写法）：
       // React 对自定义元素 boolean prop 走 property 赋值（webview 不读 property），字符串值才走 setAttribute；
       // 缺失时新窗口请求被 Chromium 弹窗拦截器静默拦截（window.open 返回 null、点击开新 tab 无反应）。
       // allowpopups 为 string 与 React 内置 boolean 声明冲突，此处局部断言（唯一使用点）
@@ -1457,7 +1457,7 @@ const AgentRightSidebarBrowserPanel = memo(
           /* ignore */
         });
     }, [variant, shell]);
-    // info 切换最大化并同步状态（对齐终端窗口 onToggleMaximize 模式）
+    // info 切换最大化并同步状态（沿用终端窗口 onToggleMaximize 模式）
     const onToggleWindowMaximize = useCallback(async () => {
       if (!shell) {
         return;
@@ -4082,7 +4082,7 @@ const AgentRightSidebarBrowserPanel = memo(
         return;
       }
       if (command.type === 'getActiveTab') {
-        // info @Browser 引用：返回活动标签页 url/title + 全部标签页摘要（对齐 Async getState tabs 数组，
+        // info @Browser 引用：返回活动标签页 url/title + 全部标签页摘要（tabs 数组形态，
         // 模型可感知标签页列表与加载状态；无活动 tab 时诚实失败）
         const activeId = activeTabIdRef.current;
         const active = activeId

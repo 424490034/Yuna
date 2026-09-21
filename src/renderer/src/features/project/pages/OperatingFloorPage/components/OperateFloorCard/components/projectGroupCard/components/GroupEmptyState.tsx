@@ -1,4 +1,4 @@
-// info 项目集空状态引导卡（三态共用，对齐设计图白卡语言：大圆角 + 柔和阴影 + 主按钮）
+// info 项目集空状态引导卡（三态共用，白卡视觉：大圆角 + 柔和阴影 + 主按钮）
 import React from 'react';
 import { FolderOpenOutlined, PlusOutlined } from '@ant-design/icons';
 import {

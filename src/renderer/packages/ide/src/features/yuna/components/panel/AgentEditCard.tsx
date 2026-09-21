@@ -67,7 +67,7 @@ export const AgentEditCard = memo(function AgentEditCard({ edit, isReverted = fa
 	const previewLines = useMemo(() => buildPreviewLines(previewEdit), [previewEdit]);
 	const [expanded, setExpanded] = useState(false);
 	const previewMeasureRef = useRef<HTMLDivElement>(null);
-	/** 流式时预览区内部滚动，避免整块高度顶动外层消息列表（对齐 Cursor 类产品的稳定布局） */
+	/** 流式时预览区内部滚动，避免整块高度顶动外层消息列表（保持布局稳定） */
 	const previewScrollWrapRef = useRef<HTMLDivElement>(null);
 	const [previewInnerWidth, setPreviewInnerWidth] = useState(320);
 	const streamingRef = useRef(false);

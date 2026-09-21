@@ -76,7 +76,7 @@ export function subscribeHostEvent<T = unknown>(
 }
 
 /**
- * Structured hostEvents adapter mirroring ClawX's hostApi.events.* surface.
+ * Structured hostEvents adapter for the hostApi.events.* surface.
  *
  * Each method is a convenience wrapper around subscribeHostEvent with a
  * prescriptive event name and typed callback.

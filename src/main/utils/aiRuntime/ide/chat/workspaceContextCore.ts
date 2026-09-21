@@ -134,8 +134,7 @@ export function expandUserTextWithWorkspaceFiles(
 /**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
- *   （glob 工具传 Async 对齐集：仅 .git/node_modules/.hg/.svn/.jj）
- * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（对齐 Async executeGlob：
+ * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（
  *   截断只发生在匹配/展示之后，枚举阶段截断会让大仓库后字母序目录整树漏出候选集）
  */
 export function listWorkspaceRelativeFiles(
@@ -216,7 +215,7 @@ function isLockFileBasename(basename: string): boolean {
   );
 }
 
-/** 树摘要 Trie 节点（对齐 Async workspaceContextExpand 的 children Map 结构） */
+/** 树摘要 Trie 节点（children Map 结构） */
 interface TreeSummaryNode {
   children: Map<string, TreeSummaryNode>;
   isFile: boolean;
@@ -227,7 +226,7 @@ function newTreeNode(): TreeSummaryNode {
   return { children: new Map(), isFile: false };
 }
 
-/** 统计子树内文件数（聚合展示用，对齐 Async countFiles） */
+/** 统计子树内文件数（聚合展示用） */
 function countTreeFiles(node: TreeSummaryNode): number {
   let n = 0;
   for (const child of node.children.values()) {
@@ -241,14 +240,14 @@ function countTreeFiles(node: TreeSummaryNode): number {
 }
 
 /**
- * 工作区树状摘要（对齐 Async workspaceContextExpand 原版结构）：
+ * 工作区树状摘要（workspaceContextExpand 结构）：
  * 一行一文件 + depth>=3 且文件数>10 的目录聚合为 `dir/ (N files)` +
  * maxLines 硬顶 + truncated 标记；资产/lock 文件过滤后仅在总数缺失上体现
  * @param files 工作区相对路径列表（listWorkspaceRelativeFiles 产出）
- * @param maxLines 摘要行数上限（原版默认 150）
+ * @param maxLines 摘要行数上限（默认 150）
  */
 export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): string {
-  // info 资产/二进制/lock 文件先过滤（与原版 ASSET_EXTS 语义一致）
+  // info 资产/二进制/lock 文件先过滤（与 ASSET_EXTS 语义一致）
   const codeFiles = files.filter((f) => {
     const idx = f.lastIndexOf('.');
     if (idx >= 0 && TREE_SUMMARY_ASSET_EXTS.has(f.slice(idx + 1).toLowerCase())) {
@@ -258,7 +257,6 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): stri
     const basename = slashIdx < 0 ? f : f.slice(slashIdx + 1);
     return !isLockFileBasename(basename);
   });
-  // info 路径插入 Trie（原版 TreeNode { children: Map, isFile }）
   const root = newTreeNode();
   for (const f of codeFiles) {
     const segments = f.split('/');
@@ -296,7 +294,7 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): stri
         continue;
       }
       const fc = countTreeFiles(child);
-      // info 深层大目录聚合（对齐 Async：depth>=3 且 >10 文件不再展开）
+      // info 深层大目录聚合（depth>=3 且 >10 文件不再展开）
       if (depth >= 3 && fc > 10) {
         lines.push(`${prefix}${name}/ (${fc} files)`);
       } else {

@@ -202,7 +202,7 @@ function isValidGateRecord(raw: unknown): raw is PendingGateRecord {
 
 /**
  * 归一化持久化的 pendingInteractions 表：
- * 非对象输入/值非数组/条目缺字段的容错兜底（对齐 loadSnapshotFromStore 缺省字段防御思路）
+ * 非对象输入/值非数组/条目缺字段的容错兜底（采用 loadSnapshotFromStore 缺省字段防御思路）
  */
 export function normalizePendingInteractionsMap(
 	raw: unknown,

@@ -1,4 +1,3 @@
-// info edgePlaywrightService：Playwright 连接服务（对齐 VS Code PlaywrightService，零旧代码）
 // info 定位：为每个模型会话（conversationId）惰性创建一个组级 CDP browser 端点并
 // info 通过 playwright-core 的 connectOverCDP 建立独立 Playwright 连接。
 // info 职责：会话惰性初始化 + 并发去重、Page↔viewId 匹配、invokeFunction(vm)/deferred 续等、
@@ -31,7 +30,6 @@ const OPEN_PAGE_NAVIGATION_TIMEOUT_MS = 30_000;
 // info Page↔viewId 匹配轮询间隔与截止
 const PAGE_MATCH_POLL_MS = 50;
 const PAGE_MATCH_DEADLINE_MS = 5_000;
-// info 截图 JPEG 质量（对齐 VS Code captureScreenshot 默认 quality=80）
 const SCREENSHOT_QUALITY = 80;
 // info webContents 捕获瞬时错误重试次数与间隔（UnknownVizError 渲染管线未就绪）
 const CAPTURE_RETRY_ATTEMPTS = 5;
@@ -72,7 +70,7 @@ function isNavigationTimeoutError(error: unknown): boolean {
 // info vm 沙箱逃逸阻断键：对象元属性会暴露主进程 realm 的 Object/Function 构造器，
 // info 模型代码若经 page.constructor.constructor 构造 Function 即可逃逸访问 Node API
 const SANDBOX_BLOCKED_KEYS = new Set(['constructor', '__proto__', 'prototype']);
-// info 对齐 VS Code PAGE_PROXY_IGNORED_PROPS：Promise 语义与对象元属性一律不透传（含逃逸链三键）
+// info ：Promise 语义与对象元属性一律不透传（含逃逸链三键）
 const PAGE_PROXY_IGNORED_PROPS = new Set([
   'then',
   'catch',
@@ -82,14 +80,14 @@ const PAGE_PROXY_IGNORED_PROPS = new Set([
   'valueOf',
   ...SANDBOX_BLOCKED_KEYS,
 ]);
-// info 对齐 VS Code PAGE_PROXY_MAX_DEPTH：最多嵌套代理 3 层（page.locator().xxx 场景足够）
+// info ：最多嵌套代理 3 层（page.locator().xxx 场景足够）
 const PAGE_PROXY_MAX_DEPTH = 3;
 // info 沙箱内禁止触达的破坏性浏览器级方法：close/disconnect 可断开会话，
 // info newPage/newContext 可创建不受控目标、stopCDPSession 可中断调试连接
 const SANDBOX_BLOCKED_METHODS = new Set(['close', 'disconnect', 'newPage', 'newContext', 'stopCDPSession']);
 
 // info 深度受限的对象代理：对象/函数返回值按深度继续代理，深层裸对象直接透传
-// info 对齐 VS Code createPageApiProxy：page.context().browser().close() 等深层链
+// info ：page.context().browser().close() 等深层链
 // info 在 SANDBOX_BLOCKED_METHODS 命中即抛错，阻断模型代码断开会话/创建不受控页面
 function proxyDepth(target: unknown, depth: number): unknown {
   if (typeof target !== 'object' || target === null) {
@@ -524,7 +522,7 @@ class EdgePlaywrightSession {
     return formatSummary(await tab.getSummary());
   }
 
-  // info 捕获视图截图（对齐 VS Code：优先 webContents.capturePage，未注册时回退 Playwright）
+  // info 捕获视图截图（优先 webContents.capturePage，未注册时回退 Playwright）
   // info @param viewId 目标视图
   // info @param pageRect 元素 CSS 像素框（可选，缺省截视口）
   // info @returns JPEG base64 数据与捕获模式
@@ -544,7 +542,7 @@ class EdgePlaywrightSession {
     webContents: Electron.WebContents,
     pageRect?: EdgePageRect,
   ): Promise<EdgeScreenshotResult> {
-    // info 对齐 VS Code 意图：capturePage 的 stayHidden:true 会强制隐藏页渲染一帧，
+    // info 意图：capturePage 的 stayHidden:true 会强制隐藏页渲染一帧，
     // info 无需（也无法）对 webview webContents 调用 setVisible；配合下方重试兜底瞬时未就绪
     // info pageRect 为 CSS 像素，需按 visualViewportScale × zoomFactor × emulationScale
     // info 换算为屏幕像素后交给 capturePage（缺省仿真取 1，退化为仅 zoomFactor）
@@ -578,7 +576,7 @@ class EdgePlaywrightSession {
     let lastError: Error | undefined;
     for (let attempt = 0; attempt < CAPTURE_RETRY_ATTEMPTS; attempt += 1) {
       try {
-        // info stayHidden:true 保证后台/隐藏视图也能稳定捕获（对齐 VS Code）
+        // info stayHidden:true 保证后台/隐藏视图也能稳定捕获
         return await webContents.capturePage(screenRect, { stayHidden: true });
       } catch (error) {
         // info UnknownVizError / display surface 未就绪均为渲染管线瞬时错误，重试后恢复
@@ -879,7 +877,7 @@ export class EdgePlaywrightService {
     this._disposeSessionInternal(conversationId);
   }
 
-  // info 销毁全部会话（对齐 VS Code onDidDisposeSession 批量回收，不释放服务本身）
+  // info 销毁全部会话（onDidDisposeSession 批量回收，不释放服务本身）
   disposeAllSessions(): void {
     for (const conversationId of Array.from(this.sessions.keys())) {
       this._disposeSessionInternal(conversationId);

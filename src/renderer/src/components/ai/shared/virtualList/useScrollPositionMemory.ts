@@ -72,7 +72,7 @@ export function computeScrollAnchor({
 
 /**
  * 将已保存值解析为单一 scrollToIndex 目标
- * 无保存或已保存消息不存在时回退到最新消息(end 对齐)
+ * 无保存或已保存消息不存在时回退到最新消息（滚动到 end 位置）
  */
 export function resolveRestoreTarget(
   saved: ChatScrollAnchor | null | undefined,

@@ -5,7 +5,7 @@
 
 import { stepCountIs, type StopCondition, type ToolSet } from 'ai';
 
-// info SDK 默认步数上限（对齐 AI SDK ToolLoopAgent 默认值）
+// info SDK 默认步数上限（与 AI SDK ToolLoopAgent 默认值一致）
 const SDK_DEFAULT_STEP_COUNT = 20;
 
 // info 工具调用数量边界

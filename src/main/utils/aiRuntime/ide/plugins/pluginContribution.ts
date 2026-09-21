@@ -2,7 +2,6 @@
  * pluginContribution — 插件贡献收集器（skills/commands/agents/MCP server）
  *
  * 纯磁盘扫描逻辑（同步 fs），入参统一对象封装；扫描失败降级为空集合。
- * id 约定（对齐渲染层识别前缀）：
  *   skills  → plugin-skill:<contributionKey>:<slug>
  *   agents  → plugin-skill:<contributionKey>:agent:<slug>
  *   commands→ plugin-command:<contributionKey>:<slash>
@@ -19,7 +18,7 @@ import {
   stripSimpleFrontmatter,
 } from './pluginMarkdown';
 
-/** 插件贡献的 skill 项（形状对齐渲染层 AgentSkill 契约） */
+/** 插件贡献的 skill 项（形状与渲染层 AgentSkill 契约一致） */
 export interface PluginSkillItem {
   /** 唯一 id（plugin-skill: 前缀） */
   id: string;
@@ -47,7 +46,7 @@ export interface PluginSkillItem {
   pluginSourceKind?: 'skill' | 'agent';
 }
 
-/** 插件贡献的命令项（形状对齐渲染层 AgentCommand 契约） */
+/** 插件贡献的命令项（形状与渲染层 AgentCommand 契约一致） */
 export interface PluginCommandItem {
   /** 唯一 id（plugin-command: 前缀） */
   id: string;

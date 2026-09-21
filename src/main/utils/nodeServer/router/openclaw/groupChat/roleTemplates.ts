@@ -1,6 +1,6 @@
 /**
  * 角色模板配置
- * 参照ChatDev的roster.py角色分配 + prompts/模板体系
+ * 模板含角色分配与提示词模板体系
  * 模板数据从外部JSON配置文件加载，支持动态扩展
  */
 
@@ -34,7 +34,7 @@ export interface RoleTemplateConfig {
   };
 }
 
-/* 内置角色模板列表（参照ChatDev的roster.py + CrewAI的Agent定义）
+/* 内置角色模板列表（含角色定义与分配信息）
  * 从roleTemplates.json外部配置文件加载，支持动态扩展
  */
 export const BUILTIN_ROLE_TEMPLATES: RoleTemplateConfig[] = builtinTemplates as RoleTemplateConfig[];

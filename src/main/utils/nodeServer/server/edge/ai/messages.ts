@@ -109,7 +109,7 @@ export async function handleClearTopic(
 
   const agent = getEdgeAiAgent();
   await agent.clearSession(topicId);
-  // info 对齐 VS Code onDidDisposeSession：话题清空即回收浏览器 Playwright 会话（失败不阻塞清空）
+  // info 话题清空即回收浏览器 Playwright 会话（失败不阻塞清空）
   await getEdgePlaywrightService()
     .disposeSession(topicId)
     .catch(() => undefined);

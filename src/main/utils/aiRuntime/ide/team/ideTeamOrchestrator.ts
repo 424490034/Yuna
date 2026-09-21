@@ -1,11 +1,11 @@
 /**
  * ideTeamOrchestrator — IDE 团队多专家编排（完整 8 阶段状态机）
  *
- * 阶段契约对齐渲染层 TeamSessionPhase（useTeamSession.ts）：
+ * 阶段契约采用渲染层 TeamSessionPhase（useTeamSession.ts）：
  *   researching → planning → preflight(可选) → proposing → executing
  *   → reviewing → synthesizing → delivering；任意阶段 → cancelled
  *
- * 事件推送：12 种 team_* 事件 + teamRoleScope 流式事件，形状严格对齐
+ * 事件推送：12 种 team_* 事件 + teamRoleScope 流式事件，形状严格一致
  * ipcTypes.ts（ChatStreamPayloadCore）与 applyTeamPayload 消费逻辑。
  * 专家执行：AI SDK streamText/generateText + buildIdeToolSet（与 ideChatService 同栈）。
  */
@@ -209,7 +209,7 @@ interface TeamRuntimeContext {
   streamNonce?: number;
   /** 工作区根 */
   workspaceRoot?: string;
-  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展；对齐单 agent 链路） */
+  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展；与单 agent 链路一致） */
   referenceRoots?: string[];
   /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁；写工具白名单扩展） */
   writableExtraRoots?: string[];
@@ -305,7 +305,7 @@ const MAX_REVISION_ROUNDS = 3;
 /** 独立重规划预算（escalation/评审各 2 次） */
 const TEAM_REPLAN_BUDGET = 2;
 
-/** 非流式 completion 请求超时（对齐 Async 请求头超时；防挂起阻塞团队状态机） */
+/** 非流式 completion 请求超时（防挂起阻塞团队状态机） */
 const COMPLETION_TIMEOUT_MS = 600_000;
 
 /** 专家执行最大工具步数（默认值；设置域 maxToolRounds 可覆盖） */
@@ -337,7 +337,6 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
 /**
  * 解析专家工具步数预算：设置域 maxToolRounds > 默认 25
  * 采用「宽预算 + 自然收束」语义（设置域 maxToolRounds 可覆盖，默认 25）；预算内未完成由收尾调用兜底
- * 0/unlimited/off = 不限制（对齐 Async resolveAgentMaxRounds）
  */
 function resolveExpertMaxSteps(): number {
   const raw = readAgentSettingsSnapshot().maxToolRounds;
@@ -533,7 +532,6 @@ function transitionPhase(ctx: TeamRuntimeContext, next: TeamPhase): void {
 }
 
 /**
- * teamRoleScope 载荷构造（对齐渲染层 TeamRoleScope 契约）
  */
 function buildRoleScope(
   expert: IdeTeamExpert,
@@ -555,7 +553,7 @@ function buildRoleScope(
 function buildExpertSystemPrompt(expert: IdeTeamExpert): string {
   return [
     `你是 IDE 团队中的专家「${expert.name}」（角色：${expert.roleType}）。`,
-    // info 语言跟随（对齐 Async team 模式块）：全部自然语言输出跟随用户请求语言，非固定中文
+    // info 语言跟随（team 模式块）：全部自然语言输出跟随用户请求语言，非固定中文
     '与团队其他专家协作完成任务，输出聚焦、务实；全部叙述使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。',
     '需要工作区信息时可调用工具检索；不要重复执行其他专家已完成的工作。',
     expert.systemPrompt,
@@ -726,7 +724,7 @@ function buildDiscussFallbackTask(
   };
 }
 
-/** 非流式 generateText 用量统计（对齐 Async runAgentLoop onDone 事件级统计）：逐 step 累加落盘用量面板 */
+/** 非流式 generateText 用量统计（事件级统计）：逐 step 累加落盘用量面板 */
 function recordTeamGenerateUsage(
   res: { steps?: unknown[] },
   modelId: string,
@@ -829,7 +827,7 @@ async function runLeadPlanningWithClarification(
     // info 每轮工具集：只读探查 + （非最终轮）澄清提问；最终轮保留只读、移除提问强制产出计划
     const planToolSet: Record<string, unknown> = { ...readOnlyTools };
     if (!isFinalRound) {
-      // info 结构化提问工具（对齐 Async planner 工具池 request_user_input：1-3 问带选项，与 ask_plan_question 并用）
+      // info 结构化提问工具（planner 工具池 request_user_input：1-3 问带选项，与 ask_plan_question 并用）
       planToolSet['request_user_input'] = aiTool({
         description:
           'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
@@ -876,13 +874,13 @@ async function runLeadPlanningWithClarification(
             return `error: ${normalized.error}`;
           }
           // info 挂起等渲染层 respond（user_input_request 事件下发）；中止抛 AbortError 由外层捕获；
-          // info teamRoleScope 必带（对齐 Async requestUserInputTool emitExtras）：缺失会被渲染层
+          // info teamRoleScope 必带（requestUserInputTool emitExtras）：缺失会被渲染层
           // info 落到根对话框而非团队工作流卡片（lead 作用域）
           const leadScope = buildRoleScope(lead, '', 'lead');
           return waitUserInput({
             threadId: ctx.record.threadId,
             signal: ctx.controller.signal,
-            // info 身份透传（对齐 Async）：渲染层卡片标题显示真实发起者（lead 名称）
+            // info 身份透传：渲染层卡片标题显示真实发起者（lead 名称）
             agentId: lead.id,
             agentTitle: lead.name || 'Team Lead',
             emit: (req) =>
@@ -953,7 +951,7 @@ async function runLeadPlanningWithClarification(
             system: [planSystem, lead.systemPrompt?.trim()].filter(Boolean).join('\n\n'),
             messages,
             tools: planToolSet as ToolSet,
-            // info 规划步数与专家同档（Async 规划走完整 agent loop；大仓库探查 6 步不够拆准计划）
+            // info 规划步数与专家同档（规划走完整 agent loop；大仓库探查 6 步不够拆准计划）
             stopWhen: stepCountIs(resolveExpertMaxSteps()),
             // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
             abortSignal: AbortSignal.any([
@@ -1041,7 +1039,7 @@ async function runLeadPlanningWithClarification(
       messages.push({ role: 'assistant', content: assistantText || '（提问中）' });
       const answersText = answers.filter(Boolean).join('\n');
       messages.push({ role: 'user', content: `【用户澄清回答】\n${answersText}\n\n请继续完善计划。` });
-      // info 澄清答案传播（对齐 Async applyTeamClarificationAnswers）：并入 clarifiedUserRequest，
+      // info 澄清答案传播：并入 clarifiedUserRequest，
       // info 后续专家任务 packet 的「原始用户请求」段可见（澄清内容不再只停留在规划会话内部）
       if (answersText) {
         ctx.record.clarifiedUserRequest = ctx.record.clarifiedUserRequest
@@ -1088,7 +1086,7 @@ async function runExpertCompletion(
     return null;
   }
   try {
-    // info 非流式请求超时兜底（600s，对齐 Async 请求头超时）：挂起不再阻塞整个团队状态机
+    // info 非流式请求超时兜底（600s，请求头超时）：挂起不再阻塞整个团队状态机
     const timeoutSignal = AbortSignal.any([
       ctx.controller.signal,
       AbortSignal.timeout(COMPLETION_TIMEOUT_MS),
@@ -1098,7 +1096,7 @@ async function runExpertCompletion(
       const fullTools: ToolSet = await buildTeamToolSet(
         ctx,
         // info 团队 completion 链路同样挂审批门（run_command/写类/terminal 不再绕过规则引擎）；
-        // info agentId 传专家 id：审批事件标识来源并启用 120s 超时兜底（对齐专家任务路径 1243，
+        // info agentId 传专家 id：审批事件标识来源并启用 120s 超时兜底（采用专家任务路径 1243，
         // info 否则审批卡成无超时僵尸卡——600s timeout 只中止请求不清理挂在 controller 上的等待器）
         buildTeamInteractionContext(
           ctx.yunaWinId,
@@ -1112,7 +1110,7 @@ async function runExpertCompletion(
       tools = Object.fromEntries(
         Object.entries(fullTools).filter(([name]) => allowedNames.includes(name)),
       );
-      // info 非 lead 的 completion 链路补注册升级上报（对齐 Async force-add：评审/汇总亦可 escalate）
+      // info 非 lead 的 completion 链路补注册升级上报（评审/汇总亦可 escalate）
       const lead = resolveLead(ctx.settings);
       if (lead && lead.id !== expert.id && !tools['escalate_to_lead']) {
         await registerEscalateTool(tools as Record<string, unknown>, ctx, expert, 'completion');
@@ -1120,7 +1118,7 @@ async function runExpertCompletion(
     }
     // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
-    // info 传输重试与主循环同源：建连瞬时失败指数退避重试（对齐 Async agentLoop 每轮重试）
+    // info 传输重试与主循环同源：建连瞬时失败指数退避重试（agentLoop 每轮重试）
     const result = await withLlmTransportRetry(
       async () =>
         generateText({
@@ -1254,7 +1252,7 @@ async function registerEscalateTool(
         : [];
       // info 记录结构化升级（当批边界驱动即时重规划闭环）
       const currentTask = ctx.record.tasks.find((t) => t.id === taskId);
-      // info taskId 去重覆盖（对齐 Async 单专家单升级语义）：同任务重复 escalate 覆盖前条，
+      // info taskId 去重覆盖（单专家单升级语义）：同任务重复 escalate 覆盖前条，
       // info 防重规划输入重复注入同一阻塞描述、放大其权重
       const entry = {
         taskId,
@@ -1280,7 +1278,7 @@ async function registerEscalateTool(
       aiLogger.info(
         `[ide-team] lead 升级: ${expert.name} → ${lead.name} (${reason.slice(0, 60)})`,
       );
-      // info 直答短超时（对齐 Async escalate「上报即返回」语义的折中）：lead 直答上限 30s，
+      // info 直答短超时（escalate「上报即返回」语义的折中）：lead 直答上限 30s，
       // info 超时立即返回已上报通知，答案由批边界重规划闭环——防慢 lead 无谓阻塞专家任务
       // info 最长 600s（COMPLETION_TIMEOUT）、其他专家的升级串行排队等同一个 lead
       const answer = await Promise.race([
@@ -1343,7 +1341,7 @@ async function registerPeerCommunicationTools(
       'Do NOT use it to delegate your own task work.',
     inputSchema: z.object({
       askExpertId: z.string().min(1).describe('Target expert id (from the team roster)'),
-      // info Async 语义参数名兼容（normalizePeerRequestArgs 双字段归一）
+      // info 语义参数名兼容（normalizePeerRequestArgs 双字段归一）
       targetExpertId: z.string().optional().describe('Alias of askExpertId'),
       question: z.string().min(1).describe('Concrete question to ask'),
       context: z.string().optional().describe('Brief context the peer needs to answer'),
@@ -1364,7 +1362,7 @@ async function registerPeerCommunicationTools(
       aiLogger.info(
         `[ide-team] peer 咨询: ${expert.name} → ${target.name} (${normalized.question.slice(0, 60)})`,
       );
-      // info 未启动 peer 显式拒绝（对齐 Async mailbox：仅 running/completed peer 可问）——
+      // info 未启动 peer 显式拒绝（仅 running/completed peer 可问）——
       // info 未开工专家的即兴回答 grounding 弱，宁可提示提问方等待/改问
       const hasAnyTask = ctx.record.tasks.some((t) => t.expertId === target.id);
       const targetTask = ctx.record.tasks.find((t) => t.expertId === target.id);
@@ -1375,8 +1373,8 @@ async function registerPeerCommunicationTools(
           target.name,
         );
       }
-      // info mailbox 等待语义（对齐 Async waitForRunningPeerReply）：目标专家正忙时不并发打断
-      // info 其流式任务（避免两个模型互抢上下文），等待其当前任务收尾（上限 30s，对齐 Async 15s 档放宽）后以最终产出回答
+      // info mailbox 等待语义：目标专家正忙时不并发打断
+      // info 其流式任务（避免两个模型互抢上下文），等待其当前任务收尾（上限 30s，15s 档放宽）后以最终产出回答
       const runningTask = ctx.record.tasks.find(
         (t) => t.expertId === target.id && t.status === 'in_progress',
       );
@@ -1395,14 +1393,14 @@ async function registerPeerCommunicationTools(
           settled.status === 'completed' &&
           settled.result?.trim()
         ) {
-          // info 完成兜底 resolve（对齐 Async resolveOutstandingPeerRequestsForTask）：以最终产出回答
+          // info 完成兜底 resolve：以最终产出回答
           return formatPeerAnswer(
             `其任务已收尾，以下为其最终产出：\n${clampTeamPacketText(settled.result, 4000)}`,
             target.name,
           );
         }
         if (settled && settled.status === 'failed') {
-          // info 失败专家不回落直答（对齐 Async：失败专家无产出上下文易瞎答），直接返回失败原因
+          // info 失败专家不回落直答（失败专家无产出上下文易瞎答），直接返回失败原因
           return formatPeerAnswer(
             `该专家任务已失败，无法基于实际产出作答。失败原因：${clampTeamPacketText(settled.result ?? '（无失败详情）', 2000)}`,
             target.name,
@@ -1444,7 +1442,7 @@ async function runExpertTask(
   });
   task.status = 'in_progress';
   persistRecord(ctx.record);
-  // info 升级检测基线：任务执行期间 escalate_to_lead 追加记录即视为升级（Async 升级即失败语义）
+  // info 升级检测基线：任务执行期间 escalate_to_lead 追加记录即视为升级（升级即失败语义）
   const escalationMark = ctx.escalations.length;
 
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
@@ -1534,7 +1532,7 @@ async function runExpertTask(
               '## 你的任务',
               task.description,
               '',
-              // info 验收标准恒输出（空时占位，对齐 Async formatAcceptanceCriteria）：评审/执行格式对齐一致
+              // info 验收标准恒输出（空时占位）：评审/执行格式采用一致
               '## 验收标准',
               ...(task.acceptanceCriteria?.length
                 ? task.acceptanceCriteria.map((c) => `- ${c}`)
@@ -1567,13 +1565,12 @@ async function runExpertTask(
     // info 流式增量转发（adaptChatStream 归一事件；textAcc 累加正文）
     // info 细粒度事件带 teamRoleScope 推送（渲染层 mutateRoleWorkflowPayload 逐条消费进专家工作流 UI）
     const textAcc = { text: '' };
-    // info 内层 idle 对齐 Async 团队专家主档（agentLoop idle 900s）：专家任务内 run_command（≤600s）、
+    // info 内层 idle 团队专家主档（agentLoop idle 900s）：专家任务内 run_command（≤600s）、
     // info peer 忙等直答等长工具执行期间 fullStream 无事件，300s 子代理档会误杀专家流
     const events = adaptChatStream(
       streamResult,
       {
         signal: ctx.controller.signal,
-        // info idle 尊重 streamIdleWatchdogEnabled 开关（对齐主对话语义；关闭时禁用内层看门狗）
         idleTimeoutMs: expertTimeoutConfig.idleWatchdogEnabled
           ? expertTimeoutConfig.idleMs
           : 0,
@@ -1601,7 +1598,7 @@ async function runExpertTask(
           teamRoleScope: scope,
         });
       } else if (evt.type === 'tool-input-start') {
-        // info 工具参数流式进度（对齐主对话 tool_progress phase:streaming_args 语义）
+        // info 工具参数流式进度（采用主对话 tool_progress phase:streaming_args 语义）
         // info 新参数流分配新块序号（同轮多工具调用互不串块）
         streamingArgIndex += 1;
         pushIdeChatEvent(ctx.yunaWinId, {
@@ -1612,8 +1609,8 @@ async function runExpertTask(
           teamRoleScope: scope,
         });
       } else if (evt.type === 'tool-input-delta') {
-        // info 工具入参增量透传（对齐 Async tool_input_delta；渲染层按 toolCallId 归并）
-        // info 字段映射对齐主对话契约（partialJson/index；delta 为渲染层未知字段）
+        // info 工具入参增量透传（；渲染层按 toolCallId 归并）
+        // info 字段映射采用主对话契约（partialJson/index；delta 为渲染层未知字段）
         pushIdeChatEvent(ctx.yunaWinId, {
           type: 'tool_input_delta',
           threadId: ctx.record.threadId,
@@ -1695,7 +1692,7 @@ async function runExpertTask(
       // info 中止等场景无用量可取，静默跳过
     }
     // info 专家完成：带 scope 的 done 事件归档工作流流式区；
-    // info 附 usage（对齐 Async 各阶段 done 事件）供渲染层 workflow.lastTurnUsage 展示
+    // info 附 usage（各阶段 done 事件）供渲染层 workflow.lastTurnUsage 展示
     pushIdeChatEvent(ctx.yunaWinId, {
       type: 'done',
       threadId: ctx.record.threadId,
@@ -1779,7 +1776,7 @@ async function runExpertTask(
     }
 
     result = result || '（无输出）';
-    // info 升级即失败语义（对齐 Async per-task escalation 局部变量语义）：按 taskId 精确匹配本任务新增的升级记录，
+    // info 升级即失败语义（per-task escalation 局部变量语义）：按 taskId 精确匹配本任务新增的升级记录，
     // info 并发批内其他专家/peer 咨询 completion 的升级不会串扰本任务判定
     const escalatedSelf = ctx.escalations
       .slice(escalationMark)
@@ -1833,7 +1830,7 @@ async function runExpertTask(
       success: false,
       result: message,
     });
-    // info 失败/中止路径补推带 scope 的终态事件（对齐 Async 专家 done/error 均带 scope）：
+    // info 失败/中止路径补推带 scope 的终态事件（专家 done/error 均带 scope）：
     // info 渲染层专家工作流 awaitingReply/streaming 依赖 scope done/error 收尾，缺失会永挂「进行中」
     pushIdeChatEvent(
       ctx.yunaWinId,
@@ -1877,7 +1874,7 @@ function buildLeadPlanSystem(experts: IdeTeamExpert[]): string {
     '分派前可用只读工具（read_file/glob/grep）核实关键假设，避免基于过时信息拆分任务。',
     '绝不要为了推进流程而硬凑前后端分工；按真实需求决定是否需要多专家。',
     '持续综合各专家进度、调和专家间观点冲突，保证最终交付是单一连贯的整体；用户中途干预或要求重排优先级时，立即调整当前计划。',
-    // info 编排原则（对齐 Async team 模式块）：相互独立的任务应当并行分派（调度器按依赖图并发执行），
+    // info 编排原则（team 模式块）：相互独立的任务应当并行分派（调度器按依赖图并发执行），
     // 仅存在真实依赖关系的任务才串行排队——避免 Lead 习惯性全串行拖慢整体交付
     '相互独立（无依赖关系）的任务应当并行分派，仅真正存在依赖的任务才通过 dependencies 串行排队。',
     '全部叙述、任务文案与验收标准使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。',
@@ -2015,7 +2012,7 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
     proposalId,
     summary: ctx.record.planSummary,
     tasks: proposalTasksView(ctx.record.tasks),
-    // info 预检结果随提案下发（对齐 Async preflightSummary/preflightVerdict；用户审批时可见）
+    // info 预检结果随提案下发（preflightSummary/preflightVerdict；用户审批时可见）
     ...(ctx.record.preflightVerdict
       ? { preflightVerdict: ctx.record.preflightVerdict }
       : {}),
@@ -2050,7 +2047,7 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
       pendingApprovals.delete(proposalId);
       ctx.controller.signal.removeEventListener('abort', onAbort);
       // info 超时语义 = 中止（非用户驳回）：aborted 走上层 cancelTeamSession 终态，
-      // 不以「自动放行」文案驱动驳回→修订的无监督重规划（对齐 Async 审批超时终止语义）
+      // 不以「自动放行」文案驱动驳回→修订的无监督重规划（审批超时终止语义）
       finish({
         approved: false,
         aborted: true,
@@ -2071,7 +2068,7 @@ async function proposeAndWaitApproval(ctx: TeamRuntimeContext): Promise<Approval
         finish({ approved, feedbackText });
       },
     });
-    // info 提案挂起即推送团队快照同步（对齐 agent_session_sync 机制）：渲染层事件链路
+    // info 提案挂起即推送团队快照同步（采用 agent_session_sync 机制）：渲染层事件链路
     // 漂移（如窗口重载后订阅失效）时按 pendingProposalId 漂移检测重建审批卡，消除陈旧卡
     pushIdeChatEvent(ctx.yunaWinId, {
       type: 'team_session_sync',
@@ -2128,7 +2125,7 @@ async function runLeadRevision(
   ctx: TeamRuntimeContext,
   lead: IdeTeamExpert,
   feedbackText?: string,
-  /** kept 的 failed/revision 是否重置为 pending（评审重规划 true；升级重规划 false 对齐 Async） */
+  /** kept 的 failed/revision 是否重置为 pending（评审重规划 true；升级重规划 false） */
   resetKeptFailed = true,
 ): Promise<'revised' | 'done' | 'failed'> {
   // info 入口 abort 守卫：中止后的修订不再发起 LLM 调用（abort 语义 = 彻底终止，非驳回）
@@ -2138,11 +2135,11 @@ async function runLeadRevision(
   const currentTasks = ctx.record.tasks
     .map((t) => `- [${t.id}] ${t.expertName}（${t.status}）: ${t.description}`)
     .join('\n');
-  // info 线程历史 + 澄清后请求并入重规划上下文（对齐 Async planningMessages 累积语义）
+  // info 线程历史 + 澄清后请求并入重规划上下文（planningMessages 累积语义）
   const historySection = ctx.record.threadHistoryText?.trim()
     ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
     : '';
-  // info 已完成任务产出入包（对齐 Async appendPlannerReviewRevisionMessage 的 buildCompletedTaskContext
+  // info 已完成任务产出入包（appendPlannerReviewRevisionMessage 的 buildCompletedTaskContext
   // info 注入）：lead 不知哪些已完成会改写已完成任务描述 → 被判新增而重跑已完成工作
   const completedContext = buildCompletedTaskContext(ctx.record.tasks);
   const completedSection =
@@ -2160,7 +2157,7 @@ async function runLeadRevision(
       `【重规划输入】\n${feedbackText?.trim() || '用户未给出具体理由，请优化计划。'}\n\n` +
       '请输出修订后的 JSON 计划（形状同原计划；不需要修改的任务保持 task 描述原文；已完成任务保持原样不要重做）。\n' +
       '若评审/升级反馈表明无需再派任务（已完成成果足以满足需求），直接输出 {"mode": "done"}，不再拆解任务。',
-    // info 重规划步数与专家同档（Async 重规划走完整 agent loop；3 步只读探查不够拆准计划）
+    // info 重规划步数与专家同档（重规划走完整 agent loop；3 步只读探查不够拆准计划）
     undefined,
     { maxSteps: resolveExpertMaxSteps() },
   );
@@ -2168,7 +2165,6 @@ async function runLeadRevision(
   if (ctx.controller.signal.aborted) {
     return 'failed';
   }
-  // info lead 收敛判定（对齐 Async team_plan_decide 的 ANSWER/CLARIFY 优雅交付语义）：
   // info 重规划时 lead 判定无需续做 → 直接进入汇总交付当前成果，而非失败兜底空转修订轮
   if (/"mode"\s*:\s*"done"/i.test(raw ?? '')) {
     return 'done';
@@ -2191,14 +2187,14 @@ async function runLeadRevision(
   }));
   const diff = diffRevisionTasks(ctx.record.tasks, revisedCandidates);
   const keptSet = new Set(diff.keptTaskIds);
-  // info 终态任务恒保留（对齐 Async 升级/评审重规划队列清理仅删非终态）：lead 改写已完成任务
+  // info 终态任务恒保留（升级/评审重规划队列清理仅删非终态）：lead 改写已完成任务
   // info 描述会让 diff（expertId::描述 匹配键）误判 removed，其产出从任务表与最终汇总中消失
   const keptTasks = ctx.record.tasks.filter(
     (t) => keptSet.has(t.id) || t.status === 'completed',
   );
   // info kept 的 revision（需返工）/failed 任务被 lead 原样保留时重置为 pending：
   // info computeReadyTasks 只调度 pending，不重置则「返工/重跑」意图静默失效（任务永不再执行，
-  // 评审轮次空转至修订上限）；升级重规划路径不重置 failed（对齐 Async：仅评审重规划重置）
+  // 评审轮次空转至修订上限）；升级重规划路径不重置 failed（仅评审重规划重置）
   if (resetKeptFailed) {
     for (const kept of keptTasks) {
       if (kept.status === 'revision' || kept.status === 'failed') {
@@ -2286,7 +2282,7 @@ async function runLeadRevision(
     revisionId,
     summary: ctx.record.planSummary,
     reason: feedbackText?.trim() || '用户驳回',
-    // info payload 只下发非终态任务（对齐 Async serializeTeamPlanTasks(pending)）：
+    // info payload 只下发非终态任务（serializeTeamPlanTasks(pending)）：
     // info 全量下发会让渲染层把 kept 的 completed/failed/revision 任务重建为 pending 且清空产出
     tasks: proposalTasksView(
       ctx.record.tasks.filter(
@@ -2299,7 +2295,7 @@ async function runLeadRevision(
   });
   // info 重规划成功同步刷新计划摘要（渲染层 planSummary/leaderMessage 实时跟随修订）
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
-  // info 升级记录在任何重规划成功后统一清空：评审/驳回修订路径不再残留已处置记录（对齐 runEscalationReplan 语义）
+  // info 升级记录在任何重规划成功后统一清空：评审/驳回修订路径不再残留已处置记录（采用 runEscalationReplan 语义）
   ctx.escalations = [];
   return 'revised';
 }
@@ -2389,7 +2385,7 @@ async function runEscalationReplan(
   ctx.escalationReplanBudget -= 1;
   const feedback = buildEscalationReplanFeedback(actionable);
   // info 升级明细在重规划成功后才清空：失败路径保留明细供日志与兜底 revision 说明引用
-  // info 升级重规划不重置 kept failed（对齐 Async：升级只规划剩余工作，failed 任务维持终态进汇总）
+  // info 升级重规划不重置 kept failed（升级只规划剩余工作，failed 任务维持终态进汇总）
   const revised = await runLeadRevision(ctx, lead, feedback, false);
   // info 'done'：lead 判定无需再派任务 → 按升级已处置清空并继续执行/收尾（优雅收敛）
   if (revised === 'done' || revised === 'revised') {
@@ -2438,7 +2434,7 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       }
       persistRecord(ctx.record);
     }
-    // info blocked 观测状态同步（对齐 Async TeamTaskQueue）：依赖未满足的 pending 显式标 blocked，依赖满足后解阻塞
+    // info blocked 观测状态同步：依赖未满足的 pending 显式标 blocked，依赖满足后解阻塞
     for (const change of syncBlockedStatus(ctx.record.tasks)) {
       pushTeamEvent(ctx, {
         type: 'team_task_status',
@@ -2492,7 +2488,7 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       const order = topoSortTasks(ctx.record.tasks).map((t) => t.id);
       ready.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
-    // info 单批并发度接设置域（maxParallelExperts）；无效配置（0/负数/NaN）回退缺省 3（对齐 Async 语义）
+    // info 单批并发度接设置域（maxParallelExperts）；无效配置（0/负数/NaN）回退缺省 3（语义）
     const rawParallel = Math.floor(Number(ctx.settings.maxParallelExperts));
     const maxParallel =
       Number.isFinite(rawParallel) && rawParallel > 0 ? rawParallel : 3;
@@ -2501,7 +2497,7 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
     let batchFailedCount = 0;
     // info 批内升级任务集（当批边界触发即时重规划；升级经由 escalate_to_lead 工具记录）
     const escalatedInBatch: TeamCoreTask[] = [];
-    // info abort 竞速（对齐 Async Promise.race）：中止信号触发时立即退出批等待，
+    // info abort 竞速：中止信号触发时立即退出批等待，
     // info 不被传输层重试间隙悬挂；后台任务收尾由 signal 传播与 cancel 路径负责
     const batchWork = Promise.all(
       batch.map(async (task) => {
@@ -2538,7 +2534,7 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
         if (escalated) {
           escalatedInBatch.push(task);
         }
-        // info 升级任务按失败语义计入批次失败（对齐 Async success:false）
+        // info 升级任务按失败语义计入批次失败（false）
         if (escalated || (ok === null && task.status === 'failed')) {
           batchFailedCount += 1;
         }
@@ -2572,7 +2568,7 @@ async function executeDag(ctx: TeamRuntimeContext, lead: IdeTeamExpert): Promise
       persistRecord(ctx.record);
       const replanned = await runEscalationReplan(ctx, lead);
       if (replanned) {
-        // info 任务表已按修订计划重建；重置熔断计数（对齐 Async 重规划成功清零语义）
+        // info 任务表已按修订计划重建；重置熔断计数（重规划成功清零语义）
         consecutiveFailedBatches = 0;
         continue;
       }
@@ -2639,7 +2635,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
     tasks.length > 0 && tasks.every((t) => t.kind === 'discuss');
   const failedCount = tasks.filter((t) => t.status === 'failed').length;
   const revisionCount = tasks.filter((t) => t.status === 'revision').length;
-  /** 确定性兜底判定（LLM 评审缺席/纯讨论场景）：failed+revision 计数（对齐 Async 兜底 3349-3352） */
+  /** 确定性兜底判定（LLM 评审缺席/纯讨论场景）：failed+revision 计数 */
   const applyFallbackVerdict = (note: string): void => {
     const needsRevision = failedCount + revisionCount > 0;
     ctx.record.reviewVerdict = needsRevision ? 'revision_needed' : 'approved';
@@ -2655,14 +2651,14 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       summaries.push(ctx.record.reviewSummary);
     }
   };
-  // info 纯讨论计划跳过 LLM 评审（对齐 Async reviewingPureDiscuss）：讨论产出无实现可评审，
+  // info 纯讨论计划跳过 LLM 评审：讨论产出无实现可评审，
   // info 走 LLM 评审易触发最多 2 轮评审重规划空转；确定性兜底判定
   if (isPureDiscuss) {
     applyFallbackVerdict('讨论完成，无需交付评审。');
     return summaries;
   }
   const reviewer = ctx.settings.deliveryReviewer;
-  // info 无交付评审员：确定性兜底（对齐 Async else 分支），不再让 planReviewer 越权充当交付评审
+  // info 无交付评审员：确定性兜底（else 分支），不再让 planReviewer 越权充当交付评审
   if (!reviewer || ctx.controller.signal.aborted) {
     applyFallbackVerdict('（未配置交付评审专家，按任务终态判定）');
     return summaries;
@@ -2685,7 +2681,7 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       reviewer,
       buildExpertSystemPrompt(reviewer),
       `你是 ${reviewer.name}，本次团队协作的交付评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
-        // info 澄清后需求优先（对齐 Async effectiveUserText 全链路传播）：澄清过的关键决策评审员必须可见
+        // info 澄清后需求优先（effectiveUserText 全链路传播）：澄清过的关键决策评审员必须可见
         `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
         `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
         `【专家产出】\n${taskSummary || '（无专家产出）'}\n\n` +
@@ -2695,7 +2691,6 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       { maxSteps: resolveExpertMaxSteps() },
     );
     // info verdict 锚定解析（### Verdict: 行首匹配，避免摘要正文误触发）+ failed 任务兜底
-    // info 仅 failed 强制 revision_needed（对齐 Async 评审路径仅计 failed；revision 由重规划循环处理）
     const needsRevision =
       parseReviewVerdict(review ?? '') === 'revision_needed' ||
       failedCount > 0;
@@ -2759,7 +2754,7 @@ async function runLeadSynthesis(
       '- 控制在 250 字以内的紧凑总结，避免冗长。',
       '',
       '## 原始用户请求',
-      // info 澄清后需求优先（对齐 Async effectiveUserText）：汇总陈述不得与澄清后的需求相悖
+      // info 澄清后需求优先：汇总陈述不得与澄清后的需求相悖
       clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest),
       '',
       '## Team Lead 计划摘要',
@@ -2778,7 +2773,6 @@ async function runLeadSynthesis(
         : []),
       '请汇总团队工作成果，输出面向用户的最终交付说明（包含成果摘要、失败任务说明与后续建议）。',
     ].join('\n'),
-    // info lead 汇总零工具（对齐 Async toolPoolOverride:[]：汇总纯文本产出，不再执行命令）
     undefined,
     { zeroTools: true },
   );
@@ -2787,7 +2781,7 @@ async function runLeadSynthesis(
     extractNarrative(synthesis ?? '') ||
     ctx.record.planSummary?.trim() ||
     '团队任务已完成。';
-  // info 结构化交付文档（对齐 Async buildTeamDeliveryText）：lead 综合 + 任务状态总览 + 评审结论节
+  // info 结构化交付文档：lead 综合 + 任务状态总览 + 评审结论节
   const statusIcon: Record<TeamCoreTask['status'], string> = {
     pending: '•',
     blocked: '⏸',
@@ -2835,7 +2829,7 @@ async function runTailPhases(
   const reviewResults = await runReviews(ctx);
   if (ctx.controller.signal.aborted) return;
   // info 评审回流：delivery 评审判 revision_needed（或存在 failed 任务）且评审重规划预算未耗尽时重规划并重跑尾段；
-  // info revision 终态（升级兜底「保留给 lead 汇总」）不触发回流（对齐 Async 触发面：仅 failed/verdict）
+  // info revision 终态（升级兜底「保留给 lead 汇总」）不触发回流（触发面：仅 failed/verdict）
   const lastReview = reviewResults[reviewResults.length - 1] ?? '';
   const hasFailedTasks = ctx.record.tasks.some(
     (t) => t.status === 'failed',
@@ -2886,7 +2880,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
-  // ── Phase 0: simple-goal 短路（对齐 Async：settingsStore 缺省 false + 运行时真值判断，缺省关闭显式开启才生效） ──
+  // ── Phase 0: simple-goal 短路（settingsStore 缺省 false + 运行时真值判断，缺省关闭显式开启才生效） ──
   if (ctx.settings.enableSimpleGoalShortCircuit === true && isSimpleGoal(ctx.record.originalUserRequest)) {
     transitionPhase(ctx, 'researching');
     const direct = await runExpertCompletion(
@@ -2917,7 +2911,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
 
   // ── Phase 1: researching（lead 分析需求；关键决策不清时经 ask_plan_question 向用户澄清 ≤2 轮，再产出 JSON 计划） ──
   transitionPhase(ctx, 'researching');
-  // info 线程对话历史注入（对齐 Async llmPlanTasks 完整 messages 语义：先前轮次上下文对 lead 可见）
+  // info 线程对话历史注入（llmPlanTasks 完整 messages 语义：先前轮次上下文对 lead 可见）
   const historySection = ctx.record.threadHistoryText?.trim()
     ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
     : '';
@@ -2961,7 +2955,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   }
   if (ctx.controller.signal.aborted) return;
 
-  // info lead 直答出口（首跑或重试命中）：请求无需团队执行时跳过拆解与审批，直接交付答复（对齐 Async answer 模式）
+  // info lead 直答出口（首跑或重试命中）：请求无需团队执行时跳过拆解与审批，直接交付答复（answer 模式）
   const directAnswer = leadAnswerText(planJson);
   if (directAnswer) {
     aiLogger.info('[ide-team] lead 直答命中，跳过任务拆解直接交付');
@@ -2993,7 +2987,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   }
 
   if (!planJson || !Array.isArray(planJson.tasks) || planJson.tasks.length === 0) {
-    // info 讨论型降级（对齐 Async buildDiscussionFallbackPlan）：分析/建议类请求规划失败时，
+    // info 讨论型降级：分析/建议类请求规划失败时，
     // info 构造最多 3 个只读讨论任务并行分派（走正常审批流程，用户可见降级计划并可驳回）
     const discussExperts = (ctx.settings.experts ?? [])
       .filter((e) => e.enabled !== false && e.roleType !== 'team_lead')
@@ -3053,7 +3047,6 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   pushTaskCreatedEvents(ctx);
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
 
-  // ── Phase 3: preflight（可选；纯讨论计划跳过，对齐 Async !isPureDiscussPlan 语义） ──
   const isPureDiscussPlan =
     ctx.record.tasks.length > 0 &&
     ctx.record.tasks.every((t) => t.kind === 'discuss');
@@ -3064,7 +3057,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       ctx.settings.planReviewer,
       buildExpertSystemPrompt(ctx.settings.planReviewer),
       `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n【执行计划】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
-        // info 逐任务附验收标准与依赖（对齐 Async buildPreflightReviewerPacket）：评审员评判
+        // info 逐任务附验收标准与依赖：评审员评判
         // info 「验收标准可判定」「角色匹配」需要看到这些数据而非空转评
         `【任务分派】\n${(ctx.record.tasks || [])
           .map(
@@ -3094,8 +3087,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
       { maxSteps: resolveExpertMaxSteps() },
     );
     if (ctx.controller.signal.aborted) return;
-    // info verdict 两级解析（对齐 Async 全文 test 容错）：锚定行优先，未命中回退全文关键词；
-    // info 两级均无（模型完全未输出格式）→ ok（与 Async null 行为等价）
+    // info verdict 两级解析（全文 test 容错）：锚定行优先，未命中回退全文关键词；
     const needsClarification =
       /(?:^|\n)\s*(?:>?\s*)?###\s*Verdict:\s*NEEDS_CLARIFICATION/i.test(preflight ?? '') ||
       (!/###\s*Verdict:/i.test(preflight ?? '') && /needs_clarification/i.test(preflight ?? ''));
@@ -3171,7 +3163,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
 }
 
 /**
- * 团队链路工具集构建薄封装：透传多根参考根与可写根（对齐单 agent 链路能力）。
+ * 团队链路工具集构建薄封装：透传多根参考根与可写根（采用单 agent 链路能力）。
  * interaction 为可选审批门上下文（规划只读轮不挂审批门）。
  */
 async function buildTeamToolSet(
@@ -3333,7 +3325,7 @@ export function cancelTeamSession(threadId: string, reason: string): void {
   // info 团队门观察者注销（SP-1）：会话终止后不再持久化门事件；
   // info 正常交付路径未显式注销时由后续轮次观察者注册覆盖，无泄漏风险
   ctx.unregisterTeamGates?.();
-  // info 聊天流收尾（对齐 Async：任何退出路径必经 onDone/onError，聊天轮次一定有终态）：
+  // info 聊天流收尾（任何退出路径必经 onDone/onError，聊天轮次一定有终态）：
   // info 取消/异常路径推送 assistant 终态消息（onFinish 负责落库与 done 事件），避免聊天轮次悬挂
   const cancelNotice = reason
     ? `（团队会话已终止：${reason}）`
@@ -3358,7 +3350,7 @@ export function isTeamSessionRunning(threadId: string): boolean {
 }
 
 /**
- * 渲染层团队任务快照（形状对齐 useTeamSession.ts 的 TeamSessionSnapshot）
+ * 渲染层团队任务快照（形状采用 useTeamSession.ts 的 TeamSessionSnapshot）
  */
 interface TeamSnapshotTaskView {
   /** 任务 id */
@@ -3386,7 +3378,7 @@ interface TeamSnapshotTaskView {
 }
 
 /**
- * 渲染层团队会话快照（形状对齐 useTeamSession.ts 的 TeamSessionSnapshot）
+ * 渲染层团队会话快照（形状采用 useTeamSession.ts 的 TeamSessionSnapshot）
  */
 interface TeamSnapshotView {
   /** 当前阶段 */
@@ -3461,7 +3453,7 @@ export function getIdeTeamSessionSnapshot(threadId: string): Record<string, unkn
     ...(typeof record.finalSummary === 'string' && record.finalSummary
       ? { finalSummary: record.finalSummary }
       : {}),
-    // info 审批挂起态下发（对齐审批挂起中窗口重载的审批卡重建）：proposing 态无审批卡会让
+    // info 审批挂起态下发（采用审批挂起中窗口重载的审批卡重建）：proposing 态无审批卡会让
     // 用户陷入「等待确认中」死局（重发被 chat-in-flight 拒、审批 Promise 无响应可走）
     ...(record.pendingProposalId ? { pendingProposalId: record.pendingProposalId } : {}),
     ...(record.preflightVerdict ? { preflightVerdict: record.preflightVerdict } : {}),

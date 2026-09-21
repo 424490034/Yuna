@@ -394,7 +394,7 @@ const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation';
 // info 清除上下文工具 ID
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context';
 
-// info 执行模式工具 ID(与 executionModeTool launcher id 对齐)
+// info 执行模式工具 ID(与 executionModeTool launcher id 一致)
 const EXECUTION_MODE_TOOL_ID = 'execution-mode';
 
 // info 空模型列表

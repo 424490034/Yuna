@@ -13,7 +13,7 @@ export const VIEW_IMAGE_MEDIA_TYPE_BY_EXT: Record<string, string> = {
   webp: 'image/webp',
 };
 
-/** 图片大小上限（字节；对齐上下文预算防御） */
+/** 图片大小上限（字节；上下文预算防御） */
 export const VIEW_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** 解析扩展名（小写；无扩展名返回空串） */

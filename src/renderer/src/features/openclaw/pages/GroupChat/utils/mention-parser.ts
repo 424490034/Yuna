@@ -1,7 +1,6 @@
 /**
  * 提及文本解析工具
  * 纯函数：解析消息文本中的@提及，生成高亮渲染数据
- * 参照Botgroup.chat的提及解析逻辑 + AutoGen的SelectorGroupChat强制响应
  * 增强功能：模糊匹配、实时过滤、强制响应保障
  */
 import type { MentionHighlight, MentionParseResult } from '../types/mention';
@@ -132,7 +131,6 @@ export function extractMentionNames(text: string): string[] {
 
 /**
  * 模糊匹配提及解析器
- * 参照Botgroup.chat的ChatInput @触发逻辑
  * 检测当前光标位置是否在@提及输入中，并返回匹配的角色列表
  * @param text 输入框文本
  * @param cursorPos 光标位置
@@ -169,7 +167,7 @@ export function useMentionFuzzyMatch(
     return { isInMention: false, mentionStart: -1, filterText: '', matchedRoles: [] };
   }
 
-  /* 模糊匹配角色列表（参照Botgroup.chat） */
+  /* 模糊匹配角色列表 */
   const lowerFilter = filterText.toLowerCase();
   const matchedRoles = roles.filter((r) => {
     const nameMatch = r.roleName.toLowerCase().includes(lowerFilter);
@@ -187,7 +185,6 @@ export function useMentionFuzzyMatch(
 
 /**
  * 替换@提及文本为标准格式
- * 参照Botgroup.chat的handleMentionSelect
  * @param text 原始文本
  * @param mentionStart @符号起始位置
  * @param selectedRole 选中的角色
@@ -217,7 +214,6 @@ export function replaceMentionText(
 
 /**
  * 解析消息中被提及的Agent ID列表
- * 参照AutoGen的SelectorGroupChat：被提及的Agent必须响应
  * @param text 消息文本
  * @param roles 可用角色列表
  * @returns 被提及的Agent ID列表（去重，仅含已绑定Agent的角色）

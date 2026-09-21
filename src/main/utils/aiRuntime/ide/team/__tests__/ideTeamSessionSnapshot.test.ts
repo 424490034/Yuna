@@ -137,7 +137,7 @@ describe('getIdeTeamSessionSnapshot', () => {
     // info 任务 2：记录缺省 expertAssignmentKey/result 时字段省略，不造数据
     expect('expertAssignmentKey' in tasks[1]).toBe(false);
     expect('result' in tasks[1]).toBe(false);
-    // info 缺省 acceptanceCriteria 映射为空数组（对齐 restore 的字符串数组契约）
+    // info 缺省 acceptanceCriteria 映射为空数组（采用 restore 的字符串数组契约）
     expect(tasks[1].dependencies).toEqual(['rev1-t1']);
     expect(tasks[1].acceptanceCriteria).toEqual([]);
   });

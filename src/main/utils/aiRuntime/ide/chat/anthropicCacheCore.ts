@@ -14,7 +14,6 @@ export type CacheBreakpointMessage = {
 };
 
 /**
- * prompt cache 是否启用（对齐 Async isAnthropicPromptCachingEnabled）：
  * env DISABLE_PROMPT_CACHING 真值（1/true/on/yes）时全局关闭——
  * 第三方 Anthropic 兼容网关不支持 cache_control 时可经此开关降级为普通请求
  */
@@ -25,7 +24,7 @@ export function isAnthropicPromptCachingEnabled(): boolean {
 
 /**
  * 消息序列挂 ephemeral cache 断点（浅拷贝，不改原数组）
- * stable-prefix 策略（对齐 Async anthropicPromptCache chooseMarkerIndex）：断点挂「易变尾部之前」
+ * stable-prefix 策略（anthropicPromptCache chooseMarkerIndex）：断点挂「易变尾部之前」
  * 的第二条非 assistant 消息——使断点前缀与上一轮写入的缓存条目重合，跨轮命中整段对话历史。
  * 旧实现挂尾部第一条非 assistant（本轮新 user 进入前缀），与上轮缓存边界错位，历史退化为全价 input。
  * assistant 消息不承载断点（Anthropic 侧会忽略）。
@@ -37,7 +36,7 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
   if (!isAnthropicPromptCachingEnabled()) {
     return messages;
   }
-  // info stripExistingCacheControls（对齐 Async anthropicPromptCache）：先剥离全部既有标记再挂唯一断点，
+  // info stripExistingCacheControls：先剥离全部既有标记再挂唯一断点，
   // 保证「恰好一条消息挂断点」不变量——任何路径带入的 cacheControl（缓存复用/回放/未来调用方）
   // 不会累积成多断点触发 provider 400
   const stripped = messages.map((m) => {

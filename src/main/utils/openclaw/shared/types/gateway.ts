@@ -1,5 +1,4 @@
 // Shared types for Gateway health/status
-// Stub: full types from ClawX v0.5.0
 
 export interface GatewayHealth {
   status: 'healthy' | 'degraded' | 'unhealthy';

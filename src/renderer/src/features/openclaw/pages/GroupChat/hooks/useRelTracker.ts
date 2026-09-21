@@ -1,6 +1,5 @@
 /**
  * 关系事件追踪Hook
- * 参照agents-uni/chat的RelTracker
  * 从消息流自动推断Agent间关系事件，提供给MemberPanel展示
  */
 import { useCallback, useRef } from 'react';
@@ -41,7 +40,6 @@ interface UseRelTrackerReturn {
 
 /**
  * 关系事件追踪Hook
- * 参照agents-uni/chat的RelTracker
  * @returns 关系追踪操作方法
  */
 export function useRelTracker(): UseRelTrackerReturn {
@@ -50,7 +48,6 @@ export function useRelTracker(): UseRelTrackerReturn {
 
   /**
    * 从消息中推断关系事件
-   * 参照agents-uni/chat的RelTracker事件推断
    */
   const inferFromMessage = useCallback(
     (

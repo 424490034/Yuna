@@ -1,7 +1,7 @@
 /**
  * 仓库导入对话框组件
  * 独立Modal包裹RepoImportPanel，作为角色管理面板的仓库导入入口
- * 参照产品需求文档US-F11-002：从角色管理面板导入
+ * 从角色管理面板导入（需求编号 US-F11-002）
  */
 import React, { useCallback } from 'react';
 import { Modal } from '../../../../../components/Modal';

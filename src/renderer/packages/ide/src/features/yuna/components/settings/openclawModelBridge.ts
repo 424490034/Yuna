@@ -6,7 +6,7 @@
  * - providers/list → ProviderWithKeyInfo[]（id=运行时 key / type=vendorId / apiProtocol / baseUrl）
  * - models/catalog → ModelCatalogItem[]（id="provider/model" 复合格式 / name / provider=account.id）
  *
- * 对齐要点（与服务端实现一致）：
+ * 映射要点（与服务端实现一致）：
  * - catalog 的 provider 字段 = providerService.listAccounts() 的 account.id（zai/openrouter-uuid 等），
  *   与 providers/list 的 id 同源，因此按 account.id 建立归属关系；
  * - catalog 的 id 已被服务端归一化为 "provider/model"，映射 requestName 时剥离该前缀。
@@ -52,14 +52,14 @@ function toParadigm(type: string | undefined, apiProtocol: string | undefined): 
   if (protocol === 'anthropic-messages') return 'anthropic';
   if (protocol === 'google-gemini') return 'gemini';
   if (protocol === 'openai-completions' || protocol === 'openai-responses') return 'openai-compatible';
-  // 无显式协议时按供应商标识推断（与 shared 的 PROVIDER_TYPES 对齐）
+  // 无显式协议时按供应商标识推断（与 shared 的 PROVIDER_TYPES 一致）
   const vendor = String(type ?? '');
   if (vendor === 'anthropic') return 'anthropic';
   if (vendor === 'google') return 'gemini';
   return 'openai-compatible';
 }
 
-/** openclaw provider → IDE UserLlmProvider（id 用 account.id，与 catalog.provider 对齐） */
+/** openclaw provider → IDE UserLlmProvider（id 用 account.id，与 catalog.provider 一致） */
 export function mapOpenClawProvider(item: OpenClawProviderListItem): UserLlmProvider | null {
   const accountKey = String(item.id ?? '').trim();
   if (!accountKey) return null;

@@ -188,7 +188,7 @@ export async function runFeatureChatStream(
           );
           // info 用继续消息覆盖原 user message，保留其他上下文（cwd/terminalKey 等）
           // info 历史由 Agent.chat 内部从 sessionManager 回读 DB（单一权威源），无需在此注入
-          // info skipUserPersist：续轮继续消息为合成上下文，不落库（对齐 cherry continue-conversation）
+          // info skipUserPersist：续轮继续消息为合成上下文，不落库
           currentParams = {
             ...currentParams,
             message: continueMessage,

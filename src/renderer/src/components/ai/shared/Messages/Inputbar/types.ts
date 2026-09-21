@@ -16,7 +16,7 @@ export interface QuickAction {
   onClick: () => void;
 }
 
-// info 文件 UI Part（对齐 YuanMessagePart 的 file 类型）
+// info 文件 UI Part（对应 YuanMessagePart 的 file 类型）
 export interface FileUIPart {
   // info 文件名称
   name: string;

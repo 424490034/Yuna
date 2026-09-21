@@ -1,5 +1,5 @@
 /**
- * ideToolCallLoopGuard — 工具调用死循环防护（对齐 omp ToolCallLoopGuard 两段式语义）
+ * ideToolCallLoopGuard — 工具调用死循环防护（ToolCallLoopGuard 两段式语义）
  * 防线目标：模型「成功返回的重复调用」死循环（错误上限门只防失败类循环，此处补齐行为层）。
  * 两段式：连续相同调用达阈值 → 软纠正（调用方跳过执行、以纠正文本作工具结果回灌）；
  * 无视纠正再次达到阈值 → 硬停（调用方中止轮次）。
@@ -17,7 +17,7 @@ export type IdeToolCallLoopVerdict =
   | { kind: 'redirect'; message: string }
   | { kind: 'halt'; message: string };
 
-/** 软纠正文案（对齐工具结果英文提示惯例；含工具名与触发次数供模型定位） */
+/** 软纠正文案（英文提示；含工具名与触发次数供模型定位） */
 const REDIRECT_MESSAGE_TEMPLATE =
   '[loop-guard] Detected {count} consecutive identical calls to "{tool}" (same tool + identical arguments). ' +
   'This call was NOT executed. Review the arguments and the tool result, then change strategy instead of repeating.';
@@ -27,7 +27,7 @@ const HALT_MESSAGE =
   '[loop-guard] Identical tool calls repeated again after redirect; generation aborted to prevent token waste. ' +
   'Summarize what you have so far and wait for the user.';
 
-/** 递归规范化工具参数：key 排序 + 剔除装饰字段（对齐 omp canonicalizeToolCallValue） */
+/** 递归规范化工具参数：key 排序 + 剔除装饰字段 */
 function canonicalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => canonicalizeValue(item));

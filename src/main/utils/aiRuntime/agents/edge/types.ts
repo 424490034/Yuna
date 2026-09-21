@@ -349,7 +349,7 @@ export interface InteractiveElementEntry {
   isDangerous?: boolean;
   // info 危险原因（PASSWORD_FIELD/FILE_UPLOAD/SUBMIT_BUTTON/DANGEROUS_KEYWORD/DATA_ATTRIBUTE/NAVIGATION_LINK）
   dangerReason?: string;
-  // info 元素自身是否为可滚动容器（对齐 page-agent data-scrollable，内联进元素行供模型用 index 定位滚动）
+  // info 元素自身是否为可滚动容器（采用 page-agent data-scrollable，内联进元素行供模型用 index 定位滚动）
   scrollable?: {
     // info 纵向可滚动
     canScrollY: boolean;
@@ -395,13 +395,13 @@ export interface PagePerceiveResult {
   };
   // info 可交互元素列表
   elements: InteractiveElementEntry[];
-  // info DOM 树文本串行化（对齐 page-agent flatTreeToString，串联交互元素与非交互文本）
+  // info DOM 树文本串行化（采用 page-agent flatTreeToString，串联交互元素与非交互文本）
   domTreeText?: string;
   // info 页面文本摘要（domTreeText 就绪后逐步废弃，暂保留兼容）
   pageTextSummary: string;
   // info 只读内容块列表（includeReadOnly=true 时返回）
   readOnlyBlocks?: ReadOnlyBlock[];
-  // info 可滚动容器列表（对齐 page-agent data-scrollable，提示模型可定向滚动某区域）
+  // info 可滚动容器列表（采用 page-agent data-scrollable，提示模型可定向滚动某区域）
   scrollableContainers?: Array<{
     tag: string;
     canScrollY: boolean;
@@ -532,7 +532,7 @@ export type PageActionErrorCode =
   | 'FORBIDDEN_ACTION'
   | 'ELEMENT_ACTION_FAILED';
 
-// info 页面操作类型（对齐 IPC 通道 action 字段）
+// info 页面操作类型（采用 IPC 通道 action 字段）
 export type PageActionKind =
   | 'click'
   | 'type'

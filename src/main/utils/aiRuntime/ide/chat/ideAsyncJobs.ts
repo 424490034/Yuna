@@ -56,7 +56,7 @@ export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
 /** 阈值环境变量（部署级覆盖；非法/非正值回落默认） */
 export const AUTO_BACKGROUND_THRESHOLD_ENV = 'YUAN_AUTO_BACKGROUND_THRESHOLD_MS';
 
-/** 读取自动转后台阈值（毫秒）：env 覆盖 > 默认 60s（对齐 omp DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS） */
+/** 读取自动转后台阈值（毫秒）：env 覆盖 > 默认 60s */
 export function getAutoBackgroundThresholdMs(): number {
   const raw = process.env[AUTO_BACKGROUND_THRESHOLD_ENV];
   const parsed = raw ? Number(raw) : NaN;
@@ -66,7 +66,7 @@ export function getAutoBackgroundThresholdMs(): number {
   return DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS;
 }
 
-/** 后台化 notice 文案（对齐 omp formatBackgroundNotice 语义；steer 前缀区分触发原因） */
+/** 后台化 notice 文案（steer 前缀区分触发原因） */
 export function formatIdeBackgroundNotice(jobId: string, steer: boolean): string {
   const reason = steer ? 'Backgrounded early due to a new user message.\n' : '';
   return (
@@ -126,7 +126,7 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
 
 /**
  * 领取线程的 steer 信号（每次 run_command 前台等待独立领取；
- * fireSteer 一次性中止该线程全部在等信号，对齐 omp 单消息唤醒全部 waiter）。
+ * fireSteer 一次性中止该线程全部在等信号，单消息唤醒全部 waiter）。
  */
 export function acquireSteerSignal(threadId: string): AbortSignal {
   const controller = new AbortController();

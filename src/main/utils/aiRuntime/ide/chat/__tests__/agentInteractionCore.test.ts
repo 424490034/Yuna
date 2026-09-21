@@ -101,7 +101,7 @@ describe('waitToolApproval + listPendingInteractionsForThread', () => {
 	});
 });
 
-/** 审批串行化：同线程并发工具审批排队单活门逐个提升（对齐 Async 写类工具串行语义） */
+/** 审批串行化：同线程并发工具审批排队单活门逐个提升（写类工具串行语义） */
 describe('waitToolApproval serialization per thread', () => {
 	it('queues concurrent approvals and promotes next on resolve', () => {
 		const emitted: string[] = [];

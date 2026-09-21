@@ -1,5 +1,4 @@
 // info 绘画生成错误类型
-// info 与 cherry-studio 的 src/shared/ai/paintingGenerateError.ts 对齐
 // info 定义绘画生成错误的错误码和错误类
 
 // info 绘画生成错误码

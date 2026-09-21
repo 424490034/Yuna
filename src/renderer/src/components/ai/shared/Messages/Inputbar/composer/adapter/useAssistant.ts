@@ -28,7 +28,7 @@ function buildProviderModelKey(accountId: string, modelId: string): string {
   return `${accountId}/${modelId}`;
 }
 
-// info 从 provider 账户快照构建模型列表（对齐旧版 Inputbar 的 useModelSelection 数据源）
+// info 从 provider 账户快照构建模型列表（沿用旧版 Inputbar 的 useModelSelection 数据源）
 // info 展开主模型 + 备用模型 + customModels，所有供应商开放单账户多模型
 // info 过滤未配置凭证的账户（API Key 模式必须有 hasKey，OAuth/本地模式直接放行），避免选中后发送报错
 function buildProviderModels(
@@ -144,7 +144,7 @@ export function useAssistant(
   // info currentSessionKey 仍来自会话目录 store（v0.5.3 核心）
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
   const chatModelOverrides = useChatCompatStore((s) => s.chatModelOverrides);
-  // info provider 账户快照（模型选择数据源，对齐旧版 Inputbar 的 useModelSelection）
+  // info provider 账户快照（模型选择数据源，同旧版 Inputbar 的 useModelSelection）
   const providerAccounts = useProviderStore((s) => s.accounts);
   // info 供应商元数据（用于模型选择器归属提供商展示名）
   const providerVendors = useProviderStore((s) => s.vendors);

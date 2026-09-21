@@ -1,5 +1,5 @@
 /**
- * chatRpc 工作区身份升级/查询侧集成测试（对齐 VS Code 工作区身份语义）。
+ * chatRpc 工作区身份升级/查询侧集成测试（覆盖工作区身份语义）。
  *
  * 覆盖：folder 态建会话 → addReference 升级（threads 随身份迁移）→ saveUntitled 迁移到
  * file 键 → listAgentSidebar 路径→身份键映射 → 重开主项目目录后会话与 folder 身份隔离。

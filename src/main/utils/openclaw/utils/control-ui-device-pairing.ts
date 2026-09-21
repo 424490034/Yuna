@@ -271,7 +271,7 @@ async function watchControlUiPairingApprovals(
 }
 
 /** 启动 Control UI 浏览器配对自动审批监听 */
-// info 对齐 ClawX：timeout 传 null 表示轮询直到 cancel 被调用（连接期间持续监听）
+// info timeout 传 null 表示轮询直到 cancel 被调用（连接期间持续监听）
 export function scheduleControlUiDeviceAutoApproval(
   gateway: GatewayPairingRpcClient,
   options?: {

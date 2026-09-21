@@ -110,7 +110,7 @@ export function useCliPanel() {
       cancelled = true;
     };
   }, [selectedCliTool]);
-  // info 合并卸载阻断原因到选中工具（文案对齐后端 removeTool 阻断 message）
+  // info 合并卸载阻断原因到选中工具（文案与后端 removeTool 阻断 message 一致）
   const statusesWithBlock = useMemo(() => {
     if (dependents.length === 0) return statuses;
     const blockReason = `存在依赖该工具的已安装工具，无法安全卸载：${dependents.join('、')}`;

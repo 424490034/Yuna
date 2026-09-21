@@ -1,5 +1,4 @@
 // info OpenClaw 网关运行时 IPC 路由 Schema 定义
-// info 与 cherry-studio 的 src/shared/ipc/schemas/openclaw.ts 对齐
 // info 定义 OpenClaw 网关的启动/停止/状态/同步配置路由
 
 import * as z from 'zod';

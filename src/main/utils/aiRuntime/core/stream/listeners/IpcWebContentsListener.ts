@@ -119,7 +119,7 @@ interface TextStreamState {
   reasoningId: string;
   // info 工具调用计数器（用于生成唯一 toolCallId）
   toolCounter: number;
-  // info 最近一次 tool-call 对应的生成 toolCallId（用于 tool-approval-request 对齐）
+  // info 最近一次 tool-call 对应的生成 toolCallId（用于 tool-approval-request 一致）
   lastToolCallId: string;
   // info P1-A: 已发送 tool-input-available 但未匹配 tool-output-available 的工具调用
   // info key = toolCallId；onPaused/onError 时遍历补发 tool-output-error
@@ -461,7 +461,7 @@ export class IpcWebContentsListener implements StreamListener {
         // info 将 { type: 'tool-call', toolName, args } → { type: 'tool-input-start' + 'tool-input-available' }
         // info P1-A: 稳定 toolCallId，记入 pendingTools 供后续 tool-result 匹配 / 中止时补错
         const toolId = `tool-${++this.textState.toolCounter}-${chunk.toolName}`;
-        // info 保存最近 toolCallId，用于 tool-approval-request 对齐
+        // info 保存最近 toolCallId，用于 tool-approval-request 一致
         this.textState.lastToolCallId = toolId;
         // info P1-A: 记入 pending 等待 tool-result 配对
         this.textState.pendingTools.set(toolId, {

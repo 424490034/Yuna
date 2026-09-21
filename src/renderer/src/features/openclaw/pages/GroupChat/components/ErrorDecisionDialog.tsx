@@ -1,7 +1,6 @@
 /**
  * 错误决策对话框组件
  * 子任务执行失败时展示错误信息和恢复选项
- * 参照CrewAI的错误处理和AutoGen的决策机制
  */
 import React, { useCallback } from 'react';
 import { Modal } from 'antd';

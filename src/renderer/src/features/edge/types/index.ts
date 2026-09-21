@@ -80,7 +80,7 @@ export interface EdgeOmniboxSettings {
   /** 候选展示数量 */
   suggestionLimit: number;
 
-  /** 搜索服务商（决定地址栏搜索词跳转目标；对齐 VS Code workbench.browser.searchEngine） */
+  /** 搜索服务商（决定地址栏搜索词跳转目标） */
   searchProvider?: 'bing' | 'google';
 }
 

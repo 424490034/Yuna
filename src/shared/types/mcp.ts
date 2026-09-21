@@ -1,6 +1,5 @@
 // info MCP 共享类型定义
 // info 定义主进程与渲染进程之间的 MCP 协议契约类型
-// info 与 cherry-studio 的 src/shared/types/mcp.ts 对齐
 
 // info MCP 工具调用进度事件
 export type McpProgressEvent = {

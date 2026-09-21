@@ -1,6 +1,5 @@
 /**
  * 关系事件推断器
- * 参照agents-uni/chat的RelTracker
  * 从Agent消息中推断赞同/分歧/协作/共识关系事件
  */
 
@@ -35,7 +34,6 @@ const CONSENSUS_PATTERNS = /我们达成(共识|一致)|大家都(同意|认可)
 
 /**
  * 关系事件推断器
- * 参照agents-uni/chat的RelTracker
  * 从Agent消息中推断关系事件
  */
 export class RelationTracker {
@@ -51,7 +49,6 @@ export class RelationTracker {
 
   /**
    * 从Agent消息中推断关系事件
-   * 参照agents-uni/chat的RelTracker.inferRelations
    * @param agentId 发送消息的Agent ID
    * @param content 消息内容
    * @param targetId 目标Agent/角色ID（如被回复或被提及的）

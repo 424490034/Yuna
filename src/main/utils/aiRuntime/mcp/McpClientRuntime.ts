@@ -279,7 +279,6 @@ class McpClientRuntimeClass {
   // info 批量并发预热:对多个 server 进行并发受控的预热
   // info 使用 batch slice + Promise.allSettled 模式,每批最多并发 concurrency 个
   // info 失败 server 不阻塞其他 server,已缓存 server 由 warmToolsCache 自动跳过
-  // info 基准参照: cherry-studio McpCatalogService.prewarmActiveServerTools
   async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
     for (let i = 0; i < serverIds.length; i += concurrency) {
       const batch = serverIds.slice(i, i + concurrency);
@@ -641,7 +640,7 @@ class McpClientRuntimeClass {
         managed.client = client;
       }
 
-      // info 发现工具（cursor 循环分页聚合，对齐 Async mcpClient：单次请求在 server 自定义
+      // info 发现工具（cursor 循环分页聚合，：单次请求在 server 自定义
       // pageSize 时静默缺工具）
       const allTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
       let toolsCursor: string | undefined = undefined;
@@ -653,7 +652,7 @@ class McpClientRuntimeClass {
       this.writeToolsCache(config.id, allTools.map((t) => ({
         name: t.name,
         description: t.description,
-        // info 畸形 schema 兜底（对齐 Async mcpManager）：undefined 与非对象真值（字符串/布尔）
+        // info 畸形 schema 兜底：undefined 与非对象真值（字符串/布尔）
         // 均替换为空 object schema，防直通 jsonSchema() 抛错致整轮 MCP 工具全灭
         inputSchema: normalizeMcpInputSchema(t.inputSchema),
         serverId: config.id,
@@ -892,7 +891,6 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 列出资源（cursor 分页聚合，对齐 Async mcpClient loadCapabilities：分页型 server 防静默缺资源）
   async listDiscoveredResources(serverId: string): Promise<McpResource[]> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) return [];
@@ -915,7 +913,6 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 读取资源（返回全部 content 块：多块资源不再静默丢弃，对齐 Async 整体返回语义）
   async readResource(serverId: string, uri: string): Promise<McpResourceContent> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
@@ -938,7 +935,7 @@ class McpClientRuntimeClass {
     };
   }
 
-  // info 列出提示模板（cursor 分页聚合，对齐 Async mcpClient）
+  // info 列出提示模板（cursor 分页聚合）
   async listDiscoveredPrompts(serverId: string): Promise<McpPrompt[]> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) return [];

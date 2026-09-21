@@ -97,7 +97,6 @@ export class MemoryBackend implements PersistenceBackend {
       id = this.generateId();
     }
     const now = Date.now();
-    // info isActiveBranch 缺省为 1（与 SqliteBackend 对齐：新消息默认在活跃分支上）
     const newMsg: PersistentMessage = { isActiveBranch: 1, ...msg, id, createdAt: now };
     this.messages.set(id, newMsg);
     return newMsg;
@@ -123,7 +122,6 @@ export class MemoryBackend implements PersistenceBackend {
   }
 
   // info 删除消息（物理删除）
-  // info 删除消息（重挂子节点到被删行的父节点，对齐 cherry non-cascade delete 的 linear splice，避免孤儿行）
   async deleteMessage(messageId: string): Promise<void> {
     const target = this.messages.get(messageId);
     if (!target) return;
@@ -213,7 +211,7 @@ export class MemoryBackend implements PersistenceBackend {
     };
     this.messages.set(id, newMsg);
 
-    // info 级联停用源行及其子孙行（对齐 cherry fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
+    // info 级联停用源行及其子孙行（fork 语义）：保证活跃路径唯一，历史取数不混入旧分支
     const descendants: string[] = [];
     const queue = [sourceId];
     while (queue.length > 0) {

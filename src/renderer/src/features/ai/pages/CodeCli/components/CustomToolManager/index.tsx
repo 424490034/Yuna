@@ -220,7 +220,7 @@ export function CustomToolManager({ onCustomToolsChanged }: CustomToolManagerPro
         </ToolList>
       )}
 
-      {/* info 添加自定义工具入口（虚线通栏，对齐添加供应商先例） */}
+      {/* info 添加自定义工具入口（虚线通栏，与添加供应商入口一致） */}
       <AddButton size="small" icon={<PlusOutlined />} onClick={openAdd}>
         添加自定义工具
       </AddButton>

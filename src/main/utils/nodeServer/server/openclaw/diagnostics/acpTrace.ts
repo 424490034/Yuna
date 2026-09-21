@@ -1,6 +1,6 @@
 /**
  * 诊断 ACP 链路追踪接口
- * 渲染侧上报 trace 条目与查询快照，对齐主进程 acp-trace 服务
+ * 渲染侧上报 trace 条目与查询快照，与主进程 acp-trace 服务保持一致
  */
 import type { LogicFuncProps } from '../../../router';
 import type { AcpTraceRecordPayload } from '../../../../openclaw/shared/host-api/contract';

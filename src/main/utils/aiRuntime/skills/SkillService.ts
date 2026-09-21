@@ -20,7 +20,7 @@ import { Mutex } from 'async-mutex';
 // info 继承自 OpenClaw 的标记文件名
 const INHERITED_MARKER_FILENAME = '.yuanx-inherited.json';
 
-// info 内置技能版本标记文件（对齐 cherry-studio BUILTIN_VERSION_FILE）
+// info 内置技能版本标记文件
 const BUILTIN_VERSION_FILE = '.version';
 
 // info 市场安装来源类型
@@ -52,7 +52,7 @@ export interface SystemSkillImportOptions {
 }
 
 // info 已知 CLI 工具的系统技能源定义
-// info 参照 cherry-studio: 扫描 14 个外部 CLI 工具的技能目录
+// info 扫描 14 个外部 CLI 工具的技能目录
 interface SystemSkillSource {
   id: string;
   name: string;
@@ -64,7 +64,7 @@ function buildSystemSkillSources(homeDir: string): SystemSkillSource[] {
   const sources: SystemSkillSource[] = [
     { id: 'claude-code', name: 'Claude Code', directoryPath: path.join(homeDir, '.claude', 'skills') },
     { id: 'cursor', name: 'Cursor', directoryPath: path.join(homeDir, '.cursor', 'skills') },
-    // info antigravity 使用 --gemini_dir 隔离数据目录，技能目录为 <隔离目录>/skills（对齐 CLI 实际布局）
+    // info antigravity 使用 --gemini_dir 隔离数据目录，技能目录为 <隔离目录>/skills（采用 CLI 实际布局）
     {
       id: 'antigravity-cli',
       name: 'Antigravity CLI',
@@ -291,7 +291,7 @@ class SkillServiceClass {
       const metadata = parseSkillMdFile(skillMdPath);
       if (!metadata) continue;
 
-      // info 使用全目录哈希（排除版本标记文件），对齐 cherry-studio computeBuiltinDirectoryHash
+      // info 使用全目录哈希（排除版本标记文件），
       const contentHash = await this.installer.computeDirectoryHash(sourceDir, {
         ignoredRelativePaths: [BUILTIN_VERSION_FILE],
       });
@@ -316,7 +316,7 @@ class SkillServiceClass {
       if (filesUpdated) {
         try {
           this.copySkillDir(sourceDir, targetDir);
-          // info 写入版本标记文件（对齐 cherry-studio syncBuiltinSkill）
+          // info 写入版本标记文件
           fs.writeFileSync(
             path.join(targetDir, BUILTIN_VERSION_FILE),
             appVersion,
@@ -382,7 +382,7 @@ class SkillServiceClass {
           `[SkillService] 已注册技能: ${metadata.name} (${folderName})`,
         );
         // info 内置技能安装后自动为所有 Agent 启用
-        // info 基准参照: cherry-studio SkillService.install() 中调用 enableForAllAgents
+        // info 安装流程中调用 enableForAllAgents
         await this.enableForAllAgents(skill.id);
       }
 
@@ -769,7 +769,6 @@ class SkillServiceClass {
 
   // info 为所有现有 Agent 启用技能
   // info 新内置技能安装时调用,确保所有 Agent 默认可用
-  // info 基准参照: cherry-studio SkillService.enableForAllAgents
   async enableForAllAgents(skillId: string): Promise<void> {
     const agents = getSubagentRegistry().listAll();
     const agentIds = agents.map((a: { id: string }) => a.id);
@@ -869,7 +868,7 @@ class SkillServiceClass {
   }
 
   // info 发现系统技能(扫描 14 个外部 CLI 工具的技能目录)
-  // info 参照 cherry-studio: 使用 canonicalPath 去重,标记 registered/conflict/available 状态
+  // info 使用 canonicalPath 去重,标记 registered/conflict/available 状态
   async discoverSystem(): Promise<SystemSkillCandidate[]> {
     const homeDir = process.env.HOME || process.env.USERPROFILE || '~';
     const sources = buildSystemSkillSources(homeDir);
@@ -973,7 +972,7 @@ class SkillServiceClass {
   }
 
   // info 导入系统技能到托管库
-  // info 参照 cherry-studio: 验证候选状态后安装到 SkillStore
+  // info 验证候选状态后安装到 SkillStore
   async importSystem(options: SystemSkillImportOptions): Promise<InstalledSkill> {
     let canonicalPath: string;
     try {
@@ -1013,7 +1012,7 @@ class SkillServiceClass {
   }
 
   // info 列出工作区本地技能
-  // info 参照 cherry-studio: 扫描 .claude/skills/ 目录,过滤被管理的符号链接
+  // info 扫描 .claude/skills/ 目录,过滤被管理的符号链接
   async listLocal(workdir: string): Promise<Array<{ name: string; description?: string; filename: string }>> {
     const results: Array<{ name: string; description?: string; filename: string }> = [];
     const dirs = await this.listLocalSkillDirectories(workdir);
@@ -1496,7 +1495,6 @@ function hasSkillMd(dir: string): boolean {
 // info 规范化技能描述符文件名为 SKILL.md(大写)
 // info 扫描器和解析器接受小写 skill.md,但镜像和 SDK 加载 SKILL.md
 // info 因此需要在安装/对账时将小写描述符重命名为标准大写形式
-// info 基准参照: cherry-studio SkillService.normalizeSkillMdCasing
 export async function normalizeSkillMdCasing(dir: string): Promise<void> {
   // info 检查 SKILL.md 是否已存在
   try {

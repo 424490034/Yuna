@@ -10,7 +10,6 @@ export const MEMORY_NAMESPACES = [
 ] as const;
 export type MemoryNamespace = (typeof MEMORY_NAMESPACES)[number];
 
-// info 记忆类型（对齐 Claude Code 记忆分类）
 // info user: 用户偏好/画像  feedback: 用户对 agent 行为的纠正  project: 项目/环境事实  reference: 参考资料/约定
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference';
 

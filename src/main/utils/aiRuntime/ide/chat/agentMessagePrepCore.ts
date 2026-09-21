@@ -115,7 +115,7 @@ export function enforceSystemPromptBudget(
   return out;
 }
 
-/** 斜杠命令条目（与渲染层 AgentCommand 契约对齐的宽松形状） */
+/** 斜杠命令条目（与渲染层 AgentCommand 契约一致的宽松形状） */
 export type AgentPrepCommand = {
   /** 命令名（不含 /） */
   name: string;
@@ -217,7 +217,7 @@ export function parseFrontmatterMeta(content: string): {
 }
 
 /**
- * 技能正文渲染（对齐 Async renderSkillContent：Base directory 头 + 目录宏替换）
+ * 技能正文渲染（Base directory 头 + 目录宏替换）
  */
 function renderSkillContentCore(skill: AgentPrepSkill): string {
   const skillDir = skill.skillDir?.replace(/\\/g, '/');
@@ -229,7 +229,7 @@ function renderSkillContentCore(skill: AgentPrepSkill): string {
   return header.length > 0 ? `${header.join('\n')}\n\n${content}` : content;
 }
 
-/** 设置域规则条目（与渲染端 AgentRule 契约对齐的宽松形状） */
+/** 设置域规则条目（与渲染端 AgentRule 契约一致的宽松形状） */
 export type AgentConfiguredRule = {
   /** 规则 id（manual @rule 调用可用 id 命中） */
   id: string;
@@ -313,7 +313,7 @@ export function renderCommandBody(body: string, args: string): string {
 
 /**
  * 规则全文块渲染（主轮与子代理基座共用）：
- * 块头标注来源目录清单（对齐 Async「从项目导入的规则」语义），逐条路径见各行
+ * 块头标注来源目录清单（「从项目导入的规则」语义），逐条路径见各行
  */
 export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
   return rules.length > 0
@@ -452,12 +452,12 @@ export function prepareAgentUserTurn(args: {
   // info 1. 技能 ./slug 前缀触发（命中则剥前缀，正文进 system 块）
   const skillHit = matchSkillPrefix(userText, skills);
   if (skillHit) {
-    // info 空参占位（对齐 Async）：仅 ./slug 无正文时 userText 不能为空串（部分 provider 拒收空消息）
+    // info 空参占位：仅 ./slug 无正文时 userText 不能为空串（部分 provider 拒收空消息）
     userText =
       skillHit.rest.length > 0
         ? skillHit.rest
         : '（已调用 Skill，请按下列说明执行。）';
-    // info 块头对齐 Async：#### Skill: <name> + description + Base directory 头/目录宏替换
+    // info 块头：#### Skill: <name> + description + Base directory 头/目录宏替换
     const skillHeader = `#### Skill: ${skillHit.skill.name || skillHit.skill.slug}`;
     skillSystemBlock = [
       skillHeader,
@@ -466,7 +466,7 @@ export function prepareAgentUserTurn(args: {
     ]
       .filter((part) => part.length > 0)
       .join('\n\n');
-    // info 技能目录纳入本轮可读资源根（对齐 Async collectSkillReadableRoots）
+    // info 技能目录纳入本轮可读资源根
     readableRootDirs.push(skillHit.skill.skillDir);
   } else {
     // info 2. 斜杠命令 /slash 触发
@@ -474,7 +474,7 @@ export function prepareAgentUserTurn(args: {
     if (slashHit) {
       const body = stripFrontmatter(slashHit.command.body);
       if (slashHit.command.invocation === 'prompt') {
-        // info prompt 模式（对齐 Async）：剥离 slash 前缀 + $ARGUMENTS 填充 rest + 空参 fallback
+        // info prompt 模式：剥离 slash 前缀 + $ARGUMENTS 填充 rest + 空参 fallback
         let rendered = renderCommandBody(
           body,
           slashHit.rest.length > 0 ? slashHit.rest : '(none)',
@@ -500,12 +500,12 @@ export function prepareAgentUserTurn(args: {
         userText = renderCommandBody(body, slashHit.rest);
         slashSystemBlock = null;
       }
-      // info 命令目录纳入本轮可读资源根（对齐 Async collectCommandReadableRoots）
+      // info 命令目录纳入本轮可读资源根
       readableRootDirs.push(slashHit.command.commandDir);
     }
   }
 
-  // info 3. 设置域 manual 规则：@rule: 标记剥离并渲染正文块（对齐 Async applyManualRuleInvocations）
+  // info 3. 设置域 manual 规则：@rule: 标记剥离并渲染正文块
   const configuredRules = args.configuredRules ?? [];
   const { userText: afterManual, manualBlocks } = applyManualRuleInvocationsCore(
     userText,
@@ -513,7 +513,7 @@ export function prepareAgentUserTurn(args: {
   );
   userText = afterManual;
 
-  // info 4. @ 工作区路径收集（对齐 Async：基于最终用户文本；glob 规则匹配源）
+  // info 4. @ 工作区路径收集（基于最终用户文本；glob 规则匹配源）
   const atPaths = args.workspaceFiles
     ? collectAtWorkspacePathsInText(userText, args.workspaceFiles)
     : [];
@@ -523,7 +523,7 @@ export function prepareAgentUserTurn(args: {
     bucketDiskRules(rules);
   const rulesSystemBlock = renderDiskAlwaysRulesBlock(rules);
 
-  // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（对齐 Async buildAgentSystemAppend 顺序）；
+  // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（buildAgentSystemAppend 顺序）；
   // info 单条正文截断（设置存储内容不受控）+ 聚合预算（防多条规则叠加膨胀）
   const configuredRuleBlocks = enforceConfiguredRuleBlocksBudget(
     [
@@ -649,12 +649,11 @@ export function normalizeConfiguredRulesFromOrigin(
 	return { rules, droppedCount };
 }
 
-/** manual 规则调用标记：@rule:"名称" / @rule:<uuid> / @rule:裸token（对齐 Async MANUAL_RULE_RE） */
+/** manual 规则调用标记：@rule:"名称" / @rule:<uuid> / @rule:裸token */
 const MANUAL_RULE_RE = /@rule:\s*(?:"([^"]+)"|([a-f0-9-]{36})|([^\s@]+))/gi;
 
 /**
  * 设置域 manual 规则调用：用户文本出现 @rule: 标记时注入对应规则正文并从文本剥离标记
- * （对齐 Async applyManualRuleInvocations；未命中标记输出占位提示块）
  */
 export function applyManualRuleInvocationsCore(
   text: string,
@@ -703,7 +702,7 @@ export function applyManualRuleInvocationsCore(
 const globReCache = new Map<string, RegExp>();
 
 /**
- * 相对路径 glob 匹配：完整路径优先、basename 兜底两级（对齐 Async pathMatchesGlob）
+ * 相对路径 glob 匹配：完整路径优先、basename 兜底两级
  */
 export function pathMatchesGlobCore(relPath: string, pattern: string): boolean {
   const norm = relPath.replace(/\\/g, '/');
@@ -790,7 +789,7 @@ export function enforceConfiguredRuleBlocksBudget(
   return out;
 }
 
-/** always 规则块渲染（仅 enabled+always；对齐 Async buildEnabledAlwaysRuleBlocks 标题格式） */
+/** always 规则块渲染（仅 enabled+always） */
 export function renderAlwaysRuleBlocks(rules: AgentConfiguredRule[]): string[] {
   return rules
     .filter((r) => r.enabled && r.scope === 'always')
@@ -816,7 +815,7 @@ export function matchConfiguredGlobRules(
   );
 }
 
-/** glob 规则块渲染（atPaths 任一路径命中模式即注入；对齐 Async 路径匹配块标题） */
+/** glob 规则块渲染（atPaths 任一路径命中模式即注入） */
 export function renderGlobMatchedRuleBlocks(
   rules: AgentConfiguredRule[],
   atPaths: string[],
@@ -829,7 +828,6 @@ export function renderGlobMatchedRuleBlocks(
 
 /**
  * 可读资源根规范化收集：resolve 绝对化 + win32 正斜杠 + 大小写不敏感去重
- * （对齐 Async uniqueAbsPaths；空/undefined 输入跳过）
  */
 export function collectPrepReadableRoots(
   dirs: Array<string | undefined>,

@@ -46,10 +46,10 @@ export type MenubarFileMenuProps = {
 	onQuit: () => void;
 };
 
-/** 菜单内最近条目最大展示数（对齐 VS Code MAX_MENU_RECENT_ENTRIES） */
+/** 菜单内最近条目最大展示数 */
 const MAX_MENU_RECENT_ENTRIES = 10;
 
-/** 路径拆为「名称 + 父路径」（对齐 VS Code splitRecentLabel 的 Quick Pick 展示语义） */
+/** 路径拆为「名称 + 父路径」（Quick Pick 展示语义） */
 function splitRecentPath(p: string): { name: string; parent: string } {
 	const norm = p.replace(/\\/g, '/');
 	const idx = norm.lastIndexOf('/');
@@ -64,7 +64,7 @@ function splitRecentPath(p: string): { name: string; parent: string } {
 	};
 }
 
-/** 工作区文件条目展示名：去 .yuna-workspace 后缀（对齐 VS Code getWorkspaceLabel） */
+/** 工作区文件条目展示名：去 .yuna-workspace 后缀 */
 function workspaceDisplayName(p: string): string {
 	const base = p.replace(/\\/g, '/').split('/').pop() ?? p;
 	return base.replace(/\.yuna-workspace$/i, '');

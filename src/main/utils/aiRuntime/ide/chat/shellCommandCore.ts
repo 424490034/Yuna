@@ -23,7 +23,7 @@ export const COMMAND_MAX_BUFFER_BYTES = 5 * 1024 * 1024;
 
 /**
  * 命令副作用守卫（禁文件写入类命令，写入必须走 write_file/edit_file 审阅路径）
- * 检测语义对齐 Async validateBashCommandDoesNotDirectlyWriteFiles：
+ * 检测语义：
  * - 引号内内容掩码为空白（引号内 > 不算重定向），引号字符本身保留
  * - 重定向捕获 fd 前缀全形态（2> / 1>> / 2>| / &>），/dev/null、nul、/dev/fd/N、&N、
  *   fd 数字等无副作用目标放行（npm test >/dev/null 2>&1 类常见命令不再误拦；
@@ -36,7 +36,7 @@ export function checkCommandSideEffects(command: string): string | null {
     return '命令为空';
   }
   const inspected = maskShellQuotedText(command);
-  // info 重定向检测：fd 前缀全形态 + 放行无副作用目标（对齐 Async fileRedirect 正则）；
+  // info 重定向检测：fd 前缀全形态 + 放行无副作用目标（fileRedirect 正则）；
   // info (?=\S) 锚定 target 首字符——防止 \s* 回溯到空白处使放行目标失效（> /dev/null 带空格场景）
   const allowedRedirectTarget = String.raw`(?:&?\d\b|/dev/null\b|/dev/fd/\d+\b|nul\b)`;
   const fileRedirect = new RegExp(
@@ -98,7 +98,7 @@ function teeWritesFile(inspected: string): boolean {
 }
 
 /**
- * 引号内内容掩码为空白（对齐 Async maskShellQuotedText）：
+ * 引号内内容掩码为空白：
  * 引号字符本身保留、引号内内容替换为空格、反斜杠转义按 shell 规则处理——
  * 保证 `> "out.txt"`（掩码后 `\S+` 命中引号字符）仍被拦截
  */
@@ -136,7 +136,7 @@ export function maskShellQuotedText(command: string): string {
   return out;
 }
 
-/** 钳制超时到合法区间（下限 500ms 对齐 Async commandExecutor，防 timeoutMs=1 误杀正常命令） */
+/** 钳制超时到合法区间（下限 500ms，防 timeoutMs=1 误杀正常命令） */
 export function clampCommandTimeout(timeoutMs?: number): number {
   if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return COMMAND_DEFAULT_TIMEOUT_MS;
@@ -145,7 +145,7 @@ export function clampCommandTimeout(timeoutMs?: number): number {
 }
 
 /**
- * 截断命令输出（保留尾部 + 截断提示；对齐 Async 环形缓冲语义——
+ * 截断命令输出（保留尾部 + 截断提示；环形缓冲语义——
  * 构建/测试的报错信息通常位于输出尾部）
  */
 export function truncateCommandOutput(output: string): string {
@@ -195,7 +195,7 @@ export function detectWindowsPosixShell(): string | null {
   return cachedWindowsPosixShell;
 }
 
-/** bash 可执行性探针标记（对齐 Async probeUnixShell：实际执行验证而非仅存在性探测） */
+/** bash 可执行性探针标记（实际执行验证而非仅存在性探测） */
 const BASH_PROBE_MARKER = '__ide_bash_ok__';
 /** bash 探针超时（ms；损坏的 bash.exe 挂起时快速失败） */
 const BASH_PROBE_TIMEOUT_MS = 4000;

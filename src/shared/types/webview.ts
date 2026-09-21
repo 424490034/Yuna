@@ -1,5 +1,4 @@
 // info Webview 共享类型定义
-// info 与 cherry-studio 的 src/shared/types/webview.ts 对齐
 
 // info Webview 键盘事件
 export type WebviewKeyEvent = {

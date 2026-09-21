@@ -36,7 +36,7 @@ const IDE_WIN_MAX_HEIGHT = 10000;
 /** 窗口初始配色方案 */
 type IdeWindowScheme = 'light' | 'dark';
 
-/** 窗口初始背景色（对齐渲染层主题画布色，避免首帧闪暗/闪白） */
+/** 窗口初始背景色（与渲染层主题画布色一致，避免首帧闪暗/闪白） */
 const IDE_WINDOW_BACKGROUND: Record<IdeWindowScheme, string> = {
   light: '#e8edf5',
   dark: '#11171c',

@@ -1,4 +1,4 @@
-// info 终端 AI 快捷操作常量（对齐 Edge edgePrompts.ts 模式）
+// info 终端 AI 快捷操作常量（与 Edge edgePrompts.ts 模式保持一致）
 
 // info 快捷操作定义
 export interface TerminalQuickAction {

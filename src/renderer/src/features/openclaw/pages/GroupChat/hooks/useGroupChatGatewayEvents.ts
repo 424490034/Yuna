@@ -2,7 +2,6 @@
  * 群聊 Gateway 事件监听 Hook
  * 订阅 Gateway 的 notification 和 chat-message 事件
  * 根据 sessionKey 前缀过滤群聊事件，分发到 messageStore 的流式处理方法
- * 参照 openclaw/stores/gateway.ts 的事件订阅机制
  */
 import { useEffect, useRef } from 'react';
 import { subscribeHostEvent } from '../../../lib/host-events';
@@ -112,7 +111,7 @@ function handleGroupChatNotification(payload: { method?: string; params?: Record
       senderName: extractSenderName(message, parsed.agentId),
       roleId: extractRoleId(message),
     });
-    /* 检测Agent响应是否包含任务拆解结果（参照CrewAI Planning Agent _parse_steps） */
+    /* 检测Agent响应是否包含任务拆解结果 */
     detectDecompositionResult(parsed.roomId, parsed.agentId, contentBlocks);
     return;
   }
@@ -350,7 +349,7 @@ export function useGroupChatGatewayEvents(): void {
   }, []);
 }
 
-/* 检测Agent响应是否包含任务拆解结果（参照CrewAI Planning Agent _parse_steps）
+/* 检测Agent响应是否包含任务拆解结果
  * 当协调者Agent完成拆解后，自动更新任务状态为awaiting_confirmation
  * @param roomId 房间ID
  * @param agentId Agent ID

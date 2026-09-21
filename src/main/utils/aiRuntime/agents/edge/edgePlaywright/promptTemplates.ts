@@ -40,7 +40,7 @@ function buildTabContext(tabUrl?: string): string {
     : '';
 }
 
-// info 共享页面清单上下文片段（对齐 VS Code workspace context "Browser Pages" 注入）：
+// info 共享页面清单上下文片段（workspace context "Browser Pages" 注入）：
 // info 模型无需先调工具即可知道当前与其共享的页面，避免盲目新建标签页
 function buildSharedPagesContextFragment(sharedPagesContext?: string): string {
   return sharedPagesContext
@@ -50,7 +50,7 @@ function buildSharedPagesContextFragment(sharedPagesContext?: string): string {
 
 // info 构建 Edge Playwright 浏览器内核的系统提示词主体（不含 personality/skills/memory）
 // info @param tabUrl 当前标签页 URL（可选）
-// info @param sharedPagesContext 当前会话共享页面清单文本（可选，对齐 VS Code Browser Pages 上下文）
+// info @param sharedPagesContext 当前会话共享页面清单文本（可选，Browser Pages 上下文）
 // info @returns 可直接作为 assembleSystemPrompt basePrompt 使用的提示词字符串
 export function buildEdgePlaywrightSystemPrompt(tabUrl?: string, sharedPagesContext?: string): string {
   return [

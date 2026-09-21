@@ -1,6 +1,6 @@
 /**
  * 角色编辑对话框组件
- * 创建/编辑角色定义，支持CrewAI三段式（Role/Goal/Backstory）
+ * 创建/编辑角色定义，支持三段式（Role/Goal/Backstory）
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal } from '../../../../../components/Modal';
@@ -208,7 +208,7 @@ export const RoleEditorDialog: React.FC = () => {
           <Input.TextArea placeholder="简要描述角色职责..." rows={2} />
         </Form.Item>
 
-        {/* Role标签（CrewAI三段式之一） */}
+        {/* Role标签（三段式之一） */}
         <Form.Item
           name="role"
           label="Role（角色定位）"
@@ -220,7 +220,7 @@ export const RoleEditorDialog: React.FC = () => {
           <Input.TextArea placeholder="定义角色的专业定位，如：你是一位资深的系统架构师..." rows={2} />
         </Form.Item>
 
-        {/* Goal目标（CrewAI三段式之二） */}
+        {/* Goal目标（三段式之二） */}
         <Form.Item
           name="goal"
           label="Goal（角色目标）"
@@ -232,7 +232,7 @@ export const RoleEditorDialog: React.FC = () => {
           <Input.TextArea placeholder="定义角色的核心目标，如：设计合理的系统架构..." rows={2} />
         </Form.Item>
 
-        {/* Backstory背景（CrewAI三段式之三） */}
+        {/* Backstory背景（三段式之三） */}
         <Form.Item
           name="backstory"
           label="Backstory（角色背景）"

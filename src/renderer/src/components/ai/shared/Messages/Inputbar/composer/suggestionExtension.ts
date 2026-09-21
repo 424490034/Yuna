@@ -1,6 +1,6 @@
 // info ComposerSuggestionExtension — 基于 @tiptap/suggestion 的建议面板扩展
 // info 支持 / 命令、@ 模型、# 知识库三种触发字符
-// info 每个触发字符使用独立的 Suggestion 插件实例（对齐）
+// info 每个触发字符使用独立的 Suggestion 插件实例
 // info 采用 headless render 模式，不创建 DOM，通过 onActiveChange 桥接 React 状态
 import { Extension, type Editor, type Range } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';

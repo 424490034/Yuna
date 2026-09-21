@@ -13,7 +13,7 @@ import { markToolApproved } from '../toolAdapter';
 import { runWithRequestContext } from '../requestContext';
 import { aiLogger } from '../../../logger';
 
-// info 工具主动执行的超时（与 toolAdapter 中 TOOL_EXECUTION_TIMEOUT_MS 对齐）
+// info 工具主动执行的超时（与 toolAdapter 中 TOOL_EXECUTION_TIMEOUT_MS 一致）
 const DIRECT_TOOL_EXECUTION_TIMEOUT_MS = 60_000;
 
 // info 纯确认类工具白名单（与 toolExecutor 保持一致）：审批通过后仅返回文本提示，无需真实执行

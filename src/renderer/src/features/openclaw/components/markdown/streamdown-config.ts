@@ -10,7 +10,7 @@ import {
 } from 'streamdown';
 
 export const streamdownPlugins: PluginConfig = {
-  // info @streamdown/code 内置 shiki 版本与 streamdown 不一致导致插件类型冲突，此处断言对齐
+  // info @streamdown/code 内置 shiki 版本与 streamdown 不一致导致插件类型冲突，此处用类型断言规避
   code: createCodePlugin({
     themes: ['github-light', 'github-dark'],
   }) as PluginConfig['code'],

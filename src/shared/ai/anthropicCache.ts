@@ -1,5 +1,4 @@
 // info Anthropic 缓存设置
-// info 与 cherry-studio 的 src/shared/ai/anthropicCache.ts 对齐
 // info 定义 Anthropic 缓存控制参数和解析逻辑
 
 // info Anthropic 缓存默认 token 阈值

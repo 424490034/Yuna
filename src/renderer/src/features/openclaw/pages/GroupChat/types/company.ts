@@ -1,7 +1,6 @@
 /**
  * 公司创建与配置类型定义
  * 包含公司实体、策略配置、模板、状态枚举等
- * 参照CrewAI的Crew类设计（agents+tasks+process+manager_llm）
  */
 
 /* 公司状态枚举 */
@@ -14,7 +13,7 @@ export enum CompanyStatus {
   Deleted = 'deleted',
 }
 
-/* 协作模式枚举（参照CrewAI的Process枚举） */
+/* 协作模式枚举 */
 export enum CollaborationMode {
   /* 冲刺模式（顺序执行） */
   Sprint = 'sprint',
@@ -30,7 +29,7 @@ export type MessageReviewPolicy = 'none' | 'pre_review' | 'post_review';
 /* 知识范围 */
 export type KnowledgeScope = 'company' | 'global';
 
-/* 公司策略配置（参照CrewAI的Crew配置） */
+/* 公司策略配置 */
 export interface CompanyPolicy {
   /* 最大并发Agent数 */
   maxConcurrentAgents: number;
@@ -62,7 +61,7 @@ export const DEFAULT_COMPANY_POLICY: CompanyPolicy = {
   systemPrompt: '',
 };
 
-/* 公司模板类型（参照ChatDev的角色分配） */
+/* 公司模板类型 */
 export interface CompanyTemplate {
   /* 模板ID */
   id: string;
@@ -172,7 +171,7 @@ export interface CompanyApiResponse<T> {
   error: { code: string; message: string } | null;
 }
 
-/* 内置公司模板（参照ChatDev角色分配） */
+/* 内置公司模板 */
 export const BUILTIN_COMPANY_TEMPLATES: CompanyTemplate[] = [
   {
     id: 'template_software_dev',

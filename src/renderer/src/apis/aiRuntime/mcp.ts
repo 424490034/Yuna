@@ -219,7 +219,7 @@ export const useMcpTrustServer = () =>
     { manual: true },
   );
 
-// info 内置 server 全局设置类型(与主进程 builtinSettings 对齐)
+// info 内置 server 全局设置类型(对应主进程 builtinSettings)
 type BuiltinMcpSettingsPatch = Record<string, unknown>;
 
 // info 获取内置 server 全局设置

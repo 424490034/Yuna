@@ -281,7 +281,7 @@ export const BUILTIN_COLOR_SCHEME_APPEARANCE: Record<'light' | 'dark', Appearanc
 
 export const APPEARANCE_THEME_PRESETS: Record<ThemePresetId, Record<'light' | 'dark', AppearanceChromeSeed>> = {
 	yuna: BUILTIN_COLOR_SCHEME_APPEARANCE,
-	/** 对齐 codex-theme-v1（codeThemeId: codex）：surface / ink / accent / contrast 与 semantic diff、skill */
+	/** codex-theme-v1 外观种子（codeThemeId: codex）：surface / ink / accent / contrast 与 semantic diff、skill */
 	cursor: {
 		dark: {
 			backgroundColor: CURSOR_DARK_CHAT_BG,
@@ -961,7 +961,7 @@ function opaqueHexForNativeChrome(cssColor: string, blendOntoHex: string): strin
 }
 
 /**
- * Windows 标题栏叠加层与窗口底色（与当前外观 token 对齐）。
+ * Windows 标题栏叠加层与窗口底色（跟随当前外观 token）。
  */
 export function nativeWindowChromeFromAppearance(
 	settings: AppAppearanceSettings,

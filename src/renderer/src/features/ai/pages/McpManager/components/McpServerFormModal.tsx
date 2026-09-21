@@ -18,7 +18,7 @@ import type {
   CreateMcpServerParams,
 } from '../../../../../../../main/utils/aiRuntime/mcp/types';
 
-// info 表单类型(与主进程 McpTransportType 对齐,含 inMemory)
+// info 表单类型(与主进程 McpTransportType 保持一致,含 inMemory)
 type McpTransportType = 'stdio' | 'sse' | 'streamableHttp' | 'inMemory';
 
 // info 表单字段值

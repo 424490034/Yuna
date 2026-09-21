@@ -64,7 +64,7 @@ export interface ToolPanelHandlers {
   launch: () => Promise<void>;
 }
 
-// info 视图模型返回值（对齐旧 useCliPanel 返回面，per-tool 化）
+// info 视图模型返回值（沿旧 useCliPanel 返回面，per-tool 化）
 export interface ToolViewModel {
   // info 工具元信息
   activeMeta: CodeToolMeta;

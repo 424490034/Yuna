@@ -1,5 +1,5 @@
 // info page_open_page 工具：打开/导航 URL，成功后返回页面概要（零旧代码）
-// info 定位：对齐 VS Code open_browser_page 核心行为 —— 同 host 已共享页面复用检测、
+// info 定位：open_browser_page 核心行为 —— 同 host 已共享页面复用检测、
 // info forceNew 强制新建、url 省略时返回当前会话共享页面清单；导航前经网络过滤前置校验。
 // info 审批：携带 url 时需确认（确认后执行）。
 
@@ -16,7 +16,7 @@ import {
 } from './types';
 
 // info 导航函数定义：等待 domcontentloaded 后回传最终 URL
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_OPEN_FN = `async (page, url) => {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   return page.url();
@@ -58,7 +58,7 @@ export function createPageOpenTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
       const viewId = deps.getActiveViewId();
       const views = deps.listViews?.() ?? [];
 
-      // info url 省略：返回当前会话共享页面清单（对齐 VS Code 无 url 分支）
+      // info url 省略：返回当前会话共享页面清单（无 url 分支）
       if (!params.url) {
         const context = buildSharedPagesContext(views, true, deps.networkFilter);
         if (context) {
@@ -70,7 +70,7 @@ export function createPageOpenTool(deps: EdgeBrowserToolDeps): AnyAgentTool<Page
 
       const url = ensureNavigationAllowed(deps, params.url);
 
-      // info 同 host 复用检测（对齐 VS Code findExistingPagesByHost + getExistingPagesResult）：
+      // info 同 host 复用检测（findExistingPagesByHost + getExistingPagesResult）：
       // info 非 forceNew 且已存在同 host 共享页面时，返回复用提示，避免模型盲目新建标签页
       if (!params.forceNew) {
         const shared = findViewsByHost(views, url, { includeBlank: true, sharedOnly: true });

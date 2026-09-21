@@ -5,7 +5,7 @@
 import type { YuanMessagePart } from '../../types/parts';
 import type { YuanUIMessage } from '../../types/message';
 
-// info 合并逻辑 — 同步自 useV2RenderingPipeline 的 useMemo 合并策略
+// info 合并逻辑 — 沿用 useV2RenderingPipeline 的 useMemo 合并策略
 // info 第一遍填充 DB parts，第二遍 overlay 覆盖（仅当有内容时）
 function mergePartsWithOverlay(
   uiMessages: YuanUIMessage[],

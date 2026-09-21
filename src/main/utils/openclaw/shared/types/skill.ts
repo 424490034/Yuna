@@ -1,5 +1,4 @@
 // Shared types for skills/marketplace
-// Stub: full types from ClawX v0.5.0
 
 export interface Skill {
   id: string;

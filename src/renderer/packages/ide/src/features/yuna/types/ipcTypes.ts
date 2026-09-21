@@ -56,7 +56,7 @@ export type AgentPendingPatch = {
 /** 子 Agent 嵌套流：与主线程事件共用 type，凭 parentToolCallId 区分 */
 export type ChatStreamNest = { parentToolCallId?: string; nestingDepth?: number };
 
-/** 与渲染端 ipcStreamNonceRef 对齐，丢弃被 abort 的前一轮迟到 done/error */
+/** 与渲染端 ipcStreamNonceRef 配对，丢弃被 abort 的前一轮迟到 done/error */
 export type ChatStreamNonce = { streamNonce?: number };
 
 export type TeamRoleScope = {

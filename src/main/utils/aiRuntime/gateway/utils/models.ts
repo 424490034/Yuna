@@ -1,7 +1,6 @@
 /**
  * API Gateway 模型工具
  *
- * 对齐 cherry-studio-main 的 apiGateway/utils/models.ts：
  * 真实枚举已启用且配置了有效密钥的 Provider 账户及其模型列表，
  * 不再返回占位模型。
  */

@@ -79,7 +79,7 @@ describe('workspaceAgent:set subagents 归一', () => {
     expect(resp.ok).toBe(true);
     const raw = await fs.readFile(path.join(fakeWsDir, '.yuna', 'agent.json'), 'utf8');
     const parsed = JSON.parse(raw) as { subagents: Array<Record<string, unknown>> };
-    // info 缺 id 项以 name 兜底保留（对齐 Async 允许仅 name）；缺 name/非法项仍剔除
+    // info 缺 id 项以 name 兜底保留（允许仅 name）；缺 name/非法项仍剔除
     expect(parsed.subagents).toHaveLength(3);
     expect(parsed.subagents[0]?.name).toBe('good-agent');
     expect(parsed.subagents[0]?.memoryScope).toBe('project');

@@ -3,7 +3,6 @@
  */
 // info SkillService normalizeSkillMdCasing TDD 测试
 // info 覆盖: SKILL.md 大小写规范化 — skill.md/Skill.md → SKILL.md
-// info 基准参照: cherry-studio SkillService.normalizeSkillMdCasing
 // info 注意: Windows 文件系统大小写不敏感,skill.md 和 SKILL.md 是同一文件
 // info 因此测试重点验证函数不抛错、逻辑正确,而非严格检查文件名变化
 

@@ -68,7 +68,7 @@ interface LockOwner {
 const SETTINGS_FILE = 'settings.yaml';
 const CREDENTIALS_FILE = '.credentials.yaml';
 const FILE_MODE = 0o600;
-// info 受管凭据顶层 key 模式（识别并清理旧版污染的顶层条目，对齐 DSH 0.1.1 格式）
+// info 受管凭据顶层 key 模式（识别并清理旧版污染的顶层条目，采用 DSH 0.1.1 格式）
 const MANAGED_CREDENTIAL_REF_RE =
   /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
 const LOCK_TIMEOUT_MS = 2000;

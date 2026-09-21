@@ -18,7 +18,7 @@ import {
   type SessionsPopoverItem,
 } from './components/SessionsPopover';
 
-// info ConversationToolbar Props（对齐 useEdgeConversationSessions 的 EdgeConversationSessions 接口）
+// info ConversationToolbar Props（对应 useEdgeConversationSessions 的 EdgeConversationSessions 接口）
 export interface ConversationToolbarProps {
   // info 显示标题
   title: string;

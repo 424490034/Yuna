@@ -1,6 +1,5 @@
 // info Agent Session 消息存储迁移器
 // info 将 electron-store JSON（agent-session-messages + resume-tokens）一次性迁移到
-// info SQLite agent_session_message 表（对齐 cherry Sessions 表结构）
 // info 语义：幂等（迁移标记）、失败不阻塞启动、原 JSON 保留一个版本周期
 
 import { aiLogger } from '../../../logger';

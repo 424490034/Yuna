@@ -1,7 +1,6 @@
 /**
  * 任务发布弹窗组件
  * 支持输入任务描述、选择优先级、附加上下文
- * 参照ChatDev的chat_chain.py设计
  */
 import React, { useCallback } from 'react';
 import { Modal, Form, Input, Select } from 'antd';

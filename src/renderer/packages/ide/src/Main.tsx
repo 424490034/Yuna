@@ -19,7 +19,7 @@ export const Main = () => {
 };
 
 const Wrapper = styled.div`
-  /* 铺满视口：为内部 height:100% 的布局壳（如 Yuna ref-shell）提供有效高度参照 */
+  /* 铺满视口：为内部 height:100% 的布局壳（如 Yuna ref-shell）提供有效高度基准 */
   height: 100%;
 
   ${() => getAllColorRegister()}

@@ -1,7 +1,6 @@
 /**
  * 任务拆解结果多格式解析器（前端版本）
- * 参照CrewAI Planning Agent的_parse_steps + AutoGen的"AgentName:Task"格式
- * 支持多种格式：JSON代码块 → 直接JSON → AutoGen格式 → 兜底单一任务
+ * 支持多种格式：JSON代码块 → 直接JSON → 逐行文本格式 → 兜底单一任务
  */
 
 /* 拆解后的子任务结构 */
@@ -38,13 +37,12 @@ export interface DecompositionResult {
 
 /**
  * 多格式拆解结果解析器
- * 参照CrewAI Planning Agent的多格式解析策略
- * 解析优先级：JSON代码块 → 直接JSON → AutoGen格式 → 兜底
+ * 解析优先级：JSON代码块 → 直接JSON → 逐行文本格式 → 兜底
  * @param response Agent返回的拆解响应文本
  * @returns 结构化的拆解结果
  */
 export function parseDecompositionResponse(response: string): DecompositionResult {
-  /* 尝试1：提取```json```代码块（参照CrewAI） */
+  /* 尝试1：提取```json```代码块 */
   const jsonBlockMatch = response.match(/```json\s*([\s\S]*?)\s*```/);
   if (jsonBlockMatch) {
     try {
@@ -63,7 +61,7 @@ export function parseDecompositionResponse(response: string): DecompositionResul
     /* 直接JSON解析失败，继续尝试 */
   }
 
-  /* 尝试3：AutoGen格式 "AgentName: TaskDescription"（参照AutoGen） */
+  /* 尝试3：逐行文本格式 “AgentName: TaskDescription” */
   const autoGenResult = parseAutoGenFormat(response);
   if (autoGenResult.subTasks.length > 0) {
     return autoGenResult;
@@ -88,8 +86,8 @@ export function parseDecompositionResponse(response: string): DecompositionResul
 }
 
 /**
- * AutoGen格式解析
- * 参照AutoGen的Planning Agent输出格式："AgentName: TaskDescription"
+ * 逐行文本格式解析
+ * 输出行格式：“AgentName: TaskDescription”
  * @param response Agent返回的文本
  * @returns 拆解结果
  */
@@ -140,7 +138,6 @@ function parseAutoGenFormat(response: string): DecompositionResult {
 
 /**
  * 验证和规范化拆解结果
- * 参照CrewAI的输出验证逻辑
  * @param parsed JSON解析后的原始对象
  * @returns 规范化后的拆解结果
  */

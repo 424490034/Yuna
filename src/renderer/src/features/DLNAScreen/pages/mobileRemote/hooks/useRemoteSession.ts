@@ -193,7 +193,7 @@ export const useRemoteSession = ({ clearRemoteData, onInitialSession }: UseRemot
     [applySessionState, exchangeSession, onInitialSession],
   );
 
-  /** 同步自动连接函数引用 */
+  /** 记录最新的自动连接函数引用 */
   connectByCodeRef.current = connectByCode;
 
   /** 从 URL 自动连接 */

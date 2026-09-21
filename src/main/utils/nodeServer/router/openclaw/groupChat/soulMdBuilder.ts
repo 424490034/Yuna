@@ -1,13 +1,11 @@
 /**
  * SOUL.md内容构建器
- * 参照agents-uni/chat的SOUL.md写入方式
  * 通过agents.files.set RPC持久化到Agent workspace
  */
 import type { GroupRoleSql } from '../../../store/groupChat/roleModel';
 
 /**
- * 为Agent绑定构建SOUL.md内容
- * 参照CrewAI的三段式定义 + agents-uni/chat的SOUL.md模板
+ * 为Agent绑定构建SOUL.md内容（三段式定义：身份/目标/背景）
  * @param role 角色SQL行
  * @param agentId Agent ID
  * @returns SOUL.md文件内容

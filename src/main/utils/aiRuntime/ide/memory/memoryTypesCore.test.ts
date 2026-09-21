@@ -1,6 +1,5 @@
 /**
  * memoryTypesCore.test — 记忆五类类型体系测试
- * 基准：原版 memoryTypes（user/feedback/project/reference/session + parseMemoryType 强校验）
  */
 
 import {

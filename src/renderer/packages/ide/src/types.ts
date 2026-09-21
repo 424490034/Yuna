@@ -1,4 +1,4 @@
-/** ide 独立页面根类型定义（组织架构对齐 src/renderer/src/types.ts） */
+/** ide 独立页面根类型定义（组织架构与主应用 src/renderer/src/types.ts 一致） */
 import { RuleObject } from 'antd/lib/form';
 
 /** 通用响应错误结构 */

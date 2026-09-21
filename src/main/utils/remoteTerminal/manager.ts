@@ -9,7 +9,7 @@ import {
 import { NodeIPCServerUrl } from '../nodeServer/consts/router';
 import type { Socket } from 'socket.io';
 
-/** 输出缓冲上限（对齐 terminalSessionManager 200KB） */
+/** 输出缓冲上限 200KB，防止高频输出撑爆内存 */
 const OUTPUT_BUFFER_LIMIT = 200 * 1024;
 
 /** 默认终端列数 */
@@ -96,7 +96,7 @@ export class RemoteTerminalManager {
   create(params: RemoteTerminalCreateParams, socket?: Socket): { sessionId: string; pid: number; cwd?: string; createdAt: number } {
     const sessionId = randomUUID();
     const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
-    // info PowerShell 强制 UTF-8 编码启动（对齐其他终端链路）：中文 Windows 默认 GBK，
+    // info PowerShell 强制 UTF-8 编码启动：中文 Windows 默认 GBK，
     // info agent TUI 的 UTF-8 输出会被 conpty 错误解码导致 TUI 内容错位
     const term = pty.spawn(
       shell,

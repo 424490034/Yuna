@@ -7,7 +7,7 @@
 /** 技能向导作用域 */
 export type SkillCreatorScope = 'user' | 'project';
 
-/** 规则向导作用域（与渲染端 AgentRuleScope 对齐） */
+/** 规则向导作用域（与渲染端 AgentRuleScope 一致） */
 export type RuleCreatorScope = 'always' | 'glob' | 'manual';
 
 /** 向导参数（skill） */

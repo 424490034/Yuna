@@ -12,7 +12,7 @@ import {
 } from './types';
 
 // info 点击函数定义：按双击/按钮参数分发到 locator.click / locator.dblclick
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_CLICK_FN = `async (page, selector, dblClick, button) => {
   const locator = page.locator(selector);
   if (dblClick) {

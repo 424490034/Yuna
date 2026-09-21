@@ -63,7 +63,7 @@ describe('resolveToolPermissionFromRules', () => {
   });
 
   it("single '*' does not cross path separators (minimatch segment semantics)", () => {
-    // info 对齐 minimatch：单 '*' 不跨 '/'，allow 规则不得意外放行多段路径
+    // info ：单 '*' 不跨 '/'，allow 规则不得意外放行多段路径
     const writeRules = [
       { behavior: 'allow', toolName: 'write_file', ruleContent: 'docs/*' },
     ] as never[];

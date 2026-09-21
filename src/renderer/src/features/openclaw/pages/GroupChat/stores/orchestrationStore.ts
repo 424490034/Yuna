@@ -2,7 +2,6 @@
 /**
  * 编排执行 Store
  * Zustand状态管理，含DAG图、编排执行、并发控制、错误处理
- * 参照CrewAI的Process模式和LangGraph Supervisor设计
  */
 import { create } from 'zustand';
 import type {

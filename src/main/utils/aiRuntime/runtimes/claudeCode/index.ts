@@ -44,7 +44,7 @@ export {
   updateToolPolicySnapshot,
   disposeToolPolicySnapshot,
   getToolPolicySnapshot,
-  // info H1: 运行时热更新 API（对齐参考实现 ClaudeAgentToolPolicySnapshot）
+  // info H1: 运行时热更新 API
   setToolPolicyPermissionMode,
   updateToolPolicy,
   isToolDisabled,

@@ -1,4 +1,4 @@
-// info PermissionDialog：站点权限请求浮层（对齐 VS Code 权限 prompt 交互）
+// info PermissionDialog：站点权限请求浮层
 // info 定位：主进程 setPermissionRequestHandler 委托 hook 推送 permission-request 后，
 // info 本组件展示「站点请求 xx 权限」提示；允许/拒绝经 setPermissionDecision op 回传主进程；
 // info 主进程 30 秒超时自动拒绝，本组件随 request 清空同步隐藏。
@@ -8,7 +8,7 @@ import React, { memo, useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 
-// info 权限请求负载（对齐主进程 permission-request 事件 payload）
+// info 权限请求负载（与主进程 permission-request 事件 payload 保持一致）
 export interface PermissionRequestPayload {
   permission: string;
   requestingOrigin: string;
@@ -167,7 +167,7 @@ export const PermissionDialog = memo<PermissionDialogProps>(
       [onDecide, remember],
     );
 
-    // info Esc = 拒绝（不记忆，对齐浏览器权限 prompt 语义）
+    // info Esc = 拒绝（不记忆该选择）
     useEffect(() => {
       if (!request) {
         return;

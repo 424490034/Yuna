@@ -1,4 +1,4 @@
-// info edgeViewRegistry：自有页面注册表（对齐 VS Code browserView 生命周期服务，零旧代码）
+// info edgeViewRegistry：自有页面注册表（browserView 生命周期服务，零旧代码）
 // info 定位：管理 Edge 浏览器所有 webview 视图（tabId→webContents）、audience 授权与共享态，
 // info 并向组机制（edgeViewGroup）/ 服务层（edgePlaywrightService）广播视图生命周期事件。
 // info 注册入口：渲染进程通过 edgeIpcBridge 的 edge:view-register 通道上报 tabId+webContentsId。

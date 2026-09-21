@@ -165,7 +165,7 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
 
 /**
  * 按预算裁剪 tool 块 result（统一「单条 assistant 内全部 tool 结果总和」口径，
- * 与 XML 路径 applyTurnToolResultBudget 对齐——旧 per-part 各自裁 maxChars 会让
+ * 与 XML 路径 applyTurnToolResultBudget 口径一致——旧 per-part 各自裁 maxChars 会让
  * N 个 tool part 达 N×maxChars 总量，预算语义随消息格式漂移）：
  * 超预算从最旧开始整条替换为占位摘要，最后一条 tool 恒保留（当前回合结果模型需完整读取）。
  * 未变化返回原引用避免多余序列化
@@ -189,7 +189,7 @@ export function budgetToolResults(
   if (total <= maxChars || toolIndexes.length === 0) {
     return payload;
   }
-  // info 从最旧开始整条替换（最后一条恒保留），占位长度计入预算口径（对齐 Async 替换消息计入总量）
+  // info 从最旧开始整条替换（最后一条恒保留），占位长度计入预算口径（替换消息计入总量）
   let changed = false;
   const parts = [...payload.parts];
   for (let i = 0; i < toolIndexes.length - 1 && total > maxChars; i += 1) {

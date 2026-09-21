@@ -1,7 +1,6 @@
 /**
  * 提及选择器组件
  * 输入@触发角色列表，支持搜索过滤，选择后插入提及标签
- * 参照Botgroup.chat的ChatInput @触发逻辑
  */
 import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';

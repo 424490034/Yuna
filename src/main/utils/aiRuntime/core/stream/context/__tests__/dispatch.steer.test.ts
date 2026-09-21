@@ -1,5 +1,5 @@
 // info dispatch.steer.test.ts - dispatch 消费 pendingSteerUserMessageId 测试
-// info 覆盖：enqueue 先于 send 的时序（对齐 cherry dispatch L129→L194）；mode=enqueued 透传
+// info 覆盖：enqueue 先于 send 的时序（dispatch L129→L194）；mode=enqueued 透传
 
 // info mock logger
 jest.mock('../../../../../logger', () => ({
@@ -88,7 +88,7 @@ describe('dispatch 消费 pendingSteerUserMessageId', () => {
     jest.clearAllMocks();
   });
 
-  // 测试用例: enqueue 先于 send（对齐 cherry dispatch L129→L194 时序）
+  // 测试用例: enqueue 先于 send（入队先于发送时序）
   it('enqueuePendingSteer 先于 send', async () => {
     getEdgeProvider().prepareDispatch.mockResolvedValue({
       topicId: 'edge-steer-1',

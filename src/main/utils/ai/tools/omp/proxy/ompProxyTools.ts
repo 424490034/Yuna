@@ -1,5 +1,5 @@
-// info omp 代理工具工厂：把 omp 原版五件套（read/write/edit/grep/glob）包装为 yuan AnyAgentTool
-// info 名称/描述/参数 schema 全部取自 omp 原版目录（dump 产物），执行经 OmpWorkerClient RPC 透传
+// info omp 代理工具工厂：把 omp 上游五件套（read/write/edit/grep/glob）包装为 yuan AnyAgentTool
+// info 名称/描述/参数 schema 全部取自 omp 上游目录（dump 产物），执行经 OmpWorkerClient RPC 透传
 // info 审批面：write/edit 为 dangerous + forceApproval（审批拒绝时不会进入 worker）
 
 import { getRequestContextValue } from '../../../../aiRuntime/core/requestContext';
@@ -84,7 +84,7 @@ function buildOmpProxyTool(client: OmpWorkerClient, tool: OmpToolName): AnyAgent
     dangerous: isMutating,
     forceApproval: isMutating,
     readOnly: !isMutating,
-    // info omp 工具自带 abort 透传与超时，框架级超时对齐 RPC 上限并留收口余量
+    // info omp 工具自带 abort 透传与超时，框架级超时与 RPC 上限保持一致并留收口余量
     timeout: OMP_PROXY_RPC_TIMEOUT_MS + 10_000,
     toModelOutput: ({ output }) => ompResultToModelOutput(output),
     execute: (params) => executeOmpProxy(client, tool, params),

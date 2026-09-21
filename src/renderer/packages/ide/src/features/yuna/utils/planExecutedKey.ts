@@ -1,5 +1,5 @@
 /**
- * 同一计划文件在不同 UI（审查面板绝对路径 vs 编辑器相对路径）下对齐为同一条「已执行」记录。
+ * 同一计划文件在不同 UI（审查面板绝对路径 vs 编辑器相对路径）下归并为同一条「已执行」记录。
  */
 export function planExecutedKey(
 	workspaceRoot: string | null | undefined,

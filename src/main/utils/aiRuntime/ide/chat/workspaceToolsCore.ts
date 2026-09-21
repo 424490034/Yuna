@@ -16,17 +16,17 @@ export const GLOB_MAX_RESULTS = 100;
 /** grep 返回上限（命中条数） */
 export const GREP_MAX_HITS = 200;
 
-/** grep 扫描硬护栏（head_limit=0 不限量时的防御性上限；对齐 Async 全量收集语义的可控版） */
+/** grep 扫描硬护栏（head_limit=0 不限量时的防御性上限；全量收集语义的可控版） */
 export const GREP_SCAN_HARD_GUARD = 5000;
 
-/** grep 结果输出预算（字符；超限截断附明示，兜底 Async toolResultBudget 语义） */
+/** grep 结果输出预算（字符；超限截断附明示） */
 export const GREP_OUTPUT_MAX_CHARS = 20_000;
 
-/** grep 单行截断阈值（对齐 Async rg --max-columns 500） */
+/** grep 单行截断阈值 */
 export const GREP_MAX_LINE_CHARS = 500;
 
 /**
- * 判定绝对路径是否位于根目录内部（含等于根目录；对齐 Async isPathInsideRoot）
+ * 判定绝对路径是否位于根目录内部（含等于根目录；）
  * 使用 path.relative 而非 startsWith 前缀比较：规避 Windows 盘符/大小写漂移误报
  * 与 sibling 前缀误报（如 root=abc 时 abcd 被误判内部）
  */
@@ -41,7 +41,7 @@ export function isPathInsideRoot(rootAbs: string, abs: string): boolean {
 
 /**
  * 只读路径白名单判定：工作区根内或任一额外可读根（readableRoots）内均放行
- * （对齐 Async readableRootCandidates：skill/command 激活轮允许读取其资源目录；
+ * （skill/command 激活轮允许读取其资源目录；
  * 写类工具不适用——写入仍限定工作区根内）
  */
 export function isPathAllowedRead(
@@ -60,7 +60,7 @@ export function isPathAllowedRead(
   return false;
 }
 
-/** 单文件内容读取上限（字节；对齐 Async 2MB） */
+/** 单文件内容读取上限（字节） */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
 
 /** 二进制/媒体扩展名（读取拒绝并提示） */
@@ -108,7 +108,7 @@ export interface GlobMatchOptions {
 /** pattern → RegExp 编译缓存（minimatch.makeRe 每次编译有开销；上限 256 防膨胀） */
 const globReCache = new Map<string, RegExp | null>();
 
-/** 取缓存编译后的 glob 正则（dot:true 对齐点文件语义；nocase 用于 Windows 路径大小写） */
+/** 取缓存编译后的 glob 正则（dot:true 支持点文件语义；nocase 用于 Windows 路径大小写） */
 function getCachedGlobRegExp(pattern: string, nocase: boolean): RegExp | null {
   const key = `${nocase ? 'i' : 's'}|${pattern}`;
   const hit = globReCache.get(key);
@@ -131,7 +131,7 @@ function getCachedGlobRegExp(pattern: string, nocase: boolean): RegExp | null {
 }
 
 /**
- * globstar 零层变体展开（对齐 minimatch v5+ 行为）：
+ * globstar 零层变体展开（采用 minimatch v5+ 行为）：
  * v3 的「a + globstar + b」不匹配零层目录的 a/b——补中间段折叠变体递归展开
  */
 function expandGlobstarVariants(pattern: string, depth = 0): string[] {
@@ -205,10 +205,10 @@ export type GrepHit = {
   isMatch: boolean;
 };
 
-/** grep 输出模式（对齐 ripgrep） */
+/** grep 输出模式（与 ripgrep 一致） */
 export type GrepOutputMode = 'content' | 'files_with_matches' | 'count';
 
-/** grep 输入选项（对齐 Async Grep 工具参数面） */
+/** grep 输入选项 */
 export type GrepOptions = {
   /** 大小写不敏感（-i） */
   caseInsensitive?: boolean;
@@ -402,7 +402,7 @@ function stripTrailingWhitespace(line: string): string {
 }
 
 /**
- * 精确编辑匹配解析（四层降级，对齐 Async Edit 工具容差语义）：
+ * 精确编辑匹配解析（四层降级，Edit 工具容差语义）：
  * 1. exact：原文精确匹配
  * 2. crlf：文件 CRLF 且 old 仅 LF → old/new 的 \n 升级 \r\n 后匹配
  * 3. lf-normalized：old 含 \r\n 且文件纯 LF → 归一化后匹配
@@ -418,7 +418,7 @@ export function resolveEditMatch(
   if (fileText.includes(oldString)) {
     return { matchedOld: oldString, matchedNew: newString, strategy: 'exact' };
   }
-  // info 层二：CRLF 适配（对齐 Async 两步归一：old/new 先统一归一 LF，再整体升级为文件行尾风格），
+  // info 层二：CRLF 适配（两步归一：old/new 先统一归一 LF，再整体升级为文件行尾风格），
   // info 混合行尾 old_string（\r\n 与 \n 混杂）也能命中
   const fileHasCrlf = fileText.includes('\r\n');
   if (fileHasCrlf) {
@@ -436,7 +436,7 @@ export function resolveEditMatch(
       return { matchedOld: lfOld, matchedNew: lfNew, strategy: 'lf-normalized' };
     }
   }
-  // info 层四：行尾空白容差（逐行 rstrip 后窗口匹配；对齐 Async：stripped 匹配必须唯一，
+  // info 层四：行尾空白容差（逐行 rstrip 后窗口匹配；：stripped 匹配必须唯一，
   // info 多个 trim 等价窗口时放弃回退显式报 not found，防止静默替换第一个窗口 / replace_all 漏替换）
   const fileLines = fileText.split('\n');
   const oldLines = oldString.replace(/\r\n/g, '\n').split('\n');

@@ -1,6 +1,6 @@
 /**
  * providerOauthDefaultModel 测试 — 登录后默认模型决策纯核
- * 对齐 Async appendOAuthLoginProvider：已有默认保持不变；无默认时选偏好 requestName 条目，回落首个条目
+ * 登录后默认模型决策：已有默认保持不变；无默认时选偏好 requestName 条目，回落首个条目
  */
 import { computeDefaultModel, PREFERRED_OAUTH_MODEL_REQUEST_NAME } from '../providerOauthDefaultModel';
 

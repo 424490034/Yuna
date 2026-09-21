@@ -35,9 +35,9 @@ interface SummarySql {
   createTime: number;
   /* 更新时间 */
   updateTime: number;
-  /* 架构师汇总内容（参照ChatDev的aggregate_results） */
+  /* 架构师汇总内容（聚合各子任务结果） */
   architectSummary: string | null;
-  /* 交付报告内容（参照agentUniverse的Express阶段） */
+  /* 交付报告内容（交付阶段产出） */
   deliveryReport: string | null;
 }
 

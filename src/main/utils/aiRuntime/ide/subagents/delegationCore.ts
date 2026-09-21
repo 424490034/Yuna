@@ -1,6 +1,6 @@
 /**
  * delegationCore — TaskCreate 委派扩展核心（洋葱圈纯函数）
- * 语义：原版 subagentProfile（explore 只读 / full 完整工具）+ managedSubagents 定义提示拼装
+ * 语义：subagentProfile（explore 只读 / full 完整工具）+ managedSubagents 定义提示拼装
  */
 
 import type { RuntimeSubagentDefinition, SubagentProfileKind } from './subagentProfileCore';
@@ -50,7 +50,7 @@ export function buildSubagentSystemPrompt(
 ): string {
   const sections: string[] = [
     `你是工作区内执行的子代理【${def.name}】，独立完成分配的任务。`,
-    // info 基座段：路径锚点 + 核心纪律（对齐 Async 子代理继承基座系统提示的最小等价集）
+    // info 基座段：路径锚点 + 核心纪律（子代理继承基座系统提示的最小等价集）
     workspaceRoot
       ? `工作区根目录：${workspaceRoot}（工具的相对路径均基于此解析；改动前先读取现状，不做超出任务范围的修改）。`
       : '',

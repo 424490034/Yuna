@@ -1,6 +1,5 @@
 /**
  * 消息气泡样式
- * 仿造Botgroup.chat的ChatBubble组件设计
  * 柔和渐变+光效设计系统
  */
 import styled, { keyframes } from 'styled-components';

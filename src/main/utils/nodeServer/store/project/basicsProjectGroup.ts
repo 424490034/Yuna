@@ -1,5 +1,5 @@
 // info 项目集存储层（project_group 主表 + project_group_member 关联表）
-// info 对齐 basicsProject 的 knex 模式：registerSqlCreate 注册建表，事务包裹写操作
+// info 与 basicsProject 的 knex 模式一致：registerSqlCreate 注册建表，事务包裹写操作
 
 import { StoreStorageKey } from '../../../../consts';
 import {
@@ -40,7 +40,7 @@ class BasicsProjectGroupClass extends BasicsModel {
         table.string('name').notNullable();
         // info 描述
         table.string('description').nullable();
-        // info 置顶（对齐项目主表，预留）
+        // info 置顶（与项目主表一致，预留）
         table.integer('isTop').notNullable().defaultTo(0);
         // info 创建时间
         table.integer('createTime').nullable();
@@ -130,7 +130,7 @@ class BasicsProjectGroupClass extends BasicsModel {
     }));
   }
 
-  // info 新增项目集（顺序写主表 + 成员，对齐 basicsProject.add 既有模式），返回组 id
+  // info 新增项目集（顺序写主表 + 成员，与 basicsProject.add 既有模式一致），返回组 id
   async add(req: CreateProjectGroupRequest): Promise<number> {
     // info 入参统一校验
     await this.validateGroupInput(req);

@@ -1,5 +1,5 @@
 // info 构建桌面管理场景的系统提示词
-// info 提示词主体从 prompts/system_prompt.md 导入（XML 标签结构，对齐 page-agent 风格）
+// info 提示词主体从 prompts/system_prompt.md 导入（XML 标签结构，采用 page-agent 风格）
 
 // info 静态提示词主体
 import systemPromptMd from './prompts/system_prompt.md?raw';

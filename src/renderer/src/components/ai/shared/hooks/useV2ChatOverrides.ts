@@ -49,7 +49,7 @@ interface UseV2ChatOverridesParams {
   /**
    * 重新生成分支策略（默认 'sibling' 保持既有行为）：
    * - 'sibling'：渲染端先调 createSibling 创建 user 分支再重发（DB 消息列表模式）
-   * - 'anchor'：对齐 cherry-studio regenerate-message 语义，直接以目标 user 消息为锚点重发，
+   * - 'anchor'：锚点重发语义，直接以目标 user 消息为锚点重发，
    *   由主进程在锚点下创建 assistant 兄弟占位（本地消息模式，依赖渲染端 ID == DB ID）
    */
   regenerateMode?: 'sibling' | 'anchor';
@@ -125,7 +125,7 @@ export function useV2ChatOverrides(
 
       if (!target?.content) return;
 
-      // info anchor 模式（对齐 cherry-studio regenerate-message 语义）：不创建 user 分支，
+      // info anchor 模式（锚点重发语义）：不创建 user 分支，
       // 直接以目标 user 消息为锚点重发，主进程在锚点下创建 assistant 兄弟占位
       if (regenerateMode === 'anchor') {
         // info 优先使用 useAiChat 的原位重发（修剪本地列表，UI 无重复气泡）

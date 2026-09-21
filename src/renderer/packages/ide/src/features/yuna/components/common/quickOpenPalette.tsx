@@ -632,7 +632,7 @@ export function QuickOpenPalette({
 								}
 								const refSplit = splitReferencePrefix(row.path);
 								const base = fileBasename(refSplit ? refSplit.rel : row.path);
-								// info 参考条目 description 带项目名前缀（对齐 searchFiles 的 `name • rel` 展示约定）
+								// info 参考条目 description 带项目名前缀（沿用 searchFiles 的 `name • rel` 展示约定）
 								const parent = refSplit
 									? `${referenceNames?.[refSplit.rootKey] ?? refSplit.rootKey} • ${parentDir(refSplit.rel)}`
 									: parentDir(row.path);

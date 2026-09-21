@@ -116,7 +116,7 @@ export function clampVerticalInViewport(
 const GIT_BRANCH_POPOVER_CHROME_RESERVE = 168;
 
 /**
- * 右下角 Git 分支菜单：优先在锚点上方展开，菜单右边缘与锚点右对齐。
+ * 右下角 Git 分支菜单：优先在锚点上方展开，菜单右边缘与锚点右边缘平齐。
  * 若上方剩余高度不足以容纳头部+列表+底栏，则改到下方或选上下中 maxHeight 更大的一侧，避免列表高度为 0。
  */
 export function computeGitBranchPopoverLayout(

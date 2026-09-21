@@ -8,7 +8,7 @@
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import * as nodePath from 'node:path';
 
-/** 溢出判定阈值（字节）：与返回文本截断预算（COMMAND_MAX_OUTPUT_CHARS=100k）对齐，字节口径略保守 */
+/** 溢出判定阈值（字节）：与返回文本截断预算（COMMAND_MAX_OUTPUT_CHARS=100k）一致，字节口径略保守 */
 export const SHELL_SPILL_THRESHOLD_BYTES = 100_000;
 
 /** 日志目录（工作区相对路径；.yuna 为工作区元数据目录，不进 git 快照） */
@@ -20,7 +20,7 @@ const SHELL_SPILL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 溢出落盘写入器（懒创建：首个 chunk 到达才建文件，短输出零落盘开销） */
 export interface ShellOutputSpillWriter {
-  /** 追加原始字节块（stdout/stderr 合并按到达顺序，对齐 omp 合并流语义） */
+  /** 追加原始字节块（stdout/stderr 合并按到达顺序） */
   append(chunk: Buffer): void;
   /** 结束写入并判定：超阈值保留返回 spilled=true；未超删除文件 */
   finalize(): { spilled: boolean; logRelPath: string; totalBytes: number };

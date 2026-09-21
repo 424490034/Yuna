@@ -111,7 +111,7 @@ interface EdgeWebViewProps {
 }
 
 /**
- * EdgeWebView 暴露的方法（对齐旧 webview 版接口面，消费方零改动）
+ * EdgeWebView 暴露的方法（与旧 webview 版接口面保持一致，消费方零改动）
  */
 export interface EdgeWebViewRef {
   /** 刷新页面 */
@@ -132,7 +132,7 @@ export interface EdgeWebViewRef {
   /** 打开开发者工具（toggle 语义） */
   openDevTools: () => void;
 
-  /** 页内查找（返回 requestId；options 支持 matchCase/forward/recompute，对齐 VS Code） */
+  /** 页内查找（返回 requestId；options 支持 matchCase/forward/recompute） */
   findInPage: (text: string, options?: FindInPageOptions) => void;
 
   /** 停止页内查找（保留选区） */
@@ -144,7 +144,7 @@ export interface EdgeWebViewRef {
   /** 撤销证书信任（Not Secure 指示器触发） */
   untrustCertificate: (host: string, fingerprint: string) => void;
 
-  /** 设置缩放档位（17 档离散缩放，对齐 VS Code setBrowserZoomIndex） */
+  /** 设置缩放档位（17 档离散缩放） */
   setZoomIndex: (index: number) => void;
 
   /** 获取当前缩放档位 */
@@ -219,14 +219,14 @@ export type WebViewScreenshotResult =
     }
   | { success: false; error: string; errorCode: string };
 
-// info 主进程 guest 事件负载（对齐 edgeWebViewHost 的 GuestEventPayload）
+// info 主进程 guest 事件负载（与 edgeWebViewHost 的 GuestEventPayload 保持一致）
 interface GuestEventPayload {
   tabId: string;
   type: string;
   data: Record<string, unknown>;
 }
 
-// info 宿主级按键命令负载（对齐 edgeWebViewHost 的 KeyCommandPayload）
+// info 宿主级按键命令负载（与 edgeWebViewHost 的 KeyCommandPayload 保持一致）
 export interface GuestKeyCommand {
   key: string;
   code: string;
@@ -236,7 +236,7 @@ export interface GuestKeyCommand {
   shiftKey: boolean;
 }
 
-// info 页内查找选项（对齐 VS Code IBrowserViewFindInPageOptions）
+// info 页内查找选项
 export interface FindInPageOptions {
   // info 区分大小写
   matchCase?: boolean;
@@ -246,12 +246,12 @@ export interface FindInPageOptions {
   recompute?: boolean;
 }
 
-// info 加载失败/崩溃错误负载（对齐 edgeWebViewHost 的 ViewLastError）
+// info 加载失败/崩溃错误负载（与 edgeWebViewHost 的 ViewLastError 保持一致）
 export interface GuestLoadError {
   url: string;
   errorCode: number;
   errorDescription: string;
-  // info 证书类错误详情（-200~-220 时附，对齐 VS Code certificateError 语义）
+  // info 证书类错误详情（-200~-220 时附）
   certificateError?: {
     host: string;
     fingerprint: string;
@@ -363,7 +363,7 @@ const SecondaryButton = styled.button`
   }
 `;
 
-// info 证书详情表（错误/颁发者/使用者/有效期/指纹，对齐 VS Code cert-details-table）
+// info 证书详情表（错误/颁发者/使用者/有效期/指纹）
 const CertDetailsTable = styled.table`
   margin-top: 4px;
   max-width: 520px;
@@ -397,7 +397,7 @@ const PlaceholderLayer = styled.div<{ $visible: boolean; $image: string }>`
   pointer-events: none;
 `;
 
-// info 主进程 guest 事件通道（对齐 edgeWebViewHost 的 GUEST_EVENT_CHANNEL）
+// info 主进程 guest 事件通道（与 edgeWebViewHost 的 GUEST_EVENT_CHANNEL 保持一致）
 const GUEST_EVENT_CHANNEL = 'edge:guest-event';
 
 // info 快照推送通道（与 edgeWebViewHost 的 PLACEHOLDER_SCREENSHOT_UPDATED_CHANNEL 保持一致）：
@@ -405,7 +405,7 @@ const GUEST_EVENT_CHANNEL = 'edge:guest-event';
 const PlaceholderScreenshotUpdatedChannel =
   'edge:placeholder-screenshot-updated';
 
-// info 欢迎页容器（about:blank 新 tab 引导，对齐 VS Code browserWelcomeFeature）
+// info 欢迎页容器（about:blank 新 tab 引导）
 const WelcomeLayer = styled.div`
   position: absolute;
   inset: 0;
@@ -536,7 +536,7 @@ export const EdgeWebView = memo(
         null,
       );
 
-      // info DOM 浮层遮挡检测器（激活 tab 才启用；对齐 VS Code BrowserOverlayManager）
+      // info DOM 浮层遮挡检测器（激活 tab 才启用）
       const overlayDetectorRef = useRef<OverlayDetector | null>(null);
 
       // info 浮层遮挡导致的隐藏态（区别于 tab 切换的 isActive=false：恢复时需拉截图铺底）
@@ -550,7 +550,7 @@ export const EdgeWebView = memo(
       // info 快照时序令牌：拉取响应/主进程推送共用，迟到响应不覆盖更新数据
       const snapshotTokenRef = useRef(0);
 
-      // info 挂载时拉取主进程占位截图缓存（切回 tab 立即铺底防白屏，对齐 VS Code lastScreenshot 初始化）
+      // info 挂载时拉取主进程占位截图缓存（切回 tab 立即铺底防白屏）
       useEffect(() => {
         let cancelled = false;
         void window.electron?.ipcRenderer
@@ -832,7 +832,7 @@ export const EdgeWebView = memo(
                 if (typeof data.url === 'string' && data.url) {
                   currentUrlRef.current = data.url;
                   onUrlChangeRef.current?.(data.url);
-                  // info 导航即记录访问历史（对齐 VS Code did-navigate 记录时机）
+                  // info 导航即记录访问历史
                   // info explicit：地址栏/goBack 等用户主动导航（主进程标记，随事件消费）
                   onRecordVisitRef.current?.({
                     url: data.url,
@@ -847,7 +847,7 @@ export const EdgeWebView = memo(
                 );
                 // info 缓存 canGoBack（错误页「返回上一页」按钮可用性）
                 canGoBackRef.current = Boolean(data.canGoBack);
-                // info 证书不可信态：https 且证书错误未恢复（对齐 VS Code Not Secure 指示数据源）
+                // info 证书不可信态：https 且证书错误未恢复
                 {
                   const navCert = data.certificateError as
                     { hasTrustedException?: boolean } | undefined;
@@ -912,7 +912,7 @@ export const EdgeWebView = memo(
                 }
                 break;
               }
-              // info 渲染进程崩溃 → 错误页（对齐 VS Code render-process-gone 错误态）
+              // info 渲染进程崩溃 → 错误页
               case 'render-process-gone': {
                 const crashError: GuestLoadError = {
                   url:
@@ -1201,7 +1201,7 @@ export const EdgeWebView = memo(
         setLoadError(null);
       }, [loadError]);
 
-      // info 证书错误判定（-200~-220，对齐 VS Code isCertError）
+      // info 证书错误判定（-200~-220）
       const isCertError =
         loadError !== null &&
         loadError.errorCode <= -200 &&
@@ -1220,7 +1220,7 @@ export const EdgeWebView = memo(
         }
       };
 
-      // info 欢迎页判定（未开始任何导航的空视图显示引导，对齐 VS Code browserWelcomeFeature）
+      // info 欢迎页判定（未开始任何导航的空视图显示引导）
       const isWelcomePage = !currentUrlRef.current;
 
       return (

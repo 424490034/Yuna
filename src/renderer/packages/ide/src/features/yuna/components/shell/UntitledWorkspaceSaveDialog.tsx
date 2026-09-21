@@ -19,7 +19,7 @@ type Props = {
 };
 
 /**
- * untitled 组合工作区保存询问弹窗（对齐 VS Code 三键：Save / Don't Save / Cancel）。
+ * untitled 组合工作区保存询问弹窗（三键：Save / Don't Save / Cancel）。
  * body 区附「不再询问（本工作区）」checkbox（每工作区独立记忆，经 settings workspace 覆盖层）。
  * getContainer 由父层 Modal 上下文决定；挂载当前窗口容器避免被其他窗口遮挡。
  */

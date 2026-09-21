@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 
-// info Edge 页面 IPC 通道常量（不注册到 IpcMainKey，对齐 TerminalIpcBridge）
+// info Edge 页面 IPC 通道常量（不注册到 IpcMainKey，采用 TerminalIpcBridge）
 // info 主进程原生视图内核：create/switch/close 的 tab 生命周期已收归主进程，仅保留 UI 联动通知
 export const EDGE_IPC_CHANNEL = {
   // info main → renderer 通道

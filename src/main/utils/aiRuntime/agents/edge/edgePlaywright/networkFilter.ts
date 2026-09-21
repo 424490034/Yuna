@@ -1,8 +1,8 @@
-// info networkFilter：网络访问过滤（对齐 VS Code browser 网络策略简化版，零旧代码）
+// info networkFilter：网络访问过滤（browser 网络策略简化版，零旧代码）
 // info 定位：以「允许/拒绝」两个域名数组 + 总开关控制视图可访问的站点。
 // info 语义：deny 优先于 allow；file:// 与无 authority 的 URL 始终放行；若 allow 列表非空则
 // info 未命中的域名一律拒绝（含两列表都空的情况）。域名匹配支持子域后缀（example.com 覆盖
-// info www.example.com / api.example.com，对齐 VS Code domainMatcher），结果按域名缓存于定长 LRU。
+// info www.example.com / api.example.com），结果按域名缓存于定长 LRU。
 
 import { EdgeNetworkCheckResult } from './types';
 
@@ -87,7 +87,7 @@ export class EdgeNetworkFilter {
     });
   }
 
-  // info 域名命中判定：精确相等或子域后缀匹配（对齐 VS Code domainMatcher 语义）
+  // info 域名命中判定：精确相等或子域后缀匹配（domainMatcher 语义）
   // info @param host 待判断的小写 hostname
   // info @param rules 小写规则集合
   // info @returns 是否命中任一规则（精确或子域）

@@ -203,7 +203,7 @@ export function useTopicMessages(
   );
 
   // info 回滚乐观消息 — 按 messageId 从 SWR 缓存移除该条乐观数据，并触发 revalidate
-  // info 与服务端权威数据对齐（乐观消息尚未持久化时，本地移除即可完成回滚）
+  // info 与服务端权威数据保持一致（乐观消息尚未持久化时，本地移除即可完成回滚）
   const rollbackOptimisticMessage = useCallback(
     async (messageId: string): Promise<void> => {
       // info 本地按 ID 移除乐观消息，不触发立即 revalidate

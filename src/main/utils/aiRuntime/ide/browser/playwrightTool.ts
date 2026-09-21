@@ -404,7 +404,7 @@ export async function executePlaywrightTool(
         return jsonResult(call, { ok: true, target: describeLocatorTarget(opts), state: waitState });
       }
       case "evaluate": {
-        // info Function 包装（对齐 Async playwrightTool）：天然支持多语句与顶层 await，
+        // info Function 包装：天然支持多语句与顶层 await，
         // 无需要求模型自包 IIFE
         const expression = readStringArg(call.arguments, "expression", "js");
         if (!expression) {

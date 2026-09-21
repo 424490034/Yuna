@@ -24,7 +24,7 @@ interface ResponsesSseEvent {
   arguments?: string;
   item_id?: string;
   output_index?: number;
-  /** 顶层 error 帧（部分网关以 type:'error' 报告中途错误，对齐 Async codexOAuthAdapter） */
+  /** 顶层 error 帧（部分网关以 type:'error' 报告中途错误） */
   error?: {
     message?: string;
     code?: string;
@@ -307,7 +307,7 @@ function* handleResponsesEvent(
       }
       return;
 
-    // info 思考摘要增量（o 系/GPT-5 Responses 流式；对齐 Async codexOAuthAdapter
+    // info 思考摘要增量（o 系/GPT-5 Responses 流式；
     // info response.reasoning_summary_text.delta → onThinkingDelta；含 reasoning_text 变体）
     case 'response.reasoning_summary_text.delta':
     case 'response.reasoning_text.delta': {
@@ -433,7 +433,7 @@ export async function* parseResponsesSseStream(
     const error = new Error(
       `HTTP ${response.status}: ${errorBody.substring(0, 200)}`,
     );
-    // info B-P2-9: 附带 HTTP 状态码 — 与 nativeSseParser 对齐，
+    // info B-P2-9: 附带 HTTP 状态码 — 与 nativeSseParser 一致，
     // info 使 429/401 能触发 Key 轮转、4xx 能被 shouldRetry 永久性排除（此前兜底分支无状态码，
     // info 会被未知错误策略重试 3 次且轮转失效）
     (error as unknown as Record<string, unknown>).statusCode = response.status;
@@ -514,7 +514,7 @@ export async function* parseResponsesSseStream(
         yield* handleEventBlock(event);
       }
 
-      // info B-P2-13: 分帧 buffer 无界增长防御 — 与 nativeSseParser 对齐
+      // info B-P2-13: 分帧 buffer 无界增长防御 — 与 nativeSseParser 一致
       if (buffer.length > MAX_SSE_BUFFER_CHARS) {
         aiLogger.warn(
           `[ResponsesSSE] 分帧 buffer 超过 ${MAX_SSE_BUFFER_CHARS} 字符，强制按行切分（上游可能缺少空行分隔符）`,

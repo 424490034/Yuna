@@ -1,5 +1,5 @@
 // info 独立浏览器配置核心（主进程侧）：持久化 + 会话分区应用 + 渲染层热更新推送
-// info 配置形状与渲染层 BrowserSidebarSettingsConfig 对齐（UA/Accept-Language/附加请求头/
+// info 配置形状与渲染层 BrowserSidebarSettingsConfig 一致（UA/Accept-Language/附加请求头/
 // info 追踪拦截/代理/指纹伪装），electron-store key 为 StoreStorageKey.YunaBrowserConfigStore
 // info 应用链路：applyBrowserSessionConfig（session 分区）→ 写 store（窗口重放时重放生效）
 // info → sendApplyConfigToBrowserWindow（已开窗口热更新）
@@ -199,7 +199,7 @@ export function getDefaultBrowserFingerprintForPlatform(): BrowserFingerprintSpo
   };
 }
 
-/** 独立浏览器默认配置（与渲染层 DEFAULT_BROWSER_SIDEBAR_CONFIG 对齐） */
+/** 独立浏览器默认配置（与渲染层 DEFAULT_BROWSER_SIDEBAR_CONFIG 一致） */
 export const DEFAULT_YUNA_BROWSER_CONFIG: YunaBrowserSettingsConfig = {
   userAgent: "",
   acceptLanguage: "",
@@ -372,7 +372,7 @@ export const applyYunaBrowserConfigPatch = async (
     merged.proxyBypassRules = patch.proxyBypassRules;
   }
   if (patch.fingerprint !== undefined) {
-    // info 指纹语义（对齐 Async toolExecutor setConfig）：空对象/null = 全量清空伪装；
+    // info 指纹语义（toolExecutor setConfig）：空对象/null = 全量清空伪装；
     // info 非空对象与现值合并归一化
     merged.fingerprint = normalizeBrowserFingerprintSpoof(
       patch.fingerprint && Object.keys(patch.fingerprint).length > 0

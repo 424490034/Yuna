@@ -85,7 +85,7 @@ function resolveAnthropicBaseUrl(
 // info EmbeddingModel 联合类型
 type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 
-// info Anthropic/Google SDK 路径建连重试（对齐 Async withLlmTransportRetry 统一兜底；
+// info Anthropic/Google SDK 路径建连重试（withLlmTransportRetry 统一兜底；
 // info native 路径已在 fetchWithTransportRetry 覆盖内，SDK 路径此前仅有 AI SDK 默认 maxReties 且无 Retry-After 感知）
 // info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
 // info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
@@ -124,7 +124,7 @@ export function createLanguageModel(
   switch (apiProtocol) {
     case 'anthropic-messages': {
       const resolvedBaseUrl = resolveAnthropicBaseUrl(baseUrl, vendorId);
-      // info claude OAuth 请求形态检测（对齐 Async buildAnthropicAuthOptions）：
+      // info claude OAuth 请求形态检测：
       // info OAuth token 走 Bearer + OAuth beta 标志 + ?beta=true 查询（fetch 层改写），
       // info 标准 API Key 保持原 x-api-key 形态不变
       const oauthToken =
@@ -158,7 +158,6 @@ export function createLanguageModel(
               return res;
             }) as unknown as typeof fetch
           : undefined;
-      // info anthropic-beta 头（对齐 Async applyAnthropicProviderIdentity）：
       // info Claude 4.5 reasoning + native function-calling 场景官方 API 要求 interleaved-thinking 标志，
       // info 缺头会被官方端点 400 或网关降级；IDE 对话全量开启工具集，按模型判定注入
       const betaFlags = addAnthropicHeaders(
@@ -288,14 +287,14 @@ export function createEmbeddingModel(
         );
       }
 
-      // info 使用 @ai-sdk/openai 创建 embedding 模型（端点回退链与 createLanguageModel 对齐）
+      // info 使用 @ai-sdk/openai 创建 embedding 模型（端点回退链与 createLanguageModel 一致）
       const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
 
       const openai = createOpenAI({
         apiKey,
         baseURL: resolvedBaseUrl,
         headers,
-        // info 建连重试 + 响应头超时兜底（对齐主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
+        // info 建连重试 + 响应头超时兜底（采用主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
         // info proxyUrl 存在时走 per-provider 代理（专项 F）
         fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl),
       });
@@ -345,7 +344,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   }> {
     const { documents, query, topN, abortSignal, headers: extraHeaders } = options;
 
-    // info 传输重试包装（对齐主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
+    // info 传输重试包装（采用主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
     // info fetch 走 customFetch（Electron net.fetch）继承系统代理；proxyUrl 存在时切换 per-provider 代理 fetch
     const proxyFetchPromise = this.proxyUrl?.trim()
       ? resolveProxyFetch(this.proxyUrl)

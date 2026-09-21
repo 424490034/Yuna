@@ -53,7 +53,7 @@ export function useEdgeAiPanel(
   const conversationSessions = useEdgeConversationSessions();
 
   // info 首问自动建会 → 会话打开即建会（独立模式发送链在 V2ChatContentChat 内部，
-  // info 无外部拦截点；挂载时懒创建保证 chatId 恒有效，与统一流 per-chatId 隔离对齐）
+  // info 无外部拦截点；挂载时懒创建保证 chatId 恒有效，与统一流 per-chatId 隔离策略一致）
   const { activeSessionId, loading: sessionsLoading } = conversationSessions;
   useEffect(() => {
     if (isPanelOpen && !sessionsLoading && !activeSessionId) {
@@ -61,7 +61,7 @@ export function useEdgeAiPanel(
     }
   }, [isPanelOpen, sessionsLoading, activeSessionId, conversationSessions]);
 
-  // info 统一流发送状态（高亮移除监听源，对齐 IpcChatTransport 的 edge:<chatId> 主题形态）
+  // info 统一流发送状态（高亮移除监听源，与 IpcChatTransport 的 edge:<chatId> 主题形态保持一致）
   const activeTopicId = activeSessionId ? `edge:${activeSessionId}` : '';
   const unifiedSending = useUnifiedStreamSendingStore((s) =>
     activeTopicId ? (s.sendingByTopic[activeTopicId] ?? false) : false,
@@ -125,7 +125,7 @@ export function useEdgeAiPanel(
 
   // info Edge 请求扩展参数（静态部分，随 selectedElement/skills/tab 变化重建）
   // info 动态部分（files/knowledgeBaseIds/references/webSearch/plan 等）由 V2ChatContentChat
-  // info 发送时从 capabilities 合并进 edgeParams（对齐 IpcChatTransport 的 transportBody 结构）
+  // info 发送时从 capabilities 合并进 edgeParams（与 IpcChatTransport 的 transportBody 结构保持一致）
   const edgeParams = useMemo<Record<string, unknown>>(() => {
     const params: Record<string, unknown> = {
       conversationId: conversationSessions.activeSessionId ?? '',

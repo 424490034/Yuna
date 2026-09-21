@@ -1,4 +1,4 @@
-// info DSH 子进程 Bun 执行器解析（对齐 cherry 硬失败语义）
+// info DSH 子进程 Bun 执行器解析（硬失败语义）
 // info 捆绑 Bun 是 DSH 运行时唯一执行器：缺失/版本不匹配时直接抛错并提示补齐，
 // info 不做 Electron-as-Node 回退（未验证路径）
 

@@ -3,9 +3,7 @@
  *
  * IDE 登录链路落库的 OAuth provider 请求形态与标准 API Key 不同：
  * - claude：Bearer 鉴权（禁 x-api-key）+ OAuth beta 标志 + ?beta=true 查询参数 +
- *   metadata.user_id 伪装（对齐 Async ClaudeCodeOAuthAnthropicClient 请求形态；账单 cloak 不移植）
  * - antigravity：标准 Gemini 请求重包装为 Cloud Code Assist 信封协议
- *   （v1internal:streamGenerateContent + {model,project,request} 信封，对齐 Async antigravityAdapter）
  *
  * 响应侧：cloudcode 返回标准 Gemini SSE 分块、Anthropic OAuth 返回标准 messages SSE，
  * 对 AI SDK 透传即可，无需改写。
@@ -13,19 +11,19 @@
 
 import { randomUUID, randomBytes } from 'node:crypto';
 
-/** claude OAuth 访问令牌特征（对齐 Async isClaudeOAuthAccessToken） */
+/** claude OAuth 访问令牌特征 */
 export function isClaudeOAuthAccessToken(token: string | undefined | null): boolean {
   return String(token ?? '').includes('sk-ant-oat');
 }
 
 /**
- * claude OAuth 完整 beta 标志全集（对齐 Async CLAUDE_CODE_ANTHROPIC_BETA：claude-code 在首，
+ * claude OAuth 完整 beta 标志全集（claude-code 在首，
  * 含缓存 scope/结构化输出/高效工具等能力声明——beta 为能力声明多发无害，缺失反而成指纹差异）
  */
 const CLAUDE_OAUTH_BETA_FLAGS =
   'claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28';
 
-/** metadata.user_id 伪装形状（对齐 Async generateClaudeCodeUserId：user_<64hex>_account_<uuid>_session_<uuid>） */
+/** metadata.user_id 伪装形状（user_<64hex>_account_<uuid>_session_<uuid>） */
 function generateClaudeCodeUserId(): string {
   return `user_${randomBytes(32).toString('hex')}_account_${randomUUID()}_session_${randomUUID()}`;
 }
@@ -64,7 +62,6 @@ export function createClaudeOAuthFetch(
         .filter(Boolean),
     );
     headers.set('anthropic-beta', [...flagSet].join(','));
-    // info Claude Code 指纹头族（对齐 Async prepareRequest X-Stainless 全套 + x-client-request-id）：
     // AI SDK 非 Stainless 系不产生这些头，缺失即成为 UA 之外最强的客户端识别信号
     headers.set('x-app', 'cli');
     headers.set('x-stainless-retry-count', '0');
@@ -78,7 +75,7 @@ export function createClaudeOAuthFetch(
     headers.set('x-client-request-id', randomUUID());
     headers.set('connection', 'keep-alive');
     // info body 注入 metadata.user_id（缺省伪装；计费归因用，缺省不影响鉴权；
-    // 每请求随机与 Async wire 层 cloak 的 ensureClaudeCodeMetadata 行为一致——非匹配形态即重新生成）
+    // 每请求随机与 wire 层 cloak 的 ensureClaudeCodeMetadata 行为一致——非匹配形态即重新生成）
     let body = typeof init?.body === 'string' ? init.body : undefined;
     if (body && body.trim().startsWith('{')) {
       try {
@@ -103,7 +100,7 @@ export function createClaudeOAuthFetch(
   }) as unknown as typeof fetch;
 }
 
-/** antigravity Cloud Code Assist 常量（对齐 Async antigravityAdapter / providerIdentitySettings） */
+/** antigravity Cloud Code Assist 常量 */
 const ANTIGRAVITY_BASE_URL = 'https://cloudcode-pa.googleapis.com';
 const ANTIGRAVITY_USER_AGENT = 'antigravity/1.21.9 darwin/arm64';
 
@@ -145,7 +142,6 @@ export function createAntigravityOAuthFetch(params: {
       return baseFetch(input, init);
     }
     const targetUrl = `${ANTIGRAVITY_BASE_URL}${targetPath}`;
-    // info 标准 Gemini body → Cloud Code Assist 信封（对齐 Async streamAntigravityOAuth body 形状）
     let envelope: Record<string, unknown> = {};
     try {
       const rawBody = typeof init?.body === 'string' ? init.body : '';

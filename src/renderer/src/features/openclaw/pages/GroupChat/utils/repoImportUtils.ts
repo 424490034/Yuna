@@ -6,20 +6,20 @@ import type { ParsedAgentDefinition } from '../types/repoImport';
 import type { CreateRoleParams } from '../types/role';
 import { RoleCapability } from '../types/role';
 
-/* 角色数量上限（与后端MAX_ROLE_COUNT=10对齐） */
+/* 角色数量上限（与后端 MAX_ROLE_COUNT=10 保持一致） */
 export const MAX_ROLE_COUNT = 10;
 
-/* 角色名称最大长度（与后端MAX_ROLE_NAME_LENGTH=20对齐） */
+/* 角色名称最大长度（与后端 MAX_ROLE_NAME_LENGTH=20 保持一致） */
 export const MAX_ROLE_NAME_LENGTH = 20;
 
 /**
  * 将ParsedAgentDefinition转换为CreateRoleParams
- * 映射规则与前端RoleCapability枚举对齐
+ * 映射规则与前端 RoleCapability 枚举保持一致
  */
 export function mapToCreateRoleParams(
   agent: ParsedAgentDefinition,
 ): CreateRoleParams {
-  /* 名称截断并trim（与后端data.name.trim()对齐） */
+  /* 名称截断并 trim（与后端 data.name.trim() 一致） */
   const name = (
     agent.name.length > MAX_ROLE_NAME_LENGTH
       ? agent.name.slice(0, MAX_ROLE_NAME_LENGTH)

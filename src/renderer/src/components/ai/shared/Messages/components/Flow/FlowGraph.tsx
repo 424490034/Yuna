@@ -1,5 +1,5 @@
 // info FlowGraph — 消息流可视化画布
-// info 基于 React Flow，对齐 画布行为
+// info 基于 React Flow 实现画布行为
 // info 支持：缩放/平移、MiniMap、Controls、初始视口根节点居中
 
 import React, { useMemo, useEffect, useRef, useCallback } from 'react';

@@ -778,7 +778,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	const fileMenuOpenFile = useCallback(async () => {
 		if (!shell || !workspace) {
-			// info 无工作区时选择文件无从谈起：引导先打开工作区（对齐打开文件夹的可见反馈）
+			// info 无工作区时选择文件无从谈起：引导先打开工作区（与打开文件夹同等的可见反馈）
 			setWorkspacePickerOpen(true);
 			return;
 		}

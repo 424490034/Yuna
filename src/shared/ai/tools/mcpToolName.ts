@@ -1,5 +1,4 @@
 // info MCP 工具名称构建工具
-// info 与 cherry-studio 的 src/shared/ai/tools/mcpToolName.ts 对齐
 // info 将 MCP Server 名称和工具名称转换为有效的 JavaScript 函数名
 
 // info 将字符串转换为 camelCase，确保是有效的 JavaScript 标识符

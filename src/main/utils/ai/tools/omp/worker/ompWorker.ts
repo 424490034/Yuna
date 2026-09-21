@@ -1,4 +1,4 @@
-// info omp 常驻 Bun worker 入口：经 stdin/stdout JSONL RPC 驱动 omp 原版工具
+// info omp 常驻 Bun worker 入口：经 stdin/stdout JSONL RPC 驱动 omp 上游工具
 // info 由 scripts/bundle-omp.mjs 打包到 resources/omp/omp-worker.js（bun build --target=bun）
 // info 仅支持捆绑 Bun 执行（EditTool 读 Bun.env、bun:sqlite、import with type:text 均 Bun 专属）
 // info 协议见 ../protocol.ts（与主进程共用类型与编解码）

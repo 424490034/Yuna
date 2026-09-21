@@ -1,6 +1,5 @@
 /**
  * subagentProfileCore.test — 子代理定义池核心纯函数测试
- * 基准：原版 subagentProfile（normalize/match/profile）+ agentMessagePrep（注入区块）
  */
 
 import {

@@ -1,4 +1,4 @@
-// info Async 抓包核心服务（CDP Network 域捕获）
+// info 独立浏览器抓包核心服务（CDP Network 域捕获）
 // info 依据渲染层 browser:syncState 上报的 guestBindings 定位各标签页 webContents，
 // info 抓包启动后逐个 attach Debugger 并监听 Network 事件，请求记录按宿主维度存内存
 
@@ -332,7 +332,7 @@ const detachAll = (state: HostCaptureState): void => {
   state.debuggers.clear();
 };
 
-/** 计算抓包状态摘要（对齐渲染层 normalizeBrowserCaptureUiState 期望形状） */
+/** 计算抓包状态摘要（与渲染层 normalizeBrowserCaptureUiState 期望形状一致） */
 const buildUiState = (state: HostCaptureState) => {
   const pending = Array.from(state.requests.values()).filter((item) => !item.finished).length;
   const storageHosts = new Set<string>();
@@ -350,7 +350,7 @@ const buildUiState = (state: HostCaptureState) => {
       lastError: binding?.lastError ?? state.detachErrors.get(wcId) ?? null,
     });
   }
-  // info 动态状态说明（对齐上游两条规则：已武装无标签 / 已停止请求仍在）
+  // info 动态状态说明（两条规则：已武装无标签 / 已停止请求仍在）
   let note: string | undefined;
   if (state.active && tabs.length === 0) {
     note = 'Capture is armed, but no live built-in browser tabs are registered yet.';
@@ -551,7 +551,7 @@ const resolveSessionFile = (rawId: unknown): string | null => {
   return fs.existsSync(file) ? file : null;
 };
 
-/** 抓包核心动作分发（对齐 asyncShellMock browserCapture:* 通道契约） */
+/** 抓包核心动作分发（browserCapture:* 通道契约） */
 export const handleCaptureAction = async (
   hostKey: string,
   action: string,
@@ -767,7 +767,7 @@ export const handleCaptureAction = async (
       return { ok: true, snapshots: Array.from(state.storages.values()) };
 
     case 'sessionsSave': {
-      // info id 提供时更新既有会话文件（对齐上游 sessionsSave 契约）；缺省新建
+      // info id 提供时更新既有会话文件（sessionsSave 契约）；缺省新建
       const existingId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
       if (existingId) {
         const existingPath = path.join(sessionsDir(), `${existingId}.json`);
@@ -816,7 +816,7 @@ export const handleCaptureAction = async (
     }
 
     case 'sessionsRename': {
-      // info 对齐上游 sessionsRename：更新既有会话文件名与备注
+      // info sessionsRename：更新既有会话文件名与备注
       const renameId = typeof payload.id === 'string' ? payload.id.trim() : '';
       const renameName = typeof payload.name === 'string' ? payload.name.trim() : '';
       if (!renameId || !renameName) {
@@ -920,7 +920,7 @@ export const handleCaptureAction = async (
           }
         },
       });
-      // info 对齐上游 proxyStart 契约：systemProxy=true 启动即开启系统代理（失败不阻断，返回 systemProxyError）
+      // info proxyStart 契约：systemProxy=true 启动即开启系统代理（失败不阻断，返回 systemProxyError）
       let systemProxyError: string | undefined;
       if (payload.systemProxy === true && status.running) {
         const { SystemProxy } = await import('../../../aiRuntime/ide/browser/browserSystemProxy');
@@ -1010,7 +1010,7 @@ export const handleCaptureAction = async (
     case 'proxyExportCa': {
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
       const ca = mitm.exportBrowserCaptureProxyCa();
-      // info 嵌套对象契约（渲染层按 payload.ca.pem 读取，对齐 Async browserHandlers）
+      // info 嵌套对象契约（渲染层按 payload.ca.pem 读取）
       return { ok: true, ca: { pem: ca.pem, fileName: ca.fileName, mimeType: ca.mimeType, path: ca.path } };
     }
     case 'proxyOpenCaPath': {
@@ -1023,7 +1023,7 @@ export const handleCaptureAction = async (
     case 'proxyCopySnippet': {
       // info 生成带代理与 CA 信任参数的请求片段（curl/wget/python/node/env 五种）
       const mitm = await import('../../../aiRuntime/ide/browser/browserMitmProxy');
-      // info 渲染层传 kind（与 Async 契约一致），兼容旧 format 字段
+      // info 渲染层传 kind，兼容旧 format 字段
       const format =
         typeof payload.kind === 'string' ? payload.kind : typeof payload.format === 'string' ? payload.format : 'curl';
       const status = mitm.getBrowserCaptureProxyStatus();
@@ -1084,7 +1084,7 @@ export const handleCaptureAction = async (
         sourceUrl: typeof payload.sourceUrl === 'string' ? payload.sourceUrl : undefined,
         scope: payload.scope,
       };
-      // info deliver=false 仅构建不派发（预览 prompt 场景，对齐上游契约）
+      // info deliver=false 仅构建不派发（预览 prompt 场景）
       const delivered =
         deliver &&
         control.sendToHostWindow(
@@ -1105,7 +1105,7 @@ export const handleCaptureAction = async (
       return { ok: true, ...dispatchPayload, delivered };
     }
     case 'analysisList':
-      // info 渲染层读取 entries（对齐 AgentBrowserWindowSurface 消费形状）
+      // info 渲染层读取 entries（与 AgentBrowserWindowSurface 消费形状一致）
       return { ok: true, entries: readAnalysisRecords() };
     case 'analysisRecord': {
       // info 分析记录登记（按 threadId upsert；正文由宿主 agent 会话承载）

@@ -1,5 +1,5 @@
 /**
- * providerIdentity 主进程运行时纯核心（与渲染层 providerIdentitySettings 语义对齐）：
+ * providerIdentity 主进程运行时纯核心（与渲染层 providerIdentitySettings 语义一致）：
  * 身份预设解析、User-Agent 格式化、请求头构造与系统提示前缀注入。
  * 供 IDE 聊天链路在模型请求构造时应用「通用 → 身份预设」设置。
  */

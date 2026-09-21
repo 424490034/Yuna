@@ -1,6 +1,5 @@
 // info AgentMemory MCP Server 集成测试
 // info 覆盖 memory update / append / search 三个 action
-// info 对标 cherry-studio agentMemory.test.ts
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';

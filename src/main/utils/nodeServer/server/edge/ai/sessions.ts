@@ -11,7 +11,7 @@ import type { AgentSessionMessageRecord } from '../../../../aiRuntime/agentSessi
 
 // info agent-session 消息行 → PersistentMessage 兼容结构映射
 // info data.parts 首个 text part → content；tool part 保留在 parts；
-// info stats.usage → tokenUsage（totalTokens 对齐渲染端 PersistentMessageResponse）
+// info stats.usage → tokenUsage（totalTokens 与渲染端 PersistentMessageResponse 一致）
 // info 状态映射：agent-session 的 success 映射为 MessageStatus.complete，其余透传
 function agentSessionRecordToPersistentMessage(
   record: AgentSessionMessageRecord,
@@ -118,7 +118,7 @@ export async function listSessions(_requestData: EdgeSessionsListProps) {
 
 // info 获取指定会话详情（含消息历史，BranchMessage[] 格式）
 // info agent-session 前缀主题分流：从 agent_session_message 线性链读取
-// info （对齐 cherry Sessions 读取路径，无分支结构，全量返回）
+// info （agent-session 线性读取路径，无分支结构，全量返回）
 export async function getSession(requestData: EdgeSessionProps) {
   const {
     requestBody: { body },
@@ -214,7 +214,7 @@ export async function clearSession(requestData: EdgeSessionClearProps) {
   } = requestData;
   const agent = getEdgeAiAgent();
   await agent.clearSession(body.conversationId);
-  // info 对齐 VS Code onDidDisposeSession：会话删除即回收浏览器 Playwright 会话（失败不阻塞删除）
+  // info 会话删除即回收浏览器 Playwright 会话（失败不阻塞删除）
   await getEdgePlaywrightService()
     .disposeSession(body.conversationId)
     .catch(() => undefined);

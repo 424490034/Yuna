@@ -69,7 +69,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
           payload.passwordAutofill = password;
         }
       }
-      // info cwd 缺省/相对路径时按 IDE 工作区根解析（对齐 Async resolveCwdForSender：
+      // info cwd 缺省/相对路径时按 IDE 工作区根解析（resolveCwdForSender：
       // info 新会话默认落在工作区根，修复"新建终端不在项目目录"）；SSH 会话不参与本地 cwd 解析；
       // info 参考项目根以绝对路径直通（终端持有 OS 级全盘权限）
       const rawCwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
@@ -190,7 +190,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
         .syncTerminalSettings(arg(0) ?? null) as IdeTerminalRpcResp;
     case 'portCheck': {
       const options = (arg(0) ?? {}) as { type?: string; host?: string; port?: number };
-      // info remote/dynamic 均免本机探测（对齐 Async terminalSessionIpc status 契约）
+      // info remote/dynamic 均免本机探测（terminalSessionIpc status 契约）
       if (options.type === 'remote') {
         return { ok: true, status: 'remote-unchecked' };
       }

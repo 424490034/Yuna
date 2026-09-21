@@ -11,10 +11,10 @@ import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
 import { useAgent } from '../../adapter/useAgent';
 import { useUpdateAgent } from '../../adapter/useUpdateAgent';
 
-// info 执行模式启动器 ID(与自定义工具栏工具 id 对齐)
+// info 执行模式启动器 ID(与自定义工具栏工具 id 同一命名空间)
 export const EXECUTION_MODE_LAUNCHER_ID = 'execution-mode';
 
-// info 执行模式选项(与主进程 normalizeClaudePermissionMode 5 档白名单对齐)
+// info 执行模式选项(对应主进程 normalizeClaudePermissionMode 5 档白名单)
 export interface ExecutionModeCard {
   // info 模式标识
   mode: string;

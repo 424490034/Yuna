@@ -1,6 +1,5 @@
 /**
  * 渠道（飞书等无头消息入口）工具权限门纯核心。
- * 对齐 Async bots/botRuntime.ts createHeadlessBeforeExecuteTool 语义：
  * 规则引擎（avoidPrompt 时 ask 降级 deny）→ 只读白名单（strict 外放行）→
  * shell 三档策略 + 安全白名单 → 写类按 confirmWrites 开关 → 其余放行；
  * 全部拒绝路径返回明确的"无 UI"文案。无 IO / 无事件，便于单测；
@@ -14,7 +13,7 @@ import {
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
 
-/** 渠道权限策略（对齐 Async resolveBotPermissionPolicy 三档） */
+/** 渠道权限策略（strict/readonly_auto/permissive 三档） */
 export type ChannelPermissionPolicy = 'strict' | 'readonly_auto' | 'permissive';
 
 /** 渠道门判定结果（proceed=false 时 rejectionMessage 作为工具结果返回给模型） */
@@ -29,7 +28,7 @@ export interface ChannelGateSafetySettings {
   toolPermissionRules: AgentToolPermissionRule[];
 }
 
-/** 解析渠道权限策略（对齐 Async：非法/缺省值回落 readonly_auto） */
+/** 解析渠道权限策略（非法/缺省值回落 readonly_auto） */
 export function resolveChannelHeadlessPolicy(raw: unknown): ChannelPermissionPolicy {
   const v = String(raw ?? '')
     .trim()
@@ -40,7 +39,7 @@ export function resolveChannelHeadlessPolicy(raw: unknown): ChannelPermissionPol
   return 'readonly_auto';
 }
 
-/** shell 类工具名（对齐 Async Bash 分支）：IDE 主工具 + 系统注册表执行命令/开终端面 */
+/** shell 类工具名：IDE 主工具 + 系统注册表执行命令/开终端面 */
 const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'run_command',
   'terminal',
@@ -51,7 +50,7 @@ const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'openProjectTerminal',
 ]);
 
-/** 写类工具名（对齐 Async Write/Edit 分支）：文件与路径变更面 */
+/** 写类工具名：文件与路径变更面 */
 const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'write_file',
   'edit_file',
@@ -67,7 +66,7 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'installCli',
 ]);
 
-/** 只读白名单（对齐 Async READONLY_TOOLS，收录明确观察类工具；仅 strict 档产生差异） */
+/** 只读白名单（收录明确观察类工具；仅 strict 档产生差异） */
 const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'read_file',
   'Read',
@@ -87,8 +86,8 @@ const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * 渠道无头门单次判定。
- * 结构对齐 Async createHeadlessBeforeExecuteTool（strict 档关闭只读白名单快速路径；
- * 未知工具恒放行——与参考实现默认分支一致）。
+ * 结构createHeadlessBeforeExecuteTool（strict 档关闭只读白名单快速路径；
+ * 未知工具恒放行——与默认分支一致）。
  */
 export function resolveChannelHeadlessDecision(args: {
   toolName: string;
@@ -107,12 +106,12 @@ export function resolveChannelHeadlessDecision(args: {
     return { proceed: false, rejectionMessage: '工具调用被当前权限规则拒绝。' };
   }
 
-  // info 2. 只读白名单：strict 外直接放行（对齐 Async READONLY_TOOLS 快速路径）
+  // info 2. 只读白名单：strict 外直接放行（READONLY_TOOLS 快速路径）
   if (READONLY_TOOL_NAMES.has(toolName) && policy !== 'strict') {
     return { proceed: true };
   }
 
-  // info 3. shell 分支（对齐 Async Bash）：三档策略 + 安全白名单；
+  // info 3. shell 分支：三档策略 + 安全白名单；
   // info allow 规则在 ask_every_time 档仍拒绝（无 UI 无法确认）
   if (SHELL_TOOL_NAMES.has(toolName)) {
     const mode = safety.shellPermissionMode;
@@ -138,7 +137,7 @@ export function resolveChannelHeadlessDecision(args: {
     };
   }
 
-  // info 4. 写类分支（对齐 Async Write/Edit）：confirmWrites 关闭即放行，permissive 放行
+  // info 4. 写类分支（Write/Edit）：confirmWrites 关闭即放行，permissive 放行
   if (WRITE_TOOL_NAMES.has(toolName)) {
     if (permission === 'allow' || safety.confirmWrites !== true) {
       return { proceed: true };
@@ -153,7 +152,7 @@ export function resolveChannelHeadlessDecision(args: {
     };
   }
 
-  // info 5. 其余工具放行（对齐 Async 默认分支）
+  // info 5. 其余工具放行（默认分支）
   return { proceed: true };
 }
 

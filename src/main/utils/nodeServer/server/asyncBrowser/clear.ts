@@ -27,7 +27,7 @@ export default async function (props: Props): Promise<YunaBrowserClearResp> {
     const factory = await import('../../../routerWin/ide/yunaAppWindow');
     const hostKey = factory.resolveYunaWindowHostId(callerWinId) ?? callerWinId;
     const ses = session.fromPartition(buildBrowserPartition(hostKey));
-    // info 对齐上游清理范围：全部站点存储 + 缓存 + 认证缓存 + DNS 解析缓存 + 存活连接
+    // info 清理范围：全部站点存储 + 缓存 + 认证缓存 + DNS 解析缓存 + 存活连接
     await ses.clearStorageData({
       storages: [
         'cachestorage',

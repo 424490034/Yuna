@@ -22,11 +22,11 @@ export interface SubAgentTask {
   result?: string;
   /** 创建时间 */
   createdAt: number;
-  /** 最近活动时间（live 增量/终态回填时刷新；对齐原版 runtime.updatedAt） */
+  /** 最近活动时间（live 增量/终态回填时刷新） */
   updatedAt?: number;
   /** 终态时间 */
   finishedAt?: number;
-  /** 子 agent 自身对话骨架（初始 user 任务 + 各轮 assistant 纯文本输出；对齐原版 runtime.messages） */
+  /** 子 agent 自身对话骨架（初始 user 任务 + 各轮 assistant 纯文本输出） */
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
   /** 实时 thinking 流（快照 live 透传；尾部截断由快照层负责） */
   liveThinking?: string;
@@ -34,7 +34,7 @@ export interface SubAgentTask {
   liveOutput?: string;
   /** 过程轨迹（文本 + <tool_call>/<tool_result> legacy 标记；运行中供抽屉活动块流式渲染，终态后为回放存档并随持久化恢复） */
   liveAssistantContent?: string;
-  /** 本轮 token 用量（对齐 Async managedSubagents lastUsage；用量面板含子代理消耗的数据源） */
+  /** 本轮 token 用量（用量面板含子代理消耗的数据源） */
   usage?: {
     inputTokens: number;
     outputTokens: number;
@@ -143,7 +143,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       if (!task) {
         return;
       }
-      // info 活动即刷新时间戳（对齐原版 runtime.updatedAt = Date.now()；快照/抽屉排序依据）
+      // info 活动即刷新时间戳（runtime.updatedAt = Date.now()；快照/抽屉排序依据）
       task.updatedAt = Date.now();
       if (patch.thinking) {
         task.liveThinking = (task.liveThinking ?? '') + patch.thinking;
@@ -198,7 +198,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       if (!task) {
         return { ok: false, error: `task not found (${taskId})` };
       }
-      // info 仅 running 受理：终态任务由 resume_agent 重派负责（职责分离，对齐 Async Agent is closed 分支）
+      // info 仅 running 受理：终态任务由 resume_agent 重派负责（职责分离，Agent is closed 分支）
       if (task.status !== 'running') {
         return { ok: false, error: `task ${taskId} 已结束（${task.status}），续写请用 resume_agent` };
       }
@@ -288,7 +288,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
   return registry;
 }
 
-/** 任务状态视图（工具出参形状；runtime 不外泄；对齐 Async TaskGet full metadata 语义） */
+/** 任务状态视图（工具出参形状；runtime 不外泄） */
 export type SubAgentTaskView = {
   id: string;
   status: SubAgentTaskStatus;

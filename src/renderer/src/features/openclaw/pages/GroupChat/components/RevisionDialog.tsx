@@ -1,7 +1,6 @@
 /**
  * 重新执行对话框组件
  * 用户输入修改意见，选择重新执行策略
- * 参照CrewAI的Task重试和AutoGen的决策机制
  */
 import React, { useCallback, useState } from 'react';
 import { Modal, Input, Select } from 'antd';

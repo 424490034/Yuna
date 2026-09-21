@@ -33,7 +33,7 @@ export interface ConnectionComparison {
   onDisk: DiskConnection | null;
 }
 
-// info 受管 provider key（写配置侧 providerKey 同源规则：语义名加 cherry- 前缀）
+// info 受管 provider key（写配置侧 providerKey 同源规则：语义名加平台前缀）
 function managedKey(providerName: string): string {
   return providerKey(providerName);
 }

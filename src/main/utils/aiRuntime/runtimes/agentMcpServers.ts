@@ -1,7 +1,7 @@
 // info 运行时中立的 agent MCP server 抽象
 // info 输出 Record<string, AgentMcpServer> 供多 runtime（claudeCode SDK / dsh bridge 等）桥接
 // info 与 BuiltinMcpRegistry 的差异：本层按会话按需构建实例（非全局单例），
-// info 与 cherry 的 per-session 构建语义一致，可被 DSH 工具桥投影为原生工具
+// info 与 的 per-session 构建语义一致，可被 DSH 工具桥投影为原生工具
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpServerConfig } from '../mcp/types';

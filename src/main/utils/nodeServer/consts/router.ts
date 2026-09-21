@@ -845,7 +845,7 @@ export enum NodeIPCServerUrl {
   // info @deprecated 旧流式对话端点，IpcChatTransport 已切换到 AIStreamOpen 统一入口
   EdgeAIChatStream = '/edge/ai/chat/stream',
   EdgeAIChatAbort = '/edge/ai/chat/abort',
-  // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格对齐）
+  // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格一致）
   EdgeAIChatStreamInspect = '/edge/ai/chat/inspect',
   EdgeAIChatStreamAttach = '/edge/ai/chat/attach',
   EdgeAIIntent = '/edge/ai/intent',
@@ -1364,7 +1364,7 @@ export enum NodeIPCServerUrl {
   // info 终端内启动编码 CLI 命令构建
   TerminalCodeCliBuildOrder = '/terminal/code-cli/build-order',
 
-  // info Async 独立窗口模块（agent/editor 布局窗口、独立浏览器窗口、独立终端窗口）
+  // info 独立窗口模块（agent/editor 布局窗口、独立浏览器窗口、独立终端窗口）
   // info 窗口创建/聚焦：newWindow / newEditorWindow / openOrFocusAgent / openOrFocusEditor / openBrowser / openTerminal
   YunaWindowOpen = '/yuna/window/open',
   // info 自窗口管理：close / minimize / toggleMaximize / getState / surfaceStatus
@@ -1374,11 +1374,11 @@ export enum NodeIPCServerUrl {
   // info 原生对话框：open（file/directory/multi）/ save
   YunaWindowPick = '/yuna/window/pick',
 
-  // info Async 独立浏览器会话级配置应用（UA/Accept-Language/代理/请求头/追踪拦截）
+  // info 独立浏览器会话级配置应用（UA/Accept-Language/代理/请求头/追踪拦截）
   YunaBrowserSession = '/yuna/browser/session',
-  // info Async 独立浏览器环境清理（cookie/存储/缓存）
+  // info 独立浏览器环境清理（cookie/存储/缓存）
   YunaBrowserClear = '/yuna/browser/clear',
-  // info Async 抓包核心（CDP 捕获/列表/详情/导出/Hook/Storage/会话 + 代理 MITM/CA + AI 分析派发）
+  // info 独立浏览器抓包核心（CDP 捕获/列表/详情/导出/Hook/Storage/会话 + 代理 MITM/CA + AI 分析派发）
   YunaBrowserCapture = '/yuna/browser/capture',
 
   // info IDE 终端后端 RPC（会话/回放/SFTP/密码/内置 profile/端口检测）
@@ -1403,7 +1403,7 @@ export enum NodeIPCServerUrl {
   IdeSettingsActionsRpc = '/ide/settings-actions/rpc',
   // info IDE 飞书 bot 用户授权 RPC（回调地址/授权/取消/断开）
   IdeFeishuRpc = '/ide/feishu/rpc',
-  // info IDE Provider OAuth 登录 RPC（codex 等 CLI 对齐登录）
+  // info IDE Provider OAuth 登录 RPC（codex 等 CLI 统一登录）
   IdeProviderOauthRpc = '/ide/provider-oauth/rpc',
 }
 

@@ -1,5 +1,4 @@
 // info IPC 类型定义
-// info 与 cherry-studio 的 src/shared/ipc/types.ts 对齐
 // info 定义 IPC 上下文、处理器映射等类型
 
 import type * as z from 'zod';

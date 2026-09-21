@@ -85,7 +85,6 @@ export function ensureControlHandler(getBridge: () => EdgeIpcBridge): void {
   });
 
   // info 渲染端布局上报：webview 容器尺寸/缩放变化时驱动设备仿真重放
-  // info 对齐 VS Code browserView.layout：emulator.applyScreenEmulation(容器尺寸, emulation.scale, hostZoom)
   ipcMain.on(
     'edge:apply-screen-emulation',
     (

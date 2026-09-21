@@ -1,4 +1,4 @@
-// info edgeWebViewHost：主进程原生 WebContentsView 宿主（对齐 VS Code browserView.ts 方案）
+// info edgeWebViewHost：主进程原生 WebContentsView 宿主（browserView.ts 方案）
 // info 定位：主进程直接 new WebContentsView({ webPreferences }) + loadURL 创建 guest 视图，
 // info 渲染层不再创建 <webview>，仅保留 bounds 占位 div 上报几何信息。
 // info 好处（相对 <webview> 标签）：主进程直接持有视图（无焦点路由 hack）、原生 Input 域（可删键盘
@@ -23,7 +23,7 @@ import {
 } from '../edgePlaywright/edgePlaywrightWire';
 import type { EdgePermissionRequestHook } from '../edgePlaywright/edgeSession';
 
-// info guest 视图专用持久 session 分区（对齐 VS Code persist:vscode-browser）：
+// info guest 视图专用持久 session 分区（vscode-browser）：
 // info 与宿主应用窗口的默认 session 隔离，浏览网站的 cookie/storage/缓存不污染主应用登录态
 const EDGE_GUEST_PARTITION = 'persist:edge-browser';
 
@@ -54,7 +54,7 @@ interface ViewLastError {
   url: string;
   errorCode: number;
   errorDescription: string;
-  // info 证书类错误详情（-200~-220 时附 issuer/fingerprint/信任态，对齐 VS Code）
+  // info 证书类错误详情（-200~-220 时附 issuer/fingerprint/信任态）
   certificateError?: unknown;
 }
 
@@ -81,26 +81,24 @@ interface WebViewHostEntry {
   hasBeenLaidOut: boolean;
   // info guest 事件监听器集合（destroy 清理时逐个 removeListener，防止重复投递）
   readonly guestListeners: Array<() => void>;
-  // info 最近一次加载/崩溃错误（did-start-loading 清空，随 loading 事件携带，对齐 VS Code _lastError）
+  // info 最近一次加载/崩溃错误（did-start-loading 清空，随 loading 事件携带）
   lastError: ViewLastError | undefined;
-  // info 最近一次用户输入手势时间戳（弹窗门控：new-window 需 1s 内手势，对齐 VS Code）
+  // info 最近一次用户输入手势时间戳（弹窗门控：new-window 需 1s 内手势）
   lastUserGestureAt: number;
-  // info console 缓冲（对齐 VS Code _consoleLogs：字符串数组，上限 1000，did-navigate 清空）
   readonly consoleLogs: string[];
-  // info 切 tab 占位截图缓存（隐藏前 capturePage 留档，渲染层铺底防白屏，对齐 VS Code _lastScreenshot）
+  // info 切 tab 占位截图缓存（隐藏前 capturePage 留档，渲染层铺底防白屏）
   lastScreenshot: string | undefined;
   // info 消费挂起的 file:// 自动刷新（恢复可见时补刷一次；file watcher 块安装）
   consumePendingFileReload?: () => void;
   // info 关闭 file watcher（视图销毁/导航切换清理；file watcher 块安装）
   closeFileWatcher?: () => void;
-  // info 用户主动导航待消费标记（loadURL/goBack/goForward 置位，did-navigate 消费，对齐 VS Code explicit）
+  // info 用户主动导航待消费标记（loadURL/goBack/goForward 置位，did-navigate 消费）
   explicitNavigationPending: boolean;
 }
 
-// info console 缓冲上限（对齐 VS Code MAX_CONSOLE_LOG_ENTRIES）
 const MAX_CONSOLE_LOG_ENTRIES = 1000;
 
-// info 浏览器缩放档位表（对齐 VS Code browserZoomFactors，17 档离散缩放）
+// info 浏览器缩放档位表（17 档离散缩放）
 const BROWSER_ZOOM_FACTORS = [
   0.25,
   1 / 3,
@@ -120,7 +118,7 @@ const BROWSER_ZOOM_FACTORS = [
   4,
   5,
 ];
-// info 默认档位下标（对齐 VS Code browserZoomDefaultIndex = 7 即 100%）
+// info 默认档位下标（browserZoomDefaultIndex = 7 即 100%）
 const BROWSER_ZOOM_DEFAULT_INDEX = 7;
 // info 按主机持久化的缩放档位（内存层；磁盘层为 userData/edge-zoom.json，应用启动时恢复）
 const zoomByHost = new Map<string, number>();
@@ -156,7 +154,7 @@ function loadZoomStore(): void {
   }
 }
 
-// info 防抖落盘 per-host 缩放档位（100ms 合并；对齐 VS Code zoom per-host 持久化语义）
+// info 防抖落盘 per-host 缩放档位（100ms 合并；zoom per-host 持久化语义）
 function scheduleZoomFlush(): void {
   if (zoomFlushTimer) {
     clearTimeout(zoomFlushTimer);
@@ -175,14 +173,13 @@ function scheduleZoomFlush(): void {
 // info 应用启动时恢复持久化 zoom（幂等；供模块接线处调用一次）
 loadZoomStore();
 
-// info 设备候选（设备选择器推送给渲染层 QuickPick 的数据契约，对齐 VS Code IBrowserDeviceCandidate）
 interface BrowserDeviceCandidate {
   deviceId: string;
   label: string;
   detail?: string;
 }
 
-// info 设备选择请求（pending 管理：callback 暂存 + 候选列表 + 设备类型，对齐 VS Code _pendingDevices）
+// info 设备选择请求（pending 管理：callback 暂存 + 候选列表 + 设备类型）
 interface PendingDeviceRequest {
   readonly deviceType: 'usb' | 'serial' | 'hid' | 'bluetooth';
   // info Electron 事件回调（用户决策后调用；取消时蓝牙传 ''、其余传 null）
@@ -191,7 +188,6 @@ interface PendingDeviceRequest {
   devices: BrowserDeviceCandidate[];
 }
 
-// info 权限请求（pending 管理：callback 暂存 + 30 秒超时=拒绝，对齐 VS Code _pendingPermissionRequests）
 interface PendingPermissionRequest {
   readonly permission: string;
   readonly requestingOrigin: string;
@@ -201,7 +197,7 @@ interface PendingPermissionRequest {
   timer: NodeJS.Timeout | undefined;
 }
 
-// info 未决权限弹窗超时（对齐 VS Code：30 秒无决策按拒绝处理）
+// info 未决权限弹窗超时（30 秒无决策按拒绝处理）
 const PERMISSION_REQUEST_TIMEOUT_MS = 30_000;
 
 // info tabId → 宿主条目
@@ -229,7 +225,7 @@ let boundsHandlerRegistered = false;
 // info guest 事件 → 渲染层转发通道前缀
 const GUEST_EVENT_CHANNEL = 'edge:guest-event';
 
-// info 转发到渲染层的 guest 事件类型（对齐 webview DOM 事件名，渲染层 handler 原样复用）
+// info 转发到渲染层的 guest 事件类型（采用 webview DOM 事件名，渲染层 handler 原样复用）
 type GuestEventType =
   | 'did-start-loading'
   | 'did-stop-loading'
@@ -258,7 +254,7 @@ type GuestEventPayload = {
   data: Record<string, unknown>;
 };
 
-// info guest 事件 → 渲染层转发（事件名对齐 webview DOM 事件，渲染层按同一命名处理）
+// info guest 事件 → 渲染层转发（事件名采用 webview DOM 事件，渲染层按同一命名处理）
 function emitGuestEvent(
   tabId: string,
   type: GuestEventType,
@@ -277,7 +273,7 @@ function emitGuestEvent(
   }
 }
 
-// info 创建主进程原生视图（对齐 VS Code：new WebContentsView → setBounds → setBackgroundColor
+// info 创建主进程原生视图（new WebContentsView → setBounds → setBackgroundColor
 // info → setVisible(false) → addChildView → loadURL；可见性由首次 bounds 上报驱动）
 export function createEdgeView(
   tabId: string,
@@ -292,7 +288,7 @@ export function createEdgeView(
   // info preload 路径未就绪时抛错（调用方 catch 后返回失败，渲染层可重试）
   const preloadPath = getEdgePreloadPath();
 
-  // info webPreferences 对齐 VS Code browserView.ts：无 node 集成 + 沙箱隔离 + 子帧 preload + 导航不抢焦点；
+  // info webPreferences ：无 node 集成 + 沙箱隔离 + 子帧 preload + 导航不抢焦点；
   // info session 使用 persist:edge-browser 独立分区（cookie/storage 与主应用隔离，重启保留）
   const view = new WebContentsView({
     webPreferences: {
@@ -332,7 +328,7 @@ export function createEdgeView(
 
   // info guest 分区 session 安全接线：证书信任/权限/file 信任根 handler 安装（同 session 幂等复用）
   // info partition 隔离后 guest session 独立于主应用 session，必须显式安装安全配置
-  // info 权限请求委托 hook：未决权限转发渲染层 PermissionDialog（对齐 VS Code onDidRequestPermission）
+  // info 权限请求委托 hook：未决权限转发渲染层 PermissionDialog
   void import('../edgePlaywright/edgePlaywrightWire').then(
     ({ ensureEdgeSessionConfigured }) => {
       ensureEdgeSessionConfigured(wc.session);
@@ -340,17 +336,16 @@ export function createEdgeView(
     },
   );
 
-  // info guest 事件转发（VS Code 式纯推送，35 组二分实验收敛 + VS Code 架构对齐）：
   // info 崩溃机理（Electron 41/42 Windows，v8_inspector 路径）：guest 事件回调链内「执行过任一
   // info JS handler」之后，主进程后续在独立 timer 中向其他 webContents send 会触发确定性
   // info native crash（0xC0000005）；单独的 handler 执行或单独的 timer send 均安全。
   // info VS Code（Electron 42.9.3）同场景不崩的架构原因：纯推送式——事件回调内直接组装
-  // info payload 并 fire，全链路无独立 timer send（对齐 browserView.ts setupEventListeners）。
+  // info payload 并 fire，全链路无独立 timer send（采用 browserView.ts setupEventListeners）。
   // info 本实现采用同一形态：全部 guest 事件在回调内直接 emitGuestEvent 推送，无 flushTimer。
   // info 例外：favicon 为异步查询（executeJavaScript），在 Promise 回调（非 guest 事件回调链）
-  // info 中投递；失败加载的 URL 不同步（防渲染层地址栏回写死循环，对齐渲染层 did-fail-load 语义）。
+  // info 中投递；失败加载的 URL 不同步（防渲染层地址栏回写死循环，采用渲染层 did-fail-load 语义）。
 
-  // info 导航事件：回调内直接推送（payload 由事件参数 + webContents 同步属性组装，对齐 VS Code）
+  // info 导航事件：回调内直接推送（payload 由事件参数 + webContents 同步属性组装）
   {
     // info 查询 URL 的证书错误详情（自签名等；guest 分区 session 的证书信任表）
     const getCertError = (rawUrl: string): unknown => {
@@ -361,7 +356,7 @@ export function createEdgeView(
       }
     };
     // info 组装并发送导航事件（url/title/canGoBack/canGoForward/certificateError 一次带全）
-    // info explicit：地址栏/书签等用户主动导航（loadURL op 置位，对齐 VS Code explicit 标记）
+    // info explicit：地址栏/书签等用户主动导航（loadURL op 置位，explicit 标记）
     const fireNavigation = (navUrl: string): void => {
       const explicit = entry.explicitNavigationPending;
       entry.explicitNavigationPending = false;
@@ -378,11 +373,11 @@ export function createEdgeView(
     const onNavigate = (_e: unknown, navUrl: string): void => {
       // info 记录最近已知 URL（视图缺失自动重建时复用）
       lastUrlByTabId.set(tabId, navUrl);
-      // info 导航后重启用捏合缩放（Chromium 导航会重置视觉缩放限制，对齐 VS Code）
+      // info 导航后重启用捏合缩放（Chromium 导航会重置视觉缩放限制）
       wc.setVisualZoomLevelLimits(1, 3).catch(() => {});
-      // info 主帧导航清空 console 缓冲（per-page 语义，对齐 VS Code did-navigate 清 _consoleLogs）
+      // info 主帧导航清空 console 缓冲（per-page 语义，did-navigate 清 _consoleLogs）
       entry.consoleLogs.length = 0;
-      // info 重放按主机持久化的缩放档位（Chromium 导航重置 zoomFactor，对齐 VS Code）
+      // info 重放按主机持久化的缩放档位（Chromium 导航重置 zoomFactor）
       try {
         const host = new URL(navUrl).host;
         const zoomIndex = zoomByHost.get(host);
@@ -422,7 +417,7 @@ export function createEdgeView(
     );
 
     // info 加载失败：-3（ERR_ABORTED，用户点停止）仅结束 loading 不算错误；其余记录 lastError 并附带详情。
-    // info 证书类错误（-200~-220，对齐 VS Code）附查询 guest session 证书错误详情驱动信任提示 UI
+    // info 证书类错误（-200~-220）附查询 guest session 证书错误详情驱动信任提示 UI
     const onFailLoad = (
       _e: unknown,
       errorCode: number,
@@ -438,7 +433,7 @@ export function createEdgeView(
         emitGuestEvent(tabId, 'did-stop-loading', {});
         return;
       }
-      // info 证书类错误补充证书详情（issuer/fingerprint/已信任态，对齐 VS Code certificateError 语义）
+      // info 证书类错误补充证书详情（issuer/fingerprint/已信任态，certificateError 语义）
       const isCertError = errorCode <= -200 && errorCode >= -220;
       const certificateError = isCertError
         ? getCertError(validatedURL)
@@ -463,14 +458,13 @@ export function createEdgeView(
     );
   }
 
-  // info file:// 自动刷新（对齐 VS Code browserAutoReloadFeatures）：
   // info 当前页为本地文件时 watch 该文件，变更后防抖 300ms reload；不可见时挂起（记录待刷标记，
   // info 恢复可见时补刷一次）；离开 file:// 时关闭 watch
   {
     // info 当前 watcher 与防抖 timer（导航切换时重建/清理）
     let fileWatcher: fs.FSWatcher | undefined;
     let reloadTimer: NodeJS.Timeout | undefined;
-    // info 不可见期间的变更挂起标记（恢复可见时补刷一次，对齐 VS Code _hasPendingChange）
+    // info 不可见期间的变更挂起标记（恢复可见时补刷一次）
     let pendingReload = false;
     // info 关闭当前 watch（幂等）
     const closeFileWatcher = (): void => {
@@ -553,7 +547,7 @@ export function createEdgeView(
       wc.removeListener('page-title-updated', onTitleUpdated),
     );
 
-    // info 加载开始：仅主帧导航才推 loading=true（过滤 SPA 同文档导航误闪，对齐 VS Code isLoadingMainFrame）
+    // info 加载开始：仅主帧导航才推 loading=true（过滤 SPA 同文档导航误闪）
     const onStartLoading = (): void => {
       entry.lastError = undefined;
       if (!wc.isLoadingMainFrame()) {
@@ -583,16 +577,14 @@ export function createEdgeView(
     );
   }
 
-  // info favicon：订阅原生 page-favicon-updated 事件（对齐 VS Code browserView.ts L281）。
+  // info favicon：订阅原生 page-favicon-updated 事件（browserView.ts L281）。
   // info Chromium 在 dom-ready 时自动解析页面全部 icon（含 apple-touch-icon/动态插入），
   // info 相比 dom-ready + executeJavaScript 查询 link 标签覆盖面更全，且不在 guest 事件回调链内执行 JS。
   // info 跨 host 时上站 favicon 会残留（Chromium 不重置），订阅 will-navigate 在 host 变化时清空。
   {
     // info 当前已推送的 favicon（供 host 变化时判定是否需要清空）
     let lastFavicon = '';
-    // info favicon data URL 缓存（对齐 VS Code _faviconRequestCache：同 URL 不重复 fetch）
     const faviconCache = new Map<string, string>();
-    // info 抓取 favicon 并转 data URL（对齐 VS Code session.fetch force-cache；离线可用免二次请求）
     const fetchFaviconDataUrl = async (url: string): Promise<string> => {
       const cached = faviconCache.get(url);
       if (cached) {
@@ -633,7 +625,7 @@ export function createEdgeView(
       wc.removeListener('page-favicon-updated', onFaviconUpdated),
     );
 
-    // info 跨 host 导航时清空 favicon（对齐 VS Code will-navigate host 变化清 _lastFavicon）
+    // info 跨 host 导航时清空 favicon（will-navigate host 变化清 _lastFavicon）
     const onWillNavigate = (event: { url: string }): void => {
       const nextHost = tryParseHost(event.url);
       const currHost = tryParseHost(wc.getURL());
@@ -688,7 +680,7 @@ export function createEdgeView(
     });
   }
 
-  // info 输入手势跟踪：记录最近一次用户输入时间（弹窗门控依据，对齐 VS Code input-event）
+  // info 输入手势跟踪：记录最近一次用户输入时间（弹窗门控依据）
   {
     const onInputEvent = (_e: unknown, details: { type?: string }): void => {
       if (
@@ -707,7 +699,7 @@ export function createEdgeView(
   }
 
   // info 键盘兜底转发通道：页面不可用（隐藏/崩溃/DevTools 暂停）时 preload 无法转发，
-  // info 主进程在 before-input-event 拦截带修饰键/功能键并转发（对齐 VS Code before-input-event）
+  // info 主进程在 before-input-event 拦截带修饰键/功能键并转发
   {
     const onBeforeInput = (
       e: { preventDefault: () => void },
@@ -751,7 +743,7 @@ export function createEdgeView(
   }
 
   // info DevTools 开关状态事件：同步给渲染层（F12 后 UI 状态联动）。
-  // info 同时给 DevTools webContents 装按键转发（对齐 VS Code devToolsWebContents keydown 转发：
+  // info 同时给 DevTools webContents 装按键转发（devToolsWebContents keydown 转发：
   // info DevTools 面板聚焦时宿主快捷键仍生效）。先 off 再 on 防 DevTools 复用同一 wc 导致双注册
   {
     // info DevTools wc 上的按键转发 handler（开/关时装卸）
@@ -807,15 +799,14 @@ export function createEdgeView(
   // info console-message — 渲染层元素选择链路依赖即时消息，回调内直接推送。
   // info 采用 Electron 42 新签名（details 对象含 level/message/lineNumber/sourceId），
   // info 旧位置参数（level, message, line, sourceId）已 @deprecated，未来版本将移除。
-  // info 对齐 VS Code「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景。
-  // info 同时缓冲到 entry.consoleLogs（对齐 VS Code console-message 捕获：[level] message 拼接，
+  // info 「低频大体积才缓存-拉取」的分工，元素选择属低频即时场景。
+  // info 同时缓冲到 entry.consoleLogs（console-message 捕获：[level] message 拼接，
   // info 上限 MAX_CONSOLE_LOG_ENTRIES，did-navigate 清空，getConsoleLogs 拉取式查询）
   {
     // info 新签名：首参为 Event<WebContentsConsoleMessageEventParams>（交叉类型，level/message 直读）
     const listener = (
       details: Electron.Event<Electron.WebContentsConsoleMessageEventParams>,
     ): void => {
-      // info 缓冲追加（对齐 VS Code `${level} ${message}` 拼接格式）
       entry.consoleLogs.push(`[${details.level}] ${details.message}`);
       if (entry.consoleLogs.length > MAX_CONSOLE_LOG_ENTRIES) {
         entry.consoleLogs.splice(
@@ -836,7 +827,7 @@ export function createEdgeView(
     );
   }
 
-  // info will-prevent-unload：页面 beforeunload 拦截关闭时一律放行关闭（对齐 VS Code，禁原生确认框）
+  // info will-prevent-unload：页面 beforeunload 拦截关闭时一律放行关闭（禁原生确认框）
   const onPreventUnload = (event: { preventDefault: () => void }): void => {
     event.preventDefault();
   };
@@ -845,7 +836,7 @@ export function createEdgeView(
     wc.removeListener('will-prevent-unload', onPreventUnload),
   );
 
-  // info login：隧道代理自动回填凭据（对齐 VS Code login 事件；本项目暂无代理配置源，
+  // info login：隧道代理自动回填凭据（login 事件；本项目暂无代理配置源，
   // info 保留 127.0.0.1 代理端口判定框架，凭据经环境变量 EDGE_PROXY_AUTH 注入时生效）
   const onLogin = (
     event: { preventDefault: () => void },
@@ -868,7 +859,7 @@ export function createEdgeView(
   wc.on('login', onLogin);
   entry.guestListeners.push(() => wc.removeListener('login', onLogin));
 
-  // info 右键菜单：主进程按 ContextMenuParams 动态构建（对齐 VS Code showContextMenu）：
+  // info 右键菜单：主进程按 ContextMenuParams 动态构建：
   // info 链接 → 新标签打开/复制链接；图片 → 新标签打开/复制地址；选区 → 复制；可编辑 → 编辑项；空 → 导航项
   const onContextMenu = (
     _e: unknown,
@@ -882,7 +873,7 @@ export function createEdgeView(
   );
 
   // info setWindowOpenHandler 替代 webview new-window：拦截弹窗转交渲染层决策（后台开 tab）。
-  // info 弹窗手势门控（对齐 VS Code）：new-window 型弹窗要求 1 秒内有用户输入手势，防恶意页面刷弹窗；
+  // info 弹窗手势门控：new-window 型弹窗要求 1 秒内有用户输入手势，防恶意页面刷弹窗；
   // info background-tab/foreground-tab（链接 target=_blank 类）直接放行转交
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
     if (disposition === 'new-window') {
@@ -912,7 +903,7 @@ export function createEdgeView(
   );
 
   // info webContents 销毁（tab 关闭/渲染进程崩溃）时同步清理宿主；
-  // info 未决策的设备选择请求自动取消（对齐 VS Code resolveDevice(requestId, null)）；
+  // info 未决策的设备选择请求自动取消（resolveDevice(requestId, null)）；
   // info 未决策的权限请求自动拒绝并清理超时 timer
   wc.once('destroyed', () => {
     const pending = pendingDeviceRequests.get(tabId);
@@ -977,7 +968,7 @@ export function createEdgeView(
 }
 
 // info 发起设备选择请求：登记 pending + 推送 device-request 到渲染层（渲染层弹 QuickPick 风格选择器）。
-// info 权限门控（对齐 VS Code）：Devices 类权限未允许时直接 callback 取消，不弹 UI。
+// info 权限门控：Devices 类权限未允许时直接 callback 取消，不弹 UI。
 // info 蓝牙特殊：Electron 会对同一 chooser 重复触发 select-bluetooth-device，需折叠（已有 pending 直接刷新列表）
 function beginDeviceRequest(
   tabId: string,
@@ -987,7 +978,7 @@ function beginDeviceRequest(
 ): void {
   const wc = hostEntries.get(tabId)?.view.webContents;
   if (!wc || wc.isDestroyed()) {
-    // info 视图未挂载即请求（对齐 VS Code view 未 claim 立即 cancel）
+    // info 视图未挂载即请求（view 未 claim 立即 cancel）
     resolve(deviceType === 'bluetooth' ? '' : null);
     return;
   }
@@ -1016,7 +1007,7 @@ function beginDeviceRequest(
 }
 
 // info 安装 session 级设备选择事件（USB/串口/HID）+ 热插拔刷新（幂等：同 session 只装一次）。
-// info 热插拔事件（usb-device-added/removed 等）刷新 pending 列表并重推 device-request（对齐 VS Code）。
+// info 热插拔事件（usb-device-added/removed 等）刷新 pending 列表并重推 device-request。
 // info 权限检查走 EdgeSessionConfig 的 permissionStates（Devices 类权限默认 deny，显式 allow 后弹 UI）
 async function ensureDeviceEventsInstalled(
   session: Electron.Session,
@@ -1128,7 +1119,7 @@ async function ensureDeviceEventsInstalled(
     },
   );
 
-  // info 热插拔：USB 设备插拔时刷新 pending 列表（对齐 VS Code usb-device-added/removed）
+  // info 热插拔：USB 设备插拔时刷新 pending 列表（usb-device-added/removed）
   const refreshUsbPending = (device: Electron.USBDevice): void => {
     for (const [tabId, pending] of pendingDeviceRequests) {
       if (pending.deviceType !== 'usb') {
@@ -1201,7 +1192,7 @@ function findTabIdByAnyHost(): string | undefined {
 
 // info 安装 session 级权限请求委托 hook（幂等：同 session 只装一次）。
 // info 未决权限（geolocation/notifications/camera 等非白名单类）转发渲染层 PermissionDialog，
-// info 30 秒无决策按拒绝（对齐 VS Code _pendingPermissionRequests 超时语义）
+// info 30 秒无决策按拒绝（_pendingPermissionRequests 超时语义）
 const permissionHookInstalled = new WeakSet<Electron.Session>();
 function ensurePermissionHookInstalled(session: Electron.Session): void {
   if (permissionHookInstalled.has(session)) {
@@ -1219,7 +1210,7 @@ function ensurePermissionHookInstalled(session: Electron.Session): void {
       callback(false);
       return;
     }
-    // info 新请求覆盖旧请求：旧请求立即按拒绝决策（对齐 VS Code 单 pending 语义）
+    // info 新请求覆盖旧请求：旧请求立即按拒绝决策（单 pending 语义）
     const existing = pendingPermissionRequests.get(tabId);
     if (existing) {
       if (existing.timer) {
@@ -1238,7 +1229,7 @@ function ensurePermissionHookInstalled(session: Electron.Session): void {
       if (pendingPermissionRequests.get(tabId) === pending) {
         pendingPermissionRequests.delete(tabId);
         callback(false);
-        // info 超时通知渲染层关闭弹窗（对齐 VS Code 导航/销毁/超时 settle 语义）
+        // info 超时通知渲染层关闭弹窗（导航/销毁/超时 settle 语义）
         emitGuestEvent(tabId, 'permission-request', {
           permission: '',
           requestingOrigin: '',
@@ -1254,7 +1245,7 @@ function ensurePermissionHookInstalled(session: Electron.Session): void {
   setEdgeSessionPermissionHook(session, hook);
 }
 
-// info 构建 guest 右键菜单：对齐 VS Code showContextMenu 完整结构：
+// info 构建 guest 右键菜单：showContextMenu 完整结构：
 // info 链接 → 后台新 tab / 外部浏览器 / 复制链接（text+html）；图片 → 新 tab / 复制图片 / 复制地址；
 // info 可编辑 → 剪切/复制/粘贴/粘贴并匹配样式/全选（editFlags 绑定可用性）；只读选区 → 复制；
 // info 空白区域 → 后退/前进/刷新兜底；Inspect 恒显（inspectElement）
@@ -1289,7 +1280,7 @@ function showGuestContextMenu(
       {
         label: '复制链接地址',
         click: () => {
-          // info 对齐 VS Code Copy Link：剪贴板同时写 text 与 html（粘贴富文本可点击）
+          // info Copy Link：剪贴板同时写 text 与 html（粘贴富文本可点击）
           clipboard.write({
             text: params.linkURL,
             html: `<a href="${params.linkURL}">${params.linkText || params.linkURL}</a>`,
@@ -1315,7 +1306,7 @@ function showGuestContextMenu(
       {
         label: '复制图片',
         click: () => {
-          // info 按右键坐标抓取图像位图写入剪贴板（对齐 VS Code Copy Image）
+          // info 按右键坐标抓取图像位图写入剪贴板（Copy Image）
           wc.copyImageAt(params.x, params.y);
         },
       },
@@ -1329,8 +1320,8 @@ function showGuestContextMenu(
     );
   }
 
-  // info 可编辑元素：剪切/复制/粘贴/粘贴并匹配样式/全选（role 菜单，editFlags 绑定可用性，对齐 VS Code）
-  // info 只读选区：仅复制（对齐 VS Code 非 editable + selectionText 分支）
+  // info 可编辑元素：剪切/复制/粘贴/粘贴并匹配样式/全选（role 菜单，editFlags 绑定可用性）
+  // info 只读选区：仅复制（非 editable + selectionText 分支）
   if (params.isEditable || params.selectionText) {
     const { editFlags } = params;
     if (params.selectionText && !params.isEditable) {
@@ -1385,7 +1376,7 @@ function showGuestContextMenu(
     }
   }
 
-  // info 空白区域兜底导航项：仅当链接/图片/编辑项均未产生菜单时追加（对齐 VS Code
+  // info 空白区域兜底导航项：仅当链接/图片/编辑项均未产生菜单时追加（
   // info menu.items.length === 0 分支：Back/Forward/Reload 附快捷键标签）
   if (menuItems.length === 0) {
     menuItems.push(
@@ -1416,7 +1407,7 @@ function showGuestContextMenu(
     );
   }
 
-  // info Inspect 恒显：按右键坐标打开 DevTools 元素检查（对齐 VS Code Inspect Element）
+  // info Inspect 恒显：按右键坐标打开 DevTools 元素检查（Inspect Element）
   menuItems.push({
     label: '检查',
     click: () => {
@@ -1427,7 +1418,7 @@ function showGuestContextMenu(
     },
   });
 
-  // info popup 定位到 guest 内右键坐标（对齐 VS Code：viewBounds 偏移 + sourceType 透传）
+  // info popup 定位到 guest 内右键坐标（viewBounds 偏移 + sourceType 透传）
   const entryForPopup = hostEntries.get(tabId);
   const popupWindow = entryForPopup?.currentWindow;
   Menu.buildFromTemplate(menuItems).popup(
@@ -1443,7 +1434,7 @@ function showGuestContextMenu(
 }
 
 // info 销毁指定 tab 的原生视图（closeTab 主动路径；destroyed 事件兜底路径共用 releaseEntry）。
-// info 顺序对齐 VS Code browserView.dispose：先摘除窗口挂载再 close webContents，
+// info 顺序：先摘除窗口挂载再 close webContents，
 // info Windows 上「先销毁后摘除」会触发 native crash（electronjs#44934 同模式）
 export function destroyEdgeView(tabId: string): void {
   const entry = hostEntries.get(tabId);
@@ -1518,7 +1509,6 @@ export function getEdgeViewWebContentsId(tabId: string): number | undefined {
 // info 隐藏动作之后完成会报「Current display surface not available for capture」，
 // info 因此必须等截图 resolve 再隐藏（VS Code capturePage({stayHidden:true}) 在 Electron
 // info 无 stayHidden 参数下的等价实现：可见状态下完成快照）。
-// info UnknownVizError 重试（对齐 VS Code：合成器尚未就绪时最多 5 次间隔 16ms）
 const CAPTURE_RETRY_MAX = 5;
 const CAPTURE_RETRY_DELAY_MS = 16;
 
@@ -1606,7 +1596,7 @@ export async function setEdgeViewVisible(
     if (!entry.view.getVisible()) {
       entry.view.setVisible(true);
     }
-    // info 恢复可见时补刷挂起的 file:// 变更（对齐 VS Code 不可见挂起语义）
+    // info 恢复可见时补刷挂起的 file:// 变更（不可见挂起语义）
     entry.consumePendingFileReload?.();
     return;
   }
@@ -1647,7 +1637,7 @@ export function attachEdgeViewToWindow(
   );
 }
 
-// info 同步 bounds 与可见态（对齐 VS Code layout：未 layout 不显示；隐藏时归还焦点到窗口）。
+// info 同步 bounds 与可见态（未 layout 不显示；隐藏时归还焦点到窗口）。
 // info async：隐藏路径需先等待占位截图完成（见 capturePlaceholderScreenshot）
 async function applyBounds(
   tabId: string,
@@ -1853,7 +1843,7 @@ export function ensureWebViewHostHandler(): void {
           }
           return Promise.resolve(true);
         case 'reload':
-          // info arg === 'hard' 时绕过缓存硬刷新（对齐 VS Code reload(id, hard)）
+          // info arg === 'hard' 时绕过缓存硬刷新（reload(id, hard)）
           if (arg === 'hard') {
             wc.reloadIgnoringCache();
           } else {
@@ -1861,7 +1851,7 @@ export function ensureWebViewHostHandler(): void {
           }
           return Promise.resolve(true);
         case 'setZoomIndex': {
-          // info 离散档位缩放（对齐 VS Code setBrowserZoomIndex）：arg 为档位下标，按 host 持久化
+          // info 离散档位缩放：arg 为档位下标，按 host 持久化
           const idx = Number(arg);
           if (
             !Number.isInteger(idx) ||
@@ -1912,11 +1902,11 @@ export function ensureWebViewHostHandler(): void {
           wc.openDevTools();
           return Promise.resolve(true);
         case 'toggleDevTools':
-          // info toggle 语义：已开时关闭（对齐 VS Code toggleDevTools，修复 openDevTools 无法关闭的问题）
+          // info toggle 语义：已开时关闭（修复 openDevTools 无法关闭的问题）
           wc.toggleDevTools();
           return Promise.resolve(true);
         case 'findInPage': {
-          // info 页内查找：arg 为查找词或 { text, matchCase, forward, recompute }（对齐 VS Code findInPage 参数）
+          // info 页内查找：arg 为查找词或 { text, matchCase, forward, recompute }（findInPage 参数）
           if (!arg) {
             throw new Error('缺少查找词参数');
           }
@@ -1942,11 +1932,11 @@ export function ensureWebViewHostHandler(): void {
           return Promise.resolve(requestId);
         }
         case 'stopFindInPage':
-          // info 关闭查找条时保留选区（对齐 VS Code stopFindInPage(keepSelection=true) 语义）
+          // info 关闭查找条时保留选区（stopFindInPage(keepSelection=true) 语义）
           wc.stopFindInPage('keepSelection');
           return Promise.resolve(true);
         case 'getConsoleLogs':
-          // info console 缓冲拉取（对齐 VS Code getConsoleLogs：join('\n') 字符串）
+          // info console 缓冲拉取（join('\n') 字符串）
           return Promise.resolve(entry.consoleLogs.join('\n'));
         case 'getPlaceholderScreenshot':
           // info 切 tab 占位截图拉取（隐藏前留档的最近一帧；无缓存返回 null）
@@ -1964,7 +1954,7 @@ export function ensureWebViewHostHandler(): void {
         }
         case 'setPermissionDecision': {
           // info 权限弹窗决策回传：arg 为 { granted, remember, permission, requestingOrigin }
-          // info remember=true 时按 origin 记忆决策（同站点同权限不再弹窗，对齐 VS Code setPermissions）
+          // info remember=true 时按 origin 记忆决策（同站点同权限不再弹窗）
           const pending = pendingPermissionRequests.get(tabId);
           if (!pending) {
             return Promise.resolve(false);
@@ -2002,7 +1992,7 @@ export function ensureWebViewHostHandler(): void {
           return Promise.resolve(true);
         }
         case 'getSelectedText':
-          // info 获取当前选中文本（对齐 VS Code getSelectedText：加载中返回空串）
+          // info 获取当前选中文本（加载中返回空串）
           if (wc.isLoading()) {
             return Promise.resolve('');
           }
@@ -2010,13 +2000,13 @@ export function ensureWebViewHostHandler(): void {
             .executeJavaScript('window.getSelection().toString()')
             .catch(() => '');
         case 'clearStorage':
-          // info 清空 guest 分区 session 的存储数据（对齐 VS Code clearStorage 视图级语义）
+          // info 清空 guest 分区 session 的存储数据（clearStorage 视图级语义）
           return wc.session
             .clearStorageData()
             .then(() => wc.session.clearCache())
             .then(() => true);
         case 'trustCertificate': {
-          // info 信任自签名证书后自动 reload（对齐 VS Code trustCertificate 视图级语义）
+          // info 信任自签名证书后自动 reload（trustCertificate 视图级语义）
           const certArg = arg as
             { host?: string; fingerprint?: string } | undefined;
           if (!certArg?.host || !certArg.fingerprint) {
@@ -2035,7 +2025,6 @@ export function ensureWebViewHostHandler(): void {
           return Promise.resolve(true);
         }
         case 'untrustCertificate': {
-          // info 撤销信任（对齐 VS Code untrustCertificate：撤销后断开旧证书连接）
           const certArg = arg as
             { host?: string; fingerprint?: string } | undefined;
           if (!certArg?.host || !certArg.fingerprint) {
@@ -2048,14 +2037,13 @@ export function ensureWebViewHostHandler(): void {
                 certArg.host as string,
                 certArg.fingerprint as string,
               );
-              // info 断开可能仍在用旧证书的连接（对齐 VS Code closeAllConnections）
+              // info 断开可能仍在用旧证书的连接
               void wc.session.closeAllConnections().catch(() => {});
             },
           );
           return Promise.resolve(true);
         }
         case 'getState':
-          // info 状态快照（对齐 VS Code getState：一次带全 url/title/导航态/loading 等）
           return Promise.resolve({
             url: wc.getURL(),
             title: wc.getTitle(),
@@ -2082,7 +2070,6 @@ export function ensureWebViewHostHandler(): void {
           if (!arg) {
             throw new Error('缺少脚本参数');
           }
-          // info URL 协议白名单（对齐旧渲染层 executePageAction 的 CSP 防线）
           {
             const currentUrl = wc.getURL();
             if (
@@ -2100,7 +2087,7 @@ export function ensureWebViewHostHandler(): void {
     },
   );
 
-  // info 截图通道：主进程整页分段截图（对齐旧渲染层滚动分段 + 拼接逻辑，拼接改主进程完成）
+  // info 截图通道：主进程整页分段截图（采用旧渲染层滚动分段 + 拼接逻辑，拼接改主进程完成）
   // info preload invokeMessage(channel, ...args) 展开约定：主进程直接收 (payload) 单参数
   ipcMain.handle(
     'edge:view-screenshot',
@@ -2173,7 +2160,6 @@ async function captureViewScreenshot(
     };
   }
 
-  // info URL 协议白名单（对齐旧渲染层 captureScreenshot 的 CSP 防线）
   const currentUrl = wc.getURL();
   if (
     currentUrl &&

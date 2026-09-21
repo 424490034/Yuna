@@ -1,6 +1,5 @@
 /**
  * 编排策略切换类型定义
- * 参照CrewAI的Process枚举和AutoGen的SelectorGroupChat设计
  * 包含策略配置、切换模式、影响分析、变更历史等类型
  */
 import type { OrchestrationStrategy } from './orchestration';

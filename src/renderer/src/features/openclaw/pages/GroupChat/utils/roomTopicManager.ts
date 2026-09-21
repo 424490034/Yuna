@@ -1,6 +1,5 @@
 /**
  * 房间主题管理工具
- * 参照 AutoGen Topic Pub/Sub 模型
  * 提供 roomId 维度的事件序号、版本递增与最近事件裁剪
  */
 import type {

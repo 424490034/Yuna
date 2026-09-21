@@ -1022,7 +1022,7 @@ export async function discoverPlugins(cwd: string): Promise<string[]> {
   return plugins;
 }
 
-// info 插件配置类型（对齐 SDK 的 SdkPluginConfig 结构）
+// info 插件配置类型（采用 SDK 的 SdkPluginConfig 结构）
 // info type='local' 表示本地目录插件，skipMcpDiscovery 跳过 MCP 自动发现
 export interface PluginConfig {
   // info 插件类型，固定为 local
@@ -1166,7 +1166,7 @@ async function warmupSingleServer(
 // info 初始预热超时后调用，按固定间隔重试直到全部就绪或达到最大次数
 // info 返回定时器句柄，便于测试和外部清理
 // info 当 reconcile 终止（全部就绪或达到上限）时，若提供 onReconcileSettled 回调则触发
-// info 用于链式刷新 toolPolicySnapshot 与 mcpToolMetadata，让 UI 与权限解析对齐最新缓存
+// info 用于链式刷新 toolPolicySnapshot 与 mcpToolMetadata，让 UI 与权限解析采用最新缓存
 function scheduleMcpCacheReconcile(
   serverIds: string[],
   options?: {
@@ -1714,7 +1714,7 @@ export async function buildClaudeCodeSessionSettings(
   };
 
   // info 隔离 SDK 配置目录：指向应用私有目录，防止读取 ~/.claude 中的 OAuth 凭据覆盖 API Key
-  // info cherry-studio 通过此机制确保 SDK 只使用应用注入的凭据，而非用户全局登录信息
+  // info 此机制确保 SDK 只使用应用注入的凭据，而非用户全局登录信息
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { app: electronApp } = require('electron');
   env.CLAUDE_CONFIG_DIR = path.join(
@@ -1784,7 +1784,7 @@ export async function buildClaudeCodeSessionSettings(
   // info P2-4: 多模型路由
   // info 设置 opus/sonnet/haiku 三档模型环境变量
   // info 主模型 -> opus,planModel -> sonnet,smallModel -> haiku
-  // info 各档缺省时回退到主模型(对齐参考实现 agent?.planModel ?? agent.model)
+  // info 各档缺省时回退到主模型(agent?.planModel ?? agent.model)
   const resolvedModel = model ?? routeFacts.model;
   if (resolvedModel) {
     env.ANTHROPIC_DEFAULT_OPUS_MODEL = resolvedModel;
@@ -1828,7 +1828,7 @@ export async function buildClaudeCodeSessionSettings(
   let mcpServers = await buildMcpServers(mcpConfigs);
 
   // info 注入 Agent 记忆 MCP Server（per-agent, 与全局 builtin 不同）
-  // info 对标 cherry-studio AgentMemoryServer，随 agent 会话生命周期管理
+  // info 随 agent 会话生命周期管理
   if (params.agentId) {
     const { createAgentMemoryServer } =
       await import('../../mcp/builtins/agentMemory/index');
@@ -2084,7 +2084,7 @@ export function buildEnvironment(options?: {
   // info 7. 用户自定义环境变量
   // info 用户通过 agent.configuration.env_vars 配置的自定义变量
   // info 应用 USER_ENV_BLOCKED_KEYS 黑名单：禁止覆盖会话凭据与会话控制类变量
-  // info 大小写不敏感匹配（与参考实现一致），命中时记录 warn 并跳过
+  // info 大小写不敏感匹配，命中时记录 warn 并跳过
   if (options?.userEnvVars) {
     for (const [key, value] of Object.entries(options.userEnvVars)) {
       if (value === undefined || value === null) continue;

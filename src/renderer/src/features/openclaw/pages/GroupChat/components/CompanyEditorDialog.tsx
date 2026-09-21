@@ -1,7 +1,6 @@
 /**
  * 公司编辑弹窗组件
  * 支持创建和编辑公司，含模板选择、策略配置、仓库导入角色
- * 参照CrewAI的Crew配置设计
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, Input, Select, InputNumber, Switch, Radio } from 'antd';

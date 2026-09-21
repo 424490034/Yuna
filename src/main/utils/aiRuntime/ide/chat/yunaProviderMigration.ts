@@ -31,7 +31,7 @@ import { aiLogger } from '../../../logger';
 /** IDE 设置 electron-store（与 settingsRpc / ideChatService 共享进程级单例，写回即时全局可见） */
 const migrationStore = getIdeYunaSettingsStore();
 
-/** 待迁移本地 provider 快照形状（与渲染层 UserLlmProvider 对齐的最小集合） */
+/** 待迁移本地 provider 快照形状（与渲染层 UserLlmProvider 一致的最小集合） */
 interface MigratableProvider {
   id: string;
   displayName?: string;

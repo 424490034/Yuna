@@ -104,7 +104,7 @@ async function searchSkillMarket(query: string): Promise<MarketSkill[]> {
 }
 
 // info 创建 Skills MCP Server
-// info agentId 为可选参数,传入时安装/注册后自动为该 Agent 启用技能(对齐源级 per-agent 启用语义)
+// info agentId 为可选参数,传入时安装/注册后自动为该 Agent 启用技能(采用源级 per-agent 启用语义)
 export async function createSkillsServer(agentId?: string): Promise<McpServer> {
   const server = new McpServer(
     { name: 'skills', version: '1.0.0' },
@@ -205,7 +205,7 @@ export async function createSkillsServer(agentId?: string): Promise<McpServer> {
               source: args.source,
               identifier: args.identifier.trim(),
             });
-            // info 安装后自动为当前 Agent 启用(对齐源级 per-agent 启用语义)
+            // info 安装后自动为当前 Agent 启用(采用源级 per-agent 启用语义)
             const enableResult = await enableSkillForAgent(skill.id);
             aiLogger.info(
               `[SkillsServer] 安装成功: ${skill.name} (${skill.id}), agentEnable=${enableResult.enabled}`,

@@ -1,11 +1,11 @@
-// info edgeSession：会话安全配置（对齐 VS Code browserSession/browserSessionTrust+Permissions，零旧代码）
+// info edgeSession：会话安全配置（browserSession/browserSessionTrust+Permissions，零旧代码）
 // info 定位：把证书信任、页面权限、file:// 信任根三大 handler 统一安装到 Electron session 上，
 // info 使集成浏览器对自签名证书、敏感权限与本地文件访问具备可控的真实安全策略（非 mock）。
 
 // info 安全权限分类：仅在显式允许时放行，其余一律拒绝
 type EdgePermissionState = 'allow' | 'deny';
 
-// info 权限请求委托 hook（对齐 VS Code onDidRequestPermission：主进程 UI 层接管未决权限决策）
+// info 权限请求委托 hook（主进程 UI 层接管未决权限决策）
 // info @param permission 权限类别
 // info @param requestingOrigin 请求方 origin
 // info @param callback 异步决策回调（超时/拒绝 false）
@@ -20,7 +20,7 @@ export interface EdgeSessionPermissionConfig {
   readonly states: Record<string, EdgePermissionState>;
 }
 
-// info 无条件放行的权限白名单（对齐 VS Code browserPermissions.ts）：
+// info 无条件放行的权限白名单：
 // info 全屏/指针锁定/键盘锁定/剪贴板写入属浏览器基础体验，不弹询问
 const ALWAYS_ALLOWED_PERMISSIONS = new Set<string>([
   'fullscreen',
@@ -33,7 +33,7 @@ const ALWAYS_ALLOWED_PERMISSIONS = new Set<string>([
 export class EdgeSessionConfig {
   private readonly trustedCertificates = new Map<string, Map<string, number>>();
   private readonly permissionStates = new Map<string, EdgePermissionState>();
-  // info 按站点记忆的权限决策（origin → permission → state；对齐 VS Code per-origin grants）
+  // info 按站点记忆的权限决策（origin → permission → state；per-origin grants）
   private readonly originPermissions = new Map<string, Map<string, EdgePermissionState>>();
   private readonly certErrors = new Map<string, { certificate: Electron.Certificate; error: string }>();
   private readonly trustRoots = new Set<string>();
@@ -69,13 +69,12 @@ export class EdgeSessionConfig {
     });
 
     // info ② 权限请求：白名单放行 → 站点记忆决策 → hook 弹窗 → 默认查表 deny
-    // info（对齐 VS Code setPermissionRequestHandler：always-allow → per-origin grants → prompt）
     session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
       if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
         callback(true);
         return;
       }
-      // info 站点已记忆的决策直接放行/拒绝（同站点不再重复弹窗，对齐 VS Code 记忆语义）
+      // info 站点已记忆的决策直接放行/拒绝（同站点不再重复弹窗，记忆语义）
       const remembered = this.getOriginPermission(details?.requestingUrl ?? '', permission);
       if (remembered) {
         callback(remembered === 'allow');
@@ -169,7 +168,7 @@ export class EdgeSessionConfig {
     }
   }
 
-  // info 记忆某站点某权限的用户决策（origin 为空时忽略；对齐 VS Code setPermissions per-origin）
+  // info 记忆某站点某权限的用户决策（origin 为空时忽略；setPermissions per-origin）
   setOriginPermission(origin: string, permission: string, state: EdgePermissionState): void {
     if (!origin) {
       return;
@@ -195,7 +194,7 @@ export class EdgeSessionConfig {
     }
   }
 
-  // info 清空全部站点权限记忆（对齐 VS Code 权限管理「复位」）
+  // info 清空全部站点权限记忆（权限管理「复位」）
   clearOriginPermissions(): void {
     this.originPermissions.clear();
   }

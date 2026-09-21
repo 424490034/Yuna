@@ -1,6 +1,5 @@
 // info 内置 MCP Server 全局设置
 // info 通过 electron-store 持久化,记录 filesystem 允许目录等参数
-// info 参照 featureSettings.ts 模式
 
 import os from 'node:os';
 import path from 'node:path';

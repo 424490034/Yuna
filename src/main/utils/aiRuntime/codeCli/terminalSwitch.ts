@@ -34,7 +34,7 @@ export type CodeCliTerminalOrder = {
 // info 构建终端内启动编码 CLI 的命令串，未命中 preset 或解析失败返回 null
 // info 注意：不注入隔离 HOME/XDG（仅安装子进程使用），避免污染用户真实终端环境
 // info 安装来源感知：系统 PATH 命中（非 mise 托管）时不注入隔离 MISE_*、不前置 mise shims、
-// info 不走 mise exec，直接调用系统可执行文件（对齐 launchTool isSystemInstall 语义）
+// info 不走 mise exec，直接调用系统可执行文件（采用 launchTool isSystemInstall 语义）
 export async function buildCodeCliTerminalOrder(
   toolId: string,
 ): Promise<CodeCliTerminalOrder | null> {

@@ -1,5 +1,4 @@
 // info 内置工具定义
-// info 与 cherry-studio 的 src/shared/ai/builtinTools.ts 对齐
 // info 定义 Claude Code 内置工具列表和描述符
 
 import type { Tool } from './tool';

@@ -77,7 +77,7 @@ describe('resolveChannelHeadlessDecision 规则引擎', () => {
   });
 });
 
-/** shell 分支：三档策略 + 安全白名单（对齐 Async Bash 语义） */
+/** shell 分支：三档策略 + 安全白名单 */
 describe('resolveChannelHeadlessDecision shell 分支', () => {
   it('rules mode allows safe commands', () => {
     const decision = resolveChannelHeadlessDecision({
@@ -152,7 +152,7 @@ describe('resolveChannelHeadlessDecision shell 分支', () => {
   });
 });
 
-/** 写类分支：confirmWrites 开关 + permissive（对齐 Async Write/Edit 语义） */
+/** 写类分支：confirmWrites 开关 + permissive */
 describe('resolveChannelHeadlessDecision 写类分支', () => {
   it('write passes when confirmWrites is off (default)', () => {
     const decision = resolveChannelHeadlessDecision({
@@ -205,7 +205,7 @@ describe('resolveChannelHeadlessDecision 写类分支', () => {
   });
 });
 
-/** 只读白名单与未知工具（对齐 Async READONLY_TOOLS / 默认分支） */
+/** 只读白名单与未知工具（只读工具集合 / 默认分支） */
 describe('resolveChannelHeadlessDecision 只读白名单与未知工具', () => {
   it('readonly whitelist passes under readonly_auto', () => {
     const decision = resolveChannelHeadlessDecision({

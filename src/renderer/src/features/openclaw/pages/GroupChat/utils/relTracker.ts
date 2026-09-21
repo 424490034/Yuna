@@ -1,6 +1,5 @@
 /**
  * 关系事件推断器
- * 参照agents-uni/chat的RelTracker
  * 从Agent消息中推断赞同/分歧/协作/共识关系事件
  */
 
@@ -55,7 +54,6 @@ const ACKNOWLEDGMENT_KEYWORDS = ['了解', '收到', '明白了', '理解了', '
 
 /**
  * 关系事件推断器
- * 参照agents-uni/chat的RelTracker
  * 从Agent消息内容推断Agent间的关系事件
  */
 export class RelTracker {
@@ -70,7 +68,6 @@ export class RelTracker {
 
   /**
    * 从消息中推断关系事件
-   * 参照agents-uni/chat的RelTracker事件推断
    * @param fromRoleId 发送者角色ID
    * @param toRoleId 被提及/回复的目标角色ID
    * @param roomId 房间ID

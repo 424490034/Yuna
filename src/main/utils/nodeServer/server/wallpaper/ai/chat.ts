@@ -1,5 +1,5 @@
 // info 壁纸 AI 对话端点 — 双模式（SSE 流式 / 非流式 JSON 兼容）
-// info 完全对齐终端 chat.ts 的 handleStreamChat / handleBatchChat 模式
+// info 完全复用终端 chat.ts 的 handleStreamChat / handleBatchChat 模式
 // info 壁纸省略终端特有初始化（不注册 IPC 桥，壁纸不操作页面）
 
 import type { LogicFuncProps } from '../../../router';

@@ -87,7 +87,7 @@ export async function getEdgeElementContextText(
 }
 
 // info 构建 Edge 用户消息：观察块 + 元素上下文块 + 原始用户消息
-// info 对齐退役 agentLoop 的首轮注入语义（观察以同一 user 消息携带，不再单独成消息）
+// info 采用退役 agentLoop 的首轮注入语义（观察以同一 user 消息携带，不再单独成消息）
 export function buildEdgeUserMessage(
   params: {
     message?: string;
@@ -133,7 +133,7 @@ function appendObservationToLastUserMessage(
 // info 创建 Edge prepareStep 钩子（每步调用）
 // info 首轮（steps 为空）：异步获取页面观察 + 元素上下文，拼入最后一条 user 消息
 // info 写操作工具执行后的下一步：刷新完整观察（懒刷新），让模型看到操作后的最新页面
-// info 只读步：复用既有快照，不重复观察（对齐 VS Code 只读步复用语义）
+// info 只读步：复用既有快照，不重复观察（只读步复用语义）
 // info @param chatParams Edge 对话参数（conversationId/tabId/elementContext 由共享层透传）
 // info @returns PrepareStepFunction（异步获取观察后返回 messages 变异）
 export async function createEdgePrepareStepHook(

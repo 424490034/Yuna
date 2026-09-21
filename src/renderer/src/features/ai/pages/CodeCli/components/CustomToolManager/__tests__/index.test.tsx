@@ -42,7 +42,7 @@ jest.mock('../../../../../../../components/confirm', () => ({
   confirm: (...args: Parameters<typeof mockConfirm>) => mockConfirm(...args),
 }));
 
-// info mock antd message（保留其余真实 antd 组件，对齐 ImportConfigModal 测试先例）
+// info mock antd message（保留其余真实 antd 组件，与 ImportConfigModal 测试保持一致）
 jest.mock('antd', () => {
   const actual = jest.requireActual('antd');
   return {

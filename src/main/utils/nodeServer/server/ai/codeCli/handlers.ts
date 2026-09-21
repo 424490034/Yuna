@@ -26,7 +26,7 @@ import {
 export { launchToolHandler } from './launch';
 
 // info 获取配置（per-tool map）
-// info 每次打开面板实时探测系统安装（对齐原版 availability 现场计算语义，不依赖持久化标记）：
+// info 每次打开面板实时探测系统安装（availability 现场计算语义，不依赖持久化标记）：
 // info - 失效探测缓存并刷新 shell env：PATH 字符串同步取最新值（否则外部新装 CLI 落在新 PATH 目录时探测永远查不到）
 // info - not-installed 工具探测系统 PATH，命中则置为 installed-system（面板识别但不受托管）
 // info - installed-system 工具复查：系统安装已消失则降级 not-installed，允许面板重新安装

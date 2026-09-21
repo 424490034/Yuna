@@ -1,6 +1,6 @@
 // info Yuna 独立浏览器 webview 的 Google 登录强拦截策略
 // info 内嵌 webview 访问 Google 账号页常被 Google 嵌入式检测拒绝，强制改走系统浏览器
-// info 对齐 Async googleLoginPolicy：will-navigate/will-redirect 拦截 + 3 秒冷却去重 + 通知宿主窗
+// info will-navigate/will-redirect 拦截 + 3 秒冷却去重 + 通知宿主窗
 
 import { app, shell, WebContents } from 'electron';
 import { isGoogleLoginUrl } from './googleLoginHosts';

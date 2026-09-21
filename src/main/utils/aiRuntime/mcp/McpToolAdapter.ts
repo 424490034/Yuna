@@ -130,7 +130,6 @@ function buildMcpToolEntry(
       inputSchema: jsonSchema(mcpTool.inputSchema),
       execute: async (
         input,
-        // info 中止传播（对齐 Async mcpManager：signal 端到端透传进 callTool 的 RequestOptions）：
         // 会话中止时联动 abortTool，中止后 MCP 调用不再跑到超时
         options?: { abortSignal?: AbortSignal; toolCallId?: string },
       ) => {

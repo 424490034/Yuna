@@ -54,7 +54,7 @@ interface SiblingsProviderProps {
  * 从 uiMessages 构建 siblingsMap（messageId → 同组兄弟消息），
  * 管理 activeMessageId（用户选择的模型节点）和 usefulMessageId（标记有用）。
  *
- * 分组规则（对齐 buildSiblingsMap）：
+ * 分组规则（同 buildSiblingsMap）：
  * - 用户消息：按 siblingsGroupId 分组
  * - assistant 消息：按 (siblingsGroupId, modelId) 分组
  * - 仅 >= 2 个成员的组加入映射

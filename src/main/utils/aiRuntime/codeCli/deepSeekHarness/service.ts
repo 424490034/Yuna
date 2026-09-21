@@ -52,7 +52,6 @@ const GATEWAY_CREDENTIAL_REF = 'YUAN_CODEMATE_GATEWAY_API_KEY';
 const MANAGED_CREDENTIAL_ENV =
   /^YUAN_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i;
 
-// info DSH 配置目录（~/.dsh，对齐原版 external.deepseek_harness.config）
 function deepSeekHarnessConfigDir(): string {
   return join(homedir(), '.dsh');
 }
@@ -389,7 +388,7 @@ function spawnAndWaitForReady(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     // info 注入隔离 mise 环境：dsh 经 mise shim 启动，缺 MISE_* 时 shim 无法解析
-    // info 托管版本（报 No version is set for shim: dsh），对齐 launcher 的 mergedEnv 语义
+    // info 托管版本（报 No version is set for shim: dsh），采用 launcher 的 mergedEnv 语义
     ...getBinaryExecutionEnv(),
     DSH_HOME: deepSeekHarnessConfigDir(),
     DSH_PERMISSION_MODE: permissionMode,

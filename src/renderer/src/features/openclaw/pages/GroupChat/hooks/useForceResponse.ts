@@ -1,7 +1,6 @@
 /**
  * 强制响应 Hook
  * 管理被@提及Agent的强制响应调度、超时处理
- * 参照AutoGen的SelectorGroupChat强制响应机制
  */
 import { useCallback, useMemo } from 'react';
 import { useMentionStore } from '../stores/mentionStore';

@@ -4,7 +4,6 @@
 
 import { getSubagentRegistry } from '../agents/subagents/SubagentRegistry';
 
-// info 内置 featureType 白名单（与主进程 featureAgent list 对齐）
 const FEATURE_TYPE_IDS = new Set([
   'desktop',
   'edge',

@@ -252,7 +252,6 @@ function convertToAiTool(
       // info N17: 从 AsyncLocalStorage 读取每请求上下文，注入到 ToolExecutionContext.metadata
       // info 工具 execute 期间可通过 context.metadata.requestContext 读取
       const requestContext = getRequestContext();
-      // info 提取 SDK 透传的 toolCallId/abortSignal（与 needsApproval 的 toolCallId 对齐）
       const sdkToolCallId = sdkOptions?.toolCallId ?? '';
       const sdkAbortSignal = sdkOptions?.abortSignal;
       // info 构造执行 Promise（优先 executeWithContext，回退 execute）
@@ -396,7 +395,7 @@ export interface ToolExecutionHooks {
 }
 
 // info 为 ToolSet 中每个工具的 execute 包装无头工具门（渠道等无 UI 场景权限门控）
-// info 拒绝路径返回 rejectionMessage 字符串作为工具结果（对齐 Async beforeExecuteTool
+// info 拒绝路径返回 rejectionMessage 字符串作为工具结果（
 // info 的 rejectionMessage → 工具结果语义），放行路径调用原 execute，行为不变
 export function wrapToolsWithHeadlessGate(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

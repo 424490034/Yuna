@@ -1,4 +1,3 @@
-// info edgeViewGroup：组机制（对齐 VS Code BrowserViewGroup，零旧代码）
 // info 定位：一个组等价于一个独立 CDP "browser" 端点，将若干满足组过滤条件的视图
 // info 聚合为可供 CDP 客户端（Playwright）访问的目标集合。
 // info 职责：视图动态进出（按 audience 过滤）、子目标注册、browser 上下文管理、CDP 消息路由。
@@ -210,7 +209,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
       this._detachTarget(tabId);
     });
 
-    // info 对齐真实 CDP：目标加入后广播 attachedToTarget，让已连接的 CDP 客户端（Playwright）
+    // info 采用真实 CDP：目标加入后广播 attachedToTarget，让已连接的 CDP 客户端（Playwright）
     // info 感知新目标并建立 Page。连接建立前广播会被 transport 丢弃（无监听），连接后
     // info 重建的视图（webview 重挂载/同 tabId 重建）依赖此事件恢复 Page↔viewId 映射。
     this._emit({
@@ -223,7 +222,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     });
   }
 
-  // info 从组内摘除目标并向 CDP 客户端广播销毁事件（幂等；对齐真实 CDP 的 detached/destroyed）
+  // info 从组内摘除目标并向 CDP 客户端广播销毁事件（幂等；采用真实 CDP 的 detached/destroyed）
   // info 不广播的后果：Playwright 的 Page 对象不知目标已死，沦为僵尸（url 缓存/命令报
   // info "webContents is destroyed"），会话侧 viewIdToPage 映射永不失效。
   private _detachTarget(tabId: string): void {
@@ -312,7 +311,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
 
   // info 销毁组自有的 browser context（同时摘除所属视图）
   // info fix：此前遍历 viewTargets 全部摘除——销毁任一自有 context 会误伤同组其他视图；
-  // info 现按视图的 browserContextId 精确过滤，仅销毁属于该 context 的视图（对齐 VS Code 语义）
+  // info 现按视图的 browserContextId 精确过滤，仅销毁属于该 context 的视图（语义）
   async disposeBrowserContext(browserContextId: string): Promise<void> {
     if (!this.ownedContextIds.has(browserContextId)) {
       throw new Error(`Can only dispose browser contexts created by this group`);
@@ -418,7 +417,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
         this._emit({ id: message.id, result: this.getWindowForTarget(tabId), sessionId: message.sessionId });
         return;
       }
-      // info 握手桥接（对齐 PoC 验证路径）：Electron 不产生真实 attachedToTarget，
+      // info 握手桥接（采用 PoC 验证路径）：Electron 不产生真实 attachedToTarget，
       // info 拦截 setAutoAttach 返回空结果并合成各视图的 Target.attachedToTarget 事件
       if (method === 'Target.setAutoAttach') {
         this._emit({ id: message.id, result: {}, sessionId: message.sessionId });
@@ -426,7 +425,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
         return;
       }
       if (method === 'Target.setDiscoverTargets') {
-        // info Electron 无浏览器级目标发现：静默接受，目标由组按视图协调（对齐 VS Code ensureAttached）
+        // info Electron 无浏览器级目标发现：静默接受，目标由组按视图协调
         this._emit({ id: message.id, result: {}, sessionId: message.sessionId });
         return;
       }
@@ -607,7 +606,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     const textExpr = text
       ? `document.execCommand('insertText', false, ${JSON.stringify(text)});`
       : '';
-    // info Enter 无修饰键时补浏览器默认行为（对齐 Chromium 隐式提交）：
+    // info Enter 无修饰键时补浏览器默认行为（采用 Chromium 隐式提交）：
     // info 聚焦元素所属表单 → 触发其首个 submit 按钮（input/button[type=submit]）点击，
     // info 无显式提交按钮才 requestSubmit()；页面 preventDefault 时跳过
     const submitExpr =
@@ -669,7 +668,7 @@ export class EdgeViewGroup implements EdgeViewGroupLike {
     }
   }
 
-  // info 入站消息主 frame id 改写：真实 frameId → tabId（对齐 Playwright 主 frame id == target id 假设）
+  // info 入站消息主 frame id 改写：真实 frameId → tabId（采用 Playwright 主 frame id == target id 假设）
   // info 同时补齐 Electron 缺陷：JS 触发导航时 webContents.debugger 不发 Page.lifecycleEvent 与
   // info Runtime.executionContextDestroyed，导致 Playwright 等不到 commit/load、残留已销毁上下文，
   // info 后续动作（如键盘提交）落在失效上下文上被静默丢弃。此处依据真实事件合成缺失协议事件。

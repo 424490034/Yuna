@@ -131,12 +131,12 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
-    // info bot 连接测试：配置预检 + 真实凭据验证（飞书换 app_access_token；对齐渲染层传参为集成对象本体）
+    // info bot 连接测试：配置预检 + 真实凭据验证（飞书换 app_access_token；渲染层传参为集成对象本体）
     case 'settings:testBotConnection': {
       const { testBotIntegrationConnection } = await import(
         '../../../aiRuntime/ide/chat/botConnectivityCore'
       );
-      // info 渲染层直接传 BotIntegrationConfig 对象（无 {bot:...} 包装，对齐参考库 rawIntegration）
+      // info 渲染层直接传 BotIntegrationConfig 对象（无 {bot:...} 包装）
       const result = await testBotIntegrationConnection(payload);
       return { ok: result.ok, message: result.message };
     }

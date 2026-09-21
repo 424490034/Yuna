@@ -12,7 +12,7 @@
  * 未命中返回 null，由调用方回退本地 provider 解析。
  */
 
-/** 缓存账户条目的最小形状（与 openclawAccountCache 对齐，解耦导入） */
+/** 缓存账户条目的最小形状（与 openclawAccountCache 一致，解耦导入） */
 export interface PlatformAccountLike {
   /** 账户 id */
   id: string;
@@ -43,7 +43,7 @@ export interface IdePlatformResolveInput {
   } | null;
 }
 
-/** 平台解析产出（与 IdeModelResolution.config 形状对齐） */
+/** 平台解析产出（与 IdeModelResolution.config 形状一致） */
 export interface IdePlatformResolveResult {
   /** 运行时 provider key（modelRef 前缀） */
   providerKey: string;
@@ -142,7 +142,7 @@ export function resolveIdeModelFromPlatformAccounts(
   }
 
   return {
-    // info 口径对齐主路径：providerKey/modelRef 使用运行时 key（与 Gateway/日志/用量分组一致）
+    // info 口径采用主路径：providerKey/modelRef 使用运行时 key（与 Gateway/日志/用量分组一致）
     providerKey: account.runtimeKey || account.id,
     accountId: account.id,
     vendorId: account.vendorId,

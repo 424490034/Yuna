@@ -64,7 +64,7 @@ interface ModelEntryRecord {
 /** OAuth 通道类型 */
 type OauthKind = 'codex' | 'claude' | 'antigravity';
 
-/** 过期判定提前量分级（对齐 Async refreshLeadMs：codex 5 天 / claude 4 小时 / antigravity 5 分钟） */
+/** 过期判定提前量分级（codex 5 天 / claude 4 小时 / antigravity 5 分钟） */
 const TOKEN_REFRESH_LEAD_MS: Record<OauthKind, number> = {
   codex: 5 * 24 * 60 * 60 * 1000,
   claude: 4 * 60 * 60 * 1000,
@@ -86,7 +86,7 @@ function decodeJwtClaims(token: string): Record<string, unknown> | null {
   }
 }
 
-/** 从 codex id_token/access_token claims 提取账户派生字段（对齐 Async 刷新后重取语义） */
+/** 从 codex id_token/access_token claims 提取账户派生字段（刷新后重取语义） */
 function extractCodexClaims(
   idToken: string,
   accessToken: string,
@@ -198,7 +198,7 @@ async function dispatchRefresh(
 async function refreshAndPersist(providerId: string, kind: OauthKind, refreshToken: string): Promise<void> {
   const result = await dispatchRefresh(kind, refreshToken);
   const now = Date.now();
-  // info 派生字段重解析（对齐 Async 刷新后重取语义）：codex 从新 id_token/access_token claims 取账户/档位；
+  // info 派生字段重解析（刷新后重取语义）：codex 从新 id_token/access_token claims 取账户/档位；
   // info antigravity 重取 projectId（project 漂移/缺失时自愈）
   let codexDerived: { accountId?: string; planType?: string; email?: string } = {};
   if (kind === 'codex') {
@@ -263,7 +263,7 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
       return;
     }
     const target = extractRefreshTarget(provider);
-    // info 分通道提前量判定（对齐 Async refreshLeadMs：长有效期 token 提前多天续期，避免临期窗口错过）
+    // info 分通道提前量判定（长有效期 token 提前多天续期，避免临期窗口错过）
     if (
       !target ||
       !isTokenExpiring(target.expiresAt, Date.now(), TOKEN_REFRESH_LEAD_MS[target.kind])

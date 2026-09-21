@@ -70,7 +70,7 @@ export const groupChatAgentBindingRoutes = {
     });
     /* 查询并返回新绑定 */
     const newBinding = await RoleModel.queryBindingById(bindingId);
-    /* 写入SOUL.md到Agent workspace（参照agents-uni/chat的SOUL.md持久化） */
+    /* 写入SOUL.md到Agent workspace（SOUL.md 持久化） */
     let soulMdWarning: string | null = null;
     try {
       const soulContent = buildSoulMdForBinding(role, data.agentId);

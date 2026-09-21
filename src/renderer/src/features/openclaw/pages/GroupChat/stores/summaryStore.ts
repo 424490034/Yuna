@@ -1,7 +1,6 @@
 /**
  * 结果汇总与交付 Store
  * Zustand状态管理，含汇总执行、架构师汇总、交付报告、验收操作
- * 参照ChatDev 2.0的角色研讨会和CrewAI的Task.context设计
  */
 import { create } from 'zustand';
 import type {

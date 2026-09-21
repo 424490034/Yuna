@@ -1,7 +1,7 @@
 /**
  * 公司管理面板组件
  * 右侧抽屉容器，展示公司列表、搜索、状态摘要、创建公司、角色管理等
- * 参照MemberPanel的交互模式
+ * 交互模式与 MemberPanel 保持一致
  */
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Input, Modal, Button } from 'antd';

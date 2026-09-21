@@ -1,7 +1,6 @@
 /**
  * OpenClaw 工具注册表
  * 工具 ID 与 OpenClaw Gateway 实际注册的工具名称保持一致
- * 参照 openclaw/src/agents/tool-catalog.ts 中的 CORE_TOOL_DEFINITIONS
  */
 
 /* 工具定义 */

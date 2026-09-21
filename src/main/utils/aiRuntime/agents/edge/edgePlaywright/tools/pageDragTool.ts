@@ -6,7 +6,7 @@ import type { AnyAgentTool } from '../../../../../ai/tools/_shared/toolTypes';
 import { EdgeBrowserToolDeps, elementSelector, formatInvokeResult } from './types';
 
 // info 拖拽函数定义：从源定位拖放到目标定位
-// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入（对齐 VS Code）
+// info 参数按 invokeFunction 的 (page, ...args) spread 契约传入
 const PAGE_DRAG_FN = `async (page, fromSelector, toSelector) => {
   await page.dragAndDrop(fromSelector, toSelector);
   return 'dragged';

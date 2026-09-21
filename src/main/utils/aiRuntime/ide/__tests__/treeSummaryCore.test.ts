@@ -34,7 +34,7 @@ describe('buildWorkspaceTreeSummary 工作区树摘要（对齐 Async 原版：�
       many.push(`a/b/c/deep/file${i}.ts`);
     }
     const summary = buildWorkspaceTreeSummary(many, 150);
-    // info deep 目录处于 depth=3 且 15 个文件 → 聚合（对齐 Async walk depth 语义）
+    // info deep 目录处于 depth=3 且 15 个文件 → 聚合（walk depth 语义）
     expect(summary).toContain('deep/ (15 files)');
     expect(summary).not.toContain('file0.ts');
   });

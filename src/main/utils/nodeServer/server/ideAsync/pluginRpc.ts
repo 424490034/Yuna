@@ -1,7 +1,7 @@
 /**
  * pluginRpc — /ide/plugin/rpc 入口：IDE 插件容器管理
  *
- * 通道对齐渲染层 SettingsPluginsPanel 消费契约：
+ * 通道与渲染层 SettingsPluginsPanel 消费契约一致：
  * getState/getRuntimeState/addMarketplace/refreshMarketplace/removeMarketplace/
  * install/setEnabled/uninstall/pickUserDirectory/setUserDirectory
  * 扩展通道：getLspServers（插件 LSP 汇总）/ setMcpOverride（插件 MCP 启停门控）

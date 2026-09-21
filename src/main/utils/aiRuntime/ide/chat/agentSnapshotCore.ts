@@ -2,7 +2,6 @@
  * agentSnapshotCore — IDE agent 文件快照纯逻辑（会话登记 + unified diff 生成/应用）
  *
  * 无 fs/Electron 依赖，供 agentSnapshotService 落地与单测使用。
- * 语义约定（对齐渲染层 AgentPendingPatch 消费契约）：
  * - 快照登记：agent 写文件前记录原内容（首写为准），回合结束生成 pendingAgentPatches
  * - apply：条目出 pending 列表（变更生效）
  * - keep：条目出 pending 列表（变更保留，快照清除）
@@ -256,7 +255,6 @@ export interface ParsedHunk {
 /**
  * 应用 unified diff 到文本内容（上下文行校验 + 顺序应用）
  * @param previous 原内容（null 视为空文件）
- * @param diff unified diff 文本（入口统一归一：CRLF→LF、去首尾空白行，对齐 Async normalizePatchChunk）
  * @returns 应用结果（失败时 ok=false 防错位应用）
  */
 export function applyUnifiedDiff(
@@ -268,7 +266,7 @@ export function applyUnifiedDiff(
   // info 结果按基线行尾风格还原（hadCrlf → \n 还原 \r\n），写回后行尾保持不变；
   // info 混合行尾文件近似处理：只要含任一 \r\n 即整文件按 CRLF 还原（不做逐行判定）
   const hadCrlf = (previous ?? '').includes('\r\n');
-  // info 入口归一（对齐 Async normalizePatchChunk）：CRLF→LF；尾部换行产生的空段移除
+  // info 入口归一：CRLF→LF；尾部换行产生的空段移除
   // info （split 伪影不参与上下文校验），hunk 中间的空上下文行语义保留
   const lines = diff.replace(/\r\n/g, '\n').split('\n');
   while (lines.length > 0 && lines[lines.length - 1] === '') {
@@ -368,7 +366,7 @@ export async function buildPendingPatches(
   for (const entry of entries) {
     let current = await currentContentOf(entry);
     if (current === null) {
-      // info 文件已消失（命令/工具删除）：以空内容生成全量删除 diff 纳入审阅（对齐 Async
+      // info 文件已消失（命令/工具删除）：以空内容生成全量删除 diff 纳入审阅（
       // recordBashWorkspaceSnapshots nextContent:'' 语义）。previousContent 用 null 判空：
       // 登记过的空文件（''）被删除时 previous='' → diff('',''）为空 → 无 chunk 可展示，
       // 审阅面板无入口（revertFileToSnapshot 仍可整条恢复），属展示层已知边界

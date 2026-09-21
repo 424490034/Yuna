@@ -99,7 +99,7 @@ import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 import { createShellOutputSpillWriter } from './commandOutputSpill';
-// info run_command 自动转后台（对齐 omp auto-background）：阈值竞速 + 任务管理器 + steer 信号
+// info run_command 自动转后台：阈值竞速 + 任务管理器 + steer 信号
 import {
   raceJobSettlement,
   resolveAutoBackgroundWaitMs,
@@ -363,7 +363,7 @@ import {
 } from './agentApprovalCore';
 
 /**
- * 流错误事件消息友好化（对齐 Async formatLlmSdkError 主进程侧语义）：
+ * 流错误事件消息友好化（formatLlmSdkError 主进程侧语义）：
  * 已分类 code（AiRuntimeError 中文 message / 流空闲超时）保留原文不二次处理；
  * 未分类原始错误（如 native buildModelHttpError 英文消息）经 describeStreamError 二次分类转中文
  */
@@ -423,7 +423,7 @@ export function registerSubAgentLiveTextSink(
   subAgentLiveTextSink = fn;
 }
 
-/** 子 agent 快照视图（对齐原版 snapshotFromRuntime 的 live/messages 语义） */
+/** 子 agent 快照视图（live/messages 语义与运行时快照一致） */
 export type SubAgentSnapshotView = {
   id: string;
   status: 'running' | 'completed' | 'failed' | 'stopped';
@@ -434,13 +434,13 @@ export type SubAgentSnapshotView = {
   liveThinking: string;
   liveOutput: string;
   liveAssistantContent: string;
-  /** 终态任务轨迹存档（legacy 工具标记累积；对齐原版 lastAssistantFullContent = structured.serialize() 的回放数据源） */
+  /** 终态任务轨迹存档（legacy 工具标记累积；结构化助手内容完整序列化后的回放数据源） */
   archivedAssistantContent: string;
   /** 最近活动时间（startedAt/updatedAt 派生；抽屉排序与「刚刚」文案依据） */
   updatedAt: number;
 };
 
-/** live 尾部截断（对齐原版 MAX_LIVE_AGENT_SIDEBAR_CHARS = 20_000） */
+/** live 尾部截断（上限 20_000 字符） */
 function tailLiveText(raw: string, max = 20_000): string {
   return raw.length > max ? raw.slice(-max) : raw;
 }
@@ -461,7 +461,7 @@ export function getSubAgentSnapshotView(
     lastResultSummary: task.result ?? '',
     lastError: task.status === 'failed' ? (task.result ?? null) : null,
     messages: (task.messages ?? []).map((m) => ({ ...m })),
-    // info live 字段仅运行中透传（对齐原版 exposeLiveTail = Boolean(runtime.runPromise)）
+    // info live 字段仅运行中透传（exposeLiveTail = Boolean(runtime.runPromise)）
     liveThinking: running ? tailLiveText(task.liveThinking ?? '') : '',
     liveOutput: running ? tailLiveText(task.liveOutput ?? '') : '',
     liveAssistantContent: running
@@ -512,7 +512,7 @@ function clearSubAgentLiveSink(
 
 /**
  * 子 agent transcript 根目录（惰性求值：app ready 前 userData 未就绪）
- * 位置：<userData>/subagent_transcripts/，与 IDE 对话快照存储同级（对齐原版 store 同目录语义）
+ * 位置：<userData>/subagent_transcripts/，与 IDE 对话快照存储同级（store 同目录语义）
  */
 let subAgentTranscriptStoreDirCache: string | null | undefined;
 function resolveSubAgentTranscriptStoreDir(): string | null {
@@ -533,15 +533,15 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
-/** LSP 诊断支持的源文件扩展名（对齐 Async：仅 TS/JS 族文件走 LSP 诊断） */
+/** LSP 诊断支持的源文件扩展名（仅 TS/JS 族文件走 LSP 诊断） */
 const LSP_DIAGNOSTICS_FILE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
 
-/** 计划执行模式计划全文注入上限（字符，对齐 Async MAX_PLAN_EXECUTE_INJECT_CHARS） */
+/** 计划执行模式计划全文注入上限（字符） */
 const PLAN_EXECUTE_INJECT_MAX_CHARS = 200_000;
 
 /**
  * 解析主对话工具步数上限：设置域 maxToolRounds 显式数字生效；
- * 未设置/空值 = 不限制（对齐 Async resolveAgentMaxRounds 未设置返回 Infinity 等效无 stopWhen 上限）；
+ * 未设置/空值 = 不限制（resolveAgentMaxRounds 未设置返回 Infinity 等效无 stopWhen 上限）；
  * 0/unlimited/off = 不限制
  */
 function resolveIdeAgentMaxSteps(): number {
@@ -564,10 +564,10 @@ function resolveIdeAgentMaxSteps(): number {
 /** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口） */
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
 
-/** 压缩时保留的最近消息条数（对齐 Async KEEP_RECENT_TURNS=8：保留窗口太窄长会话恢复度差） */
+/** 压缩时保留的最近消息条数（=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
 
-/** 输出上限缺省值（token；对齐 Async modelResolve DEFAULT_MAX_OUTPUT_TOKENS） */
+/** 输出上限缺省值（token） */
 const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
@@ -576,10 +576,10 @@ const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 /** L2 摘要生成输入总量字符上限（超限保留头部截断尾部，防摘要请求自身超窗） */
 const HISTORY_SUMMARY_INPUT_MAX_CHARS = 60_000;
 
-/** L2 摘要请求超时（毫秒，对齐 Async 摘要请求 60s 超时，防慢链路阻塞首轮发送） */
+/** L2 摘要请求超时（毫秒，60s：防慢链路阻塞首轮发送） */
 const HISTORY_SUMMARY_TIMEOUT_MS = 60_000;
 
-/** L2 摘要连续失败熔断阈值（对齐 Async：连续失败达阈值后进程内跳过 L2，直接降级 L3） */
+/** L2 摘要连续失败熔断阈值（连续失败达阈值后进程内跳过 L2，直接降级 L3） */
 const HISTORY_SUMMARY_FAILURE_TRIP_LIMIT = 3;
 
 /** L2 摘要熔断半开放行间隔（毫秒）：熔断 5 分钟后放行一次探活请求，瞬时故障不永久降级 */
@@ -616,7 +616,7 @@ function registerThreadRecentMessages(
   }
 }
 
-/** fork 上下文窗口消息数与单条字符上限（对齐 Async buildInitialMessages 全量保真语义的放宽版） */
+/** fork 上下文窗口消息数与单条字符上限（较全量保真语义放宽） */
 const FORK_CONTEXT_MAX_MESSAGES = 50;
 const FORK_CONTEXT_MESSAGE_MAX_CHARS = 4_000;
 
@@ -674,7 +674,6 @@ function renderForkContext(messages: ModelMessage[] | undefined): string {
 const promptCacheReadTracker = new Map<string, number>();
 
 /**
- * Anthropic prompt cache 断崖告警（对齐 Async observeAnthropicPromptCacheUsage）：
  * cacheRead 相对上一轮骤降（降幅 >20% 且绝对差 >2000 tokens）时告警——
  * 前缀缓存失效（system/消息结构变化）会静默推高成本与延迟
  */
@@ -741,7 +740,7 @@ function collectThreadUserImageHashes(
 }
 
 /**
- * extractive 原文摘录兜底（对齐 Async：LLM 摘要失败时用截断原文替代丢最旧，保留路径/符号等技术细节）
+ * extractive 原文摘录兜底（LLM 摘要失败时用截断原文替代丢最旧，保留路径/符号等技术细节）
  */
 function buildExtractiveHistoryFallback(
   history: CompactHistoryItem[],
@@ -772,12 +771,12 @@ function buildExtractiveHistoryFallback(
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
  * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
  * 连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；全部失败路径回落 extractive 原文摘录，
- * 兜底文本以 isFallback 标记（调用方不持久化为跨轮摘要——对齐 Async：失败不产出正式摘要）
+ * 兜底文本以 isFallback 标记（调用方不持久化为跨轮摘要——：失败不产出正式摘要）
  */
 async function generateHistorySummary(
   config: AIAssistantRuntimeConfig,
   history: CompactHistoryItem[],
-  /** 轮次中止信号（对齐 Async compressOptions.signal）：用户中止轮次后摘要随之取消 */
+  /** 轮次中止信号：用户中止轮次后摘要随之取消 */
   signal?: AbortSignal,
 ): Promise<{ text: string; isFallback: boolean } | null> {
   // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）；
@@ -806,7 +805,7 @@ async function generateHistorySummary(
       : rendered;
   try {
     // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起；
-    // info 轮次中止信号联动（对齐 Async）：用户中止后摘要立即取消，不再空跑满 60s + 重试
+    // info 轮次中止信号联动：用户中止后摘要立即取消，不再空跑满 60s + 重试
     const res = await withLlmTransportRetry(
       async () =>
         generateText({
@@ -817,7 +816,7 @@ async function generateHistorySummary(
             '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——这些是后续任务执行的关键线索，禁止改写或省略。\n' +
             '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
           prompt: budgeted,
-          // info 输出预算对齐 Async（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
+          // info 输出预算（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
           maxOutputTokens: 4000,
           temperature: 0,
           abortSignal: signal
@@ -861,7 +860,7 @@ async function generateHistorySummary(
 }
 
 /**
- * 增量摘要合并（对齐 Async conversationCompress delta 摘要）：
+ * 增量摘要合并（conversationCompress delta 摘要）：
  * 缓存摘要未覆盖的增量区间与既有摘要合并为新摘要——任何情况下不丢未摘要区间
  */
 async function extendHistorySummary(
@@ -925,9 +924,9 @@ async function compactHistoryForModelSend(
   contextWindowTokens: number,
   /** 跨轮摘要缓存（compactState 持久化透传；无则退化为每轮生成） */
   cachedSummary?: SummaryCache,
-  /** 轮次中止信号：透传至摘要 LLM 调用，用户中止后立即取消（对齐 Async compressOptions） */
+  /** 轮次中止信号：透传至摘要 LLM 调用，用户中止后立即取消 */
   signal?: AbortSignal,
-  /** 输出上限（压缩阈值扣除摘要输出预留用，对齐 Async modelContext） */
+  /** 输出上限（压缩阈值扣除摘要输出预留用） */
   maxOutputTokens?: number,
 ): Promise<{
   items: IdeChatHistoryItem[];
@@ -935,7 +934,7 @@ async function compactHistoryForModelSend(
   summarizedUpTo?: number;
   lastSummary?: string;
 }> {
-  // info token 上限 = 有效上下文窗口（对齐 Async modelContext：窗口 − 摘要输出预留 − 13k 预留 buffer；
+  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 13k 预留 buffer；
   // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
   const tokenLimit = computeCompactTokenLimit(
     contextWindowTokens,
@@ -970,11 +969,11 @@ async function compactHistoryForModelSend(
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
   const needRegen = shouldRegenerateSummary(cachedSummary, history, tokenLimit);
   // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
-  // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（对齐 Async：失败不产出正式摘要）
+  // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（失败不产出正式摘要）
   let summaryText: string | null = null;
   let summaryIsFallback = false;
   if (!needRegen && cachedSummary?.lastSummary) {
-    // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（对齐 Async：任何情况不丢未摘要区间）；
+    // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（任何情况不丢未摘要区间）；
     // info 无增量（窗口内稳定轮次）时直接复用缓存摘要（省一次 LLM 调用）
     const recentKeepStart = Math.max(0, history.length - recentKeep);
     const deltaStart = Math.min(cachedSummary.summarizedUpTo, recentKeepStart);
@@ -1032,7 +1031,7 @@ async function compactHistoryForModelSend(
 
 /** 按字符预算压缩历史：超限时丢弃最旧消息（保留最近 N 条），并注入压缩摘要标记 */
 
-/** IDE 设置快照中 LLM Provider 形状（与渲染层 UserLlmProvider 对齐） */
+/** IDE 设置快照中 LLM Provider 形状（与渲染层 UserLlmProvider 一致） */
 export interface IdeLlmProviderSnapshot {
   id: string;
   displayName?: string;
@@ -1047,7 +1046,7 @@ export interface IdeLlmProviderSnapshot {
   oauthAuth?: unknown;
 }
 
-/** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 对齐） */
+/** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致） */
 export interface IdeModelEntrySnapshot {
   id: string;
   providerId: string;
@@ -1263,7 +1262,7 @@ export async function generateIdeThreadTitle(
   assistantPreview?: string,
 ): Promise<string | null> {
   try {
-    // info OAuth 凭证临期时先刷新（对齐 Async threadTitle 主链与团队路径；失败不阻断）
+    // info OAuth 凭证临期时先刷新（threadTitle 主链与团队路径；失败不阻断）
     await ensureFreshIdeProviderToken(modelId);
     // info 标题角色模型优先（设置页 roleModels.title），未配置回退调用方透传的会话模型
     const resolution = resolveIdeModelRuntimeConfig(
@@ -1272,7 +1271,7 @@ export async function generateIdeThreadTitle(
     if (!resolution.ok) {
       return null;
     }
-    // info 身份预设请求头注入（对齐主轮 5791 语义）：通用设置身份域随标题请求下发
+    // info 身份预设请求头注入（与主轮同语义）：通用设置身份域随标题请求下发
     resolution.config.headers = {
       ...buildProviderIdentityHeaders(
         readAgentSettingsSnapshot().providerIdentity as
@@ -1286,7 +1285,7 @@ export async function generateIdeThreadTitle(
       system: THREAD_TITLE_SYSTEM_PROMPT,
       prompt: buildThreadTitlePrompt(userText, assistantPreview),
       maxOutputTokens: 120,
-      // info 标题生成确定性输出（对齐 Async threadTitle 三协议 temp 0）
+      // info 标题生成确定性输出（threadTitle 三协议 temp 0）
       temperature: 0,
       // info 非关键路径超时保护：网络挂死时 60s 自动放弃（fire-and-forget Promise 不再长期悬置）
       abortSignal: AbortSignal.timeout(60_000),
@@ -1301,11 +1300,11 @@ export async function generateIdeThreadTitle(
   }
 }
 
-/** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k，对齐 Async MAX_MARKDOWN_IMPORT_CHARS） */
+/** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULE_FILE_MAX_CHARS = 120_000;
 
-/** 技能抽取源窗口消息数（对齐 Async buildRecentConversationBlock 最后 12 条非系统消息） */
+/** 技能抽取源窗口消息数（取最后 12 条非系统消息） */
 const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 
 /** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
@@ -1334,7 +1333,7 @@ async function scanSkillsFromRoot(
       out.push({
         slug,
         content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
-        // info 目录与 frontmatter 元数据（对齐 Async renderSkillContent 头部与宏替换数据源）
+        // info 目录与 frontmatter 元数据（renderSkillContent 头部与宏替换数据源）
         skillDir: path.join(skillsRoot, slug),
         ...(meta.name ? { name: meta.name } : {}),
         ...(meta.description ? { description: meta.description } : {}),
@@ -1540,7 +1539,7 @@ async function loadConfiguredSubagents(
 /**
  * 读取设置域规则（user/project 双轨合并）：
  * user 级来自 settings store 的 agent.rules；project 级来自工作区 .yuna/agent.json；
- * 合并顺序 user 在前 project 在后（对齐 Async mergeAgentWithProjectSlice），同 scope 内保持数组顺序
+ * 合并顺序 user 在前 project 在后，同 scope 内保持数组顺序
  */
 async function loadConfiguredRules(
   workspaceRoot: string,
@@ -1579,7 +1578,7 @@ async function loadConfiguredRules(
 }
 
 /**
- * 子代理基座系统段（对齐 Async managedSubagents 继承语义）：
+ * 子代理基座系统段（managedSubagents 继承语义）：
  * 语言纪律 + 工具使用约定（子代理与主代理同受约束；不含 begin_outcome/Task 族主循环专属内容）
  */
 const SUBAGENT_BASE_SYSTEM_PROMPT = [
@@ -1612,7 +1611,7 @@ async function matchConfiguredSubagent(
   if (!def) {
     return null;
   }
-  // info memoryScope 记忆注入（对齐 Async loadAgentMemoryPrompt）：目录路径 + scope 语义说明 +
+  // info memoryScope 记忆注入：目录路径 + scope 语义说明 +
   // info 用法指南 + MEMORY.md 正文（空态明示）；注入前截断（200 行/25KB）防超长记忆挤占子代理上下文
   let memoryBlock = '';
   if (def.memoryScope !== 'none') {
@@ -1747,7 +1746,7 @@ async function buildTurnSystemAppend(
     }
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
     const configuredRules = await loadConfiguredRules(workspaceRoot);
-    // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；配额 Infinity 对齐 @ 引用展开行为）
+    // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；配额 Infinity 与 @ 引用展开行为一致）
     const files =
       workspaceFiles ?? listWorkspaceRelativeFiles(workspaceRoot, Infinity);
     const prep = prepareAgentUserTurn({
@@ -1895,7 +1894,7 @@ export function readIdeInteractionSettings(): {
 } {
   const agent = readAgentSettingsSnapshot();
   const rawMode = agent.shellPermissionMode;
-  // info 存量数据旧字段推断（对齐 Async getShellPermissionMode）：仅当模式未设置时生效，
+  // info 存量数据旧字段推断：仅当模式未设置时生效，
   // 新数据恒显式写 shellPermissionMode 不受影响；confirmWrites=false→always、skipSafe=false→ask_every_time
   const shellPermissionMode: 'always' | 'rules' | 'ask_every_time' =
     rawMode === 'always' || rawMode === 'ask_every_time'
@@ -2022,7 +2021,7 @@ function resolveToolGateDecision(
     },
   };
   // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
-  // info allow 在 ask_every_time 档不直接放行（对齐 Async：allow 压不过全局每次询问）
+  // info allow 在 ask_every_time 档不直接放行（allow 压不过全局每次询问）
   const perm = resolveToolPermissionFromRules(
     call,
     safety.toolPermissionRules,
@@ -2032,8 +2031,8 @@ function resolveToolGateDecision(
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
   }
   if (perm === 'allow') {
-    // info allow 规则命中即放行（对齐 Async toolApprovalGate 94 行无条件放行）；
-    // info ask_every_time 压制仅保留在 shell/terminal（Async 定义域为 Bash 执行策略），写类工具不拦
+    // info allow 规则命中即放行（toolApprovalGate 94 行无条件放行）；
+    // info ask_every_time 压制仅保留在 shell/terminal（定义域为 Bash 执行策略），写类工具不拦
     if (
       (toolName !== 'run_command' && toolName !== 'terminal') ||
       safety.shellPermissionMode !== 'ask_every_time'
@@ -2064,7 +2063,7 @@ function resolveToolGateDecision(
   return { action: 'pass' };
 }
 
-/** 多根工作区 glob/grep 候选枚举选项（对齐主根枚举语义：点目录纳入 + 忽略构建产物） */
+/** 多根工作区 glob/grep 候选枚举选项（与主根枚举语义一致：点目录纳入 + 忽略构建产物） */
 const MULTI_ROOT_ENUMERATE_OPTS = {
   includeDotDirs: true,
   ignoreDirs: ['.git', 'node_modules', '.hg', '.svn', '.jj'] as string[],
@@ -2125,13 +2124,13 @@ export async function buildIdeToolSet(
   discoveredTools?: string[],
   /** ToolSearch 发现回调（发现新 MCP 工具时发射，供调用方持久化跨轮名单） */
   onDiscoverTools?: (names: string[]) => void,
-  /** 本轮主对话模型 id（子代理未显式指定模型时继承主对话模型，对齐 Async options 透传） */
+  /** 本轮主对话模型 id（子代理未显式指定模型时继承主对话模型） */
   threadModelId?: string,
-  /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
+  /** 线程文件触碰回调（写类工具成功后发射；文件数徽标数据源） */
   onFileTouch?: (relPath: string) => void,
-  /** 本轮会话模式（plan_submit_draft 门控：仅 plan 模式可用，对齐 Async 按模式注册） */
+  /** 本轮会话模式（plan_submit_draft 门控：仅 plan 模式可用） */
   mode?: string,
-  /** 本轮额外可读资源根（skill/command 目录；只读工具白名单扩展，对齐 Async extraReadableRoots） */
+  /** 本轮额外可读资源根（skill/command 目录；只读工具白名单扩展） */
   extraReadableRoots?: string[],
   /** 多根工作区可写额外根（参考项目根；write_file/str_replace 白名单扩展，主根恒可写） */
   writableExtraRoots?: string[],
@@ -2165,11 +2164,11 @@ export async function buildIdeToolSet(
         if (!content) {
           return `(memory note not found: ${input.filename})`;
         }
-        // info 正文截断（对齐 Async 120 行/12KB）：超大记忆单条直灌历史更早触发压缩
+        // info 正文截断（120 行/12KB）：超大记忆单条直灌历史更早触发压缩
         return truncateMemoryBody(content);
       },
     });
-    // info 工作区目录列举工具（对齐 Async executeListDir：单层目录条目，目录优先排序，无上限）
+    // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
       description:
         'List the entries of a workspace directory (single level, directories first). ' +
@@ -2202,7 +2201,7 @@ export async function buildIdeToolSet(
           }
           return `error: failed to list directory (${normalized || '.'}): ${err instanceof Error ? err.message : String(err)}`;
         }
-        // info 目录优先 + 大小写不敏感字典序（对齐 Async executeListDir 排序语义）
+        // info 目录优先 + 大小写不敏感字典序（executeListDir 排序语义）
         const sorted = entries
           .filter((e) => e.name !== '.' && e.name !== '..')
           .sort((a, b) => {
@@ -2267,9 +2266,9 @@ export async function buildIdeToolSet(
           return `error: ${normalized} looks like a binary file (not readable as text)`;
         }
         try {
-          // info 大小上限检查（2MB 对齐 Async；超出即拒读）
+          // info 大小上限检查（2MB ；超出即拒读）
           const stat = await fs.stat(abs);
-          // info 目录显式拒绝（对齐 Async Not a file 文案，底层 EISDIR 报错无指引性）
+          // info 目录显式拒绝（Not a file 文案，底层 EISDIR 报错无指引性）
           if (!stat.isFile()) {
             return `error: Not a file: ${normalized}`;
           }
@@ -2278,7 +2277,7 @@ export async function buildIdeToolSet(
           }
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           const meta = readTextFileSyncWithMetadata(abs);
-          // info 兼容参数换算（优先级对齐 Async：offset 缺省时才采用 start_line 别名）
+          // info 兼容参数换算（优先级：offset 缺省时才采用 start_line 别名）
           const offset = Math.max(
             1,
             Math.floor(input.offset ?? input.start_line ?? 1),
@@ -2291,7 +2290,7 @@ export async function buildIdeToolSet(
           ) {
             limit = Math.max(1, Math.floor(input.end_line) - offset + 1);
           }
-          // info 单次读取行数硬上限（对齐 Async Read limit 硬上限 2000）：
+          // info 单次读取行数硬上限（Read limit 硬上限 2000）：
           // 防超大 limit 一次性回注整文件，大文件按 offset 分页读取
           const pagedLimit = Math.min(
             Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT)),
@@ -2302,13 +2301,12 @@ export async function buildIdeToolSet(
             offset,
             pagedLimit,
           );
-          // info 越界报错（对齐 Async：明确提示 past end of file 而非静默空正文）
           if (rendered.pastEnd) {
             return `error: offset ${offset} is past end of file (${rendered.totalLines} lines total)`;
           }
           const shownEnd = offset - 1 + rendered.text.split('\n').length;
           const effectiveLimit = limit ?? READ_DEFAULT_LIMIT;
-          // info 满页 header（对齐 Async First N of M lines：仅首页 + 默认/满页 limit 时前置提示；
+          // info 满页 header（First N of M lines：仅首页 + 默认/满页 limit 时前置提示；
           // info 显式小 limit 的定向读取加 header 会误导模型「需要分页」）
           const header =
             offset === 1 &&
@@ -2317,7 +2315,7 @@ export async function buildIdeToolSet(
             rendered.totalLines > effectiveLimit
               ? `(First ${shownEnd} of ${rendered.totalLines} lines; use offset and limit to paginate.)\n`
               : '';
-          // info 截断 footer 附分页指引（对齐 Async：提示用 offset 继续读取）
+          // info 截断 footer 附分页指引（提示用 offset 继续读取）
           const footer = rendered.truncated
             ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
             : '';
@@ -2337,7 +2335,6 @@ export async function buildIdeToolSet(
           .string()
           .min(1)
           .describe('Workspace-relative image path, e.g. "docs/flow.png"'),
-        // info detail 参数（对齐 Async agentTools：仅支持 original，非法值显式报错防静默误用）
         detail: z
           .enum(['original'])
           .optional()
@@ -2363,12 +2360,12 @@ export async function buildIdeToolSet(
             return `error: ${normalized} 是空图片文件（0 字节）`;
           }
           const buf = await fs.readFile(abs);
-          // info sha256 去重（对齐 Async）：用户已在本会话附加同一图片时不重发 base64（省上万 token）
+          // info sha256 去重：用户已在本会话附加同一图片时不重发 base64（省上万 token）
           const hash = createHash('sha256').update(buf).digest('hex');
           if (collectThreadUserImageHashes(threadId).has(hash)) {
             return `ok (deduped): ${normalized} 与用户已附加的图片相同（sha256 命中），直接复用会话中已有的图片即可，无需再次加载。`;
           }
-          // info 超限大图降级压缩（对齐 Async 压缩后总能拿到视觉信息）：5MB 上限内直读；
+          // info 超限大图降级压缩（压缩后总能拿到视觉信息）：5MB 上限内直读；
           // 超限时预处理缩到 4MB/2048 内再回注，压缩失败才拒绝（原图直发必 400 无意义）
           if (stat.size > VIEW_IMAGE_MAX_BYTES) {
             const pre = await preprocessImageForSend(buf);
@@ -2415,13 +2412,12 @@ export async function buildIdeToolSet(
         pattern: string;
         path?: string;
       }): Promise<string> => {
-        // info 点开头目录纳入枚举（对齐 Async glob 忽略语义）
-        // info 忽略集对齐 Async GLOB_IGNORE_DIR_NAMES（dist/out 等构建产物目录可被 glob 命中）
-        // info 无上限全量枚举（对齐 Async executeGlob）：候选不截断，结果按 GLOB_MAX_RESULTS 截断——
+        // info 点开头目录纳入枚举（glob 忽略语义）
+        // info 无上限全量枚举：候选不截断，结果按 GLOB_MAX_RESULTS 截断——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集
         const files = collectMultiRootCandidateFiles(workspaceRoot, referenceRoots);
-        // info 可选子目录限定：模式拼接子目录前缀（与 Async 语义一致，相对搜索根匹配）
+        // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
         if (scopeDir) {
@@ -2546,7 +2542,7 @@ export async function buildIdeToolSet(
         offset?: number;
         multiline?: boolean;
       }): Promise<string> => {
-        // info -i 为 ripgrep 习惯参数名（对齐 Async agentTools）：与 caseInsensitive 取或，防静默剥离
+        // info -i 为 ripgrep 习惯参数名：与 caseInsensitive 取或，防静默剥离
         const caseInsensitive =
           input.caseInsensitive === true || input['-i'] === true;
         const re = compileGrepRegExp(
@@ -2561,14 +2557,13 @@ export async function buildIdeToolSet(
         const ctxBoth = Math.max(0, input['-C'] ?? input.context ?? 0);
         const options: GrepOptions = {
           caseInsensitive,
-          // info 默认 files_with_matches（对齐 Async toolExecutor 缺省语义）
           outputMode: input.output_mode ?? 'files_with_matches',
           contextBefore: Math.max(ctxBoth, input['-B'] ?? 0),
           contextAfter: Math.max(ctxBoth, input['-A'] ?? 0),
           showLineNumbers: input['-n'] !== false,
         };
-        // info 候选文件集：全枚举（忽略集对齐 Async VCS 排除），再按 path/glob/type 过滤；
-        // info 无上限全量枚举（对齐 Async），枚举阶段截断会让后字母序目录整树漏出候选集
+        // info 候选文件集：全枚举（忽略集VCS 排除），再按 path/glob/type 过滤；
+        // info 无上限全量枚举，枚举阶段截断会让后字母序目录整树漏出候选集
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集
         const files = collectMultiRootCandidateFiles(workspaceRoot, referenceRoots);
         // info path 过滤：子目录前缀限定或单文件精确匹配（./ 前缀与绝对路径规范化）
@@ -2606,7 +2601,7 @@ export async function buildIdeToolSet(
             return `error: unknown type "${input.type}"; available: ${Object.keys(GREP_TYPE_EXTENSIONS).join(', ')}`;
           }
         }
-        // info glob 过滤多模式展开（对齐 Async expandUserGlobPatterns）：
+        // info glob 过滤多模式展开：
         // info 含花括号的 token 整体保留（花括号内逗号是选择子语法，按逗号拆会得到 `*.{ts`/`tsx}` 非法模式），
         // info 无花括号的 token 才按空白/逗号拆分
         const globPatterns = (input.glob ?? '')
@@ -2647,11 +2642,11 @@ export async function buildIdeToolSet(
         const allHits: GrepHit[] = [];
         const matchedFiles: Array<{ rel: string; mtimeMs: number }> = [];
         const countRows: Array<{ rel: string; count: number }> = [];
-        // info 超限文件计数（对齐 Async rg 无大小上限的假阴性规避）：结果尾部显式提示
+        // info 超限文件计数（rg 无大小上限的假阴性规避）：结果尾部显式提示
         let skippedOversized = 0;
         // info 防爆护栏触发标志（files 模式截断后 total 计数不再增长，提示截断防误判已看全）
         let hitsTruncated = false;
-        // info 扫描护栏与 head_limit 解耦（对齐 Async 全量收集→排序→limit 语义）：
+        // info 扫描护栏与 head_limit 解耦（全量收集→排序→limit 语义）：
         // head_limit 显式给定时护栏取 max(head_limit, 200)（分页可见全量）；0=不限量时用
         // 防御性硬顶 5000 防全库读盘失控；files 模式排序发生在完整收集集上（非「先截断后排序」）
         const requestedLimit =
@@ -2686,7 +2681,6 @@ export async function buildIdeToolSet(
             const content = decodeTextBuffer(raw).text;
             const hits = grepFileContent(rel, content, re, options);
             if (hits.length > 0) {
-              // info files_with_matches：记录 mtime（Async 语义：按修改时间降序排列命中文件）
               if (mode === 'files_with_matches') {
                 matchedFiles.push({ rel, mtimeMs: stat.mtimeMs });
               } else if (mode === 'count') {
@@ -2699,7 +2693,7 @@ export async function buildIdeToolSet(
             continue;
           }
         }
-        // info head_limit 语义对齐 Async：0 = 不限量；缺省 250
+        // info head_limit 语义：0 = 不限量；缺省 250
         const offset = Math.max(0, Math.floor(input.offset ?? 0));
         const limit = requestedLimit;
         // info 超限文件提示（命中静默丢失防误判）
@@ -2711,7 +2705,7 @@ export async function buildIdeToolSet(
         const truncatedNote = hitsTruncated
           ? `\n(results truncated at ${scanGuard} limit; narrow with path/glob/type)`
           : '';
-        // info 结果输出预算（对齐 Async toolResultBudget 摘要兜底）：超 20K 字符截断附明示，
+        // info 结果输出预算（toolResultBudget 摘要兜底）：超 20K 字符截断附明示，
         // 引导分页或收窄而非整包灌入上下文
         const clipOutput = (text: string): string =>
           text.length > GREP_OUTPUT_MAX_CHARS
@@ -2731,7 +2725,6 @@ export async function buildIdeToolSet(
               ? `No matches found.${oversizedNote}`
               : 'No matches found.';
           }
-          // info Found N files 汇总前缀（对齐 Async files_with_matches 输出）
           const summary = `Found ${paths.length} file${paths.length > 1 ? 's' : ''}:`;
           const note =
             Number.isFinite(limit) && paths.length > offset + paged.length
@@ -2742,7 +2735,7 @@ export async function buildIdeToolSet(
           );
         }
         if (mode === 'count') {
-          // info count 模式：rg 原生 path:N 格式 + 汇总行（对齐 Async Found N total occurrences）
+          // info count 模式：rg 原生 path:N 格式 + 汇总行（Found N total occurrences）
           const paged = Number.isFinite(limit)
             ? countRows.slice(offset, offset + Number(limit))
             : countRows.slice(offset);
@@ -2763,7 +2756,6 @@ export async function buildIdeToolSet(
             `${paged.map((r) => `${r.rel}:${r.count}`).join('\n')}\nFound ${totalOccurrences} total occurrences across ${countRows.length} file${countRows.length > 1 ? 's' : ''}.${note}${oversizedNote}`,
           );
         }
-        // info head_limit/offset 分页（对齐 Async：应用于输出条目数）
         const paged = allHits.slice(
           offset,
           Number.isFinite(limit) ? offset + Number(limit) : undefined,
@@ -2771,7 +2763,7 @@ export async function buildIdeToolSet(
         if (paged.length === 0 && allHits.length > 0) {
           return `(no entries in offset range; ${allHits.length} hits total)`;
         }
-        // info 静默截断显式提示（对齐 Async pagination 提示）；hitsTruncated 兜底
+        // info 静默截断显式提示（pagination 提示）；hitsTruncated 兜底
         const truncateNote =
           (Number.isFinite(limit) && allHits.length > offset + paged.length) ||
           hitsTruncated
@@ -2824,7 +2816,6 @@ export async function buildIdeToolSet(
         }
       },
     });
-    // info LSP 多操作工具（对齐 Async LSP 工具：单工具参数化操作；diagnostics/definition/references/implementation/hover/symbols/documentSymbol）
     set['lsp'] = aiTool({
       description:
         'TypeScript/JavaScript language-service operations. ' +
@@ -3045,7 +3036,7 @@ export async function buildIdeToolSet(
           const gate = resolveToolGateDecision(interaction, 'run_command', {
             command: input.command,
           });
-          // info CRITICAL 命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底（对齐 omp 提权审批语义，避免直接拒绝误拦不可恢复）
+          // info CRITICAL 命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底（提权审批语义，避免直接拒绝误拦不可恢复）
           const effectiveGate =
             criticalReason && gate.action === 'pass'
               ? { action: 'ask' as const, reason: `危险命令（${criticalReason}）需要用户确认` }
@@ -3082,7 +3073,7 @@ export async function buildIdeToolSet(
           }
         }
         const timeoutMs = clampCommandTimeout(input.timeoutMs);
-        // info shell 副作用快照钩子（对齐 Async：命令造成的文件变化纳入审阅与回滚体系）
+        // info shell 副作用快照钩子（命令造成的文件变化纳入审阅与回滚体系）
         // info 执行前仅捕获脏状态到内存（内容缓存），执行后对内容实际变化文件统一登记快照
         const snapshotHookActive = Boolean(threadId && workspaceRoot);
         const shellGitBeforeState = snapshotHookActive
@@ -3092,14 +3083,14 @@ export async function buildIdeToolSet(
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
         const shellCommand = isWin ? (winBash ?? 'cmd') : 'bash';
-        // info cmd 回退头部声明（对齐 Async「LLM 工具只支持 POSIX」约束的折中）：提示模型注意语法兼容性
+        // info cmd 回退头部声明（「LLM 工具只支持 POSIX」约束的折中）：提示模型注意语法兼容性
         const shellFallbackNote =
           isWin && !winBash
             ? '（当前 shell: cmd，POSIX 语法可能不兼容）\n'
             : '';
         const shellArgs = isWin
           ? winBash
-            ? // info -l login shell（对齐 Async bashProvider）：加载用户 profile，nvm/自定义 PATH 可用
+            ? //info -l login shell：加载用户 profile，nvm/自定义 PATH 可用
               ['-lc', input.command]
             : ['/d', '/s', '/c', input.command]
           : ['-c', input.command];
@@ -3121,14 +3112,14 @@ export async function buildIdeToolSet(
           // info 退出码记录（close 事件写入；后台 run 闭包据此映射 failed 结算）
           let exitCode: number | null = null;
           const promise = new Promise<string>((resolve) => {
-            // info windowsHide 对齐 Async commandExecutor：GUI 主进程下 spawn 不闪控制台黑框
+            // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
             const child = spawn(shellCommand, shellArgs, {
               cwd: workspaceRoot,
               env: process.env,
               windowsHide: true,
               ...(process.platform !== 'win32' ? { detached: true } : {}),
             });
-            // info 用户中止联动：abort 后杀进程树（对齐 Async commandExecutor abort 即 kill），
+            // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
             // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
             const onAbortKill = (): void => {
               try {
@@ -3183,7 +3174,7 @@ export async function buildIdeToolSet(
               if (abortSignal) {
                 abortSignal.removeEventListener('abort', onAbortKill);
               }
-              // info 快照对账 + 溢出落盘判定完成后才返回命令结果（对齐 Async await 语义），保证轮次收尾补丁含命令变更
+              // info 快照对账 + 溢出落盘判定完成后才返回命令结果（await 语义），保证轮次收尾补丁含命令变更
               void snapshotShellChanges().finally(() => {
                 const spillResult = spillWriter?.finalize();
                 const spillNotice =
@@ -3196,7 +3187,7 @@ export async function buildIdeToolSet(
             if (withTimeout) {
               const timer = setTimeout(() => {
                 onAbortKill();
-                // info 超时输出同走编码嗅探解码（对齐 Async commandExecutor：GBK 输出不乱码）
+                // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
                 finish(
                   `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
                 );
@@ -3218,7 +3209,7 @@ export async function buildIdeToolSet(
               exitCode = code;
               const output =
                 `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
-              // info 非零退出码标记错误语义（对齐 Async isError: exitCode 非 0/非 null），模型可识别失败而非当成功推进
+              // info 非零退出码标记错误语义（ exitCode 非 0/非 null），模型可识别失败而非当成功推进
               const isFailed = code !== 0 && code !== null;
               const body =
                 output.length > 0
@@ -3234,7 +3225,7 @@ export async function buildIdeToolSet(
             getExitCode: () => exitCode,
           };
         };
-        // info 后台路由前置判定：无线程归属/未装配管理器/容量满 → 全程前台直跑（对齐 omp atCapacity）；
+        // info 后台路由前置判定：无线程归属/未装配管理器/容量满 → 全程前台直跑；
         // 捕获非空 threadId 供后续注册使用
         const jobThreadId: string | null = threadId ?? null;
         const jobManager = jobThreadId ? getIdeAsyncJobManager() : null;
@@ -3249,7 +3240,7 @@ export async function buildIdeToolSet(
                 getAutoBackgroundThresholdMs(),
                 timeoutMs,
               );
-        // info steer 信号：等待期用户消息到来时立即转后台（对齐 omp steeringSignal）
+        // info steer 信号：等待期用户消息到来时立即转后台
         const steerSignal = interaction
           ? acquireSteerSignal(jobThreadId)
           : undefined;
@@ -3268,7 +3259,7 @@ export async function buildIdeToolSet(
           started.kill();
           return 'error: 已由用户中止。';
         }
-        // info 转后台：解除超时上限（对齐 omp 后台任务无 deadline），任务信号接管 kill
+        // info 转后台：解除超时上限（后台任务无 deadline），任务信号接管 kill
         started.cancelTimeout();
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
@@ -3282,7 +3273,7 @@ export async function buildIdeToolSet(
               });
             }
             const text = await started.promise;
-            // info 非零退出码映射失败结算（对齐前台 error: 前缀语义与 omp bash exit≠0 → failed；
+            // info 非零退出码映射失败结算（采用前台 error: 前缀语义与 omp bash exit≠0 → failed；
             // 用户中止杀进程同样走 close 非 0 → 抛错后由管理器按 aborted 判 cancelled，不投递）
             const code = started.getExitCode();
             if (code !== null && code !== 0) {
@@ -3301,7 +3292,7 @@ export async function buildIdeToolSet(
         );
       },
     });
-    // info 后台任务查询工具（对齐 omp hub jobs 语义精简版）：模型可核对转后台命令的状态与结果
+    // info 后台任务查询工具（hub jobs 语义精简版）：模型可核对转后台命令的状态与结果
     set['job_status'] = aiTool({
       description:
         'List background command jobs for this conversation (auto-backgrounded or async commands). ' +
@@ -3460,7 +3451,7 @@ export async function buildIdeToolSet(
         const svc = await import('../terminal/terminalSessionService');
         const store = await import('../terminal/terminalProfileStore');
         const timeoutMs = clampCommandTimeout(input.timeout_ms);
-        // 工作区 cwd 解析：相对路径基于工作区根，绝对/相对路径统一以 path.relative 严格判定越界（防 startsWith 前缀误判与 ../ 逃逸）；存在性校验（对齐 Async "cwd does not exist"）
+        // 工作区 cwd 解析：相对路径基于工作区根，绝对/相对路径统一以 path.relative 严格判定越界（防 startsWith 前缀误判与 ../ 逃逸）；存在性校验（"cwd does not exist"）
         const resolveCwd = (raw?: string): string | undefined => {
           const trimmed = (raw ?? '').trim();
           if (!trimmed) {
@@ -3533,7 +3524,7 @@ export async function buildIdeToolSet(
               ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
             }));
           if (!approved) {
-            // info 用户拒绝计入连续失败（错误上限门数据源，对齐 run_command/write_file/edit_file）
+            // info 用户拒绝计入连续失败（错误上限门数据源，采用 run_command/write_file/edit_file）
             interaction.notifyUserRejection?.();
             return `error: ${failText}`;
           }
@@ -3770,7 +3761,7 @@ export async function buildIdeToolSet(
                 (res.sessionKept ? `session_id=${res.id} ` : '') +
                 `profile=${resolved.profile.name} exit_code=${res.exitCode ?? 'null'} ` +
                 `timed_out=${res.timedOut}\n---\n`;
-              // info 认证提示透出：SSH/sudo 等检测到 authPrompt 时提示模型需要交互（对齐 Async 认证检测语义）
+              // info 认证提示透出：SSH/sudo 等检测到 authPrompt 时提示模型需要交互（认证检测语义）
               if (res.authPrompt) {
                 execHeader +=
                   `\n(warning: an authentication prompt was detected in the output: "${res.authPrompt}". ` +
@@ -4056,10 +4047,10 @@ export async function buildIdeToolSet(
               );
             }
             default: {
-              // info 命令型 action：按 Async toolExecutor 语义逐 action 派发对应字段并等待回执
+              // info 命令型 action：按 toolExecutor 语义逐 action 派发对应字段并等待回执
               if (input.action === 'navigate') {
-                // info navigate 对齐 Async：target 字段（纯文本由渲染层归一为 Bing 搜索）+ newTab；
-                // info 渲染层导航无回执语义，按 Async fire-and-forget 派发（避免假超时）
+                // info navigate ：target 字段（纯文本由渲染层归一为 Bing 搜索）+ newTab；
+                // info 渲染层导航无回执语义，按 fire-and-forget 派发（避免假超时）
                 const sent = dispatchBrowserControl(hostKey, {
                   type: 'navigate',
                   target: input.url ?? '',
@@ -4069,7 +4060,7 @@ export async function buildIdeToolSet(
                   ? 'Navigation dispatched.'
                   : 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.';
               }
-              // info 其余命令按 action 组装对应字段（对齐渲染层 BrowserControlPayload 契约）
+              // info 其余命令按 action 组装对应字段（采用渲染层 BrowserControlPayload 契约）
               const command: Record<string, unknown> = { type: input.action };
               if (input.tab_id) {
                 command.tabId = input.tab_id;
@@ -4120,7 +4111,7 @@ export async function buildIdeToolSet(
                   : `error: ${errText}`;
               }
               const payload = result.result;
-              // info 截图落盘（对齐 Async toolExecutor）：dataUrl 写盘为 PNG，仅回路径元数据防 base64 灌入上下文
+              // info 截图落盘：dataUrl 写盘为 PNG，仅回路径元数据防 base64 灌入上下文
               if (
                 input.action === 'screenshotPage' &&
                 payload &&
@@ -4475,7 +4466,7 @@ export async function buildIdeToolSet(
               return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
             }
           }
-          // info 目标为目录显式拒绝（对齐 Async Not a file）：EISDIR 会被下方 readFile 吞成
+          // info 目标为目录显式拒绝（Not a file）：EISDIR 会被下方 readFile 吞成
           // info 「新建文件」分支，若延后检查会先产生垃圾快照且报错为底层 rename 失败无指引性
           const targetStat = await fs.stat(abs).catch(() => null);
           if (targetStat && !targetStat.isFile()) {
@@ -4524,8 +4515,8 @@ export async function buildIdeToolSet(
           } catch {
             /* LSP 未就绪时静默 */
           }
-          // info Created/Updated 区分 + 行数反馈（对齐 Async "Updated/Created X (N lines)"；空内容计 1 行）
-          // info 写类触碰登记（对齐 Async touchFileInThread Write/Edit 统一触发；edit_file 同款）：
+          // info Created/Updated 区分 + 行数反馈（"Updated/Created X (N lines)"；空内容计 1 行）
+          // info 写类触碰登记（touchFileInThread Write/Edit 统一触发；edit_file 同款）：
           // 侧栏文件数徽标对 write 新建文件同样计数
           onFileTouch?.(normalized);
           const lineCount = input.content.split('\n').length;
@@ -4585,7 +4576,7 @@ export async function buildIdeToolSet(
             return `error: ${msg}`;
           }
           const current = meta.text;
-          // info old==new 校验（对齐 Async：无意义编辑显式报错；replace_all 时放行——
+          // info old==new 校验（无意义编辑显式报错；replace_all 时放行——
           // 统一行尾风格等场景 old/new 相同但有替换价值）
           if (input.old_string === input.new_string && !input.replace_all) {
             return 'error: old_string and new_string are identical; nothing to change';
@@ -4597,7 +4588,7 @@ export async function buildIdeToolSet(
             input.new_string,
           );
           if (!match) {
-            // info 未命中错误附 old_string 200 字符预览与 CRLF 提示（对齐 Async 错误增强）
+            // info 未命中错误附 old_string 200 字符预览与 CRLF 提示（错误增强）
             const preview =
               input.old_string.length > 200
                 ? `${input.old_string.slice(0, 200)}…`
@@ -4691,7 +4682,7 @@ export async function buildIdeToolSet(
           // info 编辑成功信息附命中策略（容差命中的可观测性）
           const strategySuffix =
             match.strategy !== 'exact' ? ` [${match.strategy} match]` : '';
-          // info 首处命中行号（对齐 Async "Applied edit to X at line N"），供模型自校验与定位
+          // info 首处命中行号（"Applied edit to X at line N"），供模型自校验与定位
           const firstHitIndex = current.indexOf(match.matchedOld);
           const firstLine =
             firstHitIndex >= 0
@@ -4785,7 +4776,6 @@ export async function buildIdeToolSet(
           'After calling, stop generating and wait for the result. Do not repeat the same question.',
         inputSchema: z.object({
           question: z.string().min(1).describe('A single decision question'),
-          // info freeform=true 时 options 可空（对齐 Async planQuestionTool 空取默认 custom label）——
           // info 硬性 length(3) 与 freeform 语义自相矛盾，模型按 freeform 调用即被 schema 拒绝
           options: z
             .array(z.string().min(1))
@@ -4899,7 +4889,6 @@ export async function buildIdeToolSet(
             .describe('Open questions for the user'),
         }),
         execute: async (input: Record<string, unknown>): Promise<string> => {
-          // info plan 模式门控（对齐 Async planDraftTool runtime 仅 plan 注册：非 plan 会话无此工具）——
           // info agent/ask 模式误调用会把 plan 草稿标记注入正文污染渲染；mode 未传同样拒绝（不再走旧行为放行）
           if (mode !== 'plan') {
             return 'error: plan_submit_draft is only available during Plan mode sessions.';
@@ -5002,7 +4991,7 @@ export async function buildIdeToolSet(
             .describe(
               'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration',
             ),
-          // info 上下文继承委派（对齐 Async fork_context）：复制父对话可见历史进子代理 prompt
+          // info 上下文继承委派：复制父对话可见历史进子代理 prompt
           fork_context: z
             .boolean()
             .optional()
@@ -5067,18 +5056,17 @@ export async function buildIdeToolSet(
               () => controller.abort(),
             );
             subTimeoutManager.start();
-            // info 轮循环（对齐 Async managedSubagents queuedInputs 续跑）：首轮 prompt，后续轮以
+            // info 轮循环（managedSubagents queuedInputs 续跑）：首轮 prompt，后续轮以
             // info 「历史消息 + 排队输入」续跑；interrupt 中断（队列非空）不落终态，自动进入下一轮
             // info 首轮流消息（续跑轮在其后追加 assistant 产出与排队 user 消息；跨轮持续追加不重置）
             const subTurnMessages: ModelMessage[] = [];
-            // info 续跑轮上限（对齐主循环 IDE_CHAT_CONTINUATION_MAX 思路；防排队风暴无限续跑）
             let subRound = 0;
             // info 轮循环包裹 try/catch：每轮流独立超时/异常处理，continue 续跑、break 退出
             for (;;) {
               subRound += 1;
               const isContinuation = subRound > 1;
               try {
-              // info 模型继承（对齐 Async options 透传）：子代理回退本轮主对话模型，
+              // info 模型继承（options 透传）：子代理回退本轮主对话模型，
               // 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
               const resolution = resolveIdeModelRuntimeConfig(threadModelId);
               if (!resolution.ok) {
@@ -5117,14 +5105,14 @@ export async function buildIdeToolSet(
                 // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
                 writableExtraRoots,
                 referenceRoots,
-                // info 工具循环防护硬停联动子代理中止（对齐主轮二次即杀语义）
+                // info 工具循环防护硬停联动子代理中止（采用主轮二次即杀语义）
                 () => controller.abort(),
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/交互门/工具发现工具（审批/用户输入/计划提问/清单/草稿/检索发现）——
               // info 交互工具经 interaction 透传会对子 agent 开放，引发清单覆盖与跨轮挂起风险
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
-              // info run_command/terminal 不剥离（对齐 Async full profile）：子 agent 与主会话共用三档策略与
+              // info run_command/terminal 不剥离（full profile）：子 agent 与主会话共用三档策略与
               // info 同一审批流——ask 档经 agentId 审批事件透传（含超时兜底），always 档直行（与主会话一致）
               for (const nested of [
                 'TaskCreate',
@@ -5144,7 +5132,7 @@ export async function buildIdeToolSet(
               ]) {
                 delete subToolSet[nested];
               }
-              // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（对齐 Async：
+              // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（
               // info explore/explore_agent/codebase_explore 无需配置定义即只读）按只读白名单二次收敛
               const exploreProfileActive =
                 (matchedDef &&
@@ -5167,7 +5155,7 @@ export async function buildIdeToolSet(
                   }
                 }
               }
-              // info 子代理基座继承（对齐 Async managedSubagents agentSystemAppend 合并语义）：
+              // info 子代理基座继承（managedSubagents agentSystemAppend 合并语义）：
               // info 语言/工具纪律段 + 工作区规则块 + 设置域 always 规则（子代理与主代理同受规则约束；
               // info glob/manual 依赖用户消息上下文，子代理轮不适用）
               const [subRules, subConfiguredRules] = await Promise.all([
@@ -5185,7 +5173,7 @@ export async function buildIdeToolSet(
               const subBaseBlock = [SUBAGENT_BASE_SYSTEM_PROMPT, subRulesBlock]
                 .filter(Boolean)
                 .join('\n\n');
-              // info 子代理相关记忆精选（对齐 Async buildRelevantMemoryContextBlock：
+              // info 子代理相关记忆精选（
               // info 按任务 prompt 在该子代理记忆域内 LLM 精选，scope≠none 时执行，失败静默）
               let relevantAgentMemories = '';
               if (matchedDef && matchedDef.memoryScope !== 'none') {
@@ -5213,7 +5201,7 @@ export async function buildIdeToolSet(
                 }
               }
               // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
-              // info 建连重试已下沉到 native model fetchWithTransportRetry（对齐 Async agentLoop 重试位置）
+              // info 建连重试已下沉到 native model fetchWithTransportRetry（agentLoop 重试位置）
               const subStream = streamText({
                 model: createLanguageModel(resolution.config),
                 system: [
@@ -5253,7 +5241,7 @@ export async function buildIdeToolSet(
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
-                // info 子代理继承采样温度/thinking 档位/输出上限（对齐 Async managedSubagents 继承语义；
+                // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
                 // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
                 ...(() => {
                   const thinkingApply = buildIdeThinkingApply(
@@ -5277,7 +5265,7 @@ export async function buildIdeToolSet(
                   };
                 })(),
               });
-              // info 子 agent 轨迹三通道（对齐原版 managedSubagents）：
+              // info 子 agent 轨迹三通道：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
               // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
               // info ③registry messages（子 agent 自身对话骨架，TaskOutput 与快照回放数据源）
@@ -5325,7 +5313,7 @@ export async function buildIdeToolSet(
                     break;
                   }
                   case 'reasoning-delta': {
-                    // info 思考增量：liveThinking 累积 + transcript 记录（与原版 onThinkingDelta 对齐）
+                    // info 思考增量：liveThinking 累积 + transcript 记录（与 onThinkingDelta 一致）
                     const think =
                       (part as unknown as { delta?: string }).delta ?? '';
                     if (!think) {
@@ -5374,7 +5362,7 @@ export async function buildIdeToolSet(
                       ),
                       transcript: `\n[tool] ${name} ${argsJson.slice(0, 200)}\n`,
                     });
-                    // info 嵌套 tool_call 事件透传（对齐原版 nestedEmit；渲染层凭 parentToolCallId 分流）
+                    // info 嵌套 tool_call 事件透传（；渲染层凭 parentToolCallId 分流）
                     pushIdeChatEvent(nestedWinId, {
                       type: 'tool_call',
                       threadId,
@@ -5423,7 +5411,7 @@ export async function buildIdeToolSet(
                       ),
                       transcript: `\n[result] ${name} success=${success}\n`,
                     });
-                    // info 嵌套 tool_result 事件透传（对齐原版 nestedEmit；渲染层凭 parentToolCallId 分流）
+                    // info 嵌套 tool_result 事件透传（；渲染层凭 parentToolCallId 分流）
                     pushIdeChatEvent(nestedWinId, {
                       type: 'tool_result',
                       threadId,
@@ -5439,7 +5427,7 @@ export async function buildIdeToolSet(
                     break;
                   }
                   default:
-                    // info 其余事件（tool-input-start/delta 等）：暂不透传（对齐原版 nestedEmit 消费端丢弃语义）
+                    // info 其余事件（tool-input-start/delta 等）：暂不透传（nestedEmit 消费端丢弃语义）
                     break;
                 }
               }
@@ -5448,7 +5436,7 @@ export async function buildIdeToolSet(
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               const finalText = await subResult.text;
-              // info 多步任务全文用 liveOutput（text-delta 跨步累积，对齐 Async onTextDelta 跨轮累积）：
+              // info 多步任务全文用 liveOutput（text-delta 跨步累积，onTextDelta 跨轮累积）：
               // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
               const resultText =
                 (task.liveOutput ?? '').trim() ||
@@ -5461,7 +5449,7 @@ export async function buildIdeToolSet(
                   content: resultText,
                 });
               }
-              // info token 用量回填（对齐 Async lastUsage）：随快照持久化，用量面板含子代理消耗
+              // info token 用量回填：随快照持久化，用量面板含子代理消耗
               try {
                 const u = (await subResult.totalUsage) as
                   | {
@@ -5482,7 +5470,7 @@ export async function buildIdeToolSet(
               } catch {
                 /* usage 不可用时静默（非关键数据） */
               }
-              // info 排队输入续跑判定（对齐 Async managedSubagents 流结束检查 queuedInputs）：
+              // info 排队输入续跑判定（managedSubagents 流结束检查 queuedInputs）：
               // info 非空则将排队消息入对话骨架并进入下一轮（不落 completed 终态）
               const queuedFollowUps = subAgentRegistry.drainQueuedInputs(task.id);
               if (queuedFollowUps.length > 0 && subRound < SUB_AGENT_ROUND_MAX) {
@@ -5499,7 +5487,6 @@ export async function buildIdeToolSet(
               }
               // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
               clearSubAgentLiveSink(nestedWinId, threadId, task.id);
-              // info memoryScope 记忆沉淀（fire-and-forget；对齐 Async extractMemoriesToDir 蒸馏语义）：
               // info scope≠none 时 LLM 提炼可复用经验后追写 per-agent MEMORY.md，无产出/失败回退结果头部原始追加
               if (matchedDef && matchedDef.memoryScope !== 'none') {
                 try {
@@ -5554,7 +5541,7 @@ export async function buildIdeToolSet(
             } catch (err) {
               // info 异常路径清理：停止超时计时器
               subTimeoutManager.stop();
-              // info 中断语义映射（对齐 Async managedSubagents）：AbortError/中止信号 → 「已由用户中断」，
+              // info 中断语义映射：AbortError/中止信号 → 「已由用户中断」，
               // 与普通失败（网络/参数错误）区分，避免用户中止被误报为任务失败
               const rawMessage =
                 err instanceof Error ? err.message : String(err);
@@ -5564,7 +5551,7 @@ export async function buildIdeToolSet(
                 rawMessage.includes('已中止');
               const failedMessage = isAbortLike ? '已由用户中断' : rawMessage;
               // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
-              // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（对齐 Async abort 抢占语义）
+              // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（abort 抢占语义）
               if (
                 isAbortLike &&
                 task.status === 'running' &&
@@ -5601,7 +5588,7 @@ export async function buildIdeToolSet(
         description:
           'List sub-agent tasks dispatched in this thread with their statuses. Optionally filter by status.',
         inputSchema: z.object({
-          // info status 过滤（对齐 Async TaskList）：长会话任务多时快速聚焦目标状态
+          // info status 过滤：长会话任务多时快速聚焦目标状态
           status: z
             .enum(['running', 'completed', 'failed', 'stopped'])
             .optional()
@@ -5620,7 +5607,7 @@ export async function buildIdeToolSet(
           }
           return tasks
             .map((rawTask) => {
-              // info 行格式对齐 Async TaskList：状态 + id + subagentType + 摘要（prompt 头/结果摘要，含终态产出线索）
+              // info 行格式：状态 + id + subagentType + 摘要（prompt 头/结果摘要，含终态产出线索）
               const v = toSubAgentTaskView(rawTask);
               const typeTag = v.subagentType ? ` (${v.subagentType})` : '';
               const summary = v.resultSummary || v.prompt.slice(0, 80);
@@ -5647,7 +5634,7 @@ export async function buildIdeToolSet(
           'Returns the assistant outputs only (the dispatch instruction is excluded). Set last to limit to the last N messages.',
         inputSchema: z.object({
           taskId: z.string().min(1),
-          // info last 语义对齐 Async agentTools：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
+          // info last 语义：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
           last: z.number().optional().describe('Limit to the last N messages'),
         }),
         execute: async (input: {
@@ -5659,7 +5646,7 @@ export async function buildIdeToolSet(
             return `error: task not found (${input.taskId})`;
           }
           if (task.status === 'running') {
-            // info running 不再拒绝（对齐 Async 可查 partial output）：返回实时增量轨迹
+            // info running 不再拒绝（可查 partial output）：返回实时增量轨迹
             // info 优先 liveOutput（纯文本）；liveAssistantContent 含 legacy 工具标记不作返回体
             const partial =
               task.liveOutput?.trim() ||
@@ -5668,20 +5655,20 @@ export async function buildIdeToolSet(
             if (!partial) {
               return `running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
             }
-            // info 20k 尾部截断（对齐 Async 侧栏 tailText 语义）：防超长子代理输出撑爆主上下文
+            // info 20k 尾部截断（侧栏 tailText 语义）：防超长子代理输出撑爆主上下文
             if (partial.length > 20_000) {
               return `running (partial, tail only):\n${partial.slice(-20_000)}`;
             }
             return `running (partial):\n${partial}`;
           }
-          // info 对齐原版：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
+          // info ：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
           const assistantOutputs = (task.messages ?? [])
             .filter((m) => m.role === 'assistant')
             .map((m) => m.content);
           if (assistantOutputs.length === 0) {
             return task.result ?? '（无输出）';
           }
-          // info last 按消息条数截取（对齐 Async messages.slice(-tail)）
+          // info last 按消息条数截取（messages.slice(-tail)）
           const tailN =
             typeof input.last === 'number' && input.last > 0
               ? Math.floor(input.last)
@@ -5707,9 +5694,9 @@ export async function buildIdeToolSet(
           );
           // info 仅本次真正转 stopped 才通知宿主窗口；已非运行态的重复停止不再误报"已停止"
           if (stopped) {
-            // info 子任务终态时拒绝解锁其全部挂起审批（对齐 Async closeManagedAgent → abort → gate 清理，防等待器泄漏）
+            // info 子任务终态时拒绝解锁其全部挂起审批（closeManagedAgent → abort → gate 清理，防等待器泄漏）
             resolveApprovalWaitersForAgent(task.id);
-            // info 停止的子任务清空 live 三字段（与 completed/failed 终态对齐）
+            // info 停止的子任务清空 live 三字段（与 completed/failed 终态一致）
             clearSubAgentLiveSink(
               interaction?.yunaWinId ?? '',
               threadId,
@@ -5726,8 +5713,8 @@ export async function buildIdeToolSet(
             : `error: ${input.taskId} 已非运行态`;
         },
       });
-      // info 阻塞等待子任务完成（对齐 Async wait_agent：轮询终态，completed 返回产出，超时显式说明）
-      // info 已知取舍：Async 基于 waiter 回调事件驱动且支持多目标 targets 数组，IDE 单目标 1s 轮询
+      // info 阻塞等待子任务完成（轮询终态，completed 返回产出，超时显式说明）
+      // info 已知取舍：基于 waiter 回调事件驱动且支持多目标 targets 数组，IDE 单目标 1s 轮询
       // info （功能等价，长任务最多 1s 额外延迟，收益不足以引入回调注册表复杂度）
       set['wait_agent'] = aiTool({
         description:
@@ -5745,7 +5732,7 @@ export async function buildIdeToolSet(
             taskId: string;
             timeoutMs?: number;
           },
-          // info abort 联动（对齐 Async executeAgentWait）：轮次中止时立即退出轮询，防 Promise 泄漏
+          // info abort 联动：轮次中止时立即退出轮询，防 Promise 泄漏
           options?: { abortSignal?: AbortSignal },
         ): Promise<string> => {
           const maxWait = Math.min(
@@ -5777,7 +5764,6 @@ export async function buildIdeToolSet(
           }
         },
       });
-      // info 关闭子任务（对齐 Async close_agent：与 TaskStop 同语义的工具名兼容）
       set['close_agent'] = aiTool({
         description: 'Terminate a running sub-agent task (alias of TaskStop).',
         inputSchema: z.object({ taskId: z.string().min(1) }),
@@ -5795,7 +5781,7 @@ export async function buildIdeToolSet(
             '已被主 agent 关闭',
           );
           if (stopped) {
-            // info 子任务终态时拒绝解锁其全部挂起审批（对齐 Async closeManagedAgent → abort → gate 清理，防等待器泄漏）
+            // info 子任务终态时拒绝解锁其全部挂起审批（closeManagedAgent → abort → gate 清理，防等待器泄漏）
             resolveApprovalWaitersForAgent(task.id);
             clearSubAgentLiveSink(
               interaction?.yunaWinId ?? '',
@@ -5813,8 +5799,7 @@ export async function buildIdeToolSet(
             : `error: ${input.taskId} 已非运行态`;
         },
       });
-      // info 恢复子任务（对齐 Async resume_agent：已完成/失败/停止的任务以原 prompt + 上次产出 + 新指令重新派发）
-      // info 已知取舍：Async 有 TaskUpdate/send_input（向 running 任务追加消息/抢占续跑），
+      // info 已知取舍：有 TaskUpdate/send_input（向 running 任务追加消息/抢占续跑），
       // IDE 未引入——需要 queuedInputs 队列与流结束后自动续跑机制，改动面大且跨轮挂起风险与
       // 「子代理不保留 request_user_input」同源；当前以 close+TaskCreate 重派覆盖多数场景
       set['resume_agent'] = aiTool({
@@ -5839,7 +5824,7 @@ export async function buildIdeToolSet(
           if (prev.status === 'running') {
             return `error: task ${input.taskId} is still running; use wait_agent/TaskOutput first`;
           }
-          // info 完整回放执行历史（对齐 Async 原地续聊上下文完整性）：messages 多轮 assistant
+          // info 完整回放执行历史（原地续聊上下文完整性）：messages 多轮 assistant
           // 骨架（含中间步文本）优先，异常缺失回退 result；不做 4000 截断（截断丢上下文致续跑漂移）
           const historyText =
             (prev.messages ?? [])
@@ -5859,7 +5844,6 @@ export async function buildIdeToolSet(
             .filter(Boolean)
             .join('\n\n');
           // info 复用 TaskCreate 派发路径（新任务新 id，不破坏原任务归档）；
-          // info 回传原任务 subagentType（对齐 Async resume 原地续跑保留定义：恢复定义提示/记忆/只读 profile）
           const taskCreateTool = set['TaskCreate'] as unknown as {
             execute: (
               input: {
@@ -5880,7 +5864,7 @@ export async function buildIdeToolSet(
           );
         },
       });
-      // info 向运行中子任务注入输入（对齐 Async send_input：排队 + interrupt 抢占续跑；
+      // info 向运行中子任务注入输入（排队 + interrupt 抢占续跑；
       // info 终态任务不受理——原地重启属 resume_agent 语义，二者互补）
       set['send_input'] = aiTool({
         description:
@@ -5932,7 +5916,7 @@ export async function buildIdeToolSet(
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
   try {
     const runtimeInfos = McpClientRuntime.getAllRuntimeInfos();
-    // info 连接中 server 的 id/显示名双口径表（对齐 Async getClientByServerRef：模型从工具名
+    // info 连接中 server 的 id/显示名双口径表（模型从工具名
     // 看到的是 name，按 name 传入时需可解析）
     const allServerConfigs = await McpServerStore.getAll();
     const nameById = new Map(allServerConfigs.map((s) => [s.id, s.name]));
@@ -5943,7 +5927,7 @@ export async function buildIdeToolSet(
         name: nameById.get(id) || String(info.serverId || id),
       }));
     const connectedServerIds = connectedServers.map((s) => s.id);
-    // info server 引用解析：id 或显示名均可命中（对齐 Async getClientByServerRef）
+    // info server 引用解析：id 或显示名均可命中
     const resolveConnectedServerRef = (ref: string): string | null => {
       const byId = connectedServers.find((s) => s.id === ref);
       if (byId) {
@@ -5964,7 +5948,7 @@ export async function buildIdeToolSet(
             .describe('MCP server id or display name (omit for all)'),
         }),
         execute: async (input: { server?: string }): Promise<string> => {
-          // info server 存在性校验（对齐 Async No connected server matches 文案）：
+          // info server 存在性校验（No connected server matches 文案）：
           // 区分「server 不存在/未连接」与「无资源」，防模型把配置错误当空池
           const resolvedServer = input.server
             ? resolveConnectedServerRef(input.server)
@@ -5999,7 +5983,7 @@ export async function buildIdeToolSet(
           server: string;
           uri: string;
         }): Promise<string> => {
-          // info 区分「不存在/未连接」（对齐 Async MCP server not found / not connected 文案）
+          // info 区分「不存在/未连接」（MCP server not found / not connected 文案）
           const resolvedServer = resolveConnectedServerRef(input.server);
           if (!resolvedServer) {
             return `error: MCP server not found: ${input.server}（已连接: ${connectedServers.map((s) => `${s.id}(${s.name})`).join(', ') || '无'}）`;
@@ -6009,7 +5993,7 @@ export async function buildIdeToolSet(
               resolvedServer,
               input.uri,
             );
-            // info 多 content 块资源逐块序列化拼接（对齐 Async 整体返回语义，多块不再静默丢弃）
+            // info 多 content 块资源逐块序列化拼接（整体返回语义，多块不再静默丢弃）
             const blocks = content.contents ?? [];
             if (blocks.length > 1) {
               const parts = blocks.map((block, i) => {
@@ -6029,7 +6013,6 @@ export async function buildIdeToolSet(
               return parts.join('\n\n');
             }
             if (typeof content.text === 'string') {
-              // info 32KB 截断（与 mcpResultToTextSummary 同口径，对齐 Async 资源落盘阈值）：
               // 防超大资源文本撑爆模型上下文
               if (content.text.length > MAX_MCP_RESULT_SUMMARY_LENGTH) {
                 return `${content.text.slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH)}\n...[资源内容过长已截断，原始长度 ${content.text.length} 字符]`;
@@ -6061,7 +6044,7 @@ export async function buildIdeToolSet(
     description: string;
     paramsSummary: string;
   }> = [];
-  // info 单工具 schema 序列化体积上限（字符；对齐结果侧 32K 摘要口径）——
+  // info 单工具 schema 序列化体积上限（字符；采用结果侧 32K 摘要口径）——
   // 延迟装配只解决工具数量爆炸，超大 schema（如 server 内嵌大枚举/长描述）被内联或发现后
   // 仍会每轮请求全量携带，此处骨架化：保留参数键名/类型/required，丢弃细节约束与描述
   const MCP_TOOL_SCHEMA_MAX_CHARS = 32_768;
@@ -6107,7 +6090,7 @@ export async function buildIdeToolSet(
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
       // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单；
-      // info 源级 force-prompt 优先于一切自动批准（对齐 host 路径 McpToolAdapter：disabledAutoApproveTools
+      // info 源级 force-prompt 优先于一切自动批准（采用 host 路径 McpToolAdapter：disabledAutoApproveTools
       // info 命中的工具必须走审批，修复 IDE 循环绕过源级强制审批策略的安全缺口）
       const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
       const autoApproved =
@@ -6143,11 +6126,11 @@ export async function buildIdeToolSet(
               normalizeOversizedMcpSchema(mcpTool.inputSchema),
             ),
             execute: async (input) => {
-              // info aborted 预检（对齐 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
+              // info aborted 预检（采用 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
               if (interaction?.signal?.aborted) {
                 return 'error: session aborted';
               }
-              // info 取消传播（对齐 Async execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
+              // info 取消传播（execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
               // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
               const callId = `ide-${server.id}-${mcpTool.name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
               const onSessionAbort = (): void => {
@@ -6208,7 +6191,6 @@ export async function buildIdeToolSet(
             .string()
             .min(1)
             .describe('搜索关键词，如"数据库"、"飞书"、"浏览器"'),
-          // info server/limit 参数（对齐 Async agentTools：limit 缺省 8 上限 12）
           server: z
             .string()
             .optional()
@@ -6225,7 +6207,7 @@ export async function buildIdeToolSet(
           server?: string;
           limit?: number;
         }): Promise<string> => {
-          // info 评分对齐 Async toolSearchTool scoreTool 双层结构：
+          // info 评分toolSearchTool scoreTool 双层结构：
           // 整查询 name=== +120 / name.includes +60 / text.includes +25；
           // 逐词 name.startsWith +20 / name.includes +12 / text.includes +6；
           // text = 名称 + 描述 + 参数名概要
@@ -6275,11 +6257,11 @@ export async function buildIdeToolSet(
             discovered.push(...newNames);
           }
           if (hits.length === 0) {
-            // info 未命中附池总数（对齐 Async availableDeferredTools 统计）：
+            // info 未命中附池总数（availableDeferredTools 统计）：
             // 模型可区分「关键词不对」与「池为空」
             return `未找到匹配 "${input.query}" 的 MCP 工具（当前可发现工具共 ${registeredMcpMeta.length} 个，可换关键词重试）`;
           }
-          // info 命中同样附池总数（对齐 Async availableDeferredTools 字段）：模型可感知池规模
+          // info 命中同样附池总数（availableDeferredTools 字段）：模型可感知池规模
           return (
             `（当前可发现工具共 ${registeredMcpMeta.length} 个）\n` +
             hits
@@ -6297,7 +6279,7 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 工具注入失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  // info omp 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 omp 原版五件套接管
+  // info omp 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 omp 五件套接管
   // info omp 工具以原名注入（read/write/edit/grep/glob），描述/参数与 omp 官方契约一致；执行经 Bun worker RPC
   if (workspaceRoot && getAiToolsMode() === 'omp') {
     delete set.read_file;
@@ -6458,7 +6440,7 @@ function buildIdeCreatorRoleDefinition(
   }
 }
 
-/** subagent 创建向导静态定义（原版协议：规格写入 .yuna/agent.json 的 subagents 数组） */
+/** subagent 创建向导静态定义（规格写入 .yuna/agent.json 的 subagents 数组） */
 const IDE_SUBAGENT_CREATOR_DEFINITION = `你是子代理创建向导。请根据用户描述，把子代理规格写入工作区配置文件。
 
 ## 写入协议（必须遵守）
@@ -6505,7 +6487,7 @@ function loadIdeCreatorRoleDefinition(
   );
 }
 
-/** 工作区树摘要枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏对齐 gitContext 缓存） */
+/** 工作区树摘要枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏与 gitContext 缓存一致） */
 const treeFilesCacheByRoot = new Map<string, { files: string[]; ts: number }>();
 const TREE_FILES_CACHE_TTL_MS = 30_000;
 
@@ -6541,7 +6523,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
     index = '';
   }
   if (index && index.trim().length > 0) {
-    // info 索引截断保护（200 行 / 25KB，对齐原版 memdir 语义）
+    // info 索引截断保护（200 行 / 25KB，memdir 语义）
     const safeIndex = truncateEntrypointContent(index);
     return (
       `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
@@ -6551,7 +6533,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
       safeIndex
     );
   }
-  // info 空态冷启动（对齐 Async memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
+  // info 空态冷启动（memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
   // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
   return (
     `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
@@ -6610,7 +6592,7 @@ async function buildIdeSystemPrompt(
   if (roleDefinition) {
     sections.push(roleDefinition);
   }
-  // info 计划执行模式：优先按 fromAbsPath 读盘上最新计划（对齐 Async register fromAbsPath 优先语义；
+  // info 计划执行模式：优先按 fromAbsPath 读盘上最新计划（register fromAbsPath 优先语义；
   // info 渲染端 inlineMarkdown 是提交时快照，计划保存后可能已再编辑），读盘失败回退快照
   if (planExecute?.inlineMarkdown?.trim() || planExecute?.fromAbsPath?.trim()) {
     const title = planExecute.planTitle?.trim() || '执行计划';
@@ -6639,7 +6621,7 @@ async function buildIdeSystemPrompt(
     if (!planMarkdown.trim()) {
       planMarkdown = planExecute.inlineMarkdown ?? '';
     }
-    // info 注入前截断保护（对齐 Async MAX_PLAN_EXECUTE_INJECT_CHARS 200K：防超大计划挤占上下文预算）
+    // info 注入前截断保护（MAX_PLAN_EXECUTE_INJECT_CHARS 200K：防超大计划挤占上下文预算）
     if (planMarkdown.length > PLAN_EXECUTE_INJECT_MAX_CHARS) {
       planMarkdown =
         planMarkdown.slice(0, PLAN_EXECUTE_INJECT_MAX_CHARS) +
@@ -6723,7 +6705,7 @@ interface IdeRefPart {
 
 /**
  * 读取附件图片为 dataURL（虚拟路径越界/文件缺失返回 null；发送前压缩防 provider base64 限制）
- * @returns stale = 附加时缓存 sha256 非空且与磁盘当前内容不符（对齐 Async sendResolved stale 语义）
+ * @returns stale = 附加时缓存 sha256 非空且与磁盘当前内容不符（sendResolved stale 语义）
  */
 async function readAttachmentDataUrl(
   relPath: string,
@@ -6735,7 +6717,7 @@ async function readAttachmentDataUrl(
   try {
     const target = path.join(getAttachmentDir(), path.basename(relPath));
     const buf = await fs.readFile(target);
-    // info stale 判定（对齐 Async sendResolved resolveImagePart）：附加时缓存指纹与磁盘不符 =
+    // info stale 判定（sendResolved resolveImagePart）：附加时缓存指纹与磁盘不符 =
     // 附件文件在附加后已被修改——模型按当前内容理解，附提示防新旧视觉信息混淆
     const diskSha256 = createHash('sha256').update(buf).digest('hex');
     const stale = Boolean(expectedSha256) && expectedSha256 !== diskSha256;
@@ -6746,7 +6728,7 @@ async function readAttachmentDataUrl(
         : ['png', 'webp', 'gif'].includes(ext)
           ? `image/${ext}`
           : 'application/octet-stream';
-    // info 发送前预处理（对齐 Async preprocessImageForSend）：长边 2048/4MB 内压缩，
+    // info 发送前预处理：长边 2048/4MB 内压缩，
     // 超限大图不再直发 base64（Anthropic 5MB/8000px 直接 400）；失败回退原图尽力交付
     let outBuf: Buffer = buf;
     let outMime = mime;
@@ -6807,7 +6789,7 @@ async function buildModelMessage(
       ref.sha256,
     );
     if (dataUrl) {
-      // info stale 提示（对齐 Async sendResolved stale 语义）：附件文件已被修改时显式声明，
+      // info stale 提示（sendResolved stale 语义）：附件文件已被修改时显式声明，
       // 防模型把当前内容当作附加时的原始版本
       if (stale) {
         sections.push({
@@ -6859,7 +6841,7 @@ function buildIdePlatformResolution(
       ...(platform.headers ? { headers: platform.headers } : {}),
     },
     maxOutputTokens:
-      // info 输出上限钳制（对齐 Async modelResolve：缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
+      // info 输出上限钳制（缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
         ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
         : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
@@ -6971,7 +6953,7 @@ export function resolveIdeModelRuntimeConfig(
         ? ('google-gemini' as const)
         : ('openai-completions' as const);
 
-  // info OAuth provider 请求形态路由（对齐 Async 请求期适配语义）：
+  // info OAuth provider 请求形态路由（请求期适配语义）：
   // info codex → openai-responses 协议 + ChatGPT codex 后端（Bearer + Codex 客户端标识头）；
   // info claude/antigravity → 保留原协议，oauthAuth 透传 modelFactory 做请求形态适配
   const oauthRecord =
@@ -6998,7 +6980,6 @@ export function resolveIdeModelRuntimeConfig(
             : {}),
         }
       : undefined;
-  // info codex OAuth 走 Responses 协议 + ChatGPT codex 后端（对齐 Async CODEX_BASE_URL + buildCodexOAuthHeaders）
   const isCodexOauth = oauthConfig?.provider === 'codex';
   // info claude/antigravity OAuth 官方端点缺省（vendorId=custom 的回退链不适合 OAuth 端点）
   const oauthBaseUrl =
@@ -7009,11 +6990,9 @@ export function resolveIdeModelRuntimeConfig(
         : undefined;
   const oauthHeaders: Record<string, string> | undefined = isCodexOauth
     ? {
-        // info Codex 客户端标识（对齐 Async buildCodexOAuthHeaders：Originator/UA/Session_id/账户 id）
         Originator: 'codex-tui',
         'User-Agent':
           'codex-tui/0.118.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9 (codex-tui; 0.118.0)',
-        // info 每请求会话 id（对齐 Async Session_id: randomUUID）
         Session_id: randomUUID(),
         ...(typeof oauthRecord?.accountId === 'string' && oauthRecord.accountId
           ? { 'Chatgpt-Account-Id': oauthRecord.accountId }
@@ -7041,7 +7020,7 @@ export function resolveIdeModelRuntimeConfig(
       ...(oauthHeaders ? { headers: oauthHeaders } : {}),
     },
     maxOutputTokens:
-      // info 输出上限钳制（对齐 Async clampMaxOutputTokens 与平台分支同语义：
+      // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：
       // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
       typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
         ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
@@ -7053,7 +7032,7 @@ export function resolveIdeModelRuntimeConfig(
   };
 }
 
-/** 计划执行载荷（形状对齐渲染端 ChatPlanExecutePayload；fromAbsPath 渲染端备用，服务端用 inlineMarkdown） */
+/** 计划执行载荷（形状与渲染端 ChatPlanExecutePayload 一致；fromAbsPath 渲染端备用，服务端用 inlineMarkdown） */
 export interface IdePlanExecutePayload {
   inlineMarkdown?: string;
   planTitle?: string;
@@ -7074,7 +7053,7 @@ export interface IdeChatTurnOptions {
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
   workspaceRoot?: string;
-  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展 + 工具提示呈现；对齐 VS Code 多根 folder 语义） */
+  /** 多根工作区参考项目根（只读白名单 + glob/grep 候选扩展 + 工具提示呈现；多根 folder 语义） */
   referenceRoots?: string[];
   /** 多根工作区可写额外根（参考项目根按 referencesEditable 门禁由调用方过滤后传入；写工具白名单扩展） */
   writableExtraRoots?: string[];
@@ -7121,15 +7100,15 @@ export interface IdeChatTurnOptions {
   skillToolState?: { completed: number; baseline: number };
   /** 技能抽取累计状态回调（轮末发射，触发抽取时基线重置为当前累计；供调用方持久化） */
   onSkillToolState?: (state: { completed: number; baseline: number }) => void;
-  /** 线程级 token 用量回调（轮末发射；对齐 Async accumulateTokenUsage，侧栏徽标数据源） */
+  /** 线程级 token 用量回调（轮末发射；侧栏徽标数据源） */
   onUsage?: (usage: {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
   }) => void;
-  /** 线程文件触碰回调（写类工具成功后发射；对齐 Async touchFileInThread，文件数徽标数据源） */
+  /** 线程文件触碰回调（写类工具成功后发射；文件数徽标数据源） */
   onFileTouch?: (relPath: string) => void;
-  /** 记忆抽取结算回调（对齐 Async runExtractionOnce：success/empty 推进基线，failed 不推进下轮重抽） */
+  /** 记忆抽取结算回调（success/empty 推进基线，failed 不推进下轮重抽） */
   onMemoryExtractSettled?: (outcome: MemoryExtractionOutcome) => void;
 }
 
@@ -7174,7 +7153,7 @@ export function readIdeMemoryExtractionThresholds(): IdeMemoryExtractionThreshol
 /**
  * 会话结束后异步抽取记忆（fire-and-forget）：
  * 非流式调用模型产出 JSON 记忆条目，写入 memdir 并重建入口索引。
- * 容量语义（对齐原版）：抽取源由调用方传入自基线起的非系统消息（≤12 条 / 16000 字符）；
+ * 容量语义：抽取源由调用方传入自基线起的非系统消息（≤12 条 / 16000 字符）；
  * 单次产出 ≤5 条；支持子目录文件名；响应支持 forget 遗忘列表；inFlight/rerun 去重。
  */
 /** 模块级抽取去重队列（threadKey → inFlight/rerunRequested） */
@@ -7294,11 +7273,11 @@ async function extractMemoriesAfterTurn(params: {
   /** 自抽取基线起的非系统消息（调用方经 collectBaselineMessages 裁剪） */
   sourceMessages: MemorySourceMessage[];
   threadKey: string;
-  /** 结算回调（对齐 Async：success/empty 由调用方推进基线，failed 不推进下轮重抽；无新增消息不结算） */
+  /** 结算回调（success/empty 由调用方推进基线，failed 不推进下轮重抽；无新增消息不结算） */
   onSettled?: (outcome: MemoryExtractionOutcome) => void;
 }): Promise<void> {
   enqueueMemoryExtraction(params.threadKey, async () => {
-    // info 无新增可抽消息：不结算基线（对齐 Async recentBlock 空 → 直接返回，下轮判定自然覆盖）
+    // info 无新增可抽消息：不结算基线（recentBlock 空 → 直接返回，下轮判定自然覆盖）
     if (params.sourceMessages.length === 0) {
       return;
     }
@@ -7308,7 +7287,7 @@ async function extractMemoriesAfterTurn(params: {
         .map((m) => `### ${m.role}\n${m.content}`)
         .join('\n\n')
         .slice(0, MEMORY_SOURCE_MAX_CHARS);
-      // info 既有记忆清单注入（对齐 Async Existing memories）：模型优先更新既有主题而非
+      // info 既有记忆清单注入（Existing memories）：模型优先更新既有主题而非
       // 重复新建，forget 才能给出真实文件名（此前 forget 规则悬空——模型无从得知文件名）
       let memoryManifest = '';
       try {
@@ -7326,7 +7305,7 @@ async function extractMemoriesAfterTurn(params: {
       } catch {
         memoryManifest = '（暂无既有记忆）';
       }
-      // info 输出预算有意放宽（Async 为 700）：抽取 prompt 含完整中文正文条目，700 易截断产生畸形 JSON
+      // info 输出预算有意放宽（原为 700）：抽取 prompt 含完整中文正文条目，700 易截断产生畸形 JSON
       const maxOutputTokens = 2048;
       const result = await generateText({
         model: createLanguageModel(params.config),
@@ -7340,7 +7319,7 @@ async function extractMemoriesAfterTurn(params: {
           '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
         prompt: `【既有记忆清单】\n${memoryManifest}\n\n【自上次抽取以来的对话】\n${sourceText}`,
         maxOutputTokens,
-        // info 抽取任务确定性输出（对齐 Async temp 0）
+        // info 抽取任务确定性输出（temp 0）
         temperature: 0,
       });
       const { notes, forget } = parseMemoryExtractionResponse(result.text);
@@ -7367,7 +7346,7 @@ async function extractMemoriesAfterTurn(params: {
           `[ide-agent] 记忆抽取完成: written=${written.length}, forget=${forget.length}`,
         );
       } else {
-        // info 空产出可观测（对齐 Async 空抽取推进基线语义）：区分模型认为无可记忆与解析失败
+        // info 空产出可观测（空抽取推进基线语义）：区分模型认为无可记忆与解析失败
         aiLogger.info(
           `[ide-agent] 记忆抽取空产出: notes=0, forget=0, 响应 ${result.text.length} 字符, 来源 ${params.sourceMessages.length} 条`,
         );
@@ -7378,14 +7357,14 @@ async function extractMemoriesAfterTurn(params: {
         `[ide-agent] 记忆抽取失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      // info 结算上报：调用方据结局推进基线（对齐 Async failed 不推进 → 下轮重抽）
+      // info 结算上报：调用方据结局推进基线（failed 不推进 → 下轮重抽）
       params.onSettled?.(outcome);
     }
   });
 }
 
 /**
- * 子代理记忆蒸馏（对齐 Async managedSubagents extractMemoriesToDir）：
+ * 子代理记忆蒸馏（managedSubagents extractMemoriesToDir）：
  * 任务完成后按任务 prompt + 结果提炼可复用经验（≤2 条），失败返回 null 由调用方回退原始追加
  */
 async function distillAgentMemoryEntries(params: {
@@ -7403,7 +7382,7 @@ async function distillAgentMemoryEntries(params: {
         '只输出严格 JSON：{"entries": ["一行经验"]}，最多 2 条，每条不超过 160 字。禁止其他文本。',
       prompt: `【任务】\n${params.taskPrompt.slice(0, 2000)}\n\n【执行结果】\n${params.resultText.slice(0, 4000)}`,
       maxOutputTokens: 256,
-      // info 蒸馏任务确定性输出（对齐 Async 抽取 temp 0）
+      // info 蒸馏任务确定性输出（抽取 temp 0）
       temperature: 0,
     });
     const match = /\{[\s\S]*\}/.exec(result.text);
@@ -7455,7 +7434,7 @@ export function isIdeChatRunning(threadId: string): boolean {
   return runningTurns.has(threadId);
 }
 
-// info 只读工具集合：跳过参数增量发射（照搬上游节流策略，防 IPC 风暴；与团队专家只读子集对齐）
+// info 只读工具集合：跳过参数增量发射（采用节流策略，防 IPC 风暴；与团队专家只读子集一致）
 const READ_ONLY_IDE_TOOLS = new Set<string>([
   'read_file',
   'read',
@@ -7474,7 +7453,7 @@ const READ_ONLY_IDE_TOOLS = new Set<string>([
 /**
  * 从适配器 tool-result 载荷提取（降级文本, 结构化结果）。
  * 兼容两种形状：适配器直出的纯文本值；AI SDK ToolResultOutput 的 {type:'content'|'text', value} 形状。
- * content 形状的多模态块（text/media）提取为 resultStructured 持久化（对齐原版 structuredContent 语义）。
+ * content 形状的多模态块（text/media）提取为 resultStructured 持久化（structuredContent 语义）。
  */
 function extractToolResultPayload(raw: unknown): {
   resultText: string;
@@ -7540,12 +7519,12 @@ export function abortIdeChat(threadId: string): void {
   }
   // info 联动解锁全部挂起交互门（审批/用户输入/计划提问/错误上限），防 Promise 泄漏；
   // info 无条件执行：轮次异常退出会留下孤儿 waiter（runningTurns 无条目但 waiter 表仍挂起），
-  // 条件清理会让 chat:abort 对其 no-op（对齐 Async 无条件清理全部 waiter 表）
+  // 条件清理会让 chat:abort 对其 no-op（无条件清理全部 waiter 表）
   abortInteractionWaitersForThread(threadId);
-  // info 联动中止后台子代理任务（对齐 Async closeManagedAgentsForThread）：否则用户中止主对话后
+  // info 联动中止后台子代理任务：否则用户中止主对话后
   // info 子任务继续消耗 token 并执行写类工具直到自然结束
   stopSubAgentTasksForThread(threadId, '主对话已中止');
-  // info 联动取消后台任务（auto-background 命令）：中止语义对齐 omp（会话终止即取消全部任务），
+  // info 联动取消后台任务（auto-background 命令）：中止语义（会话终止即取消全部任务），
   // 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU
   cancelIdeAsyncJobsForThread(threadId, '主对话已中止');
 }
@@ -7872,7 +7851,7 @@ export async function runIdeChatTurn(
   // info 本轮显式触发的技能 slug（成功/失败路径回写成功率共用；作用域提升到 try 外供 catch 读取）
   let turnUsedSkillSlug: string | undefined;
   const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () => {
-    // info 标记超时来源（对齐 Async 超时与用户中止分离语义）：收尾分支据此推错误提示，
+    // info 标记超时来源（超时与用户中止分离语义）：收尾分支据此推错误提示，
     // info 不再静默记为「用户中止」（Async：timeoutAc 独立 → onError 提示用户）
     timedOut = true;
     controller.abort();
@@ -7884,7 +7863,7 @@ export async function runIdeChatTurn(
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
-    // info 窗口解析链（对齐 Async getContextWindowForModel）：env > [1m] > 用户手填 > 模型家族启发式 > 100k 缺省
+    // info 窗口解析链：env > [1m] > 用户手填 > 模型家族启发式 > 100k 缺省
     const contextWindowTokens =
       typeof resolution.contextWindowTokens === 'number' &&
       resolution.contextWindowTokens > 0
@@ -7991,7 +7970,7 @@ export async function runIdeChatTurn(
         options.creatorDetail,
       ),
     );
-    // info system 静态/动态分块（对齐 Async composeSystemSections + buildAnthropicSystemForApi）：
+    // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：
     // info baseSystem 为静态段挂缓存；动态段（轮次注入的技能/规则/git 快照/记忆 + MCP 指引）不挂缓存，
     // info 防任一动态源漂移令整个 system 缓存失效
     const isAnthropicProtocol =
@@ -8026,11 +8005,11 @@ export async function runIdeChatTurn(
         }),
       options.discoveredTools,
       options.onDiscoverTools,
-      // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（对齐 Async options 透传）
+      // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（options 透传）
       options.modelId,
-      // info 写类工具触碰登记透传：侧栏文件数徽标数据源（对齐 Async touchFileInThread）
+      // info 写类工具触碰登记透传：侧栏文件数徽标数据源
       options.onFileTouch,
-      // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（对齐 Async 按模式注册）
+      // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（按模式注册）
       options.mode,
       // info 本轮可读资源根透传：skill/command 目录 + 多根参考项目根（只读白名单）
       [...prep.readableRoots, ...(options.referenceRoots ?? [])],
@@ -8038,10 +8017,10 @@ export async function runIdeChatTurn(
       options.writableExtraRoots,
       // info 多根参考项目根透传：glob/grep 候选扩展与工具描述呈现
       options.referenceRoots,
-      // info 工具循环防护硬停：halt 判定时中止当前轮次（对齐 omp 二次即杀语义）
+      // info 工具循环防护硬停：halt 判定时中止当前轮次（二次即杀语义）
       () => controller.abort(),
     );
-    // info 非全量模式只读硬约束（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
+    // info 非全量模式只读硬约束（仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
     // info 同时剥离 MCP 动态工具与 tool_search（不挂载外部能力）；
     // info 修复：ask/debug 此前仅剥 MCP 保留内置写类工具，prompt 声明「没有工作区工具」与实际矛盾
@@ -8056,7 +8035,7 @@ export async function runIdeChatTurn(
         }
       }
     }
-    // info MCP 延迟发现指引（对齐 Async appendMcpToolsSystemHint）：MCP 工具超阈值被剥离为
+    // info MCP 延迟发现指引：MCP 工具超阈值被剥离为
     // info 按需加载时，system 显式告知发现方式，防模型对「列表外还有集成工具」无感知
     const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
       ? '## MCP 工具（按需加载）\n' +
@@ -8067,7 +8046,6 @@ export async function runIdeChatTurn(
     const dynamicTail = [prep.systemAppend, mcpHintBlock]
       .filter(Boolean)
       .join('\n\n');
-    // info Anthropic prompt cache 开关（对齐 Async isAnthropicPromptCachingEnabled）：
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
     const anthropicCacheEnabled =
       isAnthropicProtocol && isAnthropicPromptCachingEnabled();
@@ -8098,7 +8076,6 @@ export async function runIdeChatTurn(
       resolution.config.modelId,
       resolution.maxOutputTokens,
     );
-    // info Anthropic thinking 联动（对齐 Async anthropicEffectiveTemperature/MaxTokens）：
     // info 开启思考时温度强制 1、输出上限抬到 budget 之上（官方 API 校验 budget_tokens < max_tokens）
     const anthropicThinkingConstraints =
       resolution.thinkingLevel !== 'off' && isAnthropicProtocol
@@ -8115,11 +8092,11 @@ export async function runIdeChatTurn(
       tools,
       stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
       abortSignal: controller.signal,
-      // info 重试统一由传输层 fetchWithTransportRetry 兜底（对齐 Async maxRetries:0），关闭 AI SDK 层重试防叠加放大
+      // info 重试统一由传输层 fetchWithTransportRetry 兜底（0），关闭 AI SDK 层重试防叠加放大
       maxRetries: 0,
       temperature:
         anthropicThinkingConstraints?.temperature ??
-        // info OpenAI 推理模型（gpt-5/o1/o3/o4）温度强制 1（对齐 Async thinkingLevel，非 1 值官方 API 400）
+        // info OpenAI 推理模型（gpt-5/o1/o3/o4）温度强制 1（非 1 值官方 API 400）
         (isReasoningModelFixedTemperature(resolution.config.modelId)
           ? 1
           : temperatureForIdeComposerMode(parseIdeComposerMode(options.mode))),
@@ -8139,7 +8116,7 @@ export async function runIdeChatTurn(
     // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
     registerThreadRecentMessages(threadId, turnMessages);
     // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
-    // info 建连重试已下沉到 native model fetchWithTransportRetry（对齐 Async agentLoop 重试位置）
+    // info 建连重试已下沉到 native model fetchWithTransportRetry（agentLoop 重试位置）
     let streamResult: StreamTextResult<ToolSet, never> = streamText({
       ...streamBaseParams,
       messages: turnMessages,
@@ -8155,7 +8132,7 @@ export async function runIdeChatTurn(
     interaction.notifyUserRejection = () => {
       consecutiveToolFailures += 1;
     };
-    // info 待回灌模型 hint（错误上限门用户补充说明；对齐 Async conversation.push user feedback——
+    // info 待回灌模型 hint（错误上限门用户补充说明；conversation.push user feedback——
     // info SDK 内部循环无法插消息，附加到下一个工具结果文本是下一轮模型必然读取的通道）
     let pendingModelHint = '';
     /** 错误上限门公共实现（tool-error 与 error: 前缀结果共用） */
@@ -8264,7 +8241,7 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-call': {
-          // info 工具执行窗口暂停 idle watchdog（对齐 Async：工具/审批挂起不受 idle 计时约束，
+          // info 工具执行窗口暂停 idle watchdog（工具/审批挂起不受 idle 计时约束，
           // 长审批等待不再被误杀整轮）；hard 计时保持
           timeoutManager.pause();
           const argsJson = JSON.stringify(evt.args ?? {});
@@ -8303,7 +8280,7 @@ export async function runIdeChatTurn(
           timeoutManager.resume();
           // info 结果回填构建器：兼容纯文本与 AI SDK content 多模态形状，结构化结果一并持久化
           const extracted = extractToolResultPayload(evt.result);
-          // info 超大结果落盘（对齐 Async toolResultPersistence）：写盘 + preview 替换，
+          // info 超大结果落盘：写盘 + preview 替换，
           // 模型经 read_file 回读完整原文；失败降级内存截断不中断回合
           const persisted = await persistLargeToolResultIfNeeded({
             toolName: evt.toolName,
@@ -8321,10 +8298,10 @@ export async function runIdeChatTurn(
             evt.toolCallId ?? '',
             persisted.resultText + hintText,
             true,
-            // info 持久化发生时清空结构化结果（对齐 Async structuredContent 清空，防预算旁路）
+            // info 持久化发生时清空结构化结果（structuredContent 清空，防预算旁路）
             persisted.persisted ? undefined : extracted.resultStructured,
           );
-          // info error: 前缀结果计入连续失败（对齐 Async result.isError 计数口径——
+          // info error: 前缀结果计入连续失败（result.isError 计数口径——
           // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
           if (extracted.resultText.startsWith('error:') || hintText) {
             consecutiveToolFailures += 1;
@@ -8437,7 +8414,7 @@ export async function runIdeChatTurn(
         timeoutManager.onChunk();
         // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
         // info 工具事件不透传 UI 卡片（续写轮以补文本为主），但登记进结构化构建器——
-        // info 对齐 Async「执行痕迹必须完整记录」：漏记会导致落库回放丢失该调用与结果
+        // info 「执行痕迹必须完整记录」：漏记会导致落库回放丢失该调用与结果
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           turnBuilder.pushTool(
@@ -8519,7 +8496,7 @@ export async function runIdeChatTurn(
         `[ide-agent] 流 stall 观测: threadId=${threadId}, stalls=${streamStats.stallCount}, totalStallMs=${streamStats.stallTotalMs}`,
       );
     }
-    // info 用户中止的轮次按 aborted 收尾（对齐 Async agentLoop 中止独立路径，onDone 前显式检查）：
+    // info 用户中止的轮次按 aborted 收尾（agentLoop 中止独立路径，onDone 前显式检查）：
     // info AI SDK 中止不发 error 事件、事件循环正常走完，不在此检查会把中止轮记成 completed。
     // info done 事件仍需推送：渲染层 abort 流程「由后端 done/error 收尾正文流式状态」，部分产出
     // info 提交进消息列表、文件变更审阅卡也依赖该事件；onSettled('aborted') 保证轮次记账不记 completed
@@ -8547,7 +8524,7 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 超时中止补推错误提示（对齐 Async onError「连接超时」语义）；用户中止无提示
+      // info 超时中止补推错误提示（onError「连接超时」语义）；用户中止无提示
       if (timedOut) {
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
@@ -8591,7 +8568,7 @@ export async function runIdeChatTurn(
     );
 
     // info 步数耗尽且末轮停在 tool-calls：AI SDK 已执行完最后一批工具但模型无机会消费结果，
-    // info 补推与 Async agentLoop 一致的停止提示（对齐「已达到单次对话最大工具轮次」文案），
+    // info 补推与 agentLoop 一致的停止提示（一致「已达到单次对话最大工具轮次」文案），
     // info 避免轮次看似正常完成却既无结论也无停止原因
     if (summary.finishReason === 'tool-calls' && !controller.signal.aborted) {
       const stepNotice = `⚠ 已达到单次对话最大工具步数（${resolveIdeAgentMaxSteps()}），自动停止。请发送新消息继续。`;
@@ -8605,7 +8582,6 @@ export async function runIdeChatTurn(
       turnBuilder.appendText(`\n\n${stepNotice}`);
     }
 
-    // info 按 step 累加 token 用量（totalUsage 部分 Provider 不可靠，对齐 usageObserver 策略）
     // info 截断续写场景逐轮流累加（各轮 steps 独立，跨轮求和还原真实消耗）
     let inputTokens = 0;
     let outputTokens = 0;
@@ -8631,7 +8607,6 @@ export async function runIdeChatTurn(
       inputTokens > 0 || outputTokens > 0
         ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
         : undefined;
-    // info prompt cache 断崖观测（对齐 Async observeAnthropicPromptCacheUsage）：
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
 
@@ -8647,7 +8622,7 @@ export async function runIdeChatTurn(
         cacheWrite: usage.cacheWriteTokens,
         mode: options.mode ?? 'agent',
       });
-      // info 线程级用量回调（对齐 Async accumulateTokenUsage）：chatRpc 累加落库侧栏徽标；
+      // info 线程级用量回调：chatRpc 累加落库侧栏徽标；
       // info 此前回调接线断裂导致 thread.tokenUsage 恒 0
       options.onUsage?.({
         inputTokens: usage.inputTokens,
@@ -8681,7 +8656,7 @@ export async function runIdeChatTurn(
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     onSettled?.('completed', turnBuilder.flattenText());
 
-    // info 技能触发轮次成功：回写 success_rate EMA（fire-and-forget，对齐 Async botRuntime 按结果调用）
+    // info 技能触发轮次成功：回写 success_rate EMA（fire-and-forget，botRuntime 按结果调用）
     if (workspaceRoot && turnUsedSkillSlug) {
       void recordSkillSuccessRate(
         path.join(workspaceRoot, '.yuna', 'skills'),
@@ -8697,7 +8672,7 @@ export async function runIdeChatTurn(
       readMemoryExtractionEnabled()
     ) {
       // info 抽取源：自基线（extractedAt）切片后的最近消息（≤12 条 / 16000 字符），
-      // info 并入本轮 assistant 产出（对齐 Async：thread 数据源含本轮回复）——
+      // info 并入本轮 assistant 产出（thread 数据源含本轮回复）——
       // info 旧实现全局取最后 12 条：两轮抽取间新增 >12 条时窗口外永久漏抽、已抽取旧消息反复重抽
       // info 结构化 assistant 消息在置核内展开为可读轨迹：序列化 JSON 噪声会挤占预算并让模型无从提取
       const memoryBaseline = Math.max(
@@ -8727,7 +8702,7 @@ export async function runIdeChatTurn(
     }
 
     // info 技能自提取（fire-and-forget；配置开关 + 工具调用阈值判定，配置见 agent.skillExtraction）
-    // info 判定基线为跨轮累计（对齐 Async agentToolCallsCompleted + skillExtractedToolBaseline）：
+    // info 判定基线为跨轮累计（agentToolCallsCompleted + skillExtractedToolBaseline）：
     // info 本轮独立判定会让密集轮每轮重复触发、稀疏轮永不触发
     const skillExtractionSettings = resolveSkillExtractionSettings(
       readAgentSettingsSnapshot().skillExtraction,
@@ -8749,7 +8724,7 @@ export async function runIdeChatTurn(
           baseline: prevSkill.baseline,
         });
       } else {
-        // info 触发抽取：基线在抽取完成后按结果重置（写盘失败不重置，下轮重试——对齐 Async 基线保存时机）
+        // info 触发抽取：基线在抽取完成后按结果重置（写盘失败不重置，下轮重试——基线保存时机）
         options.onSkillToolState?.({
           completed,
           baseline: prevSkill.baseline,
@@ -8758,9 +8733,9 @@ export async function runIdeChatTurn(
           workspaceRoot,
           threadId,
           config: resolution.config,
-          // info 源窗口对齐 Async（最后 12 条消息）：全量头部截断在长会话丢最新对话；
-          // info 并入本轮 assistant 产出（Async 数据源含本轮回复）；
-          // info 结构化 assistant 消息先展开为可读轨迹（对齐记忆抽取源修复，防 JSON 噪声污染抽取输入）
+          // info 源窗口（最后 12 条消息）：全量头部截断在长会话丢最新对话；
+          // info 并入本轮 assistant 产出（数据源含本轮回复）；
+          // info 结构化 assistant 消息先展开为可读轨迹（采用记忆抽取源修复，防 JSON 噪声污染抽取输入）
           conversationText: [
             ...history.slice(-SKILL_EXTRACTION_SOURCE_MESSAGES),
             { role: 'assistant', content: textAcc.text },
@@ -8846,7 +8821,7 @@ export async function runIdeChatTurn(
       }
       return;
     }
-    // info 错误友好化（对齐 Async formatLlmSdkError）：分类后中文消息推送，原始信息留 detail/日志
+    // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
     const message = describeStreamError(err).message;
     aiLogger.error(
       `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
@@ -8881,7 +8856,7 @@ export async function runIdeChatTurn(
   }
 }
 
-/** 生成消息 id（msg-<ts>-<rand>，对齐渲染层乐观消息 id 形态） */
+/** 生成消息 id（msg-<ts>-<rand>，与渲染层乐观消息 id 形态一致） */
 export function createIdeChatMessageId(role: 'user' | 'assistant'): string {
   return `msg-${Date.now()}-${role === 'user' ? 'u' : 'a'}-${randomUUID().slice(0, 6)}`;
 }

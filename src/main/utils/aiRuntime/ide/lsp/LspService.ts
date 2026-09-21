@@ -24,7 +24,7 @@ function resolveTsMainPath(): string {
   return requireFromHere.resolve('typescript');
 }
 
-/** 单条诊断（形状对齐 workspaceRpc 对渲染层/agent 的输出契约） */
+/** 单条诊断（形状与 workspaceRpc 对渲染层/agent 的输出契约一致） */
 export interface LspDiagnostic {
   /** 1 起始行号 */
   line: number;
@@ -164,7 +164,7 @@ class LspService {
     const worker = this.ensureWorker();
     const id = String(++this.idSeq);
     return new Promise((resolve, reject) => {
-      // info 请求超时兜底（对齐 Async 独立子进程的隔离性补偿）：worker 卡死会让串行队列
+      // info 请求超时兜底（独立子进程的隔离性补偿）：worker 卡死会让串行队列
       // 恒非空、空闲回收永不触发、全部 LSP 工具永久挂起——超时即终止 worker，下次请求懒重启
       const timer = setTimeout(() => {
         this.pending.delete(id);

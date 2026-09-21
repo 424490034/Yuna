@@ -30,7 +30,7 @@ import {
 } from './agentSnapshotCore';
 import { readIdeWorkspaceRoot } from '../../../nodeServer/server/ideAsync/workspaceRpc';
 
-/** 持久化快照形状（threadId → 会话条目；v 为结构版本——对齐 Async agentSnapshotStore v:1 校验语义） */
+/** 持久化快照形状（threadId → 会话条目；v 为结构版本） */
 interface SnapshotStoreShape {
   v?: number;
   sessions: Record<string, SnapshotEntry[]>;
@@ -49,7 +49,7 @@ function readStore(): SnapshotStoreShape {
   const raw = snapshotStore.get(StoreStorageKey.IdeYunaAgentSnapshots) as
     | Partial<SnapshotStoreShape>
     | undefined;
-  // info 版本校验（对齐 Async agentSnapshotStore）：显式不匹配的版本号清空重建；
+  // info 版本校验：显式不匹配的版本号清空重建；
   // 缺失版本号视为存量旧数据按当前结构兼容解析（不清空用户可回滚记录）
   if (
     raw &&
@@ -157,7 +157,6 @@ export async function registerSnapshotBeforeWrite(
     previous = decoded.text;
     encoding = decoded.encoding;
   } catch (err) {
-    // info 防呆（对齐 Async 快照语义：previousContent=null 表示新建，回滚会删除文件）：
     // 仅 ENOENT（文件真不存在）按新建登记；其余读取失败（占用/权限/IO 抖动）拒绝写入，
     // 防止「读取失败误判为不存在 → 写入成功 → 回滚误删真实文件」
     const code = (err as { code?: unknown }).code;
@@ -186,7 +185,7 @@ export async function buildPendingPatchesForThread(threadId: string): Promise<Pe
   );
 }
 
-/** shell git 脏状态（对齐 Async captureBashGitDirtyState 形状） */
+/** shell git 脏状态 */
 export interface ShellGitDirtyState {
   /** 仓库根绝对路径（可能位于工作区之外） */
   topLevel: string;
@@ -199,7 +198,7 @@ export interface ShellGitDirtyState {
 }
 
 /**
- * repo 相对路径 → 工作区相对路径（对齐 Async gitService.workspaceRelativeFromRepoRelative）
+ * repo 相对路径 → 工作区相对路径
  * 工作区为 repo 子目录时仍有效；越出工作区返回 null
  */
 function workspaceRelativeFromRepoRelative(
@@ -210,7 +209,7 @@ function workspaceRelativeFromRepoRelative(
   const norm = repoRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const full = path.resolve(gitTopLevel, norm);
   const rel = path.relative(path.resolve(workspaceRoot), full);
-  // info 用 path.relative 结果判界（对齐 Async isPathInsideRoot）：startsWith 字符串判界在
+  // info 用 path.relative 结果判界：startsWith 字符串判界在
   // info Windows 盘符/目录大小写不一致时整批误判越界，快照静默失效
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     return null;
@@ -228,8 +227,8 @@ const execFileAsync = promisify(execFile);
 
 /**
  * 捕获 shell git 脏状态（非 git 仓库/命令失败返回 null，快照钩子静默跳过）
- * rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目（对齐 Async）
- * 全程异步（对齐 Async execFileAsync）：同步 git 子进程在大仓库会冻结主进程事件循环
+ * rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目
+ * 全程异步：同步 git 子进程在大仓库会冻结主进程事件循环
  */
 export async function captureShellGitState(root?: string): Promise<ShellGitDirtyState | null> {
   if (!root) {
@@ -317,7 +316,7 @@ async function readGitHeadTextOrNull(
 }
 
 /**
- * shell 命令前后脏状态对账：仅对内容实际变化的文件登记快照（对齐 Async recordBashWorkspaceSnapshots）
+ * shell 命令前后脏状态对账：仅对内容实际变化的文件登记快照
  * 命令前已 dirty → 以命令前内容为基线；命令后新 dirty → 以 HEAD 版本为基线；内容无变化跳过
  * 全程异步；登记批量落库（persistSession 移出循环，大脏集不再逐条全量写盘）
  * @param threadId 线程 id
@@ -388,7 +387,7 @@ export async function recordShellWorkspaceSnapshots(
 /**
  * 应用 diff chunk 到文件（渲染层 agent:applyDiffChunk / acceptFileHunk）
  * 语义：以快照原内容为基准应用 chunk → 写入目标文件 → 条目出 pending
- * accept 竞态守卫（对齐 Async register.ts accept 状态机）：应用前读磁盘当前内容——
+ * accept 竞态守卫（register.ts accept 状态机）：应用前读磁盘当前内容——
  * 已等于预期结果（幂等接受）→ 不动盘只清除；仍等于基线（用户未动）→ 正常写入；
  * 两者皆非（用户审阅期手工编辑）→ 不覆盖磁盘、保留 pending，诚实报冲突
  * @param threadId 线程 id
@@ -455,7 +454,7 @@ export async function applyChunkToWorkspace(
 }
 
 /**
- * 单 hunk 接受（对齐 Async register.ts accept 状态机）：接受=确认保留的基线推进，从不写磁盘。
+ * 单 hunk 接受（register.ts accept 状态机）：接受=确认保留的基线推进，从不写磁盘。
  * 磁盘已含全部变更（git diff 驱动审阅的常态）时逐 hunk 推进基线即可——写盘会把后续
  * hunk 的磁盘内容覆盖掉，随后逐个接受必然冲突；磁盘内容推进到与基线一致时清除条目。
  * @param threadId 线程 id
@@ -484,7 +483,7 @@ export async function acceptFileHunkInWorkspace(
     diskText = null;
   }
   if (diskText !== null && diskText === next.content) {
-    // info 磁盘与推进后基线一致：全部变更已确认保留，清除条目（对齐 Async cleared 语义）
+    // info 磁盘与推进后基线一致：全部变更已确认保留，清除条目（cleared 语义）
     applySnapshot(session, entry.relPath);
     persistSession(threadId, session);
     return { ok: true, cleared: true };
@@ -497,7 +496,7 @@ export async function acceptFileHunkInWorkspace(
 }
 
 /**
- * 单 hunk 撤销：逆补丁作用于当前磁盘内容（对齐 Async register.ts revert 状态机）
+ * 单 hunk 撤销：逆补丁作用于当前磁盘内容（register.ts revert 状态机）
  * 成功后内容回到登记前原内容 → 条目清除；否则保留 pending（文件还残留其他变更）
  * @param threadId 线程 id
  * @param relPath 相对路径
@@ -604,7 +603,7 @@ export async function revertAllToSnapshot(threadId: string): Promise<{
 }> {
   const session = getSession(threadId);
   let reverted = 0;
-  // info 逆序写回（对齐 Async Array.from(...).reverse()）：目录级联新建场景先删深层再删浅层
+  // info 逆序写回（Array.from(...).reverse()）：目录级联新建场景先删深层再删浅层
   for (const entry of [...session.entries].reverse()) {
     const r = await revertFileToSnapshot(threadId, entry.relPath);
     if (r.ok && r.reverted) {
@@ -656,10 +655,10 @@ export function getSnapshotPreviousContent(
 
 /**
  * 种子快照（渲染层 agent:seedFileSnapshot：登记已知原内容）
- * 带 diff 时对齐 Async：逆补丁还原「变更前基线」作为 previousContent——
+ * 带 diff 时：逆补丁还原「变更前基线」作为 previousContent——
  * 直接拿当前内容当基线会让 revert 变成静默 no-op、accept 状态机基线错误。
  * 新文件（diff 头 --- /dev/null 或 new file mode）基线记 null；
- * 逆推失败对齐 Async 返回 ok:false（不污染快照：错误基线会让 revert/accept 静默出错）。
+ * 逆推失败返回 ok:false（不污染快照：错误基线会让 revert/accept 静默出错）。
  */
 export async function seedSnapshot(
   threadId: string,
@@ -673,7 +672,7 @@ export async function seedSnapshot(
   }
   let baseline = content;
   if (typeof diff === 'string' && diff.trim() && content !== null) {
-    // info 新文件检测：/dev/null 头 + git new file mode 头（对齐 Async 双口径）
+    // info 新文件检测：/dev/null 头 + git new file mode 头（双口径）
     const isNewFile =
       /^---\s+\/dev\/null$/m.test(diff) || /^new file mode\s/m.test(diff);
     if (isNewFile) {
@@ -684,7 +683,7 @@ export async function seedSnapshot(
       if (reverted.ok && reverted.content !== undefined) {
         baseline = reverted.content;
       } else {
-        // info 逆推失败返回 ok:false（对齐 Async 'apply-failed'/'reverse-failed'）：静默回落会把
+        // info 逆推失败返回 ok:false（'apply-failed'/'reverse-failed'）：静默回落会把
         // 当前内容登记为基线，revert 变 no-op、accept 基线错误——不污染快照，渲染层提示重试
         aiLogger.warn(
           `[ide-agent] 种子快照逆推基线失败（拒绝登记）: ${relPath}: ${reverted.error ?? 'apply-failed'}`,

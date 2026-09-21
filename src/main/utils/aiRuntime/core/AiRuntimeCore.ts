@@ -101,7 +101,7 @@ async function peekFirstStreamPart(
     return;
   }
   // info B-P2-4: 流结束且无任何 part（HTTP 200 但内容为空）— 与 generate 路径
-  // info 的空结果检查对齐，抛可重试错误避免静默返回空回复
+  // info 的空结果检查一致，抛可重试错误避免静默返回空回复
   throw new AiRuntimeError(
     'model_empty_stream',
     '[AiRuntimeCore] 流式调用返回空流（无任何 part），视为调用失败触发重试',
@@ -251,7 +251,7 @@ export class AiRuntimeCore {
         // info 需要审批的工具不延迟（保持 inline，由 SDK 原生审批门控处理）
         // info 修复死锁：延迟工具只能经 tool_invoke 调用,而 tool_invoke 对审批工具 fail-closed
         // info 修复：此前用 filter 将需审批工具整体剔除,导致 MCP 等工具对模型完全不可见
-        // info 现改为强制 defer='never' 保持 inline（对齐 cherry-studio 参考实现）
+        // info 现改为强制 defer='never' 保持 inline
         // info 自动审批工具（needsApproval=undefined）内联后由 SDK 直接执行；需审批工具内联后由 SDK 弹审批
         .map((e) =>
           isApprovalGated(e.name).needsApproval ? { ...e, defer: 'never' as const } : e,
@@ -290,7 +290,7 @@ export class AiRuntimeCore {
 
   // info 装配最终 ToolSet（内置+MCP+自定义，经全局 ToolRegistry 选择）：
   // info 渠道无头权限门（headlessToolGate）提供时在此唯一咽喉点逐工具包装，
-  // info 拒绝路径以文案字符串作为工具结果返回模型（对齐 Async beforeExecuteTool 语义）
+  // info 拒绝路径以文案字符串作为工具结果返回模型（beforeExecuteTool 语义）
   private buildStreamToolSet(
     rawTools: AnyAgentTool[],
     params: AiRuntimeStreamParams,
@@ -902,7 +902,7 @@ export class AiRuntimeCore {
                   for (const tc of step.toolCalls) {
                     toolCallRecords.push({
                       toolName: tc.toolName,
-                      // info B-P2-1: 透传 toolCallId — 与 streamChat 路径对齐，
+                      // info B-P2-1: 透传 toolCallId — 与 streamChat 路径一致，
                       // info 供下游按调用粒度去重/审批（同 toolName 多次调用可区分）
                       toolCallId: (tc as { toolCallId?: string }).toolCallId,
                       args: (tc as { args?: Record<string, unknown> })

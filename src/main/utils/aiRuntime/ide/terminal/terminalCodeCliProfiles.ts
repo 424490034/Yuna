@@ -75,7 +75,7 @@ async function buildProfileForTool(preset: CodeCliToolPreset): Promise<BuiltinTe
   if (!source) {
     return null;
   }
-  // info 标准条目判定：已配置 provider（store current）且带模型——对齐 launch.ts 启动语义：
+  // info 标准条目判定：已配置 provider（store current）且带模型——采用 launch.ts 启动语义：
   // info 面板选择的模型（store providers[current].modelId，"provider/model" 目录 id）优先，
   // info 回落账户主模型；账户无主模型但面板已选模型（如 anthropic custom 账户）同样视为已配置
   const states = await BinaryPreferenceStore.getToolStates();
@@ -105,7 +105,7 @@ async function buildProfileForTool(preset: CodeCliToolPreset): Promise<BuiltinTe
     if (!existsSync(shimPath)) {
       return null;
     }
-    // info 隔离环境：shim 解析依赖 MISE_* 定位隔离安装目录 + shims 前置 PATH（对齐 launcher 托管分支）
+    // info 隔离环境：shim 解析依赖 MISE_* 定位隔离安装目录 + shims 前置 PATH（采用 launcher 托管分支）
     const isolatedEnv = getBinaryEnv();
     if (process.platform === 'win32') {
       return createCodeCliBuiltinProfile(
@@ -125,7 +125,7 @@ async function buildProfileForTool(preset: CodeCliToolPreset): Promise<BuiltinTe
     return null;
   }
   if (process.platform === 'win32') {
-    // info win32 统一 PowerShell 宿主展开：CLI 退出后驻留交互 shell（对齐 cmd /k 语义）
+    // info win32 统一 PowerShell 宿主展开：CLI 退出后驻留交互 shell（采用 cmd /k 语义）
     return createCodeCliBuiltinProfile(
       preset,
       resolveWindowsPowerShellHost(),
@@ -141,7 +141,7 @@ async function buildProfileForTool(preset: CodeCliToolPreset): Promise<BuiltinTe
 // info PowerShell 宿主参数：-NoLogo 去 banner（CLI 启动命令经登录脚本通道敲入，不用 -Command 自动执行）
 const POWERSHELL_HOST_ARGS = '-NoLogo';
 
-// info CLI 启动登录脚本：会话订阅建立后立即敲入 & 调用命令（对齐用户交互启动路径；
+// info CLI 启动登录脚本：会话订阅建立后立即敲入 & 调用命令（采用用户交互启动路径；
 // info expect 置空 = shell 就绪即执行，命令经 conpty 输入缓冲不会丢失）
 function buildCodeCliLoginScript(executablePath: string): Array<{ expect: string; send: string; isRegex: boolean; optional: boolean }> {
   return [

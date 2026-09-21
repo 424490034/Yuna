@@ -1,5 +1,5 @@
 // info 粘贴图片保存 handler - 接收 base64 图片数据，保存到应用存储目录
-// info >1MB 自动压缩（与 cherry-studio 对齐）
+// info >1MB 自动压缩
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';

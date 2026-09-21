@@ -1,4 +1,4 @@
-// info edgeViewGroupService：组生命周期服务（对齐 VS Code BrowserViewGroupMainService，零旧代码）
+// info edgeViewGroupService：组生命周期服务（零旧代码）
 // info 定位：管理若干 EdgeViewGroup 实例的生命周期，作为组级 CDP browser 端点的生产/销毁入口。
 // info 职责：createGroup/destroyGroup、组级 CDP 消息转发、组销毁/组消息的动态订阅分发。
 // info 依赖：EdgeViewGroup、EdgeViewRegistry（视图发现），debugger 工厂与视图创建/销毁由调用方注入。
@@ -85,7 +85,7 @@ export class EdgeViewGroupService implements EdgeViewGroupServiceLike {
     this._getGroup(groupId).onCDPMessage(listener);
   }
 
-  // info 取组，不存在则抛错（对齐 VS Code _getGroup 行为）
+  // info 取组，不存在则抛错（_getGroup 行为）
   private _getGroup(groupId: string): EdgeViewGroup {
     const group = this.groups.get(groupId);
     if (!group) {

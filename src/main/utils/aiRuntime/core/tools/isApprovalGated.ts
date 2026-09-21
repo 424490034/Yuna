@@ -65,7 +65,6 @@ export interface ToolApprovalContext {
   input?: Record<string, unknown>;
   // info 工具调用 ID
   toolCallId?: string;
-  // info 消息历史（对齐 SDK ToolExecutionOptions.messages 类型）
   messages?: ModelMessage[];
   // info experimental_context（保留扩展位）
   experimental_context?: unknown;

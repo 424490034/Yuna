@@ -1,4 +1,4 @@
-// info edgeViewCDPTarget：单个 CDP 子目标（page/iframe/worker）的抽象（对齐 VS Code browserViewCDPTarget）
+// info edgeViewCDPTarget：单个 CDP 子目标（page/iframe/worker）的抽象
 // info 定位：包装 EdgeViewDebugger 的传输层，跟踪会话并转发目标信息变更；
 // info 一个 target 对应一个目标信息 + 若干会话（iframe 可多个会话/嵌套）。
 // info 由组机制（edgeViewGroup）动态创建/销毁，负责目标级生命周期与会话级联销毁。

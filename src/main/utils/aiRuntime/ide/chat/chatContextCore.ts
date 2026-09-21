@@ -44,7 +44,7 @@ export function applyTurnToolResultBudget(
   if (budgetChars <= 0) {
     return assistantContent;
   }
-  // info 双格式预算：结构化 JSON 消息走 parts 裁剪（与渲染层语义对齐），旧文本消息回退 XML 正则区间替换
+  // info 双格式预算：结构化 JSON 消息走 parts 裁剪（与渲染层语义一致），旧文本消息回退 XML 正则区间替换
   const parsed = parseAgentAssistantPayload(assistantContent);
   if (parsed) {
     const budgeted = budgetToolResults(parsed, budgetChars);
@@ -78,7 +78,7 @@ export function applyTurnToolResultBudget(
   return out;
 }
 
-/** 压缩处理的历史条目最小形状（与 IdeChatHistoryItem 结构对齐） */
+/** 压缩处理的历史条目最小形状（与 IdeChatHistoryItem 结构一致） */
 export interface CompactHistoryItem {
   role: 'user' | 'assistant';
   content: string;
@@ -340,7 +340,7 @@ export function estimateHistoryTokens(
   return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
 }
 
-/** 模型家族上下文窗口启发式（对齐 Async modelContext 启发式表） */
+/** 模型家族上下文窗口启发式表 */
 function heuristicContextWindow(modelId: string): number | undefined {
   const id = modelId.toLowerCase();
   // info Gemini：2.x/1.5 实测 1,048,576；其余版本按 1M 计
@@ -368,7 +368,7 @@ function heuristicContextWindow(modelId: string): number | undefined {
 }
 
 /**
- * 模型上下文窗口解析（对齐 Async getContextWindowForModel，能力缓存 defer 后取四级）：
+ * 模型上下文窗口解析（能力缓存 defer 后取四级）：
  * env YUNA_MAX_CONTEXT_TOKENS > 模型名 [1m] 后缀（1M 上下文标记）> 用户条目手填 > 模型家族启发式；
  * 全部未命中返回 undefined（调用方保留既有 100k 缺省，行为不回退）
  */
@@ -422,7 +422,7 @@ export function compactHistoryForSend(
     return { items: history, level: 'none' };
   }
   // info 压缩区间起点（此索引及之后为保留原文的最近 recentKeep 条）——跨轮预算与 L1 共用切点
-  // info 切点对齐 user 消息边界（对齐 Async）：保留窗口以 user 消息开头，不拦腰截断轮次
+  // info 切点采用 user 消息边界：保留窗口以 user 消息开头，不拦腰截断轮次
   let keepStart = history.length - recentKeep;
   while (keepStart > 0 && history[keepStart].role !== 'user') {
     keepStart -= 1;
@@ -611,7 +611,7 @@ export interface DeferredMcpToolsResult {
  * MCP 工具延迟装配（纯函数；不修改输入对象）：
  * mcp__ 前缀工具数超阈值时剥离全部 MCP 工具并注入 tool_search 发现工具骨架，
  * 防多 server 场景每轮请求 schema 爆炸；discovered 名单内的 MCP 工具跨轮保留在初始集直接可用。
- * 【有意偏离 Async】Async 对全部 mcp__ 工具无条件 defer（agentToolPool shouldDefer 恒 true）；
+ * 【有意偏离】对全部 mcp__ 工具无条件 defer（agentToolPool shouldDefer 恒 true）；
  * IDE 保留「少量 MCP 工具直接内联」以省一次发现往返，阈值由调用方传入，属有意设计（有测试固化）
  */
 export function deferredMcpTools(

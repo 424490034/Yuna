@@ -6,7 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { aiLogger } from '../../../../logger';
 
-// info 自治工具名常量(对齐参考实现的命名规范)
+// info 自治工具名常量
 export const CRON_TOOL_NAME = 'cron';
 export const NOTIFY_TOOL_NAME = 'notify';
 export const CONFIG_TOOL_NAME = 'config';

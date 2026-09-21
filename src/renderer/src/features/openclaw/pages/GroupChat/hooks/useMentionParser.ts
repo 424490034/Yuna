@@ -1,6 +1,5 @@
 /**
  * @提及模糊匹配解析器 Hook
- * 参照Botgroup.chat的ChatInput @触发逻辑 + AutoGen的SelectorGroupChat强制响应
  * 功能：检测@触发 → 模糊匹配角色名/职责 → 替换为标准提及标签
  */
 import { useCallback, useMemo } from 'react';
@@ -58,7 +57,6 @@ function getFullPinyin(text: string): string {
 
 /**
  * 计算模糊匹配得分
- * 参照Botgroup.chat的ChatInput模糊搜索
  * 使用tiny-pinyin库实现完整中文拼音匹配
  * @param query 查询字符串
  * @param target 目标字符串
@@ -105,7 +103,6 @@ export function useMentionParser(filterText: string): UseMentionParserReturn {
 
   /**
    * 模糊匹配角色列表
-   * 参照Botgroup.chat的ChatInput @触发逻辑
    * @param query 查询字符串
    * @returns 匹配的候选项列表（按得分降序）
    */

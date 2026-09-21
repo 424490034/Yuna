@@ -759,7 +759,7 @@ describe('P2-4: buildEnvironment 多模型路由', () => {
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
   });
 
-  // info 测试用例 6: undefined planModel/smallModel 回退到主模型(对齐 ?? 语义)
+  // info 测试用例 6: undefined planModel/smallModel 回退到主模型(验证 ?? 语义)
   it('undefined planModel/smallModel 回退到主模型', () => {
     const env = buildEnvironment({
       model: 'claude-sonnet-4',
@@ -1247,7 +1247,7 @@ describe('buildMcpToolMetadata MCP 工具别名生成', () => {
     expect(metadata['mcp__b-id__tool']?.serverId).toBe('b-id');
   });
 
-  // info 测试用例 6: 同一别名的多次写入以最后一条为准（参考实现语义）
+  // info 测试用例 6: 同一别名的多次写入以最后一条为准（语义）
   it('同一别名的多次写入以最后一条为准', () => {
     const metadata = buildMcpToolMetadata({
       a: { id: 'shared', name: 'a-name', tools: [{ name: 'tool' }] },
@@ -1415,7 +1415,7 @@ describe('buildEnvironment 用户自定义环境变量黑名单', () => {
     expect(env.HARMLESS_VAR).toBe('kept');
   });
 
-  // info 测试用例 2: 大小写不敏感匹配（参考实现语义）
+  // info 测试用例 2: 大小写不敏感匹配（语义）
   it('大小写不敏感匹配（ anthropic_custom_headers 也被拦截）', () => {
     const env = buildEnvironment({
       userEnvVars: {

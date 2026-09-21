@@ -115,7 +115,7 @@ function resolveAgentsRealRoot(agentsDir: string): string {
 }
 
 /**
- * Win32 上将路径字符串转为小写，使 path.relative 字节比较与 NTFS 大小写不敏感语义对齐
+ * Win32 上将路径字符串转为小写，使 path.relative 字节比较与 NTFS 大小写不敏感语义一致
  */
 function normalizeForCompare(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;

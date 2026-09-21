@@ -1,6 +1,5 @@
 /**
  * 任务编排与执行类型定义
- * 参照CrewAI的Process模式和LangGraph Supervisor设计
  * 包含DAG图、编排执行、上下文注入、错误处理等类型
  */
 
@@ -43,7 +42,7 @@ export interface DAGNode {
   inDegree: number;
   /* 拓扑排序层级 */
   topologicalLevel: number;
-  /* 节点状态（参照LangGraph的可变图） */
+  /* 节点状态（支持运行时变更） */
   status?: 'pending' | 'ready' | 'running' | 'completed' | 'failed';
 }
 

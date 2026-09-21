@@ -1,6 +1,6 @@
 /**
  * yuna 会话模式纯核心：模式解析、模式提示词块、模式采样温度。
- * 与渲染层 ComposerPlusMenu.ComposerMode（agent/plan/team/debug/ask）对齐；
+ * 与渲染层 ComposerPlusMenu.ComposerMode（agent/plan/team/debug/ask）一致；
  * team 轮次由团队编排器独立派发，本核心仅提供其采样温度。
  */
 
@@ -16,7 +16,7 @@ export function parseIdeComposerMode(raw: unknown): IdeComposerMode {
 }
 
 /**
- * 非全量模式（plan/ask/debug）剥离的写类工具清单（对齐 Async agentToolPool：仅 agent/team 挂全量工具池）：
+ * 非全量模式（plan/ask/debug）剥离的写类工具清单（仅 agent/team 挂全量工具池）：
  * 写文件/编辑/清单/命令/终端/子任务族/playwright（含 evaluate 任意 JS 等同写能力）/流程边界标记
  */
 export const IDE_READONLY_MODE_STRIP_TOOLS = [

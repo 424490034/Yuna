@@ -6,7 +6,7 @@
  * 纯函数无 IO；等待与回调由 Service/Rpc 层完成。
  */
 
-/** 计划提问载荷（与渲染层 plan_question_request.question 对齐） */
+/** 计划提问载荷（与渲染层 plan_question_request.question 一致） */
 export type PlanQuestionPayload = {
   text: string;
   options: { id: string; label: string }[];
@@ -34,7 +34,7 @@ export function normalizePlanQuestionArgs(args: {
     return null;
   }
   if (args.freeform === true) {
-    // info freeform 分支（对齐 Async planQuestionTool）：取模型自带 options 首项作 custom label（字符串或 {label}），缺失才回退默认
+    // info freeform 分支：取模型自带 options 首项作 custom label（字符串或 {label}），缺失才回退默认
     const firstOption = Array.isArray(args.options) ? args.options[0] : undefined;
     const label =
       (typeof firstOption === 'string'
@@ -61,7 +61,7 @@ export function normalizePlanQuestionArgs(args: {
   // info 拆分具体选项与 custom 项
   const concrete = normalized.filter((o) => !CUSTOM_OPTION_RE.test(o.label));
   const custom = normalized.filter((o) => CUSTOM_OPTION_RE.test(o.label));
-  // info 具体选项 >3 时截取前 3（对齐 Async 容忍超量不报错；<3 才判无效）
+  // info 具体选项 >3 时截取前 3（容忍超量不报错；<3 才判无效）
   const pickedConcrete = concrete.slice(0, 3);
   if (pickedConcrete.length < 3) {
     return null;
@@ -86,7 +86,7 @@ export type PlanDraftFileChange = {
   description?: string;
 };
 
-/** 结构化计划草稿（与渲染层 planDraft.ts PlanDraftSubmission 契约对齐；steps description 必填对齐 Async 硬校验） */
+/** 结构化计划草稿（与渲染层 planDraft.ts PlanDraftSubmission 契约一致；steps description 必填硬校验） */
 export type PlanDraftSubmission = {
   title: string;
   goal: string;
@@ -111,7 +111,7 @@ const looseStringArray = (value: unknown): string[] | undefined => {
 };
 
 /**
- * 归一化计划草稿（强校验：title/goal/≥1 step/≥1 todo；对齐渲染层 normalizePlanDraftSubmission）
+ * 归一化计划草稿（强校验：title/goal/≥1 step/≥1 todo；采用渲染层 normalizePlanDraftSubmission）
  * @returns 归一化草稿；校验失败返回 null
  */
 export function normalizePlanDraft(args: Record<string, unknown>): PlanDraftSubmission | null {
@@ -131,7 +131,6 @@ export function normalizePlanDraft(args: Record<string, unknown>): PlanDraftSubm
       const record = s as { title?: unknown; description?: unknown };
       const stepTitle = String(record.title ?? '').trim();
       const description = String(record.description ?? '').trim();
-      // info description 必填（对齐 Async normalizePlanDraftSubmission 硬校验：title+description 均非空），
       // 否则主进程放行、渲染层整条丢弃的契约裂缝会让草稿面板解析失败
       if (!stepTitle || !description) {
         return null;
@@ -209,7 +208,7 @@ export type PlanDraftToolCall = {
   args: PlanDraftSubmission;
 };
 
-/** 渲染层可解析的 tool_call 标记序列化（对齐 agentChatSegments 消费契约） */
+/** 渲染层可解析的 tool_call 标记序列化（agentChatSegments 消费契约） */
 export function renderPlanDraftToolCall(draft: PlanDraftSubmission): string {
   return `\n<tool_call tool="plan_submit_draft">${JSON.stringify(draft)}</tool_call>\n`;
 }

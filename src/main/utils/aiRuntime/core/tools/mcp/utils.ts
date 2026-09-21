@@ -3,7 +3,7 @@
 
 import type { McpCallToolResponse } from '../../../mcp/types';
 
-// info MCP 结果文本上限（对齐 McpToolAdapter 私有实现与 Async toolResultPersistence 落盘阈值语义）：
+// info MCP 结果文本上限（采用 McpToolAdapter 私有实现与 toolResultPersistence 落盘阈值语义）：
 // info 超大结果（大文件内容/长日志）截断，避免撑爆模型上下文；chat 与 ToolRegistry 两路径共享
 export const MAX_MCP_RESULT_SUMMARY_LENGTH = 32 * 1024;
 

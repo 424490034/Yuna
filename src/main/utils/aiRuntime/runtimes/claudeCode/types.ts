@@ -36,7 +36,7 @@ export interface SteerHolder {
   // info 挂起的 steer 消息队列
   pending: AgentRuntimeUserInput[];
   // info 当 steer 消息被注入到运行中的轮次时触发的回调
-  // info N19: 接收数组形式，一次性传递本次注入的全部消息（对齐参考实现契约）
+  // info N19: 接收数组形式，一次性传递本次注入的全部消息（契约）
   onInjected?: (inputs: AgentRuntimeUserInput[]) => void;
   // info 释放资源
   dispose: () => void;
@@ -150,7 +150,7 @@ export interface ToolPolicyFacts {
   // info 禁用工具列表
   disabledTools?: string[];
   // info MCP 服务器标识列表（用于判断 MCP 配置是否变化）
-  // info 与 agentSessionWarmup.ts 中 ToolPolicyFacts.mcps 语义对齐
+  // info 与 agentSessionWarmup.ts 中 ToolPolicyFacts.mcps 语义一致
   mcps?: string[];
 }
 

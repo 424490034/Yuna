@@ -18,7 +18,7 @@ export function parseTransportMaxAttempts(): number {
  * 判定是否传输层可重试错误（连接/超时/5xx/429）
  * 用户主动中止（AbortError）不可重试
  * 兼容两类状态字段：SDK APICallError 的 status 与本项目 AiRuntimeError 的 statusCode；
- * 并匹配 OpenAI 兼容网关常见的连接类错误文案（对齐 Async llmTransportRetry 分类）
+ * 并匹配 OpenAI 兼容网关常见的连接类错误文案（llmTransportRetry 分类）
  */
 export function isRetryableTransportError(e: unknown): boolean {
   if (e instanceof Error && e.name === 'AbortError') {
@@ -109,7 +109,6 @@ type FetchLike = (
 
 /**
  * 解析响应头超时：env YUNA_API_TIMEOUT_MS > 默认 600s
- * 对齐 Async API_TIMEOUT_MS（SDK timeout 承担「连接 + 等待响应头」窗口，防建连黑洞永久挂起）
  */
 export function resolveHeadersTimeoutMs(): number {
   const env = parseInt(process.env.YUNA_API_TIMEOUT_MS || '', 10);
@@ -121,7 +120,7 @@ export function resolveHeadersTimeoutMs(): number {
 
 /**
  * fetch 响应头超时包装：仅覆盖「发起请求 → 响应头到达」窗口，fetch resolve 后立即解除，
- * body 流读取不受影响（对齐 Async SDK client timeout 语义）。
+ * body 流读取不受影响（SDK client timeout 语义）。
  * 超时错误消息含 timeout 关键词 → 命中 isRetryableTransportError 与 classifyStreamError 可重试分类；
  * 外部 signal 中止时保持原始 AbortError 语义（不误报超时）
  */
@@ -188,7 +187,7 @@ export function resolveStreamTimeoutConfig(
     (Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : undefined) ??
     hardSetting ??
     1_800_000;
-  // info watchdog 开关：env 关闭值（0/false/off/no，忽略大小写，对齐 Async streamTimeouts）
+  // info watchdog 开关：env 关闭值（0/false/off/no，忽略大小写）
   // 或设置域显式 false 时关闭
   const watchdogEnv = (process.env.YUNA_AGENT_STREAM_WATCHDOG ?? '').trim().toLowerCase();
   const idleWatchdogEnabled =
@@ -218,7 +217,7 @@ export function resolveSubStreamIdleTimeoutMs(
 
 /**
  * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 单轮硬超时
- * 附加观测能力（对齐 Async streamTimeouts）：idle 半程 warning 日志 + stall 统计
+ * 附加观测能力：idle 半程 warning 日志 + stall 统计
  * （chunk 间隔 >30s 记次数与累计时长，stop() 返回供排障）
  * 用法：start() → 每个 chunk 到达时 onChunk() → 结束时 stop()
  */
@@ -236,7 +235,6 @@ export function createStreamTimeoutManager(
   let lastChunkAt = 0;
   let stallCount = 0;
   let stallTotalMs = 0;
-  // info 首 chunk 跳过 stall 统计（start→首 chunk 是建连+首 token 延迟，非流中停顿；对齐 Async streamTimeouts）
   let firstChunkSeen = false;
 
   const STALL_THRESHOLD_MS = 30_000;
@@ -261,7 +259,7 @@ export function createStreamTimeoutManager(
     if (!config.idleWatchdogEnabled || aborted) {
       return;
     }
-    // info idle 半程 warning（对齐 Async）：提前提示「即将空闲超时」，给排障留观测窗口
+    // info idle 半程 warning：提前提示「即将空闲超时」，给排障留观测窗口
     if (config.idleMs >= 20_000) {
       warnTimer = setTimeout(() => {
         if (aborted) return;
@@ -307,7 +305,7 @@ export function createStreamTimeoutManager(
       resetIdle();
     },
     /**
-     * 工具执行窗口暂停 idle watchdog（对齐 Async：流读完 stop 后才执行工具，工具/审批
+     * 工具执行窗口暂停 idle watchdog（流读完 stop 后才执行工具，工具/审批
      * 挂起不受 idle 计时约束）；hard 计时保持整轮不受 pause 影响
      */
     pause(): void {

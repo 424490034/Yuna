@@ -1,5 +1,5 @@
 // info XBubble 组件 — 基于 @ant-design/x Bubble 封装的单条消息气泡
-// info 采用气泡聊天框风格：用户消息右对齐（蓝色填充气泡），助手消息左对齐（白色卡片气泡）
+// info 采用气泡聊天框风格：用户消息靠右显示（蓝色填充气泡），助手消息靠左显示（白色卡片气泡）
 // info 底部操作栏（XBubbleFooter）渲染在 Bubble 内部（通过 footer 插槽）
 // info 气泡样式通过 variant + shape + styles 组合控制
 // info 样式源自 @ant-design/x Bubble 源码复刻（Bubble.js:120-121 确认 styles.content 支持）

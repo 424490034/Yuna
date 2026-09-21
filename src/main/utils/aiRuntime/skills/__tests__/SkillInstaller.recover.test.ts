@@ -3,7 +3,6 @@
  */
 // info SkillInstaller 中断恢复 TDD 测试
 // info 覆盖:recoverInterruptedInstalls(启动时扫描 .bak/.cleanup 恢复安装中断)
-// info 基准参照: cherry-studio SkillInstaller.ts
 
 // info mock logger
 jest.mock('../../../logger', () => ({
@@ -27,7 +26,7 @@ function makeTempDir(prefix: string): string {
 
 // ============================================================================
 // info recoverInterruptedInstalls — 中断恢复
-// info 参照 cherry-studio: 启动时扫描 .bak/ .cleanup 恢复安装中断
+// info 启动时扫描 .bak/ .cleanup 恢复安装中断
 // ============================================================================
 describe('recoverInterruptedInstalls — 中断恢复', () => {
   let storageRoot: string;

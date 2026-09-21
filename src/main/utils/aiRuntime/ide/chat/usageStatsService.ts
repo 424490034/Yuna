@@ -2,8 +2,7 @@
  * usageStatsService — IDE 用量统计 Service 层
  * 统一持有用量存储（tokenEvents + agentLineByDay 同承载，单实例 read-modify-write 防双实例互踩），
  * 供轮次统计与写文件统计两路调用。
- * 存储目标（对齐 Async resolveUsageStatsDataDir 语义）：
- * - 设置关闭（enabled=false）：全链短路，写入直接丢弃（对齐 Async statsDir=null）
+ * - 设置关闭（enabled=false）：全链短路，写入直接丢弃（statsDir=null）
  * - 配置 dataDir：读写 <dataDir>/usage-stats.json 文件
  * - 未配置 dataDir：回落 electron-store（ide-yuna-usage）
  */
@@ -20,7 +19,7 @@ import {
 } from './usageStatsCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 
-/** Token 用量事件（形状对齐渲染端 UsageStatsTokenEvent） */
+/** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
   at: number;
   modelId: string;
@@ -36,7 +35,7 @@ export interface IdeUsageEvent {
 /** 用量事件保留上限（超出淘汰最旧） */
 export const MAX_USAGE_EVENTS = 500;
 
-/** 用量保留天数（30 天裁剪，对齐 Async retention 语义） */
+/** 用量保留天数（30 天裁剪） */
 const USAGE_RETENTION_DAYS = 30;
 
 /** 用量统计 electron-store（与 ideChatService 拆分实例，避免交叉写覆盖） */

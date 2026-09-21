@@ -44,7 +44,6 @@ function buildTerminalUserMessage(
   const manifest = buildAttachmentManifest(files);
   const textContent = parts.join('\n') + manifest;
 
-  // info 图片附件 → ImagePart（path-only 图片经 fileProcessor 读取内联，此前静默丢弃，现修复：对齐 App）
   const imageParts = filesToImageParts(files);
 
   return assembleMultimodalContent(textContent, imageParts);

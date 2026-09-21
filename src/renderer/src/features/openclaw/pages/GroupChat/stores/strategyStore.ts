@@ -1,7 +1,6 @@
 /**
  * 编排策略 Store
  * Zustand状态管理，含策略列表、当前策略、预览结果、变更历史
- * 参照CrewAI的Process枚举和AutoGen的SelectorGroupChat设计
  */
 import { create } from 'zustand';
 import type {

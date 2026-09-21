@@ -1,6 +1,6 @@
 /**
  * creatorPrompts.test — skill/rule Creator 完整系统提示测试
- * 基准：原版 skillCreatorPrompt / ruleCreatorPrompt 行为语义（路径适配 .yuna）
+ * skillCreatorPrompt / ruleCreatorPrompt 行为语义（路径适配 .yuna）
  */
 
 import {

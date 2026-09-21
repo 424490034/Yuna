@@ -1,6 +1,5 @@
 /**
  * 流式渲染节流器
- * 参照Botgroup.chat的api/层SSE流式处理
  * 使用requestAnimationFrame + 最小渲染间隔 + 批量delta合并
  * 解决多Agent并行流式响应时UI更新频率过高的问题
  */
@@ -27,7 +26,6 @@ const MIN_RENDER_INTERVAL_MS = 50;
 
 /**
  * 流式渲染节流器
- * 参照Botgroup.chat的流式处理 + requestAnimationFrame
  * 批量合并delta，按帧渲染，避免高频更新导致卡顿
  */
 export class StreamingRenderer {

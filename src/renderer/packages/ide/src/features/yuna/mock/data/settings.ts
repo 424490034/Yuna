@@ -1,4 +1,4 @@
-/** mock 数据 — 应用设置（形状对齐应用 ShellSettings 结构） */
+/** mock 数据 — 应用设置（形状与应用 ShellSettings 结构一致） */
 
 /** mock 用户模型提供商（models.providers 返回值，通用模型提供商列表） */
 export const mockModelProviders = [

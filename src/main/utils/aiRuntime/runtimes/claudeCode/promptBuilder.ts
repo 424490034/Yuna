@@ -293,7 +293,7 @@ export const BOOTSTRAP_PROMPT = `## 首次启动引导
 export const SOUL_CONTENT_THRESHOLD = 50;
 
 // info 判断是否需要运行首次启动引导
-// info 决策优先级（对齐参考实现语义）：
+// info 决策优先级（语义）：
 // info 1. config.bootstrap_completed === true -> 跳过（已完成）
 // info 2. config.bootstrap_completed === false -> 运行（显式重置，覆盖指令跳过）
 // info 3. hasUserInstructions -> 跳过（已有用户自定义指令）
@@ -368,7 +368,7 @@ export async function buildDynamicSystemPromptWithBootstrap(
 
   // info 加载工作区心跳状态文件 - 未显式传入 heartbeat 时自动读取
   // info 调用方已传入 heartbeat 时优先使用传入值（避免重复 IO）
-  // info loadHeartbeat 返回 null 时转为 undefined，与 PromptBuilderInput.heartbeat 类型对齐
+  // info loadHeartbeat 返回 null 时转为 undefined，与 PromptBuilderInput.heartbeat 类型一致
   const loadedHeartbeat =
     input.heartbeat !== undefined
       ? input.heartbeat

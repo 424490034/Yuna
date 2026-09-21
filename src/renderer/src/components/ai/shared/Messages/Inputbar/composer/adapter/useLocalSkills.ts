@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { NodeIPCServerUrl } from '../../../../../../../consts/request';
 import { useRequest } from '../../../../../../../hooks/useRequest';
 
-// info 本地技能记录(与主进程 LocalSkillRecord 对齐)
+// info 本地技能记录(对应主进程 LocalSkillRecord)
 export interface LocalSkillRecord {
   // info 唯一标识
   id: string;

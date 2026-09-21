@@ -1,5 +1,5 @@
 // info XBubble 样式定义 — styled-components 样式组件
-// info 采用气泡聊天框风格：用户消息右对齐（蓝色填充气泡），助手消息左对齐（白色卡片气泡）
+// info 采用气泡聊天框风格：用户消息靠右显示（蓝色填充气泡），助手消息靠左显示（白色卡片气泡）
 // info 底部操作栏（Footer）渲染在气泡内部，通过 Bubble 组件的 footer 插槽放置
 // info 气泡样式通过 Bubble 的 styles prop 控制，不使用 !important 覆盖
 import styled from 'styled-components';
@@ -8,8 +8,8 @@ import { FontSize } from '../../../../../../styles/FontSize';
 // 字重常量
 import { FontWeight } from '../../../../../../styles/FontWeight';
 
-// info 消息行容器 — 根据 placement 决定对齐方向
-// info 用户消息右对齐 (flex-end)，助手消息左对齐 (flex-start)
+// info 消息行容器 — 根据 placement 决定排列方向
+// info 用户消息靠右 (flex-end)，助手消息靠左 (flex-start)
 export const MessageRow = styled.div<{ $placement: 'start' | 'end' }>`
   display: flex;
   flex-direction: column;

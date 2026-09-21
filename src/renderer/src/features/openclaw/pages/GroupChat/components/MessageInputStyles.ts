@@ -1,6 +1,5 @@
 /**
  * 消息输入组件样式
- * 仿造Botgroup.chat的ChatInput组件
  * 柔和渐变+光效设计系统
  */
 import styled, { keyframes } from 'styled-components';

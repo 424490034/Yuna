@@ -179,8 +179,8 @@ export class ToolPolicySnapshotManager {
     existing.lastAccessSeq = this.nextAccessSeq();
   }
 
-  // info 运行时更新策略（语义别名，对齐参考实现 ClaudeAgentToolPolicySnapshot.update）
-  // info 等价于 updateSnapshot，提供与参考实现一致的 API 命名
+  // info 运行时更新策略（语义别名）
+  // info 等价于 updateSnapshot，
   update(
     sessionId: string,
     params: {
@@ -368,8 +368,8 @@ export const setToolPolicyPermissionMode = (
   toolPolicySnapshotManager.setPermissionMode(sessionId, permissionMode);
 };
 
-// info updateToolPolicy: 运行时更新策略（热更新，对齐参考实现 update(agent)）
-// info 语义别名，等价于 updateToolPolicySnapshot，提供与参考实现一致的命名
+// info updateToolPolicy: 运行时更新策略（热更新，update(agent)）
+// info 语义别名，等价于 updateToolPolicySnapshot
 export const updateToolPolicy = (
   sessionId: string,
   params: {
@@ -652,7 +652,7 @@ function steerHook(sessionId?: string): PreToolUseHook {
     });
 
     // info 触发注入回调（通知连接层 arm steer-boundary 事件）
-    // info N19: 一次性传入本次注入的全部消息数组（对齐参考实现契约）
+    // info N19: 一次性传入本次注入的全部消息数组（契约）
     if (holder.onInjected) {
       holder.onInjected(taken);
     }
@@ -680,7 +680,7 @@ const INTERACTIVE_TOOLS = new Set([
 
 // info ============ P2-5: Headless 模式动态判断 ============
 // info 会话级 headless 状态注册表
-// info 支持同一会话在交互/headless 间动态切换(对齐参考实现 isCurrentTurnHeadless)
+// info 支持同一会话在交互/headless 间动态切换()
 // info warm-pooled 连接复用时,每次工具调用按当前 turn 的状态判定
 const sessionHeadlessRegistry = new Map<string, boolean>();
 

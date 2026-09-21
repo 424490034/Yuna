@@ -2,7 +2,7 @@
 // info 帧格式：每行一个 JSON 对象（JSON.stringify 保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 与方案 docs/oh-my-pi-tool-integration-plan.md 4.3 的差异：init 帧并入 worker 启动即发的 ready 帧
 
-/** omp 工具白名单（Phase 1 五件套，与 omp BUILTIN_TOOLS 对齐） */
+/** omp 工具白名单（Phase 1 五件套，与 omp BUILTIN_TOOLS 保持一致） */
 export const OMP_TOOL_NAMES = [
   'read',
   'write',

@@ -122,7 +122,7 @@ function sleepBackoff(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-// info 429/409/408/5xx 为可退避重试状态（409 对齐 Async llmTransportRetry）；401/403 不退避（直接返回响应交上层抛错触发 Key 轮转）
+// info 429/409/408/5xx 为可退避重试状态（409 ）；401/403 不退避（直接返回响应交上层抛错触发 Key 轮转）
 function isRetryableBackoffStatus(status: number): boolean {
   return (
     status === 429 ||
@@ -133,7 +133,7 @@ function isRetryableBackoffStatus(status: number): boolean {
 }
 
 /**
- * 建连阶段传输重试（对齐 Async agentLoop：SDK/原生请求不自带可重试语义时由本层兜底）
+ * 建连阶段传输重试（SDK/原生请求不自带可重试语义时由本层兜底）
  * 网络异常与 429/408/5xx 指数退避重试（400ms*2^n + jitter，Retry-After 优先），尝试次数走
  * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 3）；拿到 ok 响应（流已开始）后不再重试
  * nativeLanguageModel 与 nativeResponsesLanguageModel 共享
@@ -149,7 +149,7 @@ export async function fetchWithTransportRetry(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const isLast = attempt >= maxAttempts;
     try {
-      // info 响应头超时注入（对齐 Async API_TIMEOUT_MS）：防建连黑洞/响应头等待永久挂起，
+      // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
       // fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
       const response = await fetchWithHeadersTimeout(fetchFn, url, init);
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
@@ -234,7 +234,6 @@ function buildUsage(data: Record<string, unknown>): LanguageModelV3Usage {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
-    // info cache/reasoning 明细（对齐 Async openaiAdapter 既有缺口在本侧补齐）：
     // info OpenAI 兼容 prompt_tokens_details.cached_tokens、completion_tokens_details.reasoning_tokens、
     // info DeepSeek prompt_cache_hit_tokens
     prompt_tokens_details?: { cached_tokens?: number };
@@ -325,7 +324,7 @@ function parseNonStreamingResponse(data: Record<string, unknown>): {
   };
 }
 
-// info 模型特定 body 清洗（对齐 page-agent modelPatch）
+// info 模型特定 body 清洗（采用 page-agent modelPatch）
 // info DeepSeek: thinking mode 不支持任何 tool_choice，必须从 body 中完全移除
 // info Grok: 不支持 tool_choice，必须移除
 function sanitizeBodyForModel(
@@ -424,7 +423,6 @@ function resolveReasoningEffort(
 export function createNativeLanguageModel(
   config: NativeLanguageModelConfig,
 ): LanguageModelV3 {
-  // info baseUrl 规范化（对齐 VS Code Copilot customEndpointProvider 规则）：
   // info 1) 已含显式 API 路径（/chat/completions、/responses、/messages）→ 原样保留
   // info 2) 已含版本段（/v1、/v1beta、/2024-02-01 等）→ 直接拼 /chat/completions
   // info 3) 裸域名或无版本段 → 补 /v1 后再拼，避免请求打到网关 SPA 首页得到 200 + HTML 空流

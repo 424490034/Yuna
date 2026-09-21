@@ -259,7 +259,7 @@ export interface SessionMeta {
   messageCount: number;
 }
 
-// info Feature 标识（与 UnifiedAiChatPanel/index.tsx 对齐）
+// info Feature 标识（与 UnifiedAiChatPanel/index.tsx 保持一致）
 export type FeatureType = 'terminal' | 'edge' | 'desktop' | 'wallpaper' | 'app';
 
 // info AI 面板通用 Props

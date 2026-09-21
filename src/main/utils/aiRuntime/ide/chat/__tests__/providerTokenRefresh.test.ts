@@ -203,7 +203,7 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
               provider: 'claude',
               accessToken: 'fresh',
               refreshToken: 'rt1',
-              // info claude lead 为 4 小时（对齐 Async refreshLeadMs），用 24h 后过期验证「新鲜」
+              // info claude lead 为 4 小时，用 24h 后过期验证「新鲜」
               expiresAt: Date.now() + 24 * 3_600_000,
             },
           },

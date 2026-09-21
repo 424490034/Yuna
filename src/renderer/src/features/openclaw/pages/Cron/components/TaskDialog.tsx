@@ -332,7 +332,7 @@ export function TaskDialog({
     overlay.scrollLeft = textarea.scrollLeft;
   }, []);
 
-  /* 消息区高度自适应 + 高亮层滚动条宽度对齐 */
+  /* 消息区高度自适应 + 高亮层滚动条宽度一致 */
   useLayoutEffect(() => {
     const textarea = messageRef.current;
     if (!textarea) return;

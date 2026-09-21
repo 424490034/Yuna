@@ -26,7 +26,7 @@ export type TerminalToolProfileSummary = {
 	hasRemoteCommand: boolean;
 };
 
-/** 终端会话创建参数（与 terminalSessionService 对齐的结构子集） */
+/** 终端会话创建参数（与 terminalSessionService 一致的结构子集） */
 export type TerminalToolCreateOpts = {
 	cwd?: string;
 	shell?: string;

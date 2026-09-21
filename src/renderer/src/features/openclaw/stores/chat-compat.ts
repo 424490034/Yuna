@@ -10,8 +10,8 @@
  * （`components/ai/shared/Messages/Inputbar/composer/`）以及 OpenClaw App
  * 仍引用旧 `ChatState` 上的运行时 API：`sending` / `sendMessage` /
  * `abortRun` / `switchChatModel` / `loadModelCatalog` / `chatModelOverrides` /
- * `modelCatalog*` / `defaultModelId`。为避免改动 v0.5.3 的核心 `useChatStore`
- * （保持与 ClawX 一致），这里提供一个 **兼容层 store**，把这些成员重新
+ * `modelCatalog*` / `defaultModelId`。为避免改动核心 `useChatStore` 的
+ * 现有行为，这里提供一个 **兼容层 store**，把这些成员重新
  * 暴露给消费方，内部委托到新的运行时 store / API。
  *
  * 不破坏 v0.5.3 核心逻辑：本文件不修改 `useChatStore`，只是平行的另一个

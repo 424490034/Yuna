@@ -8,7 +8,7 @@
 import type { ModelLike, ProviderLike } from './modelPredicates';
 import { getReasoningParams } from './reasoning';
 
-// info 规范化推理选择（与 ReasoningEffortOption 对齐）
+// info 规范化推理选择（与 ReasoningEffortOption 一致）
 export type CanonicalReasoningSelection =
   | 'default'
   | 'none'

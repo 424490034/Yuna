@@ -2337,7 +2337,7 @@ function AppMainWorkspaceInner() {
     }
   }, [awaitingReply, currentId, refreshRevertableSnapshots]);
 
-  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状对齐） */
+  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
   type PendingInteractionSnapshot =
     | {
         kind: 'tool_approval';
@@ -2493,7 +2493,7 @@ function AppMainWorkspaceInner() {
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
         // info 会话快照已随消息载荷恢复；不再 void invoke agent:getSession（纯查询无副作用，
-        // 丢弃结果属无效调用；Async 同场景经 attach emitter 附带推送，此处无等价机制）
+        // 丢弃结果属无效调用）
         restoreAgentSession(
           threadId,
           extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot,
@@ -2618,7 +2618,7 @@ function AppMainWorkspaceInner() {
       e.returnValue = true;
       (window as unknown as Record<string, unknown>).__YUNA_UNTITLED_GUARD__ =
         true;
-      // info 关闭场景挂起续行动作：保存/丢弃成功后解除拦截并继续关闭（对齐 VS Code 决策后关窗）
+      // info 关闭场景挂起续行动作：保存/丢弃成功后解除拦截并继续关闭
       pendingAfterSaveActionRef.current = () => {
         window.close();
       };
@@ -2708,7 +2708,7 @@ function AppMainWorkspaceInner() {
     }
   }, [shell, saveDialogBusy, finishSaveDialogDecision, persistNoAskIfChecked]);
 
-  /** 取消：仅关闭弹窗回到应用，挂起的继续动作一并放弃（不切工作区不关窗，对齐 VS Code Cancel 键） */
+  /** 取消：仅关闭弹窗回到应用，挂起的继续动作一并放弃（不切工作区不关窗） */
   const handleSaveDialogCancel = useCallback(() => {
     if (saveDialogBusy) {
       return;
@@ -4238,7 +4238,7 @@ function AppMainWorkspaceInner() {
     setEditorTerminalVisible,
   });
 
-  // info 多根工作区新建终端的文件夹选择弹窗（对齐 VS Code：多根时让用户选择 cwd 所在文件夹）
+  // info 多根工作区新建终端的文件夹选择弹窗（多根时让用户选择 cwd 所在文件夹）
   /** 弹窗可见性（appendEditorTerminalSmart 判定多根且未指定 cwd 时打开） */
   const [terminalFolderPickerOpen, setTerminalFolderPickerOpen] =
     useState(false);
@@ -6309,7 +6309,7 @@ function AppMainWorkspaceInner() {
             onCancel={handleSaveDialogCancel}
           />
 
-          {/* 多根工作区新建终端的文件夹选择弹窗（对齐 VS Code 多根 Quick Pick） */}
+          {/* 多根工作区新建终端的文件夹选择弹窗 */}
           <EditorTerminalFolderPickerModal
             open={terminalFolderPickerOpen}
             folders={folders}

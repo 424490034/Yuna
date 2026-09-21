@@ -87,7 +87,7 @@ const extractFileUIParts = (parts: readonly CherryMessagePart[]): FileUIPart[] =
   return fileUIParts;
 };
 
-// info 将 CherryMessagePart 转换为 YuanMessagePart（持久化部件结构）
+// info 将消息部件转换为 YuanMessagePart（持久化部件结构）
 // info 文本与文件部件可编辑保存，其余部件类型原样跳过
 const cherryPartToYuanPart = (
   part: CherryMessagePart,
@@ -115,7 +115,7 @@ const cherryPartToYuanPart = (
   return null;
 };
 
-// info 将 CherryMessagePart 列表转换为可持久化的 YuanMessagePart 列表
+// info 将消息部件列表转换为可持久化的 YuanMessagePart 列表
 const cherryPartsToYuanParts = (
   parts: readonly CherryMessagePart[],
   messageId: string,
@@ -169,7 +169,7 @@ export interface V2ChatContentProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮（默认 true，Edge 等场景传 false 隐藏）
   showPermissionModeToggle?: boolean;
-  // info 重新生成分支策略：'sibling'（默认，渲染端创建 user 分支）| 'anchor'（对齐 cherry regenerate-message，主进程建 assistant 分支）
+  // info 重新生成分支策略：'sibling'（默认，渲染端创建 user 分支）| 'anchor'（主进程创建 assistant 分支）
   regenerateMode?: 'sibling' | 'anchor';
   // info 原位重发回调（anchor 模式优先使用，由 useAiChat.regenerateFrom 提供，UI 原位替换无重复气泡）
   onRegenerateFrom?: (anchorMessageId: string) => void;
@@ -385,7 +385,7 @@ interface V2ChatContentInnerProps {
   onKnowledgeBaseIdsChange?: (ids: number[]) => void;
   // info 是否显示运行时模式切换按钮
   showPermissionModeToggle?: boolean;
-  // info 重新生成分支策略：'sibling'（默认）| 'anchor'（cherry regenerate-message 语义）
+  // info 重新生成分支策略：'sibling'（默认）| 'anchor'（主进程创建 assistant 分支语义）
   regenerateMode?: 'sibling' | 'anchor';
   // info 原位重发回调（anchor 模式优先使用）
   onRegenerateFrom?: (anchorMessageId: string) => void;

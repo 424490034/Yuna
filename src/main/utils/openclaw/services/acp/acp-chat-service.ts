@@ -473,7 +473,7 @@ export class AcpChatService {
         this.historicalGeneration = null;
       }
       this.permissionsEnabled = true;
-      // info ACP 1.1 移除了 PromptRequest 的 messageId 字段，保留 ClawX 关联元数据在协议扩展信封中
+      // info ACP 1.1 移除了 PromptRequest 的 messageId 字段，关联元数据保留在协议扩展信封中
       // info 斜杠命令不应添加 cwd 前缀，以便 Gateway 正确分类并折叠命令回复到 chat final
       const messageId = payload.messageId ?? randomUUID();
       const isSlashCommand = payload.message?.trimStart().startsWith('/') === true;
@@ -647,7 +647,7 @@ export class AcpChatService {
   private async approveLocalDeviceRequests(): Promise<void> {
     if (!this.gateway) return;
     try {
-      // yuan-platform 不使用 ClawX 的设备配对自动审批
+      // yuan-platform 不启用设备配对自动审批
       // 设备审批由 yuan-platform 的 ExecApprovalDialog 处理
       // 此处保留空方法体，避免运行时崩溃
       logger.debug(
@@ -684,7 +684,7 @@ export class AcpChatService {
     const spec = await getOpenClawEmbeddedForkSpecAsync(['acp']);
     const forked = fork(spec.modulePath, spec.args, {
       ...spec.options,
-      // info 注入与 Gateway liveness 预算对齐的恢复宽限，
+      // info 注入与 Gateway liveness 预算保持一致的恢复宽限，
       // Gateway 重启后已受理 prompt 的恢复窗口跟随主进程预算而非上游默认 600s
       env: {
         ...spec.options.env,

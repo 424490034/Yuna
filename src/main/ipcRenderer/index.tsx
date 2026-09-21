@@ -161,7 +161,7 @@ export const terminalCreate = (
   const isWin = os.platform() === 'win32';
   const defaultShell = isWin ? 'powershell.exe' : 'bash';
   const shell = spawnOpts?.shell && spawnOpts.shell.trim() ? spawnOpts.shell.trim() : defaultShell;
-  // info 未指定 args 时 PowerShell 强制 UTF-8 编码启动（对齐其他终端链路）：
+  // info 未指定 args 时 PowerShell 强制 UTF-8 编码启动（与其他终端链路保持一致）：
   // info 中文 Windows 默认 GBK，agent TUI 的 UTF-8 输出会被 conpty 错误解码
   const spawnArgs = Array.isArray(spawnOpts?.args) && spawnOpts.args.length > 0
     ? spawnOpts.args

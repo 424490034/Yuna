@@ -37,7 +37,7 @@ export type WorkspaceFileSearchItem = {
 	description: string;
 };
 
-/** 最近打开统一条目（对齐 VS Code IRecentFolder/IRecentWorkspace：目录与工作区文件混排 MRU 序） */
+/** 最近打开统一条目（目录与工作区文件混排 MRU 序） */
 export type RecentWorkspaceEntry = {
 	/** 绝对路径（目录或 .yuna-workspace 文件） */
 	path: string;

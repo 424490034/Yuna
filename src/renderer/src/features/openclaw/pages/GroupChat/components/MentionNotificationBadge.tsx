@@ -1,7 +1,6 @@
 /**
  * 未读提及徽章组件
  * 显示未读提及数量，支持点击打开通知面板
- * 参照Botgroup.chat的通知徽章设计
  */
 import React, { useCallback } from 'react';
 import styled from 'styled-components';

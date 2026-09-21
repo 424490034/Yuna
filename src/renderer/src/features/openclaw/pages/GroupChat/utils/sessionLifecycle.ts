@@ -1,6 +1,5 @@
 /**
  * 会话生命周期管理器
- * 参照agents-uni/chat的ChatEngine暂停/恢复会话机制
  * 切换公司时：暂停当前会话（保存编排状态+取消事件订阅）→ 恢复目标会话
  */
 
@@ -20,7 +19,6 @@ interface SessionSnapshot {
 
 /**
  * 会话生命周期管理器
- * 参照agents-uni/chat的ChatEngine
  * 管理群聊会话的暂停/恢复/切换
  */
 export class SessionLifecycleManager {
@@ -29,7 +27,6 @@ export class SessionLifecycleManager {
 
   /**
    * 切换公司时的完整生命周期
-   * 参照agents-uni/chat的switchSession
    * @param currentCompanyId 当前公司ID（可能为null）
    * @param targetCompanyId 目标公司ID
    * @param getActiveAgentIds 获取公司活跃Agent列表的回调
@@ -66,7 +63,6 @@ export class SessionLifecycleManager {
 
   /**
    * 暂停会话
-   * 参照agents-uni/chat的pauseSession
    * @param companyId 公司ID
    * @param activeAgentIds 活跃Agent列表
    * @param orchestrationSnapshot 编排状态快照
@@ -78,7 +74,7 @@ export class SessionLifecycleManager {
     orchestrationSnapshot: string | null,
     streamingBuffers: Map<string, string>,
   ): Promise<void> {
-    /* 保存会话快照（参照agents-uni/chat的ChatEngine，保存流式缓冲区） */
+    /* 保存会话快照（含流式缓冲区） */
     const snapshot: SessionSnapshot = {
       companyId,
       activeAgentIds,
@@ -91,7 +87,6 @@ export class SessionLifecycleManager {
 
   /**
    * 恢复会话
-   * 参照agents-uni/chat的resumeSession
    * @param companyId 公司ID
    * @param onRestoreStreaming 恢复流式状态的回调
    */

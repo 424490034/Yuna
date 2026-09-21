@@ -378,7 +378,7 @@ class RoleModelClass extends ListModel {
     return result.total;
   }
 
-  /* 查询模板角色列表（参照ChatDev roster.py角色分配 + CrewAI Agent模板） */
+  /* 查询模板角色列表（含角色分配与内置 Agent 模板） */
   public async queryTemplates() {
     return await this.querySql<GroupRoleSql>({
       name: this.modelKey as StoreStorageKey,
@@ -389,7 +389,7 @@ class RoleModelClass extends ListModel {
     });
   }
 
-  /* 确保内置模板已写入数据库（参照ChatDev roster.py + CrewAI内置Agent） */
+  /* 确保内置模板已写入数据库（内置 Agent 模板幂等写入） */
   public async ensureBuiltinTemplates(
     templates: Array<Omit<CreateRoleSql, 'createTime' | 'updateTime'>>,
   ) {

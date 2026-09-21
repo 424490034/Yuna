@@ -192,7 +192,7 @@ export class SessionManager {
     }
 
     // info 写入消息（含 parentId/siblingsGroupId 用于分支树/多模型持久化；clientMessageId 统一渲染端/DB ID）
-    // info modelId：消息行上的模型快照（steer 行记录用户选择，续跑轮读取，对齐 cherry）
+    // info modelId：消息行上的模型快照（steer 行记录用户选择，续跑轮读取）
     const created = await this.backend.createMessage({
       topicId: conversationId,
       role: message.role as PersistentMessage['role'],
@@ -209,7 +209,7 @@ export class SessionManager {
     return created.id;
   }
 
-  // info 在指定 user 锚点下追加 assistant 兄弟分支占位（regenerate-message 语义，对齐 cherry-studio）
+  // info 在指定 user 锚点下追加 assistant 兄弟分支占位（regenerate-message 语义）
   // info siblingsGroupId 继承锚点下已有子消息的组 ID；无组时分配新组并回填历史子消息，保证分支切换可用
   // info 锚点下存在失败 assistant 子行（error/aborted）时原位重试：重置复用同一行，不新建分支
   // info 锚点非法（不存在/跨会话/非 user 角色）时返回 undefined，由调用方回退普通占位
@@ -239,7 +239,7 @@ export class SessionManager {
     )?.siblingsGroupId;
     const siblingsGroupId = existingGroupId ?? Date.now().toString();
 
-    // info 原位重试（对齐 cherry-studio retryMessageId 语义）：锚点下最新的失败 assistant 子行
+    // info 原位重试（retryMessageId 语义）：锚点下最新的失败 assistant 子行
     // info （error=异常 / aborted=用户停止）重置复用同一行，不新建分支（身份保持：sibling 位置/子孙不动）
     const failedChild = [...children]
       .reverse()
@@ -307,7 +307,7 @@ export class SessionManager {
     );
   }
 
-  // info 读取活跃分支路径上的消息（对齐 cherry-studio activeNode 语义）
+  // info 读取活跃分支路径上的消息（activeNode 语义）
   // info isActiveBranch=1（或历史数据缺省 undefined）的行构成 root→当前叶子路径；
   // info 被新分支停用的旧行（0）不进入上下文，避免重新生成的旧回复污染模型输入
   // info 连续 assistant 行合并为一条（审批续轮不再写入合成 user 行，拼接后对所有 provider 兼容）

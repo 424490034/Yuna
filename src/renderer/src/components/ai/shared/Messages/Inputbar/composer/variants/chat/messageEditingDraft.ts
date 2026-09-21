@@ -38,7 +38,7 @@ interface KnowledgeBase {
   name: string;
 }
 
-// info Cherry 消息部件（简化版，使用联合类型）
+// info 消息部件（简化版，使用联合类型）
 // info 仅包含消息编辑所需的字段
 export type CherryMessagePart =
   | {
@@ -101,7 +101,7 @@ export type CherryMessagePart =
       };
     };
 
-// info Cherry 提供者元数据
+// info 提供者元数据
 interface CherryProviderMetadata {
   // info Composer 快照
   composer?: {
@@ -174,7 +174,7 @@ function getComposerFileTokenSourceId(file: { fileTokenSourceId?: string }): str
   return undefined;
 }
 
-// info 读取 Cherry 元数据
+// info 读取消息部件的提供者元数据
 function readCherryMeta(part: CherryMessagePart): CherryProviderMetadata | undefined {
   return part.providerMetadata?.cherry;
 }

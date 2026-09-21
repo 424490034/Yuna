@@ -28,7 +28,7 @@ import type {
 } from './ChatContextProvider';
 
 // info 单次 read 空闲超时（毫秒）— Provider 僵死无数据时终止迭代，防止流永久挂起
-// info 与 AgentChatContextProvider 的 30s 读超时对齐
+// info 与 AgentChatContextProvider 的 30s 读超时一致
 const EDGE_READ_IDLE_TIMEOUT_MS = 30_000;
 
 // info EdgeChatContextProvider 实现
@@ -59,7 +59,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       throw new Error('userMessage is required for submit-message trigger');
     }
 
-    // info regenerate-message 必须携带 parentAnchorId（对齐 cherry-studio：锚点为主进程 DB 中的 user 消息行）
     if (req.trigger === 'regenerate-message' && !req.parentAnchorId) {
       throw new Error(`'regenerate-message' requires parentAnchorId`);
     }
@@ -69,7 +68,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
       throw new Error(`'steer-continuation' requires steerUserMessageId`);
     }
 
-    // info inject 分支 - 当前 topic 已有活跃流时，steer 语义（对齐 cherry live steer）
+    // info inject 分支 - 当前 topic 已有活跃流时，steer 语义（live steer）
     // info 用户消息即时持久化为 user 行（clientMessageId/modelId 透传），入队由 dispatch 消费
     // info 返回 enqueue-only dispatch（models: []），续跑由 StreamManager 链式调度
     if (ctx.hasLiveStream && req.trigger === 'submit-message') {
@@ -136,7 +135,6 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const reasoningEffort = req.reasoningEffort ?? (edgeParams.reasoningEffort as string | undefined);
     // info 渲染端生成的用户消息 ID（统一渲染端/DB 两套 ID 体系，分支重生成依赖）
     const clientMessageId = edgeParams.clientMessageId as string | undefined;
-    // info edge 全参数（迁移对齐直连 SSE：附件/知识库/引用/搜索/Plan 模式/工作区路径）
     const files = edgeParams.files as EdgeChatParams['files'] | undefined;
     const knowledgeBaseIds = edgeParams.knowledgeBaseIds as number[] | undefined;
     const references = edgeParams.references as EdgeChatParams['references'] | undefined;
@@ -189,7 +187,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
     const start = async (): Promise<void> => {
       const agent = getEdgeAiAgent();
 
-      // info 统一流路径的 Playwright 内核装配 + agent audience 授予（对齐直连 SSE chat.ts）
+      // info 统一流路径的 Playwright 内核装配 + agent audience 授予（采用直连 SSE chat.ts）
       // info 会话隔离：仅授权本会话所属标签页，不越权访问其他标签页
       prepareEdgeChatInfra(conversationId ?? 'default', tabId);
 
@@ -309,7 +307,7 @@ export class EdgeChatContextProvider implements ChatContextProvider {
                   message: continueMessage,
                   signal: abortController.signal,
                   streamExecutionId: `default-round-${round}`,
-                  // info 续轮继续消息为合成上下文，不落库（对齐 cherry continue-conversation）
+                  // info 续轮继续消息为合成上下文，不落库
                   skipUserPersist: true,
                 };
                 // info 继续 while 循环

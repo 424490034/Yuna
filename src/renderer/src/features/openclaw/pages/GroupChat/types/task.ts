@@ -1,6 +1,5 @@
 /**
  * 任务发布与拆解类型定义
- * 参照ChatDev的chat_chain.py和CrewAI的Planning Agent设计
  * 包含任务实体、子任务、依赖关系、状态枚举等
  */
 

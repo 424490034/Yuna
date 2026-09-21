@@ -20,7 +20,7 @@ import { BookmarkLinkNode, EdgeOmniboxSettings } from '../../types';
 import { processUrl } from '../../utils/urlUtils';
 import { AddressBookmarkSuggestions } from './components/AddressBookmarkSuggestions';
 
-/** 地址栏历史候选（对齐 VS Code History 建议项） */
+/** 地址栏历史候选 */
 export interface AddressHistorySuggestion {
   id: string;
   url: string;
@@ -38,7 +38,7 @@ const DEFAULT_OMNIBOX_SETTINGS: EdgeOmniboxSettings = {
   suggestionLimit: 8,
 };
 
-// info 浏览器缩放档位表（对齐 VS Code browserZoomFactors / 主进程 BROWSER_ZOOM_FACTORS）
+// info 浏览器缩放档位表（与主进程 BROWSER_ZOOM_FACTORS 保持一致）
 const BROWSER_ZOOM_FACTORS = [
   0.25, 1 / 3, 0.5, 2 / 3, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3,
   4, 5,
@@ -78,7 +78,7 @@ interface AddressBarProps {
   /** 书签快捷选择数据 */
   bookmarkItems: BookmarkLinkNode[];
 
-  /** 历史候选数据（输入匹配时展示，对齐 VS Code History suggestions） */
+  /** 历史候选数据（输入匹配时展示） */
   historyItems?: AddressHistorySuggestion[];
 
   /** 选择历史候选 */
@@ -108,13 +108,13 @@ interface AddressBarProps {
   /** DevTools 是否已打开（驱动按钮激活态） */
   isDevToolsOpen?: boolean;
 
-  /** 当前缩放档位（-1 或 7 = 100% 不显示指示；对齐 VS Code URL 栏缩放 pill） */
+  /** 当前缩放档位（-1 或 7 = 100% 不显示指示） */
   zoomIndex?: number;
 
-  /** 点击缩放指示（重置为 100%，对齐 VS Code pill 点击重置） */
+  /** 点击缩放指示（重置为 100%） */
   onZoomReset?: () => void;
 
-  /** 证书不可信态（https 且证书错误未恢复时显示 Not Secure 指示，对齐 VS Code CertUrlRenderer） */
+  /** 证书不可信态（https 且证书错误未恢复时显示 Not Secure 指示） */
   isCertificateInsecure?: boolean;
 
   /** 点击安全指示（Not Secure 弹说明） */
@@ -134,7 +134,7 @@ const AddressBarWrapper = styled.div`
 `;
 
 /**
- * 缩放指示 pill（缩放 ≠ 100% 时显示在 URL 栏内右侧，点击重置；对齐 VS Code 缩放指示）
+ * 缩放指示 pill（缩放 ≠ 100% 时显示在 URL 栏内右侧，点击重置）
  */
 const ZoomPill = styled.button`
   position: absolute;
@@ -211,7 +211,7 @@ const UrlInput = styled.input<{ $insecure?: boolean }>`
 `;
 
 /**
- * 安全指示（证书不可信时显示在 URL 栏内左侧，对齐 VS Code Not Secure）
+ * 安全指示（证书不可信时显示在 URL 栏内左侧）
  */
 const SecurityIndicator = styled.button`
   position: absolute;
@@ -312,7 +312,7 @@ export const AddressBar = memo<AddressBarProps>(
     // 搜索建议列表
     const [searchSuggestions, setSearchSuggestions] = useState<string[]>([]);
 
-    // info 缩放 pill 可见态（命令触发显示，750ms 自动隐藏；对齐 VS Code BrowserZoomPill）
+    // info 缩放 pill 可见态（命令触发显示，750ms 自动隐藏）
     const [zoomPillVisible, setZoomPillVisible] = useState(false);
     const zoomPillTimerRef = useRef<number | undefined>(undefined);
 
@@ -364,7 +364,7 @@ export const AddressBar = memo<AddressBarProps>(
       return omniboxSettings || DEFAULT_OMNIBOX_SETTINGS;
     }, [omniboxSettings]);
 
-    // info 搜索服务商（决定搜索词跳转目标，对齐 VS Code searchEngine 设置）
+    // info 搜索服务商（决定搜索词跳转目标）
     const searchProvider = currentOmniboxSettings.searchProvider ?? 'bing';
 
     /**
@@ -388,7 +388,7 @@ export const AddressBar = memo<AddressBarProps>(
     }, [bookmarkItems, currentOmniboxSettings, inputValue]);
 
     /**
-     * 匹配的历史候选（对齐 VS Code：按 url/title 匹配，最多 6 条）
+     * 匹配的历史候选（按 url/title 匹配，最多 6 条）
      */
     const matchedHistory = useMemo(() => {
       const keyword = inputValue.trim().toLowerCase();
@@ -724,7 +724,7 @@ export const AddressBar = memo<AddressBarProps>(
 
         {/* URL 输入框 */}
         <UrlInputContainer>
-          {/* info 安全指示：证书不可信时显示 Not Secure（对齐 VS Code SiteInfoIndicator） */}
+          {/* info 安全指示：证书不可信时显示 Not Secure */}
           {isCertificateInsecure ? (
             <SecurityIndicator
               onClick={onSecurityIndicatorClick}

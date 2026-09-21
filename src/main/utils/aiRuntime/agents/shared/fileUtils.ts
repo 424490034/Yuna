@@ -1,7 +1,7 @@
 // info Feature Agent 共享的附件文件处理工具
 // info 统一 app / terminal / edge 的「附件 → ImagePart + 文本清单 + 多模态组装」逻辑
 // info AttachmentFile 镜像渲染端 FileUIPart（src/renderer/.../Inputbar/types.ts），主进程侧唯一权威定义
-// info 风格对齐 promptFragments.ts（agents/shared/），纯函数、命名导出
+// info 风格采用 promptFragments.ts（agents/shared/），纯函数、命名导出
 
 import type { ImagePart } from 'ai';
 import type { UserMessageContent } from '../../core/types';

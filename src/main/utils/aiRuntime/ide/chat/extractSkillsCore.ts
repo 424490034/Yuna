@@ -32,10 +32,10 @@ const MAX_AUTO_SKILLS = 50;
 /** 单次抽取送入模型的源文本上限 */
 const MAX_SOURCE_CHARS = 16_000;
 
-/** 抽取防重入登记（按线程 id）：同线程密集轮不并发重复抽取（对齐 Async inFlight 合并语义） */
+/** 抽取防重入登记（按线程 id）：同线程密集轮不并发重复抽取 */
 const extractionInFlight = new Set<string>();
 
-/** 被防重入丢弃的最后一次请求（key → params；抽取完成后补跑一次，对齐 Async rerunRequested 语义） */
+/** 被防重入丢弃的最后一次请求（key → params；抽取完成后补跑一次） */
 let pendingRerun: { key: string; params: ExtractSkillParams } | null = null;
 
 /** 技能抽取入参形状（extractSkillAfterTurn 参数的内部引用） */
@@ -62,7 +62,7 @@ export type ExtractedSkillDraft = {
   verification: string[];
 };
 
-/** 技能提炼配置（与原版 AgentSkillExtractionSettings 对齐；无渲染层 UI） */
+/** 技能提炼配置（无渲染层 UI） */
 export type AgentSkillExtractionSettings = {
   enabled?: boolean;
   minToolCallsForSkill?: number;
@@ -420,7 +420,7 @@ export async function countExistingAutoSkills(skillsRoot: string): Promise<numbe
 export async function extractSkillAfterTurn(
   params: ExtractSkillParams,
 ): Promise<boolean> {
-  // info 防重入（对齐 Async queueExtractSkills inFlight 合并语义）：key 为线程 id——
+  // info 防重入（queueExtractSkills inFlight 合并语义）：key 为线程 id——
   // info 同线程密集轮不并发重复 LLM 调用与写盘竞态；被丢弃时记录 rerun 请求，完成后自动补跑一次
   if (extractionInFlight.has(params.threadId)) {
     pendingRerun = { key: params.threadId, params };
@@ -435,7 +435,7 @@ export async function extractSkillAfterTurn(
       params.conversationText.length > MAX_SOURCE_CHARS
         ? `${params.conversationText.slice(0, MAX_SOURCE_CHARS)}\n...(truncated)`
         : params.conversationText;
-    // info 既有技能清单与累计工具调用注入（对齐 Async userPrompt 附加段）
+    // info 既有技能清单与累计工具调用注入（userPrompt 附加段）
     const existingSection =
       params.existingSkillSlugs && params.existingSkillSlugs.length > 0
         ? `\n\n【Existing auto skills】\n${params.existingSkillSlugs.join('\n')}`
@@ -448,7 +448,7 @@ export async function extractSkillAfterTurn(
       model: createLanguageModel(params.config),
       system: SKILL_EXTRACTION_SYSTEM_PROMPT,
       prompt: `【最近会话（含工具调用标记）】\n${clipped}${existingSection}${totalCallsSection}\n\n请判定是否值得蒸馏为一个可复用技能，按系统提示输出严格 JSON。`,
-      // info 判定任务确定性输出（对齐 Async temp 0）+ 输出上限防 JSON 失控（Async 700）
+      // info 判定任务确定性输出（temp 0）+ 输出上限防 JSON 失控（Async 700）
       temperature: 0,
       maxOutputTokens: 700,
       stopWhen: stepCountIs(2),
@@ -474,7 +474,7 @@ export async function extractSkillAfterTurn(
       last_used: null,
       success_rate: 1,
     });
-    // info tool_calls 口径对齐 Async：写线程累计调用数（缺失时回退基线增量）
+    // info tool_calls 口径：写线程累计调用数（缺失时回退基线增量）
     const rendered = renderSkillFile(
       parsed.skill,
       params.totalToolCalls ?? params.toolCallsSinceBaseline,
@@ -487,7 +487,7 @@ export async function extractSkillAfterTurn(
       )
       .replace(/success_rate:\s*[\d.]+/, `success_rate: ${mergedStats.success_rate}`);
     await fs.writeFile(path.join(skillDir, 'SKILL.md'), withStats, 'utf8');
-    // info 上限淘汰后置（对齐 Async：写盘成功后再 enforce）——先删后写会在写盘失败时
+    // info 上限淘汰后置（写盘成功后再 enforce）——先删后写会在写盘失败时
     // info 丢掉已被删除的旧技能且新技能未落盘，造成净损失
     await enforceMaxAutoSkills(params.workspaceRoot, settings.maxAutoSkills);
     aiLogger.info(`[ide-agent] 技能自提取完成: ${parsed.skill.slug}`);
@@ -496,11 +496,10 @@ export async function extractSkillAfterTurn(
     aiLogger.warn(
       `[ide-agent] 技能自提取失败: ${err instanceof Error ? err.message : String(err)}`,
     );
-    // info 失败返回 false（调用方不重置基线，下轮重试——对齐 Async 写盘失败保留基线语义）
     return false;
   } finally {
     extractionInFlight.delete(params.threadId);
-    // info rerun 补跑（对齐 Async rerunRequested）：被防重入丢弃的最后一次请求在完成后自动补跑
+    // info rerun 补跑：被防重入丢弃的最后一次请求在完成后自动补跑
     const rerun = pendingRerun;
     if (rerun && rerun.key === params.threadId) {
       pendingRerun = null;

@@ -1,4 +1,4 @@
-// info edgeViewInspector：跨 frame 元素检查编排（对齐 VS Code browserViewInspector 职责，零旧代码）
+// info edgeViewInspector：跨 frame 元素检查编排（browserViewInspector 职责，零旧代码）
 // info 定位：监听 CDP 会话的执行上下文事件，探测 preload token 建立「frame ↔ 检查器」的双向绑定；
 // info 自动发现 iframe（OOPIF）子树目标并为其附加专属会话；对外提供元素定位/提取解析器，
 // info 供 elementContext 跨 frame 调度与拾取复用。单 frame 的 DOM/CSS 检查下沉到 edgeViewFrameInspector。
@@ -87,7 +87,7 @@ export class EdgeViewInspector implements EdgeElementResolverLike {
       });
   }
 
-  // info 获取页面视觉视口缩放（对齐 VS Code：Page.getLayoutMetrics → cssVisualViewport.scale）
+  // info 获取页面视觉视口缩放（Page.getLayoutMetrics → cssVisualViewport.scale）
   // info @returns 缩放系数（页面加载中/查询失败回退 1）
   async getVisualViewportScale(): Promise<number> {
     if (!this.mainSession) {

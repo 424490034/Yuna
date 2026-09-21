@@ -38,7 +38,7 @@ export interface AiChatMessage {
   files?: FileUIPart[];
 }
 
-// info SSE 事件（对齐主进程 TerminalChatSseEvent）
+// info SSE 事件（对应主进程 TerminalChatSseEvent）
 export interface AiChatSseEvent {
   type: string;
   content?: string;
@@ -672,7 +672,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
     [sendMessageInternal],
   );
 
-  // info 从锚点 user 消息重新生成（anchor 语义，对齐 cherry-studio regenerate-message）
+  // info 从锚点 user 消息重新生成（anchor 语义）
   // info 本地列表修剪到锚点并原位重发；主进程跳过 user 写入并在锚点下创建 assistant 兄弟占位
   const regenerateFrom = useCallback(
     (anchorMessageId: string, modelId?: string, capabilities?: Record<string, unknown>) => {
