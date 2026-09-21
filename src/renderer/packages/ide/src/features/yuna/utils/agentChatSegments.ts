@@ -1783,6 +1783,23 @@ export function segmentAssistantContent(content: string, options?: SegmentAssist
  * 助手正文：优先解析结构化 JSON（Agent 落盘格式），否则走内嵌 XML 协议解析。
  * 渲染结果与旧版 XML 路径一致，保持 UI 观感不变。
  */
+/** 探索类工具名：历史回放保持 activity 折叠观感（读/搜/列目录/网页只读），其余工具渲染结果卡片 */
+const EXPLORE_ACTIVITY_TOOL_NAMES = new Set([
+	'read_file',
+	'read',
+	'glob',
+	'grep',
+	'list_dir',
+	'ls',
+	'search_files',
+	'tool_search',
+	'memory_read',
+	'web__search',
+	'web__fetch',
+	'list_mcp_resources',
+	'read_mcp_resource',
+	'view_image',
+]);
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
@@ -1796,9 +1813,19 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 		for (const part of p.parts) {
 			if (part.type === 'text') {
 				if (part.text) merged.push(...segmentAssistantContentCore(part.text, t, options?.planUi));
-			} else {
+			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name)) {
+				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
 				merged.push(...extractToolSegments(mini, t).segments);
+			} else {
+				// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
+				merged.push({
+					type: 'tool_call',
+					name: part.name,
+					args: part.args,
+					result: part.result,
+					success: part.success,
+				});
 			}
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */

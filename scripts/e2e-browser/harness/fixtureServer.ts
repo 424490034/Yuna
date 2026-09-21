@@ -233,6 +233,28 @@ function buildIdeTeamDefaultStep(body: Record<string, unknown>): MockStep {
   const userText = extractUserText(body);
   const allText = `${systemText}\n${userText}`;
   console.log(`[mock-llm] IDE-TEAM allText=${allText.slice(0, 120).replace(/\n/g, ' | ')}`);
+  // info IDE 子任务双派发脚本：用户消息含「创建两个子任务」→ 首轮并发两个 TaskCreate，末轮 final 收口
+  // info 请求轮次以 tools 数组是否已含 task-create 工具调用结果区分（首轮无 / 续轮有）
+  if (allText.includes('智能助手') && userText.includes('创建两个子任务')) {
+    const historyText = JSON.stringify(body.messages ?? []).slice(0, 200000);
+    const alreadyDispatched = historyText.includes('task-dispatch-round-one');
+    if (!alreadyDispatched) {
+      return {
+        kind: 'tools',
+        calls: [
+          {
+            name: 'TaskCreate',
+            args: { prompt: 'task-dispatch-round-one: reply with the single word ALPHA' },
+          },
+          {
+            name: 'TaskCreate',
+            args: { prompt: 'task-dispatch-round-two: reply with the single word BETA' },
+          },
+        ],
+      };
+    }
+    return { kind: 'final', content: 'Two background subtasks dispatched (mock).' };
+  }
   // info IDE 单 agent 写文件脚本：用户消息含「写文件」→ 首轮返回 write_file 工具调用，末轮 final 收口
   if (allText.includes('智能助手') && userText.includes('写文件')) {
     if (!ideWriteFileCalled) {
