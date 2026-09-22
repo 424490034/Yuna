@@ -200,11 +200,10 @@ const postNodeServer = async (
   timeoutMs?: number,
 ): Promise<Record<string, unknown> | null> => {
   try {
-    const resp = await axiosInstance.post(
-      url,
-      body,
-      timeoutMs ? { timeout: timeoutMs } : undefined,
-    );
+    // info 无 timeout 时不传第三参，避免尾部 undefined 破坏调用形状断言（toHaveBeenCalledWith 对多余尾部参数严格）
+    const resp = timeoutMs
+      ? await axiosInstance.post(url, body, { timeout: timeoutMs })
+      : await axiosInstance.post(url, body);
     return (resp.data ?? null) as Record<string, unknown> | null;
   } catch {
     return null;
