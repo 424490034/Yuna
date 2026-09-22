@@ -3,7 +3,7 @@ import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMar
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
-import { Modal } from 'antd';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -873,7 +873,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 			) : null}
 
 			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}
-			<Modal
+			<EditorThemeModal
 				open={pendingConfirm != null}
 				title={pendingConfirm?.title ?? null}
 				cancelText={t('common.cancel')}
@@ -897,7 +897,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				onCancel={() => setPendingConfirm(null)}
 			>
 				{pendingConfirm?.content ?? null}
-			</Modal>
+			</EditorThemeModal>
 		</div>
 	);
 }

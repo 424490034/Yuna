@@ -10,8 +10,8 @@ import {
 	useState,
 	type ReactNode,
 } from 'react';
-import { Modal } from 'antd';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { useI18n } from '../../i18n';
 import { useExplorerInteraction } from '../../hooks/useExplorerInteraction';
 import { ExplorerInlineInput } from './ExplorerInlineInput';
@@ -599,7 +599,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 				/>
 			) : null}
 			{/* 删除确认弹窗：回收站/永久删除双语义，多选显示计数（确定按钮危险样式 + loading 防重复提交） */}
-			<Modal
+			<EditorThemeModal
 				open={deleteTarget != null}
 				title={deleteTarget?.permanent ? t('explorer.deletePermanentModalTitle') : t('explorer.deleteModalTitle')}
 				okText={deleteTarget?.permanent ? t('explorer.btnDeletePermanently') : t('explorer.btnMoveToTrash')}
@@ -638,7 +638,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 								)
 						: ''}
 				</p>
-			</Modal>
+			</EditorThemeModal>
 		</div>
 	);
 });

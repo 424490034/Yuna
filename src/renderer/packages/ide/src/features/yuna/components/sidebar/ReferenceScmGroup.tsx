@@ -1,6 +1,7 @@
 import { memo, useCallback, useState } from 'react';
-import { Checkbox, Dropdown, Input, Modal } from 'antd';
+import { Checkbox, Dropdown, Input } from 'antd';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { useI18n } from '../../i18n';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 
@@ -227,8 +228,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					);
 				})}
 			</div>
-			{/* 提交信息弹窗：getContainer=false 内联渲染在当前窗口组件树内，确认按钮请求期间 loading */}
-			<Modal
+			{/* 提交信息弹窗：经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，确认按钮请求期间 loading */}
+			<EditorThemeModal
 				open={commitOpen}
 				title={t('app.commitYourChanges')}
 				okText={t('app.commit')}
@@ -261,7 +262,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					</Checkbox>
 					{commitError ? <p className="ref-scm-commit-error">{commitError}</p> : null}
 				</div>
-			</Modal>
+			</EditorThemeModal>
 		</div>
 	);
 });

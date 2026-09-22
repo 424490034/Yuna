@@ -913,6 +913,11 @@
 	cursor: default;
 }
 
+/* info 编辑器级主题弹窗（EditorThemeModal）遮罩：页面同色系半透明，替代 antd 默认黑蒙层（亮暗随主题） */
+.ref-editor-theme-modal-root .ant-modal-mask {
+	background: color-mix(in srgb, var(--color-bg-app) 55%, transparent);
+}
+
 /* info editor 终端新建时的工作区文件夹选择弹窗 */
 .ref-terminal-folder-picker-sub {
 	margin: 0 0 12px;
@@ -2180,9 +2185,10 @@
 	flex-direction: column;
 	padding: 8px 0;
 	border-radius: 10px;
-	border: 1px solid rgba(255, 255, 255, 0.1);
-	background: rgba(22, 25, 34, 0.98);
-	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+	/* info 弹框底/描边/投影改走主题变量（--color-* / --surface-*），随亮暗主题自动切换 */
+	border: 1px solid var(--color-border-default);
+	background: var(--surface-popover-bg);
+	box-shadow: var(--shadow-popover);
 	overflow: hidden;
 }
 
@@ -2197,8 +2203,9 @@
 	margin: 8px 10px 6px;
 	padding: 6px 10px;
 	border-radius: 8px;
-	border: 1px solid var(--void-input-border, rgba(255, 255, 255, 0.08));
-	background: var(--void-input-bg, rgba(255, 255, 255, 0.04));
+	/* info 搜索框底/描边改走主题变量（原 --void-input-* 未定义，fallback 在亮色主题下失效） */
+	border: 1px solid var(--color-border-default);
+	background: var(--surface-search-bg);
 }
 
 .ref-editor-chat-history-search-ico {
@@ -2258,8 +2265,9 @@
 }
 
 .ref-editor-chat-more-item:hover {
-	background: rgba(255, 255, 255, 0.06);
-	color: var(--void-fg-0);
+	/* info hover 底色改走主题变量，亮暗主题一致 */
+	background: var(--color-bg-hover);
+	color: var(--color-text-primary);
 }
 
 .ref-editor-chat-body {

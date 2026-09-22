@@ -1,5 +1,6 @@
-import { Checkbox, Modal } from 'antd';
+import { Checkbox } from 'antd';
 import { useI18n } from '../../i18n';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Props = {
 	/** 弹窗可见（存在未保存组合时置 true） */
@@ -21,7 +22,7 @@ type Props = {
 /**
  * untitled 组合工作区保存询问弹窗（三键：Save / Don't Save / Cancel）。
  * body 区附「不再询问（本工作区）」checkbox（每工作区独立记忆，经 settings workspace 覆盖层）。
- * getContainer 由父层 Modal 上下文决定；挂载当前窗口容器避免被其他窗口遮挡。
+ * 经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，避免被其他窗口遮挡。
  */
 export function UntitledWorkspaceSaveDialog({
 	open,
@@ -34,13 +35,15 @@ export function UntitledWorkspaceSaveDialog({
 }: Props) {
 	const { t } = useI18n();
 	return (
-		<Modal
+		<EditorThemeModal
 			open={open}
 			title={t('app.untitledSaveTitle')}
 			width={420}
 			className="ref-untitled-save-modal"
 			keyboard
 			maskClosable={false}
+			// info 内联渲染后 z-index 取同级编辑器内联弹窗一致值，避免被设置浮层/提示层遮挡
+			zIndex={12000}
 			onCancel={onCancel}
 			footer={[
 				<button key="discard" type="button" className="ref-btn-secondary" onClick={onDiscard} disabled={saveBusy}>
@@ -68,6 +71,6 @@ export function UntitledWorkspaceSaveDialog({
 					<p className="ref-untitled-save-noask-hint">{t('app.untitledSaveNoAskHint')}</p>
 				</div>
 			</div>
-		</Modal>
+		</EditorThemeModal>
 	);
 }

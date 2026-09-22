@@ -1,6 +1,6 @@
-import { Modal } from 'antd';
 import { useI18n } from '../../i18n';
 import type { YunaFolder } from '../../utils/workspaceFolders';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Props = {
 	/** 弹窗可见 */
@@ -16,20 +16,22 @@ type Props = {
 /**
  * editor 集成终端新建时的工作区文件夹选择弹窗（多根工作区行为：
  * 多根工作区新建终端时让用户选择在哪个文件夹打开）。
- * getContainer 由父层 Modal 上下文决定；挂载当前窗口容器避免被其他窗口遮挡。
+ * 经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，避免被其他窗口遮挡。
  */
 export function EditorTerminalFolderPickerModal({ open, folders, onPick, onCancel }: Props) {
 	const { t } = useI18n();
 	// info 失联目录无法作为终端 cwd，选择列表不展示
 	const visible = folders.filter((f) => f.exists !== false);
 	return (
-		<Modal
+		<EditorThemeModal
 			open={open}
 			title={t('app.terminalFolderPickerTitle')}
 			width={420}
 			className="ref-terminal-folder-picker-modal"
 			keyboard
 			maskClosable={false}
+			// info 内联渲染后 z-index 取同级编辑器内联弹窗一致值，避免被设置浮层/提示层遮挡
+			zIndex={12000}
 			onCancel={onCancel}
 			footer={null}
 		>
@@ -56,6 +58,6 @@ export function EditorTerminalFolderPickerModal({ open, folders, onPick, onCance
 					))}
 				</div>
 			</div>
-		</Modal>
+		</EditorThemeModal>
 	);
 }
