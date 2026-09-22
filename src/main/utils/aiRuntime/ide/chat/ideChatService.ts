@@ -5547,6 +5547,9 @@ export async function buildIdeToolSet(
                     break;
                   }
                   case 'tool-call': {
+                    // info 工具执行窗口暂停 idle watchdog（工具/审批挂起不受 idle 计时约束，
+                    // 长审批等待不再被误杀整条子任务流）；hard 计时保持
+                    subTimeoutManager.pause();
                     // info 工具调用：liveAssistantContent 追加 legacy 标记（抽屉活动块）+ transcript 摘要
                     // info AI SDK 6 字段为 input（旧版 args），双字段兼容读取
                     const args =
@@ -5590,6 +5593,8 @@ export async function buildIdeToolSet(
                   }
                   case 'tool-result':
                   case 'tool-error': {
+                    // info 工具执行结束恢复 idle watchdog（下一轮流内容重新计时）
+                    subTimeoutManager.resume();
                     // info 工具结果（含失败）：liveAssistantContent 追加 legacy 结果标记 + transcript 摘要
                     // info AI SDK 6 成功字段为 output（旧版 result），双字段兼容读取
                     const success = part.type === 'tool-result';

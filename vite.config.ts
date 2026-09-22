@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import renderer from 'vite-plugin-electron-renderer';
 import { vitePlugin as monacoNlsVitePlugin } from 'monaco-editor-nls-adapter';
-import { createMonacoNlsBareCallPlugin } from './scripts/vite-plugin-monaco-nls-bare';
+import { createMonacoNlsBareCallPlugin, createMonacoNlsAdapterEsmPlugin } from './scripts/vite-plugin-monaco-nls-bare';
 import { resolve } from 'path';
 import fs from 'fs';
 import net from 'net';
@@ -240,6 +240,9 @@ export default defineConfig({
     monacoNlsVitePlugin({ languages: ['zh-hans'] }) as Plugin,
     // info 伴生插件：补齐裸 localize/localize2 调用路径注入与 getNLS* 导入指回（适配器未覆盖的 0.52.x 调用形态）
     createMonacoNlsBareCallPlugin(),
+    // info 伴生插件：适配器 index/lite/proxy 三个 CJS 文件 ESM 化（该包为假 ESM 且在 optimizeDeps.exclude
+    // 中，dev 下源形态进浏览器会因裸 require 抛 ReferenceError 导致白屏；须注册在语言包裁剪之后）
+    createMonacoNlsAdapterEsmPlugin(),
     react(),
     electron([
       {

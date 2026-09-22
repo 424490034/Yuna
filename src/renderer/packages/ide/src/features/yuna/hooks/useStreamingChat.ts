@@ -994,7 +994,10 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });
 					rt.setStreamingThinking('');
-					rt.setToolApprovalRequest(null);
+					// info 主轮 done 仅清主轮审批卡（无 agentId）；子任务审批卡（带 agentId）在主轮
+					// done 后仍需展示等待用户操作（子任务审批跨轮可达），其生命周期由
+					// sub_agent_background_done 终态对账与用户响应按 approvalId 精确清除管理
+					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
 					rt.setMistakeLimitRequest(null);
 					rt.setPlanQuestionRequestId(null);
 					rt.clearStreamingToolPreviewNow();
@@ -1099,7 +1102,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });
 					rt.setStreamingThinking('');
-					rt.setToolApprovalRequest(null);
+					// info 主轮 error 同 done 语义：仅清主轮审批卡，子任务审批卡（带 agentId）保留
+					// 等待用户操作（子任务审批跨轮可达），终态对账负责后续清除
+					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
 					rt.setMistakeLimitRequest(null);
 					rt.setPlanQuestionRequestId(null);
 					rt.clearStreamingToolPreviewNow();
