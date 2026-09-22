@@ -379,14 +379,20 @@ export const hasAsyncSurfaceWindow = (
   );
 };
 
-/** 打开独立浏览器窗口（对应 browser:openWindow，surface=browser + browserWindow=1） */
-export const openYunaBrowserWindow = (hostYunaWinId: string): 'focused' | 'created' =>
+/** 打开独立浏览器窗口（对应 browser:openWindow，surface=browser + browserWindow=1；可选 browserUrl 作为初始 tab） */
+export const openYunaBrowserWindow = (
+  hostYunaWinId: string,
+  browserUrl?: string,
+): 'focused' | 'created' =>
   openOrFocusWindow({
     kind: 'browser',
     surface: 'browser',
     hostYunaWinId,
     blank: true,
-    extraParams: { browserWindow: '1' },
+    extraParams: {
+      browserWindow: '1',
+      ...(browserUrl ? { browserUrl } : {}),
+    },
   });
 
 /** 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1） */

@@ -8,11 +8,14 @@ import type { InputRef } from 'antd';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
-import { WebglAddon } from '@xterm/addon-webgl';
-import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { WebLinksAddon } from '@xterm/addon-web-links';
-import { ProgressAddon } from '@xterm/addon-progress';
 import '@xterm/xterm/css/xterm.css';
+import {
+  applyTerminalOptions,
+  applyTerminalTheme,
+  createTerminalInstance,
+  type TerminalRenderTheme,
+} from './terminalShared/terminalXtermFactory';
+import { openTerminalLinkInBuiltinBrowser } from './terminalShared/openTerminalLink';
 import {
   IconDotsHorizontal,
   IconFolderOpen,
@@ -119,14 +122,8 @@ type TabViewProps = {
   onDisconnect?: () => void;
 };
 
-type XTermThemeColors = {
-  background: string;
-  foreground: string;
-  cursor: string;
-  selectionBackground: string;
-  black: string;
-  brightBlack: string;
-};
+// 主题色类型已中立化到 terminalShared 渲染层，此处仅做别名保持调用点不变
+type XTermThemeColors = TerminalRenderTheme;
 
 type TerminalRuntimeControls = {
   copySelection(): Promise<boolean>;
@@ -311,21 +308,8 @@ function TerminalTabView({
     if (!term) {
       return;
     }
-    term.options.fontFamily = appSettings.fontFamily;
-    term.options.fontSize =
-      appSettings.fontSize * Math.pow(1.1, zoomLevelRef.current);
-    term.options.fontWeight = appSettings.fontWeight;
-    term.options.fontWeightBold = appSettings.fontWeightBold;
-    term.options.lineHeight = appSettings.lineHeight;
-    term.options.cursorBlink = appSettings.cursorBlink;
-    term.options.cursorStyle = appSettings.cursorStyle;
-    term.options.scrollback = appSettings.scrollback;
-    term.options.minimumContrastRatio = appSettings.minimumContrastRatio;
-    term.options.drawBoldTextInBrightColors =
-      appSettings.drawBoldTextInBrightColors;
-    term.options.scrollOnUserInput = appSettings.scrollOnInput;
-    term.options.wordSeparator = appSettings.wordSeparator;
-    term.options.ignoreBracketedPasteMode = !appSettings.bracketedPaste;
+    // 设置变更热更新：统一走渲染层 applyTerminalOptions（含缩放）
+    applyTerminalOptions(term, appSettings, Math.pow(1.1, zoomLevelRef.current));
   }, [appSettings]);
 
   useEffect(() => {
@@ -333,15 +317,8 @@ function TerminalTabView({
     if (!term) {
       return;
     }
-    term.options.theme = {
-      background: theme.background,
-      foreground: theme.foreground,
-      cursor: theme.cursor,
-      cursorAccent: theme.background,
-      selectionBackground: theme.selectionBackground,
-      black: theme.black,
-      brightBlack: theme.brightBlack,
-    };
+    // 主题变更热更新：统一走渲染层 applyTerminalTheme
+    applyTerminalTheme(term, theme);
   }, [theme]);
 
   useEffect(() => {
@@ -543,39 +520,6 @@ function useLatestRef<T>(value: T): LatestRef<T> {
   return ref;
 }
 
-function applyTerminalOptions(
-  term: XTerm,
-  appSettings: TerminalAppSettings,
-  fontScale = 1,
-): void {
-  term.options.fontFamily = appSettings.fontFamily;
-  term.options.fontSize = appSettings.fontSize * fontScale;
-  term.options.fontWeight = appSettings.fontWeight;
-  term.options.fontWeightBold = appSettings.fontWeightBold;
-  term.options.lineHeight = appSettings.lineHeight;
-  term.options.cursorBlink = appSettings.cursorBlink;
-  term.options.cursorStyle = appSettings.cursorStyle;
-  term.options.scrollback = appSettings.scrollback;
-  term.options.minimumContrastRatio = appSettings.minimumContrastRatio;
-  term.options.drawBoldTextInBrightColors =
-    appSettings.drawBoldTextInBrightColors;
-  term.options.scrollOnUserInput = appSettings.scrollOnInput;
-  term.options.wordSeparator = appSettings.wordSeparator;
-  term.options.ignoreBracketedPasteMode = !appSettings.bracketedPaste;
-}
-
-function applyTerminalTheme(term: XTerm, theme: XTermThemeColors): void {
-  term.options.theme = {
-    background: theme.background,
-    foreground: theme.foreground,
-    cursor: theme.cursor,
-    cursorAccent: theme.background,
-    selectionBackground: theme.selectionBackground,
-    black: theme.black,
-    brightBlack: theme.brightBlack,
-  };
-}
-
 function useXtermTerminal(opts: {
   containerRef: React.RefObject<HTMLDivElement | null>;
   termRef: React.MutableRefObject<XTerm | null>;
@@ -604,45 +548,22 @@ function useXtermTerminal(opts: {
     if (!el || !shell?.subscribeTerminalSessionData) {
       return;
     }
-    const term = new XTerm({ allowProposedApi: true });
-    applyTerminalTheme(term, themeRef.current);
-    applyTerminalOptions(term, appSettingsRef.current);
-    const fit = new FitAddon();
-    const searchAddon = new SearchAddon({ highlightLimit: 500 });
-    term.loadAddon(fit);
-    term.loadAddon(searchAddon);
-    term.open(el);
-    // info WebGL 渲染器：box-drawing/block 字符矢量绘制跨 cell 无缝（与其余终端实现一致），
-    // info DOM 渲染器逐格独立绘制字符 glyph，TUI 边框竖线在格间断裂撕裂；
-    // info 上下文丢失（GPU 重置/休眠唤醒）时销毁插件回退默认渲染器，初始化失败静默跳过
-    try {
-      const webglAddon = new WebglAddon();
-      webglAddon.onContextLoss(() => {
-        webglAddon.dispose();
-      });
-      term.loadAddon(webglAddon);
-    } catch {
-      /* info WebGL2 不可用时保持默认渲染器 */
-    }
-    // info Unicode 11 宽字符标准：CJK/emoji 宽度按该标准计算（activate 仅注册 provider，需显式切 activeVersion）
-    term.loadAddon(new Unicode11Addon());
-    term.unicode.activeVersion = '11';
-    // info 终端内链接可点击：经 shell 通道打开外部浏览器，失败回退 window.open
-    term.loadAddon(
-      new WebLinksAddon((_event, uri) => {
-        void shell.invoke('shell:openExternalUrl', uri).catch(() => {
-          window.open(uri, '_blank', 'noopener,noreferrer');
-        });
-      }),
-    );
-    // info Windows conpty 进度上报（OSC 9;4）
-    term.loadAddon(new ProgressAddon());
-    termRef.current = term;
-    fitRef.current = fit;
-    searchAddonRef.current = searchAddon;
+    // 统一渲染层装配（与 editor 内部终端共用终端渲染工厂），
+    // 链接点击在 yuna 内置浏览器打开，失败回退外部窗口
+    const instance = createTerminalInstance({
+      container: el,
+      settings: appSettingsRef.current,
+      theme: themeRef.current,
+      openLink: (uri) => {
+        void openTerminalLinkInBuiltinBrowser(uri);
+      },
+    });
+    termRef.current = instance.term;
+    fitRef.current = instance.fit;
+    searchAddonRef.current = instance.searchAddon;
     return () => {
       searchAddonRef.current = null;
-      term.dispose();
+      instance.dispose();
       termRef.current = null;
       fitRef.current = null;
     };

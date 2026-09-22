@@ -1629,14 +1629,17 @@ const invokeHandler = async (
     }
 
     // info 浏览器窗口（独立浏览器 surface）
-    case channel === 'browser:openWindow':
-      // info mock 单窗环境：整页导航模拟独立浏览器窗口
+    case channel === 'browser:openWindow': {
+      // info mock 单窗环境：整页导航模拟独立浏览器窗口，URL 透传供初始 tab 使用
+      const url = typeof args[0] === 'string' && args[0].length > 0 ? args[0] : undefined;
       navigateToSurfaceUrl({
         blank: '1',
         surface: 'browser',
         browserWindow: '1',
+        ...(url ? { browserUrl: url } : {}),
       });
       return { ok: true };
+    }
     case channel === 'browser:getConfig': {
       // info 平台环境返回持久化配置与按宿主隔离的持久会话分区；浏览器模式维持 mock 形状。
       // info 分区经 nodeServer 解析宿主身份（browserRpc getPartition）；不可达时显式失败

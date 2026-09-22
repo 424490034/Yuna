@@ -3,6 +3,13 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
+import {
+	applyTerminalOptions,
+	applyTerminalTheme,
+	createTerminalInstance,
+	type TerminalRenderTheme,
+} from '../terminalShared/terminalXtermFactory';
+import { openTerminalLinkInBuiltinBrowser } from '../terminalShared/openTerminalLink';
 import { useI18n } from '../../i18n';
 import { dispatchTerminalHotkey } from './terminalShared/terminalHotkeyDispatch';
 import { installXtermHotkeyRouting } from './terminalShared/terminalHotkeyXtermInstall';
@@ -18,14 +25,8 @@ import {
 	prepareTerminalPasteText,
 } from './terminalShared/terminalRuntime';
 
-type XTermThemeColors = {
-	background: string;
-	foreground: string;
-	cursor: string;
-	selectionBackground: string;
-	black: string;
-	brightBlack: string;
-};
+// 主题色类型已中立化到 terminalShared 渲染层，此处仅做别名保持调用点不变
+type XTermThemeColors = TerminalRenderTheme;
 
 export type PtyTerminalViewProps = {
 	sessionId: string;
@@ -79,34 +80,19 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 			return;
 		}
 		const current = settingsRef.current;
-		const term = new XTerm({
-			theme: {
-				background: themeColors.background,
-				foreground: themeColors.foreground,
-				cursor: themeColors.cursor,
-				cursorAccent: themeColors.background,
-				selectionBackground: themeColors.selectionBackground,
-				black: themeColors.black,
-				brightBlack: themeColors.brightBlack,
+		// 统一渲染层装配（与全能终端共用终端渲染工厂）：补齐 WebGL/Unicode11/WebLinks/Progress，
+		// 修复此前缺 WebGL 导致 TUI 边框竖线断裂、缺 Unicode11 导致 CJK/emoji 宽字符错位的展示问题
+		const instance = createTerminalInstance({
+			container: el,
+			settings: current,
+			theme: themeColors,
+			// 链接点击在 yuna 内置浏览器打开，失败回退外部窗口
+			openLink: (uri) => {
+				void openTerminalLinkInBuiltinBrowser(uri);
 			},
-			fontSize: current.fontSize,
-			fontFamily: current.fontFamily,
-			fontWeight: current.fontWeight,
-			fontWeightBold: current.fontWeightBold,
-			lineHeight: current.lineHeight,
-			cursorBlink: current.cursorBlink,
-			cursorStyle: current.cursorStyle,
-			scrollback: current.scrollback,
-			minimumContrastRatio: current.minimumContrastRatio,
-			drawBoldTextInBrightColors: current.drawBoldTextInBrightColors,
-			scrollOnUserInput: current.scrollOnInput,
-			wordSeparator: current.wordSeparator,
-			ignoreBracketedPasteMode: !current.bracketedPaste,
-			allowProposedApi: true,
 		});
-		const fit = new FitAddon();
-		term.loadAddon(fit);
-		term.open(el);
+		const term = instance.term;
+		const fit = instance.fit;
 		termRef.current = term;
 		fitRef.current = fit;
 
@@ -180,8 +166,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 			propagateResize();
 		};
 
-		const searchAddon = new SearchAddon({ highlightLimit: 500 });
-		term.loadAddon(searchAddon);
+		// 搜索 addon 由渲染层工厂统一装配，此处仅取引用（避免重复加载）
+		const searchAddon = instance.searchAddon;
 		searchAddonRef.current = searchAddon;
 
 		const disposeHotkeys = installXtermHotkeyRouting(
@@ -327,7 +313,7 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 			});
 			unsubData();
 			unsubExit();
-			term.dispose();
+			instance.dispose();
 			termRef.current = null;
 			fitRef.current = null;
 		};
@@ -342,19 +328,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		if (!term) {
 			return;
 		}
-		term.options.fontSize = settings.fontSize * Math.pow(1.1, zoomLevelRef.current);
-		term.options.fontFamily = settings.fontFamily;
-		term.options.fontWeight = settings.fontWeight;
-		term.options.fontWeightBold = settings.fontWeightBold;
-		term.options.lineHeight = settings.lineHeight;
-		term.options.cursorBlink = settings.cursorBlink;
-		term.options.cursorStyle = settings.cursorStyle;
-		term.options.scrollback = settings.scrollback;
-		term.options.minimumContrastRatio = settings.minimumContrastRatio;
-		term.options.drawBoldTextInBrightColors = settings.drawBoldTextInBrightColors;
-		term.options.scrollOnUserInput = settings.scrollOnInput;
-		term.options.wordSeparator = settings.wordSeparator;
-		term.options.ignoreBracketedPasteMode = !settings.bracketedPaste;
+		// 设置变更热更新：统一走渲染层 applyTerminalOptions（含缩放）
+		applyTerminalOptions(term, settings, Math.pow(1.1, zoomLevelRef.current));
 		try {
 			term.refresh(0, term.rows - 1);
 		} catch {
@@ -367,15 +342,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		if (!term) {
 			return;
 		}
-		term.options.theme = {
-			background: themeColors.background,
-			foreground: themeColors.foreground,
-			cursor: themeColors.cursor,
-			cursorAccent: themeColors.background,
-			selectionBackground: themeColors.selectionBackground,
-			black: themeColors.black,
-			brightBlack: themeColors.brightBlack,
-		};
+		// 主题变更热更新：统一走渲染层 applyTerminalTheme
+		applyTerminalTheme(term, themeColors);
 		try {
 			term.refresh(0, term.rows - 1);
 		} catch {

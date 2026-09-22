@@ -18,6 +18,8 @@ export type YunaWindowOpenReq = {
   yunaWinId?: string;
   /** 独立终端窗口是否进入开始页 */
   startPage?: boolean;
+  /** 独立浏览器窗口的初始/目标 URL（已开窗时新增 tab） */
+  url?: string;
 };
 
 export type YunaWindowOpenResp = {
@@ -83,7 +85,18 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
         // info 重放失败不阻断窗口打开（无配置/存储异常时使用分区默认行为）
         void error;
       }
-      return { ok: true, action: factory.openYunaBrowserWindow(hostWinId) };
+      // info 可选 URL：新开窗口时作为初始 tab；窗口已开（focused）时派发 navigate 新增 tab
+      const url = typeof body.url === 'string' && body.url.length > 0 ? body.url : undefined;
+      const browserResult = factory.openYunaBrowserWindow(hostWinId, url);
+      if (browserResult === 'focused' && url) {
+        void import('../../../aiRuntime/ide/browser/browserControl').then(({ dispatchBrowserControl }) => {
+          dispatchBrowserControl(hostWinId, { type: 'navigate', target: url, newTab: true });
+        });
+      }
+      return {
+        ok: true,
+        action: browserResult,
+      };
     }
     case 'openTerminal':
       return {

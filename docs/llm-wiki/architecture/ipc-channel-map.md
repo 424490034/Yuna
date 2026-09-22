@@ -64,7 +64,7 @@
 | `browser:getConfig` / `browser:setConfig` | 分区与配置 |
 | `browser:syncState` / `browser:getState` | 与宿主同步浏览器状态 |
 | `browser:commandResult` / `browser:windowReady` | 命令结果与窗口就绪 |
-| `browser:openWindow` | 打开独立浏览器窗口 |
+| `browser:openWindow` | 打开独立浏览器窗口；可选 URL 参数（未开窗作初始 tab，已开窗新增 tab） |
 | `browser:clearData` | 清除浏览器数据 |
 | `composer:appendDraft` | 向 Composer 追加草稿内容 |
 

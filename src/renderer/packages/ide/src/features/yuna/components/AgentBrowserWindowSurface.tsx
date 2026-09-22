@@ -68,6 +68,30 @@ type AgentRightSidebarView =
 const BROWSER_HOME_URL = 'about:blank';
 const BROWSER_CAPTURE_DOCK_EXPANDED_KEY =
   'async.browser.captureDock.expanded.v1';
+
+/**
+ * 从 URL 查询参数读取字符串值：同时兼容 search 段（Electron 独立窗口）与
+ * hash 段（HashRouter 场景 ide.html#/yuna?browserUrl=...）
+ */
+function readYunaQueryString(key: string): string | null {
+  try {
+    const searchValue = new URLSearchParams(window.location.search).get(key);
+    if (searchValue) {
+      return searchValue;
+    }
+    const hash = window.location.hash || '';
+    const queryIdx = hash.indexOf('?');
+    if (queryIdx >= 0) {
+      const hashValue = new URLSearchParams(hash.slice(queryIdx + 1)).get(key);
+      if (hashValue) {
+        return hashValue;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
 const BROWSER_CAPTURE_DOCK_HEIGHT_KEY = 'async.browser.captureDock.height.v1';
 const BROWSER_CAPTURE_DOCK_TAB_KEY = 'async.browser.captureDock.tab.v1';
 const BROWSER_CAPTURE_DETAIL_VISIBLE_KEY =
@@ -1479,7 +1503,15 @@ const AgentRightSidebarBrowserPanel = memo(
       }
     }, [shell]);
 
-    const initialTab = useMemo(() => createBrowserTab(), []);
+    const initialTab = useMemo(() => {
+      // info 独立浏览器窗口模式下支持 browserUrl 初始 tab（终端链接点击打开指定页面）；
+      // info 侧栏模式不读取，维持空白起始页
+      if (variant !== 'window') {
+        return createBrowserTab();
+      }
+      const seedUrl = readYunaQueryString('browserUrl');
+      return seedUrl ? createBrowserTab(seedUrl) : createBrowserTab();
+    }, [variant]);
     const [tabs, setTabs] = useState<BrowserTab[]>([initialTab]);
     const [activeTabId, setActiveTabId] = useState<string>(initialTab.id);
     const tabsRef = useRef(tabs);

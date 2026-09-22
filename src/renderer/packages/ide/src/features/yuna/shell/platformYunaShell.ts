@@ -127,8 +127,14 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
           return await postWindowManage({ action: 'toggleMaximize' });
         case 'app:windowGetState':
           return await postWindowManage({ action: 'getState' });
-        case 'browser:openWindow':
-          return await postWindowOpen({ action: 'openBrowser' });
+        case 'browser:openWindow': {
+          // 支持可选 URL：未开窗时作为初始 tab，已开窗时新增 tab（由主进程 open 动作处理）
+          const url = typeof args[0] === 'string' && args[0].length > 0 ? args[0] : undefined;
+          return await postWindowOpen({
+            action: 'openBrowser',
+            ...(url ? { url } : {}),
+          });
+        }
         case 'terminalWindow:open': {
           const options = args[0] as { startPage?: boolean } | undefined;
           return await postWindowOpen({
