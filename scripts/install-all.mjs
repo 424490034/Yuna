@@ -198,21 +198,25 @@ if (process.platform === 'win32') {
   }
 }
 
-/* agent-browser 二进制（当前平台），已存在时跳过 */
-const agentBrowserName = process.platform === 'win32' ? 'agent-browser.exe' : 'agent-browser';
-const agentBrowserPath = join(
-  PROJECT_ROOT,
-  'resources',
-  'bin',
-  `${process.platform}-${process.arch}`,
-  agentBrowserName,
-);
-if (existsSync(agentBrowserPath)) {
-  console.log(`\x1b[33m⏭️  agent-browser 已存在，跳过下载: ${agentBrowserPath}\x1b[0m`);
-} else if (!run('pnpm', ['run', 'agent-browser:download'])) {
-  console.error('\x1b[31m❌ agent-browser 下载失败\x1b[0m');
-  process.exit(1);
-}
+/* agent-browser 二进制（当前平台）—— 已暂停自动下载：
+ * 当前代码尚未实际使用 agent-browser（仅 IDE 存在 partition 名引用与 mock），
+ * 故从 install:all 流程中移除，避免每次安装重复下载。
+ * 恢复方式：取消下方注释即可；也可手动执行 `pnpm run agent-browser:download`。
+ */
+// const agentBrowserName = process.platform === 'win32' ? 'agent-browser.exe' : 'agent-browser';
+// const agentBrowserPath = join(
+//   PROJECT_ROOT,
+//   'resources',
+//   'bin',
+//   `${process.platform}-${process.arch}`,
+//   agentBrowserName,
+// );
+// if (existsSync(agentBrowserPath)) {
+//   console.log(`\x1b[33m⏭️  agent-browser 已存在，跳过下载: ${agentBrowserPath}\x1b[0m`);
+// } else if (!run('pnpm', ['run', 'agent-browser:download'])) {
+//   console.error('\x1b[31m❌ agent-browser 下载失败\x1b[0m');
+//   process.exit(1);
+// }
 
 /* 预装技能缓存（build/.preinstalled-skills-cache），打包步骤只读该缓存，缺失会直接报错 */
 if (!run('pnpm', ['run', 'skills:update'])) {
