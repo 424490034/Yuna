@@ -63,6 +63,10 @@ export const CODEX_EMULATED_VERSION = '0.118.0';
 export const ANTIGRAVITY_EMULATED_VERSION = '1.21.9';
 /** OpenCode CLI 模拟版本（OpenCode Go 网关指纹用） */
 export const OPENCODE_EMULATED_VERSION = '1.18.31';
+/** OpenCode 客户端标识（x-opencode-client 头值） */
+export const OPENCODE_CLIENT = 'cli';
+/** OpenCode 项目标识（x-opencode-project 头值） */
+export const OPENCODE_DEFAULT_PROJECT_ID = 'global';
 /**
  * CLIProxyAPI's Codex executor defaults to the Codex TUI fingerprint:
  * `codex-tui/0.118.0 (...)` plus `Originator: codex-tui`.
@@ -308,6 +312,32 @@ export function resolveProviderIdentityWithOverride(
 	return resolveProviderIdentitySettings(override);
 }
 
+/** 按预设重建身份设置（切换预设时以该预设规范字段重置，丢弃上个预设残留字段；custom 保留可编辑字段与额外头） */
+export function applyProviderIdentityPreset(
+	current: ProviderIdentitySettings,
+	preset: ProviderIdentityPreset
+): ProviderIdentitySettings {
+	const identity = resolveProviderIdentitySettings({ ...current, preset });
+	const canonical: ProviderIdentitySettings = {
+		preset,
+		userAgentProduct: identity.userAgentProduct,
+		entrypoint: identity.entrypoint,
+		appHeaderValue: identity.appHeaderValue,
+		clientAppValue: identity.clientAppValue,
+		systemPromptPrefix: identity.systemPromptPrefix,
+	};
+	if (preset !== 'custom') {
+		return canonical;
+	}
+	return {
+		...canonical,
+		appHeaderName: current.appHeaderName,
+		clientAppHeaderName: current.clientAppHeaderName,
+		sessionHeaderName: current.sessionHeaderName,
+		extraHeaders: current.extraHeaders ?? [],
+	};
+}
+
 export function providerIdentityPresetOptions(): Array<{
 	id: ProviderIdentityPreset;
 	userAgentMode: 'generic' | 'antigravity' | 'claude-code' | 'codex' | 'opencode';
@@ -377,6 +407,12 @@ export function buildProviderIdentityPreview(raw?: ProviderIdentitySettings | nu
 				? `ses_${PROVIDER_IDENTITY_SESSION_PREVIEW}`
 				: PROVIDER_IDENTITY_SESSION_PREVIEW,
 		]);
+	}
+	// opencode 预览：与运行时一致下发完整客户端指纹（请求 id/客户端标识/项目标识）
+	if (settings.userAgentMode === 'opencode') {
+		headers.push(['x-opencode-request', `msg_${PROVIDER_IDENTITY_SESSION_PREVIEW}`]);
+		headers.push(['x-opencode-client', OPENCODE_CLIENT]);
+		headers.push(['x-opencode-project', OPENCODE_DEFAULT_PROJECT_ID]);
 	}
 	// custom 预设追加的额外请求头（与运行时构造顺序一致）
 	for (const extra of settings.extraHeaders) {

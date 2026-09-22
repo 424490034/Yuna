@@ -11,6 +11,7 @@ import {
 } from '../../utils/modelCatalog';
 import { LLM_PROVIDER_OPTIONS, type ModelRequestParadigm } from '../../types/llmProvider';
 import {
+	applyProviderIdentityPreset,
 	buildProviderIdentityPreview,
 	resolveProviderIdentitySettings,
 	resolveProviderIdentityWithOverride,
@@ -984,10 +985,18 @@ export function SettingsPage({
 
 	const patchProviderIdentity = useCallback(
 		(patch: Partial<ProviderIdentitySettings>) => {
-			onChangeProviderIdentity({
-				...providerIdentity,
-				...patch,
-			});
+			// info 切换预设时先按预设规范字段重建（丢弃上个预设残留），再叠加本次补丁
+			const next =
+				patch.preset !== undefined
+					? {
+							...applyProviderIdentityPreset(providerIdentity, patch.preset),
+							...patch,
+						}
+					: {
+							...providerIdentity,
+							...patch,
+						};
+			onChangeProviderIdentity(next);
 		},
 		[providerIdentity, onChangeProviderIdentity]
 	);

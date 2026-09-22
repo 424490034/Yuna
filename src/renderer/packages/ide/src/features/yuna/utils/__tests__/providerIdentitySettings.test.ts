@@ -1,4 +1,5 @@
 import {
+  applyProviderIdentityPreset,
   buildProviderIdentityPreview,
   formatResolvedProviderIdentityUserAgent,
   OPENCODE_EMULATED_VERSION,
@@ -101,17 +102,61 @@ describe('custom preset header customization', () => {
   });
 });
 
-/** opencode 预览：契合 OpenCode Go 的请求头展示 */
+/** opencode 预览：契合 OpenCode Go 的完整客户端指纹展示 */
 describe('opencode preview', () => {
-  it('shows ses_ session format and skips x-app/x-client-app/originator', () => {
+  it('shows full opencode fingerprint and skips x-app/x-client-app/originator', () => {
     const preview = buildProviderIdentityPreview({ preset: 'opencode' });
     expect(preview.userAgent).toBe(`opencode/${OPENCODE_EMULATED_VERSION}`);
     const headerNames = preview.headers.map(([name]) => name);
     expect(headerNames).toContain('x-opencode-session');
+    expect(headerNames).toContain('x-opencode-request');
+    expect(headerNames).toContain('x-opencode-client');
+    expect(headerNames).toContain('x-opencode-project');
     expect(headerNames).not.toContain('x-app');
     expect(headerNames).not.toContain('x-client-app');
     expect(headerNames).not.toContain('originator');
     const session = preview.headers.find(([name]) => name === 'x-opencode-session');
     expect(session?.[1]).toBe('ses_<runtime-session-id>');
+    const request = preview.headers.find(([name]) => name === 'x-opencode-request');
+    expect(request?.[1]).toBe('msg_<runtime-session-id>');
+    expect(preview.headers.find(([name]) => name === 'x-opencode-client')?.[1]).toBe('cli');
+    expect(preview.headers.find(([name]) => name === 'x-opencode-project')?.[1]).toBe('global');
+  });
+});
+
+/** 预设重建：切换预设丢弃残留字段，custom 保留可编辑字段与额外头 */
+describe('applyProviderIdentityPreset', () => {
+  it('rebuilds from preset canonical fields and drops stale custom fields', () => {
+    const next = applyProviderIdentityPreset(
+      {
+        preset: 'custom',
+        sessionHeaderName: 'X-Stale',
+        extraHeaders: [{ id: 'h1', name: 'X-Stale-Header', value: 'x' }],
+        userAgentProduct: 'my-agent',
+      },
+      'opencode'
+    );
+    expect(next.preset).toBe('opencode');
+    expect(next.userAgentProduct).toBe('opencode');
+    expect(next.extraHeaders).toBeUndefined();
+    expect(next.sessionHeaderName).toBeUndefined();
+  });
+
+  it('keeps extraHeaders and editable header names only when target preset is custom', () => {
+    const next = applyProviderIdentityPreset(
+      { preset: 'claude-code', extraHeaders: [{ id: 'h1', name: 'X-Keep', value: 'v' }] },
+      'custom'
+    );
+    expect(next.preset).toBe('custom');
+    expect(next.extraHeaders).toEqual([{ id: 'h1', name: 'X-Keep', value: 'v' }]);
+    expect(next.userAgentProduct).toBe('yuna-ide');
+  });
+
+  it('resolves claude-code canonical fields on preset switch', () => {
+    const next = applyProviderIdentityPreset({ preset: 'opencode' }, 'claude-code');
+    expect(next.preset).toBe('claude-code');
+    expect(next.userAgentProduct).toBe('claude-cli');
+    expect(next.entrypoint).toBe('cli');
+    expect(next.appHeaderValue).toBe('cli');
   });
 });

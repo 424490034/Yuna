@@ -67,6 +67,10 @@ export const CODEX_EMULATED_VERSION = '0.118.0';
 export const ANTIGRAVITY_EMULATED_VERSION = '1.21.9';
 /** OpenCode CLI 模拟版本（OpenCode Go 网关指纹用） */
 export const OPENCODE_EMULATED_VERSION = '1.18.31';
+/** OpenCode 客户端标识（x-opencode-client 头值） */
+export const OPENCODE_CLIENT = 'cli';
+/** OpenCode 项目标识（x-opencode-project 头值） */
+export const OPENCODE_DEFAULT_PROJECT_ID = 'global';
 /** Codex TUI 指纹的 originator 值 */
 export const CODEX_ORIGINATOR = 'codex-tui';
 export const ANTIGRAVITY_USER_AGENT = `antigravity/${ANTIGRAVITY_EMULATED_VERSION} darwin/arm64`;
@@ -324,15 +328,39 @@ export function formatResolvedProviderIdentityUserAgent(
 /** 进程级会话 id（每次应用启动重新生成） */
 const RUNTIME_PROVIDER_SESSION_ID = randomUUID();
 
-/** opencode 会话 id 兜底（ses_ 前缀 + 26 位 [A-Za-z0-9_-]，进程级，辅助请求无线程上下文时使用） */
-const RUNTIME_OPENCODE_SESSION_ID = `ses_${randomBytes(20).toString('base64url').slice(0, 26)}`;
+/** 随机生成 opencode 形 id（prefix_ 前缀 + 12 位小写十六进制 + 14 位 [0-9A-Za-z]，进程级兜底用） */
+function randomOpencodeScopedId(prefix: string): string {
+  return `${prefix}_${randomBytes(8).toString('hex').slice(0, 12)}${randomBytes(16)
+    .toString('base64url')
+    .replace(/[-_]/g, '')
+    .slice(0, 14)}`;
+}
+
+/** opencode 会话 id 兜底（ses_ 前缀，进程级，辅助请求无线程上下文时使用） */
+const RUNTIME_OPENCODE_SESSION_ID = randomOpencodeScopedId('ses');
 
 /**
- * 按线程 id 确定性派生 opencode 会话 id（ses_ 前缀 + base64url(sha256) 截取 26 位）。
- * base64url 字母表与 opencode 会话 id 字符集 [A-Za-z0-9_-] 一致；同线程跨重启稳定。
+ * 确定性派生 opencode 形 id（prefix_ 前缀 + 12 位小写十六进制 + 14 位 [0-9A-Za-z]）。
+ * 以 sha256 摘要为源：同输入跨重启稳定；prefix 区分会话（ses_）/请求（msg_）语义。
+ */
+function deriveOpencodeScopedId(threadId: string, prefix: string): string {
+  const digest = createHash('sha256').update(threadId).digest();
+  return `${prefix}_${digest.toString('hex').slice(0, 12)}${digest
+    .toString('base64url')
+    .replace(/[-_]/g, '')
+    .slice(0, 14)}`;
+}
+
+/**
+ * 按线程 id 确定性派生 opencode 会话 id（ses_ 前缀 + 26 位，同线程跨重启稳定）。
  */
 export function deriveOpencodeThreadIdSessionId(threadId: string): string {
-  return `ses_${createHash('sha256').update(threadId).digest('base64url').slice(0, 26)}`;
+  return deriveOpencodeScopedId(threadId, 'ses');
+}
+
+/** 由会话 id 派生 opencode 请求 id（msg_ 前缀 + 同一派生源，同线程稳定且与会话 id 不同） */
+function deriveOpencodeThreadIdRequestId(sessionId: string): string {
+  return deriveOpencodeScopedId(sessionId, 'msg');
 }
 
 /**
@@ -349,20 +377,26 @@ export function buildProviderIdentityHeaders(
   const headers: Record<string, string> = {
     'User-Agent': formatResolvedProviderIdentityUserAgent(identity, appVersion),
   };
-  if (identity.appHeaderValue.trim()) {
-    headers[identity.appHeaderName || DEFAULT_APP_HEADER_NAME] = identity.appHeaderValue;
-  }
-  if (identity.clientAppValue.trim()) {
-    headers[identity.clientAppHeaderName || DEFAULT_CLIENT_APP_HEADER_NAME] = identity.clientAppValue;
-  }
-  if (identity.originatorHeaderValue) {
-    headers['originator'] = identity.originatorHeaderValue;
-  }
-  if (identity.sessionHeaderName.trim()) {
-    headers[identity.sessionHeaderName] =
-      identity.userAgentMode === 'opencode'
-        ? sessionId?.trim() || RUNTIME_OPENCODE_SESSION_ID
-        : RUNTIME_PROVIDER_SESSION_ID;
+  if (identity.userAgentMode === 'opencode') {
+    // info opencode 预设：下发完整客户端指纹（OpenCode Go 网关识别字段，覆盖归并后恒生效）
+    const resolvedSession = sessionId?.trim() || RUNTIME_OPENCODE_SESSION_ID;
+    headers['x-opencode-session'] = resolvedSession;
+    headers['x-opencode-request'] = deriveOpencodeThreadIdRequestId(resolvedSession);
+    headers['x-opencode-client'] = OPENCODE_CLIENT;
+    headers['x-opencode-project'] = OPENCODE_DEFAULT_PROJECT_ID;
+  } else {
+    if (identity.appHeaderValue.trim()) {
+      headers[identity.appHeaderName || DEFAULT_APP_HEADER_NAME] = identity.appHeaderValue;
+    }
+    if (identity.clientAppValue.trim()) {
+      headers[identity.clientAppHeaderName || DEFAULT_CLIENT_APP_HEADER_NAME] = identity.clientAppValue;
+    }
+    if (identity.originatorHeaderValue) {
+      headers['originator'] = identity.originatorHeaderValue;
+    }
+    if (identity.sessionHeaderName.trim()) {
+      headers[identity.sessionHeaderName] = RUNTIME_PROVIDER_SESSION_ID;
+    }
   }
   // info 追加 custom 预设的额外请求头（同名覆盖内置身份头，账户自定义头仍最高优先）
   for (const extra of identity.extraHeaders) {
