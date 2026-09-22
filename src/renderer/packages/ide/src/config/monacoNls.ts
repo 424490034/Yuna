@@ -26,7 +26,7 @@ async function readIdeLanguage(): Promise<'en' | 'zh-CN'> {
 
 /**
  * 按语言设置注入 Monaco 语言包
- * zh-CN：通过适配器异步加载简体中文语言包（按需 chunk，不增主包体积）；
+ * zh-CN：加载官方简体中文语言包（按需 chunk，不增主包体积）；
  * en：跳过注入，使用 Monaco 内置英文文案
  */
 export async function initMonacoNls(): Promise<void> {
@@ -34,7 +34,6 @@ export async function initMonacoNls(): Promise<void> {
   if (language === 'en') {
     return;
   }
-  const nlsAdapter = await import('monaco-editor-nls-adapter');
-  // info initAsync 内部已捕获加载失败并回退英文（返回 false），此处无需额外兜底
-  await nlsAdapter.initAsync('zh-hans');
+  // info 加载 Monaco 官方简体中文语言包（副作用模块，写入 globalThis._VSCODE_NLS_MESSAGES）
+  await import('monaco-editor/esm/nls.messages.zh-cn.js');
 }

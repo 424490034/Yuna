@@ -681,7 +681,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'user_input_request') {
-				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃（对齐审批旁路）；
+				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃，与审批请求同走直设路径；
 				// info 主轮提问（agentId=ide-agent）与团队提问（teamRoleScope）维持门内原路径，行为不变
 				const isTeamScopedQuestion =
 					'teamRoleScope' in payload && !!payload.teamRoleScope;

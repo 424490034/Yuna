@@ -5,7 +5,6 @@
  * 使每个预览叠加层都可以在没有外部 CDN 的情况下启动 Monaco。
  *
  * 要点：
- * - 使用 react-monaco-editor 作为 React 封装，而非 @monaco-editor/react。
  * - 本模块仅负责配置 MonacoEnvironment 并导出 monaco 实例和语言映射工具函数。
  */
 import * as monaco from 'monaco-editor';
