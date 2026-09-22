@@ -2752,6 +2752,10 @@ function AppMainWorkspaceInner() {
   /** 应用工作区路径：缓存/恢复线程状态并后台补齐消息 */
   const applyWorkspacePath = useCallback(
     async (next: string) => {
+      // info 打开/切换工作区即取消其隐藏态：重新打开的项目应重新出现在 agent 侧栏
+      setHiddenAgentWorkspacePaths((prev) =>
+        prev.filter((item) => normWorkspaceRootKey(item) !== normWorkspaceRootKey(next)),
+      );
       const seq = ++workspaceSwitchSeqRef.current;
       const mark = (suffix: string) => {
         try {
@@ -2835,6 +2839,7 @@ function AppMainWorkspaceInner() {
       restoreThreadStateForWorkspace,
       resetThreadState,
       setWorkspace,
+      setHiddenAgentWorkspacePaths,
       refreshThreads,
       loadMessages,
       onMessagesLoaded,
@@ -2856,13 +2861,18 @@ function AppMainWorkspaceInner() {
         error?: string;
       };
       if (r.ok && r.path) {
+        const resolvedPath = r.path;
+        // info 打开即取消隐藏态：命中当前工作区或切换工作区都应让该项目重新出现在 agent 侧栏
+        setHiddenAgentWorkspacePaths((prev) =>
+          prev.filter((item) => normWorkspaceRootKey(item) !== normWorkspaceRootKey(resolvedPath)),
+        );
         // 主进程解析后的根路径与当前 workspace 相同时勿再 applyWorkspacePath，否则会 clearWorkspaceConversationState
         // 把消息清空（侧栏 threadWorkspaceRoot 与 workspace 字符串略不一致时易误触发）。
         // info 例外：响应携带 configPath 说明是 .yuna-workspace 文件挂载——即使主 root 相同，
         // 身份也已切换为 file（参考项目列表可能变化），必须刷新 folders 展示
         if (
           workspace &&
-          normWorkspaceRootKey(r.path) === normWorkspaceRootKey(workspace) &&
+          normWorkspaceRootKey(resolvedPath) === normWorkspaceRootKey(workspace) &&
           !r.configPath
         ) {
           if (import.meta.env.DEV) {
@@ -2872,12 +2882,12 @@ function AppMainWorkspaceInner() {
           }
           return;
         }
-        await applyWorkspacePath(r.path);
+        await applyWorkspacePath(resolvedPath);
         return;
       }
       setWorkspacePickerOpen(true);
     },
-    [shell, applyWorkspacePath, workspace],
+    [shell, applyWorkspacePath, workspace, setHiddenAgentWorkspacePaths],
   );
 
   const openWorkspaceByPath = useCallback(
