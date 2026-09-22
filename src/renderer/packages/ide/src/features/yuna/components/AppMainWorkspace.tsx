@@ -21,6 +21,7 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
+import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
@@ -5222,6 +5223,8 @@ function AppMainWorkspaceInner() {
           }
           card.scrollIntoView({ behavior: 'smooth', block: 'center' });
           card.classList.add('ref-msg-aside--flash');
+          // info 投递卡默认收起：跳转定位时派发展开请求事件，让结果正文可见
+          card.dispatchEvent(new CustomEvent(ASIDE_EXPAND_EVENT, { bubbles: false }));
           window.setTimeout(
             () => card.classList.remove('ref-msg-aside--flash'),
             2400,

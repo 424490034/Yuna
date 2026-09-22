@@ -4336,11 +4336,47 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   }
 }
 
+/* 标题行即展开/收起切换按钮：负 margin 抵消自身 padding，保持原布局位置同时扩大点击热区 */
 .ref-msg-aside-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  width: calc(100% + 12px);
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-msg-aside-head:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-msg-aside-head:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+/* 展开状态箭头：收起朝下（可展开）/ 展开朝上（可收起） */
+.ref-msg-aside-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--void-fg-2);
+  border-bottom: 1.5px solid var(--void-fg-2);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.ref-msg-aside-chevron--open {
+  transform: rotate(-135deg);
 }
 
 .ref-msg-aside-title {
