@@ -427,7 +427,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	// 参考树 ref 集（rootKey → handle；折叠全部联动）
 	const refTreeRefsRef = useRef<Map<string, WorkspaceExplorerHandle>>(new Map());
 
-	/** 折叠主树 + 全部参考树（对齐 VS Code 多根 collapse all） */
+	/** 折叠主树 + 全部参考树（与 VS Code 多根 collapse all 一致） */
 	const collapseAllTrees = useCallback(() => {
 		mainTreeRef.current?.collapseAll();
 		for (const handle of refTreeRefsRef.current.values()) {
@@ -583,7 +583,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							</button>
 							{hasShellAndWorkspace ? (
 							<div className="ref-editor-sidebar-section-actions">
-								{/* 标题栏按钮对齐 VS Code 顺序：新建文件 / 新建文件夹 / 刷新 / 折叠全部 / 打开工作区 / OS 显示 */}
+								{/* 标题栏按钮与 VS Code 顺序一致：新建文件 / 新建文件夹 / 刷新 / 折叠全部 / 打开工作区 / OS 显示 */}
 								<button
 									type="button"
 									className="ref-editor-sidebar-action"

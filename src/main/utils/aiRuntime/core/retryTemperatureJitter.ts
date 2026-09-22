@@ -1,10 +1,10 @@
-// info 重试轮次温度抖动（对标 omp Harmony 泄漏重试：重试时 temperature + 0.05）
+// info 重试轮次温度抖动（借鉴 omp Harmony 泄漏重试思路：重试时 temperature + 0.05）
 // info 重放同一请求（同温度）可能确定性复现同一错误，重试轮次微调温度可打破复现；
 // info 仅重试轮次生效，首轮请求不动
 import { isReasoningModelFixedTemperature } from './nativeRequestBody';
 import { aiLogger } from '../../logger';
 
-// info 温度抖动步长（对齐 omp +0.05）
+// info 温度抖动步长（与 omp +0.05 一致）
 const RETRY_TEMPERATURE_JITTER = 0.05;
 // info OpenAI 系温度上限
 const TEMPERATURE_MAX_OPENAI = 2;

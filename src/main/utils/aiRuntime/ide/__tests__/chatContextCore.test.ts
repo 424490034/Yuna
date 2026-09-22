@@ -582,7 +582,7 @@ function toolMsg(
   };
 }
 
-/** applySupersededReadPruning：superseded read 工具结果裁剪（对齐 omp supersede 语义） */
+/** applySupersededReadPruning：superseded read 工具结果裁剪（与 omp supersede 语义一致） */
 describe('chatContextCore applySupersededReadPruning', () => {
   it('用例1：同路径多读，除最新外旧结果替换为占位，最新读保留', () => {
     const history = [

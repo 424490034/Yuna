@@ -23,7 +23,7 @@ export type DeleteConfirmState = { rels: string[]; isDir: boolean; permanent: bo
 /**
  * 资源管理器树交互状态机：多选（Ctrl/Shift）、roving 键盘导航、
  * 剪切/复制/粘贴、inline 新建/重命名、删除确认。
- * 与 VS Code Explorer 交互对齐；树数据（expanded/cache）由组件本体持有，经回调联动。
+ * 与 VS Code Explorer 交互一致；树数据（expanded/cache）由组件本体持有，经回调联动。
  */
 export function useExplorerInteraction(params: UseExplorerInteractionParams) {
 	const { actions, clipboard, setClipboard, rootKey, onOpenFile, toggleDir, expandDir, isExpanded, parentRelOf } =
@@ -50,7 +50,7 @@ export function useExplorerInteraction(params: UseExplorerInteractionParams) {
 		[selectedRels]
 	);
 
-	/** 单击选中：文件同步打开、目录切换展开（对齐现状单击即开） */
+	/** 单击选中：文件同步打开、目录切换展开（与现状单击即开一致） */
 	const selectOnly = useCallback(
 		(ent: DirEntry) => {
 			setSelectedRels(new Set([ent.rel]));
@@ -353,7 +353,7 @@ export function useExplorerInteraction(params: UseExplorerInteractionParams) {
 	/** 取消删除确认弹窗 */
 	const cancelDelete = useCallback(() => setDeleteConfirm(null), []);
 
-	/** 右键行时同步选中态：未在多选集合中的行单选该行（对齐 VS Code） */
+	/** 右键行时同步选中态：未在多选集合中的行单选该行（与 VS Code 一致） */
 	const syncContextMenuSelection = useCallback(
 		(ent: DirEntry) => {
 			if (!selectedRels.has(ent.rel)) {

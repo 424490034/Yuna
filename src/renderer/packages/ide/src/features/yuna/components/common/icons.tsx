@@ -281,7 +281,7 @@ export function IconNewFolder({ className }: { className?: string }) {
 	);
 }
 
-/** Collapse all — explorer 折叠全部（对齐 VS Code collapse-all 双向汇聚箭头） */
+/** Collapse all — explorer 折叠全部（与 VS Code collapse-all 双向汇聚箭头一致） */
 export function IconCollapseAll({ className }: { className?: string }) {
 	return (
 		<svg

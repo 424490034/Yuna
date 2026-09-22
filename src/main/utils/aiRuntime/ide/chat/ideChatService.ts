@@ -489,7 +489,7 @@ export function getSubAgentSnapshotView(
     return null;
   }
   const running = task.status === 'running';
-  // info 输出摘要（对齐上游 summaryText 语义）：最后 assistant 骨架优先，回退 live 正文/终态结果
+  // info 输出摘要（与上游 summaryText 语义一致）：最后 assistant 骨架优先，回退 live 正文/终态结果
   const lastAssistant = [...(task.messages ?? [])]
     .reverse()
     .find((m) => m.role === 'assistant' && m.content.trim());
@@ -579,7 +579,7 @@ export function getSubAgentTaskStatus(taskId: string): string | null {
   return subAgentRegistry.get(taskId)?.status ?? null;
 }
 
-/** 面板通道：关闭运行中子任务（abort + stopped 终态 + 审批清理 + live 清段；对齐 close_agent 工具语义） */
+/** 面板通道：关闭运行中子任务（abort + stopped 终态 + 审批清理 + live 清段；与 close_agent 工具语义一致） */
 export function closeSubAgentTask(
   yunaWinId: string,
   threadId: string,
@@ -2192,7 +2192,7 @@ function resolveToolGateDecision(
     return { action: 'ask', reason: '用户未批准此次终端会话操作。' };
   }
   if (toolName === 'write_file' || toolName === 'edit_file') {
-    // info 写类闸门纳入三档（对齐 run_command）：always 不审阅 / ask_every_time 恒审 / rules 按开关
+    // info 写类闸门纳入三档（与 run_command 一致）：always 不审阅 / ask_every_time 恒审 / rules 按开关
     return shouldGateWriteTool(interaction.safety)
       ? { action: 'ask', reason: '用户未批准此次文件写入。' }
       : { action: 'pass' };
@@ -2311,7 +2311,7 @@ export async function buildIdeToolSet(
         'List the entries of a workspace directory (single level, directories first). ' +
         'Use it to explore the workspace structure before glob/grep. ' +
         'Use workspace-relative paths; omit relPath to list the workspace root.' +
-        // info 多根工作区：参考项目根可用绝对路径列举（对齐 glob/grep 描述提示）
+        // info 多根工作区：参考项目根可用绝对路径列举（与 glob/grep 描述提示一致）
         renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
         relPath: z
@@ -2365,7 +2365,7 @@ export async function buildIdeToolSet(
         'configs, and docs before making changes. Use workspace-relative paths. ' +
         'Defaults to 2000 lines per page; use offset to page through longer files. ' +
         'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.' +
-        // info 多根工作区：参考项目文件可用绝对路径读取（对齐 glob/grep 描述提示）
+        // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
         renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
         relPath: z
@@ -2419,7 +2419,7 @@ export async function buildIdeToolSet(
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           // info 指纹缓存：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO（推测执行思想落地）
           const meta = readFileTextWithFingerprintCache(abs, stat);
-          // info 兼容参数换算（优先级对齐 Async：offset 缺省时才采用 start_line 别名）
+          // info 兼容参数换算（offset 缺省时才采用 start_line 别名）
           const offset = Math.max(
             1,
             Math.floor(input.offset ?? input.start_line ?? 1),
@@ -2472,7 +2472,7 @@ export async function buildIdeToolSet(
       description:
         'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
         'Use it to inspect UI screenshots, mockups, and diagrams referenced in the workspace.' +
-        // info 多根工作区：参考项目图片可用绝对路径查看（对齐 glob/grep 描述提示）
+        // info 多根工作区：参考项目图片可用绝对路径查看（与 glob/grep 描述提示一致）
         renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
         relPath: z
@@ -4716,7 +4716,7 @@ export async function buildIdeToolSet(
           if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
-          // info 防过期编辑门（对齐 omp enforceSeenLines）：校验模型读过当前版本；
+          // info 防过期编辑门（与 omp enforceSeenLines 一致）：校验模型读过当前版本；
           // info 未读过或读到的是旧版（文件随后被命令/外部修改）时拒绝并指引重读，
           // info 从机制上阻断「没读就改」与「读过但已过期」两类编辑事故
           try {
@@ -5305,7 +5305,7 @@ export async function buildIdeToolSet(
                 undefined,
                 undefined,
                 // info 多根参考根透传（修复漏传）：子代理 read_file/list_dir/view_image 只读白名单
-                // 与主轮同面（对齐主轮 readableRoots 合并范式），否则子代理读参考项目报 path outside workspace
+                // 与主轮同面（与主轮 readableRoots 合并范式一致），否则子代理读参考项目报 path outside workspace
                 [...(referenceRoots ?? [])],
                 // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
                 writableExtraRoots,
@@ -5314,10 +5314,10 @@ export async function buildIdeToolSet(
                 () => controller.abort(),
               );
               const subToolSet = subTools as Record<string, unknown>;
-              // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门对齐 Async managedSubagents
+              // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门保留
               // info 注册 request_user_input，子 agent 可向用户发起结构化提问；其余多轮主循环工具剥离）
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
-              // info run_command/terminal 不剥离（对齐 Async full profile）：子 agent 与主会话共用三档策略与
+              // info run_command/terminal 不剥离（子 agent 与主会话共用三档策略）：子 agent 与主会话共用三档策略与
               // info 同一审批流——ask 档经 agentId 审批事件透传，always 档直行（与主会话一致）
               for (const nested of [
                 'TaskCreate',
@@ -5359,10 +5359,10 @@ export async function buildIdeToolSet(
                   }
                 }
               }
-              // info 子代理工具结果预算（对齐 Async toolResultBudget 语义的字符预算版）：
+              // info 子代理工具结果预算（字符预算版）：
               // info 读文件/命令输出等超长字符串结果截断为中段省略形式，防单条结果挤爆子代理上下文
               wrapToolSetResultBudget(subToolSet);
-              // info 子代理基座继承（对齐 Async managedSubagents agentSystemAppend 合并语义）：
+              // info 子代理基座继承（合并语义）：
               // info 语言/工具纪律段 + 工作区规则块 + 设置域 always 规则（子代理与主代理同受规则约束；
               // info glob/manual 依赖用户消息上下文，子代理轮不适用）
               const [subRules, subConfiguredRules] = await Promise.all([
@@ -5838,7 +5838,7 @@ export async function buildIdeToolSet(
             return `error: task not found (${input.taskId})`;
           }
           const v = toSubAgentTaskView(task);
-          // info 出参补全（对齐上游全量 meta）：委派类型/耗时窗口/用量/排队数，供主 agent 判断进度
+          // info 出参补全（与上游全量 meta 一致）：委派类型/耗时窗口/用量/排队数，供主 agent 判断进度
           return JSON.stringify(
             {
               ...v,
@@ -6538,7 +6538,7 @@ export async function buildIdeToolSet(
   }
   applyToolLoopGuardWrap(set, onToolLoopGuardHalt);
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
-  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（对齐 oh-my-pi 屏障语义）
+  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（与 oh-my-pi 屏障语义一致）
   return wrapToolsWithConcurrencySchedule(set as ToolSet);
 }
 
@@ -8679,7 +8679,7 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
-          // info transient 流错误就地恢复（对齐 omp recoverTransientErrorToolTurn salvage 思想）：
+          // info transient 流错误就地恢复（与 omp recoverTransientErrorToolTurn salvage 思想一致）：
           // info 传输/流读取类可恢复故障且存在未回结果的工具调用时，记录断流原因走恢复路径——
           // info 保留断流前已完成的探索产出（已读文件/已产出文本），模型从断点续跑而非整轮重来；
           // info 纯文本轮断流不恢复（当前 step 部分文本无法精确续位，恢复会整段重复输出）
@@ -9117,7 +9117,7 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
-    // info 轮终态清残留主轮门（对齐 Async 终态语义）：正常完成时审批/提问/输入/错误上限
+    // info 轮终态清残留主轮门（终态语义）：正常完成时审批/提问/输入/错误上限
     // info waiter 应已随工具执行全部 resolve；残留即「门与执行脱钩」（多工具并发一个挂起
     // info 一个完成、别名工具绕门直行等），不清理会让死审批卡永久出现在 pendingInteractions。
     // info 仅清主轮门：子任务门（ta-N）/团队门可存活于主轮 completed 之后，不得误杀

@@ -201,7 +201,7 @@ function buildIdeOmpTool(
           return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
-      // info 防过期编辑门（对齐 omp enforceSeenLines）：edit 校验模型读过当前版本，
+      // info 防过期编辑门（与 omp enforceSeenLines 一致）：edit 校验模型读过当前版本，
       // info 未读过或读到的是旧版（文件被命令/外部修改）时拒绝并指引重读
       if (proxyTool.name === 'edit' && abs) {
         try {

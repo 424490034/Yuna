@@ -5,7 +5,7 @@
  * 2. 跨轮工具结果 token 总预算（压缩区内合计不超过有效窗口 × 15%，从最旧整条替换）
  * 3. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
  * 4. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
- * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，对齐 omp supersede 语义）
+ * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，与 omp supersede 语义一致）
  */
 
 import {
@@ -173,7 +173,7 @@ export function computeCompactTokenLimit(
 /** 跨轮预算裁剪的占位摘要文本前缀 */
 const HISTORY_TRIM_PLACEHOLDER = '（早期工具结果已按预算裁剪，';
 
-/** superseded read 裁剪占位文本（逐字节对齐 omp SUPERSEDED_NOTICE，冻结防前缀字节滚动） */
+/** superseded read 裁剪占位文本（逐字节与 omp SUPERSEDED_NOTICE 一致，冻结防前缀字节滚动） */
 export const SUPERSEDED_READ_PLACEHOLDER = '[Superseded by a newer read of this file]';
 
 /**
@@ -303,9 +303,9 @@ function applyHistoryToolResultBudget(
   return { items, changed: true };
 }
 
-// ─── superseded read 裁剪（对齐 omp pruneSupersededToolResults 的 supersede 语义） ───
+// ─── superseded read 裁剪（与 omp pruneSupersededToolResults 的 supersede 语义一致） ───
 
-/** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（对齐 omp 收益门槛） */
+/** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（与 omp 收益门槛一致） */
 const SUPERSEDED_MIN_RESULT_CHARS = 200;
 
 /**

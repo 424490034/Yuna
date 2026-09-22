@@ -138,7 +138,7 @@ type Props = {
 /**
  * 资源管理器文件树（主项目树与参考项目树共用同一组件）。
  *
- * 交互对齐 VS Code：inline 新建/重命名、Ctrl/Shift 多选、键盘导航、
+ * 交互与 VS Code 一致：inline 新建/重命名、Ctrl/Shift 多选、键盘导航、
  * 剪切/复制/粘贴、回收站删除（Alt 切换永久删除）、空白区右键、双击空白新建文件。
  */
 export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(function WorkspaceExplorer(
@@ -434,7 +434,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 								<FileTypeIcon fileName={ent.name} isDirectory={ent.isDirectory} />
 							)}
 						</span>
-						{/* inline 重命名：输入行替换行内名称区（对齐 VS Code 行内编辑） */}
+						{/* inline 重命名：输入行替换行内名称区（与 VS Code 行内编辑一致） */}
 						{isRenamingRow ? (
 							<ExplorerInlineInput
 								edit={inlineEdit!}
@@ -453,7 +453,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 						)}
 						{label && !ent.isDirectory ? <span className={badgeClass(label)}>{label}</span> : null}
 					</div>
-					{/* inline 新建输入行：插入于目标目录 children 顶部（对齐 VS Code 位置语义） */}
+					{/* inline 新建输入行：插入于目标目录 children 顶部（与 VS Code 位置语义一致） */}
 					{inlineEdit && (inlineEdit.kind === 'new-file' || inlineEdit.kind === 'new-dir') && inlineEdit.parentRel === ent.rel && isOpen ? (
 						<ExplorerInlineInput
 							edit={inlineEdit}
@@ -563,7 +563,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 						setMenu({ x: e.clientX, y: e.clientY, ent: null });
 					}}
 					onDoubleClick={(e) => {
-						// info 双击树空白区新建文件（对齐 VS Code #116676）
+						// info 双击树空白区新建文件（与 VS Code #116676 一致）
 						if ((e.target as HTMLElement).closest('.ref-explorer-row')) {
 							return;
 						}

@@ -738,7 +738,7 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
 });
 
 /**
- * 为会话快照注入子 agent 条目（推送与拉取路径共用；对齐 Async managedSubagents 多 agent 字典语义）
+ * 为会话快照注入子 agent 条目（推送与拉取路径共用；与多 agent 字典语义一致）
  * 每个子任务作为独立 agent 条目（id=ta-N，title=任务名，status/live/messages 各自带）挂进
  * session.agents；宿主条目（id=threadId）保持空态不被注入 —— 渲染层 hasSubAgentContent
  * 据此隐藏宿主、显示真实子任务卡片（归属正确、状态随任务收敛，不再出现「IDE Agent 卡在运行中」）。
@@ -2543,7 +2543,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-close-payload' };
       }
       const agentId = asString(payload.agentId) || threadId;
-      // info 子任务分流：abort + stopped 终态（对齐 close_agent 工具语义），不误停主会话轮
+      // info 子任务分流：abort + stopped 终态（与 close_agent 工具语义一致），不误停主会话轮
       if (agentId !== threadId) {
         const sub = closeSubAgentTask(yunaWinId, threadId, agentId);
         if (!sub.ok) {

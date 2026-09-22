@@ -1292,7 +1292,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 移到回收站（shell.trashItem；对齐 VS Code moveFileToTrash 主删除语义；可选 rootKey，受只读门禁约束）
+    // info 移到回收站（shell.trashItem；与 VS Code moveFileToTrash 主删除语义一致；可选 rootKey，受只读门禁约束）
     case 'fs:trashEntry': {
       const rel = asString(argAt(args, 0));
       if (!root) {
@@ -1348,7 +1348,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (gateError) {
         return { ok: false, error: gateError };
       }
-      // info 目标已存在显式拒绝（对齐 VS Code 'already exists' 提示语义；中间路径允许已存在）
+      // info 目标已存在显式拒绝（与 VS Code 'already exists' 提示语义一致；中间路径允许已存在）
       if (nodeFsExistsSync(target.abs)) {
         return { ok: false, error: 'destination exists' };
       }
@@ -1414,7 +1414,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 移动条目（同根内 rename；优先原子 rename，跨盘符降级 cp+rm；其余校验对齐 copyEntry）
+    // info 移动条目（同根内 rename；优先原子 rename，跨盘符降级 cp+rm；其余校验与 copyEntry 一致）
     case 'fs:moveEntry': {
       const srcRel = asString(argAt(args, 0)).replace(/\\/g, '/');
       const destDirRel = asString(argAt(args, 1)).replace(/\\/g, '/');
@@ -1469,7 +1469,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
-    // info 文件监听集合同步（渲染层在 folders 变化时全量对齐；watcher 模块防抖广播 workspaceFsChanged）
+    // info 文件监听集合同步（渲染层在 folders 变化时全量同步；watcher 模块防抖广播 workspaceFsChanged）
     case 'fs:watchSync': {
       const rawEntries = Array.isArray(argAt(args, 0)) ? (argAt(args, 0) as unknown[]) : [];
       const entries = rawEntries

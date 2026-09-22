@@ -2178,7 +2178,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 
-			{/* 提问卡独立渲染（对齐 Async）：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
+			{/* 提问卡独立渲染：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
 			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
 					question={planQuestion}

@@ -4,7 +4,7 @@ import type { ExplorerInlineEdit } from './explorerTypes';
 
 type Props = {
 	edit: Exclude<ExplorerInlineEdit, null>;
-	/** 输入行缩进（与所在层级树行对齐） */
+	/** 输入行缩进（与所在层级树行一致） */
 	indentPx: number;
 	/** 提交（Enter/失焦） */
 	onCommit: (value: string) => void;
@@ -15,7 +15,7 @@ type Props = {
 };
 
 /**
- * 树内 inline 输入行（对齐 VS Code 新建/重命名输入框交互）：
+ * 树内 inline 输入行（与 VS Code 新建/重命名输入框交互一致）：
  * Enter 提交、Escape 取消、失焦提交、F2 循环切换 前缀-全名-后缀 选择段、
  * 输入名实时预览文件类型图标、多级路径（含 `/`）提示。
  */
@@ -35,7 +35,7 @@ export function ExplorerInlineInput({ edit, indentPx, onCommit, onCancel, errorT
 		}
 		el.focus();
 		if (isRename) {
-			// info 重命名默认选中主名段（不含扩展名，对齐 VS Code）
+			// info 重命名默认选中主名段（不含扩展名，与 VS Code 一致）
 			const dot = initial.lastIndexOf('.');
 			const end = dot > 0 ? dot : initial.length;
 			el.setSelectionRange(0, end);
@@ -43,7 +43,7 @@ export function ExplorerInlineInput({ edit, indentPx, onCommit, onCancel, errorT
 		return () => el.blur();
 	}, [isRename, initial]);
 
-	/** F2 循环选择段：主名 → 全名 → 扩展名 → 主名（对齐 VS Code F2 行为） */
+	/** F2 循环选择段：主名 → 全名 → 扩展名 → 主名（与 VS Code F2 行为一致） */
 	const cycleSelection = () => {
 		const el = inputRef.current;
 		if (!el) {

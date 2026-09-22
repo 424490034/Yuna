@@ -1805,7 +1805,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 	const dbg = agentSegmentDebugEnabled();
 	const t0 = dbg ? performance.now() : 0;
 	// info 修复性解析兜底：历史脏数据（合法包络 + 尾部裸文本）严格 parse 失败时按最长可解析前缀恢复，
-	// 防止协议 JSON 原文直接展示给用户（对齐 Async：写端单一恒合法，此兜底为移植端历史数据兼容）
+	// 防止协议 JSON 原文直接展示给用户（写端单一恒合法，此兜底为历史数据兼容）
 	const p = parseAgentAssistantPayload(content) ?? parseAgentAssistantPayloadRepaired(content);
 	let out: AssistantSegment[];
 	if (p) {

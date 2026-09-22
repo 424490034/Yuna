@@ -2,9 +2,9 @@
  * workspaceFsWatcher — 工作区文件系统监听管理（按根 watch 递归 + 防抖广播）。
  *
  * 渲染层通过 `fs:watchSync` 通道同步当前工作区 folder 集合；
- * 本模块对齐监听集合（新增 watch / 失效 close），文件事件按 rootKey
+ * 本模块维护监听集合（新增 watch / 失效 close），文件事件按 rootKey
  * 防抖聚合后经 broadcastToYunaWindows 推送 `yuna-shell:workspaceFsChanged`，
- * 渲染层订阅后刷新资源管理器树（对齐 VS Code watcher → explorer refetch 语义）。
+ * 渲染层订阅后刷新资源管理器树（与 VS Code watcher → explorer refetch 语义一致）。
  */
 
 import fs from 'node:fs';
@@ -26,7 +26,7 @@ type RootWatchContext = {
   debounceTimer: NodeJS.Timeout | null;
 };
 
-/** 事件防抖窗口（聚合连发事件；对齐 VS Code explorer 500ms 去抖节奏取略低值） */
+/** 事件防抖窗口（聚合连发事件；与 VS Code explorer 500ms 去抖节奏一致取略低值） */
 const DEBOUNCE_MS = 400;
 
 /** 按根绝对路径索引的监听集合 */
@@ -96,7 +96,7 @@ function openWatcher(entry: WatchSyncEntry): void {
 }
 
 /**
- * 对齐监听集合与当前 folder 摘要：
+ * 同步后的监听集合与当前 folder 摘要：
  * 新增根建立监听；absPath 消失（切工作区/移除参考项目/失联）的根关闭监听
  */
 export function syncWorkspaceWatchers(entries: readonly WatchSyncEntry[]): void {

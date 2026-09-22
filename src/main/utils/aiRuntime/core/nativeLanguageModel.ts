@@ -150,7 +150,7 @@ export async function fetchWithTransportRetry(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const isLast = attempt >= maxAttempts;
     if (attempt > 1) {
-      // info 重试轮次温度抖动（对标 omp Harmony 重试 temperature+0.05）：打破同请求确定性复现；
+      // info 重试轮次温度抖动（借鉴 omp Harmony 重试 temperature+0.05 思路）：打破同请求确定性复现；
       // init 每次调用新建且重试发生在建连阶段，就地改写 body 安全
       applyRetryTemperatureJitter(url, init, attempt);
     }

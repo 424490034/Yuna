@@ -3,7 +3,7 @@ import type { YunaFolder } from '../utils/workspaceFolders';
 
 type Params = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
-	/** 多根 folder 列表（变化时全量对齐主进程 watcher 集合） */
+	/** 多根 folder 列表（变化时全量同步主进程 watcher 集合） */
 	folders: YunaFolder[];
 	/** 变更事件处理（防抖后触发树刷新/git 徽标刷新） */
 	onFsChanged: () => void | Promise<unknown>;
@@ -12,7 +12,7 @@ type Params = {
 };
 
 /**
- * 工作区文件监听 hook：folders 变化时 `fs:watchSync` 对齐主进程 watcher 集合；
+ * 工作区文件监听 hook：folders 变化时 `fs:watchSync` 同步主进程 watcher 集合；
  * 订阅 `workspaceFsChanged` 推送（带 rootKey），防抖后触发树刷新。
  * 浏览器 mock（无 subscribe 能力）自动降级为 noop。
  */
@@ -45,7 +45,7 @@ export function useWorkspaceFileWatcher({ shell, folders, onFsChanged, debounceM
 		};
 	}, [shell, debounceMs]);
 
-	// folders 变化（增删参考项目/切工作区/失联）时全量对齐主进程监听集合
+	// folders 变化（增删参考项目/切工作区/失联）时全量同步主进程监听集合
 	useEffect(() => {
 		if (!shell || folders.length === 0) {
 			return;

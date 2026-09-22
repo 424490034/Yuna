@@ -4,14 +4,14 @@
  * 主循环收到流错误（非用户中止）时，若本轮存在"已发起但未回结果"的工具调用，
  * 以「SDK 已产出的响应消息 + 未配对调用的合成失败结果」重建流继续，
  * 保留断流前已完成的探索产出（已读文件/已产出文本/思考），模型从断点续跑而非整轮重来。
- * 对齐 omp recoverTransientErrorToolTurn 的 salvage 思想与 synthesizeMissingToolResults
+ * 与 omp recoverTransientErrorToolTurn 的 salvage 思想一致，与 synthesizeMissingToolResults
  * 的配对不变量（合成结果保 tool_use/tool_result 配对，避免下一轮 API 报错）。
  * 重建流与事件消费在 ideChatService 主循环。
  */
 
 import type { ModelMessage } from 'ai';
 
-/** 恢复轮数上限（对齐 omp Harmony 泄漏恢复的跨 turn 上限 2，防异常 Provider 无限循环烧钱） */
+/** 恢复轮数上限（与 omp Harmony 泄漏恢复的跨 turn 上限 2 一致，防异常 Provider 无限循环烧钱） */
 export const IDE_STREAM_SALVAGE_MAX = 2;
 
 /** transient 流错误特征：传输/流读取类可恢复故障（网络断开、流提前终止、服务端 5xx 等） */

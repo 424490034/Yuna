@@ -15662,7 +15662,7 @@ body.is-resizing-browser-capture-dock {
   font-style: italic;
 }
 
-/* info 树内 inline 输入行（新建文件/文件夹/重命名；对齐 VS Code 行内编辑） */
+/* info 树内 inline 输入行（新建文件/文件夹/重命名；与 VS Code 行内编辑一致） */
 .ref-explorer-inline-row {
   padding-right: 8px;
 }
@@ -15691,7 +15691,7 @@ body.is-resizing-browser-capture-dock {
   color: var(--void-git-deleted, #e35);
 }
 
-/* info 剪切中的条目半透明（对齐 VS Code .cut 样式） */
+/* info 剪切中的条目半透明（与 VS Code .cut 样式一致） */
 .ref-explorer-row.is-cut > .ref-explorer-label,
 .ref-explorer-row.is-cut > .ref-explorer-icon-cell {
   opacity: 0.45;

@@ -223,7 +223,7 @@ describe('shouldGateShellCommand', () => {
   });
 });
 
-/** shouldGateWriteTool：写类工具三档闸门（对齐 run_command 语义） */
+/** shouldGateWriteTool：写类工具三档闸门（与 run_command 语义一致） */
 describe('shouldGateWriteTool', () => {
   const base = {
     confirmWrites: false,

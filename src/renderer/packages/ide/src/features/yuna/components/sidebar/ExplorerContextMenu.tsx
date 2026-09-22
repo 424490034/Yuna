@@ -43,8 +43,8 @@ type Props = {
 };
 
 /**
- * 资源管理器右键菜单（主树与参考树共用，操作项完全一致；分组对齐 VS Code）。
- * 菜单打开期间按住 Alt 时「删除」切换为「永久删除」（对齐 VS Code alt+click 语义）。
+ * 资源管理器右键菜单（主树与参考树共用，操作项完全一致；分组与 VS Code 一致）。
+ * 菜单打开期间按住 Alt 时「删除」切换为「永久删除」（与 VS Code alt+click 语义一致）。
  */
 export function ExplorerContextMenu({ menu, menuRef, clipboard, rootKey, canOpenInBrowser, runner, style }: Props) {
 	const { t } = useI18n();

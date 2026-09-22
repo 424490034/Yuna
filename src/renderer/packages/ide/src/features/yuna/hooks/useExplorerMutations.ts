@@ -258,7 +258,7 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		return true;
 	};
 
-	/** 重名增量命名（对齐 VS Code simple 策略）：`a.ts` → `a - copy.ts`；目录 `src` → `src - copy` */
+	/** 重名增量命名（与 VS Code simple 策略一致）：`a.ts` → `a - copy.ts`；目录 `src` → `src - copy` */
 	const incrementalCopyName = (name: string, taken: Set<string>): string => {
 		const dot = name.lastIndexOf('.');
 		const base = dot > 0 ? name.slice(0, dot) : name;

@@ -220,7 +220,7 @@ export function shouldGateShellCommand(
 }
 
 /**
- * 写类工具是否需要审批门（规则 delegate 之后调用，对齐 run_command 三档语义）：
+ * 写类工具是否需要审批门（规则 delegate 之后调用，与 run_command 三档语义一致）：
  * always 恒放行（「总是执行」模式下写文件不再审阅）；ask_every_time 恒拦截；
  * rules 档沿用 confirmWritesBeforeExecute 开关（细粒度 allow 规则已在一级规则引擎放行）。
  */

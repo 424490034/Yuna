@@ -1,5 +1,5 @@
 // info toolConcurrencyScheduler — IDE 工具并发调度层（shared/exclusive 两级屏障 + shared 并发限流）
-// info 调度语义对齐 oh-my-pi agent-loop 屏障算法 + Async runBatchWithLimit 限流思路：
+// info 调度语义与 oh-my-pi agent-loop 屏障算法一致（限流思路）：
 // info - shared（白名单）：同一轮多个调用并行执行，仅等待前序 exclusive 完成，带并发上限防大批量读打盘
 // info - exclusive（默认）：独占运行 —— 启动前等待前序 exclusive 与全部已排队 shared 完成，期间后续工具全部排队
 // info - 结果顺序与错误传播不受调度影响：仅重排启动时机，execute 的入参/返回/异常原样透传给 AI SDK
@@ -8,11 +8,11 @@
 
 import type { ToolSet } from 'ai';
 
-/** shared 类工具并发上限（对齐 Async MAX_TOOL_CONCURRENCY：防大批量 Read/Glob 同时打盘） */
+/** shared 类工具并发上限（与 MAX_TOOL_CONCURRENCY 一致：防大批量 Read/Glob 同时打盘） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
 
 /**
- * shared 类工具白名单：可安全并行的只读/观察类工具（名称对齐 buildIdeToolSet 的注册名）
+ * shared 类工具白名单：可安全并行的只读/观察类工具（名称与 buildIdeToolSet 的注册名一致）
  * 写类/副作用类/交互类工具（write_file/edit_file/run_command/terminal/browser 系/TodoWrite/
  * TaskStop/close_agent/resume_agent/send_input/request_user_input/ask_plan_question/
  * plan_submit_draft 等）不进白名单，走默认 exclusive 串行屏障

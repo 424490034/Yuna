@@ -145,7 +145,7 @@ export function ChatComposer({
 				? modelPillBottomRef
 				: modelPillInlineRef;
 	const isBottomSlot = slot === 'bottom';
-	// info team 模式模型由团队会话配置决定，底部胶囊不显示模型选择器（对齐上游 team 态守卫）
+	// info team 模式模型由团队会话配置决定，底部胶囊不显示模型选择器（与上游 team 态守卫一致）
 	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
