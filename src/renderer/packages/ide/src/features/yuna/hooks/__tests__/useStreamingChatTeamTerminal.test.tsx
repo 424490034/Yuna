@@ -56,6 +56,7 @@ function buildRuntime(options: { inFlight?: string | null } = {}) {
     setExecutedPlanKeys: jest.fn(),
     setAgentReviewPendingByThread: jest.fn(),
     setMessages: jest.fn(),
+    setMessagesThreadId: jest.fn(),
     setParsedPlan: jest.fn(),
     setPlanFilePath: jest.fn(),
     setPlanFileRelPath: jest.fn(),

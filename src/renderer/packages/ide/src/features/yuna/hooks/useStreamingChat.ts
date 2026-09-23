@@ -79,6 +79,8 @@ type StreamingSendRuntime = {
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+	/** 绑定当前消息列表所属线程（乐观追加/错误行落位后补齐，防 currentId 与 messagesThreadId 长期不一致） */
+	setMessagesThreadId: (threadId: string) => void;
 	setStreamingThinking: Dispatch<SetStateAction<string>>;
 	clearStreamingToolPreviewNow: () => void;
 	resetLiveAgentBlocks: () => void;
@@ -155,6 +157,8 @@ type StreamingSubscriptionRuntime = {
 	setExecutedPlanKeys: Dispatch<SetStateAction<string[]>>;
 	setAgentReviewPendingByThread: Dispatch<SetStateAction<Record<string, AgentPendingPatch[]>>>;
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+	/** 绑定当前消息列表所属线程（done/error 收尾追加正文后补齐，防 currentId 与 messagesThreadId 长期不一致） */
+	setMessagesThreadId: (threadId: string) => void;
 	setParsedPlan: Dispatch<SetStateAction<ParsedPlan | null>>;
 	setPlanFilePath: Dispatch<SetStateAction<string | null>>;
 	setPlanFileRelPath: Dispatch<SetStateAction<string | null>>;
@@ -402,6 +406,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 						? { role: 'user' as const, content: text, parts: partsPayload }
 						: { role: 'user' as const, content: text },
 				]);
+				// info 乐观追加即绑定线程：当前视图消息归属该线程，避免 messagesThreadId 长期为 null
+				rt.setMessagesThreadId(targetThreadId);
 				return;
 			}
 			// info not-running（轮次恰好结束的竞态）：落回下方常规发送路径
@@ -432,6 +438,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			rt.setComposerSegments([]);
 			rt.setMessages((messages) => [...messages, optimisticUserMessage]);
 		}
+		// info 乐观追加即绑定线程：currentId 与 messagesThreadId 必须一致，否则加载/Plan 对账 effect 永久激活
+		rt.setMessagesThreadId(targetThreadId);
 
 		rt.setStreamingThinking('');
 		rt.clearStreamingToolPreviewNow();
@@ -1042,6 +1050,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						}
 						return [...messages, { role: 'assistant', content: fullText }];
 					});
+					// info 终答已落位当前视图：同步绑定线程，保持 currentId 与 messagesThreadId 一致
+					rt.setMessagesThreadId(payload.threadId);
 
 					const question = parseQuestions(textForPlanMarkers);
 					if (question) {
@@ -1119,6 +1129,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						}
 						return [...messages, { role: 'assistant', content: errorLine }];
 					});
+					// info 错误行已落位当前视图：同步绑定线程，避免报错后 messagesThreadId 仍为 null
+					// info 导致「加载消息 / Plan 对账」两个 effect 永久互相激活触发 Maximum update depth
+					rt.setMessagesThreadId(payload.threadId);
 				} else {
 					void rt.loadMessages(payload.threadId);
 				}
