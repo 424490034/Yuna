@@ -17,6 +17,11 @@ import { buildProviderIdentityHeaders } from '../../../aiRuntime/ide/chat/provid
 import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
 import { normalizeConfiguredRulesFromOrigin } from '../../../aiRuntime/ide/chat/agentMessagePrepCore';
 import { parseWorkspaceAgentJson } from '../../../aiRuntime/ide/chat/workspaceAgentJsonCore';
+import {
+  notifyPromptCatalogChanged,
+  readAgentBehaviorState,
+  writeAgentBehaviorState,
+} from './agentBehaviorSettingsCore';
 import { aiLogger } from '../../../logger';
 
 export type IdeSettingsActionsReq = {
@@ -99,25 +104,8 @@ async function parseSkillFromDir(
 }
 
 /**
- * 提示词覆盖变更联动：清空线程级上下文快照缓存 + 向全部 yuna 窗口广播
- * prompt_catalog_updated（各窗口感知后刷新面板/新轮生效）
+ * 提示词覆盖变更联动已下沉至 agentBehaviorSettingsCore（设置面板与公共路由共用）
  */
-async function notifyPromptCatalogChanged(): Promise<void> {
-  try {
-    const { clearThreadWorkspaceContextCache } = await import(
-      '../../../aiRuntime/ide/chat/ideChatService'
-    );
-    clearThreadWorkspaceContextCache();
-  } catch {
-    /* 缓存失效失败不阻塞保存 */
-  }
-  try {
-    const { broadcastToYunaWindows } = await import('../../../routerWin/ide/yunaAppWindow');
-    broadcastToYunaWindows('ide-chat:event', { type: 'prompt_catalog_updated' });
-  } catch {
-    /* 广播失败不阻塞保存 */
-  }
-}
 
 /** /ide/settings-actions/rpc 入口 */
 export default async function (props: Props): Promise<IdeSettingsActionsResp> {
@@ -368,30 +356,14 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true };
     }
 
-    // info agent 行为档位读取（persona 语气 / delegationBias 委派策略）
+    // info agent 行为档位读取（persona 语气 / delegationBias 委派策略 / 自定义身份与人设）
     case 'settings:agentBehaviorGet': {
-      const { readAgentBehavior } = await import(
-        '../../../aiRuntime/ide/prompts/agentBehaviorCore'
-      );
-      return { ok: true, behavior: readAgentBehavior() };
+      return { ok: true, behavior: await readAgentBehaviorState() };
     }
 
     // info agent 行为档位写入（归一后落盘；失效线程级提示词快照 + 广播，新轮生效）
     case 'settings:agentBehaviorSet': {
-      const { normalizeAgentBehavior } = await import(
-        '../../../aiRuntime/ide/prompts/agentBehaviorCore'
-      );
-      const behavior = normalizeAgentBehavior(payload.behavior);
-      const { settingsStore } = await import('./settingsRpc');
-      const { StoreStorageKey } = await import('../../../../consts');
-      const snapshot =
-        (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ?? {};
-      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
-        ...snapshot,
-        agentBehavior: behavior,
-      });
-      await notifyPromptCatalogChanged();
-      return { ok: true, behavior };
+      return await writeAgentBehaviorState(payload.behavior);
     }
 
     // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）
