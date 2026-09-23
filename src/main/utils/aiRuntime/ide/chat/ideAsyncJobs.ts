@@ -9,6 +9,8 @@ import {
   type IdeAsyncJobDeliveryInfo,
 } from './asyncJobManagerCore';
 import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
+// info 投递通知文案目录化：目录缺失时回退内联 fallback
+import { interpolatePromptVars, resolvePromptText } from '../prompts/builtinPromptCatalog';
 
 /** 后续轮派发条目类型：async_result=后台任务结果投递；steer=等待期用户消息续跑 */
 export type IdeFollowUpKind = 'async_result' | 'steer';
@@ -24,6 +26,8 @@ export interface IdeFollowUpEntry {
     IdeAsyncJob,
     'id' | 'type' | 'status' | 'startTime' | 'label'
   >;
+  /** 投递轮透传的模型 id（回落原轮模型，防漂移默认模型） */
+  modelId?: string;
 }
 
 /** 宿主环境注入接口（chatRpc 初始化时装配） */
@@ -95,6 +99,35 @@ export function formatIdeJobRow(job: {
   return trimmed ? `${head}\n${trimmed}` : head;
 }
 
+/** 内联兜底投递框架（目录缺失/读取失败时使用） */
+const DELIVERY_NOTICE_FALLBACK =
+  '[async-result] Background job {{jobId}}{{labelPart}} has finished (status: {{status}}).\n' +
+  'This is the final output of a command that was auto-backgrounded earlier —\n' +
+  'it has already finished. Do NOT re-run the command and do NOT redo work it already completed.\n' +
+  'Resume your work using the result below: summarize/verify/fix as needed,\n' +
+  'or briefly acknowledge if no further action is required.';
+
+/**
+ * 后台任务结果投递文本框架（补齐投递消息的语义锚点）：
+ * 投递消息若为裸命令输出，模型在新轮缺少上下文锚点，会把输出当新指令
+ * 重新执行命令或重做已完成的工作（表现为「已结束的任务被重新触发」）；
+ * 框架头显式声明来源与继续方式，模型据此只做收尾不再重跑
+ */
+export function formatIdeJobDelivery(
+  info: IdeAsyncJobDeliveryInfo,
+  text: string,
+): string {
+  const vars: Record<string, string> = {
+    jobId: info.jobId,
+    labelPart: info.label ? ` (${info.label})` : '',
+    status: info.status,
+  };
+  const template = resolvePromptText(
+    'agent.delivery.notice',
+  )?.text ?? DELIVERY_NOTICE_FALLBACK;
+  return `${interpolatePromptVars(template, vars)}\n\n${text}`;
+}
+
 /** 获取管理器单例；未装配 wiring 时返回 null（调用方回退前台直跑） */
 export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
   if (!wiring) {
@@ -109,7 +142,7 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
         await enqueueFollowUpAndWaitIdle({
           kind: 'async_result',
           threadId: info.threadId,
-          text,
+          text: formatIdeJobDelivery(info, text),
           job: {
             id: info.jobId,
             type: info.type,
@@ -117,6 +150,7 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
             startTime: info.startTime,
             label: info.label,
           },
+          ...(info.modelId ? { modelId: info.modelId } : {}),
         });
       },
     });

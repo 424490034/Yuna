@@ -52,6 +52,9 @@ const SettingsRoleModelsPanel = lazy(() => import('./SettingsRoleModelsPanel').t
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
 const SettingsBrowserPanel = lazy(() => import('./SettingsBrowserPanel').then((m) => ({ default: m.SettingsBrowserPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
+const SettingsPromptPanelContainer = lazy(() =>
+	import('./SettingsPromptPanelContainer').then((m) => ({ default: m.SettingsPromptPanelContainer }))
+);
 const SettingsCodeCliPanel = lazy(() =>
 	import('./codeCli/SettingsCodeCliPanel').then((m) => ({ default: m.SettingsCodeCliPanel }))
 );
@@ -68,6 +71,7 @@ export type SettingsNavId =
 	| 'models'
 	| 'codeCli'
 	| 'plugins'
+	| 'prompts'
 	| 'rules'
 	| 'tools'
 	| 'indexing'
@@ -82,6 +86,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'models',
 	'codeCli',
 	'plugins',
+	'prompts',
 	'agents',
 	'bots',
 	'rules',
@@ -225,6 +230,7 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'models', label: t('settings.nav.models') },
 		{ id: 'codeCli', label: t('settings.codeCli.navLabel') },
 		{ id: 'plugins', label: t('settings.nav.plugins') },
+		{ id: 'prompts', label: t('settings.nav.prompts') },
 		{ id: 'agents', label: t('settings.nav.agents') },
 		{ id: 'bots', label: t('settings.nav.bots') },
 		{ id: 'rules', label: t('settings.nav.rules') },
@@ -489,6 +495,15 @@ function IconSunNav({ className }: { className?: string }) {
 	);
 }
 
+function IconPrompt({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h9L20 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M14 4v6h6M8 13h8M8 16.5h5" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function navIcon(id: SettingsNavId) {
 	switch (id) {
 		case 'general':
@@ -497,6 +512,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconSunNav />;
 		case 'editor':
 			return <IconEditor />;
+		case 'prompts':
+			return <IconPrompt />;
 		case 'agents':
 			return <IconShieldNav />;
 		case 'bots':
@@ -1366,6 +1383,7 @@ export function SettingsPage({
 								{nav === 'roleModels' ? t('settings.title.roleModels') : null}
 								{nav === 'bots' ? t('settings.title.bots') : null}
 								{nav === 'plugins' ? t('settings.title.plugins') : null}
+							{nav === 'prompts' ? t('settings.title.prompts') : null}
 							</h1>
 							{navPending ? (
 								<div className="ref-settings-nav-loading" role="status" aria-live="polite">
@@ -2320,6 +2338,12 @@ export function SettingsPage({
 							</Suspense>
 						) : null}
 
+						{nav === 'prompts' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsPromptPanelContainer shell={shell} />
+							</Suspense>
+						) : null}
+
 						{nav !== 'general' &&
 						nav !== 'appearance' &&
 						nav !== 'agents' &&
@@ -2335,7 +2359,8 @@ export function SettingsPage({
 						nav !== 'plan' &&
 						nav !== 'team' &&
 						nav !== 'roleModels' &&
-						nav !== 'plugins' ? (
+						nav !== 'plugins' &&
+						nav !== 'prompts' ? (
 							<div className="ref-settings-panel">
 								<p className="ref-settings-lead">{t('settings.comingCategory')}</p>
 							</div>

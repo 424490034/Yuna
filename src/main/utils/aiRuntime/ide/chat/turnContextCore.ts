@@ -66,6 +66,7 @@ export function appendTurnContextToLastUser<
  */
 export function createThreadScopedSnapshotCache<T>(maxEntries = 200): {
   get: (key: string, compute: () => Promise<T>) => Promise<T>;
+  clear: () => void;
 } {
   const store = new Map<string, T>();
   return {
@@ -86,6 +87,10 @@ export function createThreadScopedSnapshotCache<T>(maxEntries = 200): {
         store.delete(oldest.value);
       }
       return value;
+    },
+    /** 全量清空（注入源变更时调用：下一轮重建快照，保前缀缓存语义正确） */
+    clear(): void {
+      store.clear();
     },
   };
 }

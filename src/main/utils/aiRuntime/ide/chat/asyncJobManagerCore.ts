@@ -24,6 +24,8 @@ export interface IdeAsyncJob {
   errorText?: string;
   /** 结果是否已投递（consumed 回收判据） */
   delivered: boolean;
+  /** 派发该命令的对话轮所用模型 id（投递轮透传，防回落默认模型） */
+  modelId?: string;
 }
 
 /** 任务工作体：接收任务自己的中止信号，resolve 为最终结果文本 */
@@ -37,6 +39,8 @@ export interface IdeAsyncJobDeliveryInfo {
   status: 'completed' | 'failed';
   startTime: number;
   label: string;
+  /** 派发该命令的对话轮模型 id（投递轮透传） */
+  modelId?: string;
 }
 
 /** 投递 sink：线程空闲时被调用；抛错表示本轮投递失败（触发退避重试） */
@@ -120,6 +124,8 @@ export class IdeAsyncJobManagerCore {
     threadId: string;
     type?: IdeAsyncJobType;
     label: string;
+    /** 派发该命令的对话轮模型 id（投递轮透传） */
+    modelId?: string;
     run: IdeAsyncJobRunner;
   }): IdeAsyncJob | null {
     if (this.disposed) {
@@ -141,6 +147,7 @@ export class IdeAsyncJobManagerCore {
       label: input.label,
       abortController: new AbortController(),
       delivered: false,
+      ...(input.modelId ? { modelId: input.modelId } : {}),
     };
     this.jobs.set(job.id, job);
     // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算
@@ -194,6 +201,7 @@ export class IdeAsyncJobManagerCore {
         status: settledStatus,
         startTime: job.startTime,
         label: job.label,
+        ...(job.modelId ? { modelId: job.modelId } : {}),
       },
       text,
       attempt: 0,
@@ -282,6 +290,27 @@ export class IdeAsyncJobManagerCore {
       }
     }
     return running < this.opts.maxRunningJobs;
+  }
+
+  /**
+   * 标记任务结果已被消费（模型经 job_status 显式读到完整结果）：
+   * 挂起的自动投递一并移除，防模型二次收到相同输出后重跑已完成的命令
+   */
+  markDelivered(jobId: string): boolean {
+    const job = this.jobs.get(jobId);
+    // info 仅终态任务可标记消费（running 无完整结果可消费）
+    if (!job || job.delivered || job.status === 'running') {
+      return false;
+    }
+    job.delivered = true;
+    const idx = this.pendingDeliveries.findIndex(
+      (d) => d.info.jobId === jobId,
+    );
+    if (idx >= 0) {
+      this.pendingDeliveries.splice(idx, 1);
+    }
+    this.scheduleEviction(jobId, this.opts.consumedEvictionMs, true);
+    return true;
   }
 
   /** 取消任务：运行中则 abort（工作体负责终止子进程）；待投递条目一并移除 */

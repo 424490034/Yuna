@@ -32,6 +32,17 @@ import type { StreamTextResult } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+import {
+	registerImageAttachmentAdapter,
+	resolveImageAttachmentDataUrl,
+} from '../../core/imageAttachmentContract';
+// info 内置提示词目录（覆盖优先解析 / 变量插值），目录提示词运行时取值
+import {
+	interpolatePromptVars,
+	resolvePromptText,
+	type PromptOverrideEntry,
+	type PromptOverrideMap,
+} from '../prompts/builtinPromptCatalog';
 import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
 import {
@@ -453,6 +464,8 @@ export type SubAgentSnapshotView = {
   id: string;
   status: 'running' | 'waiting_input' | 'completed' | 'failed' | 'stopped';
   title: string;
+  /** 创建该任务的 TaskCreate 工具调用 id（渲染层卡片锚定数据源；旧数据/缺失为空串） */
+  parentToolCallId: string;
   lastResultSummary: string;
   /** 输出摘要（最后 assistant 骨架/live/结果；面板卡片悬浮摘要数据源） */
   lastOutputSummary: string;
@@ -499,6 +512,8 @@ export function getSubAgentSnapshotView(
     id: task.id,
     status: task.status,
     title: subAgentTaskTitle(task),
+    // info 创建工具调用 id 透传（渲染层卡片锚定；旧数据无该字段回落空串）
+    parentToolCallId: task.parentToolCallId ?? '',
     lastResultSummary: task.result ?? '',
     // info 面板卡片悬浮摘要数据源（此前恒空，快照契约缩水点补齐）
     lastOutputSummary: tailLiveText(outputSummarySource, 200),
@@ -1728,6 +1743,11 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '- 无法确定的信息明确说明，禁止编造。',
   '- 完成后输出简洁的结果摘要（结论 + 关键变更/发现列表），不复述任务描述。',
 ].join('\n');
+
+/** 子代理基座目录取值（覆盖优先；目录缺失回退常量） */
+function subagentBasePromptText(): string {
+  return catalogPromptText('agent.subagent.base', SUBAGENT_BASE_SYSTEM_PROMPT);
+}
 
 /**
  * 匹配委派目标子代理（subagentType → 定义池）并读取其 memoryScope 记忆：
@@ -3408,6 +3428,8 @@ export async function buildIdeToolSet(
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: input.command.replace(/\s+/g, ' ').slice(0, 80),
+          // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
+          modelId: threadModelId,
           run: async (jobSignal) => {
             if (jobSignal.aborted) {
               started.kill();
@@ -3459,7 +3481,13 @@ export async function buildIdeToolSet(
           if (!job) {
             return `(job not found or already cleaned up: ${input.jobId.trim()})`;
           }
-          return formatIdeJobRow(job);
+          const row = formatIdeJobRow(job);
+          // info 终态任务的结果已被模型显式读取：标记已消费并取消自动投递，
+          // 防模型二次收到相同输出后重跑已结束的命令
+          if (job.status !== 'running' && mgr.markDelivered(job.id)) {
+            return `${row}\n(result consumed via job_status; automatic delivery suppressed)`;
+          }
+          return row;
         }
         const rows = mgr.list(threadId).slice(0, 10);
         if (rows.length === 0) {
@@ -3726,7 +3754,12 @@ export async function buildIdeToolSet(
                   title: input.title,
                 };
               }
-              const info = svc.createTerminalSession(createOpts);
+              const info = svc.createTerminalSession({
+                ...createOpts,
+                // info agent 会话归属：任意窗口可见（全能终端可监视/关闭）；归属派发窗口供孤儿回收判定
+                origin: 'agent',
+                ownerWinId: interaction?.yunaWinId ?? null,
+              });
               return JSON.stringify(
                 profileMeta ? { session: info, profile: profileMeta } : info,
                 null,
@@ -3815,6 +3848,7 @@ export async function buildIdeToolSet(
                   shell: input.shell?.trim() ? input.shell.trim() : undefined,
                   cols: typeof input.cols === 'number' ? input.cols : undefined,
                   rows: typeof input.rows === 'number' ? input.rows : undefined,
+                  ownerWinId: interaction?.yunaWinId ?? null,
                 });
                 return `session_id=${info.id}\n(command running in background; use terminal read with this id)`;
               }
@@ -3824,6 +3858,7 @@ export async function buildIdeToolSet(
                 shell: input.shell?.trim() ? input.shell.trim() : undefined,
                 timeoutMs,
                 preserveOnTimeout: true,
+                ownerWinId: interaction?.yunaWinId ?? null,
               });
               // info 仅在会话保留（超时挂起）时输出 session_id；正常退出会话已删除，输出 id 会误导模型继续读取
               const header =
@@ -3878,6 +3913,9 @@ export async function buildIdeToolSet(
                   title: input.title?.trim()
                     ? input.title
                     : resolved.createOpts.title,
+                  // info agent 会话归属：任意窗口可见；归属派发窗口供孤儿回收判定
+                  origin: 'agent',
+                  ownerWinId: interaction?.yunaWinId ?? null,
                 });
                 return `session_id=${info.id}\n(command running in background; use terminal read with this id)`;
               }
@@ -3896,6 +3934,9 @@ export async function buildIdeToolSet(
                   title: input.title?.trim()
                     ? input.title
                     : resolved.createOpts.title,
+                  // info agent 会话归属：任意窗口可见；归属派发窗口供孤儿回收判定
+                  origin: 'agent',
+                  ownerWinId: interaction?.yunaWinId ?? null,
                 },
                 timeoutMs,
                 preserveOnTimeout: true,
@@ -5235,6 +5276,8 @@ export async function buildIdeToolSet(
           if (input.subagentType?.trim()) {
             task.subagentType = input.subagentType.trim();
           }
+          // info 记录创建工具调用 id：渲染层卡片按其锚定到创建它的消息（缺失回落空串 → 最新轮兜底）
+          task.parentToolCallId = options.toolCallId || '';
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
@@ -5377,7 +5420,7 @@ export async function buildIdeToolSet(
               ]
                 .filter(Boolean)
                 .join('\n\n');
-              const subBaseBlock = [SUBAGENT_BASE_SYSTEM_PROMPT, subRulesBlock]
+              const subBaseBlock = [subagentBasePromptText(), subRulesBlock]
                 .filter(Boolean)
                 .join('\n\n');
               // info 子代理相关记忆精选（
@@ -6742,6 +6785,48 @@ const threadWorkspaceContextCache = createThreadScopedSnapshotCache<{
   memoryBlock: string;
 }>();
 
+/** 提示词覆盖变更联动：清空线程级上下文快照（下一轮重建，保证覆盖文本生效） */
+export function clearThreadWorkspaceContextCache(): void {
+  threadWorkspaceContextCache.clear();
+}
+
+/** 从 ide settings 快照读取提示词覆盖映射（形状守卫，损坏条目忽略） */
+function readPromptOverrides(): PromptOverrideMap {
+  // info 与 readIdeUsageStatsSetting 同源：进程级单例 store 直读 promptCatalog 域
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as { promptCatalog?: Record<string, unknown> } | undefined;
+  const raw = snapshot?.promptCatalog as Record<string, unknown> | undefined;
+  const overrides = raw?.overrides;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+    return {};
+  }
+  const out: PromptOverrideMap = {};
+  for (const [key, entry] of Object.entries(overrides as Record<string, unknown>)) {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      typeof (entry as PromptOverrideEntry).text === 'string' &&
+      typeof (entry as PromptOverrideEntry).baseVersion === 'number'
+    ) {
+      out[key] = entry as PromptOverrideEntry;
+    }
+  }
+  return out;
+}
+
+/** 目录提示词取值（覆盖优先；未知 key 或目录缺失回退代码内 fallback） */
+function catalogPromptText(
+  key: string,
+  fallback: string,
+  vars?: Record<string, string>,
+): string {
+  const resolved = resolvePromptText(key, readPromptOverrides());
+  const raw = resolved?.text ?? fallback;
+  return vars ? interpolatePromptVars(raw, vars) : raw;
+}
+
 /**
  * 构建记忆索引注入块（索引非空走索引版，空态走冷启动教学版）
  * @returns 记忆注入块文本（readMemoryEntrypoint 失败按空态降级）
@@ -6758,7 +6843,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
     const safeIndex = truncateEntrypointContent(index);
     return (
       `以下是本工作区的记忆使用说明与历史索引（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}）：\n` +
-      MEMORY_USAGE_GUIDE +
+      catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
       '\n历史记忆索引（需要细节时可用 memory_read 工具按文件名读取正文；' +
       '也可用 write_file 直接保存新记忆文件并更新索引）：\n' +
       safeIndex
@@ -6768,7 +6853,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
   // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
   return (
     `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
-    MEMORY_USAGE_GUIDE +
+    catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
     '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
     '可用 write_file 保存新记忆文件并创建索引。'
   );
@@ -6782,37 +6867,40 @@ async function buildIdeSystemPrompt(
   mode?: IdeComposerMode,
   creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
 ): Promise<string> {
-  const sections: string[] = [IDE_AGENT_SYSTEM_PROMPT];
-  // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示）
+  const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
+  // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
   if (mode === 'plan') {
     sections.push(
-      '【Plan 模式工作流】\n' +
-        '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
-        'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/lsp/memory_read）。\n' +
-        '严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。\n' +
-        '工作流程：\n' +
-        '1. 先用只读工具探索代码，理解现状；\n' +
-        '2. 有关键设计决策不确定时，用 ask_plan_question 向用户提问（每个决策只问一次，' +
-        '给 3 个推荐选项 + 自定义输入；问完等待答案再继续）；\n' +
-        '3. 提问被跳过或用户选了默认项后，采用最佳默认继续——不要对同一决策重复提问；\n' +
-        '4. 典型 2-4 轮澄清后，调用 plan_submit_draft 提交结构化计划草稿（恰好一次），' +
-        '不要同时用 markdown 输出计划全文；\n' +
-        '5. 提交后询问「要调整哪些部分？还是可以开始执行了？」，按反馈迭代，本轮结束。\n' +
-        '计划准则：\n' +
-        '- 只引用经工具确认或用户明确给出的真实文件路径；不确定时写「需要确认具体文件位置」，禁止编造文件名；\n' +
-        '- 优先小步增量方案，避免一步到位的大改；\n' +
-        '- 标注步骤间依赖（如「步骤 3 依赖步骤 1」）；\n' +
-        '- 计划保持简洁但可执行；\n' +
-        '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
+      catalogPromptText(
+        'agent.mode.plan',
+        '【Plan 模式工作流】\n' +
+          '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
+          'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/lsp/memory_read）。\n' +
+          '严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。\n' +
+          '工作流程：\n' +
+          '1. 先用只读工具探索代码，理解现状；\n' +
+          '2. 有关键设计决策不确定时，用 ask_plan_question 向用户提问（每个决策只问一次，' +
+          '给 3 个推荐选项 + 自定义输入；问完等待答案再继续）；\n' +
+          '3. 提问被跳过或用户选了默认项后，采用最佳默认继续——不要对同一决策重复提问；\n' +
+          '4. 典型 2-4 轮澄清后，调用 plan_submit_draft 提交结构化计划草稿（恰好一次），' +
+          '不要同时用 markdown 输出计划全文；\n' +
+          '5. 提交后询问「要调整哪些部分？还是可以开始执行了？」，按反馈迭代，本轮结束。\n' +
+          '计划准则：\n' +
+          '- 只引用经工具确认或用户明确给出的真实文件路径；不确定时写「需要确认具体文件位置」，禁止编造文件名；\n' +
+          '- 优先小步增量方案，避免一步到位的大改；\n' +
+          '- 标注步骤间依赖（如「步骤 3 依赖步骤 1」）；\n' +
+          '- 计划保持简洁但可执行；\n' +
+          '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
+      ),
     );
   }
-  // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库）
+  // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库；目录覆盖优先）
   if (mode === 'ask') {
-    sections.push(IDE_ASK_MODE_PROMPT);
+    sections.push(catalogPromptText('agent.mode.ask', IDE_ASK_MODE_PROMPT));
   }
-  // info Debug 模式注入（根因/最小复现/最小修复/验证）
+  // info Debug 模式注入（根因/最小复现/最小修复/验证；目录覆盖优先）
   if (mode === 'debug') {
-    sections.push(IDE_DEBUG_MODE_PROMPT);
+    sections.push(catalogPromptText('agent.mode.debug', IDE_DEBUG_MODE_PROMPT));
   }
   // info creator 向导模式：注入对应内置角色指令（技能/规则/子代理创建）
   const roleDefinition = loadIdeCreatorRoleDefinition(
@@ -6861,9 +6949,10 @@ async function buildIdeSystemPrompt(
           : `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated)`);
     }
     sections.push(
-      `【当前执行计划：${title}】\n` +
-        '请严格按以下计划逐步执行，每完成一步汇报进度；计划与实际情况冲突时先说明再调整：\n' +
-        planMarkdown,
+      catalogPromptText('agent.plan.executeHeader', `【当前执行计划：${title}】\n` +
+        '请严格按以下计划逐步执行，每完成一步汇报进度；计划与实际情况冲突时先说明再调整：\n', {
+        title,
+      }) + planMarkdown,
     );
   }
   if (workspaceRoot) {
@@ -6981,6 +7070,12 @@ async function readAttachmentDataUrl(
   }
 }
 
+// info 模块组装期自注册：agent 附件（legacy 前缀）路由到本适配器（历史图片消息兼容）
+registerImageAttachmentAdapter({
+	prefix: ATTACHMENT_RELPATH_PREFIX,
+	resolveDataUrl: readAttachmentDataUrl,
+});
+
 /** 历史条目转 ModelMessage：user 消息含图片引用时构建多模态 content，其余纯文本 */
 async function buildModelMessage(
   item: IdeChatHistoryItem,
@@ -7015,7 +7110,8 @@ async function buildModelMessage(
     sections.push({ type: 'text', text: note });
   }
   for (const ref of imageRefs) {
-    const { dataUrl, stale } = await readAttachmentDataUrl(
+    // info 附件读取走契约路由：agent 附件（legacy 前缀）与 yuna IDE 附件（独立前缀）统一解析
+    const { dataUrl, stale } = await resolveImageAttachmentDataUrl(
       ref.relPath,
       ref.sha256,
     );

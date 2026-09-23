@@ -12,7 +12,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
-import { readIdeWorkspaceRoot } from './workspaceRpc';
+import { readIdeRootForWindow } from './workspaceWindowRoots';
 import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
 import { normalizeConfiguredRulesFromOrigin } from '../../../aiRuntime/ide/chat/agentMessagePrepCore';
 import { parseWorkspaceAgentJson } from '../../../aiRuntime/ide/chat/workspaceAgentJsonCore';
@@ -97,10 +97,33 @@ async function parseSkillFromDir(
   };
 }
 
+/**
+ * 提示词覆盖变更联动：清空线程级上下文快照缓存 + 向全部 yuna 窗口广播
+ * prompt_catalog_updated（各窗口感知后刷新面板/新轮生效）
+ */
+async function notifyPromptCatalogChanged(): Promise<void> {
+  try {
+    const { clearThreadWorkspaceContextCache } = await import(
+      '../../../aiRuntime/ide/chat/ideChatService'
+    );
+    clearThreadWorkspaceContextCache();
+  } catch {
+    /* 缓存失效失败不阻塞保存 */
+  }
+  try {
+    const { broadcastToYunaWindows } = await import('../../../routerWin/ide/yunaAppWindow');
+    broadcastToYunaWindows('ide-chat:event', { type: 'prompt_catalog_updated' });
+  } catch {
+    /* 广播失败不阻塞保存 */
+  }
+}
+
 /** /ide/settings-actions/rpc 入口 */
 export default async function (props: Props): Promise<IdeSettingsActionsResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
+  // info 调用方窗口身份：项目级配置按窗口生效根解析（窗口级工作区隔离）
+  const yunaWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
   const payload = (body.payload ?? {}) as Record<string, unknown>;
 
   switch (action) {
@@ -170,7 +193,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
 
     // info 项目级 agent 配置读取（.yuna/agent.json）：解析走纯核心；损坏文件改名隔离（.corrupt-<ts>.bak）防反复解析失败
     case 'workspaceAgent:get': {
-      const root = readIdeWorkspaceRoot();
+      // info 项目级 agent 配置按调用窗口生效根读取（editor 窗口读自身项目）
+      const root = readIdeRootForWindow(yunaWinId);
       if (!root) {
         return { ok: true, slice: {} };
       }
@@ -194,7 +218,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
 
     // info 项目级 agent 配置写入（subagents/rules 元素经核心归一：非法剔除 / 字段回退 / enabled 默认）
     case 'workspaceAgent:set': {
-      const root = readIdeWorkspaceRoot();
+      // info 项目级 agent 配置按调用窗口生效根写入（editor 窗口写自身项目）
+      const root = readIdeRootForWindow(yunaWinId);
       if (!root) {
         return { ok: false, error: 'no-workspace' };
       }
@@ -228,9 +253,116 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
     }
 
+    // info 内置提示词目录查询（合并覆盖视图：条目 + 默认正文 + override 状态 + stale 标注）
+    case 'promptCatalog:list': {
+      const { readPromptOverridesSafe } = await import(
+        '../../../aiRuntime/ide/prompts/promptCatalogStore'
+      );
+      const { getBuiltinPrompt, listBuiltinPrompts } = await import(
+        '../../../aiRuntime/ide/prompts/builtinPromptCatalog'
+      );
+      const overrides = readPromptOverridesSafe();
+      const items = listBuiltinPrompts().map((item) => {
+        const override = overrides[item.key] ?? null;
+        const defaultText = getBuiltinPrompt(item.key)?.defaultText ?? '';
+        return {
+          ...item,
+          defaultText,
+          override: override
+            ? { ...override, stale: override.baseVersion !== item.version }
+            : null,
+        };
+      });
+      return { ok: true, items };
+    }
+
+    // info 提示词覆盖读取（单 key）
+    case 'promptCatalog:getOverride': {
+      const key = typeof payload.key === 'string' ? payload.key : '';
+      if (!key) {
+        return { ok: false, error: 'invalid-key' };
+      }
+      const { readPromptOverridesSafe } = await import(
+        '../../../aiRuntime/ide/prompts/promptCatalogStore'
+      );
+      const override = readPromptOverridesSafe()[key] ?? null;
+      return { ok: true, override };
+    }
+
+    // info 提示词覆盖写入（校验：key 存在 / 非 readonly / 32KB 上限；副作用：失效缓存 + 广播）
+    case 'promptCatalog:setOverride': {
+      const key = typeof payload.key === 'string' ? payload.key : '';
+      const text = typeof payload.text === 'string' ? payload.text : '';
+      if (!key || !text.trim()) {
+        return { ok: false, error: 'invalid-payload' };
+      }
+      const { readPromptOverridesSafe } = await import(
+        '../../../aiRuntime/ide/prompts/promptCatalogStore'
+      );
+      const { getBuiltinPrompt, PROMPT_OVERRIDE_MAX_CHARS } = await import(
+        '../../../aiRuntime/ide/prompts/builtinPromptCatalog'
+      );
+      const builtin = getBuiltinPrompt(key);
+      if (!builtin) {
+        return { ok: false, error: 'unknown-key' };
+      }
+      if (builtin.readonly) {
+        return { ok: false, error: 'readonly-key' };
+      }
+      if (text.length > PROMPT_OVERRIDE_MAX_CHARS) {
+        return { ok: false, error: 'too-large' };
+      }
+      const { settingsStore } = await import('./settingsRpc');
+      const { StoreStorageKey } = await import('../../../../consts');
+      const snapshot =
+        (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ?? {};
+      const catalogRaw = snapshot.promptCatalog as Record<string, unknown> | undefined;
+      const overrides = {
+        ...((catalogRaw?.overrides as Record<string, unknown>) ?? {}),
+      };
+      overrides[key] = {
+        text,
+        baseVersion: builtin.version,
+        updatedAt: Date.now(),
+      };
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+        ...snapshot,
+        promptCatalog: { ...(catalogRaw ?? {}), overrides },
+      });
+      await notifyPromptCatalogChanged();
+      const stale = readPromptOverridesSafe()[key]?.baseVersion !== builtin.version;
+      return { ok: true, stale };
+    }
+
+    // info 提示词覆盖清除（恢复默认；副作用：失效缓存 + 广播）
+    case 'promptCatalog:clearOverride': {
+      const key = typeof payload.key === 'string' ? payload.key : '';
+      if (!key) {
+        return { ok: false, error: 'invalid-key' };
+      }
+      const { settingsStore } = await import('./settingsRpc');
+      const { StoreStorageKey } = await import('../../../../consts');
+      const snapshot =
+        (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ?? {};
+      const catalogRaw = snapshot.promptCatalog as Record<string, unknown> | undefined;
+      const overrides = {
+        ...((catalogRaw?.overrides as Record<string, unknown>) ?? {}),
+      };
+      if (key in overrides) {
+        delete overrides[key];
+        settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+          ...snapshot,
+          promptCatalog: { ...(catalogRaw ?? {}), overrides },
+        });
+        await notifyPromptCatalogChanged();
+      }
+      return { ok: true };
+    }
+
     // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）
     case 'workspaceAgent:resetYunaDir': {
-      const root = readIdeWorkspaceRoot();
+      // info 重置目标按调用窗口生效根解析
+      const root = readIdeRootForWindow(yunaWinId);
       const dataDir = root ? path.join(root, '.yuna') : null;
       let backupPath: string | null = null;
       try {

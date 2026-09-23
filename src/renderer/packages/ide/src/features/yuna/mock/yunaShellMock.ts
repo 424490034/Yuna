@@ -286,6 +286,8 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:pickFolder',
   'workspace:pickDirectory',
   'workspace:openPath',
+  'workspace:openWorkspaceTarget',
+  'workspace:openFileTarget',
   'workspace:closeFolder',
   'workspace:listRecents',
   'workspace:removeRecent',
@@ -426,7 +428,7 @@ const invokeIdeUpdateRpc = async (
   });
 };
 
-/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接） */
+/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接/提示词目录） */
 const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'settings:discoverProviderModels',
   'settings:testBotConnection',
@@ -436,6 +438,10 @@ const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
+  'promptCatalog:list',
+  'promptCatalog:getOverride',
+  'promptCatalog:setOverride',
+  'promptCatalog:clearOverride',
 ]);
 
 /** IDE 设置域扩展 RPC（单 payload 对象语义） */
@@ -1166,6 +1172,8 @@ const invokeHandler = async (
       if (getPlatformElectron()) {
         const result = await postNodeServer('/ide/settings/rpc', {
           action: 'get',
+          // info 窗口身份：主进程按调用窗口解析工作区设置覆盖层（窗口级工作区隔离）
+          yunaWinId: readYunaWinId(),
         });
         // info 服务不可达时显式失败（假数据兜底会导致用户看到假模型并可能持久化假配置）
         if (!result) {
@@ -1190,6 +1198,8 @@ const invokeHandler = async (
           action: 'set',
           settings: (args[0] ?? {}) as Record<string, unknown>,
           ...(options?.scope ? { scope: options.scope } : {}),
+          // info 窗口身份：workspace 层按调用窗口身份存补丁（窗口级工作区隔离）
+          yunaWinId: readYunaWinId(),
         });
         return result ?? { ok: false };
       }
@@ -1233,6 +1243,12 @@ const invokeHandler = async (
       return mockWorkspace.currentRoot;
     case channel === 'workspace:pickDirectory':
       return mockWorkspace.currentRoot;
+    // info editor 窗口打开工作区目标决策（浏览器单窗降级：一律由当前窗口打开）
+    case channel === 'workspace:openWorkspaceTarget':
+      return { ok: true, action: 'open' };
+    // info editor 窗口打开文件目标决策（浏览器单窗降级：跨项目无承载窗口，显式失败由渲染层回退）
+    case channel === 'workspace:openFileTarget':
+      return { ok: false, error: 'multi-window-unsupported' };
     case channel === 'workspace:closeFolder':
       return { ok: true };
     case channel === 'workspace:listDiskSkills':
@@ -1447,10 +1463,18 @@ const invokeHandler = async (
       // info mock 单窗环境：整页导航模拟新窗口
       navigateToSurfaceUrl({ blank: '1', surface: 'agent' });
       return { ok: true };
-    case channel === 'app:newEditorWindow':
-      // info mock 单窗环境：整页导航模拟新编辑器窗口
-      navigateToSurfaceUrl({ blank: '1', surface: 'editor' });
+    case channel === 'app:newEditorWindow': {
+      // info mock 单窗环境：整页导航模拟新编辑器窗口；携带种子（projectPath/filePath）时透传，
+      // info 渲染层首启按 projectPath 挂载项目（单窗降级为当前窗口切换项目）
+      const seed = (args[0] ?? {}) as { projectPath?: string; filePath?: string };
+      navigateToSurfaceUrl({
+        blank: '1',
+        surface: 'editor',
+        ...(seed.projectPath ? { projectPath: seed.projectPath } : {}),
+        ...(seed.filePath ? { filePath: seed.filePath } : {}),
+      });
       return { ok: true };
+    }
     case channel === 'term:listBuiltinProfiles': {
       // info 平台后端系统探测已装 shell；浏览器模式回落渲染层静态表
       const result = await invokeTerminalRpc('listBuiltinProfiles', []);

@@ -22,6 +22,7 @@ export type SettingsNavId =
   | 'models'
   | 'codeCli'
   | 'plugins'
+  | 'prompts'
   | 'rules'
   | 'tools'
   | 'indexing'
@@ -36,6 +37,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'models',
   'codeCli',
   'plugins',
+  'prompts',
   'agents',
   'bots',
   'rules',

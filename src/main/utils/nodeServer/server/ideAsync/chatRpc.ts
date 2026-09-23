@@ -8,9 +8,7 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import {
   abortIdeChat,
-  ATTACHMENT_RELPATH_PREFIX,
   createIdeChatMessageId,
-  getAttachmentDir,
   getIdeRunningTurnSummaries,
   isIdeChatRunning,
   pushIdeChatEvent,
@@ -26,6 +24,12 @@ import {
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+// info yuna 独立附件原语（粘贴/拖拽落 yuna 附件目录，与 aiRuntime 附件体系解耦）
+import {
+  copyYunaDroppedFile,
+  getYunaAttachmentDir,
+  writeYunaAttachmentBuffer,
+} from './yunaImageAttachmentCore';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
@@ -102,6 +106,7 @@ import {
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
+import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 
 /** 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源 */
@@ -759,7 +764,8 @@ function attachSubAgentLiveOutput(
     agents[view.id] = {
       id: view.id,
       parentAgentId: null,
-      parentToolCallId: '',
+      // info 真实创建工具调用 id（渲染层卡片锚定到创建它的消息；旧数据为空串回落最新轮）
+      parentToolCallId: view.parentToolCallId,
       // info 任务名经 subAgentTaskTitle 规整（首行截断+回退），替代宿主条目错误的「IDE Agent」标题
       title: view.title,
       runProfile: 'full',
@@ -1581,7 +1587,8 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
     threadId: entry.threadId,
     kind: entry.kind,
   });
-  dispatchTurn(winId, entry.threadId, entry.text, {});
+  // info 投递轮透传原轮 modelId（随 job 行携带），防投递轮静默回落默认模型
+  dispatchTurn(winId, entry.threadId, entry.text, entry.modelId ? { modelId: entry.modelId } : {});
 }
 
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
@@ -2125,7 +2132,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       const now = Date.now();
       // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
-      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
+      // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口列自身项目的会话）
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const threads = scoped.map((t) =>
         buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
       );
@@ -2140,7 +2148,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       const now = Date.now();
       // info 与 listLight 同源按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
-      const raw = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
+      // info 身份按调用窗口解析（窗口级工作区隔离）
+      const raw = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
@@ -2185,7 +2194,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const currentId = resolveScopedCurrentId(
         snapshot,
         yunaWinId,
-        threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot())
+        // info 焦点校验按调用窗口身份过滤（窗口级工作区隔离）
+        threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId))
       );
       const now = Date.now();
       // info 当前挂载态（路径→身份键映射数据源；设计文档 3.4）
@@ -2248,8 +2258,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         previewCount: 0,
         hasUserMessages: false,
         // info 归属创建时工作区身份键（folder:/untitled:/file: 前缀；身份即隔离边界）；
-        // 主进程权威身份为准，避免渲染层闭包旧值
-        workspaceRoot: readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot(),
+        // info 身份按调用窗口解析（editor 窗口建线程归属其自身项目）；主进程权威为准
+        workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
       };
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
@@ -2353,7 +2363,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
       const snapshot = readSnapshot();
       // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
-      const scoped = threadsForWorkspaceRoot(snapshot, readIdeWorkspaceIdentity() ?? readIdeWorkspaceRoot());
+      // info 身份按调用窗口解析（窗口级工作区隔离）
+      const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const hits = searchSessionHistory(
         scoped.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
         snapshot.messages,
@@ -3038,15 +3049,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'too-large' };
       }
       try {
-        await fs.mkdir(getAttachmentDir(), { recursive: true });
-        // info 文件名保留中英文数字与常用符号，附加时间戳与随机段防碰撞；
-        // info 120 上限 + 尾点/空格清洗（Windows 保留名语义，防写盘报原始错误）
-        const safeName = fileName
-          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_')
-          .replace(/[. ]+$/, '')
-          .slice(0, 120) || 'attachment';
-        const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
-        await fs.writeFile(path.join(getAttachmentDir(), path.basename(relPath)), buf);
+        // info 粘贴/上传附件落 yuna 独立附件目录（文件名消毒/防碰撞/越界守卫由原语承担）
+        const relPath = await writeYunaAttachmentBuffer(getYunaAttachmentDir(), buf, fileName);
         // info 图片附件探测元数据附在响应（非图片/解析失败不带该字段）
         const imageMeta = await probeImageMeta(buf, relPath);
         return imageMeta ? { ok: true, relPath, imageMeta } : { ok: true, relPath };
@@ -3074,15 +3078,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'not-file' };
       }
       try {
-        await fs.mkdir(getAttachmentDir(), { recursive: true });
-        const safeName = path
-          .basename(fullPath)
-          .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_')
-          .replace(/[. ]+$/, '')
-          .slice(0, 120) || 'attachment';
-        const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
-        await fs.copyFile(fullPath, path.join(getAttachmentDir(), path.basename(relPath)));
-        // info 拖拽图片文件探测元数据附在响应（非图片/解析失败不带该字段）
+        // info 拖拽文件拷贝进 yuna 独立附件目录（拖拽图片文件探测元数据附在响应）
+        const relPath = await copyYunaDroppedFile(getYunaAttachmentDir(), fullPath);
         const imageMeta = isImagePath(fullPath)
           ? await probeImageMetaFromPath(fullPath, relPath)
           : null;
