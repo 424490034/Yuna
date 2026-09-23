@@ -1597,6 +1597,29 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     },
     [splitLayout.enabled, splitLayout.orientation],
   );
+  // 分隔条键盘调节：横分用左右方向键、纵分用上下方向键，按 2% 步进并钳制在 [0.2, 0.8]
+  const onSplitResizerKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const horizontal = splitLayout.orientation === 'horizontal';
+      const decreaseKey = horizontal ? 'ArrowLeft' : 'ArrowUp';
+      const increaseKey = horizontal ? 'ArrowRight' : 'ArrowDown';
+      const delta =
+        event.key === decreaseKey
+          ? -0.02
+          : event.key === increaseKey
+            ? 0.02
+            : 0;
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      setSplitLayout((current) => ({
+        ...current,
+        ratio: Math.max(0.2, Math.min(0.8, current.ratio + delta)),
+      }));
+    },
+    [splitLayout.orientation],
+  );
 
   // 窗口挂载：先加载内置 Profile（含 codeCli 动态枚举，解除 loading 门）再拉会话列表，
   // 保证首轮恢复标签/自动打开时 profile 目录已就绪
@@ -2657,12 +2680,18 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
                 <div
                   className="ref-uterm-split-resizer"
                   role="separator"
+                  tabIndex={0}
                   aria-orientation={
                     splitLayout.orientation === 'horizontal'
                       ? 'vertical'
                       : 'horizontal'
                   }
+                  aria-valuenow={Math.round(splitLayout.ratio * 100)}
+                  aria-valuemin={20}
+                  aria-valuemax={80}
+                  aria-label={t('app.universalTerminalPane.splitResizerLabel')}
                   onPointerDown={beginSplitResize}
+                  onKeyDown={onSplitResizerKeyDown}
                 />
               ) : null}
               {sessions.map((session) => {

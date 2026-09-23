@@ -160,6 +160,7 @@ export const messagesEn: Record<string, string> = {
   'app.universalTerminalCloseTab': 'Close tab',
   'app.universalTerminalPane.unsplit': 'Unsplit',
   'app.universalTerminalPane.close': 'Close pane',
+  'app.universalTerminalPane.splitResizerLabel': 'Drag to resize panes',
   'app.universalTerminalEmpty': 'No terminal sessions yet. Click + above to create one.',
   'app.universalTerminalSessionExited': '(process exited {{code}})',
   'app.universalTerminalUnavailable': 'Terminal service unavailable',

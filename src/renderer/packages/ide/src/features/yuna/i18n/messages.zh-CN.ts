@@ -162,6 +162,7 @@ export const messagesZhCN: Record<string, string> = {
   'app.universalTerminalCloseTab': '关闭标签',
   'app.universalTerminalPane.unsplit': '取消拆分',
   'app.universalTerminalPane.close': '关闭面板',
+  'app.universalTerminalPane.splitResizerLabel': '拖拽调整分栏比例',
   'app.universalTerminalEmpty': '暂无终端会话，点击上方 + 创建',
   'app.universalTerminalSessionExited': '(进程已退出 {{code}})',
   'app.universalTerminalUnavailable': '终端服务不可用',

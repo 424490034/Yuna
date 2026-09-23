@@ -1927,6 +1927,35 @@
 	background: color-mix(in srgb, var(--void-accent-cool) 45%, transparent);
 }
 
+/* 分隔条常驻细线：让可拖拽位置可见（此前手柄透明，用户无从发现） */
+.ref-uterm-panes.is-split-horizontal .ref-uterm-split-resizer::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 50%;
+	width: 1px;
+	transform: translateX(-50%);
+	background: color-mix(in srgb, var(--void-border) 70%, transparent);
+}
+
+.ref-uterm-panes.is-split-vertical .ref-uterm-split-resizer::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 50%;
+	height: 1px;
+	transform: translateY(-50%);
+	background: color-mix(in srgb, var(--void-border) 70%, transparent);
+}
+
+/* 分隔条键盘聚焦态：给出清晰焦点环，便于方向键调节分栏比例 */
+.ref-uterm-split-resizer:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--void-accent-cool) 70%, transparent);
+	outline-offset: -1px;
+}
+
 /* 分栏面板操作按钮：浮于面板右上角的取消拆分 / 关闭 */
 .ref-uterm-pane-controls {
 	position: absolute;
@@ -2038,6 +2067,18 @@
 .ref-uterm-findbar-btn:hover {
 	color: var(--void-fg-0);
 	border-color: color-mix(in srgb, var(--void-border) 90%, transparent);
+}
+
+/* 查找栏关闭按钮：弱化为无边框幽灵按钮，与上/下一处操作按钮形成层级区分 */
+.ref-uterm-findbar-btn--close {
+	border-color: transparent;
+	background: transparent;
+	color: var(--void-fg-2);
+}
+
+.ref-uterm-findbar-btn--close:hover {
+	border-color: transparent;
+	color: var(--void-fg-0);
 }
 
 /* Universal Terminal — hotkeys settings (list + chord editor) */
