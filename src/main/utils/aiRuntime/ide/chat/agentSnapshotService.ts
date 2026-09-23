@@ -385,11 +385,72 @@ export async function recordShellWorkspaceSnapshots(
 }
 
 /**
+ * 无快照磁盘应用兜底（审阅卡在场但快照已清理的场景，如 keep/revert 后残留补丁）：
+ * 以当前磁盘内容为基准应用补丁并写盘，语义与无状态应用一致——
+ * 补丁上下文与磁盘不匹配时诚实报错，不静默假成功
+ * @param relPath 相对路径（从 chunk 头解析）
+ * @param chunk unified diff 文本
+ */
+async function applyChunkToDiskFallback(
+  relPath: string,
+  chunk: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const resolved = resolveWorkspaceAbs(relPath);
+  if (!resolved) {
+    return { ok: false, error: 'no-workspace-or-outside' };
+  }
+  let diskText: string | null = null;
+  let diskEncoding: TextEncoding | undefined;
+  try {
+    const buf = await fs.readFile(resolved.absPath);
+    const decoded = decodeTextBuffer(buf);
+    diskText = decoded.text;
+    diskEncoding = decoded.encoding;
+  } catch {
+    diskText = null;
+  }
+  const applied = applyUnifiedDiff(diskText ?? '', chunk);
+  if (!applied.ok || applied.content === undefined) {
+    return { ok: false, error: applied.error ?? 'apply-failed' };
+  }
+  // info 新文件补丁（--- /dev/null 头）+ 磁盘已存在：插顶式 hunk 会把新增行重复前置污染文件——
+  // info 磁盘内容与补丁新增行一致 → 幂等成功；不一致 → 诚实报错，不写盘
+  if (diskText !== null && /^---\s+\/dev\/null\s*$/m.test(chunk)) {
+    const addedLines = chunk
+      .split('\n')
+      .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+      .map((l) => l.slice(1));
+    const stripTrailingNl = (s: string): string => s.replace(/\n+$/, '');
+    if (stripTrailingNl(diskText) === stripTrailingNl(addedLines.join('\n'))) {
+      return { ok: true };
+    }
+    return { ok: false, error: 'file-exists-with-different-content' };
+  }
+  // info 幂等：磁盘已等于应用结果（变更已在盘上），不动盘直接成功
+  if (diskText !== null && diskText === applied.content) {
+    return { ok: true };
+  }
+  try {
+    if (applied.content === '' && diskText === null) {
+      // info 全删补丁 + 文件本不存在：删除语义（与快照路径一致，rm force 静默）
+      await fs.rm(resolved.absPath, { force: true });
+      return { ok: true };
+    }
+    await fs.mkdir(path.dirname(resolved.absPath), { recursive: true });
+    writeTextFileAtomicSync(resolved.absPath, applied.content, diskEncoding ?? 'utf8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
  * 应用 diff chunk 到文件（渲染层 agent:applyDiffChunk / acceptFileHunk）
  * 语义：以快照原内容为基准应用 chunk → 写入目标文件 → 条目出 pending
  * accept 竞态守卫（register.ts accept 状态机）：应用前读磁盘当前内容——
  * 已等于预期结果（幂等接受）→ 不动盘只清除；仍等于基线（用户未动）→ 正常写入；
- * 两者皆非（用户审阅期手工编辑）→ 不覆盖磁盘、保留 pending，诚实报冲突
+ * 两者皆非（用户审阅期手工编辑）→ 不覆盖磁盘、保留 pending，诚实报冲突；
+ * 快照条目缺失（keep/revert 清理后残留补丁）→ 回退无快照磁盘应用
  * @param threadId 线程 id
  * @param relPath 相对路径
  * @param chunk unified diff 文本
@@ -404,7 +465,7 @@ export async function applyChunkToWorkspace(
     (e) => e.relPath === relPath.replace(/\\/g, '/'),
   );
   if (!entry) {
-    return { ok: false, error: 'snapshot-not-found' };
+    return applyChunkToDiskFallback(relPath, chunk);
   }
   const applied = applyUnifiedDiff(entry.previousContent, chunk);
   if (!applied.ok || applied.content === undefined) {

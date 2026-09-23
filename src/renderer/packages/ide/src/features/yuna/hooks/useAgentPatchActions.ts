@@ -325,6 +325,16 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 				/* ignore */
 			}
 		}
+		// info 保留语义已消费审阅补丁：同步清空当前线程补丁列表，
+		// 防审阅面板残留死补丁（全部应用会对已清理快照全部失败且无可感知反馈）
+		setAgentReviewPendingByThread((prev) => {
+			if (!prev[currentId]) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[currentId];
+			return next;
+		});
 		setDismissedFiles(new Set());
 		setFileChangesDismissed(true);
 		setRevertableSnapshotPaths(new Set());
@@ -341,6 +351,7 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 	}, [
 		shell,
 		currentId,
+		setAgentReviewPendingByThread,
 		setDismissedFiles,
 		setFileChangesDismissed,
 		setRevertableSnapshotPaths,
@@ -394,6 +405,15 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 			}
 			return;
 		}
+		// info 撤销语义已消费审阅补丁：同步清空当前线程补丁列表，防审阅面板残留死补丁
+		setAgentReviewPendingByThread((prev) => {
+			if (!prev[currentId]) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[currentId];
+			return next;
+		});
 		setRevertedFiles(revertedPaths);
 		setRevertedChangeKeys(new Set());
 		setDismissedFiles(new Set());
@@ -419,6 +439,7 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		messagesRef,
 		dismissedFilesRef,
 		revertableSnapshotPathsRef,
+		setAgentReviewPendingByThread,
 		setRevertedFiles,
 		setRevertedChangeKeys,
 		setDismissedFiles,
