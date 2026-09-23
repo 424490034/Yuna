@@ -1,6 +1,7 @@
 import net from 'node:net';
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
+import { isTerminalSessionVisibleToWindow } from '../../../aiRuntime/ide/terminal/terminalSessionScopeCore';
 
 export type IdeTerminalRpcReq = {
   /** 终端动作（sessionCreate/sessionWrite/.../sftp* 等） */
@@ -57,6 +58,15 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
   const arg = (index: number): unknown => args[index];
   const str = (index: number): string => (typeof args[index] === 'string' ? (args[index] as string) : '');
 
+  /** 会话归属校验（可见即可操作语义）：不可见或不存在时返回错误码，可见返回 null */
+  const sessionForbiddenError = (id: string): string | null => {
+    const scope = sessionService.getTerminalSessionScope(id);
+    if (!scope) {
+      return 'session-not-found';
+    }
+    return isTerminalSessionVisibleToWindow(scope, callerWinId) ? null : 'session-forbidden';
+  };
+
   switch (action) {
     case 'sessionCreate': {
       // info SSH profile 密码自动填充：按 profileId 解析密钥库
@@ -75,27 +85,36 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       const rawCwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
       const isSshShell = payload.shell === 'ssh.exe' || payload.shell === 'ssh';
       if (!isSshShell) {
-        const { resolveTerminalCwd } = await import('./workspaceSnapshot');
-        const resolved = resolveTerminalCwd(rawCwd);
+        // info cwd 按调用窗口生效根解析（窗口级工作区隔离：editor 窗口终端落自身项目根）
+        const { resolveTerminalCwdForWindow } = await import('./workspaceWindowRoots');
+        const resolved = resolveTerminalCwdForWindow(rawCwd, callerWinId);
         if (resolved) {
           payload.cwd = resolved;
         }
       }
-      const session = sessionService.createTerminalSession(
-        payload as Parameters<typeof sessionService.createTerminalSession>[0],
-      );
+      const session = sessionService.createTerminalSession({
+        ...(payload as Parameters<typeof sessionService.createTerminalSession>[0]),
+        // info 窗口级归属隔离：窗口 UI 创建的会话仅归属窗口可见可操作（可见即可操作语义）
+        origin: 'window',
+        ownerWinId: callerWinId,
+      });
       return { ok: true, session };
     }
-    case 'sessionWrite':
+    case 'sessionWrite': {
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: sessionService.writeTerminalSession(str(0), str(1)) };
+    }
     case 'sessionExecLine': {
-      // info 命令写入最近创建的存活会话执行（无存活会话时诚实失败，避免假成功）
+      // info 命令写入调用窗口可见范围内最近创建的存活会话执行（无可见存活会话时诚实失败，避免假成功）
       const cmd = str(0);
       if (!cmd) {
         return { ok: false, error: 'empty-command' };
       }
       const target = sessionService
-        .listTerminalSessions()
+        .listTerminalSessions({ ownerWinId: callerWinId })
         .filter((s) => s.alive)
         .sort((a, b) => b.createdAt - a.createdAt)[0];
       if (!target) {
@@ -103,27 +122,59 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       }
       return { ok: sessionService.writeTerminalSession(target.id, `${cmd}\r`), sessionId: target.id };
     }
-    case 'sessionResize':
+    case 'sessionResize': {
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return {
         ok: sessionService.resizeTerminalSession(str(0), Number(arg(1)) || 80, Number(arg(2)) || 24),
       };
-    case 'sessionKill':
+    }
+    case 'sessionKill': {
+      // info 归属校验：仅可关闭本窗口可见的会话（窗口会话互不联动；agent 会话全能终端可关）
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: sessionService.killTerminalSession(str(0)) };
+    }
     case 'sessionList':
-      return { ok: true, sessions: sessionService.listTerminalSessions() };
-    case 'sessionRespondToPrompt':
+      // info 按调用窗口过滤（agent 会话任意窗口可见；窗口会话仅归属窗口可见）
+      return { ok: true, sessions: sessionService.listTerminalSessions({ ownerWinId: callerWinId }) };
+    case 'sessionRespondToPrompt': {
       // info 认证提示专用写入：仅当会话存在 pendingAuthPrompt 守卫时写入（非裸 sessionWrite）
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: sessionService.respondToTerminalSessionAuthPrompt(str(0), str(1)) };
-    case 'sessionBuffer':
+    }
+    case 'sessionBuffer': {
       // info 会话输出缓冲切片（默认末尾 16KB，maxBytes 可调上限；无会话时 slice 为 null）
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: true, slice: sessionService.getTerminalBuffer(str(0), typeof arg(1) === 'number' ? (arg(1) as number) : undefined) };
-    case 'sessionInfo':
+    }
+    case 'sessionInfo': {
       // info 按 id 读取会话信息（无会话时 session 为 null）
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: true, session: sessionService.getTerminalSession(str(0)) };
+    }
     case 'sessionSubscribe': {
       const win = factory.getYunaWindowById(callerWinId);
       if (!win) {
         return { ok: false, error: 'window-not-found' };
+      }
+      // info 归属校验：仅可订阅本窗口可见的会话
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
       }
       const slice = sessionService.subscribeToSession(str(0), win.webContents);
       if (!slice) {
@@ -138,10 +189,22 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       }
       return { ok: true };
     }
-    case 'sessionRename':
+    case 'sessionRename': {
+      // info 归属校验：仅可重命名本窗口可见的会话
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: sessionService.renameTerminalSession(str(0), str(1)) };
-    case 'sessionClearPrompt':
+    }
+    case 'sessionClearPrompt': {
+      // info 归属校验：仅可清理本窗口可见会话的认证提示
+      const forbidden = sessionForbiddenError(str(0));
+      if (forbidden) {
+        return { ok: false, error: forbidden };
+      }
       return { ok: sessionService.clearTerminalAuthPrompt(str(0)) };
+    }
     case 'listBuiltinProfiles': {
       // info 静态内置 Profile + codeCli 动态条目（已安装且已配置模型的编码 CLI，
       // info 凭据 env 仅注入 pty 进程不落渲染层；构建失败静默跳过不影响静态列表；

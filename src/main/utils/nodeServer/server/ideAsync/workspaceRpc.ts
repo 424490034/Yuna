@@ -5,11 +5,8 @@ import fs from 'node:fs/promises';
 import { existsSync as nodeFsExistsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
-import {
-  ATTACHMENT_RELPATH_PREFIX,
-  getAttachmentDir,
-} from '../../../aiRuntime/ide/chat/ideChatService';
 import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
+import { copyIntoYunaAttachments } from './yunaImageAttachmentCore';
 import {
   buildMemoryEntrypoint,
   MEMORY_DIR,
@@ -18,7 +15,13 @@ import {
 } from '../../../aiRuntime/ide/memory/memdir';
 import { migrateLegacyAutoSkillDirs } from '../../../aiRuntime/ide/chat/extractSkillsCore';
 import { listDiskSkillsCompat } from '../../../aiRuntime/ide/chat/diskSkillsCompatCore';
-import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
+import {
+  getYunaWindowById,
+  getYunaWindowSurfaceById,
+  focusYunaWindowById,
+  createAsyncEditorWindow,
+  resolveYunaWindowHostId,
+} from '../../../routerWin/ide/yunaAppWindow';
 import { getSoftwareInfo } from '../../utils/getAppToolPath';
 import {
   EDITOR_CLI_CANDIDATES,
@@ -38,7 +41,19 @@ import {
   workspaceFileIdentityOf,
   readRefsForIdentity,
   readIdeWorkspaceIdentity,
+  isUntitledConfigPath,
 } from './workspaceSnapshot';
+import {
+  registerWindowRoot,
+  unregisterWindowRoot,
+  readIdeRootForWindow,
+  readIdeIdentityForWindow,
+  readWindowRootEntry,
+  recordRecentPath,
+  buildFoldersForWindowEntry,
+  resolveWorkspaceOpenTarget,
+  resolveFileOpenTarget,
+} from './workspaceWindowRoots';
 import {
   MAIN_ROOT_KEY,
   buildFolder,
@@ -356,19 +371,9 @@ async function pickDirectory(
   return { ok: true, path: result.filePaths[0] };
 }
 
-/** 拷贝本地图片到附件目录并返回虚拟 relPath（选图入会话用） */
+/** 拷贝本地图片到 yuna 附件目录并返回虚拟 relPath（选图入会话用；独立于 aiRuntime 附件体系） */
 async function copyIntoAttachments(absPath: string): Promise<string | null> {
-  try {
-    await fs.mkdir(getAttachmentDir(), { recursive: true });
-    const safeName = path
-      .basename(absPath)
-      .replace(/[^\w.\u4e00-\u9fa5-]+/g, '_');
-    const relPath = `${ATTACHMENT_RELPATH_PREFIX}${Date.now()}-${randomUUID().slice(0, 6)}-${safeName}`;
-    await fs.copyFile(absPath, path.join(getAttachmentDir(), path.basename(relPath)));
-    return relPath;
-  } catch {
-    return null;
-  }
+  return copyIntoYunaAttachments(absPath);
 }
 
 /** 外部工具启动核心（编辑器 CLI 候选/命令检测/分离进程启动/外部终端）已抽离 externalToolLaunchCore */
@@ -549,9 +554,11 @@ async function searchSymbolsInWorkspace(
  * 读取并挂载 .yuna-workspace 组合工作区文件（openWorkspaceFile 与 openPath 自动路由共用）：
  * 文件内容优先组装 folders，主项目目录校验通过后写快照并把文件路径置顶 recents。
  * 同身份工作区已在当前挂载态时幂等短路（不重写快照/recents，防止第二窗口重置全局快照）。
+ * 窗口级隔离（windowScopedWinId 传入时）：仅注册窗口根 + 写身份键 refs 记忆，不切换全局快照。
  */
 async function openWorkspaceFileByPath(
   target: string,
+  opts?: { windowScopedWinId?: string },
 ): Promise<IdeWorkspaceRpcResp> {
   const abs = path.resolve(target);
   let content: string;
@@ -574,8 +581,14 @@ async function openWorkspaceFileByPath(
   }
   // info 打开 .yuna-workspace 文件 → file 身份：refs 记忆直接挂 file 键（applyFolders 传身份键）
   const identity = workspaceFileIdentityOf(abs);
-  // info 同身份工作区已在当前挂载态，幂等短路防止第二窗口重置全局快照（不重写快照/recents）
-  if (identity === readIdeWorkspaceIdentity()) {
+  const windowScopedWinId = opts?.windowScopedWinId;
+  // info 幂等短路：窗口态按窗口身份比较，全局态按全局身份比较（防第二窗口重置挂载态）
+  if (
+    identity ===
+    (windowScopedWinId
+      ? readIdeIdentityForWindow(windowScopedWinId)
+      : readIdeWorkspaceIdentity())
+  ) {
     return {
       ok: true,
       root: path.resolve(parsed.mainRoot),
@@ -583,6 +596,30 @@ async function openWorkspaceFileByPath(
       path: path.resolve(parsed.mainRoot),
       configPath: abs,
       alreadyOpen: true,
+    };
+  }
+  // info editor 窗口独立语义：refs 记忆按身份键写入（跨窗口共享），注册窗口根，不切换全局 root/identity
+  if (windowScopedWinId) {
+    const winSnapshot = readSnapshot();
+    winSnapshot.refsByProject = {
+      ...winSnapshot.refsByProject,
+      [identity]: parsed.refEntries.map((r) => path.resolve(r.absPath)),
+    };
+    writeSnapshot(winSnapshot);
+    registerWindowRoot(windowScopedWinId, parsed.mainRoot, abs);
+    recordRecentPath(abs);
+    const scopedFolders = [
+      buildFolder('main', parsed.mainRoot, parsed.mainName),
+      ...parsed.refEntries.map((r) => buildFolder('reference', r.absPath, r.name)),
+    ];
+    const scopedHasCustomName =
+      Boolean(parsed.mainName) || parsed.refEntries.some((e) => e.name);
+    return {
+      ok: true,
+      root: path.resolve(parsed.mainRoot),
+      path: path.resolve(parsed.mainRoot),
+      configPath: abs,
+      ...(scopedHasCustomName ? { folders: scopedFolders } : {}),
     };
   }
   // info 文件夹自定义名响应层组装（name 不入库；parsed folders 带 name 时渲染层立即展示）
@@ -608,6 +645,11 @@ async function openWorkspaceFileByPath(
   };
 }
 
+/** 判定调用方窗口是否为 editor surface 独立窗口（editor 窗口文件操作走窗口级隔离语义） */
+function isEditorSurfaceWindow(yunaWinId: string): boolean {
+  return Boolean(yunaWinId) && getYunaWindowSurfaceById(yunaWinId) === 'editor';
+}
+
 /** /ide/workspace/rpc 入口：IDE 工作区目录挂载、文件树与磁盘读写 */
 export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -615,9 +657,14 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   const yunaWinId = asString(body.yunaWinId);
   const args = Array.isArray(body.args) ? body.args : [];
   const snapshot = readSnapshot();
-  const { root } = snapshot;
-  // info 物化当前 folder 列表（主项目在前 + 当前主项目记忆中的参考项目），供各通道按 rootKey 解析
-  const folders = buildCurrentFolders(snapshot);
+  // info 窗口级工作区隔离：已注册窗口按自身根解析（含显式空），未注册窗口回落全局快照
+  const root = readIdeRootForWindow(yunaWinId);
+  // info 窗口根注册表条目：.yuna-workspace 文件挂载需按 configPath 组装 folder
+  const winRootEntry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
+  // info folder 列表：已注册窗口按窗口条目组装（身份含同根升级跟随），未注册窗口按全局快照组装
+  const folders = winRootEntry
+    ? buildFoldersForWindowEntry(snapshot, winRootEntry)
+    : buildCurrentFolders(snapshot);
 
   switch (action) {
     // info 当前工作区根与 folder 列表（无挂载时 root 为 null，渲染层展示欢迎引导）
@@ -627,7 +674,12 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         root,
         // info 逐 folder 同步存在性检查（失联检测：目录不可达时保留条目，由渲染层降级展示）
         folders: folders.map((f) => ({ ...f, exists: nodeFsExistsSync(f.absPath) })),
-        untitledConfigPath: snapshot.untitledConfigPath,
+        // info 已注册窗口按自身挂载来源返回 untitled 标记（editor 窗口不读全局 untitled 态）
+        untitledConfigPath: winRootEntry
+          ? winRootEntry.configPath && isUntitledConfigPath(winRootEntry.configPath)
+            ? winRootEntry.configPath
+            : null
+          : snapshot.untitledConfigPath,
       };
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
@@ -677,8 +729,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
       // info 参考记忆按身份键读取（存量裸键兼容回退）；查重/嵌套/写入统一用同一份列表。
       // info mainPath 指定历史主项目时用其 folder 键（历史项目自身身份，与当前挂载身份无关）
-      const identityBefore = readIdeWorkspaceIdentity();
-      const currentKey = mainPathRaw ? folderIdentityOf(baseMain) : identityBefore ?? folderIdentityOf(baseMain);
+      // info 身份键按调用窗口解析（editor 窗口按自身根身份绑定参考记忆）
+      const currentKey = mainPathRaw
+        ? folderIdentityOf(baseMain)
+        : readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(baseMain);
       const existing = readRefsForIdentity(snapshot, currentKey);
       if (existing.some((p) => normRootKey(p) === normRootKey(abs))) {
         return { ok: false, error: 'already-referenced' };
@@ -694,7 +748,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       // folder 态绑定首个子项目 → 创建 untitled 临时工作区文件，身份随之切换；
       // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界）；
       // untitled 态再添加 → 同步重写临时文件内容（保持 refs 与文件一致，保存时不丢）
-      if (!mainPathRaw && !snapshot.untitledConfigPath) {
+      // info untitled 升级为全局身份语义（agent/host 链路）；editor 窗口仅绑定参考记忆不做身份升级
+      if (!mainPathRaw && !snapshot.untitledConfigPath && !isEditorSurfaceWindow(yunaWinId)) {
         const dir = untitledWorkspacesDir();
         await fs.mkdir(dir, { recursive: true });
         const configPath = path.join(
@@ -717,7 +772,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           runIdentityMigrationSinks(currentKey, identityAfter);
         }
         snapshot.identity = identityAfter;
-      } else if (!mainPathRaw && snapshot.untitledConfigPath && root) {
+      } else if (!mainPathRaw && snapshot.untitledConfigPath && root && !isEditorSurfaceWindow(yunaWinId)) {
         await fs.writeFile(
           snapshot.untitledConfigPath,
           serializeUntitledFolders([root, ...snapshot.refsByProject[currentKey] ?? []]),
@@ -875,7 +930,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!target) {
         return { ok: false, error: 'invalid-open-path' };
       }
-      return openWorkspaceFileByPath(target);
+      return openWorkspaceFileByPath(target, {
+        windowScopedWinId: isEditorSurfaceWindow(yunaWinId) ? yunaWinId : undefined,
+      });
     }
 
     // info 纯目录选择（无挂载副作用）：仅返回所选路径；需要「选择即挂载为主项目」语义时用 workspace:pickFolder
@@ -893,8 +950,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!picked.ok || !picked.path) {
         return { ok: false, canceled: picked.canceled === true };
       }
-      const root = updateRoot(picked.path);
-      return { ok: true, path: root };
+      // info editor surface 窗口独立语义：仅注册窗口根 + 最近置顶，不切换全局快照
+      if (isEditorSurfaceWindow(yunaWinId)) {
+        registerWindowRoot(yunaWinId, picked.path);
+        recordRecentPath(picked.path);
+        return { ok: true, path: path.resolve(picked.path) };
+      }
+      // info agent/host 保持全局语义（挂载即切全局快照；agent 窗口不进注册表，始终跟随全局）
+      const mountedRoot = updateRoot(picked.path);
+      return { ok: true, path: mountedRoot };
     }
 
     // info 打开指定目录为工作区（最近列表项复选）；.yuna-workspace 文件自动路由组合工作区语义
@@ -903,9 +967,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!target) {
         return { ok: false, error: 'invalid-open-path' };
       }
-      // info workspace 文件后缀 → 直接走组合工作区打开（渲染层无需区分调用）
+      // info workspace 文件后缀 → 组合工作区打开（editor 窗口走窗口级隔离语义）
       if (target.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
-        return openWorkspaceFileByPath(target);
+        return openWorkspaceFileByPath(target, {
+          windowScopedWinId: isEditorSurfaceWindow(yunaWinId) ? yunaWinId : undefined,
+        });
       }
       try {
         const stat = await fs.stat(target);
@@ -915,12 +981,90 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       } catch {
         return { ok: false, error: 'path-not-found' };
       }
-      const root = updateRoot(target);
-      return { ok: true, path: root };
+      // info editor surface 窗口独立语义：仅注册窗口根 + 最近置顶，不切换全局快照
+      if (isEditorSurfaceWindow(yunaWinId)) {
+        registerWindowRoot(yunaWinId, target);
+        recordRecentPath(target);
+        return { ok: true, path: path.resolve(target) };
+      }
+      // info agent/host 保持全局语义（挂载即切全局快照；agent 窗口不进注册表，始终跟随全局）
+      const mountedRoot = updateRoot(target);
+      return { ok: true, path: mountedRoot };
+    }
+
+    // info editor 窗口独立语义：打开工作区目标决策（同根去重 / 聚焦持有窗口 / 调用方自行挂载）
+    case 'workspace:openWorkspaceTarget': {
+      const target = asString(argAt(args, 0));
+      if (!target) {
+        return { ok: false, error: 'invalid-open-path' };
+      }
+      const decision = resolveWorkspaceOpenTarget({
+        targetAbs: target,
+        callerWinId: yunaWinId,
+        callerRoot: root,
+        // info 仅 editor 持有窗口触发聚焦；agent/host 持有的项目允许 editor 窗口共存打开（双开主场景）
+        holderSurfaceOf: getYunaWindowSurfaceById,
+      });
+      if (decision.action === 'focus') {
+        const focused = await focusYunaWindowById(decision.winId);
+        // info 持有窗口已销毁但注册表未及时注销：回退调用方自行挂载
+        if (!focused) {
+          return { ok: true, action: 'open' };
+        }
+      }
+      return { ok: true, action: decision.action };
+    }
+
+    // info editor 窗口独立语义：打开文件目标决策（当前项目内 / 聚焦归属窗口并推送 / 以父目录新开项目窗口）
+    case 'workspace:openFileTarget': {
+      const fileAbs = asString(argAt(args, 0));
+      if (!fileAbs) {
+        return { ok: false, error: 'invalid-open-path' };
+      }
+      const decision = resolveFileOpenTarget({
+        fileAbs,
+        callerWinId: yunaWinId,
+        callerRoot: root,
+      });
+      if (decision.action === 'focus') {
+        const focused = await focusYunaWindowById(decision.winId, {
+          openFileAbs: path.resolve(fileAbs),
+        });
+        if (!focused) {
+          // info 持有窗口销毁竞态：注销脏条目并回退新建窗口语义（保证操作必有归属）
+          unregisterWindowRoot(decision.winId);
+          const hostWinId = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
+          const windowAction = createAsyncEditorWindow(hostWinId, {
+            projectPath: path.dirname(path.resolve(fileAbs)),
+            filePath: path.resolve(fileAbs),
+          });
+          return { ok: true, action: 'created', windowAction };
+        }
+        return { ok: true, action: 'focused' };
+      }
+      if (decision.action === 'new') {
+        // info 始终新建 editor 窗口承载目标项目（聚焦复用语义已由 focus 分支处理）
+        const hostWinId = resolveYunaWindowHostId(yunaWinId) ?? yunaWinId;
+        const windowAction = createAsyncEditorWindow(hostWinId, {
+          projectPath: decision.projectRoot,
+          filePath: path.resolve(fileAbs),
+        });
+        return { ok: true, action: 'created', windowAction };
+      }
+      return { ok: true, action: 'current', relPath: decision.relPath };
     }
 
     // info 关闭工作区（保留最近列表；联动清理该根的 git 上下文快照缓存）
     case 'workspace:closeFolder': {
+      // info editor surface 窗口独立语义：仅注销自身窗口根，不动全局快照
+      if (isEditorSurfaceWindow(yunaWinId)) {
+        const closingRoot = readIdeRootForWindow(yunaWinId);
+        if (closingRoot) {
+          clearGitContextCacheForRoot(closingRoot);
+        }
+        registerWindowRoot(yunaWinId, null);
+        return { ok: true };
+      }
       const snapshot = readSnapshot();
       if (snapshot.root) {
         clearGitContextCacheForRoot(snapshot.root);
@@ -1502,7 +1646,16 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const picked = result.filePaths[0];
       const rel = path.relative(root, picked).replace(/\\/g, '/');
       // info 跨盘符时 path.relative 产生绝对路径，需一并拒绝
-      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      const within = !(rel.startsWith('..') || path.isAbsolute(rel));
+      // info editor surface 窗口跨项目语义：越界不拒绝，返回绝对路径由渲染层决策归属窗口
+      if (isEditorSurfaceWindow(yunaWinId)) {
+        return {
+          ok: true,
+          within,
+          ...(within ? { relPath: rel } : { absPath: path.resolve(picked) }),
+        };
+      }
+      if (!within) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       return { ok: true, relPath: rel };

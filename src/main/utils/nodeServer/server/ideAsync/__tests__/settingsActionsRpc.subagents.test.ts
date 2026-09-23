@@ -7,8 +7,9 @@
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastYunaUiSettings: jest.fn(),
 }));
-jest.mock('../workspaceRpc', () => ({
-  readIdeWorkspaceRoot: () => '/tmp/yuna-fake-ws',
+// info 项目级配置根读取已迁移到 workspaceWindowRoots（窗口级工作区隔离）
+jest.mock('../workspaceWindowRoots', () => ({
+  readIdeRootForWindow: () => '/tmp/yuna-fake-ws',
 }));
 
 import fs from 'node:fs/promises';
@@ -38,14 +39,14 @@ beforeEach(async () => {
 
 afterEach(async () => {
   // info 还原 mock 指向（doMock 作用域隔离，防泄漏到其他套件）
-  jest.dontMock('../workspaceRpc');
+  jest.dontMock('../workspaceWindowRoots');
 });
 
 describe('workspaceAgent:set subagents 归一', () => {
   it('非法项剔除、memoryScope 非法回退 none、合法项保留', async () => {
     // info 动态重 mock：把 fake 工作区指向临时目录
-    jest.doMock('../workspaceRpc', () => ({
-      readIdeWorkspaceRoot: () => fakeWsDir,
+    jest.doMock('../workspaceWindowRoots', () => ({
+      readIdeRootForWindow: () => fakeWsDir,
     }));
     const { default: rpc } = await import('../settingsActionsRpc');
 

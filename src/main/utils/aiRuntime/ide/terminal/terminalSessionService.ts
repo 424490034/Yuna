@@ -1,7 +1,8 @@
 /**
- * 全能终端：跨窗口共享的 pty 会话池（纯服务层）。
+ * 全能终端：按窗口归属隔离的 pty 会话池（纯服务层）。
  *
- * - 会话不绑定创建者；任何窗口 / agent 工具都可读写与订阅
+ * - 会话归属创建来源：窗口会话（origin='window'）仅归属窗口可见可操作；
+ *   agent 会话（origin='agent'）任意窗口可见（全能终端窗口可监视/关闭）
  * - 维护每会话的环形输出缓冲（供窗口晚开、agent 读取使用）
  * - 广播 `term:data` / `term:exit` / `term:listChanged` 到所有已订阅的 webContents
  */
@@ -16,6 +17,11 @@ import * as pty from '@lydell/node-pty';
 import { readdirSync } from 'node:fs';
 import { getBinaryEnv, getMiseShimsDir } from '../../../binary/binaryEnv';
 import { appendTerminalAuthPromptTail, detectTerminalAuthPrompt, type TerminalSessionAuthPromptKind } from './terminalAuthPrompt';
+import {
+	filterTerminalSessionsForWindow,
+	type TerminalSessionOrigin,
+	type TerminalSessionScopeView,
+} from './terminalSessionScopeCore';
 import { selectOrphanTerminalSessionIds } from './terminalSessionReapCore';
 
 // 是否为 Windows 平台（进程启动后不会变化，模块加载时求值一次）
@@ -40,6 +46,10 @@ export type TerminalSessionCreateOpts = {
 	passwordAutofill?: string;
 	/** mise 终端标记：注入 mise shims PATH 与 MISE_* 隔离环境，支持直接调用 CodeCli 安装的编码工具 */
 	mise?: boolean;
+	/** 会话来源：window=窗口 UI 创建（缺省）；agent=agent 工具创建 */
+	origin?: TerminalSessionOrigin;
+	/** 归属窗口 id（创建窗口或 agent 派发窗口；未知为 null） */
+	ownerWinId?: string | null;
 };
 
 // 终端会话对外信息
@@ -53,6 +63,10 @@ export type TerminalSessionInfo = {
 	alive: boolean;
 	bufferBytes: number;
 	createdAt: number;
+	/** 会话来源：window=窗口 UI 创建；agent=agent 工具创建 */
+	origin: TerminalSessionOrigin;
+	/** 归属窗口 id（窗口会话为创建窗口；agent 会话为派发窗口；未知为 null） */
+	ownerWinId: string | null;
 };
 
 // 终端认证提示事件
@@ -84,6 +98,10 @@ type Session = {
 	pendingBroadcastChunks: string[];
 	pendingBroadcastChars: number;
 	broadcastScheduled: boolean;
+	/** 会话来源：window=窗口 UI 创建；agent=agent 工具创建 */
+	origin: TerminalSessionOrigin;
+	/** 归属窗口 id（窗口会话为创建窗口；agent 会话为派发窗口；未知为 null） */
+	ownerWinId: string | null;
 };
 
 // 全部活跃会话表
@@ -327,6 +345,8 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		pendingBroadcastChunks: [],
 		pendingBroadcastChars: 0,
 		broadcastScheduled: false,
+		origin: opts.origin ?? 'window',
+		ownerWinId: opts.ownerWinId ?? null,
 	};
 	sessions.set(id, session);
 	proc.onData((data) => {
@@ -414,12 +434,18 @@ export function killTerminalSession(id: string): boolean {
 	return true;
 }
 
-// 清理无任何存活窗口订阅的孤儿会话，返回清理数量
-// info yuna 窗口销毁时调用：该窗口生命周期的会话已无订阅者，及时回收，避免重开窗口时残留旧终端标签与输出
-export function reapIdleTerminalSessions(): number {
+// 清理孤儿会话，返回清理数量
+// info 窗口会话：无存活订阅者即回收（现状语义）；agent 会话：归属窗口已销毁且无存活订阅者才回收
+// info aliveWinIds：全部存活窗口 id 集合（窗口工厂在窗口销毁时传入），用于 agent 会话归属判定
+export function reapIdleTerminalSessions(aliveWinIds?: ReadonlySet<string>): number {
 	// 组装判定视图，孤儿筛选逻辑由 reapCore 纯函数承担
-	const views = [...sessions.values()].map((s) => ({ id: s.id, subscribers: s.subscribers }));
-	const orphanIds = selectOrphanTerminalSessionIds(views);
+	const views = [...sessions.values()].map((s) => ({
+		id: s.id,
+		subscribers: s.subscribers,
+		origin: s.origin,
+		ownerWinId: s.ownerWinId,
+	}));
+	const orphanIds = selectOrphanTerminalSessionIds(views, aliveWinIds);
 	let killed = 0;
 	for (const id of orphanIds) {
 		if (killTerminalSession(id)) {
@@ -429,15 +455,30 @@ export function reapIdleTerminalSessions(): number {
 	return killed;
 }
 
-// 列出全部会话信息
-export function listTerminalSessions(): TerminalSessionInfo[] {
-	return [...sessions.values()].map(toInfo);
+// 列出全部会话信息；传入 ownerWinId 时按窗口过滤（仅 agent 会话与归属窗口会话可见）
+export function listTerminalSessions(
+	filter?: { ownerWinId?: string },
+): TerminalSessionInfo[] {
+	const all = [...sessions.values()].map(toInfo);
+	if (filter && typeof filter.ownerWinId === 'string') {
+		return filterTerminalSessionsForWindow(all, filter.ownerWinId);
+	}
+	return all;
 }
 
 // 按 id 获取会话信息
 export function getTerminalSession(id: string): TerminalSessionInfo | null {
 	const s = sessions.get(id);
 	return s ? toInfo(s) : null;
+}
+
+// 按 id 读取会话归属视图（RPC 归属校验用；会话不存在时返回 null）
+export function getTerminalSessionScope(id: string): TerminalSessionScopeView | null {
+	const s = sessions.get(id);
+	if (!s) {
+		return null;
+	}
+	return { origin: s.origin, ownerWinId: s.ownerWinId };
 }
 
 // 终端缓冲切片
@@ -559,6 +600,7 @@ export function clearTerminalAuthPrompt(id: string): boolean {
 /**
  * 启动一个短命会话、提交命令后即返回，等待其退出（或超时后强杀）由调用方决定。
  * 适合 agent 的一次性命令执行动作：不需要持续交互时无副作用地执行命令。
+ * 会话固定 origin='agent'（任意窗口可见；归属派发窗口）。
  */
 export function startOneShotCommandSession(opts: {
 	command: string;
@@ -566,6 +608,7 @@ export function startOneShotCommandSession(opts: {
 	shell?: string;
 	cols?: number;
 	rows?: number;
+	ownerWinId?: string | null;
 }): TerminalSessionInfo {
 	const info = createTerminalSession({
 		cwd: opts.cwd,
@@ -573,6 +616,8 @@ export function startOneShotCommandSession(opts: {
 		cols: opts.cols,
 		rows: opts.rows,
 		title: '(one-shot) ' + opts.command.slice(0, 40),
+		origin: 'agent',
+		ownerWinId: opts.ownerWinId ?? null,
 	});
 	const cr = IS_WINDOWS ? '\r\n' : '\n';
 	const submitted = writeTerminalSession(info.id, opts.command + cr + (IS_WINDOWS ? 'exit\r\n' : 'exit\n'));
@@ -592,6 +637,7 @@ export async function runOneShotCommand(opts: {
 	cols?: number;
 	rows?: number;
 	preserveOnTimeout?: boolean;
+	ownerWinId?: string | null;
 }): Promise<TerminalOneShotCommandResult> {
 	const info = startOneShotCommandSession(opts);
 	const session = sessions.get(info.id)!;
@@ -726,6 +772,8 @@ function toInfo(s: Session): TerminalSessionInfo {
 		alive: s.alive,
 		bufferBytes: Buffer.byteLength(s.buffer, 'utf8'),
 		createdAt: s.createdAt,
+		origin: s.origin,
+		ownerWinId: s.ownerWinId,
 	};
 }
 

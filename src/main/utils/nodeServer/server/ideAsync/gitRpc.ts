@@ -4,11 +4,15 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import {
-  readIdeWorkspaceRoot,
   readWorkspaceSnapshotV2,
   buildCurrentFolders,
 } from './workspaceSnapshot';
-import { MAIN_ROOT_KEY } from '../../types/ide/workspaceFolders';
+import {
+  readIdeRootForWindow,
+  readWindowRootEntry,
+  buildFoldersForWindowEntry,
+} from './workspaceWindowRoots';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../types/ide/workspaceFolders';
 import {
   assertSafeBranchSegment,
   countDiffLineStats,
@@ -233,14 +237,19 @@ interface ResolvedGitCwd {
 
 /**
  * 按 rootKey 定位 git 执行根：缺省或 'main' → 主根；
- * 否则按 folders 匹配参考项目根（与 git:statusForRoot 同一模式）；未命中返回 null
+ * 否则按 folders 匹配参考项目根（与 git:statusForRoot 同一模式）；未命中返回 null。
+ * foldersOverride：调用窗口的 folder 集合（窗口级隔离；缺省回落全局快照）
  */
-function resolveGitCwd(mainRoot: string, rootKey?: string): ResolvedGitCwd | null {
+function resolveGitCwd(
+  mainRoot: string,
+  rootKey?: string,
+  foldersOverride?: YunaFolder[],
+): ResolvedGitCwd | null {
   const key = (rootKey ?? '').trim();
   if (!key || key === MAIN_ROOT_KEY) {
     return { cwd: mainRoot, isRef: false };
   }
-  const folders = buildCurrentFolders(readWorkspaceSnapshotV2());
+  const folders = foldersOverride ?? buildCurrentFolders(readWorkspaceSnapshotV2());
   const folder = folders.find((f) => f.rootKey === key);
   if (!folder) {
     return null;
@@ -261,8 +270,9 @@ type ResolveProbeResult =
 async function resolveAndProbeGitRoot(
   mainRoot: string,
   rootKey?: string,
+  foldersOverride?: YunaFolder[],
 ): Promise<ResolveProbeResult> {
-  const target = resolveGitCwd(mainRoot, rootKey);
+  const target = resolveGitCwd(mainRoot, rootKey, foldersOverride);
   if (!target) {
     return { ok: false, resp: { ok: false, error: 'unknown-root' } };
   }
@@ -320,16 +330,27 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
   const args = Array.isArray(body.args) ? body.args : [];
-  const rootRaw = readIdeWorkspaceRoot();
+  const yunaWinId = asString(body.yunaWinId);
+  // info 窗口级工作区隔离：已注册窗口按自身根解析 git 仓库，未注册窗口回落全局快照
+  const rootRaw = readIdeRootForWindow(yunaWinId);
   if (!rootRaw) {
     return noRootResp();
   }
   const root = path.resolve(rootRaw);
+  // info 窗口根注册表条目：.yuna-workspace 文件挂载的窗口按窗口根组装 folder 集合
+  const winRootEntry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
+
+  /**
+   * 按调用窗口组装 folder 集合（已注册窗口按窗口条目，身份含同根升级跟随；否则全局快照）
+   */
+  const winFolders = winRootEntry
+    ? buildFoldersForWindowEntry(readWorkspaceSnapshotV2(), winRootEntry)
+    : undefined;
 
   switch (action) {
     // info 轻量状态：分支 + 变更路径 + 每文件 XY 状态（文件树/变更列表主数据源）
     case 'git:status': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -339,7 +360,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 参考项目只读状态探测（文件树徽标数据源；无任何写操作/分支操作入口）
     case 'git:statusForRoot': {
       const rootKey = asString(argAt(args, 0)).trim() || 'main';
-      const folders = buildCurrentFolders(readWorkspaceSnapshotV2());
+      const folders = winFolders ?? buildCurrentFolders(readWorkspaceSnapshotV2());
       const folder = folders.find((f) => f.rootKey === rootKey);
       if (!folder) {
         return { ok: false, error: 'unknown-root' };
@@ -356,7 +377,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 本地分支列表 + 当前分支（按最近提交排序）；rootKey 可选指定工作区 folder
     case 'git:listBranches': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -382,7 +403,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
     // info 批量 diff 预览：一次全量 diff 内存切分（避免逐文件起 git 进程）；
     // info 全量 diff 中无对应块的路径（untracked 等）返回空预览（避免 N 次回退子进程阻塞大仓库）
     case 'git:diffPreviews': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -440,7 +461,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (!relPath) {
         return { ok: false, error: 'invalid-diff-payload' };
       }
-      const probe = await resolveAndProbeGitRoot(root, rootKey);
+      const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -456,7 +477,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 暂存全部变更（含 untracked；在仓库根执行保证子目录工作区全量覆盖）
     case 'git:stageAll': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -466,7 +487,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 探测暂存区是否有内容（提交前校验）
     case 'git:hasStaged': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -483,7 +504,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (!message) {
         return { ok: false, error: 'Empty commit message' };
       }
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -503,7 +524,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 远端信息（分支/上游/remote url/默认分支；供 commit-push 流程决策）
     case 'git:remoteInfo': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -538,7 +559,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
 
     // info 推送（沿用已配置的上游）
     case 'git:push': {
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 0)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -560,7 +581,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const probe = await resolveAndProbeGitRoot(root, rootKey);
+      const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -581,7 +602,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }
@@ -598,7 +619,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       } catch {
         return { ok: false, error: 'invalid-branch' };
       }
-      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)));
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
       if (!probe.ok) {
         return probe.resp;
       }

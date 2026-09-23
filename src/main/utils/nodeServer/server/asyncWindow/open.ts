@@ -20,6 +20,10 @@ export type YunaWindowOpenReq = {
   startPage?: boolean;
   /** 独立浏览器窗口的初始/目标 URL（已开窗时新增 tab） */
   url?: string;
+  /** editor 窗口种子：初始挂载的工作区根或 .yuna-workspace 文件绝对路径（仅新建时生效） */
+  projectPath?: string;
+  /** editor 窗口种子：初始打开的文件绝对路径（仅新建时生效） */
+  filePath?: string;
 };
 
 export type YunaWindowOpenResp = {
@@ -56,8 +60,14 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
   switch (action) {
     case 'newWindow':
       return { ok: true, action: factory.newAsyncAgentWindow(hostWinId) };
-    case 'newEditorWindow':
-      return { ok: true, action: factory.newAsyncEditorWindow(hostWinId) };
+    case 'newEditorWindow': {
+      // info 可选种子（projectPath/filePath）：仅新建窗口时作为初始挂载，复用聚焦路径忽略
+      const seed = {
+        ...(typeof body.projectPath === 'string' && body.projectPath ? { projectPath: body.projectPath } : {}),
+        ...(typeof body.filePath === 'string' && body.filePath ? { filePath: body.filePath } : {}),
+      };
+      return { ok: true, action: factory.newAsyncEditorWindow(hostWinId, seed) };
+    }
     case 'openBrowser': {
       // info 启动重放：打开浏览器窗口前应用持久化会话配置（UA/代理/附加头/追踪拦截），
       // info 否则应用重启或窗口重开后配置不生效，直到用户重新保存设置

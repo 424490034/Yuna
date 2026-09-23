@@ -32,6 +32,11 @@ jest.mock('../../../../aiRuntime/ide/chat/diskSkillsCompatCore', () => ({
 }));
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: jest.fn(() => null),
+  // info 窗口级工作区隔离新增通道（本套件无独立窗口语义，统一空实现）
+  getYunaWindowSurfaceById: jest.fn(() => null),
+  focusYunaWindowById: jest.fn(async () => false),
+  createAsyncEditorWindow: jest.fn(() => 'created'),
+  resolveYunaWindowHostId: jest.fn(() => null),
 }));
 jest.mock('../../../utils/getAppToolPath', () => ({
   getSoftwareInfo: jest.fn(() => null),

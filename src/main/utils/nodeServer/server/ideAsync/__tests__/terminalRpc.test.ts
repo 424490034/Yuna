@@ -7,6 +7,7 @@ jest.mock('../../../../aiRuntime/ide/terminal/terminalSessionService', () => ({
   respondToTerminalSessionAuthPrompt: jest.fn(),
   getTerminalBuffer: jest.fn(),
   getTerminalSession: jest.fn(),
+  getTerminalSessionScope: jest.fn(),
   createTerminalSession: jest.fn(),
   listTerminalSessions: jest.fn(() => []),
   writeTerminalSession: jest.fn(() => false),
@@ -27,8 +28,11 @@ import {
   respondToTerminalSessionAuthPrompt,
   getTerminalBuffer,
   getTerminalSession,
+  getTerminalSessionScope,
   createTerminalSession,
+  killTerminalSession,
 } from '../../../../aiRuntime/ide/terminal/terminalSessionService';
+import { getYunaWindowById } from '../../../../routerWin/ide/yunaAppWindow';
 import { workspaceStore } from '../workspaceSnapshot';
 import { StoreStorageKey } from '../../../../../consts';
 
@@ -53,10 +57,54 @@ function makeBody(action: string, args: unknown[]): Record<string, unknown> {
   return { action, args, yunaWinId: 'win-1' };
 }
 
+/** 会话归属读取 mock（默认返回调用窗口 win-1 可见的窗口会话） */
+const mockGetScope = getTerminalSessionScope as jest.MockedFunction<typeof getTerminalSessionScope>;
+
 beforeEach(() => {
   mockRespondToPrompt.mockReset();
   mockGetBuffer.mockReset();
   mockGetSession.mockReset();
+  mockGetScope.mockReset();
+  // info 缺省归属可见（win-1 的窗口会话），归属拦截由专用用例覆盖
+  mockGetScope.mockReturnValue({ origin: 'window', ownerWinId: 'win-1' });
+});
+
+describe('terminalRpc 归属校验（可见即可操作语义）', () => {
+  it('sessionKill：不可见会话诚实失败返回 session-forbidden', async () => {
+    mockGetScope.mockReturnValue({ origin: 'window', ownerWinId: 'win-other' });
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionKill', ['t-other'])));
+    expect(resp).toEqual({ ok: false, error: 'session-forbidden' });
+  });
+
+  it('sessionWrite：不可见会话诚实失败返回 session-forbidden', async () => {
+    mockGetScope.mockReturnValue({ origin: 'window', ownerWinId: null });
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionWrite', ['t-ghost', 'ls\r'])));
+    expect(resp).toEqual({ ok: false, error: 'session-forbidden' });
+  });
+
+  it('agent 会话（origin=agent）对任意窗口可见可操作', async () => {
+    mockGetScope.mockReturnValue({ origin: 'agent', ownerWinId: 'win-agent' });
+    (killTerminalSession as jest.Mock).mockReturnValueOnce(true);
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionKill', ['t-agent'])));
+    expect(resp).toEqual({ ok: true });
+  });
+
+  it('sessionList：按调用窗口过滤（透传 ownerWinId 过滤参数）', async () => {
+    const listTerminalSessions = (await import(
+      '../../../../aiRuntime/ide/terminal/terminalSessionService'
+    )).listTerminalSessions as jest.Mock;
+    listTerminalSessions.mockReturnValueOnce([]);
+    await terminalRpcHandler(makeProps(makeBody('sessionList', [])));
+    expect(listTerminalSessions).toHaveBeenCalledWith({ ownerWinId: 'win-1' });
+  });
+
+  it('sessionSubscribe：不可见会话拦截订阅返回 session-forbidden', async () => {
+    // info 窗口定位先于归属校验：需命中调用窗口后再触发拦截
+    (getYunaWindowById as jest.Mock).mockReturnValueOnce({ webContents: {} });
+    mockGetScope.mockReturnValue({ origin: 'window', ownerWinId: 'win-other' });
+    const resp = await terminalRpcHandler(makeProps(makeBody('sessionSubscribe', ['t-other'])));
+    expect(resp).toEqual({ ok: false, error: 'session-forbidden' });
+  });
 });
 
 describe('terminalRpc 终端三动作', () => {
@@ -107,6 +155,8 @@ describe('terminalRpc 终端三动作', () => {
       alive: true,
       bufferBytes: 0,
       createdAt: 1,
+      origin: 'window' as const,
+      ownerWinId: 'win-1',
     };
     mockGetSession.mockReturnValue(session);
     const resp = await terminalRpcHandler(makeProps(makeBody('sessionInfo', ['t1'])));

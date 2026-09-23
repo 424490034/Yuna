@@ -9,6 +9,10 @@ import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaPr
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
 import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
+import { readIdeIdentityForWindow } from './workspaceWindowRoots';
+
+/** 将未知值收窄为字符串（非法回退空串） */
+const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 export type IdeSettingsRpcReq = {
   /** get=读取设置快照 / set=写入设置快照 */
@@ -92,13 +96,15 @@ export function readWorkspaceSettingsFromDisk(): IdeWorkspaceSettingsDisk {
 }
 
 /**
- * 读取当前工作区身份键下的覆盖层补丁（内存实例；无身份/无层返回空 patch）。
+ * 读取工作区身份键下的覆盖层补丁（内存实例；无身份/无层返回空 patch）。
  * workspace 覆盖优先：调用方与全局设置浅合并。
+ * identityOverride：调用窗口生效身份（窗口级工作区隔离；缺省回落全局身份）。
  */
 function workspaceOverridePatch(
   map: Record<string, unknown> | undefined,
+  identityOverride?: string | null,
 ): Record<string, unknown> {
-  const identity = readIdeWorkspaceIdentity();
+  const identity = identityOverride ?? readIdeWorkspaceIdentity();
   if (!identity || !map || typeof map !== 'object') {
     return {};
   }
@@ -241,10 +247,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
     }
     // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局剥离结果）
+    // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
     const overrides = workspaceOverridePatch(
       settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>
         | undefined,
+      readIdeIdentityForWindow(asWinId(body.yunaWinId)),
     );
     if (Object.keys(overrides).length === 0) {
       return { ok: true, settings: stripped.next ?? null };
@@ -256,8 +264,9 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       return { ok: false, error: 'invalid-settings' };
     }
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）
+    // info 身份按调用窗口解析（editor 窗口写自身项目设置；未挂载窗口拒绝）
     if (body.scope === 'workspace') {
-      const identity = readIdeWorkspaceIdentity();
+      const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
       if (!identity) {
         return { ok: false, error: 'no-workspace' };
       }

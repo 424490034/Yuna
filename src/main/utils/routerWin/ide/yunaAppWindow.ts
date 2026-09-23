@@ -8,8 +8,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
+import { IpcMainKey } from '../../../consts';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
+import { registerWindowRoot, unregisterWindowRoot } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -171,17 +173,30 @@ const bindChildToHost = (
   children.set(childKey, yunaWinId);
 };
 
-/** 窗口销毁后回收无存活订阅者的全能终端孤儿会话（避免重开窗口时残留上次窗口生命周期的终端） */
+/** 收集全部存活窗口 id（agent 会话孤儿回收的归属判定数据源） */
+const collectAliveYunaWinIds = (): Set<string> => {
+  const ids = new Set<string>();
+  for (const entry of entriesByYunaId.values()) {
+    if (!entry.win.isDestroyed()) {
+      ids.add(entry.yunaWinId);
+    }
+  }
+  return ids;
+};
+
+/** 窗口销毁后回收孤儿终端会话（窗口会话无订阅即回收；agent 会话按归属窗口存活判定） */
 const reapOrphanTerminalSessions = (): void => {
   // info 延迟加载会话服务：规避 routerWin 与 aiRuntime/terminal 间的静态循环依赖
   void import('../../aiRuntime/ide/terminal/terminalSessionService')
-    .then((m) => m.reapIdleTerminalSessions())
+    .then((m) => m.reapIdleTerminalSessions(collectAliveYunaWinIds()))
     .catch(() => undefined);
 };
 
 /** 窗口关闭时清理注册表与 host 索引 */
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
+  // info 注销窗口工作区根：窗口销毁后其挂载语义随之失效（注册表回落全局快照）
+  unregisterWindowRoot(entry.yunaWinId);
   const childKey = resolveChildKey(entry.kind, entry.surface);
   const children = childIdsByHost.get(entry.hostYunaWinId);
   if (children?.get(childKey) === entry.yunaWinId) {
@@ -254,6 +269,11 @@ const createYunaWindow = (opts: {
   };
   entriesByYunaId.set(yunaWinId, entry);
   win.once('closed', () => cleanupEntry(entry));
+  // info blank editor 布局窗口显式注册空根：工作区 RPC 按窗口解析（不回落全局，保持独立空态）；
+  // info agent 布局窗口不注册（回落全局快照，新建窗口/复用窗口跟随全局项目的存量语义不变）
+  if (opts.blank && opts.kind === 'layout' && opts.surface === 'editor') {
+    registerWindowRoot(yunaWinId, null);
+  }
   // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 同款）：
   // 拦截本窗口 embedder 层新窗口请求：Google 登录 URL 强拦截外开；
   // 其余转发渲染层 browserNewWindow（webview guest 弹窗另由 web-contents-created
@@ -336,13 +356,61 @@ const openOrFocusWindow = (opts: {
   return 'created';
 };
 
+/** editor 布局窗口初始挂载种子（URL extraParams 透传，渲染层首启消费） */
+export type AsyncEditorWindowSeed = {
+  /** 初始挂载的工作区根或 .yuna-workspace 文件绝对路径 */
+  projectPath?: string;
+  /** 初始打开的文件绝对路径（相对 projectPath 或独立绝对路径均可，渲染层换算） */
+  filePath?: string;
+};
+
+/** 种子参数转 URL extraParams（空种子返回 undefined 不携带） */
+const seedParams = (seed?: AsyncEditorWindowSeed): Record<string, string> | undefined => {
+  if (!seed?.projectPath && !seed?.filePath) {
+    return undefined;
+  }
+  const params: Record<string, string> = {};
+  if (seed.projectPath) {
+    params.projectPath = seed.projectPath;
+  }
+  if (seed.filePath) {
+    params.filePath = seed.filePath;
+  }
+  return params;
+};
+
 /** 新建空白 agent 布局窗口（对应 app:newWindow） */
 export const newAsyncAgentWindow = (hostYunaWinId: string): 'focused' | 'created' =>
   openOrFocusWindow({ kind: 'layout', surface: 'agent', hostYunaWinId, blank: true });
 
-/** 新建空白 editor 布局窗口（对应 app:newEditorWindow） */
-export const newAsyncEditorWindow = (hostYunaWinId: string): 'focused' | 'created' =>
-  openOrFocusWindow({ kind: 'layout', surface: 'editor', hostYunaWinId, blank: true });
+/** 新建 editor 布局窗口（复用语义：同 host 已有 editor 窗口则聚焦；种子仅新建时生效） */
+export const newAsyncEditorWindow = (
+  hostYunaWinId: string,
+  seed?: AsyncEditorWindowSeed,
+): 'focused' | 'created' =>
+  openOrFocusWindow({
+    kind: 'layout',
+    surface: 'editor',
+    hostYunaWinId,
+    blank: true,
+    extraParams: seedParams(seed),
+  });
+
+/** 始终新建 editor 布局窗口（workspace:openFileTarget 的 new 语义；不复用已有窗口避免丢种子） */
+export const createAsyncEditorWindow = (
+  hostYunaWinId: string,
+  seed?: AsyncEditorWindowSeed,
+): 'created' => {
+  const created = createYunaWindow({
+    kind: 'layout',
+    surface: 'editor',
+    hostYunaWinId,
+    blank: true,
+    extraParams: seedParams(seed),
+  });
+  bindChildToHost(hostYunaWinId, resolveChildKey('layout', 'editor'), created.yunaWinId);
+  return 'created';
+};
 
 /** 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface，排除调用方自身） */
 export const openOrFocusAsyncSurfaceWindow = (
@@ -418,6 +486,34 @@ export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
     return null;
   }
   return entry.win;
+};
+
+/** 按 yunaWinId 查询窗口 surface（未知/宿主窗口返回 null） */
+export const getYunaWindowSurfaceById = (yunaWinId: string): YunaWindowSurface | null =>
+  entriesByYunaId.get(yunaWinId)?.surface ?? null;
+
+/** IDE 打开参数推送通道（Dock 拖放与跨窗口打开文件共用；渲染层 subscribeIdeOpenParams 消费） */
+export const YUNA_IDE_OPEN_PARAMS_CHANNEL = IpcMainKey.IdeWindowOpenParams;
+
+/**
+ * 按窗口 id 聚焦存活窗口（最小化先还原）；
+ * 可选推送打开文件事件：跨窗口文件归属语义由持有窗口的渲染层消费（换算相对路径并开 tab）
+ */
+export const focusYunaWindowById = async (
+  yunaWinId: string,
+  opts?: { openFileAbs?: string },
+): Promise<boolean> => {
+  const entry = entriesByYunaId.get(yunaWinId);
+  if (!entry || entry.win.isDestroyed()) {
+    return false;
+  }
+  focusEntry(entry);
+  if (opts?.openFileAbs) {
+    entry.win.webContents.send(YUNA_IDE_OPEN_PARAMS_CHANNEL, {
+      filePath: opts.openFileAbs,
+    });
+  }
+  return true;
 };
 
 /** 按 yunaWinId 解析其宿主窗口 id（host 窗口返回自身 id，未知返回 null） */
