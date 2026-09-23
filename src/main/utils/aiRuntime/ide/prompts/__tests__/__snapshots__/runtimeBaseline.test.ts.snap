@@ -1,0 +1,54 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`runtimeBaseline 工具 description 快照 内置工具数量与快照稳定 1`] = `
+[
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+  "unknown",
+]
+`;
+
+exports[`runtimeBaseline 工具 description 快照 内置工具数量与快照稳定 2`] = `
+[
+  "Search the web for current information. You may call this multiple times with different queries to broaden coverage.",
+  "Fetch the readable content from one or more known web page URLs. Use web__search first when you do not know the URL.",
+  "获取知识库列表或特定知识库的目录索引",
+  "向用户提出结构化问题以收集信息。使用场景：1. 需要用户做出选择时；2. 需要澄清模糊意图时；3. 需要确认关键决策时。支持单选和多选，最多4个问题，每个问题2-4个选项。",
+  "沉淀一条长期记忆到本地文件，跨会话保留",
+  "关键词检索长期记忆",
+  "浏览已沉淀的长期记忆",
+  "删除一条长期记忆",
+  "语义搜索知识库内容，支持混合/向量/关键词三种模式",
+  "在知识库中按关键词或正则表达式搜索匹配的知识项",
+  "分页读取知识库文档内容（8000 字/页），支持关键词过滤",
+  "管理知识库内容（添加文件/删除文档/刷新索引），需要用户审批",
+  "获取知识库的目录组织结构树，AI 可根据树结构理解文档组织方式",
+  "Generate or edit an image using the user's configured painting model.
+
+Use this when:
+- The user asks you to draw, paint, illustrate, or generate an image, picture, logo, or icon.
+- The user asks you to modify a previously generated image and provides its reference URL.
+
+Notes:
+- Describe the desired image or edit vividly in the prompt.
+- Pass image_ids only when editing or using existing images as references.
+- Generation can take 10-60 seconds.
+- Requires a painting model configured in Settings. If none is set this returns a
+  configuration note - tell the user instead of retrying.",
+  "Read more text from a file the user attached to this conversation.
+
+Attachments are already inlined into the conversation. Only call this when an attachment was truncated (the message says so and names this file) and you need the rest, or to page further through a long file with \`offset\` + \`limit\` (it returns \`nextOffset\` until the end is reached). Do not call it for content already fully inline - especially native images, which you can already see.",
+]
+`;

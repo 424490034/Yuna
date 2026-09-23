@@ -43,6 +43,8 @@ import {
 	type PromptOverrideEntry,
 	type PromptOverrideMap,
 } from '../prompts/builtinPromptCatalog';
+// 行为档位（persona / delegationBias）读取，设置切片归一守卫
+import { readAgentBehavior } from '../prompts/agentBehaviorCore';
 import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
 import {
@@ -939,11 +941,13 @@ async function generateHistorySummary(
       async () =>
         generateText({
           model: createLanguageModel(config),
-          system:
+          system: catalogPromptText(
+            'runtime.historySummary.system',
             '你是对话历史摘要器。将提供的对话历史压缩为一份简洁的上下文摘要，' +
             '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
             '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——这些是后续任务执行的关键线索，禁止改写或省略。\n' +
             '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
+          ),
           prompt: budgeted,
           // info 输出预算（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
           maxOutputTokens: 4000,
@@ -1014,12 +1018,14 @@ async function extendHistorySummary(
       async () =>
         generateText({
           model: createLanguageModel(config),
-          system:
+          system: catalogPromptText(
+            'runtime.historySummary.merge',
             '你是对话历史摘要器。已有此前的对话摘要，现将「后续新增对话」合并进去：' +
             '输出一份更新后的完整摘要（包含既有摘要仍然有效的要点 + 新增对话的关键信息）。\n' +
             '保留：用户的任务目标与约束、关键决策与结论、已完成的操作与结果、未完成的事项与待办。\n' +
             '逐字保留所有文件路径、函数/符号名、命令与库/框架名等技术标识——禁止改写或省略。\n' +
             '使用中文要点列表输出，不要逐条复述原文，不要添加原文没有的信息。',
+          ),
           prompt: `【既有摘要】\n${prevSummary}\n\n【后续新增对话】\n${budgeted}`,
           maxOutputTokens: 4000,
           temperature: 0,
@@ -2301,9 +2307,11 @@ export async function buildIdeToolSet(
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     set['memory_read'] = aiTool({
-      description:
+      description: catalogPromptText(
+        'tool.memoryRead',
         'Read the full content of a workspace memory note by its filename ' +
         '(as listed in the memory index). Use it to recall previously stored project knowledge.',
+      ),
       inputSchema: z.object({
         filename: z
           .string()
@@ -2325,9 +2333,12 @@ export async function buildIdeToolSet(
     // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
       description:
-        'List the entries of a workspace directory (single level, directories first). ' +
-        'Use it to explore the workspace structure before glob/grep. ' +
-        'Use workspace-relative paths; omit relPath to list the workspace root.' +
+        catalogPromptText(
+          'tool.listDir',
+          'List the entries of a workspace directory (single level, directories first). ' +
+          'Use it to explore the workspace structure before glob/grep. ' +
+          'Use workspace-relative paths; omit relPath to list the workspace root.',
+        ) +
         // info 多根工作区：参考项目根可用绝对路径列举（与 glob/grep 描述提示一致）
         renderReferenceRootsHint(referenceRoots),
       inputSchema: z.object({
@@ -5460,10 +5471,16 @@ export async function buildIdeToolSet(
                         workspaceRoot,
                       )
                     : exploreProfileActive
-                      ? '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
-                        '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。'
-                      : '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                      ? catalogPromptText(
+                          'runtime.readonlySubagent.system',
+                          '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                          '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。',
+                        )
+                      : catalogPromptText(
+                          'runtime.execSubagent.system',
+                          '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                          '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                        ),
                   relevantAgentMemories || null,
                 ]
                   .filter(Boolean)
@@ -6106,7 +6123,7 @@ export async function buildIdeToolSet(
             historyText.trim() ? `【上一次执行产出】\n${historyText}` : '',
             input.extraInstruction?.trim()
               ? `【继续执行指令】\n${input.extraInstruction.trim()}`
-              : '请基于上次产出继续完成任务，并输出最终结果。',
+              : catalogPromptText('runtime.continueNudge', '请基于上次产出继续完成任务，并输出最终结果。'),
           ]
             .filter(Boolean)
             .join('\n\n');
@@ -6705,7 +6722,7 @@ function buildIdeCreatorRoleDefinition(
         workspaceRoot: workspaceRoot ?? null,
       });
     case 'subagent-creator':
-      return IDE_SUBAGENT_CREATOR_DEFINITION;
+      return catalogPromptText('agent.subagent.creator', IDE_SUBAGENT_CREATOR_DEFINITION);
     default:
       return null;
   }
@@ -6825,6 +6842,34 @@ function catalogPromptText(
 }
 
 /**
+ * 构建行为档位注入段（persona 语气 + delegationBias 委派策略）
+ * @returns 段文本；两档均为默认值时返回空串（零注入零漂移）
+ */
+function buildAgentBehaviorSection(): string {
+  const behavior = readAgentBehavior();
+  const parts: string[] = [];
+  if (behavior.personality !== 'default') {
+    const personaText = catalogPromptText(
+      `persona.${behavior.personality}`,
+      '',
+    );
+    if (personaText) {
+      parts.push(personaText);
+    }
+  }
+  if (behavior.delegationBias !== 'gated') {
+    const delegationText = catalogPromptText(
+      `delegation.${behavior.delegationBias}`,
+      '',
+    );
+    if (delegationText) {
+      parts.push(delegationText);
+    }
+  }
+  return parts.join('\n\n');
+}
+
+/**
  * 构建记忆索引注入块（索引非空走索引版，空态走冷启动教学版）
  * @returns 记忆注入块文本（readMemoryEntrypoint 失败按空态降级）
  */
@@ -6849,7 +6894,10 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
   // info 空态冷启动（memdir 空态注入）：仍注入完整记忆教学 + 空态说明，
   // info 模型从首轮即可自助建立记忆——否则「无第一条记忆就永远没有记忆」形成引导死锁
   return (
-    `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n` +
+    catalogPromptText('agent.memory.guideEmpty', `以下是本工作区的记忆使用说明（${MEMORY_DIR}/${MEMORY_ENTRYPOINT_NAME}，当前为空）：\n`, {
+      memoryDir: MEMORY_DIR,
+      memoryFile: MEMORY_ENTRYPOINT_NAME,
+    }) +
     catalogPromptText('agent.memory.guide', MEMORY_USAGE_GUIDE) +
     '\n当前还没有任何历史记忆。当你了解到的信息值得长期记住时（用户偏好/项目事实/反馈纠正等），' +
     '可用 write_file 保存新记忆文件并创建索引。'
@@ -6981,6 +7029,12 @@ async function buildIdeSystemPrompt(
     if (snapshot.memoryBlock) {
       sections.push(snapshot.memoryBlock);
     }
+  }
+  // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
+  // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
+  const behaviorSection = buildAgentBehaviorSection();
+  if (behaviorSection) {
+    sections.push(behaviorSection);
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
@@ -7700,7 +7754,8 @@ async function extractMemoriesAfterTurn(params: {
       const maxOutputTokens = 2048;
       const result = await generateText({
         model: createLanguageModel(params.config),
-        system:
+        system: catalogPromptText(
+          'runtime.memoryExtract.system',
           '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
           '记忆类型五类：user（用户偏好与画像）/ feedback（对助手的反馈纠正）/ project（项目事实与决策）/ reference（参考资料线索）/ session（本次会话结论）。\n' +
           '优先更新/覆盖既有记忆主题，避免创建重复条目；同主题新信息直接输出同标题条目覆盖。\n' +
@@ -7708,6 +7763,7 @@ async function extractMemoriesAfterTurn(params: {
           'memories 单次最多 5 条；category 为可选子目录名（如 project / feedback），无则留空；' +
           'forget 为应删除的既有记忆文件名列表（仅限既有记忆清单内文件名；记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
           '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
+        ),
         prompt: `【既有记忆清单】\n${memoryManifest}\n\n【自上次抽取以来的对话】\n${sourceText}`,
         maxOutputTokens,
         // info 抽取任务确定性输出（temp 0）
@@ -7766,11 +7822,13 @@ async function distillAgentMemoryEntries(params: {
   try {
     const result = await generateText({
       model: createLanguageModel(params.config),
-      system:
+      system: catalogPromptText(
+        'runtime.agentDistill.system',
         '你是子代理记忆蒸馏器。从子代理任务执行中提炼「可复用经验」' +
         '（后续同类任务可直接受用的结论/路径/坑点/偏好）。\n' +
         '禁止流水账式复述任务结果；没有值得沉淀的经验时输出 {"entries": []}。\n' +
         '只输出严格 JSON：{"entries": ["一行经验"]}，最多 2 条，每条不超过 160 字。禁止其他文本。',
+      ),
       prompt: `【任务】\n${params.taskPrompt.slice(0, 2000)}\n\n【执行结果】\n${params.resultText.slice(0, 4000)}`,
       maxOutputTokens: 256,
       // info 蒸馏任务确定性输出（抽取 temp 0）

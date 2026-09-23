@@ -3,6 +3,7 @@ module.exports = {
   app: {
     getVersion: () => '0.0.0-test',
     getPath: () => '/tmp',
+    setPath: () => {},
     getName: () => 'yuan-platform',
     isReady: () => true,
     on: () => {},

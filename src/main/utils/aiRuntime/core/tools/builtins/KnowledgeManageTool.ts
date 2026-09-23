@@ -4,6 +4,10 @@ import type { ToolEntry } from '../types';
 import { aiLogger } from '../../../../logger';
 import { AIKnowledgeStore } from '../../../../nodeServer/store/ai/knowledge';
 import { reindexItem, reindexBase } from '../../../../ai/tools/repository/ReindexService';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** kb__manage 工具描述（目录覆盖优先） */
+const KB_MANAGE_DESC = '管理知识库内容（添加文件/删除文档/刷新索引），需要用户审批';
 
 // info 管理操作成功输出类型
 interface KbManageSuccessOutput {
@@ -32,12 +36,12 @@ export function createKbManageToolEntry(): ToolEntry {
   return {
     name: 'kb__manage',
     namespace: 'kb',
-    description: '管理知识库内容（添加文件/删除文档/刷新索引），需要用户审批',
+    description: catalogToolDesc('tool.kbManage', KB_MANAGE_DESC),
     defer: 'auto',
     applies: (scope) => scope.featureType === 'desktop' || scope.featureType === 'system',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tool: aiTool({
-      description: '管理知识库内容（添加文件/删除文档/刷新索引），需要用户审批',
+      description: KB_MANAGE_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: manageSchema as any,
       execute: async (input: {

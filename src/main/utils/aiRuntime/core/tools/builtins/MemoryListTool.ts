@@ -7,6 +7,10 @@ import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { MemoryService } from '../../memory/MemoryService';
 import { MEMORY_NAMESPACES } from '../../memory/types';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** memory__list 工具描述（目录覆盖优先） */
+const MEMORY_LIST_DESC = '浏览已沉淀的长期记忆列表，可按命名空间过滤';
 
 // info memory__list 输入 schema
 const memoryListSchema = z.object({
@@ -20,7 +24,7 @@ export function createMemoryListToolEntry(): ToolEntry {
   return {
     name: 'memory__list',
     namespace: 'memory',
-    description: '浏览已沉淀的长期记忆列表，可按命名空间过滤',
+    description: catalogToolDesc('tool.memoryList', MEMORY_LIST_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

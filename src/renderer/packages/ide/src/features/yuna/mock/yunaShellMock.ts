@@ -438,6 +438,8 @@ const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
+  'settings:agentBehaviorGet',
+  'settings:agentBehaviorSet',
   'promptCatalog:list',
   'promptCatalog:getOverride',
   'promptCatalog:setOverride',

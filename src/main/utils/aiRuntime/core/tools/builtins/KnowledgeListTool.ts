@@ -8,6 +8,10 @@ import type {
   AIKnowledgeModel,
   AIKnowledgeItem,
 } from '../../../../nodeServer/types/ai/knowledgeType';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** kb__list 工具描述（目录覆盖优先） */
+const KB_LIST_DESC = '获取知识库列表或特定知识库的目录索引';
 
 // info 树节点类型
 interface TreeNode {
@@ -30,12 +34,12 @@ export function createKbListToolEntry(): ToolEntry {
   return {
     name: 'kb__list',
     namespace: 'kb',
-    description: '获取知识库列表或特定知识库的目录索引',
+    description: catalogToolDesc('tool.kbList', KB_LIST_DESC),
     defer: 'auto',
     applies: (scope) => scope.featureType === 'desktop' || scope.featureType === 'system',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tool: aiTool({
-      description: '获取知识库列表或特定知识库的目录索引',
+      description: KB_LIST_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: kbListSchema as any,
       execute: async (input: { repositoryId?: string }) => {

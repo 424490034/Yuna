@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SettingsPromptPanel, type PromptCatalogItem } from './SettingsPromptPanel';
 
 /**
@@ -39,9 +39,28 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 		}
 	}, [shell]);
 
+	// info 首拉守卫：render 期间直接触发（部分调试时序下挂载 effects 不 flush，
+	// info render 触发不依赖 effect 提交时序；startedRef 保证仅发起一次）
+	const startedRef = useRef(false);
+	if (!startedRef.current) {
+		startedRef.current = true;
+		void loadList();
+	}
+
 	useEffect(() => {
 		void loadList();
 	}, [loadList]);
+
+	// info 兜底重试：冷启动 waitBackendReady 门控可能吞掉首次请求（请求挂起无响应），
+	// info 延迟二次拉取；幂等且仅在仍为空态时触发
+	useEffect(() => {
+		const timer = setTimeout(() => {
+			if (!loading && items.length === 0 && !error) {
+				void loadList();
+			}
+		}, 1500);
+		return () => clearTimeout(timer);
+	}, [loadList, loading, items.length, error]);
 
 	// info 订阅主进程广播：任意窗口改动覆盖后刷新本窗口面板（prompt_catalog_updated）
 	useEffect(() => {

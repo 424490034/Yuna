@@ -3,6 +3,10 @@ import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { aiLogger } from '../../../../logger';
 import { AIKnowledgeStore } from '../../../../nodeServer/store/ai/knowledge';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** kb__read 工具描述（目录覆盖优先） */
+const KB_READ_DESC = '分页读取知识库文档内容（8000 字/页），支持关键词过滤';
 
 // info 分页读取结果类型
 interface KbReadSuccessOutput {
@@ -36,12 +40,12 @@ export function createKbReadToolEntry(): ToolEntry {
   return {
     name: 'kb__read',
     namespace: 'kb',
-    description: '分页读取知识库文档内容（8000 字/页），支持关键词过滤',
+    description: catalogToolDesc('tool.kbRead', KB_READ_DESC),
     defer: 'auto',
     applies: (scope) => scope.featureType === 'desktop' || scope.featureType === 'system',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tool: aiTool({
-      description: '分页读取知识库文档内容（8000 字/页），支持关键词过滤',
+      description: KB_READ_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: readSchema as any,
       execute: async (input: {

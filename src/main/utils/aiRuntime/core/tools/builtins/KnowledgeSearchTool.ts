@@ -7,6 +7,11 @@ import { KnowledgeSearchService } from '../../../../ai/tools/repository/Knowledg
 import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingService';
 import { KnowledgeLockManager } from '../../KnowledgeLockManager';
 import type { AIKnowledgeItem } from '../../../../nodeServer/types/ai/knowledgeType';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** kb__search / kb__grep 工具描述（目录覆盖优先） */
+const KB_SEARCH_DESC = '语义搜索知识库内容，支持混合/向量/关键词三种模式';
+const KB_GREP_DESC = '在知识库中按关键词或正则表达式搜索匹配的知识项';
 
 // info 搜索结果项类型
 interface KbSearchResultItem {
@@ -66,13 +71,13 @@ export function createKbSearchToolEntry(): ToolEntry {
   return {
     name: 'kb__search',
     namespace: 'kb',
-    description: '语义搜索知识库内容，支持混合/向量/关键词三种模式',
+    description: catalogToolDesc('tool.kbSearch', KB_SEARCH_DESC),
     defer: 'auto',
     applies: (scope) =>
       scope.featureType === 'desktop' || scope.featureType === 'system',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tool: aiTool({
-      description: '语义搜索知识库内容，支持混合/向量/关键词三种模式',
+      description: KB_SEARCH_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: searchSchema as any,
       execute: async (input: {
@@ -229,13 +234,13 @@ export function createKbGrepToolEntry(): ToolEntry {
   return {
     name: 'kb__grep',
     namespace: 'kb',
-    description: '在知识库中按关键词或正则表达式搜索匹配的知识项',
+    description: catalogToolDesc('tool.kbGrep', KB_GREP_DESC),
     defer: 'auto',
     applies: (scope) =>
       scope.featureType === 'desktop' || scope.featureType === 'system',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tool: aiTool({
-      description: '在知识库中按关键词或正则表达式搜索匹配的知识项',
+      description: KB_GREP_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: grepSchema as any,
       execute: async (input: {

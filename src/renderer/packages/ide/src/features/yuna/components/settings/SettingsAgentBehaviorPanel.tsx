@@ -1,9 +1,15 @@
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization, AgentToolPermissionRule, ShellPermissionMode, ToolPermissionBehavior } from '../../types/agentSettingsTypes';
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
+
+/** 行为档位（persona 语气 / delegationBias 委派策略）读取形状（主进程 agentBehaviorCore 同构） */
+type AgentBehaviorState = {
+	personality: string;
+	delegationBias: string;
+};
 
 function newToolPermRuleId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -30,15 +36,110 @@ function removeToolPermissionRuleAt(list: AgentToolPermissionRule[], index: numb
 type Props = {
 	value: AgentCustomization;
 	onChange: (next: AgentCustomization) => void;
+	/** yunaShell（行为档位 RPC 读写；mock/缺失时行为档位卡不渲染） */
+	shell: NonNullable<Window['yunaShell']> | null;
 };
 
-export function SettingsAgentBehaviorPanel({ value, onChange }: Props) {
+export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 	const { t } = useI18n();
 	const v = { ...defaultAgentCustomization(), ...value };
 
 	const patch = (p: Partial<AgentCustomization>) => {
 		onChange({ ...v, ...p });
 	};
+
+	// info 行为档位状态（persona/delegationBias；主进程磁盘快照为唯一数据源）
+	const [behavior, setBehavior] = useState<AgentBehaviorState | null>(null);
+	const [behaviorSaving, setBehaviorSaving] = useState(false);
+
+	/** 拉取行为档位（RPC settings:agentBehaviorGet） */
+	const loadBehavior = useCallback(async () => {
+		if (!shell) {
+			return;
+		}
+		try {
+			const result = (await shell.invoke('settings:agentBehaviorGet', {})) as
+				| { ok?: boolean; behavior?: AgentBehaviorState }
+				| undefined;
+			if (result?.ok && result.behavior) {
+				setBehavior({
+					personality: String(result.behavior.personality ?? 'default'),
+					delegationBias: String(result.behavior.delegationBias ?? 'gated'),
+				});
+			}
+		} catch {
+			/* 读取失败保持 null，卡片区隐藏 */
+		}
+	}, [shell]);
+
+	// info 首拉守卫：render 期间直接触发（部分调试时序下挂载 effects 不 flush；
+	// info startedRef 保证仅发起一次）
+	const startedRef = useRef(false);
+	if (!startedRef.current) {
+		startedRef.current = true;
+		void loadBehavior();
+	}
+
+	useEffect(() => {
+		void loadBehavior();
+	}, [loadBehavior]);
+
+	// info 兜底重试：冷启动请求门控可能吞掉首次拉取，延迟二次读取（仍为空时幂等触发）
+	useEffect(() => {
+		const timer = setTimeout(() => {
+			if (behavior === null && shell) {
+				void loadBehavior();
+			}
+		}, 1500);
+		return () => clearTimeout(timer);
+	}, [loadBehavior, behavior, shell]);
+
+	/** 写入行为档位（单字段补丁；loading 期间禁止重复提交） */
+	const patchBehavior = useCallback(
+		async (patchPart: Partial<AgentBehaviorState>) => {
+			if (!shell || !behavior || behaviorSaving) {
+				return;
+			}
+			const next = { ...behavior, ...patchPart };
+			setBehaviorSaving(true);
+			try {
+				const result = (await shell.invoke('settings:agentBehaviorSet', { behavior: next })) as
+					| { ok?: boolean; behavior?: AgentBehaviorState }
+					| undefined;
+				if (result?.ok && result.behavior) {
+					setBehavior({
+						personality: String(result.behavior.personality ?? 'default'),
+						delegationBias: String(result.behavior.delegationBias ?? 'gated'),
+					});
+				}
+			} catch {
+				/* 失败保留本地态，下次操作覆盖 */
+			} finally {
+				setBehaviorSaving(false);
+			}
+		},
+		[shell, behavior, behaviorSaving],
+	);
+
+	/** persona 语气档位选项（default=零注入） */
+	const personaOptions = useMemo(
+		() => [
+			{ value: 'default', label: t('agentBehavior.personaDefault') },
+			{ value: 'friendly', label: t('agentBehavior.personaFriendly') },
+			{ value: 'pragmatic', label: t('agentBehavior.personaPragmatic') },
+		],
+		[t],
+	);
+
+	/** delegationBias 委派档位选项（gated=默认行为零注入） */
+	const delegationOptions = useMemo(
+		() => [
+			{ value: 'gated', label: t('agentBehavior.delegationGated') },
+			{ value: 'eager', label: t('agentBehavior.delegationEager') },
+			{ value: 'restrained', label: t('agentBehavior.delegationRestrained') },
+		],
+		[t],
+	);
 
 	const toolRuleBehaviorOptions = useMemo(
 		() => [
@@ -51,6 +152,36 @@ export function SettingsAgentBehaviorPanel({ value, onChange }: Props) {
 
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
+			{behavior ? (
+				<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
+					<div className="ref-settings-agent-card-title">
+						{t('agentBehavior.personaDelegationTitle')}
+					</div>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '8px 0 12px' }}>
+						{t('agentBehavior.personaDelegationDesc')}
+					</p>
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 4, marginBottom: 4 }}>
+						<span>{t('agentBehavior.personaLabel')}</span>
+						<VoidSelect
+							ariaLabel={t('agentBehavior.personaLabel')}
+							value={behavior.personality}
+							disabled={behaviorSaving}
+							onChange={(next) => void patchBehavior({ personality: next })}
+							options={personaOptions}
+						/>
+					</label>
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+						<span>{t('agentBehavior.delegationLabel')}</span>
+						<VoidSelect
+							ariaLabel={t('agentBehavior.delegationLabel')}
+							value={behavior.delegationBias}
+							disabled={behaviorSaving}
+							onChange={(next) => void patchBehavior({ delegationBias: next })}
+							options={delegationOptions}
+						/>
+					</label>
+				</div>
+			) : null}
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
 				<div className="ref-settings-agent-card-title">
 					{t('agentBehavior.executionTitle')}

@@ -3,6 +3,21 @@ import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { aiLogger } from '../../../../logger';
 import { webSearchService } from '../../../../ai/tools/openclaw/web/WebSearchService';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** web__fetch entry 完整描述（目录覆盖优先） */
+const WEB_FETCH_DESC =
+  'Fetch the readable content from one or more known web page URLs. ' +
+  'Redirects are followed automatically. ' +
+  'Use this when you already have specific URLs from the user, prior context, or web__search. ' +
+  "Don't use this when you only have a topic or question; call web__search first. " +
+  'Cite sources by URL in your final answer.';
+/** web__search entry 完整描述（目录覆盖优先） */
+const WEB_SEARCH_DESC =
+  'Search the web for current information, news, and real-time data. ' +
+  'Use this when the user asks about recent events, current prices, or live data. ' +
+  'You may call this multiple times with different queries to broaden coverage. ' +
+  'Cite sources by URL in your final answer.';
 
 // 定义 web__search 工具的输入 Schema
 const webSearchInputSchema = z.object({
@@ -156,12 +171,7 @@ export function createWebFetchToolEntry(): ToolEntry {
   return {
     name: 'web__fetch',
     namespace: 'web',
-    description:
-      'Fetch the readable content from one or more known web page URLs. ' +
-      'Redirects are followed automatically. ' +
-      'Use this when you already have specific URLs from the user, prior context, or web__search. ' +
-      "Don't use this when you only have a topic or question; call web__search first. " +
-      'Cite sources by URL in your final answer.',
+    description: catalogToolDesc('tool.webFetch', WEB_FETCH_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -232,11 +242,7 @@ export function createWebSearchToolEntry(): ToolEntry {
   return {
     name: 'web__search',
     namespace: 'web',
-    description:
-      'Search the web for current information, news, and real-time data. ' +
-      'Use this when the user asks about recent events, current prices, or live data. ' +
-      'You may call this multiple times with different queries to broaden coverage. ' +
-      'Cite sources by URL in your final answer.',
+    description: catalogToolDesc('tool.webSearch', WEB_SEARCH_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

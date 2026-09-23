@@ -40,6 +40,11 @@ const CATEGORY_I18N_KEYS: Record<string, string> = {
 	plan: 'settings.prompt.category.plan',
 	delivery: 'settings.prompt.category.delivery',
 	creator: 'settings.prompt.category.creator',
+	runtime: 'settings.prompt.category.runtime',
+	team: 'settings.prompt.category.team',
+	tool: 'settings.prompt.category.tool',
+	persona: 'settings.prompt.category.persona',
+	delegation: 'settings.prompt.category.delegation',
 };
 
 /** 面板根容器（两栏主从骨架） */
@@ -147,6 +152,13 @@ export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOve
 			<p className="ref-settings-lead">{t('settings.prompt.lead')}</p>
 			{loading && items.length === 0 ? (
 				<p className="ref-settings-lead">{t('settings.prompt.loading')}</p>
+			) : items.length === 0 && !error ? (
+				<div>
+					<p className="ref-settings-lead">{t('settings.prompt.empty')}</p>
+					<Button className="ref-prompt-btn" onClick={onReload}>
+						{t('settings.prompt.retry')}
+					</Button>
+				</div>
 			) : (
 				<div className="ref-prompt-layout">
 					<div className="ref-prompt-list" role="listbox" aria-label={t('settings.prompt.listAria')}>

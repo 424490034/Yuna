@@ -5,6 +5,10 @@ import { tool as aiTool } from 'ai';
 import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { MemoryService } from '../../memory/MemoryService';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** memory__delete 工具描述（目录覆盖优先） */
+const MEMORY_DELETE_DESC = '删除一条长期记忆（用于清理过时或错误的记忆）';
 
 // info memory__delete 输入 schema
 const memoryDeleteSchema = z.object({
@@ -15,7 +19,7 @@ export function createMemoryDeleteToolEntry(): ToolEntry {
   return {
     name: 'memory__delete',
     namespace: 'memory',
-    description: '删除一条长期记忆（用于清理过时或错误的记忆）',
+    description: catalogToolDesc('tool.memoryDelete', MEMORY_DELETE_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

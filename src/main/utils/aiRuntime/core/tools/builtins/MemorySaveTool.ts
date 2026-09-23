@@ -6,6 +6,10 @@ import { z } from 'zod';
 import type { ToolEntry } from '../types';
 import { MemoryService } from '../../memory/MemoryService';
 import { MEMORY_NAMESPACES } from '../../memory/types';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** memory__save 工具描述（目录覆盖优先） */
+const MEMORY_SAVE_DESC = '沉淀一条长期记忆到本地文件，跨会话保留。用于记录用户偏好、项目事实、行为反馈等';
 
 // info memory__save 输入 schema
 const memorySaveSchema = z.object({
@@ -38,7 +42,7 @@ export function createMemorySaveToolEntry(): ToolEntry {
   return {
     name: 'memory__save',
     namespace: 'memory',
-    description: '沉淀一条长期记忆到本地文件，跨会话保留。用于记录用户偏好、项目事实、行为反馈等',
+    description: catalogToolDesc('tool.memorySave', MEMORY_SAVE_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

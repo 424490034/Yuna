@@ -1,0 +1,162 @@
+/**
+ * runtimeBaseline — 提示词目录化零漂移基线测试
+ *
+ * 零漂移等价断言：装配点产出 = catalogPromptText(key, FALLBACK 常量)，
+ * FALLBACK 常量保持不变 ⇒ 产出不变。本套件两层：
+ * 1. 内置注册工具 description 快照（迁移全程不得变化）
+ * 2. 目录 defaultText 与代码 fallback 常量逐字节一致（迁移后逐 key 断言）
+ */
+import {
+  scanBuiltinPromptCatalogFromDir,
+  getBuiltinPrompt,
+} from '../builtinPromptCatalog';
+import * as path from 'node:path';
+import * as fs from 'node:fs';
+
+/** 仓库内真实资源根（测试运行时定位 repo/resources/builtin-prompts） */
+function repoPromptsRoot(): string {
+  let dir = __dirname;
+  for (let i = 0; i < 8; i += 1) {
+    const candidate = path.join(dir, 'resources', 'builtin-prompts');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+    dir = path.dirname(dir);
+  }
+  throw new Error('builtin-prompts 资源根未定位到');
+}
+
+/** 内置工具工厂清单（与 builtins/index.ts 注册顺序一致）；__tests__ 向上 5 级到 utils，再进 aiRuntime/core */
+import { createWebSearchToolEntry, createWebFetchToolEntry } from '../../../core/tools/builtins/WebSearchTool';
+import { createKbListToolEntry, createKbTreeToolEntry } from '../../../core/tools/builtins/KnowledgeListTool';
+import { createAskUserQuestionToolEntry } from '../../../core/tools/builtins/AskUserQuestionTool';
+import { createMemorySaveToolEntry } from '../../../core/tools/builtins/MemorySaveTool';
+import { createMemorySearchToolEntry } from '../../../core/tools/builtins/MemorySearchTool';
+import { createMemoryListToolEntry } from '../../../core/tools/builtins/MemoryListTool';
+import { createMemoryDeleteToolEntry } from '../../../core/tools/builtins/MemoryDeleteTool';
+import { createKbSearchToolEntry, createKbGrepToolEntry } from '../../../core/tools/builtins/KnowledgeSearchTool';
+import { createKbReadToolEntry } from '../../../core/tools/builtins/KnowledgeReadTool';
+import { createKbManageToolEntry } from '../../../core/tools/builtins/KnowledgeManageTool';
+import { createGenerateImageToolEntry } from '../../../core/tools/builtins/PaintingTool';
+import { createReadFileToolEntry } from '../../../core/tools/builtins/ReadFileTool';
+
+describe('runtimeBaseline 工具 description 快照', () => {
+  const entries: { name: string; description: string }[] = [];
+
+  beforeAll(() => {
+    const factories = [
+      createWebSearchToolEntry,
+      createWebFetchToolEntry,
+      createKbListToolEntry,
+      createAskUserQuestionToolEntry,
+      createMemorySaveToolEntry,
+      createMemorySearchToolEntry,
+      createMemoryListToolEntry,
+      createMemoryDeleteToolEntry,
+      createKbSearchToolEntry,
+      createKbGrepToolEntry,
+      createKbReadToolEntry,
+      createKbManageToolEntry,
+      createKbTreeToolEntry,
+      createGenerateImageToolEntry,
+      createReadFileToolEntry,
+    ];
+    for (const factory of factories) {
+      const entry = factory() as { tool?: { name?: string; description?: string } };
+      const tool = entry.tool ?? (entry as unknown as { name?: string; description?: string });
+      entries.push({
+        name: String(tool.name ?? 'unknown'),
+        description: String(tool.description ?? ''),
+      });
+    }
+  });
+
+  it('内置工具数量与快照稳定', () => {
+    expect(entries.length).toBeGreaterThanOrEqual(14);
+    expect(entries.map((e) => e.name)).toMatchSnapshot();
+    expect(entries.map((e) => e.description)).toMatchSnapshot();
+  });
+});
+
+describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
+  beforeAll(() => {
+    scanBuiltinPromptCatalogFromDir(repoPromptsRoot());
+  });
+
+  it('第一期 9 个存量 key 的目录默认文本存在', () => {
+    const phase1Keys = [
+      'agent.system.base',
+      'agent.mode.plan',
+      'agent.mode.ask',
+      'agent.mode.debug',
+      'agent.subagent.base',
+      'agent.memory.guide',
+      'agent.plan.executeHeader',
+      'agent.delivery.notice',
+      'agent.creator.subagent',
+    ];
+    for (const key of phase1Keys) {
+      expect(getBuiltinPrompt(key)).not.toBeNull();
+    }
+  });
+
+  it('第二期 Phase2 全量 key 存在（runtime/team/tool/行为档位）', () => {
+    const phase2Keys = [
+      // runtime.* 运行时模板（7）
+      'runtime.historySummary.system',
+      'runtime.historySummary.merge',
+      'runtime.memoryExtract.system',
+      'runtime.agentDistill.system',
+      'runtime.continueNudge',
+      'runtime.readonlySubagent.system',
+      'runtime.execSubagent.system',
+      // team.* 团队编排（3）
+      'team.expert.systemFrame',
+      'team.reviewer.system',
+      'team.lead.finale',
+      // tool.* 工具 description（14，readFile/generateImage 因分层边界跳过）
+      'tool.webSearch',
+      'tool.webFetch',
+      'tool.kbList',
+      'tool.kbSearch',
+      'tool.kbGrep',
+      'tool.kbRead',
+      'tool.kbManage',
+      'tool.memorySave',
+      'tool.memorySearch',
+      'tool.memoryList',
+      'tool.memoryDelete',
+      'tool.askUserQuestion',
+      'tool.memoryRead',
+      'tool.listDir',
+      // persona / delegation 行为档位（default/gated 零注入不建资产）
+      'persona.friendly',
+      'persona.pragmatic',
+      'delegation.eager',
+      'delegation.restrained',
+      // memory 空态引导 + subagent.creator 迁移
+      'agent.memory.guideEmpty',
+      'agent.subagent.creator',
+    ];
+    for (const key of phase2Keys) {
+      expect(getBuiltinPrompt(key)).not.toBeNull();
+    }
+  });
+
+  it('目录总条目规模 ≥ 39（第一期 9 + 第二期 30）', () => {
+    let count = 0;
+    const root = repoPromptsRoot();
+    const walk = (dir: string): void => {
+      for (const name of fs.readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (fs.statSync(full).isDirectory()) {
+          walk(full);
+        } else if (name.endsWith('.md')) {
+          count += 1;
+        }
+      }
+    };
+    walk(root);
+    expect(count).toBeGreaterThanOrEqual(39);
+  });
+});

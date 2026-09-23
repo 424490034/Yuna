@@ -368,6 +368,32 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true };
     }
 
+    // info agent 行为档位读取（persona 语气 / delegationBias 委派策略）
+    case 'settings:agentBehaviorGet': {
+      const { readAgentBehavior } = await import(
+        '../../../aiRuntime/ide/prompts/agentBehaviorCore'
+      );
+      return { ok: true, behavior: readAgentBehavior() };
+    }
+
+    // info agent 行为档位写入（归一后落盘；失效线程级提示词快照 + 广播，新轮生效）
+    case 'settings:agentBehaviorSet': {
+      const { normalizeAgentBehavior } = await import(
+        '../../../aiRuntime/ide/prompts/agentBehaviorCore'
+      );
+      const behavior = normalizeAgentBehavior(payload.behavior);
+      const { settingsStore } = await import('./settingsRpc');
+      const { StoreStorageKey } = await import('../../../../consts');
+      const snapshot =
+        (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown> | undefined) ?? {};
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+        ...snapshot,
+        agentBehavior: behavior,
+      });
+      await notifyPromptCatalogChanged();
+      return { ok: true, behavior };
+    }
+
     // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）
     case 'workspaceAgent:resetYunaDir': {
       // info 重置目标按调用窗口生效根解析

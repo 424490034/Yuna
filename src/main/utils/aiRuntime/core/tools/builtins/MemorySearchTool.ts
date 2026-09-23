@@ -24,11 +24,16 @@ const memorySearchSchema = z.object({
     .describe('返回结果数量'),
 });
 
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** memory__search 工具描述（目录覆盖优先） */
+const MEMORY_SEARCH_DESC = '关键词检索已沉淀的长期记忆，返回相关记忆的名称和描述';
+
 export function createMemorySearchToolEntry(): ToolEntry {
   return {
     name: 'memory__search',
     namespace: 'memory',
-    description: '关键词检索已沉淀的长期记忆，返回相关记忆的名称和描述',
+    description: catalogToolDesc('tool.memorySearch', MEMORY_SEARCH_DESC),
     defer: 'auto',
     applies: () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

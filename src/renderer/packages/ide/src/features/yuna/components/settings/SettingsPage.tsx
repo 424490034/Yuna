@@ -1726,7 +1726,7 @@ export function SettingsPage({
 
 						{nav === 'agents' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsAgentBehaviorPanel value={agentCustomization} onChange={onChangeAgentCustomization} />
+								<SettingsAgentBehaviorPanel value={agentCustomization} onChange={onChangeAgentCustomization} shell={shell} />
 							</Suspense>
 						) : null}
 

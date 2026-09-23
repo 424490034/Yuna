@@ -25,6 +25,7 @@ import {
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
+import { interpolatePromptVars, resolvePromptText, type PromptOverrideMap } from '../prompts/builtinPromptCatalog';
 import {
   buildIdeThinkingApply,
   type IdeThinkingApply,
@@ -547,17 +548,34 @@ function buildRoleScope(
   };
 }
 
-/**
- * 专家 system prompt（团队协作语境 + 角色职责注入）
- */
+/** 团队目录文本取值（覆盖优先；目录缺失回退 fallback；缺参保留占位可观测） */
+function teamPromptText(key: string, fallback: string, vars?: Record<string, string>): string {
+  // info 惰性 require：promptCatalogStore 携带 electron 主进程启动链，静态引入会拖垮纯 Node 测试环境
+  let overrides: PromptOverrideMap = {};
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readPromptOverridesSafe } = require('../prompts/promptCatalogStore') as {
+      readPromptOverridesSafe: () => PromptOverrideMap;
+    };
+    overrides = readPromptOverridesSafe();
+  } catch {
+    overrides = {};
+  }
+  const resolved = resolvePromptText(key, overrides);
+  const raw = resolved?.text ?? fallback;
+  return vars ? interpolatePromptVars(raw, vars) : raw;
+}
+
+/** 专家 system prompt（团队协作语境 + 角色职责注入；框架文本目录覆盖优先） */
 function buildExpertSystemPrompt(expert: IdeTeamExpert): string {
-  return [
-    `你是 IDE 团队中的专家「${expert.name}」（角色：${expert.roleType}）。`,
-    // info 语言跟随（team 模式块）：全部自然语言输出跟随用户请求语言，非固定中文
-    '与团队其他专家协作完成任务，输出聚焦、务实；全部叙述使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。',
-    '需要工作区信息时可调用工具检索；不要重复执行其他专家已完成的工作。',
-    expert.systemPrompt,
-  ]
+  const frame = teamPromptText(
+    'team.expert.systemFrame',
+    `你是 IDE 团队中的专家「${expert.name}」（角色：${expert.roleType}）。\n` +
+      '与团队其他专家协作完成任务，输出聚焦、务实；全部叙述使用与用户请求一致的语言（默认中文），技术名词/标识符/命令保持原文。\n' +
+      '需要工作区信息时可调用工具检索；不要重复执行其他专家已完成的工作。',
+    { expertName: expert.name, roleType: expert.roleType },
+  );
+  return [frame, expert.systemPrompt]
     .filter((s) => s.trim().length > 0)
     .join('\n');
 }
@@ -2688,7 +2706,12 @@ async function runReviews(ctx: TeamRuntimeContext): Promise<string[]> {
       ctx,
       reviewer,
       buildExpertSystemPrompt(reviewer),
-      `你是 ${reviewer.name}，本次团队协作的交付评审人。请评审各专家产出的正确性、回归风险与质量。\n\n` +
+      teamPromptText(
+        'team.reviewer.system',
+        `你是 ${reviewer.name}，本次团队协作的交付评审人。请评审各专家产出的正确性、回归风险与质量。`,
+        { reviewerName: reviewer.name },
+      ) +
+        '\n\n' +
         // info 澄清后需求优先（effectiveUserText 全链路传播）：澄清过的关键决策评审员必须可见
         `【用户需求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
         `【计划摘要】\n${clampTeamPacketText(ctx.record.planSummary)}\n\n` +
@@ -2748,7 +2771,11 @@ async function runLeadSynthesis(
     lead,
     buildExpertSystemPrompt(lead),
     [
-      `你是 ${lead.name}，本次协作的 Team Lead。所有专家已完成各自的任务。`,
+      teamPromptText(
+        'team.lead.finale',
+        `你是 ${lead.name}，本次协作的 Team Lead。所有专家已完成各自的任务。`,
+        { leadName: lead.name },
+      ),
       '请基于用户的原始诉求和每位专家的输出，给用户写一段收尾陈述。',
       '要求：',
       '- 直接面向用户说话，不要复述任务分派过程。',

@@ -5,6 +5,11 @@
 import { tool as aiTool } from 'ai';
 import { z } from 'zod';
 import type { ToolEntry } from '../types';
+import { catalogToolDesc } from './catalogToolDesc';
+
+/** askUserQuestion 工具描述（目录覆盖优先） */
+const ASK_USER_QUESTION_DESC =
+  '向用户提出结构化问题以收集信息。使用场景：1. 需要用户做出选择时；2. 需要澄清模糊意图时；3. 需要确认关键决策时。支持单选和多选，最多4个问题，每个问题2-4个选项。';
 
 // info 单个选项 Schema
 const optionSchema = z.object({
@@ -78,13 +83,11 @@ export function createAskUserQuestionToolEntry(): ToolEntry {
   return {
     name: 'askUserQuestion',
     namespace: 'builtin',
-    description:
-      '向用户提出结构化问题以收集信息。使用场景：1. 需要用户做出选择时；2. 需要澄清模糊意图时；3. 需要确认关键决策时。支持单选和多选，最多4个问题，每个问题2-4个选项。',
+    description: catalogToolDesc('tool.askUserQuestion', ASK_USER_QUESTION_DESC),
     defer: 'never',
     applies: () => true,
     tool: aiTool({
-      description:
-        '向用户提出结构化问题以收集信息。使用场景：1. 需要用户做出选择时；2. 需要澄清模糊意图时；3. 需要确认关键决策时。支持单选和多选，最多4个问题，每个问题2-4个选项。',
+      description: ASK_USER_QUESTION_DESC,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       inputSchema: askUserQuestionSchema as any,
       // info F36: 始终需要用户审批
