@@ -775,7 +775,10 @@ async function runLeadPlanningWithClarification(
   if (failNote) {
     failNote.fatalError = undefined;
   }
-  const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, lead));
+  const resolution = resolveIdeModelRuntimeConfig(
+    resolveExpertModelId(ctx, lead),
+    ctx.record.threadId,
+  );
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] lead「${lead.name}」模型解析失败: ${resolution.error}`);
     // info 显式失败事件：渲染层 toast 提示用户模型不可用（原仅日志，前端零感知）
@@ -1074,7 +1077,10 @@ async function runExpertCompletion(
 ): Promise<string | null> {
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
-  const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, expert));
+  const resolution = resolveIdeModelRuntimeConfig(
+    resolveExpertModelId(ctx, expert),
+    ctx.record.threadId,
+  );
   if (!resolution.ok) {
     aiLogger.warn(`[ide-team] 专家「${expert.name}」模型解析失败: ${resolution.error}`);
     // info 显式失败事件：评审/汇总/直答等 completion 链路失败对用户可见（原仅日志）
@@ -1446,7 +1452,10 @@ async function runExpertTask(
 
   // info OAuth 凭证临期时先刷新（失败不阻断，沿用旧 token）
   await ensureFreshIdeProviderToken(resolveExpertModelId(ctx, expert));
-  const resolution = resolveIdeModelRuntimeConfig(resolveExpertModelId(ctx, expert));
+  const resolution = resolveIdeModelRuntimeConfig(
+    resolveExpertModelId(ctx, expert),
+    ctx.record.threadId,
+  );
   if (!resolution.ok) {
     task.status = 'failed';
     task.result = `模型解析失败: ${resolution.error}`;

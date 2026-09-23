@@ -9,8 +9,10 @@ import {
   type ProviderIdentitySettings,
 } from '../providerIdentityRuntime';
 
-/** opencode 会话 ID 格式：ses_ 前缀 + 26 位 [A-Za-z0-9_-] */
-const OPENCODE_SESSION_PATTERN = /^ses_[A-Za-z0-9_-]{26}$/;
+/** opencode 会话 ID 格式：ses_ 前缀 + 12 位小写十六进制 + 14 位 [0-9A-Za-z] */
+const OPENCODE_SESSION_PATTERN = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
+/** opencode 请求 ID 格式：msg_ 前缀 + 12 位小写十六进制 + 14 位 [0-9A-Za-z] */
+const OPENCODE_REQUEST_PATTERN = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 
 /** preset 推断与字段回退 */
 describe('resolveProviderIdentitySettings', () => {
@@ -114,20 +116,25 @@ describe('deriveOpencodeThreadIdSessionId', () => {
   });
 });
 
-/** opencode 请求头构造：会话头注入与每线程优先级 */
+/** opencode 请求头构造：完整客户端指纹注入与每线程优先级 */
 describe('buildProviderIdentityHeaders opencode', () => {
-  it('injects ses_ fallback session header without explicit sessionId', () => {
+  it('injects full opencode fingerprint with ses_ fallback ids without explicit sessionId', () => {
     const headers = buildProviderIdentityHeaders({ preset: 'opencode' });
     expect(headers['x-opencode-session']).toMatch(OPENCODE_SESSION_PATTERN);
+    expect(headers['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
+    expect(headers['x-opencode-client']).toBe('cli');
+    expect(headers['x-opencode-project']).toBe('global');
     expect(headers['User-Agent']).toBe(`opencode/${OPENCODE_EMULATED_VERSION}`);
     expect(headers['x-app']).toBeUndefined();
     expect(headers['x-client-app']).toBeUndefined();
     expect(headers['originator']).toBeUndefined();
   });
 
-  it('prefers per-thread sessionId for opencode preset', () => {
+  it('prefers per-thread sessionId for opencode preset and derives request id from it', () => {
     const headers = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', 'ses_thread-1');
     expect(headers['x-opencode-session']).toBe('ses_thread-1');
+    expect(headers['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
+    expect(headers['x-opencode-request']).not.toBe('ses_thread-1');
   });
 
   it('falls back to ses_ id when explicit sessionId is blank', () => {
@@ -135,9 +142,28 @@ describe('buildProviderIdentityHeaders opencode', () => {
     expect(headers['x-opencode-session']).toMatch(OPENCODE_SESSION_PATTERN);
   });
 
+  it('derives deterministic session/request ids per threadId, distinct across threads', () => {
+    const threadSessionA = deriveOpencodeThreadIdSessionId('thread-a');
+    const first = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionA);
+    const second = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionA);
+    const threadSessionB = deriveOpencodeThreadIdSessionId('thread-b');
+    const other = buildProviderIdentityHeaders({ preset: 'opencode' }, '1.2.3', threadSessionB);
+    expect(first['x-opencode-request']).toBe(second['x-opencode-request']);
+    expect(first['x-opencode-request']).not.toBe(other['x-opencode-request']);
+    expect(first['x-opencode-request']).toMatch(OPENCODE_REQUEST_PATTERN);
+  });
+
   it('keeps legacy uuid session header for claude-code even with sessionId', () => {
     const headers = buildProviderIdentityHeaders({ preset: 'claude-code' }, '1.2.3', 'ses_thread-1');
     expect(headers['X-Claude-Code-Session-Id']).not.toBe('ses_thread-1');
+  });
+
+  it('does not emit opencode-only headers for claude-code preset', () => {
+    const headers = buildProviderIdentityHeaders({ preset: 'claude-code' }, '1.2.3', 'ses_thread-1');
+    expect(headers['x-opencode-session']).toBeUndefined();
+    expect(headers['x-opencode-request']).toBeUndefined();
+    expect(headers['x-opencode-client']).toBeUndefined();
+    expect(headers['x-opencode-project']).toBeUndefined();
   });
 });
 

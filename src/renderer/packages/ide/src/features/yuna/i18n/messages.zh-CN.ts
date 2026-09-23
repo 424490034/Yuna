@@ -2261,6 +2261,8 @@ export const messagesZhCN: Record<string, string> = {
   'agent.asyncJob.statusFailed': '失败',
   'agent.asyncJob.settled': '后台任务已完成（{{label}}），点击查看',
   'agent.asyncJob.settleFailed': '后台任务失败（{{label}}），点击查看',
+  'agent.asyncJob.expand': '展开结果',
+  'agent.asyncJob.collapse': '收起结果',
   'agent.session.kicker': '多智能体',
   'agent.session.title': 'Agents / Tasks',
   'agent.session.emptyTitle': '还没有子 Agent',

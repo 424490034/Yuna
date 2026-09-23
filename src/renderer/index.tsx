@@ -56,11 +56,10 @@ function renderApp(App: React.ComponentType): void {
   );
 }
 
-// info 异步引导：主应用界面固定简体中文，先注入 Monaco 中文语言包（编辑器右键菜单等内置 UI 汉化），
-// 再动态导入 App 渲染，保证注入先于 monaco 模块求值
+// info 异步引导：主应用界面固定简体中文，先加载 Monaco 官方中文语言包（编辑器右键菜单等内置 UI 汉化），
+// 再动态导入 App 渲染，保证语言包先于 monaco 模块求值
 void (async () => {
-  const nlsAdapter = await import('monaco-editor-nls-adapter');
-  await nlsAdapter.initAsync('zh-hans');
+  await import('monaco-editor/esm/nls.messages.zh-cn.js');
   const { default: App } = await import('./App');
   renderApp(App);
 })();

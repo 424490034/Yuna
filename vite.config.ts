@@ -2,8 +2,6 @@ import { defineConfig, createLogger, Logger, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import renderer from 'vite-plugin-electron-renderer';
-import { vitePlugin as monacoNlsVitePlugin } from 'monaco-editor-nls-adapter';
-import { createMonacoNlsBareCallPlugin, createMonacoNlsAdapterEsmPlugin } from './scripts/vite-plugin-monaco-nls-bare';
 import { resolve } from 'path';
 import fs from 'fs';
 import net from 'net';
@@ -235,14 +233,8 @@ export default defineConfig({
     // info 此处将 crypto 的 shim 替换为惰性 webcrypto 透传桩，
     // info 恢复 Vite 7 时代“导入不报错、未使用的能力不受影响”的行为。
     createTransformProgressPlugin(),
-    // info Monaco 内置 UI 汉化（右键菜单/命令面板等）：适配器重写 nls 导入并为 nls. 前缀调用注入模块路径，
-    // languages 限定仅打包 zh-hans 语言包（其余语言回退英文）
-    monacoNlsVitePlugin({ languages: ['zh-hans'] }) as Plugin,
-    // info 伴生插件：补齐裸 localize/localize2 调用路径注入与 getNLS* 导入指回（适配器未覆盖的 0.52.x 调用形态）
-    createMonacoNlsBareCallPlugin(),
-    // info 伴生插件：适配器 index/lite/proxy 三个 CJS 文件 ESM 化（该包为假 ESM 且在 optimizeDeps.exclude
-    // 中，dev 下源形态进浏览器会因裸 require 抛 ReferenceError 导致白屏；须注册在语言包裁剪之后）
-    createMonacoNlsAdapterEsmPlugin(),
+    // info Monaco 内置 UI 汉化改为官方方案：渲染入口在 monaco 模块求值前动态导入官方语言包，
+    // info 不再需要构建期 nls 源码改写插件
     react(),
     electron([
       {
@@ -382,10 +374,9 @@ export default defineConfig({
     // 保持 resolve 为空，避免误导开发者使用别名
   },
 
-  // info Monaco NLS 汉化依赖构建期 transform 改写源码，
-  // 两者均排除出依赖预打包（预打包产物绕过插件 transform 会导致 dev 模式汉化失效）
+  // info Monaco 体积庞大且 ESM 模块众多，排除出依赖预打包以保持既有开发态行为
   optimizeDeps: {
-    exclude: ['monaco-editor', 'monaco-editor-nls-adapter'],
+    exclude: ['monaco-editor'],
   },
 
   server: {

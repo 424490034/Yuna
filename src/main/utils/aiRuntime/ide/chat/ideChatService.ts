@@ -1400,14 +1400,6 @@ export async function generateIdeThreadTitle(
     if (!resolution.ok) {
       return null;
     }
-    // info 身份预设请求头注入（与主轮同语义）：覆盖归并后的身份域随标题请求下发
-    resolution.config.headers = {
-      ...buildProviderIdentityHeaders(
-        resolution.providerIdentity,
-        app.getVersion(),
-      ),
-      ...(resolution.config.headers ?? {}),
-    };
     const res = await generateText({
       model: createLanguageModel(resolution.config),
       system: THREAD_TITLE_SYSTEM_PROMPT,
@@ -1630,7 +1622,7 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
  * 读取「身份预设」域设置（渲染层经 settings:set 写在快照顶层 providerIdentity 键，非 agent 域）。
  * 非对象形状时返回 undefined，由身份运行时回退默认预设。
  */
-function readProviderIdentitySettings(): ProviderIdentitySettings | undefined {
+export function readProviderIdentitySettings(): ProviderIdentitySettings | undefined {
   try {
     const snapshot = ideSettingsStore.get(
       StoreStorageKey.IdeYunaSettingsStore,
@@ -1838,6 +1830,7 @@ function loadUserCommands(): AgentPrepCommand[] {
 /**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
  * @param workspaceFiles 可选的工作区文件列表（同轮已枚举时传入复用；缺省时内部自枚举）
+ * @param threadId 会话线程 id（透传用于记忆角色模型解析派生每线程稳定 opencode 会话/请求 id）
  * @returns systemAppend 追加块（跨轮稳定内容）+ turnContextBlocks 轮次易变块（git 快照/记忆召回，
  *          注入到最后一条 user 消息而非 system，保住前缀缓存）+ 处理后的用户文本 + 可读资源根
  */
@@ -1845,6 +1838,7 @@ async function buildTurnSystemAppend(
   workspaceRoot: string,
   userText: string,
   workspaceFiles?: string[],
+  threadId?: string,
 ): Promise<{
   systemAppend: string | null;
   turnContextBlocks: string[];
@@ -1963,6 +1957,7 @@ async function buildTurnSystemAppend(
         // info 记忆角色模型优先（设置页 roleModels.memory），未配置回退主对话模型
         const resolution = resolveIdeModelRuntimeConfig(
           resolveIdeAuxiliaryModelId('memory'),
+          threadId,
         );
         const relevantBlock =
           resolution.ok && 'config' in resolution
@@ -5307,8 +5302,8 @@ export async function buildIdeToolSet(
               const isContinuation = subRound > 1;
               try {
               // info 模型继承（options 透传）：子代理回退本轮主对话模型，
-              // 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
-              const resolution = resolveIdeModelRuntimeConfig(threadModelId);
+              // info 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
+              const resolution = resolveIdeModelRuntimeConfig(threadModelId, threadId);
               if (!resolution.ok) {
                 subTimeoutManager.stop();
                 subAgentRegistry.finish(
@@ -5440,7 +5435,7 @@ export async function buildIdeToolSet(
                       workspaceRoot,
                       query: task.prompt.slice(0, 2000),
                       config:
-                        resolveIdeAuxiliaryModelConfig('memory') ??
+                        resolveIdeAuxiliaryModelConfig('memory', threadId) ??
                         resolution.config,
                       memoryDirOverride: agentDir,
                       label: 'Relevant agent memories',
@@ -7203,20 +7198,45 @@ function resolveIdeAuxiliaryModelId(role: IdeAuxiliaryRole): string | undefined 
 /**
  * 解析辅助角色模型的运行时配置：仅当该角色显式配置且解析成功时返回 config，
  * 否则返回 null（消费点回落主对话模型 config，保证单模型场景零行为变化）。
+ * @param threadId 会话线程 id（透传用于身份头派生每线程稳定 opencode 会话/请求 id）
  */
 function resolveIdeAuxiliaryModelConfig(
   role: IdeAuxiliaryRole,
+  threadId?: string,
 ): AIAssistantRuntimeConfig | null {
   const modelId = resolveIdeAuxiliaryModelId(role);
   if (!modelId) {
     return null;
   }
-  const resolution = resolveIdeModelRuntimeConfig(modelId);
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
   return resolution.ok && 'config' in resolution ? resolution.config : null;
+}
+
+/**
+ * 将身份预设请求头并入解析配置（身份头在底层，账户/OAuth 自定义头覆盖同键）
+ */
+function applyIdentityHeadersToResolution(
+  resolution: IdeModelResolution,
+  identityHeaders: Record<string, string>,
+): IdeModelResolution {
+  if (!resolution.ok) {
+    return resolution;
+  }
+  return {
+    ...resolution,
+    config: {
+      ...resolution.config,
+      headers: {
+        ...identityHeaders,
+        ...(resolution.config.headers ?? {}),
+      },
+    },
+  };
 }
 
 export function resolveIdeModelRuntimeConfig(
   modelId?: string,
+  threadId?: string,
 ): IdeModelResolution {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
@@ -7247,6 +7267,13 @@ export function resolveIdeModelRuntimeConfig(
     identityOverride,
   );
 
+  // info 身份预设请求头（覆盖归并后的「身份预设」域；opencode 预设按线程派生稳定会话/请求 id）
+  const identityHeaders = buildProviderIdentityHeaders(
+    providerIdentity,
+    app.getVersion(),
+    threadId ? deriveOpencodeThreadIdSessionId(threadId) : undefined,
+  );
+
   // info 平台（OpenClaw）账户解析：桥接/已迁移/无本地凭证条目优先走平台账户，
   // info 未命中时回退本地 provider 解析（保持存量行为不变）
   ensureOpenClawAccountCacheFresh();
@@ -7264,7 +7291,10 @@ export function resolveIdeModelRuntimeConfig(
     getCachedOpenClawAccounts(),
   );
   if (platformConfig) {
-    return buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity);
+    return applyIdentityHeadersToResolution(
+      buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity),
+      identityHeaders,
+    );
   }
 
   if (!provider) {
@@ -7347,35 +7377,38 @@ export function resolveIdeModelRuntimeConfig(
   // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 high 默认开启思考）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
 
-  return {
-    ok: true,
-    config: {
-      providerKey: provider.id,
-      accountId: entry.id,
-      modelId: requestName,
-      modelRef: `${provider.id}/${requestName}`,
-      baseUrl: isCodexOauth
-        ? 'https://chatgpt.com/backend-api/codex'
-        : (provider.baseURL ?? '').trim() || oauthBaseUrl || '',
-      apiKey,
-      apiProtocol: isCodexOauth ? ('openai-responses' as const) : apiProtocol,
-      vendorId: 'custom',
-      ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
-      ...(oauthHeaders ? { headers: oauthHeaders } : {}),
+  return applyIdentityHeadersToResolution(
+    {
+      ok: true,
+      config: {
+        providerKey: provider.id,
+        accountId: entry.id,
+        modelId: requestName,
+        modelRef: `${provider.id}/${requestName}`,
+        baseUrl: isCodexOauth
+          ? 'https://chatgpt.com/backend-api/codex'
+          : (provider.baseURL ?? '').trim() || oauthBaseUrl || '',
+        apiKey,
+        apiProtocol: isCodexOauth ? ('openai-responses' as const) : apiProtocol,
+        vendorId: 'custom',
+        ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
+        ...(oauthHeaders ? { headers: oauthHeaders } : {}),
+      },
+      maxOutputTokens:
+        // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：
+        // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
+        typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
+          ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
+          : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
+      // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
+      contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
+      // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
+      thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
+      // info 身份原始设置透传（覆盖归并后；消费点构造身份头与系统提示前缀）
+      ...(providerIdentity ? { providerIdentity } : {}),
     },
-    maxOutputTokens:
-      // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：
-      // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
-      typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
-        ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
-        : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
-    // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
-    contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
-    // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
-    thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
-    // info 身份原始设置透传（覆盖归并后；消费点构造身份头与系统提示前缀）
-    ...(providerIdentity ? { providerIdentity } : {}),
-  };
+    identityHeaders,
+  );
 }
 
 /** 计划执行载荷（形状与渲染端 ChatPlanExecutePayload 一致；fromAbsPath 渲染端备用，服务端用 inlineMarkdown） */
@@ -8176,7 +8209,8 @@ export async function runIdeChatTurn(
   await ensureFreshIdeProviderToken(modelId);
 
   // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
-  const resolution = resolveIdeModelRuntimeConfig(modelId);
+  // info 身份预设请求头已由 resolveIdeModelRuntimeConfig 内联注入（opencode 按 threadId 派生稳定会话 id）
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
   if (!resolution.ok) {
     pushIdeChatEvent(yunaWinId, {
       type: 'error',
@@ -8187,17 +8221,6 @@ export async function runIdeChatTurn(
     onSettled?.('failed', '');
     return;
   }
-  // info 身份预设请求头注入：覆盖归并后的「身份预设」域（User-Agent/x-app/会话头等）
-  // info opencode 预设按 threadId 派生每会话稳定 ses_ 会话 id（OpenCode Go 网关要求）
-  // info 账户自定义头优先（identity 头在底层，账户头覆盖同键）
-  resolution.config.headers = {
-    ...buildProviderIdentityHeaders(
-      resolution.providerIdentity,
-      app.getVersion(),
-      deriveOpencodeThreadIdSessionId(threadId),
-    ),
-    ...(resolution.config.headers ?? {}),
-  };
 
   // info 同线程重复发送拒绝（渲染层按钮 loading 已防重，此为兜底）
   if (runningTurns.has(threadId)) {
@@ -8274,7 +8297,7 @@ export async function runIdeChatTurn(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
       // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
-      resolveIdeAuxiliaryModelConfig('summary') ?? resolution.config,
+      resolveIdeAuxiliaryModelConfig('summary', threadId) ?? resolution.config,
       contextWindowTokens,
       options.compactState,
       controller.signal,
@@ -8314,7 +8337,12 @@ export async function runIdeChatTurn(
       usedSkillSlug?: string;
       readableRoots: string[];
     } = workspaceRoot
-      ? await buildTurnSystemAppend(workspaceRoot, lastUserText, turnWorkspaceFiles)
+      ? await buildTurnSystemAppend(
+          workspaceRoot,
+          lastUserText,
+          turnWorkspaceFiles,
+          threadId,
+        )
       : {
           systemAppend: null,
           turnContextBlocks: [],
@@ -9349,7 +9377,7 @@ export async function runIdeChatTurn(
       void extractMemoriesAfterTurn({
         root: workspaceRoot,
         // info 记忆抽取走记忆角色模型（未配置回退主对话模型 config）
-        config: resolveIdeAuxiliaryModelConfig('memory') ?? resolution.config,
+        config: resolveIdeAuxiliaryModelConfig('memory', threadId) ?? resolution.config,
         sourceMessages,
         threadKey: threadId,
         onSettled: options.onMemoryExtractSettled,

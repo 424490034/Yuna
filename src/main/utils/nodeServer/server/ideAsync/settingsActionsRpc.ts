@@ -7,12 +7,13 @@
  * - workspaceAgent get/set：项目级 agent 配置切片持久化（.yuna/agent.json）
  * - resetYunaDir：重置 IDE 数据目录（备份后清空）
  */
-import { dialog } from 'electron';
+import { app, dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
+import { buildProviderIdentityHeaders } from '../../../aiRuntime/ide/chat/providerIdentityRuntime';
 import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
 import { normalizeConfiguredRulesFromOrigin } from '../../../aiRuntime/ide/chat/agentMessagePrepCore';
 import { parseWorkspaceAgentJson } from '../../../aiRuntime/ide/chat/workspaceAgentJsonCore';
@@ -133,11 +134,19 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
       const baseURL = typeof provider.baseURL === 'string' ? provider.baseURL.trim() : '';
       try {
+        // info 身份预设请求头（跨模块延迟加载，避免 IDE 聊天服务重依赖链进入本 RPC 静态图）
+        const { readProviderIdentitySettings } = await import(
+          '../../../aiRuntime/ide/chat/ideChatService'
+        );
         const items = await listModels({
           apiProtocol: toApiProtocol(provider.paradigm),
           ...(baseURL ? { baseUrl: baseURL } : {}),
           ...(apiKey ? { apiKey } : {}),
           vendorId: typeof provider.id === 'string' ? provider.id : 'ide-custom',
+          headers: buildProviderIdentityHeaders(
+            readProviderIdentitySettings(),
+            app.getVersion(),
+          ),
         });
         const models = items
           .filter((m) => typeof m.id === 'string' && m.id.length > 0)

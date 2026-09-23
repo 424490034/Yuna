@@ -24,7 +24,8 @@ export function selectAgentSidebarThreadPaths(params: {
 	const hiddenKeys = new Set<string>();
 	for (const path of params.hiddenPaths) {
 		const key = normWorkspaceRootKey(path);
-		if (key) hiddenKeys.add(key);
+		// info 当前工作区豁免隐藏：已打开的项目必须始终可见，避免历史 hidden 数据把当前项目过滤掉
+		if (key && key !== currentKey) hiddenKeys.add(key);
 	}
 	const visible = uniqueByWorkspaceKey(params.orderedPaths).filter(
 		(path) => !hiddenKeys.has(normWorkspaceRootKey(path))

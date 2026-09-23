@@ -2320,6 +2320,8 @@ export const messagesEn: Record<string, string> = {
   'agent.asyncJob.statusFailed': 'Failed',
   'agent.asyncJob.settled': 'Background task finished ({{label}}), click to view',
   'agent.asyncJob.settleFailed': 'Background task failed ({{label}}), click to view',
+  'agent.asyncJob.expand': 'Expand result',
+  'agent.asyncJob.collapse': 'Collapse result',
   'agent.session.kicker': 'Multi-agent',
   'agent.session.title': 'Agents / Tasks',
   'agent.session.emptyTitle': 'No sub-agents yet',
