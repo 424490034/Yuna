@@ -280,6 +280,7 @@ import {
 } from './viewImageCore';
 import {
   THREAD_TITLE_SYSTEM_PROMPT,
+  THREAD_TITLE_MAX_CHARS,
   buildThreadTitlePrompt,
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
@@ -330,9 +331,10 @@ import {
   resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
-// info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限
+// info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限（CONTINUATION_INSTRUCTION 供目录 fallback）
 import {
   buildContinuationMessages,
+  CONTINUATION_INSTRUCTION,
   IDE_CHAT_CONTINUATION_MAX,
 } from './chatContinuationCore';
 // info 平台（OpenClaw）账户解析：账户缓存 + 纯函数解析（桥接/已迁移/无本地凭证条目）
@@ -1410,8 +1412,16 @@ export async function generateIdeThreadTitle(
     }
     const res = await generateText({
       model: createLanguageModel(resolution.config),
-      system: THREAD_TITLE_SYSTEM_PROMPT,
-      prompt: buildThreadTitlePrompt(userText, assistantPreview),
+      // info 标题 system 走目录（覆盖优先；{{maxChars}} 由装配点插值，缺失回退原常量）
+      system: catalogPromptText('aux.title.system', THREAD_TITLE_SYSTEM_PROMPT, {
+        maxChars: String(THREAD_TITLE_MAX_CHARS),
+      }),
+      prompt: buildThreadTitlePrompt(
+        userText,
+        assistantPreview,
+        // info 标题引导语走目录（覆盖优先）
+        catalogPromptText('aux.title.user', '请生成对话标题。'),
+      ),
       maxOutputTokens: 120,
       // info 标题生成确定性输出（threadTitle 三协议 temp 0）
       temperature: 0,
@@ -6842,26 +6852,28 @@ function catalogPromptText(
 }
 
 /**
- * 构建行为档位注入段（persona 语气 + delegationBias 委派策略）
- * @returns 段文本；两档均为默认值时返回空串（零注入零漂移）
+ * 构建行为档位注入段（身份介绍 + persona 人设卡 + delegationBias 委派策略）
+ * @returns 段文本；默认档且两自定义为空时返回空串（零注入零漂移）
  */
 function buildAgentBehaviorSection(): string {
   const behavior = readAgentBehavior();
   const parts: string[] = [];
-  if (behavior.personality !== 'default') {
-    const personaText = catalogPromptText(
-      `persona.${behavior.personality}`,
-      '',
-    );
+  // info 身份介绍前置（openclaw IDENTITY theme 式一句话）
+  if (behavior.customIdentity) {
+    parts.push(behavior.customIdentity);
+  }
+  // info persona 段：自定义人设整体覆盖预设卡；仅非默认档且无自定义时取预设卡
+  if (behavior.customPersona) {
+    parts.push(behavior.customPersona);
+  } else if (behavior.personality !== 'default') {
+    const personaText = catalogPromptText(`persona.${behavior.personality}`, '');
     if (personaText) {
       parts.push(personaText);
     }
   }
+  // info 委派段（二期行为不变）
   if (behavior.delegationBias !== 'gated') {
-    const delegationText = catalogPromptText(
-      `delegation.${behavior.delegationBias}`,
-      '',
-    );
+    const delegationText = catalogPromptText(`delegation.${behavior.delegationBias}`, '');
     if (delegationText) {
       parts.push(delegationText);
     }
@@ -9143,7 +9155,12 @@ export async function runIdeChatTurn(
         `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}`,
       );
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
-      turnMessages = buildContinuationMessages(turnMessages, textAcc.text);
+      turnMessages = buildContinuationMessages(
+        turnMessages,
+        textAcc.text,
+        // info 截断续写指令走目录（覆盖优先）
+        catalogPromptText('runtime.continuation', CONTINUATION_INSTRUCTION),
+      );
       registerThreadRecentMessages(threadId, turnMessages);
       // info 同首轮流：建连重试已在 native model 内部，不包 withLlmTransportRetry
       streamResult = streamText({

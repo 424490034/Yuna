@@ -1,13 +1,12 @@
 /**
- * agentBehaviorCore — agent 行为档位设置（persona 语气 / delegationBias 委派策略）
+ * agentBehaviorCore — agent 行为档位设置（persona 人设卡 / delegationBias 委派策略）
  *
- * 存储：IdeYunaSettingsStore 快照顶层 agentBehavior: { personality?, delegationBias? }
+ * 存储：IdeYunaSettingsStore 快照顶层 agentBehavior: { personality?, delegationBias?, customIdentity?, customPersona? }
  * 读取：形状守卫 + 档位归一（非法值回落默认 default/gated = 零注入零漂移）
+ * 自定义：customIdentity（身份介绍一句话，前置注入）/ customPersona（自定义人设卡，≥10 字符时整体覆盖预设卡）
  */
-import { readIdeSettingsFromDisk } from '../../../nodeServer/server/ideAsync/settingsRpc';
-
-/** 语气档位（default = 不注入任何段） */
-export type AgentPersonality = 'default' | 'friendly' | 'pragmatic';
+/** 语气档位（default = 不注入任何段；非默认档为 openclaw 式结构化人设卡） */
+export type AgentPersonality = 'default' | 'friendly' | 'pragmatic' | 'sweet' | 'professional' | 'funny' | 'cool';
 
 /** 委派策略档位（gated = 默认行为不注入任何段） */
 export type AgentDelegationBias = 'eager' | 'gated' | 'restrained';
@@ -16,16 +15,47 @@ export type AgentDelegationBias = 'eager' | 'gated' | 'restrained';
 export interface AgentBehavior {
   personality: AgentPersonality;
   delegationBias: AgentDelegationBias;
+  /** 身份介绍（一句话，非空时前置注入；openclaw IDENTITY theme 式） */
+  customIdentity: string;
+  /** 自定义人设卡（非空时整体覆盖预设卡；长度校验见常量） */
+  customPersona: string;
 }
+
+/** 自定义人设长度下限（低于该长度视为未书写完整人设，不注入） */
+export const CUSTOM_PERSONA_MIN_CHARS = 10;
+
+/** 自定义人设长度上限（防止 system 提示词无声膨胀） */
+export const CUSTOM_PERSONA_MAX_CHARS = 32 * 1024;
+
+/** 身份介绍长度上限（一句话语义，超长截断） */
+const CUSTOM_IDENTITY_MAX_CHARS = 200;
 
 /** 归一个人档位（非法回落 default） */
 function normalizePersonality(raw: unknown): AgentPersonality {
-  return raw === 'friendly' || raw === 'pragmatic' ? raw : 'default';
+  return raw === 'friendly' ||
+    raw === 'pragmatic' ||
+    raw === 'sweet' ||
+    raw === 'professional' ||
+    raw === 'funny' ||
+    raw === 'cool'
+    ? raw
+    : 'default';
 }
 
 /** 归一委派档位（非法回落 gated） */
 function normalizeDelegationBias(raw: unknown): AgentDelegationBias {
   return raw === 'eager' || raw === 'restrained' ? raw : 'gated';
+}
+
+/**
+ * 归一可选文本字段（trim 后校验长度区间；非法置空串 = 不注入）
+ * @param raw 原始值
+ * @param minChars 最小长度（0 表示仅非空校验）
+ * @param maxChars 最大长度
+ */
+function normalizeOptionalText(raw: unknown, minChars: number, maxChars: number): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  return text.length >= minChars && text.length <= maxChars ? text : '';
 }
 
 /** 形状守卫解析 agentBehavior 切片 */
@@ -34,16 +64,23 @@ function parseAgentBehavior(raw: unknown): AgentBehavior {
   return {
     personality: normalizePersonality(rec.personality),
     delegationBias: normalizeDelegationBias(rec.delegationBias),
+    customIdentity: normalizeOptionalText(rec.customIdentity, 0, CUSTOM_IDENTITY_MAX_CHARS),
+    customPersona: normalizeOptionalText(rec.customPersona, CUSTOM_PERSONA_MIN_CHARS, CUSTOM_PERSONA_MAX_CHARS),
   };
 }
 
 /** 从 ide settings 磁盘快照读取行为档位（未配置返回默认档） */
 export function readAgentBehavior(): AgentBehavior {
+  // info 惰性 require：settingsRpc 携带主进程完整启动链，静态引入会拖垮纯 Node 测试环境
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { readIdeSettingsFromDisk } = require('../../../nodeServer/server/ideAsync/settingsRpc') as {
+    readIdeSettingsFromDisk: () => Record<string, unknown> | undefined;
+  };
   const snapshot = readIdeSettingsFromDisk();
   return parseAgentBehavior(snapshot?.agentBehavior);
 }
 
-/** 写入端归一（面板提交值先归一再落盘） */
+/** 写入端归一（面板提交值先归一再落盘；非法字段静默置空） */
 export function normalizeAgentBehavior(raw: unknown): AgentBehavior {
   return parseAgentBehavior(raw);
 }

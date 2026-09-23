@@ -5,11 +5,18 @@ import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
 
-/** 行为档位（persona 语气 / delegationBias 委派策略）读取形状（主进程 agentBehaviorCore 同构） */
+/** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
 	personality: string;
 	delegationBias: string;
+	/** 身份介绍一句话（非空前置注入） */
+	customIdentity: string;
+	/** 自定义人设（非空且 ≥10 字符时整体覆盖预设卡） */
+	customPersona: string;
 };
+
+/** 自定义人设生效下限（与主进程 CUSTOM_PERSONA_MIN_CHARS 一致） */
+const CUSTOM_PERSONA_MIN_CHARS = 10;
 
 function newToolPermRuleId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -52,6 +59,14 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 	const [behavior, setBehavior] = useState<AgentBehaviorState | null>(null);
 	const [behaviorSaving, setBehaviorSaving] = useState(false);
 
+	/** 行为档位归一化读取（缺失字段回落安全默认） */
+	const readBehaviorState = (raw: AgentBehaviorState): AgentBehaviorState => ({
+		personality: String(raw.personality ?? 'default'),
+		delegationBias: String(raw.delegationBias ?? 'gated'),
+		customIdentity: String(raw.customIdentity ?? ''),
+		customPersona: String(raw.customPersona ?? ''),
+	});
+
 	/** 拉取行为档位（RPC settings:agentBehaviorGet） */
 	const loadBehavior = useCallback(async () => {
 		if (!shell) {
@@ -62,10 +77,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 				| { ok?: boolean; behavior?: AgentBehaviorState }
 				| undefined;
 			if (result?.ok && result.behavior) {
-				setBehavior({
-					personality: String(result.behavior.personality ?? 'default'),
-					delegationBias: String(result.behavior.delegationBias ?? 'gated'),
-				});
+				setBehavior(readBehaviorState(result.behavior));
 			}
 		} catch {
 			/* 读取失败保持 null，卡片区隐藏 */
@@ -107,10 +119,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 					| { ok?: boolean; behavior?: AgentBehaviorState }
 					| undefined;
 				if (result?.ok && result.behavior) {
-					setBehavior({
-						personality: String(result.behavior.personality ?? 'default'),
-						delegationBias: String(result.behavior.delegationBias ?? 'gated'),
-					});
+					setBehavior(readBehaviorState(result.behavior));
 				}
 			} catch {
 				/* 失败保留本地态，下次操作覆盖 */
@@ -121,12 +130,16 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 		[shell, behavior, behaviorSaving],
 	);
 
-	/** persona 语气档位选项（default=零注入） */
+	/** persona 人设卡档位选项（default=零注入；非默认档为 openclaw 式结构化人设卡） */
 	const personaOptions = useMemo(
 		() => [
 			{ value: 'default', label: t('agentBehavior.personaDefault') },
 			{ value: 'friendly', label: t('agentBehavior.personaFriendly') },
 			{ value: 'pragmatic', label: t('agentBehavior.personaPragmatic') },
+			{ value: 'sweet', label: t('agentBehavior.personaSweet') },
+			{ value: 'professional', label: t('agentBehavior.personaProfessional') },
+			{ value: 'funny', label: t('agentBehavior.personaFunny') },
+			{ value: 'cool', label: t('agentBehavior.personaCool') },
 		],
 		[t],
 	);
@@ -160,7 +173,25 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 					<p className="ref-settings-agent-card-desc" style={{ margin: '8px 0 12px' }}>
 						{t('agentBehavior.personaDelegationDesc')}
 					</p>
+					{/* info 身份介绍（openclaw IDENTITY theme 式一句话；blur 提交） */}
 					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 4, marginBottom: 4 }}>
+						<span>{t('agentBehavior.customIdentityLabel')}</span>
+						<input
+							type="text"
+							value={behavior.customIdentity}
+							maxLength={200}
+							placeholder={t('agentBehavior.customIdentityPlaceholder')}
+							disabled={behaviorSaving}
+							onChange={(e) => setBehavior({ ...behavior, customIdentity: e.target.value })}
+							onBlur={() => {
+								if (behavior.customIdentity.trim() !== behavior.customIdentity) {
+									setBehavior({ ...behavior, customIdentity: behavior.customIdentity.trim() });
+								}
+								void patchBehavior({ customIdentity: behavior.customIdentity.trim() });
+							}}
+						/>
+					</label>
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
 						<span>{t('agentBehavior.personaLabel')}</span>
 						<VoidSelect
 							ariaLabel={t('agentBehavior.personaLabel')}
@@ -169,6 +200,25 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 							onChange={(next) => void patchBehavior({ personality: next })}
 							options={personaOptions}
 						/>
+					</label>
+					{/* info 自定义人设（openclaw SOUL 卡式自由文本；非空且达标时整体覆盖预设卡；blur 提交） */}
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+						<span>{t('agentBehavior.customPersonaLabel')}</span>
+						<textarea
+							value={behavior.customPersona}
+							rows={6}
+							placeholder={t('agentBehavior.customPersonaPlaceholder')}
+							disabled={behaviorSaving}
+							onChange={(e) => setBehavior({ ...behavior, customPersona: e.target.value })}
+							onBlur={() => void patchBehavior({ customPersona: behavior.customPersona.trim() })}
+						/>
+						{behavior.customPersona.trim().length > 0 ? (
+							<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+								{behavior.customPersona.trim().length >= CUSTOM_PERSONA_MIN_CHARS
+									? t('agentBehavior.customPersonaHintActive')
+									: t('agentBehavior.customPersonaHintTooShort')}
+							</p>
+						) : null}
 					</label>
 					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
 						<span>{t('agentBehavior.delegationLabel')}</span>
