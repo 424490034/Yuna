@@ -7,9 +7,11 @@ import {
 	filterSlashMenuEntries,
 	getLeadingSlashCommandQuery,
 	matchMenuPrefix,
-	mergeSlashMenuEntries,
+	mergeSlashMenuEntriesWithTemplates,
+	renderPromptTemplateBody,
 	resolveSlashMenuRow,
 	type ComposerCommandMenuRow,
+	type PromptTemplateMenuItem,
 	type SlashMenuRowItem,
 } from '../utils/composerSlashCommands';
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
@@ -35,6 +37,8 @@ export function useComposerSlashCommand(
 	opts: {
 		t: TFunction;
 		userCommands?: AgentCommand[];
+		/** 提示词模板清单（.yuna/prompts/*.md；合并菜单第三分组数据源，并入命令组） */
+		promptTemplates?: PromptTemplateMenuItem[];
 		/** 技能清单（合并菜单「技能」分组数据源，复用 Plus 菜单同源数据） */
 		skills: ComposerPlusSkillItem[];
 		sectionLabels: { commands: string; skills: string };
@@ -50,8 +54,8 @@ export function useComposerSlashCommand(
 	const lastSlashQueryRef = useRef('');
 
 	const mergedEntries = useMemo(
-		() => mergeSlashMenuEntries(opts.userCommands),
-		[opts.userCommands]
+		() => mergeSlashMenuEntriesWithTemplates(opts.userCommands, opts.promptTemplates),
+		[opts.userCommands, opts.promptTemplates]
 	);
 
 	const commandRows = useMemo(() => {
@@ -249,7 +253,12 @@ export function useComposerSlashCommand(
 				]);
 			} else if (picked.row.insert.type === 'text') {
 				const rest = tail.replace(/^\s+/, '');
-				setSeg([{ id: newSegmentId(), kind: 'text', text: picked.row.insert.text + rest }]);
+				// info 提示词模板：含 {{args}} 占位符时占位符注入余文，无占位符沿用「正文+余文」拼接
+				const text =
+					picked.row.source === 'prompt'
+						? renderPromptTemplateBody(picked.row.insert.text, rest)
+						: picked.row.insert.text + rest;
+				setSeg([{ id: newSegmentId(), kind: 'text', text }]);
 			}
 			closeSlashMenu();
 		},

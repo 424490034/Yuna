@@ -12,7 +12,7 @@ export type BuiltinSlashCommand = {
 	insert: { type: 'chip'; chip: SlashCommandToken } | { type: 'text'; text: string };
 };
 
-/** 合并后菜单项（内置 + 用户设置） */
+/** 合并后菜单项（内置 + 用户设置 + 提示词模板） */
 export type SlashMenuEntry = {
 	id: string;
 	/** 小写，用于过滤匹配 */
@@ -20,7 +20,7 @@ export type SlashMenuEntry = {
 	descriptionKey?: string;
 	descriptionLiteral?: string;
 	insert: BuiltinSlashCommand['insert'];
-	source: 'builtin' | 'user' | 'plugin';
+	source: 'builtin' | 'user' | 'plugin' | 'prompt';
 };
 
 /** 菜单行（已解析 description） */
@@ -92,6 +92,76 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 	return [...builtins, ...agentCommandsToSlashMenuEntries(userCommands)];
 }
 
+/** 提示词模板条目（.yuna/prompts/*.md；渲染层经 workspace:listPromptTemplates 拉取） */
+export type PromptTemplateMenuItem = {
+	/** 模板名（文件名去 .md，小写） */
+	name: string;
+	/** 展示名（frontmatter name 或文件名） */
+	displayName: string;
+	/** 描述（frontmatter description，可空） */
+	description: string;
+	/** 模板正文（选中后整体插入输入框） */
+	body: string;
+};
+
+/** 提示词模板转菜单项（同名用户命令优先：模板仅补位） */
+export function promptTemplatesToSlashMenuEntries(
+	templates: PromptTemplateMenuItem[] | undefined,
+	takenNames: Set<string>,
+): SlashMenuEntry[] {
+	if (!templates?.length) {
+		return [];
+	}
+	const taken = new Set(takenNames);
+	const out: SlashMenuEntry[] = [];
+	for (const tpl of templates) {
+		const key = tpl.name.toLowerCase();
+		if (!key || taken.has(key)) {
+			continue;
+		}
+		taken.add(key);
+		out.push({
+			id: `prompt-${key}`,
+			name: key,
+			descriptionLiteral: tpl.description || tpl.displayName,
+			insert: { type: 'text', text: tpl.body },
+			source: 'prompt',
+		});
+	}
+	return out;
+}
+
+/**
+ * 渲染提示词模板插入文本（选中命令后）：
+ * - 正文含 {{args}} 占位符：占位符替换为参数区余文（trim 后；多处占位符同值全替换）；
+ * - 无占位符：正文后拼接余文（沿用原行为，参数区不丢）。
+ */
+export function renderPromptTemplateBody(body: string, argsTail: string): string {
+	const tail = argsTail.trim();
+	if (body.includes('{{args}}')) {
+		return body.replace(/\{\{args\}\}/g, tail);
+	}
+	return tail ? `${body}\n\n${tail}` : body;
+}
+
+/** 带模板的菜单合并（内置 + 用户命令 + 提示词模板；同名时内置 > 用户 > 模板） */
+export function mergeSlashMenuEntriesWithTemplates(
+	userCommands: AgentCommand[] | undefined,
+	templates: PromptTemplateMenuItem[] | undefined,
+): SlashMenuEntry[] {
+	const builtins: SlashMenuEntry[] = BUILTIN_SLASH_COMMANDS.map((b) => ({
+		id: b.id,
+		name: b.name.toLowerCase(),
+		descriptionKey: b.descriptionKey,
+		insert: b.insert,
+		source: 'builtin' as const,
+	}));
+	const userEntries = agentCommandsToSlashMenuEntries(userCommands);
+	// info 模板补位：内置与用户命令已占用的名字不再注入模板
+	const taken = new Set<string>([...builtins, ...userEntries].map((e) => e.name));
+	return [...builtins, ...userEntries, ...promptTemplatesToSlashMenuEntries(templates, taken)];
+}
+
 export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string): SlashMenuEntry[] {
 	const q = query.trim().toLowerCase();
 	if (!q) {
@@ -105,8 +175,11 @@ export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string)
 	});
 }
 
-/** 解析 label（展示用） */
+/** 解析 label（展示用；提示词模板以 /name 展示，正文仅作插入内容） */
 export function slashMenuEntryLabel(entry: SlashMenuEntry): string {
+	if (entry.source === 'prompt' && entry.insert.type === 'text') {
+		return `/${entry.name}`;
+	}
 	if (entry.insert.type === 'text') {
 		return entry.insert.text.replace(/\s+$/u, '');
 	}
@@ -236,7 +309,7 @@ export function isKnownBuiltinSlashToken(token: string): boolean {
 export type SlashCommandListRow = {
 	label: string;
 	description: string;
-	source: 'builtin' | 'user' | 'plugin';
+	source: 'builtin' | 'user' | 'plugin' | 'prompt';
 };
 
 export function buildSlashCommandListRows(userCommands: AgentCommand[] | undefined, t: TFunction): SlashCommandListRow[] {

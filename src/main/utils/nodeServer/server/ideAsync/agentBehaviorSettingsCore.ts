@@ -76,6 +76,13 @@ export async function writeAgentBehaviorState(
       rec.customPersona !== undefined
         ? rec.customPersona
         : current.customPersona,
+    agentName: rec.agentName !== undefined ? rec.agentName : current.agentName,
+    userNickname:
+      rec.userNickname !== undefined ? rec.userNickname : current.userNickname,
+    personalityNote:
+      rec.personalityNote !== undefined
+        ? rec.personalityNote
+        : current.personalityNote,
   };
   const behavior = normalizeAgentBehavior(merged);
   const { settingsStore } = await import('./settingsRpc');

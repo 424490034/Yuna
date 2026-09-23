@@ -7,6 +7,10 @@
 import {
 	buildComposerCommandMenuRows,
 	getLeadingSlashCommandQuery,
+	mergeSlashMenuEntriesWithTemplates,
+	promptTemplatesToSlashMenuEntries,
+	renderPromptTemplateBody,
+	slashMenuEntryLabel,
 	type SlashMenuRowItem,
 } from '../composerSlashCommands';
 import {
@@ -108,6 +112,59 @@ describe('getLeadingSlashCommandQuery 合并前缀', () => {
 	it('非触发字符（如句号单独出现）不返回查询词', () => {
 		expect(getLeadingSlashCommandQuery('。', '。')).toBeNull();
 		expect(getLeadingSlashCommandQuery('普通文本', '普通文本')).toBeNull();
+	});
+});
+
+describe('提示词模板并入 slash 菜单', () => {
+	const templates = [
+		{ name: 'review-code', displayName: '评审代码', description: '按团队规范评审当前改动', body: '请评审当前工作区改动…' },
+		{ name: 'write-test', displayName: 'write-test', description: '', body: '为指定文件编写单元测试…' },
+	];
+
+	it('模板转为菜单项：text 插入 + prompt 来源 + label 为 /name', () => {
+		const entries = promptTemplatesToSlashMenuEntries(templates, new Set());
+		expect(entries.map((e) => e.name)).toEqual(['review-code', 'write-test']);
+		expect(entries[0]).toMatchObject({ source: 'prompt', insert: { type: 'text', text: '请评审当前工作区改动…' } });
+		expect(slashMenuEntryLabel(entries[0])).toBe('/review-code');
+		expect(entries[1]?.descriptionLiteral).toBe('write-test');
+	});
+
+	it('已被内置/用户命令占用的名字不再注入模板', () => {
+		const entries = promptTemplatesToSlashMenuEntries(templates, new Set(['review-code']));
+		expect(entries.map((e) => e.name)).toEqual(['write-test']);
+	});
+
+	it('mergeSlashMenuEntriesWithTemplates 合并顺序：内置 > 用户 > 模板，模板补位', () => {
+		const userCommands = [
+			{ id: 'u1', name: 'My Cmd', slash: 'review-code', body: '用户命令优先' },
+		];
+		const merged = mergeSlashMenuEntriesWithTemplates(userCommands, templates);
+		const reviewEntries = merged.filter((e) => e.name === 'review-code');
+		expect(reviewEntries).toHaveLength(1);
+		expect(reviewEntries[0]?.source).toBe('user');
+		expect(merged.some((e) => e.name === 'write-test' && e.source === 'prompt')).toBe(true);
+	});
+
+	it('空模板清单不产生模板条目', () => {
+		const merged = mergeSlashMenuEntriesWithTemplates(undefined, []);
+		expect(merged.every((e) => e.source !== 'prompt')).toBe(true);
+	});
+});
+
+describe('renderPromptTemplateBody 模板宏', () => {
+	it('含 {{args}} 占位符：余文注入占位符（多处全替换）', () => {
+		expect(renderPromptTemplateBody('请评审 {{args}} 的改动，输出 {{args}} 的风险', 'src/a.ts')).toBe(
+			'请评审 src/a.ts 的改动，输出 src/a.ts 的风险',
+		);
+	});
+
+	it('占位符存在但余文为空：占位符替换为空串', () => {
+		expect(renderPromptTemplateBody('请评审 {{args}}', '  ')).toBe('请评审 ');
+	});
+
+	it('无占位符：正文后拼接余文；余文为空返回原正文', () => {
+		expect(renderPromptTemplateBody('评审正文', 'src/a.ts')).toBe('评审正文\n\nsrc/a.ts');
+		expect(renderPromptTemplateBody('评审正文', '')).toBe('评审正文');
 	});
 });
 

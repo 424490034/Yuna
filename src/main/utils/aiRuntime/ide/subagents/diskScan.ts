@@ -87,6 +87,9 @@ async function scanAgentDir(
             instructions: frontmatter.instructions || body,
             memoryScope: frontmatter.memoryScope,
             enabled: frontmatter.enabled !== 'false',
+            model: frontmatter.model ?? '',
+            tools: frontmatter.tools ?? [],
+            thinkingLevel: frontmatter.thinkingLevel ?? '',
           },
           'disk',
         );

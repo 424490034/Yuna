@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type Context, type ReactNode } from 'react';
 import type { AppLocale, TFunction } from './types';
 import { createTranslate, normalizeLocale } from './createTranslate';
 
@@ -8,7 +8,19 @@ type I18nContextValue = {
 	t: TFunction;
 };
 
-const I18nContext = createContext<I18nContextValue | null>(null);
+// info HMR 安全单例：编辑 messages/createTranslate 等文件会沿引用链重新执行本模块，
+// info 模块级 createContext 随之产生新 Context 对象；Fast Refresh 保留的已挂载消费者
+// info 仍持旧 Context 引用，与 Provider 身份错位后 useContext 取到 null，
+// info 抛「useI18n must be used within I18nProvider」。
+// info 将 Context 实例挂到 globalThis 跨热更新复用同一身份：生产每渲染进程仅执行一次模块、
+// info 挂载无副作用；Electron 多渲染窗口各自独立 global 互不污染；jest 每测试文件独立 global 不串扰。
+// info 注意：不可用 import.meta.env 判定环境——ts-jest/CJS 编译产物保留 import.meta 会直接 SyntaxError。
+const globalForI18nContext = globalThis as typeof globalThis & {
+	__yunaI18nContext?: Context<I18nContextValue | null>;
+};
+const I18nContext =
+	globalForI18nContext.__yunaI18nContext ?? createContext<I18nContextValue | null>(null);
+globalForI18nContext.__yunaI18nContext = I18nContext;
 
 export function I18nProvider({ children }: { children: ReactNode }) {
 	const [locale, setLocale] = useState<AppLocale>('zh-CN');

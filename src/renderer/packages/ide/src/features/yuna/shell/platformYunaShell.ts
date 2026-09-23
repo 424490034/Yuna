@@ -110,11 +110,13 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
           return await postWindowOpen({ action: 'newWindow' });
         case 'app:newEditorWindow': {
           // info 可选种子（projectPath/filePath）：仅新建窗口时作为初始挂载，复用聚焦路径忽略
-          const seed = (args[0] ?? {}) as { projectPath?: string; filePath?: string };
+          // info create=true：始终新建 editor 窗口（种子必达场景，复用聚焦会丢弃种子）
+          const seed = (args[0] ?? {}) as { projectPath?: string; filePath?: string; create?: boolean };
           return await postWindowOpen({
             action: 'newEditorWindow',
             ...(seed.projectPath ? { projectPath: seed.projectPath } : {}),
             ...(seed.filePath ? { filePath: seed.filePath } : {}),
+            ...(seed.create === true ? { create: true } : {}),
           });
         }
         case 'app:openOrFocusWindowSurface':

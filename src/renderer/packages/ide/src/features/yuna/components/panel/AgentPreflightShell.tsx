@@ -68,6 +68,15 @@ export const AgentPreflightShell = memo(function AgentPreflightShell({
 	const [displayState, setDisplayState] = useState<DisplayState>(() =>
 		defaultDisplayState(liveTurn, hasOutcome)
 	);
+	// info 折叠壳懒挂载：历史会话收起的过程区不渲染内容（仅保留壳头一行），首次展开才挂载并保持挂载。
+	// info 20+ 轮历史会话中每轮工具过程 markdown（最重的工具调用/JSON 内容）原先折叠时也全量解析进 DOM，
+	// info 是打开历史/上滚加载卡顿的主因；流式 liveTurn 默认展开不受影响。
+	const [bodyMounted, setBodyMounted] = useState(() => liveTurn || displayState === 'expanded');
+	useEffect(() => {
+		if (displayState === 'expanded') {
+			setBodyMounted(true);
+		}
+	}, [displayState]);
 	const [toggleInstantOverride, setToggleInstantOverride] = useState(false);
 	const userToggledRef = useRef(false);
 	const prevLiveTurnRef = useRef(liveTurn);
@@ -181,7 +190,7 @@ export const AgentPreflightShell = memo(function AgentPreflightShell({
 					className={`ref-preflight-shell-body ${isPending ? 'ref-preflight-shell-body--live' : ''}`}
 					onScroll={onBodyScroll}
 				>
-					{children}
+					{bodyMounted ? children : null}
 					{phase === 'done' && tokenUsage && (tokenUsage.inputTokens || tokenUsage.outputTokens) ? (
 						<div className="ref-preflight-shell-usage">
 							{t('usage.tokens', {

@@ -16,6 +16,12 @@ export type RuntimeSubagentDefinition = {
   memoryScope: AgentMemoryScope;
   enabled: boolean;
   origin: 'user' | 'project' | 'disk';
+  /** 指定模型条目 id（空串 = 继承主对话模型；磁盘 frontmatter model / 设置域 model） */
+  model: string;
+  /** 工具白名单（空数组 = 不限制，继承默认子代理工具面；磁盘 frontmatter 逗号串 / 设置域数组） */
+  tools: string[];
+  /** 思考档位（空串 = 继承主对话档位；合法值 off/low/medium/high/max） */
+  thinkingLevel: string;
 };
 
 /** 子代理执行 profile：explore 只读 / full 完整工具 */
@@ -24,6 +30,9 @@ export type SubagentProfileKind = 'explore' | 'full';
 /** 记忆作用域合法集合 */
 const MEMORY_SCOPES: readonly AgentMemoryScope[] = ['none', 'user', 'project', 'local'];
 
+/** 子代理思考档位合法集合（与 thinkingProviderOptionsCore 的 IdeThinkingLevel 取值一致） */
+const THINKING_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'max'];
+
 /** 字符串字段宽松归一 */
 function readString(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
@@ -31,7 +40,8 @@ function readString(v: unknown): string {
 
 /**
  * 子代理定义归一：name 必填；id 缺失时以 name 兜底（允许仅 name 命中）；
- * memoryScope 枚举校验回退 none；enabled 默认 true
+ * memoryScope 枚举校验回退 none；enabled 默认 true；
+ * model/thinkingLevel 非法或非白名单回落空串（= 继承语义）；tools 逗号串或数组归一去空白去重
  * 非法输入（缺 name 或非对象）返回 null
  */
 export function normalizeSubagent(
@@ -50,6 +60,24 @@ export function normalizeSubagent(
   const id = readString(rec.id) || name;
   const scopeRaw = readString(rec.memoryScope) as AgentMemoryScope;
   const memoryScope: AgentMemoryScope = MEMORY_SCOPES.includes(scopeRaw) ? scopeRaw : 'none';
+  // info 工具白名单归一：字符串按逗号拆分，数组逐项收窄；去空白去重，非法整体回落空数组
+  const tools: string[] = (() => {
+    const rawList =
+      typeof rec.tools === 'string'
+        ? rec.tools.split(',')
+        : Array.isArray(rec.tools)
+          ? rec.tools
+          : [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+      const key = readString(item).toLowerCase();
+      if (key) {
+        seen.add(key);
+      }
+    }
+    return [...seen];
+  })();
+  const thinkingRaw = readString(rec.thinkingLevel).toLowerCase();
   return {
     id,
     name,
@@ -58,6 +86,10 @@ export function normalizeSubagent(
     memoryScope,
     enabled: rec.enabled !== false,
     origin,
+    // info 空串 = 继承主对话模型/档位；thinkingLevel 仅白名单值放行
+    model: typeof rec.model === 'string' ? rec.model.trim() : '',
+    tools,
+    thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
   };
 }
 

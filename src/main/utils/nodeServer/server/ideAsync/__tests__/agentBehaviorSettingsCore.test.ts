@@ -35,13 +35,16 @@ beforeEach(() => {
 });
 
 describe('readAgentBehaviorState', () => {
-  it('未配置时返回默认档（default/gated/空自定义）', async () => {
+  it('未配置时返回默认档（default/gated/空自定义/空名字/空性格补充）', async () => {
     const behavior = await readAgentBehaviorState();
     expect(behavior).toEqual({
       personality: 'default',
       delegationBias: 'gated',
       customIdentity: '',
       customPersona: '',
+      agentName: '',
+      userNickname: '',
+      personalityNote: '',
     });
   });
 
@@ -79,6 +82,9 @@ describe('writeAgentBehaviorState', () => {
         delegationBias: 'gated',
         customIdentity: '你是阿柚。',
         customPersona: '',
+        agentName: '',
+        userNickname: '',
+        personalityNote: '',
       },
     });
     expect(notify).toHaveBeenCalledTimes(1);
@@ -95,7 +101,7 @@ describe('writeAgentBehaviorState', () => {
     expect(result.behavior.delegationBias).toBe('gated');
   });
 
-  it('全字段写入正常落盘并保留快照其他键', async () => {
+  it('全字段写入正常落盘并保留快照其他键（名字体系 + 性格微调）', async () => {
     getMock.mockReturnValue({ otherKey: 1 });
     const notify = makeNotify();
     const result = await writeAgentBehaviorState(
@@ -104,10 +110,16 @@ describe('writeAgentBehaviorState', () => {
         delegationBias: 'eager',
         customIdentity: '',
         customPersona: '',
+        agentName: '小柚',
+        userNickname: 'Sir',
+        personalityNote: '回复保持简洁，先给结论。',
       },
       { notifyPromptCatalogChanged: notify },
     );
     expect(result.behavior.personality).toBe('professional');
+    expect(result.behavior.agentName).toBe('小柚');
+    expect(result.behavior.userNickname).toBe('Sir');
+    expect(result.behavior.personalityNote).toBe('回复保持简洁，先给结论。');
     expect(setMock).toHaveBeenCalledWith(StoreStorageKey.IdeYunaSettingsStore, {
       otherKey: 1,
       agentBehavior: {
@@ -115,6 +127,9 @@ describe('writeAgentBehaviorState', () => {
         delegationBias: 'eager',
         customIdentity: '',
         customPersona: '',
+        agentName: '小柚',
+        userNickname: 'Sir',
+        personalityNote: '回复保持简洁，先给结论。',
       },
     });
   });

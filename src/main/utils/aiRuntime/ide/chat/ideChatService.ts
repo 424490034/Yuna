@@ -285,6 +285,7 @@ import {
   parseGeneratedThreadTitle,
 } from './threadTitleCore';
 import {
+  detectMagicKeywords,
   enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
@@ -293,6 +294,7 @@ import {
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
   renderDiskAlwaysRulesBlock,
+  renderMagicKeywordNotice,
   stripFrontmatter,
   type AgentConfiguredRule,
   type AgentPrepCommand,
@@ -1563,7 +1565,8 @@ async function collectRuleDirFiles(
  * 加载工作区磁盘规则（含 frontmatter 元数据，分桶由 core 完成）：
  * 根级 AGENTS.md（项目规范主源）+ CLAUDE.md 兼容层恒注入；
  * 规则目录兼容层递归扫描（.yuna 优先去重，.claude/.cursor/.opencode 生态目录补位），
- * .mdc 等 frontmatter 的 alwaysApply/globs 语义由 core 按 always/glob/rulebook 分桶尊重
+ * .mdc 等 frontmatter 的 alwaysApply/globs 语义由 core 按 always/glob/rulebook 分桶尊重；
+ * .yuna/APPEND_SYSTEM.md 单文件追加指令恒注入（置于末尾，权威级用户指令）
  */
 async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
   const out: AgentPrepRule[] = [];
@@ -1584,10 +1587,17 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     });
   };
   // info 根级 AGENTS.md（项目规范主源，AI 工具中立约定）+ CLAUDE.md 与 .claude/CLAUDE.md 兼容层
+  // info 跨工具生态兼容层（omp 同语义只读继承）：.cursorrules/.clinerules（旧版单文件）、
+  // info .github/copilot-instructions.md（Copilot 指令）、.gemini/GEMINI.md（Gemini CLI）
   for (const [relPath, absPath] of [
     ['AGENTS.md', path.join(root, 'AGENTS.md')],
     ['CLAUDE.md', path.join(root, 'CLAUDE.md')],
     ['.claude/CLAUDE.md', path.join(root, '.claude', 'CLAUDE.md')],
+    ['.cursorrules', path.join(root, '.cursorrules')],
+    ['.clinerules', path.join(root, '.clinerules')],
+    ['.github/copilot-instructions.md', path.join(root, '.github', 'copilot-instructions.md')],
+    ['.gemini/GEMINI.md', path.join(root, '.gemini', 'GEMINI.md')],
+    ['.codex/AGENTS.md', path.join(root, '.codex', 'AGENTS.md')],
   ] as const) {
     try {
       push(relPath, await fs.readFile(absPath, 'utf-8'));
@@ -1595,12 +1605,13 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       /* 无该文件静默 */
     }
   }
-  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode 生态目录补位（递归扫描）
+  // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode/.windsurf 生态目录补位（递归扫描）
   const ruleDirs: Array<[string, string]> = [
     ['.yuna/rules', path.join(root, '.yuna', 'rules')],
     ['.claude/rules', path.join(root, '.claude', 'rules')],
     ['.cursor/rules', path.join(root, '.cursor', 'rules')],
     ['.opencode/rules', path.join(root, '.opencode', 'rules')],
+    ['.windsurf/rules', path.join(root, '.windsurf', 'rules')],
   ];
   for (const [dirPrefix, dirAbs] of ruleDirs) {
     const files: Array<{ relPath: string; absPath: string }> = [];
@@ -1612,6 +1623,22 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
         continue;
       }
     }
+  }
+  // info 单文件追加指令（.yuna/APPEND_SYSTEM.md）：恒注入置于规则末尾，权威级用户指令（无 frontmatter 语义）
+  try {
+    const appendRaw = await fs.readFile(
+      path.join(root, '.yuna', 'APPEND_SYSTEM.md'),
+      'utf-8',
+    );
+    const appendBody = stripFrontmatter(appendRaw).trim();
+    if (appendBody) {
+      push(
+        '.yuna/APPEND_SYSTEM.md',
+        `<!-- append-system -->\n${appendBody.slice(0, RULE_FILE_MAX_CHARS)}\n<!-- /append-system -->`,
+      );
+    }
+  } catch {
+    /* 无该文件静默 */
   }
   return out;
 }
@@ -1845,6 +1872,83 @@ function loadUserCommands(): AgentPrepCommand[] {
     .filter((c): c is AgentPrepCommand => c !== null);
 }
 
+/** 磁盘命令目录名（相对工作区根/用户主目录） */
+const DISK_COMMANDS_DIR = '.yuna/commands';
+
+/** 解析命令 md frontmatter（description/invocation 简单键值；name 缺省回退文件名） */
+function parseCommandFrontmatter(
+  content: string,
+): { name?: string; description?: string; invocation?: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  const out: { name?: string; description?: string; invocation?: string } = {};
+  if (!match) {
+    return out;
+  }
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
+    if (m) {
+      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
+        .trim()
+        .replace(/^["']|["']$/g, '');
+    }
+  }
+  return out;
+}
+
+/**
+ * 扫描磁盘命令目录（*.md 一级文件；文件名去 .md 即 slash 名，正文即命令模板）：
+ * frontmatter description/invocation 可选；同名设置域命令优先（disk 仅补位）
+ */
+async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]> {
+  const scanOne = async (
+    commandsRootAbs: string,
+  ): Promise<AgentPrepCommand[]> => {
+    const out: AgentPrepCommand[] = [];
+    let entries: import('fs').Dirent[];
+    try {
+      entries = await fs.readdir(commandsRootAbs, { withFileTypes: true });
+    } catch {
+      return out;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
+        continue;
+      }
+      try {
+        const raw = await fs.readFile(path.join(commandsRootAbs, ent.name), 'utf-8');
+        const meta = parseCommandFrontmatter(raw);
+        const slash = ent.name.replace(/\.md$/i, '');
+        const body = stripFrontmatter(raw).trim();
+        if (!slash || !body) {
+          continue;
+        }
+        out.push({
+          name: meta.name || slash,
+          slash,
+          body,
+          ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
+          ...(meta.description ? { description: meta.description } : {}),
+        });
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  };
+  const [projectCommands, userCommands] = await Promise.all([
+    root ? scanOne(path.join(root, DISK_COMMANDS_DIR)) : Promise.resolve([]),
+    scanOne(path.join(os.homedir(), DISK_COMMANDS_DIR)),
+  ]);
+  // info 同 slash 名设置域优先，disk 仅补位（与子代理合并语义一致）
+  const seen = new Set(
+    loadUserCommands().map((c) => c.slash.toLowerCase()),
+  );
+  return [
+    ...projectCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
+    ...userCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
+  ];
+}
+
 /**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
  * @param workspaceFiles 可选的工作区文件列表（同轮已枚举时传入复用；缺省时内部自枚举）
@@ -1880,8 +1984,12 @@ async function buildTurnSystemAppend(
         .catch(() => [] as RuntimeSubagentDefinition[]),
     ]);
     // info 插件贡献结构化合并（skills 同 slug 用户优先、commands 追加在用户命令之后）；失败降级为仅用户贡献
+    // info 磁盘命令并入（设置域优先，disk 补位；读取失败降级空数组）
+    const diskCommands = await loadDiskCommands(workspaceRoot).catch(
+      () => [] as AgentPrepCommand[],
+    );
     let skills = diskSkills;
-    let commands = loadUserCommands();
+    let commands = [...loadUserCommands(), ...diskCommands];
     try {
       const merged = await mergeAgentWithPluginRuntime(
         { skills: diskSkills, commands },
@@ -1962,6 +2070,15 @@ async function buildTurnSystemAppend(
     // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
     if (gitBlock) {
       turnContextBlocks.push(gitBlock);
+    }
+    // info 日期/工作目录提醒块（跨时区/长会话防日期漂移；每轮注入保持实时）
+    turnContextBlocks.push(
+      `<system-reminder>\nToday: ${new Date().toISOString().slice(0, 10)}; current working directory: '${workspaceRoot}'. Do not repeat this information in your reply.\n</system-reminder>`,
+    );
+    // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 omp 语义一致）
+    const magicNotice = renderMagicKeywordNotice(detectMagicKeywords(userText));
+    if (magicNotice) {
+      turnContextBlocks.push(magicNotice);
     }
     // info 子代理清单区块（enabled 项；空池不注入）——模型据此可用 TaskCreate(subagentType) 委派
     const subagentsBlock = buildSubagentsSystemAppend(subagentPool);
@@ -5326,7 +5443,16 @@ export async function buildIdeToolSet(
               try {
               // info 模型继承（options 透传）：子代理回退本轮主对话模型，
               // info 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
-              const resolution = resolveIdeModelRuntimeConfig(threadModelId, threadId);
+              // info 定义 model 字段非空时按该模型条目 id 解析（小模型路由；解析失败回落主对话模型）
+              const subModelId = matchedDef?.model?.trim() || threadModelId;
+              let resolution = resolveIdeModelRuntimeConfig(subModelId, threadId);
+              if (!resolution.ok && subModelId !== threadModelId) {
+                // info 指定模型解析失败：warn 后回落主对话模型重解析（指定错模型不让任务失败）
+                aiLogger.warn(
+                  `[ide-agent] 子代理模型 ${subModelId} 解析失败，回落主对话模型: ${resolution.error}`,
+                );
+                resolution = resolveIdeModelRuntimeConfig(threadModelId, threadId);
+              }
               if (!resolution.ok) {
                 subTimeoutManager.stop();
                 subAgentRegistry.finish(
@@ -5416,6 +5542,16 @@ export async function buildIdeToolSet(
                 );
                 for (const key of Object.keys(subToolSet)) {
                   if (!allowed.has(key)) {
+                    delete subToolSet[key];
+                  }
+                }
+              }
+              // info 定义 tools 白名单（非空时）：与现有工具面取交集（白名单只能收窄不能放大；
+              // info 未知名静默忽略）。explore profile 先收敛再交集，只读约束不被白名单绕过。
+              if (matchedDef && matchedDef.tools.length > 0) {
+                const whitelist = new Set(matchedDef.tools);
+                for (const key of Object.keys(subToolSet)) {
+                  if (!whitelist.has(key.toLowerCase())) {
                     delete subToolSet[key];
                   }
                 }
@@ -5523,8 +5659,15 @@ export async function buildIdeToolSet(
                 // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
                 // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
                 ...(() => {
+                  // info 定义 thinkingLevel 非空且合法时覆盖主对话档位（子代理独立思考档；
+                  // info coerce 对非法值回落默认档，与原值恒等判定即合法性校验）
+                  const definedLevel = matchedDef?.thinkingLevel ?? '';
+                  const effectiveThinkingLevel =
+                    definedLevel && coerceIdeThinkingLevel(definedLevel) === definedLevel
+                      ? coerceIdeThinkingLevel(definedLevel)
+                      : resolution.thinkingLevel;
                   const thinkingApply = buildIdeThinkingApply(
-                    resolution.thinkingLevel,
+                    effectiveThinkingLevel,
                     resolution.config.apiProtocol,
                     resolution.config.modelId,
                     resolution.maxOutputTokens,
@@ -6852,12 +6995,23 @@ function catalogPromptText(
 }
 
 /**
- * 构建行为档位注入段（身份介绍 + persona 人设卡 + delegationBias 委派策略）
- * @returns 段文本；默认档且两自定义为空时返回空串（零注入零漂移）
+ * 构建行为档位注入段（名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + delegationBias 委派策略）
+ * @returns 段文本；默认档且全部自定义为空时返回空串（零注入零漂移）
  */
 function buildAgentBehaviorSection(): string {
   const behavior = readAgentBehavior();
   const parts: string[] = [];
+  // info 名字体系段（openclaw IDENTITY theme 式：agent 名 + 用户称呼）
+  const nameParts: string[] = [];
+  if (behavior.agentName) {
+    nameParts.push(`你的名字是「${behavior.agentName}」。`);
+  }
+  if (behavior.userNickname) {
+    nameParts.push(`称呼用户为「${behavior.userNickname}」。`);
+  }
+  if (nameParts.length > 0) {
+    parts.push(nameParts.join(''));
+  }
   // info 身份介绍前置（openclaw IDENTITY theme 式一句话）
   if (behavior.customIdentity) {
     parts.push(behavior.customIdentity);
@@ -6870,6 +7024,10 @@ function buildAgentBehaviorSection(): string {
     if (personaText) {
       parts.push(personaText);
     }
+  }
+  // info 性格微调段（与预设卡/自定义人设拼接追加，优先级最低不覆盖前述段落）
+  if (behavior.personalityNote) {
+    parts.push(`性格补充：${behavior.personalityNote}`);
   }
   // info 委派段（二期行为不变）
   if (behavior.delegationBias !== 'gated') {

@@ -311,6 +311,71 @@ export function renderCommandBody(body: string, args: string): string {
     .replace(/\{\{input\}\}/gi, args);
 }
 
+/** 魔法关键词合法集合（精确小写独立词；eval kernel 类关键词不适用单代理语义） */
+const MAGIC_KEYWORDS: readonly string[] = ['ultrathink', 'orchestrate'];
+
+/** 关键词独立词形边界（左侧禁字母/数字/下划线/`/.\\-@(){:；右侧禁字母/数字/下划线/./(\\-） */
+const KEYWORD_BOUNDARY_RE = (keyword: string): RegExp => {
+  const left = '(?<![a-zA-Z0-9_\\/.\\\\\\-@(){:])';
+  const right = '(?![a-zA-Z0-9_.)(\\-])';
+  return new RegExp(`${left}${keyword}${right}`, 'g');
+};
+
+/** 剥离代码围栏/行内代码/HTML 注释与标签内容（关键词在这些区间不触发） */
+function stripCodeRegions(text: string): string {
+  return (
+    text
+      // info 围栏代码块（``` 或 ~~~）
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/~~~[\s\S]*?~~~/g, ' ')
+      // info 行内代码 span
+      .replace(/`[^`\n]*`/g, ' ')
+      // info HTML/XML 注释与标签整体
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<[a-zA-Z/][^>]*>/g, ' ')
+  );
+}
+
+/**
+ * 魔法关键词检测（纯函数）：精确小写独立词匹配，代码区不触发，标点紧邻可触发。
+ * 返回按文本出现顺序去重的命中列表。
+ */
+export function detectMagicKeywords(text: string): string[] {
+  if (!text) {
+    return [];
+  }
+  const prose = stripCodeRegions(text);
+  const hits: string[] = [];
+  for (const keyword of MAGIC_KEYWORDS) {
+    const re = KEYWORD_BOUNDARY_RE(keyword);
+    if (re.test(prose)) {
+      hits.push(keyword);
+    }
+  }
+  return hits;
+}
+
+/** 魔法关键词 → 当轮隐藏指令文本（与内置 notice 语义一致） */
+const MAGIC_KEYWORD_NOTICES: Record<string, string> = {
+  ultrathink: 'Multi-step reasoning: think carefully through the problem before responding.',
+  orchestrate:
+    'Orchestration request: decompose the task, delegate substantial independent work to subagents in parallel, verify each phase, and continue in the same turn until the request is verifiably complete.',
+};
+
+/**
+ * 魔法关键词隐藏提示块渲染（<system-notice> 包裹；空命中返回 null 不注入）。
+ * 用户文本保持原样可见，notice 仅当轮生效。
+ */
+export function renderMagicKeywordNotice(keywords: string[]): string | null {
+  const parts = keywords
+    .map((k) => MAGIC_KEYWORD_NOTICES[k])
+    .filter((t): t is string => Boolean(t));
+  if (parts.length === 0) {
+    return null;
+  }
+  return `<system-notice>\n${parts.join('\n')}\n</system-notice>`;
+}
+
 /**
  * 规则全文块渲染（主轮与子代理基座共用）：
  * 块头标注来源目录清单（「从项目导入的规则」语义），逐条路径见各行

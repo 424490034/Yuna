@@ -24,6 +24,7 @@ import {
 	mergeSkillsBySlug,
 	type TeamSettings,
 	type RoleModelSettings,
+	type AgentCommand,
 	type AgentCustomization,
 	type AgentItemOrigin,
 	type AgentRule,
@@ -35,6 +36,7 @@ import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } fro
 import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
 import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
+import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
 
 /* ── Project agent slice ── */
@@ -162,6 +164,9 @@ export function useSettings(
 	const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('general');
 	const [settingsOpenPending, startSettingsOpenTransition] = useTransition();
 
+	// info 磁盘命令（.yuna/commands/*.md 项目级+用户级；并入命令清单，设置域同名优先）
+	const [diskCommands, setDiskCommands] = useState<AgentCommand[]>([]);
+
 	// ── Derived ──
 	const hasSelectedModel = useMemo(() => defaultModel.trim().length > 0, [defaultModel]);
 
@@ -198,9 +203,14 @@ export function useSettings(
 			rules: [...(agentCustomization.rules ?? []), ...projectAgentSlice.rules],
 			skills,
 			subagents: [...(agentCustomization.subagents ?? []), ...projectAgentSlice.subagents],
-			commands: [...(agentCustomization.commands ?? []), ...pluginRuntimeState.commands],
+			commands: [
+				...(agentCustomization.commands ?? []),
+				...pluginRuntimeState.commands,
+				// info 磁盘命令补位（.yuna/commands/*.md；设置域/插件同名优先）
+				...diskCommands,
+			],
 		};
-	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState, globalSkills]);
+	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState, globalSkills, diskCommands]);
 
 	// ── 设置域即时持久化基础设施 ──
 	// info 各设置域即时持久化的 debounce 计时器表（按域 key 分桶，合并高频变更避免请求风暴）
@@ -671,6 +681,47 @@ export function useSettings(
 		};
 	}, [shell, workspace, diskSkillsRefreshTicker]);
 
+	// info 提示词模板（.yuna/prompts/*.md 项目级+用户级；slash 菜单「提示词模板」数据源）
+	const [promptTemplates, setPromptTemplates] = useState<PromptTemplateMenuItem[]>([]);
+
+	useEffect(() => {
+		if (!shell) {
+			setPromptTemplates([]);
+			setDiskCommands([]);
+			return;
+		}
+		let cancelled = false;
+		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
+			void (async () => {
+				try {
+					const r = (await shell.invoke('workspace:listPromptTemplates')) as {
+						ok?: boolean;
+						templates?: PromptTemplateMenuItem[];
+						diskCommands?: Array<Omit<AgentCommand, 'id'>>;
+					};
+					if (cancelled) return;
+					startTransition(() => {
+						setPromptTemplates(Array.isArray(r?.templates) ? r.templates : []);
+						// info 磁盘命令映射 AgentCommand（id 以 disk-cmd- 前缀合成；origin=user 供菜单 source 展示）
+						const cmds = (Array.isArray(r?.diskCommands) ? r.diskCommands : []).map(
+							(c, i) => ({ ...c, id: `disk-cmd-${c.slash}-${i}`, origin: 'user' }) as AgentCommand,
+						);
+						setDiskCommands(cmds);
+					});
+				} catch {
+					if (!cancelled) {
+						setPromptTemplates([]);
+						setDiskCommands([]);
+					}
+				}
+			})();
+		});
+		return () => {
+			cancelled = true;
+			cancelIdle();
+		};
+	}, [shell, workspace]);
+
 	useEffect(() => {
 		if (!shell) {
 			setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
@@ -769,6 +820,7 @@ export function useSettings(
 		workspaceDiskSkills, setWorkspaceDiskSkills,
 		diskSkillsRefreshTicker, setDiskSkillsRefreshTicker,
 		refreshWorkspaceDiskSkills,
+		promptTemplates,
 		pluginRuntimeState,
 		refreshPluginRuntime,
 		mergedAgentCustomization,

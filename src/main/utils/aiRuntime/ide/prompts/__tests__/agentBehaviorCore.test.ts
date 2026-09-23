@@ -8,6 +8,9 @@ import {
   normalizeAgentBehavior,
   CUSTOM_PERSONA_MIN_CHARS,
   CUSTOM_PERSONA_MAX_CHARS,
+  AGENT_NAME_MAX_CHARS,
+  USER_NICKNAME_MAX_CHARS,
+  PERSONALITY_NOTE_MAX_CHARS,
 } from '../agentBehaviorCore';
 
 describe('agentBehaviorCore 扩展归一', () => {
@@ -55,5 +58,27 @@ describe('agentBehaviorCore 扩展归一', () => {
     expect(result.delegationBias).toBe('eager');
     expect(result.customIdentity).toBe('');
     expect(result.customPersona).toBe('');
+  });
+
+  it('agentName/userNickname 非空保留、超上限置空', () => {
+    expect(normalizeAgentBehavior({ agentName: '小云' }).agentName).toBe('小云');
+    expect(normalizeAgentBehavior({ userNickname: 'Sir' }).userNickname).toBe('Sir');
+    expect(normalizeAgentBehavior({ agentName: '一'.repeat(AGENT_NAME_MAX_CHARS + 1) }).agentName).toBe('');
+    expect(normalizeAgentBehavior({ userNickname: '一'.repeat(USER_NICKNAME_MAX_CHARS + 1) }).userNickname).toBe('');
+  });
+
+  it('agentName/userNickname 前后空白被 trim', () => {
+    expect(normalizeAgentBehavior({ agentName: '  小云  ' }).agentName).toBe('小云');
+    expect(normalizeAgentBehavior({ userNickname: '  Sir  ' }).userNickname).toBe('Sir');
+  });
+
+  it('personalityNote 非空保留、超上限置空（防 system 膨胀）', () => {
+    expect(normalizeAgentBehavior({ personalityNote: '说话简洁，多用比喻。' }).personalityNote).toBe('说话简洁，多用比喻。');
+    expect(normalizeAgentBehavior({ personalityNote: '一'.repeat(PERSONALITY_NOTE_MAX_CHARS + 1) }).personalityNote).toBe('');
+  });
+
+  it('personalityNote 前后空白被 trim、空串归一为不注入', () => {
+    expect(normalizeAgentBehavior({ personalityNote: '  简洁风格  ' }).personalityNote).toBe('简洁风格');
+    expect(normalizeAgentBehavior({ personalityNote: '   ' }).personalityNote).toBe('');
   });
 });

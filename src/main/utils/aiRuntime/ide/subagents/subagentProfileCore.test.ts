@@ -21,6 +21,9 @@ function makeDef(overrides: Partial<RuntimeSubagentDefinition>): RuntimeSubagent
     memoryScope: 'none',
     enabled: true,
     origin: 'user',
+    model: '',
+    tools: [],
+    thinkingLevel: '',
     ...overrides,
   };
 }
@@ -46,7 +49,42 @@ describe('normalizeSubagent', () => {
       memoryScope: 'project',
       enabled: false,
       origin: 'user',
+      model: '',
+      tools: [],
+      thinkingLevel: '',
     });
+  });
+
+  it('model/tools/thinkingLevel frontmatter 归一', () => {
+    const def = normalizeSubagent(
+      {
+        id: 'a',
+        name: 'cheap-worker',
+        model: ' gpt-4o-mini ',
+        tools: 'read_file, grep, glob',
+        thinkingLevel: 'low',
+      },
+      'disk',
+    );
+    expect(def?.model).toBe('gpt-4o-mini');
+    expect(def?.tools).toEqual(['read_file', 'grep', 'glob']);
+    expect(def?.thinkingLevel).toBe('low');
+  });
+
+  it('model/tools/thinkingLevel 非法或缺省回落空态', () => {
+    const def = normalizeSubagent(
+      {
+        id: 'a',
+        name: 'b',
+        model: 123,
+        tools: 'read_file,,',
+        thinkingLevel: 'ultra',
+      },
+      'disk',
+    );
+    expect(def?.model).toBe('');
+    expect(def?.tools).toEqual(['read_file']);
+    expect(def?.thinkingLevel).toBe('');
   });
 
   it('缺 name 返回 null；缺 id 以 name 兜底（对齐 Async 允许仅 name）', () => {

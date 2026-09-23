@@ -1,6 +1,7 @@
 import {
   applyManualRuleInvocationsCore,
   bucketDiskRules,
+  detectMagicKeywords,
   enforceConfiguredRuleBlocksBudget,
   enforceRulesTotalBudget,
   enforceSystemPromptBudget,
@@ -15,6 +16,7 @@ import {
   renderCommandBody,
   renderDiskAlwaysRulesBlock,
   renderGlobMatchedRuleBlocks,
+  renderMagicKeywordNotice,
   renderRulesIndexBlock,
   renderRulesSystemBlock,
   stripFrontmatter,
@@ -490,6 +492,18 @@ describe('agentMessagePrepCore 磁盘规则 frontmatter 分桶（G1）', () => {
     expect(block).not.toContain('不应出现');
   });
 
+  it('renderDiskAlwaysRulesBlock 含 APPEND_SYSTEM 追加指令且置于规则末尾', () => {
+    const block = renderDiskAlwaysRulesBlock([
+      { relPath: 'AGENTS.md', content: '主规范' },
+      { relPath: '.yuna/APPEND_SYSTEM.md', content: '<!-- append-system -->\n追加指令：回复保持简洁。\n<!-- /append-system -->' },
+    ]);
+    expect(block).toContain('追加指令：回复保持简洁。');
+    expect(block).toContain('<!-- append-system -->');
+    // info 追加指令位于普通规则之后（末位权威段，与 loadWorkspaceRules 推入顺序一致）
+    const blockText = block ?? '';
+    expect(blockText.indexOf('主规范')).toBeLessThan(blockText.indexOf('<!-- append-system -->'));
+  });
+
   it('prepareAgentUserTurn 磁盘 glob 规则 @ 路径命中注入、未命中进索引清单', () => {
     const diskRules = [
       { relPath: 'AGENTS.md', content: '主规范' },
@@ -567,5 +581,51 @@ describe('agentMessagePrepCore 磁盘规则 frontmatter 分桶（G1）', () => {
         matchedConfiguredGlobNames: new Set(),
       }),
     ).toBeNull();
+  });
+});
+
+describe('detectMagicKeywords 魔法关键词检测', () => {
+  it('独立小写词命中：ultrathink / orchestrate', () => {
+    expect(detectMagicKeywords('ultrathink 这个 API 的失败模式')).toEqual(['ultrathink']);
+    expect(detectMagicKeywords('帮我 orchestrate docs/plan.md 里的迁移')).toEqual(['orchestrate']);
+    // info 同句多关键词按出现顺序去重返回
+    expect(detectMagicKeywords('ultrathink 后 orchestrate 全部迁移')).toEqual([
+      'ultrathink',
+      'orchestrate',
+    ]);
+  });
+
+  it('非独立词形不触发（词缀/路径/调用语法）', () => {
+    expect(detectMagicKeywords('Ultrathink 大写不触发')).toEqual([]);
+    expect(detectMagicKeywords('orchestrated / orchestrate.ts / foo::orchestrate / orchestrate()')).toEqual([]);
+    expect(detectMagicKeywords('orchestrate-migration 连字符不触发')).toEqual([]);
+  });
+
+  it('代码块与行内代码中的关键词不触发', () => {
+    expect(detectMagicKeywords('```\nultrathink\n```')).toEqual([]);
+    expect(detectMagicKeywords('运行 `ultrathink` 脚本')).toEqual([]);
+    expect(detectMagicKeywords('~~~\norchestrate\n~~~')).toEqual([]);
+  });
+
+  it('标点紧邻可触发（句子语气）', () => {
+    expect(detectMagicKeywords('ultrathink, 再动手')).toEqual(['ultrathink']);
+    expect(detectMagicKeywords('先 "orchestrate" 一下')).toEqual(['orchestrate']);
+  });
+
+  it('空文本返回空数组', () => {
+    expect(detectMagicKeywords('')).toEqual([]);
+  });
+});
+
+describe('renderMagicKeywordNotice 提示渲染', () => {
+  it('命中关键词渲染对应 notice 块（语义指令文本）', () => {
+    const notice = renderMagicKeywordNotice(['ultrathink', 'orchestrate']);
+    expect(notice).toContain('<system-notice>');
+    expect(notice).toContain('Multi-step reasoning');
+    expect(notice).toContain('subagents');
+  });
+
+  it('空命中返回 null（不注入）', () => {
+    expect(renderMagicKeywordNotice([])).toBeNull();
   });
 });

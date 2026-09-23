@@ -987,75 +987,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		messagesViewportRef,
 	]);
 
-	/** 测量行高；若轨道仍低于高度预算则继续往上扩大切片（粘底时用 scrollHeight 差补偿） */
-	useLayoutEffect(() => {
-		if (!hasConversation || len === 0) {
-			return;
-		}
-		const viewport = messagesViewportRef.current;
-		const track = messagesTrackRef.current;
-		if (!viewport || !track) {
-			return;
-		}
-		const wraps = track.querySelectorAll<HTMLElement>('.ref-msg-row-measure[data-msg-index]');
-		for (const el of wraps) {
-			const raw = el.dataset.msgIndex;
-			if (!raw) {
-				continue;
-			}
-			const idx = Number(raw);
-			if (!Number.isFinite(idx)) {
-				continue;
-			}
-			const h = el.offsetHeight;
-			if (h > 0) {
-				messageRowHeightsRef.current.set(idx, h);
-			}
-		}
-		const preflightRows = track.querySelectorAll<HTMLElement>(
-			'.ref-msg-preflight-row[data-preflight-for]'
-		);
-		for (const el of preflightRows) {
-			const raw = el.dataset.preflightFor;
-			if (!raw) continue;
-			const idx = Number(raw);
-			if (!Number.isFinite(idx)) continue;
-			const h = el.offsetHeight;
-			if (h > 0) {
-				preflightRowHeightsRef.current.set(idx, h);
-			}
-		}
-		const target = viewport.clientHeight * HEIGHT_BUDGET_VIEWPORT_MULT + HEIGHT_BUDGET_OVERSCAN_PX;
-		if (messageStartIndex <= 0 || track.scrollHeight >= target) {
-			return;
-		}
-		const deficit = target - track.scrollHeight;
-		if (deficit <= 0) {
-			return;
-		}
-		const newStart = expandStartIndexByPixelBudget(
-			messageStartIndex,
-			deficit,
-			getRowHeightForBudget,
-			trackGapPx
-		);
-		if (newStart < messageStartIndex) {
-			pendingPrependScrollRef.current = { prevScrollHeight: viewport.scrollHeight };
-			setMessageStartIndex(newStart);
-		}
-	}, [
-		hasConversation,
-		len,
-		messageStartIndex,
-		lastMessageLayoutSig,
-		layoutMeasureVersion,
-		conversationRenderKey,
-		getRowHeightForBudget,
-		trackGapPx,
-		messagesViewportRef,
-		messagesTrackRef,
-	]);
-
 	useLayoutEffect(() => {
 		const pending = pendingPrependScrollRef.current;
 		if (!pending) {
@@ -1073,6 +1004,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 	}, [messageStartIndex, displayMessages.length, messagesViewportRef]);
 
+	/**
+	 * 最新轮补高的禁用分支复位：补高计算已合并进 syncTurnMeasurements（节流调度），
+	 * 这里只保留「禁用条件成立时立即归零」的即时路径。
+	 */
 	useLayoutEffect(() => {
 		if (
 			!hasConversation ||
@@ -1081,37 +1016,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			shouldUseStableTeamLiveLayout
 		) {
 			setActiveTurnSpacerPx((prev) => (prev === 0 ? prev : 0));
-			return;
 		}
-		const viewport = messagesViewportRef.current;
-		if (!viewport) {
-			return;
-		}
-		const viewportStyle = window.getComputedStyle(viewport);
-		const topPadding = Number.parseFloat(viewportStyle.paddingTop || '0') || 0;
-		const bottomPadding = Number.parseFloat(viewportStyle.paddingBottom || '0') || 0;
-		const renderedRows = collectMeasuredTurnRows();
-		const baseSpacer = computeTurnSectionSpacerPx({
-			viewportHeight: viewport.clientHeight,
-			topPadding,
-			bottomPadding,
-			stickyTopPx: stickyUserTopPx,
-			renderedRows,
-			activeTurnStartUserIndex: latestTurnStartUserIndex,
-		});
-		const nextSpacer = Math.max(0, baseSpacer);
-		setActiveTurnSpacerPx((prev) => (Math.abs(prev - nextSpacer) <= 1 ? prev : nextSpacer));
 	}, [
 		hasConversation,
 		latestTurnSpacerEnabled,
 		latestTurnStartUserIndex,
 		shouldUseStableTeamLiveLayout,
-		lastMessageLayoutSig,
-		layoutMeasureVersion,
 		conversationRenderKey,
-		collectMeasuredTurnRows,
-		messagesViewportRef,
-		stickyUserTopPx,
 	]);
 
 	/**
@@ -1202,19 +1113,70 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [hasConversation, conversationRenderKey, setLayoutMeasureVersion, messagesTrackRef]);
 
 	/**
-	 * sticky 同步逻辑：用 ref 持有最新闭包，让监听器订阅 effect 只在「会话级」变量变化时
-	 * 重订阅，避免流式 token 推送期间反复 add/removeEventListener 与 ResizeObserver 拆装。
+	 * 合并测量：行高缓存 + 高度预算扩片 + sticky 同步 + 最新轮补高，共享一次 collectMeasuredTurnRows。
+	 * 流式期间 lastMessageLayoutSig 每个 token 变化，原先 sticky/补高两条链路各自 O(N) 测量，
+	 * 合并后每轮调度只测一次；数据驱动的重入再经 scheduleTurnMeasureSync 按 120ms 节流。
 	 */
-	const syncStickyUserIndexRef = useRef<() => void>(() => {});
-	syncStickyUserIndexRef.current = () => {
+	const syncTurnMeasurementsRef = useRef<() => void>(() => {});
+	syncTurnMeasurementsRef.current = () => {
 		if (shouldUseStableTeamLiveLayout) {
 			setStickyUserIndex((prev) => (prev == null ? prev : null));
+			setActiveTurnSpacerPx((prev) => (prev === 0 ? prev : 0));
 			return;
 		}
 		const viewport = messagesViewportRef.current;
-		if (!viewport) {
+		const track = messagesTrackRef.current;
+		if (!viewport || !track) {
 			return;
 		}
+		// —— 行高缓存（含过程区行）：向上懒加载高度预算的数据源 ——
+		const wraps = track.querySelectorAll<HTMLElement>('.ref-msg-row-measure[data-msg-index]');
+		for (const el of wraps) {
+			const raw = el.dataset.msgIndex;
+			if (!raw) {
+				continue;
+			}
+			const idx = Number(raw);
+			if (!Number.isFinite(idx)) {
+				continue;
+			}
+			const h = el.offsetHeight;
+			if (h > 0) {
+				messageRowHeightsRef.current.set(idx, h);
+			}
+		}
+		const preflightRows = track.querySelectorAll<HTMLElement>(
+			'.ref-msg-preflight-row[data-preflight-for]'
+		);
+		for (const el of preflightRows) {
+			const raw = el.dataset.preflightFor;
+			if (!raw) continue;
+			const idx = Number(raw);
+			if (!Number.isFinite(idx)) continue;
+			const h = el.offsetHeight;
+			if (h > 0) {
+				preflightRowHeightsRef.current.set(idx, h);
+			}
+		}
+		// —— 高度预算：轨道不足两屏时向上扩大切片 ——
+		const budgetTarget =
+			viewport.clientHeight * HEIGHT_BUDGET_VIEWPORT_MULT + HEIGHT_BUDGET_OVERSCAN_PX;
+		if (messageStartIndex > 0 && track.scrollHeight < budgetTarget) {
+			const deficit = budgetTarget - track.scrollHeight;
+			if (deficit > 0) {
+				const newStart = expandStartIndexByPixelBudget(
+					messageStartIndex,
+					deficit,
+					getRowHeightForBudget,
+					trackGapPx
+				);
+				if (newStart < messageStartIndex) {
+					pendingPrependScrollRef.current = { prevScrollHeight: viewport.scrollHeight };
+					setMessageStartIndex(newStart);
+				}
+			}
+		}
+		// —— sticky 同步 ——
 		const distFromBottom = Math.max(
 			0,
 			viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight
@@ -1239,7 +1201,78 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			shouldSuppressPinnedTeamSticky ? null : nextStickyIndex
 		);
 		setStickyUserIndex((prev) => (prev === resolvedStickyIndex ? prev : resolvedStickyIndex));
+		// —— 最新轮补高 ——
+		if (!latestTurnSpacerEnabled || latestTurnStartUserIndex == null) {
+			return;
+		}
+		const viewportStyle = window.getComputedStyle(viewport);
+		const topPadding = Number.parseFloat(viewportStyle.paddingTop || '0') || 0;
+		const bottomPadding = Number.parseFloat(viewportStyle.paddingBottom || '0') || 0;
+		const baseSpacer = computeTurnSectionSpacerPx({
+			viewportHeight: viewport.clientHeight,
+			topPadding,
+			bottomPadding,
+			stickyTopPx: stickyUserTopPx,
+			renderedRows,
+			activeTurnStartUserIndex: latestTurnStartUserIndex,
+		});
+		const nextSpacer = Math.max(0, baseSpacer);
+		setActiveTurnSpacerPx((prev) => (Math.abs(prev - nextSpacer) <= 1 ? prev : nextSpacer));
 	};
+
+	/** 测量调度节流：数据驱动的重入（流式每 token / 布局测量版本变化）按 120ms 引导 + 尾随合并 */
+	const turnMeasureThrottleRef = useRef<{ lastAt: number; timer: number | null }>({
+		lastAt: 0,
+		timer: null,
+	});
+	const scheduleTurnMeasureSync = useCallback(() => {
+		const throttle = turnMeasureThrottleRef.current;
+		const run = () => {
+			if (throttle.timer !== null) {
+				window.clearTimeout(throttle.timer);
+				throttle.timer = null;
+			}
+			throttle.lastAt = performance.now();
+			syncTurnMeasurementsRef.current();
+		};
+		const elapsed = performance.now() - throttle.lastAt;
+		if (elapsed >= 120) {
+			run();
+			return;
+		}
+		if (throttle.timer === null) {
+			throttle.timer = window.setTimeout(run, 120 - elapsed);
+		}
+	}, []);
+
+	useEffect(() => {
+		const throttle = turnMeasureThrottleRef.current;
+		return () => {
+			if (throttle.timer !== null) {
+				window.clearTimeout(throttle.timer);
+				throttle.timer = null;
+			}
+		};
+	}, []);
+
+	/**
+	 * 测量行高与高度预算：重活合并进 syncTurnMeasurements（经 120ms 节流调度），
+	 * 此效应仅保留触发条件；流式每 token 变化不再逐条全量测量。
+	 */
+	useLayoutEffect(() => {
+		if (!hasConversation || len === 0) {
+			return;
+		}
+		scheduleTurnMeasureSync();
+	}, [
+		hasConversation,
+		len,
+		messageStartIndex,
+		lastMessageLayoutSig,
+		layoutMeasureVersion,
+		conversationRenderKey,
+		scheduleTurnMeasureSync,
+	]);
 
 	useLayoutEffect(() => {
 		if (!hasConversation) {
@@ -1258,7 +1291,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 			rafId = window.requestAnimationFrame(() => {
 				rafId = 0;
-				syncStickyUserIndexRef.current();
+				// info 滚动路径即时合并测量（不走节流）：sticky 候选需要跟手
+				syncTurnMeasurementsRef.current();
 			});
 		};
 		schedule();
@@ -1275,15 +1309,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [hasConversation, conversationRenderKey, messagesViewportRef, messagesTrackRef]);
 
 	/**
-	 * 数据/布局变化时主动触发一次同步——监听器订阅 effect 不再覆盖这些维度。
-	 * 注意：activeTurnSpacerPx 必须在这里，因为 spacer 高度变化会改变所有行的 top，
-	 * 必须重新评估 sticky 候选；否则上一帧选定的 user 可能已经不再贴顶。
+	 * 数据/布局变化时主动触发一次合并测量（含 sticky 与最新轮补高）。
+	 * 注意：activeTurnSpacerPx 相关重算在这里经 120ms 节流——流式每 token 都会改变
+	 * lastMessageLayoutSig，原先每 token 两条 O(N) DOM 测量链是长会话掉帧的主因。
 	 */
 	useLayoutEffect(() => {
 		if (!hasConversation) {
 			return;
 		}
-		syncStickyUserIndexRef.current();
+		scheduleTurnMeasureSync();
 	}, [
 		hasConversation,
 		lastMessageLayoutSig,
@@ -1292,6 +1326,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		latestTurnStartUserIndex,
 		messageStartIndex,
 		shouldUseStableTeamLiveLayout,
+		scheduleTurnMeasureSync,
 	]);
 
 	/**

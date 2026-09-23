@@ -5,7 +5,7 @@ import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
 
-/** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设）读取形状（主进程 agentBehaviorCore 同构） */
+/** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设 / 名字体系 / 性格微调）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
 	personality: string;
 	delegationBias: string;
@@ -13,6 +13,12 @@ type AgentBehaviorState = {
 	customIdentity: string;
 	/** 自定义人设（非空且 ≥10 字符时整体覆盖预设卡） */
 	customPersona: string;
+	/** 助手名字（非空时注入身份段） */
+	agentName: string;
+	/** 用户称呼（非空时注入身份段） */
+	userNickname: string;
+	/** 性格微调补充（非空时与预设卡/自定义人设拼接注入） */
+	personalityNote: string;
 };
 
 /** 自定义人设生效下限（与主进程 CUSTOM_PERSONA_MIN_CHARS 一致） */
@@ -65,6 +71,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 		delegationBias: String(raw.delegationBias ?? 'gated'),
 		customIdentity: String(raw.customIdentity ?? ''),
 		customPersona: String(raw.customPersona ?? ''),
+		agentName: String(raw.agentName ?? ''),
+		userNickname: String(raw.userNickname ?? ''),
+		personalityNote: String(raw.personalityNote ?? ''),
 	});
 
 	/** 拉取行为档位（RPC settings:agentBehaviorGet） */
@@ -173,8 +182,34 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 					<p className="ref-settings-agent-card-desc" style={{ margin: '8px 0 12px' }}>
 						{t('agentBehavior.personaDelegationDesc')}
 					</p>
-					{/* info 身份介绍（openclaw IDENTITY theme 式一句话；blur 提交） */}
+					{/* info 助手名字（非空时注入"你是 {agentName}"；blur 提交） */}
 					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 4, marginBottom: 4 }}>
+						<span>{t('agentBehavior.agentNameLabel')}</span>
+						<input
+							type="text"
+							value={behavior.agentName}
+							maxLength={30}
+							placeholder={t('agentBehavior.agentNamePlaceholder')}
+							disabled={behaviorSaving}
+							onChange={(e) => setBehavior({ ...behavior, agentName: e.target.value })}
+							onBlur={() => void patchBehavior({ agentName: behavior.agentName.trim() })}
+						/>
+					</label>
+					{/* info 用户称呼（非空时注入"称呼用户为 {userNickname}"；blur 提交） */}
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+						<span>{t('agentBehavior.userNicknameLabel')}</span>
+						<input
+							type="text"
+							value={behavior.userNickname}
+							maxLength={30}
+							placeholder={t('agentBehavior.userNicknamePlaceholder')}
+							disabled={behaviorSaving}
+							onChange={(e) => setBehavior({ ...behavior, userNickname: e.target.value })}
+							onBlur={() => void patchBehavior({ userNickname: behavior.userNickname.trim() })}
+						/>
+					</label>
+					{/* info 身份介绍（openclaw IDENTITY theme 式一句话；blur 提交） */}
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
 						<span>{t('agentBehavior.customIdentityLabel')}</span>
 						<input
 							type="text"
@@ -219,6 +254,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 									: t('agentBehavior.customPersonaHintTooShort')}
 							</p>
 						) : null}
+					</label>
+					{/* info 性格补充（预设卡基础上追加性格微调；blur 提交） */}
+					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+						<span>{t('agentBehavior.personalityNoteLabel')}</span>
+						<textarea
+							value={behavior.personalityNote}
+							rows={3}
+							maxLength={500}
+							placeholder={t('agentBehavior.personalityNotePlaceholder')}
+							disabled={behaviorSaving}
+							onChange={(e) => setBehavior({ ...behavior, personalityNote: e.target.value })}
+							onBlur={() => void patchBehavior({ personalityNote: behavior.personalityNote.trim() })}
+						/>
 					</label>
 					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
 						<span>{t('agentBehavior.delegationLabel')}</span>

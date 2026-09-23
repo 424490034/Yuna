@@ -1,11 +1,14 @@
 import { LogicFuncProps } from '../../router';
 
-/** 请求体形状（四字段全可选；空请求 = 查询当前档位） */
+/** 请求体形状（七字段全可选；空请求 = 查询当前档位） */
 export type AgentBehaviorRequest = {
   personality?: unknown;
   delegationBias?: unknown;
   customIdentity?: unknown;
   customPersona?: unknown;
+  agentName?: unknown;
+  userNickname?: unknown;
+  personalityNote?: unknown;
 };
 
 type AgentBehaviorProps = LogicFuncProps<unknown, AgentBehaviorRequest>;
@@ -24,7 +27,10 @@ export default async (requestData?: AgentBehaviorProps) => {
     body.personality !== undefined ||
     body.delegationBias !== undefined ||
     body.customIdentity !== undefined ||
-    body.customPersona !== undefined;
+    body.customPersona !== undefined ||
+    body.agentName !== undefined ||
+    body.userNickname !== undefined ||
+    body.personalityNote !== undefined;
   if (!hasPatch) {
     return { ok: true, behavior: await readAgentBehaviorState() };
   }

@@ -1,9 +1,11 @@
 /**
  * agentBehaviorCore — agent 行为档位设置（persona 人设卡 / delegationBias 委派策略）
  *
- * 存储：IdeYunaSettingsStore 快照顶层 agentBehavior: { personality?, delegationBias?, customIdentity?, customPersona? }
+ * 存储：IdeYunaSettingsStore 快照顶层 agentBehavior: { personality?, delegationBias?, customIdentity?, customPersona?, agentName?, userNickname?, personalityNote? }
  * 读取：形状守卫 + 档位归一（非法值回落默认 default/gated = 零注入零漂移）
  * 自定义：customIdentity（身份介绍一句话，前置注入）/ customPersona（自定义人设卡，≥10 字符时整体覆盖预设卡）
+ * 名字体系：agentName（agent 展示名）/ userNickname（用户称呼，openclaw IDENTITY theme 式）
+ * 性格微调：personalityNote（预设档基础上追加的性格补充，与预设卡拼接注入）
  */
 /** 语气档位（default = 不注入任何段；非默认档为 openclaw 式结构化人设卡） */
 export type AgentPersonality = 'default' | 'friendly' | 'pragmatic' | 'sweet' | 'professional' | 'funny' | 'cool';
@@ -19,6 +21,12 @@ export interface AgentBehavior {
   customIdentity: string;
   /** 自定义人设卡（非空时整体覆盖预设卡；长度校验见常量） */
   customPersona: string;
+  /** agent 展示名（非空时注入身份段"你是 {agentName}"） */
+  agentName: string;
+  /** 用户称呼（非空时注入身份段"称呼用户为 {userNickname}"） */
+  userNickname: string;
+  /** 性格微调补充（非空时与预设卡/customPersona 拼接注入） */
+  personalityNote: string;
 }
 
 /** 自定义人设长度下限（低于该长度视为未书写完整人设，不注入） */
@@ -29,6 +37,15 @@ export const CUSTOM_PERSONA_MAX_CHARS = 32 * 1024;
 
 /** 身份介绍长度上限（一句话语义，超长截断） */
 const CUSTOM_IDENTITY_MAX_CHARS = 200;
+
+/** agent 展示名长度上限（短名字语义） */
+export const AGENT_NAME_MAX_CHARS = 30;
+
+/** 用户称呼长度上限（短称呼语义） */
+export const USER_NICKNAME_MAX_CHARS = 30;
+
+/** 性格微调补充长度上限（一段话语义，防 system 膨胀） */
+export const PERSONALITY_NOTE_MAX_CHARS = 500;
 
 /** 归一个人档位（非法回落 default） */
 function normalizePersonality(raw: unknown): AgentPersonality {
@@ -66,6 +83,9 @@ function parseAgentBehavior(raw: unknown): AgentBehavior {
     delegationBias: normalizeDelegationBias(rec.delegationBias),
     customIdentity: normalizeOptionalText(rec.customIdentity, 0, CUSTOM_IDENTITY_MAX_CHARS),
     customPersona: normalizeOptionalText(rec.customPersona, CUSTOM_PERSONA_MIN_CHARS, CUSTOM_PERSONA_MAX_CHARS),
+    agentName: normalizeOptionalText(rec.agentName, 0, AGENT_NAME_MAX_CHARS),
+    userNickname: normalizeOptionalText(rec.userNickname, 0, USER_NICKNAME_MAX_CHARS),
+    personalityNote: normalizeOptionalText(rec.personalityNote, 0, PERSONALITY_NOTE_MAX_CHARS),
   };
 }
 

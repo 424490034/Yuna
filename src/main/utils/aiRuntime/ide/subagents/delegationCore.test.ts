@@ -63,6 +63,9 @@ describe('buildSubagentSystemPrompt', () => {
         memoryScope: 'project',
         enabled: true,
         origin: 'user',
+        model: '',
+        tools: [],
+        thinkingLevel: '',
       },
       '【长期记忆】\n- 偏好简洁输出',
     );
@@ -83,6 +86,9 @@ describe('buildSubagentSystemPrompt', () => {
         memoryScope: 'none',
         enabled: true,
         origin: 'disk',
+        model: '',
+        tools: [],
+        thinkingLevel: '',
       },
       '',
     );
