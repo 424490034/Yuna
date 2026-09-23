@@ -360,6 +360,24 @@ function buildRequestHeaders(
   };
 }
 
+// info 请求头诊断串（失败日志用）：仅输出头名与 opencode 指纹值，规避 Authorization 等敏感值外泄
+function describeRequestHeadersForLog(
+  modelId: string,
+  headers: Record<string, string>,
+): string {
+  const names = Object.keys(headers).join(',');
+  const opencode = [
+    'x-opencode-session',
+    'x-opencode-request',
+    'x-opencode-client',
+    'x-opencode-project',
+  ]
+    .filter((name) => headers[name] !== undefined)
+    .map((name) => `${name}=${headers[name]}`)
+    .join(',');
+  return `model=${modelId}, headerNames=[${names}], opencode=[${opencode || 'none'}]`;
+}
+
 // info 解析 fetch 实现 — 根据 traceContext 决定是否包装为 traced fetch
 // info 返回值始终满足 FetchFunction 接口
 // info 底层使用 customFetch（Electron net.fetch）走 Chromium 网络栈，复用 session 代理
@@ -492,12 +510,13 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
         chatUrl,
         {
           method: 'POST',
-          headers: buildRequestHeaders(config),
+          headers: requestHeaders,
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
@@ -511,7 +530,7 @@ export function createNativeLanguageModel(
       if (!response.ok) {
         const errorBody = await response.text().catch(() => '');
         aiLogger.error(
-          `[NativeModel/${config.provider}] doGenerate failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
+          `[NativeModel/${config.provider}] doGenerate failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, body=${errorBody.substring(0, 500)}`,
         );
         // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
         // info 此前吞错返回空结果，导致 429/5xx/401 重试完全失效且失败 Key 被误标健康
@@ -568,12 +587,13 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
         chatUrl,
         {
           method: 'POST',
-          headers: buildRequestHeaders(config),
+          headers: requestHeaders,
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
@@ -587,7 +607,7 @@ export function createNativeLanguageModel(
       if (!response.ok) {
         const errorBody = await response.text().catch(() => '');
         aiLogger.error(
-          `[NativeModel/${config.provider}] doStream failed: status=${response.status}, body=${errorBody.substring(0, 500)}`,
+          `[NativeModel/${config.provider}] doStream failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, body=${errorBody.substring(0, 500)}`,
         );
         // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
         // info 此前直接解析错误响应（SSE 空流），错误被静默吞掉导致流式重试完全失效
