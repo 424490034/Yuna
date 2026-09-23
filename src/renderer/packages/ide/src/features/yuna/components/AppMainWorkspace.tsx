@@ -113,7 +113,7 @@ import {
   segmentsTrimmedEmpty,
   userMessageToSegments,
 } from '../utils/composerSegments';
-import { partsToSegments, type UserMessagePart } from '../utils/messageParts';
+import { isImagePath, partsToSegments, type UserMessagePart } from '../utils/messageParts';
 import {
   computeComposerContextUsedEstimate,
   DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
@@ -515,6 +515,8 @@ function AppMainWorkspaceInner() {
     shellLayoutStorageKey,
     sidebarLayoutStorageKey,
   } = useAppShellChromeLayout();
+  /** editor surface 独立窗口（文件操作走窗口级隔离语义：跨项目开新窗/聚焦持有窗口） */
+  const isEditorSurface = layoutPinnedBySurface && appSurface === 'editor';
   const {
     colorMode,
     setColorMode,
@@ -612,6 +614,7 @@ function AppMainWorkspaceInner() {
     hasSelectedModel,
     modelPickerItems,
     modelPillLabel,
+    isModelVisionEnabled,
     agentCustomization,
     refreshWorkspaceDiskSkills,
     mergedAgentCustomization,
@@ -678,6 +681,8 @@ function AppMainWorkspaceInner() {
           name: catalogItem.label,
           provider: catalogItem.provider,
           ...(catalogItem.baseUrl ? { baseUrl: catalogItem.baseUrl } : {}),
+          // info 账户多模态桥接：落地 entry 时携带视觉能力标记（门控数据源）
+          ...(catalogItem.supportsVision ? { supportsVision: true } : {}),
         },
       });
       if (!next.entryId || !shell) {
@@ -2079,6 +2084,27 @@ function AppMainWorkspaceInner() {
     plusMenuOpen,
   });
 
+  /** 图片上传可用性：当前默认模型启用多模态（视觉）时可用 */
+  const imageUploadSupported = isModelVisionEnabled(defaultModel);
+  /** 图片选择防重入状态（hero/stacked 按钮 + 菜单共用） */
+  const [pickingComposerImages, setPickingComposerImages] = useState(false);
+  /** 门控入口：非多模态模型提示并拦截；多模态模型打开系统选择器 */
+  const onPickComposerImages = useCallback(async () => {
+    if (pickingComposerImages) {
+      return;
+    }
+    if (!imageUploadSupported) {
+      flashComposerAttachErr(t('composer.imageUnsupportedTitle'));
+      return;
+    }
+    setPickingComposerImages(true);
+    try {
+      await pickComposerImagesFromDialog();
+    } finally {
+      setPickingComposerImages(false);
+    }
+  }, [pickingComposerImages, imageUploadSupported, pickComposerImagesFromDialog, flashComposerAttachErr, t]);
+
   const {
     onApplyAgentPatchOne,
     onApplyAgentPatchesAll,
@@ -2899,6 +2925,46 @@ function AppMainWorkspaceInner() {
     [shell, untitledConfigPath, saveDialogBusy, openWorkspaceByPathDirect],
   );
 
+  /** 打开工作区目标决策响应（workspace:openWorkspaceTarget） */
+  type OpenWorkspaceTargetResp = {
+    ok?: boolean;
+    action?: 'current' | 'focus' | 'open';
+  };
+
+  /**
+   * editor surface 打开工作区入口（最近列表/欢迎页共用）：
+   * 同根 no-op → 聚焦持有 editor 窗口 → 其余（含 agent 持有共存）走本窗口打开链路；
+   * 非 editor surface 保持现状（agent 窗口原地切换）
+   */
+  const openWorkspacePathForSurface = useCallback(
+    async (path: string): Promise<boolean> => {
+      if (!isEditorSurface || !shell) {
+        return openWorkspaceByPath(path);
+      }
+      const decision = (await shell.invoke('workspace:openWorkspaceTarget', path)) as OpenWorkspaceTargetResp;
+      if (decision?.ok && decision.action === 'open') {
+        return openWorkspaceByPath(path);
+      }
+      return true;
+    },
+    [isEditorSurface, shell, openWorkspaceByPath],
+  );
+
+  /**
+   * OpenWorkspaceModal 打开前置决策（editor surface 独立语义）：
+   * open=本窗口挂载放行；current=同根 no-op；focus=主进程已聚焦持有窗口（均跳过本窗口挂载）
+   */
+  const onBeforeOpenWorkspace = useCallback(
+    async (path: string): Promise<boolean> => {
+      if (!isEditorSurface || !shell) {
+        return true;
+      }
+      const decision = (await shell.invoke('workspace:openWorkspaceTarget', path)) as OpenWorkspaceTargetResp;
+      return !(decision?.ok && decision.action !== 'open');
+    },
+    [isEditorSurface, shell],
+  );
+
   /** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
   const handleWorkspacePrimaryAction = useCallback(
     (path: string) => {
@@ -2911,7 +2977,8 @@ function AppMainWorkspaceInner() {
         setCollapsedAgentWorkspacePaths((prev) =>
           prev.filter((item) => normWorkspaceRootKey(item) !== pathKey),
         );
-        void openWorkspaceByPath(path);
+        // info 统一走 surface 决策入口（editor 窗口跨项目时同根 no-op/聚焦持有窗口/共存打开）
+        void openWorkspacePathForSurface(path);
         return;
       }
       handleWorkspacePrimaryActionBase(path);
@@ -2920,7 +2987,7 @@ function AppMainWorkspaceInner() {
       workspace,
       closeWorkspaceMenu,
       setCollapsedAgentWorkspacePaths,
-      openWorkspaceByPath,
+      openWorkspacePathForSurface,
       handleWorkspacePrimaryActionBase,
     ],
   );
@@ -3184,8 +3251,22 @@ function AppMainWorkspaceInner() {
 
   onSendRef.current = async (textOverride?: string, opts?: OnSendOptions) => {
     const resendIdx = resendFromUserIndex;
-    const segments =
+    let segments =
       resendIdx !== null ? inlineResendSegments : composerSegments;
+    // info 发送兜底（前置于 wire text 生成）：非多模态模型剥离图片 segment 并提示
+    // info（防静默丢图无感知；content 与 parts 双侧一致剥离，防 @relPath 残留误导模型）
+    const effectiveModelIdEarly = (opts?.modelIdOverride ?? defaultModel).trim();
+    if (effectiveModelIdEarly && !isModelVisionEnabled(effectiveModelIdEarly)) {
+      const imageSegments = segments.filter(
+        (s) => s.kind === 'file' && (s.imageMeta != null || isImagePath(s.path)),
+      );
+      if (imageSegments.length > 0) {
+        segments = segments.filter(
+          (s) => !(s.kind === 'file' && (s.imageMeta != null || isImagePath(s.path))),
+        );
+        flashComposerAttachErr(t('composer.imageDroppedToast', { n: imageSegments.length }));
+      }
+    }
     const fromSegments = segmentsToWireText(segments).trim();
     const text =
       resendIdx === null &&
@@ -3519,6 +3600,7 @@ function AppMainWorkspaceInner() {
     folders,
     layoutMode,
     setLayoutMode,
+    isEditorSurface,
     currentId,
     gitChangedPaths,
     gitStatusOk,
@@ -3560,6 +3642,64 @@ function AppMainWorkspaceInner() {
     setAgentFilePreview,
     agentFilePreviewRequestRef,
   });
+
+  /**
+   * 按绝对路径打开文件（跨窗口文件归属推送与初始种子共用）：
+   * 换算当前窗口根相对路径后开 tab；不在当前窗口项目内时忽略（主进程决策保证归属正确）
+   */
+  const openFileFromAbsPath = useCallback(
+    (absPath: string): boolean => {
+      if (!workspace || !absPath) {
+        return false;
+      }
+      // info 归一比较（大小写/分隔符/尾分隔符），相对路径按原串截取保留大小写
+      const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const rootNorm = norm(workspace);
+      const fileNorm = norm(absPath);
+      if (!fileNorm.startsWith(`${rootNorm}/`)) {
+        return false;
+      }
+      const originalRoot = workspace.replace(/[\\/]+$/, '');
+      const rel = normalizeWorkspaceRelPath(absPath.slice(originalRoot.length + 1));
+      if (!rel || rel.startsWith('..')) {
+        return false;
+      }
+      void openFileInTab(rel);
+      return true;
+    },
+    [workspace, openFileInTab],
+  );
+
+  /** 订阅跨窗口文件打开推送：主进程聚焦本窗口并推送目标文件绝对路径（editor 窗口归属语义） */
+  useEffect(() => {
+    if (!shell?.subscribeIdeOpenParams) {
+      return undefined;
+    }
+    return shell.subscribeIdeOpenParams((payload) => {
+      const filePath = payload?.filePath;
+      if (filePath && !payload?.projectPath) {
+        openFileFromAbsPath(filePath);
+      }
+    });
+  }, [shell, openFileFromAbsPath]);
+
+  /** 初始种子文件：新 editor 窗口承载项目时按 URL filePath 打开指定文件（workspace 就绪后消费一次） */
+  const initialSeedFileOpenedRef = useRef(false);
+  useEffect(() => {
+    if (initialSeedFileOpenedRef.current || !workspace) {
+      return;
+    }
+    initialSeedFileOpenedRef.current = true;
+    let seedAbs = '';
+    try {
+      seedAbs = new URLSearchParams(window.location.search).get('filePath') ?? '';
+    } catch {
+      seedAbs = '';
+    }
+    if (seedAbs) {
+      openFileFromAbsPath(seedAbs);
+    }
+  }, [workspace, openFileFromAbsPath]);
 
   /** 当前文件为 plan 文档时同步 Build 模型选择 */
   useEffect(() => {
@@ -5358,6 +5498,9 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommandKeyDown: slashCommand.handleSlashKeyDown,
       atMentionKeyDown: atMention.handleAtKeyDown,
+      onPickImages: onPickComposerImages,
+      imageUploadSupported,
+      pickingImages: pickingComposerImages,
     }),
     [
       composerRichHeroRef,
@@ -5391,6 +5534,9 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommand.handleSlashKeyDown,
       atMention.handleAtKeyDown,
+      onPickComposerImages,
+      imageUploadSupported,
+      pickingComposerImages,
     ],
   );
 
@@ -6360,7 +6506,7 @@ function AppMainWorkspaceInner() {
             fileMenuNewEditorWindow={fileMenuNewEditorWindow}
             fileMenuOpenFile={fileMenuOpenFile}
             fileMenuOpenFolder={fileMenuOpenFolder}
-            openWorkspaceByPath={openWorkspaceByPath}
+            openWorkspaceByPath={openWorkspacePathForSurface}
             onSaveFile={onSaveFile}
             fileMenuSaveAs={fileMenuSaveAs}
             fileMenuRevertFile={fileMenuRevertFile}
@@ -6407,7 +6553,7 @@ function AppMainWorkspaceInner() {
               homeRecents={homeRecents}
               workspaceFileRecents={workspaceFileRecents}
               onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
-              onOpenWorkspacePath={(p) => void openWorkspaceByPath(p)}
+              onOpenWorkspacePath={(p) => void openWorkspacePathForSurface(p)}
             />
           ) : (
             <ShellWorkspaceGrid
@@ -6464,7 +6610,8 @@ function AppMainWorkspaceInner() {
             filePath={filePath}
             searchWorkspaceSymbolsFn={searchWorkspaceSymbolsFn}
             applyWorkspacePath={applyWorkspacePath}
-            openWorkspaceByPath={openWorkspaceByPath}
+            openWorkspaceByPath={openWorkspacePathForSurface}
+            onBeforeOpenWorkspace={onBeforeOpenWorkspace}
             workspaceMenuRef={workspaceMenuRef}
             activeWorkspaceMenuItem={activeWorkspaceMenuItem}
             workspaceMenuPosition={workspaceMenuPosition}
@@ -6496,7 +6643,7 @@ function AppMainWorkspaceInner() {
             plusMenuAnchorRefForDropdown={plusMenuAnchorRefForDropdown}
             composerMode={composerMode}
             setComposerModePersist={setComposerModePersist}
-            onComposerPickImages={pickComposerImagesFromDialog}
+            onComposerPickImages={() => void onPickComposerImages()}
             composerPlusSkills={composerPlusSkills}
             onComposerInsertSkill={insertComposerSkillInvocation}
             handleOpenSettingsRules={handleOpenSettingsRules}

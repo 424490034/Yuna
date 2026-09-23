@@ -44,6 +44,8 @@ export type UseFileOperationsParams = {
 	folders: YunaFolder[];
 	layoutMode: ShellLayoutMode;
 	setLayoutMode: (mode: ShellLayoutMode) => void;
+	/** editor surface 独立窗口（文件菜单走窗口级隔离语义：跨项目开新窗/聚焦） */
+	isEditorSurface: boolean;
 	currentId: string | null;
 	gitChangedPaths: string[];
 	gitStatusOk: boolean;
@@ -83,6 +85,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		folders,
 		layoutMode,
 		setLayoutMode,
+		isEditorSurface,
 		currentId,
 		gitChangedPaths,
 		gitStatusOk,
@@ -776,14 +779,42 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		await openFileInTab(r.relPath);
 	}, [shell, workspace, t, openFileInTab]);
 
+	// info 打开文件目标决策响应（workspace:openFileTarget）
+	type OpenFileTargetResp = {
+		ok?: boolean;
+		action?: 'current' | 'focused' | 'created';
+		relPath?: string;
+	};
+
 	const fileMenuOpenFile = useCallback(async () => {
 		if (!shell || !workspace) {
 			// info 无工作区时选择文件无从谈起：引导先打开工作区（与打开文件夹同等的可见反馈）
 			setWorkspacePickerOpen(true);
 			return;
 		}
-		const r = (await shell.invoke('fs:pickOpenFile')) as { ok?: boolean; canceled?: boolean; relPath?: string };
+		const r = (await shell.invoke('fs:pickOpenFile')) as {
+			ok?: boolean;
+			canceled?: boolean;
+			relPath?: string;
+			within?: boolean;
+			absPath?: string;
+		};
 		if (r?.ok && r.relPath) {
+			// info editor surface 跨项目语义：within=false 时走主进程归属决策
+			// info（current=换算相对路径本窗口打开 / focused=已聚焦持有窗口并推送 / created=已新开承载窗口）
+			if (isEditorSurface && r.within === false && r.absPath) {
+				const target = (await shell.invoke('workspace:openFileTarget', r.absPath)) as OpenFileTargetResp;
+				if (target?.ok && target.action === 'current' && target.relPath) {
+					await openFileInTab(target.relPath);
+					return;
+				}
+				if (target?.ok) {
+					return;
+				}
+				// info 决策失败（单窗降级等）：回退应用内工作区选择器给出可见反馈
+				setWorkspacePickerOpen(true);
+				return;
+			}
 			await openFileInTab(r.relPath);
 			return;
 		}
@@ -791,11 +822,34 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.canceled !== true) {
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, workspace, openFileInTab, setWorkspacePickerOpen]);
+	}, [shell, workspace, isEditorSurface, openFileInTab, setWorkspacePickerOpen]);
 
 	const fileMenuOpenFolder = useCallback(async () => {
 		if (!shell) {
 			setWorkspacePickerOpen(true);
+			return;
+		}
+		// info editor surface 独立语义：纯选目录（无挂载副作用）→ 主进程目标决策
+		// info（current=同根 no-op / focus=已聚焦持有 editor 窗口 / open=本窗口挂载，欢迎页或未持有路径）
+		if (isEditorSurface) {
+			const picked = (await shell.invoke('workspace:pickDirectory')) as {
+				ok?: boolean;
+				canceled?: boolean;
+				path?: string;
+			};
+			if (!picked?.ok || !picked.path) {
+				if (picked?.canceled !== true) {
+					setWorkspacePickerOpen(true);
+				}
+				return;
+			}
+			const decision = (await shell.invoke('workspace:openWorkspaceTarget', picked.path)) as {
+				ok?: boolean;
+				action?: 'current' | 'focus' | 'open';
+			};
+			if (decision?.ok && decision.action === 'open') {
+				await applyWorkspacePath(picked.path);
+			}
 			return;
 		}
 		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; canceled?: boolean; path?: string };
@@ -807,7 +861,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.canceled !== true) {
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, applyWorkspacePath, setWorkspacePickerOpen]);
+	}, [shell, isEditorSurface, applyWorkspacePath, setWorkspacePickerOpen]);
 
 	const fileMenuSaveAs = useCallback(async () => {
 		if (!shell || !workspace) {

@@ -202,3 +202,54 @@ describe('applyOpenClawCatalogSelection', () => {
 		expect(next.entries).toBe(entries);
 	});
 });
+
+describe('多模态标记桥接（账户 enableVision）', () => {
+	const catalog = [{ id: 'zai/glm-4.6', name: 'GLM-4.6', provider: 'zai' }];
+
+	it('mapOpenClawCatalogItems：账户 enableVision=true 桥接到条目 supportsVision', () => {
+		const vision = new Map([['zai', true]]);
+		const items = mapOpenClawCatalogItems(catalog, [], vision);
+		expect(items[0].supportsVision).toBe(true);
+	});
+
+	it('mapOpenClawCatalogItems：账户未开启多模态时不落地标记（保守禁用）', () => {
+		const vision = new Map([['zai', false]]);
+		const items = mapOpenClawCatalogItems(catalog, [], vision);
+		expect(items[0].supportsVision).toBeUndefined();
+	});
+
+	it('applyOpenClawCatalogSelection：catalog.supportsVision 落地 entry 标记', () => {
+		const next = applyOpenClawCatalogSelection({
+			providers: [],
+			entries: [],
+			enabledIds: [],
+			catalog: { id: 'zai/glm-4.6', name: 'GLM-4.6', provider: 'zai', supportsVision: true },
+		});
+		expect(next.entries[0].supportsVision).toBe(true);
+	});
+
+	it('applyOpenClawCatalogSelection：既有条目缺标记时升级为 true', () => {
+		const existing = makeEntry({ requestName: 'zai/glm-4.6' });
+		const next = applyOpenClawCatalogSelection({
+			providers: [],
+			entries: [existing],
+			enabledIds: [],
+			catalog: { id: 'zai/glm-4.6', name: 'GLM-4.6', provider: 'zai', supportsVision: true },
+		});
+		expect(next.entryId).toBe(existing.id);
+		const upgraded = next.entries.find((e) => e.id === existing.id);
+		expect(upgraded?.supportsVision).toBe(true);
+	});
+
+	it('applyOpenClawCatalogSelection：未携带标记时既有条目保持原状', () => {
+		const existing = makeEntry({ requestName: 'zai/glm-4.6' });
+		const next = applyOpenClawCatalogSelection({
+			providers: [],
+			entries: [existing],
+			enabledIds: [],
+			catalog: { id: 'zai/glm-4.6', name: 'GLM-4.6', provider: 'zai' },
+		});
+		const untouched = next.entries.find((e) => e.id === existing.id);
+		expect(untouched?.supportsVision).toBeUndefined();
+	});
+});

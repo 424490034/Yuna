@@ -107,6 +107,7 @@ export type AppShellSettingsValue = Pick<
 	| 'hasSelectedModel'
 	| 'modelPickerItems'
 	| 'modelPillLabel'
+	| 'isModelVisionEnabled'
 	| 'agentCustomization'
 	| 'setAgentCustomization'
 	| 'refreshWorkspaceDiskSkills'

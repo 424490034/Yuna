@@ -110,6 +110,7 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	_lap('batch1 (ping/workspace/paths/settings)');
 	setIpcOk(p.ok ? t('app.ipcReady', { message: p.message }) : t('app.ipcError'));
 	// info Dock 拖放打开：URL 携带 projectPath 时优先挂载该目录（校验失败回落持久化工作区）
+	// info 新 editor 窗口承载项目：blank 窗口带 projectPath 同样走 openPath（主进程窗口级注册）
 	let initialRoot = w.root;
 	const initialProjectPath = (() => {
 		try {
@@ -118,7 +119,7 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 			return null;
 		}
 	})();
-	if (!isBlankWindow && initialProjectPath) {
+	if (initialProjectPath) {
 		try {
 			const openRes = (await shell.invoke('workspace:openPath', initialProjectPath)) as {
 				ok: boolean;
@@ -131,7 +132,8 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 			// info 挂载请求异常回落持久化工作区，不阻断首启初始化
 		}
 	}
-	if (!isBlankWindow) {
+	// info 非 blank 窗口读取持久化工作区；blank 窗口仅在携带项目种子时设置（其余保持欢迎页）
+	if (!isBlankWindow || initialProjectPath) {
 		setWorkspace(initialRoot);
 	}
 	if (paths.home) {

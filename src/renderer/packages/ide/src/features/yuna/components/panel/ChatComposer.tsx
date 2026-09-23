@@ -64,6 +64,12 @@ interface ChatComposerProps {
 	onSend?: () => void;
 	onNewThread?: () => void;
 	onExplorerOpenFile?: (rel: string) => void;
+	/** 图片上传（多模态模型可用；门控由调用方按当前模型判定） */
+	onPickImages: () => void;
+	/** 当前模型是否支持图片输入（false 时图片入口禁用） */
+	imageUploadSupported: boolean;
+	/** 图片选择进行中（防重入 loading） */
+	pickingImages: boolean;
 	persistComposerAttachments: (files: File[]) => Promise<PersistedComposerAttachment[]>;
 	syncComposerOverlays: (root: HTMLElement, slot: AtComposerSlot) => void;
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
@@ -109,6 +115,9 @@ export function ChatComposer({
 	onSend,
 	onNewThread,
 	onExplorerOpenFile,
+	onPickImages,
+	imageUploadSupported,
+	pickingImages,
 	persistComposerAttachments,
 	syncComposerOverlays,
 	setResendFromUserIndex,
@@ -237,17 +246,20 @@ export function ChatComposer({
 			</div>
 				{isHero ? <div className="ref-capsule-bar-spacer" /> : null}
 				<div className={isHero ? 'ref-editor-rail-bar-right' : 'ref-capsule-bar-end'}>
-					{isHero ? (
-						<button
-							type="button"
-							className="ref-mic-btn"
-							disabled
-							title={t('app.comingSoon')}
-							aria-label={t('app.comingSoon')}
-						>
-							<IconImageOutline className="ref-mic-btn-svg" />
-						</button>
-					) : null}
+					<button
+						type="button"
+						className="ref-mic-btn"
+						disabled={!imageUploadSupported || pickingImages}
+						title={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
+						aria-label={imageUploadSupported ? t('composer.imagePickTitle') : t('composer.imageUnsupportedTitle')}
+						onClick={() => {
+							if (imageUploadSupported && !pickingImages) {
+								onPickImages();
+							}
+						}}
+					>
+						<IconImageOutline className="ref-mic-btn-svg" />
+					</button>
 					<button
 						type="button"
 						className="ref-mic-btn"

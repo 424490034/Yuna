@@ -25,6 +25,8 @@ export interface OpenClawProviderListItem {
   apiProtocol?: string;
   enabled?: boolean;
   hasKey?: boolean;
+  /** 账户元数据（多模态开关 enableVision 随账户配置） */
+  metadata?: { enableVision?: boolean };
 }
 
 /** /openclaw/models/catalog 单项（宽松形状） */
@@ -123,6 +125,8 @@ export async function fetchOpenClawModelBridge(): Promise<OpenClawModelBridgeDat
   // info 先建 account.id 索引（即映射后的 ocp- id），孤儿模型（无归属提供商）不展示
   const providers: UserLlmProvider[] = [];
   const providerIdSet = new Set<string>();
+  // info 账户多模态开关索引（accountKey → enableVision）：随桥接透传到模型条目
+  const visionByAccountKey = new Map<string, boolean>();
   for (const item of providerItems) {
     // 只展示已配置（启用且已配 Key，或本地 ollama 类无 Key 场景也放行 enabled）
     if (item.enabled === false) continue;
@@ -130,13 +134,22 @@ export async function fetchOpenClawModelBridge(): Promise<OpenClawModelBridgeDat
     if (mapped) {
       providers.push(mapped);
       providerIdSet.add(mapped.id);
+      const accountKey = String(item.id ?? '').trim();
+      if (accountKey) {
+        visionByAccountKey.set(accountKey, item.metadata?.enableVision === true);
+      }
     }
   }
   const entries: UserModelEntry[] = [];
   for (const item of catalogItems) {
     const mapped = mapOpenClawModel(item);
     if (mapped && providerIdSet.has(mapped.providerId)) {
-      entries.push(mapped);
+      // info 多模态能力为账户级开关桥接（模型目录不携带 vision 字段）
+      const accountKey = String(item.provider ?? '').trim();
+      entries.push({
+        ...mapped,
+        ...(visionByAccountKey.get(accountKey) === true ? { supportsVision: true } : {}),
+      });
     }
   }
   return { providers, entries };

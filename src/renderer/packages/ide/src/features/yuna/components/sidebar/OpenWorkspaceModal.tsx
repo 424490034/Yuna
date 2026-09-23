@@ -16,6 +16,8 @@ type Props = {
 	shell?: YunaShell;
 	homePath: string;
 	onWorkspaceOpened: (path: string) => void;
+	/** 打开前置决策（editor surface 独立语义）：返回 false 表示已由主进程处理（聚焦/同根 no-op），跳过本窗口挂载 */
+	onBeforeOpen?: (path: string) => Promise<boolean>;
 };
 
 function IconFolderPlus({ className }: { className?: string }) {
@@ -90,7 +92,7 @@ function IconProject({ className }: { className?: string }) {
 	);
 }
 
-export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspaceOpened }: Props) {
+export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspaceOpened, onBeforeOpen }: Props) {
 	const { t } = useI18n();
 	const [query, setQuery] = useState('');
 	const [recents, setRecents] = useState<string[]>([]);
@@ -176,6 +178,11 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 				return;
 			}
 			setFooterHint(null);
+			// info 打开前置决策：同根 no-op / 聚焦持有 editor 窗口时跳过本窗口挂载
+			if (onBeforeOpen && !(await onBeforeOpen(row.path))) {
+				onClose();
+				return;
+			}
 			const r = (await shell.invoke('workspace:openPath', row.path)) as { ok: boolean; path?: string; error?: string };
 			if (r.ok && r.path) {
 				onWorkspaceOpened(r.path);
@@ -185,7 +192,7 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 				void reloadRecents();
 			}
 		},
-		[shell, onWorkspaceOpened, onClose, reloadRecents, t]
+		[shell, onWorkspaceOpened, onBeforeOpen, onClose, reloadRecents, t]
 	);
 
 	const onPickFolder = useCallback(async () => {
@@ -194,12 +201,34 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 			return;
 		}
 		setFooterHint(null);
-		const r = (await shell.invoke('workspace:pickFolder')) as { ok: boolean; path?: string };
+		// info 打开前置决策（选目录后同样走独立语义分流）
+		const picked = onBeforeOpen
+			? await (async () => {
+					// info pickFolder 原子选择+挂载，无法先决策后挂载；editor 语义改走 pickDirectory + openPath
+					const dir = (await shell.invoke('workspace:pickDirectory')) as { ok?: boolean; canceled?: boolean; path?: string };
+					if (!dir?.ok || !dir.path) {
+						return null;
+					}
+					return (await onBeforeOpen(dir.path)) ? { path: dir.path } : { path: null };
+				})()
+			: await (async () => {
+					const r = (await shell.invoke('workspace:pickFolder')) as { ok: boolean; path?: string };
+					return r.ok && r.path ? { path: r.path } : null;
+				})();
+		if (!picked) {
+			return;
+		}
+		if (!picked.path) {
+			// info 决策拦截（聚焦/同根）：直接关闭
+			onClose();
+			return;
+		}
+		const r = (await shell.invoke('workspace:openPath', picked.path)) as { ok: boolean; path?: string };
 		if (r.ok && r.path) {
 			onWorkspaceOpened(r.path);
 			onClose();
 		}
-	}, [shell, onWorkspaceOpened, onClose, t]);
+	}, [shell, onWorkspaceOpened, onBeforeOpen, onClose, t]);
 
 	useEffect(() => {
 		if (!open) {

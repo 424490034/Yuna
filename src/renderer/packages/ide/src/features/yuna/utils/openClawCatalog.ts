@@ -12,7 +12,7 @@ import {
 	type UserLlmProvider,
 } from './modelCatalog';
 
-/** 主应用模型目录项（/openclaw/models/catalog 响应子集，含向前兼容的 baseUrl） */
+/** 主应用模型目录项（/openclaw/models/catalog 响应子集，含向前兼容的 baseUrl 与多模态标记） */
 export type OpenClawCatalogInput = {
 	/** 模型 ID（provider/model 形式） */
 	id: string;
@@ -24,6 +24,8 @@ export type OpenClawCatalogInput = {
 	baseUrl?: string;
 	/** 上下文窗口大小 */
 	contextWindow?: number;
+	/** 多模态（视觉）输入能力（账户 enableVision 桥接，仅 true 时落地） */
+	supportsVision?: boolean;
 };
 
 /** 模型选择器中的 OpenClaw 目录条目（id 带 oc: 前缀区分来源域） */
@@ -36,6 +38,8 @@ export type OpenClawCatalogPickerItem = ModelPickerItem & {
 	baseUrl?: string;
 	/** settings 快照内已存在同 requestName 条目 */
 	alreadyAdded: boolean;
+	/** 多模态（视觉）输入能力（账户 enableVision 桥接） */
+	supportsVision?: boolean;
 };
 
 /** 归一化 requestName（trim + 小写，用于已添加判定） */
@@ -53,10 +57,11 @@ export function sanitizeOpenClawProviderId(provider: string): string {
 	return `oc-${cleaned || 'default'}`;
 }
 
-/** 目录项 → 选择器条目（oc: 前缀 + alreadyAdded 标记，缺 id 的畸形项跳过） */
+/** 目录项 → 选择器条目（oc: 前缀 + alreadyAdded 标记 + 账户多模态桥接，缺 id 的畸形项跳过） */
 export function mapOpenClawCatalogItems(
 	catalog: OpenClawCatalogInput[],
-	entries: UserModelEntry[]
+	entries: UserModelEntry[],
+	visionByProvider?: ReadonlyMap<string, boolean>
 ): OpenClawCatalogPickerItem[] {
 	const addedRequestNames = new Set(
 		entries.map((e) => normalizeRequestName(e.requestName ?? ''))
@@ -67,15 +72,18 @@ export function mapOpenClawCatalogItems(
 		if (!catalogId) {
 			continue;
 		}
+		const providerKey = (item.provider ?? '').trim();
 		items.push({
 			id: `oc:${catalogId}`,
 			label: (item.name ?? '').trim() || catalogId,
 			description: catalogId,
-			providerLabel: (item.provider ?? '').trim(),
+			providerLabel: providerKey,
 			catalogId,
-			provider: (item.provider ?? '').trim(),
+			provider: providerKey,
 			...(item.baseUrl ? { baseUrl: item.baseUrl } : {}),
 			alreadyAdded: addedRequestNames.has(normalizeRequestName(catalogId)),
+			// info 多模态为账户级开关桥接（账户未标记/未知时不落地，门控保守禁用）
+			...(visionByProvider?.get(providerKey) === true ? { supportsVision: true } : {}),
 		});
 	}
 	return items;
@@ -111,11 +119,18 @@ export function applyOpenClawCatalogSelection(params: {
 		return { providers, entries, enabledIds, entryId: '' };
 	}
 
-	// 同 requestName 条目已存在（大小写不敏感）：仅切换默认模型，不重复落地
+	// 同 requestName 条目已存在（大小写不敏感）：仅切换默认模型，不重复落地；
+	// info 多模态标记升级：目录携带 supportsVision 且既有条目未标记时补写（先加后开开关场景）
 	const existingEntry = entries.find(
 		(e) => normalizeRequestName(e.requestName ?? '') === normalizeRequestName(catalogId)
 	);
 	if (existingEntry) {
+		if (catalog.supportsVision === true && existingEntry.supportsVision !== true) {
+			const upgradedEntries = entries.map((e) =>
+				e.id === existingEntry.id ? { ...e, supportsVision: true } : e
+			);
+			return { providers, entries: upgradedEntries, enabledIds, entryId: existingEntry.id };
+		}
 		return { providers, entries, enabledIds, entryId: existingEntry.id };
 	}
 
@@ -144,6 +159,7 @@ export function applyOpenClawCatalogSelection(params: {
 		...(catalog.contextWindow && catalog.contextWindow > 0
 			? { contextWindowTokens: Math.floor(catalog.contextWindow) }
 			: {}),
+		...(catalog.supportsVision === true ? { supportsVision: true } : {}),
 	};
 	const nextEntries = [...entries, entry];
 	const nextEnabledIds = mergeEnabledIdsWithAllModels(nextEntries, enabledIds);

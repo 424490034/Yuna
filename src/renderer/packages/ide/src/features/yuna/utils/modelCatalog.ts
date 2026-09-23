@@ -85,6 +85,8 @@ export type UserModelEntry = {
 	contextWindowTokens?: number;
 	temperatureMode?: UserModelTemperatureMode;
 	temperature?: number;
+	/** 多模态（视觉）输入能力：openclaw 账户 enableVision 桥接透传；本地手动模型未配置视为不支持 */
+	supportsVision?: boolean;
 };
 
 export type DiscoveredProviderModel = {

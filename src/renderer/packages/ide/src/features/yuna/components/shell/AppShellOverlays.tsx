@@ -96,6 +96,8 @@ export type AppShellOverlaysProps = {
 		| undefined;
 	applyWorkspacePath: (path: string) => void | Promise<void>;
 	openWorkspaceByPath: (path: string) => void | Promise<void | boolean>;
+	/** 打开前置决策（editor surface 独立语义）：同根 no-op / 聚焦持有 editor 窗口时返回 false 跳过本窗口挂载 */
+	onBeforeOpenWorkspace?: (path: string) => Promise<boolean>;
 	/** 工作区浮动菜单 */
 	workspaceMenuRef: RefObject<HTMLDivElement | null>;
 	activeWorkspaceMenuItem: AgentSidebarWorkspace | null;
@@ -209,6 +211,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	searchWorkspaceSymbolsFn,
 	applyWorkspacePath,
 	openWorkspaceByPath,
+	onBeforeOpenWorkspace,
 	workspaceMenuRef,
 	activeWorkspaceMenuItem,
 	workspaceMenuPosition,
@@ -387,6 +390,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				shell={shell}
 				homePath={homePath}
 				onWorkspaceOpened={(p) => void applyWorkspacePath(p)}
+				onBeforeOpen={onBeforeOpenWorkspace}
 			/>
 
 			<QuickOpenPalette

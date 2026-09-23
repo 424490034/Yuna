@@ -323,6 +323,18 @@ export function useSettings(
 		return e ? (e.displayName ?? '').trim() || e.requestName || defaultModel : defaultModel;
 	}, [defaultModel, modelEntries, t]);
 
+	/**
+	 * 判定模型是否启用多模态（视觉）输入：
+	 * openclaw 账户 enableVision 桥接透传；本地手动模型未配置视为不支持（图片入口禁用）
+	 */
+	const isModelVisionEnabled = useCallback(
+		(modelId: string): boolean => {
+			const entry = modelEntries.find((x) => x.id === modelId);
+			return entry?.supportsVision === true;
+		},
+		[modelEntries],
+	);
+
 	// ── Callbacks ──
 	const openSettingsPage = useCallback((nav: SettingsNavId) => {
 		startSettingsOpenTransition(() => {
@@ -750,6 +762,7 @@ export function useSettings(
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
+		isModelVisionEnabled,
 		// Agent
 		agentCustomization, setAgentCustomization,
 		projectAgentSlice, setProjectAgentSlice,
