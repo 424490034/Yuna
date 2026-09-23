@@ -21,11 +21,29 @@ description: |
 ## API 端点
 
 ```
-POST http://127.0.0.1:14520/public-api/public/agent/behavior
-GET  http://127.0.0.1:14520/public-api/public/agent/behavior
+POST http://127.0.0.1:13114/public-api/public/agent/behavior
+GET  http://127.0.0.1:13114/public-api/public/agent/behavior
 ```
 
-端口说明：打包版为 `14520`，开发态为 `13114`。
+端口说明：**开发态为 `13114`，打包版为 `14520`**。若连接被拒绝，自动换另一个端口重试（两个都试，先开发态后打包版）。
+
+## 调用方式（Windows 兼容必读）
+
+- **优先用 `curl.exe`**（注意带 `.exe` 后缀）：PowerShell 里裸 `curl` 是 `Invoke-WebRequest` 别名，参数语义不同容易失败
+- **中文内容必须以 UTF-8 发送**。Windows PowerShell 5.1 的 `Invoke-RestMethod -Body '中文'` 会用本地编码发送导致中文变 `?`，须改用：
+
+```powershell
+$body = [System.Text.Encoding]::UTF8.GetBytes('{"personality": "professional", "customIdentity": "你的名字叫阿杉"}')
+Invoke-RestMethod -Uri http://127.0.0.1:13114/public-api/public/agent/behavior -Method Post -ContentType "application/json" -Body $body
+```
+
+或直接用 curl.exe：
+
+```bash
+curl.exe -s -X POST http://127.0.0.1:13114/public-api/public/agent/behavior -H "Content-Type: application/json" -d "{\"personality\": \"professional\"}"
+```
+
+**写入含中文后，必须回读校验返回值中的中文是否完好；出现 `?` 乱码时改用上述 UTF-8 字节方式重试。**
 
 ## 查询当前档位
 
@@ -64,12 +82,12 @@ curl -s -X POST http://127.0.0.1:14520/public-api/public/agent/behavior \
 
 ## 可修改字段
 
-| 字段 | 说明 | 取值 |
-| ---- | ---- | ---- |
-| `personality` | 语气人设预设卡 | `default`（默认，不注入）/ `friendly`（友善）/ `pragmatic`（务实）/ `sweet`（甜美）/ `professional`（专业）/ `funny`（幽默）/ `cool`（高冷） |
-| `delegationBias` | 任务委派策略 | `gated`（默认，按需委派）/ `eager`（积极委派）/ `restrained`（尽量自己做） |
-| `customIdentity` | 身份介绍一句话 | 非空时前置注入；≤ 200 字；传空串清除 |
-| `customPersona` | 自定义人设卡 | ≥ 10 字且 ≤ 32KB 时**整体覆盖**预设卡；传空串回落预设卡 |
+| 字段             | 说明           | 取值                                                                                                                                         |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `personality`    | 语气人设预设卡 | `default`（默认，不注入）/ `friendly`（友善）/ `pragmatic`（务实）/ `sweet`（甜美）/ `professional`（专业）/ `funny`（幽默）/ `cool`（高冷） |
+| `delegationBias` | 任务委派策略   | `gated`（默认，按需委派）/ `eager`（积极委派）/ `restrained`（尽量自己做）                                                                   |
+| `customIdentity` | 身份介绍一句话 | 非空时前置注入；≤ 200 字；传空串清除                                                                                                         |
+| `customPersona`  | 自定义人设卡   | ≥ 10 字且 ≤ 32KB 时**整体覆盖**预设卡；传空串回落预设卡                                                                                      |
 
 ## 注意事项
 
