@@ -22318,6 +22318,24 @@ select.ref-settings-native-select:focus {
   margin-bottom: 0;
 }
 
+/* 开关型设置项：标签与开关同行，提示语独占整行 */
+.ref-settings-field--toggle {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ref-settings-field--toggle > span:first-child {
+  flex: 1 1 auto;
+}
+
+.ref-settings-field--toggle .ref-settings-field-hint,
+.ref-settings-field--toggle .ref-settings-field-footnote {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
 .ref-settings-remove-model {
   padding: 4px 10px;
   border-radius: 6px;

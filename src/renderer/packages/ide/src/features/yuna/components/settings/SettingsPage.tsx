@@ -1477,6 +1477,28 @@ export function SettingsPage({
 											</p>
 										</div>
 
+										{resolvedProviderIdentity.preset === 'opencode' ? (
+											<div className="ref-settings-field ref-settings-field--toggle">
+												<span>{t('settings.general.identityStreamIncludeUsage')}</span>
+												<button
+													type="button"
+													className={`ref-settings-toggle ${resolvedProviderIdentity.streamIncludeUsage ? 'is-on' : ''}`}
+													role="switch"
+													aria-checked={resolvedProviderIdentity.streamIncludeUsage}
+													onClick={() =>
+														patchProviderIdentity({
+															streamIncludeUsage: !resolvedProviderIdentity.streamIncludeUsage,
+														})
+													}
+												>
+													<span className="ref-settings-toggle-knob" />
+												</button>
+												<p className="ref-settings-field-hint">
+													{t('settings.general.identityStreamIncludeUsageHint')}
+												</p>
+											</div>
+										) : null}
+
 										{resolvedProviderIdentity.preset === 'custom' ? (
 											<>
 												<div className="ref-settings-field">
@@ -1677,6 +1699,12 @@ export function SettingsPage({
 											<div>
 												<strong>Anthropic metadata.user_id:</strong>{' '}
 												<code className="ref-settings-code">{providerIdentityPreview.anthropicUserId}</code>
+											</div>
+											<div>
+												<strong>Stream include_usage:</strong>{' '}
+												<code className="ref-settings-code">
+													{String(providerIdentityPreview.streamIncludeUsage)}
+												</code>
 											</div>
 										</div>
 									</div>
@@ -2015,6 +2043,27 @@ export function SettingsPage({
 																		/>
 																	</label>
 																</div>
+															) : null}
+															{providerIdentityResolved.preset === 'opencode' ? (
+																<label className="ref-settings-field ref-settings-field--compact ref-settings-field--toggle">
+																	<span>{t('settings.general.identityStreamIncludeUsage')}</span>
+																	<button
+																		type="button"
+																		className={`ref-settings-toggle ${providerIdentityResolved.streamIncludeUsage ? 'is-on' : ''}`}
+																		role="switch"
+																		aria-checked={providerIdentityResolved.streamIncludeUsage}
+																		onClick={() =>
+																			patchProviderIdentityOverride(prov.id, {
+																				streamIncludeUsage: !providerIdentityResolved.streamIncludeUsage,
+																			})
+																		}
+																	>
+																		<span className="ref-settings-toggle-knob" />
+																	</button>
+																	<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																		{t('settings.general.identityStreamIncludeUsageHint')}
+																	</p>
+																</label>
 															) : null}
 														</div>
 														{oauthUsage ? (

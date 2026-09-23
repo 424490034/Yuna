@@ -37,6 +37,8 @@ export type ProviderIdentitySettings = {
   systemPromptPrefix?: string;
   /** 任意追加请求头（仅 custom 预设消费） */
   extraHeaders?: ProviderIdentityExtraHeader[];
+  /** 流式请求是否携带 stream_options.include_usage（仅 opencode 预设消费） */
+  streamIncludeUsage?: boolean;
 };
 
 export type ResolvedProviderIdentitySettings = {
@@ -55,6 +57,8 @@ export type ResolvedProviderIdentitySettings = {
   originatorHeaderValue?: string;
   /** 追加请求头（custom 预设；其余预设恒空） */
   extraHeaders: ProviderIdentityExtraHeader[];
+  /** 流式请求是否携带 stream_options.include_usage（非 opencode 预设恒 true） */
+  streamIncludeUsage: boolean;
 };
 
 /** x-app 头默认 key 名 */
@@ -88,6 +92,7 @@ const YUNA_DEFAULT_IDENTITY: ResolvedProviderIdentitySettings = {
   systemPromptPrefix: 'You are Yuna, the AI coding assistant running inside Yuna IDE.',
   anthropicMetadataMode: 'yuna',
   extraHeaders: [],
+  streamIncludeUsage: true,
 };
 
 const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -103,6 +108,7 @@ const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
   systemPromptPrefix: "You are Claude Code, Anthropic's official CLI for Claude.",
   anthropicMetadataMode: 'claude-code',
   extraHeaders: [],
+  streamIncludeUsage: true,
 };
 
 const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -121,6 +127,7 @@ const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
   anthropicMetadataMode: 'yuna',
   originatorHeaderValue: CODEX_ORIGINATOR,
   extraHeaders: [],
+  streamIncludeUsage: true,
 };
 
 const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -137,6 +144,7 @@ const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
     'You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.',
   anthropicMetadataMode: 'yuna',
   extraHeaders: [],
+  streamIncludeUsage: true,
 };
 
 const OPENCODE_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -153,6 +161,7 @@ const OPENCODE_IDENTITY: ResolvedProviderIdentitySettings = {
   systemPromptPrefix: 'You are OpenCode, an open source AI coding agent.',
   anthropicMetadataMode: 'yuna',
   extraHeaders: [],
+  streamIncludeUsage: true,
 };
 
 /** 空串回退默认值 */
@@ -257,7 +266,8 @@ export function resolveProviderIdentitySettings(
     return { ...CODEX_IDENTITY };
   }
   if (preset === 'opencode') {
-    return { ...OPENCODE_IDENTITY };
+    // info 仅 opencode 预设消费用户开关：显式 false 时关闭用量上报，缺省恒开启
+    return { ...OPENCODE_IDENTITY, streamIncludeUsage: raw?.streamIncludeUsage !== false };
   }
   if (preset === 'custom') {
     return {
@@ -273,6 +283,7 @@ export function resolveProviderIdentitySettings(
       systemPromptPrefix: cleanToken(raw?.systemPromptPrefix, YUNA_DEFAULT_IDENTITY.systemPromptPrefix),
       anthropicMetadataMode: 'yuna',
       extraHeaders: sanitizeExtraHeaders(raw?.extraHeaders),
+      streamIncludeUsage: true,
     };
   }
   return { ...YUNA_DEFAULT_IDENTITY };

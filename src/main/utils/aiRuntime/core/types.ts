@@ -69,6 +69,8 @@ export interface AIAssistantRuntimeConfig {
   compatContext?: AiRuntimeProviderCompatContext;
   // info 模型能力（用于参数验证和工具 defer）
   capabilities?: ModelCapabilities;
+  // info 流式请求是否携带 stream_options.include_usage（IDE 身份预设 opencode 可关闭，缺省 true）
+  streamIncludeUsage?: boolean;
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

@@ -250,6 +250,7 @@ export function createLanguageModel(
         capabilities: config.capabilities,
         traceContext,
         proxyUrl: config.proxyUrl,
+        streamIncludeUsage: config.streamIncludeUsage,
       });
     }
   }

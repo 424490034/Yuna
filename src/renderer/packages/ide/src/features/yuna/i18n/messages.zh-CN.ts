@@ -1480,6 +1480,9 @@ export const messagesZhCN: Record<string, string> = {
   	'与 CLIProxyAPI 的 Antigravity 指纹对齐：User-Agent 为 antigravity/1.21.9 darwin/arm64，系统提示切到 Antigravity agent 风格。',
   'settings.general.identityPresetOpenCodeHint':
   	'与 OpenCode Go 网关要求对齐：User-Agent 为 opencode/1.18.31，并携带 x-opencode-session（每个会话稳定，网关必需，缺失将被拒绝）。',
+  'settings.general.identityStreamIncludeUsage': '流式用量上报',
+  'settings.general.identityStreamIncludeUsageHint':
+  	'OpenCode Go / coding-plan 端点流式必须携带用量上报；Zen PAYG 端点可关闭。',
   'settings.general.identityEnabled': '启用提供商身份信号',
   'settings.general.identityEnabledDesc':
   	'统一控制 User-Agent、额外请求头、Anthropic metadata 和系统提示前缀。某些严格网关不接受自定义头时，可以先关闭后再逐项启用。',

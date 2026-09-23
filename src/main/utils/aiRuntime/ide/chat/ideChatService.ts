@@ -388,6 +388,7 @@ import {
   buildProviderIdentityHeaders,
   deriveOpencodeThreadIdSessionId,
   prependProviderIdentitySystemPrompt,
+  resolveProviderIdentitySettings,
   resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
@@ -7215,10 +7216,12 @@ function resolveIdeAuxiliaryModelConfig(
 
 /**
  * 将身份预设请求头并入解析配置（身份头在底层，账户/OAuth 自定义头覆盖同键）
+ * @param streamIncludeUsage 流式用量上报开关（仅 opencode 预设可关闭，透传至请求体构造）
  */
 function applyIdentityHeadersToResolution(
   resolution: IdeModelResolution,
   identityHeaders: Record<string, string>,
+  streamIncludeUsage?: boolean,
 ): IdeModelResolution {
   if (!resolution.ok) {
     return resolution;
@@ -7231,6 +7234,7 @@ function applyIdentityHeadersToResolution(
         ...identityHeaders,
         ...(resolution.config.headers ?? {}),
       },
+      ...(streamIncludeUsage !== undefined ? { streamIncludeUsage } : {}),
     },
   };
 }
@@ -7268,6 +7272,11 @@ export function resolveIdeModelRuntimeConfig(
     identityOverride,
   );
 
+  // info 流式用量上报开关（仅 opencode 预设可关闭，其余预设恒 true 保持用量统计）
+  const streamIncludeUsage = resolveProviderIdentitySettings(
+    providerIdentity,
+  ).streamIncludeUsage;
+
   // info 身份预设请求头（覆盖归并后的「身份预设」域；opencode 预设按线程派生稳定会话/请求 id）
   const identityHeaders = buildProviderIdentityHeaders(
     providerIdentity,
@@ -7295,6 +7304,7 @@ export function resolveIdeModelRuntimeConfig(
     return applyIdentityHeadersToResolution(
       buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity),
       identityHeaders,
+      streamIncludeUsage,
     );
   }
 
@@ -7409,6 +7419,7 @@ export function resolveIdeModelRuntimeConfig(
       ...(providerIdentity ? { providerIdentity } : {}),
     },
     identityHeaders,
+    streamIncludeUsage,
   );
 }
 

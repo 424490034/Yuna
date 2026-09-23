@@ -372,6 +372,7 @@ export function buildChatCompletionsBody(
   options: LanguageModelV3CallOptions,
   stream: boolean,
   capabilities?: ModelCapabilities,
+  streamIncludeUsage = true,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: modelId,
@@ -380,7 +381,8 @@ export function buildChatCompletionsBody(
   };
 
   // info 流式请求显式声明回传 usage：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
-  if (stream) {
+  // info 身份预设 opencode 可关闭（Zen PAYG 端点等场景），关闭时整个 stream_options 不发送
+  if (stream && streamIncludeUsage) {
     body.stream_options = { include_usage: true };
   }
 

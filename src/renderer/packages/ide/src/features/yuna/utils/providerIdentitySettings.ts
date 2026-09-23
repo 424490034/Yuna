@@ -29,6 +29,8 @@ export type ProviderIdentitySettings = {
 	systemPromptPrefix?: string;
 	/** 任意追加请求头（仅 custom 预设消费） */
 	extraHeaders?: ProviderIdentityExtraHeader[];
+	/** 流式请求是否携带 stream_options.include_usage（仅 opencode 预设消费） */
+	streamIncludeUsage?: boolean;
 };
 
 export type ResolvedProviderIdentitySettings = {
@@ -47,6 +49,8 @@ export type ResolvedProviderIdentitySettings = {
 	originatorHeaderValue?: string;
 	/** 追加请求头（custom 预设；其余预设恒空） */
 	extraHeaders: ProviderIdentityExtraHeader[];
+	/** 流式请求是否携带 stream_options.include_usage（非 opencode 预设恒 true） */
+	streamIncludeUsage: boolean;
 };
 
 /** x-app 头默认 key 名 */
@@ -87,6 +91,7 @@ const ASYNC_DEFAULT_IDENTITY: ResolvedProviderIdentitySettings = {
 	systemPromptPrefix: 'You are Yuna, the AI coding assistant running inside Yuna IDE.',
 	anthropicMetadataMode: 'async',
 	extraHeaders: [],
+	streamIncludeUsage: true,
 };
 
 const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -102,6 +107,7 @@ const CLAUDE_CODE_IDENTITY: ResolvedProviderIdentitySettings = {
 	systemPromptPrefix: "You are Claude Code, Anthropic's official CLI for Claude.",
 	anthropicMetadataMode: 'claude-code',
 	extraHeaders: [],
+	streamIncludeUsage: true,
 };
 
 const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -124,6 +130,7 @@ const CODEX_IDENTITY: ResolvedProviderIdentitySettings = {
 	anthropicMetadataMode: 'async',
 	originatorHeaderValue: CODEX_ORIGINATOR,
 	extraHeaders: [],
+	streamIncludeUsage: true,
 };
 
 const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -140,6 +147,7 @@ const ANTIGRAVITY_IDENTITY: ResolvedProviderIdentitySettings = {
 		'You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.',
 	anthropicMetadataMode: 'async',
 	extraHeaders: [],
+	streamIncludeUsage: true,
 };
 
 const OPENCODE_IDENTITY: ResolvedProviderIdentitySettings = {
@@ -156,6 +164,7 @@ const OPENCODE_IDENTITY: ResolvedProviderIdentitySettings = {
 	systemPromptPrefix: 'You are OpenCode, an open source AI coding agent.',
 	anthropicMetadataMode: 'async',
 	extraHeaders: [],
+	streamIncludeUsage: true,
 };
 
 function cleanToken(value: unknown, fallback: string): string {
@@ -275,7 +284,8 @@ export function resolveProviderIdentitySettings(
 		return { ...CODEX_IDENTITY };
 	}
 	if (preset === 'opencode') {
-		return { ...OPENCODE_IDENTITY };
+		// 仅 opencode 预设消费用户开关：显式 false 时关闭用量上报，缺省恒开启
+		return { ...OPENCODE_IDENTITY, streamIncludeUsage: raw?.streamIncludeUsage !== false };
 	}
 	if (preset === 'custom') {
 		return {
@@ -291,6 +301,7 @@ export function resolveProviderIdentitySettings(
 			systemPromptPrefix: cleanToken(raw?.systemPromptPrefix, ASYNC_DEFAULT_IDENTITY.systemPromptPrefix),
 			anthropicMetadataMode: 'async',
 			extraHeaders: sanitizeExtraHeaders(raw?.extraHeaders),
+			streamIncludeUsage: true,
 		};
 	}
 	return { ...ASYNC_DEFAULT_IDENTITY };
@@ -327,7 +338,8 @@ export function applyProviderIdentityPreset(
 		systemPromptPrefix: identity.systemPromptPrefix,
 	};
 	if (preset !== 'custom') {
-		return canonical;
+		// 非 custom 预设重建时用量上报开关重置为开启（缺省行为）
+		return { ...canonical, streamIncludeUsage: true };
 	}
 	return {
 		...canonical,
@@ -335,6 +347,8 @@ export function applyProviderIdentityPreset(
 		clientAppHeaderName: current.clientAppHeaderName,
 		sessionHeaderName: current.sessionHeaderName,
 		extraHeaders: current.extraHeaders ?? [],
+		// custom 预设保留当前开关值（切回 opencode 时再由用户显式决定）
+		streamIncludeUsage: current.streamIncludeUsage,
 	};
 }
 
@@ -385,6 +399,7 @@ export function buildProviderIdentityPreview(raw?: ProviderIdentitySettings | nu
 	headers: Array<[string, string]>;
 	anthropicUserId: string;
 	systemPromptPrefix: string;
+	streamIncludeUsage: boolean;
 } {
 	const settings = resolveProviderIdentitySettings(raw);
 	const headers: Array<[string, string]> = [
@@ -438,5 +453,6 @@ export function buildProviderIdentityPreview(raw?: ProviderIdentitySettings | nu
 						version: PROVIDER_IDENTITY_VERSION_PREVIEW,
 				  }),
 		systemPromptPrefix: settings.systemPromptPrefix,
+		streamIncludeUsage: settings.streamIncludeUsage,
 	};
 }

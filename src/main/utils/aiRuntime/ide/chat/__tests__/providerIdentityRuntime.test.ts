@@ -51,6 +51,34 @@ describe('resolveProviderIdentitySettings', () => {
   it('default settings object matches claude-code preset', () => {
     expect(defaultProviderIdentitySettings().preset).toBe('claude-code');
   });
+
+  it('defaults streamIncludeUsage to true when unset', () => {
+    expect(resolveProviderIdentitySettings(undefined).streamIncludeUsage).toBe(true);
+    expect(resolveProviderIdentitySettings({ preset: 'opencode' }).streamIncludeUsage).toBe(true);
+  });
+
+  it('honors streamIncludeUsage=false only for opencode preset', () => {
+    expect(
+      resolveProviderIdentitySettings({ preset: 'opencode', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(false);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'claude-code', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'codex', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'antigravity', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'custom', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+  });
 });
 
 /** UA 格式化：各预设指纹 */

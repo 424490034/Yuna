@@ -1509,6 +1509,9 @@ export const messagesEn: Record<string, string> = {
   	'Matches CLIProxyAPI Antigravity: User-Agent antigravity/1.21.9 darwin/arm64, with the Antigravity agent system prompt style.',
   'settings.general.identityPresetOpenCodeHint':
   	'Aligned with OpenCode Go gateway requirements: User-Agent opencode/1.18.31 plus x-opencode-session (stable per conversation; required by the gateway, which rejects requests without it).',
+  'settings.general.identityStreamIncludeUsage': 'Stream usage reporting',
+  'settings.general.identityStreamIncludeUsageHint':
+  	'OpenCode Go / coding-plan endpoints require usage reporting in streaming; can be disabled for Zen PAYG endpoints.',
   'settings.general.identityEnabled': 'Enable provider identity signals',
   'settings.general.identityEnabledDesc':
   	'Controls User-Agent, extra request headers, Anthropic metadata, and the system prompt prefix together. If a strict gateway rejects custom headers, disable this first and re-enable parts gradually.',

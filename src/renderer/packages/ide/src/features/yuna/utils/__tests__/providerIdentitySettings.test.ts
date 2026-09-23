@@ -35,6 +35,23 @@ describe('opencode preset resolution', () => {
     expect(r.preset).toBe('opencode');
     expect(r.sessionHeaderName).toBe('x-opencode-session');
   });
+
+  it('defaults streamIncludeUsage to true and only opencode honors false', () => {
+    expect(resolveProviderIdentitySettings(undefined).streamIncludeUsage).toBe(true);
+    expect(resolveProviderIdentitySettings({ preset: 'opencode' }).streamIncludeUsage).toBe(true);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'opencode', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(false);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'claude-code', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+    expect(
+      resolveProviderIdentitySettings({ preset: 'custom', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(true);
+  });
 });
 
 /** 自定义预设请求头扩展：key 名可编辑 + 额外请求头 */
@@ -122,6 +139,14 @@ describe('opencode preview', () => {
     expect(preview.headers.find(([name]) => name === 'x-opencode-client')?.[1]).toBe('cli');
     expect(preview.headers.find(([name]) => name === 'x-opencode-project')?.[1]).toBe('global');
   });
+
+  it('exposes streamIncludeUsage in preview', () => {
+    expect(buildProviderIdentityPreview({ preset: 'opencode' }).streamIncludeUsage).toBe(true);
+    expect(
+      buildProviderIdentityPreview({ preset: 'opencode', streamIncludeUsage: false })
+        .streamIncludeUsage,
+    ).toBe(false);
+  });
 });
 
 /** 预设重建：切换预设丢弃残留字段，custom 保留可编辑字段与额外头 */
@@ -158,5 +183,15 @@ describe('applyProviderIdentityPreset', () => {
     expect(next.userAgentProduct).toBe('claude-cli');
     expect(next.entrypoint).toBe('cli');
     expect(next.appHeaderValue).toBe('cli');
+  });
+
+  it('resets streamIncludeUsage to true when rebuilding non-custom presets', () => {
+    const next = applyProviderIdentityPreset({ preset: 'custom', streamIncludeUsage: false }, 'opencode');
+    expect(next.streamIncludeUsage).toBe(true);
+  });
+
+  it('preserves streamIncludeUsage when rebuilding custom preset', () => {
+    const next = applyProviderIdentityPreset({ preset: 'opencode', streamIncludeUsage: false }, 'custom');
+    expect(next.streamIncludeUsage).toBe(false);
   });
 });

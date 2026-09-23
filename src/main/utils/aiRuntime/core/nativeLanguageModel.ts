@@ -57,6 +57,8 @@ export interface NativeLanguageModelConfig {
   traceContext?: NativeModelTraceContext;
   // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 session，空走默认 fetch 链
   proxyUrl?: string;
+  // info 流式请求是否携带 stream_options.include_usage（缺省 true，行为不变）
+  streamIncludeUsage?: boolean;
 }
 
 function asyncIterableToStream(
@@ -475,7 +477,7 @@ export function createNativeLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities);
+      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities, config.streamIncludeUsage);
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
@@ -552,7 +554,7 @@ export function createNativeLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities);
+      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities, config.streamIncludeUsage);
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
