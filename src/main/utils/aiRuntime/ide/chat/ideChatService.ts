@@ -361,6 +361,7 @@ import {
 } from '../../ide/browser/browserConfigCore';
 // info 结构化轮次构建器与历史回放置核
 import {
+  buildFailedTurnStructuredContent,
   createStructuredTurnBuilder,
   flattenStructuredAssistantText,
   type AgentToolResultContent,
@@ -8218,6 +8219,9 @@ export async function runIdeChatTurn(
       message: resolution.error,
       streamNonce,
     });
+    // info 模型解析失败同语义：落一条终态 assistant 错误消息，防线程 summary 永久 awaiting
+    const errorText = buildFailedTurnErrorText(resolution.error);
+    onPersistPartial?.(buildFailedTurnStructuredContent(errorText), errorText, 'failed');
     onSettled?.('failed', '');
     return;
   }
@@ -9524,6 +9528,15 @@ export async function runIdeChatTurn(
         turnBuilder.flattenText(),
         'failed',
       );
+    } else {
+      // info 起步即失败（如模型 400 无任何产出）也落一条终态 assistant 错误消息：
+      // info 否则线程末条仍是 user，threadListSummary.isAwaitingReply 恒 true → 侧栏会话永久 loading
+      const errorText = buildFailedTurnErrorText(message);
+      onPersistPartial?.(
+        buildFailedTurnStructuredContent(errorText),
+        errorText,
+        'failed',
+      );
     }
     onSettled?.('failed', turnBuilder.flattenText());
     // info 失败轮同样清残留主轮门（与完成轮同款终态语义，防死审批卡残留）
@@ -9546,4 +9559,9 @@ export async function runIdeChatTurn(
 /** 生成消息 id（msg-<ts>-<rand>，与渲染层乐观消息 id 形态一致） */
 export function createIdeChatMessageId(role: 'user' | 'assistant'): string {
   return `msg-${Date.now()}-${role === 'user' ? 'u' : 'a'}-${randomUUID().slice(0, 6)}`;
+}
+
+/** 失败轮错误文案（无产出兜底落库用；展示侧由渲染层叠加 errorPrefix 前缀） */
+function buildFailedTurnErrorText(message: string): string {
+  return message?.trim() ? message.trim() : '轮次失败';
 }

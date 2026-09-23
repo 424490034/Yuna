@@ -147,6 +147,19 @@ export function stringifyAgentAssistantPayload(payload: AgentAssistantPayload): 
   return JSON.stringify(payload);
 }
 
+/**
+ * 纯文本结构化 assistant 载荷（_asyncAssistant v1 text part）。
+ * 供「起步即失败（如模型 400 无任何产出）」的失败轮兜底落库：结构化非空才被存储层接受，
+ * 落库后线程末条变为 assistant，threadListSummary.isAwaitingReply 翻转为 false。
+ */
+export function buildFailedTurnStructuredContent(text: string): string {
+  return stringifyAgentAssistantPayload({
+    _asyncAssistant: 1,
+    v: 1,
+    parts: [{ type: 'text', text }],
+  });
+}
+
 /** 包络闭合样式的候选截断点（从尾部向头部回扫；与渲染层 agentStructuredMessage 同款） */
 const STRUCTURED_CLOSE_PATTERN = /"\}?\]?\}|\]\}/g;
 
