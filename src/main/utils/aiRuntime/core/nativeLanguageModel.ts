@@ -380,6 +380,33 @@ function describeRequestHeadersForLog(
   return `model=${modelId}, headerNames=[${names}], opencode=[${opencode || 'none'}]`;
 }
 
+// info 请求体诊断串（失败日志用）：消息角色/内容形态摘要 + 受限正文预览，定位上游 400 的具体消息
+function describeRequestBodyForLog(body: Record<string, unknown>): string {
+  const serialized = JSON.stringify(body);
+  const messages = Array.isArray(body.messages)
+    ? (body.messages as Array<Record<string, unknown>>)
+    : [];
+  const shape = messages
+    .slice(0, 30)
+    .map((message) => {
+      const content = message.content;
+      const kind =
+        content === null
+          ? 'null'
+          : Array.isArray(content)
+            ? `arr(${content.length})`
+            : typeof content === 'string'
+              ? `str(${content.length})`
+              : String(typeof content);
+      const toolCalls = Array.isArray(message.tool_calls)
+        ? `,tc=${message.tool_calls.length}`
+        : '';
+      return `${String(message.role)}:${kind}${toolCalls}`;
+    })
+    .join('|');
+  return `bodyBytes=${serialized.length}, msgs=[${shape}], bodyHead=${serialized.slice(0, 4000)}`;
+}
+
 // info 解析 fetch 实现 — 根据 traceContext 决定是否包装为 traced fetch
 // info 返回值始终满足 FetchFunction 接口
 // info 底层使用 customFetch（Electron net.fetch）走 Chromium 网络栈，复用 session 代理
@@ -532,7 +559,7 @@ export function createNativeLanguageModel(
       if (!response.ok) {
         const errorBody = await response.text().catch(() => '');
         aiLogger.error(
-          `[NativeModel/${config.provider}] doGenerate failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, body=${errorBody.substring(0, 500)}`,
+          `[NativeModel/${config.provider}] doGenerate failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, responseBody=${errorBody.substring(0, 500)}, ${describeRequestBodyForLog(finalBody)}`,
         );
         // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
         // info 此前吞错返回空结果，导致 429/5xx/401 重试完全失效且失败 Key 被误标健康
@@ -609,7 +636,7 @@ export function createNativeLanguageModel(
       if (!response.ok) {
         const errorBody = await response.text().catch(() => '');
         aiLogger.error(
-          `[NativeModel/${config.provider}] doStream failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, body=${errorBody.substring(0, 500)}`,
+          `[NativeModel/${config.provider}] doStream failed: status=${response.status}, ${describeRequestHeadersForLog(config.modelId, requestHeaders)}, responseBody=${errorBody.substring(0, 500)}, ${describeRequestBodyForLog(finalBody)}`,
         );
         // info P0-A: 抛错让外层 retryAsync + Key 轮转接管
         // info 此前直接解析错误响应（SSE 空流），错误被静默吞掉导致流式重试完全失效
