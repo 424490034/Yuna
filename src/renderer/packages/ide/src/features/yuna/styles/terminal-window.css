@@ -1897,6 +1897,62 @@
 	background: color-mix(in srgb, var(--void-bg-0) 60%, transparent);
 }
 
+/* 分栏拖拽手柄：绝对定位于两分栏交界，脱离栅格文档流，避免占用网格轨道导致布局错位 */
+.ref-uterm-split-resizer {
+	position: absolute;
+	z-index: 7;
+	touch-action: none;
+	background: transparent;
+}
+
+.ref-uterm-panes.is-split-horizontal .ref-uterm-split-resizer {
+	top: 0;
+	bottom: 0;
+	left: var(--ref-uterm-split-ratio, 50%);
+	width: 10px;
+	transform: translateX(-50%);
+	cursor: col-resize;
+}
+
+.ref-uterm-panes.is-split-vertical .ref-uterm-split-resizer {
+	left: 0;
+	right: 0;
+	top: var(--ref-uterm-split-ratio, 50%);
+	height: 10px;
+	transform: translateY(-50%);
+	cursor: row-resize;
+}
+
+.ref-uterm-split-resizer:hover {
+	background: color-mix(in srgb, var(--void-accent-cool) 45%, transparent);
+}
+
+/* 分栏面板操作按钮：浮于面板右上角的取消拆分 / 关闭 */
+.ref-uterm-pane-controls {
+	position: absolute;
+	top: 8px;
+	right: 10px;
+	z-index: 5;
+	display: flex;
+	gap: 6px;
+}
+
+.ref-uterm-pane-control {
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--void-border) 65%, transparent);
+	background: color-mix(in srgb, var(--void-bg-0) 85%, transparent);
+	color: var(--void-fg-1);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ref-uterm-pane-control:hover {
+	color: var(--void-fg-0);
+	border-color: color-mix(in srgb, var(--void-border) 90%, transparent);
+}
+
 .ref-uterm-pane.is-active {
 	visibility: visible;
 }

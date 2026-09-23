@@ -1561,19 +1561,15 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     [duplicateSession],
   );
 
+  // 取消拆分：仅收起分栏布局并保留两个标签页会话（不结束副面板进程），等价合并回单面板
   const closeSplit = useCallback(() => {
-    const secondaryId = splitLayout.secondaryId;
     setSplitLayout({
       enabled: false,
       orientation: 'horizontal',
       secondaryId: null,
       ratio: 0.5,
     });
-    if (secondaryId) {
-      shell?.invoke('term:sessionKill', secondaryId).catch(() => {});
-      setSessions((prev) => prev.filter((s) => s.id !== secondaryId));
-    }
-  }, [shell, splitLayout.secondaryId]);
+  }, []);
   const beginSplitResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       const panes = panesRef.current;
@@ -1835,14 +1831,10 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     return activeSession ? [activeSession] : [];
   }, [activeSession, splitLayout.enabled, splitSecondarySession]);
 
+  // 分栏开启但已无可用次级面板（会话被关闭或与主面板重合）时自动收起，
+  // 避免 splitLayout 残留 enabled 使布局标记与恢复快照出现半开状态
   useEffect(() => {
-    if (!splitLayout.enabled) {
-      return;
-    }
-    if (
-      splitLayout.secondaryId &&
-      sessions.some((session) => session.id === splitLayout.secondaryId)
-    ) {
+    if (!splitLayout.enabled || splitSecondarySession) {
       return;
     }
     setSplitLayout((current) => ({
@@ -1850,7 +1842,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
       enabled: false,
       secondaryId: null,
     }));
-  }, [sessions, splitLayout.enabled, splitLayout.secondaryId]);
+  }, [splitLayout.enabled, splitSecondarySession]);
 
   const displayBuiltinProfiles = useMemo(
     () =>
