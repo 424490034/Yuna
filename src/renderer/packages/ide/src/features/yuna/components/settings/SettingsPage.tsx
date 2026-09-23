@@ -2044,7 +2044,8 @@ export function SettingsPage({
 																	</label>
 																</div>
 															) : null}
-															{providerIdentityResolved.preset === 'opencode' ? (
+															{/* info 仅按覆盖自身预设显示：继承态不显示，避免写回被 inherit 清空覆盖导致空操作 */}
+															{identityPreset === 'opencode' ? (
 																<label className="ref-settings-field ref-settings-field--compact ref-settings-field--toggle">
 																	<span>{t('settings.general.identityStreamIncludeUsage')}</span>
 																	<button
