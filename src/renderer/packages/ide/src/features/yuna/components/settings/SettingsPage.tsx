@@ -37,6 +37,7 @@ import {
 } from './OpenClawProviderForm';
 import { useOpenClawAccounts } from '../../hooks/useOpenClawAccounts';
 import { getProviderIconUrl } from '../../utils/providerIcons';
+import { SettingsRoleModelsPanel } from './SettingsRoleModelsPanel';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -49,7 +50,6 @@ const SettingsAppearancePanel = lazy(() => import('./SettingsAppearancePanel').t
 const SettingsUsageStatsPanel = lazy(() => import('./SettingsUsageStatsPanel').then((m) => ({ default: m.SettingsUsageStatsPanel })));
 const SettingsAutoUpdatePanel = lazy(() => import('./SettingsAutoUpdatePanel').then((m) => ({ default: m.SettingsAutoUpdatePanel })));
 const SettingsTeamPanel = lazy(() => import('./SettingsTeamPanel').then((m) => ({ default: m.SettingsTeamPanel })));
-const SettingsRoleModelsPanel = lazy(() => import('./SettingsRoleModelsPanel').then((m) => ({ default: m.SettingsRoleModelsPanel })));
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
 const SettingsBrowserPanel = lazy(() => import('./SettingsBrowserPanel').then((m) => ({ default: m.SettingsBrowserPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
@@ -66,7 +66,6 @@ export type SettingsNavId =
 	| 'editor'
 	| 'plan'
 	| 'team'
-	| 'roleModels'
 	| 'bots'
 	| 'agents'
 	| 'models'
@@ -97,7 +96,6 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'tools',
 	'plan',
 	'team',
-	'roleModels',
 ];
 
 
@@ -241,7 +239,6 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'tools', label: t('settings.nav.tools') },
 		{ id: 'plan', label: t('settings.nav.plan') },
 		{ id: 'team', label: t('settings.nav.team') },
-		{ id: 'roleModels', label: t('settings.nav.roleModels') },
 	];
 }
 
@@ -543,12 +540,6 @@ function navIcon(id: SettingsNavId) {
 			return <IconBarChart />;
 		case 'team':
 			return <IconTeamNav />;
-		case 'roleModels':
-			return (
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-					<path d="M12 2v4M6 8h12l2 6H4l2-6zM4 14v6M20 14v6M9 14v3h6v-3" strokeLinecap="round" strokeLinejoin="round" />
-				</svg>
-			);
 		default:
 			return <IconSlidersNav />;
 	}
@@ -1389,7 +1380,6 @@ export function SettingsPage({
 								{nav === 'browser' ? t('settings.title.browser') : null}
 								{nav === 'plan' ? t('settings.title.usage') : null}
 								{nav === 'team' ? t('settings.title.team') : null}
-								{nav === 'roleModels' ? t('settings.title.roleModels') : null}
 								{nav === 'bots' ? t('settings.title.bots') : null}
 								{nav === 'plugins' ? t('settings.title.plugins') : null}
 							{nav === 'prompts' ? t('settings.title.prompts') : null}
@@ -1709,6 +1699,13 @@ export function SettingsPage({
 										</div>
 									</div>
 								</section>
+
+								<SettingsRoleModelsPanel
+									value={roleModelSettings}
+									onChange={onChangeRoleModelSettings}
+									modelEntries={modelEntries}
+									modelProviders={modelProviders}
+								/>
 							</div>
 						) : null}
 
@@ -2360,17 +2357,6 @@ export function SettingsPage({
 							</Suspense>
 						) : null}
 
-						{nav === 'roleModels' ? (
-							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsRoleModelsPanel
-									value={roleModelSettings}
-									onChange={onChangeRoleModelSettings}
-									modelEntries={modelEntries}
-									modelProviders={modelProviders}
-								/>
-							</Suspense>
-						) : null}
-
 						{nav === 'tools' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<SettingsMcpPanel
@@ -2417,7 +2403,6 @@ export function SettingsPage({
 						nav !== 'browser' &&
 						nav !== 'plan' &&
 						nav !== 'team' &&
-						nav !== 'roleModels' &&
 						nav !== 'plugins' &&
 						nav !== 'prompts' ? (
 							<div className="ref-settings-panel">

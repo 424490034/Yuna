@@ -18,6 +18,7 @@ const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey
 	{ key: 'summary', labelKey: 'settings.roleModels.summary.label', descKey: 'settings.roleModels.summary.desc' },
 ];
 
+/** 通用设置内联的「辅助角色模型」区块（与「模型提供商标识」卡片同构：section + agent-card + field） */
 export function SettingsRoleModelsPanel({ value, onChange, modelEntries, modelProviders = [] }: Props) {
 	const { t } = useI18n();
 
@@ -37,41 +38,36 @@ export function SettingsRoleModelsPanel({ value, onChange, modelEntries, modelPr
 	};
 
 	return (
-		<div className="ref-settings-panel ref-settings-panel--role-models">
-			<p className="ref-settings-lead">{t('settings.roleModels.lead')}</p>
-			<section className="ref-settings-team-section">
-				<div className="ref-settings-team-shell">
-					<div className="ref-settings-team-section-head">
-						<div>
-							<h3 className="ref-settings-team-section-title">{t('settings.roleModels.sectionTitle')}</h3>
-							<p className="ref-settings-proxy-hint" style={{ margin: '6px 0 0' }}>
-								{t('settings.roleModels.sectionDesc')}
-							</p>
+		<section className="ref-settings-section">
+			<h2 className="ref-settings-subhead">{t('settings.roleModels.sectionTitle')}</h2>
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-title">{t('settings.roleModels.sectionTitle')}</div>
+				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+					{t('settings.roleModels.lead')}
+				</p>
+				{ROLE_ROWS.map((row, index) => {
+					const current = (value[row.key] ?? '').trim();
+					return (
+						<div
+							key={row.key}
+							className="ref-settings-field"
+							style={{ marginTop: index === 0 ? 18 : undefined }}
+						>
+							<span>{t(row.labelKey)}</span>
+							<VoidSelect
+								ariaLabel={t(row.labelKey)}
+								value={current}
+								onChange={(next) => setRoleModel(row.key, next)}
+								options={[
+									{ value: '', label: t('settings.roleModels.inheritSession') },
+									...modelOptions,
+								]}
+							/>
+							<p className="ref-settings-field-hint">{t(row.descKey)}</p>
 						</div>
-					</div>
-					<div className="ref-settings-team-policy">
-						{ROLE_ROWS.map((row) => {
-							const current = (value[row.key] ?? '').trim();
-							return (
-								<label key={row.key} className="ref-settings-field" style={{ gridColumn: '1 / -1' }}>
-									<span>{t(row.labelKey)}</span>
-									<VoidSelect
-										variant="compact"
-										ariaLabel={t(row.labelKey)}
-										value={current}
-										onChange={(next) => setRoleModel(row.key, next)}
-										options={[
-											{ value: '', label: t('settings.roleModels.inheritSession') },
-											...modelOptions,
-										]}
-									/>
-									<span className="ref-settings-team-policy-hint">{t(row.descKey)}</span>
-								</label>
-							);
-						})}
-					</div>
-				</div>
-			</section>
-		</div>
+					);
+				})}
+			</div>
+		</section>
 	);
 }

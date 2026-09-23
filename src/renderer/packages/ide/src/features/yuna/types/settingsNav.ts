@@ -16,7 +16,6 @@ export type SettingsNavId =
   | 'editor'
   | 'plan'
   | 'team'
-  | 'roleModels'
   | 'bots'
   | 'agents'
   | 'models'
@@ -47,7 +46,6 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'tools',
   'plan',
   'team',
-  'roleModels',
 ];
 
 /** 设置页属性（设置 UI 面板迁移前仅作为类型契约使用） */
