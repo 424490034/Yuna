@@ -531,6 +531,17 @@
 	white-space: nowrap;
 }
 
+/* info 主项目名常规展示：不做全大写与字距拉伸（搜索等分节标题仍沿用原样式） */
+.ref-editor-sidebar-section-name--project {
+	text-transform: none;
+	letter-spacing: normal;
+}
+
+/* info 主项目独立分节本体：折叠仅隐藏自身文件树，不影响参考项目分节可见性 */
+.ref-editor-section-body.is-collapsed {
+	display: none;
+}
+
 .ref-editor-sidebar-section-actions {
 	display: flex;
 	align-items: center;

@@ -574,7 +574,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								<div className="ref-editor-sidebar-section-title">
 									<IconChevron className="ref-editor-sidebar-section-chevron" />
 									<span
-										className={`ref-editor-sidebar-section-name ${mainFolderMissing ? 'is-missing' : ''}`}
+										className={`ref-editor-sidebar-section-name ref-editor-sidebar-section-name--project ${mainFolderMissing ? 'is-missing' : ''}`}
 									>
 										{editorSidebarWorkspaceLabel}
 										{mainFolderMissing ? t('app.folderMissingSuffix') : ''}
@@ -636,8 +636,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						<div
 							ref={editorExplorerScrollRef}
 							className={`ref-editor-sidebar-scroll ref-editor-sidebar-scroll--explorer ${
-								editorExplorerCollapsed ? 'is-collapsed' : ''
-							} ${dragOver ? 'is-drag-over' : ''}`}
+								dragOver ? 'is-drag-over' : ''
+							}`}
 							onDragOver={handleDragOver}
 							onDragLeave={handleDragLeave}
 							onDrop={(e) => {
@@ -646,24 +646,29 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						>
 							{hasShellAndWorkspace ? (
 								<>
-									{mainFolderMissing ? (
-										// info 主项目失联：灰态提示替代文件树（不发起 fs 请求）
-										<div className="ref-explorer-tree">
-											<div className="ref-explorer-empty is-missing">{t('app.folderMissingHint')}</div>
-										</div>
-									) : (
-										<EditorWorkspaceExplorerGate
-											shell={shell!}
-											workspace={workspace!}
-											editorSidebarSelectedRel={editorSidebarSelectedRel}
-											workspaceExplorerActions={workspaceExplorerActions}
-											onExplorerOpenFile={onExplorerOpenFile}
-											treeRef={mainTreeRef}
-											clipboard={explorerClipboard}
-											setClipboard={setExplorerClipboard}
-											onFindInFolder={(dirRel) => handleExplorerFindInFolder(undefined, dirRel)}
-										/>
-									)}
+									{/* info 主项目独立分节：折叠仅收起本体文件树，参考项目分节保持可见 */}
+									<div
+										className={`ref-editor-section-body ${editorExplorerCollapsed ? 'is-collapsed' : ''}`}
+									>
+										{mainFolderMissing ? (
+											// info 主项目失联：灰态提示替代文件树（不发起 fs 请求）
+											<div className="ref-explorer-tree">
+												<div className="ref-explorer-empty is-missing">{t('app.folderMissingHint')}</div>
+											</div>
+										) : (
+											<EditorWorkspaceExplorerGate
+												shell={shell!}
+												workspace={workspace!}
+												editorSidebarSelectedRel={editorSidebarSelectedRel}
+												workspaceExplorerActions={workspaceExplorerActions}
+												onExplorerOpenFile={onExplorerOpenFile}
+												treeRef={mainTreeRef}
+												clipboard={explorerClipboard}
+												setClipboard={setExplorerClipboard}
+												onFindInFolder={(dirRel) => handleExplorerFindInFolder(undefined, dirRel)}
+											/>
+										)}
+									</div>
 									{referenceFolders.map((ref) => {
 										const refCollapsed = collapsedRefKeys.has(ref.rootKey);
 										return (
