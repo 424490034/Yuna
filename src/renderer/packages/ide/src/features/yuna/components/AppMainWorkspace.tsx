@@ -171,7 +171,7 @@ import { useAgentLeftSidebarProps } from '../hooks/useAgentLeftSidebarProps';
 import { useEditorMainPanelProps } from '../hooks/useEditorMainPanelProps';
 import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
-import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
+import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { useAgentFileReview } from '../hooks/useAgentFileReview';
 import { useComposer } from '../hooks/useComposer';
@@ -5601,7 +5601,9 @@ function AppMainWorkspaceInner() {
       }
       let userIdx = -1;
       for (let i = assistantMessageIndex - 1; i >= 0; i--) {
-        if (messages[i]?.role === 'user') {
+        const message = messages[i];
+        // info aside 投递消息不可作为重试重发起点（否则会把后台任务卡片当用户消息重发）
+        if (message && message.role === 'user' && !isAsideChatMessage(message)) {
           userIdx = i;
           break;
         }

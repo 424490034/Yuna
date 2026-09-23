@@ -2930,6 +2930,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!history || visibleIndex >= history.length) {
         return { ok: false, error: 'thread-not-found' };
       }
+      // info aside 投递消息不可作为重发起点：防止任何渲染层路径从后台任务卡片处截断存储、销毁投递与 meta
+      if (history[visibleIndex]?.meta?.asyncJob) {
+        return { ok: false, error: 'resend-target-is-aside' };
+      }
       // info 截断到重发用户消息之前，再写入新的用户消息（dispatchTurn 不重复追加）
       const nextHistory = history.slice(0, visibleIndex);
       nextHistory.push({

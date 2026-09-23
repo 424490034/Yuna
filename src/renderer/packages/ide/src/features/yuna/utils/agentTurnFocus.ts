@@ -1,5 +1,5 @@
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
-import type { ChatMessage } from '../types/threadTypes';
+import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
 
 export const STICKY_USER_SNAP_PX = 12;
 
@@ -45,7 +45,9 @@ export function findLatestTurnStartUserIndex(
 	}
 	let userIndex = -1;
 	for (let i = displayMessages.length - 1; i >= 0; i--) {
-		if (displayMessages[i]?.role === 'user') {
+		const message = displayMessages[i];
+		// info aside 投递消息（后台任务卡片）不是用户轮次锚点，跳过以保持真实用户轮
+		if (message && message.role === 'user' && !isAsideChatMessage(message)) {
 			userIndex = i;
 			break;
 		}

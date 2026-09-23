@@ -45,6 +45,15 @@ export type ChatMessage = {
 	meta?: { asyncJob?: ChatAsyncJobMeta };
 };
 
+/**
+ * 判定 aside 投递消息（后台任务结果卡片）。
+ * 契约：仅供渲染层的「非用户轮次」语义排除使用（轮次锚点 / sticky 置顶 / 内联重发）。
+ * 不影响模型上下文——主进程仍以 role:'user' 落库并投喂模型，aside 只是展示层身份。
+ */
+export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>): boolean {
+	return message.role === 'user' && message.meta?.asyncJob != null;
+}
+
 function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | undefined): boolean {
 	if (a === b) {
 		return true;

@@ -71,7 +71,7 @@ import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
 import { debugLog } from '../../utils/debugLog';
 import { IconArrowDown, IconChevron, IconDoc } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
-import { type ChatMessage } from '../../types/threadTypes';
+import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
 import type { AgentLifecycleStatus, AgentUserInputRequest } from '../../types/agentSessionTypes';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
@@ -417,7 +417,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [displayMessages]);
 	const latestUserMessageIndex = useMemo(() => {
 		for (let i = displayMessages.length - 1; i >= 0; i--) {
-			if (displayMessages[i]?.role === 'user') {
+			const message = displayMessages[i];
+			// info aside 投递消息不算最新用户消息（避免后台任务卡片抢占轮次锚点）
+			if (message && message.role === 'user' && !isAsideChatMessage(message)) {
 				return i;
 			}
 		}
@@ -1441,7 +1443,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				pendingEmptyAssistant &&
 				agentOrPlanStreaming &&
 				(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
-			const userMessageIndex = i < persistedMessageCount && m.role === 'user' ? i : -1;
+			// info aside 投递消息不算可编辑的用户消息（不提供内联重发入口）
+			const userMessageIndex =
+				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) ? i : -1;
 			const isEditingThisUser = userMessageIndex >= 0 && resendFromUserIndex === userMessageIndex;
 
 			if (m.role === 'user' && isEditingThisUser) {
@@ -1662,7 +1666,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		turnOwnerUserIndex: number | null
 	): ChatRenderRow => {
 		const message = displayMessages[messageIndex]!;
-		const isTurnStart = message.role === 'user';
+		// info aside 投递消息不设轮次锚点/sticky（后台任务卡片不得吸顶覆盖真实用户消息）
+		const isTurnStart = message.role === 'user' && !isAsideChatMessage(message);
 		const rowId = `row-${conversationRenderKey}-${messageIndex}`;
 		return {
 			key: rowId,
@@ -1701,7 +1706,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		const rows: ChatRenderRow[] = [];
 		let turnOwnerUserIndex: number | null = null;
 		for (let i = messageStartIndex - 1; i >= 0; i--) {
-			if (displayMessages[i]?.role === 'user') {
+			const message = displayMessages[i];
+			// info aside 投递消息不接管轮次归属，回落到上一个真实用户轮
+			if (message && message.role === 'user' && !isAsideChatMessage(message)) {
 				turnOwnerUserIndex = i;
 				break;
 			}
@@ -1724,7 +1731,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
 				continue;
 			}
-			turnOwnerUserIndex = i;
+			// info aside 投递消息不接管轮次归属，保持上一个真实用户轮
+			if (!isAsideChatMessage(m)) {
+				turnOwnerUserIndex = i;
+			}
 			rows.push(buildMessageRow(i, turnOwnerUserIndex));
 			if (
 				subAgentTaskCardsByAnchor?.latest &&

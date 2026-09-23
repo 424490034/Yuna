@@ -1,5 +1,5 @@
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
-import type { ChatMessage } from '../types/threadTypes';
+import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
 import type { TFunction } from '../i18n';
 
 function normalizeReplyContent(content: string): string {
@@ -22,7 +22,9 @@ function latestAssistantReply(agent: AgentSessionSnapshotAgent): string | null {
 
 function lastUserMessageIndex(messages: readonly ChatMessage[]): number {
 	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i]?.role === 'user') {
+		const message = messages[i];
+		// info aside 投递消息不是真实用户消息，去重边界须落在真实用户消息上
+		if (message && message.role === 'user' && !isAsideChatMessage(message)) {
 			return i;
 		}
 	}

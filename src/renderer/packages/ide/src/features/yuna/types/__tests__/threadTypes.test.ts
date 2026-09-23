@@ -1,4 +1,4 @@
-import { chatMessagesListEqual, type ChatMessage } from '../threadTypes';
+import { chatMessagesListEqual, isAsideChatMessage, type ChatMessage } from '../threadTypes';
 
 /** 构造消息（测试基线） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
@@ -60,5 +60,32 @@ describe('chatMessagesListEqual', () => {
 		const a = [makeMsg({ content: '1' }), makeMsg({ content: '2' })];
 		const b = [makeMsg({ content: '1' }), makeMsg({ content: '2', status: 'failed' })];
 		expect(chatMessagesListEqual(a, b)).toBe(false);
+	});
+});
+
+describe('isAsideChatMessage', () => {
+	/** 构造带 aside 标记的用户消息 */
+	function makeAside(): ChatMessage {
+		return makeMsg({
+			role: 'user',
+			content: '后台任务结果',
+			meta: { asyncJob: { jobId: 'job-1', type: 'command', status: 'completed', startTime: 0, label: 'cmd' } },
+		});
+	}
+
+	it('user 角色 + asyncJob 标记判定为 aside', () => {
+		expect(isAsideChatMessage(makeAside())).toBe(true);
+	});
+
+	it('普通用户消息不算 aside', () => {
+		expect(isAsideChatMessage(makeMsg({ role: 'user' }))).toBe(false);
+	});
+
+	it('assistant 消息不算 aside', () => {
+		expect(isAsideChatMessage(makeMsg({ role: 'assistant' }))).toBe(false);
+	});
+
+	it('meta 存在但无 asyncJob 不算 aside', () => {
+		expect(isAsideChatMessage(makeMsg({ role: 'user', meta: {} }))).toBe(false);
 	});
 });
