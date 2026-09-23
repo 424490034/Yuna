@@ -1,100 +1,58 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import {
-  readWorkspaceSnapshotV2,
-  buildCurrentFolders,
+	readWorkspaceSnapshotV2,
+	buildCurrentFolders,
 } from './workspaceSnapshot';
 import {
-  readIdeRootForWindow,
-  readWindowRootEntry,
-  buildFoldersForWindowEntry,
+	readIdeRootForWindow,
+	readWindowRootEntry,
+	buildFoldersForWindowEntry,
 } from './workspaceWindowRoots';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../types/ide/workspaceFolders';
 import {
-  assertSafeBranchSegment,
-  countDiffLineStats,
-  isBinaryDiffChunk,
-  normalizeGitFailureMessage,
-  parseBranchList,
-  parsePorcelainPath,
-  repoRelToWsRel,
-  splitUnifiedDiff,
-  statusLabelFromXy,
-  wsRelToRepoRel,
+	assertSafeBranchSegment,
+	countDiffLineStats,
+	isBinaryDiffChunk,
+	normalizeGitFailureMessage,
+	parseBranchList,
+	splitUnifiedDiff,
+	wsRelToRepoRel,
 } from './gitCore';
-import { getMinGitCmdDirIfExists } from '../../../binary/binaryEnv';
+import { runGit, readableError } from './gitRunCore';
+import { parseGitStatusV2 } from './gitStatusV2Core';
+import {
+	stageFile as actStageFile,
+	unstage as actUnstage,
+	clean as actClean,
+	pull as actPull,
+	fetch as actFetch,
+	undoCommit as actUndoCommit,
+	deleteBranch as actDeleteBranch,
+	renameBranch as actRenameBranch,
+	stashList as actStashList,
+	stash as actStash,
+	stashPop as actStashPop,
+	stashDrop as actStashDrop,
+	cherryPick as actCherryPick,
+	revertCommit as actRevertCommit,
+	stageRange as actStageRange,
+} from './gitRpcWriteActions';
+import {
+	showFile as actShowFile,
+	logGraph as actLogGraph,
+	showCommit as actShowCommit,
+	commitDiff as actCommitDiff,
+	blame as actBlame,
+	assertSafeRef,
+} from './gitRpcReadActions';
 import { aiLogger } from '../../../logger';
 
-/** execFile 包装为 Promise */
-const execFileAsync = promisify(execFile);
-
-/** 常规 git 命令超时（ms） */
-const GIT_TIMEOUT_MS = 30_000;
-/** push 等网络命令超时（ms） */
-const GIT_NETWORK_TIMEOUT_MS = 120_000;
 /** 单文件 diff 文本上限（超出截断） */
 const MAX_DIFF_CHARS = 200_000;
 /** 仓库探测缓存 TTL（ms）：避免每次面板刷新都起 rev-parse 子进程 */
 const PROBE_CACHE_TTL_MS = 5000;
-
-/**
- * 构造 git 命令运行环境：在系统 PATH 尾部追加 MinGit cmd 目录（仅 Windows 且已解包）。
- * 与 CLI launcher 同语义：系统/mise/PATH 已有 git 优先，MinGit 仅兜底，
- * 让 IDE 源代码管理在无系统 git 的机器上仍可用。
- */
-function buildGitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  const minGitCmdDir = getMinGitCmdDirIfExists();
-  if (minGitCmdDir) {
-    const delimiter = path.delimiter;
-    env.PATH = [
-      ...(env.PATH ?? '').split(delimiter),
-      minGitCmdDir,
-    ]
-      .filter(Boolean)
-      .join(delimiter);
-  }
-  return env;
-}
-
-/** 在指定 cwd 执行 git 命令（无仓库/执行失败均返回结构化错误） */
-async function runGit(
-  cwd: string,
-  args: string[],
-  network = false,
-): Promise<{ ok: true; stdout: string } | { ok: false; stderr: string }> {
-  try {
-    // 关闭 core.quotepath：中文等非 ASCII 路径按 UTF-8 原文输出，避免八进制转义破坏显示与路径匹配
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-c', 'core.quotepath=false', ...args],
-      {
-        cwd,
-        timeout: network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
-        maxBuffer: 16 * 1024 * 1024,
-        windowsHide: true,
-        env: buildGitEnv(),
-      },
-    );
-    return { ok: true, stdout };
-  } catch (err) {
-    const e = err as { stderr?: string; message?: string; code?: string };
-    const stderr = (e.stderr ?? e.message ?? 'git command failed').toString();
-    return { ok: false, stderr };
-  }
-}
-
-/** 从 stderr 提取用户可读错误（取首个有意义行） */
-function readableError(stderr: string): string {
-  const line = stderr
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l.length > 0 && !l.startsWith('hint:'));
-  return line ?? 'git command failed';
-}
 
 /** 单文件 diff 预览（与渲染端 DiffPreview 契约一致） */
 interface GitDiffPreview {
@@ -287,41 +245,33 @@ async function resolveAndProbeGitRoot(
   return { ok: true, cwd: target.cwd, topLevel: ctx.topLevel };
 }
 
-/** 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用） */
+/**
+ * 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用）。
+ * v2 升级：porcelain=v2 解析（staged/unstaged/conflict 三分区），对外
+ * lines/pathStatus/changedPaths 形状保持 v1 兼容，新增 stagedRels/unstagedRels/conflictRels。
+ */
 async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
   const ctx = await probeGitContext(root);
   if (!ctx.ok) {
     return probeFailedResp(ctx);
   }
   const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const status = await runGit(ctx.topLevel, ['status', '--porcelain=v1']);
-  const changedPaths: string[] = [];
-  const pathStatus: Record<string, { xy: string; label: string }> = {};
-  const lines: string[] = [];
-  if (status.ok) {
-    for (const line of status.stdout.split('\n')) {
-      if (line.length < 4) continue;
-      const xy = line.slice(0, 2);
-      const repoRel = parsePorcelainPath(line.slice(3));
-      if (!repoRel) continue;
-      const wsRel = repoRelToWsRel(repoRel, root, ctx.topLevel);
-      if (!wsRel) continue;
-      changedPaths.push(wsRel);
-      pathStatus[wsRel] = {
-        xy,
-        label: statusLabelFromXy(xy),
-      };
-      lines.push(`${xy} ${wsRel}`);
-    }
+  const status = await runGit(ctx.topLevel, ['status', '--porcelain=v2']);
+  if (!status.ok) {
+    return { ok: false, error: readableError(status.stderr) };
   }
+  const parsed = parseGitStatusV2(status.stdout, root, ctx.topLevel);
   return {
     ok: true,
     // info 仓库可用性显式回传：渲染层按 ok && isRepo 判定（成功路径缺省 undefined 会让参考组恒灰态）
     isRepo: true,
     branch: branch.ok ? branch.stdout.trim() : '',
-    lines,
-    pathStatus,
-    changedPaths,
+    lines: parsed.lines,
+    pathStatus: parsed.pathStatus,
+    changedPaths: parsed.changedPaths,
+    stagedRels: parsed.stagedRels,
+    unstagedRels: parsed.unstagedRels,
+    conflictRels: parsed.conflictRels,
   };
 }
 
@@ -610,7 +560,23 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
     }
 
-    // info 新建并切换分支（switch -c -- 分隔 + 安全校验）；rootKey 追加在 args[1]
+    // info 签出到指定提交（detached HEAD；Graph 提交行右键「签出」）
+    case 'git:checkoutCommit': {
+      let safeHash: string;
+      try {
+        safeHash = assertSafeRef(asString(argAt(args, 0)));
+      } catch {
+        return { ok: false, error: 'invalid-ref' };
+      }
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      const r = await runGit(probe.topLevel, ['switch', '--detach', safeHash]);
+      return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
+    }
+
+    // info 新建并切换分支（switch -c -- 分隔 + 安全校验；args[2] 可选起点提交/分支）；rootKey 追加在 args[1]
     case 'git:createBranch': {
       const name = asString(argAt(args, 0));
       let safeName: string;
@@ -623,8 +589,97 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (!probe.ok) {
         return probe.resp;
       }
-      const r = await runGit(probe.topLevel, ['switch', '-c', '--', safeName]);
+      // info 可选起点（Graph 提交行右键「创建分支」传提交 hash；缺省从当前 HEAD）
+      const startPointRaw = argAt(args, 2);
+      let startPoint: string | null = null;
+      if (typeof startPointRaw === 'string' && startPointRaw.trim()) {
+        try {
+          startPoint = assertSafeRef(startPointRaw.trim());
+        } catch {
+          return { ok: false, error: 'invalid-ref' };
+        }
+      }
+      const r = await runGit(probe.topLevel, startPoint ? ['switch', '-c', '--', safeName, startPoint] : ['switch', '-c', '--', safeName]);
       return r.ok ? { ok: true } : { ok: false, error: readableError(r.stderr) };
+    }
+
+    // info 以下为 SCM 写/读 action 薄委托：resolveAndProbe 统一探测，冲突/错误语义在 action 模块内
+    case 'git:stageFile':
+    case 'git:unstage':
+    case 'git:clean':
+    case 'git:pull':
+    case 'git:fetch':
+    case 'git:undoCommit':
+    case 'git:deleteBranch':
+    case 'git:renameBranch':
+    case 'git:stashList':
+    case 'git:stash':
+    case 'git:stashPop':
+    case 'git:stashDrop':
+    case 'git:cherryPick':
+    case 'git:revertCommit':
+    case 'git:stageRange': {
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, args.length - 1)), winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      const ctx = { cwd: probe.cwd, topLevel: probe.topLevel };
+      switch (action) {
+        case 'git:stageFile':
+          return actStageFile(ctx, args);
+        case 'git:unstage':
+          return actUnstage(ctx, args);
+        case 'git:clean':
+          return actClean(ctx, args);
+        case 'git:pull':
+          return actPull(ctx);
+        case 'git:fetch':
+          return actFetch(ctx);
+        case 'git:undoCommit':
+          return actUndoCommit(ctx);
+        case 'git:deleteBranch':
+          return actDeleteBranch(ctx, args);
+        case 'git:renameBranch':
+          return actRenameBranch(ctx, args);
+        case 'git:stashList':
+          return actStashList(ctx);
+        case 'git:stash':
+          return actStash(ctx, args);
+        case 'git:stashPop':
+          return actStashPop(ctx, args);
+        case 'git:stashDrop':
+          return actStashDrop(ctx, args);
+        case 'git:cherryPick':
+          return actCherryPick(ctx, args);
+        case 'git:revertCommit':
+          return actRevertCommit(ctx, args);
+        default:
+          return actStageRange(ctx, args);
+      }
+    }
+
+    case 'git:showFile':
+    case 'git:logGraph':
+    case 'git:showCommit':
+    case 'git:commitDiff':
+    case 'git:blame': {
+      const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, args.length - 1)), winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      const ctx = { cwd: probe.cwd, topLevel: probe.topLevel };
+      switch (action) {
+        case 'git:showFile':
+          return actShowFile(ctx, args);
+        case 'git:logGraph':
+          return actLogGraph(ctx, args);
+        case 'git:showCommit':
+          return actShowCommit(ctx, args);
+        case 'git:commitDiff':
+          return actCommitDiff(ctx, args);
+        default:
+          return actBlame(ctx, args);
+      }
     }
 
     default:

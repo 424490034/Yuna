@@ -271,7 +271,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			relPath: string,
 			revealLine?: number,
 			revealEndLine?: number,
-			options?: AgentConversationFileOpenOptions & { rootKey?: string }
+			options?: AgentConversationFileOpenOptions & {
+				rootKey?: string;
+				preserveInlineDiff?: boolean;
+				/** 提交 diff 视图的右侧版本内容（旁路时同步进编辑器缓冲，保证 tab 内容与 diff 一致） */
+				modifiedContent?: string;
+			}
 		) => {
 			if (!shell) {
 				return;
@@ -281,6 +286,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const rootKey = options?.rootKey ?? MAIN_ROOT_KEY;
 			// info inline diff 键：主项目保持纯 rel（agent diff 链路兼容），参考项目按 fileId 隔离
 			const diffKey = rootKey === MAIN_ROOT_KEY ? normalizedRel : fileIdFor(rootKey, normalizedRel);
+			// info 提交历史 diff 旁路：打开前已注入 hash^ ↔ hash 双版本 diff，加载流程不覆盖（保留提交对比视图）
+			const preserveInlineDiff = options?.preserveInlineDiff === true;
 			try {
 				const r = (await shell.invoke('fs:readFile', normalizedRel, { rootKey })) as {
 					ok: boolean;
@@ -294,6 +301,16 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					// info 加载成功清除失败标记，恢复保存链路
 					editorLoadErrorRef.current = false;
 					markTabLoadError(normalizedRel, false, rootKey);
+					if (preserveInlineDiff) {
+						// info diff 视图旁路：编辑器缓冲仍取内容（提交 diff 取传入版本 / HEAD diff 取磁盘内容作 modified 侧），
+						// 但不清除打开前预注入的 inline diff（否则退化成普通可编辑文件）
+						if (typeof options?.modifiedContent === 'string') {
+							setEditorValue(options.modifiedContent);
+						} else {
+							setEditorValue(r.content);
+						}
+						return;
+					}
 					setEditorValue(r.content);
 					const inlineDiff =
 						rootKey === MAIN_ROOT_KEY
@@ -444,7 +461,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			rel: string,
 			revealLine?: number,
 			revealEndLine?: number,
-			opts?: { background?: boolean; rootKey?: string } & AgentConversationFileOpenOptions
+			opts?: {
+				background?: boolean;
+				rootKey?: string;
+				preserveInlineDiff?: boolean;
+				/** 提交 diff 视图的右侧版本内容（透传 loadFileIntoEditor 同步编辑器缓冲） */
+				modifiedContent?: string;
+			} & AgentConversationFileOpenOptions
 		) => {
 			if (!shell) return;
 			// info tab 身份双轨制：主项目 tab:<rel>（旧格式兼容），参考项目 tab:ref:<rootKey>:<rel>
@@ -830,7 +853,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			return;
 		}
 		// info editor surface 独立语义：纯选目录（无挂载副作用）→ 主进程目标决策
-		// info（current=同根 no-op / focus=已聚焦持有 editor 窗口 / open=本窗口挂载，欢迎页或未持有路径）
+		// info（current=同根 no-op / focus=已聚焦持有 editor 窗口 / open=新开 editor 窗口承载）
 		if (isEditorSurface) {
 			const picked = (await shell.invoke('workspace:pickDirectory')) as {
 				ok?: boolean;
@@ -847,8 +870,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				ok?: boolean;
 				action?: 'current' | 'focus' | 'open';
 			};
+			// info open 分支始终新开 editor 窗口承载所选目录（create=true 保证种子必达，不被复用聚焦丢弃）：
+			// info 文件菜单「打开文件夹」不占用当前窗口工作区
 			if (decision?.ok && decision.action === 'open') {
-				await applyWorkspacePath(picked.path);
+				await shell.invoke('app:newEditorWindow', { projectPath: picked.path, create: true });
 			}
 			return;
 		}

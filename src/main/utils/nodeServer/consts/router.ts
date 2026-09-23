@@ -1395,6 +1395,8 @@ export enum NodeIPCServerUrl {
   IdeWorkspaceRpc = '/ide/workspace/rpc',
   // info IDE Git RPC（状态/diff/分支/提交/推送）
   IdeGitRpc = '/ide/git/rpc',
+  // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）
+  IdeContentSearchRpc = '/ide/content-search/rpc',
   // info IDE 插件容器 RPC（安装/启停/市场/运行态）
   IdePluginRpc = '/ide/plugin/rpc',
   // info IDE 自动更新 RPC（检查/下载/安装/状态）

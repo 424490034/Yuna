@@ -84,6 +84,9 @@ export type AppShellGitFilesValue = Pick<
 	AppShellGitValue,
 	| 'gitPathStatus'
 	| 'gitChangedPaths'
+	| 'gitStagedRels'
+	| 'gitUnstagedRels'
+	| 'gitConflictRels'
 	| 'diffPreviews'
 	| 'diffTotals'
 	| 'loadGitDiffPreviews'
@@ -111,6 +114,7 @@ export type AppShellSettingsValue = Pick<
 	| 'agentCustomization'
 	| 'setAgentCustomization'
 	| 'refreshWorkspaceDiskSkills'
+	| 'promptTemplates'
 	| 'mergedAgentCustomization'
 	| 'onChangeMergedAgentCustomization'
 	| 'editorSettings'
@@ -277,6 +281,9 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		gitLines,
 		gitPathStatus,
 		gitChangedPaths,
+		gitStagedRels,
+		gitUnstagedRels,
+		gitConflictRels,
 		gitStatusOk,
 		gitBranchList,
 		gitBranchListCurrent,
@@ -339,6 +346,9 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		(): AppShellGitFilesValue => ({
 			gitPathStatus,
 			gitChangedPaths,
+			gitStagedRels,
+			gitUnstagedRels,
+			gitConflictRels,
 			diffPreviews,
 			diffTotals,
 			loadGitDiffPreviews,
@@ -346,7 +356,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			referenceChangedPaths,
 			referenceIsRepo,
 		}),
-		[gitPathStatus, gitChangedPaths, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo]
+		[gitPathStatus, gitChangedPaths, gitStagedRels, gitUnstagedRels, gitConflictRels, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo]
 	);
 
 	return (

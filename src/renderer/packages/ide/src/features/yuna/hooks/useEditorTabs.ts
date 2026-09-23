@@ -12,6 +12,8 @@ export type EditorInlineDiffState = {
 	revealLine?: number;
 	revealEndLine?: number;
 	reviewMode: 'snapshot' | 'readonly';
+	/** 可选右侧版本内容（提交历史 diff 用：提供时 DiffEditor 右侧以此为准，而非 tab 当前内容） */
+	modifiedContent?: string;
 };
 
 export const EDITOR_TERMINAL_HEIGHT_KEY = 'yuna:editor-terminal-height-v1';

@@ -106,6 +106,177 @@ const DISK_SKILLS_DIR = '.yuna/skills';
 /** 用户级磁盘技能固定目录（相对用户主目录；与 agent 落盘引导路径一致） */
 const USER_DISK_SKILLS_DIR = '.yuna/skills';
 
+/** 提示词模板固定目录（相对工作区根/用户主目录） */
+const PROMPTS_DIR = '.yuna/prompts';
+
+/** 提示词模板正文大小上限（防超大文件拖垮菜单装载） */
+const PROMPT_TEMPLATE_MAX_CHARS = 32_000;
+
+/** 提示词模板条目（渲染层 slash 菜单数据源；name 取 frontmatter 或文件名） */
+type PromptTemplateEntry = {
+  /** 模板名（文件名去 .md，小写归一） */
+  name: string;
+  /** 展示名（frontmatter name 或文件名） */
+  displayName: string;
+  /** 描述（frontmatter description，可空） */
+  description: string;
+  /** 模板正文（frontmatter 剥离 + 截断） */
+  body: string;
+  /** 归属：project=工作区 / user=用户主目录 */
+  origin: 'project' | 'user';
+};
+
+/** 解析 md frontmatter 中的 name/description 简单键值（与技能扫描同语义） */
+function parsePromptFrontmatter(content: string): { name?: string; description?: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  if (!match) {
+    return {};
+  }
+  const out: { name?: string; description?: string } = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = /^(name|description):\s*(.*)$/.exec(line.trim());
+    if (m) {
+      out[m[1] as 'name' | 'description'] = m[2].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  return out;
+}
+
+/** 剥离 markdown frontmatter 段（--- 包围） */
+function stripPromptFrontmatter(content: string): string {
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(content);
+  return m ? content.slice(m[0].length) : content;
+}
+
+/** 扫描单个提示词模板目录（*.md 一级文件；目录缺失/读失败静默跳过） */
+async function scanPromptRoot(promptsRootAbs: string, origin: 'project' | 'user'): Promise<PromptTemplateEntry[]> {
+  const out: PromptTemplateEntry[] = [];
+  let entries: import('fs').Dirent[];
+  try {
+    entries = await fs.readdir(promptsRootAbs, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of entries) {
+    if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
+      continue;
+    }
+    try {
+      const raw = await fs.readFile(path.join(promptsRootAbs, ent.name), 'utf-8');
+      const meta = parsePromptFrontmatter(raw);
+      const baseName = ent.name.replace(/\.md$/i, '');
+      const body = stripPromptFrontmatter(raw).trim();
+      if (!body) {
+        continue;
+      }
+      out.push({
+        name: baseName.toLowerCase(),
+        displayName: meta.name || baseName,
+        description: meta.description ?? '',
+        body: body.slice(0, PROMPT_TEMPLATE_MAX_CHARS),
+        origin,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+/** 扫描工作区与用户级提示词模板（.yuna/prompts/*.md；同名时项目级优先） */
+async function listPromptTemplates(root: string | null): Promise<PromptTemplateEntry[]> {
+  const [projectPrompts, userPrompts] = await Promise.all([
+    root ? scanPromptRoot(path.join(root, PROMPTS_DIR), 'project') : Promise.resolve([]),
+    scanPromptRoot(path.join(os.homedir(), PROMPTS_DIR), 'user'),
+  ]);
+  const seen = new Set(projectPrompts.map((p) => p.name));
+  return [...projectPrompts, ...userPrompts.filter((p) => !seen.has(p.name))];
+}
+
+/** 磁盘命令固定目录（相对工作区根/用户主目录） */
+const DISK_COMMANDS_DIR = '.yuna/commands';
+
+/** 磁盘命令条目（渲染层 slash 菜单数据源；与 agent 预处理 AgentPrepCommand 同形状） */
+type DiskCommandEntry = {
+  name: string;
+  slash: string;
+  body: string;
+  invocation?: 'template' | 'prompt';
+  description?: string;
+};
+
+/** 解析命令 md frontmatter（name/description/invocation 简单键值） */
+function parseCommandMeta(content: string): {
+  name?: string;
+  description?: string;
+  invocation?: string;
+} {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  const out: { name?: string; description?: string; invocation?: string } = {};
+  if (!match) {
+    return out;
+  }
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = /^(name|description|invocation):\s*(.*)$/.exec(line.trim());
+    if (m) {
+      out[m[1] as 'name' | 'description' | 'invocation'] = m[2]
+        .trim()
+        .replace(/^["']|["']$/g, '');
+    }
+  }
+  return out;
+}
+
+/** 扫描单个磁盘命令目录（*.md 一级文件；文件名去 .md 即 slash 名，正文即命令模板） */
+async function scanCommandRoot(
+  commandsRootAbs: string,
+): Promise<DiskCommandEntry[]> {
+  const out: DiskCommandEntry[] = [];
+  let entries: import('fs').Dirent[];
+  try {
+    entries = await fs.readdir(commandsRootAbs, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of entries) {
+    if (!ent.isFile() || !/\.md$/i.test(ent.name)) {
+      continue;
+    }
+    try {
+      const raw = await fs.readFile(path.join(commandsRootAbs, ent.name), 'utf-8');
+      const meta = parseCommandMeta(raw);
+      const slash = ent.name.replace(/\.md$/i, '');
+      const body = stripPromptFrontmatter(raw).trim();
+      if (!slash || !body) {
+        continue;
+      }
+      out.push({
+        name: meta.name || slash,
+        slash,
+        body,
+        ...(meta.invocation === 'prompt' ? { invocation: 'prompt' as const } : {}),
+        ...(meta.description ? { description: meta.description } : {}),
+      });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+/** 扫描工作区与用户级磁盘命令（.yuna/commands/*.md；同名时项目级优先） */
+async function listDiskCommands(root: string | null): Promise<DiskCommandEntry[]> {
+  const [projectCommands, userCommands] = await Promise.all([
+    root ? scanCommandRoot(path.join(root, DISK_COMMANDS_DIR)) : Promise.resolve([]),
+    scanCommandRoot(path.join(os.homedir(), DISK_COMMANDS_DIR)),
+  ]);
+  const seen = new Set(projectCommands.map((c) => c.slash.toLowerCase()));
+  return [
+    ...projectCommands,
+    ...userCommands.filter((c) => !seen.has(c.slash.toLowerCase())),
+  ];
+}
+
 /** 读取快照（V2 语义：含 refsByProject 与 untitledConfigPath，V1 脏数据自动兜底） */
 const readSnapshot = readWorkspaceSnapshotV2;
 
@@ -1725,6 +1896,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: true, skills: [] };
       }
       return { ok: true, skills: await listDiskSkills(root) };
+    }
+
+    // info 提示词模板列表（.yuna/prompts/*.md 项目级+用户级；同名项目级优先；无工作区仅返回用户级）
+    case 'workspace:listPromptTemplates': {
+      const [templates, diskCommands] = await Promise.all([
+        listPromptTemplates(root),
+        listDiskCommands(root),
+      ]);
+      return { ok: true, templates, diskCommands };
     }
 
     // info 删除磁盘技能（按 origin 分流：project 删工作区目录，user 删用户主目录；目录白名单防越界）

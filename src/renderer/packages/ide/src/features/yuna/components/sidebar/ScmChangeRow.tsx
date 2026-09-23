@@ -1,0 +1,118 @@
+import { useCallback, useState } from 'react';
+import { useI18n } from '../../i18n';
+import { statusBadgeClass } from './scmShared';
+import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+
+type Props = {
+	/** 工作区相对路径 */
+	rel: string;
+	/** porcelain XY 状态（文件树徽标同源） */
+	xy: string;
+	/** 分区：staged / unstaged / conflict（决定默认动作与徽标语义） */
+	section: 'staged' | 'unstaged' | 'conflict';
+	/** 行操作（由组组件按 rootKey 装配） */
+	actions: {
+		stage: (rel: string) => void;
+		unstage: (rel: string) => void;
+		discard: (rel: string) => void;
+		openFile: (rel: string) => void;
+		openChange: (rel: string) => void;
+		copyPath: (rel: string) => void;
+		reveal: (rel: string) => void;
+	};
+};
+
+/**
+ * SCM 变更行（staged/unstaged/conflict 三分区共用）：
+ * 状态徽标 + 文件名 + 内联操作（stage/unstage/discard）+ 右键菜单；
+ * 点击行 = 打开 HEAD diff（只读对比视图），右键「打开文件」才进普通编辑。
+ */
+export function ScmChangeRow({ rel, xy, section, actions }: Props) {
+	const { t } = useI18n();
+	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+	const fileName = rel.replace(/\\/g, '/').split('/').pop() ?? rel;
+	// 徽标字母：冲突恒 U；untracked（??）恒 U；其余取 XY 末位有效字符
+	const badge = xy.startsWith('??') || section === 'conflict' ? 'U' : xy.replace(/\./g, '').slice(-1) || 'M';
+
+	/** 右键菜单项（按分区与状态裁剪） */
+	const buildMenu = useCallback((): ScmMenuItem[] => {
+		const items: ScmMenuItem[] = [
+			{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: () => actions.openFile(rel) },
+			{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: () => actions.openChange(rel) },
+		];
+		if (section === 'unstaged' && !xy.startsWith('??')) {
+			items.push({ key: 'stage', label: t('scm.ctx.stage'), onClick: () => actions.stage(rel) });
+		}
+		if (section === 'staged') {
+			items.push({ key: 'unstage', label: t('scm.ctx.unstage'), onClick: () => actions.unstage(rel) });
+		}
+		if (section === 'unstaged' || section === 'conflict') {
+			items.push({ key: 'discard', label: t('scm.ctx.discard'), onClick: () => actions.discard(rel), danger: true });
+		}
+		items.push(
+			{ key: 'copyPath', label: t('scm.ctx.copyPath'), onClick: () => actions.copyPath(rel) },
+			{ key: 'reveal', label: t('explorer.ctx.revealInExplorer'), onClick: () => actions.reveal(rel) },
+		);
+		return items;
+	}, [section, xy, rel, actions, t]);
+
+	return (
+		<div
+			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''}`}
+			// info 点击行打开 HEAD diff（只读对比；打开普通文件经右键菜单）
+			onClick={() => actions.openChange(rel)}
+			onContextMenu={(e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				setMenu({ x: e.clientX, y: e.clientY });
+			}}
+			title={rel}
+		>
+			<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
+			<span className="ref-scm-name">{fileName}</span>
+			<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
+			{section === 'unstaged' && !xy.startsWith('??') ? (
+				<button
+					type="button"
+					className="ref-scm-inline-btn"
+					title={t('scm.ctx.stage')}
+					onClick={(e) => {
+						e.stopPropagation();
+						actions.stage(rel);
+					}}
+				>
+					+
+				</button>
+			) : null}
+			{section === 'staged' ? (
+				<button
+					type="button"
+					className="ref-scm-inline-btn"
+					title={t('scm.ctx.unstage')}
+					onClick={(e) => {
+						e.stopPropagation();
+						actions.unstage(rel);
+					}}
+				>
+					−
+				</button>
+			) : null}
+			{section !== 'staged' ? (
+				<button
+					type="button"
+					className="ref-scm-inline-btn ref-scm-inline-btn--danger"
+					title={t('scm.ctx.discard')}
+					onClick={(e) => {
+						e.stopPropagation();
+						actions.discard(rel);
+					}}
+				>
+					↺
+				</button>
+			) : null}
+			{menu ? (
+				<ScmContextMenu x={menu.x} y={menu.y} items={buildMenu()} onClose={() => setMenu(null)} />
+			) : null}
+		</div>
+	);
+}

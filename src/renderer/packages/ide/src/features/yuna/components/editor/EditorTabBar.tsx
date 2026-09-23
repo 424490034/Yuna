@@ -1,5 +1,6 @@
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { voidShellDebugLog } from '../../utils/tabCloseDebug';
+import { useAppShellGitFiles } from '../shell/appShellContexts';
 
 export type MarkdownTabView = 'source' | 'preview';
 
@@ -19,6 +20,25 @@ export type EditorTab = {
 	markdownView?: MarkdownTabView;
 };
 
+/** porcelain XY → tab 文件名 git 着色类（与文件树徽标同色板） */
+function tabGitClass(xy: string | undefined): string {
+	const k = (xy ?? '').replace(/\./g, '').slice(-1).toLowerCase();
+	switch (k) {
+		case 'u':
+			return ' ref-tab-label--git-u';
+		case 'a':
+			return ' ref-tab-label--git-a';
+		case 'd':
+			return ' ref-tab-label--git-d';
+		case 'i':
+			return ' ref-tab-label--git-i';
+		case 'm':
+			return ' ref-tab-label--git-m';
+		default:
+			return '';
+	}
+}
+
 type Props = {
 	tabs: EditorTab[];
 	activeTabId: string | null;
@@ -27,6 +47,8 @@ type Props = {
 };
 
 export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
+	// info 主项目 tab 的 git 状态着色（与文件树徽标同源；参考项目 tab 不参与主项目状态表）
+	const { gitPathStatus } = useAppShellGitFiles();
 	if (tabs.length === 0) {
 		return null;
 	}
@@ -38,6 +60,11 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 				// info 参考项目 tab 显示消歧名（项目名 • 相对路径），主项目 tab 保持纯文件名
 				const label = tab.displayName ?? basename;
 				const isActive = tab.id === activeTabId;
+				// info git 着色仅主项目 tab（参考根状态不在主项目 pathStatus 表内）
+				const gitClass =
+					tab.rootKey === undefined || tab.rootKey === 'main'
+						? tabGitClass(gitPathStatus[tab.filePath.trim().replace(/\\/g, '/')]?.xy)
+						: '';
 				return (
 					<div
 						key={tab.id}
@@ -74,7 +101,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 							<span className="ref-tab-icon">
 								<FileTypeIcon fileName={basename} isDirectory={false} />
 							</span>
-							<span className="ref-tab-label">{label}</span>
+							<span className={`ref-tab-label${gitClass}`}>{label}</span>
 							{tab.dirty ? <span className="ref-tab-dot" aria-label="unsaved" /> : null}
 						</div>
 						<button

@@ -1,18 +1,33 @@
-import { memo, useCallback, useState } from 'react';
-import { Checkbox, Dropdown, Input } from 'antd';
-import { FileTypeIcon } from '../common/fileTypeIcons';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
+import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import type { YunaFolder } from '../../utils/workspaceFolders';
+import { ScmChangeRow } from './ScmChangeRow';
+import type { GitPathStatusMap } from './WorkspaceExplorer';
+
+type Shell = NonNullable<Window['yunaShell']>;
 
 /** 参考项目 SCM 写操作子集（由 useReferenceGitActions 提供，rootKey 由组件透传） */
 export type ReferenceScmActions = {
 	/** 暂存全部变更 */
 	stageAll: (rootKey: string) => Promise<boolean>;
+	/** 单文件暂存 */
+	stageFile: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 单文件取消暂存 */
+	unstage: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 单文件丢弃工作区更改 */
+	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交（includeUnstaged 时先暂存全部） */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
 	/** 推送（无上游自动建立） */
 	push: (rootKey: string) => Promise<boolean>;
+	/** 拉取（要求已建立上游） */
+	pull: (rootKey: string) => Promise<boolean>;
+	/** 抓取全部远端 */
+	fetch: (rootKey: string) => Promise<boolean>;
+	/** 暂存到储藏 */
+	stash: (rootKey: string) => Promise<boolean>;
 	/** 本地分支列表 */
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
@@ -22,8 +37,12 @@ export type ReferenceScmActions = {
 type Props = {
 	/** 参考项目 folder（rootKey/name 透传 git 通道与展示） */
 	folder: YunaFolder;
-	/** 该根变更相对路径列表（空列表 + 非 git 仓库时展示灰态文案） */
+	/** shell（提交信息历史 git:logGraph 通道用） */
+	shell: Shell | undefined;
+	/** 该根变更相对路径列表（空列表时仅展示仓库行 + 提交框） */
 	paths: string[];
+	/** 该根路径状态表（rel → { xy, label }；行徽标与分区推导源） */
+	pathStatus: GitPathStatusMap;
 	/** 该根是否 git 仓库（undefined 表示尚未探测） */
 	isRepo: boolean | undefined;
 	/** 该根写操作进行中（组内全部按钮 loading/禁用） */
@@ -32,6 +51,12 @@ type Props = {
 	actions: ReferenceScmActions;
 	/** 点击变更文件行打开（编辑器 tab 携带 rootKey） */
 	onOpenFile: (rel: string, rootKey: string) => void;
+	/** 打开 HEAD diff（AppMainWorkspace 经 git:showFile + rootKey 实现） */
+	onOpenChange: (rel: string, rootKey: string) => void;
+	/** 复制文件绝对路径 */
+	copyPath: (rel: string, rootKey: string) => void;
+	/** 在系统文件管理器中显示 */
+	reveal: (rel: string, rootKey: string) => void;
 };
 
 /** 提交信息留空时按该根变更路径自动生成（沿用主组提交动作的自动生成语义） */
@@ -48,55 +73,103 @@ function buildRefCommitMessage(paths: readonly string[]): string {
 }
 
 /**
- * 参考项目 SCM 分组：组头（名称 + 计数 + 写操作）+ 简化变更列表。
+ * porcelain XY → 行分区：含 U 或双向改写（AA/DD）为冲突；
+ * Y 位为 '.'（仅 index 变化）为已暂存；其余（含 ?? 未跟踪）为未暂存。
+ * 与主进程 parseGitStatusV2 的三分区规则同源，渲染层按行轻量推导。
+ */
+function sectionOf(xy: string): 'staged' | 'unstaged' | 'conflict' {
+	const s = xy.trim();
+	if (s.includes('U') || s === 'AA' || s === 'DD') {
+		return 'conflict';
+	}
+	if (s.length === 2 && s[1] === '.') {
+		return 'staged';
+	}
+	return 'unstaged';
+}
+
+/**
+ * 参考项目 SCM 分组（多仓库形态）：仓库行（折叠头 + 名称 + 计数 + 行内操作）
+ * + 行内提交框 + 三分区分组列表（合并更改/已暂存/更改，组头可折叠）。
  *
- * 与主组（agent 右栏 CommitModal）同语义的操作集：暂存全部 / 提交 / 推送 / 分支切换，
- * 全部经 rootKey 透传走 gitRpc 多根通道；提交信息输入以轻量 Modal 复用同一交互模式。
+ * 行操作（暂存/取消/丢弃/打开变更/复制路径/在文件管理器显示）经 rootKey 透传走 gitRpc
+ * 多根通道，与主项目组操作项完全等价；组内操作与主组同款 icon 语义（＋/✓/↑/⎇/⋯）。
  * 非 git 仓库根显示灰态文案且不提供写操作入口。
  */
 export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	folder,
+	shell,
 	paths,
+	pathStatus,
 	isRepo,
 	busy,
 	actions,
 	onOpenFile,
+	onOpenChange,
+	copyPath,
+	reveal,
 }: Props) {
 	const { t } = useI18n();
-	// 提交弹窗可见与输入（弹窗内轻量复用主组提交流程语义）
-	const [commitOpen, setCommitOpen] = useState(false);
-	const [commitMsg, setCommitMsg] = useState('');
-	const [includeUnstaged, setIncludeUnstaged] = useState(true);
-	const [commitError, setCommitError] = useState<string | null>(null);
+	// 仓库组折叠态（仓库行点击切换；行内操作按钮阻断冒泡）
+	const [groupOpen, setGroupOpen] = useState(true);
+	// 变更分区分组折叠态（key → 是否收起）
+	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+	// 行内提交信息草稿（Ctrl+Enter 提交，留空自动生成）
+	const [draft, setDraft] = useState('');
+	// 提交信息历史（↑/↓ 切换最近提交消息，VS Code 同款）
+	const commitHistory = useCommitMessageHistory(shell, folder.rootKey);
 	// 分支下拉状态（打开时懒加载分支列表）
 	const [branchOpen, setBranchOpen] = useState(false);
 	const [branches, setBranches] = useState<string[]>([]);
 	const [currentBranch, setCurrentBranch] = useState('');
 	const [branchLoading, setBranchLoading] = useState(false);
 
-	/** 打开提交弹窗（复位错误态） */
-	const openCommit = useCallback(() => {
-		setCommitError(null);
-		setCommitOpen(true);
-	}, []);
+	// 三分区列表（与主组/主进程 parseGitStatusV2 同源推导）
+	const sections = useMemo(() => {
+		const conflictRels: string[] = [];
+		const stagedRels: string[] = [];
+		const unstagedRels: string[] = [];
+		for (const rel of paths) {
+			const sec = sectionOf(pathStatus[rel]?.xy ?? '?.M');
+			if (sec === 'conflict') {
+				conflictRels.push(rel);
+			} else if (sec === 'staged') {
+				stagedRels.push(rel);
+			} else {
+				unstagedRels.push(rel);
+			}
+		}
+		return { conflictRels, stagedRels, unstagedRels };
+	}, [paths, pathStatus]);
 
-	/** 确认提交：留空自动生成提交信息；请求期间弹窗确认按钮 loading，失败保留弹窗等待重试 */
-	const confirmCommit = useCallback(async () => {
-		if (busy) {
+	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
+	const handleCommit = useCallback(async () => {
+		if (busy || paths.length === 0) {
 			return;
 		}
-		setCommitError(null);
-		const message = commitMsg.trim() || buildRefCommitMessage(paths);
-		const ok = await actions.commit(folder.rootKey, message, includeUnstaged);
+		const message = draft.trim() || buildRefCommitMessage(paths);
+		const ok = await actions.commit(folder.rootKey, message, sections.stagedRels.length === 0);
 		if (ok) {
-			setCommitOpen(false);
-			setCommitMsg('');
-		} else {
-			setCommitError(t('app.commitGenericError'));
+			setDraft('');
+			commitHistory.reset();
 		}
-	}, [busy, actions, folder.rootKey, commitMsg, includeUnstaged, paths, t]);
+	}, [busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory]);
 
-	/** 分支下拉展开时懒加载分支列表（非 git 仓库根返回空列表由菜单展示空态） */
+	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
+	const sectionHead = (key: string, label: string, count: number) => (
+		<button
+			type="button"
+			className="ref-scm-section-head ref-scm-section-head--toggle"
+			aria-expanded={!collapsedSections[key]}
+			onClick={() => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))}
+		>
+			<span className={`ref-search-group-chev ${collapsedSections[key] ? 'is-collapsed' : ''}`}>▸</span>
+			<span className="ref-scm-section-label">{label}</span>
+			<span className="ref-scm-section-count">{count}</span>
+		</button>
+	);
+
+	// 分支下拉展开时懒加载分支列表（非 git 仓库根返回空列表由菜单展示空态）
 	const handleBranchOpenChange = useCallback(
 		(open: boolean) => {
 			setBranchOpen(open);
@@ -124,6 +197,20 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[actions, folder.rootKey]
 	);
 
+	/** 行操作装配：rootKey 固定为当前参考根（ScmChangeRow 单 rel 入参形状） */
+	const rowActions = useMemo(
+		() => ({
+			stage: (rel: string) => void actions.stageFile(folder.rootKey, rel),
+			unstage: (rel: string) => void actions.unstage(folder.rootKey, rel),
+			discard: (rel: string) => void actions.discardFile(folder.rootKey, rel),
+			openFile: (rel: string) => onOpenFile(rel, folder.rootKey),
+			openChange: (rel: string) => onOpenChange(rel, folder.rootKey),
+			copyPath: (rel: string) => copyPath(rel, folder.rootKey),
+			reveal: (rel: string) => reveal(rel, folder.rootKey),
+		}),
+		[actions, folder.rootKey, onOpenFile, onOpenChange, copyPath, reveal]
+	);
+
 	/** 非 git 仓库根：分组仅展示灰态文案（无写操作入口、无变更列表） */
 	if (isRepo === false) {
 		return (
@@ -140,43 +227,51 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 
 	return (
 		<div className="ref-scm-ref-group">
-			<div className="ref-scm-group-head">
-				<span className="ref-scm-group-name" title={folder.name}>
+			{/* 仓库行（折叠头）：点击整行折叠/展开组内容，操作按钮阻断冒泡 */}
+			<div className="ref-scm-repo-row" onClick={() => setGroupOpen(!groupOpen)}>
+				<span className={`ref-search-group-chev ${groupOpen ? '' : 'is-collapsed'}`}>▸</span>
+				<span className="ref-scm-repo-name" title={folder.name}>
 					{folder.name}
 				</span>
 				{paths.length > 0 ? <span className="ref-scm-group-count">{paths.length}</span> : null}
 				<div className="ref-scm-ref-actions">
 					<button
 						type="button"
-						className="ref-scm-action-btn"
-						title={t('app.scmStageAll')}
+						className="ref-scm-inline-btn"
+						title={t('scm.stageAll')}
 						disabled={busy}
-						onClick={() => {
+						onClick={(e) => {
+							e.stopPropagation();
 							void actions.stageAll(folder.rootKey);
 						}}
 					>
-						{t('app.scmStageAll')}
+						＋
 					</button>
 					<button
 						type="button"
-						className="ref-scm-action-btn"
-						title={t('app.commit')}
-						disabled={busy}
-						onClick={openCommit}
+						className="ref-scm-inline-btn"
+						title={t('scm.commit')}
+						disabled={busy || paths.length === 0}
+						onClick={(e) => {
+							e.stopPropagation();
+							void handleCommit();
+						}}
 					>
-						{t('app.commit')}
+						✓
 					</button>
 					<button
 						type="button"
-						className="ref-scm-action-btn"
+						className="ref-scm-inline-btn"
 						title={t('app.scmPush')}
 						disabled={busy}
-						onClick={() => {
+						onClick={(e) => {
+							e.stopPropagation();
 							void actions.push(folder.rootKey);
 						}}
 					>
-						{t('app.scmPush')}
+						↑
 					</button>
+					{/* 分支切换下拉（⎇；懒加载分支列表） */}
 					<Dropdown
 						trigger={['click']}
 						open={branchOpen}
@@ -194,75 +289,144 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							onClick: ({ key }) => handleBranchSelect(key),
 						}}
 					>
-						<button type="button" className="ref-scm-action-btn" title={t('app.branch')} disabled={busy}>
-							{t('app.branch')}
+						<button
+							type="button"
+							className="ref-scm-inline-btn"
+							title={t('app.branch')}
+							disabled={busy}
+							onClick={(e) => e.stopPropagation()}
+						>
+							⎇
+						</button>
+					</Dropdown>
+					{/* 同步操作收纳（⋯）：拉取/抓取/储藏，busy 期间禁用 */}
+					<Dropdown
+						trigger={['click']}
+						// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
+						getPopupContainer={(node) => node.parentElement ?? document.body}
+						menu={{
+							items: [
+								{ key: 'pull', label: t('scm.pull'), disabled: busy },
+								{ key: 'fetch', label: t('scm.fetch'), disabled: busy },
+								{ key: 'stash', label: t('scm.stash'), disabled: busy },
+							],
+							onClick: ({ key }) => {
+								if (key === 'pull') {
+									void actions.pull(folder.rootKey);
+								} else if (key === 'fetch') {
+									void actions.fetch(folder.rootKey);
+								} else if (key === 'stash') {
+									void actions.stash(folder.rootKey);
+								}
+							},
+						}}
+					>
+						<button
+							type="button"
+							className="ref-scm-inline-btn"
+							title={t('scm.more')}
+							disabled={busy}
+							onClick={(e) => e.stopPropagation()}
+						>
+							⋯
 						</button>
 					</Dropdown>
 				</div>
 			</div>
-			<div className="ref-editor-sidebar-file-list">
-				{paths.map((rel) => {
-					const normalizedRel = rel.replace(/\\/g, '/');
-					const fileName = normalizedRel.includes('/')
-						? normalizedRel.slice(normalizedRel.lastIndexOf('/') + 1)
-						: normalizedRel;
-					const dir = normalizedRel.includes('/')
-						? normalizedRel.slice(0, normalizedRel.lastIndexOf('/'))
-						: folder.name;
-					return (
+			{groupOpen ? (
+				<>
+					{/* 行内提交框（每仓库独立提交输入 + 提交按钮） */}
+					<div className="ref-scm-commit-box">
+						<textarea
+							className="ref-scm-commit-input"
+							value={draft}
+							placeholder={t('scm.commitPlaceholder')}
+							// info 行数自适应（多行历史消息完整可见，2-8 行钳制）
+							rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+							onChange={(e) => setDraft(e.target.value)}
+							onKeyDown={(e) => {
+								if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+									e.preventDefault();
+									void handleCommit();
+								} else if (e.key === 'ArrowUp' && !e.shiftKey && isCursorAtFirstLine(e.currentTarget)) {
+									// ↑ 首行：切上一条历史提交信息（VS Code 同款）
+									e.preventDefault();
+									void commitHistory.browse(1, draft).then((msg) => {
+										if (msg !== null) {
+											setDraft(msg);
+										}
+									});
+								} else if (e.key === 'ArrowDown' && !e.shiftKey && isCursorAtLastLine(e.currentTarget)) {
+									// ↓ 末行：切回更新的历史/草稿
+									e.preventDefault();
+									void commitHistory.browse(-1, draft).then((msg) => {
+										if (msg !== null) {
+											setDraft(msg);
+										}
+									});
+								}
+							}}
+						/>
 						<button
-							key={rel}
 							type="button"
-							className="ref-editor-sidebar-file-row"
-							onClick={() => onOpenFile(rel, folder.rootKey)}
-							title={`${folder.name} • ${normalizedRel}`}
+							className="ref-scm-commit-btn"
+							disabled={busy || paths.length === 0}
+							onClick={() => void handleCommit()}
 						>
-							<span className="ref-editor-sidebar-file-icon" aria-hidden>
-								<FileTypeIcon fileName={fileName} isDirectory={false} />
-							</span>
-							<span className="ref-editor-sidebar-file-main">
-								<span className="ref-editor-sidebar-file-name">{fileName}</span>
-								<span className="ref-editor-sidebar-file-path">{dir}</span>
-							</span>
+							{t('scm.commit')}
 						</button>
-					);
-				})}
-			</div>
-			{/* 提交信息弹窗：经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，确认按钮请求期间 loading */}
-			<EditorThemeModal
-				open={commitOpen}
-				title={t('app.commitYourChanges')}
-				okText={t('app.commit')}
-				cancelText={t('common.cancel')}
-				okButtonProps={{ disabled: busy }}
-				confirmLoading={busy}
-				getContainer={false}
-				zIndex={12000}
-				destroyOnHidden
-				onOk={() => void confirmCommit()}
-				onCancel={() => {
-					if (!busy) {
-						setCommitOpen(false);
-					}
-				}}
-			>
-				<div className="ref-scm-commit-form">
-					<Input.TextArea
-						value={commitMsg}
-						onChange={(e) => setCommitMsg(e.target.value)}
-						placeholder={t('app.commitMessage')}
-						autoSize={{ minRows: 2, maxRows: 6 }}
-					/>
-					<p className="ref-scm-commit-hint">{t('app.leaveBlankAutogenerate')}</p>
-					<Checkbox
-						checked={includeUnstaged}
-						onChange={(e) => setIncludeUnstaged(e.target.checked)}
-					>
-						{t('app.includeUnstaged')}
-					</Checkbox>
-					{commitError ? <p className="ref-scm-commit-error">{commitError}</p> : null}
-				</div>
-			</EditorThemeModal>
+					</div>
+					{/* 三分区分组列表（组头可折叠；行操作与主组等价） */}
+					{sections.conflictRels.length > 0 ? (
+						<>
+							{sectionHead('conflict', t('scm.conflicts'), sections.conflictRels.length)}
+							{!collapsedSections.conflict
+								? sections.conflictRels.map((rel) => (
+										<ScmChangeRow
+											key={`c-${folder.rootKey}-${rel}`}
+											rel={rel}
+											xy={pathStatus[rel]?.xy ?? 'UU'}
+											section="conflict"
+											actions={rowActions}
+										/>
+									))
+								: null}
+						</>
+					) : null}
+					{sections.stagedRels.length > 0 ? (
+						<>
+							{sectionHead('staged', t('scm.staged'), sections.stagedRels.length)}
+							{!collapsedSections.staged
+								? sections.stagedRels.map((rel) => (
+										<ScmChangeRow
+											key={`s-${folder.rootKey}-${rel}`}
+											rel={rel}
+											xy={pathStatus[rel]?.xy ?? 'M.'}
+											section="staged"
+											actions={rowActions}
+										/>
+									))
+								: null}
+						</>
+					) : null}
+					{sections.unstagedRels.length > 0 ? (
+						<>
+							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length)}
+							{!collapsedSections.unstaged
+								? sections.unstagedRels.map((rel) => (
+										<ScmChangeRow
+											key={`u-${folder.rootKey}-${rel}`}
+											rel={rel}
+											xy={pathStatus[rel]?.xy ?? '?.M'}
+											section="unstaged"
+											actions={rowActions}
+										/>
+									))
+								: null}
+						</>
+					) : null}
+				</>
+			) : null}
 		</div>
 	);
 });

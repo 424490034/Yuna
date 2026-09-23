@@ -17,10 +17,22 @@ export type UseReferenceGitActionsResult = {
 	busyByRoot: Record<string, boolean>;
 	/** 暂存全部变更（git add -A） */
 	stageAll: (rootKey: string) => Promise<boolean>;
+	/** 单文件暂存（SCM 行内操作；新写通道以最后参数承载 rootKey） */
+	stageFile: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 单文件取消暂存 */
+	unstage: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 单文件丢弃工作区更改 */
+	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空 */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
 	/** 推送：有上游直推，无上游按当前分支建立上游后推送 */
 	push: (rootKey: string) => Promise<boolean>;
+	/** 拉取（要求已建立上游） */
+	pull: (rootKey: string) => Promise<boolean>;
+	/** 抓取全部远端 */
+	fetch: (rootKey: string) => Promise<boolean>;
+	/** 暂存到储藏 */
+	stash: (rootKey: string) => Promise<boolean>;
 	/** 本地分支列表（当前分支置顶语义由主进程排序保证） */
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
@@ -107,6 +119,61 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		},
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
+
+	/** 带自定义失败文案的动作执行（pull/fetch/stash 等同步动作复用） */
+	const runFileActionWithMsg = useCallback(
+		async (
+			rootKey: string,
+			action: string,
+			fallback: string,
+			...args: unknown[]
+		): Promise<boolean> => {
+			if (!shell || !beginBusy(rootKey)) {
+				return false;
+			}
+			try {
+				const r = (await shell.invoke(action, ...args, rootKey)) as {
+					ok?: boolean;
+					isRepo?: boolean;
+					error?: string;
+				};
+				if (r?.isRepo === false) {
+					return failWith(rootKey, undefined, t('app.scmNotARepo'));
+				}
+				if (r?.ok !== true) {
+					return failWith(rootKey, r?.error, fallback);
+				}
+				await refreshStatus(rootKey);
+				return true;
+			} catch (e) {
+				return failWith(rootKey, e instanceof Error ? e.message : String(e), fallback);
+			} finally {
+				endBusy(rootKey);
+			}
+		},
+		[shell, beginBusy, endBusy, failWith, t, refreshStatus],
+	);
+
+	/** 单文件 SCM 行操作统一执行：busy 门 + 失败提示 + 成功刷新（新写通道 rootKey 为最后字符串参数） */
+	const runFileAction = useCallback(
+		async (
+			rootKey: string,
+			action: string,
+			...args: unknown[]
+		): Promise<boolean> => {
+			return runFileActionWithMsg(rootKey, action, t('app.commitGenericError'), ...args);
+		},
+		[runFileActionWithMsg, t],
+	);
+
+	/** 单文件暂存 */
+	const stageFile = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:stageFile', rel), [runFileAction]);
+
+	/** 单文件取消暂存 */
+	const unstage = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:unstage', rel), [runFileAction]);
+
+	/** 单文件丢弃工作区更改 */
+	const discardFile = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:clean', rel, false), [runFileAction]);
 
 	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空（与主组提交流程同语义） */
 	const commit = useCallback(
@@ -213,6 +280,11 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
+	/** 拉取/抓取/储藏（无额外参数的同步动作统一走单文件执行器） */
+	const pull = useCallback((rootKey: string) => runFileAction(rootKey, 'git:pull'), [runFileAction]);
+	const fetchRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:fetch'), [runFileAction]);
+	const stashRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:stash', ''), [runFileAction]);
+
 	/** 本地分支列表（非 git 仓库根返回 null，由调用方决定展示） */
 	const listBranches = useCallback(
 		async (rootKey: string): Promise<{ branches: string[]; current: string } | null> => {
@@ -263,5 +335,5 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
-	return { busyByRoot, stageAll, commit, push, listBranches, checkoutBranch };
+	return { busyByRoot, stageAll, stageFile, unstage, discardFile, commit, push, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
 }

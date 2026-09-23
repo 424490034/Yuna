@@ -1,0 +1,164 @@
+import { useCallback, useMemo, useState } from 'react';
+import type { TFunction } from '../i18n';
+
+type Shell = NonNullable<Window['yunaShell']>;
+
+export type UseScmWriteActionsParams = {
+	shell: Shell | undefined;
+	t: TFunction;
+	/** 目标根键（缺省主项目；参考组传入对应 rootKey） */
+	rootKey?: string;
+	refreshGit: () => void | Promise<unknown>;
+	notifyError: (msg: string) => void;
+};
+
+/**
+ * SCM 写操作集合（暂存/取消暂存/丢弃/pull/fetch/提交/撤销提交/stash 系/分支管理）。
+ * 每操作进行中置 busy（按钮 loading + 防重复），成功后 refreshGit 联动全量刷新。
+ */
+export function useScmWriteActions(params: UseScmWriteActionsParams) {
+	const { shell, t, rootKey, refreshGit, notifyError } = params;
+	const [busy, setBusy] = useState(false);
+
+	/** 统一执行：busy 门 + 失败 toast + 成功刷新 */
+	const run = useCallback(
+		async (fn: () => Promise<{ ok?: boolean; error?: string; detail?: string }>): Promise<boolean> => {
+			if (!shell || busy) {
+				return false;
+			}
+			setBusy(true);
+			try {
+				const r = await fn();
+				if (!r?.ok) {
+					const code = r?.error ?? '';
+					const detail = typeof r?.detail === 'string' ? r.detail : '';
+					notifyError(detail || code || t('scm.errAction'));
+					return false;
+				}
+				await refreshGit();
+				return true;
+			} finally {
+				setBusy(false);
+			}
+		},
+		[shell, busy, refreshGit, notifyError, t]
+	);
+
+	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
+	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
+
+	const stageFile = useCallback((rel: string) => run(() => shell!.invoke('git:stageFile', rel, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const unstage = useCallback((rel: string) => run(() => shell!.invoke('git:unstage', rel, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const unstageAll = useCallback(() => run(() => shell!.invoke('git:unstage', '', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const discardFile = useCallback((rel: string) => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const discardAll = useCallback(() => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const pull = useCallback(() => run(() => shell!.invoke('git:pull', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const fetch = useCallback(() => run(() => shell!.invoke('git:fetch', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const undoCommit = useCallback(() => run(() => shell!.invoke('git:undoCommit', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+
+	/** 提交（message 非空；调用方负责生成默认消息与暂存校验） */
+	const commit = useCallback(
+		(message: string) => run(() => shell!.invoke('git:commit', message, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+		[run, shell, rk]
+	);
+
+	/** 删除分支（force 对应 -D） */
+	const deleteBranch = useCallback(
+		(name: string, force: boolean) => run(() => shell!.invoke('git:deleteBranch', name, force, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+		[run, shell, rk]
+	);
+
+	/** 重命名分支 */
+	const renameBranch = useCallback(
+		(oldName: string, newName: string) => run(() => shell!.invoke('git:renameBranch', oldName, newName, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+		[run, shell, rk]
+	);
+
+	/** 切换分支 */
+	const checkoutBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:checkoutBranch', name, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+		[run, shell, rk]
+	);
+
+	/** 新建并切换分支 */
+	const createBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:createBranch', name, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+		[run, shell, rk]
+	);
+
+	/** 推送：先查上游，无上游按当前分支建立上游后推送 */
+	const push = useCallback(
+		async (): Promise<boolean> => {
+			if (!shell || busy) {
+				return false;
+			}
+			setBusy(true);
+			try {
+				const remote = (await shell.invoke('git:remoteInfo', rk)) as {
+					ok?: boolean;
+					branch?: string;
+					hasUpstream?: boolean;
+				};
+				const branch = remote?.branch ?? '';
+				const r = (remote?.hasUpstream
+					? ((await shell.invoke('git:push', rk)) as { ok?: boolean; error?: string })
+					: ((await shell.invoke('git:pushSetUpstream', { branch, rootKey: rk })) as { ok?: boolean; error?: string }));
+				if (!r?.ok) {
+					notifyError(r?.error ?? t('scm.pushFailed'));
+					return false;
+				}
+				await refreshGit();
+				return true;
+			} finally {
+				setBusy(false);
+			}
+		},
+		[shell, busy, rk, t, notifyError, refreshGit],
+	);
+
+	/** stash 列表 */
+	const stashList = useCallback(
+		() => shell!.invoke('git:stashList', rk) as Promise<{ ok?: boolean; items?: Array<{ index: number; ref: string; date: string; message: string }>; error?: string }>,
+		[shell, rk]
+	);
+
+	/** stash/pop/drop */
+	const stash = useCallback(() => run(() => shell!.invoke('git:stash', '', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const stashPop = useCallback((index: number) => run(() => shell!.invoke('git:stashPop', index, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const stashDrop = useCallback((index: number) => run(() => shell!.invoke('git:stashDrop', index, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+
+	/** cherry-pick / revert（冲突返回 conflict 错误码，由 UI 引导终端） */
+	const cherryPick = useCallback((hash: string) => run(() => shell!.invoke('git:cherryPick', hash, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const revertCommit = useCallback((hash: string) => run(() => shell!.invoke('git:revertCommit', hash, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+
+	return useMemo(
+		() => ({
+			busy,
+			stageFile,
+			unstage,
+			unstageAll,
+			discardFile,
+			discardAll,
+			stageAll,
+			pull,
+			fetch,
+			push,
+			undoCommit,
+			commit,
+			deleteBranch,
+			renameBranch,
+			checkoutBranch,
+			createBranch,
+			stashList,
+			stash,
+			stashPop,
+			stashDrop,
+			cherryPick,
+			revertCommit,
+		}),
+		[busy, stageFile, unstage, unstageAll, discardFile, discardAll, stageAll, pull, fetch, push, undoCommit, commit, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, cherryPick, revertCommit]
+	);
+}
+
+export type ScmWriteActions = ReturnType<typeof useScmWriteActions>;

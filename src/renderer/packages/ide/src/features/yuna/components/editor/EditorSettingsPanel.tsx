@@ -15,6 +15,8 @@ export type EditorSettings = {
 	renderWhitespace: 'none' | 'boundary' | 'all';
 	formatOnSave: boolean;
 	autoSave: 'off' | 'afterDelay' | 'onFocusChange';
+	/** 行尾 blame 注释（作者/摘要短标 + hover 完整信息） */
+	blameEnabled: boolean;
 };
 
 export const defaultEditorSettings = (): EditorSettings => ({
@@ -31,6 +33,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	renderWhitespace: 'none',
 	formatOnSave: false,
 	autoSave: 'off',
+	blameEnabled: true,
 });
 
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
@@ -198,6 +201,24 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							role="switch"
 							aria-checked={v.smoothScrolling}
 							onClick={() => patch({ smoothScrolling: !v.smoothScrolling })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.blame')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.blameDesc')}</p>
+						</div>
+						<button
+							type="button"
+							className={`ref-settings-toggle ${v.blameEnabled ? 'is-on' : ''}`}
+							role="switch"
+							aria-checked={v.blameEnabled}
+							onClick={() => patch({ blameEnabled: !v.blameEnabled })}
 						>
 							<span className="ref-settings-toggle-knob" />
 						</button>

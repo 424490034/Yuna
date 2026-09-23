@@ -48,6 +48,9 @@ const IDE_CHAT_RPC_URL = '/ide/chat/rpc';
 const IDE_WORKSPACE_RPC_URL = '/ide/workspace/rpc';
 /** IDE Git RPC 路由 */
 const IDE_GIT_RPC_URL = '/ide/git/rpc';
+
+/** IDE 全文搜索/替换 RPC URL */
+const IDE_CONTENT_SEARCH_RPC_URL = '/ide/content-search/rpc';
 /** IDE 插件容器 RPC 路由 */
 const IDE_PLUGIN_RPC_URL = '/ide/plugin/rpc';
 /** IDE 自动更新 RPC 路由 */
@@ -303,6 +306,7 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspaceFileIndex:status',
   'workspace:pickComposerImages',
   'workspace:listDiskSkills',
+  'workspace:listPromptTemplates',
   'workspace:deleteSkillFromDisk',
   'workspace:openInExternalTool',
   'workspace:memory:stats',
@@ -359,7 +363,29 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:push',
   'git:pushSetUpstream',
   'git:checkoutBranch',
+  'git:checkoutCommit',
   'git:createBranch',
+  // info SCM 视图扩展通道（写操作组/行级暂存/读操作组）
+  'git:stageFile',
+  'git:unstage',
+  'git:clean',
+  'git:pull',
+  'git:fetch',
+  'git:undoCommit',
+  'git:deleteBranch',
+  'git:renameBranch',
+  'git:stashList',
+  'git:stash',
+  'git:stashPop',
+  'git:stashDrop',
+  'git:cherryPick',
+  'git:revertCommit',
+  'git:stageRange',
+  'git:showFile',
+  'git:logGraph',
+  'git:showCommit',
+  'git:commitDiff',
+  'git:blame',
 ]);
 
 /** IDE Git RPC（状态/diff/分支/提交/推送；平台环境） */
@@ -372,6 +398,27 @@ const invokeIdeGitRpc = async (
   }
   return postNodeServer(IDE_GIT_RPC_URL, {
     action: channel,
+    args: rpcArgs,
+    yunaWinId: readYunaWinId(),
+  });
+};
+
+/** 平台环境下走真实全文搜索 RPC 的通道集合（搜索/替换） */
+const IDE_CONTENT_SEARCH_RPC_CHANNELS = new Set<string>([
+  'search:contentSearch',
+  'search:contentReplace',
+]);
+
+/** IDE 全文搜索 RPC（单 options 对象语义：invoke(channel, options) → body.args=[options]） */
+const invokeIdeContentSearchRpc = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown> | null> => {
+  if (!getPlatformElectron()) {
+    return null;
+  }
+  return postNodeServer(IDE_CONTENT_SEARCH_RPC_URL, {
+    action: channel.replace(/^search:/, ''),
     args: rpcArgs,
     yunaWinId: readYunaWinId(),
   });
@@ -1133,6 +1180,16 @@ const invokeHandler = async (
       return { ok: false, error: 'ide-git-service-unreachable' };
     }
   }
+  // info 平台环境：全文搜索/替换通道走真实 content-search RPC
+  if (IDE_CONTENT_SEARCH_RPC_CHANNELS.has(channel)) {
+    if (getPlatformElectron()) {
+      const searchResult = await invokeIdeContentSearchRpc(channel, args);
+      if (searchResult) {
+        return searchResult;
+      }
+      return { ok: false, error: 'ide-content-search-service-unreachable' };
+    }
+  }
   // info 平台环境：MCP 管理通道映射转发宿主 /mcp/* 端点（共享宿主配置库与运行时）
   if (getPlatformElectron() && IDE_MCP_INVOKE_CHANNELS.has(channel)) {
     const mcpResult = await invokeIdeMcp(channel, args);
@@ -1255,6 +1312,8 @@ const invokeHandler = async (
       return { ok: true };
     case channel === 'workspace:listDiskSkills':
       return [];
+    case channel === 'workspace:listPromptTemplates':
+      return { ok: true, templates: [] };
     case channel === 'workspaceFileIndex:status':
       return { ready: true, root: mockWorkspace.currentRoot };
 
@@ -1355,6 +1414,12 @@ const invokeHandler = async (
       return {};
     case channel === 'git:diffPreview':
       return null;
+
+    // info 全文搜索（浏览器 mock 环境）：无真实文件系统，返回空结果
+    case channel === 'search:contentSearch':
+      return { ok: true, groups: [], total: 0, truncated: false };
+    case channel === 'search:contentReplace':
+      return { ok: true, files: [], total: 0 };
 
     // info 文件
     case channel === 'fs:readFile': {

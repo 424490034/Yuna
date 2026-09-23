@@ -1,0 +1,235 @@
+/**
+ * gitRpcReadActions — SCM 读操作 action 实现（showFile/logGraph/showCommit/commitDiff/blame）。
+ * 由 gitRpc.ts 主 switch 在解析并探测 git 上下文后薄委托调用。
+ */
+
+import { isBinaryDiffChunk, wsRelToRepoRel } from './gitCore';
+import { runGit } from './gitRunCore';
+import type { IdeGitRpcResp } from './gitRpc';
+
+/** action 执行上下文（与 gitRpcWriteActions 一致） */
+export interface GitActionContext {
+	/** 工作区根（可能是仓库子目录） */
+	cwd: string;
+	/** 仓库顶层目录 */
+	topLevel: string;
+}
+
+type Args = unknown[];
+
+/** 读取动作入参（args 元组按位解构） */
+function argAt(args: Args, index: number): unknown {
+	return Array.isArray(args) ? args[index] : undefined;
+}
+
+/** 将未知值收窄为字符串（非法回退空串） */
+function asString(value: unknown): string {
+	return typeof value === 'string' ? value : '';
+}
+
+/** 工作区相对路径安全校验（与写操作模块同语义） */
+function assertSafeRel(rel: string): string {
+	const n = rel.trim().replace(/\\/g, '/');
+	if (!n || n.startsWith('-') || n.includes('..')) {
+		throw new Error('Invalid path');
+	}
+	return n;
+}
+
+/**
+ * ref 安全校验：允许 HEAD、HEAD^/~ 修饰、40 位 hash、分支/tag 名；
+ * 拒绝空白/引号/选项注入（`-` 开头、`..` 区间等由分支名校验同款规则覆盖）
+ */
+export function assertSafeRef(ref: string): string {
+	const n = ref.trim();
+	if (!n || n.length > 260 || /[\s"'\\\n\r\0]/.test(n) || n.startsWith('-') || n.includes('..')) {
+		throw new Error('Invalid ref');
+	}
+	return n;
+}
+
+/** 读取任意 ref 的文件内容（HEAD diff / 提交 diff 的 original 侧数据源） */
+export async function showFile(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const ref = assertSafeRef(asString(argAt(args, 0)));
+	const rel = assertSafeRel(asString(argAt(args, 1)));
+	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
+	const r = await runGit(ctx.cwd, ['show', `${ref}:${repoRel}`]);
+	if (!r.ok) {
+		return { ok: false, error: 'file-not-found', detail: r.stderr.slice(0, 300) };
+	}
+	// info 二进制粗检（NUL 字节）：二进制内容不回传文本（渲染层展示占位）
+	const isBinary = r.stdout.slice(0, 8000).includes('\0') || isBinaryDiffChunk(r.stdout.slice(0, 4000));
+	return {
+		ok: true,
+		content: isBinary ? '' : r.stdout,
+		isBinary,
+	};
+}
+
+/** Graph 提交节点（泳道计算输入） */
+export interface GraphCommit {
+	hash: string;
+	parents: string[];
+	author: string;
+	/** 作者时间（unix 秒） */
+	date: number;
+	subject: string;
+	/** 完整提交消息正文（悬停展示完整信息用；单行为 subject） */
+	body: string;
+	/** 挂载的 refs（分支/tag 名；HEAD -> main 已解析为 main） */
+	refs: string[];
+	/** 是否当前 HEAD */
+	isHead: boolean;
+}
+
+/** 提交图分页（--topo-order 保证父先于子；泳道计算在前端纯函数完成） */
+export async function logGraph(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const maxCount = typeof argAt(args, 0) === 'number' ? Math.max(1, argAt(args, 0) as number) : 200;
+	const skip = typeof argAt(args, 1) === 'number' ? Math.max(0, argAt(args, 1) as number) : 0;
+	// \x1e 记录分隔 + \x1f 字段分隔：规避提交信息内换行/管道符干扰（%b 多行正文安全）
+	const fmt = '%H%x1f%P%x1f%an%x1f%at%x1f%s%x1f%D%x1f%b';
+	const r = await runGit(ctx.cwd, [
+		'log',
+		`--format=%x1e${fmt}`,
+		'--topo-order',
+		`--max-count=${maxCount}`,
+		`--skip=${skip}`,
+	]);
+	if (!r.ok) {
+		return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 300) };
+	}
+	const commits: GraphCommit[] = [];
+	for (const record of r.stdout.split('\x1e')) {
+		const text = record.replace(/^\r?\n/, '');
+		if (!text.trim()) {
+			continue;
+		}
+		const [hash = '', parents = '', author = '', at = '', subject = '', refsRaw = '', bodyRaw = ''] = text.split('\x1f');
+		if (!hash) {
+			continue;
+		}
+		const refs: string[] = [];
+		let isHead = false;
+		// %D 形如 "HEAD -> main, tag: v1, origin/main"
+		for (const rawRef of refsRaw.split(',').map((s) => s.trim()).filter(Boolean)) {
+			if (rawRef === 'HEAD') {
+				isHead = true;
+				continue;
+			}
+			const arrow = /^HEAD\s+->\s+(.+)$/.exec(rawRef);
+			const name = arrow?.[1] ?? rawRef;
+			const cleaned = name.replace(/^tag:\s+/, '').trim();
+			if (cleaned && !cleaned.startsWith('origin/')) {
+				refs.push(cleaned);
+			}
+		}
+		commits.push({
+			hash,
+			parents: parents.split(' ').filter(Boolean),
+			author,
+			date: Number(at) || 0,
+			subject,
+			// %b 正文：去掉首尾空白行（git format 输出正文前的空行）
+			body: bodyRaw.trim(),
+			refs,
+			isHead,
+		});
+	}
+	return { ok: true, commits };
+}
+
+/** 指定提交的变更文件列表（name-status；首个提交用空树对比） */
+export async function showCommit(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const hash = assertSafeRef(asString(argAt(args, 0)));
+	// info --name-status 自身即为 diff 输出格式（不落 patch 内容），禁止叠加 -s（会连 name-status 一并抑制）
+	// info %b 取完整消息正文；%x1e 显式隔开头部与文件列表（多行 body 不污染按行解析）
+	const meta = await runGit(ctx.cwd, ['show', '--format=%H%x1f%an%x1f%at%x1f%s%x1f%b%x1e', '--name-status', hash]);
+	if (!meta.ok) {
+		return { ok: false, error: 'commit-not-found', detail: meta.stderr.slice(0, 300) };
+	}
+	const [headBlock = '', filesBlock = ''] = meta.stdout.split('\x1e');
+	const [cHash = hash, author = '', at = '', subject = '', ...bodyParts] = headBlock.replace(/^\r?\n/, '').split('\x1f');
+	const files = filesBlock
+		.split(/\r?\n/)
+		.filter(Boolean)
+		.map((line) => {
+			const [status = 'M', from = '', to = ''] = line.split('\t');
+			return {
+				status,
+				rel: to || from,
+				renamedFrom: status.startsWith('R') || status.startsWith('C') ? from : undefined,
+			};
+		});
+	return {
+		ok: true,
+		commit: { hash: cHash, author, date: Number(at) || 0, subject, body: bodyParts.join('\x1f').trim() },
+		files,
+	};
+}
+
+/** 两个 ref 下单文件的 unified diff（提交详情的文件 diff 数据源） */
+export async function commitDiff(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const hash = assertSafeRef(asString(argAt(args, 0)));
+	const rel = assertSafeRel(asString(argAt(args, 1)));
+	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
+	// 首个提交无父提交：show 自身 diff 兜底
+	const parent = await runGit(ctx.cwd, ['rev-parse', '--verify', `${hash}^`]);
+	const r = parent.ok
+		? await runGit(ctx.cwd, ['diff', `${hash}^`, hash, '--no-ext-diff', '--unified=3', '--', repoRel])
+		: await runGit(ctx.cwd, ['show', '--format=', hash, '--no-ext-diff', '--unified=3', '--', repoRel]);
+	if (!r.ok) {
+		return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 300) };
+	}
+	const isBinary = isBinaryDiffChunk(r.stdout.slice(0, 4000));
+	return { ok: true, diff: isBinary ? '' : r.stdout, isBinary };
+}
+
+/** blame 行条目（--line-porcelain 解析产物） */
+export interface BlameLine {
+	line: number;
+	hash: string;
+	author: string;
+	/** 作者时间（unix 秒） */
+	date: number;
+	summary: string;
+	content: string;
+}
+
+/** 行级 blame（--line-porcelain：每行一个 porcelain 块，content 行结束该块） */
+export async function blame(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const rel = assertSafeRel(asString(argAt(args, 0)));
+	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
+	const r = await runGit(ctx.cwd, ['blame', '--line-porcelain', '--', repoRel]);
+	if (!r.ok) {
+		return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 300) };
+	}
+	const out: BlameLine[] = [];
+	let cur: Partial<BlameLine> = {};
+	let lineNo = 0;
+	for (const raw of r.stdout.split('\n')) {
+		const line = raw.replace(/\r$/, '');
+		if (line.startsWith('\t')) {
+			lineNo += 1;
+			out.push({
+				line: lineNo,
+				hash: cur.hash ?? '',
+				author: cur.author ?? '',
+				date: cur.date ?? 0,
+				summary: cur.summary ?? '',
+				content: line.slice(1),
+			});
+			cur = {};
+			continue;
+		}
+		if (line.startsWith('author ')) {
+			cur.author = line.slice(7);
+		} else if (line.startsWith('author-time ')) {
+			cur.date = Math.floor(Number(line.slice(12)) / 1000) || 0;
+		} else if (line.startsWith('summary ')) {
+			cur.summary = line.slice(8);
+		} else if (/^[0-9a-f]{40} \d+ \d+/.test(line)) {
+			cur.hash = line.slice(0, 40);
+		}
+	}
+	return { ok: true, lines: out };
+}

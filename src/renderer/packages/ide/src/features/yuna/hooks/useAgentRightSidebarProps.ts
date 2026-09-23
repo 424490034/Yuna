@@ -1,10 +1,8 @@
 import { useCallback, useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { AgentRightSidebarProps } from '../components/sidebar/AgentRightSidebar';
+import type { EditorGitPaneProps } from '../components/sidebar/EditorLeftSidebar';
 
-export type UseAgentRightSidebarPropsParams = Omit<
-	AgentRightSidebarProps,
-	'closeSidebar' | 'onOpenGitDiff' | 'openView'
-> & {
+export type UseAgentRightSidebarPropsParams = Omit<AgentRightSidebarProps, 'closeSidebar' | 'openView'> & {
 	openAgentRightSidebarView: AgentRightSidebarProps['openView'];
 	setAgentRightSidebarOpen: Dispatch<SetStateAction<boolean>>;
 	onExplorerOpenFile: (
@@ -13,21 +11,16 @@ export type UseAgentRightSidebarPropsParams = Omit<
 		revealEndLine?: number,
 		options?: { diff?: string | null; allowReviewActions?: boolean }
 	) => void | Promise<void>;
+	/** Git 面板桥接 props（agent 右栏源代码管理复用 editor 的 GitPane） */
+	scmPaneBridge: EditorGitPaneProps;
 };
 
 export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): AgentRightSidebarProps {
-	const { onExplorerOpenFile, setAgentRightSidebarOpen, openAgentRightSidebarView, ...rest } = p;
+	const { setAgentRightSidebarOpen, openAgentRightSidebarView, scmPaneBridge, ...rest } = p;
 
 	const closeSidebar = useCallback(() => {
 		setAgentRightSidebarOpen(false);
 	}, [setAgentRightSidebarOpen]);
-
-	const onOpenGitDiff = useCallback(
-		(rel: string, diff: string | null) => {
-			void onExplorerOpenFile(rel, undefined, undefined, { diff, allowReviewActions: true });
-		},
-		[onExplorerOpenFile]
-	);
 
 	return useMemo(
 		() => ({
@@ -61,9 +54,6 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			onAcceptAgentFilePreviewHunk: rest.onAcceptAgentFilePreviewHunk,
 			onRevertAgentFilePreviewHunk: rest.onRevertAgentFilePreviewHunk,
 			agentFilePreviewBusyPatch: rest.agentFilePreviewBusyPatch,
-			commitMsg: rest.commitMsg,
-			setCommitMsg: rest.setCommitMsg,
-			onCommit: rest.onCommit,
 			teamSession: rest.teamSession,
 			onSelectTeamExpert: rest.onSelectTeamExpert,
 			workspaceRoot: rest.workspaceRoot,
@@ -83,12 +73,12 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			onRefreshAgentSession: rest.onRefreshAgentSession,
 			openView: openAgentRightSidebarView,
 			closeSidebar,
-			onOpenGitDiff,
+			scmPaneBridge,
 		}),
 		[
 			closeSidebar,
-			onOpenGitDiff,
 			openAgentRightSidebarView,
+			scmPaneBridge,
 			rest.open,
 			rest.view,
 			rest.hasAgentPlanSidebarContent,
@@ -119,9 +109,6 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			rest.onAcceptAgentFilePreviewHunk,
 			rest.onRevertAgentFilePreviewHunk,
 			rest.agentFilePreviewBusyPatch,
-			rest.commitMsg,
-			rest.setCommitMsg,
-			rest.onCommit,
 			rest.teamSession,
 			rest.onSelectTeamExpert,
 			rest.workspaceRoot,
