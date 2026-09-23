@@ -8,6 +8,8 @@ import { PublicNodeIPCServerUrl } from '../consts/publicRouter';
 import ShareFolderRouter from './shareFolder/basics';
 // info 电脑基础信息子路由
 import ComputerRouter from './computer/basics';
+// info agent 行为档位子路由
+import AgentBehaviorRouter from './agentBehavior/basics';
 // info 桌面壁纸子路由
 import DesktopWallpaperRouter from './desktopWallpaper/basics';
 // info DLNA 子路由
@@ -51,6 +53,11 @@ export const PublicNeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
     RequestRequestEnum.Get,
     RequestRequestEnum.Post,
   ],
+  // info agent 行为档位支持GET和POST
+  [PublicNodeIPCServerUrl.AgentBehavior]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
   // info 共享文件夹运行列表支持GET和POST
   [PublicNodeIPCServerUrl.ShareFolderRunningList]: [
     RequestRequestEnum.Get,
@@ -66,6 +73,7 @@ export const PublicNeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
 export const PublicLogicStrategyPattern: Record<string, unknown> = {
   ...ShareFolderRouter,
   ...ComputerRouter,
+  ...AgentBehaviorRouter,
   ...DesktopWallpaperRouter,
   ...DLNARouter,
   ...DLNARemoteRouter,

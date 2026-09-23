@@ -83,7 +83,7 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     scanBuiltinPromptCatalogFromDir(repoPromptsRoot());
   });
 
-  it('第一期 9 个存量 key 的目录默认文本存在', () => {
+  it('第一期 8 个存量 key 的目录默认文本存在（creator 旧键重复副本已删除）', () => {
     const phase1Keys = [
       'agent.system.base',
       'agent.mode.plan',
@@ -93,7 +93,6 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       'agent.memory.guide',
       'agent.plan.executeHeader',
       'agent.delivery.notice',
-      'agent.creator.subagent',
     ];
     for (const key of phase1Keys) {
       expect(getBuiltinPrompt(key)).not.toBeNull();
@@ -143,7 +142,25 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     }
   });
 
-  it('目录总条目规模 ≥ 39（第一期 9 + 第二期 30）', () => {
+  it('第三期 Phase3 key 存在（aux 链路 + persona 扩容）', () => {
+    const phase3Keys = [
+      // aux.* 辅助链路（3）
+      'aux.title.system',
+      'aux.title.user',
+      // runtime 续写指令
+      'runtime.continuation',
+      // persona 扩容档位（4）
+      'persona.sweet',
+      'persona.professional',
+      'persona.funny',
+      'persona.cool',
+    ];
+    for (const key of phase3Keys) {
+      expect(getBuiltinPrompt(key)).not.toBeNull();
+    }
+  });
+
+  it('目录总条目规模 ≥ 45（一期 8 + 二期 30 + 三期 7；creator 旧键重复副本已删除）', () => {
     let count = 0;
     const root = repoPromptsRoot();
     const walk = (dir: string): void => {
@@ -157,6 +174,6 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       }
     };
     walk(root);
-    expect(count).toBeGreaterThanOrEqual(39);
+    expect(count).toBeGreaterThanOrEqual(45);
   });
 });

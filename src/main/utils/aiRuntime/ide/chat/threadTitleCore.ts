@@ -69,13 +69,18 @@ export function truncateThreadTitle(title: string): string {
  * 标题生成用户 prompt 构造（首条用户消息摘要驱动）
  * @param userText 首条用户消息文本
  * @param assistantPreview 助手首答预览（可选，提升命名质量）
+ * @param closingInstruction 结尾引导文案（可选，默认内置文案；目录覆盖由 Service 层注入）
  */
-export function buildThreadTitlePrompt(userText: string, assistantPreview?: string): string {
+export function buildThreadTitlePrompt(
+  userText: string,
+  assistantPreview?: string,
+  closingInstruction: string = '请生成对话标题。',
+): string {
   const user = userText.replace(/\s+/g, ' ').trim().slice(0, 500);
   const assistant = (assistantPreview ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
   return (
     `【用户请求】\n${user || '（无文本）'}\n\n` +
     (assistant ? `【助手回复开头】\n${assistant}\n\n` : '') +
-    '请生成对话标题。'
+    closingInstruction
   );
 }

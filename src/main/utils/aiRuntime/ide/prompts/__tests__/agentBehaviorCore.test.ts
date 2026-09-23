@@ -1,0 +1,59 @@
+/**
+ * agentBehaviorCore 扩展单测：新档位归一 / 自定义字段校验 / 覆盖语义 / 向后兼容
+ *
+ * readAgentBehavior 依赖磁盘 settings，本套件经 normalizeAgentBehavior（纯解析入口）验证归一逻辑，
+ * 两者共享同一 parseAgentBehavior 路径。
+ */
+import {
+  normalizeAgentBehavior,
+  CUSTOM_PERSONA_MIN_CHARS,
+  CUSTOM_PERSONA_MAX_CHARS,
+} from '../agentBehaviorCore';
+
+describe('agentBehaviorCore 扩展归一', () => {
+  it('新档位 sweet/professional/funny/cool 合法保留', () => {
+    for (const personality of ['sweet', 'professional', 'funny', 'cool'] as const) {
+      const result = normalizeAgentBehavior({ personality });
+      expect(result.personality).toBe(personality);
+    }
+  });
+
+  it('非法 personality 回落 default（向后兼容）', () => {
+    expect(normalizeAgentBehavior({ personality: 'silly' }).personality).toBe('default');
+    expect(normalizeAgentBehavior({ personality: 123 }).personality).toBe('default');
+    expect(normalizeAgentBehavior(null).personality).toBe('default');
+  });
+
+  it('customPersona 达到下限（10 字符）合法', () => {
+    const text = '一'.repeat(CUSTOM_PERSONA_MIN_CHARS);
+    expect(normalizeAgentBehavior({ customPersona: text }).customPersona).toBe(text);
+  });
+
+  it('customPersona 不足 10 字符置空（不注入）', () => {
+    const text = '一'.repeat(CUSTOM_PERSONA_MIN_CHARS - 1);
+    expect(normalizeAgentBehavior({ customPersona: text }).customPersona).toBe('');
+  });
+
+  it('customPersona 超上限置空（防 system 膨胀）', () => {
+    const text = '一'.repeat(CUSTOM_PERSONA_MAX_CHARS + 1);
+    expect(normalizeAgentBehavior({ customPersona: text }).customPersona).toBe('');
+  });
+
+  it('customPersona 前后空白被 trim', () => {
+    const text = `  ${'自定义人设内容测试用'}  `;
+    expect(normalizeAgentBehavior({ customPersona: text }).customPersona).toBe('自定义人设内容测试用');
+  });
+
+  it('customIdentity 非空保留、超 200 字符置空', () => {
+    expect(normalizeAgentBehavior({ customIdentity: '你是测试身份。' }).customIdentity).toBe('你是测试身份。');
+    expect(normalizeAgentBehavior({ customIdentity: '一'.repeat(201) }).customIdentity).toBe('');
+  });
+
+  it('旧形状输入（仅 personality/delegationBias）向后兼容', () => {
+    const result = normalizeAgentBehavior({ personality: 'friendly', delegationBias: 'eager' });
+    expect(result.personality).toBe('friendly');
+    expect(result.delegationBias).toBe('eager');
+    expect(result.customIdentity).toBe('');
+    expect(result.customPersona).toBe('');
+  });
+});

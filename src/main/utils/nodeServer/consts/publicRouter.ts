@@ -6,6 +6,8 @@ export enum PublicNodeIPCServerUrl {
   ShareFolderCreateAssignFolder = '/share/folder/create/assign/folder',
   // info 电脑基础信息查询
   ComputerBasicsInfo = '/public/computer/basicsInfo',
+  // info IDE agent 行为档位（语气人设/身份介绍/委派策略）查询与修改
+  AgentBehavior = '/public/agent/behavior',
   // info 共享文件夹 - 获取运行中的共享列表
   ShareFolderRunningList = '/public/share/folder/running/list',
   // info 共享文件夹 - 启动指定共享文件夹

@@ -59,6 +59,12 @@
       "slug": "share-folder",
       "local": true,
       "autoEnable": true
+    },
+    {
+      "slug": "agent-behavior",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     }
   ]
 }

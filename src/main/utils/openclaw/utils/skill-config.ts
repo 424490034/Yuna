@@ -34,10 +34,15 @@ interface OpenClawConfig {
   [key: string]: unknown;
 }
 
+/** 预装技能部署目标（openclaw = agent 会话运行时；yuna = IDE 用户级技能目录） */
+export type PreinstalledSkillTarget = 'openclaw' | 'yuna';
+
 interface PreinstalledSkillSpec {
   slug: string;
   version?: string;
   autoEnable?: boolean;
+  /** 部署目标列表（缺省仅部署 openclaw，兼容旧清单） */
+  targets?: PreinstalledSkillTarget[];
 }
 
 interface PreinstalledManifest {
@@ -523,13 +528,32 @@ export async function ensurePreinstalledSkillsInstalled(
   }
   const lockVersions = await readPreinstalledLockVersions(sourceRoot);
 
-  // info 目标目录：默认 ~/.openclaw/skills，测试可注入临时目录
-  const targetRoot =
-    options.targetRoot ?? join(homedir(), '.openclaw', 'skills');
-  await mkdir(targetRoot, { recursive: true });
+  // info 部署目标解析：openclaw = ~/.openclaw/skills（可注入）；yuna = ~/.yuna/skills（IDE 用户级技能，缺省仅 openclaw 兼容旧清单）
+  const resolveTargetRoot = (target: PreinstalledSkillTarget): string => {
+    if (target === 'yuna') {
+      return join(homedir(), '.yuna', 'skills');
+    }
+    return options.targetRoot ?? join(homedir(), '.openclaw', 'skills');
+  };
+  const deployments: Array<{
+    spec: PreinstalledSkillSpec;
+    target: PreinstalledSkillTarget;
+    targetRoot: string;
+  }> = [];
+  for (const spec of skills) {
+    const targets =
+      spec.targets && spec.targets.length > 0
+        ? spec.targets
+        : (['openclaw'] as PreinstalledSkillTarget[]);
+    for (const target of targets) {
+      const targetRoot = resolveTargetRoot(target);
+      await mkdir(targetRoot, { recursive: true });
+      deployments.push({ spec, target, targetRoot });
+    }
+  }
   const toEnable: string[] = [];
 
-  for (const spec of skills) {
+  for (const { spec, target, targetRoot } of deployments) {
     const sourceDir = join(sourceRoot, spec.slug);
     const sourceManifest = join(sourceDir, 'SKILL.md');
     if (!existsSync(sourceManifest)) {
@@ -580,11 +604,13 @@ export async function ensurePreinstalledSkillsInstalled(
         `${JSON.stringify(markerPayload, null, 2)}\n`,
         'utf-8',
       );
-      // info 仅首次安装时按 autoEnable 启用，更新时保留用户现有启停配置
-      if (!targetExists && spec.autoEnable) {
+      // info 仅首次安装时按 autoEnable 启用（仅 openclaw 目标有启停配置），更新时保留用户现有启停配置
+      if (!targetExists && spec.autoEnable && target === 'openclaw') {
         toEnable.push(spec.slug);
       }
-      logger.info(`Installed preinstalled skill: ${spec.slug} -> ${targetDir}`);
+      logger.info(
+        `Installed preinstalled skill: ${spec.slug} -> ${targetDir} (${target})`,
+      );
     } catch (error) {
       logger.warn(`Failed to install preinstalled skill ${spec.slug}:`, error);
     }

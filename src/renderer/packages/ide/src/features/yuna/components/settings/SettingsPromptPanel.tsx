@@ -45,6 +45,7 @@ const CATEGORY_I18N_KEYS: Record<string, string> = {
 	tool: 'settings.prompt.category.tool',
 	persona: 'settings.prompt.category.persona',
 	delegation: 'settings.prompt.category.delegation',
+	aux: 'settings.prompt.category.aux',
 };
 
 /** 面板根容器（两栏主从骨架） */
