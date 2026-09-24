@@ -289,6 +289,7 @@ import {
   enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
+  normalizeUserSkillsRaw,
   parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
@@ -1990,7 +1991,11 @@ async function buildTurnSystemAppend(
     const diskCommands = await loadDiskCommands(workspaceRoot).catch(
       () => [] as AgentPrepCommand[],
     );
-    let skills = diskSkills;
+    // info 设置域 skills 补位（磁盘/插件同 slug 优先，与渲染层洋葱圈合并优先级一致）；
+    // info 缺此补位时设置新建 skill 仅菜单可见，./slug 发送后 agent 侧查无此 slug 不注入正文
+    const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills);
+    const diskSlugSet = new Set(diskSkills.map((s) => s.slug.trim().toLowerCase()));
+    let skills = [...userSkills.filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase())), ...diskSkills];
     let commands = [...loadUserCommands(), ...diskCommands];
     try {
       const merged = await mergeAgentWithPluginRuntime(
@@ -7539,10 +7544,36 @@ export function resolveIdeModelRuntimeConfig(
     getCachedOpenClawAccounts(),
   );
   if (platformConfig) {
+    // info 平台命中后按账户维度回读覆盖层（key=ocp-<账户id>）：聊天模型的 providerId 为目录落地 oc-* 或迁移条目
+    // info 本地 id，与设置页平台分组的 ocp- 前缀不同源，必须经 accountId（与渲染层平台分组同源）对齐
+    const overrides = snapshot?.models?.providerIdentityOverrides;
+    const accountOverrideRaw =
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? overrides[`ocp-${platformConfig.accountId}`]
+        : undefined;
+    const accountOverride =
+      accountOverrideRaw &&
+      typeof accountOverrideRaw === 'object' &&
+      !Array.isArray(accountOverrideRaw)
+        ? (accountOverrideRaw as ProviderIdentitySettings)
+        : undefined;
+    const effectiveIdentity = accountOverride
+      ? resolveProviderIdentityWithOverride(readProviderIdentitySettings(), accountOverride)
+      : providerIdentity;
+    const effectiveHeaders = accountOverride
+      ? buildProviderIdentityHeaders(
+          effectiveIdentity,
+          app.getVersion(),
+          threadId ? deriveOpencodeThreadIdSessionId(threadId) : undefined,
+        )
+      : identityHeaders;
+    const effectiveStreamIncludeUsage = accountOverride
+      ? resolveProviderIdentitySettings(effectiveIdentity).streamIncludeUsage
+      : streamIncludeUsage;
     return applyIdentityHeadersToResolution(
-      buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity),
-      identityHeaders,
-      streamIncludeUsage,
+      buildIdePlatformResolution(snapshot, entry, platformConfig, effectiveIdentity),
+      effectiveHeaders,
+      effectiveStreamIncludeUsage,
     );
   }
 
