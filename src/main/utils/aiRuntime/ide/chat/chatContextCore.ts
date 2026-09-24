@@ -19,6 +19,20 @@ import {
 const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
 
 /**
+ * 最新工具结果单条硬上限（字符）：定义在 structuredAssistantCore（底层），此处 re-export
+ */
+export { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
+import { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
+
+/** 最新结果截断标注（附原长度，指引模型精确重读） */
+const TAIL_TRUNCATE_NOTICE = '\n[output truncated — use a narrower query/offset to re-read precisely if needed]';
+
+/** 最新结果尾部截断（含标注总长恒 ≤ maxChars，保证重复压缩幂等与 prompt cache 前缀稳定） */
+function tailTruncateResult(_tool: string, body: string, maxChars: number): string {
+  return `${body.slice(0, Math.max(0, maxChars - TAIL_TRUNCATE_NOTICE.length))}${TAIL_TRUNCATE_NOTICE}`;
+}
+
+/**
  * 提取 assistant 文本中的 tool_result 标记（与 ideChatService 落库格式一致）
  */
 export function extractToolResultRanges(
@@ -55,11 +69,22 @@ export function applyTurnToolResultBudget(
     return assistantContent;
   }
   const ranges = extractToolResultRanges(assistantContent);
-  const totalResultChars = ranges.reduce((acc, r) => acc + r.body.length, 0);
-  if (totalResultChars <= budgetChars || ranges.length === 0) {
+  let totalResultChars = ranges.reduce((acc, r) => acc + r.body.length, 0);
+  if (ranges.length === 0) {
     return assistantContent;
   }
-  // info 从最旧开始替换直至满足预算（最后一个结果视为本轮最新，保留）
+  // info 单条硬上限前置：最新结果超限时先尾部截断（旧路径整体替换逻辑按预算继续）
+  let base = assistantContent;
+  const lastRange = ranges[ranges.length - 1];
+  if (lastRange.body.length > LAST_TOOL_RESULT_MAX_CHARS) {
+    const truncated = tailTruncateResult(lastRange.tool, lastRange.body, LAST_TOOL_RESULT_MAX_CHARS);
+    base = base.slice(0, lastRange.start) + truncated + base.slice(lastRange.end);
+    totalResultChars = totalResultChars - lastRange.body.length + truncated.length;
+  }
+  if (totalResultChars <= budgetChars) {
+    return base;
+  }
+  // info 从最旧开始替换直至满足预算（最后一个结果视为本轮最新，保留；单条硬上限已在 base 前置处理）
   let excess = totalResultChars - budgetChars;
   let out = '';
   let cursor = 0;
@@ -68,14 +93,14 @@ export function applyTurnToolResultBudget(
     const isLast = i === ranges.length - 1;
     if (!isLast && excess > 0) {
       const placeholder = `<tool_result tool="${r.tool}" success="(budget-trimmed)">（早期工具结果已按预算裁剪，原内容 ${r.body.length} 字符）</tool_result>\n`;
-      out += assistantContent.slice(cursor, r.start) + placeholder;
+      out += base.slice(cursor, r.start) + placeholder;
       excess -= r.body.length;
     } else {
-      out += assistantContent.slice(cursor, r.end);
+      out += base.slice(cursor, r.end);
     }
     cursor = r.end;
   }
-  out += assistantContent.slice(cursor);
+  out += base.slice(cursor);
   return out;
 }
 

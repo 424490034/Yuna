@@ -334,6 +334,20 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'theme:applyChrome',
 ]);
 
+/**
+ * 原生对话框等待类通道：HTTP 请求在对话框打开期间持续挂起，
+ * 必须覆盖 axios 全局 30s 默认超时，否则用户浏览文件夹超过 30s
+ * 请求超时失败，渲染层误判为取消/失败，打开窗口链路被静默丢弃
+ */
+const NATIVE_DIALOG_RPC_CHANNELS = new Set<string>([
+  'workspace:pickDirectory',
+  'workspace:pickFolder',
+  'workspace:pickComposerImages',
+  'usageStats:pickDirectory',
+  'fs:pickOpenFile',
+  'fs:pickSaveFile',
+]);
+
 /** IDE 工作区 RPC（目录挂载/文件树/磁盘读写；平台环境） */
 const invokeIdeWorkspaceRpc = async (
   channel: string,
@@ -342,11 +356,15 @@ const invokeIdeWorkspaceRpc = async (
   if (!getPlatformElectron()) {
     return null;
   }
-  return postNodeServer(IDE_WORKSPACE_RPC_URL, {
+  const body = {
     action: channel,
     args: rpcArgs,
     yunaWinId: readYunaWinId(),
-  });
+  };
+  // info 对话框等待类通道 10min 独立超时（保持无超时通道的两参调用形状，不破坏单测断言）
+  return NATIVE_DIALOG_RPC_CHANNELS.has(channel)
+    ? postNodeServer(IDE_WORKSPACE_RPC_URL, body, 600_000)
+    : postNodeServer(IDE_WORKSPACE_RPC_URL, body);
 };
 
 /** 平台环境下走真实 Git RPC 的通道集合（状态/diff/分支/提交/推送/参考根只读探测） */

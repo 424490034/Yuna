@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 
-/** 替换器选项（与 RPC 层 ContentSearchOptions 的替换相关字段结构对齐） */
+/** 替换器选项（匹配与替换行为的完整开关集合） */
 export interface ReplacerOptions {
 	/** 区分大小写 */
 	matchCase?: boolean;

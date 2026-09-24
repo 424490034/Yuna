@@ -212,10 +212,25 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
 }
 
 /**
+ * 最新工具结果单条硬上限（字符；XML 路径 chatContextCore 同值引用）：
+ * 超限尾部截断——单个超大结果（超长单行文件读取/全量目录树）会直接撑爆下一步请求体
+ */
+export const LAST_TOOL_RESULT_MAX_CHARS = 30_000;
+
+/** 最新结果尾部截断标注（与正文合计恒 ≤ 上限，保证重复压缩幂等） */
+const TAIL_TRUNCATE_NOTICE = '...(truncated — re-read precisely if needed)';
+
+/** 最新工具结果尾部截断（含标注总长恒 ≤ LAST_TOOL_RESULT_MAX_CHARS） */
+function tailTruncatePartResult(body: string): string {
+  return `${body.slice(0, Math.max(0, LAST_TOOL_RESULT_MAX_CHARS - TAIL_TRUNCATE_NOTICE.length))}${TAIL_TRUNCATE_NOTICE}`;
+}
+
+/**
  * 按预算裁剪 tool 块 result（统一「单条 assistant 内全部 tool 结果总和」口径，
  * 与 XML 路径 applyTurnToolResultBudget 口径一致——旧 per-part 各自裁 maxChars 会让
  * N 个 tool part 达 N×maxChars 总量，预算语义随消息格式漂移）：
- * 超预算从最旧开始整条替换为占位摘要，最后一条 tool 恒保留（当前回合结果模型需完整读取）。
+ * 超预算从最旧开始整条替换为占位摘要；最后一条 tool 超单条硬上限时尾部截断
+ * （此前「恒保留且无上限」会让单个超大结果直接撑爆下一步请求体）。
  * 未变化返回原引用避免多余序列化
  */
 export function budgetToolResults(
@@ -234,22 +249,30 @@ export function budgetToolResults(
       total += part.result.length;
     }
   });
-  if (total <= maxChars || toolIndexes.length === 0) {
+  if (toolIndexes.length === 0) {
     return payload;
   }
-  // info 从最旧开始整条替换（最后一条恒保留），占位长度计入预算口径（替换消息计入总量）
-  let changed = false;
+  // info 单条硬上限前置：最后一条 tool 结果超限时尾部截断（总预算继续按裁剪后口径计算）
   const parts = [...payload.parts];
+  const lastIdx = toolIndexes[toolIndexes.length - 1];
+  const lastPart = parts[lastIdx] as AgentAssistantToolPart;
+  const lastOversized = lastPart.result.length > LAST_TOOL_RESULT_MAX_CHARS;
+  if (lastOversized) {
+    const truncated = tailTruncatePartResult(lastPart.result);
+    parts[lastIdx] = { ...lastPart, result: truncated };
+    total = total - lastPart.result.length + truncated.length;
+  }
+  if (total <= maxChars) {
+    // info 无任何变化时保持原引用（避免多余序列化；截断发生时返回新对象）
+    return lastOversized ? { ...payload, parts } : payload;
+  }
+  // info 从最旧开始整条替换（最后一条保留；单条硬上限已前置），占位长度计入预算口径（替换消息计入总量）
   for (let i = 0; i < toolIndexes.length - 1 && total > maxChars; i += 1) {
     const idx = toolIndexes[i];
     const part = parts[idx] as AgentAssistantToolPart;
     const placeholder = `...(truncated for context budget; original ${part.result.length} chars)`;
     total = total - part.result.length + placeholder.length;
     parts[idx] = { ...part, result: placeholder };
-    changed = true;
-  }
-  if (!changed) {
-    return payload;
   }
   return { ...payload, parts };
 }

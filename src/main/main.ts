@@ -140,6 +140,8 @@ import { jobManager } from './utils/ai/tools/repository/JobManager';
 import { KnowledgeSearchService } from './utils/ai/tools/repository/KnowledgeSearchService';
 // info 知识库存储（生命周期管理）
 import { AIKnowledgeStore } from './utils/nodeServer/store/ai/knowledge';
+// info 后台目标框架启动接线（建表注册 + 恢复扫描；全程容错）
+import { initGoalFrameworkOnBoot } from './utils/aiRuntime/ide/goals/goalBoot';
 // info 二进制文件管理服务
 import { initBinaryManager } from './utils/binary/binaryUnpacker';
 import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
@@ -593,6 +595,9 @@ const createWindow = async () => {
     );
   }
 
+  // info 后台目标框架启动：建表注册 + deps 注入 + 里程碑 sink + running 残留恢复扫描（全程容错）
+  await initGoalFrameworkOnBoot();
+
   // info 知识库任务队列恢复 — 标记中断的任务并启动处理循环
   try {
     await jobManager.recoverJobs();
@@ -731,6 +736,9 @@ const createIdeDebugSession = async () => {
       err instanceof Error ? err.message : String(err),
     );
   }
+
+  // info 后台目标框架启动（与主窗口会话同款接线：建表 + deps 注入 + 里程碑 sink + running 恢复扫描）
+  await initGoalFrameworkOnBoot();
 
   // 二进制文件管理服务初始化（IDE 内 AI 工具依赖，非阻塞）
   try {

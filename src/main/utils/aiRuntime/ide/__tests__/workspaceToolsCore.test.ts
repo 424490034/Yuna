@@ -55,6 +55,19 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(inRange.pastEnd).toBe(false);
   });
 
+  it('renderReadFileWithLineNumbers 超长单行文件按字符上限截断（行数限制对 minified 内容无效）', () => {
+    // info 12 万字符的单行文件：行数 limit 拦不住，字符闸兜底
+    const singleLine = 'a'.repeat(120_000);
+    const out = renderReadFileWithLineNumbers(singleLine, 1, 2000);
+    expect(out.charsTruncated).toBe(true);
+    expect(out.text.length).toBeLessThanOrEqual(51_000);
+    // info 单行文件无行数截断（truncated 仅指行数），字符截断由 charsTruncated 承载
+    expect(out.truncated).toBe(false);
+    // info 正常小文件不触发字符截断
+    const small = renderReadFileWithLineNumbers('hello', 1, 2000);
+    expect(small.charsTruncated).toBe(false);
+  });
+
   it('matchGlobPattern 支持 ** 与单段 *', () => {
     expect(matchGlobPattern('src/a/b.ts', 'src/**/*.ts')).toBe(true);
     expect(matchGlobPattern('src/b.ts', 'src/**/*.ts')).toBe(true);

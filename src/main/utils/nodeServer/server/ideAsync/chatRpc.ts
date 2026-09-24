@@ -106,6 +106,12 @@ import {
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
+import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
+import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
+import {
+  createContinuationScheduler,
+  shouldScheduleContinuation,
+} from '../../../aiRuntime/ide/goals/goalContinuation';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 
@@ -1608,6 +1614,55 @@ initIdeAsyncJobs({
 });
 
 /**
+ * goal 续跑守卫判定（PAR-53 守卫链）：线程挂 enabled active goal + 非 busy + 无 pending 用户输入
+ * @param threadId 线程 id
+ */
+function evaluateGoalContinuation(threadId: string): boolean {
+  const state = peekGoalModeStateForThread(threadId);
+  return shouldScheduleContinuation({
+    state,
+    isRunning: isIdeChatRunning(threadId),
+    // info pending 判定：快照末条为 user 消息（用户消息优先让位，omp #pendingSubmittedInput 等价）
+    hasPendingUserInput: (() => {
+      const snap = readSnapshot();
+      const msgs = snap.messages[threadId] ?? [];
+      const last = msgs.at(-1);
+      return !!last && last.role === 'user';
+    })(),
+    suppressNext: false,
+  });
+}
+
+/** goal 续跑调度器单例（800ms 定时 + 派发前复核；omp #scheduleGoalContinuation 等价） */
+const goalContinuationScheduler = createContinuationScheduler({
+  evaluate: evaluateGoalContinuation,
+  dispatch: (threadId) => {
+    // info continuation 轮派发：不追加用户消息，注入段经 goalContinuation 标记生效
+    const winId = readThreadWin(threadId);
+    dispatchTurn(winId, threadId, '', { goalContinuation: true });
+  },
+});
+
+/**
+ * 请求一次 goal 续跑调度（onSettled completed 后调用；守卫不过内部早退）
+ * @param _yunaWinId 窗口 id（派发时按线程反查）
+ * @param threadId 线程 id
+ */
+function scheduleGoalContinuationTurn(
+  _yunaWinId: string,
+  threadId: string,
+): void {
+  if (!evaluateGoalContinuation(threadId)) {
+    return;
+  }
+  goalContinuationScheduler.schedule(threadId);
+}
+
+/** 导出面：goalBoot 装配命令通道 onGoalStarted 首轮派发（/goal start 立即续跑语义） */
+export const requestGoalContinuation = (threadId: string): void =>
+  goalContinuationScheduler.schedule(threadId);
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -1683,6 +1738,8 @@ function dispatchTurn(
     modelId: asString(payload.modelId) || undefined,
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: parseIdeComposerMode(payload.mode),
+    // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
+    goalContinuation: payload.goalContinuation === true,
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
@@ -1773,6 +1830,10 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
+      // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
+      if (outcome === 'completed') {
+        scheduleGoalContinuationTurn(yunaWinId, threadId);
+      }
     },
     onCompactState: (state) => {
       // info 压缩基线与生效摘要文本持久化（跨轮复用缓存；仅更新压缩状态，不触发快照推送）
@@ -1831,6 +1892,76 @@ function dispatchTurn(
 }
 
 /**
+ * /goal 内置命令拦截：用户消息立即落库 → 异步执行命令 → 结果以 assistant 消息落库推送。
+ * 命令不进 LLM 流；返回受理成功，渲染层经既有快照刷新看到回复。
+ */
+function interceptGoalCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 用户消息先行落库（与普通轮同款语义；命令原文可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 工作区身份键：线程绑定（裸路径归一为 folder: 键）优先，回落全局身份键
+  // info goal 命令经 goalModeHost 按线程挂载（workspaceId 解析与落库在宿主内）
+  const boundRoot = thread.workspaceRoot;
+  const workspaceId = boundRoot
+    ? isIdentityKey(boundRoot)
+      ? boundRoot
+      : `folder:${path.resolve(boundRoot).replace(/\\/g, '/').toLowerCase()}`
+    : readIdeWorkspaceIdentity() ?? 'untitled:none';
+  ensureGoalRuntimeForThread(threadId, workspaceId);
+  void handleGoalCommand({
+    text,
+    threadId,
+    appendAssistant: (resultText) => {
+      const next = readSnapshot();
+      const target = next.threads.find((t) => t.id === threadId);
+      if (!target) {
+        return;
+      }
+      const messages = next.messages[threadId] ?? [];
+      messages.push({
+        id: createIdeChatMessageId('assistant'),
+        role: 'assistant',
+        // info 结构化形态与普通轮一致（含 _asyncAssistant 包络标记，渲染层按 parts 解析；缺标记会被当纯文本原样显示 JSON）
+        content: JSON.stringify({
+          _asyncAssistant: 1,
+          v: 1,
+          parts: [{ type: 'text', text: resultText }],
+        }),
+      });
+      next.messages[threadId] = messages;
+      target.updatedAt = Date.now();
+      target.previewCount = messages.length;
+      target.hasUserMessages = true;
+      writeSnapshot(next);
+      // info 命令轮无流式上下文：done 事件收尾（渲染层 append 终答 + 清 awaitingReply；缺事件会让 pending 态永久挂起）
+      pushIdeChatEvent(yunaWinId, { type: 'done', threadId, text: resultText });
+    },
+  }).catch((err) => {
+    aiLogger.error(
+      `[ide-chat] /goal 命令执行失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+  return { ok: true };
+}
+
+/**
  * 派发一轮对话：追加用户消息 → 异步运行 agent
  * 立即返回 ok，流式事件经 ide-chat:event 推送
  */
@@ -1846,6 +1977,10 @@ function startChatSend(
   const creatorUserNote = creatorRole ? readCreatorUserNote(payload) : '';
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
+  }
+  // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
+  if (isGoalCommandText(text)) {
+    return interceptGoalCommand(yunaWinId, threadId, text);
   }
   if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
     // info 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）

@@ -313,6 +313,9 @@ const createYunaWindow = (opts: {
     win.focus();
   };
   win.once('ready-to-show', showWindowOnce);
+  // info did-finish-load 补充触发：加载完成但 GPU 首帧渲染被卡住时 ready-to-show 不触发，
+  // 以加载完成作为显示信号比 3s 兜底更快；windowShown 幂等防重复
+  win.webContents.once('did-finish-load', showWindowOnce);
   setTimeout(showWindowOnce, 3000);
   // info 布局变更推送（渲染层 subscribeLayout 消费；resize/move 高频防抖 150ms）
   let layoutNotifyTimer: NodeJS.Timeout | null = null;
