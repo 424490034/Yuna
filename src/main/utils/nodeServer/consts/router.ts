@@ -282,6 +282,7 @@ export enum NodeIPCServerUrl {
   DelProject = '/project/newBasicsInfo/del',
   BasicsProjectStat = '/project/statistics/stat',
   ProjectList = '/project/newBasicsInfo/query',
+  CleanInvalidProject = '/project/newBasicsInfo/cleanInvalid',
   ProjectOrderOptions = '/project/newBasicsInfo/queryOrderOptions',
   ProjectPackage = '/project/newBasicsInfo/queryPackage',
   EditProjectQuickStartConfig = '/project/newBasicsInfo/editQuickStartConfig',
