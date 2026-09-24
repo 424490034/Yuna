@@ -1210,6 +1210,8 @@ export interface IdeModelSettingsSnapshot {
     thinkingByModelId?: Record<string, unknown>;
     /** 模型条目"更大上下文"开关（渲染层模型选择器写入；开启后上下文窗口扩展至不低于 1M） */
     maxContextByModelId?: Record<string, unknown>;
+    /** 平台（openclaw）只读提供商的身份预设覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
+    providerIdentityOverrides?: Record<string, unknown>;
   };
 }
 
@@ -7484,13 +7486,25 @@ export function resolveIdeModelRuntimeConfig(
   const provider = providers.find((p) => p.id === entry.providerId);
 
   // info 身份原始设置按覆盖语义归并：该提供商覆盖优先，否则回退通用全局身份（inherit/缺省跟随全局）
-  const identityOverride =
-    provider &&
-    provider.providerIdentity &&
-    typeof provider.providerIdentity === 'object' &&
-    !Array.isArray(provider.providerIdentity)
-      ? (provider.providerIdentity as ProviderIdentitySettings)
+  // info 平台（ocp-）提供商本体只读，覆盖在独立覆盖层 models.providerIdentityOverrides，优先级同本地覆盖
+  const identityOverride = (() => {
+    if (
+      provider &&
+      provider.providerIdentity &&
+      typeof provider.providerIdentity === 'object' &&
+      !Array.isArray(provider.providerIdentity)
+    ) {
+      return provider.providerIdentity as ProviderIdentitySettings;
+    }
+    const overrides = snapshot?.models?.providerIdentityOverrides;
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+      return undefined;
+    }
+    const raw = provider ? overrides[provider.id] : undefined;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as ProviderIdentitySettings)
       : undefined;
+  })();
   const providerIdentity = resolveProviderIdentityWithOverride(
     readProviderIdentitySettings(),
     identityOverride,

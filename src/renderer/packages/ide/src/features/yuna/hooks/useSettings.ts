@@ -91,6 +91,8 @@ export type LoadedSettingsSnapshot = {
 		enabledIds?: string[];
 		thinkingByModelId?: Record<string, unknown>;
 		maxContextByModelId?: Record<string, unknown>;
+		/** 平台（openclaw）只读提供商的身份预设覆盖（key=ocp-<账户id>；本地提供商覆盖存 providers 内，不走此域） */
+		providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	};
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
@@ -127,6 +129,8 @@ export function useSettings(
 	const [thinkingByModelId, setThinkingByModelId] = useState<Record<string, ThinkingLevel>>({});
 	const [maxContextByModelId, setMaxContextByModelId] = useState<Record<string, boolean>>({});
 	const [providerIdentity, setProviderIdentity] = useState<ProviderIdentitySettings>(() => defaultProviderIdentitySettings());
+	// info 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>）：平台提供商本体只读，覆盖单独落盘
+	const [providerIdentityOverrides, setProviderIdentityOverrides] = useState<Record<string, ProviderIdentitySettings>>({});
 
 	// ── Agent customization ──
 	const [agentCustomization, setAgentCustomization] = useState<AgentCustomization>(() => defaultAgentCustomization());
@@ -410,6 +414,31 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 平台提供商身份覆盖变更即时落盘：inherit 传 undefined 删除该键，其余整包写入
+	const onChangeProviderIdentityOverride = useCallback(
+		(providerId: string, next: ProviderIdentitySettings | undefined) => {
+			setProviderIdentityOverrides((prev) => {
+				if (next === undefined) {
+					if (!(providerId in prev)) {
+						return prev;
+					}
+					const rest = { ...prev };
+					delete rest[providerId];
+					persistDomainDebounced('models:providerIdentityOverrides', {
+						models: { providerIdentityOverrides: rest },
+					});
+					return rest;
+				}
+				const merged = { ...prev, [providerId]: next };
+				persistDomainDebounced('models:providerIdentityOverrides', {
+					models: { providerIdentityOverrides: merged },
+				});
+				return merged;
+			});
+		},
+		[persistDomainDebounced]
+	);
+
 	// info editorSettings 变更即时落盘
 	const onChangeEditorSettings = useCallback(
 		(next: EditorSettings) => {
@@ -567,6 +596,20 @@ export function useSettings(
 				...rawProviderIdentity,
 				preset: resolveProviderIdentitySettings(rawProviderIdentity).preset,
 			});
+		}
+
+		// info 平台提供商身份覆盖层加载（宽松形状过滤：仅保留对象值）
+		const rawOverrides = st?.models?.providerIdentityOverrides;
+		if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+			const saneOverrides: Record<string, ProviderIdentitySettings> = {};
+			for (const [key, value] of Object.entries(rawOverrides)) {
+				if (key && value && typeof value === 'object' && !Array.isArray(value)) {
+					saneOverrides[key] = value as ProviderIdentitySettings;
+				}
+			}
+			setProviderIdentityOverrides(saneOverrides);
+		} else {
+			setProviderIdentityOverrides({});
 		}
 
 		const defs = defaultAgentCustomization();
@@ -810,6 +853,7 @@ export function useSettings(
 		thinkingByModelId, setThinkingByModelId,
 		maxContextByModelId, setMaxContextByModelId,
 		providerIdentity, setProviderIdentity,
+		providerIdentityOverrides, setProviderIdentityOverrides,
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
@@ -847,6 +891,7 @@ export function useSettings(
 		onChangeModelEntries,
 		onChangeModelProviders,
 		onChangeProviderIdentity,
+		onChangeProviderIdentityOverride,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,

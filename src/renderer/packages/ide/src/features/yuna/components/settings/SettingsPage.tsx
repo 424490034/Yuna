@@ -571,9 +571,13 @@ type Props = {
 	modelProviders: UserLlmProvider[];
 	modelEntries: UserModelEntry[];
 	providerIdentity: ProviderIdentitySettings;
+	/** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
+	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	onChangeModelEntries: (entries: UserModelEntry[]) => void;
 	onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
+	/** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
+	onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
 	onPickDefaultModel: (id: string) => void;
 	agentCustomization: AgentCustomization;
 	onChangeAgentCustomization: (v: AgentCustomization) => void;
@@ -629,9 +633,11 @@ export function SettingsPage({
 	modelProviders,
 	modelEntries,
 	providerIdentity,
+	providerIdentityOverrides,
 	onChangeModelProviders,
 	onChangeModelEntries,
 	onChangeProviderIdentity,
+	onChangeProviderIdentityOverride,
 	onPickDefaultModel,
 	agentCustomization,
 	onChangeAgentCustomization,
@@ -803,8 +809,13 @@ export function SettingsPage({
 		const local = modelProviders;
 		const remote = openclawBridge?.providers ?? [];
 		const known = new Set(local.map((p) => p.id));
-		return [...local, ...remote.filter((p) => !known.has(p.id))];
-	}, [modelProviders, openclawBridge]);
+		// info 平台提供商并入身份覆盖层：覆盖独立存储（key=ocp-<账户id>），注入后下拉/子表单按标准链路读写
+		const remoteMerged = remote.map((p) => {
+			const override = providerIdentityOverrides?.[p.id];
+			return override ? { ...p, providerIdentity: override } : p;
+		});
+		return [...local, ...remoteMerged.filter((p) => !known.has(p.id))];
+	}, [modelProviders, openclawBridge, providerIdentityOverrides]);
 
 	const allModelEntries = useMemo(
 		() => [...modelEntries, ...(openclawBridge?.entries ?? [])],
@@ -1049,6 +1060,16 @@ export function SettingsPage({
 
 	const patchProviderIdentityOverride = useCallback(
 		(providerId: string, patch: Partial<ProviderIdentitySettings>) => {
+			// info 平台（openclaw）只读提供商：覆盖写入独立覆盖层（不触碰平台配置），inherit 回退全局即删除
+			if (providerId.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				const current = providerIdentityOverrides?.[providerId] ?? { preset: 'inherit' as const };
+				const next: ProviderIdentitySettings = { ...current, ...patch };
+				onChangeProviderIdentityOverride?.(
+					providerId,
+					next.preset === 'inherit' || next.preset === undefined ? undefined : next,
+				);
+				return;
+			}
 			const current = modelProviders.find((provider) => provider.id === providerId)?.providerIdentity ?? { preset: 'inherit' as const };
 			const next: ProviderIdentitySettings = { ...current, ...patch };
 			if (next.preset === 'inherit') {
@@ -1057,7 +1078,7 @@ export function SettingsPage({
 			}
 			patchProvider(providerId, { providerIdentity: next });
 		},
-		[modelProviders, patchProvider]
+		[modelProviders, patchProvider, providerIdentityOverrides, onChangeProviderIdentityOverride]
 	);
 
 	const removeEntry = useCallback(
