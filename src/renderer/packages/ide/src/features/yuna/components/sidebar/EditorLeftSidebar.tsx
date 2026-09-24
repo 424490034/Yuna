@@ -136,6 +136,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		referencePathStatus,
 		gitStagedRels,
 		gitUnstagedRels,
+		gitUntrackedRels,
 		gitConflictRels,
 	} = useAppShellGitFiles();
 	// info SCM 写操作（暂存/取消/丢弃/pull/fetch/提交/撤销/stash/分支管理）：rootKey 缺省主项目
@@ -310,6 +311,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							branch={gitBranch}
 							staged={gitStagedRels}
 							unstaged={gitUnstagedRels}
+							untracked={gitUntrackedRels}
 							conflicts={gitConflictRels}
 							pathStatus={gitPathStatus}
 							branchList={gitBranchList}

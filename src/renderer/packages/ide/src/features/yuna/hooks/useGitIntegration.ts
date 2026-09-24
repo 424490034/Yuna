@@ -11,11 +11,13 @@ type StatusOk = {
 	lines: string[];
 	pathStatus: GitPathStatusMap;
 	changedPaths: string[];
-	/** porcelain=v2 分区：暂存区变更（SCM staged 分组） */
+	/** porcelain v1 分区：暂存区变更（SCM staged 分组） */
 	stagedRels?: string[];
-	/** porcelain=v2 分区：工作区变更含 untracked（SCM unstaged 分组） */
+	/** porcelain v1 分区：工作区变更（不含 untracked；SCM unstaged 分组） */
 	unstagedRels?: string[];
-	/** porcelain=v2 分区：合并冲突文件 */
+	/** porcelain v1 分区：未跟踪变更（SCM untracked 独立分组） */
+	untrackedRels?: string[];
+	/** porcelain v1 分区：合并冲突文件 */
 	conflictRels?: string[];
 };
 
@@ -35,9 +37,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [gitLines, setGitLines] = useState<string[]>([]);
 	const [gitPathStatus, setGitPathStatus] = useState<GitPathStatusMap>({});
 	const [gitChangedPaths, setGitChangedPaths] = useState<string[]>([]);
-	/** porcelain=v2 分区：主项目暂存区/工作区/冲突三列表（SCM 面板分组数据源） */
+	/** porcelain v1 分区：主项目暂存区/工作区/未跟踪/冲突四列表（SCM 面板分组数据源） */
 	const [gitStagedRels, setGitStagedRels] = useState<string[]>([]);
 	const [gitUnstagedRels, setGitUnstagedRels] = useState<string[]>([]);
+	const [gitUntrackedRels, setGitUntrackedRels] = useState<string[]>([]);
 	const [gitConflictRels, setGitConflictRels] = useState<string[]>([]);
 	/** `git:status` 成功（有仓库且本机可执行 git）；否则 Agent 改动条回退为对话解析统计 */
 	const [gitStatusOk, setGitStatusOk] = useState(false);
@@ -148,6 +151,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitChangedPaths(changedPaths);
 				setGitStagedRels(statusR.stagedRels ?? []);
 				setGitUnstagedRels(statusR.unstagedRels ?? []);
+				setGitUntrackedRels(statusR.untrackedRels ?? []);
 				setGitConflictRels(statusR.conflictRels ?? []);
 				setGitBranchList(branchList);
 				setGitBranchListCurrent(currentBranch);
@@ -167,6 +171,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitChangedPaths([]);
 				setGitStagedRels([]);
 				setGitUnstagedRels([]);
+				setGitUntrackedRels([]);
 				setGitConflictRels([]);
 				setGitBranchList([]);
 				setGitBranchListCurrent('');
@@ -296,9 +301,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		gitLines,
 		gitPathStatus,
 		gitChangedPaths,
-		/** porcelain=v2 分区（主项目 staged/unstaged/conflict） */
+		/** porcelain v1 分区（主项目 staged/unstaged/untracked/conflict） */
 		gitStagedRels,
 		gitUnstagedRels,
+		gitUntrackedRels,
 		gitConflictRels,
 		gitStatusOk,
 		gitBranchList,

@@ -21,7 +21,7 @@ import {
 	wsRelToRepoRel,
 } from './gitCore';
 import { runGit, readableError } from './gitRunCore';
-import { parseGitStatusV2 } from './gitStatusV2Core';
+import { parseGitStatusZ } from './gitStatusZCore';
 import {
 	stageFile as actStageFile,
 	unstage as actUnstage,
@@ -247,8 +247,9 @@ async function resolveAndProbeGitRoot(
 
 /**
  * 收集指定根的轻量状态（分支 + 变更路径 + 每文件 XY 状态；主根与参考根共用）。
- * v2 升级：porcelain=v2 解析（staged/unstaged/conflict 三分区），对外
- * lines/pathStatus/changedPaths 形状保持 v1 兼容，新增 stagedRels/unstagedRels/conflictRels。
+ * `status -z -uall` 解析（porcelain v1 短格式 + NUL 分隔；-uall 逐条枚举未跟踪文件），
+ * 对外 lines/pathStatus/changedPaths 形状保持 v1 兼容，
+ * 新增 stagedRels/unstagedRels/conflictRels/untrackedRels。
  */
 async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
   const ctx = await probeGitContext(root);
@@ -256,11 +257,11 @@ async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
     return probeFailedResp(ctx);
   }
   const branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const status = await runGit(ctx.topLevel, ['status', '--porcelain=v2']);
+  const status = await runGit(ctx.topLevel, ['status', '-z', '-uall']);
   if (!status.ok) {
     return { ok: false, error: readableError(status.stderr) };
   }
-  const parsed = parseGitStatusV2(status.stdout, root, ctx.topLevel);
+  const parsed = parseGitStatusZ(status.stdout, root, ctx.topLevel);
   return {
     ok: true,
     // info 仓库可用性显式回传：渲染层按 ok && isRepo 判定（成功路径缺省 undefined 会让参考组恒灰态）
@@ -272,6 +273,7 @@ async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
     stagedRels: parsed.stagedRels,
     unstagedRels: parsed.unstagedRels,
     conflictRels: parsed.conflictRels,
+    untrackedRels: parsed.untrackedRels,
   };
 }
 

@@ -1,71 +1,79 @@
 /**
- * gitStatusV2Core / stagingCore 单测：
- * - porcelain=v2 解析（普通/重命名/冲突/untracked/子目录映射/XY 分区）
+ * gitStatusZCore / stagingCore 单测：
+ * - `git status -z -uall` 解析（普通/重命名/冲突/untracked/子目录映射/目录条目跳过/XY 分区）
  * - 行级暂存算法（修改/插入/删除/选区外保留/多块混排）
  */
 
-import {
-	parseGitStatusV2,
-} from '../gitStatusV2Core';
+import { parseGitStatusZ } from '../gitStatusZCore';
 import {
 	applySelectedChanges,
 	serializeLines,
 	type LineChangeLike,
 } from '../stagingCore';
 
-describe('parseGitStatusV2', () => {
+describe('parseGitStatusZ', () => {
 	const root = '/ws/repo';
 	const topLevel = '/ws/repo';
 
-	it('解析普通修改/暂存/未跟踪并正确分区', () => {
-		const stdout = [
-			'1 .M N... 100644 100644 100644 abc def src/a.ts',
-			'1 MM N... 100644 100644 100644 abc def src/b.ts',
-			'1 M. N... 100644 100644 100644 abc def src/c.ts',
-			'? notes.txt',
-		].join('\n');
-		const r = parseGitStatusV2(stdout, root, topLevel);
-		expect(r.changedPaths).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'notes.txt']);
-		expect(r.stagedRels).toEqual(['src/b.ts', 'src/c.ts']);
-		expect(r.unstagedRels).toEqual(['src/a.ts', 'src/b.ts', 'notes.txt']);
+	it('解析普通修改/暂存/未跟踪并正确分区（v1 空格语义）', () => {
+		// ` M x`：工作区修改；`M  y`：暂存修改；`MM z`：双区修改；`?? notes`：仅 untracked
+		const stdout = [' M x.txt', 'M  y.txt', 'MM z.txt', '?? notes.txt'].join('\0');
+		const r = parseGitStatusZ(stdout, root, topLevel);
+		expect(r.changedPaths).toEqual(['x.txt', 'y.txt', 'z.txt', 'notes.txt']);
+		expect(r.stagedRels).toEqual(['y.txt', 'z.txt']);
+		expect(r.unstagedRels).toEqual(['x.txt', 'z.txt']);
+		expect(r.untrackedRels).toEqual(['notes.txt']);
 		expect(r.conflictRels).toEqual([]);
-		expect(r.pathStatus['src/b.ts']).toEqual({ xy: 'MM', label: 'M' });
+		expect(r.pathStatus['z.txt']).toEqual({ xy: 'MM', label: 'M' });
 		expect(r.pathStatus['notes.txt']).toEqual({ xy: '??', label: 'U' });
 		expect(r.lines).toContain('?? notes.txt');
 	});
 
-	it('解析重命名条目（路径 TAB 分隔：path=新路径，origPath=旧路径）', () => {
-		const stdout = '2 R. N... 100644 100644 100644 abc def R100 new.txt\told.txt';
-		const r = parseGitStatusV2(stdout, root, topLevel);
+	it('untracked 文件逐条枚举且不进 staged/unstaged', () => {
+		const stdout = ['?? a.txt', '?? dir/b.txt'].join('\0');
+		const r = parseGitStatusZ(stdout, root, topLevel);
+		expect(r.untrackedRels).toEqual(['a.txt', 'dir/b.txt']);
+		expect(r.stagedRels).toEqual([]);
+		expect(r.unstagedRels).toEqual([]);
+		expect(r.changedPaths).toEqual(['a.txt', 'dir/b.txt']);
+		const a = r.entries[0];
+		expect(a).toMatchObject({ rel: 'a.txt', xy: '??', label: 'U', untracked: true });
+	});
+
+	it('解析重命名条目（-z 两段：新路径在前，原路径在后）', () => {
+		const stdout = 'R  new.txt\0old.txt\0';
+		const r = parseGitStatusZ(stdout, root, topLevel);
 		expect(r.changedPaths).toEqual(['new.txt']);
 		expect(r.stagedRels).toEqual(['new.txt']);
 		const entry = r.entries[0];
+		expect(entry?.rel).toBe('new.txt');
 		expect(entry?.renamedFrom).toBe('old.txt');
 		expect(entry?.label).toBe('R');
 	});
 
-	it('解析冲突行（u 前缀 → UU 并同时入 staged/unstaged/conflict）', () => {
-		const stdout = 'u UU N... 000000 000000 000000 000 000 000 conflict.txt';
-		const r = parseGitStatusV2(stdout, root, topLevel);
-		expect(r.conflictRels).toEqual(['conflict.txt']);
-		expect(r.stagedRels).toEqual(['conflict.txt']);
-		expect(r.unstagedRels).toEqual(['conflict.txt']);
-		expect(r.pathStatus['conflict.txt']?.xy).toBe('UU');
+	it('解析冲突条目（UU/DD 仅入 conflictRels）', () => {
+		const stdout = ['UU conflict.txt', 'DD both-deleted.txt'].join('\0');
+		const r = parseGitStatusZ(stdout, root, topLevel);
+		expect(r.conflictRels).toEqual(['conflict.txt', 'both-deleted.txt']);
+		expect(r.stagedRels).toEqual([]);
+		expect(r.unstagedRels).toEqual([]);
+		expect(r.pathStatus['conflict.txt']).toEqual({ xy: 'UU', label: 'U' });
+	});
+
+	it('目录结尾带 / 的记录（嵌套仓库/submodule）跳过', () => {
+		const stdout = ['?? subdir/', ' M tracked-file.txt'].join('\0');
+		const r = parseGitStatusZ(stdout, root, topLevel);
+		expect(r.untrackedRels).toEqual([]);
+		expect(r.changedPaths).toEqual(['tracked-file.txt']);
+		expect(r.pathStatus['subdir/']).toBeUndefined();
 	});
 
 	it('子目录工作区映射：repo 相对路径转为工作区相对路径，越界跳过', () => {
-		const stdout = [
-			'1 .M N... 100644 100644 100644 abc def sub/inner/a.ts',
-			'1 .M N... 100644 100644 100644 abc def outside/b.ts',
-		].join('\n');
-		const r = parseGitStatusV2(stdout, '/ws/repo/sub', '/ws/repo');
+		const stdout = [' M sub/inner/a.ts', ' M outside/b.ts'].join('\0');
+		const r = parseGitStatusZ(stdout, '/ws/repo/sub', '/ws/repo');
 		expect(r.changedPaths).toEqual(['inner/a.ts']);
-	});
-
-	it('branch 元数据行（# 前缀）与空行跳过', () => {
-		const stdout = '# branch.oid abc\n# branch.head main\n\n1 .M N... 100644 100644 100644 a b x.ts\n';
-		const r = parseGitStatusV2(stdout, root, topLevel);
-		expect(r.changedPaths).toEqual(['x.ts']);
+		expect(r.stagedRels).toEqual([]);
+		expect(r.unstagedRels).toEqual(['inner/a.ts']);
 	});
 });
 

@@ -3,7 +3,7 @@ import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import type { YunaFolder } from '../../utils/workspaceFolders';
-import { ScmChangeRow } from './ScmChangeRow';
+import { ScmTreeView } from './ScmTreeView';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -73,16 +73,19 @@ function buildRefCommitMessage(paths: readonly string[]): string {
 }
 
 /**
- * porcelain XY → 行分区：含 U 或双向改写（AA/DD）为冲突；
- * Y 位为 '.'（仅 index 变化）为已暂存；其余（含 ?? 未跟踪）为未暂存。
- * 与主进程 parseGitStatusV2 的三分区规则同源，渲染层按行轻量推导。
+ * porcelain XY → 行分区：`??` 为未跟踪；含 U 或双向改写（AA/DD）为冲突；
+ * 第二列为 '.'（v2）或空格（v1，仅 index 变化）为已暂存；其余为未暂存。
+ * 与主进程 parseGitStatusZ 的四分区规则同源，渲染层按行轻量推导。
  */
-function sectionOf(xy: string): 'staged' | 'unstaged' | 'conflict' {
-	const s = xy.trim();
-	if (s.includes('U') || s === 'AA' || s === 'DD') {
+function sectionOf(xy: string): 'staged' | 'unstaged' | 'conflict' | 'untracked' {
+	if (xy === '??') {
+		return 'untracked';
+	}
+	if (xy.includes('U') || xy === 'AA' || xy === 'DD') {
 		return 'conflict';
 	}
-	if (s.length === 2 && s[1] === '.') {
+	// v1 无变更列为空格、v2 为 '.'：仅 index 变化判定为已暂存
+	if (xy.length === 2 && (xy[1] === '.' || xy[1] === ' ')) {
 		return 'staged';
 	}
 	return 'unstaged';
@@ -124,22 +127,25 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [currentBranch, setCurrentBranch] = useState('');
 	const [branchLoading, setBranchLoading] = useState(false);
 
-	// 三分区列表（与主组/主进程 parseGitStatusV2 同源推导）
+	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导）
 	const sections = useMemo(() => {
 		const conflictRels: string[] = [];
 		const stagedRels: string[] = [];
 		const unstagedRels: string[] = [];
+		const untrackedRels: string[] = [];
 		for (const rel of paths) {
 			const sec = sectionOf(pathStatus[rel]?.xy ?? '?.M');
 			if (sec === 'conflict') {
 				conflictRels.push(rel);
 			} else if (sec === 'staged') {
 				stagedRels.push(rel);
+			} else if (sec === 'untracked') {
+				untrackedRels.push(rel);
 			} else {
 				unstagedRels.push(rel);
 			}
 		}
-		return { conflictRels, stagedRels, unstagedRels };
+		return { conflictRels, stagedRels, unstagedRels, untrackedRels };
 	}, [paths, pathStatus]);
 
 	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
@@ -376,53 +382,57 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							{t('scm.commit')}
 						</button>
 					</div>
-					{/* 三分区分组列表（组头可折叠；行操作与主组等价） */}
+					{/* 四分区列表（组头可折叠；分区内为文件夹树；行操作与主组等价） */}
 					{sections.conflictRels.length > 0 ? (
 						<>
 							{sectionHead('conflict', t('scm.conflicts'), sections.conflictRels.length)}
-							{!collapsedSections.conflict
-								? sections.conflictRels.map((rel) => (
-										<ScmChangeRow
-											key={`c-${folder.rootKey}-${rel}`}
-											rel={rel}
-											xy={pathStatus[rel]?.xy ?? 'UU'}
-											section="conflict"
-											actions={rowActions}
-										/>
-									))
-								: null}
+							{!collapsedSections.conflict ? (
+								<ScmTreeView
+									paths={sections.conflictRels}
+									pathStatus={pathStatus}
+									section="conflict"
+									actions={rowActions}
+								/>
+							) : null}
 						</>
 					) : null}
 					{sections.stagedRels.length > 0 ? (
 						<>
 							{sectionHead('staged', t('scm.staged'), sections.stagedRels.length)}
-							{!collapsedSections.staged
-								? sections.stagedRels.map((rel) => (
-										<ScmChangeRow
-											key={`s-${folder.rootKey}-${rel}`}
-											rel={rel}
-											xy={pathStatus[rel]?.xy ?? 'M.'}
-											section="staged"
-											actions={rowActions}
-										/>
-									))
-								: null}
+							{!collapsedSections.staged ? (
+								<ScmTreeView
+									paths={sections.stagedRels}
+									pathStatus={pathStatus}
+									section="staged"
+									actions={rowActions}
+								/>
+							) : null}
 						</>
 					) : null}
 					{sections.unstagedRels.length > 0 ? (
 						<>
 							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length)}
-							{!collapsedSections.unstaged
-								? sections.unstagedRels.map((rel) => (
-										<ScmChangeRow
-											key={`u-${folder.rootKey}-${rel}`}
-											rel={rel}
-											xy={pathStatus[rel]?.xy ?? '?.M'}
-											section="unstaged"
-											actions={rowActions}
-										/>
-									))
-								: null}
+							{!collapsedSections.unstaged ? (
+								<ScmTreeView
+									paths={sections.unstagedRels}
+									pathStatus={pathStatus}
+									section="unstaged"
+									actions={rowActions}
+								/>
+							) : null}
+						</>
+					) : null}
+					{sections.untrackedRels.length > 0 ? (
+						<>
+							{sectionHead('untracked', t('scm.untracked'), sections.untrackedRels.length)}
+							{!collapsedSections.untracked ? (
+								<ScmTreeView
+									paths={sections.untrackedRels}
+									pathStatus={pathStatus}
+									section="untracked"
+									actions={rowActions}
+								/>
+							) : null}
 						</>
 					) : null}
 				</>

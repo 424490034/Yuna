@@ -17366,6 +17366,50 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 11px;
 }
 
+/* info SCM 文件夹树：子级缩进容器（层级缩进由嵌套 padding 实现） */
+.ref-scm-tree-children {
+  padding-left: 12px;
+}
+
+/* info SCM 文件夹树：目录行（chevron + 文件夹图标 + 名称 + 计数） */
+.ref-scm-tree-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  width: 100%;
+}
+
+.ref-scm-tree-dir-row:hover {
+  background: var(--void-bg-2);
+}
+
+/* info SCM 文件夹树：目录名（截断省略） */
+.ref-scm-tree-dir-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-1);
+  font-size: 12px;
+}
+
+/* info SCM 文件夹树：目录子项计数 */
+.ref-scm-tree-dir-count {
+  flex-shrink: 0;
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
 /* info SCM 空态 */
 .ref-scm-empty {
   padding: 8px 4px;

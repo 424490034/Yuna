@@ -1001,6 +1001,7 @@ export const messagesEn: Record<string, string> = {
   'scm.conflicts': 'Merge Changes',
   'scm.staged': 'Staged Changes',
   'scm.unstaged': 'Changes',
+  'scm.untracked': 'Untracked Changes',
   'scm.errAction': 'Action failed',
   'scm.graphView': 'Commit Graph',
   'scm.graphRepoPicker': 'Switch Graph Repository',

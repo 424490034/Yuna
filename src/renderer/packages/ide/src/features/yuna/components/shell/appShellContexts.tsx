@@ -86,6 +86,7 @@ export type AppShellGitFilesValue = Pick<
 	| 'gitChangedPaths'
 	| 'gitStagedRels'
 	| 'gitUnstagedRels'
+	| 'gitUntrackedRels'
 	| 'gitConflictRels'
 	| 'diffPreviews'
 	| 'diffTotals'
@@ -283,6 +284,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		gitChangedPaths,
 		gitStagedRels,
 		gitUnstagedRels,
+		gitUntrackedRels,
 		gitConflictRels,
 		gitStatusOk,
 		gitBranchList,
@@ -348,6 +350,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			gitChangedPaths,
 			gitStagedRels,
 			gitUnstagedRels,
+			gitUntrackedRels,
 			gitConflictRels,
 			diffPreviews,
 			diffTotals,
@@ -356,7 +359,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			referenceChangedPaths,
 			referenceIsRepo,
 		}),
-		[gitPathStatus, gitChangedPaths, gitStagedRels, gitUnstagedRels, gitConflictRels, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo]
+		[gitPathStatus, gitChangedPaths, gitStagedRels, gitUnstagedRels, gitUntrackedRels, gitConflictRels, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo]
 	);
 
 	return (

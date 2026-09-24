@@ -3,23 +3,26 @@ import { useI18n } from '../../i18n';
 import { statusBadgeClass } from './scmShared';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 
+/** 变更行操作集合（由组组件按 rootKey 装配） */
+export type ScmRowActions = {
+	stage: (rel: string) => void;
+	unstage: (rel: string) => void;
+	discard: (rel: string) => void;
+	openFile: (rel: string) => void;
+	openChange: (rel: string) => void;
+	copyPath: (rel: string) => void;
+	reveal: (rel: string) => void;
+};
+
 type Props = {
 	/** 工作区相对路径 */
 	rel: string;
 	/** porcelain XY 状态（文件树徽标同源） */
 	xy: string;
-	/** 分区：staged / unstaged / conflict（决定默认动作与徽标语义） */
-	section: 'staged' | 'unstaged' | 'conflict';
+	/** 分区：staged / unstaged / conflict / untracked（决定默认动作与徽标语义） */
+	section: 'staged' | 'unstaged' | 'conflict' | 'untracked';
 	/** 行操作（由组组件按 rootKey 装配） */
-	actions: {
-		stage: (rel: string) => void;
-		unstage: (rel: string) => void;
-		discard: (rel: string) => void;
-		openFile: (rel: string) => void;
-		openChange: (rel: string) => void;
-		copyPath: (rel: string) => void;
-		reveal: (rel: string) => void;
-	};
+	actions: ScmRowActions;
 };
 
 /**
@@ -40,13 +43,14 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 			{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: () => actions.openFile(rel) },
 			{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: () => actions.openChange(rel) },
 		];
-		if (section === 'unstaged' && !xy.startsWith('??')) {
+		// 未暂存/未跟踪分区提供暂存入口（未跟踪恒可暂存）
+		if ((section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked') {
 			items.push({ key: 'stage', label: t('scm.ctx.stage'), onClick: () => actions.stage(rel) });
 		}
 		if (section === 'staged') {
 			items.push({ key: 'unstage', label: t('scm.ctx.unstage'), onClick: () => actions.unstage(rel) });
 		}
-		if (section === 'unstaged' || section === 'conflict') {
+		if (section === 'unstaged' || section === 'conflict' || section === 'untracked') {
 			items.push({ key: 'discard', label: t('scm.ctx.discard'), onClick: () => actions.discard(rel), danger: true });
 		}
 		items.push(
@@ -71,7 +75,8 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 			<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
 			<span className="ref-scm-name">{fileName}</span>
 			<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
-			{section === 'unstaged' && !xy.startsWith('??') ? (
+			{/* 未暂存分区内未跟踪行不显示内联暂存（避免歧义）；未跟踪分区恒显示暂存入口 */}
+			{(section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked' ? (
 				<button
 					type="button"
 					className="ref-scm-inline-btn"

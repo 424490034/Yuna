@@ -985,6 +985,7 @@ export const messagesZhCN: Record<string, string> = {
   'scm.conflicts': '合并更改',
   'scm.staged': '已暂存的更改',
   'scm.unstaged': '更改',
+  'scm.untracked': '未跟踪更改',
   'scm.errAction': '操作失败',
   'scm.graphView': '提交画布',
   'scm.graphRepoPicker': '切换画布仓库',

@@ -227,7 +227,7 @@ const execFileAsync = promisify(execFile);
 
 /**
  * 捕获 shell git 脏状态（非 git 仓库/命令失败返回 null，快照钩子静默跳过）
- * rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目
+ * -uall 逐条枚举未跟踪文件（不折叠目录）；rename/copy 条目在 -z 下占两段且顺序反转（新路径在前），两个路径均产出条目
  * 全程异步：同步 git 子进程在大仓库会冻结主进程事件循环
  */
 export async function captureShellGitState(root?: string): Promise<ShellGitDirtyState | null> {
@@ -243,10 +243,10 @@ export async function captureShellGitState(root?: string): Promise<ShellGitDirty
     const topLevel = path.resolve(topLevelOut.trim());
     const { stdout: output } = await execFileAsync(
       'git',
-      ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z'],
+      ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall'],
       { cwd: root, encoding: 'utf-8', timeout: 3000, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
     );
-    // info -z 以 NUL 分段；rename/copy 占两段（新路径在前），两段均产出条目
+    // info -uall 逐条枚举未跟踪文件（不再折叠为目录条目）；-z 以 NUL 分段；rename/copy 占两段（新路径在前）
     const segments = output.split('\0');
     const repoRels: string[] = [];
     for (let i = 0; i < segments.length; i++) {
@@ -255,11 +255,19 @@ export async function captureShellGitState(root?: string): Promise<ShellGitDirty
         continue;
       }
       const xy = seg.slice(0, 2);
-      repoRels.push(decodeGitPorcelainPath(seg.slice(3)));
+      // 目录结尾带 / 的记录为嵌套仓库/目录条目，不产出文件条目
+      const decoded = decodeGitPorcelainPath(seg.slice(3));
+      if (!decoded || decoded.endsWith('/')) {
+        continue;
+      }
+      repoRels.push(decoded);
       if (xy.includes('R') || xy.includes('C')) {
         const origin = segments[i + 1];
         if (origin) {
-          repoRels.push(decodeGitPorcelainPath(origin));
+          const decodedOrigin = decodeGitPorcelainPath(origin);
+          if (decodedOrigin && !decodedOrigin.endsWith('/')) {
+            repoRels.push(decodedOrigin);
+          }
         }
         i += 1;
       }

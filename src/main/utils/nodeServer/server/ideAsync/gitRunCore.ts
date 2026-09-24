@@ -23,6 +23,8 @@ export const GIT_NETWORK_TIMEOUT_MS = 120_000;
  */
 export function buildGitEnv(): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
+	// 关闭可选索引锁：status 等只读命令不再尝试获取索引锁，避免与其他 git 进程竞争锁导致阻塞
+	env.GIT_OPTIONAL_LOCKS = '0';
 	const minGitCmdDir = getMinGitCmdDirIfExists();
 	if (minGitCmdDir) {
 		const delimiter = path.delimiter;

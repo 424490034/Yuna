@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
-import { ScmChangeRow } from './ScmChangeRow';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmWriteActions } from '../../hooks/useScmWriteActions';
@@ -17,6 +17,7 @@ type Props = {
 	branch: string;
 	staged: string[];
 	unstaged: string[];
+	untracked: string[];
 	conflicts: string[];
 	/** 路径 → { xy, label }（行徽标真实状态源） */
 	pathStatus: GitPathStatusMap;
@@ -54,6 +55,7 @@ export function ScmMainGroup({
 	branch,
 	staged,
 	unstaged,
+	untracked,
 	conflicts,
 	pathStatus,
 	branchList,
@@ -104,7 +106,7 @@ export function ScmMainGroup({
 
 	/** 提交：留空自动生成；暂存区为空时先全量暂存；成功后重置历史浏览态 */
 	const handleCommit = async () => {
-		const allChanges = [...staged, ...unstaged];
+		const allChanges = [...staged, ...unstaged, ...untracked];
 		if (allChanges.length === 0 && conflicts.length === 0) {
 			return;
 		}
@@ -184,7 +186,7 @@ export function ScmMainGroup({
 	}, [renaming, actions]);
 
 	/** 组头提交 icon：与提交按钮同条件禁用（无变更或 busy） */
-	const commitDisabled = actions.busy || (staged.length === 0 && unstaged.length === 0 && conflicts.length === 0);
+	const commitDisabled = actions.busy || (staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0);
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -376,44 +378,46 @@ export function ScmMainGroup({
 				<button
 					type="button"
 					className="ref-scm-commit-btn"
-					disabled={actions.busy || (staged.length === 0 && unstaged.length === 0 && conflicts.length === 0)}
+					disabled={actions.busy || (staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0)}
 					onClick={() => void handleCommit()}
 				>
 					{t('scm.commit')}
 				</button>
 			</div>
-			{/* 三分区变更列表（组头点击可折叠/展开） */}
+			{/* 四分区变更列表（组头点击可折叠/展开；分区内为文件夹树） */}
 			{conflicts.length > 0 ? (
 				<>
 					{sectionHead('conflict', t('scm.conflicts'), conflicts.length)}
-					{!collapsedSections.conflict
-						? conflicts.map((rel) => (
-								<ScmChangeRow key={`c-${rel}`} rel={rel} xy={pathStatus[rel]?.xy ?? 'UU'} section="conflict" actions={rowActions} />
-							))
-						: null}
+					{!collapsedSections.conflict ? (
+						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} />
+					) : null}
 				</>
 			) : null}
 			{staged.length > 0 ? (
 				<>
 					{sectionHead('staged', t('scm.staged'), staged.length)}
-					{!collapsedSections.staged
-						? staged.map((rel) => (
-								<ScmChangeRow key={`s-${rel}`} rel={rel} xy={pathStatus[rel]?.xy ?? 'M.'} section="staged" actions={rowActions} />
-							))
-						: null}
+					{!collapsedSections.staged ? (
+						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} />
+					) : null}
 				</>
 			) : null}
 			{unstaged.length > 0 ? (
 				<>
 					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length)}
-					{!collapsedSections.unstaged
-						? unstaged.map((rel) => (
-								<ScmChangeRow key={`u-${rel}`} rel={rel} xy={pathStatus[rel]?.xy ?? '?.M'} section="unstaged" actions={rowActions} />
-							))
-						: null}
+					{!collapsedSections.unstaged ? (
+						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} />
+					) : null}
 				</>
 			) : null}
-			{staged.length === 0 && unstaged.length === 0 && conflicts.length === 0 ? (
+			{untracked.length > 0 ? (
+				<>
+					{sectionHead('untracked', t('scm.untracked'), untracked.length)}
+					{!collapsedSections.untracked ? (
+						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} />
+					) : null}
+				</>
+			) : null}
+			{staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0 ? (
 				<div className="ref-scm-empty">{t('app.gitNoChanges')}</div>
 			) : null}
 				</>
