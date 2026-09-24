@@ -60,7 +60,17 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 		<div
 			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''}`}
 			// info 点击行打开 HEAD diff（只读对比；打开普通文件经右键菜单）
+			// info 键盘可达：Enter/Space 等价点击（Space 阻止滚动默认行为）
+			role="button"
+			tabIndex={0}
+			aria-label={rel}
 			onClick={() => actions.openChange(rel)}
+			onKeyDown={(e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					actions.openChange(rel);
+				}
+			}}
 			onContextMenu={(e) => {
 				e.preventDefault();
 				e.stopPropagation();

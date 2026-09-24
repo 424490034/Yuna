@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { decodeTextBuffer, encodeTextBuffer } from '../../../aiRuntime/core/textEncoding';
 import { runRgSearch, type RgSearchParams } from './searchRgCore';
+import { buildReplacer, isPathInsideRoot, resolveDirUnderRoot } from './contentSearchCore';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
 import { MAIN_ROOT_KEY } from '../../types/ide/workspaceFolders';
@@ -97,78 +98,6 @@ function resolveSearchRoots(rootKeys?: string[]): Array<{ rootKey: string; absPa
 	return all.filter((f) => rootKeys.includes(f.rootKey));
 }
 
-/** preserveCase：按原匹配形态套用替换文本（全大写/首字母大写/原样） */
-function applyPreserveCase(matched: string, replacement: string): string {
-	if (!matched || !replacement) {
-		return replacement;
-	}
-	if (matched.length > 1 && matched === matched.toUpperCase() && matched !== matched.toLowerCase()) {
-		return replacement.toUpperCase();
-	}
-	if (matched[0] === matched[0].toUpperCase() && matched[0] !== matched[0].toLowerCase()) {
-		return replacement.charAt(0).toUpperCase() + replacement.slice(1);
-	}
-	return replacement;
-}
-
-/** 正则替换的 replacement 语义（$1 组引用由 String.replace 原生支持） */
-function buildReplacer(query: string, opts: ContentSearchOptions): (text: string) => { text: string; count: number } {
-	const flags = `g${opts.matchCase ? '' : 'i'}${opts.wholeWord ? '' : ''}`;
-	if (opts.isRegex) {
-		let re: RegExp;
-		try {
-			re = new RegExp(query, flags.endsWith('g') ? flags : `${flags}g`);
-		} catch {
-			return (text) => ({ text, count: 0 });
-		}
-		const replacement = String((opts as unknown as { replacement?: unknown }).replacement ?? '');
-		const preserve = opts.preserveCase === true;
-		return (text) => {
-			const matches = text.match(new RegExp(re.source, flags.replace('g', '')));
-			const count = matches?.length ?? 0;
-			// info $1 组引用需对单匹配先做非全局 replace 展开（函数形式不解析 $ 占位）
-			const reNonGlobal = new RegExp(re.source, flags.replace('g', ''));
-			return {
-				text: count > 0
-					? text.replace(re, (m) => (preserve ? applyPreserveCase(m, m.replace(reNonGlobal, replacement)) : m.replace(reNonGlobal, replacement)))
-					: text,
-				count,
-			};
-		};
-	}
-	const needle = query;
-	const replacement = String((opts as unknown as { replacement?: unknown }).replacement ?? '');
-	const preserve = opts.preserveCase === true;
-	return (text) => {
-		if (!needle) {
-			return { text, count: 0 };
-		}
-		// 文本模式大小写折叠：不区分大小写时按小写 needle 定位逐段替换（保留原文其余部分）
-		if (!opts.matchCase) {
-			const lowerText = text.toLowerCase();
-			const lowerNeedle = needle.toLowerCase();
-			let idx = lowerText.indexOf(lowerNeedle);
-			if (idx < 0) {
-				return { text, count: 0 };
-			}
-			const parts: string[] = [];
-			let count = 0;
-			let cursor = 0;
-			while (idx >= 0) {
-				const matched = text.slice(idx, idx + needle.length);
-				parts.push(text.slice(cursor, idx), preserve ? applyPreserveCase(matched, replacement) : replacement);
-				count += 1;
-				cursor = idx + needle.length;
-				idx = lowerText.indexOf(lowerNeedle, cursor);
-			}
-			parts.push(text.slice(cursor));
-			return { text: parts.join(''), count };
-		}
-		const count = text.split(needle).length - 1;
-		return { text: count > 0 ? text.split(needle).join(replacement) : text, count };
-	};
-}
-
 /** /ide/content-search/rpc 入口 */
 export default async function (props: Props): Promise<IdeContentSearchResp> {
 	const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -196,8 +125,12 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 			roots.map(async (root) => {
 				const dir =
 					opts.dirScope && opts.dirScope.dirRel
-						? path.join(root.absPath, opts.dirScope.dirRel.replace(/\\/g, '/'))
+						? resolveDirUnderRoot(root.absPath, opts.dirScope.dirRel)
 						: root.absPath;
+				// 目录范围守卫：绝对路径/'..' 穿越解析失败时跳过该根（不 spawn rg）
+				if (dir === null) {
+					return;
+				}
 				const params: RgSearchParams = {
 					directory: dir,
 					query: opts.query,
@@ -270,8 +203,10 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 			if (!root || !rel) {
 				continue;
 			}
-			const abs = path.resolve(root.absPath, rel);
-			if (!abs.startsWith(path.resolve(root.absPath))) {
+			// 路径守卫：解析后必须仍在该根内（含 win32 大小写与兄弟前缀判定）
+			const rootAbs = path.resolve(root.absPath);
+			const abs = path.resolve(rootAbs, rel);
+			if (!isPathInsideRoot(rootAbs, abs)) {
 				continue;
 			}
 			try {

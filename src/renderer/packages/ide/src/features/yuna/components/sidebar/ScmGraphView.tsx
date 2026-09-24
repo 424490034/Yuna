@@ -117,6 +117,8 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 	const [detailLoading, setDetailLoading] = useState(false);
 	// 提交行右键菜单（hash = 目标提交）
 	const [commitMenu, setCommitMenu] = useState<{ x: number; y: number; hash: string } | null>(null);
+	// 详情请求竞态守卫（hash = 最新一次展开请求；过期响应静默丢弃）
+	const detailReqRef = useRef<string | null>(null);
 	// 从提交创建分支弹窗（hash = 起点）与分支名草稿
 	const [branchDraftFor, setBranchDraftFor] = useState<string | null>(null);
 	const [branchNameDraft, setBranchNameDraft] = useState('');
@@ -175,7 +177,7 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 		}
 	}, [loading, hasMore, loadPage]);
 
-	/** 行点击：展开/收起提交变更文件（懒加载 showCommit） */
+	/** 行点击：展开/收起提交变更文件（懒加载 showCommit；竞态失效静默丢弃过期响应） */
 	const toggleDetail = useCallback(
 		async (hash: string) => {
 			if (expandedHash === hash) {
@@ -187,18 +189,31 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 			if (!shell) {
 				return;
 			}
+			detailReqRef.current = hash;
 			setDetailLoading(true);
 			try {
 				const r = (await shell.invoke('git:showCommit', hash, rootKey)) as {
 					ok?: boolean;
 					files?: CommitFileEntry[];
 				};
+				if (detailReqRef.current !== hash) {
+					return;
+				}
 				setCommitFiles(Array.isArray(r?.files) ? r.files : []);
+			} catch {
+				// 竞态失效静默返回；当前请求失败则清空列表并提示
+				if (detailReqRef.current !== hash) {
+					return;
+				}
+				setCommitFiles([]);
+				onActionError?.(t('scm.errAction'));
 			} finally {
-				setDetailLoading(false);
+				if (detailReqRef.current === hash) {
+					setDetailLoading(false);
+				}
 			}
 		},
-		[expandedHash, shell, rootKey],
+		[expandedHash, shell, rootKey, onActionError, t],
 	);
 
 	/** 提交行信息（相对时间简化为日期） */
@@ -210,37 +225,45 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 	};
 
-	/** cherry-pick / revert / 签出等提交动作（冲突降级为错误提示引导终端处理） */
+	/** cherry-pick / revert / 签出等提交动作（冲突降级为错误提示引导终端处理；异常统一提示） */
 	const runCommitAction = useCallback(
 		async (action: 'git:cherryPick' | 'git:revertCommit' | 'git:checkoutCommit', hash: string) => {
 			if (!shell) {
 				return;
 			}
-			const r = (await shell.invoke(action, hash, rootKey)) as {
-				ok?: boolean;
-				error?: string;
-				conflicts?: string[];
-				detail?: string;
-			};
-			if (!r?.ok) {
-				onActionError?.(r?.error === 'conflict' ? t('scm.conflictHint') : r?.detail || r?.error || t('scm.errAction'));
-				return;
+			try {
+				const r = (await shell.invoke(action, hash, rootKey)) as {
+					ok?: boolean;
+					error?: string;
+					conflicts?: string[];
+					detail?: string;
+				};
+				if (!r?.ok) {
+					onActionError?.(r?.error === 'conflict' ? t('scm.conflictHint') : r?.detail || r?.error || t('scm.errAction'));
+					return;
+				}
+				onActionDone?.();
+			} catch {
+				onActionError?.(t('scm.errAction'));
 			}
-			onActionDone?.();
 		},
 		[shell, rootKey, onActionError, onActionDone, t],
 	);
 
-	/** 复制提交 ID / 提交消息到剪贴板（成功轻提示） */
+	/** 复制提交 ID / 提交消息到剪贴板（成功轻提示；失败走错误 toast） */
 	const copyCommitField = useCallback(
 		async (text: string, successMsg: string) => {
 			if (!shell) {
 				return;
 			}
-			await shell.invoke('clipboard:writeText', text);
-			onActionInfo?.(successMsg);
+			try {
+				await shell.invoke('clipboard:writeText', text);
+				onActionInfo?.(successMsg);
+			} catch {
+				onActionError?.(t('scm.errAction'));
+			}
 		},
-		[shell, onActionInfo],
+		[shell, onActionInfo, onActionError, t],
 	);
 
 	/** 从提交创建分支（弹窗提交；起点为该提交 hash） */
@@ -328,7 +351,16 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 								>
 									<div
 										className={`ref-scm-graph-row ${expandedHash === commit.hash ? 'is-expanded' : ''}`}
+										// info 键盘可达：Enter/Space 等价点击展开/收起（Space 阻止滚动默认行为）
+										role="button"
+										tabIndex={0}
 										onClick={() => void toggleDetail(commit.hash)}
+										onKeyDown={(e) => {
+											if (e.key === 'Enter' || e.key === ' ') {
+												e.preventDefault();
+												void toggleDetail(commit.hash);
+											}
+										}}
 										onContextMenu={(e) => {
 											e.preventDefault();
 											e.stopPropagation();
