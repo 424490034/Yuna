@@ -271,8 +271,11 @@ const createYunaWindow = (opts: {
   win.once('closed', () => cleanupEntry(entry));
   // info blank editor 布局窗口显式注册空根：工作区 RPC 按窗口解析（不回落全局，保持独立空态）；
   // info agent 布局窗口不注册（回落全局快照，新建窗口/复用窗口跟随全局项目的存量语义不变）
+  // info seed 携带 projectPath 时创建即注册真根：打开目标决策立即感知持有关系，
+  // 渲染层完成 workspace:openPath 前（生产冷启动数秒）重复点击命中聚焦而非重复建窗
   if (opts.blank && opts.kind === 'layout' && opts.surface === 'editor') {
-    registerWindowRoot(yunaWinId, null);
+    const seedProjectPath = opts.extraParams?.projectPath?.trim();
+    registerWindowRoot(yunaWinId, seedProjectPath ? path.resolve(seedProjectPath) : null);
   }
   // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 同款）：
   // 拦截本窗口 embedder 层新窗口请求：Google 登录 URL 强拦截外开；
@@ -298,10 +301,19 @@ const createYunaWindow = (opts: {
       extraParams: opts.extraParams,
     }),
   );
-  win.once('ready-to-show', () => {
+  // info ready-to-show 兜底：生产环境 GPU/驱动差异下首帧事件可能显著延迟或丢失，
+  // show:false 窗口创建后不可见却已占据注册表（复用聚焦会命中不可见窗），3s 强制兜底显示
+  let windowShown = false;
+  const showWindowOnce = (): void => {
+    if (windowShown || win.isDestroyed()) {
+      return;
+    }
+    windowShown = true;
     win.show();
     win.focus();
-  });
+  };
+  win.once('ready-to-show', showWindowOnce);
+  setTimeout(showWindowOnce, 3000);
   // info 布局变更推送（渲染层 subscribeLayout 消费；resize/move 高频防抖 150ms）
   let layoutNotifyTimer: NodeJS.Timeout | null = null;
   const notifyLayout = (): void => {
