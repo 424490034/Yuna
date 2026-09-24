@@ -388,6 +388,130 @@ export function insertFileChipAtCaret(root: HTMLElement, relPath: string, segId:
 	h.onStructureChange();
 }
 
+/**
+ * 「添加到对话」光标感知数据源（模块级单例）：
+ * 记录最后聚焦的富文本输入框与其光标快照。右键菜单/菜单项点击会让 composer
+ * 失焦甚至清掉选区（activeElement 与 selection 均不可靠），必须靠聚焦期快照。
+ */
+let lastFocusedRich: { root: HTMLElement; range: Range | null } | null = null;
+let richFocusTrackingInstalled = false;
+
+/** 读取 root 内当前光标 Range（不在 root 内返回 null） */
+function currentRangeIn(root: HTMLElement): Range | null {
+	const sel = window.getSelection();
+	if (!sel || sel.rangeCount === 0) {
+		return null;
+	}
+	const r = sel.getRangeAt(0);
+	return root.contains(r.startContainer) ? r.cloneRange() : null;
+}
+
+/** 安装全局跟踪（幂等）：selectionchange 跟手更新快照；聚焦其他可输入元素时清除记录 */
+export function installRichFocusTracking(): void {
+	if (richFocusTrackingInstalled || typeof document === 'undefined') {
+		return;
+	}
+	richFocusTrackingInstalled = true;
+	document.addEventListener('selectionchange', () => {
+		const active = document.activeElement;
+		if (
+			lastFocusedRich &&
+			active instanceof HTMLElement &&
+			active === lastFocusedRich.root
+		) {
+			lastFocusedRich.range = currentRangeIn(lastFocusedRich.root);
+		}
+	});
+	document.addEventListener('focusin', (e) => {
+		const t = e.target as HTMLElement | null;
+		if (!t || !lastFocusedRich) {
+			return;
+		}
+		// info 聚焦到其他可输入元素（input/textarea/别的 contenteditable）视为离开编辑器；
+		// info 聚焦到按钮等不可输入元素（右键菜单项）不清除，快照保留供插入使用
+		const isOtherTextInput =
+			t instanceof HTMLInputElement ||
+			t instanceof HTMLTextAreaElement ||
+			(t.isContentEditable && t !== lastFocusedRich.root);
+		if (isOtherTextInput) {
+			lastFocusedRich = null;
+		}
+	});
+}
+
+/** 标记某富文本输入框获得焦点（ComposerRichInput onFocus 调用） */
+export function markRichRootFocused(root: HTMLElement): void {
+	lastFocusedRich = { root, range: currentRangeIn(root) };
+}
+
+/**
+ * 取「添加到对话」应使用的插入光标：
+ * live=当前 selection 仍在该 root 内（右键未清场）；否则回落失焦前快照。
+ * 快照的 DOM 引用已随重渲染失效（root 不再包含其容器）时返回 null，由调用方回落追加末尾
+ */
+export function getComposerCaretSnapshot(root: HTMLElement): Range | null {
+	const live = currentRangeIn(root);
+	if (live) {
+		return live;
+	}
+	if (lastFocusedRich && lastFocusedRich.root === root) {
+		const snap = lastFocusedRich.range;
+		if (snap && root.contains(snap.startContainer)) {
+			return snap;
+		}
+	}
+	return null;
+}
+
+/**
+ * 在光标处行内插入文件/目录引用 chip（「添加到对话」光标感知路径）：
+ * 与 @ 提及选文件后的行内语义一致（chip + 尾随空格，不强制换行）；
+ * presetRange 为失焦前快照（composer 已失焦时由调用方传入）；
+ * 无可用光标时返回 false，由调用方回落追加末尾默认行为
+ */
+export function insertInlineChipReferenceAtCaret(
+	root: HTMLElement,
+	relPath: string,
+	segId: string,
+	h: FileChipDomHandlers,
+	isDirectory?: boolean,
+	presetRange?: Range | null
+): boolean {
+	const sel = window.getSelection();
+	if (!sel) {
+		return false;
+	}
+	let range: Range;
+	if (presetRange) {
+		range = presetRange;
+	} else {
+		if (sel.rangeCount === 0) {
+			return false;
+		}
+		const cur = sel.getRangeAt(0);
+		if (!root.contains(cur.startContainer)) {
+			return false;
+		}
+		range = cur;
+	}
+	const insertRange = range.cloneRange();
+	insertRange.collapse(true);
+	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory);
+	insertRange.insertNode(chip);
+	// info 与 @ 提及一致：chip 后补尾随空格，正文与引用在文本上天然分隔
+	const pad = document.createTextNode(' ');
+	chip.after(pad);
+	// info 失焦插入后恢复编辑器焦点并把光标落到 chip 之后，用户可无缝继续输入
+	root.focus();
+	const nr = document.createRange();
+	nr.setStartAfter(pad);
+	nr.collapse(true);
+	sel.removeAllRanges();
+	sel.addRange(nr);
+	h.onStructureChange();
+	return true;
+}
+
 /** 将当前 @查询 替换为静态提及文本（如 @Branch） */
 export function applyStaticMentionInsert(root: HTMLElement, insertText: string, h: FileChipDomHandlers): void {
 	const r = findAtMentionDomRange(root);
@@ -514,6 +638,19 @@ export function placeCaretAtEndOfRichRoot(root: HTMLElement): void {
 	const r = document.createRange();
 	r.selectNodeContents(root);
 	r.collapse(false);
+	sel.removeAllRanges();
+	sel.addRange(r);
+}
+
+/** 光标定位到 root 内容开头（历史 ↑ 导航后定位行首，保证连续 ↑ 继续切换） */
+export function placeCaretAtStartOfRichRoot(root: HTMLElement): void {
+	const sel = window.getSelection();
+	if (!sel) {
+		return;
+	}
+	const r = document.createRange();
+	r.selectNodeContents(root);
+	r.collapse(true);
 	sel.removeAllRanges();
 	sel.addRange(r);
 }

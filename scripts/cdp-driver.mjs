@@ -273,12 +273,36 @@ async function actionEval({ call }, expression) {
   emit({ result: value });
 }
 
+// key：向当前聚焦元素派发真实键盘事件（Input.dispatchKeyEvent；isTrusted=true，
+// 触发 React 合成事件与浏览器默认行为）。用法：key ArrowUp / key Enter / key "a"
+async function actionKey({ call }, keyName) {
+  if (!keyName) {
+    emit({ ok: false, action: 'key', reason: '缺少键名' });
+    return;
+  }
+  // 常见命名键的 keyCode 映射（其余按键按 0 处理，React 只读 key 属性）
+  const KEY_CODES = {
+    ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39,
+    Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46,
+  };
+  const base = { key: keyName, windowsVirtualKeyCode: KEY_CODES[keyName] ?? 0, nativeVirtualKeyCode: KEY_CODES[keyName] ?? 0 };
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...base });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  emit({ ok: true, action: 'key', key: keyName });
+}
+
 // wait：在 Node 侧等待指定毫秒（用于等待 HMR 生效 / 界面加载）
 async function actionWait(ms) {
   const n = Number(ms);
   const delay = Number.isFinite(n) && n >= 0 ? n : 1000;
   await new Promise((resolve) => setTimeout(resolve, delay));
   emit({ waitedMs: delay });
+}
+
+// front：将页面带到前台（Page.bringToFront），避免隐藏窗口的定时器节流干扰 UI 观测
+async function actionFront({ call }) {
+  await call('Page.bringToFront', {});
+  emit({ ok: true, action: 'front' });
 }
 
 // ---- 入口：解析子命令与位置参数并分发 ----
@@ -313,6 +337,8 @@ for (let i = 0; i < raw.length; i += 1) {
     if (action === 'dblclick') return await actionDblClick(client, args[0]);
     if (action === 'fill') return await actionFill(client, args[0], args[1] || '');
     if (action === 'eval') return await actionEval(client, args.join(' '));
+    if (action === 'key') return await actionKey(client, args[0]);
+    if (action === 'front') return await actionFront(client);
     emit({ error: `未知子命令：${action}` });
     process.exit(1);
   } finally {

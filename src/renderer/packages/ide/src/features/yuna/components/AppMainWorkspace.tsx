@@ -114,7 +114,7 @@ import {
   segmentsTrimmedEmpty,
   userMessageToSegments,
 } from '../utils/composerSegments';
-import { isImagePath, partsToSegments, type UserMessagePart } from '../utils/messageParts';
+import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import {
   computeComposerContextUsedEstimate,
   DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
@@ -192,6 +192,7 @@ import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
+import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
@@ -1999,6 +2000,9 @@ function AppMainWorkspaceInner() {
     plusMenuOpen,
   });
 
+  // info 对话输入历史（↑/↓ 切换最近输入；发送成功时 push，keydown 时 browse）
+  const composerInputHistory = useComposerInputHistory();
+
   /** 图片上传可用性：当前默认模型启用多模态（视觉）时可用 */
   const imageUploadSupported = isModelVisionEnabled(defaultModel);
   /** 图片选择防重入状态（hero/stacked 按钮 + 菜单共用） */
@@ -3268,6 +3272,10 @@ function AppMainWorkspaceInner() {
       ...(autoCreatedThreadId ? { threadId: autoCreatedThreadId } : null),
       segments,
     });
+    // info 发送成功记录输入历史（结构化 parts：chip 随历史恢复；内联重发不计入）
+    if (resendIdx === null) {
+      composerInputHistory.push(segmentsToParts(segments));
+    }
   };
 
   /** 发送当前输入（支持文本覆盖与发送选项） */
@@ -5467,6 +5475,7 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommandKeyDown: slashCommand.handleSlashKeyDown,
       atMentionKeyDown: atMention.handleAtKeyDown,
+      onComposerHistory: composerInputHistory.browse,
       onPickImages: onPickComposerImages,
       imageUploadSupported,
       pickingImages: pickingComposerImages,
@@ -5503,6 +5512,7 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommand.handleSlashKeyDown,
       atMention.handleAtKeyDown,
+      composerInputHistory,
       onPickComposerImages,
       imageUploadSupported,
       pickingComposerImages,
@@ -6270,19 +6280,21 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  /** Composer 动作集合（发送/中止/新建/打开文件） */
+  /** Composer 动作集合（发送/中止/新建/打开文件/输入历史浏览） */
   const composerActions = useMemo(
     () => ({
       onSend: composerInvokeSend,
       onAbort,
       onNewThread: composerInvokeNewThread,
       onExplorerOpenFile: composerExplorerOpenRel,
+      onComposerHistory: composerInputHistory.browse,
     }),
     [
       composerInvokeSend,
       onAbort,
       composerInvokeNewThread,
       composerExplorerOpenRel,
+      composerInputHistory,
     ],
   );
 

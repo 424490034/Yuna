@@ -10,6 +10,9 @@ import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
 import { type ComposerSegment, type PersistedComposerAttachment } from '../../utils/composerSegments';
+import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
+import { isCaretAtFirstLineOf, isCaretAtLastLineOf } from '../../hooks/useComposerInputHistory';
+import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
 import { useI18n } from '../../i18n';
 import {
 	IconArrowUp,
@@ -76,6 +79,8 @@ interface ChatComposerProps {
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	slashCommandKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	atMentionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
+	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
+	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
 }
 
 export function ChatComposer({
@@ -124,6 +129,7 @@ export function ChatComposer({
 	setInlineResendSegments,
 	slashCommandKeyDown,
 	atMentionKeyDown,
+	onComposerHistory,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const injected = useContext(ComposerActionsContext);
@@ -167,6 +173,39 @@ export function ChatComposer({
 			e.preventDefault();
 			setResendFromUserIndex(null);
 			setInlineResendSegments([]);
+			return;
+		}
+		// info 输入历史浏览（↑ 首行取更旧 / ↓ 末行回退）：菜单未消费且历史回调存在时接管；
+		// info 结构化 parts 模型：@文件/图片/skill/command chip 随历史完整恢复（partsToSegments 重建）；
+		// info DOM 直写替换整段内容（ComposerRichInput 聚焦态受控写回白名单不含历史替换语义，
+		// 走 setSegments 会被 useLayoutEffect 拦截），写回后经 onStructureChange 回读同步共享状态；
+		// info 光标规则：↑ 后定位内容开头（连续 ↑ 继续切换）、↓ 后定位末尾；
+		// info 空数组返回值表示回到末端空态（清空输入）
+		if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !awaitingReply) {
+			const historyFn = onComposerHistory ?? injected?.onComposerHistory;
+			const root = richRef.current;
+			if (historyFn && root) {
+				const atBoundary =
+					e.key === 'ArrowUp' ? isCaretAtFirstLineOf(root) : isCaretAtLastLineOf(root);
+				if (atBoundary) {
+					const hit = historyFn(e.key === 'ArrowUp' ? 1 : -1, segmentsToParts(segments));
+					if (hit !== null) {
+						e.preventDefault();
+						const hitSegments = partsToSegments(hit);
+						writeSegmentsToRoot(root, hitSegments, {
+							onPreview: (rel) => onExplorerOpenFileFn(rel),
+							onStructureChange: () => setSegments(readSegmentsFromRoot(root)),
+						});
+						setSegments(readSegmentsFromRoot(root));
+						if (e.key === 'ArrowUp') {
+							placeCaretAtStartOfRichRoot(root);
+						} else {
+							placeCaretAtEndOfRichRoot(root);
+						}
+					}
+					return;
+				}
+			}
 			return;
 		}
 		if (e.key === 'Tab' && e.shiftKey) {
