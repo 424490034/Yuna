@@ -172,6 +172,17 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 		[t]
 	);
 
+	/** 单轮硬超时档位（0=不限制；纯墙钟末级兜底，超出即中止本轮） */
+	const roundHardTimeoutOptions = useMemo(
+		() => [
+			{ value: '0', label: t('agentSettings.roundHardTimeoutUnlimited') },
+			{ value: '1800000', label: t('agentSettings.roundHardTimeout30m') },
+			{ value: '3600000', label: t('agentSettings.roundHardTimeout1h') },
+			{ value: '7200000', label: t('agentSettings.roundHardTimeout2h') },
+		],
+		[t]
+	);
+
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
 			{behavior ? (
@@ -398,6 +409,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 						}}
 					/>
 				</div>
+				{/* info 单轮硬超时：整轮墙钟末级兜底（默认不限制）；长任务被中途掐断时可放宽或关闭 */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.roundHardTimeoutLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.roundHardTimeoutDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.roundHardTimeoutLabel')}
+						value={String(v.roundHardTimeoutMs ?? 0)}
+						onChange={(next) => patch({ roundHardTimeoutMs: Number(next) })}
+						options={roundHardTimeoutOptions}
+					/>
+				</label>
 			</div>
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">

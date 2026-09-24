@@ -219,6 +219,7 @@ export function useSettingsPersistence(
 				mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
 				backgroundForkAgent: agentCustomization.backgroundForkAgent,
 				maxToolRounds: agentCustomization.maxToolRounds,
+				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				memoryExtraction: agentCustomization.memoryExtraction,
