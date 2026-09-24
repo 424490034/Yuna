@@ -103,6 +103,14 @@ export class IdeAsyncJobManagerCore {
   private disposed = false;
   /** 投递推进中标志（防重入：多个 settle 相继触发时同一队头条目只投递一次） */
   private delivering = false;
+  /** 已确认（抑制自动投递）的任务 id 集：前台快照/竞速已把结果交给模型 */
+  private readonly acknowledgedJobs = new Set<string>();
+  /** 模型正在盯（轮询）的任务 id 集：盯住期间不自动投递，避免与前台读取重复 */
+  private readonly watchedJobs = new Set<string>();
+  /** watch 抑制窗口定时器（到期自动解抑并补投递） */
+  private readonly watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 任务结算 Promise（consumeJobResultWhenSettled 结算挂钩子用） */
+  private readonly jobPromises = new Map<string, Promise<void>>();
 
   constructor(options: IdeAsyncJobManagerOptions) {
     this.opts = {
@@ -150,8 +158,9 @@ export class IdeAsyncJobManagerCore {
       ...(input.modelId ? { modelId: input.modelId } : {}),
     };
     this.jobs.set(job.id, job);
-    // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算
-    void input
+    // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算。
+    // info 结算 Promise 登记入表：consumeJobResultWhenSettled 需在其结算后消费结果
+    const jobPromise = input
       .run(job.abortController.signal)
       .then((text) => {
         job.status = 'completed';
@@ -169,6 +178,8 @@ export class IdeAsyncJobManagerCore {
       .finally(() => {
         this.settle(job);
       });
+    this.jobPromises.set(job.id, jobPromise);
+    void jobPromise;
     return job;
   }
 
@@ -191,18 +202,50 @@ export class IdeAsyncJobManagerCore {
     if (job.status === 'cancelled') {
       return;
     }
+    // info 统一门闸入队：被抑制（已确认/盯住/已消费）时跳过，解除抑制后由 resume/窗口到期补投递
+    this.enqueueDeliveryIfEligible(job.id);
+  }
+
+  /** 结算行的投递载荷（自包含快照，job 行回收后仍可投递） */
+  private buildDeliveryInfo(job: IdeAsyncJob): IdeAsyncJobDeliveryInfo {
+    const status: 'completed' | 'failed' =
+      job.status === 'completed' ? 'completed' : 'failed';
+    return {
+      jobId: job.id,
+      threadId: job.threadId,
+      type: job.type,
+      status,
+      startTime: job.startTime,
+      label: job.label,
+      ...(job.modelId ? { modelId: job.modelId } : {}),
+    };
+  }
+
+  /**
+   * 统一投递入队门闸：仅当任务已结算、结果未被消费、未被抑制、且不在队列中时入队。
+   * settle / resumeDeliveries / watch 窗口到期 / 消费钩子共用，保证「恰好一次」。
+   */
+  private enqueueDeliveryIfEligible(jobId: string): void {
+    if (this.disposed) {
+      return;
+    }
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      return;
+    }
+    if (job.status !== 'completed' && job.status !== 'failed') {
+      return;
+    }
+    if (this.isDeliverySuppressed(jobId)) {
+      return;
+    }
+    if (this.pendingDeliveries.some((d) => d.info.jobId === jobId)) {
+      return;
+    }
     const text =
       job.status === 'completed' ? (job.resultText ?? '') : (job.errorText ?? '');
     this.pendingDeliveries.push({
-      info: {
-        jobId: job.id,
-        threadId: job.threadId,
-        type: job.type,
-        status: settledStatus,
-        startTime: job.startTime,
-        label: job.label,
-        ...(job.modelId ? { modelId: job.modelId } : {}),
-      },
+      info: this.buildDeliveryInfo(job),
       text,
       attempt: 0,
     });
@@ -216,7 +259,12 @@ export class IdeAsyncJobManagerCore {
     if (this.delivering) {
       return;
     }
-    const entry = this.pendingDeliveries[0];
+    let entry = this.pendingDeliveries[0];
+    // info 抑制感知：队头条目已被消费/确认/盯住时直接出队跳过，不进入投递
+    while (entry && this.isDeliverySuppressed(entry.info.jobId)) {
+      this.pendingDeliveries.shift();
+      entry = this.pendingDeliveries[0];
+    }
     if (!entry) {
       return;
     }
@@ -277,6 +325,9 @@ export class IdeAsyncJobManagerCore {
     const timer = setTimeout(() => {
       this.evictionTimers.delete(jobId);
       this.jobs.delete(jobId);
+      this.jobPromises.delete(jobId);
+      this.acknowledgedJobs.delete(jobId);
+      this.unwatchJob(jobId);
     }, delayMs);
     this.evictionTimers.set(jobId, timer);
   }
@@ -309,8 +360,166 @@ export class IdeAsyncJobManagerCore {
     if (idx >= 0) {
       this.pendingDeliveries.splice(idx, 1);
     }
+    // info 消费即解除既有抑制（确认/盯住），改调 consumed 短窗口回收
+    this.acknowledgedJobs.delete(jobId);
+    this.unwatchJob(jobId);
     this.scheduleEviction(jobId, this.opts.consumedEvictionMs, true);
     return true;
+  }
+
+  /** 投递是否被抑制（已消费 / 已确认 / 模型正在盯） */
+  isDeliverySuppressed(jobId: string): boolean {
+    return (
+      this.jobs.get(jobId)?.delivered === true ||
+      this.acknowledgedJobs.has(jobId) ||
+      this.watchedJobs.has(jobId)
+    );
+  }
+
+  /**
+   * 标记任务被模型盯住（前台轮询）：盯住期间不自动投递（避免与前台读取重复）。
+   * watch 有界窗口（WATCH_WINDOW_MS），到期自动解抑；若任务已结算且未消费则补投递。
+   */
+  watchJobs(jobIds: string[]): number {
+    let added = 0;
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (!jobId || this.watchedJobs.has(jobId)) {
+        continue;
+      }
+      this.watchedJobs.add(jobId);
+      added += 1;
+      const timer = this.watchTimers.get(jobId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      // info 抑制窗口取 retention 的一半（必须小于 retention：到期补投递需赶在任务行回收前）
+      const watchWindowMs = Math.max(1, Math.floor(this.opts.retentionMs / 2));
+      const newTimer = setTimeout(() => {
+        this.watchTimers.delete(jobId);
+        this.watchedJobs.delete(jobId);
+        // info 窗口到期：解抑后若已结算未消费则补投递（防模型盯一眼后不再读导致结果滞留）
+        this.enqueueDeliveryIfEligible(jobId);
+      }, watchWindowMs);
+      if (typeof newTimer.unref === 'function') {
+        newTimer.unref();
+      }
+      this.watchTimers.set(jobId, newTimer);
+    }
+    return added;
+  }
+
+  /** 取消盯住：清除 watch 抑制与窗口定时器；解抑后已结算未消费则补投递 */
+  unwatchJobs(jobIds: string[]): number {
+    let removed = 0;
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (this.unwatchJob(jobId)) {
+        removed += 1;
+        this.enqueueDeliveryIfEligible(jobId);
+      }
+    }
+    return removed;
+  }
+
+  /** 单条取消盯住（消费/到期/显式解抑共用） */
+  private unwatchJob(jobId: string): boolean {
+    const had = this.watchedJobs.delete(jobId);
+    const timer = this.watchTimers.get(jobId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.watchTimers.delete(jobId);
+    }
+    return had;
+  }
+
+  /**
+   * 前台竞速前抑制：从待投递队列移除并登记抑制，防止「前台已完成却仍自动投递」。
+   * 若最终转后台，调用方须 resumeDeliveries 恢复恰好一次投递。
+   */
+  acknowledgeDeliveries(jobIds: string[]): number {
+    let suppressed = 0;
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (!jobId || this.acknowledgedJobs.has(jobId)) {
+        continue;
+      }
+      this.acknowledgedJobs.add(jobId);
+      suppressed += 1;
+      const idx = this.pendingDeliveries.findIndex((d) => d.info.jobId === jobId);
+      if (idx >= 0) {
+        this.pendingDeliveries.splice(idx, 1);
+      }
+    }
+    return suppressed;
+  }
+
+  /** 消费一组已结算结果（前台快照/列表读到即消费，抑制其自动投递） */
+  consumeJobResults(jobIds: string[]): number {
+    this.acknowledgeDeliveries(jobIds);
+    let consumed = 0;
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (!jobId) {
+        continue;
+      }
+      const job = this.jobs.get(jobId);
+      if (
+        !job ||
+        job.delivered ||
+        job.status === 'running' ||
+        job.status === 'cancelled'
+      ) {
+        continue;
+      }
+      job.delivered = true;
+      this.acknowledgedJobs.delete(jobId);
+      this.unwatchJob(jobId);
+      this.scheduleEviction(jobId, this.opts.consumedEvictionMs, true);
+      consumed += 1;
+    }
+    return consumed;
+  }
+
+  /** 结算后消费：前台竞速先赢时注册，任务结算即消费结果（防竞态窗口丢消费） */
+  consumeJobResultWhenSettled(jobId: string): void {
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      return;
+    }
+    // info 先抑制：结算瞬间的入队门闸会因抑制而跳过，避免「先入队后消费」的竞态窗口
+    this.acknowledgeDeliveries([jobId]);
+    if (job.status === 'running') {
+      const promise = this.jobPromises.get(jobId);
+      if (promise) {
+        void promise.then(() => this.consumeJobResults([jobId]));
+      }
+      return;
+    }
+    this.consumeJobResults([jobId]);
+  }
+
+  /** 撤销抑制并恢复投递：真转后台时调用，保证恰好一次（前台已消费则不再投递） */
+  resumeDeliveries(jobIds: string[]): void {
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (!jobId || !this.acknowledgedJobs.delete(jobId)) {
+        continue;
+      }
+      this.enqueueDeliveryIfEligible(jobId);
+    }
+  }
+
+  /** 丢弃某线程全部待投递条目（中止/线程删除联动，防已删线程复活轮次） */
+  dropDeliveriesForThread(threadId: string): number {
+    let dropped = 0;
+    for (let i = this.pendingDeliveries.length - 1; i >= 0; i -= 1) {
+      if (this.pendingDeliveries[i].info.threadId === threadId) {
+        this.pendingDeliveries.splice(i, 1);
+        dropped += 1;
+      }
+    }
+    return dropped;
   }
 
   /** 取消任务：运行中则 abort（工作体负责终止子进程）；待投递条目一并移除 */
@@ -375,6 +584,13 @@ export class IdeAsyncJobManagerCore {
       }
     }
     this.jobs.clear();
+    this.jobPromises.clear();
+    this.acknowledgedJobs.clear();
+    for (const timer of this.watchTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.watchTimers.clear();
+    this.watchedJobs.clear();
     this.pendingDeliveries.length = 0;
   }
 }

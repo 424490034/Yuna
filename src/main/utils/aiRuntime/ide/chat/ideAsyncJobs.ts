@@ -226,6 +226,16 @@ async function pumpFollowUps(threadId: string): Promise<void> {
         followUpQueue.delete(threadId);
         return;
       }
+      // info 抑制感知：async_result 条目的任务已被消费/确认/盯住时直接出队跳过，
+      // info 不进入等待/派发（被抑制的投递不可能再唤醒会话）
+      if (
+        entry.kind === 'async_result' &&
+        entry.job &&
+        manager?.isDeliverySuppressed(entry.job.id)
+      ) {
+        queue?.shift();
+        continue;
+      }
       // info 等线程空闲：投递/steer 与运行中轮次互斥，防双轮写库交错
       while (wiring?.isThreadRunning(threadId)) {
         await new Promise((r) => setTimeout(r, 300));
@@ -254,7 +264,25 @@ export function cancelIdeAsyncJobsForThread(
   return manager?.cancelAllForThread(threadId, reason) ?? 0;
 }
 
-/** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次） */
+/** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次）+ 收敛管理器侧待投递 */
 export function dropFollowUpsForThread(threadId: string): void {
   followUpQueue.delete(threadId);
+  manager?.dropDeliveriesForThread(threadId);
+}
+
+/** 丢弃线程待派发的 async_result 条目（主对话中止联动；保留 steer；任务行仍可经 job_status 查回） */
+export function dropAsyncResultsForThread(threadId: string): void {
+  const queue = followUpQueue.get(threadId);
+  if (queue) {
+    // info 原地过滤：保持与派发泵捕获的同一数组引用（替换数组会与泵的 shift 错位，导致残留条目重复派发）
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      if (queue[i].kind === 'async_result') {
+        queue.splice(i, 1);
+      }
+    }
+    if (queue.length === 0) {
+      followUpQueue.delete(threadId);
+    }
+  }
+  manager?.dropDeliveriesForThread(threadId);
 }

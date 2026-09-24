@@ -120,6 +120,7 @@ import {
 import {
   acquireSteerSignal,
   cancelIdeAsyncJobsForThread,
+  dropAsyncResultsForThread,
   formatIdeBackgroundNotice,
   formatIdeJobRow,
   getAutoBackgroundThresholdMs,
@@ -3598,8 +3599,10 @@ export async function buildIdeToolSet(
     set['job_status'] = aiTool({
       description:
         'List background command jobs for this conversation (auto-backgrounded or async commands). ' +
+        'Background jobs auto-deliver when they finish; you never need to poll. ' +
         'Shows status (running/completed/failed/cancelled) and result text when available. ' +
-        'Results of completed jobs are also delivered automatically as new messages.',
+        'Reading a finished job (by id or via the list) consumes its result and suppresses the automatic delivery. ' +
+        'Querying a running job marks it as being watched: while watched its completion will NOT be auto-delivered (query it again for the result).',
       inputSchema: z.object({
         jobId: z
           .string()
@@ -3613,14 +3616,20 @@ export async function buildIdeToolSet(
         }
         // info 指定 id 查询单条；未指定按线程过滤列出最近任务（新任务靠前，封顶 10 条防上下文膨胀）
         if (input.jobId?.trim()) {
-          const job = mgr.get(input.jobId.trim());
+          const jobId = input.jobId.trim();
+          const job = mgr.get(jobId);
           if (!job) {
-            return `(job not found or already cleaned up: ${input.jobId.trim()})`;
+            return `(job not found or already cleaned up: ${jobId})`;
           }
           const row = formatIdeJobRow(job);
+          // info 运行中任务被模型显式盯住：登记 watch（抑制完成自动投递，防与前台读取重复）
+          if (job.status === 'running') {
+            mgr.watchJobs([jobId]);
+            return row;
+          }
           // info 终态任务的结果已被模型显式读取：标记已消费并取消自动投递，
           // 防模型二次收到相同输出后重跑已结束的命令
-          if (job.status !== 'running' && mgr.markDelivered(job.id)) {
+          if (mgr.markDelivered(jobId)) {
             return `${row}\n(result consumed via job_status; automatic delivery suppressed)`;
           }
           return row;
@@ -3628,6 +3637,13 @@ export async function buildIdeToolSet(
         const rows = mgr.list(threadId).slice(0, 10);
         if (rows.length === 0) {
           return '(no background jobs for this conversation)';
+        }
+        // info 列表即快照：已结算结果已展示给模型 → 消费（抑制其自动投递，防重复）
+        const consumedIds = rows
+          .filter((job) => job.status !== 'running' && job.status !== 'cancelled')
+          .map((job) => job.id);
+        if (consumedIds.length > 0) {
+          mgr.consumeJobResults(consumedIds);
         }
         return rows.map((job) => formatIdeJobRow(job)).join('\n\n');
       },
@@ -8173,6 +8189,7 @@ function scheduleAbortReconcile(threadId: string, delayMs = 3000): void {
     abortInteractionWaitersForThread(threadId);
     stopSubAgentTasksForThread(threadId, '主对话已中止（对账强制）');
     cancelIdeAsyncJobsForThread(threadId, '主对话已中止（对账强制）');
+    dropAsyncResultsForThread(threadId);
     // info 联动收敛会话快照条目（不收敛会让会话条目永久停在 running，
     // 渲染层子任务/会话卡片一直显示「运行中」直到重启）
     try {
@@ -8200,6 +8217,8 @@ export function abortIdeChat(threadId: string): void {
   // info 联动取消后台任务（auto-background 命令）：中止语义（会话终止即取消全部任务），
   // 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU
   cancelIdeAsyncJobsForThread(threadId, '主对话已中止');
+  // info 中止联动丢弃该线程待投递的 async_result（防「用户已中止」后仍被结果唤醒新一轮）
+  dropAsyncResultsForThread(threadId);
   // info 对账兜底：轮次若因工具悬挂未在延时窗口内收敛，强制摘除防永久 chat-in-flight
   scheduleAbortReconcile(threadId);
 }

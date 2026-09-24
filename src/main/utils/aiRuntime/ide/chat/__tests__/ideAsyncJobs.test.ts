@@ -2,6 +2,7 @@
 import {
   acquireSteerSignal,
   cancelIdeAsyncJobsForThread,
+  dropAsyncResultsForThread,
   dropFollowUpsForThread,
   enqueueFollowUpAndWaitIdle,
   fireSteer,
@@ -166,5 +167,79 @@ describe('ideAsyncJobs 接线层', () => {
       label: 'npm test',
       status: 'completed',
     });
+  });
+});
+
+describe('ideAsyncJobs 门闸（dropAsyncResults / 泵抑制感知）', () => {
+  it('dropAsyncResultsForThread 丢弃 async_result 保留 steer', async () => {
+    const dispatched: string[] = [];
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    initIdeAsyncJobs({
+      isThreadRunning: () => false,
+      dispatchFollowUp: async (entry) => {
+        if (entry.kind === 'steer') {
+          await gate;
+        }
+        dispatched.push(entry.text);
+      },
+    });
+    const p1 = enqueueFollowUpAndWaitIdle({
+      kind: 'steer',
+      threadId: 't1',
+      text: 'S',
+    });
+    const p2 = enqueueFollowUpAndWaitIdle({
+      kind: 'async_result',
+      threadId: 't1',
+      text: 'R',
+      job: {
+        id: 'job_x',
+        type: 'bash',
+        status: 'completed',
+        startTime: 1,
+        label: 'x',
+      },
+    });
+    await delay(10);
+    dropAsyncResultsForThread('t1');
+    release!();
+    await Promise.all([p1, p2]);
+    expect(dispatched).toEqual(['S']);
+    dropFollowUpsForThread('t1');
+  });
+
+  it('泵跳过已被盯住（抑制）的 async_result 条目', async () => {
+    const dispatched: string[] = [];
+    initIdeAsyncJobs({
+      isThreadRunning: () => false,
+      dispatchFollowUp: async (entry) => {
+        dispatched.push(entry.text);
+      },
+    });
+    const mgr = getIdeAsyncJobManager();
+    const job = mgr!.register({
+      threadId: 't1',
+      label: 'x',
+      run: () => delay(200).then(() => 'X'),
+    });
+    mgr!.watchJobs([job!.id]);
+    await enqueueFollowUpAndWaitIdle({
+      kind: 'async_result',
+      threadId: 't1',
+      text: 'X',
+      job: {
+        id: job!.id,
+        type: 'bash',
+        status: 'completed',
+        startTime: 1,
+        label: 'x',
+      },
+    });
+    await delay(50);
+    expect(dispatched).toEqual([]);
+    mgr!.unwatchJobs([job!.id]);
   });
 });

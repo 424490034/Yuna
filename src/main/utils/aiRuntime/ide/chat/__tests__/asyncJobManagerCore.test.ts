@@ -256,3 +256,140 @@ describe('IdeAsyncJobManagerCore', () => {
     expect(mgr.get(job!.id)).toBeUndefined();
   });
 });
+
+describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop）', () => {
+  it('watch 抑制自动投递：盯住期间结算不投递，unwatch 后补投递一次', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'w',
+      run: () => delay(30).then(() => 'W'),
+    });
+    mgr.watchJobs([job!.id]);
+    await delay(60);
+    expect(delivered).toEqual([]);
+    expect(mgr.isDeliverySuppressed(job!.id)).toBe(true);
+    mgr.unwatchJobs([job!.id]);
+    await delay(30);
+    expect(delivered).toEqual(['W']);
+    mgr.dispose();
+  });
+
+  it('watch 窗口到期自动解抑并补投递（防结果滞留）', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      retentionMs: 40,
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'w',
+      run: () => delay(10).then(() => 'W'),
+    });
+    mgr.watchJobs([job!.id]);
+    await delay(15);
+    expect(delivered).toEqual([]);
+    // watch 窗口 = retention/2 = 20ms：到期后补投递（且赶在 40ms 回收前）
+    await delay(35);
+    expect(delivered).toEqual(['W']);
+    mgr.dispose();
+  });
+
+  it('acknowledge 结算前抑制，resume 恢复恰好一次', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'a',
+      run: () => delay(40).then(() => 'A'),
+    });
+    // info 结算前抑制（前台竞速语义）
+    expect(mgr.acknowledgeDeliveries([job!.id])).toBe(1);
+    await delay(60);
+    expect(delivered).toEqual([]);
+    mgr.resumeDeliveries([job!.id]);
+    await delay(20);
+    expect(delivered).toEqual(['A']);
+    mgr.dispose();
+  });
+
+  it('consumeJobResults 消费排队中的已结算结果（不再投递）', async () => {
+    const delivered: string[] = [];
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        await gate;
+        delivered.push(info.jobId);
+      },
+    });
+    const j1 = mgr.register({ threadId: 't1', label: 'a', run: async () => 'A' });
+    await delay(10);
+    const j2 = mgr.register({ threadId: 't1', label: 'c', run: async () => 'C' });
+    await delay(20);
+    expect(mgr.consumeJobResults([j2!.id])).toBe(1);
+    release!();
+    await delay(30);
+    expect(delivered).toEqual([j1!.id]);
+    expect(mgr.get(j2!.id)?.delivered).toBe(true);
+    mgr.dispose();
+  });
+
+  it('consumeJobResultWhenSettled：运行中任务结算后自动消费', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'cs',
+      run: () => delay(40).then(() => 'CS'),
+    });
+    mgr.consumeJobResultWhenSettled(job!.id);
+    await delay(80);
+    expect(delivered).toEqual([]);
+    expect(mgr.get(job!.id)?.delivered).toBe(true);
+    mgr.dispose();
+  });
+
+  it('dropDeliveriesForThread 丢弃该线程排队中的待投递条目', async () => {
+    const delivered: string[] = [];
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        await gate;
+        delivered.push(info.jobId);
+      },
+    });
+    const j1 = mgr.register({ threadId: 't1', label: 'a', run: async () => 'A' });
+    await delay(10);
+    // info 第二任务仅作排队条目存在（无变量绑定，仅用于形成队列）
+    mgr.register({ threadId: 't1', label: 'c', run: async () => 'C' });
+    await delay(20);
+    // j1 投递在途（阻塞，仍在队数组内）、第二任务排队 → drop 从队列移除全部 t1 条目（2 条）
+    expect(mgr.dropDeliveriesForThread('t1')).toBe(2);
+    release!();
+    await delay(30);
+    // j1 在途投递不可取消仍送达；j2 被丢弃不再投递
+    expect(delivered).toEqual([j1!.id]);
+    mgr.dispose();
+  });
+});
