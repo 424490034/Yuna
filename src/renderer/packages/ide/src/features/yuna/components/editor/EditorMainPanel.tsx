@@ -100,6 +100,8 @@ export type EditorMainPanelProps = {
 		revealEndLine?: number,
 		options?: { diff?: string | null; allowReviewActions?: boolean }
 	) => void;
+	/** 跨文件导航回调（import/definition 跳转）：按相对路径 + 行号打开目标文件 tab */
+	onOpenFileAtLocation?: (relPath: string, line: number) => void;
 	revertedPaths: ReadonlySet<string>;
 	revertedChangeKeys: ReadonlySet<string>;
 };
@@ -158,6 +160,7 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	onSelectTeamTask,
 	workspaceRoot,
 	onOpenTeamAgentFile,
+	onOpenFileAtLocation,
 	revertedPaths,
 	revertedChangeKeys,
 }: EditorMainPanelProps) {
@@ -190,11 +193,12 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 					monaco: monacoNs,
 					getEditor: () => lspEditorRef.current,
 					getWorkspaceRoot: () => workspaceRoot ?? '',
+					onOpenLocation: onOpenFileAtLocation,
 				});
 			}
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, workspaceRoot]
+		[onMonacoMount, workspaceRoot, onOpenFileAtLocation]
 	);
 
 	// 组件卸载时清理 LSP 桥注册（hover/definition provider 一次性释放）

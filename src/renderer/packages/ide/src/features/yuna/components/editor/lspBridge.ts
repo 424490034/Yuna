@@ -41,6 +41,8 @@ type LspBridgeOptions = {
   getEditor: () => Monaco.editor.IStandaloneCodeEditor | null;
   /** 工作区根获取器（用于 model uri → 相对路径换算） */
   getWorkspaceRoot: () => string;
+  /** 跨文件导航回调（definition/import 跳转）：按相对路径 + 行号打开目标文件 tab */
+  onOpenLocation?: (relPath: string, line: number) => void;
 };
 
 /** 已注册的 Disposable（防重复注册） */
@@ -148,6 +150,27 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
         } catch {
           return null;
         }
+      },
+    })
+  );
+
+  // info 跨文件导航打开器：go-to-definition/import 跳转交由工作区 tab 打开，返回 true 阻止 Monaco 为未打开文件创建游离 model
+  registered.push(
+    monaco.editor.registerEditorOpener({
+      openCodeEditor: (_source, resource, position) => {
+        // info 用 fsPath（纯文件系统路径）而非 toString()，规避 file URI 盘符/冒号编码差异
+        const rel = toRelPath(resource.fsPath, opts.getWorkspaceRoot());
+        if (!rel || !opts.onOpenLocation) {
+          return false;
+        }
+        // info IRange 用 startLineNumber，IPosition 用 lineNumber
+        const line = position
+          ? 'startLineNumber' in position
+            ? position.startLineNumber
+            : position.lineNumber
+          : 1;
+        opts.onOpenLocation(rel, Math.max(1, Math.floor(line)));
+        return true;
       },
     })
   );

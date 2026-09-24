@@ -11,7 +11,8 @@ export { monaco };
 let tsDefaultsInitialized = false;
 
 /**
- * 初始化 TypeScript/JavaScript 语言智能（诊断全开 + 编译选项按前端工程惯例设置）
+ * 初始化 TypeScript/JavaScript 语言智能（编译选项按前端工程惯例设置；内置诊断关闭）
+ * 诊断统一由主进程 LSP（workspace:lsp:diagnostics）提供，内置沙箱 worker 会误报 import
  * 幂等：编辑器挂载前调用一次即可
  */
 export function ensureTsLanguageDefaults(): void {
@@ -30,9 +31,13 @@ export function ensureTsLanguageDefaults(): void {
 		esModuleInterop: true,
 		skipLibCheck: true,
 	});
+	// info 内置 ts.worker 运行在沙箱中，无文件系统/node_modules/tsconfig，
+	// info 会对所有 import 误报 TS2307（Cannot find module）；诊断统一由主进程 LSP 提供，
+	// info 故关闭内置语义/语法/建议诊断，避免与 ide-lsp markers 重复
 	monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
-		noSemanticValidation: false,
-		noSyntaxValidation: false,
+		noSemanticValidation: true,
+		noSyntaxValidation: true,
+		noSuggestionDiagnostics: true,
 	});
 	monaco.languages.typescript.javascriptDefaults.setCompilerOptions({
 		target: monaco.languages.typescript.ScriptTarget.ESNext,
@@ -45,9 +50,11 @@ export function ensureTsLanguageDefaults(): void {
 		esModuleInterop: true,
 		skipLibCheck: true,
 	});
+	// info JS 同 TS：关闭内置诊断，避免沙箱 worker 对 import 误报
 	monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
-		noSemanticValidation: false,
-		noSyntaxValidation: false,
+		noSemanticValidation: true,
+		noSyntaxValidation: true,
+		noSuggestionDiagnostics: true,
 	});
 }
 

@@ -6013,6 +6013,7 @@ function AppMainWorkspaceInner() {
     onSelectTeamTask,
     workspaceRoot: workspace,
     onOpenTeamAgentFile: onAgentConversationOpenFile,
+    onOpenFileAtLocation: openFileInTab,
     revertedPaths: revertedFiles,
     revertedChangeKeys,
   });
