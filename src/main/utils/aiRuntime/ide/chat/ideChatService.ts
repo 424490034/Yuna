@@ -183,6 +183,7 @@ import {
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   withLlmTransportRetry,
+  type StreamTimeoutReason,
 } from '../../core/llmTransportCore';
 import {
   cloneMessagesWithExpandedLastUser,
@@ -5417,7 +5418,7 @@ export async function buildIdeToolSet(
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
-            // info 子代理流超时管理器：idle 沿用子代理空闲档 + hard 单轮硬超时（与主循环同源设置，默认 1800s），
+            // info 子代理流超时管理器：idle 沿用子代理空闲档 + 可选单轮硬超时（与主循环同源，默认不限制），
             // info 超时仅中止本子代理流（onAbort → 独立 controller.abort），不影响主轮
             const subTimeoutManager = createStreamTimeoutManager(
               {
@@ -5429,6 +5430,8 @@ export async function buildIdeToolSet(
                   .hardMs,
               },
               () => controller.abort(),
+              // info 子代理超时事件落文件日志（打包版无 console）
+              { warn: (msg) => aiLogger.warn(`[ide-agent:sub] ${msg}`) },
             );
             subTimeoutManager.start();
             // info 轮循环（managedSubagents queuedInputs 续跑）：首轮 prompt，后续轮以
@@ -8514,14 +8517,30 @@ export async function runIdeChatTurn(
   );
   // info watchdog 超时标记：idle/hard 超时触发的 abort 与用户主动 abort 区分记账
   let timedOut = false;
+  // info 超时来源（收尾错误提示区分 idle 空闲超时 / hard 单轮上限）
+  let timedOutReason: StreamTimeoutReason | null = null;
+  // info 超时收尾文案：区分空闲超时（模型过慢）与单轮上限（时长封顶）
+  const formatTurnTimeoutMessage = (): string => {
+    if (timedOutReason === 'hard') {
+      const minutes = Math.round(streamTimeoutConfig.hardMs / 60_000);
+      return `本轮已达单轮时长上限（约 ${minutes} 分钟），已自动中止；部分产出已保留，可继续发送消息推进`;
+    }
+    return '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留';
+  };
   // info 本轮显式触发的技能 slug（成功/失败路径回写成功率共用；作用域提升到 try 外供 catch 读取）
   let turnUsedSkillSlug: string | undefined;
-  const timeoutManager = createStreamTimeoutManager(streamTimeoutConfig, () => {
-    // info 标记超时来源（超时与用户中止分离语义）：收尾分支据此推错误提示，
-    // info 不再静默记为「用户中止」（Async：timeoutAc 独立 → onError 提示用户）
-    timedOut = true;
-    controller.abort();
-  });
+  const timeoutManager = createStreamTimeoutManager(
+    streamTimeoutConfig,
+    (reason) => {
+      // info 标记超时来源（超时与用户中止分离语义）：收尾分支据此推错误提示，
+      // info 不再静默记为「用户中止」（Async：timeoutAc 独立 → onError 提示用户）
+      timedOut = true;
+      timedOutReason = reason;
+      controller.abort();
+    },
+    // info 超时事件落文件日志：打包版无 console，不传 logger 会丢失排障现场
+    { warn: (msg) => aiLogger.warn(`[ide-agent] ${msg}`) },
+  );
   // info 中止收尾 done 防重入标志：正常路径 abort 短路推 done 后，若 onPersistPartial/onSettled
   // 同步抛错进入 catch，catch 分支不再二次推 done/落库/settle
   let abortDonePushed = false;
@@ -9452,12 +9471,12 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 超时中止补推错误提示（onError「连接超时」语义）；用户中止无提示
+      // info 超时中止补推错误提示（按来源区分空闲超时/单轮上限）；用户中止无提示
       if (timedOut) {
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
-          message: '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留',
+          message: formatTurnTimeoutMessage(),
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
@@ -9725,12 +9744,12 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 超时中止补推错误提示（与主中止分支同语义）
+      // info 超时中止补推错误提示（与主中止分支同语义，按来源区分）
       if (timedOut) {
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
-          message: '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留',
+          message: formatTurnTimeoutMessage(),
           ...(hasNonce ? { streamNonce } : {}),
         });
       }

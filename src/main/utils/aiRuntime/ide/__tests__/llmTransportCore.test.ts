@@ -1,5 +1,7 @@
 // src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
 import {
+  createStreamTimeoutManager,
+  resolveRoundHardTimeoutMs,
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   toPositiveMs,
@@ -44,7 +46,7 @@ describe('toPositiveMs', () => {
 });
 
 describe('resolveStreamTimeoutConfig', () => {
-  it('无 env 无设置时使用默认值（idle 900s / hard 1800s / watchdog 开）', () => {
+  it('无 env 无设置时使用默认值（idle 900s / hard 0=不限制 / watchdog 开）', () => {
     withEnv(
       {
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
@@ -54,7 +56,7 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig();
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(1_800_000);
+        expect(config.hardMs).toBe(0);
         expect(config.idleWatchdogEnabled).toBe(true);
       },
     );
@@ -137,7 +139,7 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig({ streamIdleTimeoutMs: -5, roundHardTimeoutMs: 'abc' });
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(1_800_000);
+        expect(config.hardMs).toBe(0);
       },
     );
   });
@@ -160,5 +162,127 @@ describe('resolveSubStreamIdleTimeoutMs', () => {
     withEnv({ YUNA_SUB_AGENT_STREAM_IDLE_MS: undefined }, () => {
       expect(resolveSubStreamIdleTimeoutMs({ streamIdleTimeoutMs: 200_000 })).toBe(200_000);
     });
+  });
+});
+
+describe('resolveRoundHardTimeoutMs', () => {
+  it('缺省/非法值默认 0（不限制）', () => {
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: undefined }, () => {
+      expect(resolveRoundHardTimeoutMs()).toBe(0);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(0);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(0);
+    });
+  });
+
+  it('设置域正值生效；0 显式关闭', () => {
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: undefined }, () => {
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(300_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 0 })).toBe(0);
+    });
+  });
+
+  it('env 优先级高于设置域，且 0 可显式关闭', () => {
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: '120000' }, () => {
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(120_000);
+    });
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: '0' }, () => {
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(0);
+    });
+  });
+});
+
+describe('createStreamTimeoutManager', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('hardMs=0 时不装载硬超时（无空闲且无硬计时则不中止）', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    jest.advanceTimersByTime(10_000_000);
+    expect(onAbort).not.toHaveBeenCalled();
+    mgr.stop();
+  });
+
+  it('hardMs>0 到点以 hard 原因回调', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 1000 },
+      onAbort,
+    );
+    mgr.start();
+    jest.advanceTimersByTime(999);
+    expect(onAbort).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onAbort).toHaveBeenCalledWith('hard');
+    mgr.stop();
+  });
+
+  it('硬超时为纯墙钟：pause 期间仍照常到点（等待永不结算时由墙钟兜底）', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 1000 },
+      onAbort,
+    );
+    mgr.start();
+    mgr.pause();
+    jest.advanceTimersByTime(999);
+    expect(onAbort).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onAbort).toHaveBeenCalledWith('hard');
+    mgr.stop();
+  });
+
+  it('idle 被 pause 暂停：暂停期间空闲不中止，resume 后重新计时', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    mgr.pause();
+    jest.advanceTimersByTime(5000);
+    expect(onAbort).not.toHaveBeenCalled();
+    mgr.resume();
+    jest.advanceTimersByTime(999);
+    expect(onAbort).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onAbort).toHaveBeenCalledWith('idle');
+    mgr.stop();
+  });
+
+  it('idle 超时以 idle 原因回调', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    jest.advanceTimersByTime(1000);
+    expect(onAbort).toHaveBeenCalledWith('idle');
+    mgr.stop();
+  });
+
+  it('onChunk 重置 idle 计时（持续活动不中止）', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    for (let i = 0; i < 5; i += 1) {
+      jest.advanceTimersByTime(900);
+      mgr.onChunk();
+    }
+    expect(onAbort).not.toHaveBeenCalled();
+    mgr.stop();
   });
 });

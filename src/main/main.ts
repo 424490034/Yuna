@@ -378,7 +378,13 @@ process.on('uncaughtException', (err) => {
   if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ECONNABORTED') {
     return; // info 静默忽略网络中断
   }
-  console.error('uncaughtException:', err);
+  // info 落文件日志：打包版无 console，仅 console.error 会丢失现场
+  log.error('uncaughtException:', err);
+});
+
+// info 未处理的 Promise rejection 落文件日志（默认会冒泡为未捕获异常，需保留现场便于排障）
+process.on('unhandledRejection', (reason) => {
+  log.error('unhandledRejection:', reason);
 });
 
 if ((process as unknown as NodeJS.Process).env.NODE_ENV === 'production') {

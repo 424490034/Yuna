@@ -2,7 +2,7 @@
  * llmTransportCore — LLM 传输可靠性纯核心（洋葱圈 Core 层）
  * 参考 Yuna llmTransportRetry/streamTimeouts：
  * 1. 传输层可重试错误判定 + 指数退避重试（仅建连阶段；流开始后不重试）
- * 2. 流式空闲 watchdog + 单轮硬超时管理器
+ * 2. 流式空闲 watchdog + 可选单轮硬超时（默认不限制）
  */
 
 /** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
@@ -158,9 +158,12 @@ export type StreamTimeoutConfig = {
   idleMs: number;
   /** 是否启用空闲 watchdog */
   idleWatchdogEnabled: boolean;
-  /** 单轮硬超时（默认 30 分钟） */
+  /** 单轮硬超时（默认 0=不限制；>0 才启用，纯墙钟末级兜底且不早于 idle） */
   hardMs: number;
 };
+
+/** 超时来源（idle=空闲看门狗；hard=单轮硬上限） */
+export type StreamTimeoutReason = 'idle' | 'hard';
 
 /** 未知值解析为正毫秒数（非有限正数返回 undefined） */
 export function toPositiveMs(raw: unknown): number | undefined {
@@ -176,17 +179,12 @@ export function resolveStreamTimeoutConfig(
   settings?: Record<string, unknown>,
 ): StreamTimeoutConfig {
   const idleEnv = parseInt(process.env.YUNA_AGENT_STREAM_IDLE_MS || '', 10);
-  const hardEnv = parseInt(process.env.YUNA_AGENT_ROUND_HARD_MS || '', 10);
   const idleSetting = toPositiveMs(settings?.streamIdleTimeoutMs);
-  const hardSetting = toPositiveMs(settings?.roundHardTimeoutMs);
   const idleMs =
     (Number.isFinite(idleEnv) && idleEnv > 0 ? idleEnv : undefined) ??
     idleSetting ??
     900_000;
-  const hardRaw =
-    (Number.isFinite(hardEnv) && hardEnv > 0 ? hardEnv : undefined) ??
-    hardSetting ??
-    1_800_000;
+  const hardRaw = resolveRoundHardTimeoutMs(settings);
   // info watchdog 开关：env 关闭值（0/false/off/no，忽略大小写）
   // 或设置域显式 false 时关闭
   const watchdogEnv = (process.env.YUNA_AGENT_STREAM_WATCHDOG ?? '').trim().toLowerCase();
@@ -196,8 +194,30 @@ export function resolveStreamTimeoutConfig(
   return {
     idleMs,
     idleWatchdogEnabled,
-    hardMs: Math.max(hardRaw, idleMs),
+    // info 默认不设整轮硬上限（0=不限制）；启用时不得早于 idle，避免临界抖动
+    hardMs: hardRaw > 0 ? Math.max(hardRaw, idleMs) : 0,
   };
+}
+
+/**
+ * 解析单轮硬超时（毫秒）：0 或非法值表示不限制（主轮默认不设整轮上限）。
+ * 优先级：env（YUNA_AGENT_ROUND_HARD_MS，0 显式关闭）> 设置域 roundHardTimeoutMs > 默认 0。
+ */
+export function resolveRoundHardTimeoutMs(
+  settings?: Record<string, unknown>,
+): number {
+  const envRaw = process.env.YUNA_AGENT_ROUND_HARD_MS;
+  if (envRaw !== undefined) {
+    const parsed = Number(envRaw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  const setting = settings?.roundHardTimeoutMs;
+  if (typeof setting === 'number' && Number.isFinite(setting) && setting >= 0) {
+    return setting;
+  }
+  return 0;
 }
 
 /**
@@ -216,14 +236,14 @@ export function resolveSubStreamIdleTimeoutMs(
 }
 
 /**
- * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 单轮硬超时
+ * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 可选单轮硬超时（整轮纯墙钟末级兜底，默认不限制）
  * 附加观测能力：idle 半程 warning 日志 + stall 统计
  * （chunk 间隔 >30s 记次数与累计时长，stop() 返回供排障）
  * 用法：start() → 每个 chunk 到达时 onChunk() → 结束时 stop()
  */
 export function createStreamTimeoutManager(
   config: StreamTimeoutConfig,
-  onAbort: () => void,
+  onAbort: (reason: StreamTimeoutReason) => void,
   log?: { warn: (msg: string) => void },
 ) {
   const logger = log ?? { warn: (msg: string) => console.warn(`[StreamTimeout] ${msg}`) };
@@ -272,8 +292,22 @@ export function createStreamTimeoutManager(
       if (aborted) return;
       aborted = true;
       logger.warn(`流空闲超时：${(config.idleMs / 1000).toFixed(0)}s 无新数据，中止流`);
-      onAbort();
+      onAbort('idle');
     }, config.idleMs);
+  };
+
+  /**
+   * 装载硬超时计时器（整轮纯墙钟末级兜底）。
+   * 刻意不被本地工作（工具/审批/子代理等待）暂停：这些窗口的 idle 看门狗已被挂起，
+   * 若某个等待永不结算，只有这道整轮墙钟能兜住，故保持纯墙钟语义。
+   */
+  const armHard = (): void => {
+    hardTimer = setTimeout(() => {
+      if (aborted) return;
+      aborted = true;
+      logger.warn(`单轮硬超时：${(config.hardMs / 1000).toFixed(0)}s，中止流`);
+      onAbort('hard');
+    }, config.hardMs);
   };
 
   return {
@@ -283,12 +317,10 @@ export function createStreamTimeoutManager(
       lastChunkAt = Date.now();
       firstChunkSeen = false;
       resetIdle();
-      hardTimer = setTimeout(() => {
-        if (aborted) return;
-        aborted = true;
-        logger.warn(`单轮硬超时：${(config.hardMs / 1000).toFixed(0)}s，中止流`);
-        onAbort();
-      }, config.hardMs);
+      // info 硬上限默认不启用（0=不限制），仅在 >0 时装载（纯墙钟，不受 pause 影响）
+      if (config.hardMs > 0) {
+        armHard();
+      }
     },
     /** 每个 chunk 到达时调用（重置空闲计时 + stall 统计；首 chunk 只建基线不计停顿） */
     onChunk(): void {
@@ -305,14 +337,14 @@ export function createStreamTimeoutManager(
       resetIdle();
     },
     /**
-     * 工具执行窗口暂停 idle watchdog（流读完 stop 后才执行工具，工具/审批
-     * 挂起不受 idle 计时约束）；hard 计时保持整轮不受 pause 影响
+     * 本地工作窗口（工具执行/审批/子代理等待）暂停 idle watchdog（不中止）；
+     * 硬超时为整轮纯墙钟末级兜底，刻意不受 pause 影响（等待永不结算时由其兜住）
      */
     pause(): void {
       clearIdle();
       clearWarn();
     },
-    /** 工具执行结束恢复 idle watchdog（重建计时，不计 stall） */
+    /** 本地工作结束恢复 idle watchdog（重建计时，不计 stall） */
     resume(): void {
       resetIdle();
     },
