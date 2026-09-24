@@ -8489,6 +8489,31 @@ export function registerTeamGateObserver(
 }
 
 /**
+ * goal 步级 usage 累计（streamText onStepFinish 透传消费；宿主 getCurrentUsage 实时性数据源）：
+ * extractStepUsage 归一化后按四字段增量入线程累计器（goalTokenDelta 基线源）
+ * @param threadId 线程 id
+ * @param part AI SDK onStepFinish 步结果（usage 为步级归一化形态）
+ */
+function accumulateGoalStepUsage(threadId: string, part: unknown): void {
+  try {
+    const usage = extractStepUsage(
+      part as Parameters<typeof extractStepUsage>[0],
+    );
+    if (!usage) {
+      return;
+    }
+    accumulateThreadUsage(threadId, {
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cacheRead: usage.cachedTokens,
+      cacheWrite: usage.cachedWriteTokens,
+    });
+  } catch {
+    /* usage 提取失败不影响流式主链路 */
+  }
+}
+
+/**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
@@ -8859,6 +8884,13 @@ export async function runIdeChatTurn(
         : resolution.maxOutputTokens
           ? { maxOutputTokens: resolution.maxOutputTokens }
           : {}),
+      // info goal 记账步级 usage 源（PAR-50 实时 getCurrentUsage；complete 轮内 flush 依赖此实时性）
+      ...(goalRuntimeForTurn
+        ? {
+            onStepFinish: (step: { usage?: unknown }) =>
+              accumulateGoalStepUsage(threadId, step),
+          }
+        : {}),
     };
     // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
     let turnMessages = cacheMessages;
@@ -9636,14 +9668,9 @@ export async function runIdeChatTurn(
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
 
-    // info goal 记账收口（PAR-17/50）：线程累计器增量入账 → onAgentEnd 轮末 flush（suppressed）
-    if (usage && goalRuntimeForTurn) {
-      accumulateThreadUsage(threadId, {
-        input: usage.inputTokens,
-        output: usage.outputTokens,
-        cacheRead: usage.cacheReadTokens,
-        cacheWrite: usage.cacheWriteTokens,
-      });
+    // info goal 记账收口（PAR-17/50）：usage 已由 onStepFinish 步级实时入账（防双计），
+    // info 此处仅 onAgentEnd 轮末 flush（suppressed）收账清快照
+    if (goalRuntimeForTurn) {
       await goalRuntimeForTurn.onAgentEnd();
     }
 
