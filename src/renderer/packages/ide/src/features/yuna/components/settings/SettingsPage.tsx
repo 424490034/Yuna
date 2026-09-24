@@ -1982,30 +1982,30 @@ export function SettingsPage({
 																</label>
 															) : null}
 															<label className="ref-settings-field ref-settings-field--compact">
-																<span>{t('settings.providerIdentity')}</span>
-																<VoidSelect
-																	ariaLabel={t('settings.providerIdentity')}
-																	value={identityPreset}
-																	onChange={(next) => {
-																		const preset = next as ProviderIdentityPreset;
-																		patchProviderIdentityOverride(prov.id, { preset });
-																	}}
-																	options={[
-																	{ value: 'inherit', label: t('settings.providerIdentityInherit') },
-																	{ value: 'yuna-default', label: t('settings.general.identityPreset.yuna') },
-																	{ value: 'claude-code', label: t('settings.general.identityPreset.claudeCode') },
-																	{ value: 'codex', label: t('settings.general.identityPreset.codex') },
-																	{ value: 'antigravity', label: t('settings.general.identityPreset.antigravity') },
-																	{ value: 'opencode', label: t('settings.general.identityPreset.opencode') },
-																	{ value: 'custom', label: t('settings.general.identityPreset.custom') },
-																]}
-																/>
-																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
-																	{identityPreset === 'inherit'
-																		? t('settings.providerIdentityInheritHint')
-																		: t('settings.providerIdentityOverrideHint')}
-																</p>
-															</label>
+															<span>{t('settings.providerIdentity')}</span>
+															<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																{identityPreset === 'inherit'
+																	? t('settings.providerIdentityInheritHint')
+																	: t('settings.providerIdentityOverrideHint')}
+															</p>
+															<VoidSelect
+																ariaLabel={t('settings.providerIdentity')}
+																value={identityPreset}
+																onChange={(next) => {
+																	const preset = next as ProviderIdentityPreset;
+																	patchProviderIdentityOverride(prov.id, { preset });
+																}}
+																options={[
+																{ value: 'inherit', label: t('settings.providerIdentityInherit') },
+																{ value: 'yuna-default', label: t('settings.general.identityPreset.yuna') },
+																{ value: 'claude-code', label: t('settings.general.identityPreset.claudeCode') },
+																{ value: 'codex', label: t('settings.general.identityPreset.codex') },
+																{ value: 'antigravity', label: t('settings.general.identityPreset.antigravity') },
+																{ value: 'opencode', label: t('settings.general.identityPreset.opencode') },
+																{ value: 'custom', label: t('settings.general.identityPreset.custom') },
+															]}
+															/>
+														</label>
 															{identityPreset === 'custom' ? (
 																<div className="ref-settings-provider-identity-custom">
 																	<label className="ref-settings-field ref-settings-field--compact">
