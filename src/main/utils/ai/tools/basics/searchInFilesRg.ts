@@ -1,91 +1,10 @@
 import * as z from 'zod';
-import { spawn } from 'child_process';
-import * as readline from 'readline';
-import path from 'node:path';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+// info 引擎层抽至 nodeServer searchRgCore（agent 工具与渲染层搜索 RPC 共用同一 rg 封装）
+import { runRgSearch } from '../../../nodeServer/server/ideAsync/searchRgCore';
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';
 import { toolError, toolOk } from '../_shared/toolResult';
-import { getBinaryPath } from '../../../binary/binaryResolver';
-
-/**
- * Ripgrep 匹配范围类型
- */
-type RipgrepMatchRange = {
-  /** 起始位置 */
-  start: number;
-  /** 结束位置 */
-  end: number;
-};
-
-/**
- * Ripgrep 子匹配类型
- */
-type RipgrepSubmatch = {
-  /** 匹配范围 */
-  match: RipgrepMatchRange;
-};
-
-/**
- * Ripgrep 匹配数据类型
- */
-type RipgrepMatchData = {
-  /** 文件路径 */
-  path: { text: string };
-  /** 行号 */
-  line_number: number;
-  /** 行内容 */
-  lines: { text: string };
-  /** 子匹配列表 */
-  submatches: RipgrepSubmatch[];
-};
-
-/**
- * Ripgrep JSON 匹配事件类型
- */
-type RipgrepJsonMatchEvent = {
-  /** 事件类型 */
-  type: 'match';
-  /** 匹配数据 */
-  data: RipgrepMatchData;
-};
-
-/**
- * Ripgrep JSON 其他事件类型
- */
-type RipgrepJsonOtherEvent = {
-  /** 事件类型 */
-  type: string;
-  /** 事件数据 */
-  data?: unknown;
-};
-
-/**
- * 搜索匹配项类型
- */
-type SearchMatchItem = {
-  /** 文件路径 */
-  filePath: string;
-  /** 行号 */
-  line: number;
-  /** 预览内容 */
-  preview: string;
-  /** 匹配范围列表 */
-  ranges: RipgrepMatchRange[];
-};
-
-/**
- * 搜索结果类型
- */
-type SearchResult = {
-  /** 总匹配数 */
-  total: number;
-  /** 匹配项列表 */
-  results: SearchMatchItem[];
-  /** 是否被截断 */
-  truncated: boolean;
-};
 
 /**
  * searchInFilesRg 工具的参数类型定义
@@ -181,138 +100,8 @@ function searchInFilesRgModelOutput(output: unknown): ToolModelOutput {
   return { type: 'json', value: success.details };
 }
 
-/**
- * 将相对路径转换为绝对路径
- * @param directory - 基准目录
- * @param p - 路径
- * @returns 绝对路径
- */
-function toAbsoluteFromDirectory(directory: string, p: string): string {
-  if (path.isAbsolute(p)) return p;
-  return path.join(directory, p);
-}
-
-/**
- * 安全解析 JSON
- * @param line - JSON 字符串
- * @returns 解析结果或 null
- */
-function safeJsonParse(line: string): unknown | null {
-  try {
-    return JSON.parse(line) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 判断是否为匹配事件
- * @param value - 待判断值
- * @returns 是否为匹配事件
- */
-function isMatchEvent(value: unknown): value is RipgrepJsonMatchEvent {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as { type?: unknown; data?: unknown };
-  if (v.type !== 'match') return false;
-  if (!v.data || typeof v.data !== 'object') return false;
-  return true;
-}
-
-/**
- * 获取 Ripgrep 可执行文件路径
- * 优先使用独立 rg 二进制（BinaryManager 管理），回退到系统 rg
- * @returns Ripgrep 路径
- */
-async function getRipgrepPath(): Promise<string> {
-  const rgPath = getBinaryPath('rg');
-  if (rgPath) {
-    return rgPath;
-  }
-  return 'rg';
-}
-
-/**
- * 构建 Ripgrep 命令参数
- * @param input - 搜索参数
- * @returns 命令参数数组
- */
-function buildRgArgs(input: SearchInFilesRgParams): string[] {
-  const args: string[] = [];
-
-  args.push('--json');
-  args.push('--with-filename');
-  args.push('--line-number');
-  args.push('--no-messages');
-
-  if (!input.matchCase) {
-    args.push('--ignore-case');
-  }
-
-  if (input.wholeWord) {
-    args.push('--word-regexp');
-  }
-
-  if (!input.isRegex) {
-    args.push('--fixed-strings');
-  }
-
-  if (input.includeHidden) {
-    args.push('--hidden');
-  }
-
-  if (!input.respectGitIgnore) {
-    args.push('--no-ignore');
-    args.push('--no-ignore-parent');
-    args.push('--no-ignore-vcs');
-  }
-
-  if ((input.contextLines ?? 0) > 0) {
-    args.push('--context');
-    args.push(String(input.contextLines));
-  }
-
-  if (Array.isArray(input.include) && input.include.length > 0) {
-    for (const pattern of input.include) {
-      args.push('--glob');
-      args.push(pattern);
-    }
-  }
-
-  if (Array.isArray(input.exclude) && input.exclude.length > 0) {
-    for (const pattern of input.exclude) {
-      args.push('--glob');
-      args.push(`!${pattern}`);
-    }
-  }
-
-  args.push(input.query);
-  args.push(input.directory);
-
-  return args;
-}
-
-/**
- * 等待进程退出
- * @param proc - 子进程
- * @returns 退出状态
- */
-async function waitForExit(proc: ChildProcessWithoutNullStreams): Promise<{
-  code: number | null;
-  signal: NodeJS.Signals | null;
-}> {
-  return await new Promise<{
-    code: number | null;
-    signal: NodeJS.Signals | null;
-  }>((resolve) => {
-    proc.on('close', (code, signal) => resolve({ code, signal }));
-  });
-}
-
-/**
- * 使用 ripgrep（VSCode 同款引擎）在目录中搜索文件内容
- * 支持正则、大小写、全词、glob include/exclude、上下文
- * 并返回结构化结果
- */
+// info 引擎实现（rg 路径解析/参数构建/spawn/JSON 解析）已抽至 searchRgCore 共享层；
+// info 本文件仅保留 agent 工具 Schema、路径策略校验与输出包装
 export const searchInFilesRg: AnyAgentTool<SearchInFilesRgParams> = {
   name: 'searchInFilesRg',
   description:
@@ -337,106 +126,24 @@ export const searchInFilesRg: AnyAgentTool<SearchInFilesRgParams> = {
         });
       }
 
-      const rg = await getRipgrepPath();
-      const args = buildRgArgs({
+      const r = await runRgSearch({
         ...input,
         maxResults: input.maxResults ?? 200,
       });
-
-      const proc = spawn(rg, args, {
-        cwd: input.directory,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      proc.stdin.end();
-
-      const results: SearchMatchItem[] = [];
-      let truncated = false;
-      let stderrText = '';
-
-      proc.stderr.setEncoding('utf-8');
-      proc.stderr.on('data', (chunk: string) => {
-        stderrText += chunk;
-        if (stderrText.length > 4000) {
-          stderrText = stderrText.slice(-4000);
-        }
-      });
-
-      const rl = readline.createInterface({
-        input: proc.stdout,
-        crlfDelay: Infinity,
-      });
-
-      const effectiveMaxResults = input.maxResults ?? 200;
-
-      for await (const line of rl) {
-        if (results.length >= effectiveMaxResults) {
-          truncated = true;
-          rl.close();
-          proc.kill();
-          break;
-        }
-
-        const parsed = safeJsonParse(line);
-        if (!parsed) continue;
-
-        if (isMatchEvent(parsed)) {
-          const event = parsed;
-          const filePath = toAbsoluteFromDirectory(
-            input.directory,
-            event.data.path.text,
-          );
-          results.push({
-            filePath,
-            line: event.data.line_number,
-            preview: event.data.lines.text.replace(/\r?\n$/, ''),
-            ranges: event.data.submatches.map((m) => m.match),
-          });
-          continue;
-        }
-
-        const other = parsed as RipgrepJsonOtherEvent;
-        if (other.type === 'summary') {
-          continue;
-        }
-      }
-
-      const { code } = await waitForExit(proc);
-
-      if (results.length === 0 && (code === 0 || code === 1)) {
-        return toolOk({
-          summary: '未找到匹配项',
-          details: {
-            directory: input.directory,
-            query: input.query,
-            total: 0,
-            results: [],
-            truncated: false,
-          },
-        });
-      }
-
-      if (code !== 0 && code !== 1) {
-        // info D5: 返回原始 error（不含前缀），由 toModelOutput 统一加前缀
-        const errorInfo = stderrText.trim();
+      if (r.error) {
         return toolError({
-          message: errorInfo.length > 0 ? errorInfo : '进程退出码异常',
-          details: {
-            directory: input.directory,
-            query: input.query,
-            exitCode: code,
-          },
+          message: r.error,
+          details: { directory: input.directory, query: input.query },
         });
       }
 
-      const output: SearchResult = {
-        total: results.length,
-        results,
-        truncated,
+      const output = {
+        total: r.matches.length,
+        results: r.matches,
+        truncated: r.truncated,
       };
       return toolOk({
-        summary: truncated ? '搜索完成（已截断）' : '搜索完成',
+        summary: r.truncated ? '搜索完成（已截断）' : '搜索完成',
         details: { directory: input.directory, query: input.query, ...output },
       });
     } catch (error) {

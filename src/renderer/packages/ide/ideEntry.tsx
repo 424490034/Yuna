@@ -62,9 +62,17 @@ const container = document.getElementById('root') as HTMLElement;
 const root = createRoot(container);
 
 // info 异步引导：App 依赖图内包含 monaco-editor，动态导入保证语言包注入先于其模块求值，
-// 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用
+// 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
+// info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
   await initMonacoNls();
   const { default: IdeApp } = await import('./src/App');
   root.render(<IdeApp />);
-})();
+})().catch((err: unknown) => {
+  console.error('[ide-entry] 应用引导失败:', err);
+  document.title = 'Yuna IDE（启动失败）';
+  const marker = document.createElement('pre');
+  marker.style.cssText = 'position:fixed;inset:auto 16px 16px 16px;max-height:40vh;overflow:auto;padding:12px;background:#1e1e1e;color:#f48771;font-size:12px;z-index:99999;white-space:pre-wrap;';
+  marker.textContent = `[ide-entry] 应用引导失败:\n${err instanceof Error ? (err.stack ?? err.message) : String(err)}`;
+  document.body.appendChild(marker);
+});

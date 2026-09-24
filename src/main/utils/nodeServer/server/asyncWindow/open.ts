@@ -24,6 +24,8 @@ export type YunaWindowOpenReq = {
   projectPath?: string;
   /** editor 窗口种子：初始打开的文件绝对路径（仅新建时生效） */
   filePath?: string;
+  /** 始终新建 editor 窗口（true=不复用聚焦已有窗口，保证种子必达；缺省保持复用聚焦语义） */
+  create?: boolean;
 };
 
 export type YunaWindowOpenResp = {
@@ -66,6 +68,10 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
         ...(typeof body.projectPath === 'string' && body.projectPath ? { projectPath: body.projectPath } : {}),
         ...(typeof body.filePath === 'string' && body.filePath ? { filePath: body.filePath } : {}),
       };
+      // info create=true 始终新建：携带种子的打开动作要求种子必达，复用聚焦会丢弃种子
+      if (body.create === true) {
+        return { ok: true, action: factory.createAsyncEditorWindow(hostWinId, seed) };
+      }
       return { ok: true, action: factory.newAsyncEditorWindow(hostWinId, seed) };
     }
     case 'openBrowser': {
