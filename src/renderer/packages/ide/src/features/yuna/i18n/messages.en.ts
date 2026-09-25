@@ -2826,6 +2826,10 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.cmdSlashListTitle': 'Commands available in chat',
   'agentSettings.cmdSlashListAria': 'Built-in and custom slash command list',
   'agentSettings.cmdSlashListExpand': 'Show {{count}} more',
+  'agentSettings.dataTitle': 'Data',
+  'agentSettings.clearInputHistory': 'Clear composer input history',
+  'agentSettings.historyCleared': 'Cleared',
+  'agentSettings.clearInputHistoryHint': 'Clears recent inputs recalled with ↑/↓ in the composer (local storage only; session messages are untouched)',
   'agentSettings.cmdSlashListCollapse': 'Collapse list',
 
   'errors.modelNotChosen': 'No model selected. Pick one from the input bar or add models under Settings → Models.',

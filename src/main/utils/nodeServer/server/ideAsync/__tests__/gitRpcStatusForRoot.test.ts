@@ -16,6 +16,9 @@ import { promisify } from 'node:util';
 // info 必须先于 gitRpc 依赖链执行（undici 7 需要 MessagePort 全局）
 import './helpers/messagePortPolyfill';
 
+// info 全量并发跑时真实 git 子进程冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
+jest.setTimeout(30000);
+
 import gitRpc from '../gitRpc';
 import { workspaceStore } from '../workspaceSnapshot';
 import { StoreStorageKey } from '../../../../../consts';

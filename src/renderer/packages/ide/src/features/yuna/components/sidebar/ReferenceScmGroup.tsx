@@ -5,6 +5,7 @@ import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -121,6 +122,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [draft, setDraft] = useState('');
 	// 提交信息历史（↑/↓ 切换最近提交消息，VS Code 同款）
 	const commitHistory = useCommitMessageHistory(shell, folder.rootKey);
+	// 待确认丢弃的文件 rel（discard 二次确认；null = 无）
+	const [pendingDiscard, setPendingDiscard] = useState<string | null>(null);
 	// 分支下拉状态（打开时懒加载分支列表）
 	const [branchOpen, setBranchOpen] = useState(false);
 	const [branches, setBranches] = useState<string[]>([]);
@@ -203,12 +206,12 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[actions, folder.rootKey]
 	);
 
-	/** 行操作装配：rootKey 固定为当前参考根（ScmChangeRow 单 rel 入参形状） */
+	/** 行操作装配：rootKey 固定为当前参考根（ScmChangeRow 单 rel 入参形状；discard 先挂确认） */
 	const rowActions = useMemo(
 		() => ({
 			stage: (rel: string) => void actions.stageFile(folder.rootKey, rel),
 			unstage: (rel: string) => void actions.unstage(folder.rootKey, rel),
-			discard: (rel: string) => void actions.discardFile(folder.rootKey, rel),
+			discard: (rel: string) => setPendingDiscard(rel),
 			openFile: (rel: string) => onOpenFile(rel, folder.rootKey),
 			openChange: (rel: string) => onOpenChange(rel, folder.rootKey),
 			copyPath: (rel: string) => copyPath(rel, folder.rootKey),
@@ -216,6 +219,19 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		}),
 		[actions, folder.rootKey, onOpenFile, onOpenChange, copyPath, reveal]
 	);
+
+	/** 丢弃确认：执行原 discardFile（busy 语义由 actions 内部承载），完成后关闭弹窗 */
+	const confirmDiscard = useCallback(async () => {
+		const rel = pendingDiscard;
+		if (rel === null) {
+			return;
+		}
+		try {
+			await actions.discardFile(folder.rootKey, rel);
+		} finally {
+			setPendingDiscard(null);
+		}
+	}, [pendingDiscard, actions, folder.rootKey]);
 
 	/** 非 git 仓库根：分组仅展示灰态文案（无写操作入口、无变更列表） */
 	if (isRepo === false) {
@@ -437,6 +453,22 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					) : null}
 				</>
 			) : null}
+			{/* 丢弃更改二次确认弹窗（危险操作集中拦截） */}
+			<EditorThemeModal
+				open={pendingDiscard != null}
+				title={t('scm.discardConfirmTitle')}
+				okText={t('scm.confirmOk')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				confirmLoading={busy}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void confirmDiscard()}
+				onCancel={() => setPendingDiscard(null)}
+			>
+				<p>{t('scm.discardConfirmFileBody', { file: pendingDiscard ?? '' })}</p>
+			</EditorThemeModal>
 		</div>
 	);
 });

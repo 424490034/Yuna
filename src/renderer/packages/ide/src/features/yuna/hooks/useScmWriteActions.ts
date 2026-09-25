@@ -12,13 +12,24 @@ export type UseScmWriteActionsParams = {
 	notifyError: (msg: string) => void;
 };
 
+/** 待确认的危险操作（title/body 供确认弹窗展示；run 为原执行闭包） */
+export interface ScmPendingDanger {
+	title: string;
+	body: string;
+	run: () => Promise<unknown>;
+}
+
 /**
  * SCM 写操作集合（暂存/取消暂存/丢弃/pull/fetch/提交/撤销提交/stash 系/分支管理）。
  * 每操作进行中置 busy（按钮 loading + 防重复），成功后 refreshGit 联动全量刷新。
+ * 危险操作（discardFile/discardAll/undoCommit/stashDrop）先挂起 pendingDanger 待确认，
+ * 由 UI 层确认弹窗经 confirmDanger/cancelDanger 收口。
  */
 export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	const { shell, t, rootKey, refreshGit, notifyError } = params;
 	const [busy, setBusy] = useState(false);
+	// 待确认危险操作（null = 无）
+	const [pendingDanger, setPendingDanger] = useState<ScmPendingDanger | null>(null);
 
 	/** 统一执行：busy 门 + 失败 toast + 成功刷新 */
 	const run = useCallback(
@@ -50,12 +61,38 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	const stageFile = useCallback((rel: string) => run(() => shell!.invoke('git:stageFile', rel, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
 	const unstage = useCallback((rel: string) => run(() => shell!.invoke('git:unstage', rel, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
 	const unstageAll = useCallback(() => run(() => shell!.invoke('git:unstage', '', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
-	const discardFile = useCallback((rel: string) => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
-	const discardAll = useCallback(() => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	// 危险操作：先挂起待确认（带 i18n 文案与原执行闭包），不直接执行
+	const discardFile = useCallback(
+		(rel: string) =>
+			setPendingDanger({
+				title: t('scm.discardConfirmTitle'),
+				body: t('scm.discardConfirmFileBody', { file: rel }),
+				run: () => run(() => shell!.invoke('git:clean', rel, false, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+			}),
+		[t, run, shell, rk]
+	);
+	const discardAll = useCallback(
+		() =>
+			setPendingDanger({
+				title: t('scm.discardConfirmTitle'),
+				body: t('scm.discardConfirmAllBody'),
+				run: () => run(() => shell!.invoke('git:clean', '', true, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+			}),
+		[t, run, shell, rk]
+	);
 	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
 	const pull = useCallback(() => run(() => shell!.invoke('git:pull', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
 	const fetch = useCallback(() => run(() => shell!.invoke('git:fetch', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
-	const undoCommit = useCallback(() => run(() => shell!.invoke('git:undoCommit', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	// 危险操作：先挂起待确认（撤销提交回暂存区，不可自动撤销）
+	const undoCommit = useCallback(
+		() =>
+			setPendingDanger({
+				title: t('scm.undoCommitConfirmTitle'),
+				body: t('scm.undoCommitConfirmBody'),
+				run: () => run(() => shell!.invoke('git:undoCommit', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+			}),
+		[t, run, shell, rk]
+	);
 
 	/** 提交（message 非空；调用方负责生成默认消息与暂存校验） */
 	const commit = useCallback(
@@ -123,10 +160,34 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[shell, rk]
 	);
 
-	/** stash/pop/drop */
+	/** stash/pop/drop（drop 为危险操作：label 供确认文案展示 stash 消息） */
 	const stash = useCallback(() => run(() => shell!.invoke('git:stash', '', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
 	const stashPop = useCallback((index: number) => run(() => shell!.invoke('git:stashPop', index, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
-	const stashDrop = useCallback((index: number) => run(() => shell!.invoke('git:stashDrop', index, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
+	const stashDrop = useCallback(
+		(index: number, label?: string) =>
+			setPendingDanger({
+				title: t('scm.stashDropConfirmTitle'),
+				body: t('scm.stashDropConfirmBody', { message: label ?? `@{${index}}` }),
+				run: () => run(() => shell!.invoke('git:stashDrop', index, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+			}),
+		[t, run, shell, rk]
+	);
+
+	/** 危险操作确认：执行挂起的 run（沿用 busy/loading 包装），完成后清除挂起态 */
+	const confirmDanger = useCallback(async () => {
+		const danger = pendingDanger;
+		if (!danger) {
+			return;
+		}
+		try {
+			await danger.run();
+		} finally {
+			setPendingDanger(null);
+		}
+	}, [pendingDanger]);
+
+	/** 危险操作取消：丢弃挂起态（不执行） */
+	const cancelDanger = useCallback(() => setPendingDanger(null), []);
 
 	/** cherry-pick / revert（冲突返回 conflict 错误码，由 UI 引导终端） */
 	const cherryPick = useCallback((hash: string) => run(() => shell!.invoke('git:cherryPick', hash, rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>), [run, shell, rk]);
@@ -135,6 +196,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	return useMemo(
 		() => ({
 			busy,
+			pendingDanger,
 			stageFile,
 			unstage,
 			unstageAll,
@@ -154,10 +216,12 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			stash,
 			stashPop,
 			stashDrop,
+			confirmDanger,
+			cancelDanger,
 			cherryPick,
 			revertCommit,
 		}),
-		[busy, stageFile, unstage, unstageAll, discardFile, discardAll, stageAll, pull, fetch, push, undoCommit, commit, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, cherryPick, revertCommit]
+		[busy, pendingDanger, stageFile, unstage, unstageAll, discardFile, discardAll, stageAll, pull, fetch, push, undoCommit, commit, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit]
 	);
 }
 

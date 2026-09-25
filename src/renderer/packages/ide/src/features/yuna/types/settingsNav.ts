@@ -56,9 +56,13 @@ export type SettingsPageProps = {
   modelProviders: UserLlmProvider[];
   modelEntries: UserModelEntry[];
   providerIdentity: ProviderIdentitySettings;
+  /** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
+  providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
   onChangeModelProviders: (providers: UserLlmProvider[]) => void;
   onChangeModelEntries: (entries: UserModelEntry[]) => void;
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
+  /** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
+  onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
   onPickDefaultModel: (id: string) => void;
   agentCustomization: AgentCustomization;
   onChangeAgentCustomization: (v: AgentCustomization) => void;

@@ -4,12 +4,16 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { useOpenClawCatalogBridge } from '../useOpenClawCatalogBridge';
 import type { UserModelEntry } from '../../utils/modelCatalog';
 
-/** axiosInstance mock：post 行为由用例定制 */
+/** axiosInstance mock：post 行为由用例定制，get（提供商列表）默认返回空列表 */
 const mockFetch = jest.fn();
+const mockFetchProviders = jest.fn();
 
 // info mock axiosInstance（setupAxios 依赖 window.electron/antd，测试中仅验证 hook 调用形态）
 jest.mock('../../../../config/setupAxios', () => ({
-	axiosInstance: { post: (...args: unknown[]) => mockFetch(...args) },
+	axiosInstance: {
+		post: (...args: unknown[]) => mockFetch(...args),
+		get: (...args: unknown[]) => mockFetchProviders(...args),
+	},
 }));
 
 /** mock 注入的目录响应（undefined 模拟不可达退化） */
@@ -31,6 +35,7 @@ describe('useOpenClawCatalogBridge', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		mockResultData = undefined;
+		mockFetchProviders.mockResolvedValue({ data: [] });
 	});
 
 	it('挂载时拉取目录并映射为 oc: 前缀条目', async () => {

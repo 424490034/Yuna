@@ -1365,7 +1365,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   position: absolute;
   left: 100%;
   top: -4px;
-  margin-left: 6px;
+  /* 禁止与父项之间留水平间隙：子菜单为 hover 驱动开合，
+     间隙会让鼠标横移时触发 wrap mouseleave 提前卸载子菜单，click 被吞 */
   min-width: 220px;
   max-width: min(380px, 70vw);
   max-height: 320px;

@@ -1,4 +1,4 @@
-﻿// info ideOmpTools 单测：omp 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
+// info ideOmpTools 单测：omp 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
 // info OmpWorkerClient 经 options.client 注入 mock，不拉起真实进程
 
 import path from 'node:path';
@@ -8,6 +8,9 @@ import type { OmpCallInput } from '../../../../ai/tools/omp/clientTypes';
 import type { OmpWorkerClient } from '../../../../ai/tools/omp/OmpWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
 import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from '../ideOmpTools';
+
+// info 全量并发跑时 omp 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
+jest.setTimeout(30000);
 
 /** 构造 mock omp worker 客户端（记录调用并返回预设结果） */
 function createMockClient(result: unknown): OmpWorkerClient & { calls: OmpCallInput[] } {

@@ -4,12 +4,18 @@ import { checkClaudeLogin } from '../claudeLogin';
 import { existsSync as fsExistsSync } from 'fs';
 import { exec as cpExec } from 'child_process';
 
-// info mock fs 存在性探测
+// info 隔离 mcp/transport 传递依赖（其加载链会拉起 MCP 内置注册表与 knex 数据库层，测试无需真实实现）
+jest.mock('../../mcp/transport', () => ({
+  getShellEnv: jest.fn(async () => ({})),
+}));
+// info mock fs 存在性探测（保留真实实现其余 API，避免依赖链在模块加载期 promisify(undefined) 崩溃）
 jest.mock('fs', () => ({
+  ...jest.requireActual('fs'),
   existsSync: jest.fn(),
 }));
-// info mock 命令执行（mac Keychain 探测）
+// info mock 命令执行（mac Keychain 探测，保留真实实现其余 API）
 jest.mock('child_process', () => ({
+  ...jest.requireActual('child_process'),
   exec: jest.fn(),
 }));
 

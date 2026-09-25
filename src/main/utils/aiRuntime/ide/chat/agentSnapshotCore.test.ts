@@ -127,6 +127,37 @@ describe('applyUnifiedDiff', () => {
     expect(result.content).toBe('only\r\nlines\r\n');
   });
 
+  it('尾随空白容忍：删除行文件侧带尾随空格仍应用成功', () => {
+    const previous = 'head\ndelete me   \ntail';
+    const diff = ['@@ -1,3 +1,3 @@', ' head', '-delete me', '+delete-me-2', ' tail'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('head\ndelete-me-2\ntail');
+  });
+
+  it('尾随空白容忍：上下文行文件侧带尾随空格仍应用成功且保留原始行', () => {
+    const previous = 'head\nctx  \ntail';
+    const diff = ['@@ -1,3 +1,3 @@', ' head', ' ctx', '-tail', '+tail-2'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('head\nctx  \ntail-2');
+  });
+
+  it('尾随空白容忍：chunk 上下文带尾随空格而文件侧干净仍匹配', () => {
+    const previous = 'head\nctx\ntail';
+    const diff = ['@@ -1,3 +1,3 @@', ' head', ' ctx ', '-tail', '+tail-2'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe('head\nctx\ntail-2');
+  });
+
+  it('前导空白差异仍拒绝（缩进语义不放松，防错位应用）', () => {
+    const previous = 'head\n  ctx\ntail';
+    const diff = ['@@ -1,3 +1,3 @@', ' head', ' ctx', '-tail', '+tail-2'].join('\n');
+    const result = applyUnifiedDiff(previous, diff);
+    expect(result.ok).toBe(false);
+  });
+
   it('hunk 重叠：返回 hunk-overlap 防错位应用', () => {
     const previous = 'a\nb\nc';
     const diff = [

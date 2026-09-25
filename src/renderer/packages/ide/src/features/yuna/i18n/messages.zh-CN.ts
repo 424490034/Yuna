@@ -2760,6 +2760,10 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.cmdSlashListTitle': '在聊天中可用的命令',
   'agentSettings.cmdSlashListAria': '内置与自定义斜杠命令列表',
   'agentSettings.cmdSlashListExpand': '展开其余 {{count}} 条',
+  'agentSettings.dataTitle': '数据管理',
+  'agentSettings.clearInputHistory': '清除对话输入历史',
+  'agentSettings.historyCleared': '已清除',
+  'agentSettings.clearInputHistoryHint': '清除输入框 ↑/↓ 切换的最近输入记录（仅本地存储，不影响会话消息）',
   'agentSettings.cmdSlashListCollapse': '收起列表',
 
   // errors (known IPC / UI)

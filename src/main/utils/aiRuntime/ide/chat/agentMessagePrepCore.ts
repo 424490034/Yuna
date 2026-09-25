@@ -303,6 +303,53 @@ export function matchSkillPrefix(
   return { skill, rest: (m[2] ?? '').trim() };
 }
 
+/**
+ * 设置域 skills 宽松归一（AgentPrepSkill 契约）：
+ * slug 剥 `./` 前缀、正文剥 frontmatter、无正文时 description 兜底
+ * （保证 skillSystemBlock 始终有可执行说明）；缺 slug 或全空丢弃。
+ * 输入为设置存储 agent.skills 的宽松形状（与渲染端 AgentSkill 契约同构）。
+ */
+export function normalizeUserSkillsRaw(raw: unknown): AgentPrepSkill[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: AgentPrepSkill[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    if (rec.enabled === false) {
+      continue;
+    }
+    const slug =
+      typeof rec.slug === 'string' ? rec.slug.replace(/^\.\//, '').trim() : '';
+    if (!slug) {
+      continue;
+    }
+    const rawContent = typeof rec.content === 'string' ? rec.content : '';
+    const description =
+      typeof rec.description === 'string' ? rec.description.trim() : '';
+    const content = stripFrontmatter(rawContent).trim() || description;
+    if (!content) {
+      continue;
+    }
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const baseDir =
+      typeof rec.skillBaseDirAbs === 'string' && rec.skillBaseDirAbs.trim()
+        ? rec.skillBaseDirAbs.trim()
+        : undefined;
+    out.push({
+      slug,
+      content,
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
+      ...(baseDir ? { skillDir: baseDir } : {}),
+    });
+  }
+  return out;
+}
+
 /** 宏替换（$ARGUMENTS / {{args}} / {{input}} 统一填充） */
 export function renderCommandBody(body: string, args: string): string {
   return body

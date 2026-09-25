@@ -5,6 +5,7 @@ import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmWriteActions } from '../../hooks/useScmWriteActions';
+import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -337,7 +338,7 @@ export function ScmMainGroup({
 							<div key={it.index} className="ref-scm-branch-item">
 								<span className="ref-scm-stash-msg" title={it.message}>{it.message}</span>
 								<button type="button" className="ref-scm-inline-btn" title={t('scm.stashPop')} onClick={() => void actions.stashPop(it.index)}>↧</button>
-								<button type="button" className="ref-scm-inline-btn ref-scm-inline-btn--danger" title={t('scm.stashDrop')} onClick={() => void actions.stashDrop(it.index)}>×</button>
+								<button type="button" className="ref-scm-inline-btn ref-scm-inline-btn--danger" title={t('scm.stashDrop')} onClick={() => void actions.stashDrop(it.index, it.message)}>×</button>
 							</div>
 						))
 					)}
@@ -420,8 +421,24 @@ export function ScmMainGroup({
 			{staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0 ? (
 				<div className="ref-scm-empty">{t('app.gitNoChanges')}</div>
 			) : null}
-				</>
-			) : null}
+					</>
+				) : null}
+			{/* 危险操作二次确认弹窗（discard/discardAll/undoCommit/stashDrop 集中拦截） */}
+			<EditorThemeModal
+				open={actions.pendingDanger != null}
+				title={actions.pendingDanger?.title ?? ''}
+				okText={t('scm.confirmOk')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				confirmLoading={actions.busy}
+				getContainer={false}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void actions.confirmDanger()}
+				onCancel={actions.cancelDanger}
+			>
+				<p>{actions.pendingDanger?.body ?? ''}</p>
+			</EditorThemeModal>
 		</div>
 	);
 }

@@ -9,6 +9,7 @@ import {
   matchSkillPrefix,
   normalizeConfiguredRules,
   normalizeConfiguredRulesFromOrigin,
+  normalizeUserSkillsRaw,
   parseRuleFrontmatter,
   pathMatchesGlobCore,
   prepareAgentUserTurn,
@@ -93,6 +94,35 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.skillSystemBlock).toContain('审查步骤正文');
     expect(prep.rulesSystemBlock).toContain('使用中文注释');
     expect(prep.rulesSystemBlock).toContain('Style.md');
+  });
+
+  it('normalizeUserSkillsRaw 宽松归一设置域 skills（slug 剥 ./ 前缀 + content frontmatter 剥离）', () => {
+    const normalized = normalizeUserSkillsRaw([
+      {
+        id: 's1',
+        name: '代码审查',
+        slug: './code-review',
+        content: '---\nname: 代码审查\n---\n审查步骤正文',
+        description: '审查代码',
+      },
+      { id: 's2', name: '无内容', slug: 'empty-skill', content: '' },
+      { id: 's3', name: '缺 slug', content: '正文' },
+      null,
+      'junk',
+    ]);
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0]?.slug).toBe('code-review');
+    expect(normalized[0]?.content).toBe('审查步骤正文');
+    expect(normalized[0]?.name).toBe('代码审查');
+    expect(normalized[0]?.description).toBe('审查代码');
+  });
+
+  it('normalizeUserSkillsRaw 无正文时用 description 兜底（保证 skillSystemBlock 有可执行说明）', () => {
+    const normalized = normalizeUserSkillsRaw([
+      { id: 's1', name: '提示型', slug: 'hint-only', content: '', description: '按描述执行的工作流' },
+    ]);
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0]?.content).toBe('按描述执行的工作流');
   });
 });
 

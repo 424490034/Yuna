@@ -112,32 +112,43 @@ export function useContentSearch(params: {
 		}
 		const timer = window.setTimeout(() => {
 			void (async () => {
-				const r = (await shell.invoke('search:contentSearch', {
-					query: q,
-					matchCase: inputs.matchCase,
-					wholeWord: inputs.wholeWord,
-					isRegex: inputs.isRegex,
-					include: parseGlobs(inputs.include),
-					exclude: parseGlobs(inputs.exclude),
-					respectGitIgnore: inputs.respectGitIgnore,
-					contextLines: inputs.contextLines,
-					maxResults: SEARCH_MAX_RESULTS,
-					...(findScope
-						? { dirScope: { rootKey: findScope.rootKey, dirRel: findScope.dirRel } }
-						: {}),
-				})) as {
-					ok?: boolean;
-					groups?: ContentSearchFileGroup[];
-					total?: number;
-					truncated?: boolean;
-				};
-				if (runId !== runIdRef.current) {
-					return;
+				try {
+					const r = (await shell.invoke('search:contentSearch', {
+						query: q,
+						matchCase: inputs.matchCase,
+						wholeWord: inputs.wholeWord,
+						isRegex: inputs.isRegex,
+						include: parseGlobs(inputs.include),
+						exclude: parseGlobs(inputs.exclude),
+						respectGitIgnore: inputs.respectGitIgnore,
+						contextLines: inputs.contextLines,
+						maxResults: SEARCH_MAX_RESULTS,
+						...(findScope
+							? { dirScope: { rootKey: findScope.rootKey, dirRel: findScope.dirRel } }
+							: {}),
+					})) as {
+						ok?: boolean;
+						groups?: ContentSearchFileGroup[];
+						total?: number;
+						truncated?: boolean;
+					};
+					if (runId !== runIdRef.current) {
+						return;
+					}
+					setGroups(Array.isArray(r?.groups) ? r.groups : []);
+					setTotal(typeof r?.total === 'number' ? r.total : 0);
+					setTruncated(r?.truncated === true);
+					setSearching(false);
+				} catch {
+					// 请求失败兜底：仅当前序号时清空结果态，防止 searching 永久卡死
+					if (runId !== runIdRef.current) {
+						return;
+					}
+					setGroups([]);
+					setTotal(0);
+					setTruncated(false);
+					setSearching(false);
 				}
-				setGroups(Array.isArray(r?.groups) ? r.groups : []);
-				setTotal(typeof r?.total === 'number' ? r.total : 0);
-				setTruncated(r?.truncated === true);
-				setSearching(false);
 			})();
 		}, SEARCH_DEBOUNCE_MS);
 		return () => {

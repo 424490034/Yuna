@@ -61,6 +61,20 @@ const container = document.getElementById('root') as HTMLElement;
 /** React 根实例（提前创建，语言包注入完成后立即挂载，减少白屏时间） */
 const root = createRoot(container);
 
+// info 引导看门狗：dev 态 vite 按需编译偶发模块请求挂起（import 永不 resolve 且无任何异常），
+// info 超时自动 reload 一次重试（sessionStorage 限一次防循环；重载后模块缓存已热恢复更快）
+const BOOT_WATCHDOG_MS = 30_000;
+const BOOT_RELOADED_KEY = 'yuna-ide-boot-reloaded';
+let bootSettled = false;
+const bootWatchdog = window.setTimeout(() => {
+  if (bootSettled || sessionStorage.getItem(BOOT_RELOADED_KEY)) {
+    return;
+  }
+  sessionStorage.setItem(BOOT_RELOADED_KEY, '1');
+  console.warn('[ide-entry] 应用引导超时，自动重载重试');
+  window.location.reload();
+}, BOOT_WATCHDOG_MS);
+
 // info 异步引导：App 依赖图内包含 monaco-editor，动态导入保证语言包注入先于其模块求值，
 // 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
@@ -68,7 +82,12 @@ void (async () => {
   await initMonacoNls();
   const { default: IdeApp } = await import('./src/App');
   root.render(<IdeApp />);
+  bootSettled = true;
+  window.clearTimeout(bootWatchdog);
+  sessionStorage.removeItem(BOOT_RELOADED_KEY);
 })().catch((err: unknown) => {
+  bootSettled = true;
+  window.clearTimeout(bootWatchdog);
   console.error('[ide-entry] 应用引导失败:', err);
   document.title = 'Yuna IDE（启动失败）';
   const marker = document.createElement('pre');

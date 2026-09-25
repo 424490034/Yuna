@@ -10,6 +10,13 @@ import path from 'path';
 /** 读取分页默认/上限（行） */
 export const READ_DEFAULT_LIMIT = 2000;
 
+/**
+ * read_file 输出字符硬上限（50KB，全工具统一输出口径）：
+ * 行数上限拦不住超长单行内容（minified JSON/lock 文件/压缩产物），
+ * 字符闸保证单次读取结果不撑爆下一步请求体
+ */
+export const READ_OUTPUT_MAX_CHARS = 50_000;
+
 /** glob 匹配返回上限 */
 export const GLOB_MAX_RESULTS = 100;
 
@@ -84,18 +91,32 @@ export function renderReadFileWithLineNumbers(
   content: string,
   offset: number,
   limit: number,
-): { text: string; truncated: boolean; totalLines: number; pastEnd: boolean } {
+): {
+  text: string;
+  truncated: boolean;
+  totalLines: number;
+  pastEnd: boolean;
+  /** 字符闸截断（行数上限对超长单行内容无效时的兜底标记） */
+  charsTruncated: boolean;
+} {
   const lines = content.split(/\r?\n/);
   const start = Math.max(0, Math.floor(offset) - 1);
   const safeLimit = Math.min(Math.max(1, Math.floor(limit) || READ_DEFAULT_LIMIT), READ_DEFAULT_LIMIT);
   const slice = lines.slice(start, start + safeLimit);
-  const text = slice.map((line, i) => `${String(start + i + 1).padStart(6, ' ')}|${line}`).join('\n');
+  let text = slice.map((line, i) => `${String(start + i + 1).padStart(6, ' ')}|${line}`).join('\n');
+  // info 字符硬上限：超长单行内容按字符截断（行数截断标记之外独立标记）
+  let charsTruncated = false;
+  if (text.length > READ_OUTPUT_MAX_CHARS) {
+    text = text.slice(0, READ_OUTPUT_MAX_CHARS);
+    charsTruncated = true;
+  }
   return {
     text,
     truncated: start + slice.length < lines.length,
     totalLines: lines.length,
     // info 起始行超过文件总行数（非空文件）视为越界
     pastEnd: lines.length > 0 && start >= lines.length,
+    charsTruncated,
   };
 }
 

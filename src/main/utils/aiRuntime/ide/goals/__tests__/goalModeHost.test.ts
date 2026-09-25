@@ -1,0 +1,126 @@
+/**
+ * goalModeHost 测试（宿主组装语义：挂载/复用/记账透传/恢复重挂）
+ */
+
+// info 内存 KnexDatabase 替身（沿用 goalModeStore.test 同款形态）
+jest.mock('../../../../sqlite3/knex', () => {
+  type Row = Record<string, unknown>;
+  const tables = new Map<string, Row[]>();
+  return {
+    KnexDatabase: {
+      register: () => undefined,
+      create: async (props: { name: string }) => {
+        if (!tables.has(props.name)) {
+          tables.set(props.name, []);
+        }
+      },
+      isHaveTable: async (name: string) => tables.has(name),
+      insertSql: async (props: { name: string; data: Row }) => {
+        (tables.get(props.name) ?? tables.set(props.name, []).get(props.name)!).push({ ...props.data });
+        return 1;
+      },
+      updateSql: async (props: { name: string; id: string; data: Row }) => {
+        const list = tables.get(props.name) ?? [];
+        const idx = list.findIndex((r) => r.id === props.id);
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], ...props.data };
+        }
+        return true;
+      },
+      getById: async (props: { name: string; id?: string }) => {
+        return (tables.get(props.name) ?? []).find((r) => r.id === props.id);
+      },
+      getSql: async (props: {
+        name: string;
+        where?: unknown[];
+        orderBy?: string[];
+        pageSize?: number;
+      }) => {
+        const where = props.where ?? [];
+        let list = [...(tables.get(props.name) ?? [])];
+        list = list.filter((row) => {
+          if (where.length === 2 && row[where[0] as string] !== where[1]) {
+            return false;
+          }
+          return true;
+        });
+        if (props.orderBy?.[0] === 'created_at') {
+          const desc = props.orderBy[1] === 'desc';
+          list.sort((a, b) =>
+            desc ? Number(b.created_at) - Number(a.created_at) : Number(a.created_at) - Number(b.created_at),
+          );
+        }
+        return { total: list.length, list: list.slice(0, props.pageSize ?? 20) };
+      },
+      __tables: tables,
+    },
+  };
+});
+
+import {
+  configureGoalModeHost,
+  ensureGoalRuntimeForThread,
+  getGoalModeRuntimeForThread,
+  peekGoalModeStateForThread,
+  accumulateThreadUsage,
+  readGoalThreadUsageSnapshot,
+  remountGoalForThread,
+  disposeGoalThread,
+} from '../goalModeHost';
+
+describe('goalModeHost 宿主组装', () => {
+  it('ensure 挂载后 peek/runtime 复用同实例', () => {
+    const rt1 = ensureGoalRuntimeForThread('t-host-1', 'ws-1');
+    const rt2 = getGoalModeRuntimeForThread('t-host-1');
+    expect(rt2).not.toBeNull();
+    expect(rt1).toBe(rt2);
+    expect(peekGoalModeStateForThread('t-host-1')).toBeUndefined();
+  });
+
+  it('createGoal 经宿主 persist 落库（upsert 链路）', async () => {
+    const rt = ensureGoalRuntimeForThread('t-host-2', 'ws-1');
+    const state = await rt.createGoal({ objective: '宿主落库验证', tokenBudget: 100 });
+    expect(state.goal.id).toBeTruthy();
+    // info peekState 经宿主 getState 克隆返回
+    expect(peekGoalModeStateForThread('t-host-2')?.goal.status).toBe('active');
+  });
+
+  it('usage 累计器：累加 + 快照读', () => {
+    accumulateThreadUsage('t-host-usage', { input: 10, output: 5, cacheRead: 100, cacheWrite: 2 });
+    accumulateThreadUsage('t-host-usage', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 });
+    const snap = readGoalThreadUsageSnapshot('t-host-usage');
+    expect(snap.input).toBe(11);
+    expect(snap.output).toBe(6);
+    expect(snap.cacheRead).toBe(100);
+    expect(snap.cacheWrite).toBe(2);
+  });
+
+  it('dispose 清挂载与累计器', () => {
+    ensureGoalRuntimeForThread('t-host-3', 'ws-1');
+    accumulateThreadUsage('t-host-3', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 });
+    disposeGoalThread('t-host-3');
+    expect(getGoalModeRuntimeForThread('t-host-3')).toBeNull();
+    expect(readGoalThreadUsageSnapshot('t-host-3').input).toBe(0);
+  });
+});
+
+describe('goalModeHost 恢复重挂', () => {
+  it('remount：持久层 active 行挂回内存', async () => {
+    // info 先建 goal 并落库
+    const rt = ensureGoalRuntimeForThread('t-host-remount', 'ws-remount');
+    await rt.createGoal({ objective: '重挂验证' });
+    // info 模拟重启：清内存挂载（dispose）后按持久层重挂
+    disposeGoalThread('t-host-remount');
+    configureGoalModeHost({});
+    const remounted = await remountGoalForThread('t-host-remount', 'ws-remount');
+    expect(remounted?.enabled).toBe(true);
+    expect(remounted?.goal.objective).toBe('重挂验证');
+    // info 重挂后 runtime 可用（记账态恢复）
+    expect(getGoalModeRuntimeForThread('t-host-remount')).not.toBeNull();
+  });
+
+  it('remount：无挂载行返回 undefined', async () => {
+    const remounted = await remountGoalForThread('t-host-none', 'ws-none');
+    expect(remounted).toBeUndefined();
+  });
+});

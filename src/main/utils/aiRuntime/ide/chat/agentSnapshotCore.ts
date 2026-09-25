@@ -253,6 +253,15 @@ export interface ParsedHunk {
 }
 
 /**
+ * 容忍尾随空白的行比较（上下文/删除行校验专用）：
+ * chunk 与文件侧 trimEnd 后相等即视为匹配。模型生成/用户编辑常引入尾随空格漂移，
+ * 严格逐字节比较会让 expected/got 显示一致却判 mismatch（截断片段看不出不可见差异）。
+ * 前导空白不放松：缩进是代码语义，错位应用风险不可接受
+ */
+const linesMatchTolerantTrailing = (chunkLine: string, fileLine: string): boolean =>
+  chunkLine.trimEnd() === fileLine.trimEnd();
+
+/**
  * 应用 unified diff 到文本内容（上下文行校验 + 顺序应用）
  * @param previous 原内容（null 视为空文件）
  * @returns 应用结果（失败时 ok=false 防错位应用）
@@ -301,14 +310,15 @@ export function applyUnifiedDiff(
       continue;
     }
     if (line.startsWith(' ')) {
-      // info 上下文行校验（内容不一致视为应用失败；带期望/实际片段便于定位漂移来源）
-      if (fileLines[fileIndex] !== line.slice(1)) {
+      // info 上下文行校验（容忍尾随空白；内容不一致视为应用失败，带期望/实际片段便于定位漂移来源）
+      const gotLine = fileLines[fileIndex] ?? '';
+      if (!linesMatchTolerantTrailing(line.slice(1), gotLine)) {
         return {
           ok: false,
-          error: `context-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(fileLines[fileIndex]).slice(0, 80)})`,
+          error: `context-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(gotLine).slice(0, 80)})`,
         };
       }
-      result.push(fileLines[fileIndex]);
+      result.push(gotLine);
       fileIndex += 1;
       continue;
     }
@@ -317,11 +327,12 @@ export function applyUnifiedDiff(
       continue;
     }
     if (line.startsWith('-')) {
-      // info 删除行校验
-      if (fileLines[fileIndex] !== line.slice(1)) {
+      // info 删除行校验（容忍尾随空白）
+      const gotLine = fileLines[fileIndex] ?? '';
+      if (!linesMatchTolerantTrailing(line.slice(1), gotLine)) {
         return {
           ok: false,
-          error: `delete-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(fileLines[fileIndex]).slice(0, 80)})`,
+          error: `delete-mismatch at line ${fileIndex + 1} (expected ${JSON.stringify(line.slice(1)).slice(0, 80)}, got ${JSON.stringify(gotLine).slice(0, 80)})`,
         };
       }
       fileIndex += 1;
@@ -329,10 +340,11 @@ export function applyUnifiedDiff(
     }
     // info 空行（上下文为空行的简写形式）
     if (line === '') {
-      if (fileLines[fileIndex] !== '') {
+      const gotLine = fileLines[fileIndex] ?? '';
+      if (!linesMatchTolerantTrailing('', gotLine)) {
         return { ok: false, error: `context-mismatch at line ${fileIndex + 1}` };
       }
-      result.push('');
+      result.push(gotLine);
       fileIndex += 1;
     }
   }

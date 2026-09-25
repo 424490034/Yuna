@@ -11,6 +11,7 @@ import DelProjectFunc from '../../server/project/newBasicsInfo/del';
 import BasicsProjectStatFunc from '../../server/project/statistics/stat';
 import ProjectLocalBasicsInfoGetFunc from '../../server/project/newBasicsInfo/stat/localInfo';
 import ProjectListFunc from '../../server/project/newBasicsInfo/query';
+import CleanInvalidProjectFunc from '../../server/project/newBasicsInfo/cleanInvalid';
 import QueryProjectOrderOptionsFunc from '../../server/project/newBasicsInfo/queryOrderOptions';
 import QueryProjectPackageFunc from '../../server/project/newBasicsInfo/queryPackage';
 import EditProjectQuickStartConfigFunc from '../../server/project/newBasicsInfo/editQuickStartConfig';
@@ -59,6 +60,7 @@ export default {
   [NodeIPCServerUrl.BasicsProjectStat]: BasicsProjectStatFunc,
   [NodeIPCServerUrl.ProjectLocalBasicsInfoGet]: ProjectLocalBasicsInfoGetFunc,
   [NodeIPCServerUrl.ProjectList]: ProjectListFunc,
+  [NodeIPCServerUrl.CleanInvalidProject]: CleanInvalidProjectFunc,
   [NodeIPCServerUrl.ProjectOrderOptions]: QueryProjectOrderOptionsFunc,
   [NodeIPCServerUrl.ProjectPackage]: QueryProjectPackageFunc,
   [NodeIPCServerUrl.EditProjectQuickStartConfig]:

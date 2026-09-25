@@ -142,6 +142,14 @@ import {
   isTransientIdeStreamError,
   type SalvageOpenToolCall,
 } from './streamSalvageCore';
+// info goal 主对话模式（GoalModeState 挂线程 + goal 工具五 op；goalBoot 接线宿主）
+import {
+  getGoalModeRuntimeForThread,
+  accumulateThreadUsage,
+  readGoalThreadUsageSnapshot,
+} from '../goals/goalModeHost';
+import { createGoalToolEntry } from '../goals/goalTool';
+import { buildGoalInjectionSection } from '../goals/goalInjection';
 import {
   abortInteractionWaitersForThread,
   abortMainThreadWaitersForThread,
@@ -179,6 +187,7 @@ import {
   type CompactHistoryItem,
   type SummaryCache,
 } from './chatContextCore';
+import { resolveAgentMaxStepsFromRaw } from './agentSettingsResolveCore';
 import {
   createStreamTimeoutManager,
   resolveStreamTimeoutConfig,
@@ -291,6 +300,7 @@ import {
   enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
+  normalizeUserSkillsRaw,
   parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
@@ -676,26 +686,19 @@ const LSP_DIAGNOSTICS_FILE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
 /** 计划执行模式计划全文注入上限（字符） */
 const PLAN_EXECUTE_INJECT_MAX_CHARS = 200_000;
 
+/** 主对话工具步数默认上限（设置域 maxToolRounds 未设置时生效；unlimited 显式逃生） */
+const DEFAULT_AGENT_MAX_STEPS = 50;
+
 /**
  * 解析主对话工具步数上限：设置域 maxToolRounds 显式数字生效；
- * 未设置/空值 = 不限制（resolveAgentMaxRounds 未设置返回 Infinity 等效无 stopWhen 上限）；
- * 0/unlimited/off = 不限制
+ * 未设置/空值/无效值默认 50（无限步会让单问题在无缓存中转渠道按全价累计消耗数十万 token，
+ * 必须默认封顶）；0/unlimited/off = 不限制（显式逃生口）
  */
 function resolveIdeAgentMaxSteps(): number {
-  const raw = readAgentSettingsSnapshot().maxToolRounds;
-  if (
-    raw === undefined ||
-    raw === null ||
-    raw === 0 ||
-    raw === 'unlimited' ||
-    raw === 'off' ||
-    (typeof raw === 'string' &&
-      ['0', 'unlimited', 'off', ''].includes(raw.trim().toLowerCase()))
-  ) {
-    return Number.POSITIVE_INFINITY;
-  }
-  const n = typeof raw === 'number' ? raw : Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
+	return resolveAgentMaxStepsFromRaw(
+		readAgentSettingsSnapshot().maxToolRounds,
+		DEFAULT_AGENT_MAX_STEPS,
+	);
 }
 
 /** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口） */
@@ -1212,6 +1215,8 @@ export interface IdeModelSettingsSnapshot {
     thinkingByModelId?: Record<string, unknown>;
     /** 模型条目"更大上下文"开关（渲染层模型选择器写入；开启后上下文窗口扩展至不低于 1M） */
     maxContextByModelId?: Record<string, unknown>;
+    /** 平台（openclaw）只读提供商的身份预设覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
+    providerIdentityOverrides?: Record<string, unknown>;
   };
 }
 
@@ -1990,7 +1995,11 @@ async function buildTurnSystemAppend(
     const diskCommands = await loadDiskCommands(workspaceRoot).catch(
       () => [] as AgentPrepCommand[],
     );
-    let skills = diskSkills;
+    // info 设置域 skills 补位（磁盘/插件同 slug 优先，与渲染层洋葱圈合并优先级一致）；
+    // info 缺此补位时设置新建 skill 仅菜单可见，./slug 发送后 agent 侧查无此 slug 不注入正文
+    const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills);
+    const diskSlugSet = new Set(diskSkills.map((s) => s.slug.trim().toLowerCase()));
+    let skills = [...userSkills.filter((s) => !diskSlugSet.has(s.slug.trim().toLowerCase())), ...diskSkills];
     let commands = [...loadUserCommands(), ...diskCommands];
     try {
       const merged = await mergeAgentWithPluginRuntime(
@@ -2459,6 +2468,17 @@ export async function buildIdeToolSet(
         return truncateMemoryBody(content);
       },
     });
+    // info goal 工具条件注册（omp #enterGoalMode 动态并集等价，PAR-56）：
+    // info 线程挂 enabled goal 时注册单 goal 工具（五 op 模型通道；未挂载不注册即模型不可见）
+    const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
+    if (goalRuntimeEntry?.peekState()?.enabled) {
+      const goalEntry = createGoalToolEntry(goalRuntimeEntry);
+      set[goalEntry.name] = aiTool({
+        description: goalEntry.description,
+        inputSchema: goalEntry.inputSchema,
+        execute: async (input) => goalEntry.execute(input),
+      });
+    }
     // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
       description:
@@ -2614,10 +2634,12 @@ export async function buildIdeToolSet(
             rendered.totalLines > effectiveLimit
               ? `(First ${shownEnd} of ${rendered.totalLines} lines; use offset and limit to paginate.)\n`
               : '';
-          // info 截断 footer 附分页指引（提示用 offset 继续读取）
-          const footer = rendered.truncated
-            ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
-            : '';
+          // info 截断 footer 附分页指引（提示用 offset 继续读取）；字符闸截断时提示改用 grep 定位
+          const footer = rendered.charsTruncated
+            ? `\n\n[output truncated at ${rendered.text.length} chars (minified/overlong line); use grep to locate content instead of re-reading the whole file]`
+            : rendered.truncated
+              ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
+              : '';
           return `${header}${rendered.text}${footer}`;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
@@ -5672,7 +5694,7 @@ export async function buildIdeToolSet(
                     }
                   : { prompt: task.prompt }),
                 tools: subToolSet as ToolSet,
-                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，默认 10）
+                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 abortSignal: controller.signal,
                 // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
@@ -7503,13 +7525,25 @@ export function resolveIdeModelRuntimeConfig(
   const provider = providers.find((p) => p.id === entry.providerId);
 
   // info 身份原始设置按覆盖语义归并：该提供商覆盖优先，否则回退通用全局身份（inherit/缺省跟随全局）
-  const identityOverride =
-    provider &&
-    provider.providerIdentity &&
-    typeof provider.providerIdentity === 'object' &&
-    !Array.isArray(provider.providerIdentity)
-      ? (provider.providerIdentity as ProviderIdentitySettings)
+  // info 平台（ocp-）提供商本体只读，覆盖在独立覆盖层 models.providerIdentityOverrides，优先级同本地覆盖
+  const identityOverride = (() => {
+    if (
+      provider &&
+      provider.providerIdentity &&
+      typeof provider.providerIdentity === 'object' &&
+      !Array.isArray(provider.providerIdentity)
+    ) {
+      return provider.providerIdentity as ProviderIdentitySettings;
+    }
+    const overrides = snapshot?.models?.providerIdentityOverrides;
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+      return undefined;
+    }
+    const raw = provider ? overrides[provider.id] : undefined;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as ProviderIdentitySettings)
       : undefined;
+  })();
   const providerIdentity = resolveProviderIdentityWithOverride(
     readProviderIdentitySettings(),
     identityOverride,
@@ -7544,10 +7578,36 @@ export function resolveIdeModelRuntimeConfig(
     getCachedOpenClawAccounts(),
   );
   if (platformConfig) {
+    // info 平台命中后按账户维度回读覆盖层（key=ocp-<账户id>）：聊天模型的 providerId 为目录落地 oc-* 或迁移条目
+    // info 本地 id，与设置页平台分组的 ocp- 键不同源，覆盖查找须经 accountId 换算
+    const overrides = snapshot?.models?.providerIdentityOverrides;
+    const accountOverrideRaw =
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? overrides[`ocp-${platformConfig.accountId}`]
+        : undefined;
+    const accountOverride =
+      accountOverrideRaw &&
+      typeof accountOverrideRaw === 'object' &&
+      !Array.isArray(accountOverrideRaw)
+        ? (accountOverrideRaw as ProviderIdentitySettings)
+        : undefined;
+    const effectiveIdentity = accountOverride
+      ? resolveProviderIdentityWithOverride(readProviderIdentitySettings(), accountOverride)
+      : providerIdentity;
+    const effectiveHeaders = accountOverride
+      ? buildProviderIdentityHeaders(
+          effectiveIdentity,
+          app.getVersion(),
+          threadId ? deriveOpencodeThreadIdSessionId(threadId) : undefined,
+        )
+      : identityHeaders;
+    const effectiveStreamIncludeUsage = accountOverride
+      ? resolveProviderIdentitySettings(effectiveIdentity).streamIncludeUsage
+      : streamIncludeUsage;
     return applyIdentityHeadersToResolution(
-      buildIdePlatformResolution(snapshot, entry, platformConfig, providerIdentity),
-      identityHeaders,
-      streamIncludeUsage,
+      buildIdePlatformResolution(snapshot, entry, platformConfig, effectiveIdentity),
+      effectiveHeaders,
+      effectiveStreamIncludeUsage,
     );
   }
 
@@ -7744,6 +7804,8 @@ export interface IdeChatTurnOptions {
   onFileTouch?: (relPath: string) => void;
   /** 记忆抽取结算回调（success/empty 推进基线，failed 不推进下轮重抽） */
   onMemoryExtractSettled?: (outcome: MemoryExtractionOutcome) => void;
+  /** goal 续跑轮标记（chatRpc 调度器传入：注入段追加 goal-continuation；不落用户气泡） */
+  goalContinuation?: boolean;
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -8449,6 +8511,31 @@ export function registerTeamGateObserver(
 }
 
 /**
+ * goal 步级 usage 累计（streamText onStepFinish 透传消费；宿主 getCurrentUsage 实时性数据源）：
+ * extractStepUsage 归一化后按四字段增量入线程累计器（goalTokenDelta 基线源）
+ * @param threadId 线程 id
+ * @param part AI SDK onStepFinish 步结果（usage 为步级归一化形态）
+ */
+function accumulateGoalStepUsage(threadId: string, part: unknown): void {
+  try {
+    const usage = extractStepUsage(
+      part as Parameters<typeof extractStepUsage>[0],
+    );
+    if (!usage) {
+      return;
+    }
+    accumulateThreadUsage(threadId, {
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cacheRead: usage.cachedTokens,
+      cacheWrite: usage.cachedWriteTokens,
+    });
+  } catch {
+    /* usage 提取失败不影响流式主链路 */
+  }
+}
+
+/**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
@@ -8500,6 +8587,16 @@ export async function runIdeChatTurn(
 
   const controller = new AbortController();
   runningTurns.set(threadId, { controller, startedAt: Date.now() });
+
+  // info goal 记账轮开始（PAR-14/48 turn_start 挂点）：
+  // info baseline 取宿主线程累计器当前值；非记账态 runtime 内部早退
+  const goalRuntimeForTurn = getGoalModeRuntimeForThread(threadId);
+  if (goalRuntimeForTurn) {
+    goalRuntimeForTurn.onTurnStart(
+      `turn-${Date.now()}`,
+      readGoalThreadUsageSnapshot(threadId),
+    );
+  }
 
   // info 流式文本累加器（适配器置部维护，done 事件 text 字段沿用）
   const textAcc: TextAccumulator = { text: '' };
@@ -8652,11 +8749,20 @@ export async function runIdeChatTurn(
     const contextInjectedHistory = turnContextSection
       ? appendTurnContextToLastUser(modelHistory, turnContextSection)
       : modelHistory;
+    // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
+    // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
+    const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
+    const goalSection = goalRuntimeRef
+      ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
+      : '';
+    const goalInjectedHistory = goalSection
+      ? appendTurnContextToLastUser(contextInjectedHistory, goalSection)
+      : contextInjectedHistory;
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
     // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
     const seenToolCallIds = new Set<string>();
-    for (const item of contextInjectedHistory) {
+    for (const item of goalInjectedHistory) {
       if (item.role === 'assistant') {
         messages.push(
           ...buildAssistantModelMessages(item.content, seenToolCallIds),
@@ -8816,6 +8922,13 @@ export async function runIdeChatTurn(
         : resolution.maxOutputTokens
           ? { maxOutputTokens: resolution.maxOutputTokens }
           : {}),
+      // info goal 记账步级 usage 源（PAR-50 实时 getCurrentUsage；complete 轮内 flush 依赖此实时性）
+      ...(goalRuntimeForTurn
+        ? {
+            onStepFinish: (step: { usage?: unknown }) =>
+              accumulateGoalStepUsage(threadId, step),
+          }
+        : {}),
     };
     // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
     let turnMessages = cacheMessages;
@@ -9046,6 +9159,14 @@ export async function runIdeChatTurn(
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info goal 记账工具完成（PAR-15/16：goal 工具走 suppressed；其余 allowed 可发 steer）
+          if (goalRuntimeForTurn) {
+            if (evt.toolName === 'goal') {
+              await goalRuntimeForTurn.onGoalToolCompleted();
+            } else {
+              await goalRuntimeForTurn.onToolCompleted(evt.toolName);
+            }
+          }
           await runMistakeLimitGate();
           break;
         }
@@ -9470,6 +9591,10 @@ export async function runIdeChatTurn(
       aiLogger.info(
         `[ide-agent] 对话轮${timedOut ? '流超时自动中止' : '被用户中止'}: threadId=${threadId}`,
       );
+      // info goal 中断记账（PAR-18）：interrupted → active 转 paused（超时走 internal 仅收账）
+      if (goalRuntimeForTurn) {
+        await goalRuntimeForTurn.onTaskAborted(timedOut ? 'internal' : 'interrupted');
+      }
       let abortedPatches: Awaited<
         ReturnType<typeof buildPendingPatchesForThread>
       > = [];
@@ -9580,6 +9705,12 @@ export async function runIdeChatTurn(
         : undefined;
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
+
+    // info goal 记账收口（PAR-17/50）：usage 已由 onStepFinish 步级实时入账（防双计），
+    // info 此处仅 onAgentEnd 轮末 flush（suppressed）收账清快照
+    if (goalRuntimeForTurn) {
+      await goalRuntimeForTurn.onAgentEnd();
+    }
 
     // info 用量事件落盘（面板数据源；统计开关由渲染层设置控制读取侧）
     // info mode 取当前会话模式（缺省 agent），渲染端 Mode 列与 CSV 展示用

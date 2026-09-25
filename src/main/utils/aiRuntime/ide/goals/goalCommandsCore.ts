@@ -1,0 +1,261 @@
+/**
+ * goalCommandsCore — /goal 用户命令通道核心（omp /goal slash 通道等价面）
+ * 内部经 goalModeHost 取线程绑定 GoalModeRuntime 执行迁移；
+ * 回复文本保持既有中文格式（用户可见行为不变，design.md §2.6）
+ */
+
+import { GoalModeState } from './goalModeCore';
+
+/** 命令执行结果（用户可见回复文本） */
+export interface GoalCommandResult {
+  /** 是否成功 */
+  ok: boolean;
+  /** 中文回复文本 */
+  text: string;
+}
+
+/** 线程 goal 运行时宿主接口（goalModeHost.ts 实现注入；防 goals 模块内反向依赖） */
+export interface GoalCommandDeps {
+  /** 取线程 runtime（未接线/无 goal 返回 null） */
+  runtimeFor(threadId: string): GoalModeRuntimeLike | null;
+  /** 线程 workspaceId 解析（落库键） */
+  workspaceIdFor(threadId: string): string;
+  /** goal 档案行读取（list/show 数据源；goalModeStore 转发） */
+  listStates(workspaceId: string): Promise<GoalModeState[]>;
+  getStateById(goalId: string): Promise<GoalModeState | null>;
+  /** start 成功后续跑派发回调（Task 3 接 goalContinuation 调度器；可空桩） */
+  onGoalStarted?(threadId: string): void;
+}
+
+/** GoalModeRuntime 方法子集（命令通道实际消费面） */
+export interface GoalModeRuntimeLike {
+  createGoal(input: { objective: string; tokenBudget?: number }): Promise<GoalModeState>;
+  resumeGoal(): Promise<GoalModeState>;
+  pauseGoal(): Promise<GoalModeState | undefined>;
+  peekState(): GoalModeState | undefined;
+}
+
+/** deps 单例（goalBoot 接线；缺省未接线态回复提示） */
+let commandDeps: GoalCommandDeps | null = null;
+
+/**
+ * 注入命令层 deps（goalBoot 启动序列调用一次）
+ * @param deps 宿主实现
+ */
+export function setGoalCommandDeps(deps: GoalCommandDeps): void {
+  commandDeps = deps;
+}
+
+/**
+ * 解析 /goal 命令文本（非 goal 前缀返回 null）
+ * @param text 用户消息原文
+ */
+export function parseGoalCommand(text: string):
+  | { sub: 'start' | 'list' | 'show' | 'resume' | 'stop' | 'usage'; arg: string }
+  | null {
+  const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const rest = (match[1] ?? '').trim();
+  // info 裸 /goal：返回用法提示形态
+  if (!rest) {
+    return { sub: 'usage', arg: '' };
+  }
+  const spaceIndex = rest.indexOf(' ');
+  const sub = spaceIndex < 0 ? rest : rest.slice(0, spaceIndex);
+  const arg = spaceIndex < 0 ? '' : rest.slice(spaceIndex + 1).trim();
+  if (sub === 'start' || sub === 'list' || sub === 'show' || sub === 'resume' || sub === 'stop') {
+    return { sub, arg };
+  }
+  return { sub: 'usage', arg: rest };
+}
+
+/** 组装 goal 用法提示（既有格式保留） */
+function usageText(): GoalCommandResult {
+  return {
+    ok: true,
+    text: [
+      '用法：',
+      '- `/goal start <目标描述>` 在当前会话开启目标模式',
+      '- `/goal list` 查看全部目标',
+      '- `/goal show <goalId>` 查看目标详情',
+      '- `/goal resume <goalId>` 恢复暂停的目标',
+      '- `/goal stop <goalId>` 暂停当前目标',
+    ].join('\n'),
+  };
+}
+
+/**
+ * 执行 goal 子命令（用户通道唯一入口；chatRpc interceptGoalCommand 消费）
+ * @param threadId 发布线程
+ * @param sub 子命令
+ * @param arg 参数
+ */
+export async function execGoalCommand(
+  threadId: string,
+  sub: string,
+  arg: string,
+): Promise<GoalCommandResult> {
+  if (sub === 'usage') {
+    return usageText();
+  }
+  if (!commandDeps) {
+    return { ok: false, text: '目标框架未初始化，请稍后重试' };
+  }
+  switch (sub) {
+    case 'start':
+      return startCommand(threadId, arg);
+    case 'list':
+      return listCommand(commandDeps.workspaceIdFor(threadId));
+    case 'show':
+      return showCommand(arg);
+    case 'resume':
+      return resumeCommand(threadId, arg);
+    case 'stop':
+      return stopCommand(threadId);
+    default:
+      return usageText();
+  }
+}
+
+/**
+ * start：createGoal + 首轮 continuation 派发（omp /goal start 语义）
+ * @param threadId 发布线程
+ * @param arg 目标描述
+ */
+async function startCommand(threadId: string, arg: string): Promise<GoalCommandResult> {
+  if (!arg) {
+    return { ok: false, text: '请提供目标描述：/goal start <目标描述>' };
+  }
+  const runtime = commandDeps?.runtimeFor(threadId);
+  if (!runtime) {
+    return { ok: false, text: '目标运行时未就绪，请稍后重试' };
+  }
+  try {
+    // info 解析可选 token 预算（/goal start <描述> #预算 形态；omp tokenBudget 参数等价）
+    const { objective, tokenBudget } = parseStartArg(arg);
+    const state = await runtime.createGoal(
+      tokenBudget !== undefined ? { objective, tokenBudget } : { objective },
+    );
+    commandDeps?.onGoalStarted?.(threadId);
+    return {
+      ok: true,
+      text: `目标模式已开启：${state.goal.id}\n目标：${state.goal.objective}${
+        state.goal.tokenBudget !== undefined ? `\n预算：${state.goal.tokenBudget} tokens` : ''
+      }`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    // info 已有未收口 goal 的友好提示（omp create 冲突语义）
+    if (message.includes('already has a goal')) {
+      const current = runtime.peekState();
+      return {
+        ok: false,
+        text: `当前会话已有目标${current ? `：${current.goal.id}` : ''}（可 /goal stop 暂停后再开）`,
+      };
+    }
+    return { ok: false, text: `目标创建失败：${message}` };
+  }
+}
+
+/**
+ * 解析 start 参数（描述 + 可选 #token 预算后缀）
+ * @param arg /goal start 原始参数
+ */
+function parseStartArg(arg: string): { objective: string; tokenBudget?: number } {
+  const match = /^(.*?)\s*#(\d+)\s*$/.exec(arg.trim());
+  if (!match) {
+    return { objective: arg.trim() };
+  }
+  return { objective: match[1].trim(), tokenBudget: Number(match[2]) };
+}
+
+/**
+ * list：工作区全量列表（格式行保留既有形态）
+ * @param workspaceId 工作区身份键
+ */
+async function listCommand(workspaceId: string): Promise<GoalCommandResult> {
+  const goals = await commandDeps!.listStates(workspaceId);
+  if (goals.length === 0) {
+    return { ok: true, text: '当前工作区暂无目标（/goal start <描述> 开启）' };
+  }
+  return {
+    ok: true,
+    text: [
+      `共 ${goals.length} 个目标：`,
+      ...goals.map((g) =>
+        `[${g.goal.id}] ${g.goal.status} ${g.goal.objective.slice(0, 30)} (已用 ${g.goal.tokensUsed} tokens${
+          g.goal.tokenBudget !== undefined ? `/${g.goal.tokenBudget}` : ''
+        })`,
+      ),
+    ].join('\n'),
+  };
+}
+
+/**
+ * show：单 goal 详情
+ * @param id goal id
+ */
+async function showCommand(id: string): Promise<GoalCommandResult> {
+  if (!id) {
+    return { ok: false, text: '请提供 goal id：/goal show <goalId>' };
+  }
+  const goal = await commandDeps!.getStateById(id);
+  if (!goal) {
+    return { ok: false, text: `目标不存在：${id}` };
+  }
+  return {
+    ok: true,
+    text: [
+      `[${goal.goal.id}] ${goal.goal.status}`,
+      `- 目标：${goal.goal.objective}`,
+      `- 用量：${goal.goal.tokensUsed} tokens / ${goal.goal.timeUsedSeconds}s`,
+      ...(goal.goal.tokenBudget !== undefined
+        ? [`- 预算：${goal.goal.tokenBudget} tokens（剩余 ${Math.max(0, goal.goal.tokenBudget - goal.goal.tokensUsed)}）`]
+        : []),
+    ].join('\n'),
+  };
+}
+
+/**
+ * resume：恢复线程暂停 goal（按 id 定向恢复或恢复线程挂载的最近暂停 goal）
+ * @param threadId 发布线程
+ * @param id goal id（可空=恢复线程最近暂停 goal）
+ */
+async function resumeCommand(threadId: string, id: string): Promise<GoalCommandResult> {
+  if (!commandDeps) {
+    return { ok: false, text: '目标框架未初始化' };
+  }
+  // info 无 id 时恢复线程最近 paused goal（omp /goal resume 无参形态等价）
+  if (!id) {
+    const runtime = commandDeps.runtimeFor(threadId);
+    if (!runtime) {
+      return { ok: false, text: '目标运行时未就绪' };
+    }
+    try {
+      const state = await runtime.resumeGoal();
+      commandDeps.onGoalStarted?.(threadId);
+      return { ok: true, text: `目标已恢复：${state.goal.id}` };
+    } catch (err) {
+      return { ok: false, text: `恢复失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  return { ok: false, text: '恢复指定历史 goal 请在原会话执行 /goal resume（当前按线程挂载恢复）' };
+}
+
+/**
+ * stop：暂停线程当前 goal（omp pauseGoal 语义）
+ * @param threadId 发布线程
+ */
+async function stopCommand(threadId: string): Promise<GoalCommandResult> {
+  const runtime = commandDeps?.runtimeFor(threadId);
+  if (!runtime) {
+    return { ok: false, text: '目标运行时未就绪' };
+  }
+  const paused = await runtime.pauseGoal();
+  if (!paused) {
+    return { ok: true, text: '当前会话无进行中的目标' };
+  }
+  return { ok: true, text: `目标已暂停：${paused.goal.id}（/goal resume 恢复）` };
+}

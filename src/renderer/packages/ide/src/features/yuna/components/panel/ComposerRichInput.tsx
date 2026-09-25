@@ -10,7 +10,9 @@ import {
 } from '../../utils/composerSegments';
 import {
 	type FileChipDomHandlers,
+	installRichFocusTracking,
 	insertFileChipAtCaret,
+	markRichRootFocused,
 	placeCaretAfterFirstSlashChipElseEnd,
 	readSegmentsFromRoot,
 	writeSegmentsToRoot,
@@ -276,6 +278,12 @@ export function ComposerRichInput({
 				data-placeholder={placeholder || ''}
 				onFocus={() => {
 					focusedRef.current = true;
+					// info 标记最后聚焦的富文本输入框并跟踪光标快照（「添加到对话」光标感知数据源）
+					installRichFocusTracking();
+					const focusedEl = innerRef.current;
+					if (focusedEl) {
+						markRichRootFocused(focusedEl);
+					}
 					if (segmentsToWireText(segments).trim() !== '') {
 						return;
 					}

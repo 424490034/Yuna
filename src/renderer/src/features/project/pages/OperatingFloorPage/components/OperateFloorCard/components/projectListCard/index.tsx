@@ -1,7 +1,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useDebouncedCallback } from 'use-debounce';
-import { PlusCircleOutlined, SyncOutlined } from '@ant-design/icons';
-import { useProjectList } from '../../../../../../apis/project';
+import {
+  ClearOutlined,
+  PlusCircleOutlined,
+  SyncOutlined,
+} from '@ant-design/icons';
+import { useProjectList, useCleanInvalidProjects } from '../../../../../../apis/project';
 import { Spinner } from '../../../../../../../../components/Spinner';
 import styled from 'styled-components';
 import { BasicsCard } from './components/BasicsCard';
@@ -15,6 +19,7 @@ import { useProjectTabConfigContext } from '../../../../../../providers/useTabCo
 import { OverviewTabKeys, ProjectTabKeys } from '../../../../../../consts/tab';
 import { Input } from '../../../../../../../../components/Form';
 import { Empty } from 'antd/lib';
+import { useMessage } from '../../../../../../../../hooks/useMessage';
 
 const { Search } = Input;
 
@@ -24,6 +29,14 @@ export const ProjectListCard = () => {
   const [{ data: controlData }, refreshControl] = useProjectControl();
 
   const [{ data, loading }, refetch] = useProjectList();
+
+  // info 一键清理失效项目请求
+  const [, cleanInvalidProjects] = useCleanInvalidProjects();
+
+  const { confirm, success } = useMessage();
+
+  // info 清理请求执行中状态
+  const [cleaning, setCleaning] = useState<boolean>(false);
 
   const [filterName, setFilterName] = useState<string>('');
 
@@ -47,6 +60,51 @@ export const ProjectListCard = () => {
       overviewTabKey: OverviewTabKeys.CreateProject,
     });
   }, [updateProjectTabKey]);
+
+  // info 一键清理路径失效的项目 确认后执行
+  const handleCleanInvalidProjects = useDebouncedCallback(
+    () => {
+      // info 清理执行中禁止重复触发
+      if (cleaning) {
+        return;
+      }
+
+      confirm({
+        title: '确定清理失效项目?',
+        content: '将删除本地路径与项目路径均已失效的项目，并清空对应项目埋点统计',
+        okText: '确定清理',
+        okType: 'danger',
+        onOk: async () => {
+          // info 请求期间强制 loading 防止重复点击
+          setCleaning(true);
+
+          try {
+            // info 执行清理请求
+            const res = await cleanInvalidProjects();
+
+            // info 清理数量 兼容取消请求时响应为空的场景
+            const count = res?.data?.count ?? 0;
+
+            // info 存在清理结果时刷新列表
+            if (count > 0) {
+              success(`已清理 ${count} 个失效项目`);
+
+              refetch();
+            } else {
+              success('没有发现失效项目');
+            }
+          } finally {
+            setCleaning(false);
+          }
+        },
+      });
+    },
+    300,
+    {
+      leading: false,
+      trailing: true,
+    },
+  );
 
   const onShowSizeChange: PaginationProps['onChange'] = (page, pageSize) => {
     refetch({
@@ -100,6 +158,13 @@ export const ProjectListCard = () => {
               handleNameFilter('');
             }}
           />
+          <Tooltip title="一键清理失效项目">
+            <ClearOutlined
+              className="action"
+              spin={cleaning}
+              onClick={handleCleanInvalidProjects}
+            />
+          </Tooltip>
           <Tooltip title="刷新">
             <SyncOutlined
               className="action"

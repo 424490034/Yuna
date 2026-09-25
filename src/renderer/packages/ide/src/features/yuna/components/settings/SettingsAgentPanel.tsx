@@ -23,6 +23,7 @@ import {
 } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { buildSlashCommandListRows } from '../../utils/composerSlashCommands';
+import { clearComposerInputHistoryStore } from '../../hooks/useComposerInputHistory';
 
 /** Skill 快速模板 */
 export type SkillTemplate = {
@@ -265,6 +266,8 @@ export function SettingsAgentPanel({
 	const [importOpen, setImportOpen] = useState(false);
 	const [importText, setImportText] = useState('');
 	const [importError, setImportError] = useState<string | null>(null);
+	/** 清除输入历史的按钮反馈（2.5s 复位） */
+	const [historyCleared, setHistoryCleared] = useState(false);
 
 	const toggleCollapse = (set: Set<string>, setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) => {
 		const next = new Set(set);
@@ -1381,6 +1384,34 @@ export function SettingsAgentPanel({
 						</button>
 					</div>
 				) : null}
+			</section>
+
+			{/* ─── 数据管理 ─── */}
+			<section className="ref-settings-agent-section" aria-labelledby="agent-data-h">
+				<div className="ref-settings-agent-section-head">
+					<h2 id="agent-data-h" className="ref-settings-agent-section-title">
+						{t('agentSettings.dataTitle')}
+					</h2>
+				</div>
+				<p className="ref-settings-agent-section-desc">{t('agentSettings.clearInputHistoryHint')}</p>
+				<div className="ref-settings-agent-list">
+					<div className="ref-settings-agent-item">
+						<div className="ref-settings-agent-item-head">
+							<span className="ref-settings-agent-item-name">{t('agentSettings.clearInputHistory')}</span>
+							<button
+								type="button"
+								className="ref-settings-agent-new-btn"
+								onClick={() => {
+									clearComposerInputHistoryStore();
+									setHistoryCleared(true);
+									window.setTimeout(() => setHistoryCleared(false), 2500);
+								}}
+							>
+								{historyCleared ? t('agentSettings.historyCleared') : t('agentSettings.clearInputHistory')}
+							</button>
+						</div>
+					</div>
+				</div>
 			</section>
 		</div>
 	);

@@ -21,13 +21,17 @@ const COMMAND_THRESHOLD_CHARS = 30_000;
 const SEARCH_THRESHOLD_CHARS = 20_000;
 
 /**
+ * 未列名工具通用阈值（50KB，全工具统一截断口径）：
+ * list_dir/web_fetch/omp 代理工具/task 系列等此前为 null（永不持久化），
+ * 超大结果全量回灌下一步请求是单请求 token 失控的主因之一
+ */
+const GENERIC_THRESHOLD_CHARS = 50_000;
+
+/**
  * 单工具结果持久化阈值：
- * null = 永不持久化（结果本身有上限或必须完整，如 read_file 分页 / view_image 已压缩）
+ * null = 永不持久化（结果必须完整，如 view_image 已压缩的多模态）
  */
 export function thresholdCharsForTool(toolName: string): number | null {
-  if (toolName === 'read_file') {
-    return null;
-  }
   if (toolName === 'run_command' || toolName === 'terminal' || toolName === 'view_image') {
     return COMMAND_THRESHOLD_CHARS;
   }
@@ -42,7 +46,8 @@ export function thresholdCharsForTool(toolName: string): number | null {
   ) {
     return DEFAULT_THRESHOLD_CHARS;
   }
-  return null;
+  // info 兜底：未列名工具（含 read_file 分页——行数上限拦不住超长单行）一律 50K 闸
+  return GENERIC_THRESHOLD_CHARS;
 }
 
 /** 路径段清洗（非法字符折叠为 _，截 80，空回退字面量） */

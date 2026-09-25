@@ -15,6 +15,9 @@ if (typeof globalThis.MessageChannel === 'undefined') {
   globalThis.MessageChannel = NodeMessageChannel as unknown as typeof MessageChannel;
 }
 
+// info 全量并发跑时渲染/等待链路可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
+jest.setTimeout(30000);
+
 // info 列表数据源（每个用例通过 mockCustomTools 覆盖，组件渲染时读取）
 let mockCustomTools: CustomToolDefinition[] = [];
 

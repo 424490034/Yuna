@@ -9,6 +9,7 @@ import {
   QueryProjectListRequest,
   QueryProjectListResponse,
 } from '../../../../../main/utils/nodeServer/server/project/newBasicsInfo/query';
+import { CleanInvalidProjectResponse } from '../../../../../main/utils/nodeServer/server/project/newBasicsInfo/cleanInvalid';
 import { QueryOrderOptionsRequest } from '../../../../../main/utils/nodeServer/server/project/newBasicsInfo/queryOrderOptions';
 import { QueryProjectPackageRequest } from '../../../../../main/utils/nodeServer/server/project/newBasicsInfo/queryPackage';
 import { ProjectTopRequest } from '../../../../../main/utils/nodeServer/server/project/newBasicsInfo/top';
@@ -61,6 +62,16 @@ export const useRemoveProject = () =>
   useRequest<void, DelProjectRequest>(
     {
       url: NodeIPCServerUrl.DelProject,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 一键清理路径失效的项目
+export const useCleanInvalidProjects = () =>
+  useRequest<CleanInvalidProjectResponse>(
+    {
+      url: NodeIPCServerUrl.CleanInvalidProject,
       method: 'post',
     },
     { manual: true },

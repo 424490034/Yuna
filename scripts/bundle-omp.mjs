@@ -85,7 +85,9 @@ function getNativePackages() {
 }
 
 /** 握手自检超时（毫秒） */
-const HANDSHAKE_TIMEOUT_MS = 30_000;
+// info 握手超时放宽到 120s：并行打包期间 Vite 占满 CPU，bun 冷启动解析 34MB+ 产物可能超 30s；
+// info 真实故障（worker 提前退出/报错帧）走 finalize 即时收口，不受超时放宽影响
+const HANDSHAKE_TIMEOUT_MS = 120_000;
 
 // info fail-loud：捆绑 Bun 缺失时直接终止并给出修复指引
 if (!existsSync(bunExe)) {

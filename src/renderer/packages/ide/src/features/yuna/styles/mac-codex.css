@@ -3253,6 +3253,13 @@
 	color: var(--void-fg-0);
 }
 
+/* info 浅色模式 editor 聊天栏背景：editor-layout.css 中该容器为硬编码深色渐变，
+   且该文件随 App 动态导入、注入顺序晚于本文件，同特异性规则会被其反超；
+   故此处用更高特异性 + 浅色 surface token 强制覆盖，保证亮暗主题切换稳定 */
+:root[data-ui-style='mac-codex'][data-color-scheme='light'] .ref-right--editor-shell {
+	background: var(--surface-panel-bg-soft);
+}
+
 /* Phase 11: refit Agent mode to a Codex-like desktop structure without copying color */
 :root[data-ui-style='mac-codex'] .ref-shell--agent-layout .ref-menubar {
 	border-bottom: none;
