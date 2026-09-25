@@ -348,6 +348,18 @@ const NATIVE_DIALOG_RPC_CHANNELS = new Set<string>([
   'fs:pickSaveFile',
 ]);
 
+/**
+ * LSP 慢通道：主进程 worker 首查需同步构建 TS program（大项目可达数十秒），
+ * 且串行队列积压会放大排队耗时；axios 30s 全局超时会误杀仍在执行的请求并触发
+ * 「超时→杀 worker→下次更慢」恶性循环，故放宽到 120s（服务端单请求 30s 自愈仍兜底）。
+ */
+const LSP_SLOW_RPC_CHANNELS = new Set<string>([
+  'workspace:lsp:hover',
+  'workspace:lsp:definition',
+  'workspace:lsp:diagnostics',
+  'workspace:searchSymbols',
+]);
+
 /** IDE 工作区 RPC（目录挂载/文件树/磁盘读写；平台环境） */
 const invokeIdeWorkspaceRpc = async (
   channel: string,
@@ -361,9 +373,14 @@ const invokeIdeWorkspaceRpc = async (
     args: rpcArgs,
     yunaWinId: readYunaWinId(),
   };
-  // info 对话框等待类通道 10min 独立超时（保持无超时通道的两参调用形状，不破坏单测断言）
-  return NATIVE_DIALOG_RPC_CHANNELS.has(channel)
-    ? postNodeServer(IDE_WORKSPACE_RPC_URL, body, 600_000)
+  // info 对话框等待类通道 10min / LSP 慢通道 120s 独立超时（不破坏两参调用形状）
+  const timeoutMs = NATIVE_DIALOG_RPC_CHANNELS.has(channel)
+    ? 600_000
+    : LSP_SLOW_RPC_CHANNELS.has(channel)
+      ? 120_000
+      : undefined;
+  return timeoutMs
+    ? postNodeServer(IDE_WORKSPACE_RPC_URL, body, timeoutMs)
     : postNodeServer(IDE_WORKSPACE_RPC_URL, body);
 };
 

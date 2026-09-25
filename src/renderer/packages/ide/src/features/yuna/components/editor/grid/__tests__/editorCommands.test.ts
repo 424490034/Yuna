@@ -120,15 +120,19 @@ describe('editorCommands', () => {
 		expect(api.removeGroup).toHaveBeenCalledWith('g1');
 	});
 
-	it('focusGroupN 按叶序聚焦；越界从最后一组新建空组', () => {
+	it('focusGroupN 按叶序聚焦；仅 n=count+1 允许新建下一组，更远越界 no-op', () => {
 		const api = mkApi();
 		focusGroupN(api, 1);
 		expect(api.activateGroup).toHaveBeenCalledWith('g1');
 		focusGroupN(api, 3);
 		expect(api.activateGroup).toHaveBeenCalledWith('g3');
-		// 越界：从最后一组按默认方向新建空组（不复制编辑器）
-		focusGroupN(api, 7);
+		// 越界一格（n=count+1）：从最后一组按默认方向新建空组（不复制编辑器）
+		focusGroupN(api, 4);
 		expect(api.addGroup).toHaveBeenCalledWith('g3', 'right', {});
+		// 更远越界：no-op（不新建）
+		(api.addGroup as jest.Mock).mockClear();
+		focusGroupN(api, 7);
+		expect(api.addGroup).not.toHaveBeenCalled();
 	});
 
 	it('joinTwoGroups：活动组并入方向邻居（RIGHT→DOWN→LEFT→UP 序列）', () => {
@@ -263,9 +267,10 @@ describe('editorCommands', () => {
 		// Ctrl+Alt+方向 = 移动编辑器到前/后组
 		expect(P0_KEYBINDINGS['ctrl+alt+arrowleft']).toBe('workbench.action.moveEditorToPreviousGroup');
 		expect(P0_KEYBINDINGS['ctrl+alt+arrowright']).toBe('workbench.action.moveEditorToNextGroup');
-		// Ctrl+K W = 关闭组内全部编辑器（组保留）；Ctrl+K Ctrl+W = 关闭全部组
+		// Ctrl+K W = 关闭组内全部编辑器（组保留）；Ctrl+K Ctrl+W = 关闭全部编辑器；Ctrl+K Ctrl+Shift+W = 关闭全部组
 		expect(P0_KEYBINDINGS['ctrl+k w']).toBe('workbench.action.closeEditorsInGroup');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+w']).toBe('workbench.action.closeAllGroups');
+		expect(P0_KEYBINDINGS['ctrl+k ctrl+w']).toBe('workbench.action.closeAllEditors');
+		expect(P0_KEYBINDINGS['ctrl+k ctrl+shift+w']).toBe('workbench.action.closeAllGroups');
 		// Ctrl+K Ctrl+\ = 正交拆分；Ctrl+K Ctrl+M = 最大化切换；Ctrl+K Ctrl+PageUp/Down = 组内前/后标签
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+\\']).toBe('workbench.action.splitEditorOrthogonal');
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+m']).toBe('workbench.action.toggleMaximizeEditorGroup');

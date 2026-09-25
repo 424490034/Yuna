@@ -124,9 +124,13 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 			}
 		},
 		// ---- P2：组移动/复制/合并（3.4/3.5 命令 id） ----
-		// 合并两组：活动组并入方向邻居（RIGHT→DOWN→LEFT→UP 序列，均无邻居时 no-op）
+		// 合并两组：活动组并入方向邻居（几何方向探测 RIGHT→DOWN→LEFT→UP，无邻居 no-op；VS Code 不 wrap）
 		'workbench.action.joinTwoGroups': () => {
-			const target = neighborOf(api, 'right') ?? neighborOf(api, 'down') ?? neighborOf(api, 'left') ?? neighborOf(api, 'up');
+			const target =
+				geometryNeighborOf(api, 'right') ??
+				geometryNeighborOf(api, 'down') ??
+				geometryNeighborOf(api, 'left') ??
+				geometryNeighborOf(api, 'up');
 			if (target) {
 				api.groupsApi.mergeGroup(api.groupsApi.activeGroupId, target);
 			}
@@ -172,6 +176,12 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 		'workbench.action.moveEditorToEnd': () => moveEditorToEdge(api, 'end'),
 		// 关闭全部组（逐组清空编辑器后仅保留首组）
 		'workbench.action.closeAllGroups': () => closeAllGroups(api),
+		// 关闭全部编辑器（组壳保留；VS Code Ctrl+K Ctrl+W）
+		'workbench.action.closeAllEditors': () => {
+			for (const g of api.groupsApi.groups) {
+				api.groupsApi.closeAllEditorsInGroup(g.id);
+			}
+		},
 		// ---- P2：标签导航与关闭策略（3.7，依赖 glue 回调） ----
 		'workbench.action.previousEditor': () => api.onTabNavigate?.({ direction: -1 }),
 		'workbench.action.nextEditor': () => api.onTabNavigate?.({ direction: 1 }),
@@ -194,25 +204,29 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 	};
 }
 
-/** 求活动组某方向邻居叶 id（无则按 wrap 回绕到另一端；单组返回 null） */
-function neighborOf(api: EditorCommandsApi, direction: GroupDirection): string | null {
+/** 求活动组某方向的几何邻居叶 id（grid 方向语义，不 wrap；无邻居或单组返回 null） */
+function geometryNeighborOf(api: EditorCommandsApi, direction: GroupDirection): string | null {
+	const neighbors = getNeighborViews(api.grid.root, api.groupsApi.activeGroupId, direction);
+	return neighbors[0] ?? null;
+}
+
+/** 聚焦某方向邻居组（无几何邻居时按叶序 wrap 回绕，保证混合布局可用性） */
+function focusNeighbor(api: EditorCommandsApi, direction: GroupDirection): void {
+	const target = geometryNeighborOf(api, direction) ?? leafOrderNeighborOf(api, direction);
+	if (target) {
+		api.groupsApi.activateGroup(target);
+	}
+}
+
+/** 叶序 wrap 邻居（focus 的回绕降级；VS Code 为几何回绕，此处登记为已知简化） */
+function leafOrderNeighborOf(api: EditorCommandsApi, direction: GroupDirection): string | null {
 	const ids = api.grid.getAllLeafIds();
 	if (ids.length <= 1) return null;
 	const idx = ids.indexOf(api.groupsApi.activeGroupId);
 	if (idx < 0) return null;
 	const forward = direction === 'right' || direction === 'down';
-	const target = forward
-		? ids[(idx + 1) % ids.length]
-		: ids[(idx - 1 + ids.length) % ids.length];
+	const target = forward ? ids[(idx + 1) % ids.length] : ids[(idx - 1 + ids.length) % ids.length];
 	return target === api.groupsApi.activeGroupId ? null : (target ?? null);
-}
-
-/** 聚焦某方向邻居组（无邻居 no-op） */
-function focusNeighbor(api: EditorCommandsApi, direction: GroupDirection): void {
-	const target = neighborOf(api, direction);
-	if (target) {
-		api.groupsApi.activateGroup(target);
-	}
 }
 
 /** 移动活动编辑器到目标方向：相邻组存在则移入，否则由服务按方向新建组承载 */
@@ -281,15 +295,15 @@ function applyPresetLayout(api: EditorCommandsApi, layout: EditorPartLayout): vo
 	api.groupsApi.applyGridLayout(layout);
 }
 
-/** 聚焦第 N 个叶（前序遍历序；越界时按默认方向从最后一组拆分新建并聚焦） */
+/** 聚焦第 N 个叶（前序遍历序；仅允许创建紧邻的下一组，更远越界 no-op） */
 export function focusGroupN(api: EditorCommandsApi, n: number): void {
 	const leaves = api.grid.getAllLeafIds();
 	if (n >= 1 && n <= leaves.length) {
 		api.groupsApi.activateGroup(leaves[n - 1]);
 		return;
 	}
-	// 组不存在：从最后一组按默认方向拆分新建（复制语义关闭——保持新组为空由用户打开）
-	if (leaves.length > 0) {
+	// 组不存在：VS Code 仅当 n === count+1（「下一个」组）时从最后一组拆分新建
+	if (n === leaves.length + 1 && leaves.length > 0) {
 		api.groupsApi.addGroup(leaves[leaves.length - 1], api.openSideBySideDirection, {});
 	}
 }
@@ -336,9 +350,10 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	// Ctrl+Alt+方向 = 移动编辑器到前/后组
 	'ctrl+alt+arrowleft': 'workbench.action.moveEditorToPreviousGroup',
 	'ctrl+alt+arrowright': 'workbench.action.moveEditorToNextGroup',
-	// Ctrl+K W = 关闭组内全部编辑器（组保留）；Ctrl+K Ctrl+W = 关闭全部组
+	// Ctrl+K W = 关闭组内全部编辑器（组保留）；Ctrl+K Ctrl+W = 关闭全部编辑器；Ctrl+K Shift+W = 关闭全部组
 	'ctrl+k w': 'workbench.action.closeEditorsInGroup',
-	'ctrl+k ctrl+w': 'workbench.action.closeAllGroups',
+	'ctrl+k ctrl+w': 'workbench.action.closeAllEditors',
+	'ctrl+k ctrl+shift+w': 'workbench.action.closeAllGroups',
 	// Ctrl+K Ctrl+\ = 正交拆分；Ctrl+K Ctrl+M = 最大化切换；Ctrl+K Ctrl+PageUp/Down = 组内前/后标签
 	'ctrl+k ctrl+\\': 'workbench.action.splitEditorOrthogonal',
 	'ctrl+k ctrl+m': 'workbench.action.toggleMaximizeEditorGroup',

@@ -153,8 +153,75 @@ describe('useEditorGroupsCore', () => {
 		act(() => {
 			groups.result.current.moveEditorToGroup('tab:a', { direction: 'down' });
 		});
-		expect(groups.result.current.groupCount).toBe(2);
-		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual([]);
+		// info VS Code 语义：源组移空自动回收（closeEmptyGroups 默认 true），仅剩目标新组
+		expect(groups.result.current.groupCount).toBe(1);
+		expect(groups.result.current.activeGroupId).not.toBe('g1');
+	});
+
+	it('moveEditorToGroup 焦点跟随目标组（VS Code moveEditor 语义）', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+		});
+		let g2 = '';
+		act(() => {
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		// 激活回 g1 再移动：焦点应随移动切到 g2
+		act(() => {
+			groups.result.current.activateGroup('g1');
+		});
+		act(() => {
+			groups.result.current.moveEditorToGroup('tab:b', { groupId: g2 });
+		});
+		expect(groups.result.current.activeGroupId).toBe(g2);
+	});
+
+	it('removeGroup 非空组成员并入接管组（VS Code mergeGroup 语义，编辑器不丢）', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+		});
+		let g2 = '';
+		act(() => {
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup(g2, 'tab:b');
+		});
+		// 激活 g1 → 关闭 g1 → tab:a 应并入 g2 而非丢弃
+		act(() => {
+			groups.result.current.activateGroup('g1');
+		});
+		act(() => {
+			groups.result.current.removeGroup('g1');
+		});
+		expect(groups.result.current.groupCount).toBe(1);
+		expect(groups.result.current.getGroup(g2)?.tabIds).toEqual(['tab:b', 'tab:a']);
+	});
+
+	it('removeGroup 活动组删除后焦点回退 MRU 次序组（非创建序）', () => {
+		const { groups } = setup();
+		let g2 = '';
+		let g3 = '';
+		act(() => {
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		act(() => {
+			g3 = groups.result.current.addGroup(g2, 'right', {});
+		});
+		// 激活序：g1(初始) → g2 → g3 → g2；此时 MRU = [g2, g3, g1]
+		act(() => {
+			groups.result.current.activateGroup(g2);
+		});
+		// 关闭 g2（活动组）→ 接管组应为 MRU 次序的 g3（而非创建序 g1）
+		act(() => {
+			groups.result.current.removeGroup(g2);
+		});
+		expect(groups.result.current.activeGroupId).toBe(g3);
 	});
 
 	it('copyEditorToGroup 复制 tab 到目标组（源组保留）', () => {

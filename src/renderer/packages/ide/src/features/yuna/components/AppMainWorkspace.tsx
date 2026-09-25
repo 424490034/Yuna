@@ -6322,6 +6322,7 @@ function AppMainWorkspaceInner() {
               awaitingReply={awaitingReply}
               workspaceRoot={workspace}
               folders={folders}
+              getFileList={ensureWorkspaceFileListLoaded}
               onOpenFileAtLocation={onOpenEditorLocation}
             />
           ) : null

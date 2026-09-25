@@ -52,6 +52,8 @@ type LspBridgeOptions = {
   getWorkspaceRoot: () => string;
   /** 多根 folder 列表获取器（参考项目链接解析与跳转 rootKey 判定用） */
   getFolders?: () => YunaFolder[];
+  /** 全量文件清单获取器（主项目 rel + 参考项目 `rootKey::rel`；链接存在性探测优先走内存清单，空清单降级 fs:listDir） */
+  getFileList?: () => Promise<string[]>;
   /** 跨文件导航回调（definition/import 跳转）：按 rootKey + 相对路径 + 行号打开目标文件 tab */
   onOpenLocation?: (relPath: string, line: number, rootKey?: string) => void;
 };
@@ -63,16 +65,17 @@ let registered: Monaco.IDisposable[] = [];
 function uriToAbsPath(uri: string): string | null {
   // 路径统一为 POSIX 分隔并去尾部斜杠
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
-  // 剥离 file:// 前缀，并去除 Windows 盘符前的多余斜杠（file:///D:/x → D:/x）
-  let raw = uri.replace(/^file:\/\//i, '');
-  if (/^\/[A-Za-z]:\//.test(raw)) {
-    raw = raw.slice(1);
-  }
+  // 剥离 file:// 前缀（file:///D%3A/x 与 file:///D:/x 两种编码形态统一处理）
+  const raw = uri.replace(/^file:\/\//i, '');
   let decoded = raw;
   try {
     decoded = decodeURIComponent(raw);
   } catch {
     // info 非法百分号编码时保留原串
+  }
+  // info Windows 盘符前导斜杠必须先解码再剥（Uri.parse 产物为 /D:/x，剥早了 %3A 不命中）
+  if (/^\/[A-Za-z]:\//.test(decoded)) {
+    decoded = decoded.slice(1);
   }
   const p = norm(decoded);
   // 仅接受盘符/根开头的绝对路径
@@ -220,10 +223,26 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
         }
         const modelRel = modelOwner.rel;
         const modelDir = modelRel.includes('/') ? modelRel.slice(0, modelRel.lastIndexOf('/')) : '';
-        // 目录项缓存（同 folder 同目录多次探测共享一次 RPC；key 带 rootKey 防跨根串目录）
+        // info 探测优先走内存全量清单（零 RPC）：主项目 rel 与参考项目 `rootKey::rel` 统一比对键
+        const probeKeyOf = (rootKey: string, rel: string) =>
+          rootKey === MAIN_ROOT_KEY ? rel : `${rootKey}::${rel}`;
+        let fileSet: Set<string> | null = null;
+        try {
+          const list = (await opts.getFileList?.()) ?? [];
+          if (list.length > 0) {
+            fileSet = new Set(list);
+          }
+        } catch {
+          // 清单不可用降级 fs:listDir
+        }
+        // 目录项缓存（清单不可用时的逐目录 RPC 降级路径；key 带 rootKey 防跨根串目录）
         const dirCache = new Map<string, Map<string, boolean>>();
-        /** 探测 folder 内相对路径存在性（listDir 按 rootKey 枚举父目录；失败视为不存在） */
+        /** 探测 folder 内相对路径存在性（内存清单优先；降级 listDir 按 rootKey 枚举父目录；失败视为不存在） */
         const probe = async (rel: string): Promise<boolean> => {
+          const key = probeKeyOf(modelOwner.rootKey, rel);
+          if (fileSet) {
+            return fileSet.has(key);
+          }
           const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
           const base = rel.slice(dir.length + (dir ? 1 : 0));
           const cacheKey = `${modelOwner.rootKey}:${dir}`;

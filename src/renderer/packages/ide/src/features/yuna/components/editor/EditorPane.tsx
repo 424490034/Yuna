@@ -66,6 +66,8 @@ export type EditorPaneProps = {
 	workspaceRoot: string | null;
 	/** 多根 folder 列表（参考项目链接归属解析用） */
 	folders?: YunaFolder[];
+	/** 全量文件清单获取器（链接存在性探测优先走内存清单，零 RPC） */
+	getFileList?: () => Promise<string[]>;
 	/** 跨文件导航回调（import/definition 跳转）：参考项目携带 rootKey */
 	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
 };
@@ -100,6 +102,7 @@ export const EditorPane = memo(function EditorPane({
 	awaitingReply,
 	workspaceRoot,
 	folders,
+	getFileList,
 	onOpenFileAtLocation,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
@@ -141,6 +144,7 @@ export const EditorPane = memo(function EditorPane({
 					getEditor: () => editorRef.current,
 					getWorkspaceRoot: () => workspaceRoot ?? '',
 					getFolders: () => folders ?? [],
+					getFileList: getFileList ?? (async () => []),
 					onOpenLocation: onOpenFileAtLocation,
 				});
 			}
@@ -153,7 +157,7 @@ export const EditorPane = memo(function EditorPane({
 			}
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, workspaceRoot, folders, onOpenFileAtLocation, groupId, activeTabId]
+		[onMonacoMount, workspaceRoot, folders, getFileList, onOpenFileAtLocation, groupId, activeTabId]
 	);
 
 	// 卸载时清理 LSP 桥注册
