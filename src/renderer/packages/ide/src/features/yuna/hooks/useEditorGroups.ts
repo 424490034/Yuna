@@ -407,7 +407,8 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		[groups, grid, activeGroupId]
 	);
 
-	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组） */
+	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组）。
+	 *  info 新组 id 序号下限同步为「恢复组 id 数字最大值+1」，防刷新恢复后拆分新建组 id 与既有叶冲突（叶重复导致 grid 错位） */
 	const restoreGroups = useCallback(
 		(
 			restored: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>,
@@ -415,8 +416,14 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		) => {
 			setGroups(restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] })));
 			setActiveGroupId(activeId);
+			touchGroupMru(activeId);
+			const maxSeq = restored.reduce((acc, g) => {
+				const m = /^g(\d+)$/.exec(g.id);
+				return m ? Math.max(acc, Number(m[1])) : acc;
+			}, 1);
+			setNextGroupSeq((n) => Math.max(n, maxSeq + 1));
 		},
-		[]
+		[touchGroupMru]
 	);
 
 	/** 批量关闭：保留目标与 pinned tab，关闭组内其他（右键菜单 Close Others） */
