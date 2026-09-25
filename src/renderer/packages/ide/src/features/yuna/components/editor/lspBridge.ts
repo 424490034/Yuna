@@ -7,6 +7,8 @@
 import type * as Monaco from 'monaco-editor';
 import { joinWorkspacePosixPath } from '../../utils/workspaceUri';
 import { extractPathLinks, resolveModuleSpecifier } from './editorPathLinks';
+import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { YunaShellAPI } from '../../types/yunaShell';
 
 /** 悬浮提示响应形状（workspaceRpc workspace:lsp:hover 实测） */
@@ -48,15 +50,17 @@ type LspBridgeOptions = {
   getEditor: () => Monaco.editor.IStandaloneCodeEditor | null;
   /** 工作区根获取器（用于 model uri → 相对路径换算） */
   getWorkspaceRoot: () => string;
-  /** 跨文件导航回调（definition/import 跳转）：按相对路径 + 行号打开目标文件 tab */
-  onOpenLocation?: (relPath: string, line: number) => void;
+  /** 多根 folder 列表获取器（参考项目链接解析与跳转 rootKey 判定用） */
+  getFolders?: () => YunaFolder[];
+  /** 跨文件导航回调（definition/import 跳转）：按 rootKey + 相对路径 + 行号打开目标文件 tab */
+  onOpenLocation?: (relPath: string, line: number, rootKey?: string) => void;
 };
 
 /** 已注册的 Disposable（防重复注册） */
 let registered: Monaco.IDisposable[] = [];
 
-/** 绝对路径 file uri → 工作区相对路径（未挂工作区或不在工作区内返回 null） */
-function toRelPath(uri: string, root: string): string | null {
+/** 绝对路径 file uri → 纯文件系统绝对路径（未识别返回 null） */
+function uriToAbsPath(uri: string): string | null {
   // 路径统一为 POSIX 分隔并去尾部斜杠
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
   // 剥离 file:// 前缀，并去除 Windows 盘符前的多余斜杠（file:///D:/x → D:/x）
@@ -70,30 +74,71 @@ function toRelPath(uri: string, root: string): string | null {
   } catch {
     // info 非法百分号编码时保留原串
   }
-  const r = norm(root);
-  if (!r) {
+  const p = norm(decoded);
+  // 仅接受盘符/根开头的绝对路径
+  return /^[A-Za-z]:\//.test(p) || p.startsWith('/') ? p : null;
+}
+
+/** 文件绝对路径归属解析结果：命中 folder 的 rootKey 与 folder 内相对路径 */
+type FileOwner = { rootKey: string; rel: string };
+
+/** 多根归属解析（仅 rootKey 参数兼容旧调用；folders 未提供时按主项目根判定） */
+function makeOwnerResolver(getWorkspaceRoot: () => string, getFolders?: () => YunaFolder[]) {
+  return (uri: string): FileOwner | null => {
+    const abs = uriToAbsPath(uri);
+    if (!abs) {
+      return null;
+    }
+    // 主项目优先判定（含未挂 folders 的单根降级路径）
+    const root = getWorkspaceRoot();
+    const relIn = (rootPath: string, p: string): string | null => {
+      const norm = (x: string) => x.replace(/\\/g, '/').replace(/\/+$/, '');
+      const r = norm(rootPath);
+      if (!r) {
+        return null;
+      }
+      const u = norm(p);
+      // Windows 盘符大小写可能不一致，前缀比较忽略大小写
+      if (!u.toLowerCase().startsWith(r.toLowerCase() + '/')) {
+        return null;
+      }
+      return u.slice(r.length + 1);
+    };
+    const folders = getFolders?.() ?? [];
+    // 参考项目最长路径前缀优先（防前缀包含误命中）
+    const refs = folders
+      .filter((f) => f.rootKey !== MAIN_ROOT_KEY && f.exists !== false)
+      .sort((a, b) => b.absPath.length - a.absPath.length);
+    for (const f of refs) {
+      const rel = relIn(f.absPath, abs);
+      if (rel) {
+        return { rootKey: f.rootKey, rel };
+      }
+    }
+    const mainRel = relIn(root, abs);
+    if (mainRel) {
+      return { rootKey: MAIN_ROOT_KEY, rel: mainRel };
+    }
     return null;
-  }
-  const u = norm(decoded);
-  // Windows 盘符大小写可能不一致，前缀比较忽略大小写
-  if (!u.toLowerCase().startsWith(r.toLowerCase() + '/')) {
-    return null;
-  }
-  return u.slice(r.length + 1);
+  };
 }
 
 /** 注册 hover/definition provider（模块级单例，重复调用先清理旧注册） */
 export function registerLspBridge(opts: LspBridgeOptions): void {
   disposeLspBridge();
   const { monaco, shell } = opts;
+  // 多根归属解析器（uri/绝对路径 → rootKey + 相对路径）
+  const resolveOwner = makeOwnerResolver(opts.getWorkspaceRoot, opts.getFolders);
 
   registered.push(
     monaco.languages.registerHoverProvider('*', {
       provideHover: async (model, position) => {
-        const rel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
-        if (!rel) {
+        // info hover/definition 通道后端仅按主项目 LSP 解析，参考项目文件跳过
+        const owner = resolveOwner(model.uri.toString());
+        if (!owner || owner.rootKey !== MAIN_ROOT_KEY) {
           return null;
         }
+        const rel = owner.rel;
         try {
           // 位置参数契约：relPath, line, character（按 workspaceRpc 实测确认）
           const r = (await shell.invoke(
@@ -125,10 +170,12 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
   registered.push(
     monaco.languages.registerDefinitionProvider('*', {
       provideDefinition: async (model, position) => {
-        const rel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
-        if (!rel) {
+        // info definition 后端仅按主项目 LSP 解析，参考项目文件跳过
+        const owner = resolveOwner(model.uri.toString());
+        if (!owner || owner.rootKey !== MAIN_ROOT_KEY) {
           return null;
         }
+        const rel = owner.rel;
         try {
           const r = (await shell.invoke(
             'workspace:lsp:definition',
@@ -166,23 +213,29 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
   registered.push(
     monaco.languages.registerLinkProvider('*', {
       provideLinks: async (model) => {
-        // 模型相对路径（当前文件目录为解析基准；非工作区文件不提供链接）
-        const modelRel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
-        if (!modelRel) {
+        // 模型归属（主项目或参考项目均支持；非工作区文件不提供链接）
+        const modelOwner = resolveOwner(model.uri.toString());
+        if (!modelOwner) {
           return null;
         }
+        const modelRel = modelOwner.rel;
         const modelDir = modelRel.includes('/') ? modelRel.slice(0, modelRel.lastIndexOf('/')) : '';
-        // 目录项缓存（同目录多次探测共享一次 RPC）
+        // 目录项缓存（同 folder 同目录多次探测共享一次 RPC；key 带 rootKey 防跨根串目录）
         const dirCache = new Map<string, Map<string, boolean>>();
-        /** 探测工作区相对路径存在性（listDir 枚举父目录；失败视为不存在） */
+        /** 探测 folder 内相对路径存在性（listDir 按 rootKey 枚举父目录；失败视为不存在） */
         const probe = async (rel: string): Promise<boolean> => {
           const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
           const base = rel.slice(dir.length + (dir ? 1 : 0));
-          let entries = dirCache.get(dir);
+          const cacheKey = `${modelOwner.rootKey}:${dir}`;
+          let entries = dirCache.get(cacheKey);
           if (!entries) {
             entries = new Map();
             try {
-              const r = (await shell.invoke('fs:listDir', dir)) as ListDirResp;
+              const r = (await shell.invoke(
+                'fs:listDir',
+                dir,
+                modelOwner.rootKey === MAIN_ROOT_KEY ? undefined : { rootKey: modelOwner.rootKey }
+              )) as ListDirResp;
               if (r?.ok && Array.isArray(r.entries)) {
                 for (const e of r.entries) {
                   if (typeof e?.name === 'string') {
@@ -193,7 +246,7 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
             } catch {
               // 探测失败按不存在处理
             }
-            dirCache.set(dir, entries);
+            dirCache.set(cacheKey, entries);
           }
           return entries.has(base);
         };
@@ -207,7 +260,14 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
             if (!resolved) {
               continue;
             }
-            // 工作区相对路径 → file URI（EditorOpener 按 fsPath 换算回相对路径打开 tab）
+            // folder 内相对路径 → 绝对路径 file URI（EditorOpener 按 fsPath 归属换算回 rootKey + 相对路径）
+            const rootAbs =
+              modelOwner.rootKey === MAIN_ROOT_KEY
+                ? opts.getWorkspaceRoot()
+                : (opts.getFolders?.() ?? []).find((f) => f.rootKey === modelOwner.rootKey)?.absPath ?? '';
+            if (!rootAbs) {
+              continue;
+            }
             links.push({
               range: new monaco.Range(
                 hit.range.startLineNumber,
@@ -215,7 +275,7 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
                 hit.range.endLineNumber,
                 hit.range.endColumn
               ),
-              url: monaco.Uri.file(joinWorkspacePosixPath(opts.getWorkspaceRoot(), resolved)).toString(),
+              url: monaco.Uri.file(joinWorkspacePosixPath(rootAbs, resolved)).toString(),
               tooltip: 'Ctrl+Click 打开文件',
             });
           }
@@ -232,9 +292,9 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
   registered.push(
     monaco.editor.registerEditorOpener({
       openCodeEditor: (_source, resource, position) => {
-        // info 用 fsPath（纯文件系统路径）而非 toString()，规避 file URI 盘符/冒号编码差异
-        const rel = toRelPath(resource.fsPath, opts.getWorkspaceRoot());
-        if (!rel || !opts.onOpenLocation) {
+        // info 用 fsPath（纯文件系统路径）做归属解析，规避 file URI 盘符/冒号编码差异
+        const owner = resolveOwner(resource.fsPath);
+        if (!owner || !opts.onOpenLocation) {
           return false;
         }
         // info IRange 用 startLineNumber，IPosition 用 lineNumber
@@ -243,7 +303,12 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
             ? position.startLineNumber
             : position.lineNumber
           : 1;
-        opts.onOpenLocation(rel, Math.max(1, Math.floor(line)));
+        // info 参考项目跳转携带 rootKey，由 openFileInTab 打开带「引用」标记的 tab
+        opts.onOpenLocation(
+          owner.rel,
+          Math.max(1, Math.floor(line)),
+          owner.rootKey === MAIN_ROOT_KEY ? undefined : owner.rootKey
+        );
         return true;
       },
     })

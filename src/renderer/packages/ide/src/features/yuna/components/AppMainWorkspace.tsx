@@ -4606,6 +4606,18 @@ function AppMainWorkspaceInner() {
     [openFileInTab],
   );
 
+  /** 编辑器跨文件导航：签名适配（rel, line, rootKey?）→ openFileInTab，主项目不带 rootKey */
+  const onOpenEditorLocation = useCallback(
+    (rel: string, line: number, rootKey?: string) => {
+      if (rootKey && rootKey !== MAIN_ROOT_KEY) {
+        void openFileInTab(rel, line, undefined, { rootKey });
+        return;
+      }
+      void openFileInTab(rel, line);
+    },
+    [openFileInTab],
+  );
+
   /** 全文替换成功后收尾：刷新 git 状态（watcher 会同步树与 SCM） */
   const onAfterContentReplace = useCallback(() => {
     void refreshGit();
@@ -6309,7 +6321,8 @@ function AppMainWorkspaceInner() {
               setEditorPlanBuildModelId={setEditorPlanBuildModelId}
               awaitingReply={awaitingReply}
               workspaceRoot={workspace}
-              onOpenFileAtLocation={openFileInTab}
+              folders={folders}
+              onOpenFileAtLocation={onOpenEditorLocation}
             />
           ) : null
         }

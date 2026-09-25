@@ -22,6 +22,7 @@ import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { disposeLspBridge, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 
@@ -63,8 +64,10 @@ export type EditorPaneProps = {
 	setEditorPlanBuildModelId: (value: string) => void;
 	awaitingReply: boolean;
 	workspaceRoot: string | null;
-	/** 跨文件导航回调（import/definition 跳转） */
-	onOpenFileAtLocation?: (relPath: string, line: number) => void;
+	/** 多根 folder 列表（参考项目链接归属解析用） */
+	folders?: YunaFolder[];
+	/** 跨文件导航回调（import/definition 跳转）：参考项目携带 rootKey */
+	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
 };
 
 /** 编辑器内容面板（活动组 portal 挂载） */
@@ -96,6 +99,7 @@ export const EditorPane = memo(function EditorPane({
 	setEditorPlanBuildModelId,
 	awaitingReply,
 	workspaceRoot,
+	folders,
 	onOpenFileAtLocation,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
@@ -136,6 +140,7 @@ export const EditorPane = memo(function EditorPane({
 					monaco: monacoNs,
 					getEditor: () => editorRef.current,
 					getWorkspaceRoot: () => workspaceRoot ?? '',
+					getFolders: () => folders ?? [],
 					onOpenLocation: onOpenFileAtLocation,
 				});
 			}
@@ -148,7 +153,7 @@ export const EditorPane = memo(function EditorPane({
 			}
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, workspaceRoot, onOpenFileAtLocation, groupId, activeTabId]
+		[onMonacoMount, workspaceRoot, folders, onOpenFileAtLocation, groupId, activeTabId]
 	);
 
 	// 卸载时清理 LSP 桥注册

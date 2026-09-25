@@ -62,7 +62,30 @@ export function ensureTsLanguageDefaults(): void {
 monaco.editor.defineTheme('void-dark', {
 	base: 'vs-dark',
 	inherit: true,
-	rules: [],
+	// info 语法 token 按应用青色 accent 体系配色（base vs-dark 默认红绿蓝与界面不搭）
+	rules: [
+		{ token: 'comment', foreground: '5f707c', fontStyle: 'italic' },
+		{ token: 'keyword', foreground: '37d6d4' },
+		{ token: 'keyword.control', foreground: '37d6d4' },
+		{ token: 'string', foreground: '8ee6b4' },
+		{ token: 'string.escape', foreground: '59d9b8' },
+		{ token: 'number', foreground: 'ffb05b' },
+		{ token: 'regexp', foreground: 'ff9d59' },
+		{ token: 'type', foreground: '6fd7e8' },
+		{ token: 'type.identifier', foreground: '6fd7e8' },
+		{ token: 'identifier', foreground: 'd2dbe0' },
+		{ token: 'function', foreground: '8aa8ff' },
+		{ token: 'variable', foreground: 'd2dbe0' },
+		{ token: 'variable.predefined', foreground: 'ff9d59' },
+		{ token: 'constant', foreground: 'ffb05b' },
+		{ token: 'operator', foreground: '9fd8d7' },
+		{ token: 'delimiter', foreground: '8fa3b0' },
+		{ token: 'delimiter.bracket', foreground: '8fa3b0' },
+		{ token: 'tag', foreground: '37d6d4' },
+		{ token: 'attribute.name', foreground: '8aa8ff' },
+		{ token: 'attribute.value', foreground: '8ee6b4' },
+		{ token: 'annotation', foreground: 'ffb05b' },
+	],
 	colors: {
 		'editor.background': '#10161b',
 		'editor.foreground': '#d2dbe0',
@@ -112,13 +135,38 @@ monaco.editor.defineTheme('void-dark', {
 		'scrollbarSlider.activeBackground': '#708493cc',
 		'diffEditor.insertedTextBackground': '#59d9b826',
 		'diffEditor.removedTextBackground': '#ff7b8624',
+		// info 链接（Ctrl+Click 跳转）下划线/前景随 accent 青
+		'editorLink.activeForeground': '#5ce0de',
 	},
 });
 
 monaco.editor.defineTheme('void-light', {
 	base: 'vs',
 	inherit: true,
-	rules: [],
+	// info 语法 token 按应用蓝色 accent 体系配色（base vs 默认红绿蓝与界面不搭）
+	rules: [
+		{ token: 'comment', foreground: '8b98ad', fontStyle: 'italic' },
+		{ token: 'keyword', foreground: '0e94b0' },
+		{ token: 'keyword.control', foreground: '0e94b0' },
+		{ token: 'string', foreground: '1d8f5f' },
+		{ token: 'string.escape', foreground: '167a50' },
+		{ token: 'number', foreground: 'b86b08' },
+		{ token: 'regexp', foreground: 'c2410c' },
+		{ token: 'type', foreground: '2b6fd9' },
+		{ token: 'type.identifier', foreground: '2b6fd9' },
+		{ token: 'identifier', foreground: '354055' },
+		{ token: 'function', foreground: '3d62c4' },
+		{ token: 'variable', foreground: '354055' },
+		{ token: 'variable.predefined', foreground: 'c2410c' },
+		{ token: 'constant', foreground: 'b86b08' },
+		{ token: 'operator', foreground: '52708c' },
+		{ token: 'delimiter', foreground: '5f6d86' },
+		{ token: 'delimiter.bracket', foreground: '5f6d86' },
+		{ token: 'tag', foreground: '0e94b0' },
+		{ token: 'attribute.name', foreground: '3d62c4' },
+		{ token: 'attribute.value', foreground: '1d8f5f' },
+		{ token: 'annotation', foreground: 'b86b08' },
+	],
 	colors: {
 		'editor.background': '#f7fafc',
 		'editor.foreground': '#213040',
@@ -168,5 +216,7 @@ monaco.editor.defineTheme('void-light', {
 		'scrollbarSlider.activeBackground': '#8595a5cc',
 		'diffEditor.insertedTextBackground': '#59d9b81f',
 		'diffEditor.removedTextBackground': '#ff7b8618',
+		// info 链接（Ctrl+Click 跳转）下划线/前景随 accent 蓝
+		'editorLink.activeForeground': '#2b7fd4',
 	},
 });
