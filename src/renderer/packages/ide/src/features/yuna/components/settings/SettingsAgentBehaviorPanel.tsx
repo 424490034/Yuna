@@ -183,6 +183,28 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 		[t]
 	);
 
+	/** 单轮最大工具步数档位（0=不限制；未设置=默认 50，与主进程 resolveAgentMaxStepsFromRaw 语义一致） */
+	const maxToolRoundsOptions = useMemo(
+		() => [
+			{ value: 'default', label: t('agentSettings.maxToolRoundsDefault') },
+			{ value: '80', label: '80' },
+			{ value: '100', label: '100' },
+			{ value: '150', label: '150' },
+			{ value: '200', label: '200' },
+			{ value: '0', label: t('agentSettings.maxToolRoundsUnlimited') },
+		],
+		[t]
+	);
+
+	/** maxToolRounds 当前值映射选择器 value（未设置/无效回落 default） */
+	const maxToolRoundsValue = useMemo(() => {
+		const n = v.maxToolRounds;
+		if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return 'default';
+		const known = ['80', '100', '150', '200'];
+		const s = String(Math.floor(n));
+		return known.includes(s) ? s : 'default';
+	}, [v.maxToolRounds]);
+
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
 			{behavior ? (
@@ -420,6 +442,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 						value={String(v.roundHardTimeoutMs ?? 0)}
 						onChange={(next) => patch({ roundHardTimeoutMs: Number(next) })}
 						options={roundHardTimeoutOptions}
+					/>
+				</label>
+				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.maxToolRoundsLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.maxToolRoundsDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.maxToolRoundsLabel')}
+						value={maxToolRoundsValue}
+						onChange={(next) => patch({ maxToolRounds: next === 'default' ? undefined : Number(next) })}
+						options={maxToolRoundsOptions}
 					/>
 				</label>
 			</div>
