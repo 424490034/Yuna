@@ -1317,6 +1317,7 @@
 	min-width: 0;
 	padding: 0;
 	overflow: hidden;
+	position: relative;
 }
 
 .ref-editor-terminal-resize-handle {
@@ -1877,7 +1878,10 @@
 }
 
 .ref-editor-empty-state {
-	flex: 1;
+	/* 覆盖式空态：绝对定位铺满 split-top，不与编辑器网格争抢 flex 空间（网格无文件时仍占满全高） */
+	position: absolute;
+	inset: 0;
+	z-index: 4;
 	display: flex;
 	align-items: center;
 	justify-content: center;

@@ -6,6 +6,7 @@
 
 import type * as Monaco from 'monaco-editor';
 import { joinWorkspacePosixPath } from '../../utils/workspaceUri';
+import { extractPathLinks, resolveModuleSpecifier } from './editorPathLinks';
 import type { YunaShellAPI } from '../../types/yunaShell';
 
 /** 悬浮提示响应形状（workspaceRpc workspace:lsp:hover 实测） */
@@ -29,6 +30,12 @@ type LspDiagnosticsResp = {
     message?: string;
     severity?: string;
   }>;
+};
+
+/** fs:listDir 响应形状（路径链接存在性探测用） */
+type ListDirResp = {
+  ok?: boolean;
+  entries?: Array<{ name?: string; type?: string }>;
 };
 
 /** 桥接配置 */
@@ -150,6 +157,73 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
         } catch {
           return null;
         }
+      },
+    })
+  );
+
+  // info Ctrl+点击路径跳转：import/require 模块说明符与引号内相对路径 → 链接检测 → EditorOpener 打开 tab
+  // info 链路：registerLinkProvider → LinkDetector（Ctrl 修饰/悬停下划线/resolve） → openerService → 本文件 registerEditorOpener
+  registered.push(
+    monaco.languages.registerLinkProvider('*', {
+      provideLinks: async (model) => {
+        // 模型相对路径（当前文件目录为解析基准；非工作区文件不提供链接）
+        const modelRel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
+        if (!modelRel) {
+          return null;
+        }
+        const modelDir = modelRel.includes('/') ? modelRel.slice(0, modelRel.lastIndexOf('/')) : '';
+        // 目录项缓存（同目录多次探测共享一次 RPC）
+        const dirCache = new Map<string, Map<string, boolean>>();
+        /** 探测工作区相对路径存在性（listDir 枚举父目录；失败视为不存在） */
+        const probe = async (rel: string): Promise<boolean> => {
+          const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+          const base = rel.slice(dir.length + (dir ? 1 : 0));
+          let entries = dirCache.get(dir);
+          if (!entries) {
+            entries = new Map();
+            try {
+              const r = (await shell.invoke('fs:listDir', dir)) as ListDirResp;
+              if (r?.ok && Array.isArray(r.entries)) {
+                for (const e of r.entries) {
+                  if (typeof e?.name === 'string') {
+                    entries.set(e.name, true);
+                  }
+                }
+              }
+            } catch {
+              // 探测失败按不存在处理
+            }
+            dirCache.set(dir, entries);
+          }
+          return entries.has(base);
+        };
+        // 收集命中 → 逐个解析真实文件（未解析成功的目标不产出链接，防死链）
+        const links: Monaco.languages.ILink[] = [];
+        const lineCount = model.getLineCount();
+        for (let ln = 1; ln <= lineCount; ln++) {
+          const text = model.getLineContent(ln);
+          for (const hit of extractPathLinks(text, ln)) {
+            const resolved = await resolveModuleSpecifier(modelDir, hit.target, (rel) => probe('' + rel));
+            if (!resolved) {
+              continue;
+            }
+            // 工作区相对路径 → file URI（EditorOpener 按 fsPath 换算回相对路径打开 tab）
+            links.push({
+              range: new monaco.Range(
+                hit.range.startLineNumber,
+                hit.range.startColumn,
+                hit.range.endLineNumber,
+                hit.range.endColumn
+              ),
+              url: monaco.Uri.file(joinWorkspacePosixPath(opts.getWorkspaceRoot(), resolved)).toString(),
+              tooltip: 'Ctrl+Click 打开文件',
+            });
+          }
+        }
+        if (links.length === 0) {
+          return null;
+        }
+        return { links };
       },
     })
   );
