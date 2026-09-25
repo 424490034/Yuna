@@ -17,6 +17,28 @@ export type EditorSettings = {
 	autoSave: 'off' | 'afterDelay' | 'onFocusChange';
 	/** 行尾 blame 注释（作者/摘要短标 + hover 完整信息） */
 	blameEnabled: boolean;
+	/** 标签显示模式（multiple/single/none） */
+	showTabs: 'multiple' | 'single' | 'none';
+	/** 标签尺寸策略（fit/shrink/fixed） */
+	tabSizing: 'fit' | 'shrink' | 'fixed';
+	/** 固定标签尺寸下限（px） */
+	tabSizingFixedMinWidth: number;
+	/** 固定标签尺寸上限（px） */
+	tabSizingFixedMaxWidth: number;
+	/** 脏标签着色高亮 */
+	highlightModifiedTabs: boolean;
+	/** 标签关闭按钮位置（left/right） */
+	tabActionLocation: 'left' | 'right';
+	/** 预览态编辑器（新开替换预览标签） */
+	enablePreview: boolean;
+	/** 默认拆分方向（right/down） */
+	openSideBySideDirection: 'right' | 'down';
+	/** 拆分尺寸策略（auto/distribute/split） */
+	splitSizing: 'auto' | 'distribute' | 'split';
+	/** 关闭组内最后一个编辑器后自动移除空组 */
+	closeEmptyGroups: boolean;
+	/** 重新打开已关闭编辑器时恢复视图态（滚动/光标/折叠，按组记忆） */
+	restoreViewState: boolean;
 };
 
 export const defaultEditorSettings = (): EditorSettings => ({
@@ -34,6 +56,17 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	formatOnSave: false,
 	autoSave: 'off',
 	blameEnabled: true,
+	showTabs: 'multiple',
+	tabSizing: 'fit',
+	tabSizingFixedMinWidth: 50,
+	tabSizingFixedMaxWidth: 160,
+	highlightModifiedTabs: false,
+	tabActionLocation: 'right',
+	enablePreview: true,
+	openSideBySideDirection: 'right',
+	splitSizing: 'auto',
+	closeEmptyGroups: true,
+	restoreViewState: true,
 });
 
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
@@ -134,6 +167,130 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						placeholder="ui-monospace, Menlo, Consolas, monospace"
 					/>
 				</label>
+			</section>
+
+			{/* ─── Editor Groups（分组/标签行为） ─── */}
+			<section className="ref-settings-agent-section" aria-labelledby="editor-groups-h">
+				<h2 id="editor-groups-h" className="ref-settings-agent-section-title">{t('editorSettings.groups')}</h2>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.showTabs')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.showTabs')}
+						value={v.showTabs}
+						onChange={(s) => patch({ showTabs: s as EditorSettings['showTabs'] })}
+						options={[
+							{ value: 'multiple', label: 'multiple' },
+							{ value: 'single', label: 'single' },
+							{ value: 'none', label: 'none' },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.tabSizing')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.tabSizing')}
+						value={v.tabSizing}
+						onChange={(s) => patch({ tabSizing: s as EditorSettings['tabSizing'] })}
+						options={[
+							{ value: 'fit', label: 'fit' },
+							{ value: 'shrink', label: 'shrink' },
+							{ value: 'fixed', label: 'fixed' },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.splitDirection')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.splitDirection')}
+						value={v.openSideBySideDirection}
+						onChange={(s) => patch({ openSideBySideDirection: s as EditorSettings['openSideBySideDirection'] })}
+						options={[
+							{ value: 'right', label: 'right' },
+							{ value: 'down', label: 'down' },
+						]}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('editorSettings.splitSizing')}</span>
+					<VoidSelect
+						ariaLabel={t('editorSettings.splitSizing')}
+						value={v.splitSizing}
+						onChange={(s) => patch({ splitSizing: s as EditorSettings['splitSizing'] })}
+						options={[
+							{ value: 'auto', label: 'auto' },
+							{ value: 'distribute', label: 'distribute' },
+							{ value: 'split', label: 'split' },
+						]}
+					/>
+				</label>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.highlightModified')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.highlightModifiedDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.highlightModifiedTabs}
+							className={`ref-settings-agent-toggle ${v.highlightModifiedTabs ? 'is-on' : ''}`}
+							onClick={() => patch({ highlightModifiedTabs: !v.highlightModifiedTabs })}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.enablePreview')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.enablePreviewDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.enablePreview}
+							className={`ref-settings-agent-toggle ${v.enablePreview ? 'is-on' : ''}`}
+							onClick={() => patch({ enablePreview: !v.enablePreview })}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.restoreViewState')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.restoreViewStateDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.restoreViewState}
+							className={`ref-settings-agent-toggle ${v.restoreViewState ? 'is-on' : ''}`}
+							onClick={() => patch({ restoreViewState: !v.restoreViewState })}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.closeEmptyGroups')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.closeEmptyGroupsDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.closeEmptyGroups}
+							className={`ref-settings-agent-toggle ${v.closeEmptyGroups ? 'is-on' : ''}`}
+							onClick={() => patch({ closeEmptyGroups: !v.closeEmptyGroups })}
+						/>
+					</div>
+				</div>
 			</section>
 
 			{/* ─── Display ─── */}

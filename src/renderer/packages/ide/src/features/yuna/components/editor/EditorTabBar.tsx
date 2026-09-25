@@ -1,6 +1,7 @@
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { voidShellDebugLog } from '../../utils/tabCloseDebug';
 import { useAppShellGitFiles } from '../shell/appShellContexts';
+import { useI18nOptional } from '../../i18n/I18nContext';
 
 export type MarkdownTabView = 'source' | 'preview';
 
@@ -18,6 +19,10 @@ export type EditorTab = {
 	loadError?: boolean;
 	/** 仅 `.md` / `.mdx`：当前为源码编辑或 Markdown 预览 */
 	markdownView?: MarkdownTabView;
+	/** 固定标签（不被预览替换、批量关闭保留、排序置顶；组内以 pinnedTabIds 为准，池记录供 UI 渲染） */
+	pinned?: boolean;
+	/** 预览态标签（斜体渲染，下一个预览打开时被替换；组内以 previewTabId 为准，池记录供 UI 渲染） */
+	preview?: boolean;
 };
 
 /** porcelain XY → tab 文件名 git 着色类（与文件树徽标同色板） */
@@ -49,6 +54,8 @@ type Props = {
 export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 	// info 主项目 tab 的 git 状态着色（与文件树徽标同源；参考项目 tab 不参与主项目状态表）
 	const { gitPathStatus } = useAppShellGitFiles();
+	// i18n（Provider 外回退英文）
+	const i18n = useI18nOptional();
 	if (tabs.length === 0) {
 		return null;
 	}
@@ -102,7 +109,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 								<FileTypeIcon fileName={basename} isDirectory={false} />
 							</span>
 							<span className={`ref-tab-label${gitClass}`}>{label}</span>
-							{tab.dirty ? <span className="ref-tab-dot" aria-label="unsaved" /> : null}
+							{tab.dirty ? <span className="ref-tab-dot" aria-label={i18n?.t('editor.unsavedAria') ?? 'unsaved'} /> : null}
 						</div>
 						<button
 							type="button"
@@ -130,7 +137,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 								e.stopPropagation();
 								onClose(tab.id);
 							}}
-							aria-label={`Close ${basename}`}
+							aria-label={i18n?.t('editor.closeTabAria', { file: basename }) ?? `Close ${basename}`}
 						>
 							<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
 								<path d="M8 8.707l3.646 3.647.708-.708L8.707 8l3.647-3.646-.708-.708L8 7.293 4.354 3.646l-.708.708L7.293 8l-3.647 3.646.708.708L8 8.707z" />

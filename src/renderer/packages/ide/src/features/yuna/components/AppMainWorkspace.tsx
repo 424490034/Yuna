@@ -182,6 +182,16 @@ import {
   type EditorInlineDiffState,
   clampEditorTerminalHeight,
 } from '../hooks/useEditorTabs';
+import { useEditorGroupsCore } from '../hooks/useEditorGroups';
+import { useGridLayout } from './editor/grid/useGridLayout';
+import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
+import { loadEditorLayout, saveEditorLayout } from './editor/editorLayoutStorage';
+import { EditorPartGrid } from './editor/EditorPartGrid';
+import { EditorPane } from './editor/EditorPane';
+import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
+import type { EditorTabContextAction } from './editor/groups/EditorTabContextMenu';
+import { VoidSelect } from './common/VoidSelect';
+import { useEditorKeybindings } from './editor/grid/editorCommands';
 import { useResizeRails } from '../hooks/useResizeRails';
 import { useUiZoom } from '../hooks/useUiZoom';
 import { useEditCommands } from '../hooks/useEditCommands';
@@ -1227,8 +1237,6 @@ function AppMainWorkspaceInner() {
   const {
     openTabs,
     setOpenTabs,
-    activeTabId,
-    setActiveTabId,
     filePath,
     setFilePath,
     editorValue,
@@ -1252,6 +1260,60 @@ function AppMainWorkspaceInner() {
     pendingEditorHighlightRangeRef,
     editorTerminalHeightLsKey,
   } = useEditorTabs({ isolatedEditorSurface: appSurface === 'editor' });
+
+  // ---- 编辑器分组网格：grid 布局 + 组服务（状态 owner，桥接旧全局 activeTabId 语义） ----
+  const editorGridLayout = useGridLayout('g1');
+  const editorGroupsApi = useEditorGroupsCore({
+    openTabs,
+    grid: editorGridLayout,
+    closeEmptyGroups: editorSettings?.closeEmptyGroups ?? true,
+  });
+
+  // ---- 布局持久化：工作区就绪时恢复一次；布局/组变化防抖保存 ----
+  const layoutRestoreRef = useRef(false);
+  useEffect(() => {
+    if (layoutRestoreRef.current || !workspace) {
+      return;
+    }
+    layoutRestoreRef.current = true;
+    const saved = loadEditorLayout();
+    if (!saved) {
+      return;
+    }
+    // 网格重建 + 组状态灌入（tab 内容按 tabIds 由 openFileInTab 恢复由组激活链路处理）
+    const root = deserializeGrid(saved.grid);
+    if (root) {
+      editorGridLayout.replaceRoot(root);
+      editorGroupsApi.restoreGroups(saved.groups, saved.activeGroupId);
+    }
+  }, [workspace, editorGridLayout, editorGroupsApi]);
+
+  // 布局变化防抖 800ms 保存（多根序列化到窗口本地态）
+  useEffect(() => {
+    if (!workspace || !layoutRestoreRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveEditorLayout({
+        version: 1,
+        grid: serializeGrid(editorGridLayout.root),
+        activeGroupId: editorGroupsApi.activeGroupId,
+        groups: editorGroupsApi.groups,
+      });
+    }, 800);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [workspace, editorGridLayout.root, editorGroupsApi.activeGroupId, editorGroupsApi.groups]);
+  /** 活动组的活动 tab（替代旧全局 activeTabId） */
+  const activeTabId = editorGroupsApi.bridgeActiveTabId;
+  /** 组感知的 tab 激活：写活动组 activeTabId + mru（替代旧全局 setActiveTabId） */
+  const setActiveTabId = useCallback(
+    (tabId: string | null) => {
+      editorGroupsApi.setActiveTabId(tabId);
+    },
+    [editorGroupsApi],
+  );
   /** Monaco diff 编辑器变更监听句柄 */
   const monacoDiffChangeDisposableRef = useRef<{ dispose(): void } | null>(
     null,
@@ -3504,6 +3566,7 @@ function AppMainWorkspaceInner() {
     saveInProgress,
     openFileInTab,
     onCloseTab,
+    reopenClosedEditor,
     onSelectTab,
     closeDirtyConfirmOpen,
     closeDirtyFileName,
@@ -3558,6 +3621,8 @@ function AppMainWorkspaceInner() {
     setActiveEditorTerminalId,
     setEditorTerminalVisible,
     setTerminalMenuOpen,
+    editorGroups: editorGroupsApi,
+    enablePreview: editorSettings?.enablePreview ?? false,
   });
 
   /** Agent 侧栏文件预览开启器 */
@@ -5970,13 +6035,97 @@ function AppMainWorkspaceInner() {
     scmPaneBridge,
   });
 
-  const editorMainPanelProps = useEditorMainPanelProps({
+  // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
+  const editorSingletonOverlay = useMemo(() => {
+    if (showEditorTeamWorkflowInCenter) {
+      return (
+        <div className="ref-editor-canvas ref-editor-canvas--team-workflow">
+          <TeamRoleWorkflowPanel
+            t={t}
+            session={teamSession}
+            selectedTaskId={teamSession?.selectedTaskId ?? null}
+            onSelectTask={onSelectTeamTask}
+            layout="editor-center"
+            workspaceRoot={workspace}
+            onOpenAgentFile={onAgentConversationOpenFile}
+            revertedPaths={revertedFiles}
+            revertedChangeKeys={revertedChangeKeys}
+            allowAgentFileActions
+          />
+        </div>
+      );
+    }
+    if (showEditorPlanDocumentInCenter) {
+      return (
+        <div className="ref-editor-plan-overlay">
+          <div className="ref-editor-bc-toolbar-row">
+            <div className="ref-editor-bc-toolbar-inner">
+              <div className="ref-editor-plan-draft-meta">
+                <span className="ref-editor-plan-draft-label">{t('plan.review.label')}</span>
+                <span className="ref-editor-plan-draft-path" title={planFileRelPath ?? planFilePath ?? undefined}>
+                  {planFileRelPath ?? planFilePath ?? t('app.planSidebarWaiting')}
+                </span>
+              </div>
+              <div className="ref-editor-bc-actions">
+                <div className="ref-editor-plan-chrome">
+                  <VoidSelect
+                    variant="compact"
+                    ariaLabel={t('plan.review.model')}
+                    value={editorPlanBuildModelId}
+                    disabled={planReviewIsBuilt || awaitingReply}
+                    onChange={setEditorPlanBuildModelId}
+                    options={[
+                      { value: '', label: t('plan.review.pickModel'), disabled: true },
+                      ...modelPickerItems.map((model) => ({ value: model.id, label: model.label })),
+                    ]}
+                  />
+                  {planReviewIsBuilt ? (
+                    <span className="ref-editor-plan-built" role="status">
+                      {t('app.planEditorBuilt')}
+                    </span>
+                  ) : awaitingReply ? (
+                    <span className="ref-editor-plan-built" role="status">
+                      {t('app.planSidebarStreaming')}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ref-editor-plan-build-btn"
+                      disabled={!editorCenterPlanCanBuild}
+                      onClick={() => onPlanBuild(editorPlanBuildModelId)}
+                    >
+                      {t('plan.review.build')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="ref-editor-canvas">
+            <div className="ref-editor-pane">
+              <div className="ref-editor-plan-preview-scroll">
+                <div className="ref-editor-plan-preview-surface">
+                  <div className="ref-agent-plan-doc-markdown ref-agent-plan-preview-markdown">
+                    <ChatMarkdown content={editorCenterPlanMarkdown} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }, [
     t,
-    openTabs,
-    activeTabId,
-    onCloseTab,
-    showEditorPlanDocumentInCenter,
+    teamSession,
+    onSelectTeamTask,
+    workspace,
+    onAgentConversationOpenFile,
+    revertedFiles,
+    revertedChangeKeys,
     showEditorTeamWorkflowInCenter,
+    showEditorPlanDocumentInCenter,
     planFileRelPath,
     planFilePath,
     editorPlanBuildModelId,
@@ -5987,21 +6136,308 @@ function AppMainWorkspaceInner() {
     editorCenterPlanCanBuild,
     onPlanBuild,
     editorCenterPlanMarkdown,
-    filePath: filePath.trim(),
-    markdownPaneMode,
-    setMarkdownPaneMode,
-    showPlanFileEditorChrome,
-    editorPlanFileIsBuilt,
-    onExecutePlanFromEditor,
-    markdownPreviewContent,
-    activeEditorInlineDiff,
-    monacoChromeTheme,
-    monacoOriginalDocumentPath,
-    monacoDocumentPath,
-    editorValue,
-    onMonacoMount,
-    onMonacoDiffMount,
-    editorSettings,
+  ]);
+
+  /** 组感知 tab 激活（切组焦点 + 组内激活 + 既有加载链路） */
+  const onSelectTabInGroup = useCallback(
+    (groupId: string, tabId: string) => {
+      editorGroupsApi.activateGroup(groupId);
+      editorGroupsApi.setActiveEditor(groupId, tabId);
+      void onSelectTab(tabId);
+    },
+    [editorGroupsApi, onSelectTab],
+  );
+
+  /** 组感知 tab 关闭（脏确认走既有链路；池与组状态同步清理） */
+  const onCloseTabInGroup = useCallback(
+    (groupId: string, tabId: string) => {
+      onCloseTab(tabId);
+    },
+    [onCloseTab],
+  );
+
+  /** 右键菜单动作分发：Close 系/拆分/复制路径/保持打开落具体命令 */
+  const onTabDropAction = useCallback(
+    (
+      sourceGroupId: string,
+      tabId: string,
+      targetGroupId: string,
+      opts: { toIndex?: number; zone?: 'left' | 'right' | 'up' | 'down' | 'center'; copy: boolean }
+    ) => {
+      const groupsApi = editorGroupsApi;
+      // 组内拖放：绝对索引重排（toIndex 由 EditorTabItem 计算，copy 忽略——同组复制无意义）
+      if (sourceGroupId === targetGroupId && opts.toIndex != null) {
+        groupsApi.reorderTabInGroup(sourceGroupId, tabId, opts.toIndex);
+        return;
+      }
+      // 中部并入目标组（copy=复制，move=移动）；zone 为空（拖到另一组标签上）按并入语义处理
+      if (opts.zone == null || opts.zone === 'center') {
+        if (opts.copy) {
+          groupsApi.copyEditorToGroup(tabId, targetGroupId);
+        } else {
+          groupsApi.moveEditorToGroup(tabId, { groupId: targetGroupId });
+        }
+        return;
+      }
+      // 边缘命中：以目标组为锚点按 zone 方向新建组并移入/复制
+      const newId = groupsApi.addGroup(targetGroupId, opts.zone, {});
+      if (opts.copy) {
+        groupsApi.copyEditorToGroup(tabId, newId);
+      } else {
+        groupsApi.moveEditorToGroup(tabId, { groupId: newId });
+      }
+    },
+    [editorGroupsApi],
+  );
+  const onTabContextAction = useCallback(
+    (groupId: string, tabId: string, action: EditorTabContextAction['id']) => {
+      const groupsApi = editorGroupsApi;
+      switch (action) {
+        case 'close':
+          onCloseTabInGroup(groupId, tabId);
+          break;
+        case 'closeOthers':
+          groupsApi.closeOtherEditorsInGroup(groupId, tabId);
+          break;
+        case 'closeToTheRight':
+          groupsApi.closeEditorsToTheRightInGroup(groupId, tabId);
+          break;
+        case 'closeAll':
+          groupsApi.closeAllEditorsInGroup(groupId);
+          break;
+        case 'closeSaved':
+          // 逐个关闭组内干净 tab（脏 tab 保留走确认链路由用户逐个处理）
+          for (const g of groupsApi.groups.filter((x) => x.id === groupId)) {
+            for (const tid of g.tabIds) {
+              const tab = openTabs.find((t2) => t2.id === tid);
+              if (tab && !tab.dirty && typeof tab.draft !== 'string' && tid !== tabId) {
+                onCloseTabInGroup(groupId, tid);
+              }
+            }
+          }
+          break;
+        case 'splitRight':
+          groupsApi.addGroup(groupId, 'right', { copy: true });
+          break;
+        case 'splitDown':
+          groupsApi.addGroup(groupId, 'down', { copy: true });
+          break;
+        case 'splitLeft':
+          groupsApi.addGroup(groupId, 'left', { copy: true });
+          break;
+        case 'splitUp':
+          groupsApi.addGroup(groupId, 'up', { copy: true });
+          break;
+        case 'copyPath': {
+          const tab = openTabs.find((t2) => t2.id === tabId);
+          if (tab) {
+            void navigator.clipboard?.writeText(tab.filePath).catch(() => {
+              /* 剪贴板失败静默 */
+            });
+          }
+          break;
+        }
+        case 'keepOpen':
+          // 预览转正（keepEditor：tab 不再被后续预览替换）
+          groupsApi.keepEditor(groupId, tabId);
+          break;
+        case 'pin':
+          groupsApi.pinTab(groupId, tabId);
+          break;
+        case 'unpin':
+          groupsApi.unpinTab(groupId, tabId);
+          break;
+        default:
+          break;
+      }
+    },
+    [editorGroupsApi, onCloseTabInGroup, openTabs],
+  );
+
+  /** 编辑器内容变更：写全局缓冲 + 置脏并同步 tab draft（切页恢复，防未保存丢失） */
+  const onEditorValueChange = useCallback(
+    (value: string) => {
+      // 值未变化时跳过（readOnly 回显等场景），防止假 dirty 引发占位内容落盘
+      if (value === editorValue) {
+        return;
+      }
+      setEditorValue(value);
+      const fp = filePath.trim();
+      // 置 dirty 同时把最新内容写入该 tab 的 draft，切页回来可恢复
+      setOpenTabs((prev) =>
+        prev.map((tab) => (tab.filePath === fp ? { ...tab, dirty: true, draft: value } : tab)),
+      );
+    },
+    [editorValue, filePath, setEditorValue, setOpenTabs],
+  );
+
+  /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 活动组 EditorPane portal） */
+  const editorPartGrid = useMemo(
+    () => (
+      <EditorPartGrid
+        t={t}
+        grid={editorGridLayout}
+        groupsApi={editorGroupsApi}
+        openTabs={openTabs}
+        editorPane={
+          filePath.trim() ? (
+            <EditorPane
+              t={t}
+              groupId={editorGroupsApi.activeGroupId}
+              activeTabId={activeTabId}
+              filePath={filePath.trim()}
+              markdownPaneMode={markdownPaneMode}
+              setMarkdownPaneMode={setMarkdownPaneMode}
+              onLoadFile={onLoadFile}
+              onSaveFile={onSaveFile}
+              saveInProgress={saveInProgress}
+              showPlanFileEditorChrome={showPlanFileEditorChrome}
+              editorPlanFileIsBuilt={editorPlanFileIsBuilt}
+              onExecutePlanFromEditor={onExecutePlanFromEditor}
+              markdownPreviewContent={markdownPreviewContent}
+              activeEditorInlineDiff={activeEditorInlineDiff}
+              monacoChromeTheme={monacoChromeTheme}
+              monacoOriginalDocumentPath={monacoOriginalDocumentPath}
+              monacoDocumentPath={monacoDocumentPath}
+              editorValue={editorValue}
+              onEditorValueChange={onEditorValueChange}
+              onMonacoMount={onMonacoMount}
+              onMonacoDiffMount={onMonacoDiffMount}
+              editorSettings={editorSettings}
+              modelPickerItems={modelPickerItems}
+              editorPlanBuildModelId={editorPlanBuildModelId}
+              setEditorPlanBuildModelId={setEditorPlanBuildModelId}
+              awaitingReply={awaitingReply}
+              workspaceRoot={workspace}
+              onOpenFileAtLocation={openFileInTab}
+            />
+          ) : null
+        }
+        singletonOverlay={editorSingletonOverlay}
+        onSelectTab={onSelectTabInGroup}
+        onCloseTab={onCloseTabInGroup}
+        onCloseEmptyGroup={(groupId) => editorGroupsApi.removeGroup(groupId)}
+        onContextAction={onTabContextAction}
+        onDropIntoGroup={onTabDropAction}
+        onEmptyGroupAction={(groupId, action) => {
+          if (action === 'closeGroup') {
+            editorGroupsApi.removeGroup(groupId);
+            return;
+          }
+          const dir = action === 'splitUp' ? 'up' : action === 'splitDown' ? 'down' : action === 'splitLeft' ? 'left' : 'right';
+          editorGroupsApi.addGroup(groupId, dir, {});
+        }}
+        sideBySideDirection={editorSettings?.openSideBySideDirection ?? 'right'}
+        showTabs={editorSettings?.showTabs ?? 'multiple'}
+        highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
+        tabSizing={editorSettings?.tabSizing ?? 'fit'}
+      />
+    ),
+    [
+      t,
+      editorGridLayout,
+      editorGroupsApi,
+      openTabs,
+      activeTabId,
+      filePath,
+      markdownPaneMode,
+      setMarkdownPaneMode,
+      onLoadFile,
+      onSaveFile,
+      saveInProgress,
+      showPlanFileEditorChrome,
+      editorPlanFileIsBuilt,
+      onExecutePlanFromEditor,
+      markdownPreviewContent,
+      activeEditorInlineDiff,
+      monacoChromeTheme,
+      monacoOriginalDocumentPath,
+      monacoDocumentPath,
+      editorValue,
+      onEditorValueChange,
+      onMonacoMount,
+      onMonacoDiffMount,
+      editorSettings,
+      modelPickerItems,
+      editorPlanBuildModelId,
+      setEditorPlanBuildModelId,
+      awaitingReply,
+      workspace,
+      openFileInTab,
+      editorSingletonOverlay,
+      onSelectTabInGroup,
+      onCloseTabInGroup,
+      onTabContextAction,
+      onTabDropAction,
+    ],
+  );
+
+  /** 组内标签导航（direction 相对 / index 绝对 / move 组内换位；走 onSelectTab 激活链路） */
+  const onTabNavigate = useCallback(
+    (opts: { direction?: 1 | -1; index?: number; move?: 1 | -1 }) => {
+      const group = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
+      if (!group || group.tabIds.length === 0) return;
+      const cur = group.activeTabId ? group.tabIds.indexOf(group.activeTabId) : -1;
+      if (opts.index != null) {
+        const target = group.tabIds[opts.index];
+        if (target) onSelectTabInGroup(group.id, target);
+        return;
+      }
+      if (opts.move != null) {
+        // 组内换位：把活动 tab 移到相邻位
+        if (cur >= 0) {
+          const to = Math.max(0, Math.min(group.tabIds.length - 1, cur + opts.move));
+          editorGroupsApi.reorderTabInGroup(group.id, group.tabIds[cur], to);
+        }
+        return;
+      }
+      if (opts.direction != null) {
+        const next = (cur + opts.direction + group.tabIds.length) % group.tabIds.length;
+        onSelectTabInGroup(group.id, group.tabIds[next]);
+      }
+    },
+    [editorGroupsApi, onSelectTabInGroup],
+  );
+
+  /** 关闭活动编辑器（走脏确认链路；useCallback 稳定键位 api 引用） */
+  const onCloseActiveEditor = useCallback(() => {
+    if (activeTabId) onCloseTab(activeTabId);
+  }, [activeTabId, onCloseTab]);
+
+  /** 重新打开最近关闭的编辑器（useCallback 稳定键位 api 引用） */
+  const onReopenClosedEditor = useCallback(() => {
+    reopenClosedEditor();
+  }, [reopenClosedEditor]);
+
+  /** 键位命令 api（useMemo 稳定引用，防 keydown 监听每渲染重挂破坏 chord 状态） */
+  const editorKeybindingsApi = useMemo(
+    () => ({
+      grid: editorGridLayout,
+      groupsApi: editorGroupsApi,
+      openSideBySideDirection: editorSettings?.openSideBySideDirection ?? ('right' as const),
+      splitSizing: editorSettings?.splitSizing,
+      onTabNavigate,
+      onCloseActiveEditor,
+      onReopenClosedEditor,
+    }),
+    [editorGridLayout, editorGroupsApi, editorSettings?.openSideBySideDirection, editorSettings?.splitSizing, onTabNavigate, onCloseActiveEditor, onReopenClosedEditor],
+  );
+
+  // 编辑器分组键位（Ctrl+\ 拆分 / Ctrl+1..8 聚焦 / Ctrl+PageUp/Down 标签导航 / Alt+1..9 按位打开）
+  useEditorKeybindings(editorKeybindingsApi);
+
+  /** 空态覆盖：无任何 tab 且无单例视图时显示打开工作区引导 */
+  const editorEmptyOverlay = useMemo(() => {
+    if (openTabs.length > 0 || editorSingletonOverlay != null) {
+      return null;
+    }
+    return <EditorEmptyStateOverlay t={t} openWorkspacePicker={() => setWorkspacePickerOpen(true)} />;
+  }, [openTabs.length, editorSingletonOverlay, t, setWorkspacePickerOpen]);
+
+  const editorMainPanelProps = useEditorMainPanelProps({
+    t,
+    editorPartGrid,
+    emptyStateOverlay: editorEmptyOverlay,
     editorTerminalVisible,
     beginResizeEditorTerminal,
     editorTerminalHeightPx,
@@ -6012,20 +6448,12 @@ function AppMainWorkspaceInner() {
     closeEditorTerminalPanel,
     onEditorTerminalSessionExit,
     setWorkspacePickerOpen,
-    onLoadFile,
-    onSaveFile,
-    saveInProgress,
     appendEditorTerminal: appendEditorTerminalSmart,
     onNewMiseTerminal: () => appendEditorTerminalSmart({ mise: true }),
-    setEditorValue,
-    setOpenTabs,
-    onSelectTab,
     teamSession,
     selectedTeamTaskId: teamSession?.selectedTaskId ?? null,
     onSelectTeamTask,
     workspaceRoot: workspace,
-    onOpenTeamAgentFile: onAgentConversationOpenFile,
-    onOpenFileAtLocation: openFileInTab,
     revertedPaths: revertedFiles,
     revertedChangeKeys,
   });

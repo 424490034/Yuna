@@ -23968,10 +23968,14 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-0);
 }
 
+/* info 题目区限高内部滚动：多题×多选项全量展开高度可超视口，卡片位于消息流 flex 列内
+   且 flex-shrink:0，溢出会沿无裁剪的祖先链撑出窗口级无限下拉空白，必须在此截断 */
 .ref-user-input-body {
   display: grid;
   gap: 0;
   padding: 4px 16px 8px;
+  max-height: min(58vh, 640px);
+  overflow-y: auto;
 }
 
 /* 多题分块：每题独立分隔（分隔线 + 呼吸内边距），避免问题间互相挤压 */
@@ -29693,10 +29697,20 @@ select.ref-settings-native-select:focus {
   height: 100%;
 }
 
+/* info 详情区改用 flex 纵向布局：nav/header/input 为条件渲染子元素，
+   固定行数的 grid 模板在多任务 nav 出现时会整体错位（header 被压成 0 高并
+   覆盖到正文之上、输入框被推出可视区），flex 弹性分配对任意子元素组合均成立 */
 .ref-agent-session-single-detail {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
+}
+
+/* info 条件渲染的导航/头部/输入行不参与压缩，正文区独占剩余高度并内部滚动 */
+.ref-agent-session-nav,
+.ref-agent-session-single-head,
+.ref-agent-session-input-row {
+  flex-shrink: 0;
 }
 
 .ref-agent-session-single-head {
@@ -29722,6 +29736,7 @@ select.ref-settings-native-select:focus {
 }
 
 .ref-agent-session-single-body {
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   overflow: auto;

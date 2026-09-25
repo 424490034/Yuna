@@ -2502,3 +2502,333 @@
 	background: rgba(0, 0, 0, 0.06);
 	color: var(--void-fg-0);
 }
+
+
+/* ---- 编辑器分组网格（GridView：分支容器 + 拖拽分隔条 + 叶挂载点） ---- */
+
+.ref-editor-grid {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.ref-editor-grid-branch {
+	display: flex;
+	min-height: 0;
+	min-width: 0;
+	flex: 1 1 0%;
+}
+
+.ref-editor-grid-leaf {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	position: relative;
+}
+
+/* 组间分隔条：命中区 8px，视觉线 1px（--void-border-soft），hover/拖拽高亮 */
+.ref-editor-grid-sash {
+	position: relative;
+	flex: 0 0 0;
+	z-index: 3;
+	touch-action: none;
+}
+
+.ref-editor-grid-sash.is-horizontal {
+	cursor: col-resize;
+	width: 0;
+}
+
+.ref-editor-grid-sash.is-vertical {
+	cursor: row-resize;
+	height: 0;
+}
+
+.ref-editor-grid-sash-hit {
+	position: absolute;
+	background: transparent;
+	transition: background 120ms ease;
+}
+
+.ref-editor-grid-sash.is-horizontal .ref-editor-grid-sash-hit {
+	top: 0;
+	bottom: 0;
+	left: -4px;
+	right: -4px;
+	width: 9px;
+	border-left: 1px solid var(--void-border-soft);
+}
+
+.ref-editor-grid-sash.is-vertical .ref-editor-grid-sash-hit {
+	left: 0;
+	right: 0;
+	top: -4px;
+	bottom: -4px;
+	height: 9px;
+	border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-editor-grid-sash:hover .ref-editor-grid-sash-hit,
+.ref-editor-grid-sash.is-dragging .ref-editor-grid-sash-hit {
+	background: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 22%, transparent);
+	border-color: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 45%, var(--void-border-soft));
+}
+
+/* 拖拽中：全局光标 + 禁止文本选择 */
+body.ref-editor-grid-resizing {
+	cursor: col-resize;
+	user-select: none;
+}
+
+body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
+	cursor: row-resize;
+}
+
+
+/* ---- 编辑器组容器（EditorGroupView：标签条 + 内容挂载点 + 空态水印） ---- */
+
+.ref-editor-group {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	height: 100%;
+	background: var(--void-bg-0);
+	overflow: hidden;
+	position: relative;
+}
+
+.ref-editor-group.is-active {
+	background: var(--void-bg-0);
+}
+
+.ref-editor-group.is-inactive {
+	filter: brightness(0.94);
+}
+
+.ref-editor-group-tabs {
+	flex-shrink: 0;
+}
+
+.ref-editor-group-content {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	position: relative;
+	overflow: hidden;
+}
+
+/* 活动组内容容器：EditorPane portal 挂载点铺满；
+   仅画布 flex:1 填满剩余空间，面包屑工具行保持自然高度（flex:1 会把工具行与画布 50/50 均分，
+   导致编辑器被压半高、工具行下方出现整片空白，引用 peek 等浮层也随之塌陷） */
+.ref-editor-group-content > * {
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-group-content > .ref-editor-canvas {
+	flex: 1;
+}
+
+.ref-editor-group-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+}
+
+.ref-editor-group-empty-card {
+	pointer-events: auto;
+	position: relative;
+	width: 100%;
+	height: 100%;
+}
+
+.ref-editor-group-empty-close {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-text-secondary);
+	cursor: pointer;
+}
+
+.ref-editor-group-empty-close:hover {
+	background: color-mix(in srgb, var(--void-text-primary) 10%, transparent);
+	color: var(--void-text-primary);
+}
+
+/* zone 根：网格 + 单例覆盖层 */
+.ref-editor-part {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.ref-editor-part-singleton {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	background: var(--void-bg-0);
+	overflow: hidden;
+}
+
+
+/* ---- 标签右键菜单（EditorTabContextMenu） ---- */
+
+.ref-editor-tab-context {
+	position: fixed;
+	z-index: 9500;
+	min-width: 180px;
+	padding: 4px;
+	border-radius: 8px;
+	border: 1px solid var(--void-border-soft);
+	background: var(--void-bg-1);
+	box-shadow: 0 8px 24px color-mix(in srgb, #000 32%, transparent);
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-tab-context-item {
+	display: block;
+	width: 100%;
+	text-align: left;
+	padding: 5px 10px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--void-text-primary);
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.ref-editor-tab-context-item:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 16%, transparent);
+}
+
+.ref-editor-tab-context-item:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+
+/* ---- 组标签条溢出滚动（横向滚动 + 溢出下拉入口） ---- */
+
+.ref-editor-group-tabs {
+	display: flex;
+	align-items: stretch;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.ref-editor-group-tabs-scroll {
+	display: flex;
+	align-items: stretch;
+	overflow-x: auto;
+	scrollbar-width: none;
+	min-width: 0;
+	flex: 1;
+}
+
+.ref-editor-group-tabs-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+.ref-editor-group-tabs-overflow {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 0 2px;
+}
+
+.ref-editor-group-tabs-overflow-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--void-text-secondary);
+	cursor: pointer;
+}
+
+.ref-editor-group-tabs-overflow-btn:hover {
+	background: color-mix(in srgb, var(--void-text-primary) 10%, transparent);
+	color: var(--void-text-primary);
+}
+
+
+/* ---- 脏标签高亮（highlightModifiedTabs 开启时着色） ---- */
+
+.ref-tab-item.is-dirty-highlight .ref-tab-label {
+	color: color-mix(in srgb, var(--void-warning, #e2b341) 78%, var(--void-text-primary));
+}
+
+
+/* ---- 预览态（斜体）与固定标签（pin 标记） ---- */
+
+.ref-tab-item.is-preview .ref-tab-label {
+	font-style: italic;
+}
+
+.ref-tab-item.is-pinned .ref-tab-main::before {
+	content: '';
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 4px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 72%, var(--void-text-secondary));
+	flex-shrink: 0;
+}
+
+
+/* ---- 标签尺寸三态（tabSizing：fit 撑满 / shrink 收缩 / fixed 定宽） ---- */
+
+.ref-editor-group-tabs-scroll .ref-tab-item {
+	flex: 1 1 0%;
+	min-width: 0;
+	max-width: 220px;
+}
+
+.ref-editor-group-tabs-scroll .ref-tab-item.is-pinned {
+	flex: 0 0 auto;
+	min-width: 44px;
+}
+
+/* fixed：定宽（min/max 由 tabSizingFixedMin/MaxWidth 设置，此处取默认值域） */
+.ref-editor-group-tabs[data-tab-sizing='fixed'] .ref-tab-item:not(.is-pinned) {
+	flex: 0 0 auto;
+	width: clamp(50px, 120px, 160px);
+}
+
+/* shrink：不撑满，按内容收缩至最小 */
+.ref-editor-group-tabs[data-tab-sizing='shrink'] .ref-tab-item:not(.is-pinned) {
+	flex: 0 1 auto;
+}

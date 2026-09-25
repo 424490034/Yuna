@@ -15,6 +15,8 @@ import {
 	type EditorInlineDiffState,
 	type EditorPtySession,
 } from '../hooks/useEditorTabs';
+import type { EditorGroupsCoreApi } from './useEditorGroups';
+import { clearEditorViewStatesForTab } from '../utils/monacoModelRegistry';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 
 export type AgentConversationFileOpenOptions = {
@@ -75,6 +77,10 @@ export type UseFileOperationsParams = {
 	setEditorTerminalVisible: (visible: boolean) => void;
 	/** 与桌面「终端」菜单联动：新建终端时关闭下拉 */
 	setTerminalMenuOpen: (open: boolean) => void;
+	/** 编辑器组服务（可选：提供时关闭链路为组感知，缺省退化旧单组逻辑） */
+	editorGroups?: EditorGroupsCoreApi;
+	/** 预览态开关（workbench.editor.enablePreview，默认 true；缺省视为关闭以保旧语义） */
+	enablePreview?: boolean;
 };
 
 export function useFileOperations(p: UseFileOperationsParams) {
@@ -113,6 +119,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setActiveEditorTerminalId,
 		setEditorTerminalVisible,
 		setTerminalMenuOpen,
+		editorGroups,
+		enablePreview = false,
 	} = p;
 
 	const setEditorInlineDiffState = useCallback(
@@ -166,6 +174,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	const editorLoadErrorRef = useRef(false);
 	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖） */
 	const performCloseTabRef = useRef<((tabId: string) => void) | null>(null);
+	/** 最近关闭编辑器栈（reopenClosedEditor 用；记录 tabId + filePath + rootKey，容量 20，挤出项清理视图态） */
+	const recentlyClosedRef = useRef<{ tabId: string; filePath: string; rootKey?: string }[]>([]);
 
 	const resolveEditorInlineDiff = useCallback(
 		async (
@@ -474,6 +484,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const rootKey = opts?.rootKey;
 			const tid = fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
 			const background = opts?.background === true;
+			// info 预览态判定：enablePreview 开启时以预览打开（组内旧预览被替换）；显式 diff 旁路/定位跳转直接转正
+			const previewMode = enablePreview && !opts?.diff && revealLine == null;
 			// info 参考项目 tab 预计算消歧展示名（项目名 • 相对路径）
 			const displayName =
 				rootKey && rootKey !== MAIN_ROOT_KEY
@@ -497,7 +509,15 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				];
 			});
 			if (background) {
+				// info 后台打开：仅登记池，不激活（组登记由激活路径统一处理）
+				if (editorGroups) {
+					editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
+				}
 				return;
+			}
+			// info 组感知打开：登记到活动组并激活（组 activeTabId 经桥接生效）
+			if (editorGroups) {
+				editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
 			}
 			setActiveTabId(tid);
 			setFilePath(rel);
@@ -541,10 +561,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setLayoutMode,
 			pendingEditorHighlightRangeRef,
 			setEditorValue,
+			editorGroups,
+			enablePreview,
 		]
 	);
 
-	/** 执行真正关闭：过滤 tab、清 diff、必要时切换激活页（dirty 确认通过后才走此路径） */
+	/** 执行真正关闭：池过滤 + 组状态清理 + 全局单值按活动组新焦点回退（dirty 确认通过后走此路径） */
 	const performCloseTab = useCallback(
 		(tabId: string) => {
 			voidShellDebugLog('editor-file-tab-close', {
@@ -557,9 +579,65 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				voidShellDebugLog('editor-file-tab-close-miss', { tabId, activeTabId });
 				return;
 			}
+			const closingTab = openTabs[idx];
+			// info inline diff 清理键与 loadFileIntoEditor 的 diffKey 计算一致（主项目=相对路径，参考项目=fileIdFor）
+			const closingDiffKey =
+				(closingTab.rootKey ?? MAIN_ROOT_KEY) === MAIN_ROOT_KEY
+					? normalizeWorkspaceRelPath(closingTab.filePath)
+					: fileIdFor(closingTab.rootKey as string, normalizeWorkspaceRelPath(closingTab.filePath));
+			// info 登记关闭记录（重新打开最近关闭编辑器的数据源；LIFO 上限 20，挤出项清理其视图态缓存）
+			const evicted = [
+				{ tabId, filePath: closingTab.filePath, ...(closingTab.rootKey ? { rootKey: closingTab.rootKey } : {}) },
+				...recentlyClosedRef.current,
+			].slice(0, 20);
+			for (const item of recentlyClosedRef.current) {
+				if (!evicted.some((e) => e.tabId === item.tabId)) {
+					clearEditorViewStatesForTab(item.tabId);
+				}
+			}
+			recentlyClosedRef.current = evicted;
+			// info 组感知：从所有持有该 tab 的组移除引用（tab 池与组状态同步清理）
+			const ownerGroup = editorGroups?.groups.find((g) => g.tabIds.includes(tabId));
+			if (editorGroups && ownerGroup) {
+				// info 内容回退目标与组内 activeTabId 的 mru 回退保持一致（防标签高亮与编辑器内容错位）
+				const mruNext = ownerGroup.mru.filter((t) => t !== tabId)[0] ?? null;
+				editorGroups.removeEditorFromGroup(ownerGroup.id, tabId);
+				// info 被移除的 tab 不在活动组或非活动 tab：全局单值无需回退
+				if (ownerGroup.id === editorGroups.activeGroupId && tabId === activeTabId) {
+					const nextTabId = mruNext;
+					if (nextTabId) {
+						const nextTab = openTabs.find((t2) => t2.id === nextTabId);
+						if (nextTab) {
+							setFilePath(nextTab.filePath);
+							if (typeof nextTab.draft === 'string') {
+								editorLoadErrorRef.current = nextTab.loadError === true;
+								setEditorValue(nextTab.draft);
+							} else {
+								void loadFileIntoEditor(nextTab.filePath, undefined, undefined, {
+									rootKey: nextTab.rootKey,
+								});
+							}
+							setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+							setEditorInlineDiffState(closingDiffKey, null);
+							return;
+						}
+					}
+					setFilePath('');
+					setEditorValue('');
+					editorLoadErrorRef.current = false;
+					setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+					setEditorInlineDiffState(closingDiffKey, null);
+					return;
+				}
+				// info 非活动组/非活动 tab：仅池清理
+				setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+				setEditorInlineDiffState(closingDiffKey, null);
+				return;
+			}
+			// 无组服务（agent 布局等）：退化为旧单组逻辑
 			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
 			setOpenTabs(nextTabs);
-			setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
+			setEditorInlineDiffState(closingDiffKey, null);
 
 			if (tabId !== activeTabId) {
 				return;
@@ -585,11 +663,18 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				editorLoadErrorRef.current = false;
 			}
 		},
-		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue]
+		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue, editorGroups]
 	);
 
 	// info 每次渲染同步最新关闭实现到 ref，供确认回调安全调用而不依赖其闭包时序
 	performCloseTabRef.current = performCloseTab;
+
+	/** 重新打开最近关闭的编辑器：弹栈并按原 rootKey 归属走 openFileInTab 打开链路（栈空 no-op） */
+	const reopenClosedEditor = useCallback(() => {
+		const rec = recentlyClosedRef.current.shift();
+		if (!rec) return;
+		void openFileInTab(rec.filePath, undefined, undefined, { rootKey: rec.rootKey });
+	}, [openFileInTab]);
 
 	/** 关闭 tab 入口：dirty 或有 draft 时先弹确认，干净 tab 直接关闭 */
 	const onCloseTab = useCallback(
@@ -1029,6 +1114,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgress,
 		openFileInTab,
 		onCloseTab,
+		reopenClosedEditor,
 		onSelectTab,
 		closeDirtyConfirmOpen: closeDirtyConfirm.pendingCloseTabId !== null,
 		closeDirtyFileName: closeDirtyConfirm.closeDirtyFileName,

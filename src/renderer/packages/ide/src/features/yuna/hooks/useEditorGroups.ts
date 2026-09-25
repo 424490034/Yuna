@@ -1,0 +1,584 @@
+/**
+ * useEditorGroupsCore：编辑器分组服务（状态 owner）。
+ * 持有分组列表（每组 tabIds/activeTabId/mru）+ 活动组 id；tab 对象池由外部
+ * （useEditorTabs 的 openTabs）持有，本服务仅按 id 引用池记录。
+ * 分组生命周期遵循 delta spec（specs/ide-editor-groups/spec.md：拆分/关闭/组数下限/焦点回退）。
+ */
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { GroupDirection } from '../components/editor/grid/gridModel';
+import { moveView as gridMoveView, removeView as gridRemoveView } from '../components/editor/grid/gridModel';
+import { applyEditorLayout, collectLeafIds, type EditorPartLayout } from '../components/editor/grid/applyLayout';
+import type { UseGridLayoutApi } from '../components/editor/grid/useGridLayout';
+import { clearEditorViewStatesForGroup } from '../utils/monacoModelRegistry';
+import type { EditorTab } from '../components/editor/EditorTabBar';
+
+/** 初始组 id（与 grid 初始叶 id 一致） */
+export const INITIAL_GROUP_ID = 'g1';
+
+/** 分组模型：组内 tab 引用序列 + 活动编辑器 + 最近使用栈 + 预览/固定标记 */
+export interface EditorGroupModel {
+	id: string;
+	tabIds: string[];
+	activeTabId: string | null;
+	mru: string[];
+	/** 组内预览态 tab id（null=无预览；enablePreview 开启时新开替换预览） */
+	previewTabId?: string | null;
+	/** 组内 pinned tab id 集合（排序置顶、不被预览替换、批量关闭保留） */
+	pinnedTabIds?: string[];
+}
+
+/** 组操作选项 */
+export interface AddGroupOpts {
+	/** 复制锚点组活动 tab 到新组（拆分编辑器语义） */
+	copy?: boolean;
+	/** 新组尺寸策略：true=全部组均分（splitSizing=distribute）；false=活动组对半 */
+	distribute?: boolean;
+}
+
+/** 组内打开编辑器选项（P2 预览态） */
+export interface OpenEditorOpts {
+	/** 以预览态打开（enablePreview 语义：下一个预览打开会替换本 tab） */
+	preview?: boolean;
+}
+
+/** 服务构造参数 */
+interface UseEditorGroupsCoreParams {
+	/** tab 对象池（仅用于类型引用，服务内部按 id 操作） */
+	openTabs: EditorTab[];
+	/** grid 布局 API（组结构由 grid 持有，服务同步组状态） */
+	grid: UseGridLayoutApi;
+	/** 关闭组内最后一个编辑器后自动移除该组（workbench.editor.closeEmptyGroups，默认 true） */
+	closeEmptyGroups?: boolean;
+}
+
+/** 编辑器分组服务：分组增删移/活动组/组内编辑器管理 */
+export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }: UseEditorGroupsCoreParams) {
+	// grid API 每渲染同步到 ref（调用方传入的可能是旧渲染快照，root 等读操作必须取最新）
+	const gridRef = useRef(grid);
+	gridRef.current = grid;
+	// 分组状态：初始单组（与 grid 初始叶同名）
+	const [groups, setGroups] = useState<EditorGroupModel[]>(() => [
+		{ id: INITIAL_GROUP_ID, tabIds: [], activeTabId: null, mru: [] },
+	]);
+	const [activeGroupId, setActiveGroupId] = useState<string>(INITIAL_GROUP_ID);
+	// 新组 id 自增计数
+	const [nextGroupSeq, setNextGroupSeq] = useState(2);
+
+	/** 按 id 取组模型 */
+	const getGroup = useCallback(
+		(groupId: string): EditorGroupModel | undefined => groups.find((g) => g.id === groupId),
+		[groups]
+	);
+
+	/** 活动组的活动 tab id（桥接旧全局 activeTabId 语义） */
+	const bridgeActiveTabId = useMemo(() => {
+		const active = groups.find((g) => g.id === activeGroupId);
+		return active?.activeTabId ?? null;
+	}, [groups, activeGroupId]);
+
+	/** 激活组（仅切焦点，不加载内容——内容加载由上层 glue 注入） */
+	const activateGroup = useCallback((groupId: string) => {
+		setActiveGroupId(groupId);
+	}, []);
+
+	/** 写活动组的 activeTabId 并置顶 mru */
+	const setActiveTabId = useCallback(
+		(tabId: string | null) => {
+			setGroups((prev) =>
+				prev.map((g) => {
+					if (g.id !== activeGroupId) return g;
+					const mru = tabId ? [tabId, ...g.mru.filter((t) => t !== tabId)] : g.mru;
+					return { ...g, activeTabId: tabId, mru };
+				})
+			);
+		},
+		[activeGroupId]
+	);
+
+	/** 在锚点组旁按方向新建分组；返回新组 id；活动组切到新组 */
+	const addGroup = useCallback(
+		(anchorGroupId: string, direction: GroupDirection, opts?: AddGroupOpts): string => {
+			const newId = `g${nextGroupSeq}`;
+			setNextGroupSeq((n) => n + 1);
+			setGroups((prev) => {
+				const anchor = prev.find((g) => g.id === anchorGroupId);
+				const copied = opts?.copy === true && anchor?.activeTabId != null;
+				const newGroup: EditorGroupModel = {
+					id: newId,
+					tabIds: copied ? [anchor!.activeTabId as string] : [],
+					activeTabId: copied ? anchor!.activeTabId : null,
+					mru: copied ? [anchor!.activeTabId as string] : [],
+				};
+				return [...prev, newGroup];
+			});
+			grid.addView(anchorGroupId, direction, newId, opts?.distribute ? 'distribute' : 'auto');
+			setActiveGroupId(newId);
+			return newId;
+		},
+		[grid, nextGroupSeq]
+	);
+
+	/** 移除分组；组数下限 1（最后一组清空保留壳）；活动组被删时回退余组 */
+	const removeGroup = useCallback(
+		(groupId: string) => {
+			// 先决定活动组回退目标（删后余组的第一项）
+			const remaining = groups.find((g) => g.id !== groupId);
+			if (groups.length > 1) {
+				grid.removeView(groupId);
+				// info 裁撤组的视图态缓存同步清理（防会话期死数据累积）
+				clearEditorViewStatesForGroup(groupId);
+			}
+			setGroups((prev) => {
+				if (prev.length <= 1) {
+					// 最后一组：清空成员保留壳（编辑器区不得进入 0 组态）
+					return prev.map((g) => (g.id === groupId ? { ...g, tabIds: [], activeTabId: null, mru: [] } : g));
+				}
+				return prev.filter((g) => g.id !== groupId);
+			});
+			if (groups.length > 1 && activeGroupId === groupId && remaining) {
+				setActiveGroupId(remaining.id);
+			}
+		},
+		[grid, groups, activeGroupId]
+	);
+
+	/** 预览替换判定：目标 tab 为 pinned 时不替换（保护语义）；否则替换旧预览 */
+	const openEditorInGroup = useCallback((groupId: string, tabId: string, opts?: OpenEditorOpts) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const pinned = g.pinnedTabIds ?? [];
+				const exists = g.tabIds.includes(tabId);
+				const oldPreview = g.previewTabId ?? null;
+				const replacePreview =
+					opts?.preview === true &&
+					oldPreview != null &&
+					oldPreview !== tabId &&
+					g.tabIds.includes(oldPreview) &&
+					!pinned.includes(oldPreview);
+				const tabIds = exists
+					? g.tabIds
+					: replacePreview
+						? [...g.tabIds.filter((t) => t !== oldPreview), tabId]
+						: [...g.tabIds, tabId];
+				const mru = [tabId, ...g.mru.filter((t) => t !== tabId)];
+				return {
+					...g,
+					tabIds,
+					activeTabId: tabId,
+					mru,
+					previewTabId: opts?.preview === true ? tabId : g.previewTabId === tabId ? null : g.previewTabId,
+				};
+			})
+		);
+	}, []);
+
+	/** 预览转正（Keep Open：tab 不再被后续预览替换） */
+	const keepEditor = useCallback((groupId: string, tabId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId || g.previewTabId !== tabId) return g;
+				return { ...g, previewTabId: null };
+			})
+		);
+	}, []);
+
+	/** 固定 tab：置顶排序并登记 pinned（不被预览替换、批量关闭保留） */
+	const pinTab = useCallback((groupId: string, tabId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId || !g.tabIds.includes(tabId)) return g;
+				const rest = g.tabIds.filter((t) => t !== tabId);
+				const pinned = (g.pinnedTabIds ?? []).filter((t) => t !== tabId);
+				return {
+					...g,
+					tabIds: [tabId, ...rest],
+					pinnedTabIds: [tabId, ...pinned],
+					previewTabId: g.previewTabId === tabId ? null : g.previewTabId,
+				};
+			})
+		);
+	}, []);
+
+	/** 取消固定（从 pinned 集合移除，恢复常规排序参与） */
+	const unpinTab = useCallback((groupId: string, tabId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				return { ...g, pinnedTabIds: (g.pinnedTabIds ?? []).filter((t) => t !== tabId) };
+			})
+		);
+	}, []);
+
+	/** 组内移除编辑器：activeTabId/mru 回退到 mru 下一个（不动 tab 池）；组空时按 closeEmptyGroups 自动移除（grid 叶同步删） */
+	const removeEditorFromGroup = useCallback(
+		(groupId: string, tabId: string) => {
+			const target = groups.find((g) => g.id === groupId);
+			if (!target || !target.tabIds.includes(tabId)) return;
+			const tabIds = target.tabIds.filter((t) => t !== tabId);
+			// 自动移除空组：非最后一组且 closeEmptyGroups 开启（grid 叶与组状态同步删除）
+			const willDropGroup = closeEmptyGroups && tabIds.length === 0 && groups.length > 1;
+			if (willDropGroup) {
+				gridRef.current.removeView(groupId);
+			}
+			setGroups((prev) => {
+				const next = prev.map((g) => {
+					if (g.id !== groupId) return g;
+					const mru = g.mru.filter((t) => t !== tabId);
+					const activeTabId = g.activeTabId === tabId ? (mru[0] ?? null) : g.activeTabId;
+					return { ...g, tabIds: g.tabIds.filter((t) => t !== tabId), mru, activeTabId };
+				});
+				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
+			});
+		},
+		[groups, closeEmptyGroups]
+	);
+
+	/** 移动编辑器到目标组（groupId 指定或按 direction 新建）；源组焦点回退 */
+	const moveEditorToGroup = useCallback(
+		(tabId: string, opts?: { groupId?: string; direction?: GroupDirection }) => {
+			const sourceGroup = groups.find((g) => g.tabIds.includes(tabId));
+			if (!sourceGroup) return;
+			let targetId = opts?.groupId;
+			if (!targetId && opts?.direction) {
+				targetId = addGroup(sourceGroup.id, opts.direction, {});
+			}
+			if (!targetId || targetId === sourceGroup.id) return;
+			setGroups((prev) =>
+				prev.map((g) => {
+					if (g.id === sourceGroup.id) {
+						const tabIds = g.tabIds.filter((t) => t !== tabId);
+						const mru = g.mru.filter((t) => t !== tabId);
+						const activeTabId = g.activeTabId === tabId ? (mru[0] ?? null) : g.activeTabId;
+						return { ...g, tabIds, mru, activeTabId };
+					}
+					if (g.id === targetId) {
+						const mru = [tabId, ...g.mru];
+						return { ...g, tabIds: [...g.tabIds, tabId], activeTabId: tabId, mru };
+					}
+					return g;
+				})
+			);
+		},
+		[groups, addGroup]
+	);
+
+	/** 复制编辑器到目标组（源组保留引用） */
+	const copyEditorToGroup = useCallback((tabId: string, groupId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId || g.tabIds.includes(tabId)) return g;
+				return { ...g, tabIds: [...g.tabIds, tabId], activeTabId: tabId, mru: [tabId, ...g.mru] };
+			})
+		);
+	}, []);
+
+	/** 激活某组某编辑器（含组焦点切换） */
+	const setActiveEditor = useCallback((groupId: string, tabId: string) => {
+		setActiveGroupId(groupId);
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId || !g.tabIds.includes(tabId)) return g;
+				return { ...g, activeTabId: tabId, mru: [tabId, ...g.mru.filter((t) => t !== tabId)] };
+			})
+		);
+	}, []);
+
+	/** 组内 tab 重排（活动标签不变） */
+	const reorderTabInGroup = useCallback((groupId: string, tabId: string, toIndex: number) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const from = g.tabIds.indexOf(tabId);
+				if (from < 0) return g;
+				const tabIds = [...g.tabIds];
+				tabIds.splice(from, 1);
+				tabIds.splice(Math.max(0, Math.min(toIndex, tabIds.length)), 0, tabId);
+				return { ...g, tabIds };
+			})
+		);
+	}, []);
+
+	/** 应用预设布局：重建网格并把组状态同步到新叶（多余组合并进最后叶，不足补空组） */
+	const applyGridLayout = useCallback(
+		(layout: EditorPartLayout) => {
+			// 现有组 id（前序，迁入顺序）
+			const existingIds = groups.map((g) => g.id);
+			const rebuilt = applyEditorLayout(grid.root, layout);
+			const newLeafIds: string[] = [];
+			collectLeafIds(rebuilt, newLeafIds);
+			grid.replaceRoot(rebuilt);
+			setGroups((prev) => {
+				// 按新叶顺序映射组状态；多余组的成员并入最后一个叶组
+				const byId = new Map(prev.map((g) => [g.id, g]));
+				const nextGroups: EditorGroupModel[] = [];
+				for (const leafId of newLeafIds) {
+					const existing = byId.get(leafId);
+					if (existing) {
+						nextGroups.push(existing);
+					} else {
+						// 新叶：优先吸收被裁撤组的成员，否则空组
+						nextGroups.push({
+							id: leafId,
+							tabIds: [],
+							activeTabId: null,
+							mru: [],
+						});
+					}
+				}
+				// 被裁撤组的成员并入最后叶组
+				const removed = prev.filter((g) => !newLeafIds.includes(g.id));
+				const lastGroup = nextGroups[nextGroups.length - 1];
+				if (lastGroup && removed.length > 0) {
+					for (const g of removed) {
+						for (const tid of g.tabIds) {
+							if (!lastGroup.tabIds.includes(tid)) {
+								lastGroup.tabIds.push(tid);
+							}
+						}
+					}
+				}
+				// 活动组回退：不在新叶集合则取第一项
+				if (!newLeafIds.includes(activeGroupId)) {
+					setActiveGroupId(nextGroups[0]?.id ?? INITIAL_GROUP_ID);
+				}
+				return nextGroups;
+			});
+			void existingIds;
+		},
+		[groups, grid, activeGroupId]
+	);
+
+	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组） */
+	const restoreGroups = useCallback(
+		(
+			restored: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>,
+			activeId: string
+		) => {
+			setGroups(restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] })));
+			setActiveGroupId(activeId);
+		},
+		[]
+	);
+
+	/** 批量关闭：保留目标与 pinned tab，关闭组内其他（右键菜单 Close Others） */
+	const closeOtherEditorsInGroup = useCallback((groupId: string, keepTabId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const pinned = g.pinnedTabIds ?? [];
+				const keep = g.tabIds.filter((t) => t === keepTabId || pinned.includes(t));
+				return {
+					...g,
+					tabIds: keep,
+					activeTabId: g.tabIds.includes(keepTabId) ? keepTabId : null,
+					mru: g.mru.filter((t) => keep.includes(t)),
+					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
+				};
+			})
+		);
+	}, []);
+
+	/** 批量关闭：关闭目标右侧全部 tab（pinned 保留，右键菜单 Close to the Right） */
+	const closeEditorsToTheRightInGroup = useCallback((groupId: string, anchorTabId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const anchorIdx = g.tabIds.indexOf(anchorTabId);
+				if (anchorIdx < 0) return g;
+				const pinned = g.pinnedTabIds ?? [];
+				const keep = g.tabIds.filter((t, i) => i <= anchorIdx || pinned.includes(t));
+				// 活动标签被关闭时回退锚点
+				const activeTabId = g.activeTabId != null && keep.includes(g.activeTabId) ? g.activeTabId : anchorTabId;
+				return {
+					...g,
+					tabIds: keep,
+					activeTabId,
+					mru: g.mru.filter((t) => keep.includes(t)),
+					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
+				};
+			})
+		);
+	}, []);
+
+	/** 批量关闭：组内清空 pinned 之外全部（保留组壳，右键菜单 Close All） */
+	const closeAllEditorsInGroup = useCallback((groupId: string) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const pinned = g.pinnedTabIds ?? [];
+				const keep = g.tabIds.filter((t) => pinned.includes(t));
+				return {
+					...g,
+					tabIds: keep,
+					activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null),
+					mru: g.mru.filter((t) => keep.includes(t)),
+					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
+				};
+			})
+		);
+	}, []);
+
+	/** 批量关闭：关闭干净 tab（脏与 pinned 保留，右键菜单 Close Saved） */
+	const closeSavedEditorsInGroup = useCallback((groupId: string, isDirty: (tabId: string) => boolean) => {
+		setGroups((prev) =>
+			prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const pinned = g.pinnedTabIds ?? [];
+				const keep = g.tabIds.filter((t) => isDirty(t) || pinned.includes(t));
+				return {
+					...g,
+					tabIds: keep,
+					activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null),
+					mru: g.mru.filter((t) => keep.includes(t)),
+					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
+				};
+			})
+		);
+	}, []);
+
+	/** 组移动：以目标方向邻居为锚换位（workbench.action.moveActiveEditorGroup*；无邻居时 no-op） */
+	const moveGroup = useCallback(
+		(groupId: string, direction: GroupDirection) => {
+			// 读最新 grid API（ref 同步），本地计算 moveView 纯函数结果
+			const g = gridRef.current;
+			const leavesBefore: string[] = [];
+			collectLeafIds(g.root, leavesBefore);
+			const idx = leavesBefore.indexOf(groupId);
+			if (idx < 0) return;
+			const neighborId =
+				direction === 'left' || direction === 'up' ? leavesBefore[idx - 1] : leavesBefore[idx + 1];
+			if (neighborId == null) return;
+			const nextRoot = gridMoveView(g.root, groupId, neighborId, direction);
+			if (!nextRoot) return;
+			g.replaceRoot(nextRoot);
+			// 组数组按新叶序重排
+			const order: string[] = [];
+			collectLeafIds(nextRoot, order);
+			setGroups((prev) => {
+				const byId = new Map(prev.map((x) => [x.id, x]));
+				const next = order.map((id) => byId.get(id)).filter((x): x is EditorGroupModel => x != null);
+				return next.length === prev.length ? next : prev;
+			});
+		},
+		[]
+	);
+
+	/** 组复制：grid addView + 深拷贝组成员到新组（workbench.action.duplicateActiveEditorGroup*） */
+	const copyGroup = useCallback(
+		(groupId: string, direction: GroupDirection): string => {
+			const newId = `g${nextGroupSeq}`;
+			setNextGroupSeq((n) => n + 1);
+			setGroups((prev) => {
+				const src = prev.find((g) => g.id === groupId);
+				return [
+					...prev,
+					{
+						id: newId,
+						tabIds: [...(src?.tabIds ?? [])],
+						activeTabId: src?.activeTabId ?? null,
+						mru: [...(src?.mru ?? [])],
+						previewTabId: src?.previewTabId ?? null,
+						pinnedTabIds: [...(src?.pinnedTabIds ?? [])],
+					},
+				];
+			});
+			grid.addView(groupId, direction, newId);
+			setActiveGroupId(newId);
+			return newId;
+		},
+		[grid, nextGroupSeq]
+	);
+
+	/** 组合并：源组成员并入目标组（幂等去重）并移除源组（workbench.action.joinTwoGroups） */
+	const mergeGroup = useCallback(
+		(sourceId: string, targetId: string) => {
+			if (sourceId === targetId) return;
+			grid.removeView(sourceId);
+			setGroups((prev) => {
+				const src = prev.find((g) => g.id === sourceId);
+				const next = prev
+					.filter((g) => g.id !== sourceId)
+					.map((g) => {
+						if (g.id !== targetId || !src) return g;
+						const merged = [...g.tabIds];
+						for (const tid of src.tabIds) {
+							if (!merged.includes(tid)) merged.push(tid);
+						}
+						return { ...g, tabIds: merged };
+					});
+				if (activeGroupId === sourceId) {
+					setActiveGroupId(targetId);
+				}
+				return next;
+			});
+		},
+		[grid, activeGroupId]
+	);
+
+	/** 合并所有组到活动组（workbench.action.joinAllGroups；一次性函数式聚合，规避连续 setState 的 stale 读） */
+	const joinAllGroups = useCallback(() => {
+		const targetId = activeGroupId;
+		setGroups((prev) => {
+			const target = prev.find((x) => x.id === targetId);
+			if (!target) return prev;
+			const others = prev.filter((x) => x.id !== targetId);
+			if (others.length === 0) return prev;
+			const merged = [...target.tabIds];
+			for (const o of others) {
+				for (const tid of o.tabIds) {
+					if (!merged.includes(tid)) merged.push(tid);
+				}
+			}
+			return [{ ...target, tabIds: merged }];
+		});
+		// grid 层：除活动组叶外全部移除（保留目标叶）
+		const g = gridRef.current;
+		const leaves: string[] = [];
+		collectLeafIds(g.root, leaves);
+		let root = g.root;
+		for (const leafId of leaves) {
+			if (leafId !== targetId) {
+				root = gridRemoveView(root, leafId) ?? root;
+			}
+		}
+		g.replaceRoot(root);
+	}, [activeGroupId]);
+
+	// openTabs 仅用于类型引用（池清理判定由上层 glue 执行）
+	void openTabs;
+
+	return {
+		groups,
+		activeGroupId,
+		groupCount: groups.length,
+		bridgeActiveTabId,
+		getGroup,
+		activateGroup,
+		setActiveTabId,
+		openEditorInGroup,
+		keepEditor,
+		pinTab,
+		unpinTab,
+		addGroup,
+		removeGroup,
+		removeEditorFromGroup,
+		moveEditorToGroup,
+		copyEditorToGroup,
+		setActiveEditor,
+		reorderTabInGroup,
+		applyGridLayout,
+		restoreGroups,
+		closeOtherEditorsInGroup,
+		closeEditorsToTheRightInGroup,
+		closeAllEditorsInGroup,
+		closeSavedEditorsInGroup,
+		moveGroup,
+		copyGroup,
+		mergeGroup,
+		joinAllGroups,
+	};
+}
+
+export type EditorGroupsCoreApi = ReturnType<typeof useEditorGroupsCore>;
