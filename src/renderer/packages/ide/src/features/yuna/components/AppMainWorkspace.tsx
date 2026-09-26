@@ -163,7 +163,7 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
 import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
@@ -185,11 +185,8 @@ import {
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
 import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
-import { loadEditorLayout, saveEditorLayout } from './editor/editorLayoutStorage';
+import { loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
 import { EditorPartGrid } from './editor/EditorPartGrid';
-import { GroupEditorPreview } from './editor/GroupEditorPreview';
-import { languageFromFilePath } from './common/fileTypeIcons';
-import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { EditorPane } from './editor/EditorPane';
 import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
 import type { EditorTabContextAction } from './editor/groups/EditorTabContextMenu';
@@ -1266,14 +1263,13 @@ function AppMainWorkspaceInner() {
 
   // ---- 编辑器分组网格：grid 布局 + 组服务（状态 owner，桥接旧全局 activeTabId 语义） ----
   const editorGridLayout = useGridLayout('g1');
-  const editorGroupsApi = useEditorGroupsCore({
-    openTabs,
-    grid: editorGridLayout,
-    closeEmptyGroups: editorSettings?.closeEmptyGroups ?? true,
-  });
+  const editorGroupsApi = useEditorGroupsCore({ openTabs, grid: editorGridLayout });
 
   // ---- 布局持久化：工作区就绪时恢复一次；布局/组变化防抖保存 ----
+  // info 恢复快照暂存 ref：tab 实体补建依赖 openFileInTab（声明于下方 useFileOperations），
+  // info 由其后的独立 effect 消费，避免本 effect 直接引用造成使用先于声明
   const layoutRestoreRef = useRef(false);
+  const pendingLayoutRestoreRef = useRef<SavedEditorLayout | null>(null);
   useEffect(() => {
     if (layoutRestoreRef.current || !workspace) {
       return;
@@ -1283,12 +1279,15 @@ function AppMainWorkspaceInner() {
     if (!saved) {
       return;
     }
-    // 网格重建 + 组状态灌入（tab 内容按 tabIds 由 openFileInTab 恢复由组激活链路处理）
+    // 网格重建 + 组状态灌入；tab 实体补建由其后的 effect 处理
+    // info（组状态只存 tabId 引用，实体缺失时 tab 栏与内容区渲染为空壳）
     const root = deserializeGrid(saved.grid);
-    if (root) {
-      editorGridLayout.replaceRoot(root);
-      editorGroupsApi.restoreGroups(saved.groups, saved.activeGroupId);
+    if (!root) {
+      return;
     }
+    editorGridLayout.replaceRoot(root);
+    editorGroupsApi.restoreGroups(saved.groups, saved.activeGroupId);
+    pendingLayoutRestoreRef.current = saved;
   }, [workspace, editorGridLayout, editorGroupsApi]);
 
   // 布局变化防抖 800ms 保存（多根序列化到窗口本地态）
@@ -3628,6 +3627,35 @@ function AppMainWorkspaceInner() {
     enablePreview: editorSettings?.enablePreview ?? false,
   });
 
+  // ---- 布局恢复的 tab 实体补建（消费上方暂存的恢复快照） ----
+  const layoutTabsRestoredRef = useRef(false);
+  useEffect(() => {
+    const saved = pendingLayoutRestoreRef.current;
+    if (!saved || layoutTabsRestoredRef.current || !workspace) {
+      return;
+    }
+    layoutTabsRestoredRef.current = true;
+    // info 依序后台补建 tab 实体（background：只登记池与组，不切焦点不加载内容）
+    for (const g of saved.groups) {
+      for (const tid of g.tabIds) {
+        const parsed = parseFileId(tid, folders);
+        if (parsed) {
+          void openFileInTab(parsed.rel, undefined, undefined, { background: true, rootKey: parsed.rootKey });
+        }
+      }
+    }
+    // info 活动组的活动 tab 需真实激活（加载内容驱动 EditorPane 显示）
+    const activeGroup = saved.groups.find((g) => g.id === saved.activeGroupId) ?? saved.groups[0];
+    const restoreActive = activeGroup?.activeTabId ?? activeGroup?.tabIds[activeGroup.tabIds.length - 1] ?? null;
+    if (restoreActive) {
+      const parsed = parseFileId(restoreActive, folders);
+      if (parsed) {
+        void openFileInTab(parsed.rel, undefined, undefined, { rootKey: parsed.rootKey });
+      }
+    }
+    pendingLayoutRestoreRef.current = null;
+  }, [workspace, folders, openFileInTab]);
+
   /** Agent 侧栏文件预览开启器 */
   const openAgentSidebarFilePreview = useAgentSidebarFilePreview({
     shell,
@@ -4605,18 +4633,6 @@ function AppMainWorkspaceInner() {
         return;
       }
       void openFileInTab(rel, line, undefined, { rootKey });
-    },
-    [openFileInTab],
-  );
-
-  /** 编辑器跨文件导航：签名适配（rel, line, rootKey?）→ openFileInTab，主项目不带 rootKey */
-  const onOpenEditorLocation = useCallback(
-    (rel: string, line: number, rootKey?: string) => {
-      if (rootKey && rootKey !== MAIN_ROOT_KEY) {
-        void openFileInTab(rel, line, undefined, { rootKey });
-        return;
-      }
-      void openFileInTab(rel, line);
     },
     [openFileInTab],
   );
@@ -6180,13 +6196,15 @@ function AppMainWorkspaceInner() {
       opts: { toIndex?: number; zone?: 'left' | 'right' | 'up' | 'down' | 'center'; copy: boolean }
     ) => {
       const groupsApi = editorGroupsApi;
-      // 组内拖放：绝对索引重排（toIndex 由 EditorTabItem 计算，copy 忽略——同组复制无意义）
-      if (sourceGroupId === targetGroupId && opts.toIndex != null) {
-        groupsApi.reorderTabInGroup(sourceGroupId, tabId, opts.toIndex);
+      // 组内拖放：仅重排（copy 忽略——同组复制无意义，与编辑器一致）
+      if (sourceGroupId === targetGroupId && opts.zone == null) {
+        if (opts.toIndex != null) {
+          groupsApi.reorderTabInGroup(sourceGroupId, tabId, opts.toIndex);
+        }
         return;
       }
-      // 中部并入目标组（copy=复制，move=移动）；zone 为空（拖到另一组标签上）按并入语义处理
-      if (opts.zone == null || opts.zone === 'center') {
+      // 中部并入目标组（copy=复制，move=移动）
+      if (opts.zone === 'center') {
         if (opts.copy) {
           groupsApi.copyEditorToGroup(tabId, targetGroupId);
         } else {
@@ -6195,7 +6213,7 @@ function AppMainWorkspaceInner() {
         return;
       }
       // 边缘命中：以目标组为锚点按 zone 方向新建组并移入/复制
-      const newId = groupsApi.addGroup(targetGroupId, opts.zone, {});
+      const newId = groupsApi.addGroup(targetGroupId, opts.zone as 'left' | 'right' | 'up' | 'down', {});
       if (opts.copy) {
         groupsApi.copyEditorToGroup(tabId, newId);
       } else {
@@ -6324,9 +6342,7 @@ function AppMainWorkspaceInner() {
               setEditorPlanBuildModelId={setEditorPlanBuildModelId}
               awaitingReply={awaitingReply}
               workspaceRoot={workspace}
-              folders={folders}
-              getFileList={ensureWorkspaceFileListLoaded}
-              onOpenFileAtLocation={onOpenEditorLocation}
+              onOpenFileAtLocation={openFileInTab}
             />
           ) : null
         }
@@ -6345,25 +6361,6 @@ function AppMainWorkspaceInner() {
           editorGroupsApi.addGroup(groupId, dir, {});
         }}
         sideBySideDirection={editorSettings?.openSideBySideDirection ?? 'right'}
-        onActivateGroup={editorGroupsApi.activateGroup}
-        renderGroupPreview={(groupId, groupActiveTabId) => {
-          // info 非活动组内容预览：按组内活动 tab 解析文件（拆分后两窗口同显当前文件）
-          const tabRecord = groupActiveTabId ? openTabs.find((tb) => tb.id === groupActiveTabId) : null;
-          const fp = tabRecord?.filePath?.trim() ?? '';
-          if (!fp) return null;
-          const modelUrl = workspaceRelativeFileUrl(workspace, fp);
-          return (
-            <GroupEditorPreview
-              groupId={groupId}
-              tabId={groupActiveTabId}
-              modelPath={modelUrl ?? fp.replace(/\\/g, '/')}
-              language={languageFromFilePath(fp)}
-              theme={monacoChromeTheme}
-              editorSettings={editorSettings}
-              content={editorValue}
-            />
-          );
-        }}
         showTabs={editorSettings?.showTabs ?? 'multiple'}
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}
@@ -6403,11 +6400,6 @@ function AppMainWorkspaceInner() {
       editorSingletonOverlay,
       onSelectTabInGroup,
       onCloseTabInGroup,
-      onTabContextAction,
-      onTabDropAction,
-      ensureWorkspaceFileListLoaded,
-      folders,
-      onOpenEditorLocation,
     ],
   );
 
@@ -6438,32 +6430,20 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, onSelectTabInGroup],
   );
 
-  /** 关闭活动编辑器（走脏确认链路；useCallback 稳定键位 api 引用） */
-  const onCloseActiveEditor = useCallback(() => {
-    if (activeTabId) onCloseTab(activeTabId);
-  }, [activeTabId, onCloseTab]);
-
-  /** 重新打开最近关闭的编辑器（useCallback 稳定键位 api 引用） */
-  const onReopenClosedEditor = useCallback(() => {
-    reopenClosedEditor();
-  }, [reopenClosedEditor]);
-
-  /** 键位命令 api（useMemo 稳定引用，防 keydown 监听每渲染重挂破坏 chord 状态） */
-  const editorKeybindingsApi = useMemo(
-    () => ({
-      grid: editorGridLayout,
-      groupsApi: editorGroupsApi,
-      openSideBySideDirection: editorSettings?.openSideBySideDirection ?? ('right' as const),
-      splitSizing: editorSettings?.splitSizing,
-      onTabNavigate,
-      onCloseActiveEditor,
-      onReopenClosedEditor,
-    }),
-    [editorGridLayout, editorGroupsApi, editorSettings?.openSideBySideDirection, editorSettings?.splitSizing, onTabNavigate, onCloseActiveEditor, onReopenClosedEditor],
-  );
-
   // 编辑器分组键位（Ctrl+\ 拆分 / Ctrl+1..8 聚焦 / Ctrl+PageUp/Down 标签导航 / Alt+1..9 按位打开）
-  useEditorKeybindings(editorKeybindingsApi);
+  useEditorKeybindings({
+    grid: editorGridLayout,
+    groupsApi: editorGroupsApi,
+    openSideBySideDirection: editorSettings?.openSideBySideDirection ?? 'right',
+    splitSizing: editorSettings?.splitSizing,
+    onTabNavigate,
+    onCloseActiveEditor: () => {
+      if (activeTabId) onCloseTab(activeTabId);
+    },
+    onReopenClosedEditor: () => {
+      reopenClosedEditor();
+    },
+  });
 
   /** 空态覆盖：无任何 tab 且无单例视图时显示打开工作区引导 */
   const editorEmptyOverlay = useMemo(() => {
