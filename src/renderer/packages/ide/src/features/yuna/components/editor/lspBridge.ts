@@ -115,8 +115,10 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
     })
   );
 
+  // info provider selector 必须为语言级（'*' 通配在 monaco definition 链路的分层匹配中
+  // info 会被内置 TS 语言 provider 压制而永不调用，导致 Ctrl+Click 跳转无响应）
   registered.push(
-    monaco.languages.registerDefinitionProvider('*', {
+    monaco.languages.registerDefinitionProvider(['typescript', 'javascript'], {
       provideDefinition: async (model, position) => {
         const rel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
         if (!rel) {
