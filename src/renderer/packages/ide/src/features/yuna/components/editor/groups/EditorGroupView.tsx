@@ -4,6 +4,7 @@ import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
 import { computeDropZone, DROP_MIME, parseDropPayload, type DropZone } from '../useEditorDropTarget';
 import type { EditorTab } from '../EditorTabBar';
+import { useI18nOptional } from '../../../i18n/I18nContext';
 
 /** 编辑器组容器：标签条 + 内容挂载点（活动组 portal 目标）+ 空态水印 + active/inactive 样式 */
 export type EditorGroupViewProps = {
@@ -71,6 +72,8 @@ export function EditorGroupView({
 }: EditorGroupViewProps) {
 	// 空组右键菜单状态（坐标，null 隐藏）
 	const [emptyMenu, setEmptyMenu] = useState<{ x: number; y: number } | null>(null);
+	// i18n（Provider 外回退英文）
+	const i18n = useI18nOptional();
 	return (
 		<div
 			className={`ref-editor-group ${isActiveGroup ? 'is-active' : 'is-inactive'}`}
@@ -129,7 +132,7 @@ export function EditorGroupView({
 							<button
 								type="button"
 								className="ref-editor-group-empty-close"
-								aria-label="Close group"
+								aria-label={i18n?.t('editor.closeGroupAria') ?? 'Close group'}
 								onClick={() => onCloseEmptyGroup(groupId)}
 							>
 								<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>

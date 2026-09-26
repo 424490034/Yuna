@@ -2,7 +2,6 @@ import { FileTypeIcon } from '../../common/fileTypeIcons';
 import { useAppShellGitFiles } from '../../shell/appShellContexts';
 import { DROP_MIME, encodeDropPayload } from '../useEditorDropTarget';
 import type { EditorTab } from '../EditorTabBar';
-import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { useI18nOptional } from '../../../i18n/I18nContext';
 
 /** 单个编辑器标签：视觉复刻现有 ref-tab-item（图标 + 文件名 + git 着色 + dirty 点 + 关闭钮） */
@@ -11,8 +10,6 @@ export type EditorTabItemProps = {
 	tab: EditorTab;
 	/** 是否为本组活动标签 */
 	isActive: boolean;
-	/** 本 tab 在组内标签序列中的索引（组内拖拽绝对插入位计算用） */
-	index: number;
 	/** 所属组 id */
 	groupId: string;
 	/** 激活标签回调 */
@@ -21,8 +18,6 @@ export type EditorTabItemProps = {
 	onClose: (groupId: string, tabId: string) => void;
 	/** 标签右键回调（菜单坐标与目标由父级状态持有） */
 	onContextMenu?: (groupId: string, tabId: string, x: number, y: number) => void;
-	/** 右键菜单动作分发（双击转正复用 keepOpen 语义） */
-	onContextAction?: (groupId: string, tabId: string, action: EditorTabContextAction['id']) => void;
 	/** 拖放动作分发（组内重排 index / 跨组目标组与分区；由父级决定具体命令） */
 	onDropAction?: (
 		sourceGroupId: string,
@@ -57,12 +52,10 @@ function tabGitClass(xy: string | undefined): string {
 export function EditorTabItem({
 	tab,
 	isActive,
-	index,
 	groupId,
 	onSelect,
 	onClose,
 	onContextMenu,
-	onContextAction,
 	onDropAction,
 	highlightModified = false,
 }: EditorTabItemProps) {
@@ -102,9 +95,9 @@ export function EditorTabItem({
 				if (!raw || !onDropAction) return;
 				e.preventDefault();
 				e.stopPropagation();
-				// 前半/后半判定目标绝对插入位（移除自身后：前半=原位，后半=原位+1）
+				// 前半/后半判定目标插入位（本 tab 前插入；拖到自身后半=原位不动）
 				const rect = e.currentTarget.getBoundingClientRect();
-				const toIndex = e.clientX < rect.left + rect.width / 2 ? index : index + 1;
+				const toIndex = e.clientX < rect.left + rect.width / 2 ? -1 : 0;
 				onDropAction(groupId, tab.id, groupId, { toIndex, copy: e.ctrlKey });
 			}}
 		>
@@ -127,10 +120,6 @@ export function EditorTabItem({
 					e.preventDefault();
 					e.stopPropagation();
 					onClose(groupId, tab.id);
-				}}
-				// 双击转正预览标签（keepOpen 语义，无预览态时 no-op 由 glue 判定）
-				onDoubleClick={() => {
-					onContextAction?.(groupId, tab.id, 'keepOpen');
 				}}
 				// 右键弹出标签菜单（坐标随事件）
 				onContextMenu={(e) => {

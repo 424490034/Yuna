@@ -13,8 +13,8 @@ export type GridViewProps = {
 	maximizedId: string | null;
 	/** 叶渲染回调（编辑器组容器由上层注入） */
 	renderLeaf: (leaf: GridLeaf) => ReactNode;
-	/** 分隔条拖拽回调（branchPath=分支路径，index=左子索引，deltaRatio=比例变化） */
-	onResize: (branchPath: number[], index: number, deltaRatio: number) => void;
+	/** 分隔条拖拽回调（branchPath=分支路径，index=左子索引，deltaRatio=本次增量比例，contentPx=分支内容尺寸像素） */
+	onResize: (branchPath: number[], index: number, deltaRatio: number, contentPx: number) => void;
 };
 
 /** 递归渲染分支/叶节点 */
@@ -93,13 +93,13 @@ function findLeafPathContains(branch: GridBranch, leafId: string): boolean {
 
 /** Grid 视图组件：递归渲染分支/叶 + 拖拽分隔条 */
 export const GridView = memo(function GridView({ root, maximizedId, renderLeaf, onResize }: GridViewProps) {
-	// 拖拽上下文：分支元素引用 + 起点信息（mousemove 期间计算比例并钳制）
+	// 拖拽上下文：分支元素引用 + 起点信息（mousemove 期间按增量计算比例并钳制）
 	const dragCtxRef = useRef<{
 		branchEl: HTMLElement;
 		branchPath: number[];
 		index: number;
 		horizontal: boolean;
-		startPos: number;
+		lastPos: number;
 		startRect: { width: number; height: number };
 	} | null>(null);
 
@@ -121,7 +121,7 @@ export const GridView = memo(function GridView({ root, maximizedId, renderLeaf, 
 				branchPath,
 				index,
 				horizontal: orientation !== 'vertical',
-				startPos: orientation !== 'vertical' ? e.clientX : e.clientY,
+				lastPos: orientation !== 'vertical' ? e.clientX : e.clientY,
 				startRect: { width: rect.width, height: rect.height },
 			};
 			document.body.classList.add('ref-editor-grid-resizing');
@@ -130,10 +130,12 @@ export const GridView = memo(function GridView({ root, maximizedId, renderLeaf, 
 				const ctx = dragCtxRef.current;
 				if (!ctx) return;
 				const pos = ctx.horizontal ? ev.clientX : ev.clientY;
-				const deltaPx = pos - ctx.startPos;
+				// 增量位移（非累计）：resizeChildren 按增量应用，累计位移会平方级放大拖拽
+				const deltaPx = pos - ctx.lastPos;
+				ctx.lastPos = pos;
 				const content = ctx.horizontal ? ctx.startRect.width : ctx.startRect.height;
 				const raw = content > 0 ? deltaPx / content : 0;
-				onResize(ctx.branchPath, ctx.index, raw);
+				onResize(ctx.branchPath, ctx.index, raw, content);
 			};
 			const onUp = (): void => {
 				dragCtxRef.current = null;

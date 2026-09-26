@@ -91,7 +91,6 @@ export function EditorTabsControl({
 						tab={tab}
 						groupId={groupId}
 						isActive={tab.id === activeTabId}
-						index={tabs.indexOf(tab)}
 						highlightModified={highlightModifiedTabs}
 						onSelect={(g, t) => {
 							onSelect(g, t);
@@ -99,7 +98,6 @@ export function EditorTabsControl({
 							requestAnimationFrame(syncOverflow);
 						}}
 						onClose={onClose}
-						onContextAction={onContextAction}
 						onContextMenu={(g, tabId, x, y) => {
 							const target = tabs.find((t2) => t2.id === tabId);
 							if (target) {

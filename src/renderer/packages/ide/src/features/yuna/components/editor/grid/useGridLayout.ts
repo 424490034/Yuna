@@ -29,8 +29,8 @@ export interface UseGridLayoutApi {
 	removeView: (id: string) => void;
 	/** 移动叶到参考叶旁 */
 	moveView: (id: string, referenceId: string, direction: GroupDirection) => void;
-	/** 调整 branch 内相邻子树份额 */
-	resizeChildren: (branchPath: number[], index: number, deltaRatio: number) => void;
+	/** 调整 branch 内相邻子树份额（contentPx=分支内容像素，供最小尺寸钳制） */
+	resizeChildren: (branchPath: number[], index: number, deltaRatio: number, contentPx?: number) => void;
 	/** 切换最大化叶（同叶二次调用取消；不同叶直接替换） */
 	toggleMaximize: (id: string) => void;
 	/** 递归均分全部份额 */
@@ -67,10 +67,13 @@ export function useGridLayout(initialLeafId: string): UseGridLayoutApi {
 		setRoot((prev) => gridMoveView(prev, id, referenceId, direction) ?? prev);
 	}, []);
 
-	/** 调整 branch 内相邻子树份额 */
-	const resizeChildren = useCallback((branchPath: number[], index: number, deltaRatio: number) => {
-		setRoot((prev) => gridResizeChildren(prev, branchPath, index, deltaRatio));
-	}, []);
+	/** 调整 branch 内相邻子树份额（增量应用，contentPx 供最小尺寸钳制） */
+	const resizeChildren = useCallback(
+		(branchPath: number[], index: number, deltaRatio: number, contentPx?: number) => {
+			setRoot((prev) => gridResizeChildren(prev, branchPath, index, deltaRatio, contentPx));
+		},
+		[]
+	);
 
 	/** 切换最大化叶（同叶取消，异叶替换） */
 	const toggleMaximize = useCallback((id: string) => {

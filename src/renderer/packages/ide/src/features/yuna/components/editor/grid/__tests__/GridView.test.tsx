@@ -47,7 +47,7 @@ describe('GridView', () => {
 		fireEvent.mouseMove(window, { clientX: 240, clientY: 0 });
 		fireEvent.mouseUp(window, { clientX: 240, clientY: 0 });
 
-		expect(onResize).toHaveBeenCalledWith([], 0, 0.1);
+		expect(onResize).toHaveBeenCalledWith([], 0, 0.1, 400);
 	});
 
 	it('最大化叶：兄弟分支隐藏，目标叶独占', () => {

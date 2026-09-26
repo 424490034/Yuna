@@ -24,7 +24,7 @@ export function EmptyEditorGroupContext({ x, y, onAction, onClose }: EmptyEditor
 	/** 菜单项文案（key 缺失时回退英文原文） */
 	const label = (key: string, fallback: string): string => i18n?.t(key) ?? fallback;
 
-	// 点击外部 / Escape 关闭；打开时聚焦首项（ARIA menu 契约）
+	// 点击外部 / Escape 关闭
 	useEffect(() => {
 		const onMouseDown = (e: MouseEvent): void => {
 			if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
@@ -38,31 +38,11 @@ export function EmptyEditorGroupContext({ x, y, onAction, onClose }: EmptyEditor
 		};
 		window.addEventListener('mousedown', onMouseDown, true);
 		window.addEventListener('keydown', onKeyDown, true);
-		const raf = requestAnimationFrame(() => {
-			rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-		});
 		return () => {
 			window.removeEventListener('mousedown', onMouseDown, true);
 			window.removeEventListener('keydown', onKeyDown, true);
-			cancelAnimationFrame(raf);
 		};
 	}, [onClose]);
-
-	/** 菜单项间焦点循环（ArrowDown/Up 循环、Home/End 跳首尾） */
-	const onMenuKeyDown = (e: React.KeyboardEvent): void => {
-		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
-		e.preventDefault();
-		const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
-		if (buttons.length === 0) return;
-		const cur = buttons.indexOf(document.activeElement as HTMLButtonElement);
-		const next =
-			e.key === 'Home'
-				? 0
-				: e.key === 'End'
-					? buttons.length - 1
-					: (cur + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-		buttons[next]?.focus();
-	};
 
 	/** 菜单项（拆分方向 + 关闭组） */
 	const items: Array<{ id: EmptyGroupContextAction; label: string }> = [
@@ -74,7 +54,7 @@ export function EmptyEditorGroupContext({ x, y, onAction, onClose }: EmptyEditor
 	];
 
 	return (
-		<div ref={rootRef} className="ref-editor-tab-context" role="menu" style={{ top: y, left: x }} onKeyDown={onMenuKeyDown}>
+		<div ref={rootRef} className="ref-editor-tab-context" role="menu" style={{ top: y, left: x }}>
 			{items.map((item) => (
 				<button
 					key={item.id}

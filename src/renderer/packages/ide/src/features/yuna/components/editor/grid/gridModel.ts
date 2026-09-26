@@ -106,37 +106,14 @@ function nodeAtPath(root: GridBranch, path: number[]): GridNode {
 	return node;
 }
 
-/** 尺寸浮点全等容差（份额归一后 1e-6 足够） */
-const SIZE_EPSILON = 1e-6;
-
-/** 同层节点尺寸是否全部相等（auto 策略的「已均分」检测） */
-function areSizesEqual(children: GridNode[]): boolean {
-	for (const c of children) {
-		if (Math.abs(c.size - children[0].size) > SIZE_EPSILON) return false;
-	}
-	return true;
-}
-
 /** 依据 sizing 策略计算插入后同层各节点的新 size（就地修改传入数组元素） */
-function applySizing(
-	children: GridNode[],
-	refIndex: number,
-	newIndex: number,
-	sizing: Sizing,
-	wasUniform: boolean
-): void {
+function applySizing(children: GridNode[], refIndex: number, newIndex: number, sizing: Sizing): void {
 	if (sizing === 'distribute') {
 		const each = 1 / children.length;
 		for (const c of children) c.size = each;
 		return;
 	}
-	// info auto：插入前同层已均分则插入后保持全局均分（VS Code Sizing.Auto 语义），否则按 split 对半
-	if (sizing === 'auto' && wasUniform) {
-		const each = 1 / children.length;
-		for (const c of children) c.size = each;
-		return;
-	}
-	// split：新节点取参考节点一半（refIndex 必须指向插入后数组中参考节点的实际位置）
+	// split/auto：新节点取参考节点一半
 	const half = children[refIndex].size / 2;
 	children[refIndex].size = half;
 	children[newIndex].size = half;
@@ -150,14 +127,10 @@ function insertSibling(
 	newLeaf: GridLeaf,
 	sizing: Sizing
 ): GridBranch {
-	// info 均分检测必须在插入前做（新叶 size 初值 0 会破坏全等判定）
-	const wasUniform = areSizesEqual(branch.children);
 	const next = cloneBranch(branch);
 	const insertAt = insertBefore ? refIndex : refIndex + 1;
 	next.children.splice(insertAt, 0, newLeaf);
-	// info 负向插入后参考叶位于 insertAt+1，sizing 参考索引必须指向它（新叶 size 初值为 0，用旧 refIndex 会算出 0）
-	const sizingRefIndex = insertBefore ? insertAt + 1 : refIndex;
-	applySizing(next.children, sizingRefIndex, insertAt, sizing, wasUniform);
+	applySizing(next.children, refIndex, insertAt, sizing);
 	return next;
 }
 
@@ -224,39 +197,37 @@ export function addView(
 			size: n.size,
 			children: insertBefore ? [newLeaf, { ...n }] : [{ ...n }, newLeaf],
 		};
-		// info wrapper 两叶场景：auto/split 均为对半，wasUniform 语义等价传 false
-		applySizing(wrapper.children, insertBefore ? 1 : 0, insertBefore ? 0 : 1, sizing, false);
+		applySizing(wrapper.children, insertBefore ? 1 : 0, insertBefore ? 0 : 1, sizing);
 		return wrapper;
 	});
 	// 根仅剩单分支子节点时提升（单叶根正交拆分后根方向随 wrapper）
 	return promoteSingleBranchRoot(wrapped);
 }
 
-/** 从树中移除叶；仅剩单子的分支被提升；最后一个叶被移除返回 null；未找到返回原树。
- *  份额归还（auto 语义）：均分布局均摊；否则整块归前邻（删首组归后邻）。 */
+/** 从树中移除叶；仅剩单子的分支被提升；最后一个叶被移除返回 null；未找到返回原树 */
 export function removeView(root: GridBranch, id: string): GridBranch | null {
 	const path = findLeafPath(root, id);
 	if (!path) return root;
 
 	const removeAt = (branch: GridBranch, remaining: number[]): GridBranch | GridLeaf | null => {
 		const next = cloneBranch(branch);
-		// info 归还策略在删除前判定（删除后数组已变）
-		const wasUniform = areSizesEqual(next.children);
-		const removedIndex = remaining[0];
-		const [removed] = next.children.splice(removedIndex, 1);
+		const [removed] = next.children.splice(remaining[0], 1);
 		if (remaining.length === 1) {
 			if (next.children.length === 0) return null;
-			redistributeRemoval(next.children, removedIndex, removed.size, wasUniform);
+			// 份额归还：均摊给余下节点
+			const share = removed.size / next.children.length;
+			for (const c of next.children) c.size += share;
 			return collapseSingleBranch(next);
 		}
 		if (next.children.length === 0) return null;
 		const sub = removeAt(removed as GridBranch, remaining.slice(1));
 		if (sub === null) {
 			if (next.children.length === 0) return null;
-			redistributeRemoval(next.children, removedIndex, removed.size, wasUniform);
+			const share = removed.size / next.children.length;
+			for (const c of next.children) c.size += share;
 			return collapseSingleBranch(next);
 		}
-		next.children.splice(removedIndex, 0, sub);
+		next.children.splice(remaining[0], 0, sub);
 		return collapseSingleBranch(next);
 	};
 
@@ -267,19 +238,6 @@ export function removeView(root: GridBranch, id: string): GridBranch | null {
 		return { type: 'branch', orientation: 'horizontal', size: 1, children: [result] };
 	}
 	return result;
-}
-
-/** 被删节点份额归还给兄弟：均分布局均摊；否则整块给前邻（删首组给后邻） */
-function redistributeRemoval(children: GridNode[], removedIndex: number, removedSize: number, wasUniform: boolean): void {
-	if (wasUniform) {
-		const share = removedSize / children.length;
-		for (const c of children) c.size += share;
-		return;
-	}
-	const target = removedIndex > 0 ? children[removedIndex - 1] : children[0];
-	if (target) {
-		target.size += removedSize;
-	}
 }
 
 /** 分支仅剩单子且该子为 branch 时提升子节点，否则原样返回 */
@@ -345,12 +303,17 @@ function collectLeafIds(node: GridNode, out: string[]): void {
 	}
 }
 
-/** 调整 branch 内 index 与 index+1 的相对份额（deltaRatio 为容量占比变化；防负保底 1%） */
+/**
+ * 调整 branch 内 index 与 index+1 的相对份额（deltaRatio 为本次增量占比）。
+ * contentPx 为该分支内容区像素尺寸：提供时按 MIN_LEAF_SIZE_PX 换算最小份额钳制，
+ * 缺省退化为极小保底（仅防负/归零）。
+ */
 export function resizeChildren(
 	root: GridBranch,
 	branchPath: number[],
 	index: number,
-	deltaRatio: number
+	deltaRatio: number,
+	contentPx?: number
 ): GridBranch {
 	const next = cloneBranch(root);
 	let node: GridBranch = next;
@@ -362,7 +325,8 @@ export function resizeChildren(
 	const a = node.children[index];
 	const b = node.children[index + 1];
 	if (!a || !b) return root;
-	const delta = Math.max(-a.size + 0.01, Math.min(b.size - 0.01, deltaRatio));
+	const minShare = contentPx && contentPx > 0 ? MIN_LEAF_SIZE_PX / contentPx : 0.01;
+	const delta = Math.max(-a.size + minShare, Math.min(b.size - minShare, deltaRatio));
 	a.size += delta;
 	b.size -= delta;
 	return next;
