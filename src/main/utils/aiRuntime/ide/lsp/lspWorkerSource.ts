@@ -35,6 +35,9 @@ const snapshots = new Map();
 let tsConfigOptions = null;
 let tsConfigRoot = null;
 
+/** tsconfig paths 映射缓存（与编译选项同源；definition 快速路径用） */
+let tsConfigPaths = null;
+
 /**
  * 加载工作区 tsconfig 编译选项（真实 LSP 读项目配置语义）：
  * paths/strict/target 等随项目走，避免硬编码选项误报（如 @/_ 别名）漏报（strict）
@@ -68,9 +71,144 @@ function loadCompilerOptions(root) {
       noEmit: true,
     };
   }
+  // info paths 映射与编译选项同源缓存（definition 快速路径解析别名）
+  tsConfigPaths = (options && options.paths) || null;
   tsConfigOptions = options;
   tsConfigRoot = root;
   return options;
+}
+
+// info ─── definition 快速路径（与 importModuleResolve.ts 同语义镜像；eval 模式无法共享模块）───
+// info 背景：LS 首查需同步构建整个 program（大项目数十秒 → 触发 30s 超时自愈杀 worker，
+// Ctrl+点击永远无响应）。说明符位置改走纯语法解析 + 文件探测，毫秒级返回，不触碰 program。
+
+/** 说明符候选扩展名与目录索引（与 importModuleResolve.ts SPEC_EXTS/SPEC_INDEXES 镜像） */
+var SPEC_EXTS_FAST = ['.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.css', '.scss', '.less'];
+var SPEC_INDEXES_FAST = ['/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
+
+/**
+ * 判定光标（0 起始线性偏移）是否命中 import/export-from/动态 import/require 的
+ * 模块说明符；命中返回说明符文本，未命中返回 null
+ * （与 importModuleResolve.ts extractModuleSpecifierAt 同语义镜像）
+ */
+function importSpecifierAt(content, line1, char1) {
+  var lines = content.split('\n');
+  var li = (line1 || 1) - 1;
+  if (li < 0 || li >= lines.length) return null;
+  var offset = 0;
+  for (var i = 0; i < li; i++) offset += lines[i].length + 1;
+  offset += (char1 || 1) - 1;
+  var sf = ts.createSourceFile('query.ts', content, ts.ScriptTarget.ESNext, true);
+  var found = null;
+  function hitStr(node) {
+    return offset >= node.getStart(sf) && offset <= node.getEnd();
+  }
+  function walk(node) {
+    if (found !== null) return;
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && hitStr(node.moduleSpecifier)) {
+      found = node.moduleSpecifier.text;
+      return;
+    }
+    if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      hitStr(node.moduleSpecifier)
+    ) {
+      found = node.moduleSpecifier.text;
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'require' &&
+      node.arguments.length === 1 &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      hitStr(node.arguments[0])
+    ) {
+      found = node.arguments[0].text;
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isImportCall(node) &&
+      node.arguments.length === 1 &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      hitStr(node.arguments[0])
+    ) {
+      found = node.arguments[0].text;
+      return;
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(sf);
+  return found;
+}
+
+/**
+ * 说明符 → 工作区相对路径（仅工作区内文件；裸包名/越界/不存在返回 null）
+ * （与 importModuleResolve.ts resolveModuleSpecifier 同语义镜像；paths 传 tsconfig paths）
+ */
+function resolveSpecifierFast(spec, fromAbs, root, paths, existsFn) {
+  var isRelative = spec.indexOf('./') === 0 || spec.indexOf('../') === 0;
+  var isAbsoluteFs = path.isAbsolute(spec);
+  var matchedPrefix = null;
+  var pathKeys = Object.keys(paths || {});
+  for (var pi = 0; pi < pathKeys.length; pi++) {
+    var pattern = pathKeys[pi];
+    var star = pattern.indexOf('/*');
+    if (star >= 0 ? spec.indexOf(pattern.slice(0, star + 1)) === 0 : spec === pattern) {
+      matchedPrefix = pattern;
+      break;
+    }
+  }
+  if (!isRelative && !isAbsoluteFs && !matchedPrefix) return null;
+
+  function tryTarget(absPath) {
+    var normalized = path.normalize(absPath);
+    var rel = path.relative(root, normalized);
+    if (!rel || rel.indexOf('..') === 0) return null;
+    var candidates = [normalized];
+    for (var ei = 0; ei < SPEC_EXTS_FAST.length; ei++) candidates.push(normalized + SPEC_EXTS_FAST[ei]);
+    for (var ii = 0; ii < SPEC_INDEXES_FAST.length; ii++) candidates.push(normalized + SPEC_INDEXES_FAST[ii]);
+    for (var ci = 0; ci < candidates.length; ci++) {
+      if (existsFn(candidates[ci])) {
+        return path.relative(root, candidates[ci]).split(path.sep).join('/');
+      }
+    }
+    return null;
+  }
+
+  if (isRelative || isAbsoluteFs) {
+    var base = isAbsoluteFs ? spec : path.resolve(path.dirname(fromAbs), spec);
+    return tryTarget(base);
+  }
+
+  var keys = Object.keys(paths || {});
+  for (var ki = 0; ki < keys.length; ki++) {
+    var pat = keys[ki];
+    var starIdx = pat.indexOf('/*');
+    var prefixes = paths[pat] || [];
+    for (var fi = 0; fi < prefixes.length; fi++) {
+      var targetBase =
+        starIdx >= 0 ? prefixes[fi].replace(/\*$/, '') + spec.slice(pat.slice(0, starIdx).length + 1) : prefixes[fi];
+      var hitRel = tryTarget(path.resolve(root, targetBase));
+      if (hitRel) return hitRel;
+    }
+  }
+  return null;
+}
+
+/** definition 快速路径主入口：命中说明符且解析成功返回 {path,line,character}，否则 null */
+function definitionFastPath(root, abs, content, line1, char1) {
+  var spec = importSpecifierAt(content, line1, char1);
+  if (!spec) return null;
+  var relTarget = resolveSpecifierFast(spec, abs, root, tsConfigPaths, function (p) {
+    return fs.existsSync(p);
+  });
+  if (!relTarget) return null;
+  // info 说明符跳转落点定为目标文件首行（import 路径跳文件语义，与 VS Code 默认行为一致）
+  return { path: relTarget, line: 1, character: 1 };
 }
 
 /** LanguageService 单例（懒创建；root 变化时重建） */
@@ -280,6 +418,13 @@ parentPort.on('message', (msg) => {
     if (op === 'definition' || op === 'hover') {
       const position = toOffset(content, (msg.line || 1) - 1, (msg.character || 1) - 1);
       if (op === 'definition') {
+        // info 快速路径：光标命中模块说明符时纯语法解析直接返回，不触碰 program 构建
+        // info（大项目 LS 首查数十秒必触发超时自愈，快速路径让 import 跳转毫秒级可用）
+        const fast = definitionFastPath(root, abs, content, msg.line || 1, msg.character || 1);
+        if (fast) {
+          parentPort.postMessage({ type: 'result', id, locations: [fast] });
+          return;
+        }
         const found = service.getDefinitionAtPosition(abs, position) || [];
         parentPort.postMessage({
           type: 'result',

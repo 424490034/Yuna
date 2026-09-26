@@ -1,7 +1,6 @@
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { voidShellDebugLog } from '../../utils/tabCloseDebug';
 import { useAppShellGitFiles } from '../shell/appShellContexts';
-import { useI18nOptional } from '../../i18n/I18nContext';
 
 export type MarkdownTabView = 'source' | 'preview';
 
@@ -54,8 +53,6 @@ type Props = {
 export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 	// info 主项目 tab 的 git 状态着色（与文件树徽标同源；参考项目 tab 不参与主项目状态表）
 	const { gitPathStatus } = useAppShellGitFiles();
-	// i18n（Provider 外回退英文）
-	const i18n = useI18nOptional();
 	if (tabs.length === 0) {
 		return null;
 	}
@@ -109,7 +106,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 								<FileTypeIcon fileName={basename} isDirectory={false} />
 							</span>
 							<span className={`ref-tab-label${gitClass}`}>{label}</span>
-							{tab.dirty ? <span className="ref-tab-dot" aria-label={i18n?.t('editor.unsavedAria') ?? 'unsaved'} /> : null}
+							{tab.dirty ? <span className="ref-tab-dot" aria-label="unsaved" /> : null}
 						</div>
 						<button
 							type="button"
@@ -137,7 +134,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 								e.stopPropagation();
 								onClose(tab.id);
 							}}
-							aria-label={i18n?.t('editor.closeTabAria', { file: basename }) ?? `Close ${basename}`}
+							aria-label={`Close ${basename}`}
 						>
 							<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
 								<path d="M8 8.707l3.646 3.647.708-.708L8.707 8l3.647-3.646-.708-.708L8 7.293 4.354 3.646l-.708.708L7.293 8l-3.647 3.646.708.708L8 8.707z" />

@@ -37,7 +37,7 @@ export type EditorSettings = {
 	splitSizing: 'auto' | 'distribute' | 'split';
 	/** 关闭组内最后一个编辑器后自动移除空组 */
 	closeEmptyGroups: boolean;
-	/** 重新打开已关闭编辑器时恢复视图态（滚动/光标/折叠，按组记忆） */
+	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
 };
 
@@ -65,7 +65,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	enablePreview: true,
 	openSideBySideDirection: 'right',
 	splitSizing: 'auto',
-	closeEmptyGroups: true,
+	closeEmptyGroups: false,
 	restoreViewState: true,
 });
 
