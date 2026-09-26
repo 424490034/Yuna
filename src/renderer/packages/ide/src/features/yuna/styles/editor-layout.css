@@ -2626,12 +2626,18 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	overflow: hidden;
 }
 
-/* 活动组内容容器：EditorPane portal 挂载点铺满 */
+/* 活动组内容容器：portal 子元素纵向布局；不设 flex-grow
+   info（EditorPane 为 fragment：工具栏行 flex-shrink:0 自收缩，canvas 自带 flex:1 铺满，
+   info 通配 flex:1 会把工具栏行拉成半高白带） */
 .ref-editor-group-content > * {
-	flex: 1;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
+}
+
+/* 画布是组内容的主伸缩体：显式铺满（不依赖子元素自身规则） */
+.ref-editor-group-content > .ref-editor-canvas {
+	flex: 1;
 }
 
 .ref-editor-group-empty {

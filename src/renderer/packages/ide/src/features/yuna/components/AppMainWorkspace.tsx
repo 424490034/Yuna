@@ -163,7 +163,8 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { MAIN_ROOT_KEY, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, displayNameFor, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
+import type { EditorTab } from './editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
 import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
@@ -3635,26 +3636,38 @@ function AppMainWorkspaceInner() {
       return;
     }
     layoutTabsRestoredRef.current = true;
-    // info 依序后台补建 tab 实体（background：只登记池与组，不切焦点不加载内容）
-    for (const g of saved.groups) {
-      for (const tid of g.tabIds) {
-        const parsed = parseFileId(tid, folders);
-        if (parsed) {
-          void openFileInTab(parsed.rel, undefined, undefined, { background: true, rootKey: parsed.rootKey });
+    // info 直接补建池实体：组归属 restoreGroups 已写好，不能走 openFileInTab
+    // info（其组登记固定写活动组且预览替换会误吞 tab）
+    setOpenTabs((prev) => {
+      const missing: EditorTab[] = [];
+      for (const g of saved.groups) {
+        for (const tid of g.tabIds) {
+          if (prev.some((t2) => t2.id === tid) || missing.some((t2) => t2.id === tid)) continue;
+          const parsed = parseFileId(tid, folders);
+          if (!parsed) continue;
+          const isRef = parsed.rootKey !== MAIN_ROOT_KEY;
+          missing.push({
+            id: tid,
+            filePath: parsed.rel,
+            dirty: false,
+            ...(isRef ? { rootKey: parsed.rootKey, displayName: displayNameFor(folders, parsed.rootKey, parsed.rel) } : {}),
+          });
         }
       }
-    }
-    // info 活动组的活动 tab 需真实激活（加载内容驱动 EditorPane 显示）
+      return missing.length > 0 ? [...prev, ...missing] : prev;
+    });
+    // info 活动组的活动 tab 需真实激活（加载内容驱动 EditorPane 显示；
+    // info revealLine=0 规避 enablePreview 的预览语义）
     const activeGroup = saved.groups.find((g) => g.id === saved.activeGroupId) ?? saved.groups[0];
     const restoreActive = activeGroup?.activeTabId ?? activeGroup?.tabIds[activeGroup.tabIds.length - 1] ?? null;
     if (restoreActive) {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
-        void openFileInTab(parsed.rel, undefined, undefined, { rootKey: parsed.rootKey });
+        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey });
       }
     }
     pendingLayoutRestoreRef.current = null;
-  }, [workspace, folders, openFileInTab]);
+  }, [workspace, folders, openFileInTab, setOpenTabs]);
 
   /** Agent 侧栏文件预览开启器 */
   const openAgentSidebarFilePreview = useAgentSidebarFilePreview({
