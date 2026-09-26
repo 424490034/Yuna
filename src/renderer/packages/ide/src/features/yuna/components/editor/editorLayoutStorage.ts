@@ -17,6 +17,110 @@ export interface SavedEditorLayout {
 	groups: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>;
 }
 
+/** 净化用最小树节点（与序列化结构同构，叶/分支皆可为根） */
+type SanitizeLeaf = { type: 'leaf'; id: string; size: number };
+type SanitizeBranch = { type: 'branch'; orientation: 'horizontal' | 'vertical'; size: number; children: SanitizeNode[] };
+type SanitizeNode = SanitizeLeaf | SanitizeBranch;
+
+/** 收集网格树中全部叶 id（按顺序） */
+function collectLeafIds(node: SanitizeNode, out: string[]): void {
+	if (node.type === 'leaf') {
+		out.push(node.id);
+		return;
+	}
+	for (const c of node.children) {
+		collectLeafIds(c, out);
+	}
+}
+
+/** 移除指定叶 id 的节点；若父分支只剩单子则用该子替换父分支（路径压缩），根可塌缩为叶 */
+function removeLeaf(node: SanitizeBranch, leafId: string): SanitizeNode {
+	const kept: SanitizeNode[] = [];
+	for (const c of node.children) {
+		if (c.type === 'leaf' && c.id === leafId) continue;
+		kept.push(c.type === 'branch' ? removeLeaf(c, leafId) : c);
+	}
+	if (kept.length === 0) {
+		return { type: 'branch', orientation: node.orientation, size: node.size, children: [] };
+	}
+	if (kept.length === 1) {
+		kept[0].size = node.size;
+		return kept[0];
+	}
+	return { type: 'branch', orientation: node.orientation, size: node.size, children: kept };
+}
+
+/** 统计叶数量 */
+function countLeaves(node: SanitizeNode): number {
+	if (node.type === 'leaf') return 1;
+	return node.children.reduce((acc, c) => acc + countLeaves(c), 0);
+}
+
+/**
+ * 布局净化：修复历史 id 冲突等脏数据，保证 grid 叶与组数据一致后返回。
+ * 合法布局中叶 id 唯一且每个叶都有组数据（保存时 grid 与 groups 原子同写），
+ * 故叶 id 重复（全部剔除）与无组数据的孤儿叶均视为脏数据从网格剔除；
+ * 剔除后无剩余叶或组数据为空 → 返回 null（调用方回落单组）。
+ */
+export function sanitizeSavedLayout<T extends { id: string; tabIds: string[] }>(
+	grid: ISerializedGrid,
+	groups: T[],
+	activeGroupId: string
+): { grid: ISerializedGrid; groups: T[]; activeGroupId: string } | null {
+	if (groups.length === 0) {
+		return null;
+	}
+	const groupIds = new Set(groups.map((g) => g.id));
+	// 判定各叶去留：叶 id 重复（含首次出现）与孤儿叶均剔除——按 id 剔除无法区分
+	// 重复叶位置，而重复本身就是脏数据，全剔后由剩余合法叶重建网格
+	const leafIds: string[] = [];
+	collectLeafIds(grid.root, leafIds);
+	const counts = new Map<string, number>();
+	for (const id of leafIds) {
+		counts.set(id, (counts.get(id) ?? 0) + 1);
+	}
+	const dropIds = new Set<string>();
+	let keptCount = 0;
+	for (const id of leafIds) {
+		if ((counts.get(id) ?? 0) > 1 || !groupIds.has(id)) {
+			dropIds.add(id);
+			continue;
+		}
+		keptCount++;
+	}
+	if (keptCount === 0) {
+		return null;
+	}
+	if (dropIds.size > 0) {
+		// 结构化克隆后按 id 逐个剔除；根塌缩为叶时包回 branch 保持网格根约束
+		const tree = JSON.parse(JSON.stringify(grid.root)) as SanitizeBranch;
+		let current: SanitizeNode = tree;
+		for (const id of dropIds) {
+			// 保底：剔除过程不允许清空网格（keptCount>0 保证至少一个保留叶存在）
+			if (countLeaves(current) <= 1) break;
+			if (current.type === 'leaf') break;
+			current = removeLeaf(current, id);
+		}
+		if (countLeaves(current) === 0) {
+			return null;
+		}
+		const finalRoot: SanitizeBranch =
+			current.type === 'leaf'
+				? { type: 'branch', orientation: tree.orientation, size: 1, children: [current] }
+				: current;
+		// 净化后的树重走反序列化校验
+		const revalidated = deserializeGrid({ orientation: grid.orientation, root: finalRoot });
+		if (!revalidated) return null;
+		grid.root = JSON.parse(JSON.stringify(finalRoot)) as ISerializedGrid['root'];
+	}
+	// 活动组指向被剔除的叶时回退首个保留叶
+	if (dropIds.has(activeGroupId) || !groupIds.has(activeGroupId)) {
+		const firstKept = leafIds.find((id) => !dropIds.has(id));
+		if (!firstKept) return null;
+		activeGroupId = firstKept;
+	}
+	return { grid, groups, activeGroupId };
+}
 /** 保存布局（覆盖写） */
 export function saveEditorLayout(state: SavedEditorLayout): void {
 	try {
@@ -26,7 +130,7 @@ export function saveEditorLayout(state: SavedEditorLayout): void {
 	}
 }
 
-/** 读取布局；无数据/版本不符/结构非法/解析失败返回 null */
+/** 读取布局；无数据/版本不符/结构非法/解析失败返回 null；脏数据净化后返回 */
 export function loadEditorLayout(): SavedEditorLayout | null {
 	try {
 		const raw = readLocal(EDITOR_LAYOUT_KEY);
@@ -37,20 +141,16 @@ export function loadEditorLayout(): SavedEditorLayout | null {
 		if (!Array.isArray(parsed.groups)) return null;
 		const grid = deserializeGrid(parsed.grid);
 		if (!grid) return null;
-		return {
-			version: 1,
-			grid: parsed.grid as ISerializedGrid,
-			activeGroupId: parsed.activeGroupId,
-			groups: parsed.groups.filter(
-				(g): g is SavedEditorLayout['groups'][number] =>
-					typeof g?.id === 'string' &&
-					Array.isArray(g?.tabIds) &&
-					g.tabIds.every((t) => typeof t === 'string') &&
-					Array.isArray(g?.mru) &&
-					g.mru.every((t) => typeof t === 'string') &&
-					(g?.activeTabId === null || typeof g?.activeTabId === 'string')
-			),
-		};
+		const groups = parsed.groups.filter(
+			(g): g is SavedEditorLayout['groups'][number] =>
+				typeof g?.id === 'string' &&
+				Array.isArray(g?.tabIds) &&
+				g.tabIds.every((t) => typeof t === 'string')
+		);
+		// 净化历史脏数据（叶 id 重复/孤儿叶）：不可恢复时返回 null 回落单组
+		const sanitized = sanitizeSavedLayout(parsed.grid as ISerializedGrid, groups, parsed.activeGroupId);
+		if (!sanitized) return null;
+		return { version: 1, grid: sanitized.grid, groups: sanitized.groups, activeGroupId: sanitized.activeGroupId };
 	} catch {
 		// 损坏数据：清空并回落单组
 		try {

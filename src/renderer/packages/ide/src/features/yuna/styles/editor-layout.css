@@ -1272,7 +1272,8 @@
 	overflow: hidden;
 	padding: 0;
 	min-height: 0;
-	background: linear-gradient(180deg, rgba(9, 11, 15, 0.98) 0%, rgba(11, 12, 18, 1) 100%);
+	/* info 编辑器工作区底衬随主题变量（硬编码暗渐变在亮色主题下透黑） */
+	background: linear-gradient(180deg, var(--void-bg-1) 0%, var(--void-bg-0) 100%);
 }
 
 .ref-editor-center-split {
@@ -1317,7 +1318,6 @@
 	min-width: 0;
 	padding: 0;
 	overflow: hidden;
-	position: relative;
 }
 
 .ref-editor-terminal-resize-handle {
@@ -1878,10 +1878,7 @@
 }
 
 .ref-editor-empty-state {
-	/* 覆盖式空态：绝对定位铺满 split-top，不与编辑器网格争抢 flex 空间（网格无文件时仍占满全高） */
-	position: absolute;
-	inset: 0;
-	z-index: 4;
+	flex: 1;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -2629,30 +2626,12 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	overflow: hidden;
 }
 
-/* 活动组内容容器：EditorPane portal 挂载点铺满；
-   仅画布 flex:1 填满剩余空间，面包屑工具行保持自然高度（flex:1 会把工具行与画布 50/50 均分，
-   导致编辑器被压半高、工具行下方出现整片空白，引用 peek 等浮层也随之塌陷） */
+/* 活动组内容容器：EditorPane portal 挂载点铺满 */
 .ref-editor-group-content > * {
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-}
-
-.ref-editor-group-content > .ref-editor-canvas {
-	flex: 1;
-}
-
-/* 非活动组编辑器预览：铺满组内容区（拆分后两窗口同显当前文件） */
-.ref-group-editor-preview {
 	flex: 1;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-}
-
-.ref-group-editor-preview .monaco-editor {
-	flex: 1;
-	min-height: 0;
 }
 
 .ref-editor-group-empty {
