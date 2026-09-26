@@ -2640,6 +2640,19 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	flex: 1;
 }
 
+/* 非活动组编辑器预览：铺满组内容区（拆分后两窗口同显当前文件） */
+.ref-group-editor-preview {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-group-editor-preview .monaco-editor {
+	flex: 1;
+	min-height: 0;
+}
+
 .ref-editor-group-empty {
 	position: absolute;
 	inset: 0;

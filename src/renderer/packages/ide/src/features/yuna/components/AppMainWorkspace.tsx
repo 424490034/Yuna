@@ -188,6 +188,9 @@ import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
 import { loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
 import { EditorPartGrid } from './editor/EditorPartGrid';
+import { GroupEditorPreview } from './editor/GroupEditorPreview';
+import { languageFromFilePath } from './common/fileTypeIcons';
+import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { EditorPane } from './editor/EditorPane';
 import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
 import type { EditorTabContextAction } from './editor/groups/EditorTabContextMenu';
@@ -6374,6 +6377,24 @@ function AppMainWorkspaceInner() {
           editorGroupsApi.addGroup(groupId, dir, {});
         }}
         sideBySideDirection={editorSettings?.openSideBySideDirection ?? 'right'}
+        renderGroupPreview={(groupId, groupActiveTabId) => {
+          // info 非活动组内容预览：按组内活动 tab 解析文件（拆分后两窗口同显当前文件）
+          const tabRecord = groupActiveTabId ? openTabs.find((tb) => tb.id === groupActiveTabId) : null;
+          const fp = tabRecord?.filePath?.trim() ?? '';
+          if (!fp) return null;
+          const modelUrl = workspaceRelativeFileUrl(workspace, fp);
+          return (
+            <GroupEditorPreview
+              groupId={groupId}
+              tabId={groupActiveTabId}
+              modelPath={modelUrl ?? fp.replace(/\\/g, '/')}
+              language={languageFromFilePath(fp)}
+              theme={monacoChromeTheme}
+              editorSettings={editorSettings}
+              content={editorValue}
+            />
+          );
+        }}
         showTabs={editorSettings?.showTabs ?? 'multiple'}
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}

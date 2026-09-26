@@ -4,7 +4,6 @@ import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
 import { computeDropZone, DROP_MIME, parseDropPayload, type DropZone } from '../useEditorDropTarget';
 import type { EditorTab } from '../EditorTabBar';
-import { useI18nOptional } from '../../../i18n/I18nContext';
 
 /** 编辑器组容器：标签条 + 内容挂载点（活动组 portal 目标）+ 空态水印 + active/inactive 样式 */
 export type EditorGroupViewProps = {
@@ -44,8 +43,6 @@ export type EditorGroupViewProps = {
 	contentRef: (el: HTMLDivElement | null) => void;
 	/** 空组菜单动作分发（拆分方向/关闭组；由上层 glue 落命令） */
 	onEmptyGroupAction?: (groupId: string, action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup') => void;
-	/** 点击组内任意位置激活该组（内容区/标签条空白区 mousedown 均切活动组） */
-	onActivateGroup?: (groupId: string) => void;
 	/** 非活动组内容预览（拆分后两窗口同显当前文件；null 不渲染） */
 	preview?: ReactNode;
 };
@@ -66,22 +63,15 @@ export function EditorGroupView({
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
 	onEmptyGroupAction,
-	onActivateGroup,
 	preview,
 	contentRef,
 }: EditorGroupViewProps) {
 	// 空组右键菜单状态（坐标，null 隐藏）
 	const [emptyMenu, setEmptyMenu] = useState<{ x: number; y: number } | null>(null);
-	// i18n（Provider 外回退英文）
-	const i18n = useI18nOptional();
 	return (
 		<div
 			className={`ref-editor-group ${isActiveGroup ? 'is-active' : 'is-inactive'}`}
 			data-group-id={groupId}
-			// info 组焦点语义：按下任意位置即激活所在组（内容区/标签条空白/空态），后续打开文件落此组
-			// info 编辑器焦点类激活（Tab 键导航）：非点击路径的组激活补充
-			onFocus={() => onActivateGroup?.(groupId)}
-			onMouseDown={() => onActivateGroup?.(groupId)}
 			// 空组右键菜单（拆分/关闭组）
 			onContextMenu={(e) => {
 				if (tabs.length > 0 || !onEmptyGroupAction) return;
@@ -110,6 +100,7 @@ export function EditorGroupView({
 				);
 				onDropIntoGroup(payload.groupId, payload.tabId, groupId, zone, e.ctrlKey);
 			}}
+			onMouseDown={() => undefined}
 		>
 			<EditorTabsControl
 				groupId={groupId}
@@ -123,8 +114,8 @@ export function EditorGroupView({
 				tabSizing={tabSizing}
 			/>
 			<div ref={contentRef} className="ref-editor-group-content">
-			{preview}
-		</div>
+				{preview}
+			</div>
 			{tabs.length === 0 ? (
 				<div className="ref-editor-group-empty">
 					<div className="ref-editor-group-empty-card">
@@ -132,7 +123,7 @@ export function EditorGroupView({
 							<button
 								type="button"
 								className="ref-editor-group-empty-close"
-								aria-label={i18n?.t('editor.closeGroupAria') ?? 'Close group'}
+								aria-label="Close group"
 								onClick={() => onCloseEmptyGroup(groupId)}
 							>
 								<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
