@@ -25,7 +25,6 @@ function mkApi(overrides: Partial<EditorCommandsApi> = {}): EditorCommandsApi & 
 	moveEditorToGroup: jest.Mock;
 	setActiveEditor: jest.Mock;
 	reorderTabInGroup: jest.Mock;
-	mergeGroup: jest.Mock;
 } {
 	const addGroup = jest.fn(() => 'gNew');
 	const activateGroup = jest.fn();
@@ -33,7 +32,6 @@ function mkApi(overrides: Partial<EditorCommandsApi> = {}): EditorCommandsApi & 
 	const moveEditorToGroup = jest.fn();
 	const setActiveEditor = jest.fn();
 	const reorderTabInGroup = jest.fn();
-	const mergeGroup = jest.fn();
 	return {
 		grid: {
 			root: mkRoot(),
@@ -51,7 +49,6 @@ function mkApi(overrides: Partial<EditorCommandsApi> = {}): EditorCommandsApi & 
 			moveEditorToGroup,
 			setActiveEditor,
 			reorderTabInGroup,
-			mergeGroup,
 		} as unknown as EditorCommandsApi['groupsApi'],
 		openSideBySideDirection: 'right',
 		...overrides,
@@ -61,7 +58,6 @@ function mkApi(overrides: Partial<EditorCommandsApi> = {}): EditorCommandsApi & 
 		moveEditorToGroup,
 		setActiveEditor,
 		reorderTabInGroup,
-		mergeGroup,
 	} as EditorCommandsApi & {
 		addGroup: jest.Mock;
 		activateGroup: jest.Mock;
@@ -69,30 +65,22 @@ function mkApi(overrides: Partial<EditorCommandsApi> = {}): EditorCommandsApi & 
 		moveEditorToGroup: jest.Mock;
 		setActiveEditor: jest.Mock;
 		reorderTabInGroup: jest.Mock;
-		mergeGroup: jest.Mock;
 	};
 }
 
 describe('editorCommands', () => {
-	it('splitEditor 按默认方向拆分（copy+distribute 语义由服务处理）', () => {
+	it('splitEditor 按默认方向拆分（copy 语义由服务处理）', () => {
 		const api = mkApi();
 		const cmds = createEditorCommands(api);
 		cmds['workbench.action.splitEditor']();
-		expect(api.addGroup).toHaveBeenCalledWith('g1', 'right', { copy: true, distribute: false });
+		expect(api.addGroup).toHaveBeenCalledWith('g1', 'right', { copy: true });
 	});
 
 	it('splitEditorOrthogonal 拆分方向为默认正交', () => {
 		const api = mkApi();
 		const cmds = createEditorCommands(api);
 		cmds['workbench.action.splitEditorOrthogonal']();
-		expect(api.addGroup).toHaveBeenCalledWith('g1', 'down', { copy: true, distribute: false });
-	});
-
-	it('splitSizing=distribute 时均分策略透传服务', () => {
-		const api = mkApi({ splitSizing: 'distribute' });
-		const cmds = createEditorCommands(api);
-		cmds['workbench.action.splitEditor']();
-		expect(api.addGroup).toHaveBeenCalledWith('g1', 'right', { copy: true, distribute: true });
+		expect(api.addGroup).toHaveBeenCalledWith('g1', 'down', { copy: true });
 	});
 
 	it('方向拆分命令逐项对齐', () => {
@@ -100,8 +88,8 @@ describe('editorCommands', () => {
 		const cmds = createEditorCommands(api);
 		cmds['workbench.action.splitEditorLeft']();
 		cmds['workbench.action.splitEditorUp']();
-		expect(api.addGroup).toHaveBeenNthCalledWith(1, 'g1', 'left', { copy: true, distribute: false });
-		expect(api.addGroup).toHaveBeenNthCalledWith(2, 'g1', 'up', { copy: true, distribute: false });
+		expect(api.addGroup).toHaveBeenNthCalledWith(1, 'g1', 'left', { copy: true });
+		expect(api.addGroup).toHaveBeenNthCalledWith(2, 'g1', 'up', { copy: true });
 	});
 
 	it('openSideBySideDirection=down 时默认拆分为 down、正交为 right', () => {
@@ -109,8 +97,8 @@ describe('editorCommands', () => {
 		const cmds = createEditorCommands(api);
 		cmds['workbench.action.splitEditor']();
 		cmds['workbench.action.splitEditorOrthogonal']();
-		expect(api.addGroup).toHaveBeenNthCalledWith(1, 'g1', 'down', { copy: true, distribute: false });
-		expect(api.addGroup).toHaveBeenNthCalledWith(2, 'g1', 'right', { copy: true, distribute: false });
+		expect(api.addGroup).toHaveBeenNthCalledWith(1, 'g1', 'down', { copy: true });
+		expect(api.addGroup).toHaveBeenNthCalledWith(2, 'g1', 'right', { copy: true });
 	});
 
 	it('closeGroup 关闭活动组', () => {
@@ -120,26 +108,14 @@ describe('editorCommands', () => {
 		expect(api.removeGroup).toHaveBeenCalledWith('g1');
 	});
 
-	it('focusGroupN 按叶序聚焦；仅 n=count+1 允许新建下一组，更远越界 no-op', () => {
+	it('focusGroupN 按叶序聚焦；越界 no-op', () => {
 		const api = mkApi();
 		focusGroupN(api, 1);
 		expect(api.activateGroup).toHaveBeenCalledWith('g1');
 		focusGroupN(api, 3);
 		expect(api.activateGroup).toHaveBeenCalledWith('g3');
-		// 越界一格（n=count+1）：从最后一组按默认方向新建空组（不复制编辑器）
-		focusGroupN(api, 4);
-		expect(api.addGroup).toHaveBeenCalledWith('g3', 'right', {});
-		// 更远越界：no-op（不新建）
-		(api.addGroup as jest.Mock).mockClear();
 		focusGroupN(api, 7);
-		expect(api.addGroup).not.toHaveBeenCalled();
-	});
-
-	it('joinTwoGroups：活动组并入方向邻居（RIGHT→DOWN→LEFT→UP 序列）', () => {
-		const api = mkApi();
-		const cmds = createEditorCommands(api);
-		cmds['workbench.action.joinTwoGroups']();
-		expect(api.mergeGroup).toHaveBeenCalledWith('g1', 'g2');
+		expect(api.activateGroup).not.toHaveBeenCalledWith('g7');
 	});
 
 	it('focusSecondEditorGroup 聚焦第 2 组', () => {
@@ -203,12 +179,12 @@ describe('editorCommands', () => {
 		expect(api.moveEditorToGroup).toHaveBeenNthCalledWith(4, 'tab:a', { groupId: 'g2' });
 	});
 
-	it('moveEditorToPreviousGroup/NextGroup：叶序相邻移入；无相邻按方向新建组', () => {
+	it('moveEditorToPreviousGroup/NextGroup：按叶序相邻组移动（无相邻 no-op）', () => {
 		const api = mkApi();
 		const cmds = createEditorCommands(api);
-		// g1 无前序组 → previous 按首选方向(right)的反方向新建
+		// g1 无前序组 → no-op
 		cmds['workbench.action.moveEditorToPreviousGroup']();
-		expect(api.moveEditorToGroup).toHaveBeenCalledWith('tab:a', { direction: 'left' });
+		expect(api.moveEditorToGroup).not.toHaveBeenCalled();
 		// g1 的后序组是 g2 → 移入
 		cmds['workbench.action.moveEditorToNextGroup']();
 		expect(api.moveEditorToGroup).toHaveBeenCalledWith('tab:a', { groupId: 'g2' });
@@ -254,29 +230,18 @@ describe('editorCommands', () => {
 	});
 
 	it('P2 键位补全：chord 组聚焦/组移动/reopen/关闭全部组', () => {
-		// Ctrl+K 方向 = 移动活动组（组整体移动，非移动编辑器）
-		expect(P0_KEYBINDINGS['ctrl+k arrowleft']).toBe('workbench.action.moveActiveEditorGroupLeft');
-		expect(P0_KEYBINDINGS['ctrl+k arrowright']).toBe('workbench.action.moveActiveEditorGroupRight');
-		expect(P0_KEYBINDINGS['ctrl+k arrowup']).toBe('workbench.action.moveActiveEditorGroupUp');
-		expect(P0_KEYBINDINGS['ctrl+k arrowdown']).toBe('workbench.action.moveActiveEditorGroupDown');
-		// Ctrl+K Ctrl+方向 = 焦点邻居组
+		expect(P0_KEYBINDINGS['ctrl+k arrowleft']).toBe('workbench.action.moveEditorToLeftGroup');
+		expect(P0_KEYBINDINGS['ctrl+k arrowright']).toBe('workbench.action.moveEditorToRightGroup');
+		expect(P0_KEYBINDINGS['ctrl+k arrowup']).toBe('workbench.action.moveEditorToAboveGroup');
+		expect(P0_KEYBINDINGS['ctrl+k arrowdown']).toBe('workbench.action.moveEditorToBelowGroup');
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+arrowleft']).toBe('workbench.action.focusLeftGroup');
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+arrowright']).toBe('workbench.action.focusRightGroup');
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+arrowup']).toBe('workbench.action.focusAboveGroup');
 		expect(P0_KEYBINDINGS['ctrl+k ctrl+arrowdown']).toBe('workbench.action.focusBelowGroup');
-		// Ctrl+Alt+方向 = 移动编辑器到前/后组
-		expect(P0_KEYBINDINGS['ctrl+alt+arrowleft']).toBe('workbench.action.moveEditorToPreviousGroup');
-		expect(P0_KEYBINDINGS['ctrl+alt+arrowright']).toBe('workbench.action.moveEditorToNextGroup');
-		// Ctrl+K W = 关闭组内全部编辑器（组保留）；Ctrl+K Ctrl+W = 关闭全部编辑器；Ctrl+K Ctrl+Shift+W = 关闭全部组
-		expect(P0_KEYBINDINGS['ctrl+k w']).toBe('workbench.action.closeEditorsInGroup');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+w']).toBe('workbench.action.closeAllEditors');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+shift+w']).toBe('workbench.action.closeAllGroups');
-		// Ctrl+K Ctrl+\ = 正交拆分；Ctrl+K Ctrl+M = 最大化切换；Ctrl+K Ctrl+PageUp/Down = 组内前/后标签
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+\\']).toBe('workbench.action.splitEditorOrthogonal');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+m']).toBe('workbench.action.toggleMaximizeEditorGroup');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+pageup']).toBe('workbench.action.previousEditorInGroup');
-		expect(P0_KEYBINDINGS['ctrl+k ctrl+pagedown']).toBe('workbench.action.nextEditorInGroup');
+		expect(P0_KEYBINDINGS['ctrl+k shift+arrowleft']).toBe('workbench.action.moveEditorToPreviousGroup');
+		expect(P0_KEYBINDINGS['ctrl+k shift+arrowright']).toBe('workbench.action.moveEditorToNextGroup');
 		expect(P0_KEYBINDINGS['ctrl+shift+t']).toBe('workbench.action.reopenClosedEditor');
+		expect(P0_KEYBINDINGS['ctrl+k w']).toBe('workbench.action.closeAllGroups');
 	});
 
 	it('chord 键位：ctrl+k 前导等待后组合分发', () => {

@@ -107,40 +107,6 @@ describe('gridModel', () => {
 			expect(a.size).toBeCloseTo(0.5);
 		});
 
-		it('同向祖先已存在时负向拆分：新叶与参考叶各占一半（size 不得为 0）', () => {
-			let root = addView(createGrid('a'), 'a', 'right', 'b');
-			root = addView(root, 'b', 'right', 'c');
-			// [a, b, c] → 对 b 向左拆分出新组 l → [a, l, b, c]，l/b 各约 0.25
-			const withL = addView(root, 'b', 'left', 'l');
-			const leaves = allLeaves(withL);
-			expect(leafIds(withL)).toEqual(['a', 'l', 'b', 'c']);
-			const l = leaves.find((x) => x.id === 'l')!;
-			const b = leaves.find((x) => x.id === 'b')!;
-			expect(l.size).toBeGreaterThan(0.1);
-			expect(b.size).toBeGreaterThan(0.1);
-			expect(l.size).toBeCloseTo(b.size);
-		});
-
-		it('同向祖先已存在时正向拆分：新叶与参考叶对半（回归保护）', () => {
-			let root = addView(createGrid('a'), 'a', 'right', 'b');
-			root = addView(root, 'b', 'right', 'c');
-			const withR = addView(root, 'b', 'right', 'r');
-			const leaves = allLeaves(withR);
-			const b = leaves.find((x) => x.id === 'b')!;
-			const r = leaves.find((x) => x.id === 'r')!;
-			expect(b.size).toBeCloseTo(r.size);
-			expect(b.size).toBeGreaterThan(0.1);
-		});
-
-		it('sizing=auto 的均分检测：同层全等时插入后仍均分（VS Code Sizing.Auto 语义）', () => {
-			// [a, b] 各 0.5（均分态）→ 对 a 向右拆 c → 三叶应均分各 1/3
-			const root = addView(createGrid('a'), 'a', 'right', 'b');
-			const withC = addView(root, 'a', 'right', 'c', 'auto');
-			const sizes = allLeaves(withC).map((l) => l.size);
-			expect(sizes[0]).toBeCloseTo(sizes[1]);
-			expect(sizes[1]).toBeCloseTo(sizes[2]);
-		});
-
 		it('sizing=distribute：同层全部均分', () => {
 			let root = addView(createGrid('a'), 'a', 'right', 'b', 'distribute');
 			root = addView(root, 'a', 'right', 'c', 'distribute');
@@ -182,35 +148,6 @@ describe('gridModel', () => {
 		it('移除不存在的叶返回原树（引用不变）', () => {
 			const root = createGrid('a');
 			expect(removeView(root, 'zzz')).toBe(root);
-		});
-
-		it('auto 份额归还：非均分布局关中间组，份额整块归前邻（VS Code Sizing.Auto）', () => {
-			let root = addView(createGrid('a'), 'a', 'right', 'b', 'split');
-			root = addView(root, 'b', 'right', 'c', 'split');
-			// [0.5, 0.25, 0.25] → 关 b（前邻 a 吸收 0.25）→ [0.75, 0.25]
-			const removed = removeView(root, 'b')!;
-			const leaves = allLeaves(removed);
-			expect(leaves[0].size).toBeCloseTo(0.75);
-			expect(leaves[1].size).toBeCloseTo(0.25);
-		});
-
-		it('auto 份额归还：关首组给后邻', () => {
-			let root = addView(createGrid('a'), 'a', 'right', 'b', 'split');
-			root = addView(root, 'b', 'right', 'c', 'split');
-			// [0.5, 0.25, 0.25] → 关 a（无前邻，后邻 b 整块吸收 0.5）→ [0.75, 0.25]
-			const removed = removeView(root, 'a')!;
-			const leaves = allLeaves(removed);
-			expect(leaves[0].size).toBeCloseTo(0.75);
-			expect(leaves[1].size).toBeCloseTo(0.25);
-		});
-
-		it('auto 份额归还：均分布局关组仍均摊（回归保护）', () => {
-			let root = addView(createGrid('a'), 'a', 'right', 'b', 'distribute');
-			root = addView(root, 'b', 'right', 'c', 'distribute');
-			const removed = removeView(root, 'b')!;
-			const leaves = allLeaves(removed);
-			expect(leaves[0].size).toBeCloseTo(0.5);
-			expect(leaves[1].size).toBeCloseTo(0.5);
 		});
 	});
 

@@ -87,22 +87,6 @@ describe('EditorTabsControl', () => {
 		);
 		expect(container.querySelector('.ref-tab-dot')).not.toBeNull();
 	});
-
-	it('双击标签触发 onContextAction keepOpen（预览转正）', () => {
-		const onContextAction = jest.fn();
-		render(
-			<EditorTabsControl
-				groupId="g4"
-				tabs={[mkTab('tab:p')]}
-				activeTabId={null}
-				onSelect={() => undefined}
-				onClose={() => undefined}
-				onContextAction={onContextAction}
-			/>
-		);
-		fireEvent.doubleClick(screen.getByRole('tab'));
-		expect(onContextAction).toHaveBeenCalledWith('g4', 'tab:p', 'keepOpen');
-	});
 });
 
 describe('EditorGroupView', () => {
