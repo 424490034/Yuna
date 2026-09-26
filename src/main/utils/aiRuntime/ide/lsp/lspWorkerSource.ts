@@ -314,6 +314,12 @@ function severityOf(cat) {
   return 'information';
 }
 
+/** TextSpan 起点取值（兼容 {start} 属性与 start() 方法两种形态） */
+function spanStart(span) {
+  if (!span) return 0;
+  return typeof span.start === 'function' ? span.start() : span.start;
+}
+
 /** 规范化诊断输出（位置从 offset 换算回行/列） */
 function normalizeDiagnostics(fileName, diags, content) {
   return diags.map((d) => {
@@ -431,7 +437,7 @@ parentPort.on('message', (msg) => {
           id,
           locations: found.map((loc) => {
             const doc = readDocFor(loc.fileName);
-            const pre = doc.slice(0, loc.textSpan.start());
+            const pre = doc.slice(0, spanStart(loc.textSpan));
             const lines = pre.split('\n');
             return {
               path: toRel(root, loc.fileName) || loc.fileName,
@@ -470,7 +476,7 @@ parentPort.on('message', (msg) => {
         id,
         locations: found.map((loc) => {
           const doc = readDocFor(loc.fileName);
-          const pre = doc.slice(0, loc.textSpan.start());
+          const pre = doc.slice(0, spanStart(loc.textSpan));
           const lines = pre.split('\n');
           return {
             path: toRel(root, loc.fileName) || loc.fileName,
@@ -488,7 +494,7 @@ parentPort.on('message', (msg) => {
       const walk = (node, container) => {
         if (node.name && node.name.text) {
           const doc = content;
-          const pre = doc.slice(0, node.name.textSpan ? node.name.textSpan.start() : 0);
+          const pre = doc.slice(0, node.name && node.name.textSpan ? spanStart(node.name.textSpan) : 0);
           const lines = pre.split('\n');
           items.push({
             name: node.name.text,
@@ -518,7 +524,7 @@ parentPort.on('message', (msg) => {
         id,
         items: items.map((it) => {
           const doc = readDocFor(it.fileName);
-          const pre = doc.slice(0, it.textSpan.start());
+          const pre = doc.slice(0, spanStart(it.textSpan));
           const lines = pre.split('\n');
           return {
             name: it.name,
