@@ -53,12 +53,3 @@ export function readDomColorScheme(doc: Document | null | undefined = typeof doc
 	}
 	return doc.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
 }
-
-export function getVoidMonacoTheme(effective: EffectiveColorScheme): 'void-light' | 'void-dark' {
-	return effective === 'light' ? 'void-light' : 'void-dark';
-}
-
-/** 依据当前 DOM 生效配色推导 Monaco 主题 */
-export function getVoidMonacoThemeFromDom(): 'void-light' | 'void-dark' {
-	return getVoidMonacoTheme(readDomColorScheme());
-}

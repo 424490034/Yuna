@@ -13,12 +13,12 @@ import {
 import { useAppColorScheme } from '../utils/useAppColorScheme';
 import {
 	type AppColorMode,
-	getVoidMonacoTheme,
 	normalizeColorMode,
 	readPrefersDark,
 	readStoredColorMode,
 	resolveEffectiveScheme,
 } from '../utils/colorMode';
+import { ensureEditorThemeForAppearance } from '../utils/monacoSetup';
 import {
 	INITIAL_WINDOW_THEME_STORAGE_KEY,
 	persistInitialWindowThemeSnapshot,
@@ -100,7 +100,8 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		() => initialThemeSnapshot?.appearanceSettings ?? defaultAppearanceSettings()
 	);
 	const { effectiveScheme, setTransitionOrigin } = useAppColorScheme({ colorMode });
-	const monacoChromeTheme = getVoidMonacoTheme(effectiveScheme);
+	// info 编辑器主题跟随外观预设（背景/前景/accent 派生）；内置默认外观即出厂 void 主题
+	const monacoChromeTheme = ensureEditorThemeForAppearance(appearanceSettings, effectiveScheme);
 
 	const effectiveSchemePrevRef = useRef(effectiveScheme);
 	const shellRef = useRef(shell);

@@ -6,7 +6,12 @@
  * Monaco 通过动态 import() 延迟加载：只有当卡片首次需要语法着色时才拉取 monaco chunk，
  * 避免 Agent 窗口在首屏就同步加载 3MB+ 的 monaco-editor 包。
  */
-import { getVoidMonacoThemeFromDom } from '../utils/colorMode';
+import { readDomColorScheme } from '../utils/colorMode';
+import {
+	readInitialWindowThemeSnapshot,
+	readWindowThemeSearchString,
+} from '../utils/initialWindowTheme';
+import { ensureEditorThemeForAppearance } from './monacoSetup';
 
 let _monacoModule: typeof import('monaco-editor') | null = null;
 
@@ -19,6 +24,18 @@ async function getMonaco(): Promise<typeof import('monaco-editor')> {
 	]);
 	_monacoModule = monacoMod;
 	return monacoMod;
+}
+
+/**
+ * 解析当前窗口外观对应的编辑器主题名（与主编辑器同源，避免全局 setTheme 相互覆盖）：
+ * 优先窗口查询串快照，回退 localStorage 快照；无快照时回退出厂主题。
+ */
+function resolveCurrentEditorThemeName(): string {
+	const snapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString());
+	if (!snapshot) {
+		return readDomColorScheme() === 'light' ? 'void-light' : 'void-dark';
+	}
+	return ensureEditorThemeForAppearance(snapshot.appearanceSettings, snapshot.effectiveScheme);
 }
 
 const COLORIZE_MAX_PARALLEL = 2;
@@ -123,7 +140,7 @@ async function colorizeJoinedLinesDirect(
 	const text = lines.join('\n');
 	try {
 		const monaco = await getMonaco();
-		monaco.editor.setTheme(getVoidMonacoThemeFromDom());
+		monaco.editor.setTheme(resolveCurrentEditorThemeName());
 		// 确保语言已被 Monaco 识别
 		const html = await monaco.editor.colorize(text, languageId, {});
 		let out = splitMonacoColorizedHtml(html);
@@ -153,7 +170,7 @@ async function colorizeSearchMatchLinesDirect(
 	if (lines.length === 0) return [];
 	try {
 		const monaco = await getMonaco();
-		monaco.editor.setTheme(getVoidMonacoThemeFromDom());
+		monaco.editor.setTheme(resolveCurrentEditorThemeName());
 		type Bucket = { indices: number[]; texts: string[] };
 		const buckets = new Map<string, Bucket>();
 		for (let i = 0; i < lines.length; i++) {

@@ -42,7 +42,8 @@ export type AppShellChromeThemeValue = {
 	setAppearanceSettings: Dispatch<SetStateAction<AppAppearanceSettings>>;
 	effectiveScheme: 'light' | 'dark';
 	setTransitionOrigin: (origin?: ThemeTransitionOrigin) => void;
-	monacoChromeTheme: 'void-light' | 'void-dark';
+	/** Monaco 主题名（出厂 void 主题或外观预设派生主题） */
+	monacoChromeTheme: string;
 };
 
 /** 合并视图；保留以兼容 `useAppShellChrome()` 的既有消费者。新代码应直接用三个窄 hook。 */
