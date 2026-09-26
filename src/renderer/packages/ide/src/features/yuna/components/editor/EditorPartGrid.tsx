@@ -1,5 +1,4 @@
-import { createPortal } from 'react-dom';
-import { memo, useState, type ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { GridView } from './grid/GridView';
 import type { UseGridLayoutApi } from './grid/useGridLayout';
 import { EditorGroupView } from './groups/EditorGroupView';
@@ -8,7 +7,7 @@ import type { EditorGroupsCoreApi } from '../../hooks/useEditorGroups';
 import type { EditorTab } from './EditorTabBar';
 import type { TFunction } from '../../i18n';
 
-/** 编辑器区 zone 根：装配 GridView（组网格）+ 组视图 + 活动 EditorPane portal */
+/** 编辑器区 zone 根：装配 GridView（组网格）+ 组视图 + 各组常驻编辑器面板 */
 export type EditorPartGridProps = {
 	/** i18n */
 	t: TFunction;
@@ -18,8 +17,6 @@ export type EditorPartGridProps = {
 	groupsApi: EditorGroupsCoreApi;
 	/** tab 对象池（按 id 查记录渲染标签） */
 	openTabs: EditorTab[];
-	/** 活动组内容（EditorPane 实例，portal 到活动组容器；null 不挂载） */
-	editorPane: ReactNode;
 	/** 单例中心视图覆盖（plan/team/teamWorkflow，覆盖整个编辑器区） */
 	singletonOverlay?: ReactNode;
 	/** 激活组内标签（含组焦点切换 + 内容加载，由上层 glue 注入） */
@@ -50,10 +47,10 @@ export type EditorPartGridProps = {
 		groupId: string,
 		action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup'
 	) => void;
-	/** 非活动组内容预览节点（按组渲染；拆分后两窗口同显当前文件，模型共享实时同步） */
-	renderGroupPreview?: (groupId: string, activeTabId: string | null) => ReactNode;
 	/** 点击组内任意位置激活该组（组焦点语义，由上层注入分组服务 activateGroup） */
 	onActivateGroup?: (groupId: string) => void;
+	/** 各组常驻编辑器面板渲染（每组一个实例：组切换零迁移零闪烁，各组显示各自活动 tab） */
+	renderGroupPane?: (groupId: string) => ReactNode;
 };
 
 /** 编辑器分组网格 zone 根组件 */
@@ -61,7 +58,6 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	grid,
 	groupsApi,
 	openTabs,
-	editorPane,
 	singletonOverlay,
 	onSelectTab,
 	onCloseTab,
@@ -73,12 +69,9 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
 	onEmptyGroupAction,
-	renderGroupPreview,
 	onActivateGroup,
+	renderGroupPane,
 }: EditorPartGridProps) {
-	// 活动组内容容器（portal 挂载点）
-	const [activeContentEl, setActiveContentEl] = useState<HTMLDivElement | null>(null);
-
 	return (
 		<div className="ref-editor-part">
 			<GridView
@@ -123,21 +116,12 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							tabSizing={tabSizing}
 							onEmptyGroupAction={onEmptyGroupAction}
 							onActivateGroup={onActivateGroup}
-							preview={
-								!isActiveGroup && renderGroupPreview
-									? renderGroupPreview(leaf.id, group?.activeTabId ?? null)
-									: undefined
-							}
-							contentRef={isActiveGroup ? setActiveContentEl : () => undefined}
+							editorPane={renderGroupPane ? renderGroupPane(leaf.id) : null}
 						/>
 					);
 				}}
 				onResize={grid.resizeChildren}
 			/>
-			{/* 活动组内容：EditorPane portal 到活动组容器（单 pane 架构） */}
-			{activeContentEl != null && editorPane != null
-				? createPortal(editorPane, activeContentEl)
-				: null}
 			{/* 单例中心视图覆盖（plan/team 工作流） */}
 			{singletonOverlay != null ? (
 				<div className="ref-editor-part-singleton">{singletonOverlay}</div>

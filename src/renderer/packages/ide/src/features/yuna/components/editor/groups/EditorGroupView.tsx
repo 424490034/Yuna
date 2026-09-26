@@ -39,12 +39,12 @@ export type EditorGroupViewProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
-	/** 内容容器引用上报（活动组 portal 挂载点；由 EditorPartGrid 收集） */
-	contentRef: (el: HTMLDivElement | null) => void;
+	/** 内容容器引用上报（历史 portal 挂载点；每组常驻面板架构下可不传） */
+	contentRef?: (el: HTMLDivElement | null) => void;
 	/** 空组菜单动作分发（拆分方向/关闭组；由上层 glue 落命令） */
 	onEmptyGroupAction?: (groupId: string, action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup') => void;
-	/** 非活动组内容预览（拆分后两窗口同显当前文件；null 不渲染） */
-	preview?: ReactNode;
+	/** 本组常驻编辑器面板（每组一个实例：组切换零迁移，各组显示各自活动 tab） */
+	editorPane?: ReactNode;
 	/** 点击组内任意位置激活该组（内容区/标签条空白区 mousedown 均切活动组） */
 	onActivateGroup?: (groupId: string) => void;
 };
@@ -65,7 +65,7 @@ export function EditorGroupView({
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
 	onEmptyGroupAction,
-	preview,
+	editorPane,
 	onActivateGroup,
 	contentRef,
 }: EditorGroupViewProps) {
@@ -120,7 +120,7 @@ export function EditorGroupView({
 				tabSizing={tabSizing}
 			/>
 			<div ref={contentRef} className="ref-editor-group-content">
-				{preview}
+				{editorPane}
 			</div>
 			{tabs.length === 0 ? (
 				<div className="ref-editor-group-empty">

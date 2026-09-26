@@ -22,7 +22,6 @@ import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { disposeLspBridge, refreshDiagnostics, registerLspBridge } from './lspBridge';
-import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 
@@ -64,12 +63,14 @@ export type EditorPaneProps = {
 	setEditorPlanBuildModelId: (value: string) => void;
 	awaitingReply: boolean;
 	workspaceRoot: string | null;
-	/** 多根 folder 列表（参考项目链接归属解析用） */
-	folders?: YunaFolder[];
-	/** 全量文件清单获取器（链接存在性探测优先走内存清单，零 RPC） */
-	getFileList?: () => Promise<string[]>;
-	/** 跨文件导航回调（import/definition 跳转）：参考项目携带 rootKey */
-	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
+	/** 跨文件导航回调（import/definition 跳转） */
+	onOpenFileAtLocation?: (relPath: string, line: number) => void;
+	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
+	editorLocked?: boolean;
+	/** 是否渲染工具栏行（非焦点组隐藏：面包屑/保存仅对焦点文件有意义） */
+	showToolbar?: boolean;
+	/** LSP 桥取编辑器策略（多面板常驻时路由到焦点编辑器；缺省用本面板实例） */
+	lspGetEditor?: () => MonacoEditorNS.IStandaloneCodeEditor | null;
 };
 
 /** 编辑器内容面板（活动组 portal 挂载） */
@@ -101,9 +102,10 @@ export const EditorPane = memo(function EditorPane({
 	setEditorPlanBuildModelId,
 	awaitingReply,
 	workspaceRoot,
-	folders,
-	getFileList,
 	onOpenFileAtLocation,
+	editorLocked = false,
+	showToolbar = true,
+	lspGetEditor,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
@@ -124,6 +126,19 @@ export const EditorPane = memo(function EditorPane({
 		}
 	}, [groupId, activeTabId]);
 
+	// info 常驻面板：切组/切页时面板不卸载，渲染期检测 (组，页) 变化，
+	// info 先用旧实例按旧键保存上一页视图态，再重置恢复标记让新页挂载时恢复
+	const lastViewTabRef = useRef<{ groupId: string; tabId: string | null } | null>(null);
+	const prevViewTab = lastViewTabRef.current;
+	if (prevViewTab && (prevViewTab.groupId !== groupId || prevViewTab.tabId !== activeTabId)) {
+		const ed = editorRef.current;
+		if (ed && prevViewTab.groupId && prevViewTab.tabId) {
+			saveEditorViewState(prevViewTab.groupId, prevViewTab.tabId, ed.saveViewState());
+		}
+		restoreDoneRef.current = false;
+	}
+	lastViewTabRef.current = { groupId, tabId: activeTabId };
+
 	// 切组/切页/卸载前保存视图态
 	useEffect(() => {
 		return () => {
@@ -141,10 +156,9 @@ export const EditorPane = memo(function EditorPane({
 				registerLspBridge({
 					shell: shellApi,
 					monaco: monacoNs,
-					getEditor: () => editorRef.current,
+					// info 多面板常驻：LSP 动作路由到焦点编辑器（缺省用本面板实例）
+					getEditor: lspGetEditor ?? (() => editorRef.current),
 					getWorkspaceRoot: () => workspaceRoot ?? '',
-					getFolders: () => folders ?? [],
-					getFileList: getFileList ?? (async () => []),
 					onOpenLocation: onOpenFileAtLocation,
 				});
 			}
@@ -157,7 +171,7 @@ export const EditorPane = memo(function EditorPane({
 			}
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, workspaceRoot, folders, getFileList, onOpenFileAtLocation, groupId, activeTabId]
+		[onMonacoMount, workspaceRoot, onOpenFileAtLocation, groupId, activeTabId, lspGetEditor]
 	);
 
 	// 卸载时清理 LSP 桥注册
@@ -188,6 +202,7 @@ export const EditorPane = memo(function EditorPane({
 
 	return (
 		<>
+			{showToolbar ? (
 			<div className="ref-editor-bc-toolbar-row">
 				<div className="ref-editor-bc-toolbar-inner">
 					<EditorFileBreadcrumb filePath={filePath} />
@@ -216,9 +231,9 @@ export const EditorPane = memo(function EditorPane({
 						<button
 							type="button"
 							className={`ref-editor-save${saveInProgress ? ' is-saving' : ''}`}
-							disabled={editorReadOnly || saveInProgress}
+							disabled={editorReadOnly || editorLocked || saveInProgress}
 							aria-busy={saveInProgress}
-							title={editorReadOnly ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
+							title={editorReadOnly || editorLocked ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
 							onClick={onSaveFile}
 						>
 							{t('common.save')}
@@ -255,6 +270,7 @@ export const EditorPane = memo(function EditorPane({
 					</div>
 				</div>
 			</div>
+			) : null}
 			<div className="ref-editor-canvas">
 				<div className={`ref-editor-pane${markdownPaneMode === 'preview' ? ' ref-editor-pane--md-preview' : ''}`}>
 					{markdownPaneMode === 'preview' ? (
@@ -276,6 +292,8 @@ export const EditorPane = memo(function EditorPane({
 									onMount={onMonacoDiffMount}
 									options={{
 										...editorSettingsToMonacoOptions(editorSettings, true),
+										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
+										automaticLayout: true,
 										renderSideBySide: false,
 										originalEditable: false,
 										enableSplitViewResizing: false,
@@ -293,7 +311,9 @@ export const EditorPane = memo(function EditorPane({
 									onChange={(value) => onEditorValueChange(value ?? '')}
 									onMount={handleMonacoMount}
 									options={{
-										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly),
+										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly || editorLocked),
+										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
+										automaticLayout: true,
 										scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
 									}}
 								/>
