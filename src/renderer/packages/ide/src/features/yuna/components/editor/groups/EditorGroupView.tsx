@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { EditorTabsControl } from './EditorTabsControl';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
@@ -46,6 +46,8 @@ export type EditorGroupViewProps = {
 	onEmptyGroupAction?: (groupId: string, action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup') => void;
 	/** 点击组内任意位置激活该组（内容区/标签条空白区 mousedown 均切活动组） */
 	onActivateGroup?: (groupId: string) => void;
+	/** 非活动组内容预览（拆分后两窗口同显当前文件；null 不渲染） */
+	preview?: ReactNode;
 };
 
 /** 编辑器组视图（组间失活降一档亮度，视觉基线 ui-design.md §2） */
@@ -65,6 +67,7 @@ export function EditorGroupView({
 	tabSizing = 'fit',
 	onEmptyGroupAction,
 	onActivateGroup,
+	preview,
 	contentRef,
 }: EditorGroupViewProps) {
 	// 空组右键菜单状态（坐标，null 隐藏）
@@ -119,7 +122,9 @@ export function EditorGroupView({
 				highlightModifiedTabs={highlightModifiedTabs}
 				tabSizing={tabSizing}
 			/>
-			<div ref={contentRef} className="ref-editor-group-content" />
+			<div ref={contentRef} className="ref-editor-group-content">
+			{preview}
+		</div>
 			{tabs.length === 0 ? (
 				<div className="ref-editor-group-empty">
 					<div className="ref-editor-group-empty-card">
