@@ -6342,6 +6342,7 @@ function AppMainWorkspaceInner() {
           editorGroupsApi.addGroup(groupId, dir, {});
         }}
         sideBySideDirection={editorSettings?.openSideBySideDirection ?? 'right'}
+        onActivateGroup={editorGroupsApi.activateGroup}
         showTabs={editorSettings?.showTabs ?? 'multiple'}
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}

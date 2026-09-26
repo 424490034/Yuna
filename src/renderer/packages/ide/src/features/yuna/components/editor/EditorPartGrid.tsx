@@ -50,6 +50,8 @@ export type EditorPartGridProps = {
 		groupId: string,
 		action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup'
 	) => void;
+	/** 点击组内任意位置激活该组（组焦点语义，由上层注入分组服务 activateGroup） */
+	onActivateGroup?: (groupId: string) => void;
 };
 
 /** 编辑器分组网格 zone 根组件 */
@@ -69,6 +71,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
 	onEmptyGroupAction,
+	onActivateGroup,
 }: EditorPartGridProps) {
 	// 活动组内容容器（portal 挂载点）
 	const [activeContentEl, setActiveContentEl] = useState<HTMLDivElement | null>(null);
@@ -116,7 +119,8 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							highlightModifiedTabs={highlightModifiedTabs}
 							tabSizing={tabSizing}
 							onEmptyGroupAction={onEmptyGroupAction}
-							contentRef={isActiveGroup ? setActiveContentEl : () => undefined}
+						onActivateGroup={onActivateGroup}
+						contentRef={isActiveGroup ? setActiveContentEl : () => undefined}
 						/>
 					);
 				}}
