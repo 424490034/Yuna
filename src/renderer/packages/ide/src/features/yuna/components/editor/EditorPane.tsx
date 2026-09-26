@@ -67,7 +67,7 @@ export type EditorPaneProps = {
 	onOpenFileAtLocation?: (relPath: string, line: number) => void;
 	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
 	editorLocked?: boolean;
-	/** 是否渲染工具栏行（非焦点组隐藏：面包屑/保存仅对焦点文件有意义） */
+	/** 是否渲染工具栏行（当前架构所有组常驻渲染以稳定行高，非焦点组动作按钮经 editorLocked 禁用） */
 	showToolbar?: boolean;
 	/** LSP 桥取编辑器策略（多面板常驻时路由到焦点编辑器；缺省用本面板实例） */
 	lspGetEditor?: () => MonacoEditorNS.IStandaloneCodeEditor | null;
@@ -225,7 +225,14 @@ export const EditorPane = memo(function EditorPane({
 								</button>
 							</div>
 						) : null}
-						<button type="button" className="ref-icon-tile" aria-label={t('app.reloadFileAria')} onClick={onLoadFile}>
+						{/* 刷新按钮：非焦点组锁定（onLoadFile 走全局单值链路，避免刷新到焦点组文件） */}
+						<button
+							type="button"
+							className="ref-icon-tile"
+							aria-label={t('app.reloadFileAria')}
+							disabled={editorLocked}
+							onClick={onLoadFile}
+						>
 							<IconRefresh />
 						</button>
 						<button

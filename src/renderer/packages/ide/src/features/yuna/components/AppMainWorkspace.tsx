@@ -6427,7 +6427,9 @@ function AppMainWorkspaceInner() {
             typeof tab.draft === 'string'
               ? tab.draft
               : (tabFileContents.get(tabId) ?? (isFocused ? editorValue : ''));
-          if (typeof tab.draft !== 'string' && !tabFileContents.has(tabId) && !isFocused) {
+          // info 无草稿且无缓存的 tab 一律预读磁盘（含焦点组）：保证失焦瞬间 paneValue 必命中缓存，
+          // info 不回落空串清空面板（每组面板打开即持有自身内容缓冲，切换焦点不丢内容）
+          if (typeof tab.draft !== 'string' && !tabFileContents.has(tabId)) {
             loadTabContent(tabId, fp, tab.rootKey);
           }
           const modelUrl = workspaceRelativeFileUrl(workspace, fp);
@@ -6463,7 +6465,9 @@ function AppMainWorkspaceInner() {
               workspaceRoot={workspace}
               onOpenFileAtLocation={openFileInTab}
               editorLocked={!isFocused}
-              showToolbar={isFocused}
+              // info 工具栏行所有组常驻渲染（面包屑+动作按钮占位）：切焦点行高稳定零闪烁，
+              // info 非焦点组按钮禁用（editorLocked 联动），每组面包屑行均常驻
+              showToolbar
               lspGetEditor={() => monacoEditorRef.current}
             />
           );
