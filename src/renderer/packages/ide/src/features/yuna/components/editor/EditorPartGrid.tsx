@@ -52,6 +52,8 @@ export type EditorPartGridProps = {
 	) => void;
 	/** 非活动组内容预览节点（按组渲染；拆分后两窗口同显当前文件，模型共享实时同步） */
 	renderGroupPreview?: (groupId: string, activeTabId: string | null) => ReactNode;
+	/** 点击组内任意位置激活该组（组焦点语义，由上层注入分组服务 activateGroup） */
+	onActivateGroup?: (groupId: string) => void;
 };
 
 /** 编辑器分组网格 zone 根组件 */
@@ -72,6 +74,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	tabSizing = 'fit',
 	onEmptyGroupAction,
 	renderGroupPreview,
+	onActivateGroup,
 }: EditorPartGridProps) {
 	// 活动组内容容器（portal 挂载点）
 	const [activeContentEl, setActiveContentEl] = useState<HTMLDivElement | null>(null);
@@ -119,6 +122,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							highlightModifiedTabs={highlightModifiedTabs}
 							tabSizing={tabSizing}
 							onEmptyGroupAction={onEmptyGroupAction}
+							onActivateGroup={onActivateGroup}
 							preview={
 								!isActiveGroup && renderGroupPreview
 									? renderGroupPreview(leaf.id, group?.activeTabId ?? null)

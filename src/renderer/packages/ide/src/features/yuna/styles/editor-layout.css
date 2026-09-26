@@ -2612,6 +2612,11 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	filter: brightness(0.94);
 }
 
+/* info 亮色下压暗会让暖底色发灰、与活动组产生肉眼色差，非活动组不再降亮 */
+:root[data-color-scheme='light'] .ref-editor-group.is-inactive {
+	filter: none;
+}
+
 .ref-editor-group-tabs {
 	flex-shrink: 0;
 }

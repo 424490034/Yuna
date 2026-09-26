@@ -45,6 +45,8 @@ export type EditorGroupViewProps = {
 	onEmptyGroupAction?: (groupId: string, action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup') => void;
 	/** 非活动组内容预览（拆分后两窗口同显当前文件；null 不渲染） */
 	preview?: ReactNode;
+	/** 点击组内任意位置激活该组（内容区/标签条空白区 mousedown 均切活动组） */
+	onActivateGroup?: (groupId: string) => void;
 };
 
 /** 编辑器组视图（组间失活降一档亮度，视觉基线 ui-design.md §2） */
@@ -64,6 +66,7 @@ export function EditorGroupView({
 	tabSizing = 'fit',
 	onEmptyGroupAction,
 	preview,
+	onActivateGroup,
 	contentRef,
 }: EditorGroupViewProps) {
 	// 空组右键菜单状态（坐标，null 隐藏）
@@ -72,6 +75,10 @@ export function EditorGroupView({
 		<div
 			className={`ref-editor-group ${isActiveGroup ? 'is-active' : 'is-inactive'}`}
 			data-group-id={groupId}
+			// info 组焦点语义：按下任意位置即激活所在组（内容区/标签条空白/空态），后续打开文件落此组
+			// info 编辑器焦点类激活（Tab 键导航）：非点击路径的组激活补充
+			onFocus={() => onActivateGroup?.(groupId)}
+			onMouseDown={() => onActivateGroup?.(groupId)}
 			// 空组右键菜单（拆分/关闭组）
 			onContextMenu={(e) => {
 				if (tabs.length > 0 || !onEmptyGroupAction) return;
@@ -100,7 +107,6 @@ export function EditorGroupView({
 				);
 				onDropIntoGroup(payload.groupId, payload.tabId, groupId, zone, e.ctrlKey);
 			}}
-			onMouseDown={() => undefined}
 		>
 			<EditorTabsControl
 				groupId={groupId}

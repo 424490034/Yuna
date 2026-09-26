@@ -6185,6 +6185,22 @@ function AppMainWorkspaceInner() {
     editorCenterPlanMarkdown,
   ]);
 
+  /**
+   * 组感知激活（组焦点语义）：激活目标组并把该组活动 tab 载入编辑器缓冲，
+   * EditorPane（单 portal 跟随活动组）迁移后显示的是目标组自己的文件，不串别组内容。
+   */
+  const activateGroupInWorkspace = useCallback(
+    (groupId: string) => {
+      const group = editorGroupsApi.getGroup(groupId);
+      editorGroupsApi.activateGroup(groupId);
+      const targetTab = group?.activeTabId ?? group?.tabIds[group.tabIds.length - 1] ?? null;
+      if (targetTab && targetTab !== activeTabId) {
+        void onSelectTab(targetTab);
+      }
+    },
+    [editorGroupsApi, onSelectTab, activeTabId],
+  );
+
   /** 组感知 tab 激活（切组焦点 + 组内激活 + 既有加载链路） */
   const onSelectTabInGroup = useCallback(
     (groupId: string, tabId: string) => {
@@ -6320,6 +6336,37 @@ function AppMainWorkspaceInner() {
     [editorValue, filePath, setEditorValue, setOpenTabs],
   );
 
+  /** 非活动组预览的文件内容缓存（tabId → 磁盘内容；draft 优先，读一次缓存复用） */
+  const [previewContents, setPreviewContents] = useState<Map<string, string>>(() => new Map());
+  const previewContentLoadingRef = useRef<Set<string>>(new Set());
+
+  /** 预览内容异步读取（预览只读，按 tab 只读一次；draft 变化走 openTabs 侧不受此缓存影响） */
+  const loadPreviewContent = useCallback(
+    (tabId: string, relPath: string, rootKey?: string) => {
+      if (!shell || previewContentLoadingRef.current.has(tabId)) {
+        return;
+      }
+      previewContentLoadingRef.current.add(tabId);
+      void (async () => {
+        let text = '';
+        try {
+          const r = (await shell.invoke('fs:readFile', relPath, { rootKey: rootKey ?? MAIN_ROOT_KEY })) as {
+            ok: boolean;
+            content?: string;
+          };
+          if (r.ok && r.content !== undefined) {
+            text = r.content;
+          }
+        } catch {
+          /* 读取失败保持空内容，预览仅展示底色 */
+        }
+        previewContentLoadingRef.current.delete(tabId);
+        setPreviewContents((m) => new Map(m).set(tabId, text));
+      })();
+    },
+    [shell],
+  );
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 活动组 EditorPane portal） */
   const editorPartGrid = useMemo(
     () => (
@@ -6377,11 +6424,20 @@ function AppMainWorkspaceInner() {
           editorGroupsApi.addGroup(groupId, dir, {});
         }}
         sideBySideDirection={editorSettings?.openSideBySideDirection ?? 'right'}
+        onActivateGroup={activateGroupInWorkspace}
         renderGroupPreview={(groupId, groupActiveTabId) => {
           // info 非活动组内容预览：按组内活动 tab 解析文件（拆分后两窗口同显当前文件）
           const tabRecord = groupActiveTabId ? openTabs.find((tb) => tb.id === groupActiveTabId) : null;
           const fp = tabRecord?.filePath?.trim() ?? '';
           if (!fp) return null;
+          // info 预览内容取该 tab 自己的缓冲/磁盘内容，禁止用全局 editorValue 回填（会把别组内容串进本组）
+          const previewContent =
+            typeof tabRecord?.draft === 'string'
+              ? tabRecord.draft
+              : (previewContents.get(groupActiveTabId ?? '') ?? '');
+          if (typeof tabRecord?.draft !== 'string' && !previewContents.has(groupActiveTabId ?? '')) {
+            loadPreviewContent(groupActiveTabId ?? '', fp, tabRecord?.rootKey);
+          }
           const modelUrl = workspaceRelativeFileUrl(workspace, fp);
           return (
             <GroupEditorPreview
@@ -6391,7 +6447,7 @@ function AppMainWorkspaceInner() {
               language={languageFromFilePath(fp)}
               theme={monacoChromeTheme}
               editorSettings={editorSettings}
-              content={editorValue}
+              content={previewContent}
             />
           );
         }}
@@ -6434,6 +6490,9 @@ function AppMainWorkspaceInner() {
       editorSingletonOverlay,
       onSelectTabInGroup,
       onCloseTabInGroup,
+      activateGroupInWorkspace,
+      previewContents,
+      loadPreviewContent,
     ],
   );
 

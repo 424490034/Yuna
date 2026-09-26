@@ -75,6 +75,15 @@ export const GroupEditorPreview = memo(function GroupEditorPreview({
 		};
 	}, [groupId, tabId]);
 
+	// info 内容异步到达后回填（model 仍为空时写入自身文件内容；非空不覆盖防串组污染）
+	useEffect(() => {
+		if (!content) return;
+		const model = editorRef.current?.getModel();
+		if (model && model.getValue().length === 0) {
+			model.setValue(content);
+		}
+	}, [content]);
+
 	if (!tabId || !modelPath) {
 		return null;
 	}

@@ -62,6 +62,9 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		{ id: INITIAL_GROUP_ID, tabIds: [], activeTabId: null, mru: [] },
 	]);
 	const [activeGroupId, setActiveGroupId] = useState<string>(INITIAL_GROUP_ID);
+	// 焦点组 id 最新值（ref：setGroups 函数式更新内读取，规避闭包滞后）
+	const groupIdRef = useRef<string>(INITIAL_GROUP_ID);
+	groupIdRef.current = activeGroupId;
 	// 新组 id 自增计数
 	const [nextGroupSeq, setNextGroupSeq] = useState(2);
 	// 组级 MRU（组激活顺序栈，首=最近激活；删除活动组时回退目标用它求，语义同 VS Code MOST_RECENTLY_ACTIVE[1]）
@@ -102,19 +105,27 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		[touchGroupMru]
 	);
 
-	/** 写活动组的 activeTabId 并置顶 mru */
-	const setActiveTabId = useCallback(
-		(tabId: string | null) => {
-			setGroups((prev) =>
-				prev.map((g) => {
-					if (g.id !== activeGroupId) return g;
-					const mru = tabId ? [tabId, ...g.mru.filter((t) => t !== tabId)] : g.mru;
-					return { ...g, activeTabId: tabId, mru };
-				})
-			);
-		},
-		[activeGroupId]
-	);
+	/**
+	 * 写 tab 归属组的 activeTabId 并置顶 mru。
+	 * info 按 tab 真实所属组定点写（函数式取最新组状态），不绑当前焦点组——
+	 * info 切组瞬间激活 setState 尚未落地，闭包 activeGroupId 滞后会错写旧组导致内容串联。
+	 */
+	const setActiveTabId = useCallback((tabId: string | null) => {
+		setGroups((prev) => {
+			if (tabId == null) {
+				// info 清空 activeTab：写当前焦点组（组 id 经 ref 取最新，避免闭包滞后）
+				const focus = groupIdRef.current;
+				return prev.map((g) => (g.id === focus ? { ...g, activeTabId: null } : g));
+			}
+			const owner = prev.find((g) => g.tabIds.includes(tabId));
+			if (!owner) return prev;
+			return prev.map((g) => {
+				if (g.id !== owner.id) return g;
+				const mru = [tabId, ...g.mru.filter((t) => t !== tabId)];
+				return { ...g, activeTabId: tabId, mru };
+			});
+		});
+	}, []);
 
 	/** 在锚点组旁按方向新建分组；返回新组 id；活动组切到新组 */
 	const addGroup = useCallback(
