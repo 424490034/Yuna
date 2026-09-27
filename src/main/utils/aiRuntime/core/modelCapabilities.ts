@@ -52,7 +52,9 @@ const PATTERN_RULES: PatternRule[] = [
   { patterns: ['gemini-*'], caps: { contextWindow: 1_000_000, supportsVision: true, supportsTopK: false, temperatureRange: [0, 2] } },
 
   // ── DeepSeek ──
-  { patterns: ['deepseek-v4*'], caps: { contextWindow: 1_000_000, supportsReasoning: true, maxOutputTokens: 32_000 } },
+  // info deepseek-v4 系列实际有效上下文窗口为 200K；声明 1M 会使压缩阈值按 80% 抬到 800K
+  // info 导致生产会话远超有效上限也不触发压缩（上下文计量 UI 与真实注入同时失真）
+  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000 } },
   { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000 } },
   { patterns: ['deepseek-r1*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsTopP: false, supportsTopK: false } },
   { patterns: ['deepseek-*'], caps: { contextWindow: 128_000 } },

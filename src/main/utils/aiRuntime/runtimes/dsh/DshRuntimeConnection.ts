@@ -33,6 +33,7 @@ import { buildDshCompositionYaml, resolveDshRuntimeBinPath } from './composition
 import { DshBridgeServer } from './DshBridgeServer';
 import { buildDshMcpToolBridge, type DshMcpToolBridge } from './DshMcpToolBridge';
 import { DshSubagentCoordinator, type DshSubagentSink, type DshTaskEdge } from './dshChildFlow';
+import { DshAutoCompaction } from './dshSessionMaintenance';
 import { deriveDshConnectionFacts, computeDshConnectionSignature } from './dshConnectionSignature';
 import { loadDshSdk } from './dshSdk';
 import { DshStreamAdapter, type DshInvocationMetrics } from './dshStreamAdapter';
@@ -116,6 +117,8 @@ export class DshRuntimeConnection {
   private readonly committedInvocationIds = new Set<string>();
   // info 流适配器（session.event → UIMessageChunk）
   private readonly adapter: DshStreamAdapter;
+  // info 自动压缩维护器（轮次后阈值检查 + 溢出恢复，宿主侧 backstop 防线）
+  private readonly maintenance: DshAutoCompaction;
   // info 子代理协调器
   private readonly subagents: DshSubagentCoordinator;
   // info bridge 服务端
@@ -172,7 +175,11 @@ export class DshRuntimeConnection {
       },
       onAssistantUsage: (info) => this.recordProviderInvocation(info),
       onTurnEnd: (reason) => this.handleTurnEnd(reason),
-      onCompaction: (event) => this.input.emit.emitEvent(event),
+      onCompaction: (event) => {
+        // info 压缩生命周期先喂维护器（in-flight 状态机）再转发宿主
+        this.maintenance.handleCompactionEvent(event);
+        this.input.emit.emitEvent(event);
+      },
       onApiRetry: (retry) => this.input.emit.emitEvent({ type: 'api-retry', data: retry }),
       onAutonomousTurnState: (state) => {
         // info 目标轮次等同活跃轮次：策略切换等待空闲边界
@@ -182,6 +189,13 @@ export class DshRuntimeConnection {
       onPlanMode: (active) => this.handlePlanModeFold(active),
     });
     this.subagents = new DshSubagentCoordinator(input.sessionId, this.buildSubagentSink());
+    this.maintenance = new DshAutoCompaction({
+      getContextUsage: () => this.getContextUsage(),
+      getContextWindow: () => this.contextWindow,
+      runCompact: () => this.dispatchMaintenanceCompact(),
+      isTurnActive: () => this.turnActive,
+      onNotice: (text) => this.pushCommandOutput(text),
+    });
   }
 
   // info bridge 事件入口 — stream 呈现的审批若工具块未落地先物化其 tool part
@@ -544,6 +558,7 @@ export class DshRuntimeConnection {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.maintenance.dispose();
     this.subagents.close();
     this.subscription?.close();
     this.subscription = undefined;
@@ -684,6 +699,8 @@ export class DshRuntimeConnection {
       case 'completed':
       case 'max-tokens':
         this.input.emit.emitEvent({ type: 'turn-complete' });
+        // info 空闲边界：按阈值检查是否需要自动压缩（用户中断路径有意不触发，避免打扰）
+        this.maintenance.checkAfterTurn();
         return;
       case 'aborted':
       case 'interrupted':
@@ -693,12 +710,21 @@ export class DshRuntimeConnection {
       case 'error': {
         const message = reason.error.message.trim() || 'dsh agent turn failed';
         this.input.emit.emitError(new Error(message));
+        // info 错误归类为上下文溢出时触发恢复压缩（backstop）
+        this.maintenance.handleTurnError(new Error(message));
         return;
       }
       default:
         // info 'blocked' 与合并扩展类型响亮失败，不让宿主轮次搁浅
         this.input.emit.emitError(new Error(`dsh turn ended: ${reason.kind}`));
     }
+  }
+
+  // info 维护器压缩派发（复用 slash 命令路径；返回是否成功派发）
+  private async dispatchMaintenanceCompact(): Promise<boolean> {
+    const bridge = this.bridge;
+    if (!bridge || this.closed) return false;
+    return this.runSlashCommand(bridge, '/compact');
   }
 
   // info 记账一次 provider 调用（dsh token 不相交：billed input = input + cacheRead + cacheWrite）
