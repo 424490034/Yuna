@@ -21,7 +21,7 @@ import { IconRefresh } from '../common/icons';
 import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
-import { disposeLspBridge, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import { attachCtrlClickJump, disposeLspBridge, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 
@@ -167,8 +167,10 @@ export const EditorPane = memo(function EditorPane({
 				if (saved) {
 					ed.restoreViewState(saved as Parameters<MonacoEditorNS.IStandaloneCodeEditor['restoreViewState']>[0]);
 				}
-				restoreDoneRef.current = true;
+					restoreDoneRef.current = true;
 			}
+			// info Ctrl+Click 直通跳转：monaco Action 打开链路对未打开文件静默失败，由 lspBridge 桥接到工作区 tab
+			attachCtrlClickJump(ed, monacoNs);
 			onMonacoMount(ed, monacoNs);
 		},
 		[onMonacoMount, workspaceRoot, onOpenFileAtLocation, groupId, activeTabId, lspGetEditor]

@@ -48,6 +48,60 @@ type LspBridgeOptions = {
 /** 已注册的 Disposable（防重复注册） */
 let registered: Monaco.IDisposable[] = [];
 
+/** 桥接上下文（注册时保存；Ctrl+Click 直通跳转复用） */
+let bridgeCtx: {
+  monaco: typeof Monaco;
+  shell: YunaShellAPI;
+  getWorkspaceRoot: () => string;
+  onOpenLocation?: (relPath: string, line: number) => void;
+} | null = null;
+
+/**
+ * 查询定义位置（provider 与 Ctrl+Click 直通共用核心）。
+ * 主进程 LSP 按工作区相对路径解析，返回 Monaco Location 列表（空数组表示无结果）。
+ */
+async function queryDefinitionLocations(
+  model: Monaco.editor.ITextModel,
+  position: Monaco.Position
+): Promise<Monaco.languages.Location[]> {
+  const ctx = bridgeCtx;
+  if (!ctx) {
+    return [];
+  }
+  const rel = toRelPath(model.uri.toString(), ctx.getWorkspaceRoot());
+  if (!rel) {
+    return [];
+  }
+  try {
+    const r = (await ctx.shell.invoke(
+      'workspace:lsp:definition',
+      rel,
+      position.lineNumber,
+      position.column
+    )) as LspDefinitionResp;
+    if (!r?.ok || !r.locations?.length) {
+      return [];
+    }
+    const root = ctx.getWorkspaceRoot();
+    const locations: Monaco.languages.Location[] = [];
+    for (const loc of r.locations) {
+      if (typeof loc?.path !== 'string' || !loc.path) {
+        continue;
+      }
+      // 后端相对路径拼工作区根为绝对路径（joinWorkspacePosixPath 统一分隔符）
+      const line = Math.max(1, Math.floor(loc.line ?? 1));
+      const character = Math.max(1, Math.floor(loc.character ?? 1));
+      locations.push({
+        uri: ctx.monaco.Uri.file(joinWorkspacePosixPath(root, loc.path)),
+        range: new ctx.monaco.Range(line, character, line, character),
+      });
+    }
+    return locations;
+  } catch {
+    return [];
+  }
+}
+
 /** 绝对路径 file uri → 工作区相对路径（未挂工作区或不在工作区内返回 null） */
 function toRelPath(uri: string, root: string): string | null {
   // 路径统一为 POSIX 分隔并去尾部斜杠
@@ -79,6 +133,13 @@ function toRelPath(uri: string, root: string): string | null {
 export function registerLspBridge(opts: LspBridgeOptions): void {
   disposeLspBridge();
   const { monaco, shell } = opts;
+  // info 保存桥接上下文（Ctrl+Click 直通跳转复用同一查询与打开链路）
+  bridgeCtx = {
+    monaco,
+    shell,
+    getWorkspaceRoot: opts.getWorkspaceRoot,
+    onOpenLocation: opts.onOpenLocation,
+  };
 
   registered.push(
     monaco.languages.registerHoverProvider('*', {
@@ -116,42 +177,12 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
   );
 
   // info provider selector 必须为语言级（'*' 通配在 monaco definition 链路的分层匹配中
-  // info 会被内置 TS 语言 provider 压制而永不调用，导致 Ctrl+Click 跳转无响应）
+  // info 会被内置 TS 语言 provider 压制而永不调用，导致 hover/跳转查询无响应）
   registered.push(
     monaco.languages.registerDefinitionProvider(['typescript', 'javascript'], {
       provideDefinition: async (model, position) => {
-        const rel = toRelPath(model.uri.toString(), opts.getWorkspaceRoot());
-        if (!rel) {
-          return null;
-        }
-        try {
-          const r = (await shell.invoke(
-            'workspace:lsp:definition',
-            rel,
-            position.lineNumber,
-            position.column
-          )) as LspDefinitionResp;
-          if (!r?.ok || !r.locations?.length) {
-            return null;
-          }
-          const root = opts.getWorkspaceRoot();
-          const locations: Monaco.languages.Location[] = [];
-          for (const loc of r.locations) {
-            if (typeof loc?.path !== 'string' || !loc.path) {
-              continue;
-            }
-            // 后端相对路径拼工作区根为绝对路径（joinWorkspacePosixPath 统一分隔符）
-            const line = Math.max(1, Math.floor(loc.line ?? 1));
-            const character = Math.max(1, Math.floor(loc.character ?? 1));
-            locations.push({
-              uri: monaco.Uri.file(joinWorkspacePosixPath(root, loc.path)),
-              range: new monaco.Range(line, character, line, character),
-            });
-          }
-          return locations.length ? locations : null;
-        } catch {
-          return null;
-        }
+        const locations = await queryDefinitionLocations(model, position);
+        return locations.length ? locations : null;
       },
     })
   );
@@ -176,6 +207,54 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
       },
     })
   );
+}
+
+/**
+ * 为编辑器挂载 Ctrl+Click 直通跳转（每次编辑器实例挂载后调用）。
+ * monaco 内置 gotoSymbol 的 Action 打开链路在 standalone 环境对未打开文件静默失败，
+ * 这里对齐原版行为：Ctrl+Click 符号 → 查定义 → 交由工作区 tab 打开目标文件。
+ */
+export function attachCtrlClickJump(
+  editor: Monaco.editor.IStandaloneCodeEditor,
+  _monaco: typeof Monaco
+): Monaco.IDisposable {
+  return editor.onMouseDown((e) => {
+    // info 仅处理 Ctrl/ Cmd + 左键点击正文文本（6 = MouseTargetType.CONTENT_TEXT，与 monaco gotoDefinition 触发条件一致）
+    if (!e.event.ctrlKey && !e.event.metaKey) {
+      return;
+    }
+    if (e.target.type !== 6) {
+      return;
+    }
+    const model = editor.getModel();
+    const position = e.target.position;
+    if (!model || !position) {
+      return;
+    }
+    const word = model.getWordAtPosition(position);
+    if (!word) {
+      return;
+    }
+    // info 阻止 monaco 在跳转期间追加光标/选区等默认行为
+    e.event.preventDefault();
+    e.event.stopPropagation();
+    void queryDefinitionLocations(model, position).then((locations) => {
+      const first = locations[0];
+      if (!first) {
+        return;
+      }
+      const ctx = bridgeCtx;
+      if (!ctx?.onOpenLocation) {
+        return;
+      }
+      const rel = toRelPath(first.uri.toString(), ctx.getWorkspaceRoot());
+      if (!rel) {
+        return;
+      }
+      // info 跳转落点为定义起始行
+      ctx.onOpenLocation(rel, Math.max(1, first.range.startLineNumber));
+    });
+  });
 }
 
 /** 释放全部桥接注册（组件卸载时调用） */
