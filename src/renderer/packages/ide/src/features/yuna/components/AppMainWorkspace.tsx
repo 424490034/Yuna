@@ -16,6 +16,7 @@ import {
   type RefObject,
 } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
+import { Uri as MonacoUri } from 'monaco-editor';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
@@ -6218,6 +6219,8 @@ function AppMainWorkspaceInner() {
   /** 各组面板的文件内容缓存（tabId → 磁盘内容；编辑缓冲走 tab.draft 不经此缓存） */
   const [tabFileContents, setTabFileContents] = useState<Map<string, string>>(() => new Map());
   const tabContentLoadingRef = useRef<Set<string>>(new Set());
+  /** 面板内容读取失败冷却（tabId → 失败时间戳；冷却期内不重试，防失败渲染风暴） */
+  const tabContentFailAtRef = useRef<Map<string, number>>(new Map());
   /** 各组常驻面板的 Monaco 实例登记（groupId → 编辑器；焦点切换时同步全局引用） */
   const groupMonacoEditorsRef = useRef<Map<string, MonacoEditorNS.IStandaloneCodeEditor>>(new Map());
 
@@ -6227,25 +6230,47 @@ function AppMainWorkspaceInner() {
       if (!shell || tabContentLoadingRef.current.has(tabId)) {
         return;
       }
+      // info 读取失败冷却：失败不落缓存（空串固化会让面板永久空白），改时间窗节流防逐帧重试
+      const failedAt = tabContentFailAtRef.current.get(tabId);
+      if (failedAt != null && Date.now() - failedAt < 5000) {
+        return;
+      }
       tabContentLoadingRef.current.add(tabId);
       void (async () => {
         let text = '';
+        // info 读取结果分类：成功/超限/二进制落占位文案进缓存，其余失败不落缓存（防空串固化永久空白）
+        let resolved = false;
         try {
           const r = (await shell.invoke('fs:readFile', relPath, { rootKey: rootKey ?? MAIN_ROOT_KEY })) as {
             ok: boolean;
             content?: string;
+            error?: string;
           };
           if (r.ok && r.content !== undefined) {
             text = r.content;
+            resolved = true;
+          } else if (r.error === 'file-too-large') {
+            // info 超限占位：与主编辑器提示一致，避免面板空白
+            text = t('editor.fileTooLarge');
+            resolved = true;
+          } else if (r.error === 'binary-file') {
+            // info 二进制占位：与主编辑器提示一致，避免面板空白
+            text = t('editor.binaryFile');
+            resolved = true;
           }
         } catch {
-          /* 读取失败保持空内容 */
+          /* 读取失败不落缓存，走失败冷却重试 */
         }
         tabContentLoadingRef.current.delete(tabId);
-        setTabFileContents((m) => new Map(m).set(tabId, text));
+        if (resolved) {
+          tabContentFailAtRef.current.delete(tabId);
+          setTabFileContents((m) => new Map(m).set(tabId, text));
+        } else {
+          tabContentFailAtRef.current.set(tabId, Date.now());
+        }
       })();
     },
-    [shell],
+    [shell, t],
   );
 
   /**
@@ -6451,6 +6476,11 @@ function AppMainWorkspaceInner() {
     if (focusedBridgeTab.filePath?.trim() !== filePath.trim()) {
       return;
     }
+    // info 失败占位不镜像：主编辑器读取失败会置空全局缓冲（loadError 标记），此时镜像会把
+    // info 空串固化进缓存，后续面板经缓存回落链永久空白
+    if (editorValue === '' && focusedBridgeTab.loadError === true) {
+      return;
+    }
     setTabFileContents((m) => (m.get(activeTabId) === editorValue ? m : new Map(m).set(activeTabId, editorValue)));
   }, [activeTabId, focusedBridgeTab, filePath, editorValue]);
 
@@ -6485,20 +6515,28 @@ function AppMainWorkspaceInner() {
             return null;
           }
           const isFocused = groupId === editorGroupsApi.activeGroupId;
-          // info 面板内容取该 tab 自己的缓冲；焦点组用全局缓冲（激活时已同步，磁盘重读后自动跟进）
-          const paneValue =
+          // info 参考项目 tab 按其归属根生成 model uri：主根拼接会指向不存在的路径，
+          // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
+          const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
+          const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
+          let paneValue =
             typeof tab.draft === 'string'
               ? tab.draft
               : (tabFileContents.get(tabId) ?? (isFocused ? editorValue : ''));
+          // info 共享模型兜底：同 path 跨组共享同一 model，模型本体是内容真相源；缓存未就绪的
+          // info 瞬态取模型现内容，防止空串经 value prop 推送清空共享模型（多组同时空白根因）
+          if (paneValue === '' && typeof tab.draft !== 'string') {
+            const groupModel = groupMonacoEditorsRef.current.get(groupId)?.getModel();
+            // info 仅在模型 uri（monaco 归一化后）与目标文件一致时兜底，防切换瞬态取到上一文件内容
+            if (groupModel && modelUrl && groupModel.getValue() !== '' && groupModel.uri.toString() === MonacoUri.parse(modelUrl).toString()) {
+              paneValue = groupModel.getValue();
+            }
+          }
           // info 无草稿且无缓存的 tab 一律预读磁盘（含焦点组）：保证失焦瞬间 paneValue 必命中缓存，
           // info 不回落空串清空面板（每组面板打开即持有自身内容缓冲，切换焦点不丢内容）
           if (typeof tab.draft !== 'string' && !tabFileContents.has(tabId)) {
             loadTabContent(tabId, fp, tab.rootKey);
           }
-          // info 参考项目 tab 按其归属根生成 model uri：主根拼接会指向不存在的路径，
-          // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
-          const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
-          const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
           return (
             <EditorPane
               key={groupId}
