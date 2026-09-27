@@ -299,6 +299,26 @@ async function actionWait(ms) {
   emit({ waitedMs: delay });
 }
 
+// type：向当前聚焦元素输入文本（逐字符 dispatchKeyEvent 携带 text，真实字符注入；
+// monaco 等编辑器 textarea 为 readOnly 时 Input.insertText 无效，需走按键字符注入）
+async function actionType({ call }, text) {
+  if (!text) {
+    emit({ ok: false, action: 'type', reason: '缺少文本' });
+    return;
+  }
+  for (const ch of text) {
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: ch,
+      text: ch,
+      windowsVirtualKeyCode: ch.toUpperCase().charCodeAt(0),
+      nativeVirtualKeyCode: ch.toUpperCase().charCodeAt(0),
+    });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+  }
+  emit({ ok: true, action: 'type', length: text.length });
+}
+
 // front：将页面带到前台（Page.bringToFront），避免隐藏窗口的定时器节流干扰 UI 观测
 async function actionFront({ call }) {
   await call('Page.bringToFront', {});
@@ -338,6 +358,7 @@ for (let i = 0; i < raw.length; i += 1) {
     if (action === 'fill') return await actionFill(client, args[0], args[1] || '');
     if (action === 'eval') return await actionEval(client, args.join(' '));
     if (action === 'key') return await actionKey(client, args[0]);
+    if (action === 'type') return await actionType(client, args.join(' '));
     if (action === 'front') return await actionFront(client);
     emit({ error: `未知子命令：${action}` });
     process.exit(1);
