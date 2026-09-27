@@ -78,6 +78,19 @@ export type UseFileOperationsParams = {
 	setTerminalMenuOpen: (open: boolean) => void;
 	/** 编辑器组服务（可选：提供时关闭链路为组感知，缺省退化旧单组逻辑） */
 	editorGroups?: EditorGroupsCoreApi;
+	/** 组面板共享模型解析（tabId → monaco 模型）：保存/关闭/切页的内容真相源读取，缺省走单值缓冲 */
+	resolveGroupModel?: (tabId: string) => { getValue: () => string; setValue: (text: string) => void } | null;
+	/** tab 内容成功落盘后的登记回调（分组布局记录保存版本号，撤销回存点自动清脏） */
+	onTabSaved?: (tabId: string) => void;
+	/** 外部内容写回共享模型（磁盘刷新/还原语义）：force 时覆盖未保存修改并重置保存基线 */
+	writeGroupModel?: (
+		relPath: string,
+		rootKey: string | undefined,
+		content: string,
+		opts?: { force?: boolean }
+	) => void;
+	/** tab 终关资源释放：清内容缓存与保存基线、延迟销毁共享模型（全部组关闭后调用） */
+	onTabClosed?: (tabId: string) => void;
 	/** 预览态开关（workbench.editor.enablePreview，默认 true；缺省视为关闭以保旧语义） */
 	enablePreview?: boolean;
 };
@@ -119,6 +132,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setEditorTerminalVisible,
 		setTerminalMenuOpen,
 		editorGroups,
+		resolveGroupModel,
+		onTabSaved,
+		writeGroupModel,
+		onTabClosed,
 		enablePreview = false,
 	} = p;
 
@@ -314,14 +331,15 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					if (preserveInlineDiff) {
 						// info diff 视图旁路：编辑器缓冲仍取内容（提交 diff 取传入版本 / HEAD diff 取磁盘内容作 modified 侧），
 						// 但不清除打开前预注入的 inline diff（否则退化成普通可编辑文件）
-						if (typeof options?.modifiedContent === 'string') {
-							setEditorValue(options.modifiedContent);
-						} else {
-							setEditorValue(r.content);
-						}
+						const bypassContent = typeof options?.modifiedContent === 'string' ? options.modifiedContent : r.content;
+						setEditorValue(bypassContent);
+						// info 旁路内容即该 tab 的缓冲真相（提交版本与 diff 右侧一致），强制落模型
+						writeGroupModel?.(normalizedRel, rootKey, bypassContent, { force: true });
 						return;
 					}
 					setEditorValue(r.content);
+					// info 外部内容同步进共享模型：分组布局模型即缓冲，刷新/打开链路需写回（脏缓冲受保护不覆盖）
+					writeGroupModel?.(normalizedRel, rootKey, r.content);
 					const inlineDiff =
 						rootKey === MAIN_ROOT_KEY
 							? await resolveEditorInlineDiff(normalizedRel, r.content, revealLine, revealEndLine, options)
@@ -335,18 +353,22 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					editorLoadErrorRef.current = true;
 					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue(t('editor.fileTooLarge'));
+					// info 占位提示落模型：分组面板按模型自持显示，占位必须写进模型才可见（保存被 loadError 拦截）
+					writeGroupModel?.(normalizedRel, rootKey, t('editor.fileTooLarge'), { force: true });
 					setEditorInlineDiffState(diffKey, null);
 				} else if (r.ok === false && r.error === 'binary-file') {
 					// info 二进制文件：编辑器显示不支持查看提示而非乱码，同时阻断保存链路
 					editorLoadErrorRef.current = true;
 					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue(t('editor.binaryFile'));
+					writeGroupModel?.(normalizedRel, rootKey, t('editor.binaryFile'), { force: true });
 					setEditorInlineDiffState(diffKey, null);
 				} else {
 					// info 读取失败：阻断保存链路，防止残留内容覆盖真实文件
 					editorLoadErrorRef.current = true;
 					markTabLoadError(normalizedRel, true, rootKey);
 					setEditorValue('');
+					writeGroupModel?.(normalizedRel, rootKey, '', { force: true });
 					setEditorInlineDiffState(diffKey, null);
 				}
 			} catch (err) {
@@ -357,10 +379,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				editorLoadErrorRef.current = true;
 				markTabLoadError(normalizedRel, true, rootKey);
 				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
+				writeGroupModel?.(normalizedRel, rootKey, t('app.readFileFailed', { detail: String(err) }), { force: true });
 				setEditorInlineDiffState(diffKey, null);
 			}
 		},
-		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue, markTabLoadError]
+		[resolveEditorInlineDiff, setEditorInlineDiffState, shell, t, editorLoadRequestRef, setEditorValue, markTabLoadError, writeGroupModel]
 	);
 
 	const onLoadFile = useCallback(async () => {
@@ -421,7 +444,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgressRef.current = true;
 		setSaveInProgress(true);
 		try {
-			const r = (await shell.invoke('fs:writeFile', filePath.trim(), editorValue, '', {
+			// info 内容真相源：分组布局直接读 tab 共享模型缓冲（vscode textFileEditorModel 语义），
+			// info 单值缓冲仅作无组布局回退；二者不一致时以模型为准
+			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? editorValue;
+			const r = (await shell.invoke('fs:writeFile', filePath.trim(), contentToWrite, '', {
 				rootKey: activeRootKey,
 			})) as {
 				ok?: boolean;
@@ -433,7 +459,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				console.error('[ide] 文件写入失败:', r.error ?? 'unknown');
 				return;
 			}
-			// info 写盘成功：清 dirty 与 draft（内容已落盘，切页无需再恢复缓冲）
+			// info 写盘成功：登记保存版本号（脏标记回存基线），并清 dirty 与 draft
+			if (activeTabId) {
+				onTabSaved?.(activeTabId);
+			}
 			setOpenTabs((prev) =>
 				prev.map((tab) => (tab.id === activeTabId ? { ...tab, dirty: false, draft: undefined } : tab))
 			);
@@ -443,7 +472,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			// info 参考项目文件不参与 git 与 agent diff，主项目保持原刷新语义
 			if (activeRootKey === MAIN_ROOT_KEY) {
 				await refreshGit();
-				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), editorValue);
+				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), contentToWrite);
 				setEditorInlineDiffState(filePath.trim(), inlineDiff);
 			} else {
 				setEditorInlineDiffState(fileIdFor(activeRootKey, filePath.trim()), null);
@@ -458,6 +487,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		editorValue,
 		activeTabId,
 		activeRootKey,
+		resolveGroupModel,
+		onTabSaved,
 		setOpenTabs,
 		setSaveToastKey,
 		setSaveToastVisible,
@@ -598,6 +629,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (!isFocusedClose) {
 					// info 非焦点组活动 tab：仅组引用清理，全局单值不动
 					if (holderGroups.length === 1) {
+						// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
+						onTabClosed?.(tabId);
 						setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
 						setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 					}
@@ -609,12 +642,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				const nextTabId = closedGroup?.mru.filter((t2) => t2 !== tabId).find((t2) => remainingIds.includes(t2)) ?? remainingIds[remainingIds.length - 1] ?? null;
 				const nextTab = nextTabId ? openTabs.find((t2) => t2.id === nextTabId) : null;
 				if (holderGroups.length === 1) {
+					// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
+					onTabClosed?.(tabId);
 					setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
 					setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 				}
 				if (nextTab) {
 					setFilePath(nextTab.filePath);
-					if (typeof nextTab.draft === 'string') {
+					// info 内容真相源：组内剩余 tab 优先读共享模型缓冲，draft 仅无组布局回退
+					const nextModel = resolveGroupModel?.(nextTab.id);
+					if (nextModel) {
+						editorLoadErrorRef.current = false;
+						setEditorValue(nextModel.getValue());
+					} else if (typeof nextTab.draft === 'string') {
+						// info 恢复缓冲时按目标 tab 同步加载失败标记，占位缓冲保持保存拦截
 						editorLoadErrorRef.current = nextTab.loadError === true;
 						setEditorValue(nextTab.draft);
 					} else {
@@ -636,6 +677,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			].slice(0, 20);
 			// 无组服务（agent 布局等）：退化为旧单组逻辑
 			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
+			// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
+			onTabClosed?.(tabId);
 			setOpenTabs(nextTabs);
 			setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 
@@ -664,7 +707,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			}
 			void closingTab;
 		},
-		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue, editorGroups]
+		[openTabs, activeTabId, loadFileIntoEditor, setEditorInlineDiffState, setOpenTabs, setActiveTabId, setFilePath, setEditorValue, editorGroups, resolveGroupModel, onTabClosed]
 	);
 
 	// info 每次渲染同步最新关闭实现到 ref，供确认回调安全调用而不依赖其闭包时序
@@ -730,8 +773,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgressRef.current = true;
 		setSaveInProgress(true);
 		try {
-			// info dirty 必有 draft（onEditorValueChange 同步写入的不变式），直接落盘 draft，防跨文件污染
-			const contentToSave = tab.draft ?? '';
+			// info 内容真相源：分组布局读共享模型缓冲，无模型回退 legacy draft
+			const contentToSave = resolveGroupModel?.(tabId)?.getValue() ?? tab.draft ?? '';
 			const r = (await shell.invoke('fs:writeFile', targetPath, contentToSave, '', {
 				rootKey: tab.rootKey,
 			})) as {
@@ -743,7 +786,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				console.error('[ide] 保存并关闭写盘失败:', r.error ?? 'unknown');
 				return;
 			}
-			// info 落盘成功后清 dirty 与 draft，与 onSaveFile 语义一致
+			// info 落盘成功后登记保存版本号，并清 dirty 与 draft，与 onSaveFile 语义一致
+			onTabSaved?.(tabId);
 			setOpenTabs((prev) =>
 				prev.map((t2) => (t2.id === tabId ? { ...t2, dirty: false, draft: undefined } : t2))
 			);
@@ -772,6 +816,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setSaveToastKey,
 		setSaveToastVisible,
 		refreshGit,
+		resolveGroupModel,
+		onTabSaved,
 	]);
 
 	const onSelectTab = useCallback(
@@ -781,7 +827,15 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (tab) {
 				setFilePath(tab.filePath);
 				pendingEditorHighlightRangeRef.current = null;
-				// info 目标 tab 有未保存 draft 时直接恢复缓冲内容，跳过磁盘重读，避免未保存修改被覆盖
+				// info 内容真相源：分组布局优先读共享模型缓冲（切页零拷贝，模型本体即未保存内容）
+				const groupModel = resolveGroupModel?.(tabId);
+				if (groupModel) {
+					editorLoadErrorRef.current = false;
+					setEditorValue(groupModel.getValue());
+					// info 模型缓冲含编辑态内容，inline diff 保持现状不重算
+					return;
+				}
+				// info 无模型时按未保存 draft 恢复缓冲内容，跳过磁盘重读，避免未保存修改被覆盖
 				if (typeof tab.draft === 'string') {
 					// info 恢复缓冲时按目标 tab 同步加载失败标记，占位缓冲保持保存拦截
 					editorLoadErrorRef.current = tab.loadError === true;
@@ -792,7 +846,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				void loadFileIntoEditor(tab.filePath, undefined, undefined, { rootKey: tab.rootKey });
 			}
 		},
-		[openTabs, loadFileIntoEditor, setActiveTabId, setFilePath, pendingEditorHighlightRangeRef, setEditorValue]
+		[openTabs, loadFileIntoEditor, setActiveTabId, setFilePath, pendingEditorHighlightRangeRef, setEditorValue, resolveGroupModel]
 	);
 
 	const appendEditorTerminal = useCallback(
@@ -1053,6 +1107,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const r = (await shell.invoke('fs:readFile', filePath.trim())) as { ok?: boolean; content?: string };
 			if (r?.ok && r.content !== undefined) {
 				setEditorValue(r.content);
+				// info 还原落模型：分组布局共享模型强制同步为磁盘内容（丢弃未保存修改）
+				writeGroupModel?.(filePath.trim(), undefined, r.content, { force: true });
 				const p = filePath.trim();
 				// info 还原为磁盘内容：同步清 dirty 与 draft，保持「非 dirty 即无 draft」不变式
 				setOpenTabs((prev) =>
@@ -1062,7 +1118,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		} catch {
 			/* ignore */
 		}
-	}, [shell, filePath, setEditorValue, setOpenTabs]);
+	}, [shell, filePath, setEditorValue, setOpenTabs, writeGroupModel]);
 
 	const fileMenuCloseEditor = useCallback(() => {
 		if (activeTabId) {

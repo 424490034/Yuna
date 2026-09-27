@@ -48,7 +48,8 @@ export type EditorPaneProps = {
 	monacoChromeTheme: string;
 	monacoOriginalDocumentPath: string;
 	monacoDocumentPath: string;
-	editorValue: string;
+	/** 缓冲初值：undefined 表示共享模型已存在，内容由模型自持不推送（避免空串清空模型） */
+	editorValue?: string;
 	onEditorValueChange: (value: string) => void;
 	onMonacoMount: (
 		editor: MonacoEditorNS.IStandaloneCodeEditor,
@@ -317,6 +318,8 @@ export const EditorPane = memo(function EditorPane({
 									modifiedModelPath={monacoDocumentPath || filePath}
 									language={languageFromFilePath(filePath)}
 									onMount={onMonacoDiffMount}
+									// info modified 侧即共享缓冲模型：diff 关闭销毁会把共享模型一并销毁，必须保留
+									keepCurrentModifiedModel
 									options={{
 										...editorSettingsToMonacoOptions(editorSettings, true),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
@@ -337,6 +340,9 @@ export const EditorPane = memo(function EditorPane({
 									value={editorValue}
 									onChange={(value) => onEditorValueChange(value ?? '')}
 									onMount={handleMonacoMount}
+									// info 模型跨实例保留：切换文件/面板重挂不销毁共享缓冲（模型即未保存内容真相源，
+									// info 销毁时机由 tab 终关统一接管）
+									keepCurrentModel
 									options={{
 										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly || editorLocked),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排

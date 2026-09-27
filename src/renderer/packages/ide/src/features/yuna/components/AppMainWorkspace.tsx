@@ -15,8 +15,7 @@ import {
   useTransition,
   type RefObject,
 } from 'react';
-import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { Uri as MonacoUri } from 'monaco-editor';
+import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditorNS } from 'monaco-editor';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
@@ -164,7 +163,7 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { MAIN_ROOT_KEY, displayNameFor, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, displayNameFor, fileIdFor, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
 import type { EditorTab } from './editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
@@ -3565,6 +3564,101 @@ function AppMainWorkspaceInner() {
     onSend,
   });
 
+  /** 各组面板的文件内容缓存（tabId → 磁盘读取快照；仅作共享模型的创建初值，编辑缓冲以模型本体为准） */
+  const [tabFileContents, setTabFileContents] = useState<Map<string, string>>(() => new Map());
+  const tabContentLoadingRef = useRef<Set<string>>(new Set());
+  /** 面板内容读取失败冷却（tabId → 失败时间戳；冷却期内不重试，防失败渲染风暴） */
+  const tabContentFailAtRef = useRef<Map<string, number>>(new Map());
+  /** 各组常驻面板的 Monaco 实例登记（groupId → 编辑器；焦点切换时同步全局引用） */
+  const groupMonacoEditorsRef = useRef<Map<string, MonacoEditorNS.IStandaloneCodeEditor>>(new Map());
+
+  /** 各 tab 最近保存/加载的缓冲版本号：脏标记基线（撤销回存点 alternativeVersionId 回落自动清脏） */
+  const tabSavedVersionRef = useRef<Map<string, number>>(new Map());
+  /** tab → 共享模型 uri 串（按归属根拼接，与面板 modelUri 同源） */
+  const modelUriForTab = useCallback(
+    (tab: { filePath: string; rootKey?: string } | undefined): string | null => {
+      if (!tab?.filePath?.trim()) {
+        return null;
+      }
+      const folder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
+      const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, tab.filePath);
+      return url ? MonacoUri.parse(url).toString() : null;
+    },
+    [folders, workspace],
+  );
+  /** 按共享模型解析 tab 当前缓冲（内容真相源；无模型返回 null 走既有单值链路） */
+  const resolveGroupModel = useCallback(
+    (tabId: string): MonacoEditorNS.ITextModel | null => {
+      const tab = openTabs.find((tb) => tb.id === tabId);
+      const uri = modelUriForTab(tab);
+      if (!uri) {
+        return null;
+      }
+      return MonacoEditorNs.getModel(MonacoUri.parse(uri));
+    },
+    [openTabs, modelUriForTab],
+  );
+  /** 保存成功后登记缓冲保存版本号（脏标记回存基线，下次脏判定以此为锚） */
+  const markTabSavedVersion = useCallback(
+    (tabId: string) => {
+      const model = resolveGroupModel(tabId);
+      if (model) {
+        tabSavedVersionRef.current.set(tabId, model.getAlternativeVersionId());
+      }
+    },
+    [resolveGroupModel],
+  );
+  /** 外部内容写回共享模型（磁盘刷新/还原语义）：未编辑缓冲才覆盖并重置保存基线，防清掉未保存修改 */
+  const writeModelFromDisk = useCallback(
+    (relPath: string, rootKey: string | undefined, content: string, opts?: { force?: boolean }) => {
+      const folder = rootKey && rootKey !== MAIN_ROOT_KEY ? folders.find((f) => f.rootKey === rootKey) : null;
+      const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
+      if (!url) {
+        return;
+      }
+      const model = MonacoEditorNs.getModel(MonacoUri.parse(url));
+      if (!model || model.getValue() === content) {
+        return;
+      }
+      const tabId = fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
+      if (opts?.force !== true) {
+        // info 脏保护：缓冲版本偏离保存基线（有未保存修改）时不覆盖
+        const saved = tabSavedVersionRef.current.get(tabId);
+        if (saved != null && model.getAlternativeVersionId() !== saved) {
+          return;
+        }
+      }
+      model.setValue(content);
+      tabSavedVersionRef.current.set(tabId, model.getAlternativeVersionId());
+      // info 外部内容即干净态：同步清 dirty 与 draft（还原/刷新语义）
+      setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, dirty: false, draft: undefined } : t)));
+    },
+    [folders, workspace, setOpenTabs],
+  );
+  /** tab 终关资源释放：清内容缓存与保存基线，延迟销毁共享模型（等编辑器实例卸载后再释放） */
+  const releaseClosedTabResources = useCallback(
+    (tabId: string) => {
+      const tab = openTabs.find((tb) => tb.id === tabId);
+      setTabFileContents((m) => {
+        if (!m.has(tabId)) {
+          return m;
+        }
+        const next = new Map(m);
+        next.delete(tabId);
+        return next;
+      });
+      tabSavedVersionRef.current.delete(tabId);
+      tabContentFailAtRef.current.delete(tabId);
+      const uri = modelUriForTab(tab);
+      if (uri) {
+        window.setTimeout(() => {
+          MonacoEditorNs.getModel(MonacoUri.parse(uri))?.dispose();
+        }, 0);
+      }
+    },
+    [openTabs, modelUriForTab],
+  );
+
   const {
     onLoadFile,
     onSaveFile,
@@ -3627,6 +3721,10 @@ function AppMainWorkspaceInner() {
     setEditorTerminalVisible,
     setTerminalMenuOpen,
     editorGroups: editorGroupsApi,
+    resolveGroupModel,
+    onTabSaved: markTabSavedVersion,
+    writeGroupModel: writeModelFromDisk,
+    onTabClosed: releaseClosedTabResources,
     enablePreview: editorSettings?.enablePreview ?? false,
   });
 
@@ -4657,19 +4755,28 @@ function AppMainWorkspaceInner() {
       if (tabRel !== rel.trim().replace(/\\/g, '/') || tabRoot !== rootKey) {
         return { handled: false, count: 0 };
       }
-      const applied = fn(editorValue);
+      // info 内容真相源：分组布局读共享模型缓冲，单值缓冲仅无模型回退
+      const sourceBuffer = resolveGroupModel(activeTab.id)?.getValue() ?? editorValue;
+      const applied = fn(sourceBuffer);
       if (applied.count === 0) {
         return { handled: true, count: 0 };
       }
       setEditorValue(applied.text);
       const fp = activeTab.filePath.trim();
-      // info 与编辑器输入同语义：置 dirty 并写 draft（切页恢复，保存链路落盘）
+      // info 替换结果写回共享模型：分组面板显示与保存链路都消费模型内容（setValue 经 onChange 自动置脏）
+      const targetModel = resolveGroupModel(activeTab.id);
+      if (targetModel) {
+        targetModel.setValue(applied.text);
+      }
+      // info 置脏登记：有模型时模型即缓冲无需草稿，无模型回退草稿（切页恢复，保存链路落盘）
       setOpenTabs((prev) =>
-        prev.map((tab) => (tab.filePath === fp ? { ...tab, dirty: true, draft: applied.text } : tab)),
+        prev.map((tab) =>
+          tab.filePath === fp ? (targetModel ? { ...tab, dirty: true } : { ...tab, dirty: true, draft: applied.text }) : tab,
+        ),
       );
       return { handled: true, count: applied.count };
     },
-    [openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs],
+    [openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs, resolveGroupModel],
   );
 
   /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位） */
@@ -6216,14 +6323,6 @@ function AppMainWorkspaceInner() {
     editorCenterPlanMarkdown,
   ]);
 
-  /** 各组面板的文件内容缓存（tabId → 磁盘内容；编辑缓冲走 tab.draft 不经此缓存） */
-  const [tabFileContents, setTabFileContents] = useState<Map<string, string>>(() => new Map());
-  const tabContentLoadingRef = useRef<Set<string>>(new Set());
-  /** 面板内容读取失败冷却（tabId → 失败时间戳；冷却期内不重试，防失败渲染风暴） */
-  const tabContentFailAtRef = useRef<Map<string, number>>(new Map());
-  /** 各组常驻面板的 Monaco 实例登记（groupId → 编辑器；焦点切换时同步全局引用） */
-  const groupMonacoEditorsRef = useRef<Map<string, MonacoEditorNS.IStandaloneCodeEditor>>(new Map());
-
   /** 组面板内容异步读取（按 tab 只读一次；非焦点组面板显示该组自己活动 tab 的文件内容） */
   const loadTabContent = useCallback(
     (tabId: string, relPath: string, rootKey?: string) => {
@@ -6276,8 +6375,7 @@ function AppMainWorkspaceInner() {
   /**
    * 组感知激活（组焦点语义）：各组常驻面板，激活仅切焦点 + 同步全局缓冲
    * （保存/Agent 链路消费 filePath/editorValue 单值，需跟随焦点组的活动 tab）。
-   * info 无任何缓冲（草稿/tabFileContents 均空）时不清空全局缓冲，改走异步读盘
-   * info 填充 tabFileContents（面板经 paneValue 回落链显示），避免失焦组内容被清空。
+   * info 全局缓冲同步以共享模型为内容真相源，无模型时回落草稿/缓存/读盘。
    */
   const activateGroupInWorkspace = useCallback(
     (groupId: string) => {
@@ -6291,18 +6389,23 @@ function AppMainWorkspaceInner() {
         return;
       }
       pendingEditorHighlightRangeRef.current = null;
-      // info 全局桥接 tab 跟随焦点组：保存/Agent 链路与镜像缓冲 effect 消费全局单值，
-      // info 切组后必须同步，否则镜像把旧焦点内容写错缓存位（拆分组内容丢失根因）
+      // info 全局桥接 tab 跟随焦点组：保存/Agent 链路消费全局单值，切组后必须同步
       setActiveTabId(tabId);
       setFilePath(tab.filePath);
-      const buffered = typeof tab.draft === 'string' ? tab.draft : tabFileContents.get(tabId);
-      if (typeof buffered === 'string') {
-        setEditorValue(buffered);
+      // info 内容真相源：共享模型缓冲优先（模型本体即未保存内容），无模型回落草稿/缓存/读盘
+      const bufferedModel = resolveGroupModel(tabId);
+      if (bufferedModel) {
+        setEditorValue(bufferedModel.getValue());
       } else {
-        loadTabContent(tabId, tab.filePath, tab.rootKey);
+        const buffered = typeof tab.draft === 'string' ? tab.draft : tabFileContents.get(tabId);
+        if (typeof buffered === 'string') {
+          setEditorValue(buffered);
+        } else {
+          loadTabContent(tabId, tab.filePath, tab.rootKey);
+        }
       }
     },
-    [editorGroupsApi, openTabs, activeTabId, tabFileContents, loadTabContent, monacoEditorRef, pendingEditorHighlightRangeRef, setFilePath, setEditorValue, setActiveTabId],
+    [editorGroupsApi, openTabs, activeTabId, tabFileContents, loadTabContent, resolveGroupModel, monacoEditorRef, pendingEditorHighlightRangeRef, setFilePath, setEditorValue, setActiveTabId],
   );
 
   /** 组感知 tab 激活（切组焦点 + 组内激活 + 既有加载链路） */
@@ -6423,37 +6526,45 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, onCloseTabInGroup, openTabs],
   );
 
-  /** 各组面板内容变更：基线比较写该 tab 的 draft/dirty；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
+  /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
   const onGroupEditorValueChange = useCallback(
     (groupId: string, tabId: string, value: string, isFocused: boolean) => {
-      // info 基线取该 tab 内容缓存：缓存未就绪时的失焦回显（拆分/切焦点瞬间的空值串扰）
-      // info 不得落草稿，否则空串被固化、面板永久空白（monaco value prop 回显触发 onChange）
-      const baseline = tabFileContents.get(tabId);
-      setOpenTabs((prev) =>
-        prev.map((t) => {
-          if (t.id !== tabId) return t;
-          if (baseline === undefined && !isFocused) {
-            return t;
-          }
-          if (t.draft === value) return t;
-          // info 内容与基线一致（保存落盘回显/撤销回已存内容）：清脏清草稿，保持非 dirty 即无 draft
-          if (value === baseline) {
-            return t.dirty || typeof t.draft === 'string' ? { ...t, dirty: false, draft: undefined } : t;
-          }
-          return { ...t, dirty: true, draft: value };
-        }),
-      );
+      // info 脏标记（textFileEditorModel 语义）：当前缓冲版本号与最近保存基线比较；
+      // info 撤销回保存点版本号自动回落 → 自动清脏；基线缺失（尚未登记）跳过脏同步
+      const model = groupMonacoEditorsRef.current.get(groupId)?.getModel();
+      const saved = tabSavedVersionRef.current.get(tabId);
+      if (model && saved != null) {
+        const isDirty = model.getAlternativeVersionId() !== saved;
+        setOpenTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== tabId) {
+              return t;
+            }
+            if (t.dirty === isDirty && t.draft === undefined) {
+              return t;
+            }
+            // info 模型本体即未保存缓冲，不写草稿副本；dirty 仅由版本比较驱动
+            return { ...t, dirty: isDirty, draft: undefined };
+          }),
+        );
+      }
       if (isFocused && value !== editorValue) {
         setEditorValue(value);
       }
     },
-    [setOpenTabs, setEditorValue, editorValue, tabFileContents],
+    [setOpenTabs, setEditorValue, editorValue],
   );
 
   /** 各组面板 Monaco 挂载：登记组实例；焦点组走通用初始化并接管全局编辑器引用 */
   const onGroupMonacoMount = useCallback(
     (groupId: string) => (ed: MonacoEditorNS.IStandaloneCodeEditor, _monacoNs: typeof import('monaco-editor')) => {
       groupMonacoEditorsRef.current.set(groupId, ed);
+      // info 初始保存基线：新模型版本号即干净态锚点（已有模型沿用当前版本，编辑起始点即基线）
+      const mountedTabId = editorGroupsApi.getGroup(groupId)?.activeTabId ?? null;
+      const mountedModel = ed.getModel();
+      if (mountedTabId && mountedModel && !tabSavedVersionRef.current.has(mountedTabId)) {
+        tabSavedVersionRef.current.set(mountedTabId, mountedModel.getAlternativeVersionId());
+      }
       if (groupId === editorGroupsApi.activeGroupId) {
         // info 焦点组：通用挂载初始化（dispose/语言智能/重绑计数）+ 全局引用接管
         onMonacoMount(ed);
@@ -6464,25 +6575,6 @@ function AppMainWorkspaceInner() {
     },
     [editorGroupsApi, onMonacoMount],
   );
-
-  // info 全局缓冲镜像：全局 editorValue 是「焦点组活动 tab 内容」的镜像，随时回写进
-  // info tabFileContents，失焦后各组常驻面板按 tab 自读不丢内容。路径不匹配（切页过渡期）
-  // info 时跳过镜像，避免旧内容串写进新 tab
-  const focusedBridgeTab = activeTabId ? openTabs.find((tb) => tb.id === activeTabId) : undefined;
-  useEffect(() => {
-    if (!activeTabId || !focusedBridgeTab) {
-      return;
-    }
-    if (focusedBridgeTab.filePath?.trim() !== filePath.trim()) {
-      return;
-    }
-    // info 失败占位不镜像：主编辑器读取失败会置空全局缓冲（loadError 标记），此时镜像会把
-    // info 空串固化进缓存，后续面板经缓存回落链永久空白
-    if (editorValue === '' && focusedBridgeTab.loadError === true) {
-      return;
-    }
-    setTabFileContents((m) => (m.get(activeTabId) === editorValue ? m : new Map(m).set(activeTabId, editorValue)));
-  }, [activeTabId, focusedBridgeTab, filePath, editorValue]);
 
   /** LSP 跳转落点打开（definition/import）：三参适配 openFileInTab，参考项目按归属 rootKey 打开 */
   const openFileAtLocation = useCallback(
@@ -6519,24 +6611,24 @@ function AppMainWorkspaceInner() {
           // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
           const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
           const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
-          let paneValue =
-            typeof tab.draft === 'string'
-              ? tab.draft
-              : (tabFileContents.get(tabId) ?? (isFocused ? editorValue : ''));
-          // info 共享模型兜底：同 path 跨组共享同一 model，模型本体是内容真相源；缓存未就绪的
-          // info 瞬态取模型现内容，防止空串经 value prop 推送清空共享模型（多组同时空白根因）
-          if (paneValue === '' && typeof tab.draft !== 'string') {
-            const groupModel = groupMonacoEditorsRef.current.get(groupId)?.getModel();
-            // info 仅在模型 uri（monaco 归一化后）与目标文件一致时兜底，防切换瞬态取到上一文件内容
-            if (groupModel && modelUrl && groupModel.getValue() !== '' && groupModel.uri.toString() === MonacoUri.parse(modelUrl).toString()) {
-              paneValue = groupModel.getValue();
-            }
-          }
-          // info 无草稿且无缓存的 tab 一律预读磁盘（含焦点组）：保证失焦瞬间 paneValue 必命中缓存，
-          // info 不回落空串清空面板（每组面板打开即持有自身内容缓冲，切换焦点不丢内容）
-          if (typeof tab.draft !== 'string' && !tabFileContents.has(tabId)) {
+          const modelUrlStr = modelUrl ?? fp.replace(/\\/g, '/');
+          const existingModel = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
+          // info 内容未就绪不挂面板：无模型且无缓存时先读盘，防止空串作创建初值生成毒模型
+          // info（模型建立后本链即按模型自持，缓存到达也无法再写入内容）
+          if (!existingModel && !tabFileContents.has(tabId)) {
             loadTabContent(tabId, fp, tab.rootKey);
+            return null;
           }
+          // info 内容真相源（共享模型语义）：模型已存在时 value 传 undefined，
+          // info 缓冲由模型自持（空串/旧值推送会整段替换清空跨组共享模型）；模型缺失时以缓存作创建初值
+          const paneDiff = isFocused ? activeEditorInlineDiff : null;
+          const paneValue = existingModel
+            ? // info DiffEditor 的 modified 侧不可为 undefined（库会按空串整段替换清空模型）：
+              // info diff 打开瞬间物化模型快照传入（diff 只读展示，不会反写模型）
+              paneDiff
+              ? existingModel.getValue()
+              : undefined
+            : tabFileContents.get(tabId) ?? '';
           return (
             <EditorPane
               key={groupId}
@@ -6556,7 +6648,7 @@ function AppMainWorkspaceInner() {
               activeEditorInlineDiff={isFocused ? activeEditorInlineDiff : null}
               monacoChromeTheme={monacoChromeTheme}
               monacoOriginalDocumentPath={isFocused ? monacoOriginalDocumentPath : ''}
-              monacoDocumentPath={modelUrl ?? fp.replace(/\\/g, '/')}
+              monacoDocumentPath={modelUrlStr}
               editorValue={paneValue}
               onEditorValueChange={(value) => onGroupEditorValueChange(groupId, tabId, value, isFocused)}
               onMonacoMount={onGroupMonacoMount(groupId)}
@@ -6616,7 +6708,6 @@ function AppMainWorkspaceInner() {
       activeEditorInlineDiff,
       monacoChromeTheme,
       monacoOriginalDocumentPath,
-      editorValue,
       onMonacoDiffMount,
       editorSettings,
       modelPickerItems,
