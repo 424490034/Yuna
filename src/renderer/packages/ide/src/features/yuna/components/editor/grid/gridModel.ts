@@ -130,7 +130,10 @@ function insertSibling(
 	const next = cloneBranch(branch);
 	const insertAt = insertBefore ? refIndex : refIndex + 1;
 	next.children.splice(insertAt, 0, newLeaf);
-	applySizing(next.children, refIndex, insertAt, sizing);
+	// splice 后参考叶索引偏移：insertBefore 时新叶占据 refIndex，参考叶后移一位，
+	// 仍用旧索引会把新叶（size 0）当参考叶求半，导致新组零尺寸溢出叠画
+	const refIndexAfter = insertBefore ? refIndex + 1 : refIndex;
+	applySizing(next.children, refIndexAfter, insertAt, sizing);
 	return next;
 }
 
@@ -153,10 +156,11 @@ function replaceAtPath(
 	return next;
 }
 
-/** 根仅剩单分支子节点时提升该子节点为根 */
+/** 根仅剩单分支子节点时提升该子节点为根（继承根份额，防份额语义悬空） */
 function promoteSingleBranchRoot(branch: GridBranch): GridBranch {
 	if (branch.children.length === 1 && branch.children[0].type === 'branch') {
-		return branch.children[0];
+		const only = branch.children[0];
+		return { ...only, size: branch.size };
 	}
 	return branch;
 }
@@ -191,11 +195,14 @@ export function addView(
 	// 无同向祖先：用同向 wrapper 包裹参考叶（替换参考叶自身位置）
 	const wrapped = replaceAtPath(root, path, (n) => {
 		if (n.type !== 'leaf') return n;
+		// info 参考叶归一化为 1：子节点尺寸是 wrapper 内相对份额（须和为 1），
+		// info 直接携带旧上下文份额会让 split 后同级 flex-grow 总和小于 1，分支填不满留白
+		const normalized: GridLeaf = { ...n, size: 1 };
 		const wrapper: GridBranch = {
 			type: 'branch',
 			orientation: wantOrientation,
 			size: n.size,
-			children: insertBefore ? [newLeaf, { ...n }] : [{ ...n }, newLeaf],
+			children: insertBefore ? [newLeaf, normalized] : [normalized, newLeaf],
 		};
 		applySizing(wrapper.children, insertBefore ? 1 : 0, insertBefore ? 0 : 1, sizing);
 		return wrapper;
@@ -240,10 +247,11 @@ export function removeView(root: GridBranch, id: string): GridBranch | null {
 	return result;
 }
 
-/** 分支仅剩单子且该子为 branch 时提升子节点，否则原样返回 */
+/** 分支仅剩单子时塌缩为该子（继承分支槽位份额：子节点份额是分支内相对语义，塌缩后随槽位失效） */
 function collapseSingleBranch(branch: GridBranch): GridBranch | GridLeaf {
-	if (branch.children.length === 1 && branch.children[0].type === 'branch') {
-		return branch.children[0];
+	if (branch.children.length === 1) {
+		const only = branch.children[0];
+		return { ...only, size: branch.size };
 	}
 	return branch;
 }

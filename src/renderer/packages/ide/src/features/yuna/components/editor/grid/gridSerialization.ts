@@ -97,5 +97,20 @@ export function deserializeGrid(raw: unknown): GridBranch | null {
 	if (raw.orientation !== 'horizontal' && raw.orientation !== 'vertical') return null;
 	const root = parseNode(raw.root);
 	if (!root || root.type !== 'branch') return null;
-	return root;
+	return normalizeSizes(root);
+}
+
+/** 递归归一化各分支子节点份额和为 1（治愈历史持久化数据中的坏份额，flex-grow 总和不足会留白） */
+function normalizeSizes(node: GridBranch): GridBranch;
+function normalizeSizes(node: GridNode): GridNode;
+function normalizeSizes(node: GridNode): GridNode {
+	if (node.type === 'leaf') return node;
+	const children = node.children.map(normalizeSizes);
+	const sum = children.reduce((acc, c) => acc + c.size, 0);
+	if (sum > 0 && Math.abs(sum - 1) > 1e-9) {
+		for (const c of children) {
+			c.size = c.size / sum;
+		}
+	}
+	return { ...node, children };
 }
