@@ -99,6 +99,9 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 	/** 激活组（仅切焦点，不加载内容——内容加载由上层 glue 注入；登记组级 MRU） */
 	const activateGroup = useCallback(
 		(groupId: string) => {
+			// info 立即同步焦点 ref：同一事件批内后续写入（setActiveTabId 等）依赖最新焦点组，
+			// info 等渲染期同步会滞后一个状态周期，批内调用全落旧组
+			groupIdRef.current = groupId;
 			touchGroupMru(groupId);
 			setActiveGroupId(groupId);
 		},
@@ -106,21 +109,23 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 	);
 
 	/**
-	 * 写 tab 归属组的 activeTabId 并置顶 mru。
-	 * info 按 tab 真实所属组定点写（函数式取最新组状态），不绑当前焦点组——
-	 * info 切组瞬间激活 setState 尚未落地，闭包 activeGroupId 滞后会错写旧组导致内容串联。
+	 * 写活动组的 activeTabId 并置顶 mru（tab 必须属于活动组才写入）。
+	 * info 写入恒为组作用域（activeEditor 是组内状态）：同一 tab 可被多组持有（拆分复制），
+	 * info 禁止按 tabId 反查归属组——反查恒命中组数组靠前的组，切焦点时会把其他组的活动 tab 拉走。
 	 */
 	const setActiveTabId = useCallback((tabId: string | null) => {
 		setGroups((prev) => {
-			if (tabId == null) {
-				// info 清空 activeTab：写当前焦点组（组 id 经 ref 取最新，避免闭包滞后）
-				const focus = groupIdRef.current;
-				return prev.map((g) => (g.id === focus ? { ...g, activeTabId: null } : g));
+			// info 焦点组 id 经 ref 取最新（组激活后同一事件批内立即调用时渲染尚未落地）
+			const focus = groupIdRef.current;
+			const focusGroup = prev.find((g) => g.id === focus);
+			if (!focusGroup || (tabId != null && !focusGroup.tabIds.includes(tabId))) {
+				return prev;
 			}
-			const owner = prev.find((g) => g.tabIds.includes(tabId));
-			if (!owner) return prev;
 			return prev.map((g) => {
-				if (g.id !== owner.id) return g;
+				if (g.id !== focus) return g;
+				if (tabId == null) {
+					return { ...g, activeTabId: null };
+				}
 				const mru = [tabId, ...g.mru.filter((t) => t !== tabId)];
 				return { ...g, activeTabId: tabId, mru };
 			});
@@ -188,6 +193,8 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			}
 			// 活动组被删：焦点回退接管组
 			if (groups.length > 1 && activeGroupId === groupId && takeoverId) {
+				// info 立即同步焦点 ref（同 activateGroup：批内后续写入依赖最新焦点组）
+				groupIdRef.current = takeoverId;
 				touchGroupMru(takeoverId);
 				setActiveGroupId(takeoverId);
 			}
@@ -283,8 +290,18 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				});
 				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
 			});
+			// info 空组销毁且被删组是活动组：焦点回退 MRU 次组（removeGroup 同语义）。
+			// info 缺失回退会让 activeGroupId 悬空指向已销毁组，后续打开/激活全部静默落空
+			if (willDropGroup && activeGroupId === groupId) {
+				const takeoverId = takeoverGroupOf(groupId, groups);
+				if (takeoverId) {
+					groupIdRef.current = takeoverId;
+					touchGroupMru(takeoverId);
+					setActiveGroupId(takeoverId);
+				}
+			}
 		},
-		[groups, closeEmptyGroups]
+		[groups, closeEmptyGroups, activeGroupId, takeoverGroupOf, touchGroupMru]
 	);
 
 	/** 移动编辑器到目标组（groupId 指定或按 direction 新建）；焦点跟随目标组，源组移空自动回收（VS Code moveEditor 语义） */
@@ -341,6 +358,8 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 	/** 激活某组某编辑器（含组焦点切换，登记组级 MRU） */
 	const setActiveEditor = useCallback(
 		(groupId: string, tabId: string) => {
+			// info 立即同步焦点 ref（同 activateGroup：批内后续写入依赖最新焦点组）
+			groupIdRef.current = groupId;
 			touchGroupMru(groupId);
 			setActiveGroupId(groupId);
 			setGroups((prev) =>
@@ -426,8 +445,10 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			activeId: string
 		) => {
 			setGroups(restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] })));
-			setActiveGroupId(activeId);
-			touchGroupMru(activeId);
+			// info 活动组防御：持久化快照可能携带已销毁组 id（历史悬空残留），不在恢复列表则回退首组
+			const effectiveActiveId = restored.some((g) => g.id === activeId) ? activeId : restored[0]?.id ?? INITIAL_GROUP_ID;
+			setActiveGroupId(effectiveActiveId);
+			touchGroupMru(effectiveActiveId);
 			const maxSeq = restored.reduce((acc, g) => {
 				const m = /^g(\d+)$/.exec(g.id);
 				return m ? Math.max(acc, Number(m[1])) : acc;
@@ -464,8 +485,17 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				});
 				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
 			});
+			// info 空组销毁且被删组是活动组：焦点回退 MRU 次组（removeGroup 同语义，防活动组悬空）
+			if (willDropGroup && activeGroupId === groupId) {
+				const takeoverId = takeoverGroupOf(groupId, groups);
+				if (takeoverId) {
+					groupIdRef.current = takeoverId;
+					touchGroupMru(takeoverId);
+					setActiveGroupId(takeoverId);
+				}
+			}
 		},
-		[groups, closeEmptyGroups]
+		[groups, closeEmptyGroups, activeGroupId, takeoverGroupOf, touchGroupMru]
 	);
 
 	/** 批量关闭：保留目标与 pinned tab，关闭组内其他（右键菜单 Close Others） */
