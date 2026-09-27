@@ -42,6 +42,21 @@ export interface OpenEditorOpts {
 	preview?: boolean;
 }
 
+/**
+ * 预览替换判定（纯函数，hook 与 glue 共用防条件漂移）：
+ * 预览态打开且组内存在旧预览（非 pinned、非目标自身）时返回被替换的旧预览 tab id，否则 null。
+ * 目标 tab 已在组内时不发生替换（激活语义，旧预览保留为常规 tab）。
+ */
+export function computeReplacedPreview(g: EditorGroupModel, tabId: string, preview: boolean): string | null {
+	if (!preview) return null;
+	const oldPreview = g.previewTabId ?? null;
+	if (oldPreview == null || oldPreview === tabId) return null;
+	if (!g.tabIds.includes(oldPreview)) return null;
+	if ((g.pinnedTabIds ?? []).includes(oldPreview)) return null;
+	if (g.tabIds.includes(tabId)) return null;
+	return oldPreview;
+}
+
 /** 服务构造参数 */
 interface UseEditorGroupsCoreParams {
 	/** tab 对象池（仅用于类型引用，服务内部按 id 操作） */
@@ -207,21 +222,16 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		setGroups((prev) =>
 			prev.map((g) => {
 				if (g.id !== groupId) return g;
-				const pinned = g.pinnedTabIds ?? [];
 				const exists = g.tabIds.includes(tabId);
-				const oldPreview = g.previewTabId ?? null;
-				const replacePreview =
-					opts?.preview === true &&
-					oldPreview != null &&
-					oldPreview !== tabId &&
-					g.tabIds.includes(oldPreview) &&
-					!pinned.includes(oldPreview);
+				const replaced = computeReplacedPreview(g, tabId, opts?.preview === true);
 				const tabIds = exists
 					? g.tabIds
-					: replacePreview
-						? [...g.tabIds.filter((t) => t !== oldPreview), tabId]
+					: replaced
+						? [...g.tabIds.filter((t) => t !== replaced), tabId]
 						: [...g.tabIds, tabId];
-				const mru = [tabId, ...g.mru.filter((t) => t !== tabId)];
+				// 被替换预览同步移出 mru：残留会让后续关闭回退 activeTabId 时命中悬空 id（幽灵编辑器根因）
+				const mruBase = replaced ? g.mru.filter((t) => t !== replaced) : g.mru;
+				const mru = [tabId, ...mruBase.filter((t) => t !== tabId)];
 				return {
 					...g,
 					tabIds,
@@ -285,8 +295,10 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				const next = prev.map((g) => {
 					if (g.id !== groupId) return g;
 					const mru = g.mru.filter((t) => t !== tabId);
-					const activeTabId = g.activeTabId === tabId ? (mru[0] ?? null) : g.activeTabId;
-					return { ...g, tabIds: g.tabIds.filter((t) => t !== tabId), mru, activeTabId };
+					// 活动回退限定组内剩余成员：mru 悬空残留不得成为 activeTabId（幽灵编辑器防御）
+					const activeTabId =
+						g.activeTabId === tabId ? (mru.find((t) => tabIds.includes(t)) ?? null) : g.activeTabId;
+					return { ...g, tabIds, mru, activeTabId };
 				});
 				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
 			});

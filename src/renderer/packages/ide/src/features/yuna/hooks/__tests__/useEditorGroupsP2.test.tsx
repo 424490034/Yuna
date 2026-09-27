@@ -36,6 +36,40 @@ describe('P2：pin / 预览态（组服务层）', () => {
 		expect(groups.result.current.getGroup('g1')?.previewTabId).toBe('tab:b');
 	});
 
+	it('预览替换同步清 mru：被替换 tab 不得残留在 mru（幽灵编辑器根因）', () => {
+		const { groups } = setup([mkTab('tab:a')]);
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a', { preview: true });
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:b', { preview: true });
+		});
+		// a 被替换出组后 mru 只剩 b
+		expect(groups.result.current.getGroup('g1')?.mru).toEqual(['tab:b']);
+		// 关闭 b（组内最后 tab）：activeTabId 回退不得命中悬空的 a
+		act(() => {
+			groups.result.current.removeEditorFromGroup('g1', 'tab:b');
+		});
+		expect(groups.result.current.getGroup('g1')?.activeTabId).toBeNull();
+		expect(groups.result.current.getGroup('g1')?.mru).toEqual([]);
+	});
+
+	it('removeEditorFromGroup 活动回退限定 tabIds 成员（mru 悬空防御）', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+		});
+		// 关闭 b：a 仍在组内，回退命中 a
+		act(() => {
+			groups.result.current.removeEditorFromGroup('g1', 'tab:b');
+		});
+		expect(groups.result.current.getGroup('g1')?.activeTabId).toBe('tab:a');
+		expect(groups.result.current.getGroup('g1')?.mru).toEqual(['tab:a']);
+	});
+
 	it('pinned tab 不被预览替换', () => {
 		const { groups } = setup([mkTab('tab:a')]);
 		act(() => {

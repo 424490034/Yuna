@@ -15,7 +15,7 @@ import {
 	type EditorInlineDiffState,
 	type EditorPtySession,
 } from '../hooks/useEditorTabs';
-import type { EditorGroupsCoreApi } from './useEditorGroups';
+import { computeReplacedPreview, type EditorGroupsCoreApi } from './useEditorGroups';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 
 export type AgentConversationFileOpenOptions = {
@@ -539,16 +539,29 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					},
 				];
 			});
-			if (background) {
-				// info 后台打开：仅登记池，不激活（组登记由激活路径统一处理）
-				if (editorGroups) {
-					editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
-				}
-				return;
+			// info 预览替换同步判定（与 openEditorInGroup 共用同一 helper，防条件漂移）：
+			// info 被替换预览若已脏则先转正保留（脏编辑器不因替换丢弃），干净则开打后按终关语义出池
+			const targetGroup = editorGroups ? editorGroups.getGroup(editorGroups.activeGroupId) : null;
+			const replacedPreviewId = targetGroup ? computeReplacedPreview(targetGroup, tid, previewMode) : null;
+			const replacedTabDirty = replacedPreviewId
+				? (openTabs.find((t2) => t2.id === replacedPreviewId)?.dirty ?? false)
+				: false;
+			if (replacedPreviewId && replacedTabDirty && editorGroups) {
+				editorGroups.keepEditor(editorGroups.activeGroupId, replacedPreviewId);
 			}
-			// info 组感知打开：登记到活动组并激活（组 activeTabId 经桥接生效）
 			if (editorGroups) {
+				// info 组感知打开：登记到活动组并激活（组 activeTabId 经桥接生效）；后台打开同链路仅不激活全局单值
 				editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
+			}
+			if (replacedPreviewId && !replacedTabDirty) {
+				// info 被替换干净预览终关：出池 + 释放共享模型与缓存 + 清 inline diff 状态
+				// info 池残留会阻挡空态引导判定并令组内 mru 回退命中悬空 id（幽灵编辑器根因）
+				onTabClosed?.(replacedPreviewId);
+				setOpenTabs((prev) => prev.filter((t2) => t2.id !== replacedPreviewId));
+				setEditorInlineDiffState(replacedPreviewId.replace(/^tab:/, ''), null);
+			}
+			if (background) {
+				return;
 			}
 			setActiveTabId(tid);
 			setFilePath(rel);
@@ -594,6 +607,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setEditorValue,
 			editorGroups,
 			enablePreview,
+			openTabs,
+			onTabClosed,
 		]
 	);
 
