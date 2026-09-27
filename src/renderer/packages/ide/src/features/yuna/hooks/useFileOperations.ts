@@ -554,11 +554,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
 			}
 			if (replacedPreviewId && !replacedTabDirty) {
-				// info 被替换干净预览终关：出池 + 释放共享模型与缓存 + 清 inline diff 状态
-				// info 池残留会阻挡空态引导判定并令组内 mru 回退命中悬空 id（幽灵编辑器根因）
-				onTabClosed?.(replacedPreviewId);
-				setOpenTabs((prev) => prev.filter((t2) => t2.id !== replacedPreviewId));
-				setEditorInlineDiffState(replacedPreviewId.replace(/^tab:/, ''), null);
+				// info 跨组同 id 保护：路径派生 tab id 可被其他组同时持有（拆分复制），
+				// info 仅当除本组外无组再持有时才终关（出池 + 释放共享模型），否则仅本组引用随替换移除
+				const otherGroupHolds = editorGroups
+					? editorGroups.groups.some(
+							(g) => g.id !== editorGroups.activeGroupId && g.tabIds.includes(replacedPreviewId)
+						)
+					: false;
+				if (!otherGroupHolds) {
+					// info 被替换干净预览终关：出池 + 释放共享模型与缓存 + 清 inline diff 状态
+					// info 池残留会阻挡空态引导判定并令组内 mru 回退命中悬空 id（幽灵编辑器根因）
+					onTabClosed?.(replacedPreviewId);
+					setOpenTabs((prev) => prev.filter((t2) => t2.id !== replacedPreviewId));
+					setEditorInlineDiffState(replacedPreviewId.replace(/^tab:/, ''), null);
+				}
 			}
 			if (background) {
 				return;
