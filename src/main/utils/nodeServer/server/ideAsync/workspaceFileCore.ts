@@ -203,12 +203,14 @@ export function parseWorkspaceFileContent(
   configAbsPath: string,
 ): ParsedWorkspaceFile {
   let raw: unknown;
+  // info 剥离 UTF-8 BOM：Windows 记事本/PowerShell 写出的文件常带 BOM，JSON.parse 会因此失败
+  const clean = content.replace(/^\uFEFF/, '');
   try {
-    raw = JSON.parse(content);
+    raw = JSON.parse(clean);
   } catch {
     // info 容错重试：手工编辑常见残缺（注释/尾逗号）剥离后再 parse；仍失败才拒绝
     try {
-      raw = JSON.parse(stripTrailingCommas(stripJsonComments(content)));
+      raw = JSON.parse(stripTrailingCommas(stripJsonComments(clean)));
     } catch {
       return { ok: false, error: 'invalid-workspace-file' };
     }

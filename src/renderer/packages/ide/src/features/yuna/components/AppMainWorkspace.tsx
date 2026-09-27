@@ -3694,12 +3694,40 @@ function AppMainWorkspaceInner() {
       }
       // info 归一比较（大小写/分隔符/尾分隔符），相对路径按原串截取保留大小写
       const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-      const rootNorm = norm(workspace);
+      // info 主根解析：文件挂载多根工作区时 workspace 是 .yuna-workspace 配置文件路径，
+      // info 主根须取 folders 主条目 absPath；目录挂载时回落 workspace 本身（即主根目录）
+      const mainFolder = folders.find((f) => f.rootKey === MAIN_ROOT_KEY && f.absPath);
+      const mainRootAbs = (mainFolder?.absPath ?? workspace).replace(/[\\/]+$/, '');
+      const rootNorm = norm(mainRootAbs);
       const fileNorm = norm(absPath);
+      // info 参考根匹配：多根工作区下目标文件可能落在参考项目根内（最长前缀优先）
+      let refMatch: { rootKey: string; rel: string } | null = null;
+      for (const folder of folders) {
+        if (folder.exists === false || folder.rootKey === MAIN_ROOT_KEY || !folder.absPath) {
+          continue;
+        }
+        const folderNorm = norm(folder.absPath);
+        if (!fileNorm.startsWith(`${folderNorm}/`)) {
+          continue;
+        }
+        const rel = normalizeWorkspaceRelPath(absPath.slice(folder.absPath.replace(/[\\/]+$/, '').length + 1));
+        if (rel && !rel.startsWith('..')) {
+          refMatch = { rootKey: folder.rootKey, rel };
+          break;
+        }
+      }
       if (!fileNorm.startsWith(`${rootNorm}/`)) {
+        if (refMatch) {
+          void Promise.resolve(
+            openFileInTab(refMatch.rel, undefined, undefined, { rootKey: refMatch.rootKey }),
+          ).catch(() => {
+            // info 参考根文件打开失败静默降级（tab 加载自身已有错误态）
+          });
+          return true;
+        }
         return false;
       }
-      const originalRoot = workspace.replace(/[\\/]+$/, '');
+      const originalRoot = mainRootAbs;
       const rel = normalizeWorkspaceRelPath(absPath.slice(originalRoot.length + 1));
       if (!rel || rel.startsWith('..')) {
         return false;
@@ -3707,7 +3735,7 @@ function AppMainWorkspaceInner() {
       void openFileInTab(rel);
       return true;
     },
-    [workspace, openFileInTab],
+    [workspace, folders, openFileInTab],
   );
 
   /** 订阅跨窗口文件打开推送：主进程聚焦本窗口并推送目标文件绝对路径（editor 窗口归属语义） */
@@ -3724,20 +3752,25 @@ function AppMainWorkspaceInner() {
   }, [shell, openFileFromAbsPath]);
 
   /** 初始种子文件：新 editor 窗口承载项目时按 URL filePath 打开指定文件（workspace 就绪后消费一次） */
-  const initialSeedFileOpenedRef = useRef(false);
+  const initialSeedFileOpenedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialSeedFileOpenedRef.current || !workspace) {
+    if (!workspace || initialSeedFileOpenedRef.current) {
       return;
     }
-    initialSeedFileOpenedRef.current = true;
     let seedAbs = '';
     try {
       seedAbs = new URLSearchParams(window.location.search).get('filePath') ?? '';
     } catch {
       seedAbs = '';
     }
-    if (seedAbs) {
-      openFileFromAbsPath(seedAbs);
+    if (!seedAbs) {
+      initialSeedFileOpenedRef.current = 'none';
+      return;
+    }
+    const opened = openFileFromAbsPath(seedAbs);
+    // info 主根未命中且参考根列表未就绪时保持待重试（folders 异步就绪后依赖变化触发重跑）
+    if (opened) {
+      initialSeedFileOpenedRef.current = seedAbs;
     }
   }, [workspace, openFileFromAbsPath]);
 
@@ -6404,6 +6437,19 @@ function AppMainWorkspaceInner() {
     setTabFileContents((m) => (m.get(activeTabId) === editorValue ? m : new Map(m).set(activeTabId, editorValue)));
   }, [activeTabId, focusedBridgeTab, filePath, editorValue]);
 
+  /** LSP 跳转落点打开（definition/import）：三参适配 openFileInTab，参考项目按归属 rootKey 打开 */
+  const openFileAtLocation = useCallback(
+    (rel: string, line: number, rootKey?: string) => {
+      void openFileInTab(
+        rel,
+        line,
+        undefined,
+        rootKey && rootKey !== MAIN_ROOT_KEY ? { rootKey } : undefined
+      );
+    },
+    [openFileInTab]
+  );
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
@@ -6432,7 +6478,10 @@ function AppMainWorkspaceInner() {
           if (typeof tab.draft !== 'string' && !tabFileContents.has(tabId)) {
             loadTabContent(tabId, fp, tab.rootKey);
           }
-          const modelUrl = workspaceRelativeFileUrl(workspace, fp);
+          // info 参考项目 tab 按其归属根生成 model uri：主根拼接会指向不存在的路径，
+          // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
+          const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
+          const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
           return (
             <EditorPane
               key={groupId}
@@ -6463,7 +6512,9 @@ function AppMainWorkspaceInner() {
               setEditorPlanBuildModelId={setEditorPlanBuildModelId}
               awaitingReply={isFocused ? awaitingReply : false}
               workspaceRoot={workspace}
-              onOpenFileAtLocation={openFileInTab}
+              folders={folders}
+              tabRootKey={tab.rootKey ?? ''}
+              onOpenFileAtLocation={openFileAtLocation}
               editorLocked={!isFocused}
               // info 工具栏行所有组常驻渲染（面包屑+动作按钮占位）：切焦点行高稳定零闪烁，
               // info 非焦点组按钮禁用（editorLocked 联动），每组面包屑行均常驻
@@ -6518,7 +6569,8 @@ function AppMainWorkspaceInner() {
       setEditorPlanBuildModelId,
       awaitingReply,
       workspace,
-      openFileInTab,
+      folders,
+      openFileAtLocation,
       editorSingletonOverlay,
       onSelectTabInGroup,
       onCloseTabInGroup,

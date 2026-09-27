@@ -392,6 +392,25 @@ function resolveChannelTarget(
   return { folder, abs };
 }
 
+/** LSP 查询根解析结果：归属键 + 该根绝对路径 */
+type LspQueryRoot = { rootKey: string; absPath: string };
+
+/**
+ * 解析 LSP 查询目标根：rootKey 命中 folder 时用该 folder（参考项目跳转/hover 场景），
+ * 否则回落当前窗口主根。均不可用返回 null。
+ */
+function resolveLspQueryRoot(
+  folders: YunaFolder[],
+  root: string | null,
+  rootKey: string,
+): LspQueryRoot | null {
+  if (rootKey && rootKey !== MAIN_ROOT_KEY) {
+    const folder = folderByKey(folders, rootKey);
+    return folder ? { rootKey: folder.rootKey, absPath: folder.absPath } : null;
+  }
+  return root ? { rootKey: MAIN_ROOT_KEY, absPath: root } : null;
+}
+
 /** 登记工作区根目录并写入最近列表（去重置顶；resolve 规范化防脏路径落库），返回规范化后的根 */
 function updateRoot(rootRaw: string): string {
   const root = path.resolve(rootRaw);
@@ -2153,46 +2172,49 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, hits };
     }
 
-    // info LSP 诊断查询（agent 工具与问题面板数据源）
+    // info LSP 诊断查询（agent 工具与问题面板数据源；可选 rootKey 指向参考项目）
     case 'workspace:lsp:diagnostics': {
       const relPath = asString(argAt(args, 0));
-      if (!root || !relPath) {
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 1)));
+      if (!lspRoot || !relPath) {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const diagnostics = await lspService.diagnostics(root, relPath);
-        return { ok: true, diagnostics };
+        const diagnostics = await lspService.diagnostics(lspRoot.absPath, relPath);
+        return { ok: true, diagnostics, rootKey: lspRoot.rootKey };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     }
 
-    // info LSP 跳转定义
+    // info LSP 跳转定义（可选 rootKey 指向参考项目；响应回显归属 rootKey 供渲染层打开目标 tab）
     case 'workspace:lsp:definition': {
       const relPath = asString(argAt(args, 0));
       const line = Number(argAt(args, 1)) || 1;
       const character = Number(argAt(args, 2)) || 1;
-      if (!root || !relPath) {
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 3)));
+      if (!lspRoot || !relPath) {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const locations = await lspService.definition(root, relPath, line, character);
-        return { ok: true, locations };
+        const locations = await lspService.definition(lspRoot.absPath, relPath, line, character);
+        return { ok: true, locations, rootKey: lspRoot.rootKey };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     }
 
-    // info LSP 悬停提示
+    // info LSP 悬停提示（可选 rootKey 指向参考项目）
     case 'workspace:lsp:hover': {
       const relPath = asString(argAt(args, 0));
       const line = Number(argAt(args, 1)) || 1;
       const character = Number(argAt(args, 2)) || 1;
-      if (!root || !relPath) {
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 3)));
+      if (!lspRoot || !relPath) {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const hover = await lspService.hover(root, relPath, line, character);
+        const hover = await lspService.hover(lspRoot.absPath, relPath, line, character);
         return { ok: true, hover };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

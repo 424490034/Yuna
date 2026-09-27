@@ -21,7 +21,8 @@ import { IconRefresh } from '../common/icons';
 import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
-import { attachCtrlClickJump, disposeLspBridge, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import { attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 
@@ -63,8 +64,12 @@ export type EditorPaneProps = {
 	setEditorPlanBuildModelId: (value: string) => void;
 	awaitingReply: boolean;
 	workspaceRoot: string | null;
-	/** 跨文件导航回调（import/definition 跳转） */
-	onOpenFileAtLocation?: (relPath: string, line: number) => void;
+	/** 多根 folder 列表（LSP 桥参考项目文件归属解析） */
+	folders?: YunaFolder[];
+	/** 当前 tab 归属 rootKey（参考项目文件诊断/LSP 查询按其归属根发起） */
+	tabRootKey?: string;
+	/** 跨文件导航回调（import/definition 跳转）：rootKey 为跳转目标归属（参考项目文件打开其所在根） */
+	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
 	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
 	editorLocked?: boolean;
 	/** 是否渲染工具栏行（当前架构所有组常驻渲染以稳定行高，非焦点组动作按钮经 editorLocked 禁用） */
@@ -102,6 +107,8 @@ export const EditorPane = memo(function EditorPane({
 	setEditorPlanBuildModelId,
 	awaitingReply,
 	workspaceRoot,
+	folders,
+	tabRootKey,
 	onOpenFileAtLocation,
 	editorLocked = false,
 	showToolbar = true,
@@ -113,6 +120,15 @@ export const EditorPane = memo(function EditorPane({
 	const editorReadOnly = isMarkdownFile && markdownPaneMode === 'preview';
 	// Monaco 编辑器实例引用（LSP 桥与视图态存取共用）
 	const editorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
+	/** folders 实时引用：LSP 桥注册闭包经此读取最新多根列表（挂载早于 folders 异步到达） */
+	const foldersRef = useRef<YunaFolder[]>(folders);
+	foldersRef.current = folders;
+	/** workspaceRoot 实时引用：LSP 桥注册闭包经此读取最新主根 */
+	const workspaceRootRef = useRef<string>(workspaceRoot);
+	workspaceRootRef.current = workspaceRoot;
+	/** 跳转打开回调实时引用：LSP 桥注册闭包经此调用最新回调（避免冻结旧闭包） */
+	const onOpenFileAtLocationRef = useRef(onOpenFileAtLocation);
+	onOpenFileAtLocationRef.current = onOpenFileAtLocation;
 	// Monaco 命名空间引用（挂载回调第二参数）
 	const monacoNsRef = useRef<typeof import('monaco-editor') | null>(null);
 	// 视图态恢复跳过标记（首次挂载不恢复旧态）
@@ -158,8 +174,10 @@ export const EditorPane = memo(function EditorPane({
 					monaco: monacoNs,
 					// info 多面板常驻：LSP 动作路由到焦点编辑器（缺省用本面板实例）
 					getEditor: lspGetEditor ?? (() => editorRef.current),
-					getWorkspaceRoot: () => workspaceRoot ?? '',
-					onOpenLocation: onOpenFileAtLocation,
+					// info 经 ref 读实时值：注册早于 folders/workspace 回填，且避免冻结旧回调闭包
+					getWorkspaceRoot: () => workspaceRootRef.current ?? '',
+					getFolders: () => foldersRef.current ?? [],
+					onOpenLocation: (rel, line, rootKey) => onOpenFileAtLocationRef.current?.(rel, line, rootKey),
 				});
 			}
 			if (!restoreDoneRef.current && groupId && activeTabId) {
@@ -173,13 +191,13 @@ export const EditorPane = memo(function EditorPane({
 			attachCtrlClickJump(ed, monacoNs);
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, workspaceRoot, onOpenFileAtLocation, groupId, activeTabId, lspGetEditor]
+		[onMonacoMount, groupId, activeTabId, lspGetEditor]
 	);
 
-	// 卸载时清理 LSP 桥注册
+	// info 卸载仅清理本面板实例引用：LSP 桥为模块级会话单例（provider 全局路由焦点编辑器），
+	// info 任一面板卸载不得拆除全局桥（否则存活面板 hover/跳转全部失效）
 	useEffect(
 		() => () => {
-			disposeLspBridge();
 			editorRef.current = null;
 			monacoNsRef.current = null;
 		},
@@ -195,12 +213,12 @@ export const EditorPane = memo(function EditorPane({
 			return undefined;
 		}
 		const timer = window.setTimeout(() => {
-			void refreshDiagnostics(shellApi, monacoNs, editorRef.current, fp);
+			void refreshDiagnostics(shellApi, monacoNs, editorRef.current, fp, tabRootKey);
 		}, 600);
 		return () => {
 			window.clearTimeout(timer);
 		};
-	}, [filePath, editorValue, workspaceRoot]);
+	}, [filePath, editorValue, workspaceRoot, tabRootKey]);
 
 	return (
 		<>
