@@ -437,81 +437,89 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		[touchGroupMru]
 	);
 
+	/** 批量关闭统一收口：按 keep 集合裁剪组内 tab；keep 为空且非最后一组时自动销毁该组（closeEmptyGroups 语义，grid 叶同步删） */
+	const applyBatchCloseInGroup = useCallback(
+		(
+			groupId: string,
+			computeKeep: (g: EditorGroupModel) => { keep: string[]; activeTabId: string | null }
+		) => {
+			const target = groups.find((g) => g.id === groupId);
+			if (!target) return;
+			const { keep, activeTabId } = computeKeep(target);
+			const willDropGroup = closeEmptyGroups && keep.length === 0 && groups.length > 1;
+			if (willDropGroup) {
+				gridRef.current.removeView(groupId);
+				clearEditorViewStatesForGroup(groupId);
+			}
+			setGroups((prev) => {
+				const next = prev.map((g) => {
+					if (g.id !== groupId) return g;
+					return {
+						...g,
+						tabIds: keep,
+						activeTabId: willDropGroup ? null : activeTabId,
+						mru: g.mru.filter((t) => keep.includes(t)),
+						previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
+					};
+				});
+				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
+			});
+		},
+		[groups, closeEmptyGroups]
+	);
+
 	/** 批量关闭：保留目标与 pinned tab，关闭组内其他（右键菜单 Close Others） */
-	const closeOtherEditorsInGroup = useCallback((groupId: string, keepTabId: string) => {
-		setGroups((prev) =>
-			prev.map((g) => {
-				if (g.id !== groupId) return g;
+	const closeOtherEditorsInGroup = useCallback(
+		(groupId: string, keepTabId: string) => {
+			applyBatchCloseInGroup(groupId, (g) => {
 				const pinned = g.pinnedTabIds ?? [];
 				const keep = g.tabIds.filter((t) => t === keepTabId || pinned.includes(t));
-				return {
-					...g,
-					tabIds: keep,
-					activeTabId: g.tabIds.includes(keepTabId) ? keepTabId : null,
-					mru: g.mru.filter((t) => keep.includes(t)),
-					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
-				};
-			})
-		);
-	}, []);
+				return { keep, activeTabId: g.tabIds.includes(keepTabId) ? keepTabId : null };
+			});
+		},
+		[applyBatchCloseInGroup]
+	);
 
 	/** 批量关闭：关闭目标右侧全部 tab（pinned 保留，右键菜单 Close to the Right） */
-	const closeEditorsToTheRightInGroup = useCallback((groupId: string, anchorTabId: string) => {
-		setGroups((prev) =>
-			prev.map((g) => {
-				if (g.id !== groupId) return g;
+	const closeEditorsToTheRightInGroup = useCallback(
+		(groupId: string, anchorTabId: string) => {
+			applyBatchCloseInGroup(groupId, (g) => {
 				const anchorIdx = g.tabIds.indexOf(anchorTabId);
-				if (anchorIdx < 0) return g;
+				if (anchorIdx < 0) return { keep: g.tabIds, activeTabId: g.activeTabId ?? null };
 				const pinned = g.pinnedTabIds ?? [];
 				const keep = g.tabIds.filter((t, i) => i <= anchorIdx || pinned.includes(t));
 				// 活动标签被关闭时回退锚点
-				const activeTabId = g.activeTabId != null && keep.includes(g.activeTabId) ? g.activeTabId : anchorTabId;
-				return {
-					...g,
-					tabIds: keep,
-					activeTabId,
-					mru: g.mru.filter((t) => keep.includes(t)),
-					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
-				};
-			})
-		);
-	}, []);
+				const activeTabId =
+					g.activeTabId != null && keep.includes(g.activeTabId) ? g.activeTabId : anchorTabId;
+				return { keep, activeTabId };
+			});
+		},
+		[applyBatchCloseInGroup]
+	);
 
-	/** 批量关闭：组内清空 pinned 之外全部（保留组壳，右键菜单 Close All） */
-	const closeAllEditorsInGroup = useCallback((groupId: string) => {
-		setGroups((prev) =>
-			prev.map((g) => {
-				if (g.id !== groupId) return g;
+	/** 批量关闭：组内清空 pinned 之外全部（keep 空时自动销毁组，右键菜单 Close All） */
+	const closeAllEditorsInGroup = useCallback(
+		(groupId: string) => {
+			applyBatchCloseInGroup(groupId, (g) => {
 				const pinned = g.pinnedTabIds ?? [];
 				const keep = g.tabIds.filter((t) => pinned.includes(t));
-				return {
-					...g,
-					tabIds: keep,
-					activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null),
-					mru: g.mru.filter((t) => keep.includes(t)),
-					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
-				};
-			})
-		);
-	}, []);
+				return { keep, activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null) };
+			});
+		},
+		[applyBatchCloseInGroup]
+	);
 
-	/** 批量关闭：关闭干净 tab（脏与 pinned 保留，右键菜单 Close Saved） */
-	const closeSavedEditorsInGroup = useCallback((groupId: string, isDirty: (tabId: string) => boolean) => {
-		setGroups((prev) =>
-			prev.map((g) => {
-				if (g.id !== groupId) return g;
+	/** 批量关闭：关闭干净 tab（脏与 pinned 保留；keep 空时自动销毁组，右键菜单 Close Saved） */
+	const closeSavedEditorsInGroup = useCallback(
+		(groupId: string, isDirty: (tabId: string) => boolean) => {
+			applyBatchCloseInGroup(groupId, (g) => {
 				const pinned = g.pinnedTabIds ?? [];
 				const keep = g.tabIds.filter((t) => isDirty(t) || pinned.includes(t));
-				return {
-					...g,
-					tabIds: keep,
-					activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null),
-					mru: g.mru.filter((t) => keep.includes(t)),
-					previewTabId: keep.includes(g.previewTabId ?? '') ? g.previewTabId : null,
-				};
-			})
-		);
-	}, []);
+				return { keep, activeTabId: keep.includes(g.activeTabId ?? '') ? g.activeTabId : (keep[0] ?? null) };
+			});
+		},
+		[applyBatchCloseInGroup]
+	);
 
 	/** 组移动：以目标方向邻居为锚换位（workbench.action.moveActiveEditorGroup*；无邻居时 no-op） */
 	const moveGroup = useCallback(

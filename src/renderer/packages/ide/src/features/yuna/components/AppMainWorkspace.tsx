@@ -6266,6 +6266,9 @@ function AppMainWorkspaceInner() {
         return;
       }
       pendingEditorHighlightRangeRef.current = null;
+      // info 全局桥接 tab 跟随焦点组：保存/Agent 链路与镜像缓冲 effect 消费全局单值，
+      // info 切组后必须同步，否则镜像把旧焦点内容写错缓存位（拆分组内容丢失根因）
+      setActiveTabId(tabId);
       setFilePath(tab.filePath);
       const buffered = typeof tab.draft === 'string' ? tab.draft : tabFileContents.get(tabId);
       if (typeof buffered === 'string') {
@@ -6274,7 +6277,7 @@ function AppMainWorkspaceInner() {
         loadTabContent(tabId, tab.filePath, tab.rootKey);
       }
     },
-    [editorGroupsApi, openTabs, activeTabId, tabFileContents, loadTabContent, monacoEditorRef, pendingEditorHighlightRangeRef, setFilePath, setEditorValue],
+    [editorGroupsApi, openTabs, activeTabId, tabFileContents, loadTabContent, monacoEditorRef, pendingEditorHighlightRangeRef, setFilePath, setEditorValue, setActiveTabId],
   );
 
   /** 组感知 tab 激活（切组焦点 + 组内激活 + 既有加载链路） */
@@ -6287,10 +6290,10 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, onSelectTab],
   );
 
-  /** 组感知 tab 关闭（脏确认走既有链路；池与组状态同步清理） */
+  /** 组感知 tab 关闭（脏确认走既有链路；仅从发起组移除引用，最后持有组才出池） */
   const onCloseTabInGroup = useCallback(
     (groupId: string, tabId: string) => {
-      onCloseTab(tabId);
+      onCloseTab(tabId, groupId);
     },
     [onCloseTab],
   );
@@ -6395,17 +6398,31 @@ function AppMainWorkspaceInner() {
     [editorGroupsApi, onCloseTabInGroup, openTabs],
   );
 
-  /** 各组面板内容变更：写该 tab 的 draft/dirty；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
+  /** 各组面板内容变更：基线比较写该 tab 的 draft/dirty；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
   const onGroupEditorValueChange = useCallback(
     (groupId: string, tabId: string, value: string, isFocused: boolean) => {
+      // info 基线取该 tab 内容缓存：缓存未就绪时的失焦回显（拆分/切焦点瞬间的空值串扰）
+      // info 不得落草稿，否则空串被固化、面板永久空白（monaco value prop 回显触发 onChange）
+      const baseline = tabFileContents.get(tabId);
       setOpenTabs((prev) =>
-        prev.map((t) => (t.id === tabId ? (t.draft === value ? t : { ...t, dirty: true, draft: value }) : t)),
+        prev.map((t) => {
+          if (t.id !== tabId) return t;
+          if (baseline === undefined && !isFocused) {
+            return t;
+          }
+          if (t.draft === value) return t;
+          // info 内容与基线一致（保存落盘回显/撤销回已存内容）：清脏清草稿，保持非 dirty 即无 draft
+          if (value === baseline) {
+            return t.dirty || typeof t.draft === 'string' ? { ...t, dirty: false, draft: undefined } : t;
+          }
+          return { ...t, dirty: true, draft: value };
+        }),
       );
       if (isFocused && value !== editorValue) {
         setEditorValue(value);
       }
     },
-    [setOpenTabs, setEditorValue, editorValue],
+    [setOpenTabs, setEditorValue, editorValue, tabFileContents],
   );
 
   /** 各组面板 Monaco 挂载：登记组实例；焦点组走通用初始化并接管全局编辑器引用 */

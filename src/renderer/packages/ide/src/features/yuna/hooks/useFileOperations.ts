@@ -160,19 +160,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[setOpenTabs]
 	);
 
-	/** 关闭确认弹窗状态：无 pending 即隐藏 */
+	/** 关闭确认弹窗状态：无 pending 即隐藏（pendingCloseGroupId 记录关闭发起组，确认后仅从该组移除） */
 	const [closeDirtyConfirm, setCloseDirtyConfirm] = useState<{
 		pendingCloseTabId: string | null;
+		pendingCloseGroupId: string | null;
 		closeDirtyFileName: string;
-	}>({ pendingCloseTabId: null, closeDirtyFileName: '' });
+	}>({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
 	// 保存请求进行中标志：Ctrl+S / 保存按钮 / 保存并关闭共用，防止并发写盘重入
 	const saveInProgressRef = useRef(false);
 	// 保存请求进行中状态：UI 感知用，驱动保存按钮 loading
 	const [saveInProgress, setSaveInProgress] = useState(false);
 	/** 编辑器加载失败标记：加载失败时的占位提示内容禁止通过保存链路落盘 */
 	const editorLoadErrorRef = useRef(false);
-	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖） */
-	const performCloseTabRef = useRef<((tabId: string) => void) | null>(null);
+	/** 执行真正关闭的回调（由 onCloseTab 主体注入，避免相互依赖；支持指定来源组） */
+	const performCloseTabRef = useRef<((tabId: string, fromGroupId?: string) => void) | null>(null);
 	/** 最近关闭编辑器栈（reopenClosedEditor 用；记录 filePath + rootKey，容量 20） */
 	const recentlyClosedRef = useRef<{ filePath: string; rootKey?: string }[]>([]);
 
@@ -567,7 +568,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	/** 执行真正关闭：池过滤 + 组状态清理 + 全局单值按活动组新焦点回退（dirty 确认通过后走此路径） */
 	const performCloseTab = useCallback(
-		(tabId: string) => {
+		(tabId: string, fromGroupId?: string) => {
 			voidShellDebugLog('editor-file-tab-close', {
 				tabId,
 				activeTabId,
@@ -579,50 +580,60 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				return;
 			}
 			const closingTab = openTabs[idx];
-			// info 登记关闭记录（重新打开最近关闭编辑器的数据源；LIFO 上限 20）
+			// info 组感知：tab 可被多组持有（拆分复制），仅从来源组移除引用；
+			// info 最后一个持有组移除后才出池并记录最近关闭（组内关闭不影响其他组同文件）
+			const holderGroups = editorGroups?.groups.filter((g) => g.tabIds.includes(tabId)) ?? [];
+			if (editorGroups && holderGroups.length > 0) {
+				const targetGroupId =
+					fromGroupId && holderGroups.some((g) => g.id === fromGroupId) ? fromGroupId : holderGroups[0].id;
+				const isFocusedClose = targetGroupId === editorGroups.activeGroupId && tabId === activeTabId;
+				// info 记录关闭记录仅在完全关闭（无组再持有）时进行
+				if (holderGroups.length === 1) {
+					recentlyClosedRef.current = [
+						{ filePath: closingTab.filePath, ...(closingTab.rootKey ? { rootKey: closingTab.rootKey } : {}) },
+						...recentlyClosedRef.current,
+					].slice(0, 20);
+				}
+				editorGroups.removeEditorFromGroup(targetGroupId, tabId);
+				if (!isFocusedClose) {
+					// info 非焦点组活动 tab：仅组引用清理，全局单值不动
+					if (holderGroups.length === 1) {
+						setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+						setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
+					}
+					return;
+				}
+				// info 焦点组活动 tab 被关：全局单值回退到该组剩余编辑器（mru 最近优先）
+				const closedGroup = editorGroups.getGroup(targetGroupId);
+				const remainingIds = closedGroup?.tabIds.filter((t2) => t2 !== tabId) ?? [];
+				const nextTabId = closedGroup?.mru.filter((t2) => t2 !== tabId).find((t2) => remainingIds.includes(t2)) ?? remainingIds[remainingIds.length - 1] ?? null;
+				const nextTab = nextTabId ? openTabs.find((t2) => t2.id === nextTabId) : null;
+				if (holderGroups.length === 1) {
+					setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+					setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
+				}
+				if (nextTab) {
+					setFilePath(nextTab.filePath);
+					if (typeof nextTab.draft === 'string') {
+						editorLoadErrorRef.current = nextTab.loadError === true;
+						setEditorValue(nextTab.draft);
+					} else {
+						void loadFileIntoEditor(nextTab.filePath, undefined, undefined, {
+							rootKey: nextTab.rootKey,
+						});
+					}
+				} else {
+					setFilePath('');
+					setEditorValue('');
+					editorLoadErrorRef.current = false;
+				}
+				return;
+			}
+			// info 记录关闭记录（重新打开最近关闭编辑器的数据源；LIFO 上限 20）
 			recentlyClosedRef.current = [
 				{ filePath: closingTab.filePath, ...(closingTab.rootKey ? { rootKey: closingTab.rootKey } : {}) },
 				...recentlyClosedRef.current,
 			].slice(0, 20);
-			// info 组感知：从所有持有该 tab 的组移除引用（tab 池与组状态同步清理）
-			const ownerGroup = editorGroups?.groups.find((g) => g.tabIds.includes(tabId));
-			if (editorGroups && ownerGroup) {
-				editorGroups.removeEditorFromGroup(ownerGroup.id, tabId);
-				// info 被移除的 tab 不在活动组或非活动 tab：全局单值无需回退
-				if (ownerGroup.id === editorGroups.activeGroupId && tabId === activeTabId) {
-					const remainingTabs = editorGroups
-						.getGroup(ownerGroup.id)
-						?.tabIds.filter((t2) => t2 !== tabId) ?? [];
-					const nextTabId = remainingTabs[remainingTabs.length - 1] ?? null;
-					if (nextTabId) {
-						const nextTab = openTabs.find((t2) => t2.id === nextTabId);
-						if (nextTab) {
-							setFilePath(nextTab.filePath);
-							if (typeof nextTab.draft === 'string') {
-								editorLoadErrorRef.current = nextTab.loadError === true;
-								setEditorValue(nextTab.draft);
-							} else {
-								void loadFileIntoEditor(nextTab.filePath, undefined, undefined, {
-									rootKey: nextTab.rootKey,
-								});
-							}
-							setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
-							setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
-							return;
-						}
-					}
-					setFilePath('');
-					setEditorValue('');
-					editorLoadErrorRef.current = false;
-					setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
-					setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
-					return;
-				}
-				// info 非活动组/非活动 tab：仅池清理
-				setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
-				setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
-				return;
-			}
 			// 无组服务（agent 布局等）：退化为旧单组逻辑
 			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
 			setOpenTabs(nextTabs);
@@ -666,34 +677,39 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		void openFileInTab(rec.filePath, undefined, undefined, { rootKey: rec.rootKey });
 	}, [openFileInTab]);
 
-	/** 关闭 tab 入口：dirty 或有 draft 时先弹确认，干净 tab 直接关闭 */
+	/** 关闭 tab 入口：dirty 或有 draft 时先弹确认，干净 tab 直接关闭（groupId 为关闭发起组，透传组感知关闭） */
 	const onCloseTab = useCallback(
-		(tabId: string) => {
+		(tabId: string, groupId?: string) => {
 			const tab = openTabs.find((t2) => t2.id === tabId);
 			if (tab && (tab.dirty || typeof tab.draft === 'string')) {
 				const basename = tab.filePath.split(/[\\/]/).pop() ?? tab.filePath;
 				// info 记录待确认目标并打开确认弹窗，等待用户选择保存/丢弃/取消
-				setCloseDirtyConfirm({ pendingCloseTabId: tabId, closeDirtyFileName: basename });
+				setCloseDirtyConfirm({
+					pendingCloseTabId: tabId,
+					pendingCloseGroupId: groupId ?? null,
+					closeDirtyFileName: basename,
+				});
 				return;
 			}
-			performCloseTab(tabId);
+			performCloseTab(tabId, groupId);
 		},
 		[openTabs, performCloseTab]
 	);
 
 	/** 确认弹窗取消：仅关闭弹窗，tab 保持打开 */
 	const cancelCloseDirty = useCallback(() => {
-		setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+		setCloseDirtyConfirm({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
 	}, []);
 
-	/** 确认弹窗-直接关闭：丢弃未保存内容并关闭 tab */
+	/** 确认弹窗-直接关闭：丢弃未保存内容并关闭 tab（仅从发起组移除） */
 	const discardAndCloseDirty = useCallback(() => {
 		const tabId = closeDirtyConfirm.pendingCloseTabId;
-		setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+		const groupId = closeDirtyConfirm.pendingCloseGroupId ?? undefined;
+		setCloseDirtyConfirm({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
 		if (tabId) {
-			performCloseTabRef.current?.(tabId);
+			performCloseTabRef.current?.(tabId, groupId);
 		}
-	}, [closeDirtyConfirm.pendingCloseTabId]);
+	}, [closeDirtyConfirm.pendingCloseTabId, closeDirtyConfirm.pendingCloseGroupId]);
 
 	/** 确认弹窗-保存并关闭：先落盘当前编辑内容，成功后关闭 tab（失败保持打开等待重试） */
 	const saveAndCloseDirty = useCallback(async () => {
@@ -735,18 +751,19 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (tabId === activeTabId) {
 				setEditorValue(contentToSave);
 			}
-			setCloseDirtyConfirm({ pendingCloseTabId: null, closeDirtyFileName: '' });
+			setCloseDirtyConfirm({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
 			setSaveToastKey((k) => k + 1);
 			setSaveToastVisible(true);
 			setTimeout(() => setSaveToastVisible(false), 1900);
 			await refreshGit();
-			performCloseTabRef.current?.(tabId);
+			performCloseTabRef.current?.(tabId, closeDirtyConfirm.pendingCloseGroupId ?? undefined);
 		} finally {
 			saveInProgressRef.current = false;
 			setSaveInProgress(false);
 		}
 	}, [
 		closeDirtyConfirm.pendingCloseTabId,
+		closeDirtyConfirm.pendingCloseGroupId,
 		openTabs,
 		shell,
 		activeTabId,
@@ -1049,9 +1066,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	const fileMenuCloseEditor = useCallback(() => {
 		if (activeTabId) {
-			onCloseTab(activeTabId);
+			// info 文件菜单关闭编辑器：从活动组移除（组感知，避免误删其他组同文件引用）
+			onCloseTab(activeTabId, editorGroups?.activeGroupId);
 		}
-	}, [activeTabId, onCloseTab]);
+	}, [activeTabId, onCloseTab, editorGroups]);
 
 	const fileMenuNewWindow = useCallback(async () => {
 		if (!shell) {
