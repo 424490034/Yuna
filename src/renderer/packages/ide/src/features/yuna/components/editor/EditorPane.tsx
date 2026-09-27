@@ -321,6 +321,9 @@ export const EditorPane = memo(function EditorPane({
 										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly || editorLocked),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
 										automaticLayout: true,
+										// info 单定义 Ctrl+Click 直接跳转（peek 视图依赖目标 model 可解析，未打开文件会静默失败），
+										// info 跳转由 editorOpener 接管转工作区 tab 打开
+										definitionLinkOpensInPeek: false,
 										scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
 									}}
 								/>
