@@ -1706,23 +1706,10 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
-/**
- * 读取「身份预设」域设置（渲染层经 settings:set 写在快照顶层 providerIdentity 键，非 agent 域）。
- * 非对象形状时返回 undefined，由身份运行时回退默认预设。
- */
-export function readProviderIdentitySettings(): ProviderIdentitySettings | undefined {
-  try {
-    const snapshot = ideSettingsStore.get(
-      StoreStorageKey.IdeYunaSettingsStore,
-    ) as { providerIdentity?: unknown } | undefined;
-    const raw = snapshot?.providerIdentity;
-    return raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as ProviderIdentitySettings)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
+// info 「身份预设」域设置读取已下沉至 ideProviderIdentityStore（本模块重导出保持向后兼容；
+// info 消费方 settingsActionsRpc 动态导入，内部解析链同步复用）
+import { readProviderIdentitySettings } from './ideProviderIdentityStore';
+export { readProviderIdentitySettings };
 
 /**
  * 读取设置域子代理定义（user/project 双轨合并）：

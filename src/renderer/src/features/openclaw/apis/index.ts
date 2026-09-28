@@ -1,5 +1,6 @@
 export * from './gateway';
 export * from './provider';
+export * from './ideLocalProviders';
 export * from './agent';
 export * from './channel';
 export * from './settings';

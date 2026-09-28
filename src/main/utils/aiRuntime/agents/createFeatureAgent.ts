@@ -19,6 +19,8 @@ import { adaptChatStream } from '../core/chatStreamAdapter';
 import { AsyncQueue } from '../core/stream/AsyncQueue';
 import { runWithToolExecStreamContext } from '../../ai/utils/interaction';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
+import { resolveFeatureAgentRuntimeConfig } from './featureAgentModelResolution';
+import { prependProviderIdentitySystemPrompt } from '../ide/chat/providerIdentityRuntime';
 import { injectSpawnToolIfAbsent } from './subagents/subagentToolInjector';
 import {
   getOrCreateClaudeCodeAgent,
@@ -353,6 +355,24 @@ export function createFeatureAgent(
             // info 提取工作模式（默认 resident）
             const mode = params.mode ?? 'resident';
 
+            // info 解析模型运行时配置（OpenClaw 平台账户优先，未命中回退 IDE 设置本地 Provider 含 OAuth），
+            // info 身份预设（全局 providerIdentity + 每提供商覆盖）无条件应用
+            const resolution = await resolveFeatureAgentRuntimeConfig(
+              params.modelId,
+            );
+
+            // info 所选模型必须能解析到 provider 账户（平台账户或 IDE 本地 Provider），
+            // info 禁止回退到废弃的 legacy 字段（AICONTROLSTORE.modelId / aiHelperUrl），
+            // info 否则会用废弃字段拼出 model/endpoint 错配（如 deepseek-v3.2 发到 bigmodel coding），触发无关 HTTP 400
+            if (params.modelId && !resolution) {
+              throw new Error(
+                `无法解析模型「${params.modelId}」的 provider 账户（可能未在 openclaw.json 启用、IDE 设置缺少本地 Provider 配置、或缺少 API Key），请在「模型」或 IDE 设置中检查该模型配置`,
+              );
+            }
+
+            // info 统一以解析结果为运行时配置覆盖（未指定 modelId 时同样携带默认账户 + 身份头）
+            const runtimeConfigOverride = resolution?.config;
+
             // info 统一组装系统提示词（personality → basePrompt → skills → memory）
             // info F38 修复：补传 subagentAccess，使子智能体调度提示词进入问答模式系统提示词
             const basePrompt = await buildSystemPrompt({
@@ -373,6 +393,14 @@ export function createFeatureAgent(
             if (params.webSearch) {
               systemPrompt +=
                 '\n\n## 网络搜索\n用户已启用网络搜索。当需要最新信息或实时数据时，请优先调用 web__search 工具获取结果后再回答。';
+            }
+
+            // info 身份预设系统提示前缀注入（幂等；resolution 无有效身份时跳过）
+            if (resolution?.providerIdentity) {
+              systemPrompt = prependProviderIdentitySystemPrompt(
+                resolution.providerIdentity,
+                systemPrompt,
+              );
             }
 
             // info 准备工具集（透传 mode 以条件注入 CLI 管理工具）
@@ -413,19 +441,6 @@ export function createFeatureAgent(
                 ? [params.steerExcludeMessageId]
                 : undefined,
             );
-
-            // info 如果指定了 modelId，按请求解析账户运行时配置
-            const runtimeConfigOverride = params.modelId
-              ? await resolveRuntimeConfigForAccount(params.modelId)
-              : undefined;
-
-            // info 所选模型必须能解析到 provider 账户，禁止回退到废弃的 legacy 字段（AICONTROLSTORE.modelId / aiHelperUrl）
-            // info 否则会用废弃字段拼出 model/endpoint 错配（如 deepseek-v3.2 发到 bigmodel coding），触发无关 HTTP 400
-            if (params.modelId && !runtimeConfigOverride) {
-              throw new Error(
-                `无法解析模型「${params.modelId}」的 provider 账户（可能未在 openclaw.json 启用、或缺少 API Key），请在「模型」中检查该模型配置`,
-              );
-            }
 
             // info 构建本轮用户消息（Feature 特定的上下文拼接）
             let userMessage = buildUserMessage(params);
