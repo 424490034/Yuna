@@ -67,6 +67,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:listAgentSidebar',
   'threads:create',
   'threads:rename',
+  'threads:setModelId',
   'threads:delete',
   'threads:select',
   'threads:messages',

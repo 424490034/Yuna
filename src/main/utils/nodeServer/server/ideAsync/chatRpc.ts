@@ -522,6 +522,12 @@ function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatSnapshotPersist.push(snapshot);
 }
 
+/** 读取会话级模型覆盖（供辅助调用继承会话模型；线程不存在或未覆盖返回空串） */
+export function readIdeThreadModelOverride(threadId: string): string {
+  const thread = readSnapshot().threads.find((t) => t.id === threadId);
+  return thread?.modelId?.trim() ?? '';
+}
+
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */
 export function flushIdeChatStore(): void {
   chatSnapshotPersist.flush();
@@ -2559,10 +2565,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const threads = scoped.map((t) =>
         buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
       );
+      const focusedId = resolveScopedCurrentId(snapshot, yunaWinId, scoped);
       return {
         ok: true,
         threads,
-        currentId: resolveScopedCurrentId(snapshot, yunaWinId, scoped),
+        currentId: focusedId,
       };
     }
     // info 线程详情（按渲染层版本指纹增量重算摘要；签名命中走 LRU 缓存）

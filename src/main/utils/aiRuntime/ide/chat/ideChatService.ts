@@ -2123,9 +2123,16 @@ async function buildTurnSystemAppend(
     try {
       const queryText = userText.trim().slice(0, 2000);
       if (queryText) {
-        // info 记忆角色模型优先（设置页 roleModels.memory），未配置回退主对话模型
+        // info 记忆模型解析：角色模型 > 会话级覆盖 > 全局默认（辅助调用跟随用户当前会话选择）
+        // info 反向依赖 chatRpc 走动态导入（chatRpc 静态依赖本模块，禁止静态反向引用）
+        const threadModelOverride = threadId
+          ? (await import('../../../nodeServer/server/ideAsync/chatRpc'))
+              .readIdeThreadModelOverride(threadId)
+          : '';
+        const auxModelId =
+          resolveIdeAuxiliaryModelId('memory') || threadModelOverride || undefined;
         const resolution = resolveIdeModelRuntimeConfig(
-          resolveIdeAuxiliaryModelId('memory'),
+          auxModelId,
           threadId,
         );
         const relevantBlock =
