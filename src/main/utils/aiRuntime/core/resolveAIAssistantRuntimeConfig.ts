@@ -12,6 +12,7 @@ import {
 import { parseModelRef, findProviderAccount } from './providerResolver';
 import { normalizeZhipuBaseUrl } from './zhipuTransport';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
+import { overrideContextWindowCaps } from './userContextWindowOverride';
 
 // info 读取账户有效 API Key：electron-store（账户 id）优先，miss 时回退 openclaw auth-profiles（runtime key）
 // info 与 listAccountsWithKeyInfo 的 hasKey 判定保持一致，避免 UI 显示已配置但运行时读不到
@@ -150,7 +151,12 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
       apiKey,
       apiProtocol: 'openai-completions',
       // info legacy 路径无账户信息，视觉能力未知 → 默认关闭（纯文本安全，避免误发 image_url 触发 400）
-      capabilities: { ...resolveModelCapabilities(modelId, 'custom'), supportsVision: false },
+      // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断
+      capabilities: {
+        ...resolveModelCapabilities(modelId, 'custom'),
+        ...overrideContextWindowCaps(`legacy/${modelId}`, modelId),
+        supportsVision: false,
+      },
     };
   }
 
@@ -238,8 +244,10 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     headers: account.headers,
     proxyUrl: account.proxyUrl,
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
+    // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
       ...resolveModelCapabilities(resolvedModelId, account.vendorId),
+      ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
       supportsVision: account.metadata?.enableVision === true,
     },
   };
@@ -370,8 +378,10 @@ export async function resolveRuntimeConfigForAccount(
     headers: account.headers,
     proxyUrl: account.proxyUrl,
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
+    // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
       ...resolveModelCapabilities(modelId, account.vendorId),
+      ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
       supportsVision: account.metadata?.enableVision === true,
     },
   };
