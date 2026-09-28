@@ -241,7 +241,9 @@ describe('editorCommands', () => {
 		expect(P0_KEYBINDINGS['ctrl+k shift+arrowleft']).toBe('workbench.action.moveEditorToPreviousGroup');
 		expect(P0_KEYBINDINGS['ctrl+k shift+arrowright']).toBe('workbench.action.moveEditorToNextGroup');
 		expect(P0_KEYBINDINGS['ctrl+shift+t']).toBe('workbench.action.reopenClosedEditor');
-		expect(P0_KEYBINDINGS['ctrl+k w']).toBe('workbench.action.closeAllGroups');
+		expect(P0_KEYBINDINGS['ctrl+k w']).toBe('workbench.action.closeEditorsInGroup');
+		expect(P0_KEYBINDINGS['ctrl+k ctrl+w']).toBe('workbench.action.closeAllGroups');
+		expect(P0_KEYBINDINGS['ctrl+k u']).toBe('workbench.action.closeUnmodifiedEditors');
 	});
 
 	it('chord 键位：ctrl+k 前导等待后组合分发', () => {

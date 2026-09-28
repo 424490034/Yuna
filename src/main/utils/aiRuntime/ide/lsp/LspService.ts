@@ -17,6 +17,16 @@ const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 /** 单请求超时（毫秒；worker 卡死自愈：超时即终止 worker，下次请求懒重启） */
 const LSP_REQUEST_TIMEOUT_MS = 30_000;
 
+/** 交互类请求优先级（p-queue 高值先出队；定义/悬停等即时查询抢占排队中的后台诊断） */
+const PRIORITY_INTERACTIVE = 10;
+/** 后台类请求优先级（诊断/文档同步让位交互请求，避免程序构建长任务拖延跳转） */
+const PRIORITY_BACKGROUND = 0;
+
+/** 交互类操作集合（Ctrl+Click 跳转/悬停/符号查询等用户可感知路径） */
+const INTERACTIVE_OPS = new Set(['definition', 'hover', 'references', 'implementation', 'documentSymbol', 'symbols']);
+// info change/open/close 可被交互请求插队：worker 查询前有快照 mtime 失效检测（过期自动从磁盘
+// 刷新），跳转不会读到陈旧内容；且 syncDocument 调用方均先落盘再入队，语义安全
+
 /** 预解析 typescript 包入口绝对路径（主进程解析一次，规避 worker 内 pnpm 符号链接解析差异） */
 function resolveTsMainPath(): string {
   // info 以当前模块为基准 createRequire（构建产物为 cjs，路径即 dist-electron 内真实文件）
@@ -145,11 +155,16 @@ class LspService {
     this.pending.clear();
   }
 
-  /** 发送请求（队列串行 + 空闲回收调度） */
+  /** 发送请求（队列串行 + 交互优先级 + 空闲回收调度） */
   private async request(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
     this.clearIdleTimer();
     try {
-      const result = await this.queue.add(() => this.requestNow(op, params));
+      const result = await this.queue.add(
+        () => this.requestNow(op, params),
+        // info 交互优先：定义/悬停排队时插到后台诊断之前（诊断首查构建 program 可达数秒，
+        // 串行队列会让 Ctrl+Click 跳转跟着卡顿；已执行中的诊断仍需等待，属单 worker 边界）
+        { priority: INTERACTIVE_OPS.has(op) ? PRIORITY_INTERACTIVE : PRIORITY_BACKGROUND }
+      );
       if (!result) {
         throw new Error('lsp request queue did not return a result');
       }

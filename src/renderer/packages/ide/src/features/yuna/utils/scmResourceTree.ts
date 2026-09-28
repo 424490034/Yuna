@@ -5,7 +5,7 @@
 
 /** 树节点：目录或文件（文件节点 children 恒为空数组） */
 export interface ScmTreeNode {
-	/** 完整工作区相对路径（压缩后为被压缩最深目录的完整路径） */
+	/** 完整工作区相对路径（压缩后为被压缩最深目录的完整路径，/ 归一） */
 	rel: string;
 	/** 展示名（压缩后为多级拼接，如 "src/foo/bar"） */
 	name: string;
@@ -14,6 +14,9 @@ export interface ScmTreeNode {
 	/** 子节点（文件节点为空数组） */
 	children: ScmTreeNode[];
 }
+
+/** 目录展示名分隔符：与文件系统一致（Windows 显示反斜杠，与源码管理视图目录名一致） */
+const DISPLAY_SEP = typeof navigator !== 'undefined' && /win/i.test(navigator.platform) ? '\\' : '/';
 
 /** 同级排序：目录优先，其次按名称字典序（VS Code SCMTreeSorter 语义） */
 function compareSibling(a: ScmTreeNode, b: ScmTreeNode): number {
@@ -83,7 +86,7 @@ function compressTree(nodes: ScmTreeNode[]): ScmTreeNode[] {
 				const child = cur.children[0]!;
 				cur = {
 					rel: child.rel,
-					name: `${cur.name}/${child.name}`,
+					name: `${cur.name}${DISPLAY_SEP}${child.name}`,
 					isDirectory: true,
 					children: child.children,
 				};

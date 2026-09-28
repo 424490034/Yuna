@@ -69,14 +69,14 @@ export function EditorTabsControl({
 		}
 	}, []);
 
-	// none 模式或无标签时不渲染标签区（有标题动作栏时仅渲染动作行）
+	// none 模式或无标签时不渲染标签区（有标题动作栏时仅渲染动作行，靠右显示）
 	if (showTabs === 'none' || tabs.length === 0) {
 		if (!titleActions) {
 			return null;
 		}
 		return (
-			<div className="ref-tab-bar ref-editor-group-tabs" data-tab-sizing={tabSizing}>
-				<div className="ref-editor-title-actions">{titleActions}</div>
+			<div className="ref-tab-bar ref-editor-group-tabs ref-editor-group-tabs--actions-only" data-tab-sizing={tabSizing}>
+				{titleActions}
 			</div>
 		);
 	}
@@ -140,7 +140,7 @@ export function EditorTabsControl({
 					</button>
 				</div>
 			) : null}
-			{titleActions ? <div className="ref-editor-title-actions">{titleActions}</div> : null}
+			{titleActions}
 			{menu ? (
 				<EditorTabContextMenu
 					x={menu.x}

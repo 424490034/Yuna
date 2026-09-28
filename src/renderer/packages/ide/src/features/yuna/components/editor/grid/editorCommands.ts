@@ -32,6 +32,8 @@ export interface EditorCommandsApi {
 	onAccessibleDiffViewer?: (next: boolean) => void;
 	/** 关闭活动组未修改编辑器（Ctrl+K U，走关闭链路保留池同步） */
 	onCloseUnmodifiedEditors?: () => void;
+	/** 关闭活动组全部编辑器（Ctrl+K W，走脏确认链路保留池同步） */
+	onCloseAllEditorsInActiveGroup?: () => void;
 }
 
 /** 求默认方向的正交方向 */
@@ -198,6 +200,8 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 		'editor.action.accessibleDiffViewer.prev': () => api.onAccessibleDiffViewer?.(false),
 		// 关闭活动组未修改编辑器（Ctrl+K U）
 		'workbench.action.closeUnmodifiedEditors': () => api.onCloseUnmodifiedEditors?.(),
+		// 关闭活动组全部编辑器（Ctrl+K W；跨组版本 closeAllGroups 键位为 Ctrl+K Ctrl+W）
+		'workbench.action.closeEditorsInGroup': () => api.onCloseAllEditorsInActiveGroup?.(),
 	};
 }
 
@@ -320,7 +324,8 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	'ctrl+k ctrl+arrowdown': 'workbench.action.focusBelowGroup',
 	'ctrl+k shift+arrowleft': 'workbench.action.moveEditorToPreviousGroup',
 	'ctrl+k shift+arrowright': 'workbench.action.moveEditorToNextGroup',
-	'ctrl+k w': 'workbench.action.closeAllGroups',
+	'ctrl+k w': 'workbench.action.closeEditorsInGroup',
+	'ctrl+k ctrl+w': 'workbench.action.closeAllGroups',
 	'ctrl+k u': 'workbench.action.closeUnmodifiedEditors',
 	// ---- diff 编辑器导航与可访问差异查看器（Windows 默认） ----
 	'alt+f5': 'workbench.action.compareEditor.nextChange',

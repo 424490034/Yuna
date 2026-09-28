@@ -13,7 +13,6 @@ import {
 	editorSettingsToMonacoOptions,
 	type EditorSettings,
 } from './EditorSettingsPanel';
-import { saveShortcutLabel } from '../common/quickOpenPalette';
 import { languageFromFilePath } from '../common/fileTypeIcons';
 import { isMarkdownEditorPath } from '../../utils/editorMarkdownView';
 import type { EditorInlineDiffState } from '../../hooks/useEditorTabs';
@@ -38,9 +37,6 @@ export type EditorPaneProps = {
 	markdownPaneMode: MarkdownTabView | null;
 	setMarkdownPaneMode: (mode: MarkdownTabView) => void;
 	onLoadFile: () => void;
-	onSaveFile: () => void;
-	/** 保存请求进行中：保存按钮置灰并显示旋转指示，防重复提交 */
-	saveInProgress: boolean;
 	showPlanFileEditorChrome: boolean;
 	editorPlanFileIsBuilt: boolean;
 	onExecutePlanFromEditor: (modelId: string) => void;
@@ -93,8 +89,6 @@ export const EditorPane = memo(function EditorPane({
 	markdownPaneMode,
 	setMarkdownPaneMode,
 	onLoadFile,
-	onSaveFile,
-	saveInProgress,
 	showPlanFileEditorChrome,
 	editorPlanFileIsBuilt,
 	onExecutePlanFromEditor,
@@ -333,16 +327,6 @@ export const EditorPane = memo(function EditorPane({
 							onClick={onLoadFile}
 						>
 							<IconRefresh />
-						</button>
-						<button
-							type="button"
-							className={`ref-editor-save${saveInProgress ? ' is-saving' : ''}`}
-							disabled={editorReadOnly || editorLocked || saveInProgress}
-							aria-busy={saveInProgress}
-							title={editorReadOnly || editorLocked ? t('app.editorReadOnlySaveHint') : saveShortcutLabel()}
-							onClick={onSaveFile}
-						>
-							{t('common.save')}
 						</button>
 						{showPlanFileEditorChrome ? (
 							<div className="ref-editor-plan-chrome">

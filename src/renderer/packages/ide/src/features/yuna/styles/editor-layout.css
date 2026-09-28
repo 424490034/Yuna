@@ -2788,6 +2788,11 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	padding: 0 4px 0 2px;
 }
 
+/* 独立动作行（none 模式/空组）：动作靠右显示 */
+.ref-editor-group-tabs--actions-only {
+	justify-content: flex-end;
+}
+
 .ref-editor-title-action-btn {
 	display: inline-flex;
 	align-items: center;

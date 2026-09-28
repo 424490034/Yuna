@@ -88,8 +88,9 @@ var SPEC_INDEXES_FAST = ['/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
 
 /**
  * 判定光标（0 起始线性偏移）是否命中 import/export-from/动态 import/require 的
- * 模块说明符；命中返回说明符文本，未命中返回 null
- * （与 importModuleResolve.ts extractModuleSpecifierAt 同语义镜像）
+ * 模块说明符字符串，或 import 语句内的绑定名（默认/具名/命名空间，含 as 别名两侧）；
+ * 命中返回说明符文本，未命中返回 null
+ * （与 importModuleResolve.ts extractModuleSpecifierAt / importedBindingSpecifierAt 同语义镜像）
  */
 function importSpecifierAt(content, line1, char1) {
   var lines = content.split('\n');
@@ -103,10 +104,38 @@ function importSpecifierAt(content, line1, char1) {
   function hitStr(node) {
     return offset >= node.getStart(sf) && offset <= node.getEnd();
   }
+  function hitName(node) {
+    return node ? offset >= node.getStart(sf) && offset <= node.getEnd() : false;
+  }
   function walk(node) {
     if (found !== null) return;
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && hitStr(node.moduleSpecifier)) {
-      found = node.moduleSpecifier.text;
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      // 点击说明符字符串（含引号）→ 直接跳目标文件
+      if (hitStr(node.moduleSpecifier)) {
+        found = node.moduleSpecifier.text;
+        return;
+      }
+      // 点击 import 绑定名（默认/具名/命名空间/别名）→ 解析其说明符跳目标文件
+      var clause = node.importClause;
+      if (clause) {
+        if (hitName(clause.name)) {
+          found = node.moduleSpecifier.text;
+          return;
+        }
+        var bindings = clause.namedBindings;
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (var bi = 0; bi < bindings.elements.length; bi++) {
+            var el = bindings.elements[bi];
+            if (hitName(el.propertyName) || hitName(el.name)) {
+              found = node.moduleSpecifier.text;
+              return;
+            }
+          }
+        } else if (bindings && ts.isNamespaceImport(bindings) && hitName(bindings.name)) {
+          found = node.moduleSpecifier.text;
+          return;
+        }
+      }
       return;
     }
     if (
@@ -131,7 +160,7 @@ function importSpecifierAt(content, line1, char1) {
     }
     if (
       ts.isCallExpression(node) &&
-      ts.isImportCall(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments.length === 1 &&
       ts.isStringLiteral(node.arguments[0]) &&
       hitStr(node.arguments[0])
@@ -199,13 +228,20 @@ function resolveSpecifierFast(spec, fromAbs, root, paths, existsFn) {
   return null;
 }
 
+/** 路径是否存在且为文件（目录不算：existsSync 对目录返回 true，会让目录导入误命中目录本身而非 index） */
+function isFileSync(p) {
+  try {
+    return fs.statSync(p).isFile();
+  } catch (e) {
+    return false;
+  }
+}
+
 /** definition 快速路径主入口：命中说明符且解析成功返回 {path,line,character}，否则 null */
 function definitionFastPath(root, abs, content, line1, char1) {
   var spec = importSpecifierAt(content, line1, char1);
   if (!spec) return null;
-  var relTarget = resolveSpecifierFast(spec, abs, root, tsConfigPaths, function (p) {
-    return fs.existsSync(p);
-  });
+  var relTarget = resolveSpecifierFast(spec, abs, root, tsConfigPaths, isFileSync);
   if (!relTarget) return null;
   // info 说明符跳转落点定为目标文件首行（import 路径跳文件语义，与 VS Code 默认行为一致）
   return { path: relTarget, line: 1, character: 1 };

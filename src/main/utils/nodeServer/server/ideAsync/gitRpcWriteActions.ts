@@ -93,6 +93,8 @@ export async function unstage(ctx: GitActionContext, args: Args): Promise<IdeGit
 /**
  * 丢弃工作区更改：tracked 文件 `git checkout -- <rel>` 恢复 index 版本；
  * untracked/未跟踪文件用 `git clean -fd -- <rel>` 删除。all=true 时对整个仓库组合执行。
+ * dir 模式（args[2]==='dir'）作用于目录：checkout 恢复已跟踪 + clean 清理未跟踪
+ * （目录下常混合两类变更，单 checkout 会残留未跟踪文件）。
  */
 export async function clean(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const all = argAt(args, 1) === true;
@@ -105,6 +107,16 @@ export async function clean(ctx: GitActionContext, args: Args): Promise<IdeGitRp
 	}
 	const rel = assertSafeRel(asString(argAt(args, 0)));
 	const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
+	// info 目录模式：两步组合执行；checkout 未命中（纯未跟踪目录）属正常态，以 clean 结果为准
+	if (argAt(args, 2) === 'dir') {
+		const co = await run(ctx, ['checkout', '--', repoRel]);
+		const coMissed = !co.ok && /did not match any file/i.test(String(co.detail ?? ''));
+		const cl = await run(ctx, ['clean', '-fd', '--', repoRel]);
+		if (!cl.ok) {
+			return cl;
+		}
+		return co.ok || coMissed ? { ok: true } : co;
+	}
 	const co = await run(ctx, ['checkout', '--', repoRel]);
 	// info checkout 对 untracked 文件报 pathspec 未命中：属正常态，改走 clean 删除
 	if (!co.ok && /did not match any file/i.test(String(co.detail ?? ''))) {

@@ -23,10 +23,14 @@ export type UseReferenceGitActionsResult = {
 	unstage: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 单文件丢弃工作区更改 */
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
+	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空 */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
-	/** 推送：有上游直推，无上游按当前分支建立上游后推送 */
+	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
+	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
+	sync: (rootKey: string) => Promise<boolean>;
 	/** 拉取（要求已建立上游） */
 	pull: (rootKey: string) => Promise<boolean>;
 	/** 抓取全部远端 */
@@ -175,6 +179,9 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	/** 单文件丢弃工作区更改 */
 	const discardFile = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:clean', rel, false), [runFileAction]);
 
+	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪），dir 标记透传主进程组合执行 */
+	const discardFolder = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:clean', rel, false, 'dir'), [runFileAction]);
+
 	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空（与主组提交流程同语义） */
 	const commit = useCallback(
 		async (rootKey: string, message: string, includeUnstaged: boolean): Promise<boolean> => {
@@ -285,6 +292,17 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	const fetchRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:fetch'), [runFileAction]);
 	const stashRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:stash', ''), [runFileAction]);
 
+	/** 同步更改（pull → push，同源码管理视图 sync 语义；任一步失败即中断并提示） */
+	const sync = useCallback(
+		async (rootKey: string): Promise<boolean> => {
+			if (!(await pull(rootKey))) {
+				return false;
+			}
+			return push(rootKey);
+		},
+		[pull, push],
+	);
+
 	/** 本地分支列表（非 git 仓库根返回 null，由调用方决定展示） */
 	const listBranches = useCallback(
 		async (rootKey: string): Promise<{ branches: string[]; current: string } | null> => {
@@ -335,5 +353,5 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
-	return { busyByRoot, stageAll, stageFile, unstage, discardFile, commit, push, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
+	return { busyByRoot, stageAll, stageFile, unstage, discardFile, discardFolder, commit, push, sync, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
 }

@@ -4,8 +4,9 @@
  * 背景：TS LanguageService 首次查询需同步构建整个 program（加载全部 import 闭包类型），
  * 大项目冷启动可达数十秒，触发 LSP 请求超时自愈（worker 被杀重启），表现为 Ctrl+点击
  * import 路径永远无响应。本模块提供不依赖 program 构建的快速路径：
- *   1) extractModuleSpecifierAt — 判定光标是否命中模块说明符并提取文本（纯语法解析）
- *   2) resolveModuleSpecifier  — 说明符 → 工作区相对路径（仅工作区内文件可跳转）
+ *   1) extractModuleSpecifierAt      — 判定光标是否命中模块说明符字符串并提取文本（纯语法解析）
+ *   2) importedBindingSpecifierAt    — 判定光标是否命中 import 语句内的绑定名并提取其说明符
+ *   3) resolveModuleSpecifier        — 说明符 → 工作区相对路径（仅工作区内文件可跳转）
  *
  * worker（lspWorkerSource.ts，eval 自包含模式无法 import 模块）内嵌同语义实现，
  * 修改本文件逻辑时必须同步修改 worker 源码内 `importSpecifierAt` / `resolveSpecifierFast`。
@@ -24,7 +25,7 @@ export type ResolveSpecifierParams = {
 	root: string;
 	/** tsconfig paths 映射（键为模式如 '@/*'，值为目标前缀数组） */
 	paths: Record<string, readonly string[]>;
-	/** 文件存在性探测（注入以便单测；实现传 fs.existsSync 语义） */
+	/** 文件存在性探测（目录不算存在：existsSync 对目录返回 true，会让目录导入误命中目录本身而非 index；实现传 statSync().isFile() 语义） */
 	exists: (abs: string) => boolean;
 };
 
@@ -88,6 +89,54 @@ export function extractModuleSpecifierAt(content: string, offset: number): strin
 	return found;
 }
 
+/**
+ * 判定光标（0 起始线性偏移）是否命中 import 语句内的绑定名（默认/具名/命名空间，
+ * 含 as 别名两侧）；命中返回该语句的模块说明符文本，未命中返回 null。
+ * 点击导入符号名即可跳目标文件（无需落回慢速 program 查询）。
+ */
+export function importedBindingSpecifierAt(content: string, offset: number): string | null {
+	if (!content || offset < 0 || offset >= content.length) {
+		return null;
+	}
+	const sf = ts.createSourceFile('query.ts', content, ts.ScriptTarget.ESNext, true);
+	let found: string | null = null;
+	const hit = (node: ts.Node): boolean => offset >= node.getStart(sf) && offset <= node.getEnd();
+	const walk = (node: ts.Node): void => {
+		if (found !== null) {
+			return;
+		}
+		if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+			const clause = node.importClause;
+			if (clause) {
+				// 默认导入名（import Foo from '...'）
+				if (clause.name && hit(clause.name)) {
+					found = node.moduleSpecifier.text;
+					return;
+				}
+				const bindings = clause.namedBindings;
+				// 具名导入（含 as 别名两侧：点击 A 或 B 均跳说明符）
+				if (bindings && ts.isNamedImports(bindings)) {
+					for (const el of bindings.elements) {
+						if ((el.propertyName && hit(el.propertyName)) || hit(el.name)) {
+							found = node.moduleSpecifier.text;
+							return;
+						}
+					}
+				}
+				// 命名空间导入（import * as NS from '...'）
+				if (bindings && ts.isNamespaceImport(bindings) && hit(bindings.name)) {
+					found = node.moduleSpecifier.text;
+					return;
+				}
+			}
+			return;
+		}
+		ts.forEachChild(node, walk);
+	};
+	walk(sf);
+	return found;
+}
+
 /** 说明符候选扩展名与目录索引（覆盖常用模块解析子集） */
 const SPEC_EXTS = ['.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.css', '.scss', '.less'];
 const SPEC_INDEXES = ['/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
@@ -106,7 +155,7 @@ export function resolveModuleSpecifier(params: ResolveSpecifierParams): string |
 		return null;
 	}
 
-	/** 单一路径候选探测：文件直取或目录索引补全，命中返回命中候选的工作区相对路径（保留扩展名） */
+	/** 单一路径候选探测：显式文件直取或目录索引补全（exists 为文件级语义，目录候选天然被排除），命中返回工作区相对路径（保留扩展名） */
 	const tryTarget = (absPath: string): string | null => {
 		const normalized = path.normalize(absPath);
 		// 越界（root 外）一律拒绝

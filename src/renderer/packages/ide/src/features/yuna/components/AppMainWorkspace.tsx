@@ -1854,6 +1854,9 @@ function AppMainWorkspaceInner() {
   const [explorerFindScope, setExplorerFindScope] = useState<ExplorerFindScope>(null);
   /** 编辑器侧栏当前选中文件相对路径 */
   const editorSidebarSelectedRel = filePath.trim().replace(/\\/g, '/');
+  // info 激活 tab 归属根键（主根/参考根）：驱动资源管理器 reveal 定位下发到对应树
+  const editorSidebarSelectedRootKey =
+    openTabs.find((tab) => tab.filePath.trim() === filePath.trim())?.rootKey ?? MAIN_ROOT_KEY;
   /** 编辑器侧栏工作区标签 */
   const editorSidebarWorkspaceLabel = workspace
     ? workspaceBasename.toLocaleUpperCase()
@@ -3704,7 +3707,6 @@ function AppMainWorkspaceInner() {
   const {
     onLoadFile,
     onSaveFile,
-    saveInProgress,
     openFileInTab,
     onCloseTab,
     reopenClosedEditor,
@@ -6680,6 +6682,27 @@ function AppMainWorkspaceInner() {
     [openFileInTab]
   );
 
+  /** 组内全部关闭（脏确认链路）：干净 tab 全关，脏 tab 仅首个触发确认（确认弹窗为单槽，多脏逐个处理防覆盖） */
+  const closeAllInGroupViaCloseChain = useCallback(
+    (groupId: string) => {
+      const group = editorGroupsApi.getGroup(groupId);
+      const tabIds = [...(group?.tabIds ?? [])];
+      let dirtyPrompted = false;
+      for (const tid of tabIds) {
+        const tb = openTabs.find((x) => x.id === tid);
+        const isDirty = tb ? tb.dirty || typeof tb.draft === 'string' : false;
+        if (isDirty) {
+          if (dirtyPrompted) {
+            continue;
+          }
+          dirtyPrompted = true;
+        }
+        onCloseTabInGroup(groupId, tid);
+      }
+    },
+    [editorGroupsApi, onCloseTabInGroup, openTabs],
+  );
+
   /** 标题栏「更多」菜单动作分发（diff 切换项走编辑器设置，组操作走分组服务） */
   const onTitleMenuAction = useCallback(
     (groupId: string, id: string) => {
@@ -6703,14 +6726,9 @@ function AppMainWorkspaceInner() {
         case 'toggleBreadcrumbs':
           onChangeEditorSettings({ ...editorSettings, breadcrumbsEnabled: !editorSettings.breadcrumbsEnabled });
           break;
-        case 'closeAll': {
-          // 组内全部关闭：逐个走既有关闭链路（脏 tab 触发确认，出池/模型释放统一收口）
-          const tabIds = [...(group?.tabIds ?? [])];
-          for (const tid of tabIds) {
-            onCloseTabInGroup(groupId, tid);
-          }
+        case 'closeAll':
+          closeAllInGroupViaCloseChain(groupId);
           break;
-        }
         case 'closeSaved': {
           // 关闭已保存：仅关闭干净 tab（脏与 pinned 保留）
           const tabIds = [...(group?.tabIds ?? [])];
@@ -6735,7 +6753,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, editorSettings, onChangeEditorSettings, onCloseTabInGroup, openTabs, openSettingsPage],
+    [editorGroupsApi, editorSettings, onChangeEditorSettings, onCloseTabInGroup, openTabs, openSettingsPage, closeAllInGroupViaCloseChain],
   );
 
   /** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
@@ -6910,8 +6928,6 @@ function AppMainWorkspaceInner() {
               markdownPaneMode={isFocused ? markdownPaneMode : null}
               setMarkdownPaneMode={setMarkdownPaneMode}
               onLoadFile={onLoadFile}
-              onSaveFile={onSaveFile}
-              saveInProgress={isFocused ? saveInProgress : false}
               showPlanFileEditorChrome={isFocused ? showPlanFileEditorChrome : false}
               editorPlanFileIsBuilt={isFocused ? editorPlanFileIsBuilt : false}
               onExecutePlanFromEditor={onExecutePlanFromEditor}
@@ -6973,8 +6989,6 @@ function AppMainWorkspaceInner() {
       markdownPaneMode,
       setMarkdownPaneMode,
       onLoadFile,
-      onSaveFile,
-      saveInProgress,
       showPlanFileEditorChrome,
       editorPlanFileIsBuilt,
       onExecutePlanFromEditor,
@@ -7070,6 +7084,10 @@ function AppMainWorkspaceInner() {
         }
       }
     },
+    // 关闭活动组全部编辑器（Ctrl+K W；跨组版本 Ctrl+K Ctrl+W 保留原键位语义）
+    onCloseAllEditorsInActiveGroup: () => {
+      closeAllInGroupViaCloseChain(editorGroupsApi.activeGroupId);
+    },
   });
 
   /** 空态覆盖：无任何 tab 且无单例视图时显示打开工作区引导 */
@@ -7127,6 +7145,7 @@ function AppMainWorkspaceInner() {
       toggleEditorExplorerCollapsed,
       editorSidebarWorkspaceLabel,
       editorSidebarSelectedRel,
+      editorSidebarSelectedRootKey,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -7168,6 +7187,7 @@ function AppMainWorkspaceInner() {
       toggleEditorExplorerCollapsed,
       editorSidebarWorkspaceLabel,
       editorSidebarSelectedRel,
+      editorSidebarSelectedRootKey,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,

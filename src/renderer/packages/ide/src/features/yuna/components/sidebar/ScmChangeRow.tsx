@@ -1,13 +1,16 @@
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { statusBadgeClass } from './scmShared';
+import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 
-/** 变更行操作集合（由组组件按 rootKey 装配） */
+/** 变更行操作集合（由组组件按 rootKey 装配；discardFolder 供树目录行使用，缺省时不提供目录批量丢弃） */
 export type ScmRowActions = {
 	stage: (rel: string) => void;
 	unstage: (rel: string) => void;
 	discard: (rel: string) => void;
+	/** 目录级丢弃（挂确认后组合执行 checkout+clean；未装配时目录行不显示丢弃入口） */
+	discardFolder?: (rel: string) => void;
 	openFile: (rel: string) => void;
 	openChange: (rel: string) => void;
 	copyPath: (rel: string) => void;
@@ -23,14 +26,16 @@ type Props = {
 	section: 'staged' | 'unstaged' | 'conflict' | 'untracked';
 	/** 行操作（由组组件按 rootKey 装配） */
 	actions: ScmRowActions;
+	/** 是否在文件名后展示目录文本（列表模式 true；树模式目录已在上级行展示，传 false） */
+	showDir?: boolean;
 };
 
 /**
- * SCM 变更行（staged/unstaged/conflict 三分区共用）：
- * 状态徽标 + 文件名 + 内联操作（stage/unstage/discard）+ 右键菜单；
+ * SCM 变更行（各分区共用，布局同源码管理视图）：
+ * 文件图标 + 文件名（列表模式附目录次级文本）+ 行尾内联操作 + 右端状态徽标；
  * 点击行 = 打开 HEAD diff（只读对比视图），右键「打开文件」才进普通编辑。
  */
-export function ScmChangeRow({ rel, xy, section, actions }: Props) {
+export function ScmChangeRow({ rel, xy, section, actions, showDir = true }: Props) {
 	const { t } = useI18n();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const fileName = rel.replace(/\\/g, '/').split('/').pop() ?? rel;
@@ -62,7 +67,7 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 
 	return (
 		<div
-			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''}`}
+			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''} ${showDir ? '' : 'ref-scm-row--no-dir'}`}
 			// info 点击行打开 HEAD diff（只读对比；打开普通文件经右键菜单）
 			// info 键盘可达：Enter/Space 等价点击（Space 阻止滚动默认行为）
 			role="button"
@@ -82,9 +87,23 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 			}}
 			title={rel}
 		>
-			<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
+			<FileTypeIcon fileName={fileName} isDirectory={false} />
 			<span className="ref-scm-name">{fileName}</span>
-			<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
+			{showDir ? (
+				<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
+			) : null}
+			{/* 行内操作（hover/focus 显示，同源码管理视图 inline actions）：打开更改 + 暂存/取消暂存 + 丢弃 */}
+			<button
+				type="button"
+				className="ref-scm-inline-btn"
+				title={t('scm.ctx.openChange')}
+				onClick={(e) => {
+					e.stopPropagation();
+					actions.openChange(rel);
+				}}
+			>
+				↔
+			</button>
 			{/* 未暂存分区内未跟踪行不显示内联暂存（避免歧义）；未跟踪分区恒显示暂存入口 */}
 			{(section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked' ? (
 				<button
@@ -125,6 +144,7 @@ export function ScmChangeRow({ rel, xy, section, actions }: Props) {
 					↺
 				</button>
 			) : null}
+			<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
 			{menu ? (
 				<ScmContextMenu x={menu.x} y={menu.y} items={buildMenu()} onClose={() => setMenu(null)} />
 			) : null}

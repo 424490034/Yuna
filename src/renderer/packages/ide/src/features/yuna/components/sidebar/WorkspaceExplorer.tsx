@@ -158,6 +158,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 	{
 		shell,
 		pathStatus,
+		selectedRel,
 		treeEpoch,
 		onOpenFile,
 		directoryIconMode = 'all',
@@ -191,36 +192,55 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 	const [dropRowRel, setDropRowRel] = useState<string | null>(null);
 	// 树空白区（树根）是否为投放目标
 	const [rootDropActive, setRootDropActive] = useState(false);
+	// 树容器引用（定位行滚动查询用）
+	const treeElRef = useRef<HTMLDivElement | null>(null);
+	// 上次自动定位的 rel（同一文件不重复定位滚动）
+	const lastRevealedRef = useRef<string | null>(null);
+	// 定位会话序号（并发 reveal 竞态防御：await 恢复后校验非最新则放弃，防旧定位覆盖新选中）
+	const revealSeqRef = useRef(0);
+	// 目录列表加载中请求合并（同目录并发 loadDir 共享同一 Promise，防重复 IPC）
+	const inflightDirsRef = useRef<Map<string, Promise<void>>>(new Map());
 
 	const statusPaths = useMemo(() => Object.keys(pathStatus), [pathStatus]);
 
 	const loadDir = useCallback(
-		async (rel: string) => {
+		async (rel: string): Promise<void> => {
 			// info 失联 folder 不发起 fs:listDir 请求（磁盘不可达，避免无效 IPC 与错误态）
 			if (folderMissing) {
 				return;
 			}
-			setLoading((s) => new Set(s).add(rel));
-			try {
-				const r = (await shell.invoke('fs:listDir', rel, rootKey ? { rootKey } : undefined)) as
-					| { ok: true; entries: DirEntry[]; truncated?: boolean; total?: number }
-					| { ok: false; error?: string };
-				if (r.ok) {
-					// info 透传主进程截断标记（旧主进程/开发 mock 无该字段时视为未截断）
-					setCache((c) => ({
-						...c,
-						[rel]: { entries: r.entries, truncated: r.truncated === true, total: r.total ?? r.entries.length },
-					}));
-				} else {
-					setCache((c) => ({ ...c, [rel]: { entries: [], truncated: false, total: 0 } }));
-				}
-			} finally {
-				setLoading((s) => {
-					const n = new Set(s);
-					n.delete(rel);
-					return n;
-				});
+			// 并发去重：同目录加载中直接复用在途 Promise
+			const inflight = inflightDirsRef.current.get(rel);
+			if (inflight) {
+				return inflight;
 			}
+			const task = (async () => {
+				setLoading((s) => new Set(s).add(rel));
+				try {
+					const r = (await shell.invoke('fs:listDir', rel, rootKey ? { rootKey } : undefined)) as
+						| { ok: true; entries: DirEntry[]; truncated?: boolean; total?: number }
+						| { ok: false; error?: string };
+					if (r.ok) {
+						// info 透传主进程截断标记（旧主进程/开发 mock 无该字段时视为未截断）
+						setCache((c) => ({
+							...c,
+							[rel]: { entries: r.entries, truncated: r.truncated === true, total: r.total ?? r.entries.length },
+						}));
+					} else {
+						setCache((c) => ({ ...c, [rel]: { entries: [], truncated: false, total: 0 } }));
+					}
+				} finally {
+					setLoading((s) => {
+						const n = new Set(s);
+						n.delete(rel);
+						return n;
+					});
+				}
+			})().finally(() => {
+				inflightDirsRef.current.delete(rel);
+			});
+			inflightDirsRef.current.set(rel, task);
+			return task;
 		},
 		[shell, rootKey, folderMissing]
 	);
@@ -284,7 +304,75 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 		isExpanded,
 		parentRelOf,
 	});
-	const { selectedRels, focusRel, inlineEdit } = interaction;
+	const { selectedRels, focusRel, inlineEdit, setSelectedRels } = interaction;
+
+	/**
+	 * 定位条目（VSCode reveal in explorer 语义）：展开祖先目录（逐级等待目录列表加载）
+	 * → 单选该行 → 滚动到可见。selectedRel 变化时自动触发。
+	 */
+	const revealEntry = useCallback(
+		async (rel: string) => {
+			const norm = rel.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+			if (!norm) {
+				return;
+			}
+			// 竞态防御：快速切换文件时旧定位流程的 await 恢复后不再覆盖新定位
+			const seq = ++revealSeqRef.current;
+			// 祖先目录序（根 '' 起；尾段为文件名本身不入列）
+			const segs = norm.split('/');
+			segs.pop();
+			const ancestors: string[] = [''];
+			let acc = '';
+			for (const seg of segs) {
+				acc = acc ? `${acc}/${seg}` : seg;
+				ancestors.push(acc);
+			}
+			// 展开全部祖先目录
+			setExpanded((prev) => {
+				let changed = false;
+				const n = new Set(prev);
+				for (const a of ancestors) {
+					if (!n.has(a)) {
+						n.add(a);
+						changed = true;
+					}
+				}
+				return changed ? n : prev;
+			});
+			// 逐级确保目录列表已加载（未加载时 await，保证子级行可渲染）
+			for (const a of ancestors) {
+				if (!cacheRef.current[a]) {
+					await loadDir(a);
+				}
+				if (revealSeqRef.current !== seq) {
+					return;
+				}
+			}
+			// 单选定位行（覆盖多选态）
+			setSelectedRels(new Set([norm]));
+			// 等行渲染后滚动到可见（双 rAF 确保展开后的 DOM 已提交）
+			requestAnimationFrame(() => {
+				requestAnimationFrame(() => {
+					if (revealSeqRef.current !== seq) {
+						return;
+					}
+					const el = treeElRef.current?.querySelector<HTMLElement>(`[data-rel="${CSS.escape(norm)}"]`);
+					el?.scrollIntoView({ block: 'nearest' });
+				});
+			});
+		},
+		[loadDir, setSelectedRels]
+	);
+
+	// 激活文件变化 → 自动定位（空 rel 或同文件重复触发跳过）
+	useEffect(() => {
+		const rel = selectedRel.trim().replace(/\\/g, '/');
+		if (!rel || rel === lastRevealedRef.current) {
+			return;
+		}
+		lastRevealedRef.current = rel;
+		void revealEntry(rel);
+	}, [selectedRel, revealEntry]);
 
 	useEffect(() => {
 		setCache({});
@@ -787,6 +875,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 				</div>
 			) : (
 				<div
+					ref={treeElRef}
 					className={`ref-explorer-tree ${rootDropActive ? 'is-root-drop-target' : ''}`}
 					role="tree"
 					tabIndex={0}

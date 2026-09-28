@@ -1023,6 +1023,7 @@ export const messagesEn: Record<string, string> = {
   'scm.conflictHint': 'Operation produced conflicts. Resolve them in the terminal to continue',
   'scm.more': 'More Actions',
   'scm.push': 'Push',
+  'scm.sync': 'Sync Changes (Pull and Push)',
   'scm.pushFailed': 'Push failed',
   'scm.checkout': 'Checkout',
   'scm.renameBranch': 'Rename Branch',
@@ -1103,7 +1104,6 @@ export const messagesEn: Record<string, string> = {
   'app.editorEmptyDescription':
   	'Select a file from Explorer, or ask the agent on the right to inspect and change the project with you.',
   'app.reloadFileAria': 'Reload file',
-  'app.editorReadOnlySaveHint': 'Read-only preview — saving is disabled',
   'app.editorMarkdownSource': 'Source',
   'app.editorMarkdownPreview': 'Preview',
   'app.editorMarkdownModeAria': 'Markdown display mode',

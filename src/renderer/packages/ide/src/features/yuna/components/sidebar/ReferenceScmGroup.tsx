@@ -21,10 +21,14 @@ export type ReferenceScmActions = {
 	unstage: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 单文件丢弃工作区更改 */
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
+	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交（includeUnstaged 时先暂存全部） */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
-	/** 推送（无上游自动建立） */
+	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
+	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
+	sync: (rootKey: string) => Promise<boolean>;
 	/** 拉取（要求已建立上游） */
 	pull: (rootKey: string) => Promise<boolean>;
 	/** 抓取全部远端 */
@@ -130,8 +134,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [draft, setDraft] = useState('');
 	// 提交信息历史（↑/↓ 切换最近提交消息，VS Code 同款）
 	const commitHistory = useCommitMessageHistory(shell, folder.rootKey);
-	// 待确认丢弃的文件 rel（discard 二次确认；null = 无）
-	const [pendingDiscard, setPendingDiscard] = useState<string | null>(null);
+	// 待确认丢弃的目标（文件或目录；isDir 区分丢弃通道；null = 无）
+	const [pendingDiscard, setPendingDiscard] = useState<{ rel: string; isDir: boolean } | null>(null);
 	// 分支下拉状态（打开时懒加载分支列表）
 	const [branchOpen, setBranchOpen] = useState(false);
 	const [branches, setBranches] = useState<string[]>([]);
@@ -214,12 +218,13 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[actions, folder.rootKey]
 	);
 
-	/** 行操作装配：rootKey 固定为当前参考根（ScmChangeRow 单 rel 入参形状；discard 先挂确认） */
+	/** 行操作装配：rootKey 固定为当前参考根（目录丢弃先挂确认，isDir 区分通道） */
 	const rowActions = useMemo(
 		() => ({
 			stage: (rel: string) => void actions.stageFile(folder.rootKey, rel),
 			unstage: (rel: string) => void actions.unstage(folder.rootKey, rel),
-			discard: (rel: string) => setPendingDiscard(rel),
+			discard: (rel: string) => setPendingDiscard({ rel, isDir: false }),
+			discardFolder: (rel: string) => setPendingDiscard({ rel, isDir: true }),
 			openFile: (rel: string) => onOpenFile(rel, folder.rootKey),
 			openChange: (rel: string) => onOpenChange(rel, folder.rootKey),
 			copyPath: (rel: string) => copyPath(rel, folder.rootKey),
@@ -228,14 +233,18 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[actions, folder.rootKey, onOpenFile, onOpenChange, copyPath, reveal]
 	);
 
-	/** 丢弃确认：执行原 discardFile（busy 语义由 actions 内部承载），完成后关闭弹窗 */
+	/** 丢弃确认：按目标类型走单文件/目录通道（busy 语义由 actions 内部承载），完成后关闭弹窗 */
 	const confirmDiscard = useCallback(async () => {
-		const rel = pendingDiscard;
-		if (rel === null) {
+		const target = pendingDiscard;
+		if (target === null) {
 			return;
 		}
 		try {
-			await actions.discardFile(folder.rootKey, rel);
+			if (target.isDir) {
+				await actions.discardFolder(folder.rootKey, target.rel);
+			} else {
+				await actions.discardFile(folder.rootKey, target.rel);
+			}
 		} finally {
 			setPendingDiscard(null);
 		}
@@ -265,43 +274,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				</span>
 				{paths.length > 0 ? <span className="ref-scm-group-count">{paths.length}</span> : null}
 				<div className="ref-scm-ref-actions">
-					<button
-						type="button"
-						className="ref-scm-inline-btn"
-						title={t('scm.stageAll')}
-						disabled={busy}
-						onClick={(e) => {
-							e.stopPropagation();
-							void actions.stageAll(folder.rootKey);
-						}}
-					>
-						＋
-					</button>
-					<button
-						type="button"
-						className="ref-scm-inline-btn"
-						title={t('scm.commit')}
-						disabled={busy || paths.length === 0}
-						onClick={(e) => {
-							e.stopPropagation();
-							void handleCommit();
-						}}
-					>
-						✓
-					</button>
-					<button
-						type="button"
-						className="ref-scm-inline-btn"
-						title={t('app.scmPush')}
-						disabled={busy}
-						onClick={(e) => {
-							e.stopPropagation();
-							void actions.push(folder.rootKey);
-						}}
-					>
-						↑
-					</button>
-					{/* 分支切换下拉（⎇；懒加载分支列表） */}
+					{/* info 仓库行内联操作恒显：分支徽章 / 全部暂存 / 提交 / 同步 / 更多 */}
 					<Dropdown
 						trigger={['click']}
 						open={branchOpen}
@@ -329,6 +302,42 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							⎇
 						</button>
 					</Dropdown>
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.stageAll')}
+						disabled={busy}
+						onClick={(e) => {
+							e.stopPropagation();
+							void actions.stageAll(folder.rootKey);
+						}}
+					>
+						＋
+					</button>
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.commit')}
+						disabled={busy || paths.length === 0}
+						onClick={(e) => {
+							e.stopPropagation();
+							void handleCommit();
+						}}
+					>
+						✓
+					</button>
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.sync')}
+						disabled={busy}
+						onClick={(e) => {
+							e.stopPropagation();
+							void actions.sync(folder.rootKey);
+						}}
+					>
+						⇅
+					</button>
 					{/* 同步操作收纳（⋯）：拉取/抓取/储藏，busy 期间禁用 */}
 					<Dropdown
 						trigger={['click']}
@@ -483,7 +492,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				onOk={() => void confirmDiscard()}
 				onCancel={() => setPendingDiscard(null)}
 			>
-				<p>{t('scm.discardConfirmFileBody', { file: pendingDiscard ?? '' })}</p>
+				<p>{t('scm.discardConfirmFileBody', { file: pendingDiscard?.rel ?? '' })}</p>
 			</EditorThemeModal>
 		</div>
 	);

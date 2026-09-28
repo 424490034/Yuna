@@ -105,6 +105,8 @@ export function ScmMainGroup({
 			stage: (rel: string) => actions.stageFile(rel),
 			unstage: (rel: string) => actions.unstage(rel),
 			discard: (rel: string) => actions.discardFile(rel),
+			// info 树目录行批量丢弃（挂确认后组合执行 checkout+clean）
+			discardFolder: (rel: string) => actions.discardFolder(rel),
 			openFile: onOpenFile,
 			openChange: onOpenChange,
 			copyPath,
@@ -136,7 +138,7 @@ export function ScmMainGroup({
 		setStashOpen(!stashOpen);
 	}, [stashOpen, actions]);
 
-	/** 「⋯更多」菜单项（勾选态标记展开中的画布/储藏列表；busy 项禁用） */
+	/** 「⋯更多」菜单项（勾选态标记展开中的储藏列表；busy 项禁用） */
 	const moreItems = useMemo(
 		(): ScmMenuItem[] => [
 			{ key: 'stageAll', label: t('scm.stageAll'), disabled: actions.busy, onClick: () => actions.stageAll() },
@@ -231,6 +233,7 @@ export function ScmMainGroup({
 					{branchListCurrent || branch}
 				</button>
 				<div className="ref-scm-head-actions">
+					{/* info 仓库行内联操作恒显：刷新 / 提交 / 同步（pull→push）/ 更多 */}
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
@@ -254,6 +257,18 @@ export function ScmMainGroup({
 						}}
 					>
 						✓
+					</button>
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.sync')}
+						disabled={actions.busy}
+						onClick={(e) => {
+							e.stopPropagation();
+							void actions.sync();
+						}}
+					>
+						⇅
 					</button>
 					<button
 						type="button"

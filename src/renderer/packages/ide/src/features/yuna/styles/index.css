@@ -17338,6 +17338,7 @@ button.ref-scm-section-head--toggle:hover {
 
 /* info SCM 变更行 */
 .ref-scm-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -17410,7 +17411,7 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 12px;
 }
 
-/* info 变更行目录（次级灰） */
+/* info 变更行目录（次级灰，仅列表模式展示） */
 .ref-scm-dir {
   flex: 1;
   min-width: 0;
@@ -17421,13 +17422,34 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 11px;
 }
 
-/* info SCM 文件夹树：子级缩进容器（层级缩进由嵌套 padding 实现） */
-.ref-scm-tree-children {
-  padding-left: 12px;
+/* info 树模式变更行（无目录文本）：文件名吃满剩余空间，徽标右置 */
+.ref-scm-row--no-dir .ref-scm-name {
+  flex: 1;
+  max-width: none;
 }
 
-/* info SCM 文件夹树：目录行（chevron + 文件夹图标 + 名称 + 计数） */
+/* info SCM 文件夹树：子级缩进容器（层级缩进由嵌套实现，左缘淡竖线为层级参考线） */
+.ref-scm-tree-children {
+  margin-left: 11px;
+  border-left: 1px solid color-mix(in srgb, var(--void-border) 72%, transparent);
+}
+
+/* info SCM 文件夹树：子项行缩进参考线拐角横线（标准树 ├ 连接，列表模式行不在树内不绘制） */
+.ref-scm-tree-children .ref-scm-tree-dir-row::before,
+.ref-scm-tree-children .ref-scm-row::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 50%;
+  width: 12px;
+  height: 1px;
+  background: color-mix(in srgb, var(--void-border) 72%, transparent);
+  pointer-events: none;
+}
+
+/* info SCM 文件夹树：目录行（chevron + 文件夹图标 + 名称 + 脏标记点） */
 .ref-scm-tree-dir-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -17458,11 +17480,27 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 12px;
 }
 
-/* info SCM 文件夹树：目录子项计数 */
-.ref-scm-tree-dir-count {
+/* info SCM 文件夹树：脏目录行尾圆点（目录装饰语义，同源码管理视图） */
+.ref-scm-tree-dir-dot {
   flex-shrink: 0;
-  color: var(--void-fg-3);
-  font-size: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--void-fg-3);
+  opacity: 0.85;
+}
+
+/* info 变更行/目录行内联操作：默认隐藏，hover/键盘聚焦时显示（alwaysShowActions=false 语义） */
+.ref-scm-row .ref-scm-inline-btn,
+.ref-scm-tree-dir-row .ref-scm-inline-btn {
+  display: none;
+}
+
+.ref-scm-row:hover .ref-scm-inline-btn,
+.ref-scm-row:focus-within .ref-scm-inline-btn,
+.ref-scm-tree-dir-row:hover .ref-scm-inline-btn,
+.ref-scm-tree-dir-row:focus-within .ref-scm-inline-btn {
+  display: inline-flex;
 }
 
 /* info SCM 空态 */

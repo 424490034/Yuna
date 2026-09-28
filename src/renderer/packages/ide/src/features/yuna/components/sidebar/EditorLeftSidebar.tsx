@@ -42,7 +42,7 @@ import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import type { EditorTab } from '../editor/EditorTabBar';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -504,6 +504,7 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	shell,
 	workspace,
 	editorSidebarSelectedRel,
+	editorSidebarSelectedRootKey,
 	workspaceExplorerActions,
 	onExplorerOpenFile,
 	treeRef,
@@ -514,6 +515,7 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	shell: Shell;
 	workspace: string;
 	editorSidebarSelectedRel: string;
+	editorSidebarSelectedRootKey: string;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
 	onExplorerOpenFile: (rel: string) => void;
 	treeRef: React.Ref<WorkspaceExplorerHandle>;
@@ -529,7 +531,8 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			ref={treeRef}
 			shell={shell}
 			pathStatus={gitPathStatus}
-			selectedRel={editorSidebarSelectedRel}
+			// info 激活 tab 归属主根时才下发定位（参考项目 tab 定位到对应参考树）
+			selectedRel={editorSidebarSelectedRootKey === MAIN_ROOT_KEY ? editorSidebarSelectedRel : ''}
 			treeEpoch={treeEpoch}
 			onOpenFile={onExplorerOpenFile}
 			directoryIconMode="hidden"
@@ -553,6 +556,8 @@ interface EditorLeftSidebarProps {
 	toggleEditorExplorerCollapsed: () => void;
 	editorSidebarWorkspaceLabel: string;
 	editorSidebarSelectedRel: string;
+	/** 激活 tab 归属根键（主根或参考根；驱动资源管理器定位下发到对应树） */
+	editorSidebarSelectedRootKey: string;
 	editorExplorerScrollRef: RefObject<HTMLDivElement | null>;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
 	/** 参考树动作集工厂依赖（参考项渲染处按 rootKey 调纯工厂，操作项与主树一致） */
@@ -612,6 +617,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	toggleEditorExplorerCollapsed,
 	editorSidebarWorkspaceLabel,
 	editorSidebarSelectedRel,
+	editorSidebarSelectedRootKey,
 	editorExplorerScrollRef,
 	workspaceExplorerActions,
 	referenceActionDeps,
@@ -874,6 +880,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 												shell={shell!}
 												workspace={workspace!}
 												editorSidebarSelectedRel={editorSidebarSelectedRel}
+												editorSidebarSelectedRootKey={editorSidebarSelectedRootKey}
 												workspaceExplorerActions={workspaceExplorerActions}
 												onExplorerOpenFile={onExplorerOpenFile}
 												treeRef={mainTreeRef}
@@ -986,7 +993,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 														}}
 														shell={shell!}
 														pathStatus={referencePathStatus[ref.rootKey] ?? {}}
-														selectedRel=""
+														// info 激活 tab 归属本参考根时下发定位（VSCode reveal 语义）
+														selectedRel={editorSidebarSelectedRootKey === ref.rootKey ? editorSidebarSelectedRel : ''}
 														treeEpoch={0}
 														onOpenFile={(rel) => onExplorerReferenceOpenFile(rel, ref.rootKey)}
 														directoryIconMode="hidden"

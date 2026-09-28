@@ -5,6 +5,7 @@
 
 import {
 	extractModuleSpecifierAt,
+	importedBindingSpecifierAt,
 	resolveModuleSpecifier,
 } from './importModuleResolve';
 
@@ -133,5 +134,50 @@ describe('resolveModuleSpecifier', () => {
 			exists,
 		});
 		expect(r).toBe('interfaces/shipper/src/utils/tools.ts');
+	});
+
+	it('目录导入默认接入 index（目录存在也不误命中目录本身）', () => {
+		// info 文件级存在性语义 mock：目录路径即使真实存在也不算命中（契约见 ResolveSpecifierParams.exists），
+		// 目录导入 ./components 须落到 components/index.tsx
+		const files = new Set(['root/src/components/index.tsx', 'root/src/App.tsx']);
+		const fileOnlyExists = (abs: string): boolean => {
+			const probe = abs.replace(/\\/g, '/').replace(/^[A-Za-z]:\//, '').replace(/^\//, '');
+			return files.has(probe);
+		};
+		const r = resolveModuleSpecifier({
+			spec: './components',
+			fromAbs: 'D:/root/src/App.tsx',
+			root: 'D:/root',
+			paths: {},
+			exists: fileOnlyExists,
+		});
+		expect(r).toBe('src/components/index.tsx');
+	});
+});
+
+describe('importedBindingSpecifierAt', () => {
+	it('点击具名导入符号名提取说明符', () => {
+		const content = `import { Menu } from '@/consts/menus';\nexport const x = 1;`;
+		const offset = content.indexOf('Menu');
+		expect(importedBindingSpecifierAt(content, offset)).toBe('@/consts/menus');
+	});
+
+	it('点击 as 别名任一侧均提取说明符', () => {
+		const content = `import { ListTwo as LT } from './icons';`;
+		expect(importedBindingSpecifierAt(content, content.indexOf('ListTwo'))).toBe('./icons');
+		expect(importedBindingSpecifierAt(content, content.indexOf(' LT') + 1)).toBe('./icons');
+	});
+
+	it('点击默认导入名与命名空间导入名', () => {
+		const def = `import React from 'react';`;
+		expect(importedBindingSpecifierAt(def, def.indexOf('React'))).toBe('react');
+		const ns = `import * as path from 'node:path';`;
+		expect(importedBindingSpecifierAt(ns, ns.indexOf('path '))).toBe('node:path');
+	});
+
+	it('点击文件内普通标识符返回 null（落回慢速 program 查询）', () => {
+		const content = `import { Menu } from './menus';\nconst el = <Menu />;`;
+		const offset = content.indexOf('<Menu />') + 1;
+		expect(importedBindingSpecifierAt(content, offset)).toBeNull();
 	});
 });

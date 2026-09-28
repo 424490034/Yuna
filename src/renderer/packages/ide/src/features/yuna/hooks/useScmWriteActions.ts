@@ -71,6 +71,16 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			}),
 		[t, run, shell, rk]
 	);
+	// 危险操作：目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪），同样先挂起确认
+	const discardFolder = useCallback(
+		(rel: string) =>
+			setPendingDanger({
+				title: t('scm.discardConfirmTitle'),
+				body: t('scm.discardConfirmFileBody', { file: rel }),
+				run: () => run(() => shell!.invoke('git:clean', rel, false, 'dir', rk) as Promise<{ ok?: boolean; error?: string; detail?: string }>),
+			}),
+		[t, run, shell, rk]
+	);
 	const discardAll = useCallback(
 		() =>
 			setPendingDanger({
@@ -154,6 +164,14 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[shell, busy, rk, t, notifyError, refreshGit],
 	);
 
+	/** 同步更改（pull → push，同源码管理视图 sync 语义；任一步失败即中断并提示） */
+	const sync = useCallback(async (): Promise<boolean> => {
+		if (!(await pull())) {
+			return false;
+		}
+		return push();
+	}, [pull, push]);
+
 	/** stash 列表 */
 	const stashList = useCallback(
 		() => shell!.invoke('git:stashList', rk) as Promise<{ ok?: boolean; items?: Array<{ index: number; ref: string; date: string; message: string }>; error?: string }>,
@@ -201,11 +219,13 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			unstage,
 			unstageAll,
 			discardFile,
+			discardFolder,
 			discardAll,
 			stageAll,
 			pull,
 			fetch,
 			push,
+			sync,
 			undoCommit,
 			commit,
 			deleteBranch,
@@ -221,7 +241,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			cherryPick,
 			revertCommit,
 		}),
-		[busy, pendingDanger, stageFile, unstage, unstageAll, discardFile, discardAll, stageAll, pull, fetch, push, undoCommit, commit, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit]
+		[busy, pendingDanger, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, stageAll, pull, fetch, push, sync, undoCommit, commit, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit]
 	);
 }
 

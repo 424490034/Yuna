@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { IconArrowDown, IconArrowUp, IconDiff, IconDotsHorizontal, IconGoToFile, IconSplitHorizontal } from '../../common/icons';
 import { useI18nOptional } from '../../../i18n/I18nContext';
 import { EditorTitleMenu } from './EditorTitleMenu';
@@ -61,13 +61,25 @@ export function EditorTitleActions({
 	const i18n = useI18nOptional();
 	// 菜单弹出状态：屏幕锚点 + 视图模式（main=动作菜单，opened=打开的编辑器列表）
 	const [menu, setMenu] = useState<{ x: number; y: number; view: 'main' | 'opened' } | null>(null);
+	// 菜单最近一次关闭时刻（毫秒）：菜单外点 mousedown 先于按钮 click 关闭菜单，短窗内再点按钮视为 toggle 收起
+	const closedAtRef = useRef(0);
 	/** 菜单项文案（key 缺失时回退英文原文） */
 	const label = (key: string, fallback: string): string => i18n?.t(key) ?? fallback;
 
-	/** 更多按钮点击：以按钮左下角为锚点弹主菜单 */
+	/** 更多按钮点击：以按钮左下角为锚点弹主菜单（已开时 toggle 收起） */
 	const openMoreMenu = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+		if (Date.now() - closedAtRef.current < 200) {
+			closedAtRef.current = 0;
+			return;
+		}
 		const rect = e.currentTarget.getBoundingClientRect();
 		setMenu({ x: rect.left, y: rect.bottom + 2, view: 'main' });
+	}, []);
+
+	/** 菜单关闭：记录关闭时刻供 toggle 判定 */
+	const closeMenu = useCallback(() => {
+		closedAtRef.current = Date.now();
+		setMenu(null);
 	}, []);
 
 	/** 菜单动作分发：显示打开的编辑器切二级列表，其余交 glue */
@@ -145,6 +157,8 @@ export function EditorTitleActions({
 				className="ref-editor-title-action-btn"
 				aria-label={label('editor.title.more', 'More Actions...')}
 				title={label('editor.title.more', 'More Actions...')}
+				aria-haspopup="menu"
+				aria-expanded={menu != null}
 				onClick={openMoreMenu}
 			>
 				<IconDotsHorizontal />
@@ -156,7 +170,7 @@ export function EditorTitleActions({
 						y={menu.y}
 						entries={moreEntries}
 						onAction={handleMenuAction}
-						onClose={() => setMenu(null)}
+						onClose={closeMenu}
 					/>
 				) : (
 					<EditorTitleMenu
@@ -177,7 +191,7 @@ export function EditorTitleActions({
 								onSelectOpenedEditor(id.slice(OPENED_PREFIX.length));
 							}
 						}}
-						onClose={() => setMenu(null)}
+						onClose={closeMenu}
 					/>
 				)
 			) : null}
