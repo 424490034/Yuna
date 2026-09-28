@@ -32,6 +32,7 @@ import {
 	type ExplorerFindScope,
 } from './WorkspaceExplorer';
 import { buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../../hooks/useWorkspaceExplorerActions';
+import { isExternalFilesDrag, isInternalExplorerDrag } from '../../utils/explorerDropImport';
 import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
 import { ScmGraphView } from './ScmGraphView';
@@ -654,8 +655,6 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
 	// 参考项目 section 折叠状态（rootKey 集合，默认展开）
 	const [collapsedRefKeys, setCollapsedRefKeys] = useState<ReadonlySet<string>>(new Set());
-	// 拖拽悬停高亮（仅 Files 类型触发）
-	const [dragOver, setDragOver] = useState(false);
 	// 添加参考项目弹层选择器请求进行中
 	const [pickerBusy, setPickerBusy] = useState(false);
 	// 主树 ref（标题栏 inline 新建/折叠全部）
@@ -680,37 +679,21 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		[setExplorerFindScope, setEditorLeftSidebarView]
 	);
 
-	/** 拖拽悬停：仅当拖入包含文件时显示可投放态 */
-	const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
-		if (!Array.from(e.dataTransfer.types).includes('Files')) {
-			return;
-		}
-		e.preventDefault();
-		setDragOver(true);
-	}, []);
-
-	/** 拖离/放下后清除高亮 */
-	const handleDragLeave = useCallback(() => {
-		setDragOver(false);
-	}, []);
-
-	/** 放下：取首个文件的真实路径（目录校验由主进程完成），交由父层添加并反馈 */
-	const handleDrop = useCallback(
-		async (e: DragEvent<HTMLDivElement>) => {
+	/**
+	 * 侧栏兜底：拖拽悬停即阻止浏览器默认导航。
+	 * 具体投放语义（树根/目录行导入、仓内移动）由资源管理器树内的投放目标处理，本层不做任何添加动作。
+	 */
+	const handleSidebarDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+		const types = Array.from(e.dataTransfer.types);
+		if (isExternalFilesDrag(types) || isInternalExplorerDrag(types)) {
 			e.preventDefault();
-			setDragOver(false);
-			const file = e.dataTransfer.files?.[0];
-			if (!file || !shell) {
-				return;
-			}
-			const absPath = shell.getPathForFile?.(file) ?? null;
-			if (!absPath) {
-				return;
-			}
-			await onAddReferenceFolder(absPath);
-		},
-		[shell, onAddReferenceFolder]
-	);
+		}
+	}, []);
+
+	/** 侧栏兜底：落在树外的放下仅阻止默认行为（防渲染进程被文件拖放导航走） */
+	const handleSidebarDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
+		e.preventDefault();
+	}, []);
 
 	/** "+" 按钮：原生目录选择 → 添加为参考项目 */
 	const handlePickReferenceFolder = useCallback(async () => {
@@ -871,14 +854,9 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 						</div>
 						<div
 							ref={editorExplorerScrollRef}
-							className={`ref-editor-sidebar-scroll ref-editor-sidebar-scroll--explorer ${
-								dragOver ? 'is-drag-over' : ''
-							}`}
-							onDragOver={handleDragOver}
-							onDragLeave={handleDragLeave}
-							onDrop={(e) => {
-								void handleDrop(e);
-							}}
+							className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--explorer"
+							onDragOver={handleSidebarDragOver}
+							onDrop={handleSidebarDrop}
 						>
 							{hasShellAndWorkspace ? (
 								<>
@@ -1044,9 +1022,6 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									>
 										<IconPlus />
 									</button>
-									{dragOver ? (
-										<div className="ref-reference-drop-hint">{t('app.dropToAddReference')}</div>
-									) : null}
 								</>
 							) : (
 								<div className="ref-editor-sidebar-empty">

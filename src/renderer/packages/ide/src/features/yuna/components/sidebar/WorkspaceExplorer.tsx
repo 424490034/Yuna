@@ -8,12 +8,25 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type DragEvent,
 	type ReactNode,
 } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { useI18n } from '../../i18n';
 import { useExplorerInteraction } from '../../hooks/useExplorerInteraction';
+import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
+import {
+	EXPLORER_DRAG_MIME,
+	canDropInternalInto,
+	dropDirForEntry,
+	getExplorerDragPayload,
+	isExternalFilesDrag,
+	isInternalExplorerDrag,
+	movableDragItems,
+	serializeExplorerDragPayload,
+	setExplorerDragPayload,
+} from '../../utils/explorerDropImport';
 import { ExplorerInlineInput } from './ExplorerInlineInput';
 import { ExplorerContextMenu, type ExplorerMenuState } from './ExplorerContextMenu';
 import type {
@@ -171,6 +184,13 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 	const [deleteBusy, setDeleteBusy] = useState(false);
 	const expandedRef = useRef(expanded);
 	expandedRef.current = expanded;
+	// 目录列表缓存镜像（拖放落盘后判断哪些目录需要重载用，避免闭包读到过期 state）
+	const cacheRef = useRef(cache);
+	cacheRef.current = cache;
+	// 拖放悬停行（仓外导入与仓内移动共用一个视觉态；null 表示无）
+	const [dropRowRel, setDropRowRel] = useState<string | null>(null);
+	// 树空白区（树根）是否为投放目标
+	const [rootDropActive, setRootDropActive] = useState(false);
 
 	const statusPaths = useMemo(() => Object.keys(pathStatus), [pathStatus]);
 
@@ -343,6 +363,218 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 		return out;
 	}, [cache, expanded]);
 
+	/** 本树根键（缺省主项目）：仓内拖拽不支持跨根搬运的判定基准 */
+	const treeRootKey = rootKey ?? MAIN_ROOT_KEY;
+
+	/** 行的投放目标目录：目录行=自身；文件行=所在目录 */
+	const dropDirOf = useCallback((ent: DirEntry) => dropDirForEntry(ent, parentRelOf), [parentRelOf]);
+
+	/** 仓内拖拽可否落到该目录（同根 + 非自身/子目录 + 至少一项需要移动） */
+	const canDropDirFromExplorer = useCallback(
+		(destDirRel: string): boolean => {
+			const payload = getExplorerDragPayload();
+			if (!payload) {
+				return false;
+			}
+			return canDropInternalInto({ payload, destDirRel, rootKey: treeRootKey, parentRelOf });
+		},
+		[treeRootKey, parentRelOf]
+	);
+
+	/** 落盘后重载受影响目录（仅重载可见目录：树根、已展开或已缓存） */
+	const reloadDirs = useCallback(
+		async (dirs: string[]) => {
+			const targets = [
+				...new Set(
+					dirs.filter(
+						(d) => d === '' || expandedRef.current.has(d) || cacheRef.current[d] != null
+					)
+				),
+			];
+			await Promise.all(targets.map((d) => loadDir(d)));
+		},
+		[loadDir]
+	);
+
+	/** 投放执行（行与空白区共用）：仓内拖拽=移动，仓外文件=复制导入 */
+	const performDrop = useCallback(
+		async (e: DragEvent<HTMLDivElement>, destDirRel: string) => {
+			if (!actions) {
+				return;
+			}
+			const types = Array.from(e.dataTransfer.types);
+			if (isInternalExplorerDrag(types)) {
+				// info 在途载荷必须在事件冒泡到 window 兜底清理前同步读取
+				const payload = getExplorerDragPayload();
+				setExplorerDragPayload(null);
+				if (!payload) {
+					return;
+				}
+				// info 二次门禁（与 dragover 判定同源）：兜底拦截跨根投放与目录拖进自身/子目录
+				if (!canDropInternalInto({ payload, destDirRel, rootKey: treeRootKey, parentRelOf })) {
+					return;
+				}
+				const items = movableDragItems(payload, destDirRel, parentRelOf);
+				if (items.length === 0) {
+					return;
+				}
+				const ok = await actions.moveEntries(destDirRel, items);
+				if (ok) {
+					expandDir(destDirRel);
+					await reloadDirs([destDirRel, ...items.map((i) => parentRelOf(i.rel))]);
+				}
+				return;
+			}
+			if (isExternalFilesDrag(types)) {
+				const absPaths: string[] = [];
+				for (const file of Array.from(e.dataTransfer.files ?? [])) {
+					const abs = shell.getPathForFile?.(file) ?? null;
+					if (abs) {
+						absPaths.push(abs);
+					}
+				}
+				if (absPaths.length === 0) {
+					return;
+				}
+				const ok = await actions.importEntries(destDirRel, absPaths);
+				if (ok) {
+					expandDir(destDirRel);
+					await reloadDirs([destDirRel]);
+				}
+			}
+		},
+		[actions, shell, treeRootKey, parentRelOf, expandDir, reloadDirs]
+	);
+
+	/** 拖拽源：构造在途载荷（拖拽行在多选集合内时整批携带）并写入自定义 MIME 供目标判定 */
+	const handleRowDragStart = useCallback(
+		(e: DragEvent<HTMLDivElement>, ent: DirEntry) => {
+			if (!actions) {
+				e.preventDefault();
+				return;
+			}
+			const dirMap = new Map(visibleEntries.map((row) => [row.rel, row.isDirectory]));
+			const rels =
+				selectedRels.has(ent.rel) && selectedRels.size > 1 ? [...selectedRels] : [ent.rel];
+			const payload = {
+				rootKey: treeRootKey,
+				items: rels.map((rel) => ({
+					rel,
+					isDir: dirMap.get(rel) ?? (rel === ent.rel ? ent.isDirectory : false),
+				})),
+			};
+			setExplorerDragPayload(payload);
+			e.dataTransfer.effectAllowed = 'move';
+			e.dataTransfer.setData(EXPLORER_DRAG_MIME, serializeExplorerDragPayload(payload));
+		},
+		[actions, visibleEntries, selectedRels, treeRootKey]
+	);
+
+	/** 拖拽结束：清除在途载荷与全部投放高亮（含未成功投放的情况） */
+	const handleRowDragEnd = useCallback(() => {
+		setExplorerDragPayload(null);
+		setDropRowRel(null);
+		setRootDropActive(false);
+	}, []);
+
+	/** 行内拖入：可投放才阻止默认行为并给出光标语义，不可投放保持拒绝光标 */
+	const handleRowDragOver = useCallback(
+		(e: DragEvent<HTMLDivElement>, ent: DirEntry) => {
+			if (!actions) {
+				return;
+			}
+			const types = Array.from(e.dataTransfer.types);
+			const internal = isInternalExplorerDrag(types);
+			if (!internal && !isExternalFilesDrag(types)) {
+				return;
+			}
+			if (internal && !canDropDirFromExplorer(dropDirOf(ent))) {
+				e.dataTransfer.dropEffect = 'none';
+				return;
+			}
+			e.preventDefault();
+			// info 阻止冒泡：否则树容器（树根投放目标）会同时进入投放态形成双重高亮
+			e.stopPropagation();
+			e.dataTransfer.dropEffect = internal ? 'move' : 'copy';
+			setDropRowRel(ent.rel);
+		},
+		[actions, canDropDirFromExplorer, dropDirOf]
+	);
+
+	/** 行内拖离：清除本行高亮（阻止冒泡，避免误清树容器投放态） */
+	const handleRowDragLeave = useCallback((e: DragEvent<HTMLDivElement>, ent: DirEntry) => {
+		e.stopPropagation();
+		setDropRowRel((prev) => (prev === ent.rel ? null : prev));
+	}, []);
+
+	/** 行内放下：落点为该行的投放目录（目录行=自身，文件行=所在目录） */
+	const handleRowDrop = useCallback(
+		(e: DragEvent<HTMLDivElement>, ent: DirEntry) => {
+			e.preventDefault();
+			e.stopPropagation();
+			setDropRowRel(null);
+			setRootDropActive(false);
+			void performDrop(e, dropDirOf(ent));
+		},
+		[performDrop, dropDirOf]
+	);
+
+	/** 树空白区拖入：落点为树根（行内事件已阻止冒泡，不会走到这里） */
+	const handleTreeDragOver = useCallback(
+		(e: DragEvent<HTMLDivElement>) => {
+			if (!actions) {
+				return;
+			}
+			const types = Array.from(e.dataTransfer.types);
+			const internal = isInternalExplorerDrag(types);
+			if (!internal && !isExternalFilesDrag(types)) {
+				return;
+			}
+			if (internal && !canDropDirFromExplorer('')) {
+				e.dataTransfer.dropEffect = 'none';
+				return;
+			}
+			e.preventDefault();
+			e.dataTransfer.dropEffect = internal ? 'move' : 'copy';
+			setRootDropActive(true);
+		},
+		[actions, canDropDirFromExplorer]
+	);
+
+	/** 树空白区拖离：确实离开树容器时才清除高亮（在子元素之间移动不触发） */
+	const handleTreeDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+		if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+			return;
+		}
+		setRootDropActive(false);
+	}, []);
+
+	/** 树空白区放下：投放到树根 */
+	const handleTreeDrop = useCallback(
+		(e: DragEvent<HTMLDivElement>) => {
+			e.preventDefault();
+			setDropRowRel(null);
+			setRootDropActive(false);
+			void performDrop(e, '');
+		},
+		[performDrop]
+	);
+
+	// info 拖拽在树外结束（窗口任意位置的拖拽结束/放下）时兜底清理投放态与在途载荷，防止状态残留
+	useEffect(() => {
+		const clearDragState = () => {
+			setDropRowRel(null);
+			setRootDropActive(false);
+			setExplorerDragPayload(null);
+		};
+		window.addEventListener('dragend', clearDragState);
+		window.addEventListener('drop', clearDragState);
+		return () => {
+			window.removeEventListener('dragend', clearDragState);
+			window.removeEventListener('drop', clearDragState);
+		};
+	}, []);
+
 	/** 对外命令：标题栏 inline 新建 / 折叠全部 */
 	useImperativeHandle(
 		ref,
@@ -382,6 +614,7 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 				isFocused ? 'is-focused' : '',
 				isCut ? 'is-cut' : '',
 				ent.isDirectory && nestedDirty ? 'ref-explorer-row--nested-dirty' : '',
+				dropRowRel === ent.rel ? 'is-drop-target' : '',
 			]
 				.filter(Boolean)
 				.join(' ');
@@ -394,6 +627,13 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 						role="treeitem"
 						aria-expanded={ent.isDirectory ? isOpen : undefined}
 						data-rel={ent.rel}
+						// info 行可拖拽（仓内移动）；重命名输入行禁用拖拽，避免与行内文本选择冲突
+						draggable={Boolean(actions) && !isRenamingRow}
+						onDragStart={(e) => handleRowDragStart(e, ent)}
+						onDragEnd={handleRowDragEnd}
+						onDragOver={(e) => handleRowDragOver(e, ent)}
+						onDragLeave={(e) => handleRowDragLeave(e, ent)}
+						onDrop={(e) => handleRowDrop(e, ent)}
 						onClick={(e) => interaction.handleRowClick(ent, e, visibleEntries)}
 						onContextMenu={
 							actions
@@ -547,9 +787,13 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 				</div>
 			) : (
 				<div
-					className="ref-explorer-tree"
+					className={`ref-explorer-tree ${rootDropActive ? 'is-root-drop-target' : ''}`}
 					role="tree"
 					tabIndex={0}
+					// info 树空白区=树根投放目标；行内事件已 stopPropagation，两者不会同时进入投放态
+					onDragOver={handleTreeDragOver}
+					onDragLeave={handleTreeDragLeave}
+					onDrop={handleTreeDrop}
 					onKeyDown={(e) => interaction.handleKeyDown(e, visibleEntries)}
 					onContextMenu={(e) => {
 						if ((e.target as HTMLElement).closest('.ref-explorer-row')) {

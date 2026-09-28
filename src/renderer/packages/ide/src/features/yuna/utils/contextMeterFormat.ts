@@ -2,6 +2,15 @@ import type { ComposerImageMeta, ComposerSegment } from '../utils/composerSegmen
 import { skillInvocationWire, slashCommandWire } from '../utils/composerSegments';
 import { isImagePath, type UserMessagePart } from '../utils/messageParts';
 import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../utils/agentStructuredMessage';
+// info 与主进程共享模块同源：缺省窗口 / 1M 上限 / 模型家族启发式（计量条与压缩侧口径一致）
+import {
+  DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+  MAX_IDE_CONTEXT_WINDOW_TOKENS,
+  heuristicContextWindowTokens,
+} from '../../../../../../../shared/ai/ideContextWindow';
+
+/** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同源） */
+export { heuristicContextWindowTokens };
 
 /**
  * 结构化 tool result 中 `image` 块的固定 token 预算。与 claude-code
@@ -11,11 +20,11 @@ import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../uti
  */
 const STRUCTURED_TOOL_IMAGE_TOKENS = 2000;
 
-/** 与主进程 `modelContext.ts` 中 `MODEL_CONTEXT_WINDOW_DEFAULT` 一致，用于 UI 未填写时的展示上限 */
-export const DEFAULT_CONTEXT_WINDOW_TOKENS_UI = 200_000;
+/** UI 未填写条目上下文窗口时的展示上限（与主进程共享缺省一致：200k） */
+export const DEFAULT_CONTEXT_WINDOW_TOKENS_UI = DEFAULT_IDE_CONTEXT_WINDOW_TOKENS;
 
-/** 与主进程 `modelContextWindowCore.ts` 中 `IDE_MAX_CONTEXT_TOKENS` 一致："更大上下文"开启后的展示上限 */
-export const MAX_CONTEXT_WINDOW_TOKENS_UI = 1_000_000;
+/** "更大上下文"开启后的展示上限（与主进程共享 1M 上限一致） */
+export const MAX_CONTEXT_WINDOW_TOKENS_UI = MAX_IDE_CONTEXT_WINDOW_TOKENS;
 
 /** 估算置信度：high=纯文本或图片元数据齐全，medium=图片尺寸缺失使用保守兜底，low=未知模型计价等更弱估算。 */
 export type EstimateConfidence = 'high' | 'medium' | 'low';

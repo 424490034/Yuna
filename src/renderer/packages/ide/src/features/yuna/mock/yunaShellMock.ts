@@ -325,6 +325,12 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'fs:writeFile',
   'fs:renameEntry',
   'fs:removeEntry',
+  // info 资源管理器写通道（新建/复制/移动/回收站/仓外导入）：未登记会落回 mock 兜底返回 null，导致操作恒失败
+  'fs:createEntry',
+  'fs:copyEntry',
+  'fs:moveEntry',
+  'fs:trashEntry',
+  'fs:importEntries',
   'fs:pickOpenFile',
   'fs:pickSaveFile',
   'shell:openDefault',

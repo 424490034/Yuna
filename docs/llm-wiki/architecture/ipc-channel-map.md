@@ -54,6 +54,8 @@
 | `fs:pickOpenFile` / `fs:pickSaveFile` | 系统文件对话框 |
 | `fs:readFile` / `fs:readTextPreview` / `fs:writeFile` / `fs:listDir` | 工作区内读写与列目录 |
 | `fs:renameEntry` / `fs:removeEntry` | 重命名与删除 |
+| `fs:createEntry` / `fs:copyEntry` / `fs:moveEntry` / `fs:trashEntry` | 资源管理器新建 / 复制 / 移动 / 回收站 |
+| `fs:importEntries` | 拖放导入仓外文件/文件夹到目标目录（复制 + 重名增量命名） |
 | `shell:revealInFolder` / `shell:revealAbsolutePath` / `shell:openDefault` / `shell:openInBrowser` / `shell:openExternalUrl` | 在资源管理器中展示或打开 / 打开外部 URL |
 | `clipboard:writeText` / `clipboard:readText` | 剪贴板 |
 

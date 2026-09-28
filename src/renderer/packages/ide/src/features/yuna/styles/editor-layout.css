@@ -791,18 +791,48 @@
 	color: var(--void-fg-3);
 }
 
-/* info 拖拽投放态：虚线高亮 + 居中提示 */
-.ref-editor-sidebar-scroll--explorer.is-drag-over {
+/* info 拖拽投放态：行内投放目标（仓外导入 / 仓内移动）实线描边，树空白区（树根）虚线描边 */
+.ref-explorer-row.is-drop-target {
+	outline: 1px solid var(--void-ring);
+	outline-offset: -1px;
+}
+
+.ref-explorer-tree.is-root-drop-target {
 	outline: 1px dashed var(--void-ring);
 	outline-offset: -3px;
 	background: var(--surface-tint-soft);
 }
 
-.ref-reference-drop-hint {
-	padding: 14px 10px;
-	text-align: center;
-	font-size: 11px;
-	color: var(--void-fg-2);
+/* info 拖放导入：让 explorer 主树容器撑满滚动区，使空白区成为「导入到树根」的可投放区 */
+.ref-editor-sidebar-scroll--explorer {
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-sidebar-scroll--explorer > .ref-editor-section-body:not(.is-collapsed) {
+	display: flex;
+	flex-direction: column;
+	/* info flex-basis 取内容高度且不收缩：内容超高时由滚动区滚动，内容偏少时填充剩余空间 */
+	flex: 1 0 auto;
+	min-height: 120px;
+}
+
+.ref-editor-sidebar-scroll--explorer > .ref-editor-section-body > .ref-explorer-tree-wrap {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.ref-editor-sidebar-scroll--explorer > .ref-editor-section-body > .ref-explorer-tree-wrap > .ref-explorer-tree {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+/* info 参考项目分节与「+」按钮保持自身高度，不参与主树的空间分配 */
+.ref-editor-sidebar-scroll--explorer > .ref-reference-section,
+.ref-editor-sidebar-scroll--explorer > .ref-reference-add-btn {
+	flex: 0 0 auto;
 }
 
 /* info untitled 组合工作区保存询问弹窗（Linear 配方：单决策二选一，全主题变量） */

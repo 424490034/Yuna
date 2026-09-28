@@ -26,6 +26,8 @@ export type WorkspaceExplorerActionDeps = {
 	/** 本树所属根键：缺省/主项目为 MAIN_ROOT_KEY；参考树传对应 rootKey */
 	rootKey?: string;
 	flashComposerAttachErr: (msg: string) => void;
+	/** 成功态轻提示（导入完成等正向反馈；与错误提示同一条 toast 通道） */
+	flashComposerInfo: (msg: string) => void;
 	folders?: YunaFolder[];
 
 	openFileInTab: (
@@ -91,6 +93,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		folders,
 		workspace,
 		notifyError: flashComposerAttachErr,
+		notifyInfo: deps.flashComposerInfo,
 		setOpenTabs: deps.setOpenTabs,
 		activeTabId: deps.activeTabId,
 		setActiveTabId: deps.setActiveTabId,
@@ -166,6 +169,8 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			}
 		},
 		createEntry: mutations.createEntry,
+		importEntries: mutations.importEntries,
+		moveEntries: mutations.moveEntries,
 		rename: mutations.rename,
 		pasteEntries: mutations.pasteEntries,
 		trashEntries: mutations.trashEntries,
@@ -263,6 +268,7 @@ export function useWorkspaceExplorerActions(
 			deps.rootKey,
 			deps.folders,
 			deps.flashComposerAttachErr,
+			deps.flashComposerInfo,
 			deps.openFileInTab,
 			deps.setOpenTabs,
 			deps.activeTabId,

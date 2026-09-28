@@ -23,6 +23,8 @@ export type CreateExplorerMutationsParams = {
 	workspace: string;
 	/** 操作失败提示（与主树动作集共用 toast 通道） */
 	notifyError: (msg: string) => void;
+	/** 操作成功提示（导入/移动完成后的轻反馈，绿色 toast） */
+	notifyInfo: (msg: string) => void;
 
 	// editor tabs 同步
 	setOpenTabs: Dispatch<SetStateAction<EditorTab[]>>;
@@ -40,6 +42,10 @@ export type CreateExplorerMutationsParams = {
 /** 资源管理器写操作集（新建/重命名/粘贴/删除 + 打开标签同步） */
 export type ExplorerMutations = {
 	createEntry: (parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
+	/** 导入仓外（操作系统）条目到目标目录：复制语义，重名自动增量命名；部分成功也返回 true */
+	importEntries: (destDirRel: string, absPaths: string[]) => Promise<boolean>;
+	/** 仓内拖拽移动条目到目标目录：剪切粘贴语义（重名自动增量命名 + 打开标签路径同步） */
+	moveEntries: (destDirRel: string, items: ExplorerClipboardItem[]) => Promise<boolean>;
 	rename: (rel: string, isDir: boolean, nextName: string) => Promise<boolean>;
 	pasteEntries: (
 		destDirRel: string,
@@ -72,6 +78,7 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		folders,
 		workspace,
 		notifyError,
+		notifyInfo,
 		setOpenTabs,
 		activeTabId,
 		setActiveTabId,
@@ -319,6 +326,51 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 		return true;
 	};
 
+	/**
+	 * 导入仓外（操作系统拖入）条目到目标目录：一律复制，重名由主进程按增量命名避让。
+	 * 逐项独立成败：全部失败按失败反馈，部分成功按计数反馈，不清空用户操作意图。
+	 */
+	const importEntries = async (destDirRel: string, absPaths: string[]): Promise<boolean> => {
+		// info 空源不发起请求（主进程会以 invalid-import-payload 拒绝，属调用侧错误）
+		if (absPaths.length === 0) {
+			return false;
+		}
+		const r = (await shell.invoke('fs:importEntries', {
+			absPaths,
+			destDirRel,
+			...(rootOptions ? rootOptions : {}),
+		})) as {
+			ok?: boolean;
+			imported?: Array<{ name: string; rel: string }>;
+			skipped?: Array<{ name: string; reason: string }>;
+			error?: string;
+		};
+		if (!r?.ok) {
+			// info 参考项目只读是最常见的可恢复失败，单独出文案；其余错误统一提示（与粘贴/移动链路一致）
+			notifyError(r?.error === 'path-readonly' ? t('explorer.errReadonly') : t('explorer.errImport'));
+			return false;
+		}
+		const imported = r.imported ?? [];
+		const skipped = r.skipped ?? [];
+		if (imported.length === 0) {
+			notifyError(t('explorer.errImportEmpty'));
+			return false;
+		}
+		notifyInfo(
+			skipped.length > 0
+				? t('explorer.importedPartial', { count: imported.length, skipped: skipped.length })
+				: t('explorer.imported', { count: imported.length })
+		);
+		await refreshGit();
+		return true;
+	};
+
+	/** 仓内拖拽移动：复用剪切粘贴链路（重名增量命名、打开标签重映射、git 刷新语义完全一致） */
+	const moveEntries = async (
+		destDirRel: string,
+		items: ExplorerClipboardItem[]
+	): Promise<boolean> => pasteEntries(destDirRel, 'cut', items, {});
+
 	/** 批量删除（移到回收站） */
 	const trashEntries = async (rels: string[]): Promise<boolean> => {
 		for (const rel of rels) {
@@ -355,6 +407,8 @@ export function createExplorerMutations(params: CreateExplorerMutationsParams): 
 
 	return {
 		createEntry,
+		importEntries,
+		moveEntries,
 		rename,
 		pasteEntries,
 		trashEntries,

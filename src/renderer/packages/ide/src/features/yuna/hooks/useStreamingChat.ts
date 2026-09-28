@@ -197,6 +197,60 @@ function formatTeamModelValidationIssueLabel(
 	return issue.role.name.trim() || t(`settings.team.role.${issue.role.roleType}`);
 }
 
+type ChatSendResultLike = {
+	ok?: boolean;
+	error?: string;
+	/** 服务端错误信封（error 缺失时兜底读取 code/message） */
+	code?: string;
+	message?: string;
+};
+
+/** 聊天发送/重发失败文案映射（chat:send 与 chat:editResend 共用；aborted 由调用方先行处理） */
+function chatSendErrorMessage(result: ChatSendResultLike | undefined, t: TFunction): string {
+	const code = result?.error ?? result?.code;
+	if (code === 'chat-in-flight') {
+		return t('errors.chatInFlight');
+	}
+	if (code === 'thread-not-found') {
+		return t('errors.threadNotFound');
+	}
+	if (code === 'no-model') {
+		return t('app.noModelSelected');
+	}
+	if (code === 'no-window') {
+		return t('app.chatSendFailedNoWindow');
+	}
+	const reason = code ?? result?.message;
+	if (reason) {
+		return t('app.chatSendFailedReason', { reason });
+	}
+	return t('app.chatSendFailed');
+}
+
+export type AdoptRunningTurnRuntime = {
+	ipcInFlightChatThreadIdRef: MutableRefObject<string | null>;
+	setAwaitingReply: Dispatch<SetStateAction<boolean>>;
+	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
+};
+
+/** 会话快照存在 running 轮次时恢复「等待回复 / 流式线程 / in-flight 路由」（幂等；加载后对账复用） */
+export function adoptRunningAgentTurn(
+	threadId: string,
+	snapshot: AgentSessionSnapshot | null | undefined,
+	rt: AdoptRunningTurnRuntime,
+): boolean {
+	const hasRunning = Object.values(snapshot?.agents ?? {}).some(
+		(agent) => agent.status === 'running',
+	);
+	if (!hasRunning) {
+		return false;
+	}
+	rt.ipcInFlightChatThreadIdRef.current = threadId;
+	rt.setAwaitingReply(true);
+	rt.setStreamingThreadId(threadId);
+	return true;
+}
+
 export function useStreamingChat() {
 	/**
 	 * streaming 文本缓冲已迁至 streamingStore：每 token 不再触发 App 顶层重渲染，
@@ -465,7 +519,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					mode: effectiveMode,
 					modelId: effectiveModelId,
 					streamNonce,
-				})) as { ok?: boolean; error?: string };
+				})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
 				if (!result?.ok) {
 					rt.clearInFlightIpcRouting(targetThreadId);
@@ -474,7 +528,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					rt.setResendFromUserIndex(resendIdx);
 					rt.setInlineResendSegments(userMessageToSegments(text));
 					if (result?.error !== 'aborted') {
-						rt.flashComposerAttachErr(rt.t('app.chatSendFailed'));
+						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
 					}
 					void rt.loadMessages(targetThreadId);
 				} else {
@@ -504,7 +558,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				modelId: effectiveModelId,
 				planExecute: opts?.planExecute,
 				streamNonce,
-			})) as { ok?: boolean; error?: string };
+			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
 			if (!sendResult?.ok) {
 				rt.clearInFlightIpcRouting(targetThreadId);
@@ -516,22 +570,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					void rt.loadMessages(targetThreadId);
 					return;
 				}
-				// info 会话占用 / 会话不存在错误码：展示专属错误提示
-				if (sendResult?.error === 'chat-in-flight') {
-					rt.flashComposerAttachErr(rt.t('errors.chatInFlight'));
-				} else if (sendResult?.error === 'thread-not-found') {
-					rt.flashComposerAttachErr(rt.t('errors.threadNotFound'));
-				} else if (sendResult?.error === 'no-model') {
-					rt.flashComposerAttachErr(rt.t('app.noModelSelected'));
-				} else {
-					const reason =
-						sendResult?.error === 'no-window'
-							? rt.t('app.chatSendFailedNoWindow')
-							: sendResult?.error
-								? rt.t('app.chatSendFailedReason', { reason: sendResult.error })
-								: rt.t('app.chatSendFailed');
-					rt.flashComposerAttachErr(reason);
-				}
+				// info 会话占用 / 会话不存在错误码：展示专属错误提示（error 缺失时兜底读取 code/message 信封）
+				rt.flashComposerAttachErr(chatSendErrorMessage(sendResult, rt.t));
 				void rt.loadMessages(targetThreadId);
 				return;
 			}
@@ -703,6 +743,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					}
 					return;
 				}
+			}
+			if (payload.type === 'agent_mistake_limit') {
+				// info 错误上限门旁路 inFlight 门控：主轮 done/error 清路由后或线程切换/刷新后
+				// info 事件仍可能到达，门内处理会被丢弃且永不重试；仅当前线程展示（与审批卡同款旁路）
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setMistakeLimitRequest({
+						recoveryId: payload.recoveryId,
+						consecutiveFailures: payload.consecutiveFailures,
+						threshold: payload.threshold,
+					});
+				}
+				return;
 			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
 			if (!inFlight || payload.threadId !== inFlight) {
@@ -962,14 +1014,6 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						name: payload.name,
 						phase: payload.phase,
 						detail: payload.detail,
-					});
-				}
-			} else if (payload.type === 'agent_mistake_limit') {
-				if (visible) {
-					rt.setMistakeLimitRequest({
-						recoveryId: payload.recoveryId,
-						consecutiveFailures: payload.consecutiveFailures,
-						threshold: payload.threshold,
 					});
 				}
 			} else if (

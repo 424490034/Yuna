@@ -119,6 +119,7 @@ import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } f
 import {
   computeComposerContextUsedEstimate,
   DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
+  heuristicContextWindowTokens,
   MAX_CONTEXT_WINDOW_TOKENS_UI,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
@@ -157,6 +158,7 @@ import {
   useStreamingChat,
   useStreamingChatControls,
   useStreamingChatSubscription,
+  adoptRunningAgentTurn,
 } from '../hooks/useStreamingChat';
 import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
 import { useWizardPending } from '../hooks/useWizardPending';
@@ -2482,23 +2484,29 @@ function AppMainWorkspaceInner() {
           });
         }
       }
-      if (!kinds.has('tool_approval')) {
-        setToolApprovalRequest(null);
-      }
-      if (!kinds.has('plan_question')) {
-        setPlanQuestion(null);
-        setPlanQuestionRequestId(null);
-      }
-      if (!kinds.has('user_input')) {
-        setRootUserInputRequest(threadId, null);
-      }
-      if (!kinds.has('mistake_limit')) {
-        setMistakeLimitRequest(null);
+      // info 竞态保护：查询响应返回时若本线程仍有活流（ipcInFlight 指向本线程），跳过「清空缺失门」。
+      // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
+      // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
+      if (ipcInFlightChatThreadIdRef.current !== threadId) {
+        if (!kinds.has('tool_approval')) {
+          setToolApprovalRequest(null);
+        }
+        if (!kinds.has('plan_question')) {
+          setPlanQuestion(null);
+          setPlanQuestionRequestId(null);
+        }
+        if (!kinds.has('user_input')) {
+          setRootUserInputRequest(threadId, null);
+        }
+        if (!kinds.has('mistake_limit')) {
+          setMistakeLimitRequest(null);
+        }
       }
     },
     [
       shell,
       currentIdRef,
+      ipcInFlightChatThreadIdRef,
       setToolApprovalRequest,
       setPlanQuestion,
       setPlanQuestionRequestId,
@@ -2536,6 +2544,19 @@ function AppMainWorkspaceInner() {
       // info 挂起交互门恢复：线程展示时拉取主进程仍挂起的审批/提问/输入/错误上限门并重绘
       // （覆盖线程切换、窗口刷新、工作区切换全部展示路径；空档位清上一线程残留卡）
       void hydratePendingInteractions(threadId);
+      // info 运行态对账：会话快照存在 running 轮次时恢复等待态（in-flight 路由 + awaitingReply +
+      // info 流式线程标识），让 Stop 按钮可用、chat:abort 可达；幂等，不覆盖 restoreAgentSession 的会话状态
+      if (
+        extra?.agentSession &&
+        typeof extra.agentSession === 'object' &&
+        currentIdRef.current === threadId
+      ) {
+        adoptRunningAgentTurn(
+          threadId,
+          extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot,
+          { ipcInFlightChatThreadIdRef, setAwaitingReply, setStreamingThreadId },
+        );
+      }
     },
     [
       restoreFileChangesState,
@@ -2544,6 +2565,10 @@ function AppMainWorkspaceInner() {
       refreshRevertableSnapshots,
       setRevertNotice,
       hydratePendingInteractions,
+      currentIdRef,
+      ipcInFlightChatThreadIdRef,
+      setAwaitingReply,
+      setStreamingThreadId,
     ],
   );
 
@@ -4601,11 +4626,20 @@ function AppMainWorkspaceInner() {
     setEditorLeftSidebarView('search');
   }, [setLayoutMode]);
 
+  /** 资源管理器正向轻提示（仓外导入完成等）：与错误提示共用同一条 toast 通道 */
+  const flashComposerInfo = useCallback(
+    (msg: string) => {
+      showTransientToast(true, msg);
+    },
+    [showTransientToast],
+  );
+
   const workspaceExplorerActions = useWorkspaceExplorerActions({
     shell,
     workspace,
     t,
     flashComposerAttachErr,
+    flashComposerInfo,
     folders,
     openFileInTab,
     setOpenTabs,
@@ -4648,6 +4682,7 @@ function AppMainWorkspaceInner() {
       workspace,
       t,
       flashComposerAttachErr,
+      flashComposerInfo,
       folders,
       openFileInTab,
       setOpenTabs,
@@ -4683,7 +4718,7 @@ function AppMainWorkspaceInner() {
       refreshGit,
     }),
     [
-      shell, workspace, t, flashComposerAttachErr, folders, openFileInTab, setOpenTabs, activeTabId,
+      shell, workspace, t, flashComposerAttachErr, flashComposerInfo, folders, openFileInTab, setOpenTabs, activeTabId,
       setActiveTabId, filePath, setFilePath, setEditorValue, setEditorInlineDiffByPath,
       appendEditorTerminal, setEditorTerminalVisible, setLayoutMode, setComposerSegments,
       composerRichBottomRef, composerRichHeroRef, refreshThreads, loadMessages, setCurrentId,
@@ -5720,8 +5755,12 @@ function AppMainWorkspaceInner() {
     }
     const entry = modelEntries.find((e) => e.id === defaultModel);
     const raw = entry?.contextWindowTokens;
-    const base =
+    const configuredBase =
       raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+    // 模型家族启发式（与主进程压缩窗口同源）：requestName 取尾段纯模型名后判定
+    const pureModelId = (entry?.requestName ?? '').split('/').pop() ?? '';
+    const heuristicBase = heuristicContextWindowTokens(pureModelId);
+    const base = configuredBase ?? heuristicBase ?? null;
     const isMaxContext = maxContextByModelId[defaultModel] === true;
     const maxTokens = isMaxContext
       ? Math.max(base ?? 0, MAX_CONTEXT_WINDOW_TOKENS_UI)
@@ -5733,7 +5772,7 @@ function AppMainWorkspaceInner() {
     return {
       maxTokens,
       usedEstimate,
-      isDefaultMax: base == null,
+      isDefaultMax: configuredBase == null,
       isMaxContext,
     };
   }, [

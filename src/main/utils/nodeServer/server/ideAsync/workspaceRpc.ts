@@ -566,6 +566,37 @@ async function copyIntoAttachments(absPath: string): Promise<string | null> {
   return copyIntoYunaAttachments(absPath);
 }
 
+/** 导入重名增量命名探测上限（防止极端目录下无限探测） */
+const IMPORT_NAME_ATTEMPT_LIMIT = 500;
+
+/**
+ * 生成增量命名候选（`a.ts` → `a - copy.ts` / `a - copy 2.ts`）。
+ * 与资源管理器粘贴链路的重名策略保持同一语义，用户在两处看到一致的命名结果。
+ */
+function incrementalEntryName(name: string, ordinal: number): string {
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  return ordinal <= 1 ? `${base} - copy${ext}` : `${base} - copy ${ordinal}${ext}`;
+}
+
+/**
+ * 在目标目录内解析可用条目名：原名空闲直接用原名，否则按增量命名递增探测。
+ * @returns 可用名；探测上限用尽返回 null（由调用方按跳过项上报，不静默改名）
+ */
+function resolveAvailableEntryName(dirAbs: string, name: string): string | null {
+  if (!nodeFsExistsSync(path.join(dirAbs, name))) {
+    return name;
+  }
+  for (let ordinal = 1; ordinal <= IMPORT_NAME_ATTEMPT_LIMIT; ordinal += 1) {
+    const candidate = incrementalEntryName(name, ordinal);
+    if (!nodeFsExistsSync(path.join(dirAbs, candidate))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 /** 外部工具启动核心（编辑器 CLI 候选/命令检测/分离进程启动/外部终端）已抽离 externalToolLaunchCore */
 
 /** 解析 SKILL.md frontmatter 中的 name/description 简单键值 */
@@ -1801,6 +1832,83 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    }
+
+    // info 导入仓外条目（外部拖放）：绝对路径源 → 目标目录内复制，重名按增量命名避让；
+    // info 目标目录受沙箱与参考根写门禁约束，源必须为仓外绝对路径且存在；
+    // info 逐项独立成败（单项失败只进 skipped，不影响同批其余项），空源列表拒绝
+    case 'fs:importEntries': {
+      const payload = asRecord(argAt(args, 0));
+      if (!root) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      const rawPaths = (Array.isArray(payload.absPaths) ? payload.absPaths : []).filter(
+        (p): p is string => typeof p === 'string' && p.trim() !== '',
+      );
+      if (rawPaths.length === 0) {
+        return { ok: false, error: 'invalid-import-payload' };
+      }
+      const destDirRel = asString(payload.destDirRel).replace(/\\/g, '/');
+      const dest = resolveChannelTarget(folders, rootKeyFromOptions(payload), destDirRel);
+      if (!dest) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const gateError = assertFolderWritable(dest.folder);
+      if (gateError) {
+        return { ok: false, error: gateError };
+      }
+      try {
+        const destStat = await fs.stat(dest.abs);
+        if (!destStat.isDirectory()) {
+          return { ok: false, error: 'not-a-directory' };
+        }
+      } catch {
+        return { ok: false, error: 'path-not-found' };
+      }
+      const imported: Array<{ name: string; rel: string }> = [];
+      const skipped: Array<{ name: string; reason: string }> = [];
+      for (const rawAbs of rawPaths) {
+        const srcAbs = path.resolve(rawAbs);
+        const name = path.basename(srcAbs);
+        // info 条目名合法性：与仓内新建/复制同规则（非法字符/段尾点/..）
+        const invalidName = validateEntryName(name);
+        if (invalidName) {
+          skipped.push({ name, reason: invalidName });
+          continue;
+        }
+        let srcStat: Awaited<ReturnType<typeof fs.stat>>;
+        try {
+          srcStat = await fs.stat(srcAbs);
+        } catch {
+          skipped.push({ name, reason: 'path-not-found' });
+          continue;
+        }
+        // info 源为目标目录自身或其祖先时拒绝：递归复制会写入自身（无效拷贝 / 无限膨胀）
+        if (srcAbs === dest.abs || dest.abs.startsWith(srcAbs + path.sep)) {
+          skipped.push({ name, reason: 'invalid-copy-target' });
+          continue;
+        }
+        const finalName = resolveAvailableEntryName(dest.abs, name);
+        if (!finalName) {
+          skipped.push({ name, reason: 'name-unavailable' });
+          continue;
+        }
+        try {
+          // info force=false + errorOnExist=true：绝不静默覆盖同名条目（探测与落盘间存在竞态时以失败上报）
+          await fs.cp(srcAbs, path.join(dest.abs, finalName), {
+            recursive: srcStat.isDirectory(),
+            errorOnExist: true,
+            force: false,
+          });
+          imported.push({
+            name: finalName,
+            rel: destDirRel ? `${destDirRel}/${finalName}` : finalName,
+          });
+        } catch (err) {
+          skipped.push({ name, reason: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return { ok: true, imported, skipped };
     }
 
     // info 文件监听集合同步（渲染层在 folders 变化时全量同步；watcher 模块防抖广播 workspaceFsChanged）

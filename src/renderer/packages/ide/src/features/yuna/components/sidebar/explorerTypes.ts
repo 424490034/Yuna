@@ -42,6 +42,10 @@ export type WorkspaceExplorerActions = {
 		items: ExplorerClipboardItem[],
 		nameOverrides: Record<string, string>,
 	) => Promise<boolean>;
+	/** 导入仓外（操作系统）文件/文件夹到目标目录：复制语义，重名自动增量命名；成功/部分成功返回 true */
+	importEntries: (destDirRel: string, absPaths: string[]) => Promise<boolean>;
+	/** 仓内拖拽移动条目到目标目录：剪切粘贴语义（重名自动增量命名），成功返回 true */
+	moveEntries: (destDirRel: string, items: ExplorerClipboardItem[]) => Promise<boolean>;
 	copyAbsolutePath: (rel: string) => void;
 	copyRelativePath: (rel: string) => void;
 	/** 重命名条目：nextName 为已 trim 的新名称，成功返回 true（失败经错误提示反馈后可重试） */

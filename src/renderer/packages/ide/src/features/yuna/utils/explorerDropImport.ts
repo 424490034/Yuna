@@ -1,0 +1,132 @@
+/**
+ * explorerDropImport — 资源管理器拖放（仓外导入 / 仓内移动）的纯逻辑与在途拖拽源。
+ *
+ * - 仓外拖入：dataTransfer 带 `Files` 类型，源为操作系统绝对路径（投放时经 getPathForFile 解析后交主进程复制）
+ * - 仓内拖拽：dataTransfer 带自定义 MIME 标记；dragover 阶段浏览器只暴露类型、读不到数据，
+ *   故在途载荷由本模块的模块级变量承载（同一时刻窗口内至多一次拖拽）
+ */
+
+/** 仓内拖拽自定义 MIME 类型（用于与操作系统文件拖放区分） */
+export const EXPLORER_DRAG_MIME = 'application/x-yuna-explorer-items';
+
+/** 仓内拖拽条目（rel 为所属根内的相对路径） */
+export type ExplorerDragItem = { rel: string; isDir: boolean };
+
+/** 仓内拖拽载荷（rootKey 标识来源树；跨根拖拽不支持） */
+export type ExplorerDragPayload = { rootKey: string; items: ExplorerDragItem[] };
+
+/** 在途仓内拖拽载荷（拖拽开始写入、结束清除；供目标树在 dragover 阶段判定可否投放） */
+let activeDragPayload: ExplorerDragPayload | null = null;
+
+/** 写入在途拖拽载荷（传 null 表示本次拖拽结束） */
+export function setExplorerDragPayload(payload: ExplorerDragPayload | null): void {
+	activeDragPayload = payload;
+}
+
+/** 读取在途拖拽载荷（无进行中的拖拽返回 null） */
+export function getExplorerDragPayload(): ExplorerDragPayload | null {
+	return activeDragPayload;
+}
+
+/** 拖拽类型集合是否来自操作系统文件拖放（含 Files 且不带仓内拖拽标记） */
+export function isExternalFilesDrag(types: readonly string[]): boolean {
+	return !types.includes(EXPLORER_DRAG_MIME) && types.includes('Files');
+}
+
+/** 拖拽类型集合是否为仓内拖拽 */
+export function isInternalExplorerDrag(types: readonly string[]): boolean {
+	return types.includes(EXPLORER_DRAG_MIME);
+}
+
+/** 归一化相对路径为单个正斜杠形式（用于前缀比较） */
+function normalizeRel(rel: string): string {
+	return rel.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+/** rel 是否位于 dirRel 之内（dirRel 为空串表示仓根，恒成立；含 dirRel 自身） */
+export function isWithinDir(dirRel: string, rel: string): boolean {
+	const dir = normalizeRel(dirRel);
+	const target = normalizeRel(rel);
+	if (dir === '') {
+		return true;
+	}
+	return target === dir || target.startsWith(`${dir}/`);
+}
+
+/** 行的投放目标目录：目录行 = 自身；文件行 = 所在目录（空白区由调用方按仓根传入空串） */
+export function dropDirForEntry(
+	ent: { rel: string; isDirectory: boolean },
+	parentRelOf: (rel: string) => string
+): string {
+	return ent.isDirectory ? ent.rel : parentRelOf(ent.rel);
+}
+
+/** 过滤出真正需要移动的条目：排除已位于目标目录内的项（原地投放不应触发复制改名） */
+export function movableDragItems(
+	payload: ExplorerDragPayload,
+	destDirRel: string,
+	parentRelOf: (rel: string) => string
+): ExplorerDragItem[] {
+	const dest = normalizeRel(destDirRel);
+	return payload.items.filter((item) => normalizeRel(parentRelOf(item.rel)) !== dest);
+}
+
+/** 仓内拖拽可否投放到目标目录：同根 + 目录未拖进自身/自身子目录 + 至少一项需要移动 */
+export function canDropInternalInto(params: {
+	payload: ExplorerDragPayload;
+	destDirRel: string;
+	rootKey: string;
+	parentRelOf: (rel: string) => string;
+}): boolean {
+	const { payload, destDirRel, rootKey, parentRelOf } = params;
+	// info 跨根拖拽不支持：源与目标必须属于同一棵树（根不同则宁可拒绝也不做跨项目搬运）
+	if (payload.rootKey !== rootKey) {
+		return false;
+	}
+	// info 目录拖进自身或自身子目录会形成无限嵌套，直接拒绝
+	for (const item of payload.items) {
+		if (item.isDir && isWithinDir(item.rel, destDirRel)) {
+			return false;
+		}
+	}
+	return movableDragItems(payload, destDirRel, parentRelOf).length > 0;
+}
+
+/** 序列化拖拽载荷（dataTransfer 文本兜底；同窗判定以模块在途载荷为准） */
+export function serializeExplorerDragPayload(payload: ExplorerDragPayload): string {
+	return JSON.stringify(payload);
+}
+
+/** 解析拖拽载荷文本（形状非法 / 空条目的载荷返回 null，避免脏数据驱动文件操作） */
+export function parseExplorerDragPayload(raw: string | null | undefined): ExplorerDragPayload | null {
+	if (!raw) {
+		return null;
+	}
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return null;
+		}
+		const record = parsed as { rootKey?: unknown; items?: unknown };
+		if (typeof record.rootKey !== 'string' || record.rootKey === '') {
+			return null;
+		}
+		if (!Array.isArray(record.items)) {
+			return null;
+		}
+		const items: ExplorerDragItem[] = [];
+		for (const rawItem of record.items) {
+			if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+				continue;
+			}
+			const item = rawItem as { rel?: unknown; isDir?: unknown };
+			if (typeof item.rel !== 'string' || item.rel === '') {
+				continue;
+			}
+			items.push({ rel: item.rel, isDir: item.isDir === true });
+		}
+		return items.length > 0 ? { rootKey: record.rootKey, items } : null;
+	} catch {
+		return null;
+	}
+}
