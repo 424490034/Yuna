@@ -14,6 +14,8 @@ export type UseWizardSendsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	currentId: string | null;
 	defaultModel: string;
+	/** 当前线程的会话级模型覆盖（空 = 回落全局默认；与发送链解析口径一致） */
+	currentThreadModelId: string;
 	t: TFunction;
 	setComposerModePersist: (mode: ComposerMode) => void;
 	setCurrentId: Dispatch<SetStateAction<string | null>>;
@@ -73,6 +75,7 @@ export function useWizardSends(params: UseWizardSendsParams): UseWizardSendsResu
 		shell,
 		currentId,
 		defaultModel,
+		currentThreadModelId,
 		t,
 		setComposerModePersist,
 		setCurrentId,
@@ -94,7 +97,9 @@ export function useWizardSends(params: UseWizardSendsParams): UseWizardSendsResu
 			if (!shell) {
 				return;
 			}
-			if (!defaultModel.trim()) {
+			// info 向导轮模型解析：会话级覆盖优先，回落全局默认（与常规发送链同口径）
+			const wizardModelId = (currentThreadModelId || defaultModel).trim();
+			if (!wizardModelId) {
 				flashComposerAttachErr(t('app.noModelSelected'));
 				return;
 			}
@@ -124,7 +129,7 @@ export function useWizardSends(params: UseWizardSendsParams): UseWizardSendsResu
 				text: '',
 				bubbleText: visible,
 				mode: 'agent',
-				modelId: defaultModel,
+				modelId: wizardModelId,
 				streamNonce,
 				...spec.extraPayload,
 			})) as { ok?: boolean; error?: string };
@@ -145,6 +150,7 @@ export function useWizardSends(params: UseWizardSendsParams): UseWizardSendsResu
 			shell,
 			currentId,
 			defaultModel,
+			currentThreadModelId,
 			t,
 			setComposerModePersist,
 			setCurrentId,

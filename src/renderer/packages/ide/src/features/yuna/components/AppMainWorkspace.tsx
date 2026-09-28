@@ -1181,6 +1181,8 @@ function AppMainWorkspaceInner() {
     refreshThreads,
     restoreAgentSession,
     defaultModel,
+    // info 会话级模型覆盖透传：内层发送解析链与外层同源，会话选择的模型不再被全局默认屏蔽
+    currentThreadModelId,
     composerMode,
     teamSettings,
     modelEntries,
@@ -2105,6 +2107,7 @@ function AppMainWorkspaceInner() {
     shell,
     currentId,
     defaultModel,
+    currentThreadModelId,
     t,
     setComposerModePersist,
     setCurrentId,
@@ -3345,8 +3348,9 @@ function AppMainWorkspaceInner() {
       resendIdx !== null ? inlineResendSegments : composerSegments;
     // info 发送兜底（前置于 wire text 生成）：非多模态模型剥离图片 segment 并提示
     // info（防静默丢图无感知；content 与 parts 双侧一致剥离，防 @relPath 残留误导模型）
+    // info 解析链用 ||：currentThreadModelId 恒为字符串，?? 会让空串阻断全局默认回落
     const effectiveModelIdEarly = (
-      opts?.modelIdOverride ?? currentThreadModelId ?? defaultModel
+      opts?.modelIdOverride || currentThreadModelId || defaultModel
     ).trim();
     if (effectiveModelIdEarly && !isModelVisionEnabled(effectiveModelIdEarly)) {
       const imageSegments = segments.filter(
@@ -3425,8 +3429,9 @@ function AppMainWorkspaceInner() {
       return;
     }
     // info 发送模型解析：显式覆盖 > 会话记忆 > 全局默认（会话互不串扰）
+    // info 解析链用 ||：currentThreadModelId 恒为字符串，?? 会让空串阻断全局默认回落
     const effectiveModelId = (
-      opts?.modelIdOverride ?? currentThreadModelId ?? defaultModel
+      opts?.modelIdOverride || currentThreadModelId || defaultModel
     ).trim();
     if (!effectiveModelId) {
       flashComposerAttachErr(t('app.noModelSelected'));

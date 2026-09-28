@@ -125,6 +125,7 @@ function buildControlsRuntime(options: { invokeResult: { ok?: boolean; error?: s
     refreshThreads: jest.fn(() => Promise.resolve()),
     restoreAgentSession: jest.fn(),
     defaultModel: 'gpt-4o',
+    currentThreadModelId: '',
     composerMode: 'agent',
     modelEntries: [],
     resendFromUserIndex: 2,

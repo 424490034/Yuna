@@ -71,6 +71,8 @@ type StreamingSendRuntime = {
 	refreshThreads: () => Promise<unknown> | void;
 	restoreAgentSession: (threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => void;
 	defaultModel: string;
+	/** 当前线程的会话级模型覆盖（空 = 回落全局默认；与外层发送解析链保持同源） */
+	currentThreadModelId: string;
 	composerMode: ComposerMode;
 	teamSettings?: TeamSettings;
 	modelEntries: UserModelEntry[];
@@ -425,7 +427,11 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			return;
 		}
 
-		const effectiveModelId = (opts?.modelIdOverride ?? rt.defaultModel).trim();
+		// info 发送模型解析：显式覆盖 > 会话记忆 > 全局默认（与外层发送校验同链，会话级选择不丢失）
+		// info 三者均为字符串（空串合法），须用 || 而非 ??，否则空串会阻断全局默认回落
+		const effectiveModelId = (
+			opts?.modelIdOverride || rt.currentThreadModelId || rt.defaultModel
+		).trim();
 		if (!effectiveModelId) {
 			rt.flashComposerAttachErr(rt.t('app.noModelSelected'));
 			return;
