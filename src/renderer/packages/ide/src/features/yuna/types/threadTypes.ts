@@ -33,6 +33,20 @@ export type ChatAsyncJobMeta = {
 	label: string;
 };
 
+/** 压缩提示元数据（上下文压缩后注入的摘要消息；与主进程 CompactionNoticeMeta 字段一致） */
+export type ChatCompactionMeta = {
+	/** 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 */
+	level: 'summary' | 'fallback';
+	/** 被压缩（替换为摘要）的消息条数 */
+	compressedCount: number;
+	/** 保留原文的最近消息条数 */
+	keptCount: number;
+	/** 估算释放的 token 数（展示用，可缺省） */
+	freedTokens?: number;
+	/** 压缩发生时间戳（毫秒） */
+	at: number;
+};
+
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
@@ -41,17 +55,28 @@ export type ChatMessage = {
 	/** Present on v2 user messages. When set, `parts` is the source of truth for
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];
-	/** aside 标记（后台任务结果投递消息）；渲染层据此渲染任务卡片而非普通用户气泡 */
-	meta?: { asyncJob?: ChatAsyncJobMeta };
+	/** 旁注标记（后台任务结果投递 / 上下文压缩提示）；渲染层据此渲染系统卡片而非普通用户气泡 */
+	meta?: { asyncJob?: ChatAsyncJobMeta; compaction?: ChatCompactionMeta };
 };
 
 /**
- * 判定 aside 投递消息（后台任务结果卡片）。
+ * 判定压缩提示消息（持久化的摘要/标记消息）。
+ * 展示层渲染系统提示卡，且不参与用户轮次语义（轮次锚点 / 内联重发）。
+ */
+export function isCompactionNoticeMessage(message: Pick<ChatMessage, 'role' | 'meta'>): boolean {
+	return message.role === 'user' && message.meta?.compaction != null;
+}
+
+/**
+ * 判定「非用户轮次」旁注消息（后台任务结果卡片 / 上下文压缩提示）。
  * 契约：仅供渲染层的「非用户轮次」语义排除使用（轮次锚点 / sticky 置顶 / 内联重发）。
- * 不影响模型上下文——主进程仍以 role:'user' 落库并投喂模型，aside 只是展示层身份。
+ * 不影响模型上下文——主进程仍以 role:'user' 落库并投喂模型，旁注只是展示层身份。
  */
 export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>): boolean {
-	return message.role === 'user' && message.meta?.asyncJob != null;
+	return (
+		message.role === 'user' &&
+		(message.meta?.asyncJob != null || message.meta?.compaction != null)
+	);
 }
 
 function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | undefined): boolean {

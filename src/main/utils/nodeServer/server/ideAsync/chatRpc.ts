@@ -8,6 +8,7 @@ import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import {
   abortIdeChat,
+  compactHistoryForModelSend,
   createIdeChatMessageId,
   getIdeRunningTurnSummaries,
   isIdeChatRunning,
@@ -17,6 +18,7 @@ import {
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
   removeSubAgentTasksForThread,
+  resolveIdeThreadModelRuntime,
   runIdeChatTurn,
   listSubAgentSnapshotViews,
   snapshotSubAgentRegistry,
@@ -24,6 +26,15 @@ import {
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+// info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
+import {
+  isCompactCommandText,
+  isRetainedFromValid,
+  rewriteCompactedHistory,
+  type CompactionNoticeMeta,
+} from '../../../aiRuntime/ide/chat/compactCommandCore';
+// info 历史 token 估算（/compact 释放量回显）
+import { estimateHistoryTokens } from '../../../aiRuntime/ide/chat/chatContextCore';
 // info yuna 独立附件原语（粘贴/拖拽落 yuna 附件目录，与 aiRuntime 附件体系解耦）
 import {
   copyYunaDroppedFile,
@@ -294,8 +305,8 @@ interface IdeChatMessage {
   /** 部分落盘轮的终态标记（failed/aborted）；正常完成轮无此字段（渲染层据其渲染失败态与重试） */
   status?: 'failed' | 'aborted';
   parts?: unknown[];
-  /** aside 标记（后台任务结果投递消息；渲染层据此渲染任务卡片而非普通用户气泡） */
-  meta?: { asyncJob?: IdeChatAsyncJobMeta };
+  /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
+  meta?: { asyncJob?: IdeChatAsyncJobMeta; compaction?: CompactionNoticeMeta };
 }
 
 /** 线程结构化 plan（宽松承载渲染层 ThreadPlanDraft；sourcePath 供编辑器定位） */
@@ -1845,6 +1856,64 @@ function dispatchTurn(
       };
       writeSnapshot(next);
     },
+    onCompactedHistory: (payload) => {
+      // info 持久化压缩：线程落库历史重写为 [摘要消息, ...保留尾部]，上下文计量条随之真实收缩
+      const next = readSnapshot();
+      const prev = next.messages[threadId] ?? [];
+      const keptTail = prev.slice(payload.retainedFrom);
+      // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
+      const noticeMeta: CompactionNoticeMeta = {
+        level: payload.level,
+        compressedCount: payload.retainedFrom,
+        keptCount: keptTail.length,
+        freedTokens: Math.max(
+          0,
+          estimateHistoryTokens(prev) -
+            estimateHistoryTokens([
+              { role: 'user', content: payload.summaryText },
+              ...keptTail,
+            ]),
+        ),
+        at: Date.now(),
+      };
+      const rewritten = rewriteCompactedHistory(
+        prev,
+        payload.retainedFrom,
+        payload.summaryText,
+        createIdeChatMessageId,
+        noticeMeta,
+      );
+      if (!rewritten) {
+        return;
+      }
+      next.messages[threadId] = rewritten;
+      // 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；fallback 级别清除（下轮重新生成真摘要）
+      if (payload.level === 'summary') {
+        next.compactState[threadId] = {
+          summarizedUpTo: 1,
+          lastSummary: payload.summaryText,
+          lastSummaryAt: Date.now(),
+        };
+      } else {
+        delete next.compactState[threadId];
+      }
+      // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
+      const memory = next.memoryState[threadId];
+      if (memory) {
+        memory.extractedAt = Math.min(memory.extractedAt ?? 0, rewritten.length);
+        memory.toolCallsSince = Math.min(
+          memory.toolCallsSince ?? 0,
+          countToolCallMarkers(rewritten),
+        );
+      }
+      const target = next.threads.find((t) => t.id === threadId);
+      if (target) {
+        target.updatedAt = Date.now();
+        target.previewCount = rewritten.length;
+        target.hasUserMessages = true;
+      }
+      writeSnapshot(next);
+    },
     discoveredTools: snapshot.discoveredTools[threadId] ?? [],
     onDiscoverTools: (names) => {
       // info ToolSearch 发现持久化（跨轮免重复发现；下轮延迟装配时保留在初始集直接可用）
@@ -1962,6 +2031,214 @@ function interceptGoalCommand(
 }
 
 /**
+ * /compact 命令结果落库 + 事件推送（结构化 assistant 消息，与 /goal 结果同款形态；
+ * done 事件收尾保证渲染层 pending 态不挂起）
+ */
+function appendCompactCommandResult(
+  yunaWinId: string,
+  threadId: string,
+  resultText: string,
+): void {
+  const next = readSnapshot();
+  const target = next.threads.find((t) => t.id === threadId);
+  if (!target) {
+    return;
+  }
+  const messages = next.messages[threadId] ?? [];
+  messages.push({
+    id: createIdeChatMessageId('assistant'),
+    role: 'assistant',
+    content: JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'text', text: resultText }],
+    }),
+  });
+  next.messages[threadId] = messages;
+  target.updatedAt = Date.now();
+  target.previewCount = messages.length;
+  target.hasUserMessages = true;
+  writeSnapshot(next);
+  pushIdeChatEvent(yunaWinId, { type: 'done', threadId, text: resultText });
+}
+
+/**
+ * /compact 内置命令拦截：用户消息立即落库 → 异步执行持久化压缩 → 结果以 assistant 消息落库推送。
+ * 压缩成功时线程落库历史重写为 [摘要消息, ...保留尾部]（raw 旧消息按设计丢弃）；
+ * 命令不进 LLM 流；返回受理成功，渲染层经既有快照刷新看到回复。
+ */
+function interceptCompactCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 用户消息先行落库（与普通轮/goal 同款语义；命令原文可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  void runCompactCommandAsync(yunaWinId, threadId);
+  return { ok: true };
+}
+
+/** /compact 异步执行体（错误不外抛，一律以结果消息回显） */
+async function runCompactCommandAsync(
+  yunaWinId: string,
+  threadId: string,
+): Promise<void> {
+  try {
+    // info 运行中轮次保护：改写共享消息数组会与在跑轮次落库交错
+    if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        '当前会话正在运行，请等待本轮完成后再次执行 /compact',
+      );
+      return;
+    }
+    // info 线程模型运行参数统一解析（窗口/输出上限/摘要 config；与轮内压缩同链）
+    const runtime = resolveIdeThreadModelRuntime(threadId);
+    if (!runtime.ok) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `/compact 无法解析当前模型配置：${runtime.error}`,
+      );
+      return;
+    }
+    const snapshot = readSnapshot();
+    const prev = snapshot.messages[threadId] ?? [];
+    const historyItems = prev.map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.parts ? { parts: m.parts } : {}),
+    }));
+    const beforeTokens = estimateHistoryTokens(historyItems);
+    // info 强制压缩：跳过未超限早退，确保 /compact 总是产出持久化重写（无摘要文本时降级标记兜底）
+    // info 透传跨轮摘要缓存：已压缩线程可走复用/增量合并，避免每次 /compact 都重新跑一遍摘要 LLM
+    const compacted = await compactHistoryForModelSend(
+      historyItems,
+      runtime.runtime.summaryConfig,
+      runtime.runtime.contextWindowTokens,
+      snapshot.compactState[threadId],
+      undefined,
+      runtime.runtime.maxOutputTokens,
+      true,
+    );
+    // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
+    if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        '当前会话已开始新的轮次，请稍后再次执行 /compact',
+      );
+      return;
+    }
+    const retainedFrom = compacted.retainedFrom;
+    const summaryText =
+      compacted.level === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
+    if (
+      retainedFrom === undefined ||
+      !summaryText ||
+      !isRetainedFromValid(retainedFrom, prev.length)
+    ) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        '当前对话无需压缩（未超过压缩阈值）',
+      );
+      return;
+    }
+    // info 持久化重写：线程落库历史替换为 [摘要消息, ...保留尾部]
+    const next = readSnapshot();
+    const prevPersisted = next.messages[threadId] ?? [];
+    const keptTail = prevPersisted.slice(retainedFrom);
+    // info 压缩提示元数据（渲染层系统卡片数据源）；level 仅 summary/fallback 两态
+    const noticeMeta: CompactionNoticeMeta = {
+      level: compacted.level === 'summary' ? 'summary' : 'fallback',
+      compressedCount: retainedFrom,
+      keptCount: keptTail.length,
+      freedTokens: Math.max(
+        0,
+        beforeTokens -
+          estimateHistoryTokens([
+            { role: 'user', content: summaryText },
+            ...keptTail,
+          ]),
+      ),
+      at: Date.now(),
+    };
+    const rewritten = rewriteCompactedHistory(
+      prevPersisted,
+      retainedFrom,
+      summaryText,
+      createIdeChatMessageId,
+      noticeMeta,
+    );
+    if (!rewritten) {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        '当前对话无需压缩（未超过压缩阈值）',
+      );
+      return;
+    }
+    next.messages[threadId] = rewritten;
+    // 压缩基线随重写同步（与轮内 onCompactedHistory 同语义：summary 落基线，fallback 清除）
+    if (compacted.level === 'summary') {
+      next.compactState[threadId] = {
+        summarizedUpTo: 1,
+        lastSummary: summaryText,
+        lastSummaryAt: Date.now(),
+      };
+    } else {
+      delete next.compactState[threadId];
+    }
+    // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
+    const memory = next.memoryState[threadId];
+    if (memory) {
+      memory.extractedAt = Math.min(memory.extractedAt ?? 0, rewritten.length);
+      memory.toolCallsSince = Math.min(
+        memory.toolCallsSince ?? 0,
+        countToolCallMarkers(rewritten),
+      );
+    }
+    const target = next.threads.find((t) => t.id === threadId);
+    if (target) {
+      target.updatedAt = Date.now();
+      target.previewCount = rewritten.length;
+      target.hasUserMessages = true;
+    }
+    writeSnapshot(next);
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `已压缩前 ${noticeMeta.compressedCount} 条消息，保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`,
+    );
+  } catch (err) {
+    aiLogger.error(
+      `[ide-chat] /compact 命令执行失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `/compact 执行失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/**
  * 派发一轮对话：追加用户消息 → 异步运行 agent
  * 立即返回 ok，流式事件经 ide-chat:event 推送
  */
@@ -1977,6 +2254,10 @@ function startChatSend(
   const creatorUserNote = creatorRole ? readCreatorUserNote(payload) : '';
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
+  }
+  // info /compact 内置命令拦截：主进程直执行持久化压缩不进 LLM 流（异步处理，同步返回受理）
+  if (isCompactCommandText(text)) {
+    return interceptCompactCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {

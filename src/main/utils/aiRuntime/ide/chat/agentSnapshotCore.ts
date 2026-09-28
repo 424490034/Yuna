@@ -358,6 +358,32 @@ export function applyUnifiedDiff(
   return { ok: true, content: hadCrlf ? content.replace(/\n/g, '\r\n') : content };
 }
 
+/** 过期补丁错误码（精确匹配）：补丁与文件当前状态不匹配，应用动作应视同已应用 */
+const STALE_PATCH_ERROR_CODES = new Set<string>([
+  'hunk-overlap',
+  'file-modified-since-snapshot',
+  'file-exists-with-different-content',
+]);
+
+/** 过期补丁错误前缀：上下文/删除行校验失败（错误串携带行号与期望/实际片段） */
+const STALE_PATCH_ERROR_PREFIXES = ['context-mismatch', 'delete-mismatch'];
+
+/**
+ * 判定补丁应用失败是否属「过期」：补丁上下文/基线已与文件当前状态不匹配。
+ *
+ * 过期时 agent 的变更通常已在盘上（或已被用户改写），应用动作应视同已应用放过并清除
+ * pending，不再阻塞审阅面板；环境/IO 类错误（无工作区、写盘失败等）不在此列，仍需显式报错。
+ */
+export function isStalePatchError(error?: string): boolean {
+  if (!error) {
+    return false;
+  }
+  if (STALE_PATCH_ERROR_CODES.has(error)) {
+    return true;
+  }
+  return STALE_PATCH_ERROR_PREFIXES.some((prefix) => error.startsWith(prefix));
+}
+
 /** 渲染层 AgentPendingPatch 契约同构 */
 export interface PendingPatchView {
   id: string;

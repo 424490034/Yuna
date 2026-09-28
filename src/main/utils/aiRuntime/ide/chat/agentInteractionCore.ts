@@ -213,6 +213,42 @@ export function listPendingInteractionsForThread(
 const key = (threadId: string, tag: string, seq: number): string =>
   `${tag}:${threadId}:${Date.now()}:${seq}`;
 
+/**
+ * 门决策超时助手：装载超时计时器并返回结算守卫。
+ * 超时触发时执行 onTimeout；守卫首次调用（正常结算/中止）后幂等并清理计时器，
+ * 保证 resolve/abort/timeout 三路互斥，防双结算与晚到回调副作用
+ */
+function armDecisionTimeout(
+  timeoutMs: number,
+  onTimeout: () => void,
+): (release: () => void) => void {
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timer = null;
+      // 超时路径共享 settled 状态：先于守卫结算则后续 resolve/abort 幂等
+      if (settled) {
+        return;
+      }
+      settled = true;
+      onTimeout();
+    }, timeoutMs);
+  }
+  // 结算守卫：首次调用执行 release 并清理计时器（未启用超时时恒放行首调）
+  return (release: () => void): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    release();
+  };
+}
+
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
   // info 先清排队队列：防活门 fn(false) 完成时 promoteNext 提升新门导致中止后残留活卡
@@ -295,7 +331,7 @@ function promoteNextApproval(threadId: string): void {
   activeApprovalIdByThread.delete(threadId);
 }
 
-/** 发起工具审批等待（返回 Promise；用户响应/中止后 resolve；设计上必须等待用户操作，不设时间超时） */
+/** 发起工具审批等待（返回 Promise；用户响应/中止/决策超时后 resolve） */
 export function waitToolApproval(params: {
   threadId: string;
   signal: AbortSignal;
@@ -305,6 +341,8 @@ export function waitToolApproval(params: {
   path?: string;
   /** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
   agentId?: string;
+  /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
+  decisionTimeoutMs?: number;
 }): Promise<boolean> {
   const id = key(params.threadId, 'ta', waitToolApprovalSeq++);
   return new Promise<boolean>((resolve) => {
@@ -323,6 +361,22 @@ export function waitToolApproval(params: {
     const activate = () => {
       activeApprovalIdByThread.set(params.threadId, id);
       params.emit(request);
+      // 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
+      const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
+        params.signal.removeEventListener('abort', onAbort);
+        approvalWaiters.delete(id);
+        if (activeApprovalIdByThread.get(params.threadId) === id) {
+          activeApprovalIdByThread.delete(params.threadId);
+        }
+        notifyGate({
+          action: 'remove',
+          kind: 'tool_approval',
+          id,
+          threadId: params.threadId,
+        });
+        resolve(false);
+        promoteNextApproval(params.threadId);
+      });
       const onAbort = () => {
         approvalWaiters.delete(id);
         if (activeApprovalIdByThread.get(params.threadId) === id) {
@@ -336,7 +390,7 @@ export function waitToolApproval(params: {
         });
         // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（全清），不再提升
         denyQueuedApprovals(params.threadId);
-        resolve(false);
+        settle(() => resolve(false));
       };
       params.signal.addEventListener('abort', onAbort, { once: true });
       approvalWaiters.set(id, {
@@ -346,9 +400,11 @@ export function waitToolApproval(params: {
           if (activeApprovalIdByThread.get(params.threadId) === id) {
             activeApprovalIdByThread.delete(params.threadId);
           }
-          resolve(approved);
           // info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
-          promoteNextApproval(params.threadId);
+          settle(() => {
+            resolve(approved);
+            promoteNextApproval(params.threadId);
+          });
         },
         threadId: params.threadId,
         createdAt: Date.now(),
@@ -523,6 +579,8 @@ export function waitUserInput(params: {
   questions: InteractionUserQuestion[];
   agentId?: string;
   agentTitle?: string;
+  /** 决策超时窗口（毫秒；>0 启用，超时按中止默认结算） */
+  decisionTimeoutMs?: number;
 }): Promise<string> {
   const requestId = key(params.threadId, 'ui', waitUserInputSeq++);
   const request: InteractionUserInputRequest = {
@@ -542,7 +600,9 @@ export function waitUserInput(params: {
     }
     // info 已中止轮次不再下发输入载荷（先查 aborted 再 emit），防悬空提问卡
     params.emit(request);
-    const onAbort = () => {
+    // 决策超时守卫：超时按中止默认（aborted）结算，防提问卡挂死整轮
+    const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
+      params.signal.removeEventListener('abort', onAbort);
       userInputWaiters.delete(requestId);
       notifyGate({
         action: 'remove',
@@ -551,13 +611,23 @@ export function waitUserInput(params: {
         threadId: params.threadId,
       });
       finish({ answers: { _status: 'aborted' } });
+    });
+    const onAbort = () => {
+      userInputWaiters.delete(requestId);
+      notifyGate({
+        action: 'remove',
+        kind: 'user_input',
+        id: requestId,
+        threadId: params.threadId,
+      });
+      settle(() => finish({ answers: { _status: 'aborted' } }));
     };
     params.signal.addEventListener('abort', onAbort, { once: true });
     userInputWaiters.set(requestId, {
       fn: (payload) => {
         params.signal.removeEventListener('abort', onAbort);
         userInputWaiters.delete(requestId);
-        finish(payload);
+        settle(() => finish(payload));
       },
       threadId: params.threadId,
       createdAt: Date.now(),
@@ -620,6 +690,8 @@ export function waitPlanQuestion(params: {
   signal: AbortSignal;
   emit: (q: InteractionPlanQuestion) => void;
   question: InteractionPlanQuestion['question'];
+  /** 决策超时窗口（毫秒；>0 启用，超时按跳过默认结算） */
+  decisionTimeoutMs?: number;
 }): Promise<{ answerText: string; skipped: boolean }> {
   const requestId = key(params.threadId, 'pq', waitPlanQuestionSeq++);
   const payload: InteractionPlanQuestion = {
@@ -633,7 +705,9 @@ export function waitPlanQuestion(params: {
     }
     // info 已中止轮次不再下发提问载荷（先查 aborted 再 emit），防悬空提问卡
     params.emit(payload);
-    const onAbort = () => {
+    // 决策超时守卫：超时按跳过默认结算，防提问卡挂死整轮
+    const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
+      params.signal.removeEventListener('abort', onAbort);
       planQuestionWaiters.delete(requestId);
       notifyGate({
         action: 'remove',
@@ -642,13 +716,25 @@ export function waitPlanQuestion(params: {
         threadId: params.threadId,
       });
       resolve({ answerText: '', skipped: true });
+    });
+    const onAbort = () => {
+      planQuestionWaiters.delete(requestId);
+      notifyGate({
+        action: 'remove',
+        kind: 'plan_question',
+        id: requestId,
+        threadId: params.threadId,
+      });
+      settle(() => resolve({ answerText: '', skipped: true }));
     };
     params.signal.addEventListener('abort', onAbort, { once: true });
     planQuestionWaiters.set(requestId, {
       fn: (p) => {
         params.signal.removeEventListener('abort', onAbort);
         planQuestionWaiters.delete(requestId);
-        resolve({ answerText: p.answerText, skipped: p.skipped === true });
+        settle(() =>
+          resolve({ answerText: p.answerText, skipped: p.skipped === true }),
+        );
       },
       threadId: params.threadId,
       createdAt: Date.now(),
@@ -703,6 +789,8 @@ export function waitMistakeLimit(params: {
   }) => void;
   consecutiveFailures: number;
   threshold: number;
+  /** 决策超时窗口（毫秒；>0 启用，超时按停止默认结算） */
+  decisionTimeoutMs?: number;
 }): Promise<MistakeLimitDecision> {
   const recoveryId = key(params.threadId, 'ml', waitMistakeLimitSeq++);
   return new Promise((resolve) => {
@@ -716,6 +804,18 @@ export function waitMistakeLimit(params: {
       consecutiveFailures: params.consecutiveFailures,
       threshold: params.threshold,
     });
+    // 决策超时守卫：超时按停止默认结算（区别于中止文案），防恢复卡挂死整轮
+    const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
+      params.signal.removeEventListener('abort', onAbort);
+      mistakeLimitWaiters.delete(recoveryId);
+      notifyGate({
+        action: 'remove',
+        kind: 'mistake_limit',
+        id: recoveryId,
+        threadId: params.threadId,
+      });
+      resolve({ action: 'stop', message: '等待用户决策超时，已自动停止本轮。' });
+    });
     const onAbort = () => {
       mistakeLimitWaiters.delete(recoveryId);
       notifyGate({
@@ -724,14 +824,14 @@ export function waitMistakeLimit(params: {
         id: recoveryId,
         threadId: params.threadId,
       });
-      resolve({ action: 'stop', message: '已中止生成。' });
+      settle(() => resolve({ action: 'stop', message: '已中止生成。' }));
     };
     params.signal.addEventListener('abort', onAbort, { once: true });
     mistakeLimitWaiters.set(recoveryId, {
       fn: (d) => {
         params.signal.removeEventListener('abort', onAbort);
         mistakeLimitWaiters.delete(recoveryId);
-        resolve(d);
+        settle(() => resolve(d));
       },
       threadId: params.threadId,
       createdAt: Date.now(),

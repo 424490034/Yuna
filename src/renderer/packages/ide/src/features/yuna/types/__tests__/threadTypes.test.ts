@@ -1,4 +1,10 @@
-import { chatMessagesListEqual, isAsideChatMessage, type ChatMessage } from '../threadTypes';
+import {
+	chatMessagesListEqual,
+	isAsideChatMessage,
+	isCompactionNoticeMessage,
+	type ChatMessage,
+	type ChatCompactionMeta,
+} from '../threadTypes';
 
 /** 构造消息（测试基线） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
@@ -7,6 +13,18 @@ function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
 		content: 'hello',
 		...overrides,
 	};
+}
+
+/** 构造带压缩提示标记的用户消息（测试基线） */
+function makeCompaction(): ChatMessage {
+	const compaction: ChatCompactionMeta = {
+		level: 'summary',
+		compressedCount: 12,
+		keptCount: 4,
+		freedTokens: 8000,
+		at: 0,
+	};
+	return makeMsg({ role: 'user', content: '摘要', meta: { compaction } });
 }
 
 describe('chatMessagesListEqual', () => {
@@ -87,5 +105,30 @@ describe('isAsideChatMessage', () => {
 
 	it('meta 存在但无 asyncJob 不算 aside', () => {
 		expect(isAsideChatMessage(makeMsg({ role: 'user', meta: {} }))).toBe(false);
+	});
+
+	it('user 角色 + compaction 标记判定为 aside（压缩提示不参与用户轮次）', () => {
+		expect(isAsideChatMessage(makeCompaction())).toBe(true);
+	});
+});
+
+describe('isCompactionNoticeMessage', () => {
+	it('user 角色 + compaction 判定为压缩提示', () => {
+		expect(isCompactionNoticeMessage(makeCompaction())).toBe(true);
+	});
+
+	it('普通用户消息 / assistant / 仅 asyncJob 均非压缩提示', () => {
+		expect(isCompactionNoticeMessage(makeMsg({ role: 'user' }))).toBe(false);
+		expect(isCompactionNoticeMessage(makeMsg({ role: 'assistant' }))).toBe(false);
+		expect(
+			isCompactionNoticeMessage(
+				makeMsg({
+					role: 'user',
+					meta: {
+						asyncJob: { jobId: 'j', type: 'command', status: 'completed', startTime: 0, label: 'l' },
+					},
+				}),
+			),
+		).toBe(false);
 	});
 });

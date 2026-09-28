@@ -15,6 +15,7 @@ import {
   applyUnifiedDiff,
   buildPendingPatches,
   buildInverseUnifiedDiff,
+  isStalePatchError,
 } from './agentSnapshotCore';
 
 describe('快照会话登记表', () => {
@@ -237,5 +238,23 @@ describe('buildInverseUnifiedDiff', () => {
     const restored = applyUnifiedDiff(applied.content ?? '', inv);
     expect(restored.ok).toBe(true);
     expect(restored.content).toBe(original);
+  });
+});
+
+describe('isStalePatchError', () => {
+  it('上下文/删除行不匹配、hunk 重叠、基线漂移、新文件内容冲突均判为过期', () => {
+    expect(isStalePatchError('context-mismatch at line 3 (expected "a", got "b")')).toBe(true);
+    expect(isStalePatchError('delete-mismatch at line 2 (expected "x", got "y")')).toBe(true);
+    expect(isStalePatchError('hunk-overlap')).toBe(true);
+    expect(isStalePatchError('file-modified-since-snapshot')).toBe(true);
+    expect(isStalePatchError('file-exists-with-different-content')).toBe(true);
+  });
+
+  it('环境/IO 类错误不判为过期（仍应显式失败）', () => {
+    expect(isStalePatchError('no-workspace-or-outside')).toBe(false);
+    expect(isStalePatchError('apply-failed')).toBe(false);
+    expect(isStalePatchError('EACCES: permission denied, open /ws/a.ts')).toBe(false);
+    expect(isStalePatchError(undefined)).toBe(false);
+    expect(isStalePatchError('')).toBe(false);
   });
 });

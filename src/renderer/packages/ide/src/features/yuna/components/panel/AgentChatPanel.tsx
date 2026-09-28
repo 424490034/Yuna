@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
+import { CompactionNoticeCard } from './CompactionNoticeCard';
 import { AgentReviewPanel } from './AgentReviewPanel';
 import { AgentFileChangesPanel } from './AgentFileChanges';
 import {
@@ -1500,6 +1501,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 
 			if (m.role === 'user') {
+				// info 压缩提示消息（上下文压缩落库的摘要/标记）：渲染系统提示卡，不提供 inline-resend 编辑入口
+				if (m.meta?.compaction) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<CompactionNoticeCard meta={m.meta.compaction} content={m.content} />
+						</div>
+					);
+				}
 				// info aside 消息（后台任务结果投递）：渲染任务卡片，不提供 inline-resend 编辑入口
 				if (m.meta?.asyncJob) {
 					return (

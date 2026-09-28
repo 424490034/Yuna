@@ -418,3 +418,147 @@ describe('pending gate observer events', () => {
 		expect(events).toHaveLength(0);
 	});
 });
+
+/** 门决策超时窗口：无人应答按各门中止默认结算，防整轮挂死（TDD 用例） */
+describe('gate decision timeout', () => {
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
+	it('mistake_limit 超时后按 stop 默认结算并移除等待器', async () => {
+		jest.useFakeTimers();
+		const promise = waitMistakeLimit({
+			threadId: 'dto1',
+			signal: new AbortController().signal,
+			emit: () => {},
+			consecutiveFailures: 3,
+			threshold: 3,
+			decisionTimeoutMs: 1000,
+		});
+		expect(listPendingInteractionsForThread('dto1')).toHaveLength(1);
+		jest.advanceTimersByTime(1000);
+		await expect(promise).resolves.toEqual({
+			action: 'stop',
+			message: '等待用户决策超时，已自动停止本轮。',
+		});
+		expect(listPendingInteractionsForThread('dto1')).toHaveLength(0);
+	});
+
+	it('mistake_limit 超时向门观察者发射 remove 事件', async () => {
+		jest.useFakeTimers();
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread('dto2', (evt) => events.push(evt));
+		void waitMistakeLimit({
+			threadId: 'dto2',
+			signal: new AbortController().signal,
+			emit: () => {},
+			consecutiveFailures: 2,
+			threshold: 2,
+			decisionTimeoutMs: 1000,
+		});
+		expect(events).toHaveLength(1);
+		jest.advanceTimersByTime(1000);
+		expect(events).toHaveLength(2);
+		expect(events[1]).toMatchObject({
+			action: 'remove',
+			kind: 'mistake_limit',
+			threadId: 'dto2',
+		});
+	});
+
+	it('mistake_limit 正常 resolve 后晚到超时不再触发（防双结算）', async () => {
+		jest.useFakeTimers();
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread('dto3', (evt) => events.push(evt));
+		const promise = waitMistakeLimit({
+			threadId: 'dto3',
+			signal: new AbortController().signal,
+			emit: () => {},
+			consecutiveFailures: 3,
+			threshold: 3,
+			decisionTimeoutMs: 1000,
+		});
+		const items = listPendingInteractionsForThread('dto3');
+		expect(
+			resolveMistakeLimit((items[0] as { id: string }).id, 'continue', ''),
+		).toBe(true);
+		await expect(promise).resolves.toEqual({ action: 'continue' });
+		// 推进越过超时窗口：等待器不复活、无重复 remove 事件
+		jest.advanceTimersByTime(2000);
+		expect(listPendingInteractionsForThread('dto3')).toHaveLength(0);
+		expect(events.filter((e) => e.action === 'remove')).toHaveLength(1);
+	});
+
+	it('tool_approval 超时按拒绝默认结算并提升队头', async () => {
+		jest.useFakeTimers();
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread('dto4', (evt) => events.push(evt));
+		const emitted: string[] = [];
+		const p1 = waitToolApproval({
+			threadId: 'dto4',
+			signal: new AbortController().signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'a.md',
+			decisionTimeoutMs: 1000,
+		});
+		const p2 = waitToolApproval({
+			threadId: 'dto4',
+			signal: new AbortController().signal,
+			emit: (req) => emitted.push(req.approvalId),
+			toolName: 'write_file',
+			path: 'b.md',
+			decisionTimeoutMs: 1000,
+		});
+		// 队头超时：拒绝结算且提升第二门（各自独立决策窗口）
+		jest.advanceTimersByTime(1000);
+		await expect(p1).resolves.toBe(false);
+		expect(emitted).toHaveLength(2);
+		expect(listPendingInteractionsForThread('dto4')).toHaveLength(1);
+		expect(events[1]).toMatchObject({
+			action: 'remove',
+			kind: 'tool_approval',
+		});
+		jest.advanceTimersByTime(1000);
+		await expect(p2).resolves.toBe(false);
+		expect(listPendingInteractionsForThread('dto4')).toHaveLength(0);
+	});
+
+	it('user_input 超时按中止默认结算并移除等待器', async () => {
+		jest.useFakeTimers();
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread('dto5', (evt) => events.push(evt));
+		const promise = waitUserInput({
+			threadId: 'dto5',
+			signal: new AbortController().signal,
+			emit: () => {},
+			questions: [
+				{ id: 'q1', header: 'H', question: '选一个', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
+			],
+			decisionTimeoutMs: 1000,
+		});
+		jest.advanceTimersByTime(1000);
+		await expect(promise).resolves.toBe(
+			JSON.stringify({ answers: { _status: 'aborted' } }, null, 2),
+		);
+		expect(listPendingInteractionsForThread('dto5')).toHaveLength(0);
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'user_input' });
+	});
+
+	it('plan_question 超时按跳过默认结算并移除等待器', async () => {
+		jest.useFakeTimers();
+		const events: PendingGateEvent[] = [];
+		setPendingGateObserverForThread('dto6', (evt) => events.push(evt));
+		const promise = waitPlanQuestion({
+			threadId: 'dto6',
+			signal: new AbortController().signal,
+			emit: () => {},
+			question: { text: '继续吗', options: [{ id: 'y', label: '是' }, { id: 'n', label: '否' }] },
+			decisionTimeoutMs: 1000,
+		});
+		jest.advanceTimersByTime(1000);
+		await expect(promise).resolves.toEqual({ answerText: '', skipped: true });
+		expect(listPendingInteractionsForThread('dto6')).toHaveLength(0);
+		expect(events[1]).toMatchObject({ action: 'remove', kind: 'plan_question' });
+	});
+});

@@ -5759,8 +5759,10 @@ function AppMainWorkspaceInner() {
       raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
     // 模型家族启发式（与主进程压缩窗口同源）：requestName 取尾段纯模型名后判定
     const pureModelId = (entry?.requestName ?? '').split('/').pop() ?? '';
-    const heuristicBase = heuristicContextWindowTokens(pureModelId);
-    const base = configuredBase ?? heuristicBase ?? null;
+    // 窗口优先级与主进程一致：[1m] 后缀(1M) > 条目手填 > 家族启发式 > 缺省
+    const base = /\[1m\]/i.test(pureModelId)
+      ? MAX_CONTEXT_WINDOW_TOKENS_UI
+      : (configuredBase ?? heuristicContextWindowTokens(pureModelId) ?? null);
     const isMaxContext = maxContextByModelId[defaultModel] === true;
     const maxTokens = isMaxContext
       ? Math.max(base ?? 0, MAX_CONTEXT_WINDOW_TOKENS_UI)

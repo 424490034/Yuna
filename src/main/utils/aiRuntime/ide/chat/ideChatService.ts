@@ -53,6 +53,8 @@ import {
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
+// info 模型家族上下文窗口缺省与启发式（与渲染层计量条共用同一口径）
+import { DEFAULT_IDE_CONTEXT_WINDOW_TOKENS } from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
@@ -419,6 +421,24 @@ import {
 } from './agentApprovalCore';
 
 /**
+ * 门决策超时（毫秒）：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟。
+ * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
+ */
+const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
+
+/** 解析门决策超时窗口（毫秒）：0 显式关闭；非法值回落默认 30 分钟 */
+function resolveGateDecisionTimeoutMs(): number {
+  const raw = process.env.YUNA_GATE_DECISION_TIMEOUT_MS;
+  if (raw !== undefined) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return 30 * 60 * 1000;
+}
+
+/**
  * 流错误事件消息友好化（formatLlmSdkError 主进程侧语义）：
  * 已分类 code（AiRuntimeError 中文 message / 流空闲超时）保留原文不二次处理；
  * 未分类原始错误（如 native buildModelHttpError 英文消息）经 describeStreamError 二次分类转中文
@@ -701,8 +721,8 @@ function resolveIdeAgentMaxSteps(): number {
 	);
 }
 
-/** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口） */
-const DEFAULT_CONTEXT_WINDOW_TOKENS = 100_000;
+/** 发往模型历史的默认 token 上限（模型未配置 contextWindowTokens 时的缺省窗口；取自共享模块 200k） */
+const DEFAULT_CONTEXT_WINDOW_TOKENS = DEFAULT_IDE_CONTEXT_WINDOW_TOKENS;
 
 /** 压缩时保留的最近消息条数（=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
@@ -1062,7 +1082,7 @@ async function extendHistorySummary(
  * 估算超限 → L1 预算裁剪 → 仍超限时优先复用跨轮缓存摘要（跳过 LLM）→ 否则 L2 LLM 生成摘要替换 → 兜底丢最旧（L3）
  * @returns 发往模型的历史 + 实际压缩级别 + summary 基线索引 + 生效摘要文本（供调用方持久化跨轮缓存）
  */
-async function compactHistoryForModelSend(
+export async function compactHistoryForModelSend(
   history: IdeChatHistoryItem[],
   config: AIAssistantRuntimeConfig,
   contextWindowTokens: number,
@@ -1072,11 +1092,17 @@ async function compactHistoryForModelSend(
   signal?: AbortSignal,
   /** 输出上限（压缩阈值扣除摘要输出预留用） */
   maxOutputTokens?: number,
+  /** 强制压缩（跳过未超限早退；供 /compact 命令与持久化压缩使用） */
+  force?: boolean,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
   summarizedUpTo?: number;
   lastSummary?: string;
+  /** 首次保留消息在原始历史中的索引（summary/fallback 级别发生压缩时设置） */
+  retainedFrom?: number;
+  /** fallback 级别：注入的压缩标记文本（供调用方持久化到落库历史） */
+  droppedMarker?: string;
 }> {
   // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 13k 预留 buffer；
   // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
@@ -1090,13 +1116,14 @@ async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
-  // info 未超限：仅走常规单轮工具结果预算（P1 行为），无需压缩
-  if (estimateHistoryTokens(history) <= tokenLimit) {
+  // info 未超限（非 force）：仅走常规单轮工具结果预算（P1 行为），无需压缩
+  if (!force && estimateHistoryTokens(history) <= tokenLimit) {
     const result = compactHistoryForSend(history, {
       tokenLimit,
       recentKeep,
       toolResultBudgetTokens,
       summaryText: null,
+      force,
     });
     return { items: result.items, level: result.level };
   }
@@ -1106,8 +1133,9 @@ async function compactHistoryForModelSend(
     recentKeep,
     toolResultBudgetTokens,
     summaryText: null,
+    force,
   });
-  if (afterBudget.level === 'budget') {
+  if (!force && afterBudget.level === 'budget') {
     return { items: afterBudget.items, level: afterBudget.level };
   }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
@@ -1161,15 +1189,23 @@ async function compactHistoryForModelSend(
     recentKeep,
     toolResultBudgetTokens,
     summaryText,
+    force,
   });
   return {
     items: result.items,
     level: result.level,
-    // info isFallback 兜底不推进基线/不持久化（下轮重新生成真摘要）
+    // info isFallback 兜底不推进基线/不持久化为跨轮摘要（下轮重新生成真摘要）
     ...(result.summarizedUpTo !== undefined && !summaryIsFallback
       ? { summarizedUpTo: result.summarizedUpTo }
       : {}),
     ...(summaryText && !summaryIsFallback ? { lastSummary: summaryText } : {}),
+    // info 持久化压缩数据透传（retainedFrom/droppedMarker 供 /compact 与轮内持久化重写落库）
+    ...(result.retainedFrom !== undefined
+      ? { retainedFrom: result.retainedFrom }
+      : {}),
+    ...(result.droppedMarker !== undefined
+      ? { droppedMarker: result.droppedMarker }
+      : {}),
   };
 }
 
@@ -3388,6 +3424,7 @@ export async function buildIdeToolSet(
                   ...(interaction.agentId
                     ? { agentId: interaction.agentId }
                     : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
                 }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
@@ -3868,6 +3905,7 @@ export async function buildIdeToolSet(
                   ? `terminal ${label}: ${decisionCommand.slice(0, 120)}`
                   : `terminal ${label}`,
               ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
             }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源，采用 run_command/write_file/edit_file）
@@ -4818,6 +4856,7 @@ export async function buildIdeToolSet(
                     ...(interaction.agentId
                       ? { agentId: interaction.agentId }
                       : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
                   }));
             if (!approved) {
               // info 用户拒绝计入连续失败（错误上限门数据源）
@@ -5018,6 +5057,7 @@ export async function buildIdeToolSet(
                     ...(interaction.agentId
                       ? { agentId: interaction.agentId }
                       : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
                   }));
             if (!approved) {
               // info 用户拒绝计入连续失败（错误上限门数据源）
@@ -5165,6 +5205,7 @@ export async function buildIdeToolSet(
                     agentTitle: interaction.agentTitle ?? interaction.agentId,
                   }
                 : {}),
+              decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
             });
           } finally {
             if (interaction.agentId) {
@@ -5229,6 +5270,7 @@ export async function buildIdeToolSet(
                 question: q.question,
               }),
             question: normalized,
+            decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
           });
           if (skipped) {
             return '[用户已跳过 — 采用你的推荐默认方案并继续]';
@@ -6774,7 +6816,9 @@ export async function buildIdeToolSet(
         resolveGate: (ctx, toolName, args) =>
           resolveToolGateDecision(ctx, toolName, args),
         consumeResume: (ctx) => consumeGateResumeApproval(ctx),
-        waitApproval: waitToolApproval,
+        // info 注入决策超时窗口：omp 审批门同样受窗约束，防挂死整轮
+        waitApproval: (p) =>
+          waitToolApproval({ ...p, decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS }),
         emitApproval: (req) =>
           pushIdeChatEvent(interaction?.yunaWinId ?? '', {
             type: 'tool_approval_request',
@@ -7726,6 +7770,46 @@ export function resolveIdeModelRuntimeConfig(
   );
 }
 
+/** 线程模型运行解析结果（供对话轮次与 /compact 命令共用） */
+export interface IdeThreadModelRuntime {
+  /** 摘要角色模型配置（设置页 roleModels.summary 未配置时回退主模型 config） */
+  summaryConfig: AIAssistantRuntimeConfig;
+  /** 上下文窗口（token；含 env/[1m]/用户手填/家族启发式/缺省 200k 全链路解析） */
+  contextWindowTokens: number;
+  /** 输出上限（token；未配置时服务层缺省） */
+  maxOutputTokens?: number;
+}
+
+/**
+ * 解析线程模型运行参数（/compact 命令复用同一解析链）：
+ * 摘要 config + 上下文窗口 + 输出上限；解析失败返回错误文案（调用方按失败通知处理）
+ */
+export function resolveIdeThreadModelRuntime(
+  threadId: string,
+  modelId?: string,
+): { ok: true; runtime: IdeThreadModelRuntime } | { ok: false; error: string } {
+  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  if (!resolution.ok) {
+    return { ok: false, error: resolution.error };
+  }
+  // info 窗口解析链：条目配置 > env/[1m]/用户手填启发式 > 缺省 200k（与 runIdeChatTurn 同口径）
+  const contextWindowTokens =
+    typeof resolution.contextWindowTokens === 'number' &&
+    resolution.contextWindowTokens > 0
+      ? resolution.contextWindowTokens
+      : (resolveModelContextWindow(resolution.config.modelId, undefined) ??
+        DEFAULT_CONTEXT_WINDOW_TOKENS);
+  return {
+    ok: true,
+    runtime: {
+      summaryConfig:
+        resolveIdeAuxiliaryModelConfig('summary', threadId) ?? resolution.config,
+      contextWindowTokens,
+      maxOutputTokens: resolution.maxOutputTokens,
+    },
+  };
+}
+
 /** 计划执行载荷（形状与渲染端 ChatPlanExecutePayload 一致；fromAbsPath 渲染端备用，服务端用 inlineMarkdown） */
 export interface IdePlanExecutePayload {
   inlineMarkdown?: string;
@@ -7785,6 +7869,12 @@ export interface IdeChatTurnOptions {
   onCompactState?: (state: {
     summarizedUpTo: number;
     lastSummary?: string;
+  }) => void;
+  /** 持久化压缩回调（summary/fallback 级别发生且可落地时触发；调用方将落库历史重写为 [摘要消息, ...保留尾部]） */
+  onCompactedHistory?: (payload: {
+    retainedFrom: number;
+    summaryText: string;
+    level: 'summary' | 'fallback';
   }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
@@ -8664,30 +8754,51 @@ export async function runIdeChatTurn(
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
-    // info 窗口解析链：env > [1m] > 用户手填 > 模型家族启发式 > 100k 缺省
-    const contextWindowTokens =
-      typeof resolution.contextWindowTokens === 'number' &&
-      resolution.contextWindowTokens > 0
-        ? resolution.contextWindowTokens
-        : (resolveModelContextWindow(resolution.config.modelId, undefined) ??
-          DEFAULT_CONTEXT_WINDOW_TOKENS);
+    // info 窗口解析链：env > [1m] > 用户手填 > 模型家族启发式 > 缺省 200k
+    // info 线程模型运行参数统一解析（与 /compact 命令共用同一解析链；辅助解析失败回退已校验的 resolution）
+    const threadRuntime = resolveIdeThreadModelRuntime(threadId, modelId);
+    const contextWindowTokens = threadRuntime.ok
+      ? threadRuntime.runtime.contextWindowTokens
+      : DEFAULT_CONTEXT_WINDOW_TOKENS;
+    const summaryConfig = threadRuntime.ok
+      ? threadRuntime.runtime.summaryConfig
+      : resolution.config;
+    const maxOutputTokens = threadRuntime.ok
+      ? threadRuntime.runtime.maxOutputTokens
+      : resolution.maxOutputTokens;
     const compacted = await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
       // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
-      resolveIdeAuxiliaryModelConfig('summary', threadId) ?? resolution.config,
+      summaryConfig,
       contextWindowTokens,
       options.compactState,
       controller.signal,
-      resolution.maxOutputTokens,
+      maxOutputTokens,
     );
     const compactedHistory = compacted.items;
     if (compacted.level !== 'none') {
       aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, resolution.maxOutputTokens)} tokens`,
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
       );
     }
-    if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
+    // info 持久化压缩优先：retainedFrom + 摘要文本齐备时走落库重写（durable persist 接管 compactState）
+    const compactLevel = compacted.level;
+    if (
+      compacted.retainedFrom !== undefined &&
+      (compactLevel === 'summary' || compactLevel === 'fallback') &&
+      options.onCompactedHistory
+    ) {
+      const durableSummary =
+        compactLevel === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
+      if (durableSummary) {
+        options.onCompactedHistory?.({
+          retainedFrom: compacted.retainedFrom,
+          summaryText: durableSummary,
+          level: compactLevel,
+        });
+      }
+    } else if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
       options.onCompactState({
         summarizedUpTo: compacted.summarizedUpTo,
         ...(compacted.lastSummary
@@ -8964,27 +9075,32 @@ export async function runIdeChatTurn(
       ) {
         // info 用户决策窗挂起不受 idle 计时约束（同工具执行窗口语义），防决策期间被 watchdog 误杀
         timeoutManager.pause();
-        const decision = await waitMistakeLimit({
-          threadId,
-          signal: controller.signal,
-          emit: (payload) =>
-            pushIdeChatEvent(yunaWinId, {
-              type: 'agent_mistake_limit',
-              threadId,
-              ...payload,
-            }),
-          consecutiveFailures: consecutiveToolFailures,
-          threshold: interaction.mistakeThreshold,
-        });
-        timeoutManager.resume();
-        if (decision.action === 'stop') {
-          throw new Error(decision.message ?? '用户已选择停止生成。');
+        try {
+          const decision = await waitMistakeLimit({
+            threadId,
+            signal: controller.signal,
+            emit: (payload) =>
+              pushIdeChatEvent(yunaWinId, {
+                type: 'agent_mistake_limit',
+                threadId,
+                ...payload,
+              }),
+            consecutiveFailures: consecutiveToolFailures,
+            threshold: interaction.mistakeThreshold,
+            decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+          });
+          if (decision.action === 'stop') {
+            throw new Error(decision.message ?? '用户已选择停止生成。');
+          }
+          if (decision.action === 'hint' && decision.userText.trim()) {
+            pendingModelHint = decision.userText.trim();
+            turnBuilder.appendText(`\n[用户补充说明] ${pendingModelHint}\n`);
+          }
+          consecutiveToolFailures = 0;
+        } finally {
+          // info 决策窗结束恢复 idle watchdog（超时/异常路径同样恢复，防 watchdog 永久挂起）
+          timeoutManager.resume();
         }
-        if (decision.action === 'hint' && decision.userText.trim()) {
-          pendingModelHint = decision.userText.trim();
-          turnBuilder.appendText(`\n[用户补充说明] ${pendingModelHint}\n`);
-        }
-        consecutiveToolFailures = 0;
       }
     };
     // info 当前参数流式中的工具调用 id（空串表示无活跃增量；仅写类工具登记）

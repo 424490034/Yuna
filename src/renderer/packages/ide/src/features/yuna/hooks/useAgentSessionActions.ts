@@ -129,9 +129,12 @@ export function useAgentSessionActions(
 				agentId,
 				message,
 				interrupt,
-			})) as { ok?: boolean; error?: string };
+			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 			if (!result?.ok) {
-				showTransientToast(false, result?.error || t('app.chatSendFailed'));
+				showTransientToast(
+					false,
+					result?.error || result?.message || result?.code || t('app.chatSendFailed'),
+				);
 				return false;
 			}
 			setSelectedAgent(currentId, agentId);
@@ -149,9 +152,12 @@ export function useAgentSessionActions(
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId,
 				answers,
-			})) as { ok?: boolean; error?: string };
+			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 			if (!result?.ok) {
-				showTransientToast(false, result?.error || t('app.chatSendFailed'));
+				showTransientToast(
+					false,
+					result?.error || result?.message || result?.code || t('app.chatSendFailed'),
+				);
 				return;
 			}
 			showTransientToast(true, t('agent.userInput.submittedToast'));

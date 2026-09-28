@@ -19,6 +19,7 @@ import { decodeTextBuffer, writeTextFileAtomicSync, type TextEncoding } from '..
 import {
   applySnapshot,
   applyUnifiedDiff,
+  isStalePatchError,
   buildInverseUnifiedDiff,
   buildPendingPatches,
   buildUnifiedDiff,
@@ -394,8 +395,8 @@ export async function recordShellWorkspaceSnapshots(
 
 /**
  * 无快照磁盘应用兜底（审阅卡在场但快照已清理的场景，如 keep/revert 后残留补丁）：
- * 以当前磁盘内容为基准应用补丁并写盘，语义与无状态应用一致——
- * 补丁上下文与磁盘不匹配时诚实报错，不静默假成功
+ * 以当前磁盘内容为基准应用补丁并写盘；补丁与磁盘不匹配（过期）时视同已应用放行，
+ * 环境/IO 类错误仍诚实报错，不静默假成功
  * @param relPath 相对路径（从 chunk 头解析）
  * @param chunk unified diff 文本
  */
@@ -419,7 +420,12 @@ async function applyChunkToDiskFallback(
   }
   const applied = applyUnifiedDiff(diskText ?? '', chunk);
   if (!applied.ok || applied.content === undefined) {
-    return { ok: false, error: applied.error ?? 'apply-failed' };
+    const err = applied.error ?? 'apply-failed';
+    // info 过期补丁（无快照兜底路径）：补丁上下文与磁盘不匹配，视同已应用放行不阻塞面板
+    if (isStalePatchError(err)) {
+      return { ok: true };
+    }
+    return { ok: false, error: err };
   }
   // info 新文件补丁（--- /dev/null 头）+ 磁盘已存在：插顶式 hunk 会把新增行重复前置污染文件——
   // info 磁盘内容与补丁新增行一致 → 幂等成功；不一致 → 诚实报错，不写盘
@@ -432,7 +438,8 @@ async function applyChunkToDiskFallback(
     if (stripTrailingNl(diskText) === stripTrailingNl(addedLines.join('\n'))) {
       return { ok: true };
     }
-    return { ok: false, error: 'file-exists-with-different-content' };
+    // info 新文件补丁 + 磁盘已存在不同内容：属过期（补丁与现状不匹配），视同已应用放行
+    return { ok: true };
   }
   // info 幂等：磁盘已等于应用结果（变更已在盘上），不动盘直接成功
   if (diskText !== null && diskText === applied.content) {
@@ -457,7 +464,7 @@ async function applyChunkToDiskFallback(
  * 语义：以快照原内容为基准应用 chunk → 写入目标文件 → 条目出 pending
  * accept 竞态守卫（register.ts accept 状态机）：应用前读磁盘当前内容——
  * 已等于预期结果（幂等接受）→ 不动盘只清除；仍等于基线（用户未动）→ 正常写入；
- * 两者皆非（用户审阅期手工编辑）→ 不覆盖磁盘、保留 pending，诚实报冲突；
+ * 两者皆非（审阅期文件被改动）或补丁上下文过期 → 视同已应用放行（不覆盖磁盘、清除 pending）；
  * 快照条目缺失（keep/revert 清理后残留补丁）→ 回退无快照磁盘应用
  * @param threadId 线程 id
  * @param relPath 相对路径
@@ -477,7 +484,15 @@ export async function applyChunkToWorkspace(
   }
   const applied = applyUnifiedDiff(entry.previousContent, chunk);
   if (!applied.ok || applied.content === undefined) {
-    return { ok: false, error: applied.error ?? 'apply-failed' };
+    const err = applied.error ?? 'apply-failed';
+    // info 过期补丁（上下文/基线与文件当前状态不匹配）：agent 变更已在盘上或已被用户改写，
+    // info 视同已应用放行并清除 pending，不再阻塞审阅面板
+    if (isStalePatchError(err)) {
+      applySnapshot(session, entry.relPath);
+      persistSession(threadId, session);
+      return { ok: true };
+    }
+    return { ok: false, error: err };
   }
   // info accept 竞态守卫：磁盘内容分派（幂等接受 / 冲突保留 / 正常应用）
   let diskText: string | null = null;
@@ -497,7 +512,10 @@ export async function applyChunkToWorkspace(
   }
   const baseline = entry.previousContent ?? '';
   if (diskText !== null && diskText !== baseline) {
-    return { ok: false, error: 'file-modified-since-snapshot' };
+    // info 基线漂移（审阅期文件被改动）：属过期，保留磁盘现状不覆盖，清除 pending 放行
+    applySnapshot(session, entry.relPath);
+    persistSession(threadId, session);
+    return { ok: true };
   }
   // info 全删补丁（agent/命令删除文件的审阅卡）：应用语义为删除文件而非残留空文件；
   // 但磁盘文件仍在（agent 只是清空内容）→ 写空串，不 rm（删除与清空是两种变更）

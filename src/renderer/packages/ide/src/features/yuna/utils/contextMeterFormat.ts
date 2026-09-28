@@ -4,6 +4,7 @@ import { isImagePath, type UserMessagePart } from '../utils/messageParts';
 import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../utils/agentStructuredMessage';
 // info 与主进程共享模块同源：缺省窗口 / 1M 上限 / 模型家族启发式（计量条与压缩侧口径一致）
 import {
+  countCjkChars,
   DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
   MAX_IDE_CONTEXT_WINDOW_TOKENS,
   heuristicContextWindowTokens,
@@ -125,10 +126,10 @@ export function estimateComposerSegmentsImageTokens(segments: ReadonlyArray<Comp
 }
 
 /**
- * 解析结构化 assistant payload，把图片 base64 与文本内容分开计数。
+ * 解析结构化 assistant payload，把图片 base64 与文本内容分开计数（含 CJK 加权统计）。
  * 返回 null 表示 content 不是结构化格式，由调用方走旧的 `content.length` 兜底。
  */
-function structuredAssistantStats(content: string): { textChars: number; imageCount: number } | null {
+function structuredAssistantStats(content: string): { textChars: number; textCjk: number; imageCount: number } | null {
 	if (!isStructuredAssistantMessage(content)) {
 		return null;
 	}
@@ -137,43 +138,58 @@ function structuredAssistantStats(content: string): { textChars: number; imageCo
 		return null;
 	}
 	let textChars = 0;
+	let textCjk = 0;
 	let imageCount = 0;
 	for (const part of payload.parts) {
 		if (part.type === 'text') {
 			textChars += part.text.length;
+			textCjk += countCjkChars(part.text);
 			continue;
 		}
 		// tool 调用：name + args(JSON) + 文本 result 都按字符算入文本；resultStructured 中
 		// 的 `image` 改用固定预算，避免 base64 数据被当作普通文本计成天文数字。
-		textChars += part.name.length + JSON.stringify(part.args).length + part.result.length;
+		const nameChars = part.name.length;
+		const argsChars = JSON.stringify(part.args).length;
+		const resultChars = part.result.length;
+		textChars += nameChars + argsChars + resultChars;
+		textCjk += countCjkChars(part.name) + countCjkChars(JSON.stringify(part.args)) + countCjkChars(part.result);
 		if (Array.isArray(part.resultStructured)) {
 			for (const block of part.resultStructured) {
 				const t = (block as { type?: unknown }).type;
 				if (t === 'image') {
 					imageCount += 1;
 				} else if (t === 'text') {
-					textChars += String((block as { text?: unknown }).text ?? '').length;
+					const text = String((block as { text?: unknown }).text ?? '');
+					textChars += text.length;
+					textCjk += countCjkChars(text);
 				}
 			}
 		}
 	}
-	return { textChars, imageCount };
+	return { textChars, textCjk, imageCount };
 }
 
-function estimateUserPartsTextCharLength(parts: ReadonlyArray<UserMessagePart>): number {
-	let n = 0;
+function estimateUserPartsTextStats(parts: ReadonlyArray<UserMessagePart>): { chars: number; cjk: number } {
+	let chars = 0;
+	let cjk = 0;
 	for (const part of parts) {
 		if (part.kind === 'text') {
-			n += part.text.length;
+			chars += part.text.length;
+			cjk += countCjkChars(part.text);
 		} else if (part.kind === 'command') {
-			n += slashCommandWire(part.command).length;
+			const wire = slashCommandWire(part.command);
+			chars += wire.length;
+			cjk += countCjkChars(wire);
 		} else if (part.kind === 'skill_invoke') {
-			n += skillInvocationWire(part.slug).length;
+			const wire = skillInvocationWire(part.slug);
+			chars += wire.length;
+			cjk += countCjkChars(wire);
 		} else if (part.kind === 'file_ref') {
-			n += part.relPath.length + 1;
+			chars += part.relPath.length + 1;
+			cjk += countCjkChars(part.relPath);
 		}
 	}
-	return n;
+	return { chars, cjk };
 }
 
 function imageMetaFromUserPart(part: Extract<UserMessagePart, { kind: 'image_ref' }>): ComposerImageMeta {
@@ -186,23 +202,59 @@ function imageMetaFromUserPart(part: Extract<UserMessagePart, { kind: 'image_ref
 	};
 }
 
-function estimateMessagesTextCharLength(
+function estimateMessagesTextStats(
 	messages: ReadonlyArray<{ role?: 'user' | 'assistant'; content: string; parts?: UserMessagePart[] }>
-): number {
-	let n = 0;
+): { chars: number; cjk: number } {
+	let chars = 0;
+	let cjk = 0;
 	for (const message of messages) {
 		if (message.role === 'assistant') {
 			const stats = structuredAssistantStats(message.content);
 			if (stats) {
-				n += stats.textChars;
+				chars += stats.textChars;
+				cjk += stats.textCjk;
 				continue;
 			}
 		}
-		n += message.parts && message.parts.length > 0
-			? estimateUserPartsTextCharLength(message.parts)
-			: message.content.length;
+		const partsStats =
+			message.parts && message.parts.length > 0
+				? estimateUserPartsTextStats(message.parts)
+				: { chars: message.content.length, cjk: countCjkChars(message.content) };
+		chars += partsStats.chars;
+		cjk += partsStats.cjk;
 	}
-	return n;
+	return { chars, cjk };
+}
+
+/** 文本 token 估算（CJK 表意字符 1 token/字，其余 chars/4；与主进程压缩估算同口径） */
+function textTokensFromStats(stats: { chars: number; cjk: number }): number {
+	return stats.cjk + Math.ceil(Math.max(0, stats.chars - stats.cjk) / 4);
+}
+
+/** 组合器片段的文本 token 估算（含 CJK 加权；图片走独立估算） */
+function estimateComposerSegmentsTextStats(segments: ReadonlyArray<ComposerSegment>): { chars: number; cjk: number } {
+	let chars = 0;
+	let cjk = 0;
+	for (const s of segments) {
+		if (s.kind === 'text') {
+			chars += s.text.length;
+			cjk += countCjkChars(s.text);
+		} else if (s.kind === 'file') {
+			if (!isComposerImageSegment(s)) {
+				chars += s.path.length;
+				cjk += countCjkChars(s.path);
+			}
+		} else if (s.kind === 'skill') {
+			const wire = s.slug.length + 3;
+			chars += wire;
+			cjk += countCjkChars(s.slug);
+		} else {
+			const wire = slashCommandWire(s.command).length;
+			chars += wire;
+			cjk += 0;
+		}
+	}
+	return { chars, cjk };
 }
 
 function estimateMessageImageTokens(
@@ -243,11 +295,9 @@ export function computeComposerContextUsedEstimate(args: {
 	messages: ReadonlyArray<{ role?: 'user' | 'assistant'; content: string; parts?: UserMessagePart[] }>;
 	composerSegments: ReadonlyArray<ComposerSegment>;
 }): ContextEstimate {
-	const messageTextTokens = estimateTokensFromCharLength(estimateMessagesTextCharLength(args.messages));
+	const messageTextTokens = textTokensFromStats(estimateMessagesTextStats(args.messages));
 	const messageImageEst = estimateMessageImageTokens(args.messages);
-	const composerTextTokens = estimateTokensFromCharLength(
-		estimateComposerSegmentsCharLength(args.composerSegments)
-	);
+	const composerTextTokens = textTokensFromStats(estimateComposerSegmentsTextStats(args.composerSegments));
 	const composerImageEst = estimateComposerSegmentsImageTokens(args.composerSegments);
 	const hasImages = messageImageEst.tokens > 0 || composerImageEst.tokens > 0;
 	return {

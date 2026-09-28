@@ -14,6 +14,8 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info 模型家族上下文窗口启发式（与渲染层计量条共用同一口径）
+import { heuristicContextWindowTokens } from '../../../../../shared/ai/ideContextWindow';
 
 /** 单轮工具结果预算（字符；0/负数 = 不限制） */
 const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
@@ -119,6 +121,10 @@ export interface CompactResult {
   level: 'none' | 'budget' | 'summary' | 'fallback';
   /** summary 级别：摘要覆盖的消息条数（按原始 history 计），供 compactState 基线；与 SummaryCache.summarizedUpTo 同语义 */
   summarizedUpTo?: number;
+  /** 首次保留消息在原始历史中的索引（发生 summary/fallback 压缩时恒 ≥1；none/budget 级别不设置） */
+  retainedFrom?: number;
+  /** fallback 级别：注入的压缩标记文本（供调用方持久化到落库历史） */
+  droppedMarker?: string;
 }
 
 /** L1 收紧裁剪的最小单轮预算（字符；对半收紧到此为止） */
@@ -479,37 +485,10 @@ export function estimateHistoryTokens(
   return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
 }
 
-/** 模型家族上下文窗口启发式表 */
-function heuristicContextWindow(modelId: string): number | undefined {
-  const id = modelId.toLowerCase();
-  // info Gemini：2.x/1.5 实测 1,048,576；其余版本按 1M 计
-  if (id.includes('gemini')) {
-    return /gemini-(2\.|1\.5)/.test(id) ? 1_048_576 : 1_000_000;
-  }
-  // info Claude 全系 200k
-  if (id.includes('claude')) {
-    return 200_000;
-  }
-  // info GPT 家族分代窗口
-  if (/gpt-4o|gpt-4-turbo|o1|o3|o4/.test(id)) {
-    return 128_000;
-  }
-  if (id.includes('gpt-3.5-turbo')) {
-    return 16_385;
-  }
-  if (id.includes('gpt-4-32k')) {
-    return 32_768;
-  }
-  if (id.includes('gpt-4')) {
-    return 8_192;
-  }
-  return undefined;
-}
-
 /**
  * 模型上下文窗口解析（能力缓存 defer 后取四级）：
  * env YUNA_MAX_CONTEXT_TOKENS > 模型名 [1m] 后缀（1M 上下文标记）> 用户条目手填 > 模型家族启发式；
- * 全部未命中返回 undefined（调用方保留既有 100k 缺省，行为不回退）
+ * 全部未命中返回 undefined（调用方保留既定缺省窗口，行为不回退）
  */
 export function resolveModelContextWindow(
   modelId: string,
@@ -529,22 +508,61 @@ export function resolveModelContextWindow(
   ) {
     return Math.floor(userContextWindowTokens);
   }
-  return heuristicContextWindow(modelId);
+  return heuristicContextWindowTokens(modelId);
+}
+
+/**
+ * 计算保留尾部的起始索引（基于 token 预算）：
+ * 从尾部往前累计最多 recentKeep 条消息的 token，贴近 retainBudget（tokenLimit × 40%）即停，
+ * 至少保留 1 条；随后前移到 user 消息边界（保留尾部以用户消息开头，不拦腰截断轮次），
+ * 无可用 user 边界时回退 token 起点，最终收敛到 [0, length-1]
+ */
+export function computeRetainStart(
+  history: CompactHistoryItem[],
+  recentKeep: number,
+  tokenLimit: number,
+): number {
+  // info 空历史无可保留/压缩，直接返回 0（防御导出函数被外部以空数组调用）
+  if (history.length === 0) {
+    return 0;
+  }
+  const retainBudget = Math.max(1, Math.floor(tokenLimit * 0.4));
+  let acc = 0;
+  let start = history.length - 1;
+  for (let i = 0; i < recentKeep && history.length - 1 - i >= 0; i += 1) {
+    const idx = history.length - 1 - i;
+    const tokens = estimateHistoryTokens([history[idx]]);
+    // info 首条恒保留（单条再大也先保最新）；其后累计超预算即停
+    if (i > 0 && acc + tokens > retainBudget) {
+      break;
+    }
+    acc += tokens;
+    start = idx;
+  }
+  // info 前移到 user 消息边界；找不到则回退 token 起点
+  for (let j = start; j < history.length; j += 1) {
+    if (history[j].role === 'user') {
+      start = j;
+      break;
+    }
+  }
+  return Math.max(0, Math.min(start, history.length - 1));
 }
 
 /**
  * 三级上下文压缩（纯函数；不修改输入数组，落库原文由调用方保证不变）：
  * 0. 常规单轮工具结果预算（P1 行为保留：未压缩也裁剪超长结果正文，无变化时保持原引用）
- * L1 microcompact：估算超限时对压缩区间（recentKeep 条除外）逐步收紧单轮预算
- * L2 summary：summaryText 非空时将被压缩区间（0..len-recentKeep）替换为单条 user 摘要消息
- * L3 fallback：丢最旧直到达标（recentKeep 条除外），注入压缩标记说明
+ * L1 microcompact：估算超限时对压缩区间逐步收紧单轮预算
+ * L2 summary：summaryText 非空时将被压缩区间（0..keepStart）替换为单条 user 摘要消息
+ * L3 fallback：丢最旧直到达标（不越过保留区间），注入压缩标记说明
  * 补充步骤：压缩已触发时对全量历史执行 superseded read 裁剪（同路径旧读占位替换），
  * 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀
  * @param history 原始历史（只读，不做任何修改）
  * @param options.tokenLimit 发往模型历史的 token 上限
- * @param options.recentKeep 始终保留原文的最近消息条数
+ * @param options.recentKeep 保留尾部最多消息条数（token 预算内的最近条数）
  * @param options.summaryText L2 摘要文本（null/空串时跳过 L2 直接 L3）
  * @param options.toolResultBudgetTokens 跨轮工具结果总预算（token；缺省走 HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT）
+ * @param options.force 强制压缩（跳过未超限早退，供 /compact 命令与持久化压缩使用）
  */
 export function compactHistoryForSend(
   history: CompactHistoryItem[],
@@ -553,21 +571,18 @@ export function compactHistoryForSend(
     recentKeep: number;
     summaryText?: string | null;
     toolResultBudgetTokens?: number;
+    force?: boolean;
   },
 ): CompactResult {
-  const { tokenLimit, recentKeep, summaryText } = options;
+  const { tokenLimit, recentKeep, summaryText, force } = options;
   const toolResultBudgetTokens =
     options.toolResultBudgetTokens ?? HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT;
-  // info 空历史或保留窗口覆盖全部：不压缩原样返回
-  if (history.length === 0 || history.length <= recentKeep) {
+  // info 空历史不压缩原样返回
+  if (history.length === 0) {
     return { items: history, level: 'none' };
   }
-  // info 压缩区间起点（此索引及之后为保留原文的最近 recentKeep 条）——跨轮预算与 L1 共用切点
-  // info 切点采用 user 消息边界：保留窗口以 user 消息开头，不拦腰截断轮次
-  let keepStart = history.length - recentKeep;
-  while (keepStart > 0 && history[keepStart].role !== 'user') {
-    keepStart -= 1;
-  }
+  // info 压缩区间起点（token 预算保留尾部 + 前移到 user 消息边界）——跨轮预算与 L1 共用切点
+  const keepStart = computeRetainStart(history, recentKeep, tokenLimit);
   // info 常规单轮工具结果预算：超长结果正文裁剪（无变化保持原引用，满足"原样"语义）
   let base = history;
   for (let i = 0; i < base.length; i += 1) {
@@ -586,15 +601,15 @@ export function compactHistoryForSend(
   // info 跨轮工具结果总预算：压缩区内从最旧结果整条替换为占位（体量控制，先于 tokenLimit 判定执行）
   const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
   base = globalBudget.items;
-  // info 未超限：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
-  if (estimateHistoryTokens(base) <= tokenLimit) {
+  // info 未超限（非 force）：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
+  if (!force && estimateHistoryTokens(base) <= tokenLimit) {
     return { items: base, level: globalBudget.changed ? 'budget' : 'none' };
   }
   // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
   // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
   base = applySupersededReadPruning(base);
-  // info 补充裁剪后达标：budget 级即为终点（省去 L1 收紧）
-  if (estimateHistoryTokens(base) <= tokenLimit) {
+  // info 补充裁剪后达标（非 force）：budget 级即为终点（省去 L1 收紧）
+  if (!force && estimateHistoryTokens(base) <= tokenLimit) {
     return { items: base, level: 'budget' };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
@@ -617,16 +632,19 @@ export function compactHistoryForSend(
     }
     if (roundChanged) {
       tightened = next;
-      // info 收紧后达标：L1 即为终点
-      if (estimateHistoryTokens(tightened) <= tokenLimit) {
+      // info 收紧后达标（非 force）：L1 即为终点
+      if (!force && estimateHistoryTokens(tightened) <= tokenLimit) {
         return { items: tightened, level: 'budget' };
       }
     }
   }
-  // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）；
-  // info keepStart=0（无 user 边界可切）跳过 L2 直接 L3，防「摘要替换零条 + 叠加过期摘要」
+  // info keepStart=0：全部历史都在保留预算内，无可压缩丢条，返回预算裁剪结果（不产生 summary/fallback）
+  if (keepStart <= 0) {
+    return { items: tightened, level: globalBudget.changed ? 'budget' : 'none' };
+  }
+  // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
-  if (summary && keepStart > 0) {
+  if (summary) {
     const summaryItem: CompactHistoryItem = {
       role: 'user',
       content: `[历史摘要]\n${summary}`,
@@ -635,6 +653,7 @@ export function compactHistoryForSend(
       items: [summaryItem, ...tightened.slice(keepStart)],
       level: 'summary',
       summarizedUpTo: keepStart,
+      retainedFrom: keepStart,
     };
   }
   // info L3 fallback：丢最旧直到 token 达标（不越过保留区间），注入压缩标记说明
@@ -651,13 +670,19 @@ export function compactHistoryForSend(
   }
   const dropped = tightened.slice(0, compactCount);
   const droppedChars = dropped.reduce((acc, h) => acc + h.content.length, 0);
+  const markerContent =
+    `[CONTEXT COMPACTION] 更早的 ${compactCount} 条历史消息（约 ${droppedChars} 字符）已按上下文预算压缩省略；` +
+    '关键结论已在后续对话中体现，如需引用请向用户确认。';
   const marker: CompactHistoryItem = {
     role: 'user',
-    content:
-      `[CONTEXT COMPACTION] 更早的 ${compactCount} 条历史消息（约 ${droppedChars} 字符）已按上下文预算压缩省略；` +
-      '关键结论已在后续对话中体现，如需引用请向用户确认。',
+    content: markerContent,
   };
-  return { items: [marker, ...tightened.slice(compactCount)], level: 'fallback' };
+  return {
+    items: [marker, ...tightened.slice(compactCount)],
+    level: 'fallback',
+    retainedFrom: compactCount,
+    droppedMarker: markerContent,
+  };
 }
 
 /** 将旧 XML 协议助手消息折叠为摘要友好的一行式工具描述 */
@@ -814,8 +839,8 @@ export function shouldRegenerateSummary(
   if (cache.summarizedUpTo >= history.length) {
     return true;
   }
-  // info 缓存摘要自身 token 估算（chars/4 启发式，与 estimateHistoryTokens 同口径）
-  const summaryTokens = Math.ceil(cache.lastSummary.length / 4);
+  // info 缓存摘要自身 token 估算（与 estimateHistoryTokens 同口径：CJK 加权，防中文摘要被低估 4 倍致重生成过晚）
+  const summaryTokens = estimateTextTokens(cache.lastSummary);
   // info 缓存基线之后的新增内容 token 估算
   const newTokens = estimateHistoryTokens(history.slice(cache.summarizedUpTo));
   return summaryTokens + newTokens > tokenLimit;
