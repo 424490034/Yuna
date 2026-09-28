@@ -51,6 +51,22 @@ export const BUILTIN_SLASH_COMMANDS: BuiltinSlashCommand[] = [
 /** 内置 name（小写）集合；同名时内置优先 */
 const builtinNameKeys = () => new Set(BUILTIN_SLASH_COMMANDS.map((b) => b.name.toLowerCase()));
 
+/** DSH 运行时内置命令（与 composition 注册的命令目录一致；发送后由运行时按命令行分发） */
+const DSH_RUNTIME_SLASH_COMMANDS: BuiltinSlashCommand[] = [
+	{
+		id: 'dsh-compact',
+		name: 'compact',
+		descriptionKey: 'slashCmd.dshCompactDesc',
+		insert: { type: 'chip', chip: 'compact' },
+	},
+	{
+		id: 'dsh-goal',
+		name: 'goal',
+		descriptionKey: 'slashCmd.dshGoalDesc',
+		insert: { type: 'chip', chip: 'goal' },
+	},
+];
+
 /** 将设置中的 Commands 转为菜单项（排除与内置同名的 slash） */
 export function agentCommandsToSlashMenuEntries(commands: AgentCommand[] | undefined): SlashMenuEntry[] {
 	if (!commands?.length) {
@@ -89,7 +105,19 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		insert: b.insert,
 		source: 'builtin' as const,
 	}));
-	return [...builtins, ...agentCommandsToSlashMenuEntries(userCommands)];
+	const userEntries = agentCommandsToSlashMenuEntries(userCommands);
+	// info 运行时命令补位（用户同名命令优先，避免重复条目）
+	const takenNames = new Set([...builtinNameKeys(), ...userEntries.map((u) => u.name)]);
+	const runtimeEntries: SlashMenuEntry[] = DSH_RUNTIME_SLASH_COMMANDS.filter(
+		(r) => !takenNames.has(r.name.toLowerCase()),
+	).map((r) => ({
+		id: r.id,
+		name: r.name.toLowerCase(),
+		descriptionKey: r.descriptionKey,
+		insert: r.insert,
+		source: 'builtin' as const,
+	}));
+	return [...builtins, ...userEntries, ...runtimeEntries];
 }
 
 /** 提示词模板条目（.yuna/prompts/*.md；渲染层经 workspace:listPromptTemplates 拉取） */
@@ -144,22 +172,16 @@ export function renderPromptTemplateBody(body: string, argsTail: string): string
 	return tail ? `${body}\n\n${tail}` : body;
 }
 
-/** 带模板的菜单合并（内置 + 用户命令 + 提示词模板；同名时内置 > 用户 > 模板） */
+/** 带模板的菜单合并（内置+运行时 + 用户命令 + 提示词模板；同名时内置/运行时 > 用户 > 模板） */
 export function mergeSlashMenuEntriesWithTemplates(
 	userCommands: AgentCommand[] | undefined,
 	templates: PromptTemplateMenuItem[] | undefined,
 ): SlashMenuEntry[] {
-	const builtins: SlashMenuEntry[] = BUILTIN_SLASH_COMMANDS.map((b) => ({
-		id: b.id,
-		name: b.name.toLowerCase(),
-		descriptionKey: b.descriptionKey,
-		insert: b.insert,
-		source: 'builtin' as const,
-	}));
-	const userEntries = agentCommandsToSlashMenuEntries(userCommands);
-	// info 模板补位：内置与用户命令已占用的名字不再注入模板
-	const taken = new Set<string>([...builtins, ...userEntries].map((e) => e.name));
-	return [...builtins, ...userEntries, ...promptTemplatesToSlashMenuEntries(templates, taken)];
+	// info 复用命令合并（含运行时命令补位），模板在其后补位
+	const base = mergeSlashMenuEntries(userCommands);
+	// info 模板补位：内置/运行时/用户命令已占用的名字不再注入模板
+	const taken = new Set<string>(base.map((e) => e.name));
+	return [...base, ...promptTemplatesToSlashMenuEntries(templates, taken)];
 }
 
 export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string): SlashMenuEntry[] {
@@ -317,4 +339,9 @@ export function buildSlashCommandListRows(userCommands: AgentCommand[] | undefin
 		const row = resolveSlashMenuRow(e, t);
 		return { label: row.label, description: row.description, source: e.source };
 	});
+}
+
+/** 全部已知命令名（内置+运行时+用户，去 / 前缀；供消息分段解析识别命令 chip） */
+export function knownSlashCommandNames(userCommands: AgentCommand[] | undefined): string[] {
+	return mergeSlashMenuEntries(userCommands).map((e) => e.name);
 }

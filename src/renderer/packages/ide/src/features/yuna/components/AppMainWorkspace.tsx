@@ -127,7 +127,7 @@ import {
   type AtComposerSlot,
 } from '../hooks/useComposerAtMention';
 import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
-import { buildSlashCommandListRows } from '../utils/composerSlashCommands';
+import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -5789,9 +5789,7 @@ function AppMainWorkspaceInner() {
         userMessageToSegments(
           content,
           undefined,
-          (mergedAgentCustomization.commands ?? []).map(
-            (command) => command.slash,
-          ),
+          knownSlashCommandNames(mergedAgentCustomization.commands),
         ),
       );
     },
@@ -6067,9 +6065,7 @@ function AppMainWorkspaceInner() {
     composerMode,
     workspace,
     workspaceBasename,
-    knownSlashCommands: (mergedAgentCustomization.commands ?? []).map(
-      (command) => command.slash,
-    ),
+    knownSlashCommands: knownSlashCommandNames(mergedAgentCustomization.commands),
     revertedFiles,
     revertedChangeKeys,
     resendFromUserIndex,

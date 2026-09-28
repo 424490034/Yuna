@@ -58,6 +58,78 @@ describe('resolveUserContextWindowOverride 键匹配', () => {
     expect(resolveUserContextWindowOverride('openai-compatible/my-model', 'my-model')).toBeUndefined();
   });
 
+  // info 测试用例: 条目 requestName 尾段等于纯模型名时命中（渲染层条目 id 为 uuid 的真实数据形状）
+  it('条目 requestName 尾段等于纯模型名时命中', () => {
+    mockStore.get.mockReturnValue(
+      snapshotWith([
+        {
+          id: 'dfa1e60c-483d-4b86-ad59-61e27ae2243f',
+          requestName: 'custom-gw-6iz4mw/deepseek-v4-flash',
+          contextWindowTokens: 12_345,
+        },
+      ]),
+    );
+
+    expect(
+      resolveUserContextWindowOverride('custom-customgw/deepseek-v4-flash', 'deepseek-v4-flash'),
+    ).toBe(12_345);
+  });
+
+  // info 测试用例: 条目 requestName 全串等于 modelRef 时命中
+  it('条目 requestName 全串等于 modelRef 时命中', () => {
+    mockStore.get.mockReturnValue(
+      snapshotWith([
+        {
+          id: 'uuid-entry',
+          requestName: 'custom-customgw/deepseek-v4-flash',
+          contextWindowTokens: 64_000,
+        },
+      ]),
+    );
+
+    expect(
+      resolveUserContextWindowOverride('custom-customgw/deepseek-v4-flash', 'deepseek-v4-flash'),
+    ).toBe(64_000);
+  });
+
+  // info 测试用例: requestName 尾段不匹配时不命中
+  it('requestName 尾段不匹配时不命中', () => {
+    mockStore.get.mockReturnValue(
+      snapshotWith([
+        {
+          id: 'uuid-entry',
+          requestName: 'custom-gw-6iz4mw/other-model',
+          contextWindowTokens: 12_345,
+        },
+      ]),
+    );
+
+    expect(
+      resolveUserContextWindowOverride('custom-customgw/deepseek-v4-flash', 'deepseek-v4-flash'),
+    ).toBeUndefined();
+  });
+
+  // info 测试用例: 多个同名条目时跳过未配置窗口的条目，取已配置者
+  it('多个同名条目时跳过未配置窗口的条目，取已配置者', () => {
+    mockStore.get.mockReturnValue(
+      snapshotWith([
+        {
+          id: 'deepseek-cdp-model',
+          requestName: 'custom-gw-6iz4mw/deepseek-v4-flash',
+        },
+        {
+          id: 'dfa1e60c-483d-4b86-ad59-61e27ae2243f',
+          requestName: 'custom-customb2/deepseek-v4-flash',
+          contextWindowTokens: 12_345,
+        },
+      ]),
+    );
+
+    expect(
+      resolveUserContextWindowOverride('custom-customgw/deepseek-v4-flash', 'deepseek-v4-flash'),
+    ).toBe(12_345);
+  });
+
   // info 测试用例: 小数值向下取整
   it('小数值向下取整', () => {
     mockStore.get.mockReturnValue(

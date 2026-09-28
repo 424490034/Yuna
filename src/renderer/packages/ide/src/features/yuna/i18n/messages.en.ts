@@ -2712,6 +2712,8 @@ export const messagesEn: Record<string, string> = {
   	'Create a Rule: after scope pick, switches to Agent so the assistant writes `.yuna/rules/*.mdc` (not chat-only paste).',
   'slashCmd.createSubagentDesc':
   	'Create a Subagent: pick scope, then Agent mode—prefer updating `.yuna/agent.json` (etc.) with tools, with optional persistent memory.',
+  'slashCmd.dshCompactDesc': 'Compact the conversation history to free up context.',
+  'slashCmd.dshGoalDesc': 'Set or manage the session goal: [<objective>|edit <objective>|pause|resume|clear]',
   'slashCmd.helpTitle': 'Slash commands',
   'slashCmd.helpEmpty': 'No commands',
   'slashCmd.helpViewAll': 'View all commands',

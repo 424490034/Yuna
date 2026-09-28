@@ -7,6 +7,7 @@
 import {
 	buildComposerCommandMenuRows,
 	getLeadingSlashCommandQuery,
+	mergeSlashMenuEntries,
 	mergeSlashMenuEntriesWithTemplates,
 	promptTemplatesToSlashMenuEntries,
 	renderPromptTemplateBody,
@@ -112,6 +113,27 @@ describe('getLeadingSlashCommandQuery 合并前缀', () => {
 	it('非触发字符（如句号单独出现）不返回查询词', () => {
 		expect(getLeadingSlashCommandQuery('。', '。')).toBeNull();
 		expect(getLeadingSlashCommandQuery('普通文本', '普通文本')).toBeNull();
+	});
+});
+
+describe('DSH 运行时命令并入 slash 菜单', () => {
+	it('菜单包含 /compact 与 /goal（agent 会话可手动压缩）', () => {
+		const merged = mergeSlashMenuEntries(undefined);
+		const names = merged.map((e) => e.name);
+		expect(names).toContain('compact');
+		expect(names).toContain('goal');
+		expect(merged.find((e) => e.name === 'compact')).toMatchObject({
+			source: 'builtin',
+			insert: { type: 'chip', chip: 'compact' },
+		});
+	});
+
+	it('用户同名命令优先，运行时命令不重复出现', () => {
+		const userCommands = [{ id: 'u1', name: '压缩', slash: 'compact', body: 'x' }];
+		const merged = mergeSlashMenuEntries(userCommands);
+		const compactEntries = merged.filter((e) => e.name === 'compact');
+		expect(compactEntries).toHaveLength(1);
+		expect(compactEntries[0]?.source).toBe('user');
 	});
 });
 

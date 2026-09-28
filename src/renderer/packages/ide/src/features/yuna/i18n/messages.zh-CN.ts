@@ -2648,6 +2648,8 @@ export const messagesZhCN: Record<string, string> = {
   'slashCmd.createRuleDesc':
   	'引导创建 Rule：选作用域后自动切到 Agent，并由助手用工具写入 `.yuna/rules/*.mdc`（非仅聊天内粘贴）。',
   'slashCmd.createSubagentDesc': '创建 Subagent：选范围后走 Agent，尽量写入 .yuna/agent.json 等配置，并可附带持久记忆范围。',
+  'slashCmd.dshCompactDesc': '压缩对话历史以释放上下文空间。',
+  'slashCmd.dshGoalDesc': '设置或管理会话目标：[<objective>|edit <objective>|pause|resume|clear]',
   'slashCmd.helpTitle': '可用斜杠命令',
   'slashCmd.helpEmpty': '暂无命令',
   'slashCmd.helpViewAll': '查看全部命令',
