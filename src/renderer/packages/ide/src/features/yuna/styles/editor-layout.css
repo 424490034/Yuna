@@ -2748,6 +2748,113 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 }
 
 
+/* ---- 编辑器标题动作栏（标签条右侧：diff 导航/拆分/更多） ---- */
+
+.ref-editor-title-actions {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: 1px;
+	padding: 0 4px 0 2px;
+}
+
+.ref-editor-title-action-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--void-text-secondary);
+	cursor: pointer;
+}
+
+.ref-editor-title-action-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-text-primary) 10%, transparent);
+	color: var(--void-text-primary);
+}
+
+.ref-editor-title-action-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+
+/* ---- 编辑器标题「更多」菜单（分组/勾选态/键位标注） ---- */
+
+.ref-editor-title-menu {
+	position: fixed;
+	z-index: 9500;
+	min-width: 230px;
+	max-height: 70vh;
+	overflow-y: auto;
+	padding: 4px;
+	border-radius: 8px;
+	border: 1px solid var(--void-border-soft);
+	background: var(--void-bg-1);
+	box-shadow: 0 8px 24px color-mix(in srgb, #000 32%, transparent);
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-editor-title-menu-sep {
+	height: 1px;
+	margin: 4px 6px;
+	background: var(--void-border-soft);
+	flex-shrink: 0;
+}
+
+.ref-editor-title-menu-item {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	text-align: left;
+	padding: 5px 8px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--void-text-primary);
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.ref-editor-title-menu-item:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 16%, transparent);
+}
+
+.ref-editor-title-menu-item:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ref-editor-title-menu-check {
+	width: 14px;
+	flex-shrink: 0;
+	display: inline-flex;
+	justify-content: center;
+	color: var(--void-accent-cool, var(--void-ring));
+}
+
+.ref-editor-title-menu-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ref-editor-title-menu-kbd {
+	flex-shrink: 0;
+	color: var(--void-text-secondary);
+	font-size: 11px;
+	padding-left: 18px;
+}
+
+
 /* ---- 组标签条溢出滚动（横向滚动 + 溢出下拉入口） ---- */
 
 .ref-editor-group-tabs {

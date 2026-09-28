@@ -21,6 +21,7 @@ import { IconRefresh } from '../common/icons';
 import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
+import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
 import { attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
@@ -77,6 +78,10 @@ export type EditorPaneProps = {
 	showToolbar?: boolean;
 	/** LSP 桥取编辑器策略（多面板常驻时路由到焦点编辑器；缺省用本面板实例） */
 	lspGetEditor?: () => MonacoEditorNS.IStandaloneCodeEditor | null;
+	/** 编辑器顶部痕迹导航（面包屑）显示开关 */
+	breadcrumbsEnabled?: boolean;
+	/** diff 变更有无上报（驱动标题栏上一处/下一处更改禁用态；仅 diff 模式回调） */
+	onDiffHasChanges?: (groupId: string, has: boolean) => void;
 };
 
 /** 编辑器内容面板（活动组 portal 挂载） */
@@ -114,6 +119,8 @@ export const EditorPane = memo(function EditorPane({
 	editorLocked = false,
 	showToolbar = true,
 	lspGetEditor,
+	breadcrumbsEnabled = true,
+	onDiffHasChanges,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
@@ -121,6 +128,10 @@ export const EditorPane = memo(function EditorPane({
 	const editorReadOnly = isMarkdownFile && markdownPaneMode === 'preview';
 	// Monaco 编辑器实例引用（LSP 桥与视图态存取共用）
 	const editorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
+	// diff 编辑器实例引用（标题栏 diff 导航动作经注册表路由）
+	const diffEditorRef = useRef<MonacoEditorNS.IStandaloneDiffEditor | null>(null);
+	// diff 订阅句柄（实例替换/卸载时释放）
+	const diffSubRef = useRef<{ dispose: () => void } | null>(null);
 	/** folders 实时引用：LSP 桥注册闭包经此读取最新多根列表（挂载早于 folders 异步到达） */
 	const foldersRef = useRef<YunaFolder[]>(folders);
 	foldersRef.current = folders;
@@ -205,6 +216,73 @@ export const EditorPane = memo(function EditorPane({
 		[]
 	);
 
+	/** 上报 diff 变更有无（驱动标题栏导航按钮禁用态） */
+	const reportDiffHasChanges = useCallback(
+		(has: boolean) => {
+			onDiffHasChanges?.(groupId, has);
+		},
+		[groupId, onDiffHasChanges]
+	);
+
+	/** 计算当前 diff 是否存在变更并上报 */
+	const syncDiffHasChanges = useCallback(() => {
+		const de = diffEditorRef.current;
+		if (!de) return;
+		reportDiffHasChanges((de.getLineChanges()?.length ?? 0) > 0);
+	}, [reportDiffHasChanges]);
+
+	// 包装 diff 编辑器挂载：登记实例注册表 + 订阅变更计算事件 + 透传上层回调
+	const handleMonacoDiffMount = useCallback(
+		(diffEditor: MonacoEditorNS.IStandaloneDiffEditor, monacoNs: typeof import('monaco-editor')) => {
+			// 旧订阅与旧注册先清理（实例重挂场景）
+			diffSubRef.current?.dispose();
+			diffSubRef.current = null;
+			diffEditorRef.current = diffEditor;
+			if (groupId) {
+				registerDiffEditorInstance(groupId, diffEditor);
+			}
+			// info diff 计算异步完成：初始上报 false，onDidUpdateDiff 到达后再刷新
+			reportDiffHasChanges(false);
+			diffSubRef.current = diffEditor.onDidUpdateDiff(() => {
+				syncDiffHasChanges();
+			});
+			onMonacoDiffMount(diffEditor, monacoNs);
+		},
+		[onMonacoDiffMount, groupId, reportDiffHasChanges, syncDiffHasChanges]
+	);
+
+	// diff 关闭（切换到普通编辑器）：注销实例并复位变更态
+	const diffActive = activeEditorInlineDiff != null;
+	useEffect(() => {
+		if (diffActive) {
+			return undefined;
+		}
+		if (groupId) {
+			unregisterDiffEditorInstance(groupId);
+		}
+		diffEditorRef.current = null;
+		diffSubRef.current?.dispose();
+		diffSubRef.current = null;
+		reportDiffHasChanges(false);
+		return undefined;
+	}, [diffActive, groupId, reportDiffHasChanges]);
+
+	// 面板卸载：清理 diff 实例注册与订阅
+	useEffect(
+		() => () => {
+			if (groupId) {
+				unregisterDiffEditorInstance(groupId);
+			}
+			diffSubRef.current?.dispose();
+			diffSubRef.current = null;
+			diffEditorRef.current = null;
+		},
+		[groupId]
+	);
+
+	// 面包屑行：痕迹导航关闭时仅隐藏面包屑本体（动作按钮行保留）
+	const breadcrumbNode = breadcrumbsEnabled ? <EditorFileBreadcrumb filePath={filePath} /> : null;
+
 	// 文件路径或内容变更后防抖刷新主进程 LSP 诊断（RPC 失败静默降级保留内置诊断）
 	useEffect(() => {
 		const fp = filePath.trim();
@@ -226,7 +304,7 @@ export const EditorPane = memo(function EditorPane({
 			{showToolbar ? (
 			<div className="ref-editor-bc-toolbar-row">
 				<div className="ref-editor-bc-toolbar-inner">
-					<EditorFileBreadcrumb filePath={filePath} />
+					{breadcrumbNode}
 					<div className="ref-editor-bc-actions">
 						{markdownPaneMode != null ? (
 							<div className="ref-editor-md-mode-toggle" role="group" aria-label={t('app.editorMarkdownModeAria')}>
@@ -317,14 +395,18 @@ export const EditorPane = memo(function EditorPane({
 									originalModelPath={monacoOriginalDocumentPath}
 									modifiedModelPath={monacoDocumentPath || filePath}
 									language={languageFromFilePath(filePath)}
-									onMount={onMonacoDiffMount}
+									onMount={handleMonacoDiffMount}
 									// info modified 侧即共享缓冲模型：diff 关闭销毁会把共享模型一并销毁，必须保留
 									keepCurrentModifiedModel
 									options={{
 										...editorSettingsToMonacoOptions(editorSettings, true),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
 										automaticLayout: true,
-										renderSideBySide: false,
+										// info diff 布局/空白/移动块/折叠未更改区域均由编辑器设置驱动（标题栏「更多」菜单切换）
+										renderSideBySide: editorSettings.diffRenderSideBySide,
+										ignoreTrimWhitespace: editorSettings.diffIgnoreTrimWhitespace,
+										experimental: { showMoves: editorSettings.diffShowMoves },
+										hideUnchangedRegions: { enabled: editorSettings.diffHideUnchangedRegions },
 										originalEditable: false,
 										enableSplitViewResizing: false,
 										scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },

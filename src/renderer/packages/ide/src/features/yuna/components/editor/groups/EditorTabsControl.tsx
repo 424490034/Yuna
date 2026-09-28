@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { EditorTabItem } from './EditorTabItem';
 import { EditorTabContextMenu } from './EditorTabContextMenu';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
@@ -25,6 +25,8 @@ export type EditorTabsControlProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed，容器 data 属性驱动 CSS） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
+	/** 标题动作栏（组标题行右侧：diff 导航/拆分/更多菜单；无标签时独立成行渲染） */
+	titleActions?: ReactNode;
 };
 
 /** 编辑器组标签条控件 */
@@ -38,6 +40,7 @@ export function EditorTabsControl({
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	titleActions,
 }: EditorTabsControlProps) {
 	// 右键菜单状态：目标 tab + 屏幕坐标（null 隐藏）
 	const [menu, setMenu] = useState<{ tab: EditorTab; x: number; y: number } | null>(null);
@@ -66,9 +69,16 @@ export function EditorTabsControl({
 		}
 	}, []);
 
-	// none 模式不渲染标签条（编辑器操作入口仍可用）
+	// none 模式或无标签时不渲染标签区（有标题动作栏时仅渲染动作行）
 	if (showTabs === 'none' || tabs.length === 0) {
-		return null;
+		if (!titleActions) {
+			return null;
+		}
+		return (
+			<div className="ref-tab-bar ref-editor-group-tabs" data-tab-sizing={tabSizing}>
+				<div className="ref-editor-title-actions">{titleActions}</div>
+			</div>
+		);
 	}
 	// single 模式仅渲染活动标签
 	const visibleTabs = showTabs === 'single' && activeTabId ? tabs.filter((t2) => t2.id === activeTabId) : tabs;
@@ -130,6 +140,7 @@ export function EditorTabsControl({
 					</button>
 				</div>
 			) : null}
+			{titleActions ? <div className="ref-editor-title-actions">{titleActions}</div> : null}
 			{menu ? (
 				<EditorTabContextMenu
 					x={menu.x}

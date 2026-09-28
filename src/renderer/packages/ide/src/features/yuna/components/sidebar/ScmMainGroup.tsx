@@ -5,6 +5,8 @@ import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmWriteActions } from '../../hooks/useScmWriteActions';
+import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -33,6 +35,10 @@ type Props = {
 	onOpenChange: (rel: string) => void;
 	copyPath: (rel: string) => void;
 	reveal: (rel: string) => void;
+	/** 变更列表视图模式（树/列表，由 GitPane 视图偏好下发） */
+	viewMode: ScmViewMode;
+	/** 列表模式排序键 */
+	sortKey: ScmPathSortKey;
 };
 
 /** 留空时按变更路径自动生成提交信息（chore: update X (and N more)） */
@@ -68,6 +74,8 @@ export function ScmMainGroup({
 	onOpenChange,
 	copyPath,
 	reveal,
+	viewMode,
+	sortKey,
 }: Props) {
 	const { t } = useI18n();
 	// 提交信息草稿（组内常驻输入框）
@@ -385,12 +393,12 @@ export function ScmMainGroup({
 					{t('scm.commit')}
 				</button>
 			</div>
-			{/* 四分区变更列表（组头点击可折叠/展开；分区内为文件夹树） */}
+			{/* 四分区变更列表（组头点击可折叠/展开；分区内按视图偏好渲染树/列表） */}
 			{conflicts.length > 0 ? (
 				<>
 					{sectionHead('conflict', t('scm.conflicts'), conflicts.length)}
 					{!collapsedSections.conflict ? (
-						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} />
+						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
 					) : null}
 				</>
 			) : null}
@@ -398,7 +406,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('staged', t('scm.staged'), staged.length)}
 					{!collapsedSections.staged ? (
-						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} />
+						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
 					) : null}
 				</>
 			) : null}
@@ -406,7 +414,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length)}
 					{!collapsedSections.unstaged ? (
-						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} />
+						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
 					) : null}
 				</>
 			) : null}
@@ -414,7 +422,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('untracked', t('scm.untracked'), untracked.length)}
 					{!collapsedSections.untracked ? (
-						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} />
+						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
 					) : null}
 				</>
 			) : null}

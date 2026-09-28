@@ -3,7 +3,7 @@
  * 根目录文件、Windows 反斜杠归一、空输入。
  */
 
-import { buildScmTree, type ScmTreeNode } from '../scmResourceTree';
+import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../scmResourceTree';
 
 /** 断言节点结构（递归比较 rel/name/isDirectory + 子节点数量） */
 function expectNode(node: ScmTreeNode | undefined, rel: string, name: string, isDirectory: boolean): void {
@@ -70,5 +70,38 @@ describe('buildScmTree', () => {
 		const second = buildScmTree(paths, true);
 		expect(first).not.toBe(second);
 		expect(second[0]!.rel).toBe('a');
+	});
+});
+
+describe('sortScmPaths', () => {
+	/** 状态标签桩（status 排序回调用） */
+	const statusOf: Record<string, string> = {
+		'src/added.ts': '已暂存',
+		'mod-a.ts': '已修改',
+		'mod-b.ts': '已修改',
+		'deep/other.ts': '未跟踪',
+	};
+	const getLabel = (rel: string) => statusOf[rel] ?? '';
+
+	it('path：按完整路径排序', () => {
+		expect(sortScmPaths(['b/x.ts', 'a.ts', 'a/z.ts'], 'path', getLabel)).toEqual(['a.ts', 'a/z.ts', 'b/x.ts']);
+	});
+
+	it('name：按文件名排序，同名回落完整路径', () => {
+		const sorted = sortScmPaths(['b/dup.ts', 'a/dup.ts', 'a/c.ts'], 'name', getLabel);
+		// c.ts 文件名最小；两个 dup.ts 同名后按路径 a/b 顺序
+		expect(sorted).toEqual(['a/c.ts', 'a/dup.ts', 'b/dup.ts']);
+	});
+
+	it('status：按状态标签排序，同状态回落完整路径', () => {
+		const sorted = sortScmPaths(['mod-b.ts', 'src/added.ts', 'mod-a.ts', 'deep/other.ts'], 'status', getLabel);
+		// 标签按 locale 字典序（拼音）：未跟踪 < 已修改 < 已暂存；已修改两个之间按路径
+		expect(sorted).toEqual(['deep/other.ts', 'mod-a.ts', 'mod-b.ts', 'src/added.ts']);
+	});
+
+	it('不修改入参数组', () => {
+		const input = ['b.ts', 'a.ts'];
+		sortScmPaths(input, 'path', getLabel);
+		expect(input).toEqual(['b.ts', 'a.ts']);
 	});
 });

@@ -2,7 +2,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmChangeRow, type ScmRowActions } from './ScmChangeRow';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
-import { buildScmTree, type ScmTreeNode } from '../../utils/scmResourceTree';
+import { buildScmTree, sortScmPaths, type ScmPathSortKey, type ScmTreeNode } from '../../utils/scmResourceTree';
+import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 
 /** SCM 分区类型（含新增的未跟踪分区） */
 export type ScmSection = 'staged' | 'unstaged' | 'conflict' | 'untracked';
@@ -24,6 +25,10 @@ type Props = {
 	section: ScmSection;
 	/** 行操作（与 ScmChangeRow 同形状） */
 	actions: ScmRowActions;
+	/** 视图模式（tree = 文件夹树；list = 平铺列表；缺省 tree） */
+	viewMode?: ScmViewMode;
+	/** 列表模式排序键（仅列表模式生效；树模式固定目录优先 + 名称） */
+	sortKey?: ScmPathSortKey;
 };
 
 /** 递归渲染树节点：目录行（chevron + 文件夹图标 + 名称 + 计数）+ 文件行（ScmChangeRow） */
@@ -91,12 +96,17 @@ const ScmTreeNodes = memo(function ScmTreeNodes({
 });
 
 /**
- * SCM 分区文件夹树视图：目录行可折叠/展开、单子目录链自动压缩，
- * 叶子文件复用 ScmChangeRow 保持行操作/右键菜单能力。
+ * SCM 分区分组视图：树模式为可折叠文件夹树（单子目录链压缩），
+ * 列表模式为按所选键排序的平铺文件列表；叶子文件复用 ScmChangeRow 保持行操作/右键菜单能力。
  */
-export const ScmTreeView = memo(function ScmTreeView({ paths, pathStatus, section, actions }: Props) {
-	// 构建压缩后的文件夹树（路径变化时重建）
-	const tree = useMemo(() => buildScmTree(paths, true), [paths]);
+export const ScmTreeView = memo(function ScmTreeView({ paths, pathStatus, section, actions, viewMode = 'tree', sortKey = 'path' }: Props) {
+	// 构建压缩后的文件夹树（路径变化时重建；仅树模式消费，列表模式跳过建树开销）
+	const tree = useMemo(() => (viewMode === 'tree' ? buildScmTree(paths, true) : []), [viewMode, paths]);
+	// 列表模式排序结果（状态标签作 status 排序键，与行徽标同源）
+	const sortedPaths = useMemo(
+		() => (viewMode === 'list' ? sortScmPaths(paths, sortKey, (rel) => pathStatus[rel]?.label ?? '') : []),
+		[viewMode, sortKey, paths, pathStatus],
+	);
 	// 目录折叠态（key = 目录完整相对路径）
 	const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
@@ -112,6 +122,23 @@ export const ScmTreeView = memo(function ScmTreeView({ paths, pathStatus, sectio
 			return next;
 		});
 	}, []);
+
+	// 列表模式：平铺渲染排序后的变更行
+	if (viewMode === 'list') {
+		return (
+			<div className="ref-scm-tree ref-scm-tree--list">
+				{sortedPaths.map((rel) => (
+					<ScmChangeRow
+						key={rel}
+						rel={rel}
+						xy={pathStatus[rel]?.xy ?? FALLBACK_XY[section]}
+						section={section}
+						actions={actions}
+					/>
+				))}
+			</div>
+		);
+	}
 
 	return (
 		<div className="ref-scm-tree">

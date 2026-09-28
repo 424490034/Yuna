@@ -5,6 +5,8 @@ import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -58,6 +60,10 @@ type Props = {
 	copyPath: (rel: string, rootKey: string) => void;
 	/** 在系统文件管理器中显示 */
 	reveal: (rel: string, rootKey: string) => void;
+	/** 变更列表视图模式（树/列表，由 GitPane 视图偏好下发） */
+	viewMode: ScmViewMode;
+	/** 列表模式排序键 */
+	sortKey: ScmPathSortKey;
 };
 
 /** 提交信息留空时按该根变更路径自动生成（沿用主组提交动作的自动生成语义） */
@@ -112,6 +118,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	onOpenChange,
 	copyPath,
 	reveal,
+	viewMode,
+	sortKey,
 }: Props) {
 	const { t } = useI18n();
 	// 仓库组折叠态（仓库行点击切换；行内操作按钮阻断冒泡）
@@ -398,7 +406,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							{t('scm.commit')}
 						</button>
 					</div>
-					{/* 四分区列表（组头可折叠；分区内为文件夹树；行操作与主组等价） */}
+					{/* 四分区列表（组头可折叠；分区内按视图偏好渲染树/列表；行操作与主组等价） */}
 					{sections.conflictRels.length > 0 ? (
 						<>
 							{sectionHead('conflict', t('scm.conflicts'), sections.conflictRels.length)}
@@ -408,6 +416,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									pathStatus={pathStatus}
 									section="conflict"
 									actions={rowActions}
+									viewMode={viewMode}
+									sortKey={sortKey}
 								/>
 							) : null}
 						</>
@@ -421,6 +431,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									pathStatus={pathStatus}
 									section="staged"
 									actions={rowActions}
+									viewMode={viewMode}
+									sortKey={sortKey}
 								/>
 							) : null}
 						</>
@@ -434,6 +446,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									pathStatus={pathStatus}
 									section="unstaged"
 									actions={rowActions}
+									viewMode={viewMode}
+									sortKey={sortKey}
 								/>
 							) : null}
 						</>
@@ -447,6 +461,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									pathStatus={pathStatus}
 									section="untracked"
 									actions={rowActions}
+									viewMode={viewMode}
+									sortKey={sortKey}
 								/>
 							) : null}
 						</>

@@ -95,6 +95,44 @@ function compressTree(nodes: ScmTreeNode[]): ScmTreeNode[] {
 	return out;
 }
 
+/** 列表模式排序键（VS Code scm.defaultViewSortKey 语义：path/name/status） */
+export type ScmPathSortKey = 'path' | 'name' | 'status';
+
+/** 取路径最后一段（文件名），与列表展示名一致 */
+function basename(rel: string): string {
+	return rel.replace(/\\/g, '/').split('/').pop() ?? rel;
+}
+
+/**
+ * 列表模式排序（VS Code SCMTreeSorter 列表语义）：
+ * name 按文件名、status 按状态标签、path 按完整路径；前两者相同回落路径。
+ * 返回新数组，不修改入参。
+ */
+export function sortScmPaths(
+	paths: readonly string[],
+	sortKey: ScmPathSortKey,
+	getStatusLabel: (rel: string) => string,
+): string[] {
+	const out = [...paths];
+	out.sort((a, b) => {
+		if (sortKey === 'name') {
+			// 按文件名比较；同名（不同目录）回落完整路径
+			const byName = basename(a).localeCompare(basename(b));
+			if (byName !== 0) {
+				return byName;
+			}
+		} else if (sortKey === 'status') {
+			// 按状态标签比较（VS Code 按 decorations.tooltip）；同状态回落完整路径
+			const byStatus = getStatusLabel(a).localeCompare(getStatusLabel(b));
+			if (byStatus !== 0) {
+				return byStatus;
+			}
+		}
+		return a.localeCompare(b);
+	});
+	return out;
+}
+
 /**
  * 把扁平变更路径列表构建为文件夹树。
  * compress 默认 true（VS Code compactFolders 默认开启）。

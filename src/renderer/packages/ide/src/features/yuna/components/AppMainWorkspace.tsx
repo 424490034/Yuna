@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditorNS } from 'monaco-editor';
@@ -191,6 +192,9 @@ import { EditorPartGrid } from './editor/EditorPartGrid';
 import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { EditorPane } from './editor/EditorPane';
 import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
+import { getDiffEditorInstance } from './editor/diffEditorRegistry';
+import { EditorTitleActions } from './editor/groups/EditorTitleActions';
+import type { EditorTitleMenuEntry } from './editor/groups/EditorTitleMenu';
 import type { EditorTabContextAction } from './editor/groups/EditorTabContextMenu';
 import { VoidSelect } from './common/VoidSelect';
 import { useEditorKeybindings } from './editor/grid/editorCommands';
@@ -3726,6 +3730,8 @@ function AppMainWorkspaceInner() {
     writeGroupModel: writeModelFromDisk,
     onTabClosed: releaseClosedTabResources,
     enablePreview: editorSettings?.enablePreview ?? false,
+    // info 锁定组打开回落按视觉叶序取第一个未锁定组
+    openGroupLeafOrder: () => editorGridLayout.getAllLeafIds(),
   });
 
   // ---- 布局恢复的 tab 实体补建（消费上方暂存的恢复快照） ----
@@ -4517,6 +4523,41 @@ function AppMainWorkspaceInner() {
     },
     [monacoEditorRef],
   );
+
+  /** 各组 diff 变更有无（驱动标题栏上一处/下一处更改禁用态，键按组 id） */
+  const [diffHasChangesByGroup, setDiffHasChangesByGroup] = useState<Record<string, boolean>>({});
+
+  /** 各组面板 diff 变更有无上报 */
+  const onGroupDiffHasChanges = useCallback((groupId: string, has: boolean) => {
+    setDiffHasChangesByGroup((prev) => (prev[groupId] === has ? prev : { ...prev, [groupId]: has }));
+  }, []);
+
+  /** 退出 diff 只读对比：清除活动 tab 的行内 diff 状态（共享模型保留 modified 侧内容，自动切回可编辑编辑器） */
+  const openWorkingFileFromDiff = useCallback(
+    (groupId: string) => {
+      const group = editorGroupsApi.getGroup(groupId);
+      const tabId = group?.activeTabId ?? null;
+      const tab = tabId ? openTabs.find((tb) => tb.id === tabId) : null;
+      if (!tab) {
+        return;
+      }
+      const rel = normalizeWorkspaceRelPath(tab.filePath.trim());
+      setEditorInlineDiffByPath((prev) => {
+        if (!(rel in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[rel];
+        return next;
+      });
+    },
+    [editorGroupsApi, openTabs, setEditorInlineDiffByPath],
+  );
+
+  /** 标题栏 diff 导航（上一处/下一处更改；目标组 diff 实例经注册表路由） */
+  const navigateGroupDiff = useCallback((groupId: string, target: 'next' | 'previous') => {
+    getDiffEditorInstance(groupId)?.goToDiff(target);
+  }, []);
 
   /** 工作区符号搜索（快速打开 "@" 符号模式） */
   const searchWorkspaceSymbolsFn = useCallback(
@@ -6585,6 +6626,186 @@ function AppMainWorkspaceInner() {
     [openFileInTab]
   );
 
+  /** 标题栏「更多」菜单动作分发（diff 切换项走编辑器设置，组操作走分组服务） */
+  const onTitleMenuAction = useCallback(
+    (groupId: string, id: string) => {
+      const group = editorGroupsApi.getGroup(groupId);
+      switch (id) {
+        case 'toggleDiffLayout':
+          onChangeEditorSettings({ ...editorSettings, diffRenderSideBySide: !editorSettings.diffRenderSideBySide });
+          break;
+        case 'toggleShowMoves':
+          onChangeEditorSettings({ ...editorSettings, diffShowMoves: !editorSettings.diffShowMoves });
+          break;
+        case 'toggleTrimWhitespace':
+          onChangeEditorSettings({ ...editorSettings, diffIgnoreTrimWhitespace: !editorSettings.diffIgnoreTrimWhitespace });
+          break;
+        case 'toggleHideUnchanged':
+          onChangeEditorSettings({ ...editorSettings, diffHideUnchangedRegions: !editorSettings.diffHideUnchangedRegions });
+          break;
+        case 'accessibleDiffViewer':
+          getDiffEditorInstance(groupId)?.accessibleDiffViewerNext();
+          break;
+        case 'toggleBreadcrumbs':
+          onChangeEditorSettings({ ...editorSettings, breadcrumbsEnabled: !editorSettings.breadcrumbsEnabled });
+          break;
+        case 'closeAll': {
+          // 组内全部关闭：逐个走既有关闭链路（脏 tab 触发确认，出池/模型释放统一收口）
+          const tabIds = [...(group?.tabIds ?? [])];
+          for (const tid of tabIds) {
+            onCloseTabInGroup(groupId, tid);
+          }
+          break;
+        }
+        case 'closeSaved': {
+          // 关闭已保存：仅关闭干净 tab（脏与 pinned 保留）
+          const tabIds = [...(group?.tabIds ?? [])];
+          for (const tid of tabIds) {
+            const tb = openTabs.find((x) => x.id === tid);
+            if (tb && !tb.dirty && typeof tb.draft !== 'string' && !(group?.pinnedTabIds ?? []).includes(tid)) {
+              onCloseTabInGroup(groupId, tid);
+            }
+          }
+          break;
+        }
+        case 'togglePreview':
+          onChangeEditorSettings({ ...editorSettings, enablePreview: !editorSettings.enablePreview });
+          break;
+        case 'toggleLock':
+          editorGroupsApi.toggleGroupLock(groupId);
+          break;
+        case 'configureEditors':
+          openSettingsPage('editor');
+          break;
+        default:
+          break;
+      }
+    },
+    [editorGroupsApi, editorSettings, onChangeEditorSettings, onCloseTabInGroup, openTabs, openSettingsPage],
+  );
+
+  /** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
+  const renderTitleActions = useCallback(
+    (groupId: string): ReactNode => {
+      const group = editorGroupsApi.getGroup(groupId);
+      const tabId = group?.activeTabId ?? null;
+      const tab = tabId ? openTabs.find((tb) => tb.id === tabId) : null;
+      if (!tab) {
+        return null;
+      }
+      const isActiveGroup = groupId === editorGroupsApi.activeGroupId;
+      // info diff 态仅焦点组呈现（paneDiff 仅焦点组注入，与 EditorPane 渲染条件一致）
+      const isDiffMode = isActiveGroup && activeEditorInlineDiff != null;
+      // 普通态可打开更改：主项目 git 变更文件（参考项目 diff 键隔离，标题栏不做）
+      const rel = normalizeWorkspaceRelPath(tab.filePath.trim());
+      const canOpenChanges = !isDiffMode && tab.rootKey == null && gitChangedPaths.some((p) => workspaceRelPathsEqual(p, rel));
+      // 「更多」菜单条目：diff 专属项 + 通用项（勾选态随编辑器设置/组状态）
+      const diffEntries: EditorTitleMenuEntry[] = isDiffMode
+        ? [
+            {
+              kind: 'item',
+              id: 'toggleDiffLayout',
+              label: editorSettings.diffRenderSideBySide
+                ? t('editor.titleMenu.toggleInlineView')
+                : t('editor.titleMenu.toggleSideBySideView'),
+            },
+            {
+              kind: 'item',
+              id: 'toggleShowMoves',
+              label: t('editor.titleMenu.showMovedCodeBlocks'),
+              checked: editorSettings.diffShowMoves,
+            },
+            {
+              kind: 'item',
+              id: 'toggleTrimWhitespace',
+              label: t('editor.titleMenu.showWhitespaceDiffs'),
+              checked: !editorSettings.diffIgnoreTrimWhitespace,
+            },
+            {
+              kind: 'item',
+              id: 'toggleHideUnchanged',
+              label: t('editor.titleMenu.toggleCollapseUnchanged'),
+              checked: editorSettings.diffHideUnchangedRegions,
+            },
+            {
+              kind: 'item',
+              id: 'accessibleDiffViewer',
+              label: t('editor.titleMenu.accessibleDiffViewer'),
+              keybinding: 'F7',
+            },
+            { kind: 'separator' },
+          ]
+        : [];
+      const entries: EditorTitleMenuEntry[] = [
+        ...diffEntries,
+        {
+          kind: 'item',
+          id: 'toggleBreadcrumbs',
+          label: t('editor.titleMenu.toggleBreadcrumbs'),
+          checked: editorSettings.breadcrumbsEnabled,
+        },
+        { kind: 'item', id: 'showOpenedEditors', label: t('editor.titleMenu.showOpenedEditors') },
+        { kind: 'separator' },
+        { kind: 'item', id: 'closeAll', label: t('editor.titleMenu.closeAll'), keybinding: 'Ctrl+K W' },
+        { kind: 'item', id: 'closeSaved', label: t('editor.titleMenu.closeSaved'), keybinding: 'Ctrl+K U' },
+        { kind: 'separator' },
+        {
+          kind: 'item',
+          id: 'togglePreview',
+          label: t('editor.titleMenu.enablePreview'),
+          checked: editorSettings.enablePreview,
+        },
+        { kind: 'separator' },
+        { kind: 'item', id: 'toggleLock', label: t('editor.titleMenu.lockGroup'), checked: group?.locked === true },
+        { kind: 'separator' },
+        { kind: 'item', id: 'configureEditors', label: t('editor.titleMenu.configureEditors') },
+      ];
+      // 打开的编辑器列表（组内 tab，二级列表切换激活）
+      const openedEditors = (group?.tabIds ?? [])
+        .map((tid) => openTabs.find((tb) => tb.id === tid))
+        .filter((tb): tb is EditorTab => tb != null)
+        .map((tb) => ({
+          id: tb.id,
+          label: tb.displayName ?? (tb.filePath.split(/[\\/]/).pop() ?? tb.filePath),
+          title: tb.filePath,
+        }));
+      return (
+        <EditorTitleActions
+          isDiffMode={isDiffMode}
+          diffHasChanges={diffHasChangesByGroup[groupId] ?? false}
+          canOpenChanges={canOpenChanges}
+          moreEntries={entries}
+          openedEditors={openedEditors}
+          onOpenFile={() => openWorkingFileFromDiff(groupId)}
+          onPrevChange={() => navigateGroupDiff(groupId, 'previous')}
+          onNextChange={() => navigateGroupDiff(groupId, 'next')}
+          onOpenChanges={() => {
+            // info 非焦点组动作：先激活所在组，diff 打开链路按活动组落组
+            editorGroupsApi.activateGroup(groupId);
+            void onOpenScmDiff(tab.filePath.trim());
+          }}
+          onSplitRight={() => editorGroupsApi.addGroup(groupId, 'right', { copy: true })}
+          onMenuAction={(id) => onTitleMenuAction(groupId, id)}
+          onSelectOpenedEditor={(selTabId) => onSelectTabInGroup(groupId, selTabId)}
+        />
+      );
+    },
+    [
+      t,
+      editorGroupsApi,
+      openTabs,
+      activeEditorInlineDiff,
+      editorSettings,
+      diffHasChangesByGroup,
+      gitChangedPaths,
+      openWorkingFileFromDiff,
+      navigateGroupDiff,
+      onTitleMenuAction,
+      onOpenScmDiff,
+      onSelectTabInGroup,
+    ],
+  );
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
@@ -6663,6 +6884,8 @@ function AppMainWorkspaceInner() {
               // info 非焦点组按钮禁用（editorLocked 联动），每组面包屑行均常驻
               showToolbar
               lspGetEditor={() => monacoEditorRef.current}
+              breadcrumbsEnabled={editorSettings.breadcrumbsEnabled}
+              onDiffHasChanges={onGroupDiffHasChanges}
             />
           );
         }}
@@ -6672,6 +6895,7 @@ function AppMainWorkspaceInner() {
         onCloseEmptyGroup={(groupId) => editorGroupsApi.removeGroup(groupId)}
         onContextAction={onTabContextAction}
         onDropIntoGroup={onTabDropAction}
+        renderTitleActions={renderTitleActions}
         onEmptyGroupAction={(groupId, action) => {
           if (action === 'closeGroup') {
             editorGroupsApi.removeGroup(groupId);
@@ -6724,6 +6948,8 @@ function AppMainWorkspaceInner() {
       monacoEditorRef,
       onTabContextAction,
       onTabDropAction,
+      onGroupDiffHasChanges,
+      renderTitleActions,
     ],
   );
 
@@ -6766,6 +6992,29 @@ function AppMainWorkspaceInner() {
     },
     onReopenClosedEditor: () => {
       reopenClosedEditor();
+    },
+    // diff 导航与可访问差异查看器（Alt+F5 / Alt+Shift+F5 / F7 / Shift+F7；路由到活动组 diff 实例）
+    onDiffNavigate: (target) => {
+      navigateGroupDiff(editorGroupsApi.activeGroupId, target);
+    },
+    onAccessibleDiffViewer: (next) => {
+      const instance = getDiffEditorInstance(editorGroupsApi.activeGroupId);
+      if (next) {
+        instance?.accessibleDiffViewerNext();
+      } else {
+        instance?.accessibleDiffViewerPrev();
+      }
+    },
+    // 关闭活动组未修改编辑器（Ctrl+K U，走既有关闭链路保留池同步）
+    onCloseUnmodifiedEditors: () => {
+      const group = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
+      if (!group) return;
+      for (const tid of [...group.tabIds]) {
+        const tb = openTabs.find((x) => x.id === tid);
+        if (tb && !tb.dirty && typeof tb.draft !== 'string') {
+          onCloseTabInGroup(group.id, tid);
+        }
+      }
     },
   });
 

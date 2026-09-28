@@ -46,6 +46,8 @@ export type EditorGroupViewProps = {
 	onEmptyGroupAction?: (groupId: string, action: 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup') => void;
 	/** 本组常驻编辑器面板（每组一个实例：组切换零迁移，各组显示各自活动 tab） */
 	editorPane?: ReactNode;
+	/** 标题动作栏（标签条右侧：diff 导航/拆分/更多菜单） */
+	titleActions?: ReactNode;
 	/** 点击组内任意位置激活该组（内容区/标签条空白区 mousedown 均切活动组） */
 	onActivateGroup?: (groupId: string) => void;
 };
@@ -67,6 +69,7 @@ export function EditorGroupView({
 	tabSizing = 'fit',
 	onEmptyGroupAction,
 	editorPane,
+	titleActions,
 	onActivateGroup,
 	contentRef,
 }: EditorGroupViewProps) {
@@ -121,6 +124,7 @@ export function EditorGroupView({
 				showTabs={showTabs}
 				highlightModifiedTabs={highlightModifiedTabs}
 				tabSizing={tabSizing}
+				titleActions={titleActions}
 			/>
 			<div ref={contentRef} className="ref-editor-group-content">
 				{editorPane}

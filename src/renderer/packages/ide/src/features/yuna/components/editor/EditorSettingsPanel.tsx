@@ -39,6 +39,16 @@ export type EditorSettings = {
 	closeEmptyGroups: boolean;
 	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
+	/** diff 对比视图布局：并排（true）/内联单栏（false） */
+	diffRenderSideBySide: boolean;
+	/** diff 忽略首尾空白差异（true=不显示空白差异） */
+	diffIgnoreTrimWhitespace: boolean;
+	/** diff 显示移动的代码块（相似行移动检测） */
+	diffShowMoves: boolean;
+	/** diff 折叠未更改的区域 */
+	diffHideUnchangedRegions: boolean;
+	/** 编辑器顶部痕迹导航（面包屑行）显示 */
+	breadcrumbsEnabled: boolean;
 };
 
 export const defaultEditorSettings = (): EditorSettings => ({
@@ -67,6 +77,11 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	splitSizing: 'auto',
 	closeEmptyGroups: false,
 	restoreViewState: true,
+	diffRenderSideBySide: false,
+	diffIgnoreTrimWhitespace: true,
+	diffShowMoves: false,
+	diffHideUnchangedRegions: false,
+	breadcrumbsEnabled: true,
 });
 
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */

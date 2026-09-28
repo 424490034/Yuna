@@ -26,6 +26,12 @@ export interface EditorCommandsApi {
 	onCloseActiveEditor?: () => void;
 	/** 重新打开最近关闭的编辑器（由 glue 走打开链路） */
 	onReopenClosedEditor?: () => void;
+	/** diff 导航（活动组上一处/下一处更改；经 diffEditorRegistry 路由） */
+	onDiffNavigate?: (target: 'next' | 'previous') => void;
+	/** 可访问差异查看器（活动组 diff 实例；next=true 打开/下一步） */
+	onAccessibleDiffViewer?: (next: boolean) => void;
+	/** 关闭活动组未修改编辑器（Ctrl+K U，走关闭链路保留池同步） */
+	onCloseUnmodifiedEditors?: () => void;
 }
 
 /** 求默认方向的正交方向 */
@@ -184,6 +190,14 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 		'workbench.action.closeActiveEditor': () => api.onCloseActiveEditor?.(),
 		// 重新打开最近关闭的编辑器（栈由 glue 维护）
 		'workbench.action.reopenClosedEditor': () => api.onReopenClosedEditor?.(),
+		// ---- diff 编辑器导航（经 glue 路由到活动组 diff 实例） ----
+		'workbench.action.compareEditor.nextChange': () => api.onDiffNavigate?.('next'),
+		'workbench.action.compareEditor.previousChange': () => api.onDiffNavigate?.('previous'),
+		// 可访问差异查看器（F7 / Shift+F7）
+		'editor.action.accessibleDiffViewer.next': () => api.onAccessibleDiffViewer?.(true),
+		'editor.action.accessibleDiffViewer.prev': () => api.onAccessibleDiffViewer?.(false),
+		// 关闭活动组未修改编辑器（Ctrl+K U）
+		'workbench.action.closeUnmodifiedEditors': () => api.onCloseUnmodifiedEditors?.(),
 	};
 }
 
@@ -307,6 +321,12 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	'ctrl+k shift+arrowleft': 'workbench.action.moveEditorToPreviousGroup',
 	'ctrl+k shift+arrowright': 'workbench.action.moveEditorToNextGroup',
 	'ctrl+k w': 'workbench.action.closeAllGroups',
+	'ctrl+k u': 'workbench.action.closeUnmodifiedEditors',
+	// ---- diff 编辑器导航与可访问差异查看器（Windows 默认） ----
+	'alt+f5': 'workbench.action.compareEditor.nextChange',
+	'alt+shift+f5': 'workbench.action.compareEditor.previousChange',
+	f7: 'editor.action.accessibleDiffViewer.next',
+	'shift+f7': 'editor.action.accessibleDiffViewer.prev',
 	'ctrl+shift+t': 'workbench.action.reopenClosedEditor',
 };
 

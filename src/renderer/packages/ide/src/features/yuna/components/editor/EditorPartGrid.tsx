@@ -51,6 +51,8 @@ export type EditorPartGridProps = {
 	onActivateGroup?: (groupId: string) => void;
 	/** 各组常驻编辑器面板渲染（每组一个实例：组切换零迁移零闪烁，各组显示各自活动 tab） */
 	renderGroupPane?: (groupId: string) => ReactNode;
+	/** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
+	renderTitleActions?: (groupId: string) => ReactNode;
 };
 
 /** 编辑器分组网格 zone 根组件 */
@@ -71,6 +73,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 	onEmptyGroupAction,
 	onActivateGroup,
 	renderGroupPane,
+	renderTitleActions,
 }: EditorPartGridProps) {
 	return (
 		<div className="ref-editor-part">
@@ -117,6 +120,7 @@ export const EditorPartGrid = memo(function EditorPartGrid({
 							onEmptyGroupAction={onEmptyGroupAction}
 							onActivateGroup={onActivateGroup}
 							editorPane={renderGroupPane ? renderGroupPane(leaf.id) : null}
+							titleActions={renderTitleActions ? renderTitleActions(leaf.id) : null}
 						/>
 					);
 				}}

@@ -26,6 +26,8 @@ export interface EditorGroupModel {
 	previewTabId?: string | null;
 	/** 组内 pinned tab id 集合（排序置顶、不被预览替换、批量关闭保留） */
 	pinnedTabIds?: string[];
+	/** 组锁定：锁定组不接收新打开的编辑器（打开路由回落第一个未锁定组，全锁定时新建组） */
+	locked?: boolean;
 }
 
 /** 组操作选项 */
@@ -55,6 +57,32 @@ export function computeReplacedPreview(g: EditorGroupModel, tabId: string, previ
 	if ((g.pinnedTabIds ?? []).includes(oldPreview)) return null;
 	if (g.tabIds.includes(tabId)) return null;
 	return oldPreview;
+}
+
+/**
+ * 求打开编辑器的目标组 id（锁定组回落，纯函数供 glue 与测试共用）：
+ * 活动组未锁定 → 活动组；活动组锁定 → 按 leafOrder 取第一个未锁定组；
+ * 全部锁定 → null（由调用方新建未锁定组承载）。
+ */
+export function resolveOpenTargetGroupId(
+	groups: EditorGroupModel[],
+	activeGroupId: string,
+	leafOrder: string[]
+): string | null {
+	const active = groups.find((g) => g.id === activeGroupId);
+	if (!active) {
+		return null;
+	}
+	if (!active.locked) {
+		return active.id;
+	}
+	for (const id of leafOrder) {
+		const g = groups.find((x) => x.id === id);
+		if (g && !g.locked) {
+			return g.id;
+		}
+	}
+	return null;
 }
 
 /** 服务构造参数 */
@@ -278,6 +306,11 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, pinnedTabIds: (g.pinnedTabIds ?? []).filter((t) => t !== tabId) };
 			})
 		);
+	}, []);
+
+	/** 组锁定开关（锁定组不接收新打开的编辑器；勾选态经组模型 locked 呈现） */
+	const toggleGroupLock = useCallback((groupId: string) => {
+		setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g)));
 	}, []);
 
 	/** 组内移除编辑器：activeTabId/mru 回退到 mru 下一个（不动 tab 池）；组空时按 closeEmptyGroups 自动移除（grid 叶同步删） */
@@ -687,6 +720,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		keepEditor,
 		pinTab,
 		unpinTab,
+		toggleGroupLock,
 		addGroup,
 		removeGroup,
 		removeEditorFromGroup,

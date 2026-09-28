@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { Dropdown } from 'antd';
 import {
 	useAppShellChromeCore,
@@ -35,9 +35,11 @@ import { buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from 
 import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
 import { ScmGraphView } from './ScmGraphView';
+import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { SearchPanel } from './SearchPanel';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import { useScmWriteActions } from '../../hooks/useScmWriteActions';
+import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import type { EditorTab } from '../editor/EditorTabBar';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 
@@ -153,12 +155,23 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		notifyError: onGitActionError,
 		refreshStatus: refreshReferenceStatus,
 	});
+	// info SCM 视图偏好（树/列表、排序键、仓库可见性；模块级 store + 持久化，多实例共享）
+	const scmViewPrefs = useScmViewPrefs();
+	// 空白区域右键菜单锚点（null = 收起）
+	const [viewMenu, setViewMenu] = useState<{ x: number; y: number } | null>(null);
 
 	// 参考项目列表（SCM 分组：主项目组 + 逐参考组，多根 SCM 语义）；失联 folder 跳过
 	const referenceFolders = useMemo(
 		() => folders.filter((f) => f.kind === 'reference' && f.exists !== false),
 		[folders]
 	);
+	// 参考项目可见列表（过滤被视图偏好隐藏的仓库）
+	const visibleReferenceFolders = useMemo(
+		() => referenceFolders.filter((ref) => !scmViewPrefs.hiddenRepos.includes(ref.rootKey)),
+		[referenceFolders, scmViewPrefs.hiddenRepos]
+	);
+	// 主项目仓库是否被隐藏
+	const mainRepoHidden = scmViewPrefs.hiddenRepos.includes('main');
 
 	// info Git 视图挂载时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
 	useEffect(() => {
@@ -226,13 +239,15 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							void shell?.invoke('shell:revealAbsolutePath', `${folder.absPath}/${rel}`);
 						}
 					}}
+					viewMode={scmViewPrefs.viewMode}
+					sortKey={scmViewPrefs.sortKey}
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, folders, shell]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey]
 	);
 
-	const hasRefChanges = referenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
+	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
 	// 主项目显示名（主项目仓库行折叠头展示，与参考仓库行同级同构）
 	const mainRepoName = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? 'main') : 'main';
 	// 提交画布展开态（底部固定 dock 折叠头，默认展开）
@@ -253,6 +268,83 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const activeGraphRoot = graphRepos.find((r) => r.rootKey === graphRootKey) ?? graphRepos[0]!;
 	// 画布仓库是否多于一个（单仓库隐藏选择器，与 VS Code 一致）
 	const graphRepoPickerVisible = graphRepos.length > 1;
+
+	/** 空白区域右键：目标落在可交互元素/行/组头上时交由各自的菜单处理，仅空白处弹视图与排序菜单 */
+	const onPaneContextMenu = useCallback((e: ReactMouseEvent) => {
+		const target = e.target as HTMLElement;
+		if (
+			target.closest(
+				'button, input, textarea, .ref-scm-row, .ref-scm-tree-dir-row, .ref-scm-head, .ref-scm-repo-row, .ref-scm-group-head, .ref-scm-section-head, .ref-scm-branch-item-row, .ref-scm-branch-item',
+			)
+		) {
+			return;
+		}
+		e.preventDefault();
+		setViewMenu({ x: e.clientX, y: e.clientY });
+	}, []);
+
+	/** 空白区域右键菜单项：存储库子菜单（多仓库可见性切换）+ 视图模式 + 排序键（分组结构对照源码管理视图菜单） */
+	const viewMenuItems = useMemo((): ScmMenuItem[] => {
+		const items: ScmMenuItem[] = [];
+		// 存储库子菜单：仅多仓库时展示；勾选 = 当前可见；仅剩一个可见仓库时禁用隐藏动作
+		if (graphRepos.length > 1) {
+			const visibleCount = graphRepos.filter((r) => !scmViewPrefs.hiddenRepos.includes(r.rootKey)).length;
+			items.push({
+				key: 'repositories',
+				label: t('scm.viewSort.repositories'),
+				children: graphRepos.map((r) => {
+					const visible = !scmViewPrefs.hiddenRepos.includes(r.rootKey);
+					return {
+						key: r.rootKey,
+						label: r.name,
+						checked: visible,
+						disabled: visible && visibleCount <= 1,
+						onClick: () => scmViewPrefs.toggleRepoVisibility(r.rootKey),
+					};
+				}),
+			});
+		}
+		items.push(
+			// 视图模式组：树/列表互斥勾选
+			{
+				key: 'viewTree',
+				label: t('scm.viewSort.viewAsTree'),
+				checked: scmViewPrefs.viewMode === 'tree',
+				separatorBefore: true,
+				onClick: () => scmViewPrefs.setViewMode('tree'),
+			},
+			{
+				key: 'viewList',
+				label: t('scm.viewSort.viewAsList'),
+				checked: scmViewPrefs.viewMode === 'list',
+				onClick: () => scmViewPrefs.setViewMode('list'),
+			},
+			// 排序组：仅列表模式生效（树模式固定目录优先 + 名称），与源码管理视图行为一致
+			{
+				key: 'sortPath',
+				label: t('scm.viewSort.sortByPath'),
+				checked: scmViewPrefs.sortKey === 'path',
+				disabled: scmViewPrefs.viewMode !== 'list',
+				separatorBefore: true,
+				onClick: () => scmViewPrefs.setSortKey('path'),
+			},
+			{
+				key: 'sortName',
+				label: t('scm.viewSort.sortByName'),
+				checked: scmViewPrefs.sortKey === 'name',
+				disabled: scmViewPrefs.viewMode !== 'list',
+				onClick: () => scmViewPrefs.setSortKey('name'),
+			},
+			{
+				key: 'sortStatus',
+				label: t('scm.viewSort.sortByStatus'),
+				checked: scmViewPrefs.sortKey === 'status',
+				disabled: scmViewPrefs.viewMode !== 'list',
+				onClick: () => scmViewPrefs.setSortKey('status'),
+			},
+		);
+		return items;
+	}, [t, graphRepos, scmViewPrefs]);
 
 	return (
 		<>
@@ -296,57 +388,65 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					</div>
 				</div>
 			) : (
-				<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">
-					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（主项目与参考项目同级，各自独立折叠） */}
-					{gitUnavailableReason !== 'none' ? (
+				<div
+					className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list"
+					// info 空白区域右键弹视图/排序菜单（子行/按钮的右键在其内部自行处理）
+					onContextMenu={onPaneContextMenu}
+				>
+					{/* info 主项目 git 异常时不再整体屏蔽：参考组仍独立展示（主项目与参考项目同级，各自独立折叠）；主项目被隐藏时不渲染 */}
+					{!mainRepoHidden ? (
+						gitUnavailableReason !== 'none' ? (
+							<div className="ref-editor-sidebar-file-list">
+								<div className="ref-editor-sidebar-empty">
+									<GitUnavailableState t={t} reason={gitUnavailableReason} detail={gitLines[0] ?? ''} />
+								</div>
+							</div>
+						) : (
+							<ScmMainGroup
+								repoName={mainRepoName}
+								shell={shell}
+								branch={gitBranch}
+								staged={gitStagedRels}
+								unstaged={gitUnstagedRels}
+								untracked={gitUntrackedRels}
+								conflicts={gitConflictRels}
+								pathStatus={gitPathStatus}
+								branchList={gitBranchList}
+								branchListCurrent={gitBranchListCurrent}
+								onCheckoutBranch={(name) => void scmActions.checkoutBranch(name)}
+								actions={scmActions}
+								onRefresh={() => {
+									void refreshGit();
+									// info 组头刷新与顶栏同语义：同步重拉全部参考根的只读状态
+									for (const ref of referenceFolders) {
+										void refreshReferenceStatus(ref.rootKey);
+									}
+								}}
+								onOpenFile={onExplorerOpenFile}
+								onOpenChange={onOpenScmDiff}
+								copyPath={(rel) => {
+									void shell?.invoke('clipboard:writeText', `${workspace ?? ''}/${rel}`);
+								}}
+								reveal={(rel) => {
+									void shell?.invoke('shell:revealAbsolutePath', `${workspace ?? ''}/${rel}`);
+								}}
+								viewMode={scmViewPrefs.viewMode}
+								sortKey={scmViewPrefs.sortKey}
+							/>
+						)
+					) : null}
+					{/* 参考项目组 × N（与主项目组同级，仓库行各自独立折叠；隐藏的仓库不渲染） */}
+					{visibleReferenceFolders.map((ref) => renderReferenceGroup(ref))}
+					{/* 全部可见仓库均无变更的空态 */}
+					{gitUnavailableReason === 'none' && !mainRepoHidden && gitChangedPaths.length === 0 && !hasRefChanges ? (
 						<div className="ref-editor-sidebar-file-list">
 							<div className="ref-editor-sidebar-empty">
-								<GitUnavailableState t={t} reason={gitUnavailableReason} detail={gitLines[0] ?? ''} />
+								<p className="ref-editor-sidebar-empty-copy">{t('app.gitNoChanges')}</p>
 							</div>
 						</div>
-					) : (
-						<ScmMainGroup
-							repoName={mainRepoName}
-							shell={shell}
-							branch={gitBranch}
-							staged={gitStagedRels}
-							unstaged={gitUnstagedRels}
-							untracked={gitUntrackedRels}
-							conflicts={gitConflictRels}
-							pathStatus={gitPathStatus}
-							branchList={gitBranchList}
-							branchListCurrent={gitBranchListCurrent}
-							onCheckoutBranch={(name) => void scmActions.checkoutBranch(name)}
-							actions={scmActions}
-							onRefresh={() => {
-								void refreshGit();
-								// info 组头刷新与顶栏同语义：同步重拉全部参考根的只读状态
-								for (const ref of referenceFolders) {
-									void refreshReferenceStatus(ref.rootKey);
-								}
-							}}
-							onOpenFile={onExplorerOpenFile}
-							onOpenChange={onOpenScmDiff}
-							copyPath={(rel) => {
-								void shell?.invoke('clipboard:writeText', `${workspace ?? ''}/${rel}`);
-							}}
-							reveal={(rel) => {
-								void shell?.invoke('shell:revealAbsolutePath', `${workspace ?? ''}/${rel}`);
-							}}
-						/>
-					)}
-					{/* 参考项目组 × N（与主项目组同级，仓库行各自独立折叠） */}
-					{referenceFolders.map((ref) => renderReferenceGroup(ref))}
-				{/* 全部无变更的空态 */}
-				{gitUnavailableReason === 'none' && gitChangedPaths.length === 0 && !hasRefChanges ? (
-					<div className="ref-editor-sidebar-file-list">
-						<div className="ref-editor-sidebar-empty">
-							<p className="ref-editor-sidebar-empty-copy">{t('app.gitNoChanges')}</p>
-						</div>
-					</div>
-				) : null}
-			</div>
-		)}
+					) : null}
+				</div>
+			)}
 			{/* 提交画布固定底部（独立面板分割区域，不随变更列表滚动；折叠头可收起，多仓库点击选择器切换） */}
 			{hasShellAndWorkspace ? (
 				<div className="ref-scm-graph-dock">
@@ -392,6 +492,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					) : null}
 				</div>
 			) : null}
+			{/* 空白区域右键菜单（存储库可见性 / 树列表切换 / 排序键） */}
+			{viewMenu ? <ScmContextMenu x={viewMenu.x} y={viewMenu.y} items={viewMenuItems} onClose={() => setViewMenu(null)} /> : null}
 		</>
 );
 });

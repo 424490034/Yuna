@@ -614,3 +614,69 @@ export function IconRoleCustom({ className }: { className?: string }) {
 		</svg>
 	);
 }
+
+/** Go to file — diff 编辑器「打开文件」（箭头指向文件页） */
+export function IconGoToFile({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="15"
+			height="15"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8" />
+			<path d="M13 3v4a1 1 0 0 0 1 1h5" />
+			<path d="M3 8.5h7M7.5 6L10 8.5 7.5 11" />
+		</svg>
+	);
+}
+
+/** Split horizontal — 「向右拆分编辑器」（左右双栏） */
+export function IconSplitHorizontal({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="15"
+			height="15"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<rect x="3" y="4" width="18" height="16" rx="2" />
+			<path d="M12 4v16" />
+		</svg>
+	);
+}
+
+/** Diff compare — 普通编辑器「打开更改」（对比双栏） */
+export function IconDiff({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="15"
+			height="15"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<rect x="3" y="4" width="18" height="16" rx="2" />
+			<path d="M12 4v16" strokeDasharray="2.4 2.4" />
+			<path d="M5.5 9.5h4M7.5 7.5v4" />
+			<path d="M14.5 15.5h4M16.5 13.5v4" />
+		</svg>
+	);
+}

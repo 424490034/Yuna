@@ -15549,6 +15549,60 @@ body.is-resizing-browser-capture-dock {
   opacity: 0.85;
 }
 
+/* 菜单项（勾选态/子菜单容器）：标签与勾选前缀的弹性布局 */
+.ref-explorer-ctx-item--checked,
+.ref-explorer-ctx-item--submenu {
+  display: flex;
+  align-items: center;
+}
+
+/* 勾选态：固定宽度勾选列保证标签纵向居中 */
+.ref-explorer-ctx-item--checked {
+  gap: 4px;
+}
+
+/* 子菜单容器：标签左置、展开箭头右置 */
+.ref-explorer-ctx-item--submenu {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* SCM 菜单（ref-scm-ctx 作用域）：全部项统一 flex 布局，勾选列占位对全菜单生效 */
+.ref-scm-ctx .ref-explorer-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 勾选前缀列（未勾选时占位空串） */
+.ref-explorer-ctx-check {
+  flex-shrink: 0;
+  width: 12px;
+  text-align: center;
+}
+
+/* 菜单标签：超长省略 */
+.ref-explorer-ctx-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 子菜单展开箭头 */
+.ref-explorer-ctx-item-arrow {
+  flex-shrink: 0;
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+/* 子菜单面板：fixed 定位（不随父菜单滚动/裁剪），出现动画与主面板一致 */
+.ref-explorer-ctx-menu--sub {
+  min-width: 220px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
 .ref-explorer-row {
   display: flex;
   align-items: center;

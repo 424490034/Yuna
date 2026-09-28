@@ -15,7 +15,7 @@ import {
 	type EditorInlineDiffState,
 	type EditorPtySession,
 } from '../hooks/useEditorTabs';
-import { computeReplacedPreview, type EditorGroupsCoreApi } from './useEditorGroups';
+import { computeReplacedPreview, resolveOpenTargetGroupId, type EditorGroupsCoreApi } from './useEditorGroups';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 
 export type AgentConversationFileOpenOptions = {
@@ -93,6 +93,8 @@ export type UseFileOperationsParams = {
 	onTabClosed?: (tabId: string) => void;
 	/** 预览态开关（workbench.editor.enablePreview，默认 true；缺省视为关闭以保旧语义） */
 	enablePreview?: boolean;
+	/** 组叶视觉顺序（锁定组打开回落按此序取第一个未锁定组；缺省用组数组序） */
+	openGroupLeafOrder?: () => string[];
 };
 
 export function useFileOperations(p: UseFileOperationsParams) {
@@ -137,6 +139,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		writeGroupModel,
 		onTabClosed,
 		enablePreview = false,
+		openGroupLeafOrder,
 	} = p;
 
 	const setEditorInlineDiffState = useCallback(
@@ -539,26 +542,40 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					},
 				];
 			});
+			// info 打开落组（锁定组回落语义）：活动组锁定时按叶序回落第一个未锁定组；
+			// info 全部锁定时在活动组右侧新建未锁定组承载（锁定组不接收新打开的编辑器）
+			let openTargetId: string | null = editorGroups ? editorGroups.activeGroupId : null;
+			if (editorGroups && openTargetId) {
+				const activeGroupModel = editorGroups.getGroup(openTargetId);
+				if (activeGroupModel?.locked) {
+					const leafOrder = openGroupLeafOrder?.() ?? editorGroups.groups.map((g) => g.id);
+					const fallbackId = resolveOpenTargetGroupId(editorGroups.groups, openTargetId, leafOrder);
+					openTargetId = fallbackId ?? editorGroups.addGroup(editorGroups.activeGroupId, 'right', {});
+					if (openTargetId !== editorGroups.activeGroupId) {
+						editorGroups.activateGroup(openTargetId);
+					}
+				}
+			}
 			// info 预览替换同步判定（与 openEditorInGroup 共用同一 helper，防条件漂移）：
 			// info 被替换预览若已脏则先转正保留（脏编辑器不因替换丢弃），干净则开打后按终关语义出池
-			const targetGroup = editorGroups ? editorGroups.getGroup(editorGroups.activeGroupId) : null;
+			const targetGroup = editorGroups && openTargetId ? editorGroups.getGroup(openTargetId) : null;
 			const replacedPreviewId = targetGroup ? computeReplacedPreview(targetGroup, tid, previewMode) : null;
 			const replacedTabDirty = replacedPreviewId
 				? (openTabs.find((t2) => t2.id === replacedPreviewId)?.dirty ?? false)
 				: false;
-			if (replacedPreviewId && replacedTabDirty && editorGroups) {
-				editorGroups.keepEditor(editorGroups.activeGroupId, replacedPreviewId);
+			if (replacedPreviewId && replacedTabDirty && editorGroups && openTargetId) {
+				editorGroups.keepEditor(openTargetId, replacedPreviewId);
 			}
-			if (editorGroups) {
-				// info 组感知打开：登记到活动组并激活（组 activeTabId 经桥接生效）；后台打开同链路仅不激活全局单值
-				editorGroups.openEditorInGroup(editorGroups.activeGroupId, tid, { preview: previewMode });
+			if (editorGroups && openTargetId) {
+				// info 组感知打开：登记到目标组并激活（组 activeTabId 经桥接生效）；后台打开同链路仅不激活全局单值
+				editorGroups.openEditorInGroup(openTargetId, tid, { preview: previewMode });
 			}
 			if (replacedPreviewId && !replacedTabDirty) {
 				// info 跨组同 id 保护：路径派生 tab id 可被其他组同时持有（拆分复制），
 				// info 仅当除本组外无组再持有时才终关（出池 + 释放共享模型），否则仅本组引用随替换移除
 				const otherGroupHolds = editorGroups
 					? editorGroups.groups.some(
-							(g) => g.id !== editorGroups.activeGroupId && g.tabIds.includes(replacedPreviewId)
+							(g) => g.id !== openTargetId && g.tabIds.includes(replacedPreviewId)
 						)
 					: false;
 				if (!otherGroupHolds) {
@@ -618,6 +635,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			enablePreview,
 			openTabs,
 			onTabClosed,
+			openGroupLeafOrder,
 		]
 	);
 
