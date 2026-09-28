@@ -1206,9 +1206,22 @@ function AppMainWorkspaceInner() {
   });
 
   /** 当前布局模式（agent / editor） */
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
+  const [layoutModeState, setLayoutModeState] = useState<LayoutMode>(() =>
     layoutPinnedBySurface && appSurface ? appSurface : 'agent',
   );
+  // info surface 窗口布局固定：任何运行时切换（打开文件/恢复会话等）在 surface 窗口一律不生效，
+  // 修复「agent surface 窗口被启动期链路切成 editor 布局」的回归
+  const setLayoutMode = useCallback<React.Dispatch<React.SetStateAction<LayoutMode>>>(
+    (action) => {
+      if (layoutPinnedBySurface) {
+        return;
+      }
+      setLayoutModeState(action);
+    },
+    [layoutPinnedBySurface],
+  );
+  /** 生效布局（surface 窗口恒为 surface 值，兜底防御渲染路径旁路） */
+  const layoutMode: LayoutMode = layoutPinnedBySurface && appSurface ? appSurface : layoutModeState;
   /** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
   const [layoutWindowAvailability, setLayoutWindowAvailability] = useState<
     Record<LayoutMode, boolean>
@@ -3936,7 +3949,7 @@ function AppMainWorkspaceInner() {
       setLayoutMode('editor');
       void openFileInTab(rel);
     },
-    [openFileInTab],
+    [openFileInTab, setLayoutMode],
   );
 
   const { handleOpenAgentLayoutWindow, handleOpenEditorLayoutWindow } =
@@ -4586,7 +4599,7 @@ function AppMainWorkspaceInner() {
     setLayoutMode('editor');
     setLeftSidebarOpen(true);
     setEditorLeftSidebarView('search');
-  }, []);
+  }, [setLayoutMode]);
 
   const workspaceExplorerActions = useWorkspaceExplorerActions({
     shell,
