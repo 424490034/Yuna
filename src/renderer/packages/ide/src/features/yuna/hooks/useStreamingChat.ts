@@ -87,7 +87,8 @@ type StreamingSendRuntime = {
 	beginStream: (threadId: string) => number;
 	resetStreamingSession: (options?: { clearThread?: boolean }) => void;
 	clearInFlightIpcRouting: (threadId?: string | null) => void;
-	ipcInFlightChatThreadIdRef: MutableRefObject<string | null>;
+	/** 多线程并行的 in-flight 路由表：每线程独立登记，互不覆盖 */
+	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
 	offThreadStreamDraftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 	flashComposerAttachErr: (msg: string) => void;
 	t: TFunction;
@@ -106,8 +107,10 @@ type StreamingSubscriptionRuntime = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	composerMode: ComposerMode;
 	streamThreadRef: MutableRefObject<string | null>;
-	ipcInFlightChatThreadIdRef: MutableRefObject<string | null>;
-	ipcStreamNonceRef: MutableRefObject<number>;
+	/** 多线程并行的 in-flight 路由表：每线程独立登记，互不覆盖 */
+	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
+	/** 每线程独立的流式 nonce（chat:send 回包核对；单值会让并行轮互相丢弃事件） */
+	ipcStreamNonceRef: MutableRefObject<Map<string, number>>;
 	offThreadStreamDraftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 	streamingToolPreviewClearTimerRef: MutableRefObject<number | null>;
 	setStreamingToolPreview: Dispatch<
@@ -228,7 +231,7 @@ function chatSendErrorMessage(result: ChatSendResultLike | undefined, t: TFuncti
 }
 
 export type AdoptRunningTurnRuntime = {
-	ipcInFlightChatThreadIdRef: MutableRefObject<string | null>;
+	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
 	setAwaitingReply: Dispatch<SetStateAction<boolean>>;
 	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
 };
@@ -245,7 +248,8 @@ export function adoptRunningAgentTurn(
 	if (!hasRunning) {
 		return false;
 	}
-	rt.ipcInFlightChatThreadIdRef.current = threadId;
+	// info 多线程并行：按线程登记路由，不覆盖其他进行中线程
+	rt.ipcInFlightChatThreadIdRef.current.add(threadId);
 	rt.setAwaitingReply(true);
 	rt.setStreamingThreadId(threadId);
 	return true;
@@ -265,10 +269,10 @@ export function useStreamingChat() {
 
 	const subAgentBgToastTimerRef = useRef<number | null>(null);
 	const streamThreadRef = useRef<string | null>(null);
-	/** 与主进程流式 IPC 路由：切工作区时勿清空，否则后台仍在跑但前端丢事件 */
-	const ipcInFlightChatThreadIdRef = useRef<string | null>(null);
-	/** 每次 beginStream 递增，与主进程回包 streamNonce 保持一致，丢弃上一轮迟到的 done/error */
-	const ipcStreamNonceRef = useRef(0);
+	/** 多线程并行的 in-flight 路由表：与主进程流式 IPC 路由，切工作区时勿清空，否则后台仍在跑但前端丢事件 */
+	const ipcInFlightChatThreadIdRef = useRef<Set<string>>(new Set());
+	/** 每线程独立的流式 nonce：beginStream 按线程递增，与主进程回包 streamNonce 核对，丢弃上一轮迟到的 done/error */
+	const ipcStreamNonceRef = useRef<Map<string, number>>(new Map());
 	const offThreadStreamDraftsRef = useRef<Record<string, OffThreadStreamDraft>>({});
 	const streamStartedAtRef = useRef<number | null>(null);
 	const firstTokenAtRef = useRef<number | null>(null);
@@ -301,15 +305,18 @@ export function useStreamingChat() {
 
 	const beginStream = useCallback((threadId: string) => {
 		streamThreadRef.current = threadId;
-		ipcInFlightChatThreadIdRef.current = threadId;
+		// info 多线程并行：登记本线程路由，不影响其他线程的进行中路由
+		ipcInFlightChatThreadIdRef.current.add(threadId);
 		streamStartedAtRef.current = Date.now();
 		firstTokenAtRef.current = null;
 		streamingStore.setStreaming('');
 		streamingStore.resetThinkingTick();
 		setAwaitingReply(true);
 		setStreamingThreadId(threadId);
-		ipcStreamNonceRef.current += 1;
-		return ipcStreamNonceRef.current;
+		// info nonce 按线程独立递增：并行轮各自核对，互不覆盖
+		const nextNonce = (ipcStreamNonceRef.current.get(threadId) ?? 0) + 1;
+		ipcStreamNonceRef.current.set(threadId, nextNonce);
+		return nextNonce;
 	}, []);
 
 	const markFirstToken = useCallback(() => {
@@ -355,8 +362,10 @@ export function useStreamingChat() {
 	}, []);
 
 	const clearInFlightIpcRouting = useCallback((threadId?: string | null) => {
-		ipcInFlightChatThreadIdRef.current = null;
 		if (threadId) {
+			// info 精确清除指定线程的路由与 nonce（其余并行线程不受影响）
+			ipcInFlightChatThreadIdRef.current.delete(threadId);
+			ipcStreamNonceRef.current.delete(threadId);
 			delete offThreadStreamDraftsRef.current[threadId];
 		}
 	}, []);
@@ -445,7 +454,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (
 			rt.resendFromUserIndex === null &&
 			effectiveMode !== 'team' &&
-			rt.ipcInFlightChatThreadIdRef.current === targetThreadId
+			rt.ipcInFlightChatThreadIdRef.current.has(targetThreadId)
 		) {
 			const steerResult = (await rt.shell.invoke('chat:steer', targetThreadId, text)) as
 				| { ok?: boolean; error?: string }
@@ -601,8 +610,12 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (!rt.shell) {
 			return;
 		}
-		// 切工作区后 currentId 可能已是另一线程，但后台流仍挂在 ipcInFlight 上
-		const threadToAbort = rt.ipcInFlightChatThreadIdRef.current ?? rt.currentId;
+		// info 多线程并行：优先中止当前查看线程的流；不在路由表时兜底取最早登记的线程
+		// （切工作区后 currentId 可能已是另一线程，但后台流仍挂在路由表中）
+		const inFlight = rt.ipcInFlightChatThreadIdRef.current;
+		const threadToAbort = (rt.currentId && inFlight.has(rt.currentId)
+			? rt.currentId
+			: inFlight.values().next().value ?? null) ?? rt.currentId;
 		if (!threadToAbort) {
 			return;
 		}
@@ -670,7 +683,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						{ threadId: payload.threadId, jobId: payload.jobId }
 					);
 				} else {
-					rt.ipcInFlightChatThreadIdRef.current = payload.threadId;
+					// info 重挂该线程的 in-flight 路由（多线程并行：按线程精确登记）
+					rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
 					if (payload.threadId === rt.currentIdRef.current) {
 						rt.setAwaitingReply(true);
 						rt.setStreamingThreadId(payload.threadId);
@@ -757,12 +771,14 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
-			if (!inFlight || payload.threadId !== inFlight) {
+			if (!inFlight || !inFlight.has(payload.threadId)) {
 				return;
 			}
+			// info nonce 按线程核对：无 nonce 的轮级事件（steer/续跑）直接放行
+			const expectedNonce = rt.ipcStreamNonceRef.current.get(payload.threadId);
 			if (
 				payload.streamNonce !== undefined &&
-				payload.streamNonce !== rt.ipcStreamNonceRef.current
+				payload.streamNonce !== expectedNonce
 			) {
 				return;
 			}
@@ -799,7 +815,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					payload.phase === 'delivering' ||
 					payload.phase === 'cancelled'
 				) {
-					rt.ipcInFlightChatThreadIdRef.current = null;
+					// info 终态按线程精确摘除路由（多线程并行不影响其他线程）
+					rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 					// info 终态补齐 done 分支等价清理：awaitingReply 残留会让 thinking tick
 					// 每秒跳动，streamingThreadId 残留侧栏（团队轮次主 streaming 恒空但状态位已置）
 					delete rt.offThreadStreamDraftsRef.current[payload.threadId];
@@ -1041,7 +1058,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					rt.setLastTurnUsage(payload.usage);
 				}
 				delete rt.offThreadStreamDraftsRef.current[payload.threadId];
-				rt.ipcInFlightChatThreadIdRef.current = null;
+				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
+				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
+				rt.ipcStreamNonceRef.current.delete(payload.threadId);
 
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });
@@ -1151,7 +1170,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				rt.planBuildPendingMarkerRef.current = null;
 				delete rt.offThreadStreamDraftsRef.current[payload.threadId];
-				rt.ipcInFlightChatThreadIdRef.current = null;
+				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
+				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
+				rt.ipcStreamNonceRef.current.delete(payload.threadId);
 				rt.clearRootUserInputRequest(payload.threadId);
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });

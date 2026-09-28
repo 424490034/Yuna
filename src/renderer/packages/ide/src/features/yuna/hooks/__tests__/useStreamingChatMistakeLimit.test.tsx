@@ -62,8 +62,10 @@ function buildSubscriptionRuntime(options: { inFlight: string | null; current: s
     },
     composerMode: 'agent',
     streamThreadRef: { current: null },
-    ipcInFlightChatThreadIdRef: { current: options.inFlight },
-    ipcStreamNonceRef: { current: 0 },
+    ipcInFlightChatThreadIdRef: {
+      current: options.inFlight ? new Set([options.inFlight]) : new Set<string>(),
+    },
+    ipcStreamNonceRef: { current: new Map<string, number>() },
     offThreadStreamDraftsRef: { current: {} as Record<string, unknown> },
     streamingToolPreviewClearTimerRef: { current: null },
     setStreamingToolPreview: jest.fn(),
@@ -137,7 +139,8 @@ function buildControlsRuntime(options: { invokeResult: { ok?: boolean; error?: s
     beginStream: jest.fn(() => 7),
     resetStreamingSession: jest.fn(),
     clearInFlightIpcRouting: jest.fn(),
-    ipcInFlightChatThreadIdRef: { current: null },
+    ipcInFlightChatThreadIdRef: { current: new Set<string>() },
+    ipcStreamNonceRef: { current: new Map<string, number>() },
     offThreadStreamDraftsRef: { current: {} },
     flashComposerAttachErr,
     t: (key: string) => key,
@@ -207,7 +210,7 @@ describe('useStreamingChatSubscription agent_mistake_limit 旁路门控', () => 
 
 describe('adoptRunningAgentTurn 运行态恢复', () => {
   it('会话快照存在 running 轮次时恢复 awaitingReply / 流式线程 / in-flight 路由', () => {
-    const ipcInFlightChatThreadIdRef = { current: null };
+    const ipcInFlightChatThreadIdRef = { current: new Set<string>() };
     const setAwaitingReply = jest.fn();
     const setStreamingThreadId = jest.fn();
     const snapshot: AgentSessionSnapshot = {
@@ -222,13 +225,13 @@ describe('adoptRunningAgentTurn 运行态恢复', () => {
     });
 
     expect(adopted).toBe(true);
-    expect(ipcInFlightChatThreadIdRef.current).toBe('thread-1');
+    expect(ipcInFlightChatThreadIdRef.current.has('thread-1')).toBe(true);
     expect(setAwaitingReply).toHaveBeenCalledWith(true);
     expect(setStreamingThreadId).toHaveBeenCalledWith('thread-1');
   });
 
   it('无 running 轮次时不恢复等待态（幂等）', () => {
-    const ipcInFlightChatThreadIdRef = { current: 'thread-1' };
+    const ipcInFlightChatThreadIdRef = { current: new Set(['thread-1']) };
     const setAwaitingReply = jest.fn();
     const setStreamingThreadId = jest.fn();
     const snapshot: AgentSessionSnapshot = {

@@ -16,14 +16,15 @@ export type OffThreadStreamDraft = {
 export function snapshotInflightStoreIntoDraft(params: {
 	leavingThreadId: string | null;
 	selectedThreadId: string;
-	ipcInflightThreadId: string | null;
+	/** 多线程并行的 in-flight 路由表：离开线程仍在跑才需要快照可见缓冲 */
+	ipcInflightThreadIds: ReadonlySet<string>;
 	draftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 }): void {
-	const { leavingThreadId, selectedThreadId, ipcInflightThreadId, draftsRef } = params;
+	const { leavingThreadId, selectedThreadId, ipcInflightThreadIds, draftsRef } = params;
 	if (!leavingThreadId || leavingThreadId === selectedThreadId) {
 		return;
 	}
-	if (ipcInflightThreadId !== leavingThreadId) {
+	if (!ipcInflightThreadIds.has(leavingThreadId)) {
 		return;
 	}
 	streamingStore.flush();

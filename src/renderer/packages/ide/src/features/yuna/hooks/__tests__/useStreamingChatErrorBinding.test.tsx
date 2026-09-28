@@ -28,8 +28,10 @@ function buildRuntime(options: { threadId: string; nonce?: number }) {
     },
     composerMode: 'agent',
     streamThreadRef: { current: null },
-    ipcInFlightChatThreadIdRef: { current: options.threadId },
-    ipcStreamNonceRef: { current: options.nonce ?? 0 },
+    ipcInFlightChatThreadIdRef: { current: new Set([options.threadId]) },
+    ipcStreamNonceRef: {
+      current: options.nonce === undefined ? new Map<string, number>() : new Map([['thread-1', options.nonce]]),
+    },
     offThreadStreamDraftsRef: { current: {} as Record<string, unknown> },
     streamingToolPreviewClearTimerRef: { current: null },
     setStreamingToolPreview: jest.fn(),

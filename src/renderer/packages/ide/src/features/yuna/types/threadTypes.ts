@@ -5,6 +5,8 @@ export type ThreadInfo = {
 	createdAt?: number;
 	previewCount: number;
 	hasUserMessages?: boolean;
+	/** 线程级模型覆盖（会话各自记忆的模型条目 id；缺省回落全局默认模型） */
+	modelId?: string;
 	isToday?: boolean;
 	isAwaitingReply?: boolean;
 	hasAgentDiff?: boolean;
@@ -183,6 +185,8 @@ export function threadInfoListEqual(a: ThreadInfo[], b: ThreadInfo[]): boolean {
 			(x.createdAt ?? 0) !== (y.createdAt ?? 0) ||
 			x.previewCount !== y.previewCount ||
 			(x.hasUserMessages ?? false) !== (y.hasUserMessages ?? false) ||
+			// info 线程级模型覆盖纳入比较：覆盖被清除时必须触发列表更新，防止选择器显示陈旧模型
+			(x.modelId ?? '') !== (y.modelId ?? '') ||
 			(x.isToday ?? true) !== (y.isToday ?? true) ||
 			(x.isAwaitingReply ?? false) !== (y.isAwaitingReply ?? false) ||
 			(x.hasAgentDiff ?? false) !== (y.hasAgentDiff ?? false) ||
@@ -227,7 +231,8 @@ export function applyThreadRowsPreservingDetails(prev: ThreadInfo[], incoming: T
 	const next = incoming.map((row) => {
 		const existing = prevById.get(row.id);
 		const merged = existing && existing.updatedAt === row.updatedAt
-			? { ...existing, ...row }
+			? // info modelId 显式取 incoming 值：服务端清除覆盖（字段缺失）时同步清除本地残留
+				{ ...existing, ...row, modelId: row.modelId }
 			: row;
 		return normalizeThreadRow(merged);
 	});
@@ -245,7 +250,8 @@ export function mergeThreadDetailRows(prev: ThreadInfo[], details: ThreadInfo[])
 		if (!detail || detail.updatedAt !== row.updatedAt) {
 			return row;
 		}
-		const merged = normalizeThreadRow({ ...row, ...detail });
+		// info modelId 显式取 detail 值：服务端清除覆盖（字段缺失）时同步清除本地残留
+		const merged = normalizeThreadRow({ ...row, ...detail, modelId: detail.modelId });
 		if (!threadInfoListEqual([row], [merged])) {
 			changed = true;
 			return merged;

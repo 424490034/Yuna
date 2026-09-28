@@ -293,6 +293,8 @@ interface IdeChatThread {
   tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens?: number };
   /** 线程触碰文件表（relPath → 最近触碰时间；文件数徽标数据源） */
   fileStates?: Record<string, number>;
+  /** 线程级模型覆盖（线程记忆的模型条目 id；缺省回落全局默认模型） */
+  modelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
 }
@@ -2458,6 +2460,8 @@ type ThreadSidebarLightRow = {
   isToday: boolean;
   tokenUsage?: { totalInput: number; totalOutput: number };
   fileStateCount: number;
+  /** 线程级模型覆盖（缺省回落全局默认模型） */
+  modelId?: string;
 };
 
 /** 侧栏摘要行（轻量行 + diff 统计 + 副标题） */
@@ -2517,6 +2521,8 @@ function buildThreadSidebarLightRow(
       ? { tokenUsage: { totalInput: tu.inputTokens, totalOutput: tu.outputTokens } }
       : {}),
     fileStateCount: t.fileStates ? Object.keys(t.fileStates).length : 0,
+    // info 线程级模型覆盖透传（模型选择器按线程显示）
+    ...(t.modelId ? { modelId: t.modelId } : {}),
   };
 }
 
@@ -2699,6 +2705,28 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 手动重命名锁定自动命名（titleSource 状态机）
       thread.titleSource = 'manual';
       thread.updatedAt = Date.now();
+      writeSnapshot(snapshot);
+      return { ok: true };
+    }
+    // info 设置线程级模型覆盖（会话各自记忆模型；空值清除覆盖回落全局默认）
+    case 'threads:setModelId': {
+      const threadId = asString(argAt(args, 0));
+      const rawModelId = argAt(args, 1);
+      const modelId = typeof rawModelId === 'string' ? rawModelId.trim() : '';
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-model-payload' };
+      }
+      const snapshot = readSnapshot();
+      const thread = snapshot.threads.find((t) => t.id === threadId);
+      if (!thread) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      // info 空值清除覆盖（回落全局默认）；不动 updatedAt 避免侧栏排序跳动
+      if (modelId) {
+        thread.modelId = modelId;
+      } else {
+        delete thread.modelId;
+      }
       writeSnapshot(snapshot);
       return { ok: true };
     }

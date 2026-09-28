@@ -107,7 +107,7 @@ export type UseThreadActionsParams = {
 	clearAgentSession: (id: string) => void;
 
 	/** 后台仍在跑的 chat 流线程；切走时快照 streamingStore 用 */
-	ipcInFlightChatThreadIdRef: MutableRefObject<string | null>;
+	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
 	offThreadStreamDraftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 
 	// editor menu
@@ -326,7 +326,7 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			snapshotInflightStoreIntoDraft({
 				leavingThreadId: currentIdRef.current,
 				selectedThreadId: id,
-				ipcInflightThreadId: ipcInFlightChatThreadIdRef.current,
+				ipcInflightThreadIds: ipcInFlightChatThreadIdRef.current,
 				draftsRef: offThreadStreamDraftsRef,
 			});
 			const alreadyCurrentThread = currentIdRef.current === id;

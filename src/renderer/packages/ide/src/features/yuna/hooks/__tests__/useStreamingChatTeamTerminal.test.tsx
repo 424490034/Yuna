@@ -26,8 +26,10 @@ function buildRuntime(options: { inFlight?: string | null } = {}) {
     },
     composerMode: 'team',
     streamThreadRef: { current: null },
-    ipcInFlightChatThreadIdRef: { current: options.inFlight ?? null },
-    ipcStreamNonceRef: { current: 0 },
+    ipcInFlightChatThreadIdRef: {
+      current: options.inFlight ? new Set([options.inFlight]) : new Set<string>(),
+    },
+    ipcStreamNonceRef: { current: new Map<string, number>() },
     offThreadStreamDraftsRef: { current: {} as Record<string, unknown> },
     streamingToolPreviewClearTimerRef: { current: null },
     setStreamingToolPreview: jest.fn(),

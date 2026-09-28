@@ -666,9 +666,12 @@ function AppMainWorkspaceInner() {
     [openClawCatalogItems],
   );
 
+  /** 目录落地后的模型切换目标（会话级优先）：useThreads 就绪后重绑为会话级选择 */
+  const selectModelAfterCatalogRef = useRef<(id: string) => void>(() => {});
+
   /**
    * 选择 OpenClaw 目录模型：幂等落地 settings 快照 entry+provider（apiKey 留空，
-   * 后端未配置时会报「未配置 API Key」引导去主应用/设置页补全），随后切换默认模型并持久化
+   * 后端未配置时会报「未配置 API Key」引导去主应用/设置页补全），随后切换生效模型
    */
   const onPickCatalogModel = useCallback(
     (item: ModelPickerItem) => {
@@ -700,10 +703,10 @@ function AppMainWorkspaceInner() {
           enabledIds: next.enabledIds,
         },
       });
-      // 同步本地状态（onChangeModelEntries 内部已合并 enabledIds）后走既有默认模型切换
+      // 同步本地状态（onChangeModelEntries 内部已合并 enabledIds）后切换生效模型（会话级优先）
       onChangeModelProviders(next.providers);
       onChangeModelEntries(next.entries);
-      void onPickDefaultModel(next.entryId);
+      void selectModelAfterCatalogRef.current(next.entryId);
     },
     [
       shell,
@@ -713,12 +716,12 @@ function AppMainWorkspaceInner() {
       enabledModelIds,
       onChangeModelProviders,
       onChangeModelEntries,
-      onPickDefaultModel,
     ],
   );
 
   const {
     threads,
+    setThreads,
     threadSearch,
     setThreadSearch,
     currentId,
@@ -757,6 +760,56 @@ function AppMainWorkspaceInner() {
   /** onSelectThread 内读取最新值：工作区打开路径已 loadMessages 后避免同线程重复 IPC */
   const messagesThreadIdRef = useRef(messagesThreadId);
   messagesThreadIdRef.current = messagesThreadId;
+
+  /** 当前线程的模型覆盖（会话各自记忆；空 = 回落全局默认模型） */
+  const currentThreadModelId = useMemo(
+    () => threads.find((t) => t.id === currentId)?.modelId?.trim() ?? '',
+    [threads, currentId],
+  );
+
+  /** 会话级模型选择：乐观更新本地线程行并持久化（threads:setModelId）；无线程时回落全局默认 */
+  const handleSelectThreadModel = useCallback(
+    (modelId: string) => {
+      const threadId = currentIdRef.current;
+      if (!shell || !threadId) {
+        onPickDefaultModel(modelId);
+        return;
+      }
+      const normalized = modelId.trim();
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== threadId) return t;
+          if (!normalized) {
+            // info 覆盖清除时移除字段，防止合并逻辑陈旧残留
+            const rest: ThreadInfo = { ...t };
+            delete rest.modelId;
+            return rest;
+          }
+          return { ...t, modelId: normalized };
+        }),
+      );
+      void shell
+        .invoke('threads:setModelId', threadId, normalized)
+        .catch((err: unknown) => {
+          console.error('[threads:setModelId]', err);
+          // info 持久化失败回滚：拉取服务端真实状态
+          void refreshThreads();
+        });
+    },
+    [shell, currentIdRef, setThreads, onPickDefaultModel, refreshThreads],
+  );
+  // info 目录落地模型切换重绑为会话级选择（当前会话记忆新模型，缺省回落全局默认）
+  selectModelAfterCatalogRef.current = handleSelectThreadModel;
+
+  /** 会话生效模型的胶囊标签：会话覆盖优先，缺省回落全局默认模型的标签 */
+  const effectiveModelPillLabel = useMemo(() => {
+    if (!currentThreadModelId) return modelPillLabel;
+    const entry = modelEntries.find((x) => x.id === currentThreadModelId);
+    return entry
+      ? (entry.displayName ?? '').trim() || entry.requestName || currentThreadModelId
+      : currentThreadModelId;
+  }, [currentThreadModelId, modelPillLabel, modelEntries]);
+
   /** 后台线程有新回复的未读集合 */
   const [unreadAgentThreadIds, setUnreadAgentThreadIds] = useState<Set<string>>(
     () => new Set(),
@@ -1050,7 +1103,7 @@ function AppMainWorkspaceInner() {
   /** 切回仍在后台运行的线程时，恢复暂停态；若有离屏累积草稿则一并铺回 UI */
   const restoreInFlightThreadUiIfNeeded = useCallback(
     (threadId: string) => {
-      if (ipcInFlightChatThreadIdRef.current !== threadId) {
+      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
         return;
       }
       const draft = offThreadStreamDraftsRef.current[threadId];
@@ -2487,10 +2540,10 @@ function AppMainWorkspaceInner() {
           });
         }
       }
-      // info 竞态保护：查询响应返回时若本线程仍有活流（ipcInFlight 指向本线程），跳过「清空缺失门」。
+      // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
       // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
       // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
-      if (ipcInFlightChatThreadIdRef.current !== threadId) {
+      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
         if (!kinds.has('tool_approval')) {
           setToolApprovalRequest(null);
         }
@@ -3292,7 +3345,9 @@ function AppMainWorkspaceInner() {
       resendIdx !== null ? inlineResendSegments : composerSegments;
     // info 发送兜底（前置于 wire text 生成）：非多模态模型剥离图片 segment 并提示
     // info（防静默丢图无感知；content 与 parts 双侧一致剥离，防 @relPath 残留误导模型）
-    const effectiveModelIdEarly = (opts?.modelIdOverride ?? defaultModel).trim();
+    const effectiveModelIdEarly = (
+      opts?.modelIdOverride ?? currentThreadModelId ?? defaultModel
+    ).trim();
     if (effectiveModelIdEarly && !isModelVisionEnabled(effectiveModelIdEarly)) {
       const imageSegments = segments.filter(
         (s) => s.kind === 'file' && (s.imageMeta != null || isImagePath(s.path)),
@@ -3369,7 +3424,10 @@ function AppMainWorkspaceInner() {
     if (!text) {
       return;
     }
-    const effectiveModelId = (opts?.modelIdOverride ?? defaultModel).trim();
+    // info 发送模型解析：显式覆盖 > 会话记忆 > 全局默认（会话互不串扰）
+    const effectiveModelId = (
+      opts?.modelIdOverride ?? currentThreadModelId ?? defaultModel
+    ).trim();
     if (!effectiveModelId) {
       flashComposerAttachErr(t('app.noModelSelected'));
       return;
@@ -5806,7 +5864,7 @@ function AppMainWorkspaceInner() {
       followUpComposerPlaceholder,
       plusMenuOpen,
       modelPickerOpen,
-      modelPillLabel,
+      modelPillLabel: effectiveModelPillLabel,
       awaitingReply,
       resendFromUserIndex,
       composerGitBranchAnchorRef,
@@ -5843,7 +5901,7 @@ function AppMainWorkspaceInner() {
       followUpComposerPlaceholder,
       plusMenuOpen,
       modelPickerOpen,
-      modelPillLabel,
+      effectiveModelPillLabel,
       awaitingReply,
       resendFromUserIndex,
       composerGitBranchAnchorRef,
@@ -5905,7 +5963,8 @@ function AppMainWorkspaceInner() {
   /** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发（复用内联重发覆盖语义） */
   const onRetryFailedAssistant = useCallback(
     (assistantMessageIndex: number) => {
-      if (awaitingReply || ipcInFlightChatThreadIdRef.current) {
+      // info 任一线程仍有进行中流时禁止重试重发（与 chat:send 单飞语义一致）
+      if (awaitingReply || ipcInFlightChatThreadIdRef.current.size > 0) {
         return;
       }
       let userIdx = -1;
@@ -7774,8 +7833,9 @@ function AppMainWorkspaceInner() {
             modelPickerItems={modelPickerItems}
             modelPickerCatalogItems={modelPickerCatalogItems}
             onPickCatalogModel={onPickCatalogModel}
-            defaultModel={defaultModel}
-            onPickDefaultModel={onPickDefaultModel}
+            // info 模型选择器按会话显示与写入：会话覆盖优先，缺省回落全局默认
+            defaultModel={currentThreadModelId || defaultModel}
+            onPickDefaultModel={handleSelectThreadModel}
             handleOpenSettingsModels={handleOpenSettingsModels}
             thinkingByModelId={thinkingByModelId}
             setThinkingByModelId={setThinkingByModelId}
