@@ -343,6 +343,16 @@ export class IdeAsyncJobManagerCore {
     return running < this.opts.maxRunningJobs;
   }
 
+  /** 查询线程是否有运行中任务：出队齐活判定的阻塞源之一 */
+  hasRunningJobsForThread(threadId: string): boolean {
+    for (const job of this.jobs.values()) {
+      if (job.threadId === threadId && job.status === 'running') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * 标记任务结果已被消费（模型经 job_status 显式读到完整结果）：
    * 挂起的自动投递一并移除，防模型二次收到相同输出后重跑已完成的命令

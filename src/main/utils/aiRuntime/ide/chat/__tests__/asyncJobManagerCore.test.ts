@@ -392,4 +392,25 @@ describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop�
     expect(delivered).toEqual([j1!.id]);
     mgr.dispose();
   });
+
+  it('hasRunningJobsForThread：仅统计该线程运行中任务', async () => {
+    const mgr = createManager();
+    mgr.register({
+      threadId: 't1',
+      label: 'a',
+      run: () => delay(60).then(() => 'A'),
+    });
+    mgr.register({
+      threadId: 't2',
+      label: 'b',
+      run: () => delay(60).then(() => 'B'),
+    });
+    expect(mgr.hasRunningJobsForThread('t1')).toBe(true);
+    expect(mgr.hasRunningJobsForThread('t2')).toBe(true);
+    expect(mgr.hasRunningJobsForThread('t3')).toBe(false);
+    // info 结算后不再视为运行中
+    await delay(90);
+    expect(mgr.hasRunningJobsForThread('t1')).toBe(false);
+    mgr.dispose();
+  });
 });

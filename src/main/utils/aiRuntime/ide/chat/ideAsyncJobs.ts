@@ -264,6 +264,16 @@ export function cancelIdeAsyncJobsForThread(
   return manager?.cancelAllForThread(threadId, reason) ?? 0;
 }
 
+/** 查询线程是否有运行中后台任务（出队齐活判定阻塞源；未装配时视为无） */
+export function hasRunningAsyncJobsForThread(threadId: string): boolean {
+  return manager?.hasRunningJobsForThread(threadId) ?? false;
+}
+
+/** 查询线程是否有待派发后续轮（含 steer）或在途派发泵（出队齐活判定阻塞源） */
+export function hasPendingFollowUps(threadId: string): boolean {
+  return (followUpQueue.get(threadId)?.length ?? 0) > 0 || pumpBusy.has(threadId);
+}
+
 /** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次）+ 收敛管理器侧待投递 */
 export function dropFollowUpsForThread(threadId: string): void {
   followUpQueue.delete(threadId);

@@ -1,5 +1,6 @@
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { AgentSessionSnapshot, AgentUserInputRequest } from '../types/agentSessionTypes';
+import type { IdeChatQueueItem } from '../types/queueTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -296,6 +297,26 @@ type ChatStreamPayloadCore =
 			type: 'team_session_sync';
 			/** 主进程最新团队快照（提案挂起时推送；渲染层按 pendingProposalId 漂移检测消费） */
 			teamSession?: Record<string, unknown> | null;
+	  }
+	| {
+			threadId: string;
+			type: 'queue_flushed';
+			/** 被终止/意外错误释放的待发送条目（FIFO 顺序，渲染层合并回填草稿） */
+			items: IdeChatQueueItem[];
+	  }
+	| {
+			threadId: string;
+			type: 'queue_update';
+			/** 该会话全量待发送队列（替换语义） */
+			queue: IdeChatQueueItem[];
+			/** 会话级暂停标记 */
+			paused: boolean;
+	  }
+	| {
+			threadId: string;
+			type: 'queue_item_failed';
+			/** 派发失败并被移出队列的条目（渲染层回填/提示用） */
+			item: IdeChatQueueItem;
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;

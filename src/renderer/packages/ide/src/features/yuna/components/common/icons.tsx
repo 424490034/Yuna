@@ -409,6 +409,49 @@ export function IconTrash({ className }: { className?: string }) {
 	);
 }
 
+/** 拖拽排序手柄（竖排六点） */
+export function IconGripVertical({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+			<circle cx="9" cy="5.5" r="1.5" />
+			<circle cx="15" cy="5.5" r="1.5" />
+			<circle cx="9" cy="12" r="1.5" />
+			<circle cx="15" cy="12" r="1.5" />
+			<circle cx="9" cy="18.5" r="1.5" />
+			<circle cx="15" cy="18.5" r="1.5" />
+		</svg>
+	);
+}
+
+/** 发送（纸飞机） */
+export function IconSend({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			<path d="M22 2 11 13" />
+			<path d="M22 2 15 22l-4-9-9-4 20-7z" />
+		</svg>
+	);
+}
+
+/** 暂停（双竖条） */
+export function IconPause({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+			<rect x="6.5" y="5" width="3.5" height="14" rx="1" />
+			<rect x="14" y="5" width="3.5" height="14" rx="1" />
+		</svg>
+	);
+}
+
+/** 恢复（播放三角） */
+export function IconPlay({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+			<path d="M7 5.5 19 12 7 18.5z" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 export function IconCheckCircle({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

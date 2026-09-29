@@ -25,6 +25,7 @@ import {
 	type AgentTodoItem,
 	type BottomTodoLayoutMode,
 } from './AgentBottomTodoPanel';
+import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
 import { ChatComposer } from './ChatComposer';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
@@ -61,10 +62,15 @@ import {
 	type MeasuredTurnFocusRow,
 	type TurnFocusRow,
 } from '../../utils/agentTurnFocus';
-import { useAppShellGitFiles, useAppShellGitMeta } from '../shell/appShellContexts';
+import {
+	useAppShellChromeCore,
+	useAppShellGitFiles,
+	useAppShellGitMeta,
+} from '../shell/appShellContexts';
 import { userMessageToSegments, type ComposerSegment } from '../../utils/composerSegments';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
 import type { WizardPending } from '../../hooks/useWizardPending';
+import { useBottomQueuePanel } from '../../hooks/useBottomQueuePanel';
 import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
@@ -592,6 +598,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	if (import.meta.env.DEV) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
+	const { shell: appShell } = useAppShellChromeCore();
 	const { gitStatusOk } = useAppShellGitMeta();
 	const { gitChangedPaths: _gitChangedPaths, diffPreviews: _diffPreviews } = useAppShellGitFiles();
 	// useDeferredValue：git 状态/diff 批量更新时，React 优先处理用户输入（打字、拖窗），
@@ -694,6 +701,20 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			setBottomTodoLockedMode(null);
 		}
 	}, [expandBottomTodoLocked]);
+
+	/**
+	 * 底部待发送队列面板：合并队列数据（usePendingQueue）与折叠/展开/退场状态机。
+	 * 与 TODO 面板共享贴底 ref，切换会话时按 conversationRenderKey 复位展开态。
+	 */
+	const bottomQueuePanel = useBottomQueuePanel({
+		shell: appShell,
+		threadId: currentId,
+		atBottomRef: bottomTodoAtBottomRef,
+		scrollMessagesToBottom,
+		conversationRenderKey,
+		composerSegments,
+		setComposerSegments,
+	});
 
 	/**
 	 * 「全局最新 TODO」：流式中以 live blocks 为准；否则反向遍历 displayMessages
@@ -2458,6 +2479,23 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onToggle={toggleBottomTodoCollapsed}
 					layoutMode={bottomTodoLockedMode ?? 'overlay'}
 					isLeaving={bottomTodoLeaving}
+				/>
+			) : null}
+			{hasConversation && bottomQueuePanel.visible ? (
+				<AgentBottomQueuePanel
+					t={t}
+					items={bottomQueuePanel.items}
+					paused={bottomQueuePanel.paused}
+					isCollapsed={bottomQueuePanel.isCollapsed}
+					onToggle={bottomQueuePanel.onToggle}
+					layoutMode={bottomQueuePanel.layoutMode}
+					isLeaving={bottomQueuePanel.isLeaving}
+					busyKey={bottomQueuePanel.busyKey}
+					onEdit={bottomQueuePanel.onEdit}
+					onRemove={bottomQueuePanel.onRemove}
+					onReorder={bottomQueuePanel.onReorder}
+					onTerminateAndSend={bottomQueuePanel.onTerminateAndSend}
+					onTogglePause={bottomQueuePanel.onTogglePause}
 				/>
 			) : null}
 			{hasConversation || !isEditorRail ? (

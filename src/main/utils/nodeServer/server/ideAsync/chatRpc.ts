@@ -184,9 +184,21 @@ import {
   dropFollowUpsForThread,
   enqueueFollowUpAndWaitIdle,
   fireSteer,
+  hasPendingFollowUps,
+  hasRunningAsyncJobsForThread,
   initIdeAsyncJobs,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
+// info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
+import {
+  enqueueItem,
+  reconcileOnLoad,
+  removeItem,
+  reorderItems,
+  takeItem,
+  takeQueued,
+  type IdeChatQueueItem,
+} from '../../../aiRuntime/ide/chat/ideChatQueue';
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -344,6 +356,10 @@ interface IdeChatSnapshot {
   subAgentTasks: Record<string, unknown>;
   /** 每线程挂起交互门记录（threadId → 门记录列表；SP-1 重启续跑数据源） */
   pendingInteractions: Record<string, PendingGateRecord[]>;
+  /** 每线程消息等待队列（主进程权威；FIFO 待派发用户消息） */
+  pendingQueues: Record<string, IdeChatQueueItem[]>;
+  /** 会话级队列暂停标记（true=暂停自动出队；缺省未暂停） */
+  pausedQueueThreads?: Record<string, boolean>;
 }
 
 /** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
@@ -375,6 +391,8 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   skillToolState: {},
   subAgentTasks: {},
   pendingInteractions: {},
+  pendingQueues: {},
+  pausedQueueThreads: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -432,6 +450,8 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
         ? raw.subAgentTasks
         : EMPTY_SNAPSHOT().subAgentTasks,
     pendingInteractions: normalizePendingInteractionsMap(raw?.pendingInteractions),
+    pendingQueues: normalizeQueueMap(raw?.pendingQueues),
+    pausedQueueThreads: normalizePausedMap(raw?.pausedQueueThreads),
   };
   // info 启动对账：孤儿线程键删除 + 无活 waiter 的门标记恢复态（SP-1 重启恢复）
   reconcilePendingInteractions(
@@ -440,6 +460,9 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     (threadId) =>
       new Set(listPendingInteractionsForThread(threadId).map((item) => item.id)),
   );
+  // info 队列重启对账：dispatching/promoted 归位 queued（已落库的丢弃），随后触发空闲排空
+  reconcileQueuesOnLoad(snapshot);
+  scheduleBootQueueDrain();
   // info 存量迁移：无 workspaceRoot 归属的旧线程回填当前工作区根（线程按工作区
   // scope 归属），避免升级后旧会话在每个项目下重复出现；迁移仅在字段缺失时执行一次
   if (snapshot.threads.some((t) => t.workspaceRoot === undefined)) {
@@ -494,6 +517,123 @@ function normalizeMessageMap(
     }
   }
   return out;
+}
+
+/** 队列项形状归一化（脏数据防御）：缺 id 或正文与 parts 皆空的条目剔除 */
+function normalizeQueueItem(raw: unknown): IdeChatQueueItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const id = typeof rec.id === 'string' ? rec.id : '';
+  const text = typeof rec.text === 'string' ? rec.text : '';
+  const parts =
+    Array.isArray(rec.parts) && rec.parts.length > 0 ? rec.parts : undefined;
+  // info 正文与 parts 皆空无派发意义，剔除防幽灵条目
+  if (!id || (!text && !parts)) {
+    return null;
+  }
+  const status =
+    rec.status === 'dispatching' || rec.status === 'promoted'
+      ? rec.status
+      : 'queued';
+  return {
+    id,
+    createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : 0,
+    status,
+    text,
+    ...(parts ? { parts } : {}),
+    ...(typeof rec.mode === 'string' ? { mode: rec.mode } : {}),
+    ...(typeof rec.modelId === 'string' ? { modelId: rec.modelId } : {}),
+    ...(rec.planExecute !== undefined ? { planExecute: rec.planExecute } : {}),
+  };
+}
+
+/** 队列表形状归一化（脏数据防御）：非数组键剔除、空队列不保留键 */
+function normalizeQueueMap(
+  raw: unknown,
+): Record<string, IdeChatQueueItem[]> {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const out: Record<string, IdeChatQueueItem[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(value)) {
+      continue;
+    }
+    const items: IdeChatQueueItem[] = [];
+    for (const entry of value) {
+      const item = normalizeQueueItem(entry);
+      if (item) {
+        items.push(item);
+      }
+    }
+    if (items.length > 0) {
+      out[key] = items;
+    }
+  }
+  return out;
+}
+
+/** 暂停标记表形状归一化（脏数据防御）：仅保留 true 条目 */
+function normalizePausedMap(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value === true) {
+      out[key] = true;
+    }
+  }
+  return out;
+}
+
+/** 判定线程最近一条用户消息是否与队列项等值（重启对账防重复派发） */
+function hasEqualTailUserMessage(
+  messages: IdeChatMessage[] | undefined,
+  item: IdeChatQueueItem,
+): boolean {
+  const list = messages ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i];
+    if (!message || message.role !== 'user') {
+      continue;
+    }
+    return (
+      message.content === item.text &&
+      JSON.stringify(message.parts ?? null) === JSON.stringify(item.parts ?? null)
+    );
+  }
+  return false;
+}
+
+/** 队列重启对账：已删线程残留丢弃、盾位归位 queued、尾部已落库条目丢弃（空队列删键） */
+function reconcileQueuesOnLoad(snapshot: IdeChatSnapshot): void {
+  const liveThreadIds = new Set(snapshot.threads.map((t) => t.id));
+  for (const [threadId, queue] of Object.entries(snapshot.pendingQueues)) {
+    // info 已删线程的残留队列直接丢弃（防启动后对幽灵线程派发、防存储泄漏）
+    if (!liveThreadIds.has(threadId)) {
+      delete snapshot.pendingQueues[threadId];
+      continue;
+    }
+    const reconciled = reconcileOnLoad(queue, (item) =>
+      hasEqualTailUserMessage(snapshot.messages[threadId], item),
+    );
+    if (reconciled.length > 0) {
+      snapshot.pendingQueues[threadId] = reconciled;
+    } else {
+      delete snapshot.pendingQueues[threadId];
+    }
+  }
+  // info 同步清掉已删线程的暂停标记
+  if (snapshot.pausedQueueThreads) {
+    for (const threadId of Object.keys(snapshot.pausedQueueThreads)) {
+      if (!liveThreadIds.has(threadId)) {
+        delete snapshot.pausedQueueThreads[threadId];
+      }
+    }
+  }
 }
 
 /** 读取快照（内存权威：返回缓存引用，调用方读-改-写回写不丢更新） */
@@ -1416,6 +1556,8 @@ function dispatchTeamTurn(
         }
         writeSnapshot(next);
       }
+      // info 团队回合结束触发队列出队：与单 agent onSettled 同语义
+      scheduleQueueDrain(threadId);
     },
   });
 }
@@ -1617,8 +1759,196 @@ initIdeAsyncJobs({
       status: info.status,
       label: info.label,
     });
+    // info 任务结算后尝试出队：延迟一拍让结果投递先进后续轮队列（后续轮须先于用户队列派发）
+    scheduleQueueDrain(info.threadId);
   },
 });
+
+/**
+ * 消息等待队列编排（主进程权威）：齐活判定 + 出队派发 + 事件推送。
+ * 队列数据落快照 pendingQueues，纯逻辑在 ideChatQueue.ts。
+ */
+
+/** 回合中止时队列处置策略：flush=全量回填输入框；keep-head=保留队列、结算后续发队首 */
+type QueueAbortPolicy = 'flush' | 'keep-head';
+
+/** 每线程待生效的中止策略（终止并发送置 keep-head；onSettled 消费后立即清除） */
+const queueAbortPolicyByThread = new Map<string, QueueAbortPolicy>();
+
+/** 判定线程是否有活跃子 Agent 任务（running/waiting_input；与 agent:wait 同口径） */
+function hasActiveSubAgentTaskForThread(threadId: string): boolean {
+  return listSubAgentSnapshotViews(threadId).some(
+    (view) => view.status === 'running' || view.status === 'waiting_input',
+  );
+}
+
+/** 判定线程是否完全空闲（最严齐活：出队唯一放行条件；默认拒绝） */
+function isThreadFullyIdle(threadId: string): boolean {
+  // info 对话轮 / 团队会话运行中
+  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    return false;
+  }
+  // info 运行中后台任务未结算
+  if (hasRunningAsyncJobsForThread(threadId)) {
+    return false;
+  }
+  // info 待派发后续轮（含 steer）或在途派发泵：后续轮须先于用户队列出队
+  if (hasPendingFollowUps(threadId)) {
+    return false;
+  }
+  // info 活跃子 Agent 任务
+  if (hasActiveSubAgentTaskForThread(threadId)) {
+    return false;
+  }
+  // info 挂起交互门（活 waiter + 快照恢复态门）：等用户响应期间不出队
+  const snapshot = readSnapshot();
+  const gates = mergePendingInteractionSources(
+    listPendingInteractionsForThread(threadId),
+    snapshot.pendingInteractions[threadId] ?? [],
+  );
+  if (gates.length > 0) {
+    return false;
+  }
+  // info 会话快照条目仍处运行 / 待输入态
+  const sessionStatus = snapshot.agentSessions[threadId]?.status;
+  if (sessionStatus === 'running' || sessionStatus === 'waiting_input') {
+    return false;
+  }
+  return true;
+}
+
+/** 推送线程队列全量快照事件（入队 / 出队 / 失败变更后） */
+function pushQueueUpdate(yunaWinId: string, threadId: string): void {
+  const snapshot = readSnapshot();
+  pushIdeChatEvent(yunaWinId, {
+    type: 'queue_update',
+    threadId,
+    queue: snapshot.pendingQueues[threadId] ?? [],
+    paused: snapshot.pausedQueueThreads?.[threadId] === true,
+  });
+}
+
+/**
+ * 触发出队：延迟一拍避让 onSettled 同步摘除 runningTurns 的时序；
+ * 若仍处「运行态未摘除」（记忆抽取等异步收尾可能延迟 finally 摘除）则有限次重试，防队首滞留。
+ */
+function scheduleQueueDrain(threadId: string, attempt = 0): void {
+  setTimeout(() => {
+    const queue = readSnapshot().pendingQueues[threadId];
+    if (!queue || queue.length === 0 || queue[0].status === 'dispatching') {
+      return;
+    }
+    if (readSnapshot().pausedQueueThreads?.[threadId] === true) {
+      return;
+    }
+    if (isThreadFullyIdle(threadId)) {
+      attemptDrain(threadId);
+      return;
+    }
+    // info 仅对「运行态尚未摘除」重试：其余阻塞源（后台任务/后续轮/子 Agent/门）均有各自触发
+    if (attempt < 20 && (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId))) {
+      scheduleQueueDrain(threadId, attempt + 1);
+    }
+  }, attempt === 0 ? 0 : 250);
+}
+
+/** 启动自动排空：快照就绪后对每个有待发队列的线程尝试一次出队 */
+function scheduleBootQueueDrain(): void {
+  setImmediate(() => {
+    for (const threadId of Object.keys(readSnapshot().pendingQueues)) {
+      attemptDrain(threadId);
+    }
+  });
+}
+
+/**
+ * 尝试派发队首队列项（单一幂等入口）：
+ * 空 / 暂停 / 队首 dispatching / 非齐活即早退；同步置盾 → startChatSend；
+ * 成功移除队首并推 queue_update，失败移除并推 queue_item_failed。
+ */
+function attemptDrain(threadId: string): void {
+  if (!threadId) {
+    return;
+  }
+  const snapshot = readSnapshot();
+  if (snapshot.pausedQueueThreads?.[threadId] === true) {
+    return;
+  }
+  const queue = snapshot.pendingQueues[threadId] ?? [];
+  const head = queue[0];
+  if (!head || head.status === 'dispatching') {
+    return;
+  }
+  if (!isThreadFullyIdle(threadId)) {
+    return;
+  }
+  // info 同步置盾：单线程事件循环下并发触发第二次进入即早退
+  head.status = 'dispatching';
+  writeSnapshot(snapshot);
+  const winId = readThreadWin(threadId);
+  pushQueueUpdate(winId, threadId);
+  const result = startChatSend(winId, {
+    threadId,
+    text: head.text,
+    ...(head.parts ? { parts: head.parts } : {}),
+    ...(head.mode ? { mode: head.mode } : {}),
+    ...(head.modelId ? { modelId: head.modelId } : {}),
+    ...(head.planExecute ? { planExecute: head.planExecute } : {}),
+  });
+  const next = readSnapshot();
+  const list = next.pendingQueues[threadId] ?? [];
+  const remaining = list.filter((entry) => entry.id !== head.id);
+  if (result.ok) {
+    if (remaining.length > 0) {
+      next.pendingQueues[threadId] = remaining;
+    } else {
+      delete next.pendingQueues[threadId];
+    }
+    writeSnapshot(next);
+    pushQueueUpdate(winId, threadId);
+    return;
+  }
+  // info 派发失败：移出队首并推失败事件（渲染层回填 + toast，防丢内容）
+  const failed = list.find((entry) => entry.id === head.id) ?? head;
+  if (remaining.length > 0) {
+    next.pendingQueues[threadId] = remaining;
+  } else {
+    delete next.pendingQueues[threadId];
+  }
+  writeSnapshot(next);
+  pushQueueUpdate(winId, threadId);
+  pushIdeChatEvent(winId, {
+    type: 'queue_item_failed',
+    threadId,
+    item: failed,
+  });
+}
+
+/**
+ * 普通终止/意外失败：取出全部等待项（保留 dispatching 盾）→ 清空队列 →
+ * 推 queue_flushed 交渲染层合并回输入框（队列在前、当前草稿在后）。
+ */
+function flushQueueToComposer(threadId: string): void {
+  const snapshot = readSnapshot();
+  const taken = takeQueued(snapshot.pendingQueues[threadId] ?? []);
+  // info 无可回填项时零副作用（不推空事件）
+  if (taken.items.length === 0) {
+    return;
+  }
+  if (taken.list.length > 0) {
+    snapshot.pendingQueues[threadId] = taken.list;
+  } else {
+    delete snapshot.pendingQueues[threadId];
+  }
+  writeSnapshot(snapshot);
+  const winId = readThreadWin(threadId);
+  pushQueueUpdate(winId, threadId);
+  pushIdeChatEvent(winId, {
+    type: 'queue_flushed',
+    threadId,
+    items: taken.items,
+  });
+}
 
 /**
  * goal 续跑守卫判定（PAR-53 守卫链）：线程挂 enabled active goal + 非 busy + 无 pending 用户输入
@@ -1837,10 +2167,23 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
+      // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合
+      const abortPolicy = queueAbortPolicyByThread.get(threadId) ?? 'flush';
+      queueAbortPolicyByThread.delete(threadId);
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
         scheduleGoalContinuationTurn(yunaWinId, threadId);
+        // info 干净结束触发队列出队：延迟一拍等 runningTurns 摘除后再评估齐活
+        scheduleQueueDrain(threadId);
+        return;
       }
+      // info 中止/失败：flush=全量回填输入框，keep-head=保留队列续发队首
+      if (abortPolicy === 'keep-head') {
+        // info 终止并发送队首：保留队列，回合结算后续排（队首仍在原位）
+        scheduleQueueDrain(threadId);
+        return;
+      }
+      flushQueueToComposer(threadId);
     },
     onCompactState: (state) => {
       // info 压缩基线与生效摘要文本持久化（跨轮复用缓存；仅更新压缩状态，不触发快照推送）
@@ -2756,6 +3099,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.memoryState[threadId];
       // info 联动清理挂起交互门记录（线程已删，残留门会在启动对账时复活为孤儿）
       delete snapshot.pendingInteractions[threadId];
+      // info 联动清理消息等待队列/暂停标记/中止策略（线程已删，残留会在启动对账时对幽灵线程派发）
+      delete snapshot.pendingQueues[threadId];
+      if (snapshot.pausedQueueThreads) {
+        delete snapshot.pausedQueueThreads[threadId];
+      }
+      queueAbortPolicyByThread.delete(threadId);
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
@@ -3041,9 +3390,224 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       return startChatSend(yunaWinId, payload);
     }
+    // info 入队消息等待队列（空闲即退化为直发；执行中留待齐活后自动排空）
+    case 'queue:enqueue': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const text = asString(payload.text);
+      const parts = asParts(payload.parts);
+      // info 正文与 parts 皆空无派发意义（与 chat:send 基础校验同口径）
+      if (!threadId || (!text.trim() && !parts)) {
+        return { ok: false, error: 'invalid-queue-enqueue-payload' };
+      }
+      const snapshot = readSnapshot();
+      if (!snapshot.threads.some((t) => t.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      const mode = asString(payload.mode);
+      const modelId = asString(payload.modelId);
+      const item: IdeChatQueueItem = {
+        id: randomUUID(),
+        createdAt: Date.now(),
+        status: 'queued',
+        text,
+        ...(parts ? { parts } : {}),
+        ...(mode ? { mode } : {}),
+        ...(modelId ? { modelId } : {}),
+        ...(payload.planExecute !== undefined
+          ? { planExecute: payload.planExecute }
+          : {}),
+      };
+      snapshot.pendingQueues[threadId] = enqueueItem(
+        snapshot.pendingQueues[threadId] ?? [],
+        item,
+      );
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      // info 空闲即直发（出队入口内部按齐活判定兜底）
+      attemptDrain(threadId);
+      return { ok: true, queue: readSnapshot().pendingQueues[threadId] ?? [] };
+    }
+    // info 查询线程消息等待队列（暂停标记随行）
+    case 'queue:list': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const snapshot = readSnapshot();
+      return {
+        ok: true,
+        queue: snapshot.pendingQueues[threadId] ?? [],
+        paused: snapshot.pausedQueueThreads?.[threadId] === true,
+      };
+    }
+    // info 队列拖拽重排：同集合校验 + dispatching 在场整体拒绝（防移动在飞队首）
+    case 'queue:reorder': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const orderedIds = Array.isArray(payload.orderedIds)
+        ? payload.orderedIds.filter((id): id is string => typeof id === 'string')
+        : null;
+      if (!threadId || !orderedIds) {
+        return { ok: false, error: 'invalid-reorder' };
+      }
+      const snapshot = readSnapshot();
+      const queue = snapshot.pendingQueues[threadId] ?? [];
+      // info dispatching 盾支持重排会破坏在飞队首语义，整体拒绝
+      if (queue.some((item) => item.status === 'dispatching')) {
+        return { ok: false, error: 'queue-dispatching' };
+      }
+      const reordered = reorderItems(queue, orderedIds);
+      if (!reordered) {
+        return { ok: false, error: 'invalid-reorder' };
+      }
+      if (reordered.length > 0) {
+        snapshot.pendingQueues[threadId] = reordered;
+      } else {
+        delete snapshot.pendingQueues[threadId];
+      }
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      return {
+        ok: true,
+        queue: reordered,
+        paused: snapshot.pausedQueueThreads?.[threadId] === true,
+      };
+    }
+    // info 删除队列项（dispatching 拒绝删除）
+    case 'queue:remove': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const itemId = asString(payload.itemId);
+      if (!threadId || !itemId) {
+        return { ok: false, error: 'invalid-remove-payload' };
+      }
+      const snapshot = readSnapshot();
+      const queue = snapshot.pendingQueues[threadId] ?? [];
+      const target = queue.find((item) => item.id === itemId);
+      // info 在飞项不可删除（归属当前回合）
+      if (target?.status === 'dispatching') {
+        return { ok: false, error: 'item-dispatching' };
+      }
+      const remaining = removeItem(queue, itemId);
+      if (remaining.length > 0) {
+        snapshot.pendingQueues[threadId] = remaining;
+      } else {
+        delete snapshot.pendingQueues[threadId];
+      }
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      return {
+        ok: true,
+        queue: remaining,
+        paused: snapshot.pausedQueueThreads?.[threadId] === true,
+      };
+    }
+    // info 原子取出队列项（编辑回填：立即移出 + 返回完整载荷）
+    case 'queue:take': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const itemId = asString(payload.itemId);
+      if (!threadId || !itemId) {
+        return { ok: false, error: 'invalid-take-payload' };
+      }
+      const snapshot = readSnapshot();
+      const taken = takeItem(snapshot.pendingQueues[threadId] ?? [], itemId);
+      if (!taken) {
+        return { ok: false, error: 'item-unavailable' };
+      }
+      if (taken.list.length > 0) {
+        snapshot.pendingQueues[threadId] = taken.list;
+      } else {
+        delete snapshot.pendingQueues[threadId];
+      }
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      return {
+        ok: true,
+        item: taken.item,
+        queue: taken.list,
+        paused: snapshot.pausedQueueThreads?.[threadId] === true,
+      };
+    }
+    // info 暂停自动出队（会话级 flag；暂停期间 attemptDrain 早退）
+    case 'queue:pause': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const snapshot = readSnapshot();
+      snapshot.pausedQueueThreads = {
+        ...(snapshot.pausedQueueThreads ?? {}),
+        [threadId]: true,
+      };
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      return {
+        ok: true,
+        queue: snapshot.pendingQueues[threadId] ?? [],
+        paused: true,
+      };
+    }
+    // info 恢复自动出队（清 flag + 立即尝试排空）
+    case 'queue:resume': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const snapshot = readSnapshot();
+      if (snapshot.pausedQueueThreads?.[threadId]) {
+        const next = { ...snapshot.pausedQueueThreads };
+        delete next[threadId];
+        snapshot.pausedQueueThreads = next;
+      }
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      // info 恢复即排空（齐活判定内部兜底，非齐活时早退）
+      attemptDrain(threadId);
+      return {
+        ok: true,
+        queue: snapshot.pendingQueues[threadId] ?? [],
+        paused: false,
+      };
+    }
+    // info 终止并发送队首：中止当前回合但保留队列，结算后 onSettled 以 keep-head 续发队首
+    case 'queue:terminateAndSendHead': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const head = (readSnapshot().pendingQueues[threadId] ?? [])[0];
+      // info 无队首或在飞队首：无「待发队首」语义
+      if (!head || head.status === 'dispatching') {
+        return { ok: false, error: 'no-head' };
+      }
+      rememberThreadWin(threadId, yunaWinId);
+      // info 有运行回合：置 keep-head 策略后中止，onSettled 结算保留队列再续发队首；
+      // info 无运行回合：不置策略（防残留），直接尝试排空队首
+      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+        queueAbortPolicyByThread.set(threadId, 'keep-head');
+        abortIdeChat(threadId);
+        abortTeamSessionIfRunning(threadId);
+      } else {
+        scheduleQueueDrain(threadId);
+      }
+      return {
+        ok: true,
+        queue: readSnapshot().pendingQueues[threadId] ?? [],
+        paused: readSnapshot().pausedQueueThreads?.[threadId] === true,
+      };
+    }
     // info 中止当前对话轮
     case 'chat:abort': {
       const threadId = asString(argAt(args, 0));
+      if (threadId) {
+        // info 显式默认：手动中止 → 全量回填队列（须在 abort 触发 onSettled 前置位）
+        queueAbortPolicyByThread.set(threadId, 'flush');
+      }
       abortIdeChat(threadId);
       // info 团队会话联动取消（无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);

@@ -17,6 +17,7 @@ import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { TeamSettings } from '../types/agentSettingsTypes';
 import { userMessageToSegments, type ComposerSegment } from '../utils/composerSegments';
 import { segmentsToParts, type UserMessagePart } from '../utils/messageParts';
+import { enqueueChatQueueItem } from '../utils/queueIpc';
 import {
 	applyLiveAgentChatPayload,
 	createEmptyLiveAgentBlocks,
@@ -458,14 +459,29 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const partsPayload =
 			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
 
-		// info steer 前置判定：本窗口持有该线程 in-flight 流且非 resend/team 时，用户消息并入「后续消息」队列：
-		// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（沿用通用 steer 语义）。
-		// info 此分支不清 planQuestion / 审批卡等挂起交互（当前轮仍在跑，门前置语义不受影响）
+		// info 执行中发送改走「每会话等待队列」：不打断当前回合，队列在齐活后按序自动派发。
+		// info 队列通道不可用时兜底沿用 steer 语义，保证功能不退化。
 		if (
 			rt.resendFromUserIndex === null &&
 			effectiveMode !== 'team' &&
 			rt.ipcInFlightChatThreadIdRef.current.has(targetThreadId)
 		) {
+			const enqueuedQueue = await enqueueChatQueueItem(rt.shell, {
+				threadId: targetThreadId,
+				text,
+				parts: partsPayload,
+				mode: effectiveMode,
+				modelId: effectiveModelId,
+				planExecute: opts?.planExecute,
+			});
+			if (enqueuedQueue) {
+				// info 入队成功：消息交由队列面板呈现，仅清空输入框，不乐观追加到消息流
+				rt.setComposerSegments([]);
+				return;
+			}
+			// info steer 兜底判定：本窗口持有该线程 in-flight 流且非 resend/team 时，用户消息并入「后续消息」队列：
+			// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（沿用通用 steer 语义）。
+			// info 此分支不清 planQuestion / 审批卡等挂起交互（当前轮仍在跑，门前置语义不受影响）
 			const steerResult = (await rt.shell.invoke('chat:steer', targetThreadId, text)) as
 				| { ok?: boolean; error?: string }
 				| undefined;
@@ -588,6 +604,21 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				if (sendResult?.error === 'aborted') {
 					void rt.loadMessages(targetThreadId);
 					return;
+				}
+				// info 竞态兜底：chat:send 报会话占用（本窗口 in-flight 判定漏判）时改走入队而非报错
+				if (sendResult?.error === 'chat-in-flight' || sendResult?.code === 'chat-in-flight') {
+					const enqueuedQueue = await enqueueChatQueueItem(rt.shell, {
+						threadId: targetThreadId,
+						text,
+						parts: partsPayload,
+						mode: effectiveMode,
+						modelId: effectiveModelId,
+						planExecute: opts?.planExecute,
+					});
+					if (enqueuedQueue) {
+						void rt.loadMessages(targetThreadId);
+						return;
+					}
 				}
 				// info 会话占用 / 会话不存在错误码：展示专属错误提示（error 缺失时兜底读取 code/message 信封）
 				rt.flashComposerAttachErr(chatSendErrorMessage(sendResult, rt.t));

@@ -7574,6 +7574,461 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: #94a3b8;
 }
 
+/* ===== 附着在 ChatComposer 上方的「待发送队列」浮动面板 (AgentBottomQueuePanel) ===== */
+/**
+ * 与 ref-bottom-todo-* 保持同一套动画/布局语言：短位移 + 微 blur 显形，
+ * 退场先标记 data-leaving 跑完 220ms 再真正 unmount；布局模式由父组件锁定。
+ * 颜色一律走主题变量（--void-*），随明暗主题自动切换。
+ */
+.ref-bottom-queue-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 6px;
+  animation: ref-bottom-queue-panel-enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: bottom center;
+}
+
+.ref-bottom-queue-panel[data-leaving='true'] {
+  animation: ref-bottom-queue-panel-leave 220ms cubic-bezier(0.32, 0, 0.67, 0) both;
+  pointer-events: none;
+}
+
+@keyframes ref-bottom-queue-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes ref-bottom-queue-panel-leave {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+    filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ref-bottom-queue-panel,
+  .ref-bottom-queue-panel[data-leaving='true'] {
+    animation: none !important;
+  }
+}
+
+.ref-bottom-queue-head {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  background: color-mix(in srgb, var(--void-bg-1) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
+  border-radius: 10px;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.ref-bottom-queue-head:hover {
+  background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
+  border-color: color-mix(in srgb, var(--void-border) 80%, transparent);
+  color: var(--void-fg-0);
+}
+
+/* 折叠/展开切换区（head 主体） */
+.ref-bottom-queue-head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 10px 0 0 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 会话级暂停/恢复按钮（head 右侧） */
+.ref-bottom-queue-head-pause {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--void-border-soft) 70%, transparent);
+  border-radius: 0 10px 10px 0;
+  color: var(--void-fg-2);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.ref-bottom-queue-head-pause:hover:not(:disabled) {
+  color: var(--void-fg-0);
+  background: color-mix(in srgb, var(--void-bg-2) 70%, transparent);
+}
+
+.ref-bottom-queue-head-pause:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ref-bottom-queue-head-icon {
+  flex-shrink: 0;
+  color: var(--void-accent);
+}
+
+.ref-bottom-queue-head-label {
+  flex: 1 1 auto;
+  text-align: left;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ref-bottom-queue-head-paused {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--void-border) 70%, transparent);
+  background: color-mix(in srgb, var(--void-bg-2) 82%, transparent);
+  color: var(--void-fg-2);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.ref-bottom-queue-head-chev {
+  flex-shrink: 0;
+  color: var(--void-fg-3);
+  transition: transform 0.18s var(--void-ease-out-expo);
+}
+
+.ref-bottom-queue-head-chev.is-open {
+  transform: rotate(180deg);
+  color: var(--void-fg-1);
+}
+
+/* 展开内容容器 */
+.ref-bottom-queue-list-frame {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--void-bg-1) 92%, transparent);
+  box-shadow: 0 18px 36px -28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  overflow: hidden;
+  animation: ref-bottom-queue-fade-in 0.18s var(--void-ease-out-expo);
+}
+
+/* pushup：与 head 拼接成同一卡片，list 占布局空间 */
+.ref-bottom-queue-list-frame[data-mode='pushup'] {
+  margin-bottom: 6px;
+}
+
+/* overlay：list 浮在 head 之上，不占布局空间 */
+.ref-bottom-queue-list-frame[data-mode='overlay'] {
+  margin-bottom: 8px;
+  z-index: 32;
+}
+
+.ref-bottom-queue-list-scroll {
+  display: flex;
+  flex-direction: column;
+  max-height: min(38vh, 320px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--void-scrollbar-thumb) transparent;
+}
+
+.ref-bottom-queue-list-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.ref-bottom-queue-list-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ref-bottom-queue-list-scroll::-webkit-scrollbar-thumb {
+  background: var(--void-scrollbar-thumb);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.ref-bottom-queue-list-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--void-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+.ref-bottom-queue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+  color: var(--void-fg-1);
+  border-top: 1px solid color-mix(in srgb, var(--void-border-soft) 55%, transparent);
+}
+
+.ref-bottom-queue-item:first-child {
+  border-top: none;
+}
+
+.ref-bottom-queue-item.is-dispatching {
+  color: var(--void-fg-3);
+}
+
+.ref-bottom-queue-item-index {
+  flex-shrink: 0;
+  min-width: 16px;
+  margin-top: 1px;
+  text-align: right;
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-bottom-queue-item.is-dispatching .ref-bottom-queue-item-index {
+  color: var(--void-accent);
+}
+
+.ref-bottom-queue-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-bottom-queue-item-text {
+  min-width: 0;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.ref-bottom-queue-item-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-bottom-queue-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 70%, transparent);
+  background: color-mix(in srgb, var(--void-bg-2) 82%, transparent);
+  color: var(--void-fg-2);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.ref-bottom-queue-item-status {
+  color: var(--void-accent);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+/* 拖拽排序手柄（行左侧） */
+.ref-bottom-queue-drag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  margin-top: 1px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--void-fg-3);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.55;
+  transition:
+    opacity 0.16s ease,
+    color 0.16s ease;
+}
+
+.ref-bottom-queue-drag:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--void-fg-1);
+}
+
+.ref-bottom-queue-drag:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+/* 拖拽中的行反馈 */
+.ref-bottom-queue-item.is-dragging {
+  opacity: 0.75;
+  background: color-mix(in srgb, var(--void-bg-2) 70%, transparent);
+}
+
+/* 行右侧操作按钮容器（编辑 / 终止并发送队首 / 删除） */
+.ref-bottom-queue-item-actions {
+  flex-shrink: 0;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.82;
+  transition: opacity 0.16s ease;
+}
+
+.ref-bottom-queue-item:hover .ref-bottom-queue-item-actions {
+  opacity: 1;
+}
+
+.ref-bottom-queue-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: var(--void-fg-2);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.ref-bottom-queue-action:hover:not(:disabled) {
+  color: var(--void-fg-0);
+  background: color-mix(in srgb, var(--void-bg-2) 80%, transparent);
+}
+
+.ref-bottom-queue-action[data-variant='send']:hover:not(:disabled) {
+  color: var(--void-accent);
+}
+
+.ref-bottom-queue-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 操作进行中的按钮转圈（loading） */
+.ref-bottom-queue-action-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--void-fg-3) 45%, transparent);
+  border-top-color: var(--void-accent);
+  animation: ref-bottom-queue-spin 0.7s linear infinite;
+}
+
+@keyframes ref-bottom-queue-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ref-bottom-queue-action-spinner {
+    animation-duration: 1.6s;
+  }
+}
+
+@keyframes ref-bottom-queue-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ===== 浅色主题覆盖：与 ref-bottom-todo-* 同款浅色处理，保证两个底部面板在浅色下观感一致 ===== */
+:root[data-color-scheme='light'] .ref-bottom-queue-head {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #334155;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head:hover {
+  background: rgba(241, 245, 249, 0.96);
+  border-color: rgba(148, 163, 184, 0.42);
+  color: #0f172a;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head-pause {
+  border-left-color: rgba(148, 163, 184, 0.28);
+  color: #64748b;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head-pause:hover:not(:disabled) {
+  background: rgba(241, 245, 249, 0.92);
+  color: #0f172a;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head-paused {
+  border-color: rgba(148, 163, 184, 0.32);
+  background: rgba(241, 245, 249, 0.92);
+  color: #475569;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-list-frame {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(148, 163, 184, 0.32);
+  box-shadow: 0 18px 36px -28px rgba(15, 23, 42, 0.18);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-item {
+  color: #334155;
+  border-top-color: rgba(148, 163, 184, 0.22);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-item.is-dispatching {
+  color: #94a3b8;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-item.is-dragging {
+  background: rgba(241, 245, 249, 0.72);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-chip {
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(241, 245, 249, 0.92);
+  color: #475569;
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-action:hover:not(:disabled) {
+  background: rgba(241, 245, 249, 0.92);
+  color: #0f172a;
+}
+
 .ref-capsule {
   background: linear-gradient(
     165deg,
