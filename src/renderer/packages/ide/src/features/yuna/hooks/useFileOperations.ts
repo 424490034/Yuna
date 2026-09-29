@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type Dispatch, type MutableRefO
 import { tabIdFromPath, type EditorTab } from '../components/editor/EditorTabBar';
 import { initialMarkdownViewForTab } from '../utils/editorMarkdownView';
 import { deriveOriginalContentFromUnifiedDiff } from '../utils/editorInlineDiff';
-import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
+import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
 import {
 	displayNameFor,
@@ -35,8 +35,6 @@ export type CloseDirtyConfirmState = {
 	closeDirtySaveFirst: boolean;
 };
 
-type DiffPreview = { diff: string; isBinary: boolean; additions: number; deletions: number };
-
 export type UseFileOperationsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	t: TFunction;
@@ -48,8 +46,6 @@ export type UseFileOperationsParams = {
 	/** editor surface 独立窗口（文件菜单走窗口级隔离语义：跨项目开新窗/聚焦） */
 	isEditorSurface: boolean;
 	currentId: string | null;
-	gitChangedPaths: string[];
-	gitStatusOk: boolean;
 	refreshGit: () => void | Promise<unknown>;
 	refreshThreads: () => void | Promise<unknown>;
 	clearWorkspaceConversationState: () => void;
@@ -107,8 +103,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setLayoutMode,
 		isEditorSurface,
 		currentId,
-		gitChangedPaths,
-		gitStatusOk,
 		refreshGit,
 		refreshThreads,
 		clearWorkspaceConversationState,
@@ -219,7 +213,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					: undefined;
 			const sourceDiff = typeof options?.diff === 'string' ? options.diff.trim() : '';
 			const sourceAllowsReviewActions = options?.allowReviewActions === true;
-			const isGitChanged = gitChangedPaths.some((path) => workspaceRelPathsEqual(path, normalizedRel));
 
 			let previewDiff = sourceDiff;
 			let originalContent = previewDiff ? await deriveOriginalContentFromUnifiedDiff(content, previewDiff) : null;
@@ -250,30 +243,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				}
 			}
 
-			if ((!previewDiff || !originalContent) && gitStatusOk && isGitChanged) {
-				try {
-					const fullDiffResult = (await shell.invoke('git:diffPreview', {
-						relPath: normalizedRel,
-						full: true,
-					})) as
-						| { ok: true; preview: DiffPreview }
-						| { ok: false; error?: string };
-					if (fullDiffResult.ok && fullDiffResult.preview && !fullDiffResult.preview.isBinary) {
-						const gitPreviewDiff = String(fullDiffResult.preview.diff ?? '').trim();
-						if (gitPreviewDiff) {
-							const gitOriginal = await deriveOriginalContentFromUnifiedDiff(content, gitPreviewDiff);
-							if (gitOriginal !== null) {
-								previewDiff = gitPreviewDiff;
-								originalContent = gitOriginal;
-								reviewMode = 'readonly';
-							}
-						}
-					}
-				} catch {
-					/* ignore */
-				}
-			}
-
 			if (!previewDiff || originalContent === null) {
 				return null;
 			}
@@ -287,7 +256,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				reviewMode,
 			};
 		},
-		[currentId, gitChangedPaths, gitStatusOk, shell]
+		[currentId, shell]
 	);
 
 	// 激活 tab 的 folder 键：主项目 tab 无 rootKey 字段（旧数据兼容），参考项目 tab 携带
@@ -472,11 +441,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setSaveToastKey((k) => k + 1);
 			setSaveToastVisible(true);
 			setTimeout(() => setSaveToastVisible(false), 1900);
-			// info 参考项目文件不参与 git 与 agent diff，主项目保持原刷新语义
+			// info 保存后仅刷新 git 状态：不再重算并写回 inline diff，
+			// info 避免有未提交变更的文件在保存后被强制翻回只读 diff（只读与 dirty/保存解耦）
 			if (activeRootKey === MAIN_ROOT_KEY) {
 				await refreshGit();
-				const inlineDiff = await resolveEditorInlineDiff(filePath.trim(), contentToWrite);
-				setEditorInlineDiffState(filePath.trim(), inlineDiff);
 			} else {
 				setEditorInlineDiffState(fileIdFor(activeRootKey, filePath.trim()), null);
 			}
@@ -496,7 +464,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setSaveToastKey,
 		setSaveToastVisible,
 		refreshGit,
-		resolveEditorInlineDiff,
 		setEditorInlineDiffState,
 	]);
 
@@ -673,7 +640,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					if (holderGroups.length === 1) {
 						// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 						onTabClosed?.(tabId);
-						setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+						// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
+						setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 						setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 					}
 					return;
@@ -686,7 +654,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (holderGroups.length === 1) {
 					// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 					onTabClosed?.(tabId);
-					setOpenTabs(openTabs.filter((t2) => t2.id !== tabId));
+					// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
+					setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 					setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 				}
 				if (nextTab) {
@@ -721,7 +690,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
 			// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 			onTabClosed?.(tabId);
-			setOpenTabs(nextTabs);
+			// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
+			setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 			setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
 
 			if (tabId !== activeTabId) {

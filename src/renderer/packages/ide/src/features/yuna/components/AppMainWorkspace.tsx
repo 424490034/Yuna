@@ -152,6 +152,14 @@ function safeHostFromUrl(url: string): string {
   }
 }
 import { isPlanMdPath } from '../utils/planExecutedKey';
+import { isEditorGroupsAllEmpty } from '../utils/editorGroupEmptiness';
+import {
+  pickCloseAllTargets,
+  pickCloseOthersTargets,
+  pickCloseSavedTargets,
+  pickCloseToTheRightTargets,
+  pickCloseUnmodifiedTargets,
+} from '../utils/editorBatchCloseTargets';
 import { useSettings } from '../hooks/useSettings';
 import { usePlanSystem } from '../hooks/usePlanSystem';
 import {
@@ -3801,8 +3809,6 @@ function AppMainWorkspaceInner() {
     setLayoutMode,
     isEditorSurface,
     currentId,
-    gitChangedPaths,
-    gitStatusOk,
     refreshGit,
     refreshThreads,
     clearWorkspaceConversationState,
@@ -6583,6 +6589,41 @@ function AppMainWorkspaceInner() {
     [onCloseTab],
   );
 
+  /**
+   * 组内批量关闭统一入口：按 targetIds 逐个走关闭链
+   * 走链而非组服务批量改状态，才能同步完成脏确认、tab 池清理、共享模型释放与最近关闭记录
+   * 脏 tab 仅首个弹确认（确认弹窗为单槽），其余脏 tab 保持打开交由用户逐个处理
+   */
+  const closeTabsInGroupViaCloseChain = useCallback(
+    (groupId: string, targetIds: readonly string[]) => {
+      if (targetIds.length === 0) {
+        return;
+      }
+      let dirtyPrompted = false;
+      for (const tid of targetIds) {
+        const tab = openTabs.find((t2) => t2.id === tid);
+        const isDirty = tab ? tab.dirty || typeof tab.draft === 'string' : false;
+        if (isDirty) {
+          if (dirtyPrompted) {
+            continue;
+          }
+          dirtyPrompted = true;
+        }
+        onCloseTabInGroup(groupId, tid);
+      }
+    },
+    [onCloseTabInGroup, openTabs],
+  );
+
+  /** tab 脏判定（池中缺失的记录视为脏，避免误关未登记的编辑器） */
+  const isTabDirty = useCallback(
+    (tabId: string) => {
+      const tab = openTabs.find((t2) => t2.id === tabId);
+      return tab ? tab.dirty || typeof tab.draft === 'string' : true;
+    },
+    [openTabs],
+  );
+
   /** 右键菜单动作分发：Close 系/拆分/复制路径/保持打开落具体命令 */
   const onTabDropAction = useCallback(
     (
@@ -6625,26 +6666,38 @@ function AppMainWorkspaceInner() {
         case 'close':
           onCloseTabInGroup(groupId, tabId);
           break;
-        case 'closeOthers':
-          groupsApi.closeOtherEditorsInGroup(groupId, tabId);
-          break;
-        case 'closeToTheRight':
-          groupsApi.closeEditorsToTheRightInGroup(groupId, tabId);
-          break;
-        case 'closeAll':
-          groupsApi.closeAllEditorsInGroup(groupId);
-          break;
-        case 'closeSaved':
-          // 逐个关闭组内干净 tab（脏 tab 保留走确认链路由用户逐个处理）
-          for (const g of groupsApi.groups.filter((x) => x.id === groupId)) {
-            for (const tid of g.tabIds) {
-              const tab = openTabs.find((t2) => t2.id === tid);
-              if (tab && !tab.dirty && typeof tab.draft !== 'string' && tid !== tabId) {
-                onCloseTabInGroup(groupId, tid);
-              }
-            }
+        case 'closeOthers': {
+          // 关闭其他：保留右键目标与 pinned
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseOthersTargets(g, tabId));
           }
           break;
+        }
+        case 'closeToTheRight': {
+          // 关闭右侧：保留锚点左侧与 pinned
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseToTheRightTargets(g, tabId));
+          }
+          break;
+        }
+        case 'closeAll': {
+          // 关闭全部：保留 pinned，其余走关闭链
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseAllTargets(g));
+          }
+          break;
+        }
+        case 'closeSaved': {
+          // 关闭已保存：仅干净 tab（脏与 pinned 保留）
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseSavedTargets(g, isTabDirty));
+          }
+          break;
+        }
         case 'splitRight':
           groupsApi.addGroup(groupId, 'right', { copy: true });
           break;
@@ -6680,7 +6733,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
@@ -6749,23 +6802,27 @@ function AppMainWorkspaceInner() {
   /** 组内全部关闭（脏确认链路）：干净 tab 全关，脏 tab 仅首个触发确认（确认弹窗为单槽，多脏逐个处理防覆盖） */
   const closeAllInGroupViaCloseChain = useCallback(
     (groupId: string) => {
-      const group = editorGroupsApi.getGroup(groupId);
-      const tabIds = [...(group?.tabIds ?? [])];
-      let dirtyPrompted = false;
-      for (const tid of tabIds) {
-        const tb = openTabs.find((x) => x.id === tid);
-        const isDirty = tb ? tb.dirty || typeof tb.draft === 'string' : false;
-        if (isDirty) {
-          if (dirtyPrompted) {
-            continue;
-          }
-          dirtyPrompted = true;
-        }
-        onCloseTabInGroup(groupId, tid);
+      const g = editorGroupsApi.getGroup(groupId);
+      if (g) {
+        closeTabsInGroupViaCloseChain(groupId, g.tabIds);
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs],
+    [editorGroupsApi, closeTabsInGroupViaCloseChain],
   );
+
+  /**
+   * 跨组关闭全部编辑器（Ctrl+K Ctrl+W）：逐组走关闭链后仅保留首组（组数下限 = 1）
+   * 关闭链保证 tab 池与共享模型同步清空，全部关闭后编辑器区可回退到空态引导页
+   */
+  const onCloseAllGroupsEditors = useCallback(() => {
+    for (const g of editorGroupsApi.groups) {
+      closeTabsInGroupViaCloseChain(g.id, g.tabIds);
+    }
+    // info 叶序在关闭后可能变化（空组自动销毁），裁撤前重新读取
+    for (const id of editorGridLayout.getAllLeafIds().slice(1)) {
+      editorGroupsApi.removeGroup(id);
+    }
+  }, [editorGroupsApi, editorGridLayout, closeTabsInGroupViaCloseChain]);
 
   /** 标题栏「更多」菜单动作分发（diff 切换项走编辑器设置，组操作走分组服务） */
   const onTitleMenuAction = useCallback(
@@ -6795,12 +6852,8 @@ function AppMainWorkspaceInner() {
           break;
         case 'closeSaved': {
           // 关闭已保存：仅关闭干净 tab（脏与 pinned 保留）
-          const tabIds = [...(group?.tabIds ?? [])];
-          for (const tid of tabIds) {
-            const tb = openTabs.find((x) => x.id === tid);
-            if (tb && !tb.dirty && typeof tb.draft !== 'string' && !(group?.pinnedTabIds ?? []).includes(tid)) {
-              onCloseTabInGroup(groupId, tid);
-            }
+          if (group) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseSavedTargets(group, isTabDirty));
           }
           break;
         }
@@ -6817,7 +6870,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, editorSettings, onChangeEditorSettings, onCloseTabInGroup, openTabs, openSettingsPage, closeAllInGroupViaCloseChain],
+    [editorGroupsApi, editorSettings, onChangeEditorSettings, openSettingsPage, closeAllInGroupViaCloseChain, closeTabsInGroupViaCloseChain, isTabDirty],
   );
 
   /** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
@@ -7141,26 +7194,34 @@ function AppMainWorkspaceInner() {
     onCloseUnmodifiedEditors: () => {
       const group = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
       if (!group) return;
-      for (const tid of [...group.tabIds]) {
-        const tb = openTabs.find((x) => x.id === tid);
-        if (tb && !tb.dirty && typeof tb.draft !== 'string') {
-          onCloseTabInGroup(group.id, tid);
-        }
-      }
+      closeTabsInGroupViaCloseChain(group.id, pickCloseUnmodifiedTargets(group, isTabDirty));
     },
     // 关闭活动组全部编辑器（Ctrl+K W；跨组版本 Ctrl+K Ctrl+W 保留原键位语义）
     onCloseAllEditorsInActiveGroup: () => {
       closeAllInGroupViaCloseChain(editorGroupsApi.activeGroupId);
     },
+    // 跨组关闭全部编辑器（Ctrl+K Ctrl+W；走关闭链保留池同步，避免池残留挡住空态引导）
+    onCloseAllGroupsEditors: () => {
+      onCloseAllGroupsEditors();
+    },
   });
 
-  /** 空态覆盖：无任何 tab 且无单例视图时显示打开工作区引导 */
+  /**
+   * 编辑器区是否已无任何编辑器（空态引导判定）
+   * 按组持有的 tab 总数判定而非 tab 池长度：池是渲染数据源之外的记录，残留时不应遮挡引导页
+   */
+  const editorGroupsAllEmpty = useMemo(
+    () => isEditorGroupsAllEmpty(editorGroupsApi.groups),
+    [editorGroupsApi.groups],
+  );
+
+  /** 空态覆盖：所有组均无编辑器且无单例视图时显示打开工作区引导 */
   const editorEmptyOverlay = useMemo(() => {
-    if (openTabs.length > 0 || editorSingletonOverlay != null) {
+    if (!editorGroupsAllEmpty || editorSingletonOverlay != null) {
       return null;
     }
     return <EditorEmptyStateOverlay t={t} openWorkspacePicker={() => setWorkspacePickerOpen(true)} />;
-  }, [openTabs.length, editorSingletonOverlay, t, setWorkspacePickerOpen]);
+  }, [editorGroupsAllEmpty, editorSingletonOverlay, t, setWorkspacePickerOpen]);
 
   const editorMainPanelProps = useEditorMainPanelProps({
     t,
