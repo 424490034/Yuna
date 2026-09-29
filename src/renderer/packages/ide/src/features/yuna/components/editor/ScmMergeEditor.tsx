@@ -173,7 +173,8 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 		}
 		setSaving(true);
 		try {
-			const r = (await shell.invoke('fs:writeFile', { relPath, rootKey, content: oursText })) as {
+			// info fs:writeFile 为位置参数契约（路径、内容、编码、options），rootKey 走 options
+			const r = (await shell.invoke('fs:writeFile', relPath, oursText, '', { rootKey })) as {
 				ok?: boolean;
 				error?: string;
 			};
@@ -192,7 +193,8 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 		}
 		setResolving(true);
 		try {
-			const write = (await shell.invoke('fs:writeFile', { relPath, rootKey, content: oursText })) as {
+			// info fs:writeFile 为位置参数契约（路径、内容、编码、options），rootKey 走 options
+			const write = (await shell.invoke('fs:writeFile', relPath, oursText, '', { rootKey })) as {
 				ok?: boolean;
 				error?: string;
 			};
