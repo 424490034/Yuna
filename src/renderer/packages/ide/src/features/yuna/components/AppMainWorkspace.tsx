@@ -4837,6 +4837,8 @@ function AppMainWorkspaceInner() {
       setLastTurnUsage, setAwaitingReply, setStreamingThreadId, setStreaming, setStreamingThinking,
       clearStreamingToolPreviewNow, resetLiveAgentBlocks, setParsedPlan, setPlanFilePath,
       setPlanFileRelPath, setInlineResendSegments, setResendFromUserIndex, refreshGit,
+      // info 两个计时 ref 在 useMemo 内被读取：ref 身份稳定，补入依赖不改变 memo 缓存行为
+      streamStartedAtRef, firstTokenAtRef,
     ],
   );
 
