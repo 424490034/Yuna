@@ -107,6 +107,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setThinkingByModelId'
 	| 'maxContextByModelId'
 	| 'setMaxContextByModelId'
+	| 'multimodalByModelId'
+	| 'setMultimodalByModelId'
 	| 'providerIdentity'
 	| 'setProviderIdentity'
 	| 'providerIdentityOverrides'

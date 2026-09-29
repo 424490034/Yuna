@@ -189,6 +189,7 @@ describe('ideSettingsRpc leaked mock models cleanup', () => {
         enabledIds: ['model-deepseek-chat', 'model-poe-llama', 'model-claude-sonnet', 'entry-real-1'],
         thinkingByModelId: { 'model-deepseek-chat': 'high', 'entry-real-1': 'low' },
         maxContextByModelId: { 'model-poe-llama': true, 'entry-real-1': false },
+        multimodalByModelId: { 'model-poe-llama': true, 'entry-real-1': true },
       },
       team: {
         builtinGlobalModelId: 'model-claude-sonnet',
@@ -220,6 +221,7 @@ describe('ideSettingsRpc leaked mock models cleanup', () => {
     const models = r.settings?.models as Record<string, unknown>;
     expect(models.thinkingByModelId).toEqual({ 'entry-real-1': 'low' });
     expect(models.maxContextByModelId).toEqual({ 'entry-real-1': false });
+    expect(models.multimodalByModelId).toEqual({ 'entry-real-1': true });
     const team = r.settings?.team as Record<string, unknown>;
     expect(team.builtinGlobalModelId).toBeUndefined();
     expect(team.builtinExpertModelOverrides).toEqual({ frontend: 'entry-real-1' });

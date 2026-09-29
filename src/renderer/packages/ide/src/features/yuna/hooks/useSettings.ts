@@ -91,6 +91,8 @@ export type LoadedSettingsSnapshot = {
 		enabledIds?: string[];
 		thinkingByModelId?: Record<string, unknown>;
 		maxContextByModelId?: Record<string, unknown>;
+		/** 模型条目「多模态模型」开关（模型选择器写入；开启后该条目按视觉模型处理） */
+		multimodalByModelId?: Record<string, unknown>;
 		/** 平台（openclaw）只读提供商的身份预设覆盖（key=ocp-<账户id>；本地提供商覆盖存 providers 内，不走此域） */
 		providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	};
@@ -128,6 +130,8 @@ export function useSettings(
 	const [enabledModelIds, setEnabledModelIds] = useState<string[]>([]);
 	const [thinkingByModelId, setThinkingByModelId] = useState<Record<string, ThinkingLevel>>({});
 	const [maxContextByModelId, setMaxContextByModelId] = useState<Record<string, boolean>>({});
+	// info 多模态模型开关：per-model 布尔表，缺省关闭（仅显式开启才让图片走多模态通道）
+	const [multimodalByModelId, setMultimodalByModelId] = useState<Record<string, boolean>>({});
 	const [providerIdentity, setProviderIdentity] = useState<ProviderIdentitySettings>(() => defaultProviderIdentitySettings());
 	// info 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>）：平台提供商本体只读，覆盖单独落盘
 	const [providerIdentityOverrides, setProviderIdentityOverrides] = useState<Record<string, ProviderIdentitySettings>>({});
@@ -340,14 +344,18 @@ export function useSettings(
 
 	/**
 	 * 判定模型是否启用多模态（视觉）输入：
-	 * openclaw 账户 enableVision 桥接透传；本地手动模型未配置视为不支持（图片入口禁用）
+	 * 1) 模型选择器「多模态模型」开关（models.multimodalByModelId）显式开启 → 直接视为支持图片；
+	 * 2) 否则回落到条目 supportsVision（openclaw 账户 enableVision 桥接透写）
 	 */
 	const isModelVisionEnabled = useCallback(
 		(modelId: string): boolean => {
+			if (multimodalByModelId[modelId] === true) {
+				return true;
+			}
 			const entry = modelEntries.find((x) => x.id === modelId);
 			return entry?.supportsVision === true;
 		},
-		[modelEntries],
+		[modelEntries, multimodalByModelId],
 	);
 
 	// ── Callbacks ──
@@ -589,6 +597,7 @@ export function useSettings(
 		setDefaultModel(coerceDefaultModel(st?.defaultModel, rawEntries, saneEnabled));
 		setThinkingByModelId(coerceThinkingByModelId(st?.models?.thinkingByModelId));
 		setMaxContextByModelId(coerceOnOffByModelId(st?.models?.maxContextByModelId));
+		setMultimodalByModelId(coerceOnOffByModelId(st?.models?.multimodalByModelId));
 		const rawProviderIdentity = st?.providerIdentity;
 		if (rawProviderIdentity == null) {
 			setProviderIdentity(defaultProviderIdentitySettings());
@@ -853,6 +862,7 @@ export function useSettings(
 		enabledModelIds, setEnabledModelIds,
 		thinkingByModelId, setThinkingByModelId,
 		maxContextByModelId, setMaxContextByModelId,
+		multimodalByModelId, setMultimodalByModelId,
 		providerIdentity, setProviderIdentity,
 		providerIdentityOverrides, setProviderIdentityOverrides,
 		hasSelectedModel,

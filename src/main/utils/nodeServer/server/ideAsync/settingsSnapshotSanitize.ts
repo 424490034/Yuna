@@ -53,7 +53,7 @@ function filterLeakedIds(list: unknown, leaked: ReadonlySet<string>): string[] |
  * 清理规则（按 mock 固定 id 精确匹配）：
  * - entries/providers/enabledIds 剔除泄漏条目（provider 仍被保留条目引用时防御性保留）；
  * - defaultModel 指向泄漏条目时回退到首个保留的启用条目，无则清空；
- * - thinkingByModelId/maxContextByModelId/team 模型引用同步剔除。
+ * - thinkingByModelId/maxContextByModelId/multimodalByModelId/team 模型引用同步剔除。
  */
 export function stripLeakedMockModels(
   snapshot: Record<string, unknown> | undefined,
@@ -112,7 +112,7 @@ export function stripLeakedMockModels(
     }
 
     // info 剥离 per-model 思考档位/更大上下文映射中的泄漏键
-    for (const key of ['thinkingByModelId', 'maxContextByModelId'] as const) {
+    for (const key of ['thinkingByModelId', 'maxContextByModelId', 'multimodalByModelId'] as const) {
       const map = models[key];
       if (!isPlainObject(map)) {
         continue;

@@ -161,6 +161,8 @@ export type AppShellOverlaysProps = {
 	setThinkingByModelId: Dispatch<SetStateAction<Record<string, ThinkingLevel>>>;
 	maxContextByModelId: Record<string, boolean>;
 	setMaxContextByModelId: Dispatch<SetStateAction<Record<string, boolean>>>;
+	multimodalByModelId: Record<string, boolean>;
+	setMultimodalByModelId: Dispatch<SetStateAction<Record<string, boolean>>>;
 	atMenuOpen: boolean;
 	atMenuItems: AtMenuItem[];
 	atMenuFileSearchLoading?: boolean;
@@ -265,6 +267,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	setThinkingByModelId,
 	maxContextByModelId,
 	setMaxContextByModelId,
+	multimodalByModelId,
+	setMultimodalByModelId,
 	atMenuOpen,
 	atMenuItems,
 	atMenuFileSearchLoading = false,
@@ -300,6 +304,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	/** 更大上下文开关最新全表 ref（语义同上） */
 	const maxContextByModelIdRef = useRef(maxContextByModelId);
 	maxContextByModelIdRef.current = maxContextByModelId;
+	/** 多模态开关最新全表 ref（语义同上） */
+	const multimodalByModelIdRef = useRef(multimodalByModelId);
+	multimodalByModelIdRef.current = multimodalByModelId;
 	return (
 		<>
 			{activeWorkspaceMenuItem && workspaceMenuPosition ? (
@@ -500,6 +507,16 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 					setMaxContextByModelId(next);
 					if (shell) {
 						void shell.invoke('settings:set', { models: { maxContextByModelId: next } });
+					}
+				}}
+				// info 多模态开关缺省关闭；整表写入语义同思考档位与更大上下文
+				getMultimodal={(id) => multimodalByModelId[id] === true}
+				onMultimodalChange={(modelId, on) => {
+					const next = { ...multimodalByModelIdRef.current, [modelId]: on };
+					multimodalByModelIdRef.current = next;
+					setMultimodalByModelId(next);
+					if (shell) {
+						void shell.invoke('settings:set', { models: { multimodalByModelId: next } });
 					}
 				}}
 			/>

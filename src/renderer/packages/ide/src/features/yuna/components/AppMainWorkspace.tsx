@@ -639,6 +639,8 @@ function AppMainWorkspaceInner() {
     setThinkingByModelId,
     maxContextByModelId,
     setMaxContextByModelId,
+    multimodalByModelId,
+    setMultimodalByModelId,
     providerIdentity,
     providerIdentityOverrides,
     hasSelectedModel,
@@ -3635,6 +3637,7 @@ function AppMainWorkspaceInner() {
     enabledModelIds,
     thinkingByModelId,
     maxContextByModelId,
+    multimodalByModelId,
     agentCustomization,
     editorSettings,
     teamSettings,
@@ -8186,6 +8189,8 @@ function AppMainWorkspaceInner() {
             setThinkingByModelId={setThinkingByModelId}
             maxContextByModelId={maxContextByModelId}
             setMaxContextByModelId={setMaxContextByModelId}
+            multimodalByModelId={multimodalByModelId}
+            setMultimodalByModelId={setMultimodalByModelId}
             atMenuOpen={atMention.atMenuOpen}
             atMenuItems={atMention.atMenuItems}
             atMenuFileSearchLoading={atMention.atMenuFileSearchLoading}

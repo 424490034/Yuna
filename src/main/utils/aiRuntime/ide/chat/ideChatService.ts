@@ -53,6 +53,7 @@ import {
 } from '../../core/chatStreamAdapter';
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
+import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 // info 模型家族上下文窗口缺省与启发式（与渲染层计量条共用同一口径）
 import { DEFAULT_IDE_CONTEXT_WINDOW_TOKENS } from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
@@ -82,7 +83,7 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
-import type { AIAssistantRuntimeConfig } from '../../core/types';
+import type { AIAssistantRuntimeConfig, ModelCapabilities } from '../../core/types';
 import {
   appendMemoryNotes,
   forgetMemoryFiles,
@@ -1276,6 +1277,8 @@ export interface IdeModelSettingsSnapshot {
     thinkingByModelId?: Record<string, unknown>;
     /** 模型条目"更大上下文"开关（渲染层模型选择器写入；开启后上下文窗口扩展至不低于 1M） */
     maxContextByModelId?: Record<string, unknown>;
+    /** 模型条目"多模态模型"开关（渲染层模型选择器写入；开启后该条目按视觉模型处理，图片附件走多模态通道） */
+    multimodalByModelId?: Record<string, unknown>;
     /** 平台（openclaw）只读提供商的身份预设覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
     providerIdentityOverrides?: Record<string, unknown>;
   };
@@ -7476,6 +7479,31 @@ type IdeModelResolution =
     }
   | { ok: false; error: string };
 
+/**
+ * 组装多模态开关开启时的运行时能力对象；开关关闭返回 undefined（不注入 capabilities）。
+ *
+ * 仅在渲染层显式开启「多模态模型」时改变图片通道，其余字段保持下游缺省口径：
+ * - supportsTools/supportsReasoning 置 true：与 capabilities 缺失时的缺省容忍一致（不剥离工具与思考档位）；
+ * - contextWindow 复用 IDE 解析链结果，避免注入推断缺省值影响工具装配预算；
+ * - temperatureRange/supportsTopP/supportsTopK 不设置：维持不过滤的缺省行为。
+ */
+function buildIdeMultimodalCapabilities(
+  entry: IdeModelEntrySnapshot,
+  snapshot: IdeModelSettingsSnapshot | undefined,
+  contextWindowTokens: number | undefined,
+): ModelCapabilities | undefined {
+  const visionOverride = resolveIdeMultimodalVisionOverride(entry.id, snapshot);
+  if (!visionOverride) {
+    return undefined;
+  }
+  return {
+    contextWindow: contextWindowTokens ?? DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+    supportsTools: true,
+    supportsReasoning: true,
+    ...visionOverride,
+  };
+}
+
 /** 平台账户解析产出 → IdeModelResolution（参数叠加层沿用条目本地配置） */
 function buildIdePlatformResolution(
   snapshot: IdeModelSettingsSnapshot | undefined,
@@ -7484,6 +7512,12 @@ function buildIdePlatformResolution(
   providerIdentity?: ProviderIdentitySettings,
 ): IdeModelResolution {
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+  // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
+  const multimodalCapabilities = buildIdeMultimodalCapabilities(
+    entry,
+    snapshot,
+    resolveIdeContextWindowTokens(entry, snapshot),
+  );
   return {
     ok: true,
     config: {
@@ -7498,6 +7532,10 @@ function buildIdePlatformResolution(
         platform.apiProtocol as AIAssistantRuntimeConfig['apiProtocol'],
       // info 账户自定义请求头透传（与主路径 resolveAIAssistantRuntimeConfig 同语义）
       ...(platform.headers ? { headers: platform.headers } : {}),
+      // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
+      ...(multimodalCapabilities
+        ? { capabilities: multimodalCapabilities }
+        : {}),
     },
     maxOutputTokens:
       // info 输出上限钳制（缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
@@ -7757,6 +7795,12 @@ export function resolveIdeModelRuntimeConfig(
 
   // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 high 默认开启思考）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+  // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
+  const multimodalCapabilities = buildIdeMultimodalCapabilities(
+    entry,
+    snapshot,
+    resolveIdeContextWindowTokens(entry, snapshot),
+  );
 
   return applyIdentityHeadersToResolution(
     {
@@ -7774,6 +7818,10 @@ export function resolveIdeModelRuntimeConfig(
         vendorId: 'custom',
         ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
         ...(oauthHeaders ? { headers: oauthHeaders } : {}),
+        // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
+        ...(multimodalCapabilities
+          ? { capabilities: multimodalCapabilities }
+          : {}),
       },
       maxOutputTokens:
         // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：

@@ -20003,26 +20003,26 @@ button.ref-scm-section-head--toggle:hover {
   cursor: not-allowed;
 }
 
-/* 更大上下文（Max）区块：标题行 + 开关 + 说明文案 */
-.ref-model-opts-maxctx {
+/* 模型附加开关区块（多模态模型 / 更大上下文 Max）：标题行 + 开关 + 说明文案 */
+.ref-model-opts-switchblock {
   border-top: 1px solid var(--void-border-soft);
   margin-top: 12px;
   padding: 12px 0 4px;
 }
 
-.ref-model-opts-maxctx-row {
+.ref-model-opts-switchblock-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.ref-model-opts-maxctx-label {
+.ref-model-opts-switchblock-label {
   font-size: 13px;
   color: var(--void-fg-1);
 }
 
-.ref-model-opts-maxctx-desc {
+.ref-model-opts-switchblock-desc {
   margin: 6px 0 0;
   font-size: 11px;
   line-height: 1.55;

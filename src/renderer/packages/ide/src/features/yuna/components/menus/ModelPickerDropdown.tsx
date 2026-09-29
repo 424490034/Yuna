@@ -55,6 +55,10 @@ type Props = {
 	getMaxContext: (modelId: string) => boolean;
 	/** 切换"更大上下文"开关（per-model 整表持久化由父组件处理） */
 	onMaxContextChange: (modelId: string, on: boolean) => void;
+	/** 按模型条目 id 读取「多模态模型」开关 */
+	getMultimodal: (modelId: string) => boolean;
+	/** 切换「多模态模型」开关（per-model 整表持久化由父组件处理） */
+	onMultimodalChange: (modelId: string, on: boolean) => void;
 };
 
 type MenuLayout = ClampedPopoverLayout & { minWidth: number; listMinW: number };
@@ -74,6 +78,8 @@ export function ModelPickerDropdown({
 	onThinkingLevelChange,
 	getMaxContext,
 	onMaxContextChange,
+	getMultimodal,
+	onMultimodalChange,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -98,6 +104,8 @@ export function ModelPickerDropdown({
 	const thinkingOn = thinkingLevel !== 'off';
 	/** 更大上下文开关（per-model，缺省关闭） */
 	const maxContextOn = getMaxContext(panelModelId);
+	/** 多模态模型开关（per-model，缺省关闭） */
+	const multimodalOn = getMultimodal(panelModelId);
 
 	useEffect(() => {
 		if (open) {
@@ -410,9 +418,29 @@ export function ModelPickerDropdown({
 								})}
 							</div>
 
-							<div className="ref-model-opts-maxctx">
-								<div className="ref-model-opts-maxctx-row">
-									<span className="ref-model-opts-maxctx-label">{t('modelPicker.maxContextTitle')}</span>
+							<div className="ref-model-opts-switchblock">
+								<div className="ref-model-opts-switchblock-row">
+									<span className="ref-model-opts-switchblock-label">
+										{t('modelPicker.multimodalTitle')}
+									</span>
+									<button
+										type="button"
+										className={`ref-model-opts-switch ${multimodalOn ? 'is-on' : ''}`}
+										role="switch"
+										aria-checked={multimodalOn}
+										onClick={() => onMultimodalChange(panelModelId, !multimodalOn)}
+									>
+										<span className="ref-model-opts-switch-knob" />
+									</button>
+								</div>
+								<p className="ref-model-opts-switchblock-desc">{t('modelPicker.multimodalDesc')}</p>
+							</div>
+
+							<div className="ref-model-opts-switchblock">
+								<div className="ref-model-opts-switchblock-row">
+									<span className="ref-model-opts-switchblock-label">
+										{t('modelPicker.maxContextTitle')}
+									</span>
 									<button
 										type="button"
 										className={`ref-model-opts-switch ${maxContextOn ? 'is-on' : ''}`}
@@ -423,7 +451,7 @@ export function ModelPickerDropdown({
 										<span className="ref-model-opts-switch-knob" />
 									</button>
 								</div>
-								<p className="ref-model-opts-maxctx-desc">{t('modelPicker.maxContextDesc')}</p>
+								<p className="ref-model-opts-switchblock-desc">{t('modelPicker.maxContextDesc')}</p>
 							</div>
 
 							<button

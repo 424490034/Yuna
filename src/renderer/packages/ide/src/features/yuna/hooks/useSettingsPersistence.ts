@@ -47,6 +47,8 @@ export type UseSettingsPersistenceParams = {
 	enabledModelIds: string[];
 	thinkingByModelId: Record<string, ThinkingLevel>;
 	maxContextByModelId: Record<string, boolean>;
+	/** 模型条目「多模态模型」开关（缺省关闭；随 models 域整表落盘） */
+	multimodalByModelId: Record<string, boolean>;
 	agentCustomization: AgentCustomization;
 	editorSettings: EditorSettings;
 	teamSettings: TeamSettings;
@@ -99,6 +101,7 @@ export function useSettingsPersistence(
 		enabledModelIds,
 		thinkingByModelId,
 		maxContextByModelId,
+		multimodalByModelId,
 		agentCustomization,
 		editorSettings,
 		teamSettings,
@@ -203,6 +206,7 @@ export function useSettingsPersistence(
 				enabledIds: enabledModelIds,
 				thinkingByModelId,
 				maxContextByModelId,
+				multimodalByModelId,
 			},
 			agent: {
 				importThirdPartyConfigs: true,
@@ -257,6 +261,7 @@ export function useSettingsPersistence(
 		enabledModelIds,
 		thinkingByModelId,
 		maxContextByModelId,
+		multimodalByModelId,
 		providerIdentity,
 		agentCustomization,
 		editorSettings,

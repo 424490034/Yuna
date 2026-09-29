@@ -1312,6 +1312,9 @@ export const messagesEn: Record<string, string> = {
   'modelPicker.edit': 'Edit',
   'modelPicker.addModels': 'Add models',
   'modelPicker.manageInSettings': 'Manage models & API keys in Settings…',
+  'modelPicker.multimodalTitle': 'Multimodal',
+  'modelPicker.multimodalDesc':
+  	'Treats the model as vision-capable: image attachments are sent with the message; when off, images are only passed as file paths.',
   'modelPicker.maxContextTitle': 'Larger context (Max)',
   'modelPicker.maxContextDesc':
   	'Expands the context window to 1M for complex long-running tasks; costs more credits.',

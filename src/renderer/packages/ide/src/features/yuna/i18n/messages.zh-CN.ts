@@ -1284,6 +1284,8 @@ export const messagesZhCN: Record<string, string> = {
   'modelPicker.edit': '编辑',
   'modelPicker.addModels': '添加模型',
   'modelPicker.manageInSettings': '在设置中管理模型与密钥…',
+  'modelPicker.multimodalTitle': '多模态模型',
+  'modelPicker.multimodalDesc': '开启后按视觉模型处理，图片附件随消息直接送入模型；关闭时图片仅以路径文本提示',
   'modelPicker.maxContextTitle': '更大上下文（Max）',
   'modelPicker.maxContextDesc': '开启后上下文窗口扩展至 1M，适用于复杂长任务；更多积分消耗',
   'modelPicker.speed.fast': '快',
