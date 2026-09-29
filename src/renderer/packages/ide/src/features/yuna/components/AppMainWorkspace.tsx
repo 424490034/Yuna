@@ -166,7 +166,15 @@ import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { MAIN_ROOT_KEY, displayNameFor, fileIdFor, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
+import {
+  EXTERNAL_ROOT_KEY,
+  MAIN_ROOT_KEY,
+  displayNameFor,
+  externalFileIdFor,
+  fileIdFor,
+  parseFileId,
+  type YunaFolder,
+} from '../utils/workspaceFolders';
 import type { EditorTab } from './editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
@@ -191,7 +199,8 @@ import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
 import { loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
 import { EditorPartGrid } from './editor/EditorPartGrid';
-import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
+import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
+import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
 import { EditorPane } from './editor/EditorPane';
 import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
@@ -3688,6 +3697,10 @@ function AppMainWorkspaceInner() {
       if (!tab?.filePath?.trim()) {
         return null;
       }
+      // info 外部文件（工作区外拖入）：filePath 即绝对路径，直接转 file URL（无归属根可拼）
+      if (tab.rootKey === EXTERNAL_ROOT_KEY) {
+        return MonacoUri.parse(externalFileUrlString(tab.filePath.trim())).toString();
+      }
       const folder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
       const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, tab.filePath);
       return url ? MonacoUri.parse(url).toString() : null;
@@ -3720,7 +3733,11 @@ function AppMainWorkspaceInner() {
   const writeModelFromDisk = useCallback(
     (relPath: string, rootKey: string | undefined, content: string, opts?: { force?: boolean }) => {
       const folder = rootKey && rootKey !== MAIN_ROOT_KEY ? folders.find((f) => f.rootKey === rootKey) : null;
-      const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
+      // info 外部文件（工作区外拖入）：relPath 即绝对路径，直接转 file URL（无归属根可拼）
+      const url =
+        rootKey === EXTERNAL_ROOT_KEY
+          ? externalFileUrlString(relPath)
+          : workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
       if (!url) {
         return;
       }
@@ -3728,7 +3745,11 @@ function AppMainWorkspaceInner() {
       if (!model || model.getValue() === content) {
         return;
       }
-      const tabId = fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
+      // info tab 身份与文件标识三轨制一致：外部文件走 ext 标识，避免写错键导致脏态/缓存放空
+      const tabId =
+        rootKey === EXTERNAL_ROOT_KEY
+          ? externalFileIdFor(relPath)
+          : fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
       if (opts?.force !== true) {
         // info 脏保护：缓冲版本偏离保存基线（有未保存修改）时不覆盖
         const saved = tabSavedVersionRef.current.get(tabId);
@@ -3896,7 +3917,7 @@ function AppMainWorkspaceInner() {
    * 换算当前窗口根相对路径后开 tab；不在当前窗口项目内时忽略（主进程决策保证归属正确）
    */
   const openFileFromAbsPath = useCallback(
-    (absPath: string): boolean => {
+    (absPath: string, targetGroupId?: string): boolean => {
       if (!workspace || !absPath) {
         return false;
       }
@@ -3927,7 +3948,10 @@ function AppMainWorkspaceInner() {
       if (!fileNorm.startsWith(`${rootNorm}/`)) {
         if (refMatch) {
           void Promise.resolve(
-            openFileInTab(refMatch.rel, undefined, undefined, { rootKey: refMatch.rootKey }),
+            openFileInTab(refMatch.rel, undefined, undefined, {
+              rootKey: refMatch.rootKey,
+              targetGroupId,
+            }),
           ).catch(() => {
             // info 参考根文件打开失败静默降级（tab 加载自身已有错误态）
           });
@@ -3940,7 +3964,7 @@ function AppMainWorkspaceInner() {
       if (!rel || rel.startsWith('..')) {
         return false;
       }
-      void openFileInTab(rel);
+      void openFileInTab(rel, undefined, undefined, targetGroupId ? { targetGroupId } : undefined);
       return true;
     },
     [workspace, folders, openFileInTab],
@@ -6942,6 +6966,64 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  /**
+   * 编辑器区接收操作系统文件拖放（VS Code 资源投放语义）：
+   * - 目录（含混合条目中的目录）→ 打开为工作区（此时不再逐个打开文件，交由工作区承载）
+   * - 文件 → 原地打开进编辑器（工作区外文件走 ext 通道，不经导入复制，不产生副本；
+   *   落在已打开工作区/参考根内的文件按普通/参考 tab 打开，避免同文件双 tab 共用同一模型）
+   * zone 为落点命中分区：非 center 先按方向新建组承载（与编辑器拖放的分组语义一致）
+   */
+  const handleEditorDropExternalFiles = useCallback(
+    (
+      targetGroupId: string,
+      zone: 'left' | 'right' | 'up' | 'down' | 'center',
+      dropped: { files: File[]; directories: File[] }
+    ) => {
+      const firstDir = dropped.directories[0];
+      if (firstDir) {
+        const dirAbs = shell?.getPathForFile?.(firstDir) ?? null;
+        if (dirAbs) {
+          void openWorkspacePathForSurface(dirAbs);
+        }
+        return;
+      }
+      const absPaths = resolveExternalDropPaths(
+        dropped.files.map((file) => ({ file, isDirectory: false })),
+        (file) => shell?.getPathForFile?.(file) ?? null
+      );
+      if (absPaths.length === 0) {
+        return;
+      }
+      // info 落点拆分：边缘命中先建同向组并激活（组焦点跟随新组）
+      let openTargetId = targetGroupId;
+      if (zone !== 'center') {
+        openTargetId = editorGroupsApi.addGroup(targetGroupId, zone, {});
+      }
+      if (openTargetId !== editorGroupsApi.activeGroupId) {
+        editorGroupsApi.activateGroup(openTargetId);
+      }
+      for (const abs of absPaths) {
+        // info 归属优先：工作区内/参考根内文件按普通 tab 打开（同文件双 tab 会共用同一 Monaco 模型）
+        if (openFileFromAbsPath(abs, openTargetId)) {
+          continue;
+        }
+        void openFileInTab(abs, undefined, undefined, {
+          rootKey: EXTERNAL_ROOT_KEY,
+          targetGroupId: openTargetId,
+        });
+      }
+    },
+    [shell, openWorkspacePathForSurface, editorGroupsApi, openFileInTab, openFileFromAbsPath]
+  );
+
+  /** 引导页（无工作区）拖入：同一投放链路，落点为当前活动组（空窗口拖入即打开编辑器） */
+  const handleWelcomeExternalFilesDrop = useCallback(
+    (dropped: { files: File[]; directories: File[] }) => {
+      handleEditorDropExternalFiles(editorGroupsApi.activeGroupId, 'center', dropped);
+    },
+    [handleEditorDropExternalFiles, editorGroupsApi]
+  );
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
@@ -6960,11 +7042,10 @@ function AppMainWorkspaceInner() {
             return null;
           }
           const isFocused = groupId === editorGroupsApi.activeGroupId;
-          // info 参考项目 tab 按其归属根生成 model uri：主根拼接会指向不存在的路径，
-          // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
-          const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
-          const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
-          const modelUrlStr = modelUrl ?? fp.replace(/\\/g, '/');
+          // info 面板模型标识与共享模型登记键同源（modelUriForTab）：主项目按工作区拼接、
+          // info 参考项目按其归属根、外部文件按其绝对路径，避免拼出指向不存在路径的 uri
+          // info（那样会破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算）
+          const modelUrlStr = modelUriForTab(tab) ?? fp.replace(/\\/g, '/');
           const existingModel = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
           // info 内容未就绪不挂面板：无模型且无缓存时先读盘，防止空串作创建初值生成毒模型
           // info（模型建立后本链即按模型自持，缓存到达也无法再写入内容）
@@ -7029,6 +7110,7 @@ function AppMainWorkspaceInner() {
         onCloseEmptyGroup={(groupId) => editorGroupsApi.removeGroup(groupId)}
         onContextAction={onTabContextAction}
         onDropIntoGroup={onTabDropAction}
+        onDropExternalFiles={handleEditorDropExternalFiles}
         renderTitleActions={renderTitleActions}
         onEmptyGroupAction={(groupId, action) => {
           if (action === 'closeGroup') {
@@ -7082,6 +7164,8 @@ function AppMainWorkspaceInner() {
       onTabDropAction,
       onGroupDiffHasChanges,
       renderTitleActions,
+      handleEditorDropExternalFiles,
+      modelUriForTab,
     ],
   );
 
@@ -7727,14 +7811,40 @@ function AppMainWorkspaceInner() {
             handleOpenAutoUpdate={handleOpenAutoUpdate}
           />
 
-          {isEditorHomeMode ? (
+          {isEditorHomeMode && openTabs.length === 0 ? (
             <AppWorkspaceWelcome
               t={t}
               homeRecents={homeRecents}
               workspaceFileRecents={workspaceFileRecents}
               onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
               onOpenWorkspacePath={(p) => void openWorkspacePathForSurface(p)}
+              onExternalFilesDrop={handleWelcomeExternalFilesDrop}
             />
+          ) : !workspace ? (
+            // info 无工作区但已有编辑器标签（空窗口拖入文件）：只渲染编辑器区，
+            // info 即空窗口直接打开文件的工作台形态（无归属工作区的侧栏不参与渲染）
+            <div
+              className={`ref-body ${
+                layoutMode === 'editor' ? 'ref-body--editor ref-body--editor-shell' : 'ref-body--agent-shell'
+              }`}
+              style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}
+            >
+              <Suspense
+                fallback={
+                  <main
+                    className="ref-center ref-center--editor-workspace ref-center--editor-shell"
+                    aria-label={t('app.editorWorkspaceMainAria')}
+                    aria-busy="true"
+                  >
+                    <div className="ref-editor-center-split" />
+                  </main>
+                }
+              >
+                <DevProfiler id="EditorMainPanel[no-workspace]">
+                  <EditorMainPanel {...editorMainPanelProps} />
+                </DevProfiler>
+              </Suspense>
+            </div>
           ) : (
             <ShellWorkspaceGrid
               layoutMode={layoutMode}

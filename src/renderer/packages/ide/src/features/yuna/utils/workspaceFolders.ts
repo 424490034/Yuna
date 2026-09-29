@@ -1,13 +1,20 @@
 /**
  * workspaceFolders — 渲染层多根工作区 folder 类型与文件标识工具（纯函数）。
  *
- * 文件标识双轨制（兼容核心）：
+ * 文件标识三轨制（兼容核心）：
  * - 主项目：`tab:<rel>`（与历史格式逐字节一致，旧 tabs/diff 持久化零迁移）
  * - 参考项目：`tab:ref:<rootKey>:<rel>`
+ * - 外部文件（工作区外拖入编辑器）：`tab:ext:<绝对路径>`
  */
 
 /** 主项目固定 rootKey（与主进程 workspaceFolders 语义一致） */
 export const MAIN_ROOT_KEY = 'main';
+
+/**
+ * 外部文件（工作区外拖入编辑器）虚拟根键，与主进程 workspacePath.EXTERNAL_ROOT_KEY 同值。
+ * 该键下 rel 一律是绝对路径：主进程按绝对路径直读直写，不经过工作区沙箱。
+ */
+export const EXTERNAL_ROOT_KEY = 'ext';
 
 /** folder 类型：主项目 / 参考项目 */
 export type YunaFolderKind = 'main' | 'reference';
@@ -29,6 +36,9 @@ export interface YunaFolder {
 /** 参考项目文件 tab id 前缀 */
 const REF_FILE_ID_PREFIX = 'tab:ref:';
 
+/** 外部文件 tab id 前缀 */
+const EXTERNAL_FILE_ID_PREFIX = 'tab:ext:';
+
 /** 统一相对路径为正斜杠 */
 function normalizeRel(rel: string): string {
   return rel.replace(/\\/g, '/');
@@ -47,6 +57,15 @@ export function fileIdFor(rootKey: string, rel: string): string {
 }
 
 /**
+ * 生成外部文件 tab 标识：`tab:ext:<绝对路径>`。
+ * 不复用 fileIdFor：外部文件的 rel 是绝对路径，按参考项目格式会写成 `tab:ref:ext:<abs>`，
+ * 解析时 rootKey 匹配不到任何 folder（ext 不是 folder 键）而丢失归属。
+ */
+export function externalFileIdFor(absPath: string): string {
+  return `${EXTERNAL_FILE_ID_PREFIX}${normalizeRel(absPath)}`;
+}
+
+/**
  * 解析文件 tab 标识；非法格式返回 null。
  * 参考项目 id 的 rootKey 内含冒号（如 `d:/code/x`），采用「已知 folders 最长前缀匹配」还原，
  * folders 未提供时回退盘符正则/首个冒号启发式。
@@ -55,6 +74,13 @@ export function parseFileId(
   fileId: string,
   folders?: YunaFolder[],
 ): { rootKey: string; rel: string } | null {
+  // info 外部文件分支必须最先判定：落到参考分支会被按 rootKey=ext 解析成 folder 不存在的悬空归属
+  if (fileId.startsWith(EXTERNAL_FILE_ID_PREFIX)) {
+    return {
+      rootKey: EXTERNAL_ROOT_KEY,
+      rel: fileId.slice(EXTERNAL_FILE_ID_PREFIX.length),
+    };
+  }
   if (fileId.startsWith(REF_FILE_ID_PREFIX)) {
     const rest = fileId.slice(REF_FILE_ID_PREFIX.length);
     if (folders && folders.length > 0) {
@@ -97,6 +123,10 @@ export function displayNameFor(folders: YunaFolder[], rootKey: string, rel: stri
   const normRel = normalizeRel(rel);
   if (!rootKey || rootKey === MAIN_ROOT_KEY) {
     return normRel;
+  }
+  // info 外部文件标签只展示文件名：绝对路径过长，目录信息由 tab tooltip 承载
+  if (rootKey === EXTERNAL_ROOT_KEY) {
+    return normRel.split('/').filter(Boolean).pop() ?? normRel;
   }
   const folder = folders.find((f) => f.rootKey === rootKey);
   return folder ? `${folder.name} • ${normRel}` : normRel;

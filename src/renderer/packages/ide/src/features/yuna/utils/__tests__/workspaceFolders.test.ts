@@ -1,6 +1,8 @@
 import {
+  EXTERNAL_ROOT_KEY,
   MAIN_ROOT_KEY,
   displayNameFor,
+  externalFileIdFor,
   fileIdFor,
   parseFileId,
   type YunaFolder,
@@ -60,5 +62,30 @@ describe('渲染层 workspaceFolders 工具', () => {
 
   it('displayNameFor 未知参考项目降级纯相对路径', () => {
     expect(displayNameFor(sampleFolders(), 'd:/ghost', 'a.ts')).toBe('a.ts');
+  });
+
+  it('externalFileIdFor 用 ext 前缀承载绝对路径', () => {
+    expect(externalFileIdFor('D:\\outside\\a.ts')).toBe('tab:ext:D:/outside/a.ts');
+  });
+
+  it('parseFileId 优先识别 ext 前缀（不被参考项目分支吞掉）', () => {
+    expect(parseFileId(externalFileIdFor('D:\\outside\\a.ts'), sampleFolders())).toEqual({
+      rootKey: EXTERNAL_ROOT_KEY,
+      rel: 'D:/outside/a.ts',
+    });
+    // info 无 folders 上下文（引导页/空窗口）同样可解析
+    expect(parseFileId('tab:ext:/tmp/a.ts')).toEqual({
+      rootKey: EXTERNAL_ROOT_KEY,
+      rel: '/tmp/a.ts',
+    });
+  });
+
+  it('ext 轨与参考项目轨互不混淆', () => {
+    // info 参考项目 id 必须命中已知 folder 键；裸 ext 只在 tab:ext: 轨上成立
+    expect(parseFileId('tab:ref:ext:a.ts', sampleFolders())).toBeNull();
+  });
+
+  it('displayNameFor 外部文件返回纯文件名（绝对路径由 tooltip 承载）', () => {
+    expect(displayNameFor(sampleFolders(), EXTERNAL_ROOT_KEY, 'D:\\outside\\deep\\a.ts')).toBe('a.ts');
   });
 });

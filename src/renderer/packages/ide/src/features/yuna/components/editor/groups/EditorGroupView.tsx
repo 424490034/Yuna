@@ -3,6 +3,8 @@ import { EditorTabsControl } from './EditorTabsControl';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
 import { computeDropZone, DROP_MIME, parseDropPayload, type DropZone } from '../useEditorDropTarget';
+import { collectExternalDropEntries, splitExternalDropEntries } from '../../../utils/editorExternalDrop';
+import { isExternalFilesDrag } from '../../../utils/explorerDropImport';
 import type { EditorTab } from '../EditorTabBar';
 import { useI18nOptional } from '../../../i18n/I18nContext';
 
@@ -31,6 +33,15 @@ export type EditorGroupViewProps = {
 		targetGroupId: string,
 		zone: DropZone,
 		copy: boolean
+	) => void;
+	/**
+	 * 操作系统文件/文件夹拖入本组（文件=原地打开进编辑器，文件夹=打开为工作区）。
+	 * 条目在 drop 事件内物化为 File[] 后上抛：dataTransfer 只在事件期间有效。
+	 */
+	onDropExternalFiles?: (
+		targetGroupId: string,
+		zone: DropZone,
+		dropped: { files: File[]; directories: File[] }
 	) => void;
 	/** 默认拆分方向（命中矩阵参数） */
 	sideBySideDirection?: 'right' | 'down';
@@ -63,6 +74,7 @@ export function EditorGroupView({
 	onCloseEmptyGroup,
 	onContextAction,
 	onDropIntoGroup,
+	onDropExternalFiles,
 	sideBySideDirection = 'right',
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
@@ -91,19 +103,21 @@ export function EditorGroupView({
 				e.preventDefault();
 				setEmptyMenu({ x: e.clientX, y: e.clientY });
 			}}
-			// 跨组拖放：内容区命中分区（边缘拆分/中部并入）
+			// 拖放：操作系统文件投放优先于跨组标签拖放；内容区命中分区（边缘拆分/中部并入）
 			onDragOver={(e) => {
+				// info 仓外文件拖入：复制语义（编辑器原地打开，不移动源文件）；
+				// info 含 Files 即一律 preventDefault，避免 Electron 按浏览器默认行为导航到 file://
+				if (Array.from(e.dataTransfer.types).includes('Files')) {
+					e.preventDefault();
+					e.dataTransfer.dropEffect = onDropExternalFiles ? 'copy' : 'none';
+					return;
+				}
 				if (!onDropIntoGroup || !e.dataTransfer.types.includes(DROP_MIME)) return;
 				e.preventDefault();
 				e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
 			}}
 			onDrop={(e) => {
-				if (!onDropIntoGroup) return;
-				const raw = e.dataTransfer.getData(DROP_MIME);
-				const payload = raw ? parseDropPayload(raw) : null;
-				if (!payload) return;
-				e.preventDefault();
-				e.stopPropagation();
+				// info 命中分区同时决定仓外文件的落点：边缘=新建同向组承载，中部=并入本组
 				const rect = e.currentTarget.getBoundingClientRect();
 				const zone = computeDropZone(
 					{ x: e.clientX - rect.left, y: e.clientY - rect.top },
@@ -111,6 +125,21 @@ export function EditorGroupView({
 					sideBySideDirection,
 					e.altKey
 				);
+				if (onDropExternalFiles && isExternalFilesDrag(Array.from(e.dataTransfer.types))) {
+					// info 条目必须在 drop 事件内物化：dataTransfer 只在事件期间有效
+					const dropped = splitExternalDropEntries(collectExternalDropEntries(e.dataTransfer));
+					if (dropped.files.length === 0 && dropped.directories.length === 0) return;
+					e.preventDefault();
+					e.stopPropagation();
+					onDropExternalFiles(groupId, zone, dropped);
+					return;
+				}
+				if (!onDropIntoGroup) return;
+				const raw = e.dataTransfer.getData(DROP_MIME);
+				const payload = raw ? parseDropPayload(raw) : null;
+				if (!payload) return;
+				e.preventDefault();
+				e.stopPropagation();
 				onDropIntoGroup(payload.groupId, payload.tabId, groupId, zone, e.ctrlKey);
 			}}
 		>
