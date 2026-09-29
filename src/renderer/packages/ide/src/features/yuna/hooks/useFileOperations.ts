@@ -9,6 +9,7 @@ import {
 	EXTERNAL_ROOT_KEY,
 	externalFileIdFor,
 	fileIdFor,
+	GIT_ERROR_ROOT_KEY,
 	MAIN_ROOT_KEY,
 	type YunaFolder,
 } from '../utils/workspaceFolders';
@@ -300,6 +301,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[openTabs, activeTabId]
 	);
 
+	// info 活动 tab 是否只读（虚拟文档 / 显式只读 tab）：所有写入链路的统一拦截依据
+	const activeTabReadonly = useMemo(
+		() => openTabs.find((tab) => tab.id === activeTabId)?.readonly === true,
+		[openTabs, activeTabId]
+	);
+
 	const loadFileIntoEditor = useCallback(
 		async (
 			relPath: string,
@@ -451,6 +458,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !filePath.trim()) {
 			return;
 		}
+		// info 只读 tab（Git 错误虚拟文档等）永不落盘
+		if (activeTabReadonly) {
+			return;
+		}
 		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
 		if (editorLoadErrorRef.current) {
 			return;
@@ -510,6 +521,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		editorValue,
 		activeTabId,
 		activeRootKey,
+		activeTabReadonly,
 		resolveGroupModel,
 		onTabSaved,
 		setOpenTabs,
@@ -664,6 +676,75 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			openTabs,
 			onTabClosed,
 			openGroupLeafOrder,
+		]
+	);
+
+	/**
+	 * 打开只读虚拟文档（Git 错误输出等）：内容由调用方在内存提供，
+	 * 走 git-error 虚拟根键不落盘、不参与布局持久化恢复，编辑器进入只读模式。
+	 */
+	const openVirtualDocInTab = useCallback(
+		(
+			tabId: string,
+			content: string,
+			displayLabel: string,
+			opts?: { background?: boolean; language?: string; targetGroupId?: string }
+		) => {
+			setOpenTabs((prev) => {
+				if (prev.some((t2) => t2.id === tabId)) {
+					return prev;
+				}
+				return [
+					...prev,
+					{
+						id: tabId,
+						filePath: tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length),
+						dirty: false,
+						rootKey: GIT_ERROR_ROOT_KEY,
+						readonly: true,
+						virtualContent: {
+							uri: `git-error:///${tabId}`,
+							language: opts?.language ?? 'plaintext',
+						},
+						displayName: displayLabel,
+					},
+				];
+			});
+			const openTargetId: string | null =
+				opts?.targetGroupId ?? (editorGroups ? editorGroups.activeGroupId : null);
+			if (editorGroups && openTargetId) {
+				editorGroups.openEditorInGroup(openTargetId, tabId, { preview: false });
+			}
+			if (opts?.background === true) {
+				return;
+			}
+			setActiveTabId(tabId);
+			setFilePath(tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length));
+			if (layoutMode === 'agent') {
+				setLayoutMode('editor');
+			}
+			pendingEditorHighlightRangeRef.current = null;
+			// info 虚拟文档内容直写共享模型：编辑器的分组面板按模型渲染，绕过 fs:readFile
+			setEditorValue(content);
+			writeGroupModel?.(
+				tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length),
+				GIT_ERROR_ROOT_KEY,
+				content,
+				{ force: true }
+			);
+			setEditorInlineDiffState(tabId, null);
+		},
+		[
+			editorGroups,
+			layoutMode,
+			pendingEditorHighlightRangeRef,
+			setActiveTabId,
+			setEditorInlineDiffState,
+			setEditorValue,
+			setFilePath,
+			setLayoutMode,
+			setOpenTabs,
+			writeGroupModel,
 		]
 	);
 
@@ -834,6 +915,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		const tab = openTabs.find((t2) => t2.id === tabId);
 		const targetPath = tab?.filePath.trim();
 		if (!shell || !tab || !targetPath) {
+			return;
+		}
+		// info 只读 tab 永不落盘：直接关闭，不经写盘链路
+		if (tab.readonly === true) {
+			setCloseDirtyConfirm({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
+			performCloseTabRef.current?.(tabId, closeDirtyConfirm.pendingCloseGroupId ?? undefined);
 			return;
 		}
 		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
@@ -1108,6 +1195,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !workspace) {
 			return;
 		}
+		// info 只读 tab（Git 错误虚拟文档等）无另存为语义：不写盘、不改 tab 身份
+		if (activeTabReadonly) {
+			return;
+		}
 		const defaultName = filePath.trim()
 			? (filePath.trim().split(/[/\\]/).pop() ?? 'Untitled.txt')
 			: 'Untitled.txt';
@@ -1160,6 +1251,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		filePath,
 		editorValue,
 		activeTabId,
+		activeTabReadonly,
 		t,
 		refreshGit,
 		setOpenTabs,
@@ -1171,6 +1263,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	const fileMenuRevertFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
+			return;
+		}
+		// info 只读 tab 无磁盘来源：还原语义不存在（也不得触发 fs:readFile）
+		if (activeTabReadonly) {
 			return;
 		}
 		try {
@@ -1192,7 +1288,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		} catch {
 			/* ignore */
 		}
-	}, [shell, filePath, activeRootKey, setEditorValue, setOpenTabs, writeGroupModel]);
+	}, [shell, filePath, activeRootKey, activeTabReadonly, setEditorValue, setOpenTabs, writeGroupModel]);
 
 	const fileMenuCloseEditor = useCallback(() => {
 		if (activeTabId) {
@@ -1251,6 +1347,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		onSaveFile,
 		saveInProgress,
 		openFileInTab,
+		openVirtualDocInTab,
+		activeTabReadonly,
 		onCloseTab,
 		reopenClosedEditor,
 		onSelectTab,

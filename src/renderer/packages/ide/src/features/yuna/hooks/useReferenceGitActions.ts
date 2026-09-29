@@ -1,13 +1,16 @@
 import { useCallback, useRef, useState } from 'react';
 import type { TFunction } from '../i18n';
+import { notifyScmError, type GitFailurePayload } from './useScmErrorToast';
+import type { ScmCommitOptions } from './useScmWriteActions';
 
 type Shell = NonNullable<Window['yunaShell']>;
+
+/** 参考根 git 写操作统一失败响应（主进程结构化错误） */
+type GitRunResult = GitFailurePayload & { ok?: boolean; isRepo?: boolean };
 
 export type UseReferenceGitActionsParams = {
 	shell: Shell | undefined;
 	t: TFunction;
-	/** 操作失败提示（沿用 composer 错误 toast 通道） */
-	notifyError: (msg: string) => void;
 	/** 写操作成功后的参考根状态刷新（透传 useGitIntegration.refreshReferenceStatus） */
 	refreshStatus: (rootKey: string) => void | Promise<unknown>;
 };
@@ -25,8 +28,8 @@ export type UseReferenceGitActionsResult = {
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
 	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
-	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空 */
-	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
+	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空；options 承载 amend/signoff 等开关 */
+	commit: (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions) => Promise<boolean>;
 	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
 	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
@@ -50,9 +53,10 @@ export type UseReferenceGitActionsResult = {
  * status/listBranches/hasStaged/stageAll/remoteInfo/push = args[0]；
  * commit/checkoutBranch/createBranch = args[1]；pushSetUpstream = payload.rootKey。
  * 参考根非 git 仓库时主进程返回 { ok: true, isRepo: false } 降级，此处统一视为失败并提示。
+ * 失败统一走带动作按钮的 SCM 错误提示（可打开 Git 日志与本次命令输出）。
  */
 export function useReferenceGitActions(params: UseReferenceGitActionsParams): UseReferenceGitActionsResult {
-	const { shell, t, notifyError, refreshStatus } = params;
+	const { shell, t, refreshStatus } = params;
 	// 每个 rootKey 的请求进行中标记（setState 前置判重防重复提交）
 	const [busyByRoot, setBusyByRoot] = useState<Record<string, boolean>>({});
 	// busy 快照 ref：异步流程内读取最新值，规避闭包旧值
@@ -84,15 +88,18 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		busyRef.current = nextSnapshot;
 	}, []);
 
-	/** 统一失败处理：提示并返回 false */
+	/** 统一失败处理：走带动作按钮的 SCM 错误提示，并刷新该根状态 */
 	const failWith = useCallback(
-		(rootKey: string, err: string | undefined, fallback: string): boolean => {
-			const msg = err ?? fallback;
-			notifyError(msg);
+		(rootKey: string, result: GitRunResult | undefined, fallback: string): boolean => {
+			notifyScmError({
+				...(result ?? {}),
+				message: result?.message ?? result?.detail ?? fallback,
+				rootKey,
+			});
 			void refreshStatus(rootKey);
 			return false;
 		},
-		[notifyError, refreshStatus]
+		[refreshStatus]
 	);
 
 	/** 暂存全部变更（含 untracked；非 git 仓库根返回失败提示） */
@@ -102,21 +109,17 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 				return false;
 			}
 			try {
-				const r = (await shell.invoke('git:stageAll', rootKey)) as {
-					ok?: boolean;
-					isRepo?: boolean;
-					error?: string;
-				};
+				const r = (await shell.invoke('git:stageAll', rootKey)) as GitRunResult;
 				if (r?.isRepo === false) {
-					return failWith(rootKey, undefined, t('app.scmNotARepo'));
+					return failWith(rootKey, r, t('app.scmNotARepo'));
 				}
 				if (r?.ok !== true) {
-					return failWith(rootKey, r?.error, t('app.commitGenericError'));
+					return failWith(rootKey, r, t('app.commitGenericError'));
 				}
 				await refreshStatus(rootKey);
 				return true;
 			} catch (e) {
-				return failWith(rootKey, e instanceof Error ? e.message : String(e), t('app.commitGenericError'));
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
 			} finally {
 				endBusy(rootKey);
 			}
@@ -136,21 +139,17 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 				return false;
 			}
 			try {
-				const r = (await shell.invoke(action, ...args, rootKey)) as {
-					ok?: boolean;
-					isRepo?: boolean;
-					error?: string;
-				};
+				const r = (await shell.invoke(action, ...args, rootKey)) as GitRunResult;
 				if (r?.isRepo === false) {
-					return failWith(rootKey, undefined, t('app.scmNotARepo'));
+					return failWith(rootKey, r, t('app.scmNotARepo'));
 				}
 				if (r?.ok !== true) {
-					return failWith(rootKey, r?.error, fallback);
+					return failWith(rootKey, r, fallback);
 				}
 				await refreshStatus(rootKey);
 				return true;
 			} catch (e) {
-				return failWith(rootKey, e instanceof Error ? e.message : String(e), fallback);
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, fallback);
 			} finally {
 				endBusy(rootKey);
 			}
@@ -182,58 +181,47 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪），dir 标记透传主进程组合执行 */
 	const discardFolder = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:clean', rel, false, 'dir'), [runFileAction]);
 
-	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空（与主组提交流程同语义） */
+	/** 提交：includeUnstaged 时先暂存全部，否则校验暂存区非空；options 承载 amend/signoff 等开关 */
 	const commit = useCallback(
-		async (rootKey: string, message: string, includeUnstaged: boolean): Promise<boolean> => {
+		async (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions): Promise<boolean> => {
 			if (!shell || !beginBusy(rootKey)) {
 				return false;
 			}
 			const trimmed = message.trim();
-			if (!trimmed) {
+			// info 修补上次提交允许消息留空（沿用原提交信息），其余场景空消息直接短路
+			if (!trimmed && options?.amend !== true) {
 				endBusy(rootKey);
 				return false;
 			}
 			try {
 				if (includeUnstaged) {
-					const stage = (await shell.invoke('git:stageAll', rootKey)) as {
-						ok?: boolean;
-						isRepo?: boolean;
-						error?: string;
-					};
+					const stage = (await shell.invoke('git:stageAll', rootKey)) as GitRunResult;
 					if (stage?.isRepo === false) {
-						return failWith(rootKey, undefined, t('app.scmNotARepo'));
+						return failWith(rootKey, stage, t('app.scmNotARepo'));
 					}
 					if (stage?.ok !== true) {
-						return failWith(rootKey, stage?.error, t('app.commitGenericError'));
+						return failWith(rootKey, stage, t('app.commitGenericError'));
 					}
-				} else {
-					const probe = (await shell.invoke('git:hasStaged', rootKey)) as {
-						ok?: boolean;
-						isRepo?: boolean;
-						hasStaged?: boolean;
-						error?: string;
-					};
+				} else if (options?.amend !== true) {
+					const probe = (await shell.invoke('git:hasStaged', rootKey)) as GitRunResult & { hasStaged?: boolean };
 					if (probe?.isRepo === false) {
-						return failWith(rootKey, undefined, t('app.scmNotARepo'));
+						return failWith(rootKey, probe, t('app.scmNotARepo'));
 					}
 					if (probe?.ok !== true) {
-						return failWith(rootKey, probe?.error, t('app.commitGenericError'));
+						return failWith(rootKey, probe, t('app.commitGenericError'));
 					}
 					if (!probe.hasStaged) {
 						return failWith(rootKey, undefined, t('app.commitNothingStaged'));
 					}
 				}
-				const r = (await shell.invoke('git:commit', trimmed, rootKey)) as {
-					ok?: boolean;
-					error?: string;
-				};
+				const r = (await shell.invoke('git:commit', trimmed, options ?? {}, rootKey)) as GitRunResult;
 				if (r?.ok !== true) {
-					return failWith(rootKey, r?.error, t('app.commitGenericError'));
+					return failWith(rootKey, r, t('app.commitGenericError'));
 				}
 				await refreshStatus(rootKey);
 				return true;
 			} catch (e) {
-				return failWith(rootKey, e instanceof Error ? e.message : String(e), t('app.commitGenericError'));
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
 			} finally {
 				endBusy(rootKey);
 			}
@@ -248,38 +236,32 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 				return false;
 			}
 			try {
-				const remote = (await shell.invoke('git:remoteInfo', rootKey)) as {
-					ok?: boolean;
-					isRepo?: boolean;
+				const remote = (await shell.invoke('git:remoteInfo', rootKey)) as GitRunResult & {
 					branch?: string;
 					hasUpstream?: boolean;
-					error?: string;
 				};
 				if (remote?.isRepo === false) {
-					return failWith(rootKey, undefined, t('app.scmNotARepo'));
+					return failWith(rootKey, remote, t('app.scmNotARepo'));
 				}
 				if (remote?.ok !== true) {
-					return failWith(rootKey, remote?.error, t('app.pushFailed'));
+					return failWith(rootKey, remote, t('app.pushFailed'));
 				}
 				const branch = remote.branch ?? '';
-				let pushResult: { ok?: boolean; error?: string } | undefined;
+				let pushResult: GitRunResult | undefined;
 				if (remote.hasUpstream) {
-					pushResult = (await shell.invoke('git:push', rootKey)) as { ok?: boolean; error?: string };
+					pushResult = (await shell.invoke('git:push', rootKey)) as GitRunResult;
 				} else if (branch) {
-					pushResult = (await shell.invoke('git:pushSetUpstream', { branch, rootKey })) as {
-						ok?: boolean;
-						error?: string;
-					};
+					pushResult = (await shell.invoke('git:pushSetUpstream', { branch, rootKey })) as GitRunResult;
 				} else {
-					pushResult = (await shell.invoke('git:push', rootKey)) as { ok?: boolean; error?: string };
+					pushResult = (await shell.invoke('git:push', rootKey)) as GitRunResult;
 				}
 				if (pushResult?.ok !== true) {
-					return failWith(rootKey, pushResult?.error, t('app.pushFailed'));
+					return failWith(rootKey, pushResult, t('app.pushFailed'));
 				}
 				await refreshStatus(rootKey);
 				return true;
 			} catch (e) {
-				return failWith(rootKey, e instanceof Error ? e.message : String(e), t('app.pushFailed'));
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.pushFailed'));
 			} finally {
 				endBusy(rootKey);
 			}
@@ -309,12 +291,9 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 			if (!shell) {
 				return null;
 			}
-			const r = (await shell.invoke('git:listBranches', rootKey)) as {
-				ok?: boolean;
-				isRepo?: boolean;
+			const r = (await shell.invoke('git:listBranches', rootKey)) as GitRunResult & {
 				branches?: string[];
 				current?: string;
-				error?: string;
 			};
 			if (r?.ok !== true || !Array.isArray(r.branches)) {
 				return null;
@@ -331,21 +310,17 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 				return false;
 			}
 			try {
-				const r = (await shell.invoke('git:checkoutBranch', name, rootKey)) as {
-					ok?: boolean;
-					isRepo?: boolean;
-					error?: string;
-				};
+				const r = (await shell.invoke('git:checkoutBranch', name, rootKey)) as GitRunResult;
 				if (r?.isRepo === false) {
-					return failWith(rootKey, undefined, t('app.scmNotARepo'));
+					return failWith(rootKey, r, t('app.scmNotARepo'));
 				}
 				if (r?.ok !== true) {
-					return failWith(rootKey, r?.error, t('app.commitGenericError'));
+					return failWith(rootKey, r, t('app.commitGenericError'));
 				}
 				await refreshStatus(rootKey);
 				return true;
 			} catch (e) {
-				return failWith(rootKey, e instanceof Error ? e.message : String(e), t('app.commitGenericError'));
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
 			} finally {
 				endBusy(rootKey);
 			}

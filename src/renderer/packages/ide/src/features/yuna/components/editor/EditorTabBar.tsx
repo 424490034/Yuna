@@ -22,6 +22,10 @@ export type EditorTab = {
 	pinned?: boolean;
 	/** 预览态标签（斜体渲染，下一个预览打开时被替换；组内以 previewTabId 为准，池记录供 UI 渲染） */
 	preview?: boolean;
+	/** 只读标签：禁止任何写入路径（保存/另存为/还原/替换），编辑器进入只读模式 */
+	readonly?: boolean;
+	/** 虚拟只读文档（Git 错误输出等）：内容由内存提供，不落盘、不参与布局持久化恢复 */
+	virtualContent?: { uri: string; language: string };
 };
 
 /** porcelain XY → tab 文件名 git 着色类（与文件树徽标同色板） */

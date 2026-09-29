@@ -17646,6 +17646,472 @@ button.ref-scm-section-head--toggle:hover {
   }
 }
 
+/* ===== SCM 视图顶部进度条 ===== */
+
+/* info 进度条容器（标题栏下方 2px 轨道，随写操作显隐） */
+.ref-scm-progress {
+  position: relative;
+  flex-shrink: 0;
+  height: 2px;
+  overflow: hidden;
+  background: var(--void-bg-2);
+}
+
+/* info indeterminate 扫动块：左侧滑出 → 全宽 → 右侧滑出，循环往复 */
+.ref-scm-progress__indeterminate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40%;
+  height: 100%;
+  background: var(--void-accent);
+  animation: ref-scm-progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes ref-scm-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  50% {
+    transform: translateX(150%);
+  }
+
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+/* info 按钮级 loading 旋转（组头/行内/提交按钮执行中） */
+.ref-scm-spin {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--void-fg-3);
+  border-top-color: var(--void-accent);
+  border-radius: 50%;
+  animation: ref-scm-spin 0.8s linear infinite;
+}
+
+@keyframes ref-scm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== Git 状态栏 ===== */
+
+/* info 状态栏：常驻工作区底部右侧，分支 + 领先/落后计数 */
+.ref-git-statusbar {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 4px;
+  background: var(--void-bg-2);
+  font-size: 11px;
+}
+
+.ref-git-statusbar__branch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-git-statusbar__branch:disabled {
+  color: var(--void-fg-2);
+  cursor: default;
+}
+
+.ref-git-statusbar__branchName {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-git-statusbar__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-git-statusbar__count--ahead {
+  color: var(--void-git-added, var(--void-fg-1));
+}
+
+.ref-git-statusbar__count--behind {
+  color: var(--void-git-deleted);
+}
+
+.ref-git-statusbar__noUpstream {
+  color: var(--void-fg-3);
+}
+
+/* ===== SCM 合并编辑器 ===== */
+
+/* info 合并编辑器浮层：铺满编辑器区，三栏等宽并排 */
+.ref-scm-merge {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--void-bg-0);
+}
+
+.ref-scm-merge__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-merge__title {
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ref-scm-merge__refs {
+  color: var(--void-fg-3);
+  font-family: var(--void-code-font-family);
+  font-size: 11px;
+}
+
+.ref-scm-merge__warn {
+  color: var(--void-git-deleted);
+  font-size: 11px;
+}
+
+.ref-scm-merge__err {
+  color: var(--void-git-deleted);
+  font-size: 11px;
+}
+
+.ref-scm-merge__btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ref-scm-merge__btn + .ref-scm-merge__btn {
+  margin-left: 0;
+}
+
+.ref-scm-merge__btn:disabled {
+  color: var(--void-fg-3);
+  cursor: default;
+}
+
+.ref-scm-merge__btn--primary {
+  border-color: var(--void-accent);
+  color: var(--void-accent);
+}
+
+.ref-scm-merge__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ref-scm-merge__pane {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-merge__pane:last-child {
+  border-right: none;
+}
+
+.ref-scm-merge__paneTitle {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  color: var(--void-fg-2);
+  font-size: 11px;
+}
+
+.ref-scm-merge__editor {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ===== SCM 提交选项与诊断 ===== */
+
+/* info 提交选项行（修补/signoff 勾选，常驻输入框上方） */
+.ref-scm-commit-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 0 4px;
+}
+
+.ref-scm-commit-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ref-scm-commit-option input {
+  margin: 0;
+  accent-color: var(--void-accent);
+  cursor: pointer;
+}
+
+/* info 提交诊断列表（error 阻断提交，warning 仅提示） */
+.ref-scm-commit-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 2px;
+}
+
+.ref-scm-commit-diag {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ref-scm-commit-diag--error {
+  color: var(--void-git-deleted);
+}
+
+.ref-scm-commit-diag--warning {
+  color: var(--void-fg-2);
+}
+
+/* info 提交按钮内联 loading（与 ref-scm-spin 同款，文字左侧留 gap） */
+.ref-scm-commit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+/* ===== SCM 错误提示条 ===== */
+
+/* info 错误提示条（Git 写操作失败后浮于工作区底部，动作按钮常驻可点） */
+.ref-scm-error-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-git-deleted);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.ref-scm-error-toast--info {
+  border-color: var(--void-border);
+}
+
+.ref-scm-error-toast__text {
+  color: var(--void-fg-0);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ref-scm-error-toast__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ref-scm-error-toast__btn {
+  padding: 2px 6px;
+  border: 1px solid var(--void-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ref-scm-error-toast__btn:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-scm-error-toast__close {
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* ===== Git 日志面板 ===== */
+
+/* info 日志面板容器（常驻底部，默认折叠仅显示标题条） */
+.ref-git-output {
+  flex-shrink: 0;
+  border-top: 1px solid var(--void-border-soft);
+}
+
+/* info 展开态分配固定高度（命令输出流可滚动，不挤占变更列表） */
+.ref-git-output--expanded {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+}
+
+.ref-git-output__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 22px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-git-output__bar:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-git-output__title {
+  font-weight: 600;
+}
+
+.ref-git-output__meta {
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+.ref-git-output__chev {
+  margin-left: auto;
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
+.ref-git-output__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 6px 2px;
+}
+
+.ref-git-output__clear {
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-git-output__clear:disabled {
+  color: var(--void-fg-3);
+  cursor: default;
+}
+
+.ref-git-output__body {
+  flex: 1;
+  min-height: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 0 6px 4px;
+}
+
+.ref-git-output__empty {
+  padding: 6px 0;
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+.ref-git-output__line {
+  padding: 2px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ref-git-output__line--error {
+  color: var(--void-git-deleted);
+}
+
+.ref-git-output__cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ref-git-output__time {
+  flex-shrink: 0;
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-git-output__text {
+  flex: 1;
+  overflow: hidden;
+  color: var(--void-fg-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--void-code-font-family);
+}
+
+.ref-git-output__line--error .ref-git-output__text {
+  color: var(--void-git-deleted);
+}
+
+.ref-git-output__dur,
+.ref-git-output__code {
+  flex-shrink: 0;
+  color: var(--void-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-git-output__stderr {
+  margin: 2px 0 0;
+  padding: 2px 4px;
+  overflow-x: auto;
+  border-radius: 3px;
+  background: var(--void-bg-2);
+  color: var(--void-git-deleted);
+  font-family: var(--void-code-font-family);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-git-output__codeName {
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
 .ref-scm-graph {
   display: flex;
   flex-direction: column;

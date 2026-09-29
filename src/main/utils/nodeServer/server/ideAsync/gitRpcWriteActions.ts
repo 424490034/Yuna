@@ -11,7 +11,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { assertSafeBranchSegment, wsRelToRepoRel } from './gitCore';
 import { applySelectedChanges, serializeLines, type LineChangeLike } from './stagingCore';
-import { runGit } from './gitRunCore';
+import { runGit, readableError, type GitRunResult } from './gitRunCore';
 import type { IdeGitRpcResp } from './gitRpc';
 
 /** action 执行上下文（gitRpc 主 switch 解析并探测后传入） */
@@ -20,6 +20,8 @@ export interface GitActionContext {
 	cwd: string;
 	/** 仓库顶层目录 */
 	topLevel: string;
+	/** 仓库根标识：缺省不写 Git 日志、不广播命令事件 */
+	rootKey?: string;
 }
 
 type Args = unknown[];
@@ -44,7 +46,7 @@ function assertSafeRel(rel: string): string {
 }
 
 /** 从 stderr 识别合并冲突并解析冲突文件列表（"CONFLICT ...: <reason> in <path>"） */
-function conflictResp(stderr: string): IdeGitRpcResp {
+function conflictPaths(stderr: string): string[] {
 	const conflicts: string[] = [];
 	for (const line of stderr.split(/\r?\n/)) {
 		const m = /CONFLICT.*(?:in|for)\s+(.+?)\s*$/i.exec(line.trim());
@@ -52,9 +54,30 @@ function conflictResp(stderr: string): IdeGitRpcResp {
 			conflicts.push(m[1]);
 		}
 	}
-	return conflicts.length > 0
-		? { ok: false, error: 'conflict', conflicts, detail: stderr.slice(0, 500) }
-		: { ok: false, error: 'git command failed', detail: stderr.slice(0, 500) };
+	return conflicts;
+}
+
+/**
+ * 由 GitRunResult 构造统一失败响应：
+ * error 承载语义错误码（冲突固定为 conflict），message 为可读文案，
+ * detail 保留首段 stderr 供旧调用方兜底，command/stdout/stderr/exitCode 供「查看命令输出」还原现场。
+ */
+export function gitFailureResp(result: GitRunResult, conflicts?: string[]): IdeGitRpcResp {
+	const list = conflicts ?? conflictPaths(result.stderr);
+	const isConflict = list.length > 0 || /CONFLICT/i.test(result.stderr);
+	return {
+		ok: false,
+		error: isConflict ? 'conflict' : (result.errorCode ?? 'git command failed'),
+		message: readableError(result.stderr),
+		detail: result.stderr.slice(0, 500),
+		command: result.command,
+		args: result.args,
+		stdout: result.stdout,
+		stderr: result.stderr,
+		exitCode: result.exitCode,
+		durationMs: result.durationMs,
+		...(isConflict ? { conflicts: list } : {}),
+	};
 }
 
 /** 统一执行 git 命令并包装失败（冲突语义单独识别） */
@@ -63,14 +86,11 @@ async function run(
 	gitArgs: string[],
 	network = false,
 ): Promise<IdeGitRpcResp> {
-	const r = await runGit(ctx.cwd, gitArgs, network);
+	const r = await runGit(ctx.cwd, gitArgs, { network, rootKey: ctx.rootKey });
 	if (r.ok) {
 		return { ok: true };
 	}
-	if (/CONFLICT/i.test(r.stderr)) {
-		return conflictResp(r.stderr);
-	}
-	return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 500) };
+	return gitFailureResp(r);
 }
 
 /** 单文件暂存：`git add -- <rel>` */
@@ -127,23 +147,30 @@ export async function clean(ctx: GitActionContext, args: Args): Promise<IdeGitRp
 
 /** 拉取（要求已建立上游分支；无上游显式报错由渲染层引导） */
 export async function pull(ctx: GitActionContext): Promise<IdeGitRpcResp> {
-	const up = await runGit(ctx.cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
+	const up = await runGit(ctx.cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], {
+		rootKey: ctx.rootKey,
+	});
 	if (!up.ok) {
-		return { ok: false, error: 'no-upstream' };
+		return { ok: false, error: 'no-upstream', message: readableError(up.stderr) };
 	}
 	return run(ctx, ['pull', '--no-rebase'], true);
 }
 
 /** 抓取全部远端并清理失效引用 */
-export async function fetch(ctx: GitActionContext): Promise<IdeGitRpcResp> {
-	return run(ctx, ['fetch', '--all', '--prune'], true);
+export async function fetch(ctx: GitActionContext, silent = false): Promise<IdeGitRpcResp> {
+	const r = await runGit(ctx.cwd, ['fetch', '--all', '--prune'], {
+		network: true,
+		rootKey: ctx.rootKey,
+		silent,
+	});
+	return r.ok ? { ok: true } : gitFailureResp(r);
 }
 
 /** 撤销上次提交（soft reset：变更回到暂存区；空仓库/无提交时显式报错） */
 export async function undoCommit(ctx: GitActionContext): Promise<IdeGitRpcResp> {
-	const head = await runGit(ctx.cwd, ['rev-parse', '--verify', 'HEAD']);
+	const head = await runGit(ctx.cwd, ['rev-parse', '--verify', 'HEAD'], { rootKey: ctx.rootKey });
 	if (!head.ok) {
-		return { ok: false, error: 'no-commit' };
+		return { ok: false, error: 'no-commit', message: readableError(head.stderr) };
 	}
 	return run(ctx, ['reset', '--soft', 'HEAD~1']);
 }
@@ -164,9 +191,9 @@ export async function renameBranch(ctx: GitActionContext, args: Args): Promise<I
 
 /** stash 列表（`git stash list --format`；index 为 drop/pop 所需的 stash@{n} 序号） */
 export async function stashList(ctx: GitActionContext): Promise<IdeGitRpcResp> {
-	const r = await runGit(ctx.cwd, ['stash', 'list', '--format=%gd%x1f%ci%x1f%s']);
+	const r = await runGit(ctx.cwd, ['stash', 'list', '--format=%gd%x1f%ci%x1f%s'], { rootKey: ctx.rootKey });
 	if (!r.ok) {
-		return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 300) };
+		return gitFailureResp(r);
 	}
 	const items = r.stdout
 		.split(/\r?\n/)
@@ -258,18 +285,18 @@ export async function stageRange(ctx: GitActionContext, args: Args): Promise<Ide
 	const tmpFile = path.join(os.tmpdir(), `yuna-stage-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	try {
 		await fs.writeFile(tmpFile, blob, 'utf-8');
-		const hash = await runGit(ctx.cwd, ['hash-object', '-w', tmpFile]);
+		const hash = await runGit(ctx.cwd, ['hash-object', '-w', tmpFile], { rootKey: ctx.rootKey });
 		if (!hash.ok) {
-			return { ok: false, error: 'git command failed', detail: hash.stderr.slice(0, 300) };
+			return gitFailureResp(hash);
 		}
 		const repoRel = wsRelToRepoRel(rel, ctx.cwd, ctx.topLevel);
-		const update = await runGit(ctx.cwd, [
-			'update-index',
-			'--cacheinfo',
-			`100644,${hash.stdout.trim()},${repoRel}`,
-		]);
+		const update = await runGit(
+			ctx.cwd,
+			['update-index', '--cacheinfo', `100644,${hash.stdout.trim()},${repoRel}`],
+			{ rootKey: ctx.rootKey },
+		);
 		if (!update.ok) {
-			return { ok: false, error: 'git command failed', detail: update.stderr.slice(0, 300) };
+			return gitFailureResp(update);
 		}
 		return { ok: true };
 	} finally {

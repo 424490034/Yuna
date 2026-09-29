@@ -67,6 +67,115 @@ export function normalizeGitFailureMessage(
 }
 
 /**
+ * Git 语义错误码表：按 git stderr 特征归类出的稳定标识。
+ * 渲染层据此定制提示文案与可用动作（如冲突类引导到源代码管理面板、
+ * 认证类提示配置凭据），避免所有失败都退化为同一句「命令失败」。
+ */
+export const gitErrorCodes = {
+	AuthenticationFailed: 'AuthenticationFailed',
+	BadConfigFile: 'BadConfigFile',
+	BranchAlreadyExists: 'BranchAlreadyExists',
+	BranchNotFullyMerged: 'BranchNotFullyMerged',
+	CantDeleteBranch: 'CantDeleteBranch',
+	CantLockRef: 'CantLockRef',
+	CantRebaseMultipleBranches: 'CantRebaseMultipleBranches',
+	CherryPickConflict: 'CherryPickConflict',
+	CommitNoChanges: 'CommitNoChanges',
+	Conflict: 'Conflict',
+	DirtyWorkTree: 'DirtyWorkTree',
+	EmptyCommitMessage: 'EmptyCommitMessage',
+	ForcePushWithLeaseRejected: 'ForcePushWithLeaseRejected',
+	InvalidRef: 'InvalidRef',
+	MergeConflict: 'MergeConflict',
+	NoRemoteReference: 'NoRemoteReference',
+	NoStagedChanges: 'NoStagedChanges',
+	NoUserEmailConfigured: 'NoUserEmailConfigured',
+	NoUserNameConfigured: 'NoUserNameConfigured',
+	NoUpstream: 'NoUpstream',
+	PushNotCurrentBranch: 'PushNotCurrentBranch',
+	PushRejected: 'PushRejected',
+	RebaseConflicts: 'RebaseConflicts',
+	RepositoryIsLocked: 'RepositoryIsLocked',
+	StashConflict: 'StashConflict',
+	UnrelatedHistories: 'UnrelatedHistories',
+	UnresolvedConflicts: 'UnresolvedConflicts',
+	WorkingTreeNotClean: 'WorkingTreeNotClean',
+} as const;
+
+/** Git 语义错误码联合类型 */
+export type GitErrorCode = (typeof gitErrorCodes)[keyof typeof gitErrorCodes];
+
+/** 语义码判定规则表：顺序敏感，特征更具体的规则排在前面 */
+const GIT_ERROR_CODE_RULES: ReadonlyArray<{ code: GitErrorCode; pattern: RegExp }> = [
+	// 认证与凭据：远端拒绝或 HTTPS 认证失败
+	{
+		code: gitErrorCodes.AuthenticationFailed,
+		pattern:
+			/fatal: (could not read (username|password)|authentication failed|invalid username or password)|could not read Username for 'https?:'|terminal prompts disabled|askpass/i,
+	},
+	// 远端缺少目标引用（分支尚未推送）
+	{ code: gitErrorCodes.NoRemoteReference, pattern: /couldn't find remote ref|remote ref does not exist|unknown revision or path not in the working tree/i },
+	// 强推保护：受保护分支拒绝
+	{ code: gitErrorCodes.ForcePushWithLeaseRejected, pattern: /\[(remote )?rejected\].*cannot push to a protected branch|protected branch hook declined|denyNonFastforwards/i },
+	// 普通推送被拒：远端有本地没有的新提交
+	{ code: gitErrorCodes.PushRejected, pattern: /\[(remote )?rejected\]|failed to push some refs|updates were rejected because the remote contains work/i },
+	// 推送目标不是当前分支（refspec 写错）
+	{ code: gitErrorCodes.PushNotCurrentBranch, pattern: /src refspec .* does not match any|everything up-to-date.*but the upstream|not possible to fast-forward/i },
+	// 提交者身份未配置
+	{ code: gitErrorCodes.NoUserNameConfigured, pattern: /please tell me who you are|empty ident name .*not allowed/i },
+	{ code: gitErrorCodes.NoUserEmailConfigured, pattern: /unable to auto-detect email address/i },
+	// 提交信息与空提交
+	{ code: gitErrorCodes.EmptyCommitMessage, pattern: /aborting commit due to empty commit message|empty commit message/i },
+	{ code: gitErrorCodes.CommitNoChanges, pattern: /nothing to commit|no changes added to commit|nothing added to commit/i },
+	// 索引锁与引用锁（可重试类）
+	{ code: gitErrorCodes.RepositoryIsLocked, pattern: /fatal: (unable to create .*index\.lock|.*index\.lock file exists|.*could not open .*\.git\/index)/i },
+	{ code: gitErrorCodes.CantLockRef, pattern: /cannot lock ref|cannot lock the ref|unable to create .*\.lock|is at .+ but expected/i },
+	{ code: gitErrorCodes.CantRebaseMultipleBranches, pattern: /cannot rebase: you have unstaged changes|cannot rebase: you have unstaged changes|more than one branch/i },
+	// 拣选/还原/变基过程中的冲突
+	{ code: gitErrorCodes.CherryPickConflict, pattern: /could not apply .*[0-9a-f]{7,}|needs merge|cherry-pick is already in progress/i },
+	{ code: gitErrorCodes.RebaseConflicts, pattern: /could not apply .*during a rebase|rebase-merge directory|fix conflicts and then commit/i },
+	{ code: gitErrorCodes.StashConflict, pattern: /conflicts in index\. try using --index|would be overwritten by stash/i },
+	{ code: gitErrorCodes.MergeConflict, pattern: /automatic merge failed; fix conflicts and then commit|fix conflicts and then commit the result/i },
+	{ code: gitErrorCodes.UnresolvedConflicts, pattern: /you have unmerged paths|unmerged paths must be resolved/i },
+	{ code: gitErrorCodes.Conflict, pattern: /CONFLICT \(/i },
+	// 本地更改会被覆盖：暂存/切换/还原前的脏工作区保护
+	{ code: gitErrorCodes.DirtyWorkTree, pattern: /your local changes to the following files would be overwritten by|error: your local changes would be overwritten by/i },
+	{ code: gitErrorCodes.WorkingTreeNotClean, pattern: /cannot (pull|rebase|merge|stash): you have unstaged changes|please commit your changes or stash them/i },
+	{ code: gitErrorCodes.UnrelatedHistories, pattern: /refusing to merge unrelated histories/i },
+	// 分支管理
+	{ code: gitErrorCodes.BranchAlreadyExists, pattern: /a branch named ['"].+['"] already exists|fatal: a branch named/i },
+	{ code: gitErrorCodes.BranchNotFullyMerged, pattern: /is not fully merged|not fully merged/i },
+	{ code: gitErrorCodes.CantDeleteBranch, pattern: /cannot delete branch|currently checked out/i },
+	// 引用与配置
+	{ code: gitErrorCodes.InvalidRef, pattern: /fatal: .*not a valid object name|bad revision|ambiguous argument/i },
+	{ code: gitErrorCodes.BadConfigFile, pattern: /bad config (line|file)|error while parsing|malformed.*config/i },
+];
+
+/**
+ * 按 stderr 文本判定 Git 语义错误码；无法归类时返回 undefined（调用方回退通用文案）。
+ * 仅依据 stderr 判定，不依赖本地化文案，跨平台 git 输出均适用。
+ */
+export function classifyGitErrorCode(stderr: string): GitErrorCode | undefined {
+	const text = (stderr ?? '').trim();
+	if (!text) {
+		return undefined;
+	}
+	for (const rule of GIT_ERROR_CODE_RULES) {
+		if (rule.pattern.test(text)) {
+			return rule.code;
+		}
+	}
+	return undefined;
+}
+
+/** 拼接 git 命令回显行（参数中的空格以引号包裹，便于阅读） */
+export function formatGitCommand(args: string[]): string {
+	return ['git', ...args]
+		.map((part) => (/\s/.test(part) ? JSON.stringify(part) : part))
+		.join(' ');
+}
+
+/**
  * 判定 diff 块是否为二进制：仅按行首元数据行匹配。
  * 不得用无锚定正则扫全块——diff 内容（+/- 行）中的字面代码文本（如本项目的
  * binary 判定代码自身）会造成自匹配误判。

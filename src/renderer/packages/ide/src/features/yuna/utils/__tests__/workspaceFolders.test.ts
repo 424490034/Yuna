@@ -1,9 +1,11 @@
 import {
   EXTERNAL_ROOT_KEY,
+  GIT_ERROR_ROOT_KEY,
   MAIN_ROOT_KEY,
   displayNameFor,
   externalFileIdFor,
   fileIdFor,
+  gitErrorDocIdFor,
   parseFileId,
   type YunaFolder,
 } from '../workspaceFolders';
@@ -87,5 +89,30 @@ describe('渲染层 workspaceFolders 工具', () => {
 
   it('displayNameFor 外部文件返回纯文件名（绝对路径由 tooltip 承载）', () => {
     expect(displayNameFor(sampleFolders(), EXTERNAL_ROOT_KEY, 'D:\\outside\\deep\\a.ts')).toBe('a.ts');
+  });
+
+  it('gitErrorDocIdFor 用第四轨承载虚拟文档（无 folders 上下文也可解析）', () => {
+    expect(gitErrorDocIdFor('1712-ab12cd')).toBe('tab:git-error:1712-ab12cd');
+    expect(parseFileId('tab:git-error:1712-ab12cd', sampleFolders())).toEqual({
+      rootKey: GIT_ERROR_ROOT_KEY,
+      rel: '1712-ab12cd',
+    });
+    expect(parseFileId('tab:git-error:1712-ab12cd')).toEqual({
+      rootKey: GIT_ERROR_ROOT_KEY,
+      rel: '1712-ab12cd',
+    });
+  });
+
+  it('git-error 轨不被参考项目分支吞掉（与 ext 轨同理）', () => {
+    expect(parseFileId('tab:ref:git-error:a.ts', sampleFolders())).toBeNull();
+    // info git-error 根键不是 folder 键，即便传入 folders 也不应被解析为参考项目
+    expect(parseFileId('tab:git-error:git-error:a.ts', sampleFolders())).toEqual({
+      rootKey: GIT_ERROR_ROOT_KEY,
+      rel: 'git-error:a.ts',
+    });
+  });
+
+  it('displayNameFor git 错误虚拟文档返回文档 id（无消歧前缀）', () => {
+    expect(displayNameFor(sampleFolders(), GIT_ERROR_ROOT_KEY, '1712-ab12cd')).toBe('1712-ab12cd');
   });
 });
