@@ -50,11 +50,18 @@ export type ChatCompactionMeta = {
 	freedTokens?: number;
 	/** 压缩发生时间戳（毫秒） */
 	at: number;
+	/**
+	 * 被压缩区间内 TaskCreate 工具调用 id 集合（子 Agent 卡片锚点；与主进程 CompactionNoticeMeta 一致）。
+	 * 压缩丢弃了原 assistant 消息，渲染层据此把卡片挂回压缩点之后。
+	 */
+	anchoredTaskCallIds?: string[];
 };
 
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
+	/** 落库消息 id（形如 msg-<时间戳>-<角色>-<随机>；渲染层据此还原消息发生时间，乐观消息可缺省） */
+	id?: string;
 	/** 部分落盘轮的终态标记（failed=失败轮/aborted=用户中止轮）；正常完成轮无此字段 */
 	status?: 'failed' | 'aborted';
 	/** Present on v2 user messages. When set, `parts` is the source of truth for

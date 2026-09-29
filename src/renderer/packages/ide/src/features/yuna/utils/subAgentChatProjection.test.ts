@@ -2,7 +2,13 @@
  * 子 Agent 回复去重边界测试：aside 投递消息（后台任务结果卡片）不是真实用户消息，
  * 去重边界必须落在真实用户消息上，否则投递前的重复回复会被漏去重。
  */
-import { filterDuplicateSubAgentReplies } from './subAgentChatProjection';
+import {
+	buildSubAgentAnchorIndexByToolCallId,
+	collectAssistantMessageTimes,
+	filterDuplicateSubAgentReplies,
+	findNearestAssistantIndex,
+	parseChatMessageTimestamp,
+} from './subAgentChatProjection';
 import type { ChatMessage } from '../types/threadTypes';
 import type { AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
 
@@ -64,5 +70,130 @@ describe('filterDuplicateSubAgentReplies', () => {
 	it('无子 Agent 时原样返回同一引用', () => {
 		const messages: ChatMessage[] = [makeMsg({ role: 'user', content: 'Q' })];
 		expect(filterDuplicateSubAgentReplies(messages, {})).toBe(messages);
+	});
+});
+
+/** 构造含 TaskCreate 工具块的结构化 assistant 消息 */
+function makeStructuredAssistant(toolUseId: string, text = ''): ChatMessage {
+	return makeMsg({
+		content: JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [
+				{ type: 'text', text },
+				{
+					type: 'tool',
+					toolUseId,
+					name: 'TaskCreate',
+					args: { prompt: 'p' },
+					result: '',
+					success: true,
+				},
+			],
+		}),
+	});
+}
+
+/** 构造压缩摘要消息（携带被压缩区间的卡片锚点） */
+function makeCompactionSummary(anchoredTaskCallIds: string[]): ChatMessage {
+	return makeMsg({
+		role: 'user',
+		content: '[历史摘要]',
+		meta: {
+			compaction: {
+				level: 'summary',
+				compressedCount: 4,
+				keptCount: 2,
+				at: 1,
+				anchoredTaskCallIds,
+			},
+		},
+	});
+}
+
+describe('parseChatMessageTimestamp', () => {
+	it('从落库消息 id 还原时间戳', () => {
+		expect(parseChatMessageTimestamp('msg-1700000000000-a-abc123')).toBe(1700000000000);
+	});
+
+	it('非落库 id 返回 null', () => {
+		expect(parseChatMessageTimestamp(undefined)).toBeNull();
+		expect(parseChatMessageTimestamp('chatcmpl-tool-abc')).toBeNull();
+		expect(parseChatMessageTimestamp('msg-12-a-x')).toBeNull();
+	});
+});
+
+describe('buildSubAgentAnchorIndexByToolCallId', () => {
+	it('结构化 assistant 消息内的 TaskCreate 锚点指向该消息下标', () => {
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeStructuredAssistant('call-1', '派发任务'),
+			makeMsg({ role: 'user', content: 'Q2' }),
+			makeMsg({ content: '回复' }),
+		];
+		const map = buildSubAgentAnchorIndexByToolCallId(messages);
+		expect(map.get('call-1')).toBe(1);
+	});
+
+	it('压缩摘要消息的锚点挂到其后首条 assistant 消息', () => {
+		const messages: ChatMessage[] = [
+			makeCompactionSummary(['call-lost-1', 'call-lost-2']),
+			makeMsg({ content: '保留回复' }),
+		];
+		const map = buildSubAgentAnchorIndexByToolCallId(messages);
+		expect(map.get('call-lost-1')).toBe(1);
+		expect(map.get('call-lost-2')).toBe(1);
+	});
+
+	it('压缩锚点与结构化消息锚点共存时互不覆盖', () => {
+		const messages: ChatMessage[] = [
+			makeCompactionSummary(['call-lost-1']),
+			makeStructuredAssistant('call-keep', '保留轮'),
+		];
+		const map = buildSubAgentAnchorIndexByToolCallId(messages);
+		expect(map.get('call-lost-1')).toBe(1);
+		expect(map.get('call-keep')).toBe(1);
+	});
+
+	it('压缩摘要后无 assistant 消息时不产生锚点（调用方回落兜底）', () => {
+		const map = buildSubAgentAnchorIndexByToolCallId([
+			makeCompactionSummary(['call-lost-1']),
+			makeMsg({ role: 'user', content: 'Q' }),
+		]);
+		expect(map.has('call-lost-1')).toBe(false);
+	});
+
+	it('历史脏数据（包络 + 尾部裸文本）仍可提取锚点', () => {
+		const polluted = `${makeStructuredAssistant('call-dirty').content}\n{补丁未应用 1 项}\n`;
+		const map = buildSubAgentAnchorIndexByToolCallId([makeMsg({ content: polluted })]);
+		expect(map.get('call-dirty')).toBe(0);
+	});
+});
+
+describe('collectAssistantMessageTimes / findNearestAssistantIndex', () => {
+	const base = 1_700_000_000_000;
+
+	it('仅收集可解析时间的 assistant 消息', () => {
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', id: `msg-${base}-u-a`, content: 'Q' }),
+			makeMsg({ id: `msg-${base + 1000}-a-a`, content: 'A1' }),
+			makeMsg({ content: '乐观消息' }),
+		];
+		expect(collectAssistantMessageTimes(messages)).toEqual([{ index: 1, at: base + 1000 }]);
+	});
+
+	it('按时间就近选择挂载点，不受消息条数影响', () => {
+		const assistantTimes = [
+			{ index: 1, at: base },
+			{ index: 5, at: base + 60_000 },
+			{ index: 9, at: base + 120_000 },
+		];
+		expect(findNearestAssistantIndex(base + 55_000, assistantTimes)).toBe(5);
+		expect(findNearestAssistantIndex(base - 10_000, assistantTimes)).toBe(1);
+		expect(findNearestAssistantIndex(base + 999_999, assistantTimes)).toBe(9);
+	});
+
+	it('无可解析时间的 assistant 消息时返回 undefined', () => {
+		expect(findNearestAssistantIndex(base, [])).toBeUndefined();
 	});
 });
