@@ -20,6 +20,8 @@ import {
 } from '../utils/agentStructuredMessage';
 import { hashAgentAssistantContent } from '../utils/agentFileChangesPersist';
 import { planExecutedKey } from '../utils/planExecutedKey';
+import { extractLastTodosFromContent } from '../utils/agentChatSegments';
+import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTodoOverlay';
 import { useStreaming } from '../utils/streamingStore';
 
 type Message = { role: string; content: string };
@@ -167,7 +169,36 @@ export function usePlanSystem(
 		return extractMarkdownSection(agentPlanPreviewMarkdown, 'Goal').trim();
 	}, [agentPlanPreviewMarkdown]);
 
-	const agentPlanTodos = useMemo(() => agentPlanEffectivePlan?.todos ?? [], [agentPlanEffectivePlan]);
+	const agentPlanTodosBase = useMemo(() => agentPlanEffectivePlan?.todos ?? [], [agentPlanEffectivePlan]);
+	/**
+	 * 最近一次执行态 TODO（TodoWrite）：流式正文优先（含 tool_call 标记），
+	 * 回退到当前线程最后一条 assistant 消息；按 messagesThreadId 校验防串线程。
+	 */
+	const latestExecutionTodos = useMemo(() => {
+		const fromStream = extractLastTodosFromContent(streaming);
+		if (fromStream && fromStream.length > 0) {
+			return fromStream;
+		}
+		if (!currentId || messagesThreadId !== currentId) {
+			return null;
+		}
+		for (let i = messages.length - 1; i >= 0; i -= 1) {
+			const m = messages[i];
+			if (m?.role !== 'assistant' || typeof m.content !== 'string' || m.content.length === 0) {
+				continue;
+			}
+			const todos = extractLastTodosFromContent(m.content);
+			if (todos && todos.length > 0) {
+				return todos;
+			}
+		}
+		return null;
+	}, [streaming, currentId, messagesThreadId, messages]);
+	/** 计划态 todos 叠加执行态状态：计划文档仍是成员与顺序真相源，叠加只改状态 */
+	const agentPlanTodos = useMemo(
+		() => overlayPlanTodoStatuses(agentPlanTodosBase, latestExecutionTodos),
+		[agentPlanTodosBase, latestExecutionTodos]
+	);
 	const agentPlanTodoDoneCount = useMemo(
 		() => agentPlanTodos.filter((t) => t.status === 'completed').length,
 		[agentPlanTodos]
@@ -294,6 +325,26 @@ export function usePlanSystem(
 			}));
 		},
 		[updatePlanDraft]
+	);
+
+	/**
+	 * 回合结束回写：把执行态 TodoWrite 状态叠加进计划态并持久化（plan md + 结构化快照）。
+	 * 流式期间的实时呈现由 agentPlanTodos 叠加派生；此回写保证落盘与快照不再停留在制定时状态。
+	 */
+	const reconcilePlanFromExecutionTodos = useCallback(
+		(execTodos: readonly ExecutionTodoItem[] | null) => {
+			if (!execTodos || execTodos.length === 0) {
+				return;
+			}
+			const base = getLatestAgentPlan();
+			if (!base) {
+				return;
+			}
+			const merged: ParsedPlan = { ...base, todos: overlayPlanTodoStatuses(base.todos, execTodos) };
+			setParsedPlan(merged);
+			void persistPlanDraft(merged);
+		},
+		[getLatestAgentPlan, persistPlanDraft]
 	);
 
 	const onPlanAddTodo = useCallback(() => {
@@ -448,6 +499,7 @@ export function usePlanSystem(
 		persistPlanDraft,
 		updatePlanDraft,
 		onPlanTodoToggle,
+		reconcilePlanFromExecutionTodos,
 		onPlanAddTodo,
 		onPlanAddTodoCancel,
 		onPlanAddTodoSubmit,
