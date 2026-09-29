@@ -15,6 +15,9 @@ const TOKEN_URL = 'https://open.feishu.cn/open-apis/authen/v2/oauth/token';
 const USER_INFO_URL = 'https://open.feishu.cn/open-apis/authen/v1/user_info';
 /** 本地回调默认端口 */
 export const FEISHU_OAUTH_PORT = 1456;
+/** 本地回调绑定地址（显式 IPv4 loopback：避免 listen('localhost') 只绑到 ::1，
+ *  在禁用/不可达 IPv6 的环境下导致回调不可达；127.0.0.1 对 127.0.0.1 与 localhost 客户端均可服务） */
+export const FEISHU_OAUTH_HOST = '127.0.0.1';
 /** 本地回调路径 */
 export const FEISHU_OAUTH_PATH = '/auth/feishu/callback';
 
@@ -110,7 +113,7 @@ export function startFeishuLocalServer(state: string): Promise<FeishuLocalServer
 
   return new Promise((resolve) => {
     server
-      .listen(FEISHU_OAUTH_PORT, 'localhost', () => {
+      .listen(FEISHU_OAUTH_PORT, FEISHU_OAUTH_HOST, () => {
         resolve({
           close: () => server.close(),
           waitForCode: async (timeoutMs: number) => {
