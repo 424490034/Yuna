@@ -16,7 +16,7 @@ type Props = {
 /**
  * editor 集成终端新建时的工作区文件夹选择弹窗（多根工作区行为：
  * 多根工作区新建终端时让用户选择在哪个文件夹打开）。
- * 经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，避免被其他窗口遮挡。
+ * 经 EditorThemeModal 挂载到当前窗口根容器并注入主题变量，避免被其他窗口遮挡。
  */
 export function EditorTerminalFolderPickerModal({ open, folders, onPick, onCancel }: Props) {
 	const { t } = useI18n();
@@ -30,7 +30,7 @@ export function EditorTerminalFolderPickerModal({ open, folders, onPick, onCance
 			className="ref-terminal-folder-picker-modal"
 			keyboard
 			maskClosable={false}
-			// info 内联渲染后 z-index 取同级编辑器内联弹窗一致值，避免被设置浮层/提示层遮挡
+			// info 挂到窗口根容器后 z-index 取编辑器内弹窗一致值，避免被设置浮层/提示层遮挡
 			zIndex={12000}
 			onCancel={onCancel}
 			footer={null}

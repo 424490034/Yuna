@@ -22,7 +22,7 @@ type Props = {
 /**
  * untitled 组合工作区保存询问弹窗（三键：Save / Don't Save / Cancel）。
  * body 区附「不再询问（本工作区）」checkbox（每工作区独立记忆，经 settings workspace 覆盖层）。
- * 经 EditorThemeModal 内联渲染在当前窗口组件树内并注入主题变量，避免被其他窗口遮挡。
+ * 经 EditorThemeModal 挂载到当前窗口根容器并注入主题变量，避免被其他窗口遮挡。
  */
 export function UntitledWorkspaceSaveDialog({
 	open,
@@ -42,7 +42,7 @@ export function UntitledWorkspaceSaveDialog({
 			className="ref-untitled-save-modal"
 			keyboard
 			maskClosable={false}
-			// info 内联渲染后 z-index 取同级编辑器内联弹窗一致值，避免被设置浮层/提示层遮挡
+			// info 挂到窗口根容器后 z-index 取编辑器内弹窗一致值，避免被设置浮层/提示层遮挡
 			zIndex={12000}
 			onCancel={onCancel}
 			footer={[

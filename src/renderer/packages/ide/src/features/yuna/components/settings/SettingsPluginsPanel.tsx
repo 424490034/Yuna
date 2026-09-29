@@ -879,7 +879,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				cancelText={t('common.cancel')}
 				confirmLoading={confirmBusy}
 				okButtonProps={{ danger: true }}
-				getContainer={false}
 				zIndex={12000}
 				destroyOnHidden
 				onOk={async () => {

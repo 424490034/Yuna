@@ -538,7 +538,6 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				cancelText={t('common.cancel')}
 				okButtonProps={{ danger: true }}
 				confirmLoading={busy}
-				getContainer={false}
 				zIndex={12000}
 				destroyOnHidden
 				onOk={() => void confirmDiscard()}

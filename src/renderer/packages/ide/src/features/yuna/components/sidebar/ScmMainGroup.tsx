@@ -539,7 +539,6 @@ export function ScmMainGroup({
 				cancelText={t('common.cancel')}
 				okButtonProps={{ danger: true }}
 				confirmLoading={actions.busy}
-				getContainer={false}
 				zIndex={12000}
 				destroyOnHidden
 				onOk={() => void actions.confirmDanger()}

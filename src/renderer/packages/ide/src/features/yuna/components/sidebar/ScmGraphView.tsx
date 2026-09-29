@@ -420,13 +420,12 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 			</div>
 			{/* 提交行右键菜单 */}
 			{commitMenu ? <ScmContextMenu x={commitMenu.x} y={commitMenu.y} items={commitMenuItems} onClose={() => setCommitMenu(null)} /> : null}
-			{/* 从提交创建分支弹窗（EditorThemeModal 内联渲染 + 主题变量注入） */}
+			{/* 从提交创建分支弹窗（EditorThemeModal 挂载到窗口根容器 + 主题变量注入） */}
 			<EditorThemeModal
 				open={branchDraftFor !== null}
 				title={t('scm.createBranchFrom')}
 				okText={t('scm.commit')}
 				cancelText={t('common.cancel')}
-				getContainer={false}
 				zIndex={12000}
 				destroyOnHidden
 				onOk={() => void submitBranchFromCommit()}

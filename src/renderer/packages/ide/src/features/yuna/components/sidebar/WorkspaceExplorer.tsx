@@ -939,7 +939,6 @@ export const WorkspaceExplorer = forwardRef<WorkspaceExplorerHandle, Props>(func
 				cancelText={t('common.cancel')}
 				okButtonProps={{ danger: true }}
 				confirmLoading={deleteBusy}
-				getContainer={false}
 				zIndex={12000}
 				onOk={() => {
 					void (async () => {
