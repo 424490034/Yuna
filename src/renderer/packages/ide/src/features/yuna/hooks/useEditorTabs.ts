@@ -1,5 +1,5 @@
 import { readLocal } from '../utils/localStore';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
 import { type EditorTab } from '../components/editor/EditorTabBar';
 
@@ -68,8 +68,17 @@ export function useEditorTabs(opts?: { isolatedEditorSurface?: boolean }) {
 
 	const monacoEditorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
 	const editorLoadRequestRef = useRef(0);
-	/** 打开文件后在 Monaco 中高亮的行范围（1-based，含 end） */
-	const pendingEditorHighlightRangeRef = useRef<{ start: number; end: number } | null>(null);
+	/** 打开文件后待定位的行列范围（1-based；start/end 为行，startColumn/endColumn 为列，缺省列=行首） */
+	const pendingEditorHighlightRangeRef = useRef<{
+		start: number;
+		end: number;
+		startColumn?: number;
+		endColumn?: number;
+	} | null>(null);
+	/** 定位触发序号：内容落模型后自增以驱动定位 effect（修复同一文件复点不定位的中间态竞态） */
+	const [revealTick, setRevealTick] = useState(0);
+	/** 请求一次编辑器定位（须在目标内容已写入模型后调用） */
+	const bumpReveal = useCallback(() => setRevealTick((t) => t + 1), []);
 
 	return {
 		openTabs,
@@ -97,6 +106,8 @@ export function useEditorTabs(opts?: { isolatedEditorSurface?: boolean }) {
 		monacoEditorRef,
 		editorLoadRequestRef,
 		pendingEditorHighlightRangeRef,
+		revealTick,
+		bumpReveal,
 		editorTerminalHeightLsKey: terminalHeightLsKey,
 	};
 }

@@ -1341,6 +1341,8 @@ function AppMainWorkspaceInner() {
     monacoEditorRef,
     editorLoadRequestRef,
     pendingEditorHighlightRangeRef,
+    revealTick,
+    bumpReveal,
     editorTerminalHeightLsKey,
   } = useEditorTabs({ isolatedEditorSurface: appSurface === 'editor' });
 
@@ -3827,6 +3829,7 @@ function AppMainWorkspaceInner() {
     setSaveToastVisible,
     editorLoadRequestRef,
     pendingEditorHighlightRangeRef,
+    bumpReveal,
     editorTerminalCreateLockRef,
     setEditorTerminalSessions,
     setActiveEditorTerminalId,
@@ -4917,14 +4920,22 @@ function AppMainWorkspaceInner() {
     [openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs, resolveGroupModel],
   );
 
-  /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位） */
+  /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位）；选中区间随列透传 */
   const onOpenMatchAtLine = useCallback(
-    (rel: string, rootKey: string, line: number) => {
+    (
+      rel: string,
+      rootKey: string,
+      line: number,
+      selection?: { startColumn: number; endColumn: number },
+    ) => {
+      const locateOpts = selection
+        ? { revealColumn: selection.startColumn, revealEndColumn: selection.endColumn }
+        : undefined;
       if (rootKey === MAIN_ROOT_KEY) {
-        void openFileInTab(rel, line);
+        void openFileInTab(rel, line, undefined, locateOpts);
         return;
       }
-      void openFileInTab(rel, line, undefined, { rootKey });
+      void openFileInTab(rel, line, undefined, { rootKey, ...(locateOpts ?? {}) });
     },
     [openFileInTab],
   );
@@ -5233,60 +5244,98 @@ function AppMainWorkspaceInner() {
     onSaveFile,
   ]);
 
-  /** 打开文件后按高亮区间滚动并短暂标注行 */
+  /**
+   * 打开/跳转后定位：内容落模型后按待定位行列滚动并短暂标注。
+   * 由 revealTick 驱动（文件内容加载完成后自增），不再依赖 editorValue/filePath——
+   * 后者的中间态（新 filePath + 旧/空模型）会提前定位并清空待定位区间，导致点击结果不跳行。
+   */
   useEffect(() => {
-    const ed = monacoEditorRef.current;
     const range = pendingEditorHighlightRangeRef.current;
-    if (!ed || !filePath.trim() || !range) {
+    const ed = monacoEditorRef.current;
+    if (!range || !ed) {
       return;
     }
-    const id = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        try {
-          const model = ed.getModel();
-          if (!model) {
-            return;
-          }
-          const lc = model.getLineCount();
-          const start = Math.max(1, Math.min(range.start, lc));
-          const end = Math.max(start, Math.min(range.end, lc));
-          /* 以读取区间的第一行为锚点（勿用区间中点），避免看起来像跳到末行 */
+    let cancelled = false;
+    let frames = 0;
+    let rafId = 0;
+    const attempt = (): void => {
+      if (cancelled) {
+        return;
+      }
+      const model = ed.getModel();
+      if (!model) {
+        if (frames < 60) {
+          frames += 1;
+          rafId = requestAnimationFrame(attempt);
+        } else {
+          pendingEditorHighlightRangeRef.current = null;
+        }
+        return;
+      }
+      /* 内容尚未落模型（行数不足目标行）时继续等待，最多约 60 帧，避免在旧内容上误定位 */
+      if (model.getLineCount() < range.start && frames < 60) {
+        frames += 1;
+        rafId = requestAnimationFrame(attempt);
+        return;
+      }
+      try {
+        const lc = model.getLineCount();
+        const start = Math.max(1, Math.min(range.start, lc));
+        const end = Math.max(start, Math.min(range.end, lc));
+        const endLineMaxCol = model.getLineMaxColumn(end);
+        if (range.startColumn != null || range.endColumn != null) {
+          // info 提供列信息时选中匹配文本并滚动到可见（列缺省侧回落行首/行尾）
+          const startCol = Math.max(1, Math.min(range.startColumn ?? 1, model.getLineMaxColumn(start)));
+          const endCol = Math.max(startCol, Math.min(range.endColumn ?? endLineMaxCol, endLineMaxCol));
+          const selection = {
+            startLineNumber: start,
+            startColumn: startCol,
+            endLineNumber: end,
+            endColumn: endCol,
+          };
+          ed.setSelection(selection);
+          ed.revealRangeInCenterIfOutsideViewport(selection);
+        } else {
+          // info 无列信息（LSP 定义等仅行号）：定位到行首并居中
           ed.setPosition({ lineNumber: start, column: 1 });
           ed.revealLineInCenter(start);
-          const endCol = model.getLineMaxColumn(end);
-          const decorations = ed.deltaDecorations(
-            [],
-            [
-              {
-                range: {
-                  startLineNumber: start,
-                  startColumn: 1,
-                  endLineNumber: end,
-                  endColumn: endCol,
-                },
-                options: {
-                  isWholeLine: true,
-                  className: 'ref-editor-highlight-line',
-                  overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
-                },
-              },
-            ],
-          );
-          window.setTimeout(() => {
-            try {
-              ed.deltaDecorations(decorations, []);
-            } catch {
-              /* ignore */
-            }
-          }, 6500);
-          pendingEditorHighlightRangeRef.current = null;
-        } catch {
-          /* 模型尚未就绪时忽略 */
         }
-      });
-    });
-    return () => cancelAnimationFrame(id);
-  }, [editorValue, filePath, monacoEditorRef, pendingEditorHighlightRangeRef]);
+        const decorations = ed.deltaDecorations(
+          [],
+          [
+            {
+              range: {
+                startLineNumber: start,
+                startColumn: 1,
+                endLineNumber: end,
+                endColumn: endLineMaxCol,
+              },
+              options: {
+                isWholeLine: true,
+                className: 'ref-editor-highlight-line',
+                overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
+              },
+            },
+          ],
+        );
+        window.setTimeout(() => {
+          try {
+            ed.deltaDecorations(decorations, []);
+          } catch {
+            /* ignore */
+          }
+        }, 6500);
+        pendingEditorHighlightRangeRef.current = null;
+      } catch {
+        /* 模型尚未就绪时忽略 */
+      }
+    };
+    rafId = requestAnimationFrame(attempt);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [revealTick, monacoEditorRef, pendingEditorHighlightRangeRef]);
 
   /** 富输入框三槽位 ref 集合（hero/bottom/inline） */
   const composerRichSurface = useMemo(

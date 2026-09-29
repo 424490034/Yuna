@@ -65,7 +65,14 @@ export type UseFileOperationsParams = {
 	setSaveToastKey: Dispatch<SetStateAction<number>>;
 	setSaveToastVisible: (visible: boolean) => void;
 	editorLoadRequestRef: MutableRefObject<number>;
-	pendingEditorHighlightRangeRef: MutableRefObject<{ start: number; end: number } | null>;
+	pendingEditorHighlightRangeRef: MutableRefObject<{
+		start: number;
+		end: number;
+		startColumn?: number;
+		endColumn?: number;
+	} | null>;
+	/** 请求一次编辑器定位（目标内容落模型后由 openFileInTab 触发） */
+	bumpReveal?: () => void;
 	editorTerminalCreateLockRef: MutableRefObject<boolean>;
 	setEditorTerminalSessions: Dispatch<SetStateAction<EditorPtySession[]>>;
 	setActiveEditorTerminalId: (id: string | null) => void;
@@ -122,6 +129,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setSaveToastVisible,
 		editorLoadRequestRef,
 		pendingEditorHighlightRangeRef,
+		bumpReveal,
 		editorTerminalCreateLockRef,
 		setEditorTerminalSessions,
 		setActiveEditorTerminalId,
@@ -478,6 +486,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				preserveInlineDiff?: boolean;
 				/** 提交 diff 视图的右侧版本内容（透传 loadFileIntoEditor 同步编辑器缓冲） */
 				modifiedContent?: string;
+				/** 定位列（1-based，UTF-16）：提供时按匹配区间选中匹配文本 */
+				revealColumn?: number;
+				/** 定位结束列（1-based，UTF-16） */
+				revealEndColumn?: number;
 			} & AgentConversationFileOpenOptions
 		) => {
 			if (!shell) return;
@@ -571,15 +583,27 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					: null;
 			if (s != null) {
 				const hi = e != null && e > 0 ? e : s;
+				const col = typeof opts?.revealColumn === 'number' && Number.isFinite(opts.revealColumn) && opts.revealColumn > 0
+					? Math.floor(opts.revealColumn)
+					: undefined;
+				const endCol = typeof opts?.revealEndColumn === 'number' && Number.isFinite(opts.revealEndColumn) && opts.revealEndColumn > 0
+					? Math.floor(opts.revealEndColumn)
+					: undefined;
 				pendingEditorHighlightRangeRef.current = {
 					start: Math.min(s, hi),
 					end: Math.max(s, hi),
+					...(col != null ? { startColumn: col } : {}),
+					...(endCol != null ? { endColumn: endCol } : {}),
 				};
 			} else {
 				pendingEditorHighlightRangeRef.current = null;
 			}
 			try {
 				await loadFileIntoEditor(rel, revealLine, revealEndLine, { ...opts, rootKey });
+				// info 内容已写入（state/共享模型）后再触发定位：避免在旧内容/空模型上提前定位并清空待定位区间
+				if (s != null) {
+					bumpReveal?.();
+				}
 			} catch (err) {
 				setEditorValue(t('app.readFileFailed', { detail: String(err) }));
 				setEditorInlineDiffState(rel, null);
@@ -597,6 +621,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setFilePath,
 			setLayoutMode,
 			pendingEditorHighlightRangeRef,
+			bumpReveal,
 			setEditorValue,
 			editorGroups,
 			enablePreview,
