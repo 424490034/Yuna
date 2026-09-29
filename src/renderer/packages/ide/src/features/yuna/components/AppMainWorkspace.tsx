@@ -191,7 +191,6 @@ import { streamingStore } from '../utils/streamingStore';
 import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
   useEditorTabs,
-  type EditorInlineDiffState,
   clampEditorTerminalHeight,
 } from '../hooks/useEditorTabs';
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
@@ -4461,29 +4460,8 @@ function AppMainWorkspaceInner() {
     teamSelectedTaskId: teamSelectedTaskIdForCenter,
   });
 
-  /** Git 状态变化后清理失效的只读 review 态行内 diff */
-  useEffect(() => {
-    if (!gitStatusOk) {
-      return;
-    }
-    setEditorInlineDiffByPath((prev) => {
-      let changed = false;
-      const next: Record<string, EditorInlineDiffState> = {};
-      for (const [path, state] of Object.entries(prev)) {
-        if (
-          state.reviewMode === 'readonly' &&
-          !gitChangedPaths.some((changedPath) =>
-            workspaceRelPathsEqual(changedPath, path),
-          )
-        ) {
-          changed = true;
-          continue;
-        }
-        next[path] = state;
-      }
-      return changed ? next : prev;
-    });
-  }, [gitChangedPaths, gitStatusOk, setEditorInlineDiffByPath]);
+  // info 只读 diff 现仅由显式入口产生（SCM/提交 diff、Agent 变更卡片），
+  // info 不再随 git 状态变化自动清理，避免用户打开的对比视图被静默退出（只读与变更状态解耦）
 
   /** 当前会话的团队会话状态 */
   const teamSession = useMemo(

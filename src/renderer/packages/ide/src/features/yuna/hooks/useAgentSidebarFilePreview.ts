@@ -77,12 +77,12 @@ export type AgentSidebarFilePreviewOpener = (
 /**
  * 在 agent 布局右侧栏打开"文件预览 + diff"。
  *
- * 实现细节：四级 diff 来源回退，行为与原 App.tsx 完全一致：
+ * 实现细节：仅显式来源产生 diff（只读不再由 git 变更状态触发）：
  *  1. 来源 diff（assistant 消息直接给出的 patch / preview）；
  *  2. agent 快照（snapshot），通过 createTwoFilesPatch 生成；
- *  3. 权威 git diff（仅当 Git 已报告该路径有变更，或需要校验可撤销快照时）；
- *  4. 缓存的 git preview 兜底。
+ *  3. 权威 git diff（仅当需要校验可撤销快照 sourceAllowsReviewActions 时）。
  *
+ * 普通打开不再因文件有 git 变更而自动生成只读 diff。
  * 同时维护 requestId 抗竞态：每次进入 +1，最终写入前若 ref 已变则丢弃。
  */
 export function useAgentSidebarFilePreview(
@@ -112,7 +112,7 @@ export function useAgentSidebarFilePreview(
 				return;
 			}
 
-			const { gitStatusOk, gitChangedPaths, diffPreviews } = agentGitPackRef.current;
+			const { gitStatusOk, gitChangedPaths } = agentGitPackRef.current;
 			const normalizedRel = normalizeWorkspaceRelPath(rel);
 			const safeRevealLine =
 				typeof revealLine === 'number' && Number.isFinite(revealLine) && revealLine > 0
@@ -242,7 +242,9 @@ export function useAgentSidebarFilePreview(
 			}
 
 			let authoritativeGitPreviewLoaded = false;
-			if (gitStatusOk && unsupportedReason === null && (isGitChanged || sourceAllowsReviewActions)) {
+			// info 仅 review 动作（可撤销快照校验）才取权威 git diff；
+			// info 普通打开不再因文件有 git 变更而自动生成只读 diff（只读与变更状态解耦）
+			if (gitStatusOk && unsupportedReason === null && sourceAllowsReviewActions) {
 				try {
 					const fullDiffResult = (await shell.invoke('git:diffPreview', {
 						relPath: normalizedRel,
@@ -284,64 +286,7 @@ export function useAgentSidebarFilePreview(
 						});
 					}
 				} catch {
-					/* fall back to cached preview/status heuristics below */
-				}
-			}
-
-			if (!authoritativeGitPreviewLoaded && !previewDiff && gitStatusOk && isGitChanged && unsupportedReason === null) {
-				const cachedPreview = Object.entries(diffPreviews).find(([path]) =>
-					workspaceRelPathsEqual(path, normalizedRel)
-				)?.[1];
-				voidShellDebugLog('agent-file-preview:open:git-start', {
-					relPath: normalizedRel,
-					hasCachedPreview: Boolean(cachedPreview),
-					cachedDiffLength: String(cachedPreview?.diff ?? '').length,
-					gitStatusOk,
-					isGitChanged,
-				});
-				if (cachedPreview) {
-					isBinary = unsupportedReason !== null || cachedPreview.isBinary === true;
-					additions = cachedPreview.additions ?? 0;
-					deletions = cachedPreview.deletions ?? 0;
-				}
-				try {
-					const fullDiffResult = (await shell.invoke('git:diffPreview', {
-						relPath: normalizedRel,
-						full: true,
-					})) as { ok: true; preview: DiffPreview } | { ok: false; error?: string };
-					if (fullDiffResult.ok && fullDiffResult.preview) {
-						previewDiff = String(fullDiffResult.preview.diff ?? '');
-						isBinary = unsupportedReason !== null || fullDiffResult.preview.isBinary === true;
-						additions = fullDiffResult.preview.additions ?? additions;
-						deletions = fullDiffResult.preview.deletions ?? deletions;
-						reviewMode = 'readonly';
-						voidShellDebugLog('agent-file-preview:open:git-full', {
-							relPath: normalizedRel,
-							diffLength: previewDiff.length,
-							hunkCount: isBinary ? 0 : (await buildAgentFilePreviewHunks(previewDiff)).length,
-							isBinary,
-							additions,
-							deletions,
-							diffHead: debugDiffHead(previewDiff),
-						});
-					}
-				} catch {
-					if (cachedPreview) {
-						previewDiff = String(cachedPreview.diff ?? '');
-						isBinary = unsupportedReason !== null || cachedPreview.isBinary === true;
-						additions = cachedPreview.additions ?? 0;
-						deletions = cachedPreview.deletions ?? 0;
-						reviewMode = 'readonly';
-						voidShellDebugLog('agent-file-preview:open:git-cached-fallback', {
-							relPath: normalizedRel,
-							diffLength: previewDiff.length,
-							hunkCount: isBinary ? 0 : (await buildAgentFilePreviewHunks(previewDiff)).length,
-							isBinary,
-							additions,
-							deletions,
-							diffHead: debugDiffHead(previewDiff),
-						});
-					}
+					/* 快照校验取 diff 失败：保留来源 diff，不阻塞预览 */
 				}
 			}
 
