@@ -2367,6 +2367,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.compaction.cardTitle': '上下文已压缩',
   'agent.compaction.badge': '已压缩 {{count}} 条',
   'agent.compaction.badgeFreed': '已压缩 {{count}} 条 · 释放约 {{freed}} tokens',
+  'agent.compaction.badgeTrimmed': '已裁剪 {{count}} 条（原文不可恢复）',
   'agent.compaction.expand': '查看摘要',
   'agent.compaction.collapse': '收起摘要',
   'agent.session.kicker': '多智能体',

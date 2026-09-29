@@ -1865,7 +1865,7 @@ function dispatchTurn(
       writeSnapshot(next);
     },
     onCompactedHistory: (payload) => {
-      // info 持久化压缩：线程落库历史重写为 [摘要消息, ...保留尾部]，上下文计量条随之真实收缩
+      // info 持久化压缩：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
       const next = readSnapshot();
       const prev = next.messages[threadId] ?? [];
       const keptTail = prev.slice(payload.retainedFrom);
@@ -1895,7 +1895,8 @@ function dispatchTurn(
         return;
       }
       next.messages[threadId] = rewritten;
-      // 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；fallback 级别清除（下轮重新生成真摘要）
+      // info 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；
+      // info fallback / budget 级别清除（下轮重新生成真摘要——budget 无 LLM 摘要可复用）
       if (payload.level === 'summary') {
         next.compactState[threadId] = {
           summarizedUpTo: 1,

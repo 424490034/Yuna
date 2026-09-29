@@ -125,6 +125,40 @@ export interface CompactResult {
   retainedFrom?: number;
   /** fallback 级别：注入的压缩标记文本（供调用方持久化到落库历史） */
   droppedMarker?: string;
+  /**
+   * budget 级别：压缩区间的首条索引（= computeRetainStart 结果，恒 > 0 时才设置）。
+   * 预算裁剪本身只替换工具结果正文、不丢消息条数，故 retainedFrom 保持缺省；
+   * 本字段供调用方在「重度超限、允许预算裁剪落库」时按 [占位消息, ...保留尾部] 重写落库历史。
+   */
+  budgetTrimStart?: number;
+}
+
+/**
+ * 预算裁剪落库的准入倍数：原始估算须达到阈值的该倍数才允许按 budget 级别落库。
+ * 低于该倍数（轻度超限）时升级到 summary 走 LLM 摘要——预算裁剪会把整个压缩区间
+ * 替换为占位说明、不可逆丢弃原文，而 LLM 摘要可保留语义信息，
+ * 故只在「原文已经大到必须丢弃」的场景才动用预算裁剪落库。
+ */
+export const BUDGET_PERSIST_MIN_EXCESS_RATIO = 1.5;
+
+/**
+ * 判定本轮是否允许按 budget 级别落库（原始估算须 ≥ 阈值 × BUDGET_PERSIST_MIN_EXCESS_RATIO）。
+ * force（/compact 手动压缩）不受本门限约束：用户已显式要求压缩，走原有 summary/fallback 路径。
+ */
+export function shouldPersistBudgetTrim(
+  estimateBefore: number,
+  tokenLimit: number,
+): boolean {
+  return estimateBefore >= Math.floor(tokenLimit * BUDGET_PERSIST_MIN_EXCESS_RATIO);
+}
+
+/** 预算裁剪落库占位说明（写入落库历史首条消息，标注裁剪区间规模与不可恢复性） */
+export function buildBudgetTrimMarker(trimmedCount: number, freedTokens: number): string {
+  return (
+    `[CONTEXT BUDGET TRIM] 更早的 ${trimmedCount} 条历史消息（约 ${freedTokens} tokens）` +
+    '中的工具结果正文已按上下文预算裁剪为占位；这些结果的原文不再保留在会话中，' +
+    '如需重新获取请重新读取对应文件或重跑对应命令。'
+  );
 }
 
 /** L1 收紧裁剪的最小单轮预算（字符；对半收紧到此为止） */
@@ -603,14 +637,23 @@ export function compactHistoryForSend(
   base = globalBudget.items;
   // info 未超限（非 force）：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
   if (!force && estimateHistoryTokens(base) <= tokenLimit) {
-    return { items: base, level: globalBudget.changed ? 'budget' : 'none' };
+    return {
+      items: base,
+      level: globalBudget.changed ? 'budget' : 'none',
+      // info budgetTrimStart 随级别一并回传：调用方据此判断压缩区间是否可落库（keepStart>0 才有区间）
+      ...(globalBudget.changed && keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+    };
   }
   // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
   // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
   base = applySupersededReadPruning(base);
   // info 补充裁剪后达标（非 force）：budget 级即为终点（省去 L1 收紧）
   if (!force && estimateHistoryTokens(base) <= tokenLimit) {
-    return { items: base, level: 'budget' };
+    return {
+      items: base,
+      level: 'budget',
+      ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+    };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
   let tightened = base;
@@ -634,7 +677,11 @@ export function compactHistoryForSend(
       tightened = next;
       // info 收紧后达标（非 force）：L1 即为终点
       if (!force && estimateHistoryTokens(tightened) <= tokenLimit) {
-        return { items: tightened, level: 'budget' };
+        return {
+          items: tightened,
+          level: 'budget',
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+        };
       }
     }
   }

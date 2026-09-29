@@ -106,4 +106,46 @@ describe('isRetainedFromValid / rewriteCompactedHistory 持久化重写', () => 
     const summary = buildCompactionSummaryMessage('摘要内容', createId);
     expect(summary.meta).toBeUndefined();
   });
+
+  it('budget 级别落库：占位消息携带 level=budget 元数据（原文不可恢复语义）', () => {
+    const meta = {
+      level: 'budget' as const,
+      compressedCount: 4,
+      keptCount: 2,
+      freedTokens: 88_000,
+      at: 1700000000000,
+    };
+    const rewritten = rewriteCompactedHistory(
+      [
+        { id: 'u1', role: 'user' as const, content: '旧1' },
+        { id: 'a1', role: 'assistant' as const, content: '旧2' },
+        { id: 'a2', role: 'assistant' as const, content: '旧3' },
+        { id: 'a3', role: 'assistant' as const, content: '旧4' },
+        { id: 'u2', role: 'user' as const, content: '保留1' },
+        { id: 'a4', role: 'assistant' as const, content: '保留2' },
+      ],
+      4,
+      '[CONTEXT BUDGET TRIM] ...',
+      createId,
+      meta,
+    );
+    expect(rewritten).not.toBeNull();
+    expect(rewritten).toHaveLength(3);
+    const first = rewritten![0];
+    // info 首条为占位消息：原文区被丢弃，渲染层据此渲染系统提示卡
+    expect(first.role).toBe('user');
+    expect(first.content).toBe('[CONTEXT BUDGET TRIM] ...');
+    expect('meta' in first ? first.meta : undefined).toEqual({ compaction: meta });
+    expect(rewritten![1].content).toBe('保留1');
+    expect(rewritten![2].content).toBe('保留2');
+  });
+
+  it('budget 级别同样受 retainedFrom 越界校验保护', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'a' },
+      { id: 'a1', role: 'assistant' as const, content: 'b' },
+    ];
+    expect(rewriteCompactedHistory(prev, 0, '占位', createId)).toBeNull();
+    expect(rewriteCompactedHistory(prev, 2, '占位', createId)).toBeNull();
+  });
 });

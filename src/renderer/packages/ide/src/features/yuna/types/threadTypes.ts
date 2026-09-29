@@ -37,8 +37,11 @@ export type ChatAsyncJobMeta = {
 
 /** 压缩提示元数据（上下文压缩后注入的摘要消息；与主进程 CompactionNoticeMeta 字段一致） */
 export type ChatCompactionMeta = {
-	/** 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 */
-	level: 'summary' | 'fallback';
+	/**
+	 * 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 / budget=预算裁剪落库
+	 * budget 表示压缩区间的工具结果正文已被裁为占位，原文不可恢复
+	 */
+	level: 'summary' | 'fallback' | 'budget';
 	/** 被压缩（替换为摘要）的消息条数 */
 	compressedCount: number;
 	/** 保留原文的最近消息条数 */

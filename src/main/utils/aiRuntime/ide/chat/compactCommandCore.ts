@@ -13,8 +13,11 @@ export function isCompactCommandText(text: string): boolean {
 
 /** 压缩提示元数据（持久化到摘要消息 meta；渲染层据此渲染系统提示卡，不参与用户轮次语义） */
 export interface CompactionNoticeMeta {
-  /** 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 */
-  level: 'summary' | 'fallback';
+  /**
+   * 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 / budget=预算裁剪落库
+   * budget 级别表示压缩区间的工具结果正文被裁为占位（原文不可恢复），非消息条数替换
+   */
+  level: 'summary' | 'fallback' | 'budget';
   /** 被压缩（替换为摘要）的消息条数 */
   compressedCount: number;
   /** 保留原文的最近消息条数 */

@@ -2426,6 +2426,7 @@ export const messagesEn: Record<string, string> = {
   'agent.compaction.cardTitle': 'Context compacted',
   'agent.compaction.badge': 'Compacted {{count}}',
   'agent.compaction.badgeFreed': 'Compacted {{count}} · freed ~{{freed}} tokens',
+  'agent.compaction.badgeTrimmed': 'Trimmed {{count}} (originals unrecoverable)',
   'agent.compaction.expand': 'View summary',
   'agent.compaction.collapse': 'Hide summary',
   'agent.session.kicker': 'Multi-agent',
