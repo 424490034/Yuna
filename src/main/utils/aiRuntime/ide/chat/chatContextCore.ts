@@ -715,6 +715,16 @@ export function compactHistoryForSend(
       break;
     }
   }
+  // info 保留窗口必须以 user 消息开头（与 computeRetainStart 的 user 边界不变量一致）：
+  // 逐条扣减只按 token 停，可能停在 assistant 上（如 compactCount 落在某轮 assistant 内），
+  // 那样请求会以 assistant 轮次开头而被上游拒绝；此处回退到被丢弃区间内最近的 user 边界。
+  // info 下界取 1：找不到内部 user 边界时保持扣减结果（宁可略微超限，也不整体不丢）
+  for (let j = compactCount - 1; j > 0; j -= 1) {
+    if (tightened[j].role === 'user') {
+      compactCount = j;
+      break;
+    }
+  }
   const dropped = tightened.slice(0, compactCount);
   const droppedChars = dropped.reduce((acc, h) => acc + h.content.length, 0);
   const markerContent =

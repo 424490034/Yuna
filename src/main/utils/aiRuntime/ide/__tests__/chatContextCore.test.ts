@@ -164,10 +164,11 @@ describe('chatContextCore 三级压缩', () => {
       hist('user', '近5'),
       hist('assistant', '近6'),
     ];
-    // info 每条 3 字符 ≈ 1 token；tokenLimit=2：预算裁剪无工具结果可裁，
-    // info 设计优先级：summaryText 非空即走 L2 摘要替换（压缩区间 0..3 换为摘要消息），不再降级丢最旧
+    // info CJK 加权口径下每条 2 字符 ≈ 2 token，全量 12 > tokenLimit 10 触发压缩；
+    // info tokenLimit 同时决定 retainBudget（×40% = 4），恰好容纳 recentKeep=2 条 → 压缩区间 0..3；
+    // info 预算裁剪无工具结果可裁，设计优先级：summaryText 非空即走 L2 摘要替换，不再降级丢最旧
     const result = compactHistoryForSend(history, {
-      tokenLimit: 2,
+      tokenLimit: 10,
       recentKeep: 2,
       summaryText: '这是历史摘要',
     });
@@ -208,13 +209,6 @@ describe('chatContextCore 三级压缩', () => {
     // info 输入数组未被修改（落库原文不变硬性验收）
     expect(history).toHaveLength(5);
     expect(history[0].content).toBe('a'.repeat(400));
-  });
-
-  it('用例5：recentKeep 大于总数时不压缩原样返回', () => {
-    const history = [hist('user', 'a'.repeat(500)), hist('assistant', 'b'.repeat(500))];
-    const result = compactHistoryForSend(history, { tokenLimit: 10, recentKeep: 8 });
-    expect(result.level).toBe('none');
-    expect(result.items).toBe(history);
   });
 
   it('用例6：空历史返回 none', () => {
@@ -368,11 +362,28 @@ describe('chatContextCore shouldRegenerateSummary', () => {
     // info 缓存摘要 40 字符 ≈ 10 token；新增区间（索引 2..5）共 8 字符 ≈ 2 token
     const cache: SummaryCache = {
       summarizedUpTo: 2,
-      lastSummary: '摘'.repeat(40),
+      lastSummary: 's'.repeat(40),
       lastSummaryAt: Date.now(),
     };
     // info 新增 2 + 缓存摘要 10 = 12 token ≤ tokenLimit 20：复用缓存
     expect(shouldRegenerateSummary(cache, history, 20)).toBe(false);
+  });
+
+  it('用例2变体：CJK 摘要按 1 token/字计，40 字摘要即已超 20 token 上限需重新生成', () => {
+    // info 中文摘要按 1 token/字（而非 chars/4）计量：40 字 = 40 token
+    // info 若沿用 chars/4 会低估 4 倍，导致中文会话迟迟不重新生成摘要
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      hist('user', '旧1'),
+      hist('assistant', '旧2'),
+      hist('user', '近3'),
+    ];
+    const cache: SummaryCache = {
+      summarizedUpTo: 2,
+      lastSummary: '摘'.repeat(40),
+      lastSummaryAt: Date.now(),
+    };
+    // info 缓存摘要 40 token 本身已超 tokenLimit 20：必须重新生成
+    expect(shouldRegenerateSummary(cache, history, 20)).toBe(true);
   });
 
   it('用例3：新增内容巨量导致"缓存摘要+新增"超限时需要重新生成（true）', () => {

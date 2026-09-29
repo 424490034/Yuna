@@ -8,6 +8,7 @@
 
 const { TransformStream, ReadableStream, WritableStream } = require('node:stream/web');
 const { TextDecoder, TextEncoder } = require('node:util');
+const { setImmediate, clearImmediate } = require('node:timers');
 const v8 = require('node:v8');
 
 /* 仅为未定义时设置，避免覆盖 jsdom 原生实现 */
@@ -35,4 +36,15 @@ if (typeof globalThis.TextEncoder === 'undefined') {
 // node:v8 模块本身不导出 structuredClone，用 serialize/deserialize 等价实现
 if (typeof globalThis.structuredClone === 'undefined') {
   globalThis.structuredClone = (value) => v8.deserialize(v8.serialize(value));
+}
+
+// info jest-environment-jsdom 不注入 setImmediate/clearImmediate（Node 专属全局），
+// info 而主进程代码在 Electron main 中运行会直接使用它们（如 chatRpc 启动队列排空、事件循环让出），
+// info 缺失会让主进程模块在测试里 import 期就抛 ReferenceError
+if (typeof globalThis.setImmediate === 'undefined') {
+  globalThis.setImmediate = setImmediate;
+}
+
+if (typeof globalThis.clearImmediate === 'undefined') {
+  globalThis.clearImmediate = clearImmediate;
 }
