@@ -203,12 +203,17 @@ export function createFileChipElement(
 	segId: string,
 	h: FileChipDomHandlers,
 	imageMeta?: ComposerImageMeta,
-	isDirectory?: boolean
+	isDirectory?: boolean,
+	rootKey?: string
 ): HTMLElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
 	span.dataset.voidRel = relPath;
 	span.dataset.segId = segId;
+	// info 参考项目根键随 chip 落 DOM，回读 segments 时还原（主项目缺省不写）
+	if (rootKey) {
+		span.dataset.voidRootkey = rootKey;
+	}
 	span.className = CHIP_CLASS;
 	if (isDirectory) {
 		span.classList.add('ref-inline-file-chip--dir');
@@ -335,13 +340,13 @@ export function createSkillInvokeChipElement(
 	return span;
 }
 
-export function applyFileChipFromAtMention(root: HTMLElement, relPath: string, segId: string, h: FileChipDomHandlers, imageMeta?: ComposerImageMeta): void {
+export function applyFileChipFromAtMention(root: HTMLElement, relPath: string, segId: string, h: FileChipDomHandlers, imageMeta?: ComposerImageMeta, rootKey?: string): void {
 	const r = findAtMentionDomRange(root);
 	if (!r) {
 		return;
 	}
 	r.deleteContents();
-	const chip = createFileChipElement(relPath, segId, h, imageMeta);
+	const chip = createFileChipElement(relPath, segId, h, imageMeta, undefined, rootKey);
 	r.insertNode(chip);
 	/* 与常见 IM/IDE 一致：选完 @ 文件后插入尾随空格，正文与引用在文本上天然分隔 */
 	const pad = document.createTextNode(' ');
@@ -475,7 +480,8 @@ export function insertInlineChipReferenceAtCaret(
 	segId: string,
 	h: FileChipDomHandlers,
 	isDirectory?: boolean,
-	presetRange?: Range | null
+	presetRange?: Range | null,
+	rootKey?: string
 ): boolean {
 	const sel = window.getSelection();
 	if (!sel) {
@@ -496,7 +502,7 @@ export function insertInlineChipReferenceAtCaret(
 	}
 	const insertRange = range.cloneRange();
 	insertRange.collapse(true);
-	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory);
+	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory, rootKey);
 	insertRange.insertNode(chip);
 	// info 与 @ 提及一致：chip 后补尾随空格，正文与引用在文本上天然分隔
 	const pad = document.createTextNode(' ');
@@ -612,9 +618,11 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 				}
 			}
 			const isDirChip = e.dataset.voidIsDir === '1';
+			// info 回读参考项目根键，还原 segment 归属（主项目未写该 attr）
+			const chipRootKey = e.dataset.voidRootkey;
 			const seg: ComposerSegment = imageMeta
-				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}) }
-				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}) };
+				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}) }
+				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}) };
 			out.push(seg);
 			return;
 		}
@@ -707,7 +715,7 @@ export function writeSegmentsToRoot(
 		} else if (s.kind === 'skill') {
 			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
 		} else if (s.kind === 'file') {
-			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true));
+			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey));
 		}
 	}
 }

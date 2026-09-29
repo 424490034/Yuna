@@ -340,8 +340,12 @@ export function useComposerAtMention(
 			}
 			const h = makeDomHandlers(root);
 			if (item.id.startsWith('ws:')) {
-				const rel = item.id.slice(3);
-				applyFileChipFromAtMention(root, rel, newSegmentId(), h);
+				const rest = item.id.slice(3);
+				// info 参考项目搜索结果 path 为 `rootKey::rel`：拆出 rootKey 随 chip 落段，主项目无分隔符保持原样
+				const sep = rest.indexOf('::');
+				const rootKey = sep > 0 ? rest.slice(0, sep) : undefined;
+				const rel = sep > 0 ? rest.slice(sep + 2) : rest;
+				applyFileChipFromAtMention(root, rel, newSegmentId(), h, undefined, rootKey);
 				closeAtMenu();
 				return;
 			}

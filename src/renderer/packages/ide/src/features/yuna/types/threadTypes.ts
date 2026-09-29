@@ -109,7 +109,7 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 		) {
 			return false;
 		}
-		if (x.kind === 'file_ref' && y.kind === 'file_ref' && x.relPath !== y.relPath) {
+		if (x.kind === 'file_ref' && y.kind === 'file_ref' && (x.relPath !== y.relPath || x.rootKey !== y.rootKey)) {
 			return false;
 		}
 		if (

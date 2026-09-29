@@ -14,6 +14,8 @@ export type FileRefPart = {
 	relPath: string;
 	/** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */
 	isDir?: boolean;
+	/** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */
+	rootKey?: string;
 };
 
 export type ImageRefPart = {
@@ -128,7 +130,7 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			});
 			continue;
 		}
-		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}) });
+		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}), ...(s.rootKey ? { rootKey: s.rootKey } : {}) });
 	}
 	return out;
 }
@@ -193,7 +195,7 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			});
 			continue;
 		}
-		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}) });
+		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}) });
 	}
 	return out;
 }

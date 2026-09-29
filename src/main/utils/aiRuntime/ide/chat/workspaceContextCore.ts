@@ -159,6 +159,221 @@ export function expandUserTextWithWorkspaceFiles(
   return `${blocks.join('\n')}\n---\n\n${text}`;
 }
 
+/** 结构化引用目录枚举跳过的噪音目录（与工作区枚举默认忽略集保持一致） */
+const STRUCTURED_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'build',
+  '.next',
+  '.turbo',
+  'coverage',
+  '.cache',
+]);
+
+/** 结构化工作区根描述（主项目 + 参考项目；纯数据便于单测注入） */
+export interface StructuredWorkspaceFolder {
+  /** 稳定键：主项目为 'main'，参考项目为规范化绝对路径键 */
+  rootKey: string;
+  /** 根绝对路径 */
+  absPath: string;
+  /** 根类型 */
+  kind: 'main' | 'reference';
+}
+
+/** 路径归一化键：统一斜杠 + 去尾分隔符 + 转小写（渲染层 rootKey 采用同一归一化规则） */
+export function normalizeStructuredRootKey(p: string): string {
+  return p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 判定绝对路径是否位于根内（含相等；path.relative 规避盘符/前缀误报） */
+function isInsideStructuredRoot(rootAbs: string, abs: string): boolean {
+  const norm = (p: string): string =>
+    process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const rel = path.relative(norm(rootAbs), norm(abs));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** 结构化引用解析目标：根绝对路径与根类型（决定 label 形式） */
+interface StructuredRefTarget {
+  rootAbs: string;
+  kind: 'main' | 'reference';
+}
+
+/**
+ * 解析 part 的 rootKey 到候选工作区根（按尝试顺序返回）：
+ * - 缺省 / 'main'：主根优先，其后依次为参考根 —— 即跨根兜底，
+ *   手输或无 rootKey 的相对路径在主根未命中时按参考根回退查找；
+ * - 显式参考根键或主根绝对路径键：仅返回该单一根
+ *   （显式 rootKey 代表明确意图，不回退到其他根，避免张冠李戴）；
+ * - 无法归属任何根：返回空数组（安全跳过）。
+ */
+function resolveStructuredRefRoots(
+  rootKey: unknown,
+  folders: readonly StructuredWorkspaceFolder[],
+): StructuredRefTarget[] {
+  const key = typeof rootKey === 'string' ? rootKey.trim() : '';
+  const main = folders.find((f) => f.kind === 'main');
+  if (!key || key === 'main') {
+    const candidates: StructuredRefTarget[] = [];
+    if (main) {
+      candidates.push({ rootAbs: path.resolve(main.absPath), kind: 'main' });
+    }
+    for (const f of folders) {
+      if (f.kind === 'reference') {
+        candidates.push({ rootAbs: path.resolve(f.absPath), kind: 'reference' });
+      }
+    }
+    return candidates;
+  }
+  const resolved = path.resolve(key);
+  // info 主根判定用双向 is-inside（大小写不敏感，规避 Windows 盘符大小写漂移）
+  if (main && isInsideStructuredRoot(main.absPath, resolved) && isInsideStructuredRoot(resolved, main.absPath)) {
+    return [{ rootAbs: path.resolve(main.absPath), kind: 'main' }];
+  }
+  const ref = folders.find(
+    (f) => f.kind === 'reference' && isInsideStructuredRoot(f.absPath, resolved),
+  );
+  return ref ? [{ rootAbs: path.resolve(ref.absPath), kind: 'reference' }] : [];
+}
+
+/** 递归统计目录下文件数（结构化目录引用提示用；跳过噪音目录，仅计数不读内容） */
+function countFilesUnderDir(absDir: string): number {
+  let count = 0;
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isFile()) {
+        count += 1;
+      } else if (entry.isDirectory() && !entry.name.startsWith('.') && !STRUCTURED_SKIP_DIRS.has(entry.name)) {
+        walk(path.join(dir, entry.name));
+      }
+    }
+  };
+  walk(absDir);
+  return count;
+}
+
+/**
+ * 生成单条结构化引用的内容块（复用 @ 引用同款规则：图片内联、文本截断、二进制报元信息）
+ * @returns 引用块；路径不存在/读取失败返回 null（安全跳过）
+ */
+function buildStructuredRefBlock(full: string, label: string, isDir: boolean): string | null {
+  try {
+    const stat = fs.statSync(full);
+    if (isDir || stat.isDirectory()) {
+      const fileCount = countFilesUnderDir(full);
+      return `### 工作区目录: ${label}\n（目录引用，包含 ${fileCount} 个文件；如需文件内容请用工具读取。）\n`;
+    }
+    if (!stat.isFile()) {
+      return null;
+    }
+    const buf = fs.readFileSync(full);
+    const ext = path.extname(full).slice(1).toLowerCase();
+    if (INLINE_IMAGE_EXTS.has(ext) && buf.length > 0 && buf.length <= INLINE_IMAGE_MAX_BYTES) {
+      const mime = mimeForInlineImage(ext);
+      const b64 = buf.toString('base64');
+      return `### Attached image: ${label}\n![${path.basename(full)}](data:${mime};base64,${b64})\n`;
+    }
+    if (!buf.includes(0)) {
+      let content = buf.toString('utf8');
+      if (content.length > MAX_FILE_CONTENT_CHARS) {
+        content = `${content.slice(0, MAX_FILE_CONTENT_CHARS)}\n... (truncated, total ${content.length} chars)`;
+      }
+      return `### 工作区文件: ${label}\n\`\`\`\n${content}\n\`\`\`\n`;
+    }
+    return `### 工作区文件: ${label}\n（二进制文件，${buf.length} 字节 — 已引用路径，可通过工具读取。）\n`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 构建结构化根集合：主项目恒在首位（rootKey='main'），参考项目按规范化绝对路径派生 rootKey
+ * @param workspaceRoot 主工作区根（缺省时不含主项目）
+ * @param referenceRoots 参考项目根绝对路径列表
+ */
+export function buildStructuredWorkspaceFolders(
+  workspaceRoot: string | undefined,
+  referenceRoots?: readonly string[],
+): StructuredWorkspaceFolder[] {
+  const folders: StructuredWorkspaceFolder[] = [];
+  if (workspaceRoot) {
+    folders.push({ rootKey: 'main', absPath: workspaceRoot, kind: 'main' });
+  }
+  for (const root of referenceRoots ?? []) {
+    if (typeof root !== 'string' || root.trim().length === 0) {
+      continue;
+    }
+    folders.push({ rootKey: normalizeStructuredRootKey(root), absPath: root, kind: 'reference' });
+  }
+  return folders;
+}
+
+/**
+ * 基于结构化 parts（file_ref/image_ref，可携带 rootKey/isDir）展开引用：
+ * 主项目按相对路径 label、参考项目按绝对路径 label 注入文件内容或目录提示；
+ * 无 rootKey 的相对路径在主根未命中时跨根回退到参考根（显式 rootKey 不回退）；
+ * 位于工作区/参考根之外或读取失败的引用安全跳过
+ * @param text 末条用户消息文本（引用块注入到前部，无命中原样返回）
+ * @param parts 末条用户消息结构化 parts（宽松读取，仅处理 file_ref/image_ref）
+ * @param folders 工作区根集合（kind 决定 label 形式）
+ */
+export function expandStructuredUserRefsWithWorkspaceFiles(
+  text: string,
+  parts: readonly unknown[],
+  folders: readonly StructuredWorkspaceFolder[],
+): string {
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') {
+      continue;
+    }
+    const p = part as { kind?: unknown; relPath?: unknown; rootKey?: unknown; isDir?: unknown };
+    if (p.kind !== 'file_ref' && p.kind !== 'image_ref') {
+      continue;
+    }
+    if (typeof p.relPath !== 'string' || p.relPath.trim().length === 0) {
+      continue;
+    }
+    const rel = p.relPath.replace(/\\/g, '/').replace(/^\.?\//, '');
+    const isDir = p.isDir === true;
+    // info 按候选根顺序尝试：主根未命中时跨根回退到参考根；命中（或已注入去重）即停止本 part
+    for (const target of resolveStructuredRefRoots(p.rootKey, folders)) {
+      const full = path.resolve(target.rootAbs, rel);
+      // info 沙箱校验：解析结果必须仍在目标根内（防 ../ 越界读取）
+      if (!isInsideStructuredRoot(target.rootAbs, full)) {
+        continue;
+      }
+      const label =
+        target.kind === 'main'
+          ? rel
+          : `${target.rootAbs.replace(/\\/g, '/').replace(/\/+$/, '')}/${rel}`;
+      // info 同一 label 仅注入一次（parts 内重复引用去重）；已注入即视为本 part 处理完毕，避免回退到其他根重复注入
+      if (seen.has(label)) {
+        break;
+      }
+      const block = buildStructuredRefBlock(full, label, isDir);
+      if (block) {
+        seen.add(label);
+        blocks.push(block);
+        break;
+      }
+    }
+  }
+  if (blocks.length === 0) {
+    return text;
+  }
+  return `${blocks.join('\n')}\n---\n\n${text}`;
+}
+
 /**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
@@ -346,24 +561,30 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): stri
 /**
  * 深拷贝消息列表并将最后一条 user 消息展开（仅影响发往模型的副本）
  * @param knownFiles 可选的工作区文件列表（透传给 @ 引用展开复用，缺省时自枚举）
+ * @param referenceRoots 参考项目根列表（结构化引用按 rootKey 解析到多根）
  */
 export function cloneMessagesWithExpandedLastUser<
-  T extends { role: string; content: string },
->(messages: T[], workspaceRoot?: string, knownFiles?: string[]): T[] {
+  T extends { role: string; content: string; parts?: unknown[] },
+>(messages: T[], workspaceRoot?: string, knownFiles?: string[], referenceRoots?: string[]): T[] {
   if (!workspaceRoot) {
     return messages;
   }
   const clone = messages.map((m) => ({ ...m }));
   for (let i = clone.length - 1; i >= 0; i -= 1) {
     if (clone[i].role === 'user') {
-      clone[i] = {
-        ...clone[i],
-        content: expandUserTextWithWorkspaceFiles(
-          clone[i].content,
-          workspaceRoot,
-          knownFiles,
-        ),
-      };
+      const current = clone[i];
+      const parts = Array.isArray(current.parts) ? current.parts : [];
+      // info 末条 user 带结构化 parts 时按 file_ref/image_ref 展开（支持参考项目 rootKey）；
+      // info 否则回退文本 @ 扫描——两条路径互斥，保证引用不重复注入
+      const content =
+        parts.length > 0
+          ? expandStructuredUserRefsWithWorkspaceFiles(
+              current.content,
+              parts,
+              buildStructuredWorkspaceFolders(workspaceRoot, referenceRoots),
+            )
+          : expandUserTextWithWorkspaceFiles(current.content, workspaceRoot, knownFiles);
+      clone[i] = { ...current, content };
       break;
     }
   }

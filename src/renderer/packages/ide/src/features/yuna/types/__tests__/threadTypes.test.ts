@@ -112,6 +112,29 @@ describe('isAsideChatMessage', () => {
 	});
 });
 
+describe('sameUserParts file_ref rootKey', () => {
+	/** 构造带文件引用的用户消息（可选 rootKey 归属参考项目） */
+	function makeFileMsg(rootKey?: string): ChatMessage {
+		return makeMsg({
+			role: 'user',
+			content: '@src/a.ts',
+			parts: [{ kind: 'file_ref', relPath: 'src/a.ts', ...(rootKey ? { rootKey } : {}) }],
+		});
+	}
+
+	it('同路径同 rootKey 判等', () => {
+		expect(chatMessagesListEqual([makeFileMsg('d:/code/ref')], [makeFileMsg('d:/code/ref')])).toBe(true);
+	});
+
+	it('主项目与参考项目同路径判不等', () => {
+		expect(chatMessagesListEqual([makeFileMsg()], [makeFileMsg('d:/code/ref')])).toBe(false);
+	});
+
+	it('不同参考根同路径判不等', () => {
+		expect(chatMessagesListEqual([makeFileMsg('d:/a')], [makeFileMsg('d:/b')])).toBe(false);
+	});
+});
+
 describe('isCompactionNoticeMessage', () => {
 	it('user 角色 + compaction 判定为压缩提示', () => {
 		expect(isCompactionNoticeMessage(makeCompaction())).toBe(true);
