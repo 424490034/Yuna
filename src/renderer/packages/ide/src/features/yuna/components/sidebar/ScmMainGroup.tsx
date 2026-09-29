@@ -1,10 +1,12 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
+import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
+import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
-import type { ScmWriteActions } from '../../hooks/useScmWriteActions';
+import type { ScmCommitOptions, ScmWriteActions } from '../../hooks/useScmWriteActions';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
@@ -33,6 +35,8 @@ type Props = {
 	onRefresh: () => void;
 	onOpenFile: (rel: string) => void;
 	onOpenChange: (rel: string) => void;
+	/** 打开合并编辑器（冲突文件三栏解决） */
+	onOpenMergeEditor: (rel: string) => void;
 	copyPath: (rel: string) => void;
 	reveal: (rel: string) => void;
 	/** 变更列表视图模式（树/列表，由 GitPane 视图偏好下发） */
@@ -72,6 +76,7 @@ export function ScmMainGroup({
 	onRefresh,
 	onOpenFile,
 	onOpenChange,
+	onOpenMergeEditor,
 	copyPath,
 	reveal,
 	viewMode,
@@ -99,6 +104,41 @@ export function ScmMainGroup({
 	const [renaming, setRenaming] = useState<{ old: string; draft: string } | null>(null);
 	// 分支行右键菜单（name = 目标分支）
 	const [branchMenu, setBranchMenu] = useState<{ x: number; y: number; name: string } | null>(null);
+	// 提交选项（修补上次提交 / 添加 signoff 署名）
+	const [commitOpts, setCommitOpts] = useState<ScmCommitOptions>({});
+	// 仓库是否可修补（无 HEAD 的空仓库不可修补，启动时探测一次）
+	const [canAmend, setCanAmend] = useState(false);
+	// 主项目操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
+	const isRunning = useGitOperationRunning('main');
+	const isCommitting = isRunning('commit');
+	const isSyncing = isRunning('sync') || isRunning('push') || isRunning('pull');
+	const isRefreshing = isRunning('stage') || isRunning('unstage');
+
+	// 提交能力探测：是否有可修补的 HEAD（决定是否展示「修补上次提交」开关）
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			try {
+				const r = await actions.commitOptions();
+				if (!cancelled) {
+					setCanAmend(r?.canAmend === true);
+				}
+			} catch {
+				// 探测失败保持不可修补（不阻断普通提交）
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [actions]);
+
+	// 提交信息诊断（空消息/超长行阻断，大仓库警告仅提示）
+	const diagnostics = useCommitInputDiagnostics(
+		draft,
+		staged.length + unstaged.length + untracked.length,
+		t,
+		commitOpts
+	);
 
 	const rowActions = useMemo(
 		() => ({
@@ -109,22 +149,28 @@ export function ScmMainGroup({
 			discardFolder: (rel: string) => actions.discardFolder(rel),
 			openFile: onOpenFile,
 			openChange: onOpenChange,
+			openMergeEditor: onOpenMergeEditor,
 			copyPath,
 			reveal,
 		}),
-		[actions, onOpenFile, onOpenChange, copyPath, reveal]
+		[actions, onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal]
 	);
 
-	/** 提交：留空自动生成；暂存区为空时先全量暂存；成功后重置历史浏览态 */
+	/** 提交：留空自动生成（修补时允许留空沿用原信息）；存在阻断级诊断时不提交；成功后重置历史浏览态 */
 	const handleCommit = async () => {
-		const allChanges = [...staged, ...unstaged, ...untracked];
-		if (allChanges.length === 0 && conflicts.length === 0) {
+		if (diagnostics.blocked && !commitOpts.amend) {
 			return;
 		}
-		const message = draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
-		const ok = await actions.commit(message);
+		const allChanges = [...staged, ...unstaged, ...untracked];
+		if (!commitOpts.amend && allChanges.length === 0 && conflicts.length === 0) {
+			return;
+		}
+		const message =
+			commitOpts.amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
+		const ok = await actions.commit(message, commitOpts);
 		if (ok) {
 			setDraft('');
+			setCommitOpts({});
 			commitHistory.reset();
 		}
 	};
@@ -196,8 +242,11 @@ export function ScmMainGroup({
 		}
 	}, [renaming, actions]);
 
-	/** 组头提交 icon：与提交按钮同条件禁用（无变更或 busy） */
-	const commitDisabled = actions.busy || (staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0);
+	/** 组头提交 icon：与提交按钮同条件禁用（无变更、busy 或存在阻断级诊断） */
+	const commitDisabled =
+		actions.busy ||
+		(!commitOpts.amend && staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0) ||
+		diagnostics.blocked;
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -244,7 +293,7 @@ export function ScmMainGroup({
 							onRefresh();
 						}}
 					>
-						↻
+						{isRefreshing ? <span className="ref-scm-spin" /> : '↻'}
 					</button>
 					<button
 						type="button"
@@ -256,7 +305,7 @@ export function ScmMainGroup({
 							void handleCommit();
 						}}
 					>
-						✓
+						{isCommitting ? <span className="ref-scm-spin" /> : '✓'}
 					</button>
 					<button
 						type="button"
@@ -268,7 +317,7 @@ export function ScmMainGroup({
 							void actions.sync();
 						}}
 					>
-						⇅
+						{isSyncing ? <span className="ref-scm-spin" /> : '⇅'}
 					</button>
 					<button
 						type="button"
@@ -369,6 +418,27 @@ export function ScmMainGroup({
 			) : null}
 			{/* 常驻提交输入框（紧贴仓库行、位于变更列表上方） */}
 			<div className="ref-scm-commit-box">
+				{/* 提交选项行（修补上次提交 / 添加 signoff；无可修补 HEAD 时不展示修补开关） */}
+				<div className="ref-scm-commit-options">
+					{canAmend ? (
+						<label className="ref-scm-commit-option">
+							<input
+								type="checkbox"
+								checked={commitOpts.amend === true}
+								onChange={(e) => setCommitOpts((prev) => ({ ...prev, amend: e.target.checked || undefined }))}
+							/>
+							<span>{t('scm.commitAmend')}</span>
+						</label>
+					) : null}
+					<label className="ref-scm-commit-option">
+						<input
+							type="checkbox"
+							checked={commitOpts.signoff === true}
+							onChange={(e) => setCommitOpts((prev) => ({ ...prev, signoff: e.target.checked || undefined }))}
+						/>
+						<span>{t('scm.commitSignoff')}</span>
+					</label>
+				</div>
 				<textarea
 					className="ref-scm-commit-input"
 					value={draft}
@@ -402,11 +472,26 @@ export function ScmMainGroup({
 				<button
 					type="button"
 					className="ref-scm-commit-btn"
-					disabled={actions.busy || (staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0)}
+					disabled={commitDisabled}
 					onClick={() => void handleCommit()}
 				>
+					{isCommitting ? <span className="ref-scm-spin" /> : null}
 					{t('scm.commit')}
 				</button>
+				{/* 提交信息诊断：error 阻断提交（按钮已禁用），warning 仅提示 */}
+				{diagnostics.diagnostics.length > 0 ? (
+					<div className="ref-scm-commit-diagnostics">
+						{diagnostics.diagnostics.map((d, i) => (
+							<div
+								key={`${d.severity}-${i}`}
+								className={`ref-scm-commit-diag ref-scm-commit-diag--${d.severity}`}
+								data-testid={d.severity === 'error' ? 'commit-diag-error' : 'commit-diag-warning'}
+							>
+								{d.message}
+							</div>
+						))}
+					</div>
+				) : null}
 			</div>
 			{/* 四分区变更列表（组头点击可折叠/展开；分区内按视图偏好渲染树/列表） */}
 			{conflicts.length > 0 ? (

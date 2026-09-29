@@ -171,10 +171,30 @@ import {
 import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
 import { useWizardPending } from '../hooks/useWizardPending';
 import {
+  gitErrorDocKeyOf,
+  isGitErrorDocId,
+  releaseGitErrorDoc,
+} from '../hooks/useGitErrorDocs';
+import { expandGitLogPanel } from '../hooks/useGitCommandLog';
+import { useGitAutofetch } from '../hooks/useGitAutofetch';
+import { notifyScmError, type GitFailurePayload } from '../hooks/useScmErrorToast';
+import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
+import { GitStatusBar } from './shell/GitStatusBar';
+import { ScmMergeEditor } from './editor/ScmMergeEditor';
+import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
 } from '../hooks/useFileOperations';
-import { MAIN_ROOT_KEY, displayNameFor, fileIdFor, parseFileId, type YunaFolder } from '../utils/workspaceFolders';
+import {
+  EXTERNAL_ROOT_KEY,
+  GIT_ERROR_ROOT_KEY,
+  MAIN_ROOT_KEY,
+  displayNameFor,
+  externalFileIdFor,
+  fileIdFor,
+  parseFileId,
+  type YunaFolder,
+} from '../utils/workspaceFolders';
 import type { EditorTab } from './editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
@@ -198,7 +218,8 @@ import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
 import { loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
 import { EditorPartGrid } from './editor/EditorPartGrid';
-import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
+import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
+import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
 import { EditorPane } from './editor/EditorPane';
 import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
@@ -1383,11 +1404,18 @@ function AppMainWorkspaceInner() {
       return;
     }
     const timer = window.setTimeout(() => {
+      // info Git 错误虚拟文档不参与布局持久化（内容仅在内存，重启即失效）
+      const groups = editorGroupsApi.groups
+        .map((g) => ({
+          ...g,
+          tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
+        }))
+        .filter((g) => g.tabIds.length > 0);
       saveEditorLayout({
         version: 1,
         grid: serializeGrid(editorGridLayout.root),
         activeGroupId: editorGroupsApi.activeGroupId,
-        groups: editorGroupsApi.groups,
+        groups,
       });
     }, 800);
     return () => {
@@ -3699,6 +3727,14 @@ function AppMainWorkspaceInner() {
       if (!tab?.filePath?.trim()) {
         return null;
       }
+      // info 外部文件（工作区外拖入）：filePath 即绝对路径，直接转 file URL（无归属根可拼）
+      if (tab.rootKey === EXTERNAL_ROOT_KEY) {
+        return MonacoUri.parse(externalFileUrlString(tab.filePath.trim())).toString();
+      }
+      // info Git 错误虚拟文档：走独立 scheme，绝不回落工作区路径（否则会建出指向不存在文件的模型）
+      if (tab.rootKey === GIT_ERROR_ROOT_KEY) {
+        return MonacoUri.parse(`git-error:///${tab.filePath.trim()}`).toString();
+      }
       const folder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
       const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, tab.filePath);
       return url ? MonacoUri.parse(url).toString() : null;
@@ -3731,7 +3767,11 @@ function AppMainWorkspaceInner() {
   const writeModelFromDisk = useCallback(
     (relPath: string, rootKey: string | undefined, content: string, opts?: { force?: boolean }) => {
       const folder = rootKey && rootKey !== MAIN_ROOT_KEY ? folders.find((f) => f.rootKey === rootKey) : null;
-      const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
+      // info 外部文件（工作区外拖入）：relPath 即绝对路径，直接转 file URL（无归属根可拼）
+      const url =
+        rootKey === EXTERNAL_ROOT_KEY
+          ? externalFileUrlString(relPath)
+          : workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
       if (!url) {
         return;
       }
@@ -3739,7 +3779,11 @@ function AppMainWorkspaceInner() {
       if (!model || model.getValue() === content) {
         return;
       }
-      const tabId = fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
+      // info tab 身份与文件标识三轨制一致：外部文件走 ext 标识，避免写错键导致脏态/缓存放空
+      const tabId =
+        rootKey === EXTERNAL_ROOT_KEY
+          ? externalFileIdFor(relPath)
+          : fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
       if (opts?.force !== true) {
         // info 脏保护：缓冲版本偏离保存基线（有未保存修改）时不覆盖
         const saved = tabSavedVersionRef.current.get(tabId);
@@ -3768,6 +3812,10 @@ function AppMainWorkspaceInner() {
       });
       tabSavedVersionRef.current.delete(tabId);
       tabContentFailAtRef.current.delete(tabId);
+      // info Git 错误虚拟文档随 tab 终关从内存移除（内容用完即弃，不留残片）
+      if (isGitErrorDocId(tabId)) {
+        releaseGitErrorDoc(gitErrorDocKeyOf(tabId));
+      }
       const uri = modelUriForTab(tab);
       if (uri) {
         window.setTimeout(() => {
@@ -3782,6 +3830,8 @@ function AppMainWorkspaceInner() {
     onLoadFile,
     onSaveFile,
     openFileInTab,
+    openVirtualDocInTab,
+    activeTabReadonly,
     onCloseTab,
     reopenClosedEditor,
     onSelectTab,
@@ -3862,6 +3912,8 @@ function AppMainWorkspaceInner() {
       for (const g of saved.groups) {
         for (const tid of g.tabIds) {
           if (prev.some((t2) => t2.id === tid) || missing.some((t2) => t2.id === tid)) continue;
+          // info Git 错误虚拟文档内容只在内存中：恢复时直接丢弃，不复活幽灵 tab
+          if (isGitErrorDocId(tid)) continue;
           const parsed = parseFileId(tid, folders);
           if (!parsed) continue;
           const isRef = parsed.rootKey !== MAIN_ROOT_KEY;
@@ -3879,7 +3931,7 @@ function AppMainWorkspaceInner() {
     // info revealLine=0 规避 enablePreview 的预览语义）
     const activeGroup = saved.groups.find((g) => g.id === saved.activeGroupId) ?? saved.groups[0];
     const restoreActive = activeGroup?.activeTabId ?? activeGroup?.tabIds[activeGroup.tabIds.length - 1] ?? null;
-    if (restoreActive) {
+    if (restoreActive && !isGitErrorDocId(restoreActive)) {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
         void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey });
@@ -3906,7 +3958,7 @@ function AppMainWorkspaceInner() {
    * 换算当前窗口根相对路径后开 tab；不在当前窗口项目内时忽略（主进程决策保证归属正确）
    */
   const openFileFromAbsPath = useCallback(
-    (absPath: string): boolean => {
+    (absPath: string, targetGroupId?: string): boolean => {
       if (!workspace || !absPath) {
         return false;
       }
@@ -3937,7 +3989,10 @@ function AppMainWorkspaceInner() {
       if (!fileNorm.startsWith(`${rootNorm}/`)) {
         if (refMatch) {
           void Promise.resolve(
-            openFileInTab(refMatch.rel, undefined, undefined, { rootKey: refMatch.rootKey }),
+            openFileInTab(refMatch.rel, undefined, undefined, {
+              rootKey: refMatch.rootKey,
+              targetGroupId,
+            }),
           ).catch(() => {
             // info 参考根文件打开失败静默降级（tab 加载自身已有错误态）
           });
@@ -3950,7 +4005,7 @@ function AppMainWorkspaceInner() {
       if (!rel || rel.startsWith('..')) {
         return false;
       }
-      void openFileInTab(rel);
+      void openFileInTab(rel, undefined, undefined, targetGroupId ? { targetGroupId } : undefined);
       return true;
     },
     [workspace, folders, openFileInTab],
@@ -6328,6 +6383,82 @@ function AppMainWorkspaceInner() {
     onTeamPlanApprove,
     onTeamPlanReject,
   });
+  /** 打开 Git 日志面板（错误提示动作）：切到 Git 视图并展开日志 dock */
+  const openScmGitLog = useCallback(() => {
+    setLayoutMode('editor');
+    setLeftSidebarOpen(true);
+    setEditorLeftSidebarView('git');
+    expandGitLogPanel();
+  }, [setLayoutMode]);
+
+  /** 打开源代码管理面板（冲突类错误提示动作） */
+  const openScmPanel = useCallback(() => {
+    setLayoutMode('editor');
+    setLeftSidebarOpen(true);
+    setEditorLeftSidebarView('git');
+  }, [setLayoutMode]);
+
+  /** 打开只读虚拟文档承载本次命令输出（错误提示动作） */
+  const openGitErrorDoc = useCallback(
+    (tabId: string, content: string, label: string) => {
+      openVirtualDocInTab(tabId, content, label);
+    },
+    [openVirtualDocInTab]
+  );
+
+  /** 打开合并编辑器（冲突文件三栏解决；rootKey 缺省主项目） */
+  const [mergeTarget, setMergeTarget] = useState<{ relPath: string; rootKey: string } | null>(null);
+  const openScmMergeEditor = useCallback((rel: string, rootKey = 'main') => {
+    setMergeTarget({ relPath: rel, rootKey });
+  }, []);
+
+  // info 自动抓取：按作用域（关闭/所有仓库/仅当前仓库）周期静默 fetch（不触发进度条、不弹错误）
+  // info 根键来源：主项目固定 main；参考项目取 folders 中已登记的 rootKey（不存在者剔除）
+  const autofetchRefRootKeys = useMemo(
+    () => folders.filter((f) => f.exists !== false).map((f) => f.rootKey).filter((k) => k && k !== MAIN_ROOT_KEY),
+    [folders]
+  );
+  useGitAutofetch({
+    shell,
+    workspace,
+    activeRootKey: MAIN_ROOT_KEY,
+    referenceRootKeys: autofetchRefRootKeys,
+    onFetched: refreshGit,
+  });
+
+  // info 状态栏刷新信号：Git 状态变更后自增，驱动领先/落后计数重新拉取
+  const [gitStatusToken, setGitStatusToken] = useState(0);
+  useEffect(() => {
+    setGitStatusToken((n) => n + 1);
+  }, [gitChangedPaths, gitStatusOk]);
+
+  /** 状态栏触发的同步（先拉取后推送，失败走统一 SCM 错误提示） */
+  const handleStatusBarSync = useCallback(async () => {
+    if (!shell) {
+      return;
+    }
+    const pullResult = (await shell.invoke('git:pull', 'main')) as GitFailurePayload & { ok?: boolean };
+    if (!pullResult?.ok) {
+      notifyScmError({ ...pullResult, rootKey: 'main' });
+      return;
+    }
+    const remote = (await shell.invoke('git:remoteInfo', 'main')) as GitFailurePayload & {
+      ok?: boolean;
+      branch?: string;
+      hasUpstream?: boolean;
+    };
+    const pushResult = remote?.hasUpstream
+      ? ((await shell.invoke('git:push', 'main')) as GitFailurePayload & { ok?: boolean })
+      : ((await shell.invoke('git:pushSetUpstream', { branch: remote?.branch ?? '', rootKey: 'main' })) as
+          | (GitFailurePayload & { ok?: boolean }));
+    if (!pushResult?.ok) {
+      notifyScmError({ ...pushResult, rootKey: 'main' });
+      return;
+    }
+    await refreshGit();
+    setGitStatusToken((n) => n + 1);
+  }, [shell, refreshGit]);
+
   // info Git 面板桥接 props：AppMainWorkspace 统一组装，editor 左栏与 agent 右栏共用同一份（消灭重复实现）
   const scmPaneBridge = useMemo(
     () => ({
@@ -6341,6 +6472,7 @@ function AppMainWorkspaceInner() {
       onGitActionInfo: (msg: string) => showTransientToast(true, msg),
       onOpenScmDiff,
       onOpenScmReferenceDiff,
+      onOpenScmMergeEditor: openScmMergeEditor,
       onOpenCommitFile,
     }),
     [
@@ -6353,6 +6485,7 @@ function AppMainWorkspaceInner() {
       showTransientToast,
       onOpenScmDiff,
       onOpenScmReferenceDiff,
+      openScmMergeEditor,
       onOpenCommitFile,
     ],
   );
@@ -7024,6 +7157,64 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  /**
+   * 编辑器区接收操作系统文件拖放（VS Code 资源投放语义）：
+   * - 目录（含混合条目中的目录）→ 打开为工作区（此时不再逐个打开文件，交由工作区承载）
+   * - 文件 → 原地打开进编辑器（工作区外文件走 ext 通道，不经导入复制，不产生副本；
+   *   落在已打开工作区/参考根内的文件按普通/参考 tab 打开，避免同文件双 tab 共用同一模型）
+   * zone 为落点命中分区：非 center 先按方向新建组承载（与编辑器拖放的分组语义一致）
+   */
+  const handleEditorDropExternalFiles = useCallback(
+    (
+      targetGroupId: string,
+      zone: 'left' | 'right' | 'up' | 'down' | 'center',
+      dropped: { files: File[]; directories: File[] }
+    ) => {
+      const firstDir = dropped.directories[0];
+      if (firstDir) {
+        const dirAbs = shell?.getPathForFile?.(firstDir) ?? null;
+        if (dirAbs) {
+          void openWorkspacePathForSurface(dirAbs);
+        }
+        return;
+      }
+      const absPaths = resolveExternalDropPaths(
+        dropped.files.map((file) => ({ file, isDirectory: false })),
+        (file) => shell?.getPathForFile?.(file) ?? null
+      );
+      if (absPaths.length === 0) {
+        return;
+      }
+      // info 落点拆分：边缘命中先建同向组并激活（组焦点跟随新组）
+      let openTargetId = targetGroupId;
+      if (zone !== 'center') {
+        openTargetId = editorGroupsApi.addGroup(targetGroupId, zone, {});
+      }
+      if (openTargetId !== editorGroupsApi.activeGroupId) {
+        editorGroupsApi.activateGroup(openTargetId);
+      }
+      for (const abs of absPaths) {
+        // info 归属优先：工作区内/参考根内文件按普通 tab 打开（同文件双 tab 会共用同一 Monaco 模型）
+        if (openFileFromAbsPath(abs, openTargetId)) {
+          continue;
+        }
+        void openFileInTab(abs, undefined, undefined, {
+          rootKey: EXTERNAL_ROOT_KEY,
+          targetGroupId: openTargetId,
+        });
+      }
+    },
+    [shell, openWorkspacePathForSurface, editorGroupsApi, openFileInTab, openFileFromAbsPath]
+  );
+
+  /** 引导页（无工作区）拖入：同一投放链路，落点为当前活动组（空窗口拖入即打开编辑器） */
+  const handleWelcomeExternalFilesDrop = useCallback(
+    (dropped: { files: File[]; directories: File[] }) => {
+      handleEditorDropExternalFiles(editorGroupsApi.activeGroupId, 'center', dropped);
+    },
+    [handleEditorDropExternalFiles, editorGroupsApi]
+  );
+
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
@@ -7042,11 +7233,10 @@ function AppMainWorkspaceInner() {
             return null;
           }
           const isFocused = groupId === editorGroupsApi.activeGroupId;
-          // info 参考项目 tab 按其归属根生成 model uri：主根拼接会指向不存在的路径，
-          // info 破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算（跳转/hover 落空根因）
-          const paneFolder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
-          const modelUrl = workspaceRelativeFileUrl(paneFolder?.absPath ?? workspace, fp);
-          const modelUrlStr = modelUrl ?? fp.replace(/\\/g, '/');
+          // info 面板模型标识与共享模型登记键同源（modelUriForTab）：主项目按工作区拼接、
+          // info 参考项目按其归属根、外部文件按其绝对路径，避免拼出指向不存在路径的 uri
+          // info（那样会破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算）
+          const modelUrlStr = modelUriForTab(tab) ?? fp.replace(/\\/g, '/');
           const existingModel = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
           // info 内容未就绪不挂面板：无模型且无缓存时先读盘，防止空串作创建初值生成毒模型
           // info（模型建立后本链即按模型自持，缓存到达也无法再写入内容）
@@ -7094,6 +7284,7 @@ function AppMainWorkspaceInner() {
               workspaceRoot={workspace}
               folders={folders}
               tabRootKey={tab.rootKey ?? ''}
+              tabReadonly={tab.readonly === true}
               onOpenFileAtLocation={openFileAtLocation}
               editorLocked={!isFocused}
               // info 工具栏行所有组常驻渲染（面包屑+动作按钮占位）：切焦点行高稳定零闪烁，
@@ -7111,6 +7302,7 @@ function AppMainWorkspaceInner() {
         onCloseEmptyGroup={(groupId) => editorGroupsApi.removeGroup(groupId)}
         onContextAction={onTabContextAction}
         onDropIntoGroup={onTabDropAction}
+        onDropExternalFiles={handleEditorDropExternalFiles}
         renderTitleActions={renderTitleActions}
         onEmptyGroupAction={(groupId, action) => {
           if (action === 'closeGroup') {
@@ -7164,6 +7356,8 @@ function AppMainWorkspaceInner() {
       onTabDropAction,
       onGroupDiffHasChanges,
       renderTitleActions,
+      handleEditorDropExternalFiles,
+      modelUriForTab,
     ],
   );
 
@@ -7754,6 +7948,7 @@ function AppMainWorkspaceInner() {
             removeRecentByPath={removeRecentByPath}
             clearRecents={clearRecents}
             activeTabId={activeTabId}
+            activeTabReadonly={activeTabReadonly}
             windowMaximized={windowMaximized}
             fileMenuRef={fileMenuRef}
             editMenuRef={editMenuRef}
@@ -7817,14 +8012,40 @@ function AppMainWorkspaceInner() {
             handleOpenAutoUpdate={handleOpenAutoUpdate}
           />
 
-          {isEditorHomeMode ? (
+          {isEditorHomeMode && openTabs.length === 0 ? (
             <AppWorkspaceWelcome
               t={t}
               homeRecents={homeRecents}
               workspaceFileRecents={workspaceFileRecents}
               onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
               onOpenWorkspacePath={(p) => void openWorkspacePathForSurface(p)}
+              onExternalFilesDrop={handleWelcomeExternalFilesDrop}
             />
+          ) : !workspace ? (
+            // info 无工作区但已有编辑器标签（空窗口拖入文件）：只渲染编辑器区，
+            // info 即空窗口直接打开文件的工作台形态（无归属工作区的侧栏不参与渲染）
+            <div
+              className={`ref-body ${
+                layoutMode === 'editor' ? 'ref-body--editor ref-body--editor-shell' : 'ref-body--agent-shell'
+              }`}
+              style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}
+            >
+              <Suspense
+                fallback={
+                  <main
+                    className="ref-center ref-center--editor-workspace ref-center--editor-shell"
+                    aria-label={t('app.editorWorkspaceMainAria')}
+                    aria-busy="true"
+                  >
+                    <div className="ref-editor-center-split" />
+                  </main>
+                }
+              >
+                <DevProfiler id="EditorMainPanel[no-workspace]">
+                  <EditorMainPanel {...editorMainPanelProps} />
+                </DevProfiler>
+              </Suspense>
+            </div>
           ) : (
             <ShellWorkspaceGrid
               layoutMode={layoutMode}
@@ -7835,6 +8056,35 @@ function AppMainWorkspaceInner() {
               centerRight={shellCenterRightGroupProps}
             />
           )}
+
+          {/* 合并编辑器：冲突文件三栏隔离模型解决（保存落盘 + 标记已解决暂存） */}
+          {mergeTarget ? (
+            <ScmMergeEditor
+              shell={shell}
+              rootKey={mergeTarget.rootKey}
+              relPath={mergeTarget.relPath}
+              t={t}
+              onClose={() => setMergeTarget(null)}
+              onResolved={() => void refreshGit()}
+            />
+          ) : null}
+
+          {/* Git 状态栏：当前分支 + 领先/落后计数 + 同步中旋转指示 */}
+          <GitStatusBar
+            shell={shell}
+            t={t}
+            workspace={workspace}
+            onSync={() => void handleStatusBarSync()}
+            refreshToken={gitStatusToken}
+          />
+
+          {/* SCM 错误提示：Git 写操作失败后的动作条（打开 Git 日志 / 查看命令输出虚拟文档） */}
+          <ScmErrorToastHost
+            t={t}
+            onOpenGitLog={openScmGitLog}
+            onOpenCommandOutput={openGitErrorDoc}
+            onOpenScm={openScmPanel}
+          />
 
           {/* 关闭未保存标签确认弹窗：内联渲染在当前窗口容器内，避免跨窗口遮挡 */}
           <CloseDirtyConfirmDialog

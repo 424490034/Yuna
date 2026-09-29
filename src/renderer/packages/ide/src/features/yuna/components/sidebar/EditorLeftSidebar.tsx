@@ -36,6 +36,9 @@ import { isExternalFilesDrag, isInternalExplorerDrag } from '../../utils/explore
 import { ScmMainGroup } from './ScmMainGroup';
 import { ReferenceScmGroup } from './ReferenceScmGroup';
 import { ScmGraphView } from './ScmGraphView';
+import { ScmProgressBar } from './ScmProgressBar';
+import { GitOutputPanel } from './GitOutputPanel';
+import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { SearchPanel } from './SearchPanel';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
@@ -107,6 +110,8 @@ export type EditorGitPaneProps = {
 	onOpenScmDiff: (rel: string) => void;
 	/** 参考组打开 HEAD diff（rootKey 透传多根 showFile 通道） */
 	onOpenScmReferenceDiff: (rel: string, rootKey: string) => void;
+	/** 打开合并编辑器（冲突文件三栏解决；rootKey 缺省主项目） */
+	onOpenScmMergeEditor: (rel: string, rootKey?: string) => void;
 	/** 提交画布点击变更文件：编辑器 tab 打开 hash^ ↔ hash 内联 diff */
 	onOpenCommitFile: (rel: string, hash: string, rootKey: string) => void;
 };
@@ -123,6 +128,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	onGitActionInfo,
 	onOpenScmDiff,
 	onOpenScmReferenceDiff,
+	onOpenScmMergeEditor,
 	onOpenCommitFile,
 }: EditorGitPaneProps) {
 	const { t } = useAppShellChromeCore();
@@ -147,13 +153,11 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		shell,
 		t,
 		refreshGit,
-		notifyError: onGitActionError,
 	});
 	// info 参考组 SCM 写操作（暂存/提交/推送/切分支）：按 rootKey 透传 gitRpc 多根通道
 	const referenceGit = useReferenceGitActions({
 		shell,
 		t,
-		notifyError: onGitActionError,
 		refreshStatus: refreshReferenceStatus,
 	});
 	// info SCM 视图偏好（树/列表、排序键、仓库可见性；模块级 store + 持久化，多实例共享）
@@ -228,6 +232,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					actions={referenceGit}
 					onOpenFile={onExplorerReferenceOpenFile}
 					onOpenChange={onOpenScmReferenceDiff}
+					onOpenMergeEditor={onOpenScmMergeEditor}
 					copyPath={(rel, rootKey) => {
 						const folder = folders.find((f) => f.rootKey === rootKey);
 						if (folder) {
@@ -245,7 +250,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				/>
 			);
 		},
-		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey]
+		[referenceChangedPaths, referenceIsRepo, referencePathStatus, referenceGit, onExplorerReferenceOpenFile, onOpenScmReferenceDiff, onOpenScmMergeEditor, folders, shell, scmViewPrefs.viewMode, scmViewPrefs.sortKey]
 	);
 
 	const hasRefChanges = visibleReferenceFolders.some((ref) => (referenceChangedPaths[ref.rootKey] ?? []).length > 0);
@@ -253,6 +258,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const mainRepoName = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? 'main') : 'main';
 	// 提交画布展开态（底部固定 dock 折叠头，默认展开）
 	const [graphOpen, setGraphOpen] = useState(true);
+	// Git 日志面板展开态（常驻底部命令输出流，默认折叠；可由错误提示的「打开 Git 日志」动作展开）
+	const gitLogExpanded = useGitLogPanelExpanded();
 	// 提交画布当前展示的仓库（默认主项目；点击选择器切换画布数据源）
 	const [graphRootKey, setGraphRootKey] = useState('main');
 	// 画布仓库选择列表（主项目 + git 参考仓库；非仓库根不进画布）
@@ -373,6 +380,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					</div>
 				) : null}
 			</div>
+			{/* Git 视图顶部进度条：任一需显示进度的写操作进行中即展示（结束 300ms 防抖收起） */}
+			{hasShellAndWorkspace ? <ScmProgressBar /> : null}
 			{!hasShellAndWorkspace ? (
 				<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">
 					<div className="ref-editor-sidebar-file-list">
@@ -425,6 +434,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								}}
 								onOpenFile={onExplorerOpenFile}
 								onOpenChange={onOpenScmDiff}
+							onOpenMergeEditor={(rel) => onOpenScmMergeEditor(rel, 'main')}
 								copyPath={(rel) => {
 									void shell?.invoke('clipboard:writeText', `${workspace ?? ''}/${rel}`);
 								}}
@@ -492,6 +502,16 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						/>
 					) : null}
 				</div>
+			) : null}
+			{/* Git 日志面板：常驻底部命令输出流（默认折叠，展开后增量追加并自动滚动） */}
+			{hasShellAndWorkspace ? (
+				<GitOutputPanel
+					shell={shell}
+					rootKey={activeGraphRoot.rootKey}
+					t={t}
+					expanded={gitLogExpanded}
+					onToggle={() => (gitLogExpanded ? collapseGitLogPanel() : expandGitLogPanel())}
+				/>
 			) : null}
 			{/* 空白区域右键菜单（存储库可见性 / 树列表切换 / 排序键） */}
 			{viewMenu ? <ScmContextMenu x={viewMenu.x} y={viewMenu.y} items={viewMenuItems} onClose={() => setViewMenu(null)} /> : null}

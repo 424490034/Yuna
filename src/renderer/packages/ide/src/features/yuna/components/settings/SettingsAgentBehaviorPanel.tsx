@@ -10,6 +10,7 @@ import {
 	resolveMaxToolRoundsOptionValue,
 	withCurrentNumericOption,
 } from '../../utils/maxToolRoundsSetting';
+import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
 
 /** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设 / 名字体系 / 性格微调）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
@@ -57,9 +58,11 @@ type Props = {
 	onChange: (next: AgentCustomization) => void;
 	/** yunaShell（行为档位 RPC 读写；mock/缺失时行为档位卡不渲染） */
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** 是否已打开工作区（自动抓取卡据此置灰） */
+	workspaceOpen: boolean;
 };
 
-export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
+export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOpen }: Props) {
 	const { t } = useI18n();
 	const v = { ...defaultAgentCustomization(), ...value };
 
@@ -567,6 +570,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 					</button>
 				</div>
 			</div>
+
+			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
+			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />
 		</div>
 	);
 }

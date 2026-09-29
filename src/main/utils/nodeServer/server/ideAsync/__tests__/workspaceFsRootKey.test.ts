@@ -5,6 +5,8 @@
  * - 读类通道（listDir/readFile/readTextPreview/listFiles/searchFiles）rootKey 缺省=主项目（旧调用零改动）、参考项目放行
  * - 写类通道（writeFile/renameEntry/removeEntry）主项目放行；参考项目默认 path-readonly；
  *   agent.referencesEditable=true 后放行；越界仍 path-outside-workspace
+ * - ext 通道（工作区外文件原地读写）：按绝对路径直读直写、不要求已打开工作区、
+ *   不受参考项目只读门禁影响；ext 下的相对路径拒绝（防误读工作区内同名文件）
  */
 
 import fs from 'node:fs/promises';
@@ -300,5 +302,81 @@ describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
       ]),
     );
     expect(r.ok).toBe(true);
+  });
+});
+
+describe('fs ext 通道（工作区外文件原地读写）', () => {
+  /** 工作区外的同盘目录（临时根目录本身） */
+  const outsideDir = (): string => path.dirname(mainRoot);
+
+  afterEach(() => {
+    settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+  });
+
+  it('readFile ext 按绝对路径读取工作区外文件', async () => {
+    const outside = path.join(outsideDir(), 'outside-note.md');
+    await fs.writeFile(outside, '# outside\n');
+    const r = await workspaceRpc(makeProps('fs:readFile', [outside, { rootKey: 'ext' }]));
+    expect(r.ok).toBe(true);
+    expect(r.content).toBe('# outside\n');
+  });
+
+  it('readFile ext 下相对路径拒绝（不回落工作区解析，防误读同名文件）', async () => {
+    await fs.writeFile(path.join(mainRoot, 'ext-rel.md'), 'in-workspace\n');
+    const r = await workspaceRpc(makeProps('fs:readFile', ['ext-rel.md', { rootKey: 'ext' }]));
+    expect(r).toMatchObject({ ok: false, error: 'path-outside-workspace' });
+  });
+
+  it('writeFile ext 原地写回：不产生工作区内副本，且不受参考项目只读门禁影响', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, { agent: { referencesEditable: false } });
+    const outside = path.join(outsideDir(), 'outside-edit.txt');
+    await fs.writeFile(outside, 'before\n');
+    const r = await workspaceRpc(makeProps('fs:writeFile', [outside, 'after\n', '', { rootKey: 'ext' }]));
+    expect(r.ok).toBe(true);
+    await expect(fs.readFile(outside, 'utf-8')).resolves.toBe('after\n');
+    await expect(fs.stat(path.join(mainRoot, 'outside-edit.txt'))).rejects.toThrow();
+  });
+
+  it('未打开工作区时 ext 通道仍可读写（空窗口拖入文件场景）', async () => {
+    workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+    try {
+      const outside = path.join(outsideDir(), 'no-workspace.txt');
+      await fs.writeFile(outside, 'nw\n');
+      const read = await workspaceRpc(makeProps('fs:readFile', [outside, { rootKey: 'ext' }]));
+      expect(read.ok).toBe(true);
+      expect(read.content).toBe('nw\n');
+      const write = await workspaceRpc(
+        makeProps('fs:writeFile', [outside, 'nw2\n', '', { rootKey: 'ext' }]),
+      );
+      expect(write.ok).toBe(true);
+      await expect(fs.readFile(outside, 'utf-8')).resolves.toBe('nw2\n');
+      // info 无工作区时读类通道保持旧语义（明确 no-workspace，不静默成功）
+      const inWorkspace = await workspaceRpc(makeProps('fs:readFile', ['src/a.ts']));
+      expect(inWorkspace).toMatchObject({ ok: false, error: 'no-workspace' });
+    } finally {
+      workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
+        root: mainRoot,
+        recents: [mainRoot],
+        refsByProject: { [mainRoot.replace(/\\/g, '/').toLowerCase()]: [refRoot] },
+      });
+    }
+  });
+
+  it('ext 写入不触发工作区 LSP 文档同步（无归属根）', async () => {
+    const lsp = jest.requireMock('../../../../aiRuntime/ide/lsp/LspService').lspService as {
+      syncDocument: jest.Mock;
+    };
+    lsp.syncDocument.mockClear();
+    const outside = path.join(outsideDir(), 'outside-lsp.txt');
+    const r = await workspaceRpc(makeProps('fs:writeFile', [outside, 'x', '', { rootKey: 'ext' }]));
+    expect(r.ok).toBe(true);
+    expect(lsp.syncDocument).not.toHaveBeenCalled();
+  });
+
+  it('未知 rootKey 传绝对路径仍拒绝（ext 之外沙箱语义不放松）', async () => {
+    const outside = path.join(outsideDir(), 'outside-deny.md');
+    await fs.writeFile(outside, 'x\n');
+    const r = await workspaceRpc(makeProps('fs:readFile', [outside, { rootKey: 'd:/nowhere' }]));
+    expect(r).toMatchObject({ ok: false, error: 'path-outside-workspace' });
   });
 });

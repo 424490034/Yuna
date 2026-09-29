@@ -1744,7 +1744,12 @@ export function SettingsPage({
 
 						{nav === 'agents' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsAgentBehaviorPanel value={agentCustomization} onChange={onChangeAgentCustomization} shell={shell} />
+								<SettingsAgentBehaviorPanel
+									value={agentCustomization}
+									onChange={onChangeAgentCustomization}
+									shell={shell}
+									workspaceOpen={workspaceOpen}
+								/>
 							</Suspense>
 						) : null}
 

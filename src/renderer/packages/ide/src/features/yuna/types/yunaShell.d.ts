@@ -22,6 +22,32 @@ export interface YunaShellWebviewElement extends HTMLElement {
   loadURL(url: string, options?: Record<string, unknown>): Promise<void>;
 }
 
+/** Git 命令事件载荷（与主进程 gitLogBuffer 条目同构） */
+export interface GitCommandEventPayload {
+  /** 仓库根标识（main 或参考项目 rootKey） */
+  rootKey?: string;
+  /** 执行阶段：start 命令开始 / end 命令结束 */
+  phase?: 'start' | 'end';
+  /** 完整命令回显（形如 `git add -- src/a.ts`） */
+  command?: string;
+  /** 实际传给 git 的参数数组 */
+  args?: string[];
+  /** 执行耗时（ms） */
+  durationMs?: number;
+  /** 标准输出原文 */
+  stdout?: string;
+  /** 标准错误原文 */
+  stderr?: string;
+  /** 进程退出码；spawn 失败时为 null */
+  exitCode?: number | null;
+  /** stderr 归类出的语义错误码 */
+  errorCode?: string;
+  /** 是否执行成功（start 阶段缺省） */
+  ok?: boolean;
+  /** 记录时间戳（ms） */
+  timestamp?: number;
+}
+
 /**
  * yunaShell 渲染进程 API
  * Electron 模式由 preload 注入；浏览器模式由 features/yuna/mock 注入同接口实现
@@ -44,6 +70,8 @@ export interface YunaShellAPI {
   subscribeWorkspaceFsChanged?(
     callback: (payload: { rootKey?: string }) => void,
   ): () => void;
+  /** Git 命令开始/结束推送（SCM 进度条与 Git 日志实时流数据源） */
+  subscribeGitCommand?(callback: (payload: GitCommandEventPayload) => void): () => void;
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;

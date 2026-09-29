@@ -1,8 +1,10 @@
 import {
   buildCompactionSummaryMessage,
+  collectCompactedTaskCallIds,
   isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
+  withCompactionTaskAnchors,
 } from '../compactCommandCore';
 
 describe('isCompactCommandText /compact 命令识别', () => {
@@ -105,5 +107,167 @@ describe('isRetainedFromValid / rewriteCompactedHistory 持久化重写', () => 
   it('未传 meta 时不注入 meta 字段', () => {
     const summary = buildCompactionSummaryMessage('摘要内容', createId);
     expect(summary.meta).toBeUndefined();
+  });
+
+  it('budget 级别落库：占位消息携带 level=budget 元数据（原文不可恢复语义）', () => {
+    const meta = {
+      level: 'budget' as const,
+      compressedCount: 4,
+      keptCount: 2,
+      freedTokens: 88_000,
+      at: 1700000000000,
+    };
+    const rewritten = rewriteCompactedHistory(
+      [
+        { id: 'u1', role: 'user' as const, content: '旧1' },
+        { id: 'a1', role: 'assistant' as const, content: '旧2' },
+        { id: 'a2', role: 'assistant' as const, content: '旧3' },
+        { id: 'a3', role: 'assistant' as const, content: '旧4' },
+        { id: 'u2', role: 'user' as const, content: '保留1' },
+        { id: 'a4', role: 'assistant' as const, content: '保留2' },
+      ],
+      4,
+      '[CONTEXT BUDGET TRIM] ...',
+      createId,
+      meta,
+    );
+    expect(rewritten).not.toBeNull();
+    expect(rewritten).toHaveLength(3);
+    const first = rewritten![0];
+    // info 首条为占位消息：原文区被丢弃，渲染层据此渲染系统提示卡
+    expect(first.role).toBe('user');
+    expect(first.content).toBe('[CONTEXT BUDGET TRIM] ...');
+    expect('meta' in first ? first.meta : undefined).toEqual({ compaction: meta });
+    expect(rewritten![1].content).toBe('保留1');
+    expect(rewritten![2].content).toBe('保留2');
+  });
+
+  it('budget 级别同样受 retainedFrom 越界校验保护', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'a' },
+      { id: 'a1', role: 'assistant' as const, content: 'b' },
+    ];
+    expect(rewriteCompactedHistory(prev, 0, '占位', createId)).toBeNull();
+    expect(rewriteCompactedHistory(prev, 2, '占位', createId)).toBeNull();
+  });
+});
+
+/** 构造含 TaskCreate 工具块的结构化 assistant 消息 */
+function structuredAssistant(toolUseId: string): string {
+  return JSON.stringify({
+    _asyncAssistant: 1,
+    v: 1,
+    parts: [
+      { type: 'text', text: '派发任务' },
+      {
+        type: 'tool',
+        toolUseId,
+        name: 'TaskCreate',
+        args: { prompt: 'p' },
+        result: '',
+        success: true,
+      },
+    ],
+  });
+}
+
+describe('collectCompactedTaskCallIds 压缩区间卡片锚点收集', () => {
+  it('收集被压缩区间内结构化消息的 TaskCreate 工具调用 id', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q' },
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') },
+      { id: 'a2', role: 'assistant' as const, content: structuredAssistant('call-2') },
+      { id: 'a3', role: 'assistant' as const, content: structuredAssistant('call-3') },
+    ];
+    // 只压缩前 3 条：call-1 / call-2 位于压缩区间，call-3 保留原文
+    expect(collectCompactedTaskCallIds(prev, 3)).toEqual(['call-1', 'call-2']);
+  });
+
+  it('保留区间的锚点不收集（渲染层仍能从原消息直接解析）', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q' },
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') },
+    ];
+    expect(collectCompactedTaskCallIds(prev, 1)).toEqual([]);
+  });
+
+  it('重复 toolUseId 去重', () => {
+    const prev = [
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') },
+      { id: 'a2', role: 'assistant' as const, content: structuredAssistant('call-1') },
+      { id: 'a3', role: 'assistant' as const, content: structuredAssistant('call-2') },
+    ];
+    expect(collectCompactedTaskCallIds(prev, 3)).toEqual(['call-1', 'call-2']);
+  });
+
+  it('二次压缩：上一轮摘要消息携带的锚点继续传递', () => {
+    const prev = [
+      {
+        id: 'a0',
+        role: 'user' as const,
+        content: '[历史摘要]',
+        meta: { compaction: { level: 'summary' as const, anchoredTaskCallIds: ['call-old'] } },
+      },
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-new') },
+    ];
+    expect(collectCompactedTaskCallIds(prev, 2)).toEqual(['call-old', 'call-new']);
+  });
+
+  it('非结构化内容与非法 JSON 不产生锚点', () => {
+    const prev = [
+      { id: 'a1', role: 'assistant' as const, content: '普通回复 TaskCreate' },
+      { id: 'a2', role: 'assistant' as const, content: '{"_asyncAssistant":1,"broken' },
+    ];
+    expect(collectCompactedTaskCallIds(prev, 2)).toEqual([]);
+  });
+
+  it('retainedFrom 越界时按空区间处理，不抛错', () => {
+    const prev = [{ id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') }];
+    expect(collectCompactedTaskCallIds(prev, 0)).toEqual([]);
+    expect(collectCompactedTaskCallIds(prev, 99)).toEqual(['call-1']);
+  });
+});
+
+describe('withCompactionTaskAnchors 锚点并入压缩提示元数据', () => {
+  const baseMeta = {
+    level: 'summary' as const,
+    compressedCount: 2,
+    keptCount: 2,
+    at: 1700000000000,
+  };
+
+  it('有锚点时并入 meta', () => {
+    const prev = [
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') },
+      { id: 'u1', role: 'user' as const, content: 'Q' },
+      { id: 'a2', role: 'assistant' as const, content: '回复' },
+    ];
+    expect(withCompactionTaskAnchors(baseMeta, prev, 2)).toEqual({
+      ...baseMeta,
+      anchoredTaskCallIds: ['call-1'],
+    });
+  });
+
+  it('无锚点时原样返回（不写入空数组字段）', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q' },
+      { id: 'u2', role: 'user' as const, content: 'Q2' },
+      { id: 'a2', role: 'assistant' as const, content: '回复' },
+    ];
+    expect(withCompactionTaskAnchors(baseMeta, prev, 2)).toBe(baseMeta);
+  });
+
+  it('锚点随摘要消息落库：rewriteCompactedHistory 输出携带 anchoredTaskCallIds', () => {
+    const createId = (role: 'user' | 'assistant'): string => `${role}-1`;
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q' },
+      { id: 'a1', role: 'assistant' as const, content: structuredAssistant('call-1') },
+      { id: 'u2', role: 'user' as const, content: '保留' },
+      { id: 'a2', role: 'assistant' as const, content: '回复' },
+    ];
+    const meta = withCompactionTaskAnchors(baseMeta, prev, 2);
+    const rewritten = rewriteCompactedHistory(prev, 2, '摘要', createId, meta);
+    const first = rewritten![0];
+    expect('meta' in first ? first.meta?.compaction.anchoredTaskCallIds : undefined).toEqual(['call-1']);
   });
 });

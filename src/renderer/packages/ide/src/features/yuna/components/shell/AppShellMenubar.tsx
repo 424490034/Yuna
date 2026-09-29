@@ -24,6 +24,8 @@ export type AppShellMenubarProps = {
 	/** 清空最近列表 */
 	clearRecents: () => boolean | void | Promise<boolean | void>;
 	activeTabId: string | null;
+	/** 活动 tab 是否只读（Git 错误虚拟文档等）：只读时保存入口置灰 */
+	activeTabReadonly?: boolean;
 	windowMaximized: boolean;
 	fileMenuRef: RefObject<HTMLDivElement | null>;
 	editMenuRef: RefObject<HTMLDivElement | null>;
@@ -102,6 +104,7 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 	removeRecentByPath,
 	clearRecents,
 	activeTabId,
+	activeTabReadonly,
 	windowMaximized,
 	fileMenuRef,
 	editMenuRef,
@@ -198,7 +201,7 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 							currentWorkspace={workspace}
 							onRemoveRecent={removeRecentByPath}
 							onClearRecents={() => void clearRecents()}
-								canSave={!!activeTabId}
+								canSave={!!activeTabId && activeTabReadonly !== true}
 								canEditorClose={!!activeTabId}
 								canCloseFolder={!!shell && !!workspace}
 								shortcutSave={saveShortcutLabel()}

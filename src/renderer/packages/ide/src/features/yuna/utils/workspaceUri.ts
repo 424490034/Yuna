@@ -23,3 +23,12 @@ export function workspaceRelativeFileUrl(workspaceRoot: string | null, relPath: 
 	}
 	return absolutePathToFileUrlString(joinWorkspacePosixPath(workspaceRoot.trim(), relPath.trim()));
 }
+
+/**
+ * 外部文件（工作区外拖入编辑器）绝对路径的 file URL 串。
+ * 与工作区相对路径链路同出口（absolutePathToFileUrlString），
+ * 保证 Monaco 模型标识与共享模型登记键完全一致。
+ */
+export function externalFileUrlString(absPath: string): string {
+	return absolutePathToFileUrlString(absPath.trim());
+}

@@ -3,6 +3,8 @@ import '../../styles/editor-layout.css';
 import { BrandLogo } from '../common/BrandLogo';
 import { IconExplorer, IconCloudOutline, IconServerOutline } from '../common/icons';
 import type { TFunction } from '../../i18n';
+import { collectExternalDropEntries, splitExternalDropEntries } from '../../utils/editorExternalDrop';
+import { isExternalFilesDrag } from '../../utils/explorerDropImport';
 
 function workspacePathDisplayName(full: string): string {
 	const norm = full.replace(/\\/g, '/');
@@ -26,6 +28,8 @@ export type AppWorkspaceWelcomeProps = {
 	workspaceFileRecents: string[];
 	onOpenWorkspacePicker: () => void;
 	onOpenWorkspacePath: (path: string) => void;
+	/** 操作系统文件/文件夹拖入（空窗口拖入即用：文件进编辑器，文件夹打开为工作区） */
+	onExternalFilesDrop: (dropped: { files: File[]; directories: File[] }) => void;
 };
 
 /** 工作区文件展示名：去 .yuna-workspace 后缀 */
@@ -42,9 +46,28 @@ export const AppWorkspaceWelcome = memo(function AppWorkspaceWelcome({
 	workspaceFileRecents,
 	onOpenWorkspacePicker,
 	onOpenWorkspacePath,
+	onExternalFilesDrop,
 }: AppWorkspaceWelcomeProps) {
 	return (
-		<div className="ref-body ref-body--editor-home" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+		<div
+			className="ref-body ref-body--editor-home"
+			style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}
+			// info 空窗口拖入：与编辑器区同语义，且必须 preventDefault，
+			// info 否则 Electron 会按浏览器默认行为导航到 file://
+			onDragOver={(e) => {
+				if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+				e.preventDefault();
+				e.dataTransfer.dropEffect = 'copy';
+			}}
+			onDrop={(e) => {
+				if (!isExternalFilesDrag(Array.from(e.dataTransfer.types))) return;
+				// info 条目必须在 drop 事件内物化：dataTransfer 只在事件期间有效
+				const dropped = splitExternalDropEntries(collectExternalDropEntries(e.dataTransfer));
+				if (dropped.files.length === 0 && dropped.directories.length === 0) return;
+				e.preventDefault();
+				onExternalFilesDrop(dropped);
+			}}
+		>
 			<main className="ref-editor-welcome" aria-label={t('app.editorWelcomeAria')}>
 				<div className="ref-editor-welcome-inner">
 					<section className="ref-editor-launchpad">

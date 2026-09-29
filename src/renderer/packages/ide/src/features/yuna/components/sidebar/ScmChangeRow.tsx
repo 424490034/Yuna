@@ -13,6 +13,8 @@ export type ScmRowActions = {
 	discardFolder?: (rel: string) => void;
 	openFile: (rel: string) => void;
 	openChange: (rel: string) => void;
+	/** 打开合并编辑器（三栏冲突解决；仅冲突分区装配后提供入口） */
+	openMergeEditor?: (rel: string) => void;
 	copyPath: (rel: string) => void;
 	reveal: (rel: string) => void;
 };
@@ -57,6 +59,14 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true }: Prop
 		}
 		if (section === 'unstaged' || section === 'conflict' || section === 'untracked') {
 			items.push({ key: 'discard', label: t('scm.ctx.discard'), onClick: () => actions.discard(rel), danger: true });
+		}
+		// info 冲突分区提供合并编辑器入口（三栏隔离模型解决冲突，替代手工改标记）
+		if (section === 'conflict' && actions.openMergeEditor) {
+			items.push({
+				key: 'openMergeEditor',
+				label: t('scm.openMergeEditor'),
+				onClick: () => actions.openMergeEditor?.(rel),
+			});
 		}
 		items.push(
 			{ key: 'copyPath', label: t('scm.ctx.copyPath'), onClick: () => actions.copyPath(rel) },

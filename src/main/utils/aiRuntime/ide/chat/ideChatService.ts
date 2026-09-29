@@ -178,6 +178,7 @@ import {
   type PendingGateSink,
 } from './gateResumeCore';
 import {
+  buildBudgetTrimMarker,
   compactHistoryForSend,
   computeCompactTokenLimit,
   computeHistoryToolResultBudgetTokens,
@@ -185,6 +186,7 @@ import {
   estimateHistoryTokens,
   formatMessageForSummary,
   resolveModelContextWindow,
+  shouldPersistBudgetTrim,
   shouldRegenerateSummary,
   type CompactHistoryItem,
   type SummaryCache,
@@ -1116,8 +1118,10 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
+  // info 原始估算（门限判定与落库释放量计算共用，避免重复遍历历史）
+  const estimateBefore = estimateHistoryTokens(history);
   // info 未超限（非 force）：仅走常规单轮工具结果预算（P1 行为），无需压缩
-  if (!force && estimateHistoryTokens(history) <= tokenLimit) {
+  if (!force && estimateBefore <= tokenLimit) {
     const result = compactHistoryForSend(history, {
       tokenLimit,
       recentKeep,
@@ -1136,7 +1140,28 @@ export async function compactHistoryForModelSend(
     force,
   });
   if (!force && afterBudget.level === 'budget') {
-    return { items: afterBudget.items, level: afterBudget.level };
+    // info 压缩区间首条索引（缺省或 0 表示无可落库区间）
+    const trimStart = afterBudget.budgetTrimStart ?? 0;
+    // info budget 落库门限：仅当存在压缩区间、且原始估算达到阈值 × BUDGET_PERSIST_MIN_EXCESS_RATIO 时才允许落库。
+    // info 预算裁剪会把整个压缩区间的工具结果原文替换为占位（不可逆），轻度超限应走下方 L2 摘要保语义，
+    // info 避免轻微超限就永久丢弃原文。
+    const canPersist = trimStart > 0 && shouldPersistBudgetTrim(estimateBefore, tokenLimit);
+    // info 未达门限：仅本轮发送期裁剪生效（level 仍为 budget 供日志观测），不回传 retainedFrom 以阻断落库
+    if (!canPersist) {
+      return { items: afterBudget.items, level: 'budget' };
+    }
+    // info 落库占位：压缩区间条数与释放量（按裁剪后 vs 裁剪前的区间估算差计算）
+    const freedTokens = Math.max(
+      0,
+      estimateHistoryTokens(history.slice(0, trimStart)) -
+        estimateHistoryTokens(afterBudget.items.slice(0, trimStart)),
+    );
+    return {
+      items: afterBudget.items,
+      level: 'budget',
+      retainedFrom: trimStart,
+      droppedMarker: buildBudgetTrimMarker(trimStart, freedTokens),
+    };
   }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
   const needRegen = shouldRegenerateSummary(cachedSummary, history, tokenLimit);
@@ -7868,11 +7893,14 @@ export interface IdeChatTurnOptions {
     summarizedUpTo: number;
     lastSummary?: string;
   }) => void;
-  /** 持久化压缩回调（summary/fallback 级别发生且可落地时触发；调用方将落库历史重写为 [摘要消息, ...保留尾部]） */
+  /**
+   * 持久化压缩回调（summary/fallback/budget 级别发生且可落地时触发；
+   * 调用方将落库历史重写为 [摘要/占位消息, ...保留尾部]）
+   */
   onCompactedHistory?: (payload: {
     retainedFrom: number;
     summaryText: string;
-    level: 'summary' | 'fallback';
+    level: 'summary' | 'fallback' | 'budget';
   }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
@@ -8784,9 +8812,12 @@ export async function runIdeChatTurn(
     const compactLevel = compacted.level;
     if (
       compacted.retainedFrom !== undefined &&
-      (compactLevel === 'summary' || compactLevel === 'fallback') &&
+      (compactLevel === 'summary' ||
+        compactLevel === 'fallback' ||
+        compactLevel === 'budget') &&
       options.onCompactedHistory
     ) {
+      // info summary 用 LLM 摘要；fallback / budget 用注入的占位说明文本（budget 标注原文不可恢复）
       const durableSummary =
         compactLevel === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
       if (durableSummary) {

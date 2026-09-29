@@ -20,14 +20,16 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 		setExpanded((v) => !v);
 	}, []);
 
-	/** 徽标文案：释放量已知时附带 token 估算 */
+	/** 徽标文案：budget 级别为不可逆裁剪（原文已丢弃），措辞与可恢复的摘要/兜底压缩区分 */
 	const badge =
-		typeof meta.freedTokens === 'number'
-			? t('agent.compaction.badgeFreed', {
-					count: meta.compressedCount,
-					freed: meta.freedTokens,
-				})
-			: t('agent.compaction.badge', { count: meta.compressedCount });
+		meta.level === 'budget'
+			? t('agent.compaction.badgeTrimmed', { count: meta.compressedCount })
+			: typeof meta.freedTokens === 'number'
+				? t('agent.compaction.badgeFreed', {
+						count: meta.compressedCount,
+						freed: meta.freedTokens,
+					})
+				: t('agent.compaction.badge', { count: meta.compressedCount });
 
 	return (
 		<div

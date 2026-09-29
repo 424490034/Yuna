@@ -1,6 +1,9 @@
 import {
+  BUDGET_PERSIST_MIN_EXCESS_RATIO,
+  buildBudgetTrimMarker,
   compactHistoryForSend,
   computeRetainStart,
+  shouldPersistBudgetTrim,
   type CompactHistoryItem,
 } from '../chatContextCore';
 
@@ -137,7 +140,7 @@ describe('compactHistoryForSend 三级压缩', () => {
     expect(result.retainedFrom!).toBeGreaterThan(0);
   });
 
-  it('budget 级别不设置 retainedFrom（仅发送期裁剪）', () => {
+  it('budget 级别不设置 retainedFrom（仅发送期裁剪），但回传 budgetTrimStart 供落库门限判定', () => {
     const history = [
       msg('user', 'a'.repeat(100_000)),
       toolMsg('r'.repeat(30_000)),
@@ -154,6 +157,23 @@ describe('compactHistoryForSend 三级压缩', () => {
     // 跨轮预算裁剪后达标：budget 级终点，retainedFrom 应缺省
     expect(result.level).toBe('budget');
     expect(result.retainedFrom).toBeUndefined();
+    // info budgetTrimStart 必回传压缩区间首条索引：调用方据此在重度超限时决定落库
+    expect(result.budgetTrimStart).toBeDefined();
+    expect(result.budgetTrimStart!).toBeGreaterThan(0);
+    expect(result.budgetTrimStart!).toBeLessThan(history.length);
+    // info 压缩区间首条必须落在 user 边界（与 summary/fallback 同一切点语义）
+    expect(history[result.budgetTrimStart!].role).toBe('user');
+  });
+
+  it('未发生裁剪时（level none）不携带 budgetTrimStart', () => {
+    const result = compactHistoryForSend([msg('user', '你好'), msg('assistant', '你好！')], {
+      tokenLimit: 100_000,
+      recentKeep: 8,
+      toolResultBudgetTokens: 10_000,
+      summaryText: null,
+    });
+    expect(result.level).toBe('none');
+    expect(result.budgetTrimStart).toBeUndefined();
   });
 
   it('force 压缩后结果必可解析为持久化重写（retainedFrom 合法）', () => {
@@ -166,5 +186,30 @@ describe('compactHistoryForSend 三级压缩', () => {
     });
     expect(result.retainedFrom!).toBeGreaterThan(0);
     expect(result.retainedFrom!).toBeLessThan(history.length);
+  });
+});
+
+describe('shouldPersistBudgetTrim 预算落库门限', () => {
+  it('原始估算达到阈值 1.5 倍才允许落库（重度超限）', () => {
+    expect(shouldPersistBudgetTrim(150_000, 100_000)).toBe(true);
+    expect(shouldPersistBudgetTrim(149_999, 100_000)).toBe(false);
+  });
+
+  it('轻度超限（< 1.5 倍）拒绝落库，转 LLM 摘要保原文', () => {
+    expect(shouldPersistBudgetTrim(120_000, 100_000)).toBe(false);
+    expect(shouldPersistBudgetTrim(100_001, 100_000)).toBe(false);
+  });
+
+  it('门限常量为 1.5', () => {
+    expect(BUDGET_PERSIST_MIN_EXCESS_RATIO).toBe(1.5);
+  });
+});
+
+describe('buildBudgetTrimMarker 预算裁剪占位说明', () => {
+  it('包含裁剪条数与释放量，并声明原文不可恢复', () => {
+    const marker = buildBudgetTrimMarker(7, 12345);
+    expect(marker).toContain('7');
+    expect(marker).toContain('12345');
+    expect(marker).toContain('不再保留');
   });
 });

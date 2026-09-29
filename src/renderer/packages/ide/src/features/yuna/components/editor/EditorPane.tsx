@@ -66,6 +66,8 @@ export type EditorPaneProps = {
 	folders?: YunaFolder[];
 	/** 当前 tab 归属 rootKey（参考项目文件诊断/LSP 查询按其归属根发起） */
 	tabRootKey?: string;
+	/** 当前 tab 只读意图（Git 错误虚拟文档等）：编辑器只读且不参与 LSP 诊断 */
+	tabReadonly?: boolean;
 	/** 跨文件导航回调（import/definition 跳转）：rootKey 为跳转目标归属（参考项目文件打开其所在根） */
 	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
 	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
@@ -109,6 +111,7 @@ export const EditorPane = memo(function EditorPane({
 	workspaceRoot,
 	folders,
 	tabRootKey,
+	tabReadonly = false,
 	onOpenFileAtLocation,
 	editorLocked = false,
 	showToolbar = true,
@@ -118,8 +121,8 @@ export const EditorPane = memo(function EditorPane({
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
-	// info 预览窗格保持只读；源码模式与普通文件可编辑
-	const editorReadOnly = isMarkdownFile && markdownPaneMode === 'preview';
+	// info 预览窗格与只读 tab（Git 错误虚拟文档）保持只读；源码模式与普通文件可编辑
+	const editorReadOnly = tabReadonly || (isMarkdownFile && markdownPaneMode === 'preview');
 	// Monaco 编辑器实例引用（LSP 桥与视图态存取共用）
 	const editorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null);
 	// diff 编辑器实例引用（标题栏 diff 导航动作经注册表路由）
@@ -282,7 +285,8 @@ export const EditorPane = memo(function EditorPane({
 		const fp = filePath.trim();
 		const shellApi = window.yunaShell;
 		const monacoNs = monacoNsRef.current;
-		if (!fp || !shellApi || !monacoNs) {
+		// info 只读虚拟文档无磁盘实体：不发起 LSP 诊断查询
+		if (!fp || !shellApi || !monacoNs || tabReadonly) {
 			return undefined;
 		}
 		const timer = window.setTimeout(() => {
@@ -291,7 +295,7 @@ export const EditorPane = memo(function EditorPane({
 		return () => {
 			window.clearTimeout(timer);
 		};
-	}, [filePath, editorValue, workspaceRoot, tabRootKey]);
+	}, [filePath, editorValue, workspaceRoot, tabRootKey, tabReadonly]);
 
 	return (
 		<>

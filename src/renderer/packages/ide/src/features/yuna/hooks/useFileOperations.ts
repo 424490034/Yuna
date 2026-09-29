@@ -6,7 +6,10 @@ import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
 import {
 	displayNameFor,
+	EXTERNAL_ROOT_KEY,
+	externalFileIdFor,
 	fileIdFor,
+	GIT_ERROR_ROOT_KEY,
 	MAIN_ROOT_KEY,
 	type YunaFolder,
 } from '../utils/workspaceFolders';
@@ -168,10 +171,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[setEditorInlineDiffByPath]
 	);
 
-	// 同步 tab 加载失败标记：加载失败的占位内容禁止经「保存并关闭」落盘（rootKey 缺省视为主项目）
+	// 同步 tab 加载失败标记：加载失败的占位内容禁止经「保存并关闭」落盘（rootKey 缺省视为主项目；
+	// 外部文件走 ext 标识，与打开链路同一键空间，否则标记落在不存在的 tab 上而失联）
 	const markTabLoadError = useCallback(
 		(relPath: string, hasError: boolean, rootKey?: string) => {
-			const tid = fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
+			const tid =
+				rootKey === EXTERNAL_ROOT_KEY ? externalFileIdFor(relPath) : fileIdFor(rootKey ?? MAIN_ROOT_KEY, relPath);
 			setOpenTabs((prev) => {
 				if (!prev.some((tab) => tab.id === tid)) {
 					return prev;
@@ -273,6 +278,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[openTabs, activeTabId]
 	);
 
+	// info 活动 tab 是否只读（虚拟文档 / 显式只读 tab）：所有写入链路的统一拦截依据
+	const activeTabReadonly = useMemo(
+		() => openTabs.find((tab) => tab.id === activeTabId)?.readonly === true,
+		[openTabs, activeTabId]
+	);
+
 	const loadFileIntoEditor = useCallback(
 		async (
 			relPath: string,
@@ -291,8 +302,14 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const requestId = ++editorLoadRequestRef.current;
 			const normalizedRel = normalizeWorkspaceRelPath(relPath);
 			const rootKey = options?.rootKey ?? MAIN_ROOT_KEY;
-			// info inline diff 键：主项目保持纯 rel（agent diff 链路兼容），参考项目按 fileId 隔离
-			const diffKey = rootKey === MAIN_ROOT_KEY ? normalizedRel : fileIdFor(rootKey, normalizedRel);
+			// info inline diff 键：主项目保持纯 rel（agent diff 链路兼容），参考项目按 fileId 隔离，
+			// info 外部文件按 ext 标识隔离（与 tab id 同一键空间，便于清态一致）
+			const diffKey =
+				rootKey === MAIN_ROOT_KEY
+					? normalizedRel
+					: rootKey === EXTERNAL_ROOT_KEY
+						? externalFileIdFor(normalizedRel)
+						: fileIdFor(rootKey, normalizedRel);
 			// info 提交历史 diff 旁路：打开前已注入 hash^ ↔ hash 双版本 diff，加载流程不覆盖（保留提交对比视图）
 			const preserveInlineDiff = options?.preserveInlineDiff === true;
 			try {
@@ -371,8 +388,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			return;
 		}
 		const rootKey = activeRootKey;
-		// info inline diff 键与 loadFileIntoEditor 保持一致（主项目纯 rel / 参考项目 fileId）
-		const diffKey = rootKey === MAIN_ROOT_KEY ? filePath.trim() : fileIdFor(rootKey, filePath.trim());
+		// info inline diff 键与 loadFileIntoEditor 保持一致（主项目纯 rel / 参考项目 fileId / 外部文件 ext 标识）
+		const diffKey =
+			rootKey === MAIN_ROOT_KEY
+				? filePath.trim()
+				: rootKey === EXTERNAL_ROOT_KEY
+					? externalFileIdFor(filePath.trim())
+					: fileIdFor(rootKey, filePath.trim());
 		try {
 			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey })) as {
 				ok: boolean;
@@ -411,6 +433,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 
 	const onSaveFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
+			return;
+		}
+		// info 只读 tab（Git 错误虚拟文档等）永不落盘
+		if (activeTabReadonly) {
 			return;
 		}
 		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
@@ -454,7 +480,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (activeRootKey === MAIN_ROOT_KEY) {
 				await refreshGit();
 			} else {
-				setEditorInlineDiffState(fileIdFor(activeRootKey, filePath.trim()), null);
+				setEditorInlineDiffState(
+					activeRootKey === EXTERNAL_ROOT_KEY
+						? externalFileIdFor(filePath.trim())
+						: fileIdFor(activeRootKey, filePath.trim()),
+					null
+				);
 			}
 		} finally {
 			saveInProgressRef.current = false;
@@ -466,6 +497,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		editorValue,
 		activeTabId,
 		activeRootKey,
+		activeTabReadonly,
 		resolveGroupModel,
 		onTabSaved,
 		setOpenTabs,
@@ -486,6 +518,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				preserveInlineDiff?: boolean;
 				/** 提交 diff 视图的右侧版本内容（透传 loadFileIntoEditor 同步编辑器缓冲） */
 				modifiedContent?: string;
+				/** 显式落组（拖放等需指定承载组的链路）：缺省按活动组及其锁定回落语义 */
+				targetGroupId?: string;
 				/** 定位列（1-based，UTF-16）：提供时按匹配区间选中匹配文本 */
 				revealColumn?: number;
 				/** 定位结束列（1-based，UTF-16） */
@@ -493,12 +527,15 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			} & AgentConversationFileOpenOptions
 		) => {
 			if (!shell) return;
-			// info tab 身份双轨制：主项目 tab:<rel>（旧格式兼容），参考项目 tab:ref:<rootKey>:<rel>
+			// info tab 身份三轨制：主项目 tab:<rel>（旧格式兼容），参考项目 tab:ref:<rootKey>:<rel>，
+			// info 外部文件（工作区外拖入）tab:ext:<绝对路径>
 			const rootKey = opts?.rootKey;
-			const tid = fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
+			const isExternalFile = rootKey === EXTERNAL_ROOT_KEY;
+			const tid = isExternalFile ? externalFileIdFor(rel) : fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
 			const background = opts?.background === true;
-			// info 预览态判定：enablePreview 开启时以预览打开（组内旧预览被替换）；显式 diff 旁路/定位跳转直接转正
-			const previewMode = enablePreview && !opts?.diff && revealLine == null;
+			// info 预览态判定：enablePreview 开启时以预览打开（组内旧预览被替换）；显式 diff 旁路/定位跳转直接转正；
+			// info 外部文件拖入恒以固定标签打开（拖入即固定，不被后续预览打开替换）
+			const previewMode = !isExternalFile && enablePreview && !opts?.diff && revealLine == null;
 			// info 参考项目 tab 预计算消歧展示名（项目名 • 相对路径）
 			const displayName =
 				rootKey && rootKey !== MAIN_ROOT_KEY
@@ -523,7 +560,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			});
 			// info 打开落组（锁定组回落语义）：活动组锁定时按叶序回落第一个未锁定组；
 			// info 全部锁定时在活动组右侧新建未锁定组承载（锁定组不接收新打开的编辑器）
-			let openTargetId: string | null = editorGroups ? editorGroups.activeGroupId : null;
+			// info 显式落组优先：拖放链路在同一次事件内先建组/激活，但 editorGroups.activeGroupId
+			// info 是渲染快照，同批内读到的仍是拖放前的活动组，故必须由调用方显式指定目标组
+			let openTargetId: string | null =
+				opts?.targetGroupId ?? (editorGroups ? editorGroups.activeGroupId : null);
 			if (editorGroups && openTargetId) {
 				const activeGroupModel = editorGroups.getGroup(openTargetId);
 				if (activeGroupModel?.locked) {
@@ -628,6 +668,75 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			openTabs,
 			onTabClosed,
 			openGroupLeafOrder,
+		]
+	);
+
+	/**
+	 * 打开只读虚拟文档（Git 错误输出等）：内容由调用方在内存提供，
+	 * 走 git-error 虚拟根键不落盘、不参与布局持久化恢复，编辑器进入只读模式。
+	 */
+	const openVirtualDocInTab = useCallback(
+		(
+			tabId: string,
+			content: string,
+			displayLabel: string,
+			opts?: { background?: boolean; language?: string; targetGroupId?: string }
+		) => {
+			setOpenTabs((prev) => {
+				if (prev.some((t2) => t2.id === tabId)) {
+					return prev;
+				}
+				return [
+					...prev,
+					{
+						id: tabId,
+						filePath: tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length),
+						dirty: false,
+						rootKey: GIT_ERROR_ROOT_KEY,
+						readonly: true,
+						virtualContent: {
+							uri: `git-error:///${tabId}`,
+							language: opts?.language ?? 'plaintext',
+						},
+						displayName: displayLabel,
+					},
+				];
+			});
+			const openTargetId: string | null =
+				opts?.targetGroupId ?? (editorGroups ? editorGroups.activeGroupId : null);
+			if (editorGroups && openTargetId) {
+				editorGroups.openEditorInGroup(openTargetId, tabId, { preview: false });
+			}
+			if (opts?.background === true) {
+				return;
+			}
+			setActiveTabId(tabId);
+			setFilePath(tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length));
+			if (layoutMode === 'agent') {
+				setLayoutMode('editor');
+			}
+			pendingEditorHighlightRangeRef.current = null;
+			// info 虚拟文档内容直写共享模型：编辑器的分组面板按模型渲染，绕过 fs:readFile
+			setEditorValue(content);
+			writeGroupModel?.(
+				tabId.slice(`tab:${GIT_ERROR_ROOT_KEY}:`.length),
+				GIT_ERROR_ROOT_KEY,
+				content,
+				{ force: true }
+			);
+			setEditorInlineDiffState(tabId, null);
+		},
+		[
+			editorGroups,
+			layoutMode,
+			pendingEditorHighlightRangeRef,
+			setActiveTabId,
+			setEditorInlineDiffState,
+			setEditorValue,
+			setFilePath,
+			setLayoutMode,
+			setOpenTabs,
+			writeGroupModel,
 		]
 	);
 
@@ -801,6 +910,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		const tab = openTabs.find((t2) => t2.id === tabId);
 		const targetPath = tab?.filePath.trim();
 		if (!shell || !tab || !targetPath) {
+			return;
+		}
+		// info 只读 tab 永不落盘：直接关闭，不经写盘链路
+		if (tab.readonly === true) {
+			setCloseDirtyConfirm({ pendingCloseTabId: null, pendingCloseGroupId: null, closeDirtyFileName: '' });
+			performCloseTabRef.current?.(tabId, closeDirtyConfirm.pendingCloseGroupId ?? undefined);
 			return;
 		}
 		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
@@ -1075,6 +1190,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !workspace) {
 			return;
 		}
+		// info 只读 tab（Git 错误虚拟文档等）无另存为语义：不写盘、不改 tab 身份
+		if (activeTabReadonly) {
+			return;
+		}
 		const defaultName = filePath.trim()
 			? (filePath.trim().split(/[/\\]/).pop() ?? 'Untitled.txt')
 			: 'Untitled.txt';
@@ -1127,6 +1246,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		filePath,
 		editorValue,
 		activeTabId,
+		activeTabReadonly,
 		t,
 		refreshGit,
 		setOpenTabs,
@@ -1140,12 +1260,20 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !filePath.trim()) {
 			return;
 		}
+		// info 只读 tab 无磁盘来源：还原语义不存在（也不得触发 fs:readFile）
+		if (activeTabReadonly) {
+			return;
+		}
 		try {
-			const r = (await shell.invoke('fs:readFile', filePath.trim())) as { ok?: boolean; content?: string };
+			// info 还原按活动 tab 的归属根读盘（参考项目/外部文件走各自通道，缺省即主项目）
+			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey: activeRootKey })) as {
+				ok?: boolean;
+				content?: string;
+			};
 			if (r?.ok && r.content !== undefined) {
 				setEditorValue(r.content);
 				// info 还原落模型：分组布局共享模型强制同步为磁盘内容（丢弃未保存修改）
-				writeGroupModel?.(filePath.trim(), undefined, r.content, { force: true });
+				writeGroupModel?.(filePath.trim(), activeRootKey, r.content, { force: true });
 				const p = filePath.trim();
 				// info 还原为磁盘内容：同步清 dirty 与 draft，保持「非 dirty 即无 draft」不变式
 				setOpenTabs((prev) =>
@@ -1155,7 +1283,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		} catch {
 			/* ignore */
 		}
-	}, [shell, filePath, setEditorValue, setOpenTabs, writeGroupModel]);
+	}, [shell, filePath, activeRootKey, activeTabReadonly, setEditorValue, setOpenTabs, writeGroupModel]);
 
 	const fileMenuCloseEditor = useCallback(() => {
 		if (activeTabId) {
@@ -1214,6 +1342,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		onSaveFile,
 		saveInProgress,
 		openFileInTab,
+		openVirtualDocInTab,
+		activeTabReadonly,
 		onCloseTab,
 		reopenClosedEditor,
 		onSelectTab,

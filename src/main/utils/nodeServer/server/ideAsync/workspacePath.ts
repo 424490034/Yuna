@@ -30,3 +30,25 @@ export function resolveInRoot(root: string, rel: string): string | null {
     ? target
     : null;
 }
+
+/**
+ * 外部文件（工作区外拖入编辑器）虚拟根键。
+ * 不落任何 folder 记忆，仅作为「该路径不走工作区沙箱」的通道标记；
+ * 取值与 folder 键（'main' / 规范化绝对路径）不冲突。
+ */
+export const EXTERNAL_ROOT_KEY = 'ext';
+
+/**
+ * 解析外部文件绝对路径（仅 rootKey 为 EXTERNAL_ROOT_KEY 时生效）。
+ * 相对路径/空串一律返回 null：外部编辑必须由渲染层给出绝对路径，
+ * 否则会按工作区相对路径解析，误读误写工作区内的同名文件。
+ */
+export function resolveExternalAbsPath(rootKey: string, rel: string): string | null {
+  if (rootKey !== EXTERNAL_ROOT_KEY) {
+    return null;
+  }
+  if (!rel || !path.isAbsolute(rel)) {
+    return null;
+  }
+  return path.normalize(rel);
+}

@@ -84,11 +84,13 @@ import type { AgentLifecycleStatus, AgentUserInputRequest } from '../../types/ag
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
 import {
+	buildSubAgentAnchorIndexByToolCallId,
+	collectAssistantMessageTimes,
 	filterDuplicateSubAgentReplies,
+	findNearestAssistantIndex,
 	hasSubAgentContent,
 	subAgentCardBodyLabel,
 } from '../../utils/subAgentChatProjection';
-import { parseAgentAssistantPayload } from '../../utils/agentStructuredMessage';
 
 type SharedComposerProps = Omit<
 	ComponentProps<typeof ChatComposer>,
@@ -440,27 +442,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		return idx;
 	}, [displayMessages, latestUserMessageIndex]);
-	// info 子任务卡片锚点表：TaskCreate 工具调用 id → 创建它的 assistant 消息下标。
-	// info 仅解析含 TaskCreate 标记的结构化消息，避免对全量消息逐条 JSON.parse
-	const subAgentAnchorIndexByToolCallId = useMemo(() => {
-		const map = new Map<string, number>();
-		for (let i = 0; i < displayMessages.length; i++) {
-			const message = displayMessages[i]!;
-			if (message.role !== 'assistant' || !message.content.includes('TaskCreate')) {
-				continue;
-			}
-			const parsed = parseAgentAssistantPayload(message.content);
-			if (!parsed) {
-				continue;
-			}
-			for (const part of parsed.parts) {
-				if (part.type === 'tool' && part.name === 'TaskCreate' && part.toolUseId) {
-					map.set(part.toolUseId, i);
-				}
-			}
-		}
-		return map;
-	}, [displayMessages]);
+	// info 子任务卡片锚点表：TaskCreate 工具调用 id → 挂载的 assistant 消息下标。
+	// info 来源含压缩摘要消息沉淀的锚点（原消息已被压缩丢弃），解析细节见 subAgentChatProjection
+	const subAgentAnchorIndexByToolCallId = useMemo(
+		() => buildSubAgentAnchorIndexByToolCallId(displayMessages),
+		[displayMessages]
+	);
+	// info 无锚点卡片的就近挂载数据源：assistant 消息下标 + 落库时间
+	const subAgentAssistantMessageTimes = useMemo(
+		() => collectAssistantMessageTimes(displayMessages),
+		[displayMessages]
+	);
 	const teamConversationTimeline = useMemo(
 		() =>
 			teamSession && composerMode === 'team' && hasConversation
@@ -529,8 +521,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const shouldUseStableTeamLiveLayout =
 		composerMode === 'team' &&
 		teamLiveReplyMeta.isLive;
-	// info 子任务卡片按创建轮锚定分组：有锚点（TaskCreate 工具调用在已落库消息中）→
-	// info 挂到创建它的 assistant 消息前；无锚点（运行中任务/旧数据/消息已压缩）→ 回落最新轮
+	// info 子任务卡片按创建轮锚定分组：有锚点（TaskCreate 工具调用在已落库消息或压缩摘要元数据中）→
+	// info 挂到对应 assistant 消息前；仍无锚点（运行中任务/旧数据）→ 按开始时间就近挂载，
+	// info 仍无法定位才回落最新轮（防每发新消息旧卡片整体漂到最新轮）
 	const subAgentTaskCardsByAnchor = useMemo(() => {
 		if (resendFromUserIndex !== null) {
 			return null;
@@ -572,9 +565,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		const latestAgents: typeof agents = [];
 		const byAnchorAgents = new Map<number, typeof agents>();
 		for (const agent of agents) {
-			const anchor = agent.parentToolCallId
+			const toolCallAnchor = agent.parentToolCallId
 				? subAgentAnchorIndexByToolCallId.get(agent.parentToolCallId)
 				: undefined;
+			// info 真实锚点优先；缺失时按任务开始时间就近挂载（压缩丢锚点/旧数据）
+			const anchor =
+				toolCallAnchor ?? findNearestAssistantIndex(agent.startedAt, subAgentAssistantMessageTimes);
 			if (anchor === undefined) {
 				latestAgents.push(agent);
 				continue;
@@ -594,7 +590,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			latest: latestAgents.length > 0 ? renderGrid(latestAgents) : null,
 			byAnchor,
 		};
-	}, [agentSession, onSelectAgentSession, resendFromUserIndex, t, subAgentAnchorIndexByToolCallId]);
+	}, [
+		agentSession,
+		onSelectAgentSession,
+		resendFromUserIndex,
+		t,
+		subAgentAnchorIndexByToolCallId,
+		subAgentAssistantMessageTimes,
+	]);
 	if (import.meta.env.DEV) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}

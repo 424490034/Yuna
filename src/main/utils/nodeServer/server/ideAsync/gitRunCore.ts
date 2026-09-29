@@ -7,6 +7,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { getMinGitCmdDirIfExists } from '../../../binary/binaryEnv';
+import { classifyGitErrorCode, formatGitCommand, type GitErrorCode } from './gitCore';
+import { appendGitLogEntry, type GitLogEntry } from './gitLogBuffer';
 
 /** execFile 包装为 Promise */
 export const execFileAsync = promisify(execFile);
@@ -33,38 +35,156 @@ export function buildGitEnv(): NodeJS.ProcessEnv {
 	return env;
 }
 
-/** 在指定 cwd 执行 git 命令（无仓库/执行失败均返回结构化错误） */
-export async function runGit(
-	cwd: string,
-	args: string[],
-	network = false,
-): Promise<{ ok: true; stdout: string } | { ok: false; stderr: string }> {
-	try {
-		// 关闭 core.quotepath：中文等非 ASCII 路径按 UTF-8 原文输出，避免八进制转义破坏显示与路径匹配
-		const { stdout } = await execFileAsync(
-			'git',
-			['-c', 'core.quotepath=false', ...args],
-			{
-				cwd,
-				timeout: network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
-				maxBuffer: 16 * 1024 * 1024,
-				windowsHide: true,
-				env: buildGitEnv(),
-			},
-		);
-		return { ok: true, stdout };
-	} catch (err) {
-		const e = err as { stderr?: string; message?: string; code?: string };
-		const stderr = (e.stderr ?? e.message ?? 'git command failed').toString();
-		return { ok: false, stderr };
-	}
+/** 单条 git 命令的结构化执行结果（成功与失败共享形状，便于统一采集日志与错误信息） */
+export interface GitRunResult {
+	/** 是否执行成功（退出码为 0） */
+	ok: boolean;
+	/** 标准输出原文 */
+	stdout: string;
+	/** 标准错误原文（成功时可能仍非空，如 git 的提示行） */
+	stderr: string;
+	/** 进程退出码；被信号终止或 spawn 失败时为 null */
+	exitCode: number | null;
+	/** 完整命令回显（形如 `git add -- src/a.ts`） */
+	command: string;
+	/** 实际传给 git 的参数数组 */
+	args: string[];
+	/** 执行耗时（ms） */
+	durationMs: number;
+	/** stderr 归类出的语义错误码；成功时为 undefined */
+	errorCode?: GitErrorCode;
+}
+
+/** runGit 可选行为开关 */
+export interface GitRunOptions {
+	/** 网络命令超时档位（push/pull/fetch） */
+	network?: boolean;
+	/** 仓库根标识：用于日志缓冲分组与事件广播，缺省不记录 */
+	rootKey?: string;
+	/** 静默执行：不广播 gitCommand 事件（后台自动抓取等不打扰用户的操作） */
+	silent?: boolean;
 }
 
 /** 从 stderr 提取用户可读错误（取首个有意义行） */
 export function readableError(stderr: string): string {
-	const line = stderr
+	const line = (stderr ?? '')
 		.split(/\r?\n/)
 		.map((l) => l.trim())
 		.find((l) => l.length > 0 && !l.startsWith('hint:'));
 	return line ?? 'git command failed';
+}
+
+/**
+ * 记录一次命令执行：写入仓库日志环形缓冲，并在非静默模式下广播 gitCommand 事件。
+ * 广播失败不得影响命令结果（事件通道异常一律吞掉）。
+ */
+function recordGitCommand(
+	rootKey: string | undefined,
+	entry: Omit<GitLogEntry, 'timestamp'>,
+	broadcast: boolean,
+): void {
+	if (!rootKey) {
+		return;
+	}
+	const logged = appendGitLogEntry(entry);
+	if (!broadcast) {
+		return;
+	}
+	// info 动态引入窗口广播模块：避免把窗口/应用层依赖拉进 git 纯执行链（单测与冷启动路径）
+	void import('../../../routerWin/ide/yunaAppWindow')
+		.then(({ broadcastToYunaWindows }) => {
+			broadcastToYunaWindows('yuna-shell:gitCommand', logged);
+		})
+		.catch(() => {
+			// 事件广播失败不阻断命令结果
+		});
+}
+
+/** 在指定 cwd 执行 git 命令（无仓库/执行失败均返回结构化错误，含耗时、退出码与语义码） */
+export async function runGit(
+	cwd: string,
+	args: string[],
+	options: boolean | GitRunOptions = false,
+): Promise<GitRunResult> {
+	// info 第三参数兼容历史布尔签名（true 表示网络命令超时档位）
+	const opts: GitRunOptions = typeof options === 'boolean' ? { network: options } : options;
+	// 关闭 core.quotepath：中文等非 ASCII 路径按 UTF-8 原文输出，避免八进制转义破坏显示与路径匹配
+	const fullArgs = ['-c', 'core.quotepath=false', ...args];
+	const startedAt = Date.now();
+	// info 命令回显与参数在 start/end 两个阶段共用
+	const base = { command: formatGitCommand(args), args: [...args] };
+	if (opts.rootKey) {
+		recordGitCommand(
+			opts.rootKey,
+			{ rootKey: opts.rootKey, phase: 'start', durationMs: 0, ...base },
+			!opts.silent,
+		);
+	}
+	try {
+		const res = (await execFileAsync('git', fullArgs, {
+			cwd,
+			timeout: opts.network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
+			maxBuffer: 16 * 1024 * 1024,
+			windowsHide: true,
+			env: buildGitEnv(),
+		})) as { stdout?: string; stderr?: string };
+		const result: GitRunResult = {
+			ok: true,
+			stdout: res.stdout ?? '',
+			stderr: res.stderr ?? '',
+			exitCode: 0,
+			durationMs: Date.now() - startedAt,
+			...base,
+		};
+		if (opts.rootKey) {
+			recordGitCommand(
+				opts.rootKey,
+				{
+					rootKey: opts.rootKey,
+					phase: 'end',
+					ok: true,
+					stdout: result.stdout,
+					stderr: result.stderr,
+					exitCode: 0,
+					durationMs: result.durationMs,
+					...base,
+				},
+				!opts.silent,
+			);
+		}
+		return result;
+	} catch (err) {
+		const e = err as { stderr?: string; stdout?: string; message?: string; code?: number | string };
+		const stderr = (e.stderr ?? e.message ?? 'git command failed').toString();
+		const stdout = (e.stdout ?? '').toString();
+		// info execFile 的 code 可能是数字退出码，也可能是 spawn 错误码字符串（如 ENOENT）
+		const exitCode = typeof e.code === 'number' ? e.code : null;
+		const result: GitRunResult = {
+			ok: false,
+			stdout,
+			stderr,
+			exitCode,
+			durationMs: Date.now() - startedAt,
+			...base,
+			errorCode: classifyGitErrorCode(stderr),
+		};
+		if (opts.rootKey) {
+			recordGitCommand(
+				opts.rootKey,
+				{
+					rootKey: opts.rootKey,
+					phase: 'end',
+					ok: false,
+					stdout,
+					stderr,
+					exitCode,
+					errorCode: result.errorCode,
+					durationMs: result.durationMs,
+					...base,
+				},
+				!opts.silent,
+			);
+		}
+		return result;
+	}
 }

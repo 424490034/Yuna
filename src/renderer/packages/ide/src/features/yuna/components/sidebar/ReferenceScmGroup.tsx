@@ -2,6 +2,9 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
+import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
+import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
+import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
@@ -23,8 +26,8 @@ export type ReferenceScmActions = {
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
 	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
-	/** 提交（includeUnstaged 时先暂存全部） */
-	commit: (rootKey: string, message: string, includeUnstaged: boolean) => Promise<boolean>;
+	/** 提交（includeUnstaged 时先暂存全部；options 承载 amend/signoff 等开关） */
+	commit: (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions) => Promise<boolean>;
 	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
 	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
@@ -60,6 +63,8 @@ type Props = {
 	onOpenFile: (rel: string, rootKey: string) => void;
 	/** 打开 HEAD diff（AppMainWorkspace 经 git:showFile + rootKey 实现） */
 	onOpenChange: (rel: string, rootKey: string) => void;
+	/** 打开合并编辑器（冲突文件三栏解决，rootKey 透传定位仓库） */
+	onOpenMergeEditor: (rel: string, rootKey: string) => void;
 	/** 复制文件绝对路径 */
 	copyPath: (rel: string, rootKey: string) => void;
 	/** 在系统文件管理器中显示 */
@@ -120,6 +125,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	actions,
 	onOpenFile,
 	onOpenChange,
+	onOpenMergeEditor,
 	copyPath,
 	reveal,
 	viewMode,
@@ -141,6 +147,16 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [branches, setBranches] = useState<string[]>([]);
 	const [currentBranch, setCurrentBranch] = useState('');
 	const [branchLoading, setBranchLoading] = useState(false);
+	// 提交选项（修补上次提交 / 添加 signoff 署名）
+	const [commitOpts, setCommitOpts] = useState<ScmCommitOptions>({});
+	// 该根操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
+	const isRunning = useGitOperationRunning(folder.rootKey);
+	const isCommitting = isRunning('commit');
+	const isSyncing = isRunning('sync') || isRunning('push') || isRunning('pull');
+	// 提交信息诊断（空消息/超长行阻断，大仓库警告仅提示）
+	const diagnostics = useCommitInputDiagnostics(draft, paths.length, t, commitOpts);
+	// 提交按钮禁用：busy / 无变更 / 存在阻断级诊断
+	const commitDisabled = busy || paths.length === 0 || diagnostics.blocked;
 
 	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导）
 	const sections = useMemo(() => {
@@ -165,16 +181,18 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 
 	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
 	const handleCommit = useCallback(async () => {
-		if (busy || paths.length === 0) {
+		if (busy || paths.length === 0 || diagnostics.blocked) {
 			return;
 		}
-		const message = draft.trim() || buildRefCommitMessage(paths);
-		const ok = await actions.commit(folder.rootKey, message, sections.stagedRels.length === 0);
+		const message =
+			commitOpts.amend && !draft.trim() ? '' : draft.trim() || buildRefCommitMessage(paths);
+		const ok = await actions.commit(folder.rootKey, message, sections.stagedRels.length === 0, commitOpts);
 		if (ok) {
 			setDraft('');
+			setCommitOpts({});
 			commitHistory.reset();
 		}
-	}, [busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory]);
+	}, [busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, commitOpts, diagnostics.blocked]);
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -227,10 +245,11 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			discardFolder: (rel: string) => setPendingDiscard({ rel, isDir: true }),
 			openFile: (rel: string) => onOpenFile(rel, folder.rootKey),
 			openChange: (rel: string) => onOpenChange(rel, folder.rootKey),
+			openMergeEditor: (rel: string) => onOpenMergeEditor(rel, folder.rootKey),
 			copyPath: (rel: string) => copyPath(rel, folder.rootKey),
 			reveal: (rel: string) => reveal(rel, folder.rootKey),
 		}),
-		[actions, folder.rootKey, onOpenFile, onOpenChange, copyPath, reveal]
+		[actions, folder.rootKey, onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal]
 	);
 
 	/** 丢弃确认：按目标类型走单文件/目录通道（busy 语义由 actions 内部承载），完成后关闭弹窗 */
@@ -336,7 +355,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							void actions.sync(folder.rootKey);
 						}}
 					>
-						⇅
+						{isSyncing ? <span className="ref-scm-spin" /> : '⇅'}
 					</button>
 					{/* 同步操作收纳（⋯）：拉取/抓取/储藏，busy 期间禁用 */}
 					<Dropdown
@@ -378,7 +397,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					<div className="ref-scm-commit-box">
 						<textarea
 							className="ref-scm-commit-input"
-							value={draft}
+						value={draft}
 							placeholder={t('scm.commitPlaceholder')}
 							// info 行数自适应（多行历史消息完整可见，2-8 行钳制）
 							rows={Math.min(8, Math.max(2, draft.split('\n').length))}
@@ -409,11 +428,44 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 						<button
 							type="button"
 							className="ref-scm-commit-btn"
-							disabled={busy || paths.length === 0}
+							disabled={commitDisabled}
 							onClick={() => void handleCommit()}
 						>
+							{isCommitting ? <span className="ref-scm-spin" /> : null}
 							{t('scm.commit')}
 						</button>
+						{/* 提交选项（修补/署名）与信息诊断，与主组同款 */}
+						<div className="ref-scm-commit-options">
+							<label className="ref-scm-commit-option">
+								<input
+									type="checkbox"
+									checked={commitOpts.amend === true}
+									onChange={(e) => setCommitOpts((prev) => ({ ...prev, amend: e.target.checked || undefined }))}
+								/>
+								<span>{t('scm.commitAmend')}</span>
+							</label>
+							<label className="ref-scm-commit-option">
+								<input
+									type="checkbox"
+									checked={commitOpts.signoff === true}
+									onChange={(e) => setCommitOpts((prev) => ({ ...prev, signoff: e.target.checked || undefined }))}
+								/>
+								<span>{t('scm.commitSignoff')}</span>
+							</label>
+						</div>
+						{diagnostics.diagnostics.length > 0 ? (
+							<div className="ref-scm-commit-diagnostics">
+								{diagnostics.diagnostics.map((d, i) => (
+									<div
+										key={`${d.severity}-${i}`}
+										className={`ref-scm-commit-diag ref-scm-commit-diag--${d.severity}`}
+										data-testid={d.severity === 'error' ? 'commit-diag-error' : 'commit-diag-warning'}
+									>
+										{d.message}
+									</div>
+								))}
+							</div>
+						) : null}
 					</div>
 					{/* 四分区列表（组头可折叠；分区内按视图偏好渲染树/列表；行操作与主组等价） */}
 					{sections.conflictRels.length > 0 ? (

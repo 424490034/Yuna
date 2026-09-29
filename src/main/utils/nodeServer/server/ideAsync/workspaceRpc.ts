@@ -30,7 +30,7 @@ import {
   spawnDetached,
 } from './externalToolLaunchCore';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
-import { resolveInRoot } from './workspacePath';
+import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import {
   readWorkspaceSnapshotV2,
@@ -1465,21 +1465,33 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     // info 读取文本文件（编辑器主路径，越界拒绝；可选 rootKey 指向参考项目）
     case 'fs:readFile': {
       const rel = asString(argAt(args, 0));
-      if (!root) {
-        return { ok: false, error: 'no-workspace' };
+      const readRootKey = rootKeyFromOptions(argAt(args, 1));
+      // info 外部文件（工作区外拖入编辑器）：rootKey=ext 时按绝对路径直读，
+      // info 不经过工作区沙箱，也不要求已打开工作区（空窗口直接打开文件的场景）
+      const isExternalRead = readRootKey === EXTERNAL_ROOT_KEY;
+      let abs = resolveExternalAbsPath(readRootKey, rel);
+      if (!abs) {
+        // info 已声明外部语义却拿不到绝对路径：明确拒绝，不放行到工作区相对路径解析
+        // info（否则会把仓外文件误读成工作区内的同名文件）
+        if (isExternalRead) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        if (!root) {
+          return { ok: false, error: 'no-workspace' };
+        }
+        abs = resolveChannelTarget(folders, readRootKey, rel)?.abs ?? null;
       }
-      const target = resolveChannelTarget(folders, rootKeyFromOptions(argAt(args, 1)), rel);
-      if (!target) {
+      if (!abs) {
         return { ok: false, error: 'path-outside-workspace' };
       }
       try {
         // info 大小上限（2MB）：编辑器场景拒绝全量读取，防超大文件拖垮渲染层
-        const stat = await fs.stat(target.abs);
+        const stat = await fs.stat(abs);
         if (stat.size > EDITOR_READ_MAX_BYTES) {
           return { ok: false, error: 'file-too-large' };
         }
         // info 二进制粗检（头部 8KB NUL 字节）：拒绝二进制文件进编辑器
-        const buf = await fs.readFile(target.abs);
+        const buf = await fs.readFile(abs);
         if (isLikelyBinaryBuffer(buf)) {
           return { ok: false, error: 'binary-file' };
         }
@@ -1537,26 +1549,40 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
     case 'fs:writeFile': {
       const rel = asString(argAt(args, 0));
       const content = asString(argAt(args, 1));
-      if (!root) {
-        return { ok: false, error: 'no-workspace' };
-      }
-      const target = resolveChannelTarget(folders, rootKeyFromOptions(writeOptionsFromArgs(args)), rel);
-      if (!target) {
-        return { ok: false, error: 'path-outside-workspace' };
-      }
-      const gateError = assertFolderWritable(target.folder);
-      if (gateError) {
-        return { ok: false, error: gateError };
+      const writeRootKey = rootKeyFromOptions(writeOptionsFromArgs(args));
+      // info 外部文件（工作区外拖入编辑器）：rootKey=ext 时按绝对路径直写，
+      // info 不经过工作区沙箱与参考项目只读门禁；无归属 folder，因此不参与工作区 LSP 文档同步
+      const isExternalWrite = writeRootKey === EXTERNAL_ROOT_KEY;
+      let abs = resolveExternalAbsPath(writeRootKey, rel);
+      let targetFolder: YunaFolder | null = null;
+      if (!abs) {
+        // info 已声明外部语义却拿不到绝对路径：明确拒绝（同读取链路，防误写工作区内同名文件）
+        if (isExternalWrite) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        if (!root) {
+          return { ok: false, error: 'no-workspace' };
+        }
+        const target = resolveChannelTarget(folders, writeRootKey, rel);
+        if (!target) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const gateError = assertFolderWritable(target.folder);
+        if (gateError) {
+          return { ok: false, error: gateError };
+        }
+        abs = target.abs;
+        targetFolder = target.folder;
       }
       try {
-        await fs.mkdir(path.dirname(target.abs), { recursive: true });
+        await fs.mkdir(path.dirname(abs), { recursive: true });
         // info 写入编码（写前嗅探保留原编码）：
         // 显式 encoding 参数优先（渲染层从读响应透传）；未传且覆盖已有文件时嗅探原编码回写，
         // 避免 GBK/UTF-16 文件被强制 utf-8 重编码；新建文件恒 utf-8
         let writeEncoding = asString(argAt(args, 2)).trim();
         if (!writeEncoding) {
           try {
-            const existing = await fs.readFile(target.abs);
+            const existing = await fs.readFile(abs);
             writeEncoding = decodeTextBuffer(existing).encoding;
           } catch {
             writeEncoding = 'utf8';
@@ -1566,11 +1592,14 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           writeEncoding && writeEncoding.toLowerCase() !== 'utf-8' && writeEncoding.toLowerCase() !== 'utf8'
             ? encodeTextBuffer(content, writeEncoding)
             : Buffer.from(content, 'utf8');
-        await fs.writeFile(target.abs, outBuf);
-        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动；参考项目按其根同步）
-        void lspService
-          .syncDocument(target.folder.absPath, rel, content)
-          .catch((err) => console.warn('[ide-workspace] LSP 文档同步失败:', err instanceof Error ? err.message : err));
+        await fs.writeFile(abs, outBuf);
+        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动；参考项目按其根同步）；
+        // info 外部文件无归属工作区根，不参与语言服务文档同步
+        if (targetFolder) {
+          void lspService
+            .syncDocument(targetFolder.absPath, rel, content)
+            .catch((err) => console.warn('[ide-workspace] LSP 文档同步失败:', err instanceof Error ? err.message : err));
+        }
         return { ok: true };
       } catch (err) {
         return {

@@ -411,6 +411,12 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:showCommit',
   'git:commitDiff',
   'git:blame',
+  // info 提交能力探测/同步状态/命令日志/合并信息（进度动效、错误可观测与合并编辑器数据源）
+  'git:commitOptions',
+  'git:syncStatus',
+  'git:logTail',
+  'git:logClear',
+  'git:mergeInfo',
 ]);
 
 /** IDE Git RPC（状态/diff/分支/提交/推送；平台环境） */
@@ -2343,6 +2349,39 @@ export const createYunaShellMock = () => ({
   ) =>
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
+    ),
+  // info 主进程 Git 命令开始/结束广播（SCM 进度条 + Git 日志实时流）
+  subscribeGitCommand: (
+    callback: (payload: {
+      rootKey?: string;
+      phase?: 'start' | 'end';
+      command?: string;
+      args?: string[];
+      durationMs?: number;
+      exitCode?: number | null;
+      stdout?: string;
+      stderr?: string;
+      errorCode?: string;
+      ok?: boolean;
+      timestamp?: number;
+    }) => void,
+  ) =>
+    subscribePlatformChannel('yuna-shell:gitCommand', (payload) =>
+      callback(
+        (payload ?? {}) as {
+          rootKey?: string;
+          phase?: 'start' | 'end';
+          command?: string;
+          args?: string[];
+          durationMs?: number;
+          exitCode?: number | null;
+          stdout?: string;
+          stderr?: string;
+          errorCode?: string;
+          ok?: boolean;
+          timestamp?: number;
+        },
+      ),
     ),
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>

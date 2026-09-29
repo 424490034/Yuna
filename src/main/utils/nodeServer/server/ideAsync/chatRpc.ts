@@ -31,6 +31,7 @@ import {
   isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
+  withCompactionTaskAnchors,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info 历史 token 估算（/compact 释放量回显）
@@ -2196,25 +2197,29 @@ function dispatchTurn(
       writeSnapshot(next);
     },
     onCompactedHistory: (payload) => {
-      // info 持久化压缩：线程落库历史重写为 [摘要消息, ...保留尾部]，上下文计量条随之真实收缩
+      // info 持久化压缩：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
       const next = readSnapshot();
       const prev = next.messages[threadId] ?? [];
       const keptTail = prev.slice(payload.retainedFrom);
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
-      const noticeMeta: CompactionNoticeMeta = {
-        level: payload.level,
-        compressedCount: payload.retainedFrom,
-        keptCount: keptTail.length,
-        freedTokens: Math.max(
-          0,
-          estimateHistoryTokens(prev) -
-            estimateHistoryTokens([
-              { role: 'user', content: payload.summaryText },
-              ...keptTail,
-            ]),
-        ),
-        at: Date.now(),
-      };
+      const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
+        {
+          level: payload.level,
+          compressedCount: payload.retainedFrom,
+          keptCount: keptTail.length,
+          freedTokens: Math.max(
+            0,
+            estimateHistoryTokens(prev) -
+              estimateHistoryTokens([
+                { role: 'user', content: payload.summaryText },
+                ...keptTail,
+              ]),
+          ),
+          at: Date.now(),
+        },
+        prev,
+        payload.retainedFrom,
+      );
       const rewritten = rewriteCompactedHistory(
         prev,
         payload.retainedFrom,
@@ -2226,7 +2231,8 @@ function dispatchTurn(
         return;
       }
       next.messages[threadId] = rewritten;
-      // 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；fallback 级别清除（下轮重新生成真摘要）
+      // info 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；
+      // info fallback / budget 级别清除（下轮重新生成真摘要——budget 无 LLM 摘要可复用）
       if (payload.level === 'summary') {
         next.compactState[threadId] = {
           summarizedUpTo: 1,
@@ -2504,20 +2510,24 @@ async function runCompactCommandAsync(
     const prevPersisted = next.messages[threadId] ?? [];
     const keptTail = prevPersisted.slice(retainedFrom);
     // info 压缩提示元数据（渲染层系统卡片数据源）；level 仅 summary/fallback 两态
-    const noticeMeta: CompactionNoticeMeta = {
-      level: compacted.level === 'summary' ? 'summary' : 'fallback',
-      compressedCount: retainedFrom,
-      keptCount: keptTail.length,
-      freedTokens: Math.max(
-        0,
-        beforeTokens -
-          estimateHistoryTokens([
-            { role: 'user', content: summaryText },
-            ...keptTail,
-          ]),
-      ),
-      at: Date.now(),
-    };
+    const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
+      {
+        level: compacted.level === 'summary' ? 'summary' : 'fallback',
+        compressedCount: retainedFrom,
+        keptCount: keptTail.length,
+        freedTokens: Math.max(
+          0,
+          beforeTokens -
+            estimateHistoryTokens([
+              { role: 'user', content: summaryText },
+              ...keptTail,
+            ]),
+        ),
+        at: Date.now(),
+      },
+      prevPersisted,
+      retainedFrom,
+    );
     const rewritten = rewriteCompactedHistory(
       prevPersisted,
       retainedFrom,

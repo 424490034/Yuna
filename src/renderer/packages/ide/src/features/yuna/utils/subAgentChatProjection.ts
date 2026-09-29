@@ -1,6 +1,116 @@
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
 import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
 import type { TFunction } from '../i18n';
+import {
+	parseAgentAssistantPayload,
+	parseAgentAssistantPayloadRepaired,
+} from './agentStructuredMessage';
+
+/** 落库消息 id 中的时间戳片段（msg-<时间戳>-<角色>-<随机>） */
+const MESSAGE_ID_TIMESTAMP = /^msg-(\d{10,})-/;
+
+/**
+ * 从落库消息 id 还原消息发生时间（毫秒）；非落库消息（乐观消息 / 旧格式 id）返回 null。
+ * 子 Agent 卡片无真实锚点时按此时间就近挂载，避免全部回落到最新轮。
+ */
+export function parseChatMessageTimestamp(id: string | undefined): number | null {
+	if (!id) {
+		return null;
+	}
+	const matched = MESSAGE_ID_TIMESTAMP.exec(id);
+	if (!matched) {
+		return null;
+	}
+	const value = Number(matched[1]);
+	return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * 子 Agent 卡片锚点表：TaskCreate 工具调用 id → 挂载的 assistant 消息下标。
+ * 两类来源：
+ * 1) assistant 结构化消息内的 TaskCreate 工具块（正常轮，卡片挂在创建它的那条消息前）；
+ * 2) 压缩摘要消息 meta 携带的锚点（原消息已被压缩丢弃，挂到压缩点之后的首条 assistant 消息前）。
+ */
+export function buildSubAgentAnchorIndexByToolCallId(
+	messages: readonly ChatMessage[]
+): Map<string, number> {
+	const map = new Map<string, number>();
+	// 压缩摘要消息沉淀的锚点：等待其后首条 assistant 消息确定挂载点
+	let pendingAnchors: string[] = [];
+	for (let i = 0; i < messages.length; i++) {
+		const message = messages[i]!;
+		if (message.role === 'user') {
+			const anchored = message.meta?.compaction?.anchoredTaskCallIds;
+			if (anchored && anchored.length > 0) {
+				pendingAnchors = [...pendingAnchors, ...anchored];
+			}
+			continue;
+		}
+		if (pendingAnchors.length > 0) {
+			for (const id of pendingAnchors) {
+				if (!map.has(id)) {
+					map.set(id, i);
+				}
+			}
+			pendingAnchors = [];
+		}
+		if (!message.content.includes('TaskCreate')) {
+			continue;
+		}
+		// 修复性解析兜底：历史脏数据（合法包络 + 尾部裸文本）同样可提取锚点
+		const parsed =
+			parseAgentAssistantPayload(message.content) ??
+			parseAgentAssistantPayloadRepaired(message.content);
+		if (!parsed) {
+			continue;
+		}
+		for (const part of parsed.parts) {
+			if (part.type === 'tool' && part.name === 'TaskCreate' && part.toolUseId) {
+				map.set(part.toolUseId, i);
+			}
+		}
+	}
+	return map;
+}
+
+/** assistant 消息下标与其发生时间的对应（供无锚点卡片就近挂载） */
+export type AssistantMessageTimeEntry = { index: number; at: number };
+
+/** 提取可解析时间的 assistant 消息下标表（按消息顺序升序） */
+export function collectAssistantMessageTimes(messages: readonly ChatMessage[]): AssistantMessageTimeEntry[] {
+	const entries: AssistantMessageTimeEntry[] = [];
+	for (let i = 0; i < messages.length; i++) {
+		const message = messages[i]!;
+		if (message.role !== 'assistant') {
+			continue;
+		}
+		const at = parseChatMessageTimestamp(message.id);
+		if (at !== null) {
+			entries.push({ index: i, at });
+		}
+	}
+	return entries;
+}
+
+/**
+ * 无真实锚点时的就近挂载点：时间上最接近 startedAt 的 assistant 消息下标。
+ * 无任何可解析时间的 assistant 消息时返回 undefined，调用方回落「最新轮」兜底。
+ */
+export function findNearestAssistantIndex(
+	startedAt: number,
+	assistantTimes: readonly AssistantMessageTimeEntry[]
+): number | undefined {
+	let nearestIndex: number | undefined;
+	let nearestDelta = Infinity;
+	for (const entry of assistantTimes) {
+		const delta = Math.abs(entry.at - startedAt);
+		if (delta < nearestDelta) {
+			nearestDelta = delta;
+			nearestIndex = entry.index;
+		}
+	}
+	return nearestIndex;
+}
 
 function normalizeReplyContent(content: string): string {
 	return content.replace(/\r\n?/g, '\n').trim();
