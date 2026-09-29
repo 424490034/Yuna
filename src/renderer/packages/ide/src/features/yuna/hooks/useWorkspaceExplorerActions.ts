@@ -176,6 +176,8 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		trashEntries: mutations.trashEntries,
 		deletePermanentEntries: mutations.deletePermanentEntries,
 		addToChat: (rel, isDir) => {
+			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写
+			const refRootKey = effectiveRootKey !== MAIN_ROOT_KEY ? effectiveRootKey : undefined;
 			// info 文件/目录段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局进右侧模型对话
 			// info 光标位置感知（记忆最后聚焦的输入框语义）：不能依赖 activeElement——
 			// info 右键文件树后 composer 必然失焦，且左键点击菜单项还会清掉选区。
@@ -197,7 +199,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 						deps.setComposerSegments(readSegmentsFromRoot(focusedRoot));
 					},
 				};
-				insertInlineChipReferenceAtCaret(focusedRoot, rel, newSegmentId(), handlers, isDir, presetRange);
+				insertInlineChipReferenceAtCaret(focusedRoot, rel, newSegmentId(), handlers, isDir, presetRange, refRootKey);
 				return;
 			}
 			deps.setComposerSegments((prev) => {
@@ -206,13 +208,15 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 				if (last?.kind === 'text' && last.text.length > 0 && !/\s$/.test(last.text)) {
 					next[next.length - 1] = { ...last, text: `${last.text} ` };
 				}
-				next.push({ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}) });
+				next.push({ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}), ...(refRootKey ? { rootKey: refRootKey } : {}) });
 				next.push({ id: newSegmentId(), kind: 'text', text: '' });
 				return next;
 			});
 			focusComposer();
 		},
 		addToNewChat: async (rel, isDir) => {
+			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写
+			const refRootKey = effectiveRootKey !== MAIN_ROOT_KEY ? effectiveRootKey : undefined;
 			const r = (await shell.invoke('threads:create')) as { id: string };
 			await deps.refreshThreads();
 			await shell.invoke('threads:select', r.id);
@@ -231,7 +235,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			deps.setPlanFileRelPath(null);
 			await deps.loadMessages(r.id);
 			deps.setComposerSegments([
-				{ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}) },
+				{ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}), ...(refRootKey ? { rootKey: refRootKey } : {}) },
 				{ id: newSegmentId(), kind: 'text', text: '' },
 			]);
 			deps.setInlineResendSegments([]);

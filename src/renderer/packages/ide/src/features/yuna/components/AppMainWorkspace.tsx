@@ -152,6 +152,14 @@ function safeHostFromUrl(url: string): string {
   }
 }
 import { isPlanMdPath } from '../utils/planExecutedKey';
+import { isEditorGroupsAllEmpty } from '../utils/editorGroupEmptiness';
+import {
+  pickCloseAllTargets,
+  pickCloseOthersTargets,
+  pickCloseSavedTargets,
+  pickCloseToTheRightTargets,
+  pickCloseUnmodifiedTargets,
+} from '../utils/editorBatchCloseTargets';
 import { useSettings } from '../hooks/useSettings';
 import { usePlanSystem } from '../hooks/usePlanSystem';
 import {
@@ -203,7 +211,6 @@ import { streamingStore } from '../utils/streamingStore';
 import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
   useEditorTabs,
-  type EditorInlineDiffState,
   clampEditorTerminalHeight,
 } from '../hooks/useEditorTabs';
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
@@ -1020,6 +1027,7 @@ function AppMainWorkspaceInner() {
     hasAgentPlanSidebarContent,
     planReviewIsBuilt,
     getLatestAgentPlan,
+    reconcilePlanFromExecutionTodos,
     onPlanTodoToggle,
     onPlanAddTodo,
     onPlanAddTodoCancel,
@@ -1272,6 +1280,7 @@ function AppMainWorkspaceInner() {
     setMessagesThreadId,
     clearRootUserInputRequest,
     setParsedPlan,
+    reconcilePlanFromExecutionTodos,
     setPlanFilePath,
     setPlanFileRelPath,
     loadMessages,
@@ -1355,6 +1364,8 @@ function AppMainWorkspaceInner() {
     monacoEditorRef,
     editorLoadRequestRef,
     pendingEditorHighlightRangeRef,
+    revealTick,
+    bumpReveal,
     editorTerminalHeightLsKey,
   } = useEditorTabs({ isolatedEditorSurface: appSurface === 'editor' });
 
@@ -3851,8 +3862,6 @@ function AppMainWorkspaceInner() {
     setLayoutMode,
     isEditorSurface,
     currentId,
-    gitChangedPaths,
-    gitStatusOk,
     refreshGit,
     refreshThreads,
     clearWorkspaceConversationState,
@@ -3872,6 +3881,7 @@ function AppMainWorkspaceInner() {
     setSaveToastVisible,
     editorLoadRequestRef,
     pendingEditorHighlightRangeRef,
+    bumpReveal,
     editorTerminalCreateLockRef,
     setEditorTerminalSessions,
     setActiveEditorTerminalId,
@@ -4510,29 +4520,8 @@ function AppMainWorkspaceInner() {
     teamSelectedTaskId: teamSelectedTaskIdForCenter,
   });
 
-  /** Git 状态变化后清理失效的只读 review 态行内 diff */
-  useEffect(() => {
-    if (!gitStatusOk) {
-      return;
-    }
-    setEditorInlineDiffByPath((prev) => {
-      let changed = false;
-      const next: Record<string, EditorInlineDiffState> = {};
-      for (const [path, state] of Object.entries(prev)) {
-        if (
-          state.reviewMode === 'readonly' &&
-          !gitChangedPaths.some((changedPath) =>
-            workspaceRelPathsEqual(changedPath, path),
-          )
-        ) {
-          changed = true;
-          continue;
-        }
-        next[path] = state;
-      }
-      return changed ? next : prev;
-    });
-  }, [gitChangedPaths, gitStatusOk, setEditorInlineDiffByPath]);
+  // info 只读 diff 现仅由显式入口产生（SCM/提交 diff、Agent 变更卡片），
+  // info 不再随 git 状态变化自动清理，避免用户打开的对比视图被静默退出（只读与变更状态解耦）
 
   /** 当前会话的团队会话状态 */
   const teamSession = useMemo(
@@ -4988,14 +4977,22 @@ function AppMainWorkspaceInner() {
     [openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs, resolveGroupModel],
   );
 
-  /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位） */
+  /** 搜索结果行打开：主项目直开，参考项目 tab 携带 rootKey（均携带 revealLine 定位）；选中区间随列透传 */
   const onOpenMatchAtLine = useCallback(
-    (rel: string, rootKey: string, line: number) => {
+    (
+      rel: string,
+      rootKey: string,
+      line: number,
+      selection?: { startColumn: number; endColumn: number },
+    ) => {
+      const locateOpts = selection
+        ? { revealColumn: selection.startColumn, revealEndColumn: selection.endColumn }
+        : undefined;
       if (rootKey === MAIN_ROOT_KEY) {
-        void openFileInTab(rel, line);
+        void openFileInTab(rel, line, undefined, locateOpts);
         return;
       }
-      void openFileInTab(rel, line, undefined, { rootKey });
+      void openFileInTab(rel, line, undefined, { rootKey, ...(locateOpts ?? {}) });
     },
     [openFileInTab],
   );
@@ -5304,60 +5301,98 @@ function AppMainWorkspaceInner() {
     onSaveFile,
   ]);
 
-  /** 打开文件后按高亮区间滚动并短暂标注行 */
+  /**
+   * 打开/跳转后定位：内容落模型后按待定位行列滚动并短暂标注。
+   * 由 revealTick 驱动（文件内容加载完成后自增），不再依赖 editorValue/filePath——
+   * 后者的中间态（新 filePath + 旧/空模型）会提前定位并清空待定位区间，导致点击结果不跳行。
+   */
   useEffect(() => {
-    const ed = monacoEditorRef.current;
     const range = pendingEditorHighlightRangeRef.current;
-    if (!ed || !filePath.trim() || !range) {
+    const ed = monacoEditorRef.current;
+    if (!range || !ed) {
       return;
     }
-    const id = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        try {
-          const model = ed.getModel();
-          if (!model) {
-            return;
-          }
-          const lc = model.getLineCount();
-          const start = Math.max(1, Math.min(range.start, lc));
-          const end = Math.max(start, Math.min(range.end, lc));
-          /* 以读取区间的第一行为锚点（勿用区间中点），避免看起来像跳到末行 */
+    let cancelled = false;
+    let frames = 0;
+    let rafId = 0;
+    const attempt = (): void => {
+      if (cancelled) {
+        return;
+      }
+      const model = ed.getModel();
+      if (!model) {
+        if (frames < 60) {
+          frames += 1;
+          rafId = requestAnimationFrame(attempt);
+        } else {
+          pendingEditorHighlightRangeRef.current = null;
+        }
+        return;
+      }
+      /* 内容尚未落模型（行数不足目标行）时继续等待，最多约 60 帧，避免在旧内容上误定位 */
+      if (model.getLineCount() < range.start && frames < 60) {
+        frames += 1;
+        rafId = requestAnimationFrame(attempt);
+        return;
+      }
+      try {
+        const lc = model.getLineCount();
+        const start = Math.max(1, Math.min(range.start, lc));
+        const end = Math.max(start, Math.min(range.end, lc));
+        const endLineMaxCol = model.getLineMaxColumn(end);
+        if (range.startColumn != null || range.endColumn != null) {
+          // info 提供列信息时选中匹配文本并滚动到可见（列缺省侧回落行首/行尾）
+          const startCol = Math.max(1, Math.min(range.startColumn ?? 1, model.getLineMaxColumn(start)));
+          const endCol = Math.max(startCol, Math.min(range.endColumn ?? endLineMaxCol, endLineMaxCol));
+          const selection = {
+            startLineNumber: start,
+            startColumn: startCol,
+            endLineNumber: end,
+            endColumn: endCol,
+          };
+          ed.setSelection(selection);
+          ed.revealRangeInCenterIfOutsideViewport(selection);
+        } else {
+          // info 无列信息（LSP 定义等仅行号）：定位到行首并居中
           ed.setPosition({ lineNumber: start, column: 1 });
           ed.revealLineInCenter(start);
-          const endCol = model.getLineMaxColumn(end);
-          const decorations = ed.deltaDecorations(
-            [],
-            [
-              {
-                range: {
-                  startLineNumber: start,
-                  startColumn: 1,
-                  endLineNumber: end,
-                  endColumn: endCol,
-                },
-                options: {
-                  isWholeLine: true,
-                  className: 'ref-editor-highlight-line',
-                  overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
-                },
-              },
-            ],
-          );
-          window.setTimeout(() => {
-            try {
-              ed.deltaDecorations(decorations, []);
-            } catch {
-              /* ignore */
-            }
-          }, 6500);
-          pendingEditorHighlightRangeRef.current = null;
-        } catch {
-          /* 模型尚未就绪时忽略 */
         }
-      });
-    });
-    return () => cancelAnimationFrame(id);
-  }, [editorValue, filePath, monacoEditorRef, pendingEditorHighlightRangeRef]);
+        const decorations = ed.deltaDecorations(
+          [],
+          [
+            {
+              range: {
+                startLineNumber: start,
+                startColumn: 1,
+                endLineNumber: end,
+                endColumn: endLineMaxCol,
+              },
+              options: {
+                isWholeLine: true,
+                className: 'ref-editor-highlight-line',
+                overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
+              },
+            },
+          ],
+        );
+        window.setTimeout(() => {
+          try {
+            ed.deltaDecorations(decorations, []);
+          } catch {
+            /* ignore */
+          }
+        }, 6500);
+        pendingEditorHighlightRangeRef.current = null;
+      } catch {
+        /* 模型尚未就绪时忽略 */
+      }
+    };
+    rafId = requestAnimationFrame(attempt);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [revealTick, monacoEditorRef, pendingEditorHighlightRangeRef]);
 
   /** 富输入框三槽位 ref 集合（hero/bottom/inline） */
   const composerRichSurface = useMemo(
@@ -6377,8 +6412,19 @@ function AppMainWorkspaceInner() {
     setMergeTarget({ relPath: rel, rootKey });
   }, []);
 
-  // info 自动抓取：窗口聚焦时按周期静默 fetch（不触发进度条、不弹错误），默认关闭
-  useGitAutofetch({ shell, workspace, onFetched: refreshGit });
+  // info 自动抓取：按作用域（关闭/所有仓库/仅当前仓库）周期静默 fetch（不触发进度条、不弹错误）
+  // info 根键来源：主项目固定 main；参考项目取 folders 中已登记的 rootKey（不存在者剔除）
+  const autofetchRefRootKeys = useMemo(
+    () => folders.filter((f) => f.exists !== false).map((f) => f.rootKey).filter((k) => k && k !== MAIN_ROOT_KEY),
+    [folders]
+  );
+  useGitAutofetch({
+    shell,
+    workspace,
+    activeRootKey: MAIN_ROOT_KEY,
+    referenceRootKeys: autofetchRefRootKeys,
+    onFetched: refreshGit,
+  });
 
   // info 状态栏刷新信号：Git 状态变更后自增，驱动领先/落后计数重新拉取
   const [gitStatusToken, setGitStatusToken] = useState(0);
@@ -6705,6 +6751,41 @@ function AppMainWorkspaceInner() {
     [onCloseTab],
   );
 
+  /**
+   * 组内批量关闭统一入口：按 targetIds 逐个走关闭链
+   * 走链而非组服务批量改状态，才能同步完成脏确认、tab 池清理、共享模型释放与最近关闭记录
+   * 脏 tab 仅首个弹确认（确认弹窗为单槽），其余脏 tab 保持打开交由用户逐个处理
+   */
+  const closeTabsInGroupViaCloseChain = useCallback(
+    (groupId: string, targetIds: readonly string[]) => {
+      if (targetIds.length === 0) {
+        return;
+      }
+      let dirtyPrompted = false;
+      for (const tid of targetIds) {
+        const tab = openTabs.find((t2) => t2.id === tid);
+        const isDirty = tab ? tab.dirty || typeof tab.draft === 'string' : false;
+        if (isDirty) {
+          if (dirtyPrompted) {
+            continue;
+          }
+          dirtyPrompted = true;
+        }
+        onCloseTabInGroup(groupId, tid);
+      }
+    },
+    [onCloseTabInGroup, openTabs],
+  );
+
+  /** tab 脏判定（池中缺失的记录视为脏，避免误关未登记的编辑器） */
+  const isTabDirty = useCallback(
+    (tabId: string) => {
+      const tab = openTabs.find((t2) => t2.id === tabId);
+      return tab ? tab.dirty || typeof tab.draft === 'string' : true;
+    },
+    [openTabs],
+  );
+
   /** 右键菜单动作分发：Close 系/拆分/复制路径/保持打开落具体命令 */
   const onTabDropAction = useCallback(
     (
@@ -6747,26 +6828,38 @@ function AppMainWorkspaceInner() {
         case 'close':
           onCloseTabInGroup(groupId, tabId);
           break;
-        case 'closeOthers':
-          groupsApi.closeOtherEditorsInGroup(groupId, tabId);
-          break;
-        case 'closeToTheRight':
-          groupsApi.closeEditorsToTheRightInGroup(groupId, tabId);
-          break;
-        case 'closeAll':
-          groupsApi.closeAllEditorsInGroup(groupId);
-          break;
-        case 'closeSaved':
-          // 逐个关闭组内干净 tab（脏 tab 保留走确认链路由用户逐个处理）
-          for (const g of groupsApi.groups.filter((x) => x.id === groupId)) {
-            for (const tid of g.tabIds) {
-              const tab = openTabs.find((t2) => t2.id === tid);
-              if (tab && !tab.dirty && typeof tab.draft !== 'string' && tid !== tabId) {
-                onCloseTabInGroup(groupId, tid);
-              }
-            }
+        case 'closeOthers': {
+          // 关闭其他：保留右键目标与 pinned
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseOthersTargets(g, tabId));
           }
           break;
+        }
+        case 'closeToTheRight': {
+          // 关闭右侧：保留锚点左侧与 pinned
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseToTheRightTargets(g, tabId));
+          }
+          break;
+        }
+        case 'closeAll': {
+          // 关闭全部：保留 pinned，其余走关闭链
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseAllTargets(g));
+          }
+          break;
+        }
+        case 'closeSaved': {
+          // 关闭已保存：仅干净 tab（脏与 pinned 保留）
+          const g = groupsApi.getGroup(groupId);
+          if (g) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseSavedTargets(g, isTabDirty));
+          }
+          break;
+        }
         case 'splitRight':
           groupsApi.addGroup(groupId, 'right', { copy: true });
           break;
@@ -6802,7 +6895,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
@@ -6871,23 +6964,27 @@ function AppMainWorkspaceInner() {
   /** 组内全部关闭（脏确认链路）：干净 tab 全关，脏 tab 仅首个触发确认（确认弹窗为单槽，多脏逐个处理防覆盖） */
   const closeAllInGroupViaCloseChain = useCallback(
     (groupId: string) => {
-      const group = editorGroupsApi.getGroup(groupId);
-      const tabIds = [...(group?.tabIds ?? [])];
-      let dirtyPrompted = false;
-      for (const tid of tabIds) {
-        const tb = openTabs.find((x) => x.id === tid);
-        const isDirty = tb ? tb.dirty || typeof tb.draft === 'string' : false;
-        if (isDirty) {
-          if (dirtyPrompted) {
-            continue;
-          }
-          dirtyPrompted = true;
-        }
-        onCloseTabInGroup(groupId, tid);
+      const g = editorGroupsApi.getGroup(groupId);
+      if (g) {
+        closeTabsInGroupViaCloseChain(groupId, g.tabIds);
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs],
+    [editorGroupsApi, closeTabsInGroupViaCloseChain],
   );
+
+  /**
+   * 跨组关闭全部编辑器（Ctrl+K Ctrl+W）：逐组走关闭链后仅保留首组（组数下限 = 1）
+   * 关闭链保证 tab 池与共享模型同步清空，全部关闭后编辑器区可回退到空态引导页
+   */
+  const onCloseAllGroupsEditors = useCallback(() => {
+    for (const g of editorGroupsApi.groups) {
+      closeTabsInGroupViaCloseChain(g.id, g.tabIds);
+    }
+    // info 叶序在关闭后可能变化（空组自动销毁），裁撤前重新读取
+    for (const id of editorGridLayout.getAllLeafIds().slice(1)) {
+      editorGroupsApi.removeGroup(id);
+    }
+  }, [editorGroupsApi, editorGridLayout, closeTabsInGroupViaCloseChain]);
 
   /** 标题栏「更多」菜单动作分发（diff 切换项走编辑器设置，组操作走分组服务） */
   const onTitleMenuAction = useCallback(
@@ -6917,12 +7014,8 @@ function AppMainWorkspaceInner() {
           break;
         case 'closeSaved': {
           // 关闭已保存：仅关闭干净 tab（脏与 pinned 保留）
-          const tabIds = [...(group?.tabIds ?? [])];
-          for (const tid of tabIds) {
-            const tb = openTabs.find((x) => x.id === tid);
-            if (tb && !tb.dirty && typeof tb.draft !== 'string' && !(group?.pinnedTabIds ?? []).includes(tid)) {
-              onCloseTabInGroup(groupId, tid);
-            }
+          if (group) {
+            closeTabsInGroupViaCloseChain(groupId, pickCloseSavedTargets(group, isTabDirty));
           }
           break;
         }
@@ -6939,7 +7032,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, editorSettings, onChangeEditorSettings, onCloseTabInGroup, openTabs, openSettingsPage, closeAllInGroupViaCloseChain],
+    [editorGroupsApi, editorSettings, onChangeEditorSettings, openSettingsPage, closeAllInGroupViaCloseChain, closeTabsInGroupViaCloseChain, isTabDirty],
   );
 
   /** 各组标题动作栏渲染（标签条右侧：diff 导航/拆分/更多菜单） */
@@ -7324,26 +7417,34 @@ function AppMainWorkspaceInner() {
     onCloseUnmodifiedEditors: () => {
       const group = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
       if (!group) return;
-      for (const tid of [...group.tabIds]) {
-        const tb = openTabs.find((x) => x.id === tid);
-        if (tb && !tb.dirty && typeof tb.draft !== 'string') {
-          onCloseTabInGroup(group.id, tid);
-        }
-      }
+      closeTabsInGroupViaCloseChain(group.id, pickCloseUnmodifiedTargets(group, isTabDirty));
     },
     // 关闭活动组全部编辑器（Ctrl+K W；跨组版本 Ctrl+K Ctrl+W 保留原键位语义）
     onCloseAllEditorsInActiveGroup: () => {
       closeAllInGroupViaCloseChain(editorGroupsApi.activeGroupId);
     },
+    // 跨组关闭全部编辑器（Ctrl+K Ctrl+W；走关闭链保留池同步，避免池残留挡住空态引导）
+    onCloseAllGroupsEditors: () => {
+      onCloseAllGroupsEditors();
+    },
   });
 
-  /** 空态覆盖：无任何 tab 且无单例视图时显示打开工作区引导 */
+  /**
+   * 编辑器区是否已无任何编辑器（空态引导判定）
+   * 按组持有的 tab 总数判定而非 tab 池长度：池是渲染数据源之外的记录，残留时不应遮挡引导页
+   */
+  const editorGroupsAllEmpty = useMemo(
+    () => isEditorGroupsAllEmpty(editorGroupsApi.groups),
+    [editorGroupsApi.groups],
+  );
+
+  /** 空态覆盖：所有组均无编辑器且无单例视图时显示打开工作区引导 */
   const editorEmptyOverlay = useMemo(() => {
-    if (openTabs.length > 0 || editorSingletonOverlay != null) {
+    if (!editorGroupsAllEmpty || editorSingletonOverlay != null) {
       return null;
     }
     return <EditorEmptyStateOverlay t={t} openWorkspacePicker={() => setWorkspacePickerOpen(true)} />;
-  }, [openTabs.length, editorSingletonOverlay, t, setWorkspacePickerOpen]);
+  }, [editorGroupsAllEmpty, editorSingletonOverlay, t, setWorkspacePickerOpen]);
 
   const editorMainPanelProps = useEditorMainPanelProps({
     t,

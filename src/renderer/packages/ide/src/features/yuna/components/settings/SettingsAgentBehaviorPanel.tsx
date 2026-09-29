@@ -4,6 +4,12 @@ import type { AgentCustomization, AgentToolPermissionRule, ShellPermissionMode, 
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
+import {
+	buildMaxToolRoundsOptions,
+	parseMaxToolRoundsOptionValue,
+	resolveMaxToolRoundsOptionValue,
+	withCurrentNumericOption,
+} from '../../utils/maxToolRoundsSetting';
 
 /** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设 / 名字体系 / 性格微调）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
@@ -173,37 +179,33 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 	);
 
 	/** 单轮硬超时档位（0=不限制；纯墙钟末级兜底，超出即中止本轮） */
-	const roundHardTimeoutOptions = useMemo(
-		() => [
+	const roundHardTimeoutOptions = useMemo(() => {
+		const base = [
 			{ value: '0', label: t('agentSettings.roundHardTimeoutUnlimited') },
 			{ value: '1800000', label: t('agentSettings.roundHardTimeout30m') },
 			{ value: '3600000', label: t('agentSettings.roundHardTimeout1h') },
 			{ value: '7200000', label: t('agentSettings.roundHardTimeout2h') },
-		],
-		[t]
-	);
+		];
+		// info 外部配置写入的非档位值补进选项，保证显示可回选
+		return withCurrentNumericOption(base, String(v.roundHardTimeoutMs ?? 0));
+	}, [t, v.roundHardTimeoutMs]);
 
 	/** 单轮最大工具步数档位（0=不限制；未设置=默认 50，与主进程 resolveAgentMaxStepsFromRaw 语义一致） */
 	const maxToolRoundsOptions = useMemo(
-		() => [
-			{ value: 'default', label: t('agentSettings.maxToolRoundsDefault') },
-			{ value: '80', label: '80' },
-			{ value: '100', label: '100' },
-			{ value: '150', label: '150' },
-			{ value: '200', label: '200' },
-			{ value: '0', label: t('agentSettings.maxToolRoundsUnlimited') },
-		],
-		[t]
+		() =>
+			buildMaxToolRoundsOptions({
+				defaultLabel: t('agentSettings.maxToolRoundsDefault'),
+				unlimitedLabel: t('agentSettings.maxToolRoundsUnlimited'),
+				current: v.maxToolRounds,
+			}),
+		[t, v.maxToolRounds]
 	);
 
-	/** maxToolRounds 当前值映射选择器 value（未设置/无效回落 default） */
-	const maxToolRoundsValue = useMemo(() => {
-		const n = v.maxToolRounds;
-		if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return 'default';
-		const known = ['80', '100', '150', '200'];
-		const s = String(Math.floor(n));
-		return known.includes(s) ? s : 'default';
-	}, [v.maxToolRounds]);
+	/** maxToolRounds 当前值映射选择器 value（0=不限制；未设置/负数/非法值回落 default） */
+	const maxToolRoundsValue = useMemo(
+		() => resolveMaxToolRoundsOptionValue(v.maxToolRounds),
+		[v.maxToolRounds]
+	);
 
 	return (
 		<div className="ref-settings-panel ref-settings-panel--agent">
@@ -453,7 +455,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell }: Props) {
 					<VoidSelect
 						ariaLabel={t('agentSettings.maxToolRoundsLabel')}
 						value={maxToolRoundsValue}
-						onChange={(next) => patch({ maxToolRounds: next === 'default' ? undefined : Number(next) })}
+						onChange={(next) => patch({ maxToolRounds: parseMaxToolRoundsOptionValue(next) })}
 						options={maxToolRoundsOptions}
 					/>
 				</label>

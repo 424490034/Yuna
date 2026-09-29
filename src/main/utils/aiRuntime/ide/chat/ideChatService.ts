@@ -7344,6 +7344,10 @@ export interface IdeChatHistoryItem {
 interface IdeRefPart {
   kind?: unknown;
   relPath?: unknown;
+  /** 归属工作区根键（缺省/'main' 为主项目；参考项目为规范化绝对路径键） */
+  rootKey?: unknown;
+  /** 目录引用标记（file_ref 指向文件夹时为 true） */
+  isDir?: unknown;
   /** 附加时的图片内容指纹（渲染层写入；与磁盘不符说明附件文件在附加后已被修改） */
   sha256?: unknown;
 }
@@ -8869,6 +8873,7 @@ export async function runIdeChatTurn(
       compactedHistory,
       workspaceRoot,
       turnWorkspaceFiles,
+      options.referenceRoots,
     );
     // info 消息落库副本不变；template 命令整段替换仅作用于发往模型的副本
     const modelHistory =

@@ -42,6 +42,8 @@ import {
   writeYunaAttachmentBuffer,
 } from './yunaImageAttachmentCore';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
+// info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
+import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
@@ -235,31 +237,17 @@ function appendLineToLastAssistant(threadId: string, line: string): void {
 }
 
 /**
- * 补丁应用脚注回写最后一条助手消息：
- * 应用记录在对话内可见
+ * 补丁应用脚注回写最后一条助手消息。
+ * 脚注内容由 resolveApplyFootnotes 决定：成功应用不写脚注，仅失败落一条汇总。
+ * @param failures 失败清单（path 缺失以 (unknown) 占位）
  */
-function appendApplyFootnoteToLastAssistant(threadId: string, relPath: string): void {
-  appendLineToLastAssistant(threadId, `\n[已应用补丁: ${relPath}]`);
-}
-
-/**
- * 补丁未应用脚注（失败路径也写脚注：失败项在对话内可见）
- * @param failures 失败清单（path 缺失以 (unknown)/(invalid) 占位）
- */
-function appendApplyFailureFootnote(
+function appendApplyFootnoteToLastAssistant(
   threadId: string,
   failures: Array<{ path: string; reason: string }>,
 ): void {
-  if (failures.length === 0) {
-    return;
+  for (const line of resolveApplyFootnotes(failures)) {
+    appendLineToLastAssistant(threadId, line);
   }
-  const list = failures
-    .map((f) => `${f.path || '(unknown)'}（${f.reason}）`)
-    .join('；');
-  appendLineToLastAssistant(
-    threadId,
-    `\n[补丁未应用 ${failures.length} 项: ${list}]`,
-  );
 }
 
 /** 统计 diff chunk 的增删行数（+/- 前缀行，排除 +++/--- 头），用量面板行数增量数据源 */
@@ -3208,13 +3196,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       const r = await applyChunkToWorkspace(tid, relPath, chunk);
       if (r.ok) {
-        // info 行数增量统计 + 对话脚注（单 hunk 成功路径）
+        // info 行数增量统计（单 hunk 成功路径；成功不写对话脚注）
         const { add, del } = countDiffLineDelta(chunk);
         recordAgentLineDelta(Date.now(), add, del);
-        appendApplyFootnoteToLastAssistant(tid, relPath);
       } else {
-        // info 失败路径也写脚注（失败项在对话内可见）
-        appendApplyFailureFootnote(tid, [
+        // info 失败路径写脚注（失败项在对话内可见）
+        appendApplyFootnoteToLastAssistant(tid, [
           { path: relPath, reason: r.error ?? 'apply-failed' },
         ]);
       }
@@ -3285,16 +3272,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           if (typeof rec.id === 'string') {
             succeededIds.push(rec.id);
           }
-          // info 行数增量统计 + 对话脚注（批量成功路径）
+          // info 行数增量统计（批量成功路径；成功不写对话脚注）
           const { add, del } = countDiffLineDelta(chunk);
           recordAgentLineDelta(Date.now(), add, del);
-          appendApplyFootnoteToLastAssistant(tid, relPath);
         } else {
           failed.push({ path: relPath, reason: r.error ?? 'apply-failed' });
         }
       }
-      // info 批量失败汇总脚注（单条汇总 footer）
-      appendApplyFailureFootnote(tid, failed);
+      // info 批量失败汇总脚注（单条汇总，成功项不进脚注）
+      appendApplyFootnoteToLastAssistant(tid, failed);
       return { ok: failed.length === 0, applied, failed, succeededIds };
     }
     // info 保留整轮变更（快照清除、不回滚）；hadSnapshots 为返回形状字段

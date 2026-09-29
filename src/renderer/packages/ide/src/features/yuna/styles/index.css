@@ -6982,12 +6982,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* 防纵向空间不足时被 flex 压缩到只剩 bar（body 高度塌成 0 导致内容不可见） */
+  flex-shrink: 0;
+  /* 上限封顶（所有上下文生效）：内容超限交由内部 body 滚动，避免长列表把浮框撑满/溢出 */
+  max-height: min(50vh, 560px);
 }
 
-/* ???????????????????????? flex ?? min-height:auto ???????? */
+/* 中间栏内作为固定浮层：不参与压缩，空间紧张时由可滚动的 .ref-messages 吸收 */
 .ref-center--chat .ref-agent-review {
-  flex: 0 1 auto;
-  max-height: min(50vh, 560px);
+  flex: 0 0 auto;
   align-self: center;
   width: min(100%, 720px);
   box-sizing: border-box;
@@ -22498,6 +22501,20 @@ select.ref-settings-native-select:focus {
   font-size: 12px;
   color: var(--void-fg-3);
   line-height: 1.45;
+}
+
+/* 源代码管理设置面板：作用域/周期等设置项的行内布局 */
+.ref-settings-git-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.ref-settings-git-label {
+  font-size: 12px;
+  color: var(--void-fg-2);
 }
 
 .ref-settings-agent-number {

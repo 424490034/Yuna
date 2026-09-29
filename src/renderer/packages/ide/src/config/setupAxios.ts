@@ -46,8 +46,10 @@ axiosInstance.interceptors.response.use(
       const messageStr =
         typeof error?.response?.data === 'string'
           ? error.response?.data
-          : '请求失败';
-      message.error(messageStr);
+          : '';
+      if(messageStr) {
+        message.error(messageStr);
+      }
     }
     return Promise.reject(error);
   },

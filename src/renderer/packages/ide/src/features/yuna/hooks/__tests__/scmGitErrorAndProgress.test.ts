@@ -3,7 +3,7 @@ import { validateCommitInput, COMMIT_LINE_MAX_LENGTH, COMMIT_LARGE_REPO_FILES } 
 import { resolveActions, resolveErrorText, errorTextKeyFor, notifyScmError, registerScmErrorToastHost, runScmErrorOpenCommandOutput } from '../useScmErrorToast';
 import { buildGitErrorDocContent, isGitErrorDocId, gitErrorDocKeyOf } from '../useGitErrorDocs';
 import { gitErrorDocIdFor } from '../../utils/workspaceFolders';
-import { readAutofetchConfig, DEFAULT_AUTOFETCH } from '../useGitAutofetch';
+import { readAutofetchConfig, resolveAutofetchRoots, DEFAULT_AUTOFETCH } from '../useGitAutofetch';
 
 /** 伪 i18n：直接回显 key，便于断言文案来源键 */
 const t = ((key: string, params?: Record<string, unknown>) =>
@@ -237,15 +237,54 @@ describe('git error virtual document', () => {
 describe('readAutofetchConfig', () => {
   it('falls back to defaults when nothing persisted', () => {
     const cfg = readAutofetchConfig();
-    expect(cfg.enabled).toBe(false);
+    expect(cfg.mode).toBe('off');
     expect(cfg.intervalSec).toBe(DEFAULT_AUTOFETCH.intervalSec);
   });
 
   it('never returns an interval below the floor', () => {
-    window.localStorage.setItem('yuna.git.autofetch', JSON.stringify({ enabled: true, intervalSec: 5 }));
+    window.localStorage.setItem('yuna.git.autofetch', JSON.stringify({ mode: 'all', intervalSec: 5 }));
     const cfg = readAutofetchConfig();
-    expect(cfg.enabled).toBe(true);
+    expect(cfg.mode).toBe('all');
     expect(cfg.intervalSec).toBe(DEFAULT_AUTOFETCH.intervalSec);
     window.localStorage.removeItem('yuna.git.autofetch');
+  });
+
+  it('falls back to off for an unknown mode', () => {
+    window.localStorage.setItem('yuna.git.autofetch', JSON.stringify({ mode: 'bogus', intervalSec: 300 }));
+    const cfg = readAutofetchConfig();
+    expect(cfg.mode).toBe('off');
+    expect(cfg.intervalSec).toBe(300);
+    window.localStorage.removeItem('yuna.git.autofetch');
+  });
+});
+
+/** 自动抓取作用域：解析本轮实际抓取的仓库根键 */
+describe('resolveAutofetchRoots', () => {
+  it('fetches nothing when off', () => {
+    expect(resolveAutofetchRoots({ mode: 'off', activeRootKey: 'main' })).toEqual([]);
+  });
+
+  it('fetches only the active root in current mode', () => {
+    expect(
+      resolveAutofetchRoots({
+        mode: 'current',
+        activeRootKey: 'd:/code/x',
+        referenceRootKeys: ['d:/code/y'],
+      })
+    ).toEqual(['d:/code/x']);
+  });
+
+  it('fetches nothing in current mode without an active root', () => {
+    expect(resolveAutofetchRoots({ mode: 'current', activeRootKey: null })).toEqual([]);
+  });
+
+  it('fetches main plus every reference root in all mode without duplicates', () => {
+    expect(
+      resolveAutofetchRoots({
+        mode: 'all',
+        activeRootKey: 'main',
+        referenceRootKeys: ['d:/code/y', 'main', 'd:/code/z'],
+      })
+    ).toEqual(['main', 'd:/code/y', 'd:/code/z']);
   });
 });

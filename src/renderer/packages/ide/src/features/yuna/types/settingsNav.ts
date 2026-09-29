@@ -26,6 +26,7 @@ export type SettingsNavId =
   | 'tools'
   | 'indexing'
   | 'autoUpdate'
+  | 'git'
   | 'browser';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
@@ -42,6 +43,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'rules',
   'indexing',
   'autoUpdate',
+  'git',
   'browser',
   'tools',
   'plan',

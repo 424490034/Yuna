@@ -34,6 +34,8 @@ export interface EditorCommandsApi {
 	onCloseUnmodifiedEditors?: () => void;
 	/** 关闭活动组全部编辑器（Ctrl+K W，走脏确认链路保留池同步） */
 	onCloseAllEditorsInActiveGroup?: () => void;
+	/** 跨组关闭全部编辑器（Ctrl+K Ctrl+W；由 glue 走关闭链 + 组裁撤，命令层不直接改组状态） */
+	onCloseAllGroupsEditors?: () => void;
 }
 
 /** 求默认方向的正交方向 */
@@ -171,8 +173,8 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 		'workbench.action.moveEditorToNextGroup': () => moveEditorToLeafOffset(api, 1),
 		'workbench.action.moveEditorToStart': () => moveEditorToEdge(api, 'start'),
 		'workbench.action.moveEditorToEnd': () => moveEditorToEdge(api, 'end'),
-		// 关闭全部组（逐组清空编辑器后仅保留首组）
-		'workbench.action.closeAllGroups': () => closeAllGroups(api),
+		// 关闭全部组（交由 glue 走关闭链并裁撤多余组，命令层不直接改组/池状态）
+		'workbench.action.closeAllGroups': () => api.onCloseAllGroupsEditors?.(),
 		// ---- P2：标签导航与关闭策略（3.7，依赖 glue 回调） ----
 		'workbench.action.previousEditor': () => api.onTabNavigate?.({ direction: -1 }),
 		'workbench.action.nextEditor': () => api.onTabNavigate?.({ direction: 1 }),
@@ -255,17 +257,6 @@ function moveEditorToEdge(api: EditorCommandsApi, edge: 'start' | 'end'): void {
 	const group = api.groupsApi.getGroup(api.groupsApi.activeGroupId);
 	if (!group || !group.tabIds.includes(tabId)) return;
 	api.groupsApi.reorderTabInGroup(group.id, tabId, edge === 'start' ? 0 : group.tabIds.length - 1);
-}
-
-/** 关闭全部组：逐组清空编辑器后仅保留首组（组数下限=1） */
-function closeAllGroups(api: EditorCommandsApi): void {
-	for (const g of api.groupsApi.groups) {
-		api.groupsApi.closeAllEditorsInGroup(g.id);
-	}
-	const leaves = api.grid.getAllLeafIds();
-	for (const id of leaves.slice(1)) {
-		api.groupsApi.removeGroup(id);
-	}
 }
 
 /** 布局叶占位（空对象） */

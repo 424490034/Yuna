@@ -596,8 +596,13 @@ interface EditorLeftSidebarProps {
 	openTabs: EditorTab[];
 	/** 激活编辑器缓冲替换（AppMainWorkspace 实现） */
 	replaceInActiveBuffer: (rootKey: string, rel: string, fn: (text: string) => { text: string; count: number }) => Promise<{ handled: boolean; count: number }>;
-	/** 打开匹配行（tab 携带 rootKey 与 revealLine） */
-	onOpenMatchAtLine: (rel: string, rootKey: string, line: number) => void;
+	/** 打开匹配行（tab 携带 rootKey 与 revealLine；selection 提供时按匹配区间选中） */
+	onOpenMatchAtLine: (
+		rel: string,
+		rootKey: string,
+		line: number,
+		selection?: { startColumn: number; endColumn: number },
+	) => void;
 	/** 全文替换成功后收尾（git/SCM 联动刷新） */
 	onAfterContentReplace: () => void;
 	/** 轻提示通道（替换计数/跳过提示） */

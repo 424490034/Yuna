@@ -4,6 +4,7 @@ import type { EditorTab } from '../editor/EditorTabBar';
 import { useContentSearch, type ContentSearchFileGroup, type ContentSearchMatch, type FindScope } from '../../hooks/useContentSearch';
 import { useSearchHistory } from '../../hooks/useSearchHistory';
 import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
+import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
 import { SearchResultsList } from './SearchResultsList';
 import { SearchReplacePreview } from './SearchReplacePreview';
 
@@ -23,8 +24,13 @@ type Props = {
 	openTabs: EditorTab[];
 	/** 激活编辑器缓冲替换（AppMainWorkspace 实现：激活 tab 命中时改内存并标 dirty） */
 	replaceInActiveBuffer: (rootKey: string, rel: string, fn: (text: string) => { text: string; count: number }) => Promise<{ handled: boolean; count: number }>;
-	/** 打开匹配行（编辑器 tab 携带 rootKey 与 revealLine） */
-	onOpenMatch: (rel: string, rootKey: string, line: number) => void;
+	/** 打开匹配行（编辑器 tab 携带 rootKey 与 revealLine；selection 提供时按匹配区间选中） */
+	onOpenMatch: (
+		rel: string,
+		rootKey: string,
+		line: number,
+		selection?: { startColumn: number; endColumn: number },
+	) => void;
 	/** 替换成功后收尾（toast 计数由本面板经 notify 提示；此回调联动 SCM/git 刷新） */
 	onAfterReplace: () => void;
 	/** 轻提示（替换计数/跳过提示） */
@@ -176,10 +182,17 @@ export const SearchPanel = memo(function SearchPanel({
 		[history.query],
 	);
 
-	/** 点击匹配行打开 */
+	/** 点击匹配行打开（携带首个匹配区间，落地为编辑器选中） */
 	const handleOpenMatch = useCallback(
 		(group: ContentSearchFileGroup, match: ContentSearchMatch) => {
-			onOpenMatch(group.rel, group.rootKey, match.line);
+			const first = match.ranges && match.ranges.length > 0 ? match.ranges[0] : null;
+			const selection = first
+				? {
+					startColumn: byteOffsetToColumn(match.preview, first.start),
+					endColumn: byteOffsetToColumn(match.preview, first.end),
+				}
+				: undefined;
+			onOpenMatch(group.rel, group.rootKey, match.line, selection);
 		},
 		[onOpenMatch],
 	);

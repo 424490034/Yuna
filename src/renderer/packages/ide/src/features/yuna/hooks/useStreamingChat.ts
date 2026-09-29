@@ -33,6 +33,8 @@ import type { AgentSessionSnapshot, AgentUserInputRequest } from '../types/agent
 import { parseQuestions, parsePlanDocument, toPlanMd, generatePlanFilename, type ParsedPlan, type PlanQuestion } from '../utils/planParser';
 import { findTeamRolesMissingModels } from '../utils/teamModelValidation';
 import { flattenAssistantTextPartsForSearch } from '../utils/agentStructuredMessage';
+import { extractLastTodosFromContent } from '../utils/agentChatSegments';
+import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTodoOverlay';
 import { clearPersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
 import { translateChatError, type TFunction } from '../i18n';
 import type { ChatMessage } from '../types/threadTypes';
@@ -165,6 +167,8 @@ type StreamingSubscriptionRuntime = {
 	/** 绑定当前消息列表所属线程（done/error 收尾追加正文后补齐，防 currentId 与 messagesThreadId 长期不一致） */
 	setMessagesThreadId: (threadId: string) => void;
 	setParsedPlan: Dispatch<SetStateAction<ParsedPlan | null>>;
+	/** 回合结束回写：把执行态 TodoWrite 状态叠加进计划态并持久化 */
+	reconcilePlanFromExecutionTodos: (execTodos: readonly ExecutionTodoItem[] | null) => void;
 	setPlanFilePath: Dispatch<SetStateAction<string | null>>;
 	setPlanFileRelPath: Dispatch<SetStateAction<string | null>>;
 	loadMessages: (threadId: string) => Promise<unknown>;
@@ -1131,11 +1135,17 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						rt.setPlanQuestionRequestId(null);
 					}
 
+					const executionTodos = extractLastTodosFromContent(fullText);
 					const plan = parsePlanDocument(textForPlanMarkers);
 					if (plan) {
-						rt.setParsedPlan(plan);
-						const filename = generatePlanFilename(plan.name);
-						const markdown = toPlanMd(plan);
+						// info 重解析的计划可能把状态重置为制定时值：叠加执行态 TodoWrite 状态后再落库
+						const mergedPlan: ParsedPlan = {
+							...plan,
+							todos: overlayPlanTodoStatuses(plan.todos, executionTodos),
+						};
+						rt.setParsedPlan(mergedPlan);
+						const filename = generatePlanFilename(mergedPlan.name);
+						const markdown = toPlanMd(mergedPlan);
 						if (rt.shell) {
 							void (async () => {
 								const result = (await rt.shell!.invoke('plan:save', {
@@ -1152,18 +1162,21 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 								await rt.shell!.invoke('plan:saveStructured', {
 									threadId: payload.threadId,
 									plan: {
-										title: plan.name,
-										steps: plan.todos.map((todo) => ({
+										title: mergedPlan.name,
+										steps: mergedPlan.todos.map((todo) => ({
 											id: todo.id,
 											title: todo.content.split(':')[0]?.trim() ?? todo.content,
 											description: todo.content,
-											status: 'pending' as const,
+											status: todo.status,
 										})),
 										updatedAt: Date.now(),
 									},
 								});
 							})();
 						}
+					} else if (executionTodos && executionTodos.length > 0) {
+						// info 终答未含计划文档但有执行态 TODO：回写既有计划状态并持久化
+						rt.reconcilePlanFromExecutionTodos(executionTodos);
 					}
 				}
 

@@ -53,7 +53,7 @@ export type ComposerImageMeta = {
 
 export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
-	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean }
+	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string }
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string };
 
@@ -100,7 +100,8 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 				return `t:${s.text}`;
 			}
 			if (s.kind === 'file') {
-				return `f:${s.path}`;
+				// info 根键参与内容键：主项目保持旧格式，参考项目带上 rootKey 避免同路径误判相等
+				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}` : `f:${s.path}`;
 			}
 			if (s.kind === 'skill') {
 				return `s:${s.slug}`;

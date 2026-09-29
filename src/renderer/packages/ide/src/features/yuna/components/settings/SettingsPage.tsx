@@ -43,6 +43,9 @@ const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) =>
 const SettingsAgentBehaviorPanel = lazy(() =>
 	import('./SettingsAgentBehaviorPanel').then((m) => ({ default: m.SettingsAgentBehaviorPanel }))
 );
+const SettingsGitPanel = lazy(() =>
+	import('./SettingsGitPanel').then((m) => ({ default: m.SettingsGitPanel }))
+);
 const EditorSettingsPanel = lazy(() => import('../editor/EditorSettingsPanel').then((m) => ({ default: m.EditorSettingsPanel })));
 const SettingsIndexingPanel = lazy(() => import('./SettingsIndexingPanel').then((m) => ({ default: m.SettingsIndexingPanel })));
 const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
@@ -76,6 +79,7 @@ export type SettingsNavId =
 	| 'tools'
 	| 'indexing'
 	| 'autoUpdate'
+	| 'git'
 	| 'browser';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
@@ -92,6 +96,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'rules',
 	'indexing',
 	'autoUpdate',
+	'git',
 	'browser',
 	'tools',
 	'plan',
@@ -235,6 +240,7 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'rules', label: t('settings.nav.rules') },
 		{ id: 'indexing', label: t('settings.nav.indexing') },
 		{ id: 'autoUpdate', label: t('settings.nav.autoUpdate') },
+		{ id: 'git', label: t('settings.nav.git') },
 		{ id: 'browser', label: t('settings.nav.browser') },
 		{ id: 'tools', label: t('settings.nav.tools') },
 		{ id: 'plan', label: t('settings.nav.plan') },
@@ -530,6 +536,15 @@ function navIcon(id: SettingsNavId) {
 			return (
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 					<path d="M21 12a9 9 0 1 1-6.2-8.6M21 3v5h-5" strokeLinecap="round" strokeLinejoin="round" />
+				</svg>
+			);
+		case 'git':
+			return (
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+					<circle cx="6" cy="6" r="2.5" strokeLinecap="round" strokeLinejoin="round" />
+					<circle cx="6" cy="18" r="2.5" strokeLinecap="round" strokeLinejoin="round" />
+					<circle cx="18" cy="8" r="2.5" strokeLinecap="round" strokeLinejoin="round" />
+					<path d="M6 8.5v7M8.5 18h3a4 4 0 0 0 4-4v-3.5" strokeLinecap="round" strokeLinejoin="round" />
 				</svg>
 			);
 		case 'browser':
@@ -1398,6 +1413,7 @@ export function SettingsPage({
 								{nav === 'tools' ? t('settings.title.tools') : null}
 								{nav === 'indexing' ? t('settings.title.indexing') : null}
 								{nav === 'autoUpdate' ? t('settings.title.autoUpdate') : null}
+								{nav === 'git' ? t('settings.title.git') : null}
 								{nav === 'browser' ? t('settings.title.browser') : null}
 								{nav === 'plan' ? t('settings.title.usage') : null}
 								{nav === 'team' ? t('settings.title.team') : null}
@@ -2353,6 +2369,12 @@ export function SettingsPage({
 								<SettingsAutoUpdatePanel
 									shell={shell}
 								/>
+							</Suspense>
+						) : null}
+
+						{nav === 'git' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsGitPanel workspaceOpen={workspaceOpen} />
 							</Suspense>
 						) : null}
 

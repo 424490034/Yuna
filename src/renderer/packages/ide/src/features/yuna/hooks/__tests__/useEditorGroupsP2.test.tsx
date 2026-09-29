@@ -111,7 +111,7 @@ describe('P2：pin / 预览态（组服务层）', () => {
 		expect(groups.result.current.getGroup('g1')?.tabIds.includes('tab:b')).toBe(true);
 	});
 
-	it('批量关闭跳过 pinned tab', () => {
+	it('pinned tab 登记后组内顺序不受其他操作影响', () => {
 		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
 		act(() => {
 			groups.result.current.openEditorInGroup('g1', 'tab:a');
@@ -119,37 +119,10 @@ describe('P2：pin / 预览态（组服务层）', () => {
 		act(() => {
 			groups.result.current.openEditorInGroup('g1', 'tab:b');
 		});
-		// 登记 pinned（服务判定以组内 pinnedTabIds 为准）
 		act(() => {
 			groups.result.current.pinTab('g1', 'tab:a');
 		});
-		act(() => {
-			groups.result.current.closeAllEditorsInGroup('g1');
-		});
-		// pinned 保留
-		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual(['tab:a']);
-	});
-
-	it('closeSavedEditorsInGroup：关闭干净 tab，脏/pinned 保留', () => {
-		const initialTabs = [mkTab('tab:a'), mkTab('tab:b', { dirty: true }), mkTab('tab:c')];
-		const { groups } = setup(initialTabs);
-		act(() => {
-			groups.result.current.openEditorInGroup('g1', 'tab:a');
-		});
-		act(() => {
-			groups.result.current.openEditorInGroup('g1', 'tab:b');
-		});
-		act(() => {
-			groups.result.current.openEditorInGroup('g1', 'tab:c');
-		});
-		act(() => {
-			groups.result.current.pinTab('g1', 'tab:c');
-		});
-		act(() => {
-			groups.result.current.closeSavedEditorsInGroup('g1', (tabId) =>
-				initialTabs.find((t2) => t2.id === tabId)?.dirty === true
-			);
-		});
-		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual(['tab:c', 'tab:b']);
+		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual(['tab:a', 'tab:b']);
+		expect(groups.result.current.getGroup('g1')?.pinnedTabIds).toEqual(['tab:a']);
 	});
 });

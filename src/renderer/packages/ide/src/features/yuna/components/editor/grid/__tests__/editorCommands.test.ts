@@ -205,15 +205,18 @@ describe('editorCommands', () => {
 		expect(api.reorderTabInGroup).toHaveBeenCalledWith('g1', 'tab:a', 2);
 	});
 
-	it('closeAllGroups：逐组关闭编辑器并仅保留首组', () => {
-		const api = mkApi();
-		const closeAllEditorsInGroup = jest.fn();
-		(api.groupsApi as unknown as Record<string, unknown>).groups = [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }];
-		(api.groupsApi as unknown as Record<string, unknown>).closeAllEditorsInGroup = closeAllEditorsInGroup;
+	it('closeAllGroups：交由 glue 关闭链执行，命令层不直接改组状态', () => {
+		const onCloseAllGroupsEditors = jest.fn();
+		const api = mkApi({ onCloseAllGroupsEditors });
 		const cmds = createEditorCommands(api);
 		cmds['workbench.action.closeAllGroups']();
-		expect(closeAllEditorsInGroup).toHaveBeenCalledTimes(3);
-		expect(api.removeGroup).toHaveBeenCalledTimes(2);
+		expect(onCloseAllGroupsEditors).toHaveBeenCalledTimes(1);
+		expect(api.removeGroup).not.toHaveBeenCalled();
+	});
+
+	it('closeAllGroups：未注入 glue 回调时为安全空操作', () => {
+		const cmds = createEditorCommands(mkApi());
+		expect(() => cmds['workbench.action.closeAllGroups']()).not.toThrow();
 	});
 
 	it('reopenClosedEditor 走 glue 回调；next/previousEditorInGroup 走导航回调', () => {
