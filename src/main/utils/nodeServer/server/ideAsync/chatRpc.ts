@@ -1896,6 +1896,11 @@ function attemptDrain(threadId: string): void {
     ...(head.modelId ? { modelId: head.modelId } : {}),
     ...(head.planExecute ? { planExecute: head.planExecute } : {}),
   });
+  // info 自动派发由主进程直接开启新轮，未经渲染层发送路径：需显式通知渲染层重挂
+  // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）
+  if (result.ok) {
+    pushIdeChatEvent(winId, { type: 'queue_dispatched', threadId });
+  }
   const next = readSnapshot();
   const list = next.pendingQueues[threadId] ?? [];
   const remaining = list.filter((entry) => entry.id !== head.id);

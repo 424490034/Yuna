@@ -169,24 +169,32 @@ function structuredAssistantStats(content: string): { textChars: number; textCjk
 	return { textChars, textCjk, imageCount };
 }
 
+/**
+ * 统计用户消息 parts 的文本量。
+ * parts 来自持久化快照，可能因历史脏数据或外部写入而缺字段；此处按「估算只可少计、不可抛错」
+ * 口径逐字段兜底，避免单条畸形记录让整个工作区渲染崩溃。
+ */
 function estimateUserPartsTextStats(parts: ReadonlyArray<UserMessagePart>): { chars: number; cjk: number } {
 	let chars = 0;
 	let cjk = 0;
+	const readText = (value: unknown): string => (typeof value === 'string' ? value : '');
 	for (const part of parts) {
 		if (part.kind === 'text') {
-			chars += part.text.length;
-			cjk += countCjkChars(part.text);
+			const text = readText(part.text);
+			chars += text.length;
+			cjk += countCjkChars(text);
 		} else if (part.kind === 'command') {
-			const wire = slashCommandWire(part.command);
+			const wire = readText(slashCommandWire(part.command));
 			chars += wire.length;
 			cjk += countCjkChars(wire);
 		} else if (part.kind === 'skill_invoke') {
-			const wire = skillInvocationWire(part.slug);
+			const wire = readText(skillInvocationWire(part.slug));
 			chars += wire.length;
 			cjk += countCjkChars(wire);
 		} else if (part.kind === 'file_ref') {
-			chars += part.relPath.length + 1;
-			cjk += countCjkChars(part.relPath);
+			const relPath = readText(part.relPath);
+			chars += relPath.length + 1;
+			cjk += countCjkChars(relPath);
 		}
 	}
 	return { chars, cjk };

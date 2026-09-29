@@ -317,6 +317,11 @@ type ChatStreamPayloadCore =
 			type: 'queue_item_failed';
 			/** 派发失败并被移出队列的条目（渲染层回填/提示用） */
 			item: IdeChatQueueItem;
+	  }
+	| {
+			threadId: string;
+			type: 'queue_dispatched';
+			/** 队列自动派发已在主进程开启新轮（渲染层据此重挂 in-flight 路由并重载消息） */
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;

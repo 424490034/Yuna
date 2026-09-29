@@ -736,6 +736,19 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				refreshThreadsThrottled();
 				return;
 			}
+			if (payload.type === 'queue_dispatched') {
+				// info 队列自动派发轮：主进程绕过渲染层发送路径直接开轮，需重挂该线程 in-flight 路由，
+				// 否则后续流式事件被下方门控丢弃（与 async_result/steer 同款重挂逻辑）
+				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setAwaitingReply(true);
+					rt.setStreamingThreadId(payload.threadId);
+					// info 队列项已由主进程落库，重载消息让该条用户消息与后续回复正常呈现
+					void rt.loadMessages(payload.threadId);
+				}
+				refreshThreadsThrottled();
+				return;
+			}
 			if (payload.type === 'agent_session_sync') {
 				rt.restoreAgentSession(payload.threadId, payload.session);
 				if (payload.threadId === rt.currentIdRef.current) {
