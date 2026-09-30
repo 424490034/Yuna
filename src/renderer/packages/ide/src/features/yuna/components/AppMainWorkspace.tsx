@@ -178,9 +178,7 @@ import {
 } from '../hooks/useGitErrorDocs';
 import { expandGitLogPanel } from '../hooks/useGitCommandLog';
 import { useGitAutofetch } from '../hooks/useGitAutofetch';
-import { notifyScmError, type GitFailurePayload } from '../hooks/useScmErrorToast';
 import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
-import { GitStatusBar } from './shell/GitStatusBar';
 import { ScmMergeEditor } from './editor/ScmMergeEditor';
 import {
   useFileOperations,
@@ -6444,39 +6442,6 @@ function AppMainWorkspaceInner() {
     onFetched: refreshGit,
   });
 
-  // info 状态栏刷新信号：Git 状态变更后自增，驱动领先/落后计数重新拉取
-  const [gitStatusToken, setGitStatusToken] = useState(0);
-  useEffect(() => {
-    setGitStatusToken((n) => n + 1);
-  }, [gitChangedPaths, gitStatusOk]);
-
-  /** 状态栏触发的同步（先拉取后推送，失败走统一 SCM 错误提示） */
-  const handleStatusBarSync = useCallback(async () => {
-    if (!shell) {
-      return;
-    }
-    const pullResult = (await shell.invoke('git:pull', 'main')) as GitFailurePayload & { ok?: boolean };
-    if (!pullResult?.ok) {
-      notifyScmError({ ...pullResult, rootKey: 'main' });
-      return;
-    }
-    const remote = (await shell.invoke('git:remoteInfo', 'main')) as GitFailurePayload & {
-      ok?: boolean;
-      branch?: string;
-      hasUpstream?: boolean;
-    };
-    const pushResult = remote?.hasUpstream
-      ? ((await shell.invoke('git:push', 'main')) as GitFailurePayload & { ok?: boolean })
-      : ((await shell.invoke('git:pushSetUpstream', { branch: remote?.branch ?? '', rootKey: 'main' })) as
-          | (GitFailurePayload & { ok?: boolean }));
-    if (!pushResult?.ok) {
-      notifyScmError({ ...pushResult, rootKey: 'main' });
-      return;
-    }
-    await refreshGit();
-    setGitStatusToken((n) => n + 1);
-  }, [shell, refreshGit]);
-
   // info Git 面板桥接 props：AppMainWorkspace 统一组装，editor 左栏与 agent 右栏共用同一份（消灭重复实现）
   const scmPaneBridge = useMemo(
     () => ({
@@ -8130,15 +8095,6 @@ function AppMainWorkspaceInner() {
               onResolved={() => void refreshGit()}
             />
           ) : null}
-
-          {/* Git 状态栏：当前分支 + 领先/落后计数 + 同步中旋转指示 */}
-          <GitStatusBar
-            shell={shell}
-            t={t}
-            workspace={workspace}
-            onSync={() => void handleStatusBarSync()}
-            refreshToken={gitStatusToken}
-          />
 
           {/* SCM 错误提示：Git 写操作失败后的动作条（打开 Git 日志 / 查看命令输出虚拟文档） */}
           <ScmErrorToastHost

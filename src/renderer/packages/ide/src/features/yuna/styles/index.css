@@ -18157,63 +18157,6 @@ button.ref-scm-section-head--toggle:hover {
   }
 }
 
-/* ===== Git 状态栏 ===== */
-
-/* info 状态栏：常驻工作区底部右侧，分支 + 领先/落后计数 */
-.ref-git-statusbar {
-  position: absolute;
-  right: 12px;
-  bottom: 8px;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 8px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: 4px;
-  background: var(--void-bg-2);
-  font-size: 11px;
-}
-
-.ref-git-statusbar__branch {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border: none;
-  background: transparent;
-  color: var(--void-fg-0);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.ref-git-statusbar__branch:disabled {
-  color: var(--void-fg-2);
-  cursor: default;
-}
-
-.ref-git-statusbar__branchName {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ref-git-statusbar__count {
-  font-variant-numeric: tabular-nums;
-}
-
-.ref-git-statusbar__count--ahead {
-  color: var(--void-git-added, var(--void-fg-1));
-}
-
-.ref-git-statusbar__count--behind {
-  color: var(--void-git-deleted);
-}
-
-.ref-git-statusbar__noUpstream {
-  color: var(--void-fg-3);
-}
-
 /* ===== SCM 合并编辑器 ===== */
 
 /* info 合并编辑器浮层：铺满编辑器区，三栏等宽并排 */
