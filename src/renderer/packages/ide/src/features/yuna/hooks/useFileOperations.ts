@@ -46,8 +46,8 @@ export type UseFileOperationsParams = {
 	folders: YunaFolder[];
 	layoutMode: ShellLayoutMode;
 	setLayoutMode: (mode: ShellLayoutMode) => void;
-	/** editor surface 独立窗口（文件菜单走窗口级隔离语义：跨项目开新窗/聚焦） */
-	isEditorSurface: boolean;
+	/** editor 布局分流（打开文件夹/最近文件夹新开独立窗口：跨项目开新窗/聚焦持有窗口） */
+	isEditorLayout: boolean;
 	currentId: string | null;
 	refreshGit: () => void | Promise<unknown>;
 	refreshThreads: () => void | Promise<unknown>;
@@ -111,7 +111,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		folders,
 		layoutMode,
 		setLayoutMode,
-		isEditorSurface,
+		isEditorLayout,
 		currentId,
 		refreshGit,
 		refreshThreads,
@@ -1123,7 +1123,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.ok && r.relPath) {
 			// info editor surface 跨项目语义：within=false 时走主进程归属决策
 			// info（current=换算相对路径本窗口打开 / focused=已聚焦持有窗口并推送 / created=已新开承载窗口）
-			if (isEditorSurface && r.within === false && r.absPath) {
+			if (isEditorLayout && r.within === false && r.absPath) {
 				const target = (await shell.invoke('workspace:openFileTarget', r.absPath)) as OpenFileTargetResp;
 				if (target?.ok && target.action === 'current' && target.relPath) {
 					await openFileInTab(target.relPath);
@@ -1143,7 +1143,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.canceled !== true) {
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, workspace, isEditorSurface, openFileInTab, setWorkspacePickerOpen]);
+	}, [shell, workspace, isEditorLayout, openFileInTab, setWorkspacePickerOpen]);
 
 	const fileMenuOpenFolder = useCallback(async () => {
 		if (!shell) {
@@ -1152,7 +1152,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		}
 		// info editor surface 独立语义：纯选目录（无挂载副作用）→ 主进程目标决策
 		// info（current=同根 no-op / focus=已聚焦持有 editor 窗口 / open=新开 editor 窗口承载）
-		if (isEditorSurface) {
+		if (isEditorLayout) {
 			const picked = (await shell.invoke('workspace:pickDirectory')) as {
 				ok?: boolean;
 				canceled?: boolean;
@@ -1184,7 +1184,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.canceled !== true) {
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, isEditorSurface, applyWorkspacePath, setWorkspacePickerOpen]);
+	}, [shell, isEditorLayout, applyWorkspacePath, setWorkspacePickerOpen]);
 
 	const fileMenuSaveAs = useCallback(async () => {
 		if (!shell || !workspace) {

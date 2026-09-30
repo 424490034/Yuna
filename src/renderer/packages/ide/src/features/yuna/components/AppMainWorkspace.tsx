@@ -38,6 +38,7 @@ import {
   readSidebarLayout,
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
+import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import {
   AppShellProviders,
   useAppShellChromeCore,
@@ -549,8 +550,6 @@ function AppMainWorkspaceInner() {
     shellLayoutStorageKey,
     sidebarLayoutStorageKey,
   } = useAppShellChromeLayout();
-  /** editor surface 独立窗口（文件操作走窗口级隔离语义：跨项目开新窗/聚焦持有窗口） */
-  const isEditorSurface = layoutPinnedBySurface && appSurface === 'editor';
   const {
     colorMode,
     setColorMode,
@@ -1311,6 +1310,8 @@ function AppMainWorkspaceInner() {
   );
   /** 生效布局（surface 窗口恒为 surface 值，兜底防御渲染路径旁路） */
   const layoutMode: LayoutMode = layoutPinnedBySurface && appSurface ? appSurface : layoutModeState;
+  /** editor 布局分流：打开文件夹/最近文件夹新开独立 editor 窗口（按当前生效布局判定，替代原 surface 判定） */
+  const isEditorLayout = isEditorOpenEntryLayout(layoutMode);
   /** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
   const [layoutWindowAvailability, setLayoutWindowAvailability] = useState<
     Record<LayoutMode, boolean>
@@ -3046,32 +3047,13 @@ function AppMainWorkspaceInner() {
   };
 
   /**
-   * editor surface 打开工作区入口（欢迎页/侧栏项目切换共用）：
-   * 同根 no-op → 聚焦持有 editor 窗口 → 其余（含 agent 持有共存）走本窗口打开链路；
-   * 非 editor surface 保持现状（agent 窗口原地切换）
+   * 打开工作区入口（欢迎页/侧栏项目切换/弹窗/文件菜单最近共用，严格按当前窗口布局分流）：
+   * editor 布局 → 决策（同根 no-op / 聚焦持有 editor 窗口 / 其余）并新开独立 editor 窗口承载；
+   * agent 布局 → 在当前窗口切换工作区并选中。
    */
   const openWorkspacePathForSurface = useCallback(
     async (path: string): Promise<boolean> => {
-      if (!isEditorSurface || !shell) {
-        return openWorkspaceByPath(path);
-      }
-      const decision = (await shell.invoke('workspace:openWorkspaceTarget', path)) as OpenWorkspaceTargetResp;
-      if (decision?.ok && decision.action === 'open') {
-        return openWorkspaceByPath(path);
-      }
-      return true;
-    },
-    [isEditorSurface, shell, openWorkspaceByPath],
-  );
-
-  /**
-   * 文件菜单「打开文件夹/最近文件夹」入口（editor surface 独立语义）：
-   * 同根 no-op → 聚焦持有 editor 窗口 → 其余（含 agent 持有共存）新开 editor 窗口承载，
-   * 不占用当前窗口工作区（仅「打开文件」在本窗口操作）；非 editor surface 保持 agent 原地切换
-   */
-  const openRecentForFileMenu = useCallback(
-    async (path: string): Promise<boolean> => {
-      if (!isEditorSurface || !shell) {
+      if (!isEditorLayout || !shell) {
         return openWorkspaceByPath(path);
       }
       const decision = (await shell.invoke('workspace:openWorkspaceTarget', path)) as OpenWorkspaceTargetResp;
@@ -3081,22 +3063,22 @@ function AppMainWorkspaceInner() {
       }
       return true;
     },
-    [isEditorSurface, shell, openWorkspaceByPath],
+    [isEditorLayout, shell, openWorkspaceByPath],
   );
 
   /**
-   * OpenWorkspaceModal 打开前置决策（editor surface 独立语义）：
-   * open=本窗口挂载放行；current=同根 no-op；focus=主进程已聚焦持有窗口（均跳过本窗口挂载）
+   * OpenWorkspaceModal 打开前置决策（严格按当前窗口布局分流）：
+   * agent 布局放行本窗口挂载；editor 布局一律交由新开独立窗口/聚焦/同根处理，跳过本窗口挂载。
    */
   const onBeforeOpenWorkspace = useCallback(
     async (path: string): Promise<boolean> => {
-      if (!isEditorSurface || !shell) {
+      if (!isEditorLayout || !shell) {
         return true;
       }
-      const decision = (await shell.invoke('workspace:openWorkspaceTarget', path)) as OpenWorkspaceTargetResp;
-      return !(decision?.ok && decision.action !== 'open');
+      await openWorkspacePathForSurface(path);
+      return false;
     },
-    [isEditorSurface, shell],
+    [isEditorLayout, shell, openWorkspacePathForSurface],
   );
 
   /** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
@@ -3863,7 +3845,7 @@ function AppMainWorkspaceInner() {
     folders,
     layoutMode,
     setLayoutMode,
-    isEditorSurface,
+    isEditorLayout,
     currentId,
     refreshGit,
     refreshThreads,
@@ -7976,7 +7958,7 @@ function AppMainWorkspaceInner() {
             fileMenuNewEditorWindow={fileMenuNewEditorWindow}
             fileMenuOpenFile={fileMenuOpenFile}
             fileMenuOpenFolder={fileMenuOpenFolder}
-            openWorkspaceByPath={openRecentForFileMenu}
+            openWorkspaceByPath={openWorkspacePathForSurface}
             onSaveFile={onSaveFile}
             fileMenuSaveAs={fileMenuSaveAs}
             fileMenuRevertFile={fileMenuRevertFile}
