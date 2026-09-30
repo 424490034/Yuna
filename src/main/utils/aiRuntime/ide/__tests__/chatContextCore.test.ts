@@ -176,7 +176,12 @@ describe('chatContextCore 三级压缩', () => {
     // info 前段（索引 0..3）替换为单条 user 摘要消息
     expect(result.items).toHaveLength(3);
     expect(result.items[0].role).toBe('user');
-    expect(result.items[0].content).toBe('[历史摘要]\n这是历史摘要');
+    // info 摘要以回注模板下发：正文包在 <summary> 边界内，并附「禁止重复已有工作」硬约束。
+    // info 不做整串精确匹配——模板文案会随措辞调整，断言关键结构即可。
+    expect(result.items[0].content).toContain('这是历史摘要');
+    expect(result.items[0].content).toContain('<summary>');
+    expect(result.items[0].content).toContain('</summary>');
+    expect(result.items[0].content).toContain('禁止重复');
     // info 最近 recentKeep 条保留原文
     expect(result.items[1].content).toBe('近5');
     expect(result.items[2].content).toBe('近6');
@@ -432,9 +437,11 @@ describe('chatContextCore computeCompactTokenLimit 触发比例', () => {
     expect(computeCompactTokenLimit(128_000)).toBe(76_800);
   });
 
-  it('小窗口（32K）：窗口−buffer 已低于比例上限，行为不变', () => {
-    // info 32k：effective 32k，buffer 13k → base 19k；ratioCap 19.2k → 取 19k
-    expect(computeCompactTokenLimit(32_000)).toBe(19_000);
+  it('小窗口（32K）：受 reserve 绝对下限约束（预留 16384 高于窗口 15%）', () => {
+    // info 32k：effective 32k，reserve = max(32k×15% = 4.8k, 16.384k) = 16.384k
+    // info → 窗口−reserve = 15.616k；ratioCap = 19.2k → 取较小值 15.616k
+    // info 预留后仍高于最小压缩预算下限（2048），故不触发小窗口比例回退
+    expect(computeCompactTokenLimit(32_000)).toBe(15_616);
   });
 
   it('摘要输出预留从窗口扣除后再套比例上限', () => {
@@ -497,9 +504,9 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
     const old0 = parseAgentAssistantPayload(result.items[1].content)!;
     const old1 = parseAgentAssistantPayload(result.items[3].content)!;
     const old2 = parseAgentAssistantPayload(result.items[5].content)!;
-    // info 第 1、2 条旧结果被替换为占位
-    expect((old0.parts[1] as { result: string }).result).toContain('早期工具结果');
-    expect((old1.parts[1] as { result: string }).result).toContain('早期工具结果');
+    // info 第 1、2 条旧结果被替换为折叠占位（[Output truncated - N tokens]）
+    expect((old0.parts[1] as { result: string }).result).toContain('[Output truncated - ');
+    expect((old1.parts[1] as { result: string }).result).toContain('[Output truncated - ');
     // info 第 3 条旧结果（替换后恰在预算内）保留原文
     expect((old2.parts[1] as { result: string }).result).toBe('x'.repeat(25_000));
     // info 豁免区（尾部 recentKeep）大结果原文保留
