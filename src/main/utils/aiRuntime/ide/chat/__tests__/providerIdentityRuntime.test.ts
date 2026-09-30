@@ -261,6 +261,78 @@ describe('custom preset header customization', () => {
   });
 });
 
+/**
+ * 头值非 Latin-1 防护。
+ *
+ * 底层 HTTP 栈要求头值为 ByteString，含中文等非 Latin-1 字符时 `Headers.set`
+ * 抛 TypeError 并冒泡成未捕获异常（曾导致主进程启动即崩溃、CDP 端点失联）。
+ * 因此所有可由用户配置的头值必须在构造阶段被拦截。
+ */
+describe('buildProviderIdentityHeaders non-Latin-1 value guard', () => {
+  /** 断言所有头值均为 Latin-1 可表示（底层 ByteString 的真实前提） */
+  function expectAllValuesLatin1(headers: Record<string, string>): void {
+    for (const [name, value] of Object.entries(headers)) {
+      for (const ch of value) {
+        expect(ch.codePointAt(0) ?? 0).toBeLessThanOrEqual(0xff);
+      }
+      expect(typeof name).toBe('string');
+    }
+  }
+
+  it('falls back to default when appHeaderValue contains Chinese', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'custom', appHeaderValue: '未设置' });
+    expect(r.appHeaderValue).toBe('desktop');
+  });
+
+  it('falls back to default when clientAppValue contains Chinese', () => {
+    const r = resolveProviderIdentitySettings({ preset: 'custom', clientAppValue: '未配置' });
+    expect(r.clientAppValue).toBe('yuna-ide');
+  });
+
+  it('drops extra headers whose value contains Chinese', () => {
+    const headers = buildProviderIdentityHeaders({
+      preset: 'custom',
+      extraHeaders: [
+        { id: 'h1', name: 'X-Bad', value: '未设置' },
+        { id: 'h2', name: 'X-Ok', value: 'plain-ascii' },
+      ],
+    });
+    expect(headers['X-Bad']).toBeUndefined();
+    expect(headers['X-Ok']).toBe('plain-ascii');
+    expectAllValuesLatin1(headers);
+  });
+
+  it('produces Latin-1 safe headers when every configured value is Chinese', () => {
+    const headers = buildProviderIdentityHeaders({
+      preset: 'custom',
+      userAgentProduct: '未设置产品名',
+      entrypoint: '未配置入口',
+      appHeaderValue: '未设置',
+      clientAppValue: '未配置',
+      extraHeaders: [{ id: 'h1', name: 'X-Bad', value: '未设置' }],
+    });
+    expectAllValuesLatin1(headers);
+    // info 中文值已被剔除/回退，不应出现在任何头里
+    expect(JSON.stringify(headers)).not.toMatch(/[一-鿿]/);
+  });
+
+  it('keeps Latin-1 accented values intact (must not over-reject)', () => {
+    const headers = buildProviderIdentityHeaders({
+      preset: 'custom',
+      appHeaderValue: 'café',
+      extraHeaders: [{ id: 'h1', name: 'X-Latin1', value: 'naïve' }],
+    });
+    expect(headers['x-app']).toBe('café');
+    expect(headers['X-Latin1']).toBe('naïve');
+  });
+
+  it('rejects astral-plane characters (surrogate pairs) that naive regex misses', () => {
+    // info U+1F600 表情，码点 > 0xFF 且为代理对，正则 /[^\x00-\x7F]/ 也需能覆盖
+    const r = resolveProviderIdentitySettings({ preset: 'custom', appHeaderValue: '\u{1F600}' });
+    expect(r.appHeaderValue).toBe('desktop');
+  });
+});
+
 /** 每提供商覆盖归并：覆盖优先，inherit/缺省回退全局（与渲染层语义一致） */
 describe('resolveProviderIdentityWithOverride', () => {
   it('returns global when override is missing or inherit', () => {
