@@ -1,8 +1,12 @@
 // CDP 验证：源代码管理面板提交摘要区（本次提交包含哪些文件 + 数量）
-// 覆盖：摘要区渲染、数量文案、提交按钮带计数、勾选切换真实改暂存区（可回滚）
+// 覆盖：面板可达、摘要区渲染、数量与主进程 git 状态一致、提交按钮带计数、勾选切换真实改暂存区（自动还原）
+//
+// 前置：需已启动调试实例（pnpm start:debug:ide），CDP 端口 9223
 import fs from 'node:fs/promises';
 
 const CDP_PORT = 9223;
+/** 被验证的仓库根（未打开工作区时 git 状态为空、摘要区按设计不渲染） */
+const REPO_ROOT = 'D:\\code\\me\\yuan-platform';
 const results = [];
 const check = (name, pass, detail) => { results.push({ name, pass, detail }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,152 +41,183 @@ async function connect() {
   return { ws, call, evalJs };
 }
 
-/** 在页面内点击某元素中心（先滚动到可视区，视口坐标才有效） */
-async function clickSelector(call, evalJs, selector) {
-  const box = await evalJs(`(() => {
-    const el = Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
-      .find((n) => n.getClientRects().length > 0);
-    if (!el) return null;
-    el.scrollIntoView({ block: 'center' });
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  })()`);
-  if (!box) return false;
-  await sleep(300);
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-  return true;
+/** 在指定坐标派发一次真实点击（Input 用视口坐标，元素须先滚动到可视区） */
+async function clickAt(call, x, y) {
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 }
+
+/**
+ * 点击 SCM 入口。
+ * 必须排除 composer 的分支触发器（ref-composer-git-branch-trigger，其文案为「源代码管理: <分支>」），
+ * 否则会打开分支菜单而非 SCM 面板。
+ */
+const clickScmEntry = `(() => {
+  const vis = (n) => n.getClientRects().length > 0;
+  const all = Array.from(document.querySelectorAll('button,[role="tab"]')).filter(vis);
+  const ok = (n) => /^(源代码管理|source control)$/i.test(
+    ((n.getAttribute('aria-label') || n.title || n.innerText || '').trim())
+  );
+  const hit = all.find((n) => ok(n) && !n.className.includes('ref-composer-git-branch-trigger'))
+    || all.find((n) => ok(n));
+  if (!hit) return { ok: false, seen: all.map((n) => ((n.getAttribute('aria-label') || n.title || n.innerText || '').trim()).slice(0, 20)).filter(Boolean).slice(0, 40) };
+  hit.click();
+  return { ok: true, cls: (hit.className || '').toString().slice(0, 60) };
+})()`;
+
+/** 读取摘要区与提交按钮的完整状态 */
+const readState = `(() => {
+  const vis = (n) => n.getClientRects().length > 0;
+  const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
+  const btn = Array.from(document.querySelectorAll('.ref-scm-commit-btn')).find(vis);
+  if (!el) return { rendered: false };
+  const countEl = el.querySelector('[data-testid="commit-summary-count"]');
+  const items = Array.from(el.querySelectorAll('.ref-scm-commit-summary-item')).map((i) => ({
+    path: i.getAttribute('title'),
+    checked: !!i.querySelector('input[type="checkbox"]:checked'),
+  }));
+  return {
+    rendered: true,
+    countText: countEl ? countEl.innerText.replace(/\\s+/g, ' ').trim() : null,
+    groups: Array.from(el.querySelectorAll('.ref-scm-commit-summary-group-head'))
+      .map((g) => g.innerText.replace(/\\s+/g, ' ').trim()),
+    items,
+    checkedCount: items.filter((i) => i.checked).length,
+    btn: btn ? { text: btn.innerText.replace(/\\s+/g, ' ').trim(), title: btn.getAttribute('title'), disabled: btn.disabled } : null,
+  };
+})()`;
 
 async function main() {
   const { ws, call, evalJs } = await connect();
   try {
-    // 1. 打开源代码管理面板（左侧栏 Git 图标）
-    const opened = await evalJs(`(() => {
-      const vis = (n) => n.getClientRects().length > 0;
-      const hit = Array.from(document.querySelectorAll('button,[role="tab"],[data-testid]'))
-        .filter(vis)
-        .find((b) => /源代码管理|source control/i.test(
-          (b.innerText || '') + '|' + (b.getAttribute('aria-label') || '') + '|' + (b.getAttribute('title') || '')
-        ));
-      if (hit) { hit.click(); return { ok: true }; }
-      return { ok: false, seen: Array.from(document.querySelectorAll('button')).filter(vis)
-        .map((b) => ((b.innerText || '') + '|' + (b.getAttribute('aria-label') || '') + '|' + (b.getAttribute('title') || '')).slice(0, 40))
-        .filter(Boolean).slice(0, 60) };
-    })()`);
-    check('打开源代码管理面板', opened?.ok === true, opened?.ok ? '' : JSON.stringify(opened?.seen || []).slice(0, 400));
-
-    // 2. 等待提交摘要区出现（面板懒加载 + git 状态回读）
-    let ready = false;
-    for (let i = 0; i < 30 && !ready; i += 1) {
-      await sleep(500);
-      ready = await evalJs(`(() => {
-        const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]'))
-          .find((n) => n.getClientRects().length > 0);
-        return !!el;
-      })()`);
+    // ── 0. 等待 IDE 就绪并打开被验证仓库 ──────────────────────────
+    let booted = false;
+    for (let i = 0; i < 40 && !booted; i += 1) {
+      booted = await evalJs(`(() => typeof window.yunaShell === 'object' && !!document.querySelector('.ref-shell'))()`);
+      if (!booted) await sleep(3000);
     }
-    check('提交摘要区已渲染', ready === true, ready ? '' : '等待 15s 后摘要区仍不可见');
-    if (!ready) throw new Error('摘要区未渲染，后续断言无法执行');
+    check('IDE 已就绪', booted === true, booted ? '' : '等待 120s 后 yunaShell/.ref-shell 仍未出现');
+    if (!booted) throw new Error('IDE 未就绪，后续断言无法执行');
 
-    // 3. 摘要内容：数量行 + 分组 + 勾选项
-    const summary = await evalJs(`(() => {
-      const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]'))
-        .find((n) => n.getClientRects().length > 0);
-      const countEl = el.querySelector('[data-testid="commit-summary-count"]');
-      const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'));
-      return {
-        countText: countEl ? countEl.innerText.trim() : null,
-        groups: Array.from(el.querySelectorAll('.ref-scm-commit-summary-group-head')).map((g) => g.innerText.trim().replace(/\\s+/g, ' ')),
-        itemCount: boxes.length,
-        checkedCount: boxes.filter((b) => b.checked).length,
-        firstItems: Array.from(el.querySelectorAll('.ref-scm-commit-summary-item')).slice(0, 3)
-          .map((i) => ({ name: (i.querySelector('.ref-scm-commit-summary-name') || {}).innerText, title: i.getAttribute('title') })),
-      };
+    const wsInfo = await evalJs(`(async () => {
+      try {
+        let cur = await window.yunaShell.invoke('workspace:get');
+        if (!cur || !cur.ok || !cur.root) {
+          await window.yunaShell.invoke('workspace:openPath', ${JSON.stringify(REPO_ROOT)});
+          await new Promise((r) => setTimeout(r, 6000));
+          cur = await window.yunaShell.invoke('workspace:get');
+        }
+        const main = (cur.folders || []).find((f) => f.kind === 'main');
+        return { ok: true, root: cur.root, rootKey: main && main.rootKey };
+      } catch (e) { return { ok: false, err: String(e).slice(0, 200) }; }
     })()`);
-    check('数量行文案已渲染', typeof summary?.countText === 'string' && summary.countText.length > 0, JSON.stringify(summary?.countText));
-    check('摘要含分组与勾选项', summary?.itemCount > 0 && summary?.groups.length > 0, `items=${summary?.itemCount} groups=${JSON.stringify(summary?.groups)}`);
+    check('已打开被验证工作区', wsInfo?.ok === true && !!wsInfo?.rootKey, JSON.stringify(wsInfo));
+    if (!wsInfo?.ok || !wsInfo?.rootKey) throw new Error('工作区未就绪，后续断言无法执行');
 
-    // 4. 提交按钮带提交数量
-    const btn = await evalJs(`(() => {
-      const vis = (n) => n.getClientRects().length > 0;
-      const b = Array.from(document.querySelectorAll('.ref-scm-commit-btn')).find(vis);
-      if (!b) return null;
-      return { text: b.innerText.trim(), title: b.getAttribute('title'), disabled: b.disabled };
-    })()`);
-    const countFromText = /\\((\\d+)\\)/.exec(btn?.text ?? '')?.[1];
-    check('提交按钮展示提交数量', countFromText != null && Number(countFromText) > 0, JSON.stringify(btn));
-    check('提交按钮数量与摘要勾选数一致', String(summary?.checkedCount ?? -1) === String(countFromText),
-      `checked=${summary?.checkedCount} btnCount=${countFromText}`);
+    // ── 1. 打开 SCM 面板 ─────────────────────────────────────────
+    //    面板开合有过渡动画，连点会丢，因此每步都以「实际渲染状态」为准再决定是否继续点。
+    //    另外：面板打开时不会重新读取 git 状态（外部 git 操作后仍显示旧数据），
+    //    故先关闭再打开，强制重新挂载以拿到当前真实状态。
+    const isRendered = async () => (await evalJs(readState))?.rendered === true;
+    const setScmOpen = async (want) => {
+      for (let i = 0; i < 8; i += 1) {
+        if ((await isRendered()) === want) return true;
+        await evalJs(clickScmEntry);
+        await sleep(3000);
+      }
+      return (await isRendered()) === want;
+    };
+    const openedOk = await setScmOpen(true);
+    check('打开源代码管理面板', openedOk === true, openedOk ? '' : '多次点击后摘要区仍未渲染');
+    const refreshedOk = (await setScmOpen(false)) && (await setScmOpen(true));
+    check('重开面板以刷新 git 状态', refreshedOk === true, refreshedOk ? '' : '关闭或重开失败');
+    const s0 = await evalJs(readState);
+    check('提交摘要区已渲染', s0?.rendered === true, s0?.rendered ? '' : '打开面板后摘要区仍不可见');
+    if (!s0?.rendered) throw new Error('摘要区未渲染，后续断言无法执行');
 
-    // 5. 勾选切换真实改暂存区：找一个未勾选项点一下，等刷新后再点回来（最终回到原状态）
-    const before = await evalJs(`(() => {
-      const vis = (n) => n.getClientRects().length > 0;
-      const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-      const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'));
-      return { total: boxes.length, checked: boxes.filter((b) => b.checked).length };
+    // ── 2. 与主进程 git 状态比对（数量必须来自真实数据，不能是过期缓存）──
+    const truth = await evalJs(`(async () => {
+      const s = await window.yunaShell.invoke('git:statusForRoot', ${JSON.stringify(wsInfo.rootKey)});
+      return s;
     })()`);
-    const targetIdx = await evalJs(`(() => {
-      const vis = (n) => n.getClientRects().length > 0;
-      const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-      const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'));
-      return boxes.findIndex((b) => !b.checked);
-    })()`);
-    if (targetIdx < 0) {
+    const staged = truth?.stagedRels ?? [];
+    const unstaged = truth?.unstagedRels ?? [];
+    const untracked = truth?.untrackedRels ?? [];
+    const conflicts = truth?.conflictRels ?? [];
+    const truthTotal = new Set([...conflicts, ...staged, ...unstaged, ...untracked]).size;
+    const truthAutoStage = staged.length === 0 && conflicts.length === 0 && (unstaged.length + untracked.length) > 0;
+    const truthCommitCount = truthAutoStage ? unstaged.length + untracked.length : staged.length;
+    check('摘要条目数与主进程 git 状态一致', s0.items.length === truthTotal,
+      `ui=${s0.items.length} git=${truthTotal} (staged=${staged.length} unstaged=${unstaged.length} untracked=${untracked.length} conflict=${conflicts.length})`);
+
+    // ── 3. 摘要内容：数量行 + 分组 + 勾选项 ───────────────────────
+    check('数量行文案已渲染', typeof s0.countText === 'string' && s0.countText.length > 0, JSON.stringify(s0.countText));
+    check('摘要含分组与勾选项', s0.items.length > 0 && s0.groups.length > 0,
+      `items=${s0.items.length} groups=${JSON.stringify(s0.groups)}`);
+    check('勾选态与暂存区一致', s0.checkedCount === staged.length,
+      `checked=${s0.checkedCount} staged=${staged.length}`);
+
+    // ── 4. 提交按钮带提交数量，且与 git 真值一致 ───────────────────
+    //    文案用全角括号「（28）」，正则须同时兼容全角/半角
+    const countFromText = /[（(]\s*(\d+)\s*[)）]/.exec(s0.btn?.text ?? '')?.[1];
+    check('提交按钮展示提交数量', countFromText != null && Number(countFromText) === truthCommitCount,
+      `btn=${JSON.stringify(s0.btn)} expected=${truthCommitCount}`);
+    const titleCount = /\d+/.exec(s0.btn?.title ?? '')?.[0];
+    check('提交按钮 title 同步数量', titleCount != null && Number(titleCount) === truthCommitCount,
+      `title=${JSON.stringify(s0.btn?.title)} expected=${truthCommitCount}`);
+
+    // ── 5. 勾选切换真实改暂存区（按文件路径定位，避免列表重排点错项）──
+    const target = s0.items.find((i) => !i.checked);
+    if (!target) {
       check('存在未勾选的可切换项', false, '摘要内全部已勾选，无法验证切换');
     } else {
-      const sel = `.ref-scm-commit-summary-item:nth-of-type(${targetIdx + 1}) input[type="checkbox"]`;
-      // info nth-of-type 在分组结构下不可靠，改为按索引点击真实元素中心
-      const box = await evalJs(`(() => {
-        const vis = (n) => n.getClientRects().length > 0;
-        const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-        const b = Array.from(el.querySelectorAll('input[type="checkbox"]'))[${targetIdx}];
-        if (!b) return null;
-        b.scrollIntoView({ block: 'center' });
-        const r = b.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      })()`);
-      await sleep(300);
-      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-      await sleep(2500);
-      const afterToggle = await evalJs(`(() => {
-        const vis = (n) => n.getClientRects().length > 0;
-        const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-        const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'));
-        return { checked: boxes.filter((b) => b.checked).length, countText: (el.querySelector('[data-testid="commit-summary-count"]')||{}).innerText };
-      })()`);
-      check('勾选切换改变了暂存区与数量', afterToggle?.checked !== before.checked,
-        `before=${JSON.stringify(before)} after=${JSON.stringify(afterToggle)} sel=${sel}`);
-
-      // 6. 还原：再点一次同一项，回到初始状态
-      const box2 = await evalJs(`(() => {
-        const vis = (n) => n.getClientRects().length > 0;
-        const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-        const b = Array.from(el.querySelectorAll('input[type="checkbox"]'))[${targetIdx}];
-        if (!b) return null;
-        b.scrollIntoView({ block: 'center' });
-        const r = b.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, checked: b.checked };
-      })()`);
-      if (box2) {
-        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box2.x, y: box2.y });
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: box2.x, y: box2.y, button: 'left', clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box2.x, y: box2.y, button: 'left', clickCount: 1 });
-        await sleep(2500);
+      const clickItem = async (path) => {
+        const box = await evalJs(`(() => {
+          const vis = (n) => n.getClientRects().length > 0;
+          const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
+          const row = Array.from(el.querySelectorAll('.ref-scm-commit-summary-item'))
+            .find((r) => r.getAttribute('title') === ${JSON.stringify(path)});
+          if (!row) return null;
+          const b = row.querySelector('input[type="checkbox"]');
+          b.scrollIntoView({ block: 'center' });
+          const r = b.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        if (!box) return false;
+        await sleep(300);
+        await clickAt(call, box.x, box.y);
+        return true;
+      };
+      // 轮询直到目标项勾选态翻转（git 状态回读有延迟）
+      const waitChecked = async (path, want) => {
+        for (let i = 0; i < 25; i += 1) {
+          await sleep(1000);
+          const st = await evalJs(readState);
+          const it = st?.items?.find((x) => x.path === path);
+          if (it && it.checked === want) return st;
+        }
+        return await evalJs(readState);
+      };
+      try {
+        const clicked = await clickItem(target.path);
+        const after = await waitChecked(target.path, true);
+        const nowChecked = after?.items?.find((x) => x.path === target.path)?.checked;
+        check('勾选切换改变了暂存区', clicked === true && nowChecked === true,
+          `path=${target.path} before=${target.checked} after=${nowChecked} checkedCount=${after?.checkedCount}`);
+        check('数量文案随暂存区变化', after?.countText !== s0.countText,
+          `before=${JSON.stringify(s0.countText)} after=${JSON.stringify(after.countText)}`);
+      } finally {
+        // 还原：取消勾选，回到初始暂存状态（无论断言是否失败都执行）
+        const back = await clickItem(target.path);
+        const restored = await waitChecked(target.path, false);
+        const nowBack = restored?.items?.find((x) => x.path === target.path)?.checked;
+        check('已还原暂存区到初始状态', back === true && nowBack === false,
+          `path=${target.path} checked=${nowBack} checkedCount=${restored?.checkedCount}`);
       }
-      const restored = await evalJs(`(() => {
-        const vis = (n) => n.getClientRects().length > 0;
-        const el = Array.from(document.querySelectorAll('[data-testid="commit-summary"]')).find(vis);
-        const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'));
-        return { checked: boxes.filter((b) => b.checked).length };
-      })()`);
-      check('已还原暂存区到初始状态', restored?.checked === before.checked, `before=${before.checked} restored=${restored?.checked}`);
     }
 
-    // 7. 截图留证
+    // ── 6. 截图留证 ──────────────────────────────────────────────
     const shot = await call('Page.captureScreenshot', { format: 'png' });
     const file = 'node_modules/.cache/yuna-verify/scm-commit-summary.png';
     await fs.mkdir('node_modules/.cache/yuna-verify', { recursive: true });
