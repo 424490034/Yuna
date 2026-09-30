@@ -9914,10 +9914,13 @@ export async function runIdeChatTurn(
         }
       }
       abortDonePushed = true;
+      // info 中止轮 done 与落库同源：推结构化内容而非 textAcc 纯文本，
+      // 否则渲染层用纯文本覆盖消息会让已执行工具行退化为空白横线（落库刷新后又被结构化内容纠正）
+      const abortedStructured = turnBuilder.serialize();
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
-        text: textAcc.text,
+        text: abortedStructured,
         ...(abortedPatches.length > 0
           ? { pendingAgentPatches: abortedPatches }
           : {}),
@@ -10193,10 +10196,12 @@ export async function runIdeChatTurn(
           /* 补丁生成失败不阻塞中止收尾 */
         }
       }
+      // info 中止异常路径与主中止分支同源：done 推结构化内容，避免工具行退化为空白横线
+      const abortedStructuredOnThrow = turnBuilder.serialize();
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
-        text: textAcc.text,
+        text: abortedStructuredOnThrow,
         ...(abortedPatches.length > 0
           ? { pendingAgentPatches: abortedPatches }
           : {}),
