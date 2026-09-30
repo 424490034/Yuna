@@ -18336,6 +18336,71 @@ button.ref-scm-section-head--toggle:hover {
   gap: 5px;
 }
 
+/* info 提交摘要区（本次提交将包含哪些文件；勾选即暂存、取消即取消暂存） */
+.ref-scm-commit-summary {
+  max-height: 180px;
+  overflow: auto;
+  padding: 4px 0 2px;
+  border-top: 1px solid var(--void-border-soft);
+}
+
+/* info 摘要数量行（本次提交实际包含的文件数） */
+.ref-scm-commit-summary-head {
+  padding: 2px 4px 4px;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* info 摘要分组（合并冲突/已暂存/更改/未跟踪） */
+.ref-scm-commit-summary-group {
+  padding-bottom: 2px;
+}
+
+/* info 摘要分组头（标题 + 计数，与变更分区头同款排布） */
+.ref-scm-commit-summary-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  color: var(--void-fg-3);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* info 摘要条目行（勾选框 + 文件名；点击整行等价切换勾选） */
+.ref-scm-commit-summary-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--void-fg-1);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-scm-commit-summary-item:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-scm-commit-summary-item input {
+  margin: 0;
+  accent-color: var(--void-accent);
+  cursor: pointer;
+}
+
+/* info 摘要条目文件名（超长截断，完整路径走 title） */
+.ref-scm-commit-summary-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ===== SCM 错误提示条 ===== */
 
 /* info 错误提示条（Git 写操作失败后浮于工作区底部，动作按钮常驻可点） */

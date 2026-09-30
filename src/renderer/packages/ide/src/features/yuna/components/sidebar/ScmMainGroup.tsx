@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeView } from './ScmTreeView';
+import { ScmCommitSummary } from './ScmCommitSummary';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
@@ -9,6 +10,7 @@ import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmCommitOptions, ScmWriteActions } from '../../hooks/useScmWriteActions';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
+import { buildCommitSummary } from '../../utils/scmCommitSummary';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -140,6 +142,24 @@ export function ScmMainGroup({
 		commitOpts
 	);
 
+	// 提交摘要：勾选态即暂存态；commitCount 为本次提交实际会包含的文件数
+	const summary = useMemo(
+		() => buildCommitSummary({ staged, unstaged, untracked, conflicts, amend: commitOpts.amend === true }),
+		[staged, unstaged, untracked, conflicts, commitOpts.amend]
+	);
+
+	/** 摘要勾选切换：勾选即暂存、取消即取消暂存（与摘要勾选态强一致） */
+	const handleToggleInclude = useCallback(
+		(path: string, next: boolean) => {
+			if (next) {
+				void actions.stageFile(path);
+			} else {
+				void actions.unstage(path);
+			}
+		},
+		[actions]
+	);
+
 	const rowActions = useMemo(
 		() => ({
 			stage: (rel: string) => actions.stageFile(rel),
@@ -156,18 +176,21 @@ export function ScmMainGroup({
 		[actions, onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal]
 	);
 
-	/** 提交：留空自动生成（修补时允许留空沿用原信息）；存在阻断级诊断时不提交；成功后重置历史浏览态 */
+	/**
+	 * 提交：留空自动生成（修补时允许留空沿用原信息）；存在阻断级诊断时不提交。
+	 * 暂存区为空且无冲突时走 smart commit（先全量暂存再提交）；成功后重置历史浏览态。
+	 */
 	const handleCommit = async () => {
 		if (diagnostics.blocked && !commitOpts.amend) {
 			return;
 		}
-		const allChanges = [...staged, ...unstaged, ...untracked];
-		if (!commitOpts.amend && allChanges.length === 0 && conflicts.length === 0) {
+		if (!commitOpts.amend && summary.commitCount === 0) {
 			return;
 		}
+		const allChanges = [...staged, ...unstaged, ...untracked];
 		const message =
 			commitOpts.amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
-		const ok = await actions.commit(message, commitOpts);
+		const ok = await actions.commit(message, commitOpts, summary.autoStageAll);
 		if (ok) {
 			setDraft('');
 			setCommitOpts({});
@@ -242,11 +265,11 @@ export function ScmMainGroup({
 		}
 	}, [renaming, actions]);
 
-	/** 组头提交 icon：与提交按钮同条件禁用（无变更、busy 或存在阻断级诊断） */
-	const commitDisabled =
-		actions.busy ||
-		(!commitOpts.amend && staged.length === 0 && unstaged.length === 0 && untracked.length === 0 && conflicts.length === 0) ||
-		diagnostics.blocked;
+	/** 提交按钮禁用条件：busy、阻断级诊断，或本次提交实际不会包含任何文件 */
+	const commitDisabled = actions.busy || (!commitOpts.amend && summary.commitCount === 0) || diagnostics.blocked;
+
+	/** 提交按钮文案（带本次提交文件数，0 时不显示计数） */
+	const commitLabel = summary.commitCount > 0 ? t('scm.commitWithCount', { count: summary.commitCount }) : t('scm.commit');
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -298,7 +321,7 @@ export function ScmMainGroup({
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
-						title={t('scm.commit')}
+						title={summary.commitCount > 0 ? t('scm.commitTitleWithCount', { count: summary.commitCount }) : t('scm.commit')}
 						disabled={commitDisabled}
 						onClick={(e) => {
 							e.stopPropagation();
@@ -473,10 +496,11 @@ export function ScmMainGroup({
 					type="button"
 					className="ref-scm-commit-btn"
 					disabled={commitDisabled}
+					title={summary.commitCount > 0 ? t('scm.commitTitleWithCount', { count: summary.commitCount }) : t('scm.commit')}
 					onClick={() => void handleCommit()}
 				>
 					{isCommitting ? <span className="ref-scm-spin" /> : null}
-					{t('scm.commit')}
+					{commitLabel}
 				</button>
 				{/* 提交信息诊断：error 阻断提交（按钮已禁用），warning 仅提示 */}
 				{diagnostics.diagnostics.length > 0 ? (
@@ -492,6 +516,8 @@ export function ScmMainGroup({
 						))}
 					</div>
 				) : null}
+				{/* 提交摘要区：本次提交将包含哪些文件（逐项可勾选排除）+ 数量 */}
+				<ScmCommitSummary summary={summary} t={t} disabled={actions.busy} onToggle={handleToggleInclude} />
 			</div>
 			{/* 四分区变更列表（组头点击可折叠/展开；分区内按视图偏好渲染树/列表） */}
 			{conflicts.length > 0 ? (

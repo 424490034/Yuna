@@ -118,10 +118,22 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[t, run, shell, rk]
 	);
 
-	/** 提交（options 承载 amend/signoff/allow-empty/no-verify；调用方负责生成默认消息与暂存校验） */
+	/**
+	 * 提交：stageFirst 为真时先全量暂存再提交（smart commit 语义，由调用方按暂存区状态决定）。
+	 * 暂存与提交必须合并在同一个执行体内——拆成两次 run 调用会被 busy 门拦下第二次；
+	 * 任一步失败只报一次错。
+	 */
 	const commit = useCallback(
-		(message: string, options?: ScmCommitOptions) =>
-			run(() => shell!.invoke('git:commit', message, options ?? {}, rk) as Promise<GitRunResult>),
+		(message: string, options: ScmCommitOptions | undefined, stageFirst: boolean) =>
+			run(async () => {
+				if (stageFirst) {
+					const stage = (await shell!.invoke('git:stageAll', rk)) as GitRunResult;
+					if (!stage?.ok) {
+						return stage;
+					}
+				}
+				return (await shell!.invoke('git:commit', message, options ?? {}, rk)) as GitRunResult;
+			}),
 		[run, shell, rk]
 	);
 
