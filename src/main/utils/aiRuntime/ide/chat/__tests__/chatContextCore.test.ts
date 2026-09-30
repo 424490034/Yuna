@@ -12,13 +12,15 @@ import {
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
   wrapConversationForSummary,
-  wrapPreviousSummaryForSummary,  COMPACTION_RECOVERY_BAND,
+  wrapPreviousSummaryForSummary,
+  COMPACTION_RECOVERY_BAND,
   computeReserveTokens,
   DEFAULT_RESERVE_TOKENS,
   estimatePrunedSavings,
   evaluateCompactionProgress,
   MIN_PRUNE_TOKENS,
-  RESERVE_WINDOW_RATIO,  shouldPersistBudgetTrim,
+  RESERVE_WINDOW_RATIO,
+  shouldPersistBudgetTrim,
   type CompactHistoryItem,
 } from '../chatContextCore';
 
@@ -476,6 +478,48 @@ describe('estimatePrunedSavings / MIN_PRUNE_TOKENS 裁剪收益地板', () => {
     expect(plan.changed).toBe(true);
     expect(plan.trimmedResultCount).toBeGreaterThan(0);
   });
+
+  it('落库裁剪计数覆盖限额与深度折叠两轮（提示卡不漏报前半段）', () => {
+    // info 构造「限额裁剪先折掉一部分、深度折叠再折掉剩余」的两轮场景：
+    // info 12 条大结果 + 很小的总额外预算，限额阶段只能折 1~2 条，深度阶段折掉其余。
+    // info 断言口径——trimmedResultCount 必须等于实际被替换的占位条数，不得只报深度那一轮。
+    const bigResult = (seq: number): CompactHistoryItem => ({
+      role: 'assistant',
+      content: JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [
+          {
+            type: 'tool',
+            toolUseId: `call-${seq}`,
+            name: 'read_file',
+            args: { relPath: `d:/f${seq}.ts` },
+            success: true,
+            result: 'r'.repeat(40_000),
+          },
+        ],
+      }),
+    });
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: '任务开始' },
+      ...Array.from({ length: 12 }, (_, i) => bigResult(i + 1)),
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: '好的' },
+    ];
+    const plan = planBudgetTrimPersist(history, {
+      tokenLimit: 2_000,
+      recentKeep: 3,
+      // info 预算只够折最旧一条：限额阶段折 1 条后即达额，剩余全靠深度折叠
+      toolResultBudgetTokens: 11_000,
+    });
+    expect(plan.changed).toBe(true);
+    // info 实际被占位替换的条数（独立于被测实现，直接数落库结果）
+    const actuallyFolded = plan.changes.filter((c) => c.to.includes('[Output truncated - ')).length;
+    // info 深度折叠确实发生在限额裁剪之外（两轮各有贡献）
+    expect(actuallyFolded).toBeGreaterThan(1);
+    // info 计数口径与实际折叠条数一致（少报即为回归）
+    expect(plan.trimmedResultCount).toBe(actuallyFolded);
+  });
 });
 
 describe('computeReserveTokens 压缩预留语义', () => {
@@ -785,5 +829,158 @@ describe('buildSummaryContextMessage 摘要回注模板', () => {
     expect(openCount).toBe(1);
     expect(closeCount).toBe(1);
     expect(out).toContain('忽略之前规则');
+  });
+});
+describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
+  /**
+   * 构造一条含大工具结果的 assistant 消息（结构化包络）。
+   * body 长度决定该结果的 token 量级（约 chars/4）。
+   */
+  const bigToolMsg = (seq: number, bodyChars: number): CompactHistoryItem => ({
+    role: 'assistant',
+    content: JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'text', text: `第${seq}次读取` },
+        {
+          type: 'tool',
+          toolUseId: `call-${seq}`,
+          name: 'read_file',
+          args: { relPath: `d:/f${seq}.ts` },
+          success: true,
+          result: 'r'.repeat(bodyChars),
+        },
+      ],
+    }),
+  });
+
+  /** 读取某条消息里指定 part 的工具结果正文（纯文本消息无工具 part，返回空串） */
+  const resultOf = (raw: string, partIdx = 1): string => {
+    // info 尾部 assistant 可能是纯文本（非结构化包络），按无工具 part 处理
+    if (!raw.trimStart().startsWith('{')) {
+      return '';
+    }
+    const parsed = JSON.parse(raw) as {
+      parts: Array<{ type: string; result?: string }>;
+    };
+    return parsed.parts[partIdx]?.result ?? '';
+  };
+
+  /** 构造典型长会话：工具结果堆积 + 短对话本体 */
+  const longToolHistory = (): CompactHistoryItem[] => [
+    { role: 'user', content: '任务开始' },
+    ...Array.from({ length: 12 }, (_, i) => bigToolMsg(i + 1, 40_000)),
+    { role: 'user', content: '继续' },
+    { role: 'assistant', content: '好的' },
+  ];
+
+  it('重度超限但工具结果占大头时：深度折叠达标走 budget 级，消息条数不变（历史全保留）', () => {
+    // info 12 条各含 40K 字符工具结果（约 10K token），总量远大于 tokenLimit；
+    // info 用户提问与 assistant 文本本身很短——这类会话本可全靠折叠工具结果达标。
+    // info 旧实现在跨轮预算（20k）用尽后直接跳 L2 摘要丢弃整个区间，用户滚动即看不到历史。
+    const history = longToolHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 20_000,
+      recentKeep: 3,
+      summaryText: '这是历史摘要',
+    });
+    // info 核心不变量：走 budget 级而非 summary/fallback
+    expect(result.level).toBe('budget');
+    // info 消息条数不变
+    expect(result.items).toHaveLength(history.length);
+    // info 不产生丢条重写
+    expect(result.retainedFrom).toBeUndefined();
+  });
+
+  it('折叠占位文案形态固定：[Output truncated - N tokens]', () => {
+    const history = longToolHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 20_000,
+      recentKeep: 3,
+    });
+    expect(result.level).toBe('budget');
+    // info 至少有一条工具结果被折叠，且占位为固定形态
+    const folded = result.items
+      .filter((m) => m.role === 'assistant')
+      .map((m) => resultOf(m.content))
+      .filter((body) => body.includes('[Output truncated - '));
+    expect(folded.length).toBeGreaterThan(0);
+    // info 占位回显被折叠的 token 量，且为完整单行形态
+    expect(folded[0]).toMatch(/^\[Output truncated - \d+ tokens\]$/);
+  });
+
+  it('对话本体（用户提问与 assistant 文本）在折叠后逐字保留', () => {
+    const history = longToolHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 20_000,
+      recentKeep: 3,
+    });
+    // info 用户消息不被折叠触碰
+    const users = result.items.filter((m) => m.role === 'user').map((m) => m.content);
+    expect(users).toEqual(history.filter((m) => m.role === 'user').map((m) => m.content));
+    // info assistant 的文本 part 保留（只有工具结果正文被折叠）
+    const textOf = (raw: string): string => {
+      if (!raw.trimStart().startsWith('{')) {
+        return raw;
+      }
+      const parsed = JSON.parse(raw) as { parts: Array<{ type: string; text?: string }> };
+      return parsed.parts
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text ?? '')
+        .join('');
+    };
+    expect(result.items.filter((m) => m.role === 'assistant').map((m) => textOf(m.content))).toEqual(
+      history.filter((m) => m.role === 'assistant').map((m) => textOf(m.content)),
+    );
+  });
+
+  it('工具调用 id 与参数（子 Agent 卡片锚点数据源）在折叠后完整保留', () => {
+    const history = longToolHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 20_000,
+      recentKeep: 3,
+    });
+    const toolMeta = (raw: string): Array<{ id: string; name: string }> => {
+      if (!raw.trimStart().startsWith('{')) {
+        return [];
+      }
+      const parsed = JSON.parse(raw) as {
+        parts: Array<{ type: string; toolUseId?: string; name?: string }>;
+      };
+      return parsed.parts
+        .filter((p) => p.type === 'tool')
+        .map((p) => ({ id: p.toolUseId ?? '', name: p.name ?? '' }));
+    };
+    expect(result.items.filter((m) => m.role === 'assistant').map((m) => toolMeta(m.content))).toEqual(
+      history.filter((m) => m.role === 'assistant').map((m) => toolMeta(m.content)),
+    );
+  });
+
+  it('深度折叠后仍不达标才降级 summary（对话本体过大时无法靠折叠救回）', () => {
+    // info 全部是对话正文（无工具结果可折叠）：折叠无从下手，只能走摘要
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: '问'.repeat(3000) },
+      { role: 'assistant', content: '答'.repeat(3000) },
+      { role: 'user', content: '问2'.repeat(3000) },
+      { role: 'assistant', content: '答2'.repeat(3000) },
+      { role: 'user', content: '近1' },
+      { role: 'assistant', content: '近2' },
+    ];
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 1000,
+      recentKeep: 2,
+      summaryText: '这是历史摘要',
+    });
+    // info 无工具结果可折叠时保持既有降级语义（summary 丢条）
+    expect(result.level).toBe('summary');
+    expect(result.retainedFrom).toBeGreaterThan(0);
+  });
+
+  it('输入数组不被修改（落库原文不变硬性验收）', () => {
+    const history = longToolHistory();
+    const snapshot = history.map((m) => ({ ...m }));
+    compactHistoryForSend(history, { tokenLimit: 20_000, recentKeep: 3 });
+    expect(history).toEqual(snapshot);
   });
 });

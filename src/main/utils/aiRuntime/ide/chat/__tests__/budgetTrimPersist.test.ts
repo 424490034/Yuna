@@ -178,7 +178,6 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   });
 
   it('budget 落库计划与入参等长：消息条数与 role 序列完整保留（历史对话不丢）', async () => {
-    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
     const history = historyWithBigToolResults(30);
     const compacted = await compactHistoryForModelSend(
       history,
@@ -197,7 +196,6 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   });
 
   it('budget 落库保留用户消息正文与 assistant 文本（仅工具结果被占位替换）', async () => {
-    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
     const history = historyWithBigToolResults(30);
     const compacted = await compactHistoryForModelSend(
       history,
@@ -232,7 +230,6 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   });
 
   it('budget 落库保留 TaskCreate 工具块：子 Agent 卡片锚点 toolUseId 不丢', async () => {
-    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
     // info 在压缩区间内插入一条 TaskCreate 消息（原消息会被整条丢弃的场景）
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
       { role: 'user', content: '任务开始' },

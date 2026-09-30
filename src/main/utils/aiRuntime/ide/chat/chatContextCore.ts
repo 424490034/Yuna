@@ -253,7 +253,24 @@ export function planBudgetTrimPersist(
     }
   }
   // info 跨轮工具结果总预算：压缩区内从最旧结果整条替换为占位
-  const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
+  let globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
+  // info 深度折叠同步：与发送期压缩决策保持同一口径。
+  // info 若落库只做有限额裁剪，会出现「发送时已折叠、落库仍留大正文」的偏差——
+  // info 结果是变更集变小（磁盘仍占空间），且两侧口径不一致后难以排查。
+  const deepTrim = applyHistoryToolResultBudget(
+    globalBudget.items,
+    keepStart,
+    toolResultBudgetTokens,
+    true,
+  );
+  if (deepTrim.changed) {
+    // info 统计口径需合并两轮：限额裁剪与深度折叠是先后两次独立折叠，
+    // info 直接覆盖会让提示卡的「已裁剪 N 个工具结果」少报前半段已折叠的条数。
+    globalBudget = {
+      ...deepTrim,
+      trimmedResultCount: globalBudget.trimmedResultCount + deepTrim.trimmedResultCount,
+    };
+  }
   if (!globalBudget.changed) {
     return empty;
   }
@@ -380,11 +397,21 @@ export function computeCompactTokenLimit(
 
 // ─── 跨轮工具结果总预算 ───
 
-/** 跨轮预算裁剪的占位摘要文本前缀 */
+/**
+ * 跨轮预算裁剪的占位摘要文本前缀（历史数据兼容：
+ * 旧版本落库的裁剪结果带此前缀，识别时需保留，否则历史数据会被重复裁剪）。
+ */
 const HISTORY_TRIM_PLACEHOLDER = '（早期工具结果已按预算裁剪，';
 
 /** superseded read 裁剪占位文本（冻结防前缀字节滚动） */
 export const SUPERSEDED_READ_PLACEHOLDER = '[Superseded by a newer read of this file]';
+
+/**
+ * 工具结果折叠占位前缀（固定英文字面量，不随原正文长度变化）：
+ * 折叠文本本身必须逐字节冻结——占位文本一旦随原正文长度滚动，
+ * 会连带破坏前缀缓存的字节稳定性。
+ */
+const OUTPUT_TRUNCATED_PREFIX = '[Output truncated - ';
 
 /**
  * 裁剪收益地板（token）：
@@ -410,6 +437,7 @@ export function estimatePrunedSavings(tokens: number, notice: string): number {
 function isTrimmedResultBody(body: string): boolean {
   return (
     body.includes(HISTORY_TRIM_PLACEHOLDER) ||
+    body.includes(OUTPUT_TRUNCATED_PREFIX) ||
     body.includes('truncated for context budget') ||
     body.includes(SUPERSEDED_READ_PLACEHOLDER)
   );
@@ -428,12 +456,16 @@ interface ToolResultRef {
  * 跨轮工具结果总预算：把 [0, keepStart) 压缩区内的工具结果按从旧到新**整条**替换为占位摘要，
  * 直至合计 token 数 ≤ 总预算（豁免区最近 recentKeep 条不动）。
  * 同输入输出逐字节确定（裁剪决策只取决于历史内容本身），是前缀缓存跨轮稳定的前提。
+ * @param trimAll 深度折叠模式：忽略 totalBudgetTokens，把压缩区内所有净收益为正的结果全部折叠。
+ *   典型用途是「丢条之前的最后一道防线」——工具结果正文是 token 大头，全折叠通常即可达标，
+ *   从而保住全部消息条目（丢条会让用户滚动时看不到那段历史）。
  * @returns 裁剪后的历史、是否发生替换、被裁剪的工具结果条数与释放的 token 估算
  */
 function applyHistoryToolResultBudget(
   history: CompactHistoryItem[],
   keepStart: number,
   totalBudgetTokens: number,
+  trimAll?: boolean,
 ): { items: CompactHistoryItem[]; changed: boolean; trimmedResultCount: number; freedTokens: number } {
   // info 按时间序收集压缩区内全部工具结果引用（消息序 → 消息内序）
   const refs: ToolResultRef[] = [];
@@ -472,7 +504,8 @@ function applyHistoryToolResultBudget(
     }
   }
   const total = refs.reduce((acc, r) => acc + r.tokens, 0);
-  let excess = total - totalBudgetTokens;
+  // info trimAll：超额量取 Infinity，循环遍历全部候选（收益地板仍逐条把关）
+  let excess = trimAll === true ? Number.POSITIVE_INFINITY : total - totalBudgetTokens;
   if (excess <= 0) {
     return { items: history, changed: false, trimmedResultCount: 0, freedTokens: 0 };
   }
@@ -483,7 +516,7 @@ function applyHistoryToolResultBudget(
     if (excess <= 0) {
       break;
     }
-    const notice = `${HISTORY_TRIM_PLACEHOLDER}原内容 ${ref.chars} 字符）`;
+    const notice = OUTPUT_TRUNCATED_PREFIX + ref.tokens + ' tokens]';
     // info 收益地板：净收益非正则跳过（裁了反而撑大上下文）
     if (ref.tokens < MIN_PRUNE_TOKENS || estimatePrunedSavings(ref.tokens, notice) <= 0) {
       continue;
@@ -1105,6 +1138,29 @@ export function compactHistoryForSend(
   // info keepStart=0：全部历史都在保留预算内，无可压缩丢条，返回预算裁剪结果（不产生 summary/fallback）
   if (keepStart <= 0) {
     return { items: tightened, level: globalBudget.changed ? 'budget' : 'none' };
+  }
+  // info 深度工具结果折叠（丢条前的最后一道防线）：
+  // info 上游两道裁剪都有上限——跨轮预算仅占有效窗口 15%，L1 收紧只降单轮预算上限；
+  // info 两者用尽仍超限时只能靠 L2 摘要丢弃整个消息区间，用户滚动即看不到那段历史。
+  // info 此处不限总量，把压缩区内所有净收益为正的工具结果全部折叠为短占位：
+  // info 工具结果正文是 token 大头，折叠后通常即可达标，从而保住全部消息条目。
+  const deepTrim = applyHistoryToolResultBudget(
+    tightened,
+    keepStart,
+    toolResultBudgetTokens,
+    true,
+  );
+  if (deepTrim.changed) {
+    tightened = deepTrim.items;
+    // info 深度折叠后达标（非 force）：budget 级即为终点，历史全保留
+    if (!force && estimateHistoryTokens(tightened) <= tokenLimit) {
+      return {
+        items: tightened,
+        level: 'budget',
+        ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+        progress: evaluateCompactionProgress(tightened, tokenLimit),
+      };
+    }
   }
   // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
