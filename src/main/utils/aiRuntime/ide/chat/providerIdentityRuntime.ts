@@ -5,6 +5,7 @@
  */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isLatin1HeaderValue } from '../../../httpHeaderSafety';
 
 export type ProviderIdentityPreset =
   | 'yuna-default'
@@ -175,13 +176,26 @@ function isValidHeaderName(name: string): boolean {
   return /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name);
 }
 
+/**
+ * HTTP 头值合法性（Latin-1 单字节可表示）。
+ *
+ * 复用主进程统一的字符集安全工具，避免同一判定逻辑在多处重复实现而产生分歧。
+ */
+const isValidHeaderValue = isLatin1HeaderValue;
+
 /** 头名净化：空值或含非法字符时回退默认 */
 function normalizeHeaderName(value: unknown, fallback: string): string {
   const name = cleanToken(value, fallback);
   return isValidHeaderName(name) ? name : fallback;
 }
 
-/** 额外请求头净化：丢弃空名/非法名条目，名字与值去首尾空白 */
+/** 头值净化：空值或含非 Latin-1 字符时回退默认（默认值为纯 ASCII 常量，恒安全） */
+function normalizeHeaderValue(value: unknown, fallback: string): string {
+  const val = cleanToken(value, fallback);
+  return isValidHeaderValue(val) ? val : fallback;
+}
+
+/** 额外请求头净化：丢弃空名/非法名/非 Latin-1 值的条目，名字与值去首尾空白 */
 function sanitizeExtraHeaders(raw?: ProviderIdentityExtraHeader[]): ProviderIdentityExtraHeader[] {
   if (!Array.isArray(raw)) {
     return [];
@@ -192,7 +206,10 @@ function sanitizeExtraHeaders(raw?: ProviderIdentityExtraHeader[]): ProviderIden
       name: typeof item?.name === 'string' ? item.name.trim() : '',
       value: typeof item?.value === 'string' ? item.value.trim() : '',
     }))
-    .filter((item) => item.name.length > 0 && isValidHeaderName(item.name));
+    .filter(
+      (item) =>
+        item.name.length > 0 && isValidHeaderName(item.name) && isValidHeaderValue(item.value),
+    );
 }
 
 function isPreset(value: unknown): value is ProviderIdentityPreset {
@@ -273,12 +290,12 @@ export function resolveProviderIdentitySettings(
     return {
       preset,
       userAgentMode: 'generic',
-      userAgentProduct: cleanToken(raw?.userAgentProduct, YUNA_DEFAULT_IDENTITY.userAgentProduct),
-      entrypoint: cleanToken(raw?.entrypoint, YUNA_DEFAULT_IDENTITY.entrypoint),
+      userAgentProduct: normalizeHeaderValue(raw?.userAgentProduct, YUNA_DEFAULT_IDENTITY.userAgentProduct),
+      entrypoint: normalizeHeaderValue(raw?.entrypoint, YUNA_DEFAULT_IDENTITY.entrypoint),
       appHeaderName: normalizeHeaderName(raw?.appHeaderName, DEFAULT_APP_HEADER_NAME),
-      appHeaderValue: cleanToken(raw?.appHeaderValue, YUNA_DEFAULT_IDENTITY.appHeaderValue),
+      appHeaderValue: normalizeHeaderValue(raw?.appHeaderValue, YUNA_DEFAULT_IDENTITY.appHeaderValue),
       clientAppHeaderName: normalizeHeaderName(raw?.clientAppHeaderName, DEFAULT_CLIENT_APP_HEADER_NAME),
-      clientAppValue: cleanToken(raw?.clientAppValue, YUNA_DEFAULT_IDENTITY.clientAppValue),
+      clientAppValue: normalizeHeaderValue(raw?.clientAppValue, YUNA_DEFAULT_IDENTITY.clientAppValue),
       sessionHeaderName: normalizeHeaderName(raw?.sessionHeaderName, YUNA_DEFAULT_IDENTITY.sessionHeaderName),
       systemPromptPrefix: cleanToken(raw?.systemPromptPrefix, YUNA_DEFAULT_IDENTITY.systemPromptPrefix),
       anthropicMetadataMode: 'yuna',
@@ -410,9 +427,17 @@ export function buildProviderIdentityHeaders(
     }
   }
   // info 追加 custom 预设的额外请求头（同名覆盖内置身份头，账户自定义头仍最高优先）
+  // info 兜底再校验一次头值：resolveProviderIdentitySettings 已过滤，此处防御非该路径构造的 identity
   for (const extra of identity.extraHeaders) {
-    if (extra.name) {
+    if (extra.name && isValidHeaderName(extra.name) && isValidHeaderValue(extra.value)) {
       headers[extra.name] = extra.value;
+    }
+  }
+  // info 最终闸门：任何残留的非 Latin-1 头值都不允许进入请求，
+  // 否则底层 Headers.set 会抛 ByteString TypeError 并中断主进程
+  for (const [name, value] of Object.entries(headers)) {
+    if (!isValidHeaderValue(value)) {
+      delete headers[name];
     }
   }
   return headers;

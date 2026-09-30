@@ -11,6 +11,7 @@ import {
   QQ_CAPABILITY,
 } from '../types';
 import { aiLogger } from '../../../../logger';
+import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 
 // info QQ Bot WebSocket 操作码
 const OP_DISPATCH = 0;
@@ -99,6 +100,13 @@ export class QqAdapter extends ChannelAdapter {
     if (!config.app_id || !config.client_secret) {
       throw new Error('QQ Bot AppID 和 ClientSecret 是必需的');
     }
+    // info 凭据会作为 HTTP 头发送，含非 Latin-1 字符时底层会在 Headers.set 抛
+    // info ByteString TypeError；该抛出位于同步构造路径且冒泡为未捕获异常，
+    // info 因此在启动入口就拦下，改为可被调用方捕获的普通 Error
+    assertLatin1Headers(
+      { 'X-Union-Appid': config.app_id, Authorization: `QQBot ${config.client_secret}` },
+      'QQ 渠道凭据非法',
+    );
     this.appId = config.app_id;
     this.clientSecret = config.client_secret;
     this.allowedChatIds = config.allowed_chat_ids ?? [];
@@ -237,13 +245,16 @@ export class QqAdapter extends ChannelAdapter {
 
   private async apiRequest(endpoint: string, options?: { method?: string; body?: Record<string, unknown> }): Promise<Response> {
     const token = await this.getAccessToken();
+    // info 发送前兜底：确保请求头全部 Latin-1 安全，非法时抛可捕获 Error 而非掀翻主进程
+    const headers = {
+      Authorization: `QQBot ${token}`,
+      'Content-Type': 'application/json',
+      'X-Union-Appid': this.appId,
+    };
+    assertLatin1Headers(headers, 'QQ API 请求头非法');
     const response = await net.fetch(endpoint, {
       method: options?.method ?? 'GET',
-      headers: {
-        Authorization: `QQBot ${token}`,
-        'Content-Type': 'application/json',
-        'X-Union-Appid': this.appId,
-      },
+      headers,
       ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
     });
 

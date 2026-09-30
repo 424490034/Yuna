@@ -102,6 +102,7 @@ import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
 import { getFfmpegPath } from './utils/node/ffmpeg';
 import { processErrorListen } from './utils/logger';
+import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
 import {
@@ -373,6 +374,29 @@ const requestQuitOnSignal = createSignalQuitHandler({
 // 注册信号处理器
 process.once('SIGINT', () => requestQuitOnSignal('SIGINT'));
 process.once('SIGTERM', () => requestQuitOnSignal('SIGTERM'));
+
+// info 全局兜底：非 Latin-1 头值异常不得掀翻主进程。
+// info 该异常抛在 Electron net 模块内部的同步构造路径上（SimpleURLLoaderWrapper →
+// info ClientRequest → Headers.set），业务层无法 try/catch，只能冒泡为未捕获异常。
+// info 开发态 electronmon 会在 uncaughtException 里弹模态框并阻塞事件循环，表现为窗口无响应、
+// info DevTools 端点零字节超时。
+// info 这里用 setUncaughtExceptionCaptureCallback 而非 on('uncaughtException')：前者会完全取代
+// info 事件派发（'uncaughtException' 不再触发），而后者无法阻止同批次已快照的其他监听器执行。
+process.setUncaughtExceptionCaptureCallback((err) => {
+  if (isByteStringHeaderError(err)) {
+    // info 请求头脏数据只应让该请求失败，不应中断整个主进程
+    log.error('ByteString 头值异常（已忽略，不中断主进程）:', err);
+    return;
+  }
+  // info 其余异常：网络中断静默忽略；其余落盘但不退出
+  // info 不退出是刻意的——开发态原先由 electronmon 异步弹框后才退出，
+  // info 同步退出会让尚未完成初始化的窗口直接消失，反而更难排查
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ECONNABORTED') {
+    return; // info 静默忽略网络中断
+  }
+  log.error('uncaughtException:', err);
+});
 
 // info 全局兜底：网络代理中断（ECONNRESET/EPIPE等）不应导致主进程崩溃
 process.on('uncaughtException', (err) => {

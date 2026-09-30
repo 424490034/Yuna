@@ -8,6 +8,10 @@ import net from 'node:net';
 import type { LookupFunction } from 'node:net';
 import { request, Agent } from 'undici';
 import { aiLogger } from '../../../../logger';
+import {
+  formatDroppedHeaders,
+  sanitizeLatin1Headers,
+} from '../../../../httpHeaderSafety';
 import { getBuiltinMcpSettings } from '../builtinSettings';
 import { validateUrlLiteral, resolveAndValidateHost } from './ssrfGuard';
 import { htmlToMarkdown, htmlToText } from './htmlToText';
@@ -28,12 +32,21 @@ const fetchSchema = {
 };
 
 // info 过滤不安全的请求头
+// info 头名走白名单；头值额外要求 Latin-1 可表示——底层 undici 遇到非 Latin-1
+// 头值会在 Headers.set 直接抛 ByteString TypeError，该异常位于同步构造路径，
+// 冒泡后会成为未捕获异常并中断主进程
 function filterHeaders(headers?: Record<string, string>): Record<string, string> {
+  const { headers: safe, dropped } = sanitizeLatin1Headers(headers);
+  if (dropped.length > 0) {
+    aiLogger.warn(
+      `[BuiltinFetch] 已剔除含非 Latin-1 字符的请求头: ${formatDroppedHeaders(dropped)}`,
+    );
+  }
   if (!headers) {
     return { 'User-Agent': DEFAULT_USER_AGENT };
   }
   const filtered: Record<string, string> = { 'User-Agent': DEFAULT_USER_AGENT };
-  for (const [key, value] of Object.entries(headers)) {
+  for (const [key, value] of Object.entries(safe)) {
     if (SAFE_HEADER.test(key)) {
       filtered[key] = value;
     }

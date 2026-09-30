@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLatin1HeaderValue } from '../../../httpHeaderSafety';
 
 // info 渠道能力声明（每个适配器静态声明）
 export interface ChannelCapability {
@@ -438,12 +439,28 @@ export type SendMessageOptions = {
 
 // info Zod 渠道配置校验
 
+/**
+ * 凭据字段 schema：非空 + Latin-1 可表示
+ *
+ * 这些字段最终会作为 HTTP 请求头发送，而底层 HTTP 栈要求头值为单字节 ByteString。
+ * 含中文等非 Latin-1 字符的值会在 `Headers.set` 抛 ByteString TypeError，
+ * 且该抛出位于同步构造路径、冒泡后成为未捕获异常，因此必须在写库前就拒绝。
+ */
+function credential(label: string) {
+  return z
+    .string()
+    .min(1, `${label} 不能为空`)
+    .refine(isLatin1HeaderValue, {
+      message: `${label} 只能包含 ASCII 或 Latin-1 字符（中文等字符会导致请求失败）`,
+    });
+}
+
 // info Discord 渠道配置 schema
 const DiscordChannelConfigSchema = z.object({
   channelType: z.literal('discord'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  bot_token: credential('Bot Token'),
   allowed_channel_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),
@@ -455,7 +472,7 @@ const TelegramChannelConfigSchema = z.object({
   channelType: z.literal('telegram'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  bot_token: credential('Bot Token'),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),
@@ -467,8 +484,8 @@ const FeishuChannelConfigSchema = z.object({
   channelType: z.literal('feishu'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  app_id: z.string().min(1, 'App ID 不能为空'),
-  app_secret: z.string().min(1, 'App Secret 不能为空'),
+  app_id: credential('App ID'),
+  app_secret: credential('App Secret'),
   encrypt_key: z.string().optional(),
   verification_token: z.string().optional(),
   domain: z.enum(['feishu', 'lark']).default('feishu'),
@@ -483,8 +500,8 @@ const WechatChannelConfigSchema = z.object({
   channelType: z.literal('wechat'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  bot_token: z.string().min(1, 'Bot Token 不能为空'),
-  base_url: z.string().min(1, '服务地址不能为空'),
+  bot_token: credential('Bot Token'),
+  base_url: credential('服务地址'),
   ilink_user_id: z.string().optional(),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
@@ -497,8 +514,8 @@ const QqChannelConfigSchema = z.object({
   channelType: z.literal('qq'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  app_id: z.string().min(1, 'App ID 不能为空'),
-  client_secret: z.string().min(1, 'Client Secret 不能为空'),
+  app_id: credential('App ID'),
+  client_secret: credential('Client Secret'),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),
@@ -510,8 +527,8 @@ const SlackChannelConfigSchema = z.object({
   channelType: z.literal('slack'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  bot_token: z.string().min(1, 'Bot Token 不能为空'),
-  app_token: z.string().min(1, 'App Token 不能为空'),
+  bot_token: credential('Bot Token'),
+  app_token: credential('App Token'),
   allowed_channel_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),

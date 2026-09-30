@@ -11,6 +11,7 @@ import {
   SLACK_CAPABILITY,
 } from '../types';
 import { aiLogger } from '../../../../logger';
+import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { toSlackMarkdown } from './slackMarkdown';
 
 // info Slack API 基础地址
@@ -203,12 +204,15 @@ export class SlackAdapter extends ChannelAdapter {
   }
 
   private async getSocketModeUrl(): Promise<string> {
+    // info 发送前兜底：凭据含非 Latin-1 字符时抛可捕获 Error，而非让底层抛 ByteString 掀翻主进程
+    const headers = {
+      Authorization: `Bearer ${this.appToken}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+    assertLatin1Headers(headers, 'Slack 凭据非法');
     const response = await net.fetch(`${SLACK_API_BASE}/apps.connections.open`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.appToken}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
+      headers,
     });
 
     if (!response.ok) {
@@ -344,12 +348,15 @@ export class SlackAdapter extends ChannelAdapter {
   }
 
   private async apiRequest(method: string, body: Record<string, unknown>): Promise<unknown> {
+    // info 发送前兜底：同上，确保请求头全部 Latin-1 安全
+    const headers = {
+      Authorization: `Bearer ${this.botToken}`,
+      'Content-Type': 'application/json; charset=utf-8',
+    };
+    assertLatin1Headers(headers, 'Slack 凭据非法');
     const response = await net.fetch(`${SLACK_API_BASE}/${method}`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.botToken}`,
-        'Content-Type': 'application/json; charset=utf-8',
-      },
+      headers,
       body: JSON.stringify(body),
     });
 

@@ -10,6 +10,7 @@ import {
   WECHAT_CAPABILITY,
 } from '../types';
 import { aiLogger } from '../../../../logger';
+import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import {
   buildWechatAuthHeaders,
   buildWechatGetConfigBody,
@@ -245,9 +246,12 @@ export class WechatBotAdapter extends ChannelAdapter {
     const onAbort = (): void => controller.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
+      // info 发送前兜底：请求头含非 Latin-1 字符时抛可捕获 Error，而非让底层抛 ByteString 掀翻主进程
+      const headers = this.buildHeaders();
+      assertLatin1Headers(headers, '微信渠道请求头非法');
       const response = await fetch(url.toString(), {
         method: 'POST',
-        headers: this.buildHeaders(),
+        headers,
         body: JSON.stringify(body),
         signal: controller.signal,
       });
