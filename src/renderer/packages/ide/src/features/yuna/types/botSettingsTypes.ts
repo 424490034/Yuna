@@ -2,7 +2,7 @@ import type { AgentSkill } from '../types/agentSettingsTypes';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
-export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack';
+export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack' | 'qq' | 'wechat';
 
 export type TelegramBotConfig = {
 	botToken?: string;
@@ -49,12 +49,37 @@ export type FeishuBotConfig = {
 	userAuthorizedName?: string;
 };
 
+export type QqBotConfig = {
+	/** QQ 开放平台 App ID */
+	appId?: string;
+	/** QQ 开放平台 Client Secret */
+	clientSecret?: string;
+	proxyUrl?: string;
+	allowedChatIds?: string[];
+};
+
+export type WechatBotConfig = {
+	/** 扫码换取的访问令牌 */
+	botToken?: string;
+	/** 服务端点（扫码返回，缺省回落到默认地址） */
+	baseUrl?: string;
+	/** 登录用户标识 */
+	userId?: string;
+	/** 已登录的机器人 id（用于断开登录） */
+	botId?: string;
+	proxyUrl?: string;
+	allowedChatIds?: string[];
+};
+
 export type BotIntegrationConfig = {
 	id: string;
 	name: string;
 	platform: BotPlatform;
 	enabled?: boolean;
+	/** 推理模型（模型目录条目 id）；写入 bot_meta.model 由运行时解析为 runtimeConfigOverride */
 	defaultModelId?: string;
+	/** 绑定 Agent（负责人设/工具/MCP/权限档位）；写入渠道 agentId 列 */
+	agentId?: string;
 	defaultMode?: BotComposerMode;
 	defaultWorkspaceRoot?: string;
 	workspaceRoots?: string[];
@@ -66,6 +91,8 @@ export type BotIntegrationConfig = {
 	slack?: SlackBotConfig;
 	discord?: DiscordBotConfig;
 	feishu?: FeishuBotConfig;
+	qq?: QqBotConfig;
+	wechat?: WechatBotConfig;
 };
 
 export function createEmptyBotIntegration(): BotIntegrationConfig {
@@ -96,6 +123,12 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		feishu: {
 			allowedChatIds: [],
 			streamingCard: true,
+		},
+		qq: {
+			allowedChatIds: [],
+		},
+		wechat: {
+			allowedChatIds: [],
 		},
 	};
 }

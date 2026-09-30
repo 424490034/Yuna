@@ -1,4 +1,13 @@
-import { type CSSProperties, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+	type CSSProperties,
+	type ReactElement,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
 	createEmptyBotIntegration,
@@ -23,11 +32,29 @@ type BotConnectionUiState =
 	| { status: 'loading' }
 	| { status: 'done'; ok: boolean; message: string };
 
+/** 可绑定 Agent 项（settings:listBotAgents 响应项） */
+type BotAgentOption = {
+	id: string;
+	name: string;
+	permissionMode: string;
+};
+
+/** 权限档位展示文案映射 */
+const PERMISSION_MODE_LABEL: Record<string, string> = {
+	default: '标准',
+	acceptEdits: '自动接受编辑',
+	auto: '自动',
+	plan: '仅规划',
+	bypassPermissions: '完全放开',
+};
+
 const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	telegram: { accent: '#2aabee' },
 	slack: { accent: '#e01e5a' },
 	discord: { accent: '#5865f2' },
 	feishu: { accent: '#00c2b8' },
+	qq: { accent: '#12b7f5' },
+	wechat: { accent: '#07c160' },
 };
 
 /** Telegram 平台矢量图标 */
@@ -78,12 +105,38 @@ function IconFeishu({ className }: { className?: string }) {
 	);
 }
 
+/** QQ 平台矢量图标 */
+function IconQq({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+			<path
+				d="M12.2 2.6c-1 0-1.9.4-2.5 1l-2 .1a8 8 0 0 0-4.1 2A9.5 9.5 0 0 0 2 9.2v2.6c0 .7.3 1.3.8 1.7l-.3 2.2c-.1.5.5.9.9.6l2.2-1.6c.6.2 1.2.2 1.8.1l.4.4a8 8 0 0 0-2.2-2.5l-.6-.4c1-1.4 3.5-2.4 6.4-2.4s5.4 1 6.4 2.4l-.6.4a8 8 0 0 0-2.2 2.5l.4-.4c.6.1 1.2.1 1.8-.1l2.2 1.6c.4.3 1-.1.9-.6l-.3-2.2c.5-.4.8-1 .8-1.7V9.2a9.5 9.5 0 0 0-1.6-3.5 8 8 0 0 0-4.1-2l-2-.1c-.6-.6-1.5-1-2.5-1Zm-2.6 3.6a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm5.2 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm.2 3.2c-.4.6-1.1 1-2 1s-1.6-.4-2-1c.9.5 1.9.8 2 .8s1.1-.3 2-.8Zm-4.5 1.4c.6.4 1.4.7 2.3.8v1.6a.6.6 0 0 1-1.1.3l-1.2-2.7Zm6.7 0-1.2 2.7a.6.6 0 0 1-1.1-.3v-1.6c.9-.1 1.7-.4 2.3-.8Z"
+				fill="currentColor"
+			/>
+		</svg>
+	);
+}
+
+/** 微信平台矢量图标 */
+function IconWechat({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+			<path
+				d="M9.1 3C5.2 3 2 5.6 2 8.8c0 1.8 1 3.4 2.6 4.5l-.7 2.1 2.4-1.2c.6.2 1.2.3 1.9.3h.4a5 5 0 0 1-.2-1.3c0-2.9 2.8-5.3 6.3-5.3h.4C14.5 5.2 12 3 9.1 3ZM6.6 7.1a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8Zm4.9 0a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8ZM22 12.6c0-2.7-2.8-4.9-6.1-4.9s-6.1 2.2-6.1 4.9 2.8 4.9 6.1 4.9c.7 0 1.3-.1 1.9-.3l2.1 1.1-.6-1.8c1.6-.9 2.7-2.3 2.7-3.9Zm-8.1-1.4a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6Zm4.1 0a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6Z"
+				fill="currentColor"
+			/>
+		</svg>
+	);
+}
+
 /** 各平台对应的矢量图标组件 */
 const platformIconByPlatform: Record<BotPlatform, (props: { className?: string }) => ReactElement> = {
 	telegram: IconTelegram,
 	slack: IconSlack,
 	discord: IconDiscord,
 	feishu: IconFeishu,
+	qq: IconQq,
+	wechat: IconWechat,
 };
 
 function linesFromText(raw: string): string[] {
@@ -121,6 +174,10 @@ function platformProxyValue(item: BotIntegrationConfig): string {
 			return item.discord?.proxyUrl ?? '';
 		case 'feishu':
 			return item.feishu?.proxyUrl ?? '';
+		case 'qq':
+			return item.qq?.proxyUrl ?? '';
+		case 'wechat':
+			return item.wechat?.proxyUrl ?? '';
 		default:
 			return '';
 	}
@@ -136,6 +193,10 @@ function patchPlatformProxy(item: BotIntegrationConfig, proxyUrl: string): BotIn
 			return { ...item, discord: { ...(item.discord ?? {}), proxyUrl } };
 		case 'feishu':
 			return { ...item, feishu: { ...(item.feishu ?? {}), proxyUrl } };
+		case 'qq':
+			return { ...item, qq: { ...(item.qq ?? {}), proxyUrl } };
+		case 'wechat':
+			return { ...item, wechat: { ...(item.wechat ?? {}), proxyUrl } };
 		default:
 			return item;
 	}
@@ -164,8 +225,6 @@ function runtimeStateKeySuffix(state: BotChannelState): string {
 			return 'running';
 		case 'error':
 			return 'error';
-		case 'unbound':
-			return 'unbound';
 		default:
 			return 'stopped';
 	}
@@ -189,6 +248,10 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					streamingCard: item.feishu.streamingCard ?? true,
 			  }
 			: { allowedChatIds: [], streamingCard: true },
+		qq: item.qq ? { ...item.qq, allowedChatIds: item.qq.allowedChatIds ?? [] } : { allowedChatIds: [] },
+		wechat: item.wechat
+			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
+			: { allowedChatIds: [] },
 	};
 	if (platform === 'telegram' && next.telegram?.requireMentionInGroups === undefined) {
 		next.telegram = { ...(next.telegram ?? {}), requireMentionInGroups: true };
@@ -215,6 +278,10 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 						allowedChatIds: [...(item.feishu.allowedChatIds ?? [])],
 						streamingCard: item.feishu.streamingCard ?? true,
 				  }
+				: undefined,
+			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
+			wechat: item.wechat
+				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
 				: undefined,
 		},
 		item.platform
@@ -478,7 +545,7 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 				) : null}
 			</div>
 			{error ? (
-				<p className="ref-settings-field-hint" style={{ color: '#dc2626' }}>
+				<p className="ref-settings-field-hint is-error">
 					{error}
 				</p>
 			) : null}
@@ -496,11 +563,297 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 	);
 }
 
+type WechatScanModalProps = {
+	t: TFunction;
+	draft: BotIntegrationConfig;
+	shell: NonNullable<Window['yunaShell']>;
+	onClose: () => void;
+	onScanned: (next: BotIntegrationConfig) => void;
+};
+
+/** 扫码会话阶段（与主进程 wechatBotRpc 返回值对应） */
+type WechatScanStage =
+	| 'waiting'
+	| 'scanned'
+	| 'confirmed'
+	| 'expired'
+	| 'cancelled'
+	| 'need_verifycode'
+	| 'verify_code_blocked'
+	| 'redirecting'
+	| 'already_connected'
+	| 'idle';
+
+function WechatScanModal({ t, draft, shell, onClose, onScanned }: WechatScanModalProps) {
+	const [sessionKey, setSessionKey] = useState('');
+	const [qrDataUrl, setQrDataUrl] = useState('');
+	const [stage, setStage] = useState<WechatScanStage>('waiting');
+	const [error, setError] = useState('');
+	const [verifyCode, setVerifyCode] = useState('');
+	const [verifyError, setVerifyError] = useState('');
+
+	// info 提交手机端显示的配对数字（服务端要求时出现输入框）
+	const handleSubmitVerifyCode = useCallback(() => {
+		if (!sessionKey) {
+			return;
+		}
+		void (async () => {
+			try {
+				const r = (await shell.invoke('settings:wechatBotSubmitVerifyCode', {
+					sessionKey,
+					verifyCode,
+				})) as { ok?: boolean; message?: string };
+				if (r?.ok) {
+					setVerifyError('');
+					setStage('waiting');
+				} else {
+					setVerifyError(r?.message ?? t('settings.bots.wechat.verifyInvalid'));
+				}
+			} catch {
+				setVerifyError(t('settings.bots.wechat.verifyFailed'));
+			}
+		})();
+	}, [sessionKey, verifyCode, shell, t]);
+
+	// info 启动扫码会话
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			try {
+				const r = (await shell.invoke('settings:wechatBotStartScan', {
+					integrationId: draft.id,
+				})) as { ok?: boolean; sessionKey?: string; qrDataUrl?: string; message?: string };
+				if (cancelled) return;
+				if (r?.ok && r.sessionKey && r.qrDataUrl) {
+					setSessionKey(r.sessionKey);
+					setQrDataUrl(r.qrDataUrl);
+				} else {
+					setError(r?.message ?? t('settings.bots.wechat.scanFailed'));
+					setStage('idle');
+				}
+			} catch (e) {
+				if (!cancelled) {
+					setError(e instanceof Error ? e.message : t('settings.bots.wechat.scanFailed'));
+					setStage('idle');
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [draft.id, shell, t]);
+
+	// info 轮询扫码状态
+	useEffect(() => {
+		if (!sessionKey) {
+			return;
+		}
+		const timer = window.setInterval(() => {
+			void (async () => {
+				try {
+					const r = (await shell.invoke('settings:wechatBotPollStatus', { sessionKey })) as {
+						ok?: boolean;
+						stage?: WechatScanStage;
+						qrDataUrl?: string;
+						credentials?: { botId: string; botToken: string; baseUrl: string; userId: string };
+					};
+					if (r?.stage === 'confirmed' && r.credentials) {
+						window.clearInterval(timer);
+						setStage('confirmed');
+						onScanned({
+							...draft,
+							wechat: {
+								...(draft.wechat ?? {}),
+								botToken: r.credentials.botToken,
+								baseUrl: r.credentials.baseUrl,
+								userId: r.credentials.userId,
+								botId: r.credentials.botId,
+							},
+						});
+						return;
+					}
+					if (r?.qrDataUrl && r.qrDataUrl !== qrDataUrl) {
+						setQrDataUrl(r.qrDataUrl);
+					}
+					// info 已绑定本实例：无需重新扫码，直接按已登录处理
+					if (r?.stage === 'already_connected') {
+						window.clearInterval(timer);
+						setStage('already_connected');
+						return;
+					}
+					if (r?.stage && r.stage !== 'confirmed') {
+						setStage(r.stage);
+					}
+					if (r?.stage === 'cancelled' || r?.stage === 'idle' || r?.stage === 'expired') {
+						window.clearInterval(timer);
+						setStage(r.stage === 'expired' ? 'expired' : 'cancelled');
+					}
+				} catch {
+					/* 单次轮询失败静默重试 */
+				}
+			})();
+		}, 1_200);
+		return () => window.clearInterval(timer);
+	}, [sessionKey, shell, draft, onScanned, qrDataUrl, t]);
+
+	// info 关闭时取消会话，避免后台空转
+	const handleClose = useCallback(() => {
+		if (sessionKey) {
+			void shell.invoke('settings:wechatBotCancelScan', { sessionKey }).catch(() => undefined);
+		}
+		onClose();
+	}, [sessionKey, shell, onClose]);
+
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				handleClose();
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [handleClose]);
+
+	const modal = (
+		<div className="ref-settings-bot-modal-backdrop" role="presentation" onClick={handleClose}>
+			<div
+				className="ref-settings-bot-modal"
+				role="dialog"
+				aria-modal="true"
+				aria-label={t('settings.bots.wechat.scanTitle')}
+				onClick={(event) => event.stopPropagation()}
+				style={{ '--bot-accent': PLATFORM_META.wechat.accent } as CSSProperties}
+			>
+				<div className="ref-settings-bot-modal-head">
+					<div className="ref-settings-bot-modal-head-main">
+						<div className="ref-settings-bot-modal-mark">{platformIcon('wechat')}</div>
+						<div>
+							<div className="ref-settings-bot-modal-kicker">{t('settings.nav.bots')}</div>
+							<h3 className="ref-settings-bot-modal-title">{t('settings.bots.wechat.scanTitle')}</h3>
+							<p className="ref-settings-bot-modal-subtitle">
+								{t('settings.bots.wechat.scanSubtitle')}
+							</p>
+						</div>
+					</div>
+					<button type="button" className="ref-settings-bot-modal-close" onClick={handleClose}>
+						{t('settings.bots.modal.close')}
+					</button>
+				</div>
+
+				<div className="ref-settings-bot-modal-body">
+					<section className="ref-settings-bot-section">
+						<div className="ref-settings-bots-section-head">
+							<div>
+								<div className="ref-settings-bots-section-kicker">
+									{t('settings.bots.wechat.scanKicker')}
+								</div>
+								<h5 className="ref-settings-bots-section-title">
+									{t('settings.bots.wechat.scanStatusTitle')}
+								</h5>
+							</div>
+						</div>
+						<div className="ref-settings-bot-grid">
+							<div className="ref-settings-field ref-settings-bot-scan">
+								<span className="ref-settings-bot-scan-title">
+									{stage === 'confirmed'
+										? t('settings.bots.wechat.stageConfirmed')
+										: stage === 'already_connected'
+											? t('settings.bots.wechat.stageAlreadyConnected')
+											: stage === 'cancelled'
+												? t('settings.bots.wechat.stageCancelled')
+												: stage === 'expired'
+													? t('settings.bots.wechat.stageExpired')
+													: stage === 'need_verifycode'
+														? t('settings.bots.wechat.stageNeedVerifyCode')
+														: stage === 'verify_code_blocked'
+															? t('settings.bots.wechat.stageVerifyBlocked')
+															: stage === 'redirecting'
+																? t('settings.bots.wechat.stageRedirecting')
+																: stage === 'scanned'
+																	? t('settings.bots.wechat.stageScanned')
+																	: t('settings.bots.wechat.stageWaiting')}
+								</span>
+								{qrDataUrl ? (
+									<img
+										className="ref-settings-bot-scan-qr"
+										src={qrDataUrl}
+										alt={t('settings.bots.wechat.qrAlt')}
+										width={208}
+										height={208}
+									/>
+								) : null}
+								{/* info 服务端要求配对数字时展示输入框，否则登录无法继续 */}
+								{stage === 'need_verifycode' ? (
+									<div className="ref-settings-bot-scan-verify">
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.wechat.verifyHint')}
+										</p>
+										<div className="ref-settings-bot-scan-verify-row">
+											<input
+												type="text"
+												inputMode="numeric"
+												value={verifyCode}
+												onChange={(event) => setVerifyCode(event.target.value)}
+												placeholder={t('settings.bots.wechat.verifyPlaceholder')}
+												aria-label={t('settings.bots.wechat.verifyLabel')}
+												className="ref-settings-bot-scan-code"
+											/>
+											<button
+												type="button"
+												className="ref-settings-bot-modal-btn is-primary"
+												onClick={handleSubmitVerifyCode}
+											>
+												{t('settings.bots.wechat.verifySubmit')}
+											</button>
+										</div>
+										{verifyError ? (
+											<p className="ref-settings-field-hint is-error">
+												{verifyError}
+											</p>
+										) : null}
+									</div>
+								) : null}
+								{error ? (
+									<p className="ref-settings-field-hint is-error">
+										{error}
+									</p>
+								) : null}
+								<p className="ref-settings-field-hint">{t('settings.bots.wechat.scanHint')}</p>
+								<p className="ref-settings-field-hint">
+									{t('settings.bots.wechat.mutexHint')}
+								</p>
+							</div>
+						</div>
+					</section>
+				</div>
+
+				<div className="ref-settings-bot-modal-foot">
+					<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={handleClose}>
+						{t('common.cancel')}
+					</button>
+					<button
+						type="button"
+						className="ref-settings-bot-modal-btn is-primary"
+						onClick={handleClose}
+						disabled={stage !== 'confirmed' && stage !== 'already_connected'}
+					>
+						{t('settings.bots.wechat.scanDone')}
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+
+	return typeof document !== 'undefined' ? createPortal(modal, document.body) : null;
+}
+
 type BotEditorModalProps = {
 	t: TFunction;
 	mode: EditorMode;
 	draft: BotIntegrationConfig;
 	modelEntries: UserModelEntry[];
+	agentOptions: BotAgentOption[];
 	shell: NonNullable<Window['yunaShell']> | null;
 	onChangeDraft: (next: BotIntegrationConfig) => void;
 	onClose: () => void;
@@ -508,9 +861,27 @@ type BotEditorModalProps = {
 };
 
 function BotEditorModal(props: BotEditorModalProps) {
-	const { t, mode, draft, modelEntries, shell, onChangeDraft, onClose, onSave } = props;
+	const { t, mode, draft, modelEntries, agentOptions, shell, onChangeDraft, onClose, onSave } = props;
 	const firstInputRef = useRef<HTMLInputElement | null>(null);
 	const [importingSkill, setImportingSkill] = useState(false);
+	// info 微信扫码弹窗开关
+	const [wechatScanOpen, setWechatScanOpen] = useState(false);
+	// info 微信已登录判定（凭据存在即视为已登录）
+	const hasWechatToken = Boolean(draft.wechat?.botToken?.trim());
+	// info 断开登录回调（shell 在闭包内取用）
+	const onDisconnect = useCallback(
+		async (target: BotIntegrationConfig, apply: (next: BotIntegrationConfig) => void) => {
+			const botId = target.wechat?.botId?.trim() ?? '';
+			if (botId && shell) {
+				await shell.invoke('settings:wechatBotDisconnect', { botId }).catch(() => undefined);
+			}
+			apply({
+				...target,
+				wechat: { ...(target.wechat ?? {}), botToken: '', userId: '', botId: '' },
+			});
+		},
+		[shell]
+	);
 	const modelOptions = useMemo(
 		() =>
 			[{ value: '', label: t('settings.bots.option.notSet') }].concat(
@@ -520,6 +891,17 @@ function BotEditorModal(props: BotEditorModalProps) {
 				}))
 			),
 		[modelEntries, t]
+	);
+	// info Agent 下拉：展示名称 + 无头会话下的安全档位，便于用户预判机器人权限边界
+	const agentSelectOptions = useMemo(
+		() =>
+			[{ value: '', label: t('settings.bots.option.notSet') }].concat(
+				agentOptions.map((item) => ({
+					value: item.id,
+					label: `${item.name} · ${PERMISSION_MODE_LABEL[item.permissionMode] ?? item.permissionMode}`,
+				}))
+			),
+		[agentOptions, t]
 	);
 	const meta = PLATFORM_META[draft.platform];
 
@@ -669,6 +1051,16 @@ function BotEditorModal(props: BotEditorModalProps) {
 									options={modelOptions}
 									ariaLabel={t('settings.bots.field.defaultModel')}
 								/>
+							</label>
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.agent')}</span>
+								<VoidSelect
+									value={draft.agentId ?? ''}
+									onChange={(next) => patchDraft({ agentId: String(next ?? '') })}
+									options={agentSelectOptions}
+									ariaLabel={t('settings.bots.field.agent')}
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.agent')}</p>
 							</label>
 						</div>
 					</section>
@@ -903,6 +1295,76 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
+						{draft.platform === 'qq' ? (
+							<div className="ref-settings-bot-grid">
+								<label className="ref-settings-field">
+									<span>{t('settings.bots.field.appId')}</span>
+									<input
+										type="text"
+										value={draft.qq?.appId ?? ''}
+										onChange={(event) =>
+											onChangeDraft({
+												...draft,
+												qq: { ...(draft.qq ?? {}), appId: event.target.value },
+											})
+										}
+										placeholder="102089000"
+									/>
+								</label>
+								<label className="ref-settings-field">
+									<span>{t('settings.bots.field.clientSecret')}</span>
+									<input
+										type="password"
+										value={draft.qq?.clientSecret ?? ''}
+										onChange={(event) =>
+											onChangeDraft({
+												...draft,
+												qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
+											})
+										}
+									/>
+								</label>
+							</div>
+						) : null}
+
+						{draft.platform === 'wechat' ? (
+							<div className="ref-settings-field ref-settings-bot-login">
+								<span>{t('settings.bots.field.wechatLogin')}</span>
+								<div className="ref-settings-bot-login-row">
+									<span
+										className={`ref-settings-bot-badge ${
+											hasWechatToken
+												? 'ref-settings-bot-badge--on'
+												: 'ref-settings-bot-badge--off'
+										}`}
+									>
+										{hasWechatToken
+											? t('settings.bots.wechat.loggedIn')
+											: t('settings.bots.wechat.notLoggedIn')}
+									</span>
+									{shell ? (
+										<button
+											type="button"
+											className="ref-settings-bot-modal-btn is-primary"
+											onClick={() => setWechatScanOpen(true)}
+										>
+											{t('settings.bots.wechat.scanButton')}
+										</button>
+									) : null}
+									{hasWechatToken && shell ? (
+										<button
+											type="button"
+											className="ref-settings-bot-modal-btn is-ghost"
+											onClick={() => void onDisconnect(draft, onChangeDraft)}
+										>
+											{t('settings.bots.wechat.disconnect')}
+										</button>
+									) : null}
+								</div>
+								<p className="ref-settings-field-hint">{t('settings.bots.wechat.loginHint')}</p>
+							</div>
+						) : null}
+
 						<label className="ref-settings-field">
 							<span>{t('settings.bots.field.proxy')}</span>
 							<input
@@ -1042,7 +1504,27 @@ function BotEditorModal(props: BotEditorModalProps) {
 		</div>
 	);
 
-	return typeof document !== 'undefined' ? createPortal(modal, document.body) : null;
+	if (typeof document === 'undefined') {
+		return null;
+	}
+	// info 微信扫码弹窗与编辑弹窗同级挂载（各自 createPortal 到 body）
+	return (
+		<>
+			{createPortal(modal, document.body)}
+			{wechatScanOpen && shell ? (
+				<WechatScanModal
+					t={t}
+					draft={draft}
+					shell={shell}
+					onClose={() => setWechatScanOpen(false)}
+					onScanned={(next) => {
+						onChangeDraft(next);
+						setWechatScanOpen(false);
+					}}
+				/>
+			) : null}
+		</>
+	);
 }
 
 export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Props) {
@@ -1050,6 +1532,31 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
 	const [draft, setDraft] = useState<BotIntegrationConfig | null>(null);
 	const [connectionStateById, setConnectionStateById] = useState<Record<string, BotConnectionUiState>>({});
+	// info 可绑定 Agent 清单（面板打开时拉一次；失败退化为空，下拉仅剩「不绑定」）
+	const [agentOptions, setAgentOptions] = useState<BotAgentOption[]>([]);
+
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const r = (await shell.invoke('settings:listBotAgents', {})) as {
+					ok?: boolean;
+					agents?: BotAgentOption[];
+				};
+				if (!cancelled && r?.ok && Array.isArray(r.agents)) {
+					setAgentOptions(r.agents);
+				}
+			} catch {
+				/* 拉取失败静默保持空清单，不阻断面板其他功能 */
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [shell]);
 	// info 运行状态数据源（Channels 运行时；面板打开与同步完成后各拉一次）
 	const { statuses: runtimeStatuses, refresh: refreshRuntimeStatus } = useBotChannelStatus(
 		shell ?? undefined,
@@ -1090,6 +1597,13 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 			return;
 		}
 		const next = cloneIntegration(draft);
+		// info 微信账号级互斥提示：同一微信号在两端同时登录会互相挤下线，保存前明确告知
+		if (next.platform === 'wechat' && next.enabled !== false && shell) {
+			const confirmed = window.confirm(t('settings.bots.wechat.mutexConfirm'));
+			if (!confirmed) {
+				return;
+			}
+		}
 		if (editorMode === 'create') {
 			onChange([...value, next]);
 		} else {
@@ -1378,6 +1892,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 					mode={editorMode}
 					draft={draft}
 					modelEntries={modelEntries}
+					agentOptions={agentOptions}
 					shell={shell}
 					onChangeDraft={setDraft}
 					onClose={closeEditor}

@@ -44,6 +44,12 @@ export type ChatCompactionMeta = {
 	level: 'summary' | 'fallback' | 'budget';
 	/** 被压缩（替换为摘要）的消息条数 */
 	compressedCount: number;
+	/**
+	 * 死路告警文案（压缩后残余仍贴近阈值时非空）。
+	 * 非空表示本次压缩未腾出足够空间，下一轮会立即再次触发压缩——
+	 * 渲染层据此在提示卡上给出警示，避免用户看到反复压缩却无解释。
+	 */
+	deadEndWarning?: string;
 	/** 保留原文的最近消息条数 */
 	keptCount: number;
 	/** 估算释放的 token 数（展示用，可缺省） */

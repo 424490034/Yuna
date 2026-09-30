@@ -28,6 +28,7 @@ import {
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
 import {
+  buildCompactionSummaryMessage,
   isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
@@ -2202,9 +2203,55 @@ function dispatchTurn(
       writeSnapshot(next);
     },
     onCompactedHistory: (payload) => {
-      // info 持久化压缩：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
       const next = readSnapshot();
       const prev = next.messages[threadId] ?? [];
+      // info budget 落库：原位回写裁剪后的工具结果正文，消息条数与工具调用参数完整保留。
+      // info 压缩区间内的 TaskCreate 块原地不动，子 Agent 卡片锚点天然有效。
+      if (payload.level === 'budget' && payload.budgetTrimPlan) {
+        const plan = payload.budgetTrimPlan;
+        // info 逐条乐观并发校验：仅当落库 content 仍等于裁剪前的原值才写入，避免覆盖期间的新写入
+        const merged = [...prev];
+        let appliedCount = 0;
+        for (const change of plan.changes) {
+          const message = merged[change.index];
+          if (!message || message.content !== change.from) {
+            continue;
+          }
+          merged[change.index] = { ...message, content: change.to };
+          appliedCount += 1;
+        }
+        if (appliedCount === 0) {
+          return;
+        }
+        // info 压缩提示卡作为独立旁注消息插在首条（原位回写不改变消息序列语义，故插在索引 0）
+        const noticeMeta: CompactionNoticeMeta = {
+          level: 'budget',
+          compressedCount: plan.trimmedResultCount,
+          keptCount: merged.length,
+          freedTokens: plan.freedTokens,
+          at: Date.now(),
+          ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
+        };
+        next.messages[threadId] = [
+          buildCompactionSummaryMessage(
+            payload.summaryText,
+            createIdeChatMessageId,
+            noticeMeta,
+          ),
+          ...merged,
+        ];
+        // info budget 无 LLM 摘要可复用：清除基线，下轮按新历史重新评估
+        delete next.compactState[threadId];
+        const budgetTarget = next.threads.find((t) => t.id === threadId);
+        if (budgetTarget) {
+          budgetTarget.updatedAt = Date.now();
+          budgetTarget.previewCount = next.messages[threadId]!.length;
+          budgetTarget.hasUserMessages = true;
+        }
+        writeSnapshot(next);
+        return;
+      }
+      // info summary / fallback：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
       const keptTail = prev.slice(payload.retainedFrom);
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
       const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
@@ -2221,6 +2268,7 @@ function dispatchTurn(
               ]),
           ),
           at: Date.now(),
+          ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         },
         prev,
         payload.retainedFrom,

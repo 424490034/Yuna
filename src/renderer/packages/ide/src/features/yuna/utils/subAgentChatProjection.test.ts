@@ -5,7 +5,9 @@
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
+	collectCompactionAnchorIndices,
 	filterDuplicateSubAgentReplies,
+	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
 	parseChatMessageTimestamp,
 } from './subAgentChatProjection';
@@ -195,5 +197,91 @@ describe('collectAssistantMessageTimes / findNearestAssistantIndex', () => {
 
 	it('无可解析时间的 assistant 消息时返回 undefined', () => {
 		expect(findNearestAssistantIndex(base, [])).toBeUndefined();
+	});
+});
+
+describe('collectCompactionAnchorIndices / findCompactionFallbackIndex', () => {
+	const base = 1_700_000_000_000;
+
+	/** 构造带落库 id 的消息 */
+	const withId = (role: 'user' | 'assistant', at: number, content = 'x'): ChatMessage => ({
+		role,
+		content,
+		id: `msg-${at}-${role === 'user' ? 'u' : 'a'}-x`,
+	});
+
+	/** 构造压缩提示消息（带可解析落库时间） */
+	const compactionAt = (at: number): ChatMessage => ({
+		role: 'user',
+		content: '[CONTEXT COMPACTION]',
+		id: `msg-${at}-u-c`,
+		meta: { compaction: { level: 'fallback', compressedCount: 3, keptCount: 2, at } },
+	});
+
+	it('收集全部压缩点下标', () => {
+		const messages: ChatMessage[] = [
+			compactionAt(base),
+			withId('assistant', base + 1_000),
+			compactionAt(base + 2_000),
+			withId('assistant', base + 3_000),
+		];
+		expect(collectCompactionAnchorIndices(messages)).toEqual([0, 2]);
+	});
+
+	it('无压缩点时返回空数组', () => {
+		expect(collectCompactionAnchorIndices([withId('assistant', base)])).toEqual([]);
+	});
+
+	it('锚点失效时挂到任务开始前最近压缩点之后的首条 assistant 消息', () => {
+		// info 场景：早期 TaskCreate 所在消息被压缩丢弃，卡片锚点查不到
+		const messages: ChatMessage[] = [
+			compactionAt(base),
+			withId('assistant', base + 1_000, '压缩后回复'),
+			withId('user', base + 2_000, '继续'),
+			withId('assistant', base + 3_000, '第二轮回复'),
+			withId('assistant', base + 900_000, '最新轮回复'),
+		];
+		const assistantTimes = collectAssistantMessageTimes(messages);
+		const compactionIndices = collectCompactionAnchorIndices(messages);
+		// info 任务在压缩后、末轮之前开始 → 应挂到 index 1，而非漂到最新轮 index 4
+		expect(
+			findCompactionFallbackIndex(base + 2_500, messages, assistantTimes, compactionIndices),
+		).toBe(1);
+	});
+
+	it('多次压缩时取任务开始前最近的那次压缩点', () => {
+		const messages: ChatMessage[] = [
+			compactionAt(base),
+			withId('assistant', base + 1_000, '第一次压缩后'),
+			compactionAt(base + 10_000),
+			withId('assistant', base + 11_000, '第二次压缩后'),
+		];
+		const assistantTimes = collectAssistantMessageTimes(messages);
+		const compactionIndices = collectCompactionAnchorIndices(messages);
+		expect(
+			findCompactionFallbackIndex(base + 12_000, messages, assistantTimes, compactionIndices),
+		).toBe(3);
+	});
+
+	it('压缩点之后无可用 assistant 消息时返回 undefined（调用方回落最新轮）', () => {
+		const messages: ChatMessage[] = [compactionAt(base), withId('user', base + 1_000, 'Q')];
+		const assistantTimes = collectAssistantMessageTimes(messages);
+		const compactionIndices = collectCompactionAnchorIndices(messages);
+		expect(
+			findCompactionFallbackIndex(base + 2_000, messages, assistantTimes, compactionIndices),
+		).toBeUndefined();
+	});
+
+	it('任务早于所有压缩点时仍能挂到压缩点后的首条 assistant 消息', () => {
+		const messages: ChatMessage[] = [
+			compactionAt(base + 100_000),
+			withId('assistant', base + 101_000, '保留回复'),
+		];
+		const assistantTimes = collectAssistantMessageTimes(messages);
+		const compactionIndices = collectCompactionAnchorIndices(messages);
+		// info 任务时间早于压缩点 → beforeCompaction 为空，退回全部候选，取最早一条
+		expect(
+			findCompactionFallbackIndex(base, messages, assistantTimes, compactionIndices),
+		).toBe(1);
 	});
 });

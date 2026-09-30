@@ -23,11 +23,37 @@ describe('botToChannelConfig 字段映射', () => {
     expect(cfg?.channelType).toBe('telegram');
     expect(cfg?.accountId).toBe('bot-1');
     expect(cfg?.name).toBe('TG 机器人');
-    expect(cfg?.agentId).toBe('model-a');
     expect(cfg?.enabled).toBe(true);
     expect(cfg?.bot_token).toBe('tk-1');
     // info bot 级与平台级白名单合并去重
     expect(cfg?.allowed_chat_ids).toEqual(['100', '200']);
+  });
+
+  it('模型 id 写入 bot_meta.model，不再误填 agentId', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-1',
+      platform: 'telegram',
+      defaultModelId: 'model-a',
+      telegram: { botToken: 'tk-1' },
+    });
+    // info 运行时按 agentId 查 Agent 表，模型目录 id 填进去必然查不到
+    expect(cfg).not.toHaveProperty('agentId');
+    const meta = JSON.parse(String((cfg?.custom as Record<string, string>)?.bot_meta ?? '{}'));
+    expect(meta.model).toBe('model-a');
+  });
+
+  it('显式绑定 Agent 时写入 agentId 并同步进 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-1',
+      platform: 'telegram',
+      defaultModelId: 'model-a',
+      agentId: 'custom:reviewer',
+      telegram: { botToken: 'tk-1' },
+    });
+    expect(cfg?.agentId).toBe('custom:reviewer');
+    const meta = JSON.parse(String((cfg?.custom as Record<string, string>)?.bot_meta ?? '{}'));
+    expect(meta.agentId).toBe('custom:reviewer');
+    expect(meta.model).toBe('model-a');
   });
 
   it('slack 双 token 映射', () => {
@@ -65,6 +91,21 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.skills).toEqual([{ slug: 'a' }]);
   });
 
+  it('工作目录与用户白名单进 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-5',
+      platform: 'telegram',
+      defaultWorkspaceRoot: 'D:/work/main',
+      workspaceRoots: ['D:/work/main', 'D:/work/api'],
+      allowedReplyUserIds: ['u-1', '  ', 'u-2'],
+      telegram: { botToken: 'tk' },
+    });
+    const meta = JSON.parse(String((cfg?.custom as Record<string, string>)?.bot_meta ?? '{}'));
+    expect(meta.defaultWorkspaceRoot).toBe('D:/work/main');
+    expect(meta.workspaceRoots).toEqual(['D:/work/main', 'D:/work/api']);
+    expect(meta.allowed_user_ids).toEqual(['u-1', 'u-2']);
+  });
+
   it('discord 映射', () => {
     const cfg = botToChannelConfig({
       id: 'bot-4',
@@ -76,10 +117,78 @@ describe('botToChannelConfig 字段映射', () => {
   });
 
   it('非法 platform 返回 null', () => {
-    expect(botToChannelConfig({ id: 'b', platform: 'wechat' })).toBeNull();
-    expect(botToChannelConfig({ id: 'b', platform: 'qq' })).toBeNull();
+    expect(botToChannelConfig({ id: 'b', platform: 'dingtalk' })).toBeNull();
     expect(botToChannelConfig({ id: 'b' })).toBeNull();
     expect(botToChannelConfig('not-object')).toBeNull();
+  });
+
+  it('QQ 凭据映射（开放平台 AppID + Client Secret）', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq',
+      name: 'QQ 助手',
+      platform: 'qq',
+      enabled: true,
+      allowedReplyChatIds: ['c2c:u1'],
+      qq: { appId: '102089000', clientSecret: 'sec-1', allowedChatIds: ['group:g1'] },
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg?.channelType).toBe('qq');
+    expect(cfg?.app_id).toBe('102089000');
+    expect(cfg?.client_secret).toBe('sec-1');
+    // info QQ 适配器按 allowed_chat_ids 强制会话白名单
+    expect(cfg?.allowed_chat_ids).toEqual(['c2c:u1', 'group:g1']);
+  });
+
+  it('QQ 缺必填凭据返回 null', () => {
+    expect(botToChannelConfig({ id: 'b', platform: 'qq', qq: {} })).toBeNull();
+    expect(
+      botToChannelConfig({ id: 'b', platform: 'qq', qq: { appId: 'a' } }),
+    ).toBeNull();
+    expect(
+      botToChannelConfig({ id: 'b', platform: 'qq', qq: { appId: '  ', clientSecret: 's' } }),
+    ).toBeNull();
+  });
+
+  it('微信凭据映射（扫码换取的 token 与服务地址）', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-wx',
+      name: '微信助手',
+      platform: 'wechat',
+      enabled: true,
+      allowedReplyChatIds: ['u-1'],
+      wechat: {
+        botToken: 'tok-1',
+        baseUrl: 'https://ilinkai.weixin.qq.com',
+        userId: 'wxid_u1',
+        allowedChatIds: ['u-2'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg?.channelType).toBe('wechat');
+    expect(cfg?.bot_token).toBe('tok-1');
+    expect(cfg?.base_url).toBe('https://ilinkai.weixin.qq.com');
+    expect(cfg?.ilink_user_id).toBe('wxid_u1');
+    expect(cfg?.allowed_chat_ids).toEqual(['u-1', 'u-2']);
+  });
+
+  it('微信未扫码（缺 token 或服务地址）返回 null', () => {
+    expect(botToChannelConfig({ id: 'b', platform: 'wechat', wechat: {} })).toBeNull();
+    expect(
+      botToChannelConfig({ id: 'b', platform: 'wechat', wechat: { botToken: 't' } }),
+    ).toBeNull();
+    expect(
+      botToChannelConfig({ id: 'b', platform: 'wechat', wechat: { baseUrl: 'https://x' } }),
+    ).toBeNull();
+  });
+
+  it('微信空串凭据视为未配置', () => {
+    expect(
+      botToChannelConfig({
+        id: 'b',
+        platform: 'wechat',
+        wechat: { botToken: '   ', baseUrl: 'https://x' },
+      }),
+    ).toBeNull();
   });
 
   it('缺必填 token 返回 null', () => {

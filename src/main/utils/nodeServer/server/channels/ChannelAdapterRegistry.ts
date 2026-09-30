@@ -7,6 +7,7 @@ import type {
   ChannelAccountGroup,
   ChannelListResponse,
   InboundMessage,
+  StreamChunk,
 } from './types';
 import type { AnyAgentTool } from '../../../../utils/ai/tools/_shared/toolTypes';
 import type { HooksRunner } from '../../../../utils/aiHelper/aiRuntime/core/hooks';
@@ -14,11 +15,16 @@ import type { HooksRunner } from '../../../../utils/aiHelper/aiRuntime/core/hook
 import { DiscordAdapter } from './discord/DiscordAdapter';
 import { TelegramAdapter } from './telegram/TelegramAdapter';
 import { FeishuAdapter } from './feishu/FeishuAdapter';
-import { WechatAdapter } from './wechat/WechatAdapter';
+import { WechatBotAdapter } from './wechat/WechatBotAdapter';
 import { QqAdapter } from './qq/QqAdapter';
 import { SlackAdapter } from './slack/SlackAdapter';
 import { channelSessionMapper } from './ChannelSessionMapper';
 import { CHANNEL_SECURITY_PROMPT } from './constants';
+import {
+  buildBotSkillsPromptFragment,
+  buildBotWorkspacePromptFragment,
+  isUserAllowedByBotProfile,
+} from '../../../aiRuntime/ide/chat/botRuntimeCore';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
@@ -235,7 +241,7 @@ class ChannelAdapterRegistry {
       encrypt_key: config.encrypt_key || '',
       app_token: config.app_token || '',
       client_secret: config.client_secret || '',
-      token_path: config.token_path || '',
+      base_url: config.base_url || '',
     };
   }
 
@@ -252,7 +258,7 @@ class ChannelAdapterRegistry {
     this.registerAdapterFactory('discord', () => new DiscordAdapter());
     this.registerAdapterFactory('telegram', () => new TelegramAdapter());
     this.registerAdapterFactory('feishu', () => new FeishuAdapter());
-    this.registerAdapterFactory('wechat', () => new WechatAdapter());
+    this.registerAdapterFactory('wechat', () => new WechatBotAdapter());
     this.registerAdapterFactory('qq', () => new QqAdapter());
     this.registerAdapterFactory('slack', () => new SlackAdapter());
 
@@ -290,22 +296,34 @@ class ChannelAdapterRegistry {
 
         if (!textWithAttachments.trim()) return;
 
-        // info 解析或创建会话
-        sessionId = await channelSessionMapper.resolve(
-          message.channelType,
-          message.externalChatId,
+        // info 解析渠道运行时档案：汇总内存配置与 SQLite 持久化配置
+        // info Bots 面板写入的配置只落 SQLite，内存 registry.configs 可能为空，故必须两路合并
+        const {
+          collectEnabledChannelConfigs,
+          resolveChannelBotProfile,
+          resolveChannelModelRuntimeConfig,
+        } = await import('./channelBotContext');
+        const { agentChannelService } = await import(
+          '../../../../data/services/AgentChannelService'
         );
-
-        // info 查找适配器实例
-        const configs = this.configs.get(message.channelType) || [];
-        const config = configs.find((c) => c.enabled);
-        if (!config) {
+        const candidates = await collectEnabledChannelConfigs({
+          registry: this,
+          loadChannelService: async () => agentChannelService,
+          channelType: message.channelType,
+        });
+        if (candidates.length === 0) {
           aiLogger.warn(
             `[ChannelRegistry] 无可用渠道配置: ${message.channelType}`,
           );
           return;
         }
 
+        // info 账号归属：优先取拥有运行中适配器的配置，保证回复走原路返回
+        const activeConfig = candidates.find(
+          (item) =>
+            this.adapters.has(this.entryKey(message.channelType, item.accountId)),
+        );
+        const config = activeConfig ?? candidates[0];
         const key = this.entryKey(message.channelType, config.accountId);
         const entry = this.adapters.get(key);
         if (!entry) {
@@ -313,10 +331,24 @@ class ChannelAdapterRegistry {
           return;
         }
 
+        const { profile } = await resolveChannelBotProfile({ config });
+
+        // info 用户白名单拦截（非空白名单下未授权用户直接丢弃，不进入模型）
+        if (!isUserAllowedByBotProfile(profile, message.externalUserId)) {
+          aiLogger.warn(
+            `[ChannelRegistry] 用户未在白名单内，丢弃消息: ${message.channelType}/${message.externalUserId}`,
+          );
+          return;
+        }
+
+        // info 解析或创建会话
+        sessionId = await channelSessionMapper.resolve(
+          message.channelType,
+          message.externalChatId,
+        );
+
         // info 将 sessionId 持久化关联到渠道记录
         try {
-          const { agentChannelService } =
-            await import('../../../../data/services/AgentChannelService');
           const channels = await agentChannelService.listChannels({
             type: message.channelType,
           });
@@ -337,9 +369,20 @@ class ChannelAdapterRegistry {
           await import('../../../aiRuntime/agents/SystemAiAgent');
         const agent = SystemAiAgent.getInstance();
 
-        // info 查询绑定的 Agent 配置
+        // info 提示词优先级：bot 自定义人设 > 绑定 Agent 人设 > 渠道默认兜底
         let systemPrompt =
+          profile.systemPrompt ||
           '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
+
+        // info 追加 bot 技能片段与工作目录约束（面板配置的 skills / workspaceRoots 生效点）
+        const skillsFragment = buildBotSkillsPromptFragment(profile.skills);
+        if (skillsFragment) {
+          systemPrompt = `${systemPrompt}\n\n${skillsFragment}`;
+        }
+        const workspaceFragment = buildBotWorkspacePromptFragment(profile);
+        if (workspaceFragment) {
+          systemPrompt = `${systemPrompt}\n\n${workspaceFragment}`;
+        }
 
         // 注入渠道安全策略（作为最强防御层）
         systemPrompt = `${systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
@@ -348,21 +391,23 @@ class ChannelAdapterRegistry {
         let contextMessages: ModelMessage[] | undefined;
         let hooks: HooksRunner | undefined;
 
-        if (config.agentId) {
+        // info 绑定 Agent 负责人设/工具/MCP；bot 自定义人设优先级更高，故仅在未配人设时采用 Agent 人设
+        const boundAgentId = profile.agentId || config.agentId;
+        if (boundAgentId) {
           try {
             // info 动态加载 Agent 配置
             const { agentService } =
               await import('../../services/agentService');
-            const agentConfig = await agentService.getAgentConfig(config.agentId);
-            if (agentConfig?.systemPrompt) {
-              systemPrompt = `${agentConfig.systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
+            const agentConfig = await agentService.getAgentConfig(boundAgentId);
+            if (!profile.systemPrompt && agentConfig?.systemPrompt) {
+              systemPrompt = `${agentConfig.systemPrompt}\n\n${buildBotSkillsPromptFragment(profile.skills)}\n\n${buildBotWorkspacePromptFragment(profile)}\n\n${CHANNEL_SECURITY_PROMPT}`;
             }
             if (agentConfig?.tools) {
               tools = agentConfig.tools;
             }
             hooks = SystemAiAgent.buildHooks().runner;
             aiLogger.debug(
-              `[ChannelRegistry] 已加载 Agent 配置: ${config.agentId}`,
+              `[ChannelRegistry] 已加载 Agent 配置: ${boundAgentId}`,
             );
           } catch (err) {
             aiLogger.warn(`[ChannelRegistry] 加载 Agent 配置失败: ${err}`);
@@ -371,11 +416,11 @@ class ChannelAdapterRegistry {
 
         // info 确保 Agent 的 MCP 服务器已连接
         // info 非关键操作，失败不影响主流程
-        if (config.agentId) {
+        if (boundAgentId) {
           try {
             const { agentService: agSvc } =
               await import('../../services/agentService');
-            const agentConfig = await agSvc.getAgentConfig(config.agentId);
+            const agentConfig = await agSvc.getAgentConfig(boundAgentId);
             if (agentConfig?.mcps && agentConfig.mcps.length > 0) {
               const { channelMcpService } = await import('./ChannelMcpService');
               await channelMcpService.prepareForAgent(agentConfig.mcps);
@@ -397,8 +442,11 @@ class ChannelAdapterRegistry {
         const { readIdeInteractionSettings } = await import(
           '../../../aiRuntime/ide/chat/ideChatService'
         );
+        // info 档位复用：绑定 Agent 的 permissionMode 映射为渠道三档策略；
+        // info 未绑定 Agent 时不传 policy，沿用门控缺省 readonly_auto
         const headlessToolGate = createChannelHeadlessGate(
           readIdeInteractionSettings(),
+          profile.policy ?? undefined,
         );
 
         // info 创建 AbortController 并注册会话运行时
@@ -407,6 +455,11 @@ class ChannelAdapterRegistry {
         const abortController = new AbortController();
         agentSessionRuntimeService.registerSession(sessionId, abortController);
 
+        // info 绑定模型：把面板选的模型目录条目解析为运行时配置，未绑定时传 undefined 走全局默认
+        const runtimeConfigOverride = await resolveChannelModelRuntimeConfig(
+          profile.model,
+        );
+
         // info 调用 streamChat（SystemAiAgent 内部已处理 assembleSystemPrompt）
         const { streamResult, collectResult } = await agent.streamChat(
           systemPrompt,
@@ -414,42 +467,61 @@ class ChannelAdapterRegistry {
           toolAdapter,
           abortController.signal, // signal
           contextMessages, // 历史上下文
-          undefined, // runtimeConfigOverride
+          runtimeConfigOverride, // runtimeConfigOverride
           tools, // rawTools
           hooks, // hooks
           undefined, // permissionMode
           { headlessToolGate }, // chatOptions
         );
 
-        // info 使用 OutboundChunkCollector 进行流式输出
+        // info 使用 OutboundChunkCollector 发送回复
         const { outboundChunkCollector } =
           await import('./OutboundChunkCollector');
+        const { resolveChannelOutboundMode } =
+          await import('./channelOutboundModeCore');
 
-        const initialContent = entry.adapter.capabilities.supportsMarkdown
-          ? { type: 'markdown' as const, text: '' }
-          : { type: 'text' as const, text: '' };
+        // info 能力分流：update() 未实现的渠道（QQ/微信/飞书）必须一次性发送，
+        // info 否则 startStream 只会发出一条空消息，后续 update 全部无效，用户收不到回复
+        const outboundMode = resolveChannelOutboundMode(entry.adapter.capabilities);
+        if (outboundMode === 'streaming') {
+          const initialContent = entry.adapter.capabilities.supportsMarkdown
+            ? { type: 'markdown' as const, text: '' }
+            : { type: 'text' as const, text: '' };
 
-        await outboundChunkCollector.startStream(
-          entry.adapter,
-          message.externalChatId,
-          initialContent,
-        );
+          await outboundChunkCollector.startStream(
+            entry.adapter,
+            message.externalChatId,
+            initialContent,
+          );
 
-        const fullStream = streamResult.fullStream;
-        for await (const part of fullStream) {
-          if (part.type === 'text-delta') {
-            outboundChunkCollector.addChunk(
-              message.channelType,
-              message.externalChatId,
-              { type: 'text-delta', textDelta: part.text },
-            );
+          for await (const part of streamResult.fullStream) {
+            if (part.type === 'text-delta') {
+              outboundChunkCollector.addChunk(
+                message.channelType,
+                message.externalChatId,
+                { type: 'text-delta', textDelta: part.text },
+              );
+            }
           }
-        }
 
-        await outboundChunkCollector.finishStream(
-          message.channelType,
-          message.externalChatId,
-        );
+          await outboundChunkCollector.finishStream(
+            message.channelType,
+            message.externalChatId,
+          );
+        } else {
+          // info 非流式渠道：先收齐增量再一次性发出（内部按 maxMessageLength 自动切分）
+          const chunks: StreamChunk[] = [];
+          for await (const part of streamResult.fullStream) {
+            if (part.type === 'text-delta') {
+              chunks.push({ type: 'text-delta', textDelta: part.text });
+            }
+          }
+          await outboundChunkCollector.collectAndSend(
+            chunks,
+            entry.adapter,
+            message.externalChatId,
+          );
+        }
 
         const collected = collectResult();
         // info 更新会话活跃时间
@@ -490,26 +562,89 @@ class ChannelAdapterRegistry {
       }
     });
 
-    const stored =
-      store.get<Record<string, ChannelConfig[]>>(CHANNEL_CONFIGS_KEY);
-    if (stored) {
-      for (const [channelType, configs] of Object.entries(stored) as Array<
-        [string, ChannelConfig[]]
-      >) {
-        this.configs.set(channelType, configs);
+    await this.restorePersistedChannels();
+  }
 
-        // info 启动已启用的渠道
-        for (const config of configs) {
-          if (config.enabled) {
-            try {
-              await this.startChannel(config);
-            } catch {
-              // info 启动失败不阻塞
-            }
-          }
-        }
+  /**
+   * 启动期恢复已配置渠道。
+   *
+   * 配置来源两处合并：electron-store 快照（历史兼容）+ SQLite agentChannel 表（面板写入主存储）。
+   * 同 accountId 以 SQLite 为准；仅启动启用且已注册适配器工厂的项，单项失败不影响其余。
+   */
+  private async restorePersistedChannels(): Promise<void> {
+    const { planChannelRestore } = await import('./channelRestoreCore');
+
+    // info 读取 SQLite 全部渠道行（存储不可用时按空处理，降级为仅用 store 快照）
+    let dbRows: Array<{
+      type: string;
+      isActive: boolean;
+      config: unknown;
+      agentId?: string | null;
+    }> = [];
+    try {
+      const { agentChannelService } = await import(
+        '../../../../data/services/AgentChannelService'
+      );
+      dbRows = (await agentChannelService.listChannels()) as unknown as typeof dbRows;
+    } catch (err) {
+      aiLogger.warn(
+        `[ChannelRegistry] 读取渠道持久化配置失败，仅恢复 store 快照: ${String(err)}`,
+      );
+    }
+
+    let stored: Record<string, unknown> | null = null;
+    try {
+      stored = store.get<Record<string, unknown>>(CHANNEL_CONFIGS_KEY) ?? null;
+    } catch {
+      stored = null;
+    }
+
+    const plan = planChannelRestore({
+      stored,
+      dbRows,
+      supportedTypes: new Set(this.adapterFactories.keys()),
+    });
+
+    // info 灌入内存缓存（使 getChannelConfigs / getChannelAccounts 降级路径可用）
+    const byType = new Map<string, ChannelConfig[]>();
+    for (const config of plan.configs) {
+      const typed = config as unknown as ChannelConfig;
+      const list = byType.get(typed.channelType) ?? [];
+      list.push(typed);
+      byType.set(typed.channelType, list);
+    }
+    for (const [channelType, configs] of byType) {
+      this.configs.set(channelType, configs);
+    }
+
+    if (plan.unsupportedSkipped > 0) {
+      aiLogger.warn(
+        `[ChannelRegistry] ${plan.unsupportedSkipped} 个渠道类型无适配器实现，已跳过启动`,
+      );
+    }
+    if (plan.overridden > 0) {
+      aiLogger.debug(
+        `[ChannelRegistry] ${plan.overridden} 个渠道配置以 SQLite 记录覆盖 store 快照`,
+      );
+    }
+
+    for (const config of plan.toStart) {
+      const typed = config as unknown as ChannelConfig;
+      try {
+        await this.startChannel(typed);
+      } catch (err) {
+        // info 单个渠道启动失败（如凭据失效、网络不通）不阻塞其余渠道
+        aiLogger.warn(
+          `[ChannelRegistry] 渠道启动失败: ${typed.channelType}/${typed.accountId} - ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
       }
     }
+
+    aiLogger.info(
+      `[ChannelRegistry] 渠道恢复完成：可启动 ${plan.toStart.length} 个，配置缓存 ${plan.configs.length} 个`,
+    );
   }
 
   // info 持久化配置

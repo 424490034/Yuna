@@ -1,10 +1,10 @@
 /**
  * botChannelBridgeCore — Bot 集成配置 → Channels 渠道配置转换核心（洋葱圈纯函数，无 IO）
- * 基准：Design Doc §四 字段映射表；仅支持 feishu/telegram/discord/slack 四平台
+ * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat 六平台
  */
 
-/** 支持的平台白名单（wechat/qq 不暴露给 Bots 面板） */
-const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack']);
+/** 支持的平台白名单 */
+const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat']);
 
 /** 平台必填凭据字段（缺失即转换失败） */
 const REQUIRED_FIELDS: Record<string, string[]> = {
@@ -12,6 +12,8 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   slack: ['bot_token', 'app_token'],
   discord: ['bot_token'],
   feishu: ['app_id', 'app_secret'],
+  qq: ['app_id', 'client_secret'],
+  wechat: ['bot_token', 'base_url'],
 };
 
 /** 平台白名单目标字段（bot 级 allowedReplyChatIds 合并到该字段） */
@@ -20,6 +22,8 @@ const CHAT_WHITELIST_FIELD: Record<string, string> = {
   feishu: 'allowed_chat_ids',
   discord: 'allowed_channel_ids',
   slack: 'allowed_channel_ids',
+  qq: 'allowed_chat_ids',
+  wechat: 'allowed_chat_ids',
 };
 
 /** 生成关联键：channelType + accountId */
@@ -83,11 +87,12 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     channelType: platform,
     accountId: id,
     name: str(src.name) ?? id,
-    agentId: str(src.defaultModelId),
     enabled: src.enabled !== false,
   };
-  if (cfg.agentId === undefined) {
-    delete cfg.agentId;
+  // info agentId 只接受显式绑定的 Agent（负责人设/工具/MCP），不再用模型目录 id 误填
+  const boundAgentId = str(src.agentId);
+  if (boundAgentId !== undefined) {
+    cfg.agentId = boundAgentId;
   }
 
   // info 平台凭据字段映射
@@ -111,6 +116,17 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       cfg.verification_token = str(platformCfg.verificationToken);
       cfg.domain = 'feishu';
       break;
+    case 'qq':
+      // info QQ 开放平台应用凭据（与运行时 QqAdapter 读取字段一致）
+      cfg.app_id = str(platformCfg.appId);
+      cfg.client_secret = str(platformCfg.clientSecret);
+      break;
+    case 'wechat':
+      // info 微信机器人凭据由扫码换取，落库字段与运行时 WechatBotAdapter 一致
+      cfg.bot_token = str(platformCfg.botToken);
+      cfg.base_url = str(platformCfg.baseUrl);
+      cfg.ilink_user_id = str(platformCfg.userId);
+      break;
     default:
       break;
   }
@@ -127,13 +143,16 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
   const platformLevel = strList(platformCfg.allowedChatIds ?? platformCfg.allowedChannelIds);
   cfg[CHAT_WHITELIST_FIELD[platform]] = mergeUnique(botLevel, platformLevel);
 
-  // info 用户白名单与人设/技能/OAuth 进 custom.bot_meta（Channels 侧透传存储）
+  // info 用户白名单与人设/技能/工作目录/模型/Agent/OAuth 进 custom.bot_meta
+  // info 该字段由 botRuntimeCore 在渠道入站处理时消费（面板配置真正生效的唯一来源）
   const meta: Record<string, unknown> = {
     allowed_user_ids: strList(src.allowedReplyUserIds),
     systemPrompt: str(src.systemPrompt),
     defaultWorkspaceRoot: str(src.defaultWorkspaceRoot),
     skills: Array.isArray(src.skills) ? src.skills : [],
     workspaceRoots: Array.isArray(src.workspaceRoots) ? src.workspaceRoots : [],
+    model: str(src.defaultModelId),
+    agentId: str(src.agentId),
   };
   if (platform === 'feishu') {
     // info 飞书 OAuth 字段透传（user_access_token 续签链路依赖）

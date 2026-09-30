@@ -48,12 +48,24 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 				onClick={toggleExpanded}
 			>
 				<span className="ref-msg-aside-title">{t('agent.compaction.cardTitle')}</span>
-				<span className="ref-msg-aside-badge ref-msg-aside-badge--ok">{badge}</span>
+				<span
+					className={`ref-msg-aside-badge ${
+						meta.deadEndWarning ? 'ref-msg-aside-badge--warn' : 'ref-msg-aside-badge--ok'
+					}`}
+				>
+					{badge}
+				</span>
 				<span
 					className={`ref-msg-aside-chevron${expanded ? ' ref-msg-aside-chevron--open' : ''}`}
 					aria-hidden
 				/>
 			</button>
+			{/* 死路告警：常驻展示（不随展开态隐藏），解释「压缩了仍然很满」的原因 */}
+			{meta.deadEndWarning ? (
+				<p className="ref-msg-aside-warning" role="alert">
+					{meta.deadEndWarning}
+				</p>
+			) : null}
 			{/* 展开态正文：摘要/压缩标记全文，收起时隐藏 */}
 			{expanded && content ? <pre className="ref-msg-aside-body">{content}</pre> : null}
 		</div>

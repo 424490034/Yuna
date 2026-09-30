@@ -50,6 +50,9 @@
   --void-ring: #818cf8;
   --void-git-untracked: #73c991;
   --void-git-modified: #e2c08d;
+  --void-status-success: #4ade80;
+  --void-status-danger: #f87171;
+  --void-status-warning: #fbbf24;
   --void-git-added: #89d185;
   --void-git-deleted: #f14c4c;
   --void-git-ignored: #71717a;
@@ -110,6 +113,9 @@
   --void-git-untracked: #1e8e3e;
   --void-git-modified: #b06000;
   --void-git-added: #1e8e3e;
+  --void-status-success: #16a34a;
+  --void-status-danger: #dc2626;
+  --void-status-warning: #b45309;
   --void-git-deleted: #d93025;
   --void-git-ignored: #9aa0a6;
   --void-scrollbar-track: #e8e8ed;
@@ -4404,6 +4410,12 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   background: color-mix(in srgb, var(--void-danger, #ef4444) 10%, transparent);
 }
 
+/* 压缩死路告警徽标：本次压缩未腾出足够空间（非失败，故用警示色而非 danger） */
+.ref-msg-aside-badge--warn {
+  color: var(--void-warning, #f59e0b);
+  background: color-mix(in srgb, var(--void-warning, #f59e0b) 12%, transparent);
+}
+
 /* ── 工具调用结果卡片（ChatMarkdown tool_call 分支） ── */
 .ref-tool-card {
   margin: 4px 0;
@@ -4574,6 +4586,19 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-2);
   font-size: 11px;
   user-select: text;
+}
+
+/* 压缩死路告警正文：常驻展示（不随展开态隐藏），左侧竖条 + 警示底色 */
+.ref-msg-aside-warning {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--void-warning, #f59e0b);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--void-warning, #f59e0b) 8%, transparent);
+  color: var(--void-fg-1);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
 }
 
 .ref-msg-user-rich {
@@ -30087,10 +30112,6 @@ select.ref-settings-native-select:focus {
   background: var(--void-status-danger, #ef4444);
 }
 
-.ref-settings-bot-runtime.is-unbound .ref-settings-bot-runtime-dot {
-  background: var(--void-status-warning, #eab308);
-}
-
 .ref-settings-bot-runtime.is-running {
   color: var(--void-status-success, #16a34a);
 }
@@ -30099,8 +30120,68 @@ select.ref-settings-native-select:focus {
   color: var(--void-status-danger, #dc2626);
 }
 
-.ref-settings-bot-runtime.is-unbound {
-  color: var(--void-status-warning, #a16207);
+/* info 登录态徽标变体：复用 .ref-settings-bot-badge 基础外观，仅覆盖语义色 */
+.ref-settings-bot-badge--on {
+  color: var(--void-status-success);
+  border-color: color-mix(in srgb, var(--void-status-success) 30%, var(--void-border));
+  background: color-mix(in srgb, var(--void-status-success) 10%, var(--void-bg-1));
+}
+
+.ref-settings-bot-badge--off {
+  color: var(--void-fg-3);
+  border-color: var(--void-border);
+  background: var(--void-bg-2);
+}
+
+/* info 渠道登录区：跨整行，横向排列状态徽标与操作按钮 */
+.ref-settings-bot-login {
+  grid-column: 1 / -1;
+}
+
+.ref-settings-bot-login-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* info 扫码区：跨整列并居中（二维码与配对码输入均为定宽，需要独立居中排布） */
+.ref-settings-bot-scan {
+  grid-column: 1 / -1;
+  align-items: center;
+  text-align: center;
+}
+
+.ref-settings-bot-scan-title {
+  justify-content: center;
+}
+
+.ref-settings-bot-scan-qr {
+  display: block;
+  margin: 0 auto;
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 6px;
+}
+
+.ref-settings-bot-scan-verify {
+  margin-top: 12px;
+}
+
+.ref-settings-bot-scan-verify-row {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.ref-settings-bot-scan-code {
+  width: 140px;
+  text-align: center;
+}
+
+/* info 错误态提示：沿用 field-hint 排版，仅提升为 danger 语义色 */
+.ref-settings-field-hint.is-error {
+  color: var(--void-status-danger);
 }
 
 .ref-settings-bot-chip-btn {

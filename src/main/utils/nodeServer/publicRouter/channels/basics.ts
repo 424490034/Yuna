@@ -32,19 +32,8 @@ const feishuWebhook = async (params: {
   });
 };
 
-// info 微信 webhook 处理
-const wechatWebhook = async (params: {
-  requestBody: { body: unknown };
-}): Promise<{ success: boolean; error?: string }> => {
-  return channelWebhookHandler({
-    channelType: 'wechat',
-    rawBody: params.requestBody.body,
-  });
-};
-
 export default {
   [PublicNodeIPCServerUrl.ChannelDiscordWebhook]: discordWebhook,
   [PublicNodeIPCServerUrl.ChannelTelegramWebhook]: telegramWebhook,
   [PublicNodeIPCServerUrl.ChannelFeishuWebhook]: feishuWebhook,
-  [PublicNodeIPCServerUrl.ChannelWechatWebhook]: wechatWebhook,
 };

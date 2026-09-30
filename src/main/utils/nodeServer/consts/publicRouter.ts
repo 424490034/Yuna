@@ -122,8 +122,8 @@ export enum PublicNodeIPCServerUrl {
   DLNARemoteSharedFileOpen = '/public/dlna/remote/shared/file/open',
 
   // info 渠道 webhook 接收
+  // info 微信为长轮询渠道，不经 webhook 接收
   ChannelDiscordWebhook = '/channels/discord/webhook',
   ChannelTelegramWebhook = '/channels/telegram/webhook',
   ChannelFeishuWebhook = '/channels/feishu/webhook',
-  ChannelWechatWebhook = '/channels/wechat/webhook',
 }

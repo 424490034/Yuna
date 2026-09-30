@@ -164,6 +164,7 @@ export function createChannelHeadlessGate(
   safety: ChannelGateSafetySettings,
   policyRaw?: unknown,
 ): HeadlessToolGate {
+  // info 策略来源：显式传入（Bot 绑定 Agent 的权限档位映射值）优先，缺省回落 readonly_auto
   const policy = resolveChannelHeadlessPolicy(policyRaw);
   return (toolName, input) =>
     resolveChannelHeadlessDecision({

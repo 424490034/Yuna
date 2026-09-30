@@ -112,6 +112,55 @@ export function findNearestAssistantIndex(
 	return nearestIndex;
 }
 
+/**
+ * 收集压缩点下标（消息中带 compaction meta 的那条）。
+ * 上下文压缩会整条丢弃早期 assistant 消息，TaskCreate 锚点随之失效；
+ * 该下标供无锚点卡片回退挂载，使卡片停在压缩点附近而不是漂到最新轮。
+ */
+export function collectCompactionAnchorIndices(messages: readonly ChatMessage[]): number[] {
+	const indices: number[] = [];
+	for (let i = 0; i < messages.length; i += 1) {
+		if (messages[i]?.meta?.compaction) {
+			indices.push(i);
+		}
+	}
+	return indices;
+}
+
+/**
+ * 压缩点回退挂载：取「时间早于等于 startedAt 的最后一个压缩点」之后的首条 assistant 消息下标。
+ * 该压缩点之后的 assistant 消息全部早于任务开始时间时，取其中最早的一条。
+ * 无可用挂载点时返回 undefined，调用方继续回落「最新轮」兜底。
+ */
+export function findCompactionFallbackIndex(
+	startedAt: number,
+	messages: readonly ChatMessage[],
+	assistantTimes: readonly AssistantMessageTimeEntry[],
+	compactionIndices: readonly number[]
+): number | undefined {
+	// info 定位「任务开始前最近一次压缩点」：压缩点之后的消息才可能是该任务的原始挂载位置
+	const beforeCompaction = compactionIndices.filter((index) => {
+		const at = parseChatMessageTimestamp(messages[index]?.id);
+		return at !== null && at <= startedAt;
+	});
+	const boundary = beforeCompaction.length > 0 ? beforeCompaction[beforeCompaction.length - 1]! : undefined;
+	const candidates = assistantTimes.filter((entry) => {
+		if (boundary === undefined) {
+			return true;
+		}
+		return entry.index > boundary;
+	});
+	if (candidates.length === 0) {
+		return undefined;
+	}
+	// info 优先取压缩点后最早的一条（最贴近原始挂载轮）；其上界取任务开始时间，避免挂到未来轮次
+	const notAfterStart = candidates.filter((entry) => entry.at <= startedAt);
+	if (notAfterStart.length > 0) {
+		return notAfterStart[0]!.index;
+	}
+	return candidates[0]!.index;
+}
+
 function normalizeReplyContent(content: string): string {
 	return content.replace(/\r\n?/g, '\n').trim();
 }

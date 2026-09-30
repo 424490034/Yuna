@@ -86,7 +86,9 @@ import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
 import {
 	buildSubAgentAnchorIndexByToolCallId,
 	collectAssistantMessageTimes,
+	collectCompactionAnchorIndices,
 	filterDuplicateSubAgentReplies,
+	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
 	hasSubAgentContent,
 	subAgentCardBodyLabel,
@@ -453,6 +455,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => collectAssistantMessageTimes(displayMessages),
 		[displayMessages]
 	);
+	// info 压缩点下标表（锚点冗余回退数据源：压缩丢弃早期 assistant 消息后，卡片仍可挂到压缩点附近）
+	const subAgentCompactionIndices = useMemo(
+		() => collectCompactionAnchorIndices(displayMessages),
+		[displayMessages]
+	);
 	const teamConversationTimeline = useMemo(
 		() =>
 			teamSession && composerMode === 'team' && hasConversation
@@ -568,9 +575,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			const toolCallAnchor = agent.parentToolCallId
 				? subAgentAnchorIndexByToolCallId.get(agent.parentToolCallId)
 				: undefined;
-			// info 真实锚点优先；缺失时按任务开始时间就近挂载（压缩丢锚点/旧数据）
+			// info 真实锚点优先；缺失时按任务开始时间就近挂载（压缩丢锚点/旧数据）；
+			// info 时间就近也失效（无可解析时间）时回退压缩点，避免卡片漂到最新轮
 			const anchor =
-				toolCallAnchor ?? findNearestAssistantIndex(agent.startedAt, subAgentAssistantMessageTimes);
+				toolCallAnchor ??
+				findNearestAssistantIndex(agent.startedAt, subAgentAssistantMessageTimes) ??
+				findCompactionFallbackIndex(
+					agent.startedAt,
+					displayMessages,
+					subAgentAssistantMessageTimes,
+					subAgentCompactionIndices
+				);
 			if (anchor === undefined) {
 				latestAgents.push(agent);
 				continue;
@@ -592,11 +607,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		};
 	}, [
 		agentSession,
+		displayMessages,
 		onSelectAgentSession,
 		resendFromUserIndex,
 		t,
 		subAgentAnchorIndexByToolCallId,
 		subAgentAssistantMessageTimes,
+		subAgentCompactionIndices,
 	]);
 	if (import.meta.env.DEV) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);

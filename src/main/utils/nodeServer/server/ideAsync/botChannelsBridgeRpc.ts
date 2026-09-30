@@ -5,7 +5,26 @@
 import { syncPlan } from './botChannelBridgeCore';
 
 /** 支持的平台清单（与 botChannelBridgeCore.SUPPORTED 一致） */
-const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack'];
+const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack', 'qq', 'wechat'];
+
+/**
+ * 从渠道配置的 custom.bot_meta 读取绑定 Agent id。
+ * 解析失败或字段缺失返回 undefined（调用方据此回落到 SQLite agentId 列）。
+ */
+function readAgentIdFromBotMeta(config: Record<string, unknown>): string | undefined {
+  const custom = config.custom as Record<string, string> | undefined;
+  const raw = custom?.bot_meta;
+  if (typeof raw !== 'string' || raw === '') {
+    return undefined;
+  }
+  try {
+    const meta = JSON.parse(raw) as Record<string, unknown>;
+    const agentId = meta.agentId;
+    return typeof agentId === 'string' && agentId.trim() !== '' ? agentId.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** 同步结果单项 */
 export type BotChannelSyncResult = { id: string; ok: boolean; error?: string };
@@ -24,9 +43,12 @@ async function readCurrentBots(): Promise<Array<Record<string, unknown>>> {
         const accountId = typeof config?.accountId === 'string' ? config.accountId : '';
         if (accountId.startsWith('bot-')) {
           const merged: Record<string, unknown> = { ...config };
-          // info agentId/isActive 以 SQLite 列为准（列缺失时保留 config 原值，不引入 undefined 键）
+          // info agentId 以 SQLite 列为准，列缺失时回落到 bot_meta.agentId（面板绑定的唯一来源）
+          const metaAgentId = readAgentIdFromBotMeta(config);
           if (item.agentId != null) {
             merged.agentId = item.agentId;
+          } else if (metaAgentId !== undefined) {
+            merged.agentId = metaAgentId;
           } else {
             delete merged.agentId;
           }
@@ -109,11 +131,15 @@ export async function syncBotChannels(payload: Record<string, unknown>): Promise
 }
 
 /**
- * settings:botChannelStatus — 适配器在线态 + 最近错误摘要 + Agent 绑定判定
+ * settings:botChannelStatus — 适配器在线态 + 最近错误摘要
+ *
+ * 状态语义：在线即 `running`。绑定 Agent 与绑定模型均为可选项，
+ * 未绑定时分别回落到渠道默认人设与全局默认模型，不影响可用性，
+ * 因此不再单列 `unbound` 态（该态是历史 agentId 误填模型 id 时的产物）。
  */
 export async function botChannelStatus(payload: Record<string, unknown>): Promise<{
   ok: boolean;
-  statuses: Array<{ id: string; state: 'running' | 'stopped' | 'error' | 'unbound'; errorSummary?: string }>;
+  statuses: Array<{ id: string; state: 'running' | 'stopped' | 'error'; errorSummary?: string }>;
 }> {
   const items = Array.isArray(payload.items) ? payload.items : [];
   const channelsMod = await import('../channels/index');
@@ -143,12 +169,12 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
       for (const item of list) {
         const config = item.config as Record<string, unknown>;
         if (typeof config?.accountId === 'string' && config.accountId.startsWith('bot-')) {
-          configs.set(`${type}:${config.accountId}`, { ...config, agentId: item.agentId });
+          configs.set(`${type}:${config.accountId}`, { ...config });
         }
       }
     }
   } catch {
-    // info 存储不可用时绑定判定退化为无 agentId
+    // info 存储不可用时按无配置处理（不影响在线态判定）
   }
 
   const statuses = items.map((raw) => {
@@ -159,7 +185,6 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
     const online = accounts.some(
       (a) => a.channelType === platform && a.accountId === id && a.status === 'connected',
     );
-    const hasAgent = Boolean((configs.get(key) as { agentId?: string } | undefined)?.agentId);
     // info 错误摘要：最近一条 error 级日志
     let errorSummary: string | undefined;
     try {
@@ -172,12 +197,12 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
       // info 日志缓冲不可用时忽略
     }
 
-    let state: 'running' | 'stopped' | 'error' | 'unbound' = 'stopped';
-    if (online && !hasAgent) {
-      state = 'unbound';
-    } else if (online) {
+    // info 已配置但离线且有错误 → error；已配置未连接 → stopped；其余（未同步）→ stopped
+    const configured = configs.has(key);
+    let state: 'running' | 'stopped' | 'error' = 'stopped';
+    if (online) {
       state = 'running';
-    } else if (errorSummary) {
+    } else if (configured && errorSummary) {
       state = 'error';
     }
     return { id, state, ...(errorSummary ? { errorSummary } : {}) };

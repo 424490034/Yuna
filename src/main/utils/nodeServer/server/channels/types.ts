@@ -114,9 +114,11 @@ export interface ChannelConfig {
   verification_token?: string;
   // info 飞书域名（feishu / lark）
   domain?: 'feishu' | 'lark';
-  // info 微信 Token 路径
-  token_path?: string;
-  // info QQ App ID
+  // info 微信服务地址（扫码登录换取的服务端点）
+  base_url?: string;
+  // info 微信登录用户标识
+  ilink_user_id?: string;
+  // info QQ Client Secret
   client_secret?: string;
   // info Slack Bot Token
   app_token?: string;
@@ -306,22 +308,26 @@ export const FEISHU_CAPABILITY: ChannelCapability = {
 
 // info 微信能力声明
 export const WECHAT_CAPABILITY: ChannelCapability = {
-  supportsImage: true,
+  // info 媒体为 CDN 密文，需按 encrypt_query_param 下载并 AES 解密后才能读取，
+  // info 当前未实现解密链路，故不声称支持图片入站，避免向模型投递不可用 URL
+  supportsImage: false,
   supportsImageOutput: false,
   supportsStreaming: false,
   maxMessageLength: 2048,
   supportsMarkdown: false,
   supportsToolApproval: false,
+  // info 同样受密文限制，文件仅以文件名线索形式透出
   supportsFile: false,
   rateLimitPerSecond: 1,
   streamThrottleMs: 3000,
 };
 
 // info QQ 能力声明
+// info update() 未实现消息编辑（被动回复窗口内也不支持改写已发消息），故不支持流式
 export const QQ_CAPABILITY: ChannelCapability = {
   supportsImage: true,
   supportsImageOutput: true,
-  supportsStreaming: true,
+  supportsStreaming: false,
   maxMessageLength: 4000,
   supportsMarkdown: true,
   supportsToolApproval: false,
@@ -375,7 +381,7 @@ export const CHANNEL_META: Record<
   },
   wechat: {
     name: '微信',
-    description: '通过微信公众号接入 AI 对话',
+    description: '通过微信机器人扫码接入 AI 对话',
     icon: '💚',
   },
   qq: { name: 'QQ', description: '通过 QQ 机器人接入 AI 对话', icon: '💬' },
@@ -472,12 +478,14 @@ const FeishuChannelConfigSchema = z.object({
   custom: z.record(z.string(), z.string()).optional(),
 });
 
-// info 微信渠道配置 schema
+// info 微信渠道配置 schema（扫码登录型：bot_token 由扫码换取）
 const WechatChannelConfigSchema = z.object({
   channelType: z.literal('wechat'),
   accountId: z.string().min(1, '账号 ID 不能为空'),
   name: z.string().optional(),
-  token_path: z.string().min(1, 'Token 路径不能为空'),
+  bot_token: z.string().min(1, 'Bot Token 不能为空'),
+  base_url: z.string().min(1, '服务地址不能为空'),
+  ilink_user_id: z.string().optional(),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
   enabled: z.boolean().default(true),

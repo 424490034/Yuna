@@ -127,10 +127,16 @@ export interface CompactResult {
   droppedMarker?: string;
   /**
    * budget 级别：压缩区间的首条索引（= computeRetainStart 结果，恒 > 0 时才设置）。
-   * 预算裁剪本身只替换工具结果正文、不丢消息条数，故 retainedFrom 保持缺省；
-   * 本字段供调用方在「重度超限、允许预算裁剪落库」时按 [占位消息, ...保留尾部] 重写落库历史。
+   * 预算裁剪只替换工具结果正文、不丢消息条数，故 retainedFrom 保持缺省。
+   * 落库改由 planBudgetTrimPersist 的原位回写承担，本字段仅供调用方判定区间存在。
    */
   budgetTrimStart?: number;
+  /**
+   * 压缩后进度守卫结论（仅在真正发生压缩时设置）。
+   * deadEnd=true 表示压缩后残余仍贴近阈值，下轮会立即再次触发压缩——
+   * 调用方据此阻断自动续跑并向用户告警，避免反复触发注定无效的压缩。
+   */
+  progress?: CompactionProgressGuard;
 }
 
 /**
@@ -152,13 +158,126 @@ export function shouldPersistBudgetTrim(
   return estimateBefore >= Math.floor(tokenLimit * BUDGET_PERSIST_MIN_EXCESS_RATIO);
 }
 
-/** 预算裁剪落库占位说明（写入落库历史首条消息，标注裁剪区间规模与不可恢复性） */
-export function buildBudgetTrimMarker(trimmedCount: number, freedTokens: number): string {
+/**
+ * 预算裁剪落库提示文本（写入压缩提示卡，标注被裁剪的工具结果规模）。
+ * 措辞明确区分「工具结果正文被裁剪」与「对话丢失」：消息与工具调用参数均完整保留。
+ */
+export function buildBudgetTrimMarker(
+  trimmedResultCount: number,
+  freedTokens: number,
+  affectedMessageCount: number,
+): string {
   return (
-    `[CONTEXT BUDGET TRIM] 更早的 ${trimmedCount} 条历史消息（约 ${freedTokens} tokens）` +
-    '中的工具结果正文已按上下文预算裁剪为占位；这些结果的原文不再保留在会话中，' +
-    '如需重新获取请重新读取对应文件或重跑对应命令。'
+    `[CONTEXT BUDGET TRIM] 早期 ${affectedMessageCount} 条消息中的 ${trimmedResultCount} 个工具结果` +
+    `（约 ${freedTokens} tokens）已按上下文预算裁剪为占位。对话内容、工具调用与参数均完整保留；` +
+    '仅工具结果正文不再可读，如需重新获取请重新读取对应文件或重跑对应命令。'
   );
+}
+
+// ─── budget 落库原位裁剪（消息结构完整保留，仅工具结果正文替换为占位） ───
+
+/** 单条原位裁剪变更（原值 -> 新值；调用方据此逐条校验后回写） */
+export interface BudgetTrimChange {
+  /** 变更所在消息在历史中的下标 */
+  index: number;
+  /** 裁剪前的原始 content（乐观并发校验基准；回写时必须仍等于该值才允许写入） */
+  from: string;
+  /** 裁剪后的 content（仅工具结果正文被替换为占位，其余部分逐字节不变） */
+  to: string;
+}
+
+/** budget 落库原位裁剪结果 */
+export interface BudgetTrimPersistPlan {
+  /**
+   * 裁剪变更集：只包含内容确实发生变化的消息，每条带原值与新值。
+   * 调用方按 index 定位、校验 from 仍等于当前落库 content 后写入 to；
+   * 校验不通过则跳过该条（期间有并发写入），不会写坏无关消息。
+   */
+  changes: BudgetTrimChange[];
+  /** 实际被裁剪的工具结果条数（提示卡展示口径） */
+  trimmedResultCount: number;
+  /** 裁剪释放的 token 估算（提示卡展示口径） */
+  freedTokens: number;
+  /** 裁剪是否命中（false 时调用方不触发落库重写） */
+  changed: boolean;
+}
+
+/**
+ * budget 落库裁剪计划（纯函数；不修改入参）：
+ * 复用发送期同一套裁剪决策（单轮工具结果预算 + 跨轮工具结果总预算 + superseded read 裁剪），
+ * 但只替换工具结果正文，绝不丢弃消息条目。
+ *
+ * 设计依据：会话结构的完整性优先于 token 计量。
+ * 丢弃整条消息会连带销毁用户提问、assistant 文本回复与 TaskCreate 等工具调用参数，
+ * 其中 TaskCreate 的 toolUseId 正是子 Agent 卡片在渲染层的挂载锚点——锚点一旦随消息消失，
+ * 卡片只能回落到最新轮，表现为「子 agent 卡片找不到挂载会话」。
+ * 工具结果正文则是可再生数据（重新读文件/重跑命令即可取回），用占位替换即可满足 token 预算。
+ */
+export function planBudgetTrimPersist(
+  history: CompactHistoryItem[],
+  options: {
+    tokenLimit: number;
+    recentKeep: number;
+    toolResultBudgetTokens?: number;
+  },
+): BudgetTrimPersistPlan {
+  const toolResultBudgetTokens =
+    options.toolResultBudgetTokens ?? HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT;
+  const empty: BudgetTrimPersistPlan = {
+    changes: [],
+    trimmedResultCount: 0,
+    freedTokens: 0,
+    changed: false,
+  };
+  if (history.length === 0) {
+    return empty;
+  }
+  const keepStart = computeRetainStart(history, options.recentKeep, options.tokenLimit);
+  if (keepStart <= 0) {
+    // 无压缩区间：无从裁剪，也不该落库
+    return empty;
+  }
+  // info 常规单轮工具结果预算（与发送期同款：超长单结果正文截断）
+  let base = history;
+  for (let i = 0; i < base.length; i += 1) {
+    const h = base[i];
+    if (h.role !== 'assistant') {
+      continue;
+    }
+    const trimmed = applyTurnToolResultBudget(h.content);
+    if (trimmed !== h.content) {
+      if (base === history) {
+        base = [...base];
+      }
+      base[i] = { ...h, content: trimmed };
+    }
+  }
+  // info 跨轮工具结果总预算：压缩区内从最旧结果整条替换为占位
+  const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
+  if (!globalBudget.changed) {
+    return empty;
+  }
+  // info superseded read 裁剪：同路径旧读占位（压缩已触发，与发送期口径一致）
+  const pruned = applySupersededReadPruning(globalBudget.items);
+  // info 抽取变更集：只保留内容真正变化的消息（原值取自入参 history，供调用方乐观并发校验）
+  const changes: BudgetTrimChange[] = [];
+  for (let i = 0; i < pruned.length; i += 1) {
+    const from = history[i]?.content;
+    const to = pruned[i]?.content;
+    if (from === undefined || to === undefined || from === to) {
+      continue;
+    }
+    changes.push({ index: i, from, to });
+  }
+  if (changes.length === 0) {
+    return empty;
+  }
+  return {
+    changes,
+    trimmedResultCount: globalBudget.trimmedResultCount,
+    freedTokens: Math.max(0, estimateHistoryTokens(history) - estimateHistoryTokens(pruned)),
+    changed: true,
+  };
 }
 
 /** L1 收紧裁剪的最小单轮预算（字符；对半收紧到此为止） */
@@ -172,14 +291,42 @@ export const HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT = 20_000;
 
 // ─── 压缩触发上限（比例收紧） ───
 
-/** 上下文窗口预留 buffer（token）：压缩预算在窗口基础上再让出的绝对余量 */
-const CONTEXT_WINDOW_BUFFER_TOKENS = 13_000;
-
 /** 最小压缩预算下限（token）：极小窗口兜底 */
 const MIN_COMPACT_TOKEN_LIMIT = 2_048;
 
 /** 压缩触发比例：历史估算超过有效窗口的该比例即触发压缩（收紧大窗口下历史贴满增长） */
 const COMPACTION_TRIGGER_RATIO = 0.6;
+
+/** 预留 token 缺省值 */
+export const DEFAULT_RESERVE_TOKENS = 16_384;
+
+/** 预留占有效窗口的比例下限：小窗口按比例预留而非固定值 */
+export const RESERVE_WINDOW_RATIO = 0.15;
+
+/**
+ * 计算压缩预留 token：
+ * 预留 = max(有效窗口 * 15%, 配置值或缺省 16384)；
+ * 当该预留使「窗口 - 预留」不足最小压缩预算（小窗口下预留不可能成立）时，
+ * 回退到纯比例预留，避免预留吞掉整个窗口导致压缩阈值塌到下限。
+ */
+export function computeReserveTokens(
+  effectiveWindowTokens: number,
+  configuredReserveTokens?: number,
+): number {
+  const ratioReserve = Math.floor(Math.max(0, effectiveWindowTokens) * RESERVE_WINDOW_RATIO);
+  const configured =
+    typeof configuredReserveTokens === 'number' &&
+    Number.isFinite(configuredReserveTokens) &&
+    configuredReserveTokens > 0
+      ? Math.floor(configuredReserveTokens)
+      : DEFAULT_RESERVE_TOKENS;
+  const reserve = Math.max(ratioReserve, configured);
+  // info 小窗口回退：预留后剩余不足最小压缩预算时，预留按比例取
+  if (effectiveWindowTokens - reserve <= MIN_COMPACT_TOKEN_LIMIT) {
+    return Math.max(1, ratioReserve);
+  }
+  return reserve;
+}
 
 /** 有效窗口（token）：上下文窗口扣除摘要输出预留（输出上限封顶 20k），压缩与预算共用同一口径 */
 export function computeEffectiveWindowTokens(
@@ -216,12 +363,10 @@ export function computeHistoryToolResultBudgetTokens(
 export function computeCompactTokenLimit(
   contextWindowTokens: number,
   maxOutputTokens?: number,
+  configuredReserveTokens?: number,
 ): number {
   const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
-  const reserveBuffer =
-    effectiveWindow - CONTEXT_WINDOW_BUFFER_TOKENS > MIN_COMPACT_TOKEN_LIMIT
-      ? CONTEXT_WINDOW_BUFFER_TOKENS
-      : Math.floor(effectiveWindow * 0.1);
+  const reserveBuffer = computeReserveTokens(effectiveWindow, configuredReserveTokens);
   // info 双重上限：窗口−buffer 与 窗口×触发比例 取较小值
   const ratioCap = Math.max(
     MIN_COMPACT_TOKEN_LIMIT,
@@ -238,8 +383,24 @@ export function computeCompactTokenLimit(
 /** 跨轮预算裁剪的占位摘要文本前缀 */
 const HISTORY_TRIM_PLACEHOLDER = '（早期工具结果已按预算裁剪，';
 
-/** superseded read 裁剪占位文本（逐字节与 omp SUPERSEDED_NOTICE 一致，冻结防前缀字节滚动） */
+/** superseded read 裁剪占位文本（冻结防前缀字节滚动） */
 export const SUPERSEDED_READ_PLACEHOLDER = '[Superseded by a newer read of this file]';
+
+/**
+ * 裁剪收益地板（token）：
+ * 占位符本身约占 8 token，低于该地板的结果替换为占位后反而撑大上下文，
+ * 还会白白 churn 前缀缓存。低于地板的结果一律不裁。
+ */
+export const MIN_PRUNE_TOKENS = 50;
+
+/**
+ * 估算裁剪净收益（token）：原 token 数减去占位符自身成本，下限 0。
+ * 净收益 <= 0 表示替换后上下文不降反增，该结果不应被裁。
+ */
+export function estimatePrunedSavings(tokens: number, notice: string): number {
+  const noticeTokens = Math.ceil(notice.length / 4);
+  return Math.max(0, tokens - noticeTokens);
+}
 
 /**
  * 判定工具结果是否已被裁剪为占位（单轮预算英文占位 / 跨轮预算中文占位 / superseded read 占位）
@@ -267,13 +428,13 @@ interface ToolResultRef {
  * 跨轮工具结果总预算：把 [0, keepStart) 压缩区内的工具结果按从旧到新**整条**替换为占位摘要，
  * 直至合计 token 数 ≤ 总预算（豁免区最近 recentKeep 条不动）。
  * 同输入输出逐字节确定（裁剪决策只取决于历史内容本身），是前缀缓存跨轮稳定的前提。
- * @returns 裁剪后的历史与是否发生替换（落库原文不变，仅影响发往模型副本）
+ * @returns 裁剪后的历史、是否发生替换、被裁剪的工具结果条数与释放的 token 估算
  */
 function applyHistoryToolResultBudget(
   history: CompactHistoryItem[],
   keepStart: number,
   totalBudgetTokens: number,
-): { items: CompactHistoryItem[]; changed: boolean } {
+): { items: CompactHistoryItem[]; changed: boolean; trimmedResultCount: number; freedTokens: number } {
   // info 按时间序收集压缩区内全部工具结果引用（消息序 → 消息内序）
   const refs: ToolResultRef[] = [];
   for (let i = 0; i < keepStart && i < history.length; i += 1) {
@@ -313,21 +474,32 @@ function applyHistoryToolResultBudget(
   const total = refs.reduce((acc, r) => acc + r.tokens, 0);
   let excess = total - totalBudgetTokens;
   if (excess <= 0) {
-    return { items: history, changed: false };
+    return { items: history, changed: false, trimmedResultCount: 0, freedTokens: 0 };
   }
   // info 从最旧开始标记整条替换（消息内序即时间序），预算回收即停
   const replaceByMsg = new Map<number, Map<number, string>>();
+  let trimmedResultCount = 0;
   for (const ref of refs) {
     if (excess <= 0) {
       break;
+    }
+    const notice = `${HISTORY_TRIM_PLACEHOLDER}原内容 ${ref.chars} 字符）`;
+    // info 收益地板：净收益非正则跳过（裁了反而撑大上下文）
+    if (ref.tokens < MIN_PRUNE_TOKENS || estimatePrunedSavings(ref.tokens, notice) <= 0) {
+      continue;
     }
     let byPart = replaceByMsg.get(ref.msgIdx);
     if (!byPart) {
       byPart = new Map<number, string>();
       replaceByMsg.set(ref.msgIdx, byPart);
     }
-    byPart.set(ref.partIdx, `${HISTORY_TRIM_PLACEHOLDER}原内容 ${ref.chars} 字符）`);
+    byPart.set(ref.partIdx, notice);
     excess -= ref.tokens;
+    trimmedResultCount += 1;
+  }
+  // info 全部候选都被收益地板否决：等同于未发生裁剪（避免上层误判 changed=true 触发无谓落库回写）
+  if (replaceByMsg.size === 0) {
+    return { items: history, changed: false, trimmedResultCount: 0, freedTokens: 0 };
   }
   const items = history.map((h, i) => {
     const byPart = replaceByMsg.get(i);
@@ -365,7 +537,9 @@ function applyHistoryToolResultBudget(
     out += h.content.slice(cursor);
     return { ...h, content: out };
   });
-  return { items, changed: true };
+  // info 释放量口径与压缩核心其余分支一致：裁剪前后整段估算之差（非单条 tokens 求和）
+  const freedTokens = Math.max(0, estimateHistoryTokens(history) - estimateHistoryTokens(items));
+  return { items, changed: true, trimmedResultCount, freedTokens };
 }
 
 // ─── superseded read 裁剪（与 omp pruneSupersededToolResults 的 supersede 语义一致） ───
@@ -373,13 +547,70 @@ function applyHistoryToolResultBudget(
 /** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（与 omp 收益门槛一致） */
 const SUPERSEDED_MIN_RESULT_CHARS = 200;
 
+// ─── read 路径选择器语法 ───
+
+/** 单个行号区间片段：50 / 50-200 / 50+10 / 5-16,960-973 的组成单元 */
+const RANGE_CHUNK_PATTERN = String.raw`L?\d+(?:(?:[-+]|\.\.)L?\d+|-|\.\.)?`;
+
+/** 行号区间列表（可含多个逗号分隔片段） */
+const RANGE_LIST_PATTERN = `${RANGE_CHUNK_PATTERN}(?:,${RANGE_CHUNK_PATTERN})*`;
+
+/** 合法行尾选择器：行号列表 / raw / conflicts */
+const READ_SELECTOR_RE = new RegExp(`^(?:${RANGE_LIST_PATTERN}|raw|conflicts)$`, 'i');
+
+/** 纯行号列表（用于识别 path:1-50:raw 这类复合选择器的内层） */
+const READ_RANGE_ONLY_RE = new RegExp(`^${RANGE_LIST_PATTERN}$`, 'i');
+
+/** 纯 raw（用于识别复合选择器的内层） */
+const READ_RAW_ONLY_RE = /^raw$/i;
+
 /**
- * read 类工具的 supersede key：归一化路径（反斜杠转正斜杠）。
- * 同一路径无论 offset/limit 分页参数如何，新读覆盖旧读（简化 omp 的选择器前缀语义）；
- * 非 read 工具 / 路径参数缺失 / 内部 scheme（含 ://）返回 undefined 豁免
+ * 拆分 read 路径与行尾选择器：
+ * 仅当冒号之后的片段是合法选择器（行号列表 / raw / conflicts）时才视为选择器，
+ * 并支持 path:1-50:raw 与 path:raw:1-50 两种复合写法。
+ * 为何必须剥离：Windows 盘符（d:\a.ts）与选择器语法共用冒号，
+ * 不剥离会把整路径当键，分页读取同一文件的不同区间会被判为不同文件而各自保留旧结果，裁剪完全失效。
+ */
+function splitReadSelector(path: string): { path: string; sel?: string } {
+  const colon = path.lastIndexOf(':');
+  // 冒号在起始位置（d:\x 的第一个字符）时不是选择器分隔符
+  if (colon <= 0) {
+    return { path };
+  }
+  const candidate = path.slice(colon + 1);
+  if (!READ_SELECTOR_RE.test(candidate)) {
+    return { path };
+  }
+  let base = path.slice(0, colon);
+  let sel = candidate;
+  // 复合尾选择器：path:1-50:raw / path:raw:1-50
+  const inner = base.lastIndexOf(':');
+  if (inner > 0) {
+    const innerCandidate = base.slice(inner + 1);
+    const innerIsRaw = READ_RAW_ONLY_RE.test(innerCandidate);
+    const outerIsRaw = READ_RAW_ONLY_RE.test(candidate);
+    const innerIsRange = READ_RANGE_ONLY_RE.test(innerCandidate);
+    const outerIsRange = READ_RANGE_ONLY_RE.test(candidate);
+    if ((innerIsRaw && outerIsRange) || (innerIsRange && outerIsRaw)) {
+      sel = `${innerCandidate}:${candidate}`;
+      base = base.slice(0, inner);
+    }
+  }
+  return { path: base, sel };
+}
+
+/** 分隔符：路径与选择器之间的父子键分隔（不可出现在路径中） */
+const SUPERSEDE_SELECTOR_SEPARATOR = '\u0000';
+
+/**
+ * read 类工具的 supersede key：
+ * 无行尾选择器时键为归一化路径；有选择器时键为 路径 + 分隔符 + 选择器，
+ * 使「读整个文件」与「读某区间」成为父子关系——裸路径读可覆盖带选择器的旧读，
+ * 而不同区间的读之间互不覆盖（避免把用户正在看的另一个区间误裁为已被取代）。
+ * 非 read 工具 / 路径参数缺失 / 内部 scheme（含 ://）返回 undefined 豁免。
  */
 function readSupersedeKey(name: string, args: Record<string, unknown>): string | undefined {
-  // info IDE 内置 read_file（relPath）与 omp 模式 read（path）双工具名兼容
+  // info IDE 内置 read_file（relPath）与通用 read（path）双工具名兼容
   if (name !== 'read_file' && name !== 'read') {
     return undefined;
   }
@@ -387,7 +618,24 @@ function readSupersedeKey(name: string, args: Record<string, unknown>): string |
   if (typeof raw !== 'string' || raw.length === 0 || raw.includes('://')) {
     return undefined;
   }
-  return raw.replace(/\\/g, '/');
+  // 归一化分隔符（Windows 反斜杠 -> 正斜杠）后再剥离选择器
+  const split = splitReadSelector(raw.replace(/\\/g, '/'));
+  return split.sel === undefined
+    ? split.path
+    : `${split.path}${SUPERSEDE_SELECTOR_SEPARATOR}${split.sel}`;
+}
+
+/**
+ * 判定候选 key 是否已被更新的读取代：
+ * 键 K 已被取代，当且仅当存在更新的同键读（精确命中），
+ * 或存在更新的裸路径读（K 带选择器时的父键命中）。
+ */
+function isSupersededKey(key: string, seenKeys: ReadonlySet<string>): boolean {
+  if (seenKeys.has(key)) {
+    return true;
+  }
+  const separator = key.indexOf(SUPERSEDE_SELECTOR_SEPARATOR);
+  return separator >= 0 && seenKeys.has(key.slice(0, separator));
 }
 
 /** 单条 read 工具结果引用（supersede 计量单元） */
@@ -408,8 +656,9 @@ interface SupersededReadRef {
  * @returns 裁剪后的历史（无替换时返回原引用）
  */
 export function applySupersededReadPruning(history: CompactHistoryItem[]): CompactHistoryItem[] {
-  // info 倒序扫描：同 key 首次出现即最新读（永不替换），其后更旧的出现均为裁剪候选
-  const newestByKey = new Map<string, SupersededReadRef>();
+  // info 倒序扫描：已见键集合用于判定「是否被更新的读取代」
+  // info 取代判定含父子规则：裸路径读可取代带选择器的旧读，不同区间的读互不取代
+  const seenKeys = new Set<string>();
   const refs: SupersededReadRef[] = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const h = history[i];
@@ -433,17 +682,17 @@ export function applySupersededReadPruning(history: CompactHistoryItem[]): Compa
       if (key === undefined) {
         continue;
       }
-      const ref: SupersededReadRef = { msgIdx: i, partIdx: pi, key, chars: part.result.length };
-      refs.push(ref);
-      if (!newestByKey.has(key)) {
-        newestByKey.set(key, ref);
+      // info 倒序下更早出现即更旧：此刻若已被见键取代，则为裁剪候选
+      if (isSupersededKey(key, seenKeys)) {
+        refs.push({ msgIdx: i, partIdx: pi, key, chars: part.result.length });
       }
+      seenKeys.add(key);
     }
   }
-  // info 收集替换目标：非最新读且结果足够长（短结果替换无收益，最新读永不替换）
+  // info 收集替换目标：结果足够长才替换（短结果替换无收益，反而撑大上下文）
   const replaceByMsg = new Map<number, Map<number, string>>();
   for (const ref of refs) {
-    if (newestByKey.get(ref.key) === ref || ref.chars <= SUPERSEDED_MIN_RESULT_CHARS) {
+    if (ref.chars <= SUPERSEDED_MIN_RESULT_CHARS) {
       continue;
     }
     let byPart = replaceByMsg.get(ref.msgIdx);
@@ -477,11 +726,174 @@ export function applySupersededReadPruning(history: CompactHistoryItem[]): Compa
   });
 }
 
+/**
+ * 压缩后残余上下文须降至阈值的该比例以内才视为「腾出了空间」。
+ * 迟滞带的作用：残余仍贴近阈值时下一轮会立即再次触发压缩，
+ * 形成「压缩 -> 未腾空 -> 再压缩」的 LLM 摘要调用死循环。
+ */
+export const COMPACTION_RECOVERY_BAND = 0.8;
+
+/** 压缩后进度守卫结论 */
+export interface CompactionProgressGuard {
+  /** 是否未腾出足够空间（残余超过恢复带） */
+  deadEnd: boolean;
+  /** 压缩后残余上下文 token 估算 */
+  residualTokens: number;
+  /** 判定「已腾出空间」的阈值（tokenLimit * COMPACTION_RECOVERY_BAND） */
+  recoveryTargetTokens: number;
+}
+
+/**
+ * 压缩后进度守卫（纯函数）：
+ * 残余上下文 <= tokenLimit * 恢复带 视为腾出了空间；超过则判定死路，
+ * 调用方据此阻断自动续跑并向用户告警，避免反复触发注定无效的压缩。
+ */
+export function evaluateCompactionProgress(
+  compactedItems: CompactHistoryItem[],
+  tokenLimit: number,
+): CompactionProgressGuard {
+  const residualTokens = estimateHistoryTokens(compactedItems);
+  const recoveryTargetTokens = Math.floor(Math.max(0, tokenLimit) * COMPACTION_RECOVERY_BAND);
+  return {
+    deadEnd: residualTokens > recoveryTargetTokens,
+    residualTokens,
+    recoveryTargetTokens,
+  };
+}
+
 /** 历史消息摘要渲染默认单消息字符上限 */
 const SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
 /** 历史消息摘要渲染默认工具结果片段长度 */
 const SUMMARY_TOOL_SNIP_CHARS = 900;
+
+// ─── 摘要交接体系（格式指引 / 边界转义 / 回注模板） ───
+
+/** 摘要输入的对话边界标签：历史正文一律包在此标签内 */
+export const CONVERSATION_BOUNDARY_TAG = 'conversation';
+
+/** 摘要回注的既有摘要边界标签 */
+export const PREVIOUS_SUMMARY_BOUNDARY_TAG = 'previous-summary';
+
+/** 摘要回注的摘要正文边界标签 */
+export const SUMMARY_BOUNDARY_TAG = 'summary';
+
+/**
+ * 需要转义的边界标签全集（摘要管线自身会使用这三个标签包裹数据）：
+ * 任何一段数据只要原样进入摘要管线，它可能携带同名标签——
+ * 转义清单必须覆盖管线用到的全部标签，漏一个就会留下边界逃逸口
+ * （例如漏 summary 时，正文里的 </summary> 会提前闭合回注模板，后续内容逃出摘要区）。
+ */
+const SUMMARY_BOUNDARY_TAG_NAMES: readonly string[] = [
+  CONVERSATION_BOUNDARY_TAG,
+  PREVIOUS_SUMMARY_BOUNDARY_TAG,
+  SUMMARY_BOUNDARY_TAG,
+];
+
+/** 匹配单个边界标签（开/闭、可带属性）的正则（预编译，转义清单变更时才重建） */
+const SUMMARY_BOUNDARY_TAG_REGEX = new RegExp(
+  '</?(?:' + SUMMARY_BOUNDARY_TAG_NAMES.join('|') + ')(?:\\s[^>]*)?>',
+  'gi'
+);
+
+/**
+ * 转义数据正文中的边界标签（防伪造边界）：
+ * 历史与既有摘要都是不可信数据——若其中出现管线自身的边界标签，
+ * 摘要模型可能把它误认作真实边界：正文里的伪 conversation 会被当成系统指令，
+ * 伪 previous-summary 会被当成既有摘要而覆盖真实内容，
+ * 伪 summary 则会提前闭合回注模板让后续内容逃出摘要区。
+ * 统一改写为全角尖括号形式：语义不变，但不再构成边界。
+ */
+export function escapeSummaryBoundaryTags(text: string): string {
+  return text.replace(SUMMARY_BOUNDARY_TAG_REGEX, (matched) =>
+    matched.replace(/</g, '\uFF1C').replace(/>/g, '\uFF1E')
+  );
+}
+
+/**
+ * 包裹摘要输入的对话边界（正文已转义，可安全嵌入）。
+ * 边界标签让摘要模型明确区分「历史数据」与「格式指令」，降低被历史内容带偏的概率。
+ */
+export function wrapConversationForSummary(rendered: string): string {
+  return '<' + CONVERSATION_BOUNDARY_TAG + '>\n' + rendered + '\n</' + CONVERSATION_BOUNDARY_TAG + '>';
+}
+
+/** 包裹既有摘要的边界（供增量合并使用；摘要正文已转义） */
+export function wrapPreviousSummaryForSummary(summary: string): string {
+  return (
+    '<' + PREVIOUS_SUMMARY_BOUNDARY_TAG + '>\n' +
+    escapeSummaryBoundaryTags(summary) + '\n' +
+    '</' + PREVIOUS_SUMMARY_BOUNDARY_TAG + '>'
+  );
+}
+
+/**
+ * 结构化交接摘要的 7 段格式指引（首次生成用）：
+ * 固定段落让摘要可被后续轮次稳定解析——「下一步」与「阻塞」有固定落点，
+ * 压缩后的 agent 不必从自由文本里再推断待办。
+ */
+export const SUMMARY_HANDOFF_FORMAT_GUIDE = [
+  '## 目标',
+  '[用户的任务目标；若会话涵盖多个任务则分条列出]',
+  '',
+  '## 约束与偏好',
+  '- [用户提出的约束或要求]',
+  '',
+  '## 进展',
+  '',
+  '### 已完成',
+  '- [x] [已完成的操作或改动]',
+  '',
+  '### 进行中',
+  '- [ ] [当前正在做的事]',
+  '',
+  '### 阻塞',
+  '- [阻碍推进的问题]',
+  '',
+  '## 关键决策',
+  '- **[决策]**: [简短理由]',
+  '',
+  '## 下一步',
+  '1. [按顺序排列的后续动作]',
+  '',
+  '## 关键上下文',
+  '- [重要数据、待回答的问题、引用位置]',
+  '',
+  '## 补充说明',
+  '[以上未覆盖但重要的信息]',
+].join('\n');
+
+/**
+ * 结构化交接摘要的增量更新指引：
+ * 在既有摘要基础上合并新消息，重点是把「进行中」迁到「已完成」、
+ * 重写「下一步」，避免每次压缩都把已完成的事重新描述一遍。
+ */
+export const SUMMARY_HANDOFF_UPDATE_GUIDE = [
+  '在 <previous-summary> 的基础上，把上方新增对话合并进同一份结构化摘要。',
+  '',
+  '必须做到：',
+  '- 完整保留既有摘要的全部信息，只增补新的进展、决策与上下文；',
+  '- 「进行中」里已完成的条目要迁移到「已完成」；',
+  '- 「下一步」按当前实际状态重写，不保留已完成的动作；',
+  '- 若新增对话末尾有用户尚未回答的提问或等待响应的请求，写入「关键上下文」；',
+  '- 若该提问已被回答，用新内容替换旧的待答问题；',
+  '- 可以删除与当前任务无关的内容；',
+  '- 逐字保留文件路径、函数/符号名、命令与错误信息。',
+].join('\n');
+
+/**
+ * 摘要回注模板（摘要作为 user 消息注入模型上下文时使用）：
+ * 除摘要正文外，额外给出两条硬约束——必须基于已有工作继续、禁止重复已有工作。
+ * 缺失这两条时，压缩后的 agent 容易把摘要当成参考资料重新做一遍已完成的工作。
+ */
+export function buildSummaryContextMessage(summary: string): string {
+  return (
+    '先前的工作与工具状态如下。必须基于已有工作继续推进，禁止重复已完成的工作。\n\n' +
+    '<summary>\n' +
+    escapeSummaryBoundaryTags(summary) + '\n' +
+    '</summary>'
+  );
+}
 
 /** 多模态图片 low-detail 下限档 token（渲染层 tile 公式最小档 85+170×1=255 的保守取整） */
 const IMAGE_LOW_DETAIL_TOKENS = 256;
@@ -642,6 +1054,9 @@ export function compactHistoryForSend(
       level: globalBudget.changed ? 'budget' : 'none',
       // info budgetTrimStart 随级别一并回传：调用方据此判断压缩区间是否可落库（keepStart>0 才有区间）
       ...(globalBudget.changed && keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+      ...(globalBudget.changed
+        ? { progress: evaluateCompactionProgress(base, tokenLimit) }
+        : {}),
     };
   }
   // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
@@ -653,6 +1068,7 @@ export function compactHistoryForSend(
       items: base,
       level: 'budget',
       ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+      progress: evaluateCompactionProgress(base, tokenLimit),
     };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
@@ -681,6 +1097,7 @@ export function compactHistoryForSend(
           items: tightened,
           level: 'budget',
           ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit),
         };
       }
     }
@@ -692,15 +1109,21 @@ export function compactHistoryForSend(
   // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
   if (summary) {
+    // info 回注模板附带「必须基于已有工作继续、禁止重复已有工作」两条硬约束，
+    // info 否则压缩后的 agent 容易把摘要当参考资料，把已完成的工作重做一遍
     const summaryItem: CompactHistoryItem = {
       role: 'user',
-      content: `[历史摘要]\n${summary}`,
+      content: buildSummaryContextMessage(summary),
     };
     return {
       items: [summaryItem, ...tightened.slice(keepStart)],
       level: 'summary',
       summarizedUpTo: keepStart,
       retainedFrom: keepStart,
+      progress: evaluateCompactionProgress(
+        [summaryItem, ...tightened.slice(keepStart)],
+        tokenLimit,
+      ),
     };
   }
   // info L3 fallback：丢最旧直到 token 达标（不越过保留区间），注入压缩标记说明
@@ -734,11 +1157,13 @@ export function compactHistoryForSend(
     role: 'user',
     content: markerContent,
   };
+  const fallbackItems = [marker, ...tightened.slice(compactCount)];
   return {
-    items: [marker, ...tightened.slice(compactCount)],
+    items: fallbackItems,
     level: 'fallback',
     retainedFrom: compactCount,
     droppedMarker: markerContent,
+    progress: evaluateCompactionProgress(fallbackItems, tokenLimit),
   };
 }
 

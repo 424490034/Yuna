@@ -107,6 +107,47 @@ async function parseSkillFromDir(
  * 提示词覆盖变更联动已下沉至 agentBehaviorSettingsCore（设置面板与公共路由共用）
  */
 
+/** Bots 面板可绑定 Agent 项 */
+type BotAgentOption = {
+  /** Agent id（写入渠道 agentId，运行时据此加载人设/工具/MCP/权限档位） */
+  id: string;
+  /** 展示名称（缺省回退 id） */
+  name: string;
+  /** 权限档位（面板提示该 Agent 在无头会话下的安全档位） */
+  permissionMode: string;
+};
+
+/**
+ * 列出可绑定的 Agent。
+ * 数据源为子智能体注册中心（预置 + 自定义），与渠道运行时读取人设的来源一致；
+ * 存储不可用时返回空列表，面板下拉退化为「不绑定」而非报错。
+ */
+async function listBotAgents(): Promise<{
+  ok: boolean;
+  agents: BotAgentOption[];
+  message?: string;
+}> {
+  try {
+    const { getSubagentRegistry } = await import(
+      '../../../aiRuntime/agents/subagents/SubagentRegistry'
+    );
+    const registry = getSubagentRegistry();
+    await registry.load();
+    const agents = registry.listAll().map((item) => ({
+      id: item.id,
+      name: (item.name ?? '').trim() || item.id,
+      permissionMode: item.permissionMode ?? 'default',
+    }));
+    return { ok: true, agents };
+  } catch (err) {
+    return {
+      ok: false,
+      agents: [],
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 /** /ide/settings-actions/rpc 入口 */
 export default async function (props: Props): Promise<IdeSettingsActionsResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -186,6 +227,37 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
     case 'settings:botChannelStatus': {
       const { botChannelStatus } = await import('./botChannelsBridgeRpc');
       return botChannelStatus(payload);
+    }
+
+    // info Bots 面板 Agent 下拉数据源：列出可绑定的 Agent（id / 名称 / 权限档位）
+    case 'settings:listBotAgents': {
+      return listBotAgents();
+    }
+
+    // info 微信机器人扫码登录四通道（实现在 wechatBotRpc.ts）
+    case 'settings:wechatBotStartScan': {
+      const { startScan } = await import('./wechatBotRpc');
+      return startScan(payload);
+    }
+    case 'settings:wechatBotPollStatus': {
+      const { pollStatus } = await import('./wechatBotRpc');
+      return pollStatus(payload);
+    }
+    case 'settings:wechatBotSubmitVerifyCode': {
+      const { submitVerifyCode } = await import('./wechatBotRpc');
+      return submitVerifyCode(payload);
+    }
+    case 'settings:wechatBotCancelScan': {
+      const { cancelScan } = await import('./wechatBotRpc');
+      return cancelScan(payload);
+    }
+    case 'settings:wechatBotDisconnect': {
+      const { disconnect } = await import('./wechatBotRpc');
+      return disconnect(payload);
+    }
+    case 'settings:wechatBotListAccounts': {
+      const { listAccounts } = await import('./wechatBotRpc');
+      return listAccounts();
     }
 
     // info 项目级 agent 配置读取（.yuna/agent.json）：解析走纯核心；损坏文件改名隔离（.corrupt-<ts>.bak）防反复解析失败

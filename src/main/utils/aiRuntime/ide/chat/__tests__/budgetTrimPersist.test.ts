@@ -85,6 +85,20 @@ function toolMsg(body: string, seq: number): { role: 'assistant'; content: strin
   };
 }
 
+/** 按裁剪变更集模拟落库回写（乐观并发校验后逐条应用） */
+function applyPlan<
+  T extends { content: string },
+>(history: readonly T[], plan: { changes: Array<{ index: number; from: string; to: string }> }): T[] {
+  const merged = [...history];
+  for (const change of plan.changes) {
+    const current = merged[change.index];
+    if (current && current.content === change.from) {
+      merged[change.index] = { ...current, content: change.to };
+    }
+  }
+  return merged;
+}
+
 /** 摘要调用用的最小 runtime config（测试路径不应真正发起 LLM 请求） */
 const summaryConfig: AIAssistantRuntimeConfig = {
   providerKey: 'test',
@@ -154,14 +168,109 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     );
 
     expect(compacted.level).toBe('budget');
-    // info 落库三要素齐备：否则 onCompactedHistory 不触发，计量条永不收缩
-    expect(compacted.retainedFrom).toBeDefined();
-    expect(compacted.retainedFrom!).toBeGreaterThan(0);
-    expect(compacted.retainedFrom!).toBeLessThan(history.length);
-    expect(compacted.droppedMarker).toBeDefined();
-    expect(compacted.droppedMarker).toContain('不再保留');
+    // info 落库要素齐备：否则 onCompactedHistory 不触发，计量条永不收缩
+    // info budget 走原位裁剪计划而非 retainedFrom（丢条会销毁用户消息与子 Agent 锚点）
+    expect(compacted.retainedFrom).toBeUndefined();
+    expect(compacted.budgetTrimPlan).toBeDefined();
+    expect(compacted.budgetTrimPlan!.trimmedResultCount).toBeGreaterThan(0);
     // info 落库后计量必须真实收缩到阈值以下（否则 UI 仍虚高）
     expect(estimateHistoryTokens(compacted.items)).toBeLessThanOrEqual(tokenLimit);
+  });
+
+  it('budget 落库计划与入参等长：消息条数与 role 序列完整保留（历史对话不丢）', async () => {
+    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
+    const history = historyWithBigToolResults(30);
+    const compacted = await compactHistoryForModelSend(
+      history,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+    );
+    const plan = compacted.budgetTrimPlan;
+    expect(plan).toBeDefined();
+    const persisted = applyPlan(history, plan!);
+    // info 核心不变量：与入参等长——原实现按 retainedFrom 丢条，会连带销毁用户消息与 assistant 文本
+    expect(persisted.length).toBe(history.length);
+    expect(persisted.map((m) => m.role)).toEqual(history.map((m) => m.role));
+  });
+
+  it('budget 落库保留用户消息正文与 assistant 文本（仅工具结果被占位替换）', async () => {
+    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
+    const history = historyWithBigToolResults(30);
+    const compacted = await compactHistoryForModelSend(
+      history,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+    );
+    const persisted = applyPlan(history, compacted.budgetTrimPlan!);
+    const originalUserTexts = history.filter((m) => m.role === 'user').map((m) => m.content);
+    const persistedUserTexts = persisted.filter((m) => m.role === 'user').map((m) => m.content);
+    // info 用户提问必须逐条原样留存
+    expect(persistedUserTexts).toEqual(originalUserTexts);
+    // info assistant 的文本 part 必须留存（只有工具结果正文被裁）
+    const textOf = (raw: string): string => {
+      // info 尾部 assistant 可能是纯文本（非结构化包络），按原文比较
+      if (!raw.trimStart().startsWith('{')) {
+        return raw;
+      }
+      const parsed = JSON.parse(raw) as {
+        parts: Array<{ type: string; text?: string; result?: string }>;
+      };
+      return parsed.parts
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text ?? '')
+        .join('');
+    };
+    const originalTexts = history.filter((m) => m.role === 'assistant').map((m) => textOf(m.content));
+    const persistedTexts = persisted.filter((m) => m.role === 'assistant').map((m) => textOf(m.content));
+    expect(persistedTexts).toEqual(originalTexts);
+  });
+
+  it('budget 落库保留 TaskCreate 工具块：子 Agent 卡片锚点 toolUseId 不丢', async () => {
+    const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
+    // info 在压缩区间内插入一条 TaskCreate 消息（原消息会被整条丢弃的场景）
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: '任务开始' },
+      ...Array.from({ length: 20 }, (_, i) => toolMsg('r'.repeat(TOOL_BODY_CHARS), i + 1)),
+      {
+        role: 'assistant',
+        content: JSON.stringify({
+          _asyncAssistant: 1,
+          v: 1,
+          parts: [
+            { type: 'text', text: '派发子任务' },
+            {
+              type: 'tool',
+              toolUseId: 'call-task-anchor',
+              name: 'TaskCreate',
+              args: { prompt: '子任务' },
+              success: true,
+              result: 'ta-1',
+            },
+          ],
+        }),
+      },
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: '好的' },
+      { role: 'assistant', content: '已完成' },
+    ];
+    const compacted = await compactHistoryForModelSend(
+      history,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+    );
+    const persisted = applyPlan(history, compacted.budgetTrimPlan!);
+    // info 锚点 id 必须仍能在落库后的历史中解析出来（否则卡片回落到最新轮）
+    const anchorSurvived = persisted.some((m) => m.content.includes('call-task-anchor'));
+    expect(anchorSurvived).toBe(true);
   });
 
   it('轻度超限（<1.5 倍阈值）不落库 budget：不回传 retainedFrom（保原文，走 LLM 摘要）', async () => {
@@ -190,9 +299,10 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       MAX_OUTPUT,
     );
 
-    // info 未达门限：retainedFrom / droppedMarker 必须缺省 → onCompactedHistory 不触发，原文保留
+    // info 未达门限：budgetTrimPlan 必须缺省 → onCompactedHistory 不触发，原文保留
     expect(compacted.retainedFrom).toBeUndefined();
     expect(compacted.droppedMarker).toBeUndefined();
+    expect(compacted.budgetTrimPlan).toBeUndefined();
     // info level 仍为 budget：本轮确实发生了预算裁剪（发送期生效、日志可观测），仅落库被门限阻断
     expect(compacted.level).toBe('budget');
     // info 发送副本仍达标（模型请求不受影响）

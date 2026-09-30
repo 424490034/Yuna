@@ -38,6 +38,12 @@ export interface CompactionNoticeMeta {
    * 渲染层据此把卡片挂回压缩点之后，而非回落到最新轮。
    */
   anchoredTaskCallIds?: string[];
+  /**
+   * 死路告警文案（压缩后残余仍贴近阈值时设置）。
+   * 非空表示本次压缩未腾出足够空间，自动续跑已被阻断以避免压缩死循环；
+   * 渲染层据此在提示卡上给出警示。
+   */
+  deadEndWarning?: string;
 }
 
 /** 压缩摘要消息（持久化重写注入的首条消息；role 恒为 user，id 沿用 assistant 前缀约定） */

@@ -4,8 +4,13 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 
-/** 状态徽标五态 */
-export type BotChannelState = 'running' | 'stopped' | 'error' | 'unbound' | 'unknown';
+/**
+ * 状态徽标四态
+ *
+ * 绑定 Agent 与绑定模型均为可选项，未绑定时回落到渠道默认人设与全局默认模型，
+ * 不影响机器人可用性，故不设「未绑定」态（在线即为 running）。
+ */
+export type BotChannelState = 'running' | 'stopped' | 'error' | 'unknown';
 
 /** 状态查询入参项 */
 export type BotChannelStatusItem = {
