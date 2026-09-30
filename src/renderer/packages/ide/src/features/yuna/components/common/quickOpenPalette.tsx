@@ -10,6 +10,9 @@ export type ParsedQuickOpen = {
 	line?: number;
 };
 
+/** 高亮区间（与主进程 fuzzyFileSearchCore.HighlightRange 同形） */
+export type HighlightRange = { start: number; end: number };
+
 export function parseQuickOpenInput(raw: string): ParsedQuickOpen {
 	const s = raw;
 	if (s.startsWith('>')) {
@@ -61,6 +64,35 @@ function parentDir(rel: string): string {
 
 function normPath(p: string): string {
 	return p.replace(/\\/g, '/').toLowerCase();
+}
+
+/** 高亮文本：按区间切分，命中段包 <mark>（空/无命中区间时原样输出） */
+function HighlightedText({ text, ranges }: { text: string; ranges?: HighlightRange[] }) {
+	const r = ranges?.filter((h) => h.start >= 0 && h.end > h.start && h.start < text.length) ?? [];
+	if (r.length === 0) {
+		return <>{text}</>;
+	}
+	const parts: React.ReactNode[] = [];
+	let cursor = 0;
+	for (const h of r) {
+		const start = Math.min(Math.max(h.start, 0), text.length);
+		const end = Math.min(Math.max(h.end, start), text.length);
+		if (start > cursor) {
+			parts.push(text.slice(cursor, start));
+		}
+		if (end > start) {
+			parts.push(
+				<mark key={`${start}-${end}`} className="ref-quick-open-highlight">
+					{text.slice(start, end)}
+				</mark>,
+			);
+		}
+		cursor = end;
+	}
+	if (cursor < text.length) {
+		parts.push(text.slice(cursor));
+	}
+	return <>{parts}</>;
 }
 
 /** 拆分参考项目路径前缀：`rootKey::rel` → { rootKey, rel }；主项目路径返回 null（与 searchFiles 前缀约定一致） */
@@ -146,9 +178,16 @@ type ActionDef = {
 
 type NavRow =
 	| { kind: 'action'; id: string; label: string; kbd?: string; insertPrefix?: string }
-	| { kind: 'file'; path: string; recent: boolean }
+	| {
+			kind: 'file';
+			path: string;
+			recent: boolean;
+			gitChanged?: boolean;
+			labelHighlights?: HighlightRange[];
+			descriptionHighlights?: HighlightRange[];
+	  }
 	| { kind: 'folder'; path: string }
-	| { kind: 'symbol'; name: string; path: string; line: number; symKind: string };
+	| { kind: 'symbol'; name: string; path: string; line: number; symKind: string; nameHighlights?: HighlightRange[] };
 
 const MAX_FILES = 80;
 
@@ -169,10 +208,25 @@ export type QuickOpenPaletteProps = {
 	/** 打开时预填输入框（例如命令模式 `>`） */
 	initialQuery?: string;
 	/** `@` 符号模式：按名称搜索工作区导出符号（主进程索引） */
-	searchWorkspaceSymbols?: (query: string) => Promise<{ name: string; path: string; line: number; kind: string }[]>;
+	searchWorkspaceSymbols?: (query: string) => Promise<{ name: string; path: string; line: number; kind: string; highlights?: HighlightRange[] }[]>;
+	/** 文件搜索：主进程评分 top-K；缺省时回落本地全量模糊评分 */
+	searchFiles?: (query: string, gitChangedPaths: string[], limit: number, recentPaths: string[]) => Promise<FileSearchResultItem[]>;
+	/** 主进程侧透传的 git 变更相对路径（提权用） */
+	gitChangedPaths?: string[];
 	/** 参考项目名映射（rootKey → 展示名）：参考条目 description 显示项目名前缀 */
 	referenceNames?: Record<string, string>;
 	t: TFunction;
+};
+
+/** 文件搜索结果条目（与 useWorkspaceManager.WorkspaceFileSearchItem 同形） */
+export type FileSearchResultItem = {
+	path: string;
+	label: string;
+	description: string;
+	recent?: boolean;
+	gitChanged?: boolean;
+	labelHighlights?: HighlightRange[];
+	descriptionHighlights?: HighlightRange[];
 };
 
 export function QuickOpenPalette({
@@ -191,16 +245,50 @@ export function QuickOpenPalette({
 	onGoToLine,
 	initialQuery = '',
 	searchWorkspaceSymbols,
+	searchFiles,
+	gitChangedPaths = [],
 	referenceNames,
 	t,
 }: QuickOpenPaletteProps) {
 	const [query, setQuery] = useState('');
 	const [selected, setSelected] = useState(0);
-	const [symbolHits, setSymbolHits] = useState<{ name: string; path: string; line: number; kind: string }[]>([]);
+	const [symbolHits, setSymbolHits] = useState<{ name: string; path: string; line: number; kind: string; highlights?: HighlightRange[] }[]>([]);
+	const [remoteFileHits, setRemoteFileHits] = useState<FileSearchResultItem[]>([]);
+	const [fileSearchLoading, setFileSearchLoading] = useState(false);
+	const fileSearchSeqRef = useRef(0);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
 	const parsed = useMemo(() => parseQuickOpenInput(query), [query]);
+
+	/** 空查询时本地兜底：recent 优先 + 字典序（主进程返回为空时用） */
+	const localFallbackFiles = useMemo(() => {
+		const f = parsed.filter;
+		if (parsed.mode !== 'files') {
+			return [];
+		}
+		const recentSet = new Set(recentFilePaths);
+		const gitSet = new Set(gitChangedPaths.map((p) => p.replace(/\\/g, '/')));
+		const seen = new Set<string>();
+		const out: FileSearchResultItem[] = [];
+		for (const p of recentFilePaths) {
+			const norm = p.replace(/\\/g, '/');
+			if (seen.has(norm)) {
+				continue;
+			}
+			seen.add(norm);
+			out.push({ path: norm, label: fileBasename(norm), description: parentDir(norm), recent: true, gitChanged: gitSet.has(norm) });
+		}
+		for (const p of workspaceFiles) {
+			const norm = p.replace(/\\/g, '/');
+			if (seen.has(norm)) {
+				continue;
+			}
+			seen.add(norm);
+			out.push({ path: norm, label: fileBasename(norm), description: parentDir(norm), recent: recentSet.has(norm), gitChanged: gitSet.has(norm) });
+		}
+		return out.filter((i) => !f || i.path.toLowerCase().includes(f.toLowerCase()) || fileBasename(i.path).toLowerCase().includes(f.toLowerCase())).slice(0, MAX_FILES);
+	}, [parsed.mode, parsed.filter, workspaceFiles, recentFilePaths, gitChangedPaths]);
 
 	const actionsAll = useMemo((): ActionDef[] => {
 		const p = kbdPrimary();
@@ -219,33 +307,28 @@ export function QuickOpenPalette({
 		if (parsed.mode !== 'files' && parsed.mode !== 'symbol') {
 			return [];
 		}
-		const setRecent = new Set(recentFilePaths);
-		const seen = new Set<string>();
-		const scored: { path: string; recent: boolean; rank: number }[] = [];
-		const push = (path: string, recent: boolean) => {
-			if (seen.has(path) || !pathMatchesFilter(path, filter)) {
-				return;
-			}
-			seen.add(path);
-			scored.push({ path, recent, rank: rankPath(path, filter) });
-		};
-		for (const p of recentFilePaths) {
-			push(p, true);
+		// info 主进程评分结果优先（含 fuzzy 跳跃命中与高亮），空查询或主进程未返回时回落本地兜底
+		if (searchFiles && (filter || remoteFileHits.length > 0)) {
+			return remoteFileHits
+				.map((it) => ({
+					path: it.path,
+					recent: it.recent ?? false,
+					gitChanged: it.gitChanged ?? false,
+					labelHighlights: it.labelHighlights,
+					descriptionHighlights: it.descriptionHighlights,
+				}))
+				.slice(0, MAX_FILES);
 		}
-		for (const p of workspaceFiles) {
-			push(p, setRecent.has(p));
-		}
-		scored.sort((a, b) => {
-			if (a.rank !== b.rank) {
-				return a.rank - b.rank;
-			}
-			if (a.recent !== b.recent) {
-				return a.recent ? -1 : 1;
-			}
-			return a.path.localeCompare(b.path);
-		});
-		return scored.slice(0, MAX_FILES);
-	}, [parsed.mode, parsed.filter, recentFilePaths, workspaceFiles]);
+		return localFallbackFiles
+			.map((it) => ({
+				path: it.path,
+				recent: it.recent ?? false,
+				gitChanged: it.gitChanged ?? false,
+				labelHighlights: it.labelHighlights,
+				descriptionHighlights: it.descriptionHighlights,
+			}))
+			.slice(0, MAX_FILES);
+	}, [parsed.mode, parsed.filter, remoteFileHits, localFallbackFiles, searchFiles]);
 
 	const filteredFolders = useMemo(() => {
 		if (workspaceOpen || parsed.mode !== 'files') {
@@ -318,6 +401,7 @@ export function QuickOpenPalette({
 					path: s.path,
 					line: s.line,
 					symKind: s.kind,
+					nameHighlights: s.highlights,
 				});
 			}
 			return out;
@@ -331,7 +415,14 @@ export function QuickOpenPalette({
 		if (parsed.mode === 'symbol' || parsed.mode === 'files') {
 			if (workspaceOpen) {
 				for (const f of filteredFiles) {
-					out.push({ kind: 'file', path: f.path, recent: f.recent });
+					out.push({
+						kind: 'file',
+						path: f.path,
+						recent: f.recent,
+						gitChanged: f.gitChanged,
+						labelHighlights: f.labelHighlights,
+						descriptionHighlights: f.descriptionHighlights,
+					});
 				}
 			} else {
 				for (const folder of filteredFolders) {
@@ -370,6 +461,40 @@ export function QuickOpenPalette({
 		}, 200);
 		return () => window.clearTimeout(tid);
 	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchWorkspaceSymbols]);
+
+	/** 文件模式：主进程评分 top-K（防抖 + 竞态序号 + loading） */
+	useEffect(() => {
+		if (!open || parsed.mode !== 'files' || !workspaceOpen || !searchFiles) {
+			setRemoteFileHits([]);
+			setFileSearchLoading(false);
+			return;
+		}
+		const q = parsed.filter;
+		if (!q.trim()) {
+			setRemoteFileHits([]);
+			setFileSearchLoading(false);
+			return;
+		}
+		const seq = ++fileSearchSeqRef.current;
+		setFileSearchLoading(true);
+		const tid = window.setTimeout(() => {
+			void searchFiles(q, gitChangedPaths, MAX_FILES, recentFilePaths)
+				.then((items) => {
+					if (seq !== fileSearchSeqRef.current) {
+						return;
+					}
+					setRemoteFileHits(items);
+					setFileSearchLoading(false);
+				})
+				.catch(() => {
+					if (seq === fileSearchSeqRef.current) {
+						setRemoteFileHits([]);
+						setFileSearchLoading(false);
+					}
+				});
+		}, 120);
+		return () => window.clearTimeout(tid);
+	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchFiles, gitChangedPaths, recentFilePaths]);
 
 	useEffect(() => {
 		if (selected >= navRows.length) {
@@ -516,6 +641,7 @@ export function QuickOpenPalette({
 						}}
 						onKeyDown={onKeyDown}
 					/>
+					{fileSearchLoading ? <span className="ref-quick-open-loading" aria-hidden /> : null}
 				</div>
 				{topHint ? <div className="ref-quick-open-hint ref-quick-open-hint--top">{topHint}</div> : null}
 				<div className="ref-quick-open-list-wrap">
@@ -560,7 +686,7 @@ export function QuickOpenPalette({
 											</span>
 											<span className="ref-quick-open-file-text">
 												<span className="ref-quick-open-file-name">
-													{row.name}
+													<HighlightedText text={row.name} ranges={row.nameHighlights} />
 													<span className="ref-quick-open-line-suffix">
 														{' '}
 														· {row.symKind}
@@ -665,10 +791,12 @@ export function QuickOpenPalette({
 										</span>
 										<span className="ref-quick-open-file-text">
 											<span className="ref-quick-open-file-name">
-												{base}
+												<HighlightedText text={base} ranges={row.labelHighlights} />
 												{showLineHint ? <span className="ref-quick-open-line-suffix">:{parsed.line}</span> : null}
 											</span>
-											<span className="ref-quick-open-file-dir">{parent}</span>
+											<span className="ref-quick-open-file-dir">
+												<HighlightedText text={parent} ranges={row.descriptionHighlights} />
+											</span>
 										</span>
 									</button>
 									</Fragment>

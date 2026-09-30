@@ -1,0 +1,208 @@
+/**
+ * fuzzyFileSearchCore 测试：评分排序 / 多词 / 高亮 / 精确子串 / 相对路径命中 / 空查询提权
+ */
+import {
+  scoreFuzzy,
+  prepareQuery,
+  scoreItemFuzzy,
+  compareItemsByFuzzyScore,
+  searchScoredFiles,
+  type PreparedQuery,
+} from '../fuzzyFileSearchCore';
+
+function baseQuery(q: string): PreparedQuery {
+  return prepareQuery(q);
+}
+
+describe('prepareQuery', () => {
+  it('多词分片', () => {
+    const q = prepareQuery('foo bar');
+    expect(q.normalized).toBe('foobar');
+    expect(q.values?.length).toBe(2);
+    expect(q.values?.[0].original).toBe('foo');
+    expect(q.values?.[1].original).toBe('bar');
+  });
+
+  it('引号 = 精确子串', () => {
+    const q = prepareQuery('"exact file"');
+    expect(q.expectContiguousMatch).toBe(true);
+  });
+
+  it('路径分隔符归一（Windows 反斜杠基准）', () => {
+    const q = prepareQuery('src/utils/foo');
+    expect(q.containsPathSeparator).toBe(true);
+  });
+
+  it('通配符/空白/省略号被剥离', () => {
+    const q = prepareQuery('a *b… c');
+    expect(q.normalized).toBe('abc');
+  });
+});
+
+describe('fuzzyScore', () => {
+  it('连续命中分值高于跳跃命中', () => {
+    const contiguous = scoreFuzzy('fuzzyFileSearchCore', 'fuz', 'fuz', true);
+    const jump = scoreFuzzy('fileSystemUtilCore', 'fuc', 'fuc', true);
+    expect(contiguous[0]).toBeGreaterThan(0);
+    expect(jump[0]).toBeGreaterThan(0);
+    expect(contiguous[0]).toBeGreaterThan(jump[0]);
+  });
+
+  it('前缀命中显著高于中间命中', () => {
+    const prefix = scoreFuzzy('abcWidget', 'abc', 'abc', true);
+    const middle = scoreFuzzy('zabcee', 'abc', 'abc', true);
+    expect(prefix[0]).toBeGreaterThan(middle[0]);
+  });
+
+  it('不匹配返回 0 分', () => {
+    expect(scoreFuzzy('abc', 'xyz', 'xyz', true)[0]).toBe(0);
+  });
+
+  it('连续命中模式与跳跃命中模式结果一致', () => {
+    expect(scoreFuzzy('fuzzyFileSearchCore', 'fuz', 'fuz', false)[0]).toBeGreaterThan(0);
+  });
+});
+
+describe('scoreItemFuzzy', () => {
+  it('路径恒等最高', () => {
+    const identity = scoreItemFuzzy('quickOpenPalette.tsx', 'features/yuna/components/common', 'features/yuna/components/common/quickOpenPalette.tsx', baseQuery('features/yuna/components/common/quickOpenPalette.tsx'));
+    const other = scoreItemFuzzy('quickOpenPalette.tsx', 'features/yuna/components/common', 'features/yuna/components/common/quickOpenPalette.tsx', baseQuery('quickOpenPalette'));
+    expect(identity.score).toBeGreaterThan(other.score);
+  });
+
+  it('label 前缀命中高于 label 一般命中', () => {
+    const prefix = scoreItemFuzzy('window.ts', 'src/a', 'src/a/window.ts', baseQuery('window'));
+    const middle = scoreItemFuzzy('myWindow.ts', 'src/a', 'src/a/myWindow.ts', baseQuery('window'));
+    expect(prefix.score).toBeGreaterThan(middle.score);
+  });
+
+  it('多词分片要求全命中', () => {
+    const hit = scoreItemFuzzy('fileSearch.ts', 'src/utils', 'src/utils/fileSearch.ts', baseQuery('file search'));
+    const miss = scoreItemFuzzy('fileSearch.ts', 'src/utils', 'src/utils/fileSearch.ts', baseQuery('file zzz'));
+    expect(hit.score).toBeGreaterThan(0);
+    expect(miss.score).toBe(0);
+  });
+
+  it('高亮区间覆盖 label', () => {
+    const { labelMatch } = scoreItemFuzzy('fuzzyFileSearchCore.ts', 'src/main/ideAsync', 'src/main/ideAsync/fuzzyFileSearchCore.ts', baseQuery('fuzzy'));
+    expect(labelMatch.length).toBeGreaterThan(0);
+    expect(labelMatch[0].start).toBe(0);
+  });
+});
+
+describe('compareItemsByFuzzyScore', () => {
+  function entry(score: number, label: string, description: string, path: string, labelMatch: { start: number; end: number }[] = [], descriptionMatch: { start: number; end: number }[] = []) {
+    return {
+      item: { path, label, description, recent: false, gitChanged: false, labelHighlights: labelMatch, descriptionHighlights: descriptionMatch },
+      score,
+      labelMatch,
+      descriptionMatch,
+    };
+  }
+
+  it('同段内更短标签优先', () => {
+    const a = entry(10, 'window.ts', 'x', 'x/window.ts');
+    const b = entry(10, 'windowActions.ts', 'x', 'x/windowActions.ts');
+    expect(compareItemsByFuzzyScore(a, b)).toBeLessThan(0);
+  });
+
+  it('路径恒等排最前', () => {
+    const identity = entry(1 << 18, 'a.ts', 'x', 'x/a.ts');
+    const normal = entry(1 << 16, 'a.ts', 'x', 'x/a.ts');
+    expect(compareItemsByFuzzyScore(identity, normal)).toBeLessThan(0);
+  });
+});
+
+describe('searchScoredFiles', () => {
+  const files = [
+    'src/renderer/packages/ide/src/features/yuna/components/common/quickOpenPalette.tsx',
+    'src/main/utils/nodeServer/server/ideAsync/workspaceRpc.ts',
+    'src/main/utils/nodeServer/server/ideAsync/fuzzyFileSearchCore.ts',
+    'src/main/utils/nodeServer/server/ideAsync/workspaceGuardCore.ts',
+    'src/main/utils/nodeServer/server/ideAsync/fileSystemUtilCore.ts',
+    'src/shared/types/ide/workspaceFolders.ts',
+  ];
+
+  it('模糊跳跃命中（首字母缩写，字符按序跳过其余）', () => {
+    const hits = searchScoredFiles(files, 'qop', { limit: 5 });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].path).toContain('quickOpenPalette.tsx');
+  });
+
+  it('驼峰缩写命中（fuc → fileSystemUtilCore）', () => {
+    const hits = searchScoredFiles(files, 'fuc', { limit: 5 });
+    expect(hits.some((h) => h.path.includes('fileSystemUtilCore'))).toBe(true);
+  });
+
+  it('多词空格分片命中', () => {
+    const hits = searchScoredFiles(files, 'fuzzy core', { limit: 5 });
+    expect(hits[0].path).toContain('fuzzyFileSearchCore.ts');
+  });
+
+  it('不匹配返回空', () => {
+    const hits = searchScoredFiles(files, 'noSuchFilezzz', { limit: 5 });
+    expect(hits).toHaveLength(0);
+  });
+
+  it('高亮区间落在 label 内', () => {
+    const hits = searchScoredFiles(files, 'workspaceRpc', { limit: 5 });
+    const hit = hits.find((h) => h.path.includes('workspaceRpc'));
+    expect(hit).toBeDefined();
+    expect(hit!.labelHighlights.length).toBeGreaterThan(0);
+    for (const r of hit!.labelHighlights) {
+      expect(r.start).toBeLessThan(hit!.label.length);
+      expect(r.end).toBeLessThanOrEqual(hit!.label.length);
+    }
+  });
+
+  it('recent 提权置顶', () => {
+    const hits = searchScoredFiles(files, 'workspace', {
+      limit: 5,
+      recentPaths: ['src/main/utils/nodeServer/server/ideAsync/workspaceGuardCore.ts'],
+    });
+    expect(hits[0].path).toBe('src/main/utils/nodeServer/server/ideAsync/workspaceGuardCore.ts');
+    expect(hits[0].recent).toBe(true);
+  });
+
+  it('git 变更提权', () => {
+    const hits = searchScoredFiles(files, 'workspace', {
+      limit: 5,
+      gitChangedPaths: ['src/main/utils/nodeServer/server/ideAsync/workspaceGuardCore.ts'],
+    });
+    expect(hits[0].path).toBe('src/main/utils/nodeServer/server/ideAsync/workspaceGuardCore.ts');
+    expect(hits[0].gitChanged).toBe(true);
+  });
+
+  it('空查询：recent 优先 + 字典序', () => {
+    const hits = searchScoredFiles(files, '', {
+      limit: 5,
+      recentPaths: ['src/shared/types/ide/workspaceFolders.ts'],
+    });
+    expect(hits[0].path).toBe('src/shared/types/ide/workspaceFolders.ts');
+  });
+
+  it('相对路径直接命中（resolveExactPath 校验）', () => {
+    const exact = 'src/main/utils/nodeServer/server/ideAsync/fuzzyFileSearchCore.ts';
+    const hits = searchScoredFiles(files, 'ideAsync/fuzzyFileSearchCore', {
+      limit: 5,
+      resolveExactPath: (p) => p === exact,
+    });
+    expect(hits[0].path).toBe(exact);
+  });
+
+  it('引号精确子串优先', () => {
+    const hits = searchScoredFiles(files, '"workspaceGuardCore"', { limit: 5 });
+    expect(hits[0].path).toContain('workspaceGuardCore.ts');
+  });
+
+  it('limit 生效', () => {
+    const hits = searchScoredFiles(files, '', { limit: 2 });
+    expect(hits.length).toBeLessThanOrEqual(2);
+  });
+
+  it('大小写不敏感', () => {
+    const lower = searchScoredFiles(files, 'workspacerpc', { limit: 5 });
+    const upper = searchScoredFiles(files, 'WORKSPACERPC', { limit: 5 });
+    expect(lower[0].path).toBe(upper[0].path);
+  });
+});

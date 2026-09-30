@@ -35,7 +35,22 @@ export type WorkspaceFileSearchItem = {
 	path: string;
 	label: string;
 	description: string;
+	/** 是否命中最近打开（recent 提权） */
+	recent?: boolean;
+	/** 是否 git 变更文件（git 提权） */
+	gitChanged?: boolean;
+	/** 匹配高亮区间（label / description，可选） */
+	labelHighlights?: { start: number; end: number }[];
+	descriptionHighlights?: { start: number; end: number }[];
 };
+
+/** 快速打开搜索回调签名（渲染层 QuickOpenPalette 与主进程 searchFiles 桥接） */
+export type QuickOpenSearchFn = (
+	query: string,
+	gitChangedPaths: string[],
+	limit: number,
+	recentPaths: string[],
+) => Promise<WorkspaceFileSearchItem[]>;
 
 /** 最近打开统一条目（目录与工作区文件混排 MRU 序） */
 export type RecentWorkspaceEntry = {
@@ -277,15 +292,15 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 	 * 消费方以 `name • rel` 展示、以带前缀 path 回传 openFile（解析出 rootKey 后路由）。
 	 */
 	const searchFiles = useCallback(
-		async (query: string, gitChangedPaths: string[], limit = 60): Promise<WorkspaceFileSearchItem[]> => {
+		async (query: string, gitChangedPaths: string[], limit = 60, recentPaths?: string[]): Promise<WorkspaceFileSearchItem[]> => {
 			if (!shell || !workspace) return [];
 			try {
-				const r = (await shell.invoke('workspace:searchFiles', { query, gitChangedPaths, limit })) as {
+				const r = (await shell.invoke('workspace:searchFiles', { query, gitChangedPaths, limit, recentPaths })) as {
 					ok: boolean;
 					items: WorkspaceFileSearchItem[];
 				};
 				const mainItems = r.ok ? r.items : [];
-				// info 参考项目搜索：逐根子串匹配（沿用主进程同一通道），前缀化合并
+				// info 参考项目搜索：逐根评分（沿用主进程同一通道），前缀化合并；参考根不做 recent 提权（recent 属主项目）
 				const refs = folders.filter((f) => f.kind === 'reference');
 				if (refs.length === 0) {
 					return mainItems;
@@ -305,6 +320,8 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 							path: `${f.rootKey}::${item.path}`,
 							label: item.label,
 							description: `${f.name} • ${item.path}`,
+							// info 参考条目 description 被拼接项目名前缀，原 description 高亮区间失效，仅保留 label 高亮
+							descriptionHighlights: undefined,
 						}));
 					}),
 				);

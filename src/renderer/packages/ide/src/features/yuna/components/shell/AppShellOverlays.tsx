@@ -23,6 +23,7 @@ import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
 import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
+import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import { SettingsErrorBoundary } from './SettingsErrorBoundary';
 import type { SettingsPageProps } from '../settings/SettingsPage';
@@ -119,6 +120,10 @@ export type AppShellOverlaysProps = {
 	handleCloseQuickOpen: () => void;
 	quickOpenRecentFiles: string[];
 	quickOpenSeed: string;
+	/** 快速打开文件搜索（主进程评分 top-K） */
+	quickOpenSearchFiles?: QuickOpenSearchFn;
+	/** 主进程侧透传的 git 变更相对路径（提权用） */
+	quickOpenGitChangedPaths?: string[];
 	onExplorerOpenFile: (rel: string, a?: number, b?: number) => void | Promise<void>;
 	handleOpenSettingsGeneral: () => void;
 	focusSearchSidebarFromQuickOpen: (q: string) => void;
@@ -230,6 +235,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	handleCloseQuickOpen,
 	quickOpenRecentFiles,
 	quickOpenSeed,
+	quickOpenSearchFiles,
+	quickOpenGitChangedPaths,
 	onExplorerOpenFile,
 	handleOpenSettingsGeneral,
 	focusSearchSidebarFromQuickOpen,
@@ -416,6 +423,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onGoToLine={goToLineInEditor}
 				initialQuery={quickOpenSeed}
 				searchWorkspaceSymbols={shell ? searchWorkspaceSymbolsFn : undefined}
+				searchFiles={shell ? quickOpenSearchFiles : undefined}
+				gitChangedPaths={quickOpenGitChangedPaths ?? []}
 				referenceNames={referenceNames}
 				t={t}
 			/>

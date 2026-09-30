@@ -87,6 +87,12 @@ import {
   type SymbolEntry,
 } from '../../../aiRuntime/ide/chat/symbolIndexCore';
 import {
+  searchScoredFiles,
+  highlightSubstringMatches,
+  type HighlightRange,
+  type ScoredFileItem,
+} from './fuzzyFileSearchCore';
+import {
   isImagePath,
   probeImageMetaFromPath,
   type ComposerImageMetaDto,
@@ -94,6 +100,8 @@ import {
 
 /** 递归列文件上限（防止超大仓库拖垮主进程） */
 const MAX_LIST_FILES = 5000;
+/** 快速打开文件搜索拉取上限（宽松上限：内存评分 5 万条路径仍可在数十 ms 内完成） */
+const MAX_SEARCH_FILES = 50000;
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
 
@@ -502,17 +510,28 @@ function applyWorkspaceFileFolders(
 
 /** 递归收集工作区内相对路径（忽略重目录，超上限即止；目录路径带尾斜杠） */
 const FILE_LIST_CACHE_TTL_MS = 5000;
-let fileListCache: { root: string; paths: string[]; expires: number } | null = null;
+let fileListCache: {
+  root: string;
+  paths: string[];
+  expires: number;
+  /** 列表上限（上限变化时缓存失效重建） */
+  maxFiles: number;
+} | null = null;
 
 /** 收集文件列表（带短 TTL 缓存：searchFiles 随 keystroke 高频触发，避免每次全量重扫） */
-async function collectFiles(root: string): Promise<string[]> {
+async function collectFiles(root: string, maxFiles = MAX_LIST_FILES): Promise<string[]> {
   const now = Date.now();
-  if (fileListCache && fileListCache.root === root && now < fileListCache.expires) {
+  if (
+    fileListCache &&
+    fileListCache.root === root &&
+    fileListCache.maxFiles === maxFiles &&
+    now < fileListCache.expires
+  ) {
     return fileListCache.paths;
   }
   const out: string[] = [];
   const walk = async (relDir: string): Promise<void> => {
-    if (out.length >= MAX_LIST_FILES) {
+    if (out.length >= maxFiles) {
       return;
     }
     const absDir = relDir ? path.join(root, relDir) : root;
@@ -523,7 +542,7 @@ async function collectFiles(root: string): Promise<string[]> {
       return;
     }
     for (const ent of dirents) {
-      if (out.length >= MAX_LIST_FILES) {
+      if (out.length >= maxFiles) {
         return;
       }
       const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
@@ -539,7 +558,7 @@ async function collectFiles(root: string): Promise<string[]> {
     }
   };
   await walk('');
-  fileListCache = { root, paths: out, expires: now + FILE_LIST_CACHE_TTL_MS };
+  fileListCache = { root, paths: out, expires: now + FILE_LIST_CACHE_TTL_MS, maxFiles };
   return out;
 }
 
@@ -1388,10 +1407,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, paths };
     }
 
-    // info 文件名子串搜索（top-K；仅文件；工作区未挂载返回空；git 变更文件提权置顶；可选 rootKey 指向参考项目）
+    // info 文件名模糊搜索（top-K；VSCode fuzzyScorer 评分排序 + 高亮区间 + 相对路径直接命中；
+    // info git 变更/recent 提权；仅文件；工作区未挂载返回空；可选 rootKey 指向参考项目）
     case 'workspace:searchFiles': {
       const payload = asRecord(argAt(args, 0));
-      const query = asString(payload.query).trim().toLowerCase();
+      const query = asString(payload.query).trim();
       const limit = typeof payload.limit === 'number' ? payload.limit : 60;
       if (!root || !query) {
         return { ok: true, items: [] };
@@ -1400,25 +1420,39 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (!target) {
         return { ok: true, items: [] };
       }
-      // info 读取渲染层透传的 git 变更路径（正斜杠相对路径），归一化为 Set 加速命中判断
-      const gitSet = new Set(
-        Array.isArray(payload.gitChangedPaths)
-          ? payload.gitChangedPaths.filter((p): p is string => typeof p === 'string')
-          : []
-      );
-      const all = await collectFiles(target.abs);
-      const matched = all.filter((p) => !p.endsWith('/') && p.toLowerCase().includes(query));
-      // info 提权必须在截断前执行：git 命中文件按原相对顺序置前，其余文件跟后
-      const promoted = gitSet.size
-        ? [
-            ...matched.filter((p) => gitSet.has(p)),
-            ...matched.filter((p) => !gitSet.has(p)),
-          ]
-        : matched;
-      const items = promoted.slice(0, limit).map((p) => ({
-        path: p,
-        label: p.split('/').pop() ?? p,
-        description: p,
+      // info 读取渲染层透传的 git 变更路径（正斜杠相对路径）
+      const gitChangedPaths = Array.isArray(payload.gitChangedPaths)
+        ? payload.gitChangedPaths.filter((p): p is string => typeof p === 'string')
+        : [];
+      const recentPaths = Array.isArray(payload.recentPaths)
+        ? payload.recentPaths.filter((p): p is string => typeof p === 'string')
+        : [];
+      const absRoot = target.abs;
+      const all = await collectFiles(absRoot, MAX_SEARCH_FILES);
+      const files = all.filter((p) => !p.endsWith('/'));
+      // info 相对路径/绝对路径直接命中校验：query 含分隔符时，命中者按原样置顶返回
+      const resolveExactPath = (absOrRel: string): boolean => {
+        const normalized = absOrRel.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (files.includes(normalized)) {
+          return true;
+        }
+        return nodeFsExistsSync(path.join(absRoot, normalized));
+      };
+      const scored = searchScoredFiles(files, query, {
+        limit,
+        recentPaths,
+        gitChangedPaths,
+        resolveExactPath,
+      });
+      // info 参考项目结果经渲染层前缀化；此处仅标注 isReference（rootKey 由渲染层拼）
+      const items = scored.map((it: ScoredFileItem) => ({
+        path: it.path,
+        label: it.label,
+        description: it.description,
+        recent: it.recent,
+        gitChanged: it.gitChanged,
+        labelHighlights: it.labelHighlights,
+        descriptionHighlights: it.descriptionHighlights,
       }));
       return { ok: true, items };
     }
@@ -2272,17 +2306,24 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: true, hits: [] };
       }
       // info 逐根 await 顺序执行避免 LSP 并发压力；单根失败跳过不阻塞其他根
-      const hits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+      const hits: Array<{ name: string; path: string; line: number; kind: string; highlights: HighlightRange[] }> = [];
       const seen = new Set<string>();
       for (const folder of folders) {
         if (hits.length >= MAX_SYMBOL_HITS) {
           break;
         }
         // info 一期策略：LSP 符号（项目级 TS 分析）优先，不足回落正则行扫描（覆盖其余语言）
-        let rootHits: Array<{ name: string; path: string; line: number; kind: string }> = [];
+        let rootHits: Array<{ name: string; path: string; line: number; kind: string; highlights: HighlightRange[] }> = [];
         try {
           const lspItems = await lspService.symbols(folder.absPath, query, MAX_SYMBOL_HITS);
-          rootHits = lspItems.map((it) => ({ name: it.name, path: it.path, line: it.line, kind: it.kind }));
+          rootHits = lspItems.map((it) => ({
+            name: it.name,
+            path: it.path,
+            line: it.line,
+            kind: it.kind,
+            // info LSP 符号无命中位置，按连续子串回落生成高亮
+            highlights: highlightSubstringMatches(it.name, query),
+          }));
         } catch (err) {
           console.warn('[ide-workspace] LSP 符号查询失败，回落正则扫描:', err instanceof Error ? err.message : err);
         }
@@ -2292,7 +2333,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             query,
             MAX_SYMBOL_HITS - hits.length,
           );
-          rootHits = [...rootHits, ...regexHits];
+          rootHits = [
+            ...rootHits,
+            ...regexHits.map((it) => ({ ...it, highlights: highlightSubstringMatches(it.name, query) })),
+          ];
         }
         // info 合并去重（键=path:name），跨根重复符号只保留首个命中
         for (const hit of rootHits) {

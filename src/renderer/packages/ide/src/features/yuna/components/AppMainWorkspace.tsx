@@ -8166,6 +8166,8 @@ function AppMainWorkspaceInner() {
             handleCloseQuickOpen={handleCloseQuickOpen}
             quickOpenRecentFiles={quickOpenRecentFiles}
             quickOpenSeed={quickOpenSeed}
+            quickOpenSearchFiles={searchFiles}
+            quickOpenGitChangedPaths={gitChangedPaths}
             onExplorerOpenFile={onExplorerOpenFile}
             handleOpenSettingsGeneral={handleOpenSettingsGeneral}
             focusSearchSidebarFromQuickOpen={focusSearchSidebarFromQuickOpen}

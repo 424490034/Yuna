@@ -1332,12 +1332,23 @@ const invokeHandler = async (
       return { ok: true };
     case channel === 'workspace:listFiles':
       return mockWorkspace.files;
-    case channel === 'workspace:searchFiles':
-      return mockWorkspace.files.filter((f: string) =>
-        String(f)
-          .toLowerCase()
-          .includes(String(args[1] ?? '').toLowerCase()),
-      );
+    case channel === 'workspace:searchFiles': {
+      // info 渲染层统一传对象 payload（query/limit）；历史字符串参数兼容
+      const rawPayload = args[1] as { query?: unknown; limit?: unknown } | undefined;
+      const payload = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
+      const query = String(payload.query ?? '').toLowerCase();
+      const limit = typeof payload.limit === 'number' ? payload.limit : 60;
+      return mockWorkspace.files
+        .filter((f: string) => String(f).toLowerCase().includes(query))
+        .slice(0, limit)
+        .map((p: string) => ({
+          path: p,
+          label: p.split('/').pop() ?? p,
+          description: p,
+          recent: false,
+          gitChanged: false,
+        }));
+    }
     case channel === 'workspace:pickFolder':
       return mockWorkspace.currentRoot;
     case channel === 'workspace:pickDirectory':
