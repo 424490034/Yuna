@@ -75,6 +75,7 @@ import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
 import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
+import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
 import { IconArrowDown, IconChevron, IconDoc } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
@@ -758,16 +759,35 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [liveAssistantBlocks.blocks, displayMessages]);
 
 	/**
-	 * 显示门控：底部 TODO 面板**仅在 agent 工作中**（`awaitingReply === true`）显示。
-	 *
-	 * 这一约束直接解决两个体验问题：
-	 *  1. 用户暂停（点击 Stop）后 agent 的 partial assistant 仍会被持久化进 `persistedMessages`，
-	 *     里面 TodoWrite 的 tool_call 不会被清掉；以前 TODO 一直挂在底部不消失就是它造成的。
-	 *  2. agent 自然完成后没必要再让 TODO 占据底部空间，最终回答里通常会有总结。
-	 *
-	 * 切换到旧会话时只要 `awaitingReply=false`，TODO 也不会浮上来打扰用户翻历史。
+	 * 是否正挂起等待用户交互：模型此刻已停手，任务进度不会再自行推进。
+	 * 覆盖四类交互门（计划提问 / 用户输入 / 工具审批 / 错误上限）与向导表单。
 	 */
-	const shouldShowBottomTodos = awaitingReply && bottomTodos.length > 0;
+	const awaitingUserAction = Boolean(
+		planQuestion ||
+			userInputRequest ||
+			toolApprovalRequest ||
+			mistakeLimitRequest ||
+			wizardPending
+	);
+
+	/**
+	 * 显示门控：底部 TODO 面板仅在「回合进行中 + 列表非空 + 未挂起用户交互 + 仍有未完成项」时显示。
+	 *
+	 * 只看 `awaitingReply` 会出现「任务早已做完、面板却长期不退场」：
+	 *  1. 全部任务 completed 后模型仍在同一回合内继续输出或调用工具，回合尚未收到 done；
+	 *  2. 模型调用交互门后主进程挂起等用户，回合不会结束，最后一次 TodoWrite 快照就此定格，
+	 *     表现为最后一项一直转圈。
+	 * 判定规则收敛在 shouldShowBottomTodoPanel（纯函数，含单测）。
+	 *
+	 * 用户暂停（Stop）后 partial assistant 仍会持久化进 `persistedMessages`，
+	 * 其中 TodoWrite 的 tool_call 不会被清掉；回合结束后 `awaitingReply=false` 同样不再显示，
+	 * 切换旧会话翻历史时也不会浮上来打扰用户。
+	 */
+	const shouldShowBottomTodos = shouldShowBottomTodoPanel({
+		awaitingReply,
+		todos: bottomTodos,
+		awaitingUserAction,
+	});
 
 	/**
 	 * 渲染层做延迟卸载：`shouldShowBottomTodos` 由 true → false 时先标记 leaving，
