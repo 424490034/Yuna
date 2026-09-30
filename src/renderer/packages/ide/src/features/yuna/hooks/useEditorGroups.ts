@@ -493,6 +493,8 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			// info 活动组防御：持久化快照可能携带已销毁组 id（历史悬空残留），不在恢复列表则回退首组
 			const effectiveActiveId = restored.some((g) => g.id === activeId) ? activeId : restored[0]?.id ?? INITIAL_GROUP_ID;
 			setActiveGroupId(effectiveActiveId);
+			// info 同步活动组 ref：恢复同批内后续读取（openFileInTab 组登记）不再读到旧组
+			groupIdRef.current = effectiveActiveId;
 			touchGroupMru(effectiveActiveId);
 			const maxSeq = restored.reduce((acc, g) => {
 				const m = /^g(\d+)$/.exec(g.id);

@@ -6,7 +6,7 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
 import { deserializeGrid, type ISerializedGrid } from './grid/gridSerialization';
 
-/** 持久化键（窗口本地态，不进主进程） */
+/** 持久化键前缀（窗口本地态，不进主进程；实际键按工作区根拼接隔离） */
 export const EDITOR_LAYOUT_KEY = 'yuna:editor-layout-v1';
 
 /** 持久化的布局状态：网格 + 组成员 + 活动组 */
@@ -121,19 +121,33 @@ export function sanitizeSavedLayout<T extends { id: string; tabIds: string[] }>(
 	}
 	return { grid, groups, activeGroupId };
 }
+/** 规范化工作区根（反斜杠转正斜杠 + 去尾分隔符 + 转小写），空值返回空串 */
+function normalizeWorkspaceRootKey(workspaceRoot: string | null | undefined): string {
+	return (workspaceRoot ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * 按工作区根派生布局存储键：每个项目各自持久化编辑器布局（标签与内容分离，重启后自动恢复）。
+ * 无工作区（欢迎页/宿主空窗口）返回 null，调用方跳过持久化。
+ */
+export function editorLayoutStorageKeyFor(workspaceRoot: string | null | undefined): string | null {
+	const key = normalizeWorkspaceRootKey(workspaceRoot);
+	return key ? `${EDITOR_LAYOUT_KEY}:${key}` : null;
+}
+
 /** 保存布局（覆盖写） */
-export function saveEditorLayout(state: SavedEditorLayout): void {
+export function saveEditorLayout(storageKey: string, state: SavedEditorLayout): void {
 	try {
-		writeLocal(EDITOR_LAYOUT_KEY, JSON.stringify(state));
+		writeLocal(storageKey, JSON.stringify(state));
 	} catch {
 		/* 序列化失败静默忽略（布局持久化为尽力而为） */
 	}
 }
 
 /** 读取布局；无数据/版本不符/结构非法/解析失败返回 null；脏数据净化后返回 */
-export function loadEditorLayout(): SavedEditorLayout | null {
+export function loadEditorLayout(storageKey: string): SavedEditorLayout | null {
 	try {
-		const raw = readLocal(EDITOR_LAYOUT_KEY);
+		const raw = readLocal(storageKey);
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as Partial<SavedEditorLayout> | null;
 		if (!parsed || parsed.version !== 1) return null;
@@ -154,7 +168,7 @@ export function loadEditorLayout(): SavedEditorLayout | null {
 	} catch {
 		// 损坏数据：清空并回落单组
 		try {
-			writeLocal(EDITOR_LAYOUT_KEY, '');
+			writeLocal(storageKey, '');
 		} catch {
 			/* ignore */
 		}

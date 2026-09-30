@@ -217,7 +217,8 @@ import {
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
 import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
-import { loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
+import { editorLayoutStorageKeyFor, loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
+import { shouldRetryTabContent, TAB_CONTENT_RETRY_DELAY_MS } from './editor/tabContentRetry';
 import { EditorPartGrid } from './editor/EditorPartGrid';
 import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
@@ -1381,12 +1382,19 @@ function AppMainWorkspaceInner() {
   // info 由其后的独立 effect 消费，避免本 effect 直接引用造成使用先于声明
   const layoutRestoreRef = useRef(false);
   const pendingLayoutRestoreRef = useRef<SavedEditorLayout | null>(null);
+  /** 恢复快照的待预载内容清单（tabId/rel/rootKey）：由 loadTabContent 消费，确定性落地面板内容 */
+  const pendingRestorePreloadRef = useRef<Array<{ tabId: string; rel: string; rootKey: string | undefined }>>([]);
   useEffect(() => {
     if (layoutRestoreRef.current || !workspace) {
       return;
     }
+    // info 布局键按工作区根隔离：无工作区不恢复，且不烧一次性恢复（保留后续就绪时恢复机会）
+    const storageKey = editorLayoutStorageKeyFor(workspace);
+    if (!storageKey) {
+      return;
+    }
     layoutRestoreRef.current = true;
-    const saved = loadEditorLayout();
+    const saved = loadEditorLayout(storageKey);
     if (!saved) {
       return;
     }
@@ -1406,6 +1414,11 @@ function AppMainWorkspaceInner() {
     if (!workspace || !layoutRestoreRef.current) {
       return;
     }
+    // info 保存键与恢复键同源（按工作区根派生），保证「关窗后重开」命中同一份布局
+    const storageKey = editorLayoutStorageKeyFor(workspace);
+    if (!storageKey) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       // info Git 错误虚拟文档不参与布局持久化（内容仅在内存，重启即失效）
       const groups = editorGroupsApi.groups
@@ -1414,7 +1427,7 @@ function AppMainWorkspaceInner() {
           tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
         }))
         .filter((g) => g.tabIds.length > 0);
-      saveEditorLayout({
+      saveEditorLayout(storageKey, {
         version: 1,
         grid: serializeGrid(editorGridLayout.root),
         activeGroupId: editorGroupsApi.activeGroupId,
@@ -3706,6 +3719,11 @@ function AppMainWorkspaceInner() {
 
   /** 各 tab 最近保存/加载的缓冲版本号：脏标记基线（撤销回存点 alternativeVersionId 回落自动清脏） */
   const tabSavedVersionRef = useRef<Map<string, number>>(new Map());
+  /** 主项目根绝对路径：文件挂载多根工作区时 workspace 是 .yuna-workspace 路径，主根须取 folders 主条目 */
+  const mainRootAbs = useCallback(
+    (): string | null => folders.find((f) => f.rootKey === MAIN_ROOT_KEY && f.absPath)?.absPath ?? workspace,
+    [folders, workspace],
+  );
   /** tab → 共享模型 uri 串（按归属根拼接，与面板 modelUri 同源） */
   const modelUriForTab = useCallback(
     (tab: { filePath: string; rootKey?: string } | undefined): string | null => {
@@ -3721,10 +3739,10 @@ function AppMainWorkspaceInner() {
         return MonacoUri.parse(`git-error:///${tab.filePath.trim()}`).toString();
       }
       const folder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
-      const url = workspaceRelativeFileUrl(folder?.absPath ?? workspace, tab.filePath);
+      const url = workspaceRelativeFileUrl(folder?.absPath ?? mainRootAbs(), tab.filePath);
       return url ? MonacoUri.parse(url).toString() : null;
     },
-    [folders, workspace],
+    [folders, mainRootAbs],
   );
   /** 按共享模型解析 tab 当前缓冲（内容真相源；无模型返回 null 走既有单值链路） */
   const resolveGroupModel = useCallback(
@@ -3756,7 +3774,7 @@ function AppMainWorkspaceInner() {
       const url =
         rootKey === EXTERNAL_ROOT_KEY
           ? externalFileUrlString(relPath)
-          : workspaceRelativeFileUrl(folder?.absPath ?? workspace, relPath);
+          : workspaceRelativeFileUrl(folder?.absPath ?? mainRootAbs(), relPath);
       if (!url) {
         return;
       }
@@ -3781,7 +3799,7 @@ function AppMainWorkspaceInner() {
       // info 外部内容即干净态：同步清 dirty 与 draft（还原/刷新语义）
       setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, dirty: false, draft: undefined } : t)));
     },
-    [folders, workspace, setOpenTabs],
+    [folders, mainRootAbs, setOpenTabs],
   );
   /** tab 终关资源释放：清内容缓存与保存基线，延迟销毁共享模型（等编辑器实例卸载后再释放） */
   const releaseClosedTabResources = useCallback(
@@ -3797,6 +3815,7 @@ function AppMainWorkspaceInner() {
       });
       tabSavedVersionRef.current.delete(tabId);
       tabContentFailAtRef.current.delete(tabId);
+      tabContentRetryCountRef.current.delete(tabId);
       // info Git 错误虚拟文档随 tab 终关从内存移除（内容用完即弃，不留残片）
       if (isGitErrorDocId(tabId)) {
         releaseGitErrorDoc(gitErrorDocKeyOf(tabId));
@@ -3889,7 +3908,6 @@ function AppMainWorkspaceInner() {
     if (!saved || layoutTabsRestoredRef.current || !workspace) {
       return;
     }
-    layoutTabsRestoredRef.current = true;
     // info 直接补建池实体：组归属 restoreGroups 已写好，不能走 openFileInTab
     // info（其组登记固定写活动组且预览替换会误吞 tab）
     setOpenTabs((prev) => {
@@ -3912,6 +3930,16 @@ function AppMainWorkspaceInner() {
       }
       return missing.length > 0 ? [...prev, ...missing] : prev;
     });
+    // info 各组活动 tab 的内容确定性预载清单：由后续 effect 直接填充 tabFileContents
+    // info（不依赖渲染时序；writeModelFromDisk 无法创建模型，恢复内容必须走缓存落地）
+    const preload: Array<{ tabId: string; rel: string; rootKey: string | undefined }> = [];
+    for (const g of saved.groups) {
+      const tid = g.activeTabId ?? g.tabIds[g.tabIds.length - 1] ?? null;
+      if (!tid || isGitErrorDocId(tid)) continue;
+      const parsed = parseFileId(tid, folders);
+      if (parsed) preload.push({ tabId: tid, rel: parsed.rel, rootKey: parsed.rootKey });
+    }
+    pendingRestorePreloadRef.current = preload;
     // info 活动组的活动 tab 需真实激活（加载内容驱动 EditorPane 显示；
     // info revealLine=0 规避 enablePreview 的预览语义）
     const activeGroup = saved.groups.find((g) => g.id === saved.activeGroupId) ?? saved.groups[0];
@@ -3919,10 +3947,13 @@ function AppMainWorkspaceInner() {
     if (restoreActive && !isGitErrorDocId(restoreActive)) {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
-        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey });
+        // info 显式落恢复活动组：restoreGroups 后同批读到的 activeGroupId 仍是旧值（stale closure）
+        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId });
       }
     }
     pendingLayoutRestoreRef.current = null;
+    // info 一次性标记放末尾：中途失败不烧掉恢复机会
+    layoutTabsRestoredRef.current = true;
   }, [workspace, folders, openFileInTab, setOpenTabs]);
 
   /** Agent 侧栏文件预览开启器 */
@@ -6635,6 +6666,33 @@ function AppMainWorkspaceInner() {
     editorCenterPlanMarkdown,
   ]);
 
+  /** 组面板内容读取重试计数（按 tab；终关时清理） */
+  const tabContentRetryCountRef = useRef<Map<string, number>>(new Map());
+  /** 组面板内容读取重试定时器（单例，防叠加） */
+  const tabContentRetryTimerRef = useRef<number | null>(null);
+  /** 安排一次延迟重渲染以重试失败的面板内容读取（有界计数 + 单例定时器） */
+  const scheduleTabContentRetry = useCallback((tabId: string) => {
+    const attempts = (tabContentRetryCountRef.current.get(tabId) ?? 0) + 1;
+    tabContentRetryCountRef.current.set(tabId, attempts);
+    if (!shouldRetryTabContent(attempts - 1) || tabContentRetryTimerRef.current != null) {
+      return;
+    }
+    tabContentRetryTimerRef.current = window.setTimeout(() => {
+      tabContentRetryTimerRef.current = null;
+      // info 刷新缓存身份驱动重渲染：renderGroupPane 对未缓存 tab 重新发起 loadTabContent（冷却已过）
+      setTabFileContents((m) => new Map(m));
+    }, TAB_CONTENT_RETRY_DELAY_MS);
+  }, []);
+  // info 卸载清理重试定时器（防泄漏与卸载后 setState）
+  useEffect(
+    () => () => {
+      if (tabContentRetryTimerRef.current != null) {
+        window.clearTimeout(tabContentRetryTimerRef.current);
+      }
+    },
+    [],
+  );
+
   /** 组面板内容异步读取（按 tab 只读一次；非焦点组面板显示该组自己活动 tab 的文件内容） */
   const loadTabContent = useCallback(
     (tabId: string, relPath: string, rootKey?: string) => {
@@ -6643,7 +6701,7 @@ function AppMainWorkspaceInner() {
       }
       // info 读取失败冷却：失败不落缓存（空串固化会让面板永久空白），改时间窗节流防逐帧重试
       const failedAt = tabContentFailAtRef.current.get(tabId);
-      if (failedAt != null && Date.now() - failedAt < 5000) {
+      if (failedAt != null && Date.now() - failedAt < TAB_CONTENT_RETRY_DELAY_MS) {
         return;
       }
       tabContentLoadingRef.current.add(tabId);
@@ -6675,14 +6733,31 @@ function AppMainWorkspaceInner() {
         tabContentLoadingRef.current.delete(tabId);
         if (resolved) {
           tabContentFailAtRef.current.delete(tabId);
+          tabContentRetryCountRef.current.delete(tabId);
           setTabFileContents((m) => new Map(m).set(tabId, text));
         } else {
+          // info 失败自愈：冷却后触发一次重渲染重试（有界），避免空闲窗口永久空白
           tabContentFailAtRef.current.set(tabId, Date.now());
+          scheduleTabContentRetry(tabId);
         }
       })();
     },
-    [shell, t],
+    [shell, t, scheduleTabContentRetry],
   );
+
+  // info 恢复快照的活动 tab 内容确定性预载：不依赖渲染时序，直接填充 tabFileContents（面板模型种子）
+  useEffect(() => {
+    const pending = pendingRestorePreloadRef.current;
+    if (!pending || pending.length === 0) {
+      return;
+    }
+    pendingRestorePreloadRef.current = [];
+    for (const item of pending) {
+      if (!tabFileContents.has(item.tabId)) {
+        loadTabContent(item.tabId, item.rel, item.rootKey);
+      }
+    }
+  }, [loadTabContent, tabFileContents]);
 
   /**
    * 组感知激活（组焦点语义）：各组常驻面板，激活仅切焦点 + 同步全局缓冲
