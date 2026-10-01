@@ -111,6 +111,16 @@ describe('compareItemsByFuzzyScore', () => {
     const normal = entry(1 << 16, 'a.ts', 'x', 'x/a.ts');
     expect(compareItemsByFuzzyScore(identity, normal)).toBeLessThan(0);
   });
+
+  it('同分同长度时按查询词前缀优先，而非纯字典序', () => {
+    // 分数、label 长度、路径长度、描述长度全部相同，仅靠前缀优先区分：
+    // 'aba.ts' 以 'ab' 开头；'aab.ts' 不以 'ab' 开头，但纯字典序下 'aab.ts' 在前
+    const prefixed = entry(10, 'aba.ts', 'd', 'd/aba.ts', [{ start: 0, end: 2 }]);
+    const notPrefixed = entry(10, 'aab.ts', 'd', 'd/aab.ts', [{ start: 0, end: 2 }]);
+    expect(compareItemsByFuzzyScore(prefixed, notPrefixed, 'ab')).toBeLessThan(0);
+    // 不传查询词时退化为纯字典序
+    expect(compareItemsByFuzzyScore(notPrefixed, prefixed, '')).toBeLessThan(0);
+  });
 });
 
 describe('searchScoredFiles', () => {

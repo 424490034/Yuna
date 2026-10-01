@@ -11,6 +11,7 @@ export const IGNORED_DIR_NAMES: ReadonlySet<string> = new Set([
   'node_modules',
   '.git',
   'dist',
+  'dist-electron',
   'out',
   'build',
   'coverage',

@@ -1407,7 +1407,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, paths };
     }
 
-    // info 文件名模糊搜索（top-K；VSCode fuzzyScorer 评分排序 + 高亮区间 + 相对路径直接命中；
+    // info 文件名模糊搜索（top-K；fuzzyScorer 评分排序 + 高亮区间 + 相对路径直接命中；
     // info git 变更/recent 提权；仅文件；工作区未挂载返回空；可选 rootKey 指向参考项目）
     case 'workspace:searchFiles': {
       const payload = asRecord(argAt(args, 0));

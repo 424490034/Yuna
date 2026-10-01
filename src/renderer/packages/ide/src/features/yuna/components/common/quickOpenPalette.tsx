@@ -62,10 +62,6 @@ function parentDir(rel: string): string {
 	return i <= 0 ? '' : n.slice(0, i);
 }
 
-function normPath(p: string): string {
-	return p.replace(/\\/g, '/').toLowerCase();
-}
-
 /** 高亮文本：按区间切分，命中段包 <mark>（空/无命中区间时原样输出） */
 function HighlightedText({ text, ranges }: { text: string; ranges?: HighlightRange[] }) {
 	const r = ranges?.filter((h) => h.start >= 0 && h.end > h.start && h.start < text.length) ?? [];
@@ -102,45 +98,6 @@ function splitReferencePrefix(path: string): { rootKey: string; rel: string } | 
 		return null;
 	}
 	return { rootKey: path.slice(0, i), rel: path.slice(i + 2) };
-}
-
-function pathMatchesFilter(rel: string, filter: string): boolean {
-	if (!filter) {
-		return true;
-	}
-	const f = filter.replace(/\\/g, '/');
-	const n = normPath(rel);
-	const fl = normPath(f);
-	if (n.includes(fl)) {
-		return true;
-	}
-	const base = normPath(fileBasename(rel));
-	return base.includes(fl) || fl.includes(base);
-}
-
-function rankPath(rel: string, filter: string): number {
-	if (!filter) {
-		return 0;
-	}
-	const f = normPath(filter.replace(/\\/g, '/'));
-	const base = normPath(fileBasename(rel));
-	const n = normPath(rel);
-	if (base === f) {
-		return 0;
-	}
-	if (base.startsWith(f)) {
-		return 1;
-	}
-	if (n.endsWith(`/${f}`) || n.includes(`/${f}/`)) {
-		return 2;
-	}
-	if (base.includes(f)) {
-		return 3;
-	}
-	if (n.includes(f)) {
-		return 4;
-	}
-	return 5;
 }
 
 function lineAppliesToPath(relPath: string, pathFilter: string, line: number | undefined): line is number {
@@ -246,7 +203,7 @@ export function QuickOpenPalette({
 	initialQuery = '',
 	searchWorkspaceSymbols,
 	searchFiles,
-	gitChangedPaths = [],
+	gitChangedPaths,
 	referenceNames,
 	t,
 }: QuickOpenPaletteProps) {
@@ -261,6 +218,13 @@ export function QuickOpenPalette({
 
 	const parsed = useMemo(() => parseQuickOpenInput(query), [query]);
 
+	// info 提权路径列表用 ref 承载最新值：调用方（含缺省值）可能每次渲染产生新数组引用，
+	// info 若直接作为 useEffect 依赖会导致搜索 effect 无限重跑（结果永不回填、loading 卡死）
+	const gitChangedPathsRef = useRef(gitChangedPaths ?? []);
+	gitChangedPathsRef.current = gitChangedPaths ?? [];
+	const recentFilePathsRef = useRef(recentFilePaths);
+	recentFilePathsRef.current = recentFilePaths;
+
 	/** 空查询时本地兜底：recent 优先 + 字典序（主进程返回为空时用） */
 	const localFallbackFiles = useMemo(() => {
 		const f = parsed.filter;
@@ -268,7 +232,7 @@ export function QuickOpenPalette({
 			return [];
 		}
 		const recentSet = new Set(recentFilePaths);
-		const gitSet = new Set(gitChangedPaths.map((p) => p.replace(/\\/g, '/')));
+		const gitSet = new Set((gitChangedPaths ?? []).map((p) => p.replace(/\\/g, '/')));
 		const seen = new Set<string>();
 		const out: FileSearchResultItem[] = [];
 		for (const p of recentFilePaths) {
@@ -288,7 +252,7 @@ export function QuickOpenPalette({
 			out.push({ path: norm, label: fileBasename(norm), description: parentDir(norm), recent: recentSet.has(norm), gitChanged: gitSet.has(norm) });
 		}
 		return out.filter((i) => !f || i.path.toLowerCase().includes(f.toLowerCase()) || fileBasename(i.path).toLowerCase().includes(f.toLowerCase())).slice(0, MAX_FILES);
-	}, [parsed.mode, parsed.filter, workspaceFiles, recentFilePaths, gitChangedPaths]);
+	}, [parsed.mode, parsed.filter, workspaceFiles, recentFilePaths.join('\n'), (gitChangedPaths ?? []).join('\n')]);
 
 	const actionsAll = useMemo((): ActionDef[] => {
 		const p = kbdPrimary();
@@ -478,7 +442,7 @@ export function QuickOpenPalette({
 		const seq = ++fileSearchSeqRef.current;
 		setFileSearchLoading(true);
 		const tid = window.setTimeout(() => {
-			void searchFiles(q, gitChangedPaths, MAX_FILES, recentFilePaths)
+			void searchFiles(q, gitChangedPathsRef.current, MAX_FILES, recentFilePathsRef.current)
 				.then((items) => {
 					if (seq !== fileSearchSeqRef.current) {
 						return;
@@ -494,7 +458,7 @@ export function QuickOpenPalette({
 				});
 		}, 120);
 		return () => window.clearTimeout(tid);
-	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchFiles, gitChangedPaths, recentFilePaths]);
+	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchFiles, (gitChangedPaths ?? []).join('\n'), recentFilePaths.join('\n')]);
 
 	useEffect(() => {
 		if (selected >= navRows.length) {

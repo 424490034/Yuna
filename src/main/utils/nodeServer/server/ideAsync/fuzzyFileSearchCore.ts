@@ -317,7 +317,7 @@ function normalizeQuery(original: string): { pathNormalized: string; normalized:
   }
 
   // 去除帮助更好命中的字符：引号（精确匹配用）、通配符、空白（分片用）、省略号、尾部井号（LSP 修饰）
-  const normalized = pathNormalized.replace(/[\*\u2026\s"]/g, '').replace(/(?<=.)#$/, '');
+  const normalized = pathNormalized.replace(/[*…\s"]/g, '').replace(/(?<=.)#$/, '');
 
   return {
     pathNormalized,
@@ -662,10 +662,54 @@ function computeMatchDistance(entry: ScoredEntry): number {
   return matchEnd - matchStart;
 }
 
-/** 字典序兜底：标签 → 描述 → 路径 */
-function fallbackCompare(a: ScoredEntry, b: ScoredEntry): number {
-  const coll = numericCollator();
+/**
+ * 按查询词做前缀优先比较：前缀命中优于非前缀；同为前缀命中时短者优先。
+ * 返回 0 表示该层级无差异，交由下一层比较。
+ */
+function compareByPrefix(one: string, other: string, lookFor: string): number {
+  if (!lookFor) {
+    return 0;
+  }
+  const a = one.toLowerCase();
+  const b = other.toLowerCase();
+  const aPrefix = a.startsWith(lookFor);
+  const bPrefix = b.startsWith(lookFor);
+  if (aPrefix !== bPrefix) {
+    return aPrefix ? -1 : 1;
+  }
+  if (aPrefix && bPrefix && a.length !== b.length) {
+    return a.length - b.length;
+  }
+  return 0;
+}
 
+/**
+ * 查询感知比较：前缀命中 → 后缀命中 → 数字序文件名 → 小写字典序。
+ * 用于兜底层，保证「以查询词开头的条目」排在同等分值的其他条目之前。
+ */
+function compareAnything(one: string, other: string, lookFor: string): number {
+  const prefixCompare = compareByPrefix(one, other, lookFor);
+  if (prefixCompare) {
+    return prefixCompare;
+  }
+
+  const aLower = one.toLowerCase();
+  const bLower = other.toLowerCase();
+  const aSuffix = lookFor ? aLower.endsWith(lookFor) : false;
+  const bSuffix = lookFor ? bLower.endsWith(lookFor) : false;
+  if (aSuffix !== bSuffix) {
+    return aSuffix ? -1 : 1;
+  }
+
+  const fileNameResult = numericCollator().compare(aLower, bLower);
+  if (fileNameResult !== 0) {
+    return fileNameResult;
+  }
+  return aLower.localeCompare(bLower);
+}
+
+/** 兜底排序：标签+描述长度 → 路径长度 → 查询感知比较（标签 → 描述 → 路径） */
+function fallbackCompare(a: ScoredEntry, b: ScoredEntry, lookFor: string): number {
   const labelLenA = a.item.label.length;
   const labelLenB = b.item.label.length;
   const descA = a.item.description;
@@ -682,24 +726,24 @@ function fallbackCompare(a: ScoredEntry, b: ScoredEntry): number {
     return pathA.length - pathB.length;
   }
 
-  const labelCompare = coll.compare(a.item.label, b.item.label);
-  if (labelCompare !== 0) {
-    return labelCompare;
+  if (a.item.label !== b.item.label) {
+    return compareAnything(a.item.label, b.item.label, lookFor);
   }
   if (descA !== descB) {
-    return coll.compare(descA, descB);
+    return compareAnything(descA, descB, lookFor);
   }
   if (pathA !== pathB) {
-    return coll.compare(pathA, pathB);
+    return compareAnything(pathA, pathB, lookFor);
   }
   return 0;
 }
 
 /**
  * 按模糊得分排序两个条目。
- * 降序：路径恒等 > label 匹配段 > label+description 联合 > 紧凑 > 短标签 > 字典序。
+ * 降序：路径恒等 > label 匹配段 > label+description 联合 > 紧凑 > 短标签 > 查询感知兜底。
+ * @param lookFor 归一化查询词（供兜底层做前缀/后缀优先比较）
  */
-export function compareItemsByFuzzyScore(a: ScoredEntry, b: ScoredEntry): number {
+export function compareItemsByFuzzyScore(a: ScoredEntry, b: ScoredEntry, lookFor = ''): number {
   const scoreA = a.score;
   const scoreB = b.score;
 
@@ -747,8 +791,8 @@ export function compareItemsByFuzzyScore(a: ScoredEntry, b: ScoredEntry): number
     return distA < distB ? -1 : 1;
   }
 
-  // 6) 字典序兜底
-  return fallbackCompare(a, b);
+  // 6) 兜底排序（查询感知：前缀命中优先）
+  return fallbackCompare(a, b, lookFor);
 }
 
 // ── 高层搜索入口 ─────────────────────────────────────────────────────────────
@@ -850,7 +894,8 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
     });
   }
 
-  scored.sort(compareItemsByFuzzyScore);
+  // 兜底层需要查询词做前缀/后缀优先比较，故用带 lookFor 的包装
+  scored.sort((a, b) => compareItemsByFuzzyScore(a, b, prepared.normalized));
 
   const out: ScoredFileItem[] = [];
   const seen = new Set<string>();
