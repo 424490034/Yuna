@@ -23,9 +23,23 @@ type Props = {
 	subtitle?: string;
 	allowLabel: string;
 	denyLabel: string;
+	/** 「始终允许」按钮文案；为空时不渲染该按钮 */
+	allowAlwaysLabel?: string;
+	/** 审批卡「始终允许」点击回调（由父级写入工具权限规则后触发 onAllow） */
+	onAllowAlways?: () => void;
 };
 
-export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtitle, allowLabel, denyLabel }: Props) {
+export function ToolApprovalInlineCard({
+	payload,
+	onAllow,
+	onDeny,
+	title,
+	subtitle,
+	allowLabel,
+	denyLabel,
+	allowAlwaysLabel,
+	onAllowAlways,
+}: Props) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const denyBtnRef = useRef<HTMLButtonElement>(null);
 	const { t } = useI18n();
@@ -93,6 +107,16 @@ export function ToolApprovalInlineCard({ payload, onAllow, onDeny, title, subtit
 				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
 				<div className="ref-tool-approval-inline-actions">
+					{allowAlwaysLabel && onAllowAlways ? (
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-tool-approval-btn--allow-always"
+							disabled={degraded}
+							onClick={onAllowAlways}
+						>
+							{allowAlwaysLabel}
+						</button>
+					) : null}
 					<button
 						ref={denyBtnRef}
 						type="button"

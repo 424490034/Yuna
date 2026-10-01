@@ -1578,6 +1578,36 @@ function AppMainWorkspaceInner() {
     [shell, toolApprovalRequest, setToolApprovalRequest],
   );
 
+  /** 审批卡「始终允许」：写入工具权限规则（allow）后放行本次调用 */
+  const handleAllowAlwaysToolApproval = useCallback(async () => {
+    const req = toolApprovalRequest;
+    if (!shell || !req) {
+      return;
+    }
+    try {
+      const rules = [...(mergedAgentCustomization.toolPermissionRules ?? [])];
+      rules.push({
+        behavior: 'allow',
+        toolName: req.toolName,
+        id: globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        ...(req.command ? { ruleContent: req.command } : {}),
+        ...(req.path ? { ruleContent: req.path } : {}),
+      });
+      onChangeMergedAgentCustomization({
+        ...mergedAgentCustomization,
+        toolPermissionRules: rules,
+      });
+      // info 规则即时落盘（不依赖 500ms debounce）：主进程每次工具调用读磁盘快照判定，
+      // info 防模型在窗口内立即重发同类命令时新规则尚未写入而再次弹卡
+      await shell.invoke('settings:set', {
+        agent: { toolPermissionRules: rules },
+      });
+      await respondToolApproval(true);
+    } catch {
+      /* 写入失败时保留卡片，用户可重试 */
+    }
+  }, [shell, toolApprovalRequest, mergedAgentCustomization, onChangeMergedAgentCustomization, respondToolApproval]);
+
   /** 回应错误上限恢复请求（继续/停止/提示） */
   const respondMistakeLimit = useCallback(
     async (action: 'continue' | 'stop' | 'hint', hint?: string) => {
@@ -6378,6 +6408,7 @@ function AppMainWorkspaceInner() {
     onPlanTodoToggle,
     toolApprovalRequest,
     respondToolApproval,
+    onAllowAlwaysToolApproval: handleAllowAlwaysToolApproval,
     snapshotPaths: EMPTY_SNAPSHOT_PATHS,
     revertableSnapshotPaths,
     revertNotice,

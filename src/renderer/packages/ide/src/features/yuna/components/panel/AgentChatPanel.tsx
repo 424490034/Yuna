@@ -175,6 +175,8 @@ export type AgentChatPanelProps = {
 	onPlanTodoToggle: (id: string) => void;
 	toolApprovalRequest: ToolApprovalPayload | null;
 	respondToolApproval: (allow: boolean) => void;
+	/** 审批卡「始终允许」：写入工具权限规则后放行本次调用 */
+	onAllowAlwaysToolApproval?: () => void;
 	/** 逐文件忽略改动条；与 Git 合并后的列表在面板内计算，避免 Git fullStatus 拖垮 useAgentChatPanelProps */
 	dismissedFiles: ReadonlySet<string>;
 	snapshotPaths: ReadonlySet<string>;
@@ -367,6 +369,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onPlanTodoToggle,
 	toolApprovalRequest,
 	respondToolApproval,
+	onAllowAlwaysToolApproval,
 	dismissedFiles,
 	snapshotPaths,
 	revertableSnapshotPaths,
@@ -2466,6 +2469,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					}
 					allowLabel={t('agent.toolApproval.allow')}
 					denyLabel={t('agent.toolApproval.deny')}
+					allowAlwaysLabel={t('agent.toolApproval.allowAlways')}
+					onAllowAlways={onAllowAlwaysToolApproval}
 				/>
 			) : null}
 			{hasConversation &&

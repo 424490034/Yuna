@@ -62,6 +62,51 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.disabled).toBe(false);
 		expect(container.querySelector('.ref-tool-approval-inline-notice')).toBeNull();
 	});
+
+	it('提供 allowAlways 文案与回调时渲染「始终允许」按钮并可点击', () => {
+		const onAllowAlways = jest.fn();
+		const { container } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval()}
+					allowAlwaysLabel="始终允许"
+					onAllowAlways={onAllowAlways}
+				/>
+			</I18nProvider>,
+		);
+		const btn = container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow-always');
+		expect(btn).not.toBeNull();
+		expect(btn?.textContent).toBe('始终允许');
+		expect(btn?.disabled).toBe(false);
+		btn?.click();
+		expect(onAllowAlways).toHaveBeenCalledTimes(1);
+	});
+
+	it('降级态下「始终允许」按钮禁用', () => {
+		const onAllowAlways = jest.fn();
+		const { container } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard
+					{...labels}
+					payload={makeApproval({ interruptedReason: '恢复失败：上下文缺失' })}
+					allowAlwaysLabel="始终允许"
+					onAllowAlways={onAllowAlways}
+				/>
+			</I18nProvider>,
+		);
+		const btn = container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow-always');
+		expect(btn?.disabled).toBe(true);
+	});
+
+	it('未提供 allowAlways 时不渲染「始终允许」按钮', () => {
+		const { container } = render(
+			<I18nProvider>
+				<ToolApprovalInlineCard {...labels} payload={makeApproval()} />
+			</I18nProvider>,
+		);
+		expect(container.querySelector('.ref-tool-approval-btn--allow-always')).toBeNull();
+	});
 });
 
 /** 错误上限门弹窗：降级时三个按钮禁用且展示原因 */

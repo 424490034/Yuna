@@ -193,6 +193,10 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	subagents: [],
 	commands: [],
 	referencesEditable: true,
+	// info 未显式设置时默认「总是执行」：高频开发命令不再频繁弹审批卡（与主进程/渲染层推断一致）
+	shellPermissionMode: 'always',
+	confirmShellCommands: false,
+	skipSafeShellCommandsConfirm: true,
 	maxConsecutiveMistakes: 5,
 	mistakeLimitEnabled: true,
 	backgroundForkAgent: false,

@@ -10,7 +10,9 @@ export function getShellPermissionMode(agent: AgentCustomization | undefined): S
 	}
 	if (a.confirmShellCommands === false) return 'always';
 	if (a.skipSafeShellCommandsConfirm === false) return 'ask_every_time';
-	return 'rules';
+	// info 未显式设置三档时默认「总是执行」：高频开发命令（git add/commit、pnpm install/dev 等）
+	// info 不再频繁弹审批卡，与主进程 readIdeInteractionSettings 的推断语义保持一致
+	return 'always';
 }
 
 export function shellPermissionModeToAgentPatch(mode: ShellPermissionMode): Partial<AgentCustomization> {

@@ -221,6 +221,12 @@ describe('shouldGateShellCommand', () => {
       ),
     ).toBe(true);
   });
+
+  it('always mode never gates, even for critical commands', () => {
+    expect(
+      shouldGateShellCommand({ ...base, shellPermissionMode: 'always' }, 'git push origin main'),
+    ).toBe(false);
+  });
 });
 
 /** shouldGateWriteTool：写类工具三档闸门（与 run_command 语义一致） */

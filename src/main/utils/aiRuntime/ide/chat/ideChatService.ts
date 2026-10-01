@@ -2343,6 +2343,7 @@ export function readIdeInteractionSettings(): {
   const rawMode = agent.shellPermissionMode;
   // info 存量数据旧字段推断：仅当模式未设置时生效，
   // 新数据恒显式写 shellPermissionMode 不受影响；confirmWrites=false→always、skipSafe=false→ask_every_time
+  // 未显式设置三档时默认回落 always：高频开发命令不再频繁弹审批卡（与渲染层 getShellPermissionMode 推断一致）
   const shellPermissionMode: 'always' | 'rules' | 'ask_every_time' =
     rawMode === 'always' || rawMode === 'ask_every_time'
       ? rawMode
@@ -2352,7 +2353,7 @@ export function readIdeInteractionSettings(): {
           ? 'always'
           : agent.skipSafeShellCommandsConfirm === false
             ? 'ask_every_time'
-            : 'rules';
+            : 'always';
   const rawRules = agent.toolPermissionRules;
   return {
     confirmWrites: agent.confirmWritesBeforeExecute === true,
@@ -2499,6 +2500,10 @@ function resolveToolGateDecision(
       return shouldGateShellCommand(safety, args.command)
         ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
         : { action: 'pass' };
+    }
+    // info 会话创建（open）：always 档不弹卡（与命令三档一致），其余档恒确认
+    if (safety.shellPermissionMode === 'always') {
+      return { action: 'pass' };
     }
     return { action: 'ask', reason: '用户未批准此次终端会话操作。' };
   }

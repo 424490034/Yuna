@@ -2594,6 +2594,7 @@ export const messagesEn: Record<string, string> = {
   'agent.toolApproval.titleShell': 'Allow this command in the terminal...',
   'agent.toolApproval.titleWrite': 'Allow this file write...',
   'agent.toolApproval.allow': 'Allow',
+  'agent.toolApproval.allowAlways': 'Always allow',
   'agent.toolApproval.deny': 'Deny',
   'agent.approvalFromSubTask': 'Approval requested by sub-task',
   'agent.gateInterrupted': 'Interrupted: {{reason}}',

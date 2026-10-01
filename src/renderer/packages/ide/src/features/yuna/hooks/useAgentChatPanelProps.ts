@@ -121,6 +121,7 @@ export function useAgentChatPanelProps({
 		onPlanTodoToggle: rest.onPlanTodoToggle,
 		toolApprovalRequest: rest.toolApprovalRequest,
 		respondToolApproval: rest.respondToolApproval,
+		onAllowAlwaysToolApproval: rest.onAllowAlwaysToolApproval,
 		snapshotPaths: rest.snapshotPaths,
 		revertableSnapshotPaths: rest.revertableSnapshotPaths,
 		revertNotice: rest.revertNotice,
@@ -141,7 +142,7 @@ export function useAgentChatPanelProps({
 		rest.planFileRelPath, rest.planFilePath,
 		rest.defaultModel, rest.modelPickerItems, rest.planReviewIsBuilt,
 		rest.onPlanBuild, rest.onPlanReviewClose, rest.onPlanTodoToggle,
-		rest.toolApprovalRequest, rest.respondToolApproval, rest.snapshotPaths,
+		rest.toolApprovalRequest, rest.respondToolApproval, rest.onAllowAlwaysToolApproval, rest.snapshotPaths,
 		rest.revertableSnapshotPaths, rest.revertNotice, rest.onDismissRevertNotice,
 		rest.onKeepAllEdits, rest.onRevertAllEdits, rest.onKeepFileEdit, rest.onRevertFileEdit,
 	]);

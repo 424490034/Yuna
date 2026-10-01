@@ -2533,6 +2533,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.toolApproval.titleShell': '允许在终端执行此命令？',
   'agent.toolApproval.titleWrite': '允许执行此文件写入？',
   'agent.toolApproval.allow': '允许',
+  'agent.toolApproval.allowAlways': '始终允许',
   'agent.toolApproval.deny': '拒绝',
   'agent.approvalFromSubTask': '子任务请求批准',
   'agent.gateInterrupted': '已中断：{{reason}}',
