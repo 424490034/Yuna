@@ -193,18 +193,27 @@ const records = [];
 const startedAt = Date.now();
 
 try {
-  // 阶段 1+2 合并并行执行
-  // 清理目标为 release/build，与 Vite/OpenClaw/技能构建的输出目录（dist/、build/）互不重叠，可安全并行
+  // 阶段 1：清理构建目录（串行）
+  // 清理目标为 release/build 与 dist-electron
+  // dist-electron 必须清理的原因：主进程与预加载的构建未开启 emptyOutDir，
+  // 历次构建的 hash 产物会残留其中，并在打包时被一并收入 app.asar（实测累积近 700 MB）
+  // 该目录同时是 Vite 构建的输出目录，因此清理必须先于构建完成，不能与其并行
   // 清理命令使用平台原生命令：Windows 下 rd /s /q 批量删除海量小文件比 rimraf 快数倍
+  const cleanTargets = ['release/build', 'dist-electron'];
   const cleanCmd =
     process.platform === 'win32'
-      ? 'if exist "release\\build" rd /s /q "release\\build"'
-      : 'rm -rf release/build';
+      ? cleanTargets
+          .map((target) => {
+            const winPath = target.replace(/\//g, '\\');
+            return `if exist "${winPath}" rd /s /q "${winPath}"`;
+          })
+          .join(' & ')
+      : `rm -rf ${cleanTargets.join(' ')}`;
 
-  const parallelTasks = [
-    { name: '清理构建目录', cmd: cleanCmd },
-    { name: 'Vite 构建', cmd: 'pnpm run build' },
-  ];
+  records.push(runSerial('清理构建目录', cleanCmd));
+
+  // 阶段 2：构建任务并行执行
+  const parallelTasks = [{ name: 'Vite 构建', cmd: 'pnpm run build' }];
 
   // 完整打包模式才需要 OpenClaw、预装技能与 OMP Worker
   if (!isTestMode) {
