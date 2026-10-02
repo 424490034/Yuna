@@ -1,6 +1,12 @@
 import * as z from 'zod';
 // info 引擎层抽至 nodeServer searchRgCore（agent 工具与渲染层搜索 RPC 共用同一 rg 封装）
 import { runRgSearch } from '../../../nodeServer/server/ideAsync/searchRgCore';
+// info 默认排除规则与搜索视图共用，避免依赖目录挤占结果上限
+import {
+  DEFAULT_FILES_EXCLUDE,
+  DEFAULT_SEARCH_EXCLUDE,
+  mergeExcludePatterns,
+} from '../../../nodeServer/server/ideAsync/searchExcludeDefaults';
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';
@@ -24,9 +30,9 @@ type SearchInFilesRgParams = {
   include?: string[];
   /** 排除规则（glob） */
   exclude?: string[];
-  /** 是否包含隐藏文件 */
+  /** 是否包含隐藏文件（默认包含） */
   includeHidden?: boolean;
-  /** 是否遵循 .gitignore/.ignore */
+  /** 是否遵循工作区 .gitignore/.ignore（默认遵循） */
   respectGitIgnore?: boolean;
   /** 匹配行上下文行数 */
   contextLines?: number;
@@ -45,8 +51,8 @@ const parameters = z.object({
   wholeWord: z.boolean().describe('是否全词匹配').optional(),
   include: z.array(z.string()).describe('包含规则（glob），例如 ["src/**/*.ts","*.md"]').optional(),
   exclude: z.array(z.string()).describe('排除规则（glob），例如 ["**/node_modules/**","dist/**"]').optional(),
-  includeHidden: z.boolean().describe('是否包含隐藏文件').optional(),
-  respectGitIgnore: z.boolean().describe('是否遵循 .gitignore/.ignore').optional(),
+  includeHidden: z.boolean().describe('是否包含隐藏文件（默认包含，glob 无需写 **/ 前缀）').optional(),
+  respectGitIgnore: z.boolean().describe('是否遵循工作区 .gitignore/.ignore（默认遵循）').optional(),
   contextLines: z.number().min(0).describe('匹配行上下文行数').optional(),
   maxResults: z.number().min(1).max(2000).describe('最多返回的匹配条数（超过会截断）').optional(),
 });
@@ -128,6 +134,8 @@ export const searchInFilesRg: AnyAgentTool<SearchInFilesRgParams> = {
 
       const r = await runRgSearch({
         ...input,
+        // info 排除依赖目录与版本库元数据：体量大且几乎不含项目代码，避免挤占结果上限
+        exclude: mergeExcludePatterns(input.exclude, DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
         maxResults: input.maxResults ?? 200,
       });
       if (r.error) {

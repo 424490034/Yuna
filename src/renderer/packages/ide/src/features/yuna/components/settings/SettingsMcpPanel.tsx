@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n';
 import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { McpMarketView } from './McpMarketView';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
 import { MCP_SERVER_TEMPLATES } from '../../types/mcpTypes';
@@ -778,6 +779,8 @@ export type SettingsMcpPanelProps = {
 	onToggleInheritedServer: (id: string, enabled: boolean) => void;
 	/** 刷新继承/插件 server 的宿主运行时状态 */
 	onRefreshInheritedStatuses: () => void;
+	/** MCP 市场安装完成后刷新继承 server 列表（重拉宿主 mcp:getServers 镜像） */
+	onRefreshInheritedServers?: () => void | Promise<void>;
 };
 
 export function SettingsMcpPanel({
@@ -794,12 +797,20 @@ export function SettingsMcpPanel({
 	inheritedOverrides,
 	onToggleInheritedServer,
 	onRefreshInheritedStatuses,
+	onRefreshInheritedServers,
 }: SettingsMcpPanelProps) {
 	const { t } = useI18n();
 	
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editingConfig, setEditingConfig] = useState<McpServerConfig | null>(null);
 	const [showTemplates, setShowTemplates] = useState(false);
+	// info MCP 市场面板展开状态
+	const [marketOpen, setMarketOpen] = useState(false);
+	// info 市场已装判定：现有 server name 集合（IDE 专属 + 宿主继承，小写，去空）
+	const installedNames = useMemo(
+		() => [...servers, ...inheritedServers].map((s) => s.name).filter((n) => n.length > 0),
+		[servers, inheritedServers]
+	);
 	const [editMode, setEditMode] = useState<'visual' | 'json'>('visual');
 	const [pluginServers, setPluginServers] = useState<McpServerConfig[]>([]);
 	const [pendingPluginToggleIds, setPendingPluginToggleIds] = useState<string[]>([]);
@@ -1093,10 +1104,29 @@ export function SettingsMcpPanel({
 					<IconPlus />
 					<span>{t('mcp.addServer')}</span>
 				</button>
-				<button type="button" className="ref-settings-mcp-templates" onClick={() => setShowTemplates(!showTemplates)}>
+				<button
+					type="button"
+					className="ref-settings-mcp-templates"
+					onClick={() => {
+						setShowTemplates(!showTemplates);
+						setMarketOpen(false);
+					}}
+				>
 					<IconTemplate />
 					<span>{t('mcp.templates')}</span>
 					{showTemplates ? <IconChevronDown /> : <IconChevronRight />}
+				</button>
+				<button
+					type="button"
+					className="ref-settings-mcp-templates"
+					onClick={() => {
+						setMarketOpen((v) => !v);
+						setShowTemplates(false);
+					}}
+				>
+					<IconPlug />
+					<span>{t('mcp.market.button')}</span>
+					{marketOpen ? <IconChevronDown /> : <IconChevronRight />}
 				</button>
 				<button type="button" className="ref-settings-mcp-refresh" onClick={() => { onRefreshStatuses(); onRefreshInheritedStatuses(); }} title={t('common.refresh')}>
 					<IconRefresh />
@@ -1137,6 +1167,14 @@ export function SettingsMcpPanel({
 						))}
 					</ul>
 				</div>
+			) : null}
+
+			{marketOpen ? (
+				<McpMarketView
+					shell={shell}
+					installedNames={installedNames}
+					onInstalled={() => onRefreshInheritedServers?.()}
+				/>
 			) : null}
 
 			{editMode === 'json' ? (

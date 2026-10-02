@@ -41,13 +41,24 @@ async function fetchJson(url: string, timeoutMs = 15_000): Promise<unknown> {
 }
 
 // info 归一 claude-plugins.dev 结果
+// info 当前 API 形状：repo 信息在 metadata 下（repoOwner/repoName/directoryPath）
 function normalizeClaudePlugins(raw: unknown): MarketSkill[] {
   const arr = (raw as { skills?: unknown[] })?.skills;
   if (!Array.isArray(arr)) return [];
-  return arr.map((item) => {
-    const s = item as { id?: string; name?: string; description?: string; version?: string; author?: string; repo?: { owner?: string; name?: string } };
-    const owner = s.repo?.owner || '';
-    const repo = s.repo?.name || s.id || '';
+  const mapped = arr.map((item): MarketSkill | null => {
+    const s = item as {
+      id?: string;
+      name?: string;
+      description?: string;
+      version?: string;
+      author?: string;
+      metadata?: { repoOwner?: string; repoName?: string; directoryPath?: string };
+    };
+    const owner = s.metadata?.repoOwner || '';
+    const repo = s.metadata?.repoName || '';
+    // info 缺 owner/repo 的条目无法满足安装端 owner/repo[/path] 校验，直接丢弃
+    if (!owner || !repo) return null;
+    const directoryPath = s.metadata?.directoryPath || '';
     return {
       slug: s.id || `${owner}/${repo}`,
       name: s.name || repo,
@@ -55,30 +66,38 @@ function normalizeClaudePlugins(raw: unknown): MarketSkill[] {
       version: s.version || '',
       author: s.author || owner,
       source: 'claude-plugins' as const,
-      installIdentifier: `${owner}/${repo}`,
+      // info 安装标识 owner/repo[/path]，path 为仓库内 skill 子目录
+      installIdentifier: directoryPath ? `${owner}/${repo}/${directoryPath}` : `${owner}/${repo}`,
     };
   });
+  return mapped.filter((skill): skill is MarketSkill => skill !== null);
 }
 
 // info 归一 skills.sh 结果
+// info 当前 API 形状：扁平结构 { id: "owner/repo/skill", source: "owner/repo", skillId, name }
 function normalizeSkillsSh(raw: unknown): MarketSkill[] {
-  const arr = raw as unknown[];
+  const arr = (raw as { skills?: unknown[] })?.skills;
   if (!Array.isArray(arr)) return [];
-  return arr.map((item) => {
-    const s = item as { id?: string; name?: string; repo?: { owner?: string; name?: string }; skill?: string };
-    const owner = s.repo?.owner || '';
-    const repo = s.repo?.name || '';
-    const skill = s.skill || '';
+  const mapped = arr.map((item): MarketSkill | null => {
+    const s = item as { id?: string; source?: string; skillId?: string; name?: string };
+    // info owner/repo 取自 source（缺省时从 id 前两段兜底）
+    const ownerRepo = s.source || (s.id ? s.id.split('/').slice(0, 2).join('/') : '');
+    const parts = ownerRepo.split('/').filter(Boolean);
+    // info 不足 owner/repo 两段的条目无法满足安装端校验，直接丢弃
+    if (parts.length < 2) return null;
+    const skillName = s.skillId || '';
     return {
-      slug: s.id || `${owner}/${repo}/${skill}`,
-      name: s.name || skill || repo,
+      slug: s.id || (skillName ? `${ownerRepo}/${skillName}` : ownerRepo),
+      name: s.name || skillName || parts[1] || '',
       description: '',
       version: '',
-      author: owner,
+      author: parts[0] || '',
       source: 'skills.sh' as const,
-      installIdentifier: skill ? `${owner}/${repo}/${skill}` : `${owner}/${repo}`,
+      // info 安装标识 owner/repo[/skill]，安装端按此格式解析
+      installIdentifier: skillName ? `${ownerRepo}/${skillName}` : ownerRepo,
     };
   });
+  return mapped.filter((skill): skill is MarketSkill => skill !== null);
 }
 
 // info 双源并发搜索

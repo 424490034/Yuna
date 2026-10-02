@@ -481,6 +481,13 @@ export function useSettings(
 		setMcpStatuses(r?.statuses ?? []);
 	}, [shell]);
 
+	// info 重拉宿主 MCP 服务器列表（MCP 市场安装成功后刷新镜像）
+	const onRefreshMcpServers = useCallback(async () => {
+		if (!shell) return;
+		const r = (await shell.invoke('mcp:getServers')) as { servers?: McpServerConfig[] } | undefined;
+		setMcpServers(r?.servers ?? []);
+	}, [shell]);
+
 	const onStartMcpServer = useCallback(async (id: string) => {
 		if (!shell) return;
 		await shell.invoke('mcp:startServer', id);
@@ -907,6 +914,7 @@ export function useSettings(
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,
 		onRefreshMcpStatuses,
+		onRefreshMcpServers,
 		onStartMcpServer,
 		onStopMcpServer,
 		onRestartMcpServer,

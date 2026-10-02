@@ -45,6 +45,7 @@ const SettingsAgentBehaviorPanel = lazy(() =>
 );
 const EditorSettingsPanel = lazy(() => import('../editor/EditorSettingsPanel').then((m) => ({ default: m.EditorSettingsPanel })));
 const SettingsIndexingPanel = lazy(() => import('./SettingsIndexingPanel').then((m) => ({ default: m.SettingsIndexingPanel })));
+const SettingsSearchPanel = lazy(() => import('./SettingsSearchPanel').then((m) => ({ default: m.SettingsSearchPanel })));
 const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
 const SettingsAppearancePanel = lazy(() => import('./SettingsAppearancePanel').then((m) => ({ default: m.SettingsAppearancePanel })));
 const SettingsUsageStatsPanel = lazy(() => import('./SettingsUsageStatsPanel').then((m) => ({ default: m.SettingsUsageStatsPanel })));
@@ -64,6 +65,7 @@ export type SettingsNavId =
 	| 'general'
 	| 'appearance'
 	| 'editor'
+	| 'search'
 	| 'plan'
 	| 'team'
 	| 'bots'
@@ -83,6 +85,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'general',
 	'appearance',
 	'editor',
+	'search',
 	'models',
 	'codeCli',
 	'plugins',
@@ -226,6 +229,7 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'general', label: t('settings.nav.general') },
 		{ id: 'appearance', label: t('settings.nav.appearance') },
 		{ id: 'editor', label: t('settings.nav.editor') },
+		{ id: 'search', label: t('settings.nav.search') },
 		{ id: 'models', label: t('settings.nav.models') },
 		{ id: 'codeCli', label: t('settings.codeCli.navLabel') },
 		{ id: 'plugins', label: t('settings.nav.plugins') },
@@ -476,6 +480,17 @@ function IconBrowserNav({ className }: { className?: string }) {
 	);
 }
 
+/** 搜索：放大镜，与文件树的「按名称过滤」区分（带结果横线） */
+function IconSearchNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="10.5" cy="10.5" r="6.5" />
+			<path d="M15.5 15.5 21 21" strokeLinecap="round" />
+			<path d="M7.75 9.5h5.5M7.75 12h3.5" strokeLinecap="round" />
+		</svg>
+	);
+}
+
 function IconBarChart({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -510,6 +525,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconSunNav />;
 		case 'editor':
 			return <IconEditor />;
+		case 'search':
+			return <IconSearchNav />;
 		case 'prompts':
 			return <IconPrompt />;
 		case 'agents':
@@ -595,6 +612,8 @@ type Props = {
 	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: 'user' | 'project') => Promise<boolean>;
 	/** 重新扫描磁盘技能（工作区 + 全局） */
 	onRefreshDiskSkills?: () => void;
+	/** 市场安装完成后刷新宿主全局继承 Skills 列表 */
+	onRefreshGlobalSkills?: () => void;
 	editorSettings: EditorSettings;
 	onChangeEditorSettings: (v: EditorSettings) => void;
 	/** 语言切换后立即持久化（与关闭设置页时的全量保存配合） */
@@ -613,6 +632,8 @@ type Props = {
 	inheritedMcpOverrides: Record<string, boolean>;
 	onToggleInheritedMcpServer: (id: string, enabled: boolean) => void;
 	onRefreshInheritedMcpStatuses: () => void;
+	/** MCP 市场安装完成后刷新宿主全局继承 server 列表（重拉 mcp:getServers 镜像） */
+	onRefreshInheritedMcpServers?: () => void | Promise<void>;
 	shell: NonNullable<Window['yunaShell']> | null;
 	workspaceOpen: boolean;
 	colorMode: AppColorMode;
@@ -651,6 +672,7 @@ export function SettingsPage({
 	onOpenWorkspaceSkillFile,
 	onDeleteWorkspaceSkillDisk,
 	onRefreshDiskSkills,
+	onRefreshGlobalSkills,
 	editorSettings,
 	onChangeEditorSettings,
 	onPersistLanguage,
@@ -666,6 +688,7 @@ export function SettingsPage({
 	inheritedMcpOverrides,
 	onToggleInheritedMcpServer,
 	onRefreshInheritedMcpStatuses,
+	onRefreshInheritedMcpServers,
 	shell,
 	workspaceOpen,
 	colorMode,
@@ -1395,6 +1418,7 @@ export function SettingsPage({
 								{nav === 'codeCli' ? t('settings.title.codeCli') : null}
 								{nav === 'rules' ? t('settings.title.rules') : null}
 								{nav === 'editor' ? t('settings.title.editor') : null}
+								{nav === 'search' ? t('settings.title.search') : null}
 								{nav === 'tools' ? t('settings.title.tools') : null}
 								{nav === 'indexing' ? t('settings.title.indexing') : null}
 								{nav === 'autoUpdate' ? t('settings.title.autoUpdate') : null}
@@ -2332,6 +2356,8 @@ export function SettingsPage({
 									onOpenWorkspaceSkillFile={onOpenWorkspaceSkillFile}
 									onDeleteWorkspaceSkillDisk={onDeleteWorkspaceSkillDisk}
 									onRefreshDiskSkills={onRefreshDiskSkills}
+									onRefreshGlobalSkills={onRefreshGlobalSkills}
+									shell={shell}
 								/>
 							</Suspense>
 						) : null}
@@ -2339,6 +2365,12 @@ export function SettingsPage({
 						{nav === 'editor' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<EditorSettingsPanel value={editorSettings} onChange={onChangeEditorSettings} />
+							</Suspense>
+						) : null}
+
+						{nav === 'search' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsSearchPanel />
 							</Suspense>
 						) : null}
 
@@ -2398,6 +2430,7 @@ export function SettingsPage({
 									inheritedOverrides={inheritedMcpOverrides}
 									onToggleInheritedServer={onToggleInheritedMcpServer}
 									onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
+									onRefreshInheritedServers={onRefreshInheritedMcpServers}
 									shell={shell}
 								/>
 							</Suspense>

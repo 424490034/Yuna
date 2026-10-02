@@ -24,6 +24,7 @@ import {
 import { VoidSelect } from '../common/VoidSelect';
 import { buildSlashCommandListRows } from '../../utils/composerSlashCommands';
 import { clearComposerInputHistoryStore } from '../../hooks/useComposerInputHistory';
+import { SkillMarketView } from './SkillMarketView';
 
 /** Skill 快速模板 */
 export type SkillTemplate = {
@@ -216,6 +217,10 @@ type Props = {
 	onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: 'user' | 'project') => Promise<boolean>;
 	/** 重新扫描磁盘技能 */
 	onRefreshDiskSkills?: () => void;
+	/** 市场安装完成后刷新宿主全局继承 Skills 列表 */
+	onRefreshGlobalSkills?: () => void;
+	/** 平台 shell（Skills 市场通道使用） */
+	shell: NonNullable<Window['yunaShell']> | null;
 };
 
 function itemMatchesLibraryFilter(item: { origin?: AgentItemOrigin }, filter: AgentLibraryFilter): boolean {
@@ -234,13 +239,16 @@ export function SettingsAgentPanel({
 	onOpenWorkspaceSkillFile,
 	onDeleteWorkspaceSkillDisk,
 	onRefreshDiskSkills,
+	onRefreshGlobalSkills,
+	shell,
 }: Props) {
 	const { t } = useI18n();
 
 	// 合并默认值后的 Agent 配置，缓存避免每次渲染生成新对象
 	const v = useMemo(() => ({ ...defaultAgentCustomization(), ...value }), [value]);
 	const rules = v.rules ?? [];
-	const skills = v.skills ?? [];
+	// 缓存技能列表，避免空数组每次渲染重建导致下游 useMemo 依赖变化
+	const skills = useMemo(() => v.skills ?? [], [v]);
 	const subagents = v.subagents ?? [];
 
 	// 缓存命令列表，避免空数组每次渲染重建导致下游 useMemo 依赖变化
@@ -266,6 +274,8 @@ export function SettingsAgentPanel({
 	const [importOpen, setImportOpen] = useState(false);
 	const [importText, setImportText] = useState('');
 	const [importError, setImportError] = useState<string | null>(null);
+	/** Skills 市场展开状态（与导入区互斥） */
+	const [marketOpen, setMarketOpen] = useState(false);
 	/** 清除输入历史的按钮反馈（2.5s 复位） */
 	const [historyCleared, setHistoryCleared] = useState(false);
 
@@ -323,6 +333,15 @@ export function SettingsAgentPanel({
 	const pluginSkills = skills.filter((s) => isPluginImportedSkill(s));
 	const diskSkillsAll = skills.filter((s) => isAnyDiskImportedSkill(s));
 	const inheritedSkillsAll = skills.filter((s) => isPlatformInheritedSkill(s));
+	// info 市场已装判定：继承列表 slug 集合（小写，去空）
+	const inheritedSlugs = useMemo(
+		() =>
+			skills
+				.filter((s) => isPlatformInheritedSkill(s))
+				.map((s) => s.slug)
+				.filter((slug) => slug.length > 0),
+		[skills]
+	);
 	const editableSkills = skills.filter((s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s));
 	const skillsDrag = useDragReorder(editableSkills, (nextEditable) =>
 		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] })
@@ -743,7 +762,18 @@ export function SettingsAgentPanel({
 								type="button"
 								className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
 								onClick={() => {
+									setMarketOpen((mv) => !mv);
+									setImportOpen(false);
+								}}
+								>
+									{t('agentSettings.skillsMarket')}
+								</button>
+							<button
+								type="button"
+								className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
+								onClick={() => {
 									setImportOpen((v) => !v);
+									setMarketOpen(false);
 									setImportError(null);
 								}}
 								>
@@ -768,6 +798,13 @@ export function SettingsAgentPanel({
 						</div>
 				</div>
 				<p className="ref-settings-agent-section-desc">{t('agentSettings.skillsDesc')}</p>
+				{marketOpen && (
+					<SkillMarketView
+						shell={shell}
+						installedSlugs={inheritedSlugs}
+						onInstalled={() => onRefreshGlobalSkills?.()}
+					/>
+				)}
 				{importOpen && (
 					<div className="ref-settings-agent-import-box">
 						<label className="ref-settings-field">

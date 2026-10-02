@@ -14,6 +14,7 @@ export type SettingsNavId =
   | 'general'
   | 'appearance'
   | 'editor'
+  | 'search'
   | 'plan'
   | 'team'
   | 'bots'
@@ -33,6 +34,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'general',
   'appearance',
   'editor',
+  'search',
   'models',
   'codeCli',
   'plugins',
@@ -81,6 +83,8 @@ export type SettingsPageProps = {
   onDeleteWorkspaceSkillDisk?: (skillMdRelPath: string, origin: 'user' | 'project') => Promise<boolean>;
   /** 重新扫描磁盘技能（工作区 + 全局） */
   onRefreshDiskSkills?: () => void;
+  /** 市场安装完成后刷新宿主全局继承 Skills 列表 */
+  onRefreshGlobalSkills?: () => void;
   editorSettings: EditorSettings;
   onChangeEditorSettings: (v: EditorSettings) => void;
   /** 语言切换后立即持久化（与关闭设置页时的全量保存配合） */
@@ -99,6 +103,8 @@ export type SettingsPageProps = {
   inheritedMcpOverrides: Record<string, boolean>;
   onToggleInheritedMcpServer: (id: string, enabled: boolean) => void;
   onRefreshInheritedMcpStatuses: () => void;
+  /** MCP 市场安装完成后刷新宿主全局继承 server 列表 */
+  onRefreshInheritedMcpServers?: () => void | Promise<void>;
   shell: NonNullable<Window['yunaShell']> | null;
   workspaceOpen: boolean;
   colorMode: AppColorMode;

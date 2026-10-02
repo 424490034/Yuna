@@ -16549,6 +16549,23 @@ body.is-resizing-browser-capture-dock {
   cursor: pointer;
 }
 
+/* info 打开搜索设置入口（与排除开关同区，弱化样式避免抢主操作） */
+.ref-search-open-settings {
+  align-self: flex-start;
+  margin-left: 22px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--void-fg-3, var(--void-fg-2));
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ref-search-open-settings:hover {
+  color: var(--void-fg);
+}
+
 /* info 元信息行（glob 开关 + 计数 + 全部替换） */
 .ref-search-meta-row {
   display: flex;
@@ -16601,6 +16618,30 @@ body.is-resizing-browser-capture-dock {
   white-space: nowrap;
   font-size: 11px;
   color: var(--void-git-deleted);
+}
+
+/* info 搜索错误提示块（部分根搜索失败时回传，避免结果静默缺失） */
+.ref-search-error-box {
+   margin: 6px 8px;
+   padding: 6px 8px;
+   border: 1px solid var(--void-git-deleted);
+   border-radius: 4px;
+   background: var(--void-input-bg, var(--void-bg-2));
+}
+
+.ref-search-error-title {
+   margin: 0 0 4px;
+   font-size: 11px;
+   font-weight: 600;
+   color: var(--void-git-deleted);
+}
+
+.ref-search-error-item {
+   margin: 0;
+   font-size: 11px;
+   line-height: 1.5;
+   color: var(--void-text-secondary);
+   word-break: break-all;
 }
 
 /* info 全部替换按钮（主按钮语义） */
@@ -23046,6 +23087,51 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-2);
 }
 
+/* info 搜索设置面板：字段纵向堆叠（文本框与说明需占满整行，与 git 卡片的横向布局不同） */
+.ref-settings-search-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.ref-settings-search-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 4px;
+  background: var(--void-input-bg, var(--void-bg-2));
+  color: var(--void-fg);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.ref-settings-search-textarea:focus {
+  outline: none;
+  border-color: var(--void-accent, var(--void-fg));
+}
+
+.ref-settings-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-settings-toggle-row:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ref-settings-toggle-text {
+  line-height: 1.5;
+}
+
 .ref-settings-agent-number {
   width: 72px;
   padding: 8px 10px;
@@ -23490,6 +23576,18 @@ select.ref-settings-native-select:focus {
   display: flex;
   gap: 8px;
   margin-top: 10px;
+}
+
+.ref-settings-agent-market-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  font-size: 11px;
+  color: var(--void-fg-2);
+  white-space: nowrap;
 }
 
 .ref-settings-agent-item {

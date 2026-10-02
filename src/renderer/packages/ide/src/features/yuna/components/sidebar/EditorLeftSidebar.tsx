@@ -1093,6 +1093,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							onAfterReplace={onAfterContentReplace}
 							notify={notifySearch}
 							rootNameOf={rootNameOf}
+							openSettingsPage={openSettingsPage}
 						/>
 					) : (
 						<div className="ref-editor-sidebar-scroll ref-editor-sidebar-scroll--list">

@@ -933,6 +933,120 @@ const invokeIdeSkillsGlobal = async (): Promise<Record<string, unknown> | null> 
   };
 };
 
+/**
+ * Skills 市场双源聚合搜索（claude-plugins.dev + skills.sh，宿主后端聚合）
+ */
+const invokeIdeSkillsMarketSearch = async (args: unknown[]): Promise<Record<string, unknown> | null> => {
+  const query = String((args[0] as Record<string, unknown> | undefined)?.query ?? '').trim();
+  const resp = await postNodeServer('/skill-manager/search', { query }, 30_000);
+  if (!resp || resp.ok === false) {
+    return null;
+  }
+  const data = (resp.data ?? {}) as HostMcpRecord;
+  return { ok: true, results: Array.isArray(data.results) ? data.results : [] };
+};
+
+/**
+ * Skills 市场 clawhub 单源搜索（ClawHub CLI，返回原始项由渲染层归一）
+ */
+const invokeIdeSkillsClawhubSearch = async (args: unknown[]): Promise<Record<string, unknown> | null> => {
+  const query = String((args[0] as Record<string, unknown> | undefined)?.query ?? '').trim();
+  const resp = await postNodeServer('/openclaw/skills/search', { query }, 30_000);
+  if (!resp || resp.ok === false) {
+    return null;
+  }
+  return { ok: true, results: Array.isArray(resp.results) ? resp.results : [] };
+};
+
+/**
+ * Skills 市场安装（落宿主全局技能库 ~/.openclaw/skills，IDE 继承链路自动生效）
+ * clawhub 源走 /openclaw/skills/install（ClawHubService 内置 CLI，与宿主市场同路径）；
+ * claude-plugins/skills.sh 源走 /skill-manager/install（SkillService git clone）
+ */
+const invokeIdeSkillsMarketInstall = async (args: unknown[]): Promise<Record<string, unknown> | null> => {
+  const payload = (args[0] ?? {}) as Record<string, unknown>;
+  const source = String(payload.source ?? '');
+  const identifier = String(payload.identifier ?? '');
+  if (!source || !identifier) {
+    return { ok: false, error: 'invalid-input' };
+  }
+  if (source === 'clawhub') {
+    const clawhubResp = await postNodeServer('/openclaw/skills/install', { slug: identifier }, 300_000);
+    if (!clawhubResp) {
+      return null;
+    }
+    if (clawhubResp.success === false) {
+      return { ok: false, error: String(clawhubResp.error ?? 'install-failed') };
+    }
+    return { ok: true, skill: null };
+  }
+  const resp = await postNodeServer('/skill-manager/install', { source, identifier }, 300_000);
+  if (!resp) {
+    return null;
+  }
+  const data = (resp.data ?? {}) as HostMcpRecord;
+  if (data.success === false) {
+    return { ok: false, error: String(data.error ?? 'install-failed') };
+  }
+  return { ok: true, skill: data.skill ?? null };
+};
+
+/**
+ * MCP 市场 npm 搜索（宿主 /mcp/npm-search，后端原生 fetch 免 CORS）
+ */
+const invokeIdeMcpNpmSearch = async (args: unknown[]): Promise<Record<string, unknown> | null> => {
+  const payload = (args[0] ?? {}) as Record<string, unknown>;
+  const query = String(payload.query ?? '').trim();
+  if (!query) {
+    return { ok: true, packages: [] };
+  }
+  const size = Number(payload.size ?? 50) || 50;
+  const resp = await postNodeServer('/mcp/npm-search', { query, size }, 30_000);
+  if (!resp || resp.ok === false) {
+    return null;
+  }
+  const data = (resp.data ?? {}) as HostMcpRecord;
+  return { ok: true, packages: Array.isArray(data.packages) ? data.packages : [] };
+};
+
+/**
+ * MCP 市场安装（宿主 /mcp/add-server，stdio npx 直装，参数与宿主市场安装行为一致）
+ * shareWithOpenclaw=true 同步 OpenClaw；不自动连接，装完由用户在列表手动连接启用
+ */
+const invokeIdeMcpMarketInstall = async (args: unknown[]): Promise<Record<string, unknown> | null> => {
+  const payload = (args[0] ?? {}) as Record<string, unknown>;
+  const name = String(payload.name ?? '').trim();
+  const fullName = String(payload.fullName ?? '').trim();
+  if (!name || !fullName) {
+    return { ok: false, error: 'invalid-input' };
+  }
+  const resp = await postNodeServer('/mcp/add-server', {
+    name,
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', fullName],
+    env: {},
+    autoStart: false,
+    autoApproveTools: [],
+    disabledTools: [],
+    disabledAutoApproveTools: [],
+    isTrusted: false,
+    sortOrder: 0,
+    isActive: true,
+    shareWithOpenclaw: true,
+    timeout: 120000,
+    source: 'market',
+  }, 300_000);
+  if (!resp) {
+    return null;
+  }
+  const data = (resp.data ?? {}) as HostMcpRecord;
+  if (data.ok === false) {
+    return { ok: false, error: String(data.error ?? 'install-failed') };
+  }
+  return { ok: true, serverId: data.serverId ?? null };
+};
+
 /** 平台 IPC 推送订阅（多参推送展开转发给回调；浏览器模式返回 noop） */
 const subscribePlatformChannel = (
   channel: string,
@@ -1253,6 +1367,27 @@ const invokeHandler = async (
       return skillsResult;
     }
     return { ok: false, error: 'skills-service-unreachable', skills: [] };
+  }
+  // info 平台环境：Skills 市场三源搜索 + 安装（复用宿主 skill-manager / clawhub 服务）
+  if (getPlatformElectron() && channel === 'skills:marketSearch') {
+    const searchResult = await invokeIdeSkillsMarketSearch(args);
+    return searchResult ?? { ok: false, error: 'skills-service-unreachable', results: [] };
+  }
+  if (getPlatformElectron() && channel === 'skills:clawhubSearch') {
+    const clawhubResult = await invokeIdeSkillsClawhubSearch(args);
+    return clawhubResult ?? { ok: false, error: 'skills-service-unreachable', results: [] };
+  }
+  if (getPlatformElectron() && channel === 'skills:marketInstall') {
+    const installResult = await invokeIdeSkillsMarketInstall(args);
+    return installResult ?? { ok: false, error: 'skills-service-unreachable' };
+  }
+  if (getPlatformElectron() && channel === 'mcp:marketSearch') {
+    const mcpSearchResult = await invokeIdeMcpNpmSearch(args);
+    return mcpSearchResult ?? { ok: false, error: 'mcp-service-unreachable' };
+  }
+  if (getPlatformElectron() && channel === 'mcp:marketInstall') {
+    const mcpInstallResult = await invokeIdeMcpMarketInstall(args);
+    return mcpInstallResult ?? { ok: false, error: 'mcp-service-unreachable' };
   }
   switch (true) {
     // info 基础连通性

@@ -7,6 +7,7 @@ import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../
 import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
 import { SearchResultsList } from './SearchResultsList';
 import { SearchReplacePreview } from './SearchReplacePreview';
+import type { SettingsNavId } from '../../types/settingsNav';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -37,6 +38,8 @@ type Props = {
 	notify: (msg: string) => void;
 	/** 多根展示名 */
 	rootNameOf: (rootKey: string) => string;
+	/** 打开设置页指定分类（用于「打开搜索设置」入口） */
+	openSettingsPage?: (nav: SettingsNavId) => void;
 };
 
 /**
@@ -55,6 +58,7 @@ export const SearchPanel = memo(function SearchPanel({
 	onAfterReplace,
 	notify,
 	rootNameOf,
+	openSettingsPage,
 }: Props) {
 	const { t } = useI18n();
 	// 查询与替换输入
@@ -97,7 +101,7 @@ export const SearchPanel = memo(function SearchPanel({
 		() => ({ query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines }),
 		[query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines],
 	);
-	const { groups, truncated, searching, regexError, rerun } = useContentSearch({ shell, inputs, findScope, onRecord: record });
+	const { groups, truncated, searching, regexError, errors, rerun } = useContentSearch({ shell, inputs, findScope, onRecord: record });
 
 	// info 搜索条件变化即失效移除记录（旧结果集的移除键对新结果无意义）
 	useEffect(() => {
@@ -421,6 +425,16 @@ export const SearchPanel = memo(function SearchPanel({
 							<input type="checkbox" checked={respectGitIgnore} onChange={(e) => setRespectGitIgnore(e.target.checked)} />
 							{t('search.respectGitIgnore')}
 						</label>
+						{openSettingsPage ? (
+							<button
+								type="button"
+								className="ref-search-open-settings"
+								title={t('search.openSettings')}
+								onClick={() => openSettingsPage('search')}
+							>
+								{t('search.openSettings')}
+							</button>
+						) : null}
 					</>
 				) : null}
 				<div className="ref-search-meta-row">
@@ -470,6 +484,16 @@ export const SearchPanel = memo(function SearchPanel({
 					</div>
 				) : null}
 				<div className="ref-search-results-wrap">
+					{errors.length > 0 ? (
+						<div className="ref-search-error-box">
+							<p className="ref-search-error-title">{t('search.errorHint')}</p>
+							{errors.map((e) => (
+								<p key={e.rootKey} className="ref-search-error-item">
+									{e.rootKey}: {e.message}
+								</p>
+							))}
+						</div>
+					) : null}
 					{!query.trim() ? (
 						<div className="ref-editor-sidebar-empty">
 							<p className="ref-editor-sidebar-empty-copy">{t('search.searchHint')}</p>

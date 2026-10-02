@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readSearchSettings, toMaxFileSizeBytes } from '../utils/searchSettings';
 
 /** yunaShell API 类型（与渲染层 Window['yunaShell'] 一致） */
 type Shell = NonNullable<Window['yunaShell']>;
@@ -41,10 +42,14 @@ export interface FindScope {
 	dirRel: string;
 }
 
+/** 单根搜索失败信息（主进程回传，用于面板提示而非静默丢结果） */
+export interface ContentSearchError {
+	rootKey: string;
+	message: string;
+}
+
 /** 防抖时长（ms） */
 const SEARCH_DEBOUNCE_MS = 300;
-/** 单根最大匹配条数 */
-const SEARCH_MAX_RESULTS = 500;
 
 /**
  * 全文搜索状态机：输入 → 300ms 防抖 → search:contentSearch RPC → 分组结果。
@@ -65,6 +70,7 @@ export function useContentSearch(params: {
 	const [truncated, setTruncated] = useState(false);
 	const [searching, setSearching] = useState(false);
 	const [regexError, setRegexError] = useState<string | null>(null);
+	const [errors, setErrors] = useState<ContentSearchError[]>([]);
 	// 搜索请求序号：仅采纳最后一次请求结果（防抖竞态兜底）
 	const runIdRef = useRef(0);
 	// 手动重搜序号（替换后刷新结果）
@@ -72,8 +78,8 @@ export function useContentSearch(params: {
 	/** 手动触发一次重新搜索（替换完成后刷新匹配） */
 	const rerun = useCallback(() => setRefreshKey((k) => k + 1), []);
 
-	/** glob 输入解析（空白分隔多规则） */
-	const parseGlobs = useCallback((raw: string): string[] => raw.split(/\s+/).map((s) => s.trim()).filter(Boolean), []);
+	/** glob 输入解析（空白或逗号分隔多规则） */
+	const parseGlobs = useCallback((raw: string): string[] => raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean), []);
 
 	/** 正则即时校验（非法时标记错误且不发起搜索） */
 	useEffect(() => {
@@ -98,6 +104,7 @@ export function useContentSearch(params: {
 			setTotal(0);
 			setTruncated(false);
 			setSearching(false);
+			setErrors([]);
 			return;
 		}
 		const runId = ++runIdRef.current;
@@ -113,6 +120,9 @@ export function useContentSearch(params: {
 		const timer = window.setTimeout(() => {
 			void (async () => {
 				try {
+					// info 设置在每次搜索发起时读取：设置页改动立即对下一次搜索生效
+					const settings = readSearchSettings();
+					const maxFileSize = toMaxFileSizeBytes(settings.maxFileSizeMb);
 					const r = (await shell.invoke('search:contentSearch', {
 						query: q,
 						matchCase: inputs.matchCase,
@@ -120,9 +130,19 @@ export function useContentSearch(params: {
 						isRegex: inputs.isRegex,
 						include: parseGlobs(inputs.include),
 						exclude: parseGlobs(inputs.exclude),
-						respectGitIgnore: inputs.respectGitIgnore,
+						searchExclude: settings.searchExclude,
+						filesExclude: settings.filesExclude,
+						// info 面板开关与设置项的 useIgnoreFiles 取交集：任一关闭即不使用排除与忽略文件
+						respectGitIgnore: inputs.respectGitIgnore && settings.useIgnoreFiles,
+						respectGlobalIgnore: settings.useGlobalIgnoreFiles,
+						respectParentIgnore: settings.useParentIgnoreFiles,
+						followSymlinks: settings.followSymlinks,
+						smartCase: settings.smartCase,
+						encoding: settings.encoding,
 						contextLines: inputs.contextLines,
-						maxResults: SEARCH_MAX_RESULTS,
+						...(maxFileSize ? { maxFileSize } : {}),
+						// info null = 不限量；主进程在缺省时兜底为 20000
+						...(settings.maxResults ? { maxResults: settings.maxResults } : {}),
 						...(findScope
 							? { dirScope: { rootKey: findScope.rootKey, dirRel: findScope.dirRel } }
 							: {}),
@@ -131,6 +151,7 @@ export function useContentSearch(params: {
 						groups?: ContentSearchFileGroup[];
 						total?: number;
 						truncated?: boolean;
+						errors?: ContentSearchError[];
 					};
 					if (runId !== runIdRef.current) {
 						return;
@@ -138,6 +159,7 @@ export function useContentSearch(params: {
 					setGroups(Array.isArray(r?.groups) ? r.groups : []);
 					setTotal(typeof r?.total === 'number' ? r.total : 0);
 					setTruncated(r?.truncated === true);
+					setErrors(Array.isArray(r?.errors) ? r.errors : []);
 					setSearching(false);
 				} catch {
 					// 请求失败兜底：仅当前序号时清空结果态，防止 searching 永久卡死
@@ -148,6 +170,7 @@ export function useContentSearch(params: {
 					setTotal(0);
 					setTruncated(false);
 					setSearching(false);
+					setErrors([]);
 				}
 			})();
 		}, SEARCH_DEBOUNCE_MS);
@@ -157,7 +180,7 @@ export function useContentSearch(params: {
 	}, [shell, inputs, findScope, regexError, parseGlobs, refreshKey, onRecord]);
 
 	return useMemo(
-		() => ({ groups, total, truncated, searching, regexError, rerun }),
-		[groups, total, truncated, searching, regexError, rerun],
+		() => ({ groups, total, truncated, searching, regexError, errors, rerun }),
+		[groups, total, truncated, searching, regexError, errors, rerun],
 	);
 }

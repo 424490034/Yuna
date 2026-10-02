@@ -150,6 +150,7 @@ export type AppShellSettingsValue = Pick<
 	| 'onChangeTeamSettings'
 	| 'onChangeRoleModelSettings'
 	| 'onRefreshMcpStatuses'
+	| 'onRefreshMcpServers'
 	| 'onStartMcpServer'
 	| 'onStopMcpServer'
 	| 'onRestartMcpServer'

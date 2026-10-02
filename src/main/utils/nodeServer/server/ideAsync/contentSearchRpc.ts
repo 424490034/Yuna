@@ -11,10 +11,16 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { decodeTextBuffer, encodeTextBuffer } from '../../../aiRuntime/core/textEncoding';
-import { runRgSearch, type RgSearchParams } from './searchRgCore';
+import { runRgSearch, type RgSearchParams, DEFAULT_MAX_FILE_SIZE } from './searchRgCore';
 import { buildReplacer, isPathInsideRoot, resolveDirUnderRoot } from './contentSearchCore';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
-import { readIdeRootForWindow } from './workspaceWindowRoots';
+import { readIdeRootForWindow, readWindowRootEntry, buildFoldersForWindowEntry } from './workspaceWindowRoots';
+import {
+	DEFAULT_FILES_EXCLUDE,
+	DEFAULT_MAX_SEARCH_RESULTS,
+	DEFAULT_SEARCH_EXCLUDE,
+	mergeExcludePatterns,
+} from './searchExcludeDefaults';
 import { MAIN_ROOT_KEY } from '../../types/ide/workspaceFolders';
 
 /** RPC 请求/响应形状 */
@@ -32,9 +38,26 @@ export interface ContentSearchOptions {
 	preserveCase?: boolean;
 	include?: string[];
 	exclude?: string[];
+	/** search.exclude 设置项（用户级，glob 列表；与默认排除叠加） */
+	searchExclude?: string[];
+	/** files.exclude 设置项（用户级，glob 列表；与默认排除叠加） */
+	filesExclude?: string[];
+	/** 遵循工作区 .gitignore/.ignore（默认开启） */
 	respectGitIgnore?: boolean;
+	/** 遵循 git 全局忽略文件（默认关闭） */
+	respectGlobalIgnore?: boolean;
+	/** 遵循父目录忽略文件（默认关闭） */
+	respectParentIgnore?: boolean;
+	/** 跟随符号链接目录（默认开启） */
+	followSymlinks?: boolean;
+	/** 智能大小写：查询含大写字母时区分大小写（默认开启） */
+	smartCase?: boolean;
+	/** 文件编码（规范名，如 gbk / big5 / shift-jis；默认 utf8） */
+	encoding?: string;
 	contextLines?: number;
-	/** 单根最大匹配条数（默认 500；多根合计上限由此放大） */
+	/** 单文件大小上限（字节；缺省 20MB，0 = 不限制） */
+	maxFileSize?: number;
+	/** 单根最大命中条数（缺省 20000，与主流编辑器一致） */
 	maxResults?: number;
 	/** 指定参与搜索的根（缺省 = 主根 + 全部参考根） */
 	rootKeys?: string[];
@@ -79,18 +102,31 @@ function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 		preserveCase: raw.preserveCase === true,
 		include: Array.isArray(raw.include) ? raw.include.map(String) : [],
 		exclude: Array.isArray(raw.exclude) ? raw.exclude.map(String) : [],
+		searchExclude: Array.isArray(raw.searchExclude) ? raw.searchExclude.map(String) : [],
+		filesExclude: Array.isArray(raw.filesExclude) ? raw.filesExclude.map(String) : [],
 		respectGitIgnore: raw.respectGitIgnore !== false,
+		respectGlobalIgnore: raw.respectGlobalIgnore === true,
+		respectParentIgnore: raw.respectParentIgnore === true,
+		followSymlinks: raw.followSymlinks !== false,
+		smartCase: raw.smartCase !== false,
+		encoding: typeof raw.encoding === 'string' && raw.encoding.trim() ? raw.encoding.trim() : 'utf8',
 		contextLines: typeof raw.contextLines === 'number' ? raw.contextLines : 0,
-		maxResults: typeof raw.maxResults === 'number' ? raw.maxResults : 500,
+		maxFileSize: typeof raw.maxFileSize === 'number' ? raw.maxFileSize : DEFAULT_MAX_FILE_SIZE,
+		maxResults: typeof raw.maxResults === 'number' && raw.maxResults > 0 ? raw.maxResults : DEFAULT_MAX_SEARCH_RESULTS,
 		rootKeys: Array.isArray(raw.rootKeys) ? raw.rootKeys.map(String) : undefined,
 		dirScope: raw.dirScope && typeof raw.dirScope === 'object' ? (raw.dirScope as ContentSearchOptions['dirScope']) : undefined,
 	};
 }
 
-/** 解析待搜索的根集合（主根 + 参考根；rootKeys 指定时按序过滤；失联根由 rg spawn 失败自然跳过） */
-function resolveSearchRoots(rootKeys?: string[]): Array<{ rootKey: string; absPath: string }> {
+/**
+ * 解析待搜索的根集合（主根 + 参考根；rootKeys 指定时按序过滤）。
+ * 优先按调用窗口条目组装（多窗口下各窗口主根可能不同），无窗口条目时回退全局快照。
+ */
+function resolveSearchRoots(yunaWinId: string, rootKeys?: string[]): Array<{ rootKey: string; absPath: string }> {
 	const snapshot = readWorkspaceSnapshotV2();
-	const folders = buildCurrentFolders(snapshot);
+	const entry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
+	// info 窗口条目存在时以其为准（含同根升级跟随），否则用全局快照
+	const folders = entry?.root ? buildFoldersForWindowEntry(snapshot, entry) : buildCurrentFolders(snapshot);
 	const all = folders.map((f) => ({ rootKey: f.rootKey, absPath: f.absPath }));
 	if (!rootKeys || rootKeys.length === 0) {
 		return all;
@@ -113,12 +149,13 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 	if (action === 'contentSearch') {
 		const opts = buildOptions(payload);
 		if (!opts.query) {
-			return { ok: true, groups: [], total: 0, truncated: false };
+			return { ok: true, groups: [], total: 0, truncated: false, errors: [] };
 		}
-		const roots = resolveSearchRoots(opts.rootKeys).filter((r) =>
+		const roots = resolveSearchRoots(yunaWinId, opts.rootKeys).filter((r) =>
 			opts.dirScope && opts.dirScope.rootKey ? r.rootKey === opts.dirScope?.rootKey : true,
 		);
 		const groups: ContentSearchFileGroup[] = [];
+		const errors: Array<{ rootKey: string; message: string }> = [];
 		let total = 0;
 		let truncated = false;
 		await Promise.all(
@@ -138,13 +175,26 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 					matchCase: opts.matchCase,
 					wholeWord: opts.wholeWord,
 					include: opts.include,
-					exclude: opts.exclude,
+					// info 排除来源分两类，随「使用排除设置和忽略文件」开关一起生效：
+					// - 面板输入的 exclude（本次搜索）
+					// - search.exclude / files.exclude 设置项 + 各自的默认排除
+					exclude: opts.respectGitIgnore
+						? mergeExcludePatterns(opts.exclude, opts.searchExclude, DEFAULT_SEARCH_EXCLUDE, opts.filesExclude, DEFAULT_FILES_EXCLUDE)
+						: (opts.exclude ?? []),
 					respectGitIgnore: opts.respectGitIgnore,
+					respectGlobalIgnore: opts.respectGlobalIgnore,
+					respectParentIgnore: opts.respectParentIgnore,
+					followSymlinks: opts.followSymlinks,
+					smartCase: opts.smartCase,
+					encoding: opts.encoding,
 					contextLines: opts.contextLines,
+					maxFileSize: opts.maxFileSize,
 					maxResults: opts.maxResults,
 				};
 				const r = await runRgSearch(params);
 				if (r.error) {
+					// info 错误必须回传：静默丢弃会让整根结果消失且用户无感知
+					errors.push({ rootKey: root.rootKey, message: r.error });
 					return;
 				}
 				if (r.truncated) {
@@ -174,9 +224,9 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 						ranges: m.ranges.map((r) => ({ start: r.start, end: r.end })),
 						isContext: m.isContext,
 					});
-					// info 命中计数不含上下文行
+					// info 命中计数按行内命中区间数（与 maxResults 口径一致），上下文行不计
 					if (!m.isContext) {
-						total += 1;
+						total += Math.max(1, m.ranges.length);
 					}
 				}
 				for (const group of byFile.values()) {
@@ -184,7 +234,7 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 				}
 			}),
 		);
-		return { ok: true, groups, total, truncated };
+		return { ok: true, groups, total, truncated, errors };
 	}
 
 	if (action === 'contentReplace') {
@@ -194,7 +244,7 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 		const replacer = buildReplacer(opts.query, replaceOpts);
 		const scopesRaw = Array.isArray(payload.files) ? payload.files : [];
 		const files: Array<{ rootKey: string; rel: string; count: number }> = [];
-		const roots = resolveSearchRoots(opts.rootKeys);
+		const roots = resolveSearchRoots(yunaWinId, opts.rootKeys);
 		for (const scopeRaw of scopesRaw) {
 			const scope = asRecord(scopeRaw);
 			const rootKey = String(scope.rootKey ?? MAIN_ROOT_KEY);
