@@ -16,8 +16,10 @@ import {
   COMPACTION_RECOVERY_BAND,
   computeReserveTokens,
   DEFAULT_RESERVE_TOKENS,
+  deferredMcpTools,
   estimatePrunedSavings,
   evaluateCompactionProgress,
+  mergeDiscoveredMcpTools,
   MIN_PRUNE_TOKENS,
   RESERVE_WINDOW_RATIO,
   shouldPersistBudgetTrim,
@@ -982,5 +984,92 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
     const snapshot = history.map((m) => ({ ...m }));
     compactHistoryForSend(history, { tokenLimit: 20_000, recentKeep: 3 });
     expect(history).toEqual(snapshot);
+  });
+});
+
+describe('deferredMcpTools 延迟装配', () => {
+  /** 构造带 mcp__ 前缀的工具集 */
+  const mcpTools = (names: string[]): Record<string, unknown> => {
+    const set: Record<string, unknown> = { builtin_tool: { desc: 'builtin' } };
+    for (const n of names) set[n] = { desc: n };
+    return set;
+  };
+
+  it('未超阈值时原样返回不剥离', () => {
+    const tools = mcpTools(['mcp__a__x', 'mcp__a__y']);
+    const result = deferredMcpTools(tools, { threshold: 10, discovered: [] });
+    expect(result.deferred).toBe(false);
+    expect(result.tools).toBe(tools);
+  });
+
+  it('超阈值时剥离未发现 MCP 工具并注入 tool_search，发现名单内工具保留', () => {
+    const tools = mcpTools([
+      'mcp__a__x',
+      'mcp__b__y',
+      'mcp__b__z',
+    ]);
+    const result = deferredMcpTools(tools, {
+      threshold: 2,
+      discovered: ['mcp__b__y'],
+    });
+    expect(result.deferred).toBe(true);
+    expect(result.tools['mcp__a__x']).toBeUndefined();
+    // info 名单内工具跨轮保留直接可用
+    expect(result.tools['mcp__b__y']).toEqual({ desc: 'mcp__b__y' });
+    expect(result.tools['mcp__b__z']).toBeUndefined();
+    expect(result.tools['tool_search']).toBeDefined();
+    // info 内置工具不参与剥离
+    expect(result.tools['builtin_tool']).toEqual({ desc: 'builtin' });
+  });
+});
+
+describe('mergeDiscoveredMcpTools tool_search 发现当轮回填', () => {
+  /** 构造全量定义表 */
+  const fullDefs = (): Record<string, unknown> => ({
+    'mcp__sequentialthinking__sequentialthinking': { desc: 'seq' },
+    'mcp__browser__open': { desc: 'open' },
+  });
+
+  it('命中工具从全量表合并进当前集并返回合并名单', () => {
+    const current: Record<string, unknown> = { tool_search: {} };
+    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
+      'mcp__sequentialthinking__sequentialthinking',
+    ]);
+    expect(merged).toEqual(['mcp__sequentialthinking__sequentialthinking']);
+    expect(current['mcp__sequentialthinking__sequentialthinking']).toEqual({
+      desc: 'seq',
+    });
+    expect(current['tool_search']).toBeDefined();
+  });
+
+  it('当前集已有同名工具时跳过不覆盖', () => {
+    const existing = { desc: 'kept' };
+    const current: Record<string, unknown> = {
+      'mcp__browser__open': existing,
+    };
+    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
+      'mcp__browser__open',
+      'mcp__sequentialthinking__sequentialthinking',
+    ]);
+    expect(merged).toEqual(['mcp__sequentialthinking__sequentialthinking']);
+    // info 既有定义不被覆盖（如 tool_search 骨架与已注册工具）
+    expect(current['mcp__browser__open']).toBe(existing);
+  });
+
+  it('全量表缺失的命中名跳过且不入合并名单', () => {
+    const current: Record<string, unknown> = {};
+    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
+      'mcp__ghost__missing',
+      'mcp__browser__open',
+    ]);
+    expect(merged).toEqual(['mcp__browser__open']);
+    expect(current['mcp__ghost__missing']).toBeUndefined();
+  });
+
+  it('空命中名单返回空数组且不修改当前集', () => {
+    const current: Record<string, unknown> = {};
+    const merged = mergeDiscoveredMcpTools(current, fullDefs(), []);
+    expect(merged).toEqual([]);
+    expect(current).toEqual({});
   });
 });

@@ -59,15 +59,15 @@ export function classifyIdeToolConcurrency(
 }
 
 /**
- * 为 ToolSet 中每个带 execute 的工具包装并发调度（原地语义：返回新对象，原工具描述/schema 等字段保留）
- * @param toolSet AI SDK 工具集（buildIdeToolSet 产物）
+ * 创建并发调度器实例（屏障状态随闭包存活，生命周期与一轮对话一致）。
+ * 单独导出以便 tool_search 动态回填场景复用同一调度状态：
+ * 回填的新 MCP 工具经 wrapTool 包装后并入最终工具集，并发语义与初始工具一致。
  * @param options.maxSharedConcurrency shared 并发上限（默认 10）
- * @returns 包装后的 ToolSet（屏障/限流状态随闭包存活，生命周期同本轮对话）
+ * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */
-export function wrapToolsWithConcurrencySchedule(
-  toolSet: ToolSet,
-  options?: { maxSharedConcurrency?: number },
-): ToolSet {
+export function createIdeConcurrencyScheduler(options?: {
+  maxSharedConcurrency?: number;
+}): { wrapTool: (name: string, tool: unknown) => unknown } {
   const limit = options?.maxSharedConcurrency ?? IDE_MAX_SHARED_TOOL_CONCURRENCY;
 
   // info 屏障状态：tailExclusive 为最后一个 exclusive 的完成信号；sharedTails 为其后排队的 shared 完成信号
@@ -133,24 +133,48 @@ export function wrapToolsWithConcurrencySchedule(
       });
   };
 
-  // info 逐工具包装：仅替换 execute，其余字段（description/inputSchema/outputSchema 等）原样保留
-  const wrapped: Record<string, unknown> = {};
-  for (const [name, tool] of Object.entries(toolSet)) {
+  /**
+   * 包装单个工具：仅替换 execute 为调度版本，其余字段原样保留
+   * @param name 工具注册名（决定并发类别）
+   * @param tool 原始工具定义
+   * @returns 调度包装后的工具定义（无 execute 时原样返回）
+   */
+  const wrapTool = (name: string, tool: unknown): unknown => {
     const entry = tool as { execute?: unknown } | undefined;
     if (!entry || typeof entry.execute !== 'function') {
-      wrapped[name] = tool;
-      continue;
+      return tool;
     }
     const originalExecute = entry.execute as (
       input: unknown,
       options: unknown,
     ) => Promise<unknown>;
     const exclusive = classifyIdeToolConcurrency(name) === 'exclusive';
-    wrapped[name] = {
-      ...tool,
+    return {
+      ...entry,
       execute: (input: unknown, options: unknown): Promise<unknown> =>
         runScheduled(exclusive, () => originalExecute(input, options)),
     };
+  };
+
+  return { wrapTool };
+}
+
+/**
+ * 为 ToolSet 中每个带 execute 的工具包装并发调度（返回新对象，原工具描述/schema 等字段保留）
+ * @param toolSet AI SDK 工具集（buildIdeToolSet 产物）
+ * @param options.maxSharedConcurrency shared 并发上限（默认 10）
+ * @returns 包装后的 ToolSet（屏障/限流状态随闭包存活，生命周期同本轮对话）
+ */
+export function wrapToolsWithConcurrencySchedule(
+  toolSet: ToolSet,
+  options?: { maxSharedConcurrency?: number },
+): ToolSet {
+  const { wrapTool } = createIdeConcurrencyScheduler(options);
+
+  // info 逐工具包装：仅替换 execute，其余字段（description/inputSchema/outputSchema 等）原样保留
+  const wrapped: Record<string, unknown> = {};
+  for (const [name, tool] of Object.entries(toolSet)) {
+    wrapped[name] = wrapTool(name, tool);
   }
   return wrapped as ToolSet;
 }

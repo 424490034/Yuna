@@ -1349,6 +1349,30 @@ export function deferredMcpTools(
   return { tools: next, deferred: true };
 }
 
+/**
+ * 将 tool_search 命中的 MCP 工具定义合并进当前（瘦身后）工具集（原位修改，当轮生效）。
+ * AI SDK 每步请求经 prepareToolsAndToolChoice 重新读取工具 record，
+ * 合并后同一轮次的下一步即可直接调用命中工具，无需等待下一轮对话。
+ * @param current 瘦身后的当前工具集（tool_search execute 闭包持有引用）
+ * @param fullDefs 全量 MCP 工具定义表（fullName → tool 定义，注入循环构建）
+ * @param hitNames tool_search 命中的工具全名列表
+ * @returns 实际新合并进 current 的工具全名（已存在或 fullDefs 缺失的跳过）
+ */
+export function mergeDiscoveredMcpTools(
+  current: Record<string, unknown>,
+  fullDefs: Record<string, unknown>,
+  hitNames: readonly string[],
+): string[] {
+  const merged: string[] = [];
+  for (const name of hitNames) {
+    const def = fullDefs[name];
+    if (!def || current[name]) continue;
+    current[name] = def;
+    merged.push(name);
+  }
+  return merged;
+}
+
 /** 跨轮摘要缓存（compactState 持久化形状；lastSummary 缺失按无缓存处理自然迁移） */
 export interface SummaryCache {
   /** 摘要覆盖的消息数基线 */

@@ -13,7 +13,7 @@ import {
   mergeAgentWithPluginRuntime,
   pluginMcpOverridesCacheKey,
 } from '../pluginRuntimeService';
-import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, collectSkillItemsFromDir, mergeSkillsBySlug } from '../pluginContribution';
+import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, collectSkillItemsFromDir, mergeSkillsBySlug, resolveAgentPaths, resolveContributionPaths } from '../pluginContribution';
 import { firstMarkdownHeading, readTextFileSafe, resolvePathWithinRoot, stripSimpleFrontmatter } from '../pluginMarkdown';
 import { writeJsonAtomic } from '../pluginFs';
 
@@ -344,5 +344,36 @@ describe('getPluginRuntimeState / mergeAgentWithPluginRuntime（缺口 8）', ()
     );
     expect(merged).toHaveLength(1);
     expect(merged[0].id).toBe('2');
+  });
+});
+
+describe('贡献路径声明回退（Claude 官方规范约定目录）', () => {
+  test('resolveContributionPaths：显式声明优先，缺失/空回退约定目录；字符串按宽松解析为单路径', () => {
+    expect(resolveContributionPaths(['custom/dir'], 'skills')).toEqual(['custom/dir']);
+    expect(resolveContributionPaths(undefined, 'skills')).toEqual(['skills']);
+    expect(resolveContributionPaths([], 'commands')).toEqual(['commands']);
+    expect(resolveContributionPaths('custom/file.md', 'skills')).toEqual(['custom/file.md']);
+  });
+
+  test('resolveAgentPaths：缺失时回退约定目录展开 .md 文件，目录缺失返回空', () => {
+    writeFile('agents/a.md', 'x');
+    writeFile('agents/b.txt', 'x');
+    expect(resolveAgentPaths(undefined, pluginRoot)).toEqual(['agents/a.md']);
+    expect(resolveAgentPaths(['agents/custom.md'], pluginRoot)).toEqual(['agents/custom.md']);
+    expect(resolveAgentPaths(undefined, path.join(pluginRoot, 'nope'))).toEqual([]);
+  });
+
+  test('双生态清单未声明 skills/commands/agents 时回退约定目录收集（官方市场插件缺省形态）', async () => {
+    writeJsonAtomic(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), { name: 'official' });
+    writeFile('skills/alpha/SKILL.md', '---\nname: Alpha\n---\nbody');
+    writeFile('commands/deploy.md', 'deploy body');
+    writeFile('agents/reviewer.md', '---\nname: Reviewer\n---\nreview');
+
+    const runtime = await getPluginRuntimeState(tmpRoot, { userPluginsRoot, overrides: {} });
+    const p = runtime.plugins.find((x) => x.pluginName === 'official');
+    expect(p).toBeDefined();
+    expect(runtime.skills.some((s) => s.slug === 'alpha' && s.pluginSourceName === 'official')).toBe(true);
+    expect(runtime.commands.map((c) => c.slash)).toContain('deploy');
+    expect(runtime.skills.some((s) => s.slug === 'reviewer' && s.pluginSourceKind === 'agent')).toBe(true);
   });
 });

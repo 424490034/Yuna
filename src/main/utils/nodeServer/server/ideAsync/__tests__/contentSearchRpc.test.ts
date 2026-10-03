@@ -185,4 +185,50 @@ describe('contentSearch 全文搜索通道', () => {
 		const r = await search({ query: 'needle', include: ['index.ts'], contextLines: 2 });
 		expect(r.total).toBe(1);
 	});
+
+	it('目录范围指向不存在的根时回传 no-searchable-root（不静默显示为无匹配）', async () => {
+		const r = await search({ query: 'needle', dirScope: { rootKey: '不存在的根键', dirRel: '' } });
+		expect(r.ok).toBe(true);
+		expect(r.groups).toEqual([]);
+		expect(r.total).toBe(0);
+		expect(r.errors).toEqual([{ rootKey: '', message: 'no-searchable-root' }]);
+	});
+
+	it('rootKeys 全部失配时同样回传 no-searchable-root', async () => {
+		const r = await search({ query: 'needle', rootKeys: ['不存在的根键'] });
+		expect(r.ok).toBe(true);
+		expect(r.errors).toEqual([{ rootKey: '', message: 'no-searchable-root' }]);
+	});
+
+	it('真实无匹配时 errors 为空（与上述失败态可区分）', async () => {
+		const r = await search({ query: 'zzz-绝对不存在的字符串-zzz' });
+		expect(r.ok).toBe(true);
+		expect(r.groups).toEqual([]);
+		expect(r.errors).toEqual([]);
+	});
+});
+
+describe('contentSearch 未打开工作区', () => {
+	// info 未注册窗口会回退全局快照根，故 no-workspace 的真实触发条件是全局也无根
+	let saved: unknown = null;
+
+	beforeEach(() => {
+		saved = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore);
+	});
+
+	afterEach(() => {
+		if (saved) {
+			workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, saved as never);
+		}
+	});
+
+	it('全局快照无根时返回 ok:false 与 no-workspace（渲染层据此提示而非显示无匹配）', async () => {
+		workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+		const props = {
+			requestBody: { body: { action: 'contentSearch', args: [{ query: 'needle' }], yunaWinId: 'win-not-registered' } },
+		} as unknown as Props;
+		const r = (await contentSearchRpc(props)) as { ok?: boolean; error?: string };
+		expect(r.ok).toBe(false);
+		expect(r.error).toBe('no-workspace');
+	});
 });

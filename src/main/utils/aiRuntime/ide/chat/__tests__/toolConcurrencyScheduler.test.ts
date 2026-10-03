@@ -2,6 +2,7 @@
 import {
   IDE_MAX_SHARED_TOOL_CONCURRENCY,
   classifyIdeToolConcurrency,
+  createIdeConcurrencyScheduler,
   wrapToolsWithConcurrencySchedule,
 } from '../toolConcurrencyScheduler';
 
@@ -226,5 +227,58 @@ describe('wrapToolsWithConcurrencySchedule', () => {
       meta_tool: unknown;
     };
     expect(wrapped.meta_tool).toBe(passthrough);
+  });
+});
+
+describe('createIdeConcurrencyScheduler tool_search 动态回填支撑', () => {
+  it('wrapTool 包装单工具且保留描述/schema 字段', () => {
+    const { wrapTool } = createIdeConcurrencyScheduler();
+    const original = makeTool(async () => 'mcp-ok');
+    const wrapped = wrapTool('mcp__demo__tool', original) as {
+      description: string;
+      inputSchema: Record<string, string>;
+      execute: (i: unknown, o: unknown) => Promise<unknown>;
+    };
+    expect(wrapped.description).toBe('stub');
+    expect(wrapped.inputSchema).toEqual({ kind: 'stub' });
+    expect(wrapped.execute).not.toBe(original.execute);
+  });
+
+  it('wrapTool 产物执行结果原样透传', async () => {
+    const { wrapTool } = createIdeConcurrencyScheduler();
+    const wrapped = wrapTool(
+      'mcp__demo__tool',
+      makeTool(async () => 'result-1'),
+    ) as { execute: (i: unknown, o: unknown) => Promise<unknown> };
+    await expect(wrapped.execute({}, {})).resolves.toBe('result-1');
+  });
+
+  it('同一调度器实例的初始工具与回填工具共享屏障（exclusive 互斥）', async () => {
+    const { wrapTool } = createIdeConcurrencyScheduler();
+    let exclusiveRunning = false;
+    let overlapDetected = false;
+    const buildExclusive = (): unknown =>
+      wrapTool('mcp__demo__tool', makeTool(async () => {
+        if (exclusiveRunning) overlapDetected = true;
+        exclusiveRunning = true;
+        await flushMicrotasks();
+        exclusiveRunning = false;
+        return 'done';
+      }));
+    const first = buildExclusive() as {
+      execute: (i: unknown, o: unknown) => Promise<unknown>;
+    };
+    const second = buildExclusive() as {
+      execute: (i: unknown, o: unknown) => Promise<unknown>;
+    };
+    // info 同一调度器状态：两个 exclusive 工具串行执行，无并发重叠
+    await Promise.all([first.execute({}, {}), second.execute({}, {})]);
+    expect(overlapDetected).toBe(false);
+  });
+
+  it('无 execute 的工具经 wrapTool 原样返回', () => {
+    const { wrapTool } = createIdeConcurrencyScheduler();
+    const passthrough = { description: 'bare' };
+    expect(wrapTool('meta', passthrough)).toBe(passthrough);
   });
 });

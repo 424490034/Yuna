@@ -176,6 +176,14 @@ async function actionScreenshot({ call }, filePath) {
 // 定位目标元素中心点。支持 CSS 选择器或 "tag:text 文本" 便捷语法。
 // 在页面侧完成定位（避免跨调用传 index），供 click / dblclick 复用
 async function findTargetPoint(call, selector) {
+  // info 坐标语法 "@x,y"：直接按坐标点击（配合只读 eval 定位结果做真实输入）
+  if (selector.startsWith('@')) {
+    const [cx, cy] = selector.slice(1).split(',').map((v) => Number(v.trim()));
+    if (Number.isFinite(cx) && Number.isFinite(cy)) {
+      return { ok: true, x: cx, y: cy };
+    }
+    return { ok: false, reason: '坐标语法非法（应为 @x,y）' };
+  }
   const colon = selector.indexOf(':text ');
   let expr;
   if (colon !== -1) {
@@ -273,6 +281,24 @@ async function actionEval({ call }, expression) {
   emit({ result: value });
 }
 
+// wheel：在指定坐标派发真实鼠标滚轮事件（Input.dispatchMouseEvent type=mouseWheel，
+// isTrusted=true）。用法：wheel <deltaX> <deltaY> [x] [y]，坐标缺省为视口中心
+async function actionWheel(client, deltaX, deltaY, x, y) {
+  const call = (method, params = {}) => client.call(method, params);
+  let px = x;
+  let py = y;
+  if (!px || !py) {
+    const metrics = await call('Page.getLayoutMetrics');
+    const w = metrics?.cssContentSize?.width ?? metrics?.contentSize?.width ?? 1280;
+    const h = metrics?.cssContentSize?.height ?? metrics?.contentSize?.height ?? 800;
+    px = px || Math.round(Math.min(w, 1024) / 2 + 200);
+    py = py || Math.round(Math.min(h, 768) / 2);
+  }
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
+  await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: px, y: py, deltaX, deltaY });
+  emit({ ok: true, action: 'wheel', at: [Math.round(px), Math.round(py)], deltaX, deltaY });
+}
+
 // key：向当前聚焦元素派发真实键盘事件（Input.dispatchKeyEvent；isTrusted=true，
 // 触发 React 合成事件与浏览器默认行为）。用法：key ArrowUp / key Enter / key "a"
 async function actionKey({ call }, keyName) {
@@ -358,6 +384,7 @@ for (let i = 0; i < raw.length; i += 1) {
     if (action === 'fill') return await actionFill(client, args[0], args[1] || '');
     if (action === 'eval') return await actionEval(client, args.join(' '));
     if (action === 'key') return await actionKey(client, args[0]);
+    if (action === 'wheel') return await actionWheel(client, Number(args[0] || 0), Number(args[1] || 0), Number(args[2] || 0), Number(args[3] || 0));
     if (action === 'type') return await actionType(client, args.join(' '));
     if (action === 'front') return await actionFront(client);
     emit({ error: `未知子命令：${action}` });

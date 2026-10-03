@@ -5,11 +5,22 @@ import { useContentSearch, type ContentSearchFileGroup, type ContentSearchMatch,
 import { useSearchHistory } from '../../hooks/useSearchHistory';
 import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
 import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
-import { SearchResultsList } from './SearchResultsList';
+import { formatAllResultsForClipboard } from '../../utils/searchResultFormat';
+import { SearchResultsList, type SearchResultsListHandle } from './SearchResultsList';
 import { SearchReplacePreview } from './SearchReplacePreview';
 import type { SettingsNavId } from '../../types/settingsNav';
 
 type Shell = NonNullable<Window['yunaShell']>;
+
+/**
+ * 搜索失败错误码 → 文案键。
+ * 未登记的码（如 rg stderr 原文）直接展示原文，便于用户与日志对照定位。
+ */
+const SEARCH_ERROR_TEXT: Record<string, string> = {
+	'no-workspace': 'search.errorNoWorkspace',
+	'no-searchable-root': 'search.errorNoRoot',
+	'search-rpc-failed': 'search.errorRpcFailed',
+};
 
 type Props = {
 	shell: Shell | undefined;
@@ -40,6 +51,8 @@ type Props = {
 	rootNameOf: (rootKey: string) => string;
 	/** 打开设置页指定分类（用于「打开搜索设置」入口） */
 	openSettingsPage?: (nav: SettingsNavId) => void;
+	/** 把某文件内全部命中放到编辑器光标处（多光标编辑） */
+	onAddCursorsAtMatches: (rel: string, rootKey: string, matches: Array<{ line: number; startColumn: number; endColumn: number }>) => void;
 };
 
 /**
@@ -59,8 +72,14 @@ export const SearchPanel = memo(function SearchPanel({
 	notify,
 	rootNameOf,
 	openSettingsPage,
+	onAddCursorsAtMatches,
 }: Props) {
 	const { t } = useI18n();
+	// info 把已知错误码翻成文案；未登记的码（rg stderr 原文）保持原样透出便于排查
+	const errorText = useCallback((code: string): string => {
+		const key = SEARCH_ERROR_TEXT[code];
+		return key ? t(key) : code;
+	}, [t]);
 	// 查询与替换输入
 	const [query, setQuery] = useState('');
 	const [replacement, setReplacement] = useState('');
@@ -83,8 +102,12 @@ export const SearchPanel = memo(function SearchPanel({
 	const [previewFiles, setPreviewFiles] = useState<ContentSearchFileGroup[] | null>(null);
 	// 替换执行进行中
 	const [replaceBusy, setReplaceBusy] = useState(false);
-	// 查询输入框 ref（seed 注入时聚焦）
+	// 查询输入框 ref（seed 注入时聚焦；Ctrl+↓ 切到替换框）
 	const queryInputRef = useRef<HTMLInputElement>(null);
+	// 替换输入框 ref（Ctrl+↑ 从替换框切回查询框）
+	const replaceInputRef = useRef<HTMLInputElement>(null);
+	// 结果列表命令句柄（F4/Shift+F4 导航、聚焦列表、展开/折叠全部）
+	const listRef = useRef<SearchResultsListHandle | null>(null);
 	// 移除的匹配/文件（× 后不参与替换与计数；重搜后清空）
 	const [dismissedMatches, setDismissedMatches] = useState<ReadonlySet<string>>(new Set());
 	const [dismissedFiles, setDismissedFiles] = useState<ReadonlySet<string>>(new Set());
@@ -101,7 +124,7 @@ export const SearchPanel = memo(function SearchPanel({
 		() => ({ query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines }),
 		[query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines],
 	);
-	const { groups, truncated, searching, regexError, errors, rerun } = useContentSearch({ shell, inputs, findScope, onRecord: record });
+	const { groups, truncated, searching, regexError, errors, showLineNumbers, rerun } = useContentSearch({ shell, inputs, findScope, onRecord: record });
 
 	// info 搜索条件变化即失效移除记录（旧结果集的移除键对新结果无意义）
 	useEffect(() => {
@@ -164,6 +187,16 @@ export const SearchPanel = memo(function SearchPanel({
 	/** 查询输入框 ↑↓ 键循环历史（VS Code 语义：↑ 上一条，↓ 回到草稿） */
 	const handleQueryKeyDown = useCallback(
 		(e: React.KeyboardEvent<HTMLInputElement>) => {
+			// info Ctrl+↓ 切到替换输入框；替换区收起时改为聚焦结果列表（输入框与结果列表之间循环）
+			if (e.ctrlKey && e.key === 'ArrowDown') {
+				e.preventDefault();
+				if (replaceOpen) {
+					replaceInputRef.current?.focus();
+				} else {
+					listRef.current?.focusList();
+				}
+				return;
+			}
 			if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') {
 				return;
 			}
@@ -183,8 +216,110 @@ export const SearchPanel = memo(function SearchPanel({
 				setQuery(next < 0 ? '' : list[next] ?? '');
 			}
 		},
-		[history.query],
+		[history.query, replaceOpen],
 	);
+
+	/** 替换输入框：Ctrl+↑ 切回查询输入框 */
+	const handleReplaceKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+		if (e.ctrlKey && e.key === 'ArrowUp') {
+			e.preventDefault();
+			queryInputRef.current?.focus();
+		}
+	}, []);
+
+	/** 结果区：Ctrl+↑ 回到查询输入框（结果列表 → 输入框） */
+	const handleResultsKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+		if (e.ctrlKey && e.key === 'ArrowUp') {
+			e.preventDefault();
+			queryInputRef.current?.focus();
+		}
+	}, []);
+
+	/**
+	 * 面板级快捷键（挂载即生效）：
+	 * - F4 / Shift+F4 循环选中上/下一个结果
+	 * - Ctrl+Shift+J 展开/折叠「包含/排除」查询详情
+	 * - Ctrl+Shift+H 展开替换区
+	 * 仅在存在可导航结果时消费 F4，避免抢编辑器按键。
+	 */
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			const primary = e.ctrlKey || e.metaKey;
+			if (e.key === 'F4') {
+				if (filteredGroups.length === 0) {
+					return;
+				}
+				e.preventDefault();
+				// info 选中后把焦点移入结果列表：后续 Enter / 复制 / 多光标作用于选中项
+				if (e.shiftKey) {
+					listRef.current?.selectPrev();
+				} else {
+					listRef.current?.selectNext();
+				}
+				listRef.current?.focusList();
+				return;
+			}
+			if (primary && e.shiftKey) {
+				const key = e.key.toLowerCase();
+				if (key === 'j') {
+					e.preventDefault();
+					setGlobOpen((v) => !v);
+					return;
+				}
+				if (key === 'h') {
+					e.preventDefault();
+					setReplaceOpen(true);
+				}
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [filteredGroups.length]);
+
+	/** 把某文件全部命中放到编辑器光标处（多光标） */
+	const handleAddCursors = useCallback(
+		(group: ContentSearchFileGroup) => {
+			// info 上下文行不是命中，不参与多光标
+			const positions = group.matches
+				.filter((m) => !m.isContext)
+				.map((m) => {
+					const first = m.ranges && m.ranges.length > 0 ? m.ranges[0] : null;
+					return first
+						? {
+								line: m.line,
+								startColumn: byteOffsetToColumn(m.preview, first.start),
+								endColumn: byteOffsetToColumn(m.preview, first.end),
+							}
+						: { line: m.line, startColumn: 1, endColumn: 1 };
+				});
+			if (positions.length === 0) {
+				notify(t('search.addCursorsNoMatch'));
+				return;
+			}
+			onAddCursorsAtMatches(group.rel, group.rootKey, positions);
+		},
+		[onAddCursorsAtMatches, notify, t],
+	);
+
+	/** 复制全部结果（按文件分组，`路径` + 缩进的 `行,列: 内容` 列表） */
+	const handleCopyAllResults = useCallback(() => {
+		const text = formatAllResultsForClipboard(
+			filteredGroups.map((g) => ({ rel: g.rel, matches: g.matches })),
+		);
+		if (text.length === 0) {
+			return;
+		}
+		// info 非安全上下文下 navigator.clipboard 可能整体缺失，需先判存再写
+		const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+		if (!clipboard) {
+			notify(t('search.copyFailed'));
+			return;
+		}
+		void clipboard
+			.writeText(text)
+			.then(() => notify(t('search.copyAllDone', { count: String(summary.hitCount) })))
+			.catch(() => notify(t('search.copyFailed')));
+	}, [filteredGroups, notify, t, summary.hitCount]);
 
 	/** 点击匹配行打开（携带首个匹配区间，落地为编辑器选中） */
 	const handleOpenMatch = useCallback(
@@ -391,11 +526,13 @@ export const SearchPanel = memo(function SearchPanel({
 						<div className="ref-search-input-wrap">
 							<input
 								type="text"
+								ref={replaceInputRef}
 								value={replacement}
 								onChange={(e) => setReplacement(e.target.value)}
+								onKeyDown={handleReplaceKeyDown}
 								className="ref-search-input"
 								placeholder={t('search.replacePlaceholder')}
-								aria-label={t('search.toggleReplace')}
+								aria-label={t('search.replacePlaceholder')}
 							/>
 							<div className="ref-search-switches">
 								<button type="button" className={`ref-search-switch ${preserveCase ? 'is-on' : ''}`} title={t('search.preserveCase')} aria-pressed={preserveCase} onClick={() => setPreserveCase(!preserveCase)}>AB</button>
@@ -460,7 +597,10 @@ export const SearchPanel = memo(function SearchPanel({
 						regexInvalid ? (
 							<span className="ref-search-regex-error" title={regexError ?? ''}>{t('search.regexErrorHint')}</span>
 						) : (
-							<span className="ref-search-summary">
+							<span
+								className="ref-search-summary"
+								title={t('search.summaryTitle', { count: String(summary.hitCount), files: String(summary.fileCount) })}
+							>
 								{t('search.resultsSummary', { count: String(summary.hitCount), files: String(summary.fileCount) })}
 								{truncated ? ` · ${t('search.truncatedHint')}` : ''}
 								{searching ? ` · ${t('search.searching')}` : ''}
@@ -471,6 +611,37 @@ export const SearchPanel = memo(function SearchPanel({
 						<button type="button" className="ref-search-replace-all" disabled={replaceBusy} onClick={handleReplaceAll}>
 							{t('search.replaceAll')}
 						</button>
+					) : null}
+					{query.trim() && !regexInvalid && filteredGroups.length > 0 ? (
+						<span className="ref-search-meta-actions">
+							<button
+								type="button"
+								className="ref-search-meta-btn"
+								title={t('search.expandAll')}
+								aria-label={t('search.expandAll')}
+								onClick={() => listRef.current?.expandAll()}
+							>
+								⊞
+							</button>
+							<button
+								type="button"
+								className="ref-search-meta-btn"
+								title={t('search.collapseAll')}
+								aria-label={t('search.collapseAll')}
+								onClick={() => listRef.current?.collapseAll()}
+							>
+								⊟
+							</button>
+							<button
+								type="button"
+								className="ref-search-meta-btn"
+								title={t('search.copyAll')}
+								aria-label={t('search.copyAll')}
+								onClick={handleCopyAllResults}
+							>
+								⎘
+							</button>
+						</span>
 					) : null}
 				</div>
 				{findScope ? (
@@ -485,11 +656,11 @@ export const SearchPanel = memo(function SearchPanel({
 				) : null}
 				<div className="ref-search-results-wrap">
 					{errors.length > 0 ? (
-						<div className="ref-search-error-box">
+						<div className="ref-search-error-box" role="alert">
 							<p className="ref-search-error-title">{t('search.errorHint')}</p>
-							{errors.map((e) => (
-								<p key={e.rootKey} className="ref-search-error-item">
-									{e.rootKey}: {e.message}
+							{errors.map((e, i) => (
+								<p key={`${e.rootKey}:${i}`} className="ref-search-error-item">
+									{e.rootKey ? `${rootNameOf(e.rootKey)}：${errorText(e.message)}` : errorText(e.message)}
 								</p>
 							))}
 						</div>
@@ -512,7 +683,9 @@ export const SearchPanel = memo(function SearchPanel({
 						</div>
 					) : (
 						<SearchResultsList
+							ref={listRef}
 							groups={filteredGroups}
+							onKeyDownCapture={handleResultsKeyDown}
 							onOpenMatch={handleOpenMatch}
 							onReplaceMatch={(g, m) => void handleReplaceMatch(g, m)}
 							onReplaceFile={handleReplaceFile}
@@ -520,6 +693,9 @@ export const SearchPanel = memo(function SearchPanel({
 							onDismissFile={handleDismissFile}
 							replaceBusy={replaceBusy}
 							rootNameOf={rootNameOf}
+							replaceText={replaceOpen ? replacement : ''}
+							showLineNumbers={showLineNumbers}
+							onAddCursorsAtMatches={handleAddCursors}
 						/>
 					)}
 				</div>

@@ -195,6 +195,12 @@ export function SettingsSearchPanel() {
 				onChange={(v) => patch({ smartCase: v })}
 			/>
 			<ToggleRow
+				id="search-show-line-numbers"
+				label={t('settings.search.showLineNumbers')}
+				checked={settings.showLineNumbers}
+				onChange={(v) => patch({ showLineNumbers: v })}
+			/>
+			<ToggleRow
 				id="search-use-ignore-files"
 				label={t('settings.search.useIgnoreFiles')}
 				checked={settings.useIgnoreFiles}

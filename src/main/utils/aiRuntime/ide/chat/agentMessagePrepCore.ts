@@ -42,26 +42,28 @@ export type AgentPrepRule = {
   description?: string;
 };
 
-/** 规则聚合总预算（字符；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
-export const RULES_TOTAL_BUDGET_CHARS = 64_000;
+/** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
+export const RULES_TOTAL_BUDGET_BYTES = 64_000;
 
 /**
  * 规则聚合总量预算（目录级护栏）：按序保留规则，累计正文超预算后丢弃剩余条目并附截断提示。
  * 防御「单文件有上限、多文件聚合无上限」的同构风险（规则目录文件数量不受控）。
+ * 字节口径：与系统提示端到端总断路器（enforceSystemPromptBudget）同单位，
+ * 中文等多字节文本按字符计量会低估实际占用，致规则块击穿总预算后拖垮后续段。
  * @param rules 单文件上限已生效的规则列表
- * @param budgetChars 聚合预算（缺省 64K）
+ * @param budgetBytes 聚合预算（缺省 64KB）
  * @returns 预算内规则与被丢弃数量
  */
 export function enforceRulesTotalBudget(
   rules: AgentPrepRule[],
-  budgetChars = RULES_TOTAL_BUDGET_CHARS,
+  budgetBytes = RULES_TOTAL_BUDGET_BYTES,
 ): { rules: AgentPrepRule[]; droppedCount: number } {
   const out: AgentPrepRule[] = [];
   let used = 0;
   let droppedCount = 0;
   for (const rule of rules) {
-    const cost = rule.content.length + rule.relPath.length + 8;
-    if (used + cost > budgetChars && out.length > 0) {
+    const cost = Buffer.byteLength(rule.content, 'utf8') + Buffer.byteLength(rule.relPath, 'utf8') + 8;
+    if (used + cost > budgetBytes && out.length > 0) {
       droppedCount += 1;
       continue;
     }
@@ -71,7 +73,7 @@ export function enforceRulesTotalBudget(
   if (droppedCount > 0) {
     out.push({
       relPath: '（规则总量截断）',
-      content: `…（规则聚合超过 ${Math.round(budgetChars / 1024)}KB 预算，已丢弃 ${droppedCount} 条；可用 read_file 按需读取对应规则文件全文）`,
+      content: `…（规则聚合超过 ${Math.round(budgetBytes / 1024)}KB 预算，已丢弃 ${droppedCount} 条；可用 read_file 按需读取对应规则文件全文）`,
     });
   }
   return { rules: out, droppedCount };

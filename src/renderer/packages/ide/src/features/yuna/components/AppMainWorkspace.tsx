@@ -5045,6 +5045,97 @@ function AppMainWorkspaceInner() {
     [openFileInTab],
   );
 
+  /**
+   * 搜索结果多光标：把某文件内全部命中的区间一次性放到编辑器光标处。
+   * 文件未打开时先打开并等待 model 就绪，再设置多光标（编辑器就绪态由 openFileInTab 收敛）。
+   */
+  const onAddCursorsAtMatches = useCallback(
+    async (
+      rel: string,
+      rootKey: string,
+      matches: Array<{ line: number; startColumn: number; endColumn: number }>,
+    ) => {
+      if (matches.length === 0) {
+        return;
+      }
+      const target = rootKey === MAIN_ROOT_KEY ? rel : `${rootKey}::${rel}`;
+      // info 走既有打开链路（含参考项目前缀路由）；打开是异步的，需等 model 切到目标文件
+      void onExplorerOpenFile(target);
+      const ed = monacoEditorRef.current;
+      if (!ed) {
+        return;
+      }
+      const relPath = rel.replace(/\\/g, '/');
+      /* info 轮询等待目标文件 model 就绪（最多约 2s）；打开链路异步，直接读 model 会拿到上一个文件 */
+      let model: MonacoEditorNS.ITextModel | null = null;
+      for (let frames = 0; frames < 120; frames++) {
+        const cur = ed.getModel();
+        if (cur && cur.uri.path.replace(/\\/g, '/').endsWith(relPath)) {
+          model = cur;
+          break;
+        }
+        if (frames === 0 && cur && cur.uri.path.replace(/\\/g, '/').endsWith(relPath.split('/').pop() ?? '')) {
+          // info 路径后缀匹配（编辑器按绝对路径挂载，结尾一致即可视为同一文件）
+          model = cur;
+          break;
+        }
+        await new Promise<void>((r) => {
+          window.requestAnimationFrame(() => r());
+        });
+      }
+      if (!model) {
+        return;
+      }
+      try {
+        const lineCount = model.getLineCount();
+        // info 去重并按行列排序（编辑器多光标要求 Selection 列表非重叠且有序）
+        const seen = new Set<string>();
+        const selections = matches
+          .map((m) => {
+            const lineNumber = Math.max(1, Math.min(Math.floor(m.line), lineCount));
+            const startColumn = Math.max(1, Math.min(Math.floor(m.startColumn), model.getLineMaxColumn(lineNumber)));
+            const endColumn = Math.max(startColumn, Math.min(Math.floor(m.endColumn), model.getLineMaxColumn(lineNumber)));
+            return { lineNumber, startColumn, endColumn };
+          })
+          .filter((s) => {
+            const key = `${s.lineNumber}:${s.startColumn}:${s.endColumn}`;
+            if (seen.has(key)) {
+              return false;
+            }
+            seen.add(key);
+            return true;
+          })
+          .sort((a, b) => a.lineNumber - b.lineNumber || a.startColumn - b.startColumn);
+        if (selections.length === 0) {
+          return;
+        }
+        // info 末位 Selection 为主光标（编辑器 focus 落在主光标）
+        const primary = selections[selections.length - 1]!;
+        // info ISelection 需同时给出选区起止与光标位置（position* 即光标落点）
+        ed.setSelections(
+          selections.map((s) => ({
+            selectionStartLineNumber: s.lineNumber,
+            selectionStartColumn: s.startColumn,
+            endLineNumber: s.lineNumber,
+            endColumn: s.endColumn,
+            positionLineNumber: s.lineNumber,
+            positionColumn: s.endColumn,
+          })),
+        );
+        ed.revealRangeInCenterIfOutsideViewport({
+          startLineNumber: primary.lineNumber,
+          startColumn: primary.startColumn,
+          endLineNumber: primary.lineNumber,
+          endColumn: primary.endColumn,
+        });
+        ed.focus();
+      } catch {
+        /* 编辑器就绪态异常时静默放弃，不打断搜索流程 */
+      }
+    },
+    [monacoEditorRef, onExplorerOpenFile],
+  );
+
   /** 全文替换成功后收尾：刷新 git 状态（watcher 会同步树与 SCM） */
   const onAfterContentReplace = useCallback(() => {
     void refreshGit();
@@ -7567,6 +7658,7 @@ function AppMainWorkspaceInner() {
       replaceInActiveBuffer,
       onOpenMatchAtLine,
       onAfterContentReplace,
+      onAddCursorsAtMatches,
       // info 轻提示通道适配：搜索面板仅需 (msg) 入参（成功态提示 ok=true）
       notifySearch: (msg: string) => showTransientToast(true, msg),
       rootNameOf,
@@ -7609,6 +7701,7 @@ function AppMainWorkspaceInner() {
       replaceInActiveBuffer,
       onOpenMatchAtLine,
       onAfterContentReplace,
+      onAddCursorsAtMatches,
       showTransientToast,
       rootNameOf,
       fileMenuNewFile,

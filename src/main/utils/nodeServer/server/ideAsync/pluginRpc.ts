@@ -28,6 +28,7 @@ import {
   uninstallPlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
+import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 
 export type IdePluginRpcReq = {
@@ -111,6 +112,15 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true, name: r.name, replaced: r.replaced === true };
+    }
+
+    // info 导入编码 CLI（Claude Code）已知市场源：本地物化优先 directory 原位接入，幂等软导入
+    case 'plugins:importCliMarketplaces': {
+      const result = await importCliMarketplaces();
+      if (result.imported.length > 0) {
+        broadcastPluginsChanged();
+      }
+      return { ok: true, imported: result.imported, failed: result.failed };
     }
 
     // info 刷新市场（按名刷新：本地重定位清单；远程重新物化；名称变更自动迁移记录）

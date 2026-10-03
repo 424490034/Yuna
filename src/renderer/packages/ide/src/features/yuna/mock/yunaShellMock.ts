@@ -469,6 +469,7 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:getState',
   'plugins:getRuntimeState',
   'plugins:addMarketplace',
+  'plugins:importCliMarketplaces',
   'plugins:refreshMarketplace',
   'plugins:removeMarketplace',
   'plugins:install',
@@ -1020,6 +1021,8 @@ const invokeIdeMcpMarketInstall = async (args: unknown[]): Promise<Record<string
   if (!name || !fullName) {
     return { ok: false, error: 'invalid-input' };
   }
+  // info 市场安装即信任：IDE 市场为内置可信 npm 源，用户点击安装即显式批准该 server；
+  // info 若默认 isTrusted=false，IDE 内无信任入口（宿主语义），server 永远 pending-trust 形成死链
   const resp = await postNodeServer('/mcp/add-server', {
     name,
     transport: 'stdio',
@@ -1030,7 +1033,7 @@ const invokeIdeMcpMarketInstall = async (args: unknown[]): Promise<Record<string
     autoApproveTools: [],
     disabledTools: [],
     disabledAutoApproveTools: [],
-    isTrusted: false,
+    isTrusted: true,
     sortOrder: 0,
     isActive: true,
     shareWithOpenclaw: true,
@@ -1044,7 +1047,12 @@ const invokeIdeMcpMarketInstall = async (args: unknown[]): Promise<Record<string
   if (data.ok === false) {
     return { ok: false, error: String(data.error ?? 'install-failed') };
   }
-  return { ok: true, serverId: data.serverId ?? null };
+  // info 安装成功后异步预连接（不阻塞安装返回）：首连触发 npx 下载，工具发现就绪后模型即可搜索调用
+  const serverId = data.serverId;
+  if (serverId) {
+    void postNodeServer('/mcp/connect', { serverId }, 300_000);
+  }
+  return { ok: true, serverId: serverId ?? null };
 };
 
 /** 平台 IPC 推送订阅（多参推送展开转发给回调；浏览器模式返回 noop） */
@@ -1687,6 +1695,9 @@ const invokeHandler = async (
       };
     case channel === 'plugins:getRuntimeState':
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
+    case channel === 'plugins:importCliMarketplaces':
+      // info 非平台环境无 CLI 配置可导入，静默空结果
+      return { ok: true, imported: [], failed: [] };
 
     // info 主题
     case channel === 'theme:applyChrome':

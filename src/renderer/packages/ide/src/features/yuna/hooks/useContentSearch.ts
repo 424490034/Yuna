@@ -7,6 +7,8 @@ type Shell = NonNullable<Window['yunaShell']>;
 /** 单条匹配（与主进程 ContentSearchFileGroup 契约一致） */
 export interface ContentSearchMatch {
 	line: number;
+	/** 1-based 结束行（多行匹配时 > line；结果列表据此显示 +N 标记） */
+	endLine: number;
 	col: number;
 	preview: string;
 	ranges: Array<{ start: number; end: number }>;
@@ -71,6 +73,8 @@ export function useContentSearch(params: {
 	const [searching, setSearching] = useState(false);
 	const [regexError, setRegexError] = useState<string | null>(null);
 	const [errors, setErrors] = useState<ContentSearchError[]>([]);
+	// info search.showLineNumbers：结果行号列（随搜索读取，设置页改动即时生效）
+	const [showLineNumbers, setShowLineNumbers] = useState(() => readSearchSettings().showLineNumbers);
 	// 搜索请求序号：仅采纳最后一次请求结果（防抖竞态兜底）
 	const runIdRef = useRef(0);
 	// 手动重搜序号（替换后刷新结果）
@@ -109,6 +113,8 @@ export function useContentSearch(params: {
 		}
 		const runId = ++runIdRef.current;
 		setSearching(true);
+		// info 展示类设置（行号列）随每次搜索一起读取：设置页改动对下一次搜索即时生效
+		setShowLineNumbers(readSearchSettings().showLineNumbers);
 		// info 搜索发起即记录历史（防抖落地后一次）
 		onRecord?.('query', q);
 		if (inputs.include.trim()) {
@@ -148,6 +154,8 @@ export function useContentSearch(params: {
 							: {}),
 					})) as {
 						ok?: boolean;
+						/** 通道级错误码（如 no-workspace）；与 errors[] 的根级失败不同 */
+						error?: string;
 						groups?: ContentSearchFileGroup[];
 						total?: number;
 						truncated?: boolean;
@@ -156,13 +164,23 @@ export function useContentSearch(params: {
 					if (runId !== runIdRef.current) {
 						return;
 					}
+					// info 通道级失败（未打开工作区等）必须显式呈现，
+					// info 否则与「无匹配」在界面上完全一致，用户会误判为没搜到文件
+					if (r?.ok === false) {
+						setGroups([]);
+						setTotal(0);
+						setTruncated(false);
+						setErrors([{ rootKey: '', message: r.error || 'search-rpc-failed' }]);
+						setSearching(false);
+						return;
+					}
 					setGroups(Array.isArray(r?.groups) ? r.groups : []);
 					setTotal(typeof r?.total === 'number' ? r.total : 0);
 					setTruncated(r?.truncated === true);
 					setErrors(Array.isArray(r?.errors) ? r.errors : []);
 					setSearching(false);
-				} catch {
-					// 请求失败兜底：仅当前序号时清空结果态，防止 searching 永久卡死
+				} catch (e) {
+					// info 请求异常同样要呈现原因（静默清空会被误读为「无匹配」）
 					if (runId !== runIdRef.current) {
 						return;
 					}
@@ -170,7 +188,7 @@ export function useContentSearch(params: {
 					setTotal(0);
 					setTruncated(false);
 					setSearching(false);
-					setErrors([]);
+					setErrors([{ rootKey: '', message: e instanceof Error ? e.message : 'search-rpc-failed' }]);
 				}
 			})();
 		}, SEARCH_DEBOUNCE_MS);
@@ -180,7 +198,7 @@ export function useContentSearch(params: {
 	}, [shell, inputs, findScope, regexError, parseGlobs, refreshKey, onRecord]);
 
 	return useMemo(
-		() => ({ groups, total, truncated, searching, regexError, errors, rerun }),
-		[groups, total, truncated, searching, regexError, errors, rerun],
+		() => ({ groups, total, truncated, searching, regexError, errors, showLineNumbers, rerun }),
+		[groups, total, truncated, searching, regexError, errors, showLineNumbers, rerun],
 	);
 }

@@ -242,6 +242,44 @@ function pushSkillFromDirectory(params: CollectSkillsParams, skillDir: string, d
 }
 
 /**
+ * 解析贡献路径声明：显式声明优先，缺失/空/非数组回退约定目录
+ * （Claude 官方插件规范中 skills/commands/agents 声明字段可选，未声明时默认扫描约定目录）
+ * @param declared 清单中的声明字段原始值
+ * @param fallbackDir 约定目录名（相对插件根，如 'skills'）
+ * @returns 相对插件根的路径数组
+ */
+export function resolveContributionPaths(declared: unknown, fallbackDir: string): string[] {
+  const list = asStringArray(declared);
+  return list.length > 0 ? list : [fallbackDir];
+}
+
+/**
+ * 解析 agents 声明：显式声明优先，缺失时回退约定目录 agents/ 下全部 .md 文件（相对插件根）
+ * 目录不存在或读取失败返回空数组
+ * @param declared 清单中的 agents 声明字段原始值
+ * @param pluginRoot 插件内容根（绝对路径）
+ * @returns 相对插件根的 .md 文件路径数组
+ */
+export function resolveAgentPaths(declared: unknown, pluginRoot: string): string[] {
+  const list = asStringArray(declared);
+  if (list.length > 0) {
+    return list;
+  }
+  const dir = path.join(pluginRoot, 'agents');
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    return [];
+  }
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /\.md$/i.test(f))
+      .map((f) => `agents/${f}`);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 收集技能贡献（目录自身 + 一级子目录各识别一份 SKILL.md）
  * 目录不存在或无有效技能返回空数组
  */

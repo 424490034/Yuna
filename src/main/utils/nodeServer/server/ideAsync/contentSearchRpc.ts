@@ -72,6 +72,8 @@ export interface ContentSearchFileGroup {
 	fileName: string;
 	matches: Array<{
 		line: number;
+		/** 1-based 结束行（多行匹配时 > line；结果列表据此显示 +N 标记） */
+		endLine: number;
 		col: number;
 		preview: string;
 		/** 行内匹配区间（0-based，渲染高亮与单条替换定位用；上下文行无区间） */
@@ -156,6 +158,12 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 		);
 		const groups: ContentSearchFileGroup[] = [];
 		const errors: Array<{ rootKey: string; message: string }> = [];
+		// info 根集合为空（根已失联或目录范围指向不存在的根）必须回传，
+		// info 否则渲染层会把「没搜任何目录」误显为「无匹配结果」
+		if (roots.length === 0) {
+			errors.push({ rootKey: '', message: 'no-searchable-root' });
+			return { ok: true, groups: [], total: 0, truncated: false, errors };
+		}
 		let total = 0;
 		let truncated = false;
 		await Promise.all(
@@ -219,6 +227,7 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 					}
 					group.matches.push({
 						line: m.line,
+						endLine: m.endLine,
 						col: m.ranges[0]?.start ?? 0,
 						preview: m.preview,
 						ranges: m.ranges.map((r) => ({ start: r.start, end: r.end })),

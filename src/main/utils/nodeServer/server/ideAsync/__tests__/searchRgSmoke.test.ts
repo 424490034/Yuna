@@ -176,4 +176,31 @@ describe('runRgSearch 真实引擎冒烟', () => {
 		const r = await runRgSearch({ directory: root, query: 'bytes-path-marker' });
 		expect(r.matches.some((m) => path.basename(m.filePath) === oddName)).toBe(true);
 	});
+
+	it('单行匹配的 endLine 等于 line（结果行不显示 +N）', async () => {
+		write(root, 'single-line.txt', 'alpha here\nbeta here\n');
+		const r = await runRgSearch({ directory: root, query: 'here', include: ['single-line.txt'] });
+		const hits = r.matches.filter((m) => m.filePath.endsWith('single-line.txt'));
+		expect(hits.length).toBe(2);
+		for (const h of hits) {
+			expect(h.endLine).toBe(h.line);
+		}
+	});
+
+	it('跨行正则匹配的 endLine 大于 line（结果行显示 +N）', async () => {
+		write(root, 'multi-line.txt', 'start\nmiddle\nend\n');
+		// info 查询串含真换行 → 构建参数时自动开启 --multiline
+		const r = await runRgSearch({
+			directory: root,
+			query: ['start', 'mid'].join('\n'),
+			isRegex: true,
+			include: ['multi-line.txt'],
+		});
+		const hits = r.matches.filter((m) => m.filePath.endsWith('multi-line.txt'));
+		expect(hits.length).toBe(1);
+		expect(hits[0].line).toBe(1);
+		expect(hits[0].endLine).toBe(2);
+		// info preview 含中间换行，前端据此渲染多行内容
+		expect(hits[0].preview).toContain('\n');
+	});
 });

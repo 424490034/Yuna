@@ -24,9 +24,11 @@ export interface RgMatchRange {
 export interface RgSearchMatch {
 	/** 匹配文件绝对路径 */
 	filePath: string;
-	/** 1-based 行号 */
+	/** 1-based 起始行号 */
 	line: number;
-	/** 匹配行内容（去尾换行） */
+	/** 1-based 结束行号（多行匹配时 > line；单行匹配与 line 相同） */
+	endLine: number;
+	/** 匹配行内容（去尾换行；多行匹配含中间换行） */
 	preview: string;
 	/** 行内匹配区间列表（相对 preview 起点为 0；上下文行无区间） */
 	ranges: RgMatchRange[];
@@ -180,7 +182,13 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 		pattern = '\\-\\-';
 		isRegex = true;
 	}
-	const multiline = input.multiline === true || pattern.indexOf('\n') >= 0;
+	/*
+	 * info 跨行意图判定（编辑器语义）：
+	 * - 模式含真换行（粘贴多行文本时可能发生）；
+	 * - 模式含转义换行序列（`\n` / `\r` / `\N`），单行输入框只能表达这一种跨行意图，
+	 *   若只判真换行则界面永远无法启用跨行正则。
+	 */
+	const multiline = input.multiline === true || pattern.indexOf('\n') >= 0 || /\\[rRnN]/.test(pattern);
 	if (multiline && !isRegex) {
 		pattern = escapeRegExpCharacters(pattern);
 		isRegex = true;
@@ -331,10 +339,16 @@ export async function runRgSearch(input: RgSearchParams): Promise<RgSearchResult
 			}
 			hitCount += lineRanges.length;
 		}
+		// info 多行匹配（--multiline 正则跨行）：rg 的 lines.text 含多行，
+		// info 结束行 = 起始行 + 换行符个数（结果列表据此显示 +N 标记）
+		const rawLines = bytesOrTextToString(parsed.data.lines);
+		const preview = rawLines.replace(/\r?\n$/, '');
+		const spanLines = isContext ? 0 : (preview.match(/\n/g)?.length ?? 0);
 		matches.push({
 			filePath: toAbsoluteFromDirectory(input.directory, bytesOrTextToString(parsed.data.path)),
 			line: parsed.data.line_number,
-			preview: bytesOrTextToString(parsed.data.lines).replace(/\r?\n$/, ''),
+			endLine: parsed.data.line_number + spanLines,
+			preview,
 			// info rg --json 的区间在 submatch 顶层（match 内仅 text）；上下文行无区间
 			ranges: lineRanges,
 			isContext: isContext || undefined,

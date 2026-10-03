@@ -16620,6 +16620,35 @@ body.is-resizing-browser-capture-dock {
   color: var(--void-git-deleted);
 }
 
+/* info 结果行右侧批量操作（展开全部 / 折叠全部 / 复制全部） */
+.ref-search-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ref-search-meta-btn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ref-search-meta-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
 /* info 搜索错误提示块（部分根搜索失败时回传，避免结果静默缺失） */
 .ref-search-error-box {
    margin: 6px 8px;
@@ -16815,12 +16844,47 @@ body.is-resizing-browser-capture-dock {
 }
 
 .ref-search-line-no {
+  display: none;
   flex-shrink: 0;
   min-width: 26px;
   text-align: right;
   color: var(--void-fg-3);
   font-size: 10px;
   font-family: ui-monospace, monospace;
+}
+
+/* info 行号列可见态：showLineNumbers 开启或多行匹配需承载 +N 标记 */
+.ref-search-line-no.is-show {
+  display: block;
+}
+
+/* info 结果行内联替换预览（命中片段后紧跟替换文本） */
+.ref-search-line-replace-inline {
+  color: var(--void-git-added, var(--void-fg-1));
+  font-style: italic;
+}
+
+.ref-search-line.is-active {
+  background: var(--void-bg-3, var(--void-bg-2));
+  box-shadow: inset 2px 0 0 var(--void-accent, var(--void-fg-2));
+}
+
+.ref-search-line.is-active .ref-search-line-mark {
+  background: rgba(226, 192, 141, 0.5);
+}
+
+.ref-search-group-head.is-active .ref-search-group-name {
+  color: var(--void-fg-0);
+}
+
+/* info 结果列表键盘焦点（F4 导航后落在列表上，需可见焦点框） */
+.ref-search-results:focus {
+  outline: none;
+}
+
+.ref-search-results:focus-visible {
+  outline: 1px solid var(--void-accent, var(--void-fg-3));
+  outline-offset: -1px;
 }
 
 .ref-search-line-text {

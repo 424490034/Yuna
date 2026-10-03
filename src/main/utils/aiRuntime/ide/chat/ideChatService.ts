@@ -130,7 +130,7 @@ import {
   getIdeAsyncJobManager,
 } from './ideAsyncJobs';
 // info 工具并发调度层（shared/exclusive 屏障 + shared 限流）：buildIdeToolSet 收口统一包装
-import { wrapToolsWithConcurrencySchedule } from './toolConcurrencyScheduler';
+import { createIdeConcurrencyScheduler } from './toolConcurrencyScheduler';
 // info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
 import {
   hasSeenCurrentVersion,
@@ -187,6 +187,7 @@ import {
   estimateHistoryTokens,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
+  mergeDiscoveredMcpTools,
   planBudgetTrimPersist,
   resolveModelContextWindow,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
@@ -2146,7 +2147,8 @@ async function buildTurnSystemAppend(
     let commands = [...loadUserCommands(), ...diskCommands];
     try {
       const merged = await mergeAgentWithPluginRuntime(
-        { skills: diskSkills, commands },
+        // info 传入合并了设置域补位的完整 skills：仅传 diskSkills 会在插件合并成功路径上静默丢弃 userSkills
+        { skills, commands },
         workspaceRoot,
       );
       skills = merged.skills;
@@ -2196,6 +2198,13 @@ async function buildTurnSystemAppend(
     const blocks: string[] = [];
     // info 轮次易变块（git 快照 + 记忆召回）：每轮必变，注入 user 消息而非 system，防前缀缓存逐轮失效
     const turnContextBlocks: string[] = [];
+    // info 显式触发段（技能 ./slug / 斜杠命令）最优先：用户本轮指令正文，系统提示预算裁剪永不丢弃
+    if (prep.skillSystemBlock) {
+      blocks.push(prep.skillSystemBlock);
+    }
+    if (prep.slashSystemBlock) {
+      blocks.push(prep.slashSystemBlock);
+    }
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
     }
@@ -2214,12 +2223,6 @@ async function buildTurnSystemAppend(
     // info 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
     if (prep.rulesIndexBlock) {
       blocks.push(prep.rulesIndexBlock);
-    }
-    if (prep.skillSystemBlock) {
-      blocks.push(prep.skillSystemBlock);
-    }
-    if (prep.slashSystemBlock) {
-      blocks.push(prep.slashSystemBlock);
     }
     // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
     if (gitBlock) {
@@ -6683,6 +6686,14 @@ export async function buildIdeToolSet(
     description: string;
     paramsSummary: string;
   }> = [];
+  // info 全量 MCP 工具定义表（fullName → tool 定义）：tool_search 命中回填当轮工具集的数据源
+  const fullMcpDefs: Record<string, unknown> = {};
+  // info 动态回填桥：buildIdeToolSet 尾部包装（并发调度）产生最终工具集后绑定引用；
+  // info tool_search execute 命中时经桥把命中工具（经同一调度器包装）写入最终集，AI SDK 每步重读 record 当轮生效
+  const dynamicMcpBridge: {
+    finalSet: Record<string, unknown> | null;
+    wrapTool: ((name: string, tool: unknown) => unknown) | null;
+  } = { finalSet: null, wrapTool: null };
   // info 单工具 schema 序列化体积上限（字符；采用结果侧 32K 摘要口径）——
   // 延迟装配只解决工具数量爆炸，超大 schema（如 server 内嵌大枚举/长描述）被内联或发现后
   // 仍会每轮请求全量携带，此处骨架化：保留参数键名/类型/required，丢弃细节约束与描述
@@ -6729,12 +6740,14 @@ export async function buildIdeToolSet(
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
       // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单；
+      // info 市场安装（source=market）即用户显式批准（IDE 内置可信 npm 源，安装动作等价宿主信任确认），已信任的全量自动批准；
       // info 源级 force-prompt 优先于一切自动批准（采用 host 路径 McpToolAdapter：disabledAutoApproveTools
       // info 命中的工具必须走审批，修复 IDE 循环绕过源级强制审批策略的安全缺口）
       const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
       const autoApproved =
         !forcePrompt &&
         (server.id.startsWith('ide.') ||
+          (server.source === 'market' && server.isTrusted !== false) ||
           (server.autoApproveTools ?? []).includes(mcpTool.name));
       if (!autoApproved) continue;
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
@@ -6814,6 +6827,8 @@ export async function buildIdeToolSet(
         continue;
       }
       set[fullName] = toolEntry;
+      // info 全量定义表同步登记（tool_search 命中回填当轮工具集的数据源）
+      fullMcpDefs[fullName] = toolEntry;
     }
     // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
     const discovered = discoveredTools ?? [];
@@ -6824,7 +6839,7 @@ export async function buildIdeToolSet(
         description:
           '按关键词搜索可用的 MCP 工具（名称/描述匹配，按相关度排序），返回工具清单及其参数概要。' +
           '重要：未在工具列表中列出的 mcp__ 工具不可直接调用——凭记忆猜测工具名必然失败；' +
-          '需要 MCP 能力时必须先用本工具搜索，发现后下一轮对话即可直接调用。',
+          '需要 MCP 能力时先用本工具搜索，搜到的工具会立即加入本轮工具列表，随后即可直接调用。',
         inputSchema: z.object({
           query: z
             .string()
@@ -6895,6 +6910,25 @@ export async function buildIdeToolSet(
             onDiscoverTools?.(newNames);
             discovered.push(...newNames);
           }
+          // info 命中工具定义回填当前工具集（AI SDK 每步重读 record，本轮下一步即可直接调用）
+          const mergedNow = mergeDiscoveredMcpTools(
+            set,
+            fullMcpDefs,
+            hits.map((h) => h.name),
+          );
+          // info 同步回填并发调度包装后的最终工具集（wrap 产物与本地 set 是不同 record，
+          // 模型实际可调用的是最终集，必须经桥绑定写入；新工具走同一调度器保持并发语义一致）
+          if (dynamicMcpBridge.finalSet && dynamicMcpBridge.wrapTool) {
+            for (const name of mergedNow) {
+              const def = fullMcpDefs[name];
+              if (def) {
+                dynamicMcpBridge.finalSet[name] = dynamicMcpBridge.wrapTool(
+                  name,
+                  def,
+                );
+              }
+            }
+          }
           if (hits.length === 0) {
             // info 未命中附池总数（availableDeferredTools 统计）：
             // 模型可区分「关键词不对」与「池为空」
@@ -6908,7 +6942,10 @@ export async function buildIdeToolSet(
                 (h) =>
                   `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
               )
-              .join('\n')
+              .join('\n') +
+            (mergedNow.length > 0
+              ? `\n以上 ${mergedNow.length} 个工具已加入本轮工具列表，现在即可直接调用。`
+              : '')
           );
         },
       });
@@ -6958,7 +6995,17 @@ export async function buildIdeToolSet(
   applyToolLoopGuardWrap(set, onToolLoopGuardHalt);
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
   // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（与 oh-my-pi 屏障语义一致）
-  return wrapToolsWithConcurrencySchedule(set as ToolSet);
+  // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
+  const scheduler = createIdeConcurrencyScheduler();
+  // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
+  const wrappedFinal: Record<string, unknown> = {};
+  for (const [name, tool] of Object.entries(set)) {
+    wrappedFinal[name] = scheduler.wrapTool(name, tool);
+  }
+  // info 绑定动态回填桥：tool_search execute 命中时把新发现工具（经同一调度器包装）写入最终集
+  dynamicMcpBridge.finalSet = wrappedFinal;
+  dynamicMcpBridge.wrapTool = scheduler.wrapTool;
+  return wrappedFinal as ToolSet;
 }
 
 /**
@@ -9162,7 +9209,7 @@ export async function runIdeChatTurn(
     const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
       ? '## MCP 工具（按需加载）\n' +
         '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具不可直接调用（凭记忆猜测工具名必然失败）。\n' +
-        '需要集成能力时先用 tool_search 按关键词搜索发现，发现后下一轮即可直接调用。'
+        '需要集成能力时先用 tool_search 按关键词搜索发现，搜到的工具会立即加入本轮工具列表，随后即可直接调用。'
       : '';
     // info 动态段拼接（轮次 systemAppend + MCP 指引）；静态段 baseSystem 挂缓存跨轮稳定命中
     const dynamicTail = [prep.systemAppend, mcpHintBlock]

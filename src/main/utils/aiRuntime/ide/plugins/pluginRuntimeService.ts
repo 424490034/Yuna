@@ -23,6 +23,8 @@ import {
   collectSkillItemsFromDir,
   mergeSkillsBySlug,
   pluginDisplayName,
+  resolveAgentPaths,
+  resolveContributionPaths,
   type PluginCommandItem,
   type PluginContributionView,
   type PluginMcpServerItem,
@@ -240,8 +242,11 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     codexDisplayName:
       typeof codexManifest?.interface?.displayName === 'string' ? codexManifest.interface.displayName : null,
   });
+  // info Claude 官方插件规范：skills/commands/agents 声明字段可选，未声明（或空数组）时回退约定目录
+  // info （官方市场插件普遍不声明字段，仅依赖 <root>/skills、<root>/commands、<root>/agents 约定布局）
+  const claudeSkillPaths = resolveContributionPaths(claudeManifest?.skills, 'skills');
   const claudeSkills = claudeManifest
-    ? asStringArray(claudeManifest.skills).flatMap((declaredPath) =>
+    ? claudeSkillPaths.flatMap((declaredPath) =>
         collectSkillItemsFromDir({
           dirPath: path.resolve(pluginRoot, declaredPath),
           pluginRoot,
@@ -264,7 +269,7 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     : [];
   const agentSkills = claudeManifest
     ? collectAgentItemsFromPaths({
-        declaredPaths: asStringArray(claudeManifest.agents),
+        declaredPaths: resolveAgentPaths(claudeManifest.agents, pluginRoot),
         pluginRoot,
         scope,
         pluginName,
@@ -273,7 +278,7 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     : [];
   const commands = claudeManifest
     ? collectCommandItems({
-        declaredPaths: asStringArray(claudeManifest.commands),
+        declaredPaths: resolveContributionPaths(claudeManifest.commands, 'commands'),
         pluginRoot,
         scope,
         pluginName,

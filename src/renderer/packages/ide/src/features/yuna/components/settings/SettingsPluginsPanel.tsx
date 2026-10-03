@@ -176,6 +176,32 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		void loadState();
 	}, [loadState]);
 
+	// 挂载时幂等导入编码 CLI 已知市场源（本地物化优先零网络接入），有新增才提示并刷新列表
+	useEffect(() => {
+		let cancelled = false;
+		const importCliMarkets = async () => {
+			if (!shell) {
+				return;
+			}
+			try {
+				const result = (await shell.invoke('plugins:importCliMarketplaces')) as {
+					imported?: Array<{ name: string }>;
+				};
+				const count = Array.isArray(result?.imported) ? result.imported.length : 0;
+				if (!cancelled && count > 0) {
+					setToastText('success', t('settings.plugins.cliImported', { count }));
+					void loadState();
+				}
+			} catch {
+				// info 导入失败静默：不影响面板正常加载
+			}
+		};
+		void importCliMarkets();
+		return () => {
+			cancelled = true;
+		};
+	}, [loadState, setToastText, shell, t]);
+
 	useEffect(() => {
 		if (!shell?.subscribePluginsChanged) {
 			return;

@@ -605,6 +605,8 @@ interface EditorLeftSidebarProps {
 	) => void;
 	/** 全文替换成功后收尾（git/SCM 联动刷新） */
 	onAfterContentReplace: () => void;
+	/** 搜索结果多光标：把某文件内全部命中放到编辑器光标处 */
+	onAddCursorsAtMatches: (rel: string, rootKey: string, matches: Array<{ line: number; startColumn: number; endColumn: number }>) => void;
 	/** 轻提示通道（替换计数/跳过提示） */
 	notifySearch: (msg: string) => void;
 	/** 多根展示名（rootKey → basename） */
@@ -656,6 +658,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	replaceInActiveBuffer,
 	onOpenMatchAtLine,
 	onAfterContentReplace,
+	onAddCursorsAtMatches,
 	notifySearch,
 	rootNameOf,
 	revealWorkspaceInOs,
@@ -1091,6 +1094,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							replaceInActiveBuffer={replaceInActiveBuffer}
 							onOpenMatch={onOpenMatchAtLine}
 							onAfterReplace={onAfterContentReplace}
+							onAddCursorsAtMatches={onAddCursorsAtMatches}
 							notify={notifySearch}
 							rootNameOf={rootNameOf}
 							openSettingsPage={openSettingsPage}

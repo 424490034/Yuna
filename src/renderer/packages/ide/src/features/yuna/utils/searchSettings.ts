@@ -4,7 +4,7 @@
  * 设置项与主流编辑器同名同默认值：
  * - search.exclude / files.exclude：glob 列表（每行一条）
  * - search.maxResults：null = 不限量
- * - search.maxFileSize / search.followSymlinks / search.smartCase
+ * - search.maxFileSize / search.followSymlinks / search.smartCase / search.showLineNumbers
  * - search.useIgnoreFiles / useGlobalIgnoreFiles / useParentIgnoreFiles
  * - files.encoding：搜索与文件读写共用的默认编码（非 utf8 时透传 rg --encoding）
  *
@@ -45,6 +45,8 @@ export interface SearchSettings {
 	followSymlinks: boolean;
 	/** search.smartCase：全小写查询忽略大小写，含大写时区分大小写 */
 	smartCase: boolean;
+	/** search.showLineNumbers：结果列表显示行号列（多行匹配的 +N 标记始终显示） */
+	showLineNumbers: boolean;
 	/** search.useIgnoreFiles：使用 .gitignore/.ignore */
 	useIgnoreFiles: boolean;
 	/** search.useGlobalIgnoreFiles：使用 git 全局忽略文件（依赖 useIgnoreFiles） */
@@ -66,6 +68,7 @@ export const DEFAULT_SEARCH_SETTINGS: SearchSettings = {
 	maxFileSizeMb: 20,
 	followSymlinks: true,
 	smartCase: true,
+	showLineNumbers: true,
 	useIgnoreFiles: true,
 	useGlobalIgnoreFiles: false,
 	useParentIgnoreFiles: false,
@@ -128,6 +131,7 @@ function sanitize(raw: Partial<SearchSettings> | undefined): SearchSettings {
 		maxFileSizeMb,
 		followSymlinks: bool(raw?.followSymlinks, DEFAULT_SEARCH_SETTINGS.followSymlinks),
 		smartCase: bool(raw?.smartCase, DEFAULT_SEARCH_SETTINGS.smartCase),
+		showLineNumbers: bool(raw?.showLineNumbers, DEFAULT_SEARCH_SETTINGS.showLineNumbers),
 		useIgnoreFiles: bool(raw?.useIgnoreFiles, DEFAULT_SEARCH_SETTINGS.useIgnoreFiles),
 		// info 全局/父目录忽略依赖主开关：主开关关闭时两者强制关闭
 		useGlobalIgnoreFiles: bool(raw?.useGlobalIgnoreFiles, DEFAULT_SEARCH_SETTINGS.useGlobalIgnoreFiles) && bool(raw?.useIgnoreFiles, true),

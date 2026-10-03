@@ -248,6 +248,24 @@ describe('buildRgArgs', () => {
 		expect(globsOf(args)).toEqual(['**/*.ts', '**/*.ts/**']);
 	});
 
+	it('模式含转义换行序列 \\n 时开启 --multiline（单行输入框唯一的跨行表达）', () => {
+		const args = buildRgArgs({ ...base, query: 'a\\nb', isRegex: true });
+		expect(args).toContain('--multiline');
+		expect(args).toContain('--regexp');
+	});
+
+	it('模式含真换行时开启 --multiline', () => {
+		expect(buildRgArgs({ ...base, query: ['a', 'b'].join('\n'), isRegex: true })).toContain('--multiline');
+	});
+
+	it('普通单行正则不开启 --multiline', () => {
+		expect(buildRgArgs({ ...base, query: 'abc', isRegex: true })).not.toContain('--multiline');
+	});
+
+	it('含 \\r 转义序列同样按跨行处理', () => {
+		expect(buildRgArgs({ ...base, query: 'a\\rb', isRegex: true })).toContain('--multiline');
+	});
+
 	it('utf8/空编码不传 --encoding（用引擎默认）', () => {
 		expect(buildRgArgs({ ...base, encoding: 'utf8' })).not.toContain('--encoding');
 		expect(buildRgArgs({ ...base, encoding: 'UTF-8' })).not.toContain('--encoding');
