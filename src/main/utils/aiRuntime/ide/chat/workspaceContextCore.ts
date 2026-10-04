@@ -375,6 +375,36 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
 }
 
 /**
+ * 多根工作区感知段（system 注入）：主项目与参考项目的角色分工与寻址规则说明。
+ * 参考项目缺省时返回空串（零注入零漂移，与行为档位段同语义）。
+ * @param workspaceRoot 主项目根绝对路径（缺省视为无感知段）
+ * @param referenceRoots 参考项目根绝对路径列表
+ */
+export function buildMultiRootWorkspaceSection(
+  workspaceRoot: string | undefined,
+  referenceRoots?: readonly string[],
+): string {
+  const roots = (referenceRoots ?? []).filter((r) => r && r.trim());
+  if (!workspaceRoot || roots.length === 0) {
+    return '';
+  }
+  const mainAbs = path.resolve(workspaceRoot).replace(/\\/g, '/').replace(/\/+$/, '');
+  const refLines = roots.map((r) => `- ${path.resolve(r).replace(/\\/g, '/').replace(/\/+$/, '')}`).join('\n');
+  return [
+    '【多根工作区】',
+    `主项目（当前任务对象，代码改动默认落在这里）：${mainAbs}`,
+    '参考项目（只读学习对象，用于借鉴实现思路/对照 API/复用模式）：',
+    refLines,
+    '寻址规则：',
+    '- 主项目文件用相对路径（read_file/glob/grep/write_file/edit_file 的 relPath）；',
+    '- 参考项目文件一律用绝对路径寻址（read_file/glob/grep/list_dir/view_image 均支持；结果返回绝对路径）；',
+    `- 参考项目默认与主项目同等可写（写类工具传绝对路径）；若设置关闭了参考项目编辑则只读；`,
+    '- run_command 的工作目录是主项目根；操作参考项目时在命令内 cd 到其绝对路径执行；',
+    '- 修改需求落在主项目，参考项目仅作对照参考，未经用户明确要求不要改动参考项目文件。',
+  ].join('\n');
+}
+
+/**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
  * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（

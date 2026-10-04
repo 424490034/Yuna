@@ -12,6 +12,7 @@ import path from 'node:path';
 import {
   collectDirPrefixesFromFiles,
   expandUserTextWithWorkspaceFiles,
+  buildMultiRootWorkspaceSection,
 } from '../workspaceContextCore';
 
 describe('collectDirPrefixesFromFiles', () => {
@@ -67,5 +68,30 @@ describe('expandUserTextWithWorkspaceFiles 目录引用', () => {
   it('无命中时原文返回', () => {
     const text = '没有任何引用的消息';
     expect(expandUserTextWithWorkspaceFiles(text, root, known)).toBe(text);
+  });
+});
+
+describe('buildMultiRootWorkspaceSection 多根工作区感知段', () => {
+  it('无参考项目时返回空串（零注入）', () => {
+    expect(buildMultiRootWorkspaceSection('d:/ws/main', [])).toBe('');
+    expect(buildMultiRootWorkspaceSection('d:/ws/main', ['  ', ''])).toBe('');
+    expect(buildMultiRootWorkspaceSection(undefined, ['d:/ws/ref'])).toBe('');
+  });
+
+  it('注入主项目路径、参考项目路径与寻址规则', () => {
+    const section = buildMultiRootWorkspaceSection('d:\\ws\\main', ['d:\\ws\\ref-a', 'e:/ws/ref-b']);
+    expect(section).toContain('【多根工作区】');
+    expect(section).toContain('d:/ws/main');
+    expect(section).toContain('d:/ws/ref-a');
+    expect(section).toContain('e:/ws/ref-b');
+    expect(section).toContain('绝对路径');
+    expect(section).toContain('相对路径');
+    expect(section).toContain('cd');
+  });
+
+  it('主项目根反斜杠归一化为正斜杠且去尾分隔符', () => {
+    const section = buildMultiRootWorkspaceSection('d:\\ws\\main\\', ['d:/ws/ref']);
+    expect(section).toContain('d:/ws/main\n');
+    expect(section).not.toContain('d:/ws/main/');
   });
 });

@@ -219,6 +219,7 @@ import {
   cloneMessagesWithExpandedLastUser,
   listWorkspaceRelativeFiles,
   buildWorkspaceTreeSummary,
+  buildMultiRootWorkspaceSection,
 } from './workspaceContextCore';
 import {
   filterGlobMatches,
@@ -2644,6 +2645,19 @@ function renderReferenceRootsHint(referenceRoots?: string[]): string {
   );
 }
 
+/** 多根工作区可写提示段（参考项目根经 referencesEditable 门禁放行时，写类工具支持绝对路径定位） */
+function renderWritableRootsHint(writableExtraRoots?: string[]): string {
+  const roots = (writableExtraRoots ?? []).filter((r) => r && r.trim());
+  if (roots.length === 0) {
+    return '';
+  }
+  return (
+    ' Reference project roots are also writable (multi-root workspace): ' +
+    `${roots.map((r) => path.resolve(r).replace(/\\/g, '/')).join('; ')}. ` +
+    'Pass an absolute path to create/edit files inside them.'
+  );
+}
+
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
 export async function buildIdeToolSet(
   workspaceRoot?: string,
@@ -3568,7 +3582,11 @@ export async function buildIdeToolSet(
         'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
         'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
         'the full result is delivered as a new message when done — do not re-run it. Pass async:true to background immediately. ' +
-        'Requires user approval before each execution.',
+        'Requires user approval before each execution.' +
+        // info 多根工作区：cwd 固定主项目根，操作参考项目需命令内 cd（参考根列表呈现）
+        (renderReferenceRootsHint(referenceRoots)
+          ? ' The working directory is the MAIN project root; to operate on a reference project, cd into its absolute path within the command.'
+          : ''),
       inputSchema: z.object({
         command: z.string().min(1).describe('Shell command to execute'),
         timeoutMs: z
@@ -5004,7 +5022,9 @@ export async function buildIdeToolSet(
         description:
           'Create or overwrite a file in the workspace with the given content. ' +
           'The change is staged for user review and can be reverted afterwards. ' +
-          'Use workspace-relative paths (e.g. "src/utils/index.ts").',
+          'Use workspace-relative paths (e.g. "src/utils/index.ts").' +
+          // info 多根工作区：参考项目根可写时附绝对路径写入提示（referencesEditable 门禁）
+          renderWritableRootsHint(writableExtraRoots),
         inputSchema: z.object({
           relPath: z
             .string()
@@ -5137,7 +5157,9 @@ export async function buildIdeToolSet(
         description:
           'Replace exact text in an existing workspace file. ' +
           'old_string must match the current file content exactly (including whitespace) ' +
-          'and be unique unless replace_all is true. Prefer this over write_file for small edits.',
+          'and be unique unless replace_all is true. Prefer this over write_file for small edits.' +
+          // info 多根工作区：参考项目根可写时附绝对路径编辑提示（referencesEditable 门禁）
+          renderWritableRootsHint(writableExtraRoots),
         inputSchema: z.object({
           relPath: z
             .string()
@@ -7411,6 +7433,7 @@ async function buildIdeSystemPrompt(
   builtinRole?: string,
   mode?: IdeComposerMode,
   creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
+  referenceRoots?: string[],
 ): Promise<string> {
   const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
@@ -7525,6 +7548,11 @@ async function buildIdeSystemPrompt(
     );
     if (snapshot.treeBlock) {
       sections.push(snapshot.treeBlock);
+    }
+    // info 多根工作区感知段：主项目/参考项目角色分工与绝对路径寻址规则（无参考项目时零注入）
+    const multiRootSection = buildMultiRootWorkspaceSection(workspaceRoot, referenceRoots);
+    if (multiRootSection) {
+      sections.push(multiRootSection);
     }
     if (snapshot.memoryBlock) {
       sections.push(snapshot.memoryBlock);
@@ -9241,6 +9269,7 @@ export async function runIdeChatTurn(
         options.builtinRole,
         options.mode,
         options.creatorDetail,
+        options.referenceRoots,
       ),
     );
     // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：
