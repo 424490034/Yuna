@@ -6,7 +6,6 @@ import type { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Mutex } from 'async-mutex';
 import type {
@@ -38,7 +37,6 @@ import {
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
   type DeepSeekHarnessConfigReceipt,
-  type DeepSeekHarnessPluginInjection,
   type DeepSeekHarnessProjection,
 } from './config';
 
@@ -325,64 +323,16 @@ async function resolveRuntime(): Promise<DeepSeekHarnessRuntime> {
 }
 
 // info 写盘配置（先解析投影再事务写入 ~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml）
-// info 同时收集 yuna 插件互通注入物（技能镜像 + 受信插件）写入 patch；收集失败降级为仅清退遗留行
 async function syncConfig(input: DeepSeekHarnessStartInput): Promise<{
   projection: DeepSeekHarnessProjection;
   receipt: DeepSeekHarnessConfigReceipt;
 }> {
   const projection = await resolveProjection(input);
-  const injection = await collectPluginInjection(input.workspaceDir);
   const receipt = await writeDeepSeekHarnessConfig(
     deepSeekHarnessConfigDir(),
     projection,
-    injection,
   );
   return { projection, receipt };
-}
-
-// info 收集 yuna 插件互通注入物（技能镜像目录 + 受信 dsh 插件 fileUrl）
-// info 任一收集失败均降级（技能目录清空/插件列表置空），不阻塞 DSH 启动；
-// info 全空时 writeDeepSeekHarnessConfig 会移除既往注入行，保证面板停用后 dsh 侧同步回收
-async function collectPluginInjection(
-  workspaceDir: string | undefined,
-): Promise<DeepSeekHarnessPluginInjection> {
-  const injection: DeepSeekHarnessPluginInjection = {
-    skillDirs: [],
-    trustedPlugins: [],
-  };
-  // info 技能镜像：复用插件投影的镜像物化（frontmatter 重写为 dsh 合规格式）
-  try {
-    const { collectDshSkillDirsForWorkspace } = await import(
-      '../../ide/plugins/pluginDshProjection'
-    );
-    injection.skillDirs = await collectDshSkillDirsForWorkspace(
-      workspaceDir ?? null,
-    );
-  } catch (error) {
-    logDeepSeekHarness(
-      'warn',
-      `收集 yuna 技能镜像失败（跳过技能注入）: ${getErrorMessage(error)}`,
-    );
-  }
-  // info 受信 dsh 插件：运行态已过信任门控，此处仅做 fileUrl 转换
-  try {
-    const { getPluginRuntimeState } = await import(
-      '../../ide/plugins/pluginRuntimeService'
-    );
-    const state = await getPluginRuntimeState(workspaceDir ?? null);
-    injection.trustedPlugins = state.dshPlugins.map((plugin) => ({
-      id: plugin.name.toLowerCase(),
-      fileUrl: pathToFileURL(plugin.entryAbsPath, {
-        windows: process.platform === 'win32',
-      }).href,
-    }));
-  } catch (error) {
-    logDeepSeekHarness(
-      'warn',
-      `收集受信 dsh 插件失败（跳过插件注入）: ${getErrorMessage(error)}`,
-    );
-  }
-  return injection;
 }
 
 // info 解析配置投影（gateway 走本地网关 /v1，direct 走供应商端点 + 独立身份）

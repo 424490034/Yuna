@@ -63,10 +63,6 @@ export interface InstalledPluginRecord {
   description: string | null;
   /** 来源（市场安装或本地目录直装） */
   sourceKind: 'marketplace' | 'local';
-  /** dsh 插件贡献信任状态（代码级贡献须显式信任后进入 DSH 运行态） */
-  dshPluginsTrusted: boolean;
-  /** 清单是否声明 dsh 插件贡献（渲染层据此展示信任开关） */
-  dshPluginsDeclared: boolean;
 }
 
 /** 市场清单插件视图（面板消费；installs 关联真实安装记录） */
@@ -250,23 +246,6 @@ function readPluginSummaryFromDir(
   };
 }
 
-/** 读取清单 dshPlugins 声明（宽松；返回声明路径数组） */
-function readDshPluginsDeclared(dirAbs: string): string[] {
-  const manifestPath = resolvePluginManifestPathSync(dirAbs);
-  if (!manifestPath) {
-    return [];
-  }
-  const raw = readJsonFile<Record<string, unknown>>(manifestPath);
-  const declared = raw?.dshPlugins;
-  if (typeof declared === 'string' && declared.trim()) {
-    return [declared.trim()];
-  }
-  if (Array.isArray(declared)) {
-    return declared.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-  }
-  return [];
-}
-
 /** 按目录扫描单个插件（含安装元数据关联；清单不可识别返回 null） */
 async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<InstalledPluginRecord | null> {
   const summary = readPluginSummaryFromDir(dirAbs);
@@ -276,8 +255,6 @@ async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<
   const meta = readYunaPluginInstallMetaSync(dirAbs);
   const pluginName = meta?.pluginName?.trim() || summary.name;
   const marketplaceName = meta?.marketplaceName?.trim() || null;
-  // info 清单是否声明 dsh 插件贡献（渲染层据此决定是否展示信任开关）
-  const dshDeclared = readDshPluginsDeclared(dirAbs);
   return {
     id: summary.pluginId,
     dirName: path.basename(dirAbs),
@@ -290,8 +267,6 @@ async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<
     version: meta?.version?.trim() || summary.version,
     description: summary.description,
     sourceKind: marketplaceName ? 'marketplace' : 'local',
-    dshPluginsTrusted: meta?.dshPluginsTrusted === true,
-    dshPluginsDeclared: dshDeclared.length > 0,
   };
 }
 
@@ -479,17 +454,6 @@ export async function setPluginEnabled(installDir: string, enabled: boolean): Pr
   } catch {
     // info 目录越界等异常由调用方校验兜底；此处仅保证偏好持久化
   }
-}
-
-/**
- * 设置 dsh 插件贡献信任状态（安装元数据单写 + 缓存失效）
- * 信任后插件的 dshPlugins 代码级贡献才进入 DSH 运行态
- */
-export async function setPluginDshTrusted(installDir: string, trusted: boolean): Promise<void> {
-  const { YUNA_PLUGIN_META_FILE, readYunaPluginInstallMetaSync, writeJsonAtomic } = await import('./pluginFs');
-  const meta = readYunaPluginInstallMetaSync(installDir) ?? {};
-  writeJsonAtomic(path.join(installDir, YUNA_PLUGIN_META_FILE), { ...meta, dshPluginsTrusted: trusted });
-  bumpPluginDiscoveryVersion();
 }
 
 /** 卸载插件（删除目录 + 清除记录 + 缓存失效） */

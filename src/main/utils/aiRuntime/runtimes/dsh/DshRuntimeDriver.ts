@@ -183,10 +183,8 @@ export class DshRuntimeDriver implements AgentSessionRuntimeDriver {
         workspacePath: context.cwd,
         injection,
         permissionMode: context.permissionMode,
-        // info 插件贡献技能目录在前（yuna 插件市场），宿主技能目录在后
-        ...(context.pluginSkillDirs?.length || context.skills?.length
-          ? { skillDirs: [...(context.pluginSkillDirs ?? []), ...(context.skills ?? [])] }
-          : {}),
+        // info 宿主技能目录（agentSession 托管技能白名单）
+        ...(context.skills?.length ? { skillDirs: [...context.skills] } : {}),
         // info 可选官方插件启停表（userData 持久化；失败降级空列表）
         extraPlugins: await resolveOptionalPlugins(),
         ...(context.mcpConfigs.length ? { mcpConfigs: context.mcpConfigs } : {}),

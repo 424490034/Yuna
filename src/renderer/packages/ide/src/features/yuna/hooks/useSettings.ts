@@ -66,7 +66,6 @@ function coercePluginRuntimeState(next: unknown): PluginRuntimeState {
 		skills: Array.isArray(r.skills) ? r.skills : [],
 		commands: Array.isArray(r.commands) ? r.commands : [],
 		mcpServers: Array.isArray(r.mcpServers) ? r.mcpServers : [],
-		dshPlugins: Array.isArray(r.dshPlugins) ? r.dshPlugins : [],
 	};
 }
 

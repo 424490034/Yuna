@@ -19,7 +19,6 @@ import {
   buildContributionKey,
   collectAgentItemsFromPaths,
   collectCommandItems,
-  collectDshPluginItems,
   collectMcpServers,
   collectSkillItemsFromDir,
   mergeSkillsBySlug,
@@ -28,7 +27,6 @@ import {
   resolveContributionPaths,
   type PluginCommandItem,
   type PluginContributionView,
-  type PluginDshPluginItem,
   type PluginMcpServerItem,
   type PluginSkillItem,
 } from './pluginContribution';
@@ -65,8 +63,6 @@ export interface PluginRuntimeState {
   commands: PluginCommandItem[];
   /** 全部 MCP server 贡献（override 已应用） */
   mcpServers: PluginMcpServerItem[];
-  /** 全部 dsh cordis 插件贡献（已过信任门控；仅受信条目进入运行态） */
-  dshPlugins: PluginDshPluginItem[];
 }
 
 /** claude/codex 生态插件清单（宽松解析） */
@@ -79,8 +75,6 @@ interface EcosystemPluginManifest {
   commands?: unknown;
   agents?: unknown;
   mcpServers?: unknown;
-  /** dsh cordis 插件入口声明（相对插件根的 ESM 产物路径数组） */
-  dshPlugins?: unknown;
   interface?: {
     displayName?: unknown;
   };
@@ -230,14 +224,6 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
       skills,
       commands,
       mcpServers: [],
-      dshPlugins: collectDshPluginsGated({
-        declaredPaths: asStringArray(raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>).dshPlugins : undefined),
-        trusted: installMeta?.dshPluginsTrusted === true,
-        pluginRoot,
-        scope,
-        pluginName: parsed.name,
-        contributionKey,
-      }),
     };
   }
 
@@ -309,18 +295,6 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
           contributionKey,
         })
       : [];
-  // info dsh 插件贡献（claude/codex 清单 dshPlugins 字段；信任门控未放行时返回空）
-  const dshPlugins = collectDshPluginsGated({
-    declaredPaths: [
-      ...asStringArray(claudeManifest?.dshPlugins),
-      ...asStringArray(codexManifest?.dshPlugins),
-    ],
-    trusted: installMeta?.dshPluginsTrusted === true,
-    pluginRoot,
-    scope,
-    pluginName,
-    contributionKey,
-  });
   return {
     pluginId: contributionKey,
     pluginName,
@@ -329,32 +303,7 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     skills: mergeSkillsBySlug([...claudeSkills, ...codexSkills], agentSkills),
     commands,
     mcpServers,
-    dshPlugins,
   };
-}
-
-/**
- * 收集 dsh 插件贡献（信任门控：未受信插件的代码级贡献不进入运行态）
- * 代码级贡献在 dsh 子进程内运行（完整 Node 能力），必须显式信任后加载
- */
-function collectDshPluginsGated(params: {
-  declaredPaths: string[];
-  trusted: boolean;
-  pluginRoot: string;
-  scope: 'user' | 'project';
-  pluginName: string;
-  contributionKey: string;
-}): PluginDshPluginItem[] {
-  if (params.declaredPaths.length === 0 || !params.trusted) {
-    return [];
-  }
-  return collectDshPluginItems({
-    declaredPaths: params.declaredPaths,
-    pluginRoot: params.pluginRoot,
-    scope: params.scope,
-    pluginName: params.pluginName,
-    contributionKey: params.contributionKey,
-  });
 }
 
 /** 扫描某插件根目录下全部贡献（目录缺失返回空数组） */
@@ -392,13 +341,11 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
   const pluginCommandsProject = plugins.filter((plugin) => plugin.scope === 'project').flatMap((plugin) => plugin.commands);
   const pluginCommandsUser = plugins.filter((plugin) => plugin.scope === 'user').flatMap((plugin) => plugin.commands);
   const pluginMcpServers = plugins.flatMap((plugin) => plugin.mcpServers);
-  const pluginDshPlugins = plugins.flatMap((plugin) => plugin.dshPlugins);
   return {
     plugins,
     skills: [...pluginSkillsUser, ...pluginSkillsProject],
     commands: [...pluginCommandsProject, ...pluginCommandsUser],
     mcpServers: pluginMcpServers,
-    dshPlugins: pluginDshPlugins,
   };
 }
 
@@ -452,7 +399,7 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
 /**
  * 强制失效运行态聚合缓存（下次 getPluginRuntimeState 重扫盘）
  * info 信任切换等元数据写入若与运行态读取分属不同模块副本（打包分块），
- * 版本号 bump 可能不传播；调用方（如 setPluginDshTrusted 链路）显式失效兜底
+ * 版本号 bump 可能不传播；元数据写入方显式失效兜底
  */
 export function invalidatePluginRuntimeCache(): void {
   runtimeCache = null;

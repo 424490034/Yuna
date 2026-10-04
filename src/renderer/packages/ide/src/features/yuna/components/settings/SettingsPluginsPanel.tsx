@@ -275,7 +275,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs: string[];
 				commands: number;
 				mcpServers: number;
-				dshPlugins: number;
 			}
 		>();
 		for (const plugin of runtimeState?.plugins ?? []) {
@@ -287,7 +286,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				skillSlugs,
 				commands: plugin.commands.length,
 				mcpServers: plugin.mcpServers.length,
-				dshPlugins: plugin.dshPlugins?.length ?? 0,
 			});
 		}
 		return map;
@@ -421,19 +419,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				'plugins:setEnabled',
 				{ installDir, enabled },
 				enabled ? t('settings.plugins.pluginEnabled') : t('settings.plugins.pluginDisabled')
-			);
-		},
-		[invokePluginAction, t]
-	);
-
-	// dsh 插件贡献信任开关（代码级贡献须显式信任后进入 DSH 运行态）
-	const handleToggleDshTrusted = useCallback(
-		async (installDir: string, trusted: boolean) => {
-			await invokePluginAction(
-				`dsh-trust:${installDir}`,
-				'plugins:setDshTrusted',
-				{ installDir, trusted },
-				trusted ? t('settings.plugins.dshTrusted') : t('settings.plugins.dshUntrusted')
 			);
 		},
 		[invokePluginAction, t]
@@ -843,12 +828,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										{runtime && runtime.mcpServers > 0 ? (
 											<Badge text={t('settings.plugins.runtimeMcp', { count: String(runtime.mcpServers) })} />
 										) : null}
-										{runtime && runtime.dshPlugins > 0 ? (
-											<Badge text={t('settings.plugins.runtimeDsh', { count: String(runtime.dshPlugins) })} />
-										) : null}
-										{plugin.dshPluginsDeclared && !plugin.dshPluginsTrusted ? (
-											<Badge text={t('settings.plugins.dshUntrustedBadge')} tone="warn" />
-										) : null}
 									</div>
 									{runtime && (runtime.skills > 0 || runtime.commands > 0 || runtime.mcpServers > 0) ? (
 										<p className="ref-settings-proxy-hint" style={{ marginTop: 10 }}>
@@ -887,19 +866,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 									>
 										<span>{plugin.enabled ? t('settings.plugins.disable') : t('settings.plugins.enable')}</span>
 									</button>
-									{plugin.dshPluginsDeclared ? (
-										<button
-											type="button"
-											className="ref-settings-plugins-marketplace-action-btn"
-											onClick={() => void handleToggleDshTrusted(plugin.installDir, !plugin.dshPluginsTrusted)}
-											disabled={busyKey === `dsh-trust:${plugin.installDir}`}
-											title={t('settings.plugins.dshTrustHint')}
-										>
-											<span>
-												{plugin.dshPluginsTrusted ? t('settings.plugins.dshRevoke') : t('settings.plugins.dshTrust')}
-											</span>
-										</button>
-									) : null}
 									<button
 										type="button"
 										className="ref-settings-plugins-marketplace-action-btn"

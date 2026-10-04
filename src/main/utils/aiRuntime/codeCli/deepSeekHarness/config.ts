@@ -54,14 +54,6 @@ export interface DeepSeekHarnessConfigReceipt {
   settings: FileSnapshot & { written: string };
 }
 
-// info web profile 插件互通注入物（yuna 插件市场 → dsh web 的投影载荷）
-export interface DeepSeekHarnessPluginInjection {
-  /** yuna 技能镜像根目录列表（skill-filesystem customSkillDirs 语义，每目录直接子项为一技能） */
-  skillDirs: readonly string[];
-  /** 受信 dsh 代码级插件（fileUrl 为磁盘 ESM 产物的 file:// URL，经信任门控放行） */
-  trustedPlugins: ReadonlyArray<{ id: string; fileUrl: string }>;
-}
-
 // info 持有的文件锁句柄
 interface HeldLock {
   lockPath: string;
@@ -94,11 +86,6 @@ const LLM_PI_AI_ENTRY_ID = 'llm-pi-ai';
 const LLM_PI_AI_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
 const AGENT_DEFAULT_MODEL_ENTRY_ID = 'agent-default-model';
 const AGENT_PRESET_REGISTRY_ENTRY_ID = 'agent-preset-registry';
-// info 插件互通注入条目（insert 新实例，不覆盖 base/preset 行）
-const SKILL_FS_CUSTOM_ENTRY_ID = 'skill-filesystem-yuna';
-const SKILL_FS_PACKAGE = '@deepseek-ai/dsh-skill-filesystem';
-// info 受信插件行的 id 前缀（防与用户/DSH 自有行冲突）
-const YUNA_DSH_PLUGIN_ID_PREFIX = 'yuna-dsh-';
 
 // info web profile patch 路径（~/.dsh/profiles/web/cordis.patch.yml）
 function webProfilePatchPath(configDir: string): string {
@@ -351,12 +338,9 @@ function updateManagedModel(
 // info 渲染 web profile patch（含 route 所有权保护：已存在但 apiKeyEnv 不符则拒写）
 // info DSH 0.2.0：patch 语义为按 id 匹配 base composition 行并整行替换 config，
 // info name 与 base 行不一致会被跳过（必须显式写 llm-pi-ai 的 bundle 包名）
-// info injection：yuna 插件互通注入（技能镜像目录 + 受信插件），以 insert 新实例行追加，
-// info 不覆盖 base/preset 行（web profile 下 preset 内子行无法按 id 定点替换）
 function renderProfilePatch(
   snapshot: FileSnapshot,
   projection: DeepSeekHarnessProjection,
-  injection?: DeepSeekHarnessPluginInjection,
 ): string {
   const document = parseSequenceDocument(snapshot);
   // info 非序列内容（用户手写 map 等格式）不覆盖，保持原样
@@ -426,76 +410,7 @@ function renderProfilePatch(
     );
   }
 
-  syncPluginInjectionEntries(document, entries, injection);
   return document.toString();
-}
-
-// info 同步 yuna 插件互通注入条目（幂等 upsert：无注入物时移除本应用遗留条目）
-// info 技能：insert 新增 skill-filesystem 实例行（providerName 独立避免与 preset 实例冲突）
-// info 插件：受信插件逐个 insert fileUrl 行（按管理 id 前缀识别本应用条目做替换/回收）
-function syncPluginInjectionEntries(
-  document: Document,
-  entries: YAMLSeq,
-  injection: DeepSeekHarnessPluginInjection | undefined,
-): void {
-  // info 回收本应用既往注入行：insert 包装行（{insert:[...]}）内子条目 id 匹配管理标识时整块删除；
-  // info 用户自有 insert 行（id 不匹配）与顶层直写行不受影响
-  for (let i = entries.items.length - 1; i >= 0; i--) {
-    const item = entries.items[i];
-    if (isMap(item) && item.has('id')) {
-      const id = item.get('id');
-      const isManagedTopLevel =
-        id === SKILL_FS_CUSTOM_ENTRY_ID ||
-        (typeof id === 'string' && id.startsWith(YUNA_DSH_PLUGIN_ID_PREFIX));
-      if (isManagedTopLevel) entries.delete(i);
-      continue;
-    }
-    const insertBlock = isMap(item) ? item.get('insert') : undefined;
-    if (!isSeq(insertBlock)) continue;
-    const allManaged =
-      insertBlock.items.length > 0 &&
-      insertBlock.items.every((sub) => {
-        if (!isMap(sub)) return false;
-        const subId = sub.get('id');
-        return (
-          subId === SKILL_FS_CUSTOM_ENTRY_ID ||
-          (typeof subId === 'string' && subId.startsWith(YUNA_DSH_PLUGIN_ID_PREFIX))
-        );
-      });
-    if (allManaged) entries.delete(i);
-  }
-
-  const hasSkillDirs = (injection?.skillDirs?.length ?? 0) > 0;
-  const skillDirs = injection?.skillDirs ?? [];
-  if (hasSkillDirs) {
-    entries.add(
-      document.createNode({
-        insert: [
-          {
-            id: SKILL_FS_CUSTOM_ENTRY_ID,
-            name: SKILL_FS_PACKAGE,
-            config: {
-              providerName: 'filesystem-yuna',
-              customSkillDirs: [...skillDirs],
-            },
-          },
-        ],
-      }),
-    );
-  }
-
-  for (const plugin of injection?.trustedPlugins ?? []) {
-    entries.add(
-      document.createNode({
-        insert: [
-          {
-            id: `${YUNA_DSH_PLUGIN_ID_PREFIX}${plugin.id}`,
-            name: plugin.fileUrl,
-          },
-        ],
-      }),
-    );
-  }
 }
 
 // info 渲染 .credentials.yaml（credentialRef 校验 + 写入密钥）
@@ -637,13 +552,11 @@ export function createDeepSeekHarnessDirectIdentity(
 /**
  * 写盘 DSH 配置（事务性：先快照 → 渲染 → 原子写 → 失败回滚）
  * info DSH 0.2.0：写 web profile patch（替代旧 settings.yaml）+ credentials
- * info injection：yuna 插件互通注入物（技能镜像 + 受信插件），缺省时清退本应用遗留注入行
  * info 返回 receipt 供失败/取消时回滚（回滚前校验磁盘内容未被他方修改）
  */
 export async function writeDeepSeekHarnessConfig(
   configDir: string,
   projection: DeepSeekHarnessProjection,
-  injection?: DeepSeekHarnessPluginInjection,
 ): Promise<DeepSeekHarnessConfigReceipt> {
   await fs.mkdir(configDir, { recursive: true, mode: 0o700 });
   const credentialsPath = path.join(configDir, CREDENTIALS_FILE);
@@ -659,7 +572,7 @@ export async function writeDeepSeekHarnessConfig(
       projection.credentialRef,
       projection.credentialValue,
     );
-    const writtenSettings = renderProfilePatch(settings, projection, injection);
+    const writtenSettings = renderProfilePatch(settings, projection);
 
     try {
       await atomicWriteFile(credentialsPath, writtenCredentials, FILE_MODE);

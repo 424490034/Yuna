@@ -104,25 +104,7 @@ export interface PluginMcpServerItem {
   pluginManaged?: boolean;
 }
 
-/** 插件贡献的 dsh cordis 插件项（代码级贡献，dsh 子进程内加载） */
-export interface PluginDshPluginItem {
-  /** 唯一 id（plugin-dsh: 前缀） */
-  id: string;
-  /** 展示名（产物文件名去后缀） */
-  name: string;
-  /** 来源域 */
-  origin: 'user' | 'project';
-  /** 入口产物绝对路径（ESM .mjs/.js） */
-  entryAbsPath: string;
-  /** 插件内相对路径（POSIX） */
-  entryRelPath: string;
-  /** 插件来源展示名 */
-  pluginSourceName?: string;
-  /** 插件真实根目录 */
-  pluginRootAbs?: string;
-}
 
-/** 单插件贡献视图（运行态聚合的基本单元） */
 export interface PluginContributionView {
   /** 贡献键（scope:installDir） */
   pluginId: string;
@@ -138,8 +120,6 @@ export interface PluginContributionView {
   commands: PluginCommandItem[];
   /** MCP server 贡献 */
   mcpServers: PluginMcpServerItem[];
-  /** dsh cordis 插件贡献（代码级；加载需信任门控放行） */
-  dshPlugins: PluginDshPluginItem[];
 }
 
 /** 收集入参公共字段（对象入参规范） */
@@ -518,62 +498,3 @@ export function collectMcpServers(params: CollectMcpParams): PluginMcpServerItem
 
 /** 宽松读取清单 skills/commands/agents 声明（透传 asStringArray） */
 export { asStringArray };
-
-/** dsh 插件文件后缀（ESM 产物：.mjs / .js） */
-const DSH_PLUGIN_FILE_PATTERN = /\.(mjs|js)$/i;
-
-/**
- * dsh cordis 插件契约预检（对照 dsh cordis-plugin-loader unwrapExports 语义）
- * 加载器解包 default 导出，命名导出 name/apply 缺失的模块会在运行时崩溃拖垮会话；
- * yuna 在收集层做轻量源码扫描（非执行），不含 name/apply 命名导出的产物拒绝投影
- */
-function looksLikeCordisPlugin(filePath: string): boolean {
-  try {
-    const source = fs.readFileSync(filePath, 'utf8');
-    // info minify/打包产物常见形态：export{name as x} / export const name = / export { name, apply }
-    return /\bexport\s*\{[^}]*\bname\b[^}]*\}/.test(source) || /\bexport\s+(?:const|let|var|function)\s+name\b/.test(source);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 收集插件 dsh cordis 插件贡献（声明路径逐个校验，仅接受 .mjs/.js ESM 产物）
- * 代码级贡献（子进程内运行），加载由信任门控（.yuna-plugin.json dshPluginsTrusted）决定
- * @param params.declaredPaths 清单 dshPlugins 声明的相对路径数组
- * @param params 其余字段同其他收集器（对象入参规范）
- */
-export function collectDshPluginItems(params: CollectorBaseParams & { declaredPaths: string[] }): PluginDshPluginItem[] {
-  const seen = new Set<string>();
-  const out: PluginDshPluginItem[] = [];
-  for (const declaredPath of params.declaredPaths) {
-    const resolved = resolvePathWithinRoot(params.pluginRoot, declaredPath);
-    if (!resolved || !DSH_PLUGIN_FILE_PATTERN.test(resolved)) {
-      continue;
-    }
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-      continue;
-    }
-    // info cordis 契约预检：缺 name 命名导出的产物不投影（fail-soft，避免坏插件拖垮 dsh 启动）
-    if (!looksLikeCordisPlugin(resolved)) {
-      continue;
-    }
-    const relPath = relativePluginPath(params.pluginRoot, resolved);
-    const dedupeKey = relPath.replace(/\\/g, '/').toLowerCase();
-    if (seen.has(dedupeKey)) {
-      continue;
-    }
-    seen.add(dedupeKey);
-    const baseName = path.basename(resolved, path.extname(resolved));
-    out.push({
-      id: `plugin-dsh:${params.contributionKey}:${baseName.toLowerCase()}`,
-      name: baseName,
-      origin: params.scope,
-      entryAbsPath: path.resolve(resolved),
-      entryRelPath: relPath,
-      pluginSourceName: params.pluginName,
-      pluginRootAbs: path.resolve(params.pluginRoot),
-    });
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
-}
