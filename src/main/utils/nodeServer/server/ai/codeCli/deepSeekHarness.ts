@@ -1,4 +1,4 @@
-// info DeepSeek Harness（DSH）托管服务 handler（start/stop/get_status）
+// info DeepSeek Harness（DSH）托管服务 handler（start/stop/get_status/inventory）
 // info 渲染层经 nodeServer 调用，启动成功返回 url，由渲染层以系统浏览器打开
 
 import type {
@@ -10,6 +10,7 @@ import {
   startDeepSeekHarness,
   stopDeepSeekHarness,
 } from '../../../../aiRuntime/codeCli/deepSeekHarness/service';
+import { collectDshRuntimeInventory } from '../../../../aiRuntime/codeCli/deepSeekHarness/dshRuntimeInventory';
 
 // info 启动 DSH Web 服务（gateway/direct 双模式，成功返回可用 URL）
 export async function startDeepSeekHarnessHandler({
@@ -33,4 +34,11 @@ export async function getDeepSeekHarnessStatusHandler(): Promise<{
   data: DeepSeekHarnessStatusResult;
 }> {
   return { data: getDeepSeekHarnessStatus() };
+}
+
+// info 盘点 DSH 运行时资产（反向读取 ~/.dsh 已装插件与技能；失败由盘点函数降级为空清单）
+export async function getDeepSeekHarnessInventoryHandler(): Promise<{
+  data: Awaited<ReturnType<typeof collectDshRuntimeInventory>>;
+}> {
+  return { data: await collectDshRuntimeInventory() };
 }

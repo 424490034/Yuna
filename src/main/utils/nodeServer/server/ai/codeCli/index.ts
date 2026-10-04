@@ -22,6 +22,7 @@ export {
   startDeepSeekHarnessHandler,
   stopDeepSeekHarnessHandler,
   getDeepSeekHarnessStatusHandler,
+  getDeepSeekHarnessInventoryHandler,
 } from './deepSeekHarness';
 export {
   startHermesDashboardHandler,

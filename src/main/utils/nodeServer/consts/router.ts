@@ -1282,6 +1282,8 @@ export enum NodeIPCServerUrl {
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',
   CodeCliDeepSeekHarnessGetStatus = '/ai/code-cli/deepseek-harness/get-status',
+  // info DSH 运行时资产盘点（反向读取 ~/.dsh 已装插件与技能，供插件互通面板展示）
+  CodeCliDeepSeekHarnessInventory = '/ai/code-cli/deepseek-harness/inventory',
   // info Hermes Dashboard 托管服务（启动/停止/状态轮询）
   CodeCliHermesDashboardStart = '/ai/code-cli/hermes-dashboard/start',
   CodeCliHermesDashboardStop = '/ai/code-cli/hermes-dashboard/stop',

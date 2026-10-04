@@ -450,6 +450,15 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
 }
 
 /**
+ * 强制失效运行态聚合缓存（下次 getPluginRuntimeState 重扫盘）
+ * info 信任切换等元数据写入若与运行态读取分属不同模块副本（打包分块），
+ * 版本号 bump 可能不传播；调用方（如 setPluginDshTrusted 链路）显式失效兜底
+ */
+export function invalidatePluginRuntimeCache(): void {
+  runtimeCache = null;
+}
+
+/**
  * 将插件运行态合并进宿主轮次定制（skills 按 slug 合并：宿主项覆盖插件项；commands 追加在宿主命令之后）
  * 泛型按宿主最小结构约束（技能需 slug/content，命令需 name/slash/body），兼容宿主自有类型
  * @param agent 宿主定制（skills/commands 为可选字段）

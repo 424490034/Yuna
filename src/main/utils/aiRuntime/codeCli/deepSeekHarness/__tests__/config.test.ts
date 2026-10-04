@@ -12,6 +12,7 @@ import {
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
+  type DeepSeekHarnessPluginInjection,
   type DeepSeekHarnessProjection,
 } from '../config';
 
@@ -387,5 +388,83 @@ describe('DeepSeek Harness config transaction', () => {
     await expect(writeDeepSeekHarnessConfig(dir, projection())).resolves.toBeDefined();
     await expect(readFile(lockPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(killSpy).toHaveBeenCalledWith(424242, 0);
+  });
+
+  describe('插件互通注入（web profile patch insert）', () => {
+    // info patch 顶层行宽松视图（受管 id 行与 insert 包装行混合）
+    type LooseEntry = { id?: string; name?: string; insert?: Array<Record<string, unknown>> };
+
+    // info 从 patch 顶层行提取 insert 块内的条目
+    function insertItemsOf(patch: LooseEntry[]): Array<Record<string, unknown>> {
+      return patch.flatMap((item) => item.insert ?? []);
+    }
+
+    it('注入技能目录与受信插件：insert 新实例行且不触碰既有行', async () => {
+      const injection: DeepSeekHarnessPluginInjection = {
+        skillDirs: ['C:\\mirror\\skills-a'],
+        trustedPlugins: [{ id: 'echo', fileUrl: 'file:///C:/plugins/echo.mjs' }],
+      };
+      await writeDeepSeekHarnessConfig(dir, projection(), injection);
+
+      const patch = parsePatch(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8')) as LooseEntry[];
+      // info 受管行（llm-pi-ai/model/preset）与 insert 行共存
+      expect(patch.some((item) => item.id === 'llm-pi-ai')).toBe(true);
+      const inserts = insertItemsOf(patch);
+      const skillEntry = inserts.find((item) => item.id === 'skill-filesystem-yuna');
+      expect(skillEntry).toBeDefined();
+      if (!skillEntry) return;
+      expect(skillEntry.name).toBe('@deepseek-ai/dsh-skill-filesystem');
+      const skillConfig = skillEntry.config as Record<string, unknown> | undefined;
+      expect(skillConfig?.providerName).toBe('filesystem-yuna');
+      expect(skillConfig?.customSkillDirs).toEqual(['C:\\mirror\\skills-a']);
+      const pluginEntry = inserts.find((item) => item.id === 'yuna-dsh-echo');
+      expect(pluginEntry).toBeDefined();
+      expect(pluginEntry?.name).toBe('file:///C:/plugins/echo.mjs');
+    });
+
+    it('幂等：重复写入不产生重复注入行，注入物变化时全量重建', async () => {
+      const first: DeepSeekHarnessPluginInjection = {
+        skillDirs: ['C:\\mirror\\skills-a'],
+        trustedPlugins: [{ id: 'echo', fileUrl: 'file:///C:/plugins/echo.mjs' }],
+      };
+      await writeDeepSeekHarnessConfig(dir, projection(), first);
+      const second: DeepSeekHarnessPluginInjection = {
+        skillDirs: [],
+        trustedPlugins: [{ id: 'echo', fileUrl: 'file:///C:/plugins/echo-v2.mjs' }],
+      };
+      await writeDeepSeekHarnessConfig(dir, projection(), second);
+
+      const patch = parsePatch(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8')) as LooseEntry[];
+      const inserts = insertItemsOf(patch);
+      // info 技能目录清空 → 技能行回收；插件 fileUrl 更新且无重复
+      expect(inserts.filter((item) => item.id === 'skill-filesystem-yuna')).toHaveLength(0);
+      expect(inserts.filter((item) => item.id === 'yuna-dsh-echo')).toHaveLength(1);
+      expect(inserts.find((item) => item.id === 'yuna-dsh-echo')?.name).toBe('file:///C:/plugins/echo-v2.mjs');
+    });
+
+    it('注入为空时清退本应用遗留注入行（保留用户自有行）', async () => {
+      const legacy = [
+        '- insert:',
+        '    - id: skill-filesystem-yuna',
+        "      name: '@deepseek-ai/dsh-skill-filesystem'",
+        '- insert:',
+        '    - id: yuna-dsh-stale',
+        "      name: 'file:///C:/stale.mjs'",
+        '- insert:',
+        '    - id: user-own-plugin',
+        "      name: 'file:///C:/user.mjs'",
+        '',
+      ].join('\n');
+      await writeFile(path.join(dir, PROFILE_PATCH_REL), legacy, { mode: 0o600 });
+
+      await writeDeepSeekHarnessConfig(dir, projection());
+
+      const patch = parsePatch(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8')) as LooseEntry[];
+      const inserts = insertItemsOf(patch);
+      expect(inserts.some((item) => item.id === 'skill-filesystem-yuna')).toBe(false);
+      expect(inserts.some((item) => item.id === 'yuna-dsh-stale')).toBe(false);
+      // info 用户自有 insert 行不被回收
+      expect(inserts.some((item) => item.id === 'user-own-plugin')).toBe(true);
+    });
   });
 });
