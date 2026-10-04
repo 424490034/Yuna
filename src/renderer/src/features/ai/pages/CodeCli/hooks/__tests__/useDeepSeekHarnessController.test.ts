@@ -30,7 +30,7 @@ function renderController(providerId: string | null = 'anthropic', config?: Part
       currentProviderId: providerId,
       currentProviderConfig: {
         modelId: 'anthropic::claude-sonnet',
-        config: { agentPreset: 'code', permissionMode: 'read-only' },
+        config: { agentPreset: 'ptc', permissionMode: 'read-only' },
         ...config,
       },
     }),
@@ -64,7 +64,7 @@ describe('useDeepSeekHarnessController', () => {
       data: {
         mode: 'direct',
         uniqueModelId: 'anthropic::claude-sonnet',
-        agentPreset: 'code',
+        agentPreset: 'ptc',
         permissionMode: 'read-only',
       },
     });
@@ -83,7 +83,7 @@ describe('useDeepSeekHarnessController', () => {
       data: {
         mode: 'gateway',
         uniqueModelId: 'anthropic::claude-sonnet',
-        agentPreset: 'code',
+        agentPreset: 'ptc',
         permissionMode: 'read-only',
       },
     });

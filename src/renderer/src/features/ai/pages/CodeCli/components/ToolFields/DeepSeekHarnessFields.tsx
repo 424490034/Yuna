@@ -11,12 +11,13 @@ import {
 import { FieldRow, SelectField } from './shared';
 import type { FieldsProps } from './shared';
 
-// info Agent 预设选项中文文案
+// info Agent 预设选项中文文案（DSH 0.2.0 官方预设）
 const AGENT_PRESET_OPTIONS: Record<string, string> = {
   inherit: '继承全局配置',
   standard: '标准',
-  code: '代码优先',
+  ptc: '代码优先（PTC）',
   minimal: '极简',
+  cordis: 'Cordis',
 };
 
 // info 权限模式选项中文文案

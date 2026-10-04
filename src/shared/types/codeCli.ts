@@ -66,12 +66,14 @@ export interface CliProviderConfig {
 
 // ====== DeepSeek Harness（DSH）专属类型 ======
 
-// info DSH Agent 预设枚举（配置写入 ~/.dsh/settings.yaml 的 agent-presets.default）
+// info DSH Agent 预设枚举（DSH 0.2.0 官方预设写入 web profile patch 的 agent-preset-registry；
+// info 0.1.x 的 code 预设已不存在，对应新预设为 ptc）
 export const DEEPSEEK_HARNESS_AGENT_PRESETS = [
   'inherit',
   'standard',
-  'code',
+  'ptc',
   'minimal',
+  'cordis',
 ] as const;
 export type DeepSeekHarnessAgentPreset = (typeof DEEPSEEK_HARNESS_AGENT_PRESETS)[number];
 

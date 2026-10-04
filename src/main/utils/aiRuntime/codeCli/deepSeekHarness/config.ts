@@ -1,4 +1,4 @@
-// info DeepSeek Harness（DSH）配置写盘：~/.dsh/settings.yaml + .credentials.yaml
+// info DeepSeek Harness（DSH 0.2.0+）配置写盘：~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml
 // info 快照回滚、route 所有权保护、direct 身份派生与端点解析
 
 import crypto from 'node:crypto';
@@ -11,23 +11,25 @@ import {
   isSeq,
   type Document,
   type YAMLError,
+  type YAMLMap,
+  type YAMLSeq,
 } from 'yaml';
 import type { DeepSeekHarnessAgentPreset } from '../../../../../shared/types/codeCli';
 
 // info DSH 启动模式（direct：直连供应商端点；gateway：经由本地 API 网关转发）
 export type DeepSeekHarnessMode = 'direct' | 'gateway';
 
-// info DSH 兼容协议（映射到 settings.yaml 的 api 字段与凭据环境变量约定）
+// info DSH 兼容协议（映射到 profile patch 的 api 字段与凭据环境变量约定）
 export type DeepSeekHarnessProtocol =
   'anthropic-messages' | 'openai-responses' | 'openai-completions';
 
-// info 投影到 settings.yaml 的极简模型信息（yuan 无完整模型目录元数据，仅写 id/name）
+// info 投影到 web profile patch 的极简模型信息（yuan 无完整模型目录元数据，仅写 id/name）
 export interface DeepSeekHarnessModelProjection {
   id: string;
   name?: string;
 }
 
-// info 配置投影（settings.yaml 与 credentials.yaml 写盘的事实源）
+// info 配置投影（web profile patch 与 credentials.yaml 写盘的事实源）
 export interface DeepSeekHarnessProjection {
   route: string;
   credentialRef: string;
@@ -65,7 +67,6 @@ interface LockOwner {
   token: string;
 }
 
-const SETTINGS_FILE = 'settings.yaml';
 const CREDENTIALS_FILE = '.credentials.yaml';
 const FILE_MODE = 0o600;
 // info 受管凭据顶层 key 模式（识别并清理旧版污染的顶层条目，采用 DSH 0.1.1 格式）
@@ -75,11 +76,26 @@ const LOCK_TIMEOUT_MS = 2000;
 const LOCK_INITIAL_DELAY_MS = 20;
 const LOCK_MAX_DELAY_MS = 200;
 
-// info DSH home 层 patch 文件名（dsh web 每次启动作为 home patch 注入 host composition）
-const HOME_PATCH_FILE = 'cordis.patch.yml';
-// info code-runtime 条目 id 与插件（提供 ctx.codeRuntime 服务，PTC/code 预设依赖）
-const CODE_RUNTIME_ENTRY_ID = 'code-runtime';
-const CODE_RUNTIME_SPECIFIER = '@deepseek-ai/dsh-code-runtime-worker-thread';
+// info DSH 0.2.0 配置组合：settings.yaml 已移除，供应商路由改写 web profile patch
+// info （~/.dsh/profiles/web/cordis.patch.yml，与 Web UI 设置页同一文件，按 id 整行替换 config）
+const WEB_PROFILE_DIR = 'profiles';
+const WEB_PROFILE_NAME = 'web';
+const WEB_PROFILE_PATCH_FILE = 'cordis.patch.yml';
+// info patch entry id（匹配 dsh-base / dsh-web-app bundle 的 base composition 行）
+const LLM_PI_AI_ENTRY_ID = 'llm-pi-ai';
+const LLM_PI_AI_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
+const AGENT_DEFAULT_MODEL_ENTRY_ID = 'agent-default-model';
+const AGENT_PRESET_REGISTRY_ENTRY_ID = 'agent-preset-registry';
+
+// info web profile patch 路径（~/.dsh/profiles/web/cordis.patch.yml）
+function webProfilePatchPath(configDir: string): string {
+  return path.join(
+    configDir,
+    WEB_PROFILE_DIR,
+    WEB_PROFILE_NAME,
+    WEB_PROFILE_PATCH_FILE,
+  );
+}
 
 // info 支持的协议端点（对应供应商 apiProtocol，openai-completions 为缺省协议）
 const DIRECT_PROTOCOLS = [
@@ -255,39 +271,59 @@ function parseMappingDocument(snapshot: FileSnapshot): Document {
   return document;
 }
 
+// info 解析 YAML 顶层序列文档（空/缺失 → 空序列；非序列视为用户手写格式不覆盖，返回 undefined）
+// info 非法 YAML 抛可读错误
+function parseSequenceDocument(snapshot: FileSnapshot): Document | undefined {
+  const source =
+    snapshot.content === undefined || snapshot.content.trim() === ''
+      ? '[]'
+      : snapshot.content;
+  const document = parseDocument(source);
+  if (document.errors.length > 0) {
+    throw new Error(
+      `Invalid DeepSeek Harness YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
+        document.errors[0],
+      )}`,
+    );
+  }
+  if (!isSeq(document.contents)) return undefined;
+  return document;
+}
+
 function describeYamlError(error: YAMLError): string {
   const at = error.linePos?.[0];
   const location = at ? ` at line ${at.line}, column ${at.col}` : '';
   return `${error.code}${location}`;
 }
 
+// info 在 patch 序列中按 id 查找 entry map，缺失则追加新行（{id}），非 map 行跳过
+function findOrAppendEntry(
+  document: Document,
+  entries: YAMLSeq,
+  entryId: string,
+): YAMLMap {
+  const found = entries.items.find(
+    (item) => isMap(item) && item.get('id') === entryId,
+  );
+  if (isMap(found)) return found;
+  const entry = document.createNode({ id: entryId });
+  entries.add(entry);
+  return entry;
+}
+
 // info 更新受管模型的 models 段（id/name/input 固定写，其余可选字段清理避免残留）
 function updateManagedModel(
   document: Document,
+  models: YAMLSeq,
   projection: DeepSeekHarnessProjection,
 ): void {
-  const modelsPath = ['llm-pi-ai', 'providers', projection.route, 'models'];
-  if (!document.hasIn(modelsPath))
-    document.setIn(modelsPath, document.createNode([]));
-  const models = document.getIn(modelsPath, true);
-  if (!isSeq(models)) {
-    throw new Error(
-      `DeepSeek Harness route ${projection.route} has a non-list models field`,
-    );
-  }
-
-  let model = models.items.find(
+  const found = models.items.find(
     (item) => isMap(item) && item.get('id') === projection.modelId,
   );
-  if (!model) {
-    model = document.createNode({ id: projection.modelId });
-    models.add(model);
-  }
-  if (!isMap(model)) {
-    throw new Error(
-      `DeepSeek Harness route ${projection.route} contains an invalid model entry`,
-    );
-  }
+  const model = isMap(found)
+    ? found
+    : document.createNode({ id: projection.modelId });
+  if (!isMap(found)) models.add(model);
 
   model.set('id', projection.modelId);
   if (projection.model.name) model.set('name', projection.model.name);
@@ -299,15 +335,29 @@ function updateManagedModel(
   model.delete('reasoningEfforts');
 }
 
-// info 渲染 settings.yaml（含 route 所有权保护：已存在但 apiKeyEnv 不符则拒写）
-function renderSettings(
+// info 渲染 web profile patch（含 route 所有权保护：已存在但 apiKeyEnv 不符则拒写）
+// info DSH 0.2.0：patch 语义为按 id 匹配 base composition 行并整行替换 config，
+// info name 与 base 行不一致会被跳过（必须显式写 llm-pi-ai 的 bundle 包名）
+function renderProfilePatch(
   snapshot: FileSnapshot,
   projection: DeepSeekHarnessProjection,
 ): string {
-  const document = parseMappingDocument(snapshot);
-  const routePath = ['llm-pi-ai', 'providers', projection.route];
-  if (document.hasIn(routePath)) {
-    const credentialRef = document.getIn([...routePath, 'apiKeyEnv']);
+  const document = parseSequenceDocument(snapshot);
+  // info 非序列内容（用户手写 map 等格式）不覆盖，保持原样
+  if (!document || !isSeq(document.contents)) return snapshot.content ?? '';
+  const entries: YAMLSeq = document.contents;
+
+  const llmEntry = findOrAppendEntry(
+    document,
+    entries,
+    LLM_PI_AI_ENTRY_ID,
+  );
+  // info name 必须与 dsh-base bundle 行一致，否则 patch 被 dsh 跳过
+  llmEntry.set('name', LLM_PI_AI_PACKAGE);
+
+  const routePath = ['config', 'providers', projection.route];
+  if (llmEntry.hasIn(routePath)) {
+    const credentialRef = llmEntry.getIn([...routePath, 'apiKeyEnv']);
     if (credentialRef !== projection.credentialRef) {
       throw new Error(
         `DeepSeek Harness route ${projection.route} is not owned by Yuan Platform`,
@@ -315,24 +365,57 @@ function renderSettings(
     }
   }
 
-  document.setIn([...routePath, 'apiKeyEnv'], projection.credentialRef);
-  document.setIn([...routePath, 'displayName'], projection.displayName);
-  document.setIn([...routePath, 'api'], projection.protocol);
-  document.setIn([...routePath, 'baseURL'], projection.baseUrl);
-  document.deleteIn([...routePath, 'headers']);
-  updateManagedModel(document, projection);
-  document.setIn(['agent-default-model', 'provider'], projection.route);
-  document.setIn(['agent-default-model', 'model'], projection.modelId);
-  document.deleteIn(['agent-default-model', 'reasoningEffort']);
+  llmEntry.setIn([...routePath, 'apiKeyEnv'], projection.credentialRef);
+  llmEntry.setIn([...routePath, 'displayName'], projection.displayName);
+  llmEntry.setIn([...routePath, 'api'], projection.protocol);
+  llmEntry.setIn([...routePath, 'baseURL'], projection.baseUrl);
+  llmEntry.deleteIn([...routePath, 'headers']);
+  const existingModels = llmEntry.getIn([...routePath, 'models']);
+  const models: YAMLSeq = isSeq(existingModels)
+    ? existingModels
+    : document.createNode([]);
+  if (!isSeq(existingModels)) {
+    llmEntry.setIn([...routePath, 'models'], models);
+  }
+  updateManagedModel(document, models, projection);
+
+  // info 默认模型：整行替换 base 默认值（provider/model 为 volatile 字段，覆盖 UI 选择无丢失风险）
+  const modelEntry = findOrAppendEntry(
+    document,
+    entries,
+    AGENT_DEFAULT_MODEL_ENTRY_ID,
+  );
+  modelEntry.set(
+    'config',
+    document.createNode({
+      provider: projection.route,
+      model: projection.modelId,
+    }),
+  );
+
+  // info 默认 agent 预设：写 registry 的 default + selectedDefault（两者均为读取入口，
+  // info 仅写 default 会被 UI 上次选择 selectedDefault 覆盖）；inherit 保持 DSH 共享预设不变
   if (projection.agentPreset !== 'inherit') {
-    document.setIn(['agent-presets', 'default'], projection.agentPreset);
+    const registryEntry = findOrAppendEntry(
+      document,
+      entries,
+      AGENT_PRESET_REGISTRY_ENTRY_ID,
+    );
+    registryEntry.set(
+      'config',
+      document.createNode({
+        default: projection.agentPreset,
+        selectedDefault: projection.agentPreset,
+      }),
+    );
   }
   return document.toString();
 }
 
 // info 渲染 .credentials.yaml（credentialRef 校验 + 写入密钥）
-// info DSH 0.1.1 将条目嵌套到 version:1 + refs: 且拒绝未知顶层键；
-// info 已有 version:1 文档走嵌套布局并清理本应用遗留的顶层受管 key，其余文档保持平铺（旧版可读）
+// info DSH 0.2.0 强制 version:1 + refs 布局（顶层仅接受 version/refs/records）；
+// info 已有 version:1 文档走嵌套布局并清理本应用遗留的顶层受管 key，
+// info 其余旧 flat 文档保持平铺写入（0.2.0 首启自动迁移为 version:1 布局）
 function renderCredentials(
   snapshot: FileSnapshot,
   credentialRef: string,
@@ -467,6 +550,7 @@ export function createDeepSeekHarnessDirectIdentity(
 
 /**
  * 写盘 DSH 配置（事务性：先快照 → 渲染 → 原子写 → 失败回滚）
+ * info DSH 0.2.0：写 web profile patch（替代旧 settings.yaml）+ credentials
  * info 返回 receipt 供失败/取消时回滚（回滚前校验磁盘内容未被他方修改）
  */
 export async function writeDeepSeekHarnessConfig(
@@ -475,7 +559,8 @@ export async function writeDeepSeekHarnessConfig(
 ): Promise<DeepSeekHarnessConfigReceipt> {
   await fs.mkdir(configDir, { recursive: true, mode: 0o700 });
   const credentialsPath = path.join(configDir, CREDENTIALS_FILE);
-  const settingsPath = path.join(configDir, SETTINGS_FILE);
+  const settingsPath = webProfilePatchPath(configDir);
+  await fs.mkdir(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
   const locks = await acquireConfigLocks(credentialsPath, settingsPath);
 
   try {
@@ -486,7 +571,7 @@ export async function writeDeepSeekHarnessConfig(
       projection.credentialRef,
       projection.credentialValue,
     );
-    const writtenSettings = renderSettings(settings, projection);
+    const writtenSettings = renderProfilePatch(settings, projection);
 
     try {
       await atomicWriteFile(credentialsPath, writtenCredentials, FILE_MODE);
@@ -537,42 +622,4 @@ export async function rollbackDeepSeekHarnessConfig(
   } finally {
     await releaseLocks(locks);
   }
-}
-
-/**
- * 确保 DSH home patch（~/.dsh/cordis.patch.yml）含 code-runtime 条目
- * info PTC/code 预设依赖 host 的 ctx.codeRuntime 服务；home patch 每次 dsh 启动
- * info 由 profile-boot 注入所有 profile，注入 code-runtime 对其它预设无副作用。
- * info 仅当文件缺失/为空或为合法序列时写入；其它格式（如手写 map）保持原样不覆盖。
- */
-export async function ensureDshHomePatch(configDir: string): Promise<void> {
-  const patchPath = path.join(configDir, HOME_PATCH_FILE);
-  const snapshot = await readSnapshot(patchPath);
-  const source =
-    snapshot.content === undefined || snapshot.content.trim() === ''
-      ? '[]'
-      : snapshot.content;
-  const document = parseDocument(source);
-  if (document.errors.length > 0) {
-    throw new Error(
-      `Invalid DeepSeek Harness home patch YAML in ${path.basename(patchPath)}: ${describeYamlError(
-        document.errors[0],
-      )}`,
-    );
-  }
-  // info 非序列内容视为用户手写格式，不覆盖
-  const entries = document.getIn([], true);
-  if (!isSeq(entries)) return;
-  const alreadyRegistered = entries.items.some(
-    (item) => isMap(item) && item.get('id') === CODE_RUNTIME_ENTRY_ID,
-  );
-  if (alreadyRegistered) return;
-  entries.add(
-    document.createNode({
-      id: CODE_RUNTIME_ENTRY_ID,
-      name: CODE_RUNTIME_SPECIFIER,
-    }),
-  );
-  await fs.mkdir(configDir, { recursive: true, mode: 0o700 });
-  await atomicWriteFile(patchPath, document.toString(), FILE_MODE);
 }

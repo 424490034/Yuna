@@ -1,7 +1,8 @@
-// info DeepSeek Harness（DSH）配置写盘/回滚/凭据迁移单元测试（按简化模型投影与前缀适配）
+// info DeepSeek Harness（DSH 0.2.0）配置写盘/回滚/凭据迁移单元测试
+// info 覆盖 web profile patch 事务写入、凭据嵌套布局、route 所有权保护与回滚语义
 
 import crypto from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
@@ -14,21 +15,36 @@ import {
   type DeepSeekHarnessProjection,
 } from '../config';
 
-// info 注入 settings.yaml 首次 rename 失败（事务写阶段抛错，回滚阶段放行）
+// info web profile patch 文件相对路径（与 config.ts 写盘布局一致）
+const PROFILE_PATCH_REL = path.join('profiles', 'web', 'cordis.patch.yml');
+
+// info 解析后的 patch entry（id/name/config 行格式）
+interface PatchEntry {
+  id: string;
+  name?: string;
+  config?: Record<string, unknown>;
+}
+
+// info 从 patch 文本解析 entry 序列（类型化视图）
+function parsePatch(text: string): PatchEntry[] {
+  return parse(text) as PatchEntry[];
+}
+
+// info 注入 patch 写入失败（事务写阶段抛错，回滚阶段放行）
 // info jest.mock 工厂先于模块体执行，注入标志经 globalThis + 内联常量传递（避免闭包 TDZ）
 
-// info 包装 node:fs/promises 的 rename：仅在待重命名目标为 settings.yaml 且注入标志开启时抛错
+// info 包装 node:fs/promises 的 rename：仅在待重命名目标为 profile patch 且注入标志开启时抛错
 jest.mock('node:fs/promises', () => {
   const actual = jest.requireActual('node:fs/promises');
   const nodePath = jest.requireActual('node:path');
-  const flag = 'DeepSeekHarnessConfigTestFailSettingsRename';
+  const flag = 'DeepSeekHarnessConfigTestFailPatchRename';
   return {
     ...actual,
     rename: (source: unknown, target: unknown, ...rest: unknown[]): Promise<void> => {
       const inject = (globalThis as Record<string, unknown>)[flag] === true;
-      if (inject && nodePath.basename(String(target)) === 'settings.yaml') {
+      if (inject && nodePath.basename(String(target)) === 'cordis.patch.yml') {
         (globalThis as Record<string, unknown>)[flag] = false;
-        return Promise.reject(new Error('injected settings write failure'));
+        return Promise.reject(new Error('injected patch write failure'));
       }
       return actual.rename(source, target, ...rest);
     },
@@ -36,7 +52,7 @@ jest.mock('node:fs/promises', () => {
 });
 
 // info 测试体侧开启注入的标志名（与工厂内联一致）
-const failSettingsRenameFlag = 'DeepSeekHarnessConfigTestFailSettingsRename';
+const failPatchRenameFlag = 'DeepSeekHarnessConfigTestFailPatchRename';
 
 // info 预期 direct 身份：sha256(providerId\0protocol) 前 12 位 hex
 function expectedIdentity(providerId: string, protocol: string): { route: string; credentialRef: string } {
@@ -57,7 +73,7 @@ function projection(partial: Partial<DeepSeekHarnessProjection> = {}): DeepSeekH
     baseUrl: 'https://api.anthropic.com',
     model: { id: 'claude-sonnet', name: 'Claude Sonnet' },
     modelId: 'claude-sonnet',
-    agentPreset: 'code',
+    agentPreset: 'ptc',
     ...partial,
   };
 }
@@ -67,6 +83,8 @@ describe('DeepSeek Harness config transaction', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'deepseek-harness-config-'));
+    // info 预创建 profiles/web 目录：测试用例直接向 patch 路径写入前置内容
+    await mkdir(path.join(dir, 'profiles', 'web'), { recursive: true });
   });
 
   afterEach(async () => {
@@ -108,41 +126,97 @@ describe('DeepSeek Harness config transaction', () => {
     );
   });
 
-  it('保留注释、无关路由与旧受管模型，同时选择新默认模型', async () => {
+  it('写入 web profile patch：路由、默认模型与预设 registry（保留注释与无关条目）', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
     await writeFile(path.join(dir, '.credentials.yaml'), '# credentials note\nOTHER_KEY: keep\n', { mode: 0o600 });
     await writeFile(
-      path.join(dir, 'settings.yaml'),
-      `# settings note\nunrelated:\n  keep: true\nllm-pi-ai:\n  providers:\n    foreign-route:\n      apiKeyEnv: FOREIGN_KEY\n    ${identity.route}:\n      apiKeyEnv: ${identity.credentialRef}\n      headers:\n        Authorization: Bearer old-secret\n      models:\n        - id: old-model\n          name: Old model\nagent-default-model:\n  provider: old\n  model: old-model\n  reasoningEffort: high\n`,
+      path.join(dir, PROFILE_PATCH_REL),
+      `# patch note\n- id: llm-pi-ai\n  name: '@deepseek-ai/dsh-llm-pi-ai'\n  config:\n    providers:\n      foreign-route:\n        apiKeyEnv: FOREIGN_KEY\n`,
       { mode: 0o600 },
     );
 
     await writeDeepSeekHarnessConfig(dir, projection());
 
     const credentialsText = await readFile(path.join(dir, '.credentials.yaml'), 'utf8');
-    const settingsText = await readFile(path.join(dir, 'settings.yaml'), 'utf8');
-    const settings = parse(settingsText) as Record<string, unknown>;
-    const providers = (settings['llm-pi-ai'] as Record<string, unknown>).providers as Record<
+    const patchText = await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8');
+    const patch = parsePatch(patchText);
+    const llmEntry = patch.find((item) => item.id === 'llm-pi-ai');
+    expect(credentialsText).toContain('# credentials note');
+    expect(credentialsText).toContain('OTHER_KEY: keep');
+    expect(patchText).toContain('# patch note');
+    expect(llmEntry).toBeDefined();
+    if (!llmEntry) return;
+    expect(llmEntry.name).toBe('@deepseek-ai/dsh-llm-pi-ai');
+    const providers = llmEntry.config?.providers as Record<string, Record<string, unknown>>;
+    expect(providers['foreign-route']).toEqual({ apiKeyEnv: 'FOREIGN_KEY' });
+    const routeProvider = providers[identity.route];
+    expect(routeProvider).toMatchObject({
+      apiKeyEnv: identity.credentialRef,
+      displayName: 'Yuan Platform: Anthropic',
+      api: 'anthropic-messages',
+      baseURL: 'https://api.anthropic.com',
+    });
+    expect(routeProvider.headers).toBeUndefined();
+    const models = routeProvider.models as Array<{ id: string; input?: string[] }>;
+    expect(models).toEqual([
+      { id: 'claude-sonnet', name: 'Claude Sonnet', input: ['text'] },
+    ]);
+
+    const modelEntry = patch.find((item) => item.id === 'agent-default-model');
+    expect(modelEntry?.config).toEqual({ provider: identity.route, model: 'claude-sonnet' });
+    const registryEntry = patch.find((item) => item.id === 'agent-preset-registry');
+    expect(registryEntry?.config).toEqual({ default: 'ptc', selectedDefault: 'ptc' });
+  });
+
+  it('在既有受管路由上追加新模型而不破坏旧模型', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
+    await writeFile(
+      path.join(dir, PROFILE_PATCH_REL),
+      `- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      ${identity.route}:
+        apiKeyEnv: ${identity.credentialRef}
+        models:
+          - id: old-model
+            name: Old model
+            contextWindow: 128000
+`,
+      { mode: 0o600 },
+    );
+
+    await writeDeepSeekHarnessConfig(dir, projection());
+
+    const patch = parsePatch(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8'));
+    const llmEntry = patch.find((item) => item.id === 'llm-pi-ai');
+    expect(llmEntry).toBeDefined();
+    if (!llmEntry) return;
+    const providers = llmEntry.config?.providers as Record<
       string,
       Record<string, unknown>
     >;
-    const routeProvider = providers[identity.route];
-    expect(credentialsText).toContain('# credentials note');
-    expect(credentialsText).toContain('OTHER_KEY: keep');
-    expect(settingsText).toContain('# settings note');
-    expect(settings.unrelated).toEqual({ keep: true });
-    expect(providers['foreign-route']).toEqual({ apiKeyEnv: 'FOREIGN_KEY' });
-    expect(routeProvider.headers).toBeUndefined();
-    const models = routeProvider.models as Array<{ id: string }>;
+    const models = providers[identity.route].models as Array<Record<string, unknown>>;
     expect(models.map((item) => item.id)).toEqual(['old-model', 'claude-sonnet']);
-    // yuan 无完整模型元数据：新模型仅写 id/name/input=['text']
+    // 新模型按投影写入 id/name/input=['text']；旧模型的用户自配字段（contextWindow）不受影响
     expect(models[1]).toEqual({
       id: 'claude-sonnet',
       name: 'Claude Sonnet',
       input: ['text'],
     });
-    expect(settings['agent-default-model']).toEqual({ provider: identity.route, model: 'claude-sonnet' });
-    expect(settings['agent-presets']).toEqual({ default: 'code' });
+    expect(models[0].contextWindow).toBe(128000);
+  });
+
+  it('patch 缺失或为空时创建包含全部受管条目的合法序列', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
+    const nestedDir = path.join(dir, 'fresh');
+    await writeDeepSeekHarnessConfig(nestedDir, projection());
+
+    const patch = parsePatch(await readFile(path.join(nestedDir, PROFILE_PATCH_REL), 'utf8'));
+    const entryIds = patch.map((item) => item.id);
+    expect(entryIds).toEqual(['llm-pi-ai', 'agent-default-model', 'agent-preset-registry']);
+    const providers = patch[0]?.config?.providers as Record<string, unknown>;
+    expect(Object.keys(providers)).toEqual([identity.route]);
   });
 
   it('保留兄弟凭据条目，不校验其名称或取值', async () => {
@@ -158,7 +232,7 @@ describe('DeepSeek Harness config transaction', () => {
     });
   });
 
-  it('将受管凭据嵌套到 refs 并移除 DSH 0.1.1 拒绝的顶层 key', async () => {
+  it('将受管凭据嵌套到 refs 并移除 DSH 拒绝的顶层 key', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
     await writeFile(
       path.join(dir, '.credentials.yaml'),
@@ -193,7 +267,7 @@ describe('DeepSeek Harness config transaction', () => {
     });
   });
 
-  it('保持平铺布局（0.1.1 之前的 DSH 可读），含名为 version 的凭据', async () => {
+  it('保持平铺布局（旧版 DSH 自动迁移），含名为 version 的凭据', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
 
     await writeDeepSeekHarnessConfig(dir, projection());
@@ -215,35 +289,43 @@ describe('DeepSeek Harness config transaction', () => {
     ).rejects.toThrow('DeepSeek Harness credential reference "invalid-reference" is invalid');
   });
 
-  it('inherit 预设时保持 DSH 共享预设不变', async () => {
-    await writeFile(path.join(dir, 'settings.yaml'), 'agent-presets:\n  # chosen in DSH\n  default: custom-preset\n', {
-      mode: 0o600,
-    });
+  it('inherit 预设时保持既有 agent-preset-registry 条目不变', async () => {
+    const original = "- id: agent-preset-registry\n  config:\n    default: custom-preset\n    selectedDefault: custom-preset\n";
+    await writeFile(path.join(dir, PROFILE_PATCH_REL), original, { mode: 0o600 });
 
     await writeDeepSeekHarnessConfig(dir, projection({ agentPreset: 'inherit' }));
 
-    const settingsText = await readFile(path.join(dir, 'settings.yaml'), 'utf8');
-    expect(settingsText).toContain('# chosen in DSH');
-    expect((parse(settingsText) as Record<string, unknown>)['agent-presets']).toEqual({ default: 'custom-preset' });
+    const patch = parsePatch(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8'));
+    const registryEntry = patch.find((item) => item.id === 'agent-preset-registry');
+    expect(registryEntry?.config).toEqual({ default: 'custom-preset', selectedDefault: 'custom-preset' });
   });
 
   it('创建私有配置文件（Windows 跳过权限断言）', async () => {
-    const configDir = path.join(dir, 'fresh');
+    const configDir = path.join(dir, 'perm');
     await writeDeepSeekHarnessConfig(configDir, projection());
     if (process.platform === 'win32') return;
 
-    expect((await stat(configDir)).mode & 0o777).toBe(0o700);
+    expect((await stat(path.join(configDir, 'profiles', 'web'))).mode & 0o777).toBe(0o700);
     expect((await stat(path.join(configDir, '.credentials.yaml'))).mode & 0o777).toBe(0o600);
-    expect((await stat(path.join(configDir, 'settings.yaml'))).mode & 0o777).toBe(0o600);
+    expect((await stat(path.join(configDir, PROFILE_PATCH_REL))).mode & 0o777).toBe(0o600);
   });
 
   it('拒绝覆盖缺少本应用凭据标记的确定性 route', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages');
-    const original = `llm-pi-ai:\n  providers:\n    ${identity.route}:\n      apiKeyEnv: USER_OWNED_KEY\n`;
-    await writeFile(path.join(dir, 'settings.yaml'), original, { mode: 0o600 });
+    const original = `- id: llm-pi-ai\n  config:\n    providers:\n      ${identity.route}:\n        apiKeyEnv: USER_OWNED_KEY\n`;
+    await writeFile(path.join(dir, PROFILE_PATCH_REL), original, { mode: 0o600 });
 
     await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow('is not owned by Yuan Platform');
-    expect(await readFile(path.join(dir, 'settings.yaml'), 'utf8')).toBe(original);
+    expect(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8')).toBe(original);
+  });
+
+  it('非序列格式的 patch 文件保持原样不覆盖', async () => {
+    const original = 'managed_by_user: true\n';
+    await writeFile(path.join(dir, PROFILE_PATCH_REL), original, { mode: 0o600 });
+
+    await writeDeepSeekHarnessConfig(dir, projection());
+
+    expect(await readFile(path.join(dir, PROFILE_PATCH_REL), 'utf8')).toBe(original);
   });
 
   it('YAML 诊断不暴露已有凭据内容', async () => {
@@ -254,29 +336,29 @@ describe('DeepSeek Harness config transaction', () => {
     await expect(write).rejects.not.toThrow('sk-existing-secret');
   });
 
-  it('settings 写失败时回滚凭据文件', async () => {
+  it('patch 写失败时回滚凭据文件', async () => {
     const credentialsPath = path.join(dir, '.credentials.yaml');
-    const settingsPath = path.join(dir, 'settings.yaml');
+    const patchPath = path.join(dir, PROFILE_PATCH_REL);
     await writeFile(credentialsPath, 'ORIGINAL_KEY: original\n', { mode: 0o600 });
-    await writeFile(settingsPath, 'unrelated: original\n', { mode: 0o600 });
+    await writeFile(patchPath, '[]\n', { mode: 0o600 });
 
-    (globalThis as Record<string, unknown>)[failSettingsRenameFlag] = true;
+    (globalThis as Record<string, unknown>)[failPatchRenameFlag] = true;
 
-    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow('injected settings write failure');
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow('injected patch write failure');
     expect(await readFile(credentialsPath, 'utf8')).toBe('ORIGINAL_KEY: original\n');
-    expect(await readFile(settingsPath, 'utf8')).toBe('unrelated: original\n');
+    expect(await readFile(patchPath, 'utf8')).toBe('[]\n');
   });
 
   it('仅当两文件仍与其写入字节一致时才回滚已完成的写入', async () => {
-    const settingsPath = path.join(dir, 'settings.yaml');
+    const patchPath = path.join(dir, PROFILE_PATCH_REL);
     const receipt = await writeDeepSeekHarnessConfig(dir, projection());
     expect(await rollbackDeepSeekHarnessConfig(receipt)).toBe(true);
-    await expect(readFile(settingsPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(patchPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
 
     const concurrentReceipt = await writeDeepSeekHarnessConfig(dir, projection());
-    await writeFile(settingsPath, `${concurrentReceipt.settings.written}# user edit\n`, { mode: 0o600 });
+    await writeFile(patchPath, `${concurrentReceipt.settings.written}# user edit\n`, { mode: 0o600 });
     expect(await rollbackDeepSeekHarnessConfig(concurrentReceipt)).toBe(false);
-    expect(await readFile(settingsPath, 'utf8')).toContain('# user edit');
+    expect(await readFile(patchPath, 'utf8')).toContain('# user edit');
   });
 
   it('等待兄弟锁而不删除它', async () => {

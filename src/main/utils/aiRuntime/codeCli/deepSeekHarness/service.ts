@@ -1,5 +1,5 @@
 // info DeepSeek Harness（DSH）托管服务：spawn dsh web + gateway/direct 双模式 + 幂等 start/stop
-// info stdout URL 解析 + HTTP 健康检查、Windows taskkill /T 停止、5s 状态轮询由渲染层驱动
+// info stdout URL 解析（含 token 形态）+ 303 token 交换就绪检查、Windows taskkill /T 停止、5s 状态轮询由渲染层驱动
 
 import { spawn, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -24,6 +24,8 @@ import {
   getBinaryExecutionEnv,
 } from '../../../binary/binaryEnv';
 import { probeSystemExecutable } from '../systemProbe';
+import { getShellEnv } from '../../mcp/transport';
+import { aiLogger } from '../../../logger';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import type { ProviderAccount } from '../../../openclaw/shared/providers/types';
@@ -31,7 +33,6 @@ import { formatGatewayModelId } from '../../../../../shared/utils/apiGateway';
 import { redactSecretsInMessage } from '../redact';
 import {
   createDeepSeekHarnessDirectIdentity,
-  ensureDshHomePatch,
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
@@ -84,12 +85,12 @@ function parseUniqueModelId(uniqueModelId: string): {
   };
 }
 
-// info 网关地址归一化（0.0.0.0/:: 绑定需以 127.0.0.1 访问，IPv6 加方括号）
+// info 网关地址归一化（0.0.0.0 → 127.0.0.1、:: → ::1 本机回环可达，IPv6 加方括号）
 function gatewayOriginFromBaseUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl);
   const host = parsed.hostname;
   const reachableHost =
-    host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+    host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
   const formattedHost = reachableHost.includes(':')
     ? `[${reachableHost}]`
     : reachableHost;
@@ -113,6 +114,8 @@ async function resolveApiGatewayRuntimeLazy(): Promise<{
 
 interface DeepSeekHarnessRuntime {
   path: string;
+  // info 二进制来源：managed（mise shim）| system（系统 PATH 安装），决定 spawn 环境基底
+  source: 'managed' | 'system';
 }
 
 // info 模块级单例状态（yuan 无生命周期容器，采用模块单例 + Mutex 串行化）
@@ -221,10 +224,11 @@ export async function startDeepSeekHarness(
       }
 
       let receipt: DeepSeekHarnessConfigReceipt | undefined;
+      let runtime: DeepSeekHarnessRuntime | undefined;
       try {
         currentStatus = 'starting';
         currentUrl = undefined;
-        const runtime = await resolveRuntime();
+        runtime = await resolveRuntime();
         if (startupAbortController.signal.aborted) {
           throw new Error('DeepSeek Harness 启动已取消');
         }
@@ -234,8 +238,6 @@ export async function startDeepSeekHarness(
         if (startupAbortController.signal.aborted) {
           throw new Error('DeepSeek Harness 启动已取消');
         }
-        // info 确保 home patch 含 code-runtime 条目（PTC/code 预设依赖 host codeRuntime 服务）
-        await ensureDshHomePatch(deepSeekHarnessConfigDir());
         const readyUrl = await spawnAndWaitForReady(
           runtime,
           projection,
@@ -255,10 +257,27 @@ export async function startDeepSeekHarness(
         runningPermissionMode = settings.permissionMode;
         return { success: true, url: readyUrl };
       } catch (error) {
-        await stopOwnedProcessLocked().catch(() => undefined);
-        if (receipt) await rollbackLaunchConfig(receipt);
+        // info 终态先行：先置 error，防止失败清理期间子进程 exit 事件把状态抢发为 stopped
         currentStatus = 'error';
         currentUrl = undefined;
+        // info 非取消的启动失败记录 dsh 版本辅助排障（二进制可能损坏或版本不兼容）
+        const aborted = startupAbortController.signal.aborted;
+        const dshVersion =
+          !aborted && runtime ? await readDshVersion(runtime.path) : undefined;
+        if (!aborted) {
+          logDeepSeekHarness(
+            'warn',
+            `DeepSeek Harness 启动失败${dshVersion ? `（dsh ${dshVersion}）` : ''}`,
+          );
+        }
+        // info 失败清理：stop 失败不阻断返回，回滚失败仅留痕
+        await stopOwnedProcessLocked().catch((stopError) => {
+          logDeepSeekHarness(
+            'warn',
+            `DeepSeek Harness 启动失败后清理进程异常: ${getErrorMessage(stopError)}`,
+          );
+        });
+        if (receipt) await rollbackLaunchConfig(receipt);
         const message =
           error instanceof Error ? error.message : 'DeepSeek Harness 启动失败';
         return { success: false, message: sanitizeDiagnostic(message) };
@@ -269,30 +288,41 @@ export async function startDeepSeekHarness(
   }
 }
 
-// info 启动失败/取消时回滚配置（磁盘已被他方修改则跳过）
+// info 启动失败/取消时回滚配置（磁盘已被他方修改则跳过，均留痕便于排查）
 async function rollbackLaunchConfig(
   receipt: DeepSeekHarnessConfigReceipt,
 ): Promise<void> {
   try {
-    await rollbackDeepSeekHarnessConfig(receipt);
-  } catch {
-    // 回滚失败不阻断启动流程返回
+    const rolledBack = await rollbackDeepSeekHarnessConfig(receipt);
+    if (!rolledBack) {
+      logDeepSeekHarness(
+        'warn',
+        '跳过配置回滚：磁盘内容已被并发修改',
+      );
+    }
+  } catch (error) {
+    logDeepSeekHarness(
+      'warn',
+      `配置回滚失败: ${getErrorMessage(error)}`,
+    );
   }
 }
 
 // info 定位 dsh 二进制：mise shim 优先，其次系统 PATH 安装
+// info 系统安装返回 system 来源：spawn 环境基底需合并 login-shell env
+// info （GUI 进程 env 常缺用户 shell 目录，避免「探测得到、运行失败」）
 async function resolveRuntime(): Promise<DeepSeekHarnessRuntime> {
   const shimPath = join(
     getMiseShimsDir(),
     process.platform === 'win32' ? 'dsh.exe' : 'dsh',
   );
-  if (existsSync(shimPath)) return { path: shimPath };
+  if (existsSync(shimPath)) return { path: shimPath, source: 'managed' };
   const systemPath = await probeSystemExecutable('dsh');
-  if (systemPath) return { path: systemPath };
+  if (systemPath) return { path: systemPath, source: 'system' };
   throw new Error('DeepSeek Harness 未安装');
 }
 
-// info 写盘配置（先解析投影再事务写入 ~/.dsh/settings.yaml + .credentials.yaml）
+// info 写盘配置（先解析投影再事务写入 ~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml）
 async function syncConfig(input: DeepSeekHarnessStartInput): Promise<{
   projection: DeepSeekHarnessProjection;
   receipt: DeepSeekHarnessConfigReceipt;
@@ -378,25 +408,29 @@ async function resolveProjection(
 
 // info 拉起 dsh web 子进程（环境注入 + 受管凭据 env 清理 + 就绪等待）
 // info workspaceDir：指定项目目录时作为启动 cwd（DSH Web 工作区），缺省回退系统临时目录
-function spawnAndWaitForReady(
+// info 系统安装场景需 await shell 环境，故为 async
+async function spawnAndWaitForReady(
   runtime: DeepSeekHarnessRuntime,
   projection: DeepSeekHarnessProjection,
   permissionMode: DeepSeekHarnessPermissionMode,
   workspaceDir: string | undefined,
   signal: AbortSignal,
 ): Promise<string> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    // info 注入隔离 mise 环境：dsh 经 mise shim 启动，缺 MISE_* 时 shim 无法解析
-    // info 托管版本（报 No version is set for shim: dsh），采用 launcher 的 mergedEnv 语义
-    ...getBinaryExecutionEnv(),
-    DSH_HOME: deepSeekHarnessConfigDir(),
-    DSH_PERMISSION_MODE: permissionMode,
-  };
+  const env: NodeJS.ProcessEnv =
+    runtime.source === 'system'
+      ? // info 系统安装：基底用 login-shell 完整环境（GUI 进程 PATH 常缺用户 shell 目录，
+        // info 否则探测期能定位、运行期 spawn 解析失败），再叠加进程 env（保留 DSH 所需系统变量）
+        { ...(await getShellEnv()), ...process.env }
+      : { ...process.env };
+  // info 注入隔离 mise 环境：dsh 经 mise shim 启动，缺 MISE_* 时 shim 无法解析
+  // info 托管版本（报 No version is set for shim: dsh），采用 launcher 的 mergedEnv 语义
+  Object.assign(env, getBinaryExecutionEnv());
+  env.DSH_HOME = deepSeekHarnessConfigDir();
+  env.DSH_PERMISSION_MODE = permissionMode;
   // info PATH 前置 mise shims + mise bin：shim 解析真实二进制与 node runtime 依赖这些目录
   const shimsDir = getMiseShimsDir();
   const miseBinDir = getMiseBinDir();
-  env.PATH = [shimsDir, miseBinDir, process.env.PATH ?? '']
+  env.PATH = [shimsDir, miseBinDir, env.PATH ?? '']
     .filter(Boolean)
     .join(process.platform === 'win32' ? ';' : ':');
   // info 清理本应用注入的受管凭据 env，防止子进程继承旧密钥
@@ -404,24 +438,44 @@ function spawnAndWaitForReady(
     if (MANAGED_CREDENTIAL_ENV.test(name)) delete env[name];
   }
 
-  const spawned = spawn(
-    runtime.path,
-    ['web', '--host', '127.0.0.1', '--port', '0'],
-    {
-      cwd: workspaceDir ?? tmpdir(),
-      env,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    },
-  );
+  // info Windows 系统安装可能解析为 .cmd/.bat（npm 全局 shim），原生 spawn 直接 EINVAL，
+  // info 经 cmd /c 包装启动；mise shim 为真 .exe 不走此分支
+  const spawnCommand =
+    process.platform === 'win32' && /\.(cmd|bat)$/i.test(runtime.path)
+      ? process.env.ComSpec ?? 'cmd.exe'
+      : runtime.path;
+  const spawnArgs =
+    spawnCommand === runtime.path
+      ? [
+          'web',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          '0',
+          // info 托管场景由应用内打开 URL，禁止 dsh 自行唤起系统默认浏览器
+          '--no-open',
+        ]
+      : ['/d', '/s', '/c', runtime.path, 'web', '--host', '127.0.0.1', '--port', '0', '--no-open'];
+  const spawned = spawn(spawnCommand, spawnArgs, {
+    cwd: workspaceDir ?? tmpdir(),
+    env,
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    // info cmd /c 包装下任务终止依赖 taskkill /T 树杀（stopOwnedProcessLocked 已覆盖）
+  });
   childProcess = spawned;
   const handleTermination = () => handleChildTermination(spawned);
   spawned.once('exit', handleTermination);
   spawned.once('close', handleTermination);
-  spawned.on('error', () => {
-    if (childProcess === spawned && currentStatus === 'running')
+  spawned.on('error', (error: Error) => {
+    if (childProcess === spawned && currentStatus === 'running') {
       currentStatus = 'error';
+      logDeepSeekHarness(
+        'warn',
+        `DeepSeek Harness 托管进程异常: ${sanitizeDiagnostic(error.message)}`,
+      );
+    }
     // 启动失败细节经 waitForReady 的 error 监听捕获，此处不重复上报
   });
 
@@ -435,6 +489,8 @@ function spawnAndWaitForReady(
 }
 
 // info 子进程终止回调：running 期间意外退出标记 error，主动停止标记 stopped
+// info stoppingChild 分支带 starting/running 守卫：失败启动的清理（已先置 error）
+// info 不能被迟到的终止事件复活为 stopped
 function handleChildTermination(terminated: ChildProcess): void {
   if (childProcess !== terminated) return;
   childProcess = null;
@@ -442,7 +498,9 @@ function handleChildTermination(terminated: ChildProcess): void {
   runningPermissionMode = undefined;
   if (stoppingChild === terminated) {
     stoppingChild = null;
-    currentStatus = 'stopped';
+    if (currentStatus === 'starting' || currentStatus === 'running') {
+      currentStatus = 'stopped';
+    }
     return;
   }
   if (currentStatus === 'starting' || currentStatus === 'running') {
@@ -526,34 +584,106 @@ function sanitizeDiagnostic(value: string, secret?: string): string {
   return redactSecretsInMessage(redactedLiteral).slice(0, DIAGNOSTIC_LIMIT);
 }
 
+// info 主进程日志留痕（ai 日志文件），避免启动/清理失败静默丢失排障线索
+function logDeepSeekHarness(
+  level: 'warn' | 'info',
+  message: string,
+): void {
+  if (level === 'warn') aiLogger.warn(`[DeepSeekHarness] ${message}`);
+  else aiLogger.info(`[DeepSeekHarness] ${message}`);
+}
+
+// info 从异常中提取可展示的错误消息
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// info 读取 dsh 版本首行（启动失败时随日志记录，辅助定位二进制损坏/版本不兼容）
+// info 查询失败静默返回 undefined（诊断信息尽力而为，不阻断失败路径返回）
+// info Windows .cmd/.bat shim 经 cmd /c 包装执行（原生 execFile 对 .cmd 抛 EINVAL）
+function readDshVersion(binaryPath: string): Promise<string | undefined> {
+  const isWindowsScript =
+    process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath);
+  const command = isWindowsScript
+    ? process.env.ComSpec ?? 'cmd.exe'
+    : binaryPath;
+  const args = isWindowsScript
+    ? ['/d', '/s', '/c', binaryPath, '--version']
+    : ['--version'];
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      { timeout: 3000, windowsHide: true },
+      (error, stdout) => {
+        if (error) return resolve(undefined);
+        resolve(stdout.split('\n', 1)[0]?.trim().slice(0, 80) || undefined);
+      },
+    );
+  });
+}
+
 // info 解析就绪 URL（dsh web 首行输出，含端口合法性校验）
+// info DSH 0.2.0 输出形如 dsh web: http://127.0.0.1:PORT/?token=<43位base64url>（token 无条件附加，
+// info 同行可能追加 " (LAN: ...)"，绑定 0.0.0.0 时才有），也兼容无 token 的旧格式
 function parseReadyUrl(output: string): string | undefined {
-  const match = /^dsh web: (http:\/\/127\.0\.0\.1:(\d{1,5}))(?:\s|$)/m.exec(
-    output,
-  );
+  const match =
+    /^dsh web: (http:\/\/127\.0\.0\.1:(\d{1,5})\/?\S*)(?:\s|$)/m.exec(
+      output,
+    );
   if (!match) return undefined;
   const port = Number(match[2]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  const parsed = new URL(match[1]);
-  if (
-    parsed.protocol !== 'http:' ||
-    parsed.hostname !== '127.0.0.1' ||
-    parsed.pathname !== '/'
-  ) {
+  try {
+    const parsed = new URL(match[1]);
+    if (
+      parsed.protocol !== 'http:' ||
+      parsed.hostname !== '127.0.0.1' ||
+      (parsed.pathname !== '/' && parsed.pathname !== '')
+    ) {
+      return undefined;
+    }
+    // info 查询参数仅允许 token 一个（防注入畸形 URL）；token 缺省兼容旧版 dsh
+    const params = [...parsed.searchParams];
+    if (params.length > 1 || (params.length === 1 && params[0][0] !== 'token'))
+      return undefined;
+    return parsed.toString().replace(/\/$/, '');
+  } catch {
     return undefined;
   }
-  return parsed.toString().replace(/\/$/, '');
 }
 
 // info HTTP 健康检查：Web UI 根路径返回 200 视为就绪
+// info DSH ≥ 0.1.7-rc.2：带 token 的 URL 根请求返回 303 并以相对 Location（"./"）交换 token，
+// info RFC 9110 允许相对 Location，按 URL 解析比较而非逐字比较
 async function assertWebReady(readyUrl: string): Promise<void> {
-  const response = await fetch(`${readyUrl}/`, {
+  const target = new URL(readyUrl);
+  const response = await fetch(target.toString(), {
     redirect: 'manual',
     signal: AbortSignal.timeout(5000),
   });
   await response.body?.cancel();
-  if (response.status !== 200) {
+  // info token 交换成功：303 且 Location 解析后落在根路径
+  const hasToken = target.searchParams.has('token');
+  const exchangedToken =
+    hasToken &&
+    response.status === 303 &&
+    resolvesToRoot(response.headers.get('location'), target);
+  if (response.status !== 200 && !exchangedToken) {
     throw new Error(`DeepSeek Harness Web UI 返回 HTTP ${response.status}`);
+  }
+}
+
+// info 判断 Location 头（可缺省/相对/绝对）解析后是否指向 baseUrl 的根路径
+function resolvesToRoot(location: string | null, baseUrl: URL): boolean {
+  if (!location) return false;
+  try {
+    const resolved = new URL(location, baseUrl);
+    return (
+      resolved.origin === baseUrl.origin && resolved.pathname === '/'
+    );
+  } catch {
+    return false;
   }
 }
 
