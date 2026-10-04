@@ -10,6 +10,10 @@
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
+import {
+  dedupeAlwaysApplyRulesWithSources,
+  renderSkillsIndexBlock,
+} from './systemPromptGovernanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
 export type AgentPrepSkill = {
@@ -45,38 +49,90 @@ export type AgentPrepRule = {
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
 export const RULES_TOTAL_BUDGET_BYTES = 64_000;
 
+/** 目录规则指针清单上限（omp AGENTS_MD_LIMIT 同值） */
+export const DIR_CONTEXT_LIMIT = 200;
+
+/** 指针收集的规则文件名集合 */
+const DIR_CONTEXT_BASENAMES = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
+
+/** 指针收集忽略的目录段（依赖/产物/版本控制等，指针清单防噪音） */
+const DIR_CONTEXT_IGNORED_SEGMENTS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.git',
+  '.yuna',
+  'coverage',
+]);
+
 /**
- * 规则聚合总量预算（目录级护栏）：按序保留规则，累计正文超预算后丢弃剩余条目并附截断提示。
- * 防御「单文件有上限、多文件聚合无上限」的同构风险（规则目录文件数量不受控）。
+ * 从工作区文件清单筛选深层目录规则文件（纯函数）：
+ * 深度 ≥2 且文件名为 AGENTS.md/CLAUDE.md/GEMINI.md；忽略目录段整条剔除；
+ * 去重排序后截断至上限；根级文件不列入（已由 loadWorkspaceRules 全文加载）
+ */
+export function collectDirContextEntries(workspaceFiles: string[]): string[] {
+  const hits = new Set<string>();
+  for (const raw of workspaceFiles) {
+    const normalized = raw.replace(/\\/g, '/');
+    const segs = normalized.split('/');
+    if (segs.length < 2) {
+      continue;
+    }
+    if (segs.some((s) => DIR_CONTEXT_IGNORED_SEGMENTS.has(s))) {
+      continue;
+    }
+    if (!DIR_CONTEXT_BASENAMES.has(segs[segs.length - 1])) {
+      continue;
+    }
+    hits.add(normalized);
+  }
+  return [...hits].sort().slice(0, DIR_CONTEXT_LIMIT);
+}
+
+/**
+ * 目录规则指针块渲染（omp project-prompt 的 dir-context 同语义）：
+ * 逐条相对路径，指示模型编辑该目录前 MUST read_file 读取全文；空列表 null 不注入
+ */
+export function renderDirContextBlock(entries: string[]): string | null {
+  if (entries.length === 0) {
+    return null;
+  }
+  const lines = entries.map((e) => `- ${e}`);
+  const tail =
+    entries.length >= DIR_CONTEXT_LIMIT ? `\n…（其余条目省略，可用 glob 检索）` : '';
+  return `【目录规则指引】以下子目录存在规则文件（AGENTS.md/CLAUDE.md/GEMINI.md），编辑对应目录下文件前 MUST 先用 read_file 读取该文件全文再操作：\n${lines.join('\n')}${tail}`;
+}
+
+/**
+ * 规则聚合总量预算（目录级护栏）：按序保留规则，累计正文超预算后条目移入降级列表（demotedRules）。
+ * 降级条目由调用方渲染为索引（relPath + description + read_file 提示），不再静默丢弃。
  * 字节口径：与系统提示端到端总断路器（enforceSystemPromptBudget）同单位，
  * 中文等多字节文本按字符计量会低估实际占用，致规则块击穿总预算后拖垮后续段。
  * @param rules 单文件上限已生效的规则列表
  * @param budgetBytes 聚合预算（缺省 64KB）
- * @returns 预算内规则与被丢弃数量
+ * @returns 预算内规则、降级条目列表与降级数量
  */
 export function enforceRulesTotalBudget(
   rules: AgentPrepRule[],
   budgetBytes = RULES_TOTAL_BUDGET_BYTES,
-): { rules: AgentPrepRule[]; droppedCount: number } {
+): { rules: AgentPrepRule[]; droppedCount: number; demotedRules: AgentPrepRule[] } {
   const out: AgentPrepRule[] = [];
+  const demotedRules: AgentPrepRule[] = [];
   let used = 0;
   let droppedCount = 0;
   for (const rule of rules) {
     const cost = Buffer.byteLength(rule.content, 'utf8') + Buffer.byteLength(rule.relPath, 'utf8') + 8;
     if (used + cost > budgetBytes && out.length > 0) {
+      // info 超限条目降级为索引条目（正文可经 read_file 回读），不再静默丢弃
+      demotedRules.push(rule);
       droppedCount += 1;
       continue;
     }
     out.push(rule);
     used += cost;
   }
-  if (droppedCount > 0) {
-    out.push({
-      relPath: '（规则总量截断）',
-      content: `…（规则聚合超过 ${Math.round(budgetBytes / 1024)}KB 预算，已丢弃 ${droppedCount} 条；可用 read_file 按需读取对应规则文件全文）`,
-    });
-  }
-  return { rules: out, droppedCount };
+  return { rules: out, droppedCount, demotedRules };
 }
 
 /** 系统提示端到端总预算（字节；各段独立护栏之外的最终断路器，防新增注入块无声绕过） */
@@ -263,6 +319,10 @@ export type AgentMessagePrepResult = {
   configuredRuleBlocks: string[];
   /** 磁盘 glob 规则命中块（frontmatter 显式非恒注入且 @ 路径命中时） */
   diskGlobRuleBlocks: string[];
+  /** 技能索引块（未显式 ./slug 触发且存在技能时渲染） */
+  skillsIndexBlock: string | null;
+  /** 技能索引轮收集的全部技能目录（供工具层按需读取技能全文的白名单根） */
+  skillIndexRoots: string[];
   /** 规则可见性清单块（manual/glob 未命中/磁盘按需规则；无内容时为 null） */
   rulesIndexBlock: string | null;
   /** 本轮激活的可读资源根（skill/command 目录绝对路径，正斜杠规范化去重） */
@@ -463,10 +523,30 @@ export function bucketDiskRules(rules: AgentPrepRule[]): {
   return { alwaysRules, globRules, rulebookRules };
 }
 
-/** 磁盘规则恒注入块：分桶取 always + 聚合预算后渲染（主轮与子代理基座共用） */
-export function renderDiskAlwaysRulesBlock(rules: AgentPrepRule[]): string | null {
+/**
+ * 磁盘规则恒注入块渲染：分桶取 always → 段落级去重（先到先得）→ 聚合预算 → 渲染。
+ * 去重与预算的降级/剔除信息一并返回，供索引块吸收（被包含副本直接剔除；超预算条目索引化）。
+ * @param rules 磁盘规则全量（内部分桶取恒注入桶）
+ * @param dedupeSources 其他注入源正文（外部已注入内容，用于跨来源去重；缺省仅规则互去重）
+ * @returns 恒注入块文本、被包含剔除数与超预算降级条目
+ */
+export function renderDiskAlwaysRules(
+  rules: AgentPrepRule[],
+  dedupeSources: Array<string | null | undefined> = [],
+): { block: string | null; dedupedCount: number; demotedRules: AgentPrepRule[] } {
   const { alwaysRules } = bucketDiskRules(rules);
-  return renderRulesSystemBlock(enforceRulesTotalBudget(alwaysRules).rules);
+  const kept = dedupeAlwaysApplyRulesWithSources(alwaysRules, dedupeSources);
+  const { rules: budgeted, demotedRules } = enforceRulesTotalBudget(kept);
+  return {
+    block: renderRulesSystemBlock(budgeted),
+    dedupedCount: alwaysRules.length - kept.length,
+    demotedRules,
+  };
+}
+
+/** 磁盘规则恒注入块（主轮与子代理基座共用兼容入口：仅取块文本，降级信息由索引路径吸收） */
+export function renderDiskAlwaysRulesBlock(rules: AgentPrepRule[]): string | null {
+  return renderDiskAlwaysRules(rules).block;
 }
 
 /** 磁盘 glob 规则命中块渲染（atPaths 任一路径命中任一模式即注入，块头用 relPath 便于溯源） */
@@ -499,6 +579,8 @@ export function renderRulesIndexBlock(args: {
   unmatchedDiskGlobRules?: AgentPrepRule[];
   configuredRules: AgentConfiguredRule[];
   matchedConfiguredGlobNames: ReadonlySet<string>;
+  /** 聚合预算超限降级的恒注入规则（渲染为可回读索引条目） */
+  demotedRules?: AgentPrepRule[];
 }): string | null {
   const sections: string[] = [];
   const manualNames = args.configuredRules
@@ -524,8 +606,14 @@ export function renderRulesIndexBlock(args: {
   const unmatchedDiskGlobEntries = (args.unmatchedDiskGlobRules ?? []).map(
     (r) => `${r.relPath}${r.description ? ` — ${r.description}` : ''}（globs: ${r.globPatterns?.join(', ')}）`,
   );
+  // info 预算降级条目：正文超注入预算，提示模型按需回读全文
+  const demotedEntries = (args.demotedRules ?? []).map(
+    (r) =>
+      `${r.relPath}${r.description ? ` — ${r.description}` : ''}（正文超出注入预算，可用 read_file 读取全文）`,
+  );
   const rulebookEntries = [
     ...unmatchedDiskGlobEntries,
+    ...demotedEntries,
     ...args.diskRulebookRules.map(
       (r) => `${r.relPath}${r.description ? ` — ${r.description}` : ''}`,
     ),
@@ -556,6 +644,8 @@ export function prepareAgentUserTurn(args: {
   configuredRules?: AgentConfiguredRule[];
   /** 工作区已知相对路径（@ 引用收集与 glob 规则匹配源；缺省跳过收集） */
   workspaceFiles?: string[];
+  /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
+  degradeRulesToIndex?: boolean;
 }): AgentMessagePrepResult {
   const { commands, skills, rules } = args;
   let userText = args.userText;
@@ -632,10 +722,21 @@ export function prepareAgentUserTurn(args: {
     ? collectAtWorkspacePathsInText(userText, args.workspaceFiles)
     : [];
 
-  // info 5. 磁盘规则分桶注入：always 恒注入（分桶 + 聚合预算后渲染）；显式非恒注入按 globs 命中或进清单
+  // info 5. 磁盘规则分桶注入：always 恒注入（分桶 + 段落级去重 + 聚合预算后渲染）；
+  // info 显式非恒注入按 globs 命中或进清单；设置域 always 正文作为去重外部源（跨来源先到先得）
   const { globRules: diskGlobRules, rulebookRules: diskRulebookRules } =
     bucketDiskRules(rules);
-  const rulesSystemBlock = renderDiskAlwaysRulesBlock(rules);
+  const rulesRender = renderDiskAlwaysRules(
+    rules,
+    configuredRules
+      .filter((r) => r.enabled && r.scope === 'always')
+      .map((r) => r.content),
+  );
+  // info 溢出保底阶梯：规则全文块置空，恒注入与降级条目全部并入索引（read_file 可回读）
+  const rulesSystemBlock = args.degradeRulesToIndex ? null : rulesRender.block;
+  const degradedAlwaysRules = args.degradeRulesToIndex
+    ? bucketDiskRules(rules).alwaysRules
+    : [];
 
   // info 6. 设置域规则块合成：always 恒注入 → glob 命中 → manual（buildAgentSystemAppend 顺序）；
   // info 单条正文截断（设置存储内容不受控）+ 聚合预算（防多条规则叠加膨胀）
@@ -670,7 +771,7 @@ export function prepareAgentUserTurn(args: {
     }),
   );
 
-  // info 8. 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
+  // info 8. 规则可见性清单（manual / glob 未命中 / 磁盘按需规则 / 预算降级条目），补齐模型对非恒注入规则的感知
   const rulesIndexBlock = renderRulesIndexBlock({
     diskRulebookRules: diskRulebookRules,
     // info 未命中的磁盘 glob 规则同样进清单（命中者已全文注入，不重复列出）
@@ -687,6 +788,8 @@ export function prepareAgentUserTurn(args: {
     matchedConfiguredGlobNames: new Set(
       matchConfiguredGlobRules(configuredRules, atPaths).map((r) => r.name),
     ),
+    // info 聚合预算超限条目索引化（不再静默丢弃）；溢出保底时恒注入桶整体并入降级列表
+    demotedRules: [...rulesRender.demotedRules, ...degradedAlwaysRules],
   });
 
   // info 可读资源根规范化（resolve + 正斜杠 + 大小写不敏感去重）
@@ -695,6 +798,10 @@ export function prepareAgentUserTurn(args: {
   return {
     skillSystemBlock,
     slashSystemBlock,
+    // info 技能索引：未显式触发轮渲染索引块（显式触发轮互斥不注入）
+    skillsIndexBlock: skillHit ? null : renderSkillsIndexBlock(skills),
+    // info 技能索引根：非显式触发轮收集全部技能目录（供模型按需读取 SKILL.md 全文）
+    skillIndexRoots: skillHit ? [] : collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,

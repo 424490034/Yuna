@@ -70,12 +70,22 @@ export function isReasoningModelFixedTemperature(modelId: string): boolean {
   return /gpt-5|o1|o3|o4/.test(id);
 }
 
+/** thinking 预算降级用的窗口空间信息（contextWindow 与估算 prompt tokens 齐备时启用降级） */
+export type IdeThinkingWindowInfo = {
+  contextWindow: number;
+  estimatedPromptTokens: number;
+};
+
+/** thinking budget 压档下限（空间枯竭临界值；低于该值直接关闭 thinking） */
+const THINKING_BUDGET_FLOOR = 1024;
+
 /**
  * 构造请求级 thinking providerOptions
  * @param level 思考档位（off 返回 undefined = 不注入，保持既有默认行为）
  * @param apiProtocol API 协议（决定 provider 键与参数形态）
  * @param modelId 模型请求名（预算表命中与 Claude 4.6+ 判定用）
  * @param maxOutputTokens 输出上限（budget 计算上限；undefined 时仅按档位比例）
+ * @param windowInfo 窗口空间信息（齐备时启用降级：budget 超剩余空间压档，space<1024 关闭；缺省行为不变）
  */
 export function buildIdeThinkingProviderOptions(
   level: IdeThinkingLevel,
@@ -86,10 +96,24 @@ export function buildIdeThinkingProviderOptions(
     | 'google-gemini',
   modelId: string,
   maxOutputTokens: number | undefined,
+  windowInfo?: IdeThinkingWindowInfo,
 ): ProviderOptions | undefined {
   // info 关闭档不注入 thinking（Anthropic/Gemini API 默认不开启，行为与历史一致）
   if (level === 'off') {
     return undefined;
+  }
+  // info 窗口空间感知降级（阶梯前置：任意协议生效）：
+  // space = 窗口 − 估算 prompt − maxOutput；space < 1024 直接关闭；budget 超空间压至 max(1024, space)
+  let budgetCap: number | undefined;
+  if (windowInfo && windowInfo.contextWindow > 0) {
+    const space =
+      windowInfo.contextWindow -
+      Math.max(0, windowInfo.estimatedPromptTokens) -
+      Math.max(0, maxOutputTokens ?? 0);
+    if (space < THINKING_BUDGET_FLOOR) {
+      return undefined;
+    }
+    budgetCap = Math.floor(space);
   }
   if (apiProtocol === 'anthropic-messages') {
     // info Claude 4.6/4.7 adaptive thinking 拒绝 budgetTokens，但所装 @ai-sdk/anthropic 在
@@ -110,11 +134,16 @@ export function buildIdeThinkingProviderOptions(
       EFFORT_RATIO,
       { fallbackOnUnknown: true },
     );
+    // info 空间压档：budget 超剩余空间时钳到 max(1024, space)（budgetCap 已保证 ≥1024）
+    const clampedBudget =
+      budget !== undefined && budgetCap !== undefined
+        ? Math.max(THINKING_BUDGET_FLOOR, Math.min(budget, budgetCap))
+        : budget;
     return {
       anthropic: {
         thinking: {
           type: 'enabled',
-          ...(budget !== undefined ? { budgetTokens: budget } : {}),
+          ...(clampedBudget !== undefined ? { budgetTokens: clampedBudget } : {}),
         },
       },
     };
@@ -127,11 +156,16 @@ export function buildIdeThinkingProviderOptions(
       EFFORT_RATIO,
       { fallbackOnUnknown: true },
     );
+    // info 空间压档（与 Anthropic 同阶梯）
+    const clampedBudget =
+      budget !== undefined && budgetCap !== undefined
+        ? Math.max(THINKING_BUDGET_FLOOR, Math.min(budget, budgetCap))
+        : budget;
     return {
       google: {
         // info includeThoughts 让思考增量以 reasoning-delta 流出（适配器已映射 think 事件）
         thinkingConfig: {
-          ...(budget !== undefined ? { thinkingBudget: budget } : {}),
+          ...(clampedBudget !== undefined ? { thinkingBudget: clampedBudget } : {}),
           includeThoughts: true,
         },
       },

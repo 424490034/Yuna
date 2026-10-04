@@ -1,0 +1,201 @@
+/**
+ * systemPromptGovernanceCore — system 提示上下文治理纯函数集
+ * 技能索引渲染、段落级包含去重、溢出预算分类与告警块、usage 背书检测。
+ * 纯函数无 IO：技能/规则清单由 Service 层动态扫描后喂入。
+ */
+
+import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
+
+/** 技能索引字节预算（索引块目录级护栏，防超长 description 列表撑爆前缀） */
+export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
+
+/** 技能索引条目上限（技能目录数量不受控的目录级护栏） */
+export const SKILLS_INDEX_MAX_ITEMS = 100;
+
+/**
+ * 技能索引块渲染：slug + description 逐条索引，头行指令模型按需读取全文。
+ * 超条目上限或字节预算时截断并附省略提示；空列表返回 null 不注入。
+ * @param skills 技能清单（磁盘/插件/设置域合并结果）
+ * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
+ */
+export function renderSkillsIndexBlock(skills: AgentPrepSkill[]): string | null {
+  if (skills.length === 0) {
+    return null;
+  }
+  const lines: string[] = [];
+  let used = 0;
+  let omitted = 0;
+  for (const skill of skills) {
+    if (lines.length >= SKILLS_INDEX_MAX_ITEMS) {
+      omitted += 1;
+      continue;
+    }
+    // info description 折叠为单行（frontmatter 值可能含换行/制表符）
+    const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
+    // info skillDir 携带目录路径：插件/设置域技能在工作区外模型无法 glob 定位，
+    // 必须在索引给出可读地址（read_file 直读 <目录>/SKILL.md）
+    const dir = skill.skillDir?.replace(/\\/g, '/');
+    const dirSuffix = dir ? `（目录: ${dir}）` : '';
+    const line = `- ${skill.slug}${desc ? `: ${desc}` : ''}${dirSuffix}`;
+    const cost = Buffer.byteLength(line, 'utf8') + 1;
+    if (used + cost > SKILLS_INDEX_BUDGET_BYTES) {
+      omitted += 1;
+      continue;
+    }
+    lines.push(line);
+    used += cost;
+  }
+  if (lines.length === 0) {
+    return null;
+  }
+  const head = '【可用技能】（匹配到技能时 MUST 先用 read_file 读取对应技能目录下 SKILL.md 全文再执行）';
+  const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 glob 检索技能目录）` : '';
+  return `${[head, ...lines].join('\n')}${tail}`;
+}
+
+/** 围栏标记行检测（``` 或 ~~~ 开头切换围栏状态） */
+function isFenceLine(line: string): boolean {
+  return /^\s*(```|~~~)/.test(line);
+}
+
+/** 段落内行规范化（空白折叠 + trim）供精确比较 */
+function normalizeBlockLine(line: string): string {
+  return line.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 按空行分段并规范化：围栏代码块内空行不分段（防代码示例被拆段误判）；
+ * 空输入返回空数组。供段落级包含判定消费。
+ * @param source 待分段文本
+ * @returns 规范化段落数组（每段内部行已空白折叠）
+ */
+export function splitComparablePromptBlocks(source: string | null | undefined): string[] {
+  if (!source || !source.trim()) {
+    return [];
+  }
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (isFenceLine(line)) {
+      inFence = !inFence;
+    }
+    // info 非围栏区空行且当前段非空时分段（连续空行合并为一次分段）
+    if (!inFence && line.trim() === '' && current.length > 0 && current[current.length - 1].trim() !== '') {
+      const block = current.map(normalizeBlockLine).join('\n').trim();
+      if (block) {
+        blocks.push(block);
+      }
+      current = [];
+      continue;
+    }
+    current.push(line);
+  }
+  const tail = current.map(normalizeBlockLine).join('\n').trim();
+  if (tail) {
+    blocks.push(tail);
+  }
+  return blocks;
+}
+
+/**
+ * 连续子序列精确包含判定：ruleBlocks 逐段与 sourceBlocks 某连续窗口完全相等。
+ * 段落顺序交错或仅部分重叠均不构成包含。
+ * @param sourceBlocks 注入源的分段结果
+ * @param ruleBlocks 规则正文的分段结果
+ */
+export function promptBlocksContain(sourceBlocks: string[], ruleBlocks: string[]): boolean {
+  if (sourceBlocks.length === 0 || ruleBlocks.length === 0 || ruleBlocks.length > sourceBlocks.length) {
+    return false;
+  }
+  for (let start = 0; start <= sourceBlocks.length - ruleBlocks.length; start += 1) {
+    if (ruleBlocks.every((block, offset) => sourceBlocks[start + offset] === block)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 恒注入规则去重（先到先得）：正文被外部注入源或先序已保留规则完整包含的规则剔除。
+ * 部分重叠或段落交错不剔除（精确包含，非模糊去重）；空正文规则剔除。
+ * @param rules 恒注入规则列表（调用方保证顺序即注入优先级）
+ * @param externalSources 其他注入源正文（身份预设/上游已注入内容等）
+ */
+export function dedupeAlwaysApplyRulesWithSources(
+  rules: AgentPrepRule[],
+  externalSources: Array<string | null | undefined>,
+): AgentPrepRule[] {
+  if (rules.length === 0) {
+    return [];
+  }
+  const kept: AgentPrepRule[] = [];
+  const keptContents: Array<string | null | undefined> = [...externalSources];
+  for (const rule of rules) {
+    const blocks = splitComparablePromptBlocks(rule.content);
+    if (blocks.length === 0) {
+      continue;
+    }
+    if (keptContents.some((source) => promptBlocksContain(splitComparablePromptBlocks(source), blocks))) {
+      continue;
+    }
+    kept.push(rule);
+    keptContents.push(rule.content);
+  }
+  return kept;
+}
+
+/** system tokens 保守估算：字节数除 3 向上取整（中文多字节按 UTF-8 占用放大，宁高勿低） */
+export function estimateSystemTokens(totalBytes: number): number {
+  return Math.ceil(totalBytes / 3);
+}
+
+/** 预算告警比例阈值（预留对话历史与输出空间） */
+export const CONTEXT_BUDGET_WARN_RATIO = 0.6;
+
+/**
+ * system 预算分类：ok=低于告警比例；warn=超告警比例未超窗；over=超窗；unknown=窗口未知跳过检测。
+ * @param estimatedTokens system 估算 tokens
+ * @param windowTokens 模型上下文窗口（未知/null/0 跳过）
+ */
+export function classifySystemBudget(
+  estimatedTokens: number,
+  windowTokens: number | null | undefined,
+): 'ok' | 'warn' | 'over' | 'unknown' {
+  if (!windowTokens || windowTokens <= 0) {
+    return 'unknown';
+  }
+  if (estimatedTokens > windowTokens) {
+    return 'over';
+  }
+  return estimatedTokens > windowTokens * CONTEXT_BUDGET_WARN_RATIO ? 'warn' : 'ok';
+}
+
+/**
+ * 模型侧受限上下文告警块（模型可感知自身处于受限/降级上下文）。
+ * @param level warn=接近窗口；over=超窗已降级
+ */
+export function buildContextBudgetNotice(level: 'warn' | 'over'): string {
+  if (level === 'warn') {
+    return '<system-notice>当前 system 提示已接近模型上下文窗口的 60%。规则与技能细节可能已按需索引化：执行相关领域任务前，先用 read_file 读取索引中列出的规则/技能文件全文，再继续。</system-notice>';
+  }
+  return '<system-notice>当前 system 提示已超出模型上下文窗口。已自动降级注入：恒注入规则与次要块已转为索引或省略。请基于当前可见核心指令谨慎执行，相关细节用 read_file 按需读取，并向用户建议切换更大窗口的模型。</system-notice>';
+}
+
+/**
+ * usage 背书溢出检测：provider 回报的输入侧 token 总量超已知窗口即权威溢出。
+ * 窗口未知或非正数时不判定（防误报）。
+ * @param usage 响应 usage（input 必填，cacheRead/cacheWrite 可选）
+ * @param windowTokens 模型上下文窗口
+ */
+export function isUsageBackedOverflow(
+  usage: { input: number; cacheRead?: number; cacheWrite?: number },
+  windowTokens: number | null | undefined,
+): boolean {
+  if (!windowTokens || windowTokens <= 0) {
+    return false;
+  }
+  const total = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  return total > windowTokens;
+}

@@ -6,6 +6,8 @@ import {
   computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
   estimateHistoryTokens,
+  estimateHistoryTokensAnchored,
+  expandRuleImports,
   compactHistoryForSend,
   HISTORY_TOOL_RESULT_BUDGET_RATIO,
   shouldRegenerateSummary,
@@ -806,5 +808,154 @@ describe('chatContextCore 压缩集成 superseded read', () => {
     const round2 = compactHistoryForSend(round1.items, options);
     expect(round2.level).toBe('none');
     expect(round2.items.map((h) => h.content)).toEqual(round1.items.map((h) => h.content));
+  });
+});
+
+/** estimateHistoryTokensAnchored：usage 锚定历史估算（omp「usage 锚 + 尾部计数」同构） */
+describe('chatContextCore estimateHistoryTokensAnchored', () => {
+  it('无锚消息回退纯本地估算', () => {
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: 'hello world this is a long sentence' },
+    ];
+    expect(estimateHistoryTokensAnchored(history)).toBe(
+      estimateHistoryTokens(history),
+    );
+  });
+
+  it('有锚：锚三字段之和 + 锚消息起尾部本地计数', () => {
+    const anchorMsg: CompactHistoryItem = {
+      role: 'assistant',
+      content: 'ok',
+      usage: { inputTokens: 1000, cacheReadTokens: 500, cacheWriteTokens: 100 },
+    };
+    const tail: CompactHistoryItem[] = [{ role: 'user', content: 'a'.repeat(40) }];
+    const history: CompactHistoryItem[] = [
+      { role: 'user', content: 'early' },
+      anchorMsg,
+      ...tail,
+    ];
+    // info 锚段 = anchorMsg + tail 的本地估算；锚前三字段之和 = 1600
+    const anchored = 1600 + estimateHistoryTokens([anchorMsg, ...tail]);
+    expect(estimateHistoryTokensAnchored(history)).toBe(anchored);
+  });
+
+  it('取最后一条锚（多条 usage 取最新）', () => {
+    const history: CompactHistoryItem[] = [
+      {
+        role: 'assistant',
+        content: 'old',
+        usage: { inputTokens: 9999, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+      { role: 'user', content: 'mid' },
+      {
+        role: 'assistant',
+        content: 'new',
+        usage: { inputTokens: 2000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+      { role: 'user', content: 'tail' },
+    ];
+    expect(estimateHistoryTokensAnchored(history)).toBe(
+      2000 + estimateHistoryTokens([history[2], history[3]]),
+    );
+  });
+
+  it('usage 值非正数视为无锚回退', () => {
+    const history: CompactHistoryItem[] = [
+      {
+        role: 'assistant',
+        content: 'bad',
+        usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      },
+    ];
+    expect(estimateHistoryTokensAnchored(history)).toBe(
+      estimateHistoryTokens(history),
+    );
+  });
+});
+
+/** expandRuleImports：规则文件 @import 递归展开（omp at-imports 同语义） */
+describe('chatContextCore expandRuleImports', () => {
+  /** 构造内存 loader（absPath → 内容；未命中 null） */
+  const mkLoader =
+    (files: Record<string, string>) =>
+    (p: string): string | null =>
+      p in files ? files[p] : null;
+
+  it('行首与空白后 @token 展开，内容内联替换', () => {
+    const files = {
+      'D:/w/a.md': 'A\n@b.md\n',
+      'D:/w/b.md': 'B-body',
+    };
+    const out = expandRuleImports(files['D:/w/a.md'], 'D:/w', mkLoader(files));
+    expect(out).toBe('A\nB-body\n');
+  });
+
+  it('相对导入以导入文件自身目录为基准（递归展开）', () => {
+    const files = {
+      'D:/w/a.md': '@sub/b.md',
+      'D:/w/sub/b.md': 'SUB @c.md',
+      'D:/w/sub/c.md': 'C-body',
+    };
+    const out = expandRuleImports(files['D:/w/a.md'], 'D:/w', mkLoader(files));
+    expect(out).toBe('SUB C-body');
+  });
+
+  it('邮箱等散文不展开（@ 前非空白/行首）', () => {
+    const out = expandRuleImports('contact user@example.com', 'D:/w', () => null);
+    expect(out).toBe('contact user@example.com');
+  });
+
+  it('fenced code block 内不展开', () => {
+    const content = '```\n@b.md\n```';
+    const out = expandRuleImports(content, 'D:/w', mkLoader({ 'D:/w/b.md': 'X' }));
+    expect(out).toBe(content);
+  });
+
+  it('inline code span 内不展开', () => {
+    const out = expandRuleImports('run `@b.md` now', 'D:/w', mkLoader({ 'D:/w/b.md': 'X' }));
+    expect(out).toBe('run `@b.md` now');
+  });
+
+  it('循环引用静默跳过（保留原 token）', () => {
+    const files = {
+      'D:/w/a.md': 'A\n@b.md',
+      'D:/w/b.md': 'B\n@a.md',
+    };
+    const out = expandRuleImports(
+      files['D:/w/a.md'],
+      'D:/w',
+      mkLoader(files),
+      0,
+      new Set(),
+      'D:/w/a.md',
+    );
+    expect(out).toContain('A');
+    expect(out).toContain('B');
+    expect(out).toContain('@a.md');
+  });
+
+  it('缺失目标保留原 @token', () => {
+    const out = expandRuleImports('@missing.md', 'D:/w', () => null);
+    expect(out).toBe('@missing.md');
+  });
+
+  it('深度上限 5：第 6 跳不再展开', () => {
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 7; i += 1) {
+      files[`D:/w/f${i}.md`] = `F${i}\n@f${i + 1}.md`;
+    }
+    const out = expandRuleImports(files['D:/w/f1.md'], 'D:/w', mkLoader(files));
+    expect(out).toContain('F5');
+    expect(out).not.toContain('F6');
+    expect(out).toContain('@f6.md');
+  });
+
+  it('尾随标点保留在替换文本之后', () => {
+    const files = {
+      'D:/w/a.md': 'see @b.md.',
+      'D:/w/b.md': 'BODY',
+    };
+    const out = expandRuleImports(files['D:/w/a.md'], 'D:/w', mkLoader(files));
+    expect(out).toBe('see BODY.');
   });
 });

@@ -79,6 +79,15 @@ type ChatStreamPayloadCore =
 			teamRoleScope?: TeamRoleScope;
 	  }
 	| { threadId: string; type: 'error'; message: string; teamRoleScope?: TeamRoleScope }
+	| {
+			threadId: string;
+			type: 'context_overflow_recovered';
+			/** 恢复尝试序号（1 起） */
+			attempt: number;
+			/** 触发恢复的模型 id（缺省省略） */
+			modelId?: string;
+			teamRoleScope?: TeamRoleScope;
+	  }
 	| ({ threadId: string; type: 'tool_call'; name: string; args: string; toolCallId: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| ({
 			threadId: string;

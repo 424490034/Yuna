@@ -1,6 +1,7 @@
 import {
   applyManualRuleInvocationsCore,
   bucketDiskRules,
+  collectDirContextEntries,
   detectMagicKeywords,
   enforceConfiguredRuleBlocksBudget,
   enforceRulesTotalBudget,
@@ -15,6 +16,7 @@ import {
   prepareAgentUserTurn,
   renderAlwaysRuleBlocks,
   renderCommandBody,
+  renderDirContextBlock,
   renderDiskAlwaysRulesBlock,
   renderGlobMatchedRuleBlocks,
   renderMagicKeywordNotice,
@@ -22,6 +24,55 @@ import {
   renderRulesSystemBlock,
   stripFrontmatter,
 } from '../chat/agentMessagePrepCore';
+
+/** collectDirContextEntries：深层目录规则文件筛选 */
+describe('collectDirContextEntries', () => {
+  it('仅保留深度≥2 的规则文件，排除忽略目录与根级文件', () => {
+    const files = [
+      'AGENTS.md',
+      'packages/ide/AGENTS.md',
+      'packages/ide/CLAUDE.md',
+      'node_modules/x/AGENTS.md',
+      'docs/GEMINI.md',
+      'src/index.ts',
+    ];
+    expect(collectDirContextEntries(files)).toEqual([
+      'docs/GEMINI.md',
+      'packages/ide/AGENTS.md',
+      'packages/ide/CLAUDE.md',
+    ]);
+  });
+
+  it('去重并截断至上限', () => {
+    const many = Array.from({ length: 250 }, (_, i) => `d${i}/AGENTS.md`);
+    expect(collectDirContextEntries(many)).toHaveLength(200);
+  });
+
+  it('反斜杠路径归一化', () => {
+    expect(collectDirContextEntries(['a\\b\\AGENTS.md'])).toEqual(['a/b/AGENTS.md']);
+  });
+});
+
+/** renderDirContextBlock：目录规则指针块渲染 */
+describe('renderDirContextBlock', () => {
+  it('空列表返回 null', () => {
+    expect(renderDirContextBlock([])).toBeNull();
+  });
+
+  it('逐条相对路径 + MUST read_file 指令', () => {
+    const block = renderDirContextBlock(['packages/ide/AGENTS.md']);
+    expect(block).toContain('【目录规则指引】');
+    expect(block).toContain('packages/ide/AGENTS.md');
+    expect(block).toContain('MUST');
+    expect(block).toContain('read_file');
+  });
+
+  it('超上限截断附省略提示', () => {
+    const entries = Array.from({ length: 210 }, (_, i) => `d${i}/AGENTS.md`);
+    const block = renderDirContextBlock(entries);
+    expect(block).toContain('省略');
+  });
+});
 
 describe('agentMessagePrepCore 轮次消息预处理', () => {
   const commands = [
@@ -135,27 +186,41 @@ describe('agentMessagePrepCore 注入总量护栏', () => {
     const out = enforceRulesTotalBudget(rules, 10_000);
     expect(out.rules).toHaveLength(2);
     expect(out.droppedCount).toBe(0);
+    expect(out.demotedRules).toHaveLength(0);
   });
 
-  it('enforceRulesTotalBudget 超预算丢弃剩余条目并附截断提示', () => {
+  it('enforceRulesTotalBudget 超预算条目降级 demotedRules（不再注入假截断条目）', () => {
     const rules = [
       { relPath: 'a.md', content: 'x'.repeat(6_000) },
       { relPath: 'b.md', content: 'y'.repeat(6_000) },
       { relPath: 'c.md', content: 'z'.repeat(6_000) },
     ];
     const out = enforceRulesTotalBudget(rules, 8_000);
-    // info 首条恒保留，超预算条目丢弃
+    // info 首条恒保留，超预算条目移入降级列表（索引化，不再静默丢弃）
     expect(out.rules[0]?.relPath).toBe('a.md');
+    expect(out.rules).toHaveLength(1);
     expect(out.droppedCount).toBe(2);
-    const tail = out.rules[out.rules.length - 1];
-    expect(tail?.relPath).toBe('（规则总量截断）');
-    expect(tail?.content).toContain('read_file');
+    expect(out.demotedRules.map((r) => r.relPath)).toEqual(['b.md', 'c.md']);
+    expect(out.rules.some((r) => r.relPath.includes('截断'))).toBe(false);
   });
 
   it('enforceRulesTotalBudget 空列表零开销', () => {
     const out = enforceRulesTotalBudget([], 1_000);
     expect(out.rules).toHaveLength(0);
     expect(out.droppedCount).toBe(0);
+    expect(out.demotedRules).toHaveLength(0);
+  });
+
+  it('renderDiskAlwaysRulesBlock 恒注入桶先去重再预算（被包含副本不注入）', () => {
+    // info 两规则正文互为包含（b.md 与 a.md 全同），先到先得仅保留 a.md
+    const block = renderDiskAlwaysRulesBlock([
+      { relPath: 'a.md', content: '共享段落一\n\n共享段落二' },
+      { relPath: 'b.md', content: '共享段落一\n\n共享段落二' },
+      { relPath: 'c.md', content: '独立正文' },
+    ]);
+    expect(block).toContain('a.md');
+    expect(block).not.toContain('b.md');
+    expect(block).toContain('c.md');
   });
 
   it('enforceSystemPromptBudget 预算内 sections 全保留', () => {
@@ -378,6 +443,37 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
     });
     expect(prep.readableRoots).toEqual(['D:/ws/.yuna/skills/code-review']);
     expect(prep.configuredRuleBlocks[0]).toContain('总规范');
+  });
+
+  it('未显式触发时渲染索引块并收集全部技能根', () => {
+    const multi = [
+      { slug: 'alpha', content: 'A 正文', description: 'A 描述', skillDir: 'D:/ws/.yuna/skills/alpha' },
+      { slug: 'beta', content: 'B 正文', skillDir: 'D:/ws/.yuna/skills/beta' },
+    ];
+    const prep = prepareAgentUserTurn({ userText: '普通消息', commands: [], skills: multi, rules: [] });
+    expect(prep.skillsIndexBlock).toContain('- alpha: A 描述');
+    expect(prep.skillsIndexBlock).toContain('- beta');
+    expect(prep.skillIndexRoots).toEqual([
+      expect.stringContaining('skills/alpha'),
+      expect.stringContaining('skills/beta'),
+    ]);
+  });
+
+  it('./slug 显式触发时索引块为 null（互斥）且索引根不重复收集', () => {
+    const multi = [
+      { slug: 'alpha', content: 'A 正文', skillDir: 'D:/ws/.yuna/skills/alpha' },
+      { slug: 'beta', content: 'B 正文', skillDir: 'D:/ws/.yuna/skills/beta' },
+    ];
+    const prep = prepareAgentUserTurn({ userText: './alpha 执行', commands: [], skills: multi, rules: [] });
+    expect(prep.skillSystemBlock).toContain('A 正文');
+    expect(prep.skillsIndexBlock).toBeNull();
+    expect(prep.skillIndexRoots).toHaveLength(0);
+  });
+
+  it('无技能时索引块与索引根均为空', () => {
+    const prep = prepareAgentUserTurn({ userText: 'x', commands: [], skills: [], rules: [] });
+    expect(prep.skillsIndexBlock).toBeNull();
+    expect(prep.skillIndexRoots).toHaveLength(0);
   });
 
   it('user 级：合法条目透传并标记 origin=user', () => {
@@ -611,6 +707,36 @@ describe('agentMessagePrepCore 磁盘规则 frontmatter 分桶（G1）', () => {
         matchedConfiguredGlobNames: new Set(),
       }),
     ).toBeNull();
+  });
+
+  it('renderRulesIndexBlock 渲染预算降级条目并提示 read_file 回读', () => {
+    const block = renderRulesIndexBlock({
+      diskRulebookRules: [],
+      configuredRules: [],
+      matchedConfiguredGlobNames: new Set(),
+      demotedRules: [{ relPath: 'big.md', content: 'x', description: '超大规范' }],
+    });
+    expect(block).toContain('big.md');
+    expect(block).toContain('超大规范');
+    expect(block).toContain('read_file');
+  });
+
+  it('degradeRulesToIndex 溢出保底：规则全文块置空且恒注入桶整体并入降级列表', () => {
+    const diskRules = [
+      { relPath: 'AGENTS.md', content: '主规范正文' },
+      { relPath: 'extra.md', content: '附加规范正文' },
+    ];
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [],
+      rules: diskRules,
+      degradeRulesToIndex: true,
+    });
+    expect(prep.rulesSystemBlock).toBeNull();
+    expect(prep.rulesIndexBlock).toContain('AGENTS.md');
+    expect(prep.rulesIndexBlock).toContain('extra.md');
+    expect(prep.rulesIndexBlock).toContain('read_file');
   });
 });
 

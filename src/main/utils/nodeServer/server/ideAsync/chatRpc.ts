@@ -35,8 +35,12 @@ import {
   withCompactionTaskAnchors,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
-// info 历史 token 估算（/compact 释放量回显）
-import { estimateHistoryTokens } from '../../../aiRuntime/ide/chat/chatContextCore';
+// info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
+import {
+  computeCompactTokenLimit,
+  estimateHistoryTokens,
+  estimateHistoryTokensAnchored,
+} from '../../../aiRuntime/ide/chat/chatContextCore';
 // info yuna 独立附件原语（粘贴/拖拽落 yuna 附件目录，与 aiRuntime 附件体系解耦）
 import {
   copyYunaDroppedFile,
@@ -311,6 +315,8 @@ interface IdeChatMessage {
   parts?: unknown[];
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
   meta?: { asyncJob?: IdeChatAsyncJobMeta; compaction?: CompactionNoticeMeta };
+  /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
+  usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }
 
 /** 线程结构化 plan（宽松承载渲染层 ThreadPlanDraft；sourcePath 供编辑器定位） */
@@ -2054,12 +2060,20 @@ function dispatchTurn(
   // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
   const builtinRole = resolveCreatorBuiltinRole(payload);
 
-  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts 透传供多模态构建）
+  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量）
   const historyItems = history.map((m) => ({
     role: m.role,
     content: m.content,
     ...(m.parts ? { parts: m.parts } : {}),
+    ...(m.usage ? { usage: m.usage } : {}),
   }));
+
+  // info 轮次 usage 锚捕获（onUsageAnchor 回调写入；onFinish 落库 assistant 消息时挂载）
+  let turnUsageAnchor: {
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+  } | null = null;
 
   // info 记忆抽取基线候选（轮末快照；仅当抽取结算为 success/empty 时写入 memoryState）
   let memoryBaselinePending: {
@@ -2110,6 +2124,8 @@ function dispatchTurn(
           id: createIdeChatMessageId('assistant'),
           role: 'assistant',
           content: structuredContent,
+          // info 轮次 usage 锚挂载（锚定历史计量数据源；回调未发射时缺省）
+          ...(turnUsageAnchor ? { usage: turnUsageAnchor } : {}),
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();
@@ -2180,6 +2196,8 @@ function dispatchTurn(
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
         scheduleGoalContinuationTurn(yunaWinId, threadId);
+        // info 轮末压缩调度：锚定估算超阈值时后台静默压缩落库（fire-and-forget；usage 背书溢出臂另经 force 触发）
+        schedulePostTurnCompaction(yunaWinId, threadId);
         // info 干净结束触发队列出队：延迟一拍等 runningTurns 摘除后再评估齐活
         scheduleQueueDrain(threadId);
         return;
@@ -2343,6 +2361,18 @@ function dispatchTurn(
       };
       writeSnapshot(next);
     },
+    // info 轮次 usage 锚捕获（onFinish 落库 assistant 消息时挂载；锚定历史计量数据源）
+    onUsageAnchor: (usage) => {
+      turnUsageAnchor = usage;
+    },
+    // info 溢出自动恢复臂：强制压缩+落库后返回是否实际压缩（压缩发起方即失败轮自身，豁免首道运行中守卫）
+    onOverflowRecovery: () =>
+      runCompactionForThread(yunaWinId, threadId, { ignoreRunningGuard: true }).then(
+        (r) => r.compacted,
+      ),
+    // info usage 背书溢出后置臂：force 语义静默压缩（跳过阈值判定）
+    onPostTurnCompaction: () =>
+      runCompactionForThread(yunaWinId, threadId).then(() => undefined),
     // info 线程文件触碰登记（侧栏文件数徽标数据源）
     onFileTouch: (relPath) => {
       const next = readSnapshot();
@@ -2496,24 +2526,72 @@ async function runCompactCommandAsync(
   threadId: string,
 ): Promise<void> {
   try {
-    // info 运行中轮次保护：改写共享消息数组会与在跑轮次落库交错
-    if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        '当前会话正在运行，请等待本轮完成后再次执行 /compact',
-      );
+    const result = await runCompactionForThread(yunaWinId, threadId);
+    if (result.error) {
+      appendCompactCommandResult(yunaWinId, threadId, `/compact 执行失败：${result.error}`);
       return;
+    }
+    if (result.blockedReason) {
+      appendCompactCommandResult(yunaWinId, threadId, result.blockedReason);
+      return;
+    }
+    if (!result.compacted) {
+      appendCompactCommandResult(yunaWinId, threadId, '当前对话无需压缩（未超过压缩阈值）');
+      return;
+    }
+    if (result.noticeText) {
+      appendCompactCommandResult(yunaWinId, threadId, result.noticeText);
+    }
+  } catch (err) {
+    aiLogger.error(
+      `[ide-chat] /compact 命令执行失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `/compact 执行失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/** 线程强制压缩结果（compacted=是否实际发生持久化重写；blockedReason=守卫拦截原因；noticeText=/compact 回显文案） */
+type CompactionRunResult = {
+  compacted: boolean;
+  error?: string;
+  blockedReason?: string;
+  noticeText?: string;
+};
+
+/**
+ * 线程历史强制压缩并持久化落库核心（/compact 命令与轮末调度/溢出恢复共用）。
+ * 守卫链：运行中拦截 → 模型运行时解析 → LLM 压缩期间二次空闲确认 → 落库重写 + 基线维护。
+ * @param opts.notice /compact 命令路径回显文案标记；调度/恢复路径缺省静默（日志留痕）
+ * @param opts.ignoreRunningGuard 溢出恢复专用：压缩发起方即当前在跑轮次自身（其失败消息未落库，
+ * 改写不会与之交错），跳过首道运行中守卫；二次空闲确认仍保留（LLM 压缩期间新轮启动则放弃）
+ */
+async function runCompactionForThread(
+  yunaWinId: string,
+  threadId: string,
+  opts?: { notice?: boolean; ignoreRunningGuard?: boolean },
+): Promise<CompactionRunResult> {
+  const echo = (text: string): void => {
+    if (opts?.notice) {
+      appendCompactCommandResult(yunaWinId, threadId, text);
+    }
+  };
+  try {
+    // info 运行中轮次保护：改写共享消息数组会与在跑轮次落库交错
+    // info 恢复链（ignoreRunningGuard）豁免首道守卫：压缩由失败轮自身发起，无交错对象
+    if (
+      !opts?.ignoreRunningGuard &&
+      (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId))
+    ) {
+      return { compacted: false, blockedReason: '当前会话正在运行，请等待本轮完成后再次执行 /compact' };
     }
     // info 线程模型运行参数统一解析（窗口/输出上限/摘要 config；与轮内压缩同链）
     const runtime = resolveIdeThreadModelRuntime(threadId);
     if (!runtime.ok) {
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        `/compact 无法解析当前模型配置：${runtime.error}`,
-      );
-      return;
+      return { compacted: false, error: `无法解析当前模型配置：${runtime.error}` };
     }
     const snapshot = readSnapshot();
     const prev = snapshot.messages[threadId] ?? [];
@@ -2521,10 +2599,11 @@ async function runCompactCommandAsync(
       role: m.role,
       content: m.content,
       ...(m.parts ? { parts: m.parts } : {}),
+      ...(m.usage ? { usage: m.usage } : {}),
     }));
     const beforeTokens = estimateHistoryTokens(historyItems);
-    // info 强制压缩：跳过未超限早退，确保 /compact 总是产出持久化重写（无摘要文本时降级标记兜底）
-    // info 透传跨轮摘要缓存：已压缩线程可走复用/增量合并，避免每次 /compact 都重新跑一遍摘要 LLM
+    // info 强制压缩：跳过未超限早退，确保总是产出持久化重写（无摘要文本时降级标记兜底）
+    // info 透传跨轮摘要缓存：已压缩线程可走复用/增量合并，避免重复跑摘要 LLM
     const compacted = await compactHistoryForModelSend(
       historyItems,
       runtime.runtime.summaryConfig,
@@ -2536,12 +2615,7 @@ async function runCompactCommandAsync(
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
     if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        '当前会话已开始新的轮次，请稍后再次执行 /compact',
-      );
-      return;
+      return { compacted: false, blockedReason: '当前会话已开始新的轮次，请稍后再次执行' };
     }
     const retainedFrom = compacted.retainedFrom;
     const summaryText =
@@ -2551,12 +2625,7 @@ async function runCompactCommandAsync(
       !summaryText ||
       !isRetainedFromValid(retainedFrom, prev.length)
     ) {
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        '当前对话无需压缩（未超过压缩阈值）',
-      );
-      return;
+      return { compacted: false };
     }
     // info 持久化重写：线程落库历史替换为 [摘要消息, ...保留尾部]
     const next = readSnapshot();
@@ -2589,12 +2658,7 @@ async function runCompactCommandAsync(
       noticeMeta,
     );
     if (!rewritten) {
-      appendCompactCommandResult(
-        yunaWinId,
-        threadId,
-        '当前对话无需压缩（未超过压缩阈值）',
-      );
-      return;
+      return { compacted: false };
     }
     next.messages[threadId] = rewritten;
     // 压缩基线随重写同步（与轮内 onCompactedHistory 同语义：summary 落基线，fallback 清除）
@@ -2623,21 +2687,64 @@ async function runCompactCommandAsync(
       target.hasUserMessages = true;
     }
     writeSnapshot(next);
-    appendCompactCommandResult(
-      yunaWinId,
-      threadId,
-      `已压缩前 ${noticeMeta.compressedCount} 条消息，保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`,
-    );
+    const noticeText = `已压缩前 ${noticeMeta.compressedCount} 条消息，保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
+    echo(noticeText);
+    return { compacted: true, noticeText };
   } catch (err) {
-    aiLogger.error(
-      `[ide-chat] /compact 命令执行失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    appendCompactCommandResult(
-      yunaWinId,
-      threadId,
-      `/compact 执行失败：${err instanceof Error ? err.message : String(err)}`,
-    );
+    const message = err instanceof Error ? err.message : String(err);
+    aiLogger.error(`[ide-chat] 线程压缩执行失败: thread=${threadId} err=${message}`);
+    return { compacted: false, error: message };
   }
+}
+
+/**
+ * 轮末压缩调度（fire-and-forget，不阻塞轮次收尾）：
+ * 线程空闲且锚定历史估算超压缩阈值时静默执行强制压缩落库；
+ * usage 背书溢出臂与溢出恢复臂经 force 跳过阈值判定
+ */
+function schedulePostTurnCompaction(
+  yunaWinId: string,
+  threadId: string,
+  opts?: { force?: boolean },
+): void {
+  void (async () => {
+    try {
+      // info 竞态防护：线程已有进行中轮次时跳过（发送前压缩兜底）
+      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+        return;
+      }
+      if (!opts?.force) {
+        const runtime = resolveIdeThreadModelRuntime(threadId);
+        if (!runtime.ok) {
+          return;
+        }
+        const snapshot = readSnapshot();
+        const history = (snapshot.messages[threadId] ?? []).map((m) => ({
+          role: m.role,
+          content: m.content,
+          ...(m.parts ? { parts: m.parts } : {}),
+          ...(m.usage ? { usage: m.usage } : {}),
+        }));
+        const tokenLimit = computeCompactTokenLimit(
+          runtime.runtime.contextWindowTokens,
+          runtime.runtime.maxOutputTokens,
+        );
+        if (estimateHistoryTokensAnchored(history) <= tokenLimit) {
+          return;
+        }
+      }
+      const result = await runCompactionForThread(yunaWinId, threadId);
+      if (result.compacted) {
+        aiLogger.info(`[ide-chat] 轮末静默压缩完成: thread=${threadId}`);
+        // info 会话刷新推送（渲染层侧栏同步；无用户气泡）
+        pushIdeChatEvent(yunaWinId, { type: 'threads' });
+      }
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-chat] 轮末压缩调度失败: thread=${threadId} err=${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  })();
 }
 
 /**

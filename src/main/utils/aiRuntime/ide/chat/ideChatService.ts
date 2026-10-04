@@ -15,6 +15,7 @@ import {
   mkdirSync as nodeFsMkdirSync,
   appendFileSync as nodeFsAppendFileSync,
   existsSync as nodeFsExistsSync,
+  readFileSync as nodeFsReadFileSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
@@ -47,6 +48,8 @@ import {
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
 import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
+// info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
+import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 import {
   adaptChatStream,
   type TextAccumulator,
@@ -185,6 +188,9 @@ import {
   computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
   estimateHistoryTokens,
+  estimateHistoryTokensAnchored,
+  expandRuleImports,
+  type HistoryUsageAnchor,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
   mergeDiscoveredMcpTools,
@@ -318,7 +324,9 @@ import {
   parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
+  collectDirContextEntries,
   renderAlwaysRuleBlocks,
+  renderDirContextBlock,
   renderDiskAlwaysRulesBlock,
   renderMagicKeywordNotice,
   stripFrontmatter,
@@ -328,6 +336,12 @@ import {
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
+import {
+  buildContextBudgetNotice,
+  classifySystemBudget,
+  estimateSystemTokens,
+  isUsageBackedOverflow,
+} from './systemPromptGovernanceCore';
 import {
   recordSkillUsage,
   recordSkillSuccessRate,
@@ -738,6 +752,9 @@ const DEFAULT_CONTEXT_WINDOW_TOKENS = DEFAULT_IDE_CONTEXT_WINDOW_TOKENS;
 
 /** 压缩时保留的最近消息条数（=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
+
+/** 溢出自动恢复重试上限（压缩→重跑循环次数；与续写轮上限同级防循环消耗） */
+const IDE_OVERFLOW_RECOVERY_MAX = 3;
 
 /** 输出上限缺省值（token） */
 const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
@@ -1208,8 +1225,8 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
-  // info 原始估算（门限判定与落库释放量计算共用，避免重复遍历历史）
-  const estimateBefore = estimateHistoryTokens(history);
+  // info 原始估算（usage 锚定口径：有锚用「锚值+尾部计数」，无锚回退启发式；门限判定与落库释放量计算共用）
+  const estimateBefore = estimateHistoryTokensAnchored(history);
   // info 未超限（非 force）：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (!force && estimateBefore <= tokenLimit) {
     const result = compactHistoryForSend(history, {
@@ -1750,6 +1767,29 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
       description: parsed.description,
     });
   };
+  // info @import 展开读取：规则文件内 @路径 引用递归内联（fence/循环/缺失防护），
+  // info 源文件注册 visited 防自引用；展开后再进单文件截断与聚合预算护栏
+  const readExpanded = async (absPath: string): Promise<string | null> => {
+    try {
+      const raw = await fs.readFile(absPath, 'utf-8');
+      return expandRuleImports(
+        raw,
+        path.dirname(absPath),
+        (p) => {
+          try {
+            return nodeFsReadFileSync(p, 'utf-8');
+          } catch {
+            return null;
+          }
+        },
+        0,
+        new Set(),
+        absPath.replace(/\\/g, '/').toLowerCase(),
+      );
+    } catch {
+      return null;
+    }
+  };
   // info 根级 AGENTS.md（项目规范主源，AI 工具中立约定）+ CLAUDE.md 与 .claude/CLAUDE.md 兼容层
   // info 跨工具生态兼容层（omp 同语义只读继承）：.cursorrules/.clinerules（旧版单文件）、
   // info .github/copilot-instructions.md（Copilot 指令）、.gemini/GEMINI.md（Gemini CLI）
@@ -1763,10 +1803,9 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     ['.gemini/GEMINI.md', path.join(root, '.gemini', 'GEMINI.md')],
     ['.codex/AGENTS.md', path.join(root, '.codex', 'AGENTS.md')],
   ] as const) {
-    try {
-      push(relPath, await fs.readFile(absPath, 'utf-8'));
-    } catch {
-      /* 无该文件静默 */
+    const expanded = await readExpanded(absPath);
+    if (expanded !== null) {
+      push(relPath, expanded);
     }
   }
   // info 规则目录兼容层：.yuna 优先（同相对路径去重），.claude/.cursor/.opencode/.windsurf 生态目录补位（递归扫描）
@@ -1781,10 +1820,9 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     const files: Array<{ relPath: string; absPath: string }> = [];
     await collectRuleDirFiles(dirAbs, `${dirPrefix}/`, files);
     for (const file of files) {
-      try {
-        push(file.relPath, await fs.readFile(file.absPath, 'utf-8'));
-      } catch {
-        continue;
+      const expanded = await readExpanded(file.absPath);
+      if (expanded !== null) {
+        push(file.relPath, expanded);
       }
     }
   }
@@ -2101,6 +2139,32 @@ async function loadDiskCommands(root: string | null): Promise<AgentPrepCommand[]
 }
 
 /**
+ * 技能索引注入门禁：plan 等受限模式不注入技能索引（这些模式剥离读类工具，
+ * 索引会诱导模型调用不存在的 read_file）。
+ * @param mode 会话模式（undefined=默认全量模式，不限制）
+ */
+function isRestrictedModeForSkillsIndex(mode?: IdeComposerMode): boolean {
+  return mode === 'plan' || (mode !== undefined && isModeWithoutMcpTools(mode));
+}
+
+/**
+ * 读取模型条目手填上下文窗口（models.entries[id].contextWindowTokens）：
+ * platform 桥接分支的 resolution 不透传条目配置（contextWindowTokens 缺失），
+ * 溢出检测等消费点按条目 id 直读设置兜底；未配置返回 undefined。
+ * @param modelId 模型条目 id（渲染层模型选择器写入 chat:send 载荷的 id）
+ */
+function readIdeEntryContextWindowTokens(modelId?: string): number | undefined {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  const entry = (snapshot?.models?.entries ?? []).find(
+    (e) => e.id === modelId?.trim(),
+  );
+  const value = entry?.contextWindowTokens;
+  return typeof value === 'number' && value > 0 ? value : undefined;
+}
+
+/**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
  * @param workspaceFiles 可选的工作区文件列表（同轮已枚举时传入复用；缺省时内部自枚举）
  * @param threadId 会话线程 id（透传用于记忆角色模型解析派生每线程稳定 opencode 会话/请求 id）
@@ -2112,6 +2176,8 @@ async function buildTurnSystemAppend(
   userText: string,
   workspaceFiles?: string[],
   threadId?: string,
+  mode?: IdeComposerMode,
+  opts?: { degradeRulesToIndex?: boolean },
 ): Promise<{
   systemAppend: string | null;
   turnContextBlocks: string[];
@@ -2186,6 +2252,8 @@ async function buildTurnSystemAppend(
       rules,
       configuredRules,
       workspaceFiles: files,
+      // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
+      degradeRulesToIndex: opts?.degradeRulesToIndex === true,
     });
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
@@ -2205,8 +2273,19 @@ async function buildTurnSystemAppend(
     if (prep.slashSystemBlock) {
       blocks.push(prep.slashSystemBlock);
     }
+    // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
+    if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
+      blocks.push(prep.skillsIndexBlock);
+    }
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
+    }
+    // info 子目录规则指针：深层 AGENTS.md/CLAUDE.md/GEMINI.md 清单，指示进入前先读（工作区文件清单可用时）
+    if (workspaceFiles) {
+      const dirBlock = renderDirContextBlock(collectDirContextEntries(workspaceFiles));
+      if (dirBlock) {
+        blocks.push(dirBlock);
+      }
     }
     // info 设置域规则块（always 恒注入 → glob @ 路径命中 → manual @rule 调用）
     for (const ruleBlock of prep.configuredRuleBlocks) {
@@ -2285,8 +2364,8 @@ async function buildTurnSystemAppend(
       ...(skillHitForStats
         ? { usedSkillSlug: skillHitForStats.skill.slug }
         : {}),
-      // info 本轮可读资源根（skill/command 目录；工具层只读白名单数据源）
-      readableRoots: prep.readableRoots,
+      // info 本轮可读资源根（skill/command 目录 + 技能索引轮全部技能目录；工具层只读白名单数据源）
+      readableRoots: [...prep.readableRoots, ...prep.skillIndexRoots],
     };
   } catch {
     return {
@@ -7485,6 +7564,12 @@ export interface IdeChatHistoryItem {
   parts?: unknown[];
   /** aside 标记（async_result 投递消息；渲染层据此渲染任务卡片而非普通气泡） */
   meta?: { asyncJob?: IdeChatAsyncJobMeta };
+  /** usage 锚（assistant 消息挂载；锚定历史计量数据源，随消息透传） */
+  usage?: {
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+  };
 }
 
 /** 渲染层结构化 part 的最小读取形状（宽松承载） */
@@ -8118,6 +8203,24 @@ export interface IdeChatTurnOptions {
     outputTokens: number;
     totalTokens?: number;
   }) => void;
+  /** 轮次 usage 锚回调（轮末发射；调用方挂载到最后落库的 assistant 消息供锚定计量） */
+  onUsageAnchor?: (usage: {
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+  }) => void;
+  /**
+   * 溢出恢复回调（轮次失败命中溢出错误签名时由恢复链调用；调用方强制压缩并落库后返回是否实际压缩）。
+   * 回调缺省时恢复链跳过（行为与引入前一致：错误直接上抛收尾）。
+   */
+  onOverflowRecovery?: () => Promise<boolean>;
+  /** 溢出恢复尝试计数（内部递归透传；上限 IDE_OVERFLOW_RECOVERY_MAX） */
+  recoveryAttempt?: number;
+  /**
+   * 轮末压缩调度回调（usage 背书溢出臂 force 触发；调用方静默压缩+落库）。
+   * 缺省时溢出后置臂跳过（仅事件可感知）。
+   */
+  onPostTurnCompaction?: (opts: { force: boolean }) => Promise<void> | void;
   /** 线程文件触碰回调（写类工具成功后发射；文件数徽标数据源） */
   onFileTouch?: (relPath: string) => void;
   /** 记忆抽取结算回调（success/empty 推进基线，failed 不推进下轮重抽） */
@@ -9074,6 +9177,7 @@ export async function runIdeChatTurn(
           lastUserText,
           turnWorkspaceFiles,
           threadId,
+          options.mode,
         )
       : {
           systemAppend: null,
@@ -9215,6 +9319,59 @@ export async function runIdeChatTurn(
     const dynamicTail = [prep.systemAppend, mcpHintBlock]
       .filter(Boolean)
       .join('\n\n');
+    // info 溢出前置检测：system 体量 vs 模型窗口（窗口未知跳过）；超 60% 告警、超窗降级保底
+    // info 告警/降级块拼进 dynamicTail 尾部（本就不挂缓存，无前缀缓存影响）
+    // info 窗口三级解析：条目手填（platform 桥接分支 resolution 不透传条目配置，故按 modelId 直读设置）
+    // → 运行时解析链 → 家族元数据推断；轮次条目 id 以 chatRpc 传参为准
+    const systemTotalBytes =
+      Buffer.byteLength(baseSystem, 'utf8') +
+      (dynamicTail ? Buffer.byteLength(dynamicTail, 'utf8') : 0);
+    // info 窗口三级解析一次求值（条目手填 → 运行时透传 → 家族元数据推断）
+    const budgetWindow =
+      readIdeEntryContextWindowTokens(options.modelId) ??
+      (typeof resolution.contextWindowTokens === 'number' &&
+      resolution.contextWindowTokens > 0
+        ? resolution.contextWindowTokens
+        : resolveModelContextWindow(resolution.config.modelId, undefined));
+    const budgetLevel = classifySystemBudget(
+      estimateSystemTokens(systemTotalBytes),
+      budgetWindow,
+    );
+    let finalDynamicTail = dynamicTail;
+    if (budgetLevel === 'warn') {
+      finalDynamicTail = `${dynamicTail}\n\n${buildContextBudgetNotice('warn')}`;
+      aiLogger.warn(
+        `[ide-agent] system 接近模型窗口 60%: model=${resolution.config.modelId} bytes=${systemTotalBytes}`,
+      );
+    } else if (budgetLevel === 'over') {
+      // info 超窗降级保底：恒注入规则强制降级为索引重组装，剥离 MCP 指引，追加硬告警块
+      const degraded = workspaceRoot
+        ? await buildTurnSystemAppend(
+            workspaceRoot,
+            lastUserText,
+            turnWorkspaceFiles,
+            threadId,
+            options.mode,
+            { degradeRulesToIndex: true },
+          )
+        : null;
+      const degradedTail = [degraded?.systemAppend ?? null]
+        .filter(Boolean)
+        .join('\n\n');
+      finalDynamicTail = degradedTail
+        ? `${degradedTail}\n\n${buildContextBudgetNotice('over')}`
+        : buildContextBudgetNotice('over');
+      // info 溢出降级日志带窗口来源值（budgetWindow 已在检测点解析，直接复用）
+      aiLogger.warn(
+        `[ide-agent] system 超出模型窗口已降级注入: model=${resolution.config.modelId} window=${budgetWindow ?? 'unknown'} bytes=${systemTotalBytes}`,
+      );
+      // info 收口事件：用户侧可感知溢出降级（渲染端未消费时仅日志可见）
+      pushIdeChatEvent(yunaWinId, {
+        type: 'context_budget_exceeded',
+        threadId,
+        modelId: resolution.config.modelId,
+      });
+    }
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
     const anthropicCacheEnabled =
       isAnthropicProtocol && isAnthropicPromptCachingEnabled();
@@ -9227,23 +9384,44 @@ export async function runIdeChatTurn(
               anthropic: { cacheControl: { type: 'ephemeral' as const } },
             },
           },
-          ...(dynamicTail
-            ? [{ role: 'system' as const, content: dynamicTail }]
+          ...(finalDynamicTail
+            ? [{ role: 'system' as const, content: finalDynamicTail }]
             : []),
         ]
-      : dynamicTail
-        ? `${baseSystem}\n\n${dynamicTail}`
+      : finalDynamicTail
+        ? `${baseSystem}\n\n${finalDynamicTail}`
         : baseSystem;
     const cacheMessages = anthropicCacheEnabled
       ? (applyAnthropicCacheBreakpoints(messages) as typeof messages)
       : messages;
 
-    // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）
+    // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）。
+    // info 窗口感知降级：窗口与 system+历史估算齐备时，空间不足压 budget/关闭 thinking（参数缺省行为不变）
+    const thinkingWindowInfo =
+      typeof budgetWindow === 'number' && budgetWindow > 0
+        ? {
+            contextWindow: budgetWindow,
+            estimatedPromptTokens:
+              estimateSystemTokens(systemTotalBytes) +
+              // info ModelMessage 宽松投影（content 摊平为字符串近似计量；usage 锚透传）
+              estimateHistoryTokensAnchored(
+                messages.map((m) => ({
+                  role: m.role,
+                  content:
+                    typeof m.content === 'string'
+                      ? m.content
+                      : JSON.stringify(m.content),
+                  usage: (m as { usage?: HistoryUsageAnchor }).usage,
+                })),
+              ),
+          }
+        : undefined;
     const thinkingProviderOptions = buildIdeThinkingProviderOptions(
       resolution.thinkingLevel,
       resolution.config.apiProtocol,
       resolution.config.modelId,
       resolution.maxOutputTokens,
+      thinkingWindowInfo,
     );
     // info 开启思考时温度强制 1、输出上限抬到 budget 之上（官方 API 校验 budget_tokens < max_tokens）
     const anthropicThinkingConstraints =
@@ -10069,6 +10247,42 @@ export async function runIdeChatTurn(
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
 
+    // info usage 锚发射：调用方挂载到最后落库的 assistant 消息（锚定历史计量数据源）
+    if (usage && inputTokens > 0) {
+      options.onUsageAnchor?.({
+        inputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+      });
+    }
+
+    // info usage 背书溢出检测：provider 回报输入侧 token 总量超窗口即权威溢出（窗口元数据可能不实，usage 不会说谎）
+    if (usage && isUsageBackedOverflow(
+      { input: inputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens },
+      resolveModelContextWindow(resolution.config.modelId, undefined),
+    )) {
+      aiLogger.warn(
+        `[ide-agent] usage 背书上下文溢出: model=${resolution.config.modelId} input=${inputTokens} cacheRead=${cacheReadTokens} cacheWrite=${cacheWriteTokens}`,
+      );
+      pushIdeChatEvent(yunaWinId, {
+        type: 'context_budget_exceeded',
+        threadId,
+        modelId: resolution.config.modelId,
+        kind: 'usage-backed',
+      });
+      // info usage 背书溢出后置臂：后台强制压缩压低下一轮起点（fire-and-forget 不阻塞收尾；
+      // onPostTurnCompaction 由调用方提供压缩+落库实现，缺省跳过仅事件可感知）
+      if (typeof options.onPostTurnCompaction === 'function') {
+        void Promise.resolve()
+          .then(() => options.onPostTurnCompaction?.({ force: true }))
+          .catch((compactionErr) => {
+            aiLogger.warn(
+              `[ide-agent] usage 背书溢出后置压缩失败: thread=${threadId} err=${compactionErr instanceof Error ? compactionErr.message : String(compactionErr)}`,
+            );
+          });
+      }
+    }
+
     // info goal 记账收口（PAR-17/50）：usage 已由 onStepFinish 步级实时入账（防双计），
     // info 此处仅 onAgentEnd 轮末 flush（suppressed）收账清快照
     if (goalRuntimeForTurn) {
@@ -10287,6 +10501,41 @@ export async function runIdeChatTurn(
         /* 记账失败静默 */
       }
       return;
+    }
+    // info 溢出自动恢复链：错误签名命中溢出且回调可用时，强制压缩后重跑同参轮次（上限 3 次）。
+    // info 失败轮的 assistant 产出尚未经 onFinish 落库（catch 路径仅 partial 落库失败态），
+    // info 落库历史即干净重试基线，无需移除消息；回调缺省/压缩未发生/超限时原样上抛（不劣于引入前）
+    if (
+      isContextOverflowError(err) &&
+      typeof options.onOverflowRecovery === 'function' &&
+      (options.recoveryAttempt ?? 0) < IDE_OVERFLOW_RECOVERY_MAX
+    ) {
+      const attempt = (options.recoveryAttempt ?? 0) + 1;
+      aiLogger.warn(
+        `[ide-agent] 上下文溢出自动恢复: thread=${threadId} attempt=${attempt}/${IDE_OVERFLOW_RECOVERY_MAX}`,
+      );
+      let compacted = false;
+      try {
+        compacted = await options.onOverflowRecovery();
+      } catch (recoveryErr) {
+        aiLogger.warn(
+          `[ide-agent] 溢出恢复压缩失败: thread=${threadId} err=${recoveryErr instanceof Error ? recoveryErr.message : String(recoveryErr)}`,
+        );
+      }
+      if (compacted) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'context_overflow_recovered',
+          threadId,
+          ...(resolution.config.modelId ? { modelId: resolution.config.modelId } : {}),
+          attempt,
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+        // info 重跑同参轮次（runningTurns 由 finally 已摘除；重入安全）
+        return runIdeChatTurn({ ...options, recoveryAttempt: attempt });
+      }
+      aiLogger.warn(
+        `[ide-agent] 溢出恢复压缩未生效，按原错误收尾: thread=${threadId} attempt=${attempt}`,
+      );
     }
     // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
     const message = describeStreamError(err).message;

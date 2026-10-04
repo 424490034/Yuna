@@ -707,6 +707,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				refreshThreadsThrottled();
 				return;
 			}
+			if (payload.type === 'context_overflow_recovered') {
+				// info 溢出自动恢复：强制压缩已落库 → 刷新侧栏 + 当前线程重载消息（历史被压缩重写）；
+				// info 恢复中的轮次会继续推后续流式事件（重跑同参轮次），无需额外路由处理
+				if (payload.threadId === rt.currentIdRef.current) {
+					void rt.loadMessages(payload.threadId);
+				}
+				refreshThreadsThrottled();
+				return;
+			}
 			if (payload.type === 'async_job_update') {
 				// info 后台任务事件（旁路 inFlight/nonce 门控）：
 				// job_settled=任务结算 → toast 提示（可点击跳转线程）；

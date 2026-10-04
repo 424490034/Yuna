@@ -22,11 +22,61 @@ export function isAnthropicPromptCachingEnabled(): boolean {
   return !['1', 'true', 'on', 'yes'].includes(raw);
 }
 
+/** decimation 锚点间隔（每 N 个 user turn 一个历史缓存锚点；omp ANTHROPIC_DECIMATION_INTERVAL 同值） */
+export const CACHE_DECIMATION_INTERVAL = 15;
+
+/**
+ * 消息断点索引选择（纯函数，升序返回，≤3 个消息断点；system 断点独立由调用方承载）：
+ * 1. stable-prefix 主断点：易变尾部前第二条非 assistant 消息（跨轮命中语义保留；仅一条时取它本身）
+ * 2. 最新 decimation 锚点：第 interval/2·interval/… 个 user turn 起始消息中最新的一个（达标时入选）
+ * 3. 尾部候选：最后一条非 assistant 消息（本轮新 user，写入下轮缓存条目）
+ * 三候选按索引集合去重升序输出；assistant 消息永不承载
+ */
+export function selectCacheBreakpointIndexes(
+  messages: CacheBreakpointMessage[],
+  opts?: { decimationInterval?: number },
+): number[] {
+  const interval = Math.max(1, opts?.decimationInterval ?? CACHE_DECIMATION_INTERVAL);
+  // info 从尾向前收集非 assistant 位置（unshift 还原为升序）；user turn 起始 = 首条或前一条非 user 的 user 消息
+  const nonAssistant: number[] = [];
+  const userTurnStarts: number[] = [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const role = messages[i].role;
+    if (role !== 'assistant') {
+      nonAssistant.unshift(i);
+    }
+    if (
+      role === 'user' &&
+      (i === 0 || messages[i - 1].role !== 'user')
+    ) {
+      userTurnStarts.unshift(i);
+    }
+  }
+  if (nonAssistant.length === 0) {
+    return [];
+  }
+  const candidates = new Set<number>();
+  // info stable-prefix：尾部前第二条非 assistant（仅一条时取它本身）
+  candidates.add(
+    nonAssistant.length >= 2
+      ? nonAssistant[nonAssistant.length - 2]
+      : nonAssistant[nonAssistant.length - 1],
+  );
+  // info 最新 decimation 锚点：已达标 turn 数（向下取整到 interval 倍数）对应的最新一个起始消息
+  const reached = userTurnStarts.length - (userTurnStarts.length % interval);
+  if (reached >= interval) {
+    candidates.add(userTurnStarts[reached - 1]);
+  }
+  // info 尾部候选（本轮新 user/tool_result）
+  candidates.add(nonAssistant[nonAssistant.length - 1]);
+  return [...candidates].sort((x, y) => x - y);
+}
+
 /**
  * 消息序列挂 ephemeral cache 断点（浅拷贝，不改原数组）
- * stable-prefix 策略（anthropicPromptCache chooseMarkerIndex）：断点挂「易变尾部之前」
- * 的第二条非 assistant 消息——使断点前缀与上一轮写入的缓存条目重合，跨轮命中整段对话历史。
- * 旧实现挂尾部第一条非 assistant（本轮新 user 进入前缀），与上轮缓存边界错位，历史退化为全价 input。
+ * 多断点策略（selectCacheBreakpointIndexes）：stable-prefix 主断点保留跨轮命中语义，
+ * 达标时叠加最新 decimation 历史锚点与尾部候选（中段前缀可命中缓存，长会话降本）。
+ * Anthropic 每请求上限 4 断点：system 断点 1 个（调用方 baseSystem 块承载）+ 本函数 ≤3 个消息断点。
  * assistant 消息不承载断点（Anthropic 侧会忽略）。
  */
 export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>(
@@ -36,9 +86,9 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
   if (!isAnthropicPromptCachingEnabled()) {
     return messages;
   }
-  // info stripExistingCacheControls：先剥离全部既有标记再挂唯一断点，
-  // 保证「恰好一条消息挂断点」不变量——任何路径带入的 cacheControl（缓存复用/回放/未来调用方）
-  // 不会累积成多断点触发 provider 400
+  // info stripExistingCacheControls：先剥离全部既有标记再挂本次断点集合，
+  // 保证断点集合恰好等于选择函数产出——任何路径带入的 cacheControl（缓存复用/回放/未来调用方）
+  // 不会累积成超限断点触发 provider 400
   const stripped = messages.map((m) => {
     const anthropic = (m.providerOptions as Record<string, unknown> | undefined)?.anthropic as
       | Record<string, unknown>
@@ -53,26 +103,12 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
       providerOptions: { ...(m.providerOptions ?? {}), anthropic: nextAnthropic },
     } as T;
   });
-  // info 从尾向前收集非 assistant 消息位置：indexes[0]=本轮新 user/tool_result，indexes[1]=上轮边界
-  const nonAssistantIndexes: number[] = [];
-  for (let i = stripped.length - 1; i >= 0; i -= 1) {
-    if (stripped[i].role !== 'assistant') {
-      nonAssistantIndexes.push(i);
-      if (nonAssistantIndexes.length >= 2) {
-        break;
-      }
-    }
-  }
-  if (nonAssistantIndexes.length === 0) {
+  const targetIndexes = new Set(selectCacheBreakpointIndexes(stripped));
+  if (targetIndexes.size === 0) {
     return messages;
   }
-  // info 两条以上：挂第二条（stable-prefix，前缀与上轮缓存重合）；仅一条（首轮）：挂它本身
-  const target =
-    nonAssistantIndexes.length >= 2
-      ? nonAssistantIndexes[1]
-      : nonAssistantIndexes[0];
   return stripped.map((m, idx) => {
-    if (idx !== target) {
+    if (!targetIndexes.has(idx)) {
       return m;
     }
     // info 保留既有 providerOptions 其余键，仅覆盖 anthropic.cacheControl

@@ -14,6 +14,9 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info @import 路径解析与 home 基准（纯路径运算 + 环境读取；文件 IO 经 loader 注入）
+import path from 'node:path';
+import os from 'node:os';
 // info 模型家族上下文窗口启发式（与渲染层计量条共用同一口径）
 import { heuristicContextWindowTokens } from '../../../../../shared/ai/ideContextWindow';
 
@@ -111,6 +114,8 @@ export interface CompactHistoryItem {
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
+  /** usage 锚元数据（assistant 消息挂载；锚定历史计量数据源，input+cacheRead+cacheWrite 为该轮请求整个 prompt 的 provider 计费） */
+  usage?: HistoryUsageAnchor;
 }
 
 /** 三级压缩结果 */
@@ -962,6 +967,196 @@ export function estimateHistoryTokens(
       ).length ?? 0);
   }
   return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
+}
+
+/** usage 锚元数据（挂 assistant 消息；三字段为该轮请求整个 prompt 的 provider 计费拆解） */
+export type HistoryUsageAnchor = {
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+};
+
+/** 锚可用性判定：三字段和为有限正数才算有效锚（零值/异常 usage 不构成锚） */
+function isUsableUsageAnchor(
+  usage: HistoryUsageAnchor | undefined,
+): usage is HistoryUsageAnchor {
+  if (!usage) {
+    return false;
+  }
+  const total = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+  return Number.isFinite(total) && total > 0;
+}
+
+/**
+ * usage 锚定历史估算（omp「usage 锚 + 尾部计数」同构）：
+ * 取最后一条带有效 usage 的 assistant 消息为锚，估算 = 锚三字段之和 + 锚消息起至历史尾部的本地计数；
+ * 锚前区域被原位裁剪时锚偏保守（高估→早压缩），锚消息被压缩摘要/丢弃后自然失效回退纯本地估算
+ */
+export function estimateHistoryTokensAnchored(
+  items: Array<{
+    role: string;
+    content: string;
+    parts?: unknown[];
+    usage?: HistoryUsageAnchor;
+  }>,
+): number {
+  let anchorIdx = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].role === 'assistant' && isUsableUsageAnchor(items[i].usage)) {
+      anchorIdx = i;
+      break;
+    }
+  }
+  if (anchorIdx < 0) {
+    return estimateHistoryTokens(items);
+  }
+  const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
+  return (
+    anchor.inputTokens +
+    anchor.cacheReadTokens +
+    anchor.cacheWriteTokens +
+    estimateHistoryTokens(items.slice(anchorIdx))
+  );
+}
+
+/** @import 展开深度上限（递归层数；omp MAX_AT_IMPORT_DEPTH 同值） */
+export const MAX_RULE_IMPORT_DEPTH = 5;
+
+/** @import token 匹配：@ 位于行首或空白/开括号/引号之后（邮箱等散文不触发），token 不含空白与反引号 */
+const RULE_IMPORT_TOKEN_PATTERN = /(^|[\s([{<"'])@([^\s`'"]+)/g;
+
+/** @import token 尾部标点剥离集（匹配后剥离，保留在替换文本之后） */
+const RULE_IMPORT_TRAILING_PUNCT = /[.,;:!?)\]}"']+$/;
+
+/** fence 标记行检测（``` 或 ~~~ 开头，允许前导空白） */
+function isRuleImportFenceLine(line: string): boolean {
+  return /^\s*(```|~~~)/.test(line);
+}
+
+/**
+ * 按 fence 分段：仅非 fence 段做 token 展开（fenced code block 内 @ 不展开）。
+ * @returns 段列表（fenced 标记 + 原文；拼接后与输入逐字节一致）
+ */
+function splitFenceSegments(content: string): Array<{ fenced: boolean; text: string }> {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const segments: Array<{ fenced: boolean; text: string }> = [];
+  let current: string[] = [];
+  let inFence = false;
+  const flush = (): void => {
+    if (current.length > 0) {
+      segments.push({ fenced: inFence, text: current.join('\n') });
+      current = [];
+    }
+  };
+  for (const line of lines) {
+    if (isRuleImportFenceLine(line)) {
+      // info fence 开/闭行归属当前段（保持字节一致），随后翻转状态并切段
+      current.push(line);
+      flush();
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence !== segments.at(-1)?.fenced && current.length === 0) {
+      // info 上一段 flush 后新段开始：同步 fence 状态
+    }
+    current.push(line);
+  }
+  flush();
+  return segments;
+}
+
+/**
+ * 非 fence 段内展开 @token：inline code span（反引号奇偶扫描）内不展开；
+ * 命中则内联目标全文（目标内 @ 递归展开，相对目标文件目录解析）
+ */
+function expandTokensInPlainSegment(
+  text: string,
+  baseDir: string,
+  loader: (absPath: string) => string | null,
+  depth: number,
+  visited: Set<string>,
+): string {
+  let inInlineCode = false;
+  return text.replace(
+    RULE_IMPORT_TOKEN_PATTERN,
+    (match, prefix: string, rawToken: string, offset: number): string => {
+      // info inline code 奇偶扫描：` 出现次数奇偶决定当前是否处于 code span
+      const backtickCount = (text.slice(0, offset).match(/`/g) ?? []).length;
+      inInlineCode = backtickCount % 2 === 1;
+      if (inInlineCode) {
+        return match;
+      }
+      // info 尾部标点剥离（标点保留在替换文本之后，不参与路径）
+      const trailing = rawToken.match(RULE_IMPORT_TRAILING_PUNCT)?.[0] ?? '';
+      const token = trailing ? rawToken.slice(0, rawToken.length - trailing.length) : rawToken;
+      // info 路径解析：~/ → home；绝对路径原样；相对以导入文件自身目录为基准
+      const absPath = token.startsWith('~/')
+        ? `${os.homedir().replace(/\\/g, '/')}/${token.slice(2)}`
+        : path.isAbsolute(token)
+          ? token.replace(/\\/g, '/')
+          : path.resolve(baseDir, token).replace(/\\/g, '/');
+      // info 深度拦截：下一跳将超限时保留原 token（不内联目标内容）
+      if (depth + 1 >= MAX_RULE_IMPORT_DEPTH) {
+        return `${prefix}@${token}${trailing}`;
+      }
+      const key = absPath.toLowerCase();
+      // info 循环引用：整棵展开树共享 visited，命中静默保留原 token
+      if (visited.has(key)) {
+        return `${prefix}@${token}${trailing}`;
+      }
+      const target = loader(absPath);
+      if (target === null) {
+        // info 缺失/不可读：保留原 @token 文本
+        return `${prefix}@${token}${trailing}`;
+      }
+      visited.add(key);
+      const expanded = expandRuleImports(
+        target,
+        path.dirname(absPath),
+        loader,
+        depth + 1,
+        visited,
+        absPath,
+      );
+      return `${prefix}${expanded}${trailing}`;
+    },
+  );
+}
+
+/**
+ * 规则文件 @import 递归展开（omp at-imports 同语义）：
+ * token 逐个解析（相对 baseDir）；命中则内联展开目标全文（目标内 @ 继续递归）；
+ * fence/inline code 内不展开、循环静默跳过、缺失/超深保留原 token、尾标点保留在替换文本之后
+ * @param content 规则文件正文
+ * @param baseDir 该文件自身目录（相对导入基准）
+ * @param loader 文件读取注入（absPath → 内容；null=缺失/不可读）
+ * @param depth 当前递归深度（调用方缺省 0）
+ * @param visited 已展开文件集合（整棵展开树共享；缺省新建；源文件路径应预先注册防自引用）
+ * @param sourcePath 源文件绝对路径（注册进 visited 防自引用；缺省不注册）
+ */
+export function expandRuleImports(
+  content: string,
+  baseDir: string,
+  loader: (absPath: string) => string | null,
+  depth = 0,
+  visited: Set<string> = new Set(),
+  sourcePath?: string,
+): string {
+  // info 源文件注册（防自引用：导入链回到源文件时保留原 token）
+  if (sourcePath) {
+    visited.add(sourcePath.replace(/\\/g, '/').toLowerCase());
+  }
+  if (depth >= MAX_RULE_IMPORT_DEPTH) {
+    return content;
+  }
+  // info 按 fence 分段：仅非 fence 段做 token 展开（拼接后与输入逐字节一致）
+  return splitFenceSegments(content)
+    .map((seg) =>
+      seg.fenced
+        ? seg.text
+        : expandTokensInPlainSegment(seg.text, baseDir, loader, depth, visited),
+    )
+    .join('\n');
 }
 
 /**
