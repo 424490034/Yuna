@@ -23,6 +23,10 @@ export type InstalledPluginView = {
 	version: string | null;
 	description: string | null;
 	sourceKind: 'marketplace' | 'local';
+	/** dsh 插件贡献信任状态（代码级贡献须显式信任后进入 DSH 运行态） */
+	dshPluginsTrusted: boolean;
+	/** 清单是否声明 dsh 插件贡献（据此展示信任开关） */
+	dshPluginsDeclared: boolean;
 };
 
 export type MarketplacePluginInstallView = {

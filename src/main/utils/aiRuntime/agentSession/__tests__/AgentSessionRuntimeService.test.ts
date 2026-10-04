@@ -122,6 +122,12 @@ jest.mock('../persistence/AgentSessionSqliteBackend', () => {
   };
 });
 
+// info 模拟插件 dsh 投影（阻断 pluginRuntimeService → electron/openclaw store 依赖链）
+jest.mock('../../ide/plugins/pluginDshProjection', () => ({
+  collectDshSkillDirs: jest.fn().mockResolvedValue([]),
+  collectDshSkillDirsFromState: jest.fn().mockReturnValue([]),
+}));
+
 import {
   AgentSessionRuntimeService,
   reconcileSnapshotModel,

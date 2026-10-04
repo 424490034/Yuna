@@ -1701,11 +1701,17 @@ export class AgentSessionRuntimeService {
 
       // info 加载 MCP 服务器配置（内置 + 用户自定义）
       // info 确保 sdkOptions.mcpServers 包含完整 MCP 配置
+      // info McpServerStore.getAll 已内置插件贡献 server 追加（pluginManaged），两条 runtime 共享
       const mcpConfigs = await this.loadMcpServerConfigs();
+
+      // info 加载插件贡献技能目录（dsh 专用投影；claude-code 忽略此字段）
+      // info 失败降级为空列表，不阻塞连接建立
+      const pluginSkillDirs = await this.loadPluginSkillDirs(entry.cwd ?? null);
 
       // info 通过 runtime 中立的 buildConnectOptions 构建完整连接选项
       // info 包含 canUseTool/hooks/mcpServers/systemPrompt/env/resume 等完整字段
       // info skills: 注入技能白名单（由 enqueueUserMessage 携带，供运行时加载）
+      // info pluginSkillDirs: 插件市场技能目录（dsh 挂载 customSkillDirs）
       // info permissionMode: 冷启动时从 subagent 配置读取（featureType 内置 Agent 走独立链路由调用方传入）
       const connectContext: AgentRuntimeConnectContext = {
         sessionId: entry.sessionId,
@@ -1716,6 +1722,7 @@ export class AgentSessionRuntimeService {
         mcpConfigs,
         resumeToken: entry.lastResumeToken,
         skills: entry.skills,
+        pluginSkillDirs,
       };
       const { options: connectOptions } =
         await runtimeDriver.buildConnectOptions(connectContext);
@@ -1807,6 +1814,26 @@ export class AgentSessionRuntimeService {
       return activeServers;
     } catch (error) {
       logger.warn('[AgentSessionRuntimeService] 加载 MCP 配置失败', {
+        error,
+      });
+      return [];
+    }
+  }
+
+  // info 加载插件贡献技能目录（dsh skill-filesystem customSkillDirs 投影）
+  // info 动态 import 避免与插件模块的加载时序耦合；失败降级空列表不阻塞连接
+  private async loadPluginSkillDirs(workspaceRoot: string | null): Promise<string[]> {
+    try {
+      const { collectDshSkillDirsForWorkspace } = await import('../ide/plugins/pluginDshProjection');
+      const dirs = await collectDshSkillDirsForWorkspace(workspaceRoot);
+      if (dirs.length > 0) {
+        logger.info('[AgentSessionRuntimeService] 已加载插件技能目录', {
+          count: dirs.length,
+        });
+      }
+      return dirs;
+    } catch (error) {
+      logger.warn('[AgentSessionRuntimeService] 加载插件技能目录失败', {
         error,
       });
       return [];

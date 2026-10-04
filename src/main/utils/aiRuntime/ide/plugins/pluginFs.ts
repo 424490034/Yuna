@@ -39,6 +39,8 @@ export interface YunaPluginInstallMeta {
   sourceKind?: string;
   /** 是否停用 */
   disabled?: boolean;
+  /** dsh 插件贡献信任门控（代码级贡献在 dsh 子进程内运行，须显式信任后加载） */
+  dshPluginsTrusted?: boolean;
 }
 
 /** 依次返回第一个存在的文件路径（全部缺失返回 null） */

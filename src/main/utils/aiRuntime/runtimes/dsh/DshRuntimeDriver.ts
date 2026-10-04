@@ -130,6 +130,22 @@ class DshDriverInstance implements AgentRuntimeDriverInstance {
   }
 }
 
+/**
+ * 解析可选插件启停表（官方 specifier 条目 + 用户受信 dsh 插件在连接层合并）
+ * 动态 import 隔离 electron 依赖；失败降级空列表
+ */
+async function resolveOptionalPlugins(): Promise<
+  Array<{ id: string; specifier?: import('@yuan-platform/dsh-bridge').DshRuntimeEntrySpecifier; fileUrl?: string; config?: Record<string, unknown> }>
+> {
+  try {
+    const { getEnabledDshOptionalPluginEntries } = await import('./dshOptionalPlugins');
+    return await getEnabledDshOptionalPluginEntries();
+  } catch (error) {
+    logger.warn('[dsh] 可选官方插件启停表读取失败', String(error));
+    return [];
+  }
+}
+
 // info DSH 驱动适配器
 export class DshRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = DSH_RUNTIME_TYPE;
@@ -167,7 +183,12 @@ export class DshRuntimeDriver implements AgentSessionRuntimeDriver {
         workspacePath: context.cwd,
         injection,
         permissionMode: context.permissionMode,
-        ...(context.skills?.length ? { skillDirs: context.skills } : {}),
+        // info 插件贡献技能目录在前（yuna 插件市场），宿主技能目录在后
+        ...(context.pluginSkillDirs?.length || context.skills?.length
+          ? { skillDirs: [...(context.pluginSkillDirs ?? []), ...(context.skills ?? [])] }
+          : {}),
+        // info 可选官方插件启停表（userData 持久化；失败降级空列表）
+        extraPlugins: await resolveOptionalPlugins(),
         ...(context.mcpConfigs.length ? { mcpConfigs: context.mcpConfigs } : {}),
         ...(context.resumeToken ? { resumeToken: context.resumeToken } : {}),
         // info emit 与 getInteractionState 由 DshDriverInstance.connect 注入

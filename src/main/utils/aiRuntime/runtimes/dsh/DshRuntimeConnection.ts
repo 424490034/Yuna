@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
   BRIDGE_SOCKET_ENV,
@@ -99,6 +100,13 @@ export interface DshRuntimeConnectionInput {
   systemPrompt?: string;
   // info 技能目录白名单
   skillDirs?: string[];
+  // info 可选官方插件追加条目（specifier 经预打包白名单校验，composition 生成时合并）
+  extraPlugins?: ReadonlyArray<{
+    id: string;
+    specifier?: import('@yuan-platform/dsh-bridge').DshRuntimeEntrySpecifier;
+    fileUrl?: string;
+    config?: Record<string, unknown>;
+  }>;
   // info MCP 服务器配置集合（挂载到工具桥）
   mcpConfigs?: McpServerConfig[];
   // info 恢复令牌（冷启动恢复；dsh 语义下与 sessionId 一致时为 no-op）
@@ -304,6 +312,11 @@ export class DshRuntimeConnection {
       persona,
       customBase: Boolean(persona),
       skillDirs: this.input.skillDirs ?? [],
+      extraPlugins: [
+        ...(this.input.extraPlugins ?? []),
+        // info yuna 插件市场受信 dsh 插件（磁盘产物 file URL 直引；收集失败降级为无追加）
+        ...(await collectTrustedDshPluginFileUrls(this.workspacePath)),
+      ],
     });
     this.compositionPath = path.join(dshRoot, 'compositions', `${this.input.sessionId}.${this.generation}.yml`);
     await mkdir(path.dirname(this.compositionPath), { recursive: true });
@@ -783,6 +796,27 @@ export class DshRuntimeConnection {
 // info 权限模式归一（auto 不被 dsh 支持，回落到全门控 default）
 export function toBridgePermissionMode(mode: string | undefined): BridgePermissionMode {
   return mode === 'acceptEdits' || mode === 'bypassPermissions' || mode === 'plan' ? mode : 'default';
+}
+
+/**
+ * 收集 yuna 插件市场受信 dsh 插件的 file URL 条目（composition 合并用）
+ * 信任门控在插件运行态扫描层（collectDshPluginsGated）已过滤，此处仅做路径转换；
+ * 失败降级为空列表（无追加），不阻塞连接建立
+ */
+async function collectTrustedDshPluginFileUrls(
+  workspacePath: string | null,
+): Promise<Array<{ id: string; fileUrl: string }>> {
+  try {
+    const { getPluginRuntimeState } = await import('../../ide/plugins/pluginRuntimeService');
+    const state = await getPluginRuntimeState(workspacePath);
+    return state.dshPlugins.map((plugin) => ({
+      id: `yuna-dsh-${plugin.name.toLowerCase()}`,
+      fileUrl: pathToFileURL(plugin.entryAbsPath, { windows: process.platform === 'win32' }).href,
+    }));
+  } catch (error) {
+    logger.warn(`[DshRuntimeConnection] 收集受信 dsh 插件失败: ${String(error)}`);
+    return [];
+  }
 }
 
 // info 判断是否 bypass 模式

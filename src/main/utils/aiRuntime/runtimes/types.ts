@@ -39,8 +39,10 @@ export interface AgentRuntimeConnectContext {
   agentId: string;
   // info 工作目录（参考项目路径）
   cwd: string;
-  // info 技能白名单
+  // info 技能白名单（skill 名列表）
   skills?: string[];
+  // info 插件贡献技能目录列表（dsh 专用；目录含 SKILL.md，挂载 composition customSkillDirs）
+  pluginSkillDirs?: string[];
   // info 连接目标模型 ID（用于模型 pinning）
   modelId?: string;
   // info 恢复令牌（冷启动恢复）

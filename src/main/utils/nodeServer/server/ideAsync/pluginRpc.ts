@@ -23,6 +23,7 @@ import {
   refreshMarketplaces,
   removeMarketplace,
   setPluginEnabled,
+  setPluginDshTrusted,
   setPluginMcpOverride,
   setUserPluginsRoot,
   uninstallPlugin,
@@ -204,6 +205,27 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         return { ok: false, error: 'invalid-install-dir' };
       }
       await setPluginEnabled(installDir, enabled);
+      broadcastPluginsChanged();
+      return { ok: true };
+    }
+
+    // info 设置 dsh 插件贡献信任状态（代码级贡献须显式信任后进入 DSH 运行态）
+    case 'plugins:setDshTrusted': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      const trusted = payloadField(payload, 'trusted') === true;
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      // info 安全校验：仅允许用户/项目插件根内的目录
+      const userRootTrust = path.resolve(getUserPluginsRoot());
+      const projectRootTrust = await getProjectPluginsRoot();
+      const resolvedTrust = path.resolve(installDir);
+      const insideUser = resolvedTrust.startsWith(userRootTrust);
+      const insideProject = projectRootTrust ? resolvedTrust.startsWith(path.resolve(projectRootTrust)) : false;
+      if (!insideUser && !insideProject) {
+        return { ok: false, error: 'install-dir-outside-plugins-root' };
+      }
+      await setPluginDshTrusted(resolvedTrust, trusted);
       broadcastPluginsChanged();
       return { ok: true };
     }

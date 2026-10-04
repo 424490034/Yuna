@@ -474,6 +474,7 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:removeMarketplace',
   'plugins:install',
   'plugins:setEnabled',
+  'plugins:setDshTrusted',
   'plugins:uninstall',
   'plugins:pickUserDirectory',
   'plugins:setUserDirectory',
