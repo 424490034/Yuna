@@ -22006,6 +22006,9 @@ button.ref-scm-section-head--toggle:hover {
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  /* info 行内控件组中不被压缩：文字保持单行，按钮保持固有宽度 */
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ref-appearance-toolbar-btn:hover {

@@ -19,6 +19,134 @@ import {
 } from '../../utils/appearanceSettings';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import {
+	readBootAnimPreference,
+	writeBootAnimPreference,
+	type BootAnimPreference,
+} from '../../utils/bootAnimRunner';
+import { BOOT_ANIMATIONS } from '../../bootAnims/registry';
+import type { BootAnimationMode } from '../../bootAnims/types';
+
+/** shell 最小接口（避免引入完整 shell 类型依赖） */
+type ShellLike = { invoke: (channel: string, payload?: unknown) => Promise<unknown> } | null;
+
+/** 保存并广播开机动画偏好：本地缓存（下次启动读取）+ settings:set ui 域（跨窗口落盘） */
+function persistBootAnim(pref: BootAnimPreference, shell: ShellLike): void {
+	writeBootAnimPreference(pref);
+	void shell?.invoke('settings:set', { ui: { bootAnimation: { ...pref } } }).catch(() => {
+		/* 落盘失败不影响本地缓存 */
+	});
+}
+
+/** 图标：播放（预览按钮用） */
+function IconPlay({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<polygon points="6 3 20 12 6 21 6 3" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+/**
+ * 开机动画设置区（多动画兼容：选项从注册表 BOOT_ANIMATIONS 生成，新增动画自动出现在此处）
+ */
+function BootAnimationSection({ shell }: { shell: ShellLike }) {
+	const { t } = useI18n();
+	// info 偏好状态（初值读本地缓存；注册表回收的 animId 在 select 中回落「关闭」语义显示）
+	const [pref, setPref] = useState<BootAnimPreference>(() => readBootAnimPreference());
+	const [previewing, setPreviewing] = useState(false);
+
+	/** 更新偏好并持久化（本地缓存 + ui 域落盘） */
+	const update = useCallback(
+		(next: BootAnimPreference) => {
+			setPref(next);
+			persistBootAnim(next, shell);
+		},
+		[shell]
+	);
+
+	/** 切换动画选择（'off' 表示禁用） */
+	const handleSelectAnim = useCallback(
+		(nextId: string) => {
+			update({ ...pref, disabled: nextId === 'off', animId: nextId === 'off' ? pref.animId : nextId });
+		},
+		[pref, update]
+	);
+
+	/** 切换运行模式 */
+	const handleSelectMode = useCallback(
+		(nextMode: string) => {
+			update({ ...pref, mode: (nextMode === 'full' ? 'full' : 'simple') as BootAnimationMode });
+		},
+		[pref, update]
+	);
+
+	/** 预览当前选中动画（动态 import runner，避免主包预加载动画代码） */
+	const handlePreview = useCallback(() => {
+		if (previewing) return;
+		setPreviewing(true);
+		void import('../../utils/bootAnimRunner').then(({ mountBootAnimation }) => {
+			mountBootAnimation({ disabled: false, animId: pref.animId, mode: pref.mode });
+			// info 预览按钮防抖：动画自身看门狗/淡出结束，此处仅做 UI 状态复位
+			window.setTimeout(() => setPreviewing(false), pref.mode === 'full' ? 30_000 : 12_000);
+		});
+	}, [pref, previewing]);
+
+	/** 动画选项（'off' + 注册表全部动画） */
+	const animOptions = useMemo(
+		() => [
+			{ value: 'off', label: t('settings.appearance.bootAnim.off') },
+			...BOOT_ANIMATIONS.map((a) => ({ value: a.id, label: t(`settings.appearance.bootAnim.anim.${a.id}`) })),
+		],
+		[t]
+	);
+
+	/** 模式选项（simple/full） */
+	const modeOptions = useMemo(
+		() => [
+			{ value: 'simple', label: t('settings.appearance.bootAnim.mode.simple') },
+			{ value: 'full', label: t('settings.appearance.bootAnim.mode.full') },
+		],
+		[t]
+	);
+
+	return (
+		<section className="ref-settings-agent-section" aria-labelledby="appearance-boot-anim-heading">
+			<div className="ref-appearance-subcard">
+				<ThemeField label={t('settings.appearance.bootAnim.title')} description={t('settings.appearance.bootAnim.desc')}>
+					<VoidSelect
+						ariaLabel={t('settings.appearance.bootAnim.title')}
+						value={pref.disabled ? 'off' : pref.animId}
+						onChange={handleSelectAnim}
+						options={animOptions}
+						variant="compact"
+					/>
+				</ThemeField>
+				<ThemeField label={t('settings.appearance.bootAnim.modeTitle')} description={t('settings.appearance.bootAnim.modeDesc')}>
+					<VoidSelect
+						ariaLabel={t('settings.appearance.bootAnim.modeTitle')}
+						value={pref.mode}
+						onChange={handleSelectMode}
+						options={modeOptions}
+						variant="compact"
+						disabled={pref.disabled}
+					/>
+				</ThemeField>
+				<ThemeField label={t('settings.appearance.bootAnim.previewTitle')} description={t('settings.appearance.bootAnim.previewDesc')}>
+					<button
+						type="button"
+						className="ref-appearance-toolbar-btn"
+						onClick={handlePreview}
+						disabled={previewing || pref.disabled}
+					>
+						<IconPlay />
+						{t('settings.appearance.bootAnim.preview')}
+					</button>
+				</ThemeField>
+			</div>
+		</section>
+	);
+}
 
 function IconSun({ className }: { className?: string }) {
 	return (
@@ -62,6 +190,8 @@ type Props = {
 	effectiveColorScheme: 'light' | 'dark';
 	appearance: AppAppearanceSettings;
 	onChangeAppearance: (next: AppAppearanceSettings) => void | Promise<void>;
+	/** shell（开机动画偏好经 settings:set ui 域落盘；缺省时仅写本地缓存） */
+	shell?: ShellLike;
 };
 
 function ThemeField({
@@ -289,7 +419,7 @@ function normalizeHexInput(value: string, fallback: string): string {
 	return fallback;
 }
 
-export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme, appearance, onChangeAppearance }: Props) {
+export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme, appearance, onChangeAppearance, shell = null }: Props) {
 	const { t } = useI18n();
 	const modes: { id: AppColorMode; label: string; icon: ReactNode }[] = [
 		{ id: 'light', label: t('settings.appearance.light'), icon: <IconSun className="ref-appearance-seg-ico" /> },
@@ -490,6 +620,8 @@ export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme,
 					</div>
 				</div>
 			</section>
+
+			<BootAnimationSection shell={shell} />
 
 			<section className="ref-settings-agent-section" aria-labelledby="appearance-pointer-heading">
 				<div className="ref-appearance-subcard">

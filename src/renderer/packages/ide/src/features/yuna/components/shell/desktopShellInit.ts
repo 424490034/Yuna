@@ -5,6 +5,11 @@ import { hideBootSplash } from '../../utils/bootSplash';
 import { normalizeAppearanceSettings, appearanceToUiPatch, type AppAppearanceSettings } from '../../utils/appearanceSettings';
 import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from '../../utils/initialWindowTheme';
 import {
+	readBootAnimPreference,
+	writeBootAnimPreference,
+	type BootAnimPreference,
+} from '../../utils/bootAnimRunner';
+import {
 	readPrefersDark,
 	readStoredColorMode,
 	resolveEffectiveScheme,
@@ -41,6 +46,7 @@ type SettingsGetPayload = LoadedSettingsSnapshot & {
 		uiFontSize?: unknown;
 		codeFontSize?: unknown;
 		layoutMode?: string;
+		bootAnimation?: { disabled?: unknown; animId?: unknown; mode?: unknown };
 	};
 };
 
@@ -182,6 +188,17 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 		});
 	} else {
 		setAppearanceSettings(normalizeAppearanceSettings(st.ui, appearanceScheme));
+	}
+	// info 开机动画偏好回填：electron-store ui.bootAnimation 为源，覆盖本地启动快照（localStorage）；
+	// info 存储无值时保留本地缓存（新窗口/清存储场景不覆盖用户在面板的已存选择）
+	const storedBootAnim = st.ui?.bootAnimation;
+	if (storedBootAnim && typeof storedBootAnim === 'object') {
+		const merged: BootAnimPreference = {
+			disabled: storedBootAnim.disabled === true,
+			animId: typeof storedBootAnim.animId === 'string' && storedBootAnim.animId ? storedBootAnim.animId : readBootAnimPreference().animId,
+			mode: storedBootAnim.mode === 'full' ? 'full' : 'simple',
+		};
+		writeBootAnimPreference(merged);
 	}
 	_lap('settings state applied');
 

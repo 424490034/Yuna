@@ -1762,6 +1762,7 @@ export function SettingsPage({
 									effectiveColorScheme={effectiveColorScheme}
 									appearance={appearanceSettings}
 									onChangeAppearance={onChangeAppearanceSettings}
+									shell={shell}
 								/>
 							</Suspense>
 						) : null}

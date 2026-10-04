@@ -22,14 +22,20 @@ import type {
 import { McpClientRuntime } from '../mcp/McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { aiLogger } from '../../logger';
-import type { McpPrompt, McpResource, McpTool, McpResourceContent } from '../mcp/types';
+import type {
+  McpPrompt,
+  McpResource,
+  McpTool,
+  McpResourceContent,
+} from '../mcp/types';
 
 const logger = aiLogger;
 
 // info 转换 McpTool 为 SDK Tool 格式，移除内部字段
 // info 清理 id/serverId/serverName/type 四个内部字段，避免向 SDK 泄露
 export function toSdkTool(tool: McpTool): SdkTool {
-  const sdkTool = { ...tool } as SdkTool & Record<'id' | 'serverId' | 'serverName' | 'type', unknown>;
+  const sdkTool = { ...tool } as SdkTool &
+    Record<'id' | 'serverId' | 'serverName' | 'type', unknown>;
   Reflect.deleteProperty(sdkTool, 'id');
   Reflect.deleteProperty(sdkTool, 'serverId');
   Reflect.deleteProperty(sdkTool, 'serverName');
@@ -39,7 +45,8 @@ export function toSdkTool(tool: McpTool): SdkTool {
 
 // info 转换 McpResource 为 SDK Resource 格式，移除内部字段
 function toSdkResource(resource: McpResource): SdkResource {
-  const sdkResource = { ...resource } as SdkResource & Record<'serverId' | 'serverName', unknown>;
+  const sdkResource = { ...resource } as SdkResource &
+    Record<'serverId' | 'serverName', unknown>;
   Reflect.deleteProperty(sdkResource, 'serverId');
   Reflect.deleteProperty(sdkResource, 'serverName');
   return sdkResource;
@@ -47,7 +54,8 @@ function toSdkResource(resource: McpResource): SdkResource {
 
 // info 转换 McpPrompt 为 SDK Prompt 格式，移除内部字段
 function toSdkPrompt(prompt: McpPrompt): SdkPrompt {
-  const sdkPrompt = { ...prompt } as SdkPrompt & Record<'id' | 'serverId' | 'serverName', unknown>;
+  const sdkPrompt = { ...prompt } as SdkPrompt &
+    Record<'id' | 'serverId' | 'serverName', unknown>;
   Reflect.deleteProperty(sdkPrompt, 'id');
   Reflect.deleteProperty(sdkPrompt, 'serverId');
   Reflect.deleteProperty(sdkPrompt, 'serverName');
@@ -57,7 +65,9 @@ function toSdkPrompt(prompt: McpPrompt): SdkPrompt {
 // info 转换资源内容为 SDK ReadResourceResult contents 格式
 // info McpResourceContent 同时携带列表元数据和读取负载字段
 // info 读取内容块必须折叠为 SDK 的 text-or-blob 联合体
-function toSdkResourceContents(content: McpResourceContent): ReadResourceResult['contents'][number] {
+function toSdkResourceContents(
+  content: McpResourceContent,
+): ReadResourceResult['contents'][number] {
   const base: { uri: string; mimeType?: string } = { uri: content.uri };
   if (content.mimeType) base.mimeType = content.mimeType;
   if (typeof content.text === 'string') return { ...base, text: content.text };
@@ -70,7 +80,9 @@ function toSdkResourceContents(content: McpResourceContent): ReadResourceResult[
  * 创建一个 McpServer 实例，作为进程内桥接层，
  * 将工具/资源/提示的列表和调用请求代理到已有的 MCP 运行时。
  */
-export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServer> {
+export async function createSdkMcpServerInstance(
+  mcpId: string,
+): Promise<McpServer> {
   const serverConfig = await McpServerStore.getById(mcpId);
   if (!serverConfig) {
     throw new Error(`MCP server not found: ${mcpId}`);
@@ -79,7 +91,13 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
   const sdkServer = new McpServer(
     { name: serverConfig.name, version: '0.1.0' },
     // info listChanged: true 是 SDK 客户端附加重新列表处理器的必要条件
-    { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} } },
+    {
+      capabilities: {
+        tools: { listChanged: true },
+        resources: {},
+        prompts: {},
+      },
+    },
   );
 
   // info 使用底层 Server 设置原始请求处理器
@@ -103,11 +121,22 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
   // info 工具调用处理器
   rawServer.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
-      logger.info('[SdkMcpBridge] calling tool', { mcpId, tool: request.params.name });
-      const result = await McpClientRuntime.callTool(mcpId, request.params.name, request.params.arguments);
+      logger.info('[SdkMcpBridge] calling tool', {
+        mcpId,
+        tool: request.params.name,
+      });
+      const result = await McpClientRuntime.callTool(
+        mcpId,
+        request.params.name,
+        request.params.arguments,
+      );
       return result as CallToolResult;
     } catch (error) {
-      logger.error('[SdkMcpBridge] failed to call tool', { mcpId, tool: request.params.name, error });
+      logger.error('[SdkMcpBridge] failed to call tool', {
+        mcpId,
+        tool: request.params.name,
+        error,
+      });
       throw error;
     }
   });
@@ -141,7 +170,11 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
         contents: [toSdkResourceContents(content)],
       };
     } catch (error) {
-      logger.error('[SdkMcpBridge] failed to read resource', { mcpId, uri, error });
+      logger.error('[SdkMcpBridge] failed to read resource', {
+        mcpId,
+        uri,
+        error,
+      });
       throw error;
     }
   });
@@ -165,14 +198,24 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
     const { name, arguments: args } = request.params;
     try {
       logger.info('[SdkMcpBridge] getting prompt', { mcpId, prompt: name });
-      return await McpClientRuntime.getPrompt(mcpId, name, args) as unknown as ServerResult;
+      return (await McpClientRuntime.getPrompt(
+        mcpId,
+        name,
+        args,
+      )) as unknown as ServerResult;
     } catch (error) {
-      logger.error('[SdkMcpBridge] failed to get prompt', { mcpId, prompt: name, error });
+      logger.error('[SdkMcpBridge] failed to get prompt', {
+        mcpId,
+        prompt: name,
+        error,
+      });
       throw error;
     }
   });
 
-  logger.info(`[SdkMcpBridge] Created SDK MCP bridge for "${serverConfig.name}"`);
+  logger.info(
+    `[SdkMcpBridge] Created SDK MCP bridge for "${serverConfig.name}"`,
+  );
 
   // info ============ tools/list_changed 通知订阅 ============
   // info 当 McpClientRuntime 检测到工具列表变更时，向 SDK 发送 tools/list_changed 通知
@@ -190,30 +233,37 @@ export async function createSdkMcpServerInstance(mcpId: string): Promise<McpServ
       return;
     }
 
-    toolsListChangedUnsubscribe = McpClientRuntime.onToolListChanged((serverId: string) => {
-      if (serverId !== mcpId) {
-        return;
-      }
-
-      logger.info('[SdkMcpBridge] 工具列表变更，发送 tools/list_changed 通知', {
-        mcpId,
-      });
-
-      // info 向 SDK 客户端发送 tools/list_changed 通知
-      // info "Not connected" 是发射器分发和传输层关闭之间的预期竞态
-      // info 会话正在关闭，无需修复
-      rawServer.sendToolListChanged().catch((error: unknown) => {
-        const errMsg = error instanceof Error ? error.message : String(error);
-        if (errMsg.includes('Not connected')) {
-          logger.debug('[SdkMcpBridge] tools/list_changed 与传输层关闭竞态', { mcpId });
-        } else {
-          logger.error('[SdkMcpBridge] 发送 tools/list_changed 通知失败', {
-            mcpId,
-            error,
-          });
+    toolsListChangedUnsubscribe = McpClientRuntime.onToolListChanged(
+      (serverId: string) => {
+        if (serverId !== mcpId) {
+          return;
         }
-      });
-    });
+
+        logger.info(
+          '[SdkMcpBridge] 工具列表变更，发送 tools/list_changed 通知',
+          {
+            mcpId,
+          },
+        );
+
+        // info 向 SDK 客户端发送 tools/list_changed 通知
+        // info "Not connected" 是发射器分发和传输层关闭之间的预期竞态
+        // info 会话正在关闭，无需修复
+        rawServer.sendToolListChanged().catch((error: unknown) => {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          if (errMsg.includes('Not connected')) {
+            logger.debug('[SdkMcpBridge] tools/list_changed 与传输层关闭竞态', {
+              mcpId,
+            });
+          } else {
+            logger.error('[SdkMcpBridge] 发送 tools/list_changed 通知失败', {
+              mcpId,
+              error,
+            });
+          }
+        });
+      },
+    );
   };
 
   // info 在 onclose 中清理订阅，防止泄漏
