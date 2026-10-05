@@ -20585,6 +20585,20 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-3);
 }
 
+/* 知识库菜单项已选数量徽标（未选中不渲染） */
+.ref-plus-menu-badge {
+  flex-shrink: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
 .ref-plus-menu-sep {
   height: 1px;
   background: var(--void-border-soft);
@@ -21296,7 +21310,7 @@ button.ref-scm-section-head--toggle:hover {
   max-width: 900px;
 }
 
-/* 提示词面板 lead 行（文案 + omp 同步按钮两端对齐） */
+/* 提示词面板 lead 行：左侧标题文案，右侧操作按钮沿行两端分布 */
 .ref-prompt-lead-row {
   display: flex;
   align-items: flex-start;

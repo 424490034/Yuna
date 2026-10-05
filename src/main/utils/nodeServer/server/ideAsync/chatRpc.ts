@@ -546,6 +546,7 @@ function normalizeQueueItem(raw: unknown): IdeChatQueueItem | null {
     rec.status === 'dispatching' || rec.status === 'promoted'
       ? rec.status
       : 'queued';
+  const knowledgeBaseIds = parseKnowledgeBaseIds(rec.knowledgeBaseIds);
   return {
     id,
     createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : 0,
@@ -555,6 +556,7 @@ function normalizeQueueItem(raw: unknown): IdeChatQueueItem | null {
     ...(typeof rec.mode === 'string' ? { mode: rec.mode } : {}),
     ...(typeof rec.modelId === 'string' ? { modelId: rec.modelId } : {}),
     ...(rec.planExecute !== undefined ? { planExecute: rec.planExecute } : {}),
+    ...(knowledgeBaseIds ? { knowledgeBaseIds } : {}),
   };
 }
 
@@ -1193,6 +1195,25 @@ function asParts(value: unknown): unknown[] | undefined {
   return Array.isArray(value) && value.length > 0 ? value : undefined;
 }
 
+/**
+ * 解析渲染层传入的知识库 id 列表
+ * 过滤非正整数并按数值去重，非法输入返回 undefined（零注入）
+ * @param value chat:send 载荷中的 knowledgeBaseIds
+ */
+function parseKnowledgeBaseIds(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const ids = Array.from(
+    new Set(
+      value
+        .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0)
+        .slice(0, 20),
+    ),
+  );
+  return ids.length > 0 ? ids : undefined;
+}
+
 /** 从用户消息派生自动命名标题（超长截断） */
 function deriveAutoTitle(text: string): string {
   const normalized = text.replace(/\s+/g, ' ').trim();
@@ -1534,6 +1555,8 @@ function dispatchTeamTurn(
     writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
     streamNonce: typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     threadHistoryText,
+    // info 用户本轮选中的知识库（注入 lead/专家 packet，供 kb__search 直接寻址）
+    knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
     // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
     onFinish: (finalText) => {
       const next = readSnapshot();
@@ -1903,6 +1926,7 @@ function attemptDrain(threadId: string): void {
     ...(head.mode ? { mode: head.mode } : {}),
     ...(head.modelId ? { modelId: head.modelId } : {}),
     ...(head.planExecute ? { planExecute: head.planExecute } : {}),
+    ...(head.knowledgeBaseIds ? { knowledgeBaseIds: head.knowledgeBaseIds } : {}),
   });
   // info 自动派发由主进程直接开启新轮，未经渲染层发送路径：需显式通知渲染层重挂
   // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）
@@ -2112,6 +2136,8 @@ function dispatchTurn(
     builtinRole,
     // info creator 向导细节透传（scope/glob 驱动参数化角色提示）
     creatorDetail: builtinRole ? readCreatorDetail(payload) : undefined,
+    // info 用户本轮选中的知识库（渲染层 composer 选择器透传；注入 system 上下文供 kb__search 直接寻址）
+    knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
@@ -3587,6 +3613,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ...(modelId ? { modelId } : {}),
         ...(payload.planExecute !== undefined
           ? { planExecute: payload.planExecute }
+          : {}),
+        ...(parseKnowledgeBaseIds(payload.knowledgeBaseIds)
+          ? { knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds) }
           : {}),
       };
       snapshot.pendingQueues[threadId] = enqueueItem(

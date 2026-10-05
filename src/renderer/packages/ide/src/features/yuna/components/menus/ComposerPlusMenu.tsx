@@ -23,6 +23,13 @@ export type ComposerPlusMcpItem = {
 	toolsCount: number;
 };
 
+/** 知识库菜单项（id 为知识库主键，供 kb__search 直接寻址） */
+export type ComposerPlusKnowledgeBaseItem = {
+	id: number;
+	name: string;
+	description?: string;
+};
+
 const MODE_IDS: ComposerMode[] = ['agent', 'plan', 'team', 'debug', 'ask'];
 const PLUS_SUBMENU_WIDTH = 320;
 const PLUS_SUBMENU_GAP = 10;
@@ -242,6 +249,9 @@ type Props = {
 	mcpServers?: ComposerPlusMcpItem[];
 	onToggleMcpServer?: (id: string, nextEnabled: boolean) => Promise<void> | void;
 	onOpenMcpSettings?: () => void;
+	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
+	selectedKnowledgeBaseIds?: number[];
+	onToggleKnowledgeBase?: (id: number) => void;
 };
 
 export function ComposerPlusMenu({
@@ -257,6 +267,9 @@ export function ComposerPlusMenu({
 	mcpServers = [],
 	onToggleMcpServer,
 	onOpenMcpSettings,
+	knowledgeBases = [],
+	selectedKnowledgeBaseIds = [],
+	onToggleKnowledgeBase,
 }: Props) {
 	const { t } = useI18n();
 	const modes = useMemo(
@@ -265,7 +278,7 @@ export function ComposerPlusMenu({
 	);
 	const plusMainRef = useRef<HTMLDivElement>(null);
 	const plusSubRef = useRef<HTMLDivElement>(null);
-	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | null>(null);
+	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | 'knowledge' | null>(null);
 	const [pickingImages, setPickingImages] = useState(false);
 	const [busyMcpIds, setBusyMcpIds] = useState<string[]>([]);
 	const [rendered, setRendered] = useState(open);
@@ -307,8 +320,8 @@ export function ComposerPlusMenu({
 		});
 		setMainLayout(mainL);
 
-		const subOpen = submenu === 'skills' || submenu === 'mcp';
-		if (!subOpen) {
+		// info 子菜单布局测量仅在已展开某个子菜单时进行
+		if (submenu === null) {
 			setSubLayout(null);
 			return;
 		}
@@ -464,7 +477,9 @@ export function ComposerPlusMenu({
 		return null;
 	}
 
-	const submenuOpen = submenu === 'skills' || submenu === 'mcp';
+	// info 不用 `submenuOpen` 布尔别名做条件：TS 会把别名的析取条件收窄成首个成立分支，
+	// info 导致子菜单体内`submenu === 'knowledge'` 被判为恒假；此处保留原判断语义
+	const submenuOpen = submenu !== null;
 
 	return createPortal(
 		<>
@@ -555,6 +570,24 @@ export function ComposerPlusMenu({
 					<span className="ref-plus-menu-label">{t('composer.plusMcp')}</span>
 					<IconChevRight className="ref-plus-menu-chev" />
 				</button>
+				<button
+					type="button"
+					className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'knowledge' ? 'is-active' : ''}`}
+					role="menuitem"
+					aria-haspopup="menu"
+					aria-expanded={submenu === 'knowledge'}
+					onMouseEnter={() => setSubmenu('knowledge')}
+					onFocus={() => setSubmenu('knowledge')}
+				>
+					<span className="ref-plus-menu-ico">
+						<IconBook />
+					</span>
+					<span className="ref-plus-menu-label">{t('composer.plusKnowledge')}</span>
+					{selectedKnowledgeBaseIds.length > 0 ? (
+						<span className="ref-plus-menu-badge">{selectedKnowledgeBaseIds.length}</span>
+					) : null}
+					<IconChevRight className="ref-plus-menu-chev" />
+				</button>
 			</div>
 
 			{submenuOpen && subLayout ? (
@@ -571,9 +604,54 @@ export function ComposerPlusMenu({
 							: { bottom: subLayout.bottom ?? 0 }),
 					}}
 					role="menu"
-					aria-label={submenu === 'skills' ? t('composer.plusSkills') : t('composer.plusMcp')}
+					aria-label={
+						submenu === 'skills'
+							? t('composer.plusSkills')
+							: submenu === 'knowledge'
+								? t('composer.plusKnowledge')
+								: t('composer.plusMcp')
+					}
 				>
-					{submenu === 'skills' ? (
+					{submenu === 'knowledge' ? (
+						<>
+							<div className="ref-plus-submenu-head">
+								<div className="ref-plus-submenu-title">{t('composer.plusKnowledge')}</div>
+								<div className="ref-plus-submenu-note">{t('composer.plusKnowledgeHint')}</div>
+							</div>
+							<div className="ref-plus-submenu-list">
+								{knowledgeBases.length > 0 ? (
+									knowledgeBases.map((base) => {
+										const checked = selectedKnowledgeBaseIds.includes(base.id);
+										return (
+											<div key={base.id} className="ref-plus-mcp-item">
+												<div className="ref-plus-mcp-item-copy">
+													<div className="ref-plus-mcp-item-top">
+														<span className="ref-plus-submenu-item-title">{base.name}</span>
+														<span className="ref-plus-submenu-item-chip">#{base.id}</span>
+													</div>
+													{base.description ? (
+														<div className="ref-plus-submenu-item-desc">{base.description}</div>
+													) : null}
+												</div>
+												<label className="ref-plus-switch">
+													<input
+														type="checkbox"
+														checked={checked}
+														onChange={() => onToggleKnowledgeBase?.(base.id)}
+													/>
+													<span className="ref-plus-switch-track">
+														<span className="ref-plus-switch-thumb" />
+													</span>
+												</label>
+											</div>
+										);
+									})
+								) : (
+									<div className="ref-plus-submenu-empty">{t('composer.plusKnowledgeEmpty')}</div>
+								)}
+							</div>
+						</>
+					) : submenu === 'skills' ? (
 						<>
 							<div className="ref-plus-submenu-head">
 								<div className="ref-plus-submenu-title">{t('composer.plusSkills')}</div>

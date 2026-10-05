@@ -2,21 +2,21 @@
 
 exports[`runtimeBaseline 工具 description 快照 内置工具数量与快照稳定 1`] = `
 [
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
-  "unknown",
+  "web__search",
+  "web__fetch",
+  "kb__list",
+  "askUserQuestion",
+  "memory__save",
+  "memory__search",
+  "memory__list",
+  "memory__delete",
+  "kb__search",
+  "kb__grep",
+  "kb__read",
+  "kb__manage",
+  "kb__tree",
+  "generate_image",
+  "read_file",
 ]
 `;
 

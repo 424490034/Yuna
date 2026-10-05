@@ -66,6 +66,15 @@ import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
 } from '../../core/tools/builtins/WebSearchTool';
+import {
+  createKbListToolEntry,
+  createKbTreeToolEntry,
+} from '../../core/tools/builtins/KnowledgeListTool';
+import {
+  createKbSearchToolEntry,
+  createKbGrepToolEntry,
+} from '../../core/tools/builtins/KnowledgeSearchTool';
+import { createKbReadToolEntry } from '../../core/tools/builtins/KnowledgeReadTool';
 import { buildToolName } from '../../core/tools/mcp/mcpTools';
 import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantMcpTools';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
@@ -114,6 +123,7 @@ import {
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
 import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
@@ -2679,6 +2689,35 @@ function renderWritableRootsHint(writableExtraRoots?: string[]): string {
   );
 }
 
+/**
+ * IDE 知识库只读工具集（进程内单例，惰性构建）
+ *
+ * 这五个工具的定义与闭包均无轮次状态（知识库 ID 由模型在调用参数中给出），
+ * 故只需构建一次；每轮 buildIdeToolSet 复用同一份定义，
+ * 避免重复走 catalogToolDesc 的目录解析与 Electron 资源定位。
+ */
+let ideKnowledgeBaseToolSetCache: Record<string, unknown> | null = null;
+
+/** 获取 IDE 知识库只读工具集（首次调用构建，后续复用） */
+function getIdeKnowledgeBaseToolSet(): Record<string, unknown> {
+  if (ideKnowledgeBaseToolSetCache) {
+    return ideKnowledgeBaseToolSetCache;
+  }
+  const entries = [
+    createKbListToolEntry(),
+    createKbTreeToolEntry(),
+    createKbSearchToolEntry(),
+    createKbGrepToolEntry(),
+    createKbReadToolEntry(),
+  ];
+  const toolSet: Record<string, unknown> = {};
+  for (const entry of entries) {
+    toolSet[entry.name] = entry.tool;
+  }
+  ideKnowledgeBaseToolSetCache = toolSet;
+  return toolSet;
+}
+
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
 export async function buildIdeToolSet(
   workspaceRoot?: string,
@@ -2714,6 +2753,11 @@ export async function buildIdeToolSet(
     [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
     [createWebFetchToolEntry().name]: createWebFetchToolEntry().tool,
   };
+  // info 知识库只读工具直挂：kb__list / kb__search / kb__read / kb__tree / kb__grep
+  // info 不走 MCP 通路的原因：① MCP 工具数超阈值会被 deferredMcpTools 全部剥离，需先 tool_search 发现；
+  // info ② kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；③ 免受 IDE 级 MCP 禁用开关影响。
+  // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
+  Object.assign(set, getIdeKnowledgeBaseToolSet());
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     set['memory_read'] = aiTool({
@@ -7453,6 +7497,42 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
   );
 }
 
+/**
+ * 构建已选知识库上下文段（注入 system 提示）
+ *
+ * 作用：模型无需先调 kb__list 反查 ID 即可直接调用 kb__search / kb__read；
+ * 单个知识库查询失败不影响整体，全部查不到时零注入。
+ * @param knowledgeBaseIds 渲染层选中的知识库 id 列表
+ */
+async function buildKnowledgeBaseSection(
+  knowledgeBaseIds?: number[],
+): Promise<string> {
+  if (!knowledgeBaseIds || knowledgeBaseIds.length === 0) {
+    return '';
+  }
+  const lines: string[] = [];
+  for (const id of knowledgeBaseIds) {
+    try {
+      const base = await AIKnowledgeStore.getKnowledgeDetail(id);
+      if (base) {
+        const desc = base.description?.trim();
+        lines.push(`- ${base.name}（ID: ${id}${desc ? `，${desc}` : ''}）`);
+      }
+    } catch {
+      // info 单个知识库查询失败不影响整体
+    }
+  }
+  if (lines.length === 0) {
+    return '';
+  }
+  return (
+    '【已选知识库】\n' +
+    `${lines.join('\n')}\n` +
+    '需要这些知识库的资料时，直接用上述 ID 调用 kb__search 做语义检索；' +
+    '拿到 itemId 后用 kb__read 分页读取正文，用 kb__tree 查看目录组织结构。'
+  );
+}
+
 async function buildIdeSystemPrompt(
   threadId: string,
   workspaceRoot?: string,
@@ -7461,6 +7541,7 @@ async function buildIdeSystemPrompt(
   mode?: IdeComposerMode,
   creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
   referenceRoots?: string[],
+  knowledgeBaseIds?: number[],
 ): Promise<string> {
   const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
@@ -7584,6 +7665,11 @@ async function buildIdeSystemPrompt(
     if (snapshot.memoryBlock) {
       sections.push(snapshot.memoryBlock);
     }
+  }
+  // info 已选知识库段：用户在本轮显式选中的知识库及其 ID（未选中时零注入）
+  const knowledgeBaseSection = await buildKnowledgeBaseSection(knowledgeBaseIds);
+  if (knowledgeBaseSection) {
+    sections.push(knowledgeBaseSection);
   }
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
@@ -8203,6 +8289,11 @@ export interface IdeChatTurnOptions {
     scope?: 'user' | 'project';
     globPattern?: string;
   };
+  /**
+   * 本轮用户显式选中的知识库 id（渲染层 composer 知识库选择器透传）
+   * 存在时将知识库名称与 ID 注入 system 上下文，模型可直接调用 kb__search / kb__read
+   */
+  knowledgeBaseIds?: number[];
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -9434,6 +9525,7 @@ export async function runIdeChatTurn(
         options.mode,
         options.creatorDetail,
         options.referenceRoots,
+        options.knowledgeBaseIds,
       ),
     );
     // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：

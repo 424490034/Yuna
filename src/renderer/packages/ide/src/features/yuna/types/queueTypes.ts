@@ -21,6 +21,8 @@ export interface IdeChatQueueItem {
 	modelId?: string;
 	/** 计划执行载荷 */
 	planExecute?: unknown;
+	/** 入队时选中的知识库 id（主进程出队派发时随轮透传） */
+	knowledgeBaseIds?: number[];
 }
 
 /** queue:enqueue 载荷（渲染层 → 主进程） */
@@ -37,6 +39,8 @@ export type IdeChatQueueEnqueuePayload = {
 	modelId?: string;
 	/** 计划执行载荷 */
 	planExecute?: unknown;
+	/** 本轮选中的知识库 id */
+	knowledgeBaseIds?: number[];
 };
 
 /** queue:reorder 载荷：按 orderedIds 重排同集合条目 */

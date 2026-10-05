@@ -1295,6 +1295,9 @@ export const messagesZhCN: Record<string, string> = {
   'composer.plusMcpHint': '查看当前 MCP 服务状态，并可直接启用或停用。',
   'composer.plusMcpEmpty': '当前没有配置 MCP 服务。',
   'composer.plusOpenMcpSettings': '打开 MCP 设置',
+  'composer.plusKnowledge': '知识库',
+  'composer.plusKnowledgeHint': '选择本轮对话可检索的知识库，模型会按 ID 直接检索其内容。',
+  'composer.plusKnowledgeEmpty': '当前没有可用知识库，请先在设置中创建并完成索引。',
 
   // model picker
   'modelPicker.auto': '自动',

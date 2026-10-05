@@ -14,6 +14,7 @@ import Store from 'electron-store';
 import { generateText, streamText, stepCountIs, type ToolSet } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
+import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import { createLanguageModel } from '../../core/modelFactory';
 import {
   resolveIdeModelRuntimeConfig,
@@ -128,6 +129,8 @@ export interface IdeTeamSessionRecord {
   clarifiedUserRequest?: string;
   /** 线程对话历史文本块（规划/重规划上下文；调用方渲染后传入） */
   threadHistoryText?: string;
+  /** 用户本轮选中的知识库 id（渲染为知识库上下文段注入专家/规划 packet） */
+  knowledgeBaseIds?: number[];
   /** 预检结论（提案载荷附带；纯 discuss 计划跳过预检时无值） */
   preflightVerdict?: 'ok' | 'needs_clarification';
   /** 预检摘要（提案载荷附带） */
@@ -372,6 +375,41 @@ function clampTeamPacketText(
     return normalized;
   }
   return `${normalized.slice(0, Math.max(0, maxChars - 32)).trimEnd()}\n\n[truncated for team context]`;
+}
+
+/**
+ * 构建已选知识库上下文段（团队 packet 注入）
+ *
+ * 供 lead 与专家直接按 ID 调 kb__search，无需先 kb__list 反查；
+ * 单库查询失败或全部查不到时零注入。
+ * @param knowledgeBaseIds 用户本轮选中的知识库 id 列表
+ */
+async function buildTeamKnowledgeBaseSection(
+  knowledgeBaseIds: number[] | undefined,
+): Promise<string> {
+  if (!knowledgeBaseIds || knowledgeBaseIds.length === 0) {
+    return '';
+  }
+  const lines: string[] = [];
+  for (const id of knowledgeBaseIds) {
+    try {
+      const base = await AIKnowledgeStore.getKnowledgeDetail(id);
+      if (base) {
+        const desc = base.description?.trim();
+        lines.push(`- ${base.name}（ID: ${id}${desc ? `，${desc}` : ''}）`);
+      }
+    } catch {
+      // info 单个知识库查询失败不影响整体
+    }
+  }
+  if (lines.length === 0) {
+    return '';
+  }
+  return (
+    `【已选知识库】\n${lines.join('\n')}\n` +
+    '需要这些知识库的资料时，直接用上述 ID 调用 kb__search 做语义检索；' +
+    '拿到 itemId 后用 kb__read 分页读取正文。\n\n'
+  );
 }
 
 /** 依赖 handoff 段：上游任务输出作为权威输入 */
@@ -2177,6 +2215,7 @@ async function runLeadRevision(
     lead,
     buildLeadPlanSystem(ctx.settings.experts ?? []),
     `${historySection}` +
+      `${await buildTeamKnowledgeBaseSection(ctx.record.knowledgeBaseIds)}` +
       `【原始用户请求】\n${clampTeamPacketText(ctx.record.clarifiedUserRequest ?? ctx.record.originalUserRequest)}\n\n` +
       `【原计划】\n${ctx.record.planSummary}\n\n【当前任务】\n${currentTasks}\n\n` +
       completedSection +
@@ -2951,7 +2990,9 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     ? `【线程对话历史】\n${clampTeamPacketText(ctx.record.threadHistoryText.trim(), 20_000)}\n\n`
     : '';
   const planPromptBase =
-    `${historySection}【用户需求】\n${ctx.record.originalUserRequest}\n\n【可用专家】\n` +
+    `${historySection}` +
+    `${await buildTeamKnowledgeBaseSection(ctx.record.knowledgeBaseIds)}` +
+    `【用户需求】\n${ctx.record.originalUserRequest}\n\n【可用专家】\n` +
     (ctx.settings.experts ?? [])
       .filter((e) => e.enabled !== false)
       .map((e) => `- id=${e.id} name=${e.name} role=${e.roleType}`)
@@ -3243,6 +3284,8 @@ export function startTeamTurn(input: {
   streamNonce?: number;
   /** 线程对话历史文本块（规划上下文；调用方从聊天存储渲染） */
   threadHistoryText?: string;
+  /** 用户本轮选中的知识库 id（注入专家/规划 packet，供 kb__search 直接寻址） */
+  knowledgeBaseIds?: number[];
   /** 轮次收尾回调（assistant 消息落库 + done 事件） */
   onFinish: (finalText: string) => void;
 }): { ok: boolean; error?: string } {
@@ -3261,6 +3304,9 @@ export function startTeamTurn(input: {
     originalUserRequest: input.text,
     ...(input.threadHistoryText?.trim()
       ? { threadHistoryText: input.threadHistoryText }
+      : {}),
+    ...(input.knowledgeBaseIds?.length
+      ? { knowledgeBaseIds: input.knowledgeBaseIds }
       : {}),
     planSummary: '',
     leaderMessage: '',

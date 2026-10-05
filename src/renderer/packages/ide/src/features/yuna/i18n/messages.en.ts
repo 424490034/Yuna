@@ -1324,6 +1324,9 @@ export const messagesEn: Record<string, string> = {
   'composer.plusMcpHint': 'Inspect MCP server status here and toggle servers on or off directly.',
   'composer.plusMcpEmpty': 'No MCP servers are configured yet.',
   'composer.plusOpenMcpSettings': 'Open MCP Settings',
+  'composer.plusKnowledge': 'Knowledge base',
+  'composer.plusKnowledgeHint': 'Pick knowledge bases this turn can search; the model queries them directly by ID.',
+  'composer.plusKnowledgeEmpty': 'No knowledge base available yet. Create and index one in Settings first.',
 
   'modelPicker.auto': 'Auto',
   'modelPicker.autoDesc': 'Uses the first enabled model with a request name, in list order.',

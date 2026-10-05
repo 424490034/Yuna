@@ -92,10 +92,12 @@ describe('buildIdeToolSet — list_dir / send_input 运行时行为', () => {
   let workspaceRoot: string;
   let set: Record<string, unknown>;
 
+  // info 该 hook 走真实 fs I/O 并装配完整工具集（含知识库只读工具集初始化），
+  // info 全量并行跑时耗时逼近 jest 默认 5s hook 上限，故显式放宽
   beforeAll(async () => {
     workspaceRoot = makeFixtureWorkspace();
     set = (await buildIdeToolSet(workspaceRoot, 'thread-test')) as Record<string, unknown>;
-  });
+  }, 30_000);
 
   afterAll(() => {
     rmSync(workspaceRoot, { recursive: true, force: true });

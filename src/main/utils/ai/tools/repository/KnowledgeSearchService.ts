@@ -8,6 +8,7 @@ import type { KnowledgeSearchScoreKind } from '../../../nodeServer/types/ai/know
 import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
 import { BM25 } from './BM25';
 import { knowledgeRerankService } from './KnowledgeRerankService';
+import { mmrRerank } from './knowledgeMmr';
 import { aiLogger } from '../../../logger';
 import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 
@@ -432,7 +433,18 @@ class KnowledgeSearchServiceClass implements ILifecycle {
       return true;
     });
 
-    return visibleResults.map((r, index) => {
+    // info MMR 多样性重排：单维相关性排序易被同文档相邻分块占满 topK，
+    // info 此处仅重排可见结果并截断到 topK，不改分值语义（scoreKind 保持原判定）
+    const diversified = mmrRerank(
+      visibleResults.map((r) => ({
+        result: r,
+        content: r.chunk.content,
+        score: r.similarity || r.keywordScore,
+      })),
+      topK,
+    ).map((entry) => entry.result);
+
+    return diversified.map((r, index) => {
       const item = r.item || itemMap.get(r.chunk.itemId);
       return {
         chunkId: r.chunk.id,

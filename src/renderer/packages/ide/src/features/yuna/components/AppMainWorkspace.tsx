@@ -238,6 +238,7 @@ import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
+import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
@@ -1070,6 +1071,8 @@ function AppMainWorkspaceInner() {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   /** Plus 附加菜单是否展开 */
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  /** Composer 知识库多选状态（+ 菜单展开时拉列表；已选 id 随 chat:send 透传注入 system 上下文） */
+  const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
   /** 自动更新状态 */
   const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus | null>(
     null,
@@ -1217,6 +1220,7 @@ function AppMainWorkspaceInner() {
     // info 会话级模型覆盖透传：内层发送解析链与外层同源，会话选择的模型不再被全局默认屏蔽
     currentThreadModelId,
     composerMode,
+    selectedKnowledgeBaseIds: composerKnowledgeBases.selectedIds,
     teamSettings,
     modelEntries,
     resendFromUserIndex,
@@ -8370,6 +8374,9 @@ function AppMainWorkspaceInner() {
             composerPlusMcpServers={composerPlusMcpServers}
             onComposerToggleMcpServer={toggleComposerMcpServerEnabled}
             handleOpenSettingsTools={handleOpenSettingsTools}
+            composerKnowledgeBases={composerKnowledgeBases.bases}
+            selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
+            onToggleKnowledgeBase={composerKnowledgeBases.toggle}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}

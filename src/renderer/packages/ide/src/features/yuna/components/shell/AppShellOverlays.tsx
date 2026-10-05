@@ -17,6 +17,7 @@ import {
 	type ComposerMode,
 	type ComposerPlusMcpItem,
 	type ComposerPlusSkillItem,
+	type ComposerPlusKnowledgeBaseItem,
 } from '../menus/ComposerPlusMenu';
 import { ComposerSlashMenu } from '../menus/ComposerSlashMenu';
 import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
@@ -149,6 +150,10 @@ export type AppShellOverlaysProps = {
 	composerPlusMcpServers: ComposerPlusMcpItem[];
 	onComposerToggleMcpServer: (id: string, nextEnabled: boolean) => Promise<void> | void;
 	handleOpenSettingsTools: () => void;
+	/** Composer 知识库多选：可选列表 / 已选 id / 切换回调 */
+	composerKnowledgeBases: ComposerPlusKnowledgeBaseItem[];
+	selectedKnowledgeBaseIds: number[];
+	onToggleKnowledgeBase: (id: number) => void;
 	composerGitBranchAnchorRef: RefObject<HTMLElement | null>;
 	showTransientToast: (ok: boolean, text: string, durationMs?: number) => void;
 	modelPickerOpen: boolean;
@@ -259,6 +264,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	composerPlusMcpServers,
 	onComposerToggleMcpServer,
 	handleOpenSettingsTools,
+	composerKnowledgeBases,
+	selectedKnowledgeBaseIds,
+	onToggleKnowledgeBase,
 	composerGitBranchAnchorRef,
 	showTransientToast,
 	modelPickerOpen,
@@ -477,6 +485,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				mcpServers={composerPlusMcpServers}
 				onToggleMcpServer={onComposerToggleMcpServer}
 				onOpenMcpSettings={handleOpenSettingsTools}
+				knowledgeBases={composerKnowledgeBases}
+				selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
+				onToggleKnowledgeBase={onToggleKnowledgeBase}
 			/>
 
 			<GitBranchPickerOverlaySection

@@ -382,6 +382,8 @@ export type ChatSendPayload = {
 	ruleCreator?: ChatRuleCreatorPayload;
 	subagentCreator?: ChatSubagentCreatorPayload;
 	planExecute?: ChatPlanExecutePayload;
+	/** 本轮选中的知识库 id（主进程注入 system 上下文，模型直接按 ID 调 kb__search） */
+	knowledgeBaseIds?: number[];
 	/** 与 beginStream 同步递增，防止快速连发时前一轮迟到的 done 清空新一轮流 */
 	streamNonce?: number;
 };

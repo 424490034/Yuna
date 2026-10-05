@@ -62,11 +62,16 @@ describe('runtimeBaseline 工具 description 快照', () => {
       createReadFileToolEntry,
     ];
     for (const factory of factories) {
-      const entry = factory() as { tool?: { name?: string; description?: string } };
-      const tool = entry.tool ?? (entry as unknown as { name?: string; description?: string });
+      const entry = factory() as {
+        name?: string;
+        description?: string;
+        tool?: { description?: string };
+      };
+      // info 工具名取 ToolEntry.name（aiTool() 返回值不含 name 字段，早前误取 tool.name
+      // 导致快照整列unknown、名称基线形同虚设）；description 取 aiTool 内实际发给模型的值
       entries.push({
-        name: String(tool.name ?? 'unknown'),
-        description: String(tool.description ?? ''),
+        name: String(entry.name ?? ''),
+        description: String(entry.tool?.description ?? entry.description ?? ''),
       });
     }
   });
@@ -75,6 +80,25 @@ describe('runtimeBaseline 工具 description 快照', () => {
     expect(entries.length).toBeGreaterThanOrEqual(14);
     expect(entries.map((e) => e.name)).toMatchSnapshot();
     expect(entries.map((e) => e.description)).toMatchSnapshot();
+  });
+
+  it('工具名非空且唯一（快照名称列退化为 unknown 时无声通过，此处显式兜底）', () => {
+    const names = entries.map((e) => e.name);
+    expect(names.every((name) => name.length > 0)).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.some((name) => name === 'unknown')).toBe(false);
+  });
+
+  it('知识库只读工具名称已固化（IDE 直挂工具集依赖这些名字）', () => {
+    expect(entries.map((e) => e.name)).toEqual(
+      expect.arrayContaining([
+        'kb__list',
+        'kb__tree',
+        'kb__search',
+        'kb__grep',
+        'kb__read',
+      ]),
+    );
   });
 });
 
