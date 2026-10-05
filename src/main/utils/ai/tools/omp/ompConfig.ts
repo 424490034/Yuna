@@ -12,10 +12,10 @@ interface AiToolsConfigSchema {
   aiToolsMode: AiToolsMode;
 }
 
-/** 独立配置文件（userData/ai-tools-config.json），默认 legacy */
+/** 独立配置文件（userData/ai-tools-config.json），默认 omp（五件套走 omp 上游契约；legacy 保留回退） */
 const store = new Store<AiToolsConfigSchema>({
   name: 'ai-tools-config',
-  defaults: { aiToolsMode: 'legacy' },
+  defaults: { aiToolsMode: 'omp' },
 });
 
 /** 从 env 解析模式覆盖（非法值忽略） */
@@ -24,9 +24,9 @@ function resolveModeFromEnv(): AiToolsMode | undefined {
   return raw === 'legacy' || raw === 'omp' ? raw : undefined;
 }
 
-/** 读取当前文件工具实现模式（env 覆盖优先；store 未写入时兜底 legacy） */
+/** 读取当前文件工具实现模式（env 覆盖优先；store 未写入时兜底 omp） */
 export function getAiToolsMode(): AiToolsMode {
-  return resolveModeFromEnv() ?? store.get('aiToolsMode') ?? 'legacy';
+  return resolveModeFromEnv() ?? store.get('aiToolsMode') ?? 'omp';
 }
 
 /** 设置文件工具实现模式（重启注册流程后生效） */

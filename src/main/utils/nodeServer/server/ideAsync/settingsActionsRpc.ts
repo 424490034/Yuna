@@ -428,6 +428,32 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true };
     }
 
+    // info omp 工具提示词同步：omp catalog 五件套 description → 提示词目录动态注册（幂等；广播刷新面板）
+    case 'promptCatalog:syncOmp': {
+      const { buildOmpPromptDefs } = await import(
+        '../../../aiRuntime/ide/prompts/ompPromptSyncCore'
+      );
+      const { registerDynamicPrompts, getBuiltinPrompt } = await import(
+        '../../../aiRuntime/ide/prompts/builtinPromptCatalog'
+      );
+      const { getOmpToolCatalogEntry } = await import(
+        '../../../ai/tools/omp/proxy/ompToolCatalog'
+      );
+      const defs = buildOmpPromptDefs({
+        read: getOmpToolCatalogEntry('read'),
+        write: getOmpToolCatalogEntry('write'),
+        edit: getOmpToolCatalogEntry('edit'),
+        grep: getOmpToolCatalogEntry('grep'),
+        glob: getOmpToolCatalogEntry('glob'),
+      });
+      registerDynamicPrompts(defs);
+      await notifyPromptCatalogChanged();
+      const keys = defs.map((d) => d.key);
+      const synced = keys.filter((k) => getBuiltinPrompt(k) !== null);
+      aiLogger.info(`[settings] promptCatalog:syncOmp 完成: count=${synced.length}/${keys.length}`);
+      return { ok: true, keys: synced, total: synced.length };
+    }
+
     // info agent 行为档位读取（persona 语气 / delegationBias 委派策略 / 自定义身份与人设）
     case 'settings:agentBehaviorGet': {
       return { ok: true, behavior: await readAgentBehaviorState() };

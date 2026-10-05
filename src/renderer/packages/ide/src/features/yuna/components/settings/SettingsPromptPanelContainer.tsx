@@ -111,6 +111,24 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 		[shell],
 	);
 
+	/** 同步 omp 工具提示词（omp catalog → 动态注册；成功后刷新列表） */
+	const syncOmp = useCallback(async (): Promise<{ ok: boolean; total?: number; error?: string }> => {
+		if (!shell) {
+			return { ok: false, error: 'no-shell' };
+		}
+		try {
+			const result = (await shell.invoke('promptCatalog:syncOmp', {})) as
+				| { ok?: boolean; total?: number; error?: string }
+				| undefined;
+			if (result?.ok) {
+				void loadList();
+			}
+			return { ok: result?.ok === true, total: result?.total, error: result?.error };
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	}, [shell, loadList]);
+
 	return (
 		<SettingsPromptPanel
 			items={items}
@@ -119,6 +137,7 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 			onReload={() => void loadList()}
 			onSaveOverride={saveOverride}
 			onClearOverride={clearOverride}
+			onSyncOmp={syncOmp}
 		/>
 	);
 }

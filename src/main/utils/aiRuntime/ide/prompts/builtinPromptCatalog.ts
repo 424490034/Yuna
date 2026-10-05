@@ -199,6 +199,8 @@ export function scanBuiltinPromptCatalog(): PromptCatalog {
 
 /** 内存注册表单例（boot 惰性扫描一次） */
 let registryCache: PromptCatalog | null = null;
+/** 动态注册条目（rescan 时与静态扫描结果合并，避免被覆盖丢失） */
+const dynamicPrompts = new Map<string, BuiltinPromptDef>();
 
 function registry(): PromptCatalog {
   if (!registryCache) {
@@ -208,10 +210,21 @@ function registry(): PromptCatalog {
   return registryCache as PromptCatalog;
 }
 
-/** 重新扫描（面板重试/资产热更新入口；返回最新注册表） */
+/** 重新扫描（面板重试/资产热更新入口；返回最新注册表；动态条目保留） */
 export function rescanBuiltinPromptCatalog(): PromptCatalog {
   registryCache = null;
-  return registry();
+  const catalog = registry();
+  if (dynamicPrompts.size > 0) {
+    const byKey = new Map(catalog.prompts.map((p) => [p.key, p]));
+    for (const [key, def] of dynamicPrompts) {
+      byKey.set(key, def);
+    }
+    registryCache = {
+      prompts: [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : 1)),
+      error: catalog.error,
+    };
+  }
+  return registryCache as PromptCatalog;
 }
 
 /** 列出全部内置提示词条目 */
@@ -225,6 +238,29 @@ export function listBuiltinPrompts(): BuiltinPromptSummary[] {
 /** 按 key 读取内置定义（不存在返回 null） */
 export function getBuiltinPrompt(key: string): BuiltinPromptDef | null {
   return registry().prompts.find((p) => p.key === key) ?? null;
+}
+
+/**
+ * 动态注册提示词条目（运行时来源，如 omp 工具目录同步）。
+ * 幂等：同 key 再次注册时整体替换（defaultText/version 以最新为准）。
+ * 动态条目与静态扫描共存：rescan 只重扫静态目录并保留动态条目。
+ */
+export function registerDynamicPrompts(defs: BuiltinPromptDef[]): void {
+  if (defs.length === 0) {
+    return;
+  }
+  for (const def of defs) {
+    dynamicPrompts.set(def.key, def);
+  }
+  const catalog = registry();
+  const byKey = new Map(catalog.prompts.map((p) => [p.key, p]));
+  for (const [key, def] of dynamicPrompts) {
+    byKey.set(key, def);
+  }
+  registryCache = {
+    prompts: [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : 1)),
+    error: catalog.error,
+  };
 }
 
 /**

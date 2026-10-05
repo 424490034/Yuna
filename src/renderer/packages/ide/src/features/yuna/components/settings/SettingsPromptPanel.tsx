@@ -26,6 +26,8 @@ type Props = {
 	onReload: () => void;
 	onSaveOverride: (key: string, text: string) => Promise<{ ok: boolean; error?: string }>;
 	onClearOverride: (key: string) => Promise<{ ok: boolean; error?: string }>;
+	/** 同步 omp 工具提示词（omp catalog → 动态注册进目录） */
+	onSyncOmp: () => Promise<{ ok: boolean; total?: number; error?: string }>;
 };
 
 /** 覆盖文本单条上限（与主进程 PROMPT_OVERRIDE_MAX_CHARS 一致） */
@@ -62,12 +64,31 @@ function itemClass(item: PromptCatalogItem, selectedKey: string | null): string 
 	return `${base}${selected}${overridden}${readonly}`;
 }
 
-export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOverride, onClearOverride }: Props) {
+export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOverride, onClearOverride, onSyncOmp }: Props) {
 	const { t } = useI18n();
 	const [selectedKey, setSelectedKey] = useState<string | null>(null);
 	const [draftText, setDraftText] = useState<string | null>(null);
 	const [draftDirty, setDraftDirty] = useState(false);
 	const [saving, setSaving] = useState(false);
+	// omp 提示词同步进行中（按钮 loading 强制，防重复点击）
+	const [syncingOmp, setSyncingOmp] = useState(false);
+	// omp 同步结果提示（成功条数 / 错误码；null = 无提示）
+	const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+	/** 触发 omp 工具提示词同步（loading 期间禁用按钮；结果经 notice 呈现） */
+	const handleSyncOmp = useCallback(async () => {
+		if (syncingOmp) {
+			return;
+		}
+		setSyncingOmp(true);
+		setSyncNotice(null);
+		try {
+			const result = await onSyncOmp();
+			setSyncNotice(result.ok ? t('settings.prompt.syncOmpDone', { count: String(result.total ?? 0) }) : t('settings.prompt.syncOmpFailed', { error: result.error ?? '' }));
+		} finally {
+			setSyncingOmp(false);
+		}
+	}, [syncingOmp, onSyncOmp, t]);
 
 	/** 当前选中条目（未选择时默认取首项） */
 	const selected = useMemo(
@@ -150,7 +171,17 @@ export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOve
 
 	return (
 		<PanelRoot>
-			<p className="ref-settings-lead">{t('settings.prompt.lead')}</p>
+			<div className="ref-prompt-lead-row">
+				<p className="ref-settings-lead">{t('settings.prompt.lead')}</p>
+				<div className="ref-prompt-lead-actions">
+					<Button className="ref-prompt-btn" loading={syncingOmp} onClick={() => void handleSyncOmp()}>
+						{t('settings.prompt.syncOmp')}
+					</Button>
+				</div>
+			</div>
+			{syncNotice ? (
+				<p className="ref-prompt-sync-notice" role="status">{syncNotice}</p>
+			) : null}
 			{loading && items.length === 0 ? (
 				<p className="ref-settings-lead">{t('settings.prompt.loading')}</p>
 			) : items.length === 0 && !error ? (

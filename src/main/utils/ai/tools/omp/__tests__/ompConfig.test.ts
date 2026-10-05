@@ -1,4 +1,4 @@
-// info ompConfig 单测：模式解析（env 覆盖优先 / electron-store 持久值 / 默认 legacy）
+// info ompConfig 单测：模式解析（env 覆盖优先 / electron-store 持久值 / 默认 omp）
 // info electron-store 经 jest moduleNameMapper 走 mock（内存 Map）
 
 import { getAiToolsMode, setAiToolsMode } from '../ompConfig';
@@ -15,15 +15,15 @@ describe('ompConfig', () => {
     delete process.env[ENV_KEY];
   });
 
-  it('未设置任何值时默认 legacy', () => {
-    expect(getAiToolsMode()).toBe('legacy');
+  it('未设置任何值时默认 omp', () => {
+    expect(getAiToolsMode()).toBe('omp');
   });
 
   it('setAiToolsMode 写入 store 后可读回', () => {
-    setAiToolsMode('omp');
-    expect(getAiToolsMode()).toBe('omp');
     setAiToolsMode('legacy');
     expect(getAiToolsMode()).toBe('legacy');
+    setAiToolsMode('omp');
+    expect(getAiToolsMode()).toBe('omp');
   });
 
   it('合法 env 值覆盖 store 持久值', () => {
