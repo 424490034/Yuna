@@ -11,7 +11,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { decodeTextBuffer, encodeTextBuffer } from '../../../aiRuntime/core/textEncoding';
-import { runRgSearch, type RgSearchParams, DEFAULT_MAX_FILE_SIZE } from './searchRgCore';
+import { runRgSearch, runRgSearchStreaming, type RgSearchParams, DEFAULT_MAX_FILE_SIZE } from './searchRgCore';
 import { buildReplacer, isPathInsideRoot, resolveDirUnderRoot } from './contentSearchCore';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 import { readIdeRootForWindow, readWindowRootEntry, buildFoldersForWindowEntry } from './workspaceWindowRoots';
@@ -88,6 +88,166 @@ function argAt(args: unknown[] | undefined, index: number): unknown {
 	return Array.isArray(args) ? args[index] : undefined;
 }
 
+/** SSE 流式搜索事件：单文件首条命中（新建分组） */
+export interface SearchStreamFileStartEvent {
+	type: 'file-start';
+	rootKey: string;
+	rel: string;
+	fileName: string;
+}
+
+/** SSE 流式搜索事件：单条命中追加（含同文件多条） */
+export interface SearchStreamMatchEvent {
+	type: 'match';
+	rootKey: string;
+	rel: string;
+	fileName: string;
+	match: ContentSearchFileGroup['matches'][number];
+}
+
+/** SSE 流式搜索事件：某根搜索完成（根级进度） */
+export interface SearchStreamRootDoneEvent {
+	type: 'root-done';
+	rootKey: string;
+}
+
+/** SSE 流式搜索事件：全部完成（终态） */
+export interface SearchStreamDoneEvent {
+	type: 'done';
+	total: number;
+	truncated: boolean;
+}
+
+/** SSE 流式搜索事件：根级或通道级失败 */
+export interface SearchStreamErrorEvent {
+	type: 'error';
+	rootKey: string;
+	message: string;
+}
+
+/** SSE 流式搜索事件联合 */
+export type SearchStreamEvent =
+	| SearchStreamFileStartEvent
+	| SearchStreamMatchEvent
+	| SearchStreamRootDoneEvent
+	| SearchStreamDoneEvent
+	| SearchStreamErrorEvent;
+
+/** SSE 事件序列化（`event:` 行承载类型，`data:` 行承载 JSON 载荷） */
+function formatSseEvent(event: SearchStreamEvent): string {
+	return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+/** rg 单条命中 → 渲染层匹配结构（col 取首区间起点；区间浅拷贝） */
+function toContentMatch(m: import('./searchRgCore').RgSearchMatch): ContentSearchFileGroup['matches'][number] {
+	return {
+		line: m.line,
+		endLine: m.endLine,
+		col: m.ranges[0]?.start ?? 0,
+		preview: m.preview,
+		ranges: m.ranges.map((r) => ({ start: r.start, end: r.end })),
+		isContext: m.isContext,
+	};
+}
+
+/**
+ * 组装单根 rg 搜索参数（聚合与流式两条路径共享）。
+ * 目录范围解析失败（绝对路径/'..' 穿越）返回 null（该根跳过，不 spawn rg）。
+ */
+function buildRootRgParams(
+	opts: ContentSearchOptions,
+	root: { rootKey: string; absPath: string },
+): RgSearchParams | null {
+	const dir =
+		opts.dirScope && opts.dirScope.dirRel
+			? resolveDirUnderRoot(root.absPath, opts.dirScope.dirRel)
+			: root.absPath;
+	// 目录范围守卫：绝对路径/'..' 穿越解析失败时跳过该根（不 spawn rg）
+	if (dir === null) {
+		return null;
+	}
+	return {
+		directory: dir,
+		query: opts.query,
+		isRegex: opts.isRegex,
+		matchCase: opts.matchCase,
+		wholeWord: opts.wholeWord,
+		include: opts.include,
+		// info 排除来源分两类，随「使用排除设置和忽略文件」开关一起生效：
+		// - 面板输入的 exclude（本次搜索）
+		// - search.exclude / files.exclude 设置项 + 各自的默认排除
+		exclude: opts.respectGitIgnore
+			? mergeExcludePatterns(opts.exclude, opts.searchExclude, DEFAULT_SEARCH_EXCLUDE, opts.filesExclude, DEFAULT_FILES_EXCLUDE)
+			: (opts.exclude ?? []),
+		respectGitIgnore: opts.respectGitIgnore,
+		respectGlobalIgnore: opts.respectGlobalIgnore,
+		respectParentIgnore: opts.respectParentIgnore,
+		followSymlinks: opts.followSymlinks,
+		smartCase: opts.smartCase,
+		encoding: opts.encoding,
+		contextLines: opts.contextLines,
+		maxFileSize: opts.maxFileSize,
+		maxResults: opts.maxResults,
+	};
+}
+
+/** 聚合搜索（非流式回退路径复用）：与 contentSearch action 同语义 */
+async function handleAggregateSearch(
+	yunaWinId: string,
+	opts: ContentSearchOptions,
+): Promise<IdeContentSearchResp> {
+	if (!opts.query) {
+		return { ok: true, groups: [], total: 0, truncated: false, errors: [] };
+	}
+	const roots = resolveSearchRoots(yunaWinId, opts.rootKeys).filter((r) =>
+		opts.dirScope && opts.dirScope.rootKey ? r.rootKey === opts.dirScope?.rootKey : true,
+	);
+	const groups: ContentSearchFileGroup[] = [];
+	const errors: Array<{ rootKey: string; message: string }> = [];
+	if (roots.length === 0) {
+		errors.push({ rootKey: '', message: 'no-searchable-root' });
+		return { ok: true, groups: [], total: 0, truncated: false, errors };
+	}
+	let total = 0;
+	let truncated = false;
+	await Promise.all(
+		roots.map(async (root) => {
+			const params = buildRootRgParams(opts, root);
+			if (params === null) {
+				return;
+			}
+			const r = await runRgSearch(params);
+			if (r.error) {
+				errors.push({ rootKey: root.rootKey, message: r.error });
+				return;
+			}
+			if (r.truncated) {
+				truncated = true;
+			}
+			const byFile = new Map<string, ContentSearchFileGroup>();
+			for (const m of r.matches) {
+				const rel = path.relative(root.absPath, m.filePath).replace(/\\/g, '/');
+				if (rel.startsWith('..')) {
+					continue;
+				}
+				let group = byFile.get(m.filePath);
+				if (!group) {
+					group = { rootKey: root.rootKey, rel, fileName: path.basename(m.filePath), matches: [] };
+					byFile.set(m.filePath, group);
+				}
+				group.matches.push(toContentMatch(m));
+				if (!m.isContext) {
+					total += Math.max(1, m.ranges.length);
+				}
+			}
+			for (const group of byFile.values()) {
+				groups.push(group);
+			}
+		}),
+	);
+	return { ok: true, groups, total, truncated, errors };
+}
+
 /** 宽松收窄为记录对象 */
 function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -136,8 +296,8 @@ function resolveSearchRoots(yunaWinId: string, rootKeys?: string[]): Array<{ roo
 	return all.filter((f) => rootKeys.includes(f.rootKey));
 }
 
-/** /ide/content-search/rpc 入口 */
-export default async function (props: Props): Promise<IdeContentSearchResp> {
+/** /ide/content-search/rpc 入口（SSE 流式 action 直接写 res，返回 void） */
+export default async function (props: Props): Promise<IdeContentSearchResp | void> {
 	const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
 	const action = typeof body.action === 'string' ? body.action : '';
 	const args = Array.isArray(body.args) ? body.args : [];
@@ -150,100 +310,102 @@ export default async function (props: Props): Promise<IdeContentSearchResp> {
 
 	if (action === 'contentSearch') {
 		const opts = buildOptions(payload);
+		return handleAggregateSearch(yunaWinId, opts);
+	}
+
+	// info 流式搜索：SSE 增量回传（file-start/match/root-done/done/error），
+	// info 命中先到先推；客户端断开（新搜索/关面板）经 res close → AbortController kill rg
+	if (action === 'contentSearchStream') {
+		const opts = buildOptions(payload);
+		const res = props.responseBody as unknown as import('http').ServerResponse;
+		// info 非 SSE 可用环境（异常注册路径）回退聚合 JSON，保证功能不中断
+		if (!res || typeof (res as { writeHead?: unknown }).writeHead !== 'function') {
+			return handleAggregateSearch(yunaWinId, opts);
+		}
+		res.writeHead(200, {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache',
+			Connection: 'keep-alive',
+			'X-Accel-Buffering': 'no',
+		});
+		const abort = new AbortController();
+		res.on('close', () => abort.abort());
+		const writeEvent = (event: SearchStreamEvent): void => {
+			if (!res.writableEnded) {
+				res.write(formatSseEvent(event));
+			}
+		};
 		if (!opts.query) {
-			return { ok: true, groups: [], total: 0, truncated: false, errors: [] };
+			writeEvent({ type: 'done', total: 0, truncated: false });
+			res.end();
+			return;
 		}
 		const roots = resolveSearchRoots(yunaWinId, opts.rootKeys).filter((r) =>
 			opts.dirScope && opts.dirScope.rootKey ? r.rootKey === opts.dirScope?.rootKey : true,
 		);
-		const groups: ContentSearchFileGroup[] = [];
-		const errors: Array<{ rootKey: string; message: string }> = [];
-		// info 根集合为空（根已失联或目录范围指向不存在的根）必须回传，
-		// info 否则渲染层会把「没搜任何目录」误显为「无匹配结果」
 		if (roots.length === 0) {
-			errors.push({ rootKey: '', message: 'no-searchable-root' });
-			return { ok: true, groups: [], total: 0, truncated: false, errors };
+			writeEvent({ type: 'error', rootKey: '', message: 'no-searchable-root' });
+			writeEvent({ type: 'done', total: 0, truncated: false });
+			res.end();
+			return;
 		}
 		let total = 0;
 		let truncated = false;
 		await Promise.all(
 			roots.map(async (root) => {
-				const dir =
-					opts.dirScope && opts.dirScope.dirRel
-						? resolveDirUnderRoot(root.absPath, opts.dirScope.dirRel)
-						: root.absPath;
-				// 目录范围守卫：绝对路径/'..' 穿越解析失败时跳过该根（不 spawn rg）
-				if (dir === null) {
-					return;
-				}
-				const params: RgSearchParams = {
-					directory: dir,
-					query: opts.query,
-					isRegex: opts.isRegex,
-					matchCase: opts.matchCase,
-					wholeWord: opts.wholeWord,
-					include: opts.include,
-					// info 排除来源分两类，随「使用排除设置和忽略文件」开关一起生效：
-					// - 面板输入的 exclude（本次搜索）
-					// - search.exclude / files.exclude 设置项 + 各自的默认排除
-					exclude: opts.respectGitIgnore
-						? mergeExcludePatterns(opts.exclude, opts.searchExclude, DEFAULT_SEARCH_EXCLUDE, opts.filesExclude, DEFAULT_FILES_EXCLUDE)
-						: (opts.exclude ?? []),
-					respectGitIgnore: opts.respectGitIgnore,
-					respectGlobalIgnore: opts.respectGlobalIgnore,
-					respectParentIgnore: opts.respectParentIgnore,
-					followSymlinks: opts.followSymlinks,
-					smartCase: opts.smartCase,
-					encoding: opts.encoding,
-					contextLines: opts.contextLines,
-					maxFileSize: opts.maxFileSize,
-					maxResults: opts.maxResults,
-				};
-				const r = await runRgSearch(params);
-				if (r.error) {
-					// info 错误必须回传：静默丢弃会让整根结果消失且用户无感知
-					errors.push({ rootKey: root.rootKey, message: r.error });
-					return;
-				}
-				if (r.truncated) {
-					truncated = true;
-				}
-				// info rg 输出按文件相邻但不保证聚合：此处按 filePath 归并
-				const byFile = new Map<string, ContentSearchFileGroup>();
-				for (const m of r.matches) {
-					const rel = path.relative(root.absPath, m.filePath).replace(/\\/g, '/');
-					if (rel.startsWith('..')) {
-						continue;
+				try {
+					const params = buildRootRgParams(opts, root);
+					// 目录范围解析失败：跳过该根（与聚合路径守卫一致）
+					if (params === null) {
+						return;
 					}
-					let group = byFile.get(m.filePath);
-					if (!group) {
-						group = {
-							rootKey: root.rootKey,
-							rel,
-							fileName: path.basename(m.filePath),
-							matches: [],
-						};
-						byFile.set(m.filePath, group);
+					// info 同根命中按 filePath 归并：file-start 仅在分组首条时发出一次
+					const seenFiles = new Set<string>();
+					const r = await runRgSearchStreaming(
+						params,
+						(ev) => {
+							if (ev.type === 'match') {
+								const m = ev.match;
+								const rel = path.relative(root.absPath, m.filePath).replace(/\\/g, '/');
+								if (rel.startsWith('..')) {
+									return;
+								}
+								const isFirst = !seenFiles.has(m.filePath);
+								if (isFirst) {
+									seenFiles.add(m.filePath);
+									writeEvent({ type: 'file-start', rootKey: root.rootKey, rel, fileName: path.basename(m.filePath) });
+								}
+								const match = toContentMatch(m);
+								writeEvent({ type: 'match', rootKey: root.rootKey, rel, fileName: path.basename(m.filePath), match });
+								if (!m.isContext) {
+									total += Math.max(1, m.ranges.length);
+								}
+								return;
+							}
+							if (ev.type === 'error') {
+								writeEvent({ type: 'error', rootKey: root.rootKey, message: ev.message });
+								return;
+							}
+							// info rg 侧截断（maxResults 裁剪）随 done 事件回传：任一根截断即整体截断
+							if (ev.type === 'done' && ev.truncated) {
+								truncated = true;
+							}
+						},
+						abort.signal,
+					);
+					if (r.error) {
+						writeEvent({ type: 'error', rootKey: root.rootKey, message: r.error });
 					}
-					group.matches.push({
-						line: m.line,
-						endLine: m.endLine,
-						col: m.ranges[0]?.start ?? 0,
-						preview: m.preview,
-						ranges: m.ranges.map((r) => ({ start: r.start, end: r.end })),
-						isContext: m.isContext,
-					});
-					// info 命中计数按行内命中区间数（与 maxResults 口径一致），上下文行不计
-					if (!m.isContext) {
-						total += Math.max(1, m.ranges.length);
-					}
+				} catch (e) {
+					writeEvent({ type: 'error', rootKey: root.rootKey, message: e instanceof Error ? e.message : String(e) });
 				}
-				for (const group of byFile.values()) {
-					groups.push(group);
-				}
+				writeEvent({ type: 'root-done', rootKey: root.rootKey });
 			}),
 		);
-		return { ok: true, groups, total, truncated, errors };
+		// info done 前补一次 truncated 汇总（任一根截断即整体截断）
+		writeEvent({ type: 'done', total, truncated });
+		res.end();
+		return;
 	}
 
 	if (action === 'contentReplace') {

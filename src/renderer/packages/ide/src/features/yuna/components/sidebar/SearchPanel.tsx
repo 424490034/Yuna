@@ -601,18 +601,19 @@ export const SearchPanel = memo(function SearchPanel({
 								className="ref-search-summary"
 								title={t('search.summaryTitle', { count: String(summary.hitCount), files: String(summary.fileCount) })}
 							>
-								{t('search.resultsSummary', { count: String(summary.hitCount), files: String(summary.fileCount) })}
-								{truncated ? ` · ${t('search.truncatedHint')}` : ''}
-								{searching ? ` · ${t('search.searching')}` : ''}
+								{/* info 搜索进行中展示加载文案，避免与结果区 loading 卡片同时出现旧计数 */}
+								{searching
+									? t('search.searching')
+									: `${t('search.resultsSummary', { count: String(summary.hitCount), files: String(summary.fileCount) })}${truncated ? ` · ${t('search.truncatedHint')}` : ''}`}
 							</span>
 						)
 					) : null}
-					{replaceOpen && query.trim() && !regexInvalid && filteredGroups.length > 0 ? (
+					{replaceOpen && query.trim() && !regexInvalid && !searching && filteredGroups.length > 0 ? (
 						<button type="button" className="ref-search-replace-all" disabled={replaceBusy} onClick={handleReplaceAll}>
 							{t('search.replaceAll')}
 						</button>
 					) : null}
-					{query.trim() && !regexInvalid && filteredGroups.length > 0 ? (
+					{query.trim() && !regexInvalid && !searching && filteredGroups.length > 0 ? (
 						<span className="ref-search-meta-actions">
 							<button
 								type="button"
@@ -665,7 +666,13 @@ export const SearchPanel = memo(function SearchPanel({
 							))}
 						</div>
 					) : null}
-					{!query.trim() ? (
+					{searching && filteredGroups.length === 0 ? (
+						// info 搜索进行中且尚无增量结果：结果区居中展示加载卡片
+						<div className="ref-settings-open-loading" role="status" aria-live="polite">
+							<span className="ref-settings-open-loading-spinner" aria-hidden />
+							<span>{t('search.searching')}</span>
+						</div>
+					) : !query.trim() ? (
 						<div className="ref-editor-sidebar-empty">
 							<p className="ref-editor-sidebar-empty-copy">{t('search.searchHint')}</p>
 						</div>
@@ -675,28 +682,37 @@ export const SearchPanel = memo(function SearchPanel({
 						</div>
 					) : groups.length === 0 ? (
 						<div className="ref-editor-sidebar-empty">
-							<p className="ref-editor-sidebar-empty-copy">{searching ? t('search.searching') : t('search.noResults')}</p>
+							<p className="ref-editor-sidebar-empty-copy">{t('search.noResults')}</p>
 						</div>
 					) : filteredGroups.length === 0 ? (
 						<div className="ref-editor-sidebar-empty">
 							<p className="ref-editor-sidebar-empty-copy">{t('search.allDismissed')}</p>
 						</div>
 					) : (
-						<SearchResultsList
-							ref={listRef}
-							groups={filteredGroups}
-							onKeyDownCapture={handleResultsKeyDown}
-							onOpenMatch={handleOpenMatch}
-							onReplaceMatch={(g, m) => void handleReplaceMatch(g, m)}
-							onReplaceFile={handleReplaceFile}
-							onDismissMatch={handleDismissMatch}
-							onDismissFile={handleDismissFile}
-							replaceBusy={replaceBusy}
-							rootNameOf={rootNameOf}
-							replaceText={replaceOpen ? replacement : ''}
-							showLineNumbers={showLineNumbers}
-							onAddCursorsAtMatches={handleAddCursors}
-						/>
+						<>
+							<SearchResultsList
+								ref={listRef}
+								groups={filteredGroups}
+								onKeyDownCapture={handleResultsKeyDown}
+								onOpenMatch={handleOpenMatch}
+								onReplaceMatch={(g, m) => void handleReplaceMatch(g, m)}
+								onReplaceFile={handleReplaceFile}
+								onDismissMatch={handleDismissMatch}
+								onDismissFile={handleDismissFile}
+								replaceBusy={replaceBusy}
+								rootNameOf={rootNameOf}
+								replaceText={replaceOpen ? replacement : ''}
+								showLineNumbers={showLineNumbers}
+								onAddCursorsAtMatches={handleAddCursors}
+							/>
+							{searching ? (
+								// info 流式搜索进行中：增量结果已可见，底部轻量 loading 行提示仍在扫描
+								<div className="ref-search-streaming-hint" role="status">
+									<span className="ref-settings-open-loading-spinner" aria-hidden />
+									<span>{t('search.searching')}</span>
+								</div>
+							) : null}
+						</>
 					)}
 				</div>
 			</div>

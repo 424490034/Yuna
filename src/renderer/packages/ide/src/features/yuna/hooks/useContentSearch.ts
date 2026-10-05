@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readSearchSettings, toMaxFileSizeBytes } from '../utils/searchSettings';
-
-/** yunaShell API 类型（与渲染层 Window['yunaShell'] 一致） */
-type Shell = NonNullable<Window['yunaShell']>;
+import { runSearchStream, type SearchStreamEvent } from '../utils/searchStreamClient';
 
 /** 单条匹配（与主进程 ContentSearchFileGroup 契约一致） */
 export interface ContentSearchMatch {
@@ -53,8 +51,36 @@ export interface ContentSearchError {
 /** 防抖时长（ms） */
 const SEARCH_DEBOUNCE_MS = 300;
 
+/** 流式结果累积器：事件 → 分组增量合并（同文件命中聚合到既有分组） */
+class GroupAccumulator {
+	private groupMap = new Map<string, ContentSearchFileGroup>();
+	/** 分组顺序（首条命中到达顺序；渲染顺序稳定） */
+	private order: string[] = [];
+
+	/** 消费一条流式事件（file-start/match 增量；其余事件由调用方处理） */
+	applyMatch(rootKey: string, rel: string, fileName: string, match: ContentSearchMatch): void {
+		const key = `${rootKey}\u0000${rel}`;
+		let group = this.groupMap.get(key);
+		if (!group) {
+			group = { rootKey, rel, fileName, matches: [] };
+			this.groupMap.set(key, group);
+			this.order.push(key);
+		}
+		group.matches.push(match);
+	}
+
+	/** 导出分组快照（按首条命中顺序） */
+	snapshot(): ContentSearchFileGroup[] {
+		return this.order.flatMap((k) => {
+			const g = this.groupMap.get(k);
+			return g ? [{ rootKey: g.rootKey, rel: g.rel, fileName: g.fileName, matches: [...g.matches] }] : [];
+		});
+	}
+}
+
 /**
- * 全文搜索状态机：输入 → 300ms 防抖 → search:contentSearch RPC → 分组结果。
+ * 全文搜索状态机（流式版）：输入 → 300ms 防抖 → SSE 增量接收 → 分组先到先渲染。
+ * 取消语义：新搜索发起/输入变化时 abort 上一次请求，主进程 kill rg 进程组（不残留扫描）。
  * 正则非法即时校验（不入 RPC）；空查询直接清空结果；
  * 搜索发起时经 onRecord 记录历史（query/include/exclude）。
  */
@@ -77,6 +103,8 @@ export function useContentSearch(params: {
 	const [showLineNumbers, setShowLineNumbers] = useState(() => readSearchSettings().showLineNumbers);
 	// 搜索请求序号：仅采纳最后一次请求结果（防抖竞态兜底）
 	const runIdRef = useRef(0);
+	// 上一次流式请求的取消控制器（新搜索/清理时 abort → 主进程 kill rg）
+	const abortRef = useRef<AbortController | null>(null);
 	// 手动重搜序号（替换后刷新结果）
 	const [refreshKey, setRefreshKey] = useState(0);
 	/** 手动触发一次重新搜索（替换完成后刷新匹配） */
@@ -99,9 +127,12 @@ export function useContentSearch(params: {
 		}
 	}, [inputs.isRegex, inputs.query, inputs.matchCase]);
 
-	/** 防抖执行搜索 */
+	/** 防抖执行流式搜索 */
 	useEffect(() => {
 		const q = inputs.query.trim();
+		// info 输入变化/清理：取消上一次流式请求（主进程 rg 进程组同步 kill）
+		abortRef.current?.abort();
+		abortRef.current = null;
 		if (!shell || !q || regexError) {
 			runIdRef.current += 1;
 			setGroups([]);
@@ -123,67 +154,120 @@ export function useContentSearch(params: {
 		if (inputs.exclude.trim()) {
 			onRecord?.('exclude', inputs.exclude.trim());
 		}
+		const abort = new AbortController();
+		abortRef.current = abort;
 		const timer = window.setTimeout(() => {
+			// info 节流定时器提升到 try 外声明（catch 清理需要同层作用域）
+			let flushTimer = 0;
 			void (async () => {
 				try {
 					// info 设置在每次搜索发起时读取：设置页改动立即对下一次搜索生效
 					const settings = readSearchSettings();
 					const maxFileSize = toMaxFileSizeBytes(settings.maxFileSizeMb);
-					const r = (await shell.invoke('search:contentSearch', {
-						query: q,
-						matchCase: inputs.matchCase,
-						wholeWord: inputs.wholeWord,
-						isRegex: inputs.isRegex,
-						include: parseGlobs(inputs.include),
-						exclude: parseGlobs(inputs.exclude),
-						searchExclude: settings.searchExclude,
-						filesExclude: settings.filesExclude,
-						// info 面板开关与设置项的 useIgnoreFiles 取交集：任一关闭即不使用排除与忽略文件
-						respectGitIgnore: inputs.respectGitIgnore && settings.useIgnoreFiles,
-						respectGlobalIgnore: settings.useGlobalIgnoreFiles,
-						respectParentIgnore: settings.useParentIgnoreFiles,
-						followSymlinks: settings.followSymlinks,
-						smartCase: settings.smartCase,
-						encoding: settings.encoding,
-						contextLines: inputs.contextLines,
-						...(maxFileSize ? { maxFileSize } : {}),
-						// info null = 不限量；主进程在缺省时兜底为 20000
-						...(settings.maxResults ? { maxResults: settings.maxResults } : {}),
-						...(findScope
-							? { dirScope: { rootKey: findScope.rootKey, dirRel: findScope.dirRel } }
-							: {}),
-					})) as {
-						ok?: boolean;
-						/** 通道级错误码（如 no-workspace）；与 errors[] 的根级失败不同 */
-						error?: string;
-						groups?: ContentSearchFileGroup[];
-						total?: number;
-						truncated?: boolean;
-						errors?: ContentSearchError[];
+					// info 流式累积器：命中事件先到先合并，节流批量 set 触发渲染
+					const acc = new GroupAccumulator();
+					const errorsAcc: ContentSearchError[] = [];
+					let doneTotal = 0;
+					let doneTruncated = false;
+					let sawDone = false;
+					// info 流式期间实时计数（done 终态会用主进程权威值覆盖）
+					let runningTotal = 0;
+					// info 渲染节流：高频命中事件按帧批量提交（16ms 窗口），避免万级命中逐条 set 卡渲染
+					let dirty = false;
+					const flush = (): void => {
+						if (!dirty || abort.signal.aborted) {
+							return;
+						}
+						dirty = false;
+						if (runId !== runIdRef.current) {
+							return;
+						}
+						setGroups(acc.snapshot());
+						setTotal(runningTotal);
+						setErrors([...errorsAcc]);
 					};
+					flushTimer = window.setInterval(flush, 16);
+					const handleEvent = (event: SearchStreamEvent): void => {
+						if (runId !== runIdRef.current) {
+							return;
+						}
+						if (event.type === 'match') {
+							acc.applyMatch(event.rootKey, event.rel, event.fileName, event.match);
+							if (!event.match.isContext) {
+								runningTotal += Math.max(1, event.match.ranges.length);
+							}
+							dirty = true;
+							return;
+						}
+						if (event.type === 'error') {
+							errorsAcc.push({ rootKey: event.rootKey, message: event.message });
+							dirty = true;
+							return;
+						}
+						if (event.type === 'done') {
+							sawDone = true;
+							doneTotal = event.total;
+							doneTruncated = event.truncated;
+						}
+					};
+					await runSearchStream(
+						{
+							query: q,
+							matchCase: inputs.matchCase,
+							wholeWord: inputs.wholeWord,
+							isRegex: inputs.isRegex,
+							include: parseGlobs(inputs.include),
+							exclude: parseGlobs(inputs.exclude),
+							searchExclude: settings.searchExclude,
+							filesExclude: settings.filesExclude,
+							// info 面板开关与设置项的 useIgnoreFiles 取交集：任一关闭即不使用排除与忽略文件
+							respectGitIgnore: inputs.respectGitIgnore && settings.useIgnoreFiles,
+							respectGlobalIgnore: settings.useGlobalIgnoreFiles,
+							respectParentIgnore: settings.useParentIgnoreFiles,
+							followSymlinks: settings.followSymlinks,
+							smartCase: settings.smartCase,
+							encoding: settings.encoding,
+							contextLines: inputs.contextLines,
+							...(maxFileSize ? { maxFileSize } : {}),
+							// info null = 不限量；主进程在缺省时兜底为 20000
+							...(settings.maxResults ? { maxResults: settings.maxResults } : {}),
+							...(findScope
+								? { dirScope: { rootKey: findScope.rootKey, dirRel: findScope.dirRel } }
+								: {}),
+						},
+						handleEvent,
+						abort.signal,
+					);
+					window.clearInterval(flushTimer);
 					if (runId !== runIdRef.current) {
 						return;
 					}
-					// info 通道级失败（未打开工作区等）必须显式呈现，
-					// info 否则与「无匹配」在界面上完全一致，用户会误判为没搜到文件
-					if (r?.ok === false) {
-						setGroups([]);
-						setTotal(0);
-						setTruncated(false);
-						setErrors([{ rootKey: '', message: r.error || 'search-rpc-failed' }]);
-						setSearching(false);
-						return;
+					flush();
+					// info 无 done 终态（连接中断）：通道级错误呈现，避免与「无匹配」混淆
+					if (!sawDone && !abort.signal.aborted) {
+						setErrors((prev) => [...prev, { rootKey: '', message: 'search-rpc-failed' }]);
 					}
-					setGroups(Array.isArray(r?.groups) ? r.groups : []);
-					setTotal(typeof r?.total === 'number' ? r.total : 0);
-					setTruncated(r?.truncated === true);
-					setErrors(Array.isArray(r?.errors) ? r.errors : []);
+					setGroups(acc.snapshot());
+					// info done.total 是主进程权威计数（含截断裁剪口径）；连接中断时保留流式已收到的计数
+					if (sawDone) {
+						setTotal(doneTotal);
+						setTruncated(doneTruncated);
+					} else {
+						setTotal(runningTotal);
+						setTruncated(false);
+					}
+					setErrors([...errorsAcc]);
 					setSearching(false);
 				} catch (e) {
-					// info 请求异常同样要呈现原因（静默清空会被误读为「无匹配」）
+					window.clearInterval(flushTimer);
 					if (runId !== runIdRef.current) {
 						return;
 					}
+					// info 主动取消（新搜索/清理）不是错误：状态由新搜索接管
+					if (abort.signal.aborted) {
+						return;
+					}
+					// info 请求异常同样要呈现原因（静默清空会被误读为「无匹配」）
 					setGroups([]);
 					setTotal(0);
 					setTruncated(false);
@@ -194,6 +278,8 @@ export function useContentSearch(params: {
 		}, SEARCH_DEBOUNCE_MS);
 		return () => {
 			window.clearTimeout(timer);
+			// info 卸载/依赖变化：中止流式请求（fetch abort → 主进程 res close → kill rg）
+			abort.abort();
 		};
 	}, [shell, inputs, findScope, regexError, parseGlobs, refreshKey, onRecord]);
 
@@ -202,3 +288,6 @@ export function useContentSearch(params: {
 		[groups, total, truncated, searching, regexError, errors, showLineNumbers, rerun],
 	);
 }
+
+/** yunaShell API 类型（与渲染层 Window['yunaShell'] 一致） */
+type Shell = NonNullable<Window['yunaShell']>;

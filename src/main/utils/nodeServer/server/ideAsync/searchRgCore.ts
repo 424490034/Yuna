@@ -85,6 +85,32 @@ export interface RgSearchResult {
 	error?: string;
 }
 
+/** 流式搜索事件：一条命中（含上下文行） */
+export interface RgStreamMatchEvent {
+	match: RgSearchMatch;
+}
+
+/** 流式搜索事件：搜索完成（终态） */
+export interface RgStreamDoneEvent {
+	truncated: boolean;
+	/** 命中区间总数（上下文行不计入；与 maxResults 计数口径一致） */
+	total: number;
+}
+
+/** 流式搜索事件：搜索失败（终态；进程级错误） */
+export interface RgStreamErrorEvent {
+	message: string;
+}
+
+/** 流式搜索事件（逐条推给消费方的增量载荷） */
+export type RgStreamEvent =
+	| ({ type: 'match' } & RgStreamMatchEvent)
+	| ({ type: 'done' } & RgStreamDoneEvent)
+	| ({ type: 'error' } & RgStreamErrorEvent);
+
+/** 流式搜索消费回调（每条事件同步调用；抛错会中断消费循环） */
+export type RgStreamOnEvent = (event: RgStreamEvent) => void;
+
 /** 解析 rg 可执行文件路径：优先 BinaryManager 管理的打包 rg，回退系统 rg */
 export async function resolveRgPath(): Promise<string> {
 	const rgPath = getBinaryPath('rg');
@@ -279,26 +305,33 @@ function toAbsoluteFromDirectory(directory: string, p: string): string {
 }
 
 /**
- * 运行一次 rg 内容搜索：spawn + readline 逐行解析 --json 事件。
+ * 运行一次 rg 内容搜索并把 --json 事件流式回调给 onEvent。
  *
  * maxResults 语义（与主流编辑器一致）：
  * - 按**行内命中区间数**计数（同一行 N 次命中算 N），上下文行不计入；
  * - 达到上限时先把当前行**裁剪到剩余额度并输出**，再停止并结束进程，
  *   因此已命中的行不会因截断而丢失内容；
- * - rg 退出码 1 = 无匹配（正常），2+ 视为错误并回传 stderr。
+ * - rg 退出码 1 = 无匹配（正常），2+ 视为错误并以 error 事件收尾。
+ *
+ * abortSignal 触发时 kill rg 进程并以 done 事件收尾（不视为错误）。
+ * 返回值 aggregated：进程级错误时为 error 结果，否则为聚合 matches。
  */
-export async function runRgSearch(input: RgSearchParams): Promise<RgSearchResult> {
+export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStreamOnEvent, abortSignal?: AbortSignal): Promise<{ error?: string }> {
 	const rg = await resolveRgPath();
 	const args = buildRgArgs(input);
-	const proc: ChildProcessWithoutNullStreams = spawn(rg, args, {
-		cwd: input.directory,
-		windowsHide: true,
-		stdio: ['pipe', 'pipe', 'pipe'],
-	});
+	// info abort 后子进程脱离 spawn 生命周期，cwd 目录可能已被删除：错误静默为取消路径
+	let proc: ChildProcessWithoutNullStreams;
+	try {
+		proc = spawn(rg, args, {
+			cwd: input.directory,
+			windowsHide: true,
+			stdio: ['pipe', 'pipe', 'pipe'],
+		});
+	} catch {
+		return { error: `rg failed to spawn: ${rg}` };
+	}
 	proc.stdin.end();
 
-	const matches: RgSearchMatch[] = [];
-	let truncated = false;
 	let stderrText = '';
 	proc.stderr.setEncoding('utf-8');
 	proc.stderr.on('data', (chunk: string) => {
@@ -308,65 +341,120 @@ export async function runRgSearch(input: RgSearchParams): Promise<RgSearchResult
 		}
 	});
 
-	const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
 	// info 先挂退出监听再消费输出：stdout 读空时进程可能已 close，事后监听会永久挂起
 	const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
 		proc.on('close', (code, signal) => resolve({ code, signal }));
 	});
+	// info abort 竞态：信号可能在监听挂上前后触发，退出后检查一次保证进程必然回收
+	let aborted = abortSignal?.aborted === true;
+	abortSignal?.addEventListener('abort', () => {
+		aborted = true;
+		proc.kill();
+	}, { once: true });
+
 	// info maxResults 缺省不限（调用方按场景显式给上限）
 	const effectiveMax = input.maxResults && input.maxResults > 0 ? input.maxResults : Number.POSITIVE_INFINITY;
 	// 命中区间累计数（上下文行不计入）
 	let hitCount = 0;
-	for await (const line of rl) {
-		const parsed = safeJsonParse(line);
-		if (!parsed || !isMatchEvent(parsed)) {
-			continue;
-		}
-		const isContext = parsed.type === 'context';
-		// info 上下文行整体输出，不参与额度计算
-		const ranges = isContext ? [] : parsed.data.submatches.map((s) => ({ start: s.start, end: s.end }));
-		let lineRanges = ranges;
-		if (!isContext) {
-			const remaining = effectiveMax - hitCount;
-			if (remaining <= 0) {
-				truncated = true;
+	let truncated = false;
+
+	const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (aborted) {
 				break;
 			}
-			// info 当前行超出剩余额度时裁剪区间（而非整行丢弃），保证已命中内容可见
-			if (ranges.length > remaining) {
-				lineRanges = ranges.slice(0, remaining);
-				truncated = true;
+			const parsed = safeJsonParse(line);
+			if (!parsed || !isMatchEvent(parsed)) {
+				continue;
 			}
-			hitCount += lineRanges.length;
+			const isContext = parsed.type === 'context';
+			// info 上下文行整体输出，不参与额度计算
+			const ranges = isContext ? [] : parsed.data.submatches.map((s) => ({ start: s.start, end: s.end }));
+			let lineRanges = ranges;
+			if (!isContext) {
+				const remaining = effectiveMax - hitCount;
+				if (remaining <= 0) {
+					truncated = true;
+					break;
+				}
+				// info 当前行超出剩余额度时裁剪区间（而非整行丢弃），保证已命中内容可见
+				if (ranges.length > remaining) {
+					lineRanges = ranges.slice(0, remaining);
+					truncated = true;
+				}
+				hitCount += lineRanges.length;
+			}
+			// info 多行匹配（--multiline 正则跨行）：rg 的 lines.text 含多行，
+			// info 结束行 = 起始行 + 换行符个数（结果列表据此显示 +N 标记）
+			const rawLines = bytesOrTextToString(parsed.data.lines);
+			const preview = rawLines.replace(/\r?\n$/, '');
+			const spanLines = isContext ? 0 : (preview.match(/\n/g)?.length ?? 0);
+			onEvent({
+				type: 'match',
+				match: {
+					filePath: toAbsoluteFromDirectory(input.directory, bytesOrTextToString(parsed.data.path)),
+					line: parsed.data.line_number,
+					endLine: parsed.data.line_number + spanLines,
+					preview,
+					// info rg --json 的区间在 submatch 顶层（match 内仅 text）；上下文行无区间
+					ranges: lineRanges,
+					isContext: isContext || undefined,
+				},
+			});
+			if (truncated) {
+				break;
+			}
 		}
-		// info 多行匹配（--multiline 正则跨行）：rg 的 lines.text 含多行，
-		// info 结束行 = 起始行 + 换行符个数（结果列表据此显示 +N 标记）
-		const rawLines = bytesOrTextToString(parsed.data.lines);
-		const preview = rawLines.replace(/\r?\n$/, '');
-		const spanLines = isContext ? 0 : (preview.match(/\n/g)?.length ?? 0);
-		matches.push({
-			filePath: toAbsoluteFromDirectory(input.directory, bytesOrTextToString(parsed.data.path)),
-			line: parsed.data.line_number,
-			endLine: parsed.data.line_number + spanLines,
-			preview,
-			// info rg --json 的区间在 submatch 顶层（match 内仅 text）；上下文行无区间
-			ranges: lineRanges,
-			isContext: isContext || undefined,
-		});
-		if (truncated) {
-			break;
+	} finally {
+		rl.close();
+		if (truncated || aborted) {
+			// info 超限/取消后不再需要剩余输出，直接结束进程释放句柄
+			proc.kill();
 		}
-	}
-	rl.close();
-	if (truncated) {
-		// info 超限后不再需要剩余输出，直接结束进程释放句柄
-		proc.kill();
 	}
 
 	const exit = await exitPromise;
-	// info 被主动 kill 时退出码非 0 属预期，不作为错误上报
+	// info 取消路径：进程被 kill 属预期，以正常完成收尾（不作为错误上报）
+	if (aborted) {
+		onEvent({ type: 'done', truncated, total: hitCount });
+		return {};
+	}
+	// info 被主动 kill（截断）时退出码非 0 属预期，不作为错误上报
 	if (!truncated && exit.code !== null && exit.code !== 0 && exit.code !== 1) {
-		return { matches, truncated, error: stderrText.trim() || `rg exited with code ${exit.code}` };
+		const message = stderrText.trim() || `rg exited with code ${exit.code}`;
+		onEvent({ type: 'error', message });
+		return { error: message };
+	}
+	onEvent({ type: 'done', truncated, total: hitCount });
+	return {};
+}
+
+/**
+ * 运行一次 rg 内容搜索：spawn + readline 逐行解析 --json 事件（聚合版，基于流式实现）。
+ */
+export async function runRgSearch(input: RgSearchParams): Promise<RgSearchResult> {
+	const matches: RgSearchMatch[] = [];
+	const r = await runRgSearchStreaming(input, (event) => {
+		if (event.type === 'match') {
+			matches.push(event.match);
+		}
+	});
+	if (r.error) {
+		return { matches, truncated: false, error: r.error };
+	}
+	// info 截断标记从 done 事件回取：聚合循环内重建（流式回调只推 match）
+	let truncated = false;
+	const effectiveMax = input.maxResults && input.maxResults > 0 ? input.maxResults : Number.POSITIVE_INFINITY;
+	if (matches.length > 0) {
+		let count = 0;
+		for (const m of matches) {
+			if (m.isContext) {
+				continue;
+			}
+			count += Math.max(1, m.ranges.length);
+		}
+		truncated = count >= effectiveMax;
 	}
 	return { matches, truncated };
 }
