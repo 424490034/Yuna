@@ -49,7 +49,18 @@ async function connectTarget() {
     const resp = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(3000) });
     list = await resp.json();
   } catch (err) {
-    throw new Error(`无法连接 CDP 端口 ${PORT}（${err.message}）。请先运行 pnpm start:debug 并等待 ready.json 出现`);
+    // info 假死分类诊断：端口态三分（无监听=会话已退出 / 监听但超时=孤儿端口或 DevTools 假死）
+    const listening = await isPortListening(PORT);
+    if (!listening) {
+      throw new Error(
+        `CDP 端口 ${PORT} 无监听（${err.message}）。判定：调试会话已退出（ready-ide.json 为残留）。` +
+          `恢复：重新启动 pnpm start:debug:ide（建议换 YUNA_DEBUG_CDP_PORT 避开可能的孤儿端口）`,
+      );
+    }
+    throw new Error(
+      `CDP 端口 ${PORT} 监听中但请求超时（${err.message}）。判定：DevTools HTTP 端点假死或孤儿端口（进程已死内核未释放）。` +
+        `恢复：确认 ready-ide.json 的 pid 存活（tasklist /FI "PID eq <pid>"）；进程死→重启会话并换端口；进程活→重启实例（touch 任一 src/main 文件触发 electronmon）`,
+    );
   }
   const page = list.find((t) => {
     if (t.type !== 'page') return false;
@@ -61,6 +72,19 @@ async function connectTarget() {
     throw new Error(`未找到可调试页面 target（当前端口 ${PORT} 上的 target 列表：${JSON.stringify(list.map((t) => ({ title: t.title, type: t.type })))}）`);
   }
   return page;
+}
+
+// 端口监听探测（netstat 快照；LISTENING 归属进程可能已死，仅供假死分类参考）
+async function isPortListening(port) {
+  try {
+    const { execFile } = await import('child_process');
+    const out = await new Promise((resolve, reject) => {
+      execFile('netstat', ['-ano'], { timeout: 4000, windowsHide: true }, (e, stdout) => (e ? reject(e) : resolve(stdout)));
+    });
+    return out.split('\n').some((line) => line.includes(`:${port}`) && line.includes('LISTENING'));
+  } catch {
+    return false;
+  }
 }
 
 // 建立 WebSocket 连接并返回带 call() 的 CDP 客户端
@@ -124,7 +148,20 @@ async function evaluate(call, expression, awaitPromise = false) {
 
 // list：枚举当前 CDP 端口上的全部页面 target（窗口发现）
 async function actionList() {
-  const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(3000) })).json();
+  let list;
+  try {
+    const resp = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(3000) });
+    list = await resp.json();
+  } catch (_err) {
+    // info 与 connectTarget 同源假死分类：无监听=会话退出 / 监听超时=孤儿端口或端点假死
+    const listening = await isPortListening(PORT);
+    if (!listening) {
+      emit({ error: `CDP 端口 ${PORT} 无监听。判定：调试会话已退出。恢复：重启 pnpm start:debug:ide（建议换端口避开孤儿端口）` });
+      return;
+    }
+    emit({ error: `CDP 端口 ${PORT} 监听中但超时。判定：DevTools 端点假死或孤儿端口。恢复：核对 ready-ide.json pid 存活；进程死→换端口重启；进程活→touch src/main 触发 electronmon 重启` });
+    return;
+  }
   emit({ targets: list.map((t) => ({ id: t.id, title: t.title, type: t.type, url: t.url })) });
 }
 
