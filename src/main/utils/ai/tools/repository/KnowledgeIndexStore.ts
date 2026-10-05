@@ -6,6 +6,7 @@ import { createHash } from 'crypto';
 import { aiLogger } from '../../../logger';
 import type { VectorSearchDriver } from './VectorSearchDriver';
 import { SqliteVecDriver, JsCosineDriver } from './VectorSearchDriver';
+import { normalizeBm25Scores } from './knowledgeBm25Score';
 
 // info 批量删除 yield 预算（ms），超过此时间则让出主线程
 const DELETE_YIELD_BUDGET_MS = 50;
@@ -319,16 +320,41 @@ export class KnowledgeIndexStore {
   }
 
   // info FTS5 BM25 搜索
+  // info 召回策略：AND 精确优先 → OR 扩召回 → LIKE 整串兜底，逐级放宽
   private searchFts(input: KnowledgeIndexSearchInput): KnowledgeIndexSearchOutputItem[] {
-    let results: KnowledgeIndexSearchOutputItem[] = [];
+    const andQuery = this.prepareFtsQuery(input.query, 'AND');
+    if (!andQuery) return [];
 
-    // info 尝试 FTS5 BM25 搜索
+    // info bm25 返回负值且越小越相关，runFtsQuery 内已归一为「越大越相关」的正分
+    let results = this.runFtsQuery(input, andQuery);
+
+    // info AND 要求所有词元同时精确命中，多词元查询下过严（几乎必空），
+    // info 故无命中时先降级 OR 扩召回，而非直接跌到 LIKE 整串匹配
+    if (results.length === 0) {
+      const orQuery = this.prepareFtsQuery(input.query, 'OR');
+      // info 单词元查询两种连接等价，无需重复查询
+      if (orQuery !== andQuery) {
+        results = this.runFtsQuery(input, orQuery);
+      }
+    }
+
+    // info FTS5 完全不可用（如 trigram 无法索引短词元）时回退到 LIKE 搜索
+    if (results.length === 0) {
+      results = this.searchLike(input);
+    }
+
+    return results;
+  }
+
+  // info 执行单条 FTS5 BM25 查询并把 bm25 负值归一为正分
+  // info 权重个数必须与 FTS 表列数一致（本表仅 text 一列，传两个权重会使 bm25 恒为 0）
+  private runFtsQuery(
+    input: KnowledgeIndexSearchInput,
+    ftsQuery: string,
+  ): KnowledgeIndexSearchOutputItem[] {
     try {
-      const ftsQuery = this.prepareFtsQuery(input.query);
-      if (!ftsQuery) return [];
-
       const sql = `
-        SELECT su.unit_id, st.text AS body, bm25(search_text_fts, 0.0, 0.0) AS score
+        SELECT su.unit_id, st.text AS body, bm25(search_text_fts, 1.0) AS score
         FROM search_text_fts
         JOIN search_text st ON st.fts_rowid = search_text_fts.rowid
         JOIN search_unit su ON su.unit_id = st.target_id
@@ -346,23 +372,19 @@ export class KnowledgeIndexStore {
         body: string;
         score: number;
       }>;
+      if (rows.length === 0) return [];
 
-      results = rows.map((r) => ({
+      // info bm25 越负越相关，经归一后转为「越大越相关」的正分，保持原有排序方向
+      const normalized = normalizeBm25Scores(rows.map((r) => r.score));
+      return rows.map((r, index) => ({
         unitId: r.unit_id,
         body: r.body,
-        score: r.score,
+        score: normalized[index],
       }));
     } catch {
-      // info FTS5 失败时（如短 CJK 词元 trigram 无法索引），回退到 LIKE 搜索
-      results = [];
+      // info FTS5 查询失败（如 trigram 无法索引短 CJK 词元）时交由调用方降级
+      return [];
     }
-
-    // info 如果 FTS 无结果，尝试 LIKE 回退
-    if (results.length === 0) {
-      results = this.searchLike(input);
-    }
-
-    return results;
   }
 
   // info LIKE 回退搜索（适用于短 CJK 词元或 FTS5 查询异常）
@@ -477,7 +499,8 @@ export class KnowledgeIndexStore {
 
   // info 准备 FTS5 查询字符串
   // info trigram 分词器会自动处理 CJK，我们将查询转为 FTS5 MATCH 语法
-  private prepareFtsQuery(query: string): string {
+  // info @param operator 词元连接符：AND 精确（全部词元须同时命中）/ OR 宽松（任一命中即可）
+  private prepareFtsQuery(query: string, operator: 'AND' | 'OR' = 'AND'): string {
     const trimmed = query.trim();
     if (!trimmed) return '';
 
@@ -488,8 +511,8 @@ export class KnowledgeIndexStore {
 
     if (tokens.length === 0) return trimmed;
 
-    // info 对每个词元用双引号包裹（精确匹配短语），用 AND 连接
-    return tokens.map((t) => `"${t}"`).join(' AND ');
+    // info 对每个词元用双引号包裹（精确匹配短语），按 operator 连接
+    return tokens.map((t) => `"${t}"`).join(` ${operator} `);
   }
 
   // info 收集索引垃圾：清理孤儿嵌入和内容

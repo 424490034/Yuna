@@ -9,6 +9,7 @@ import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
 import { BM25 } from './BM25';
 import { knowledgeRerankService } from './KnowledgeRerankService';
 import { mmrRerank } from './knowledgeMmr';
+import { normalizeBm25Scores } from './knowledgeBm25Score';
 import { aiLogger } from '../../../logger';
 import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 
@@ -172,10 +173,13 @@ class KnowledgeSearchServiceClass implements ILifecycle {
     for (const ir of indexResults) {
       const chunk = chunkMap.get(ir.unitId);
       if (!chunk) continue;
+      // info 分数统一为「越大越相关」的非负值：非有限值与负值归零，
+      // info 避免 NaN/负分透传后污染阈值过滤与下游排序
+      const score = Number.isFinite(ir.score) ? Math.max(0, ir.score) : 0;
       scored.push({
         chunk,
-        similarity: ir.score > 0 ? ir.score : 0,
-        keywordScore: ir.score > 0 ? ir.score : 0,
+        similarity: score,
+        keywordScore: score,
         item: itemMap.get(chunk.itemId)!,
       });
     }
@@ -271,11 +275,15 @@ class KnowledgeSearchServiceClass implements ILifecycle {
     // info 使用 BM25 计算关键词分数
     const contents = chunks.map((c) => c.content);
     const bm25 = new BM25(contents);
-    const scores = bm25.score(query);
+    const rawScores = bm25.score(query);
+    // info BM25 返回多词元累加的未归一化和（量级随查询词数增长，可远超 1），
+    // info 归一到 (0, 1] 与 FTS5 / LIKE 路径同量纲，保证阈值过滤强度一致
+    const scores = normalizeBm25Scores(rawScores);
 
     const scored: SearchResultInternal[] = [];
     for (let i = 0; i < chunks.length; i++) {
-      if (scores[i] > 0) {
+      // info 命中判定沿用原始分（未命中为 0），归一后同为 0，二者等价
+      if (rawScores[i] > 0) {
         scored.push({
           chunk: chunks[i],
           similarity: 0,
