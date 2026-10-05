@@ -166,6 +166,7 @@ import {
   waitUserInput,
   waitPlanQuestion,
   waitMistakeLimit,
+  waitFirstChunkGate,
 } from './agentInteractionCore';
 // info 交互门持久化纯核（门记录构造 + sink 类型 + 续跑辅助；SP-1 断点续跑）
 import {
@@ -452,6 +453,25 @@ import {
  * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
  */
 const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
+
+/**
+ * 首包预警决策窗（毫秒）：env YUNA_FIRST_CHUNK_GATE_TIMEOUT_MS 覆盖，默认 60s。
+ * 与其他门不同：超时按「继续等待」默认结算（预警是提示语义），
+ * 600s 首包终止兜底不受决策窗影响；窗口过长会拖住 watchdog pause
+ */
+const FIRST_CHUNK_GATE_DECISION_TIMEOUT_MS = resolveFirstChunkGateTimeoutMs();
+
+/** 解析首包预警决策窗（毫秒）：0 显式关闭（不限时等待）；非法值回落默认 60s */
+function resolveFirstChunkGateTimeoutMs(): number {
+  const raw = process.env.YUNA_FIRST_CHUNK_GATE_TIMEOUT_MS;
+  if (raw !== undefined) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return 60_000;
+}
 
 /** 解析门决策超时窗口（毫秒）：0 显式关闭；非法值回落默认 30 分钟 */
 function resolveGateDecisionTimeoutMs(): number {
@@ -1958,11 +1978,12 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '你是集成在 IDE 中的子代理（subagent），独立完成委派给你的任务。',
   '回复、工具参数文本与代码注释跟随任务描述的语言；技术名词与代码 token 保持原文不翻译。',
   '## Rules',
-  '- edit_file 前必须先用 read_file 读取目标文件，确认确切内容。',
-  '- edit_file 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
-  '- edit_file 失败时：读取更大范围，用更唯一的片段重试；必要时对整个文件用 write_file 重写。',
-  '- 已有文件的局部修改优先 edit_file 而非 write_file 整文件覆盖。',
-  '- 检查代码库优先用 read_file/glob/grep。',
+  '- 并行独立调用：任务内无依赖关系的多个工具调用（多文件读取、多路 glob/grep）MUST 在同一轮并行发起，禁止逐个串行往返。',
+  '- edit（edit_file）前必须先用 read（read_file）读取目标文件，确认确切内容。',
+  '- edit（edit_file）的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit（edit_file）失败时：读取更大范围，用更唯一的片段重试；必要时对整个文件用 write（write_file）重写。',
+  '- 已有文件的局部修改优先 edit（edit_file）而非 write（write_file）整文件覆盖。',
+  '- 检查代码库优先用 read（read_file）/glob/grep。',
   '- 多根工作区：除主项目外可能存在参考项目（reference roots）。' +
     'read_file/list_dir/view_image/glob/grep 均支持用参考项目内文件的绝对路径访问；' +
     '工具描述会列出当前可用的参考根绝对路径。参考项目相对路径不可用（相对主项目根解析）。',
@@ -5722,13 +5743,19 @@ export async function buildIdeToolSet(
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
             // info 子代理流超时管理器：idle 沿用子代理空闲档 + 可选单轮硬超时（与主循环同源，默认不限制），
-            // info 超时仅中止本子代理流（onAbort → 独立 controller.abort），不影响主轮
+            // info 首包超时与主循环同源（网关零响应快速判定）；超时仅中止本子代理流（onAbort → 独立 controller.abort），不影响主轮
             const subTimeoutManager = createStreamTimeoutManager(
               {
                 idleMs: resolveSubStreamIdleTimeoutMs(
                   readAgentSettingsSnapshot(),
                 ),
                 idleWatchdogEnabled: true,
+                firstChunkWarnMs: resolveStreamTimeoutConfig(
+                  readAgentSettingsSnapshot(),
+                ).firstChunkWarnMs,
+                firstChunkMs: resolveStreamTimeoutConfig(
+                  readAgentSettingsSnapshot(),
+                ).firstChunkMs,
                 hardMs: resolveStreamTimeoutConfig(readAgentSettingsSnapshot())
                   .hardMs,
               },
@@ -7174,20 +7201,20 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '纯一问一答、没有任何工具调用的回复无需调用该工具。',
   '',
   '## Workflow',
-  '1. 先理解任务；需要时用 read_file/glob/grep/list_dir 探索代码库。',
+  '1. 先理解任务；需要时用 read（或 read_file）/glob/grep/list_dir 探索代码库。',
   '2. 探索完成准备交付时，恰好调用一次 begin_outcome 标记边界。',
-  '3. 用 edit_file（局部修改）或 write_file（新文件/整文件重写）实施变更。',
+  '3. 用 edit（或 edit_file，局部修改）或 write（或 write_file，新文件/整文件重写）实施变更。',
   '4. 变更后按需验证（跑测试/lint/构建），并把结果如实汇报。',
   '',
   '## Rules',
-  '- edit_file 前必须先用 read_file 读取目标文件，确认确切内容。',
-  '- edit_file 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
-  '- edit_file 失败（未命中/多处命中）时：读取更大范围 → 用更唯一的片段重试；必要时对整个文件用 write_file 重写。',
-  '- 已有文件的局部修改优先 edit_file 而非 write_file 整文件覆盖；增量修改，不要无必要地重写整个文件。',
-  '- 调用 write_file/edit_file 时，relPath 参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
-  '- 检查代码库优先用 read_file/glob/grep；除确有必要，不要用 run_command 读文件或做文件发现。',
-  '- 无依赖关系的多个工具调用应在同一轮并行发起（如同时读多个文件、多路 glob/grep、并行派发多个子任务），减少逐个往返等待；',
-  '- 有数据依赖（后一步需要前一步结果）或写操作（edit_file/write_file/run_command/terminal 等）时仍按顺序逐步执行。',
+  '- SHOULD 并行独立调用：无依赖关系的多个工具调用 MUST 放在同一轮同时发起——多文件读取、多路 glob/grep、互不依赖的探查，禁止逐个往返串行等待；先并行解决全部前置信息，再进入下一步。',
+  '- 有数据依赖（后一步需要前一步结果）或写操作（edit/edit_file、write/write_file、run_command/terminal 等）时按顺序逐步执行；写类工具天然独占，天然串行，无需刻意避免。',
+  '- edit（edit_file）前必须先用 read（read_file）读取目标文件，确认确切内容。',
+  '- edit（edit_file）的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit（edit_file）失败（未命中/多处命中）时：读取更大范围 → 用更唯一的片段重试；必要时对整个文件用 write（write_file）重写。',
+  '- 已有文件的局部修改优先 edit（edit_file）而非 write（write_file）整文件覆盖；增量修改，不要无必要地重写整个文件。',
+  '- 调用 write（write_file）/edit（edit_file）时，路径参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
+  '- 检查代码库优先用 read（read_file）/glob/grep；除确有必要，不要用 run_command 读文件或做文件发现。',
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
   '- 遇到无法从仓库或当前对话推断的用户决策时，用 request_user_input 向用户提问而不是猜测（单问也可，结构化选项更清晰）；不要自行假设关键设计决策。',
   '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
@@ -8910,6 +8937,11 @@ export async function resumeIdeTurnFromGate(params: {
         finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
         return { ok: true };
       }
+      case 'first_chunk_gate': {
+        // info 首包预警门无工具执行：continue/stop 决策仅落库收尾（恢复场景轮次早已终结）
+        finishResumedTurn(yunaWinId, threadId, turnBuilder, persistResumedTurn);
+        return { ok: true };
+      }
     }
   } catch (err) {
     // info 续跑兜底降级（审查修复 M3.2）：编排外异常一律降级重挂，响应已消费不复活挂起、不留半跑轮次
@@ -8984,6 +9016,84 @@ function accumulateGoalStepUsage(threadId: string, part: unknown): void {
   }
 }
 
+// ============================== 网关健康记忆 ==============================
+// info 目标：网关「收到请求但零字节挂死」时避免用户每轮白等首包超时——
+// info 连续 N 轮零字节超时进入冷却期，冷却期内新轮次快速失败并提示切换模型；
+// info 任意一轮正常完成/正常流式产出即清零（网络恢复自动解除，无需重启）
+
+/** 连续零字节超时次数阈值（达到即进入冷却） */
+const GATEWAY_COOLDOWN_THRESHOLD = 2;
+
+/** 冷却时长（毫秒；窗口内新轮次直接快速失败） */
+const GATEWAY_COOLDOWN_MS = 5 * 60_000;
+
+/** 网关健康记录（baseUrl → 连续零字节超时次数 + 冷却截止时间） */
+const gatewayHealthByBaseUrl = new Map<
+  string,
+  { consecutiveZeroByte: number; cooldownUntil: number }
+>();
+
+/** 判定轮次是否带 streamNonce（错误事件 nonce 透传条件；与主循环 hasNonce 同口径） */
+function hasNonceOf(options: { streamNonce?: number }): boolean {
+  return options.streamNonce !== undefined;
+}
+
+/**
+ * 记录一次网关零字节超时（首包超时中止路径调用）
+ * 连续次数达阈值时进入冷却并 warn 留痕
+ */
+function recordGatewayZeroByteTimeout(baseUrl: string): void {
+  const key = baseUrl.trim();
+  if (!key) {
+    return;
+  }
+  const entry = gatewayHealthByBaseUrl.get(key) ?? {
+    consecutiveZeroByte: 0,
+    cooldownUntil: 0,
+  };
+  entry.consecutiveZeroByte += 1;
+  if (entry.consecutiveZeroByte >= GATEWAY_COOLDOWN_THRESHOLD) {
+    entry.cooldownUntil = Date.now() + GATEWAY_COOLDOWN_MS;
+    aiLogger.warn(
+      `[ide-agent] 网关进入冷却: baseUrl=${key}, consecutive=${entry.consecutiveZeroByte}, cooldownMs=${GATEWAY_COOLDOWN_MS}`,
+    );
+  }
+  gatewayHealthByBaseUrl.set(key, entry);
+}
+
+/** 记录一次网关正常响应（正常收尾轮调用；清零连续计数） */
+function recordGatewayHealthy(baseUrl: string | undefined): void {
+  const key = baseUrl?.trim();
+  if (!key) {
+    return;
+  }
+  const entry = gatewayHealthByBaseUrl.get(key);
+  if (entry && entry.consecutiveZeroByte > 0) {
+    entry.consecutiveZeroByte = 0;
+    gatewayHealthByBaseUrl.set(key, entry);
+  }
+}
+
+/**
+ * 读取网关冷却态提示（冷却期内返回用户提示文案；未冷却返回 null）
+ */
+function readGatewayCooldownMessage(baseUrl: string | undefined): string | null {
+  const key = baseUrl?.trim();
+  if (!key) {
+    return null;
+  }
+  const entry = gatewayHealthByBaseUrl.get(key);
+  if (!entry || entry.cooldownUntil <= Date.now()) {
+    return null;
+  }
+  const remainSec = Math.max(1, Math.round((entry.cooldownUntil - Date.now()) / 1000));
+  return (
+    `模型服务当前无响应（连续 ${entry.consecutiveZeroByte} 轮超时），已临时冷却 ${remainSec}s；` +
+    '请稍后重试或切换其他模型'
+  );
+}
+// ============================ 网关健康记忆结束 ============================
+
 /**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
@@ -9019,6 +9129,25 @@ export async function runIdeChatTurn(
     // info 模型解析失败同语义：落一条终态 assistant 错误消息，防线程 summary 永久 awaiting
     const errorText = buildFailedTurnErrorText(resolution.error);
     onPersistPartial?.(buildFailedTurnStructuredContent(errorText), errorText, 'failed');
+    onSettled?.('failed', '');
+    return;
+  }
+
+  // info 网关健康门：同 provider 连续 N 轮「零字节首包超时」进入冷却，冷却期内快速失败——
+  // info 避免用户对挂死网关反复当小白鼠（每轮白等首包终止时限）；正常轮自动清除计数
+  const healthBan = readGatewayCooldownMessage(resolution.config.baseUrl);
+  if (healthBan) {
+    aiLogger.warn(
+      `[ide-agent] 网关冷却快速失败: baseUrl=${resolution.config.baseUrl}, model=${resolution.config.modelId}`,
+    );
+    const banText = buildFailedTurnErrorText(healthBan);
+    pushIdeChatEvent(yunaWinId, {
+      type: 'error',
+      threadId,
+      message: healthBan,
+      ...(hasNonceOf(options) ? { streamNonce: options.streamNonce } : {}),
+    });
+    onPersistPartial?.(buildFailedTurnStructuredContent(banText), banText, 'failed');
     onSettled?.('failed', '');
     return;
   }
@@ -9084,16 +9213,22 @@ export async function runIdeChatTurn(
   let timedOut = false;
   // info 超时来源（收尾错误提示区分 idle 空闲超时 / hard 单轮上限）
   let timedOutReason: StreamTimeoutReason | null = null;
-  // info 超时收尾文案：区分空闲超时（模型过慢）与单轮上限（时长封顶）
+  // info 超时收尾文案：区分首包超时（网关零响应）/ 空闲超时（模型过慢）与单轮上限（时长封顶）
   const formatTurnTimeoutMessage = (): string => {
     if (timedOutReason === 'hard') {
       const minutes = Math.round(streamTimeoutConfig.hardMs / 60_000);
       return `本轮已达单轮时长上限（约 ${minutes} 分钟），已自动中止；部分产出已保留，可继续发送消息推进`;
     }
+    if (timedOutReason === 'first-chunk') {
+      const minutes = Math.round(streamTimeoutConfig.firstChunkMs / 60_000);
+      return `连接超时：模型服务 ${minutes} 分钟未返回任何数据（网关可能过载或不可用），已自动中止；可重试或切换模型后重发`;
+    }
     return '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留';
   };
   // info 本轮显式触发的技能 slug（成功/失败路径回写成功率共用；作用域提升到 try 外供 catch 读取）
   let turnUsedSkillSlug: string | undefined;
+  // info 用户在首包预警弹窗主动选择终止的标记：与 watchdog 超时区分（用户终止不推超时错误文案）
+  let userAbortedAtFirstChunkGate = false;
   const timeoutManager = createStreamTimeoutManager(
     streamTimeoutConfig,
     (reason) => {
@@ -9105,6 +9240,35 @@ export async function runIdeChatTurn(
     },
     // info 超时事件落文件日志：打包版无 console，不传 logger 会丢失排障现场
     { warn: (msg) => aiLogger.warn(`[ide-agent] ${msg}`) },
+    // info 首包预警升级为用户交互：弹窗询问继续等待/立即终止。
+    // info 不暂停终止倒计时——600s 兜底照常跑，弹窗只是让用户可提前终止，不改变任何超时语义；
+    // info 异步 fire-and-forget：预警回调处于 watchdog 计时器上下文，不能阻塞
+    () => {
+      void (async () => {
+        try {
+          const decision = await waitFirstChunkGate({
+            threadId,
+            signal: controller.signal,
+            emit: (payload) =>
+              pushIdeChatEvent(yunaWinId, {
+                type: 'agent_first_chunk_gate',
+                threadId,
+                ...payload,
+              }),
+            warnMs: streamTimeoutConfig.firstChunkWarnMs,
+            terminateMs: streamTimeoutConfig.firstChunkMs,
+            decisionTimeoutMs: FIRST_CHUNK_GATE_DECISION_TIMEOUT_MS,
+          });
+          if (decision.action === 'stop') {
+            userAbortedAtFirstChunkGate = true;
+            controller.abort();
+          }
+          // info 继续等待：无需任何操作（600s 终止倒计时一直在跑，从未暂停）
+        } catch {
+          // info 决策链路异常静默：弹窗失败仅失去提前终止入口，600s 终止兜底不受影响
+        }
+      })();
+    },
   );
   // info 中止收尾 done 防重入标志：正常路径 abort 短路推 done 后，若 onPersistPartial/onSettled
   // 同步抛错进入 catch，catch 分支不再二次推 done/落库/settle
@@ -10185,14 +10349,19 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 超时中止补推错误提示（按来源区分空闲超时/单轮上限）；用户中止无提示
-      if (timedOut) {
+      // info 超时中止补推错误提示（按来源区分首包超时/空闲超时/单轮上限）；
+      // info 用户在首包预警弹窗主动终止不推超时文案（决策已反馈，且非网关故障单称判定）
+      if (timedOut && !userAbortedAtFirstChunkGate) {
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
           message: formatTurnTimeoutMessage(),
           ...(hasNonce ? { streamNonce } : {}),
         });
+        // info 首包超时 = 网关零字节挂死特征：计入网关健康连续失败（达阈值触发冷却）
+        if (timedOutReason === 'first-chunk') {
+          recordGatewayZeroByteTimeout(resolution.config.baseUrl);
+        }
       }
       // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
       // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
@@ -10227,6 +10396,8 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+    // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
+    recordGatewayHealthy(resolution.config.baseUrl);
     // info 轮终态清残留主轮门（终态语义）：正常完成时审批/提问/输入/错误上限
     // info waiter 应已随工具执行全部 resolve；残留即「门与执行脱钩」（多工具并发一个挂起
     // info 一个完成、别名工具绕门直行等），不清理会让死审批卡永久出现在 pendingInteractions。

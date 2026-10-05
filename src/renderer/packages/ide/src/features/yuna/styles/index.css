@@ -1128,23 +1128,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-radius: 2px;
 }
 
-/* 快速打开：搜索进行中旋转指示 */
-.ref-quick-open-loading {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  border: 2px solid var(--void-border);
-  border-top-color: var(--void-accent);
-  border-radius: 50%;
-  animation: ref-quick-open-spin 0.8s linear infinite;
-}
-
-@keyframes ref-quick-open-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .ref-search-draft {
   margin: 0 12px 12px;
   padding: 8px 10px;
@@ -16703,6 +16686,22 @@ body.is-resizing-browser-capture-dock {
   flex-direction: column;
 }
 
+/* info 流式搜索进行中的底部轻量提示行（增量结果已可见，仅提示仍在扫描） */
+.ref-search-streaming-hint {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--void-text-secondary);
+}
+
+.ref-search-streaming-hint .ref-settings-open-loading-spinner {
+  width: 12px;
+  height: 12px;
+}
+
 /* info 结果虚拟滚动容器（行高精确 22px，无 gap 防测量漂移） */
 .ref-search-results {
   flex: 1;
@@ -21297,6 +21296,25 @@ button.ref-scm-section-head--toggle:hover {
   max-width: 900px;
 }
 
+/* 提示词面板 lead 行（文案 + omp 同步按钮两端对齐） */
+.ref-prompt-lead-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ref-prompt-lead-actions {
+  flex-shrink: 0;
+}
+
+/* omp 提示词同步结果提示行 */
+.ref-prompt-sync-notice {
+  margin: 4px 0 8px;
+  font-size: 11px;
+  color: var(--void-text-secondary);
+}
+
 .ref-prompt-layout {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -22268,6 +22286,40 @@ button.ref-scm-section-head--toggle:hover {
   align-items: center;
   gap: 10px;
   max-width: 100%;
+}
+
+/* ── 开机动画片库列表（video 类动画动态配置面） ── */
+.ref-appearance-clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.ref-appearance-clip-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 10px;
+  background: var(--void-bg-2);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.ref-appearance-clip-item.is-current {
+  border-color: color-mix(in srgb, var(--void-accent) 45%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-accent-soft) 18%, var(--void-bg-2));
+}
+
+.ref-appearance-clip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--void-fg-1);
 }
 
 .ref-appearance-inline-code {
