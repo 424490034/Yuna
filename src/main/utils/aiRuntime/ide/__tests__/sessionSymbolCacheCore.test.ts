@@ -133,8 +133,12 @@ describe('anthropicCacheCore prompt cache 断点', () => {
     expect(marked[0].providerOptions).toEqual({
       anthropic: { cacheControl: { type: 'ephemeral' } },
     });
-    // info 易变尾部（本轮新 user）不挂断点
-    expect(marked[2].providerOptions).toBeUndefined();
+    // info assistant 消息不承载断点（Anthropic 侧会忽略）
+    expect(marked[1].providerOptions).toBeUndefined();
+    // info 尾部（本轮新 user）作为尾部候选同样挂断点，供本轮请求写入缓存条目
+    expect(marked[2].providerOptions).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' } },
+    });
     // info 原数组不被修改（浅拷贝语义）
     expect(messages[0].providerOptions).toBeUndefined();
   });

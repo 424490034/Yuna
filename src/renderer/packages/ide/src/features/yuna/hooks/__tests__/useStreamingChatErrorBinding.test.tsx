@@ -45,6 +45,8 @@ function buildRuntime(options: { threadId: string; nonce?: number }) {
     setPlanQuestion: jest.fn(),
     setPlanQuestionRequestId: jest.fn(),
     setMistakeLimitRequest: jest.fn(),
+    // info 首块门禁请求：done/error 收尾路径会调用，stub 缺失会抛 is not a function
+    setFirstChunkGateRequest: jest.fn(),
     t: (key: string) => key,
     showTransientToast: jest.fn(),
     restoreAgentSession: jest.fn(),

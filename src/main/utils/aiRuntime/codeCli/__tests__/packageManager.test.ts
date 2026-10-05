@@ -12,6 +12,7 @@ jest.mock('node:https', () => ({
 }));
 
 // info Mock binaryEnv（隔离真实文件系统，避免测试创建 ~/.yuan-platform/bin 目录）
+// info dedupePathSegments 为纯字符串逻辑（非 FS 依赖），保留真实实现以免 PATH 断言失真
 jest.mock('../../../binary/binaryEnv', () => ({
   getMiseExecutablePath: jest.fn(() => '/fake/bin/mise.exe'),
   getMiseShimsDir: jest.fn(() => '/fake/mise/shims'),
@@ -20,6 +21,9 @@ jest.mock('../../../binary/binaryEnv', () => ({
   getMiseNodeExecutablePath: jest.fn(() => '/fake/mise/installs/node/24.19.0/node.exe'),
   getMiseNodeBinDir: jest.fn(() => '/fake/mise/installs/node/24.19.0'),
   MISE_NODE_VERSION: '24.19.0',
+  // info Windows shim 宿主兜底（幂等拷贝），测试环境无真实文件系统，直接空实现
+  ensureMiseShimHost: jest.fn(),
+  dedupePathSegments: jest.requireActual('../../../binary/binaryEnv').dedupePathSegments,
   getBinaryExecutionEnv: jest.fn(() => ({
     MISE_DATA_DIR: '/fake/mise',
     MISE_CONFIG_DIR: '/fake/mise/config',
