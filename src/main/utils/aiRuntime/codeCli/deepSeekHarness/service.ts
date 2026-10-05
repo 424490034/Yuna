@@ -22,11 +22,13 @@ import {
   getMiseShimsDir,
   getMiseBinDir,
   getBinaryExecutionEnv,
+  ensureMiseShimHost,
 } from '../../../binary/binaryEnv';
 import { probeSystemExecutable } from '../systemProbe';
 import { getShellEnv } from '../../mcp/transport';
 import { aiLogger } from '../../../logger';
 import { getApiKey } from '../../../openclaw/utils/secure-storage';
+import { getProviderApiKeyFromOpenClaw } from '../../../openclaw/utils/openclaw-auth';
 import { getProviderService } from '../../../openclaw/services/providers/provider-service';
 import type { ProviderAccount } from '../../../openclaw/shared/providers/types';
 import { formatGatewayModelId } from '../../../../../shared/utils/apiGateway';
@@ -260,14 +262,16 @@ export async function startDeepSeekHarness(
         // info 终态先行：先置 error，防止失败清理期间子进程 exit 事件把状态抢发为 stopped
         currentStatus = 'error';
         currentUrl = undefined;
-        // info 非取消的启动失败记录 dsh 版本辅助排障（二进制可能损坏或版本不兼容）
+        // info 非取消的启动失败记录 dsh 版本与失败原因（版本失败提示二进制问题，原因随日志排查）
         const aborted = startupAbortController.signal.aborted;
         const dshVersion =
           !aborted && runtime ? await readDshVersion(runtime.path) : undefined;
         if (!aborted) {
           logDeepSeekHarness(
             'warn',
-            `DeepSeek Harness 启动失败${dshVersion ? `（dsh ${dshVersion}）` : ''}`,
+            `DeepSeek Harness 启动失败${dshVersion ? `（dsh ${dshVersion}）` : ''}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
           );
         }
         // info 失败清理：stop 失败不阻断返回，回滚失败仅留痕
@@ -391,7 +395,12 @@ async function resolveProjection(
     providerId,
     protocol,
   );
-  const apiKey = await getApiKey(account.id);
+  // info 密钥读取：yuanx store 优先；空时回退 OpenClaw auth-profiles
+  // info （种子账户的 key 由 gateway 托管在 auth-profiles，从未写入 yuanx store，
+  // info 缺此回退会导致 direct 启动误报"未配置 API Key"，与 codeCli 通用路径语义一致）
+  const apiKey =
+    (await getApiKey(account.id)) ??
+    (await getProviderApiKeyFromOpenClaw(account.id));
   if (!apiKey) throw new Error(`Provider ${providerId} 未配置 API Key`);
   return {
     route,
@@ -416,6 +425,9 @@ async function spawnAndWaitForReady(
   workspaceDir: string | undefined,
   signal: AbortSignal,
 ): Promise<string> {
+  // info Windows shim 宿主自愈：shims 目录缺 mise.exe 时原生 shim 全部无法定位宿主，
+  // info spawn 即退（program not found）；启动前幂等同步一次，修复历史残留的坏 shim
+  ensureMiseShimHost();
   const env: NodeJS.ProcessEnv =
     runtime.source === 'system'
       ? // info 系统安装：基底用 login-shell 完整环境（GUI 进程 PATH 常缺用户 shell 目录，

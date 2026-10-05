@@ -145,6 +145,10 @@ type StreamingSubscriptionRuntime = {
 	setMistakeLimitRequest: Dispatch<
 		SetStateAction<{ recoveryId: string; consecutiveFailures: number; threshold: number } | null>
 	>;
+	/** 首包预警决策请求写入器（主进程 120s 预警到点下发；仅当前线程弹窗） */
+	setFirstChunkGateRequest: Dispatch<
+		SetStateAction<{ gateId: string; warnMs: number; terminateMs: number } | null>
+	>;
 	t: TFunction;
 	showTransientToast: (
 		ok: boolean,
@@ -833,6 +837,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'agent_first_chunk_gate') {
+				// info 首包预警门旁路 inFlight 门控（与错误上限门同款）：预警事件在流建立早期到达，
+				// 路由表已有线程但门内 nonce 核对可能拦不住跨窗口场景；仅当前线程弹窗（防串线程）
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setFirstChunkGateRequest({
+						gateId: payload.gateId,
+						warnMs: payload.warnMs,
+						terminateMs: payload.terminateMs,
+					});
+				}
+				return;
+			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
 			if (!inFlight || !inFlight.has(payload.threadId)) {
 				return;
@@ -888,6 +904,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						rt.setStreamingThinking('');
 						rt.setToolApprovalRequest(null);
 						rt.setMistakeLimitRequest(null);
+						rt.setFirstChunkGateRequest(null);
 						rt.setPlanQuestionRequestId(null);
 						rt.clearStreamingToolPreviewNow();
 						rt.resetLiveAgentBlocks();
@@ -1133,6 +1150,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// sub_agent_background_done 终态对账与用户响应按 approvalId 精确清除管理
 					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
 					rt.setMistakeLimitRequest(null);
+					rt.setFirstChunkGateRequest(null);
 					rt.setPlanQuestionRequestId(null);
 					rt.clearStreamingToolPreviewNow();
 					rt.resetLiveAgentBlocks();
@@ -1253,6 +1271,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// 等待用户操作（子任务审批跨轮可达），终态对账负责后续清除
 					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
 					rt.setMistakeLimitRequest(null);
+					rt.setFirstChunkGateRequest(null);
 					rt.setPlanQuestionRequestId(null);
 					rt.clearStreamingToolPreviewNow();
 					rt.resetLiveAgentBlocks();

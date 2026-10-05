@@ -15,7 +15,12 @@ import {
 
 /** 每线程挂起交互门持久化记录（重启续跑数据源；快照 schema 的一部分） */
 export type PendingGateRecord = {
-	kind: 'tool_approval' | 'user_input' | 'plan_question' | 'mistake_limit';
+	kind:
+		| 'tool_approval'
+		| 'user_input'
+		| 'plan_question'
+		| 'mistake_limit'
+		| 'first_chunk_gate';
 	/** 原 waiter id（ta:/ui:/pq:/ml: 前缀保留） */
 	id: string;
 	threadId: string;
@@ -60,7 +65,8 @@ export type PendingGateResume =
 	| { kind: 'tool_approval'; approved: boolean }
 	| { kind: 'user_input'; answers: Record<string, string> }
 	| { kind: 'plan_question'; answerText: string; skipped: boolean }
-	| { kind: 'mistake_limit'; decision: { action: 'continue' } | { action: 'stop'; message?: string } | { action: 'hint'; userText: string } };
+	| { kind: 'mistake_limit'; decision: { action: 'continue' } | { action: 'stop'; message?: string } | { action: 'hint'; userText: string } }
+	| { kind: 'first_chunk_gate'; decision: { action: 'continue' } | { action: 'stop' } };
 
 /** partialTurn 序列化体积兜底（256KB；超限放弃续跑记录降级灰态） */
 export const MAX_PARTIAL_TURN_CHARS = 262144;
@@ -80,7 +86,13 @@ export type PendingGateSink = {
 };
 
 /** 合法门 kind 集合（归一化校验用） */
-const GATE_KINDS = new Set<string>(['tool_approval', 'user_input', 'plan_question', 'mistake_limit']);
+const GATE_KINDS = new Set<string>([
+	'tool_approval',
+	'user_input',
+	'plan_question',
+	'mistake_limit',
+	'first_chunk_gate',
+]);
 
 /**
  * 门挂起事件构造持久化记录：
@@ -544,18 +556,25 @@ export function buildGateResumeResponse(
 				};
 			}
 			if (action === 'hint') {
-				return {
-					kind: 'mistake_limit',
-					decision: {
-						action: 'hint',
-						userText: typeof payload.hint === 'string' ? payload.hint : '',
-					},
-				};
-			}
-			return null;
+			return {
+				kind: 'mistake_limit',
+				decision: {
+					action: 'hint',
+					userText: typeof payload.hint === 'string' ? payload.hint : '',
+				},
+			};
 		}
-		default:
-			return null;
+		return null;
+	}
+	case 'first_chunk_gate': {
+		const action = payload.action;
+		if (action === 'continue' || action === 'stop') {
+			return { kind: 'first_chunk_gate', decision: { action } };
+		}
+		return null;
+	}
+	default:
+		return null;
 	}
 }
 

@@ -10,6 +10,7 @@ import type { BootAnimationDefinition } from './types';
 import { CSS_550C, BOOT_MARKUP, APP_MARKUP } from './anim550cAssets';
 import { createShow } from './anim550cShow';
 import { enhanceShow } from './anim550cEnhance';
+import { ANIM_DEEPSEEK } from './animVideo';
 
 /** 550C 开机动画（UAV 基站覆写主题，琥珀 CRT 终端风） */
 const ANIM_550C: BootAnimationDefinition = {
@@ -49,7 +50,7 @@ ${CSS_550C}
 };
 
 /** 已注册的开机动画（顺序即设置面板展示顺序） */
-export const BOOT_ANIMATIONS: readonly BootAnimationDefinition[] = [ANIM_550C];
+export const BOOT_ANIMATIONS: readonly BootAnimationDefinition[] = [ANIM_550C, ANIM_DEEPSEEK];
 
 /** 按 id 查找动画定义 */
 export function findBootAnimation(id: string): BootAnimationDefinition | null {

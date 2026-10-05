@@ -28,6 +28,7 @@ import {
   getMiseInstallsDir,
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
+  ensureMiseShimHost,
 } from './binaryEnv';
 import { provideManagedPython, buildPipxToolEnv } from './pythonRuntime';
 import { isInChina } from '../aiRuntime/inference/regionUtils';
@@ -539,6 +540,7 @@ class BinaryManagerClass {
           // info 安装后释放 mise 全局 python 选择（应用自供，不留 runtime 残留）
           await this.releaseMisePythonSelection(runMise);
           await runMise(['reshim']);
+          ensureMiseShimHost();
         } else {
           // info shell-out / registry 后端不进 use 命令的 runtime 参数（npm 包装 shim 或原生二进制）
           let runtimeBin: string | undefined;
@@ -565,6 +567,7 @@ class BinaryManagerClass {
             },
           );
           await runMise(['reshim']);
+          ensureMiseShimHost();
         }
         // info npm 后端 + npmNativeBinary：wrapper 的 bin 为 stub，需补装平台原生二进制（真实 CLI 才可运行）
         if (def.install === 'npm' && def.preset?.npmNativeBinary) {
@@ -736,6 +739,7 @@ class BinaryManagerClass {
           try {
             await runMise(['prune', def.tool]);
             await runMise(['reshim']);
+            ensureMiseShimHost();
           } catch (error) {
             console.warn('[BinaryManager] 清理旧版本失败（忽略，不影响升级结果）:', error);
           }
@@ -868,6 +872,7 @@ class BinaryManagerClass {
         await runMise(['unuse', '-g', def.tool]);
         await runMise(['uninstall', '--all', def.tool]);
         await runMise(['reshim']);
+        ensureMiseShimHost();
       } catch (error) {
         return {
           ok: false,

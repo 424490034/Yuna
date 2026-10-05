@@ -109,6 +109,8 @@ type FetchLike = (
 
 /**
  * 解析响应头超时：env YUNA_API_TIMEOUT_MS > 默认 600s
+ * info 与流首包终止时限（firstChunkMs 600s）保持一致：响应头未到达属于「零字节挂死」同链路阶段，
+ * 由传输层统一在 10 分钟兜底；首包预警（120s）只提示不掐断，深度思考模型不受影响
  */
 export function resolveHeadersTimeoutMs(): number {
   const env = parseInt(process.env.YUNA_API_TIMEOUT_MS || '', 10);
@@ -160,10 +162,22 @@ export type StreamTimeoutConfig = {
   idleWatchdogEnabled: boolean;
   /** 单轮硬超时（默认 0=不限制；>0 才启用，纯墙钟末级兜底且不早于 idle） */
   hardMs: number;
+  /**
+   * 首包预警（默认 120s；0=关闭）：流建立后首个 chunk（含 thinking 增量）未到达时打预警日志，
+   * 不中止——深度思考模型（o1/r1 类）首 token 前静默可达数分钟，120s 只提示不误杀
+   */
+  firstChunkWarnMs: number;
+  /**
+   * 首包超时（默认 600s；0=关闭）：首个 chunk 未到达的终止时限。
+   * info 针对网关「收请求不吐首包」黑洞：idle watchdog 对此要等满 15 分钟，
+   * 首包超时把「零字节挂死」的终止判定提前到 10 分钟；预警后仍未到达才触发；
+   * 首包到达后即解除，交回 idle watchdog
+   */
+  firstChunkMs: number;
 };
 
-/** 超时来源（idle=空闲看门狗；hard=单轮硬上限） */
-export type StreamTimeoutReason = 'idle' | 'hard';
+/** 超时来源（idle=空闲看门狗；hard=单轮硬上限；first-chunk=首包超时） */
+export type StreamTimeoutReason = 'idle' | 'hard' | 'first-chunk';
 
 /** 未知值解析为正毫秒数（非有限正数返回 undefined） */
 export function toPositiveMs(raw: unknown): number | undefined {
@@ -191,9 +205,21 @@ export function resolveStreamTimeoutConfig(
   const idleWatchdogEnabled =
     !['0', 'false', 'off', 'no'].includes(watchdogEnv) &&
     settings?.streamIdleWatchdogEnabled !== false;
+  // info 首包预警/终止：env（YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS / YUNA_AGENT_STREAM_FIRST_CHUNK_MS，
+  // 0 显式关闭）> 默认 120s 预警 / 600s 终止；不读设置域——属于传输层保护参数，与 idle（用户体验可调）语义不同
+  const firstChunkWarnEnv = parseInt(process.env.YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS || '', 10);
+  const firstChunkWarnMs = Number.isFinite(firstChunkWarnEnv)
+    ? Math.max(0, firstChunkWarnEnv)
+    : 120_000;
+  const firstChunkEnv = parseInt(process.env.YUNA_AGENT_STREAM_FIRST_CHUNK_MS || '', 10);
+  const firstChunkMs = Number.isFinite(firstChunkEnv)
+    ? Math.max(0, firstChunkEnv)
+    : 600_000;
   return {
     idleMs,
     idleWatchdogEnabled,
+    firstChunkWarnMs,
+    firstChunkMs,
     // info 默认不设整轮硬上限（0=不限制）；启用时不得早于 idle，避免临界抖动
     hardMs: hardRaw > 0 ? Math.max(hardRaw, idleMs) : 0,
   };
@@ -240,16 +266,21 @@ export function resolveSubStreamIdleTimeoutMs(
  * 附加观测能力：idle 半程 warning 日志 + stall 统计
  * （chunk 间隔 >30s 记次数与累计时长，stop() 返回供排障）
  * 用法：start() → 每个 chunk 到达时 onChunk() → 结束时 stop()
+ * @param onFirstChunkWarn 首包预警回调（可选；预警到点且首包未到时触发，
+ * 供调用方升级为用户交互——弹窗询问继续等待/立即终止；缺省仅打日志）
  */
 export function createStreamTimeoutManager(
   config: StreamTimeoutConfig,
   onAbort: (reason: StreamTimeoutReason) => void,
   log?: { warn: (msg: string) => void },
+  onFirstChunkWarn?: () => void,
 ) {
   const logger = log ?? { warn: (msg: string) => console.warn(`[StreamTimeout] ${msg}`) };
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let hardTimer: ReturnType<typeof setTimeout> | null = null;
   let warnTimer: ReturnType<typeof setTimeout> | null = null;
+  let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
+  let firstChunkWarnTimer: ReturnType<typeof setTimeout> | null = null;
   let aborted = false;
   // info stall 观测：chunk 间隔超过 STALL_THRESHOLD_MS 记一次，累计时长供 stop() 返回
   let lastChunkAt = 0;
@@ -270,6 +301,61 @@ export function createStreamTimeoutManager(
     if (warnTimer !== null) {
       clearTimeout(warnTimer);
       warnTimer = null;
+    }
+  };
+
+  const clearFirstChunk = (): void => {
+    if (firstChunkTimer !== null) {
+      clearTimeout(firstChunkTimer);
+      firstChunkTimer = null;
+    }
+  };
+
+  const clearFirstChunkWarn = (): void => {
+    if (firstChunkWarnTimer !== null) {
+      clearTimeout(firstChunkWarnTimer);
+      firstChunkWarnTimer = null;
+    }
+  };
+
+  /**
+   * 装载首包看门狗（两级）：start() 时未收到首 chunk 期间——
+   * firstChunkWarnMs 到点仅打预警（不中止，兼容深度思考模型首 token 前长时间静默）；
+   * firstChunkMs 到点触发 first-chunk 中止（网关零字节挂死的终止判定）。
+   * onChunk() 首次到达即全部解除；pause/resume 不重建（首包等待是连续墙钟窗口，
+   * 本地工作暂停只发生在首包已到后的工具循环阶段，语义上互斥）
+   */
+  const armFirstChunk = (): void => {
+    clearFirstChunk();
+    clearFirstChunkWarn();
+    if (aborted) {
+      return;
+    }
+    // info 预警级（firstChunkWarnMs<=0 关闭）：只提示排障，不影响流
+    if (config.firstChunkWarnMs > 0) {
+      firstChunkWarnTimer = setTimeout(() => {
+        if (aborted || firstChunkSeen) return;
+        logger.warn(
+          `流首包预警：${(config.firstChunkWarnMs / 1000).toFixed(0)}s 未收到任何流数据，将在 ${(config.firstChunkMs / 1000).toFixed(0)}s 后中止`,
+        );
+        // info 预警升级钩子：调用方可挂用户交互（继续等待/立即终止）；回调异常不影响看门狗
+        try {
+          onFirstChunkWarn?.();
+        } catch {
+          /* 预警回调失败降级为纯日志预警 */
+        }
+      }, config.firstChunkWarnMs);
+    }
+    // info 终止级（firstChunkMs<=0 关闭）：到点即中止流
+    if (config.firstChunkMs > 0) {
+      firstChunkTimer = setTimeout(() => {
+        if (aborted || firstChunkSeen) return;
+        aborted = true;
+        logger.warn(
+          `流首包超时：${(config.firstChunkMs / 1000).toFixed(0)}s 未收到任何流数据，中止流`,
+        );
+        onAbort('first-chunk');
+      }, config.firstChunkMs);
     }
   };
 
@@ -317,6 +403,8 @@ export function createStreamTimeoutManager(
       lastChunkAt = Date.now();
       firstChunkSeen = false;
       resetIdle();
+      // info 首包看门狗装载（firstChunkMs<=0 关闭；首 chunk 到达时在 onChunk 解除）
+      armFirstChunk();
       // info 硬上限默认不启用（0=不限制），仅在 >0 时装载（纯墙钟，不受 pause 影响）
       if (config.hardMs > 0) {
         armHard();
@@ -334,6 +422,9 @@ export function createStreamTimeoutManager(
       }
       firstChunkSeen = true;
       lastChunkAt = now;
+      // info 首包已到：解除首包预警与终止看门狗，超时语义交回 idle watchdog
+      clearFirstChunk();
+      clearFirstChunkWarn();
       resetIdle();
     },
     /**
@@ -352,6 +443,8 @@ export function createStreamTimeoutManager(
     stop(): { aborted: boolean; stallCount: number; stallTotalMs: number } {
       clearIdle();
       clearWarn();
+      clearFirstChunk();
+      clearFirstChunkWarn();
       if (hardTimer !== null) {
         clearTimeout(hardTimer);
         hardTimer = null;

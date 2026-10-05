@@ -34,6 +34,7 @@ import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from './ToolApprovalCard';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
+import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
 import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
 import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
@@ -163,6 +164,8 @@ export type AgentChatPanelProps = {
 	executeSubagentWizardSend: (scope: 'user' | 'project', pending: WizardPending) => void;
 	mistakeLimitRequest: MistakeLimitPayload | null;
 	respondMistakeLimit: (action: 'continue' | 'stop' | 'hint', hint?: string) => void;
+	firstChunkGateRequest: FirstChunkGatePayload | null;
+	respondFirstChunkGate: (action: 'continue' | 'stop') => void;
 	agentPlanEffectivePlan: ParsedPlan | null;
 	editorPlanReviewDismissed: boolean;
 	planFileRelPath: string | null;
@@ -357,6 +360,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	executeSubagentWizardSend,
 	mistakeLimitRequest,
 	respondMistakeLimit,
+	firstChunkGateRequest,
+	respondFirstChunkGate,
 	agentPlanEffectivePlan,
 	editorPlanReviewDismissed,
 	planFileRelPath,
@@ -2426,6 +2431,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				hintFieldLabel={t('agent.mistakeLimit.hintField')}
 				sendHintLabel={t('agent.mistakeLimit.sendHint')}
 				hintPlaceholder={t('agent.mistakeLimit.hintPlaceholder')}
+			/>
+
+			<AgentFirstChunkGateDialog
+				open={firstChunkGateRequest !== null}
+				payload={firstChunkGateRequest}
+				onContinue={() => void respondFirstChunkGate('continue')}
+				onStop={() => void respondFirstChunkGate('stop')}
+				title={t('agent.firstChunkGate.title')}
+				body={t('agent.firstChunkGate.body')}
+				continueLabel={t('agent.firstChunkGate.continue')}
+				stopLabel={t('agent.firstChunkGate.stop')}
 			/>
 
 			{isEditorRail &&

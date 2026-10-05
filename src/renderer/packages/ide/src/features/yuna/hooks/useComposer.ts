@@ -77,6 +77,13 @@ export function useComposer() {
 		threshold: number;
 	} | null>(null);
 
+	/** 首包预警决策请求（主进程 120s 预警到点下发；弹窗询问继续等待/立即终止） */
+	const [firstChunkGateRequest, setFirstChunkGateRequest] = useState<{
+		gateId: string;
+		warnMs: number;
+		terminateMs: number;
+	} | null>(null);
+
 	// ── 操作 ──────────────────────────────────────────────────────────────────
 
 	const clearStreamingToolPreviewNow = useCallback(() => {
@@ -111,6 +118,7 @@ export function useComposer() {
 		resetLiveAgentBlocks();
 		setToolApprovalRequest(null);
 		setMistakeLimitRequest(null);
+		setFirstChunkGateRequest(null);
 	}, [clearStreamingToolPreviewNow, resetLiveAgentBlocks]);
 
 	return {
@@ -131,6 +139,8 @@ export function useComposer() {
 		setToolApprovalRequest,
 		mistakeLimitRequest,
 		setMistakeLimitRequest,
+		firstChunkGateRequest,
+		setFirstChunkGateRequest,
 		clearStreamingToolPreviewNow,
 		resetLiveAgentBlocks,
 		flashComposerAttachErr,

@@ -193,10 +193,21 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	// info 存储无值时保留本地缓存（新窗口/清存储场景不覆盖用户在面板的已存选择）
 	const storedBootAnim = st.ui?.bootAnimation;
 	if (storedBootAnim && typeof storedBootAnim === 'object') {
+		/** 落盘对象形状（含视频动画扩展字段） */
+		const stored = storedBootAnim as {
+			disabled?: unknown;
+			animId?: unknown;
+			mode?: unknown;
+			clipId?: unknown;
+			fitMode?: unknown;
+		};
+		const local = readBootAnimPreference();
 		const merged: BootAnimPreference = {
-			disabled: storedBootAnim.disabled === true,
-			animId: typeof storedBootAnim.animId === 'string' && storedBootAnim.animId ? storedBootAnim.animId : readBootAnimPreference().animId,
-			mode: storedBootAnim.mode === 'full' ? 'full' : 'simple',
+			disabled: stored.disabled === true,
+			animId: typeof stored.animId === 'string' && stored.animId ? stored.animId : local.animId,
+			mode: stored.mode === 'full' ? 'full' : 'simple',
+			clipId: typeof stored.clipId === 'string' && stored.clipId ? stored.clipId : local.clipId,
+			fitMode: stored.fitMode === 'contain' ? 'contain' : 'cover',
 		};
 		writeBootAnimPreference(merged);
 	}

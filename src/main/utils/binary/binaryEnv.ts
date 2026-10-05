@@ -4,7 +4,8 @@
  */
 import { delimiter, join, resolve } from 'path';
 import { homedir } from 'os';
-import { existsSync, mkdirSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'fs';
+import { aiLogger } from '../logger';
 
 /**
  * 获取运行时二进制目录
@@ -69,6 +70,35 @@ export function getMiseExecutablePath(): string {
  */
 export function getMiseShimsDir(): string {
   return join(getMiseDir(), 'shims');
+}
+
+/**
+ * 确保 shims 目录内有 mise.exe 宿主（Windows 专用，幂等）
+ * info Windows 原生 shim（mise-shim.exe 副本）按「同目录 mise.exe」定位宿主；
+ * info mise reshim 只重写工具 shim 不复制宿主，缺 mise.exe 时全部 shim 报
+ * info 「failed to execute mise: program not found」立即退出（DSH/claude/codex 全受影响）
+ * info 幂等：内容一致跳过；任何异常仅告警不阻断（失败时 PATH 上的 mise bin 目录兜底）
+ */
+export function ensureMiseShimHost(): void {
+  if (process.platform !== 'win32') return;
+  try {
+    const source = getMiseExecutablePath();
+    if (!existsSync(source)) return;
+    const target = join(getMiseShimsDir(), 'mise.exe');
+    if (existsSync(target)) {
+      const srcStat = statSync(source);
+      const dstStat = statSync(target);
+      // info 大小与修改时间一致视为同版本，跳过复制（避免每次安装的磁盘写入）
+      if (srcStat.size === dstStat.size && srcStat.mtimeMs === dstStat.mtimeMs) return;
+      // info 内容一致也跳过（mtime 变了但字节相同，如 mise 自更新到同版本）
+      if (readFileSync(source).equals(readFileSync(target))) return;
+    }
+    mkdirSync(getMiseShimsDir(), { recursive: true });
+    copyFileSync(source, target);
+    aiLogger.info('[BinaryEnv] 已同步 mise.exe 到 shims 目录（Windows shim 宿主定位依赖）');
+  } catch (error) {
+    aiLogger.warn(`[BinaryEnv] 同步 mise shim 宿主失败（不阻断）: ${String(error)}`);
+  }
 }
 
 /**

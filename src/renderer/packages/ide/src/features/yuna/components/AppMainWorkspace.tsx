@@ -1119,6 +1119,8 @@ function AppMainWorkspaceInner() {
     setToolApprovalRequest,
     mistakeLimitRequest,
     setMistakeLimitRequest,
+    firstChunkGateRequest,
+    setFirstChunkGateRequest,
     clearStreamingToolPreviewNow,
     resetLiveAgentBlocks,
     flashComposerAttachErr,
@@ -1265,6 +1267,7 @@ function AppMainWorkspaceInner() {
     setPlanQuestion,
     setPlanQuestionRequestId,
     setMistakeLimitRequest,
+    setFirstChunkGateRequest,
     t,
     showTransientToast,
     recordThoughtSeconds,
@@ -1632,6 +1635,29 @@ function AppMainWorkspaceInner() {
       }
     },
     [shell, mistakeLimitRequest, setMistakeLimitRequest],
+  );
+
+  /** 回应首包预警决策（继续等待/立即终止） */
+  const respondFirstChunkGate = useCallback(
+    async (action: 'continue' | 'stop') => {
+      if (!shell) {
+        return;
+      }
+      const req = firstChunkGateRequest;
+      if (!req) {
+        return;
+      }
+      setFirstChunkGateRequest(null);
+      try {
+        await shell.invoke('agent:firstChunkGateRespond', {
+          gateId: req.gateId,
+          action,
+        });
+      } catch {
+        /* ignore */
+      }
+    },
+    [shell, firstChunkGateRequest, setFirstChunkGateRequest],
   );
 
   /** 卸载时清理流式工具预览的延迟清除定时器（经 effect 内局部别名读取最新 timer 值） */
@@ -2564,6 +2590,19 @@ function AppMainWorkspaceInner() {
         };
         interrupted?: boolean;
         interruptedReason?: string;
+      }
+    | {
+        kind: 'first_chunk_gate';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          gateId: string;
+          warnMs: number;
+          terminateMs: number;
+        };
+        interrupted?: boolean;
+        interruptedReason?: string;
       };
 
   /**
@@ -2626,6 +2665,11 @@ function AppMainWorkspaceInner() {
             ...item.request,
             ...interruptedFields(item),
           });
+        } else if (item.kind === 'first_chunk_gate') {
+          setFirstChunkGateRequest({
+            ...item.request,
+            ...interruptedFields(item),
+          });
         }
       }
       // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
@@ -2645,6 +2689,9 @@ function AppMainWorkspaceInner() {
         if (!kinds.has('mistake_limit')) {
           setMistakeLimitRequest(null);
         }
+        if (!kinds.has('first_chunk_gate')) {
+          setFirstChunkGateRequest(null);
+        }
       }
     },
     [
@@ -2656,6 +2703,7 @@ function AppMainWorkspaceInner() {
       setPlanQuestionRequestId,
       setRootUserInputRequest,
       setMistakeLimitRequest,
+      setFirstChunkGateRequest,
     ],
   );
 
@@ -6489,6 +6537,8 @@ function AppMainWorkspaceInner() {
     executeSubagentWizardSend,
     mistakeLimitRequest,
     respondMistakeLimit,
+    firstChunkGateRequest,
+    respondFirstChunkGate,
     agentPlanEffectivePlan,
     editorPlanReviewDismissed,
     planFileRelPath,

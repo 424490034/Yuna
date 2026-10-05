@@ -24,8 +24,8 @@ import {
 	writeBootAnimPreference,
 	type BootAnimPreference,
 } from '../../utils/bootAnimRunner';
-import { BOOT_ANIMATIONS } from '../../bootAnims/registry';
-import type { BootAnimationMode } from '../../bootAnims/types';
+import { BOOT_ANIMATIONS, findBootAnimation } from '../../bootAnims/registry';
+import type { BootAnimationMode, BootVideoAnimationDefinition } from '../../bootAnims/types';
 
 /** shell 最小接口（避免引入完整 shell 类型依赖） */
 type ShellLike = { invoke: (channel: string, payload?: unknown) => Promise<unknown> } | null;
@@ -49,12 +49,39 @@ function IconPlay({ className }: { className?: string }) {
 
 /**
  * 开机动画设置区（多动画兼容：选项从注册表 BOOT_ANIMATIONS 生成，新增动画自动出现在此处）
+ * 配置面按动画 kind 动态渲染：canvas → 播放模式选择；video → 片库列表 + 逐条预览
  */
 function BootAnimationSection({ shell }: { shell: ShellLike }) {
 	const { t } = useI18n();
 	// info 偏好状态（初值读本地缓存；注册表回收的 animId 在 select 中回落「关闭」语义显示）
 	const [pref, setPref] = useState<BootAnimPreference>(() => readBootAnimPreference());
-	const [previewing, setPreviewing] = useState(false);
+	// info 当前预览动画的回收句柄（切换/重复预览先收旧的，防叠加）
+	const previewDisposerRef = useRef<(() => void) | null>(null);
+
+	// info 设置区卸载时回收仍在播的预览
+	useEffect(() => {
+		return () => {
+			previewDisposerRef.current?.();
+			previewDisposerRef.current = null;
+		};
+	}, []);
+
+	/** 启动预览：先收掉当前预览再挂新动画（预览中可直接切换，无按钮锁死期） */
+	const startPreview = useCallback((animId: string, mode: BootAnimationMode, clipId?: string) => {
+		previewDisposerRef.current?.();
+		previewDisposerRef.current = null;
+		void import('../../utils/bootAnimRunner').then(({ mountBootAnimation }) => {
+			previewDisposerRef.current = mountBootAnimation({ disabled: false, animId, mode, clipId });
+		});
+	}, []);
+
+	// info 当前选中动画的定义（决定动态配置面）
+	const definition = useMemo(() => findBootAnimation(pref.disabled ? '' : pref.animId), [pref.animId, pref.disabled]);
+	// info 视频类动画定义（kind=video 时渲染片库）
+	const videoDef = useMemo(
+		() => (definition?.kind === 'video' ? (definition as BootVideoAnimationDefinition) : null),
+		[definition]
+	);
 
 	/** 更新偏好并持久化（本地缓存 + ui 域落盘） */
 	const update = useCallback(
@@ -83,14 +110,8 @@ function BootAnimationSection({ shell }: { shell: ShellLike }) {
 
 	/** 预览当前选中动画（动态 import runner，避免主包预加载动画代码） */
 	const handlePreview = useCallback(() => {
-		if (previewing) return;
-		setPreviewing(true);
-		void import('../../utils/bootAnimRunner').then(({ mountBootAnimation }) => {
-			mountBootAnimation({ disabled: false, animId: pref.animId, mode: pref.mode });
-			// info 预览按钮防抖：动画自身看门狗/淡出结束，此处仅做 UI 状态复位
-			window.setTimeout(() => setPreviewing(false), pref.mode === 'full' ? 30_000 : 12_000);
-		});
-	}, [pref, previewing]);
+		startPreview(pref.animId, pref.mode, pref.clipId);
+	}, [pref, startPreview]);
 
 	/** 动画选项（'off' + 注册表全部动画） */
 	const animOptions = useMemo(
@@ -110,6 +131,37 @@ function BootAnimationSection({ shell }: { shell: ShellLike }) {
 		[t]
 	);
 
+	/** 预览指定片源（不改变选择；预览中可立即切换/重播其他片源） */
+	const handlePreviewClip = useCallback(
+		(clipId: string) => {
+			startPreview('deepseek', 'simple', clipId);
+		},
+		[startPreview]
+	);
+
+	/** 切换片源选择 */
+	const handleSelectClip = useCallback(
+		(clipId: string) => {
+			update({ ...pref, clipId });
+		},
+		[pref, update]
+	);
+
+	/** 切换播放方式（cover 铺满裁边 / contain 完整显示留黑边） */
+	const handleSelectFit = useCallback(
+		(nextFit: 'cover' | 'contain') => {
+			update({ ...pref, fitMode: nextFit });
+		},
+		[pref, update]
+	);
+
+	/** 当前生效的片源 id（未选/未知回落默认片源） */
+	const effectiveClipId = useMemo(() => {
+		if (!videoDef) return null;
+		const found = pref.clipId ? videoDef.clips.some((c) => c.id === pref.clipId) : false;
+		return found ? pref.clipId : videoDef.defaultClipId;
+	}, [videoDef, pref.clipId]);
+
 	return (
 		<section className="ref-settings-agent-section" aria-labelledby="appearance-boot-anim-heading">
 			<div className="ref-appearance-subcard">
@@ -122,27 +174,101 @@ function BootAnimationSection({ shell }: { shell: ShellLike }) {
 						variant="compact"
 					/>
 				</ThemeField>
-				<ThemeField label={t('settings.appearance.bootAnim.modeTitle')} description={t('settings.appearance.bootAnim.modeDesc')}>
-					<VoidSelect
-						ariaLabel={t('settings.appearance.bootAnim.modeTitle')}
-						value={pref.mode}
-						onChange={handleSelectMode}
-						options={modeOptions}
-						variant="compact"
-						disabled={pref.disabled}
-					/>
-				</ThemeField>
-				<ThemeField label={t('settings.appearance.bootAnim.previewTitle')} description={t('settings.appearance.bootAnim.previewDesc')}>
-					<button
-						type="button"
-						className="ref-appearance-toolbar-btn"
-						onClick={handlePreview}
-						disabled={previewing || pref.disabled}
+				{/* info 播放模式仅 canvas 类动画需要（视频动画无 simple/full 之分） */}
+				{!videoDef ? (
+					<ThemeField label={t('settings.appearance.bootAnim.modeTitle')} description={t('settings.appearance.bootAnim.modeDesc')}>
+						<VoidSelect
+							ariaLabel={t('settings.appearance.bootAnim.modeTitle')}
+							value={pref.mode}
+							onChange={handleSelectMode}
+							options={modeOptions}
+							variant="compact"
+							disabled={pref.disabled}
+						/>
+					</ThemeField>
+				) : null}
+				{/* info 视频类动画：片库列表（选择 + 逐条预览），替代通用预览按钮 */}
+				{videoDef ? (
+					<ThemeField
+						label={t('settings.appearance.bootAnim.clipTitle')}
+						description={t('settings.appearance.bootAnim.clipDesc')}
 					>
-						<IconPlay />
-						{t('settings.appearance.bootAnim.preview')}
-					</button>
-				</ThemeField>
+						<div className="ref-appearance-clip-list">
+							{videoDef.clips.map((clip) => {
+								const isCurrent = clip.id === effectiveClipId;
+								return (
+									<div
+										key={clip.id}
+										className={`ref-appearance-clip-item${isCurrent ? ' is-current' : ''}`}
+									>
+										<span className="ref-appearance-clip-name">{t(`settings.appearance.bootAnim.clip.${clip.id}`)}</span>
+										<button
+											type="button"
+											className="ref-appearance-toolbar-btn"
+											onClick={() => handlePreviewClip(clip.id)}
+											title={t('settings.appearance.bootAnim.clipPreviewTitle')}
+										>
+											<IconPlay />
+											{t('settings.appearance.bootAnim.clipPreview')}
+										</button>
+										<button
+											type="button"
+											className={`ref-settings-toggle ${isCurrent ? 'is-on' : ''}`}
+											role="switch"
+											aria-checked={isCurrent}
+											aria-label={t('settings.appearance.bootAnim.clipSelectAria')}
+											onClick={() => {
+												if (!isCurrent) handleSelectClip(clip.id);
+											}}
+										>
+											<span className="ref-settings-toggle-knob" />
+										</button>
+									</div>
+								);
+							})}
+						</div>
+					</ThemeField>
+				) : null}
+				{/* info 播放方式切换：仅视频类动画显示（cover 铺满无黑边 / contain 完整显示留黑边），下次播放生效 */}
+				{videoDef ? (
+					<ThemeField
+						label={t('settings.appearance.bootAnim.fitTitle')}
+						description={t('settings.appearance.bootAnim.fitDesc')}
+					>
+						<div className="ref-appearance-seg" role="group" aria-label={t('settings.appearance.bootAnim.fitTitle')}>
+							<button
+								type="button"
+								className={`ref-appearance-seg-btn${(pref.fitMode ?? 'cover') === 'cover' ? ' is-active' : ''}`}
+								onClick={() => handleSelectFit('cover')}
+								aria-pressed={(pref.fitMode ?? 'cover') === 'cover'}
+							>
+								{t('settings.appearance.bootAnim.fitCover')}
+							</button>
+							<button
+								type="button"
+								className={`ref-appearance-seg-btn${pref.fitMode === 'contain' ? ' is-active' : ''}`}
+								onClick={() => handleSelectFit('contain')}
+								aria-pressed={pref.fitMode === 'contain'}
+							>
+								{t('settings.appearance.bootAnim.fitContain')}
+							</button>
+						</div>
+					</ThemeField>
+				) : null}
+				{/* info 通用预览按钮仅 canvas 类动画显示（视频类用片库逐条预览） */}
+				{!videoDef ? (
+					<ThemeField label={t('settings.appearance.bootAnim.previewTitle')} description={t('settings.appearance.bootAnim.previewDesc')}>
+						<button
+							type="button"
+							className="ref-appearance-toolbar-btn"
+							onClick={handlePreview}
+							disabled={pref.disabled}
+						>
+							<IconPlay />
+							{t('settings.appearance.bootAnim.preview')}
+						</button>
+					</ThemeField>
+				) : null}
 			</div>
 		</section>
 	);

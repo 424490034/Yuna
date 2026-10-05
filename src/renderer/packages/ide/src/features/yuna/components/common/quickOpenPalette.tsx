@@ -605,16 +605,21 @@ export function QuickOpenPalette({
 						}}
 						onKeyDown={onKeyDown}
 					/>
-					{fileSearchLoading ? <span className="ref-quick-open-loading" aria-hidden /> : null}
 				</div>
 				{topHint ? <div className="ref-quick-open-hint ref-quick-open-hint--top">{topHint}</div> : null}
 				<div className="ref-quick-open-list-wrap">
-					{navRows.length === 0 && parsed.mode !== 'goline' ? (
+					{fileSearchLoading ? (
+						// info 文件搜索进行中：结果区居中展示加载卡片（与设置页获取参数时的 loading 同款）
+						<div className="ref-settings-open-loading" role="status" aria-live="polite">
+							<span className="ref-settings-open-loading-spinner" aria-hidden />
+							<span>{t('search.searching')}</span>
+						</div>
+					) : navRows.length === 0 && parsed.mode !== 'goline' ? (
 						<div className="ref-quick-open-empty">
 							{workspaceOpen ? t('quickOpen.emptyNoMatch') : t('quickOpen.emptyNoProjects')}
 						</div>
 					) : null}
-					{navRows.length > 0 ? (
+					{!fileSearchLoading && navRows.length > 0 ? (
 						<div className="ref-quick-open-list" role="listbox" aria-label={t('quickOpen.listAria')}>
 							{navRows.map((row, idx) => {
 								const isSel = idx === selected;

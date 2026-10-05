@@ -96,6 +96,7 @@ import { aiLogger } from '../../../logger';
 import {
   abortInteractionWaitersForThread,
   listPendingInteractionsForThread,
+  resolveFirstChunkGate,
   resolveMistakeLimit,
   resolvePlanQuestion,
   resolveToolApproval,
@@ -3898,6 +3899,23 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         { ...payload, hint },
         'recovery-not-pending',
       );
+    }
+    // info 首包预警决策响应（解锁流首包预警门等待；未命中走快照恢复态门续跑）
+    case 'agent:firstChunkGateRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const gateId = asString(payload.gateId);
+      const action = asString(payload.action);
+      if (!gateId || !['continue', 'stop'].includes(action)) {
+        return { ok: false, error: 'invalid-first-chunk-gate-payload' };
+      }
+      const resolved = resolveFirstChunkGate(
+        gateId,
+        action as 'continue' | 'stop',
+      );
+      if (resolved) {
+        return { ok: true };
+      }
+      return respondRestoredGate('first_chunk_gate', gateId, payload, 'gate-not-pending');
     }
     // info 内置团队专家目录
     case 'team:getBuiltinCatalog': {

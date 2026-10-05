@@ -1,4 +1,4 @@
-// src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
+﻿﻿// src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
 import {
   createStreamTimeoutManager,
   resolveRoundHardTimeoutMs,
@@ -143,6 +143,78 @@ describe('resolveStreamTimeoutConfig', () => {
       },
     );
   });
+
+  it('首包预警默认 120s，env 可覆盖且 0 显式关闭', () => {
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS: undefined,
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkWarnMs).toBe(120_000);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS: '90000',
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkWarnMs).toBe(90_000);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS: '0',
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkWarnMs).toBe(0);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_WARN_MS: '-5',
+      },
+      () => {
+        // info 负值按 0 处理（关闭），不产生非法计时器
+        expect(resolveStreamTimeoutConfig().firstChunkWarnMs).toBe(0);
+      },
+    );
+  });
+
+  it('首包终止默认 600s，env 可覆盖且 0 显式关闭', () => {
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkMs).toBe(600_000);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '60000',
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkMs).toBe(60_000);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '0',
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig().firstChunkMs).toBe(0);
+      },
+    );
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '-5',
+      },
+      () => {
+        // info 负值按 0 处理（关闭），不产生非法计时器
+        expect(resolveStreamTimeoutConfig().firstChunkMs).toBe(0);
+      },
+    );
+  });
 });
 
 describe('resolveSubStreamIdleTimeoutMs', () => {
@@ -203,7 +275,7 @@ describe('createStreamTimeoutManager', () => {
   it('hardMs=0 时不装载硬超时（无空闲且无硬计时则不中止）', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 0 },
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 0 },
       onAbort,
     );
     mgr.start();
@@ -215,7 +287,7 @@ describe('createStreamTimeoutManager', () => {
   it('hardMs>0 到点以 hard 原因回调', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 1000 },
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 1000 },
       onAbort,
     );
     mgr.start();
@@ -229,7 +301,7 @@ describe('createStreamTimeoutManager', () => {
   it('硬超时为纯墙钟：pause 期间仍照常到点（等待永不结算时由墙钟兜底）', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 0, idleWatchdogEnabled: false, hardMs: 1000 },
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 1000 },
       onAbort,
     );
     mgr.start();
@@ -244,7 +316,7 @@ describe('createStreamTimeoutManager', () => {
   it('idle 被 pause 暂停：暂停期间空闲不中止，resume 后重新计时', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      { idleMs: 1000, idleWatchdogEnabled: true, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 0 },
       onAbort,
     );
     mgr.start();
@@ -262,7 +334,7 @@ describe('createStreamTimeoutManager', () => {
   it('idle 超时以 idle 原因回调', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      { idleMs: 1000, idleWatchdogEnabled: true, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 0 },
       onAbort,
     );
     mgr.start();
@@ -274,7 +346,7 @@ describe('createStreamTimeoutManager', () => {
   it('onChunk 重置 idle 计时（持续活动不中止）', () => {
     const onAbort = jest.fn();
     const mgr = createStreamTimeoutManager(
-      { idleMs: 1000, idleWatchdogEnabled: true, hardMs: 0 },
+      { idleMs: 1000, idleWatchdogEnabled: true, firstChunkWarnMs: 0, firstChunkMs: 0, hardMs: 0 },
       onAbort,
     );
     mgr.start();
@@ -282,6 +354,69 @@ describe('createStreamTimeoutManager', () => {
       jest.advanceTimersByTime(900);
       mgr.onChunk();
     }
+    expect(onAbort).not.toHaveBeenCalled();
+    mgr.stop();
+  });
+
+  it('firstChunkMs>0 首包终止到点以 first-chunk 原因回调', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 0, firstChunkMs: 1000, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    jest.advanceTimersByTime(999);
+    expect(onAbort).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onAbort).toHaveBeenCalledWith('first-chunk');
+    mgr.stop();
+  });
+
+  it('首包预警到点不中止，首包终止到点才中止', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 500, firstChunkMs: 1000, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    // info 预警时限已过：不触发任何中止
+    jest.advanceTimersByTime(500);
+    expect(onAbort).not.toHaveBeenCalled();
+    // info 终止时限到点：以 first-chunk 中止
+    jest.advanceTimersByTime(500);
+    expect(onAbort).toHaveBeenCalledWith('first-chunk');
+    mgr.stop();
+  });
+
+  it('首包到达后解除预警与终止看门狗（后续间隔只受 idle 约束）', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 5000, idleWatchdogEnabled: true, firstChunkWarnMs: 500, firstChunkMs: 1000, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    // info 首包在预警时限内到达
+    jest.advanceTimersByTime(500);
+    mgr.onChunk();
+    // info 预警/终止时限均已过但首包已到，不触发 first-chunk
+    jest.advanceTimersByTime(2000);
+    expect(onAbort).not.toHaveBeenCalled();
+    // info 后续间隔未超 idle，也不触发 idle
+    jest.advanceTimersByTime(2000);
+    mgr.onChunk();
+    jest.advanceTimersByTime(2000);
+    expect(onAbort).not.toHaveBeenCalled();
+    mgr.stop();
+  });
+
+  it('firstChunkMs=0 关闭首包终止（预警仍可独立生效但不中止）', () => {
+    const onAbort = jest.fn();
+    const mgr = createStreamTimeoutManager(
+      { idleMs: 0, idleWatchdogEnabled: false, firstChunkWarnMs: 500, firstChunkMs: 0, hardMs: 0 },
+      onAbort,
+    );
+    mgr.start();
+    jest.advanceTimersByTime(10_000_000);
     expect(onAbort).not.toHaveBeenCalled();
     mgr.stop();
   });

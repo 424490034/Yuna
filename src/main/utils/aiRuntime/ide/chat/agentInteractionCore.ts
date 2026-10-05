@@ -48,6 +48,9 @@ export type MistakeLimitDecision =
   | { action: 'stop'; message?: string }
   | { action: 'hint'; userText: string };
 
+/** 首包预警决策（渲染层弹窗二选一：继续等待 / 立即终止） */
+export type FirstChunkGateDecision = { action: 'continue' } | { action: 'stop' };
+
 /** 工具审批等待器 */
 type ApprovalWaiter = (approved: boolean) => void;
 /** 用户输入等待器 */
@@ -59,6 +62,8 @@ type PlanQuestionWaiter = (payload: {
 }) => void;
 /** 错误上限等待器 */
 type MistakeLimitWaiter = (decision: MistakeLimitDecision) => void;
+/** 首包预警决策等待器 */
+type FirstChunkGateWaiter = (decision: FirstChunkGateDecision) => void;
 
 /** 工具审批等待条目（载荷供跨线程/窗口重载恢复审批卡） */
 interface ApprovalEntry {
@@ -93,12 +98,24 @@ interface MistakeLimitEntry {
     threshold: number;
   };
 }
+/** 首包预警决策等待条目 */
+interface FirstChunkGateEntry {
+  fn: FirstChunkGateWaiter;
+  threadId: string;
+  createdAt: number;
+  payload: {
+    gateId: string;
+    warnMs: number;
+    terminateMs: number;
+  };
+}
 
-/** 四类等待器注册表（模块级单例，chatRpc respond 通道经 resolve 系列函数解锁） */
+/** 等待器注册表（模块级单例，chatRpc respond 通道经 resolve 系列函数解锁） */
 const approvalWaiters = new Map<string, ApprovalEntry>();
 const userInputWaiters = new Map<string, UserInputEntry>();
 const planQuestionWaiters = new Map<string, PlanQuestionEntry>();
 const mistakeLimitWaiters = new Map<string, MistakeLimitEntry>();
+const firstChunkGateWaiters = new Map<string, FirstChunkGateEntry>();
 
 /** 线程级门观察者注册表（并发轮各注册各的，互不覆盖） */
 const gateObservers = new Map<string, (evt: PendingGateEvent) => void>();
@@ -154,6 +171,17 @@ export type PendingInteractionSnapshot =
         consecutiveFailures: number;
         threshold: number;
       };
+    }
+  | {
+      kind: 'first_chunk_gate';
+      id: string;
+      threadId: string;
+      createdAt: number;
+      request: {
+        gateId: string;
+        warnMs: number;
+        terminateMs: number;
+      };
     };
 
 /** 枚举指定线程的全部挂起交互门（按创建时间升序；resolve/中止后自动移除） */
@@ -199,6 +227,17 @@ export function listPendingInteractionsForThread(
     if (e.threadId === threadId) {
       out.push({
         kind: 'mistake_limit',
+        id,
+        threadId,
+        createdAt: e.createdAt,
+        request: e.payload,
+      });
+    }
+  }
+  for (const [id, e] of firstChunkGateWaiters) {
+    if (e.threadId === threadId) {
+      out.push({
+        kind: 'first_chunk_gate',
         id,
         threadId,
         createdAt: e.createdAt,
@@ -279,6 +318,13 @@ export function abortInteractionWaitersForThread(threadId: string): void {
       mistakeLimitWaiters.delete(id);
       notifyGate({ action: 'remove', kind: 'mistake_limit', id, threadId });
       entry.fn({ action: 'stop', message: '已中止生成。' });
+    }
+  }
+  for (const [id, entry] of [...firstChunkGateWaiters]) {
+    if (entry.threadId === threadId) {
+      firstChunkGateWaiters.delete(id);
+      notifyGate({ action: 'remove', kind: 'first_chunk_gate', id, threadId });
+      entry.fn({ action: 'stop' });
     }
   }
 }
@@ -882,6 +928,112 @@ export function resolveMistakeLimit(
         ? { action: 'hint', userText: hint }
         : { action: 'stop' },
   );
+  return true;
+}
+
+// ── 首包预警决策门 ──
+
+let waitFirstChunkGateSeq = 0;
+
+/**
+ * 发起首包预警决策等待（预警到点暂停 600s 终止倒计时，弹窗询问用户继续等待/立即终止）
+ * 决策超时按「继续等待」默认结算：预警语义是提示而非拦截，用户无操作时不擅自终止轮次
+ */
+export function waitFirstChunkGate(params: {
+  threadId: string;
+  signal: AbortSignal;
+  emit: (payload: {
+    gateId: string;
+    warnMs: number;
+    terminateMs: number;
+  }) => void;
+  warnMs: number;
+  terminateMs: number;
+  /** 决策超时窗口（毫秒；>0 启用，超时按继续等待默认结算） */
+  decisionTimeoutMs?: number;
+}): Promise<FirstChunkGateDecision> {
+  const gateId = key(params.threadId, 'fcg', waitFirstChunkGateSeq++);
+  return new Promise((resolve) => {
+    if (params.signal.aborted) {
+      resolve({ action: 'stop' });
+      return;
+    }
+    // info 已中止轮次不再下发决策载荷（先查 aborted 再 emit），防悬空弹窗
+    params.emit({
+      gateId,
+      warnMs: params.warnMs,
+      terminateMs: params.terminateMs,
+    });
+    // info 决策超时按继续等待结算（预警是提示语义；终止倒计时仍在跑，不放大风险）
+    const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
+      params.signal.removeEventListener('abort', onAbort);
+      firstChunkGateWaiters.delete(gateId);
+      notifyGate({
+        action: 'remove',
+        kind: 'first_chunk_gate',
+        id: gateId,
+        threadId: params.threadId,
+      });
+      resolve({ action: 'continue' });
+    });
+    const onAbort = () => {
+      firstChunkGateWaiters.delete(gateId);
+      notifyGate({
+        action: 'remove',
+        kind: 'first_chunk_gate',
+        id: gateId,
+        threadId: params.threadId,
+      });
+      settle(() => resolve({ action: 'stop' }));
+    };
+    params.signal.addEventListener('abort', onAbort, { once: true });
+    firstChunkGateWaiters.set(gateId, {
+      fn: (d) => {
+        params.signal.removeEventListener('abort', onAbort);
+        firstChunkGateWaiters.delete(gateId);
+        settle(() => resolve(d));
+      },
+      threadId: params.threadId,
+      createdAt: Date.now(),
+      payload: {
+        gateId,
+        warnMs: params.warnMs,
+        terminateMs: params.terminateMs,
+      },
+    });
+    // info 挂起成功通知观察者（持久化联动数据源）
+    notifyGate({
+      action: 'add',
+      kind: 'first_chunk_gate',
+      id: gateId,
+      threadId: params.threadId,
+      createdAt: Date.now(),
+      request: {
+        gateId,
+        warnMs: params.warnMs,
+        terminateMs: params.terminateMs,
+      },
+    });
+  });
+}
+
+/** 由 RPC 通道解析首包预警决策（无对应等待器时返回 false） */
+export function resolveFirstChunkGate(
+  gateId: string,
+  action: 'continue' | 'stop',
+): boolean {
+  const entry = firstChunkGateWaiters.get(gateId);
+  if (!entry) {
+    return false;
+  }
+  firstChunkGateWaiters.delete(gateId);
+  notifyGate({
+    action: 'remove',
+    kind: 'first_chunk_gate',
+    id: gateId,
+    threadId: entry.threadId,
+  });
+  entry.fn(action === 'continue' ? { action: 'continue' } : { action: 'stop' });
   return true;
 }
 

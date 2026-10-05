@@ -745,7 +745,13 @@
       "output": "release/build"
     },
     "extraResources": [
-      "./assets/**",
+      {
+        "from": "./assets/",
+        "to": "assets",
+        "filter": [
+          "!boot-clips/**"
+        ]
+      },
       {
         "from": "./resources/builtin-prompts/",
         "to": "resources/builtin-prompts/"

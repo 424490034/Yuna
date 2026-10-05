@@ -113,6 +113,8 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'agent:toolApprovalRespond',
   'agent:userInputRespond',
   'agent:mistakeLimitRespond',
+  // info 首包预警决策响应通道：与 mistakeLimitRespond 同走 IdeChatRpc，未注册会落到 default 分支返回 null
+  'agent:firstChunkGateRespond',
   'usageStats:get',
 ]);
 
@@ -223,6 +225,34 @@ const postNodeServer = async (
   }
 };
 
+/**
+ * nodeServer POST 带错误详情封装：数据形状与 postNodeServer 一致，
+ * 额外透出失败原因（axios code，如 ECONNREFUSED/ECONNABORTED 超时），
+ * 供「服务不可达」类错误拼入 error 字段，排障时可直接区分「没人监听」与「超时」
+ */
+const postNodeServerDetail = async (
+  url: string,
+  body: Record<string, unknown>,
+  timeoutMs?: number,
+): Promise<{ data: Record<string, unknown> | null; errorDetail: string }> => {
+  try {
+    const resp = timeoutMs
+      ? await axiosInstance.post(url, body, { timeout: timeoutMs })
+      : await axiosInstance.post(url, body);
+    return {
+      data: (resp.data ?? null) as Record<string, unknown> | null,
+      errorDetail: '',
+    };
+  } catch (err) {
+    // info 错误码提取：axios 错误优先（code=ECONNREFUSED 等），非 axios 错误取 message
+    const axiosErr = err as { code?: string; message?: string };
+    return {
+      data: null,
+      errorDetail: axiosErr?.code || axiosErr?.message || 'request-failed',
+    };
+  }
+};
+
 /** 将 browserCapture:* / browser:syncState 类 channel 转发到抓包核心服务 */
 const invokeBrowserCapture = async (
   channel: string,
@@ -282,7 +312,7 @@ const invokeIdeChatRpc = async (
   }
   // info 300s 独立超时：agent:applyDiffChunks（批量写文件+快照）、threads:messages（长会话全量）
   // info 等重操作可超 axios 全局默认 30s，全局超时会让「全部应用」表现为静默无反应
-  return postNodeServer(
+  const { data } = await postNodeServerDetail(
     IDE_CHAT_RPC_URL,
     {
       action: channel,
@@ -291,6 +321,40 @@ const invokeIdeChatRpc = async (
     },
     300_000,
   );
+  return data;
+};
+
+/**
+ * IDE 内置 agent 对话 RPC（失败携带错误详情版本）：
+ * 服务不可达时返回 { ok:false, error: 'ide-chat-service-unreachable (<code>)' }，
+ * 错误码（ECONNREFUSED=后端未监听 / ECONNABORTED=请求超时）直接进 UI 文案，排障免猜
+ */
+const invokeIdeChatRpcDetailed = async (
+  channel: string,
+  rpcArgs: unknown[],
+): Promise<Record<string, unknown>> => {
+  if (!getPlatformElectron()) {
+    // info 浏览器环境不产真实失败信封：调用方仅在平台分支使用本函数（返回不可达信封保持类型一致）
+    return { ok: false, error: 'ide-chat-service-unreachable' };
+  }
+  const { data, errorDetail } = await postNodeServerDetail(
+    IDE_CHAT_RPC_URL,
+    {
+      action: channel,
+      args: rpcArgs,
+      yunaWinId: readYunaWinId(),
+    },
+    300_000,
+  );
+  if (data) {
+    return data;
+  }
+  return {
+    ok: false,
+    error: errorDetail
+      ? `ide-chat-service-unreachable (${errorDetail})`
+      : 'ide-chat-service-unreachable',
+  };
 };
 
 /** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写/多根工作区） */
@@ -1238,14 +1302,14 @@ const invokeHandler = async (
   // info 浏览器环境继续走 mock 单窗模拟
   if (IDE_CHAT_RPC_CHANNELS.has(channel)) {
     if (getPlatformElectron()) {
-      const chatResult = await invokeIdeChatRpc(channel, args);
-      if (chatResult) {
+      // info detailed 版本：服务不可达时 error 携带错误码（ECONNREFUSED/超时），UI 文案可直接定位
+      const chatResult = await invokeIdeChatRpcDetailed(channel, args);
+      if (chatResult.ok !== false) {
         return chatResult;
       }
       // info 宽松兜底形状：各消费端均按字段读取并带缺省兜底
       return {
-        ok: false,
-        error: 'ide-chat-service-unreachable',
+        ...chatResult,
         threads: [],
         currentId: null,
         messages: [],

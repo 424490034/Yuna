@@ -147,6 +147,15 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'agent_first_chunk_gate';
+			gateId: string;
+			/** 首包预警时限（毫秒；已到点触发本弹窗） */
+			warnMs: number;
+			/** 首包终止时限（毫秒；继续等待后剩余时间内仍未出包则自动中止） */
+			terminateMs: number;
+	  }
+	| {
+			threadId: string;
 			type: 'sub_agent_background_done';
 			parentToolCallId: string;
 			agentId: string;

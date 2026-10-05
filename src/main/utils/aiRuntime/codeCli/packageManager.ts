@@ -30,6 +30,7 @@ import {
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
   getMiseInstallsDir,
+  ensureMiseShimHost,
   dedupePathSegments,
   MISE_NODE_VERSION,
 } from '../../binary/binaryEnv';
@@ -314,6 +315,9 @@ export async function runMise(
   if (!existsSync(miseBin)) {
     throw new Error('mise 运行时未就绪（bundled 二进制缺失），请重新安装应用');
   }
+  // info Windows shim 宿主自愈：shims 目录缺 mise.exe 时原生 shim 全部失效，
+  // info 幂等同步一次（内容一致跳过）；mise 命令会重建/校验 shim，入口处保证宿主在位
+  ensureMiseShimHost();
   let env = buildMiseEnv();
   if (
     opts?.includePrerelease ||
@@ -425,7 +429,8 @@ export async function installPackage(
       prependPath: runtimeBin,
     });
     await runMise(['reshim'], { timeoutMs: INSTALL_TIMEOUT_MS });
-    // info npmNativeBinary：mise npm 后端强制 --ignore-scripts=true 且不装 optionalDependencies，
+    // info Windows shim 宿主同步：reshim 后 shims 目录可能缺 mise.exe，原生 shim 无法定位宿主
+    ensureMiseShimHost();
     // info wrapper 的 bin 为 stub，需从 npm registry 下载平台原生二进制包（npmmirror 快源）解压覆盖
     if (preset?.npmNativeBinary) {
       await patchNpmNativeBinary(preset);

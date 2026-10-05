@@ -6,7 +6,13 @@
  * 看门狗保证任何异常下动画都不会锁死界面；Esc/点击可跳过。
  */
 
-import { BOOT_SPLASH_FADE_MS, type BootAnimationContext, type BootAnimationMode } from '../bootAnims/types';
+import {
+	BOOT_SPLASH_FADE_MS,
+	type BootAnimationContext,
+	type BootAnimationMode,
+	type BootVideoAnimationContext,
+	type BootVideoAnimationDefinition,
+} from '../bootAnims/types';
 import { findBootAnimation } from '../bootAnims/registry';
 
 /** 启动偏好存储键（与设置持久化 ui.bootAnimation 同源） */
@@ -20,6 +26,10 @@ export interface BootAnimPreference {
 	animId: string;
 	/** 运行模式 */
 	mode: BootAnimationMode;
+	/** 视频类动画的片源 id（canvas 类动画忽略） */
+	clipId?: string;
+	/** 视频类动画的贴合方式（cover 铺满裁边 / contain 完整显示留黑边） */
+	fitMode?: 'cover' | 'contain';
 }
 
 /** 默认偏好：播 550C 简易模式 */
@@ -42,6 +52,8 @@ export function readBootAnimPreference(): BootAnimPreference {
 			disabled: parsed.disabled === true,
 			animId: typeof parsed.animId === 'string' && parsed.animId ? parsed.animId : DEFAULT_BOOT_ANIM_PREFERENCE.animId,
 			mode,
+			clipId: typeof parsed.clipId === 'string' && parsed.clipId ? parsed.clipId : undefined,
+			fitMode: parsed.fitMode === 'contain' ? 'contain' : 'cover',
 		};
 	} catch {
 		return DEFAULT_BOOT_ANIM_PREFERENCE;
@@ -128,12 +140,18 @@ export function mountBootAnimation(preference?: BootAnimPreference): (() => void
 	}
 
 	try {
-		const ctx: BootAnimationContext = {
+		// info 视频类动画注入片源选择（clipId 缺失/未知由动画回落默认片源）
+		const videoDef =
+			definition.kind === 'video' ? (definition as BootVideoAnimationDefinition) : null;
+		const ctx: BootAnimationContext & Partial<BootVideoAnimationContext> = {
 			mode: pref.mode,
 			host,
 			shadow,
 			stage,
 			onDone: () => finish(record),
+			...(videoDef
+				? { clipId: pref.clipId ?? videoDef.defaultClipId, fitMode: pref.fitMode ?? 'cover' }
+				: {}),
 		};
 		record.stop = definition.mount(ctx);
 		host.addEventListener('click', skip);
