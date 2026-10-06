@@ -270,6 +270,7 @@ import {
   buildTurnContextSection,
   createThreadScopedSnapshotCache,
 } from './turnContextCore';
+import { shouldForceAbortReconcile } from './abortReconcileCore';
 import {
   IDE_ASK_MODE_PROMPT,
   IDE_DEBUG_MODE_PROMPT,
@@ -8777,8 +8778,11 @@ export function getIdeRunningTurnSummaries(): Array<{
   }));
 }
 
-/** 已排程中止对账的线程表（防重复排程；对账执行后自动移除） */
-const abortReconcileScheduled = new Set<string>();
+/**
+ * 已排程中止对账的线程表（threadId → 排程时挂在该线程上的轮次条目）。
+ * 存轮次身份而非仅存线程：同一线程的旧轮对账不得误杀其后新登记的轮次。
+ */
+const abortReconcileScheduled = new Map<string, IdeRunningTurnEntry | null>();
 
 /** 中止对账后处理 sink（chatRpc 模块初始化注入；用于收敛该线程的会话快照条目并推送） */
 let abortReconcileSink: ((threadId: string) => void) | null = null;
@@ -8791,25 +8795,42 @@ export function setAbortReconcileSink(
 }
 
 /**
- * 中止对账兜底：延迟检查轮次是否按预期收敛，未收敛（工具 execute 不响应 abortSignal 等
- * 悬挂场景）则强制摘除 runningTurns 并补齐清理，防线程永久 chat-in-flight 无法发起新对话
+ * 中止对账兜底：延迟检查「被中止的那一轮」是否按预期收敛，未收敛（工具 execute 不响应
+ * abortSignal 等悬挂场景）则强制摘除 runningTurns 并补齐清理，防线程永久 chat-in-flight
+ * 无法发起新对话。
+ *
+ * 轮次身份绑定是必需项：终止并发送场景下旧轮收尾会立刻续发队首新轮，而本对账窗口跨越
+ * 整个新轮首包耗时（LLM 常超 3s）。若只按 threadId 认领，新轮会被当成残留轮强杀 ——
+ * 表现为「模型被终止、新消息不触发回复、须手动重发」。
+ *
+ * @param expectedEntry 排程时刻的轮次条目；null 表示中止时该线程本就没有运行轮
  */
-function scheduleAbortReconcile(threadId: string, delayMs = 3000): void {
-  if (abortReconcileScheduled.has(threadId)) {
+function scheduleAbortReconcile(
+  threadId: string,
+  expectedEntry: IdeRunningTurnEntry | null,
+  delayMs = 3000,
+): void {
+  if (abortReconcileScheduled.get(threadId) === expectedEntry && expectedEntry !== null) {
     return;
   }
-  abortReconcileScheduled.add(threadId);
+  abortReconcileScheduled.set(threadId, expectedEntry);
   setTimeout(() => {
+    if (abortReconcileScheduled.get(threadId) !== expectedEntry) {
+      // info 已被后续中止重新排程：本轮对账作废（防旧定时器摘除新轮登记的轮次）
+      return;
+    }
     abortReconcileScheduled.delete(threadId);
-    if (!runningTurns.has(threadId)) {
+    const stuck = runningTurns.get(threadId);
+    // info 轮次身份比对：仅当「当前轮 === 被中止的那一轮」才强制收敛；
+    // info 无运行轮（已按预期收敛）或当前轮为中止后新登记的队首轮，均豁免
+    if (!stuck || !shouldForceAbortReconcile({ current: stuck, expected: expectedEntry })) {
       return;
     }
     aiLogger.warn(
       `[ide-agent] 中止对账：轮次未按预期收敛，强制清理 runningTurns threadId=${threadId}`,
     );
-    const stuck = runningTurns.get(threadId);
     try {
-      stuck?.controller.abort();
+      stuck.controller.abort();
     } catch {
       /* controller 已释放时静默 */
     }
@@ -8849,7 +8870,8 @@ export function abortIdeChat(threadId: string): void {
   // info 中止联动丢弃该线程待投递的 async_result（防「用户已中止」后仍被结果唤醒新一轮）
   dropAsyncResultsForThread(threadId);
   // info 对账兜底：轮次若因工具悬挂未在延时窗口内收敛，强制摘除防永久 chat-in-flight
-  scheduleAbortReconcile(threadId);
+  // info 绑定本次被中止的轮次条目：其后新登记的轮次（终止并发送续发的队首）不受本对账影响
+  scheduleAbortReconcile(threadId, entry ?? null);
 }
 
 /** 终止某线程全部 running 子代理任务并对其 runtime abort（主对话中止/线程删除联动） */

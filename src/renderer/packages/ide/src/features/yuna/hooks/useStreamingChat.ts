@@ -664,12 +664,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (!rt.shell) {
 			return;
 		}
-		// info 多线程并行：优先中止当前查看线程的流；不在路由表时兜底取最早登记的线程
-		// （切工作区后 currentId 可能已是另一线程，但后台流仍挂在路由表中）
-		const inFlight = rt.ipcInFlightChatThreadIdRef.current;
-		const threadToAbort = (rt.currentId && inFlight.has(rt.currentId)
-			? rt.currentId
-			: inFlight.values().next().value ?? null) ?? rt.currentId;
+		// info 只中止当前查看线程：路由表是本窗口全部在流线程，兜底取「最早登记项」会停掉
+		// 另一窗口/后台线程的会话（本窗口空闲、他窗口在跑时点停止即误伤）
+		const threadToAbort = rt.currentId;
 		if (!threadToAbort) {
 			return;
 		}

@@ -11,6 +11,7 @@ import {
 } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { debugLog } from '../utils/debugLog';
+import { resolveEffectiveCurrentId } from '../utils/threadFocusOwnership';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -169,13 +170,24 @@ export function useThreads(shell: Shell | undefined) {
 			if (t0 && typeof performance !== 'undefined') {
 				debugLog(`[perf] refreshThreads: stale skipped after ${(performance.now() - t0).toFixed(1)}ms`);
 			}
-			return r.currentId;
+			return currentIdRef.current;
 		}
 		const lightRows = r.threads ?? [];
+		// info 焦点归属裁决：本地已有有效焦点时不被服务端回退值夺权（多窗口串台防线）
+		let effectiveId = resolveEffectiveCurrentId(currentIdRef.current, r.currentId ?? null, lightRows);
+		// info 本窗口尚无有效焦点（首次打开 / 切走工作区）时显式登记列表首个会话：
+		// info 保住「打开即见上次会话」的体验，同时把归属写进服务端，
+		// info 使本窗口焦点不再随其他窗口的最近活跃会话漂移（服务端已不再代选）
+		if (!effectiveId && lightRows.length > 0) {
+			effectiveId = lightRows[0].id;
+			void Promise.resolve(shell.invoke('threads:select', effectiveId)).catch((err) => {
+				console.warn('[perf] refreshThreads: initial focus select failed', err);
+			});
+		}
 		// setCurrentId 必须紧急（触发 loadMessages effect 和导航历史更新）。
 		// setThreads 是侧栏列表，非紧急，用 transition 避免阻塞消息加载路径。
-		currentIdRef.current = r.currentId;
-		setCurrentId(r.currentId);
+		currentIdRef.current = effectiveId;
+		setCurrentId(effectiveId);
 		startTransition(() =>
 			setThreads((prev) => applyThreadRowsPreservingDetails(prev, lightRows))
 		);
@@ -213,7 +225,7 @@ export function useThreads(shell: Shell | undefined) {
 				console.warn('[perf] refreshThreads: details failed', err);
 			}
 		})();
-		return r.currentId;
+		return effectiveId;
 	}, [shell]);
 
 	const refreshAgentSidebarThreads = useCallback(

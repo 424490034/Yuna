@@ -751,6 +751,9 @@ setAbortReconcileSink((threadId) => {
     lastUserText: '',
     lastAssistantText: '',
   });
+  // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
+  // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
+  scheduleQueueDrain(threadId);
 });
 
 // info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
@@ -2952,8 +2955,14 @@ function threadsForWorkspaceRoot(
 }
 
 /**
- * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持，否则回退该工作区首个线程。
- * 按 getCurrentThreadId(scope) 的 scope 校验语义，防止切工作区后焦点残留加载他项目会话。
+ * 解析作用域内焦点线程：窗口焦点线程仍归属当前工作区时保持；
+ * 本窗口已登记过焦点但失效（会话被删/切走工作区）时回退该工作区首个线程；
+ * 本窗口从未登记过焦点时返回 null —— 不代选。
+ *
+ * 不代选的原因：多窗口共享同一工作区时 scoped 列表完全一致（按 updatedAt 排序），
+ * 代选会把「从未登记焦点」的窗口指向另一窗口刚活跃的会话；该窗口随后采纳此值、
+ * 且点击该会话时因 alreadyCurrentThread 跳过 threads:select，形成永久闭环，
+ * 表现为「在 A 会话输入，消息实际发往 B 会话」。
  */
 function resolveScopedCurrentId(
   snapshot: IdeChatSnapshot,
@@ -2963,6 +2972,14 @@ function resolveScopedCurrentId(
   const focusedId = readCurrentId(snapshot, yunaWinId);
   if (focusedId && scoped.some((t) => t.id === focusedId)) {
     return focusedId;
+  }
+  // info 无窗口身份（存量调用）保持原回退语义
+  if (!yunaWinId) {
+    return scoped[0]?.id ?? null;
+  }
+  // info 本窗口从未登记焦点：不替窗口挑选会话，交由渲染层以用户实际选择为准
+  if (!(yunaWinId in snapshot.currentIdByWin)) {
+    return null;
   }
   return scoped[0]?.id ?? null;
 }
