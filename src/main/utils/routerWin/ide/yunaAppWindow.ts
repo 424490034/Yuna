@@ -12,6 +12,7 @@ import { IpcMainKey } from '../../../consts';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import { registerWindowRoot, unregisterWindowRoot } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
+import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -77,11 +78,16 @@ const createYunaWindowUrl = (opts: {
   yunaWinId: string;
   surface?: YunaWindowSurface;
   blank?: boolean;
+  /** 开机动画放行标记：本次应用运行仅首个 IDE 窗口为 1 */
+  bootAnim?: '1' | '0';
   extraParams?: Record<string, string>;
 }): string => {
   const url = new URL(createIdeBaseUrl());
   if (opts.blank) {
     url.searchParams.set('blank', '1');
+  }
+  if (opts.bootAnim) {
+    url.searchParams.set(BOOT_ANIM_URL_PARAM, opts.bootAnim);
   }
   if (opts.surface) {
     url.searchParams.set('surface', opts.surface);
@@ -298,6 +304,8 @@ const createYunaWindow = (opts: {
       yunaWinId,
       surface: opts.surface ?? undefined,
       blank: opts.blank,
+      // info 开机动画闸门：与宿主窗口共用同一放行资格，先创建的窗口才播
+      bootAnim: claimBootAnimPlayback() ? '1' : '0',
       extraParams: opts.extraParams,
     }),
   );

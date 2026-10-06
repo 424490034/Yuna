@@ -11,6 +11,7 @@ import {
   attachPreventUnloadConfirm,
   registerYunaHostWindow,
 } from './yunaAppWindow';
+import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 
 /** IDE 窗口边界 */
 export interface IdeWindowBounds {
@@ -153,6 +154,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   url.searchParams.set('yunaWinId', yunaWinId);
   // info 携带初始主题快照，渲染层首帧按此应用配色与外观字段
   url.searchParams.set('initialWindowTheme', serializeIdeWindowTheme(colorMode, scheme, uiSettings));
+  // info 开机动画闸门：本次应用运行仅首个 IDE 窗口携带放行参数，其余窗口不再播放
+  url.searchParams.set(BOOT_ANIM_URL_PARAM, claimBootAnimPlayback() ? '1' : '0');
   ideWin.loadURL(url.toString());
   ideWin.once('ready-to-show', () => {
     ideWin.show();

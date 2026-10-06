@@ -18,6 +18,31 @@ import { findBootAnimation } from '../bootAnims/registry';
 /** 启动偏好存储键（与设置持久化 ui.bootAnimation 同源） */
 export const BOOT_ANIM_STORAGE_KEY = 'yuna:boot-anim-v1';
 
+/** 开机动画放行参数名（主进程仅给本次应用运行首个 IDE 窗口下发 bootAnim=1） */
+const BOOT_ANIM_URL_PARAM = 'bootAnim';
+
+/** 开机动画已播放标记（sessionStorage：同窗口刷新不重播，新窗口独立） */
+const BOOT_ANIM_PLAYED_KEY = 'yuna:boot-anim-played';
+
+/**
+ * 判定本次加载是否播放开机动画：
+ * 仅主进程放行的首个 IDE 窗口（URL 携带 bootAnim=1）且本窗口尚未播放过才播。
+ */
+export function shouldPlayBootAnimationOnLaunch(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get(BOOT_ANIM_URL_PARAM) !== '1') {
+      return false;
+    }
+    if (window.sessionStorage.getItem(BOOT_ANIM_PLAYED_KEY) === '1') {
+      return false;
+    }
+    window.sessionStorage.setItem(BOOT_ANIM_PLAYED_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 启动偏好 */
 export interface BootAnimPreference {
 	/** 是否禁用（true = 不播动画） */

@@ -18,7 +18,7 @@ import {
   readInitialWindowThemeSnapshot,
   readWindowThemeSearchString,
 } from './src/features/yuna/utils/initialWindowTheme';
-import { mountBootAnimation } from './src/features/yuna/utils/bootAnimRunner';
+import { mountBootAnimation, shouldPlayBootAnimationOnLaunch } from './src/features/yuna/utils/bootAnimRunner';
 
 // info Yuna 前端全局样式（与主应用 main.tsx 引入清单一致）：字体 + 主题 tokens/深浅/mac-codex + 动效 + 终端窗口 + 组件样式层
 import '@fontsource/inter/400.css';
@@ -51,7 +51,10 @@ if (initialThemeSnapshot) {
 }
 
 // info 开机动画：App 动态导入期间同步挂载（在 monaco 语言包加载前覆盖白屏），App 渲染后两段式淡出
-mountBootAnimation();
+// info 仅主进程放行的首个 IDE 窗口播放（agent/editor/全能终端/内置浏览器后开的窗口不再重复播放）
+if (shouldPlayBootAnimationOnLaunch()) {
+  mountBootAnimation();
+}
 
 // info 平台标识（win32/darwin/linux），CSS 按平台区分标题栏等样式
 const userAgentData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
