@@ -132,16 +132,12 @@ describe('git log panel store', () => {
   });
 });
 
-/** validateCommitInput：空消息/超长行阻断，大仓库仅警告 */
+/** validateCommitInput：超长行阻断，大仓库仅警告，空消息放行 */
 describe('validateCommitInput', () => {
-  it('blocks empty commit message', () => {
+  it('allows empty commit message so auto-generation can take over', () => {
     const r = validateCommitInput('   ', 0, t);
-    expect(r.blocked).toBe(true);
-    expect(r.diagnostics[0]).toMatchObject({ severity: 'error', message: 'scm.diagEmptyMessage' });
-  });
-
-  it('allows empty message when amending', () => {
-    expect(validateCommitInput('', 0, t, { amend: true }).blocked).toBe(false);
+    expect(r.blocked).toBe(false);
+    expect(r.diagnostics).toHaveLength(0);
   });
 
   it('blocks over-long lines and reports the line number', () => {

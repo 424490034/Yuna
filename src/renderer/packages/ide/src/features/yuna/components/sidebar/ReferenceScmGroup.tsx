@@ -153,8 +153,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const isRunning = useGitOperationRunning(folder.rootKey);
 	const isCommitting = isRunning('commit');
 	const isSyncing = isRunning('sync') || isRunning('push') || isRunning('pull');
-	// 提交信息诊断（空消息/超长行阻断，大仓库警告仅提示）
-	const diagnostics = useCommitInputDiagnostics(draft, paths.length, t, commitOpts);
+	// 提交信息诊断（超长行阻断，大仓库警告仅提示；留空不校验，由提交链自动生成信息）
+	const diagnostics = useCommitInputDiagnostics(draft, paths.length, t);
 	// 提交按钮禁用：busy / 无变更 / 存在阻断级诊断
 	const commitDisabled = busy || paths.length === 0 || diagnostics.blocked;
 

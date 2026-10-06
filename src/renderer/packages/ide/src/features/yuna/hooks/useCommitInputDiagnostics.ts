@@ -29,24 +29,17 @@ export interface CommitDiagnosticsResult {
 
 /**
  * 校验提交信息：
- * - 空消息（error）
  * - 超长行（error，定位到首行超长行号）
  * - 变更文件数超阈值（warning，提示提交可能较慢）
+ *
+ * 空消息不校验：留空时提交链会自动生成信息（修补上次提交时则沿用原信息），
+ * 与输入框 placeholder 的承诺一致，因此不产生阻断级诊断。
  */
-export function validateCommitInput(
-	message: string,
-	changedFileCount: number,
-	t: TFunction,
-	options?: { amend?: boolean }
-): CommitDiagnosticsResult {
+export function validateCommitInput(message: string, changedFileCount: number, t: TFunction): CommitDiagnosticsResult {
 	const diagnostics: CommitDiagnostic[] = [];
 	const trimmed = message.trim();
-	const amend = options?.amend === true;
 
-	// info 修补上次提交允许消息留空（沿用原提交信息），此处仅对普通提交判空
-	if (!amend && trimmed.length === 0) {
-		diagnostics.push({ severity: 'error', message: t('scm.diagEmptyMessage') });
-	} else if (trimmed.length > 0) {
+	if (trimmed.length > 0) {
 		const lines = trimmed.split('\n');
 		const longLineIndex = lines.findIndex((line) => line.length > COMMIT_LINE_MAX_LENGTH);
 		if (longLineIndex >= 0) {
@@ -69,13 +62,7 @@ export function validateCommitInput(
 export function useCommitInputDiagnostics(
 	message: string,
 	changedFileCount: number,
-	t: TFunction,
-	options?: { amend?: boolean }
+	t: TFunction
 ): CommitDiagnosticsResult {
-	// info 仅取 amend 布尔值入依赖：options 对象每次渲染新建，直接入依赖会退化为每次重算
-	const amend = options?.amend === true;
-	return useMemo(
-		() => validateCommitInput(message, changedFileCount, t, { amend }),
-		[message, changedFileCount, t, amend]
-	);
+	return useMemo(() => validateCommitInput(message, changedFileCount, t), [message, changedFileCount, t]);
 }
