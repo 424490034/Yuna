@@ -88,6 +88,22 @@ type ChatStreamPayloadCore =
 			modelId?: string;
 			teamRoleScope?: TeamRoleScope;
 	  }
+	| {
+			threadId: string;
+			type: 'context_usage';
+			/** 产出该用量的会话模型条目 id（渲染层据此判定是否仍可采信） */
+			modelId: string;
+			/** 压缩后历史 token（权威「已用」口径：usage 锚定估算，与压缩判定同源） */
+			usedTokens: number;
+			/** 压缩前历史 token（供 UI 标注本轮发生了压缩及压缩释放量） */
+			preCompactTokens: number;
+			/** 压缩触发上限（token；计量条环形进度上限） */
+			thresholdTokens: number;
+			/** 名义上下文窗口（token；已扣除前的模型窗口，供 tooltip 展示） */
+			windowTokens: number;
+			/** 本轮压缩级别（none=未触发压缩） */
+			level: 'none' | 'budget' | 'summary' | 'fallback';
+	  }
 	| ({ threadId: string; type: 'tool_call'; name: string; args: string; toolCallId: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| ({
 			threadId: string;
@@ -343,6 +359,20 @@ type ChatStreamPayloadCore =
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;
+
+/**
+ * 主进程下发的线程权威上下文用量（每轮发送后由压缩判定处产出）
+ * 渲染层计量条优先消费该值，未下发时才回退本地估算
+ */
+export type ThreadContextUsage = {
+	threadId: string;
+	modelId: string;
+	usedTokens: number;
+	preCompactTokens: number;
+	thresholdTokens: number;
+	windowTokens: number;
+	level: 'none' | 'budget' | 'summary' | 'fallback';
+};
 
 /** Skill 创建向导：用户输入在 `userNote`；主进程注入内置系统提示并写入简短可见气泡 */
 export type ChatSkillCreatorPayload = {

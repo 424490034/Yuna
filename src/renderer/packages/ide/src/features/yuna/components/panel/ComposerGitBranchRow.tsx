@@ -17,12 +17,19 @@ import type { ContextEstimate } from '../../utils/contextMeterFormat';
 import { IconChevron, IconGitSCM } from '../common/icons';
 
 export type ComposerContextMeterState = {
+	/** 环形进度上限：压缩触发阈值（token；与主进程压缩判定同一刻度） */
 	maxTokens: number;
 	usedEstimate: ContextEstimate;
+	/** 名义上下文窗口（token；阈值折算前的模型窗口，供 tooltip 展示） */
+	windowTokens: number;
 	/** 未在设置中填写上下文窗口，UI 使用默认 200K */
 	isDefaultMax: boolean;
 	/** 已开启"更大上下文"：上限扩展至不低于 1M（文案优先于 isDefaultMax） */
 	isMaxContext?: boolean;
+	/** 本轮发生过压缩（已用自权威值回落，tooltip 标注释放量） */
+	compactedThisTurn?: boolean;
+	/** 本轮压缩前的历史 token（compactedThisTurn 为 true 时有效） */
+	preCompactTokens?: number | null;
 };
 
 export type ComposerGitBranchRowProps = {
@@ -77,9 +84,12 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 					{contextMeter ? (
 						<ComposerContextMeter
 							maxTokens={contextMeter.maxTokens}
+							windowTokens={contextMeter.windowTokens}
 							usedEstimate={contextMeter.usedEstimate}
 							isDefaultMax={contextMeter.isDefaultMax}
 							isMaxContext={contextMeter.isMaxContext}
+							compactedThisTurn={contextMeter.compactedThisTurn}
+							preCompactTokens={contextMeter.preCompactTokens ?? null}
 							t={t}
 						/>
 					) : null}

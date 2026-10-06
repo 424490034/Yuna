@@ -17,8 +17,17 @@ import {
 // info @import 路径解析与 home 基准（纯路径运算 + 环境读取；文件 IO 经 loader 注入）
 import path from 'node:path';
 import os from 'node:os';
-// info 模型家族上下文窗口启发式（与渲染层计量条共用同一口径）
-import { heuristicContextWindowTokens } from '../../../../../shared/ai/ideContextWindow';
+// info 模型家族上下文窗口启发式 + 压缩阈值算法（与渲染层计量条共用同一口径）
+import { computeEffectiveWindowTokens, heuristicContextWindowTokens } from '../../../../../shared/ai/ideContextWindow';
+// info 压缩阈值三件套（预留/有效窗口/触发上限）定义在共享模块，此处原路径 re-export 保持既有调用方不变
+export {
+  computeCompactTokenLimit,
+  computeEffectiveWindowTokens,
+  computeReserveTokens,
+  COMPACTION_TRIGGER_RATIO,
+  DEFAULT_RESERVE_TOKENS,
+  RESERVE_WINDOW_RATIO,
+} from '../../../../../shared/ai/ideContextWindow';
 
 /** 单轮工具结果预算（字符；0/负数 = 不限制） */
 const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
@@ -302,6 +311,10 @@ export function planBudgetTrimPersist(
   };
 }
 
+// ─── 压缩触发上限（比例收紧） ───
+// info 压缩阈值算法（computeCompactTokenLimit / computeEffectiveWindowTokens / computeReserveTokens
+// 及其常量）已迁至 shared/ai/ideContextWindow 供渲染层计量条共用，本文件仅保留跨轮工具结果预算。
+
 /** L1 收紧裁剪的最小单轮预算（字符；对半收紧到此为止） */
 const TURN_TOOL_RESULT_BUDGET_FLOOR_CHARS = 200;
 
@@ -310,54 +323,6 @@ export const HISTORY_TOOL_RESULT_BUDGET_RATIO = 0.15;
 
 /** 跨轮工具结果总预算缺省值（token；调用方未传有效窗口时的回退，≈ 原 80k 字符的 chars/4 口径） */
 export const HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT = 20_000;
-
-// ─── 压缩触发上限（比例收紧） ───
-
-/** 最小压缩预算下限（token）：极小窗口兜底 */
-const MIN_COMPACT_TOKEN_LIMIT = 2_048;
-
-/** 压缩触发比例：历史估算超过有效窗口的该比例即触发压缩（收紧大窗口下历史贴满增长） */
-const COMPACTION_TRIGGER_RATIO = 0.6;
-
-/** 预留 token 缺省值 */
-export const DEFAULT_RESERVE_TOKENS = 16_384;
-
-/** 预留占有效窗口的比例下限：小窗口按比例预留而非固定值 */
-export const RESERVE_WINDOW_RATIO = 0.15;
-
-/**
- * 计算压缩预留 token：
- * 预留 = max(有效窗口 * 15%, 配置值或缺省 16384)；
- * 当该预留使「窗口 - 预留」不足最小压缩预算（小窗口下预留不可能成立）时，
- * 回退到纯比例预留，避免预留吞掉整个窗口导致压缩阈值塌到下限。
- */
-export function computeReserveTokens(
-  effectiveWindowTokens: number,
-  configuredReserveTokens?: number,
-): number {
-  const ratioReserve = Math.floor(Math.max(0, effectiveWindowTokens) * RESERVE_WINDOW_RATIO);
-  const configured =
-    typeof configuredReserveTokens === 'number' &&
-    Number.isFinite(configuredReserveTokens) &&
-    configuredReserveTokens > 0
-      ? Math.floor(configuredReserveTokens)
-      : DEFAULT_RESERVE_TOKENS;
-  const reserve = Math.max(ratioReserve, configured);
-  // info 小窗口回退：预留后剩余不足最小压缩预算时，预留按比例取
-  if (effectiveWindowTokens - reserve <= MIN_COMPACT_TOKEN_LIMIT) {
-    return Math.max(1, ratioReserve);
-  }
-  return reserve;
-}
-
-/** 有效窗口（token）：上下文窗口扣除摘要输出预留（输出上限封顶 20k），压缩与预算共用同一口径 */
-export function computeEffectiveWindowTokens(
-  contextWindowTokens: number,
-  maxOutputTokens?: number,
-): number {
-  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
-  return contextWindowTokens - summaryReserve;
-}
 
 /**
  * 计算跨轮工具结果总预算（token）：有效窗口 × 15%。
@@ -374,29 +339,6 @@ export function computeHistoryToolResultBudgetTokens(
       computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens) *
         HISTORY_TOOL_RESULT_BUDGET_RATIO,
     ),
-  );
-}
-
-/**
- * 计算历史压缩触发上限（token）：
- * 有效窗口 = 窗口 − 摘要输出预留（≤20k）；上限 = min(有效窗口 − 13k buffer, 有效窗口 × 60%)，
- * 双重上限防大窗口（如开启"更大上下文"扩到 1M）下历史贴满导致单请求 token 无节制增长
- */
-export function computeCompactTokenLimit(
-  contextWindowTokens: number,
-  maxOutputTokens?: number,
-  configuredReserveTokens?: number,
-): number {
-  const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
-  const reserveBuffer = computeReserveTokens(effectiveWindow, configuredReserveTokens);
-  // info 双重上限：窗口−buffer 与 窗口×触发比例 取较小值
-  const ratioCap = Math.max(
-    MIN_COMPACT_TOKEN_LIMIT,
-    Math.floor(effectiveWindow * COMPACTION_TRIGGER_RATIO),
-  );
-  return Math.max(
-    MIN_COMPACT_TOKEN_LIMIT,
-    Math.min(Math.floor(effectiveWindow - reserveBuffer), ratioCap),
   );
 }
 

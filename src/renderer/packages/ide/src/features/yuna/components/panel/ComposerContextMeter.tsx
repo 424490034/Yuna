@@ -2,11 +2,18 @@ import { formatTokenCountShort, type ContextEstimate } from '../../utils/context
 import type { TFunction } from '../../i18n';
 
 export type ComposerContextMeterProps = {
+	/** 环形进度上限：压缩触发阈值（token；与主进程压缩判定同一刻度） */
 	maxTokens: number;
+	/** 名义上下文窗口（token；阈值折算前的模型窗口） */
+	windowTokens: number;
 	usedEstimate: ContextEstimate;
 	isDefaultMax: boolean;
 	/** 已开启"更大上下文"：详情与无障碍文案优先于 isDefaultMax 分支 */
 	isMaxContext?: boolean;
+	/** 本轮发生过压缩：详情追加压缩释放量说明，解释「已用」为何回落 */
+	compactedThisTurn?: boolean;
+	/** 本轮压缩前的历史 token（compactedThisTurn 为 true 时有效） */
+	preCompactTokens?: number | null;
 	t: TFunction;
 };
 
@@ -15,12 +22,17 @@ const C = 2 * Math.PI * R;
 
 /**
  * 输入区 Git 分支左侧：圆形上下文占用；悬浮提示使用主题色变量，与亮/暗模式一致。
+ * 环形进度以「压缩触发阈值」为满格刻度（而非名义窗口），使「已用到达上限」与
+ * 「主进程即将触发历史压缩」严格同一刻度；名义窗口在详情中单独标注。
  */
 export function ComposerContextMeter({
 	maxTokens,
+	windowTokens,
 	usedEstimate,
 	isDefaultMax,
 	isMaxContext = false,
+	compactedThisTurn = false,
+	preCompactTokens = null,
 	t,
 }: ComposerContextMeterProps) {
 	const max = Math.max(1, maxTokens);
@@ -36,13 +48,23 @@ export function ComposerContextMeter({
 
 	const usedStr = formatTokenCountShort(tokens);
 	const maxStr = formatTokenCountShort(maxTokens);
+	const windowStr = formatTokenCountShort(windowTokens);
 	const detailKey = isMaxContext
 		? 'app.contextMeter.detailMaxContext'
 		: isDefaultMax
 			? 'app.contextMeter.detailDefault'
 			: 'app.contextMeter.detailCustom';
-	const detailRaw = t(detailKey, { used: usedStr, max: maxStr });
+	const detailRaw = t(detailKey, { used: usedStr, max: maxStr, window: windowStr });
 	const detailLines = detailRaw.split('\n').map((line) => line.trim()).filter(Boolean);
+	if (compactedThisTurn && preCompactTokens != null && preCompactTokens > tokens) {
+		const compactNote = t('app.contextMeter.compactedThisTurn', {
+			before: formatTokenCountShort(preCompactTokens),
+			after: usedStr,
+		});
+		if (compactNote) {
+			detailLines.push(compactNote);
+		}
+	}
 	if (usedEstimate.confidence !== 'high') {
 		const confKey =
 			usedEstimate.confidence === 'low'

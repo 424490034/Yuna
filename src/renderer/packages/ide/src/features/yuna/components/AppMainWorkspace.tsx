@@ -85,6 +85,7 @@ import {
   type AgentPendingPatch,
   type AutoUpdateStatus,
   type ChatPlanExecutePayload,
+  type ThreadContextUsage,
   type TurnTokenUsage,
 } from '../types/ipcTypes';
 import {
@@ -119,9 +120,8 @@ import {
 import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import {
   computeComposerContextUsedEstimate,
-  DEFAULT_CONTEXT_WINDOW_TOKENS_UI,
-  heuristicContextWindowTokens,
-  MAX_CONTEXT_WINDOW_TOKENS_UI,
+  computeComposerDraftEstimate,
+  resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../utils/composerRichDom';
@@ -1062,6 +1062,13 @@ function AppMainWorkspaceInner() {
   const [lastTurnUsage, setLastTurnUsage] = useState<TurnTokenUsage | null>(
     null,
   );
+  /**
+   * 主进程权威上下文用量（按线程登记；每轮发送后由压缩判定处下发）
+   * 计量条优先消费该值，未下发的线程回退本地字符级估算
+   */
+  const [contextUsageByThread, setContextUsageByThread] = useState<
+    Record<string, ThreadContextUsage>
+  >({});
   /** 布局切换 transition 进行中标记 */
   const [layoutSwitchPending] = useTransition();
   /** 布局切换目标模式（transition 期间显示提示） */
@@ -1276,6 +1283,7 @@ function AppMainWorkspaceInner() {
     showTransientToast,
     recordThoughtSeconds,
     setLastTurnUsage,
+    setThreadContextUsage: setContextUsageByThread,
     resetStreamingSession,
     clearStreamingToolPreviewNow,
     resetLiveAgentBlocks,
@@ -6094,40 +6102,59 @@ function AppMainWorkspaceInner() {
     setModelPickerOpen(false);
   }, []);
 
-  /** 上下文用量估算（上下文计量条数据；开启"更大上下文"时上限扩展至不低于 1M，与主进程发送语义一致） */
+  /**
+   * 上下文用量估算（上下文计量条数据）
+   * 1) 窗口/阈值按「会话生效模型」解析（会话覆盖优先于全局默认，与实际发送链路同源）
+   * 2) 阈值复用主进程 computeCompactTokenLimit：已用到达上限 = 主进程即将触发压缩
+   * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
+   */
   const composerContextMeter = useMemo(() => {
-    if (!hasSelectedModel || !defaultModel.trim()) {
+    const effectiveModelId = currentThreadModelId || defaultModel;
+    const resolved = resolveContextWindowForMeter({
+      modelId: effectiveModelId,
+      entries: modelEntries,
+      maxContextEnabled: maxContextByModelId[effectiveModelId] === true,
+    });
+    // info 会话生效模型优先：会话已选模型时不因全局默认为空而隐藏计量条
+    if (!resolved) {
       return null;
     }
-    const entry = modelEntries.find((e) => e.id === defaultModel);
-    const raw = entry?.contextWindowTokens;
-    const configuredBase =
-      raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
-    // 模型家族启发式（与主进程压缩窗口同源）：requestName 取尾段纯模型名后判定
-    const pureModelId = (entry?.requestName ?? '').split('/').pop() ?? '';
-    // 窗口优先级与主进程一致：[1m] 后缀(1M) > 条目手填 > 家族启发式 > 缺省
-    const base = /\[1m\]/i.test(pureModelId)
-      ? MAX_CONTEXT_WINDOW_TOKENS_UI
-      : (configuredBase ?? heuristicContextWindowTokens(pureModelId) ?? null);
-    const isMaxContext = maxContextByModelId[defaultModel] === true;
-    const maxTokens = isMaxContext
-      ? Math.max(base ?? 0, MAX_CONTEXT_WINDOW_TOKENS_UI)
-      : (base ?? DEFAULT_CONTEXT_WINDOW_TOKENS_UI);
-    const usedEstimate = computeComposerContextUsedEstimate({
+    const localEstimate = computeComposerContextUsedEstimate({
       messages,
       composerSegments,
     });
+    // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
+    const draftTokens = computeComposerDraftEstimate(composerSegments).tokens;
+    const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
+    // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
+    const usableAuthoritative =
+      authoritative && authoritative.modelId === effectiveModelId ? authoritative : undefined;
+    const usedTokens = usableAuthoritative
+      ? Math.max(0, usableAuthoritative.usedTokens + draftTokens)
+      : localEstimate.tokens;
     return {
-      maxTokens,
-      usedEstimate,
-      isDefaultMax: configuredBase == null,
-      isMaxContext,
+      maxTokens: usableAuthoritative?.thresholdTokens ?? resolved.thresholdTokens,
+      windowTokens: usableAuthoritative?.windowTokens ?? resolved.windowTokens,
+      usedEstimate: {
+        tokens: usedTokens,
+        // info 主进程权威值来自 usage 锚定估算，精度高于本地字符级估算
+        confidence: usableAuthoritative ? ('high' as const) : localEstimate.confidence,
+      },
+      isDefaultMax: resolved.isDefaultMax,
+      isMaxContext: resolved.isMaxContext,
+      // info 本轮是否发生压缩（tooltip 标注压缩释放量，避免「已用回落」无解释）
+      compactedThisTurn: usableAuthoritative
+        ? usableAuthoritative.level !== 'none' && usableAuthoritative.preCompactTokens > usableAuthoritative.usedTokens
+        : false,
+      preCompactTokens: usableAuthoritative?.preCompactTokens ?? null,
     };
   }, [
-    hasSelectedModel,
+    currentId,
+    currentThreadModelId,
     defaultModel,
     modelEntries,
     maxContextByModelId,
+    contextUsageByThread,
     messages,
     composerSegments,
   ]);

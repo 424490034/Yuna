@@ -2,8 +2,10 @@ import type { ComposerImageMeta, ComposerSegment } from '../utils/composerSegmen
 import { skillInvocationWire, slashCommandWire } from '../utils/composerSegments';
 import { isImagePath, type UserMessagePart } from '../utils/messageParts';
 import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../utils/agentStructuredMessage';
-// info 与主进程共享模块同源：缺省窗口 / 1M 上限 / 模型家族启发式（计量条与压缩侧口径一致）
+// info 与主进程共享模块同源：缺省窗口 / 1M 上限 / 模型家族启发式 / 压缩阈值（计量条与压缩侧口径一致）
 import {
+  clampIdeMaxOutputTokens,
+  computeCompactTokenLimit,
   countCjkChars,
   DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
   MAX_IDE_CONTEXT_WINDOW_TOKENS,
@@ -13,6 +15,69 @@ import {
 /** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同源） */
 export { heuristicContextWindowTokens };
 
+/** 模型条目窗口解析所需的最小形状（仅取窗口折算用到的字段，避免此处耦合完整条目类型） */
+type ContextWindowEntryLike = {
+  requestName?: string;
+  contextWindowTokens?: number;
+  maxOutputTokens?: number;
+};
+
+/** 窗口解析结果：名义窗口 / 压缩阈值 / 展示元信息 */
+export type ResolvedContextWindow = {
+  /** 名义上下文窗口（token；已应用「更大上下文」扩展） */
+  windowTokens: number;
+  /** 压缩触发上限（token；计量条环形进度上限，与主进程压缩判定同一刻度） */
+  thresholdTokens: number;
+  /** 参与阈值折算的输出上限（token） */
+  maxOutputTokens: number;
+  /** 未在设置中填写上下文窗口（展示用缺省口径提示） */
+  isDefaultMax: boolean;
+  /** 已开启「更大上下文」 */
+  isMaxContext: boolean;
+};
+
+/**
+ * 解析会话生效模型的上下文窗口与压缩阈值（纯函数）：
+ * 窗口优先级与主进程一致 —— `[1m]` 后缀(1M) > 条目手填 > 模型家族启发式 > 缺省 200k；
+ * 「更大上下文」开启时窗口扩展至不低于 1M；阈值直接复用主进程 computeCompactTokenLimit，
+ * 使「已用到达上限」与「主进程即将触发压缩」严格落在同一刻度。
+ *
+ * @param modelId 会话生效模型条目 id（会话覆盖优先，其次全局默认）
+ * @param entries 全量模型条目（按 id 匹配）
+ * @param maxContextEnabled 该条目是否已开启「更大上下文」
+ */
+export function resolveContextWindowForMeter(args: {
+  modelId: string;
+  entries: ReadonlyArray<ContextWindowEntryLike & { id: string }>;
+  maxContextEnabled: boolean;
+}): ResolvedContextWindow | null {
+  const modelId = args.modelId.trim();
+  if (!modelId) {
+    return null;
+  }
+  const entry = args.entries.find((e) => e.id === modelId);
+  const raw = entry?.contextWindowTokens;
+  const configuredBase =
+    raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+  // info 模型家族启发式（与主进程压缩窗口同源）：requestName 取尾段纯模型名后判定
+  const pureModelId = (entry?.requestName ?? '').split('/').pop() ?? '';
+  // info 窗口优先级与主进程一致：[1m] 后缀(1M) > 条目手填 > 家族启发式 > 缺省
+  const base = /\[1m\]/i.test(pureModelId)
+    ? MAX_IDE_CONTEXT_WINDOW_TOKENS
+    : (configuredBase ?? heuristicContextWindowTokens(pureModelId) ?? null);
+  const windowTokens = args.maxContextEnabled
+    ? Math.max(base ?? 0, MAX_IDE_CONTEXT_WINDOW_TOKENS)
+    : (base ?? DEFAULT_IDE_CONTEXT_WINDOW_TOKENS);
+  const maxOutputTokens = clampIdeMaxOutputTokens(entry?.maxOutputTokens);
+  return {
+    windowTokens,
+    thresholdTokens: computeCompactTokenLimit(windowTokens, maxOutputTokens),
+    maxOutputTokens,
+    isDefaultMax: configuredBase == null,
+    isMaxContext: args.maxContextEnabled,
+  };
+}
+
 /**
  * 结构化 tool result 中 `image` 块的固定 token 预算。与 claude-code
  * `tokenEstimation.ts` 的 `IMAGE_MAX_TOKEN_SIZE = 2000` 一致：base64 图片在 JSON 字符串里
@@ -20,12 +85,6 @@ export { heuristicContextWindowTokens };
  * 计费仅 ~2000，留作保守上界，避免 view_image 后上下文条直接爆掉。
  */
 const STRUCTURED_TOOL_IMAGE_TOKENS = 2000;
-
-/** UI 未填写条目上下文窗口时的展示上限（与主进程共享缺省一致：200k） */
-export const DEFAULT_CONTEXT_WINDOW_TOKENS_UI = DEFAULT_IDE_CONTEXT_WINDOW_TOKENS;
-
-/** "更大上下文"开启后的展示上限（与主进程共享 1M 上限一致） */
-export const MAX_CONTEXT_WINDOW_TOKENS_UI = MAX_IDE_CONTEXT_WINDOW_TOKENS;
 
 /** 估算置信度：high=纯文本或图片元数据齐全，medium=图片尺寸缺失使用保守兜底，low=未知模型计价等更弱估算。 */
 export type EstimateConfidence = 'high' | 'medium' | 'low';
@@ -290,6 +349,20 @@ function estimateMessageImageTokens(
 		}
 	}
 	return { tokens, confidence };
+}
+
+/**
+ * 组合器草稿片段 token 估算（不含历史正文）：
+ * 主进程权威用量只覆盖已落库历史，草稿尚未发送，需渲染层本地补齐后再叠加到权威值上。
+ */
+export function computeComposerDraftEstimate(
+  segments: ReadonlyArray<ComposerSegment>,
+): ContextEstimate {
+  const imageEst = estimateComposerSegmentsImageTokens(segments);
+  return {
+    tokens: textTokensFromStats(estimateComposerSegmentsTextStats(segments)) + imageEst.tokens,
+    confidence: imageEst.confidence,
+  };
 }
 
 /**

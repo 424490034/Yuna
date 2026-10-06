@@ -1218,14 +1218,15 @@ export const messagesZhCN: Record<string, string> = {
   'app.currentMode': '当前模式：{{mode}}',
   'app.resetAgentModeAria': '恢复为智能体模式',
   'app.contextMeter.detailDefault':
-  	'已用（估算）：{{used}}\n上限：{{max}}（默认上下文，未在设置中填写；与主进程 200K 默认一致）\n说明：按字符÷4 粗估 token，含会话、流式与输入草稿。',
+  	'已用：{{used}}\n压缩阈值：{{max}}（模型窗口 {{window}}；已达阈值时自动压缩历史）\n说明：按当前会话模型计算，会话切换模型后立即重算。',
   'app.contextMeter.detailCustom':
-  	'已用（估算）：{{used}}\n上限：{{max}}（已在「设置 → 模型 → 高级」中指定）\n说明：按字符÷4 粗估 token，含会话、流式与输入草稿。',
+  	'已用：{{used}}\n压缩阈值：{{max}}（模型窗口 {{window}}，已在「设置 → 模型 → 高级」中指定）\n说明：已达阈值时自动压缩历史。',
   'app.contextMeter.detailMaxContext':
-  	'已用（估算）：{{used}}\n上限：{{max}}（已开启「更大上下文」，扩展至 1M）\n说明：按字符÷4 粗估 token，含会话、流式与输入草稿。',
-  'app.contextMeter.ariaSummary': '上下文：已用 {{used}}，上限 {{max}}。{{note}}',
-  'app.contextMeter.ariaDefaultNote': '当前为应用默认上限。',
-  'app.contextMeter.ariaCustomNote': '上限来自模型设置。',
+  	'已用：{{used}}\n压缩阈值：{{max}}（已开启「更大上下文」，模型窗口 {{window}}）\n说明：已达阈值时自动压缩历史。',
+  'app.contextMeter.compactedThisTurn': '上一轮已压缩历史：{{before}} → {{after}}。',
+ 'app.contextMeter.ariaSummary': '上下文：已用 {{used}}，压缩阈值 {{max}}。{{note}}',
+  'app.contextMeter.ariaDefaultNote': '按模型窗口折算。',
+  'app.contextMeter.ariaCustomNote': '阈值来自模型设置。',
   'app.contextMeter.ariaMaxContextNote': '已开启更大上下文。',
   'app.contextMeter.confidenceMedium': '图片 token 由已知尺寸估算，作为上界参考。',
   'app.contextMeter.confidenceLow': '图片尺寸缺失，已使用保守兜底值，实际消耗可能有出入。',

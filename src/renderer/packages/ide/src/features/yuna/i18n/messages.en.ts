@@ -1241,14 +1241,15 @@ export const messagesEn: Record<string, string> = {
   'app.currentMode': 'Current mode: {{mode}}',
   'app.resetAgentModeAria': 'Reset to Agent mode',
   'app.contextMeter.detailDefault':
-  	'Used (estimate): {{used}}\nMax: {{max}} (default context — not set in Settings; matches app 200K default)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
+  	'Used: {{used}}\nCompaction threshold: {{max}} (model window {{window}}; history is compacted automatically at this line)\nNote: computed from the model active in this thread; recalculated when you switch models.',
   'app.contextMeter.detailCustom':
-  	'Used (estimate): {{used}}\nMax: {{max}} (from Settings → Models → Advanced)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
+  	'Used: {{used}}\nCompaction threshold: {{max}} (model window {{window}}, set in Settings → Models → Advanced)\nNote: history is compacted automatically at this line.',
   'app.contextMeter.detailMaxContext':
-  	'Used (estimate): {{used}}\nMax: {{max}} (Larger context is on — expanded to 1M)\nNote: tokens ≈ chars÷4, including thread, stream, and draft.',
-  'app.contextMeter.ariaSummary': 'Context: {{used}} used, {{max}} max. {{note}}',
-  'app.contextMeter.ariaDefaultNote': 'Using the app default limit.',
-  'app.contextMeter.ariaCustomNote': 'Limit comes from model settings.',
+  	'Used: {{used}}\nCompaction threshold: {{max}} (Larger context is on — model window {{window}})\nNote: history is compacted automatically at this line.',
+  'app.contextMeter.compactedThisTurn': 'History compacted last turn: {{before}} → {{after}}.',
+ 'app.contextMeter.ariaSummary': 'Context: {{used}} used, compaction threshold {{max}}. {{note}}',
+  'app.contextMeter.ariaDefaultNote': 'Derived from the model window.',
+  'app.contextMeter.ariaCustomNote': 'Threshold comes from model settings.',
   'app.contextMeter.ariaMaxContextNote': 'Larger context is enabled.',
   'app.contextMeter.confidenceMedium':
   	'Image tokens are priced from known dimensions — treat as an upper bound.',

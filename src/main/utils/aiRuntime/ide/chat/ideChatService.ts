@@ -57,8 +57,11 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
-// info 模型家族上下文窗口缺省与启发式（与渲染层计量条共用同一口径）
-import { DEFAULT_IDE_CONTEXT_WINDOW_TOKENS } from '../../../../../shared/ai/ideContextWindow';
+// info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
+import {
+	clampIdeMaxOutputTokens,
+	DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+} from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
@@ -787,9 +790,6 @@ const COMPACT_RECENT_KEEP = 8;
 
 /** 溢出自动恢复重试上限（压缩→重跑循环次数；与续写轮上限同级防循环消耗） */
 const IDE_OVERFLOW_RECOVERY_MAX = 3;
-
-/** 输出上限缺省值（token） */
-const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
@@ -7910,9 +7910,7 @@ function buildIdePlatformResolution(
     },
     maxOutputTokens:
       // info 输出上限钳制（缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
-      typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
-        ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
-        : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
+      clampIdeMaxOutputTokens(entry.maxOutputTokens),
     // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
     contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
     // info 档位收窄（非法/未配置回退缺省 high，与渲染层 UI 展示语义一致）
@@ -8197,9 +8195,7 @@ export function resolveIdeModelRuntimeConfig(
       maxOutputTokens:
         // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：
         // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
-        typeof entry.maxOutputTokens === 'number' && entry.maxOutputTokens > 0
-          ? Math.min(128_000, Math.floor(entry.maxOutputTokens))
-          : DEFAULT_IDE_MAX_OUTPUT_TOKENS,
+        clampIdeMaxOutputTokens(entry.maxOutputTokens),
       // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
       contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
       // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
@@ -9413,6 +9409,19 @@ export async function runIdeChatTurn(
       maxOutputTokens,
     );
     const compactedHistory = compacted.items;
+    // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
+    // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
+    pushIdeChatEvent(yunaWinId, {
+      type: 'context_usage',
+      threadId,
+      // info 会话生效模型条目 id：渲染层据此判定旧用量是否仍可采信（模型切换后作废）
+      modelId: modelId ?? '',
+      usedTokens: estimateHistoryTokensAnchored(compacted.items),
+      preCompactTokens: estimateHistoryTokensAnchored(history),
+      thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+      windowTokens: contextWindowTokens,
+      level: compacted.level,
+    });
     if (compacted.level !== 'none') {
       aiLogger.info(
         `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,

@@ -1,7 +1,7 @@
 /**
- * ideContextWindow — IDE 对话模型上下文窗口启发式共享模块
- * 主进程压缩侧与渲染层上下文计量条共用同一套家族窗口判定，
- * 避免两侧窗口数值不一致导致「计量条已超限但主进程仍未触发压缩」。
+ * ideContextWindow — IDE 对话模型上下文窗口与压缩阈值共享模块
+ * 主进程压缩侧与渲染层上下文计量条共用同一套家族窗口判定、输出上限钳制与压缩阈值算法，
+ * 避免两侧数值不一致导致「计量条已超限但主进程仍未触发压缩」或「计量条上限远小于真实窗口」。
  */
 
 /** 未匹配任何模型家族时的缺省上下文窗口（token） */
@@ -9,6 +9,94 @@ export const DEFAULT_IDE_CONTEXT_WINDOW_TOKENS = 200_000;
 
 /** "更大上下文"开关的 1M 扩展上限（token；与 IDE_MAX_CONTEXT_TOKENS 同值） */
 export const MAX_IDE_CONTEXT_WINDOW_TOKENS = 1_000_000;
+
+/** 输出上限缺省值（token；模型条目未配置时的缺省） */
+export const DEFAULT_IDE_MAX_OUTPUT_TOKENS = 16_384;
+
+/** 输出上限硬上限（token；超出部分由服务层截断） */
+export const MAX_IDE_OUTPUT_TOKENS = 128_000;
+
+/**
+ * 输出上限钳制：缺省 16384、超硬上限 128000 取整。
+ * 主进程运行时配置与渲染层窗口/阈值折算共用，保证两侧扣除的摘要预留完全一致。
+ */
+export function clampIdeMaxOutputTokens(configuredMaxOutputTokens?: number): number {
+  return typeof configuredMaxOutputTokens === 'number' && configuredMaxOutputTokens > 0
+    ? Math.min(MAX_IDE_OUTPUT_TOKENS, Math.floor(configuredMaxOutputTokens))
+    : DEFAULT_IDE_MAX_OUTPUT_TOKENS;
+}
+
+// ─── 压缩触发阈值（主进程压缩侧与渲染层计量条同源） ───
+
+/** 最小压缩预算下限（token）：极小窗口兜底 */
+const MIN_COMPACT_TOKEN_LIMIT = 2_048;
+
+/** 压缩触发比例：历史估算超过有效窗口的该比例即触发压缩（收紧大窗口下历史贴满增长） */
+export const COMPACTION_TRIGGER_RATIO = 0.6;
+
+/** 预留 token 缺省值 */
+export const DEFAULT_RESERVE_TOKENS = 16_384;
+
+/** 预留占有效窗口的比例下限：小窗口按比例预留而非固定值 */
+export const RESERVE_WINDOW_RATIO = 0.15;
+
+/**
+ * 计算压缩预留 token：
+ * 预留 = max(有效窗口 * 15%, 配置值或缺省 16384)；
+ * 当该预留使「窗口 - 预留」不足最小压缩预算（小窗口下预留不可能成立）时，
+ * 回退到纯比例预留，避免预留吞掉整个窗口导致压缩阈值塌到下限。
+ */
+export function computeReserveTokens(
+  effectiveWindowTokens: number,
+  configuredReserveTokens?: number,
+): number {
+  const ratioReserve = Math.floor(Math.max(0, effectiveWindowTokens) * RESERVE_WINDOW_RATIO);
+  const configured =
+    typeof configuredReserveTokens === 'number' &&
+    Number.isFinite(configuredReserveTokens) &&
+    configuredReserveTokens > 0
+      ? Math.floor(configuredReserveTokens)
+      : DEFAULT_RESERVE_TOKENS;
+  const reserve = Math.max(ratioReserve, configured);
+  // info 小窗口回退：预留后剩余不足最小压缩预算时，预留按比例取
+  if (effectiveWindowTokens - reserve <= MIN_COMPACT_TOKEN_LIMIT) {
+    return Math.max(1, ratioReserve);
+  }
+  return reserve;
+}
+
+/** 有效窗口（token）：上下文窗口扣除摘要输出预留（输出上限封顶 20k），压缩与预算共用同一口径 */
+export function computeEffectiveWindowTokens(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+): number {
+  const summaryReserve = Math.min(Math.max(0, maxOutputTokens ?? 0), 20_000);
+  return contextWindowTokens - summaryReserve;
+}
+
+/**
+ * 计算历史压缩触发上限（token）：
+ * 有效窗口 = 窗口 − 摘要输出预留（≤20k）；上限 = min(有效窗口 − 预留 buffer, 有效窗口 × 60%)，
+ * 双重上限防大窗口（如开启"更大上下文"扩到 1M）下历史贴满导致单请求 token 无节制增长。
+ * 渲染层计量条以该值作为环形进度上限，使「已用到达上限」与「主进程即将压缩」严格同一刻度。
+ */
+export function computeCompactTokenLimit(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+  configuredReserveTokens?: number,
+): number {
+  const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
+  const reserveBuffer = computeReserveTokens(effectiveWindow, configuredReserveTokens);
+  // info 双重上限：窗口−buffer 与 窗口×触发比例 取较小值
+  const ratioCap = Math.max(
+    MIN_COMPACT_TOKEN_LIMIT,
+    Math.floor(effectiveWindow * COMPACTION_TRIGGER_RATIO),
+  );
+  return Math.max(
+    MIN_COMPACT_TOKEN_LIMIT,
+    Math.min(Math.floor(effectiveWindow - reserveBuffer), ratioCap),
+  );
+}
 
 /** CJK 表意字符（中日韩/扩展A/兼容表意/假名/谚文）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
 const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;

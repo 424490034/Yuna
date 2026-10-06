@@ -28,6 +28,7 @@ import {
 	type AgentPendingPatch,
 	type ChatPlanExecutePayload,
 	type ChatStreamPayload,
+	type ThreadContextUsage,
 	type TurnTokenUsage,
 } from '../types/ipcTypes';
 import type { AgentSessionSnapshot, AgentUserInputRequest } from '../types/agentSessionTypes';
@@ -161,6 +162,8 @@ type StreamingSubscriptionRuntime = {
 	restoreAgentSession: (threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => void;
 	recordThoughtSeconds: (threadId: string, fallbackSeconds: number) => number;
 	setLastTurnUsage: Dispatch<SetStateAction<TurnTokenUsage | null>>;
+	/** 主进程权威上下文用量按线程登记（计量条优先消费；未下发时回退本地估算） */
+	setThreadContextUsage: Dispatch<SetStateAction<Record<string, ThreadContextUsage>>>;
 	resetStreamingSession: (options?: { clearThread?: boolean }) => void;
 	clearStreamingToolPreviewNow: () => void;
 	resetLiveAgentBlocks: () => void;
@@ -724,6 +727,22 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					void rt.loadMessages(payload.threadId);
 				}
 				refreshThreadsThrottled();
+				return;
+			}
+			if (payload.type === 'context_usage') {
+				// info 权威用量登记：主进程压缩判定处下发，计量条据此渲染（本地估算仅作未下发时的回退）
+				rt.setThreadContextUsage((prev) => ({
+					...prev,
+					[payload.threadId]: {
+						threadId: payload.threadId,
+						modelId: payload.modelId,
+						usedTokens: payload.usedTokens,
+						preCompactTokens: payload.preCompactTokens,
+						thresholdTokens: payload.thresholdTokens,
+						windowTokens: payload.windowTokens,
+						level: payload.level,
+					},
+				}));
 				return;
 			}
 			if (payload.type === 'async_job_update') {
