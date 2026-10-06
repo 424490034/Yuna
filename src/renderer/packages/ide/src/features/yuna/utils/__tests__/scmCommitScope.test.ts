@@ -1,81 +1,42 @@
-import { buildCommitSummary, shouldRenderCommitSummary } from '../scmCommitSummary';
+import { resolveCommitScope } from '../scmCommitScope';
 
-/** 取指定分组的条目，便于断言勾选态 */
-function itemsOf(summary: ReturnType<typeof buildCommitSummary>, key: 'conflict' | 'staged' | 'unstaged' | 'untracked') {
-	return (summary.groups.find((g) => g.key === key)?.items ?? []).map((i) => `${i.path}:${i.included}`);
+/** 快捷构造：默认无冲突、非修补，仅需覆盖暂存/未暂存/未跟踪三态 */
+function scopeOf(input: { staged?: string[]; unstaged?: string[]; untracked?: string[]; conflicts?: string[]; amend?: boolean }) {
+	return resolveCommitScope({
+		staged: input.staged ?? [],
+		unstaged: input.unstaged ?? [],
+		untracked: input.untracked ?? [],
+		conflicts: input.conflicts ?? [],
+		amend: input.amend ?? false,
+	});
 }
 
-/** buildCommitSummary：暂存区为空且无冲突时触发 smart commit 全量纳入 */
-describe('buildCommitSummary smart commit', () => {
-  it('stages everything when nothing is staged and no conflicts exist', () => {
-    const s = buildCommitSummary({ staged: [], unstaged: ['a.ts', 'b.ts'], untracked: ['c.ts'], conflicts: [], amend: false });
-    expect(s.autoStageAll).toBe(true);
-    expect(s.commitCount).toBe(3);
-    expect(s.included).toBe(0);
-    expect(s.total).toBe(3);
-  });
+/** 暂存区为空时走 smart commit：自动全量暂存并提交未暂存 + 未跟踪变更 */
+describe('resolveCommitScope smart commit', () => {
+	it('暂存区为空且无冲突时自动全量暂存，提交数为未暂存 + 未跟踪数', () => {
+		expect(scopeOf({ unstaged: ['a.ts', 'b.ts'], untracked: ['c.ts'] })).toEqual({ autoStageAll: true, commitCount: 3 });
+	});
 
-  it('does not auto stage when something is already staged (only staged is committed)', () => {
-    const s = buildCommitSummary({ staged: ['a.ts'], unstaged: ['b.ts'], untracked: [], conflicts: [], amend: false });
-    expect(s.autoStageAll).toBe(false);
-    expect(s.commitCount).toBe(1);
-    expect(s.included).toBe(1);
-    expect(s.total).toBe(2);
-  });
+	it('存在暂存内容时不自动暂存，只提交暂存区', () => {
+		expect(scopeOf({ staged: ['a.ts'], unstaged: ['b.ts'] })).toEqual({ autoStageAll: false, commitCount: 1 });
+	});
 
-  it('does not auto stage on amend even with an empty index', () => {
-    const s = buildCommitSummary({ staged: [], unstaged: ['a.ts'], untracked: [], conflicts: [], amend: true });
-    expect(s.autoStageAll).toBe(false);
-    expect(s.commitCount).toBe(0);
-  });
+	it('存在未解决冲突时不自动暂存，只提交暂存区', () => {
+		expect(scopeOf({ unstaged: ['a.ts'], conflicts: ['c.ts'] })).toEqual({ autoStageAll: false, commitCount: 0 });
+	});
 
-  it('never auto stages when unresolved conflicts exist (git add would commit conflict markers)', () => {
-    const s = buildCommitSummary({ staged: [], unstaged: ['a.ts'], untracked: [], conflicts: ['c.ts'], amend: false });
-    expect(s.autoStageAll).toBe(false);
-    expect(s.commitCount).toBe(0);
-    // 冲突文件仍计入变更总数，供摘要展示
-    expect(s.total).toBe(2);
-  });
+	it('修补上次提交不触发自动暂存，只提交暂存区', () => {
+		expect(scopeOf({ unstaged: ['a.ts'], amend: true })).toEqual({ autoStageAll: false, commitCount: 0 });
+	});
 
-  it('does not auto stage when there is nothing to stage at all', () => {
-    const s = buildCommitSummary({ staged: [], unstaged: [], untracked: [], conflicts: [], amend: false });
-    expect(s.autoStageAll).toBe(false);
-    expect(s.commitCount).toBe(0);
-    expect(s.total).toBe(0);
-  });
-});
+	it('无任何可提交内容时提交数为 0', () => {
+		expect(scopeOf({})).toEqual({ autoStageAll: false, commitCount: 0 });
+	});
 
-/** buildCommitSummary：勾选态恒等于暂存态，跨分组一致 */
-describe('buildCommitSummary included state', () => {
-  it('marks only staged paths as included across every group', () => {
-    const s = buildCommitSummary({ staged: ['a.ts'], unstaged: ['b.ts'], untracked: ['c.ts'], conflicts: [], amend: false });
-    expect(itemsOf(s, 'staged')).toEqual(['a.ts:true']);
-    expect(itemsOf(s, 'unstaged')).toEqual(['b.ts:false']);
-    expect(itemsOf(s, 'untracked')).toEqual(['c.ts:false']);
-  });
-
-  it('marks a partially staged file as included in both the staged and unstaged groups', () => {
-    const s = buildCommitSummary({ staged: ['a.ts'], unstaged: ['a.ts'], untracked: [], conflicts: [], amend: false });
-    expect(itemsOf(s, 'staged')).toEqual(['a.ts:true']);
-    expect(itemsOf(s, 'unstaged')).toEqual(['a.ts:true']);
-    // 同一文件只算一个变更
-    expect(s.total).toBe(1);
-    expect(s.commitCount).toBe(1);
-  });
-
-  it('excludes a staged path once it is not in the index any more', () => {
-    const s = buildCommitSummary({ staged: [], unstaged: ['a.ts'], untracked: [], conflicts: [], amend: false });
-    expect(itemsOf(s, 'unstaged')).toEqual(['a.ts:false']);
-  });
-});
-
-/** shouldRenderCommitSummary：无变更时不渲染摘要区 */
-describe('shouldRenderCommitSummary', () => {
-  it('hides the summary when there are no changes', () => {
-    expect(shouldRenderCommitSummary(buildCommitSummary({ staged: [], unstaged: [], untracked: [], conflicts: [], amend: false }))).toBe(false);
-  });
-
-  it('shows the summary when any change exists', () => {
-    expect(shouldRenderCommitSummary(buildCommitSummary({ staged: [], unstaged: [], untracked: ['a.ts'], conflicts: [], amend: false }))).toBe(true);
-  });
+	it('暂存区非空但同时存在未暂存/未跟踪变更时，提交数仍为暂存数', () => {
+		expect(scopeOf({ staged: ['s.ts'], unstaged: ['u.ts'], untracked: ['n.ts'] })).toEqual({
+			autoStageAll: false,
+			commitCount: 1,
+		});
+	});
 });
