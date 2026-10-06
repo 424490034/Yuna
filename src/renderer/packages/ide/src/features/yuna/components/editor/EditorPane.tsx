@@ -22,6 +22,7 @@ import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
 import { attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import { ensureLspProviders } from './lspProviders';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
@@ -187,6 +188,13 @@ export const EditorPane = memo(function EditorPane({
 					getWorkspaceRoot: () => workspaceRootRef.current ?? '',
 					getFolders: () => foldersRef.current ?? [],
 					onOpenLocation: (rel, line, rootKey) => onOpenFileAtLocationRef.current?.(rel, line, rootKey),
+				});
+				// info 通用 LSP provider（下载型语言服务器）：与既有 TS 通道并存，按语言让位（幂等注册）
+				ensureLspProviders({
+					shell: shellApi,
+					monaco: monacoNs,
+					getWorkspaceRoot: () => workspaceRootRef.current ?? '',
+					getFolders: () => foldersRef.current ?? [],
 				});
 			}
 			if (!restoreDoneRef.current && groupId && activeTabId) {

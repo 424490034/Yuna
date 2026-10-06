@@ -54,6 +54,7 @@ const SettingsTeamPanel = lazy(() => import('./SettingsTeamPanel').then((m) => (
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
 const SettingsBrowserPanel = lazy(() => import('./SettingsBrowserPanel').then((m) => ({ default: m.SettingsBrowserPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
+const SettingsLanguageServersPanel = lazy(() => import('./SettingsLanguageServersPanel').then((m) => ({ default: m.SettingsLanguageServersPanel })));
 const SettingsPromptPanelContainer = lazy(() =>
 	import('./SettingsPromptPanelContainer').then((m) => ({ default: m.SettingsPromptPanelContainer }))
 );
@@ -73,6 +74,7 @@ export type SettingsNavId =
 	| 'models'
 	| 'codeCli'
 	| 'plugins'
+	| 'languageServers'
 	| 'prompts'
 	| 'rules'
 	| 'tools'
@@ -89,6 +91,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'models',
 	'codeCli',
 	'plugins',
+	'languageServers',
 	'prompts',
 	'agents',
 	'bots',
@@ -233,6 +236,7 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'models', label: t('settings.nav.models') },
 		{ id: 'codeCli', label: t('settings.codeCli.navLabel') },
 		{ id: 'plugins', label: t('settings.nav.plugins') },
+		{ id: 'languageServers', label: t('settings.nav.languageServers') },
 		{ id: 'prompts', label: t('settings.nav.prompts') },
 		{ id: 'agents', label: t('settings.nav.agents') },
 		{ id: 'bots', label: t('settings.nav.bots') },
@@ -1427,6 +1431,7 @@ export function SettingsPage({
 								{nav === 'team' ? t('settings.title.team') : null}
 								{nav === 'bots' ? t('settings.title.bots') : null}
 								{nav === 'plugins' ? t('settings.title.plugins') : null}
+								{nav === 'languageServers' ? t('settings.title.languageServers') : null}
 							{nav === 'prompts' ? t('settings.title.prompts') : null}
 							</h1>
 							{navPending ? (
@@ -2443,6 +2448,12 @@ export function SettingsPage({
 							</Suspense>
 						) : null}
 
+						{nav === 'languageServers' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsLanguageServersPanel shell={shell} />
+							</Suspense>
+						) : null}
+
 						{nav === 'prompts' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<SettingsPromptPanelContainer shell={shell} />
@@ -2464,6 +2475,7 @@ export function SettingsPage({
 						nav !== 'plan' &&
 						nav !== 'team' &&
 						nav !== 'plugins' &&
+						nav !== 'languageServers' &&
 						nav !== 'prompts' ? (
 							<div className="ref-settings-panel">
 								<p className="ref-settings-lead">{t('settings.comingCategory')}</p>

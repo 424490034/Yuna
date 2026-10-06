@@ -34,7 +34,7 @@ type LspDiagnosticsResp = {
 };
 
 /** 模型归属解析结果：rootKey 归属 + 相对路径 + 该根绝对路径 */
-type ModelTarget = {
+export type ModelTarget = {
   rootKey: string;
   rel: string;
   rootAbs: string;
@@ -112,7 +112,7 @@ function resolveTargetByFolders(absPath: string, folders: YunaFolder[]): ModelTa
  * 解析模型 uri/路径的多根归属：优先 folders 前缀匹配（含参考项目），
  * 回落主根匹配（folders 未含主根条目时）。均未命中返回 null。
  */
-function resolveModelTarget(pathOrUri: string, folders: YunaFolder[], mainRoot: string): ModelTarget | null {
+export function resolveModelTarget(pathOrUri: string, folders: YunaFolder[], mainRoot: string): ModelTarget | null {
   const absPath = /^file:\/\//i.test(pathOrUri) ? fileUriToPath(pathOrUri) : pathOrUri;
   const byFolders = resolveTargetByFolders(absPath, folders);
   if (byFolders) {

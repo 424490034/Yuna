@@ -22,8 +22,8 @@ export type LspServerConfig = {
 
 /** 带来源的 LSP server 配置（四层合并输出形态） */
 export type ScopedLspServerConfig = LspServerConfig & {
-  /** 配置来源层 */
-  scope: 'dynamic' | 'settings' | 'builtin';
+  /** 配置来源层（downloaded 为设置面板按需下载并启用的语言服务器） */
+  scope: 'dynamic' | 'downloaded' | 'settings' | 'builtin';
   /** 来源标识（插件名/内置标识/settings.json） */
   source: string;
 };

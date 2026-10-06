@@ -390,6 +390,9 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:lsp:hover',
   'workspace:lsp:definition',
   'workspace:lsp:diagnostics',
+  // info 下载型语言服务器：通用 LSP 单入口（补全/悬停/跳转/诊断数据源）与管理通道（设置面板数据源）
+  'workspace:lsp:generic',
+  'workspace:lsp:manage',
   'app:getPaths',
   'app:getVersion',
   'usageStats:pickDirectory',
@@ -2579,6 +2582,36 @@ export const createYunaShellMock = () => ({
   ) =>
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
+    ),
+  // info 主进程 LSP 诊断推送（语言服务器 publishDiagnostics 实时落 markers 消费方）
+  subscribeLspDiagnostics: (
+    callback: (payload: {
+      uri?: string;
+      diagnostics?: Array<{
+        line?: number;
+        character?: number;
+        endLine?: number;
+        endCharacter?: number;
+        message?: string;
+        severity?: string;
+      }>;
+    }) => void,
+  ) =>
+    // info 通道名与主进程 lspDiagnosticsPush.ts 的 LSP_DIAGNOSTICS_CHANNEL 一致，两处改动必须同步
+    subscribePlatformChannel('yuna-shell:lspDiagnostics', (payload) =>
+      callback(
+        (payload ?? {}) as {
+          uri?: string;
+          diagnostics?: Array<{
+            line?: number;
+            character?: number;
+            endLine?: number;
+            endCharacter?: number;
+            message?: string;
+            severity?: string;
+          }>;
+        },
+      ),
     ),
   // info 主进程 Git 命令开始/结束广播（SCM 进度条 + Git 日志实时流）
   subscribeGitCommand: (

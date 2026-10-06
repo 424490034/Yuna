@@ -6,6 +6,7 @@
  * Monaco 通过动态 import() 延迟加载：只有当卡片首次需要语法着色时才拉取 monaco chunk，
  * 避免 Agent 窗口在首屏就同步加载 3MB+ 的 monaco-editor 包。
  */
+import { languageFromPath } from '../../../utils/languageFromExt';
 import { readDomColorScheme } from '../utils/colorMode';
 import {
 	readInitialWindowThemeSnapshot,
@@ -71,56 +72,9 @@ export async function runMonacoColorizeTask<T>(fn: () => Promise<T>): Promise<T>
 	}
 }
 
-const EXT_TO_LANG: Record<string, string> = {
-	ts: 'typescript',
-	tsx: 'typescript',
-	js: 'javascript',
-	jsx: 'javascript',
-	mjs: 'javascript',
-	cjs: 'javascript',
-	json: 'json',
-	md: 'markdown',
-	css: 'css',
-	scss: 'scss',
-	less: 'less',
-	html: 'html',
-	htm: 'html',
-	xml: 'xml',
-	yml: 'yaml',
-	yaml: 'yaml',
-	py: 'python',
-	rs: 'rust',
-	go: 'go',
-	java: 'java',
-	cs: 'csharp',
-	kt: 'kotlin',
-	swift: 'swift',
-	rb: 'ruby',
-	php: 'php',
-	sql: 'sql',
-	sh: 'shell',
-	bash: 'shell',
-	zsh: 'shell',
-	ps1: 'powershell',
-	psm1: 'powershell',
-	vue: 'html',
-	svelte: 'html',
-	c: 'c',
-	cpp: 'cpp',
-	cc: 'cpp',
-	cxx: 'cpp',
-	h: 'c',
-	hpp: 'cpp',
-	ini: 'ini',
-	toml: 'ini',
-};
-
+/** Agent 结果卡片着色用的 language id 推断（统一委托语言映射模块，保证与编辑器口径一致） */
 export function languageIdFromPath(filePath: string): string {
-	const base = filePath.split(/[/\\]/).pop() ?? '';
-	const dot = base.lastIndexOf('.');
-	if (dot <= 0) return 'plaintext';
-	const ext = base.slice(dot + 1).toLowerCase();
-	return EXT_TO_LANG[ext] ?? 'plaintext';
+	return languageFromPath(filePath);
 }
 
 function splitMonacoColorizedHtml(html: string): string[] {

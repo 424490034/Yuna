@@ -30,6 +30,11 @@ import {
   spawnDetached,
 } from './externalToolLaunchCore';
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
+import { runGenericLspAction, getGenericLspService } from './lspRpcCore';
+import type { GenericLspPayload } from './lspRpcCore';
+import { getLspStatus, removeLspServer, setLanguageSupportEnabled, setLspServerEnabled, startLspInstall } from './lspControlCore';
+import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
+import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import {
@@ -2397,6 +2402,50 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       try {
         const hover = await lspService.hover(lspRoot.absPath, relPath, line, character);
         return { ok: true, hover };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info 通用 LSP 单入口：下载型语言服务器的文档同步与语义查询（渲染层 provider 数据源）
+    case 'workspace:lsp:generic': {
+      const lspPayload = asRecord(argAt(args, 0)) as GenericLspPayload;
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(lspPayload.rootKey));
+      if (!lspRoot) {
+        return { ok: false, error: 'no-workspace' };
+      }
+      try {
+        return await runGenericLspAction(lspPayload, lspRoot.absPath, getGenericLspService());
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info 语言服务器管理：状态查询 / 安装 / 卸载 / 启停（设置面板数据源）
+    case 'workspace:lsp:manage': {
+      const managePayload = asRecord(argAt(args, 0));
+      const op = asString(managePayload.op);
+      const serverId = asString(managePayload.id) as LspServerId;
+      // info 入口白名单：消费 serverId 的动作必须命中注册表，杜绝越界形态透传到文件系统删除链路
+      if ((op === 'install' || op === 'uninstall' || op === 'setServerEnabled') &&
+        !LSP_SERVER_REGISTRY.some((entry) => entry.id === serverId)) {
+        return { ok: false, error: 'unknown-server' };
+      }
+      try {
+        switch (op) {
+          case 'status':
+            return { ok: true, ...(await getLspStatus()) };
+          case 'install':
+            return startLspInstall(serverId);
+          case 'uninstall':
+            return await removeLspServer(serverId);
+          case 'setEnabled':
+            return await setLanguageSupportEnabled(managePayload.enabled === true);
+          case 'setServerEnabled':
+            return await setLspServerEnabled(serverId, managePayload.enabled === true);
+          default:
+            return { ok: false, error: 'invalid-action' };
+        }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

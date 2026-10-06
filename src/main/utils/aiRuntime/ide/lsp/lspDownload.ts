@@ -1,0 +1,137 @@
+/**
+ * lspDownload — 语言服务器包的下载、校验与磁盘预检。
+ *
+ * 下载一律先落临时文件，校验通过后由调用方原子改名，失败时清理临时产物。
+ */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import axios from 'axios';
+
+/** 传输层空闲超时（毫秒；大文件下载整体耗时不受限，仅防连接挂死） */
+const TRANSFER_IDLE_TIMEOUT_MS = 120_000;
+
+/** 元数据请求超时（毫秒） */
+const METADATA_TIMEOUT_MS = 30_000;
+
+/** 下载进度 */
+export interface DownloadProgress {
+	/** 已接收字节 */
+	received: number;
+	/** 总字节（服务端未给 content-length 时为 0） */
+	total: number;
+}
+
+/** 下载文件到指定路径（流式落盘；HTTP 非 2xx 抛错） */
+export async function downloadFile(
+	url: string,
+	destPath: string,
+	onProgress?: (progress: DownloadProgress) => void
+): Promise<void> {
+	await fsp.mkdir(path.dirname(destPath), { recursive: true });
+	// info 必须走 Node http(s) 栈（axios）：Node 内置 fetch（undici）对部分下载源
+	// info （实测 download.eclipse.org）会拿到响应头后读取 body 永久挂起，0 字节且不报错
+	const response = await axios.get(url, {
+		responseType: 'stream',
+		maxRedirects: 5,
+		timeout: TRANSFER_IDLE_TIMEOUT_MS,
+		validateStatus: () => true,
+	});
+	if (response.status < 200 || response.status >= 300 || !response.data) {
+		throw new Error(`下载失败（HTTP ${response.status}）：${url}`);
+	}
+	const contentLengthRaw = response.headers['content-length'];
+	const total = Number(Array.isArray(contentLengthRaw) ? contentLengthRaw[0] : contentLengthRaw) || 0;
+	let received = 0;
+	const counter = new Transform({
+		/** 统计字节并透传 */
+		transform(chunk: Buffer, _encoding, callback) {
+			received += chunk.length;
+			onProgress?.({ received, total });
+			callback(null, chunk);
+		},
+	});
+	await pipeline(response.data as Readable, counter, fs.createWriteStream(destPath));
+}
+
+/** 计算文件 SHA-256（小写十六进制） */
+export async function sha256OfFile(filePath: string): Promise<string> {
+	const hash = crypto.createHash('sha256');
+	await pipeline(fs.createReadStream(filePath), hash);
+	return hash.digest('hex').toLowerCase();
+}
+
+/** 从校验文件内容中取首个十六进制串（官方 .sha256 形如 `<hex>  <filename>`） */
+export function parseChecksumText(text: string): string | null {
+	const match = text.match(/[0-9a-f]{64}/i);
+	return match ? match[0].toLowerCase() : null;
+}
+
+/** 拉取并解析校验值（失败返回 null，由调用方决定是否强制校验） */
+export async function fetchChecksum(url: string): Promise<string | null> {
+	try {
+		// info 同 downloadFile：改用 axios，避免 Node fetch 在部分下载源上读取 body 挂起
+		const response = await axios.get(url, {
+			responseType: 'text',
+			maxRedirects: 5,
+			timeout: METADATA_TIMEOUT_MS,
+			validateStatus: () => true,
+		});
+		if (response.status < 200 || response.status >= 300) {
+			return null;
+		}
+		return parseChecksumText(typeof response.data === 'string' ? response.data : String(response.data ?? ''));
+	} catch {
+		return null;
+	}
+}
+
+/** 校验文件摘要；不一致时抛错（含两侧摘要便于排查） */
+export async function verifyChecksum(filePath: string, expectedHex: string): Promise<void> {
+	const actual = await sha256OfFile(filePath);
+	if (actual !== expectedHex.toLowerCase()) {
+		throw new Error(`完整性校验失败：期望 ${expectedHex}，实际 ${actual}`);
+	}
+}
+
+/** 磁盘空间预检结果 */
+export interface DiskSpaceCheck {
+	/** 是否满足 */
+	ok: boolean;
+	/** 可用字节（无法获取时为 null） */
+	available: number | null;
+	/** 不满足时的说明 */
+	reason?: string;
+}
+
+/** 磁盘空间预检（无法获取可用空间时放行，交由下载失败兜底） */
+export async function checkDiskSpace(dir: string, requiredBytes: number): Promise<DiskSpaceCheck> {
+	try {
+		await fsp.mkdir(dir, { recursive: true });
+		const stats = await fsp.statfs(dir);
+		const available = Number(stats.bavail) * Number(stats.bsize);
+		if (available < requiredBytes) {
+			return {
+				ok: false,
+				available,
+				reason: `磁盘可用空间不足：需要约 ${Math.ceil(requiredBytes / 1024 / 1024)}MB，当前可用 ${Math.floor(available / 1024 / 1024)}MB`,
+			};
+		}
+		return { ok: true, available };
+	} catch {
+		return { ok: true, available: null };
+	}
+}
+
+/** 尽力删除路径（不存在或占用时静默忽略） */
+export async function removeQuietly(target: string): Promise<void> {
+	try {
+		await fsp.rm(target, { recursive: true, force: true });
+	} catch {
+		// info 清理失败不影响主流程，残留由下次安装覆盖
+	}
+}

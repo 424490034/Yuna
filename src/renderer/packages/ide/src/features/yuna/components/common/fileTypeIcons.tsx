@@ -1,5 +1,6 @@
 import type { SVGProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { languageFromPath } from '../../../../utils/languageFromExt';
 
 type IconProps = SVGProps<SVGSVGElement> & { className?: string };
 
@@ -296,41 +297,7 @@ function IconFile({ className }: IconProps) {
 	);
 }
 
+/** 编辑器 language id 推断（统一委托语言映射模块，避免与卡片/预览各持一份副本） */
 export function languageFromFilePath(relPath: string): string {
-	const ext = extOf(relPath.split('/').pop() ?? relPath);
-	const map: Record<string, string> = {
-		ts: 'typescript',
-		tsx: 'typescript',
-		js: 'javascript',
-		jsx: 'javascript',
-		mjs: 'javascript',
-		cjs: 'javascript',
-		json: 'json',
-		jsonc: 'json',
-		md: 'markdown',
-		mdx: 'markdown',
-		py: 'python',
-		css: 'css',
-		scss: 'scss',
-		less: 'less',
-		html: 'html',
-		htm: 'html',
-		sql: 'sql',
-		yml: 'yaml',
-		yaml: 'yaml',
-		xml: 'xml',
-		rs: 'rust',
-		go: 'go',
-		java: 'java',
-		kt: 'kotlin',
-		swift: 'swift',
-		c: 'c',
-		cpp: 'cpp',
-		h: 'c',
-		hpp: 'cpp',
-		cs: 'csharp',
-		sh: 'shell',
-		ps1: 'powershell',
-	};
-	return map[ext] ?? 'plaintext';
+	return languageFromPath(relPath);
 }

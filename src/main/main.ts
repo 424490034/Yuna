@@ -31,6 +31,8 @@ import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
 import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
+import { bootstrapLanguageSupport } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
+import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
@@ -331,6 +333,10 @@ if (!gotTheLock) {
     initializeWebViewListener();
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
     installGoogleLoginWebviewPolicy();
+    // info 语言支持：启动时读总开关，关闭则零开销（不解析配置、不起任何语言服务器）
+    void bootstrapLanguageSupport();
+    // info LSP 诊断推送：语言服务器 publishDiagnostics 实时广播到全部窗口（渲染层落 markers）
+    attachLspDiagnosticsPush();
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();

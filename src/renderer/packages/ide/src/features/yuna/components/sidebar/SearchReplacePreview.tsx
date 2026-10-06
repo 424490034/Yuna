@@ -3,6 +3,7 @@ import { DiffEditor } from '@monaco-editor/react';
 import { useI18n } from '../../i18n';
 import type { ContentSearchFileGroup } from '../../hooks/useContentSearch';
 import { buildTextReplacer, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
+import { languageFromPath, PLAINTEXT_LANGUAGE } from '../../../../utils/languageFromExt';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -28,40 +29,10 @@ interface PreviewEntry {
 	skipReason: string | null;
 }
 
-/** 语言推断（与编辑器 languageFromFilePath 同语义的轻量版，预览着色用） */
+/** 预览着色用语言推断；未识别时返回 undefined，交由 Monaco 按默认处理 */
 function languageOf(rel: string): string | undefined {
-	const ext = rel.split('.').pop()?.toLowerCase() ?? '';
-	switch (ext) {
-		case 'ts':
-			return 'typescript';
-		case 'tsx':
-			return 'typescript';
-		case 'js':
-		case 'mjs':
-		case 'cjs':
-			return 'javascript';
-		case 'jsx':
-			return 'javascript';
-		case 'json':
-			return 'json';
-		case 'css':
-			return 'css';
-		case 'html':
-			return 'html';
-		case 'md':
-			return 'markdown';
-		case 'py':
-			return 'python';
-		case 'rs':
-			return 'rust';
-		case 'go':
-			return 'go';
-		case 'yml':
-		case 'yaml':
-			return 'yaml';
-		default:
-			return undefined;
-	}
+	const language = languageFromPath(rel);
+	return language === PLAINTEXT_LANGUAGE ? undefined : language;
 }
 
 /**

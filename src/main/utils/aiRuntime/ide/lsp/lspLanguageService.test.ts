@@ -1,0 +1,201 @@
+/**
+ * @jest-environment node
+ */
+// info 本模块加载协议包运行时常量，jsdom 下会命中 browser/ESM 条件解析失败
+import path from 'node:path';
+import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
+import { pathToFileURL } from 'node:url';
+import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { LspLanguageService } from './lspLanguageService';
+import type { LspSessionHandle } from './lspSessionManager';
+
+/** 会话替身：记录通知与请求，可模拟崩溃 */
+class FakeSession implements LspSessionHandle {
+	/** 运行中标记 */
+	running = true;
+	/** 已收到的通知 */
+	readonly notifications: Array<{ method: string; params: unknown }> = [];
+	/** 已收到的请求 */
+	readonly requests: Array<{ method: string; params: unknown }> = [];
+	/** 请求固定响应 */
+	response: unknown = null;
+
+	/** 会话是否可用 */
+	isRunning(): boolean {
+		return this.running;
+	}
+
+	/** 记录请求并返回固定响应 */
+	async request<P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>): Promise<R> {
+		this.requests.push({ method: type.method, params });
+		return this.response as R;
+	}
+
+	/** 记录通知 */
+	async notify<P>(type: NotificationType<P>, params: RequestParam<P>): Promise<void> {
+		this.notifications.push({ method: type.method, params });
+	}
+
+	/** 关闭会话 */
+	async stop(): Promise<void> {
+		this.running = false;
+	}
+}
+
+/** 会话工厂替身 */
+class SessionFactory {
+	/** 构造调用次数 */
+	calls = 0;
+	/** 创建的会话 */
+	readonly created: FakeSession[] = [];
+
+	/** 会话构造器 */
+	readonly start = async (): Promise<LspSessionHandle> => {
+		this.calls += 1;
+		const session = new FakeSession();
+		this.created.push(session);
+		return session;
+	};
+}
+
+/** 构造最小 server 配置 */
+function mkServer(extensionToLanguage: Record<string, string>): ScopedLspServerConfig {
+	return { command: 'x', extensionToLanguage, scope: 'downloaded', source: 'downloaded' };
+}
+
+/** 测试工作区根与文件路径 */
+const ROOT = path.resolve('/ws/demo');
+/** Python 文件绝对路径 */
+const PY_FILE = path.join(ROOT, 'a.py');
+/** 无归属的文本文件 */
+const TXT_FILE = path.join(ROOT, 'notes.txt');
+
+/** 搭建服务与替身工厂 */
+function setup(servers: Record<string, ScopedLspServerConfig> = { py: mkServer({ '.py': 'python' }) }) {
+	const factory = new SessionFactory();
+	const service = new LspLanguageService({
+		resolveServers: async () => servers,
+		createSession: factory.start,
+	});
+	return { service, factory };
+}
+
+describe('LspLanguageService 文档同步', () => {
+	it('命中归属时按 file uri 发送 didOpen', async () => {
+		const { service, factory } = setup();
+		await expect(service.openDocument(ROOT, PY_FILE, 'print(1)')).resolves.toBe(true);
+		const uri = pathToFileURL(PY_FILE).toString();
+		expect(factory.created[0]!.notifications).toEqual([
+			{ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: 'python', version: 1, text: 'print(1)' } } },
+		]);
+	});
+
+	it('无归属文件静默跳过且不启动会话', async () => {
+		const { service, factory } = setup();
+		await expect(service.openDocument(ROOT, TXT_FILE, 'x')).resolves.toBe(false);
+		expect(factory.calls).toBe(0);
+	});
+
+	it('变更与关闭按同一 uri 投递', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		await expect(service.changeDocument(ROOT, PY_FILE, 'b')).resolves.toBe(true);
+		await expect(service.closeDocument(ROOT, PY_FILE)).resolves.toBe(true);
+		expect(factory.created[0]!.notifications.map((n) => n.method)).toEqual([
+			'textDocument/didOpen',
+			'textDocument/didChange',
+			'textDocument/didClose',
+		]);
+	});
+});
+
+describe('LspLanguageService 语义查询', () => {
+	it('completion 查询把 1 起始位置换算为 0 起始', async () => {
+		const { service, factory } = setup();
+		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'completion', line: 3, character: 5 });
+		const request = factory.created[0]!.requests[0]!;
+		expect(request.method).toBe('textDocument/completion');
+		expect(request.params).toEqual({
+			textDocument: { uri: pathToFileURL(PY_FILE).toString() },
+			position: { line: 2, character: 4 },
+		});
+	});
+
+	it('hover / definition 查询复用位置参数', async () => {
+		const { service, factory } = setup();
+		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'hover', line: 1, character: 1 });
+		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'definition', line: 1, character: 1 });
+		expect(factory.created[0]!.requests.map((r) => r.method)).toEqual([
+			'textDocument/hover',
+			'textDocument/definition',
+		]);
+	});
+
+	it('references 查询携带 includeDeclaration', async () => {
+		const { service, factory } = setup();
+		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'references', line: 1, character: 1 });
+		const request = factory.created[0]!.requests[0]!;
+		expect(request.method).toBe('textDocument/references');
+		expect((request.params as { context: unknown }).context).toEqual({ includeDeclaration: true });
+	});
+
+	it('formatting 查询不携带位置且带格式化选项', async () => {
+		const { service, factory } = setup();
+		await service.query({ workspaceRoot: ROOT, filePath: PY_FILE, kind: 'formatting', line: 1, character: 1 });
+		expect(factory.created[0]!.requests[0]!.params).toEqual({
+			textDocument: { uri: pathToFileURL(PY_FILE).toString() },
+			options: { tabSize: 2, insertSpaces: true },
+		});
+	});
+
+	it('无归属文件的查询返回 null 且不启动会话', async () => {
+		const { service, factory } = setup();
+		await expect(
+			service.query({ workspaceRoot: ROOT, filePath: TXT_FILE, kind: 'completion', line: 1, character: 1 })
+		).resolves.toBeNull();
+		expect(factory.calls).toBe(0);
+	});
+});
+
+describe('LspLanguageService 隔离与诊断', () => {
+	it('不同工作区根各自独立会话', async () => {
+		const { service, factory } = setup();
+		const otherRoot = path.resolve('/ws/other');
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		await service.openDocument(otherRoot, path.join(otherRoot, 'a.py'), 'b');
+		expect(factory.calls).toBe(2);
+	});
+
+	it('诊断按绝对路径缓存并转发订阅者', () => {
+		const { service } = setup();
+		const seen: string[] = [];
+		const off = service.onDiagnostics((id) => seen.push(id));
+		const uri = pathToFileURL(PY_FILE).toString();
+		service.ingestDiagnostics('py', { uri, diagnostics: [{ message: 'm', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }] });
+		expect(service.getDiagnostics(PY_FILE)).toHaveLength(1);
+		expect(seen).toEqual(['py']);
+		off();
+		service.ingestDiagnostics('py', { uri, diagnostics: [] });
+		expect(seen).toEqual(['py']);
+		expect(service.getDiagnostics(PY_FILE)).toHaveLength(0);
+	});
+
+	it('invalidate 停止已有会话，再次查询可重建', async () => {
+		const { service, factory } = setup();
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		await service.invalidate();
+		expect(factory.created[0]!.isRunning()).toBe(false);
+		await service.openDocument(ROOT, PY_FILE, 'b');
+		expect(factory.calls).toBe(2);
+	});
+
+	it('stopAll 停止全部会话并清空诊断', async () => {
+		const { service, factory } = setup();
+		const uri = pathToFileURL(PY_FILE).toString();
+		service.ingestDiagnostics('py', { uri, diagnostics: [{ message: 'm', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }] });
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		await service.stopAll();
+		expect(factory.created[0]!.isRunning()).toBe(false);
+		expect(service.getDiagnostics(PY_FILE)).toHaveLength(0);
+	});
+});

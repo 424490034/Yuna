@@ -1,0 +1,71 @@
+/**
+ * lspInitialize — initialize 握手参数构造。
+ *
+ * 客户端能力只声明本 IDE 真正实现的能力，未实现的能力一律不声明，
+ * 由语言服务器按协议降级到自身默认行为，避免服务端发来无法处理的请求。
+ */
+import { pathToFileURL } from 'node:url';
+import type { ClientCapabilities, InitializeParams } from 'vscode-languageserver-protocol';
+
+/** 客户端信息（用于服务端日志与兼容分支判断） */
+export const LSP_CLIENT_NAME = 'yuna-ide';
+
+/** 已实现的客户端能力声明 */
+export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
+	workspace: {
+		// info 不实现 workspace/configuration 取值，故声明 false 并统一以空值应答
+		configuration: false,
+		workspaceFolders: false,
+	},
+	textDocument: {
+		synchronization: {
+			dynamicRegistration: false,
+			willSave: false,
+			willSaveWaitUntil: false,
+			didSave: false,
+		},
+		publishDiagnostics: {
+			relatedInformation: true,
+			versionSupport: false,
+		},
+		completion: {
+			dynamicRegistration: false,
+			contextSupport: false,
+			completionItem: {
+				snippetSupport: false,
+				documentationFormat: ['markdown', 'plaintext'],
+				resolveSupport: { properties: ['documentation', 'detail'] },
+			},
+		},
+		hover: {
+			dynamicRegistration: false,
+			contentFormat: ['markdown', 'plaintext'],
+		},
+		definition: {
+			dynamicRegistration: false,
+			linkSupport: true,
+		},
+		references: { dynamicRegistration: false },
+		formatting: { dynamicRegistration: false },
+	},
+};
+
+/** initialize 参数构造入参 */
+export interface LspInitializeOptions {
+	/** 工作区根（空串表示无工作区，二者 rootUri / rootPath 均为 null） */
+	workspaceRoot: string;
+	/** 客户端进程 id（缺省取当前主进程 pid；服务器据此在客户端退出后自行退出） */
+	processId?: number;
+}
+
+/** 构造 initialize 请求参数（纯函数，便于单测） */
+export function buildInitializeParams(options: LspInitializeOptions): InitializeParams {
+	const root = options.workspaceRoot.trim();
+	return {
+		processId: options.processId ?? process.pid,
+		clientInfo: { name: LSP_CLIENT_NAME },
+		rootPath: root || null,
+		rootUri: root ? pathToFileURL(root).toString() : null,
+		capabilities: LSP_CLIENT_CAPABILITIES,
+	};
+}

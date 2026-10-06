@@ -1,0 +1,189 @@
+/**
+ * @jest-environment node
+ */
+// info 被测模块经 LspLanguageService 间接加载协议包运行时常量，jsdom 下解析失败
+import path from 'node:path';
+import type { LspLanguageService, LspQueryInput } from '../../../../aiRuntime/ide/lsp/lspLanguageService';
+import { runGenericLspAction } from '../lspRpcCore';
+
+/** 记录调用的服务替身 */
+class FakeService {
+	/** 文档同步调用记录 */
+	readonly docCalls: Array<{ op: string; absRoot: string; filePath: string }> = [];
+	/** 查询调用记录 */
+	readonly queries: LspQueryInput[] = [];
+	/** 查询固定返回 */
+	queryResult: unknown = null;
+	/** 诊断固定返回 */
+	diagnostics: unknown[] = [];
+
+	/** 记录并返回是否被接管 */
+	private record(op: string, absRoot: string, filePath: string): boolean {
+		this.docCalls.push({ op, absRoot, filePath });
+		return true;
+	}
+
+	/** 打开文档 */
+	async openDocument(absRoot: string, filePath: string): Promise<boolean> {
+		return this.record('docOpen', absRoot, filePath);
+	}
+
+	/** 变更文档 */
+	async changeDocument(absRoot: string, filePath: string): Promise<boolean> {
+		return this.record('docChange', absRoot, filePath);
+	}
+
+	/** 关闭文档 */
+	async closeDocument(absRoot: string, filePath: string): Promise<boolean> {
+		return this.record('docClose', absRoot, filePath);
+	}
+
+	/** 取诊断 */
+	getDiagnostics(): unknown[] {
+		return this.diagnostics;
+	}
+
+	/** 执行查询 */
+	async query(input: LspQueryInput): Promise<unknown> {
+		this.queries.push(input);
+		return this.queryResult;
+	}
+}
+
+/** 以替身调用被测函数 */
+function run(payload: Record<string, unknown>, service: FakeService, absRoot = path.resolve('/ws')) {
+	return runGenericLspAction(payload, absRoot, service as unknown as LspLanguageService);
+}
+
+describe('runGenericLspAction 入参校验', () => {
+	it('缺 op 或 relPath 返回 invalid-lsp-payload', async () => {
+		const service = new FakeService();
+		await expect(run({ relPath: 'a.py' }, service)).resolves.toEqual({ ok: false, error: 'invalid-lsp-payload' });
+		await expect(run({ op: 'docOpen' }, service)).resolves.toEqual({ ok: false, error: 'invalid-lsp-payload' });
+	});
+
+	it('未知 op 返回 invalid-action', async () => {
+		const service = new FakeService();
+		await expect(run({ op: 'unknown', relPath: 'a.py' }, service)).resolves.toEqual({
+			ok: false,
+			error: 'invalid-action',
+		});
+	});
+
+	it('relPath 越界（../ 上跳）返回 path-outside-workspace 且不触碰服务', async () => {
+		const service = new FakeService();
+		await expect(run({ op: 'docOpen', relPath: '../escape.py', text: 'x' }, service)).resolves.toEqual({
+			ok: false,
+			error: 'path-outside-workspace',
+		});
+		await expect(run({ op: 'docOpen', relPath: 'sub/../../escape.py', text: 'x' }, service)).resolves.toEqual({
+			ok: false,
+			error: 'path-outside-workspace',
+		});
+		expect(service.docCalls).toHaveLength(0);
+		expect(service.queries).toHaveLength(0);
+	});
+
+	it('relPath 为绝对路径时拒绝', async () => {
+		const service = new FakeService();
+		await expect(run({ op: 'diagnostics', relPath: path.resolve('/etc/passwd') }, service)).resolves.toEqual({
+			ok: false,
+			error: 'path-outside-workspace',
+		});
+		expect(service.docCalls).toHaveLength(0);
+	});
+});
+
+describe('runGenericLspAction 文档同步', () => {
+	it('relPath 统一 POSIX 并去前导斜杠后拼绝对路径', async () => {
+		const service = new FakeService();
+		const absRoot = path.resolve('/ws');
+		const resp = await run({ op: 'docOpen', relPath: '\\src\\a.py', text: 'x' }, service, absRoot);
+		expect(resp).toEqual({ ok: true, handled: true });
+		expect(service.docCalls).toEqual([{ op: 'docOpen', absRoot, filePath: path.join(absRoot, 'src/a.py') }]);
+	});
+
+	it('docChange / docClose 分派到对应服务方法', async () => {
+		const service = new FakeService();
+		await run({ op: 'docChange', relPath: 'a.py', text: 'x' }, service);
+		await run({ op: 'docClose', relPath: 'a.py' }, service);
+		expect(service.docCalls.map((c) => c.op)).toEqual(['docChange', 'docClose']);
+	});
+});
+
+describe('runGenericLspAction 查询换算', () => {
+	it('completion 返回换算后的补全项，数组形态视为完整结果', async () => {
+		const service = new FakeService();
+		service.queryResult = [{ label: 'print', kind: 3 }];
+		const resp = await run({ op: 'completion', relPath: 'a.py', line: 2, character: 3 }, service);
+		expect(resp.items).toEqual([{ label: 'print', kind: 3 }]);
+		expect(resp.isIncomplete).toBe(false);
+		expect(service.queries[0]).toMatchObject({ kind: 'completion', line: 2, character: 3 });
+	});
+
+	it('completion 透传 isIncomplete（服务器单次只回一个窗口时须让 Monaco 继续请求）', async () => {
+		const service = new FakeService();
+		service.queryResult = { isIncomplete: true, items: [{ label: 'charAt(int arg0) : char' }] };
+		const resp = await run({ op: 'completion', relPath: 'Main.java', line: 9, character: 10 }, service);
+		expect(resp.items).toEqual([{ label: 'charAt(int arg0) : char' }]);
+		expect(resp.isIncomplete).toBe(true);
+	});
+
+	it('hover 返回 Markdown 文本', async () => {
+		const service = new FakeService();
+		service.queryResult = { contents: { kind: 'markdown', value: 'hi' } };
+		const resp = await run({ op: 'hover', relPath: 'a.py' }, service);
+		expect(resp.contents).toBe('hi');
+	});
+
+	it('definition 返回位置集合（区间 1 起始）', async () => {
+		const service = new FakeService();
+		service.queryResult = [
+			{ uri: 'file:///a.py', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 2 } } },
+		];
+		const resp = await run({ op: 'definition', relPath: 'a.py' }, service);
+		expect(resp.locations).toEqual([
+			{ uri: 'file:///a.py', range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 3 } },
+		]);
+	});
+
+	it('formatting 返回文本编辑集合', async () => {
+		const service = new FakeService();
+		service.queryResult = [
+			{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, newText: 'x' },
+		];
+		const resp = await run({ op: 'formatting', relPath: 'a.py' }, service);
+		expect(resp.edits).toEqual([
+			{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 }, newText: 'x' },
+		]);
+	});
+
+	it('非法行号列号回落为 1', async () => {
+		const service = new FakeService();
+		await run({ op: 'hover', relPath: 'a.py', line: 0, character: 'abc' }, service);
+		expect(service.queries[0]).toMatchObject({ line: 1, character: 1 });
+	});
+});
+
+describe('runGenericLspAction 诊断', () => {
+	it('返回换算后的诊断（位置 1 起始、级别归一）', async () => {
+		const service = new FakeService();
+		service.diagnostics = [
+			{
+				message: 'm',
+				severity: 2,
+				range: { start: { line: 2, character: 1 }, end: { line: 2, character: 4 } },
+			},
+		];
+		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
+		expect(resp.diagnostics).toEqual([
+			{ line: 3, character: 2, endLine: 3, endCharacter: 5, message: 'm', severity: 'warning' },
+		]);
+	});
+
+	it('无诊断时返回空数组', async () => {
+		const service = new FakeService();
+		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
+		expect(resp).toEqual({ ok: true, diagnostics: [] });
+	});
+});

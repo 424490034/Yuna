@@ -70,6 +70,20 @@ export interface YunaShellAPI {
   subscribeWorkspaceFsChanged?(
     callback: (payload: { rootKey?: string }) => void,
   ): () => void;
+  /** LSP 诊断推送（语言服务器 publishDiagnostics 实时广播；uri 为 file 协议，诊断 1 起始坐标） */
+  subscribeLspDiagnostics?(
+    callback: (payload: {
+      uri?: string;
+      diagnostics?: Array<{
+        line?: number;
+        character?: number;
+        endLine?: number;
+        endCharacter?: number;
+        message?: string;
+        severity?: string;
+      }>;
+    }) => void,
+  ): () => void;
   /** Git 命令开始/结束推送（SCM 进度条与 Git 日志实时流数据源） */
   subscribeGitCommand?(callback: (payload: GitCommandEventPayload) => void): () => void;
   /** 插件运行时状态变更通知 */

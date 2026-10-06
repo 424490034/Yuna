@@ -13,6 +13,7 @@ import type { ScopedLspServerConfig } from './pluginLspTypes';
 import { getBuiltinTypescriptScopedServers } from './bundledTypescriptLsp';
 import { discoverPluginSubdirs, loadScopedServersForPluginDir, scopedServersFromSettingsLsp, type LegacySettingsLspServer } from './loadPluginLspConfig';
 import { getUserPluginsRoot } from './PluginManagerService';
+import { mergeDownloadedLspServers } from '../lsp/installedLspServers';
 
 /** 合并入参（对象入参规范） */
 export interface GetAllLspServersOptions {
@@ -52,13 +53,15 @@ export async function getAllLspServers(opts: GetAllLspServersOptions): Promise<R
 }
 
 /**
- * 生效 LSP 汇总（electron 运行时入口：应用根 + 用户插件根自动解析）
+ * 生效 LSP 汇总（electron 运行时入口：应用根 + 用户插件根自动解析，并叠加已安装并启用的下载型服务器）
  * @param workspaceRoot 工作区根（null 表示无工作区）
  */
 export async function getEffectiveLspServers(workspaceRoot: string | null): Promise<Record<string, ScopedLspServerConfig>> {
-  return getAllLspServers({
+  const base = await getAllLspServers({
     workspaceRoot: workspaceRoot ?? '',
     appPath: app.getAppPath(),
     userPluginsRoot: getUserPluginsRoot(),
   });
+  // info 下载型来源以 `downloaded:` 前缀汇入；状态不可读时不影响插件来源
+  return mergeDownloadedLspServers(base);
 }

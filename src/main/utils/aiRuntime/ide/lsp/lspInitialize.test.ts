@@ -1,0 +1,47 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildInitializeParams, LSP_CLIENT_CAPABILITIES } from './lspInitialize';
+
+describe('buildInitializeParams', () => {
+	it('有工作区时 rootPath 为原路径、rootUri 为 file 协议地址', () => {
+		const root = path.resolve('/proj/demo');
+		const params = buildInitializeParams({ workspaceRoot: root });
+		expect(params.rootPath).toBe(root);
+		expect(params.rootUri).toBe(pathToFileURL(root).toString());
+		expect(params.rootUri?.startsWith('file://')).toBe(true);
+	});
+
+	it('无工作区（空串或空白）时 rootPath 与 rootUri 均为 null，且不下发 workspaceFolders', () => {
+		for (const root of ['', '   ']) {
+			const params = buildInitializeParams({ workspaceRoot: root });
+			expect(params.rootPath).toBeNull();
+			expect(params.rootUri).toBeNull();
+			expect(params.workspaceFolders).toBeUndefined();
+		}
+	});
+
+	it('processId 缺省取当前进程，可显式覆盖', () => {
+		expect(buildInitializeParams({ workspaceRoot: '' }).processId).toBe(process.pid);
+		expect(buildInitializeParams({ workspaceRoot: '', processId: 4321 }).processId).toBe(4321);
+	});
+
+	it('clientInfo 携带客户端标识，便于服务端兼容分支', () => {
+		expect(buildInitializeParams({ workspaceRoot: '' }).clientInfo?.name).toBe('yuna-ide');
+	});
+});
+
+describe('LSP_CLIENT_CAPABILITIES', () => {
+	it('声明本 IDE 已实现的核心编辑能力', () => {
+		const textDocument = LSP_CLIENT_CAPABILITIES.textDocument;
+		expect(textDocument?.hover?.contentFormat).toEqual(['markdown', 'plaintext']);
+		expect(textDocument?.definition?.linkSupport).toBe(true);
+		expect(textDocument?.completion?.completionItem?.documentationFormat).toEqual(['markdown', 'plaintext']);
+		expect(textDocument?.references?.dynamicRegistration).toBe(false);
+		expect(textDocument?.formatting?.dynamicRegistration).toBe(false);
+	});
+
+	it('不声明未实现的工作区配置能力（统一以空值应答）', () => {
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.configuration).toBe(false);
+		expect(LSP_CLIENT_CAPABILITIES.workspace?.workspaceFolders).toBe(false);
+	});
+});
