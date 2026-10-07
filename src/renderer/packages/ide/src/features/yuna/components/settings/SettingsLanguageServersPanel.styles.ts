@@ -1,10 +1,13 @@
 /**
- * SettingsLanguageServersPanel 样式（styled-components；颜色/字号/字重一律取设计令牌）。
+ * SettingsLanguageServersPanel 样式（styled-components）。
+ *
+ * 设计约束（决策 9）：环境探测结果只用于「是否主动提示下载」，
+ * 绝不据此置灰 / 禁用 / 隐藏任何条目；无环境信号的语言同样可下载并完整使用。
+ *
+ * 颜色/圆角一律取 Yuna 主题 CSS 变量（--void-*，随 data-color-scheme 深浅色与用户自定义主题切换），
+ * 与设置页其他面板保持同一令牌口径。
  */
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
-import { FontSize } from '../../../../styles/FontSize';
-import { FontWeight } from '../../../../styles/FontWeight';
 
 /** 面板容器 */
 export const Panel = styled.div`
@@ -17,8 +20,8 @@ export const Panel = styled.div`
 /** 顶部说明 */
 export const Lead = styled.p`
 	margin: 0;
-	color: ${Color.TextSecondary};
-	font-size: ${FontSize.Small};
+	color: var(--void-fg-2);
+	font-size: 13px;
 	line-height: 1.6;
 `;
 
@@ -28,20 +31,20 @@ export const SwitchRow = styled.label`
 	align-items: center;
 	gap: 10px;
 	padding: 12px 14px;
-	border: 1px solid ${Color.BorderColor};
+	border: 1px solid var(--void-border-soft);
 	border-radius: 10px;
-	background: ${Color.CardBg};
-	color: ${Color.TextPrimary};
-	font-size: ${FontSize.Medium};
-	font-weight: ${FontWeight.Medium};
+	background: var(--void-bg-1);
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 500;
 	cursor: pointer;
 `;
 
 /** 开关补充说明 */
 export const SwitchHint = styled.span`
-	color: ${Color.TextDesc};
-	font-size: ${FontSize.XSmall};
-	font-weight: ${FontWeight.Regular};
+	color: var(--void-fg-3);
+	font-size: 11px;
+	font-weight: 400;
 `;
 
 /** 单条服务器卡片 */
@@ -49,10 +52,10 @@ export const Card = styled.div`
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	padding: 14px;
-	border: 1px solid ${Color.BorderColor};
-	border-radius: 10px;
-	background: ${Color.Background};
+	padding: 14px 16px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg, 12px);
+	background: var(--void-bg-1);
 `;
 
 /** 卡片头（名称 + 元信息） */
@@ -65,33 +68,33 @@ export const CardHead = styled.div`
 
 /** 名称 */
 export const Title = styled.div`
-	color: ${Color.TextPrimary};
-	font-size: ${FontSize.Medium};
-	font-weight: ${FontWeight.SemiBold};
+	color: var(--void-fg-0);
+	font-size: 14px;
+	font-weight: 600;
 `;
 
 /** 元信息 */
 export const Meta = styled.div`
-	color: ${Color.TextDesc};
-	font-size: ${FontSize.XSmall};
+	color: var(--void-fg-3);
+	font-size: 11px;
 `;
 
 /** 建议提示（有环境信号时） */
 export const Recommended = styled.div`
-	color: ${Color.Primary};
-	font-size: ${FontSize.XSmall};
+	color: var(--void-ring);
+	font-size: 11px;
 `;
 
 /** 次级说明 */
 export const Muted = styled.div`
-	color: ${Color.TextSecondary};
-	font-size: ${FontSize.XSmall};
+	color: var(--void-fg-2);
+	font-size: 11px;
 `;
 
 /** 错误文本 */
 export const ErrorText = styled.div`
-	color: ${Color.Error};
-	font-size: ${FontSize.XSmall};
+	color: var(--void-status-error);
+	font-size: 11px;
 `;
 
 /** 操作行 */
@@ -102,19 +105,50 @@ export const Actions = styled.div`
 	flex-wrap: wrap;
 `;
 
-/** 操作按钮 */
+/** 操作按钮：默认次级样式，primary 为强调实心底，danger 为危险描边样式 */
 export const Button = styled.button<{ $variant?: 'primary' | 'ghost' | 'danger' }>`
+	font-size: 12px;
+	font-weight: 500;
 	padding: 6px 12px;
 	border-radius: 8px;
-	font-size: ${FontSize.Small};
+	font-family: inherit;
 	cursor: pointer;
-	border: 1px solid ${(p) => (p.$variant === 'primary' ? Color.Primary : Color.BorderColor)};
-	background: ${(p) => (p.$variant === 'primary' ? Color.Primary : Color.Background)};
-	color: ${(p) =>
-		p.$variant === 'primary' ? Color.TextOnPrimary : p.$variant === 'danger' ? Color.Error : Color.TextPrimary};
+	border: 1px solid var(--void-border);
+	background: var(--void-bg-2);
+	color: var(--void-fg-1);
+	&:hover:not(:disabled) {
+		background: var(--void-bg-3);
+		color: var(--void-fg-0);
+	}
+	/* info 主操作按钮：跟随主题强调色（--void-ring 为强调色实际值变量） */
+	${(p) =>
+		p.$variant === 'primary'
+			? `
+		border-color: color-mix(in srgb, var(--void-ring) 72%, black 28%);
+		background: var(--void-ring);
+		color: #ffffff;
+		&:hover:not(:disabled) {
+			background: color-mix(in srgb, var(--void-ring) 88%, white 12%);
+			color: #ffffff;
+		}
+	`
+			: ''}
+	/* info 危险操作按钮：跟随主题错误语义色 */
+	${(p) =>
+		p.$variant === 'danger'
+			? `
+		border-color: color-mix(in srgb, var(--void-status-error) 45%, transparent);
+		background: transparent;
+		color: var(--void-status-error);
+		&:hover:not(:disabled) {
+			background: var(--void-status-error-soft, color-mix(in srgb, var(--void-status-error) 12%, transparent));
+			color: var(--void-status-error);
+		}
+	`
+			: ''}
 	&:disabled {
-		opacity: 0.55;
-		cursor: default;
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 `;
 
@@ -122,7 +156,7 @@ export const Button = styled.button<{ $variant?: 'primary' | 'ghost' | 'danger' 
 export const ProgressTrack = styled.div`
 	height: 4px;
 	border-radius: 999px;
-	background: ${Color.BorderColor};
+	background: var(--void-bg-3);
 	overflow: hidden;
 `;
 
@@ -130,7 +164,7 @@ export const ProgressTrack = styled.div`
 export const ProgressFill = styled.div<{ $percent: number }>`
 	height: 100%;
 	width: ${(p) => `${Math.max(0, Math.min(100, p.$percent))}%`};
-	background: ${Color.Primary};
+	background: var(--void-ring);
 	transition: width 0.2s ease;
 `;
 
@@ -141,8 +175,8 @@ export const ConfirmBar = styled.div`
 	justify-content: space-between;
 	gap: 12px;
 	padding: 10px 12px;
-	border: 1px solid ${Color.Warning};
+	border: 1px solid color-mix(in srgb, var(--void-status-warning) 55%, transparent);
 	border-radius: 8px;
-	color: ${Color.TextPrimary};
-	font-size: ${FontSize.Small};
+	color: var(--void-fg-0);
+	font-size: 12px;
 `;
