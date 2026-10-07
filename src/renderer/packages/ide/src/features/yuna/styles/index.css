@@ -7593,36 +7593,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   }
 }
 
-:root[data-color-scheme='light'] .ref-bottom-todo-head {
-  background: rgba(255, 255, 255, 0.86);
-  border-color: rgba(148, 163, 184, 0.32);
-  color: #334155;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-todo-head:hover {
-  background: rgba(241, 245, 249, 0.96);
-  color: #0f172a;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-todo-list-frame {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: rgba(148, 163, 184, 0.32);
-  box-shadow: 0 18px 36px -28px rgba(15, 23, 42, 0.18);
-}
-
-:root[data-color-scheme='light'] .ref-bottom-todo-item {
-  color: #334155;
-  border-top-color: rgba(148, 163, 184, 0.22);
-}
-
-:root[data-color-scheme='light'] .ref-bottom-todo-item.is-active {
-  color: #0f172a;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-todo-item.is-done {
-  color: #94a3b8;
-}
-
 /* ===== 附着在 ChatComposer 上方的「待发送队列」浮动面板 (AgentBottomQueuePanel) ===== */
 /**
  * 与 ref-bottom-todo-* 保持同一套动画/布局语言：短位移 + 微 blur 显形，
@@ -8017,65 +7987,6 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-/* ===== 浅色主题覆盖：与 ref-bottom-todo-* 同款浅色处理，保证两个底部面板在浅色下观感一致 ===== */
-:root[data-color-scheme='light'] .ref-bottom-queue-head {
-  background: rgba(255, 255, 255, 0.86);
-  border-color: rgba(148, 163, 184, 0.32);
-  color: #334155;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-head:hover {
-  background: rgba(241, 245, 249, 0.96);
-  border-color: rgba(148, 163, 184, 0.42);
-  color: #0f172a;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-head-pause {
-  border-left-color: rgba(148, 163, 184, 0.28);
-  color: #64748b;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-head-pause:hover:not(:disabled) {
-  background: rgba(241, 245, 249, 0.92);
-  color: #0f172a;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-head-paused {
-  border-color: rgba(148, 163, 184, 0.32);
-  background: rgba(241, 245, 249, 0.92);
-  color: #475569;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-list-frame {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(148, 163, 184, 0.32);
-  box-shadow: 0 18px 36px -28px rgba(15, 23, 42, 0.18);
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-item {
-  color: #334155;
-  border-top-color: rgba(148, 163, 184, 0.22);
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-item.is-dispatching {
-  color: #94a3b8;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-item.is-dragging {
-  background: rgba(241, 245, 249, 0.72);
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-chip {
-  border-color: rgba(148, 163, 184, 0.3);
-  background: rgba(241, 245, 249, 0.92);
-  color: #475569;
-}
-
-:root[data-color-scheme='light'] .ref-bottom-queue-action:hover:not(:disabled) {
-  background: rgba(241, 245, 249, 0.92);
-  color: #0f172a;
 }
 
 .ref-capsule {
