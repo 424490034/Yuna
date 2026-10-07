@@ -285,7 +285,7 @@ function segmentTextWithFenceSupport(text: string): AssistantSegment[] {
 /** 与主进程写入一致：避免 tool 输出里含字面量 `</tool_result>` 时提前截断。 */
 const TOOL_RESULT_CLOSE_ESC = '</tool\u200c_result>';
 
-const WRITE_TOOLS = new Set(['Edit', 'str_replace', 'Write', 'write_to_file']);
+const WRITE_TOOLS = new Set(['Edit', 'str_replace', 'Write', 'write_to_file', 'write_file', 'edit_file', 'str_replace_editor']);
 
 const TOOL_CALL_OPEN = '<tool_call tool="';
 const PLAN_OPEN_1 = '<plan>';
@@ -919,12 +919,56 @@ function parseCommandResultLines(result: string): ActivityResultLine[] {
 	return result.split('\n').map((line) => ({ text: line }));
 }
 
+/**
+ * 工具名规范化：把模型实际下发的工具名映射到 summarizeToolActivity 既有 case 能识别的规范名。
+ *
+ * 背景：分段器早期按「首字母大写的 Claude 风格工具名 + 少量小写别名」建 case，
+ * 但生产会话里模型会下发小写或带命名空间前缀的名字（grep / web__search / web__fetch / run_command 等），
+ * 全部落入 default 分支只渲染裸工具名，过程区出现无语义的活动行。
+ * 规范化只改「显示归类」，原始名字仍保留在 default 兜底与工具卡片中。
+ */
+function canonicalToolName(name: string): string {
+	switch (name) {
+		case 'grep':
+		case 'search_files':
+			return 'Grep';
+		case 'glob':
+			return 'Glob';
+		case 'web__search':
+		case 'web_search':
+		case 'websearch':
+			return 'WebSearch';
+		case 'web__fetch':
+		case 'web_fetch':
+			return 'Fetch';
+		case 'run_command':
+		case 'execute_command':
+		case 'bash':
+			return 'Bash';
+		case 'read_file':
+		case 'read':
+			return 'Read';
+		case 'write_file':
+		case 'write':
+			return 'Write';
+		case 'edit_file':
+		case 'str_replace_editor':
+			return 'Edit';
+		case 'list_dir':
+		case 'list_files':
+			return 'list_dir';
+		default:
+			return name;
+	}
+}
+
 function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment {
 	const inProgress = mk.result === undefined;
 	const failed = mk.success === false;
 	const detail = failed ? compactActivityDetail(mk.result, t) : undefined;
-	const summary = !inProgress && !failed ? extractResultSummary(mk.name, mk.result, t) : undefined;
-	
+	const canonicalName = canonicalToolName(mk.name);
+	const summary = !inProgress && !failed ? extractResultSummary(canonicalName, mk.result, t) : undefined;
+
 	const getPath = (argName = 'path') => {
 		if (mk.args[argName]) return String(mk.args[argName]);
 		if (mk.isStreaming && mk.rawJson) return tailAfterKey(mk.rawJson, argName) ?? '';
@@ -935,7 +979,7 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 		return filePathFromToolArgs(mk.args, mk.isStreaming ? mk.rawJson : undefined);
 	};
 
-	switch (mk.name) {
+	switch (canonicalName) {
 		case 'Read':
 		case 'read_file': {
 			const p = filePathFromArgs();
@@ -1251,7 +1295,7 @@ function clipPreviewText(text: string, maxChars = 8000): string | undefined {
 }
 
 function buildStreamingFileEditSegment(mk: ParsedMarker): FileEditSegment | null {
-	if (!mk.rawJson || !WRITE_TOOLS.has(mk.name)) {
+	if (!mk.rawJson || !WRITE_TOOLS.has(canonicalToolName(mk.name))) {
 		return null;
 	}
 
@@ -1302,7 +1346,7 @@ export function buildStreamingToolSegments(
 		rawJson: preview.partialJson,
 	};
 	const activity = summarizeToolActivity(mk, t);
-	if (!WRITE_TOOLS.has(preview.name)) {
+	if (!WRITE_TOOLS.has(canonicalToolName(preview.name))) {
 		return [activity];
 	}
 	const edit = buildStreamingFileEditSegment(mk);
@@ -1434,13 +1478,15 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 			markerHasSubstantiveTail(content, mk)
 				? { ...mk, result: '', success: true as const }
 				: mk;
+		// 显示归类用规范化名：小写/带命名空间的工具名与既有 case / WRITE_TOOLS 保持一致
+		const canonicalName = canonicalToolName(mk.name);
 		const activity = summarizeToolActivity(normalizedMk, t);
 
-		if (WRITE_TOOLS.has(mk.name)) {
+		if (WRITE_TOOLS.has(canonicalName)) {
 			if (normalizedMk.success) {
 				segments.push(activity);
 				const filePath = filePathFromToolArgs(mk.args, mk.rawJson);
-				if (mk.name === 'str_replace' || mk.name === 'Edit') {
+				if (canonicalName === 'Edit') {
 					const oldStr = firstStringArg(mk.args, OLD_STRING_ARG_KEYS);
 					const newStr = firstStringArg(mk.args, NEW_STRING_ARG_KEYS);
 					const lineMatch =

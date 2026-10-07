@@ -6153,6 +6153,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-height: 0;
 }
 
+/* 壳体是固定高 flex column 滚动容器：子项默认 flex-shrink:1，
+   任何自带 overflow:hidden 的块级内容（工具卡片/代码卡/结果卡等）都会被压缩成
+   1~2px 细条，在过程区呈现为「横线」。统一禁止子项收缩，超出高度交给壳体滚动。 */
+.ref-preflight-shell-body > * {
+  flex-shrink: 0;
+}
+
 .ref-preflight-shell-collapse > .ref-preflight-shell-body {
   border-top: none;
   /* 水平 padding 设为 0 让 body 内容与父 .ref-md-root--agent-chat 左右边缘贴合。
