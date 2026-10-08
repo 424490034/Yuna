@@ -182,10 +182,13 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 			await mountExtensionStatusBar(container);
 			// info 主题重放：宿主 initialize 早于应用 monacoSetup（defineTheme），
 			// info 状态栏部件以官方默认主题 applyStyles 后无人触发刷新 → 残留注册表默认紫 #68217A；
-			// info 此处把应用出厂主题重放一次（revertTheme 兜底），setTheme 事件驱动部件重涂
+			// info 官方 setTheme 对未注册主题名会静默回落 vs 亮色，直 setTheme('void-dark') 必被回落
+			// info （monacoSetup 随 App 依赖图加载，晚于本引导）→ 状态栏内联紫条滞留。
+			// info 故经 monacoSetup 的重放函数执行「先 defineTheme 后 setTheme」：
+			// info 重放按窗口当前亮暗态选主题，且 setTheme 的主题名保证已定义
 			try {
-				const { editor } = await import('monaco-editor');
-				editor.setTheme('void-dark');
+				const { replayEditorTheme } = await import('../utils/monacoSetup');
+				replayEditorTheme();
 			} catch (error) {
 				console.warn('[ext-host] 主题重放失败（状态栏可能保持默认色）:', error);
 			}

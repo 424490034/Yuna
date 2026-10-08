@@ -3011,6 +3011,13 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	z-index: 5;
 }
 
+/* info 空状态栏隐藏：无任何条目时不渲染 22px 空色条（当前装态零条目，空色条视觉突兀）；
+   :has() 由 Chromium 在条目 DOM 增删时自动重求值——未来扩展贡献状态栏条目后无需改代码即自动恢复显示 */
+#yuna-ext-workbench.yuna-ext-workbench.is-docked:not(:has(.statusbar-item)),
+#yuna-ext-workbench.monaco-workbench.is-docked:not(:has(.statusbar-item)) {
+	display: none;
+}
+
 /* ---- 扩展面板（活动栏「扩展」视图；结构与 VS Code Extensions view 对应） ---- */
 
 /* 面板根：与 .ref-editor-sidebar-pane 同为纵向 flex 容器，并作为 .vsix 拖放投放区 */

@@ -182,6 +182,14 @@ const VOID_LIGHT_COLORS: Record<string, string> = {
 	'editorBracketHighlight.foreground4': '#3d62c4',
 	'editorBracketHighlight.foreground5': '#c2410c',
 	'editorBracketHighlight.foreground6': '#2b6fd9',
+	// info 状态栏色板（亮色档）：官方注册表 statusBar.noFolderBackground 默认紫 #68217A，
+	// info 不覆盖时亮色主题下状态栏会内联残留紫色——用 void-light 底色与前景派生保持一致
+	'statusBar.background': '#f7fafc',
+	'statusBar.noFolderBackground': '#f7fafc',
+	'statusBar.foreground': '#5a6b7a',
+	'statusBar.border': '#dde5ec',
+	'statusBar.debuggingBackground': '#e8a848',
+	'statusBar.debuggingForeground': '#3a2a05',
 };
 
 /** 解析 6 位 hex 颜色为 RGB 分量（非法输入返回 null） */

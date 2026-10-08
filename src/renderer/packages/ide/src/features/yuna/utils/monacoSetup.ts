@@ -104,6 +104,23 @@ monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
 monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
 
 /**
+ * 重放出厂主题：按 DOM 当前亮暗态重注册并切换出厂 void 主题（扩展宿主引导期调用）。
+ *
+ * 扩展宿主 initialize 早于本模块求值，官方状态栏部件创建时的当前主题是回落后的 vs，
+ * 会把注册表默认紫（statusBar.noFolderBackground = #68217A）内联写在部件容器上；
+ * 且官方 setTheme 对未注册主题名静默回落，故这里「先 defineTheme 再 setTheme」，
+ * 保证 setTheme 的主题名必然已定义，事件驱动部件按 void 主题重涂。
+ * monacoSetup 本模块被 App 依赖图静态导入，重复调用幂等（重复 define 同名主题无害）。
+ */
+export function replayEditorTheme(): void {
+	// info DOM 亮暗态由入口脚本在引导前写入（data-color-scheme），此处直接读取
+	const scheme = document.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
+	monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
+	monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
+	monaco.editor.setTheme(scheme === 'light' ? 'void-light' : 'void-dark');
+}
+
+/**
  * 按外观设置解析并注册编辑器主题，返回可直接传给 Editor theme prop 的主题名。
  * 内置默认外观返回出厂 void 主题名；自定义外观派生注册专用主题（同配置幂等复用）。
  * 颜色非法时回退出厂主题名。

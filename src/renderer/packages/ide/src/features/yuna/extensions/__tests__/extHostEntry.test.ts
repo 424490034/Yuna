@@ -87,6 +87,14 @@ jest.mock('@codingame/monaco-vscode-html-default-extension', () => ({ whenReady:
 jest.mock('@codingame/monaco-vscode-javascript-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-typescript-basics-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('vscode/localExtensionHost', () => ({}));
+// info 主题重放经 monacoSetup 的重放函数（其内部依赖 monaco 包，jest 无法解析 monaco-editor 故在边界 mock）：
+// info 记录调用次数——重放编排归属引导流程，主题注册与切换本身由 monacoSetup 的出厂语义保证
+const replayEditorThemeCalls: number[] = [];
+jest.mock('../../utils/monacoSetup', () => ({
+	replayEditorTheme: () => {
+		replayEditorThemeCalls.push(1);
+	},
+}));
 
 /** 构造可控依赖 */
 function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): {
@@ -118,6 +126,7 @@ beforeEach(() => {
 	registerFileUrlCalls.length = 0;
 	fileDisposeCalls.length = 0;
 	revokedHostUrls.length = 0;
+	replayEditorThemeCalls.length = 0;
 	registeredFilePaths.clear();
 	apiDisposeCount = 0;
 	registerFileUrlFailAt = -1;
@@ -320,6 +329,30 @@ describe('withBrowserEntryPoint（web 宿主的入口点字段）', () => {
 			main: 'out/extension.js',
 			browser: 'out/extension.js',
 		});
+	});
+});
+
+describe('主题重放（扩展状态栏部件的配色来源）', () => {
+	it('宿主引导时重放出厂主题（先 define 后 set 由 monacoSetup 保证），确保状态栏部件按 void 主题重涂', async () => {
+		await ensureExtHostInitialized();
+		expect(replayEditorThemeCalls).toEqual([1]);
+	});
+
+	it('重放失败不阻断宿主初始化（降级为状态栏保持默认色）', async () => {
+		// info 宿主包与重放函数都在边界 mock（真实 ESM 无法在 jest 加载）；
+		// info doMock 不提升，须在 resetModules 后重新 import 前注册
+		jest.doMock('@codingame/monaco-vscode-api', () => ({ initialize: async () => undefined }));
+		jest.doMock('../../utils/monacoSetup', () => ({
+			replayEditorTheme: () => {
+				throw new Error('boom');
+			},
+		}));
+		jest.resetModules();
+		const mod = await import('../extHostEntry');
+		mod.resetExtHostStateForTest();
+		await expect(mod.ensureExtHostInitialized()).resolves.toBe(true);
+		jest.dontMock('@codingame/monaco-vscode-api');
+		jest.dontMock('../../utils/monacoSetup');
 	});
 });
 
