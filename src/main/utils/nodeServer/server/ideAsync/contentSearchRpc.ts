@@ -287,7 +287,7 @@ function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 function resolveSearchRoots(yunaWinId: string, rootKeys?: string[]): Array<{ rootKey: string; absPath: string }> {
 	const snapshot = readWorkspaceSnapshotV2();
 	const entry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
-	// info 窗口条目存在时以其为准（含同根升级跟随），否则用全局快照
+	// info 窗口条目存在时以其为准（身份按条目派生），否则用全局快照
 	const folders = entry?.root ? buildFoldersForWindowEntry(snapshot, entry) : buildCurrentFolders(snapshot);
 	const all = folders.map((f) => ({ rootKey: f.rootKey, absPath: f.absPath }));
 	if (!rootKeys || rootKeys.length === 0) {

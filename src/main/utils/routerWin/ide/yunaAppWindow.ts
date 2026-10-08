@@ -11,7 +11,11 @@ import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey } from '../../../consts';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
-import { registerWindowRoot, unregisterWindowRoot } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
+import {
+  registerWindowRoot,
+  setWindowSurfaceResolver,
+  unregisterWindowRoot,
+} from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
@@ -275,11 +279,12 @@ const createYunaWindow = (opts: {
   };
   entriesByYunaId.set(yunaWinId, entry);
   win.once('closed', () => cleanupEntry(entry));
-  // info blank editor 布局窗口显式注册空根：工作区 RPC 按窗口解析（不回落全局，保持独立空态）；
+  // info editor 布局窗口一律登记窗口根（含未携带种子的空态）：工作区/会话 RPC 按窗口解析，
+  // info 不回落全局快照——否则 editor 的对话列表会跟随 agent 窗口的全局工作区漂移（点列表串会话）
   // info agent 布局窗口不注册（回落全局快照，新建窗口/复用窗口跟随全局项目的存量语义不变）
   // info seed 携带 projectPath 时创建即注册真根：打开目标决策立即感知持有关系，
   // 渲染层完成 workspace:openPath 前（生产冷启动数秒）重复点击命中聚焦而非重复建窗
-  if (opts.blank && opts.kind === 'layout' && opts.surface === 'editor') {
+  if (opts.kind === 'layout' && opts.surface === 'editor') {
     const seedProjectPath = opts.extraParams?.projectPath?.trim();
     registerWindowRoot(yunaWinId, seedProjectPath ? path.resolve(seedProjectPath) : null);
   }
@@ -514,6 +519,10 @@ export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
 /** 按 yunaWinId 查询窗口 surface（未知/宿主窗口返回 null） */
 export const getYunaWindowSurfaceById = (yunaWinId: string): YunaWindowSurface | null =>
   entriesByYunaId.get(yunaWinId)?.surface ?? null;
+
+// info 注入 surface 解析器（惰性引用，定义后注册）：工作区根注册表据此识别
+// info 「editor surface 但未登记窗口根」的存量脏窗口，按显式空根处理不回落全局快照
+setWindowSurfaceResolver((winId) => getYunaWindowSurfaceById(winId));
 
 /** IDE 打开参数推送通道（Dock 拖放与跨窗口打开文件共用；渲染层 subscribeIdeOpenParams 消费） */
 export const YUNA_IDE_OPEN_PARAMS_CHANNEL = IpcMainKey.IdeWindowOpenParams;
