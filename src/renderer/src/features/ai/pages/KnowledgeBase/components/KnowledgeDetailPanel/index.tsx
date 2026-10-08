@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Tag, Spin, Space, Progress } from 'antd';
+import { Button, Tag, Spin, Space, Progress, Alert } from 'antd';
 import {
   CloseOutlined,
   ReloadOutlined,
@@ -15,6 +15,7 @@ import {
   useAIKnowledgeOcr,
   useAIKnowledgeProgress,
   useAIKnowledgeRestore,
+  useAIKnowledgeHealth,
 } from '../../../../../../apis/ai/knowledge';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { FontSize } from '../../../../../../styles/FontSize';
@@ -55,7 +56,7 @@ export const KnowledgeDetailPanel = ({
   open,
   onClose,
 }: KnowledgeDetailPanelProps) => {
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
 
   const [{ data: detail, loading: detailLoading }, fetchDetail] =
     useAIKnowledgeDetail(baseId);
@@ -78,13 +79,20 @@ export const KnowledgeDetailPanel = ({
   const [ocrLoading, setOcrLoading] = useState(false);
   const [{ loading: ocrRequestLoading }, ocr] = useAIKnowledgeOcr();
 
+  // info 索引健康检查 / 一键修复
+  const [{ data: healthResponse, loading: healthLoading }, fetchHealth] =
+    useAIKnowledgeHealth();
+  const health = healthResponse?.health;
+  const [repairHealthLoading, setRepairHealthLoading] = useState(false);
+
   // info 打开面板时拉取数据和统计
   useEffect(() => {
     if (open && baseId) {
       fetchDetail({ data: { id: baseId } });
       fetchStats({ data: { baseId } });
+      fetchHealth({ data: { baseId } });
     }
-  }, [open, baseId, fetchDetail, fetchStats]);
+  }, [open, baseId, fetchDetail, fetchStats, fetchHealth]);
 
   // info 进度轮询：触发重新索引后开始轮询，完成后停止
   const [progressPolling, setProgressPolling] = useState(false);
@@ -98,11 +106,12 @@ export const KnowledgeDetailPanel = ({
   useEffect(() => {
     if (prevHasActive.current && !hasActive) {
       setProgressPolling(false);
-      // info 刷新统计
+      // info 刷新统计与索引健康状态
       fetchStats({ data: { baseId } });
+      fetchHealth({ data: { baseId } });
     }
     prevHasActive.current = hasActive;
-  }, [hasActive, baseId, fetchStats]);
+  }, [hasActive, baseId, fetchStats, fetchHealth]);
 
   // info 当前活跃进度（取第一个）
   const currentProgress = progressList.find(
@@ -139,6 +148,28 @@ export const KnowledgeDetailPanel = ({
       setOcrLoading(false);
     }
   }, [baseId, ocr, success, showError, fetchStats]);
+
+  // info 一键修复索引不一致：清理残留索引行并对问题知识项重新索引
+  const handleRepairHealth = useCallback(async () => {
+    setRepairHealthLoading(true);
+    try {
+      const res = await fetchHealth({ data: { baseId, repair: true } });
+      const repairedCount = res.data.repair?.reindexedItemIds.length ?? 0;
+      success(
+        repairedCount > 0
+          ? `已提交 ${repairedCount} 个知识项重新索引`
+          : '已清理索引残留数据',
+      );
+      fetchStats({ data: { baseId } });
+      if (repairedCount > 0) {
+        setProgressPolling(true);
+      }
+    } catch (_e) {
+      showError('索引修复失败');
+    } finally {
+      setRepairHealthLoading(false);
+    }
+  }, [baseId, fetchHealth, fetchStats, success, showError]);
 
   // info 嵌入模型变更需要重建知识库
   const handleRestoreBase = useCallback(
@@ -226,7 +257,7 @@ export const KnowledgeDetailPanel = ({
               <SectionTitle>RAG 配置</SectionTitle>
               <ConfigTags>
                 <Tag color="blue">
-                  分块: {detail.chunkSize} / 重叠: {detail.chunkOverlap}
+                  分块: {detail.chunkSize} tokens / 重叠: {detail.chunkOverlap}
                 </Tag>
                 <Tag color="purple">
                   搜索:{' '}
@@ -245,6 +276,43 @@ export const KnowledgeDetailPanel = ({
                   </Tag>
                 )}
               </ConfigTags>
+            </Section>
+
+            {/* info 索引健康：出现「有分块却召不回」的静默失效时给出告警与一键修复 */}
+            <Section>
+              <SectionTitle>
+                索引健康
+                {healthLoading && <Spin size="small" style={{ marginLeft: 8 }} />}
+              </SectionTitle>
+              {health &&
+                (health.healthy ? (
+                  <Alert
+                    type="success"
+                    showIcon
+                    message={`索引一致：共 ${health.unitCount} 个索引分块，未发现缺失项`}
+                  />
+                ) : (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message={`检测到 ${health.issues.length} 个知识项索引异常${
+                      health.orphanSearchTextCount > 0
+                        ? `，另有 ${health.orphanSearchTextCount} 条残留索引`
+                        : ''
+                    }`}
+                    description="这些问题不会报错，但对应内容检索时召不回，建议立即修复（将重新索引问题项并清理残留）。"
+                    action={
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={repairHealthLoading}
+                        onClick={handleRepairHealth}
+                      >
+                        一键修复
+                      </Button>
+                    }
+                  />
+                ))}
             </Section>
 
             {/* info 索引进度条 */}

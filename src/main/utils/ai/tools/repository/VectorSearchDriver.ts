@@ -3,6 +3,7 @@ import path from 'path';
 import { app } from 'electron';
 import { getLoadablePath } from '@aiany/sqlite-vec';
 import { aiLogger } from '../../../logger';
+import { KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE } from './knowledgeIndexTargetType';
 
 // info 向量搜索驱动接口
 export interface VectorSearchDriver {
@@ -77,7 +78,7 @@ export class SqliteVecDriver implements VectorSearchDriver {
       FROM embedding e
       JOIN search_text st ON st.embedding_text_hash = e.embedding_text_hash
       JOIN search_unit su ON su.unit_id = st.target_id
-      WHERE st.target_type = 'search_unit' AND st.kind = 'body'
+      WHERE st.target_type = '${KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE}' AND st.kind = 'body'
       ${materialId ? 'AND su.material_id = ?' : ''}
       AND dist IS NOT NULL
       ORDER BY dist
@@ -150,7 +151,7 @@ export class JsCosineDriver implements VectorSearchDriver {
       FROM embedding e
       JOIN search_text st ON st.embedding_text_hash = e.embedding_text_hash
       JOIN search_unit su ON su.unit_id = st.target_id
-      WHERE st.target_type = 'search_unit' AND st.kind = 'body'
+      WHERE st.target_type = '${KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE}' AND st.kind = 'body'
       ${materialId ? 'AND su.material_id = ?' : ''}
     `;
 

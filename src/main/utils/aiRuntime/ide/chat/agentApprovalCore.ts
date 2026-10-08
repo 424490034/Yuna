@@ -129,8 +129,13 @@ function ruleContentMatches(
     call.name === 'Write' ||
     call.name === 'Edit'
   ) {
+    // info 路径字段兼容：IDE 自建写类工具参数名为 relPath，与 file_path/path 变体一并识别
     const rel = String(
-      call.arguments.file_path ?? call.arguments.path ?? '',
+      call.arguments.file_path ??
+        call.arguments.path ??
+        call.arguments.relPath ??
+        call.arguments.rel_path ??
+        '',
     ).replace(/\\/g, '/');
     if (!rel) return false;
     if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {

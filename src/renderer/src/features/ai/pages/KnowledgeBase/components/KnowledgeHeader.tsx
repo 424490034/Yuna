@@ -26,7 +26,7 @@ export const KnowledgeHeader = ({
   } = useKnowledgeBaseStoreContext();
 
   const [, restoreKnowledge] = useAIKnowledgeRestore();
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
 
   // info 恢复弹窗状态
   const [restoreOpen, setRestoreOpen] = useState(false);
@@ -110,7 +110,6 @@ export const KnowledgeHeader = ({
         confirmLoading={restoreLoading}
         okText="恢复"
         cancelText="取消"
-        getContainer={() => document.getElementById('ai-content-wrapper')!}
       >
         <Select
           value={restoreSourceId}

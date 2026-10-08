@@ -29,7 +29,8 @@ const RetrievalSection = ({
   onSearchModeChange,
   onHybridAlphaChange,
 }: RetrievalSectionProps) => {
-  const usesRelevanceThreshold = rerankModelId !== null;
+  // info 相似度阈值只对向量搜索的余弦相似度有意义，混合/关键词模式的分数量纲不同
+  const usesRelevanceThreshold = searchMode === 'vector';
 
   return (
     <Section>
@@ -100,6 +101,13 @@ const RetrievalSection = ({
           </SliderRow>
         </FieldRow>
       )}
+
+      {!usesRelevanceThreshold && (
+        <Hint>
+          相似度阈值仅对「向量搜索」生效；当前模式由返回文档数控制召回
+          {rerankModelId ? '，并已有精排模型参与排序' : '，未配置精排模型'}
+        </Hint>
+      )}
     </Section>
   );
 };
@@ -139,6 +147,12 @@ const SliderRow = styled.div`
   gap: 8px;
   flex: 1;
   max-width: 300px;
+`;
+
+const Hint = styled.div`
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+  line-height: 1.5;
 `;
 
 const SliderValue = styled.span`

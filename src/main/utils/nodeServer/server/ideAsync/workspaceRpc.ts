@@ -58,6 +58,7 @@ import {
   buildFoldersForWindowEntry,
   resolveWorkspaceOpenTarget,
   resolveFileOpenTarget,
+  hasOtherWindowHoldingIdentity,
 } from './workspaceWindowRoots';
 import {
   MAIN_ROOT_KEY,
@@ -75,6 +76,7 @@ import {
   serializeUntitledFolders,
   serializeWorkspaceFoldersForSave,
   WORKSPACE_FILE_EXT,
+  type ParsedWorkspaceFile,
 } from './workspaceFileCore';
 import {
   DIR_LIST_MAX_ENTRIES,
@@ -439,6 +441,107 @@ function updateRoot(rootRaw: string): string {
   );
   writeSnapshot(snapshot);
   return root;
+}
+
+/** 由 file:/untitled: 身份键反推工作区文件路径（无前缀或非 .yuna-workspace 返回 null） */
+function workspaceFilePathOfIdentity(identity: string | null): string | null {
+  if (!identity) {
+    return null;
+  }
+  if (!identity.startsWith('file:') && !identity.startsWith('untitled:')) {
+    return null;
+  }
+  const p = identity.slice(identity.indexOf(':') + 1);
+  return p.toLowerCase().endsWith(WORKSPACE_FILE_EXT) ? p : null;
+}
+
+/**
+ * info 载体回写前置校验：读取并解析载体文件；仅在「主项目与当前根一致」且「文件参考列表与操作前
+ * info 快照记忆逐一相同（同集合同数量）」时返回解析产物，否则返回 null 放弃原地回写。
+ * info 放弃场景：用户手工增删 folder（文件与记忆分叉）、读取或解析失败、主项目不符。
+ */
+async function readRewritableCarrier(
+  carrierPath: string,
+  mainRoot: string,
+  expectedRefs: string[],
+): Promise<Extract<ParsedWorkspaceFile, { ok: true }> | null> {
+  try {
+    const raw = await fs.readFile(carrierPath, 'utf-8');
+    const parsed = parseWorkspaceFileContent(raw, carrierPath);
+    if (!parsed.ok || normRootKey(parsed.mainRoot) !== normRootKey(mainRoot)) {
+      return null;
+    }
+    const fileKeys = parsed.refPaths.map((p) => normRootKey(p)).sort();
+    const snapKeys = expectedRefs.map((p) => normRootKey(p)).sort();
+    const same =
+      fileKeys.length === snapKeys.length && fileKeys.every((k, i) => k === snapKeys[i]);
+    return same ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 定位当前挂载工作区的记忆载体文件：窗口以 .yuna-workspace 文件挂载时取窗口条目路径；
+ * 未注册窗口按当前身份反推（untitled 临时文件优先，其次已保存的 file 身份工作区文件）。
+ * 目录态（无文件载体）返回 null。
+ */
+function resolveWorkspaceCarrierPath(params: {
+  /** 窗口已注册时的挂载文件路径（目录态为 null） */
+  windowConfigPath: string | null | undefined;
+  /** 调用窗口是否已注册（注册即窗口级隔离语义） */
+  windowRegistered: boolean;
+  /** 全局 untitled 临时文件路径（未注册窗口使用） */
+  globalUntitledPath: string | null;
+  yunaWinId: string;
+}): string | null {
+  const { windowConfigPath, windowRegistered, globalUntitledPath, yunaWinId } = params;
+  if (windowRegistered) {
+    return windowConfigPath ?? null;
+  }
+  if (globalUntitledPath && isUntitledConfigPath(globalUntitledPath)) {
+    return globalUntitledPath;
+  }
+  return workspaceFilePathOfIdentity(readIdeIdentityForWindow(yunaWinId));
+}
+
+/**
+ * info 记忆载体回写：把操作后的参考项目列表写回载体文件，使文件内容与内存记忆保持一致；
+ * info 不回写则重开/冷启动按旧文件内容恢复，被移除的参考项目会复活。保留文件中已有的条目自定义名。
+ */
+async function rewriteWorkspaceCarrier(params: {
+  carrierPath: string;
+  parsed: Extract<ParsedWorkspaceFile, { ok: true }>;
+  mainRoot: string;
+  refPaths: string[];
+}): Promise<void> {
+  const { carrierPath, parsed, mainRoot, refPaths } = params;
+  // info 保名映射：按绝对路径归一后取文件中已有的自定义名（缺省回落目录名）
+  const nameByKey = new Map<string, string>();
+  if (parsed.mainName) {
+    nameByKey.set(normRootKey(parsed.mainRoot), parsed.mainName);
+  }
+  for (const entry of parsed.refEntries) {
+    if (entry.name) {
+      nameByKey.set(normRootKey(entry.absPath), entry.name);
+    }
+  }
+  await fs
+    .writeFile(
+      carrierPath,
+      // info untitled 临时文件保持绝对路径形态（与升级/创建链路一致）；已保存文件写相对路径形态
+      isUntitledConfigPath(carrierPath)
+        ? serializeUntitledFolders([mainRoot, ...refPaths])
+        : serializeWorkspaceFoldersForSave({
+            mainRoot,
+            refPaths,
+            targetDir: path.dirname(carrierPath),
+            nameOf: (abs) => nameByKey.get(normRootKey(abs)),
+          }),
+      'utf-8',
+    )
+    // info 回写失败不回滚内存态（列表已即时收敛）；文件为准，下次打开可能复活该项
+    .catch(() => undefined);
 }
 
 /** untitled 组合工作区临时目录（userData/workspaces） */
@@ -985,16 +1088,38 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (existing.some((p) => isNestedPath(abs, p))) {
         return { ok: false, error: 'nested-with-reference' };
       }
+      // info 操作前的载体文件（身份升级前解析）：添加成功后同步回写，保持文件与记忆一致；
+      // info 否则文件停留在旧列表，后续移除会因文件与记忆分叉而放弃回写，被移除项在重开时复活
+      const carrierConfigPath = mainPathRaw
+        ? null
+        : resolveWorkspaceCarrierPath({
+            windowConfigPath: winRootEntry?.configPath,
+            windowRegistered: Boolean(winRootEntry),
+            globalUntitledPath: snapshot.untitledConfigPath,
+            yunaWinId,
+          });
+      const carrierParsed = carrierConfigPath
+        ? await readRewritableCarrier(carrierConfigPath, baseMain, existing)
+        : null;
+      const refsAfterAdd = [...existing, abs];
       snapshot.refsByProject = {
         ...snapshot.refsByProject,
-        [currentKey]: [...existing, abs],
+        [currentKey]: refsAfterAdd,
       };
       // info 单向身份升级（仅作用于当前挂载工作区；mainPath 历史绑定不升级当前身份）：
       // folder 态绑定首个子项目 → 创建 untitled 临时工作区文件，身份随之切换；
       // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界）；
       // untitled 态再添加 → 同步重写临时文件内容（保持 refs 与文件一致，保存时不丢）
       // info untitled 升级为全局身份语义（agent/host 链路）；editor 窗口仅绑定参考记忆不做身份升级
-      if (!mainPathRaw && !snapshot.untitledConfigPath && !isEditorSurfaceWindow(yunaWinId)) {
+      // info 仅「纯目录态」升级：已保存工作区文件身份（file:）在原文件上继续维护记忆，不再另建
+      // info untitled 临时文件，否则身份漂移到临时文件后，移除只回写临时文件、原文件残留已删项而复活
+      const currentIsFolderIdentity = currentKey === folderIdentityOf(baseMain);
+      if (
+        currentIsFolderIdentity &&
+        !mainPathRaw &&
+        !snapshot.untitledConfigPath &&
+        !isEditorSurfaceWindow(yunaWinId)
+      ) {
         const dir = untitledWorkspacesDir();
         await fs.mkdir(dir, { recursive: true });
         const configPath = path.join(
@@ -1024,6 +1149,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           'utf-8',
         );
       }
+      // info 载体回写：把含新增项的记忆写回载体文件（保留文件中已有的条目自定义名）
+      if (carrierConfigPath && carrierParsed) {
+        await rewriteWorkspaceCarrier({
+          carrierPath: carrierConfigPath,
+          parsed: carrierParsed,
+          mainRoot: baseMain,
+          refPaths: refsAfterAdd,
+        });
+      }
       writeSnapshot(snapshot);
       return { ok: true, folder: buildFolder('reference', abs) };
     }
@@ -1040,8 +1174,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (key === MAIN_ROOT_KEY) {
         return { ok: false, error: 'cannot-remove-main' };
       }
-      const identity = readIdeWorkspaceIdentity();
-      const mainKey = identity ?? folderIdentityOf(root);
+      // info 身份键必须与 addReference / folders 组装同源：按调用窗口解析（editor 窗口独立项目下
+      // info 窗口身份 ≠ 全局身份，读全局身份会落到错误的 refs 键，导致「看得见却删不掉」报 not-referenced）
+      const mainKey = readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(root);
       const existing = readRefsForIdentity(snapshot, mainKey);
       const next = existing.filter((p) => normRootKey(p) !== key);
       if (next.length === existing.length) {
@@ -1050,6 +1185,25 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       snapshot.refsByProject = { ...snapshot.refsByProject, [mainKey]: next };
       // info 单向语义：移除全部子项目不降级身份（untitled 临时文件保留，可继续保存或继续编辑）
       writeSnapshot(snapshot);
+      // info 记忆载体回写：把收缩后的参考列表写回载体文件（.yuna-workspace），否则重开/冷启动
+      // info 按旧文件内容恢复，被移除项复活；文件与记忆分叉（用户手工编辑过）时放弃回写
+      const carrierConfigPath = resolveWorkspaceCarrierPath({
+        windowConfigPath: winRootEntry?.configPath,
+        windowRegistered: Boolean(winRootEntry),
+        globalUntitledPath: snapshot.untitledConfigPath,
+        yunaWinId,
+      });
+      const carrierParsed = carrierConfigPath
+        ? await readRewritableCarrier(carrierConfigPath, root, existing)
+        : null;
+      if (carrierConfigPath && carrierParsed) {
+        await rewriteWorkspaceCarrier({
+          carrierPath: carrierConfigPath,
+          parsed: carrierParsed,
+          mainRoot: root,
+          refPaths: next,
+        });
+      }
       return { ok: true };
     }
 
@@ -1093,11 +1247,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'no-workspace' };
       }
       const current = readSnapshot();
-      // info 参考记忆按当前身份键取（untitled 态）
-      const identityBefore = readIdeWorkspaceIdentity();
-      const refPaths = identityBefore
-        ? readRefsForIdentity(current, identityBefore)
-        : (current.refsByProject[normRootKey(root)] ?? []);
+      // info 参考记忆按调用窗口身份键取（窗口级隔离：editor 窗口挂载临时文件时用窗口身份，不读全局身份）
+      const identityBefore = readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(root);
+      const refPaths = readRefsForIdentity(current, identityBefore);
       const rawTarget = asString(argAt(args, 0)).trim();
       const targetPath = path.resolve(
         rawTarget || path.join(path.dirname(root), `${path.basename(root)}.yuna-workspace`),
@@ -1117,22 +1269,59 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       );
       // info 身份迁移：untitled:<tmp> → file:<target>；refs 记忆与 threads 会话一并搬移（保留用户数据）
       const identityAfter = workspaceFileIdentityOf(targetPath);
-      if (identityBefore && identityBefore !== identityAfter) {
-        const refs = current.refsByProject[identityBefore];
-        if (refs) {
-          delete current.refsByProject[identityBefore];
-          current.refsByProject[identityAfter] = refs;
+      // info 共享身份守卫：窗口身份与全局身份相同时（同根目录挂载跟随全局升级），全局槽属于 agent/host
+      // info 窗口，只复制到新身份，不得清空全局槽或级联迁移其会话；未注册窗口的全局保存路径不受此守卫影响
+      // info 共享槽判定：本窗口身份与全局身份重合（同根跟随升级），或该身份仍被其他窗口持有
+      // info（多窗口打开同一 .yuna-workspace 文件 / 同根目录）时只复制到新身份，不得清空共享槽
+      const sharedSlot =
+        Boolean(winRootEntry?.root) &&
+        (identityBefore === readIdeWorkspaceIdentity() ||
+          hasOtherWindowHoldingIdentity(identityBefore, yunaWinId, current));
+      if (identityBefore !== identityAfter) {
+        const refs = readRefsForIdentity(current, identityBefore);
+        if (refs.length > 0) {
+          if (!sharedSlot) {
+            delete current.refsByProject[identityBefore];
+          }
+          current.refsByProject = { ...current.refsByProject, [identityAfter]: refs };
         }
-        runIdentityMigrationSinks(identityBefore, identityAfter);
+        if (!sharedSlot) {
+          runIdentityMigrationSinks(identityBefore, identityAfter);
+        }
       }
-      // info 保存后 untitled 临时态清除，身份转为稳定文件路径；文件加入最近列表
-      current.untitledConfigPath = null;
-      current.identity = identityAfter;
+      // info 最近列表全局共享（保存出的工作区文件对其它窗口同样可复用）
       current.recents = [targetPath, ...current.recents.filter((p) => p !== targetPath)].slice(
         0,
         recentsLimit(),
       );
+      // info 窗口级隔离：已注册窗口只把自身挂载切到已保存文件（configPath 更新），不切换全局 root/identity/untitled 态
+      if (winRootEntry?.root) {
+        writeSnapshot(current);
+        const prevConfigPath = winRootEntry.configPath;
+        registerWindowRoot(yunaWinId, root, targetPath);
+        // info 旧 untitled 临时文件随保存作废：删除以免 userData/workspaces 累积孤儿文件
+        if (
+          prevConfigPath &&
+          isUntitledConfigPath(prevConfigPath) &&
+          normRootKey(prevConfigPath) !== normRootKey(targetPath)
+        ) {
+          await fs.rm(prevConfigPath, { force: true }).catch(() => undefined);
+        }
+        return { ok: true, configPath: targetPath };
+      }
+      // info 全局语义：保存后 untitled 临时态清除，身份转为稳定文件路径
+      const prevUntitledPath = current.untitledConfigPath;
+      current.untitledConfigPath = null;
+      current.identity = identityAfter;
       writeSnapshot(current);
+      // info 旧 untitled 临时文件随保存作废（与窗口分支对称）
+      if (
+        prevUntitledPath &&
+        isUntitledConfigPath(prevUntitledPath) &&
+        normRootKey(prevUntitledPath) !== normRootKey(targetPath)
+      ) {
+        await fs.rm(prevUntitledPath, { force: true }).catch(() => undefined);
+      }
       return { ok: true, configPath: targetPath };
     }
 
@@ -1159,6 +1348,40 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
 
     // info 丢弃 untitled 组合工作区（删临时文件 + 清快照标记；参考项目记忆保留由用户手动移除）
     case 'workspace:discardUntitled': {
+      // info 窗口级隔离：已注册窗口只丢弃自身挂载的临时文件并回落目录身份，不删全局临时文件、不动全局 untitled 态；
+      // info 已注册但无项目（空窗口）或非临时文件挂载视为无未保存组合工作区 → 无副作用成功
+      if (winRootEntry) {
+        const winConfigPath = winRootEntry.configPath;
+        if (!winRootEntry.root || !winConfigPath || !isUntitledConfigPath(winConfigPath)) {
+          return { ok: true };
+        }
+        await fs.rm(winConfigPath, { force: true }).catch(() => undefined);
+        // info 窗口身份回落（untitled:<tmp> → 目录身份）：refs 记忆随身份迁移，否则参考项目在窗口内失联
+        const winSnap = readSnapshot();
+        const fromIdentity = workspaceFileIdentityOf(winConfigPath);
+        registerWindowRoot(yunaWinId, winRootEntry.root, null);
+        const toIdentity =
+          readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(winRootEntry.root);
+        const winRefs = readRefsForIdentity(winSnap, fromIdentity);
+        if (winRefs.length > 0 && toIdentity !== fromIdentity) {
+          // info 目标身份槽可能已有记忆（同根窗口回落全局身份）：合并去重，不覆盖
+          const merged = [...readRefsForIdentity(winSnap, toIdentity)];
+          for (const p of winRefs) {
+            if (!merged.some((q) => normRootKey(q) === normRootKey(p))) {
+              merged.push(p);
+            }
+          }
+          delete winSnap.refsByProject[fromIdentity];
+          winSnap.refsByProject = { ...winSnap.refsByProject, [toIdentity]: merged };
+          // info 会话归属随身份回落；但同根窗口回落时目标即全局身份，迁移会把窗口临时工作区的
+          // info 会话并入全局线程列表（跨窗口泄漏），故仅非共享目标身份才迁移
+          if (toIdentity !== readIdeWorkspaceIdentity()) {
+            runIdentityMigrationSinks(fromIdentity, toIdentity);
+          }
+        }
+        writeSnapshot(winSnap);
+        return { ok: true };
+      }
       const current = readSnapshot();
       const tempPath = current.untitledConfigPath;
       if (tempPath) {

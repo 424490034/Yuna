@@ -85,6 +85,27 @@ describe('resolveToolPermissionFromRules', () => {
     };
     expect(resolveToolPermissionFromRules(call, writeRules)).toBe('allow');
   });
+
+  it('relPath argument (IDE builtin write tools) matches path rules', () => {
+    // info：IDE 自建写类工具路径参数名为 relPath，按路径配置的规则须同样命中
+    const writeRules = [
+      { behavior: 'allow', toolName: 'write_file', ruleContent: 'docs/**' },
+    ] as never[];
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'write_file', arguments: { relPath: 'docs/a.md' } },
+        writeRules,
+      ),
+    ).toBe('allow');
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'edit_file', arguments: { relPath: 'docs/sub/a.md' } },
+        [
+          { behavior: 'deny', toolName: 'edit_file', ruleContent: 'docs/sub/*' },
+        ] as never[],
+      ),
+    ).toBe('deny');
+  });
 });
 
 /** 规则工具名别名归一：渲染层旧名/通用名等价主进程实际工具名 */

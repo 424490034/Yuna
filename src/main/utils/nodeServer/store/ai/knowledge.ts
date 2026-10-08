@@ -11,13 +11,18 @@ import type {
   ChunkStrategy,
 } from '../../types/ai/knowledgeType';
 import type { ILifecycle } from '../../../../../shared/types/lifecycle';
+import { aiLogger } from '../../../logger';
+
+// info 早期的相似度阈值默认值：与余弦相似度量纲不符，会把相关结果一并误杀
+const LEGACY_DEFAULT_THRESHOLD = 0.5;
 
 // info 知识库新建时的 RAG 默认值
+// info threshold 为 0 表示不做阈值过滤（仅向量模式按相似度过滤，见 KnowledgeSearchService）
 const RAG_DEFAULTS = {
   chunkSize: 1024,
   chunkOverlap: 200,
   chunkStrategy: 'structured' as const,
-  threshold: 0.5,
+  threshold: 0,
   documentCount: 10,
   searchMode: 'hybrid' as const,
   hybridAlpha: 0.7,
@@ -87,7 +92,7 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
 
         // info RAG 检索配置
         table.string('rerankModelId').nullable();
-        table.float('threshold').notNullable().defaultTo(0.5);
+        table.float('threshold').notNullable().defaultTo(0);
         table.integer('documentCount').notNullable().defaultTo(10);
         table.string('searchMode').notNullable().defaultTo('hybrid');
         table.float('hybridAlpha').notNullable().defaultTo(0.7);
@@ -147,7 +152,7 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
           columnName: 'threshold',
           type: 'float',
           definition: (table) => {
-            table.float('threshold').notNullable().defaultTo(0.5);
+            table.float('threshold').notNullable().defaultTo(0);
           },
         },
         {
@@ -226,6 +231,9 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
       // info 存量数据库迁移：清理旧目录索引机制遗留的字段
       dropColumns: ['menuPath', 'menuUpdate'],
     });
+
+    // info 存量数据迁移：把历史默认阈值改为新默认值（仅一次）
+    await this.migrateLegacyRagDefaults();
 
     // info 知识项表创建
     await this.create({
@@ -370,6 +378,40 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
       name: this.modelKey,
       id,
     });
+  }
+
+  // info 一次性迁移历史默认阈值：只改「仍是历史默认值 0.5」的库，用户自定义的其他阈值保持不变
+  // info 迁移标记写入 electron-store，失败时不写标记以便下次启动重试
+  private async migrateLegacyRagDefaults(): Promise<void> {
+    if (this.hasStore(StoreStorageKey.AIKnowledgeRagDefaultsMigrated)) {
+      return;
+    }
+
+    try {
+      const result = await this.querySql<AIKnowledgeModel>({
+        name: this.modelKey,
+        where: ['threshold', '=', LEGACY_DEFAULT_THRESHOLD],
+        page: 1,
+        pageSize: 10000,
+      });
+
+      for (const base of result.list) {
+        await this.updateSql({
+          name: this.modelKey,
+          id: base.id,
+          data: { threshold: RAG_DEFAULTS.threshold },
+        });
+      }
+
+      this.setStore(StoreStorageKey.AIKnowledgeRagDefaultsMigrated, true);
+      aiLogger.info(
+        `[AIKnowledgeStore] 相似度阈值默认值迁移完成: ${result.list.length} 个知识库`,
+      );
+    } catch (error) {
+      aiLogger.warn(
+        `[AIKnowledgeStore] 相似度阈值默认值迁移失败: ${String(error)}`,
+      );
+    }
   }
 
   // info 获取知识库列表

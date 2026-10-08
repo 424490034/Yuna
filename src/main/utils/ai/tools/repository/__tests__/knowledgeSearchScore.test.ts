@@ -4,7 +4,8 @@
  * 背景：检索有三条回退路径（FTS5 bm25 / LIKE / 自研 BM25），
  * 若各路径分数量纲不一致，同一阈值在不同路径下的过滤强度就不同，
  * 会表现为「某些查询恒空、某些查询恒过」的不一致行为。
- * 本套件锁定对外输出的分数恒落在 (0, 1]。
+ * 本套件锁定对外输出的分数恒落在 (0, 1]，
+ * 并锁定阈值只作用于 relevance（向量余弦）分数，ranking 分数不被阈值过滤。
  */
 
 jest.mock('../../../../nodeServer/store/ai/knowledge', () => ({
@@ -114,7 +115,7 @@ describe('KnowledgeSearchService 分数量纲一致性', () => {
     expect(out).toHaveLength(1);
   });
 
-  it('阈值为 0.5 时按归一后分数过滤（未归一会被误放行）', async () => {
+  it('ranking 分数（关键词模式）不受相似度阈值过滤，弱命中仍返回', async () => {
     bm25Scores = [8.3, 0.1, 0];
     (AIKnowledgeStore.getKnowledgeDetail as jest.Mock).mockResolvedValue({
       ...base,
@@ -122,10 +123,11 @@ describe('KnowledgeSearchService 分数量纲一致性', () => {
     });
 
     const out = await search('灰度 回滚');
-    // info 归一后第二条 = 0.1/8.3 ≈ 0.012 < 0.5 应被过滤；未归一时 0.1 同样被过滤，
-    // info 但归一后首条 = 1.0 必然保留，证明阈值语义在归一分上生效
-    expect(out).toHaveLength(1);
+    // info 归一后第二条 ≈0.012，远低于阈值 0.5；ranking 分数与相似度阈值量纲不同，
+    // info 据此过滤会造成「有文档却检索不出内容」，故阈值只作用于 relevance 分数
+    expect(out).toHaveLength(2);
     expect(out[0].score).toBe(1);
+    expect(out.every((r) => r.scoreKind === 'ranking')).toBe(true);
   });
 
   it('全部原始分为 0 时返回空（无命中不产出虚假满分）', async () => {

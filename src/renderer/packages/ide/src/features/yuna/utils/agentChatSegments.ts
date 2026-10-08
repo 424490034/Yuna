@@ -325,6 +325,8 @@ function tailAfterKey(partialJson: string, key: string): string | null {
 const FILE_PATH_ARG_KEYS = [
 	'file_path',
 	'path',
+	'relPath',
+	'rel_path',
 	'filePath',
 	'filepath',
 	'filename',
@@ -373,8 +375,17 @@ function stringArgOrStreamingTail(
 	return firstStringArg(args, keys) || tailAfterAnyKey(rawJson, keys) || '';
 }
 
+/** hashline 形态 edit 的路径嵌在 input 首行快照头 [path#tag] */
+const EDIT_INPUT_PATH_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
+
 function filePathFromToolArgs(args: Record<string, unknown>, rawJson?: string): string {
-	return stringArgOrStreamingTail(args, rawJson, FILE_PATH_ARG_KEYS);
+	const direct = stringArgOrStreamingTail(args, rawJson, FILE_PATH_ARG_KEYS);
+	if (direct) {
+		return direct;
+	}
+	// 无独立 path 字段时（input patch 文本形态）：从 input 首行快照头提取路径
+	const input = firstStringArg(args, ['input']) || tailAfterAnyKey(rawJson, ['input']) || '';
+	return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim() ?? '';
 }
 
 type ParsedMarker = {
@@ -952,6 +963,7 @@ function canonicalToolName(name: string): string {
 		case 'write':
 			return 'Write';
 		case 'edit_file':
+		case 'edit':
 		case 'str_replace_editor':
 			return 'Edit';
 		case 'list_dir':
@@ -971,7 +983,16 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 
 	const getPath = (argName = 'path') => {
 		if (mk.args[argName]) return String(mk.args[argName]);
-		if (mk.isStreaming && mk.rawJson) return tailAfterKey(mk.rawJson, argName) ?? '';
+		// 工作区工具（list_dir 等）路径参数名为 relPath：path 字段缺失时按变体兜底
+		const relFallback = argName === 'path' ? (mk.args.relPath ?? mk.args.rel_path) : undefined;
+		if (relFallback) return String(relFallback);
+		if (mk.isStreaming && mk.rawJson) {
+			return (
+				tailAfterKey(mk.rawJson, argName) ??
+				(argName === 'path' ? tailAfterKey(mk.rawJson, 'relPath') : null) ??
+				''
+			);
+		}
 		return '';
 	};
 

@@ -80,7 +80,7 @@ export const KnowledgeOperateForm = ({
     id: 0,
   });
 
-  const { success } = useMessage('ai-content-wrapper');
+  const { success } = useMessage();
 
   const [form] = Form.useForm<KnowledgeOperateFormValues>();
 

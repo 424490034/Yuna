@@ -57,7 +57,7 @@ type RecallTestPanelProps = {
 };
 
 export const RecallTestPanel = ({ baseId }: RecallTestPanelProps) => {
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
 
   // info 搜索查询文本
   const [query, setQuery] = useState('');

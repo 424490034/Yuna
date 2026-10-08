@@ -59,7 +59,7 @@ const ChunkingSection = ({
       )}
 
       <FieldRow>
-        <FieldLabel>分块大小</FieldLabel>
+        <FieldLabel>分块大小（tokens）</FieldLabel>
         <InputNumber
           value={chunkSize}
           onChange={(val) => onChunkSizeChange(val || 1024)}
@@ -72,7 +72,7 @@ const ChunkingSection = ({
       </FieldRow>
 
       <FieldRow>
-        <FieldLabel>分块重叠</FieldLabel>
+        <FieldLabel>分块重叠（tokens）</FieldLabel>
         <InputNumber
           value={chunkOverlap}
           onChange={(val) => onChunkOverlapChange(val || 200)}

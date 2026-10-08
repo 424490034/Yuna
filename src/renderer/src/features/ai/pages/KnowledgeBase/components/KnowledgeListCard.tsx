@@ -18,6 +18,7 @@ import { Empty } from '../../../../../components/Empty';
 import { AIKnowledgeModel } from '../../../../../apis/ai/knowledge';
 import { useAIKnowledgeDel, useAIKnowledgeEdit } from '../../../../../apis/ai/knowledge';
 import { useMessage } from '../../../../../hooks/useMessage';
+import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { useDebouncedCallback } from 'use-debounce';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Color } from '../../../../../styles/Color';
@@ -54,7 +55,10 @@ export const KnowledgeListCard = () => {
     id: 0,
   });
 
-  const { success } = useMessage('ai-content-wrapper');
+  const { success } = useMessage();
+
+  // info 当前窗口容器 ID：静态 confirm 需挂到该容器
+  const { containerId } = useWindowWrapperConfigContext();
 
   const handleEdit = useCallback(
     (item: AIKnowledgeModel) => {
@@ -135,6 +139,10 @@ export const KnowledgeListCard = () => {
               okText: '删除',
               cancelText: '取消',
               okType: 'danger',
+              getContainer: () =>
+                containerId
+                  ? (document.querySelector(`#${containerId}`) as HTMLElement)
+                  : document.body,
             });
           },
         },
@@ -147,7 +155,7 @@ export const KnowledgeListCard = () => {
         },
       ];
     },
-    [handleEdit, handleDel, handleMoveToGroup, groups],
+    [handleEdit, handleDel, handleMoveToGroup, groups, containerId],
   );
 
   const handlePageChange: PaginationProps['onChange'] = useCallback(

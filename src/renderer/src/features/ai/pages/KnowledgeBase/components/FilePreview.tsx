@@ -64,7 +64,6 @@ export const FilePreview = ({
       onCancel={onClose}
       footer={null}
       width={800}
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
       destroyOnClose
     >
       <ContentWrapper>

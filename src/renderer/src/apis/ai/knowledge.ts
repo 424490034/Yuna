@@ -11,6 +11,7 @@ import type { AIKnowledgeItem, AIKnowledgeChunk } from '../../../../main/utils/n
 import { usePageRequest } from '../../hooks/usePageRequest';
 import { KnexQueryReturn } from '../../../../main/utils/sqlite3/knex';
 import type { AIKnowledgeItemStats } from '../../../../main/utils/nodeServer/server/ai/knowledge/itemStats';
+import type { AIKnowledgeHealthResponse } from '../../../../main/utils/nodeServer/server/ai/knowledge/health';
 
 export type {
   AIKnowledgeCreateRequest,
@@ -517,6 +518,21 @@ export const useAIKnowledgeOcr = () =>
   useRequest<AIKnowledgeOcrResponse, AIKnowledgeOcrRequest>(
     {
       url: NodeIPCServerUrl.AIKnowledgeOcr,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 知识库索引健康检查 / 一键修复
+export type AIKnowledgeHealthRequest = {
+  baseId: number;
+  repair?: boolean;
+};
+
+export const useAIKnowledgeHealth = () =>
+  useRequest<AIKnowledgeHealthResponse, AIKnowledgeHealthRequest>(
+    {
+      url: NodeIPCServerUrl.AIKnowledgeHealth,
       method: 'post',
     },
     { manual: true },

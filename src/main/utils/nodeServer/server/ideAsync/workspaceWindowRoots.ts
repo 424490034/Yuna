@@ -107,6 +107,24 @@ export function windowIdentityOf(
   return folderIdentityOf(entry.root);
 }
 
+/**
+ * 判定某身份键是否被「其他窗口」持有（除 exceptWinId 外，含同根跟随全局升级的窗口）。
+ * 多窗口共享同一工作区载体（同根目录 / 同一 .yuna-workspace 文件）时共享同一身份键，
+ * 另存为等身份迁移不得清空该共享槽，否则其他窗口的参考记忆与会话会静默失联。
+ */
+export function hasOtherWindowHoldingIdentity(
+  identity: string,
+  exceptWinId: string,
+  snapshot: IdeWorkspaceSnapshotV2,
+): boolean {
+  for (const [winId, entry] of windowRootsByYunaWinId) {
+    if (winId !== exceptWinId && windowIdentityOf(entry, snapshot) === identity) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 按根路径查找持有该工作区的窗口 id（归一比较；未命中返回 null） */
 export function findWindowRootByPath(absRoot: string): string | null {
   const target = normRootKey(path.resolve(absRoot));

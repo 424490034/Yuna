@@ -34,7 +34,7 @@ export const ConflictModal = ({
   onResolved,
 }: ConflictModalProps) => {
   const [, detectConflict] = useAIKnowledgeConflictDetect();
-  const { error: showError } = useMessage('ai-content-wrapper');
+  const { error: showError } = useMessage();
 
   const [loading, setLoading] = useState(false);
   const [strategies, setStrategies] = useState<
@@ -94,7 +94,6 @@ export const ConflictModal = ({
           确认处理
         </Button>
       }
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <ConflictList>
         {items.map((item, index) => (

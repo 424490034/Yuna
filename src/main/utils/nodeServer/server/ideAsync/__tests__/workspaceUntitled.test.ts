@@ -49,24 +49,34 @@ jest.mock('../../../utils/getAppToolPath', () => ({
 
 import fsSync from 'node:fs';
 import electron from 'electron';
-import workspaceRpc from '../workspaceRpc';
+import workspaceRpc, { registerIdentityMigrationSink } from '../workspaceRpc';
 import {
   workspaceStore,
   readWorkspaceSnapshotV2,
   writeWorkspaceSnapshotV2,
 } from '../workspaceSnapshot';
+import {
+  readWindowRootEntry,
+  registerWindowRoot,
+  unregisterWindowRoot,
+} from '../workspaceWindowRoots';
 import { StoreStorageKey } from '../../../../../consts';
 
 type Props = Parameters<typeof workspaceRpc>[0];
+
+/** 路径 → folder/身份键归一形（与主进程 normRootKey 同形） */
+function normKeyOf(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
 
 let base = '';
 let mainRoot = '';
 let refRoot = '';
 
-/** 构造 RPC 入参 */
-function makeProps(action: string, args: unknown[]): Props {
+/** 构造 RPC 入参（winId 缺省为未注册窗口，回落全局快照） */
+function makeProps(action: string, args: unknown[], winId = 'win-test'): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args, yunaWinId: winId } },
   } as unknown as Props;
 }
 
@@ -387,5 +397,243 @@ describe('listRecents 工作区文件身份保留', () => {
     const r = await workspaceRpc(makeProps('workspace:openPath', [refRoot]));
     expect(r.ok).toBe(true);
     expect(r.path).toBe(path.resolve(refRoot));
+  });
+});
+
+describe('窗口级隔离：editor 窗口保存/丢弃组合工作区', () => {
+  const winId = 'win-untitled-editor';
+  /** 与全局工作区同根的窗口（窗口身份跟随全局升级，用于共享身份守卫） */
+  const sharedWinId = 'win-shared-untitled';
+  let winRoot = '';
+  let winRef = '';
+  /** 窗口挂载的 untitled 临时工作区文件（位于 .../workspaces/ 目录，isUntitledConfigPath 依赖该约定） */
+  let winTempFile = '';
+
+  beforeAll(async () => {
+    winRoot = path.join(base, 'win-main');
+    winRef = path.join(base, 'win-ref');
+    winTempFile = path.join(base, 'workspaces', 'tmp-win.yuna-workspace');
+    await fs.mkdir(winRoot, { recursive: true });
+    await fs.mkdir(winRef, { recursive: true });
+    await fs.mkdir(path.dirname(winTempFile), { recursive: true });
+  });
+
+  afterAll(() => {
+    unregisterWindowRoot(winId);
+    unregisterWindowRoot(sharedWinId);
+  });
+
+  it('saveUntitled：只切窗口挂载，全局 root/identity/untitled 态与其他工作区记忆不变', async () => {
+    const globalIdentity = `folder:${normKeyOf(mainRoot)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: {
+        [globalIdentity]: [path.resolve(refRoot)],
+        [`untitled:${normKeyOf(winTempFile)}`]: [path.resolve(winRef)],
+      },
+      untitledConfigPath: null,
+      identity: globalIdentity,
+    });
+    await fs.writeFile(
+      winTempFile,
+      JSON.stringify({ folders: [{ path: winRoot }, { path: winRef }] }),
+      'utf-8',
+    );
+    registerWindowRoot(winId, winRoot, winTempFile);
+
+    const target = path.join(base, 'win-saved.yuna-workspace');
+    const r = await workspaceRpc(makeProps('workspace:saveUntitled', [target], winId));
+    expect(r).toMatchObject({ ok: true, configPath: path.resolve(target) });
+
+    // info 落盘内容：主项目在首，参考项目随后
+    const content = JSON.parse(await fs.readFile(target, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(content.folders).toHaveLength(2);
+
+    const after = readWorkspaceSnapshotV2();
+    // info 全局态保持原样（editor 窗口保存不得切换全局工作区）
+    expect(after.root).toBe(path.resolve(mainRoot));
+    expect(after.identity).toBe(globalIdentity);
+    expect(after.refsByProject[globalIdentity]).toEqual([path.resolve(refRoot)]);
+    // info 保存出的工作区文件进入全局最近列表（recents 为跨窗口共享）
+    expect(after.recents).toContain(path.resolve(target));
+    // info 窗口侧：refs 记忆迁移到已保存文件身份，窗口挂载切到该文件
+    expect(after.refsByProject[`file:${normKeyOf(target)}`]).toEqual([path.resolve(winRef)]);
+    expect(after.refsByProject[`untitled:${normKeyOf(winTempFile)}`]).toBeUndefined();
+    expect(readWindowRootEntry(winId)?.configPath).toBe(path.resolve(target));
+  });
+
+  it('discardUntitled：只删窗口临时文件并回落目录身份，全局临时文件与 untitled 态不变', async () => {
+    const globalTemp = path.join(base, 'workspaces', 'tmp-global.yuna-workspace');
+    await fs.writeFile(globalTemp, JSON.stringify({ folders: [{ path: mainRoot }] }), 'utf-8');
+    await fs.writeFile(
+      winTempFile,
+      JSON.stringify({ folders: [{ path: winRoot }, { path: winRef }] }),
+      'utf-8',
+    );
+    const globalIdentity = `untitled:${normKeyOf(globalTemp)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: {
+        [`untitled:${normKeyOf(winTempFile)}`]: [path.resolve(winRef)],
+        // info 窗口回落后的目标身份槽预置既有记忆：验证迁移是合并去重而非覆盖
+        [`folder:${normKeyOf(winRoot)}`]: [path.resolve(refRoot)],
+      },
+      untitledConfigPath: globalTemp,
+      identity: globalIdentity,
+    });
+    registerWindowRoot(winId, winRoot, winTempFile);
+
+    const r = await workspaceRpc(makeProps('workspace:discardUntitled', [], winId));
+    expect(r.ok).toBe(true);
+
+    // info 只删窗口自己的临时文件；全局临时文件与全局 untitled 态原样保留
+    expect(fsSync.existsSync(winTempFile)).toBe(false);
+    expect(fsSync.existsSync(globalTemp)).toBe(true);
+    const after = readWorkspaceSnapshotV2();
+    expect(after.untitledConfigPath).toBe(globalTemp);
+    expect(after.identity).toBe(globalIdentity);
+    // info 窗口身份回落目录态：refs 记忆随身份迁移并与目标槽已有记忆合并（窗口内参考项目不失联）
+    expect(after.refsByProject[`folder:${normKeyOf(winRoot)}`]).toEqual([
+      path.resolve(refRoot),
+      path.resolve(winRef),
+    ]);
+    expect(after.refsByProject[`untitled:${normKeyOf(winTempFile)}`]).toBeUndefined();
+    expect(readWindowRootEntry(winId)?.configPath).toBeNull();
+  });
+
+  it('saveUntitled：窗口身份与全局身份相同（同根挂载）时，全局参考记忆不被搬走', async () => {
+    const globalIdentity = `folder:${normKeyOf(mainRoot)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: { [globalIdentity]: [path.resolve(refRoot)] },
+      untitledConfigPath: null,
+      identity: globalIdentity,
+    });
+    // info 同根且无 configPath → 窗口身份跟随全局身份（共享槽）
+    registerWindowRoot(sharedWinId, mainRoot);
+
+    const target = path.join(base, 'shared-saved.yuna-workspace');
+    const r = await workspaceRpc(makeProps('workspace:saveUntitled', [target], sharedWinId));
+    expect(r).toMatchObject({ ok: true, configPath: path.resolve(target) });
+
+    const after = readWorkspaceSnapshotV2();
+    // info 共享的全局槽属于 agent/host 窗口：身份与参考记忆原样保留
+    expect(after.identity).toBe(globalIdentity);
+    expect(after.refsByProject[globalIdentity]).toEqual([path.resolve(refRoot)]);
+    // info 窗口新身份可见副本，且窗口挂载切到已保存文件
+    expect(after.refsByProject[`file:${normKeyOf(target)}`]).toEqual([path.resolve(refRoot)]);
+    expect(readWindowRootEntry(sharedWinId)?.configPath).toBe(path.resolve(target));
+  });
+
+  it('saveUntitled：保存成功后旧 untitled 临时文件被清理', async () => {
+    const temp = path.join(base, 'workspaces', 'tmp-save-cleanup.yuna-workspace');
+    await fs.writeFile(
+      temp,
+      JSON.stringify({ folders: [{ path: winRoot }, { path: winRef }] }),
+      'utf-8',
+    );
+    const globalIdentity = `folder:${normKeyOf(mainRoot)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: { [`untitled:${normKeyOf(temp)}`]: [path.resolve(winRef)] },
+      untitledConfigPath: null,
+      identity: globalIdentity,
+    });
+    registerWindowRoot(winId, winRoot, temp);
+
+    const target = path.join(base, 'cleanup-saved.yuna-workspace');
+    const r = await workspaceRpc(makeProps('workspace:saveUntitled', [target], winId));
+    expect(r).toMatchObject({ ok: true, configPath: path.resolve(target) });
+
+    // info 保存出的文件存在，旧临时文件随保存作废（避免 userData/workspaces 累积孤儿）
+    expect(fsSync.existsSync(target)).toBe(true);
+    expect(fsSync.existsSync(temp)).toBe(false);
+    expect(readWindowRootEntry(winId)?.configPath).toBe(path.resolve(target));
+  });
+
+  it('saveUntitled：同一文件身份被其他窗口持有时不清空共享槽（参考记忆不丢失）', async () => {
+    const winA = 'win-shared-a';
+    const winB = 'win-shared-b';
+    const sharedRoot = path.join(base, 'shared-main');
+    const sharedRef = path.join(base, 'shared-ref');
+    const sharedFile = path.join(base, 'shared.yuna-workspace');
+    await fs.mkdir(sharedRoot, { recursive: true });
+    await fs.mkdir(sharedRef, { recursive: true });
+    await fs.writeFile(
+      sharedFile,
+      JSON.stringify({ folders: [{ path: sharedRoot }, { path: sharedRef }] }),
+      'utf-8',
+    );
+    const sharedKey = `file:${normKeyOf(sharedFile)}`;
+    writeWorkspaceSnapshotV2({
+      root: sharedRoot,
+      recents: [sharedRoot],
+      refsByProject: { [sharedKey]: [path.resolve(sharedRef)] },
+      untitledConfigPath: null,
+      identity: `folder:${normKeyOf(sharedRoot)}`,
+    });
+    // info 两个窗口同时挂载同一工作区文件（共享同一身份键）
+    registerWindowRoot(winA, sharedRoot, sharedFile);
+    registerWindowRoot(winB, sharedRoot, sharedFile);
+    try {
+      const target = path.join(base, 'shared-a-saved.yuna-workspace');
+      const r = await workspaceRpc(makeProps('workspace:saveUntitled', [target], winA));
+      expect(r).toMatchObject({ ok: true, configPath: path.resolve(target) });
+
+      const after = readWorkspaceSnapshotV2();
+      // info 共享槽保留（B 窗口参考记忆不失联）；A 仅新增自身新身份副本
+      expect(after.refsByProject[sharedKey]).toEqual([path.resolve(sharedRef)]);
+      expect(after.refsByProject[`file:${normKeyOf(target)}`]).toEqual([path.resolve(sharedRef)]);
+      expect(readWindowRootEntry(winA)?.configPath).toBe(path.resolve(target));
+      expect(readWindowRootEntry(winB)?.configPath).toBe(sharedFile);
+    } finally {
+      unregisterWindowRoot(winA);
+      unregisterWindowRoot(winB);
+    }
+  });
+
+  it('discardUntitled：同根窗口回落全局身份时不迁移会话（不并入全局线程列表）', async () => {
+    const sameRootWin = 'win-same-root-discard';
+    const tmpFile = path.join(base, 'workspaces', 'tmp-same-root.yuna-workspace');
+    const sameRef = path.join(base, 'same-root-ref');
+    await fs.mkdir(path.dirname(tmpFile), { recursive: true });
+    await fs.mkdir(sameRef, { recursive: true });
+    await fs.writeFile(
+      tmpFile,
+      JSON.stringify({ folders: [{ path: mainRoot }, { path: sameRef }] }),
+      'utf-8',
+    );
+    const fromIdentity = `untitled:${normKeyOf(tmpFile)}`;
+    const globalIdentity = `folder:${normKeyOf(mainRoot)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: { [fromIdentity]: [path.resolve(sameRef)] },
+      untitledConfigPath: null,
+      identity: globalIdentity,
+    });
+    // info 窗口根 === 全局根：窗口身份跟随全局升级，回落目标即全局身份
+    registerWindowRoot(sameRootWin, mainRoot, tmpFile);
+    const calls: Array<[string, string]> = [];
+    registerIdentityMigrationSink((from, to) => calls.push([from, to]));
+    try {
+      const r = await workspaceRpc(makeProps('workspace:discardUntitled', [], sameRootWin));
+      expect(r.ok).toBe(true);
+
+      // info 会话不迁移（同根回落目标即全局身份，迁移会跨窗口泄漏到全局线程列表）
+      expect(calls.some(([from]) => from === fromIdentity)).toBe(false);
+      // info 参考记忆仍随身份回落合并（同根同工作区，参考项目共享合理）
+      const after = readWorkspaceSnapshotV2();
+      expect(after.refsByProject[globalIdentity]).toContain(path.resolve(sameRef));
+      expect(after.refsByProject[fromIdentity]).toBeUndefined();
+    } finally {
+      unregisterWindowRoot(sameRootWin);
+    }
   });
 });

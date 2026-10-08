@@ -37,8 +37,10 @@ jest.mock('../../../../aiRuntime/ide/chat/diskSkillsCompatCore', () => ({
 }));
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: jest.fn(() => null),
-  // info 窗口级工作区隔离新增通道（本套件无独立窗口语义，统一空实现）
-  getYunaWindowSurfaceById: jest.fn(() => null),
+  // info 窗口级工作区隔离新增通道（默认无独立窗口语义；仅下述两个测试窗口模拟 editor surface 独立窗口）
+  getYunaWindowSurfaceById: jest.fn((winId: string) =>
+    winId === 'win-editor' || winId === 'win-editor-file' ? 'editor' : null,
+  ),
   focusYunaWindowById: jest.fn(async () => false),
   createAsyncEditorWindow: jest.fn(() => 'created'),
   resolveYunaWindowHostId: jest.fn(() => null),
@@ -48,7 +50,12 @@ jest.mock('../../../utils/getAppToolPath', () => ({
 }));
 
 import workspaceRpc from '../workspaceRpc';
-import { workspaceStore } from '../workspaceSnapshot';
+import {
+  workspaceStore,
+  writeWorkspaceSnapshotV2,
+  readWorkspaceSnapshotV2,
+} from '../workspaceSnapshot';
+import { registerWindowRoot, unregisterWindowRoot } from '../workspaceWindowRoots';
 import { StoreStorageKey } from '../../../../../consts';
 
 type Props = Parameters<typeof workspaceRpc>[0];
@@ -57,10 +64,10 @@ let mainRoot = '';
 let refA = '';
 let refB = '';
 
-/** 构造 RPC 入参 */
-function makeProps(action: string, args: unknown[]): Props {
+/** 构造 RPC 入参（winId 缺省为未注册窗口，回落全局快照） */
+function makeProps(action: string, args: unknown[], winId = 'win-test'): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args, yunaWinId: winId } },
   } as unknown as Props;
 }
 
@@ -221,5 +228,252 @@ describe('workspace:addReference 指定 mainPath（历史工作区绑定）', ()
     // info 当前身份已升级为 untitled：refs 记忆落 untitled 身份键
     const curIdentity = snap.identity ?? '';
     expect(snap.refsByProject[curIdentity]).toContain(refB);
+  });
+});
+
+/** 路径 → 参考项目 rootKey（与 buildFolder 内 normRootKey 同形） */
+function normKeyOf(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 读取指定身份键下的参考项目记忆（缺省视为空数组） */
+function refsOf(identity: string): string[] {
+  const snap = workspaceStore.get(StoreStorageKey.IdeYunaWorkspaceStore) as
+    | { refsByProject?: Record<string, string[]> }
+    | undefined;
+  return snap?.refsByProject?.[identity] ?? [];
+}
+
+describe('workspace:removeReference 按调用窗口解析身份键（editor-window-isolation）', () => {
+  const editorWin = 'win-editor';
+  const editorFileWin = 'win-editor-file';
+  /** 全局身份键（另一工作区的记忆槽，作为「不得被越界改动」的哨兵） */
+  let globalKey = '';
+  /** editor 窗口自持根（≠ 全局根） */
+  let editorRoot = '';
+  /** editor 文件挂载窗口的根（与参考项目目录同级，避免嵌套校验命中） */
+  let editorFileRoot = '';
+  /** editor 窗口挂载的 .yuna-workspace 文件绝对路径（file 身份来源） */
+  let editorWorkspaceFile = '';
+
+  beforeAll(async () => {
+    editorRoot = path.join(path.dirname(mainRoot), 'editor-main');
+    editorFileRoot = path.join(path.dirname(mainRoot), 'editor-file-main');
+    editorWorkspaceFile = path.join(path.dirname(mainRoot), 'team.yuna-workspace');
+    await fs.mkdir(editorRoot, { recursive: true });
+    await fs.mkdir(editorFileRoot, { recursive: true });
+    // info 窗口根 ≠ 全局快照根：模拟 editor 窗口打开与 agent 窗口不同的项目（窗口级隔离）
+    registerWindowRoot(editorWin, editorRoot);
+    // info 文件挂载形态：窗口根 + configPath → file 身份（与全局 folder 身份天然不同）
+    registerWindowRoot(editorFileWin, editorFileRoot, editorWorkspaceFile);
+    // info 自建确定快照基线（清掉前序用例留下的 untitled 态）：本组用例不依赖执行顺序；
+    // info 全局身份键下放哨兵参考 refB，用于校验「移除只收敛本窗口身份键」
+    globalKey = `folder:${normKeyOf(mainRoot)}`;
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: { [globalKey]: [refB] },
+      untitledConfigPath: null,
+      identity: globalKey,
+    });
+  });
+
+  afterAll(() => {
+    unregisterWindowRoot(editorWin);
+    unregisterWindowRoot(editorFileWin);
+  });
+
+  it('窗口根 ≠ 全局根：添加后 folders 可见且同窗口可移除，不越界改动全局记忆', async () => {
+    const key = normKeyOf(refB);
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refB], editorWin));
+    expect(add.ok).toBe(true);
+
+    const get = await workspaceRpc(makeProps('workspace:get', [], editorWin));
+    const keys = ((get.folders ?? []) as Array<{ rootKey: string }>).map((f) => f.rootKey);
+    expect(keys).toContain(key);
+
+    const remove = await workspaceRpc(makeProps('workspace:removeReference', [key], editorWin));
+    expect(remove.ok).toBe(true);
+
+    const after = await workspaceRpc(makeProps('workspace:get', [], editorWin));
+    const afterKeys = ((after.folders ?? []) as Array<{ rootKey: string }>).map((f) => f.rootKey);
+    expect(afterKeys).not.toContain(key);
+    // info 不变量：移除只收敛本窗口身份键，全局（其他窗口）记忆原样保留
+    expect(refsOf(globalKey)).toEqual([refB]);
+  });
+
+  it('.yuna-workspace 文件挂载身份（file 键）：添加后可见且同窗口可移除，并回写载体文件', async () => {
+    const key = normKeyOf(refA);
+    const fileKey = `file:${normKeyOf(editorWorkspaceFile)}`;
+    // info 该窗口的挂载载体：真实写出一份含参考项目的 .yuna-workspace 文件（模拟用户打开的组合工作区）
+    await fs.writeFile(
+      editorWorkspaceFile,
+      JSON.stringify({ folders: [{ path: editorFileRoot }, { path: refA }] }),
+      'utf-8',
+    );
+
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refA], editorFileWin));
+    expect(add.ok).toBe(true);
+    // info 参考记忆按 file 身份键落位（与全局身份键隔离）
+    expect(refsOf(fileKey)).toEqual([refA]);
+
+    const get = await workspaceRpc(makeProps('workspace:get', [], editorFileWin));
+    const keys = ((get.folders ?? []) as Array<{ rootKey: string }>).map((f) => f.rootKey);
+    expect(keys).toContain(key);
+
+    const remove = await workspaceRpc(
+      makeProps('workspace:removeReference', [key], editorFileWin),
+    );
+    expect(remove.ok).toBe(true);
+
+    const after = await workspaceRpc(makeProps('workspace:get', [], editorFileWin));
+    const afterKeys = ((after.folders ?? []) as Array<{ rootKey: string }>).map((f) => f.rootKey);
+    expect(afterKeys).not.toContain(key);
+    expect(refsOf(fileKey)).toEqual([]);
+    expect(refsOf(globalKey)).toEqual([refB]);
+
+    // info 载体回写：挂载文件同步收缩为仅剩主项目（否则重开/冷启动按旧内容恢复，被移除项复活）
+    const fileContent = JSON.parse(await fs.readFile(editorWorkspaceFile, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(fileContent.folders).toHaveLength(1);
+    const fileDir = path.dirname(editorWorkspaceFile);
+    expect(path.resolve(fileDir, fileContent.folders[0].path)).toBe(path.resolve(editorFileRoot));
+  });
+});
+
+describe('workspace:removeReference 回写全局身份载体（global-file-carrier）', () => {
+  it('未注册窗口以 file 身份挂载工作区文件时，移除参考项目同步收缩文件内容', async () => {
+    const wsFile = path.join(path.dirname(mainRoot), 'global-combo.yuna-workspace');
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: mainRoot }, { path: refA }] }),
+      'utf-8',
+    );
+    // info 未注册窗口 = 全局语义：打开组合工作区文件，参考记忆落 file 身份键
+    const open = await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(open.ok).toBe(true);
+    const fileKey = `file:${normKeyOf(wsFile)}`;
+    expect(refsOf(fileKey)).toEqual([path.resolve(refA)]);
+
+    const key = normKeyOf(refA);
+    const get = await workspaceRpc(makeProps('workspace:get', []));
+    const keys = ((get.folders ?? []) as Array<{ rootKey: string }>).map((f) => f.rootKey);
+    expect(keys).toContain(key);
+
+    const remove = await workspaceRpc(makeProps('workspace:removeReference', [key]));
+    expect(remove.ok).toBe(true);
+    expect(refsOf(fileKey)).toEqual([]);
+
+    // info 载体按全局身份反推（file 键 → 文件路径），同步收缩为仅剩主项目
+    const content = JSON.parse(await fs.readFile(wsFile, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(content.folders).toHaveLength(1);
+    expect(path.resolve(path.dirname(wsFile), content.folders[0].path)).toBe(
+      path.resolve(mainRoot),
+    );
+  });
+
+  it('添加参考项目即回写载体文件，并保留文件中已有的条目自定义名', async () => {
+    const wsFile = path.join(path.dirname(mainRoot), 'named-combo.yuna-workspace');
+    // info 用户手写的组合工作区：主项目与参考项目各带自定义展示名
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({
+        folders: [
+          { path: mainRoot, name: '我的主项目' },
+          { path: refB, name: '别名B' },
+        ],
+      }),
+      'utf-8',
+    );
+    const open = await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(open.ok).toBe(true);
+
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refA]));
+    expect(add.ok).toBe(true);
+
+    // info 文件与记忆同步：新增项落盘，且既有自定义名不被目录名覆盖
+    const content = JSON.parse(await fs.readFile(wsFile, 'utf-8')) as {
+      folders: Array<{ path: string; name?: string }>;
+    };
+    expect(content.folders).toHaveLength(3);
+    expect(content.folders[0].name).toBe('我的主项目');
+    expect(content.folders[1].name).toBe('别名B');
+    const fileDir = path.dirname(wsFile);
+    expect(path.resolve(fileDir, content.folders[2].path)).toBe(path.resolve(refA));
+  });
+
+  it('添加后再移除并重开文件：被移除的参考项目不再复活', async () => {
+    const wsFile = path.join(path.dirname(mainRoot), 'roundtrip.yuna-workspace');
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: mainRoot }, { path: refB }] }),
+      'utf-8',
+    );
+    const fileKey = `file:${normKeyOf(wsFile)}`;
+    await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+
+    // info 添加时载体文件同步（否则后续移除会因文件与记忆分叉而放弃回写）
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refA]));
+    expect(add.ok).toBe(true);
+    const afterAdd = JSON.parse(await fs.readFile(wsFile, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(afterAdd.folders).toHaveLength(3);
+
+    // info 模拟用户重开该工作区文件：身份回到 file，记忆按文件内容重建
+    await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(refsOf(fileKey).map((p) => normKeyOf(p))).toEqual([
+      normKeyOf(path.resolve(refB)),
+      normKeyOf(path.resolve(refA)),
+    ]);
+
+    const remove = await workspaceRpc(makeProps('workspace:removeReference', [normKeyOf(refA)]));
+    expect(remove.ok).toBe(true);
+    const afterRemove = JSON.parse(await fs.readFile(wsFile, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(afterRemove.folders).toHaveLength(2);
+
+    // info 再次重开：被移除项不复活
+    await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(refsOf(fileKey).some((p) => normKeyOf(p) === normKeyOf(refA))).toBe(false);
+    expect(refsOf(fileKey).some((p) => normKeyOf(p) === normKeyOf(refB))).toBe(true);
+  });
+
+  it('打开已保存工作区后连续添加再移除：身份不漂移，原文件即活跃载体', async () => {
+    const wsFile = path.join(path.dirname(mainRoot), 'direct-carrier.yuna-workspace');
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: mainRoot }, { path: refB }] }),
+      'utf-8',
+    );
+    const fileKey = `file:${normKeyOf(wsFile)}`;
+    await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refA]));
+    expect(add.ok).toBe(true);
+    // info 身份保持在已保存文件键上：不另建 untitled 临时工作区（否则移除只会回写临时文件，原文件残留）
+    const afterAdd = readWorkspaceSnapshotV2();
+    expect(afterAdd.identity).toBe(fileKey);
+    expect(afterAdd.untitledConfigPath).toBeNull();
+    expect(refsOf(fileKey).map((p) => normKeyOf(p))).toEqual([
+      normKeyOf(path.resolve(refB)),
+      normKeyOf(path.resolve(refA)),
+    ]);
+
+    // info 不重开直接移除：原文件同步收敛
+    const remove = await workspaceRpc(makeProps('workspace:removeReference', [normKeyOf(refA)]));
+    expect(remove.ok).toBe(true);
+    const content = JSON.parse(await fs.readFile(wsFile, 'utf-8')) as {
+      folders: Array<{ path: string }>;
+    };
+    expect(content.folders).toHaveLength(2);
+
+    // info 重开：被移除项不复活
+    await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
+    expect(refsOf(fileKey).some((p) => normKeyOf(p) === normKeyOf(refA))).toBe(false);
   });
 });

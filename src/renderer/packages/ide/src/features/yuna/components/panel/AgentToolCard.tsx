@@ -37,27 +37,27 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 	switch (name) {
 		case 'Read':
 		case 'read_file':
-			return String(args.file_path ?? args.path ?? '');
+			return String(args.file_path ?? args.path ?? args.relPath ?? '');
 		case 'Write':
 		case 'write_to_file':
-			return String(args.file_path ?? args.path ?? '');
+			return String(args.file_path ?? args.path ?? args.relPath ?? '');
 		case 'Edit':
 		case 'str_replace':
-			return String(args.file_path ?? args.path ?? '');
+			return String(args.file_path ?? args.path ?? args.relPath ?? '');
 		case 'Glob':
 			return String(args.pattern ?? '');
 		case 'list_dir':
-			return String(args.path ?? '') || '.';
+			return String(args.path ?? args.relPath ?? '') || '.';
 		case 'Grep':
 		case 'search_files':
 			return String(args.pattern ?? '');
 		case 'LSP': {
 			const op = String(args.operation ?? '');
-			const fp = String(args.filePath ?? args.path ?? '');
+			const fp = String(args.filePath ?? args.path ?? args.relPath ?? '');
 			return op && fp ? `${op} ${fp}` : op || fp || '';
 		}
 		case 'get_diagnostics':
-			return String(args.path ?? args.file_path ?? '');
+			return String(args.relPath ?? args.path ?? args.file_path ?? '');
 		case 'Bash':
 		case 'execute_command':
 		case 'run_command':
@@ -188,7 +188,7 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 
 /** 完整参数格式化：写类工具友好展开（大内容截断预览），其余 JSON 缩进输出 */
 function formatArgs(name: string, args: Record<string, unknown>): string {
-	const fp = args.file_path ?? args.path;
+	const fp = args.file_path ?? args.path ?? args.relPath;
 	if (name === 'str_replace' || name === 'Edit') {
 		const lines: string[] = [];
 		lines.push(`file_path: ${fp}`);

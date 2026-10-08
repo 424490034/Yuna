@@ -37,6 +37,7 @@ import AIKnowledgeSearchFunc from '../../server/ai/knowledge/search';
 import AIKnowledgeProgressFunc from '../../server/ai/knowledge/progress';
 import AIKnowledgeItemProgressFunc from '../../server/ai/knowledge/itemProgress';
 import AIKnowledgeOcrFunc from '../../server/ai/knowledge/ocr';
+import AIKnowledgeHealthFunc from '../../server/ai/knowledge/health';
 import * as AIKnowledgeGroupFunc from '../../server/ai/knowledge/group';
 
 import AIKnowledgeVectorModelListFunc from '../../server/ai/knowledge/vectorModel/list';
@@ -232,6 +233,7 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeProgress]: AIKnowledgeProgressFunc,
   [NodeIPCServerUrl.AIKnowledgeItemProgress]: AIKnowledgeItemProgressFunc,
   [NodeIPCServerUrl.AIKnowledgeOcr]: AIKnowledgeOcrFunc,
+  [NodeIPCServerUrl.AIKnowledgeHealth]: AIKnowledgeHealthFunc,
   [NodeIPCServerUrl.AIKnowledgeGroupCreate]: AIKnowledgeGroupFunc.createGroup,
   [NodeIPCServerUrl.AIKnowledgeGroupList]: AIKnowledgeGroupFunc.listGroup,
   [NodeIPCServerUrl.AIKnowledgeGroupRename]: AIKnowledgeGroupFunc.renameGroup,

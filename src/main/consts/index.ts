@@ -337,6 +337,8 @@ export enum StoreStorageKey {
   AIKnowledgeGroupStore = 'AI_KNOWLEDGE_GROUP_STORE',
   // info AI知识库 - 幂等性表
   AIKnowledgeIdempotencyStore = 'AI_KNOWLEDGE_IDEMPOTENCY_STORE',
+  // info AI知识库 - 相似度阈值默认值一次性迁移标记
+  AIKnowledgeRagDefaultsMigrated = 'AI_KNOWLEDGE_RAG_DEFAULTS_MIGRATED',
 
   // info Skills 管理器配置
   SkillManagerStore = 'SKILL_MANAGER_STORE',
