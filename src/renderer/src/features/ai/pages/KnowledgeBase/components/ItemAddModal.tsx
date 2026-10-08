@@ -62,7 +62,7 @@ export const ItemAddModal = ({
 }: ItemAddModalProps) => {
   const [, itemAdd] = useAIKnowledgeItemAdd();
   const [, detectConflict] = useAIKnowledgeConflictDetect();
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
 
   const [loading, setLoading] = useState(false);
   const [source, setSource] = useState<'url' | 'note'>('url');
@@ -277,7 +277,6 @@ export const ItemAddModal = ({
         onCancel={handleClose}
         footer={null}
         destroyOnClose
-        getContainer={() => document.getElementById('ai-content-wrapper')!}
       >
         {/* info 文件拖拽放置区域 */}
         <DropZone

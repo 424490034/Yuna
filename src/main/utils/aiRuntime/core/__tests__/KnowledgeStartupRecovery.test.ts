@@ -16,6 +16,18 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
+// info 索引对账自愈依赖链（含 sqlite 索引库）与恢复统计无关，本用例固定返回空结果
+jest.mock('../../../ai/tools/repository/KnowledgeIndexReconcileService', () => ({
+  knowledgeIndexReconcileService: {
+    inspectAllUnhealthy: jest.fn().mockResolvedValue([]),
+    repairBase: jest.fn().mockResolvedValue({
+      baseId: 0,
+      reindexedItemIds: [],
+      removedOrphanSearchText: 0,
+    }),
+  },
+}));
+
 import { KnowledgeStartupRecovery } from '../KnowledgeStartupRecovery';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import type { AIKnowledgeItem } from '../../../nodeServer/types/ai/knowledgeType';

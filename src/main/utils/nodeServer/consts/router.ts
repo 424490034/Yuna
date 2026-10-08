@@ -1130,6 +1130,9 @@ export enum NodeIPCServerUrl {
   // info 知识库 OCR 图片识别
   AIKnowledgeOcr = '/ai/knowledge/ocr',
 
+  // info 知识库索引健康检查 / 一键修复
+  AIKnowledgeHealth = '/ai/knowledge/health',
+
   // info 知识项批量删除
   AIKnowledgeItemBatchDel = '/ai/knowledge/item/batchDel',
 

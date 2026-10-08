@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Space, Alert, message } from 'antd';
+import { Button, Space, Alert } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
+import { useMessage } from '../../../../../../hooks/useMessage';
 import { useAIKnowledgeEdit } from '../../../../../../apis/ai/knowledge';
 import type { AIKnowledgeModel } from '../../../../../../apis/ai/knowledge';
 import EmbeddingSection from './EmbeddingSection';
@@ -57,6 +58,9 @@ const RagConfigPanel = ({
   onSuccess,
   onRestore,
 }: RagConfigPanelProps) => {
+  // info 消息提示：挂到窗口容器，保证在详情抽屉之上可见
+  const { success, error: showError } = useMessage();
+
   // info 表单状态
   const [embeddingModelId, setEmbeddingModelId] = useState<string | null>(
     base.embeddingModelId || null,
@@ -185,11 +189,11 @@ const RagConfigPanel = ({
             fileProcessorId,
           },
         });
-        message.success('RAG 配置已保存');
+        success('RAG 配置已保存');
         onSuccess();
         onClose();
       } catch (_err) {
-        message.error('保存 RAG 配置失败');
+        showError('保存 RAG 配置失败');
       }
       return;
     }
@@ -223,11 +227,11 @@ const RagConfigPanel = ({
           fileProcessorId,
         },
       });
-      message.success('RAG 配置已保存');
+      success('RAG 配置已保存');
       onSuccess();
       onClose();
     } catch (_err) {
-      message.error('保存 RAG 配置失败');
+      showError('保存 RAG 配置失败');
     }
   }, [
     embeddingModelId,
@@ -249,6 +253,8 @@ const RagConfigPanel = ({
     onClose,
     onRestore,
     embeddingModelChanged,
+    success,
+    showError,
   ]);
 
   // info 本地模型下载完成回调
@@ -287,7 +293,6 @@ const RagConfigPanel = ({
           </Space>
         </Space>
       }
-      getContainer={() => document.getElementById('ai-content-wrapper')!}
     >
       <Content>
         {/* info 路由提示 */}

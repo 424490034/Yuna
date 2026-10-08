@@ -80,7 +80,7 @@ export const KnowledgeItemList = ({
   const [{ loading: batchDelLoading }, batchDel] = useAIKnowledgeItemBatchDel();
   const [{ loading: batchReindexLoading }, batchReindex] =
     useAIKnowledgeItemBatchReindex();
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
 
   // info 当前展开的知识项 ID
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);

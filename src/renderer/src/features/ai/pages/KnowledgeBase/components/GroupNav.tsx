@@ -14,6 +14,7 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 
 const { Text } = Typography;
@@ -34,7 +35,10 @@ export const GroupNav = ({
   const [, renameGroup] = useAIKnowledgeGroupRename();
   const [, deleteGroup] = useAIKnowledgeGroupDelete();
 
-  const { success, error: showError } = useMessage('ai-content-wrapper');
+  const { success, error: showError } = useMessage();
+
+  // info 当前窗口容器 ID：静态 confirm 需挂到该容器，与页面其他弹层同层
+  const { containerId } = useWindowWrapperConfigContext();
 
   // info 从 Store 获取分组列表和新建相关操作
   const { onSetDefaultGroupId, onUpdateEditingItem, onUpdateModalOpen } =
@@ -112,6 +116,10 @@ export const GroupNav = ({
         content: '删除分组不会删除其中的知识库，仅解除分组关联。',
         okText: '确认删除',
         cancelText: '取消',
+        getContainer: () =>
+          containerId
+            ? (document.querySelector(`#${containerId}`) as HTMLElement)
+            : document.body,
         onOk: async () => {
           try {
             await deleteGroup({ data: { id: groupId } });
@@ -133,6 +141,7 @@ export const GroupNav = ({
       success,
       showError,
       loadGroups,
+      containerId,
     ],
   );
 
@@ -252,7 +261,6 @@ export const GroupNav = ({
         confirmLoading={createLoading}
         okText="创建"
         cancelText="取消"
-        getContainer={() => document.getElementById('ai-content-wrapper')!}
       >
         <Input
           value={createName}
@@ -271,7 +279,6 @@ export const GroupNav = ({
         confirmLoading={renameLoading}
         okText="确认"
         cancelText="取消"
-        getContainer={() => document.getElementById('ai-content-wrapper')!}
       >
         <Input
           value={renameName}

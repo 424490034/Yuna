@@ -7,6 +7,7 @@ import { aiLogger } from '../../../logger';
 import type { VectorSearchDriver } from './VectorSearchDriver';
 import { SqliteVecDriver, JsCosineDriver } from './VectorSearchDriver';
 import { normalizeBm25Scores } from './knowledgeBm25Score';
+import { KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE } from './knowledgeIndexTargetType';
 
 // info 批量删除 yield 预算（ms），超过此时间则让出主线程
 const DELETE_YIELD_BUDGET_MS = 50;
@@ -22,6 +23,17 @@ export interface KnowledgeIndexSearchInput {
   topK: number;
   queryVector?: Float32Array;
   alpha?: number; // hybrid 模式权重（0=纯BM25，1=纯向量）
+}
+
+// info 索引一致性对账结果
+export interface KnowledgeIndexConsistency {
+  unitCount: number;
+  // info 缺少 FTS 正文行的分块：全文检索永远召不回
+  missingSearchTextUnitIds: string[];
+  // info 缺少向量的分块：向量检索永远召不回
+  missingEmbeddingUnitIds: string[];
+  // info 指向已删除分块的孤立 FTS 行数量：内容已失效但仍可能被召回
+  orphanSearchTextCount: number;
 }
 
 // info 搜索输出项
@@ -177,7 +189,7 @@ export class KnowledgeIndexStore {
       while (index < chunkIds.length) {
         const chunkId = chunkIds[index];
         delSearchUnit.run(chunkId);
-        delSearchText.run(chunkId, 'unit');
+        delSearchText.run(chunkId, KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE);
         index++;
         if (Date.now() - batchStart >= DELETE_YIELD_BUDGET_MS) {
           break;
@@ -245,15 +257,21 @@ export class KnowledgeIndexStore {
     input: KnowledgeIndexRebuildMaterialInput[],
   ): void {
     const transaction = this.readyDb.transaction(() => {
-      // info 1. 收集旧 search_unit 的 content_hash 用于后续清理
+      // info 1. 收集旧 search_unit 的 unit_id / content_hash 用于后续清理
       const oldUnits = this.readyDb
-        .prepare('SELECT content_hash FROM search_unit WHERE material_id = ?')
-        .all(materialId) as Array<{ content_hash: string }>;
+        .prepare('SELECT unit_id, content_hash FROM search_unit WHERE material_id = ?')
+        .all(materialId) as Array<{ unit_id: string; content_hash: string }>;
 
       // info 2. 删除旧 search_unit 及其关联的 search_text
+      // info search_text 以 chunkId（即 unit_id）为 target_id，必须按旧分块逐条删除，
+      // info 传入 materialId 会删不到任何行，导致旧 FTS 行残留
       this.readyDb.prepare('DELETE FROM search_unit WHERE material_id = ?').run(materialId);
-      this.readyDb.prepare('DELETE FROM search_text WHERE target_type = ? AND target_id = ?')
-        .run('unit', materialId);
+      const delOldSearchText = this.readyDb.prepare(
+        'DELETE FROM search_text WHERE target_type = ? AND target_id = ?',
+      );
+      for (const oldUnit of oldUnits) {
+        delOldSearchText.run(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE, oldUnit.unit_id);
+      }
 
       // info 3. UPSERT material 记录
       this.readyDb.prepare(`
@@ -286,7 +304,14 @@ export class KnowledgeIndexStore {
         this.readyDb.prepare(`
           INSERT INTO search_text (search_text_id, target_type, target_id, kind, text, embedding_text_hash)
           VALUES (?, ?, ?, ?, ?, ?)
-        `).run(`${item.chunkId}_body`, 'unit', item.chunkId, 'body', item.content, eHash);
+        `).run(
+          `${item.chunkId}_body`,
+          KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE,
+          item.chunkId,
+          'body',
+          item.content,
+          eHash,
+        );
 
         // info 4d. 插入 embedding（如果提供了向量）
         if (item.embedding) {
@@ -437,7 +462,7 @@ export class KnowledgeIndexStore {
       .prepare(
         `SELECT st.target_id, st.text
          FROM search_text st
-         WHERE st.target_type = 'search_unit' AND st.kind = 'body' AND st.target_id IN (${placeholders})`,
+         WHERE st.target_type = '${KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE}' AND st.kind = 'body' AND st.target_id IN (${placeholders})`,
       )
       .all(...unitIds) as Array<{ target_id: string; text: string }>;
 
@@ -451,6 +476,8 @@ export class KnowledgeIndexStore {
   }
 
   // info 混合搜索：RRF 合并 BM25 + 向量结果
+  // info 融合结果是 RRF 排名倒数（量级 1/(k+rank)，约 0.008~0.017），
+  // info 属于 ranking 分数而非相似度，阈值过滤由上层按 scoreKind 判定，此处不做过滤
   private searchHybrid(input: KnowledgeIndexSearchInput): KnowledgeIndexSearchOutputItem[] {
     const alpha = input.alpha ?? 0.7;
 
@@ -495,6 +522,98 @@ export class KnowledgeIndexStore {
     }
 
     return merged.sort((a, b) => b.score - a.score).slice(0, input.topK);
+  }
+
+  // info 索引一致性对账：检出「有分块无正文行」「有正文行无向量」「正文行指向已删除分块」三类静默失效
+  // info expectEmbedding 为 true 时（知识库配置了嵌入模型），正文行未写入向量哈希也算缺失向量
+  getConsistency(options?: { expectEmbedding?: boolean }): KnowledgeIndexConsistency {
+    const expectEmbedding = options?.expectEmbedding ?? false;
+
+    const unitCountRow = this.readyDb
+      .prepare('SELECT COUNT(*) AS count FROM search_unit')
+      .get() as { count: number };
+
+    // info 缺少 FTS 正文行：左连接后 search_text 侧为空即为缺失，全文检索永远召不回该分块
+    const missingSearchText = this.readyDb
+      .prepare(
+        `SELECT su.unit_id
+         FROM search_unit su
+         LEFT JOIN search_text st
+           ON st.target_id = su.unit_id
+          AND st.target_type = ?
+          AND st.kind = 'body'
+         WHERE st.search_text_id IS NULL`,
+      )
+      .all(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE) as Array<{ unit_id: string }>;
+
+    // info 缺少向量：正文行的向量哈希为空，或该哈希在 embedding 表中查不到对应向量
+    const embeddingRows = this.readyDb
+      .prepare(
+        `SELECT su.unit_id, st.embedding_text_hash AS hash, e.embedding_text_hash AS resolved
+         FROM search_unit su
+         JOIN search_text st
+           ON st.target_id = su.unit_id
+          AND st.target_type = ?
+          AND st.kind = 'body'
+         LEFT JOIN embedding e ON e.embedding_text_hash = st.embedding_text_hash`,
+      )
+      .all(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE) as Array<{
+      unit_id: string;
+      hash: string;
+      resolved: string | null;
+    }>;
+    const missingEmbedding = embeddingRows
+      .filter(
+        (row) =>
+          (expectEmbedding && row.hash === '') ||
+          (row.hash !== '' && row.resolved === null),
+      )
+      .map((row) => row.unit_id);
+
+    // info 孤立正文行：目标分块已不存在，属旧索引清理不彻底的残留
+    const orphanRow = this.readyDb
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM search_text st
+         LEFT JOIN search_unit su ON su.unit_id = st.target_id
+         WHERE st.target_type = ? AND su.unit_id IS NULL`,
+      )
+      .get(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE) as { count: number };
+
+    return {
+      unitCount: unitCountRow.count,
+      missingSearchTextUnitIds: missingSearchText.map((row) => row.unit_id),
+      missingEmbeddingUnitIds: missingEmbedding,
+      orphanSearchTextCount: orphanRow.count,
+    };
+  }
+
+  // info 清理孤立正文行（目标分块已不存在），返回删除条数
+  deleteOrphanSearchText(): number {
+    const result = this.readyDb
+      .prepare(
+        `DELETE FROM search_text
+         WHERE target_type = ?
+           AND target_id NOT IN (SELECT unit_id FROM search_unit)`,
+      )
+      .run(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE);
+    return Number(result.changes ?? 0);
+  }
+
+  // info 列出索引中已有的材料 ID（material_id 即知识项 ID）
+  listMaterialIds(): string[] {
+    const rows = this.readyDb
+      .prepare('SELECT DISTINCT material_id FROM search_unit')
+      .all() as Array<{ material_id: string }>;
+    return rows.map((row) => row.material_id);
+  }
+
+  // info 分块 → 材料（知识项）映射，用于把索引级问题归属到具体知识项
+  getUnitMaterialMap(): Map<string, string> {
+    const rows = this.readyDb
+      .prepare('SELECT unit_id, material_id FROM search_unit')
+      .all() as Array<{ unit_id: string; material_id: string }>;
+    return new Map(rows.map((row) => [row.unit_id, row.material_id]));
   }
 
   // info 准备 FTS5 查询字符串

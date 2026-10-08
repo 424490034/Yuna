@@ -69,19 +69,22 @@ export function serializeUntitledFolders(folderAbsPaths: string[]): string {
 
 /**
  * 保存序列化：主项目与参考项目统一写相对 targetDir 的路径（跨盘符回退绝对），
- * name 取目录名；文件保存在主项目内部时主项目路径自然退化为 "."。
+ * name 取目录自定义名（nameOf 命中时）或目录名；文件保存在主项目内部时主项目路径自然退化为 "."。
  */
 export function serializeWorkspaceFoldersForSave(params: {
   mainRoot: string;
   refPaths: string[];
   targetDir: string;
+  /** info 可选：按绝对路径返回条目自定义展示名（用于原地回写时保留文件中已有的 name） */
+  nameOf?: (absPath: string) => string | undefined;
 }): string {
-  const { mainRoot, refPaths, targetDir } = params;
+  const { mainRoot, refPaths, targetDir, nameOf } = params;
+  const nameOfAbs = (abs: string): string => nameOf?.(abs) ?? basenameOf(abs);
   return JSON.stringify(
     {
       folders: [
-        { path: relativize(targetDir, mainRoot), name: basenameOf(mainRoot) },
-        ...refPaths.map((abs) => ({ path: relativize(targetDir, abs), name: basenameOf(abs) })),
+        { path: relativize(targetDir, mainRoot), name: nameOfAbs(mainRoot) },
+        ...refPaths.map((abs) => ({ path: relativize(targetDir, abs), name: nameOfAbs(abs) })),
       ],
     },
     null,

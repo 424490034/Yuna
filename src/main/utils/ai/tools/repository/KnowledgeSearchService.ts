@@ -188,11 +188,12 @@ class KnowledgeSearchServiceClass implements ILifecycle {
   }
 
   // info 向量搜索：使用 KnowledgeIndexStore.search() 的 vector 模式（余弦相似度）
+  // info threshold 为 0 表示不过滤（混合检索的候选召回阶段使用）
   private async vectorSearch(
     baseId: number,
     queryVector: number[],
     topK: number,
-    threshold: number,
+    threshold = 0,
   ): Promise<SearchResultInternal[]> {
     try {
       const indexStore = knowledgeIndexStoreCache.get(String(baseId));
@@ -204,8 +205,11 @@ class KnowledgeSearchServiceClass implements ILifecycle {
       });
 
       const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
-      return enriched
-        .filter((r) => r.similarity >= threshold)
+      const filtered =
+        threshold > 0
+          ? enriched.filter((r) => r.similarity >= threshold)
+          : enriched;
+      return filtered
         .sort((a, b) => b.similarity - a.similarity)
         .slice(0, topK);
     } catch {
@@ -223,7 +227,7 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         try {
           const vec = bufferToVector(chunk.vector);
           const similarity = cosineSimilarity(queryVector, vec);
-          if (similarity >= threshold) {
+          if (threshold <= 0 || similarity >= threshold) {
             scored.push({
               chunk,
               similarity,
@@ -297,13 +301,14 @@ class KnowledgeSearchServiceClass implements ILifecycle {
   }
 
   // info 混合搜索：KnowledgeIndexStore hybrid 模式 + RRF 合并
+  // info 融合分是 ranking 分数（RRF 排名倒数，量级 ≈0.01），与相似度阈值不同量纲，
+  // info 因此混合检索不做阈值过滤，弱相关由 topK + rerank + MMR 控制
   private async hybridSearch(
     baseId: number,
     query: string,
     queryVector: number[],
     topK: number,
     _alpha: number,
-    threshold: number,
   ): Promise<SearchResultInternal[]> {
     // info 尝试使用 KnowledgeIndexStore 的 hybrid 搜索
     try {
@@ -316,14 +321,14 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         alpha: _alpha,
       });
 
-      const enriched = await this.enrichIndexResults(baseId, indexResults, topK);
-      return enriched
-        .filter((r) => r.keywordScore >= threshold)
-        .slice(0, topK);
+      return (await this.enrichIndexResults(baseId, indexResults, topK)).slice(
+        0,
+        topK,
+      );
     } catch {
       // info hybrid 索引不可用时，回退到分别搜索 + RRF 合并
       const [vectorResults, keywordResults] = await Promise.all([
-        this.vectorSearch(baseId, queryVector, topK * 2, threshold),
+        this.vectorSearch(baseId, queryVector, topK * 2),
         this.fts5Search(baseId, query, topK).then((r) =>
           r.length > 0 ? r : this.keywordSearch(baseId, query, topK),
         ),
@@ -377,7 +382,6 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         queryVector,
         internalTopK,
         alpha,
-        threshold,
       );
       scoreKind = 'ranking';
     } else if (searchMode === 'vector' && queryVector) {
@@ -392,17 +396,10 @@ class KnowledgeSearchServiceClass implements ILifecycle {
       scoreKind = 'ranking';
     }
 
-    // info 阈值过滤（在 rerank 前，减少内存占用）
-    if (threshold > 0) {
-      results = results.filter((r) => {
-        let s: number;
-        if (searchMode === 'vector') {
-          s = r.similarity;
-        } else {
-          s = r.keywordScore;
-        }
-        return s >= threshold;
-      });
+    // info 阈值过滤：只对 relevance 分数（向量余弦相似度）生效
+    // info ranking 分数（BM25 / RRF 融合分）与相似度阈值量纲不同，按阈值过滤会误杀全部结果
+    if (threshold > 0 && scoreKind === 'relevance') {
+      results = results.filter((r) => r.similarity >= threshold);
     }
 
     // info Rerank 精排（可选）
@@ -422,7 +419,7 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         .map((r) => results[r.index])
         .slice(0, topK);
       results = rerankedResults;
-      scoreKind = 'ranking';
+      // info 精排只改变排序不改变分数量纲，scoreKind 保持检索模式判定的结果
     }
 
     // info 可见性过滤：只返回 completed 状态且属于当前知识库的项
