@@ -118,12 +118,20 @@ void (async () => {
   // info 走 startExtHostSession 会话：编辑器面板内的停靠组件随后调用会直接短路（幂等）；
   // info 引导失败仅降级扩展能力，不阻断 IDE 启动
   const surfaceParam = new URLSearchParams(window.location.search).get('surface');
-  if (shouldBootstrapExtHost(surfaceParam)) {
+  // info 服务编排与扩展注册分开：只要窗口可能用到 Monaco（除独立 agent 窗口外的所有 IDE 窗口，
+  // info 含无 surface 的主窗口），就必须在 App 依赖图求值前完成服务编排（initialize 只允许一次且须早于首个 editor）。
+  // info 否则 App 内的 monacoSetup 会在模块顶层以空 override 抢先初始化服务，后续编辑器拿不到
+  // info MarkdownRendererService 等 override 而抛错，React 无 error boundary 会整树卸载成白屏。
+  // info 扩展「注册」仍只在编辑器窗口：agent 主窗口只备服务、不加载任何已安装扩展。
+  if (surfaceParam !== 'agent') {
     try {
-      const { startExtHostSession } = await import(
+      const { ensureExtHostInitializedFromRpc, startExtHostSession } = await import(
         './src/features/yuna/extensions/extHostRuntime'
       );
-      await startExtHostSession();
+      await ensureExtHostInitializedFromRpc();
+      if (shouldBootstrapExtHost(surfaceParam)) {
+        await startExtHostSession();
+      }
     } catch (err) {
       console.error('[ide-entry] 扩展宿主引导失败，降级启动:', err);
     }
