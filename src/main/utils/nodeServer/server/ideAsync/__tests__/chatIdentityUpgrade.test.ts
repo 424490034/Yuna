@@ -93,24 +93,33 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import workspaceRpc from '../workspaceRpc';
-import chatRpc from '../chatRpc';
-import { workspaceStore } from '../workspaceSnapshot';
+import chatRpc, { clearIdeChatStore } from '../chatRpc';
+import {
+  workspaceStore,
+  writeWorkspaceSnapshotV2,
+} from '../workspaceSnapshot';
+import { registerWindowRoot, unregisterWindowRoot } from '../workspaceWindowRoots';
 import { StoreStorageKey } from '../../../../../consts';
 
 type WorkspaceProps = Parameters<typeof workspaceRpc>[0];
 type ChatProps = Parameters<typeof chatRpc>[0];
 
-/** 构造 workspaceRpc 入参 */
-function makeProps(action: string, args: unknown[]): WorkspaceProps {
+/** 路径 → folder/身份键归一形（与主进程 normRootKey 同形） */
+function normKeyOf(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 构造 workspaceRpc 入参（winId 缺省为未注册窗口，回落全局快照） */
+function makeProps(action: string, args: unknown[], winId = 'win-test'): WorkspaceProps {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args, yunaWinId: winId } },
   } as unknown as WorkspaceProps;
 }
 
 /** 构造 chatRpc 入参（与 workspaceRpc 请求信封同构，类型独立断言） */
-function makeChatProps(action: string, args: unknown[]): ChatProps {
+function makeChatProps(action: string, args: unknown[], winId = 'win-test'): ChatProps {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args, yunaWinId: winId } },
   } as unknown as ChatProps;
 }
 
@@ -178,5 +187,98 @@ describe('工作区身份升级与会话归属', () => {
       makeChatProps('threads:listLight', []),
     )) as unknown as { threads: unknown[] };
     expect(afterReopen.threads).toHaveLength(0);
+  });
+});
+
+describe('窗口级线程列出与身份迁移（窗口身份 ≠ 全局身份）', () => {
+  /** 以 .yuna-workspace 文件挂载的 editor 窗口（file 身份，非 folder 形态） */
+  const winId = 'win-scope-sidebar';
+  /** 以 untitled 临时文件挂载、用于另存为的 editor 窗口 */
+  const saveWinId = 'win-scope-save';
+  let winRoot = '';
+  let winRef = '';
+  let wsFile = '';
+
+  beforeAll(async () => {
+    winRoot = path.join(base, 'scope-main');
+    winRef = path.join(base, 'scope-ref');
+    wsFile = path.join(base, 'scope.yuna-workspace');
+    await fs.mkdir(winRoot, { recursive: true });
+    await fs.mkdir(winRef, { recursive: true });
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: winRoot }, { path: winRef }] }),
+      'utf-8',
+    );
+  });
+
+  afterAll(() => {
+    unregisterWindowRoot(winId);
+    unregisterWindowRoot(saveWinId);
+  });
+
+  /** 全局挂载 mainRoot（folder 身份），与下述窗口身份不同源 */
+  function seedGlobalFolderWorkspace(): void {
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      refsByProject: {},
+      untitledConfigPath: null,
+      identity: `folder:${normKeyOf(mainRoot)}`,
+    });
+  }
+
+  it('listAgentSidebar：路径→身份键按窗口身份映射（file 挂载），不按全局 folder 身份', async () => {
+    clearIdeChatStore();
+    seedGlobalFolderWorkspace();
+    // info 窗口以 .yuna-workspace 文件挂载：窗口身份为 file 键，全局身份为 folder 键
+    registerWindowRoot(winId, winRoot, wsFile);
+
+    // info 全局身份下的线程（未注册窗口回落全局身份）
+    const globalCreated = (await chatRpc(makeChatProps('threads:create', []))) as unknown as {
+      id: string;
+    };
+    // info 本窗口身份下的线程
+    const winCreated = (await chatRpc(
+      makeChatProps('threads:create', [], winId),
+    )) as unknown as { id: string };
+
+    const sidebar = (await chatRpc(
+      makeChatProps('threads:listAgentSidebar', [[winRoot]], winId),
+    )) as unknown as {
+      workspaces: Array<{ resolvedPath: string | null; threads: Array<{ id: string }> }>;
+    };
+    expect(sidebar.workspaces).toHaveLength(1);
+    expect(sidebar.workspaces[0].resolvedPath).toBe(winRoot);
+    // info 本窗口工作区路径只命中本窗口身份线程；按全局身份映射会落到 folder:<winRoot> 得到空列表
+    expect(sidebar.workspaces[0].threads.map((t) => t.id)).toEqual([winCreated.id]);
+    expect(sidebar.workspaces[0].threads.map((t) => t.id)).not.toContain(globalCreated.id);
+  });
+
+  it('saveUntitled 身份迁移只作用本窗口：其他身份的线程保持原样', async () => {
+    clearIdeChatStore();
+    seedGlobalFolderWorkspace();
+    const temp = path.join(base, 'workspaces', 'tmp-scope-save.yuna-workspace');
+    await fs.mkdir(path.dirname(temp), { recursive: true });
+    await fs.writeFile(temp, JSON.stringify({ folders: [{ path: winRoot }] }), 'utf-8');
+    registerWindowRoot(saveWinId, winRoot, temp);
+
+    await chatRpc(makeChatProps('threads:create', []));
+    await chatRpc(makeChatProps('threads:create', [], saveWinId));
+
+    const target = path.join(base, 'scope-saved.yuna-workspace');
+    const saved = await workspaceRpc(makeProps('workspace:saveUntitled', [target], saveWinId));
+    expect(saved).toMatchObject({ ok: true, configPath: path.resolve(target) });
+
+    // info 本窗口线程随身份迁移（untitled→file），本窗口列表仍可见
+    const winLight = (await chatRpc(
+      makeChatProps('threads:listLight', [], saveWinId),
+    )) as unknown as { threads: unknown[] };
+    expect(winLight.threads).toHaveLength(1);
+    // info 全局身份的线程未被卷入迁移（迁移只作用本窗口身份，不并入其他工作区）
+    const globalLight = (await chatRpc(makeChatProps('threads:listLight', []))) as unknown as {
+      threads: unknown[];
+    };
+    expect(globalLight.threads).toHaveLength(1);
   });
 });

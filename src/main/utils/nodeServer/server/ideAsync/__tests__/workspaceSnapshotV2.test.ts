@@ -2,7 +2,10 @@ import { StoreStorageKey } from '../../../../../consts';
 import {
   buildCurrentFolders,
   clearWorkspaceSnapshotStore,
+  normalizeIdentityKey,
+  readRefsForIdentity,
   readWorkspaceSnapshotV2,
+  resolveWorkspaceIdentityPreference,
   writeWorkspaceSnapshotV2,
   workspaceStore,
   type IdeWorkspaceSnapshotV2,
@@ -118,5 +121,55 @@ describe('workspaceSnapshot V2', () => {
     });
     // info 只物化当前主项目的 refs，其它主项目的记忆不出现
     expect(folders.map((f) => f.rootKey)).toEqual(['main', 'd:/code/ref-a']);
+  });
+});
+
+describe('工作区身份解析优先级（参考项目读取同源）', () => {
+  it('normalizeIdentityKey：身份键原样，裸路径归一为 folder 键，空值 null', () => {
+    expect(normalizeIdentityKey('folder:d:/work/main')).toBe('folder:d:/work/main');
+    expect(normalizeIdentityKey('untitled:c:/u/workspaces/1.yuna-workspace')).toBe(
+      'untitled:c:/u/workspaces/1.yuna-workspace',
+    );
+    expect(normalizeIdentityKey('D:\\Work\\Main\\')).toBe('folder:d:/work/main');
+    expect(normalizeIdentityKey('')).toBeNull();
+    expect(normalizeIdentityKey('   ')).toBeNull();
+    expect(normalizeIdentityKey(undefined)).toBeNull();
+  });
+
+  it('resolveWorkspaceIdentityPreference：线程绑定优先，其次窗口，最后全局', () => {
+    expect(
+      resolveWorkspaceIdentityPreference({
+        bound: 'folder:d:/work/a',
+        windowIdentity: 'folder:d:/work/b',
+        globalIdentity: 'folder:d:/work/c',
+      }),
+    ).toBe('folder:d:/work/a');
+    expect(
+      resolveWorkspaceIdentityPreference({
+        windowIdentity: 'folder:d:/work/b',
+        globalIdentity: 'folder:d:/work/c',
+      }),
+    ).toBe('folder:d:/work/b');
+    expect(resolveWorkspaceIdentityPreference({ globalIdentity: 'folder:d:/work/c' })).toBe(
+      'folder:d:/work/c',
+    );
+    expect(resolveWorkspaceIdentityPreference({})).toBeNull();
+  });
+
+  it('窗口身份与全局身份不同时，按窗口身份能取到已添加的参考项目', () => {
+    const snapshot: IdeWorkspaceSnapshotV2 = {
+      root: 'D:\\work\\global',
+      recents: [],
+      refsByProject: { 'folder:d:/work/window': ['D:\\code\\ref-window'] },
+      untitledConfigPath: null,
+      identity: 'folder:d:/work/global',
+    };
+    const identity = resolveWorkspaceIdentityPreference({
+      windowIdentity: 'folder:d:/work/window',
+      globalIdentity: 'folder:d:/work/global',
+    });
+    expect(readRefsForIdentity(snapshot, identity ?? '')).toEqual(['D:\\code\\ref-window']);
+    // info 回归基线：修复前用全局身份取 refs 得到空清单（模型读不到参考项目）
+    expect(readRefsForIdentity(snapshot, 'folder:d:/work/global')).toEqual([]);
   });
 });
