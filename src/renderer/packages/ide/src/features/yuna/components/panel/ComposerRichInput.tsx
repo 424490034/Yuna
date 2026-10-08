@@ -5,6 +5,7 @@ import {
 	newSegmentId,
 	segmentsContentKey,
 	segmentsToWireText,
+	type ComposerLineRange,
 	type ComposerSegment,
 	type PersistedComposerAttachment,
 } from '../../utils/composerSegments';
@@ -27,8 +28,8 @@ type Props = {
 	onSegmentsChange: (next: ComposerSegment[]) => void;
 	className?: string;
 	placeholder?: string;
-	/** 点击文件 chip：打开侧栏预览 */
-	onFilePreview: (relPath: string) => void;
+	/** 点击文件 chip：打开侧栏预览（带行范围时跳到起始行） */
+	onFilePreview: (relPath: string, lineRange?: ComposerLineRange) => void;
 	/** 将拖放/粘贴的文件写入工作区并返回相对路径（与 @ 引用一致） */
 	onComposerAttachFiles?: (files: File[]) => Promise<PersistedComposerAttachment[]>;
 	/** 与 useComposerAtMention 联动 */

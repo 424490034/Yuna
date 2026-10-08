@@ -125,7 +125,14 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 		) {
 			return false;
 		}
-		if (x.kind === 'file_ref' && y.kind === 'file_ref' && (x.relPath !== y.relPath || x.rootKey !== y.rootKey)) {
+		if (
+			x.kind === 'file_ref' &&
+			y.kind === 'file_ref' &&
+			(x.relPath !== y.relPath ||
+				x.rootKey !== y.rootKey ||
+				(x.startLine ?? 0) !== (y.startLine ?? 0) ||
+				(x.endLine ?? 0) !== (y.endLine ?? 0))
+		) {
 			return false;
 		}
 		if (

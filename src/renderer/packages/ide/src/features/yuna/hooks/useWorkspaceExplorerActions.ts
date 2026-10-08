@@ -1,11 +1,6 @@
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
-import {
-	getComposerCaretSnapshot,
-	insertInlineChipReferenceAtCaret,
-	readSegmentsFromRoot,
-	type FileChipDomHandlers,
-} from '../utils/composerRichDom';
+import { insertComposerFileReference } from '../utils/composerInsertion';
 import type { EditorTab } from '../components/editor/EditorTabBar';
 import { readStoredWorkspaceLauncher } from '../components/shell/workspaceLaunchers';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
@@ -179,40 +174,19 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写
 			const refRootKey = effectiveRootKey !== MAIN_ROOT_KEY ? effectiveRootKey : undefined;
 			// info 文件/目录段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局进右侧模型对话
-			// info 光标位置感知（记忆最后聚焦的输入框语义）：不能依赖 activeElement——
-			// info 右键文件树后 composer 必然失焦，且左键点击菜单项还会清掉选区。
-			// info 策略：优先当前选区（仍停留时），否则用聚焦期光标快照（markRichRootFocused/selectionchange 跟踪）；
-			// info 聚焦过其他可输入元素（搜索框/另一个输入框）时快照已清除 → 回落追加末尾默认行为
-			const candidateRoots = [deps.composerRichBottomRef.current, deps.composerRichHeroRef.current];
-			const focusedRoot = candidateRoots.find(
-				(root): root is HTMLDivElement =>
-					!!root && (document.activeElement === root || getComposerCaretSnapshot(root) !== null),
+			// info 插入位置语义与编辑器选区「添加到对话」共用共享实现（光标感知，无光标时回落末尾）
+			const insertedAtCaret = insertComposerFileReference(
+				{
+					composerRichBottomRef: deps.composerRichBottomRef,
+					composerRichHeroRef: deps.composerRichHeroRef,
+					setComposerSegments: deps.setComposerSegments,
+				},
+				rel,
+				{ isDirectory: isDir, ...(refRootKey ? { rootKey: refRootKey } : {}) },
 			);
-			if (focusedRoot) {
-				const presetRange = getComposerCaretSnapshot(focusedRoot);
-				const handlers: FileChipDomHandlers = {
-					onPreview: () => {
-						/* chip 点击预览由 ComposerRichInput 自身事件接管，此处无需处理 */
-					},
-					// info DOM 变更后回读 segments 同步共享状态（单一数据源仍是 composer segments state）
-					onStructureChange: () => {
-						deps.setComposerSegments(readSegmentsFromRoot(focusedRoot));
-					},
-				};
-				insertInlineChipReferenceAtCaret(focusedRoot, rel, newSegmentId(), handlers, isDir, presetRange, refRootKey);
-				return;
+			if (!insertedAtCaret) {
+				focusComposer();
 			}
-			deps.setComposerSegments((prev) => {
-				const next = [...prev];
-				const last = next[next.length - 1];
-				if (last?.kind === 'text' && last.text.length > 0 && !/\s$/.test(last.text)) {
-					next[next.length - 1] = { ...last, text: `${last.text} ` };
-				}
-				next.push({ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}), ...(refRootKey ? { rootKey: refRootKey } : {}) });
-				next.push({ id: newSegmentId(), kind: 'text', text: '' });
-				return next;
-			});
-			focusComposer();
 		},
 		addToNewChat: async (rel, isDir) => {
 			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写

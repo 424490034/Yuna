@@ -3362,6 +3362,8 @@ export const messagesZhCN: Record<string, string> = {
   'editor.closeGroupAria': '关闭分组',
   'editor.unsavedAria': '未保存',
   'editor.closeTabAria': '关闭 {{file}}',
+  // ---- 编辑器选区浮动工具条 ----
+  'editor.addSelectionToChat': '添加到对话',
   // ---- 编辑器标题动作栏与「更多」菜单 ----
   'editor.title.openFile': '打开文件',
   'editor.title.prevChange': '上一个更改',

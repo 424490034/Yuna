@@ -226,3 +226,118 @@ describe('cloneMessagesWithExpandedLastUser 结构化优先/文本回退', () =>
     expect(out[0].content).toBe('看 @src/a.ts');
   });
 });
+
+describe('file_ref 行范围快照按行裁剪注入', () => {
+  let root = '';
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-linerange-'));
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    // 5 行内容 + 末尾换行（split('\n') 会产生 6 项，末项为空串）
+    fs.writeFileSync(
+      path.join(root, 'src', 'multi.ts'),
+      ['line one', 'line two', 'line three', 'line four', 'line five'].join('\n') + '\n',
+    );
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('带 startLine/endLine 时仅注入该行范围并标注行号后缀', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 2, endLine: 3 }],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts:2-3');
+    expect(out).toContain('line two');
+    expect(out).toContain('line three');
+    expect(out).not.toContain('line one');
+    expect(out).not.toContain('line four');
+  });
+
+  it('单行选区标注为 :N 且仅注入该行', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 4, endLine: 4 }],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts:4');
+    expect(out).toContain('line four');
+    expect(out).not.toContain('line three');
+  });
+
+  it('endLine 越界时裁剪到文件末行（有效行数不含末尾空行）', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 3, endLine: 999 }],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts:3-5');
+    expect(out).toContain('line three');
+    expect(out).toContain('line five');
+  });
+
+  it('startLine 越界（超出文件有效行数）时回落整文件注入', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 100, endLine: 120 }],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts\n');
+    expect(out).toContain('line one');
+    expect(out).toContain('line five');
+  });
+
+  it('非法行范围（仅 endLine / startLine 非数字）回落整文件注入', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const missingStart = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', endLine: 3 }],
+      folders,
+    );
+    expect(missingStart).toContain('### 工作区文件: src/multi.ts\n');
+    expect(missingStart).toContain('line one');
+
+    const badStart = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 'abc', endLine: 3 }],
+      folders,
+    );
+    expect(badStart).toContain('### 工作区文件: src/multi.ts\n');
+    expect(badStart).toContain('line one');
+  });
+
+  it('同一文件的不同行范围各自注入（去重键含行范围）', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看',
+      [
+        { kind: 'file_ref', relPath: 'src/multi.ts', startLine: 1, endLine: 1 },
+        { kind: 'file_ref', relPath: 'src/multi.ts', startLine: 3, endLine: 3 },
+      ],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts:1');
+    expect(out).toContain('### 工作区文件: src/multi.ts:3');
+    expect(out).toContain('line one');
+    expect(out).toContain('line three');
+  });
+
+  it('无行范围时保持整文件注入（label 无后缀，兼容旧格式）', () => {
+    const folders = buildStructuredWorkspaceFolders(root, []);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '看看 @src/multi.ts',
+      [{ kind: 'file_ref', relPath: 'src/multi.ts' }],
+      folders,
+    );
+    expect(out).toContain('### 工作区文件: src/multi.ts\n');
+    expect(out).toContain('line one');
+    expect(out).toContain('line five');
+  });
+});

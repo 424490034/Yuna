@@ -116,6 +116,7 @@ import {
   segmentsToWireText,
   segmentsTrimmedEmpty,
   userMessageToSegments,
+  type ComposerLineRange,
 } from '../utils/composerSegments';
 import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import {
@@ -125,6 +126,7 @@ import {
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../utils/composerRichDom';
+import { insertComposerFileReference } from '../utils/composerInsertion';
 import {
   useComposerAtMention,
   type AtComposerSlot,
@@ -4556,16 +4558,16 @@ function AppMainWorkspaceInner() {
 
   /** 勿内联箭头传入 useComposerAtMention，否则每轮 render 新引用会拖垮 handleAtKeyDown → sharedComposerProps */
   const onAtMentionFileChipPreview = useCallback(
-    (relPath: string) => {
-      void onExplorerOpenFile(relPath);
+    (relPath: string, lineRange?: ComposerLineRange) => {
+      void onExplorerOpenFile(relPath, lineRange?.startLine, lineRange?.endLine);
     },
     [onExplorerOpenFile],
   );
 
   /** composer @ 菜单打开文件回调 */
   const composerExplorerOpenRel = useCallback(
-    (rel: string) => {
-      void onExplorerOpenFile(rel);
+    (rel: string, lineRange?: ComposerLineRange) => {
+      void onExplorerOpenFile(rel, lineRange?.startLine, lineRange?.endLine);
     },
     [onExplorerOpenFile],
   );
@@ -6549,7 +6551,8 @@ function AppMainWorkspaceInner() {
     onStartInlineResend,
     onRetryFailedAssistant,
     shell,
-    onExplorerOpenFile,
+    // info 按 useAgentChatPanelProps 的 (rel, lineRange?) 契约传入：复用现有适配器转换到 4 参 onExplorerOpenFile
+    onExplorerOpenFile: composerExplorerOpenRel,
     onAgentConversationOpenFile,
     pendingAgentPatches,
     agentReviewBusy,
@@ -7518,6 +7521,14 @@ function AppMainWorkspaceInner() {
               tabRootKey={tab.rootKey ?? ''}
               tabReadonly={tab.readonly === true}
               onOpenFileAtLocation={openFileAtLocation}
+              onAddSelectionToChat={(rel, lineRange, rootKey) => {
+                // info 编辑器选区添加：与资源管理器右键共用共享插入实现（光标感知，无光标回落末尾）
+                insertComposerFileReference(
+                  { composerRichBottomRef, composerRichHeroRef, setComposerSegments },
+                  rel,
+                  { lineRange, ...(rootKey && rootKey !== MAIN_ROOT_KEY ? { rootKey } : {}) },
+                );
+              }}
               editorLocked={!isFocused}
               // info 工具栏行所有组常驻渲染（面包屑+动作按钮占位）：切焦点行高稳定零闪烁，
               // info 非焦点组按钮禁用（editorLocked 联动），每组面包屑行均常驻

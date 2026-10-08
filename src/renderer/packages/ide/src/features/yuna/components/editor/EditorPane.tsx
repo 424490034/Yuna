@@ -5,8 +5,9 @@
 
 import '../../utils/monacoSetup';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { EditorFileBreadcrumb } from './EditorFileBreadcrumb';
+import { EditorSelectionToolbar } from './EditorSelectionToolbar';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
 import { Editor, DiffEditor } from '@monaco-editor/react';
 import {
@@ -15,6 +16,7 @@ import {
 } from './EditorSettingsPanel';
 import { languageFromFilePath } from '../common/fileTypeIcons';
 import { isMarkdownEditorPath } from '../../utils/editorMarkdownView';
+import type { ComposerLineRange } from '../../utils/composerSegments';
 import type { EditorInlineDiffState } from '../../hooks/useEditorTabs';
 import { IconRefresh } from '../common/icons';
 import { VoidSelect } from '../common/VoidSelect';
@@ -71,6 +73,8 @@ export type EditorPaneProps = {
 	tabReadonly?: boolean;
 	/** 跨文件导航回调（import/definition 跳转）：rootKey 为跳转目标归属（参考项目文件打开其所在根） */
 	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
+	/** 编辑器选区「添加到对话」：插入带行范围的文件引用到 composer（与资源管理器右键同语义） */
+	onAddSelectionToChat?: (relPath: string, lineRange: ComposerLineRange, rootKey?: string) => void;
 	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
 	editorLocked?: boolean;
 	/** 是否渲染工具栏行（当前架构所有组常驻渲染以稳定行高，非焦点组动作按钮经 editorLocked 禁用） */
@@ -114,6 +118,7 @@ export const EditorPane = memo(function EditorPane({
 	tabRootKey,
 	tabReadonly = false,
 	onOpenFileAtLocation,
+	onAddSelectionToChat,
 	editorLocked = false,
 	showToolbar = true,
 	lspGetEditor,
@@ -143,6 +148,18 @@ export const EditorPane = memo(function EditorPane({
 	const monacoNsRef = useRef<typeof import('monaco-editor') | null>(null);
 	// 视图态恢复跳过标记（首次挂载不恢复旧态）
 	const restoreDoneRef = useRef(false);
+	// 选区浮动工具条状态（行范围 + 相对画布定位）；null 表示隐藏
+	const [selectionToolbar, setSelectionToolbar] = useState<{
+		startLine: number;
+		endLine: number;
+		top: number;
+		left: number;
+	} | null>(null);
+	// 编辑器画布容器引用（工具条绝对定位的偏移父级）
+	const monacoFillRef = useRef<HTMLDivElement | null>(null);
+	// 选区/滚动订阅句柄（实例替换或卸载时释放）
+	const selectionSubRef = useRef<{ dispose: () => void } | null>(null);
+	const scrollSubRef = useRef<{ dispose: () => void } | null>(null);
 
 	/** 保存当前视图态（切组/切页前快照滚动与光标） */
 	const persistViewState = useCallback(() => {
@@ -171,6 +188,58 @@ export const EditorPane = memo(function EditorPane({
 			persistViewState();
 		};
 	}, [persistViewState]);
+
+	/** 依据当前 Monaco 选区计算工具条定位；无选区/不可见时清除 */
+	const syncSelectionToolbar = useCallback(() => {
+		const ed = editorRef.current;
+		const container = monacoFillRef.current;
+		const sel = ed?.getSelection();
+		const model = ed?.getModel();
+		if (!ed || !container || !sel || sel.isEmpty() || !model) {
+			setSelectionToolbar(null);
+			return;
+		}
+		const startPos = ed.getScrolledVisiblePosition({
+			lineNumber: sel.startLineNumber,
+			column: sel.startColumn,
+		});
+		const endPos = ed.getScrolledVisiblePosition({
+			lineNumber: sel.endLineNumber,
+			column: sel.endColumn,
+		});
+		if (!startPos) {
+			setSelectionToolbar(null);
+			return;
+		}
+		const editorRect = ed.getDomNode()?.getBoundingClientRect();
+		const containerRect = container.getBoundingClientRect();
+		const baseTop = editorRect ? editorRect.top - containerRect.top : 0;
+		const baseLeft = editorRect ? editorRect.left - containerRect.left : 0;
+		// info 优先浮在选区上方；贴近顶部无处可放时落到选区下方
+		const toolbarHeight = 28;
+		const aboveTop = baseTop + startPos.top - toolbarHeight - 4;
+		const belowTop = endPos ? baseTop + endPos.top + endPos.height + 4 : aboveTop;
+		setSelectionToolbar({
+			startLine: sel.startLineNumber,
+			endLine: sel.endLineNumber,
+			top: aboveTop >= 0 ? aboveTop : belowTop,
+			left: Math.max(0, baseLeft + startPos.left),
+		});
+	}, []);
+
+	// 选区工具条可见性守卫：非聚焦组/只读/diff/未接线时一律隐藏
+	const canOfferAddToSelection =
+		!editorLocked &&
+		!editorReadOnly &&
+		activeEditorInlineDiff == null &&
+		typeof onAddSelectionToChat === 'function';
+
+	// 不可用时清除残留工具条（切文件/切只读态）
+	useEffect(() => {
+		if (!canOfferAddToSelection) {
+			setSelectionToolbar(null);
+		}
+	}, [canOfferAddToSelection, filePath]);
 
 	// 包装编辑器挂载：登记引用 + 注册 LSP 桥 + 恢复该组该页视图态
 	const handleMonacoMount = useCallback(
@@ -206,9 +275,14 @@ export const EditorPane = memo(function EditorPane({
 			}
 			// info Ctrl+Click 直通跳转：monaco Action 打开链路对未打开文件静默失败，由 lspBridge 桥接到工作区 tab
 			attachCtrlClickJump(ed, monacoNs);
+			// info 选区工具条：选区变化/滚动时重算定位（多组常驻面板各自订阅本实例）
+			selectionSubRef.current?.dispose();
+			selectionSubRef.current = ed.onDidChangeCursorSelection(() => syncSelectionToolbar());
+			scrollSubRef.current?.dispose();
+			scrollSubRef.current = ed.onDidScrollChange(() => syncSelectionToolbar());
 			onMonacoMount(ed, monacoNs);
 		},
-		[onMonacoMount, groupId, activeTabId, lspGetEditor]
+		[onMonacoMount, groupId, activeTabId, lspGetEditor, syncSelectionToolbar]
 	);
 
 	// info 卸载仅清理本面板实例引用：LSP 桥为模块级会话单例（provider 全局路由焦点编辑器），
@@ -217,6 +291,10 @@ export const EditorPane = memo(function EditorPane({
 		() => () => {
 			editorRef.current = null;
 			monacoNsRef.current = null;
+			selectionSubRef.current?.dispose();
+			selectionSubRef.current = null;
+			scrollSubRef.current?.dispose();
+			scrollSubRef.current = null;
 		},
 		[]
 	);
@@ -380,7 +458,7 @@ export const EditorPane = memo(function EditorPane({
 							<ChatMarkdown content={markdownPreviewContent} />
 						</div>
 					) : (
-						<div className="ref-monaco-fill">
+						<div className="ref-monaco-fill" ref={monacoFillRef}>
 							{activeEditorInlineDiff ? (
 								<DiffEditor
 									key={`diff:${filePath}`}
@@ -432,6 +510,22 @@ export const EditorPane = memo(function EditorPane({
 									}}
 								/>
 							)}
+							{canOfferAddToSelection && selectionToolbar ? (
+								<EditorSelectionToolbar
+									top={selectionToolbar.top}
+									left={selectionToolbar.left}
+									label={t('editor.addSelectionToChat')}
+									onAddToChat={() => {
+										// info 点击瞬间用快照行范围定位引用；根键取当前 tab 归属（主项目缺省不写）
+										onAddSelectionToChat?.(
+											filePath,
+											{ startLine: selectionToolbar.startLine, endLine: selectionToolbar.endLine },
+											tabRootKey || undefined
+										);
+										setSelectionToolbar(null);
+									}}
+								/>
+							) : null}
 						</div>
 					)}
 				</div>
