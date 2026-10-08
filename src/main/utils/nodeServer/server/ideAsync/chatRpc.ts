@@ -227,6 +227,7 @@ import {
   reconcileOnLoad,
   removeItem,
   reorderItems,
+  selectThreadsWithDrainableHead,
   takeItem,
   takeQueued,
   type IdeChatQueueItem,
@@ -921,6 +922,8 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
     if (before && agentId in before) {
       pushAgentSessionSync(yunaWinId, threadId);
     }
+    // info 子代理任务终态：活跃子任务是齐活阻塞源，其完成此前没有出队触发点（队首会永久滞留），此处补触发
+    scheduleQueueDrain(threadId);
   }
   const byAgent = subAgentLiveStreams.get(threadId) ?? {};
   const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
@@ -1942,7 +1945,46 @@ function scheduleBootQueueDrain(): void {
     for (const threadId of Object.keys(readSnapshot().pendingQueues)) {
       attemptDrain(threadId);
     }
+    // info 启动即存在待发队列时拉起兜底看门狗（覆盖重启后阻塞源收敛缺失）
+    ensureQueueDrainWatchdog();
   });
+}
+
+/** 出队兜底看门狗周期（毫秒） */
+const QUEUE_DRAIN_WATCHDOG_MS = 2000;
+
+/** 出队兜底看门狗定时器（仅在存在待发队列时运行，队列清空即停表） */
+let queueDrainWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 停止出队兜底看门狗（无待发队列时调用，避免长期空转） */
+function stopQueueDrainWatchdog(): void {
+  if (queueDrainWatchdogTimer !== null) {
+    clearInterval(queueDrainWatchdogTimer);
+    queueDrainWatchdogTimer = null;
+  }
+}
+
+/**
+ * 拉起出队兜底看门狗：周期性扫描待发队列，对队首可派发的线程尝试一次出队。
+ * 「各自触发」型阻塞源（后台任务 / 后续轮派发泵 / 子 Agent / 交互门 / 会话态）任一路径漏触发时，
+ * 队首会永久滞留；看门狗按固定周期补一次尝试，作为齐活判定的安全网（不绕过 paused 与非齐活判定）。
+ */
+function ensureQueueDrainWatchdog(): void {
+  if (queueDrainWatchdogTimer !== null) {
+    return;
+  }
+  queueDrainWatchdogTimer = setInterval(() => {
+    const threadIds = selectThreadsWithDrainableHead(readSnapshot().pendingQueues);
+    if (threadIds.length === 0) {
+      stopQueueDrainWatchdog();
+      return;
+    }
+    for (const threadId of threadIds) {
+      attemptDrain(threadId);
+    }
+  }, QUEUE_DRAIN_WATCHDOG_MS);
+  // info 兜底定时器不阻止进程退出（Electron 主进程生命周期与测试退出语义）
+  queueDrainWatchdogTimer.unref?.();
 }
 
 /**
@@ -3700,6 +3742,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       );
       writeSnapshot(snapshot);
       pushQueueUpdate(yunaWinId, threadId);
+      // info 入队即拉起兜底看门狗：待发项存在期间必须有周期性重试，防各触发路径漏触发导致队首滞留
+      ensureQueueDrainWatchdog();
       // info 空闲即直发（出队入口内部按齐活判定兜底）
       attemptDrain(threadId);
       return { ok: true, queue: readSnapshot().pendingQueues[threadId] ?? [] };
@@ -3841,6 +3885,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       writeSnapshot(snapshot);
       pushQueueUpdate(yunaWinId, threadId);
+      // info 恢复时待发项仍在：拉起兜底看门狗保证后续周期重试
+      ensureQueueDrainWatchdog();
       // info 恢复即排空（齐活判定内部兜底，非齐活时早退）
       attemptDrain(threadId);
       return {

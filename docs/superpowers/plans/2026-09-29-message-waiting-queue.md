@@ -124,6 +124,14 @@ interface IdeChatQueuedMessage {
 - 验证：主进程 540 例（42 套件）与队列单测 36 例、渲染层 275 例（34 套件）、`tsc`（main + renderer）、`eslint`、`pnpm run rules:check` 全部通过。
 - 已知边界：终止/意外错误的跨窗口回填只作用于“当前正在查看该会话”的窗口（离屏暂存未做）；dnd-kit 拖拽位移使用内联 transform（与既有 `ReorderableList` 同款）；`queue:terminateAndSendHead`/`chat:abort` 在无运行回合时的策略项残留（`flush` 残留无害）。
 
+## 出队滞留与主题对齐修复（2026-10-08）
+
+- 根因：出队触发点实现与设计不符——`sub_agent_background_done` 从未接线（计划列出但缺失），且 `scheduleQueueDrain` 的有限重试只覆盖「运行态未摘除」，其余阻塞源（后台任务 / 后续轮派发泵 / 活跃子 Agent / 交互门 / 会话态）一律依赖「各自触发」；任一漏触发即队首永久滞留（表现为「任务已完成/已停止，队列消息不再发出」）。
+- 主进程补触发点：子代理任务终态（`registerSubAgentLiveTextSink` 的清段信号）此前无出队触发，现于该路径补 `scheduleQueueDrain`。
+- 主进程兜底自愈：新增纯函数 `selectThreadsWithDrainableHead`（+3 例单测）与周期性出队看门狗（2s；仅存在待发队列时运行、队列清空即停表；不绕过 `paused` 与齐活判定），作为各触发路径的安全网。
+- 渲染层主题对齐：补 `:root[data-color-scheme='light'] .ref-bottom-queue-*` 专项覆盖（head / hover / list-frame 含浅色阴影 / chip / paused / 暂停与操作 hover），并给 head / list-frame 增加不透明主题底色回退，防 `color-mix` 不可用时透明露底（浅色下会显成白底）。
+- 验证：队列单测 19 例通过；主进程 86 套件中 2 项既有并行 flaky（`asyncJobManagerCore`、`gitRpcSmartCommit`）单独运行通过；`typecheck-split`、`eslint`、`rules:check` 全绿。运行态端到端未实测（需真实模型调用与子代理后台任务场景）。
+
 ## 涉及文件
 
 - 新增：`src/main/utils/aiRuntime/ide/chat/ideChatQueue.ts`

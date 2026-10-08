@@ -7658,6 +7658,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   display: flex;
   align-items: stretch;
   width: 100%;
+  /* info 先给确定主题底色作回退：color-mix 不可用时不至于透明露出画布（浅色下会显成白底） */
+  background: var(--void-bg-2);
   background: color-mix(in srgb, var(--void-bg-1) 88%, transparent);
   border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
   border-radius: 10px;
@@ -7674,6 +7676,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 }
 
 .ref-bottom-queue-head:hover {
+  background: var(--void-bg-3);
   background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
   border-color: color-mix(in srgb, var(--void-border) 80%, transparent);
   color: var(--void-fg-0);
@@ -7766,6 +7769,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   width: 100%;
   border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
   border-radius: 10px;
+  /* info 同 head：补确定主题底色回退，防透明露底 */
+  background: var(--void-bg-2);
   background: color-mix(in srgb, var(--void-bg-1) 92%, transparent);
   box-shadow: 0 18px 36px -28px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(18px) saturate(1.1);
@@ -7994,6 +7999,34 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* 浅色主题专项覆盖：阴影收敛、边框加深、悬浮/芯片改用浅灰底，避免纯黑重阴影与低对比发灰 */
+:root[data-color-scheme='light'] .ref-bottom-queue-head {
+  background: color-mix(in srgb, var(--void-bg-1) 94%, transparent);
+  border-color: color-mix(in srgb, var(--void-border) 55%, transparent);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head:hover {
+  background: color-mix(in srgb, var(--void-bg-3) 88%, transparent);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-list-frame {
+  background: color-mix(in srgb, var(--void-bg-1) 97%, transparent);
+  box-shadow:
+    0 6px 24px color-mix(in srgb, black 10%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--void-border) 35%, transparent);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-chip,
+:root[data-color-scheme='light'] .ref-bottom-queue-head-paused {
+  background: color-mix(in srgb, var(--void-bg-3) 82%, transparent);
+  border-color: color-mix(in srgb, var(--void-border) 50%, transparent);
+}
+
+:root[data-color-scheme='light'] .ref-bottom-queue-head-pause:hover:not(:disabled),
+:root[data-color-scheme='light'] .ref-bottom-queue-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--void-bg-3) 88%, transparent);
 }
 
 .ref-capsule {

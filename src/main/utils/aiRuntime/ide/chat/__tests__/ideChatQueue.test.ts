@@ -4,6 +4,7 @@ import {
   reconcileOnLoad,
   removeItem,
   reorderItems,
+  selectThreadsWithDrainableHead,
   takeItem,
   takeQueued,
   type IdeChatQueueItem,
@@ -128,6 +129,27 @@ describe('ideChatQueue 纯逻辑', () => {
       const next = reconcileOnLoad([item('a')], predicate);
       expect(next.map((i) => i.id)).toEqual(['a']);
       expect(predicate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('selectThreadsWithDrainableHead', () => {
+    it('收集队首可派发的线程，跳过在飞盾队首', () => {
+      const next = selectThreadsWithDrainableHead({
+        'thread-a': [item('a1')],
+        'thread-b': [item('b1', { status: 'dispatching' }), item('b2')],
+        'thread-c': [item('c1', { status: 'promoted' })],
+      });
+      expect(next.sort()).toEqual(['thread-a', 'thread-c']);
+    });
+
+    it('跳过空队列且不改动入参', () => {
+      const queues = { 'thread-a': [] as IdeChatQueueItem[], 'thread-b': [item('b1')] };
+      expect(selectThreadsWithDrainableHead(queues)).toEqual(['thread-b']);
+      expect(Object.keys(queues)).toEqual(['thread-a', 'thread-b']);
+    });
+
+    it('无待发队列时返回空数组', () => {
+      expect(selectThreadsWithDrainableHead({})).toEqual([]);
     });
   });
 });

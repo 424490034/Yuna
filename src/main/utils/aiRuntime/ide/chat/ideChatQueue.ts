@@ -94,6 +94,24 @@ export function takeQueued(list: IdeChatQueueItem[]): {
 }
 
 /**
+ * 挑选「存在可派发队首」的线程 id（兜底排空扫描数据源）：
+ * 队首存在且非 dispatching（在飞盾）才视为可尝试派发，paused/空闲判定交由调用方。
+ */
+export function selectThreadsWithDrainableHead(
+  pendingQueues: Record<string, IdeChatQueueItem[]>,
+): string[] {
+  // info 遍历全部待发队列，仅收集队首可派发的线程
+  const threadIds: string[] = [];
+  for (const [threadId, queue] of Object.entries(pendingQueues)) {
+    const head = queue[0];
+    if (head && head.status !== 'dispatching') {
+      threadIds.push(threadId);
+    }
+  }
+  return threadIds;
+}
+
+/**
  * 崩溃对账：dispatching/promoted 归位 queued；
  * hasEqualTailMessage 为真（线程尾部已有等值用户消息）时丢弃该条，防重启后重复派发。
  */

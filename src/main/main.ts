@@ -163,6 +163,10 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 // info 反指纹基线：抑制 Chromium AutomationControlled/webdriver 信号（内置浏览器反检测，须在 app ready 前设置）
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+// info 主进程 V8 堆上限兜底：扩展注册链路会把扩展文件内容经 nodeServer 传输（单次响应可达数 MB），
+// info 大批量/大体积扩展（实测 321MB 的扩展）会触发 V8 Zone 分配失败而整进程 OOM 退出。
+// info 抬高上限只降低概率，真正防线是 50MB / 5000 文件的扩展加载门禁（extInstallService 的 measureExtensionFootprint）。
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=8192');
 // info AI 浏览器自动化（Playwright over CDP）：注入 remote-debugging-port=0（OS 随机分配），
 // info 启动后由 playwrightBridge 从 <userData>/DevToolsActivePort 读取实际端口（仅监听 127.0.0.1）
 applyAiBrowserStartupSwitches();
