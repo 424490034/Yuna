@@ -168,6 +168,29 @@ export const ProgressFill = styled.div<{ $percent: number }>`
 	transition: width 0.2s ease;
 `;
 
+/** 设置项行（标题 + 控件 + 说明纵向排布） */
+export const SettingRow = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+`;
+
+/** 文本输入（市场源地址等） */
+export const TextInput = styled.input`
+	height: 30px;
+	padding: 0 10px;
+	border: 1px solid var(--void-border);
+	border-radius: 8px;
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+	font-size: 12px;
+	font-family: inherit;
+	outline: none;
+	&:focus-visible {
+		border-color: var(--void-ring);
+	}
+`;
+
 /** 删除确认条 */
 export const ConfirmBar = styled.div`
 	display: flex;

@@ -1,4 +1,4 @@
-﻿﻿// src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
+// src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
 import {
   createStreamTimeoutManager,
   resolveRoundHardTimeoutMs,

@@ -480,6 +480,15 @@ export function IconPlugin({ className }: { className?: string }) {
 	);
 }
 
+export function IconExtensions({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			{/* 拼图块（扩展视图）：顶部凸起 + 右侧凹口 + 主体 */}
+			<path d="M9.5 4.5A1.5 1.5 0 0 1 11 3a1.5 1.5 0 0 1 1.5 1.5V6h3.5a1 1 0 0 1 1 1v3.5h1.5A1.5 1.5 0 0 1 20 12a1.5 1.5 0 0 1-1.5 1.5H17V17a1 1 0 0 1-1 1h-3.5v1.5A1.5 1.5 0 0 1 11 21a1.5 1.5 0 0 1-1.5-1.5V18H6a1 1 0 0 1-1-1v-3.5H3.5A1.5 1.5 0 0 1 2 12a1.5 1.5 0 0 1 1.5-1.5H5V7a1 1 0 0 1 1-1h3.5V4.5Z" />
+		</svg>
+	);
+}
+
 export function IconTerminal({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

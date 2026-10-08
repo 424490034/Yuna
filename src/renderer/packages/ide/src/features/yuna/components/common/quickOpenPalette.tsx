@@ -133,8 +133,12 @@ type ActionDef = {
 	insertPrefix?: string;
 };
 
+/** 扩展命令面板条目（与主进程 `extensions:commands` 返回同形，另带展示用扩展 id） */
+export type QuickOpenExtensionCommand = { id: string; title: string; extensionId: string };
+
 type NavRow =
 	| { kind: 'action'; id: string; label: string; kbd?: string; insertPrefix?: string }
+	| { kind: 'command'; id: string; label: string; source: string }
 	| {
 			kind: 'file';
 			path: string;
@@ -172,6 +176,10 @@ export type QuickOpenPaletteProps = {
 	gitChangedPaths?: string[];
 	/** 参考项目名映射（rootKey → 展示名）：参考条目 description 显示项目名前缀 */
 	referenceNames?: Record<string, string>;
+	/** 扩展命令列举（命令模式下合并进结果；缺省则不展示扩展命令） */
+	listExtensionCommands?: () => Promise<QuickOpenExtensionCommand[]>;
+	/** 执行扩展命令（由调用方负责激活触发与错误提示） */
+	onRunExtensionCommand?: (id: string) => void;
 	t: TFunction;
 };
 
@@ -205,10 +213,13 @@ export function QuickOpenPalette({
 	searchFiles,
 	gitChangedPaths,
 	referenceNames,
+	listExtensionCommands,
+	onRunExtensionCommand,
 	t,
 }: QuickOpenPaletteProps) {
 	const [query, setQuery] = useState('');
 	const [selected, setSelected] = useState(0);
+	const [extensionCommands, setExtensionCommands] = useState<QuickOpenExtensionCommand[]>([]);
 	const [symbolHits, setSymbolHits] = useState<{ name: string; path: string; line: number; kind: string; highlights?: HighlightRange[] }[]>([]);
 	const [remoteFileHits, setRemoteFileHits] = useState<FileSearchResultItem[]>([]);
 	const [fileSearchLoading, setFileSearchLoading] = useState(false);
@@ -341,6 +352,14 @@ export function QuickOpenPalette({
 
 		if (parsed.mode === 'commands') {
 			addActions(actionsAll);
+			// info 扩展命令按同一过滤词匹配标题与 id（与内置动作同规则）
+			const f = parsed.filter.toLowerCase();
+			for (const command of extensionCommands) {
+				if (f && !command.title.toLowerCase().includes(f) && !command.id.toLowerCase().includes(f)) {
+					continue;
+				}
+				out.push({ kind: 'command', id: command.id, label: command.title, source: command.extensionId });
+			}
 			return out;
 		}
 
@@ -396,7 +415,7 @@ export function QuickOpenPalette({
 		}
 
 		return out;
-	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits]);
+	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits, extensionCommands]);
 
 	useEffect(() => {
 		if (!open) {
@@ -407,6 +426,29 @@ export function QuickOpenPalette({
 		const id = window.setTimeout(() => inputRef.current?.focus(), 30);
 		return () => window.clearTimeout(id);
 	}, [open, initialQuery]);
+
+	// info 扩展命令：进入命令模式时拉取一次（面板打开期间清单稳定，切换过滤词本地匹配）
+	useEffect(() => {
+		if (!open || parsed.mode !== 'commands' || !listExtensionCommands) {
+			setExtensionCommands([]);
+			return;
+		}
+		let alive = true;
+		void listExtensionCommands()
+			.then((items) => {
+				if (alive) {
+					setExtensionCommands(items);
+				}
+			})
+			.catch(() => {
+				if (alive) {
+					setExtensionCommands([]);
+				}
+			});
+		return () => {
+			alive = false;
+		};
+	}, [open, parsed.mode, listExtensionCommands]);
 
 	useEffect(() => {
 		if (!open || parsed.mode !== 'symbol' || !workspaceOpen || !searchWorkspaceSymbols) {
@@ -517,6 +559,11 @@ export function QuickOpenPalette({
 					return;
 				}
 			}
+			if (row.kind === 'command') {
+				onRunExtensionCommand?.(row.id);
+				onClose();
+				return;
+			}
 			if (row.kind === 'symbol') {
 				onOpenFile(row.path, row.line, row.line);
 				onClose();
@@ -532,7 +579,17 @@ export function QuickOpenPalette({
 				onClose();
 			}
 		},
-		[onClose, onOpenFile, onOpenSettings, onOpenWorkspaceFolder, onOpenWorkspacePicker, onFocusSearchSidebar, openFileWithParsedLine, parsed]
+		[
+			onClose,
+			onOpenFile,
+			onOpenSettings,
+			onOpenWorkspaceFolder,
+			onOpenWorkspacePicker,
+			onFocusSearchSidebar,
+			onRunExtensionCommand,
+			openFileWithParsedLine,
+			parsed,
+		]
 	);
 
 	const onKeyDown = (e: React.KeyboardEvent) => {
@@ -665,6 +722,29 @@ export function QuickOpenPalette({
 													{row.path}:{row.line}
 												</span>
 											</span>
+										</button>
+									);
+								}
+								if (row.kind === 'command') {
+									return (
+										<button
+											key={`cmd-${row.id}-${idx}`}
+											type="button"
+											ref={(el) => {
+												if (el) {
+													rowRefs.current.set(idx, el);
+												} else {
+													rowRefs.current.delete(idx);
+												}
+											}}
+											role="option"
+											aria-selected={isSel}
+											className={`ref-quick-open-row ref-quick-open-row--action ${isSel ? 'is-selected' : ''}`}
+											onMouseEnter={() => setSelected(idx)}
+											onClick={() => runRow(row)}
+										>
+											<span className="ref-quick-open-row-label">{row.label}</span>
+											<kbd className="ref-quick-open-row-kbd">{row.source}</kbd>
 										</button>
 									);
 								}

@@ -88,6 +88,10 @@ export interface YunaShellAPI {
   subscribeGitCommand?(callback: (payload: GitCommandEventPayload) => void): () => void;
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
+  /** 扩展列表/状态变更推送（安装、卸载、启停后刷新面板） */
+  subscribeExtensionsChanged?(callback: (payload: unknown) => void): () => void;
+  /** 扩展安装进度推送（下载字节数，驱动行内进度条） */
+  subscribeExtensionsInstallProgress?(callback: (payload: unknown) => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;
   /** 主进程 Google 登录强拦截通知（外开成功/失败） */
   subscribeGoogleLoginExternal?(

@@ -82,4 +82,13 @@ describe('editorThemeData', () => {
 		};
 		expect(resolveEditorThemeForAppearance(bad, 'light')).toBeNull();
 	});
+
+	it('状态栏色板：暗亮两档均覆盖 noFolderBackground 且不落入官方注册默认紫 #68217A', () => {
+		const dark = buildVoidThemeData('dark');
+		const light = buildVoidThemeData('light');
+		expect(dark.colors['statusBar.noFolderBackground']).toBeDefined();
+		expect(light.colors['statusBar.noFolderBackground']).toBeDefined();
+		expect(dark.colors['statusBar.noFolderBackground']?.toUpperCase()).not.toBe('#68217A');
+		expect(light.colors['statusBar.noFolderBackground']?.toUpperCase()).not.toBe('#68217A');
+	});
 });

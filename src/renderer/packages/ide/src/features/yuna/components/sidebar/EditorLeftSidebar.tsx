@@ -15,6 +15,7 @@ import {
 	IconChevron,
 	IconCollapseAll,
 	IconExplorer,
+	IconExtensions,
 	IconGitSCM,
 	IconNewFile,
 	IconNewFolder,
@@ -41,6 +42,7 @@ import { GitOutputPanel } from './GitOutputPanel';
 import { collapseGitLogPanel, expandGitLogPanel, useGitLogPanelExpanded } from '../../hooks/useGitCommandLog';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { SearchPanel } from './SearchPanel';
+import { ExtensionsPane } from '../extensions/ExtensionsPane';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
@@ -570,8 +572,8 @@ interface EditorLeftSidebarProps {
 	shell: Shell | undefined;
 	workspace: string | null;
 	ipcOk: string;
-	editorLeftSidebarView: 'explorer' | 'search' | 'git';
-	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git') => void;
+	editorLeftSidebarView: 'explorer' | 'search' | 'git' | 'extensions';
+	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions') => void;
 	editorExplorerCollapsed: boolean;
 	toggleEditorExplorerCollapsed: () => void;
 	editorSidebarWorkspaceLabel: string;
@@ -790,6 +792,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					isActive={editorLeftSidebarView === 'git'}
 					onActivate={activateGitView}
 				/>
+				{/* info 扩展视图入口：位于源代码管理之下（与 VS Code 活动栏顺序一致） */}
+				<button
+					type="button"
+					className={`ref-editor-sidebar-tab ${editorLeftSidebarView === 'extensions' ? 'is-active' : ''}`}
+					title={t('extensions.title')}
+					aria-label={t('extensions.title')}
+					aria-pressed={editorLeftSidebarView === 'extensions'}
+					onClick={() => setEditorLeftSidebarView('extensions')}
+				>
+					<IconExtensions />
+				</button>
 				<div className="ref-editor-activity-spacer" aria-hidden />
 				<button
 					type="button"
@@ -1119,6 +1132,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 				{editorLeftSidebarView === 'git' ? (
 					<EditorLeftSidebarGitPane {...gitPaneProps} />
 				) : null}
+
+				{editorLeftSidebarView === 'extensions' ? <ExtensionsPane shell={shell} /> : null}
 			</div>
 		</div>
 	);

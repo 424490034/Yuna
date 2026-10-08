@@ -87,6 +87,22 @@ const bootWatchdog = window.setTimeout(() => {
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
   await initMonacoNls();
+  // info 扩展宿主引导：agent 页面不涉及扩展和编辑器，surface=agent 跳过引导；
+  // info 宿主窗口（无 surface 参数）可能切换到 editor 布局，而编辑器创建早于 React effect，
+  // info 故除 agent 外一律在入口 await 引导（满足「initialize 早于首个 editor 且只一次」）；
+  // info 走 startExtHostSession 会话：编辑器面板内的停靠组件随后调用会直接短路（幂等）；
+  // info 引导失败仅降级扩展能力，不阻断 IDE 启动
+  const surfaceParam = new URLSearchParams(window.location.search).get('surface');
+  if (surfaceParam !== 'agent') {
+    try {
+      const { startExtHostSession } = await import(
+        './src/features/yuna/extensions/extHostRuntime'
+      );
+      await startExtHostSession();
+    } catch (err) {
+      console.error('[ide-entry] 扩展宿主引导失败，降级启动:', err);
+    }
+  }
   const { default: IdeApp } = await import('./src/App');
   root.render(<IdeApp />);
   bootSettled = true;

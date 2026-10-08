@@ -1410,6 +1410,8 @@ export enum NodeIPCServerUrl {
   IdeFeishuRpc = '/ide/feishu/rpc',
   // info IDE Provider OAuth 登录 RPC（codex 等 CLI 统一登录）
   IdeProviderOauthRpc = '/ide/provider-oauth/rpc',
+  // info IDE 扩展管理 RPC（市场搜索/详情/市场源/本地 vsix 安装）
+  IdeExtensionsRpc = '/ide/extensions/rpc',
 }
 
 export enum RequestRequestEnum {

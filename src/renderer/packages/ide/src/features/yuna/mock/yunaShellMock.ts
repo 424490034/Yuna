@@ -2649,6 +2649,12 @@ export const createYunaShellMock = () => ({
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>
     subscribePlatformChannel('yuna-shell:pluginsChanged', () => callback()),
+  // info 扩展列表/状态变更广播（通道名与主进程 extensionsRpc.ts 的 EXTENSIONS_CHANGED_CHANNEL 一致，改动须同步）
+  subscribeExtensionsChanged: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('yuna-shell:extensions:changed', (payload) => callback(payload)),
+  // info 扩展安装进度广播（通道名与主进程 extensionsRpc.ts 的 EXTENSIONS_INSTALL_PROGRESS_CHANNEL 一致，改动须同步）
+  subscribeExtensionsInstallProgress: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('yuna-shell:extensions:installProgress', (payload) => callback(payload)),
   subscribeBrowserNewWindow: (
     callback: (payload: { url: string; disposition?: string }) => void,
   ) =>

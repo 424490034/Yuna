@@ -3,7 +3,6 @@
  */
 // info compositionBuilder extraPlugins 合并单元测试
 // info 覆盖：合法 specifier 追加、id 冲突跳过、未知 specifier fail-closed、缺省不追加
-import path from 'node:path';
 import { buildDshCompositionYaml } from '../compositionBuilder';
 import type { DshRuntimeEntrySpecifier } from '@yuan-platform/dsh-bridge';
 

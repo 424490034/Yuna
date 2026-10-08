@@ -7,7 +7,9 @@
  * 要点：
  * - 本模块仅负责配置 MonacoEnvironment 并导出 monaco 实例和语言映射工具函数。
  */
-import * as monaco from 'monaco-editor';
+// info 显式走官方包子路径：openclaw 未接入扩展宿主，须与下方官方 worker 保持同一实例，
+// info 避免裸包名被重定向到 @codingame 编辑器 API 后出现「编辑器与服务版本不一致」
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';

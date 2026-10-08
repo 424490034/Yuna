@@ -24,6 +24,7 @@ import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
 import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
+import { executeExtensionCommand, listExtensionCommands } from '../../extensions/extCommandRuntime';
 import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import { SettingsErrorBoundary } from './SettingsErrorBoundary';
@@ -322,6 +323,16 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	/** 多模态开关最新全表 ref（语义同上） */
 	const multimodalByModelIdRef = useRef(multimodalByModelId);
 	multimodalByModelIdRef.current = multimodalByModelId;
+	/** 执行扩展命令：命令未注册或处理器抛错时如实提示（不静默吞掉） */
+	const handleRunExtensionCommand = useCallback(
+		(id: string) => {
+			void executeExtensionCommand(id).catch((error: unknown) => {
+				const message = error instanceof Error && error.message ? error.message : String(error);
+				showTransientToast(false, t('extensions.commandRunFailed', { error: message }));
+			});
+		},
+		[showTransientToast, t]
+	);
 	return (
 		<>
 			{activeWorkspaceMenuItem && workspaceMenuPosition ? (
@@ -418,6 +429,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 			<QuickOpenPalette
 				open={quickOpenOpen}
 				onClose={handleCloseQuickOpen}
+				listExtensionCommands={listExtensionCommands}
+				onRunExtensionCommand={handleRunExtensionCommand}
 				workspaceOpen={!!workspace}
 				workspaceFiles={workspaceFileList}
 				recentFilePaths={quickOpenRecentFiles}

@@ -1,0 +1,182 @@
+/**
+ * extensionsRpc — /ide/extensions/rpc 入口：VS Code 扩展的市场检索、本地安装与市场源配置。
+ *
+ * 动作分派与错误映射在 extensionsRpcCore（纯逻辑，已单测）；本文件只做三件事：
+ * 注入真实依赖、提供原生 .vsix 文件选择、把安装进度与变更事件广播给全部 IDE 窗口。
+ *
+ * 依赖注册表（列表/启停/卸载）与宿主（Phase 2）的动作在对应阶段接入本入口。
+ */
+import { app, dialog } from 'electron';
+import type { LogicFuncProps } from '../../router';
+import { broadcastToYunaWindows, getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
+import {
+	getExtensionDetail,
+	probeMarketplace,
+	searchExtensions,
+} from '../../../aiRuntime/ide/extensions/extMarketClient';
+import { getMarketplaceUrl, setMarketplaceUrl } from '../../../aiRuntime/ide/extensions/extMarketSettings';
+import {
+	getExtensionConfiguration,
+	readHostSettings,
+	setExtensionConfigurationValue,
+	writeHostSettings,
+} from '../../../aiRuntime/ide/extensions/extHostSettings';
+import {
+	buildActivationIndex,
+	listConfigurationContributions,
+	listDeclaredCommands,
+	installFromMarket,
+	installFromVsix,
+	listExtensionFiles,
+	listInstalledExtensions,
+	markExtensionCrashed,
+	readExtensionFile,
+	restartExtension,
+	setExtensionEnabled,
+	uninstallExtension,
+} from '../../../aiRuntime/ide/extensions/extInstallService';
+import { createExtCrashGuard } from '../../../aiRuntime/ide/extensions/extCrashGuard';
+import { runExtensionsAction } from './extensionsRpcCore';
+import type { ExtensionsRpcDeps, ExtensionsRpcReq, ExtensionsRpcResp } from './extensionsRpcCore';
+import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
+
+/** 扩展列表/状态变更推送通道（渲染层订阅后刷新面板） */
+export const EXTENSIONS_CHANGED_CHANNEL = 'yuna-shell:extensions:changed';
+
+/** 扩展安装进度推送通道（渲染层订阅后更新进度条） */
+export const EXTENSIONS_INSTALL_PROGRESS_CHANNEL = 'yuna-shell:extensions:installProgress';
+
+type Props = LogicFuncProps<ExtensionsRpcReq, ExtensionsRpcResp>;
+
+/**
+ * 崩溃熔断守卫（进程内单例，按扩展独立计数）。
+ *
+ * 计数不落盘：design 口径是「窗口内崩溃达阈值」，「窗口」指宿主运行期，
+ * 重启 IDE 后重新计数属预期行为；持久化的只有熔断结果（注册表 `status: 'crashed'`）。
+ */
+const extCrashGuard = createExtCrashGuard();
+
+/** 真实依赖集合 */
+function createDeps(): ExtensionsRpcDeps {
+	return {
+		searchExtensions,
+		getExtensionDetail,
+		probeMarketplace,
+		getMarketplaceUrl,
+		setMarketplaceUrl,
+		installFromMarket,
+		installFromVsix,
+		listInstalledExtensions,
+		listExtensionFiles,
+		readExtensionFile,
+		uninstallExtension,
+		setExtensionEnabled,
+		markExtensionCrashed,
+		restartExtension,
+		buildActivationIndex,
+		listDeclaredCommands,
+		listConfigurationContributions,
+		getHostSettings: readHostSettings,
+		setHostSettings: writeHostSettings,
+		getExtensionConfiguration,
+		setExtensionConfigurationValue,
+	};
+}
+
+/** 把下载进度广播到全部 IDE 窗口（含 id/version 便于面板区分任务） */
+function createProgressReporter(task: { id?: string; version?: string }) {
+	return (progress: DownloadProgress): void => {
+		broadcastToYunaWindows(EXTENSIONS_INSTALL_PROGRESS_CHANNEL, { ...task, ...progress });
+	};
+}
+
+/** 原生 .vsix 文件选择（渲染层无窗口句柄，无法自行调起主进程对话框） */
+async function pickVsixFile(yunaWinId: string): Promise<ExtensionsRpcResp> {
+	const win = yunaWinId ? getYunaWindowById(yunaWinId) : null;
+	if (!win) {
+		return { ok: false, error: 'window-not-found' };
+	}
+	const result = await dialog.showOpenDialog(win, {
+		title: '选择扩展安装包',
+		properties: ['openFile'],
+		filters: [{ name: 'VS Code Extension', extensions: ['vsix'] }],
+	});
+	if (result.canceled || result.filePaths.length === 0) {
+		return { ok: true, canceled: true };
+	}
+	return { ok: true, path: result.filePaths[0] };
+}
+
+/** 从请求体载荷中取去空白后的扩展 id（缺失或非法返回 null） */
+function readPayloadId(body: ExtensionsRpcReq): string | null {
+	const payload = typeof body.payload === 'object' && body.payload !== null ? body.payload : {};
+	const id = (payload as Record<string, unknown>).id;
+	return typeof id === 'string' && id.trim().length > 0 ? id.trim() : null;
+}
+
+/**
+ * 上报一次扩展崩溃（渲染层注册/激活失败时调用）。
+ *
+ * 达阈值即熔断：置注册表 `crashed` 并停用该扩展（design 第七节第 4 条）；
+ * 未达阈值只累计计数，不改变扩展状态，返回 `tripped: false`。
+ */
+async function reportExtensionCrash(id: string): Promise<ExtensionsRpcResp> {
+	const tripped = extCrashGuard.reportCrash(id);
+	if (!tripped) {
+		return { ok: true, tripped: false };
+	}
+	const entry = await markExtensionCrashed(id, { userDataDir: app.getPath('userData') });
+	return { ok: true, tripped: true, entry };
+}
+
+/** 从请求体中取安装任务标识（用于进度推送） */
+function readInstallTask(body: ExtensionsRpcReq): { id?: string; version?: string } {
+	const payload = typeof body.payload === 'object' && body.payload !== null ? body.payload : {};
+	const record = payload as Record<string, unknown>;
+	return {
+		id: typeof record.id === 'string' ? record.id : undefined,
+		version: typeof record.version === 'string' ? record.version : undefined,
+	};
+}
+
+/** /ide/extensions/rpc 入口 */
+export default async function (props: Props): Promise<ExtensionsRpcResp> {
+	const body = (props?.requestBody?.body ?? {}) as ExtensionsRpcReq;
+	if (body.action === 'extensions:pickVsixFile') {
+		return pickVsixFile(typeof body.yunaWinId === 'string' ? body.yunaWinId : '');
+	}
+	if (body.action === 'extensions:reportCrash') {
+		const id = readPayloadId(body);
+		if (!id) {
+			return { ok: false, error: 'invalid-id' };
+		}
+		try {
+			return await reportExtensionCrash(id);
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+	// info 手动重启：先清熔断计数再清注册表崩溃态，使该扩展重新回到可激活状态
+	if (body.action === 'extensions:restart') {
+		const id = readPayloadId(body);
+		if (!id) {
+			return { ok: false, error: 'invalid-id' };
+		}
+		extCrashGuard.reset(id);
+	}
+	const resp = await runExtensionsAction(body, createDeps(), {
+		userDataDir: app.getPath('userData'),
+		onProgress: createProgressReporter(readInstallTask(body)),
+	});
+	// info 安装/卸载/启停成功后广播变更：面板据此刷新已安装列表
+	if (resp.ok && body.action === 'extensions:uninstall') {
+		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { uninstalled: resp.id });
+	} else if (resp.ok && body.action === 'extensions:setEnabled') {
+		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { entry: resp.entry });
+	} else if (resp.ok && (body.action === 'extensions:markCrashed' || body.action === 'extensions:restart')) {
+		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { entry: resp.entry });
+	} else if (resp.ok && (body.action === 'extensions:install' || body.action === 'extensions:installFromVsix')) {
+		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { installed: resp.installed });
+	}
+	return resp;
+}

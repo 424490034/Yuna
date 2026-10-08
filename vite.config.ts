@@ -220,6 +220,35 @@ function isMainProcessExternal(id: string): boolean {
   return true;
 }
 
+/**
+ * 官方 monaco「基础语言」（basic-languages）核心导入改写插件。
+ *
+ * 背景：IDE 编辑器以裸包名导入 `monaco-editor`，该裸包名已被 alias 指向扩展宿主版
+ * `@codingame/monaco-vscode-editor-api`（该包不含任何 Monarch 语言定义，也不含 basic-languages 目录）。
+ * 官方 basic-languages 的语言模块以相对路径 `../../editor/editor.api.js` 导入官方 monaco 核心
+ * （rollup 打包遗留的 core filler），若不改写会同时产生两个问题：
+ * - 把官方 monaco 核心重复打进产物（实测单语言模块即 +4.8MB）；
+ * - 语言注册落在与 IDE 编辑器不同的 monaco 实例上，导致 81 种基础语言的语法高亮整体失效。
+ *
+ * 故仅在 basic-languages 目录内把该相对导入改写到 alias 目标。`vs/language/*`（ts/json/css/html 内置语言服务）
+ * 不在改写范围内：那些服务与扩展宿主 override 后的服务冲突（运行期 Missing requestHandler），不应接入。
+ */
+function createMonacoBasicLanguagesPlugin(): Plugin {
+  /** basic-languages 目录判定（含 Windows 分隔符） */
+  const BASIC_LANGUAGES_DIR = /monaco-editor[\\/]esm[\\/]vs[\\/]basic-languages[\\/]/;
+  /** 指向官方 monaco 核心的相对导入（basic-languages 内仅此两种形态） */
+  const CORE_IMPORT = /(["'])(?:\.\.\/)+editor\/editor\.api\.js\1/g;
+  return {
+    name: 'void:monaco-basic-languages-core',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!BASIC_LANGUAGES_DIR.test(id)) return null;
+      const next = code.replace(CORE_IMPORT, '"@codingame/monaco-vscode-editor-api"');
+      return next === code ? null : { code: next, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
   publicDir: resolve(__dirname, 'public'),
@@ -233,8 +262,10 @@ export default defineConfig({
     // info 此处将 crypto 的 shim 替换为惰性 webcrypto 透传桩，
     // info 恢复 Vite 7 时代“导入不报错、未使用的能力不受影响”的行为。
     createTransformProgressPlugin(),
-    // info Monaco 内置 UI 汉化改为官方方案：渲染入口在 monaco 模块求值前动态导入官方语言包，
+    // info 官方 monaco 内置 UI 汉化改为官方方案：渲染入口在 monaco 模块求值前动态导入官方语言包，
     // info 不再需要构建期 nls 源码改写插件
+    // info 基础语言（Monarch）核心导入改写：alias 到扩展宿主版编辑器 API 后仍能注册 81 种基础语言
+    createMonacoBasicLanguagesPlugin(),
     react(),
     electron([
       {
@@ -370,12 +401,46 @@ export default defineConfig({
   ],
 
   resolve: {
-    // 项目禁止使用路径别名（@/、@main/等），所有导入均为相对路径
-    // 保持 resolve 为空，避免误导开发者使用别名
+    // 项目禁止使用源码路径别名（@/、@main/ 等），源码导入一律相对路径。
+    // info 此处仅做「依赖包重定向」，不含任何源码别名。
+    alias: [
+      // info 扩展宿主（@codingame/monaco-vscode-api）要求把裸包名 monaco-editor 指向
+      // info @codingame/monaco-vscode-editor-api，否则编辑器与 override 后的语言服务版本不匹配
+      // info （运行期报 Missing requestHandler: provideInlayHints 等）。
+      // info 用精确匹配（^…$）限定「裸包名」这一种形态：子路径导入（monaco-editor/esm/...）仍解析到官方包，
+      // info 使未接入扩展宿主的窗口（openclaw / 项目页 / 设置对话框）继续使用官方 monaco，不受影响。
+      { find: /^monaco-editor$/, replacement: '@codingame/monaco-vscode-editor-api' },
+    ],
   },
 
-  // info Monaco 体积庞大且 ESM 模块众多，排除出依赖预打包以保持既有开发态行为
+  // info 依赖预打包配置：
+  // info 扩展宿主（@codingame/monaco-vscode-api 系列）单个包内含数千个 ESM 模块，
+  // info dev 态若逐个按需转换并加载，渲染进程主线程会因模块数过多而卡死（CDP 探测表现为 import 永不 resolve）；
+  // info 官方要求把这些包纳入预打包（include），由 esbuild 预先合并为少量依赖文件。
+  // info 官方 monaco-editor 的裸包名已被 alias 指向 editor-api，其子路径导入（其它窗口的 worker / nls）
+  // info 仍解析官方包，故继续排除出预打包以保持既有开发态行为。
   optimizeDeps: {
+    include: [
+      '@codingame/monaco-vscode-api',
+      '@codingame/monaco-vscode-api/extensions',
+      '@codingame/monaco-vscode-api/monaco',
+      '@codingame/monaco-vscode-editor-api',
+      'vscode/localExtensionHost',
+      '@codingame/monaco-vscode-configuration-service-override',
+      '@codingame/monaco-vscode-files-service-override',
+      '@codingame/monaco-vscode-languages-service-override',
+      '@codingame/monaco-vscode-extensions-service-override',
+      '@codingame/monaco-vscode-model-service-override',
+      '@codingame/monaco-vscode-editor-service-override',
+      '@codingame/monaco-vscode-textmate-service-override',
+      '@codingame/monaco-vscode-layout-service-override',
+      '@codingame/monaco-vscode-view-status-bar-service-override',
+      '@codingame/monaco-vscode-css-default-extension',
+      '@codingame/monaco-vscode-html-default-extension',
+      '@codingame/monaco-vscode-javascript-default-extension',
+      '@codingame/monaco-vscode-json-default-extension',
+      '@codingame/monaco-vscode-typescript-basics-default-extension',
+    ],
     exclude: ['monaco-editor'],
   },
 

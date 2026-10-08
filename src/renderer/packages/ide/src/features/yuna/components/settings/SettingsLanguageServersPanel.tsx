@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import * as S from './SettingsLanguageServersPanel.styles';
+import { SettingsExtensionsCard } from './SettingsExtensionsCard';
+import { SettingsExtensionConfigurationCard } from './SettingsExtensionConfigurationCard';
 import { LANGUAGE_SERVER_STATUS_KEYS } from './languageServersTypes';
 import type { LanguageServerStatus, LanguageServersStatusResp } from './languageServersTypes';
 
@@ -208,6 +210,10 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 					) : null}
 				</S.Card>
 			))}
+			{/* info 扩展设置归口（P6-1）：总开关 / 启动激活开关 / 市场源 */}
+			<SettingsExtensionsCard />
+			{/* info 扩展自身配置归口（P6-2）：contributes.configuration 的展示与修改 */}
+			<SettingsExtensionConfigurationCard />
 		</S.Panel>
 	);
 }

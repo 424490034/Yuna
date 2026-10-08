@@ -2,6 +2,7 @@ import '../../utils/monacoSetup';
 import '../../styles/editor-layout.css';
 import { memo, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import { PtyTerminalView } from './PtyTerminalView';
+import { ExtWorkbenchDock } from './ExtWorkbenchDock';
 import { NewTerminalMenu } from '../menus/NewTerminalMenu';
 import { IconCloseSmall, IconPlus } from '../common/icons';
 import type { TFunction } from '../../i18n';
@@ -168,6 +169,8 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 						</div>
 					</>
 				) : null}
+				{/* 扩展宿主 workbench 停靠占位：官方状态栏部件固定在编辑器中间列底部（终端面板下方） */}
+				<ExtWorkbenchDock />
 			</div>
 		</main>
 	);

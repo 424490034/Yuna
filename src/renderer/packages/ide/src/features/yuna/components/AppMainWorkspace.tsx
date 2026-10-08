@@ -292,7 +292,7 @@ type LayoutMode = ShellLayoutMode;
 type AgentRightSidebarView =
   'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
 /** 编辑器左侧栏视图类型 */
-type EditorLeftSidebarView = 'explorer' | 'search' | 'git';
+type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions';
 
 /** 工作区路径展示名（取最后一段） */
 function workspacePathDisplayName(full: string): string {

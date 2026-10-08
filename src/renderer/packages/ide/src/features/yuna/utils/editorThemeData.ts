@@ -37,6 +37,14 @@ const VOID_DARK_RULES: MonacoThemeData['rules'] = [
 const VOID_DARK_COLORS: Record<string, string> = {
 	'editor.background': '#10161b',
 	'editor.foreground': '#d2dbe0',
+	// info 状态栏色板：官方色彩注册表对 statusBar.noFolderBackground 的默认值是 #68217A（经典紫），
+	// info 不覆盖时扩展状态栏渲染为紫色纯条——用 void 底色与前景派生，保持与应用一致
+	'statusBar.background': '#10161b',
+	'statusBar.noFolderBackground': '#10161b',
+	'statusBar.foreground': '#8fa3b0',
+	'statusBar.border': '#26323c',
+	'statusBar.debuggingBackground': '#7a4a12',
+	'statusBar.debuggingForeground': '#ffe6c0',
 	'editorGutter.background': '#10161b',
 	'editorLineNumber.foreground': '#5f707c',
 	'editorLineNumber.activeForeground': '#d9eef0',
