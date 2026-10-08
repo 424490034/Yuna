@@ -160,3 +160,69 @@ export function displayNameFor(folders: YunaFolder[], rootKey: string, rel: stri
   const folder = folders.find((f) => f.rootKey === rootKey);
   return folder ? `${folder.name} • ${normRel}` : normRel;
 }
+
+/** 打开目标归属：文件标识二元组（rootKey + 路径；ext 轨的 rel 为绝对路径） */
+export type WorkspaceFileTarget = { rootKey: string; rel: string };
+
+/**
+ * 绝对路径形态判定（Windows 盘符 `d:/`、UNC `\\` 或 `//`、POSIX 根 `/`）。
+ * 用于区分工具参数里的绝对路径与工作区相对路径：前者必须先做归属解析，
+ * 否则会被当成工作区相对路径越界拒绝（打开后编辑器空白）。
+ */
+export function isAbsoluteFilePathLike(p: string): boolean {
+  const s = p.trim();
+  return /^[a-zA-Z]:[\\/]/.test(s) || /^[\\/]/.test(s);
+}
+
+/** 绝对路径比较键：分隔符归一 + 去尾分隔符 + 小写（Windows 路径不区分大小写） */
+function absPathCompareKey(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * 解析打开目标的归属根：
+ * - 相对路径：按 fallbackRootKey（缺省主项目）直通，路径原样返回；
+ * - 绝对路径：参考根 → 主根做前缀匹配（最长前缀优先）命中即返回相对路径；
+ *   均未命中回落 ext 轨（rel 承载绝对路径，主进程按绝对路径直读直写）。
+ */
+export function resolveFileTarget(
+  rawPath: string,
+  options: {
+    /** 当前窗口已挂载 folder 列表（主根 + 参考根） */
+    folders?: YunaFolder[];
+    /** 主根绝对路径（多根工作区下 workspace 可能是配置文件路径，须取主条目 absPath） */
+    mainRootAbs?: string | null;
+    /** 相对路径的归属根键（缺省主项目） */
+    fallbackRootKey?: string;
+  },
+): WorkspaceFileTarget {
+  const raw = rawPath.trim();
+  const fallbackRootKey = options.fallbackRootKey || MAIN_ROOT_KEY;
+  if (!raw || !isAbsoluteFilePathLike(raw)) {
+    return { rootKey: fallbackRootKey, rel: raw };
+  }
+  const posix = raw.replace(/\\/g, '/');
+  const fileKey = absPathCompareKey(posix);
+  let matched: { rootKey: string; prefixLength: number } | null = null;
+  for (const folder of options.folders ?? []) {
+    if (folder.rootKey === MAIN_ROOT_KEY || folder.exists === false || !folder.absPath) {
+      continue;
+    }
+    const folderKey = absPathCompareKey(folder.absPath);
+    if (!folderKey || !fileKey.startsWith(`${folderKey}/`)) {
+      continue;
+    }
+    // info 前缀最长优先：多个参考根存在包含关系时取更具体的一个
+    if (!matched || folderKey.length > matched.prefixLength) {
+      matched = { rootKey: folder.rootKey, prefixLength: folderKey.length };
+    }
+  }
+  if (matched) {
+    return { rootKey: matched.rootKey, rel: posix.slice(matched.prefixLength + 1) };
+  }
+  const mainKey = absPathCompareKey(options.mainRootAbs ?? '');
+  if (mainKey && fileKey.startsWith(`${mainKey}/`)) {
+    return { rootKey: MAIN_ROOT_KEY, rel: posix.slice(mainKey.length + 1) };
+  }
+  return { rootKey: EXTERNAL_ROOT_KEY, rel: posix };
+}

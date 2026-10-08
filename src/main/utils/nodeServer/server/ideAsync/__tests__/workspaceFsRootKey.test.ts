@@ -140,6 +140,16 @@ describe('fs 读类通道 rootKey 化', () => {
     expect(r.ok).toBe(false);
     expect(r.error).toBe('path-outside-workspace');
   });
+
+  it('绝对路径在缺省 rootKey 下被拒（文件链接必须按归属根换算，否则编辑器空白）', async () => {
+    const absRef = path.join(refRoot, 'ref.md').replace(/\\/g, '/');
+    // info 复现空白编辑器根因：绝对路径落到缺省主项目根 → 越界拒绝 → 渲染层写入空内容
+    const rejected = await workspaceRpc(makeProps('fs:readFile', [absRef]));
+    expect(rejected).toMatchObject({ ok: false, error: 'path-outside-workspace' });
+    // info 同一文件按归属根 + 相对路径读取成功：证明「绝对路径 → { rootKey, rel }」换算必要且充分
+    const resolved = await workspaceRpc(makeProps('fs:readFile', ['ref.md', { rootKey: refRootKey }]));
+    expect(resolved).toMatchObject({ ok: true, content: '# reference doc\n' });
+  });
 });
 
 describe('fs 写类通道只读门禁', () => {

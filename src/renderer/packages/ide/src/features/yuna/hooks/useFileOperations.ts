@@ -24,6 +24,8 @@ import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
 	allowReviewActions?: boolean;
+	/** 文件归属根键（缺省主项目；参考项目/工作区外文件由调用方按绝对路径解析后给出） */
+	rootKey?: string;
 };
 
 /** 关闭 dirty 标签确认弹窗状态（pendingCloseTabId 定位目标，closeDirtyConfirmOpen 控制显隐） */

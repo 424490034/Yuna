@@ -199,6 +199,7 @@ import {
   externalFileIdFor,
   fileIdFor,
   parseFileId,
+  resolveFileTarget,
   type YunaFolder,
 } from '../utils/workspaceFolders';
 import type { EditorTab } from './editor/EditorTabBar';
@@ -4068,60 +4069,29 @@ function AppMainWorkspaceInner() {
 
   /**
    * 按绝对路径打开文件（跨窗口文件归属推送与初始种子共用）：
-   * 换算当前窗口根相对路径后开 tab；不在当前窗口项目内时忽略（主进程决策保证归属正确）
+   * 经 resolveFileTarget 换算归属根与相对路径后开 tab；
+   * 不在当前窗口任何根内（回落 ext 轨）时返回 false，交调用方决定
    */
   const openFileFromAbsPath = useCallback(
     (absPath: string, targetGroupId?: string): boolean => {
       if (!workspace || !absPath) {
         return false;
       }
-      // info 归一比较（大小写/分隔符/尾分隔符），相对路径按原串截取保留大小写
-      const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-      // info 主根解析：文件挂载多根工作区时 workspace 是 .yuna-workspace 配置文件路径，
-      // info 主根须取 folders 主条目 absPath；目录挂载时回落 workspace 本身（即主根目录）
-      const mainFolder = folders.find((f) => f.rootKey === MAIN_ROOT_KEY && f.absPath);
-      const mainRootAbs = (mainFolder?.absPath ?? workspace).replace(/[\\/]+$/, '');
-      const rootNorm = norm(mainRootAbs);
-      const fileNorm = norm(absPath);
-      // info 参考根匹配：多根工作区下目标文件可能落在参考项目根内（最长前缀优先）
-      let refMatch: { rootKey: string; rel: string } | null = null;
-      for (const folder of folders) {
-        if (folder.exists === false || folder.rootKey === MAIN_ROOT_KEY || !folder.absPath) {
-          continue;
-        }
-        const folderNorm = norm(folder.absPath);
-        if (!fileNorm.startsWith(`${folderNorm}/`)) {
-          continue;
-        }
-        const rel = normalizeWorkspaceRelPath(absPath.slice(folder.absPath.replace(/[\\/]+$/, '').length + 1));
-        if (rel && !rel.startsWith('..')) {
-          refMatch = { rootKey: folder.rootKey, rel };
-          break;
-        }
-      }
-      if (!fileNorm.startsWith(`${rootNorm}/`)) {
-        if (refMatch) {
-          void Promise.resolve(
-            openFileInTab(refMatch.rel, undefined, undefined, {
-              rootKey: refMatch.rootKey,
-              targetGroupId,
-            }),
-          ).catch(() => {
-            // info 参考根文件打开失败静默降级（tab 加载自身已有错误态）
-          });
-          return true;
-        }
+      const target = resolveFileTarget(absPath, { folders, mainRootAbs: mainRootAbs() });
+      if (target.rootKey === EXTERNAL_ROOT_KEY || !target.rel) {
         return false;
       }
-      const originalRoot = mainRootAbs;
-      const rel = normalizeWorkspaceRelPath(absPath.slice(originalRoot.length + 1));
-      if (!rel || rel.startsWith('..')) {
-        return false;
-      }
-      void openFileInTab(rel, undefined, undefined, targetGroupId ? { targetGroupId } : undefined);
+      void Promise.resolve(
+        openFileInTab(target.rel, undefined, undefined, {
+          ...(target.rootKey !== MAIN_ROOT_KEY ? { rootKey: target.rootKey } : {}),
+          ...(targetGroupId ? { targetGroupId } : {}),
+        }),
+      ).catch(() => {
+        // info 打开失败静默降级（tab 加载自身已有错误态）
+      });
       return true;
     },
-    [workspace, folders, openFileInTab],
+    [workspace, folders, mainRootAbs, openFileInTab],
   );
 
   /** 订阅跨窗口文件打开推送：主进程聚焦本窗口并推送目标文件绝对路径（editor 窗口归属语义） */
@@ -4251,7 +4221,11 @@ function AppMainWorkspaceInner() {
     [shell, refreshWorkspaceDiskSkills],
   );
 
-  /** 会话内打开文件：agent 布局走侧栏预览，editor 布局走 tab */
+  /**
+   * 会话内打开文件：agent 布局走侧栏预览，editor 布局走 tab。
+   * 工具参数可能是绝对路径（参考项目 / 工作区外文件），必须先做归属解析：
+   * 否则被当成工作区相对路径越界拒绝，编辑器只落到空白内容。
+   */
   const onAgentConversationOpenFile = useCallback(
     async (
       rel: string,
@@ -4259,7 +4233,16 @@ function AppMainWorkspaceInner() {
       revealEndLine?: number,
       options?: AgentConversationFileOpenOptions,
     ) => {
-      const normalizedRel = normalizeWorkspaceRelPath(rel);
+      const target = resolveFileTarget(rel, {
+        folders,
+        mainRootAbs: mainRootAbs(),
+        fallbackRootKey: options?.rootKey,
+      });
+      const openOptions: AgentConversationFileOpenOptions = {
+        ...options,
+        rootKey: target.rootKey,
+      };
+      const normalizedRel = normalizeWorkspaceRelPath(target.rel);
       const pathReverted = normalizedRel
         ? [...revertedFilesRef.current].some((path) =>
             workspaceRelPathsEqual(path, normalizedRel),
@@ -4277,17 +4260,19 @@ function AppMainWorkspaceInner() {
       }
       if (layoutMode === 'agent') {
         await openAgentSidebarFilePreview(
-          rel,
+          normalizedRel,
           revealLine,
           revealEndLine,
-          options,
+          openOptions,
         );
         return;
       }
-      await openFileInTab(rel, revealLine, revealEndLine);
+      await openFileInTab(normalizedRel, revealLine, revealEndLine, openOptions);
     },
     [
+      folders,
       layoutMode,
+      mainRootAbs,
       openAgentSidebarFilePreview,
       openFileInTab,
       revertedChangeKeysRef,

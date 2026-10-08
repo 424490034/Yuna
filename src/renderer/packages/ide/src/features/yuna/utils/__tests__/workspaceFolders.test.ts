@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   EXTERNAL_ROOT_KEY,
   GIT_ERROR_ROOT_KEY,
@@ -6,7 +7,9 @@ import {
   externalFileIdFor,
   fileIdFor,
   gitErrorDocIdFor,
+  isAbsoluteFilePathLike,
   parseFileId,
+  resolveFileTarget,
   type YunaFolder,
 } from '../workspaceFolders';
 
@@ -114,5 +117,116 @@ describe('渲染层 workspaceFolders 工具', () => {
 
   it('displayNameFor git 错误虚拟文档返回文档 id（无消歧前缀）', () => {
     expect(displayNameFor(sampleFolders(), GIT_ERROR_ROOT_KEY, '1712-ab12cd')).toBe('1712-ab12cd');
+  });
+});
+
+/**
+ * 打开目标归属解析：工具/面板给出的绝对路径必须先换算成 { rootKey, rel }，
+ * 否则会被当成工作区相对路径越界拒绝（编辑器落到空白内容）。
+ */
+describe('渲染层 resolveFileTarget 归属解析', () => {
+  const mainRootAbs = 'D:\\work\\main';
+
+  it('相对路径直通主项目（既有语义零改动）', () => {
+    expect(resolveFileTarget('src/a.ts', { folders: sampleFolders(), mainRootAbs })).toEqual({
+      rootKey: MAIN_ROOT_KEY,
+      rel: 'src/a.ts',
+    });
+  });
+
+  it('相对路径按 fallbackRootKey 归属（调用方已解析出参考根时）', () => {
+    expect(
+      resolveFileTarget('src/vs/code.ts', {
+        folders: sampleFolders(),
+        mainRootAbs,
+        fallbackRootKey: 'd:/code/vscode-main',
+      }),
+    ).toEqual({ rootKey: 'd:/code/vscode-main', rel: 'src/vs/code.ts' });
+  });
+
+  it('主根内绝对路径换算为主项目相对路径（大小写/分隔符不敏感）', () => {
+    expect(resolveFileTarget('D:/work/main/src/a.ts', { folders: sampleFolders(), mainRootAbs })).toEqual({
+      rootKey: MAIN_ROOT_KEY,
+      rel: 'src/a.ts',
+    });
+    expect(resolveFileTarget('d:\\WORK\\main\\src\\a.ts', { folders: sampleFolders(), mainRootAbs })).toEqual({
+      rootKey: MAIN_ROOT_KEY,
+      rel: 'src/a.ts',
+    });
+  });
+
+  it('参考根内绝对路径换算为参考项目归属', () => {
+    expect(
+      resolveFileTarget('D:/code/vscode-main/src/vs/code.ts', { folders: sampleFolders(), mainRootAbs }),
+    ).toEqual({ rootKey: 'd:/code/vscode-main', rel: 'src/vs/code.ts' });
+  });
+
+  it('多个参考根命中时取最长前缀', () => {
+    const nested: YunaFolder[] = [
+      ...sampleFolders(),
+      {
+        rootKey: 'd:/code/vscode-main/src',
+        absPath: 'D:\\code\\vscode-main\\src',
+        name: 'src',
+        kind: 'reference',
+      },
+    ];
+    expect(
+      resolveFileTarget('D:/code/vscode-main/src/vs/code.ts', { folders: nested, mainRootAbs }),
+    ).toEqual({ rootKey: 'd:/code/vscode-main/src', rel: 'vs/code.ts' });
+  });
+
+  it('不在任何已知根内回落 ext 轨（承载绝对路径，避免越界空白）', () => {
+    expect(resolveFileTarget('D:/other/repo/a.ts', { folders: sampleFolders(), mainRootAbs })).toEqual({
+      rootKey: EXTERNAL_ROOT_KEY,
+      rel: 'D:/other/repo/a.ts',
+    });
+  });
+
+  it('根目录本身不当作文件（回落 ext，交由调用方决定）', () => {
+    expect(resolveFileTarget('D:/work/main', { folders: sampleFolders(), mainRootAbs }).rootKey).toBe(
+      EXTERNAL_ROOT_KEY,
+    );
+  });
+
+  it('主根未就绪（folders 为空）时绝对路径回落 ext 而非越界', () => {
+    expect(resolveFileTarget('D:/work/main/src/a.ts', { folders: [] })).toEqual({
+      rootKey: EXTERNAL_ROOT_KEY,
+      rel: 'D:/work/main/src/a.ts',
+    });
+  });
+
+  it('不可达参考根（exists=false）不参与归属匹配', () => {
+    const offline: YunaFolder[] = [
+      { rootKey: MAIN_ROOT_KEY, absPath: 'D:\\work\\main', name: 'main', kind: 'main' },
+      {
+        rootKey: 'd:/code/vscode-main',
+        absPath: 'D:\\code\\vscode-main',
+        name: 'vscode-main',
+        kind: 'reference',
+        exists: false,
+      },
+    ];
+    expect(
+      resolveFileTarget('D:/code/vscode-main/src/vs/code.ts', { folders: offline, mainRootAbs }),
+    ).toEqual({ rootKey: EXTERNAL_ROOT_KEY, rel: 'D:/code/vscode-main/src/vs/code.ts' });
+  });
+
+  it('解析结果按归属根可拼回原文件（与主进程沙箱 resolveInRoot 同构，保证能读到内容）', () => {
+    const folders = sampleFolders();
+    const absInput = 'D:/code/vscode-main/src/vs/code.ts';
+    const target = resolveFileTarget(absInput, { folders, mainRootAbs });
+    const folder = folders.find((f) => f.rootKey === target.rootKey);
+    expect(folder).toBeTruthy();
+    const rebuilt = path.resolve(folder!.absPath, target.rel).replace(/\\/g, '/').toLowerCase();
+    expect(rebuilt).toBe(absInput.toLowerCase());
+  });
+
+  it('isAbsoluteFilePathLike 覆盖盘符 / UNC / POSIX 根', () => {
+    expect(isAbsoluteFilePathLike('D:\\a.ts')).toBe(true);
+    expect(isAbsoluteFilePathLike('//server/share/a.ts')).toBe(true);
+    expect(isAbsoluteFilePathLike('/home/a.ts')).toBe(true);
+    expect(isAbsoluteFilePathLike('src/a.ts')).toBe(false);
+    expect(isAbsoluteFilePathLike('./src/a.ts')).toBe(false);
   });
 });

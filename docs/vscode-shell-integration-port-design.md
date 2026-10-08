@@ -15,7 +15,7 @@
 
 | 缺口 | 表现 | 根因 |
 | --- | --- | --- |
-| 提示符形态异常 | 快照头写「(未捕获)」 | 正则只覆盖 pwsh/bash/python/cmd/自定义六类形态 |
+| 提示符形态异常 | 快照头写「(未捕获)」 | 正则仅覆盖六类形态（pwsh / bash / Python / cmd / 自定义提示符 / 动态结束符） |
 | 首条命令 | 尚无提示符识别点 | 本地驱动需要「上一条提示符」作为命令起点 |
 | 多行/续行命令 | 命令行截断或错位 | 缓冲区拼接依赖启发式判断，续行提示符不已知 |
 
@@ -76,12 +76,13 @@
 
 - 注入层把随机 nonce 经 `VSCODE_NONCE` 传入；脚本读取后立即从环境变量清除。
 - 协议层仅当 `arg1 === this._nonce` 时才把 `E`（命令行）与 `P;Cwd=` 视为可信；无 nonce 的 cwd（OSC 7 / 1337 / 9;9）一律不可信。
+- pwsh 脚本在 Windows 10 上不发送 nonce（脚本注释说明该 nonce 会被回显到终端），故该场景 `E` 恒为不可信。
 
 **提示符终结符推导**（`_updatePromptTerminator`）
 
-取提示符最后一行的 `trim()`：
-- 长度 1 → 整行为终结符；
-- 否则取最后一个空格之后的子串。
+取提示符最后一行：
+- `trim()` 后长度为 1 → 返回**未 trim 的整行**；
+- 否则自**最后一个空格起**截取（含该空格）。
 
 **富检测门控**
 
@@ -144,6 +145,7 @@
 | 上游层 | 本项目新增/改造 | 说明 |
 | --- | --- | --- |
 | 协议解析层 | **新增** `components/editor/pty/commandDetection/shellIntegrationOsc.ts` | 注册 `parser.registerOscHandler(633)`，切分与转义还原，路由到能力本体 |
+| 协议纯函数 | **新增** `components/editor/pty/commandDetection/shellIntegrationOscCodec.ts` | 转义/还原、`K=V` 解析、终结符推导、cwd 归一（纯逻辑，便于单测） |
 | 注入层 | **改造** `terminalSessionService.ts`（`resolveShell` → 新增 `buildShellIntegrationInjection`） | 生成参数与环境混入项 |
 | 脚本层 | **新增** `resources/shell-integration/`（bash / pwsh / zsh×4 / fish） | 随应用分发 |
 | 能力层 | **扩展** `commandDetectionCapability.ts` 入口 | 新增序列驱动入口，保留现有启发式入口 |
@@ -163,7 +165,7 @@
      ├─ newArgs：追加脚本加载参数（按 shell 分派）
      └─ envMixin：VSCODE_INJECTION=1 / VSCODE_NONCE=<nonce> / VSCODE_STABLE=0
    pty.spawn(shell, newArgs, { env: { ...mergedEnv, ...envMixin } })
-   return { ok:true, session:{ ...info, shellIntegrationNonce: nonce } }
+   return { ok:true, session:{ ...info } }   // nonce 由渲染层持有，无需回传
 
 ③ shell 侧
    脚本加载 → 改写提示符/PROMPT_COMMAND/trap → 输出 `OSC 633` 序列（随 pty 输出流）
@@ -172,9 +174,9 @@
    term.write(data) 过程中解析器捕获序列
      → shellIntegrationOsc handler → 路由 → 能力本体入口
 
-⑤ 能力本体
-   handlePromptStart/handleCommandStart/handleCommandExecuted/handleCommandFinished
-   setCommandLine(cmd, isTrusted)/setCwd/setContinuationPrompt/setPromptTerminator/setHasRichCommandDetection
+⑤ 能力本体（入口名与 4.5 一致）
+   promptStart/commandStart/commandExecuted/commandFinished(exitCode?)
+   setCommandLine(cmd, trusted)/setCwd(cwd, trusted)/setContinuationPrompt/setPromptTerminator/setHasRichCommandDetection/setIsWindowsPty
 
 ⑥ 查询（一期既有）
    终端选区 → getCommandForLine(绝对行) → 命令行文本 → 快照文件头
@@ -191,12 +193,13 @@ pty 输出流 ──write──▶│ xterm parser                 │
                                    │
                     ┌──────────────▼───────────────┐
                     │ ShellIntegrationGate         │
-                    │  hasRichCommandDetection?    │
+                    │  sawSequence / richDetect    │
                     └──────┬──────────────┬────────┘
-                      true │              │ false / 未收到
+             已收到序列 │              │ 未收到（注入失败/超时）
                            ▼              ▼
                   仅序列驱动        本地启发式驱动（现有实现）
                   （卸载本地驱动）  （提示符识别 + 回车）
+                  richDetect → 停用 conpty 校正
 ```
 
 **设计要点**：两条通道**互斥挂载**，避免同一条命令被双份登记（重复命令会让「按行回溯」命中错误对象）。
@@ -207,7 +210,7 @@ pty 输出流 ──write──▶│ xterm parser                 │
 
 ### 4.1 协议层：`shellIntegrationOsc.ts`
 
-**职责**：只做「取序列 → 切分 → 还原 → 路由」，不含业务状态（与上游职责划分一致）。
+**职责**：只做「取序列 → 切分 → 还原 → 路由」，不含业务状态（与上游职责划分一致）。拆两个文件：`shellIntegrationOscCodec.ts`（纯函数，便于单测）与 `shellIntegrationOsc.ts`（注册 handler 与路由）。
 
 ```ts
 // 伪代码，示意路由结构
@@ -227,6 +230,23 @@ export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: 
       default: return false;  // 未识别：交回给 xterm 默认处理
     }
   });
+}
+```
+
+**sink 接口**（对接 4.5 的能力入口，供 4.7 接线）：
+
+```ts
+export interface OscSink {
+  promptStart(): void;
+  commandStart(): void;
+  commandExecuted(): void;
+  commandFinished(exitCode?: number): void;
+  commandLine(cmd: string, trusted: boolean): void;
+  setCwd(cwd: string, trusted: boolean): void;
+  continuationPrompt(v: string): void;
+  promptTerminator(v: string, lastLine: string): void;
+  isWindowsPty(v: boolean): void;
+  hasRichCommandDetection(v: boolean): void;
 }
 ```
 
@@ -256,10 +276,10 @@ export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: 
 - Python 自动激活段（`VSCODE_PYTHON_*`）——本项目无该功能的数据源
 - 环境变量上报段（`EnvSingle*` / `EnvJson`）——非本期目标
 - 无障碍上报段（`VSCODE_A11Y_MODE`）——本项目不启用无障碍终端模式
-- **保留** `P;Prompt=` 上报（提示符原文，终结符推导所需）：该段在 pwsh 与 bash 中均受 `VSCODE_STABLE=0` 控制，故本项目取 `VSCODE_STABLE=0`；`P;ContinuationPrompt=` 在 pwsh 无条件上报、在 bash 同样需要 `VSCODE_STABLE=0`
+- **保留** `P;Prompt=` 上报（提示符原文，终结符推导所需）：该段在 pwsh 与 bash 中均受 `VSCODE_STABLE=0` 控制，故本项目取 `VSCODE_STABLE=0`；`P;ContinuationPrompt=` 在 pwsh 于 PSReadLine 可用时上报（不依赖 `VSCODE_STABLE`）、在 bash 需 `VSCODE_STABLE=0`
 
-**打包**：需确保资产以**文件形态**可被主进程按绝对路径读取（`asarUnpack` 或 `extraResources`），因为脚本要被 shell 以路径参数加载，不能只留在 asar 内。
-> [待确认] 本项目 `package.json` 的 electron-builder 配置需在实施阶段核对，明确资产目录与解包规则。
+**打包**：资产须以**文件形态**可被主进程按绝对路径读取（脚本要被 shell 以路径参数加载，不能只留在 asar 内）。采用 `extraResources`：在 `package.json` 的 `build.extraResources` 增加 `{ from: './resources/shell-integration/', to: 'resources/shell-integration/' }`，与既有 `./resources/builtin-prompts/`、`./resources/skills/` 同范式。
+> 运行时定位沿用既有双候选解析：打包后 `${process.resourcesPath}/resources/shell-integration`，开发期回退仓库 `resources/shell-integration`（与内置提示词目录的资源根解析方式一致）。
 
 **版本与更新策略**：资产按**固定快照**随应用分发（随安装包版本走），不在运行时联网拉取；脚本头部保留原始许可与版权声明不改写。上游后续修复若需要引入，按“整体替换文件 + 重新跑 8.2/8.3 验证”的方式更新，并在变更说明中记录引入的脚本版本。
 
@@ -287,7 +307,7 @@ export function buildShellIntegrationInjection(params: {
 
 | shell | 现有参数 | 注入后参数 | 注意 |
 | --- | --- | --- | --- |
-| pwsh / powershell（Windows） | `-NoLogo -NoExit -NoProfile -ExecutionPolicy Bypass -Command <UTF-8>` | 保留 UTF-8 段，末尾追加 `. '<script>\shellIntegration.ps1'` | **决策点 A**：是否保留 `-NoProfile` |
+| pwsh / powershell（Windows） | `-NoLogo -NoExit -NoProfile -ExecutionPolicy Bypass -Command <UTF-8>` | 保留 UTF-8 段，末尾追加 `. '<script>\shellIntegration.ps1'` | 保留 `-NoProfile`（已定稿，见第五章 A） |
 | bash | `['-i']` | `['--init-file', '<script>/shellIntegration-bash.sh']` | 脚本内部会 `source ~/.bashrc`，行为等价于交互 shell |
 | zsh | `['-i']` | `['-i']` + `ZDOTDIR=<临时目录>` + 复制 4 支脚本 | 二期；ZDOTDIR 与用户配置隔离需实测 |
 | fish | 未处理 | `['--init-command', 'source "<script>/shellIntegration.fish"']` | 二期 |
@@ -312,9 +332,11 @@ VSCODE_STABLE    = 0              // 保留提示符原文上报（终结符推�
 - **生成位置**：渲染层（会话创建前 `crypto.randomUUID()`），随 `sessionCreate` payload 下发。
   - 理由：渲染层是校验方，自己生成可天然持有，无需再经会话信息回传一次。
   - 备选：主进程生成并写入 `TerminalSessionInfo.shellIntegrationNonce`（改动更大，不推荐）。
-- **校验语义**（承接上游）：
-  - `E;<cmd>;<nonce>`：`nonce` 匹配 → 命令行可信（`high` 可信度）；不匹配/缺省 → 仍接收但标记不可信，**不覆盖**启发式推断结果。
-  - `P;Cwd=`：`nonce` 匹配 → cwd 可信；否则只作只读参考。
+- **校验语义**（承接上游 `setCommandLine` / `_updateCwd`）：
+  - `E;<cmd>;<nonce>`：命令行原文**始终采用**（来源为 shell 脚本自身，可信度 `high`）；`nonce` 匹配（`trusted`）时才额外把原文**强制同步**给提示符输入模型（`setConfidentCommandLine`），不可信时不覆盖其推导结果。
+  - `P;Cwd=<path>;<nonce>`：`nonce` 匹配 → cwd 可信；否则仅作只读参考（不覆盖启发式结果）。
+  - cwd 协议族 `OSC 7` / `OSC 1337` / `OSC 9;9` 无 nonce 位，恒为不可信。
+- **必须按上述语义实现的原因（Windows 10）**：pwsh 脚本在 Windows 10 上刻意不发 nonce（见 2.2），此时 `E` 恒为不可信。若实现成「仅可信才采用命令行」，Windows 10 下命令行将永远取不到，功能整体退化。故「不可信」只表示「可能被任意输出伪造」，**不等于丢弃**。
 - **风险**：nonce 一经脚本读取即从 shell 环境清除，但同机进程仍可能读取到（上游文档亦承认这一点）。本项目的用途（命令识别）敏感度低，可接受。
 
 ### 4.5 能力本体入口扩展
@@ -327,9 +349,9 @@ VSCODE_STABLE    = 0              // 保留提示符原文上报（终结符推�
 | `commandStart()` | `B` | 在光标处登记命令起始标记与列 |
 | `commandExecuted()` | `C` | 登记执行标记与列 |
 | `commandFinished(exitCode?)` | `D` | 结算耗时、置结束标记、入库并触发结束事件 |
-| `setCommandLine(cmd, trusted)` | `E` | 可信时直接采用为命令行原文（跳过缓冲区提取） |
+| `setCommandLine(cmd, trusted)` | `E` | 始终采用上报原文为命令行（`high` 可信度）；`trusted` 时才强制同步提示符输入模型（见 4.4 的 Windows 10 说明） |
 | `setCwd(cwd, trusted)` | `P;Cwd=` | 更新会话工作目录（供快照头与命令归属使用） |
-| `setContinuationPrompt(v)` | `P;ContinuationPrompt=` | 已有 setter，直接透传（pwsh 无条件上报；bash 需 `VSCODE_STABLE=0`） |
+| `setContinuationPrompt(v)` | `P;ContinuationPrompt=` | 已有 setter，直接透传（pwsh 于 PSReadLine 可用时上报；bash 需 `VSCODE_STABLE=0`） |
 | `setPromptTerminator(v, lastLine)` | `P;Prompt=` | 已有 setter，需补 `lastLine` 入参（用于起始列校正）；**依赖 `VSCODE_STABLE=0`** |
 | `setIsWindowsPty(bool)` | `P;IsWindows=` | 决定是否启用 conpty 校正启发式 |
 | `setHasRichCommandDetection(bool)` | `P;HasRichCommandDetection=` | 置位后停用启发式（门控关键） |
@@ -360,6 +382,7 @@ export function decideMode(state: {
 
 **手动开关（运维兜底）**：新增一个终端设置项（如 `terminal.shellIntegration.enabled`，默认开启）。关闭时**不注入**参数与环境变量，渲染层也不挂载 OSC 适配器，整条链路回到现有启发式；用于线上异常时无需改代码即可一键回退。
 > 说明：该开关与自动降级相互独立——自动降级处理「shell 不支持/脚本加载失败」，手动开关处理「功能已生效但结果异常」。
+> 落地任务：一期 T9（见第七章）；默认开启，关闭时后端不注入、前端不挂载适配器。
 
 ### 4.7 渲染层接线
 
@@ -375,10 +398,13 @@ const oscSub = attachShellIntegrationOsc(term, {
   commandLine: (cmd, trusted) => det.setCommandLine(cmd, trusted),
   setCwd: (cwd, trusted) => det.setCwd(cwd, trusted),
   continuationPrompt: (v) => det.setContinuationPrompt(v),
-  promptTerminator: (v) => det.setPromptTerminator(v),
+  promptTerminator: (v, lastLine) => det.setPromptTerminator(v, lastLine),
   hasRichCommandDetection: (v) => det.setHasRichCommandDetection(v),
+  isWindowsPty: (v) => det.setIsWindowsPty(v),
 }, nonce);
 ```
+
+`oscSub` 与 `det` 在终端卸载时一同 `dispose()`（随终端实例生命周期）。
 
 `TerminalWindowSurface`（全能终端窗口）本期**不接入**：该窗口暂未开通对话能力，没有引用插入入口。接入方式与上述完全一致，待其开通对话后另行接线。
 
@@ -393,7 +419,8 @@ const oscSub = attachShellIntegrationOsc(term, {
 | C | 门控切换时机 | 收到首条序列即切 + 超时兜底 | 控制权尽早交接；注入失败或脚本未加载时回落启发式 |
 | D | cwd 来源优先级 | 序列 `P;Cwd=`（可信）优先，否则回落启发式 | 不可信来源不覆盖启发式结果 |
 | E | 覆盖范围 | **仅编辑器底部终端（已确认）** | 全能终端窗口暂未开通对话能力，本期不接线 |
-| F | 资产打包方式 | 随应用以文件形态分发 | 实施时按现有打包配置二选一（`extraResources` / `asarUnpack`），核对后确定 |
+| F | 资产打包方式 | 采用 `extraResources` | 沿用仓库既有资源分发范式（见 4.2），开发期回退仓库 `resources/` |
+| G | 手动开关（运维兜底） | 一期纳入（T9） | 终端设置项默认开启；关闭时后端不注入、前端不挂载适配器（见 4.6） |
 
 ---
 
@@ -425,7 +452,8 @@ const oscSub = attachShellIntegrationOsc(term, {
 | T6 门控与降级 | `shellIntegrationGate.ts` + 单测 | 0.3 天 |
 | T7 渲染层接线 | `usePtyTerminalEngine` 挂载 + nonce 生成与传递 | 0.3 天 |
 | T8 pwsh 实机验证 | pwsh 5.1 / 7.x 双版本命令识别对照 | 0.5 天 |
-| **小计** | | **约 3.2 天** |
+| T9 手动开关 | 终端设置项 `terminal.shellIntegration.enabled` + 接线 | 0.2 天 |
+| **小计** | | **约 3.4 天** |
 
 ### 二期：bash / zsh / fish
 
@@ -449,7 +477,7 @@ const oscSub = attachShellIntegrationOsc(term, {
 | 转义/还原往返 | `deserialize(serialize(s)) === s`，覆盖 `\`、`;`、`\n`、码位 ≤ 0x20 |
 | 转义反例 | `\x3b` 还原为 `;`；`\\` 还原为 `\`；非法 `\xZZ` 保持原样 |
 | 参数表 | 各 shell 生成的 `newArgs` 与预期一致；不支持 shell 返回 `unsupported` |
-| nonce 校验 | 匹配 → 可信；不匹配/缺失 → 不可信且不覆盖启发式结果 |
+| nonce 校验 | 匹配 → 命令行可信且强制同步提示符模型；不匹配/缺失 → 命令行仍采用（`high`），但不覆盖提示符模型的推导结果（Windows 10 场景） |
 | 终结符推导 | 单字符行（`trim()` 后长度 1）返回未 trim 整行：`$ ` → `$ `；否则自最后一个空格起：`me@host ❯` → ` ❯`（含前导空格） |
 | 门控 | 注入失败 → heuristic；收到序列 → osc；`rich=true` → 停用启发式 |
 
@@ -488,9 +516,9 @@ const oscSub = attachShellIntegrationOsc(term, {
 
 | 范围 | 预估 |
 | --- | --- |
-| 一期（pwsh 端到端，含单测 + 集成 + 实机） | **约 3.2 天** |
+| 一期（pwsh 端到端，含单测 + 集成 + 实机 + 手动开关） | **约 3.4 天** |
 | 二期（bash / fish / zsh） | **约 2.5 天** |
-| 合计（完整搬运，仅编辑器底部终端） | **约 5.7 天** |
+| 合计（完整搬运，仅编辑器底部终端） | **约 5.9 天** |
 
 跨 shell 实机验证是主要不确定项（每类 shell 的 prompt 钩子形态与第三方提示符框架交互均需逐一确认）。
 
@@ -524,4 +552,4 @@ T3 注入逻辑 ────┼─▶ T4 脚本资产 ─────┤
                     T6 门控与降级 ────┘
 ```
 
-T1/T3/T5/T6 均为纯逻辑，可并行编写并各自单测；T8 为端到端闸门，通过后才进入二期。
+T1/T3/T5/T6 均为纯逻辑，可并行编写并各自单测；T9（手动开关）与 T7 同批接线；T8 为端到端闸门，通过后才进入二期。
