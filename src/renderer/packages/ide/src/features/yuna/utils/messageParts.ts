@@ -14,8 +14,13 @@ export type FileRefPart = {
 	relPath: string;
 	/** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */
 	isDir?: boolean;
+	/** 行范围快照（编辑器选区添加；1-based 闭区间；主进程按行裁剪注入内容；不进入 wire 文本） */
+	startLine?: number;
+	endLine?: number;
 	/** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */
 	rootKey?: string;
+	/** chip 展示文案覆盖（终端快照等自定义标签；发送/重载后仍按此展示） */
+	label?: string;
 };
 
 export type ImageRefPart = {
@@ -160,7 +165,7 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			});
 			continue;
 		}
-		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}), ...(s.rootKey ? { rootKey: s.rootKey } : {}) });
+		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}), ...(s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : {}), ...(s.rootKey ? { rootKey: s.rootKey } : {}), ...(s.label ? { label: s.label } : {}) });
 	}
 	return out;
 }
@@ -233,7 +238,7 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			});
 			continue;
 		}
-		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}) });
+		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.startLine != null ? { startLine: p.startLine, endLine: p.endLine ?? p.startLine } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}), ...(p.label ? { label: p.label } : {}) });
 	}
 	return out;
 }

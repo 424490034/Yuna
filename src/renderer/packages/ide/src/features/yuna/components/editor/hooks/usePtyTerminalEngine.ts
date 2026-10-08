@@ -16,6 +16,8 @@ import {
 import { wirePtyTerminalSession, type PtyTerminalSessionShell } from '../pty/ptyTerminalSessionWiring';
 import { wirePtyTerminalHotkeys } from '../pty/ptyTerminalHotkeyWiring';
 import { createPtyTerminalResize } from '../pty/ptyTerminalResize';
+import { createTerminalCommandDetection } from '../pty/commandDetection/commandDetection';
+import type { TerminalSelectionSnapshot } from '../../../utils/terminalSnapshot';
 import { usePtyTerminalViewSync } from './usePtyTerminalViewSync';
 
 // 引擎 hook：持有终端运行时全部引用与生命周期 effect
@@ -38,6 +40,8 @@ export function usePtyTerminalEngine(deps: {
 	termRef: MutableRefObject<XTerm | null>;
 	searchAddonRef: MutableRefObject<SearchAddon | null>;
 	openSearchFromSelectionRef: MutableRefObject<(term: XTerm) => void>;
+	/** 组装当前终端选区快照（命令行 + 目录 + 选中输出）；无选区返回 null */
+	getSelectionSnapshotRef: MutableRefObject<() => TerminalSelectionSnapshot | null>;
 } {
 	const {
 		sessionId,
@@ -77,6 +81,8 @@ export function usePtyTerminalEngine(deps: {
 	const tRef = useRef(t);
 	// 搜索打开回调桥接：由搜索 hook 注入，避免 hooks 循环依赖
 	const openSearchFromSelectionRef = useRef<(term: XTerm) => void>(() => {});
+	// 终端选区快照桥接：主 effect 内装配命令检测后回填（终端未挂载时返回 null）
+	const getSelectionSnapshotRef = useRef<() => TerminalSelectionSnapshot | null>(() => null);
 	// 渲染时同步激活 / 退出回调 / t 的最新引用
 	activeRef.current = active;
 	onExitRef.current = onSessionExit;
@@ -172,6 +178,42 @@ export function usePtyTerminalEngine(deps: {
 			pasteFromClipboard,
 		});
 
+		// 命令检测能力（每个终端实例一份）：驱动命令生命周期并供选区快照取命令行
+		const commandDetection = createTerminalCommandDetection(term, { getCwd: () => cwdRef.current });
+		// 选区快照桥接：点击「添加到对话」瞬间冻结选中输出，并按选区起始行回溯所属命令
+		getSelectionSnapshotRef.current = () => {
+			if (!term.hasSelection()) {
+				return null;
+			}
+			const output = term.getSelection();
+			if (output.length === 0) {
+				return null;
+			}
+			// info 选区坐标 y 已是缓冲区绝对行（xterm 内部含回滚偏移），不再叠加 baseY；
+			// info 无选区坐标时回落到当前光标行（视口相对），此时才需叠加回滚偏移
+			const posFn = (
+				term as unknown as {
+					getSelectionPosition?: () => { start: { x: number; y: number }; end: { x: number; y: number } } | undefined;
+				}
+			).getSelectionPosition;
+			const pos = posFn ? posFn.call(term) : undefined;
+			const baseY = term.buffer.active.baseY;
+			const startLine = pos
+				? Math.min(pos.start.y, pos.end.y)
+				: baseY + term.buffer.active.cursorY;
+			const command =
+				commandDetection.getCommandForLine(startLine)?.command ??
+				commandDetection.getSnapshotForLine(startLine)?.command ??
+				'';
+			return {
+				command,
+				cwd: cwdRef.current,
+				output,
+				// info 行数按有效行计（末尾换行不计入，避免 chip 多显示一行）
+				lineCount: output.replace(/\n+$/, '').split('\n').length,
+			};
+		};
+
 		// 容器尺寸变化自适应
 		const ro = new ResizeObserver(() => {
 			propagateResize();
@@ -189,6 +231,8 @@ export function usePtyTerminalEngine(deps: {
 			cancelPendingPasteConfirm();
 			closeContextMenu();
 			sessionWiring.disposeSession();
+			commandDetection.dispose();
+			getSelectionSnapshotRef.current = () => null;
 			instance.dispose();
 			termRef.current = null;
 			fitRef.current = null;
@@ -198,5 +242,5 @@ export function usePtyTerminalEngine(deps: {
 	// 设置 / 主题热更新与激活标签尺寸自适应（独立 hook，保持主 effect 专注装配）
 	usePtyTerminalViewSync({ termRef, fitRef, zoomLevelRef, settings, themeColors, active, sessionId });
 
-	return { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef };
+	return { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef, getSelectionSnapshotRef };
 }

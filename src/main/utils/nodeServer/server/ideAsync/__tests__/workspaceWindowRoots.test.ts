@@ -23,8 +23,10 @@ import {
   registerWindowRoot,
   unregisterWindowRoot,
   readWindowRoot,
+  readWindowRootEntryForCaller,
   readIdeRootForWindow,
   readIdeIdentityForWindow,
+  setWindowSurfaceResolver,
   findWindowRootByPath,
   findWindowRootContainingFile,
   resolveWorkspaceOpenTarget,
@@ -44,6 +46,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   clearWindowRootsForTest();
+  setWindowSurfaceResolver(null);
 });
 
 afterAll(async () => {
@@ -265,5 +268,46 @@ describe('resolveTerminalCwdForWindow 终端 cwd 按窗口根解析', () => {
     expect(resolveTerminalCwdForWindow('', 'win-unknown')).toBe('D:/work/global-root');
     expect(resolveTerminalCwdForWindow('D:/abs/path', 'win-a')).toBe('D:/abs/path');
     expect(resolveTerminalCwdForWindow('src', 'win-a')).toBe(path.join(path.resolve('D:/work/proj-a'), 'src'));
+  });
+});
+
+describe('editor surface 存量为未登记根窗口（不回落全局快照）', () => {
+  it('未注册 editor surface：根/身份/条目按显式空处理，其余未注册窗口仍回落全局', () => {
+    setGlobalRoot('D:/work/global-root');
+    setWindowSurfaceResolver((winId) => (winId === 'win-orphan-editor' ? 'editor' : null));
+    expect(readIdeRootForWindow('win-orphan-editor')).toBeNull();
+    expect(readIdeIdentityForWindow('win-orphan-editor')).toBeNull();
+    expect(readWindowRootEntryForCaller('win-orphan-editor')).toEqual({ root: null, configPath: null });
+    // info agent/host 等非 editor 未注册窗口保持回落全局（存量语义不变）
+    expect(readIdeRootForWindow('win-unknown')).toBe('D:/work/global-root');
+    expect(readIdeIdentityForWindow('win-unknown')).toBe('folder:d:/work/global-root');
+    expect(readWindowRootEntryForCaller('win-unknown')).toBeUndefined();
+  });
+
+  it('已注册 editor 窗口（含显式空根）不受 surface 兜底影响', () => {
+    setGlobalRoot('D:/work/global-root');
+    setWindowSurfaceResolver(() => 'editor');
+    registerWindowRoot('win-editor-a', 'D:/work/proj-a');
+    registerWindowRoot('win-editor-empty', null);
+    expect(readIdeRootForWindow('win-editor-a')).toBe(path.resolve('D:/work/proj-a'));
+    expect(readIdeRootForWindow('win-editor-empty')).toBeNull();
+    expect(readIdeIdentityForWindow('win-editor-a')).toBe('folder:d:/work/proj-a');
+  });
+});
+
+describe('目录挂载窗口身份不跟随全局升级', () => {
+  it('全局身份为 untitled/file 形态且同根时，窗口身份仍为自身 folder 身份', () => {
+    // info 全局同根但身份已被 agent 侧升级为 untitled 临时文件
+    writeWorkspaceSnapshotV2({
+      root: 'D:/work/shared',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: 'D:/tmp/x.yuna-workspace',
+      identity: 'untitled:d:/tmp/x.yuna-workspace',
+    });
+    registerWindowRoot('win-editor-shared', 'D:/work/shared');
+    expect(readIdeIdentityForWindow('win-editor-shared')).toBe('folder:d:/work/shared');
+    // info 未注册窗口仍回落全局升级身份（窗口级隔离仅作用于已注册窗口）
+    expect(readIdeIdentityForWindow('win-unknown')).toBe('untitled:d:/tmp/x.yuna-workspace');
   });
 });

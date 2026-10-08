@@ -53,7 +53,7 @@ import {
   unregisterWindowRoot,
   readIdeRootForWindow,
   readIdeIdentityForWindow,
-  readWindowRootEntry,
+  readWindowRootEntryForCaller,
   recordRecentPath,
   buildFoldersForWindowEntry,
   resolveWorkspaceOpenTarget,
@@ -1008,8 +1008,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
   // info 窗口级工作区隔离：已注册窗口按自身根解析（含显式空），未注册窗口回落全局快照
   const root = readIdeRootForWindow(yunaWinId);
   // info 窗口根注册表条目：.yuna-workspace 文件挂载需按 configPath 组装 folder
-  const winRootEntry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
-  // info folder 列表：已注册窗口按窗口条目组装（身份含同根升级跟随），未注册窗口按全局快照组装
+  const winRootEntry = readWindowRootEntryForCaller(yunaWinId);
+  // info folder 列表：已注册窗口按窗口条目组装（身份按条目派生），未注册窗口按全局快照组装
   const folders = winRootEntry
     ? buildFoldersForWindowEntry(snapshot, winRootEntry)
     : buildCurrentFolders(snapshot);
@@ -1269,14 +1269,14 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       );
       // info 身份迁移：untitled:<tmp> → file:<target>；refs 记忆与 threads 会话一并搬移（保留用户数据）
       const identityAfter = workspaceFileIdentityOf(targetPath);
-      // info 共享身份守卫：窗口身份与全局身份相同时（同根目录挂载跟随全局升级），全局槽属于 agent/host
+      // info 共享身份守卫：窗口身份与全局身份重合时（同根目录挂载），全局槽属于 agent/host
       // info 窗口，只复制到新身份，不得清空全局槽或级联迁移其会话；未注册窗口的全局保存路径不受此守卫影响
-      // info 共享槽判定：本窗口身份与全局身份重合（同根跟随升级），或该身份仍被其他窗口持有
+      // info 共享槽判定：本窗口身份与全局身份重合，或该身份仍被其他窗口持有
       // info（多窗口打开同一 .yuna-workspace 文件 / 同根目录）时只复制到新身份，不得清空共享槽
       const sharedSlot =
         Boolean(winRootEntry?.root) &&
         (identityBefore === readIdeWorkspaceIdentity() ||
-          hasOtherWindowHoldingIdentity(identityBefore, yunaWinId, current));
+          hasOtherWindowHoldingIdentity(identityBefore, yunaWinId));
       if (identityBefore !== identityAfter) {
         const refs = readRefsForIdentity(current, identityBefore);
         if (refs.length > 0) {
@@ -1364,7 +1364,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(winRootEntry.root);
         const winRefs = readRefsForIdentity(winSnap, fromIdentity);
         if (winRefs.length > 0 && toIdentity !== fromIdentity) {
-          // info 目标身份槽可能已有记忆（同根窗口回落全局身份）：合并去重，不覆盖
+          // info 目标身份槽可能已有记忆（同根窗口身份与全局身份重合）：合并去重，不覆盖
           const merged = [...readRefsForIdentity(winSnap, toIdentity)];
           for (const p of winRefs) {
             if (!merged.some((q) => normRootKey(q) === normRootKey(p))) {
@@ -1373,7 +1373,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           }
           delete winSnap.refsByProject[fromIdentity];
           winSnap.refsByProject = { ...winSnap.refsByProject, [toIdentity]: merged };
-          // info 会话归属随身份回落；但同根窗口回落时目标即全局身份，迁移会把窗口临时工作区的
+          // info 会话归属随身份回落；但回落目标与全局身份重合时，迁移会把窗口临时工作区的
           // info 会话并入全局线程列表（跨窗口泄漏），故仅非共享目标身份才迁移
           if (toIdentity !== readIdeWorkspaceIdentity()) {
             runIdentityMigrationSinks(fromIdentity, toIdentity);

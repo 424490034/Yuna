@@ -53,11 +53,14 @@ export type ComposerImageMeta = {
 
 export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
-	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string }
+	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 行范围快照（编辑器选区添加；1-based 闭区间；chip 展示与主进程按行裁剪用，不写入 wire 文本） */ startLine?: number; endLine?: number; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string; /** chip 展示文案覆盖（终端快照等自定义标签；缺省展示文件名） */ label?: string }
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string }
 	| { id: string; kind: 'knowledge_base'; baseId: number; name: string }
 	| { id: string; kind: 'knowledge_item'; itemId: string; baseId: number; name: string };
+
+/** 编辑器选区行范围（1-based 闭区间）：chip 行号展示与点击跳转预览用 */
+export type ComposerLineRange = { startLine: number; endLine: number };
 
 /** 调用自定义 Skill 的 wire 前缀：与后端 agentMessagePrep 的 `./slug` 正则保持一致 */
 export function skillInvocationWire(slug: string): string {
@@ -102,8 +105,10 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 				return `t:${s.text}`;
 			}
 			if (s.kind === 'file') {
-				// info 根键参与内容键：主项目保持旧格式，参考项目带上 rootKey 避免同路径误判相等
-				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}` : `f:${s.path}`;
+				// info 根键/行范围参与内容键：无附加项时保持旧格式，避免同路径不同引用误判相等
+				const range = s.startLine != null ? `\u241f${s.startLine}-${s.endLine ?? s.startLine}` : '';
+				const label = s.label ? `\u241f${s.label}` : '';
+				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}${range}${label}` : `f:${s.path}${range}${label}`;
 			}
 			if (s.kind === 'skill') {
 				return `s:${s.slug}`;

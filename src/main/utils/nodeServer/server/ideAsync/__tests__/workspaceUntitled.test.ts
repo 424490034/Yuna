@@ -402,7 +402,7 @@ describe('listRecents 工作区文件身份保留', () => {
 
 describe('窗口级隔离：editor 窗口保存/丢弃组合工作区', () => {
   const winId = 'win-untitled-editor';
-  /** 与全局工作区同根的窗口（窗口身份跟随全局升级，用于共享身份守卫） */
+  /** 与全局工作区同根且无 configPath 的窗口（目录身份与全局 folder 身份重合，用于共享身份守卫） */
   const sharedWinId = 'win-shared-untitled';
   let winRoot = '';
   let winRef = '';
@@ -514,7 +514,7 @@ describe('窗口级隔离：editor 窗口保存/丢弃组合工作区', () => {
       untitledConfigPath: null,
       identity: globalIdentity,
     });
-    // info 同根且无 configPath → 窗口身份跟随全局身份（共享槽）
+    // info 同根且无 configPath → 窗口目录身份与全局 folder 身份重合（共享槽）
     registerWindowRoot(sharedWinId, mainRoot);
 
     const target = path.join(base, 'shared-saved.yuna-workspace');
@@ -598,7 +598,7 @@ describe('窗口级隔离：editor 窗口保存/丢弃组合工作区', () => {
     }
   });
 
-  it('discardUntitled：同根窗口回落全局身份时不迁移会话（不并入全局线程列表）', async () => {
+  it('discardUntitled：同根窗口回落身份与全局身份重合时不迁移会话（不并入全局线程列表）', async () => {
     const sameRootWin = 'win-same-root-discard';
     const tmpFile = path.join(base, 'workspaces', 'tmp-same-root.yuna-workspace');
     const sameRef = path.join(base, 'same-root-ref');
@@ -618,7 +618,7 @@ describe('窗口级隔离：editor 窗口保存/丢弃组合工作区', () => {
       untitledConfigPath: null,
       identity: globalIdentity,
     });
-    // info 窗口根 === 全局根：窗口身份跟随全局升级，回落目标即全局身份
+    // info 窗口根 === 全局根：回落目标目录身份与全局身份重合
     registerWindowRoot(sameRootWin, mainRoot, tmpFile);
     const calls: Array<[string, string]> = [];
     registerIdentityMigrationSink((from, to) => calls.push([from, to]));

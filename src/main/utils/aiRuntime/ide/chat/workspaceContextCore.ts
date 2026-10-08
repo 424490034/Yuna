@@ -260,11 +260,44 @@ function countFilesUnderDir(absDir: string): number {
   return count;
 }
 
+/** 结构化引用行范围（1-based 闭区间；编辑器选区添加时写入 file_ref） */
+export type StructuredRefLineRange = { startLine: number; endLine: number };
+
+/**
+ * 规范化行范围入参：start 必须为 >=1 的有限数，end 缺省/小于 start 时回落 start；
+ * 非法（缺失/非数字/小于 1）返回 null，由调用方回落整文件注入
+ */
+function normalizeStructuredLineRange(
+  startLine: unknown,
+  endLine: unknown,
+): StructuredRefLineRange | null {
+  const start = typeof startLine === 'number' ? startLine : Number(startLine);
+  if (!Number.isFinite(start) || start < 1) {
+    return null;
+  }
+  const endNum = typeof endLine === 'number' ? endLine : Number(endLine);
+  const end = Number.isFinite(endNum) && endNum >= start ? endNum : start;
+  return { startLine: Math.floor(start), endLine: Math.floor(end) };
+}
+
+/** 行范围标注后缀：单行 `:N`，跨行 `:N-M` */
+function formatStructuredLineRangeSuffix(range: StructuredRefLineRange): string {
+  return range.startLine === range.endLine
+    ? `:${range.startLine}`
+    : `:${range.startLine}-${range.endLine}`;
+}
+
 /**
  * 生成单条结构化引用的内容块（复用 @ 引用同款规则：图片内联、文本截断、二进制报元信息）
+ * @param lineRange 行范围快照（编辑器选区添加）：仅对文本文件生效，命中有效行数时注入选中行并标注行号后缀
  * @returns 引用块；路径不存在/读取失败返回 null（安全跳过）
  */
-function buildStructuredRefBlock(full: string, label: string, isDir: boolean): string | null {
+function buildStructuredRefBlock(
+  full: string,
+  label: string,
+  isDir: boolean,
+  lineRange?: StructuredRefLineRange | null,
+): string | null {
   try {
     const stat = fs.statSync(full);
     if (isDir || stat.isDirectory()) {
@@ -283,10 +316,27 @@ function buildStructuredRefBlock(full: string, label: string, isDir: boolean): s
     }
     if (!buf.includes(0)) {
       let content = buf.toString('utf8');
+      let blockLabel = label;
+      // info 行范围快照（编辑器选区添加）：命中有效行数时仅注入选中行并标注行号后缀；
+      // info start 越界（文件被外部改动变短）时回落整文件注入，避免注入空内容
+      if (lineRange) {
+        const rawLines = content.split('\n');
+        // 文件以换行结尾时 split 会多出末尾空串，按有效行数（去掉该空串）计
+        const totalLines =
+          rawLines.length > 0 && rawLines[rawLines.length - 1] === ''
+            ? rawLines.length - 1
+            : rawLines.length;
+        if (lineRange.startLine <= totalLines) {
+          const end = Math.min(lineRange.endLine, totalLines);
+          const effective: StructuredRefLineRange = { startLine: lineRange.startLine, endLine: end };
+          content = rawLines.slice(lineRange.startLine - 1, end).join('\n');
+          blockLabel = `${label}${formatStructuredLineRangeSuffix(effective)}`;
+        }
+      }
       if (content.length > MAX_FILE_CONTENT_CHARS) {
         content = `${content.slice(0, MAX_FILE_CONTENT_CHARS)}\n... (truncated, total ${content.length} chars)`;
       }
-      return `### 工作区文件: ${label}\n\`\`\`\n${content}\n\`\`\`\n`;
+      return `### 工作区文件: ${blockLabel}\n\`\`\`\n${content}\n\`\`\`\n`;
     }
     return `### 工作区文件: ${label}\n（二进制文件，${buf.length} 字节 — 已引用路径，可通过工具读取。）\n`;
   } catch {
@@ -336,7 +386,7 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
     if (!part || typeof part !== 'object') {
       continue;
     }
-    const p = part as { kind?: unknown; relPath?: unknown; rootKey?: unknown; isDir?: unknown };
+    const p = part as { kind?: unknown; relPath?: unknown; rootKey?: unknown; isDir?: unknown; startLine?: unknown; endLine?: unknown };
     if (p.kind !== 'file_ref' && p.kind !== 'image_ref') {
       continue;
     }
@@ -345,6 +395,8 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
     }
     const rel = p.relPath.replace(/\\/g, '/').replace(/^\.?\//, '');
     const isDir = p.isDir === true;
+    // info 行范围快照（编辑器选区添加）：非法/缺失返回 null，等价整文件引用
+    const lineRange = normalizeStructuredLineRange(p.startLine, p.endLine);
     // info 按候选根顺序尝试：主根未命中时跨根回退到参考根；命中（或已注入去重）即停止本 part
     for (const target of resolveStructuredRefRoots(p.rootKey, folders)) {
       const full = path.resolve(target.rootAbs, rel);
@@ -356,13 +408,15 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
         target.kind === 'main'
           ? rel
           : `${target.rootAbs.replace(/\\/g, '/').replace(/\/+$/, '')}/${rel}`;
-      // info 同一 label 仅注入一次（parts 内重复引用去重）；已注入即视为本 part 处理完毕，避免回退到其他根重复注入
-      if (seen.has(label)) {
+      // info 去重键含行范围：同一文件的不同选区视为不同引用，各自注入；无行范围时与旧格式一致
+      const dedupeKey = lineRange ? `${label}${formatStructuredLineRangeSuffix(lineRange)}` : label;
+      // info 同一引用仅注入一次（parts 内重复引用去重）；已注入即视为本 part 处理完毕，避免回退到其他根重复注入
+      if (seen.has(dedupeKey)) {
         break;
       }
-      const block = buildStructuredRefBlock(full, label, isDir);
+      const block = buildStructuredRefBlock(full, label, isDir, lineRange);
       if (block) {
-        seen.add(label);
+        seen.add(dedupeKey);
         blocks.push(block);
         break;
       }

@@ -8363,6 +8363,14 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-width: 0;
 }
 
+/* info 行范围后缀（编辑器选区添加的引用 chip）：与文件名同行内联的弱化行号 */
+.ref-inline-file-chip-range {
+  flex-shrink: 0;
+  font-weight: 500;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
 .ref-inline-file-chip-x {
   display: inline-flex;
   align-items: center;
@@ -15945,6 +15953,70 @@ body.is-resizing-browser-capture-dock {
 .ref-monaco-fill > * {
   flex: 1;
   min-height: 0;
+}
+
+/* info 编辑器选区浮动工具条（选区非空时浮在选区上方/下方，提供「添加到对话」） */
+.ref-editor-selection-toolbar {
+  position: absolute;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.ref-editor-selection-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ref-editor-selection-toolbar-btn:hover {
+  background: var(--void-bg-3);
+}
+
+/* 终端选区「添加到对话」入口：右下角浮层，仅在有选中内容时出现 */
+.pty-term-root .ref-uterm-tab-term-wrap {
+  position: relative;
+}
+
+.pty-term-add-to-chat {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.pty-term-add-to-chat:hover {
+  background: var(--void-bg-3);
 }
 
 .ref-editor-empty {

@@ -3453,6 +3453,12 @@ export const messagesEn: Record<string, string> = {
   'editor.closeGroupAria': 'Close group',
   'editor.unsavedAria': 'Unsaved',
   'editor.closeTabAria': 'Close {{file}}',
+  // ---- Editor selection floating toolbar ----
+  'editor.addSelectionToChat': 'Add to Chat',
+  // ---- Terminal selection "Add to Chat" ----
+  'app.addTerminalSelectionToChat': 'Add to Chat',
+  'app.terminalSnapshotChip': 'Terminal snapshot · {{lines}} lines',
+  'app.terminalSnapshotFailed': 'Failed to create terminal snapshot',
   // ---- Editor title actions & "More" menu (VSCode EditorTitle parity) ----
   'editor.title.openFile': 'Open File',
   'editor.title.prevChange': 'Previous Change',

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react';
 import type { AgentChatPanelProps } from '../components/panel/AgentChatPanel';
+import type { ComposerLineRange } from '../utils/composerSegments';
 import { debugLog } from '../utils/debugLog';
 
 type OpenAgentConversationFile = AgentChatPanelProps['onOpenAgentConversationFile'];
@@ -9,7 +10,7 @@ export type UseAgentChatPanelPropsParams = Omit<
 	'layout' | 'onOpenWorkspaceFile' | 'onRunCommand' | 'onOpenAgentConversationFile'
 > & {
 	shell: Window['yunaShell'] | undefined;
-	onExplorerOpenFile: (rel: string) => void | Promise<void>;
+	onExplorerOpenFile: (rel: string, lineRange?: ComposerLineRange) => void | Promise<void>;
 	onAgentConversationOpenFile: AgentChatPanelProps['onOpenAgentConversationFile'];
 };
 
@@ -26,8 +27,8 @@ export function useAgentChatPanelProps({
 	const shellRef = useRef(shell);
 	shellRef.current = shell;
 
-	const onOpenWorkspaceFile = useCallback((rel: string) => {
-		void onExplorerOpenFileRef.current(rel);
+	const onOpenWorkspaceFile = useCallback((rel: string, lineRange?: ComposerLineRange) => {
+		void onExplorerOpenFileRef.current(rel, lineRange);
 	}, []);
 
 	const onRunCommand = useCallback((cmd: string) => {

@@ -9,7 +9,7 @@ import { ComposerGitBranchRow, type ComposerContextMeterState } from './Composer
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
-import { type ComposerSegment, type PersistedComposerAttachment } from '../../utils/composerSegments';
+import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment } from '../../utils/composerSegments';
 import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
@@ -66,7 +66,7 @@ interface ChatComposerProps {
 	onAbort?: () => void;
 	onSend?: () => void;
 	onNewThread?: () => void;
-	onExplorerOpenFile?: (rel: string) => void;
+	onExplorerOpenFile?: (rel: string, lineRange?: ComposerLineRange) => void;
 	/** 图片上传（多模态模型可用；门控由调用方按当前模型判定） */
 	onPickImages: () => void;
 	/** 当前模型是否支持图片输入（false 时图片入口禁用） */
@@ -193,7 +193,7 @@ export function ChatComposer({
 						e.preventDefault();
 						const hitSegments = partsToSegments(hit);
 						writeSegmentsToRoot(root, hitSegments, {
-							onPreview: (rel) => onExplorerOpenFileFn(rel),
+							onPreview: (rel, lineRange) => onExplorerOpenFileFn(rel, lineRange),
 							onStructureChange: () => setSegments(readSegmentsFromRoot(root)),
 						});
 						setSegments(readSegmentsFromRoot(root));
@@ -236,7 +236,7 @@ export function ChatComposer({
 					onSegmentsChange={setSegments}
 					className={isHero ? 'ref-capsule-input' : 'ref-capsule-input ref-capsule-input--stacked-chat'}
 					placeholder={inputPlaceholder}
-					onFilePreview={(rel) => onExplorerOpenFileFn(rel)}
+					onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
 					onComposerAttachFiles={persistComposerAttachments}
 					onRichInput={(root) => syncComposerOverlays(root, slot)}
 					onRichSelect={(root) => syncComposerOverlays(root, slot)}

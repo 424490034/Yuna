@@ -133,13 +133,38 @@ import {
   shouldScheduleContinuation,
 } from '../../../aiRuntime/ide/goals/goalContinuation';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
-import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
+import {
+  readRefsForIdentity,
+  readWorkspaceSnapshotV2,
+  resolveWorkspaceIdentityPreference,
+} from './workspaceSnapshot';
 
-/** 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源 */
-function resolveReferenceRoots(): string[] {
-  return buildCurrentFolders(readWorkspaceSnapshotV2())
-    .filter((f) => f.kind === 'reference')
-    .map((f) => f.absPath);
+/**
+ * 线程归属工作区身份键（参考根/只读白名单与线程作用域同源）：
+ * 线程绑定身份优先（创建时按调用窗口身份写入），回落调用窗口身份，最后全局身份。
+ */
+function resolveThreadWorkspaceIdentity(
+  snapshot: IdeChatSnapshot,
+  threadId: string,
+  yunaWinId?: string,
+): string | null {
+  return resolveWorkspaceIdentityPreference({
+    bound: snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot,
+    windowIdentity: readIdeIdentityForWindow(yunaWinId),
+    globalIdentity: readIdeWorkspaceIdentity(),
+  });
+}
+
+/**
+ * 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源。
+ * info 按线程归属身份键取 refs（与 workspaceRoot 同源）：editor 独立窗口下窗口身份不同于全局身份，
+ * info 用全局身份取 refs 会恒为空清单，模型因此读不到用户已添加的参考项目。
+ */
+function resolveReferenceRoots(identity: string | null | undefined): string[] {
+  if (!identity) {
+    return [];
+  }
+  return readRefsForIdentity(readWorkspaceSnapshotV2(), identity);
 }
 
 /** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */
@@ -1561,9 +1586,12 @@ function dispatchTeamTurn(
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   // info 工作区根按线程归属解析：切工作区不漂移团队会话作用域
-  const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId);
-  // info 多根参考根：只读清单全量透传，可写根按 referencesEditable 门禁过滤
-  const referenceRoots = resolveReferenceRoots();
+  const snapshot = readSnapshot();
+  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源）——只读清单全量透传，可写根按 referencesEditable 门禁过滤
+  const referenceRoots = resolveReferenceRoots(
+    resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
+  );
   // info 线程对话历史渲染（规划上下文；完整 messages 语义）
   const threadHistoryText = renderThreadHistoryForPlanning(threadId);
   return startTeamTurn({
@@ -1713,7 +1741,7 @@ function readCreatorDetail(payload: Record<string, unknown>): {
 
 /**
  * 线程绑定工作区根解析（按线程归属解析作用域）：
- * 注入与抽取一律按线程归属工作区，兜底回退当前全局根——
+ * 注入与抽取一律按线程归属工作区，兜底回退调用窗口身份，最后当前全局根——
  * 切换工作区不再漂移进行中/历史会话的记忆作用域与工具根目录。
  * 线程归属存储为身份键（folder:/untitled:/file: 前缀），此处还原为文件系统路径
  * 供下游 path.join 消费方（工具沙箱/记忆抽取/技能扫描）使用。
@@ -1721,11 +1749,10 @@ function readCreatorDetail(payload: Record<string, unknown>): {
 function resolveThreadWorkspaceRoot(
   snapshot: IdeChatSnapshot,
   threadId: string,
+  yunaWinId?: string,
 ): string | undefined {
-  const bound = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot;
   return (
-    workspaceRootFromIdentity(bound) ??
-    workspaceRootFromIdentity(readIdeWorkspaceIdentity()) ??
+    workspaceRootFromIdentity(resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId)) ??
     readIdeWorkspaceRoot() ??
     undefined
   );
@@ -2078,7 +2105,11 @@ function dispatchTurn(
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
-  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId);
+  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
+  const referenceRoots = resolveReferenceRoots(
+    resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
+  );
   const memoryState = snapshot.memoryState[threadId] ?? {
     hasExtracted: false,
     extractedAt: 0,
@@ -2153,8 +2184,8 @@ function dispatchTurn(
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
     // info 多根参考根：参考项目只读可寻址；可写根按 referencesEditable 门禁过滤
-    referenceRoots: resolveReferenceRoots(),
-    writableExtraRoots: isReferencesEditableEnabled() ? resolveReferenceRoots() : [],
+    referenceRoots,
+    writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
     extractMemory: shouldExtract,
     // info 记忆抽取基线透传（基线切片取源）：抽取源自此基线起，防窗口外漏抽/已抽取重抽
     memoryExtractedAt: snapshot.memoryState[threadId]?.extractedAt ?? 0,
@@ -3196,9 +3227,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId))
       );
       const now = Date.now();
-      // info 当前挂载态（路径→身份键映射数据源；设计文档 3.4）
-      const snapIdentity = readIdeWorkspaceIdentity();
-      const snapWsRoot = readIdeWorkspaceRoot();
+      // info 当前挂载态（路径→身份键映射数据源；设计文档 3.4）：根与身份一律按调用窗口取——
+      // info editor 窗口可能是 file/untitled 挂载（身份键非 folder 形态），用全局身份映射会查不到本窗口工作区的线程
+      const snapIdentity = readIdeIdentityForWindow(yunaWinId);
+      const snapWsRoot = readIdeRootForWindow(yunaWinId);
       const workspaces: Array<{
         requestedPath: string;
         resolvedPath: string | null;

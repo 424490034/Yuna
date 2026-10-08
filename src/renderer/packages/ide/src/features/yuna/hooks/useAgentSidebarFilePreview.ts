@@ -172,8 +172,11 @@ export function useAgentSidebarFilePreview(
 			let unsupportedReason: AgentFilePreviewUnsupportedReason | null = null;
 			let imageUrl: string | undefined;
 			try {
+				// info 归属根透传：参考项目/工作区外文件的预览必须按 rootKey 读取，
+				// info 缺省主项目语义不变（与编辑器 tab 读取链路同源）
 				const fileResult = (await shell.invoke('fs:readTextPreview', normalizedRel, {
 					maxBytes: AGENT_FILE_PREVIEW_MAX_TEXT_BYTES,
+					...(options?.rootKey ? { rootKey: options.rootKey } : {}),
 				})) as SafeTextPreviewReadResult;
 				if (fileResult.ok) {
 					fileSize = fileResult.fileSize;

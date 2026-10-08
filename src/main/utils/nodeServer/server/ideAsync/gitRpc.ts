@@ -345,7 +345,7 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
   const winRootEntry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
 
   /**
-   * 按调用窗口组装 folder 集合（已注册窗口按窗口条目，身份含同根升级跟随；否则全局快照）
+   * 按调用窗口组装 folder 集合（已注册窗口按窗口条目派生身份；否则全局快照）
    */
   const winFolders = winRootEntry
     ? buildFoldersForWindowEntry(readWorkspaceSnapshotV2(), winRootEntry)

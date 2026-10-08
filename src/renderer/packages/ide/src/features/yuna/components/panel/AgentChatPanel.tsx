@@ -68,7 +68,7 @@ import {
 	useAppShellGitFiles,
 	useAppShellGitMeta,
 } from '../shell/appShellContexts';
-import { userMessageToSegments, type ComposerSegment } from '../../utils/composerSegments';
+import { userMessageToSegments, type ComposerLineRange, type ComposerSegment } from '../../utils/composerSegments';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
 import type { WizardPending } from '../../hooks/useWizardPending';
 import { useBottomQueuePanel } from '../../hooks/useBottomQueuePanel';
@@ -135,7 +135,7 @@ export type AgentChatPanelProps = {
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
 	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
-	onOpenWorkspaceFile: (rel: string) => void;
+	onOpenWorkspaceFile: (rel: string, lineRange?: ComposerLineRange) => void;
 	onOpenAgentConversationFile: (
 		rel: string,
 		line?: number,

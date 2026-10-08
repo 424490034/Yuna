@@ -54,6 +54,40 @@ export function readWindowRootEntry(yunaWinId: string): WindowRootEntry | undefi
   return windowRootsByYunaWinId.get(yunaWinId);
 }
 
+/** 窗口 surface 解析器（窗口工厂模块加载时注入，规避 workspaceWindowRoots ↔ yunaAppWindow 循环依赖） */
+let windowSurfaceResolver: ((winId: string) => string | null) | null = null;
+
+/** 注册窗口 surface 解析器（仅窗口工厂调用；传 null 清除） */
+export function setWindowSurfaceResolver(
+  resolver: ((winId: string) => string | null) | null,
+): void {
+  windowSurfaceResolver = resolver;
+}
+
+/**
+ * 判定「editor surface 且未登记窗口根」的存量脏窗口：
+ * 该类窗口回落全局快照会让自身工作区/会话列表跟随 agent 窗口的全局工作区漂移
+ * （历史 editor 布局窗口存在未登记即使用的路径），故按显式空根处理。
+ * 注册表有条目（含显式 null）不在此列。
+ */
+function isUnregisteredEditorSurface(winId?: string): boolean {
+  if (!winId || windowRootsByYunaWinId.has(winId)) {
+    return false;
+  }
+  return windowSurfaceResolver?.(winId) === 'editor';
+}
+
+/**
+ * 读取调用方窗口条目（含存量脏窗口兜底）：
+ * editor surface 未登记根时返回显式空条目，使调用方按空工作区组装而不回落全局快照。
+ */
+export function readWindowRootEntryForCaller(yunaWinId?: string): WindowRootEntry | undefined {
+  if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
+    return windowRootsByYunaWinId.get(yunaWinId);
+  }
+  return isUnregisteredEditorSurface(yunaWinId) ? { root: null, configPath: null } : undefined;
+}
+
 /** 读取窗口已注册根；未注册返回 undefined */
 export function readWindowRoot(yunaWinId: string): string | null | undefined {
   return windowRootsByYunaWinId.get(yunaWinId)?.root;
@@ -67,6 +101,10 @@ export function readIdeRootForWindow(yunaWinId?: string): string | null {
   if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
     return windowRootsByYunaWinId.get(yunaWinId)?.root ?? null;
   }
+  // info 存量脏窗口：editor surface 未登记根按显式空根（不回落全局，防会话列表跟随 agent 工作区漂移）
+  if (isUnregisteredEditorSurface(yunaWinId)) {
+    return null;
+  }
   return readWorkspaceSnapshotV2().root;
 }
 
@@ -77,7 +115,11 @@ export function readIdeRootForWindow(yunaWinId?: string): string | null {
 export function readIdeIdentityForWindow(yunaWinId?: string): string | null {
   if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
     const entry = windowRootsByYunaWinId.get(yunaWinId);
-    return entry ? windowIdentityOf(entry, readWorkspaceSnapshotV2()) : null;
+    return entry ? windowIdentityOf(entry) : null;
+  }
+  // info 存量脏窗口：editor surface 未登记根按显式空身份（不回落全局）
+  if (isUnregisteredEditorSurface(yunaWinId)) {
+    return null;
   }
   const snapshot = readWorkspaceSnapshotV2();
   if (!snapshot.root) {
@@ -88,37 +130,31 @@ export function readIdeIdentityForWindow(yunaWinId?: string): string | null {
 
 /**
  * 由窗口条目推导生效身份键：
- * configPath 挂载 → file/untitled 文件身份；目录挂载 → folder 身份，
- * 同根目录挂载跟随全局升级身份（addReference 升级 untitled/保存转 file 的存量链路一致）
+ * configPath 挂载 → file/untitled 文件身份；目录挂载 → 恒为自身目录 folder 身份。
+ * info 目录挂载不再借用全局快照身份：同根双开时若跟随 agent 侧的 folder→untitled/file
+ * info 升级，窗口的会话列表会漂移到别的身份键，表现为「窗口项目与对话列表对不上」。
  */
-export function windowIdentityOf(
-  entry: WindowRootEntry,
-  snapshot: IdeWorkspaceSnapshotV2,
-): string | null {
+export function windowIdentityOf(entry: WindowRootEntry): string | null {
   if (!entry.root) {
     return null;
   }
   if (entry.configPath) {
     return workspaceFileIdentityOf(entry.configPath);
   }
-  if (snapshot.root && normRootKey(snapshot.root) === normRootKey(entry.root)) {
-    return snapshot.identity ?? folderIdentityOf(entry.root);
-  }
   return folderIdentityOf(entry.root);
 }
 
 /**
- * 判定某身份键是否被「其他窗口」持有（除 exceptWinId 外，含同根跟随全局升级的窗口）。
- * 多窗口共享同一工作区载体（同根目录 / 同一 .yuna-workspace 文件）时共享同一身份键，
+ * 判定某身份键是否被「其他窗口」持有（除 exceptWinId 外）。
+ * 多窗口共享同一工作区载体（同一 .yuna-workspace 文件）时共享同一身份键，
  * 另存为等身份迁移不得清空该共享槽，否则其他窗口的参考记忆与会话会静默失联。
  */
 export function hasOtherWindowHoldingIdentity(
   identity: string,
   exceptWinId: string,
-  snapshot: IdeWorkspaceSnapshotV2,
 ): boolean {
   for (const [winId, entry] of windowRootsByYunaWinId) {
-    if (winId !== exceptWinId && windowIdentityOf(entry, snapshot) === identity) {
+    if (winId !== exceptWinId && windowIdentityOf(entry) === identity) {
       return true;
     }
   }
@@ -256,7 +292,7 @@ export function recordRecentPath(absPath: string): void {
 /**
  * 按窗口根组装 folder 列表：主项目=窗口根，参考记忆按身份键读取。
  * configPath 存在时身份按 .yuna-workspace 文件派生（与全局快照同构语义）；
- * identityOverride 显式传入时优先（窗口条目升级身份跟随）。
+ * identityOverride 显式传入时优先。
  */
 export function buildFoldersForWindowRoot(
   snapshot: IdeWorkspaceSnapshotV2,
@@ -273,7 +309,7 @@ export function buildFoldersForWindowRoot(
   return [buildFolder('main', root), ...refs];
 }
 
-/** 按窗口条目组装 folder 列表（身份经 windowIdentityOf 推导，含同根升级跟随） */
+/** 按窗口条目组装 folder 列表（身份经 windowIdentityOf 推导：目录挂载恒为自身 folder 身份） */
 export function buildFoldersForWindowEntry(
   snapshot: IdeWorkspaceSnapshotV2,
   entry: WindowRootEntry,
@@ -285,7 +321,7 @@ export function buildFoldersForWindowEntry(
     snapshot,
     entry.root,
     entry.configPath,
-    windowIdentityOf(entry, snapshot) ?? undefined,
+    windowIdentityOf(entry) ?? undefined,
   );
 }
 
