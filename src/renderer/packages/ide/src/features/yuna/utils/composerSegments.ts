@@ -53,7 +53,7 @@ export type ComposerImageMeta = {
 
 export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
-	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 行范围快照（编辑器选区添加；1-based 闭区间；chip 展示与主进程按行裁剪用，不写入 wire 文本） */ startLine?: number; endLine?: number; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string }
+	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 行范围快照（编辑器选区添加；1-based 闭区间；chip 展示与主进程按行裁剪用，不写入 wire 文本） */ startLine?: number; endLine?: number; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string; /** chip 展示文案覆盖（终端快照等自定义标签；缺省展示文件名） */ label?: string }
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string };
 
@@ -105,7 +105,8 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 			if (s.kind === 'file') {
 				// info 根键/行范围参与内容键：无附加项时保持旧格式，避免同路径不同引用误判相等
 				const range = s.startLine != null ? `\u241f${s.startLine}-${s.endLine ?? s.startLine}` : '';
-				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}${range}` : `f:${s.path}${range}`;
+				const label = s.label ? `\u241f${s.label}` : '';
+				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}${range}${label}` : `f:${s.path}${range}${label}`;
 			}
 			if (s.kind === 'skill') {
 				return `s:${s.slug}`;

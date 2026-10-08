@@ -6,9 +6,12 @@ type PtyTerminalContextMenuProps = {
 	t: TFunction;
 	menu: { x: number; y: number };
 	hasSelection: boolean;
+	/** 是否展示「添加到对话」项（未接线该能力时隐藏） */
+	showAddToChat: boolean;
 	onCopy(): void;
 	onPaste(): void;
 	onSelectAll(): void;
+	onAddToChat(): void;
 	onClose(): void;
 };
 
@@ -16,9 +19,11 @@ export function PtyTerminalContextMenu({
 	t,
 	menu,
 	hasSelection,
+	showAddToChat,
 	onCopy,
 	onPaste,
 	onSelectAll,
+	onAddToChat,
 	onClose,
 }: PtyTerminalContextMenuProps) {
 	// 菜单节点引用：用于读取真实尺寸做视口钳制
@@ -84,6 +89,18 @@ export function PtyTerminalContextMenu({
 			>
 				{t('app.edit.copy')}
 			</button>
+			{/* 选区「添加到对话」：与右下角浮层同一动作，无选区时禁用 */}
+			{showAddToChat ? (
+				<button
+					type="button"
+					role="menuitem"
+					className="ref-uterm-dropdown-item"
+					disabled={!hasSelection}
+					onClick={onAddToChat}
+				>
+					{t('app.addTerminalSelectionToChat')}
+				</button>
+			) : null}
 			<button
 				type="button"
 				role="menuitem"

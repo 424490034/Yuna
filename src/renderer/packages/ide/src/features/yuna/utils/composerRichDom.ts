@@ -206,7 +206,8 @@ export function createFileChipElement(
 	imageMeta?: ComposerImageMeta,
 	isDirectory?: boolean,
 	rootKey?: string,
-	lineRange?: ComposerLineRange
+	lineRange?: ComposerLineRange,
+	label?: string
 ): HTMLElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
@@ -220,6 +221,10 @@ export function createFileChipElement(
 	// info 参考项目根键随 chip 落 DOM，回读 segments 时还原（主项目缺省不写）
 	if (rootKey) {
 		span.dataset.voidRootkey = rootKey;
+	}
+	// info 展示文案覆盖（终端快照等自定义标签）随 chip 落 DOM，回读 segments 时还原
+	if (label) {
+		span.dataset.voidLabel = label;
 	}
 	span.className = CHIP_CLASS;
 	if (isDirectory) {
@@ -238,7 +243,7 @@ export function createFileChipElement(
 	}
 	span.setAttribute('role', 'button');
 	span.setAttribute('tabindex', '0');
-	span.title = lineRange ? `${relPath}:${formatComposerLineRange(lineRange)}` : relPath;
+	span.title = label ? label : lineRange ? `${relPath}:${formatComposerLineRange(lineRange)}` : relPath;
 
 	const ico = document.createElement('span');
 	ico.className = 'ref-inline-file-chip-ico';
@@ -247,7 +252,8 @@ export function createFileChipElement(
 
 	const name = document.createElement('span');
 	name.className = 'ref-inline-file-chip-name';
-	name.textContent = fileBasename(relPath);
+	// info 展示文案覆盖优先（终端快照标签），缺省展示文件名
+	name.textContent = label ?? fileBasename(relPath);
 
 	// info 行号后缀（编辑器选区添加）：展示 `:27` / `:27-36`，与文件名同行内联
 	const rangeLabel = lineRange ? document.createElement('span') : null;
@@ -506,7 +512,8 @@ export function insertInlineChipReferenceAtCaret(
 	isDirectory?: boolean,
 	presetRange?: Range | null,
 	rootKey?: string,
-	lineRange?: ComposerLineRange
+	lineRange?: ComposerLineRange,
+	label?: string
 ): boolean {
 	const sel = window.getSelection();
 	if (!sel) {
@@ -527,7 +534,7 @@ export function insertInlineChipReferenceAtCaret(
 	}
 	const insertRange = range.cloneRange();
 	insertRange.collapse(true);
-	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory, rootKey, lineRange);
+	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory, rootKey, lineRange, label);
 	insertRange.insertNode(chip);
 	// info 与 @ 提及一致：chip 后补尾随空格，正文与引用在文本上天然分隔
 	const pad = document.createTextNode(' ');
@@ -645,6 +652,8 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			const isDirChip = e.dataset.voidIsDir === '1';
 			// info 回读参考项目根键，还原 segment 归属（主项目未写该 attr）
 			const chipRootKey = e.dataset.voidRootkey;
+			// info 回读展示文案覆盖（终端快照标签），还原 chip 标签
+			const chipLabel = e.dataset.voidLabel;
 			// info 回读行范围快照（编辑器选区添加）：start 为 >=1 整数才还原，end 缺省/越界回落 start
 			const chipLineStart = Number.parseInt(e.dataset.voidLineStart ?? '', 10);
 			const chipLineEnd = Number.parseInt(e.dataset.voidLineEnd ?? '', 10);
@@ -656,8 +665,8 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 						}
 					: null;
 			const seg: ComposerSegment = imageMeta
-				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}) }
-				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}) };
+				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}), ...(chipLabel ? { label: chipLabel } : {}) }
+				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}), ...(chipLabel ? { label: chipLabel } : {}) };
 			out.push(seg);
 			return;
 		}
@@ -750,7 +759,7 @@ export function writeSegmentsToRoot(
 		} else if (s.kind === 'skill') {
 			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
 		} else if (s.kind === 'file') {
-			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined));
+			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined, s.label));
 		}
 	}
 }

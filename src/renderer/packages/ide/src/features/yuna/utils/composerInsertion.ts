@@ -31,6 +31,8 @@ export type ComposerFileReferenceOptions = {
 	lineRange?: ComposerLineRange;
 	/** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键 */
 	rootKey?: string;
+	/** chip 展示文案覆盖（终端快照等自定义标签）；缺省展示文件名 */
+	label?: string;
 };
 
 /**
@@ -50,6 +52,7 @@ export function insertComposerFileReference(
 	const isDirectory = options?.isDirectory === true;
 	const lineRange = options?.lineRange;
 	const rootKey = options?.rootKey;
+	const label = options?.label;
 	const candidateRoots = [composerRichBottomRef.current, composerRichHeroRef.current];
 	const focusedRoot = candidateRoots.find(
 		(root): root is HTMLDivElement =>
@@ -75,6 +78,7 @@ export function insertComposerFileReference(
 			presetRange,
 			rootKey,
 			lineRange,
+			label,
 		);
 		return true;
 	}
@@ -91,6 +95,7 @@ export function insertComposerFileReference(
 			...(isDirectory ? { isDirectory: true } : {}),
 			...(lineRange ? { startLine: lineRange.startLine, endLine: lineRange.endLine } : {}),
 			...(rootKey ? { rootKey } : {}),
+			...(label ? { label } : {}),
 		});
 		next.push({ id: newSegmentId(), kind: 'text', text: '' });
 		return next;

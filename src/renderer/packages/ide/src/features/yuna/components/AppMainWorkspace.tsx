@@ -128,6 +128,11 @@ import { getAtMentionRange } from '../utils/composerAtMention';
 import { textBeforeCaretForAt } from '../utils/composerRichDom';
 import { insertComposerFileReference } from '../utils/composerInsertion';
 import {
+  buildTerminalSnapshotContent,
+  buildTerminalSnapshotRelPath,
+  type TerminalSelectionSnapshot,
+} from '../utils/terminalSnapshot';
+import {
   useComposerAtMention,
   type AtComposerSlot,
 } from '../hooks/useComposerAtMention';
@@ -7968,7 +7973,42 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  /** Composer 动作集合（发送/中止/新建/打开文件/输入历史浏览） */
+  /** 终端选区「添加到对话」：快照落盘为工作区文件后插入文件引用（与资源管理器右键同落位） */
+  const insertTerminalSnapshot = useCallback(
+    async (snapshot: TerminalSelectionSnapshot): Promise<void> => {
+      if (!shell || !workspace) {
+        return;
+      }
+      // info 快照落盘到工作区 .yuna/terminal-snapshots（.yuna 不进 git，且主进程注入沙箱可达）
+      const relPath = buildTerminalSnapshotRelPath(Date.now(), Math.random().toString(36).slice(2, 8));
+      const content = buildTerminalSnapshotContent(snapshot);
+      const res = (await shell.invoke('fs:writeFile', relPath, content, 'utf8')) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res?.ok) {
+        showTransientToast(false, res?.error ?? t('app.terminalSnapshotFailed'));
+        return;
+      }
+      // info 插入位置与资源管理器右键/编辑器选区共用共享实现（光标感知，无光标回落末尾）
+      insertComposerFileReference(
+        { composerRichBottomRef, composerRichHeroRef, setComposerSegments },
+        relPath,
+        { label: t('app.terminalSnapshotChip', { lines: String(snapshot.lineCount) }) },
+      );
+    },
+    [
+      shell,
+      workspace,
+      showTransientToast,
+      t,
+      composerRichBottomRef,
+      composerRichHeroRef,
+      setComposerSegments,
+    ],
+  );
+
+  /** Composer 动作集合（发送/中止/新建/打开文件/输入历史浏览/终端快照） */
   const composerActions = useMemo(
     () => ({
       onSend: composerInvokeSend,
@@ -7976,6 +8016,7 @@ function AppMainWorkspaceInner() {
       onNewThread: composerInvokeNewThread,
       onExplorerOpenFile: composerExplorerOpenRel,
       onComposerHistory: composerInputHistory.browse,
+      insertTerminalSnapshot,
     }),
     [
       composerInvokeSend,
@@ -7983,6 +8024,7 @@ function AppMainWorkspaceInner() {
       composerInvokeNewThread,
       composerExplorerOpenRel,
       composerInputHistory,
+      insertTerminalSnapshot,
     ],
   );
 

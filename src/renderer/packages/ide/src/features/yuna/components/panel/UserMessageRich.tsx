@@ -66,6 +66,8 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 				}
 				// info 行范围快照（编辑器选区添加）：展示 `:27-36` 后缀并随点击传入（跳起始行）
 				const lineRange = segmentLineRange(s);
+				// info 展示文案覆盖优先（终端快照标签），缺省展示文件名
+				const chipLabel = s.label ?? fileBasename(s.path);
 				const openFile = () => onFileClick(s.path, lineRange);
 				return (
 					<span
@@ -80,7 +82,7 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						]
 							.filter(Boolean)
 							.join(' ')}
-						title={lineRange ? `${s.path}:${formatLineRange(lineRange)}` : s.path}
+						title={s.label ? s.label : lineRange ? `${s.path}:${formatLineRange(lineRange)}` : s.path}
 						onClick={(e) => {
 							e.preventDefault();
 							e.stopPropagation();
@@ -97,7 +99,7 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						<span className="ref-inline-file-chip-ico" aria-hidden>
 							<FileTypeIcon fileName={fileBasename(s.path)} isDirectory={s.isDirectory === true} className="ref-inline-file-chip-svg" />
 						</span>
-						<span className="ref-inline-file-chip-name">{fileBasename(s.path)}</span>
+						<span className="ref-inline-file-chip-name">{chipLabel}</span>
 						{lineRange ? (
 							<span className="ref-inline-file-chip-range">{`:${formatLineRange(lineRange)}`}</span>
 						) : null}

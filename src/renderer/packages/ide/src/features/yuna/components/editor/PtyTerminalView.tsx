@@ -1,5 +1,7 @@
 import '@xterm/xterm/css/xterm.css';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { PtyTerminalContextMenu } from './PtyTerminalContextMenu';
 import { PtyTerminalPasteConfirm } from './PtyTerminalPasteConfirm';
 import { usePtyTerminalEnvironment } from './hooks/usePtyTerminalEnvironment';
@@ -39,7 +41,7 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		onContextMenuSelectAll,
 	} = usePtyTerminalContextMenu({ active });
 	// 引擎：xterm 装配 / 会话 / 快捷键 / 输入事件
-	const { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef } = usePtyTerminalEngine({
+	const { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef, getSelectionSnapshotRef } = usePtyTerminalEngine({
 		sessionId,
 		active,
 		onSessionExit,
@@ -61,6 +63,33 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		openSearchFromSelectionRef,
 		active,
 	});
+	// 输入区动作：终端选区「添加到对话」由 App 经 ComposerActionsContext 注入（未提供时不展示入口）
+	const composerActions = useContext(ComposerActionsContext);
+	const insertTerminalSnapshot = composerActions?.insertTerminalSnapshot;
+	// 当前是否存在选中内容（选区变化时刷新，驱动「添加到对话」入口显隐）
+	const [hasTermSelection, setHasTermSelection] = useState(false);
+
+	// 选区变化订阅：终端挂载后跟踪 hasSelection（点击「添加到对话」前必须仍有选区）
+	useEffect(() => {
+		const term = termRef.current;
+		if (!term) {
+			return undefined;
+		}
+		const sub = term.onSelectionChange(() => {
+			setHasTermSelection(term.hasSelection());
+		});
+		setHasTermSelection(term.hasSelection());
+		return () => sub.dispose();
+	}, [termRef, sessionId]);
+
+	// 选区「添加到对话」：点击瞬间取快照落盘并插入引用（浮层按钮与右键菜单共用）
+	const handleTerminalAddToChat = useCallback(() => {
+		const snapshot = getSelectionSnapshotRef.current();
+		closeContextMenu();
+		if (snapshot && insertTerminalSnapshot) {
+			void insertTerminalSnapshot(snapshot);
+		}
+	}, [getSelectionSnapshotRef, closeContextMenu, insertTerminalSnapshot]);
 
 	return (
 		<div className={`pty-term-root${compactChrome ? ' pty-term-root--embedded' : ''}`}>
@@ -102,6 +131,12 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 					</div>
 				) : null}
 				<div ref={containerRef} className="xterm-viewport" />
+				{/* 选区「添加到对话」入口：有选中内容且已接线时展示（右下角浮层） */}
+				{active && hasTermSelection && insertTerminalSnapshot ? (
+					<button type="button" className="pty-term-add-to-chat" onClick={handleTerminalAddToChat}>
+						{t('app.addTerminalSelectionToChat')}
+					</button>
+				) : null}
 				{/* 多行粘贴驻留确认卡（替代阻塞式 window.confirm） */}
 				{pasteConfirmPreview != null ? (
 					<PtyTerminalPasteConfirm t={t} preview={pasteConfirmPreview} onResolve={resolvePasteConfirm} />
@@ -112,9 +147,11 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 						t={t}
 						menu={contextMenu}
 						hasSelection={controlsRef.current?.hasSelection() ?? false}
+						showAddToChat={!!insertTerminalSnapshot}
 						onCopy={onContextMenuCopy}
 						onPaste={onContextMenuPaste}
 						onSelectAll={onContextMenuSelectAll}
+						onAddToChat={handleTerminalAddToChat}
 						onClose={closeContextMenu}
 					/>
 				) : null}
