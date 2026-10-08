@@ -161,7 +161,7 @@
 ② 主进程注入
    resolveShell() → buildShellIntegrationInjection(shell, baseArgs)
      ├─ newArgs：追加脚本加载参数（按 shell 分派）
-     └─ envMixin：VSCODE_INJECTION=1 / VSCODE_NONCE=<nonce> / VSCODE_STABLE=1
+     └─ envMixin：VSCODE_INJECTION=1 / VSCODE_NONCE=<nonce> / VSCODE_STABLE=0
    pty.spawn(shell, newArgs, { env: { ...mergedEnv, ...envMixin } })
    return { ok:true, session:{ ...info, shellIntegrationNonce: nonce } }
 
@@ -234,8 +234,8 @@ export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: 
 
 - `serializeVscOscMessage(text)` / `deserializeVscOscMessage(text)`：转义与还原。
 - `parseKeyValueAssignment(text)`：拆 `K=V`。
-- `derivePromptTerminator(prompt)`：按「最后一行 / 单字符 / 末段空格后」规则推导。
-- `sanitizeCwd(cwd)`：cwd 清洗（去掉 `[` `]` 等噪音与反引号）。
+- `derivePromptTerminator(prompt)`：取最后一行；`trim()` 后长度为 1 时返回**未 trim 的整行**，否则返回自**最后一个空格起**的子串（含该空格）。
+- `normalizeCwd(cwd)`：cwd 归一（统一路径分隔符、剥离控制字符）。
 
 > 复用说明：这些纯函数与现有 `promptDetection.ts` 的启发式并存；序列可信时优先采用，不可信时回落正则。
 
@@ -255,10 +255,13 @@ export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: 
 
 - Python 自动激活段（`VSCODE_PYTHON_*`）——本项目无该功能的数据源
 - 环境变量上报段（`EnvSingle*` / `EnvJson`）——非本期目标
-- `VSCODE_STABLE=0` 分支下的 `P;Prompt=` / `P;ContinuationPrompt=` 上报——如需提示符终结符可保留（见 4.5）；否则可裁剪
+- 无障碍上报段（`VSCODE_A11Y_MODE`）——本项目不启用无障碍终端模式
+- **保留** `P;Prompt=` 上报（提示符原文，终结符推导所需）：该段在 pwsh 与 bash 中均受 `VSCODE_STABLE=0` 控制，故本项目取 `VSCODE_STABLE=0`；`P;ContinuationPrompt=` 在 pwsh 无条件上报、在 bash 同样需要 `VSCODE_STABLE=0`
 
 **打包**：需确保资产以**文件形态**可被主进程按绝对路径读取（`asarUnpack` 或 `extraResources`），因为脚本要被 shell 以路径参数加载，不能只留在 asar 内。
 > [待确认] 本项目 `package.json` 的 electron-builder 配置需在实施阶段核对，明确资产目录与解包规则。
+
+**版本与更新策略**：资产按**固定快照**随应用分发（随安装包版本走），不在运行时联网拉取；脚本头部保留原始许可与版权声明不改写。上游后续修复若需要引入，按“整体替换文件 + 重新跑 8.2/8.3 验证”的方式更新，并在变更说明中记录引入的脚本版本。
 
 ### 4.3 主进程注入
 
@@ -295,8 +298,10 @@ export function buildShellIntegrationInjection(params: {
 ```
 VSCODE_INJECTION = 1
 VSCODE_NONCE     = <nonce>        // 渲染层生成，随 payload 传入
-VSCODE_STABLE    = 1              // 关闭实验性上报（体积/噪声更小）
+VSCODE_STABLE    = 0              // 保留提示符原文上报（终结符推导与续行提示符所需）
 ```
+
+> 取舍说明：非稳定档位会上报 `P;Prompt=`（提示符原文，用于推导终结符与校正命令起始列）。若取 `VSCODE_STABLE=1`，该上报不触发，终结符只能继续由缓冲区启发式推导（准确度略降），两项取值需与 4.2 的裁剪项保持一致。
 
 **参数合并注意（pwsh 现有实现）**：当前 `-Command` 承载 UTF-8 初始化脚本（`[Console]::OutputEncoding = …`）。注入需把两条命令合成同一 `-Command` 串（用 `;` 连接）或改为「先加载脚本、再设编码」，需保持编码设置仍生效。
 
@@ -324,8 +329,8 @@ VSCODE_STABLE    = 1              // 关闭实验性上报（体积/噪声更小
 | `commandFinished(exitCode?)` | `D` | 结算耗时、置结束标记、入库并触发结束事件 |
 | `setCommandLine(cmd, trusted)` | `E` | 可信时直接采用为命令行原文（跳过缓冲区提取） |
 | `setCwd(cwd, trusted)` | `P;Cwd=` | 更新会话工作目录（供快照头与命令归属使用） |
-| `setContinuationPrompt(v)` | `P;ContinuationPrompt=` | 已有 setter，直接透传 |
-| `setPromptTerminator(v, lastLine)` | `P;Prompt=` | 已有 setter，需补 `lastLine` 入参（用于起始列校正） |
+| `setContinuationPrompt(v)` | `P;ContinuationPrompt=` | 已有 setter，直接透传（pwsh 无条件上报；bash 需 `VSCODE_STABLE=0`） |
+| `setPromptTerminator(v, lastLine)` | `P;Prompt=` | 已有 setter，需补 `lastLine` 入参（用于起始列校正）；**依赖 `VSCODE_STABLE=0`** |
 | `setIsWindowsPty(bool)` | `P;IsWindows=` | 决定是否启用 conpty 校正启发式 |
 | `setHasRichCommandDetection(bool)` | `P;HasRichCommandDetection=` | 置位后停用启发式（门控关键） |
 
@@ -352,6 +357,9 @@ export function decideMode(state: {
 2. 注入成功但序列未到达（超时，例如脚本加载失败）→ `heuristic`（兜底）。
 3. 收到任一 633 序列 → 切到 `osc`，**卸载**本地驱动的提示符识别与回车处理，只保留清屏（`CSI J`）与尺寸事件。
 4. `P;HasRichCommandDetection=True` → 停用 conpty 标记校正启发式（序列位置已可信）。
+
+**手动开关（运维兜底）**：新增一个终端设置项（如 `terminal.shellIntegration.enabled`，默认开启）。关闭时**不注入**参数与环境变量，渲染层也不挂载 OSC 适配器，整条链路回到现有启发式；用于线上异常时无需改代码即可一键回退。
+> 说明：该开关与自动降级相互独立——自动降级处理「shell 不支持/脚本加载失败」，手动开关处理「功能已生效但结果异常」。
 
 ### 4.7 渲染层接线
 
@@ -442,7 +450,7 @@ const oscSub = attachShellIntegrationOsc(term, {
 | 转义反例 | `\x3b` 还原为 `;`；`\\` 还原为 `\`；非法 `\xZZ` 保持原样 |
 | 参数表 | 各 shell 生成的 `newArgs` 与预期一致；不支持 shell 返回 `unsupported` |
 | nonce 校验 | 匹配 → 可信；不匹配/缺失 → 不可信且不覆盖启发式结果 |
-| 终结符推导 | `>>> ` → `>>> `；`me@host ❯ ` → ` ❯`（末段空格后）；单字符行 → 整行 |
+| 终结符推导 | 单字符行（`trim()` 后长度 1）返回未 trim 整行：`$ ` → `$ `；否则自最后一个空格起：`me@host ❯` → ` ❯`（含前导空格） |
 | 门控 | 注入失败 → heuristic；收到序列 → osc；`rich=true` → 停用启发式 |
 
 ### 8.2 集成测试（headless 缓冲区）
