@@ -24,6 +24,7 @@ import AIKnowledgeDetailFunc from '../../server/ai/knowledge/detail';
 import AIKnowledgeEditFunc from '../../server/ai/knowledge/edit';
 import AIKnowledgeDelFunc from '../../server/ai/knowledge/del';
 import AIKnowledgeItemListFunc from '../../server/ai/knowledge/itemList';
+import AIKnowledgeItemSearchFunc from '../../server/ai/knowledge/itemSearch';
 import AIKnowledgeChunkListFunc from '../../server/ai/knowledge/chunkList';
 import AIKnowledgeReindexFunc from '../../server/ai/knowledge/reindex';
 import AIKnowledgeItemStatsFunc from '../../server/ai/knowledge/itemStats';
@@ -220,6 +221,7 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeEdit]: AIKnowledgeEditFunc,
   [NodeIPCServerUrl.AIKnowledgeDel]: AIKnowledgeDelFunc,
   [NodeIPCServerUrl.AIKnowledgeItemList]: AIKnowledgeItemListFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemSearch]: AIKnowledgeItemSearchFunc,
   [NodeIPCServerUrl.AIKnowledgeChunkList]: AIKnowledgeChunkListFunc,
   [NodeIPCServerUrl.AIKnowledgeReindex]: AIKnowledgeReindexFunc,
   [NodeIPCServerUrl.AIKnowledgeItemStats]: AIKnowledgeItemStatsFunc,

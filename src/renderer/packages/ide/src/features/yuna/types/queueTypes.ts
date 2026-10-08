@@ -23,6 +23,8 @@ export interface IdeChatQueueItem {
 	planExecute?: unknown;
 	/** 入队时选中的知识库 id（主进程出队派发时随轮透传） */
 	knowledgeBaseIds?: number[];
+	/** 本轮选中的知识库文档项 id（随轮透传主进程注入） */
+	knowledgeItemIds?: string[];
 }
 
 /** queue:enqueue 载荷（渲染层 → 主进程） */
@@ -41,6 +43,8 @@ export type IdeChatQueueEnqueuePayload = {
 	planExecute?: unknown;
 	/** 本轮选中的知识库 id */
 	knowledgeBaseIds?: number[];
+	/** 本轮选中的知识库文档项 id（随轮透传主进程注入） */
+	knowledgeItemIds?: string[];
 };
 
 /** queue:reorder 载荷：按 orderedIds 重排同集合条目 */

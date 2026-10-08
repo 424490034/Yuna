@@ -16,7 +16,7 @@ import {
 import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { TeamSettings } from '../types/agentSettingsTypes';
 import { userMessageToSegments, type ComposerSegment } from '../utils/composerSegments';
-import { segmentsToParts, type UserMessagePart } from '../utils/messageParts';
+import { collectKnowledgeBaseIds, collectKnowledgeItemIds, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { enqueueChatQueueItem } from '../utils/queueIpc';
 import {
 	applyLiveAgentChatPayload,
@@ -468,8 +468,14 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const partsPayload =
 			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
 		// info 本轮选中的知识库（未选时为 undefined，避免向主进程传空数组噪声）
-		const selectedBaseIds = rt.selectedKnowledgeBaseIds ?? [];
+		// info 内联库 chip 与 + 菜单共用 selectedKnowledgeBaseIds；这里再合并 chip 派生值兜底
+		const chipBaseIds = collectKnowledgeBaseIds(structuredParts) ?? [];
+		const selectedBaseIds = Array.from(
+			new Set([...(rt.selectedKnowledgeBaseIds ?? []), ...chipBaseIds])
+		);
 		const knowledgeBaseIds = selectedBaseIds.length > 0 ? selectedBaseIds : undefined;
+		// info 本轮选中的知识库文档项（@ 文档 chip 派生，随同一链路透传）
+		const knowledgeItemIds = collectKnowledgeItemIds(structuredParts);
 
 		// info 执行中发送改走「每会话等待队列」：不打断当前回合，队列在齐活后按序自动派发。
 		// info 队列通道不可用时兜底沿用 steer 语义，保证功能不退化。
@@ -485,7 +491,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				mode: effectiveMode,
 				modelId: effectiveModelId,
 				planExecute: opts?.planExecute,
-				knowledgeBaseIds,
+				knowledgeBaseIds, knowledgeItemIds,
 			});
 			if (enqueuedQueue) {
 				// info 入队成功：消息交由队列面板呈现，仅清空输入框，不乐观追加到消息流
@@ -566,7 +572,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					parts: partsPayload,
 					mode: effectiveMode,
 					modelId: effectiveModelId,
-					knowledgeBaseIds,
+					knowledgeBaseIds, knowledgeItemIds,
 					streamNonce,
 				})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
@@ -606,7 +612,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				mode: effectiveMode,
 				modelId: effectiveModelId,
 				planExecute: opts?.planExecute,
-				knowledgeBaseIds,
+				knowledgeBaseIds, knowledgeItemIds,
 				streamNonce,
 			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
@@ -629,7 +635,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 						mode: effectiveMode,
 						modelId: effectiveModelId,
 						planExecute: opts?.planExecute,
-						knowledgeBaseIds,
+						knowledgeBaseIds, knowledgeItemIds,
 					});
 					if (enqueuedQueue) {
 						void rt.loadMessages(targetThreadId);

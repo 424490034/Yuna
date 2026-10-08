@@ -177,6 +177,10 @@ export type AppShellOverlaysProps = {
 	atMenuOpen: boolean;
 	atMenuItems: AtMenuItem[];
 	atMenuFileSearchLoading?: boolean;
+	/** 知识库子视图面包屑（null 表示主视图） */
+	atMenuBreadcrumb?: string | null;
+	/** 知识库行尾箭头点击 → 展开文档列表 */
+	onAtSubmenu?: (item: AtMenuItem) => void;
 	atMenuHighlight: number;
 	atCaretRect: CaretRectSnapshot | null;
 	setAtMenuHighlight: (i: number) => void;
@@ -288,6 +292,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	atMenuOpen,
 	atMenuItems,
 	atMenuFileSearchLoading = false,
+	atMenuBreadcrumb = null,
+	onAtSubmenu,
 	atMenuHighlight,
 	atCaretRect,
 	setAtMenuHighlight,
@@ -563,6 +569,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onHighlight={setAtMenuHighlight}
 				onSelect={applyAtSelection}
 				onClose={closeAtMenu}
+				breadcrumb={atMenuBreadcrumb}
+				onSubmenu={onAtSubmenu}
 			/>
 
 			<ComposerSlashMenu

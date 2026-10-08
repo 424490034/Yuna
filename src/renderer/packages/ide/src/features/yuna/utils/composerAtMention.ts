@@ -1,4 +1,4 @@
-export type AtMenuIcon = 'branch' | 'browser' | 'folder' | 'chat' | 'file';
+export type AtMenuIcon = 'branch' | 'browser' | 'folder' | 'chat' | 'file' | 'book';
 
 export type AtMenuItem = {
 	id: string;
@@ -6,6 +6,8 @@ export type AtMenuItem = {
 	subtitle?: string;
 	insertText: string;
 	icon: AtMenuIcon;
+	/** 行尾展开箭头（知识库行 → 进入该库文档列表） */
+	submenu?: boolean;
 };
 
 /** 光标是否在 `@查询词` 片段内（从光标向前找最近的 @，中间无空白） */
@@ -63,6 +65,13 @@ export function buildStaticAtMenuItems(opts: {
 			subtitle: opts.workspaceOpen ? '引用工作区路径' : '请先打开工作区',
 			insertText: '@Files',
 			icon: 'folder',
+		},
+		{
+			id: 'knowledge',
+			label: '知识库',
+			subtitle: '引用知识库（整库检索或指定文档）',
+			insertText: '@知识库',
+			icon: 'book',
 		},
 		{
 			id: 'past-chats',
@@ -217,4 +226,31 @@ export function parseLeadingWorkspaceRefs(text: string): { refs: string[]; body:
 	}
 	body = body.replace(/^\n+/, '');
 	return { refs, body };
+}
+
+/** 知识库（整库）行 → @ 菜单项（id 前缀 `kb:`） */
+export function knowledgeBasesToMenuItems(
+	bases: Array<{ id: number; name: string; description?: string | null }>
+): AtMenuItem[] {
+	return bases.map((b) => ({
+		id: `kb:${b.id}`,
+		label: b.name,
+		subtitle: b.description || `知识库 #${b.id}`,
+		insertText: `@${b.name}`,
+		icon: 'book' as const,
+		submenu: true,
+	}));
+}
+
+/** 知识库文档行 → @ 菜单项（id 前缀 `kbi:`） */
+export function knowledgeItemsToMenuItems(
+	items: Array<{ id: string; name: string; path?: string }>
+): AtMenuItem[] {
+	return items.map((it) => ({
+		id: `kbi:${it.id}`,
+		label: it.name,
+		subtitle: it.path || undefined,
+		insertText: `@${it.name}`,
+		icon: 'file' as const,
+	}));
 }

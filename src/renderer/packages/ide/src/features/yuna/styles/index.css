@@ -8478,6 +8478,118 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   box-shadow: 0 0 0 1px color-mix(in srgb, #7c3aed 7%, transparent) inset;
 }
 
+/* 知识库（整库）chip：青色系，与文件 chip 区分；带删除按钮 */
+.ref-inline-kb-base-chip,
+.ref-inline-kb-item-chip {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px 0 0;
+  padding: 2px 4px 2px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  user-select: none;
+  background: rgba(42, 161, 152, 0.24);
+  color: #7fd6cd;
+  border: 1px solid rgba(42, 161, 152, 0.45);
+  flex-shrink: 0;
+  max-width: min(240px, 60vw);
+  cursor: pointer;
+}
+
+.ref-inline-kb-item-chip {
+  background: rgba(56, 139, 253, 0.2);
+  color: #9ecbff;
+  border-color: rgba(56, 139, 253, 0.42);
+}
+
+.ref-inline-kb-chip-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ref-inline-kb-chip-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.ref-inline-kb-chip-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.ref-inline-kb-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.ref-inline-kb-chip-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-color-scheme='light'] .ref-inline-kb-base-chip {
+  background: rgba(42, 161, 152, 0.14);
+  color: #0f766e;
+  border-color: rgba(42, 161, 152, 0.35);
+}
+
+:root[data-color-scheme='light'] .ref-inline-kb-item-chip {
+  background: rgba(56, 139, 253, 0.12);
+  color: #1d4ed8;
+  border-color: rgba(56, 139, 253, 0.32);
+}
+
+/* @ 菜单子视图面包屑（知识库 / 某库文档） */
+.ref-at-menu-breadcrumb {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.75;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* @ 菜单行尾展开箭头（知识库行 → 文档列表） */
+.ref-at-menu-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  border-radius: 4px;
+  font-size: 14px;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.ref-at-menu-chev:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .ref-composer-stacked-body {
   display: flex;
   flex-direction: column;

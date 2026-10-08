@@ -126,7 +126,10 @@ import {
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
 import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
-import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
+import {
+  buildKnowledgeBaseSection,
+  buildKnowledgeDocumentSection,
+} from './knowledgeContextCore';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
@@ -7498,41 +7501,7 @@ async function buildMemoryIndexBlock(workspaceRoot: string): Promise<string> {
   );
 }
 
-/**
- * 构建已选知识库上下文段（注入 system 提示）
- *
- * 作用：模型无需先调 kb__list 反查 ID 即可直接调用 kb__search / kb__read；
- * 单个知识库查询失败不影响整体，全部查不到时零注入。
- * @param knowledgeBaseIds 渲染层选中的知识库 id 列表
- */
-async function buildKnowledgeBaseSection(
-  knowledgeBaseIds?: number[],
-): Promise<string> {
-  if (!knowledgeBaseIds || knowledgeBaseIds.length === 0) {
-    return '';
-  }
-  const lines: string[] = [];
-  for (const id of knowledgeBaseIds) {
-    try {
-      const base = await AIKnowledgeStore.getKnowledgeDetail(id);
-      if (base) {
-        const desc = base.description?.trim();
-        lines.push(`- ${base.name}（ID: ${id}${desc ? `，${desc}` : ''}）`);
-      }
-    } catch {
-      // info 单个知识库查询失败不影响整体
-    }
-  }
-  if (lines.length === 0) {
-    return '';
-  }
-  return (
-    '【已选知识库】\n' +
-    `${lines.join('\n')}\n` +
-    '需要这些知识库的资料时，直接用上述 ID 调用 kb__search 做语义检索；' +
-    '拿到 itemId 后用 kb__read 分页读取正文，用 kb__tree 查看目录组织结构。'
-  );
-}
+// info 知识库上下文段构建已提取到 knowledgeContextCore（纯函数，便于单测）
 
 async function buildIdeSystemPrompt(
   threadId: string,
@@ -7543,6 +7512,7 @@ async function buildIdeSystemPrompt(
   creatorDetail?: { scope?: 'user' | 'project'; globPattern?: string },
   referenceRoots?: string[],
   knowledgeBaseIds?: number[],
+  knowledgeItemIds?: string[],
 ): Promise<string> {
   const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
@@ -7671,6 +7641,11 @@ async function buildIdeSystemPrompt(
   const knowledgeBaseSection = await buildKnowledgeBaseSection(knowledgeBaseIds);
   if (knowledgeBaseSection) {
     sections.push(knowledgeBaseSection);
+  }
+  // info 已选知识库文档段：用户本轮显式选中的具体文档（未选中时零注入）
+  const knowledgeDocumentSection = await buildKnowledgeDocumentSection(knowledgeItemIds);
+  if (knowledgeDocumentSection) {
+    sections.push(knowledgeDocumentSection);
   }
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
@@ -8291,6 +8266,11 @@ export interface IdeChatTurnOptions {
    * 存在时将知识库名称与 ID 注入 system 上下文，模型可直接调用 kb__search / kb__read
    */
   knowledgeBaseIds?: number[];
+  /**
+   * 本轮用户显式选中的知识库文档项 id（渲染层 composer @ 文档选择器透传）
+   * 存在时将文档名称与 itemId 注入 system 上下文，模型可直接调用 kb__read
+   */
+  knowledgeItemIds?: string[];
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -9557,6 +9537,7 @@ export async function runIdeChatTurn(
         options.creatorDetail,
         options.referenceRoots,
         options.knowledgeBaseIds,
+         options.knowledgeItemIds,
       ),
     );
     // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：

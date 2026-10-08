@@ -42,7 +42,29 @@ export type SkillInvokePart = {
 	name: string;
 };
 
-export type UserMessagePart = TextPart | FileRefPart | ImageRefPart | CommandPart | SkillInvokePart;
+/** 知识库（整库）引用：模型按 baseId 用 kb__search 自行检索 */
+export type KnowledgeBaseRefPart = {
+	kind: 'knowledge_base_ref';
+	baseId: number;
+	name: string;
+};
+
+/** 知识库文档引用：模型按 itemId 用 kb__read 读取正文 */
+export type KnowledgeItemRefPart = {
+	kind: 'knowledge_item_ref';
+	itemId: string;
+	baseId: number;
+	name: string;
+};
+
+export type UserMessagePart =
+	| TextPart
+	| FileRefPart
+	| ImageRefPart
+	| CommandPart
+	| SkillInvokePart
+	| KnowledgeBaseRefPart
+	| KnowledgeItemRefPart;
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
 	png: 'image/png',
@@ -104,6 +126,14 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			if (slug.length > 0) {
 				out.push({ kind: 'skill_invoke', slug, name: name.length > 0 ? name : slug });
 			}
+			continue;
+		}
+		if (s.kind === 'knowledge_base') {
+			out.push({ kind: 'knowledge_base_ref', baseId: s.baseId, name: s.name });
+			continue;
+		}
+		if (s.kind === 'knowledge_item') {
+			out.push({ kind: 'knowledge_item_ref', itemId: s.itemId, baseId: s.baseId, name: s.name });
 			continue;
 		}
 		if (s.imageMeta) {
@@ -180,6 +210,14 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			});
 			continue;
 		}
+		if (p.kind === 'knowledge_base_ref') {
+			out.push({ id: newSegmentId(), kind: 'knowledge_base', baseId: p.baseId, name: p.name });
+			continue;
+		}
+		if (p.kind === 'knowledge_item_ref') {
+			out.push({ id: newSegmentId(), kind: 'knowledge_item', itemId: p.itemId, baseId: p.baseId, name: p.name });
+			continue;
+		}
 		if (p.kind === 'image_ref') {
 			out.push({
 				id: newSegmentId(),
@@ -198,6 +236,24 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}) });
 	}
 	return out;
+}
+
+/** 从结构化 parts 提取知识库（整库）id（去重；无则 undefined） */
+export function collectKnowledgeBaseIds(parts: UserMessagePart[] | undefined): number[] | undefined {
+	const ids = (parts ?? [])
+		.filter((p): p is KnowledgeBaseRefPart => p.kind === 'knowledge_base_ref')
+		.map((p) => p.baseId)
+		.filter((id) => Number.isInteger(id) && id > 0);
+	return ids.length > 0 ? Array.from(new Set(ids)) : undefined;
+}
+
+/** 从结构化 parts 提取知识库文档项 id（去重；无则 undefined） */
+export function collectKnowledgeItemIds(parts: UserMessagePart[] | undefined): string[] | undefined {
+	const ids = (parts ?? [])
+		.filter((p): p is KnowledgeItemRefPart => p.kind === 'knowledge_item_ref')
+		.map((p) => p.itemId)
+		.filter((id) => id.length > 0);
+	return ids.length > 0 ? Array.from(new Set(ids)) : undefined;
 }
 
 export function deriveContentFromParts(parts: UserMessagePart[]): string {
@@ -234,6 +290,22 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 					next.kind === 'command' ||
 					next.kind === 'skill_invoke')
 			) {
+				out += ' ';
+			}
+			continue;
+		}
+		if (p.kind === 'knowledge_base_ref') {
+			out += `@kb:${p.baseId}`;
+			const next = parts[i + 1];
+			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
+				out += ' ';
+			}
+			continue;
+		}
+		if (p.kind === 'knowledge_item_ref') {
+			out += `@kbi:${p.itemId}`;
+			const next = parts[i + 1];
+			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';
 			}
 			continue;

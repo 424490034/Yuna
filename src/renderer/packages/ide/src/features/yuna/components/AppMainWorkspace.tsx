@@ -5638,6 +5638,12 @@ function AppMainWorkspaceInner() {
       workspaceOpen: !!workspace,
       searchFiles,
       onFileChipPreview: onAtMentionFileChipPreview,
+      onKnowledgeChipRemove: (kind, id) => {
+        if (kind === 'base') {
+          composerKnowledgeBases.remove(Number(id));
+        }
+      },
+      onKnowledgeBaseChipAdd: (id) => composerKnowledgeBases.add(id),
       fileIndexReadyTick: atFileIndexReadyTick,
       layoutMode,
       editorPreviewFile: editorSidebarSelectedRel,
@@ -8403,7 +8409,14 @@ function AppMainWorkspaceInner() {
             handleOpenSettingsTools={handleOpenSettingsTools}
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
-            onToggleKnowledgeBase={composerKnowledgeBases.toggle}
+            onToggleKnowledgeBase={(id) => {
+              const base = composerKnowledgeBases.bases.find((b) => b.id === id);
+              const willSelect = !composerKnowledgeBases.selectedIds.includes(id);
+              composerKnowledgeBases.toggle(id);
+              if (base) {
+                atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
+              }
+            }}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}
@@ -8425,6 +8438,8 @@ function AppMainWorkspaceInner() {
             atMenuOpen={atMention.atMenuOpen}
             atMenuItems={atMention.atMenuItems}
             atMenuFileSearchLoading={atMention.atMenuFileSearchLoading}
+            atMenuBreadcrumb={atMention.atMenuBreadcrumb}
+            onAtSubmenu={atMention.openAtSubmenu}
             atMenuHighlight={atMention.atMenuHighlight}
             atCaretRect={atMention.atCaretRect}
             setAtMenuHighlight={atMention.setAtMenuHighlight}

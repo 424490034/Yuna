@@ -162,8 +162,11 @@ export function estimateComposerSegmentsCharLength(segments: ReadonlyArray<Compo
 			}
 		} else if (s.kind === 'skill') {
 			n += s.slug.length + 3;
-		} else {
+		} else if (s.kind === 'command') {
 			n += slashCommandWire(s.command).length;
+		} else {
+			// info 知识库引用（整库/文档）：按名称长度近似计入
+			n += s.name.length + 4;
 		}
 	}
 	return n;
@@ -315,10 +318,14 @@ function estimateComposerSegmentsTextStats(segments: ReadonlyArray<ComposerSegme
 			const wire = s.slug.length + 3;
 			chars += wire;
 			cjk += countCjkChars(s.slug);
-		} else {
+		} else if (s.kind === 'command') {
 			const wire = slashCommandWire(s.command).length;
 			chars += wire;
 			cjk += 0;
+		} else {
+			// info 知识库引用（整库/文档）：按名称长度近似计入
+			chars += s.name.length + 4;
+			cjk += countCjkChars(s.name);
 		}
 	}
 	return { chars, cjk };

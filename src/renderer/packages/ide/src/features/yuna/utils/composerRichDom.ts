@@ -13,6 +13,8 @@ import {
 const CHIP_CLASS = 'ref-inline-file-chip';
 export const SLASH_CMD_CLASS = 'ref-inline-slash-chip';
 export const SKILL_INVOKE_CLASS = 'ref-inline-skill-chip';
+export const KB_BASE_CHIP_CLASS = 'ref-inline-kb-base-chip';
+export const KB_ITEM_CHIP_CLASS = 'ref-inline-kb-item-chip';
 
 /** 技能 chip 图标（sparkles 线稿，stroke=currentColor 继承 chip 紫色） */
 const SKILL_CHIP_ICON_HTML =
@@ -42,7 +44,9 @@ export function domPlainPrefixForAt(root: HTMLElement): string {
 		if (
 			e.classList.contains(CHIP_CLASS) ||
 			e.classList.contains(SLASH_CMD_CLASS) ||
-			e.classList.contains(SKILL_INVOKE_CLASS)
+			e.classList.contains(SKILL_INVOKE_CLASS) ||
+			e.classList.contains(KB_BASE_CHIP_CLASS) ||
+			e.classList.contains(KB_ITEM_CHIP_CLASS)
 		) {
 			return;
 		}
@@ -157,7 +161,9 @@ export function findAtMentionDomRange(root: HTMLElement): Range | null {
 		if (
 			e.classList.contains(CHIP_CLASS) ||
 			e.classList.contains(SLASH_CMD_CLASS) ||
-			e.classList.contains(SKILL_INVOKE_CLASS)
+			e.classList.contains(SKILL_INVOKE_CLASS) ||
+			e.classList.contains(KB_BASE_CHIP_CLASS) ||
+			e.classList.contains(KB_ITEM_CHIP_CLASS)
 		) {
 			return false;
 		}
@@ -192,6 +198,8 @@ export function findAtMentionDomRange(root: HTMLElement): Range | null {
 export type FileChipDomHandlers = {
 	onPreview: (relPath: string) => void;
 	onStructureChange: () => void;
+	/** 知识库 chip 删除时回调（用于同步 + 菜单选中集合；缺省仅做结构同步） */
+	onKnowledgeChipRemove?: (kind: 'base' | 'item', id: string) => void;
 };
 
 function isBrNode(node: Node | null): node is HTMLBRElement {
@@ -338,6 +346,195 @@ export function createSkillInvokeChipElement(
 	span.appendChild(ico);
 	span.appendChild(label);
 	return span;
+}
+
+/** 知识库 chip 图标（书本线稿，stroke=currentColor 继承 chip 色） */
+const KB_CHIP_ICON_HTML =
+	'<svg class="ref-inline-kb-chip-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+	'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />' +
+	'<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />' +
+	'</svg>';
+
+/** 知识库（整库）chip：书本图标 + 库名 + 删除按钮 */
+export function createKnowledgeBaseChipElement(
+	segId: string,
+	baseId: number,
+	name: string,
+	h: FileChipDomHandlers
+): HTMLElement {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidKbBase = String(baseId);
+	span.dataset.voidKbName = name;
+	span.className = KB_BASE_CHIP_CLASS;
+	span.setAttribute('role', 'button');
+	span.setAttribute('tabindex', '0');
+	span.title = name;
+
+	const ico = document.createElement('span');
+	ico.className = 'ref-inline-kb-chip-ico';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = KB_CHIP_ICON_HTML;
+
+	const label = document.createElement('span');
+	label.className = 'ref-inline-kb-chip-label';
+	label.textContent = name;
+
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'ref-inline-kb-chip-x';
+	btn.setAttribute('aria-label', '移除知识库引用');
+	btn.textContent = '×';
+	btn.addEventListener('mousedown', (e) => e.preventDefault());
+	btn.addEventListener('click', (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		span.remove();
+		h.onKnowledgeChipRemove?.('base', String(baseId));
+		h.onStructureChange();
+	});
+
+	span.addEventListener('mousedown', (e) => {
+		if ((e.target as HTMLElement).closest('.ref-inline-kb-chip-x')) {
+			return;
+		}
+		e.preventDefault();
+	});
+
+	span.appendChild(ico);
+	span.appendChild(label);
+	span.appendChild(btn);
+	return span;
+}
+
+/** 知识库文档 chip：文件图标 + 文档名 + 删除按钮 */
+export function createKnowledgeItemChipElement(
+	segId: string,
+	itemId: string,
+	baseId: number,
+	name: string,
+	h: FileChipDomHandlers
+): HTMLElement {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidKbItem = itemId;
+	span.dataset.voidKbBase = String(baseId);
+	span.dataset.voidKbName = name;
+	span.className = KB_ITEM_CHIP_CLASS;
+	span.setAttribute('role', 'button');
+	span.setAttribute('tabindex', '0');
+	span.title = name;
+
+	const ico = document.createElement('span');
+	ico.className = 'ref-inline-kb-chip-ico';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = fileTypeIconHtmlForRelPath(name, false);
+
+	const label = document.createElement('span');
+	label.className = 'ref-inline-kb-chip-label';
+	label.textContent = name;
+
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'ref-inline-kb-chip-x';
+	btn.setAttribute('aria-label', '移除文档引用');
+	btn.textContent = '×';
+	btn.addEventListener('mousedown', (e) => e.preventDefault());
+	btn.addEventListener('click', (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		span.remove();
+		h.onKnowledgeChipRemove?.('item', itemId);
+		h.onStructureChange();
+	});
+
+	span.addEventListener('mousedown', (e) => {
+		if ((e.target as HTMLElement).closest('.ref-inline-kb-chip-x')) {
+			return;
+		}
+		e.preventDefault();
+	});
+
+	span.appendChild(ico);
+	span.appendChild(label);
+	span.appendChild(btn);
+	return span;
+}
+
+/** 在光标处插入知识库 chip（替换 @查询词 范围）后把光标落到 chip 之后 */
+function insertKnowledgeChipFromAtMention(root: HTMLElement, chip: HTMLElement, h: FileChipDomHandlers): void {
+	const r = findAtMentionDomRange(root);
+	if (!r) {
+		return;
+	}
+	r.deleteContents();
+	r.insertNode(chip);
+	const pad = document.createTextNode(' ');
+	chip.after(pad);
+	const sel = window.getSelection();
+	const nr = document.createRange();
+	nr.setStartAfter(pad);
+	nr.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(nr);
+	h.onStructureChange();
+}
+
+/** @ 选中知识库（整库）后插入内联 chip */
+export function applyKnowledgeBaseChipFromAtMention(
+	root: HTMLElement,
+	baseId: number,
+	name: string,
+	segId: string,
+	h: FileChipDomHandlers
+): void {
+	insertKnowledgeChipFromAtMention(root, createKnowledgeBaseChipElement(segId, baseId, name, h), h);
+}
+
+/** @ 选中知识库文档后插入内联 chip */
+export function applyKnowledgeItemChipFromAtMention(
+	root: HTMLElement,
+	itemId: string,
+	baseId: number,
+	name: string,
+	segId: string,
+	h: FileChipDomHandlers
+): void {
+	insertKnowledgeChipFromAtMention(root, createKnowledgeItemChipElement(segId, itemId, baseId, name, h), h);
+}
+
+/** 在输入框末尾追加知识库 chip（+ 菜单选中时同步；已存在同库 chip 时跳过） */
+export function insertKnowledgeBaseChipAtEnd(
+	root: HTMLElement,
+	baseId: number,
+	name: string,
+	segId: string,
+	h: FileChipDomHandlers
+): boolean {
+	const exists = Array.from(root.querySelectorAll<HTMLElement>(`.${KB_BASE_CHIP_CLASS}`)).some(
+		(el) => el.dataset.voidKbBase === String(baseId)
+	);
+	if (exists) {
+		return false;
+	}
+	root.appendChild(createKnowledgeBaseChipElement(segId, baseId, name, h));
+	root.appendChild(document.createTextNode(' '));
+	h.onStructureChange();
+	return true;
+}
+
+/** 从输入框移除指定知识库 chip（+ 菜单取消选中时同步；返回是否发生移除） */
+export function removeKnowledgeBaseChip(root: HTMLElement, baseId: number): boolean {
+	let removed = false;
+	root.querySelectorAll<HTMLElement>(`.${KB_BASE_CHIP_CLASS}`).forEach((el) => {
+		if (el.dataset.voidKbBase === String(baseId)) {
+			el.remove();
+			removed = true;
+		}
+	});
+	return removed;
 }
 
 export function applyFileChipFromAtMention(root: HTMLElement, relPath: string, segId: string, h: FileChipDomHandlers, imageMeta?: ComposerImageMeta, rootKey?: string): void {
@@ -591,6 +788,31 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			});
 			return;
 		}
+		if (e.classList.contains(KB_BASE_CHIP_CLASS) && e.dataset.voidKbBase) {
+			flush();
+			const baseId = Number(e.dataset.voidKbBase);
+			if (Number.isInteger(baseId)) {
+				out.push({
+					id: e.dataset.segId || newSegmentId(),
+					kind: 'knowledge_base',
+					baseId,
+					name: e.dataset.voidKbName || `#${baseId}`,
+				});
+			}
+			return;
+		}
+		if (e.classList.contains(KB_ITEM_CHIP_CLASS) && e.dataset.voidKbItem) {
+			flush();
+			const baseId = Number(e.dataset.voidKbBase);
+			out.push({
+				id: e.dataset.segId || newSegmentId(),
+				kind: 'knowledge_item',
+				itemId: e.dataset.voidKbItem,
+				baseId: Number.isInteger(baseId) ? baseId : 0,
+				name: e.dataset.voidKbName || e.dataset.voidKbItem,
+			});
+			return;
+		}
 		if (e.classList.contains(CHIP_CLASS) && e.dataset.voidRel) {
 			flush();
 			let imageMeta: ComposerImageMeta | undefined;
@@ -714,6 +936,10 @@ export function writeSegmentsToRoot(
 			root.appendChild(createSlashCommandChipElement(s.id, s.command));
 		} else if (s.kind === 'skill') {
 			root.appendChild(createSkillInvokeChipElement(s.id, s.slug, s.name));
+		} else if (s.kind === 'knowledge_base') {
+			root.appendChild(createKnowledgeBaseChipElement(s.id, s.baseId, s.name, h));
+		} else if (s.kind === 'knowledge_item') {
+			root.appendChild(createKnowledgeItemChipElement(s.id, s.itemId, s.baseId, s.name, h));
 		} else if (s.kind === 'file') {
 			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey));
 		}

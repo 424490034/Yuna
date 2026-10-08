@@ -78,6 +78,10 @@ type Props = {
 	onHighlight: (index: number) => void;
 	onSelect: (item: AtMenuItem) => void;
 	onClose: () => void;
+	/** 子视图面包屑（知识库 / 某库文档）；null 表示主视图 */
+	breadcrumb?: string | null;
+	/** 行尾箭头点击（知识库行 → 展开文档列表） */
+	onSubmenu?: (item: AtMenuItem) => void;
 };
 
 export function ComposerAtMenu({
@@ -89,6 +93,8 @@ export function ComposerAtMenu({
 	onHighlight,
 	onSelect,
 	onClose,
+	breadcrumb = null,
+	onSubmenu,
 }: Props) {
 	const menuRef = useRef<HTMLDivElement>(null);
 
@@ -186,6 +192,11 @@ export function ComposerAtMenu({
 			style={posStyle}
 			onMouseDown={(e) => e.preventDefault()}
 		>
+			{breadcrumb ? (
+				<div className="ref-at-menu-breadcrumb" role="presentation">
+					{breadcrumb}
+				</div>
+			) : null}
 			{fileSearchLoading ? (
 				<div className="ref-at-menu-loading-hint" role="status">
 					正在更新文件匹配…
@@ -214,6 +225,21 @@ export function ComposerAtMenu({
 						<span className="ref-at-menu-row-label">{it.label}</span>
 						{it.subtitle ? <span className="ref-at-menu-row-sub">{it.subtitle}</span> : null}
 					</span>
+					{it.submenu ? (
+						<span
+							className="ref-at-menu-chev"
+							role="button"
+							aria-label="展开"
+							onMouseDown={(e) => e.preventDefault()}
+							onClick={(e) => {
+								e.preventDefault();
+								e.stopPropagation();
+								onSubmenu?.(it);
+							}}
+						>
+							›
+						</span>
+					) : null}
 					{i === safeHi ? (
 						<kbd className="ref-at-menu-kbd" aria-hidden>
 							↵

@@ -18,6 +18,8 @@ export interface IdeChatQueueItem {
   planExecute?: unknown;
   /** 用户入队时选中的知识库 id（出队派发时随轮透传，防排队消息丢失知识库上下文） */
   knowledgeBaseIds?: number[];
+  /** 用户入队时选中的知识库文档项 id（出队派发时随轮透传） */
+  knowledgeItemIds?: string[];
 }
 
 /** 追加队尾（返回新数组，不改动入参） */

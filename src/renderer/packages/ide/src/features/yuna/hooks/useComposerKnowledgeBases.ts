@@ -20,6 +20,10 @@ export type UseComposerKnowledgeBasesResult = {
 	selectedNames: string[];
 	/** 切换选中状态 */
 	toggle: (id: number) => void;
+	/** 幂等添加（@ 菜单选中整库时使用） */
+	add: (id: number) => void;
+	/** 幂等移除（删除内联 chip 时同步） */
+	remove: (id: number) => void;
 	/** 菜单展开时刷新列表（懒加载，避免常驻请求） */
 	refresh: () => Promise<void>;
 };
@@ -59,6 +63,16 @@ export function useComposerKnowledgeBases(plusMenuOpen: boolean): UseComposerKno
 		}
 	}, [loading, data]);
 
+	/** 幂等添加（@ 菜单选中整库时使用；已存在不重复） */
+	const add = useCallback((id: number) => {
+		setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+	}, []);
+
+	/** 幂等移除（删除内联 chip 时同步） */
+	const remove = useCallback((id: number) => {
+		setSelectedIds((prev) => prev.filter((item) => item !== id));
+	}, []);
+
 	const toggle = useCallback((id: number) => {
 		setSelectedIds((prev) =>
 			prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -83,5 +97,5 @@ export function useComposerKnowledgeBases(plusMenuOpen: boolean): UseComposerKno
 		}
 	}, [plusMenuOpen, refresh]);
 
-	return { bases, selectedIds, selectedNames, toggle, refresh };
+	return { bases, selectedIds, selectedNames, toggle, add, remove, refresh };
 }

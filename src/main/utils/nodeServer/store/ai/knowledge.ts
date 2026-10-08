@@ -528,6 +528,26 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
     return result.list;
   }
 
+  // info 按知识库 ID + 关键词分页搜索知识项（IDE composer 文档选择器使用）
+  public async searchItemsByBaseId(
+    baseId: number,
+    keyword: string | undefined,
+    page: number = 1,
+    pageSize: number = 20,
+  ) {
+    const kw = (keyword ?? '').trim();
+    const andWhere: (string | number | boolean | (string | number)[])[][] | undefined =
+      kw ? [['name', 'like', `%${kw}%`]] : undefined;
+    return await this.querySql<AIKnowledgeItem>({
+      name: StoreStorageKey.AIKnowledgeItemStore,
+      where: ['baseId', '=', baseId],
+      andWhere,
+      orderBy: ['name', 'asc'],
+      page,
+      pageSize,
+    });
+  }
+
   // info 获取单个知识项
   public async getItemById(id: string): Promise<AIKnowledgeItem | undefined> {
     const result = await this.querySql<AIKnowledgeItem>({

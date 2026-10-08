@@ -4,12 +4,22 @@ import {
 	filterAtMenuItems,
 	getAtMentionRange,
 	type AtMenuItem,
+	knowledgeBasesToMenuItems,
+	knowledgeItemsToMenuItems,
 } from '../utils/composerAtMention';
+import {
+	useKnowledgeBaseList,
+	useKnowledgeItemSearch,
+} from '../apis/knowledgeBase';
 import type { WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import {
 	applyFileChipFromAtMention,
+	applyKnowledgeBaseChipFromAtMention,
+	applyKnowledgeItemChipFromAtMention,
+	insertKnowledgeBaseChipAtEnd,
+	removeKnowledgeBaseChip,
 	applyStaticMentionInsert,
 	getCaretRectFromRichRoot,
 	readSegmentsFromRoot,
@@ -22,6 +32,9 @@ export type AtComposerSlot = 'hero' | 'bottom' | 'inline';
 /** 与 claude-code 统一建议量级接近：控制菜单高度与主进程 top-K */
 const AT_MENU_FILE_RESULTS_LIMIT = 15;
 const AT_MENU_SEARCH_DEBOUNCE_MS = 50;
+
+/** 知识库子视图状态：bases=库列表 / items=某库文档列表 */
+type AtKnowledgeView = { kind: 'bases' } | { kind: 'items'; baseId: number; baseName: string };
 
 type RichRefs = {
 	hero: React.RefObject<HTMLDivElement | null>;
@@ -50,6 +63,10 @@ export function useComposerAtMention(
 		/** 按需搜索工作区文件（IPC，主进程侧过滤） */
 		searchFiles: (query: string, gitChangedPaths: string[], limit?: number) => Promise<WorkspaceFileSearchItem[]>;
 		onFileChipPreview: (relPath: string) => void;
+		/** 知识库 chip 删除回调（用于同步 + 菜单选中集合） */
+		onKnowledgeChipRemove?: (kind: 'base' | 'item', id: string) => void;
+		/** @ 选中整库后回调（同步 + 菜单选中集合） */
+		onKnowledgeBaseChipAdd?: (baseId: number) => void;
 		/** 主进程首次索引扫描完成时递增，用于菜单打开期间重跑当前 query */
 		fileIndexReadyTick?: number;
 		/** 当前布局模式：agent 优先展示近期 git 改动文件；editor 优先展示左侧预览文件 */
@@ -65,6 +82,78 @@ export function useComposerAtMention(
 	const [atCaretRect, setAtCaretRect] = useState<CaretRectSnapshot | null>(null);
 	/** 上一次 sync 时的 @ 查询词；用于避免 keyup→sync 时误把方向键选中的项重置回第一项 */
 	const lastSyncedAtQueryRef = useRef<string | null>(null);
+
+	// ── 知识库子视图（@ 菜单三级导航：库列表 → 文档列表）──────────────────
+	const [atKnowledgeView, setAtKnowledgeView] = useState<AtKnowledgeView | null>(null);
+	const [kbItems, setKbItems] = useState<AtMenuItem[]>([]);
+	const [kbLoading, setKbLoading] = useState(false);
+	const [, fetchKbBases] = useKnowledgeBaseList();
+	const [, fetchKbSearch] = useKnowledgeItemSearch();
+	/** 拉取函数经 ref 旁路：useRequest 返回的 fetch 引用不稳定，直接入依赖会重复请求 */
+	const kbFetchRef = useRef({ fetchKbBases, fetchKbSearch });
+	kbFetchRef.current = { fetchKbBases, fetchKbSearch };
+
+	/** @ 选中整库后回调（取局部引用，避免 opts 对象整体进入依赖数组导致回调频繁重建） */
+	const onKnowledgeBaseChipAdd = opts.onKnowledgeBaseChipAdd;
+
+	/** 进入库列表子视图时拉取知识库列表 */
+	useEffect(() => {
+		if (atKnowledgeView?.kind !== 'bases') {
+			return;
+		}
+		let cancelled = false;
+		setKbLoading(true);
+		void (async () => {
+			try {
+				const res = await kbFetchRef.current.fetchKbBases();
+				if (!cancelled) {
+					setKbItems(knowledgeBasesToMenuItems(res.data?.list ?? []));
+				}
+			} catch {
+				if (!cancelled) {
+					setKbItems([]);
+				}
+			} finally {
+				if (!cancelled) {
+					setKbLoading(false);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [atKnowledgeView]);
+
+	/** 进入某库文档子视图（或关键词变化）时按后端分页搜索文档 */
+	useEffect(() => {
+		if (atKnowledgeView?.kind !== 'items') {
+			return;
+		}
+		const baseId = atKnowledgeView.baseId;
+		let cancelled = false;
+		setKbLoading(true);
+		void (async () => {
+			try {
+				const res = await kbFetchRef.current.fetchKbSearch({
+					data: { baseId, keyword: atQuery.trim() || undefined, page: 1, pageSize: 50 },
+				});
+				if (!cancelled) {
+					setKbItems(knowledgeItemsToMenuItems(res.data?.list ?? []));
+				}
+			} catch {
+				if (!cancelled) {
+					setKbItems([]);
+				}
+			} finally {
+				if (!cancelled) {
+					setKbLoading(false);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [atKnowledgeView, atQuery]);
 
 	const staticItems = useMemo(
 		() =>
@@ -160,6 +249,16 @@ export function useComposerAtMention(
 
 	/** 文件命中优先，静态项殿后；空 query 时按布局将置顶文件提前，且最多展示 3 个文件 */
 	const filtered = useMemo(() => {
+		// info 知识库子视图：库列表走前端过滤，文档列表由后端按关键词过滤
+		if (atKnowledgeView?.kind === 'bases') {
+			return filterAtMenuItems(kbItems, atQuery);
+		}
+		if (atKnowledgeView?.kind === 'items') {
+			return [
+				{ id: 'kb-back', label: '← 返回知识库列表', insertText: '@知识库', icon: 'book' as const },
+				...kbItems,
+			];
+		}
 		if (!atQuery) {
 			const normPath = (p: string) => p.replace(/\\/g, '/');
 			let pinned: AtMenuItem[] = [];
@@ -183,7 +282,7 @@ export function useComposerAtMention(
 			return [...files, ...filteredStatic];
 		}
 		return [...fileItems, ...filteredStatic];
-	}, [atQuery, fileItems, filteredStatic, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
+	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -196,6 +295,8 @@ export function useComposerAtMention(
 		lastSyncedAtQueryRef.current = null;
 		setAtOpen(false);
 		setAtCaretRect(null);
+		setAtKnowledgeView(null);
+		setKbItems([]);
 	}, []);
 
 	const getRich = useCallback(() => {
@@ -217,8 +318,9 @@ export function useComposerAtMention(
 			onStructureChange: () => {
 				getSegmentsSetter(atSlotRef.current)(readSegmentsFromRoot(root));
 			},
+			onKnowledgeChipRemove: opts.onKnowledgeChipRemove,
 		}),
-		[opts.onFileChipPreview, getSegmentsSetter]
+		[opts.onFileChipPreview, getSegmentsSetter, opts.onKnowledgeChipRemove]
 	);
 
 	const syncAtFromRich = useCallback(
@@ -339,6 +441,35 @@ export function useComposerAtMention(
 				return;
 			}
 			const h = makeDomHandlers(root);
+			// info 知识库子视图导航与引用
+			if (item.id === 'knowledge') {
+				setAtKnowledgeView({ kind: 'bases' });
+				setAtHighlight(0);
+				return;
+			}
+			if (item.id === 'kb-back') {
+				setAtKnowledgeView({ kind: 'bases' });
+				setAtHighlight(0);
+				return;
+			}
+			if (item.id.startsWith('kb:')) {
+				const baseId = Number(item.id.slice(3));
+				if (Number.isInteger(baseId)) {
+					applyKnowledgeBaseChipFromAtMention(root, baseId, item.label, newSegmentId(), h);
+					onKnowledgeBaseChipAdd?.(baseId);
+				}
+				closeAtMenu();
+				return;
+			}
+			if (item.id.startsWith('kbi:')) {
+				const itemId = item.id.slice(4);
+				const baseId = atKnowledgeView?.kind === 'items' ? atKnowledgeView.baseId : 0;
+				if (itemId) {
+					applyKnowledgeItemChipFromAtMention(root, itemId, baseId, item.label, newSegmentId(), h);
+				}
+				closeAtMenu();
+				return;
+			}
 			if (item.id.startsWith('ws:')) {
 				const rest = item.id.slice(3);
 				// info 参考项目搜索结果 path 为 `rootKey::rel`：拆出 rootKey 随 chip 落段，主项目无分隔符保持原样
@@ -404,12 +535,39 @@ export function useComposerAtMention(
 			applyStaticMentionInsert(root, insert, h);
 			closeAtMenu();
 		},
-		[closeAtMenu, getRich, makeDomHandlers]
+		[closeAtMenu, getRich, makeDomHandlers, atKnowledgeView, onKnowledgeBaseChipAdd]
 	);
 
 	/** 避免 applyAtSelection 随 onFileChipPreview 等抖动 → handleAtKeyDown 重建 → sharedComposerProps 连带失效 */
 	const applyAtSelectionRef = useRef(applyAtSelection);
 	applyAtSelectionRef.current = applyAtSelection;
+
+	/** 展开知识库行的文档子视图（行尾箭头点击） */
+	const openAtSubmenu = useCallback((item: AtMenuItem) => {
+		if (item.id.startsWith('kb:')) {
+			const baseId = Number(item.id.slice(3));
+			if (Number.isInteger(baseId)) {
+				setAtKnowledgeView({ kind: 'items', baseId, baseName: item.label });
+				setAtHighlight(0);
+			}
+		}
+	}, []);
+
+	/** + 菜单切换库选中时同步内联 chip（选中=末尾插入，取消=移除） */
+	const syncKnowledgeBaseChip = useCallback(
+		(baseId: number, name: string, selected: boolean) => {
+			const root = richRefs.bottom.current ?? richRefs.hero.current ?? richRefs.inline.current;
+			if (!root) {
+				return;
+			}
+			if (selected) {
+				insertKnowledgeBaseChipAtEnd(root, baseId, name, newSegmentId(), makeDomHandlers(root));
+			} else if (removeKnowledgeBaseChip(root, baseId)) {
+				getSegmentsSetter(atSlotRef.current)(readSegmentsFromRoot(root));
+			}
+		},
+		[richRefs.bottom, richRefs.hero, richRefs.inline, makeDomHandlers, getSegmentsSetter]
+	);
 
 	const handleAtKeyDown = useCallback(
 		(e: React.KeyboardEvent): boolean => {
@@ -464,12 +622,19 @@ export function useComposerAtMention(
 		atMenuOpen: atOpen,
 		atMenuItems: filtered,
 		atMenuHighlight: atHighlight,
-		atMenuFileSearchLoading: atFileSearchLoading,
+		atMenuFileSearchLoading: atFileSearchLoading || kbLoading,
+		atMenuBreadcrumb: atKnowledgeView
+			? atKnowledgeView.kind === 'bases'
+				? '知识库'
+				: `${atKnowledgeView.baseName} · 文档`
+			: null,
 		atCaretRect,
 		syncAtFromRich,
 		setAtMenuHighlight: setAtHighlight,
 		applyAtSelection,
 		handleAtKeyDown,
 		closeAtMenu,
+		openAtSubmenu,
+		syncKnowledgeBaseChip,
 	};
 }

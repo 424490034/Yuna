@@ -414,6 +414,8 @@ export type ChatSendPayload = {
 	planExecute?: ChatPlanExecutePayload;
 	/** 本轮选中的知识库 id（主进程注入 system 上下文，模型直接按 ID 调 kb__search） */
 	knowledgeBaseIds?: number[];
+	/** 本轮选中的知识库文档项 id（主进程注入文档引用清单，模型按 itemId 调 kb__read） */
+	knowledgeItemIds?: string[];
 	/** 与 beginStream 同步递增，防止快速连发时前一轮迟到的 done 清空新一轮流 */
 	streamNonce?: number;
 };

@@ -122,6 +122,7 @@ export enum NodeIPCServerUrl {
   AIKnowledgeEdit = '/ai/knowledge/edit',
   AIKnowledgeDel = '/ai/knowledge/del',
   AIKnowledgeItemList = '/ai/knowledge/item/list',
+  AIKnowledgeItemSearch = '/ai/knowledge/item/search',
   AIKnowledgeChunkList = '/ai/knowledge/chunk/list',
   AIKnowledgeReindex = '/ai/knowledge/reindex',
   AIKnowledgeItemStats = '/ai/knowledge/item/stats',

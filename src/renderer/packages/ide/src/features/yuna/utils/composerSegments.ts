@@ -55,7 +55,9 @@ export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
 	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string }
 	| { id: string; kind: 'command'; command: SlashCommandToken }
-	| { id: string; kind: 'skill'; slug: string; name: string };
+	| { id: string; kind: 'skill'; slug: string; name: string }
+	| { id: string; kind: 'knowledge_base'; baseId: number; name: string }
+	| { id: string; kind: 'knowledge_item'; itemId: string; baseId: number; name: string };
 
 /** 调用自定义 Skill 的 wire 前缀：与后端 agentMessagePrep 的 `./slug` 正则保持一致 */
 export function skillInvocationWire(slug: string): string {
@@ -105,6 +107,12 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 			}
 			if (s.kind === 'skill') {
 				return `s:${s.slug}`;
+			}
+			if (s.kind === 'knowledge_base') {
+				return `kb:${s.baseId}`;
+			}
+			if (s.kind === 'knowledge_item') {
+				return `kbi:${s.itemId}`;
 			}
 			return `c:${s.command}`;
 		})
@@ -291,6 +299,18 @@ export function segmentsToWireText(segments: ComposerSegment[]): string {
 			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
 				out += FILE_REF_GLUE_SPACE;
 			} else if (next?.kind === 'file' || next?.kind === 'command') {
+				out += FILE_REF_GLUE_SPACE;
+			}
+		} else if (s.kind === 'knowledge_base') {
+			out += `@kb:${s.baseId}`;
+			const next = segments[k + 1];
+			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
+				out += FILE_REF_GLUE_SPACE;
+			}
+		} else if (s.kind === 'knowledge_item') {
+			out += `@kbi:${s.itemId}`;
+			const next = segments[k + 1];
+			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
 				out += FILE_REF_GLUE_SPACE;
 			}
 		} else if (s.kind === 'file') {
