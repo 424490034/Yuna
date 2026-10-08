@@ -68,6 +68,11 @@ export function useInstalledExtensions(shell: Shell | undefined, keyword: string
 			void refresh();
 		});
 		const offProgress = shell.subscribeExtensionsInstallProgress((payload) => {
+			// info 该通道同时承载 VS Code 同步的复制进度（kind=vscode-sync，无字节数/百分比），
+			// info 直接当下载进度用会让行内进度条出现无意义数据，故按 kind 过滤
+			if (typeof payload === 'object' && payload !== null && (payload as { kind?: unknown }).kind === 'vscode-sync') {
+				return;
+			}
 			const item = payload as ExtInstallProgress;
 			if (!item?.id) {
 				return;

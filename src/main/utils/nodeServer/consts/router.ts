@@ -1416,6 +1416,8 @@ export enum NodeIPCServerUrl {
   IdeProviderOauthRpc = '/ide/provider-oauth/rpc',
   // info IDE 扩展管理 RPC（市场搜索/详情/市场源/本地 vsix 安装）
   IdeExtensionsRpc = '/ide/extensions/rpc',
+  // info IDE 扩展文件原始字节（扩展宿主按需 fetch 扩展代码与资源，注册阶段不预读）
+  IdeExtensionFile = '/ide/extensions/file',
 }
 
 export enum RequestRequestEnum {

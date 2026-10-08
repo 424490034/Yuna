@@ -13,6 +13,7 @@ import ideSettingsActionsRpc from '../../server/ideAsync/settingsActionsRpc'
 import ideFeishuRpc from '../../server/ideAsync/feishuRpc'
 import ideProviderOauthRpc from '../../server/ideAsync/providerOauthRpc'
 import ideExtensionsRpc from '../../server/ideAsync/extensionsRpc'
+import ideExtensionFile from '../../server/ideAsync/extensionsFile'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -29,4 +30,5 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeFeishuRpc]: ideFeishuRpc,
   [NodeIPCServerUrl.IdeProviderOauthRpc]: ideProviderOauthRpc,
   [NodeIPCServerUrl.IdeExtensionsRpc]: ideExtensionsRpc,
+  [NodeIPCServerUrl.IdeExtensionFile]: ideExtensionFile,
 }

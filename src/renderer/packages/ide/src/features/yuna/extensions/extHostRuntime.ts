@@ -2,35 +2,31 @@
  * extHostRuntime — 扩展宿主的生产接线（P2-5）。
  *
  * 把 `extHostEntry` 的依赖注入接口接到真实链路：
- * - 安装列表 / 文件清单 / 文件内容 / 清单 → nodeServer `/ide/extensions/rpc`（与 P1 安装链路同一入口）
- * - 扩展文件内容 → files-service 的内存文件系统（`RegisteredMemoryFile`），
- *   再以虚拟 URI 注册进宿主（`registerFileUrl`），无需额外的磁盘协议或静态服务。
+ * - 安装列表 / 文件清单 / 清单 → nodeServer `/ide/extensions/rpc`（与 P1 安装链路同一入口）
+ * - 扩展文件内容 → **不在注册阶段预读**：只登记指向 nodeServer 按需读取端点（GET）的地址，
+ *   宿主加载扩展代码或资源时自行 fetch（懒加载，与 VS Code web 宿主同口径）。
  */
 import * as monaco from 'monaco-editor';
-import {
-	RegisteredFileSystemProvider,
-	RegisteredMemoryFile,
-	registerFileSystemOverlay,
-} from '@codingame/monaco-vscode-files-service-override';
-import { axiosInstance } from '../../../config/setupAxios';
+import { axiosInstance, getServePort } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import {
 	activateExtension,
 	bootstrapExtHost,
+	ensureExtHostInitialized,
 	listRegisteredExtensions,
 	unregisterExtensionFromHost,
 } from './extHostEntry';
 import type {
-	ExtFileContent,
 	ExtHostBootstrapDeps,
 	ExtHostBootstrapResult,
 	ExtInstalledDescriptor,
 } from './extHostEntry';
-import { reportExtensionCrash as reportCrash } from './extensionsClient';
+import { getExtensionFootprint, reportExtensionCrash as reportCrash } from './extensionsClient';
 import { resolveDesiredHostIds, resolveUnregisterIds } from './extHostRegistrySync';
+import type { ExtRegisterProgress } from './extHostEntry';
+import { emitExtRegisterProgress } from './extHostNotify';
 import { ensureExtWorkbenchContainer, undockExtWorkbench } from './extWorkbenchDockRuntime';
 import { getExtActivationRuntime, setExtActivationRuntime } from './extActivationRuntime';
-import type { ExtFileMapping } from './extHostFileMap';
 import { createExtActivationEngine, EMPTY_ACTIVATION_INDEX } from './extActivation';
 import type { ExtActivationIndex } from './extActivation';
 import { readUserConfigurationJson } from './extConfigurationRuntime';
@@ -45,36 +41,10 @@ interface RegistryItem {
 	enabled: boolean;
 }
 
-/** 共享的内存文件系统提供者（全部扩展共用一个 overlay，避免重复注册） */
-let sharedProvider: RegisteredFileSystemProvider | null = null;
-
-/** 取得（首次创建并注册）共享文件系统提供者 */
-function ensureFileSystemProvider(): RegisteredFileSystemProvider {
-	if (!sharedProvider) {
-		sharedProvider = new RegisteredFileSystemProvider(false);
-		registerFileSystemOverlay(1, sharedProvider);
-	}
-	return sharedProvider;
-}
-
 /** 调用扩展管理 RPC（统一 POST） */
 async function callExtensionsRpc<T extends Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
 	const response = await axiosInstance.post(NodeIPCServerUrl.IdeExtensionsRpc, body);
 	return response.data as T;
-}
-
-/** 把扩展文件内容写入内存文件系统（重复注册同一 URI 时跳过，保证重载幂等） */
-function registerFileSystem(_id: string, mappings: ExtFileMapping[], contents: Map<string, string>): void {
-	const provider = ensureFileSystemProvider();
-	for (const mapping of mappings) {
-		const content = contents.get(mapping.relative) ?? '';
-		try {
-			provider.registerFile(new RegisteredMemoryFile(monaco.Uri.parse(mapping.uri), content));
-		} catch (error) {
-			// info 已注册过的 URI 会抛错：重载/重复引导时属预期，跳过即可
-			console.warn(`[ext-host] 文件已注册，跳过：${mapping.uri}`, error);
-		}
-	}
 }
 
 /** 读取扩展内文件内容（缺失时抛错，由引导层按扩展粒度隔离失败） */
@@ -91,51 +61,16 @@ async function readFileContent(
 	return resp.file;
 }
 
-/** 按扩展内相对路径推断 blob MIME 类型（脚本必须为 JS 类型，否则宿主无法按模块加载） */
-function mimeTypeForExtensionFile(relativePath: string): string {
-	const lower = relativePath.toLowerCase();
-	if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
-		return 'text/javascript';
-	}
-	if (lower.endsWith('.json')) {
-		return 'application/json';
-	}
-	if (lower.endsWith('.css')) {
-		return 'text/css';
-	}
-	if (lower.endsWith('.svg')) {
-		return 'image/svg+xml';
-	}
-	return 'text/plain';
-}
-
 /**
- * 由扩展文件内容构造宿主可加载的 blob URL。
+ * 构造扩展文件的宿主可加载地址（指向 nodeServer 的按需读取端点 GET /ide/extensions/file）。
  *
- * 官方 `registerFileUrl` 会把该地址登记为静态浏览器地址并据此 fetch / import 扩展代码；
- * 自定义 scheme（`yuna-extension://`）浏览器无法加载（实测 `Failed to fetch`），故必须用 blob。
- * 非浏览器环境（单测）无 Blob / URL.createObjectURL 时返回 undefined，由调用方回落逻辑 URI。
+ * 官方 `registerFileUrl` 会把该地址登记为静态浏览器地址，宿主在加载扩展代码或资源时
+ * 才 fetch 它；自定义 scheme 浏览器无法加载（实测 `Failed to fetch`），故用 http 地址。
+ * 地址本身不含内容，故注册阶段的开销与扩展体积无关（懒加载）。
  */
-export function createExtensionFileBlobUrl(relativePath: string, file: ExtFileContent): string | undefined {
-	if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-		return undefined;
-	}
-	if (file.encoding === 'base64') {
-		const binary = atob(file.content);
-		const bytes = new Uint8Array(binary.length);
-		for (let index = 0; index < binary.length; index++) {
-			bytes[index] = binary.charCodeAt(index);
-		}
-		return URL.createObjectURL(new Blob([bytes]));
-	}
-	return URL.createObjectURL(new Blob([file.content], { type: mimeTypeForExtensionFile(relativePath) }));
-}
-
-/** 释放 blob URL（缺省静默；重复释放不报错） */
-export function revokeExtensionFileBlobUrl(url: string): void {
-	if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-		URL.revokeObjectURL(url);
-	}
+export function buildExtensionFileUrl(id: string, relative: string): string {
+	const params = new URLSearchParams({ id, path: relative });
+	return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeExtensionFile}?${params.toString()}`;
 }
 
 /** 构造生产依赖实现 */
@@ -155,7 +90,9 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 			}
 			return resp.files ?? [];
 		},
-		readFile: readFileContent,
+		// info 注册门禁：先测扩展规模，超限者不注册（避免 321MB / 2 万文件的扩展把主进程压到 OOM）
+		getExtensionFootprint,
+		
 		async readManifest(id: string): Promise<Record<string, unknown>> {
 			const file = await readFileContent(id, 'package.json');
 			const parsed: unknown = JSON.parse(file.content);
@@ -164,11 +101,9 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 			}
 			return parsed as Record<string, unknown>;
 		},
-		registerFileSystem,
 		// info 宿主按 URL 加载扩展代码与语法（官方 registerFileUrl 内部走 fetch / import），
-		// info 故必须提供浏览器可加载的 blob URL，而非自定义 scheme
-		createFileUrl: createExtensionFileBlobUrl,
-		revokeFileUrl: revokeExtensionFileBlobUrl,
+		// info 故提供指向 nodeServer 按需读取端点的浏览器可加载地址（懒加载，不预读内容）
+		createFileUrl: buildExtensionFileUrl,
 		// info P6-2：把已保存的扩展配置投影为 vscode 用户配置，扩展侧 getConfiguration 才能读到
 		readUserConfiguration: readUserConfigurationJson,
 		// info P3-4：官方工作台部件（状态栏）挂载在独立容器上，避免与 IDE 自研外壳争用节点；
@@ -188,17 +123,35 @@ async function reportExtensionCrash(id: string): Promise<void> {
 		const { tripped } = await reportCrash(id);
 		if (tripped) {
 			console.warn(`[ext-host] 扩展连续崩溃已熔断停用：${id}`);
-			await unregisterExtensionFromHost(id, createExtHostRpcDeps());
+			await unregisterExtensionFromHost(id);
 		}
 	} catch (error) {
 		console.warn(`[ext-host] 扩展崩溃上报失败：${id}`, error);
 	}
 }
 
+/**
+ * 仅完成宿主服务编排（不注册扩展）。
+ *
+ * 进入编辑器布局前 await 它：`initialize` 必须早于首个 editor 创建；扩展注册交给
+ * 编辑器布局内的停靠组件后台推进，界面无需等待全部扩展加载完成。幂等，重复调用直接复用。
+ */
+export async function ensureExtHostInitializedFromRpc(): Promise<boolean> {
+	return ensureExtHostInitialized(createExtHostRpcDeps());
+}
+
 /** 从 RPC 引导扩展宿主（IDE 入口在渲染 App 之前 await 调用） */
-export async function bootstrapExtHostFromRpc(): Promise<ExtHostBootstrapResult> {
+export async function bootstrapExtHostFromRpc(
+	onRegisterProgress?: (progress: ExtRegisterProgress) => void
+): Promise<ExtHostBootstrapResult> {
 	const result = await bootstrapExtHost({
 		...createExtHostRpcDeps(),
+		// info 逐条注册进度（UI 据此渲染「正在加载 x/y · 扩展名」，避免大批量注册时界面像死机）；
+		// info 除调用方回调外统一发布给订阅者，使「进入编辑器布局的引导」与「注册表比对」两条路径都有进度
+		onRegisterProgress: (progress) => {
+			onRegisterProgress?.(progress);
+			emitExtRegisterProgress(progress);
+		},
 		/** 扩展总开关（设置归口 `editor.extensions.enabled`，读取失败按开启处理） */
 		async isHostEnabled(): Promise<boolean> {
 			const resp = await callExtensionsRpc<{ ok: boolean; settings?: { enabled?: boolean } }>({
@@ -237,7 +190,9 @@ export interface ExtHostSyncResult {
  * 注册方向复用引导（幂等：已注册的跳过、总开关关闭时不注册），注销方向按目标集合求差集。
  * 比对失败仅降级为告警，不阻断面板操作；失败明细与判定依据随结果回传，便于面板与日志定位。
  */
-export async function syncExtHostWithRegistry(): Promise<ExtHostSyncResult> {
+export async function syncExtHostWithRegistry(
+	onRegisterProgress?: (progress: ExtRegisterProgress) => void
+): Promise<ExtHostSyncResult> {
 	const before = listRegisteredExtensions();
 	const deps = createExtHostRpcDeps();
 	const [installed, hostEnabled] = await Promise.all([
@@ -249,7 +204,7 @@ export async function syncExtHostWithRegistry(): Promise<ExtHostSyncResult> {
 			return resp.settings?.enabled !== false;
 		})(),
 	]);
-	const bootstrap = await bootstrapExtHostFromRpc();
+	const bootstrap = await bootstrapExtHostFromRpc(onRegisterProgress);
 	if (bootstrap.failures.length > 0) {
 		console.warn('[ext-host] 注册表比对存在注册失败:', bootstrap.failures);
 	}
@@ -267,8 +222,7 @@ export async function syncExtHostWithRegistry(): Promise<ExtHostSyncResult> {
 	const desired = resolveDesiredHostIds(installed, hostEnabled);
 	const unregistered: string[] = [];
 	for (const id of resolveUnregisterIds(listRegisteredExtensions(), desired)) {
-		// info 传 deps 以便一并释放该扩展的 blob URL（不传则仅释放文件登记句柄）
-		if (await unregisterExtensionFromHost(id, deps)) {
+		if (await unregisterExtensionFromHost(id)) {
 			unregistered.push(id);
 		}
 	}
@@ -363,6 +317,11 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 
 /** 当前会话是否已启动（引导 + 激活运行时均已就位） */
 let sessionStarted = false;
+
+/** 本窗口是否已启动扩展宿主会话（供调用方判断是否需要触发宿主比对） */
+export function isExtHostSessionStarted(): boolean {
+	return sessionStarted;
+}
 /** 进行中的启动会话（并发调用合并为一次） */
 let sessionStartPromise: Promise<ExtHostBootstrapResult> | null = null;
 /** 进行中的停止会话（并发调用合并为一次） */
@@ -374,10 +333,9 @@ export async function stopExtHostSession(): Promise<void> {
 		return sessionStopPromise;
 	}
 	sessionStopPromise = (async () => {
-		const deps = createExtHostRpcDeps();
 		for (const id of listRegisteredExtensions()) {
-			// info 传 deps 以便一并释放 blob URL 与文件登记（与面板卸载同链路）；单扩展失败不阻断其余
-			await unregisterExtensionFromHost(id, deps).catch(() => undefined);
+			// info 与面板卸载同链路（释放文件登记）；单扩展失败不阻断其余
+			await unregisterExtensionFromHost(id).catch(() => undefined);
 		}
 		// info 先 dispose 再清进程内单例句柄：顺序反了会让句柄取到 null、dispose 永不执行
 		getExtActivationRuntime()?.dispose();

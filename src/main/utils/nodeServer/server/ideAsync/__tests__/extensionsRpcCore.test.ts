@@ -60,6 +60,16 @@ const CONFIGURATION_CONTRIBUTIONS = [
 	{ extensionId: 'demo.demo-ext', title: 'Demo', properties: { 'demo.enabled': { type: 'boolean' } } },
 ];
 
+/** VS Code 同步结论固定返回 */
+const SYNC_RESULT = {
+	sourceDir: '/home/demo/.vscode/extensions',
+	supportedEngine: '1.138.0',
+	scanned: 1,
+	imported: [{ id: 'demo.demo-ext', version: '1.2.3', dir: '/tmp/userData/extensions/demo.demo-ext/1.2.3' }],
+	skipped: [],
+	failed: [],
+};
+
 /** 构造记录调用的依赖替身 */
 function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 	deps: ExtensionsRpcDeps;
@@ -67,6 +77,11 @@ function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 } {
 	const calls: Record<string, unknown[]> = {};
 	const deps: ExtensionsRpcDeps = {
+		/** 记录扩展 id 并返回小规模画像（默认不触限） */
+		measureExtensionFootprint: async (id) => {
+			calls.measureExtensionFootprint = [id];
+			return { files: 2, bytes: 1024, overLimit: false };
+		},
 		/** 记录查询词与选项 */
 		searchExtensions: async (query, options) => {
 			calls.searchExtensions = [query, options];
@@ -173,6 +188,21 @@ function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 				throw new Error('扩展配置值必须是布尔/字符串/数字');
 			}
 			return { ...(EXTENSION_CONFIGURATION[extensionId] ?? {}), [key]: value };
+		},
+		/** 返回宿主支持的 VS Code 引擎版本 */
+		getSupportedVscodeEngine: () => {
+			calls.getSupportedVscodeEngine = [];
+			return '1.138.0';
+		},
+		/** 返回默认 VS Code 扩展目录 */
+		getDefaultVscodeExtensionsDir: () => {
+			calls.getDefaultVscodeExtensionsDir = [];
+			return '/home/demo/.vscode/extensions';
+		},
+		/** 记录 VS Code 同步入参并返回固定结论 */
+		syncExtensionsFromVscode: async (options) => {
+			calls.syncExtensionsFromVscode = [options];
+			return SYNC_RESULT;
 		},
 		...overrides,
 	};
@@ -612,5 +642,75 @@ describe('runExtensionsAction · 异常与边界', () => {
 		await expect(
 			runExtensionsAction({ action: 'extensions:search', payload: [] }, deps, CONTEXT)
 		).resolves.toEqual({ ok: false, error: 'invalid-query' });
+	});
+});
+
+describe('runExtensionsAction · VS Code 扩展同步', () => {
+	it('同步信息返回默认目录与宿主引擎版本', async () => {
+		const { deps } = createDeps();
+		await expect(runExtensionsAction({ action: 'extensions:vscodeSyncInfo' }, deps, CONTEXT)).resolves.toEqual({
+			ok: true,
+			info: { defaultDir: '/home/demo/.vscode/extensions', supportedEngine: '1.138.0' },
+		});
+	});
+
+	it('未指定目录时从默认目录同步，并透传 userData 与引擎基准', async () => {
+		const { deps, calls } = createDeps();
+		const resp = await runExtensionsAction({ action: 'extensions:importFromVscode', payload: {} }, deps, CONTEXT);
+		expect(resp).toEqual({ ok: true, result: SYNC_RESULT });
+		expect(calls.syncExtensionsFromVscode).toEqual([
+			{ sourceDir: '/home/demo/.vscode/extensions', userDataDir: '/tmp/userData', supportedEngine: '1.138.0' },
+		]);
+	});
+
+	it('指定目录时按用户选择同步（去空白）', async () => {
+		const { deps, calls } = createDeps();
+		await runExtensionsAction(
+			{ action: 'extensions:importFromVscode', payload: { dir: '  D:/cursor/extensions  ' } },
+			deps,
+			CONTEXT
+		);
+		expect(calls.syncExtensionsFromVscode).toEqual([
+			{ sourceDir: 'D:/cursor/extensions', userDataDir: '/tmp/userData', supportedEngine: '1.138.0' },
+		]);
+	});
+
+	it('空白或非字符串目录回落默认目录', async () => {
+		const { deps, calls } = createDeps();
+		await runExtensionsAction({ action: 'extensions:importFromVscode', payload: { dir: '   ' } }, deps, CONTEXT);
+		await runExtensionsAction({ action: 'extensions:importFromVscode', payload: { dir: 42 } }, deps, CONTEXT);
+		expect(calls.syncExtensionsFromVscode).toEqual([
+			{ sourceDir: '/home/demo/.vscode/extensions', userDataDir: '/tmp/userData', supportedEngine: '1.138.0' },
+		]);
+	});
+
+	it('同步依赖抛错时转为 ok:false 并保留原因', async () => {
+		const { deps } = createDeps({
+			/** 模拟目录不存在 */
+			syncExtensionsFromVscode: async () => {
+				throw new Error('未找到 VS Code 扩展目录：D:/missing');
+			},
+		});
+		await expect(runExtensionsAction({ action: 'extensions:importFromVscode' }, deps, CONTEXT)).resolves.toEqual({
+			ok: false,
+			error: '未找到 VS Code 扩展目录：D:/missing',
+		});
+	});
+});
+
+describe('runExtensionsAction · 扩展规模画像（注册门禁）', () => {
+	it('返回扩展的文件数与总字节', async () => {
+		const { deps, calls } = createDeps();
+		await expect(
+			runExtensionsAction({ action: 'extensions:extensionFootprint', payload: { id: 'demo.demo-ext' } }, deps, CONTEXT)
+		).resolves.toEqual({ ok: true, footprint: { files: 2, bytes: 1024, overLimit: false } });
+		expect(calls.measureExtensionFootprint).toEqual(['demo.demo-ext']);
+	});
+
+	it('缺少 id 时返回 invalid-id', async () => {
+		const { deps } = createDeps();
+		await expect(
+			runExtensionsAction({ action: 'extensions:extensionFootprint', payload: {} }, deps, CONTEXT)
+		).resolves.toEqual({ ok: false, error: 'invalid-id' });
 	});
 });

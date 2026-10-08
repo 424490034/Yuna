@@ -18,12 +18,13 @@ import type {
 	ExtInstalledExtension,
 	ExtRegistryOptions,
 } from '../../../aiRuntime/ide/extensions/extInstallService';
-import type { ExtFileContent } from '../../../aiRuntime/ide/extensions/extInstallService';
+import type { ExtFileContent, ExtFootprint } from '../../../aiRuntime/ide/extensions/extInstallService';
 import type { ExtConfigurationValue, ExtHostSettings } from '../../../aiRuntime/ide/extensions/extHostSettings';
 import type { ExtConfigurationContribution, ExtDeclaredCommand } from '../../../aiRuntime/ide/extensions/extInstallService';
 import type { ExtActivationIndex } from '../../../aiRuntime/ide/extensions/extManifest';
 import type { ExtRegistryEntry } from '../../../aiRuntime/ide/extensions/extRegistry';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
+import type { ExtVscodeSyncOptions, ExtVscodeSyncResult } from '../../../aiRuntime/ide/extensions/extVscodeSync';
 
 /** 扩展 RPC 请求体（与渲染层契约一致） */
 export interface ExtensionsRpcReq {
@@ -67,6 +68,8 @@ export interface ExtensionsRpcDeps {
 	listExtensionFiles: (id: string, options: ExtRegistryOptions) => Promise<string[]>;
 	/** 读取已安装扩展内单个文件的内容 */
 	readExtensionFile: (id: string, relativePath: string, options: ExtRegistryOptions) => Promise<ExtFileContent>;
+	/** 统计已安装扩展规模（注册门禁用：文件数 / 总字节） */
+	measureExtensionFootprint: (id: string, options: ExtRegistryOptions) => Promise<ExtFootprint>;
 	/** 卸载扩展 */
 	uninstallExtension: (id: string, options: ExtRegistryOptions) => Promise<void>;
 	/** 启用/禁用扩展（返回更新后的条目） */
@@ -93,6 +96,12 @@ export interface ExtensionsRpcDeps {
 		key: string,
 		value: unknown
 	) => Record<string, ExtConfigurationValue>;
+	/** 宿主支持的 VS Code 引擎版本（`engines.vscode` 判定基准） */
+	getSupportedVscodeEngine: () => string;
+	/** 默认 VS Code 扩展目录（未指定目录时的扫描来源） */
+	getDefaultVscodeExtensionsDir: () => string;
+	/** 从 VS Code 扩展目录同步已装扩展（返回含跳过原因的同步结论） */
+	syncExtensionsFromVscode: (options: ExtVscodeSyncOptions) => Promise<ExtVscodeSyncResult>;
 }
 
 /** 动作上下文 */
@@ -234,6 +243,24 @@ export async function runExtensionsAction(
 				}
 				return { ok: true, settings: deps.setHostSettings(patch) };
 			}
+			case 'extensions:vscodeSyncInfo':
+				return {
+					ok: true,
+					info: {
+						defaultDir: deps.getDefaultVscodeExtensionsDir(),
+						supportedEngine: deps.getSupportedVscodeEngine(),
+					},
+				};
+			case 'extensions:importFromVscode': {
+				// info 目录缺省/非法时回落默认目录：同步来源由用户选择，非法值不视为错误
+				const sourceDir = requiredString(payload, 'dir') ?? deps.getDefaultVscodeExtensionsDir();
+				const result = await deps.syncExtensionsFromVscode({
+					sourceDir,
+					userDataDir: context.userDataDir,
+					supportedEngine: deps.getSupportedVscodeEngine(),
+				});
+				return { ok: true, result };
+			}
 			case 'extensions:files': {
 				const id = requiredString(payload, 'id');
 				if (!id) {
@@ -241,6 +268,15 @@ export async function runExtensionsAction(
 				}
 				const files = await deps.listExtensionFiles(id, { userDataDir: context.userDataDir });
 				return { ok: true, files };
+			}
+			case 'extensions:extensionFootprint': {
+				// info 注册前门禁：渲染层据此决定该扩展是否值得注册（巨型扩展会让主进程/宿主 OOM）
+				const id = requiredString(payload, 'id');
+				if (!id) {
+					return { ok: false, error: 'invalid-id' };
+				}
+				const footprint = await deps.measureExtensionFootprint(id, { userDataDir: context.userDataDir });
+				return { ok: true, footprint };
 			}
 			case 'extensions:fileContent': {
 				const id = requiredString(payload, 'id');

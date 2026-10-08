@@ -53,9 +53,19 @@ export function useLayoutWindows(params: UseLayoutWindowsParams): UseLayoutWindo
 	}, [shell, shellLayoutStorageKey, setLayoutMode, composerRichBottomRef, composerRichHeroRef]);
 
 	const handleEnterEditorLayout = useCallback(() => {
-		setLayoutMode('editor');
-		writeStoredShellLayoutMode('editor', shellLayoutStorageKey);
-		syncDesktopShellLayoutMode(shell, 'editor');
+		// info 先完成扩展宿主服务编排再切布局：initialize 必须早于首个 editor 创建；
+		// info 扩展注册不在此等待（编辑器布局内的停靠组件随后后台推进，界面先可用）
+		void (async () => {
+			try {
+				const { ensureExtHostInitializedFromRpc } = await import('../extensions/extHostRuntime');
+				await ensureExtHostInitializedFromRpc();
+			} catch (error) {
+				console.warn('[ext-host] 扩展宿主初始化失败，降级:', error);
+			}
+			setLayoutMode('editor');
+			writeStoredShellLayoutMode('editor', shellLayoutStorageKey);
+			syncDesktopShellLayoutMode(shell, 'editor');
+		})();
 	}, [shell, shellLayoutStorageKey, setLayoutMode]);
 
 	const handleOpenAgentLayoutWindow = useCallback(async () => {

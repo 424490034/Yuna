@@ -170,6 +170,27 @@ export function IconRefresh({ className }: { className?: string }) {
 	);
 }
 
+export function IconSync({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="16"
+			height="16"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.9"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<path d="M4 12a8 8 0 0 1 13.66-5.66L20 8.7" />
+			<path d="M20 4.6v4.1h-4.1" />
+			<path d="M20 12a8 8 0 0 1-13.66 5.66L4 15.3" />
+			<path d="M4 19.4v-4.1h4.1" />
+		</svg>
+	);
+}
+
 export function IconFolderOpen({ className }: { className?: string }) {
 	return (
 		<svg

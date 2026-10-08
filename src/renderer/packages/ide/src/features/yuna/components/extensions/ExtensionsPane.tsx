@@ -7,7 +7,7 @@
  */
 import { memo, useCallback, useState } from 'react';
 import { useI18n } from '../../i18n';
-import { IconDownload, IconRefresh } from '../common/icons';
+import { IconDownload, IconRefresh, IconSync } from '../common/icons';
 import { resolveVsixDropPath } from '../../extensions/extVsixDrop';
 import { useExtensionsPanel } from '../../extensions/hooks/useExtensionsPanel';
 import { ExtensionsDetailSection, ExtensionsToolbar } from './ExtensionsPaneChrome';
@@ -91,6 +91,17 @@ export const ExtensionsPane = memo(function ExtensionsPane({ shell }: { shell: S
 					>
 						<IconDownload />
 					</button>
+					<button
+						type="button"
+						className="ref-editor-sidebar-action"
+						title={t('extensions.sync.action')}
+						aria-label={t('extensions.sync.action')}
+						aria-busy={panel.vscodeSync.busy}
+						disabled={panel.vscodeSync.busy}
+						onClick={panel.syncFromVscode}
+					>
+						<IconSync />
+					</button>
 				</div>
 			</div>
 
@@ -121,6 +132,32 @@ export const ExtensionsPane = memo(function ExtensionsPane({ shell }: { shell: S
 						onSectionChange={panel.setSection}
 						onQueryChange={panel.setQuery}
 					/>
+
+					{/* info 同步/加载进行中优先显示进度（x/y + 当前扩展），结束后回落结论摘要 */}
+					{panel.vscodeSync.progress &&
+					(panel.vscodeSync.busy || panel.vscodeSync.progress.done < panel.vscodeSync.progress.total) ? (
+						<div className="ref-extensions-sync-note" data-testid="extensions-sync-note">
+							{panel.vscodeSync.progress.phase === 'register'
+								? t('extensions.sync.progressRegister', {
+										done: panel.vscodeSync.progress.done,
+										total: panel.vscodeSync.progress.total,
+										id: panel.vscodeSync.progress.id,
+									})
+								: t('extensions.sync.progressImport', {
+										done: panel.vscodeSync.progress.done,
+										total: panel.vscodeSync.progress.total,
+										id: panel.vscodeSync.progress.id,
+									})}
+						</div>
+					) : panel.vscodeSync.result ? (
+						<div className="ref-extensions-sync-note" data-testid="extensions-sync-note">
+							{t('extensions.sync.result', {
+								imported: panel.vscodeSync.result.imported.length,
+								skipped: panel.vscodeSync.result.skipped.length,
+								failed: panel.vscodeSync.result.failed.length,
+							})}
+						</div>
+					) : null}
 
 					<div className="ref-extensions-scroll" data-testid="extensions-scroll">
 						{panel.actionError ? (

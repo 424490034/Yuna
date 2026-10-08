@@ -3108,6 +3108,15 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	white-space: nowrap;
 }
 
+/* VS Code 同步结论摘要（工具栏下方一行，随面板宽度换行） */
+.ref-extensions-sync-note {
+	flex-shrink: 0;
+	padding: 6px 12px;
+	border-bottom: 1px solid var(--void-border-soft);
+	color: var(--void-fg-2);
+	font-size: 11px;
+}
+
 .ref-extensions-scroll {
 	flex: 1;
 	min-height: 0;

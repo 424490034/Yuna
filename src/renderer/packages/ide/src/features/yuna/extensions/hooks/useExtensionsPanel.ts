@@ -14,9 +14,12 @@ import {
 	pickVsixFile,
 	restartExtension,
 	setExtensionEnabled,
+	parseVscodeSyncImportProgress,
+	syncExtensionsFromVscode,
 	uninstallExtension,
 } from '../extensionsClient';
-import type { ExtDetail, ExtRegistryItem } from '../extensionsClient';
+import type { ExtDetail, ExtRegistryItem, ExtVscodeSyncProgress, ExtVscodeSyncResult } from '../extensionsClient';
+import { notifyExtHostRegistrySync, subscribeExtRegisterProgress } from '../extHostNotify';
 import { useInstalledExtensions } from './useInstalledExtensions';
 import { useMarketSearch } from './useMarketSearch';
 import type { InstalledExtensionsState } from './useInstalledExtensions';
@@ -31,19 +34,6 @@ export type ExtensionsSection = 'installed' | 'market';
 /** 把错误转成可展示文案 */
 export function errorTextOf(error: unknown): string {
 	return error instanceof Error && error.message ? error.message : String(error);
-}
-
-/**
- * 通知扩展宿主与注册表比对（安装 / 启停 / 卸载后免重载生效）。
- * 走动态导入：宿主依赖图（@codingame 系列）体积大且需在首个编辑器前完成引导，
- * 不应并入面板 chunk；比对失败仅告警，不影响面板操作结果。
- */
-function notifyExtHostSync(): void {
-	void import('../extHostRuntime')
-		.then((mod) => mod.syncExtHostWithRegistry())
-		.catch((error: unknown) => {
-			console.warn('[ext-host] 宿主与注册表比对失败:', error);
-		});
 }
 
 /** 扩展面板控制器（状态 + 动作） */
@@ -98,6 +88,10 @@ export interface ExtensionsPanelController {
 	uninstallFromDetail: () => void;
 	/** 上报面板级错误（拖放落点非法等，由展示层构造文案） */
 	reportError: (message: string) => void;
+	/** VS Code 同步状态（进度与结论由展示层渲染文案） */
+	vscodeSync: { busy: boolean; result: ExtVscodeSyncResult | null; progress: ExtVscodeSyncProgress | null };
+	/** 从本机 VS Code 默认目录同步扩展 */
+	syncFromVscode: () => void;
 }
 
 /** 扩展面板数据流 hook */
@@ -111,6 +105,10 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+	// info VS Code 同步：忙碌位、最近一次结论与两阶段进度
+	const [syncBusy, setSyncBusy] = useState(false);
+	const [syncResult, setSyncResult] = useState<ExtVscodeSyncResult | null>(null);
+	const [syncProgress, setSyncProgress] = useState<ExtVscodeSyncProgress | null>(null);
 
 	const installed = useInstalledExtensions(shell, query);
 	const market = useMarketSearch(section === 'market', query);
@@ -129,6 +127,23 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 		void refreshSettings();
 	}, [refreshSettings]);
 
+	// info 同步进度：复制阶段来自主进程广播，加载阶段来自宿主注册循环（同窗口逐条发布）
+	useEffect(() => {
+		const offImport = shell?.subscribeExtensionsInstallProgress?.((payload) => {
+			const progress = parseVscodeSyncImportProgress(payload);
+			if (progress) {
+				setSyncProgress(progress);
+			}
+		});
+		const offRegister = subscribeExtRegisterProgress((progress) => {
+			setSyncProgress({ phase: 'register', done: progress.done, total: progress.total, id: progress.id });
+		});
+		return () => {
+			offImport?.();
+			offRegister();
+		};
+	}, [shell]);
+
 	/** 统一执行带 busy 与错误反馈的动作，结束后刷新已安装列表 */
 	const runAction = useCallback(
 		async (key: string, action: () => Promise<void>) => {
@@ -140,7 +155,7 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 				setActionError(errorTextOf(error));
 			} finally {
 				await refreshInstalled();
-				notifyExtHostSync();
+				notifyExtHostRegistrySync();
 				setBusyId(null);
 			}
 		},
@@ -157,6 +172,26 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 		},
 		[runAction, clearProgress]
 	);
+
+	/** 执行 VS Code 同步：成功后刷新已安装列表并通知宿主比对 */
+	const runVscodeSync = useCallback(async () => {
+		setSyncBusy(true);
+		setActionError(null);
+		try {
+			setSyncResult(await syncExtensionsFromVscode());
+		} catch (error) {
+			setActionError(errorTextOf(error));
+		} finally {
+			await refreshInstalled();
+			notifyExtHostRegistrySync();
+			setSyncBusy(false);
+		}
+	}, [refreshInstalled]);
+
+	/** 从本机 VS Code 默认目录同步（面板工具栏入口） */
+	const syncFromVscode = useCallback(() => {
+		void runVscodeSync();
+	}, [runVscodeSync]);
 
 	/** 从本地 .vsix 安装（原生文件选择取消时不动作） */
 	const installFromVsix = useCallback(() => {
@@ -230,6 +265,8 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 			});
 		},
 		reportError: (message: string) => setActionError(message),
+		vscodeSync: { busy: syncBusy, result: syncResult, progress: syncProgress },
+		syncFromVscode,
 		uninstallFromDetail: () => {
 			const id = detail?.id;
 			if (!id) {

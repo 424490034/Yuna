@@ -6,6 +6,7 @@
  *
  * 依赖注册表（列表/启停/卸载）与宿主（Phase 2）的动作在对应阶段接入本入口。
  */
+import os from 'node:os';
 import { app, dialog } from 'electron';
 import type { LogicFuncProps } from '../../router';
 import { broadcastToYunaWindows, getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
@@ -30,11 +31,17 @@ import {
 	listExtensionFiles,
 	listInstalledExtensions,
 	markExtensionCrashed,
+	measureExtensionFootprint,
 	readExtensionFile,
 	restartExtension,
 	setExtensionEnabled,
 	uninstallExtension,
 } from '../../../aiRuntime/ide/extensions/extInstallService';
+import {
+	HOST_VSCODE_ENGINE_VERSION,
+	defaultVscodeExtensionsDir,
+	syncExtensionsFromVscode,
+} from '../../../aiRuntime/ide/extensions/extVscodeSync';
 import { createExtCrashGuard } from '../../../aiRuntime/ide/extensions/extCrashGuard';
 import { runExtensionsAction } from './extensionsRpcCore';
 import type { ExtensionsRpcDeps, ExtensionsRpcReq, ExtensionsRpcResp } from './extensionsRpcCore';
@@ -68,6 +75,7 @@ function createDeps(): ExtensionsRpcDeps {
 		installFromVsix,
 		listInstalledExtensions,
 		listExtensionFiles,
+		measureExtensionFootprint,
 		readExtensionFile,
 		uninstallExtension,
 		setExtensionEnabled,
@@ -80,6 +88,19 @@ function createDeps(): ExtensionsRpcDeps {
 		setHostSettings: writeHostSettings,
 		getExtensionConfiguration,
 		setExtensionConfigurationValue,
+		getSupportedVscodeEngine: () => HOST_VSCODE_ENGINE_VERSION,
+		getDefaultVscodeExtensionsDir: () => defaultVscodeExtensionsDir(os.homedir()),
+		// info 逐条把复制进度广播给全部窗口：设置页触发同步时可见「正在复制 x/y」（复制阶段）
+		syncExtensionsFromVscode: (options) =>
+			syncExtensionsFromVscode({
+				...options,
+				onProgress: (progress) =>
+					broadcastToYunaWindows(EXTENSIONS_INSTALL_PROGRESS_CHANNEL, {
+						kind: 'vscode-sync',
+						phase: 'import',
+						...progress,
+					}),
+			}),
 	};
 }
 
@@ -100,6 +121,22 @@ async function pickVsixFile(yunaWinId: string): Promise<ExtensionsRpcResp> {
 		title: '选择扩展安装包',
 		properties: ['openFile'],
 		filters: [{ name: 'VS Code Extension', extensions: ['vsix'] }],
+	});
+	if (result.canceled || result.filePaths.length === 0) {
+		return { ok: true, canceled: true };
+	}
+	return { ok: true, path: result.filePaths[0] };
+}
+
+/** 原生扩展目录选择（用于同步 Cursor / VSCodium 等非默认目录的扩展） */
+async function pickVscodeExtensionsDir(yunaWinId: string): Promise<ExtensionsRpcResp> {
+	const win = yunaWinId ? getYunaWindowById(yunaWinId) : null;
+	if (!win) {
+		return { ok: false, error: 'window-not-found' };
+	}
+	const result = await dialog.showOpenDialog(win, {
+		title: '选择 VS Code 扩展目录',
+		properties: ['openDirectory'],
 	});
 	if (result.canceled || result.filePaths.length === 0) {
 		return { ok: true, canceled: true };
@@ -145,6 +182,9 @@ export default async function (props: Props): Promise<ExtensionsRpcResp> {
 	if (body.action === 'extensions:pickVsixFile') {
 		return pickVsixFile(typeof body.yunaWinId === 'string' ? body.yunaWinId : '');
 	}
+	if (body.action === 'extensions:pickVscodeDir') {
+		return pickVscodeExtensionsDir(typeof body.yunaWinId === 'string' ? body.yunaWinId : '');
+	}
 	if (body.action === 'extensions:reportCrash') {
 		const id = readPayloadId(body);
 		if (!id) {
@@ -177,6 +217,8 @@ export default async function (props: Props): Promise<ExtensionsRpcResp> {
 		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { entry: resp.entry });
 	} else if (resp.ok && (body.action === 'extensions:install' || body.action === 'extensions:installFromVsix')) {
 		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { installed: resp.installed });
+	} else if (resp.ok && body.action === 'extensions:importFromVscode') {
+		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { imported: resp.result });
 	}
 	return resp;
 }

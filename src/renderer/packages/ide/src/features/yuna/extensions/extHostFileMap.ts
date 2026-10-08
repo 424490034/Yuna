@@ -3,7 +3,7 @@
  *
  * 背景（Spike 发现点 2）：`registerFileUrl` 需要为扩展内**每个文件**提供宿主可读取的位置；
  * spike 用打包期 URL 生成，生产环境须由运行时提供。本模块只负责把「扩展内相对路径」
- * 映射为稳定的宿主内路径与虚拟文件 URI，内容读取由调用方经 RPC 注入。
+ * 映射为稳定的宿主内路径与虚拟文件 URI；文件内容不在注册阶段读取，由宿主按需 fetch。
  */
 
 /** 扩展文件虚拟方案名（与 nodeServer 的扩展文件读取动作配对） */
@@ -18,10 +18,10 @@ export interface ExtFileMapping {
 	/** 扩展内相对路径（POSIX，用于按路径取内容） */
 	relative: string;
 	/**
-	 * 宿主可加载 URL（由运行时按文件内容生成）。
+	 * 宿主可加载 URL（由运行时按扩展 id + 相对路径构造，指向 nodeServer 的按需读取端点）。
 	 *
-	 * 官方 `registerFileUrl` 内部把该 URL 登记为「静态浏览器地址」并据此 fetch / import 扩展代码，
-	 * 故必须是浏览器可加载的地址（如 `blob:`）；缺省时回落逻辑 URI（非浏览器环境）。
+	 * 官方 `registerFileUrl` 内部把该 URL 登记为「静态浏览器地址」，宿主加载扩展代码或资源时
+	 * 才 fetch 它；缺省时回落逻辑 URI（非浏览器环境）。地址不含内容，注册阶段不预读。
 	 */
 	hostUrl?: string;
 }

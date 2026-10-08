@@ -7,8 +7,8 @@
  * 时序约束（Spike 结论 ①）：`initialize()` 必须在**首个 editor 创建之前**且**只调用一次**，
  * 故由 IDE 入口在渲染 App 之前 await 本模块；重复调用被幂等守卫拦下。
  *
- * 依赖注入：安装列表 / 文件清单 / 文件内容 / 清单读取全部由调用方传入（生产走 nodeServer RPC），
- * 便于单测与后续替换传输层。
+ * 依赖注入：安装列表 / 文件清单 / 清单读取 / 文件地址构造全部由调用方传入（生产走 nodeServer），
+ * 便于单测与后续替换传输层。扩展文件内容**不在注册阶段读取**（宿主按需 fetch）。
  */
 import 'vscode/localExtensionHost';
 import { initialize } from '@codingame/monaco-vscode-api';
@@ -57,33 +57,21 @@ export interface ExtInstalledDescriptor {
 	enabled: boolean;
 }
 
-/** 扩展内单个文件的内容（utf8 原文或 base64 字节） */
-export interface ExtFileContent {
-	/** 文件内容（utf8 原文；base64 时为其编码文本） */
-	content: string;
-	/** 编码方式 */
-	encoding: 'utf8' | 'base64';
-}
-
 /** 引导依赖（生产实现走 nodeServer RPC） */
 export interface ExtHostBootstrapDeps {
 	/** 列出已安装扩展 */
 	listInstalled(): Promise<ExtInstalledDescriptor[]>;
 	/** 列出某扩展的全部文件（相对版本目录的 POSIX 路径） */
 	listFiles(id: string): Promise<string[]>;
-	/** 读取某扩展内单个文件内容（utf8 原文或 base64） */
-	readFile(id: string, relativePath: string): Promise<ExtFileContent>;
 	/** 读取某扩展清单（package.json 解析结果） */
 	readManifest(id: string): Promise<Record<string, unknown>>;
-	/** 把虚拟文件注册进宿主文件系统（生产走 files-service 的内存文件系统） */
-	registerFileSystem(id: string, mappings: ExtFileMapping[], contents: Map<string, string>): void;
 	/**
-	 * 由文件内容构造宿主可加载 URL（缺省不提供，回落逻辑 URI）。
-	 * 官方 `registerFileUrl` 会据此 fetch / import 扩展代码，故必须是浏览器可加载的地址。
+	 * 构造扩展文件的宿主可加载 URL（缺省不提供，回落逻辑 URI）。
+	 *
+	 * 只产出地址指针、**不读取文件内容**：官方 `registerFileUrl` 登记的是懒加载条目，
+	 * 宿主在真正加载扩展代码或资源时才 fetch 该地址（与 VS Code web 宿主同口径）。
 	 */
-	createFileUrl?(relative: string, file: ExtFileContent): string | undefined;
-	/** 释放 `createFileUrl` 产生的 URL（注销扩展时调用，缺省不处理） */
-	revokeFileUrl?(url: string): void;
+	createFileUrl?(id: string, relative: string): string | undefined;
 	/** 扩展总开关（缺省视为开启；返回 false 时不注册任何扩展） */
 	isHostEnabled?(): Promise<boolean>;
 	/** 已保存的扩展配置（vscode 用户配置 JSON 文本，服务就绪前写入；缺省不初始化） */
@@ -92,6 +80,15 @@ export interface ExtHostBootstrapDeps {
 	getWorkbenchContainer?(): HTMLElement | undefined;
 	/** 日志（缺省 console） */
 	log?(message: string): void;
+	/** 注册进度回调（逐条上报，UI 据此渲染加载进度条） */
+	onRegisterProgress?(progress: ExtRegisterProgress): void;
+	/**
+	 * 读取扩展规模（注册门禁；缺省不门禁）。
+	 *
+	 * 巨型扩展（如 321MB / 2 万文件）在 web 宿主下既加载不了，也会把主进程压到 OOM，
+	 * 故注册前先测规模，超限者跳过（不注册、不计崩溃）。
+	 */
+	getExtensionFootprint?(id: string): Promise<{ files: number; bytes: number; overLimit: boolean }>;
 }
 
 /** 引导结果 */
@@ -102,6 +99,39 @@ export interface ExtHostBootstrapResult {
 	registered: string[];
 	/** 失败明细（id → 原因） */
 	failures: Array<{ id: string; reason: string }>;
+	/** 因规模超限被跳过注册的扩展 id（非失败，不作为崩溃计入） */
+	skipped?: string[];
+}
+
+/** 注册进度（每条扩展注册完上报一次，供 UI 渲染「正在加载 x/y · 扩展名」） */
+export interface ExtRegisterProgress {
+	/** 已处理条数 */
+	done: number;
+	/** 待注册总条数 */
+	total: number;
+	/** 当前扩展 id */
+	id: string;
+}
+
+/**
+ * 让出主线程一个宏任务。
+ *
+ * 批量注册时每个扩展都要读清单、读全部文件并同步调宿主 API，连续执行会长时间独占渲染线程
+ * （实测同步 25 个真实扩展后 UI 完全无响应）。逐条注册后让出，UI 才能刷新进度、保持可交互。
+ */
+function yieldToMainThread(): Promise<void> {
+	return new Promise((resolve) => {
+		// info 原生调度器可用时优先（让出更彻底），否则回落宏任务
+		const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+		if (scheduler && typeof scheduler.yield === 'function') {
+			void scheduler.yield().then(
+				() => resolve(),
+				() => resolve()
+			);
+			return;
+		}
+		setTimeout(resolve, 0);
+	});
 }
 
 /** 幂等守卫：initialize 只允许一次 */
@@ -121,13 +151,6 @@ const registeredApis = new Map<string, RegisterLocalProcessExtensionResult>();
  * 会因残留登记而注册失败。
  */
 const registeredFileDisposables = new Map<string, IDisposable[]>();
-
-/**
- * 已为扩展创建的宿主可加载 URL（按扩展 id 归档）。
- *
- * 生产为 `blob:` URL：不释放会随每次安装/卸载累积占用内存，故与文件登记句柄一同在注销时释放。
- */
-const registeredHostUrls = new Map<string, string[]>();
 
 /**
  * 初始化宿主服务（幂等；失败返回 false 而不抛出，避免拖垮 IDE 启动）。
@@ -203,44 +226,27 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 	return initializePromise;
 }
 
-/** 扩展文件登记结果 */
-interface RegisteredExtensionFiles {
-	/** 文件映射（已带上宿主可加载 URL） */
-	mappings: ExtFileMapping[];
-	/** 本次创建的宿主可加载 URL（注销时释放） */
-	hostUrls: string[];
-}
-
 /**
- * 把扩展内全部文件内容读入并登记到宿主文件系统，返回文件映射与可加载 URL。
+ * 列出扩展文件并为其构造宿主可加载 URL（懒加载：不读内容）。
  *
- * `mapping.hostUrl` 由运行时按文件内容生成（生产为 blob URL）：官方 `registerFileUrl` 会把它
- * 登记为静态浏览器地址并据此 fetch / import 扩展代码，自定义 scheme 浏览器无法加载。
+ * 只做一次目录遍历并给每个文件生成一个地址指针；宿主在真正加载扩展代码或资源时
+ * 才经该地址按需 fetch（与 VS Code web 宿主同口径）。注册开销因此与扩展体积解耦，
+ * 巨型扩展不再把首屏拖到分钟级，也不再让「逐文件读全文」的 RPC 洪峰压垮渲染线程。
  */
 async function registerExtensionFiles(
 	id: string,
 	deps: ExtHostBootstrapDeps,
 	version: string
-): Promise<RegisteredExtensionFiles> {
+): Promise<ExtFileMapping[]> {
 	const files = await deps.listFiles(id);
 	const mappings = buildExtensionFileMappings(id, files, version);
-	const contents = new Map<string, string>();
-	const hostUrls: string[] = [];
 	for (const mapping of mappings) {
-		const file = await deps.readFile(id, mapping.relative);
-		// info 二进制以 data URL 形式登记，文本原样登记（宿主按 UTF-8 解析脚本与清单）
-		contents.set(
-			mapping.relative,
-			file.encoding === 'base64' ? `data:application/octet-stream;base64,${file.content}` : file.content
-		);
-		const hostUrl = deps.createFileUrl?.(mapping.relative, file);
+		const hostUrl = deps.createFileUrl?.(id, mapping.relative);
 		if (hostUrl) {
 			mapping.hostUrl = hostUrl;
-			hostUrls.push(hostUrl);
 		}
 	}
-	deps.registerFileSystem(id, mappings, contents);
-	return { mappings, hostUrls };
+	return mappings;
 }
 
 /**
@@ -280,7 +286,7 @@ async function registerSingleExtension(
 	deps: ExtHostBootstrapDeps
 ): Promise<void> {
 	const { id, version } = descriptor;
-	const [manifest, files] = await Promise.all([
+	const [manifest, mappings] = await Promise.all([
 		deps.readManifest(id),
 		registerExtensionFiles(id, deps, version),
 	]);
@@ -294,37 +300,21 @@ async function registerSingleExtension(
 	// info 逐个登记并归档句柄：注销时按句柄释放，保证「禁用后再启用」「卸载后重装」都能重新登记
 	const fileDisposables: IDisposable[] = [];
 	try {
-		for (const mapping of files.mappings) {
-			// info 优先用运行时提供的可加载 URL（blob）；非浏览器环境回落逻辑 URI
+		for (const mapping of mappings) {
+			// info 优先用运行时提供的懒加载地址；非浏览器环境回落逻辑 URI
 			fileDisposables.push(api.registerFileUrl(mapping.inner, mapping.hostUrl ?? mapping.uri));
 		}
 	} catch (error) {
-		// info 登记中途失败时释放已登记项与已创建的 URL，避免留下半成品状态阻塞后续注册
+		// info 登记中途失败时释放已登记项，避免留下半成品状态阻塞后续注册
 		for (const disposable of fileDisposables) {
 			disposable.dispose();
 		}
-		releaseHostUrls(deps, files.hostUrls);
 		await api.dispose().catch(() => undefined);
 		throw error;
 	}
 	registeredIds.add(id);
 	registeredApis.set(id, api);
 	registeredFileDisposables.set(id, fileDisposables);
-	registeredHostUrls.set(id, files.hostUrls);
-}
-
-/** 释放一批宿主可加载 URL（缺省不处理；单个失败不影响其余） */
-function releaseHostUrls(deps: ExtHostBootstrapDeps, urls: readonly string[]): void {
-	if (!deps.revokeFileUrl) {
-		return;
-	}
-	for (const url of urls) {
-		try {
-			deps.revokeFileUrl(url);
-		} catch (error) {
-			console.warn('[ext-host] 扩展文件 URL 释放失败:', error);
-		}
-	}
 }
 
 /**
@@ -352,10 +342,7 @@ export function listRegisteredExtensions(): string[] {
  * 从宿主注销单个扩展（禁用 / 卸载后调用，免去重载 IDE）。
  * 未注册时返回 false 且不抛错；宿主侧释放失败仅降级为告警，不影响其余扩展与 IDE。
  */
-export async function unregisterExtensionFromHost(
-	id: string,
-	deps?: ExtHostBootstrapDeps
-): Promise<boolean> {
+export async function unregisterExtensionFromHost(id: string): Promise<boolean> {
 	const api = registeredApis.get(id);
 	if (!api) {
 		return false;
@@ -371,12 +358,6 @@ export async function unregisterExtensionFromHost(
 		} catch (error) {
 			console.warn(`[ext-host] 扩展文件登记释放失败：${id}`, error);
 		}
-	}
-	// info 释放宿主可加载 URL（生产为 blob），避免随安装/卸载反复累积占用内存
-	const hostUrls = registeredHostUrls.get(id) ?? [];
-	registeredHostUrls.delete(id);
-	if (deps) {
-		releaseHostUrls(deps, hostUrls);
 	}
 	try {
 		await api.dispose();
@@ -415,19 +396,38 @@ export async function bootstrapExtHost(deps: ExtHostBootstrapDeps): Promise<ExtH
 		return { available: true, registered: [], failures };
 	}
 
-	for (const descriptor of installed) {
-		if (!descriptor.enabled || registeredIds.has(descriptor.id)) {
-			continue;
+	// info 先取待注册清单：进度必须按「本次真正要注册的条数」计，否则禁用/已注册项会让 x/y 虚高
+	const pending = installed.filter((descriptor) => descriptor.enabled && !registeredIds.has(descriptor.id));
+	const skipped: string[] = [];
+	let done = 0;
+	for (const descriptor of pending) {
+		// info 注册门禁：规模超限的扩展直接跳过（不注册、不计崩溃），避免主进程 OOM 与宿主长时间卡顿
+		let overLimit = false;
+		if (deps.getExtensionFootprint) {
+			const footprint = await deps.getExtensionFootprint(descriptor.id).catch(() => null);
+			if (footprint?.overLimit) {
+				overLimit = true;
+				skipped.push(descriptor.id);
+				log(
+					`[ext-host] 跳过超大扩展（未加载）：${descriptor.id}（${footprint.files} 文件 / ${Math.round(footprint.bytes / 1048576)}MB）`
+				);
+			}
 		}
-		try {
-			await registerSingleExtension(descriptor, deps);
-		} catch (error) {
-			failures.push({ id: descriptor.id, reason: error instanceof Error ? error.message : String(error) });
+		if (!overLimit) {
+			try {
+				await registerSingleExtension(descriptor, deps);
+			} catch (error) {
+				failures.push({ id: descriptor.id, reason: error instanceof Error ? error.message : String(error) });
+			}
 		}
+		done += 1;
+		deps.onRegisterProgress?.({ done, total: pending.length, id: descriptor.id });
+		// info 逐条让出主线程：批量注册（尤其同步进来的真实扩展）不得独占渲染线程导致 UI 冻结
+		await yieldToMainThread();
 	}
 
-	log(`[ext-host] 已注册扩展 ${registeredIds.size} 个，失败 ${failures.length} 个`);
-	return { available: true, registered: [...registeredIds], failures };
+	log(`[ext-host] 已注册扩展 ${registeredIds.size} 个，失败 ${failures.length} 个，跳过超大 ${skipped.length} 个`);
+	return { available: true, registered: [...registeredIds], failures, skipped };
 }
 
 /** 供测试与重载场景复位内部状态（生产不调用） */
@@ -436,5 +436,4 @@ export function resetExtHostStateForTest(): void {
 	registeredIds.clear();
 	registeredApis.clear();
 	registeredFileDisposables.clear();
-	registeredHostUrls.clear();
 }

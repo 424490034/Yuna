@@ -191,6 +191,40 @@ export const TextInput = styled.input`
 	}
 `;
 
+/** 同步结论摘要行 */
+export const SyncResultRow = styled.div`
+	color: var(--void-fg-1);
+	font-size: 12px;
+`;
+
+/** 同步明细列表（跳过 / 失败逐条列出，超出高度滚动） */
+export const SyncDetailList = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	max-height: 160px;
+	overflow-y: auto;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 8px;
+	background: var(--void-bg-2);
+	color: var(--void-fg-2);
+	font-size: 11px;
+	line-height: 1.5;
+`;
+
+/** 同步明细单条 */
+export const SyncDetailItem = styled.div`
+	word-break: break-all;
+`;
+
+/** 进度文案（阶段名 · x/y · 当前扩展） */
+export const ProgressLabel = styled.div`
+	color: var(--void-fg-2);
+	font-size: 11px;
+	word-break: break-all;
+`;
+
 /** 删除确认条 */
 export const ConfirmBar = styled.div`
 	display: flex;

@@ -6,11 +6,13 @@
  * - `*` 启动激活开关：默认关，仅打开语言文件/执行命令时激活；
  * - 市场源地址：默认 Open VSX 官方源，可改自建镜像。
  *
+ * 另含「从 VS Code 同步扩展」区块（P9-1，见 SettingsExtensionsSyncSection）。
  * 已安装扩展的启停/卸载在「扩展」视图内完成，此处不重复列表，只做设置归口。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import * as S from './SettingsLanguageServersPanel.styles';
+import { SettingsExtensionsSyncSection } from './SettingsExtensionsSyncSection';
 import { getHostSettings, setHostSettings } from '../../extensions/extensionsClient';
 import type { ExtHostSettings } from '../../extensions/extensionsClient';
 
@@ -125,6 +127,7 @@ export function SettingsExtensionsCard() {
 							</S.Button>
 						</S.Actions>
 					</S.SettingRow>
+					<SettingsExtensionsSyncSection />
 				</>
 			)}
 		</S.Card>

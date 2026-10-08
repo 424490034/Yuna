@@ -19,6 +19,30 @@ import {
   readWindowThemeSearchString,
 } from './src/features/yuna/utils/initialWindowTheme';
 import { mountBootAnimation, shouldPlayBootAnimationOnLaunch } from './src/features/yuna/utils/bootAnimRunner';
+import {
+  DEFAULT_SHELL_LAYOUT_MODE_KEY,
+  readStoredShellLayoutModeFromKey,
+} from './src/features/yuna/components/shell/shellLayoutStorage';
+
+/**
+ * 判定本窗口是否需要在入口引导扩展宿主（只有编辑器窗口需要扩展）。
+ *
+ * 独立编辑器窗口（surface=editor）需要；其余显式 surface（agent 主窗口之外的全能终端 /
+ * 内置浏览器等）不需要；无 surface 的主窗口仅当上次停留在编辑器布局时需要。
+ */
+function shouldBootstrapExtHost(surface: string | null): boolean {
+  if (surface === 'editor') {
+    return true;
+  }
+  if (surface !== null) {
+    return false;
+  }
+  try {
+    return readStoredShellLayoutModeFromKey(DEFAULT_SHELL_LAYOUT_MODE_KEY) === 'editor';
+  } catch {
+    return false;
+  }
+}
 
 // info Yuna 前端全局样式（与主应用 main.tsx 引入清单一致）：字体 + 主题 tokens/深浅/mac-codex + 动效 + 终端窗口 + 组件样式层
 import '@fontsource/inter/400.css';
@@ -87,13 +111,14 @@ const bootWatchdog = window.setTimeout(() => {
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
   await initMonacoNls();
-  // info 扩展宿主引导：agent 页面不涉及扩展和编辑器，surface=agent 跳过引导；
-  // info 宿主窗口（无 surface 参数）可能切换到 editor 布局，而编辑器创建早于 React effect，
-  // info 故除 agent 外一律在入口 await 引导（满足「initialize 早于首个 editor 且只一次」）；
+  // info 扩展宿主引导：只有编辑器窗口需要扩展（agent 主窗口默认 agent 布局，不涉及编辑器）；
+  // info initialize 必须早于首个 editor 创建，故「本次启动即为编辑器布局」时在入口 await 引导：
+  // info 独立编辑器窗口（surface=editor），或无 surface 的主窗口但上次停留在编辑器布局；
+  // info 主窗口运行时切到编辑器布局由 handleEnterEditorLayout 先完成编排再切（见 useLayoutWindows）；
   // info 走 startExtHostSession 会话：编辑器面板内的停靠组件随后调用会直接短路（幂等）；
   // info 引导失败仅降级扩展能力，不阻断 IDE 启动
   const surfaceParam = new URLSearchParams(window.location.search).get('surface');
-  if (surfaceParam !== 'agent') {
+  if (shouldBootstrapExtHost(surfaceParam)) {
     try {
       const { startExtHostSession } = await import(
         './src/features/yuna/extensions/extHostRuntime'

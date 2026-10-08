@@ -262,3 +262,137 @@ export async function setHostSettings(patch: Partial<ExtHostSettings>): Promise<
 	}
 	return resp.settings;
 }
+
+/** 扩展规模画像（注册门禁依据：文件数 / 总字节） */
+export interface ExtFootprint {
+	/** 文件数 */
+	files: number;
+	/** 总字节 */
+	bytes: number;
+	/** 是否已达上限 */
+	overLimit: boolean;
+}
+
+/** 读取扩展规模（注册前门禁；扩展未安装或读取失败时抛错） */
+export async function getExtensionFootprint(id: string): Promise<ExtFootprint> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; footprint?: ExtFootprint }>({
+		action: 'extensions:extensionFootprint',
+		payload: { id },
+	});
+	if (!resp.footprint) {
+		throw new Error(`extension-footprint-missing:${id}`);
+	}
+	return resp.footprint;
+}
+
+/** VS Code 同步的跳过原因 */
+export type ExtVscodeSkipReason =
+	/** 目录内没有 package.json，不是扩展目录 */
+	| 'not-extension-dir'
+	/** 清单字段非法 / id 与版本不能安全落盘 */
+	| 'invalid-manifest'
+	/** 引擎要求高于宿主支持版本 */
+	| 'engine-incompatible'
+	/** 已安装同 id 扩展 */
+	| 'already-installed';
+
+/** VS Code 同步的明细条目（跳过或失败） */
+export interface ExtVscodeSyncItem {
+	/** 候选目录名 */
+	directoryName: string;
+	/** 候选目录绝对路径 */
+	dir: string;
+	/** 扩展 id（清单不可用时为 null） */
+	id: string | null;
+	/** 跳过原因（失败明细中不返回） */
+	reason?: ExtVscodeSkipReason;
+	/** 失败原因（跳过明细中不返回） */
+	error?: string;
+}
+
+/** VS Code 同步结论 */
+export interface ExtVscodeSyncResult {
+	/** 实际扫描目录 */
+	sourceDir: string;
+	/** 引擎判定基准 */
+	supportedEngine: string;
+	/** 候选总数 */
+	scanned: number;
+	/** 已导入 */
+	imported: { id: string; version: string; dir: string }[];
+	/** 已跳过 */
+	skipped: ExtVscodeSyncItem[];
+	/** 导入失败 */
+	failed: ExtVscodeSyncItem[];
+}
+
+/** VS Code 同步信息（默认目录与宿主引擎版本） */
+export interface ExtVscodeSyncInfo {
+	/** 默认 VS Code 扩展目录 */
+	defaultDir: string;
+	/** 宿主支持的 VS Code 引擎版本 */
+	supportedEngine: string;
+}
+
+/** 读取 VS Code 同步信息（默认目录 + 宿主引擎版本） */
+export async function getVscodeSyncInfo(): Promise<ExtVscodeSyncInfo> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; info?: ExtVscodeSyncInfo }>({
+		action: 'extensions:vscodeSyncInfo',
+	});
+	if (!resp.info) {
+		throw new Error('vscode-sync-info-missing');
+	}
+	return resp.info;
+}
+
+/** 从 VS Code 扩展目录同步（dir 缺省时用主进程的默认目录） */
+export async function syncExtensionsFromVscode(dir?: string): Promise<ExtVscodeSyncResult> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; result?: ExtVscodeSyncResult }>({
+		action: 'extensions:importFromVscode',
+		payload: dir ? { dir } : {},
+	});
+	if (!resp.result) {
+		throw new Error('vscode-sync-result-missing');
+	}
+	return resp.result;
+}
+
+/** 调起原生扩展目录选择（取消时返回 null） */
+export async function pickVscodeExtensionsDir(): Promise<string | null> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; canceled?: boolean; path?: string }>({
+		action: 'extensions:pickVscodeDir',
+		yunaWinId: readYunaWinId(),
+	});
+	return resp.canceled || !resp.path ? null : resp.path;
+}
+
+/** VS Code 同步进度（复制阶段由主进程广播；加载阶段由宿主运行时本地发布） */
+export interface ExtVscodeSyncProgress {
+	/** 阶段：复制落盘 / 注册进宿主 */
+	phase: 'import' | 'register';
+	/** 已处理条数 */
+	done: number;
+	/** 总数 */
+	total: number;
+	/** 当前扩展标识 */
+	id: string;
+}
+
+/**
+ * 从安装进度通道的载荷中解析「VS Code 同步（复制阶段）」进度。
+ *
+ * 该通道同时承载市场下载进度（带 id/version 与字节数），故须按 `kind` 判别后再取用。
+ */
+export function parseVscodeSyncImportProgress(payload: unknown): ExtVscodeSyncProgress | null {
+	if (typeof payload !== 'object' || payload === null) {
+		return null;
+	}
+	const record = payload as Record<string, unknown>;
+	if (record.kind !== 'vscode-sync' || record.phase !== 'import') {
+		return null;
+	}
+	if (typeof record.done !== 'number' || typeof record.total !== 'number' || typeof record.id !== 'string') {
+		return null;
+	}
+	return { phase: 'import', done: record.done, total: record.total, id: record.id };
+}

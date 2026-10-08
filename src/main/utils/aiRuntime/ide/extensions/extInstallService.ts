@@ -294,6 +294,69 @@ export async function listExtensionFiles(id: string, options: ExtRegistryOptions
 	return collectFiles(entry.installPath);
 }
 
+/** 扩展加载门禁：单扩展总字节上限（超过则不注册进宿主，避免传输/解析巨型扩展压垮主进程） */
+export const EXT_FOOTPRINT_MAX_BYTES = 50 * 1024 * 1024;
+
+/** 扩展加载门禁：单扩展文件数上限（超过则不注册进宿主，避免数万次文件读取拖垮启动） */
+export const EXT_FOOTPRINT_MAX_FILES = 5000;
+
+/** 扩展规模画像（注册前门禁依据） */
+export interface ExtFootprint {
+	/** 文件数 */
+	files: number;
+	/** 总字节 */
+	bytes: number;
+	/** 是否已达上限（true 时 files/bytes 为判定点下界值，未完成完整遍历） */
+	overLimit: boolean;
+}
+
+/**
+ * 统计已安装扩展的规模（文件数 / 总字节），供注册前门禁使用。
+ *
+ * 达到任一上限立即返回：巨型扩展（如 2 万文件的 Dart-Code）不必做完整遍历。
+ */
+export async function measureExtensionFootprint(id: string, options: ExtRegistryOptions): Promise<ExtFootprint> {
+	const state = await readRegistry(registryFileUnder(options.userDataDir));
+	const entry = registryEntryOf(state, id);
+	if (!entry) {
+		throw new Error(`扩展未安装：${id}`);
+	}
+	const root = extensionsRootUnder(options.userDataDir);
+	// info 与 listExtensionFiles 同口径的越界防护：installPath 必须落在托管根内
+	const rel = path.relative(root, entry.installPath);
+	if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+		throw new Error(`扩展安装路径越界：${entry.installPath}`);
+	}
+	let files = 0;
+	let bytes = 0;
+	let overLimit = false;
+	/** 递归累计，触限即短路 */
+	const walk = async (dir: string): Promise<void> => {
+		const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+		for (const item of entries) {
+			if (overLimit) {
+				return;
+			}
+			if (item.isDirectory()) {
+				await walk(path.join(dir, item.name));
+				continue;
+			}
+			if (!item.isFile()) {
+				continue;
+			}
+			files += 1;
+			const stat = await fsp.stat(path.join(dir, item.name)).catch(() => null);
+			bytes += stat?.size ?? 0;
+			if (files > EXT_FOOTPRINT_MAX_FILES || bytes > EXT_FOOTPRINT_MAX_BYTES) {
+				overLimit = true;
+				return;
+			}
+		}
+	};
+	await walk(entry.installPath);
+	return { files, bytes, overLimit };
+}
+
 /** 扩展文件内容（编码随内容自动判定） */
 export interface ExtFileContent {
 	/** 内容（utf8 原文或 base64） */
@@ -308,12 +371,17 @@ function looksBinary(buffer: Buffer): boolean {
 	return sample.includes(0);
 }
 
-/** 读取已安装扩展内单个文件的内容（相对版本目录；越界与缺失一律拒绝） */
-export async function readExtensionFile(
+/**
+ * 解析扩展内单个文件的绝对路径（越界与缺失一律拒绝）。
+ *
+ * installPath 来自磁盘注册表（可能被外部篡改），必须落在托管根内；
+ * 扩展内相对路径经沙箱解析，`../` 与绝对路径一律拒绝（禁止越界读取）。
+ */
+async function resolveExtensionFilePath(
 	id: string,
 	relativePath: string,
 	options: ExtRegistryOptions
-): Promise<ExtFileContent> {
+): Promise<string> {
 	const filePath = registryFileUnder(options.userDataDir);
 	const state = await readRegistry(filePath);
 	const entry = registryEntryOf(state, id);
@@ -321,21 +389,83 @@ export async function readExtensionFile(
 		throw new Error(`扩展未安装：${id}`);
 	}
 	const root = extensionsRootUnder(options.userDataDir);
-	// info 防御性兜底：installPath 来自磁盘注册表（可能被外部篡改），必须落在托管根内
 	const rootRel = path.relative(root, entry.installPath);
 	if (!rootRel || rootRel.startsWith('..') || path.isAbsolute(rootRel)) {
 		throw new Error(`扩展安装路径越界：${entry.installPath}`);
 	}
-	// info 相对路径经沙箱解析，`../` 与绝对路径一律拒绝（禁止越界读取）
 	const target = resolveInRoot(entry.installPath, relativePath);
 	if (!target) {
 		throw new Error(`扩展文件路径越界：${relativePath}`);
 	}
-	const buffer = await fsp.readFile(target);
+	return target;
+}
+
+/** 读取已安装扩展内单个文件的内容（相对版本目录；越界与缺失一律拒绝） */
+export async function readExtensionFile(
+	id: string,
+	relativePath: string,
+	options: ExtRegistryOptions
+): Promise<ExtFileContent> {
+	const buffer = await fsp.readFile(await resolveExtensionFilePath(id, relativePath, options));
 	if (looksBinary(buffer)) {
 		return { content: buffer.toString('base64'), encoding: 'base64' };
 	}
 	return { content: buffer.toString('utf-8'), encoding: 'utf8' };
+}
+
+/** 按扩展内相对路径推断响应 MIME 类型（宿主据此解析扩展代码与静态资源） */
+function mimeTypeForExtensionFile(relativePath: string): string {
+	const lower = relativePath.toLowerCase();
+	// info 脚本必须为 JS 类型，否则宿主无法按模块加载
+	if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
+		return 'text/javascript';
+	}
+	if (lower.endsWith('.json') || lower.endsWith('.map')) {
+		return 'application/json';
+	}
+	if (lower.endsWith('.css')) {
+		return 'text/css';
+	}
+	if (lower.endsWith('.svg')) {
+		return 'image/svg+xml';
+	}
+	if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+		return 'text/html';
+	}
+	if (lower.endsWith('.png')) {
+		return 'image/png';
+	}
+	if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+		return 'image/jpeg';
+	}
+	if (lower.endsWith('.gif')) {
+		return 'image/gif';
+	}
+	if (lower.endsWith('.woff2')) {
+		return 'font/woff2';
+	}
+	if (lower.endsWith('.woff')) {
+		return 'font/woff';
+	}
+	if (lower.endsWith('.ttf')) {
+		return 'font/ttf';
+	}
+	return 'text/plain; charset=utf-8';
+}
+
+/**
+ * 读取扩展文件原始字节与 MIME（供扩展宿主按需 fetch，不做 base64 包装）。
+ *
+ * 注册阶段只登记 URL 指针、不读内容；宿主加载扩展代码或资源时经 GET 端点按需取用，
+ * 因此文件字节不再需要整批经由 JSON-RPC 预读进内存。
+ */
+export async function readExtensionFileRaw(
+	id: string,
+	relativePath: string,
+	options: ExtRegistryOptions
+): Promise<{ buffer: Buffer; mimeType: string }> {
+	const buffer = await fsp.readFile(await resolveExtensionFilePath(id, relativePath, options));
+	return { buffer, mimeType: mimeTypeForExtensionFile(relativePath) };
 }
 
 /** 卸载扩展：沙箱内删除其全部版本目录并移除注册表项（未安装时幂等） */

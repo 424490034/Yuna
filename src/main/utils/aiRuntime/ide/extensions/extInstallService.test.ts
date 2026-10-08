@@ -14,10 +14,13 @@ import {
 	createDefaultExtInstallDeps,
 	installFromMarket,
 	installFromVsix,
+	EXT_FOOTPRINT_MAX_BYTES,
 	listExtensionFiles,
 	listInstalledExtensions,
+	measureExtensionFootprint,
 	markExtensionCrashed,
 	readExtensionFile,
+	readExtensionFileRaw,
 	readExtensionManifestIdentity,
 	restartExtension,
 	setExtensionEnabled,
@@ -544,6 +547,58 @@ describe('listExtensionFiles', () => {
 	});
 });
 
+describe('measureExtensionFootprint', () => {
+	let workDir = '';
+	let vsixPath = '';
+
+	beforeEach(async () => {
+		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ext-footprint-'));
+		vsixPath = path.join(workDir, 'demo.demo-ext.vsix');
+		await fsp.writeFile(vsixPath, await buildVsix(validVsixFiles()));
+	});
+
+	afterEach(async () => {
+		await fsp.rm(workDir, { recursive: true, force: true });
+	});
+
+	it('统计文件数与总字节（普通扩展不触发上限）', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const footprint = await measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir });
+		expect(footprint.files).toBe(2);
+		expect(footprint.bytes).toBeGreaterThan(0);
+		expect(footprint.overLimit).toBe(false);
+	});
+
+	it('总字节超过 50MB 上限时短路返回 overLimit', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const entry = registryEntryOf(await readRegistry(registryFileUnder(workDir)), 'demo.demo-ext');
+		expect(entry).not.toBeNull();
+		// info 造一个超过上限的文件（真实场景即 321MB 的巨型扩展，会让主进程 OOM）
+		await fsp.writeFile(path.join(entry!.installPath, 'huge.bin'), Buffer.alloc(EXT_FOOTPRINT_MAX_BYTES + 1));
+		const footprint = await measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir });
+		expect(footprint.overLimit).toBe(true);
+	});
+
+	it('未安装的 id 拒绝', async () => {
+		await expect(measureExtensionFootprint('demo.not-installed', { userDataDir: workDir })).rejects.toThrow(/扩展未安装/);
+	});
+
+	it('注册表 installPath 越界时拒绝（防越界统计）', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const filePath = registryFileUnder(workDir);
+		const entry = registryEntryOf(await readRegistry(filePath), 'demo.demo-ext');
+		await fsp.writeFile(
+			filePath,
+			JSON.stringify({
+				version: 1,
+				extensions: { 'demo.demo-ext': { ...entry, installPath: path.dirname(workDir) } },
+			}),
+			'utf-8'
+		);
+		await expect(measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir })).rejects.toThrow(/越界/);
+	});
+});
+
 describe('readExtensionFile', () => {
 	let workDir = '';
 	let vsixPath = '';
@@ -591,6 +646,58 @@ describe('readExtensionFile', () => {
 		).rejects.toThrow(/越界/);
 		await expect(
 			readExtensionFile('demo.demo-ext', path.resolve(workDir, 'secret.txt'), { userDataDir: workDir })
+		).rejects.toThrow(/越界/);
+	});
+});
+
+describe('readExtensionFileRaw（宿主按需 fetch 的原始字节）', () => {
+	let workDir = '';
+	let vsixPath = '';
+
+	beforeEach(async () => {
+		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ext-read-raw-'));
+		vsixPath = path.join(workDir, 'demo.demo-ext.vsix');
+		await fsp.writeFile(vsixPath, await buildVsix(validVsixFiles()));
+	});
+
+	afterEach(async () => {
+		await fsp.rm(workDir, { recursive: true, force: true });
+	});
+
+	it('脚本按 JS MIME 返回原文（宿主据此按模块加载）', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const file = await readExtensionFileRaw('demo.demo-ext', 'out/extension.js', { userDataDir: workDir });
+		expect(file.mimeType).toBe('text/javascript');
+		expect(file.buffer.toString('utf-8')).toBe('exports.activate = () => {};');
+	});
+
+	it('清单按 JSON MIME 返回', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const file = await readExtensionFileRaw('demo.demo-ext', 'package.json', { userDataDir: workDir });
+		expect(file.mimeType).toBe('application/json');
+		expect(file.buffer.toString('utf-8')).toContain('demo-ext');
+	});
+
+	it('二进制文件原样返回字节（不做 base64 包装）', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(validVsixFiles({ 'extension/out/icon.bin': '\u0000\u0001binary' }))
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const file = await readExtensionFileRaw('demo.demo-ext', 'out/icon.bin', { userDataDir: workDir });
+		expect([...file.buffer]).toEqual([0, 1, ...Buffer.from('binary', 'utf-8')]);
+	});
+
+	it('未安装的 id 拒绝', async () => {
+		await expect(
+			readExtensionFileRaw('demo.not-installed', 'package.json', { userDataDir: workDir })
+		).rejects.toThrow(/扩展未安装/);
+	});
+
+	it('越界相对路径被拒绝（不得读取扩展目录之外）', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		await expect(
+			readExtensionFileRaw('demo.demo-ext', '../../../../etc/passwd', { userDataDir: workDir })
 		).rejects.toThrow(/越界/);
 	});
 });
