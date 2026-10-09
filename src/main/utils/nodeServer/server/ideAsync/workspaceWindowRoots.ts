@@ -1,13 +1,14 @@
 /**
  * workspaceWindowRoots — 窗口工作区根注册表（窗口级工作区隔离语义）。
  *
- * VS Code 式窗口单工作区模型：每个窗口可挂载自己的项目根；
- * 已注册窗口的工作区 RPC 按自身根/身份解析，未注册窗口回落全局快照（存量语义零迁移）。
+ * VS Code 式窗口单工作区模型：每个窗口（host/agent/editor）创建时即挂载自身项目根，
+ * 工作区 RPC 一律按调用窗口解析；有窗口身份但未登记按显式空工作区处理，不回落全局快照。
+ * 全局快照仅作「无窗口身份」的 legacy 兜底（非窗口调用与迁移期）。
  *
  * 注册语义：
- * - registerWindowRoot(winId, null) —— 窗口已注册但无项目（blank 窗口/关闭工作区），不回落全局
+ * - registerWindowRoot(winId, null) —— 窗口已登记但无项目（blank 窗口/关闭工作区）
  * - registerWindowRoot(winId, root, configPath?) —— 挂载目录或 .yuna-workspace 文件
- * - 未注册（无条目）—— 回落全局快照（host/复用窗口存量行为）
+ * - 无窗口身份（winId 缺省）—— 回落全局快照（legacy 路径）
  */
 
 import path from 'node:path';
@@ -32,7 +33,7 @@ export type WindowRootEntry = {
 /** 窗口根注册表（yunaWinId → 条目；进程内存态，随窗口生命周期注册/注销） */
 const windowRootsByYunaWinId = new Map<string, WindowRootEntry>();
 
-/** 注册窗口工作区根（窗口创建/挂载/关闭工作区时调用） */
+/** 注册窗口工作区根（窗口创建/挂载/关闭工作区时调用；仅内存态，不触碰全局快照） */
 export function registerWindowRoot(
   yunaWinId: string,
   root: string | null,
@@ -44,7 +45,7 @@ export function registerWindowRoot(
   });
 }
 
-/** 注销窗口工作区根（窗口销毁时调用；注销后回落全局快照） */
+/** 注销窗口工作区根（窗口销毁时调用；注销后该窗口按无根窗口处理） */
 export function unregisterWindowRoot(yunaWinId: string): void {
   windowRootsByYunaWinId.delete(yunaWinId);
 }
@@ -54,38 +55,16 @@ export function readWindowRootEntry(yunaWinId: string): WindowRootEntry | undefi
   return windowRootsByYunaWinId.get(yunaWinId);
 }
 
-/** 窗口 surface 解析器（窗口工厂模块加载时注入，规避 workspaceWindowRoots ↔ yunaAppWindow 循环依赖） */
-let windowSurfaceResolver: ((winId: string) => string | null) | null = null;
-
-/** 注册窗口 surface 解析器（仅窗口工厂调用；传 null 清除） */
-export function setWindowSurfaceResolver(
-  resolver: ((winId: string) => string | null) | null,
-): void {
-  windowSurfaceResolver = resolver;
-}
-
 /**
- * 判定「editor surface 且未登记窗口根」的存量脏窗口：
- * 该类窗口回落全局快照会让自身工作区/会话列表跟随 agent 窗口的全局工作区漂移
- * （历史 editor 布局窗口存在未登记即使用的路径），故按显式空根处理。
- * 注册表有条目（含显式 null）不在此列。
- */
-function isUnregisteredEditorSurface(winId?: string): boolean {
-  if (!winId || windowRootsByYunaWinId.has(winId)) {
-    return false;
-  }
-  return windowSurfaceResolver?.(winId) === 'editor';
-}
-
-/**
- * 读取调用方窗口条目（含存量脏窗口兜底）：
- * editor surface 未登记根时返回显式空条目，使调用方按空工作区组装而不回落全局快照。
+ * 读取调用方窗口条目：
+ * 有窗口身份但未登记按显式空条目返回（空工作区，不回落全局快照）；
+ * 仅无窗口身份（winId 缺省）返回 undefined，由调用方走全局快照 legacy 路径。
  */
 export function readWindowRootEntryForCaller(yunaWinId?: string): WindowRootEntry | undefined {
-  if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
-    return windowRootsByYunaWinId.get(yunaWinId);
+  if (!yunaWinId) {
+    return undefined;
   }
-  return isUnregisteredEditorSurface(yunaWinId) ? { root: null, configPath: null } : undefined;
+  return windowRootsByYunaWinId.get(yunaWinId) ?? { root: null, configPath: null };
 }
 
 /** 读取窗口已注册根；未注册返回 undefined */
@@ -95,37 +74,31 @@ export function readWindowRoot(yunaWinId: string): string | null | undefined {
 
 /**
  * 读取给定窗口生效的工作区根：
- * 已注册窗口用自身根（含显式空）；未注册窗口回落全局快照（存量行为）
+ * 已登记窗口用自身根（含显式空）；有窗口身份但未登记按空工作区处理；
+ * 仅无窗口身份（winId 缺省）回落全局快照（legacy 兜底）。
  */
 export function readIdeRootForWindow(yunaWinId?: string): string | null {
-  if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
-    return windowRootsByYunaWinId.get(yunaWinId)?.root ?? null;
+  if (!yunaWinId) {
+    return readWorkspaceSnapshotV2().root;
   }
-  // info 存量脏窗口：editor surface 未登记根按显式空根（不回落全局，防会话列表跟随 agent 工作区漂移）
-  if (isUnregisteredEditorSurface(yunaWinId)) {
-    return null;
-  }
-  return readWorkspaceSnapshotV2().root;
+  return windowRootsByYunaWinId.get(yunaWinId)?.root ?? null;
 }
 
 /**
  * 读取给定窗口生效的身份键：
- * 已注册窗口按自身根/configPath 派生；未注册窗口回落全局快照身份
+ * 已登记窗口按自身根/configPath 派生；有窗口身份但未登记返回空；
+ * 仅无窗口身份（winId 缺省）回落全局快照身份（legacy 兜底）。
  */
 export function readIdeIdentityForWindow(yunaWinId?: string): string | null {
-  if (yunaWinId && windowRootsByYunaWinId.has(yunaWinId)) {
-    const entry = windowRootsByYunaWinId.get(yunaWinId);
-    return entry ? windowIdentityOf(entry) : null;
+  if (!yunaWinId) {
+    const snapshot = readWorkspaceSnapshotV2();
+    if (!snapshot.root) {
+      return null;
+    }
+    return snapshot.identity ?? folderIdentityOf(snapshot.root);
   }
-  // info 存量脏窗口：editor surface 未登记根按显式空身份（不回落全局）
-  if (isUnregisteredEditorSurface(yunaWinId)) {
-    return null;
-  }
-  const snapshot = readWorkspaceSnapshotV2();
-  if (!snapshot.root) {
-    return null;
-  }
-  return snapshot.identity ?? folderIdentityOf(snapshot.root);
+  const entry = windowRootsByYunaWinId.get(yunaWinId);
+  return entry ? windowIdentityOf(entry) : null;
 }
 
 /**

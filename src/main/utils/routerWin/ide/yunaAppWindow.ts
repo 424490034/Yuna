@@ -13,9 +13,16 @@ import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
   registerWindowRoot,
-  setWindowSurfaceResolver,
+  readWindowRootEntry,
   unregisterWindowRoot,
 } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
+import {
+  folderIdentityOf,
+  isUntitledConfigPath,
+  readWorkspaceSnapshotV2,
+  workspaceFileIdentityOf,
+  writeWorkspaceSnapshotV2,
+} from '../../nodeServer/server/ideAsync/workspaceSnapshot';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
@@ -205,8 +212,10 @@ const reapOrphanTerminalSessions = (): void => {
 /** 窗口关闭时清理注册表与 host 索引 */
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
-  // info 注销窗口工作区根：窗口销毁后其挂载语义随之失效（注册表回落全局快照）
+  // info 注销窗口工作区根与 watcher 业主身份：窗口销毁后其挂载语义随之失效
+  // info （注册表按无根窗口处理；该根无其他业主时关闭文件监听）
   unregisterWindowRoot(entry.yunaWinId);
+  releaseWindowWatchers(entry.yunaWinId);
   const childKey = resolveChildKey(entry.kind, entry.surface);
   const children = childIdsByHost.get(entry.hostYunaWinId);
   if (children?.get(childKey) === entry.yunaWinId) {
@@ -216,6 +225,35 @@ const cleanupEntry = (entry: YunaWindowEntry): void => {
     }
   }
   reapOrphanTerminalSessions();
+};
+
+/**
+ * 释放窗口的工作区文件监听业主身份（窗口关闭时调用）：
+ * 动态 import 规避 yunaAppWindow ↔ workspaceFsWatcher 的静态循环依赖。
+ */
+const releaseWindowWatchers = (yunaWinId: string): void => {
+  void import('../../nodeServer/server/ideAsync/workspaceFsWatcher')
+    .then((m) => m.releaseWorkspaceWatchers(yunaWinId))
+    .catch(() => undefined);
+};
+
+/**
+ * 宿主窗口关闭持久化：把本窗口工作区写回全局快照的「上次工作区」，
+ * 作为下次启动新宿主窗口的恢复种子（运行期读取一律按窗口条目，不参与隔离判定）。
+ */
+const persistHostWorkspaceSeed = (yunaWinId: string): void => {
+  const entry = readWindowRootEntry(yunaWinId);
+  if (!entry?.root) {
+    return;
+  }
+  const snapshot = readWorkspaceSnapshotV2();
+  snapshot.root = entry.root;
+  snapshot.identity = entry.configPath
+    ? workspaceFileIdentityOf(entry.configPath)
+    : folderIdentityOf(entry.root);
+  snapshot.untitledConfigPath =
+    entry.configPath && isUntitledConfigPath(entry.configPath) ? entry.configPath : null;
+  writeWorkspaceSnapshotV2(snapshot);
 };
 
 /** 注册宿主 ide 窗口（宿主自身身份，供 nodeServer 按窗口定位） */
@@ -228,7 +266,16 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     surface: null,
     hostYunaWinId: yunaWinId,
   });
+  // info 宿主窗口同样登记窗口根（种子=全局「上次工作区」，含 untitled 载体以保身份一致）：
+  // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
+  // info 避免其他窗口切换工作区带动本窗口编辑器页面的提交画布
+  const hostSeed = readWorkspaceSnapshotV2();
+  registerWindowRoot(yunaWinId, hostSeed.root, hostSeed.untitledConfigPath);
   win.once('closed', () => {
+    // info 关闭时把本窗口工作区写回全局「上次工作区」，作为下次启动的恢复种子
+    persistHostWorkspaceSeed(yunaWinId);
+    unregisterWindowRoot(yunaWinId);
+    releaseWindowWatchers(yunaWinId);
     entriesByYunaId.delete(yunaWinId);
     childIdsByHost.delete(yunaWinId);
     reapOrphanTerminalSessions();
@@ -279,14 +326,22 @@ const createYunaWindow = (opts: {
   };
   entriesByYunaId.set(yunaWinId, entry);
   win.once('closed', () => cleanupEntry(entry));
-  // info editor 布局窗口一律登记窗口根（含未携带种子的空态）：工作区/会话 RPC 按窗口解析，
-  // info 不回落全局快照——否则 editor 的对话列表会跟随 agent 窗口的全局工作区漂移（点列表串会话）
-  // info agent 布局窗口不注册（回落全局快照，新建窗口/复用窗口跟随全局项目的存量语义不变）
-  // info seed 携带 projectPath 时创建即注册真根：打开目标决策立即感知持有关系，
-  // 渲染层完成 workspace:openPath 前（生产冷启动数秒）重复点击命中聚焦而非重复建窗
-  if (opts.kind === 'layout' && opts.surface === 'editor') {
+  // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，
+  // info 否则本窗口的提交画布/会话列表会跟随其他窗口切换全局工作区而漂移（画布串味根因）
+  if (opts.kind === 'layout') {
     const seedProjectPath = opts.extraParams?.projectPath?.trim();
-    registerWindowRoot(yunaWinId, seedProjectPath ? path.resolve(seedProjectPath) : null);
+    if (seedProjectPath) {
+      // info 携带 projectPath：创建即注册真根，打开目标决策立即感知持有关系，
+      // info 渲染层完成 workspace:openPath 前（生产冷启动数秒）重复点击命中聚焦而非重复建窗
+      registerWindowRoot(yunaWinId, path.resolve(seedProjectPath));
+    } else if (opts.surface === 'editor') {
+      // info editor 布局窗口：无种子保持空态（欢迎页，不继承任何窗口的工作区，由本窗口自行挂载）
+      registerWindowRoot(yunaWinId, null);
+    } else {
+      // info 其余布局窗口（agent 等）：以全局「上次工作区」为种子（含 untitled 载体），保持既有初始显示
+      const seed = readWorkspaceSnapshotV2();
+      registerWindowRoot(yunaWinId, seed.root, seed.untitledConfigPath);
+    }
   }
   // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 同款）：
   // 拦截本窗口 embedder 层新窗口请求：Google 登录 URL 强拦截外开；
@@ -520,10 +575,6 @@ export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
 export const getYunaWindowSurfaceById = (yunaWinId: string): YunaWindowSurface | null =>
   entriesByYunaId.get(yunaWinId)?.surface ?? null;
 
-// info 注入 surface 解析器（惰性引用，定义后注册）：工作区根注册表据此识别
-// info 「editor surface 但未登记窗口根」的存量脏窗口，按显式空根处理不回落全局快照
-setWindowSurfaceResolver((winId) => getYunaWindowSurfaceById(winId));
-
 /** IDE 打开参数推送通道（Dock 拖放与跨窗口打开文件共用；渲染层 subscribeIdeOpenParams 消费） */
 export const YUNA_IDE_OPEN_PARAMS_CHANNEL = IpcMainKey.IdeWindowOpenParams;
 
@@ -557,12 +608,29 @@ export const resolveYunaWindowHostId = (yunaWinId: string): string | null => {
   return entry.hostYunaWinId;
 };
 
-/** 广播消息到全部存活的 async 窗口（插件变更等跨窗口刷新） */
-export const broadcastToYunaWindows = (channel: string, payload?: unknown): void => {
+/** 广播选项：winIds 提供时仅发给集合内的窗口（按窗口定向刷新，避免跨窗口多余刷新） */
+export type BroadcastToYunaWindowsOptions = {
+  winIds?: ReadonlySet<string>;
+};
+
+/**
+ * 广播消息到存活 async 窗口（插件变更等跨窗口刷新）
+ * @param opts.winIds 提供时仅发给集合内窗口（工作区文件变更按业主窗口定向）
+ */
+export const broadcastToYunaWindows = (
+  channel: string,
+  payload?: unknown,
+  opts?: BroadcastToYunaWindowsOptions,
+): void => {
+  const filter = opts?.winIds;
   for (const entry of entriesByYunaId.values()) {
-    if (!entry.win.isDestroyed()) {
-      entry.win.webContents.send(channel, payload);
+    if (entry.win.isDestroyed()) {
+      continue;
     }
+    if (filter && !filter.has(entry.yunaWinId)) {
+      continue;
+    }
+    entry.win.webContents.send(channel, payload);
   }
 };
 

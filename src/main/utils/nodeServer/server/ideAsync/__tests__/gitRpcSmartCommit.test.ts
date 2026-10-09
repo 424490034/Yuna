@@ -37,7 +37,7 @@ let smartKey = '';
 /** 构造 RPC 入参 */
 function makeProps(action: string, args: unknown[]): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-smart-commit' } },
+    requestBody: { body: { action, args } },
   } as unknown as Props;
 }
 

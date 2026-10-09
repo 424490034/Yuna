@@ -42,6 +42,8 @@ jest.mock('../../../../aiRuntime/ide/chat/diskSkillsCompatCore', () => ({
 }));
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: jest.fn(() => null),
+  // info watcher 事件防抖后经此广播；本测试不校验广播内容，no-op 以免真实 fs 事件导致套件随机失败
+  broadcastToYunaWindows: jest.fn(),
 }));
 jest.mock('../../../utils/getAppToolPath', () => ({
   getSoftwareInfo: jest.fn(() => null),
@@ -64,7 +66,7 @@ let refRootKey = '';
 /** 构造 RPC 入参 */
 function makeProps(action: string, args: unknown[]): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args } },
   } as unknown as Props;
 }
 

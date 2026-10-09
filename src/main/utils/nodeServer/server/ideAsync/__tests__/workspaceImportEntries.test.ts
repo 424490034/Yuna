@@ -66,7 +66,7 @@ let externalRoot = '';
 /** 构造 RPC 入参 */
 function makeProps(action: string, args: unknown[]): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: 'win-test' } },
+    requestBody: { body: { action, args } },
   } as unknown as Props;
 }
 

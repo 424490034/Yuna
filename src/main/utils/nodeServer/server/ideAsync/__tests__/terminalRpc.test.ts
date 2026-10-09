@@ -34,6 +34,7 @@ import {
 } from '../../../../aiRuntime/ide/terminal/terminalSessionService';
 import { getYunaWindowById } from '../../../../routerWin/ide/yunaAppWindow';
 import { workspaceStore } from '../workspaceSnapshot';
+import { registerWindowRoot, unregisterWindowRoot } from '../workspaceWindowRoots';
 import { StoreStorageKey } from '../../../../../consts';
 
 /** 认证提示写入 mock（按具体函数类型收窄，规避宽泛 Mock 类型） */
@@ -184,9 +185,12 @@ describe('terminalRpc sessionCreate cwd 解析', () => {
       refsByProject: {},
       untitledConfigPath: null,
     });
+    // info 窗口级工作区：登记调用窗口根（cwd 解析按窗口根，未登记按空工作区处理）
+    registerWindowRoot('win-1', MAIN_ROOT);
   });
 
   afterEach(() => {
+    unregisterWindowRoot('win-1');
     workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
   });
 

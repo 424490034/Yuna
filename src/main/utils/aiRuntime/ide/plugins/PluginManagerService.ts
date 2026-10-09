@@ -176,16 +176,21 @@ export function isUserPluginsRootCustomized(): boolean {
   return readSnapshot().userPluginsRoot !== '';
 }
 
-/** 读取项目插件根（工作区 .yuna/plugins；无工作区返回 null） */
-export async function getProjectPluginsRoot(): Promise<string | null> {
+/**
+ * 读取项目插件根（工作区 .yuna/plugins；无工作区返回 null）
+ * @param yunaWinId 调用窗口 id：提供时按该窗口的工作区解析（多窗口各自项目插件互不影响）；
+ *                  缺省回落全局「上次工作区」（Provider/后台任务等无窗口上下文的调用）
+ */
+export async function getProjectPluginsRoot(yunaWinId?: string): Promise<string | null> {
   // info 动态 import 规避循环依赖（workspaceRpc → ideChatService ↔ plugin 域无环，此处动态取工作区）
   try {
-    const { readIdeWorkspaceRoot } = (await import(
+    const { readIdeWorkspaceRoot, readIdeRootForWindow } = (await import(
       '../../../nodeServer/server/ideAsync/workspaceRpc'
     )) as {
       readIdeWorkspaceRoot: () => string | null;
+      readIdeRootForWindow: (winId?: string) => string | null;
     };
-    const root = readIdeWorkspaceRoot();
+    const root = yunaWinId ? readIdeRootForWindow(yunaWinId) : readIdeWorkspaceRoot();
     return root ? path.join(root, '.yuna', 'plugins') : null;
   } catch {
     return null;
@@ -294,12 +299,13 @@ async function scanPluginsRoot(rootAbs: string, scope: 'user' | 'project'): Prom
  * 扫描全部已安装插件（磁盘事实 + 存储启停偏好合并）
  * 磁盘新发现的插件默认启用；存储中已卸载（目录已删）记录自然消失
  */
-export async function scanInstalledPlugins(): Promise<InstalledPluginRecord[]> {
+export async function scanInstalledPlugins(yunaWinId?: string): Promise<InstalledPluginRecord[]> {
   const snapshot = readSnapshot();
   const roots: Array<{ root: string; scope: 'user' | 'project' }> = [
     { root: getUserPluginsRoot(), scope: 'user' },
   ];
-  const projectRoot = await getProjectPluginsRoot();
+  // info 项目插件根按调用窗口解析（多窗口各自工作区的项目插件互不串）
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
   if (projectRoot) {
     roots.push({ root: projectRoot, scope: 'project' });
   }
@@ -357,7 +363,7 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
 }
 
 /** 构建市场视图列表（installs 关联真实安装记录；旧快照惰性迁移） */
-export async function listMarketplaces(): Promise<MarketplaceViewWithPlugins[]> {
+export async function listMarketplaces(yunaWinId?: string): Promise<MarketplaceViewWithPlugins[]> {
   // info 一期旧快照（本地目录市场）首次访问时迁移到 known-marketplaces 存储
   const snapshot = readSnapshot();
   if (snapshot.marketplaces.length > 0) {
@@ -367,7 +373,7 @@ export async function listMarketplaces(): Promise<MarketplaceViewWithPlugins[]> 
       writeSnapshot(snapshot);
     }
   }
-  const installed = await scanInstalledPlugins();
+  const installed = await scanInstalledPlugins(yunaWinId);
   const entries = Object.values(loadKnownMarketplaces()).sort((a, b) => a.name.localeCompare(b.name));
   const views: MarketplaceViewWithPlugins[] = [];
   for (const entry of entries) {
@@ -396,13 +402,15 @@ export async function buildPluginRuntimeState(workspaceRoot?: string | null): Pr
 export async function installPluginFromDirectory(
   sourceDir: string,
   scope: 'user' | 'project' = 'user',
+  yunaWinId?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const summary = readPluginSummaryFromDir(sourceDir);
   if (!summary) {
     return { ok: false, error: 'manifest-not-found' };
   }
-  // info 解析目标根：project 域取工作区插件根（可能为 null），user 域取用户插件根
-  const targetRoot = scope === 'project' ? await getProjectPluginsRoot() : getUserPluginsRoot();
+  // info 解析目标根：project 域取调用窗口的工作区插件根（可能为 null），user 域取用户插件根
+  const targetRoot =
+    scope === 'project' ? await getProjectPluginsRoot(yunaWinId) : getUserPluginsRoot();
   if (!targetRoot) {
     return { ok: false, error: 'project-scope-requires-workspace' };
   }
@@ -563,7 +571,7 @@ async function renameMarketplaceInstallMeta(fromName: string, toName: string): P
 }
 
 /** 面板状态组装（getState 数据源） */
-export async function getPluginPanelState(): Promise<{
+export async function getPluginPanelState(yunaWinId?: string): Promise<{
   userPluginsRoot: string;
   defaultUserPluginsRoot: string;
   userPluginsRootCustomized: boolean;
@@ -571,12 +579,15 @@ export async function getPluginPanelState(): Promise<{
   installed: InstalledPluginRecord[];
   marketplaces: MarketplaceViewWithPlugins[];
 }> {
-  const [installed, marketplaces] = await Promise.all([scanInstalledPlugins(), listMarketplaces()]);
+  const [installed, marketplaces] = await Promise.all([
+    scanInstalledPlugins(yunaWinId),
+    listMarketplaces(yunaWinId),
+  ]);
   return {
     userPluginsRoot: getUserPluginsRoot(),
     defaultUserPluginsRoot: getDefaultUserPluginsRoot(),
     userPluginsRootCustomized: isUserPluginsRootCustomized(),
-    projectPluginsRoot: await getProjectPluginsRoot(),
+    projectPluginsRoot: await getProjectPluginsRoot(yunaWinId),
     installed,
     marketplaces,
   };

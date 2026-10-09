@@ -10,11 +10,14 @@ import fs from 'node:fs/promises';
 
 // info mock 变量声明（jest.mock 工厂闭包延迟引用，jest 约定 mock 前缀）
 const mockReadIdeWorkspaceRoot = jest.fn();
+const mockReadIdeRootForWindow = jest.fn();
 const mockBroadcastPluginsChanged = jest.fn();
 
-// info mock 工作区根读取（getProjectPluginsRoot 内部动态 import 的数据源）
+// info mock 工作区根读取（getProjectPluginsRoot 内部动态 import 的数据源：
+// info 无窗口身份走全局根；带窗口身份走窗口级根）
 jest.mock('../../../../nodeServer/server/ideAsync/workspaceRpc', () => ({
   readIdeWorkspaceRoot: () => mockReadIdeWorkspaceRoot(),
+  readIdeRootForWindow: (winId: string) => mockReadIdeRootForWindow(winId),
 }));
 
 // info 隔离窗口广播模块（依赖 electron 运行时与全量 main.ts，单测置空）
@@ -66,6 +69,7 @@ async function createTempDir(prefix: string): Promise<string> {
 beforeEach(() => {
   // info 仅重置本文件 mock，避免 wipe 掉 electron-store 全局 mock 的实现
   mockReadIdeWorkspaceRoot.mockReset();
+  mockReadIdeRootForWindow.mockReset();
   mockBroadcastPluginsChanged.mockReset();
   clearIdePluginStore();
 });
@@ -125,6 +129,31 @@ describe('installPluginFromDirectory 安装域', () => {
 
     const r = await installPluginFromDirectory(sourceDir, 'project');
     expect(r).toEqual({ ok: false, error: 'project-scope-requires-workspace' });
+  });
+
+  it('project 域安装按调用窗口根解析（窗口根 ≠ 全局根）', async () => {
+    const globalRoot = await createTempDir('yuna-plugin-global-');
+    const winRoot = await createTempDir('yuna-plugin-win-');
+    const sourceDir = await createSourcePlugin('win-plug');
+    // info 全局根与窗口根不同源：安装必须落窗口根，证明按调用窗口解析
+    mockReadIdeWorkspaceRoot.mockReturnValue(globalRoot);
+    mockReadIdeRootForWindow.mockImplementation((winId: string) =>
+      winId === 'win-x' ? winRoot : null,
+    );
+
+    const r = await pluginRpcHandler(
+      makeProps({
+        action: 'plugins:install',
+        yunaWinId: 'win-x',
+        payload: { pluginName: sourceDir, scope: 'project' },
+      }),
+    );
+    expect(r.ok).toBe(true);
+    await expect(
+      fs.stat(path.join(winRoot, '.yuna', 'plugins', path.basename(sourceDir))),
+    ).resolves.toBeTruthy();
+    // info 全局根下未产生任何项目插件目录
+    await expect(fs.stat(path.join(globalRoot, '.yuna', 'plugins'))).rejects.toThrow();
   });
 
   it('user 域默认落入用户插件根（回归保护）', async () => {

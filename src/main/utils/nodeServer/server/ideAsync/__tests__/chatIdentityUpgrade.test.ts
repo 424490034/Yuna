@@ -109,17 +109,17 @@ function normKeyOf(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
-/** 构造 workspaceRpc 入参（winId 缺省为未注册窗口，回落全局快照） */
-function makeProps(action: string, args: unknown[], winId = 'win-test'): WorkspaceProps {
+/** 构造 workspaceRpc 入参（缺省不带窗口身份走 legacy 全局语义；窗口级用例显式传入已注册 winId） */
+function makeProps(action: string, args: unknown[], winId = ''): WorkspaceProps {
   return {
-    requestBody: { body: { action, args, yunaWinId: winId } },
+    requestBody: { body: { action, args, ...(winId ? { yunaWinId: winId } : {}) } },
   } as unknown as WorkspaceProps;
 }
 
 /** 构造 chatRpc 入参（与 workspaceRpc 请求信封同构，类型独立断言） */
-function makeChatProps(action: string, args: unknown[], winId = 'win-test'): ChatProps {
+function makeChatProps(action: string, args: unknown[], winId = ''): ChatProps {
   return {
-    requestBody: { body: { action, args, yunaWinId: winId } },
+    requestBody: { body: { action, args, ...(winId ? { yunaWinId: winId } : {}) } },
   } as unknown as ChatProps;
 }
 

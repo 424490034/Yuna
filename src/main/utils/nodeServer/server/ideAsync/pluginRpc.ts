@@ -50,6 +50,20 @@ function payloadField(payload: Record<string, unknown>, key: string): unknown {
   return payload ? payload[key] : undefined;
 }
 
+/**
+ * 按调用窗口解析工作区根（项目插件/运行态的窗口级数据源）：
+ * 无窗口身份返回 undefined（服务层回落全局「上次工作区」）。
+ */
+async function resolveWindowWorkspaceRoot(
+  yunaWinId: string,
+): Promise<string | null | undefined> {
+  if (!yunaWinId) {
+    return undefined;
+  }
+  const { readIdeRootForWindow } = await import('./workspaceWindowRoots');
+  return readIdeRootForWindow(yunaWinId);
+}
+
 /** 广播插件变更到全部存活 IDE 窗口（渲染层 subscribePluginsChanged 刷新） */
 const PLUGINS_CHANGED_CHANNEL = 'yuna-shell:pluginsChanged';
 
@@ -86,17 +100,19 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
   const payload = (body.payload ?? {}) as Record<string, unknown>;
+  // info 窗口身份：项目插件根/运行态按调用窗口解析（多窗口各自工作区的项目插件互不串）
+  const yunaWinId = typeof body.yunaWinId === 'string' ? body.yunaWinId : '';
 
   switch (action) {
     // info 面板状态（installed + marketplaces + 目录配置）
     case 'plugins:getState': {
-      const state = await getPluginPanelState();
+      const state = await getPluginPanelState(yunaWinId);
       return { ok: true, ...state };
     }
 
     // info 运行态（启用插件的技能/命令/MCP 贡献聚合）
     case 'plugins:getRuntimeState': {
-      const runtime = await buildPluginRuntimeState();
+      const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
       return { ok: true, ...runtime };
     }
 
@@ -132,7 +148,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       const count = await refreshMarketplaces();
       broadcastPluginsChanged();
       // info 刷新后重取面板态，error 视图反映最新清单读取结果（成功读取为 null）
-      const state = await getPluginPanelState();
+      const state = await getPluginPanelState(yunaWinId);
       const target = state.marketplaces.find((m) => m.name === name);
       if (!target) {
         return { ok: false, error: 'marketplace-not-found' };
@@ -162,7 +178,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       // info project 域需要工作区（服务层无工作区时报 project-scope-requires-workspace）
       if (scope === 'project') {
-        const projectRoot = await getProjectPluginsRoot();
+        const projectRoot = await getProjectPluginsRoot(yunaWinId);
         if (!projectRoot) {
           return { ok: false, error: 'project-scope-requires-workspace' };
         }
@@ -173,7 +189,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           marketplaceName,
           pluginName,
           scope,
-          workspaceRoot: null,
+          workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
         });
         if (!r.ok) {
           return { ok: false, error: r.error };
@@ -188,7 +204,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       } catch {
         return { ok: false, error: 'plugin-source-not-found' };
       }
-      const r = await installPluginFromDirectory(sourceDir, scope);
+      const r = await installPluginFromDirectory(sourceDir, scope, yunaWinId);
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
@@ -216,7 +232,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       // info 安全校验：仅允许卸载用户/项目插件根内的目录（project 域安装的插件也要能卸载）
       const userRoot = path.resolve(getUserPluginsRoot());
-      const projectRoot = await getProjectPluginsRoot();
+      const projectRoot = await getProjectPluginsRoot(yunaWinId);
       const resolved = path.resolve(installDir);
       const insideUserRoot = resolved.startsWith(userRoot);
       const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;

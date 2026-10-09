@@ -73,10 +73,10 @@ let base = '';
 let mainRoot = '';
 let refRoot = '';
 
-/** 构造 RPC 入参（winId 缺省为未注册窗口，回落全局快照） */
-function makeProps(action: string, args: unknown[], winId = 'win-test'): Props {
+/** 构造 RPC 入参（缺省不带窗口身份走 legacy 全局语义；窗口级用例显式传入已注册 winId） */
+function makeProps(action: string, args: unknown[], winId = ''): Props {
   return {
-    requestBody: { body: { action, args, yunaWinId: winId } },
+    requestBody: { body: { action, args, ...(winId ? { yunaWinId: winId } : {}) } },
   } as unknown as Props;
 }
 
