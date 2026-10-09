@@ -215,6 +215,13 @@ try {
   // 阶段 2：构建任务并行执行
   const parallelTasks = [{ name: 'Vite 构建', cmd: 'pnpm run build' }];
 
+  // 扩展宿主（Node 进程）bundle：由 VS Code 上游源码编译产出 extHostNodeMain.mjs，
+  // 与 Vite 产出的子进程入口同目录（dist-electron/ext-host-node）。
+  // 必须在阶段 1 清理 dist-electron 之后重新构建：否则宿主 bundle 会被清理掉，
+  // 生产包缺少它，Node 扩展宿主在生产环境无法启动。
+  // 与 Vite 并行安全：两者输出同目录下的不同文件（Vite 子进程入口已设 emptyOutDir=false）。
+  parallelTasks.push({ name: '构建扩展宿主', cmd: 'node scripts/ext-host-node/build.mjs' });
+
   // 完整打包模式才需要 OpenClaw、预装技能与 OMP Worker
   if (!isTestMode) {
     const openclawCmd = forceBundle

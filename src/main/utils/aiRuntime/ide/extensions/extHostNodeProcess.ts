@@ -53,11 +53,27 @@ function killHostChild(): void {
   }
 }
 
+/**
+ * info 归一打包态路径：asar 内已解包目录须指向 app.asar.unpacked。
+ *
+ * info 打包后 app.getAppPath() 为 `.../resources/app.asar`，而该目录已在 asarUnpack 中解包。
+ * info 子进程以 `import()`（ESM）加载宿主 bundle，Node 的 ESM 加载器不认 asar 虚拟路径，
+ * info 故须把路径指向 app.asar.unpacked 下的真实文件；开发态路径不含 app.asar，原样返回。
+ */
+function resolveUnpackedAppPath(target: string): string {
+  const marker = `${path.sep}app.asar${path.sep}`;
+  return target.includes(marker)
+    ? target.replace(marker, `${path.sep}app.asar.unpacked${path.sep}`)
+    : target;
+}
+
 /** info 拉起宿主子进程 */
 function spawnHostChild(): Electron.UtilityProcess {
   // info 定位基准用 app.getAppPath() 而非 __dirname：本模块会被打进 dist-electron/main/chunks/ 下的 chunk，
   // info chunk 内 __dirname 指向 chunks 目录，按相对上级解析会错位
-  const childPath = path.join(app.getAppPath(), 'dist-electron', 'ext-host-node', 'extHostNodeChild.js');
+  const childPath = resolveUnpackedAppPath(
+    path.join(app.getAppPath(), 'dist-electron', 'ext-host-node', 'extHostNodeChild.js'),
+  );
   console.log(`[ext-host-node] fork 入口 = ${childPath}，存在 = ${fs.existsSync(childPath)}`);
   // info stdio 继承主进程：子进程 stderr（加载/运行时错误）直接落到 dev 日志，便于排查
   const child = utilityProcess.fork(childPath, [], { stdio: 'inherit', env: buildChildEnv() });
