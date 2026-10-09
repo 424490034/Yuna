@@ -55,6 +55,8 @@
 | 版权 | Copyright (c) Microsoft Corporation. All rights reserved. |
 | 许可 | MIT License |
 | 修改 | 字节级原样搬运，未做内容修改（文件头保留原始许可声明） |
+| 许可清单 | cgmanifest.json（登记 posh-git；Copyright (c) 2010-2018 Keith Dahlby, Keith Hill, and contributors；MIT License） |
+| 裁剪 | 未随包分发 psreadline/ 二进制目录（本项目不启用终端无障碍模式，脚本内对应分支条件不成立） |
 
 ## 5. 其他开源依赖
 

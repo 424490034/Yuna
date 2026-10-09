@@ -10,12 +10,14 @@
 import { BrowserWindow, type WebContents } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import * as os from 'node:os';
+import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from '@lydell/node-pty';
 import { readdirSync } from 'node:fs';
 import { getBinaryEnv, getMiseShimsDir } from '../../../binary/binaryEnv';
+import { aiLogger } from '../../../logger';
 import { getShellIntegrationInjection } from './shellIntegrationInjection';
 import { appendTerminalAuthPromptTail, detectTerminalAuthPrompt, type TerminalSessionAuthPromptKind } from './terminalAuthPrompt';
 import {
@@ -328,18 +330,28 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 				originalArgs: opts.args ?? undefined,
 				nonce: opts.shellIntegration.nonce,
 				pwshUtf8Command: utf8Command,
+				// info zsh：用户原配置目录取会话环境（脚本据此在专用 ZDOTDIR 内回收用户自身配置）；
+				// info 来源为合并后的会话环境（含继承环境与调用方注入项），与上游「取完整 pty 环境」一致
+				envZdotdir: mergedEnv.ZDOTDIR,
 			},
 			{ enabled: true },
 		);
 		if (injection.type === 'injection') {
 			spawnArgs = injection.newArgs;
 			mergedEnv = { ...mergedEnv, ...injection.envMixin };
-			// info zsh：把激活脚本复制进 ZDOTDIR（上游 filesToCopy 1:1）
+			// info zsh：把激活脚本复制进 ZDOTDIR（上游 filesToCopy 1:1；先确保目录存在，上游同样建目录后复制）
 			for (const file of injection.filesToCopy ?? []) {
 				try {
+					mkdirSync(dirname(file.dest), { recursive: true });
 					copyFileSync(file.source, file.dest);
-				} catch {
-					// info 复制失败静默回落启发式（zdotdir 只读等场景）
+				} catch (err) {
+					// info 复制失败即撤销 ZDOTDIR 隔离：zsh 一旦设了 ZDOTDIR 便不再回落 $HOME，
+					// info 停留在空配置目录会让用户原有 zsh 配置整体失效（历史文件亦分叉），
+					// info 故宁可放弃富检测（前端回落启发式）也不破坏用户配置
+					delete mergedEnv.ZDOTDIR;
+					delete mergedEnv.USER_ZDOTDIR;
+					aiLogger.warn('[terminal] shell integration 脚本复制失败，已撤销 ZDOTDIR 隔离', file.source, file.dest, err);
+					break;
 				}
 			}
 		}

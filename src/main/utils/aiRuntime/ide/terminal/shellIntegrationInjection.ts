@@ -4,7 +4,7 @@
  * 本项目差异仅 pwsh UTF-8 初始化串并入参数模板的 {1} 槽位。
  */
 
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { app } from 'electron';
@@ -43,6 +43,14 @@ export type ShellIntegrationInjectionParams = {
 	pwshUtf8Command?: string;
 	/** 应用名（zsh ZDOTDIR 目录名用；测试可注入固定值） */
 	applicationName?: string;
+	/** 目标平台（缺省取 process.platform；注入后 POSIX 分支可在任意平台验证） */
+	platform?: NodeJS.Platform;
+	/** 会话环境中的 ZDOTDIR（zsh 的 USER_ZDOTDIR 取值来源，用户原配置目录） */
+	envZdotdir?: string;
+	/** 临时目录根（缺省取归一化后的 os.tmpdir()；测试可注入隔离目录） */
+	tmpDir?: string;
+	/** 跳过 sticky bit 设置（测试用：避免真实改写目录权限） */
+	skipStickyBit?: boolean;
 };
 
 /** 注入构建的环境开关（上游 ITerminalProcessOptions.shellIntegration） */
@@ -52,8 +60,8 @@ export type ShellIntegrationBuildOptions = {
 };
 
 /** shell 判定用可执行名（Windows 取 basename 小写） */
-function shellBasename(executable: string): string {
-	return process.platform === 'win32' ? basename(executable).toLowerCase() : basename(executable);
+function shellBasename(executable: string, platform: NodeJS.Platform): string {
+	return platform === 'win32' ? basename(executable).toLowerCase() : basename(executable);
 }
 
 /** pwsh 系登录参数（上游 pwshLoginArgs） */
@@ -125,6 +133,7 @@ export function getShellIntegrationInjection(
 	options: ShellIntegrationBuildOptions,
 ): ShellIntegrationInjection {
 	const { executable, originalArgs } = params;
+	const platform = params.platform ?? process.platform;
 	// info 全局开关关闭（上游 ShellIntegrationInjectionFailureReason.InjectionSettingDisabled）
 	if (!options.enabled) {
 		return { type: 'failure', reason: 'InjectionSettingDisabled' };
@@ -134,12 +143,16 @@ export function getShellIntegrationInjection(
 		return { type: 'failure', reason: 'NoExecutable' };
 	}
 
-	const shell = shellBasename(executable);
+	const shell = shellBasename(executable, platform);
 	const scriptRoot = resolveShellIntegrationScriptRoot();
 	const type = 'injection' as const;
 	let newArgs: string[] | undefined;
 	const envMixin: Record<string, string> = {
 		VSCODE_INJECTION: '1',
+		// info 各 shell 激活脚本的环境前置：fish 脚本以「TERM_PROGRAM 等于 vscode」为门控，不匹配即 exit；
+		// info pwsh/bash/zsh 的自动激活段亦以该变量为前提。上游在终端环境构建阶段对所有会话统一设置该变量，
+		// info 本项目 IDE 终端会话环境未设置，故在注入成功时补齐（非注入会话不受影响）
+		TERM_PROGRAM: 'vscode',
 	};
 	// info nonce 可选（上游 options.shellIntegration.nonce）
 	if (params.nonce) {
@@ -147,7 +160,7 @@ export function getShellIntegrationInjection(
 	}
 
 	// Windows
-	if (process.platform === 'win32') {
+	if (platform === 'win32') {
 		if (shell === 'pwsh.exe' || shell === 'powershell.exe') {
 			// info 本项目差异：本会话带 UTF-8 初始化串（-NoProfile -Command …），
 			// 上游模板为默认参数表；此处把 UTF-8 串并入 {1} 位置，等价 `catch {}{1}` 槽位。
@@ -161,8 +174,9 @@ export function getShellIntegrationInjection(
 				return { type: 'failure', reason: 'UnsupportedArgs' };
 			}
 			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '')
-				.replace('{0}', scriptRoot)
-				.replace('{1}', utf8 ? `; ${utf8}` : '');
+				.replace('{0}', () => scriptRoot)
+				// info 用函数型替换：脚本根路径若含 $& 等替换模式，字符串型 replace 会被静默改写
+				.replace('{1}', () => (utf8 ? `; ${utf8}` : ''));
 			// info 本项目基线保留（决策 A）：默认 pwsh 会话注入前带 -NoLogo -NoProfile -ExecutionPolicy Bypass，
 			// 上游模板会整体替换参数丢掉基线；仅当携带 UTF-8 初始化串（基线场景）时回补头部基线参数，
 			// 用户显式传参的会话沿用上游替换语义不动。
@@ -182,17 +196,20 @@ export function getShellIntegrationInjection(
 			if (!originalArgs || originalArgs.length === 0) {
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Bash) ?? [])];
 			} else if (areZshBashFishLoginArgs(originalArgs)) {
+				// info 登录会话标记：脚本据此按 -l 语义加载 /etc/profile 与用户 profile
 				envMixin.VSCODE_SHELL_LOGIN = '1';
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Bash) ?? [])];
 			}
 			if (!newArgs) {
 				return { type: 'failure', reason: 'UnsupportedArgs' };
 			}
-			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', () => scriptRoot);
 			envMixin.VSCODE_STABLE = '0';
 			return { type, newArgs, envMixin };
 		}
 		case 'fish': {
+			// info fish 会把 $fish_user_paths 始终前置到 PATH；本项目无环境变量集合数据源，
+			// 故不生成 VSCODE_PATH_PREFIX（脚本侧该段以未设置为条件，空值即空操作）
 			if (!originalArgs || originalArgs.length === 0) {
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Fish) ?? [])];
 			} else if (areZshBashFishLoginArgs(originalArgs)) {
@@ -201,7 +218,7 @@ export function getShellIntegrationInjection(
 			if (!newArgs) {
 				return { type: 'failure', reason: 'UnsupportedArgs' };
 			}
-			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', () => scriptRoot);
 			return { type, newArgs, envMixin };
 		}
 		case 'pwsh': {
@@ -215,8 +232,9 @@ export function getShellIntegrationInjection(
 				return { type: 'failure', reason: 'UnsupportedArgs' };
 			}
 			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '')
-				.replace('{0}', scriptRoot)
-				.replace('{1}', utf8 ? `; ${utf8}` : '');
+				.replace('{0}', () => scriptRoot)
+				// info 用函数型替换：脚本根路径若含 $& 等替换模式，字符串型 replace 会被静默改写
+				.replace('{1}', () => (utf8 ? `; ${utf8}` : ''));
 			envMixin.VSCODE_STABLE = '0';
 			return { type, newArgs, envMixin };
 		}
@@ -224,12 +242,13 @@ export function getShellIntegrationInjection(
 			if (!originalArgs || originalArgs.length === 0) {
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Zsh) ?? [])];
 			} else if (areZshBashFishLoginArgs(originalArgs)) {
+				// info 登录会话使用 -il；PATH 前缀修复依赖环境变量集合数据源，本项目不涉及
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.ZshLogin) ?? [])];
 			}
 			if (!newArgs) {
 				return { type: 'failure', reason: 'UnsupportedArgs' };
 			}
-			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', () => scriptRoot);
 
 			// info 把 .zshrc 等移入专用 ZDOTDIR 激活脚本（上游同款流程）
 			let username = 'unknown';
@@ -238,24 +257,32 @@ export function getShellIntegrationInjection(
 			} catch {
 				/* 取不到用户名回落 unknown */
 			}
-			const zdotdir = join(tmpdir(), `${username}-${params.applicationName ?? 'yuna'}-zsh`);
+			// info 临时目录根先归一化（macOS 的 /tmp 为符号链接，未归一化时机不对会导致 zsh 读不到 ZDOTDIR）
+			const zdotdir = join(params.tmpDir ?? resolveRealTmpDir(), `${username}-${params.applicationName ?? 'yuna'}-zsh`);
 			// info sticky bit：防其他用户删改（上游 0o1700；ENOENT 时建目录后补；失败原因对上游分类）
-			try {
-				chmodSync(zdotdir, 0o1700);
-			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
-				if (!message.includes('ENOENT')) {
-					return { type: 'failure', reason: 'FailedToSetStickyBit' };
-				}
+			if (!params.skipStickyBit) {
 				try {
-					mkdirSync(zdotdir, { recursive: true });
 					chmodSync(zdotdir, 0o1700);
-				} catch {
-					return { type: 'failure', reason: 'FailedToCreateTmpDir' };
+				} catch (err) {
+					const message = err instanceof Error ? err.message : String(err);
+					if (!message.includes('ENOENT')) {
+						return { type: 'failure', reason: 'FailedToSetStickyBit' };
+					}
+					try {
+						mkdirSync(zdotdir, { recursive: true });
+					} catch {
+						return { type: 'failure', reason: 'FailedToCreateTmpDir' };
+					}
+					try {
+						chmodSync(zdotdir, 0o1700);
+					} catch {
+						return { type: 'failure', reason: 'FailedToSetStickyBit' };
+					}
 				}
 			}
 			envMixin.ZDOTDIR = zdotdir;
-			envMixin.USER_ZDOTDIR = process.env.ZDOTDIR ?? homedir() ?? '~';
+			// info 用户原 ZDOTDIR 来源：会话环境优先，其次用户主目录（脚本据此回收用户自身配置）
+			envMixin.USER_ZDOTDIR = params.envZdotdir ?? homedir() ?? '~';
 			const filesToCopy = [
 				{
 					source: join(scriptRoot, 'shellIntegration-rc.zsh'),
@@ -278,6 +305,15 @@ export function getShellIntegrationInjection(
 		}
 		default:
 			return { type: 'failure', reason: 'UnsupportedShell' };
+	}
+}
+
+/** 归一化临时目录（符号链接解析失败时回落原值） */
+function resolveRealTmpDir(): string {
+	try {
+		return realpathSync(tmpdir());
+	} catch {
+		return tmpdir();
 	}
 }
 
