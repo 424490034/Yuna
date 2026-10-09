@@ -26,6 +26,7 @@ import {
   readWindowRootEntryForCaller,
   readIdeRootForWindow,
   readIdeIdentityForWindow,
+  readInheritedWorkspaceSeed,
   findWindowRootByPath,
   findWindowRootContainingFile,
   resolveWorkspaceOpenTarget,
@@ -97,6 +98,25 @@ describe('窗口根注册表', () => {
     registerWindowRoot('win-a', 'D:/work/proj-a');
     unregisterWindowRoot('win-a');
     expect(readIdeRootForWindow('win-a')).toBeNull();
+  });
+
+  it('readInheritedWorkspaceSeed：组合工作区文件优先、其次目录根、无工作区返回 null', () => {
+    registerWindowRoot('win-dir', 'D:/work/proj-a');
+    registerWindowRoot('win-file', 'D:/work/ws-main', 'D:/saved/team.yuna-workspace');
+    registerWindowRoot('win-empty', null);
+    // info 目录挂载：以规范化目录根为种子
+    expect(readInheritedWorkspaceSeed('win-dir')).toEqual({
+      projectPath: path.resolve('D:/work/proj-a'),
+    });
+    // info 组合工作区文件挂载：文件路径优先（继承后可一并恢复参考项目）
+    expect(readInheritedWorkspaceSeed('win-file')).toEqual({
+      projectPath: 'D:/saved/team.yuna-workspace',
+    });
+    // info 空根 / 未登记 / 无窗口身份：无种子（调用方按空态处理）
+    expect(readInheritedWorkspaceSeed('win-empty')).toBeNull();
+    expect(readInheritedWorkspaceSeed('win-unknown')).toBeNull();
+    expect(readInheritedWorkspaceSeed('')).toBeNull();
+    expect(readInheritedWorkspaceSeed(undefined)).toBeNull();
   });
 });
 

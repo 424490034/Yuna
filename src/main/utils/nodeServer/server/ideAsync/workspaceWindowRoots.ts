@@ -73,6 +73,22 @@ export function readWindowRoot(yunaWinId: string): string | null | undefined {
 }
 
 /**
+ * 读取窗口工作区种子（供新窗口继承调用方当前工作区）：
+ * 组合工作区文件（configPath）优先——继承后能同时恢复主项目与参考项目；其次目录根；
+ * 无工作区（未登记 / 空根）返回 null，由调用方按空态处理。
+ */
+export function readInheritedWorkspaceSeed(
+  yunaWinId?: string,
+): { projectPath: string } | null {
+  if (!yunaWinId) {
+    return null;
+  }
+  const entry = windowRootsByYunaWinId.get(yunaWinId);
+  const projectPath = entry?.configPath ?? entry?.root ?? null;
+  return projectPath ? { projectPath } : null;
+}
+
+/**
  * 读取给定窗口生效的工作区根：
  * 已登记窗口用自身根（含显式空）；有窗口身份但未登记按空工作区处理；
  * 仅无窗口身份（winId 缺省）回落全局快照（legacy 兜底）。

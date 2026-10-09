@@ -13,9 +13,11 @@ import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
   registerWindowRoot,
+  readInheritedWorkspaceSeed,
   readWindowRootEntry,
   unregisterWindowRoot,
 } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
+import { WORKSPACE_FILE_EXT } from '../../nodeServer/server/ideAsync/workspaceFileCore';
 import {
   folderIdentityOf,
   isUntitledConfigPath,
@@ -330,8 +332,12 @@ const createYunaWindow = (opts: {
   // info 否则本窗口的提交画布/会话列表会跟随其他窗口切换全局工作区而漂移（画布串味根因）
   if (opts.kind === 'layout') {
     const seedProjectPath = opts.extraParams?.projectPath?.trim();
-    if (seedProjectPath) {
-      // info 携带 projectPath：创建即注册真根，打开目标决策立即感知持有关系，
+    if (seedProjectPath && seedProjectPath.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
+      // info 组合工作区文件种子：主项目根需渲染层解析文件内容后经 workspace:openPath 回填，
+      // info 创建即注册空根，避免把文件路径当目录根（会误判同路径聚焦与项目归属）
+      registerWindowRoot(yunaWinId, null);
+    } else if (seedProjectPath) {
+      // info 携带目录 projectPath：创建即注册真根，打开目标决策立即感知持有关系，
       // info 渲染层完成 workspace:openPath 前（生产冷启动数秒）重复点击命中聚焦而非重复建窗
       registerWindowRoot(yunaWinId, path.resolve(seedProjectPath));
     } else if (opts.surface === 'editor') {
@@ -495,25 +501,36 @@ export const createAsyncEditorWindow = (
   return 'created';
 };
 
-/** 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface，排除调用方自身） */
+/**
+ * 打开或聚焦布局 surface 窗口（对应 app:openOrFocusWindowSurface）
+ * @param surface 目标布局（agent/editor）
+ * @param hostYunaWinId 宿主窗口 id
+ * @param callerYunaWinId 调用方窗口 id：exclude-self 判定；editor 窗口以其当前工作区为继承种子
+ */
 export const openOrFocusAsyncSurfaceWindow = (
   surface: YunaWindowSurface,
   hostYunaWinId: string,
-  excludeYunaWinId?: string,
+  callerYunaWinId?: string,
 ): 'focused' | 'created' => {
   const childKey = `layout:${surface}`;
   const existing = findChildEntry(hostYunaWinId, childKey);
-  if (existing && existing.yunaWinId !== excludeYunaWinId) {
+  if (existing && existing.yunaWinId !== callerYunaWinId) {
     focusEntry(existing);
     return 'focused';
   }
+  // info editor 窗口继承调用方当前工作区作种子（组合工作区文件优先，可一并带出参考项目），
+  // info 开出来即同一项目而非空态欢迎页；agent 窗口种子由 createYunaWindow 内部按全局「上次工作区」处理
+  const extraParams =
+    surface === 'editor'
+      ? seedParams(readInheritedWorkspaceSeed(callerYunaWinId) ?? undefined)
+      : undefined;
   if (existing) {
     // info 命中的是调用方自身（exclude-self 语义）：跳过聚焦，新建同 surface 窗口
-    const created = createYunaWindow({ kind: 'layout', surface, hostYunaWinId });
+    const created = createYunaWindow({ kind: 'layout', surface, hostYunaWinId, extraParams });
     bindChildToHost(hostYunaWinId, childKey, created.yunaWinId);
     return 'created';
   }
-  return openOrFocusWindow({ kind: 'layout', surface, hostYunaWinId });
+  return openOrFocusWindow({ kind: 'layout', surface, hostYunaWinId, extraParams });
 };
 
 /** 查询同 host 同 surface 布局窗口是否存在（排除调用方自身） */

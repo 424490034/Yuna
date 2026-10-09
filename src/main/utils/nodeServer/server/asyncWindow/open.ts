@@ -126,6 +126,7 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
       }
       return {
         ok: true,
+        // info 第三参数为调用方窗口 id：既做 exclude-self 判定，也作为 editor 窗口的工作区继承种子来源
         action: factory.openOrFocusAsyncSurfaceWindow(surface, hostWinId, callerWinId),
       };
     }
