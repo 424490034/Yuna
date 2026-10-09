@@ -5,6 +5,7 @@
  * 视同已应用放行并清除 pending，不再阻塞；环境类错误仍显式失败。
  */
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 // info 隔离 fs 依赖：readFile 由用例逐条 stub，写盘走 mock
 jest.mock('node:fs/promises', () => ({
@@ -104,5 +105,24 @@ describe('agentSnapshotService 补丁应用过期放行', () => {
 
     expect(r.ok).toBe(false);
     expect(r.error).toBe('no-workspace-or-outside');
+  });
+
+  it('显式传入工作区根（窗口/线程级）：按该根解析，不读全局「上次工作区」', async () => {
+    // info 清空前序用例的调用计数：本次全程不得回落全局根
+    readRootMock.mockClear();
+    // info 全局根与传入根不同源：写盘必须落在传入根下，证明按调用方根解析
+    readRootMock.mockReturnValue('/global-ws');
+    stubDisk('l1\nl2');
+    await registerSnapshotBeforeWrite('t-scope', 'd.ts', 'D:/proj');
+
+    const chunk = buildUnifiedDiff('d.ts', 'l1\nl2', 'l1\nl2-changed');
+    stubDisk('l1\nl2');
+    const r = await applyChunkToWorkspace('t-scope', 'd.ts', chunk, 'D:/proj');
+
+    expect(r.ok).toBe(true);
+    expect(writeSyncMock).toHaveBeenCalledTimes(1);
+    expect(writeSyncMock.mock.calls[0][0]).toBe(path.resolve('D:/proj', 'd.ts'));
+    // info 全程未回落全局根
+    expect(readRootMock).not.toHaveBeenCalled();
   });
 });

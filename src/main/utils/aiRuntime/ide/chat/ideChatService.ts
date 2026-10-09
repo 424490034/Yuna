@@ -5162,7 +5162,7 @@ export async function buildIdeToolSet(
           }
           // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）；参考根写入不走审阅快照
           if (inMainRoot) {
-            const reg = await registerSnapshotBeforeWrite(threadId, normalized);
+            const reg = await registerSnapshotBeforeWrite(threadId, normalized, workspaceRoot);
             if (!reg.ok) {
               aiLogger.warn(
                 `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,
@@ -5359,7 +5359,7 @@ export async function buildIdeToolSet(
           }
           // info 编辑前快照登记（首写为准；失败不阻塞但记录告警）；参考根写入不走审阅快照
           if (inMainRoot) {
-            const reg = await registerSnapshotBeforeWrite(threadId, normalized);
+            const reg = await registerSnapshotBeforeWrite(threadId, normalized, workspaceRoot);
             if (!reg.ok) {
               aiLogger.warn(
                 `[ide-agent] 快照登记失败: ${normalized}, ${reg.error}`,

@@ -4096,7 +4096,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           failed: [{ path: '(unknown)', reason: 'relpath-not-found-in-diff' }],
         };
       }
-      const r = await applyChunkToWorkspace(tid, relPath, chunk);
+      // info 快照登记/兜底应用按线程工作区根解析（多窗口下不同线程可属不同工作区）
+      const snapshotRoot = resolveThreadWorkspaceRoot(readSnapshot(), tid, yunaWinId);
+      const r = await applyChunkToWorkspace(tid, relPath, chunk, snapshotRoot);
       if (r.ok) {
         // info 行数增量统计（单 hunk 成功路径；成功不写对话脚注）
         const { add, del } = countDiffLineDelta(chunk);
@@ -4153,6 +4155,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!tid || items.length === 0) {
         return { ok: false, error: 'invalid-apply-payload', applied: [], failed: [], succeededIds: [] };
       }
+      // info 快照登记/兜底应用按线程工作区根解析（多窗口下不同线程可属不同工作区）
+      const snapshotRoot = resolveThreadWorkspaceRoot(readSnapshot(), tid, yunaWinId);
       const applied: string[] = [];
       const failed: Array<{ path: string; reason: string }> = [];
       const succeededIds: string[] = [];
@@ -4168,7 +4172,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           });
           continue;
         }
-        const r = await applyChunkToWorkspace(tid, relPath, chunk);
+        const r = await applyChunkToWorkspace(tid, relPath, chunk, snapshotRoot);
         if (r.ok) {
           applied.push(relPath);
           if (typeof rec.id === 'string') {
@@ -4250,7 +4254,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         typeof payload.content === 'string' ? payload.content : null;
       // info diff 透传：逆补丁还原变更前基线，revert/accept 状态机才有正确基准
       const diff = typeof payload.diff === 'string' ? payload.diff : undefined;
-      return seedSnapshot(tid, relPath, content, diff);
+      // info 种子快照按线程工作区根解析（多窗口下不同线程可属不同工作区）
+      const snapshotRoot = resolveThreadWorkspaceRoot(readSnapshot(), tid, yunaWinId);
+      return seedSnapshot(tid, relPath, content, diff, snapshotRoot);
     }
     // info 从指定用户消息重发（截断后续消息后重新派发）
     case 'chat:editResend': {

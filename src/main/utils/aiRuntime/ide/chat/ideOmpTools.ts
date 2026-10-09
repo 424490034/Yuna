@@ -68,6 +68,7 @@ export interface IdeOmpToolOptions {
   registerSnapshot?: (
     threadId: string,
     relPath: string,
+    root?: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   /** omp worker 客户端（测试注入 mock，缺省走进程单例） */
   client?: OmpWorkerClient;
@@ -218,7 +219,7 @@ function buildIdeOmpTool(
       }
       // info 写前快照登记（首写为准；失败不阻塞写入，与 IDE 自建 write_file 管线一致）
       if (isMutating && options.threadId && relPath) {
-        await options.registerSnapshot?.(options.threadId, relPath);
+        await options.registerSnapshot?.(options.threadId, relPath, options.workspaceRoot);
       }
       // info 经 omp 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {

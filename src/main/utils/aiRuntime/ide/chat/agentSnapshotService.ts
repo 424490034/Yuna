@@ -103,15 +103,22 @@ function persistSession(threadId: string, session: SnapshotSession): void {
   writeStore(store);
 }
 
-/** 解析 relPath 为工作区内绝对路径（越界返回 null） */
-function resolveWorkspaceAbs(relPath: string): { root: string; absPath: string } | null {
-  const root = readIdeWorkspaceRoot();
-  if (!root) {
+/**
+ * 解析 relPath 为工作区内绝对路径（越界返回 null）
+ * @param relPath 工作区相对路径
+ * @param root 所属工作区根（缺省回落全局「上次工作区」；窗口/线程级调用应显式传入）
+ */
+function resolveWorkspaceAbs(
+  relPath: string,
+  root?: string,
+): { root: string; absPath: string } | null {
+  const effectiveRoot = root ?? readIdeWorkspaceRoot();
+  if (!effectiveRoot) {
     return null;
   }
   const normalized = relPath.replace(/\\/g, '/');
-  const abs = path.resolve(root, normalized);
-  const rootAbs = path.resolve(root);
+  const abs = path.resolve(effectiveRoot, normalized);
+  const rootAbs = path.resolve(effectiveRoot);
   if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
     return null;
   }
@@ -140,13 +147,15 @@ export interface SnapshotRegisterResult {
  * 写文件前登记快照（首写为准；登记时嗅探编码供回滚写回保留）
  * @param threadId 线程 id
  * @param relPath 工作区相对路径
+ * @param root 所属工作区根（缺省回落全局「上次工作区」）
  * @returns 登记结果（无工作区/越界失败）
  */
 export async function registerSnapshotBeforeWrite(
   threadId: string,
   relPath: string,
+  root?: string,
 ): Promise<SnapshotRegisterResult> {
-  const resolved = resolveWorkspaceAbs(relPath);
+  const resolved = resolveWorkspaceAbs(relPath, root);
   if (!resolved) {
     return { ok: false, error: 'no-workspace-or-outside' };
   }
@@ -373,7 +382,8 @@ export async function recordShellWorkspaceSnapshots(
     if ((previousContent ?? null) === (nextContent ?? null)) {
       continue;
     }
-    const resolved = resolveWorkspaceAbs(entry.wsRel);
+    // info 按本线程工作区根解析（root 为调用方传入的线程根，不读全局「上次工作区」）
+    const resolved = resolveWorkspaceAbs(entry.wsRel, root);
     if (!resolved) {
       continue;
     }
@@ -403,8 +413,9 @@ export async function recordShellWorkspaceSnapshots(
 async function applyChunkToDiskFallback(
   relPath: string,
   chunk: string,
+  root?: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  const resolved = resolveWorkspaceAbs(relPath);
+  const resolved = resolveWorkspaceAbs(relPath, root);
   if (!resolved) {
     return { ok: false, error: 'no-workspace-or-outside' };
   }
@@ -474,13 +485,14 @@ export async function applyChunkToWorkspace(
   threadId: string,
   relPath: string,
   chunk: string,
+  root?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const session = getSession(threadId);
   const entry = session.entries.find(
     (e) => e.relPath === relPath.replace(/\\/g, '/'),
   );
   if (!entry) {
-    return applyChunkToDiskFallback(relPath, chunk);
+    return applyChunkToDiskFallback(relPath, chunk, root);
   }
   const applied = applyUnifiedDiff(entry.previousContent, chunk);
   if (!applied.ok || applied.content === undefined) {
@@ -752,8 +764,9 @@ export async function seedSnapshot(
   relPath: string,
   content: string | null,
   diff?: string,
+  root?: string,
 ): Promise<{ ok: boolean; seeded?: boolean; previousLength?: number; error?: string }> {
-  const resolved = resolveWorkspaceAbs(relPath);
+  const resolved = resolveWorkspaceAbs(relPath, root);
   if (!resolved) {
     return { ok: false, error: 'no-workspace-or-outside' };
   }

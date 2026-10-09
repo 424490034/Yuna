@@ -219,7 +219,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
-      await setPluginEnabled(installDir, enabled);
+      await setPluginEnabled(installDir, enabled, yunaWinId);
       broadcastPluginsChanged();
       return { ok: true };
     }

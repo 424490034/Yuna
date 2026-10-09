@@ -439,14 +439,18 @@ export async function installPluginFromDirectory(
 }
 
 /** 设置启用状态（存储偏好 + 安装元数据双写，运行态/LSP 缓存即时失效） */
-export async function setPluginEnabled(installDir: string, enabled: boolean): Promise<void> {
+export async function setPluginEnabled(
+  installDir: string,
+  enabled: boolean,
+  yunaWinId?: string,
+): Promise<void> {
   const snapshot = readSnapshot();
   const existing = snapshot.installed.find((r) => r.installDir === installDir);
   if (existing) {
     existing.enabled = enabled;
   } else {
-    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条
-    const projectRoot = await getProjectPluginsRoot();
+    // info 磁盘扫描型记录尚无偏好条目：从磁盘扫描结果补一条（项目根按调用窗口解析）
+    const projectRoot = await getProjectPluginsRoot(yunaWinId);
     const record = await scanPluginAt(installDir, projectRoot && installDir.startsWith(projectRoot) ? 'project' : 'user');
     if (record) {
       record.enabled = enabled;
