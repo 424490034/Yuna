@@ -1143,7 +1143,7 @@ function AppMainWorkspaceInner() {
     resetLiveAgentBlocks,
     flashComposerAttachErr,
     resetComposerState,
-  } = useComposer();
+  } = useComposer(currentId);
   /** 团队模式下收起模型选择下拉 */
   useEffect(() => {
     if (composerMode === 'team') {

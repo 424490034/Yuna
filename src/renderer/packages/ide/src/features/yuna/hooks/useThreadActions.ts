@@ -229,7 +229,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		setPlanFilePath(null);
 		setPlanFileRelPath(null);
 		await loadMessages(r.id);
-		setComposerSegments([]);
 		setInlineResendSegments([]);
 		setResendFromUserIndex(null);
 		queueMicrotask(() => {
@@ -254,7 +253,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		setPlanFilePath,
 		setPlanFileRelPath,
 		loadMessages,
-		setComposerSegments,
 		setInlineResendSegments,
 		setResendFromUserIndex,
 		composerRichBottomRef,
@@ -375,7 +373,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 					setAgentFilePreview(null);
 				});
 				setResendFromUserIndex(null);
-				setComposerSegments([]);
 				setInlineResendSegments([]);
 			} else {
 				setAwaitingReply(false);
@@ -390,7 +387,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 				setPlanFilePath(null);
 				setPlanFileRelPath(null);
 				setResendFromUserIndex(null);
-				setComposerSegments([]);
 				setInlineResendSegments([]);
 				setAgentFilePreview(null);
 			}
@@ -454,7 +450,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			setPlanFilePath,
 			setPlanFileRelPath,
 			setResendFromUserIndex,
-			setComposerSegments,
 			setInlineResendSegments,
 		]
 	);
