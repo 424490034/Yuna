@@ -5385,8 +5385,10 @@ function AppMainWorkspaceInner() {
         openQuickOpen('');
       }
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    // info 捕获阶段监听：内置编辑器（monaco/vscode）会在 window 捕获阶段消费并中断带修饰键的按键，
+    // info 冒泡阶段注册会收不到事件（Ctrl+P 在编辑器聚焦时失效）；同节点捕获监听不受其 stopPropagation 影响
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
   }, [quickOpenOpen, openQuickOpen]);
 
   /** 全局快捷键（侧栏/终端/diff/快速打开/会话导航/缩放） */
@@ -5475,8 +5477,10 @@ function AppMainWorkspaceInner() {
         resetUiZoom();
       }
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    // info 捕获阶段监听：内置编辑器（monaco/vscode）会在 window 捕获阶段消费并中断带修饰键的按键
+    // info （Ctrl+S 保存等全局快捷键在编辑器聚焦时因此失效），同节点捕获监听不受其 stopPropagation 影响
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
   }, [
     layoutMode,
     workspace,
