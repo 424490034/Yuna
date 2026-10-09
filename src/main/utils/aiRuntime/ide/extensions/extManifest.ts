@@ -77,7 +77,7 @@ export interface ExtManifest {
 	description: string | null;
 	/** 入口相对路径（未声明为 null） */
 	main: string | null;
-	/** 激活事件（含按 languages 兜底的 onLanguage） */
+	/** 激活事件（显式声明 + 各贡献点隐含生成，已去重保序） */
 	activationEvents: string[];
 	/** 白名单贡献点 */
 	contributes: ExtManifestContributes;
@@ -93,7 +93,50 @@ export interface ExtActivationIndex {
 	byLanguage: Record<string, string[]>;
 	/** commandId → 扩展 id 列表 */
 	byCommand: Record<string, string[]>;
+	/** 完整激活事件 → 扩展 id 列表（承载全部事件类型：onView / onNotebook / onTaskType 等） */
+	byEvent: Record<string, string[]>;
 }
+
+/** 隐式激活事件生成器：贡献点 → 事件前缀（含条目字段与结构） */
+interface ImplicitActivationGenerator {
+	/** contributes 下的键名 */
+	point: string;
+	/** 条目内用于拼接事件 id 的字段 */
+	field: string;
+	/** 事件前缀（含冒号） */
+	prefix: string;
+	/** 贡献点结构：条目数组，或「按容器分组的对象」（如 views） */
+	shape: 'array' | 'grouped';
+}
+
+/**
+ * 隐式激活事件生成器表。
+ *
+ * 除显式 `activationEvents` 外，贡献点本身也隐含激活语义：声明了命令的扩展，
+ * 在被执行该命令前需要先激活。此处按扩展清单规范中各贡献点隐含的激活事件逐项声明，
+ * 覆盖 views / customEditors / notebooks / taskDefinitions / terminal / authentication 等。
+ */
+const IMPLICIT_ACTIVATION_GENERATORS: readonly ImplicitActivationGenerator[] = [
+	{ point: 'commands', field: 'command', prefix: 'onCommand:', shape: 'array' },
+	{ point: 'languages', field: 'id', prefix: 'onLanguage:', shape: 'array' },
+	{ point: 'views', field: 'id', prefix: 'onView:', shape: 'grouped' },
+	{ point: 'customEditors', field: 'viewType', prefix: 'onCustomEditor:', shape: 'array' },
+	{ point: 'notebooks', field: 'type', prefix: 'onNotebookSerializer:', shape: 'array' },
+	{ point: 'notebookRenderer', field: 'id', prefix: 'onRenderer:', shape: 'array' },
+	{ point: 'taskDefinitions', field: 'type', prefix: 'onTaskType:', shape: 'array' },
+	{ point: 'terminal', field: 'id', prefix: 'onTerminalProfile:', shape: 'array' },
+	{ point: 'terminalQuickFixes', field: 'id', prefix: 'onTerminalQuickFixRequest:', shape: 'array' },
+	{ point: 'walkthroughs', field: 'id', prefix: 'onWalkthrough:', shape: 'array' },
+	{ point: 'authentication', field: 'id', prefix: 'onAuthenticationRequest:', shape: 'array' },
+	{ point: 'chatParticipants', field: 'id', prefix: 'onChatParticipant:', shape: 'array' },
+	{ point: 'chatSessions', field: 'type', prefix: 'onChatSession:', shape: 'array' },
+	{ point: 'chatContext', field: 'id', prefix: 'onChatContextProvider:', shape: 'array' },
+	{ point: 'chatOutputRenderers', field: 'viewType', prefix: 'onChatOutputRenderer:', shape: 'array' },
+	{ point: 'languageModelChatProviders', field: 'vendor', prefix: 'onLanguageModelChatProvider:', shape: 'array' },
+	{ point: 'languageModelTools', field: 'name', prefix: 'onLanguageModelTool:', shape: 'array' },
+	{ point: 'debugVisualizers', field: 'id', prefix: 'onDebugVisualizer:', shape: 'array' },
+	{ point: 'linkPresentationProviders', field: 'id', prefix: 'onLinkPresentation:', shape: 'array' },
+];
 
 /** 判定是否为普通对象（排除 null 与数组） */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -209,14 +252,72 @@ function parseContributes(value: unknown, extensionDir: string): ExtManifestCont
 	};
 }
 
-/** 解析激活事件（过滤非字符串与空串；缺失但声明了 languages 时按 onLanguage 兜底） */
-function parseActivationEvents(raw: Record<string, unknown>, languages: ExtContribLanguage[]): string[] {
-	const declared = readStringArray(raw, 'activationEvents');
-	if (declared.length > 0) {
-		return declared;
+/** 从条目数组中收集事件（条目缺字段或非对象时跳过） */
+function collectArrayEvents(value: unknown, field: string, prefix: string): string[] {
+	if (!Array.isArray(value)) {
+		return [];
 	}
-	// info VS Code 语义：声明了 languages 但未写 activationEvents 时，默认按 onLanguage:<id> 激活
-	return languages.map((language) => `onLanguage:${language.id}`);
+	const events: string[] = [];
+	for (const item of value) {
+		if (!isRecord(item)) {
+			continue;
+		}
+		const id = readNonEmptyString(item, field);
+		if (id) {
+			events.push(`${prefix}${id}`);
+		}
+	}
+	return events;
+}
+
+/** 从「按容器分组的对象」中收集事件（如 views：容器名 → 视图条目数组） */
+function collectGroupedEvents(value: unknown, field: string, prefix: string): string[] {
+	if (!isRecord(value)) {
+		return [];
+	}
+	const events: string[] = [];
+	for (const group of Object.values(value)) {
+		events.push(...collectArrayEvents(group, field, prefix));
+	}
+	return events;
+}
+
+/**
+ * 解析激活事件。
+ *
+ * 先取显式 `activationEvents`（裸 `onUri` 规范化为 `onUri:<扩展 id>`），
+ * 再无条件下追加各贡献点隐含生成的激活事件（不因已显式声明而省略），
+ * 结果去重并保持首次出现顺序。
+ *
+ * 未声明任何入口点（`main` / `browser` 均无）的扩展不生成隐含事件——没有代码可被激活。
+ */
+function parseActivationEvents(raw: Record<string, unknown>, id: string, contributesRaw: unknown): string[] {
+	const events: string[] = [];
+	/** 去重追加（保持首次出现顺序） */
+	const push = (event: string): void => {
+		if (!events.includes(event)) {
+			events.push(event);
+		}
+	};
+	for (const event of readStringArray(raw, 'activationEvents')) {
+		// info 裸 onUri 指向「本扩展」，按扩展 id 规范化为具体事件
+		push(event === 'onUri' ? `onUri:${id}` : event);
+	}
+	const hasEntryPoint = readNonEmptyString(raw, 'main') !== null || readNonEmptyString(raw, 'browser') !== null;
+	if (!hasEntryPoint || !isRecord(contributesRaw)) {
+		return events;
+	}
+	for (const generator of IMPLICIT_ACTIVATION_GENERATORS) {
+		const value = contributesRaw[generator.point];
+		const generated =
+			generator.shape === 'grouped'
+				? collectGroupedEvents(value, generator.field, generator.prefix)
+				: collectArrayEvents(value, generator.field, generator.prefix);
+		for (const event of generated) {
+			push(event);
+		}
+	}
+	return events;
 }
 
 /** 解析扩展清单；结构非法或入口越界时抛错 */
@@ -234,16 +335,17 @@ export function parseExtensionManifest(raw: unknown, extensionDir: string): ExtM
 	if (main && !resolveInRoot(extensionDir, main)) {
 		throw new Error(`扩展入口越界：${main}`);
 	}
+	const id = `${publisher}.${name}`;
 	const contributes = parseContributes(raw.contributes, extensionDir);
 	return {
-		id: `${publisher}.${name}`,
+		id,
 		publisher,
 		name,
 		version,
 		displayName: readNonEmptyString(raw, 'displayName'),
 		description: readNonEmptyString(raw, 'description'),
 		main,
-		activationEvents: parseActivationEvents(raw, contributes.languages),
+		activationEvents: parseActivationEvents(raw, id, raw.contributes),
 		contributes,
 		raw,
 	};
@@ -257,11 +359,13 @@ function pushUnique(target: Record<string, string[]>, key: string, id: string): 
 	}
 }
 
-/** 建立激活事件索引（onLanguage / onCommand / `*` 三类） */
+/** 建立激活事件索引（通用 byEvent + onLanguage / onCommand / `*` 便捷桶） */
 export function indexActivationEvents(manifests: ExtManifest[]): ExtActivationIndex {
-	const index: ExtActivationIndex = { startup: [], byLanguage: {}, byCommand: {} };
+	const index: ExtActivationIndex = { startup: [], byLanguage: {}, byCommand: {}, byEvent: {} };
 	for (const manifest of manifests) {
 		for (const event of manifest.activationEvents) {
+			// info 通用桶承载全部事件类型，便于按任意事件查询（视图展开 / notebook 打开等）
+			pushUnique(index.byEvent, event, manifest.id);
 			if (event === '*') {
 				if (!index.startup.includes(manifest.id)) {
 					index.startup.push(manifest.id);

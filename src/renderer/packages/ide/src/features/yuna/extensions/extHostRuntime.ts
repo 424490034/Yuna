@@ -10,18 +10,19 @@ import * as monaco from 'monaco-editor';
 import { axiosInstance, getServePort } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import {
-	activateExtension,
+	activateExtensionByEvent,
 	bootstrapExtHost,
 	ensureExtHostInitialized,
 	listRegisteredExtensions,
 	unregisterExtensionFromHost,
 } from './extHostEntry';
+import { toMonacoLanguageId } from './extTextmateRegistry';
 import type {
 	ExtHostBootstrapDeps,
 	ExtHostBootstrapResult,
 	ExtInstalledDescriptor,
 } from './extHostEntry';
-import { getExtensionFootprint, reportExtensionCrash as reportCrash } from './extensionsClient';
+import { reportExtensionCrash as reportCrash, statExtensionPath } from './extensionsClient';
 import { resolveDesiredHostIds, resolveUnregisterIds } from './extHostRegistrySync';
 import type { ExtRegisterProgress } from './extHostEntry';
 import { emitExtRegisterProgress } from './extHostNotify';
@@ -39,6 +40,8 @@ interface RegistryItem {
 	version: string;
 	/** 是否启用 */
 	enabled: boolean;
+	/** 版本目录绝对路径（Node 进程宿主据此以 file:// 加载扩展代码） */
+	installPath?: string;
 }
 
 /** 调用扩展管理 RPC（统一 POST） */
@@ -78,20 +81,16 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 	return {
 		async listInstalled(): Promise<ExtInstalledDescriptor[]> {
 			const resp = await callExtensionsRpc<{ ok: boolean; items?: RegistryItem[] }>({ action: 'extensions:list' });
-			return (resp.items ?? []).map((item) => ({ id: item.id, version: item.version, enabled: item.enabled }));
+			// info installPath 供 Node 进程宿主以 file:// 加载扩展代码（Web Worker 宿主用不到）
+			return (resp.items ?? []).map((item) => ({
+				id: item.id,
+				version: item.version,
+				enabled: item.enabled,
+				installPath: item.installPath,
+			}));
 		},
-		async listFiles(id: string): Promise<string[]> {
-			const resp = await callExtensionsRpc<{ ok: boolean; files?: string[]; error?: string }>({
-				action: 'extensions:files',
-				payload: { id },
-			});
-			if (!resp.ok) {
-				throw new Error(resp.error ?? `读取扩展文件清单失败：${id}`);
-			}
-			return resp.files ?? [];
-		},
-		// info 注册门禁：先测扩展规模，超限者不注册（避免 321MB / 2 万文件的扩展把主进程压到 OOM）
-		getExtensionFootprint,
+		// info 宿主文件系统按需解析：只在宿主真正读取某文件时才问一次，注册阶段不遍历扩展目录
+		statPath: statExtensionPath,
 		
 		async readManifest(id: string): Promise<Record<string, unknown>> {
 			const file = await readFileContent(id, 'package.json');
@@ -271,14 +270,19 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 	}
 
 	const engine = createExtActivationEngine({ index, activateOnStartup });
-	/** 逐个激活并隔离单扩展失败（激活失败不影响其余扩展与 IDE；连续失败上报熔断） */
-	const activateAll = (ids: string[]): void => {
-		for (const id of ids) {
-			void activateExtension(id).catch((error: unknown) => {
-				console.warn(`[ext-host] 扩展激活失败：${id}`, error);
+	/**
+	 * 按激活事件激活（Worker 宿主口径）。
+	 *
+	 * 事件名交官方扩展服务，由它按各扩展的 activationEvents 匹配并启动；
+	 * 候选 id 仅用于失败时按扩展粒度上报熔断（激活失败不阻断其余事件与 IDE）。
+	 */
+	const activateEvent = (event: string, candidateIds: string[]): void => {
+		void activateExtensionByEvent(event).catch((error: unknown) => {
+			console.warn(`[ext-host] 激活事件处理失败：${event}`, error);
+			for (const id of candidateIds) {
 				void reportExtensionCrash(id);
-			});
-		}
+			}
+		});
 	};
 
 	const disposables: Array<() => void> = [];
@@ -287,7 +291,11 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 		if (!languageId) {
 			return;
 		}
-		activateAll(engine.onLanguage(languageId));
+		// info 索引预判：无扩展监听该语言时不发起激活事件（两侧 languageId 口径按 Monaco 归一）
+		const candidates = engine.onLanguage(languageId);
+		if (candidates.length > 0) {
+			activateEvent(`onLanguage:${toMonacoLanguageId(languageId)}`, candidates);
+		}
 	};
 	for (const model of monaco.editor.getModels()) {
 		triggerLanguage(model.getLanguageId());
@@ -298,12 +306,23 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 	});
 	disposables.push(() => createdSub.dispose());
 
-	activateAll(engine.onStartup());
+	// info 启动激活（仅总开关开启时索引才有候选）：官方以 `*` 事件表示「启动即激活」
+	const startupCandidates = engine.onStartup();
+	if (startupCandidates.length > 0) {
+		activateEvent('*', startupCandidates);
+	}
+	// info 启动完成事件：宿主引导发生在编辑器就绪之后，此处即启动完成时机（部分扩展据此做延迟初始化）
+	const startupFinishedCandidates = engine.onEvent('onStartupFinished');
+	if (startupFinishedCandidates.length > 0) {
+		activateEvent('onStartupFinished', startupFinishedCandidates);
+	}
 
 	return {
 		notifyCommand(commandId: string): string[] {
 			const ids = engine.onCommand(commandId);
-			activateAll(ids);
+			if (ids.length > 0) {
+				activateEvent(`onCommand:${commandId}`, ids);
+			}
 			return ids;
 		},
 		dispose(): void {

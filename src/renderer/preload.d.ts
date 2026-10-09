@@ -231,6 +231,13 @@ declare global {
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;
+      /** info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道 */
+      extHostNode?: {
+        connect: () => void;
+        post: (data: Uint8Array) => void;
+        onMessage: (func: (data: Uint8Array) => void) => () => void;
+        onReady: (func: () => void) => () => void;
+      };
       desktopApp: {
         openRecycleBin: () => void;
         openMyComputer: () => void;

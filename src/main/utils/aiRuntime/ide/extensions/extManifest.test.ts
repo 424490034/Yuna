@@ -182,15 +182,79 @@ describe('parseExtensionManifest · 白名单过滤', () => {
 			rawManifest({ activationEvents: ['onLanguage:python', '', 42, null, 'onCommand:demo.a'] }),
 			EXT_DIR
 		);
-		expect(manifest.activationEvents).toEqual(['onLanguage:python', 'onCommand:demo.a']);
+		// info 显式事件在前，贡献点隐含事件随后追加（contributes.commands 声明了 demo.hello）
+		expect(manifest.activationEvents).toEqual([
+			'onLanguage:python',
+			'onCommand:demo.a',
+			'onCommand:demo.hello',
+		]);
 	});
 
-	it('activationEvents 缺失但声明了 languages 时按 onLanguage 兜底（VS Code 语义）', () => {
+	it('activationEvents 缺失但声明了 languages 时按 onLanguage 兜底', () => {
 		const manifest = parseExtensionManifest(
 			rawManifest({ activationEvents: undefined, contributes: { languages: [{ id: 'python' }] } }),
 			EXT_DIR
 		);
 		expect(manifest.activationEvents).toEqual(['onLanguage:python']);
+	});
+
+	it('贡献点隐含生成激活事件（命令 / 语言 / 视图分组 / 自定义编辑器 / 任务类型）', () => {
+		const manifest = parseExtensionManifest(
+			rawManifest({
+				activationEvents: undefined,
+				contributes: {
+					commands: [{ command: 'demo.run' }],
+					languages: [{ id: 'python' }],
+					views: {
+						explorer: [{ id: 'demo.view.a' }, { id: 'demo.view.b' }],
+						other: [{ id: 'demo.view.c' }],
+					},
+					customEditors: [{ viewType: 'demo.editor' }],
+					taskDefinitions: [{ type: 'demo-task' }],
+				},
+			}),
+			EXT_DIR
+		);
+		expect(manifest.activationEvents).toEqual([
+			'onCommand:demo.run',
+			'onLanguage:python',
+			'onView:demo.view.a',
+			'onView:demo.view.b',
+			'onView:demo.view.c',
+			'onCustomEditor:demo.editor',
+			'onTaskType:demo-task',
+		]);
+	});
+
+	it('未声明入口点时只保留显式事件（没有代码可被激活）', () => {
+		const manifest = parseExtensionManifest(
+			rawManifest({
+				main: undefined,
+				activationEvents: ['onLanguage:python'],
+				contributes: { commands: [{ command: 'demo.run' }] },
+			}),
+			EXT_DIR
+		);
+		expect(manifest.activationEvents).toEqual(['onLanguage:python']);
+	});
+
+	it('显式事件与贡献点隐含事件重复时去重', () => {
+		const manifest = parseExtensionManifest(
+			rawManifest({
+				activationEvents: ['onCommand:demo.hello'],
+				contributes: { commands: [{ command: 'demo.hello' }] },
+			}),
+			EXT_DIR
+		);
+		expect(manifest.activationEvents).toEqual(['onCommand:demo.hello']);
+	});
+
+	it('裸 onUri 按扩展 id 规范化', () => {
+		const manifest = parseExtensionManifest(
+			rawManifest({ activationEvents: ['onUri'], contributes: {} }),
+			EXT_DIR
+		);
+		expect(manifest.activationEvents).toEqual(['onUri:demo.demo-ext']);
 	});
 });
 
@@ -198,8 +262,9 @@ describe('激活事件索引', () => {
 	/** 便捷构造已解析清单 */
 	function manifestOf(activationEvents: string[], id = 'demo.demo-ext') {
 		const [publisher, name] = id.split('.');
+		// info 覆写 contributes 为空：本组用例只验证显式激活事件的分类，不受隐含生成事件干扰
 		return parseExtensionManifest(
-			rawManifest({ publisher, name, activationEvents }),
+			rawManifest({ publisher, name, activationEvents, contributes: {} }),
 			path.resolve(os.tmpdir(), 'ext-manifest-test', id)
 		);
 	}

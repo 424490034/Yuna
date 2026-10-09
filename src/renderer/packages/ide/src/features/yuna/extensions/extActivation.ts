@@ -22,10 +22,17 @@ export interface ExtActivationIndex {
 	byLanguage: Record<string, string[]>;
 	/** commandId → 扩展 id 列表 */
 	byCommand: Record<string, string[]>;
+	/** 完整激活事件 → 扩展 id 列表（承载全部事件类型：onView / onNotebook / onStartupFinished 等） */
+	byEvent: Record<string, string[]>;
 }
 
 /** 空索引（索引缺失或拉取失败时的兜底，保证调用方无需判空） */
-export const EMPTY_ACTIVATION_INDEX: ExtActivationIndex = { startup: [], byLanguage: {}, byCommand: {} };
+export const EMPTY_ACTIVATION_INDEX: ExtActivationIndex = {
+	startup: [],
+	byLanguage: {},
+	byCommand: {},
+	byEvent: {},
+};
 
 /** 引擎构造参数 */
 export interface ExtActivationEngineOptions {
@@ -43,6 +50,8 @@ export interface ExtActivationEngine {
 	onCommand(commandId: string): string[];
 	/** 启动激活：仅在总开关开启时返回声明 `*` 的扩展 id */
 	onStartup(): string[];
+	/** 触发任意完整激活事件（如 `onStartupFinished` / `onView:xxx`）：返回本次新触发激活的扩展 id */
+	onEvent(event: string): string[];
 	/** 已触发过激活的扩展 id（按首次触发顺序） */
 	activated(): string[];
 	/** 复位（宿主重启演练用） */
@@ -85,6 +94,9 @@ export function createExtActivationEngine(options: ExtActivationEngineOptions): 
 		},
 		onStartup(): string[] {
 			return activateOnStartup ? takePending(index.startup) : [];
+		},
+		onEvent(event: string): string[] {
+			return takePending(index.byEvent[event] ?? []);
 		},
 		activated(): string[] {
 			return [...activated];

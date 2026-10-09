@@ -58,6 +58,8 @@ import {
 import { registerIpcRendererEvent } from './ipcRenderer';
 import { ipcMainHandle } from './ipcRenderer/ipcMain';
 import { IpcMainKey } from './consts';
+// info 扩展宿主（Node 进程）：宿主子进程通道桥（渲染层经 MessagePort 与宿主子进程互通，详见该模块注释）
+import { registerExtHostNodeIpc } from './utils/aiRuntime/ide/extensions/extHostNodeProcess';
 import {
   destroyTray,
   handleRegisterTray,
@@ -165,7 +167,7 @@ app.commandLine.appendSwitch('force-color-profile', 'srgb');
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // info 主进程 V8 堆上限兜底：扩展注册链路会把扩展文件内容经 nodeServer 传输（单次响应可达数 MB），
 // info 大批量/大体积扩展（实测 321MB 的扩展）会触发 V8 Zone 分配失败而整进程 OOM 退出。
-// info 抬高上限只降低概率，真正防线是 50MB / 5000 文件的扩展加载门禁（extInstallService 的 measureExtensionFootprint）。
+// info 抬高上限只降低概率，真正防线是「不把巨型扩展整批读进内存」（扩展文件按需懒加载：宿主只取入口点，其余按需读）。
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=8192');
 // info AI 浏览器自动化（Playwright over CDP）：注入 remote-debugging-port=0（OS 随机分配），
 // info 启动后由 playwrightBridge 从 <userData>/DevToolsActivePort 读取实际端口（仅监听 127.0.0.1）
@@ -371,6 +373,9 @@ let isBackendReady = false;
 
 // info 注册后端就绪状态查询处理器（主进程加载即注册，确保渲染进程任意时刻 invoke 均可得到结果）
 ipcMainHandle(IpcMainKey.BackendIsReady, () => isBackendReady);
+
+// info 扩展宿主（Node 进程）：注册宿主子进程通道 IPC（主进程加载即注册）
+registerExtHostNodeIpc();
 
 // 主窗口焦点状态，用于处理第二个实例启动时的窗口聚焦
 const mainWindowFocusState = createMainWindowFocusState();

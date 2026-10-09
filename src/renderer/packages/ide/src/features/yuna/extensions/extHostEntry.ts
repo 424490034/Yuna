@@ -1,20 +1,22 @@
 /**
  * extHostEntry — 扩展宿主引导（P2-5）。
  *
- * 路线 b2（Spike 结论 ③）：宿主运行在渲染进程内（`ExtensionHostKind.LocalProcess`），
- * 使用官方 `@codingame/monaco-vscode-api` 提供的服务编排，无需独立子进程。
+ * 宿主运行在独立 Web Worker（`ExtensionHostKind.LocalWebWorker`，官方 `enableWorkerExtensionHost` 开关），
+ * 由官方 WebWorkerExtensionHost 在承载 iframe 内启动 worker 并接管扩展代码执行；
+ * 渲染主线程只保留 workbench 侧（mainThread）服务，扩展代码不再占用渲染线程。
  *
  * 时序约束（Spike 结论 ①）：`initialize()` 必须在**首个 editor 创建之前**且**只调用一次**，
  * 故由 IDE 入口在渲染 App 之前 await 本模块；重复调用被幂等守卫拦下。
  *
- * 依赖注入：安装列表 / 文件清单 / 清单读取 / 文件地址构造全部由调用方传入（生产走 nodeServer），
- * 便于单测与后续替换传输层。扩展文件内容**不在注册阶段读取**（宿主按需 fetch）。
+ * 依赖注入：安装列表 / 清单读取 / 文件地址构造 / 路径信息全部由调用方传入（生产走 nodeServer），
+ * 便于单测与后续替换传输层。扩展文件**不在注册阶段枚举或读取**：只登记入口点地址，
+ * 其余文件由 `extension-file` 方案的按需 provider 在宿主真正读取时经 nodeServer 取用。
  */
-import 'vscode/localExtensionHost';
-import { initialize } from '@codingame/monaco-vscode-api';
+// info 宿主激活走官方扩展服务的「激活事件」通道（Worker 宿主不提供按 id 取 API 的能力）
+import { getService, IExtensionService, initialize } from '@codingame/monaco-vscode-api';
 import { ExtensionHostKind, registerExtension } from '@codingame/monaco-vscode-api/extensions';
-import type { RegisterLocalProcessExtensionResult } from '@codingame/monaco-vscode-api/extensions';
 import type { IDisposable } from '@codingame/monaco-vscode-api/vscode/vs/base/common/lifecycle';
+import type { IExtension } from '@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions';
 import getConfigurationServiceOverride, {
 	updateUserConfiguration,
 } from '@codingame/monaco-vscode-configuration-service-override';
@@ -44,8 +46,9 @@ import { whenReady as htmlDefaultsReady } from '@codingame/monaco-vscode-html-de
 import { whenReady as javascriptDefaultsReady } from '@codingame/monaco-vscode-javascript-default-extension';
 import { whenReady as jsonDefaultsReady } from '@codingame/monaco-vscode-json-default-extension';
 import { whenReady as typescriptDefaultsReady } from '@codingame/monaco-vscode-typescript-basics-default-extension';
-import { buildExtensionFileMappings } from './extHostFileMap';
-import type { ExtFileMapping } from './extHostFileMap';
+import { extensionFileUri, normalizeExtensionRelativePath } from './extHostFileMap';
+import { registerExtFileProvider } from './extHostFileProvider';
+import type { ExtPathInfo } from './extHostFileProvider';
 
 /** 已安装扩展的登记信息（由主进程注册表提供） */
 export interface ExtInstalledDescriptor {
@@ -55,14 +58,34 @@ export interface ExtInstalledDescriptor {
 	version: string;
 	/** 是否启用（禁用时不注册到宿主） */
 	enabled: boolean;
+	/** 版本目录的绝对路径（Node 进程宿主据此以 file:// 加载扩展代码；Web Worker 宿主不需要） */
+	installPath?: string;
+}
+
+/** 扩展在宿主上的登记句柄（统一「Web Worker 宿主」与「Node 进程宿主」两种注册方式） */
+interface ExtHostRegistration {
+	/** 释放宿主侧登记 */
+	dispose(): Promise<void>;
+	/** 登记扩展内某文件的加载地址（仅 Web Worker 宿主需要；Node 宿主直接从磁盘读取） */
+	registerFileUrl?(path: string, url: string): IDisposable;
+}
+
+/**
+ * 官方扩展服务的增量接口。
+ *
+ * `deltaExtensions` 是服务实现上的方法（官方以它做增量注册，见官方 registerExtension 实现），
+ * 未出现在公开的 IExtensionService 接口上，故此处显式扩展类型而非使用 any。
+ */
+interface ExtensionServiceWithDelta extends IExtensionService {
+	deltaExtensions(toAdd: IExtension[], toRemove: IExtension[]): Promise<void>;
 }
 
 /** 引导依赖（生产实现走 nodeServer RPC） */
 export interface ExtHostBootstrapDeps {
 	/** 列出已安装扩展 */
 	listInstalled(): Promise<ExtInstalledDescriptor[]>;
-	/** 列出某扩展的全部文件（相对版本目录的 POSIX 路径） */
-	listFiles(id: string): Promise<string[]>;
+	/** 读取扩展内某路径的信息（宿主文件系统按需解析：stat + readdir） */
+	statPath(id: string, relative: string): Promise<ExtPathInfo>;
 	/** 读取某扩展清单（package.json 解析结果） */
 	readManifest(id: string): Promise<Record<string, unknown>>;
 	/**
@@ -82,13 +105,6 @@ export interface ExtHostBootstrapDeps {
 	log?(message: string): void;
 	/** 注册进度回调（逐条上报，UI 据此渲染加载进度条） */
 	onRegisterProgress?(progress: ExtRegisterProgress): void;
-	/**
-	 * 读取扩展规模（注册门禁；缺省不门禁）。
-	 *
-	 * 巨型扩展（如 321MB / 2 万文件）在 web 宿主下既加载不了，也会把主进程压到 OOM，
-	 * 故注册前先测规模，超限者跳过（不注册、不计崩溃）。
-	 */
-	getExtensionFootprint?(id: string): Promise<{ files: number; bytes: number; overLimit: boolean }>;
 }
 
 /** 引导结果 */
@@ -99,8 +115,6 @@ export interface ExtHostBootstrapResult {
 	registered: string[];
 	/** 失败明细（id → 原因） */
 	failures: Array<{ id: string; reason: string }>;
-	/** 因规模超限被跳过注册的扩展 id（非失败，不作为崩溃计入） */
-	skipped?: string[];
 }
 
 /** 注册进度（每条扩展注册完上报一次，供 UI 渲染「正在加载 x/y · 扩展名」） */
@@ -116,8 +130,8 @@ export interface ExtRegisterProgress {
 /**
  * 让出主线程一个宏任务。
  *
- * 批量注册时每个扩展都要读清单、读全部文件并同步调宿主 API，连续执行会长时间独占渲染线程
- * （实测同步 25 个真实扩展后 UI 完全无响应）。逐条注册后让出，UI 才能刷新进度、保持可交互。
+ * 批量注册时每条扩展都要读清单并调宿主 API，连续执行会长时间独占渲染线程
+ * （实测连续注册数十个真实扩展后 UI 完全无响应）。逐条注册后让出，UI 才能刷新进度、保持可交互。
  */
 function yieldToMainThread(): Promise<void> {
 	return new Promise((resolve) => {
@@ -134,14 +148,40 @@ function yieldToMainThread(): Promise<void> {
 	});
 }
 
+/**
+ * info Node 进程宿主开关（正式能力，验证期默认关闭）。
+ *
+ * info 仅当 URL 带 `extHostNode=1` 时启用：把扩展宿主从 Worker 换成独立的 Node 子进程，
+ * info 使 Node 依赖型扩展（有 main 入口、用 fs/child_process/原生 require）能真正运行。
+ * info 未启用时行为不变（仍用 Worker 宿主）。
+ */
+function isNodeProcessHostEnabled(): boolean {
+	if (typeof window === 'undefined') {
+		return false;
+	}
+	try {
+		return new URLSearchParams(window.location.search).get('extHostNode') === '1';
+	} catch {
+		return false;
+	}
+}
+
+/** 本次会话是否使用 Node 进程宿主（启动时确定，贯穿整个会话） */
+const useNodeProcessHost = isNodeProcessHostEnabled();
+
 /** 幂等守卫：initialize 只允许一次 */
 let initializePromise: Promise<boolean> | null = null;
 
 /** 已注册扩展（避免重复注册触发宿主重复装载） */
 const registeredIds = new Set<string>();
 
-/** 已注册扩展的宿主 API 句柄（激活事件触发时据此调用 getApi 完成激活） */
-const registeredApis = new Map<string, RegisterLocalProcessExtensionResult>();
+/**
+ * 已注册扩展的宿主句柄（注销 / 文件登记释放用）。
+ *
+ * Worker 宿主返回的句柄不含 `getApi()`：激活改由官方扩展服务按「激活事件」驱动
+ * （见 `activateExtensionByEvent`），句柄只用于生命周期管理。
+ */
+const registeredApis = new Map<string, ExtHostRegistration>();
 
 /**
  * 已注册扩展的文件 URL 句柄（按扩展 id 归档）。
@@ -167,12 +207,30 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 容器在服务构造时读取（LayoutService 构造默认取 workbench 容器），故须在 initialize 时传入
 		const container =
 			deps?.getWorkbenchContainer?.() ?? (typeof document === 'undefined' ? undefined : document.body);
+		// info 为 `extension-file` 方案注册按需只读 provider（必须在 initialize 之前：
+		// info 文件服务在服务创建时定型 provider）。扩展文件不再逐个登记地址，改由文件服务
+		// info 在宿主真正读取时经 nodeServer 按需解析（与 VS Code web 宿主同口径）
+		if (deps?.statPath) {
+			registerExtFileProvider({
+				statPath: (id, relative) => deps.statPath(id, relative),
+				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
+			});
+		}
+		// info 注入 Node 进程宿主（须在 initialize 之前：宿主工厂在服务创建时即定型）
+		if (isNodeProcessHostEnabled()) {
+			const { installNodeProcessExtHost } = await import('./extNodeProcessHost');
+			installNodeProcessExtHost();
+		}
 		await initialize(
 			{
 				...getConfigurationServiceOverride(),
 				...getFilesServiceOverride(),
 				...getLanguagesServiceOverride(),
-				...getExtensionsServiceOverride(),
+				// info Node 进程宿主模式下不启用 Worker 宿主：扩展改由注入的 LocalProcess 宿主执行，
+			// info 该宿主已被替换为独立的 Node 子进程（见 extNodeProcessHost）；其余情况仍用官方 Worker 宿主
+			...getExtensionsServiceOverride(
+				useNodeProcessHost ? {} : { enableWorkerExtensionHost: true }
+			),
 				...getModelServiceOverride(),
 				...getEditorServiceOverride(() => Promise.resolve(undefined)),
 				...getTextmateServiceOverride(),
@@ -227,29 +285,6 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 }
 
 /**
- * 列出扩展文件并为其构造宿主可加载 URL（懒加载：不读内容）。
- *
- * 只做一次目录遍历并给每个文件生成一个地址指针；宿主在真正加载扩展代码或资源时
- * 才经该地址按需 fetch（与 VS Code web 宿主同口径）。注册开销因此与扩展体积解耦，
- * 巨型扩展不再把首屏拖到分钟级，也不再让「逐文件读全文」的 RPC 洪峰压垮渲染线程。
- */
-async function registerExtensionFiles(
-	id: string,
-	deps: ExtHostBootstrapDeps,
-	version: string
-): Promise<ExtFileMapping[]> {
-	const files = await deps.listFiles(id);
-	const mappings = buildExtensionFileMappings(id, files, version);
-	for (const mapping of mappings) {
-		const hostUrl = deps.createFileUrl?.(id, mapping.relative);
-		if (hostUrl) {
-			mapping.hostUrl = hostUrl;
-		}
-	}
-	return mappings;
-}
-
-/**
  * 补齐宿主可加载的入口点字段。
  *
  * 扩展宿主为 web 宿主，入口点只认 `browser`（`extHostExtensionService._getEntryPoint` 直接取该字段）；
@@ -280,57 +315,129 @@ function assertHostManifest(id: string, manifest: Record<string, unknown>): void
 	}
 }
 
-/** 注册单个扩展（清单 + 文件映射），返回是否成功 */
+/** 注册单个扩展（清单 + 入口点），返回是否成功 */
 async function registerSingleExtension(
 	descriptor: ExtInstalledDescriptor,
 	deps: ExtHostBootstrapDeps
 ): Promise<void> {
 	const { id, version } = descriptor;
-	const [manifest, mappings] = await Promise.all([
-		deps.readManifest(id),
-		registerExtensionFiles(id, deps, version),
-	]);
+	const manifest = await deps.readManifest(id);
 	assertHostManifest(id, manifest);
+	// info Node 进程宿主：扩展以真实磁盘路径注册（location 为 file://），宿主才能 require 扩展入口
+	if (useNodeProcessHost) {
+		await registerDiskExtension(descriptor, manifest);
+		return;
+	}
 	// info 清单来自扩展 package.json（主进程已校验身份），此处按宿主契约断言最小结构，其余字段由宿主自行消费；
 	// info 另需补齐 web 宿主认的入口点字段（browser），否则扩展代码不会被加载
+	const hostManifest = withBrowserEntryPoint(manifest);
+	// info 显式传 `/<version>` 作为扩展位置路径：官方据 authority（扩展 id）+ path 组出
+	// info `extension-file://<id>/<version>/<relative>`，宿主文件系统据此按需解析（见 extHostFileProvider）
 	const api = registerExtension(
-		withBrowserEntryPoint(manifest) as unknown as Parameters<typeof registerExtension>[0],
-		ExtensionHostKind.LocalProcess
+		hostManifest as unknown as Parameters<typeof registerExtension>[0],
+		// info 扩展代码在独立 worker 内加载与执行（宿主运行位置搬运：渲染主线程只跑 mainThread 侧）
+		ExtensionHostKind.LocalWebWorker,
+		{ path: `/${normalizeExtensionRelativePath(version)}` }
 	);
-	// info 逐个登记并归档句柄：注销时按句柄释放，保证「禁用后再启用」「卸载后重装」都能重新登记
+	const handle: ExtHostRegistration = {
+		dispose: () => api.dispose(),
+		registerFileUrl: (path, url) => api.registerFileUrl(path, url),
+	};
+	// info 只登记入口点：VS Code web 宿主加载扩展代码只 fetch 入口一个文件（browser 扩展须自打包），
+	// info 其余文件（语法 / 主题 / 图标 / nls）由文件系统 provider 按需读取，注册阶段不遍历目录。
+	// info 句柄归档：注销时按句柄释放，保证「禁用后再启用」「卸载后重装」都能重新登记
 	const fileDisposables: IDisposable[] = [];
 	try {
-		for (const mapping of mappings) {
-			// info 优先用运行时提供的懒加载地址；非浏览器环境回落逻辑 URI
-			fileDisposables.push(api.registerFileUrl(mapping.inner, mapping.hostUrl ?? mapping.uri));
+		const entry = typeof hostManifest.browser === 'string' ? hostManifest.browser : undefined;
+		if (entry) {
+			const relative = normalizeExtensionRelativePath(entry);
+			// info 优先用运行时提供的按需读取地址；非浏览器环境回落逻辑 URI
+			const url = deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative, version);
+			const registered = handle.registerFileUrl?.(`/${relative}`, url);
+			if (registered) {
+				fileDisposables.push(registered);
+			}
 		}
 	} catch (error) {
 		// info 登记中途失败时释放已登记项，避免留下半成品状态阻塞后续注册
 		for (const disposable of fileDisposables) {
 			disposable.dispose();
 		}
-		await api.dispose().catch(() => undefined);
+		await handle.dispose().catch(() => undefined);
 		throw error;
 	}
 	registeredIds.add(id);
-	registeredApis.set(id, api);
+	registeredApis.set(id, handle);
 	registeredFileDisposables.set(id, fileDisposables);
 }
 
 /**
- * 显式激活已注册扩展（P2-3 触发链路）。
+ * Node 进程宿主下从磁盘注册扩展。
  *
- * b2 路线下扩展宿主与 IDE 自研编辑器各自管理文档模型，宿主不会自动感知 IDE 打开的语言文件，
- * 故由 IDE 侧事件（打开语言文件 / 执行命令 / 启动）驱动本函数完成激活。
- * 未注册（未安装、被禁用或注册失败）时返回 false，不抛错。
+ * Node 宿主的扩展入口加载走 `require(module.fsPath)`，要求扩展 location 为 `file://` 且指向真实磁盘目录
+ * （官方 `registerExtension` 固定用 `extension-file://` 虚拟 scheme，仅适用于 web 宿主，故此处自行登记）。
+ * 登记通过扩展服务的增量接口完成；注销时以同一扩展对象移除。
  */
-export async function activateExtension(id: string): Promise<boolean> {
-	const api = registeredApis.get(id);
-	if (!api) {
-		return false;
+async function registerDiskExtension(
+	descriptor: ExtInstalledDescriptor,
+	manifest: Record<string, unknown>
+): Promise<void> {
+	const { id, installPath } = descriptor;
+	if (!installPath) {
+		throw new Error(`Node 进程宿主需要扩展的磁盘路径：${id}`);
 	}
-	await api.getApi();
-	return true;
+	// info 运行时按需加载（不设顶层值导入）：这些模块为 ESM，静态导入会让非浏览器环境的模块加载被牵连
+	const [{ URI }, { ExtensionType, TargetPlatform }] = await Promise.all([
+		import('@codingame/monaco-vscode-api/vscode/vs/base/common/uri'),
+		import('@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions'),
+	]);
+	const service = (await getExtensionService()) as unknown as ExtensionServiceWithDelta;
+	// info 构造宿主识别的扩展描述：location 为真实磁盘目录，入口取 manifest.main（Node 宿主口径）
+	const extension = {
+		manifest,
+		type: ExtensionType.User,
+		isBuiltin: false,
+		identifier: { id },
+		location: URI.file(installPath),
+		targetPlatform: TargetPlatform.UNDEFINED,
+		isValid: true,
+		validations: [],
+		preRelease: false,
+	} as unknown as IExtension;
+	await service.deltaExtensions([extension], []);
+	registeredIds.add(id);
+	registeredApis.set(id, {
+		dispose: async () => {
+			await service.deltaExtensions([], [extension]);
+		},
+	});
+}
+
+/** 官方扩展服务句柄（首次取用后缓存，避免每次激活都走服务定位） */
+let extensionServicePromise: Promise<IExtensionService> | null = null;
+
+/** 取官方扩展服务（幂等缓存） */
+function getExtensionService(): Promise<IExtensionService> {
+	if (!extensionServicePromise) {
+		extensionServicePromise = getService(IExtensionService);
+	}
+	return extensionServicePromise;
+}
+
+/**
+ * 按激活事件激活扩展（P2-3 触发链路，Worker 宿主口径）。
+ *
+ * Worker 宿主不提供按扩展 id 取 API 的能力，激活统一交回官方扩展服务：
+ * 由它按各扩展声明的 activationEvents 匹配并启动对应宿主内的扩展。
+ * IDE 侧只需把「打开语言文件 / 执行命令 / 启动完成」翻译成标准激活事件（如 `onLanguage:ts`）。
+ * 未注册任何扩展时官方服务直接 resolve，不抛错。
+ */
+export async function activateExtensionByEvent(event: string): Promise<void> {
+	if (!event) {
+		return;
+	}
+	const extensionService = await getExtensionService();
+	await extensionService.activateByEvent(event);
 }
 
 /** 当前已注册到宿主的扩展 id（按注册顺序） */
@@ -397,42 +504,33 @@ export async function bootstrapExtHost(deps: ExtHostBootstrapDeps): Promise<ExtH
 	}
 
 	// info 先取待注册清单：进度必须按「本次真正要注册的条数」计，否则禁用/已注册项会让 x/y 虚高
+	//
+	// info 此处**不存在任何按体积/规模跳过的分支**：本仓库不设扩展体积上限。
+	// info 注册成本只与扩展条数相关——每条只读一次清单 + 登记入口点，既不枚举目录也不读文件内容，
+	// info 故扩展再大也不会拖慢注册；且注册由编辑器布局内的停靠组件在首帧之后异步推进（逐条让出主线程），
+	// info 因此「注册全部扩展（含巨型扩展）」不影响页面加载。
 	const pending = installed.filter((descriptor) => descriptor.enabled && !registeredIds.has(descriptor.id));
-	const skipped: string[] = [];
 	let done = 0;
 	for (const descriptor of pending) {
-		// info 注册门禁：规模超限的扩展直接跳过（不注册、不计崩溃），避免主进程 OOM 与宿主长时间卡顿
-		let overLimit = false;
-		if (deps.getExtensionFootprint) {
-			const footprint = await deps.getExtensionFootprint(descriptor.id).catch(() => null);
-			if (footprint?.overLimit) {
-				overLimit = true;
-				skipped.push(descriptor.id);
-				log(
-					`[ext-host] 跳过超大扩展（未加载）：${descriptor.id}（${footprint.files} 文件 / ${Math.round(footprint.bytes / 1048576)}MB）`
-				);
-			}
-		}
-		if (!overLimit) {
-			try {
-				await registerSingleExtension(descriptor, deps);
-			} catch (error) {
-				failures.push({ id: descriptor.id, reason: error instanceof Error ? error.message : String(error) });
-			}
+		try {
+			await registerSingleExtension(descriptor, deps);
+		} catch (error) {
+			failures.push({ id: descriptor.id, reason: error instanceof Error ? error.message : String(error) });
 		}
 		done += 1;
 		deps.onRegisterProgress?.({ done, total: pending.length, id: descriptor.id });
-		// info 逐条让出主线程：批量注册（尤其同步进来的真实扩展）不得独占渲染线程导致 UI 冻结
+		// info 逐条让出主线程：批量注册（真实扩展动辄数十个）不得独占渲染线程导致 UI 冻结
 		await yieldToMainThread();
 	}
 
-	log(`[ext-host] 已注册扩展 ${registeredIds.size} 个，失败 ${failures.length} 个，跳过超大 ${skipped.length} 个`);
-	return { available: true, registered: [...registeredIds], failures, skipped };
+	log(`[ext-host] 已注册扩展 ${registeredIds.size} 个，失败 ${failures.length} 个`);
+	return { available: true, registered: [...registeredIds], failures };
 }
 
 /** 供测试与重载场景复位内部状态（生产不调用） */
 export function resetExtHostStateForTest(): void {
 	initializePromise = null;
+	extensionServicePromise = null;
 	registeredIds.clear();
 	registeredApis.clear();
 	registeredFileDisposables.clear();

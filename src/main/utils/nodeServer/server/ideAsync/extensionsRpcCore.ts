@@ -18,7 +18,7 @@ import type {
 	ExtInstalledExtension,
 	ExtRegistryOptions,
 } from '../../../aiRuntime/ide/extensions/extInstallService';
-import type { ExtFileContent, ExtFootprint } from '../../../aiRuntime/ide/extensions/extInstallService';
+import type { ExtFileContent, ExtPathInfo } from '../../../aiRuntime/ide/extensions/extInstallService';
 import type { ExtConfigurationValue, ExtHostSettings } from '../../../aiRuntime/ide/extensions/extHostSettings';
 import type { ExtConfigurationContribution, ExtDeclaredCommand } from '../../../aiRuntime/ide/extensions/extInstallService';
 import type { ExtActivationIndex } from '../../../aiRuntime/ide/extensions/extManifest';
@@ -68,8 +68,8 @@ export interface ExtensionsRpcDeps {
 	listExtensionFiles: (id: string, options: ExtRegistryOptions) => Promise<string[]>;
 	/** 读取已安装扩展内单个文件的内容 */
 	readExtensionFile: (id: string, relativePath: string, options: ExtRegistryOptions) => Promise<ExtFileContent>;
-	/** 统计已安装扩展规模（注册门禁用：文件数 / 总字节） */
-	measureExtensionFootprint: (id: string, options: ExtRegistryOptions) => Promise<ExtFootprint>;
+	/** 读取扩展内某路径的信息（宿主文件系统按需解析：stat + readdir） */
+	statExtensionPath: (id: string, relativePath: string, options: ExtRegistryOptions) => Promise<ExtPathInfo>;
 	/** 卸载扩展 */
 	uninstallExtension: (id: string, options: ExtRegistryOptions) => Promise<void>;
 	/** 启用/禁用扩展（返回更新后的条目） */
@@ -269,14 +269,16 @@ export async function runExtensionsAction(
 				const files = await deps.listExtensionFiles(id, { userDataDir: context.userDataDir });
 				return { ok: true, files };
 			}
-			case 'extensions:extensionFootprint': {
-				// info 注册前门禁：渲染层据此决定该扩展是否值得注册（巨型扩展会让主进程/宿主 OOM）
+			case 'extensions:pathInfo': {
+				// info 宿主文件系统按需解析：宿主只在真正读取某个文件时才问一次，
+				// info 注册阶段因此不必遍历扩展目录（与 VS Code web 宿主同口径）
 				const id = requiredString(payload, 'id');
 				if (!id) {
 					return { ok: false, error: 'invalid-id' };
 				}
-				const footprint = await deps.measureExtensionFootprint(id, { userDataDir: context.userDataDir });
-				return { ok: true, footprint };
+				const relativePath = requiredString(payload, 'path') ?? '';
+				const info = await deps.statExtensionPath(id, relativePath, { userDataDir: context.userDataDir });
+				return { ok: true, info };
 			}
 			case 'extensions:fileContent': {
 				const id = requiredString(payload, 'id');

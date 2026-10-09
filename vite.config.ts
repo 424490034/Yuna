@@ -376,6 +376,29 @@ export default defineConfig({
           },
         },
       },
+      {
+        // info 扩展宿主（Node 进程）子进程引导入口：独立产物，由主进程以 utilityProcess 拉起；
+        // info 与编译好的宿主 bundle 同目录（extHostNodeMain.mjs，由 scripts/ext-host-node/build.mjs 产出）
+        entry: resolve(__dirname, 'src/main/utils/aiRuntime/ide/extensions/extHostNodeChild.ts'),
+        onstart() {
+          // info 子进程产物变化无需重启应用：宿主仅在下次连接（页面重载）时重新拉起
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/ext-host-node'),
+            // info 该目录同时存放宿主 bundle（esbuild 产物），构建时不得清空
+            emptyOutDir: false,
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+              },
+            },
+          },
+        },
+      },
     ]),
     renderer({
       resolve: {
@@ -430,6 +453,29 @@ export default defineConfig({
       '@codingame/monaco-vscode-files-service-override',
       '@codingame/monaco-vscode-languages-service-override',
       '@codingame/monaco-vscode-extensions-service-override',
+      // info 扩展宿主 Stage 1 spike：进程外宿主模块引用的 @codingame 深路径工具模块，
+      // info 未预打包时 dev 态按需转换会卡死（动态 import 永不 resolve，阻塞入口 await）
+      '@codingame/monaco-vscode-api/vscode/vs/base/common/event',
+      '@codingame/monaco-vscode-api/vscode/vs/base/common/buffer',
+      // info Node 进程宿主：宿主模块需导入官方扩展集合类（ExtensionHostExtensions），
+      // info 该深路径裸包名显式预打包，避免 dev 态首次转换卡顿
+      '@codingame/monaco-vscode-api/vscode/vs/workbench/services/extensions/common/extensions',
+      // info Node 进程宿主组装初始化数据时引用的官方深路径模块（宿主协议 + 环境 / 产品 / 遥测等服务标识），
+      // info 同为裸包名深路径，未预打包时 dev 态按需转换会卡住入口
+      '@codingame/monaco-vscode-api/vscode/vs/base/common/platform',
+      '@codingame/monaco-vscode-api/vscode/vs/base/common/resources',
+      '@codingame/monaco-vscode-api/vscode/vs/base/common/uri',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/label/common/label.service',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/log/common/log.service',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/product/common/productService.service',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/telemetry/common/telemetry.service',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/telemetry/common/telemetryUtils',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/userDataProfile/common/userDataProfile.service',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/workspace/common/workspace',
+      '@codingame/monaco-vscode-api/vscode/vs/platform/workspace/common/workspace.service',
+      '@codingame/monaco-vscode-api/vscode/vs/workbench/services/environment/browser/environmentService.service',
+      '@codingame/monaco-vscode-api/vscode/vs/workbench/services/log/common/defaultLogLevels.service',
+      '@codingame/monaco-vscode-api/vscode/vs/workbench/services/extensions/common/extensionHostProtocol',
       '@codingame/monaco-vscode-model-service-override',
       '@codingame/monaco-vscode-editor-service-override',
       '@codingame/monaco-vscode-textmate-service-override',

@@ -17,10 +17,18 @@ import editorApiWorker from '@codingame/monaco-vscode-editor-api/esm/vs/editor/e
 import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import textmateWorker from '@codingame/monaco-vscode-textmate-service-override/worker?worker';
+// info 扩展宿主 worker：官方 WebWorkerExtensionHost 以 label `extensionHostWorkerMain` 经
+// info MonacoEnvironment.getWorkerUrl 取脚本地址，再在承载 iframe 内以 blob + module worker 加载；
+// info `?worker&url` 只产出打包后的独立脚本地址（不在本模块实例化 worker）。
+import extensionHostWorkerUrl from '@codingame/monaco-vscode-api/workers/extensionHost.worker?worker&url';
 
-/** Monaco 环境配置接口（getWorker 按 language label 分发 worker 实例） */
+/** Monaco 环境配置接口（按 label 分发 worker 实例或脚本地址） */
 interface MonacoEnvironment {
 	getWorker(workerId: string, label: string): Worker;
+	/** 按 label 返回 worker 脚本地址（官方 standalone 服务优先调用；返回 undefined 则回落 descriptor） */
+	getWorkerUrl?(workerId: string, label: string): string | undefined;
+	/** 按 label 返回 worker 构造选项（如 module 类型） */
+	getWorkerOptions?(workerId: string, label: string): WorkerOptions | undefined;
 }
 
 /** 安装 MonacoEnvironment（幂等：重复调用不覆盖） */
@@ -50,6 +58,22 @@ function installMonacoEnvironment(): void {
 			}
 			// info 其余 label（editor / 语言服务）统一走扩展宿主版编辑器自带 worker
 			return new editorApiWorker();
+		},
+		getWorkerUrl(_workerId: string, label: string): string | undefined {
+			// info 扩展宿主 worker 脚本：承载 iframe 以 blob 包装后 import() 该地址
+			if (label === 'extensionHostWorkerMain') {
+				return extensionHostWorkerUrl;
+			}
+			// info 其余 label（含 iframe 承载页 webWorkerExtensionHostIframe）不在此接管，
+			// info 交回官方回落逻辑（iframe 页由官方以 new URL(..., import.meta.url) 提供）
+			return undefined;
+		},
+		getWorkerOptions(_workerId: string, label: string): WorkerOptions | undefined {
+			// info 扩展宿主 worker 脚本为 ESM（内部 import 官方模块），必须以 module 类型加载
+			if (label === 'extensionHostWorkerMain') {
+				return { type: 'module' };
+			}
+			return undefined;
 		},
 	};
 }

@@ -119,6 +119,40 @@ const store = new Store<Record<StoreStorageKey, unknown>>({
   projectName: 'Yuna',
 } as Options<Record<StoreStorageKey, unknown>>) as unknown as StoreApi;
 
+// info 扩展宿主 Stage 1 spike：MessagePort 由 preload 代持。
+// info MessagePort 为 transferable 对象，无法经 contextBridge 交给页面世界，
+// info 故页面世界只通过下方 extHostNode 暴露的 post / onMessage 使用该通道。
+let hostNodePort: MessagePort | null = null;
+
+// info 通道就绪标志与就绪回调集合（渲染层须等端口就绪后再放行协议，否则 workbench 首帧会丢失）
+let hostNodeReady = false;
+const hostNodeReadyHandlers = new Set<() => void>();
+
+// info 页面世界注册的宿主帧处理回调集合
+const hostNodeMessageHandlers = new Set<(data: Uint8Array) => void>();
+
+// info 接收主进程下发的 MessagePort（渲染层连接宿主子进程的通道）
+ipcRenderer.on('yuna:ext-host-node:port', (event: IpcRendererEvent) => {
+  const [port] = event.ports;
+  if (!port) {
+    return;
+  }
+  hostNodePort = port;
+  port.onmessage = (message: MessageEvent) => {
+    const data = message.data as Uint8Array;
+    for (const handler of hostNodeMessageHandlers) {
+      handler(data);
+    }
+  };
+  port.start();
+  hostNodeReady = true;
+  for (const handler of hostNodeReadyHandlers) {
+    handler();
+  }
+  // info 一次性通知：触发后清理订阅，避免后续 connect 累积残留回调
+  hostNodeReadyHandlers.clear();
+});
+
 contextBridge.exposeInMainWorld('electron', {
   screenshot: {
     thumbnail: (data: VideoGetInitCoverInWorkerProps) => {
@@ -260,6 +294,35 @@ contextBridge.exposeInMainWorld('electron', {
 
       return () => {
         ipcRenderer.removeListener(IpcMainKey.IdeWindowOpenParams, subscription);
+      };
+    },
+  },
+  // info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道（port 由 preload 代持）
+  extHostNode: {
+    // info 请求主进程建立通道（主进程会拉起宿主子进程并下发端口）
+    connect: () => {
+      ipcRenderer.send('yuna:ext-host-node:connect');
+    },
+    // info 向宿主子进程发送帧（Uint8Array）
+    post: (data: Uint8Array) => {
+      hostNodePort?.postMessage(data);
+    },
+    // info 订阅宿主子进程回帧
+    onMessage: (func: (data: Uint8Array) => void) => {
+      hostNodeMessageHandlers.add(func);
+      return () => {
+        hostNodeMessageHandlers.delete(func);
+      };
+    },
+    // info 订阅通道就绪（端口已到达）；已就绪时立即回调
+    onReady: (func: () => void) => {
+      if (hostNodeReady) {
+        func();
+        return () => undefined;
+      }
+      hostNodeReadyHandlers.add(func);
+      return () => {
+        hostNodeReadyHandlers.delete(func);
       };
     },
   },

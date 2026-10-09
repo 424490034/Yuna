@@ -1,6 +1,6 @@
 /**
  * 引导逻辑测试：@codingame 宿主包以 mock 替代（其 ESM 形态无法在 jest 中直接加载），
- * 断言的是引导编排本身——幂等、禁用跳过、单扩展失败隔离、文件映射与注册调用。
+ * 断言的是引导编排本身——幂等、禁用过滤、单扩展失败隔离、入口点登记与注册调用。
  */
 import {
 	bootstrapExtHost,
@@ -22,6 +22,8 @@ const registerFileUrlCalls: Array<{ inner: string; url: string }> = [];
 const fileDisposeCalls: string[] = [];
 /** 扩展文件地址构造调用记录（断言懒加载：注册阶段只造地址、不读内容） */
 const createFileUrlCalls: Array<{ id: string; relative: string }> = [];
+/** 路径信息查询调用记录（断言注册阶段不触碰文件系统：注册成本与扩展体积无关） */
+const statPathCalls: Array<{ id: string; relative: string }> = [];
 /**
  * 模拟文件服务的已登记路径集合。
  * 生产侧（`monaco-vscode-files-service-override` 的扩展文件登记）对同一路径重复登记会抛
@@ -37,22 +39,30 @@ jest.mock('@codingame/monaco-vscode-api', () => ({
 	initialize: async (options: unknown) => {
 		initializeCalls.push(options);
 	},
+	// info 激活改走官方扩展服务的「激活事件」通道（Worker 宿主无按 id 取 API 的能力）
+	getService: async () => ({ activateByEvent: async () => undefined }),
+	IExtensionService: { toString: () => 'IExtensionService' },
 }));
 
 jest.mock('@codingame/monaco-vscode-api/extensions', () => ({
-	ExtensionHostKind: { LocalProcess: 'LocalProcess' },
+	ExtensionHostKind: { LocalProcess: 'LocalProcess', LocalWebWorker: 'LocalWebWorker' },
 	registerExtension: (manifest: unknown, kind: unknown) => {
 		registerExtensionCalls.push({ manifest, kind });
+		// info 生产侧扩展位置为 `extension-file://<id>/<version>`，同一相对路径在不同扩展下互不冲突；
+		// info 此处以「扩展 id + 相对路径」为键复刻该契约，避免不同扩展的同名入口被误判为重复登记
+		const manifestRecord = manifest as { publisher?: unknown; name?: unknown };
+		const location = `${String(manifestRecord.publisher ?? '')}.${String(manifestRecord.name ?? '')}`;
 		return {
 			registerFileUrl: (inner: string, url: string) => {
+				const key = `${location}${inner}`;
 				registerFileUrlCalls.push({ inner, url });
-				if (registeredFilePaths.has(inner) || registerFileUrlCalls.length === registerFileUrlFailAt) {
+				if (registeredFilePaths.has(key) || registerFileUrlCalls.length === registerFileUrlFailAt) {
 					throw new Error(`file '${url}' already exists`);
 				}
-				registeredFilePaths.add(inner);
+				registeredFilePaths.add(key);
 				return {
 					dispose: () => {
-						registeredFilePaths.delete(inner);
+						registeredFilePaths.delete(key);
 						fileDisposeCalls.push(inner);
 					},
 				};
@@ -86,7 +96,8 @@ jest.mock('@codingame/monaco-vscode-css-default-extension', () => ({ whenReady: 
 jest.mock('@codingame/monaco-vscode-html-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-javascript-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-typescript-basics-default-extension', () => ({ whenReady: async () => undefined }));
-jest.mock('vscode/localExtensionHost', () => ({}));
+// info 扩展文件按需 provider 依赖官方文件服务（ESM 无法在 jest 加载），此处 mock 掉以断言引导编排本身
+jest.mock('../extHostFileProvider', () => ({ registerExtFileProvider: () => undefined }));
 // info 主题重放经 monacoSetup 的重放函数（其内部依赖 monaco 包，jest 无法解析 monaco-editor 故在边界 mock）：
 // info 记录调用次数——重放编排归属引导流程，主题注册与切换本身由 monacoSetup 的出厂语义保证
 const replayEditorThemeCalls: number[] = [];
@@ -103,8 +114,17 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 			{ id: 'demo.demo-ext', version: '1.2.3', enabled: true },
 			{ id: 'demo.disabled-ext', version: '1.0.0', enabled: false },
 		],
-		listFiles: async () => ['out/extension.js', 'package.json'],
-		readManifest: async () => ({ name: 'demo-ext', publisher: 'demo', version: '1.2.3', engines: { vscode: '*' } }),
+		readManifest: async () => ({
+			name: 'demo-ext',
+			publisher: 'demo',
+			version: '1.2.3',
+			engines: { vscode: '*' },
+			main: 'out/extension.js',
+		}),
+		statPath: async (id, relative) => {
+			statPathCalls.push({ id, relative });
+			return { exists: true, isDirectory: false, size: 1, children: [] };
+		},
 		log: () => undefined,
 		...overrides,
 	};
@@ -118,6 +138,7 @@ beforeEach(() => {
 	registerFileUrlCalls.length = 0;
 	fileDisposeCalls.length = 0;
 	createFileUrlCalls.length = 0;
+	statPathCalls.length = 0;
 	replayEditorThemeCalls.length = 0;
 	registeredFilePaths.clear();
 	apiDisposeCount = 0;
@@ -159,19 +180,21 @@ describe('ensureExtHostInitialized', () => {
 });
 
 describe('bootstrapExtHost', () => {
-	it('注册已启用扩展：逐文件 registerFileUrl，注册阶段不读文件内容', async () => {
+	it('注册已启用扩展：只登记入口点，注册阶段不枚举目录、不读文件内容', async () => {
 		const { deps } = createDeps();
 		const result = await bootstrapExtHost(deps);
 
 		expect(result.available).toBe(true);
 		expect(result.registered).toEqual(['demo.demo-ext']);
 		expect(registerExtensionCalls).toHaveLength(1);
-		// info 虚拟 URI 带版本段：升级后 URI 变化，宿主不会复用旧版本内容
+		// info 宿主运行位置：扩展注册到独立 worker（LocalWebWorker），不再占用渲染主线程
+		expect(registerExtensionCalls[0]!.kind).toBe('LocalWebWorker');
+		// info 只登记入口点：VS Code web 宿主取扩展代码只 fetch 入口一个文件（browser 扩展须自打包），
+		// info 其余文件由 extension-file 方案的按需 provider 在真正读取时解析
 		expect(registerFileUrlCalls).toEqual([
 			{ inner: '/out/extension.js', url: 'yuna-extension:///demo.demo-ext/1.2.3/out/extension.js' },
-			{ inner: '/package.json', url: 'yuna-extension:///demo.demo-ext/1.2.3/package.json' },
 		]);
-		// info 懒加载：未提供地址构造时也不读取任何文件内容（注册开销与扩展体积解耦）
+		// info 未提供地址构造时不读任何文件内容（注册开销与扩展体积解耦）
 		expect(createFileUrlCalls).toEqual([]);
 	});
 
@@ -244,38 +267,33 @@ describe('bootstrapExtHost', () => {
 		expect(timeoutCalls).toBeGreaterThanOrEqual(2);
 	});
 
-	it('规模超限的扩展跳过注册（不计失败、不报崩溃，仍计入进度）', async () => {
-		const seen: Array<{ done: number; total: number; id: string }> = [];
+	it('无任何按体积跳过的分支：巨型扩展与普通扩展一视同仁地注册', async () => {
 		const { deps } = createDeps({
 			listInstalled: async () => [
 				{ id: 'huge.huge-ext', version: '1.0.0', enabled: true },
 				{ id: 'demo.demo-ext', version: '1.2.3', enabled: true },
 			],
-			getExtensionFootprint: async (id: string) =>
-				id === 'huge.huge-ext'
-					? { files: 30000, bytes: 300 * 1024 * 1024, overLimit: true }
-					: { files: 10, bytes: 1024, overLimit: false },
-			onRegisterProgress: (progress) => seen.push(progress),
+			// info 两个扩展各自持有清单与入口：生产侧扩展位置为 `extension-file://<id>/<version>`，
+			// info 故不同扩展的同名入口互不冲突（注册表登记按位置隔离）
+			readManifest: async (id: string) => {
+				const [publisher, name] = id.split('.');
+				return {
+					name,
+					publisher,
+					version: '1.0.0',
+					engines: { vscode: '*' },
+					main: `out/${name}.js`,
+				};
+			},
 		});
 
 		const result = await bootstrapExtHost(deps);
 
-		// info 超限扩展既不注册也不计失败（计失败会被当作崩溃熔断，与「跳过」语义不符）
-		expect(result.skipped).toEqual(['huge.huge-ext']);
+		// info 本仓库不设扩展体积上限：注册只取清单与入口点，故不存在「跳过」这一结果
+		expect(result.registered).toEqual(['huge.huge-ext', 'demo.demo-ext']);
 		expect(result.failures).toEqual([]);
-		expect(result.registered).toEqual(['demo.demo-ext']);
-		expect(registerExtensionCalls).toHaveLength(1);
-		// info 跳过的扩展也要推进进度，否则进度会停在半途
-		expect(seen.map((item) => item.done)).toEqual([1, 2]);
-	});
-
-	it('未提供规模探测时不门禁（缺省行为不变）', async () => {
-		const { deps } = createDeps({
-			listInstalled: async () => [{ id: 'demo.demo-ext', version: '1.2.3', enabled: true }],
-		});
-		const result = await bootstrapExtHost(deps);
-		expect(result.skipped).toEqual([]);
-		expect(result.registered).toEqual(['demo.demo-ext']);
+		// info 注册阶段不触碰文件系统（不 stat、不枚举目录）：注册成本与扩展体积无关，故不影响页面加载
+		expect(statPathCalls).toEqual([]);
 	});
 
 	it('禁用扩展不注册', async () => {
@@ -343,7 +361,7 @@ describe('unregisterExtensionFromHost', () => {
 
 		expect(listRegisteredExtensions()).toEqual([]);
 		// 残留的文件登记会让同一扩展的再次注册抛 `file '...' already exists`
-		expect(fileDisposeCalls).toEqual(['/out/extension.js', '/package.json']);
+		expect(fileDisposeCalls).toEqual(['/out/extension.js']);
 		expect(apiDisposeCount).toBe(1);
 	});
 
@@ -358,7 +376,7 @@ describe('unregisterExtensionFromHost', () => {
 		expect(again.registered).toEqual(['demo.demo-ext']);
 		expect(again.failures).toEqual([]);
 		expect(registerExtensionCalls).toHaveLength(2);
-		expect(registerFileUrlCalls).toHaveLength(2);
+		expect(registerFileUrlCalls).toHaveLength(1);
 	});
 
 	it('注销未注册的扩展返回 false 且无副作用', async () => {
@@ -367,17 +385,17 @@ describe('unregisterExtensionFromHost', () => {
 		expect(apiDisposeCount).toBe(0);
 	});
 
-	it('文件登记中途失败时释放已登记项并回滚该扩展', async () => {
+	it('入口点登记失败时回滚该扩展（不留半成品宿主句柄）', async () => {
 		const { deps } = createDeps();
-		registerFileUrlFailAt = 2;
+		registerFileUrlFailAt = 1;
 
 		const result = await bootstrapExtHost(deps);
 
 		expect(result.registered).toEqual([]);
 		expect(result.failures).toHaveLength(1);
 		expect(result.failures[0]!.reason).toContain('already exists');
-		// 首个已登记项被释放，宿主句柄被回滚，不留半成品状态
-		expect(fileDisposeCalls).toEqual(['/out/extension.js']);
+		// info 登记本身失败 → 无残留登记可释放，但宿主句柄必须回滚
+		expect(fileDisposeCalls).toEqual([]);
 		expect(apiDisposeCount).toBe(1);
 	});
 });
@@ -451,19 +469,15 @@ describe('主题重放（扩展状态栏部件的配色来源）', () => {
 });
 
 describe('宿主可加载 URL（扩展代码的 fetch / import 地址，懒加载不预读）', () => {
-	it('提供地址构造时逐文件登记该地址，且只造地址不读内容', async () => {
+	it('提供地址构造时只登记入口点地址，且只造地址不读内容', async () => {
 		const { deps } = createDeps();
 		await bootstrapExtHost(withFileUrls(deps));
 
 		expect(registerFileUrlCalls).toEqual([
 			{ inner: '/out/extension.js', url: 'http://fake/demo.demo-ext/out/extension.js' },
-			{ inner: '/package.json', url: 'http://fake/demo.demo-ext/package.json' },
 		]);
 		// info 地址由扩展 id + 相对路径构造，不含任何文件内容
-		expect(createFileUrlCalls).toEqual([
-			{ id: 'demo.demo-ext', relative: 'out/extension.js' },
-			{ id: 'demo.demo-ext', relative: 'package.json' },
-		]);
+		expect(createFileUrlCalls).toEqual([{ id: 'demo.demo-ext', relative: 'out/extension.js' }]);
 	});
 
 	it('未提供地址构造时回落逻辑 URI（非浏览器环境）', async () => {
@@ -483,17 +497,7 @@ describe('宿主可加载 URL（扩展代码的 fetch / import 地址，懒加�
 		const again = await bootstrapExtHost(hostDeps);
 
 		expect(again.registered).toEqual(['demo.demo-ext']);
-		expect(registerFileUrlCalls).toHaveLength(2);
+		expect(registerFileUrlCalls).toHaveLength(1);
 		expect(registerFileUrlCalls.every((call) => call.url.startsWith('http://fake/'))).toBe(true);
-	});
-
-	it('登记中途失败时释放已登记项（不留半成品状态）', async () => {
-		const { deps } = createDeps();
-		registerFileUrlFailAt = 2;
-
-		const result = await bootstrapExtHost(withFileUrls(deps));
-
-		expect(result.registered).toEqual([]);
-		expect(fileDisposeCalls).toEqual(['/out/extension.js']);
 	});
 });

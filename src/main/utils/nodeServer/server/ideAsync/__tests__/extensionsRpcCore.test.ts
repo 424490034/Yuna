@@ -42,6 +42,7 @@ const ACTIVATION_INDEX = {
 	startup: ['demo.demo-ext'],
 	byLanguage: { python: ['demo.demo-ext'] },
 	byCommand: { 'demo.hello': ['demo.demo-ext'] },
+	byEvent: { 'onLanguage:python': ['demo.demo-ext'], 'onCommand:demo.hello': ['demo.demo-ext'] },
 };
 
 /** 宿主设置固定返回 */
@@ -77,10 +78,10 @@ function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 } {
 	const calls: Record<string, unknown[]> = {};
 	const deps: ExtensionsRpcDeps = {
-		/** 记录扩展 id 并返回小规模画像（默认不触限） */
-		measureExtensionFootprint: async (id) => {
-			calls.measureExtensionFootprint = [id];
-			return { files: 2, bytes: 1024, overLimit: false };
+		/** 记录 id / 相对路径并返回路径信息 */
+		statExtensionPath: async (id, relativePath) => {
+			calls.statExtensionPath = [id, relativePath];
+			return { exists: true, isDirectory: false, size: 1024, children: [] };
 		},
 		/** 记录查询词与选项 */
 		searchExtensions: async (query, options) => {
@@ -356,7 +357,7 @@ describe('runExtensionsAction · 列表 / 卸载 / 启停', () => {
 		expect(calls.listInstalledExtensions).toEqual([{ userDataDir: '/tmp/userData' }]);
 	});
 
-	it('激活索引透传 userData 目录并原样回带三类激活事件', async () => {
+	it('激活索引透传 userData 目录并原样回带激活索引', async () => {
 		const { deps, calls } = createDeps();
 		const resp = await runExtensionsAction({ action: 'extensions:activationIndex' }, deps, CONTEXT);
 		expect(resp).toEqual({ ok: true, index: ACTIVATION_INDEX });
@@ -698,19 +699,26 @@ describe('runExtensionsAction · VS Code 扩展同步', () => {
 	});
 });
 
-describe('runExtensionsAction · 扩展规模画像（注册门禁）', () => {
-	it('返回扩展的文件数与总字节', async () => {
+describe('runExtensionsAction · 扩展路径信息（宿主文件系统按需解析）', () => {
+	it('返回路径的存在性 / 类型 / 大小', async () => {
 		const { deps, calls } = createDeps();
 		await expect(
-			runExtensionsAction({ action: 'extensions:extensionFootprint', payload: { id: 'demo.demo-ext' } }, deps, CONTEXT)
-		).resolves.toEqual({ ok: true, footprint: { files: 2, bytes: 1024, overLimit: false } });
-		expect(calls.measureExtensionFootprint).toEqual(['demo.demo-ext']);
+			runExtensionsAction(
+				{ action: 'extensions:pathInfo', payload: { id: 'demo.demo-ext', path: 'package.json' } },
+				deps,
+				CONTEXT
+			)
+		).resolves.toEqual({
+			ok: true,
+			info: { exists: true, isDirectory: false, size: 1024, children: [] },
+		});
+		expect(calls.statExtensionPath).toEqual(['demo.demo-ext', 'package.json']);
 	});
 
 	it('缺少 id 时返回 invalid-id', async () => {
 		const { deps } = createDeps();
 		await expect(
-			runExtensionsAction({ action: 'extensions:extensionFootprint', payload: {} }, deps, CONTEXT)
+			runExtensionsAction({ action: 'extensions:pathInfo', payload: {} }, deps, CONTEXT)
 		).resolves.toEqual({ ok: false, error: 'invalid-id' });
 	});
 });

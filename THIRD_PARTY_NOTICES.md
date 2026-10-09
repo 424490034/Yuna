@@ -58,6 +58,28 @@
 | 许可清单 | cgmanifest.json（登记 posh-git；Copyright (c) 2010-2018 Keith Dahlby, Keith Hill, and contributors；MIT License） |
 | 裁剪 | 未随包分发 psreadline/ 二进制目录（本项目不启用终端无障碍模式，脚本内对应分支条件不成立） |
 
-## 5. 其他开源依赖
+## 5. 扩展宿主（Node 进程）内嵌的 VS Code 源码
+
+IDE 的扩展宿主运行位置支持搬运到独立 Node 进程；该宿主的运行时代码由 VS Code 上游开源源码在**构建期**编译产出。
+
+| 项 | 说明 |
+| --- | --- |
+| 来源 | VS Code 上游源码，commit `7debcd0e2acdea1c52de81bf9ee1620444407dda`（版本 1.138.0），入口 `src/vs/workbench/api/node/extensionHostProcess.ts` |
+| 获取方式 | 构建脚本按需从上游源码归档下载（`scripts/ext-host-node/build.mjs`），源码归档与产物均**不入库** |
+| 构建产物 | `dist-electron/ext-host-node/extHostNodeMain.mjs`（esbuild 单文件 bundle，构建产物，不入库） |
+| 版权 | Copyright (c) Microsoft Corporation. All rights reserved. |
+| 许可 | MIT License |
+| 修改 | 未修改上游源码；构建期仅做打包（部分可选原生依赖保持 external，缺失时由上游自身的 try/catch 兜底） |
+
+随该 bundle 一起在构建期安装到隔离目录 `vendor/ext-host-node/`（该目录不入库）的依赖：
+
+| 包 | 版本 | 许可 |
+| --- | --- | --- |
+| vscode-regexpp | 3.1.0 | MIT |
+| @vscode/proxy-agent | 0.45.0 | MIT |
+
+---
+
+## 6. 其他开源依赖
 
 本项目通过 npm/pnpm 引入的所有依赖包的版权与许可信息，以各包自身声明的 LICENSE 为准。

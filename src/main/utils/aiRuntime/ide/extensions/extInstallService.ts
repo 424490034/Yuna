@@ -294,67 +294,46 @@ export async function listExtensionFiles(id: string, options: ExtRegistryOptions
 	return collectFiles(entry.installPath);
 }
 
-/** 扩展加载门禁：单扩展总字节上限（超过则不注册进宿主，避免传输/解析巨型扩展压垮主进程） */
-export const EXT_FOOTPRINT_MAX_BYTES = 50 * 1024 * 1024;
-
-/** 扩展加载门禁：单扩展文件数上限（超过则不注册进宿主，避免数万次文件读取拖垮启动） */
-export const EXT_FOOTPRINT_MAX_FILES = 5000;
-
-/** 扩展规模画像（注册前门禁依据） */
-export interface ExtFootprint {
-	/** 文件数 */
-	files: number;
-	/** 总字节 */
-	bytes: number;
-	/** 是否已达上限（true 时 files/bytes 为判定点下界值，未完成完整遍历） */
-	overLimit: boolean;
+/** 扩展内路径信息（供宿主文件系统按需解析：stat 与 readdir 合一） */
+export interface ExtPathInfo {
+	/** 路径是否存在 */
+	exists: boolean;
+	/** 是否为目录 */
+	isDirectory: boolean;
+	/** 字节大小（目录为 0） */
+	size: number;
+	/** 目录下的子项（文件为空数组） */
+	children: Array<{ name: string; isDirectory: boolean }>;
 }
 
 /**
- * 统计已安装扩展的规模（文件数 / 总字节），供注册前门禁使用。
+ * 读取扩展内某路径的信息（stat + readdir 合一）。
  *
- * 达到任一上限立即返回：巨型扩展（如 2 万文件的 Dart-Code）不必做完整遍历。
+ * 供宿主文件系统按需解析：宿主只在真正读取某个文件时才问一次，
+ * 注册阶段因此不必遍历整个扩展目录（与 VS Code web 宿主同口径）。
+ * 越界与未安装一律拒绝；路径缺失返回 `exists:false`（宿主按 FileNotFound 处理），不抛错。
  */
-export async function measureExtensionFootprint(id: string, options: ExtRegistryOptions): Promise<ExtFootprint> {
-	const state = await readRegistry(registryFileUnder(options.userDataDir));
-	const entry = registryEntryOf(state, id);
-	if (!entry) {
-		throw new Error(`扩展未安装：${id}`);
+export async function statExtensionPath(
+	id: string,
+	relativePath: string,
+	options: ExtRegistryOptions
+): Promise<ExtPathInfo> {
+	// info 空相对路径即扩展根目录，用 '.' 走同一条沙箱解析（越界防护与读取文件时一致）
+	const target = await resolveExtensionFilePath(id, relativePath || '.', options);
+	const stat = await fsp.stat(target).catch(() => null);
+	if (!stat) {
+		return { exists: false, isDirectory: false, size: 0, children: [] };
 	}
-	const root = extensionsRootUnder(options.userDataDir);
-	// info 与 listExtensionFiles 同口径的越界防护：installPath 必须落在托管根内
-	const rel = path.relative(root, entry.installPath);
-	if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-		throw new Error(`扩展安装路径越界：${entry.installPath}`);
+	if (!stat.isDirectory()) {
+		return { exists: true, isDirectory: false, size: stat.size, children: [] };
 	}
-	let files = 0;
-	let bytes = 0;
-	let overLimit = false;
-	/** 递归累计，触限即短路 */
-	const walk = async (dir: string): Promise<void> => {
-		const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
-		for (const item of entries) {
-			if (overLimit) {
-				return;
-			}
-			if (item.isDirectory()) {
-				await walk(path.join(dir, item.name));
-				continue;
-			}
-			if (!item.isFile()) {
-				continue;
-			}
-			files += 1;
-			const stat = await fsp.stat(path.join(dir, item.name)).catch(() => null);
-			bytes += stat?.size ?? 0;
-			if (files > EXT_FOOTPRINT_MAX_FILES || bytes > EXT_FOOTPRINT_MAX_BYTES) {
-				overLimit = true;
-				return;
-			}
-		}
+	const entries = await fsp.readdir(target, { withFileTypes: true }).catch(() => []);
+	return {
+		exists: true,
+		isDirectory: true,
+		size: 0,
+		children: entries.map((item) => ({ name: item.name, isDirectory: item.isDirectory() })),
 	};
-	await walk(entry.installPath);
-	return { files, bytes, overLimit };
 }
 
 /** 扩展文件内容（编码随内容自动判定） */

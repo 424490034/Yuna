@@ -7,6 +7,7 @@ function sampleIndex(overrides: Partial<ExtActivationIndex> = {}): ExtActivation
 		startup: ['demo.startup-ext'],
 		byLanguage: { python: ['demo.py-ext'], typescriptreact: ['demo.tsx-ext'] },
 		byCommand: { 'demo.hello': ['demo.cmd-ext'] },
+		byEvent: {},
 		...overrides,
 	};
 }
@@ -40,6 +41,7 @@ describe('createExtActivationEngine · 语言触发', () => {
 		expect(engine.onLanguage('python')).toEqual([]);
 		expect(engine.onCommand('demo.hello')).toEqual([]);
 		expect(engine.onStartup()).toEqual([]);
+		expect(engine.onEvent('onStartupFinished')).toEqual([]);
 	});
 });
 
@@ -53,6 +55,25 @@ describe('createExtActivationEngine · 命令触发', () => {
 		const engine = createExtActivationEngine({ index: sampleIndex() });
 		expect(engine.onCommand('demo.nope')).toEqual([]);
 		expect(engine.activated()).toEqual([]);
+	});
+});
+
+describe('createExtActivationEngine · 通用事件触发', () => {
+	it('按完整事件触发（如 onStartupFinished / onView:xxx）', () => {
+		const engine = createExtActivationEngine({
+			index: sampleIndex({
+				byEvent: { onStartupFinished: ['demo.lazy-ext'], 'onView:demo.view': ['demo.view-ext'] },
+			}),
+		});
+		expect(engine.onEvent('onStartupFinished')).toEqual(['demo.lazy-ext']);
+		expect(engine.onEvent('onView:demo.view')).toEqual(['demo.view-ext']);
+		// info 同一事件再次触发不重复返回
+		expect(engine.onEvent('onStartupFinished')).toEqual([]);
+	});
+
+	it('未声明的事件返回空数组', () => {
+		const engine = createExtActivationEngine({ index: sampleIndex() });
+		expect(engine.onEvent('onNotebookSerializer:demo.nb')).toEqual([]);
 	});
 });
 
@@ -79,7 +100,7 @@ describe('createExtActivationEngine · 启动激活与总开关', () => {
 describe('createExtActivationEngine · 状态管理', () => {
 	it('activated 按首次触发顺序累计且去重', () => {
 		const engine = createExtActivationEngine({
-			index: { startup: [], byLanguage: { a: ['demo.x', 'demo.y'], b: ['demo.x'] }, byCommand: {} },
+			index: { startup: [], byLanguage: { a: ['demo.x', 'demo.y'], b: ['demo.x'] }, byCommand: {}, byEvent: {} },
 		});
 		expect(engine.onLanguage('a')).toEqual(['demo.x', 'demo.y']);
 		expect(engine.onLanguage('b')).toEqual([]);

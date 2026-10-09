@@ -14,16 +14,15 @@ import {
 	createDefaultExtInstallDeps,
 	installFromMarket,
 	installFromVsix,
-	EXT_FOOTPRINT_MAX_BYTES,
 	listExtensionFiles,
 	listInstalledExtensions,
-	measureExtensionFootprint,
 	markExtensionCrashed,
 	readExtensionFile,
 	readExtensionFileRaw,
 	readExtensionManifestIdentity,
 	restartExtension,
 	setExtensionEnabled,
+	statExtensionPath,
 	uninstallExtension,
 } from './extInstallService';
 import type { ExtInstallDeps } from './extInstallService';
@@ -547,12 +546,12 @@ describe('listExtensionFiles', () => {
 	});
 });
 
-describe('measureExtensionFootprint', () => {
+describe('statExtensionPath', () => {
 	let workDir = '';
 	let vsixPath = '';
 
 	beforeEach(async () => {
-		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ext-footprint-'));
+		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ext-path-info-'));
 		vsixPath = path.join(workDir, 'demo.demo-ext.vsix');
 		await fsp.writeFile(vsixPath, await buildVsix(validVsixFiles()));
 	});
@@ -561,41 +560,39 @@ describe('measureExtensionFootprint', () => {
 		await fsp.rm(workDir, { recursive: true, force: true });
 	});
 
-	it('统计文件数与总字节（普通扩展不触发上限）', async () => {
+	it('文件返回大小且标记为非目录', async () => {
 		await installFromVsix(vsixPath, { userDataDir: workDir });
-		const footprint = await measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir });
-		expect(footprint.files).toBe(2);
-		expect(footprint.bytes).toBeGreaterThan(0);
-		expect(footprint.overLimit).toBe(false);
+		const info = await statExtensionPath('demo.demo-ext', 'package.json', { userDataDir: workDir });
+		expect(info.exists).toBe(true);
+		expect(info.isDirectory).toBe(false);
+		expect(info.size).toBeGreaterThan(0);
 	});
 
-	it('总字节超过 50MB 上限时短路返回 overLimit', async () => {
+	it('扩展根目录返回子项（供宿主 readdir 按需解析）', async () => {
 		await installFromVsix(vsixPath, { userDataDir: workDir });
-		const entry = registryEntryOf(await readRegistry(registryFileUnder(workDir)), 'demo.demo-ext');
-		expect(entry).not.toBeNull();
-		// info 造一个超过上限的文件（真实场景即 321MB 的巨型扩展，会让主进程 OOM）
-		await fsp.writeFile(path.join(entry!.installPath, 'huge.bin'), Buffer.alloc(EXT_FOOTPRINT_MAX_BYTES + 1));
-		const footprint = await measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir });
-		expect(footprint.overLimit).toBe(true);
+		const info = await statExtensionPath('demo.demo-ext', '', { userDataDir: workDir });
+		expect(info.exists).toBe(true);
+		expect(info.isDirectory).toBe(true);
+		expect(info.children.map((child) => child.name)).toContain('package.json');
+	});
+
+	it('缺失的路径返回 exists:false（不抛错，宿主按 FileNotFound 处理）', async () => {
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		const info = await statExtensionPath('demo.demo-ext', 'missing/nope.js', { userDataDir: workDir });
+		expect(info.exists).toBe(false);
 	});
 
 	it('未安装的 id 拒绝', async () => {
-		await expect(measureExtensionFootprint('demo.not-installed', { userDataDir: workDir })).rejects.toThrow(/扩展未安装/);
+		await expect(
+			statExtensionPath('demo.not-installed', 'package.json', { userDataDir: workDir })
+		).rejects.toThrow(/扩展未安装/);
 	});
 
-	it('注册表 installPath 越界时拒绝（防越界统计）', async () => {
+	it('路径越界时拒绝', async () => {
 		await installFromVsix(vsixPath, { userDataDir: workDir });
-		const filePath = registryFileUnder(workDir);
-		const entry = registryEntryOf(await readRegistry(filePath), 'demo.demo-ext');
-		await fsp.writeFile(
-			filePath,
-			JSON.stringify({
-				version: 1,
-				extensions: { 'demo.demo-ext': { ...entry, installPath: path.dirname(workDir) } },
-			}),
-			'utf-8'
-		);
-		await expect(measureExtensionFootprint('demo.demo-ext', { userDataDir: workDir })).rejects.toThrow(/越界/);
+		await expect(
+			statExtensionPath('demo.demo-ext', '../../escape.js', { userDataDir: workDir })
+		).rejects.toThrow(/越界/);
 	});
 });
 
@@ -731,6 +728,7 @@ describe('buildActivationIndex', () => {
 			startup: [],
 			byLanguage: {},
 			byCommand: {},
+			byEvent: {},
 		});
 	});
 
@@ -748,6 +746,11 @@ describe('buildActivationIndex', () => {
 			startup: ['demo.demo-ext'],
 			byLanguage: { python: ['demo.demo-ext'] },
 			byCommand: { 'demo.hello': ['demo.demo-ext'] },
+			byEvent: {
+				'onLanguage:python': ['demo.demo-ext'],
+				'onCommand:demo.hello': ['demo.demo-ext'],
+				'*': ['demo.demo-ext'],
+			},
 		});
 	});
 
@@ -765,6 +768,7 @@ describe('buildActivationIndex', () => {
 			startup: [],
 			byLanguage: {},
 			byCommand: {},
+			byEvent: {},
 		});
 
 		await setExtensionEnabled('demo.demo-ext', true, { userDataDir: workDir });
@@ -852,6 +856,7 @@ describe('崩溃熔断状态流转', () => {
 			startup: [],
 			byLanguage: {},
 			byCommand: {},
+			byEvent: {},
 		});
 		// info 崩溃不是卸载：版本目录必须保留，用户可重启恢复
 		await expect(exists(extensionVersionDirUnder(workDir, 'demo.demo-ext', '1.2.3'))).resolves.toBe(true);

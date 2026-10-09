@@ -263,26 +263,28 @@ export async function setHostSettings(patch: Partial<ExtHostSettings>): Promise<
 	return resp.settings;
 }
 
-/** 扩展规模画像（注册门禁依据：文件数 / 总字节） */
-export interface ExtFootprint {
-	/** 文件数 */
-	files: number;
-	/** 总字节 */
-	bytes: number;
-	/** 是否已达上限 */
-	overLimit: boolean;
+/** 扩展内路径信息（宿主文件系统按需解析：stat 与 readdir 合一） */
+export interface ExtPathInfo {
+	/** 路径是否存在 */
+	exists: boolean;
+	/** 是否为目录 */
+	isDirectory: boolean;
+	/** 字节大小（目录为 0） */
+	size: number;
+	/** 目录下的子项（文件为空数组） */
+	children: Array<{ name: string; isDirectory: boolean }>;
 }
 
-/** 读取扩展规模（注册前门禁；扩展未安装或读取失败时抛错） */
-export async function getExtensionFootprint(id: string): Promise<ExtFootprint> {
-	const resp = await callExtensionsRpc<{ ok?: boolean; footprint?: ExtFootprint }>({
-		action: 'extensions:extensionFootprint',
-		payload: { id },
+/** 读取扩展内某路径的信息（宿主文件系统按需解析；扩展未安装或路径越界时抛错） */
+export async function statExtensionPath(id: string, relative: string): Promise<ExtPathInfo> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; info?: ExtPathInfo }>({
+		action: 'extensions:pathInfo',
+		payload: { id, path: relative },
 	});
-	if (!resp.footprint) {
-		throw new Error(`extension-footprint-missing:${id}`);
+	if (!resp.info) {
+		throw new Error(`extension-path-info-missing:${id}`);
 	}
-	return resp.footprint;
+	return resp.info;
 }
 
 /** VS Code 同步的跳过原因 */
