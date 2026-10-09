@@ -153,6 +153,8 @@ export type TerminalAppSettings = {
 	hotkeys: TerminalHotkeysUserMap;
 	/** 全局展示顺序表（自定义 + 内置 + codeCli 的 profile id）；未登记 id 按默认规则追加尾部。 */
 	profileOrder: string[];
+	/** 终端 shell integration（OSC 633 命令精确上报）；关闭时不注入回落启发式。 */
+	shellIntegration: { enabled: boolean };
 };
 
 export const DEFAULT_PROFILE_ID = 'default';
@@ -286,6 +288,7 @@ export function defaultTerminalSettings(): TerminalAppSettings {
 		profileTypeDefaults: { local: {}, ssh: {} },
 		hotkeys: {},
 		profileOrder: [],
+		shellIntegration: { enabled: true },
 	};
 }
 
@@ -400,6 +403,7 @@ export function normalizeTerminalSettings(raw: unknown): TerminalAppSettings {
 		profileTypeDefaults,
 		hotkeys: normalizeTerminalHotkeysUserMap(obj.hotkeys),
 		profileOrder: normalizeProfileOrder(obj.profileOrder),
+		shellIntegration: normalizeShellIntegration(obj.shellIntegration),
 	};
 }
 
@@ -1180,6 +1184,15 @@ function normalizeProfileOrder(value: unknown): string[] {
 		}
 	}
 	return Array.from(seen);
+}
+
+/** 清洗 shell integration 开关：非对象或缺省回落默认开启。 */
+function normalizeShellIntegration(value: unknown): { enabled: boolean } {
+	if (!value || typeof value !== 'object') {
+		return { enabled: true };
+	}
+	const enabled = (value as Record<string, unknown>).enabled;
+	return { enabled: typeof enabled === 'boolean' ? enabled : true };
 }
 
 function normalizeTerminalHotkeysUserMap(value: unknown): TerminalHotkeysUserMap {

@@ -41,6 +41,8 @@ build/openclaw-plugins
 build/preinstalled-skills
 build/.preinstalled-skills-cache
 dist-electron
+# 扩展宿主（Node 进程）构建期下载的源码与依赖（由 scripts/ext-host-node/build.mjs 自动获取，不入库）
+vendor/ext-host-node
 resources/bin
 resources/binaries
 # 内置团队专家目录（agency-agents 全量 md 不入库；打包前由 before-pack 自动拉取校验）

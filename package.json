@@ -785,6 +785,10 @@
         "to": "resources/builtin-prompts/"
       },
       {
+        "from": "./resources/shell-integration/",
+        "to": "resources/shell-integration/"
+      },
+      {
         "from": "./src/build/Release",
         "to": "native",
         "filter": [

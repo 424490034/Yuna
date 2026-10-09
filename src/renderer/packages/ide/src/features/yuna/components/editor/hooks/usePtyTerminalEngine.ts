@@ -17,7 +17,10 @@ import { wirePtyTerminalSession, type PtyTerminalSessionShell } from '../pty/pty
 import { wirePtyTerminalHotkeys } from '../pty/ptyTerminalHotkeyWiring';
 import { createPtyTerminalResize } from '../pty/ptyTerminalResize';
 import { createTerminalCommandDetection } from '../pty/commandDetection/commandDetection';
+import { attachShellIntegrationOsc } from '../pty/commandDetection/shellIntegrationOsc';
+import { takeShellIntegrationNonce } from '../pty/shellIntegrationNonceRegistry';
 import type { TerminalSelectionSnapshot } from '../../../utils/terminalSnapshot';
+import { buildCommandSnapshot } from '../../../utils/terminalSnapshot';
 import { usePtyTerminalViewSync } from './usePtyTerminalViewSync';
 
 // 引擎 hook：持有终端运行时全部引用与生命周期 effect
@@ -42,6 +45,8 @@ export function usePtyTerminalEngine(deps: {
 	openSearchFromSelectionRef: MutableRefObject<(term: XTerm) => void>;
 	/** 组装当前终端选区快照（命令行 + 目录 + 选中输出）；无选区返回 null */
 	getSelectionSnapshotRef: MutableRefObject<() => TerminalSelectionSnapshot | null>;
+	/** 组装指定序号命令的全量快照（完整输出，含退出码）；命令不存在返回 null */
+	getCommandSnapshotRef: MutableRefObject<(index: number) => TerminalSelectionSnapshot | null>;
 } {
 	const {
 		sessionId,
@@ -83,6 +88,8 @@ export function usePtyTerminalEngine(deps: {
 	const openSearchFromSelectionRef = useRef<(term: XTerm) => void>(() => {});
 	// 终端选区快照桥接：主 effect 内装配命令检测后回填（终端未挂载时返回 null）
 	const getSelectionSnapshotRef = useRef<() => TerminalSelectionSnapshot | null>(() => null);
+	// 命令级全量快照桥接：按序号取已完成命令的完整输出（终端未挂载或命令不存在时返回 null）
+	const getCommandSnapshotRef = useRef<(index: number) => TerminalSelectionSnapshot | null>(() => null);
 	// 渲染时同步激活 / 退出回调 / t 的最新引用
 	activeRef.current = active;
 	onExitRef.current = onSessionExit;
@@ -180,6 +187,77 @@ export function usePtyTerminalEngine(deps: {
 
 		// 命令检测能力（每个终端实例一份）：驱动命令生命周期并供选区快照取命令行
 		const commandDetection = createTerminalCommandDetection(term, { getCwd: () => cwdRef.current });
+		// shell integration：nonce 已随会话创建下发；挂载 OSC 适配器（上游 ShellIntegrationAddon 1:1 路由）
+		const nonce = takeShellIntegrationNonce(sessionId);
+		let oscDispose: (() => void) | null = null;
+		if (nonce) {
+			// info 首条 633/133 序列到达即切通道（卸载本地驱动的提示符识别与回车处理）
+			let sequenceSeen = false;
+			const markSequenceSeen = (): void => {
+				if (!sequenceSeen) {
+					sequenceSeen = true;
+					commandDetection.enterShellIntegrationMode();
+				}
+			};
+			oscDispose = attachShellIntegrationOsc(term, {
+				promptStart: () => {
+					markSequenceSeen();
+					commandDetection.promptStart();
+				},
+				commandStart: (opts?: { ignoreCommandLine?: boolean }) => {
+					markSequenceSeen();
+					commandDetection.commandStart(opts);
+				},
+				commandExecuted: () => {
+					markSequenceSeen();
+					commandDetection.commandExecuted();
+				},
+				commandFinished: (code) => {
+					markSequenceSeen();
+					commandDetection.commandFinished(code);
+				},
+				commandLine: (cmd, trusted) => {
+					markSequenceSeen();
+					commandDetection.setCommandLine(cmd, trusted);
+				},
+				continuationStart: () => commandDetection.continuationStart(),
+				continuationEnd: () => commandDetection.continuationEnd(),
+				rightPromptStart: () => commandDetection.rightPromptStart(),
+				rightPromptEnd: () => commandDetection.rightPromptEnd(),
+				setCwd: (cwd, trusted) => {
+					markSequenceSeen();
+					// info 可信 cwd 才更新（上游 nonce 信任链；不可信来源不覆盖）
+					if (trusted) {
+						// info cwdRef 同步：会话 cwd 刷新以 OSC 可信序列为准（比启发式更快更准）
+						cwdRef.current = cwd;
+						commandDetection.setCwd(cwd);
+					}
+				},
+				continuationPrompt: (v) => commandDetection.setContinuationPrompt(v),
+				promptType: (_v) => {
+					// info 提示符类型登记（上游 PromptTypeDetectionCapability）；当前无消费方，仅保留事件链
+				},
+				promptTerminator: (v, lastLine) => {
+					markSequenceSeen();
+					commandDetection.setPromptTerminator(v, lastLine);
+				},
+				hasRichCommandDetection: (v) => {
+					markSequenceSeen();
+					commandDetection.setHasRichCommandDetection(v);
+				},
+				isWindowsPty: (v) => {
+					markSequenceSeen();
+					commandDetection.setIsWindowsPty(v);
+				},
+				task: () => commandDetection.setIsCommandStorageDisabled(),
+				envJson: () => {},
+				envSingleStart: () => {},
+				envSingleDelete: () => {},
+				envSingleEntry: () => {},
+				envSingleEnd: () => {},
+				addMark: () => {},
+			}, nonce).dispose;
+		}
 		// 选区快照桥接：点击「添加到对话」瞬间冻结选中输出，并按选区起始行回溯所属命令
 		getSelectionSnapshotRef.current = () => {
 			if (!term.hasSelection()) {
@@ -201,17 +279,31 @@ export function usePtyTerminalEngine(deps: {
 			const startLine = pos
 				? Math.min(pos.start.y, pos.end.y)
 				: baseY + term.buffer.active.cursorY;
-			const command =
-				commandDetection.getCommandForLine(startLine)?.command ??
-				commandDetection.getSnapshotForLine(startLine)?.command ??
-				'';
+			// info 完整命令对象携带 OSC 633;D 上报的退出码（启发式路径无来源，为 undefined 时头部不写）
+			const cmd = commandDetection.getCommandForLine(startLine);
+			const command = cmd?.command ?? commandDetection.getSnapshotForLine(startLine)?.command ?? '';
 			return {
 				command,
 				cwd: cwdRef.current,
+				...(typeof cmd?.exitCode === 'number' ? { exitCode: cmd.exitCode } : {}),
 				output,
 				// info 行数按有效行计（末尾换行不计入，避免 chip 多显示一行）
 				lineCount: output.replace(/\n+$/, '').split('\n').length,
 			};
+		};
+
+		// 命令级全量快照桥接：按序号取已完成命令，输出按命令起止标记从缓冲区裁剪
+		getCommandSnapshotRef.current = (index: number) => {
+			const cmd = commandDetection.getCommandByIndex(index);
+			if (!cmd) {
+				return null;
+			}
+			const cwd = cmd.cwd ?? cwdRef.current;
+			const exitCode = typeof cmd.exitCode === 'number' ? cmd.exitCode : undefined;
+			// info 输出优先取命令标记间的缓冲区全量；启发式路径 getOutput 为空时回落选区外兜底（空串仍可挂附件）
+			const output = cmd.getOutput() ?? '';
+			const snapshot = buildCommandSnapshot({ command: cmd.command, cwd, exitCode, output });
+			return snapshot;
 		};
 
 		// 容器尺寸变化自适应
@@ -231,8 +323,10 @@ export function usePtyTerminalEngine(deps: {
 			cancelPendingPasteConfirm();
 			closeContextMenu();
 			sessionWiring.disposeSession();
+			oscDispose?.();
 			commandDetection.dispose();
 			getSelectionSnapshotRef.current = () => null;
+			getCommandSnapshotRef.current = () => null;
 			instance.dispose();
 			termRef.current = null;
 			fitRef.current = null;
@@ -242,5 +336,5 @@ export function usePtyTerminalEngine(deps: {
 	// 设置 / 主题热更新与激活标签尺寸自适应（独立 hook，保持主 effect 专注装配）
 	usePtyTerminalViewSync({ termRef, fitRef, zoomLevelRef, settings, themeColors, active, sessionId });
 
-	return { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef, getSelectionSnapshotRef };
+	return { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef, getSelectionSnapshotRef, getCommandSnapshotRef };
 }

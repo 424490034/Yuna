@@ -11,6 +11,7 @@ import { cloneMarker } from './partialTerminalCommand';
 import { createRunOnceTask, type RunOnceTask } from './runOnceTask';
 import { CursorMoveWaiter } from './cursorMoveWaiter';
 import { fireBufferLineDelete, rescanExecutedMarker } from './windowsCommandRescan';
+import { shouldDisableConptyCorrection } from './shellIntegrationGate';
 import type { CommandDetectionHost, PtyHeuristics } from './heuristicsTypes';
 import type { ITerminalCommand } from './terminalCommand';
 
@@ -70,11 +71,26 @@ export class WindowsPtyHeuristics implements PtyHeuristics {
 		});
 	}
 
-	/** 命令开始：起始标记先落在提示符起点的克隆处，再轮询校正到真实提示符行 */
+	/** 命令开始：起始标记先落在提示符起点的克隆处，再轮询校正到真实提示符行；富检测时序列位置可信，直接登记不再猜测 */
 	handleCommandStart(): void {
 		const current = this.host.currentCommand;
 		current.commandStartX = this.terminal.buffer.active.cursorX;
 		this.host.commandMarkers.length = 0;
+
+		// info 富命令检测已置位：序列位置已可信，跳过 conpty 校正轮询（设计 4.6 规则 4）
+		if (shouldDisableConptyCorrection(this.host.isRichCommandDetection)) {
+			current.commandStartMarker = current.promptStartMarker
+				? cloneMarker(this.terminal, current.promptStartMarker)
+				: this.terminal.registerMarker(0);
+			if (current.commandStartMarker) {
+				const line = this.terminal.buffer.active.getLine(current.commandStartMarker.line);
+				if (line) {
+					current.commandStartLineContent = line.translateToString(true);
+				}
+			}
+			this.host.fireCommandStarted(current.commandStartMarker);
+			return;
+		}
 
 		const initialMarker = (current.commandStartMarker = current.promptStartMarker
 			? cloneMarker(this.terminal, current.promptStartMarker)
@@ -159,16 +175,24 @@ export class WindowsPtyHeuristics implements PtyHeuristics {
 		this.host.fireCommandStarted(current.commandStartMarker);
 	}
 
-	/** 命令执行：用收集到的光标移动标记校正起始/执行位置 */
+	/** 命令执行：用收集到的光标移动标记校正起始/执行位置；富检测时序列即可信位置，直接落标记 */
 	handleCommandExecuted(): void {
 		if (this.adjustTask) {
 			this.flushPendingHandleCommandStartTask();
 		}
 		this.cursorMoveListener?.dispose();
 		this.cursorMoveListener = undefined;
+		const current = this.host.currentCommand;
+		// info 富命令检测已置位：C 序列到达时光标即执行位置，不再依赖光标移动标记推断（设计 4.6 规则 4）
+		if (shouldDisableConptyCorrection(this.host.isRichCommandDetection)) {
+			current.commandExecutedMarker = this.terminal.registerMarker(0);
+			current.commandExecutedX = this.terminal.buffer.active.cursorX;
+			this.host.fireCommandExecuted(current);
+			return;
+		}
 		this.evaluateCommandMarkers();
-		this.host.currentCommand.commandExecutedX = this.terminal.buffer.active.cursorX;
-		this.host.fireCommandExecuted(this.host.currentCommand);
+		current.commandExecutedX = this.terminal.buffer.active.cursorX;
+		this.host.fireCommandExecuted(current);
 	}
 
 	/** 命令完结前：执行事件缺失时用收集标记补执行（如补全场景） */
@@ -188,8 +212,12 @@ export class WindowsPtyHeuristics implements PtyHeuristics {
 		this.evaluateCommandMarkers();
 	}
 
-	/** 命令完结后：按命令行文本重定位执行位置 */
+	/** 命令完结后：按命令行文本重定位执行位置；富检测时序列位置可信，不做重定位 */
 	postHandleCommandFinished(): void {
+		// info 富命令检测已置位：标记由序列直接落位，文本重定位反而可能偏移（设计 4.6 规则 4）
+		if (shouldDisableConptyCorrection(this.host.isRichCommandDetection)) {
+			return;
+		}
 		rescanExecutedMarker(this.terminal, this.host.currentCommand);
 	}
 

@@ -1,0 +1,319 @@
+/**
+ * shellIntegrationInjection：shell integration 注入参数与环境混入项生成。
+ * 参数表、shell 判定与 zsh ZDOTDIR/filesToCopy 流程按 OSC 633 协议脚本激活方式实现；
+ * 本项目差异仅 pwsh UTF-8 初始化串并入参数模板的 {1} 槽位。
+ */
+
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { app } from 'electron';
+
+/** 注入结果：injection = 可注入；failure = 回落启发式（reason 语义对注入失败原因分类） */
+export type ShellIntegrationInjection =
+	| {
+			type: 'injection';
+			/** 替换后的启动参数 */
+			newArgs: string[];
+			/** 混入进程环境 */
+			envMixin: Record<string, string>;
+			/** zsh 场景：复制到 ZDOTDIR 的文件（source → dest） */
+			filesToCopy?: { source: string; dest: string }[];
+	  }
+	| {
+			type: 'failure';
+			reason:
+				| 'InjectionSettingDisabled'
+				| 'NoExecutable'
+				| 'UnsupportedArgs'
+				| 'UnsupportedShell'
+				| 'FailedToSetStickyBit'
+				| 'FailedToCreateTmpDir';
+	  };
+
+/** 注入入参 */
+export type ShellIntegrationInjectionParams = {
+	/** 已解析的 shell 可执行路径 */
+	executable: string;
+	/** 现有参数 */
+	originalArgs: string[] | undefined;
+	/** 渲染层生成的 nonce（可选） */
+	nonce?: string;
+	/** pwsh 现有 UTF-8 初始化串（本项目独有：与本会话参数合并） */
+	pwshUtf8Command?: string;
+	/** 应用名（zsh ZDOTDIR 目录名用；测试可注入固定值） */
+	applicationName?: string;
+};
+
+/** 注入构建的环境开关（上游 ITerminalProcessOptions.shellIntegration） */
+export type ShellIntegrationBuildOptions = {
+	/** 全局开关（关闭直接 failure:InjectionSettingDisabled） */
+	enabled: boolean;
+};
+
+/** shell 判定用可执行名（Windows 取 basename 小写） */
+function shellBasename(executable: string): string {
+	return process.platform === 'win32' ? basename(executable).toLowerCase() : basename(executable);
+}
+
+/** pwsh 系登录参数（上游 pwshLoginArgs） */
+const pwshLoginArgs = ['-login', '-l'];
+/** POSIX 登录参数（上游 shLoginArgs） */
+const shLoginArgs = ['--login', '-l'];
+/** POSIX 交互参数（上游 shInteractiveArgs） */
+const shInteractiveArgs = ['-i', '--interactive'];
+/** pwsh 隐含参数（上游 pwshImpliedArgs） */
+const pwshImpliedArgs = ['-nol', '-nologo'];
+
+/** 上游 ShellIntegrationExecutable：参数表键 */
+const enum ShellIntegrationExecutable {
+	WindowsPwsh = 'windows-pwsh',
+	WindowsPwshLogin = 'windows-pwsh-login',
+	Pwsh = 'pwsh',
+	PwshLogin = 'pwsh-login',
+	Zsh = 'zsh',
+	ZshLogin = 'zsh-login',
+	Bash = 'bash',
+	Fish = 'fish',
+	FishLogin = 'fish-login',
+}
+
+/** 上游 shellIntegrationArgs 参数表（1:1） */
+const shellIntegrationArgs = new Map<ShellIntegrationExecutable, string[]>();
+// info try/catch 吞执行策略错误（archive 发行版场景，上游注释同义）
+shellIntegrationArgs.set(ShellIntegrationExecutable.WindowsPwsh, ['-noexit', '-command', 'try { . "{0}\\shellIntegration.ps1" } catch {}{1}']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.WindowsPwshLogin, ['-l', '-noexit', '-command', 'try { . "{0}\\shellIntegration.ps1" } catch {}{1}']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.Pwsh, ['-noexit', '-command', '. "{0}/shellIntegration.ps1"{1}']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.PwshLogin, ['-l', '-noexit', '-command', '. "{0}/shellIntegration.ps1"']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.Zsh, ['-i']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.ZshLogin, ['-il']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.Bash, ['--init-file', '{0}/shellIntegration-bash.sh']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.Fish, ['--init-command', 'source "{0}/shellIntegration.fish"']);
+shellIntegrationArgs.set(ShellIntegrationExecutable.FishLogin, ['-l', '--init-command', 'source "{0}/shellIntegration.fish"']);
+
+/** 判定 pwsh 登录参数（上游 arePwshLoginArgs） */
+export function arePwshLoginArgs(originalArgs: string[] | undefined): boolean {
+	const args = originalArgs ?? [];
+	const lower = args.map((a) => a.toLowerCase());
+	return (
+		(args.length === 1 && pwshLoginArgs.includes(lower[0] ?? '')) ||
+		(args.length === 2 &&
+			(pwshLoginArgs.includes(lower[0] ?? '') || pwshLoginArgs.includes(lower[1] ?? '')) &&
+			(pwshImpliedArgs.includes(lower[0] ?? '') || pwshImpliedArgs.includes(lower[1] ?? '')))
+	);
+}
+
+/** 判定 pwsh 隐含参数（上游 arePwshImpliedArgs：无参数也命中） */
+export function arePwshImpliedArgs(originalArgs: string[] | undefined): boolean {
+	const args = originalArgs ?? [];
+	const lower = args.map((a) => a.toLowerCase());
+	return args.length === 0 || (args.length === 1 && pwshImpliedArgs.includes(lower[0] ?? ''));
+}
+
+/** 判定 zsh/bash/fish 登录参数（上游 areZshBashFishLoginArgs；过滤交互参数后单参命中） */
+export function areZshBashFishLoginArgs(originalArgs: string[] | undefined): boolean {
+	const filtered = (originalArgs ?? []).filter((arg) => !shInteractiveArgs.includes(arg.toLowerCase()));
+	return filtered.length === 1 && shLoginArgs.includes(filtered[0]?.toLowerCase() ?? '');
+}
+
+/**
+ * 生成 shell integration 注入参数与环境混入项（上游 getShellIntegrationInjection 1:1 流程；
+ * sticky bit 与上游 async chmod 的差异：本会话创建路径同步执行，语义一致）。
+ */
+export function getShellIntegrationInjection(
+	params: ShellIntegrationInjectionParams,
+	options: ShellIntegrationBuildOptions,
+): ShellIntegrationInjection {
+	const { executable, originalArgs } = params;
+	// info 全局开关关闭（上游 ShellIntegrationInjectionFailureReason.InjectionSettingDisabled）
+	if (!options.enabled) {
+		return { type: 'failure', reason: 'InjectionSettingDisabled' };
+	}
+	// info 无可执行文件（上游 NoExecutable）
+	if (!executable) {
+		return { type: 'failure', reason: 'NoExecutable' };
+	}
+
+	const shell = shellBasename(executable);
+	const scriptRoot = resolveShellIntegrationScriptRoot();
+	const type = 'injection' as const;
+	let newArgs: string[] | undefined;
+	const envMixin: Record<string, string> = {
+		VSCODE_INJECTION: '1',
+	};
+	// info nonce 可选（上游 options.shellIntegration.nonce）
+	if (params.nonce) {
+		envMixin.VSCODE_NONCE = params.nonce;
+	}
+
+	// Windows
+	if (process.platform === 'win32') {
+		if (shell === 'pwsh.exe' || shell === 'powershell.exe') {
+			// info 本项目差异：本会话带 UTF-8 初始化串（-NoProfile -Command …），
+			// 上游模板为默认参数表；此处把 UTF-8 串并入 {1} 位置，等价 `catch {}{1}` 槽位。
+			const utf8 = params.pwshUtf8Command ?? '';
+			if (!originalArgs || originalArgs.length === 0 || arePwshImpliedArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.WindowsPwsh) ?? [])];
+			} else if (arePwshLoginArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.WindowsPwshLogin) ?? [])];
+			}
+			if (!newArgs) {
+				return { type: 'failure', reason: 'UnsupportedArgs' };
+			}
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '')
+				.replace('{0}', scriptRoot)
+				.replace('{1}', utf8 ? `; ${utf8}` : '');
+			// info 本项目基线保留（决策 A）：默认 pwsh 会话注入前带 -NoLogo -NoProfile -ExecutionPolicy Bypass，
+			// 上游模板会整体替换参数丢掉基线；仅当携带 UTF-8 初始化串（基线场景）时回补头部基线参数，
+			// 用户显式传参的会话沿用上游替换语义不动。
+			if (utf8) {
+				newArgs = ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', ...newArgs];
+			}
+			envMixin.VSCODE_STABLE = '0';
+			return { type, newArgs, envMixin };
+		}
+		// info Windows 其余 shell（含 bash.exe）不支持（本会话默认 cmd/pwsh，bash.exe 由 WSL/GitBash profile 显式创建）
+		return { type: 'failure', reason: 'UnsupportedShell' };
+	}
+
+	// Linux & macOS
+	switch (shell) {
+		case 'bash': {
+			if (!originalArgs || originalArgs.length === 0) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Bash) ?? [])];
+			} else if (areZshBashFishLoginArgs(originalArgs)) {
+				envMixin.VSCODE_SHELL_LOGIN = '1';
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Bash) ?? [])];
+			}
+			if (!newArgs) {
+				return { type: 'failure', reason: 'UnsupportedArgs' };
+			}
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+			envMixin.VSCODE_STABLE = '0';
+			return { type, newArgs, envMixin };
+		}
+		case 'fish': {
+			if (!originalArgs || originalArgs.length === 0) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Fish) ?? [])];
+			} else if (areZshBashFishLoginArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.FishLogin) ?? [])];
+			}
+			if (!newArgs) {
+				return { type: 'failure', reason: 'UnsupportedArgs' };
+			}
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+			return { type, newArgs, envMixin };
+		}
+		case 'pwsh': {
+			const utf8 = params.pwshUtf8Command ?? '';
+			if (!originalArgs || originalArgs.length === 0 || arePwshImpliedArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Pwsh) ?? [])];
+			} else if (arePwshLoginArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.PwshLogin) ?? [])];
+			}
+			if (!newArgs) {
+				return { type: 'failure', reason: 'UnsupportedArgs' };
+			}
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '')
+				.replace('{0}', scriptRoot)
+				.replace('{1}', utf8 ? `; ${utf8}` : '');
+			envMixin.VSCODE_STABLE = '0';
+			return { type, newArgs, envMixin };
+		}
+		case 'zsh': {
+			if (!originalArgs || originalArgs.length === 0) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.Zsh) ?? [])];
+			} else if (areZshBashFishLoginArgs(originalArgs)) {
+				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.ZshLogin) ?? [])];
+			}
+			if (!newArgs) {
+				return { type: 'failure', reason: 'UnsupportedArgs' };
+			}
+			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', scriptRoot);
+
+			// info 把 .zshrc 等移入专用 ZDOTDIR 激活脚本（上游同款流程）
+			let username = 'unknown';
+			try {
+				username = userInfo().username;
+			} catch {
+				/* 取不到用户名回落 unknown */
+			}
+			const zdotdir = join(tmpdir(), `${username}-${params.applicationName ?? 'yuna'}-zsh`);
+			// info sticky bit：防其他用户删改（上游 0o1700；ENOENT 时建目录后补；失败原因对上游分类）
+			try {
+				chmodSync(zdotdir, 0o1700);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				if (!message.includes('ENOENT')) {
+					return { type: 'failure', reason: 'FailedToSetStickyBit' };
+				}
+				try {
+					mkdirSync(zdotdir, { recursive: true });
+					chmodSync(zdotdir, 0o1700);
+				} catch {
+					return { type: 'failure', reason: 'FailedToCreateTmpDir' };
+				}
+			}
+			envMixin.ZDOTDIR = zdotdir;
+			envMixin.USER_ZDOTDIR = process.env.ZDOTDIR ?? homedir() ?? '~';
+			const filesToCopy = [
+				{
+					source: join(scriptRoot, 'shellIntegration-rc.zsh'),
+					dest: join(zdotdir, '.zshrc'),
+				},
+				{
+					source: join(scriptRoot, 'shellIntegration-profile.zsh'),
+					dest: join(zdotdir, '.zprofile'),
+				},
+				{
+					source: join(scriptRoot, 'shellIntegration-env.zsh'),
+					dest: join(zdotdir, '.zshenv'),
+				},
+				{
+					source: join(scriptRoot, 'shellIntegration-login.zsh'),
+					dest: join(zdotdir, '.zlogin'),
+				},
+			];
+			return { type, newArgs, envMixin, filesToCopy };
+		}
+		default:
+			return { type: 'failure', reason: 'UnsupportedShell' };
+	}
+}
+
+/** 仓库内脚本根（测试/工具运行时向上回溯定位 repo/resources/shell-integration） */
+function repoShellIntegrationRoot(): string {
+	let dir = __dirname;
+	for (let i = 0; i < 8; i += 1) {
+		const candidate = join(dir, 'resources', 'shell-integration');
+		if (existsSync(candidate)) {
+			return candidate;
+		}
+		dir = dirname(dir);
+	}
+	return join(__dirname, 'resources', 'shell-integration');
+}
+
+/**
+ * 解析脚本资源根（双候选）：打包后取 `${resourcesPath}/resources/shell-integration`，
+ * 开发期回退仓库 `resources/shell-integration`；与内置提示词目录同范式。
+ */
+export function resolveShellIntegrationScriptRoot(): string {
+	try {
+		const packaged = join(process.resourcesPath, 'resources', 'shell-integration');
+		if (existsSync(packaged)) {
+			return packaged;
+		}
+	} catch {
+		/* resourcesPath 不可用时跳过 */
+	}
+	try {
+		const appRoot = join(app.getAppPath(), 'resources', 'shell-integration');
+		if (existsSync(appRoot)) {
+			return appRoot;
+		}
+	} catch {
+		/* app 未就绪时跳过 */
+	}
+	return repoShellIntegrationRoot();
+}

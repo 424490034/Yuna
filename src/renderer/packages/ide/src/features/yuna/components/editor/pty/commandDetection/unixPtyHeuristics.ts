@@ -4,7 +4,7 @@
  */
 
 import type { Terminal } from '@xterm/xterm';
-import type { CommandDetectionHost, PtyHeuristics } from './heuristicsTypes';
+import type { CommandDetectionHost, IHandleCommandOptions, PtyHeuristics } from './heuristicsTypes';
 
 /** 非 Windows 平台启发式策略 */
 export class UnixPtyHeuristics implements PtyHeuristics {
@@ -13,11 +13,11 @@ export class UnixPtyHeuristics implements PtyHeuristics {
 		private readonly host: CommandDetectionHost,
 	) {}
 
-	/** 命令开始：起始标记落在光标处，清空上一次的执行标记与收集标记 */
-	handleCommandStart(): void {
+	/** 命令开始：起始标记落在光标处（支持复用传入标记），清空上一次的执行标记与收集标记 */
+	handleCommandStart(options?: IHandleCommandOptions): void {
 		const current = this.host.currentCommand;
 		current.commandStartX = this.terminal.buffer.active.cursorX;
-		current.commandStartMarker = this.terminal.registerMarker(0);
+		current.commandStartMarker = options?.marker || this.terminal.registerMarker(0);
 
 		// info 执行标记必须晚于命令起始，重新开始命令时先清除
 		current.commandExecutedMarker?.dispose();

@@ -3386,6 +3386,7 @@ export const messagesZhCN: Record<string, string> = {
   'editor.addSelectionToChat': '添加到对话',
   // ---- 终端选区「添加到对话」 ----
   'app.addTerminalSelectionToChat': '添加到对话',
+  'app.addTerminalCommandToChat': '添加整条命令到对话',
   'app.terminalSnapshotChip': '终端快照 · {{lines}} 行',
   'app.terminalSnapshotFailed': '创建终端快照失败',
   // ---- 编辑器标题动作栏与「更多」菜单 ----

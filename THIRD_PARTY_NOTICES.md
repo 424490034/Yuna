@@ -46,6 +46,16 @@
 
 ---
 
+### shell integration 脚本（7 个文件）
+
+| 项 | 说明 |
+| --- | --- |
+| 位置 | resources/shell-integration/（shellIntegration.ps1、shellIntegration-bash.sh、shellIntegration.fish、shellIntegration-rc.zsh、shellIntegration-profile.zsh、shellIntegration-env.zsh、shellIntegration-login.zsh） |
+| 来源 | VS Code 上游开源脚本（快照版本 1.136.0，src/vs/workbench/contrib/terminal/common/scripts/） |
+| 版权 | Copyright (c) Microsoft Corporation. All rights reserved. |
+| 许可 | MIT License |
+| 修改 | 字节级原样搬运，未做内容修改（文件头保留原始许可声明） |
+
 ## 5. 其他开源依赖
 
 本项目通过 npm/pnpm 引入的所有依赖包的版权与许可信息，以各包自身声明的 LICENSE 为准。

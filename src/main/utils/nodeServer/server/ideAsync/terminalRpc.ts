@@ -92,7 +92,7 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
           payload.cwd = resolved;
         }
       }
-      const session = sessionService.createTerminalSession({
+      const session = await sessionService.createTerminalSession({
         ...(payload as Parameters<typeof sessionService.createTerminalSession>[0]),
         // info 窗口级归属隔离：窗口 UI 创建的会话仅归属窗口可见可操作（可见即可操作语义）
         origin: 'window',

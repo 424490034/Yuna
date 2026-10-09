@@ -3457,6 +3457,7 @@ export const messagesEn: Record<string, string> = {
   'editor.addSelectionToChat': 'Add to Chat',
   // ---- Terminal selection "Add to Chat" ----
   'app.addTerminalSelectionToChat': 'Add to Chat',
+  'app.addTerminalCommandToChat': 'Add Full Command to Chat',
   'app.terminalSnapshotChip': 'Terminal snapshot · {{lines}} lines',
   'app.terminalSnapshotFailed': 'Failed to create terminal snapshot',
   // ---- Editor title actions & "More" menu (VSCode EditorTitle parity) ----

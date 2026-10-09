@@ -10,12 +10,13 @@
 import { BrowserWindow, type WebContents } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import * as os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from '@lydell/node-pty';
 import { readdirSync } from 'node:fs';
 import { getBinaryEnv, getMiseShimsDir } from '../../../binary/binaryEnv';
+import { getShellIntegrationInjection } from './shellIntegrationInjection';
 import { appendTerminalAuthPromptTail, detectTerminalAuthPrompt, type TerminalSessionAuthPromptKind } from './terminalAuthPrompt';
 import {
 	filterTerminalSessionsForWindow,
@@ -46,6 +47,8 @@ export type TerminalSessionCreateOpts = {
 	passwordAutofill?: string;
 	/** mise 终端标记：注入 mise shims PATH 与 MISE_* 隔离环境，支持直接调用 CodeCli 安装的编码工具 */
 	mise?: boolean;
+	/** shell integration：渲染层生成的 nonce（存在即注入 OSC 633 脚本与环境变量） */
+	shellIntegration?: { enabled: boolean; nonce: string };
 	/** 会话来源：window=窗口 UI 创建（缺省）；agent=agent 工具创建 */
 	origin?: TerminalSessionOrigin;
 	/** 归属窗口 id（创建窗口或 agent 派发窗口；未知为 null） */
@@ -175,7 +178,7 @@ function queueDataBroadcast(s: Session, chunk: string): void {
 	setImmediate(() => flushPendingBroadcast(s));
 }
 
-// 构建 PowerShell 交互式启动参数（强制 UTF-8 编码）
+// 构建 PowerShell 交互式启动参数（强制 UTF-8 编码）；头部 5 个基线参数 + 编码初始化串
 function powerShellInteractiveArgs(): string[] {
 	return [
 		'-NoLogo',
@@ -313,7 +316,36 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 			delete mergedEnv.PATH;
 		}
 	}
-	const proc = pty.spawn(shell, opts.args ?? args, {
+	// info shell integration：显式请求注入时按 shell 生效性计算（支持的 shell 才改参数与环境）
+	let spawnArgs = opts.args ?? args;
+	if (opts.shellIntegration?.enabled && opts.shellIntegration.nonce) {
+		// info pwsh 会话须保留 UTF-8 编码初始化（默认参数表第 7 项即 -Command 串）：
+		// 注入模板的 {1} 槽位承接，且注入模块会回补 -NoLogo -NoProfile -ExecutionPolicy Bypass 基线
+		const utf8Command = isPowerShellShell(shell) && (!opts.args || opts.args.length === 0) ? powerShellInteractiveArgs()[6] : undefined;
+		const injection = getShellIntegrationInjection(
+			{
+				executable: shell,
+				originalArgs: opts.args ?? undefined,
+				nonce: opts.shellIntegration.nonce,
+				pwshUtf8Command: utf8Command,
+			},
+			{ enabled: true },
+		);
+		if (injection.type === 'injection') {
+			spawnArgs = injection.newArgs;
+			mergedEnv = { ...mergedEnv, ...injection.envMixin };
+			// info zsh：把激活脚本复制进 ZDOTDIR（上游 filesToCopy 1:1）
+			for (const file of injection.filesToCopy ?? []) {
+				try {
+					copyFileSync(file.source, file.dest);
+				} catch {
+					// info 复制失败静默回落启发式（zdotdir 只读等场景）
+				}
+			}
+		}
+		// info failure 时静默回落启发式
+	}
+	const proc = pty.spawn(shell, spawnArgs, {
 		name: 'xterm-256color',
 		cwd,
 		env: mergedEnv,

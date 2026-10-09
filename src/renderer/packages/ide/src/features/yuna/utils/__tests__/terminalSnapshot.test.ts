@@ -2,6 +2,7 @@
  * 终端快照构造测试：路径生成、正文头部与输出保真。
  */
 import {
+	buildCommandSnapshot,
 	buildTerminalSnapshotContent,
 	buildTerminalSnapshotRelPath,
 	formatSnapshotTime,
@@ -16,6 +17,19 @@ describe('buildTerminalSnapshotRelPath', () => {
 
 	it('随机后缀含非法字符时被清洗，空后缀回落 snap', () => {
 		expect(buildTerminalSnapshotRelPath(1, '!!')).toContain('-snap.log');
+	});
+});
+
+describe('buildCommandSnapshot', () => {
+	it('命令级快照：行数按有效行计，退出码可选携带', () => {
+		const s = buildCommandSnapshot({ command: 'git status', cwd: 'd:/repo', exitCode: 0, output: 'a\nb\n\n' });
+		expect(s.command).toBe('git status');
+		expect(s.exitCode).toBe(0);
+		// info 末尾空行不计入行数
+		expect(s.lineCount).toBe(2);
+		const noCode = buildCommandSnapshot({ command: 'ls', cwd: '', output: 'x' });
+		expect(noCode.exitCode).toBeUndefined();
+		expect(noCode.lineCount).toBe(1);
 	});
 });
 
@@ -47,5 +61,19 @@ describe('buildTerminalSnapshotContent', () => {
 	it('CRLF 归一为 LF', () => {
 		const content = buildTerminalSnapshotContent({ command: 'c', cwd: '', output: 'a\r\nb', lineCount: 2 });
 		expect(content.endsWith('a\nb\n')).toBe(true);
+	});
+
+	it('退出码捕获时写入头部，未捕获时不写退出码行', () => {
+		// info OSC 633;D 上报退出码（上游 asValue 语义：仅已捕获时输出）
+		const withCode = buildTerminalSnapshotContent({
+			command: 'npm test',
+			cwd: 'd:/repo',
+			exitCode: 1,
+			output: 'FAIL',
+			lineCount: 1,
+		});
+		expect(withCode).toContain('# 退出码: 1');
+		const withoutCode = buildTerminalSnapshotContent({ command: 'npm test', cwd: 'd:/repo', output: 'ok', lineCount: 1 });
+		expect(withoutCode).not.toContain('# 退出码');
 	});
 });

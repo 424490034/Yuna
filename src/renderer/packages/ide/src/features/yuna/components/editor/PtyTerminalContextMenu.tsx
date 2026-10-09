@@ -8,10 +8,14 @@ type PtyTerminalContextMenuProps = {
 	hasSelection: boolean;
 	/** 是否展示「添加到对话」项（未接线该能力时隐藏） */
 	showAddToChat: boolean;
+	/** 是否展示「添加整条命令到对话」项（存在已完成命令时展示） */
+	hasLatestCommand: boolean;
 	onCopy(): void;
 	onPaste(): void;
 	onSelectAll(): void;
 	onAddToChat(): void;
+	/** 添加整条命令（最新一条已完成命令的全量输出）到对话 */
+	onAddCommandToChat(): void;
 	onClose(): void;
 };
 
@@ -20,10 +24,12 @@ export function PtyTerminalContextMenu({
 	menu,
 	hasSelection,
 	showAddToChat,
+	hasLatestCommand,
 	onCopy,
 	onPaste,
 	onSelectAll,
 	onAddToChat,
+	onAddCommandToChat,
 	onClose,
 }: PtyTerminalContextMenuProps) {
 	// 菜单节点引用：用于读取真实尺寸做视口钳制
@@ -99,6 +105,17 @@ export function PtyTerminalContextMenu({
 					onClick={onAddToChat}
 				>
 					{t('app.addTerminalSelectionToChat')}
+				</button>
+			) : null}
+			{/* 命令级「添加整条命令到对话」：整条命令的完整输出（含退出码），存在已完成命令时展示 */}
+			{showAddToChat && hasLatestCommand ? (
+				<button
+					type="button"
+					role="menuitem"
+					className="ref-uterm-dropdown-item"
+					onClick={onAddCommandToChat}
+				>
+					{t('app.addTerminalCommandToChat')}
 				</button>
 			) : null}
 			<button

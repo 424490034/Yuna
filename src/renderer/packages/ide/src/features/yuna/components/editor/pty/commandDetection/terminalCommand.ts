@@ -43,6 +43,8 @@ export interface ITerminalCommand {
 	readonly command: string;
 	readonly commandLineConfidence: CommandLineConfidence;
 	readonly cwd: string | undefined;
+	/** 退出码（OSC 633;D 上报；启发式路径为 undefined） */
+	readonly exitCode: number | undefined;
 	readonly marker: IMarker | undefined;
 	readonly executedMarker: IMarker | undefined;
 	readonly promptStartMarker: IMarker | undefined;
@@ -74,6 +76,11 @@ export class TerminalCommand implements ITerminalCommand {
 
 	get cwd(): string | undefined {
 		return this.props.cwd;
+	}
+
+	/** 退出码 */
+	get exitCode(): number | undefined {
+		return this.props.exitCode;
 	}
 
 	get marker(): IMarker | undefined {

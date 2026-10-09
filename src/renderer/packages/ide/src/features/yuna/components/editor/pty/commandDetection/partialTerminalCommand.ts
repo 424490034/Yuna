@@ -38,7 +38,22 @@ export class PartialTerminalCommand implements ICurrentPartialCommand {
 
 	commandLineConfidence?: CommandLineConfidence;
 
+	/** 命令行是否可信（nonce 校验通过；上游 isTrusted） */
+	isTrusted?: boolean;
+
 	cwd?: string;
+
+	/** 续行段（F/G 序列登记；标记 + 结束列） */
+	continuations?: { marker: IMarker; end: number }[];
+
+	/** 当前未闭合续行标记（F 到 G 之间） */
+	currentContinuationMarker?: IMarker;
+
+	/** 右提示符起始列（H 序列） */
+	commandRightPromptStartX?: number;
+
+	/** 右提示符结束列（I 序列） */
+	commandRightPromptEndX?: number;
 
 	/** 命令结束前被判定失效（不再入完整命令列表） */
 	isInvalid?: boolean;

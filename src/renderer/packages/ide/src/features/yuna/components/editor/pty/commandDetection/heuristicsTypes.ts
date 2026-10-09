@@ -8,6 +8,14 @@ import type { IMarker } from '@xterm/xterm';
 import type { ITerminalCommand } from './terminalCommand';
 import type { PartialTerminalCommand } from './partialTerminalCommand';
 
+/** 命令起始选项（上游 IHandleCommandOptions） */
+export interface IHandleCommandOptions {
+	/** 复用已有标记而非注册新标记 */
+	marker?: IMarker;
+	/** 忽略命令行（FinalTerm 133 序列命令行不可信，仅记录位置） */
+	ignoreCommandLine?: boolean;
+}
+
 /** 终端尺寸 */
 export interface TerminalDimensions {
 	cols: number;
@@ -26,10 +34,14 @@ export interface CommandDetectionHost {
 	commandMarkers: IMarker[];
 	/** 提示符终结符（用于动态提示符识别） */
 	readonly promptTerminator: string | undefined;
+	/** 是否禁用命令存储（Task 序列置位，clear/cls 清理逻辑跳过） */
+	readonly isCommandStorageDisabled: boolean;
 	/** 提示符输入模型推导出的命令行文本 */
 	readonly promptInputValue: string;
 	/** promptInput 中 ghost text 起始索引；-1 表示无 */
 	readonly promptGhostTextIndex: number;
+	/** 富命令检测已置位（OSC 633;P;HasRichCommandDetection=True；序列位置可信时停用 conpty 校正） */
+	readonly isRichCommandDetection: boolean;
 	/** 移除视口内的已完成命令 */
 	clearCommandsInViewport(): void;
 	/** 触发命令开始事件 */
@@ -43,7 +55,7 @@ export interface CommandDetectionHost {
 /** 平台启发式策略 */
 export interface PtyHeuristics {
 	/** 命令开始（能力已判定需走平台路径时调用） */
-	handleCommandStart(): void;
+	handleCommandStart(options?: IHandleCommandOptions): void;
 	/** 命令执行 */
 	handleCommandExecuted(): void;
 	/** 命令完结前（补执行/校正标记） */

@@ -41,7 +41,14 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		onContextMenuSelectAll,
 	} = usePtyTerminalContextMenu({ active });
 	// 引擎：xterm 装配 / 会话 / 快捷键 / 输入事件
-	const { containerRef, termRef, searchAddonRef, openSearchFromSelectionRef, getSelectionSnapshotRef } = usePtyTerminalEngine({
+	const {
+		containerRef,
+		termRef,
+		searchAddonRef,
+		openSearchFromSelectionRef,
+		getSelectionSnapshotRef,
+		getCommandSnapshotRef,
+	} = usePtyTerminalEngine({
 		sessionId,
 		active,
 		onSessionExit,
@@ -90,6 +97,16 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 			void insertTerminalSnapshot(snapshot);
 		}
 	}, [getSelectionSnapshotRef, closeContextMenu, insertTerminalSnapshot]);
+
+	// 命令级「添加整条命令到对话」：整条命令的完整输出（含退出码）作为快照插入
+	const handleTerminalAddCommandToChat = useCallback(() => {
+		// info -1 = 最新一条已完成命令；仅在有命令可挂时关闭菜单并插入
+		const snapshot = getCommandSnapshotRef.current(-1);
+		closeContextMenu();
+		if (snapshot && insertTerminalSnapshot) {
+			void insertTerminalSnapshot(snapshot);
+		}
+	}, [getCommandSnapshotRef, closeContextMenu, insertTerminalSnapshot]);
 
 	return (
 		<div className={`pty-term-root${compactChrome ? ' pty-term-root--embedded' : ''}`}>
@@ -148,10 +165,13 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 						menu={contextMenu}
 						hasSelection={controlsRef.current?.hasSelection() ?? false}
 						showAddToChat={!!insertTerminalSnapshot}
+						// info 命令级入口：仅当已接线且存在可挂的已完成命令时展示
+						hasLatestCommand={!!insertTerminalSnapshot && getCommandSnapshotRef.current(-1) != null}
 						onCopy={onContextMenuCopy}
 						onPaste={onContextMenuPaste}
 						onSelectAll={onContextMenuSelectAll}
 						onAddToChat={handleTerminalAddToChat}
+						onAddCommandToChat={handleTerminalAddCommandToChat}
 						onClose={closeContextMenu}
 					/>
 				) : null}

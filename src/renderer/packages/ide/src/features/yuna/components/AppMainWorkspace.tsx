@@ -1516,6 +1516,8 @@ function AppMainWorkspaceInner() {
   const [sidebarSearchDraft, setSidebarSearchDraft] = useState('');
   /** 终端创建防重入锁 */
   const editorTerminalCreateLockRef = useRef(false);
+  // 待登记的 shell integration nonce（会话创建期间暂存，成功后按会话 id 登记）
+  const pendingShellIntegrationNonceRef = useRef<string | null>(null);
   const terminalMenuRef = useRef<HTMLDivElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
   const editMenuRef = useRef<HTMLDivElement>(null);
@@ -3985,6 +3987,7 @@ function AppMainWorkspaceInner() {
     pendingEditorHighlightRangeRef,
     bumpReveal,
     editorTerminalCreateLockRef,
+    pendingShellIntegrationNonceRef,
     setEditorTerminalSessions,
     setActiveEditorTerminalId,
     setEditorTerminalVisible,

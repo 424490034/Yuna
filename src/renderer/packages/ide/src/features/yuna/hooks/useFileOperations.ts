@@ -20,6 +20,11 @@ import {
 } from '../hooks/useEditorTabs';
 import { computeReplacedPreview, resolveOpenTargetGroupId, type EditorGroupsCoreApi } from './useEditorGroups';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
+import {
+	createShellIntegrationNonce,
+	registerShellIntegrationNonce,
+} from '../components/editor/pty/shellIntegrationNonceRegistry';
+import { loadTerminalSettings } from '../components/editor/terminalShared/terminalSettings';
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -79,6 +84,8 @@ export type UseFileOperationsParams = {
 	/** 请求一次编辑器定位（目标内容落模型后由 openFileInTab 触发） */
 	bumpReveal?: () => void;
 	editorTerminalCreateLockRef: MutableRefObject<boolean>;
+	/** 待登记的 shell integration nonce（会话创建期间暂存，成功后按会话 id 登记） */
+	pendingShellIntegrationNonceRef: MutableRefObject<string | null>;
 	setEditorTerminalSessions: Dispatch<SetStateAction<EditorPtySession[]>>;
 	setActiveEditorTerminalId: (id: string | null) => void;
 	setEditorTerminalVisible: (visible: boolean) => void;
@@ -136,6 +143,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		pendingEditorHighlightRangeRef,
 		bumpReveal,
 		editorTerminalCreateLockRef,
+		pendingShellIntegrationNonceRef,
 		setEditorTerminalSessions,
 		setActiveEditorTerminalId,
 		setEditorTerminalVisible,
@@ -1020,6 +1028,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					payload.mise = true;
 					payload.title = t('app.miseTerminalTitle');
 				}
+				// info shell integration：渲染层生成 nonce 随会话下发（开关关闭时不下发，回落启发式）
+				if (loadTerminalSettings().shellIntegration?.enabled !== false) {
+					const nonce = createShellIntegrationNonce();
+					payload.shellIntegration = { enabled: true, nonce };
+					pendingShellIntegrationNonceRef.current = nonce;
+				}
 				const r = (await shell.invoke(
 					'term:sessionCreate',
 					Object.keys(payload).length > 0 ? payload : undefined
@@ -1029,7 +1043,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					error?: string;
 				};
 				if (!r.ok || !r.session?.id) {
+					pendingShellIntegrationNonceRef.current = null;
 					return;
+				}
+				// info nonce 以会话 id 登记，供引擎装配时取回做 OSC 校验
+				if (pendingShellIntegrationNonceRef.current) {
+					registerShellIntegrationNonce(r.session.id, pendingShellIntegrationNonceRef.current);
+					pendingShellIntegrationNonceRef.current = null;
 				}
 				setEditorTerminalSessions((prev) => {
 					const n = prev.length + 1;
@@ -1040,7 +1060,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				editorTerminalCreateLockRef.current = false;
 			}
 		},
-		[shell, t, editorTerminalCreateLockRef, setEditorTerminalSessions, setActiveEditorTerminalId]
+		[shell, t, editorTerminalCreateLockRef, pendingShellIntegrationNonceRef, setEditorTerminalSessions, setActiveEditorTerminalId]
 	);
 
 	const closeEditorTerminalPanel = useCallback(() => {
