@@ -67,6 +67,12 @@ import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
 import { formatLspDiagnosticsNotice } from './lspDiagnosticsNoticeCore';
+import { ReadLoopTracker } from './readLoopGuardCore';
+import {
+  clampEditResultText,
+  guardReadSelectorWrite,
+  guardWriteProjection,
+} from './writeGuardCore';
 import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
 import {
   createWebSearchToolEntry,
@@ -150,7 +156,11 @@ import {
   formatIdeJobRow,
   getAutoBackgroundThresholdMs,
   getIdeAsyncJobManager,
+  hasPendingFollowUps,
+  hasRunningAsyncJobsForThread,
+  persistAsyncResultConsumedEntry,
   persistSteerConsumedEntry,
+  takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
@@ -263,7 +273,6 @@ import {
   buildMultiRootWorkspaceSection,
 } from './workspaceContextCore';
 import {
-  filterGlobMatches,
   formatGrepHits,
   grepFileContent,
   isBinaryFileExtension,
@@ -272,6 +281,9 @@ import {
   renderReadFileWithLineNumbers,
   resolveEditMatch,
   matchGlobPattern,
+  filterGlobMatchesAll,
+  sortPathsByMtimeDesc,
+  GREP_WALL_CLOCK_TIMEOUT_MS,
   GREP_TYPE_EXTENSIONS,
   READ_DEFAULT_LIMIT,
   READ_MAX_BYTES,
@@ -843,6 +855,9 @@ const COMPACT_RECENT_KEEP = 8;
 /** 溢出自动恢复重试上限（压缩→重跑循环次数；与续写轮上限同级防循环消耗） */
 const IDE_OVERFLOW_RECOVERY_MAX = 3;
 
+/** 停止边界折入后台结果的轮数上限（防任务持续结算导致的无限续跑；超限剩余条目经空闲兜底投递） */
+const IDE_ASYNC_ASIDE_MAX_ROUNDS = 8;
+
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
 
@@ -916,6 +931,19 @@ const THREAD_RECENT_MESSAGES_MAX = 50;
 
 /** 线程最近一轮消息注册表（子代理 TaskCreate fork_context 上下文复制数据源） */
 const threadRecentMessages = new Map<string, ModelMessage[]>();
+
+/** 每线程 read 重读环路 tracker（K2：会话级跨轮存活，防同文件连环重读烧 token；条目体积小不挂清理） */
+const readLoopTrackers = new Map<string, ReadLoopTracker>();
+
+/** 取线程的 read 环路 tracker（懒创建） */
+function getReadLoopTracker(threadId: string): ReadLoopTracker {
+  let tracker = readLoopTrackers.get(threadId);
+  if (!tracker) {
+    tracker = new ReadLoopTracker();
+    readLoopTrackers.set(threadId, tracker);
+  }
+  return tracker;
+}
 
 /**
  * 登记线程最近一轮消息（LRU 简化：超上限删最早线程）
@@ -2798,6 +2826,15 @@ function collectMultiRootCandidateFiles(
   return [...mainFiles, ...refFiles];
 }
 
+/**
+ * 候选条目 → 绝对磁盘路径：主根相对条目按主根拼接，参考项目根条目（绝对路径形态）原样取用。
+ * 必须用 path.resolve 而非 path.join：join 不会因绝对段重置，会把参考根绝对路径吞成
+ * 「主根/D:/...」伪路径，连累 stat 失败被静默跳过（content 检索整树假阴性）。
+ */
+function resolveCandidateAbsPath(workspaceRoot: string | undefined, rel: string): string {
+  return path.resolve(workspaceRoot ?? '.', rel);
+}
+
 /** 判定绝对路径是否落在任一额外根内（多根可写/可读白名单用） */
 function isInsideAnyRoot(abs: string, roots?: string[]): boolean {
   return (roots ?? []).some((r) => r && isPathInsideRoot(r, abs));
@@ -3096,7 +3133,15 @@ export async function buildIdeToolSet(
             : rendered.truncated
               ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
               : '';
-          return `${header}${rendered.text}${footer}`;
+          // info 重读环路提示（K2）：同路径连续相同输出达阈值注入指引（防连环重读烧 token；
+          // tracker 会话级跨轮存活，内容变化即重置）
+          const readOutput = `${header}${rendered.text}${footer}`;
+          const loopNotice = getReadLoopTracker(threadId ?? '').record(
+            threadId ?? '',
+            normalized,
+            readOutput,
+          );
+          return loopNotice ? `${readOutput}\n\n${loopNotice}` : readOutput;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -3220,17 +3265,26 @@ export async function buildIdeToolSet(
         const effectivePattern = scopeDir
           ? `${scopeDir}/${input.pattern}`
           : input.pattern;
-        const { hits, totalMatches } = filterGlobMatches(
-          files,
-          effectivePattern,
-          {
-            limit: GLOB_MAX_RESULTS,
-            // info Windows 文件系统大小写不敏感语义
-            caseInsensitive: process.platform === 'win32',
-          },
+        // info 全量命中（不截断）：先 mtime 降序重排再截断——最近改动文件不因字典序丢出窗口（K4）
+        const allHits = filterGlobMatchesAll(files, effectivePattern, {
+          caseInsensitive: process.platform === 'win32',
+        });
+        // info mtime 批量 stat（失败项 mtime=null 排尾部，不阻塞结果）
+        const hitsWithMtime = await Promise.all(
+          allHits.map(async (rel) => {
+            const absRel = resolveCandidateAbsPath(workspaceRoot, rel);
+            try {
+              return { rel, mtimeMs: (await fs.stat(absRel)).mtimeMs };
+            } catch {
+              return { rel, mtimeMs: null };
+            }
+          }),
         );
+        const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
+        const totalMatches = sortedHits.length;
+        const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
-          return 'No files matched.';
+          return 'No files matched. Check the pattern spelling or broaden the glob (e.g. use ** to cross directories).';
         }
         const header =
           totalMatches > hits.length
@@ -3436,7 +3490,17 @@ export async function buildIdeToolSet(
           requestedLimit === Number.POSITIVE_INFINITY
             ? GREP_SCAN_HARD_GUARD
             : Math.max(requestedLimit, GREP_MAX_HITS);
+        // info 墙钟超时（K3）：JS 全库扫描的时间上限——超时停止扫描返回部分结果，
+        // 显式声明「结果不完整（非不存在）」并给收窄指引，防弱模型误判
+        const scanStartedAt = Date.now();
+        let timedOut = false;
         for (const rel of candidates) {
+          // info 墙钟超时检查（每文件一次，Date.now 零成本）
+          if (!timedOut && Date.now() - scanStartedAt >= GREP_WALL_CLOCK_TIMEOUT_MS) {
+            timedOut = true;
+            hitsTruncated = true;
+            break;
+          }
           // info 防爆护栏（files/count/content 三模式均生效）：无上限时全库 JS 读盘可达秒级
           // info （count 模式护栏作用于命中文件数 countRows，防全量计数读盘无界）
           if (
@@ -3449,7 +3513,8 @@ export async function buildIdeToolSet(
             break;
           }
           try {
-            const abs = path.join(workspaceRoot, rel);
+            // info 候选绝对路径解析：参考项目根条目为绝对路径形态，join 会拼出伪路径致全量漏扫（假阴性）
+            const abs = resolveCandidateAbsPath(workspaceRoot, rel);
             const stat = await fs.stat(abs);
             if (stat.size > READ_MAX_BYTES) {
               skippedOversized += 1;
@@ -3468,7 +3533,11 @@ export async function buildIdeToolSet(
                 allHits.push(...hits);
               }
             }
-          } catch {
+          } catch (err) {
+            // info 读取/stat 失败不再静默：静默 continue 会把路径解析错误伪装成「无命中」（假阴性）
+            aiLogger.warn(
+              `[ide-agent] grep 跳过不可读文件 ${rel}: ${err instanceof Error ? err.message : String(err)}`,
+            );
             continue;
           }
         }
@@ -3480,9 +3549,12 @@ export async function buildIdeToolSet(
           skippedOversized > 0
             ? `\n(${skippedOversized} oversized file${skippedOversized > 1 ? 's' : ''} skipped)`
             : '';
-        // info 防爆护栏截断提示（total 计数停在截断时刻，显式声明防误判已看全）
+        // info 防爆护栏截断提示（total 计数停在截断时刻，显式声明防误判已看全）；
+        // info 墙钟超时场景单独声明「不完整非不存在」（K3）
         const truncatedNote = hitsTruncated
-          ? `\n(results truncated at ${scanGuard} limit; narrow with path/glob/type)`
+          ? timedOut
+            ? `\n(scan timed out after ${Math.round(GREP_WALL_CLOCK_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence; narrow with path/glob/type or split the query)`
+            : `\n(results truncated at ${scanGuard} limit; narrow with path/glob/type)`
           : '';
         // info 结果输出预算（toolResultBudget 摘要兜底）：超 20K 字符截断附统一元数据提示（B2），
         // 引导分页或收窄而非整包灌入上下文
@@ -10057,6 +10129,8 @@ export async function runIdeChatTurn(
     // info live steering（J3-B）：本轮已消费的 steer 文本累积——prepareStep 覆盖仅对单步生效，
     // info 消息基线每步回到原始 turnMessages，须逐 step 重注入才能贯穿到轮末
     const consumedSteerTexts: string[] = [];
+    // info 轮内折入的后台结果文本累积（同 steer：prepareStep 覆盖仅对单步生效，须逐 step 重注入）
+    const consumedAsyncResultTexts: string[] = [];
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -10080,12 +10154,26 @@ export async function runIdeChatTurn(
             `[ide-agent] live steering 注入: threadId=${threadId}, len=${steerEntry.text.length}`,
           );
         }
-        // info 已消费的 steer 逐 step 重注入（追加在消息尾部为最新 user 消息）
+        // info 后台结果轮内折入：每 step 原子抽干已结算批次（无待投递时零开销），
+        // info 追加为最新 user 消息并落库——模型在工具让位后即读到结果，不必等整轮结束再开新轮
+        const asyncResultBatches = takeAsyncResultFollowUps(threadId);
+        for (const batch of asyncResultBatches) {
+          consumedAsyncResultTexts.push(batch.text);
+          persistAsyncResultConsumedEntry(threadId, batch);
+          aiLogger.info(
+            `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
+          );
+        }
+        // info 已消费的 steer / 后台结果逐 step 重注入（追加在消息尾部为最新 user 消息）
+        const injectedTexts = [
+          ...consumedSteerTexts,
+          ...consumedAsyncResultTexts,
+        ];
         const withSteer: ModelMessage[] =
-          consumedSteerTexts.length > 0
+          injectedTexts.length > 0
             ? [
                 ...stepMessages,
-                ...consumedSteerTexts.map(
+                ...injectedTexts.map(
                   (text) => ({ role: 'user' as const, content: text }) as ModelMessage,
                 ),
               ]
@@ -10866,6 +10954,122 @@ export async function runIdeChatTurn(
         }
       }
     }
+
+    // info 停止边界抽干（「模型收尾后仍有产出时继续同一轮」语义）：
+    // info 主轮模型自然收尾后若仍有已结算的后台结果待折入，则在**同一轮内**重建流消化结果，
+    // info 不推 done、不开新轮、不退出等待态——用户不会看到「已结束又插入新轮」的割裂等待。
+    // info 轮数上限兜底：任务持续结算时不无限续跑，超限剩余条目经空闲兜底投递。
+    let asyncAsideRounds = 0;
+    while (
+      asyncAsideRounds < IDE_ASYNC_ASIDE_MAX_ROUNDS &&
+      !controller.signal.aborted
+    ) {
+      const asides = takeAsyncResultFollowUps(threadId);
+      if (asides.length === 0) {
+        break;
+      }
+      asyncAsideRounds += 1;
+      for (const aside of asides) {
+        persistAsyncResultConsumedEntry(threadId, aside);
+      }
+      aiLogger.info(
+        `[ide-agent] 停止边界折入后台结果: threadId=${threadId}, round=${asyncAsideRounds}, batches=${asides.length}`,
+      );
+      turnMessages = [
+        ...turnMessages,
+        ...asides.map(
+          (aside) => ({ role: 'user' as const, content: aside.text }) as ModelMessage,
+        ),
+      ];
+      registerThreadRecentMessages(threadId, turnMessages);
+      streamResult = streamText({
+        ...streamBaseParams,
+        messages: turnMessages,
+      });
+      allStreamResults.push(streamResult);
+      const asideEvents = adaptChatStream(
+        streamResult,
+        {
+          signal: controller.signal,
+          // info 折入轮内层 idle 同源（与首轮流一致，消除内置 120s 遮蔽）
+          idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
+            ? streamTimeoutConfig.idleMs
+            : 0,
+        },
+        textAcc,
+      );
+      for await (const evt of asideEvents) {
+        timeoutManager.onChunk();
+        // info 折入轮事件处理：与续写轮同构（文本/思考透传；工具痕迹登记进结构化构建器）
+        if (evt.type === 'tool-call') {
+          timeoutManager.pause();
+          turnBuilder.pushTool(
+            evt.toolCallId ?? randomUUID(),
+            evt.toolName,
+            (evt.args ?? {}) as Record<string, unknown>,
+          );
+          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
+          continue;
+        }
+        if (evt.type === 'tool-result' || evt.type === 'tool-error') {
+          timeoutManager.resume();
+          if (evt.type === 'tool-result') {
+            const extracted = extractToolResultPayload(evt.result);
+            turnBuilder.fillResult(
+              evt.toolCallId ?? '',
+              extracted.resultText,
+              true,
+              extracted.resultStructured,
+            );
+          } else {
+            turnBuilder.fillResult(evt.toolCallId ?? '', String(evt.error), false);
+          }
+          continue;
+        }
+        if (evt.type === 'text-delta') {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'delta',
+            threadId,
+            text: evt.content,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          turnBuilder.appendText(evt.content);
+          continue;
+        }
+        if (evt.type === 'think') {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'thinking_delta',
+            threadId,
+            text: evt.content,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          continue;
+        }
+        if (evt.type === 'error') {
+          // info 用户主动中止：与主循环同语义静默跳过
+          if (evt.code === 'ABORTED') {
+            break;
+          }
+          pushIdeChatEvent(yunaWinId, {
+            type: 'error',
+            threadId,
+            message: formatIdeStreamErrorMessage(evt),
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
+          if (!turnBuilder.isEmpty()) {
+            onPersistPartial?.(
+              turnBuilder.serialize(),
+              turnBuilder.flattenText(),
+              'failed',
+            );
+          }
+          onSettled?.('failed', turnBuilder.flattenText());
+          return;
+        }
+      }
+    }
+
     // info 流结束：stall 观测数据落日志（chunk 间隔 >30s 的次数与累计时长，流假死排障用）
     const streamStats = timeoutManager.stop();
     if (streamStats.stallCount > 0) {
@@ -11092,12 +11296,17 @@ export async function runIdeChatTurn(
       }
     }
 
+    // info 终态语义：仍有运行中后台任务或待投递结果时不呈现「已完成」，
+    // info 渲染层据此保持等待态，避免「已结束又插入新轮」的割裂等待
+    const awaitingAsyncWork =
+      hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
     pushIdeChatEvent(yunaWinId, {
       type: 'done',
       threadId,
       text: textAcc.text,
       ...(pendingAgentPatches.length > 0 ? { pendingAgentPatches } : {}),
       ...(usage ? { usage } : {}),
+      ...(awaitingAsyncWork ? { awaitingAsyncWork } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());

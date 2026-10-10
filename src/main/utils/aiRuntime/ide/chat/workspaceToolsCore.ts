@@ -204,15 +204,61 @@ export function filterGlobMatches(
   opts?: { limit?: number } & GlobMatchOptions,
 ): GlobFilterResult {
   const limit = opts?.limit ?? GLOB_MAX_RESULTS;
-  const matchOpts = opts?.caseInsensitive ? { caseInsensitive: true } : undefined;
-  const hits = candidates.filter((rel) => matchGlobPattern(rel, pattern, matchOpts));
-  // info 字典序排序（大小写不敏感，确定性输出）
-  hits.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const hits = filterGlobMatchesAll(candidates, pattern, {
+    caseInsensitive: opts?.caseInsensitive,
+  });
   return {
     hits: hits.slice(0, limit),
     totalMatches: hits.length,
   };
 }
+
+/**
+ * glob 全量命中（字典序，不截断）：
+ * 供需要在截断前做 mtime 重排的调用方使用（先排序后截断，最近改动文件不因字典序丢出窗口）
+ */
+export function filterGlobMatchesAll(
+  candidates: string[],
+  pattern: string,
+  matchOpts?: GlobMatchOptions,
+): string[] {
+  const effectiveOpts = matchOpts?.caseInsensitive
+    ? { caseInsensitive: true }
+    : undefined;
+  const hits = candidates.filter((rel) => matchGlobPattern(rel, pattern, effectiveOpts));
+  hits.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  return hits;
+}
+
+/** grep 墙钟超时（毫秒）：JS 全库扫描的时间上限，超时返回部分结果并附收窄指引 */
+export const GREP_WALL_CLOCK_TIMEOUT_MS = 30_000;
+
+/**
+ * 路径按 mtime 降序排序（K4：最近改动优先）：
+ * mtime 未知（null，stat 失败）保持相对原序排到尾部；同 mtime 保持字典序稳定。
+ * @param entries 相对路径 + stat 到的 mtime（毫秒；null = 未知）
+ * @returns 排序后的相对路径列表
+ */
+export function sortPathsByMtimeDesc(
+  entries: Array<{ rel: string; mtimeMs: number | null }>,
+): string[] {
+  return entries
+    .map((e, idx) => ({ ...e, idx }))
+    .sort((a, b) => {
+      const aTime = a.mtimeMs ?? Number.NEGATIVE_INFINITY;
+      const bTime = b.mtimeMs ?? Number.NEGATIVE_INFINITY;
+      if (aTime !== bTime) {
+        return bTime - aTime;
+      }
+      // info 同 mtime（含双 null）：保持字典序稳定
+      return a.rel.localeCompare(b.rel, undefined, { sensitivity: 'base' }) || a.idx - b.idx;
+    })
+    .map((e) => e.rel);
+}
+
+/** grep 无命中输出（K7：附放宽指引，防模型反复重试同一查询） */
+export const GREP_NO_MATCHES_NOTE =
+  'No matches. Check spelling or broaden the pattern / path filters.';
 
 /** 单条 grep 输出行 */
 export type GrepHit = {
@@ -374,7 +420,7 @@ export function grepFileContent(
  */
 export function formatGrepHits(hits: GrepHit[]): string {
   if (hits.length === 0) {
-    return 'No matches.';
+    return GREP_NO_MATCHES_NOTE;
   }
   const lines: string[] = [];
   let prevPath: string | null = null;

@@ -147,7 +147,9 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
   });
 
   it('formatGrepHits 输出 ripgrep 风格与空结果提示', () => {
-    expect(formatGrepHits([])).toBe('No matches.');
+    expect(formatGrepHits([])).toBe(
+      'No matches. Check spelling or broaden the pattern / path filters.',
+    );
     const text = formatGrepHits([{ path: 'a.ts', line: 3, text: 'const x = 1', isMatch: true }]);
     expect(text).toBe('a.ts:3: const x = 1');
     // info 上下文行用 - 分隔符

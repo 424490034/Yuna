@@ -1,0 +1,87 @@
+/**
+ * writeGuardCore — write_file 前置守卫纯核心（洋葱圈 Core 层）
+ * ：两类数据丢失/污染防线——
+ * ①截断投影守卫（K1）：待写内容以 read_file 截断标记结尾且短于现文件，
+ *   判定为「模型拿截断读回显当全文回写」，拒绝并给重取指引；
+ * ②read-selector 误派发守卫（K8a）：目标路径形如 `a.ts:1-2` / `;` 连列表
+ *   （read selector 误当路径传入）且字面文件不存在，拒绝并给正确工具指引。
+ */
+
+/** 单条守卫结论（可辨识联合：blocked=true 时 reason 必有文案） */
+export type WriteGuardResult =
+  | { blocked: true; reason: string }
+  | { blocked: false; reason: null };
+
+/** read_file 截断/分页标记（header 分页提示 + footer 两种截断尾注） */
+const READ_TRUNCATION_MARKERS: RegExp[] = [
+  /\(First \d+ of \d+ lines; use offset and limit to paginate\.\)\s*$/,
+  /\[output truncated at \d+ chars \(minified\/overlong line\); use grep[^\]]*\]\s*$/,
+  /\[showing lines \d+-\d+ of \d+; use offset=\d+ to continue\]\s*$/,
+];
+
+/**
+ * 截断投影守卫（K1）：
+ * 待写内容以 read_file 截断/分页标记结尾、且现文件比待写内容长时，
+ * 判定为「截断读回显被当全文回写」——放行会静默截断覆盖真实文件，拒绝。
+ * @param content 待写入内容
+ * @param existingLength 现文件字符长度（0 表示新建，新建无投影风险恒放行）
+ */
+export function guardWriteProjection(
+  content: string,
+  existingLength: number,
+): WriteGuardResult {
+  if (existingLength <= 0 || existingLength <= content.length) {
+    return { blocked: false, reason: null };
+  }
+  const endsWithTruncation = READ_TRUNCATION_MARKERS.some((re) => re.test(content));
+  if (!endsWithTruncation) {
+    return { blocked: false, reason: null };
+  }
+  return {
+    blocked: true,
+    reason:
+      `blocked: the content ends with a read_file truncation/pagination marker and is shorter than the existing file ` +
+      `(${content.length} < ${existingLength} chars) — you are about to overwrite the file with a truncated read echo. ` +
+      `Re-read the file with offset/limit segments (or use edit_file for targeted changes) and write the full intended content.`,
+  };
+}
+
+/**
+ * read-selector 误派发守卫（K8a）：
+ * 目标路径形如 `a.ts:1-2` / `a.ts:10`（read selector 误作路径）或 `;` 连接的多路径列表，
+ * 且字面路径不存在时拒绝并指引正确工具。
+ * @param relPath 待写目标路径
+ * @param literalExists 字面路径（原样）在磁盘上是否已存在
+ */
+export function guardReadSelectorWrite(
+  relPath: string,
+  literalExists: boolean,
+): WriteGuardResult {
+  if (literalExists) {
+    return { blocked: false, reason: null };
+  }
+  // info 行号 selector：路径 + 冒号行号（可选 -行号 区间）
+  const lineSelectorRe = /^[^:\s]+\.[a-zA-Z0-9]+:\d+(?:-\d+)?$/;
+  // info 分号连接的多路径列表（read selector 的多文件形态）
+  const multiPathList = relPath.includes(';') && relPath.includes('.');
+  if (!lineSelectorRe.test(relPath) && !multiPathList) {
+    return { blocked: false, reason: null };
+  }
+  return {
+    blocked: true,
+    reason:
+      `blocked: '${relPath}' looks like a read selector (path:lines or a multi-path list), not a literal file path, and no such file exists. ` +
+      `Write one real file per write_file call (e.g. 'a.ts'); use read_file with offset/limit to inspect, or edit_file for targeted changes.`,
+  };
+}
+
+/** edit 结果文本预算（防超长 notices 撑爆工具结果） */
+export const EDIT_RESULT_MAX_CHARS = 32 * 1024;
+
+/** edit 结果预算钳制（K8b）：超限截断并附省略标注 */
+export function clampEditResultText(text: string): string {
+  if (text.length <= EDIT_RESULT_MAX_CHARS) {
+    return text;
+  }
+  return `${text.slice(0, EDIT_RESULT_MAX_CHARS)}\n[edit result truncated at ${EDIT_RESULT_MAX_CHARS} chars — narrow the change or split into multiple edits]`;
+}

@@ -21,8 +21,11 @@ export function getTodos(key: string): TodoItem[] {
   return todosByKey.get(key) ?? [];
 }
 
-/** 归一化 todo 列表（过滤非法项；状态白名单；activeForm 缺省回退 content） */
-export function normalizeTodoItems(raw: unknown): TodoItem[] {
+/**
+ * 条目净化（过滤非法项；状态白名单；activeForm 缺省回退 content；上限截断）——
+ * 不做 in_progress 归一化（归一化属全量写入/合并出口语义，append 去重需以原状态判定）
+ */
+function sanitizeTodoItems(raw: unknown): TodoItem[] {
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -44,6 +47,57 @@ export function normalizeTodoItems(raw: unknown): TodoItem[] {
     })
     .filter((t): t is TodoItem => t !== null)
     .slice(0, 50);
+}
+
+/**
+ * 归一化 todo 列表（全量写入语义：净化 + in_progress 唯一性归一化——
+ * 多于 1 个保留首个其余降 pending，0 个时提升首个 pending）
+ */
+export function normalizeTodoItems(raw: unknown): TodoItem[] {
+  return normalizeInProgress(sanitizeTodoItems(raw));
+}
+
+/**
+ * in_progress 唯一性归一化（服务端强制，不依赖模型自律）：
+ * 多于 1 个 → 保留首个（列表顺序），其余降 pending；0 个 → 首个 pending 提升 in_progress。
+ */
+export function normalizeInProgress(items: TodoItem[]): TodoItem[] {
+  const firstInProgress = items.findIndex((t) => t.status === 'in_progress');
+  if (firstInProgress >= 0) {
+    return items.map((t, i) =>
+      i !== firstInProgress && t.status === 'in_progress'
+        ? { ...t, status: 'pending' as const }
+        : t,
+    );
+  }
+  const firstPending = items.findIndex((t) => t.status === 'pending');
+  if (firstPending < 0) {
+    return items;
+  }
+  return items.map((t, i) =>
+    i === firstPending ? { ...t, status: 'in_progress' as const } : t,
+  );
+}
+
+/**
+ * 追加合并 todo 列表（append op）：新条目拼接到既有列表尾部后整体归一化——
+ * 模型增量登记任务无需重发全表（省 token）；同 content 的既有项不重复添加
+ * （按内容判定任务同一性，status 演进不算新任务）；上限 50 条。
+ */
+export function appendTodoItems(existing: TodoItem[], raw: unknown): TodoItem[] {
+  const incoming = sanitizeTodoItems(raw);
+  const existingContents = new Set(existing.map((t) => t.content));
+  const additions = incoming.filter((t) => !existingContents.has(t.content));
+  return normalizeInProgress([...existing, ...additions].slice(0, 50));
+}
+
+/** 写入已归一化的 todo 列表（append 合并结果的持久化出口；空列表删除记录） */
+export function setTodosNormalized(key: string, items: TodoItem[]): void {
+  if (items.length === 0) {
+    todosByKey.delete(key);
+  } else {
+    todosByKey.set(key, items);
+  }
 }
 
 /**

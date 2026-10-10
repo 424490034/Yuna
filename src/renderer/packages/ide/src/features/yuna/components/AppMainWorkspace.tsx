@@ -6737,6 +6737,17 @@ function AppMainWorkspaceInner() {
     onRefreshAgentSession,
     // info Git 面板桥接 props（agent 右栏复用 editor 源代码管理，共用同一份 scmPaneBridge）
     scmPaneBridge,
+    // info ai-changes 审阅改动面板（按轮 diff + 文件树）
+    aiChangesTurns,
+    aiChangesActiveTurnId,
+    aiChangesFocusPath,
+    aiChangesFocusNonce,
+    revertableSnapshotPaths,
+    revertNotice,
+    onDismissRevertNotice: () => setRevertNotice(null),
+    turnReviewBusy,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
   });
 
   // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）

@@ -165,6 +165,46 @@ interface WebSearchErrorOutput {
   error: string;
 }
 
+/**
+ * llms.txt 探测（K6 增量）：对单链接模式的站点根优先探测 LLM 友好索引——
+ * .well-known/llms.txt → llms.md；命中（200 且文本非空）直接返回（附来源标注），
+ * 未命中静默回落原抓取路径。5s 短超时（探测不应拖慢正常抓取）。
+ */
+async function tryFetchLlmsIndex(rawUrl: string): Promise<string | null> {
+  let origin = '';
+  try {
+    const parsed = new URL(rawUrl);
+    origin = parsed.origin;
+  } catch {
+    return null;
+  }
+  if (!origin.startsWith('http')) {
+    return null;
+  }
+  const candidates = [
+    `${origin}/.well-known/llms.txt`,
+    `${origin}/llms.md`,
+  ];
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate, {
+        signal: AbortSignal.timeout(5_000),
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        continue;
+      }
+      const text = (await res.text()).trim();
+      if (text.length > 0) {
+        return `[fetched llms index: ${candidate}]\n\n${text}`;
+      }
+    } catch {
+      // info 探测失败静默（网络/超时/非 200），回落原抓取路径
+    }
+  }
+  return null;
+}
+
 // info 创建 web__fetch 内置工具的 ToolEntry
 // info 命名空间 'web'，defer: 'auto'，适用于所有 Feature
 export function createWebFetchToolEntry(): ToolEntry {
@@ -188,8 +228,17 @@ export function createWebFetchToolEntry(): ToolEntry {
         headers?: Record<string, string>;
         body?: string;
       }): Promise<string> => {
-        // info 单链接模式：本地 fetch（完整请求构造；30s 超时 + 200KB 截断 + status isError）
+        // info 单链接模式：先探测站点 LLM 索引（llms.txt/llms.md，文档站命中率高），
+        // 未命中再本地 fetch（完整请求构造；30s 超时 + 200KB 截断 + status isError）
         if (input.url) {
+          // info 仅 GET 请求参与 llms 探测（带 method/headers/body 的请求按原语义直取）
+          if (!input.method && !input.headers && !input.body) {
+            const llmsIndex = await tryFetchLlmsIndex(input.url);
+            if (llmsIndex) {
+              aiLogger.info(`[web__fetch] llms 索引命中: url=${input.url}`);
+              return llmsIndex;
+            }
+          }
           const result = await localFetchUrl({
             url: input.url,
             method: input.method,
