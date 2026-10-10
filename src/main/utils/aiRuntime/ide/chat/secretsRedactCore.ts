@@ -1,0 +1,126 @@
+/**
+ * secretsRedactCore — 运行期 secrets 占位脱敏纯核心（洋葱圈 Core 层）
+ * ：将 provider 可见内容（发送前的消息正文）中出现的已知密钥值
+ * 替换为稳定命名的占位符 `<secret:name>`——同一密钥恒映射同一占位，
+ * 会话前缀保持稳定；仅提交期脱敏之外的运行期防线。
+ */
+
+/** 脱敏条目（name 为稳定占位命名，value 为待替换密钥值） */
+export interface SecretEntry {
+  name: string;
+  value: string;
+}
+
+/** 脱敏替换结果 */
+export interface RedactResult {
+  text: string;
+  /** 替换发生次数 */
+  redactedCount: number;
+}
+
+/** 收集门槛：短于该长度的值误伤率高，不纳入脱敏 */
+export const MIN_SECRET_VALUE_LENGTH = 12;
+
+/** 生成稳定占位符（同一 name 恒定输出，保证跨轮前缀稳定） */
+export function secretPlaceholder(name: string): string {
+  return `<secret:${name}>`;
+}
+
+/**
+ * 从配置值收集脱敏条目（去空、trim、去重、长度门槛），
+ * 按值长度降序排列（防短前缀值先替换遮蔽长值命中）
+ */
+export function collectSecretEntries(
+  values: Array<string | undefined>,
+  name = 'api-key',
+): SecretEntry[] {
+  const seen = new Set<string>();
+  const entries: SecretEntry[] = [];
+  for (const raw of values) {
+    const value = (raw ?? '').trim();
+    if (value.length < MIN_SECRET_VALUE_LENGTH || seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+    entries.push({ name, value });
+  }
+  return entries.sort((a, b) => b.value.length - a.value.length);
+}
+
+/** 对单段文本做占位替换（无条目或无命中时原文返回） */
+export function redactSecrets(text: string, secrets: SecretEntry[]): RedactResult {
+  let out = text;
+  let count = 0;
+  for (const { name, value } of secrets) {
+    if (!out.includes(value)) {
+      continue;
+    }
+    const placeholder = secretPlaceholder(name);
+    // info split/join 计数替换（避免正则元字符转义问题）
+    count += out.split(value).length - 1;
+    out = out.split(value).join(placeholder);
+  }
+  return count > 0 ? { text: out, redactedCount: count } : { text, redactedCount: 0 };
+}
+
+/** 消息形状（与 ModelMessage 的 role/content 子集兼容） */
+export interface RedactableMessage {
+  role: string;
+  content: unknown;
+}
+
+/** 带文本字段的 content part 形状（text part / tool part 的文本载体） */
+interface TextPartLike {
+  type?: unknown;
+  text?: unknown;
+}
+
+/**
+ * 对消息数组做密钥脱敏：
+ * string content 直接替换；数组 content 逐 part 替换其 text 字段（其余 part 原样保留）。
+ * 无任何命中时返回原数组引用（零拷贝，不破坏调用方等值判断）
+ */
+export function redactModelMessages<T extends RedactableMessage>(
+  messages: T[],
+  secrets: SecretEntry[],
+): T[] {
+  if (secrets.length === 0) {
+    return messages;
+  }
+  let changed = false;
+  const next = messages.map((message) => {
+    const { content } = message;
+    if (typeof content === 'string') {
+      const redacted = redactSecrets(content, secrets);
+      if (redacted.redactedCount === 0) {
+        return message;
+      }
+      changed = true;
+      return { ...message, content: redacted.text } as T;
+    }
+    if (!Array.isArray(content)) {
+      return message;
+    }
+    let partChanged = false;
+    const nextParts = content.map((part) => {
+      if (
+        part !== null &&
+        typeof part === 'object' &&
+        typeof (part as TextPartLike).text === 'string'
+      ) {
+        const redacted = redactSecrets((part as TextPartLike).text as string, secrets);
+        if (redacted.redactedCount > 0) {
+          partChanged = true;
+          return { ...(part as object), text: redacted.text };
+        }
+      }
+      return part;
+    });
+    if (!partChanged) {
+      return message;
+    }
+    changed = true;
+    return { ...message, content: nextParts } as T;
+  });
+  return changed ? next : messages;
+}

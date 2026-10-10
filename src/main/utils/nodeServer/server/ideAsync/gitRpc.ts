@@ -51,6 +51,9 @@ import {
 	assertSafeRef,
 } from './gitRpcReadActions';
 import { aiLogger } from '../../../logger';
+// info 智能 commit 信息生成（F5）：辅助角色模型解析与语言模型工厂（同进程复用 aiRuntime 单例链）
+import { resolveIdeAuxiliaryModelConfig } from '../../../aiRuntime/ide/chat/ideChatService';
+import { createLanguageModel } from '../../../aiRuntime/core/modelFactory';
 
 /** 写操作失败重试最大次数（索引锁竞争等瞬时失败的退避重试上限） */
 const WRITE_RETRY_MAX_ATTEMPTS = 10;
@@ -455,6 +458,52 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
         previews[wsRel] = { diff: '', isBinary: false, additions: 0, deletions: 0 };
       }
       return { ok: true, previews };
+    }
+
+    // info 智能 commit 信息生成（F5）：工作区 diff HEAD + untracked 路径列表
+    // info → commit 辅助角色模型（未配置回落主对话模型）生成 conventional 中文提交信息
+    case 'git:generateCommitMessage': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const probe = await resolveAndProbeGitRoot(root, asString(payload.rootKey), winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      // info diff 收集：staged+unstaged 合并（diff HEAD）；untracked 无 hunk，仅列路径供模型感知
+      const diffRun = await runGit(probe.topLevel, [
+        'diff',
+        'HEAD',
+        '--no-ext-diff',
+        '--unified=3',
+      ]);
+      if (!diffRun.ok) {
+        return { ok: false, error: readableError(diffRun.stderr) };
+      }
+      const statusRun = await runGit(probe.topLevel, ['status', '-z', '-uall']);
+      const untracked = statusRun.ok
+        ? parseGitStatusZ(statusRun.stdout, probe.cwd, probe.topLevel).untrackedRels
+        : [];
+      if (diffRun.stdout.trim().length === 0 && untracked.length === 0) {
+        return { ok: false, error: 'no-changes' };
+      }
+      const diffText = [
+        diffRun.stdout,
+        ...(untracked.length > 0
+          ? [`\n# Untracked files (no diff content):\n${untracked.map((p) => `- ${p}`).join('\n')}`]
+          : []),
+      ].join('\n');
+      // info 模型解析：commit 角色显式配置优先，未配置返回 null（不静默回落主模型，渲染层可提示配置）
+      const config = resolveIdeAuxiliaryModelConfig('commit');
+      if (!config) {
+        return { ok: false, error: 'no-model-config' };
+      }
+      // info 动态 import：gitRpc 模块加载不拉起 AI 生成链，首次调用才装载
+      const { generateCommitMessage } = await import('../../../git/commitMessageService');
+      const generation = await generateCommitMessage({
+        model: createLanguageModel(config),
+        diffText,
+      });
+      aiLogger.info(`[git-rpc] commit message generated: source=${generation.source}`);
+      return { ok: true, message: generation.message, source: generation.source };
     }
 
     // info 单文件完整 diff（预览面板；full 参数保留兼容，恒返回全量）；rootKey 随 payload 透传

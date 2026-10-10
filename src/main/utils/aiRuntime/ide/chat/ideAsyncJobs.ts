@@ -36,6 +36,8 @@ export interface IdeAsyncJobsWiring {
   isThreadRunning: (threadId: string) => boolean;
   /** 落库 aside/steer 消息并派发新轮；抛错视为本轮派发失败（重试） */
   dispatchFollowUp: (entry: IdeFollowUpEntry) => Promise<void>;
+  /** live steering 轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
+  persistSteerConsumed?: (threadId: string, text: string) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
 }
@@ -199,6 +201,36 @@ export function fireSteer(threadId: string): boolean {
 }
 
 /**
+ * 原子取出线程 followUp 队列中的第一条 steer 条目（live steering 轮内提前消费）：
+ * 运行中轮的工具竞速/prepareStep 命中时调用，取走后空闲泵自然跳过该条目；
+ * 泵侧以「dispatch 前队首重校验」防双消费。无 steer 条目返回 null。
+ */
+export function takeSteerFollowUp(threadId: string): IdeFollowUpEntry | null {
+  const queue = followUpQueue.get(threadId);
+  if (!queue || queue.length === 0) {
+    return null;
+  }
+  const index = queue.findIndex((entry) => entry.kind === 'steer');
+  if (index < 0) {
+    return null;
+  }
+  const [entry] = queue.splice(index, 1);
+  if (queue.length === 0) {
+    followUpQueue.delete(threadId);
+  }
+  return entry ?? null;
+}
+
+/**
+ * live steering 轮内消费的落库出口（消费侧 fire-and-forget 调用）：
+ * 写历史 + 推事件，不开新轮——保证轮内消费的 steer 消息在会话历史中自洽
+ * （工具结果标记引用了「随后的 steering 消息」，历史缺条会不自洽）。未装配钩子时 no-op。
+ */
+export function persistSteerConsumedEntry(threadId: string, text: string): void {
+  wiring?.persistSteerConsumed?.(threadId, text);
+}
+
+/**
  * 入队后续轮并等待线程空闲后派发（投递 sink 与 steer 续跑共用）。
  * Promise 在「成功派发」时 resolve；线程忙时轮询等待（管理器退避重试兜底）。
  */
@@ -242,6 +274,11 @@ async function pumpFollowUps(threadId: string): Promise<void> {
       }
       if (!wiring) {
         return;
+      }
+      // info live steering 提前消费防护：等待空闲期间队首可能已被运行中轮取走，
+      // 队首不再是本条目即放弃旧引用回到循环重读（防轮内/泵双消费同一条 steer）
+      if (followUpQueue.get(threadId)?.[0] !== entry) {
+        continue;
       }
       try {
         await wiring.dispatchFollowUp(entry);

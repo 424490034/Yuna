@@ -136,6 +136,8 @@ export type RoleModelSettings = {
 	title?: string;
 	memory?: string;
 	summary?: string;
+	/** 智能 commit 信息生成 */
+	commit?: string;
 };
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */

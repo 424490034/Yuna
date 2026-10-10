@@ -413,4 +413,109 @@ describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop�
     expect(mgr.hasRunningJobsForThread('t1')).toBe(false);
     mgr.dispose();
   });
+
+  // info 以下用例验证「终止后投递永久抑制」语义（方案 A）：
+  // info dropDeliveriesForThread 须清 watch 定时器/acknowledge 抑制表，
+  // info 并将已结算未投递任务标记 consumed，防 watch 窗口到期/unwatch/resume 复活投递
+
+  it('dropDeliveriesForThread 清除 watch 定时器：窗口到期后不补投递', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      retentionMs: 100,
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'w',
+      run: () => delay(10).then(() => 'W'),
+    });
+    mgr.watchJobs([job!.id]);
+    await delay(15);
+    // info 结算后被 watch 抑制，未投递
+    expect(delivered).toEqual([]);
+    // info 终止联动 drop：清 watch 定时器 + 标记 consumed
+    expect(mgr.dropDeliveriesForThread('t1')).toBe(0);
+    // info watch 窗口（retention/2=50ms）到期后不补投递（须赶在 100ms 回收前断言）
+    await delay(60);
+    expect(delivered).toEqual([]);
+    expect(mgr.isDeliverySuppressed(job!.id)).toBe(true);
+    mgr.dispose();
+  });
+
+  it('dropDeliveriesForThread 永久抑制已结算未投递任务（防 unwatch/resume 复活）', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'a',
+      run: () => delay(10).then(() => 'A'),
+    });
+    mgr.watchJobs([job!.id]);
+    await delay(20);
+    // info 结算后被 watch 抑制
+    expect(delivered).toEqual([]);
+    mgr.dropDeliveriesForThread('t1');
+    // info 复活通路全部触发：unwatch 与 resume 正常语义会补投递
+    mgr.unwatchJobs([job!.id]);
+    mgr.resumeDeliveries([job!.id]);
+    await delay(30);
+    // info 标记 consumed 后 isDeliverySuppressed 永真，复活通路被门闸拦截
+    expect(delivered).toEqual([]);
+    expect(mgr.isDeliverySuppressed(job!.id)).toBe(true);
+    mgr.dispose();
+  });
+
+  it('dropDeliveriesForThread 清除 acknowledge 抑制（防 resumeDeliveries 复活）', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_i, text) => {
+        delivered.push(text);
+      },
+    });
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'a',
+      run: () => delay(40).then(() => 'A'),
+    });
+    // info 结算前抑制（前台竞速语义）
+    expect(mgr.acknowledgeDeliveries([job!.id])).toBe(1);
+    await delay(60);
+    expect(delivered).toEqual([]);
+    // info 终止联动 drop：清 acknowledge + 标记 consumed
+    mgr.dropDeliveriesForThread('t1');
+    // info resume 正常语义会恢复投递，此处须被 consumed 标记拦截
+    mgr.resumeDeliveries([job!.id]);
+    await delay(30);
+    expect(delivered).toEqual([]);
+    expect(mgr.isDeliverySuppressed(job!.id)).toBe(true);
+    mgr.dispose();
+  });
+
+  it('dropDeliveriesForThread 不影响其他线程的投递生命周期', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        delivered.push(info.jobId);
+      },
+    });
+    const j1 = mgr.register({ threadId: 't1', label: 'a', run: async () => 'A' });
+    const j2 = mgr.register({ threadId: 't2', label: 'b', run: async () => 'B' });
+    mgr.watchJobs([j1!.id, j2!.id]);
+    await delay(20);
+    // info t1 终止联动 drop：仅抑制 t1
+    mgr.dropDeliveriesForThread('t1');
+    // info t2 仍被 watch 抑制（未受 drop 影响）
+    expect(mgr.isDeliverySuppressed(j2!.id)).toBe(true);
+    // info t2 unwatch 后正常补投递（drop 未误伤 t2 的投递生命周期）
+    mgr.unwatchJobs([j2!.id]);
+    await delay(30);
+    expect(delivered).toEqual([j2!.id]);
+    mgr.dispose();
+  });
 });

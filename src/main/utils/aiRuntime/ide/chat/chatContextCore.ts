@@ -14,6 +14,8 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info AI SDK 消息类型（仅类型导入；轮内 step 边界裁剪作用于 ModelMessage 形态）
+import type { ModelMessage } from 'ai';
 // info @import 路径解析与 home 基准（纯路径运算 + 环境读取；文件 IO 经 loader 注入）
 import path from 'node:path';
 import os from 'node:os';
@@ -959,6 +961,145 @@ export function estimateHistoryTokensAnchored(
     anchor.cacheWriteTokens +
     estimateHistoryTokens(items.slice(anchorIdx))
   );
+}
+
+// ─── 轮内 step 边界轻量裁剪（prepareStep 挂载；仅替换工具结果正文，绝不丢消息） ───
+
+/** 投机压缩触发比例：轮后最近一次请求用量达到压缩阈值 × 该比例即空闲预生成摘要缓存（下一轮发送零全量摘要 LLM） */
+export const SPECULATIVE_COMPACTION_TRIGGER_RATIO = 0.8;
+
+/** 轮内裁剪占位前缀（幂等判定标记；重复裁剪稳定收敛） */
+const MID_TURN_TRIM_MARKER = '[tool result trimmed]';
+
+/** 生成轮内裁剪占位文本（附原长度与重跑指引，指引模型精确重取） */
+function buildMidTurnTrimPlaceholder(toolName: string, originalChars: number): string {
+  return (
+    `${MID_TURN_TRIM_MARKER} 工具 ${toolName} 的早期结果已按上下文预算裁剪` +
+    `（原内容 ${originalChars} 字符），如需重新获取请重跑对应工具。`
+  );
+}
+
+/** 轮内裁剪入参（token 上限与工具结果总预算，与轮启动压缩同口径） */
+export interface MidTurnTrimOptions {
+  /** 历史发送 token 上限（computeCompactTokenLimit 结果） */
+  tokenLimit: number;
+  /** 跨轮工具结果 token 总预算（有效窗口 × 15%） */
+  toolResultBudgetTokens: number;
+}
+
+/** 轮内裁剪结果（copy-on-write：仅被裁剪的消息替换为新引用，其余消息保持原引用） */
+export interface MidTurnTrimResult {
+  /** 裁剪后的消息数组 */
+  messages: Array<Extract<ModelMessage, { role: 'tool' }> | ModelMessage>;
+  /** 被裁剪的工具结果条数 */
+  trimmedResultCount: number;
+  /** 释放 token 估算（原值与占位文本的估算差合计） */
+  freedTokens: number;
+  /**
+   * 裁剪死路结论：候选耗尽后整体估算仍超 token 上限。
+   * true 表示本步已无可裁剪对象且空间不足——调用方应停驻（跳过后续 step 的重复评估），
+   * 待新工具结果到达（切分点出现）后重武装再裁。
+   */
+  deadEnd: boolean;
+}
+
+/**
+ * 轮内 step 边界轻量裁剪（纯函数；每步 provider 请求前的轻量治理位）：
+ * 整体估算超 token 上限、或工具结果总量超跨轮预算时，
+ * 从最旧的工具结果正文开始替换为占位文本，直到双条件达标或候选耗尽。
+ * 绝不丢弃消息条目（对话与工具调用参数完整保留，TaskCreate 等挂载锚点不受影响）；
+ * 已裁剪过的结果按标记跳过保证幂等；未超限返回 null（零拷贝快路径）。
+ */
+export function compactModelMessagesForStep(
+  messages: readonly ModelMessage[],
+  options: MidTurnTrimOptions,
+): MidTurnTrimResult | null {
+  // info 宽松投影估算（与轮启动压缩同口径；usage 锚透传，JSON content 摊平近似计量）
+  const estimateBefore = estimateHistoryTokensAnchored(
+    messages.map((m) => ({
+      role: m.role,
+      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      usage: (m as { usage?: HistoryUsageAnchor }).usage,
+    })),
+  );
+  // info 收集工具结果候选（最旧优先；末位结果为最新轮恒保留；已裁剪标记跳过）
+  interface ToolCandidate {
+    msgIdx: number;
+    partIdx: number;
+    toolName: string;
+    tokens: number;
+    chars: number;
+  }
+  const candidates: ToolCandidate[] = [];
+  let toolResultTokens = 0;
+  // info 最后一条 tool 消息的下标（其全部结果视为最新轮，恒保留不裁）
+  let lastToolMessageIdx = -1;
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.role !== 'tool' || typeof m.content === 'string') continue;
+    lastToolMessageIdx = i;
+    m.content.forEach((part, j) => {
+      if (part.type !== 'tool-result' || part.output.type !== 'text') return;
+      toolResultTokens += estimateTextTokens(part.output.value);
+      if (part.output.value.startsWith(MID_TURN_TRIM_MARKER)) return;
+      candidates.push({
+        msgIdx: i,
+        partIdx: j,
+        toolName: part.toolName,
+        tokens: estimateTextTokens(part.output.value),
+        chars: part.output.value.length,
+      });
+    });
+  }
+  // info 排除最新轮结果（最后一条 tool 消息的全部文本结果）
+  const trimmable = candidates.filter((c) => c.msgIdx !== lastToolMessageIdx);
+  // info 快路径：双条件均达标无需裁剪；无候选（仅剩最新结果）时保持原样
+  if (
+    (toolResultTokens <= options.toolResultBudgetTokens && estimateBefore <= options.tokenLimit) ||
+    trimmable.length === 0
+  ) {
+    return null;
+  }
+  // info 裁剪循环：从最旧开始替换直至「工具结果总量回到预算内 且 整体估算回到上限内」
+  let freed = 0;
+  let trimmedCount = 0;
+  const nextMessages: ModelMessage[] = messages.slice();
+  // info 按需拷贝缓存：同一条 tool 消息的多个结果被裁时只拷贝一次
+  const clonedByIndex = new Map<number, Extract<ModelMessage, { role: 'tool' }>>();
+  for (const cand of trimmable) {
+    if (
+      toolResultTokens - freed <= options.toolResultBudgetTokens &&
+      estimateBefore - freed <= options.tokenLimit
+    ) {
+      break;
+    }
+    const placeholder = buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
+    const placeholderTokens = estimateTextTokens(placeholder);
+    let target = clonedByIndex.get(cand.msgIdx);
+    if (!target) {
+      const source = nextMessages[cand.msgIdx] as Extract<ModelMessage, { role: 'tool' }>;
+      target = { role: 'tool', content: [...source.content] };
+      clonedByIndex.set(cand.msgIdx, target);
+      nextMessages[cand.msgIdx] = target;
+    }
+    const part = target.content[cand.partIdx];
+    if (part.type === 'tool-result' && part.output.type === 'text') {
+      target.content[cand.partIdx] = {
+        ...part,
+        output: { type: 'text', value: placeholder },
+      };
+    }
+    freed += cand.tokens - placeholderTokens;
+    trimmedCount += 1;
+  }
+  if (trimmedCount === 0) return null;
+  return {
+    messages: nextMessages,
+    trimmedResultCount: trimmedCount,
+    freedTokens: Math.max(0, freed),
+    // info 死路结论：候选耗尽后残余估算仍超上限（仅预算达标、整体仍超限同样算死路）
+    deadEnd: estimateBefore - freed > options.tokenLimit,
+  };
 }
 
 /** @import 展开深度上限（递归层数；omp MAX_AT_IMPORT_DEPTH 同值） */

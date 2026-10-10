@@ -460,6 +460,7 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:stageAll',
   'git:hasStaged',
   'git:commit',
+  'git:generateCommitMessage',
   'git:remoteInfo',
   'git:push',
   'git:pushSetUpstream',
@@ -1365,11 +1366,11 @@ const invokeHandler = async (
   // info 平台环境：composer 附件落盘走 chatRpc（粘贴/选择上传与拖拽引用）
   if (
     getPlatformElectron() &&
-    (channel === 'workspace:saveComposerAttachment' ||
+    (channel === 'workspace:saveAttachment' ||
       channel === 'workspace:resolveDroppedFilePath')
   ) {
     const attachAction =
-      channel === 'workspace:saveComposerAttachment'
+      channel === 'workspace:saveAttachment'
         ? 'workspace:saveAttachment'
         : 'workspace:resolveDroppedFile';
     const attachResult = await invokeIdeChatRpc(attachAction, [args[0] ?? {}]);
@@ -2193,7 +2194,7 @@ const invokeHandler = async (
       return { ok: false };
     case channel === 'workspace:resolveDroppedFilePath':
       return { ok: false };
-    case channel === 'workspace:saveComposerAttachment':
+    case channel === 'workspace:saveAttachment':
       return { ok: false, error: 'mock 环境不支持保存附件' };
 
     // info 外部打开与系统集成

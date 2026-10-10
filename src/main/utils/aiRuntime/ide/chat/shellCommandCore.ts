@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 
+import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+
 /** 默认超时（毫秒） */
 export const COMMAND_DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -153,7 +155,12 @@ export function truncateCommandOutput(output: string): string {
     return output;
   }
   const omitted = output.length - COMMAND_MAX_OUTPUT_CHARS;
-  return `...(head ${omitted} characters omitted)\n${output.slice(-COMMAND_MAX_OUTPUT_CHARS)}\n...(output truncated; kept last ${COMMAND_MAX_OUTPUT_CHARS} characters)`;
+  const kept = output.slice(-COMMAND_MAX_OUTPUT_CHARS);
+  // info 统一截断元数据提示（B2）：尾注含方向/行号区间/字符占比的结构化格式
+  const notice = formatTruncateNotice(
+    buildTruncateMeta({ original: output, kept, direction: 'tail' }),
+  );
+  return `...(head ${omitted} characters omitted)\n${kept}\n${notice}`;
 }
 
 /**

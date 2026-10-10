@@ -79,6 +79,8 @@ interface McpServerRow {
   createTime: number;
   // info 更新时间戳
   updateTime: number;
+  // info 工具定义持久化缓存（JSON：版本+配置hash+保存时间+工具数组）
+  toolsCache: string | null;
 }
 
 // info MCP Server 存储类
@@ -124,6 +126,7 @@ class McpServerStoreClass extends ListModel {
         table.string('source').nullable();
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
+        table.text('toolsCache').nullable();
       },
       // info 老库迁移:表已存在时自动补 isBuiltin/builtinId/source 列
       columns: [
@@ -189,6 +192,14 @@ class McpServerStoreClass extends ListModel {
           type: 'integer',
           definition: (table) => {
             table.integer('longRunning').notNullable().defaultTo(0);
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'toolsCache',
+          type: 'text',
+          definition: (table) => {
+            table.text('toolsCache').nullable();
           },
         },
       ],
@@ -305,6 +316,26 @@ class McpServerStoreClass extends ListModel {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  // info 读取工具定义持久化缓存原始载荷（解析校验由调用方完成）
+  async getToolsCacheRaw(serverId: string): Promise<string | null> {
+    const result = await this.querySql<Pick<McpServerRow, 'toolsCache'>>({
+      name: this.modelKey,
+      where: ['serverId', serverId],
+      page: 1,
+      pageSize: 1,
+    });
+    return result.list[0]?.toolsCache ?? null;
+  }
+
+  // info 写入工具定义持久化缓存（raw 为 null 时清除）
+  async saveToolsCacheRaw(serverId: string, raw: string | null): Promise<void> {
+    await this.updateSql({
+      name: this.modelKey,
+      where: ['serverId', serverId],
+      data: { toolsCache: raw },
+    });
   }
 
   // info 更新 server 配置

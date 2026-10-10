@@ -520,13 +520,28 @@ export class IdeAsyncJobManagerCore {
     }
   }
 
-  /** 丢弃某线程全部待投递条目（中止/线程删除联动，防已删线程复活轮次） */
+  /** 丢弃某线程全部待投递条目并永久抑制后续投递（中止/线程删除联动，防已删线程复活轮次） */
   dropDeliveriesForThread(threadId: string): number {
     let dropped = 0;
     for (let i = this.pendingDeliveries.length - 1; i >= 0; i -= 1) {
       if (this.pendingDeliveries[i].info.threadId === threadId) {
         this.pendingDeliveries.splice(i, 1);
         dropped += 1;
+      }
+    }
+    // info 永久抑制：清 watch 定时器与 acknowledge 抑制表，已结算未投递任务标记 consumed，
+    // info 防 watch 窗口到期/unwatch/resume 等后续通路复活投递（终止后仍触发模型输出的根因）
+    for (const job of this.jobs.values()) {
+      if (job.threadId !== threadId) {
+        continue;
+      }
+      this.acknowledgedJobs.delete(job.id);
+      this.unwatchJob(job.id);
+      if (
+        !job.delivered &&
+        (job.status === 'completed' || job.status === 'failed')
+      ) {
+        job.delivered = true;
       }
     }
     return dropped;

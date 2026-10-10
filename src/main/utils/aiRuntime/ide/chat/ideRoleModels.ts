@@ -12,6 +12,8 @@ export interface IdeAuxiliaryRoleModels {
   memory?: string;
   /** compact / L2 历史摘要 */
   summary?: string;
+  /** 智能 commit 信息生成 */
+  commit?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -22,6 +24,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'title',
   'memory',
   'summary',
+  'commit',
 ];
 
 /**

@@ -93,12 +93,16 @@ describe('usageStatsService 用量统计 Service 层', () => {
   });
 
   it('agent 行变更按日桶写入并往返一致', () => {
-    const at = new Date(2026, 8, 9, 12, 0).getTime();
-    recordAgentLineDelta(at, 12, 3);
-    recordAgentLineDelta(at, 5, 0);
+    // info 用「今天本地正午」构造时间戳与期望日桶键（硬编码日期会随保留窗口过期失效）
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayKey = `${noon.getFullYear()}-${pad(noon.getMonth() + 1)}-${pad(noon.getDate())}`;
+    recordAgentLineDelta(noon.getTime(), 12, 3);
+    recordAgentLineDelta(noon.getTime(), 5, 0);
     const byDay = readAgentLineByDay();
-    // info 同日两次累加（2026-09-09）
-    expect(byDay['2026-09-09']).toEqual({ add: 17, del: 3 });
+    // info 同日两次累加
+    expect(byDay[todayKey]).toEqual({ add: 17, del: 3 });
   });
 
   it('clearIdeUsageStore 清空后读回为空', () => {

@@ -5,6 +5,9 @@
  * 2. 流式空闲 watchdog + 可选单轮硬超时（默认不限制）
  */
 
+// info 重试决策纯核心（错误细分分类 + 差异化退避）
+import { decideTransportRetry } from './llmErrorClassifyCore';
+
 /** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
 export function parseTransportMaxAttempts(): number {
   const n = parseInt(process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS || '', 10);
@@ -87,12 +90,13 @@ export async function withLlmTransportRetry<T>(
       if (opts.signal?.aborted) {
         throw e;
       }
-      if (!isRetryableTransportError(e) || attempt === maxAttempts - 1) {
+      // info 重试决策收口：错误细分分类决定「是否重试 + 等多久」（额度/认证类快速失败不空转）
+      const decision = decideTransportRetry(e, attempt);
+      if (!decision.retryable || attempt === maxAttempts - 1) {
         throw e;
       }
-      const delay = Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 250);
       try {
-        await sleep(delay, opts.signal);
+        await sleep(decision.delayMs, opts.signal);
       } catch {
         throw e;
       }

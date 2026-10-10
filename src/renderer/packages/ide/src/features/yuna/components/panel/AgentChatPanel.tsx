@@ -40,6 +40,7 @@ import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
 import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { UserMessageRich } from './UserMessageRich';
+import { TurnTimeline, type TurnTimelineTurn } from './TurnTimeline';
 import {
 	assistantMessageUsesAgentToolProtocol,
 	extractLastTodosFromContent,
@@ -453,6 +454,17 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		return idx;
 	}, [displayMessages, latestUserMessageIndex]);
+	/** 时间轴用户轮次：非旁注的用户消息即一轮（与轮次锚点 / sticky 判定口径一致） */
+	const timelineTurns = useMemo<TurnTimelineTurn[]>(() => {
+		const turns: TurnTimelineTurn[] = [];
+		for (let i = 0; i < displayMessages.length; i++) {
+			const message = displayMessages[i];
+			if (message && message.role === 'user' && !isAsideChatMessage(message)) {
+				turns.push({ index: i, content: message.content });
+			}
+		}
+		return turns;
+	}, [displayMessages]);
 	// info 子任务卡片锚点表：TaskCreate 工具调用 id → 挂载的 assistant 消息下标。
 	// info 来源含压缩摘要消息沉淀的锚点（原消息已被压缩丢弃），解析细节见 subAgentChatProjection
 	const subAgentAnchorIndexByToolCallId = useMemo(
@@ -866,6 +878,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const [layoutMeasureVersion, setLayoutMeasureVersion] = useState(0);
 	const messagesTopSentinelRef = useRef<HTMLDivElement | null>(null);
 	const pendingPrependScrollRef = useRef<{ prevScrollHeight: number } | null>(null);
+	/** 时间轴跳转目标：目标行未渲染时先扩片，渲染后由布局效应消费定位 */
+	const pendingJumpIndexRef = useRef<number | null>(null);
 	const prevDisplayMessagesLenRef = useRef(displayMessages.length);
 	const prevConversationForLenRef = useRef<string | null>(null);
 	const lastLayoutMeasureSigRef = useRef('');
@@ -996,6 +1010,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}, [displayMessages.length, conversationRenderKey, trackGapPx]);
 
 	useLayoutEffect(() => {
+		pendingJumpIndexRef.current = null;
 		setActiveTurnSpacerPx(0);
 		setStickyUserIndex(null);
 		setStickyUserTopPx(0);
@@ -1073,6 +1088,70 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			viewport.scrollTop += delta;
 		}
 	}, [messageStartIndex, displayMessages.length, messagesViewportRef]);
+
+	/** 将消息行滚动至视口顶部（锚点与 sticky 用户气泡相同，扣除视口 padding-top） */
+	const scrollToMessageRow = useCallback((viewport: HTMLDivElement, row: HTMLElement) => {
+		const viewportStyle = window.getComputedStyle(viewport);
+		const topPadding = Number.parseFloat(viewportStyle.paddingTop || '0') || 0;
+		const viewportRect = viewport.getBoundingClientRect();
+		const rowRect = row.getBoundingClientRect();
+		const delta = rowRect.top - viewportRect.top - topPadding;
+		if (delta !== 0) {
+			viewport.scrollTop += delta;
+		}
+	}, []);
+
+	/** 时间轴点击跳转：目标行已渲染时直接定位；未渲染时先扩片再由下方布局效应定位 */
+	const jumpToUserTurn = useCallback(
+		(messageIndex: number) => {
+			const viewport = messagesViewportRef.current;
+			if (!viewport) {
+				return;
+			}
+			const row = viewport.querySelector<HTMLElement>(
+				`.ref-msg-row-measure[data-msg-index="${messageIndex}"]`
+			);
+			if (row) {
+				scrollToMessageRow(viewport, row);
+				return;
+			}
+			pendingJumpIndexRef.current = messageIndex;
+			// 复用向上扩片的位置保持机制，避免扩片瞬间视口跳动
+			pendingPrependScrollRef.current = { prevScrollHeight: viewport.scrollHeight };
+			setMessageStartIndex((start) => Math.min(start, Math.max(0, messageIndex)));
+		},
+		[messagesViewportRef, scrollToMessageRow]
+	);
+
+	/** 时间轴跳转：扩片渲染完成后定位到目标用户轮（在 prepend 位置保持效应之后执行） */
+	useLayoutEffect(() => {
+		const targetIndex = pendingJumpIndexRef.current;
+		if (targetIndex == null) {
+			return;
+		}
+		const viewport = messagesViewportRef.current;
+		if (!viewport) {
+			return;
+		}
+		const row = viewport.querySelector<HTMLElement>(
+			`.ref-msg-row-measure[data-msg-index="${targetIndex}"]`
+		);
+		if (!row) {
+			// 历史已全部渲染仍找不到目标行（会话数据已变化）：丢弃残留目标，防止后续误跳
+			if (allHistoryRendered) {
+				pendingJumpIndexRef.current = null;
+			}
+			return;
+		}
+		pendingJumpIndexRef.current = null;
+		scrollToMessageRow(viewport, row);
+	}, [
+		messageStartIndex,
+		displayMessages.length,
+		allHistoryRendered,
+		messagesViewportRef,
+		scrollToMessageRow,
+	]);
 
 	/**
 	 * 最新轮补高的禁用分支复位：补高计算已合并进 syncTurnMeasurements（节流调度），
@@ -2317,6 +2396,21 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</div>
 	) : null;
 
+	/** 消息区 + 左侧用户轮次时间轴：agent-center 与 editor-rail 共用同一包裹层 */
+	const messagesWithTimeline =
+		hasConversation && timelineTurns.length > 0 ? (
+			<div className="ref-chat-timeline-wrap">
+				<TurnTimeline
+					turns={timelineTurns}
+					activeIndex={stickyUserIndex}
+					onSelect={jumpToUserTurn}
+				/>
+				{messagesEl}
+			</div>
+		) : (
+			messagesEl
+		);
+
 	const editorRailHeroComposer =
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
@@ -2594,7 +2688,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						) : (
 							<>
 								{editorContextStrip}
-								{messagesEl}
+								{messagesWithTimeline}
 							</>
 						)}
 					</div>
@@ -2615,7 +2709,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				onDropCapture={onChatPanelDropCapture}
 				onDrop={onChatPanelDrop}
 			>
-				{messagesEl}
+				{messagesWithTimeline}
 				{!hasConversation ? <div className="ref-hero-spacer" /> : null}
 				{sharedOverlays}
 				{commandStack}

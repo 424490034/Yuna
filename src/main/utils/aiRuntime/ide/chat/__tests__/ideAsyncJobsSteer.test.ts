@@ -1,0 +1,80 @@
+/**
+ * ideAsyncJobs live steering 去重测试：
+ * 运行中轮取走 steer 条目后，空闲泵不得重复派发同一条（防双消费）。
+ */
+import {
+  enqueueFollowUpAndWaitIdle,
+  initIdeAsyncJobs,
+  takeSteerFollowUp,
+  type IdeAsyncJobsWiring,
+  type IdeFollowUpEntry,
+} from '../ideAsyncJobs';
+
+/** 构造 steer 条目 */
+const steerEntry = (threadId: string, text: string): IdeFollowUpEntry => ({
+  kind: 'steer',
+  threadId,
+  text,
+});
+
+/** 装配可手动翻转运行态的 wiring（记录 dispatch 历史供断言） */
+function createHarness() {
+  const dispatched: IdeFollowUpEntry[] = [];
+  let running = false;
+  const wiring: IdeAsyncJobsWiring = {
+    isThreadRunning: () => running,
+    dispatchFollowUp: async (entry) => {
+      dispatched.push(entry);
+    },
+  };
+  initIdeAsyncJobs(wiring);
+  return {
+    dispatched,
+    setRunning: (v: boolean) => {
+      running = v;
+    },
+  };
+}
+
+describe('ideAsyncJobs live steering 去重', () => {
+  it('运行中取走 steer 后空闲：泵不派发该条目（防双消费）', async () => {
+    const h = createHarness();
+    h.setRunning(true);
+    void enqueueFollowUpAndWaitIdle(steerEntry('t1', '先停下当前文件'));
+    // info 运行中轮提前消费（原子取出）
+    const taken = takeSteerFollowUp('t1');
+    expect(taken?.text).toBe('先停下当前文件');
+    expect(takeSteerFollowUp('t1')).toBeNull();
+    // info 轮结束转空闲，泵醒来发现队列已空
+    h.setRunning(false);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(h.dispatched).toHaveLength(0);
+  });
+
+  it('未提前消费时：空闲后泵正常派发一次', async () => {
+    const h = createHarness();
+    h.setRunning(true);
+    void enqueueFollowUpAndWaitIdle(steerEntry('t2', '换个思路'));
+    h.setRunning(false);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(h.dispatched.map((e) => e.text)).toEqual(['换个思路']);
+    expect(takeSteerFollowUp('t2')).toBeNull();
+  });
+
+  it('队列头部为 async_result 时仍能取到中间的 steer 条目', async () => {
+    const h = createHarness();
+    // info 置忙：泵进入等待循环，条目留在队列供 take 取用
+    h.setRunning(true);
+    void enqueueFollowUpAndWaitIdle({
+      kind: 'async_result',
+      threadId: 't3',
+      text: '后台任务结果',
+    });
+    void enqueueFollowUpAndWaitIdle(steerEntry('t3', '引导消息'));
+    expect(takeSteerFollowUp('t3')?.text).toBe('引导消息');
+    // info steer 被取走后 async_result 仍在队首待泵派发；转空闲后泵只派发 async_result
+    h.setRunning(false);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(h.dispatched.map((e) => e.text)).toEqual(['后台任务结果']);
+  });
+});

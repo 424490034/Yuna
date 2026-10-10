@@ -4175,6 +4175,123 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   pointer-events: none;
 }
 
+/* ===== 用户轮次圆点时间轴（agent-center / editor-rail 共用，颜色全部走主题变量） ===== */
+
+/* 消息区 + 左侧时间轴的横向包裹层：接管 .ref-messages 原本的弹性占位 */
+.ref-chat-timeline-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* 左侧竖条：固定窄宽，hover 气泡以它为定位基准 */
+.ref-turn-timeline {
+  position: relative;
+  flex: 0 0 auto;
+  width: 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 圆点滚动区：超出 15 个时内部滚动，滚动条完全隐藏 */
+.ref-turn-timeline-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.ref-turn-timeline-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 圆点不足一屏时垂直居中：margin auto 在内容超高时自动归零，不影响滚动 */
+.ref-turn-timeline-list {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ref-turn-timeline-slot {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ref-turn-timeline-dot {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* 圆点本体：默认低调灰点，hover 放大，选中用主题强调色 */
+.ref-turn-timeline-dot-core {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--void-fg-3);
+  opacity: 0.45;
+  transition:
+    transform 0.15s var(--void-ease-out-expo),
+    background 0.15s var(--void-ease-out-expo),
+    opacity 0.15s var(--void-ease-out-expo),
+    box-shadow 0.15s var(--void-ease-out-expo);
+}
+
+.ref-turn-timeline-dot:hover .ref-turn-timeline-dot-core {
+  opacity: 0.85;
+  transform: scale(1.4);
+}
+
+.ref-turn-timeline-dot.is-active .ref-turn-timeline-dot-core {
+  background: var(--void-accent);
+  opacity: 1;
+  transform: scale(1.6);
+  box-shadow: 0 0 6px var(--void-accent-glow);
+}
+
+/* hover 气泡：展示对应用户发言，最多 6 行截断；随槽位定位（top 由组件内联样式给出） */
+.ref-turn-timeline-tip {
+  position: absolute;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+  z-index: 30;
+  max-width: 260px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--void-bg-3);
+  border: 1px solid var(--void-border-soft);
+  color: var(--void-fg-0);
+  box-shadow: var(--void-shadow-card);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.ref-turn-timeline-tip-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+
 /* 包裹单行消息以便测量 offsetHeight，布局与直接子项一致（列内居中、满宽） */
 .ref-msg-row-measure {
   display: flex;

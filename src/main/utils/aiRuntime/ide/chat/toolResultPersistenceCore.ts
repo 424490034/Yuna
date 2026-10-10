@@ -8,6 +8,8 @@
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 
+import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+
 /** 替换消息中 preview 的最大字符数 */
 export const PERSIST_PREVIEW_CHARS = 4_000;
 
@@ -89,9 +91,17 @@ export function buildPersistedPreviewMessage(
   originalSize: number,
   content: string,
 ): string {
+  // info preview 超限时统一截断元数据提示（B2）：结构化行号区间替代自由文案
+  const previewBody = content.slice(0, PERSIST_PREVIEW_CHARS);
   const preview =
     content.length > PERSIST_PREVIEW_CHARS
-      ? `${content.slice(0, PERSIST_PREVIEW_CHARS)}\n... (preview truncated)`
+      ? `${previewBody}\n${formatTruncateNotice(
+          buildTruncateMeta({
+            original: content,
+            kept: previewBody,
+            direction: 'head',
+          }),
+        )}`
       : content;
   return [
     '[Large tool result persisted]',
@@ -107,7 +117,15 @@ export function buildPersistedPreviewMessage(
 
 /** 持久化失败降级的内存截断 preview（错误不吞也不致命） */
 function truncatedFallback(resultText: string): string {
-  return `${resultText.slice(0, PERSIST_PREVIEW_CHARS)}\n... (truncated after persistence fallback)`;
+  // info 统一截断元数据提示（B2）：与 preview 主路径同格式
+  const kept = resultText.slice(0, PERSIST_PREVIEW_CHARS);
+  return `${kept}\n${formatTruncateNotice(
+    buildTruncateMeta({
+      original: resultText,
+      kept,
+      direction: 'head',
+    }),
+  )}`;
 }
 
 /**

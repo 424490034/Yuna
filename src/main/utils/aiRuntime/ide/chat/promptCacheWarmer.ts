@@ -1,0 +1,187 @@
+/**
+ * promptCacheWarmer — 单条目提示词缓存预热器（洋葱圈 Core 层，配套 cacheWarmerCore）
+ * ：start 安排首次预热（TTL 90% 且经济性达标），命中即续期重排，
+ * 未命中/失败/取消/新轮次/最大空闲窗口外自动停止。
+ * 重放与用量探针由宿主注入（deps），核心保持会话无关与可测性。
+ */
+
+import {
+  ANTHROPIC_PROMPT_CACHE_TTL_MS,
+  evaluateCacheWarmingDecision,
+  getCacheWarmingDelayMs,
+  MAX_IDLE_WARMING_AGE_MS,
+  type CacheWarmReplayResult,
+} from './cacheWarmerCore';
+
+/** 预热器宿主依赖（重放与用量探针由宿主注入，核心保持会话无关） */
+export interface PromptCacheWarmerDeps {
+  /** 重放最近一次真实请求（须与真实请求同 model/system/tools/消息前缀以命中同一缓存键） */
+  replay: () => Promise<CacheWarmReplayResult | null>;
+  /** 最近一次真实请求的完整前缀体积（input + cacheRead + cacheWrite） */
+  getPromptTokens: () => number;
+  /** 时钟注入（测试用；缺省 Date.now） */
+  now?: () => number;
+  /** 定时器创建注入（测试用；缺省 setTimeout） */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  /** 定时器清除注入（测试用；缺省 clearTimeout） */
+  clearTimer?: (handle: unknown) => void;
+}
+
+/** 预热器状态：inactive 未启用 / scheduled 已安排 / refreshing 重放在途 */
+export type PromptCacheWarmerState = 'inactive' | 'scheduled' | 'refreshing';
+
+/** 预热器状态快照 */
+export interface PromptCacheWarmerStatus {
+  state: PromptCacheWarmerState;
+  /** 停止原因（仅 inactive 时有值） */
+  stopReason?: string;
+  /** 下次预热安排时刻（仅 scheduled 时有值） */
+  nextWarmAt?: number;
+}
+
+/**
+ * 单条目提示词缓存预热器：start 安排首次预热，命中即续期重排，
+ * 未命中/失败/取消/超窗即停（yuna 精简版仅空闲期预热）。
+ */
+export class PromptCacheWarmer {
+  private readonly deps: PromptCacheWarmerDeps;
+
+  private state: PromptCacheWarmerState = 'inactive';
+
+  /** 停止原因（inactive 时对外可读） */
+  private reason: string | undefined;
+
+  /** 下次预热安排时刻 */
+  private nextWarmAt = 0;
+
+  /** 本次预热序列起点（最大空闲窗口基准） */
+  private startedAt = 0;
+
+  /** 挂起定时器句柄 */
+  private timerHandle: unknown = undefined;
+
+  /** 终态标记：停止/取消后不再接受定时器触发 */
+  private stopped = true;
+
+  constructor(deps: PromptCacheWarmerDeps) {
+    this.deps = deps;
+  }
+
+  /** 启动预热：经济性评估通过后安排首次重放（重复调用先清理上一轮调度） */
+  start(): void {
+    this.cancel();
+    const delay = getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS);
+    if (delay === undefined) {
+      this.stop('cache lifetime unavailable');
+      return;
+    }
+    const decision = evaluateCacheWarmingDecision(this.deps.getPromptTokens());
+    if (decision.action === 'stop') {
+      this.stop(
+        decision.economicsAvailable
+          ? 'expected savings below threshold'
+          : 'cache economics unavailable',
+      );
+      return;
+    }
+    this.stopped = false;
+    this.state = 'scheduled';
+    this.startedAt = this.now();
+    this.arm(delay);
+  }
+
+  /** 取消预热（新轮次开始/宿主关闭时调用；幂等） */
+  cancel(): void {
+    this.clearTimer();
+    this.stopped = true;
+    this.state = 'inactive';
+    this.reason = 'cancelled';
+  }
+
+  /** 当前状态快照 */
+  get status(): PromptCacheWarmerStatus {
+    return {
+      state: this.state,
+      ...(this.state === 'inactive' && this.reason ? { stopReason: this.reason } : {}),
+      ...(this.state === 'scheduled' ? { nextWarmAt: this.nextWarmAt } : {}),
+    };
+  }
+
+  /** 安排下一次重放：超过最大空闲窗口即停 */
+  private arm(delayMs: number): void {
+    this.clearTimer();
+    this.nextWarmAt = this.now() + delayMs;
+    if (this.nextWarmAt > this.startedAt + MAX_IDLE_WARMING_AGE_MS) {
+      this.stop('30-minute idle safety limit reached');
+      return;
+    }
+    this.timerHandle = this.setTimerFn(() => {
+      this.timerHandle = undefined;
+      void this.refresh();
+    }, Math.max(0, this.nextWarmAt - this.now()));
+  }
+
+  /** 执行一次重放：命中续期重排；未命中（无读取或有写入）/失败即停 */
+  private async refresh(): Promise<void> {
+    if (this.stopped || this.state !== 'scheduled') {
+      return;
+    }
+    this.state = 'refreshing';
+    let result: CacheWarmReplayResult | null = null;
+    try {
+      result = await this.deps.replay();
+    } catch {
+      result = null;
+    }
+    // info 重放在途期间被取消/替换：丢弃结果不再推进状态
+    if (this.stopped) {
+      return;
+    }
+    if (!result) {
+      this.stop('refresh failed');
+      return;
+    }
+    // info 未命中判定：无读取（条目已失效）或带写入（重放重写前缀，键已漂移）——
+    // info 继续预热只会每次全价重写，立即停止
+    if (result.cachedTokens <= 0 || result.cachedWriteTokens > 0) {
+      this.stop('refresh missed the cache');
+      return;
+    }
+    this.state = 'scheduled';
+    this.arm(getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS) as number);
+  }
+
+  /** 进入终态（清定时器、记录原因） */
+  private stop(reason: string): void {
+    this.clearTimer();
+    this.stopped = true;
+    this.state = 'inactive';
+    this.reason = reason;
+  }
+
+  /** 清除挂起定时器 */
+  private clearTimer(): void {
+    if (this.timerHandle !== undefined) {
+      this.clearTimerFn(this.timerHandle);
+      this.timerHandle = undefined;
+    }
+  }
+
+  /** 时钟读取（注入回退 Date.now） */
+  private get now(): () => number {
+    return this.deps.now ?? Date.now;
+  }
+
+  /** 定时器创建（注入回退 setTimeout） */
+  private get setTimerFn(): (fn: () => void, ms: number) => unknown {
+    return this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  }
+
+  /** 定时器清除（注入回退 clearTimeout） */
+  private get clearTimerFn(): (handle: unknown) => void {
+    return (
+      this.deps.clearTimer ??
+      ((handle: unknown) => clearTimeout(handle as NodeJS.Timeout))
+    );
+  }
+}

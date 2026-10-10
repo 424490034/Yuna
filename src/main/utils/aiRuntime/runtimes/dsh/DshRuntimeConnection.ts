@@ -199,6 +199,7 @@ export class DshRuntimeConnection {
     this.maintenance = new DshAutoCompaction({
       getContextUsage: () => this.getContextUsage(),
       getContextWindow: () => this.contextWindow,
+      getMaxOutputTokens: () => this.input.injection.modelConfig.maxTokens,
       runCompact: () => this.dispatchMaintenanceCompact(),
       isTurnActive: () => this.turnActive,
       onNotice: (text) => this.pushCommandOutput(text),

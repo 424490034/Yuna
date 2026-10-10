@@ -40,8 +40,10 @@ export interface WebSearchResult {
 
 // 网页搜索响应
 export interface WebSearchResponse {
-  /** Provider ID */
+  /** Provider ID（多源并行时为首个成功源） */
   providerId: WebSearchProviderId;
+  /** 多源并行时有产出的成功源 id 列表（保序；单源场景缺省） */
+  providerIds?: WebSearchProviderId[];
   /** 使用的能力 */
   capability: WebSearchCapability;
   /** 原始输入列表 */
@@ -131,6 +133,8 @@ export interface WebSearchExecutionConfig {
   excludeDomains: string[];
   /** 压缩配置 */
   compression: WebSearchCompressionConfig;
+  /** 多源并行搜索开关（未显式指定 providerId 时并发查询全部已配置源；缺省开启） */
+  multiSource?: boolean;
 }
 
 // 网页搜索压缩配置

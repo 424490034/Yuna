@@ -17,6 +17,22 @@ import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/cl
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
 import { buildSseTransport, buildStreamableHttpTransport, createTransport, getTransportCandidates, isTransportFallbackError, runTransportFallback } from './transport/index';
+import {
+  createReconnectStormState,
+  recordCrashAndCheck,
+  resetReconnectStormState,
+} from './reconnectStormGuardCore';
+import {
+  buildMcpToolErrorMessage,
+  classifyMcpToolError,
+  resolveMcpToolTimeoutMs,
+} from './mcpTimeoutCore';
+import {
+  computeToolsCacheHash,
+  parseToolsCachePayload,
+  serializeToolsCachePayload,
+  type ToolsCacheConfigInput,
+} from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
@@ -55,6 +71,8 @@ interface ManagedServer {
   // info 重试退避:空工具列表 5 分钟退避,失败连接 30 秒退避
   emptyToolsRetryUntil?: number;
   failedToolsRetryUntil?: number;
+  // info 重连风暴防护状态（滑动窗口失联计数，成功重连不清零）
+  stormState: ReturnType<typeof createReconnectStormState>;
 }
 
 const RECONNECT_DELAYS = [1, 2, 4, 8, 16];
@@ -68,8 +86,6 @@ const PREWARM_TIMEOUT = 3000;
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
 const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
 
-// info 默认工具调用超时（60 秒）
-const DEFAULT_TOOL_TIMEOUT = 60_000;
 // info 长时运行 server 最大总超时（10 分钟）
 const MAX_TOTAL_TIMEOUT_LONG_RUNNING = 10 * 60 * 1000;
 
@@ -194,6 +210,51 @@ class McpClientRuntimeClass {
     const currentJson = JSON.stringify(tools ?? []);
     if (previousJson !== currentJson) {
       this.notifyToolsCacheUpdated(serverId);
+    }
+  }
+
+  // info 计算连接相关配置 hash（工具缓存失效校验键）
+  private computeServerConfigHash(config: McpServerConfig): string {
+    const input: ToolsCacheConfigInput = {
+      transport: config.transport,
+      command: config.command,
+      args: config.args,
+      env: config.env,
+      baseUrl: config.baseUrl,
+      headers: config.headers,
+      builtinId: config.builtinId,
+    };
+    return computeToolsCacheHash(input);
+  }
+
+  // info 持久化工具定义（ide. 临时 server 与空列表跳过；失败不阻塞主流程）
+  private async persistToolsCache(serverId: string, config: McpServerConfig, tools: McpTool[]): Promise<void> {
+    if (serverId.startsWith('ide.') || tools.length === 0) return;
+    try {
+      const raw = serializeToolsCachePayload(tools, this.computeServerConfigHash(config), Date.now());
+      if (raw) {
+        await McpServerStore.saveToolsCacheRaw(serverId, raw);
+      }
+    } catch (err) {
+      aiLogger.warn(`[McpClientRuntime] 工具缓存落库失败 ${serverId}`, { error: String(err) });
+    }
+  }
+
+  // info 重启水合：从持久层读工具定义立即可见（配置 hash 不符或超 TTL 视为无缓存，由预热重新发现）
+  private async hydrateToolsCache(serverId: string): Promise<void> {
+    if (serverId.startsWith('ide.')) return;
+    const managed = this.servers.get(serverId);
+    if (!managed || managed.tools.length > 0) return;
+    try {
+      const raw = await McpServerStore.getToolsCacheRaw(serverId);
+      if (!raw) return;
+      const tools = parseToolsCachePayload(raw, this.computeServerConfigHash(managed.config), Date.now());
+      if (tools && tools.length > 0) {
+        this.writeToolsCache(serverId, tools as McpTool[]);
+        aiLogger.info(`[McpClientRuntime] ${managed.config.name} 从持久缓存水合 ${tools.length} 个工具定义`);
+      }
+    } catch (err) {
+      aiLogger.warn(`[McpClientRuntime] 工具缓存水合失败 ${serverId}`, { error: String(err) });
     }
   }
 
@@ -386,11 +447,15 @@ class McpClientRuntimeClass {
         prompts: [],
         lastError: null,
         version: null,
+        stormState: createReconnectStormState(),
       };
       this.servers.set(serverId, managed);
     } else {
       managed.config = config as unknown as McpServerConfig;
     }
+
+    // info 重启水合：内存无工具定义时读持久缓存（配置 hash 校验），连接完成前列表即可见
+    await this.hydrateToolsCache(serverId);
 
     // info 内置 server(inMemory transport 一次性)若已有 client 视为已连接,不重连
     // info 普通 server 已有 client 时先断开重连
@@ -658,6 +723,8 @@ class McpClientRuntimeClass {
         serverId: config.id,
         serverName: config.name,
       })));
+      // info 工具定义持久化落库（重启加速；异步不阻塞连接流程）
+      void this.persistToolsCache(config.id, config as unknown as McpServerConfig, managed.tools);
 
       // info 获取 server 版本号
       try {
@@ -728,6 +795,8 @@ class McpClientRuntimeClass {
             serverId: managed.config.id,
             serverName: managed.config.name,
           })));
+          // info 工具列表热更新后同步持久化落库
+          void this.persistToolsCache(serverId, managed.config, managed.tools);
           // info 通知 ToolRegistry 同步
           this.notifyToolListChanged(serverId);
         } catch { /* 静默处理 */ }
@@ -823,14 +892,14 @@ class McpClientRuntimeClass {
     const toolCallId = callId || `call_${Date.now()}`;
     this.activeToolCalls.set(toolCallId, ctrl);
 
-    // info 超时配置：默认 60s；长时运行 server 启用进度重置超时 + 10 分钟总超时
-    const timeoutMs = managed.config.timeout ?? DEFAULT_TOOL_TIMEOUT;
+    // info 超时配置分层：env（部署级）> server 配置（0=关闭）> 默认 60s；关闭时不传 timeout
+    const timeoutMs = resolveMcpToolTimeoutMs(managed.config.timeout);
     const isLongRunning = managed.config.longRunning === true;
 
     // info RequestOptions（类型安全，替代 as Record<string, unknown>）
     const requestOptions: RequestOptions = {
       signal: ctrl.signal,
-      timeout: timeoutMs,
+      timeout: timeoutMs > 0 ? timeoutMs : undefined,
       resetTimeoutOnProgress: isLongRunning,
       maxTotalTimeout: isLongRunning ? MAX_TOTAL_TIMEOUT_LONG_RUNNING : undefined,
       onprogress: (progress: Progress) => {
@@ -864,6 +933,19 @@ class McpClientRuntimeClass {
         structuredContent: result.structuredContent,
         isError: Boolean(result.isError),
       };
+    } catch (err) {
+      // info 超时/取消分层转译：取消优先于超时判定，避免用户中止被误报成超时（或反之）
+      const kind = classifyMcpToolError(err, ctrl.signal.aborted);
+      if (kind !== 'other') {
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const msg = buildMcpToolErrorMessage(kind, timeoutMs, toolName, rawMsg);
+        mcpServerLogBuffer.append(serverId, {
+          timestamp: Date.now(), level: kind === 'timeout' ? 'error' : 'warn',
+          message: msg,
+        });
+        throw new Error(msg);
+      }
+      throw err;
     } finally {
       this.activeToolCalls.delete(toolCallId);
     }
@@ -1030,6 +1112,16 @@ class McpClientRuntimeClass {
       return;
     }
 
+    // info 重连风暴熔断：滑动窗口内失联次数超限即停止自动重连（成功重连不清零，防「握手成功即退出」fork 风暴）
+    const verdict = recordCrashAndCheck(managed.stormState, Date.now());
+    if (!verdict.allowed) {
+      managed.status = 'crashed';
+      managed.lastError = `重连风暴防护：${verdict.windowMs / 1000}s 内失联 ${verdict.recentCount} 次，已停止自动重连（请检查 server 配置后手动重连）`;
+      mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'error', message: managed.lastError });
+      aiLogger.warn(`[McpRuntime] ${managed.config.name} 触发重连风暴熔断`);
+      return;
+    }
+
     if (managed.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
       managed.status = 'crashed';
       managed.lastError = `重连失败，已尝试 ${MAX_RECONNECT_ATTEMPTS} 次`;
@@ -1060,6 +1152,14 @@ class McpClientRuntimeClass {
     }, delay);
   }
 
+  // info 手动重连前解除重连风暴熔断（用户主动操作视为已知晓故障，允许重新计数）
+  resetStormGuard(serverId: string): void {
+    const managed = this.servers.get(serverId);
+    if (managed) {
+      resetReconnectStormState(managed.stormState);
+    }
+  }
+
   // info 信任 server 并自动连接
   async trustServer(serverId: string): Promise<McpServerRuntimeInfo> {
     await McpServerStore.updateConfig(serverId, { isTrusted: true });
@@ -1067,6 +1167,7 @@ class McpClientRuntimeClass {
     if (managed) {
       managed.config.isTrusted = true;
     }
+    this.resetStormGuard(serverId);
     return this.connect(serverId);
   }
 

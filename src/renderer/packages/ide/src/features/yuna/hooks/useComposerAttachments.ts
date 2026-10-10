@@ -109,7 +109,7 @@ export function useComposerAttachments(
 					r.onerror = () => reject(r.error ?? new Error('read'));
 					r.readAsDataURL(f);
 				});
-				const r = (await sh.invoke('workspace:saveComposerAttachment', {
+				const r = (await sh.invoke('workspace:saveAttachment', {
 					base64: b64,
 					fileName: f.name,
 				})) as {

@@ -1,0 +1,86 @@
+/**
+ * commitMessageService — 智能 commit 信息生成 Service 层（LLM 调用 + 解析 + 兜底）
+ * ：对工作区 diff 调用辅助角色模型（'commit' 角色未配置回落主对话模型）生成
+ * conventional 格式提交信息；LLM 失败/解析失败降级启发式类型推断
+ * （conventionalCommitCore.inferCommitTypeFromDiff）拼装中性描述。
+ */
+
+import { generateText } from 'ai';
+import {
+  buildCommitMessagePrompt,
+  inferCommitTypeFromDiff,
+  parseCommitMessageResponse,
+} from './conventionalCommitCore';
+
+/** 生成结果（source 标注来源供调用方提示） */
+export interface CommitMessageGeneration {
+  message: string;
+  /** llm=模型生成；heuristic=启发式兜底 */
+  source: 'llm' | 'heuristic';
+}
+
+/** LLM 输出预算（单行提交信息，500 token 富余） */
+const COMMIT_MESSAGE_MAX_OUTPUT_TOKENS = 500;
+
+/** LLM 超时（生成是 UI 交互等待，超时即降级启发式） */
+const COMMIT_MESSAGE_TIMEOUT_MS = 20_000;
+
+/** 生成参数形状（与 AIAssistantRuntimeConfig 的子集解耦，便于测试注入） */
+export interface CommitMessageGenerationConfig {
+  model: unknown;
+}
+
+/**
+ * 生成提交信息：LLM（temperature 0）→ 解析；失败/空响应降级启发式
+ * （类型由 diff 形态推断，描述为通用短语——兜底信息可编辑，不阻塞提交流程）
+ */
+export async function generateCommitMessage(args: {
+  model: unknown;
+  diffText: string;
+}): Promise<CommitMessageGeneration> {
+  const { model, diffText } = args;
+  try {
+    const res = await generateText({
+      model: model as Parameters<typeof generateText>[0]['model'],
+      system:
+        'You generate concise conventional commit messages. Reply with the message line only.',
+      prompt: buildCommitMessagePrompt(diffText),
+      maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
+      temperature: 0,
+      abortSignal: AbortSignal.timeout(COMMIT_MESSAGE_TIMEOUT_MS),
+    });
+    const parsed = parseCommitMessageResponse(res.text);
+    if (parsed) {
+      return { message: formatParsed(parsed), source: 'llm' };
+    }
+  } catch {
+    /* LLM 失败静默降级启发式 */
+  }
+  return { message: buildHeuristicMessage(diffText), source: 'heuristic' };
+}
+
+/** 类型化提交信息格式化（scope 缺省省略括号；解析结果的稳定出口） */
+function formatParsed(parsed: {
+  type: string;
+  scope?: string;
+  description: string;
+}): string {
+  return parsed.scope
+    ? `${parsed.type}(${parsed.scope}): ${parsed.description}`
+    : `${parsed.type}: ${parsed.description}`;
+}
+
+/** 启发式兜底：类型由 diff 形态推断 + 中性中文描述 */
+function buildHeuristicMessage(diffText: string): string {
+  const type = inferCommitTypeFromDiff(diffText);
+  const fallback: Record<string, string> = {
+    feat: '新增功能',
+    fix: '修复问题',
+    docs: '更新文档',
+    style: '调整格式',
+    refactor: '重构代码',
+    test: '补充测试',
+    chore: '维护性变更',
+  };
+  return `${type}: ${fallback[type] ?? '更新代码'}`;
+}

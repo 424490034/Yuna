@@ -2,8 +2,9 @@
 // info 职责：轮次正常结束后按阈值检查上下文占用并派发 /compact；
 // info 轮次错误归类为上下文溢出时触发恢复压缩；
 // info DSH 内置压缩插件（composition 80% 阈值）是第一道防线，本模块在其未触发或失败时兜底
-// info 阈值公式：窗口减去预算预留（默认预留 16K；小窗口回退 15% 比例预留）
+// info 阈值公式：与渲染层计量条同源（shared computeCompactTokenLimit：窗口−预留 与 窗口×60% 取小）
 
+import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 import type { DshCompactionRuntimeEvent } from './dshStreamAdapter';
 
 // ─── 上下文溢出错误归类 ───
@@ -67,30 +68,14 @@ export function isContextOverflowError(error: unknown): boolean {
 
 // ─── 自动压缩阈值解析 ───
 
-// info 默认预留 token 数（为下次请求与响应保留的保底空间）
-export const DEFAULT_RESERVE_TOKENS = 16384;
-
-// info 生效预留量：窗口 15% 与默认预留取大
-function effectiveReserveTokens(contextWindow: number): number {
-  return Math.max(Math.floor(contextWindow * 0.15), DEFAULT_RESERVE_TOKENS);
-}
-
-// info 预算预留量：默认预留对小窗口不可行时回退 15% 比例预留
-export function resolveBudgetReserveTokens(contextWindow: number): number {
-  const reserveTokens = effectiveReserveTokens(contextWindow);
-  const proportionalReserveTokens = Math.max(1, Math.floor(contextWindow * 0.15));
-  const defaultReserveIsEffectivelyImpossible =
-    reserveTokens >= contextWindow - proportionalReserveTokens;
-  const reserveExceedsWindow = reserveTokens >= contextWindow;
-  return defaultReserveIsEffectivelyImpossible || reserveExceedsWindow
-    ? proportionalReserveTokens
-    : reserveTokens;
-}
-
-// info 解析自动压缩阈值 token 数（无用户配置的默认策略：窗口减去预算预留）
-export function resolveAutoCompactThresholdTokens(contextWindow: number): number {
+// info 解析自动压缩阈值 token 数：委托 shared 唯一公式 computeCompactTokenLimit
+// info （有效窗口−预留 与 有效窗口×60% 触发比例取小），与渲染层计量条严格同刻度
+export function resolveAutoCompactThresholdTokens(
+  contextWindow: number,
+  maxOutputTokens?: number,
+): number {
   if (!Number.isFinite(contextWindow) || contextWindow <= 0) return 0;
-  return Math.max(0, Math.min(contextWindow - 1, contextWindow - resolveBudgetReserveTokens(contextWindow)));
+  return computeCompactTokenLimit(contextWindow, maxOutputTokens);
 }
 
 // ─── 自动压缩编排器 ───
@@ -107,6 +92,8 @@ export interface DshAutoCompactionDeps {
   getContextUsage: () => Promise<Record<string, unknown> | null>;
   // info 当前生效的上下文窗口
   getContextWindow: () => number;
+  // info 当前生效的单次请求输出上限（可选；参与压缩阈值折算，与渲染层计量条同刻度）
+  getMaxOutputTokens?: () => number | undefined;
   // info 派发 /compact 压缩命令（返回是否成功派发）
   runCompact: () => Promise<boolean>;
   // info 当前是否有活跃轮次
@@ -205,7 +192,10 @@ export class DshAutoCompaction {
     const totalTokens =
       typeof rawTotal === 'number' && Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0;
     if (totalTokens <= 0) return;
-    const threshold = resolveAutoCompactThresholdTokens(this.deps.getContextWindow());
+    const threshold = resolveAutoCompactThresholdTokens(
+      this.deps.getContextWindow(),
+      this.deps.getMaxOutputTokens?.(),
+    );
     if (totalTokens <= threshold) return;
     await this.dispatchCompact();
   }

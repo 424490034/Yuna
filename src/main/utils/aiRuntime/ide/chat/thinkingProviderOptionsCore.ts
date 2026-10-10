@@ -19,11 +19,12 @@ import {
 import { getThinkingBudget } from '../../core/reasoningBudget';
 import { EFFORT_RATIO } from '../../core/reasoningConstants';
 
-/** IDE 渲染层思考档位（与渲染层 ThinkingLevel 一致） */
-export type IdeThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'max';
+/** IDE 渲染层思考档位（与渲染层 ThinkingLevel 一致；auto = 主模型分类器自适应档） */
+export type IdeThinkingLevel = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'max';
 
 /** 全部合法档位（读取设置时收窄用） */
 const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
+  'auto',
   'off',
   'low',
   'medium',
@@ -34,8 +35,8 @@ const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
 /** 思考档位缺省值（未配置/无记录默认开启思考且强度为高，与渲染层选择器缺省一致） */
 export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'high';
 
-/** 档位 → 核心推理力度词表（budget 比例计算用；max 取 EFFORT_RATIO.xhigh=0.9 最高档） */
-const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
+/** 档位 → 核心推理力度词表（budget 比例计算用；max 取 EFFORT_RATIO.xhigh=0.9 最高档；auto 须由调用方先解析） */
+const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off' | 'auto'>, string> = {
   low: 'low',
   medium: 'medium',
   high: 'high',
@@ -43,13 +44,15 @@ const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> = {
 };
 
 /** 档位 → OpenAI reasoning_effort 词表（o-series 不支持 xhigh，max 保守映射 high） */
-const LEVEL_TO_OPENAI_EFFORT: Record<Exclude<IdeThinkingLevel, 'off'>, string> =
-  {
-    low: 'low',
-    medium: 'medium',
-    high: 'high',
-    max: 'high',
-  };
+const LEVEL_TO_OPENAI_EFFORT: Record<
+  Exclude<IdeThinkingLevel, 'off' | 'auto'>,
+  string
+> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  max: 'high',
+};
 
 /** 收窄未知值为合法档位（未配置/非法值回退缺省 high：默认开启思考且强度为高） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
@@ -98,6 +101,11 @@ export function buildIdeThinkingProviderOptions(
   maxOutputTokens: number | undefined,
   windowInfo?: IdeThinkingWindowInfo,
 ): ProviderOptions | undefined {
+  // info auto 档须由调用方先经分类器解析为具体档位（主对话轮已解析）；
+  // info 未解析直入（如子代理继承路径）防御性兜底 high，保证本层永不产出非法档位
+  if (level === 'auto') {
+    level = 'high';
+  }
   // info 关闭档不注入 thinking（Anthropic/Gemini API 默认不开启，行为与历史一致）
   if (level === 'off') {
     return undefined;
@@ -185,6 +193,10 @@ export function resolveAnthropicThinkingConstraints(
   modelId: string,
   maxOutputTokens: number | undefined,
 ): { temperature: 1; maxOutputTokens?: number } | undefined {
+  // info auto 档防御性兜底 high（与 buildIdeThinkingProviderOptions 同语义，auto 须调用方先解析）
+  if (level === 'auto') {
+    level = 'high';
+  }
   if (level === 'off') {
     return undefined;
   }

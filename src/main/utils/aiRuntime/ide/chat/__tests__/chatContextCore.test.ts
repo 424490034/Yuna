@@ -2,6 +2,7 @@ import {
   BUDGET_PERSIST_MIN_EXCESS_RATIO,
   buildBudgetTrimMarker,
   compactHistoryForSend,
+  compactModelMessagesForStep,
   computeRetainStart,
   planBudgetTrimPersist,
   applySupersededReadPruning,
@@ -25,6 +26,8 @@ import {
   shouldPersistBudgetTrim,
   type CompactHistoryItem,
 } from '../chatContextCore';
+// info AI SDK 消息类型（仅类型导入；轮内裁剪测试构造 ModelMessage 形态）
+import type { JSONValue, ModelMessage } from 'ai';
 
 /** 构造消息（content 为原始文本） */
 const msg = (role: 'user' | 'assistant', content: string): CompactHistoryItem => ({
@@ -984,6 +987,158 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
     const snapshot = history.map((m) => ({ ...m }));
     compactHistoryForSend(history, { tokenLimit: 20_000, recentKeep: 3 });
     expect(history).toEqual(snapshot);
+  });
+});
+
+// info 轮内 step 边界轻量裁剪（compactModelMessagesForStep；prepareStep 挂载，ModelMessage 形态）
+describe('compactModelMessagesForStep', () => {
+  // info 构造 tool 消息（单条文本结果）
+  const toolMessage = (toolName: string, value: string): ModelMessage => ({
+    role: 'tool',
+    content: [
+      {
+        type: 'tool-result',
+        toolCallId: `call-${toolName}`,
+        toolName,
+        output: { type: 'text', value },
+      },
+    ],
+  });
+
+  // info 构造 tool 消息（json 结果：不可裁剪形态）
+  const jsonToolMessage = (toolName: string, value: unknown): ModelMessage => ({
+    role: 'tool',
+    content: [
+      {
+        type: 'tool-result',
+        toolCallId: `call-${toolName}`,
+        toolName,
+        output: { type: 'json', value: value as { [key: string]: JSONValue } },
+      },
+    ],
+  });
+
+  it('未超限返回 null（零拷贝快路径，原数组不被修改）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'x'.repeat(100)),
+      { role: 'user', content: '继续' },
+    ];
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 100_000,
+        toolResultBudgetTokens: 50_000,
+      }),
+    ).toBeNull();
+  });
+
+  it('工具结果总量超预算：从最旧替换为占位，最新结果保留', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '读文件' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'a'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'b', input: {} }] },
+      toolMessage('b', 'b'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-c', toolName: 'c', input: {} }] },
+      toolMessage('c', 'c'.repeat(100)),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+    });
+    expect(result).not.toBeNull();
+    // info 仅裁最旧的 a 即回到预算内（b 与最新轮 c 保留）
+    expect(result!.trimmedResultCount).toBe(1);
+    expect(result!.deadEnd).toBe(false);
+    // info 消息条数不变（绝不丢消息硬性验收）
+    expect(result!.messages.length).toBe(messages.length);
+    // info 最旧结果被替换为占位
+    const firstTool = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const firstPart = firstTool.content[0];
+    if (firstPart.type === 'tool-result' && firstPart.output.type === 'text') {
+      expect(firstPart.output.value).toContain('[tool result trimmed]');
+      expect(firstPart.output.value).toContain('40000');
+    } else {
+      throw new Error('首条工具结果应为文本形态');
+    }
+    // info 未裁剪的中间消息与最新轮结果保持原引用（copy-on-write）
+    expect(result!.messages[0]).toBe(messages[0]);
+    expect(result!.messages[4]).toBe(messages[4]);
+    expect(result!.messages[6]).toBe(messages[6]);
+  });
+
+  it('幂等：已裁剪结果按标记跳过，重复调用稳定收敛', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      toolMessage('a', 'a'.repeat(40_000)),
+      toolMessage('b', 'b'.repeat(50_000)),
+    ];
+    const opts = { tokenLimit: 1_000_000, toolResultBudgetTokens: 20_000 };
+    const first = compactModelMessagesForStep(messages, opts);
+    expect(first).not.toBeNull();
+    expect(first!.trimmedResultCount).toBe(1);
+    // info 第二轮传入首轮输出：总量已回到预算内 → 返回 null（零成本快路径，不再二次加工占位）
+    const second = compactModelMessagesForStep(first!.messages, opts);
+    expect(second).toBeNull();
+  });
+
+  it('整体估算超 token 上限即触发裁剪（工具预算内仍裁）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '大'.repeat(50_000) },
+      toolMessage('a', 'a'.repeat(30_000)),
+      toolMessage('b', 'b'.repeat(30_000)),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 10_000,
+      toolResultBudgetTokens: 100_000,
+    });
+    expect(result).not.toBeNull();
+    // info 仅 a 可裁（b 为最新轮恒保留）；裁后整体估算仍超上限 → 死路结论
+    expect(result!.trimmedResultCount).toBe(1);
+    expect(result!.deadEnd).toBe(true);
+  });
+
+  it('候选耗尽仍超限：deadEnd=true（调用方停驻等待切分点）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '大'.repeat(200_000) },
+      toolMessage('a', 'a'.repeat(100)),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 10_000,
+      toolResultBudgetTokens: 50_000,
+    });
+    // info 唯一工具结果是最新的（恒保留）→ 无候选返回 null（未发生裁剪）
+    expect(result).toBeNull();
+  });
+
+  it('裁剪全部候选后仍超限：deadEnd=true', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '大'.repeat(100_000) },
+      toolMessage('a', 'a'.repeat(5_000)),
+      toolMessage('b', 'b'.repeat(5_000)),
+      toolMessage('c', 'c'.repeat(5_000)),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 10_000,
+      toolResultBudgetTokens: 1,
+    });
+    expect(result).not.toBeNull();
+    // info 全部可裁候选（除最新）耗尽后残余仍超限
+    expect(result!.deadEnd).toBe(true);
+  });
+
+  it('json 输出不裁剪；无候选时返回 null', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '查状态' },
+      jsonToolMessage('status', { ok: true }),
+    ];
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 10,
+        toolResultBudgetTokens: 1,
+      }),
+    ).toBeNull();
   });
 });
 

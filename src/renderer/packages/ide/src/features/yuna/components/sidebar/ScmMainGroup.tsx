@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
@@ -179,6 +180,53 @@ export function ScmMainGroup({
 			commitHistory.reset();
 		}
 	};
+
+	// AI 生成提交信息请求态（请求期禁用按钮防重复点击）
+	const [aiGenerating, setAiGenerating] = useState(false);
+
+	/**
+	 * AI 生成提交信息：工作区有变更时调 gitRpc（'commit' 辅助角色模型，未配置由后端报错提示），
+	 * 成功后填入草稿输入框（用户可编辑再提交，保留审阅权）；失败经统一 SCM 错误提示。
+	 */
+	const handleGenerateCommitMessage = useCallback(async () => {
+		if (aiGenerating || !shell) {
+			return;
+		}
+		const changeCount = staged.length + unstaged.length + untracked.length;
+		if (changeCount === 0) {
+			return;
+		}
+		setAiGenerating(true);
+		try {
+			const r = (await shell.invoke('git:generateCommitMessage', {
+				rootKey: 'main',
+			})) as { ok?: boolean; message?: string; error?: string };
+			if (r?.ok && typeof r.message === 'string' && r.message.trim()) {
+				setDraft(r.message.trim());
+			} else if (r?.error === 'no-model-config') {
+				// info 未配置 commit 辅助模型：定向提示（resolveErrorText 优先展示 message 字段）
+				notifyScmError({
+					error: 'commit-model-not-configured',
+					message: t('scm.error.commit-model-not-configured'),
+					rootKey: 'main',
+				});
+			} else {
+				notifyScmError({
+					error: r?.error ?? 'unknown',
+					message: t('scm.error.generate-failed'),
+					rootKey: 'main',
+				});
+			}
+		} catch {
+			notifyScmError({
+				error: 'generate-failed',
+				message: t('scm.error.generate-failed'),
+				rootKey: 'main',
+			});
+		} finally {
+			setAiGenerating(false);
+		}
+	}, [aiGenerating, shell, staged, unstaged, untracked, t]);
 
 	/** 展开 stash 列表（懒加载） */
 	const toggleStashList = useCallback(async () => {
@@ -485,6 +533,17 @@ export function ScmMainGroup({
 						}
 					}}
 				/>
+				{/* AI 生成提交信息：有变更时可用；成功填入草稿可编辑 */}
+				<button
+					type="button"
+					className="ref-scm-inline-btn"
+					disabled={aiGenerating || staged.length + unstaged.length + untracked.length === 0}
+					title={t('scm.aiGenerate')}
+					onClick={() => void handleGenerateCommitMessage()}
+				>
+					{aiGenerating ? <span className="ref-scm-spin" /> : '✨'}
+					{t('scm.aiGenerate')}
+				</button>
 				<button
 					type="button"
 					className="ref-scm-commit-btn"

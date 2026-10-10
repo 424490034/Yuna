@@ -101,6 +101,9 @@ export async function connectMcpServer(
 
   const result = await McpClientRuntime.connect(serverId);
 
+  // info 手动连接前解除重连风暴熔断（用户主动操作视为已知晓故障）
+  McpClientRuntime.resetStormGuard(serverId);
+
   // info 连接成功后注册工具到 ToolRegistry
   if (result.status === 'connected') {
     try {

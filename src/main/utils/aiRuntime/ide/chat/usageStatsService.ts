@@ -17,6 +17,7 @@ import {
   localDateKey,
   type AgentLineByDay,
 } from './usageStatsCore';
+import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
@@ -123,11 +124,14 @@ function writeShapeToFile(file: string, shape: UsageStoreShape): void {
   }
 }
 
-/** 读取全量快照（按存储目标分发；缺省兜底） */
+/** 读取全量快照（按存储目标分发；有待落盘快照时优先返回——比磁盘/存储新鲜） */
 function readUsageSnapshot(): UsageStoreShape {
   const target = resolveStorageTarget();
   if (target.mode === 'disabled') {
     return { tokenEvents: [], agentLineByDay: {} };
+  }
+  if (pendingShape) {
+    return pendingShape;
   }
   if (target.mode === 'file') {
     return readShapeFromFile(target.file);
@@ -159,6 +163,22 @@ function writeUsageSnapshot(shape: UsageStoreShape): void {
   );
 }
 
+/** 待落盘快照（标脏后暂存，节奏控制到期统一写入；读取侧叠加保证读写一致） */
+let pendingShape: UsageStoreShape | null = null;
+
+/** 持久化节奏控制器：2s 防抖合并高频写入，15s 最大脏龄保证最迟刷新（统计为非关键数据，短暂窗口可接受） */
+const usagePersistCadence = new PersistCadence({
+  debounceMs: 2000,
+  maxDirtyAgeMs: 15_000,
+  flush: () => {
+    const shape = pendingShape;
+    pendingShape = null;
+    if (shape) {
+      writeUsageSnapshot(shape);
+    }
+  },
+});
+
 /** 保留窗口起点（30 天前零点） */
 function retentionCutoffMs(): number {
   return Date.now() - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -175,7 +195,7 @@ export function readIdeUsageEvents(): IdeUsageEvent[] {
     .sort((a, b) => a.at - b.at);
 }
 
-/** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口） */
+/** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */
 export function recordUsageEvent(event: IdeUsageEvent): void {
   if (resolveStorageTarget().mode === 'disabled') {
     return;
@@ -185,7 +205,8 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   shape.tokenEvents = [...shape.tokenEvents, event]
     .filter((e) => typeof e.at !== 'number' || e.at >= cutoff)
     .slice(-MAX_USAGE_EVENTS);
-  writeUsageSnapshot(shape);
+  pendingShape = shape;
+  usagePersistCadence.schedule();
 }
 
 /** 读取 agent 行变更按日统计（热力图数据源；30 天外旧日期淘汰） */
@@ -194,7 +215,7 @@ export function readAgentLineByDay(): AgentLineByDay {
   return pruneAgentLineByDay(shape.agentLineByDay);
 }
 
-/** 记录一次 agent 写文件的行变更（按当日累加；disabled 短路） */
+/** 记录一次 agent 写文件的行变更（按当日累加；disabled 短路；节奏控制延迟落盘） */
 export function recordAgentLineDelta(atMs: number, add: number, del: number): void {
   if (resolveStorageTarget().mode === 'disabled') {
     return;
@@ -203,7 +224,8 @@ export function recordAgentLineDelta(atMs: number, add: number, del: number): vo
   shape.agentLineByDay = pruneAgentLineByDay(
     applyAgentLineDelta(shape.agentLineByDay, atMs, { add, del }),
   );
-  writeUsageSnapshot(shape);
+  pendingShape = shape;
+  usagePersistCadence.schedule();
 }
 
 /** agentLineByDay 保留窗口裁剪（仅保留 30 天内的日期键） */
@@ -221,6 +243,9 @@ function pruneAgentLineByDay(byDay: AgentLineByDay): AgentLineByDay {
 
 /** 清空用量存储（IDE 数据目录重置用；两种存储目标都清） */
 export function clearIdeUsageStore(): void {
+  // info 清空即丢弃语义：取消挂起定时器并丢弃未落盘累积，避免旧数据复活写回
+  usagePersistCadence.dispose();
+  pendingShape = null;
   usageStore.delete(StoreStorageKey.IdeYunaUsageStore);
   const target = resolveStorageTarget();
   if (target.mode === 'file') {

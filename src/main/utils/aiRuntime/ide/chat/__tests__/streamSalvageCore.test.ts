@@ -4,7 +4,9 @@ import type { ModelMessage } from 'ai';
 import {
   IDE_STREAM_SALVAGE_MAX,
   appendStreamSalvageMessages,
+  isTailResumeSafeTool,
   isTransientIdeStreamError,
+  partitionTailCallsForResume,
 } from '../streamSalvageCore';
 
 describe('isTransientIdeStreamError', () => {
@@ -176,5 +178,115 @@ describe('appendStreamSalvageMessages', () => {
 
   it('恢复轮数上限为 2（对齐 omp 跨 turn 上限）', () => {
     expect(IDE_STREAM_SALVAGE_MAX).toBe(2);
+  });
+});
+
+describe('isTailResumeSafeTool / partitionTailCallsForResume', () => {
+  it('只读白名单工具可安全续跑，写类与派发类排除', () => {
+    expect(isTailResumeSafeTool('read_file')).toBe(true);
+    expect(isTailResumeSafeTool('grep')).toBe(true);
+    expect(isTailResumeSafeTool('write_file')).toBe(false);
+    expect(isTailResumeSafeTool('edit_file')).toBe(false);
+    expect(isTailResumeSafeTool('run_command')).toBe(false);
+    expect(isTailResumeSafeTool('unknown_tool')).toBe(false);
+    // info 派发类虽属 shared 白名单，直执行会重复派发子任务，排除
+    expect(isTailResumeSafeTool('TaskCreate')).toBe(false);
+  });
+
+  it('分区：reexecute 与 synthesize 按安全性归类且保持原顺序', () => {
+    const calls = [
+      { toolCallId: 'a', toolName: 'read_file', args: {} },
+      { toolCallId: 'b', toolName: 'write_file', args: {} },
+      { toolCallId: 'c', toolName: 'grep', args: {} },
+    ];
+    const { reexecute, synthesize } = partitionTailCallsForResume(calls);
+    expect(reexecute.map((t) => t.toolCallId)).toEqual(['a', 'c']);
+    expect(synthesize.map((t) => t.toolCallId)).toEqual(['b']);
+  });
+
+  it('自定义判定函数覆盖默认分类', () => {
+    const calls = [{ toolCallId: 'a', toolName: 'write_file', args: {} }];
+    const { reexecute } = partitionTailCallsForResume(calls, () => true);
+    expect(reexecute).toHaveLength(1);
+  });
+});
+
+describe('appendStreamSalvageMessages realResults（直执行真实结果）', () => {
+  const openToolCalls = [
+    { toolCallId: 'tc-1', toolName: 'read_file', args: { relPath: 'a.ts' } },
+    { toolCallId: 'tc-2', toolName: 'write_file', args: { relPath: 'b.ts' } },
+  ];
+
+  it('命中真实结果的调用输出真实文本，未命中的保持合成中断文案', () => {
+    const realResults = new Map([['tc-1', { resultText: 'file content here', success: true }]]);
+    const result = appendStreamSalvageMessages(
+      [{ role: 'user', content: 'hi' }],
+      [],
+      openToolCalls,
+      'socket hang up',
+      realResults,
+    );
+    const toolMsg = result[2];
+    const toolParts = toolMsg.content as Array<{
+      type: string;
+      toolCallId: string;
+      output: { type: string; value: string };
+    }>;
+    const tc1 = toolParts.find((p) => p.toolCallId === 'tc-1')!;
+    const tc2 = toolParts.find((p) => p.toolCallId === 'tc-2')!;
+    expect(tc1.output).toEqual({ type: 'text', value: 'file content here' });
+    expect(tc2.output.type).toBe('text');
+    expect(tc2.output.value).toContain('socket hang up');
+  });
+
+  it('直执行失败的真实结果走 error-text（与成功路径区分）', () => {
+    const realResults = new Map([['tc-1', { resultText: 'ENOENT: no such file', success: false }]]);
+    const result = appendStreamSalvageMessages(
+      [{ role: 'user', content: 'hi' }],
+      [],
+      [openToolCalls[0]],
+      'x',
+      realResults,
+    );
+    const toolMsg = result[2];
+    const toolParts = toolMsg.content as Array<{
+      toolCallId: string;
+      output: { type: string; value: string };
+    }>;
+    expect(toolParts[0].output.type).toBe('error-text');
+    expect(toolParts[0].output.value).toBe('ENOENT: no such file');
+  });
+
+  it('仅补结果场景（载体已在 prior）同样命中真实结果', () => {
+    const prior: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'tc-1', toolName: 'read_file', input: {} },
+        ],
+      },
+    ];
+    const realResults = new Map([['tc-1', { resultText: 'real output', success: true }]]);
+    const result = appendStreamSalvageMessages([], prior, [openToolCalls[0]], 'x', realResults);
+    const toolMsg = result[1];
+    const toolParts = toolMsg.content as Array<{
+      output: { type: string; value: string };
+    }>;
+    expect(toolParts[0].output).toEqual({ type: 'text', value: 'real output' });
+  });
+
+  it('realResults 缺省时行为与原版一致（全合成中断文案）', () => {
+    const result = appendStreamSalvageMessages(
+      [{ role: 'user', content: 'hi' }],
+      [],
+      [openToolCalls[0]],
+      'timeout',
+    );
+    const toolMsg = result[2];
+    const toolParts = toolMsg.content as Array<{
+      output: { type: string; value: string };
+    }>;
+    expect(toolParts[0].output.type).toBe('text');
+    expect(toolParts[0].output.value).toContain('timeout');
   });
 });

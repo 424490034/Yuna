@@ -1833,10 +1833,39 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
   dispatchTurn(winId, entry.threadId, entry.text, entry.modelId ? { modelId: entry.modelId } : {});
 }
 
+/**
+ * live steering 轮内消费的落库（仅写历史 + 推事件，不开新轮）：
+ * 运行中轮经 prepareStep 提前消费的 steer 消息必须进入会话历史，
+ * 否则工具结果标记引用的「随后的 steering 消息」在历史/重载中缺条不自洽。
+ */
+function persistSteerConsumedMessage(threadId: string, text: string): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  pushIdeChatEvent(readThreadWin(threadId), {
+    type: 'async_job_update',
+    threadId,
+    kind: 'steer',
+  });
+}
+
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
+  persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   onJobSettled: (info) => {
     pushIdeChatEvent(readThreadWin(info.threadId), {
       type: 'async_job_update',

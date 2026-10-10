@@ -23,6 +23,12 @@ import {
 import { normalizeSearchKeywords, normalizeFetchUrls } from './utils/input';
 import { filterResultsByBlacklist } from './utils/blacklist';
 import { CapabilityNotSupportedError } from './utils/errors';
+import {
+  dedupeByNormalUrl,
+  mergeSearchSettled,
+  selectMultiSourceCandidates,
+  type MultiSourceProviderResult,
+} from './multiSourceSearchCore';
 
 // 默认 Provider 映射
 const DEFAULT_PROVIDER_MAP: Partial<
@@ -81,6 +87,11 @@ export class WebSearchService {
   ): Promise<WebSearchResponse> {
     const keywords = normalizeSearchKeywords(request.keywords);
     const providers = this.getResolvedProviders();
+    // info 多源并行路径：未显式指定 provider 且开关开启时，并发查询全部已配置源；
+    // info 显式指定 providerId 恒走单源路径（用户显式选择优先，行为与历史一致）
+    if (!request.providerId && executionConfig.multiSource !== false) {
+      return this.searchKeywordsMultiSource(request, keywords, providers, httpOptions);
+    }
     const provider = getProviderForCapability(
       request.providerId,
       'searchKeywords',
@@ -125,23 +136,96 @@ export class WebSearchService {
       throw new Error(`Web search failed: ${errors.join('; ')}`);
     }
 
-    // 黑名单过滤
+    // 黑名单过滤 + 去重 + 限制数量
     const filtered = filterResultsByBlacklist(
       allResults,
       executionConfig.excludeDomains,
     );
-
-    // 去重 + 限制数量
-    const seen = new Set<string>();
-    const deduped = filtered.filter((r) => {
-      const key = r.url.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const deduped = dedupeByNormalUrl(filtered);
 
     return {
       providerId: provider.id,
+      capability: 'searchKeywords',
+      inputs: keywords,
+      results: deduped.slice(0, executionConfig.maxResults),
+    };
+  }
+
+  /**
+   * 多源并行搜索：候选 = 支持关键词搜索且已配置凭证的全部源（registry 顺序），
+   * 二维扇出（源 × 关键词）后合并去重；单源失败不阻塞整体，
+   * 全部失败才抛出；候选为空时回退单默认源路径（行为兼容）
+   */
+  private async searchKeywordsMultiSource(
+    request: WebSearchSearchKeywordsRequest,
+    keywords: string[],
+    providers: WebSearchProvider[],
+    httpOptions?: RequestInit,
+  ): Promise<WebSearchResponse> {
+    const candidates = selectMultiSourceCandidates(providers).filter((p) =>
+      providerSupportsCapability(p, 'searchKeywords'),
+    );
+    // info 无已配置候选：回退单默认源（保持原行为，不因多源开关改变可用性）
+    if (candidates.length === 0) {
+      return this.searchKeywords(
+        { ...request, providerId: getProviderForCapability(
+            undefined,
+            'searchKeywords',
+            providers,
+            DEFAULT_PROVIDER_MAP,
+          ).id },
+        httpOptions,
+      );
+    }
+    const settled = await Promise.allSettled(
+      candidates.map(async (provider): Promise<MultiSourceProviderResult<WebSearchResult>> => {
+        const driver = this.getOrCreateDriver(provider);
+        if (!driver.searchKeywords) {
+          throw new CapabilityNotSupportedError(provider.id, 'searchKeywords');
+        }
+        // info 单源内多关键词并行：与单源路径同韧性语义——部分关键词失败不丢该源
+        // info 已成功关键词的结果，仅整源全失败才以 reject 上报（mergeSearchSettled 归集）
+        const perKeyword = await Promise.allSettled(
+          keywords.map((keyword) =>
+            driver.searchKeywords!(keyword, executionConfig, httpOptions),
+          ),
+        );
+        const sourceResults: WebSearchResult[] = [];
+        let sourceErrors = 0;
+        for (const item of perKeyword) {
+          if (item.status === 'fulfilled') {
+            sourceResults.push(...item.value.results);
+          } else {
+            sourceErrors += 1;
+          }
+        }
+        if (sourceResults.length === 0 && sourceErrors > 0) {
+          const firstError = perKeyword.find(
+            (item): item is PromiseRejectedResult => item.status === 'rejected',
+          );
+          throw firstError?.reason instanceof Error
+            ? firstError.reason
+            : new Error(String(firstError?.reason ?? 'keyword search failed'));
+        }
+        return { providerId: provider.id, results: sourceResults };
+      }),
+    );
+    const merged = mergeSearchSettled(settled);
+    // info 全部源失败才抛出（任一源有产出即返回部分结果）
+    if (merged.results.length === 0 && merged.errors.length > 0) {
+      throw new Error(`Web search failed: ${merged.errors.join('; ')}`);
+    }
+    const filtered = filterResultsByBlacklist(
+      merged.results,
+      executionConfig.excludeDomains,
+    );
+    const deduped = dedupeByNormalUrl(filtered);
+    return {
+      // info 首个成功源作为主 providerId；完整成功源列表在 providerIds
+      providerId: (merged.providerIds[0] ?? candidates[0].id) as WebSearchResponse['providerId'],
+      ...(merged.providerIds.length > 0
+        ? { providerIds: merged.providerIds as WebSearchResponse['providerIds'] }
+        : {}),
       capability: 'searchKeywords',
       inputs: keywords,
       results: deduped.slice(0, executionConfig.maxResults),
