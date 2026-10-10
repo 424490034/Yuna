@@ -9,8 +9,17 @@ import {
   type IdeAsyncJobDeliveryInfo,
 } from './asyncJobManagerCore';
 import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
-// info 投递通知文案目录化：目录缺失时回退内联 fallback
-import { interpolatePromptVars, resolvePromptText } from '../prompts/builtinPromptCatalog';
+// info 轮内产出队列内核：批量聚合 + 流式折入 / 空闲兜底
+import { ASIDE_COMMIT, YieldQueue, type AsideSettlement } from './asyncYieldQueue';
+// info 批量结果投递消息构建（单条沿用既有模板、多条合并为一条）
+import {
+  ASYNC_RESULT_KIND,
+  buildAsyncResultBatchMessage,
+  type AsyncResultEntry,
+  type BuiltAsyncResultMessage,
+} from './asyncResultMessage';
+// info 批量结果消息类型对外透传（chatRpc 落库出口签名消费）
+export type { BuiltAsyncResultMessage };
 
 /** 后续轮派发条目类型：async_result=后台任务结果投递；steer=等待期用户消息续跑 */
 export type IdeFollowUpKind = 'async_result' | 'steer';
@@ -38,6 +47,11 @@ export interface IdeAsyncJobsWiring {
   dispatchFollowUp: (entry: IdeFollowUpEntry) => Promise<void>;
   /** live steering 轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
   persistSteerConsumed?: (threadId: string, text: string) => void;
+  /** 后台结果轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
+  persistAsyncResultConsumed?: (
+    threadId: string,
+    message: BuiltAsyncResultMessage,
+  ) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
 }
@@ -53,6 +67,8 @@ const steerControllersByThread = new Map<string, Set<AbortController>>();
 const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
 /** 每线程派发泵占用标记（单消费者防重复派发） */
 const pumpBusy = new Set<string>();
+/** 每线程轮内产出队列（后台结果在轮内折入 / 空闲兜底唤起后续轮，线程级隔离） */
+const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncResultMessage>>();
 
 /** 装配宿主环境（chatRpc 模块加载时调用一次；重复调用以最后一次为准） */
 export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
@@ -101,35 +117,6 @@ export function formatIdeJobRow(job: {
   return trimmed ? `${head}\n${trimmed}` : head;
 }
 
-/** 内联兜底投递框架（目录缺失/读取失败时使用） */
-const DELIVERY_NOTICE_FALLBACK =
-  '[async-result] Background job {{jobId}}{{labelPart}} has finished (status: {{status}}).\n' +
-  'This is the final output of a command that was auto-backgrounded earlier —\n' +
-  'it has already finished. Do NOT re-run the command and do NOT redo work it already completed.\n' +
-  'Resume your work using the result below: summarize/verify/fix as needed,\n' +
-  'or briefly acknowledge if no further action is required.';
-
-/**
- * 后台任务结果投递文本框架（补齐投递消息的语义锚点）：
- * 投递消息若为裸命令输出，模型在新轮缺少上下文锚点，会把输出当新指令
- * 重新执行命令或重做已完成的工作（表现为「已结束的任务被重新触发」）；
- * 框架头显式声明来源与继续方式，模型据此只做收尾不再重跑
- */
-export function formatIdeJobDelivery(
-  info: IdeAsyncJobDeliveryInfo,
-  text: string,
-): string {
-  const vars: Record<string, string> = {
-    jobId: info.jobId,
-    labelPart: info.label ? ` (${info.label})` : '',
-    status: info.status,
-  };
-  const template = resolvePromptText(
-    'agent.delivery.notice',
-  )?.text ?? DELIVERY_NOTICE_FALLBACK;
-  return `${interpolatePromptVars(template, vars)}\n\n${text}`;
-}
-
 /** 获取管理器单例；未装配 wiring 时返回 null（调用方回退前台直跑） */
 export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
   if (!wiring) {
@@ -141,23 +128,130 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
         wiring?.onJobSettled?.(info);
       },
       onDeliver: async (info, text) => {
-        await enqueueFollowUpAndWaitIdle({
-          kind: 'async_result',
-          threadId: info.threadId,
-          text: formatIdeJobDelivery(info, text),
-          job: {
-            id: info.jobId,
-            type: info.type,
-            status: info.status,
-            startTime: info.startTime,
-            label: info.label,
-          },
-          ...(info.modelId ? { modelId: info.modelId } : {}),
-        });
+        // info 结果入轮内产出队列（带回执）：流式进行中折入当前轮、空闲时兜底唤起后续轮；
+        // info 条目失效/被抑制/线程清空时按「投递完成」处理，避免管理器对已丢弃条目反复重试
+        try {
+          await getYieldQueue(info.threadId).enqueueWithReceipt<AsyncResultEntry>(
+            ASYNC_RESULT_KIND,
+            {
+              jobId: info.jobId,
+              threadId: info.threadId,
+              type: info.type,
+              ...(info.label ? { label: info.label } : {}),
+              status: info.status,
+              startTime: info.startTime,
+              result: text,
+              ...(info.modelId ? { modelId: info.modelId } : {}),
+            },
+          );
+        } catch {
+          /* info 已失效条目：结果仍可经 job_status 查回，投递语义视为完成 */
+        }
       },
     });
   }
   return manager;
+}
+
+/**
+ * 取（或懒创建）线程的轮内产出队列：
+ * 流式判定 / 空闲兜底注入 / 空闲调度全部在本层装配，队列内核保持纯逻辑可单测。
+ */
+function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
+  const existing = yieldQueueByThread.get(threadId);
+  if (existing) {
+    return existing;
+  }
+  const queue = new YieldQueue<BuiltAsyncResultMessage>({
+    // info 流式判定：线程有运行中对话轮即视为流式（入队时不排空闲兜底，改由轮内抽干消费）
+    isStreaming: () => wiring?.isThreadRunning(threadId) ?? false,
+    // info 空闲兜底出口：线程空闲时按既有后续轮派发机制开新轮（结果不丢）
+    injectIdle: async (items) => {
+      for (const item of items) {
+        const message = item.message;
+        const head = message.jobs[0];
+        await enqueueFollowUpAndWaitIdle({
+          kind: 'async_result',
+          threadId,
+          text: message.text,
+          ...(head
+            ? {
+                job: {
+                  id: head.jobId,
+                  type: head.type,
+                  status: head.status,
+                  startTime: head.startTime,
+                  label: head.label ?? '',
+                },
+              }
+            : {}),
+          ...(message.modelId ? { modelId: message.modelId } : {}),
+        });
+      }
+    },
+    // info 空闲调度：下一拍执行，执行前由队列内核二次确认仍空闲
+    scheduleIdleFlush: (run) => {
+      setTimeout(() => {
+        void run();
+      }, 0);
+    },
+  });
+  // info async-result 分派器：多条结果批量合并；被抑制（已消费/盯住）条目判为失效丢弃
+  queue.register<AsyncResultEntry>(ASYNC_RESULT_KIND, {
+    isStale: (entry) => manager?.isDeliverySuppressed(entry.jobId) ?? false,
+    build: (survivors) => buildAsyncResultBatchMessage(survivors),
+  });
+  yieldQueueByThread.set(threadId, queue);
+  return queue;
+}
+
+/**
+ * 抽干线程待折入的后台结果（主轮 prepareStep 步边界 / 停止边界共用）：
+ * 惰性构建批量消息并即时确认投递回执（抽干即视为结果即将进入会话，
+ * 调用方必须立即注入模型上下文并落库）；无待投递时返回空数组，零副作用。
+ */
+export function takeAsyncResultFollowUps(
+  threadId: string,
+): BuiltAsyncResultMessage[] {
+  const queue = yieldQueueByThread.get(threadId);
+  if (!queue) {
+    return [];
+  }
+  const built: BuiltAsyncResultMessage[] = [];
+  for (const thunk of queue.drainLazy()) {
+    const message = thunk();
+    if (message) {
+      // info 立即确认回执：抽干后必然注入并落库，避免投递队列因回执未结算而滞留
+      (message as AsideSettlement)[ASIDE_COMMIT]?.();
+      built.push(message);
+    }
+  }
+  return built;
+}
+
+/** 查询线程是否有待折入的后台结果（停止边界判定 / 终态语义数据源） */
+export function hasPendingAsyncResult(threadId: string): boolean {
+  const queue = yieldQueueByThread.get(threadId);
+  if (!queue) {
+    return false;
+  }
+  return queue.hasDeliverable(ASYNC_RESULT_KIND);
+}
+
+/** 轮次收尾补排空闲兜底：线程转为空闲后，滞留条目经兜底唤起后续轮，防结果滞留 */
+export function requestAsyncResultIdleFlush(threadId: string): void {
+  yieldQueueByThread.get(threadId)?.requestIdleFlush();
+}
+
+/**
+ * 后台结果轮内消费的落库出口（消费侧 fire-and-forget 调用）：
+ * 写历史 + 推事件，不开新轮——保证轮内注入的结果消息在会话历史中自洽。未装配钩子时 no-op。
+ */
+export function persistAsyncResultConsumedEntry(
+  threadId: string,
+  message: BuiltAsyncResultMessage,
+): void {
+  wiring?.persistAsyncResultConsumed?.(threadId, message);
 }
 
 /**
@@ -306,14 +400,20 @@ export function hasRunningAsyncJobsForThread(threadId: string): boolean {
   return manager?.hasRunningJobsForThread(threadId) ?? false;
 }
 
-/** 查询线程是否有待派发后续轮（含 steer）或在途派发泵（出队齐活判定阻塞源） */
+/** 查询线程是否有待派发后续轮（含 steer / 待折入的后台结果）或在途派发泵（出队齐活判定阻塞源） */
 export function hasPendingFollowUps(threadId: string): boolean {
-  return (followUpQueue.get(threadId)?.length ?? 0) > 0 || pumpBusy.has(threadId);
+  return (
+    (followUpQueue.get(threadId)?.length ?? 0) > 0 ||
+    pumpBusy.has(threadId) ||
+    hasPendingAsyncResult(threadId)
+  );
 }
 
 /** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次）+ 收敛管理器侧待投递 */
 export function dropFollowUpsForThread(threadId: string): void {
   followUpQueue.delete(threadId);
+  yieldQueueByThread.get(threadId)?.clear();
+  yieldQueueByThread.delete(threadId);
   manager?.dropDeliveriesForThread(threadId);
 }
 
@@ -331,5 +431,7 @@ export function dropAsyncResultsForThread(threadId: string): void {
       followUpQueue.delete(threadId);
     }
   }
+  // info 轮内产出队列同样丢弃（尚未折入的后台结果不再投递；保留队列实例与分派器注册）
+  yieldQueueByThread.get(threadId)?.clear(ASYNC_RESULT_KIND);
   manager?.dropDeliveriesForThread(threadId);
 }

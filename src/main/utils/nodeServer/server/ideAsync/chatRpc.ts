@@ -219,6 +219,8 @@ import {
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
   initIdeAsyncJobs,
+  requestAsyncResultIdleFlush,
+  type BuiltAsyncResultMessage,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
 // info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
@@ -1861,11 +1863,58 @@ function persistSteerConsumedMessage(threadId: string, text: string): void {
   });
 }
 
+/**
+ * 后台结果轮内消费的落库（仅写历史 + 推事件，不开新轮）：
+ * 运行中轮经 prepareStep / 停止边界折入的结果消息必须进入会话历史，否则重载会话时该投递消息缺条、
+ * 与工具轨迹不自洽。meta.asyncJob 供渲染层投递卡片锚定任务信息。
+ */
+function persistAsyncResultConsumedMessage(
+  threadId: string,
+  message: BuiltAsyncResultMessage,
+): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  const head = message.jobs[0];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: message.text,
+    ...(head
+      ? {
+          meta: {
+            asyncJob: {
+              jobId: head.jobId,
+              type: head.type,
+              status: head.status,
+              startTime: head.startTime,
+              label: head.label ?? '',
+            },
+          },
+        }
+      : {}),
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  pushIdeChatEvent(readThreadWin(threadId), {
+    type: 'async_job_update',
+    threadId,
+    kind: 'async_result',
+  });
+}
+
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
+  persistAsyncResultConsumed: (threadId, message) =>
+    persistAsyncResultConsumedMessage(threadId, message),
   onJobSettled: (info) => {
     pushIdeChatEvent(readThreadWin(info.threadId), {
       type: 'async_job_update',
@@ -2354,6 +2403,8 @@ function dispatchTurn(
         scheduleGoalContinuationTurn(yunaWinId, threadId);
         // info 轮末压缩调度：锚定估算超阈值时后台静默压缩落库（fire-and-forget；usage 背书溢出臂另经 force 触发）
         schedulePostTurnCompaction(yunaWinId, threadId);
+        // info 轮末补排空闲兜底：轮内未折尽的滞留结果在线程转空闲后经兜底唤起后续轮，防结果滞留
+        requestAsyncResultIdleFlush(threadId);
         // info 干净结束触发队列出队：延迟一拍等 runningTurns 摘除后再评估齐活
         scheduleQueueDrain(threadId);
         return;

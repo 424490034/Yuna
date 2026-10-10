@@ -82,6 +82,8 @@ type ChatStreamPayloadCore =
 			text: string;
 			pendingAgentPatches?: AgentPendingPatch[];
 			usage?: TurnTokenUsage;
+			/** 仍有运行中后台任务/待投递结果：渲染层保持等待态，不呈现「已完成」 */
+			awaitingAsyncWork?: boolean;
 			teamRoleScope?: TeamRoleScope;
 	  }
 	| { threadId: string; type: 'error'; message: string; teamRoleScope?: TeamRoleScope }

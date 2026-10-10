@@ -1282,6 +1282,16 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					}
 				}
 
+				// info 终态语义：仍有后台任务/待投递结果时不呈现「已完成」——重挂等待态与在途路由，
+				// info 由后续 async_job_update / queue_dispatched 事件接续渲染，消除「已结束又插入新轮」的割裂
+				if (payload.awaitingAsyncWork === true) {
+					rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
+					if (payload.threadId === rt.currentIdRef.current) {
+						rt.setAwaitingReply(true);
+						rt.setStreamingThreadId(payload.threadId);
+					}
+				}
+
 				void rt.loadMessages(payload.threadId);
 				void rt.refreshThreads();
 			} else if (payload.type === 'error') {
