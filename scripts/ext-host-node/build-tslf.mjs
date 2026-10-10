@@ -86,6 +86,25 @@ async function download(url, dest) {
 	await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
 }
 
+/**
+ * 解压用的 tar 可执行文件与附加参数
+ *
+ * info Windows 下必须优先使用系统自带 tar.exe（bsdtar）：Git Bash / MSYS 环境的 PATH 上
+ * info 的 `tar` 是 GNU tar，它会把 `D:\...` 的盘符冒号当成远程主机分隔符，报
+ * info "Cannot connect to D: resolve failed" 而解压失败；bsdtar 能正确识别 Windows 路径。
+ * info 仅当系统 tar.exe 缺失时才回退 PATH 上的 tar，并以 --force-local 规避同一问题。
+ */
+function resolveTarBin() {
+	if (process.platform !== 'win32') {
+		return { bin: 'tar', extraArgs: [] };
+	}
+	const systemTar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+	if (fs.existsSync(systemTar)) {
+		return { bin: systemTar, extraArgs: [] };
+	}
+	return { bin: 'tar', extraArgs: ['--force-local'] };
+}
+
 /** 确保官方 tslf 源码已就绪（缓存 tarball + 解压出该扩展目录） */
 async function ensureSource() {
 	if (fs.existsSync(path.join(TSLF_SRC_DIR, 'package.json'))) {
@@ -97,9 +116,17 @@ async function ensureSource() {
 	log(`解压源码到 ${path.relative(ROOT, TSLF_SRC_DIR)}`);
 	const extractRoot = path.join(CACHE, `vscode-${VSCODE_VERSION}`);
 	fs.mkdirSync(extractRoot, { recursive: true });
+	const tar = resolveTarBin();
 	execFileSync(
-		'tar',
-		['-xzf', SRC_ARCHIVE, '-C', extractRoot, `vscode-${VSCODE_COMMIT}/extensions/${TSLF_NAME}`],
+		tar.bin,
+		[
+			...tar.extraArgs,
+			'-xzf',
+			SRC_ARCHIVE,
+			'-C',
+			extractRoot,
+			`vscode-${VSCODE_COMMIT}/extensions/${TSLF_NAME}`,
+		],
 		{ stdio: 'inherit' }
 	);
 	if (!fs.existsSync(path.join(TSLF_SRC_DIR, 'package.json'))) {
