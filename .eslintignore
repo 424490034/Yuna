@@ -34,6 +34,9 @@ dist-electron
 build
 release
 
+# 扩展宿主构建期下载的第三方依赖（由 scripts/ext-host-node/build.mjs 获取，不入库）
+vendor
+
 # Config files
 tailwind.config.js
 postcss.config.js

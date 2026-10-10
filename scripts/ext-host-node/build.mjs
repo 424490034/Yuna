@@ -95,20 +95,23 @@ async function ensureVendorDeps() {
 	const proxyPkg = path.join(VENDOR, 'node_modules', '@vscode', 'proxy-agent', 'package.json');
 	if (!fs.existsSync(proxyPkg)) {
 		log('安装 @vscode/proxy-agent 到 vendor（隔离目录）');
-		execFileSync(
-			process.platform === 'win32' ? 'npm.cmd' : 'npm',
-			[
-				'install',
-				'--prefix',
-				VENDOR,
-				'--no-save',
-				'--ignore-scripts',
-				'--no-audit',
-				'--no-fund',
-				`@vscode/proxy-agent@${PROXY_AGENT_VERSION}`,
-			],
-			{ stdio: 'inherit', cwd: ROOT }
-		);
+		// info Windows 下 npm 是 npm.cmd：Node 18.20.2/20.12.2/22+ 起禁止不带 shell 直接 spawn
+		// info .cmd/.bat（CVE-2024-27980 修复），否则抛 EINVAL，故必须经 shell 启动；
+		// info 以整串命令 + 显式引号传入，规避「参数仅拼接不转义」的告警，并兼容含空格的安装路径。
+		const npmInstallCmd = [
+			'npm install',
+			`--prefix "${VENDOR}"`,
+			'--no-save',
+			'--ignore-scripts',
+			'--no-audit',
+			'--no-fund',
+			`"@vscode/proxy-agent@${PROXY_AGENT_VERSION}"`,
+		].join(' ');
+		execFileSync(npmInstallCmd, {
+			stdio: 'inherit',
+			cwd: ROOT,
+			shell: true,
+		});
 	}
 }
 
