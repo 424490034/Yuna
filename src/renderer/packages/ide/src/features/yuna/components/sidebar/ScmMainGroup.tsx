@@ -183,6 +183,8 @@ export function ScmMainGroup({
 
 	// AI 生成提交信息请求态（请求期禁用按钮防重复点击）
 	const [aiGenerating, setAiGenerating] = useState(false);
+	// 生成选项下拉锚点（null = 收起；▾ 按钮点击时以按钮位置打开）
+	const [genMenuPos, setGenMenuPos] = useState<{ x: number; y: number } | null>(null);
 
 	/**
 	 * AI 生成提交信息：工作区有变更时调 gitRpc（'commit' 辅助角色模型，未配置由后端报错提示），
@@ -503,47 +505,79 @@ export function ScmMainGroup({
 						<span>{t('scm.commitSignoff')}</span>
 					</label>
 				</div>
-				<textarea
-					className="ref-scm-commit-input"
-					value={draft}
-					placeholder={t('scm.commitPlaceholder')}
-					// info 行数自适应（多行历史消息完整可见，2-8 行钳制）
-					rows={Math.min(8, Math.max(2, draft.split('\n').length))}
-					onChange={(e) => setDraft(e.target.value)}
-					onKeyDown={(e) => {
-						if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-							e.preventDefault();
-							void handleCommit();
-						} else if (e.key === 'ArrowUp' && !e.shiftKey && isCursorAtFirstLine(e.currentTarget)) {
-							// ↑ 首行：切上一条历史提交信息（VS Code 同款）
-							e.preventDefault();
-							void commitHistory.browse(1, draft).then((msg) => {
-								if (msg !== null) {
-									setDraft(msg);
-								}
-							});
-						} else if (e.key === 'ArrowDown' && !e.shiftKey && isCursorAtLastLine(e.currentTarget)) {
-							// ↓ 末行：切回更新的历史/草稿
-							e.preventDefault();
-							void commitHistory.browse(-1, draft).then((msg) => {
-								if (msg !== null) {
-									setDraft(msg);
-								}
-							});
-						}
-					}}
-				/>
-				{/* AI 生成提交信息：有变更时可用；成功填入草稿可编辑 */}
-				<button
-					type="button"
-					className="ref-scm-inline-btn"
-					disabled={aiGenerating || staged.length + unstaged.length + untracked.length === 0}
-					title={t('scm.aiGenerate')}
-					onClick={() => void handleGenerateCommitMessage()}
-				>
-					{aiGenerating ? <span className="ref-scm-spin" /> : '✨'}
-					{t('scm.aiGenerate')}
-				</button>
+				<div className="ref-scm-commit-input-wrap">
+					<textarea
+						className="ref-scm-commit-input"
+						value={draft}
+						placeholder={t('scm.commitPlaceholder')}
+						// info 行数自适应（多行历史消息完整可见，2-8 行钳制）
+						rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+						onChange={(e) => setDraft(e.target.value)}
+						onKeyDown={(e) => {
+							if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+								e.preventDefault();
+								void handleCommit();
+							} else if (e.key === 'ArrowUp' && !e.shiftKey && isCursorAtFirstLine(e.currentTarget)) {
+								// ↑ 首行：切上一条历史提交信息（VS Code 同款）
+								e.preventDefault();
+								void commitHistory.browse(1, draft).then((msg) => {
+									if (msg !== null) {
+										setDraft(msg);
+									}
+								});
+							} else if (e.key === 'ArrowDown' && !e.shiftKey && isCursorAtLastLine(e.currentTarget)) {
+								// ↓ 末行：切回更新的历史/草稿
+								e.preventDefault();
+								void commitHistory.browse(-1, draft).then((msg) => {
+									if (msg !== null) {
+										setDraft(msg);
+									}
+								});
+							}
+						}}
+					/>
+					{/* AI 生成提交信息（✨ 生成 | ▾ 选项）：有变更时可用；成功填入草稿可编辑 */}
+					<div className="ref-scm-gen-group">
+						<button
+							type="button"
+							className="ref-scm-inline-btn"
+							disabled={aiGenerating || staged.length + unstaged.length + untracked.length === 0}
+							title={t('scm.aiGenerate')}
+							onClick={() => void handleGenerateCommitMessage()}
+						>
+							{aiGenerating ? <span className="ref-scm-spin" /> : '✨'}
+						</button>
+						<button
+							type="button"
+							className="ref-scm-inline-btn ref-scm-gen-menu-btn"
+							disabled={aiGenerating || staged.length + unstaged.length + untracked.length === 0}
+							title={t('scm.aiGenerateMenu')}
+							onClick={(e) => {
+								const rect = e.currentTarget.getBoundingClientRect();
+								setGenMenuPos({ x: rect.left, y: rect.bottom + 4 });
+							}}
+						>
+							▾
+						</button>
+						{genMenuPos ? (
+							<ScmContextMenu
+								x={genMenuPos.x}
+								y={genMenuPos.y}
+								items={[
+									{
+										key: 'auto-generate',
+										label: t('scm.aiGenerateAuto'),
+										onClick: () => {
+											setGenMenuPos(null);
+											void handleGenerateCommitMessage();
+										},
+									},
+								]}
+								onClose={() => setGenMenuPos(null)}
+							/>
+						) : null}
+					</div>
+				</div>
 				<button
 					type="button"
 					className="ref-scm-commit-btn"

@@ -3087,6 +3087,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.commit.label': '提交信息生成',
   'settings.roleModels.commit.desc': '源代码管理面板的 AI 提交信息生成',
   'scm.aiGenerate': 'AI 生成提交信息',
+  'scm.aiGenerateMenu': '提交信息生成选项',
+  'scm.aiGenerateAuto': '自动生成提交内容',
   'scm.error.commit-model-not-configured': '尚未配置「提交信息生成」辅助模型，请在设置中选择',
   'scm.error.generate-failed': '提交信息生成失败，请重试或手动填写',
   'settings.title.indexing': '项目记忆',

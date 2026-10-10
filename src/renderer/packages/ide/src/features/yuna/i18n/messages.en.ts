@@ -3156,6 +3156,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.commit.label': 'Commit message generation',
   'settings.roleModels.commit.desc': 'AI commit message generation in the SCM panel',
   'scm.aiGenerate': 'AI generate commit message',
+  'scm.aiGenerateMenu': 'Commit message generation options',
+  'scm.aiGenerateAuto': 'Auto-generate commit content',
   'scm.error.commit-model-not-configured': 'The commit message model is not configured. Pick one in Settings.',
   'scm.error.generate-failed': 'Failed to generate commit message. Retry or type one manually.',
   'settings.title.indexing': 'Project memory',

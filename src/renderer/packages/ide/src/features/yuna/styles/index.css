@@ -18733,6 +18733,34 @@ button.ref-scm-section-head--toggle:hover {
   gap: 5px;
 }
 
+/* info 提交输入框悬浮生成组容器（icon 组定位基准；右侧留出 icon 空间） */
+.ref-scm-commit-input-wrap {
+  position: relative;
+}
+
+/* info 悬浮生成 icon 组：输入框右上角（✨ 生成 + ▾ 选项，VS Code 提交框同布局） */
+.ref-scm-gen-group {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+}
+
+/* info 悬浮 icon 按钮紧凑化（组内按钮 padding 收窄，不遮挡输入区首行） */
+.ref-scm-gen-group .ref-scm-inline-btn {
+  padding: 2px 5px;
+  font-size: 12px;
+  line-height: 1.2;
+  min-height: 0;
+}
+
+/* info 输入框右侧留白避让悬浮 icon 组（多行输入首行不与 icon 重叠） */
+.ref-scm-commit-input-wrap .ref-scm-commit-input {
+  padding-right: 56px;
+}
+
+
 /* ===== SCM 错误提示条 ===== */
 
 /* info 错误提示条（Git 写操作失败后浮于工作区底部，动作按钮常驻可点） */

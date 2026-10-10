@@ -52,8 +52,9 @@ import {
 } from './gitRpcReadActions';
 import { aiLogger } from '../../../logger';
 // info 智能 commit 信息生成（F5）：辅助角色模型解析与语言模型工厂（同进程复用 aiRuntime 单例链）
-import { resolveIdeAuxiliaryModelConfig } from '../../../aiRuntime/ide/chat/ideChatService';
+import { catalogPromptText, resolveIdeAuxiliaryModelConfig } from '../../../aiRuntime/ide/chat/ideChatService';
 import { createLanguageModel } from '../../../aiRuntime/core/modelFactory';
+import { COMMIT_MESSAGE_SYSTEM_FALLBACK } from '../../../git/commitMessageService';
 
 /** 写操作失败重试最大次数（索引锁竞争等瞬时失败的退避重试上限） */
 const WRITE_RETRY_MAX_ATTEMPTS = 10;
@@ -496,10 +497,12 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (!config) {
         return { ok: false, error: 'no-model-config' };
       }
-      // info 动态 import：gitRpc 模块加载不拉起 AI 生成链，首次调用才装载
+      // info 动态 import：gitRpc 模块加载不拉起 AI 生成链，首次调用才装载；
+      // info 规则提示词从内置目录解析（aux.commit.system，设置页提示词面板可覆盖），缺省走内置兜底
       const { generateCommitMessage } = await import('../../../git/commitMessageService');
       const generation = await generateCommitMessage({
         model: createLanguageModel(config),
+        systemText: catalogPromptText('aux.commit.system', COMMIT_MESSAGE_SYSTEM_FALLBACK),
         diffText,
       });
       aiLogger.info(`[git-rpc] commit message generated: source=${generation.source}`);

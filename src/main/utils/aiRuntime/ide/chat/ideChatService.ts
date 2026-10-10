@@ -7625,8 +7625,13 @@ function readPromptOverrides(): PromptOverrideMap {
   return out;
 }
 
-/** 目录提示词取值（覆盖优先；未知 key 或目录缺失回退代码内 fallback） */
-function catalogPromptText(
+/**
+ * 目录提示词解析（覆盖优先，缺省回退 fallback；可被设置页提示词面板覆盖的条目统一走此入口）
+ * @param key 提示词 key（如 aux.commit.system）
+ * @param fallback 目录无该条目时的兜底文本
+ * @param vars 占位符插值表（可选）
+ */
+export function catalogPromptText(
   key: string,
   fallback: string,
   vars?: Record<string, string>,
