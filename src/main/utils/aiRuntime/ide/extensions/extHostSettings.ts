@@ -22,8 +22,8 @@ export const ACTIVATE_ON_STARTUP_SETTING_PATH = ['editor', 'extensions', 'activa
 /** 扩展配置值在设置快照中的路径（extId → 配置键 → 值） */
 export const EXTENSION_CONFIGURATION_SETTING_PATH = ['editor', 'extensions', 'configuration'] as const;
 
-/** 可落盘的扩展配置值（JSON 基本标量；对象/数组本期不支持） */
-export type ExtConfigurationValue = boolean | string | number;
+/** 可落盘的扩展配置值（完整 JSON：标量/对象/数组/null，承载 VS Code 复杂配置项） */
+export type ExtConfigurationValue = boolean | string | number | null | ExtConfigurationValue[] | { [key: string]: ExtConfigurationValue };
 
 /** 宿主设置聚合视图 */
 export interface ExtHostSettings {
@@ -100,14 +100,28 @@ export function setActivateOnStartup(activateOnStartup: boolean): boolean {
 	return activateOnStartup;
 }
 
-/** 判定是否为可落盘的扩展配置值（标量） */
+/** 判定是否为可落盘的扩展配置值（递归校验完整 JSON 值，防函数/undefined/symbol 混入） */
 function isConfigurationValue(value: unknown): value is ExtConfigurationValue {
-	return typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number';
+	if (
+		typeof value === 'boolean' ||
+		typeof value === 'string' ||
+		typeof value === 'number' ||
+		value === null
+	) {
+		return true;
+	}
+	if (Array.isArray(value)) {
+		return value.every((item) => isConfigurationValue(item));
+	}
+	if (isRecord(value)) {
+		return Object.values(value).every((item) => isConfigurationValue(item));
+	}
+	return false;
 }
 
 /**
  * 读取全部扩展配置值（`extId → 配置键 → 值`）。
- * 结构异常（非对象/数组/含非标量值）时逐层回落，保证调用方拿到的始终是可用结构。
+ * 结构异常（非对象）或单键值非法（含非 JSON 值）时逐层回落，保证调用方拿到的始终是可用结构。
  */
 export function getExtensionConfiguration(): Record<string, Record<string, ExtConfigurationValue>> {
 	const raw = readRawExtensionSetting('configuration');
@@ -119,20 +133,20 @@ export function getExtensionConfiguration(): Record<string, Record<string, ExtCo
 		if (!isRecord(values)) {
 			continue;
 		}
-		const scalarValues: Record<string, ExtConfigurationValue> = {};
+		const validValues: Record<string, ExtConfigurationValue> = {};
 		for (const [key, value] of Object.entries(values)) {
 			if (isConfigurationValue(value)) {
-				scalarValues[key] = value;
+				validValues[key] = value;
 			}
 		}
-		result[extensionId] = scalarValues;
+		result[extensionId] = validValues;
 	}
 	return result;
 }
 
 /**
  * 写入单条扩展配置值，返回该扩展写入后的配置表。
- * 值非标量时抛错（由 RPC 层转为 `invalid-configuration-value`，不静默丢弃）。
+ * 值非 JSON（函数/undefined/symbol 等）时抛错（由 RPC 层转为 `invalid-configuration-value`，不静默丢弃）。
  */
 export function setExtensionConfigurationValue(
 	extensionId: string,
@@ -143,7 +157,7 @@ export function setExtensionConfigurationValue(
 		throw new Error('扩展配置写入缺少扩展 id 或配置键');
 	}
 	if (!isConfigurationValue(value)) {
-		throw new Error('扩展配置值必须是布尔/字符串/数字');
+		throw new Error('扩展配置值必须是合法 JSON 值');
 	}
 	const all = getExtensionConfiguration();
 	const nextForExtension = { ...(all[extensionId] ?? {}), [key]: value };

@@ -13,8 +13,16 @@
  * 其余文件由 `extension-file` 方案的按需 provider 在宿主真正读取时经 nodeServer 取用。
  */
 // info 宿主激活走官方扩展服务的「激活事件」通道（Worker 宿主不提供按 id 取 API 的能力）
+// info Worker 宿主的 worker 脚本分发依赖 MonacoEnvironment.getWorkerUrl（label=extensionHostWorkerMain），
+// info 其安装必须先于本模块的任何官方模块加载：官方服务在服务就绪阶段即启动 Worker 宿主，
+// info 而 monacoSetup 随编辑器组件渲染才加载，届时 Worker 宿主早已启动失败（getWorkerUrl 缺失）
+import '../utils/monacoEnvironment';
 import { getService, IExtensionService, initialize } from '@codingame/monaco-vscode-api';
-import { ExtensionHostKind, registerExtension } from '@codingame/monaco-vscode-api/extensions';
+import {
+	ExtensionHostKind,
+	getForcedExtensionHostKind,
+	registerExtension,
+} from '@codingame/monaco-vscode-api/extensions';
 import type { IDisposable } from '@codingame/monaco-vscode-api/vscode/vs/base/common/lifecycle';
 import type { IExtension } from '@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions';
 import getConfigurationServiceOverride, {
@@ -29,6 +37,10 @@ import getEditorServiceOverride from '@codingame/monaco-vscode-editor-service-ov
 // info 部件本体在 view-status-bar-service-override；其构造依赖 IWorkbenchLayoutService，故一并挂载 layout override。
 import getLayoutServiceOverride from '@codingame/monaco-vscode-layout-service-override';
 import getStatusBarServiceOverride from '@codingame/monaco-vscode-view-status-bar-service-override';
+// info 扩展存储栈：tslf 等扩展激活时会写 ExtensionStorageService（扩展启用状态/版本记录），
+// info 未挂接时激活链路报「setExtensionState is not supported」并中断扩展初始化（实测 tsserver 空转根因之一）
+import getStorageServiceOverride from '@codingame/monaco-vscode-storage-service-override';
+import getUserDataProfileServiceOverride from '@codingame/monaco-vscode-user-data-profile-service-override';
 import { mountExtensionStatusBar } from './extStatusBarRuntime';
 // info P4-1/P4-2：TextMate 引擎（官方 override）。按扩展清单 contributes.grammars 的 language 注册
 // info tokenization 工厂；无 grammar 的语言由官方实现返回 null，自动回落 Monaco 内置 Monarch。
@@ -46,9 +58,30 @@ import { whenReady as htmlDefaultsReady } from '@codingame/monaco-vscode-html-de
 import { whenReady as javascriptDefaultsReady } from '@codingame/monaco-vscode-javascript-default-extension';
 import { whenReady as jsonDefaultsReady } from '@codingame/monaco-vscode-json-default-extension';
 import { whenReady as typescriptDefaultsReady } from '@codingame/monaco-vscode-typescript-basics-default-extension';
-import { extensionFileUri, normalizeExtensionRelativePath } from './extHostFileMap';
-import { registerExtFileProvider } from './extHostFileProvider';
+// info TS/JS 语言特性（tsserver 语言服务：补全 / 诊断 / 悬停等）由**内置扩展**
+// info `vscode.typescript-language-features` 提供，与 VS Code 桌面版一致：其 `main` 入口是 Node 版，
+// info 运行于 Node 扩展宿主，tsserver 以 Node 方式加载 TS 插件（扩展声明的 typescriptServerPlugins，
+// info 如 styled-components 的 CSS 属性补全）才生效。浏览器（browser 入口）版走 web tsserver，
+// info 其插件加载器要求插件自带 `browser` 字段，仅声明 `main` 的 TS 插件会被拒绝——故此处不再
+// info 装载浏览器版，改由内置扩展经磁盘注册进入 Node 宿主（见 extBuiltinExtensions / build-tslf.mjs）。
+import { extensionFileUri, normalizeExtensionRelativePath, stripDotSegments } from './extHostFileMap';
+import {
+	forgetDiskExtensionDir,
+	registerDiskExtensionDir,
+	registerExtDiskFileProvider,
+	registerExtFileProvider,
+} from './extHostFileProvider';
 import type { ExtPathInfo } from './extHostFileProvider';
+import { installDesktopHostKindPicker } from './extHostKindPicker';
+// info 扩展宿主诊断桥：官方 mainThread 诊断顾客依赖 UriIdentityService（缺失即顾客实例化失败、
+// info 诊断永不回显到编辑器），须在 initialize 前注册（见 extDiagnosticsBridge）
+import { installExtDiagnosticsBridge } from './extDiagnosticsBridge';
+// info 语言选择器口径归一桥：扩展按 VS Code 原始 languageId（typescriptreact 等）声明文档选择器，
+// info 本 IDE Monaco 口径为 typescript/javascript，不归一即扩展 provider 永不命中（见 extLanguageSelectorBridge）
+import { installExtLanguageSelectorBridge } from './extLanguageSelectorBridge';
+// info 扩展图标字体补链：Node 磁盘注册使官方 joinPath 出 file:// 字体地址，http 页面拒绝加载
+// info （图标全成豆腐块）；须在扩展注册进宿主前以 http 地址预注册同 id 字体定义（先注册者胜）
+import { preloadExtensionIconFonts } from './extIconFontBridge';
 
 /** 已安装扩展的登记信息（由主进程注册表提供） */
 export interface ExtInstalledDescriptor {
@@ -60,6 +93,8 @@ export interface ExtInstalledDescriptor {
 	enabled: boolean;
 	/** 版本目录的绝对路径（Node 进程宿主据此以 file:// 加载扩展代码；Web Worker 宿主不需要） */
 	installPath?: string;
+	/** 是否为内置扩展（随应用分发、不可卸载；供宿主描述与 `vscode.Extension.isBuiltin` 使用） */
+	isBuiltin?: boolean;
 }
 
 /** 扩展在宿主上的登记句柄（统一「Web Worker 宿主」与「Node 进程宿主」两种注册方式） */
@@ -149,25 +184,53 @@ function yieldToMainThread(): Promise<void> {
 }
 
 /**
- * info Node 进程宿主开关（正式能力，验证期默认关闭）。
+ * info Node 进程宿主开关（默认启用）。
  *
- * info 仅当 URL 带 `extHostNode=1` 时启用：把扩展宿主从 Worker 换成独立的 Node 子进程，
- * info 使 Node 依赖型扩展（有 main 入口、用 fs/child_process/原生 require）能真正运行。
- * info 未启用时行为不变（仍用 Worker 宿主）。
+ * info 默认把扩展宿主放在独立 Node 子进程：Node 依赖型扩展（有 main 入口、用 fs/child_process/
+ * info 原生 require 的扩展，如 eslint / tailwindcss / prettier）只有在该宿主下才能真正激活，
+ * info 在 Worker 宿主下只能注册、激活会挂起。仅当 URL 显式带 `extHostNode=0` 时才回退 Worker 宿主
+ * info （保留该开关用于宿主差异排查与紧急回退）。
  */
 function isNodeProcessHostEnabled(): boolean {
 	if (typeof window === 'undefined') {
 		return false;
 	}
 	try {
-		return new URLSearchParams(window.location.search).get('extHostNode') === '1';
+		return new URLSearchParams(window.location.search).get('extHostNode') !== '0';
 	} catch {
-		return false;
+		return true;
 	}
 }
 
 /** 本次会话是否使用 Node 进程宿主（启动时确定，贯穿整个会话） */
 const useNodeProcessHost = isNodeProcessHostEnabled();
+
+/** 宿主模式覆盖（仅测试设置；null 表示按运行时判定） */
+let nodeProcessHostOverride: boolean | null = null;
+
+/** 本次注册是否走 Node 进程宿主（测试可覆盖运行时判定） */
+function isNodeProcessHost(): boolean {
+	return nodeProcessHostOverride ?? useNodeProcessHost;
+}
+
+/**
+ * 桌面语义宿主类型选择器是否已装配到扩展服务上。
+ *
+ * 装配成功时 main-only 扩展无需伪造 `browser` 入口点即可通过注册闸门（见 extHostKindPicker）；
+ * 装配失败时回退到「补齐 browser 入口点」的兼容路径，保证扩展仍可注册。
+ */
+let desktopKindPickerInstalled = false;
+
+/**
+ * 是否需要用 `browser` 入口点补齐清单。
+ *
+ * 两种情形需要：Web Worker 宿主（扩展入口按 `browser` 解析）；Node 进程宿主下桌面语义选择器
+ * 未能装配时（官方 browser 版选择器只把 kind 含 `web` 的扩展判为本地可运行）。
+ * 桌面语义选择器就位后清单原样传入，避免伪造入口点使扩展类型判定失真。
+ */
+function shouldPatchBrowserEntryPoint(): boolean {
+	return !isNodeProcessHost() || !desktopKindPickerInstalled;
+}
 
 /** 幂等守卫：initialize 只允许一次 */
 let initializePromise: Promise<boolean> | null = null;
@@ -207,29 +270,27 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 容器在服务构造时读取（LayoutService 构造默认取 workbench 容器），故须在 initialize 时传入
 		const container =
 			deps?.getWorkbenchContainer?.() ?? (typeof document === 'undefined' ? undefined : document.body);
-		// info 为 `extension-file` 方案注册按需只读 provider（必须在 initialize 之前：
-		// info 文件服务在服务创建时定型 provider）。扩展文件不再逐个登记地址，改由文件服务
-		// info 在宿主真正读取时经 nodeServer 按需解析（与 VS Code web 宿主同口径）
-		if (deps?.statPath) {
-			registerExtFileProvider({
-				statPath: (id, relative) => deps.statPath(id, relative),
-				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
-			});
-		}
 		// info 注入 Node 进程宿主（须在 initialize 之前：宿主工厂在服务创建时即定型）
-		if (isNodeProcessHostEnabled()) {
+		if (useNodeProcessHost) {
 			const { installNodeProcessExtHost } = await import('./extNodeProcessHost');
 			installNodeProcessExtHost();
 		}
+		// info 诊断桥补链（须在 initialize 之前：顾客实例化发生在首个宿主启动时，
+		// info 其解析 UriIdentityService 的注册必须先于服务集合冻结）
+		await installExtDiagnosticsBridge();
 		await initialize(
 			{
 				...getConfigurationServiceOverride(),
 				...getFilesServiceOverride(),
 				...getLanguagesServiceOverride(),
-				// info Node 进程宿主模式下不启用 Worker 宿主：扩展改由注入的 LocalProcess 宿主执行，
-			// info 该宿主已被替换为独立的 Node 子进程（见 extNodeProcessHost）；其余情况仍用官方 Worker 宿主
+				// info Node 进程宿主与浏览器（Worker）宿主**并存**（官方桌面语义）：
+			// info - 桌面扩展（main 入口，eslint / prettier 等）由注入的 LocalProcess 宿主（独立 Node 子进程）承载
+			// info - web 类扩展（只声明 browser 入口，代码依赖 DOM / importScripts）由 Worker 宿主承载——
+			// info   官方 `pickRunningLocation` 对 web 扩展固定返回 LocalWebWorker，压入 Node 宿主会被静默丢弃
+			// info Worker 宿主为懒启动（官方 EagerManualStart：初始不自动拉起，首个扩展分配时才启动），
+			// info 无 web 扩展时不会产生启动开销
 			...getExtensionsServiceOverride(
-				useNodeProcessHost ? {} : { enableWorkerExtensionHost: true }
+				{ enableWorkerExtensionHost: true }
 			),
 				...getModelServiceOverride(),
 				...getEditorServiceOverride(() => Promise.resolve(undefined)),
@@ -237,9 +298,48 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				...getExtThemeServiceOverride(),
 				...getLayoutServiceOverride(),
 				...getStatusBarServiceOverride(),
+				// info 扩展存储与用户配置档案栈（tslf 激活依赖 setExtensionState；缺省即中断激活）
+				...getStorageServiceOverride(),
+				...getUserDataProfileServiceOverride(),
 			},
 			container
 		);
+		// info 语言选择器桥：须在 initialize 之后（取语言特性服务实例）且在任何扩展注册语言特性之前
+		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言
+		await installExtLanguageSelectorBridge();
+		// info 把官方浏览器版宿主选择器换成桌面语义实现：官方 browser 版对「本地安装且只声明 main」的扩展
+		// info 判定为 null（注册闸门直接丢弃、不报错），并把含 web 入口的扩展一律兜底成本地进程宿主；
+		// info 桌面语义按扩展类型分派（workspace / ui → 本地进程宿主，web → 浏览器宿主）。
+		// info 必须在任何扩展注册（deltaExtensions）之前完成：注册闸门与运行位置分配共用该字段。
+		try {
+			const extensionService = await getService(IExtensionService);
+			desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind);
+			if (!desktopKindPickerInstalled) {
+				console.warn('[ext-host] 宿主类型选择器装配失败，回退为补齐 browser 入口点的兼容路径');
+			}
+		} catch (error) {
+			desktopKindPickerInstalled = false;
+			console.warn('[ext-host] 宿主类型选择器装配异常，回退为补齐 browser 入口点的兼容路径:', error);
+		}
+		// info 为 `extension-file` 方案补上「按需读取已安装扩展文件」能力。必须在 initialize 之后：该能力
+		// info 以扩展官方 provider 实例的方式实现（官方 provider 承载内置系统扩展的语法 / 语言配置 / nls），
+		// info 只有服务就绪后才能取回实例。注意该方案**不能注册第二个 provider**（registerProvider 对已存在
+		// info 的 scheme 抛 already registered；registerCustomProvider 只能在服务初始化前调用），故既不能顶替
+		// info 也不能叠加，只能扩展官方实例；顶替会让内置扩展文件全部读不到 → 语法装载失败、高亮整体消失
+		if (deps?.statPath) {
+			await registerExtFileProvider({
+				statPath: (id, relative) => deps.statPath(id, relative),
+				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
+			});
+			// info 磁盘注册扩展（Node 进程宿主）的资源地址是 file://，渲染层该方案只有内存 delegate、
+			// info 读盘必然失败（实测 InMemoryFileSystemProvider）：注入语法（如 styled 注入 source.ts）
+			// info 装载失败后模板串内容仍是字符串 token，输入属性名不弹补全。故给 file 方案补同一回落能力，
+			// info 回落范围限定在已登记扩展安装目录内，工作区等既有路径行为不变。
+			await registerExtDiskFileProvider({
+				statPath: (id, relative) => deps.statPath(id, relative),
+				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
+			});
+		}
 		// info P6-2：把已保存的扩展配置投影进 vscode 用户配置（服务就绪后调用）
 		if (deps?.readUserConfiguration && typeof updateUserConfiguration === 'function') {
 			try {
@@ -285,12 +385,25 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 }
 
 /**
- * 补齐宿主可加载的入口点字段。
+ * 补齐宿主可加载的入口点字段（`browser`），并使其通过宿主的「本地可运行」判定。
  *
- * 扩展宿主为 web 宿主，入口点只认 `browser`（`extHostExtensionService._getEntryPoint` 直接取该字段）；
- * 而 npm / Open VSX 上的桌面扩展通常只声明 `main`，若不补齐，扩展代码**永不加载**、
- * `activate()` 空转（实测：注册与激活均"成功"，但 provider / 命令贡献全部为 0）。
- * 故未声明 `browser` 时以 `main` 兜底。返回新对象，不修改入参。
+ * 两处约束都由本函数一并解决：
+ * 1. **入口解析**：web 宿主的入口点只取 `browser` 字段；npm / Open VSX 上的桌面扩展通常
+ *    只声明 `main`，若不补齐，扩展代码**永不加载**、`activate()` 空转
+ *    （实测：注册与激活均"成功"，但 provider / 命令贡献全部为 0）。
+ * 2. **宿主类型判定（兼容路径）**：官方 `browser` 版宿主类型选择器只把 kind 含 `web` 的扩展判为
+ *    「本地可运行」。扩展清单只声明 `main` 时 kind 被推断为 `['workspace']`，而 `workspace`
+ *    仅在**远端**安装时才给出运行位置，于是「本地安装且无远端」下判定结果为 null，扩展会被
+ *    **静默丢弃**（`_canAddExtension` 返回 false：注册既不报错、也不登记进注册表）。
+ *    补齐后 kind 推断为 `['workspace', 'web']`，判定命中 `web`，随后由选择器兜底为本地宿主。
+ *
+ *    本仓库默认的 Node 进程宿主**不再走这条兼容路径**：官方选择器已被换成桌面语义实现
+ *    （见 extHostKindPicker），`workspace` 类型直接判定为本地进程宿主，故清单原样传入。
+ *    仅当 Web Worker 宿主，或选择器装配失败时，才需要本函数补齐入口点。
+ *
+ * `browser === main` 保证入口在两种平台判定下指向同一文件，故 Node 进程宿主亦可安全复用
+ * （其宿主进程非浏览器环境，入口按 `main` 解析，`browser` 只参与上述判定）。
+ * 返回新对象，不修改入参。
  */
 export function withBrowserEntryPoint(manifest: Record<string, unknown>): Record<string, unknown> {
 	if (typeof manifest.browser === 'string' && manifest.browser) {
@@ -320,17 +433,74 @@ async function registerSingleExtension(
 	descriptor: ExtInstalledDescriptor,
 	deps: ExtHostBootstrapDeps
 ): Promise<void> {
-	const { id, version } = descriptor;
+	const { id } = descriptor;
 	const manifest = await deps.readManifest(id);
 	assertHostManifest(id, manifest);
-	// info Node 进程宿主：扩展以真实磁盘路径注册（location 为 file://），宿主才能 require 扩展入口
-	if (useNodeProcessHost) {
-		await registerDiskExtension(descriptor, manifest);
-		return;
+	// info 图标字体补链：须在扩展注册进宿主（官方处理 icons 贡献点）之前用 http 地址预注册同 id
+	// info 字体定义（官方 registerIconFont 先注册者胜，且官方图标采用该方法的返回值），
+	// info 否则官方生成的 @font-face 用 file:// 地址，http 页面拒载 → 图标渲染为豆腐块。
+	// info 失败仅降级（字体缺失 → 豆腐块），不阻断扩展注册
+	if (deps.createFileUrl) {
+		await preloadExtensionIconFonts({ extensionId: id, manifest, createFileUrl: deps.createFileUrl }).catch(() => 0);
 	}
 	// info 清单来自扩展 package.json（主进程已校验身份），此处按宿主契约断言最小结构，其余字段由宿主自行消费；
-	// info 另需补齐 web 宿主认的入口点字段（browser），否则扩展代码不会被加载
-	const hostManifest = withBrowserEntryPoint(manifest);
+	// info 仅在需要时补齐宿主认的入口点字段（browser）：见 shouldPatchBrowserEntryPoint
+	const hostManifest = shouldPatchBrowserEntryPoint() ? withBrowserEntryPoint(manifest) : manifest;
+	// info Node 进程宿主：扩展以真实磁盘路径注册（location 为 file://），宿主才能 require 扩展入口；
+	// info 清单同样传入补齐后的 hostManifest（入口仍按 `main` 解析，`browser` 只参与宿主类型判定）
+	if (isNodeProcessHost()) {
+		// info web 类扩展（只声明 browser 入口）例外：改走浏览器（Worker）宿主。
+		// info 官方 `pickRunningLocation` 对 web 扩展固定返回 LocalWebWorker，Node 宿主无法执行
+		// info browser 代码，混入本地进程宿主会被分派语义静默丢弃（tsserver 语言特性即此类）
+		if (hasOnlyBrowserEntryPoint(manifest)) {
+			await registerWorkerExtension(descriptor, hostManifest, deps);
+			return;
+		}
+		await registerDiskExtension(descriptor, hostManifest);
+		return;
+	}
+	// info Worker 宿主（extHostNode=0 兼容路径 / 非 Node 宿主模式）也统一走 Worker 注册
+	await registerWorkerExtension(descriptor, hostManifest, deps);
+}
+
+/**
+ * 清单是否为 web 类扩展（只声明 `browser` 入口、无 `main`）。
+ *
+ * 这类扩展的代码是浏览器 bundle（依赖 DOM / importScripts），只能在浏览器（Worker）宿主运行。
+ */
+function hasOnlyBrowserEntryPoint(manifest: Record<string, unknown>): boolean {
+	if (manifest.main) {
+		return false;
+	}
+	return typeof manifest.browser === 'string' && manifest.browser.length > 0;
+}
+
+/**
+ * 取清单的 browser 入口点（剥离 `./` 段后的扩展内相对路径）。
+ *
+ * 清单常写作 `./dist/xxx.js`：`./` 段不改变位置，但会污染 `registerFileUrl` 的登记路径，
+ * 与宿主按真实相对路径发起的资源请求对不上，故登记前统一剥离。
+ */
+function getBrowserEntryPoint(manifest: Record<string, unknown>): string | undefined {
+	const entry = manifest.browser;
+	if (typeof entry !== 'string' || !entry) {
+		return undefined;
+	}
+	return stripDotSegments(entry);
+}
+
+/**
+ * 在浏览器（Worker）宿主注册扩展：登记入口点文件地址，其余文件由按需 provider 解析。
+ *
+ * 与 Node 磁盘注册不同：Worker 宿主内无法读宿主文件系统，扩展代码与资源一律经
+ * `extension-file://` 按需 provider 提供（与 VS Code web 宿主同口径）。
+ */
+async function registerWorkerExtension(
+	descriptor: ExtInstalledDescriptor,
+	hostManifest: Record<string, unknown>,
+	deps: ExtHostBootstrapDeps
+): Promise<void> {
+	const { id, version } = descriptor;
 	// info 显式传 `/<version>` 作为扩展位置路径：官方据 authority（扩展 id）+ path 组出
 	// info `extension-file://<id>/<version>/<relative>`，宿主文件系统据此按需解析（见 extHostFileProvider）
 	const api = registerExtension(
@@ -348,7 +518,7 @@ async function registerSingleExtension(
 	// info 句柄归档：注销时按句柄释放，保证「禁用后再启用」「卸载后重装」都能重新登记
 	const fileDisposables: IDisposable[] = [];
 	try {
-		const entry = typeof hostManifest.browser === 'string' ? hostManifest.browser : undefined;
+		const entry = getBrowserEntryPoint(hostManifest);
 		if (entry) {
 			const relative = normalizeExtensionRelativePath(entry);
 			// info 优先用运行时提供的按需读取地址；非浏览器环境回落逻辑 URI
@@ -396,7 +566,8 @@ async function registerDiskExtension(
 	const extension = {
 		manifest,
 		type: ExtensionType.User,
-		isBuiltin: false,
+		// info 内置扩展随应用分发（与 VS Code 的 extensions/ 目录同语义），供 `vscode.Extension.isBuiltin` 判定
+		isBuiltin: descriptor.isBuiltin === true,
 		identifier: { id },
 		location: URI.file(installPath),
 		targetPlatform: TargetPlatform.UNDEFINED,
@@ -404,10 +575,14 @@ async function registerDiskExtension(
 		validations: [],
 		preRelease: false,
 	} as unknown as IExtension;
+	// info 登记安装目录：磁盘扩展的语法 / 主题 / 语言配置资源地址为 file://，官方 provider 未命中时
+	// info 由 extHostFileProvider 按需读取回落（须早于 deltaExtensions：注册即触发语法服务装载定义）
+	registerDiskExtensionDir(id, installPath);
 	await service.deltaExtensions([extension], []);
 	registeredIds.add(id);
 	registeredApis.set(id, {
 		dispose: async () => {
+			forgetDiskExtensionDir(id);
 			await service.deltaExtensions([], [extension]);
 		},
 	});
@@ -531,7 +706,14 @@ export async function bootstrapExtHost(deps: ExtHostBootstrapDeps): Promise<ExtH
 export function resetExtHostStateForTest(): void {
 	initializePromise = null;
 	extensionServicePromise = null;
+	nodeProcessHostOverride = null;
+	desktopKindPickerInstalled = false;
 	registeredIds.clear();
 	registeredApis.clear();
 	registeredFileDisposables.clear();
+}
+
+/** 供测试指定宿主模式（null 恢复按运行时判定；生产不调用） */
+export function setNodeProcessHostForTest(enabled: boolean | null): void {
+	nodeProcessHostOverride = enabled;
 }

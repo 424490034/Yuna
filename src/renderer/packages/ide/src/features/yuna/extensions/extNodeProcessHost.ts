@@ -53,9 +53,44 @@ interface WorkbenchExtensionRegistry {
  * info `_registry` 是官方实现的私有字段（未出现在公开的 IExtensionService 接口上），
  * info 此处显式扩展类型而非使用 any。
  */
+interface WorkbenchRunningLocationTracker {
+  /** info 过滤出运行位置匹配的扩展描述（官方实现，按本宿主运行位置对账） */
+  filterByRunningLocation(
+    extensions: readonly IExtensionDescription[],
+    runningLocation: unknown
+  ): readonly IExtensionDescription[];
+}
+
+/**
+ * info 扩展服务实现上的注册表与运行位置追踪器字段。
+ *
+ * info `_registry` / `_runningLocations` 均为官方实现的私有字段（未出现在公开的 IExtensionService 接口上），
+ * info 此处显式扩展类型而非使用 any。
+ */
 interface ExtensionServiceWithRegistry extends IExtensionService {
   /** info 注册表实例（随注册增量实时更新） */
   _registry?: WorkbenchExtensionRegistry;
+  /** info 运行位置追踪器（宿主类型分派结果的权威持有方） */
+  _runningLocations?: WorkbenchRunningLocationTracker;
+}
+
+/**
+ * info 从注册表全量中挑出「分派给本宿主」的扩展子集。
+ *
+ * info 宿主类型选择器会把 web 类内置扩展（如 tsserver 语言特性）分派给浏览器（Worker）宿主；
+ * info 若 init 数据灌入全量清单，本宿主也会响应它们的激活事件，其浏览器 bundle 在 Node 环境
+ * info 无法运行（tsserver 启动即失败）。故必须按本宿主的运行位置过滤。
+ * info 追踪器不可用时退回全量（保持宿主可用，但会回退到旧行为并告警）。
+ */
+export function filterExtensionsForHost(
+  extensions: readonly IExtensionDescription[],
+  runningLocation: unknown,
+  tracker: WorkbenchRunningLocationTracker | null | undefined
+): readonly IExtensionDescription[] {
+  if (!tracker || typeof tracker.filterByRunningLocation !== 'function') {
+    return extensions;
+  }
+  return tracker.filterByRunningLocation(extensions, runningLocation);
 }
 
 /**
@@ -181,24 +216,19 @@ class NodeProcessExtensionHost {
   }
 
   /**
-   * info 取注册表当前全部扩展的只读快照。
+   * info 取注册表当前全部扩展描述（只读快照）。
    *
    * info 不取宿主数据提供者的初始化数据：它在「非初始启动」分支会等「扩展注册完成」屏障，
    * info 而注册流程又在等宿主启动完成，二者闭环（实测注册表只剩内置扩展且注册锁被长时间持有）。
    * info 注册表读取是同步只读的、不参与该锁，故直接取快照。
    */
-  private async readExtensionsSnapshot(): Promise<ExtensionHostExtensions> {
+  private async readExtensionsSnapshot(): Promise<readonly IExtensionDescription[]> {
     try {
       const service = (await getService(IExtensionService)) as ExtensionServiceWithRegistry;
-      const all = service._registry?.getAllExtensionDescriptions() ?? [];
-      return new ExtensionHostExtensions(
-        0,
-        all,
-        all.map((extension) => extension.identifier)
-      );
+      return service._registry?.getAllExtensionDescriptions() ?? [];
     } catch {
       // info 注册表读取失败不阻断握手：退回空集合，workbench 随后会用 set() 灌入全量清单
-      return new ExtensionHostExtensions(0, [], []);
+      return [];
     }
   }
 
@@ -229,8 +259,27 @@ class NodeProcessExtensionHost {
       getService(IUserDataProfilesService),
       getService(IDefaultLogLevelsService),
     ]);
-    // info 扩展清单：取注册表只读快照（宿主不自行维护注册表）
-    this.extensions = await this.readExtensionsSnapshot();
+    // info 扩展清单：取注册表只读快照，并按本宿主的运行位置过滤——
+    // info 宿主类型选择器分派给其它宿主（如 Worker 宿主的 web 扩展）不得进入本宿主，
+    // info 否则本宿主会抢答其激活事件，浏览器 bundle 在 Node 环境激活即失败（tsserver 启动报错）
+    const allExtensions = await this.readExtensionsSnapshot();
+    let hostExtensions = allExtensions;
+    try {
+      const service = (await getService(IExtensionService)) as ExtensionServiceWithRegistry;
+      hostExtensions = filterExtensionsForHost(
+        allExtensions,
+        this.runningLocation,
+        service._runningLocations ?? null
+      );
+    } catch {
+      // info 过滤失败保持全量（宿主仍可用，行为回退旧口径）
+      hostExtensions = allExtensions;
+    }
+    this.extensions = new ExtensionHostExtensions(
+      0,
+      hostExtensions,
+      hostExtensions.map((extension) => extension.identifier)
+    );
     const workspace = contextService.getWorkspace();
     const nlsBaseUrl = productService.extensionsGallery?.nlsBaseUrl;
     let nlsUrlWithDetails: URI | undefined;

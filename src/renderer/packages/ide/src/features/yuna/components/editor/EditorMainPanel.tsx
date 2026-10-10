@@ -169,7 +169,8 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 						</div>
 					</>
 				) : null}
-				{/* 扩展宿主 workbench 停靠占位：官方状态栏部件固定在编辑器中间列底部（终端面板下方） */}
+				{/* 扩展宿主 workbench 停靠占位：仅作为「编辑器布局已挂载」的开关（display:contents 不占盒子），
+				    官方状态栏部件本体由容器以工作台级底部通栏承载 */}
 				<ExtWorkbenchDock />
 			</div>
 		</main>

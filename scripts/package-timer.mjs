@@ -222,6 +222,14 @@ try {
   // 与 Vite 并行安全：两者输出同目录下的不同文件（Vite 子进程入口已设 emptyOutDir=false）。
   parallelTasks.push({ name: '构建扩展宿主', cmd: 'node scripts/ext-host-node/build.mjs' });
 
+  // 内置扩展（Node 版 typescript-language-features）：随应用分发，提供 TS/JS 语言特性
+  // （tsserver 的补全 / 诊断 / 悬停，以及扩展声明的 typescriptServerPlugins ——
+  // styled-components 的 CSS 属性补全即依赖 @styled/typescript-styled-plugin）。
+  // 同样必须在阶段 1 清理 dist-electron 之后重建，否则生产包缺少它、Node 扩展宿主里
+  // 没有 tslf 可用（表现为 .tsx 内无 TS 补全与 CSS 属性补全）。
+  // 与「构建扩展宿主」并行安全：产物落在 builtin-extensions/ 子目录，与宿主 bundle 路径不重叠。
+  parallelTasks.push({ name: '构建内置扩展(tslf)', cmd: 'node scripts/ext-host-node/build-tslf.mjs' });
+
   // 完整打包模式才需要 OpenClaw、预装技能与 OMP Worker
   if (!isTestMode) {
     const openclawCmd = forceBundle

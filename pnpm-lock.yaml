@@ -85,6 +85,9 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.215
         version: 0.3.215(@anthropic-ai/sdk@0.109.1(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(zod@4.4.3)
+      '@codingame/monaco-vscode-storage-service-override':
+        specifier: 37.3.3
+        version: 37.3.3
       '@deepseek-ai/dsh-compaction-basic':
         specifier: 0.1.2-rc.1
         version: 0.1.2-rc.1(7088644b6f3ca6eb633283bec3db1170)
@@ -492,6 +495,12 @@ importers:
         specifier: 37.3.3
         version: 37.3.3
       '@codingame/monaco-vscode-typescript-basics-default-extension':
+        specifier: 37.3.3
+        version: 37.3.3
+      '@codingame/monaco-vscode-typescript-language-features-default-extension':
+        specifier: 37.3.3
+        version: 37.3.3
+      '@codingame/monaco-vscode-user-data-profile-service-override':
         specifier: 37.3.3
         version: 37.3.3
       '@codingame/monaco-vscode-view-status-bar-service-override':
@@ -2377,6 +2386,9 @@ packages:
   '@codingame/monaco-vscode-quickaccess-service-override@37.3.3':
     resolution: {integrity: sha512-IXBvcCDAa1EQfcUFyPOhbQwEJ9ghuuFhyvJCFyQu6246DYf8DSgja+46RUUTcHssXN786XED3vIh6lATxEt8lA==}
 
+  '@codingame/monaco-vscode-storage-service-override@37.3.3':
+    resolution: {integrity: sha512-n6aCYl8u7UDWEHf7t45vuIG/vC3wuUCq4sJk1fgdFv+KnWk+85brbj19wqrCXWKJyn2j6ANjteqMWJSn1ufA5Q==}
+
   '@codingame/monaco-vscode-textmate-service-override@37.3.3':
     resolution: {integrity: sha512-gkESJ4S2NG0/V03KR80IGo/s3zHpJmvD9k9JO6JCcXnWXdvok7s5nBLhSzWuvz0s+p8yYK4YckGM2+FOf26G7g==}
 
@@ -2388,6 +2400,12 @@ packages:
 
   '@codingame/monaco-vscode-typescript-basics-default-extension@37.3.3':
     resolution: {integrity: sha512-nGBpKJkJYRV+VSfvIP15CaU4n3B8cvVCE4x4JXEALcHzT+RWbDx9xGx6Ugfejiy9+jPhWKdsJiCiDhGB/hX9tA==}
+
+  '@codingame/monaco-vscode-typescript-language-features-default-extension@37.3.3':
+    resolution: {integrity: sha512-Am+fORaiMZ/ggTnR0oJeWnxtYfhPzWCm7sRPDVMmfiBr4Z1qaJFMy2OykVDw68mxrqXjZq7AhLVInQ8z5j/+FQ==}
+
+  '@codingame/monaco-vscode-user-data-profile-service-override@37.3.3':
+    resolution: {integrity: sha512-wvJq7B916jkLE8NS9uM+AidjHfLWR0i36ZmPMH5lj7Vh4jp5Zji76qDe87jib2kY0SzHbfxwCMlnlKrFu+OWGA==}
 
   '@codingame/monaco-vscode-view-status-bar-service-override@37.3.3':
     resolution: {integrity: sha512-S1fOheH3O8bJh5fsJWYxK+oV42ARpu+oUSOjbuLPf7jPEFFicK4WsmHsYVdnAON/h8dO5YL5TBWiGQOgJ6TfGQ==}
@@ -17724,6 +17742,10 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 37.3.3
 
+  '@codingame/monaco-vscode-storage-service-override@37.3.3':
+    dependencies:
+      '@codingame/monaco-vscode-api': 37.3.3
+
   '@codingame/monaco-vscode-textmate-service-override@37.3.3':
     dependencies:
       '@codingame/monaco-vscode-api': 37.3.3
@@ -17739,6 +17761,14 @@ snapshots:
       '@codingame/monaco-vscode-files-service-override': 37.3.3
 
   '@codingame/monaco-vscode-typescript-basics-default-extension@37.3.3':
+    dependencies:
+      '@codingame/monaco-vscode-api': 37.3.3
+
+  '@codingame/monaco-vscode-typescript-language-features-default-extension@37.3.3':
+    dependencies:
+      '@codingame/monaco-vscode-api': 37.3.3
+
+  '@codingame/monaco-vscode-user-data-profile-service-override@37.3.3':
     dependencies:
       '@codingame/monaco-vscode-api': 37.3.3
 

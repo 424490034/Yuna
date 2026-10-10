@@ -16,7 +16,7 @@ import {
 	listRegisteredExtensions,
 	unregisterExtensionFromHost,
 } from './extHostEntry';
-import { toMonacoLanguageId } from './extTextmateRegistry';
+
 import type {
 	ExtHostBootstrapDeps,
 	ExtHostBootstrapResult,
@@ -42,6 +42,8 @@ interface RegistryItem {
 	enabled: boolean;
 	/** 版本目录绝对路径（Node 进程宿主据此以 file:// 加载扩展代码） */
 	installPath?: string;
+	/** 是否为内置扩展（随应用分发、不可卸载） */
+	isBuiltin?: boolean;
 }
 
 /** 调用扩展管理 RPC（统一 POST） */
@@ -87,6 +89,7 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 				version: item.version,
 				enabled: item.enabled,
 				installPath: item.installPath,
+				isBuiltin: item.isBuiltin === true,
 			}));
 		},
 		// info 宿主文件系统按需解析：只在宿主真正读取某文件时才问一次，注册阶段不遍历扩展目录
@@ -291,10 +294,11 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 		if (!languageId) {
 			return;
 		}
-		// info 索引预判：无扩展监听该语言时不发起激活事件（两侧 languageId 口径按 Monaco 归一）
-		const candidates = engine.onLanguage(languageId);
-		if (candidates.length > 0) {
-			activateEvent(`onLanguage:${toMonacoLanguageId(languageId)}`, candidates);
+		// info 索引预判：无扩展监听该语言时不发起激活事件（两侧 languageId 口径按 Monaco 归一）。
+		// info 发射按「扩展声明的原始 languageId」逐组进行：官方 activateByEvent 按事件串原文
+		// info 精确匹配，归一化事件（onLanguage:typescript）触发不了声明 typescriptreact 的扩展
+		for (const group of engine.onLanguageGrouped(languageId)) {
+			activateEvent(group.event, group.ids);
 		}
 	};
 	for (const model of monaco.editor.getModels()) {

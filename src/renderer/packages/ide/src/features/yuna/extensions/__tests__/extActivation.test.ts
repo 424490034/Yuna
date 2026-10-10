@@ -36,6 +36,23 @@ describe('createExtActivationEngine · 语言触发', () => {
 		expect(engine.onLanguage('rust')).toEqual([]);
 	});
 
+	it('onLanguageGrouped 按声明原文分组（react 声明不并入 typescript 组）', () => {
+		const engine = createExtActivationEngine({
+			index: sampleIndex({
+				byLanguage: {
+					typescriptreact: ['demo.tsx-ext'],
+					typescript: ['demo.ts-ext'],
+				},
+			}),
+		});
+		expect(engine.onLanguageGrouped('typescript')).toEqual([
+			{ event: 'onLanguage:typescriptreact', ids: ['demo.tsx-ext'] },
+			{ event: 'onLanguage:typescript', ids: ['demo.ts-ext'] },
+		]);
+		// info 全部触发后再次触发返回空
+		expect(engine.onLanguageGrouped('typescript')).toEqual([]);
+	});
+
 	it('索引为空时任何语言都不触发', () => {
 		const engine = createExtActivationEngine({ index: EMPTY_ACTIVATION_INDEX });
 		expect(engine.onLanguage('python')).toEqual([]);

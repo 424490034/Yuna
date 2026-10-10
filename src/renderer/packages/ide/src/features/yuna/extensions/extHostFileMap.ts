@@ -32,6 +32,20 @@ export function normalizeExtensionRelativePath(relativePath: string): string {
 }
 
 /**
+ * 剥离路径中的 `./` 段（官方 joinPath/URI 语义：`./` 段不改变目标位置）。
+ *
+ * 清单入口点常写作 `./dist/xxx.js`：不剥离会让 `registerFileUrl` 的登记路径带 `./` 前缀，
+ * 与宿主按真实相对路径解析的资源请求（`/dist/xxx.js`）对不上，导致代码/资源读取 404。
+ */
+export function stripDotSegments(pathText: string): string {
+	return pathText
+		.replace(/\\/g, '/')
+		.split('/')
+		.filter((segment) => segment !== '.')
+		.join('/');
+}
+
+/**
  * 构造扩展文件的虚拟 URI。
  *
  * 传入 `version` 时在 id 之后插入版本段：宿主文件系统按 URI 缓存内容，

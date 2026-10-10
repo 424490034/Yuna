@@ -75,6 +75,8 @@ export interface ExtManifest {
 	displayName: string | null;
 	/** 描述（未声明为 null） */
 	description: string | null;
+	/** 扩展 logo 相对路径（未声明或越界为 null；沙箱校验通过） */
+	icon: string | null;
 	/** 入口相对路径（未声明为 null） */
 	main: string | null;
 	/** 激活事件（显式声明 + 各贡献点隐含生成，已去重保序） */
@@ -335,6 +337,9 @@ export function parseExtensionManifest(raw: unknown, extensionDir: string): ExtM
 	if (main && !resolveInRoot(extensionDir, main)) {
 		throw new Error(`扩展入口越界：${main}`);
 	}
+	// info icon 是包内相对路径，供设置面板展示 logo；越界（如 ../）视为未声明，不抛错
+	const rawIcon = readNonEmptyString(raw, 'icon');
+	const icon = rawIcon && resolveInRoot(extensionDir, rawIcon) ? rawIcon : null;
 	const id = `${publisher}.${name}`;
 	const contributes = parseContributes(raw.contributes, extensionDir);
 	return {
@@ -344,6 +349,7 @@ export function parseExtensionManifest(raw: unknown, extensionDir: string): ExtM
 		version,
 		displayName: readNonEmptyString(raw, 'displayName'),
 		description: readNonEmptyString(raw, 'description'),
+		icon,
 		main,
 		activationEvents: parseActivationEvents(raw, id, raw.contributes),
 		contributes,

@@ -8,8 +8,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-/** 扩展来源 */
-export type ExtInstallSource = 'open-vsx' | 'vsix' | 'vscode-sync';
+/** 扩展来源（`builtin` = 随应用分发的内置扩展，见 extBuiltinExtensions） */
+export type ExtInstallSource = 'open-vsx' | 'vsix' | 'vscode-sync' | 'builtin';
 
 /** 扩展状态 */
 export type ExtStatus = 'installed' | 'disabled' | 'crashed';
@@ -30,6 +30,12 @@ export interface ExtRegistryEntry {
 	installPath: string;
 	/** 安装时间戳（毫秒） */
 	installedAt: number;
+	/**
+	 * 是否为内置扩展（随应用分发、不可卸载）。
+	 *
+	 * 派生标记：不落盘，由 `mergeBuiltinEntries` 按来源补出，供面板隐藏卸载入口。
+	 */
+	isBuiltin?: boolean;
 }
 
 /** 注册表文件结构 */
@@ -40,8 +46,8 @@ export interface ExtRegistryFile {
 	extensions: Record<string, ExtRegistryEntry>;
 }
 
-/** 合法来源集合 */
-const SOURCES: readonly ExtInstallSource[] = ['open-vsx', 'vsix', 'vscode-sync'];
+/** 合法来源集合（含 `builtin`：内置扩展的用户覆盖条目也落在注册表内） */
+const SOURCES: readonly ExtInstallSource[] = ['open-vsx', 'vsix', 'vscode-sync', 'builtin'];
 
 /** 合法状态集合 */
 const STATUSES: readonly ExtStatus[] = ['installed', 'disabled', 'crashed'];

@@ -1,19 +1,25 @@
 /**
- * SettingsExtensionConfigurationCard — 已装扩展 `contributes.configuration` 的展示与修改（P6-2）。
+ * SettingsExtensionConfigurationCard — 已装扩展 `contributes.configuration` 的展示与修改（P6-2 重构）。
  *
- * 归口位置：语言服务设置面板（与「扩展」设置区块同页），与 proposal 决策 8 一致。
- * 数据流：主进程汇总各已启用扩展的配置声明与已保存值 → 面板渲染控件 → 修改落盘
- * （`editor.extensions.configuration`）并投影到 vscode 用户配置，扩展侧 `getConfiguration()` 读到新值。
+ * 交互范式与「编码 CLI」一致：已声明配置的扩展以「logo + 展示名 + 可配置项数」列表展示，
+ * 点击行弹出该扩展的配置 Modal（统一保存按钮）；配置值修改落盘 `editor.extensions.configuration`
+ * 并投影到 vscode 用户配置，扩展侧 `getConfiguration()` 读到新值。
+ *
+ * 数据流：主进程汇总各已启用扩展的配置声明（含 displayName/icon/version，%NLS% 已解析）与已保存值
+ * → 列表渲染 → 弹框草稿编辑 → 保存时逐键提交。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Modal } from 'antd';
 import { useI18n } from '../../i18n';
-import * as S from './SettingsLanguageServersPanel.styles';
+import { getServePort } from '../../../../config/setupAxios';
+import * as S from './SettingsExtensionConfigurationCard.styles';
+import { ExtensionConfigObjectEditor } from './ExtensionConfigObjectEditor';
 import {
 	getExtensionConfiguration,
 	listConfigurationContributions,
 	setExtensionConfigurationValue,
 } from '../../extensions/extensionsClient';
-import type { ExtConfigurationContribution, ExtConfigurationValues } from '../../extensions/extensionsClient';
+import type { ExtConfigurationContribution, ExtConfigurationScalar, ExtConfigurationValues } from '../../extensions/extensionsClient';
 import { applyExtensionConfigurationToHost } from '../../extensions/extConfigurationRuntime';
 import {
 	configurationFieldOf,
@@ -27,12 +33,18 @@ function errorTextOf(error: unknown): string {
 	return error instanceof Error && error.message ? error.message : String(error);
 }
 
+/** 构造扩展内文件的 HTTP 地址（logo 等静态资源直接经按需读取端点取字节） */
+function extensionAssetUrl(extensionId: string, relative: string): string {
+	const params = new URLSearchParams({ id: extensionId, path: relative });
+	return `http://localhost:${getServePort()}/api/ide/extensions/file?${params.toString()}`;
+}
+
 /** 单条配置项的当前值（已保存值优先，其次声明默认值，最后按控件种类给空值） */
 function currentValueOf(
-	saved: boolean | string | number | undefined,
+	saved: ExtConfigurationScalar | undefined,
 	field: ExtConfigurationField,
-	fallback: boolean | string | number | undefined
-): boolean | string | number {
+	fallback: ExtConfigurationScalar | undefined
+): ExtConfigurationScalar {
 	if (saved !== undefined) {
 		return saved;
 	}
@@ -54,8 +66,14 @@ export function SettingsExtensionConfigurationCard() {
 	const [contributions, setContributions] = useState<ExtConfigurationContribution[]>([]);
 	const [values, setValues] = useState<ExtConfigurationValues>({});
 	const [loading, setLoading] = useState(true);
-	const [busyKey, setBusyKey] = useState<string | null>(null);
+	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	// info 当前打开弹框的扩展 id（null = 关闭）
+	const [openId, setOpenId] = useState<string | null>(null);
+	// info 弹框内草稿（配置键 → 值；打开时按已保存值+默认值初始化，保存时逐键提交）
+	const [draft, setDraft] = useState<Record<string, ExtConfigurationScalar>>({});
+	// info 弹窗挂载容器（上溯到设置浮层根，避免 transform 祖先裁剪 fixed 弹窗）
+	const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
 
 	/** 拉取配置声明与已保存值（失败保留上次结果并提示） */
 	const refresh = useCallback(async () => {
@@ -79,23 +97,100 @@ export function SettingsExtensionConfigurationCard() {
 		void refresh();
 	}, [refresh]);
 
-	/** 写入单条配置：落盘 → 回读全量 → 投影到宿主用户配置 */
-	const commit = useCallback(
-		async (extensionId: string, key: string, value: boolean | string | number) => {
-			setBusyKey(`${extensionId}:${key}`);
-			setError(null);
-			try {
-				await setExtensionConfigurationValue(extensionId, key, value);
-				const nextValues = await getExtensionConfiguration();
-				setValues(nextValues);
-				await applyExtensionConfigurationToHost(nextValues);
-			} catch (err) {
-				setError(errorTextOf(err));
-			} finally {
-				setBusyKey(null);
+	/** 打开弹框：按该扩展当前值 + 声明默认值初始化草稿 */
+	const openEditor = useCallback(
+		(contribution: ExtConfigurationContribution) => {
+			const next: Record<string, ExtConfigurationScalar> = {};
+			for (const [key, schema] of Object.entries(contribution.properties)) {
+				const field = configurationFieldOf(schema);
+				next[key] = currentValueOf(values[contribution.extensionId]?.[key], field, readConfigurationDefault(schema));
 			}
+			setDraft(next);
+			setOpenId(contribution.extensionId);
 		},
-		[]
+		[values]
+	);
+
+	/** 关闭弹框（清空草稿） */
+	const closeEditor = useCallback(() => {
+		setOpenId(null);
+		setDraft({});
+	}, []);
+
+	/** 保存：逐键提交该扩展草稿 → 回读全量 → 投影到宿主用户配置 */
+	const saveDraft = useCallback(async () => {
+		const extensionId = openId;
+		if (!extensionId) {
+			return;
+		}
+		setSaving(true);
+		setError(null);
+		try {
+			for (const [key, value] of Object.entries(draft)) {
+				await setExtensionConfigurationValue(extensionId, key, value);
+			}
+			const nextValues = await getExtensionConfiguration();
+			setValues(nextValues);
+			await applyExtensionConfigurationToHost(nextValues);
+			closeEditor();
+		} catch (err) {
+			setError(errorTextOf(err));
+		} finally {
+			setSaving(false);
+		}
+	}, [openId, draft, closeEditor]);
+
+	/** 弹框挂载容器回调（state 化确保挂载后回填） */
+	const attachRoot = useCallback((node: HTMLDivElement | null) => {
+		setContainerEl(node?.closest<HTMLElement>('.ref-settings-backdrop') ?? node);
+	}, []);
+
+	/** 当前打开的扩展声明 */
+	const activeContribution = useMemo(
+		() => contributions.find((item) => item.extensionId === openId) ?? null,
+		[contributions, openId]
+	);
+
+	/** 渲染标量控件（boolean/enum/number/string；复杂结构走对象/数组编辑器） */
+	const renderScalarControl = useCallback(
+		(field: ExtConfigurationField, value: ExtConfigurationScalar, onChange: (next: ExtConfigurationScalar) => void) => {
+			if (field.kind === 'boolean') {
+				return (
+					<input
+						type="checkbox"
+						checked={value === true}
+						onChange={(event) => onChange(event.target.checked)}
+						aria-label={t('extensions.configuration.title')}
+					/>
+				);
+			}
+			if (field.kind === 'enum') {
+				return (
+					<S.ConfigSelect value={String(value)} onChange={(event) => onChange(event.target.value)}>
+						{field.options.map((option) => (
+							<option key={option.value} value={option.value}>
+								{option.label}
+							</option>
+						))}
+					</S.ConfigSelect>
+				);
+			}
+			if (field.kind === 'number') {
+				return (
+					<S.ConfigInput
+						type="number"
+						value={String(value)}
+						onChange={(event) => onChange(Number(event.target.value) || 0)}
+					/>
+				);
+			}
+			if (field.kind === 'string') {
+				return <S.ConfigInput type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} />;
+			}
+			// info unsupported 形态由上层直接走对象编辑器回落，不在此渲染
+			return <S.Muted>{t('extensions.configuration.unsupported')}</S.Muted>;
+		},
+		[t]
 	);
 
 	/** 无扩展声明配置时不渲染区块（避免设置页出现空壳卡片） */
@@ -105,7 +200,7 @@ export function SettingsExtensionConfigurationCard() {
 	}
 
 	return (
-		<S.Card data-testid="settings-extension-configuration-card">
+		<S.Card data-testid="settings-extension-configuration-card" ref={attachRoot}>
 			<S.CardHead>
 				<S.Title>{t('extensions.configuration.title')}</S.Title>
 				<S.Muted>{t('extensions.configuration.hint')}</S.Muted>
@@ -114,75 +209,98 @@ export function SettingsExtensionConfigurationCard() {
 			{loading && contributions.length === 0 ? (
 				<S.Muted>{t('extensions.loading')}</S.Muted>
 			) : (
-				contributions.map((contribution) => (
-					<div key={contribution.extensionId} className="ref-extensions-config-group">
-						<S.Meta>{contribution.title}</S.Meta>
-						{Object.entries(contribution.properties).map(([key, schema]) => {
-							const field = configurationFieldOf(schema);
-							const current = currentValueOf(
-								values[contribution.extensionId]?.[key],
-								field,
-								readConfigurationDefault(schema)
-							);
-							const label = readConfigurationTitle(schema, key);
-							const busy = busyKey === `${contribution.extensionId}:${key}`;
-							const disabled = busy || field.kind === 'unsupported';
-							return (
-								<S.SwitchRow key={key} className="ref-extensions-config-row">
-									{field.kind === 'boolean' ? (
-										<input
-											type="checkbox"
-											aria-label={label}
-											checked={current === true}
-											disabled={disabled}
-											onChange={(event) =>
-												void commit(contribution.extensionId, key, event.target.checked)
-											}
-										/>
-									) : field.kind === 'enum' ? (
-										<select
-											aria-label={label}
-											value={String(current)}
-											disabled={disabled}
-											onChange={(event) => void commit(contribution.extensionId, key, event.target.value)}
-										>
-											{field.options.map((option) => (
-												<option key={option.value} value={option.value}>
-													{option.label}
-												</option>
-											))}
-										</select>
-									) : field.kind === 'number' ? (
-										<input
-											type="number"
-											aria-label={label}
-											value={String(current)}
-											disabled={disabled}
-											onChange={(event) =>
-												void commit(contribution.extensionId, key, Number(event.target.value) || 0)
-											}
-										/>
-									) : field.kind === 'string' ? (
-										<input
-											type="text"
-											aria-label={label}
-											value={String(current)}
-											disabled={disabled}
-											onChange={(event) => void commit(contribution.extensionId, key, event.target.value)}
+				<S.ExtList>
+					{contributions.map((contribution) => {
+						/** 展示名：displayName 优先，回落声明标题，再回落扩展 id */
+						const displayName = contribution.displayName ?? contribution.title ?? contribution.extensionId;
+						/** logo 地址（icon 声明存在时经按需端点取字节） */
+						const iconUrl = contribution.icon ? extensionAssetUrl(contribution.extensionId, contribution.icon) : null;
+						/** 配置项数 */
+						const propertyCount = Object.keys(contribution.properties).length;
+						return (
+							<S.ExtRow
+								key={contribution.extensionId}
+								onClick={() => openEditor(contribution)}
+								data-testid={`ext-config-row-${contribution.extensionId}`}
+							>
+								<S.ExtIcon aria-hidden>
+									{iconUrl ? (
+										<S.ExtIconImg
+											src={iconUrl}
+											alt=""
+											onError={(event) => {
+												// info logo 加载失败回落字母头像（清单写错/文件缺失时不留破图）
+												event.currentTarget.style.display = 'none';
+											}}
 										/>
 									) : (
-										<span className="ref-extensions-config-unsupported">
-											{t('extensions.configuration.unsupported')}
-										</span>
+										displayName.charAt(0).toUpperCase()
 									)}
-									<span className="ref-extensions-config-label">{label}</span>
-									<S.SwitchHint>{key}</S.SwitchHint>
-								</S.SwitchRow>
-							);
-						})}
-					</div>
-				))
+								</S.ExtIcon>
+								<S.ExtInfo>
+									<S.ExtName>{displayName}</S.ExtName>
+									<S.ExtMeta>
+										{t('extensions.configuration.itemCount', { count: propertyCount })} · v{contribution.version}
+									</S.ExtMeta>
+								</S.ExtInfo>
+								<S.ExtChevron aria-hidden>›</S.ExtChevron>
+							</S.ExtRow>
+						);
+					})}
+				</S.ExtList>
 			)}
+			{/* info 扩展配置弹框：统一保存按钮；挂载到设置浮层根避免被裁剪 */}
+			<Modal
+				open={openId !== null}
+				title={activeContribution ? (activeContribution.displayName ?? activeContribution.title) : null}
+				onCancel={closeEditor}
+				getContainer={containerEl ?? false}
+				footer={
+					<S.ModalFooter>
+						<S.Muted>{activeContribution?.extensionId}</S.Muted>
+						<S.FooterActions>
+							<S.ActionButton onClick={closeEditor} disabled={saving}>
+								{t('extensions.cancel')}
+							</S.ActionButton>
+							<S.ActionButton $variant="primary" onClick={() => void saveDraft()} disabled={saving}>
+								{saving ? t('extensions.host.saving') : t('extensions.host.save')}
+							</S.ActionButton>
+						</S.FooterActions>
+					</S.ModalFooter>
+				}
+			>
+				<S.ConfigList>
+					{activeContribution
+						? Object.entries(activeContribution.properties).map(([key, schema]) => {
+								const field = configurationFieldOf(schema);
+								const current = draft[key] ?? '';
+								const label = readConfigurationTitle(schema, key);
+								return (
+									<S.ConfigItem key={key}>
+										<S.ConfigLabel>{label}</S.ConfigLabel>
+										{typeof schema === 'object' && schema !== null && 'description' in schema ? (
+											<S.ConfigDesc>{String((schema as Record<string, unknown>).description)}</S.ConfigDesc>
+										) : null}
+										{field.kind === 'unsupported' ? (
+											<ExtensionConfigObjectEditor
+												schema={schema}
+												value={current}
+												onChange={(next) => setDraft((prev) => ({ ...prev, [key]: next }))}
+												readonlyJsonText={JSON.stringify(current, null, 2)}
+												fallbackHint={t('extensions.configuration.fallbackHint')}
+												renderScalarControl={renderScalarControl}
+											/>
+										) : (
+											renderScalarControl(field, current, (next) =>
+												setDraft((prev) => ({ ...prev, [key]: next }))
+											)
+										)}
+									</S.ConfigItem>
+								);
+							})
+						: null}
+				</S.ConfigList>
+			</Modal>
 		</S.Card>
 	);
 }

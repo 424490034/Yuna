@@ -80,6 +80,40 @@ IDE 的扩展宿主运行位置支持搬运到独立 Node 进程；该宿主的�
 
 ---
 
-## 6. 其他开源依赖
+## 6. 内置扩展（typescript-language-features）
+
+IDE 的 TypeScript 语言特性由内置扩展提供（与 VS Code 桌面版同语义：`main` 入口为 Node 版，
+运行于 Node 扩展宿主，tsserver 以 Node 方式加载 TS 插件）。该扩展同样由 VS Code 上游开源源码
+在**构建期**编译产出。
+
+| 项 | 说明 |
+| --- | --- |
+| 来源 | VS Code 上游源码，commit `7debcd0e2acdea1c52de81bf9ee1620444407dda`（版本 1.138.0），扩展目录 `extensions/typescript-language-features/` |
+| 获取方式 | 构建脚本按需从上游源码归档下载（`scripts/ext-host-node/build-tslf.mjs`），源码归档与产物均**不入库** |
+| 构建产物 | `dist-electron/ext-host-node/builtin-extensions/typescript-language-features/`（esbuild 单文件 bundle，构建产物，不入库） |
+| 版权 | Copyright (c) Microsoft Corporation. All rights reserved. |
+| 许可 | MIT License |
+| 修改 | 未修改上游源码；构建期仅做打包（`vscode` 模块保持 external，由扩展宿主注入） |
+
+随该扩展一起在构建期安装到隔离目录 `vendor/ext-host-node/tslf-build/`（该目录不入库）的依赖，
+以及内置扩展目录下并列产出的 tsserver 宿主：
+
+| 包 | 版本 | 许可 |
+| --- | --- | --- |
+| @vscode/extension-telemetry | 0.9.8 | MIT |
+| @vscode/sync-api-client | 0.7.2 | MIT |
+| @vscode/sync-api-common | 0.7.2 | MIT |
+| @vscode/sync-api-service | 0.7.3 | MIT |
+| @vscode/ts-package-manager | 0.0.2 | MIT |
+| @microsoft/applicationinsights-common | 3.x | MIT |
+| jsonc-parser | 3.x | MIT |
+| semver | 7.5.2 | ISC |
+| vscode-tas-client | 0.1.84 | MIT |
+| vscode-uri | 3.x | MIT |
+| typescript | 5.9.3 | Apache-2.0 |
+
+---
+
+## 7. 其他开源依赖
 
 本项目通过 npm/pnpm 引入的所有依赖包的版权与许可信息，以各包自身声明的 LICENSE 为准。

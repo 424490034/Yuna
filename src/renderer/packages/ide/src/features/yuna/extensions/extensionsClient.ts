@@ -45,8 +45,8 @@ export interface ExtRegistryItem {
 	id: string;
 	/** 版本号 */
 	version: string;
-	/** 安装来源 */
-	source: 'open-vsx' | 'vsix' | 'vscode-sync';
+	/** 安装来源（`builtin` = 随应用分发的内置扩展） */
+	source: 'open-vsx' | 'vsix' | 'vscode-sync' | 'builtin';
 	/** 是否启用 */
 	enabled: boolean;
 	/** 状态 */
@@ -55,6 +55,8 @@ export interface ExtRegistryItem {
 	installPath: string;
 	/** 安装时间戳 */
 	installedAt: number;
+	/** 是否为内置扩展（随应用分发、不可卸载；面板据此隐藏卸载入口） */
+	isBuiltin?: boolean;
 }
 
 /** 宿主设置 */
@@ -198,18 +200,27 @@ export async function reportExtensionCrash(id: string): Promise<{ tripped: boole
 	return { tripped: resp.tripped === true };
 }
 
+/** 扩展配置值标量类型（JSON 值：承载 VS Code 复杂配置项的对象/数组/null） */
+export type ExtConfigurationScalar = boolean | string | number | null | ExtConfigurationScalar[] | { [key: string]: ExtConfigurationScalar };
+
 /** 扩展配置声明条目（contributes.configuration） */
 export interface ExtConfigurationContribution {
 	/** 归属扩展 id */
 	extensionId: string;
-	/** 展示名 */
+	/** 展示名（%NLS% 占位符已由主进程解析） */
 	title: string;
-	/** 属性声明（key → JSON Schema 子集） */
+	/** 属性声明（key → JSON Schema 子集，%NLS% 已解析） */
 	properties: Record<string, unknown>;
+	/** 扩展展示名（清单 displayName，未声明为 null） */
+	displayName: string | null;
+	/** 扩展 logo 相对路径（清单 icon，未声明/越界为 null） */
+	icon: string | null;
+	/** 扩展版本号 */
+	version: string;
 }
 
 /** 扩展配置值（extId → 配置键 → 值） */
-export type ExtConfigurationValues = Record<string, Record<string, boolean | string | number>>;
+export type ExtConfigurationValues = Record<string, Record<string, ExtConfigurationScalar>>;
 
 /** 列出已启用扩展的配置声明 */
 export async function listConfigurationContributions(): Promise<ExtConfigurationContribution[]> {
@@ -231,9 +242,9 @@ export async function getExtensionConfiguration(): Promise<ExtConfigurationValue
 export async function setExtensionConfigurationValue(
 	extensionId: string,
 	key: string,
-	value: boolean | string | number
-): Promise<Record<string, boolean | string | number>> {
-	const resp = await callExtensionsRpc<{ ok?: boolean; values?: Record<string, boolean | string | number> }>({
+	value: ExtConfigurationScalar
+): Promise<Record<string, ExtConfigurationScalar>> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; values?: Record<string, ExtConfigurationScalar> }>({
 		action: 'extensions:setConfiguration',
 		payload: { extensionId, key, value },
 	});

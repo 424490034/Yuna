@@ -15,7 +15,14 @@ import { extractZip } from '../lsp/lspArchive';
 import { resolveDownloadUrl } from './extMarketClient';
 import { indexActivationEvents, parseExtensionManifest } from './extManifest';
 import type { ExtActivationIndex, ExtManifest } from './extManifest';
+import { resolveExtensionNlsString, resolveExtensionNlsValue } from './extManifestNls';
 import { extensionDirUnder, extensionVersionDirUnder, extensionsRootUnder, registryFileUnder } from './extInstallPaths';
+import {
+	builtinEntryById,
+	builtinExtensionsRoot,
+	isBuiltinExtensionId,
+	mergeBuiltinEntries,
+} from './extBuiltinExtensions';
 import {
 	listEntries,
 	readRegistry,
@@ -24,7 +31,7 @@ import {
 	upsertEntry,
 	writeRegistry,
 } from './extRegistry';
-import type { ExtInstallSource, ExtRegistryEntry } from './extRegistry';
+import type { ExtInstallSource, ExtRegistryEntry, ExtRegistryFile } from './extRegistry';
 import { resolveInRoot } from '../../../nodeServer/server/ideAsync/workspacePath';
 
 /** 安装依赖集合（便于单测注入替身，避免真实网络） */
@@ -257,9 +264,55 @@ export async function installFromVsix(
 	}
 }
 
-/** 列出已安装扩展（读注册表；注册表缺失或损坏时为空列表） */
+/** 列出已安装扩展（注册表 + 内置扩展；注册表缺失或损坏时仅内置扩展） */
 export async function listInstalledExtensions(options: ExtRegistryOptions): Promise<ExtRegistryEntry[]> {
-	return listEntries(await readRegistry(registryFileUnder(options.userDataDir)));
+	return readAllEntries(options);
+}
+
+/**
+ * 全部扩展条目（已装扩展 + 内置扩展）。
+ *
+ * 内置扩展由应用产物决定（不进注册表，见 extBuiltinExtensions）；注册表中同 id 的条目
+ * 只承载用户覆盖（启用位 / 状态）。读取路径统一走本函数，面板、激活索引、宿主注册因此
+ * 与已装扩展共用同一口径。
+ */
+async function readAllEntries(options: ExtRegistryOptions): Promise<ExtRegistryEntry[]> {
+	const persisted = listEntries(await readRegistry(registryFileUnder(options.userDataDir)));
+	return mergeBuiltinEntries(persisted, builtinExtensionsRoot());
+}
+
+/**
+ * 允许的扩展安装根：userData 托管根 + 应用内置扩展根。
+ *
+ * 内置扩展位于应用产物目录（与 VS Code 的 `extensions/` 同语义），故沙箱须同时认可该根；
+ * 其余路径一律拒绝（禁止越界读取）。
+ */
+function extensionRoots(options: ExtRegistryOptions): string[] {
+	const builtinRoot = builtinExtensionsRoot();
+	return builtinRoot
+		? [extensionsRootUnder(options.userDataDir), builtinRoot]
+		: [extensionsRootUnder(options.userDataDir)];
+}
+
+/** 断言 installPath 落在任一允许根内（越界一律拒绝） */
+function assertWithinExtensionRoots(entry: ExtRegistryEntry, options: ExtRegistryOptions): void {
+	for (const root of extensionRoots(options)) {
+		const rel = path.relative(root, entry.installPath);
+		if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+			return;
+		}
+	}
+	throw new Error(`扩展安装路径越界：${entry.installPath}`);
+}
+
+/**
+ * 取可写的注册表基线条目（已装扩展取持久化条目；内置扩展无条目时按定义合成）。
+ *
+ * 内置扩展的用户覆盖（禁用 / 熔断 / 重启）需要落盘，故写入路径必须先拿到基线；
+ * 未安装且非内置时返回 null，由调用方按「扩展未安装」处理。
+ */
+function mutableEntryBase(state: ExtRegistryFile, id: string): ExtRegistryEntry | null {
+	return registryEntryOf(state, id) ?? builtinEntryById(id, builtinExtensionsRoot());
 }
 
 /** 递归收集目录内所有文件的相对 POSIX 路径（按字典序稳定排序；目录不可读时为空） */
@@ -279,18 +332,12 @@ async function collectFiles(dir: string, prefix = ''): Promise<string[]> {
 
 /** 列出已安装扩展的全部文件（相对版本目录的 POSIX 路径，供渲染层映射为可访问 URL） */
 export async function listExtensionFiles(id: string, options: ExtRegistryOptions): Promise<string[]> {
-	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
-	const entry = registryEntryOf(state, id);
+	const entry = (await readAllEntries(options)).find((item) => item.id === id);
 	if (!entry) {
 		throw new Error(`扩展未安装：${id}`);
 	}
-	const root = extensionsRootUnder(options.userDataDir);
-	// info 防御性兜底：installPath 来自磁盘注册表（可能被外部篡改），必须落在托管根内，禁止越界读取
-	const rel = path.relative(root, entry.installPath);
-	if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-		throw new Error(`扩展安装路径越界：${entry.installPath}`);
-	}
+	// info 防御性兜底：installPath 来自磁盘注册表（可能被外部篡改），必须落在允许根内，禁止越界读取
+	assertWithinExtensionRoots(entry, options);
 	return collectFiles(entry.installPath);
 }
 
@@ -361,17 +408,11 @@ async function resolveExtensionFilePath(
 	relativePath: string,
 	options: ExtRegistryOptions
 ): Promise<string> {
-	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
-	const entry = registryEntryOf(state, id);
+	const entry = (await readAllEntries(options)).find((item) => item.id === id);
 	if (!entry) {
 		throw new Error(`扩展未安装：${id}`);
 	}
-	const root = extensionsRootUnder(options.userDataDir);
-	const rootRel = path.relative(root, entry.installPath);
-	if (!rootRel || rootRel.startsWith('..') || path.isAbsolute(rootRel)) {
-		throw new Error(`扩展安装路径越界：${entry.installPath}`);
-	}
+	assertWithinExtensionRoots(entry, options);
 	const target = resolveInRoot(entry.installPath, relativePath);
 	if (!target) {
 		throw new Error(`扩展文件路径越界：${relativePath}`);
@@ -449,6 +490,10 @@ export async function readExtensionFileRaw(
 
 /** 卸载扩展：沙箱内删除其全部版本目录并移除注册表项（未安装时幂等） */
 export async function uninstallExtension(id: string, options: ExtRegistryOptions): Promise<void> {
+	// info 内置扩展随应用分发（与 VS Code 的 extensions/ 目录同语义）：产物不可删除，卸载一律拒绝
+	if (isBuiltinExtensionId(id)) {
+		throw new Error(`内置扩展不可卸载：${id}`);
+	}
 	const root = extensionsRootUnder(options.userDataDir);
 	// info 防御性兜底：id 来自进程间调用，越界形态（../ 等）直接拒绝，禁止删除托管目录之外的内容
 	const target = resolveInRoot(root, id);
@@ -486,10 +531,16 @@ export interface ExtDeclaredCommand {
 export interface ExtConfigurationContribution {
 	/** 归属扩展 id */
 	extensionId: string;
-	/** 展示名（缺省回落扩展 id） */
+	/** 展示名（缺省回落扩展 id；%NLS% 占位符已解析） */
 	title: string;
-	/** 属性声明原文（key → schema，结构由设置面板按 JSON Schema 子集消费） */
+	/** 属性声明原文（key → schema，结构由设置面板按 JSON Schema 子集消费；%NLS% 已解析） */
 	properties: Record<string, unknown>;
+	/** 扩展展示名（清单 displayName，未声明为 null） */
+	displayName: string | null;
+	/** 扩展 logo 相对路径（清单 icon，未声明/越界为 null；经扩展文件端点取字节） */
+	icon: string | null;
+	/** 扩展版本号 */
+	version: string;
 }
 
 /**
@@ -499,7 +550,7 @@ export interface ExtConfigurationContribution {
  * 不使整份结果失效。命令面板、设置归口等消费方共用本函数，避免各自重复实现容错。
  */
 async function readEnabledManifests(options: ExtRegistryOptions): Promise<ExtManifest[]> {
-	const entries = listEntries(await readRegistry(registryFileUnder(options.userDataDir)));
+	const entries = await readAllEntries(options);
 	const manifests: ExtManifest[] = [];
 	for (const entry of entries) {
 		if (!entry.enabled) {
@@ -537,19 +588,48 @@ export async function listDeclaredCommands(options: ExtRegistryOptions): Promise
 export async function listConfigurationContributions(
 	options: ExtRegistryOptions
 ): Promise<ExtConfigurationContribution[]> {
-	const manifests = await readEnabledManifests(options);
+	const entries = await readAllEntries(options);
 	const result: ExtConfigurationContribution[] = [];
-	for (const manifest of manifests) {
-		const configuration = manifest.contributes.configuration;
-		if (!configuration) {
+	for (const entry of entries) {
+		if (!entry.enabled) {
 			continue;
 		}
-		const properties = configuration.properties;
-		if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
-			continue;
+		try {
+			// info 复用沙箱读取：installPath 来自磁盘注册表，越界形态必须被拦下
+			const file = await readExtensionFile(entry.id, 'package.json', options);
+			const manifest = parseExtensionManifest(JSON.parse(file.content), entry.installPath);
+			const configuration = manifest.contributes.configuration;
+			if (!configuration) {
+				continue;
+			}
+			const properties = configuration.properties;
+			if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+				continue;
+			}
+			// info 标题/属性/展示名里的 %NLS% 占位符按扩展目录 nls 表解析（键缺失保留原占位符）
+			const [title, resolvedProperties, displayName] = await Promise.all([
+				resolveExtensionNlsString(
+					entry.installPath,
+					typeof configuration.title === 'string' && configuration.title ? configuration.title : manifest.id
+				),
+				resolveExtensionNlsValue(entry.installPath, properties),
+				manifest.displayName
+					? resolveExtensionNlsString(entry.installPath, manifest.displayName)
+					: Promise.resolve(null),
+			]);
+			// info icon 必须落在扩展目录内（与 main/语法路径同一沙箱口径），越界视为未声明
+			const icon = manifest.icon;
+			result.push({
+				extensionId: manifest.id,
+				title,
+				properties: resolvedProperties as Record<string, unknown>,
+				displayName,
+				icon,
+				version: manifest.version,
+			});
+		} catch {
+			// info 单扩展清单不可用（损坏/越界/结构非法）时跳过，不影响其余扩展
 		}
-		const title = typeof configuration.title === 'string' && configuration.title ? configuration.title : manifest.id;
-		result.push({ extensionId: manifest.id, title, properties: properties as Record<string, unknown> });
 	}
 	return result;
 }
@@ -562,7 +642,7 @@ export async function setExtensionEnabled(
 ): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
 	const state = await readRegistry(filePath);
-	const current = registryEntryOf(state, id);
+	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
 	}
@@ -580,7 +660,7 @@ export async function setExtensionEnabled(
 export async function markExtensionCrashed(id: string, options: ExtRegistryOptions): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
 	const state = await readRegistry(filePath);
-	const current = registryEntryOf(state, id);
+	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
 	}
@@ -593,7 +673,7 @@ export async function markExtensionCrashed(id: string, options: ExtRegistryOptio
 export async function restartExtension(id: string, options: ExtRegistryOptions): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
 	const state = await readRegistry(filePath);
-	const current = registryEntryOf(state, id);
+	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
 	}

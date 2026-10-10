@@ -3,6 +3,7 @@ import {
 	EXT_FILE_SCHEME,
 	extensionFileUri,
 	normalizeExtensionRelativePath,
+	stripDotSegments,
 } from '../extHostFileMap';
 
 describe('normalizeExtensionRelativePath', () => {
@@ -10,6 +11,22 @@ describe('normalizeExtensionRelativePath', () => {
 		expect(normalizeExtensionRelativePath('out\\extension.js')).toBe('out/extension.js');
 		expect(normalizeExtensionRelativePath('/out/extension.js/')).toBe('out/extension.js');
 		expect(normalizeExtensionRelativePath('package.json')).toBe('package.json');
+	});
+});
+
+describe('stripDotSegments', () => {
+	it('剥离 ./ 段（清单入口点写作 ./dist/xxx.js 的场景）', () => {
+		expect(stripDotSegments('./dist/web/extension.js')).toBe('dist/web/extension.js');
+		expect(stripDotSegments('./out/./extension.js')).toBe('out/extension.js');
+	});
+
+	it('反斜杠统一为 POSIX 分隔符', () => {
+		expect(stripDotSegments('.\\dist\\extension.js')).toBe('dist/extension.js');
+	});
+
+	it('无 ./ 段时仅统一分隔符（首尾斜杠由 normalizeExtensionRelativePath 负责）', () => {
+		expect(stripDotSegments('out/extension.js')).toBe('out/extension.js');
+		expect(stripDotSegments('/out/')).toBe('/out/');
 	});
 });
 

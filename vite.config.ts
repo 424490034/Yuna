@@ -465,6 +465,9 @@ export default defineConfig({
       '@codingame/monaco-vscode-api/vscode/vs/base/common/platform',
       '@codingame/monaco-vscode-api/vscode/vs/base/common/resources',
       '@codingame/monaco-vscode-api/vscode/vs/base/common/uri',
+      // info 扩展图标字体补链：字体注册表须与官方样式表（iconsStyleSheet）同实例，
+      // info 未预打包时深路径会被单独转换出第二份模块副本，注册落空（豆腐块依旧）
+      '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/iconRegistry',
       '@codingame/monaco-vscode-api/vscode/vs/platform/label/common/label.service',
       '@codingame/monaco-vscode-api/vscode/vs/platform/log/common/log.service',
       '@codingame/monaco-vscode-api/vscode/vs/platform/product/common/productService.service',
@@ -481,11 +484,17 @@ export default defineConfig({
       '@codingame/monaco-vscode-textmate-service-override',
       '@codingame/monaco-vscode-layout-service-override',
       '@codingame/monaco-vscode-view-status-bar-service-override',
+      // info 扩展存储与用户配置档案栈：tslf 等扩展激活写 setExtensionState 依赖（缺失即激活中断）
+      '@codingame/monaco-vscode-storage-service-override',
+      '@codingame/monaco-vscode-user-data-profile-service-override',
       '@codingame/monaco-vscode-css-default-extension',
       '@codingame/monaco-vscode-html-default-extension',
       '@codingame/monaco-vscode-javascript-default-extension',
       '@codingame/monaco-vscode-json-default-extension',
       '@codingame/monaco-vscode-typescript-basics-default-extension',
+      // info TS 语言特性（tsserver 客户端）改由内置扩展 vscode.typescript-language-features 在
+      // info Node 扩展宿主运行（见 extBuiltinExtensions / scripts/ext-host-node/build-tslf.mjs）；
+      // info 浏览器版不再装载，故不再需要预打包该包
     ],
     exclude: ['monaco-editor'],
   },
@@ -572,6 +581,11 @@ export default defineConfig({
 
   define: {
     'globalThis.process.type': '"renderer"',
+    // info 渲染层 process 垫片必须补 versions：部分扩展以
+    // info `typeof process === 'object' && process.versions.node` 判定是否 Web 环境，
+    // info 仅垫 type/env 时该表达式会因 versions 为 undefined 抛 TypeError 致扩展激活失败；
+    // info 置空对象使 versions.node 为 undefined，判定结果回到 Web（与真实浏览器语义一致）
+    'globalThis.process.versions': '{}',
     // info 兼容第三方依赖（如 react-draggable）访问 process.env.XXX
     // info 渲染进程下 process.env 应为空对象，避免访问时抛 TypeError
     'process.env': '{}',

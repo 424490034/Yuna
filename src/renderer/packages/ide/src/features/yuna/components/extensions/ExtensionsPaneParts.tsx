@@ -104,16 +104,19 @@ export function InstalledExtensionRow({
 							? t('extensions.disable')
 							: t('extensions.enable')}
 				</button>
-				<button
-					type="button"
-					className="ref-extensions-icon-btn"
-					title={t('extensions.uninstall')}
-					aria-label={t('extensions.uninstall')}
-					disabled={busy}
-					onClick={onRequestRemove}
-				>
-					<IconTrash />
-				</button>
+				{/* info 内置扩展随应用分发、产物不可删除，不提供卸载入口（与 VS Code 一致） */}
+				{item.isBuiltin ? null : (
+					<button
+						type="button"
+						className="ref-extensions-icon-btn"
+						title={t('extensions.uninstall')}
+						aria-label={t('extensions.uninstall')}
+						disabled={busy}
+						onClick={onRequestRemove}
+					>
+						<IconTrash />
+					</button>
+				)}
 			</div>
 			{pendingRemove ? (
 				<div className="ref-extensions-confirm">
