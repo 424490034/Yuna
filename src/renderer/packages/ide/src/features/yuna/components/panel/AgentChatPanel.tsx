@@ -40,7 +40,7 @@ import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
 import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { UserMessageRich } from './UserMessageRich';
-import { TurnTimeline, type TurnTimelineTurn } from './TurnTimeline';
+import { TurnTimeline, TURN_TIMELINE_MIN_TURNS, type TurnTimelineTurn } from './TurnTimeline';
 import {
 	assistantMessageUsesAgentToolProtocol,
 	extractLastTodosFromContent,
@@ -2396,9 +2396,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</div>
 	) : null;
 
-	/** 消息区 + 左侧用户轮次时间轴：agent-center 与 editor-rail 共用同一包裹层 */
+	/** 消息区 + 左侧用户轮次时间轴：agent-center 与 editor-rail 共用同一包裹层（超过门槛轮次才展示） */
 	const messagesWithTimeline =
-		hasConversation && timelineTurns.length > 0 ? (
+		hasConversation && timelineTurns.length > TURN_TIMELINE_MIN_TURNS ? (
 			<div className="ref-chat-timeline-wrap">
 				<TurnTimeline
 					turns={timelineTurns}

@@ -17,6 +17,8 @@ type TurnTimelineProps = {
 
 /** 一屏固定可见的圆点数量，超出时竖条内部滚动 */
 const VISIBLE_DOT_COUNT = 15;
+/** 展示门槛：用户轮次超过该数量才显示时间轴，轮次太少时展示反而破坏视觉 */
+export const TURN_TIMELINE_MIN_TURNS = 5;
 /** 槽位高度下限：仅在竖条极矮（不足 15 槽）时兜底，避免圆点难以点击 */
 const MIN_SLOT_PX = 14;
 /** 气泡顶边距：定位换算时给气泡留出的最小上下边距 */
@@ -119,8 +121,8 @@ function TurnTimelineImpl({ turns, activeIndex, onSelect }: TurnTimelineProps) {
 		};
 	}, [hoveredPosition, turns, slotPx, scrollTopPx, railHeight]);
 
-	// 无用户轮次时不渲染，不占布局空间
-	if (turns.length === 0) {
+	// 轮次未超过门槛（或无轮次）时不渲染，不占布局空间
+	if (turns.length <= TURN_TIMELINE_MIN_TURNS) {
 		return null;
 	}
 
