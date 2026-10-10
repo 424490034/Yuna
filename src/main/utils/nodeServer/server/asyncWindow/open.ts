@@ -78,25 +78,10 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
       // info 启动重放：打开浏览器窗口前应用持久化会话配置（UA/代理/附加头/追踪拦截），
       // info 否则应用重启或窗口重开后配置不生效，直到用户重新保存设置
       try {
-        const [{ default: Store }, { StoreStorageKey }, session] = await Promise.all([
-          import('electron-store'),
-          import('../../../../consts'),
-          import('../asyncBrowser/session'),
-        ]);
-        const store = new Store();
-        // info per-host 配置优先（AI setConfig 按宿主隔离写），legacy 全局 key 兜底
-        const perHostConfig = store.get(
-          `${StoreStorageKey.YunaBrowserConfigStore}:${hostWinId}`,
-        ) as Record<string, unknown> | undefined;
-        const config =
-          perHostConfig ??
-          (store.get(
-            StoreStorageKey.YunaBrowserConfigStore,
-          ) as Record<string, unknown> | undefined);
-        await session.applyBrowserSessionConfig(
-          config ?? {},
-          session.buildBrowserPartition(hostWinId),
+        const { replayPersistedBrowserConfigForHost } = await import(
+          '../../../aiRuntime/ide/browser/browserConfigCore'
         );
+        await replayPersistedBrowserConfigForHost(hostWinId);
       } catch (error) {
         // info 重放失败不阻断窗口打开（无配置/存储异常时使用分区默认行为）
         void error;

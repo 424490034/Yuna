@@ -7,6 +7,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import type { Locator, Page } from "playwright-core";
 import { acquirePageForHost, getPlaywrightStatus } from "./playwrightBridge";
+import { ensureYunaBrowserWindowReady, normalizeBrowserSeedUrl } from "./browserEnsure";
 import {
   humanClick,
   humanHover,
@@ -302,12 +303,42 @@ export async function executePlaywrightTool(
     return jsonResult(call, s);
   }
 
+  // info 自动化能力未启用时先诚实报错，避免无谓地打开浏览器窗口
+  const automation = await getPlaywrightStatus();
+  if (!automation.enabled) {
+    return errorResult(
+      call,
+      "AI 浏览器自动化已被禁用（环境变量 YUNA_AI_BROWSER=0）。请取消该设置后重启。",
+    );
+  }
+
+  // info 按需自启：窗口未开时自动打开并等待渲染层就绪，取代「要求用户先手动开窗」
+  // info 导航动作把目标 URL 作为初始标签页，避免开出来停在空白页导致无法接管
+  const navUrl = action === "navigate" ? readStringArg(call.arguments, "url") : undefined;
+  const ensured = await ensureYunaBrowserWindowReady(ctx.hostKey, { initialUrl: navUrl });
+  if (!ensured.ok) {
+    return errorResult(
+      call,
+      `未能自动打开内置浏览器窗口（${ensured.error ?? "unknown"}）。请稍后重试。`,
+    );
+  }
+  // info 新建窗口且未给导航目标：必然停在空白页，直接给导航指引而非空等页面就绪
+  if (ensured.opened && !navUrl) {
+    return errorResult(
+      call,
+      "内置浏览器窗口已自动打开，但当前仍是空白页。请先执行 navigate 到目标 URL，再执行该动作。",
+    );
+  }
+
   let resolved: Awaited<ReturnType<typeof acquirePageForHost>>;
   try {
-    resolved = await acquirePageForHost({
-      hostKey: ctx.hostKey,
-      tabId: readStringArg(call.arguments, "tab_id", "tabId"),
-    });
+    resolved = await acquirePageForHost(
+      {
+        hostKey: ctx.hostKey,
+        tabId: readStringArg(call.arguments, "tab_id", "tabId"),
+      },
+      { waitForPageMs: 20_000 },
+    );
   } catch (e) {
     return errorResult(call, e instanceof Error ? e.message : String(e));
   }
@@ -327,7 +358,11 @@ export async function executePlaywrightTool(
           ? (waitUntilRaw as "load" | "domcontentloaded" | "networkidle" | "commit")
           : "load";
         const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 30_000;
-        const resp = await page.goto(url, { waitUntil, timeout: timeoutMs });
+        // info 归一为可直接加载的 URL（纯文本/域名退化为搜索或补 https），与内置浏览器地址栏语义一致
+        const resp = await page.goto(normalizeBrowserSeedUrl(url), {
+          waitUntil,
+          timeout: timeoutMs,
+        });
         return jsonResult(call, {
           ok: true,
           url: page.url(),

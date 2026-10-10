@@ -396,6 +396,16 @@ export const resetYunaBrowserConfigForHost = async (
 };
 
 /**
+ * 打开浏览器窗口前重放该宿主已持久化的会话配置到会话分区
+ * （UA/Accept-Language/附加请求头/代理/追踪拦截；窗口重开后配置立即生效）
+ * @param hostKey 宿主窗口 id
+ */
+export const replayPersistedBrowserConfigForHost = async (hostKey: string): Promise<void> => {
+  const config = readYunaBrowserConfigForHost(hostKey);
+  await applyBrowserSessionConfig(config, buildBrowserPartition(hostKey));
+};
+
+/**
  * 读取宿主浏览器配置载荷（get_config 工具返回结构）
  * @returns 分区名 + 归一化配置 + 分区当前生效 UA
  */

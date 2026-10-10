@@ -340,7 +340,13 @@ import {
   detectWindowsPosixShell,
   TailBuffer,
 } from './shellCommandCore';
-import { formatTodoDiff, setTodos } from './todoCore';
+import {
+  appendTodoItems,
+  formatTodoDiff,
+  getTodos,
+  setTodos,
+  setTodosNormalized,
+} from './todoCore';
 import {
   extractSkillAfterTurn,
   listExistingAutoSkillSlugsForWorkspace,
@@ -465,6 +471,8 @@ import {
   readYunaBrowserConfigPayload,
   resetYunaBrowserConfigForHost,
 } from '../../ide/browser/browserConfigCore';
+// info 浏览器窗口按需自启：工具调用前确保独立浏览器窗口已打开（无需用户手动开窗）
+import { ensureYunaBrowserWindowReady } from '../../ide/browser/browserEnsure';
 // info 结构化轮次构建器与历史回放置核
 import {
   buildFailedTurnStructuredContent,
@@ -3492,9 +3500,10 @@ export async function buildIdeToolSet(
             : undefined;
           const paged = paths.slice(offset, end);
           if (paged.length === 0) {
-            return skippedOversized > 0
-              ? `No matches found.${oversizedNote}`
-              : 'No matches found.';
+            // info 空窗语义区分：分页越界给回翻指引；真无命中给放宽指引（K7）
+            return offset > 0
+              ? `No matches found at offset ${offset} (${paths.length} files total). Lower offset to page back.${oversizedNote}`
+              : `No matches found. Check spelling or broaden the pattern / path-glob / type filters.${oversizedNote}`;
           }
           const summary = `Found ${paths.length} file${paths.length > 1 ? 's' : ''}:`;
           const note =
@@ -3511,9 +3520,10 @@ export async function buildIdeToolSet(
             ? countRows.slice(offset, offset + Number(limit))
             : countRows.slice(offset);
           if (paged.length === 0) {
-            return skippedOversized > 0
-              ? `No matches found.${oversizedNote}`
-              : 'No matches found.';
+            // info 空窗语义区分（K7）：分页越界给回翻指引；真无命中给放宽指引
+            return offset > 0
+              ? `No matches found at offset ${offset} (${countRows.length} files total). Lower offset to page back.${oversizedNote}`
+              : `No matches found. Check spelling or broaden the pattern / path-glob / type filters.${oversizedNote}`;
           }
           const totalOccurrences = countRows.reduce(
             (sum, r) => sum + r.count,
@@ -4591,7 +4601,7 @@ export async function buildIdeToolSet(
       },
     });
     // info 浏览器控制工具：驱动内置独立浏览器（导航/读页/截图/点击/填表/配置/状态/窗口管理）
-    // info 命令型 action 经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时诚实报错）；
+    // info 命令型 action 经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时先自动打开）；
     // info 配置型 action（getConfig/setConfig/resetConfig）在主进程侧持久化并应用会话分区
     set['browser_control'] = aiTool({
       description:
@@ -4599,7 +4609,7 @@ export async function buildIdeToolSet(
         'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
         'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
         'read the active tab state, or close the active tab / the browser window. ' +
-        'Fails honestly when the browser window is not open (open it from the IDE shell first).',
+        'The built-in browser window is opened automatically when it is not open; no manual step is required.',
       inputSchema: z.object({
         action: z
           .enum([
@@ -4760,6 +4770,29 @@ export async function buildIdeToolSet(
           resolveYunaWindowHostId(interaction.yunaWinId) ??
           interaction.yunaWinId;
         try {
+          // info 需窗口的命令型 action：未开时自动打开（导航类以目标作为初始标签页），
+          // info 取代此前「报错要求用户手动开窗」的语义；配置类与关闭类不触发开窗
+          const windowActions = [
+            'getState',
+            'navigate',
+            'reload',
+            'stop',
+            'goBack',
+            'goForward',
+            'readPage',
+            'screenshotPage',
+            'clickElement',
+            'inputText',
+            'waitForSelector',
+          ];
+          const windowReady = windowActions.includes(input.action)
+            ? await ensureYunaBrowserWindowReady(hostKey, {
+                initialUrl: input.action === 'navigate' ? input.url ?? '' : undefined,
+              })
+            : null;
+          if (windowReady && !windowReady.ok) {
+            return `error: ${windowReady.error ?? 'browser-window-not-ready'}. Tried to open the built-in browser window automatically; please retry shortly.`;
+          }
           switch (input.action) {
             // info 读取当前浏览器配置（分区/UA/代理/指纹等全量视图）
             case 'getConfig': {
@@ -4776,7 +4809,7 @@ export async function buildIdeToolSet(
               if (!state.ok) {
                 const errText = state.error ?? 'browser state unavailable';
                 return errText === 'browser-window-not-open'
-                  ? 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.'
+                  ? 'error: browser-window-not-open. The built-in browser window could not be prepared automatically; please retry shortly.'
                   : `error: ${errText}`;
               }
               // info 渲染层回执已含 {activeTab, tabs} 形状；缺失时兼容裸标签页对象
@@ -4862,6 +4895,10 @@ export async function buildIdeToolSet(
             default: {
               // info 命令型 action：按 toolExecutor 语义逐 action 派发对应字段并等待回执
               if (input.action === 'navigate') {
+                // info 新建窗口时目标已作为初始标签页加载，无需重复派发（避免二次加载）
+                if (windowReady?.opened) {
+                  return 'Navigation dispatched. The built-in browser window was opened automatically.';
+                }
                 // info navigate ：target 字段（纯文本由渲染层归一为 Bing 搜索）+ newTab；
                 // info 渲染层导航无回执语义，按 fire-and-forget 派发（避免假超时）
                 const sent = dispatchBrowserControl(hostKey, {
@@ -4871,7 +4908,7 @@ export async function buildIdeToolSet(
                 });
                 return sent
                   ? 'Navigation dispatched.'
-                  : 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.';
+                  : 'error: browser-window-not-open. The built-in browser window could not be prepared automatically; please retry shortly.';
               }
               // info 其余命令按 action 组装对应字段（采用渲染层 BrowserControlPayload 契约）
               const command: Record<string, unknown> = { type: input.action };
@@ -4920,7 +4957,7 @@ export async function buildIdeToolSet(
               if (!result.ok) {
                 const errText = result.error ?? 'browser command failed';
                 return errText === 'browser-window-not-open'
-                  ? 'error: browser-window-not-open. Ask the user to open the built-in browser window first, then retry.'
+                  ? 'error: browser-window-not-open. The built-in browser window could not be prepared automatically; please retry shortly.'
                   : `error: ${errText}`;
               }
               const payload = result.result;
@@ -5165,6 +5202,7 @@ export async function buildIdeToolSet(
     set['playwright'] = aiTool({
       description:
         'AI-driven browser automation against the built-in browser window via Playwright over CDP. ' +
+        'The built-in browser window is opened automatically when it is not open; no manual step is required. ' +
         'Use this for **frontend automation testing**: navigating, interacting with elements, asserting outcomes, and capturing evidence. ' +
         'Each interaction is animated with a humanized cursor overlay (eased motion, hover delays, click ripples) so the user can see what the AI is doing. ' +
         '**When to use:** the user explicitly asks to test/verify a frontend feature in the browser, validate a UI flow, or reproduce a bug visually. ' +
@@ -5306,6 +5344,22 @@ export async function buildIdeToolSet(
           const previousContent = previousBuffer
             ? decodeTextBuffer(previousBuffer).text
             : '';
+          // info 截断投影守卫（K1）：截断读回显当全文回写 → 拒绝并指引重取（防静默丢数据）
+          const projectionGuard = guardWriteProjection(
+            input.content,
+            previousContent.length,
+          );
+          if (projectionGuard.blocked) {
+            return projectionGuard.reason;
+          }
+          // info read-selector 误派发守卫（K8a）：目标形如 a.ts:1-2 且文件不存在 → 拒绝并指引
+          const selectorGuard = guardReadSelectorWrite(
+            normalized,
+            previousBuffer !== null,
+          );
+          if (selectorGuard.blocked) {
+            return selectorGuard.reason;
+          }
           // info 编码保留：按既有文件编码写回（新文件 utf8；GBK/UTF-16 等不再写坏编码）
           let writeEncoding: TextEncoding = 'utf8';
           if (previousBuffer) {
@@ -5567,7 +5621,10 @@ export async function buildIdeToolSet(
           // info 线程文件触碰登记（侧栏文件数徽标数据源）
           onFileTouch?.(normalized);
           const editNotices = [editGuardNotice, editLspNotice].filter(Boolean).join('\n');
-          return `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}${editNotices ? `\n${editNotices}` : ''}`;
+          // info 结果预算钳制（K8b）：notices 膨胀时截断附标注，防单条工具结果撑爆上下文
+          return clampEditResultText(
+            `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}${editNotices ? `\n${editNotices}` : ''}`,
+          );
         },
       });
     }
@@ -5812,6 +5869,13 @@ export async function buildIdeToolSet(
           'mark exactly one step in_progress while working, and set completed immediately after finishing. ' +
           'Write the full list every time (it replaces the previous list).',
         inputSchema: z.object({
+          // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
+          op: z
+            .enum(['replace', 'append'])
+            .optional()
+            .describe(
+              'Write mode: replace (default, full list replaces previous) or append (add new items to the end without resending the whole list)',
+            ),
           todos: z
             .array(
               z.object({
@@ -5828,19 +5892,34 @@ export async function buildIdeToolSet(
                   .describe('Present continuous form shown while in progress'),
               }),
             )
-            .describe('Full todo list (replaces the previous list)'),
+            .describe(
+              'Todo items (replace mode: full list; append mode: only new items to add)',
+            ),
         }),
         execute: async (input: {
+          op?: 'replace' | 'append';
           todos: Array<{
             content: string;
             status: string;
             activeForm?: string;
           }>;
         }): Promise<string> => {
-          const { oldTodos, newTodos, truncated } = setTodos(
-            interaction.threadId,
-            input.todos,
-          );
+          // info append 模式：增量条目合并入既有列表（同内容项不重复），replace 走原全量路径
+          const { oldTodos, newTodos, truncated } =
+            input.op === 'append'
+              ? (() => {
+                  const existing = getTodos(interaction.threadId);
+                  const merged = appendTodoItems(existing, input.todos);
+                  if (merged.length > 0) {
+                    setTodosNormalized(interaction.threadId, merged);
+                  }
+                  return {
+                    oldTodos: existing,
+                    newTodos: merged,
+                    truncated: 0,
+                  };
+                })()
+              : setTodos(interaction.threadId, input.todos);
           if (newTodos.length === 0) {
             return 'ok: todo list cleared';
           }

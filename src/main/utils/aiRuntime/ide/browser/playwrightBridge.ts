@@ -227,11 +227,37 @@ export function resolveTargetWebContents(ref: BrowserTabRef): WebContents | null
   return focused ?? candidates[0] ?? null;
 }
 
+/** 页面就绪轮询间隔（毫秒） */
+const PAGE_POLL_INTERVAL_MS = 150;
+
+/**
+ * 在限定时间内反复按 URL 匹配 webContents 对应的 Playwright Page
+ * 用于页面仍在加载、或刚由空白标签页导航离开的场景
+ * @param timeoutMs 等待上限；0 表示只判定一次
+ */
+async function waitForPageForWebContents(
+  state: BridgeState,
+  contents: WebContents,
+  timeoutMs: number,
+): Promise<PwPage | null> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let page = await findPageForWebContents(state, contents);
+  while (!page && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, PAGE_POLL_INTERVAL_MS));
+    page = await findPageForWebContents(state, contents);
+  }
+  return page;
+}
+
 /**
  * 获取宿主浏览器内目标页面的 Playwright Page（含人形光标注入）
+ * @param opts.waitForPageMs 页面未就绪时的等待上限（毫秒，缺省只判定一次）
  * @throws 浏览器窗口未开 / CDP 未定位到 Page 时抛错
  */
-export async function acquirePageForHost(ref: BrowserTabRef): Promise<{
+export async function acquirePageForHost(
+  ref: BrowserTabRef,
+  opts?: { waitForPageMs?: number },
+): Promise<{
   page: PwPage;
   context: PwContext;
   webContentsId: number;
@@ -240,7 +266,7 @@ export async function acquirePageForHost(ref: BrowserTabRef): Promise<{
   const target = resolveTargetWebContents(ref);
   if (!target) {
     throw new Error(
-      `未在宿主 ${ref.hostKey} 中找到独立浏览器的 webview。请先打开 Browser 窗口并访问任意页面。`,
+      `未在宿主 ${ref.hostKey} 中找到独立浏览器的 webview。浏览器窗口可能仍在初始化，请稍后重试。`,
     );
   }
   const cached = state.pageByWebContentsId.get(target.id);
@@ -248,10 +274,10 @@ export async function acquirePageForHost(ref: BrowserTabRef): Promise<{
     await ensurePageInstrumentation(state, cached);
     return { page: cached, context: cached.context(), webContentsId: target.id };
   }
-  const page = await findPageForWebContents(state, target);
+  const page = await waitForPageForWebContents(state, target, opts?.waitForPageMs ?? 0);
   if (!page) {
     throw new Error(
-      "通过 CDP 未能定位到对应的 Playwright Page。可能页面正在加载或处于 about:blank。请等待页面加载后重试。",
+      "通过 CDP 未能定位到对应的 Playwright Page。可能页面正在加载或处于 about:blank。请先导航到目标 URL 后重试。",
     );
   }
   state.pageByWebContentsId.set(target.id, page);
