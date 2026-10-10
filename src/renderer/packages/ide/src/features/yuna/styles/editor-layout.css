@@ -2989,26 +2989,76 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 
 /* ---- 扩展宿主 workbench 容器（官方工作台部件如状态栏的挂载点） ---- */
 
-/* 默认隐藏：容器由入口引导创建，只有被 ExtWorkbenchDock 停靠进编辑器中间列才可见，
+/* 停靠占位：不占盒子（容器为 document.body 直接子元素、以 fixed 定位承载状态栏） */
+#yuna-ext-workbench-dock {
+	display: contents;
+}
+
+/* 默认隐藏：容器由入口引导创建，只有编辑器主面板挂载停靠占位并调用 dockExtWorkbench 才可见，
    agent 布局与无扩展场景零占用（官方状态栏部件自带 22px 高度与主题样式） */
 #yuna-ext-workbench.yuna-ext-workbench,
 #yuna-ext-workbench.monaco-workbench {
 	display: none;
 }
 
-/* 已停靠：参与编辑器中间列 flex 布局，固定在编辑器区（终端面板）下方，不再通栏 fixed */
+/* 已停靠：贴窗口底、层级高于各面板（容器是 document.body 直接子元素，故位于根层叠上下文——
+   不会被编辑器面板/左栏覆盖，也不受面板窄宽度挤压：官方 .right-items 空间不足会 wrap 换行
+   并被 22px 高度裁掉）。
+   层级取 60：高于面板级 z-index（最高 50），低于浮层/弹窗（9000+） */
 #yuna-ext-workbench.yuna-ext-workbench.is-docked,
 #yuna-ext-workbench.monaco-workbench.is-docked {
 	display: flex;
-	position: relative;
-	top: auto;
-	left: auto;
-	right: auto;
-	bottom: auto;
-	width: 100%;
+	position: fixed;
+	left: 0;
+	/* info 只覆盖左侧栏与中间编辑区：右侧对话栏及其分隔条的宽度由 ShellWorkspaceGrid 写入
+	   :root 的 --ref-statusbar-inset-right 让出（编辑器布局下 = 右栏宽 + 手柄宽）；
+	   过渡曲线与 .ref-body 的 grid-template-columns 一致，拖拽分隔条时两者同步跟随 */
+	right: var(--ref-statusbar-inset-right, 0px);
+	bottom: 0;
+	/* info 官方 .monaco-workbench 基础规则带 width: 100%，与 left/right 同时存在时宽度会覆盖让位，
+	   info 故显式 width: auto 交由 left + right 决定宽度 */
+	width: auto;
 	height: 22px;
-	flex-shrink: 0;
-	z-index: 5;
+	z-index: 60;
+	transition: right 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* info 官方状态栏部件（.part.statusbar）自带的 `width: 100%` 规则作用域是 `.monaco-workbench`，
+   本容器不在该作用域内——实测部件退化为按内容宽度收缩（实测 778px，远小于窗口宽度），
+   官方 .right-items 空间不足即 wrap 换行到 22px 容器之外被裁掉：右侧条目既不可见也点不到
+   （左侧条目可点、右侧「点击无反应」即此因）。此处补足宽度，使状态栏通栏并保证条目单行可见 */
+#yuna-ext-workbench.yuna-ext-workbench.is-docked > .part.statusbar,
+#yuna-ext-workbench.monaco-workbench.is-docked > .part.statusbar {
+	width: 100%;
+	min-width: 0;
+	/* info 配色改用本产品主题变量：官方把底色/前景写成了元素内联样式（实测
+	   `style="background-color: rgb(16,22,27); color: rgb(143,163,176)"`），而内联样式优先级高于
+	   任何作者样式表的普通声明，故此处必须 !important 才能覆盖；改用 --void-* 后随亮/暗主题自动切换。
+	   官方另有 `transition: background-color 0.15s`，主题切换时状态栏会平滑变色。
+	   顶边线用 inset 阴影而非 border：全局 box-sizing 为 border-box，边框会挤占 22px 内容高 */
+	background: var(--void-bg-1) !important;
+	color: var(--void-fg-2) !important;
+	box-shadow: inset 0 1px 0 var(--void-border-soft);
+	font-family: var(--void-ui-font-family);
+	font-size: var(--void-ui-font-size-px);
+}
+
+/* info 条目悬停反馈改用主题强调色（官方为 --vscode-statusBarItem-hoverBackground，不随本产品主题走）。
+   官方该规则自带 !important，故此处同样需要 !important 才能覆盖；:not(.disabled) 与官方语义一致
+   （不可点击条目不给悬停反馈） */
+#yuna-ext-workbench.yuna-ext-workbench.is-docked > .part.statusbar .statusbar-item > a:hover:not(.disabled),
+#yuna-ext-workbench.monaco-workbench.is-docked > .part.statusbar .statusbar-item > a:hover:not(.disabled) {
+	background: color-mix(in srgb, var(--void-accent-cool, var(--void-ring)) 14%, transparent) !important;
+	color: var(--void-fg-1) !important;
+}
+
+/* info 状态栏条目自左向右连成一排：官方 .left-items 以 flex-grow: 1 占满余量，把 .right-items
+   顶到通栏最右端，形成左、右两簇（实测左簇 0~622px、右簇 1444~1600px，中间大段留空）；
+   本产品要求条目从左侧依次排开，故取消左组的伸展，右组紧随其后
+   （实测条目连续分布于 0~778px，单行、无裁切，点击命中不受影响） */
+#yuna-ext-workbench.yuna-ext-workbench.is-docked > .part.statusbar > .left-items,
+#yuna-ext-workbench.monaco-workbench.is-docked > .part.statusbar > .left-items {
+	flex-grow: 0;
 }
 
 /* info 空状态栏隐藏：无任何条目时不渲染 22px 空色条（当前装态零条目，空色条视觉突兀）；

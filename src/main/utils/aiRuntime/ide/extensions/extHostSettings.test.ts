@@ -121,15 +121,33 @@ describe('宿主设置聚合', () => {
 		expect(EXTENSION_CONFIGURATION_SETTING_PATH).toEqual(['editor', 'extensions', 'configuration']);
 	});
 
-	it('扩展配置非标量值与结构异常一律被拒/回落（不污染设置快照）', () => {
-		expect(() => setExtensionConfigurationValue('demo.demo-ext', 'demo.list', [1])).toThrow(/布尔/);
+	it('扩展配置非 JSON 值（函数等）与结构异常一律被拒/回落（不污染设置快照）', () => {
+		expect(() => setExtensionConfigurationValue('demo.demo-ext', 'demo.fn', () => 1)).toThrow(/JSON/);
 		expect(() => setExtensionConfigurationValue('', 'demo.enabled', true)).toThrow(/缺少扩展 id/);
-
-		writeSnapshot({ editor: { extensions: { configuration: { 'demo.demo-ext': { ok: 1, bad: { a: 1 } } } } } });
-		expect(getExtensionConfiguration()).toEqual({ 'demo.demo-ext': { ok: 1 } });
 
 		writeSnapshot({ editor: { extensions: { configuration: 'nope' } } });
 		expect(getExtensionConfiguration()).toEqual({});
+	});
+
+	it('扩展配置支持对象/数组/null 等 JSON 值（承载 VS Code 复杂配置项）', () => {
+		expect(
+			setExtensionConfigurationValue('demo.demo-ext', 'demo.list', ['typescript', 'python'])
+		).toEqual({ 'demo.list': ['typescript', 'python'] });
+		expect(
+			setExtensionConfigurationValue('demo.demo-ext', 'demo.nested', { enabled: true, level: 2 })
+		).toEqual({ 'demo.list': ['typescript', 'python'], 'demo.nested': { enabled: true, level: 2 } });
+		expect(setExtensionConfigurationValue('demo.demo-ext', 'demo.nullable', null)).toEqual({
+			'demo.list': ['typescript', 'python'],
+			'demo.nested': { enabled: true, level: 2 },
+			'demo.nullable': null,
+		});
+		expect(getExtensionConfiguration()).toEqual({
+			'demo.demo-ext': {
+				'demo.list': ['typescript', 'python'],
+				'demo.nested': { enabled: true, level: 2 },
+				'demo.nullable': null,
+			},
+		});
 	});
 
 	it('扩展配置写入不破坏同级设置与其它扩展配置', () => {

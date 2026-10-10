@@ -46,6 +46,14 @@ export interface ExtActivationEngineOptions {
 export interface ExtActivationEngine {
 	/** 打开某语言的文件：返回本次新触发激活的扩展 id（保持声明顺序） */
 	onLanguage(languageId: string): string[];
+	/**
+	 * 打开某语言的文件：按「扩展声明的原始 languageId」分组返回待激活项。
+	 *
+	 * 官方 `activateByEvent` 按事件串原文精确匹配：声明 `onLanguage:typescriptreact` 的扩展
+	 * 只能由原文事件触发，归一化事件（onLanguage:typescript）永远命中不了。故触发侧需要
+	 * 原始事件名（event 字段为 `onLanguage:<声明原文>`）。
+	 */
+	onLanguageGrouped(languageId: string): Array<{ event: string; ids: string[] }>;
 	/** 执行某命令：返回本次新触发激活的扩展 id */
 	onCommand(commandId: string): string[];
 	/** 启动激活：仅在总开关开启时返回声明 `*` 的扩展 id */
@@ -88,6 +96,21 @@ export function createExtActivationEngine(options: ExtActivationEngineOptions): 
 				}
 			}
 			return takePending(candidates);
+		},
+		onLanguageGrouped(languageId: string): Array<{ event: string; ids: string[] }> {
+			// info 按声明原文分组并逐组去重：同组候选全部未激活才发射该事件（部分已激活会漏掉同组其余扩展）
+			const target = toMonacoLanguageId(languageId);
+			const groups: Array<{ event: string; ids: string[] }> = [];
+			for (const [key, ids] of Object.entries(index.byLanguage)) {
+				if (toMonacoLanguageId(key) !== target) {
+					continue;
+				}
+				const pending = takePending(ids);
+				if (pending.length > 0) {
+					groups.push({ event: `onLanguage:${key}`, ids: pending });
+				}
+			}
+			return groups;
 		},
 		onCommand(commandId: string): string[] {
 			return takePending(index.byCommand[commandId] ?? []);

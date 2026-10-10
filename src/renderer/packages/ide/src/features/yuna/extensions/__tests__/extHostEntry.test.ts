@@ -7,6 +7,7 @@ import {
 	ensureExtHostInitialized,
 	listRegisteredExtensions,
 	resetExtHostStateForTest,
+	setNodeProcessHostForTest,
 	unregisterExtensionFromHost,
 	withBrowserEntryPoint,
 } from '../extHostEntry';
@@ -22,6 +23,8 @@ const registerFileUrlCalls: Array<{ inner: string; url: string }> = [];
 const fileDisposeCalls: string[] = [];
 /** 扩展文件地址构造调用记录（断言懒加载：注册阶段只造地址、不读内容） */
 const createFileUrlCalls: Array<{ id: string; relative: string }> = [];
+/** 官方扩展服务增量登记调用记录（Node 进程宿主路径） */
+const deltaExtensionCalls: Array<{ added: unknown[]; removed: unknown[] }> = [];
 /** 路径信息查询调用记录（断言注册阶段不触碰文件系统：注册成本与扩展体积无关） */
 const statPathCalls: Array<{ id: string; relative: string }> = [];
 /**
@@ -39,9 +42,39 @@ jest.mock('@codingame/monaco-vscode-api', () => ({
 	initialize: async (options: unknown) => {
 		initializeCalls.push(options);
 	},
-	// info 激活改走官方扩展服务的「激活事件」通道（Worker 宿主无按 id 取 API 的能力）
-	getService: async () => ({ activateByEvent: async () => undefined }),
+	// info 激活改走官方扩展服务的「激活事件」通道（Worker 宿主无按 id 取 API 的能力）；
+	// info Node 进程宿主另经 deltaExtensions 增量登记扩展，此处一并记录以断言该路径
+	getService: async () => ({
+		activateByEvent: async () => undefined,
+		deltaExtensions: async (added: unknown[], removed: unknown[]) => {
+			deltaExtensionCalls.push({ added, removed });
+		},
+	}),
 	IExtensionService: { toString: () => 'IExtensionService' },
+	// info 诊断桥装配面（与 extDiagnosticsBridge 生产链路同源）：按「官方面缺失」口径打桩，
+	// info 引导流程的桥装配走降级分支，不影响引导编排本身的断言
+	registerSingleton: undefined,
+	InstantiationType: undefined,
+	IUriIdentityService: undefined,
+	UriIdentityService: undefined,
+}));
+
+// info Node 进程宿主经真实磁盘路径登记扩展，依赖官方 URI 与扩展类型枚举（ESM），此处按最小形态 mock
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/base/common/uri', () => ({
+	URI: {
+		file: (fsPath: string) => ({ scheme: 'file', fsPath, toString: () => `file://${fsPath}` }),
+		parse: (v: string) => ({ scheme: v.split(':')[0], toString: () => v }),
+	},
+}));
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions', () => ({
+	ExtensionType: { User: 1 },
+	TargetPlatform: { UNDEFINED: 0 },
+}));
+// info 图标字体补链依赖官方图标注册表（ESM 原文 jest 解析不了），按契约打桩记录注册动作
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/iconRegistry', () => ({
+	getIconRegistry: () => ({
+		registerIconFont: (id: string, definition: unknown) => definition,
+	}),
 }));
 
 jest.mock('@codingame/monaco-vscode-api/extensions', () => ({
@@ -86,6 +119,9 @@ jest.mock('@codingame/monaco-vscode-editor-service-override', () => () => ({ edi
 jest.mock('@codingame/monaco-vscode-textmate-service-override', () => () => ({ textmate: 1 }));
 jest.mock('@codingame/monaco-vscode-layout-service-override', () => () => ({ layout: 1 }));
 jest.mock('@codingame/monaco-vscode-view-status-bar-service-override', () => () => ({ statusbar: 1 }));
+// info 扩展存储与用户配置档案栈：与生产接线同口径打桩，断言引导编排本身
+jest.mock('@codingame/monaco-vscode-storage-service-override', () => () => ({ storage: 1 }));
+jest.mock('@codingame/monaco-vscode-user-data-profile-service-override', () => () => ({ profile: 1 }));
 // info 状态栏部件挂载依赖官方工作台服务，此处只断言引导编排本身
 jest.mock('../extStatusBarRuntime', () => ({ mountExtensionStatusBar: async () => true }));
 // info 主题服务适配层直接引用官方 standalone 主题服务（ESM），此处 mock 掉以断言引导编排本身
@@ -96,8 +132,17 @@ jest.mock('@codingame/monaco-vscode-css-default-extension', () => ({ whenReady: 
 jest.mock('@codingame/monaco-vscode-html-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-javascript-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-typescript-basics-default-extension', () => ({ whenReady: async () => undefined }));
-// info 扩展文件按需 provider 依赖官方文件服务（ESM 无法在 jest 加载），此处 mock 掉以断言引导编排本身
-jest.mock('../extHostFileProvider', () => ({ registerExtFileProvider: () => undefined }));
+// info 扩展文件按需 provider 依赖官方文件服务（ESM 无法在 jest 加载），此处 mock 掉以断言引导编排本身；
+// info 磁盘注册扩展的安装目录登记与 file 方案回落能力同源，一并打桩
+jest.mock('../extHostFileProvider', () => ({
+	registerExtFileProvider: () => undefined,
+	registerExtDiskFileProvider: () => undefined,
+	registerDiskExtensionDir: () => undefined,
+	forgetDiskExtensionDir: () => undefined,
+}));
+// info Node 进程宿主为默认宿主，其注入依赖 preload 通道（jest 环境不存在）；此处 mock 掉，
+// info 使「引导编排」的断言不受宿主注入方式影响（宿主自身的协议与握手由 CDP 实跑覆盖）
+jest.mock('../extNodeProcessHost', () => ({ installNodeProcessExtHost: () => undefined }));
 // info 主题重放经 monacoSetup 的重放函数（其内部依赖 monaco 包，jest 无法解析 monaco-editor 故在边界 mock）：
 // info 记录调用次数——重放编排归属引导流程，主题注册与切换本身由 monacoSetup 的出厂语义保证
 const replayEditorThemeCalls: number[] = [];
@@ -106,6 +151,9 @@ jest.mock('../../utils/monacoSetup', () => ({
 		replayEditorThemeCalls.push(1);
 	},
 }));
+// info extHostEntry 顶层副作用导入 worker 环境（生产供 Worker 宿主启动时分发脚本）；
+// info 其内部含 ?worker 构造导入，jest 无法解析，此处 mock 为空模块（worker 分发由运行态 CDP 覆盖）
+jest.mock('../../utils/monacoEnvironment', () => ({}));
 
 /** 构造可控依赖 */
 function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtHostBootstrapDeps } {
@@ -133,11 +181,14 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 
 beforeEach(() => {
 	resetExtHostStateForTest();
+	// info 默认按 Worker 宿主断言既有注册编排；Node 进程宿主路径由下方专属用例显式覆盖
+	setNodeProcessHostForTest(false);
 	initializeCalls.length = 0;
 	registerExtensionCalls.length = 0;
 	registerFileUrlCalls.length = 0;
 	fileDisposeCalls.length = 0;
 	createFileUrlCalls.length = 0;
+	deltaExtensionCalls.length = 0;
 	statPathCalls.length = 0;
 	replayEditorThemeCalls.length = 0;
 	registeredFilePaths.clear();
@@ -176,6 +227,64 @@ describe('ensureExtHostInitialized', () => {
 		mod.resetExtHostStateForTest();
 		await expect(mod.ensureExtHostInitialized()).resolves.toBe(false);
 		jest.dontMock('@codingame/monaco-vscode-api');
+	});
+});
+
+describe('bootstrapExtHost（Node 进程宿主）', () => {
+	beforeEach(() => {
+		// info 本组断言 Node 进程宿主路径：扩展以真实磁盘路径经 deltaExtensions 增量登记
+		setNodeProcessHostForTest(true);
+	});
+
+	it('缺磁盘路径的扩展注册失败，且不登记任何扩展', async () => {
+		const { deps } = createDeps();
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.available).toBe(true);
+		expect(result.registered).toEqual([]);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0]!.reason).toContain('磁盘路径');
+	});
+
+	it('以磁盘路径增量登记扩展，不走 Worker 宿主的入口点文件登记', async () => {
+		const installPath = 'D:/ext/demo.demo-ext/1.2.3';
+		const { deps } = createDeps({
+			listInstalled: async () => [{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, installPath }],
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.registered).toEqual(['demo.demo-ext']);
+		expect(result.failures).toEqual([]);
+		// info Node 宿主不经 registerExtension / 入口点文件登记，而是以磁盘向量增量登记
+		expect(registerExtensionCalls).toHaveLength(0);
+		expect(registerFileUrlCalls).toHaveLength(0);
+		expect(deltaExtensionCalls).toHaveLength(1);
+		const added = deltaExtensionCalls[0]!.added as Array<{ location: { fsPath: string } }>;
+		expect(added[0]!.location.fsPath).toBe(installPath);
+	});
+
+	it('web 类扩展（只声明 browser 入口）改走 Worker 宿主注册（官方 pickRunningLocation 语义）', async () => {
+		const { deps } = createDeps({
+			listInstalled: async () => [{ id: 'web.web-ext', version: '1.0.0', enabled: true }],
+			readManifest: async () => ({
+				name: 'web-ext',
+				publisher: 'web',
+				version: '1.0.0',
+				engines: { vscode: '*' },
+				browser: './dist/web/extension.js',
+			}),
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.registered).toEqual(['web.web-ext']);
+		expect(result.failures).toEqual([]);
+		// info web 扩展的代码是浏览器 bundle，不经磁盘登记，而以 Worker 宿主入口点登记
+		expect(deltaExtensionCalls).toHaveLength(0);
+		expect(registerExtensionCalls).toHaveLength(1);
+		expect(registerExtensionCalls[0]!.kind).toBe('LocalWebWorker');
+		expect(registerFileUrlCalls).toEqual([
+			{ inner: '/dist/web/extension.js', url: 'yuna-extension:///web.web-ext/1.0.0/dist/web/extension.js' },
+		]);
 	});
 });
 

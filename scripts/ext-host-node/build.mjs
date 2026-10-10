@@ -182,6 +182,13 @@ async function main() {
 	await ensureSource();
 	await ensureVendorDeps();
 	await build();
+	// info 内置扩展（官方 typescript-language-features 的 Node 版）与宿主 bundle 同目录产出，
+	// info 随 dist-electron 一并打包；宿主侧按并列布局定位其 tsserver
+	log('构建内置扩展（typescript-language-features Node 版）');
+	execFileSync(process.execPath, [path.join(__dirname, 'build-tslf.mjs')], {
+		stdio: 'inherit',
+		cwd: ROOT,
+	});
 }
 
 main().catch((error) => {

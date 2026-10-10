@@ -179,7 +179,63 @@ try {
       const activated = ids.filter((id) => Boolean(status[id] && status[id].activationTimes));
       const errored = ids.filter((id) => Boolean(status[id] && status[id].activationError));
       const started = ids.filter((id) => Boolean(status[id] && status[id].activationStarted));
-      return { ok: true, total: ids.length, samples, startedCount: started.length, activatedCount: activated.length, erroredCount: errored.length, ids: ids.slice(0, 40), activated: activated.slice(0, 12), errored: errored.slice(0, 6) };
+      // info 「本方登记的扩展」与「宿主实际持有」的比对：宿主类型判定返回 null 时扩展会被静默丢弃
+      // info （注册既不抛错、也不进注册表），只看总数发现不了，必须用这个差集当门禁
+      let intended = [];
+      try {
+        const entryUrl = performance
+          .getEntriesByType('resource')
+          .map((e) => e.name)
+          .find((n) => /extHostEntry\\.ts/.test(n));
+        if (entryUrl) {
+          const entry = await import(entryUrl);
+          intended = entry.listRegisteredExtensions();
+        }
+      } catch {
+        // info 取不到意图注册集合时跳过该项比对（不影响其余断言）
+      }
+      const held = new Set(ids);
+      const missing = intended.filter((id) => !held.has(id));
+      // info 宿主分派语义（桌面版）：main 入口（workspace / ui 类型）→ 本地进程宿主（kind=1）；
+      // info browser 入口（web 类型）→ Worker 宿主（kind=2）——其代码是浏览器 bundle，Node 宿主无法执行
+      const descriptions =
+        service._registry && typeof service._registry.getAllExtensionDescriptions === 'function'
+          ? service._registry.getAllExtensionDescriptions()
+          : [];
+      const kindOf = (extensionId) => {
+        const extStatus = status[extensionId];
+        return extStatus && extStatus.runningLocation ? extStatus.runningLocation.kind : null;
+      };
+      const mainOnly = descriptions.filter((d) => d.main && !d.browser).map((d) => d.identifier.value);
+      const browserOnly = descriptions.filter((d) => d.browser && !d.main).map((d) => d.identifier.value);
+      const wrongMainOnly = mainOnly.filter((extensionId) => kindOf(extensionId) !== 1);
+      const wrongBrowserOnly = browserOnly.filter((extensionId) => kindOf(extensionId) !== 2);
+      const eslintDescription = descriptions.find((d) => d.identifier.value === 'dbaeumer.vscode-eslint');
+      return {
+        ok: true,
+        total: ids.length,
+        samples,
+        startedCount: started.length,
+        activatedCount: activated.length,
+        erroredCount: errored.length,
+        intendedCount: intended.length,
+        missingCount: missing.length,
+        missing: missing.slice(0, 30),
+        ids: ids.slice(0, 40),
+        activated: activated.slice(0, 12),
+        errored: errored.slice(0, 6),
+        mainOnlyCount: mainOnly.length,
+        browserOnlyCount: browserOnly.length,
+        wrongMainOnlyCount: wrongMainOnly.length,
+        wrongMainOnly: wrongMainOnly.slice(0, 6),
+        wrongBrowserOnlyCount: wrongBrowserOnly.length,
+        wrongBrowserOnly: wrongBrowserOnly.slice(0, 6),
+        // info Worker 宿主分派核算：分派给 kind=2 的扩展数与 tslf 的实际运行位置
+        kind2Count: browserOnly.filter((extensionId) => kindOf(extensionId) === 2).length,
+        tslfKind: kindOf('vscode.typescript-language-features'),
+        eslintBrowser: eslintDescription ? (eslintDescription.browser ?? null) : null,
+        eslintKind: kindOf('dbaeumer.vscode-eslint'),
+      };
     } catch (error) {
       return { ok: false, error: String(error) };
     }
@@ -188,6 +244,46 @@ try {
 		// info 注册是否突破卡点：宿主未完成握手时 workbench 的增量注册会持锁阻塞，
 		// info 注册表只会剩内置扩展；握手成功后应出现全部已安装扩展
 		check('扩展已注册进宿主（突破注册卡点）', act.total >= 10, JSON.stringify(act).slice(0, 700));
+		// info 关键门禁：只声明 `main` 的扩展若未补齐 `browser`，宿主类型判定返回 null，
+		// info 会被扩展服务静默丢弃（注册不报错也不登记），总数仍 >= 10 从而骗过上面那条断言。
+		// info 故必须校验「本方登记集合」全部被宿主实际持有，差集非空即判失败
+		if (act.intendedCount > 0) {
+			check(
+				'注册无静默丢弃（宿主持有包含本方全部登记）',
+				act.missingCount === 0,
+				`intended=${act.intendedCount} held=${act.total} missing=${act.missingCount} ${JSON.stringify(act.missing).slice(0, 500)}`
+			);
+		} else {
+			check('注册无静默丢弃（宿主持有包含本方全部登记）', false, '未取到本方登记集合，无法比对');
+		}
+		// info 宿主分派门禁①：只声明 main 的扩展（workspace / ui 类型）必须落本地进程宿主。
+		// info 官方浏览器版选择器会把这类扩展判为不可运行而静默丢弃，或把 web 扩展兜底成本地宿主；
+		// info 这里直接核对「清单推导类型」与「实际运行位置」是否一致
+		check(
+			'只声明 main 的扩展进入本地进程宿主',
+			act.mainOnlyCount > 0 && act.wrongMainOnlyCount === 0,
+			`mainOnly=${act.mainOnlyCount} wrong=${act.wrongMainOnlyCount} eslintKind=${act.eslintKind} eslintBrowser=${act.eslintBrowser} ${JSON.stringify(act.wrongMainOnly).slice(0, 300)}`
+		);
+		// info 宿主分派门禁②：只声明 browser 的纯 web 扩展必须由 Worker 宿主承载——
+		// info 桌面语义下 web 扩展的代码是浏览器 bundle，压入 Node 进程宿主会激活失败（tsserver 启动报错即实证）
+		check(
+			'纯 browser 扩展进入 Worker 宿主（kind=2）',
+			act.wrongBrowserOnlyCount === 0,
+			`browserOnly=${act.browserOnlyCount} wrong=${act.wrongBrowserOnlyCount} ${JSON.stringify(act.wrongBrowserOnly).slice(0, 300)}`
+		);
+		// info 宿主分派门禁③：Node 进程宿主下清单不得再被伪造 browser 入口点（扩展类型判定不失真）
+		check(
+			'清单未被伪造 browser 入口点',
+			act.eslintBrowser === null,
+			`eslintBrowser=${act.eslintBrowser} eslintKind=${act.eslintKind}`
+		);
+		// info 宿主分派门禁④（防复发）：Worker 宿主必须有扩展承载（web-only 内置扩展已分派过去）；
+		// info 若归零说明 web 扩展被 Node 宿主抢答（initData 全量灌入），TS 智能感知会整体失效
+		check(
+			'Worker 宿主持有 web 类扩展',
+			act.browserOnlyCount > 0 && act.kind2Count > 0,
+			`browserOnly=${act.browserOnlyCount} kind2Count=${act.kind2Count} tslfKind=${act.tslfKind}`
+		);
 		check('已有扩展被激活', act.activatedCount > 0, JSON.stringify(act).slice(0, 700));
 		check('已激活扩展无激活错误', act.erroredCount === 0, JSON.stringify(act.errored).slice(0, 400));
 	} else {

@@ -58,7 +58,14 @@ const DECLARED_COMMANDS = [{ id: 'demo.hello', title: 'Hello', extensionId: 'dem
 
 /** 配置声明固定返回 */
 const CONFIGURATION_CONTRIBUTIONS = [
-	{ extensionId: 'demo.demo-ext', title: 'Demo', properties: { 'demo.enabled': { type: 'boolean' } } },
+	{
+		extensionId: 'demo.demo-ext',
+		title: 'Demo',
+		properties: { 'demo.enabled': { type: 'boolean' } },
+		displayName: null,
+		icon: null,
+		version: '1.2.3',
+	},
 ];
 
 /** VS Code 同步结论固定返回 */

@@ -546,6 +546,24 @@ describe('listExtensionFiles', () => {
 	});
 });
 
+describe('内置扩展（随应用分发）', () => {
+	let workDir = '';
+
+	beforeEach(async () => {
+		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ext-builtin-'));
+	});
+
+	afterEach(async () => {
+		await fsp.rm(workDir, { recursive: true, force: true });
+	});
+
+	it('卸载被拒绝：产物随应用分发，不可删除', async () => {
+		await expect(
+			uninstallExtension('vscode.typescript-language-features', { userDataDir: workDir })
+		).rejects.toThrow(/内置扩展不可卸载/);
+	});
+});
+
 describe('statExtensionPath', () => {
 	let workDir = '';
 	let vsixPath = '';
@@ -962,8 +980,166 @@ describe('已启用扩展的清单声明读取', () => {
 				extensionId: 'demo.demo-ext',
 				title: 'demo.demo-ext',
 				properties: { 'demo.enabled': { type: 'boolean', default: true } },
+				displayName: null,
+				icon: null,
+				version: '1.0.0',
 			},
 		]);
+	});
+
+	it('配置声明携带扩展展示信息与 logo（displayName/icon/version）', async () => {
+		await installWithManifest({
+			name: 'demo-ext',
+			publisher: 'demo',
+			version: '1.0.0',
+			displayName: 'Demo 扩展',
+			icon: 'media/icon.png',
+			main: './out/extension.js',
+			contributes: {
+				configuration: { title: 'Demo', properties: { 'demo.enabled': { type: 'boolean' } } },
+			},
+		});
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			extensionId: 'demo.demo-ext',
+			title: 'Demo',
+			displayName: 'Demo 扩展',
+			icon: 'media/icon.png',
+			version: '1.0.0',
+		});
+	});
+
+	it('icon 越界（指向扩展目录之外）时不携带该字段，displayName 缺省为 null', async () => {
+		await installWithManifest({
+			name: 'demo-ext',
+			publisher: 'demo',
+			version: '1.0.0',
+			main: './out/extension.js',
+			contributes: {
+				configuration: { title: 'Demo', properties: { 'demo.enabled': { type: 'boolean' } } },
+			},
+		});
+		// info 单独装一个 icon 越界的扩展验证沙箱拦截
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'evil-icon',
+						publisher: 'demo',
+						version: '1.0.0',
+						icon: '../escape.png',
+						main: './out/extension.js',
+						contributes: { configuration: { title: 'X', properties: { 'x.k': { type: 'string' } } } },
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		const evil = items.find((item) => item.extensionId === 'demo.evil-icon');
+		expect(evil).toBeDefined();
+		expect(evil?.icon).toBeNull();
+		expect(evil?.displayName).toBeNull();
+		// info 正常扩展不受影响
+		const good = items.find((item) => item.extensionId === 'demo.demo-ext');
+		expect(good).toBeDefined();
+	});
+
+	it('配置 title/description 的 %NLS% 占位符按扩展目录 package.nls.json 解析', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'nls-ext',
+						publisher: 'demo',
+						version: '1.0.0',
+						main: './out/extension.js',
+						contributes: {
+							configuration: {
+								title: '%ext.title%',
+								properties: {
+									'demo.mode': {
+										type: 'string',
+										default: 'medium',
+										description: '%ext.mode.desc%',
+									},
+								},
+							},
+						},
+					}),
+					'extension/package.nls.json': JSON.stringify({
+						'ext.title': '演示配置',
+						'ext.mode.desc': '触发模式说明',
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		expect(items).toHaveLength(1);
+		expect(items[0].title).toBe('演示配置');
+		const schema = items[0].properties['demo.mode'] as Record<string, unknown>;
+		expect(schema.description).toBe('触发模式说明');
+	});
+
+	it('NLS 键缺失时保留原占位符，不阻断其余字段', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'nls-ext',
+						publisher: 'demo',
+						version: '1.0.0',
+						main: './out/extension.js',
+						contributes: {
+							configuration: {
+								title: '%ext.missing%',
+								properties: { 'demo.k': { type: 'string', markdownDescription: '%ext.ok%' } },
+							},
+						},
+					}),
+					'extension/package.nls.json': JSON.stringify({ 'ext.ok': '存在的键' }),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		expect(items[0].title).toBe('%ext.missing%');
+		const schema = items[0].properties['demo.k'] as Record<string, unknown>;
+		expect(schema.markdownDescription).toBe('存在的键');
+	});
+
+	it('displayName 的 %NLS% 占位符同样按 nls 表解析', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'nls-ext',
+						publisher: 'demo',
+						version: '1.0.0',
+						displayName: '%displayName%',
+						main: './out/extension.js',
+						contributes: {
+							configuration: { title: 'X', properties: { 'demo.k': { type: 'string' } } },
+						},
+					}),
+					'extension/package.nls.json': JSON.stringify({ displayName: '演示扩展' }),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		expect(items[0].displayName).toBe('演示扩展');
 	});
 
 	it('configuration 非对象或 properties 非对象时跳过该扩展（不产出空壳条目）', async () => {

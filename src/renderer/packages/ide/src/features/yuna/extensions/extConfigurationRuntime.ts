@@ -11,8 +11,8 @@
 import { getExtensionConfiguration } from './extensionsClient';
 import type { ExtConfigurationValues } from './extensionsClient';
 
-/** 扩展配置值标量类型 */
-export type ExtConfigurationScalar = boolean | string | number;
+/** 扩展配置值标量类型（与 extensionsClient 的 JSON 值口径一致） */
+export type ExtConfigurationScalar = boolean | string | number | null | ExtConfigurationScalar[] | { [key: string]: ExtConfigurationScalar };
 
 /**
  * 把「extId → 配置键 → 值」拍平为 vscode 用户配置的 `key → value` 形态。

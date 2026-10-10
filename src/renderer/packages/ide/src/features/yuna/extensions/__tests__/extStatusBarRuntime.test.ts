@@ -1,4 +1,4 @@
-import { mountExtensionStatusBar } from '../extStatusBarRuntime';
+import { ensureStatusBarPartElement, mountExtensionStatusBar } from '../extStatusBarRuntime';
 import { getService } from '@codingame/monaco-vscode-api';
 
 jest.mock('@codingame/monaco-vscode-api', () => ({ getService: jest.fn() }));
@@ -36,14 +36,43 @@ beforeEach(() => {
 	getServiceMock.mockReset();
 });
 
+describe('ensureStatusBarPartElement', () => {
+	it('容器内无外壳时创建 .part.statusbar 直接子元素', () => {
+		const container = document.createElement('div');
+		const partElement = ensureStatusBarPartElement(container);
+
+		// info 官方状态栏 CSS（`.monaco-workbench .part.statusbar > .left-items`）要求外壳带该类名
+		expect(partElement.classList.contains('part')).toBe(true);
+		expect(partElement.classList.contains('statusbar')).toBe(true);
+		expect(partElement.parentElement).toBe(container);
+		expect(partElement.getAttribute('role')).toBe('status');
+	});
+
+	it('已有外壳时复用同一元素（幂等，不重复插入 DOM）', () => {
+		const container = document.createElement('div');
+		const first = ensureStatusBarPartElement(container);
+		const second = ensureStatusBarPartElement(container);
+
+		expect(second).toBe(first);
+		expect(container.querySelectorAll('.part.statusbar')).toHaveLength(1);
+	});
+});
+
 describe('mountExtensionStatusBar', () => {
-	it('部件未创建时补一次 create 并返回 true', async () => {
+	it('部件未创建时补一次 create，且 create 落在 .part.statusbar 外壳上并返回 true', async () => {
 		const part = createPartStub();
 		getServiceMock.mockResolvedValue({ getPart: () => part });
 		const container = document.createElement('div');
 
 		await expect(mountExtensionStatusBar(container)).resolves.toBe(true);
-		expect(part.createCalls).toEqual([[container, {}]]);
+		expect(part.createCalls).toHaveLength(1);
+		const [parent, options] = part.createCalls[0];
+		// info 消费者视角：条目容器由官方部件挂到传入父元素上，父元素必须是带官方类名的外壳
+		// info （否则官方状态栏 CSS 不命中、条目纵向堆叠并被 22px 高度裁切）
+		expect(parent.classList.contains('part')).toBe(true);
+		expect(parent.classList.contains('statusbar')).toBe(true);
+		expect(parent.parentElement).toBe(container);
+		expect(options).toEqual({});
 	});
 
 	it('部件已创建时不重复 create（避免重建 DOM 与重复绑定事件）', async () => {

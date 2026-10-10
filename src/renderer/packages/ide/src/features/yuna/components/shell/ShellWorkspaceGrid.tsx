@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useLayoutEffect, useMemo } from 'react';
 import {
 	ShellLeftRailGroup,
 	ShellCenterRightGroup,
@@ -6,6 +6,13 @@ import {
 	type ShellCenterRightGroupProps,
 } from './ShellWorkspaceColumns';
 import { AGENT_RESIZE_HANDLE_PX, RESIZE_HANDLE_PX, type ShellLayoutMode } from './shellLayoutStorage';
+
+/**
+ * 扩展宿主状态栏右侧让位量的 CSS 变量名。
+ * 状态栏容器挂在 document.body 上（工作台级），不在 .ref-body 子树内，
+ * 故变量必须写在 :root 才能被其继承。
+ */
+const STATUS_BAR_INSET_RIGHT_VAR = '--ref-statusbar-inset-right';
 
 export type ShellWorkspaceGridProps = {
 	layoutMode: ShellLayoutMode;
@@ -28,6 +35,22 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 	centerRight,
 }: ShellWorkspaceGridProps) {
 	const handlePx = layoutMode === 'agent' ? AGENT_RESIZE_HANDLE_PX : RESIZE_HANDLE_PX;
+
+	// 编辑器布局下状态栏只覆盖左侧栏与中间编辑区，故需让出右侧对话栏与其分隔条的宽度
+	const statusBarInsetRight = useMemo(
+		() => (layoutMode === 'editor' ? railWidths.right + handlePx : 0),
+		[layoutMode, railWidths.right, handlePx],
+	);
+
+	// 同步让位量到 :root：状态栏容器是 body 子元素，只能经 :root 继承该变量；
+	// 用 layout effect 在绘制前写入，避免首帧从 0 过渡到目标值产生可见滑动
+	useLayoutEffect(() => {
+		const root = document.documentElement;
+		root.style.setProperty(STATUS_BAR_INSET_RIGHT_VAR, `${statusBarInsetRight}px`);
+		return () => {
+			root.style.removeProperty(STATUS_BAR_INSET_RIGHT_VAR);
+		};
+	}, [statusBarInsetRight]);
 
 	return (
 		<div
