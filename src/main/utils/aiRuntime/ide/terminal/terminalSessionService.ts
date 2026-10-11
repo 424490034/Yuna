@@ -354,8 +354,10 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 					break;
 				}
 			}
+		} else {
+			// info failure 原因落盘（FailedToFindShellIntegrationScript = 打包脚本资源残缺，是静默黑屏的头号取证点）
+			aiLogger.warn('[terminal] shell integration 注入回落启发式', injection.reason, shell);
 		}
-		// info failure 时静默回落启发式
 	}
 	const proc = pty.spawn(shell, spawnArgs, {
 		name: 'xterm-256color',

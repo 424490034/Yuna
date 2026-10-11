@@ -28,8 +28,10 @@ export type ShellIntegrationInjection =
 				| 'UnsupportedArgs'
 				| 'UnsupportedShell'
 				| 'FailedToSetStickyBit'
-				| 'FailedToCreateTmpDir';
-	  };
+				| 'FailedToCreateTmpDir'
+				/** 本项目扩展：脚本根已解析但目标脚本文件缺失（打包资源残缺场景），必须回落启发式 */
+				| 'FailedToFindShellIntegrationScript';
+		  };
 
 /** 注入入参 */
 export type ShellIntegrationInjectionParams = {
@@ -51,6 +53,8 @@ export type ShellIntegrationInjectionParams = {
 	tmpDir?: string;
 	/** 跳过 sticky bit 设置（测试用：避免真实改写目录权限） */
 	skipStickyBit?: boolean;
+	/** 脚本根覆盖（测试用：注入不存在的目录验证哨兵回落） */
+	scriptRootOverride?: string;
 };
 
 /** 注入构建的环境开关（上游 ITerminalProcessOptions.shellIntegration） */
@@ -62,6 +66,24 @@ export type ShellIntegrationBuildOptions = {
 /** shell 判定用可执行名（Windows 取 basename 小写） */
 function shellBasename(executable: string, platform: NodeJS.Platform): string {
 	return platform === 'win32' ? basename(executable).toLowerCase() : basename(executable);
+}
+
+/** 各 shell 激活所需的关键脚本文件（脚本根有效性哨兵：缺该文件即视为资源残缺） */
+function requiredScriptFile(shell: string, platform: NodeJS.Platform): string {
+	// info Windows 仅 pwsh/powershell 支持注入，脚本固定为 ps1
+	if (platform === 'win32') {
+		return 'shellIntegration.ps1';
+	}
+	switch (shell) {
+		case 'bash':
+			return 'shellIntegration-bash.sh';
+		case 'fish':
+			return 'shellIntegration.fish';
+		case 'zsh':
+			return 'shellIntegration-rc.zsh';
+		default:
+			return 'shellIntegration.ps1';
+	}
 }
 
 /** pwsh 系登录参数（上游 pwshLoginArgs） */
@@ -144,7 +166,14 @@ export function getShellIntegrationInjection(
 	}
 
 	const shell = shellBasename(executable, platform);
-	const scriptRoot = resolveShellIntegrationScriptRoot();
+	// info 脚本根可被测试注入覆盖；缺省走真实解析（双候选 + 仓库回溯）
+	const scriptRoot = params.scriptRootOverride ?? resolveShellIntegrationScriptRoot();
+	// info 脚本根有效性哨兵：目录存在但关键脚本缺失（打包 extraResources 残缺/杀软隔离）时，
+	// 注入指向不存在脚本的参数串会让会话静默异常，此处直接回落启发式（永不注入坏参数）
+	const scriptFile = requiredScriptFile(shell, platform);
+	if (!existsSync(join(scriptRoot, scriptFile))) {
+		return { type: 'failure', reason: 'FailedToFindShellIntegrationScript' };
+	}
 	const type = 'injection' as const;
 	let newArgs: string[] | undefined;
 	const envMixin: Record<string, string> = {

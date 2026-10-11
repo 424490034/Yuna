@@ -3400,6 +3400,9 @@ export const messagesZhCN: Record<string, string> = {
   'app.addTerminalCommandToChat': '添加整条命令到对话',
   'app.terminalSnapshotChip': '终端快照 · {{lines}} 行',
   'app.terminalSnapshotFailed': '创建终端快照失败',
+  // ---- 编辑器终端会话错误覆盖层 ----
+  'app.editorTerminalSessionErrorTitle': '终端会话连接失败',
+  'app.editorTerminalSessionErrorHint': '会话输出不可用。请关闭该终端标签后重新打开；若持续出现，请查看主进程日志中 terminal 相关记录。',
   // ---- 编辑器标题动作栏与「更多」菜单 ----
   'editor.title.openFile': '打开文件',
   'editor.title.prevChange': '上一个更改',
