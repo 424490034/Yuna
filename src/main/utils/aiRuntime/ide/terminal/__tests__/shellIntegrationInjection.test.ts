@@ -112,6 +112,28 @@ describe('Windows pwsh 注入（默认会话场景）', () => {
 		expect(r.newArgs.slice(0, 2)).toEqual(['-l', '-noexit']);
 	});
 
+	it('脚本根目录存在但关键脚本缺失时回落 failure（打包资源残缺哨兵）', () => {
+		// info 构造一个存在但不含 shellIntegration.ps1 的目录（mkdtemp 的空目录）
+		const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'si-empty-'));
+		try {
+			const r = getShellIntegrationInjection(
+				makeParams({ platform: 'win32', scriptRootOverride: emptyRoot }),
+				ENABLED,
+			);
+			expect(r).toEqual({ type: 'failure', reason: 'FailedToFindShellIntegrationScript' });
+		} finally {
+			fs.rmSync(emptyRoot, { recursive: true, force: true });
+		}
+	});
+
+	it('脚本根完全不存在时回落 failure（resolveShellIntegrationScriptRoot 兜底路径为垃圾值场景）', () => {
+		const r = getShellIntegrationInjection(
+			makeParams({ platform: 'win32', scriptRootOverride: path.join(os.tmpdir(), 'si-no-such-root-404') }),
+			ENABLED,
+		);
+		expect(r).toEqual({ type: 'failure', reason: 'FailedToFindShellIntegrationScript' });
+	});
+
 	it('生成的脚本路径指向仓库内真实脚本文件（非仅形状匹配）', () => {
 		const r = getShellIntegrationInjection(makeParams({ platform: 'win32' }), ENABLED);
 		if (r.type !== 'injection') {

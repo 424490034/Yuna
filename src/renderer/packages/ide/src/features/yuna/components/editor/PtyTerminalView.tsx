@@ -40,6 +40,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		onContextMenuPaste,
 		onContextMenuSelectAll,
 	} = usePtyTerminalContextMenu({ active });
+	// 会话订阅/回放错误信息（null = 正常）：落 UI 覆盖层替代静默黑屏
+	const [sessionError, setSessionError] = useState<string | null>(null);
 	// 引擎：xterm 装配 / 会话 / 快捷键 / 输入事件
 	const {
 		containerRef,
@@ -62,6 +64,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		closeContextMenu,
 		confirmMultilinePasteRef,
 		cancelPendingPasteConfirm,
+		// 订阅/回放失败：错误落 UI（历史为静默黑屏，生产不可诊断）
+		onSubscribeError: setSessionError,
 	});
 	// 搜索：搜索栏状态 / 焦点 / 上下匹配
 	const { searchUi, setSearchUi, findInputRef, closeFind, onFindNext, onFindPrevious } = usePtyTerminalSearch({
@@ -75,6 +79,11 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 	const insertTerminalSnapshot = composerActions?.insertTerminalSnapshot;
 	// 当前是否存在选中内容（选区变化时刷新，驱动「添加到对话」入口显隐）
 	const [hasTermSelection, setHasTermSelection] = useState(false);
+
+	// 会话切换时清空上一会话的错误态（错误只属于产生它的会话）
+	useEffect(() => {
+		setSessionError(null);
+	}, [sessionId]);
 
 	// 选区变化订阅：终端挂载后跟踪 hasSelection（点击「添加到对话」前必须仍有选区）
 	useEffect(() => {
@@ -148,6 +157,14 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 					</div>
 				) : null}
 				<div ref={containerRef} className="xterm-viewport" />
+				{/* 会话错误覆盖层：订阅/回放失败时替代静默黑屏（保留终端 DOM 便于诊断） */}
+				{sessionError ? (
+					<div className="pty-term-session-error" role="alert">
+						<div className="pty-term-session-error-title">{t('app.editorTerminalSessionErrorTitle')}</div>
+						<pre className="pty-term-session-error-detail">{sessionError}</pre>
+						<div className="pty-term-session-error-hint">{t('app.editorTerminalSessionErrorHint')}</div>
+					</div>
+				) : null}
 				{/* 选区「添加到对话」入口：有选中内容且已接线时展示（右下角浮层） */}
 				{active && hasTermSelection && insertTerminalSnapshot ? (
 					<button type="button" className="pty-term-add-to-chat" onClick={handleTerminalAddToChat}>
