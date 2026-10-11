@@ -12,6 +12,7 @@ import {
 	withBrowserEntryPoint,
 } from '../extHostEntry';
 import type { ExtHostBootstrapDeps } from '../extHostEntry';
+import { resetHostKindPickerPatchForTest } from '../extHostKindPicker';
 
 /** initialize 调用记录 */
 const initializeCalls: unknown[] = [];
@@ -158,9 +159,11 @@ jest.mock('../../utils/monacoEnvironment', () => ({}));
 /** 构造可控依赖 */
 function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtHostBootstrapDeps } {
 	const deps: ExtHostBootstrapDeps = {
+		// info 入口点标记由主进程读清单补出（见 extensions:list 的 withEntryPoints）：
+		// info 此处按生产声明给出，宿主开关判定与注册路径因此看到同一份事实
 		listInstalled: async () => [
-			{ id: 'demo.demo-ext', version: '1.2.3', enabled: true },
-			{ id: 'demo.disabled-ext', version: '1.0.0', enabled: false },
+			{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true },
+			{ id: 'demo.disabled-ext', version: '1.0.0', enabled: false, hasMainEntry: true },
 		],
 		readManifest: async () => ({
 			name: 'demo-ext',
@@ -174,6 +177,11 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 			return { exists: true, isDirectory: false, size: 1, children: [] };
 		},
 		log: () => undefined,
+		// info 官方选择器模块为 ESM 原文（jest 无法加载）：缺省注入必然失败的加载器，使引导走「实例替换」
+		// info 回退路径（与运行态无该模块可用时一致）；「构造前原型改写」主路径由专属用例注入替身
+		loadKindPickerModule: async () => {
+			throw new Error('单测不加载官方选择器模块');
+		},
 		...overrides,
 	};
 	return { deps };
@@ -181,6 +189,8 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 
 beforeEach(() => {
 	resetExtHostStateForTest();
+	// info 原型改写守卫是模块级状态：逐用例复位，避免前一个用例的落点影响后续断言
+	resetHostKindPickerPatchForTest();
 	// info 默认按 Worker 宿主断言既有注册编排；Node 进程宿主路径由下方专属用例显式覆盖
 	setNodeProcessHostForTest(false);
 	initializeCalls.length = 0;
@@ -265,7 +275,10 @@ describe('bootstrapExtHost（Node 进程宿主）', () => {
 
 	it('web 类扩展（只声明 browser 入口）改走 Worker 宿主注册（官方 pickRunningLocation 语义）', async () => {
 		const { deps } = createDeps({
-			listInstalled: async () => [{ id: 'web.web-ext', version: '1.0.0', enabled: true }],
+			// info 安装集里存在浏览器扩展 → 宿主引导按官方 `extensions.webWorker: 'auto'` 口径启用浏览器宿主
+			listInstalled: async () => [
+				{ id: 'web.web-ext', version: '1.0.0', enabled: true, hasBrowserEntry: true },
+			],
 			readManifest: async () => ({
 				name: 'web-ext',
 				publisher: 'web',
@@ -285,6 +298,51 @@ describe('bootstrapExtHost（Node 进程宿主）', () => {
 		expect(registerFileUrlCalls).toEqual([
 			{ inner: '/dist/web/extension.js', url: 'yuna-extension:///web.web-ext/1.0.0/dist/web/extension.js' },
 		]);
+	});
+
+	it('启动时安装集无浏览器扩展（宿主已按 auto 口径关闭）时，浏览器扩展被显式上报而非静默丢弃', async () => {
+		// info 宿主开关在服务构造前定型：启动判定没看到浏览器扩展就永久关闭本会话的浏览器宿主，
+		// info 此后（如会话中途安装）出现的浏览器扩展只能显式失败并提示重载，不能既无宿主又不报错
+		const { deps } = createDeps({
+			listInstalled: async () => [{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true }],
+			readManifest: async () => ({
+				name: 'web-ext',
+				publisher: 'web',
+				version: '1.0.0',
+				engines: { vscode: '*' },
+				browser: './dist/web/extension.js',
+			}),
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.registered).toEqual([]);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0]!.reason).toContain('浏览器扩展宿主');
+		expect(registerExtensionCalls).toHaveLength(0);
+		expect(deltaExtensionCalls).toHaveLength(0);
+	});
+
+	it('安装集有浏览器扩展时，宿主开关据此启用（main 入口扩展仍留在本地进程宿主）', async () => {
+		const { deps } = createDeps({
+			listInstalled: async () => [
+				{ id: 'web.web-ext', version: '1.0.0', enabled: true, hasBrowserEntry: true },
+				{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true, installPath: 'D:/ext/d' },
+			],
+			// info 两条扩展的入口点不同：一条只声明 browser（浏览器扩展）、一条只声明 main（桌面扩展）
+			readManifest: async (id: string) => {
+				const [publisher, name] = id.split('.');
+				return id === 'web.web-ext'
+					? { name, publisher, version: '1.0.0', engines: { vscode: '*' }, browser: './dist/web.js' }
+					: { name, publisher, version: '1.2.3', engines: { vscode: '*' }, main: './out/extension.js' };
+			},
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.failures).toEqual([]);
+		expect(result.registered).toEqual(['web.web-ext', 'demo.demo-ext']);
+		// info 浏览器扩展走 Worker 宿主入口点登记，main 入口扩展走磁盘增量登记
+		expect(registerExtensionCalls).toHaveLength(1);
+		expect(deltaExtensionCalls).toHaveLength(1);
 	});
 });
 
@@ -608,5 +666,44 @@ describe('宿主可加载 URL（扩展代码的 fetch / import 地址，懒加�
 		expect(again.registered).toEqual(['demo.demo-ext']);
 		expect(registerFileUrlCalls).toHaveLength(1);
 		expect(registerFileUrlCalls.every((call) => call.url.startsWith('http://fake/'))).toBe(true);
+	});
+});
+
+describe('宿主选择器语义前移（服务构造前原型改写）', () => {
+	it('改写成功即走主路径：不改服务实例字段，清单也不被伪造入口点', async () => {
+		// info 断言 Node 进程宿主路径（扩展经 deltaExtensions 增量登记，可核对清单是否被伪造入口点）
+		setNodeProcessHostForTest(true);
+		// info 注入官方选择器模块替身（该模块为 ESM 原文，jest 无法加载）；
+		// info 断言的是「改写成功即跳过实例替换」这一编排，判定逻辑本身由 picker 单测覆盖
+		const { deps } = createDeps({
+			listInstalled: async () => [
+				{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, installPath: 'D:/ext/demo.demo-ext/1.2.3' },
+			],
+			loadKindPickerModule: async () => ({
+				BrowserExtensionHostKindPicker: {
+					prototype: {
+						/** 官方浏览器版判定：本地且只声明 main 的扩展拿不到运行位置 */
+						pickExtensionHostKind: (): null => null,
+					},
+				},
+			}),
+		});
+
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.failures).toEqual([]);
+		expect(deltaExtensionCalls).toHaveLength(1);
+		const added = deltaExtensionCalls[0]!.added[0] as { manifest: { browser?: unknown } };
+		// info 桌面语义已在构造前生效时无需伪造入口点：扩展类型判定不被污染
+		expect(added.manifest.browser).toBeUndefined();
+		expect((globalThis as { __yunaExtHostKindPickerMode?: string }).__yunaExtHostKindPickerMode).toBe('prototype');
+	});
+
+	it('选择器模块不可用时回退实例替换，落点模式不为主路径', async () => {
+		const { deps } = createDeps();
+
+		await bootstrapExtHost(deps);
+
+		expect((globalThis as { __yunaExtHostKindPickerMode?: string }).__yunaExtHostKindPickerMode).not.toBe('prototype');
 	});
 });

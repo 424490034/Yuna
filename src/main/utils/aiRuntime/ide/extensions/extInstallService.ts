@@ -91,6 +91,13 @@ export interface ExtInstallOptions {
 export interface ExtRegistryOptions {
 	/** userData 目录 */
 	userDataDir: string;
+	/**
+	 * 是否补出清单入口点标记（`hasMainEntry` / `hasBrowserEntry`）。
+	 *
+	 * 需要逐条读扩展目录下的 package.json，故默认关闭：只有扩展宿主引导需要它
+	 * （按官方 `extensions.webWorker: 'auto'` 口径判断是否存在浏览器扩展）。
+	 */
+	withEntryPoints?: boolean;
 }
 
 /** 判定是否为普通对象（排除 null 与数组） */
@@ -266,7 +273,36 @@ export async function installFromVsix(
 
 /** 列出已安装扩展（注册表 + 内置扩展；注册表缺失或损坏时仅内置扩展） */
 export async function listInstalledExtensions(options: ExtRegistryOptions): Promise<ExtRegistryEntry[]> {
-	return readAllEntries(options);
+	const entries = await readAllEntries(options);
+	return options.withEntryPoints === true ? await attachEntryPointFlags(entries) : entries;
+}
+
+/**
+ * 补出清单入口点标记（派生字段，不落盘）。
+ *
+ * 逐条读扩展目录下的 package.json，取 `main` / `browser` 是否声明：扩展宿主引导据此按官方
+ * `extensions.webWorker: 'auto'` 口径决定是否创建浏览器（Worker）扩展宿主。
+ * 读不到或解析失败时该条不补字段（按「未知」处理），不影响其余条目。
+ */
+async function attachEntryPointFlags(entries: readonly ExtRegistryEntry[]): Promise<ExtRegistryEntry[]> {
+	return await Promise.all(
+		entries.map(async (entry) => {
+			try {
+				const parsed: unknown = JSON.parse(await fsp.readFile(path.join(entry.installPath, 'package.json'), 'utf8'));
+				if (!isRecord(parsed)) {
+					return entry;
+				}
+				return {
+					...entry,
+					hasMainEntry: readNonEmptyString(parsed, 'main') !== null,
+					hasBrowserEntry: readNonEmptyString(parsed, 'browser') !== null,
+				};
+			} catch {
+				// info 清单缺失或损坏时不补标记：注册阶段会单独读取并上报该条失败
+				return entry;
+			}
+		})
+	);
 }
 
 /**
