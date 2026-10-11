@@ -10,6 +10,7 @@ import Store from 'electron-store';
 import path from 'node:path';
 import { StoreStorageKey } from '../../../../consts';
 import { buildFolder, normRootKey, type YunaFolder } from '../../types/ide/workspaceFolders';
+import { resolveWorkspaceRefs } from './workspaceRefsFile';
 
 /** 工作区持久化快照 V3（V2 形状 + 显式身份键；identity 缺省时按规则推导，零迁移） */
 export interface IdeWorkspaceSnapshotV2 {
@@ -177,7 +178,35 @@ export function readRefsForIdentity(snapshot: IdeWorkspaceSnapshotV2, identity: 
   return [];
 }
 
-/** 身份键前缀判定（folder:/untitled:/file: 三形态） */
+/**
+ * 从 folder 身份键提取主项目根目录（非 folder 身份返回 null）。
+ * 参考项目清单文件锚定目录身份：仓库内文件随工作区走，untitled/file 态另有载体文件回写机制。
+ */
+export function mainRootOfIdentity(identity: string): string | null {
+  if (!identity.startsWith(IDENTITY_FOLDER)) {
+    return null;
+  }
+  const raw = identity.slice(IDENTITY_FOLDER.length);
+  return raw ? raw : null;
+}
+
+/**
+ * 读取当前身份键下的参考项目记忆（清单文件优先）：
+ * folder 目录身份时仓库内 .yuna/references.json 为权威（跨实例一致），
+ * 文件缺失回退 store 记忆（存量兼容）；untitled/file 身份另有载体文件，恒走 store。
+ */
+export function readRefsForIdentityWithFile(
+  snapshot: IdeWorkspaceSnapshotV2,
+  identity: string,
+): string[] {
+  const storeRefs = readRefsForIdentity(snapshot, identity);
+  const mainRoot = mainRootOfIdentity(identity);
+  if (!mainRoot) {
+    return storeRefs;
+  }
+  return resolveWorkspaceRefs(mainRoot, storeRefs);
+}
+
 export function isWorkspaceIdentityKey(value: string): boolean {
   return (
     value.startsWith(IDENTITY_FOLDER) ||
@@ -232,9 +261,9 @@ export function buildCurrentFolders(snapshot: IdeWorkspaceSnapshotV2): YunaFolde
     return [];
   }
   const main = buildFolder('main', snapshot.root);
-  // info 参考记忆按当前身份键取（untitled/file 态与 folder 态天然隔离）；存量裸键兼容回退
+  // info 参考记忆按当前身份键取（untitled/file 态与 folder 态天然隔离）；folder 态清单文件优先，存量裸键兼容回退
   const identity = readIdeWorkspaceIdentityOf(snapshot);
-  const refPaths = readRefsForIdentity(snapshot, identity);
+  const refPaths = readRefsForIdentityWithFile(snapshot, identity);
   const refs = refPaths.map((p) => buildFolder('reference', p));
   return [main, ...refs];
 }

@@ -45,9 +45,12 @@ import {
   folderIdentityOf,
   workspaceFileIdentityOf,
   readRefsForIdentity,
+  readRefsForIdentityWithFile,
+  mainRootOfIdentity,
   readIdeWorkspaceIdentity,
   isUntitledConfigPath,
 } from './workspaceSnapshot';
+import { writeWorkspaceRefsFile } from './workspaceRefsFile';
 import {
   registerWindowRoot,
   unregisterWindowRoot,
@@ -114,6 +117,18 @@ const MAX_PREVIEW_BYTES = 1_500_000;
 
 /** 最近工作区列表上限：读 workspace 设置域 recentsLimit（clamp 10..500，缺省 20，settings 分层唯一权威来源） */
 const recentsLimit = (): number => readWorkspaceSettingsFromDisk().recentsLimit;
+
+/**
+ * 参考清单文件同步：folder 目录身份时把 refs 落盘到主项目内 .yuna/references.json（跨实例共享）；
+ * untitled/file 身份另有载体文件回写机制，此处不接管。尽力而为：写失败静默（store 仍为回退权威）。
+ */
+async function syncWorkspaceRefsFile(identity: string, refs: string[]): Promise<void> {
+  const mainRoot = mainRootOfIdentity(identity);
+  if (!mainRoot) {
+    return;
+  }
+  await writeWorkspaceRefsFile(mainRoot, refs);
+}
 
 /** 工作区磁盘技能固定目录（相对工作区根） */
 const DISK_SKILLS_DIR = '.yuna/skills';
@@ -1094,13 +1109,13 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       if (isNestedPath(abs, baseMain)) {
         return { ok: false, error: 'nested-with-main' };
       }
-      // info 参考记忆按身份键读取（存量裸键兼容回退）；查重/嵌套/写入统一用同一份列表。
+      // info 参考记忆按身份键读取（folder 态清单文件优先，存量裸键兼容回退）；查重/嵌套/写入统一用同一份列表。
       // info mainPath 指定历史主项目时用其 folder 键（历史项目自身身份，与当前挂载身份无关）
       // info 身份键按调用窗口解析（editor 窗口按自身根身份绑定参考记忆）
       const currentKey = mainPathRaw
         ? folderIdentityOf(baseMain)
         : readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(baseMain);
-      const existing = readRefsForIdentity(snapshot, currentKey);
+      const existing = readRefsForIdentityWithFile(snapshot, currentKey);
       if (existing.some((p) => normRootKey(p) === normRootKey(abs))) {
         return { ok: false, error: 'already-referenced' };
       }
@@ -1125,6 +1140,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         ...snapshot.refsByProject,
         [currentKey]: refsAfterAdd,
       };
+      // info 清单文件双写：folder 目录身份时落盘主项目内 .yuna/references.json（跨实例共享权威）；
+      // info 身份升级搬键不清文件（文件保留为目录态持久记忆，重开目录时参考项目按主项目记忆复活）
+      await syncWorkspaceRefsFile(currentKey, refsAfterAdd);
       // info 单向身份升级（仅作用于当前挂载工作区；mainPath 历史绑定不升级当前身份）：
       // folder 态绑定首个子项目 → 创建 untitled 临时工作区文件，身份随之切换；
       // refs 记忆同步从 folder 键搬到 untitled 键（身份即存储边界）；
@@ -1201,12 +1219,16 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       // info 身份键必须与 addReference / folders 组装同源：按调用窗口解析（editor 窗口独立项目下
       // info 窗口身份 ≠ 全局身份，读全局身份会落到错误的 refs 键，导致「看得见却删不掉」报 not-referenced）
       const mainKey = readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(root);
-      const existing = readRefsForIdentity(snapshot, mainKey);
+      // info 基底清单文件优先：另一实例写入文件的项在当前实例同样可见可删（防 store 分叉后 not-referenced）
+      const existing = readRefsForIdentityWithFile(snapshot, mainKey);
       const next = existing.filter((p) => normRootKey(p) !== key);
       if (next.length === existing.length) {
         return { ok: false, error: 'not-referenced' };
       }
       snapshot.refsByProject = { ...snapshot.refsByProject, [mainKey]: next };
+      // info 清单文件双写：folder 目录身份时落盘收缩后清单（空清单也显式落盘，防被移除项经文件通道复活）；
+      // info untitled/file 身份不接管（载体回写负责）
+      await syncWorkspaceRefsFile(mainKey, next);
       // info 单向语义：移除全部子项目不降级身份（untitled 临时文件保留，可继续保存或继续编辑）
       writeSnapshot(snapshot);
       // info 记忆载体回写：把收缩后的参考列表写回载体文件（.yuna-workspace），否则重开/冷启动
@@ -1406,8 +1428,9 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(winRootEntry.root);
         const winRefs = readRefsForIdentity(winSnap, fromIdentity);
         if (winRefs.length > 0 && toIdentity !== fromIdentity) {
-          // info 目标身份槽可能已有记忆（同根窗口身份与全局身份重合）：合并去重，不覆盖
-          const merged = [...readRefsForIdentity(winSnap, toIdentity)];
+          // info 目标身份槽可能已有记忆（同根窗口身份与全局身份重合）：合并去重，不覆盖；
+          // info 合并基底清单文件优先——sync 文件时以 merged 全量落盘，基底缺文件项会冲掉另一实例写入的清单
+          const merged = [...readRefsForIdentityWithFile(winSnap, toIdentity)];
           for (const p of winRefs) {
             if (!merged.some((q) => normRootKey(q) === normRootKey(p))) {
               merged.push(p);
@@ -1415,6 +1438,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           }
           delete winSnap.refsByProject[fromIdentity];
           winSnap.refsByProject = { ...winSnap.refsByProject, [toIdentity]: merged };
+          // info 回落目标为 folder 目录身份时同步清单文件（否则回落 refs 与文件失联，跨实例不一致）
+          await syncWorkspaceRefsFile(toIdentity, merged);
           // info 会话归属随身份回落；但回落目标与全局身份重合时，迁移会把窗口临时工作区的
           // info 会话并入全局线程列表（跨窗口泄漏），故仅非共享目标身份才迁移
           if (toIdentity !== readIdeWorkspaceIdentity()) {
@@ -1641,15 +1666,28 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       );
       // info refsByPath：身份键 → 目录存在的参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取；
       // 存量裸键迁移为 folder 身份键后输出，键形统一）
+      // info 取值与键集均与 folders 同源：值走清单文件优先通道（folder 态仓库内 .yuna/references.json 为权威，
+      // 跨实例一致），键集在 store 现存键之外补齐最近目录与当前主根——
+      // 否则另一实例仅写入清单文件、本实例 store 无该键时，folders 可见而 refsByPath 缺项（展示与权威分叉）
       const refsByPath: Record<string, string[]> = {};
-      for (const [rawKey, refs] of Object.entries(snapshot.refsByProject)) {
-        const key = rawKey.startsWith('folder:') ||
-          rawKey.startsWith('untitled:') ||
-          rawKey.startsWith('file:')
-          ? rawKey
-          : `folder:${rawKey}`;
+      const identityKeys = new Set<string>();
+      for (const rawKey of Object.keys(snapshot.refsByProject)) {
+        identityKeys.add(
+          rawKey.startsWith('folder:') ||
+            rawKey.startsWith('untitled:') ||
+            rawKey.startsWith('file:')
+            ? rawKey
+            : `folder:${rawKey}`,
+        );
+      }
+      for (const dir of [...paths, snapshot.root]) {
+        if (dir) {
+          identityKeys.add(folderIdentityOf(dir));
+        }
+      }
+      for (const key of identityKeys) {
         const validRefs: string[] = [];
-        for (const ref of refs) {
+        for (const ref of readRefsForIdentityWithFile(snapshot, key)) {
           try {
             if ((await fs.stat(ref)).isDirectory()) {
               validRefs.push(ref);

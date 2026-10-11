@@ -2,7 +2,8 @@
  * workspaceRpc reference 管理 action 测试。
  *
  * 覆盖：addReference 校验矩阵（存在性/目录/绝对路径/与主根冲突/嵌套/去重）、
- * removeReference（主项目禁删/未知键/成功移除）、workspace:get 返回 folders + untitledConfigPath。
+ * removeReference（主项目禁删/未知键/成功移除）、workspace:get 返回 folders + untitledConfigPath、
+ * refs 清单文件双写（folder 身份落盘 .yuna/references.json 跨实例共享）。
  */
 
 import fs from 'node:fs/promises';
@@ -475,5 +476,83 @@ describe('workspace:removeReference 回写全局身份载体（global-file-carri
     // info 重开：被移除项不复活
     await workspaceRpc(makeProps('workspace:openWorkspaceFile', [wsFile]));
     expect(refsOf(fileKey).some((p) => normKeyOf(p) === normKeyOf(refA))).toBe(false);
+  });
+});
+
+describe('workspace refs 清单文件双写（.yuna/references.json 跨实例共享）', () => {
+  /** 独立主项目根（folder 身份挂载，不与前置用例的 untitled 态相互污染） */
+  let fileMainRoot = '';
+  /** 该主项目的清单文件绝对路径 */
+  let refsFilePath = '';
+
+  /** 重置快照为纯 folder 身份（store refs 为空；identity 显式 folder 键） */
+  function resetFolderSnapshot(): void {
+    writeWorkspaceSnapshotV2({
+      root: fileMainRoot,
+      recents: [fileMainRoot],
+      refsByProject: {},
+      untitledConfigPath: null,
+      identity: `folder:${normKeyOf(fileMainRoot)}`,
+    });
+  }
+
+  beforeAll(async () => {
+    fileMainRoot = path.join(path.dirname(mainRoot), 'refs-file-main');
+    refsFilePath = path.join(fileMainRoot, '.yuna', 'references.json');
+    await fs.mkdir(fileMainRoot, { recursive: true });
+  });
+
+  it('folder 身份添加参考项目：清单文件落盘主项目内（身份升级搬键不清文件）', async () => {
+    resetFolderSnapshot();
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refA]));
+    expect(add.ok).toBe(true);
+    // info 文件权威内容 = 添加后清单；refs 记忆虽搬到 untitled 键，文件保留为目录态持久记忆
+    const raw = JSON.parse(await fs.readFile(refsFilePath, 'utf-8')) as { refs: string[] };
+    expect(raw.refs.map((p) => normKeyOf(p))).toEqual([normKeyOf(refA)]);
+  });
+
+  it('store 为空但清单文件有项：移除仍命中（基底文件优先）并落盘空清单', async () => {
+    // info 模拟另一实例只写了文件、本实例 store 无记忆的分叉场景：文件通道必须可见可删
+    resetFolderSnapshot();
+    await fs.mkdir(path.dirname(refsFilePath), { recursive: true });
+    await fs.writeFile(refsFilePath, JSON.stringify({ refs: [refA] }), 'utf-8');
+    const remove = await workspaceRpc(
+      makeProps('workspace:removeReference', [normKeyOf(refA)]),
+    );
+    expect(remove.ok).toBe(true);
+    // info 空清单显式落盘（防被移除项经文件通道复活），store folder 键同步收缩
+    const raw = JSON.parse(await fs.readFile(refsFilePath, 'utf-8')) as { refs: string[] };
+    expect(raw.refs).toEqual([]);
+    expect(refsOf(`folder:${normKeyOf(fileMainRoot)}`)).toEqual([]);
+  });
+
+  it('mainPath 历史主项目绑定：清单文件写入该项目目录（不升级当前身份）', async () => {
+    resetFolderSnapshot();
+    const add = await workspaceRpc(makeProps('workspace:addReference', [refB, fileMainRoot]));
+    expect(add.ok).toBe(true);
+    const raw = JSON.parse(await fs.readFile(refsFilePath, 'utf-8')) as { refs: string[] };
+    expect(raw.refs.map((p) => normKeyOf(p))).toEqual([normKeyOf(refB)]);
+    // info 历史绑定不升级当前身份：identity 保持 folder 键原样
+    const snap = readWorkspaceSnapshotV2();
+    expect(snap.identity).toBe(`folder:${normKeyOf(fileMainRoot)}`);
+  });
+
+  it('listRecents.refsByPath 与 folders 同源：store 无 folder 键但清单文件有项时仍返回', async () => {
+    // info 模拟另一实例仅写入清单文件、本实例 store 无该 folder 键的分叉场景：
+    // info folders 组装走文件优先能显示，refsByPath 必须同样可见，否则侧栏展示与权威分叉
+    resetFolderSnapshot();
+    await fs.rm(path.dirname(refsFilePath), { recursive: true, force: true });
+    // info 对照基线：无清单文件时该 folder 键不出现（键集不会凭空产生，断言非恒真）
+    const before = await workspaceRpc(makeProps('workspace:listRecents', []));
+    const beforeRefs = (before.refsByPath ?? {}) as Record<string, string[]>;
+    expect(beforeRefs[`folder:${normKeyOf(fileMainRoot)}`]).toBeUndefined();
+    await fs.mkdir(path.dirname(refsFilePath), { recursive: true });
+    await fs.writeFile(refsFilePath, JSON.stringify({ refs: [refA] }), 'utf-8');
+    expect(refsOf(`folder:${normKeyOf(fileMainRoot)}`)).toEqual([]);
+    const r = await workspaceRpc(makeProps('workspace:listRecents', []));
+    const refsByPath = (r.refsByPath ?? {}) as Record<string, string[]>;
+    expect(refsByPath[`folder:${normKeyOf(fileMainRoot)}`]?.map((p) => normKeyOf(p))).toEqual([
+      normKeyOf(refA),
+    ]);
   });
 });

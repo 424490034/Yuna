@@ -16,7 +16,7 @@ import { buildFolder, normRootKey, type YunaFolder } from '../../types/ide/works
 import {
   folderIdentityOf,
   workspaceFileIdentityOf,
-  readRefsForIdentity,
+  readRefsForIdentityWithFile,
   readWorkspaceSnapshotV2,
   writeWorkspaceSnapshotV2,
   type IdeWorkspaceSnapshotV2,
@@ -293,7 +293,7 @@ export function buildFoldersForWindowRoot(
   const identity =
     identityOverride ??
     (configPath ? workspaceFileIdentityOf(configPath) : folderIdentityOf(root));
-  const refPaths = readRefsForIdentity(snapshot, identity);
+  const refPaths = readRefsForIdentityWithFile(snapshot, identity);
   const refs = refPaths.map((p) => buildFolder('reference', p));
   return [buildFolder('main', root), ...refs];
 }

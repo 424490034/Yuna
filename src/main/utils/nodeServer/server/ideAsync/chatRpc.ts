@@ -141,7 +141,7 @@ import {
 } from '../../../aiRuntime/ide/goals/goalContinuation';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import {
-  readRefsForIdentity,
+  readRefsForIdentityWithFile,
   readWorkspaceSnapshotV2,
   resolveWorkspaceIdentityPreference,
 } from './workspaceSnapshot';
@@ -171,7 +171,7 @@ function resolveReferenceRoots(identity: string | null | undefined): string[] {
   if (!identity) {
     return [];
   }
-  return readRefsForIdentity(readWorkspaceSnapshotV2(), identity);
+  return readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity);
 }
 
 /** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */
