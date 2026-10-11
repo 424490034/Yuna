@@ -101,6 +101,7 @@ function setup(): { term: HeadlessTerminal; det: TerminalCommandDetection } {
 			addMark: () => {},
 		},
 		NONCE,
+		process.platform,
 	);
 	return { term, det };
 }

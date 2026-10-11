@@ -5,9 +5,40 @@ import {
 	deserializeOsc633Message,
 	derivePromptTerminator,
 	parseKeyValueAssignment,
+	sanitizeCwd,
 	splitOsc633,
 	stripSgrFromPrompt,
 } from '../shellIntegrationOscCodec';
+
+describe('cwd 清洗', () => {
+	it('Windows 平台盘符大写，其它平台保持原样', () => {
+		expect(sanitizeCwd('d:/repo', 'win32')).toBe('D:/repo');
+		expect(sanitizeCwd('d:/repo', 'linux')).toBe('d:/repo');
+		expect(sanitizeCwd('d:/repo', 'darwin')).toBe('d:/repo');
+	});
+
+	it('剥除外层成对引号后再判定盘符', () => {
+		expect(sanitizeCwd('"d:/repo"', 'win32')).toBe('D:/repo');
+		expect(sanitizeCwd("'d:/repo'", 'win32')).toBe('D:/repo');
+	});
+
+	it('全局 process 缺失时仍按传入平台工作（渲染层回归）', () => {
+		// 渲染层无 Node 全局 process，缺失进程平台时必须只依赖显式入参而不抛错
+		const holder = globalThis as { process?: unknown };
+		const original = holder.process;
+		let win32Result = '';
+		let linuxResult = '';
+		holder.process = undefined;
+		try {
+			win32Result = sanitizeCwd('d:/repo', 'win32');
+			linuxResult = sanitizeCwd('d:/repo', 'linux');
+		} finally {
+			holder.process = original;
+		}
+		expect(win32Result).toBe('D:/repo');
+		expect(linuxResult).toBe('d:/repo');
+	});
+});
 
 describe('OSC 633 还原', () => {
 	it('\\x3b → 分号、\\\\ → 反斜杠、非法 \\xZZ 保持原样、大小写不敏感', () => {
