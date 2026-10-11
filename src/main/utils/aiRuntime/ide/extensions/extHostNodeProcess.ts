@@ -109,9 +109,33 @@ function spawnHostChild(): Electron.UtilityProcess {
   return child;
 }
 
+/**
+ * info 判断来源页面是否为本应用可信表面。
+ *
+ * info 打包态渲染层为 file:// 页面，开发态为 dev server（resolveHtmlPath：http://127.0.0.1:<PORT>）。
+ * info 其余来源（应用内加载的远程内容等）一律拒绝建立宿主通道。
+ */
+function isAllowedYunaSurface(frameUrl: string): boolean {
+  if (frameUrl.startsWith('file://')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(frameUrl);
+    // info 开发态端口口径与 resolveHtmlPath 一致（env PORT 或默认 3000）
+    const devPort = process.env.PORT || '3000';
+    return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port === devPort;
+  } catch {
+    return false;
+  }
+}
+
 /** info 注册扩展宿主通道 IPC（主进程加载时调用一次） */
 export function registerExtHostNodeIpc(): void {
   ipcMain.on(CHANNEL_CONNECT, (event) => {
+    // info 加固：先校验来源页面，防止应用内远程内容窗口获取宿主子进程通道
+    if (!isAllowedYunaSurface(event.senderFrame?.url ?? '')) {
+      return;
+    }
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) {
       return;

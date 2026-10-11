@@ -5,7 +5,7 @@
  * 并在其上收敛详情视图与全部写动作（安装 / 卸载 / 启停 / VSIX），
  * 使面板根组件只做展示组装。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
 	getExtensionDetail,
 	getHostSettings,
@@ -105,6 +105,8 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+	// info 详情竞态守卫：仅最后一次 openDetail 的响应允许写入状态，拦截旧响应晚到覆盖
+	const latestDetailIdRef = useRef<string | null>(null);
 	// info VS Code 同步：忙碌位、最近一次结论与两阶段进度
 	const [syncBusy, setSyncBusy] = useState(false);
 	const [syncResult, setSyncResult] = useState<ExtVscodeSyncResult | null>(null);
@@ -214,14 +216,28 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 		[runAction]
 	);
 
-	/** 打开扩展详情 */
+	/** 打开扩展详情（结果经 latestDetailIdRef 竞态守卫后写入状态） */
 	const openDetail = useCallback((id: string) => {
+		latestDetailIdRef.current = id;
 		setDetailOpen(true);
 		setDetail(null);
 		setDetailLoading(true);
 		void getExtensionDetail(id)
-			.catch((error: unknown) => setActionError(errorTextOf(error)))
-			.finally(() => setDetailLoading(false));
+			.then((result) => {
+				if (latestDetailIdRef.current === id) {
+					setDetail(result);
+				}
+			})
+			.catch((error: unknown) => {
+				if (latestDetailIdRef.current === id) {
+					setActionError(errorTextOf(error));
+				}
+			})
+			.finally(() => {
+				if (latestDetailIdRef.current === id) {
+					setDetailLoading(false);
+				}
+			});
 	}, []);
 
 	return {
