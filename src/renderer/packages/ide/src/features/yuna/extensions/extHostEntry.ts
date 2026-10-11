@@ -95,6 +95,10 @@ export interface ExtInstalledDescriptor {
 	installPath?: string;
 	/** 是否为内置扩展（随应用分发、不可卸载；供宿主描述与 `vscode.Extension.isBuiltin` 使用） */
 	isBuiltin?: boolean;
+	/** 清单是否声明 `main` 入口（由主进程读清单补出，见 `listInstalled`） */
+	hasMainEntry?: boolean;
+	/** 清单是否声明 `browser` 入口（由主进程读清单补出，见 `listInstalled`） */
+	hasBrowserEntry?: boolean;
 }
 
 /** 扩展在宿主上的登记句柄（统一「Web Worker 宿主」与「Node 进程宿主」两种注册方式） */
@@ -256,6 +260,46 @@ const registeredApis = new Map<string, ExtHostRegistration>();
 const registeredFileDisposables = new Map<string, IDisposable[]>();
 
 /**
+ * 本次会话是否启用浏览器（Worker）扩展宿主。
+ *
+ * 由宿主编排在**服务构造前**按官方 `extensions.webWorker: 'auto'` 口径定型，构造后无法更改
+ * （该开关是 `IExtensionService` 的构造入参）。取值同时决定桌面语义选择器的
+ * `hasWebWorkerExtHost`（web 类型分支是否可达），两处必须同源，否则选择器会给出不存在的宿主。
+ */
+let workerExtensionHostEnabled = true;
+
+/**
+ * 判定安装集里是否存在「只声明 browser 入口」的扩展（官方 `extensions.webWorker: 'auto'` 口径）。
+ *
+ * 浏览器（Worker）扩展宿主只在真的有浏览器扩展时才有存在意义：官方把
+ * `extensions.webWorker` 默认成 `'auto'`，并由 `LazyCreateExtensionHostManager` 保证
+ * 「宿主持有扩展才真正创建 iframe + worker」。同一口径前移到宿主服务构造前，使无浏览器扩展时
+ * 该宿主整个不存在——不再为「无入口点的声明式内置扩展」白建一个扩展宿主及其 worker。
+ */
+function hasWebOnlyInstalledExtension(installed: readonly ExtInstalledDescriptor[]): boolean {
+	return installed.some(
+		(descriptor) => descriptor.enabled && descriptor.hasBrowserEntry === true && descriptor.hasMainEntry !== true
+	);
+}
+
+/**
+ * 读取安装集并判定是否需要浏览器扩展宿主。
+ *
+ * 取不到安装清单（非生产路径）时返回 true：宁可多建一个宿主，也不因缺信息把扩展丢在无宿主的运行位置。
+ * 清单读取失败时返回 false——该情形下引导会整体上报失败、不会有任何扩展被注册（见 `bootstrapExtHost`）。
+ */
+async function detectWebOnlyInstalledExtension(deps?: ExtHostBootstrapDeps): Promise<boolean> {
+	if (!deps) {
+		return true;
+	}
+	try {
+		return hasWebOnlyInstalledExtension(await deps.listInstalled());
+	} catch {
+		return false;
+	}
+}
+
+/**
  * 初始化宿主服务（幂等；失败返回 false 而不抛出，避免拖垮 IDE 启动）。
  *
  * 传入 deps 时会把已保存的扩展配置投影进 vscode 用户配置（P6-2）。
@@ -278,20 +322,33 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 诊断桥补链（须在 initialize 之前：顾客实例化发生在首个宿主启动时，
 		// info 其解析 UriIdentityService 的注册必须先于服务集合冻结）
 		await installExtDiagnosticsBridge();
+		// info 浏览器（Worker）扩展宿主的存亡须在服务构造前定案（该开关是 IExtensionService 的构造入参）：
+		// info 按官方桌面版 `extensions.webWorker: 'auto'` 口径，只有安装集里真的存在「只声明 browser 入口」
+		// info 的扩展时才创建它；没有就整个不建——声明式内置扩展（无任何入口点）因此回到本地进程宿主，
+		// info 与官方桌面语义一致（官方桌面版也不会为它们拉起浏览器扩展宿主）。
+		// info Node 进程宿主模式才做此判定：Worker 宿主模式（extHostNode=0）下它是唯一宿主，必须启用。
+		if (isNodeProcessHost()) {
+			workerExtensionHostEnabled = await detectWebOnlyInstalledExtension(deps);
+			const logInit = deps?.log ?? ((message: string) => console.log(message));
+			logInit(
+				`[ext-host] 浏览器扩展宿主：${
+					workerExtensionHostEnabled ? '启用（安装集存在 browser 入口扩展）' : '关闭（安装集无 browser 入口扩展）'
+				}`
+			);
+		} else {
+			workerExtensionHostEnabled = true;
+		}
 		await initialize(
 			{
 				...getConfigurationServiceOverride(),
 				...getFilesServiceOverride(),
 				...getLanguagesServiceOverride(),
-				// info Node 进程宿主与浏览器（Worker）宿主**并存**（官方桌面语义）：
-			// info - 桌面扩展（main 入口，eslint / prettier 等）由注入的 LocalProcess 宿主（独立 Node 子进程）承载
-			// info - web 类扩展（只声明 browser 入口，代码依赖 DOM / importScripts）由 Worker 宿主承载——
-			// info   官方 `pickRunningLocation` 对 web 扩展固定返回 LocalWebWorker，压入 Node 宿主会被静默丢弃
-			// info Worker 宿主为懒启动（官方 EagerManualStart：初始不自动拉起，首个扩展分配时才启动），
-			// info 无 web 扩展时不会产生启动开销
-			...getExtensionsServiceOverride(
-				{ enableWorkerExtensionHost: true }
-			),
+				// info Node 进程宿主与浏览器（Worker）宿主按需并存（官方桌面语义）：
+				// info - 桌面扩展（main 入口，eslint / prettier 等）由注入的 LocalProcess 宿主（独立 Node 子进程）承载
+				// info - 只声明 browser 入口的浏览器扩展由 Worker 宿主承载（压入 Node 宿主会被静默丢弃）
+				// info Worker 宿主的存亡按官方 `extensions.webWorker: 'auto'` 口径在上方定案：
+				// info 安装集无浏览器扩展时关闭它，避免为一个没人用的宿主拉起 iframe + worker
+				...getExtensionsServiceOverride({ enableWorkerExtensionHost: workerExtensionHostEnabled }),
 				...getModelServiceOverride(),
 				...getEditorServiceOverride(() => Promise.resolve(undefined)),
 				...getTextmateServiceOverride(),
@@ -313,7 +370,11 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 必须在任何扩展注册（deltaExtensions）之前完成：注册闸门与运行位置分配共用该字段。
 		try {
 			const extensionService = await getService(IExtensionService);
-			desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind);
+			// info 选择器与宿主开关同源：浏览器宿主不存在时 web 类型分支不可达（官方 hasWebWorkerExtHost 门控），
+			// info 否则选择器会给出一个没有宿主的运行位置——闸门放行、分配阶段无人承载
+			desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind, {
+				hasWebWorkerExtHost: workerExtensionHostEnabled,
+			});
 			if (!desktopKindPickerInstalled) {
 				console.warn('[ext-host] 宿主类型选择器装配失败，回退为补齐 browser 入口点的兼容路径');
 			}
@@ -453,6 +514,12 @@ async function registerSingleExtension(
 		// info 官方 `pickRunningLocation` 对 web 扩展固定返回 LocalWebWorker，Node 宿主无法执行
 		// info browser 代码，混入本地进程宿主会被分派语义静默丢弃（tsserver 语言特性即此类）
 		if (hasOnlyBrowserEntryPoint(manifest)) {
+			if (!workerExtensionHostEnabled) {
+				// info 本会话启动时安装集内没有浏览器扩展，浏览器宿主已按官方 `extensions.webWorker: 'auto'`
+				// info 口径关闭（构造期定型，无法中途补开）。此处显式上报而非静默丢弃：该扩展只在重载 IDE
+				// info 后（启动判定重新看到它）才可运行。
+				throw new Error('扩展只声明 browser 入口，需要浏览器扩展宿主；请重载 IDE 后重试');
+			}
 			await registerWorkerExtension(descriptor, hostManifest, deps);
 			return;
 		}
@@ -708,6 +775,7 @@ export function resetExtHostStateForTest(): void {
 	extensionServicePromise = null;
 	nodeProcessHostOverride = null;
 	desktopKindPickerInstalled = false;
+	workerExtensionHostEnabled = true;
 	registeredIds.clear();
 	registeredApis.clear();
 	registeredFileDisposables.clear();

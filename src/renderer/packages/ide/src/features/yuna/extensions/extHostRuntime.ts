@@ -44,6 +44,10 @@ interface RegistryItem {
 	installPath?: string;
 	/** 是否为内置扩展（随应用分发、不可卸载） */
 	isBuiltin?: boolean;
+	/** 清单是否声明 `main` 入口（仅在请求 `withEntryPoints` 时由主进程读清单补出） */
+	hasMainEntry?: boolean;
+	/** 清单是否声明 `browser` 入口（仅在请求 `withEntryPoints` 时由主进程读清单补出） */
+	hasBrowserEntry?: boolean;
 }
 
 /** 调用扩展管理 RPC（统一 POST） */
@@ -82,7 +86,12 @@ export function buildExtensionFileUrl(id: string, relative: string): string {
 export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 	return {
 		async listInstalled(): Promise<ExtInstalledDescriptor[]> {
-			const resp = await callExtensionsRpc<{ ok: boolean; items?: RegistryItem[] }>({ action: 'extensions:list' });
+			// info withEntryPoints 打开：宿主引导须在服务构造前知道「是否存在浏览器扩展」，
+			// info 据此按官方 `extensions.webWorker: 'auto'` 口径决定浏览器（Worker）扩展宿主的存亡
+			const resp = await callExtensionsRpc<{ ok: boolean; items?: RegistryItem[] }>({
+				action: 'extensions:list',
+				payload: { withEntryPoints: true },
+			});
 			// info installPath 供 Node 进程宿主以 file:// 加载扩展代码（Web Worker 宿主用不到）
 			return (resp.items ?? []).map((item) => ({
 				id: item.id,
@@ -90,6 +99,8 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 				enabled: item.enabled,
 				installPath: item.installPath,
 				isBuiltin: item.isBuiltin === true,
+				hasMainEntry: item.hasMainEntry === true,
+				hasBrowserEntry: item.hasBrowserEntry === true,
 			}));
 		},
 		// info 宿主文件系统按需解析：只在宿主真正读取某文件时才问一次，注册阶段不遍历扩展目录

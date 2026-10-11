@@ -1,10 +1,12 @@
 /**
- * 宿主类型分派测试：断言桌面语义（VS Code NodeExtensionHostKindPicker 口径）下的宿主选择结果。
+ * 宿主类型分派测试：断言桌面语义（VS Code 桌面版 `NativeExtensionHostKindPicker` 口径）下的宿主选择结果。
  */
 import {
 	HOST_KIND_LOCAL_PROCESS,
 	HOST_KIND_LOCAL_WEB_WORKER,
 	HOST_KIND_REMOTE,
+	HOST_PREFERENCE_NONE,
+	HOST_PREFERENCE_REMOTE,
 	createDesktopHostKindPicker,
 	installDesktopHostKindPicker,
 } from '../extHostKindPicker';
@@ -22,13 +24,13 @@ describe('桌面语义宿主类型分派', () => {
 		expect(picker.pickExtensionHostKind(id('a.a'), ['workspace'], true, false)).toBe(HOST_KIND_LOCAL_PROCESS);
 	});
 
-	it('只声明 browser（web 类型）的本地扩展进入 Web Worker 宿主（官方桌面语义）', () => {
+	it('只声明 browser（web 类型）的本地扩展进入 Web Worker 宿主', () => {
 		const picker = createDesktopHostKindPicker();
 
 		expect(picker.pickExtensionHostKind(id('b.b'), ['web'], true, false)).toBe(HOST_KIND_LOCAL_WEB_WORKER);
 	});
 
-	it('同时具备两种入口时按官方 pickRunningLocation 顺序语义：workspace 本地立即返回本地进程宿主', () => {
+	it('同时具备两种入口时按声明顺序语义：workspace 在前立即返回本地进程宿主', () => {
 		const picker = createDesktopHostKindPicker();
 
 		expect(picker.pickExtensionHostKind(id('c.c'), ['workspace', 'web'], true, false)).toBe(HOST_KIND_LOCAL_PROCESS);
@@ -46,31 +48,62 @@ describe('桌面语义宿主类型分派', () => {
 		expect(picker.pickExtensionHostKind(id('e.e'), ['workspace'], false, true)).toBe(HOST_KIND_REMOTE);
 	});
 
-	it('无法运行（无入口点且不可远端执行）时返回 null', () => {
+	it('无入口点的声明式扩展（清单推导 ui/workspace/web）本地安装进入本地进程宿主', () => {
 		const picker = createDesktopHostKindPicker();
 
-		expect(picker.pickExtensionHostKind(id('f.f'), [], true, false)).toBeNull();
-		expect(picker.pickExtensionHostKind(id('f.f'), ['web'], false, false)).toBeNull();
-		// info web 扩展无论本地/远端安装都可运行于 Worker 宿主
-		expect(picker.pickExtensionHostKind(id('f2.f2'), ['web'], false, true)).toBe(HOST_KIND_LOCAL_WEB_WORKER);
+		// info 官方桌面版对这类扩展同样返回 LocalProcess：ui 分支优先命中，且不依赖浏览器扩展宿主
+		expect(picker.pickExtensionHostKind(id('f.f'), ['ui', 'workspace', 'web'], true, false)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+	});
+
+	it('无法运行（无候选运行位置）时返回 null', () => {
+		const picker = createDesktopHostKindPicker();
+
+		expect(picker.pickExtensionHostKind(id('g.g'), [], true, false)).toBeNull();
+		// info 官方语义：web 分支要求本地安装（远端安装的 web 扩展在本 IDE 无宿主承载）
+		expect(picker.pickExtensionHostKind(id('g.g'), ['web'], false, false)).toBeNull();
+		expect(picker.pickExtensionHostKind(id('g.g'), ['web'], false, true)).toBeNull();
 	});
 
 	it('web 与 workspace 组合按声明顺序生效：web 在前返回 Worker 宿主', () => {
 		const picker = createDesktopHostKindPicker();
 
-		expect(picker.pickExtensionHostKind(id('c2.c2'), ['web', 'workspace'], true, false)).toBe(
+		expect(picker.pickExtensionHostKind(id('h.h'), ['web', 'workspace'], true, false)).toBe(
 			HOST_KIND_LOCAL_WEB_WORKER
+		);
+	});
+
+	it('浏览器扩展宿主不存在时 web 分支不可达：声明式扩展回到本地进程宿主', () => {
+		const picker = createDesktopHostKindPicker(undefined, { hasWebWorkerExtHost: false });
+
+		// info 官方 hasWebWorkerExtHost 门控：宿主不存在时不把 web 类型派给一个不存在的运行位置
+		expect(picker.pickExtensionHostKind(id('i.i'), ['ui', 'workspace', 'web'], true, false)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+		expect(picker.pickExtensionHostKind(id('i.i'), ['web'], true, false)).toBeNull();
+	});
+
+	it('运行位置偏好为远端时 ui 类型不作本地立即定案', () => {
+		const picker = createDesktopHostKindPicker();
+
+		// info 官方语义：偏好远端时本地候选先入列，最终仍取首个候选（本地进程宿主）
+		expect(picker.pickExtensionHostKind(id('j.j'), ['ui'], true, false, HOST_PREFERENCE_REMOTE)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+		expect(picker.pickExtensionHostKind(id('j.j'), ['ui', 'workspace'], true, false, HOST_PREFERENCE_NONE)).toBe(
+			HOST_KIND_LOCAL_PROCESS
 		);
 	});
 
 	it('显式指定的宿主类型优先于类型分派', () => {
 		const picker = createDesktopHostKindPicker((extensionId) =>
-			extensionId === 'g.g' ? HOST_KIND_REMOTE : undefined
+			extensionId === 'k.k' ? HOST_KIND_REMOTE : undefined
 		);
 
 		// info 即使清单推导为 workspace 且本地安装（默认会判为本地进程宿主），强制值仍生效
-		expect(picker.pickExtensionHostKind(id('g.g'), ['workspace'], true, false)).toBe(HOST_KIND_REMOTE);
-		expect(picker.pickExtensionHostKind(id('h.h'), ['workspace'], true, false)).toBe(HOST_KIND_LOCAL_PROCESS);
+		expect(picker.pickExtensionHostKind(id('k.k'), ['workspace'], true, false)).toBe(HOST_KIND_REMOTE);
+		expect(picker.pickExtensionHostKind(id('l.l'), ['workspace'], true, false)).toBe(HOST_KIND_LOCAL_PROCESS);
 	});
 });
 
@@ -85,7 +118,20 @@ describe('宿主选择器安装', () => {
 		expect(installDesktopHostKindPicker(host)).toBe(true);
 		expect(host._extensionHostKindPicker).toBe(tracker._extensionHostKindPicker);
 		const installed = host._extensionHostKindPicker as DesktopExtHostKindPicker;
-		expect(installed.pickExtensionHostKind({ value: 'i.i' }, ['workspace'], true, false)).toBe(HOST_KIND_LOCAL_PROCESS);
+		expect(installed.pickExtensionHostKind({ value: 'm.m' }, ['workspace'], true, false)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+	});
+
+	it('把宿主开关透传给选择器（服务与追踪器上的实例同源）', () => {
+		const tracker: { _extensionHostKindPicker?: unknown } = {};
+		const host: { _extensionHostKindPicker?: unknown; _runningLocations?: unknown } = { _runningLocations: tracker };
+
+		expect(installDesktopHostKindPicker(host, undefined, { hasWebWorkerExtHost: false })).toBe(true);
+		const installed = host._extensionHostKindPicker as DesktopExtHostKindPicker;
+		expect(installed.pickExtensionHostKind({ value: 'n.n' }, ['ui', 'workspace', 'web'], true, false)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
 	});
 
 	it('追踪器缺失时不做任何替换并返回 false（调用方据此回退兼容路径）', () => {

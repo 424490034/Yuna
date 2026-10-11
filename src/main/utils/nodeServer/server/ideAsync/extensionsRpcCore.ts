@@ -199,7 +199,12 @@ export async function runExtensionsAction(
 				return { ok: true, installed };
 			}
 			case 'extensions:list': {
-				const items = await deps.listInstalledExtensions({ userDataDir: context.userDataDir });
+				// info withEntryPoints 由扩展宿主引导按需开启：读清单补出入口点标记，
+				// info 宿主据此按官方 `extensions.webWorker: 'auto'` 口径决定浏览器扩展宿主的存亡
+				const items = await deps.listInstalledExtensions({
+					userDataDir: context.userDataDir,
+					withEntryPoints: payload.withEntryPoints === true,
+				});
 				return { ok: true, items };
 			}
 			case 'extensions:activationIndex': {

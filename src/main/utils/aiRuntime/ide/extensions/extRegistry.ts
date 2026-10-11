@@ -36,6 +36,21 @@ export interface ExtRegistryEntry {
 	 * 派生标记：不落盘，由 `mergeBuiltinEntries` 按来源补出，供面板隐藏卸载入口。
 	 */
 	isBuiltin?: boolean;
+	/**
+	 * 清单是否声明 `main` 入口。
+	 *
+	 * 派生标记：不落盘，仅 `listInstalledExtensions` 带 `withEntryPoints` 时读清单补出，
+	 * 与 `hasBrowserEntry` 一起供扩展宿主按官方 `extensions.webWorker: 'auto'` 口径
+	 * 判断「是否存在只声明 browser 入口的扩展」。
+	 */
+	hasMainEntry?: boolean;
+	/**
+	 * 清单是否声明 `browser` 入口。
+	 *
+	 * 派生标记：不落盘，仅 `listInstalledExtensions` 带 `withEntryPoints` 时读清单补出。
+	 * `hasBrowserEntry` 真、`hasMainEntry` 假即浏览器扩展（只能在浏览器扩展宿主运行）。
+	 */
+	hasBrowserEntry?: boolean;
 }
 
 /** 注册表文件结构 */

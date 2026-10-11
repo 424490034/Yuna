@@ -158,9 +158,11 @@ jest.mock('../../utils/monacoEnvironment', () => ({}));
 /** 构造可控依赖 */
 function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtHostBootstrapDeps } {
 	const deps: ExtHostBootstrapDeps = {
+		// info 入口点标记由主进程读清单补出（见 extensions:list 的 withEntryPoints）：
+		// info 此处按生产声明给出，宿主开关判定与注册路径因此看到同一份事实
 		listInstalled: async () => [
-			{ id: 'demo.demo-ext', version: '1.2.3', enabled: true },
-			{ id: 'demo.disabled-ext', version: '1.0.0', enabled: false },
+			{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true },
+			{ id: 'demo.disabled-ext', version: '1.0.0', enabled: false, hasMainEntry: true },
 		],
 		readManifest: async () => ({
 			name: 'demo-ext',
@@ -265,7 +267,10 @@ describe('bootstrapExtHost（Node 进程宿主）', () => {
 
 	it('web 类扩展（只声明 browser 入口）改走 Worker 宿主注册（官方 pickRunningLocation 语义）', async () => {
 		const { deps } = createDeps({
-			listInstalled: async () => [{ id: 'web.web-ext', version: '1.0.0', enabled: true }],
+			// info 安装集里存在浏览器扩展 → 宿主引导按官方 `extensions.webWorker: 'auto'` 口径启用浏览器宿主
+			listInstalled: async () => [
+				{ id: 'web.web-ext', version: '1.0.0', enabled: true, hasBrowserEntry: true },
+			],
 			readManifest: async () => ({
 				name: 'web-ext',
 				publisher: 'web',
@@ -285,6 +290,51 @@ describe('bootstrapExtHost（Node 进程宿主）', () => {
 		expect(registerFileUrlCalls).toEqual([
 			{ inner: '/dist/web/extension.js', url: 'yuna-extension:///web.web-ext/1.0.0/dist/web/extension.js' },
 		]);
+	});
+
+	it('启动时安装集无浏览器扩展（宿主已按 auto 口径关闭）时，浏览器扩展被显式上报而非静默丢弃', async () => {
+		// info 宿主开关在服务构造前定型：启动判定没看到浏览器扩展就永久关闭本会话的浏览器宿主，
+		// info 此后（如会话中途安装）出现的浏览器扩展只能显式失败并提示重载，不能既无宿主又不报错
+		const { deps } = createDeps({
+			listInstalled: async () => [{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true }],
+			readManifest: async () => ({
+				name: 'web-ext',
+				publisher: 'web',
+				version: '1.0.0',
+				engines: { vscode: '*' },
+				browser: './dist/web/extension.js',
+			}),
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.registered).toEqual([]);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0]!.reason).toContain('浏览器扩展宿主');
+		expect(registerExtensionCalls).toHaveLength(0);
+		expect(deltaExtensionCalls).toHaveLength(0);
+	});
+
+	it('安装集有浏览器扩展时，宿主开关据此启用（main 入口扩展仍留在本地进程宿主）', async () => {
+		const { deps } = createDeps({
+			listInstalled: async () => [
+				{ id: 'web.web-ext', version: '1.0.0', enabled: true, hasBrowserEntry: true },
+				{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, hasMainEntry: true, installPath: 'D:/ext/d' },
+			],
+			// info 两条扩展的入口点不同：一条只声明 browser（浏览器扩展）、一条只声明 main（桌面扩展）
+			readManifest: async (id: string) => {
+				const [publisher, name] = id.split('.');
+				return id === 'web.web-ext'
+					? { name, publisher, version: '1.0.0', engines: { vscode: '*' }, browser: './dist/web.js' }
+					: { name, publisher, version: '1.2.3', engines: { vscode: '*' }, main: './out/extension.js' };
+			},
+		});
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.failures).toEqual([]);
+		expect(result.registered).toEqual(['web.web-ext', 'demo.demo-ext']);
+		// info 浏览器扩展走 Worker 宿主入口点登记，main 入口扩展走磁盘增量登记
+		expect(registerExtensionCalls).toHaveLength(1);
+		expect(deltaExtensionCalls).toHaveLength(1);
 	});
 });
 
