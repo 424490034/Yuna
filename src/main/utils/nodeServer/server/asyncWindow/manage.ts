@@ -13,6 +13,7 @@ export type YunaWindowManageAction =
   | 'close'
   | 'minimize'
   | 'toggleMaximize'
+  | 'toggleDevTools'
   | 'getState'
   | 'surfaceStatus'
   | 'quit'
@@ -128,6 +129,10 @@ export default async function (props: Props): Promise<YunaWindowManageResp> {
     }
     case 'getState':
       return { ok: true, maximized: win.isMaximized() };
+    // info 开发者工具开关用 toggle 语义：openDevTools 无法关闭（与 edgeWebViewHost 教训一致）
+    case 'toggleDevTools':
+      win.webContents.toggleDevTools();
+      return { ok: true };
     case 'surfaceStatus': {
       const surface = parseLayoutSurface(body.surface);
       if (!surface) {

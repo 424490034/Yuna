@@ -25,6 +25,7 @@ const PLATFORM_WINDOW_CHANNELS = new Set<string>([
   'app:windowClose',
   'app:windowMinimize',
   'app:windowToggleMaximize',
+  'app:windowToggleDevTools',
   'app:windowGetState',
   'browser:openWindow',
   'terminalWindow:open',
@@ -134,6 +135,8 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
           return await postWindowManage({ action: 'minimize' });
         case 'app:windowToggleMaximize':
           return await postWindowManage({ action: 'toggleMaximize' });
+        case 'app:windowToggleDevTools':
+          return await postWindowManage({ action: 'toggleDevTools' });
         case 'app:windowGetState':
           return await postWindowManage({ action: 'getState' });
         case 'browser:openWindow': {

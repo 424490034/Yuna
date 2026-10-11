@@ -82,6 +82,7 @@ export const messagesZhCN: Record<string, string> = {
   'app.help.documentation': '文档',
   'app.help.reportIssue': '反馈问题',
   'app.help.checkForUpdates': '检查更新',
+  'app.help.toggleDevTools': '切换开发者工具',
   'app.help.releases': '发布说明',
   'app.help.about': '关于 Yuna IDE',
   'app.help.aboutVersion': '版本 {{version}}',
