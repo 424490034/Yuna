@@ -5,6 +5,7 @@ import {
   normalizeIdentityKey,
   readRefsForIdentity,
   readWorkspaceSnapshotV2,
+  resolveStartupConfigPath,
   resolveWorkspaceIdentityPreference,
   writeWorkspaceSnapshotV2,
   workspaceStore,
@@ -32,6 +33,7 @@ describe('workspaceSnapshot V2', () => {
     expect(snapshot.recents).toEqual(['D:\\work\\main-project', 'D:\\work\\old']);
     expect(snapshot.refsByProject).toEqual({});
     expect(snapshot.untitledConfigPath).toBeNull();
+    expect(snapshot.lastConfigPath).toBeNull();
   });
 
   it('写读往返保留 refs 与 untitled 字段（identity 缺省按 untitled 推导）', () => {
@@ -40,6 +42,8 @@ describe('workspaceSnapshot V2', () => {
       recents: ['D:\\work\\main-project'],
       refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main'] },
       untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
+      // info 未保存组合工作区：载体文件同时写入 lastConfigPath（真实关闭窗口时的落盘形态）
+      lastConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
     };
     writeWorkspaceSnapshotV2(snapshot);
     // info 存量快照无 identity：读取侧按 untitled 临时文件推导身份键（V3 零迁移语义）
@@ -72,6 +76,9 @@ describe('workspaceSnapshot V2', () => {
       refsByProject: { 'd:/work/main-project': ['D:\\code\\vscode-main'] },
       untitledConfigPath: 'C:\\userData\\workspaces\\123.yuna-workspace',
     });
+    // info root 有效时 untitled 载体正常落盘
+    const trimmed = readWorkspaceSnapshotV2();
+    expect(trimmed.untitledConfigPath).toBe('C:\\userData\\workspaces\\123.yuna-workspace');
     writeWorkspaceSnapshotV2({
       root: null,
       recents: [],
@@ -82,6 +89,63 @@ describe('workspaceSnapshot V2', () => {
     expect(snapshot.root).toBeNull();
     expect(snapshot.untitledConfigPath).toBeNull();
     expect(snapshot.refsByProject['d:/work/main-project']).toEqual(['D:\\code\\vscode-main']);
+  });
+
+  it('lastConfigPath 承载已保存工作区载体（重启种子按它恢复而非 untitled 字段）', () => {
+    // info 已保存工作区文件：untitledConfigPath 为 null，仅 lastConfigPath 记录载体
+    writeWorkspaceSnapshotV2({
+      root: 'D:\\work\\main-project',
+      recents: ['D:\\work\\main-project', 'D:\\code\\combo.yuna-workspace'],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: 'D:\\code\\combo.yuna-workspace',
+    });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.lastConfigPath).toBe('D:\\code\\combo.yuna-workspace');
+    expect(resolveStartupConfigPath(snapshot)).toBe('D:\\code\\combo.yuna-workspace');
+  });
+
+  it('lastConfigPath 在 root 置空时归 null（载体随工作区失效）', () => {
+    writeWorkspaceSnapshotV2({
+      root: 'D:\\work\\main-project',
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: 'D:\\code\\combo.yuna-workspace',
+    });
+    expect(readWorkspaceSnapshotV2().lastConfigPath).toBe('D:\\code\\combo.yuna-workspace');
+    writeWorkspaceSnapshotV2({
+      root: null,
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: 'D:\\code\\combo.yuna-workspace',
+    });
+    expect(readWorkspaceSnapshotV2().lastConfigPath).toBeNull();
+  });
+
+  it('resolveStartupConfigPath：lastConfigPath 优先，存量快照回落 untitledConfigPath', () => {
+    // info 存量快照（无 lastConfigPath 键）：回落旧的未保存态语义
+    expect(
+      resolveStartupConfigPath({
+        root: 'D:\\work\\main',
+        recents: [],
+        refsByProject: {},
+        untitledConfigPath: 'C:\\userData\\workspaces\\legacy.yuna-workspace',
+      }),
+    ).toBe('C:\\userData\\workspaces\\legacy.yuna-workspace');
+    // info 新快照：lastConfigPath 权威（即使 untitled 字段另有值）
+    expect(
+      resolveStartupConfigPath({
+        root: 'D:\\work\\main',
+        recents: [],
+        refsByProject: {},
+        untitledConfigPath: null,
+        lastConfigPath: 'D:\\code\\combo.yuna-workspace',
+      }),
+    ).toBe('D:\\code\\combo.yuna-workspace');
+    // info 普通目录工作区：无载体
+    expect(resolveStartupConfigPath(emptySnapshot())).toBeNull();
   });
 
   it('buildCurrentFolders 物化主项目 + 参考项目（main 在前）', () => {
