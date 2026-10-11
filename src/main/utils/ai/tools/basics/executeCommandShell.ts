@@ -85,16 +85,26 @@ function buildCmdExeCommandLine(
 }
 
 /**
- * 解析可信的 System32/cmd.exe 路径
- * @returns cmd.exe 绝对路径
+ * 解析 System32 下可信系统工具绝对路径
+ * 裸名依赖 PATH 搜索，应用进程 PATH 受限时 spawn 会报 ENOENT（GUI 启动环境常见）
+ * @param name - 系统工具文件名（如 cmd.exe / taskkill.exe）
+ * @returns System32 绝对路径；非 Windows 原样返回裸名
  */
-function resolveTrustedWindowsCmdExe(): string {
+export function resolveTrustedWindowsSystemTool(name: string): string {
   if (process.platform !== 'win32') {
-    return 'cmd.exe';
+    return name;
   }
   const systemRoot =
     process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
-  return path.win32.join(systemRoot, 'System32', 'cmd.exe');
+  return path.win32.join(systemRoot, 'System32', name);
+}
+
+/**
+ * 解析可信的 System32/cmd.exe 路径
+ * @returns cmd.exe 绝对路径
+ */
+export function resolveTrustedWindowsCmdExe(): string {
+  return resolveTrustedWindowsSystemTool('cmd.exe');
 }
 
 /**

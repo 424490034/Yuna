@@ -4,6 +4,8 @@
 import {
   isLegacyWindowsPowerShell,
   translateCommandForShell,
+  resolveTrustedWindowsSystemTool,
+  resolveTrustedWindowsCmdExe,
 } from '../executeCommandShell';
 
 /** Windows PowerShell 5.1 典型路径 */
@@ -190,6 +192,43 @@ describe('translateCommandForShell', () => {
       expect(translateCommandForShell('echo hi>t.txt', PWSH7_PATH)).toBe(
         'echo hi >t.txt',
       );
+    });
+  });
+});
+
+describe('resolveTrustedWindowsSystemTool / resolveTrustedWindowsCmdExe', () => {
+  const ORIGINAL_SYSTEM_ROOT = process.env.SystemRoot;
+
+  afterEach(() => {
+    if (ORIGINAL_SYSTEM_ROOT === undefined) {
+      delete process.env.SystemRoot;
+    } else {
+      process.env.SystemRoot = ORIGINAL_SYSTEM_ROOT;
+    }
+  });
+
+  it('win32 下拼接 SystemRoot\\System32 绝对路径（不依赖 PATH 搜索）', () => {
+    withPlatform('win32', () => {
+      process.env.SystemRoot = 'C:\\Windows';
+      expect(resolveTrustedWindowsSystemTool('taskkill.exe')).toBe(
+        'C:\\Windows\\System32\\taskkill.exe',
+      );
+      expect(resolveTrustedWindowsCmdExe()).toBe('C:\\Windows\\System32\\cmd.exe');
+    });
+  });
+
+  it('SystemRoot/WINDIR 缺省时回落 C:\\Windows', () => {
+    withPlatform('win32', () => {
+      delete process.env.SystemRoot;
+      delete process.env.WINDIR;
+      expect(resolveTrustedWindowsCmdExe()).toBe('C:\\Windows\\System32\\cmd.exe');
+    });
+  });
+
+  it('非 win32 原样返回裸名', () => {
+    withPlatform('linux', () => {
+      expect(resolveTrustedWindowsSystemTool('taskkill.exe')).toBe('taskkill.exe');
+      expect(resolveTrustedWindowsCmdExe()).toBe('cmd.exe');
     });
   });
 });
