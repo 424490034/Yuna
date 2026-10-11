@@ -78,6 +78,7 @@ export const messagesEn: Record<string, string> = {
   'app.help.documentation': 'Documentation',
   'app.help.reportIssue': 'Report Issue',
   'app.help.checkForUpdates': 'Check for Updates',
+  'app.help.toggleDevTools': 'Toggle Developer Tools',
   'app.help.releases': 'Release Notes',
   'app.help.about': 'About Yuna IDE',
   'app.help.aboutVersion': 'Version {{version}}',

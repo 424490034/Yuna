@@ -2228,6 +2228,7 @@ const invokeHandler = async (
     }
     case channel === 'app:windowMinimize':
     case channel === 'app:windowToggleMaximize':
+    case channel === 'app:windowToggleDevTools':
     case channel === 'auto-update:install':
     case channel === 'auto-update:open-folder':
       return { ok: true };
