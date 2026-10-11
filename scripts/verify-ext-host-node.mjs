@@ -269,10 +269,14 @@ try {
         .filter((row) => typeof row.picked === 'number' && row.picked !== row.actual);
       // info 浏览器（Worker）扩展宿主是否真的被创建：官方宿主会在容器里插入隐藏 iframe 承载 worker
       const workerIframePresent = Boolean(document.querySelector('iframe.web-worker-ext-host-iframe'));
+      // info 宿主选择器语义的落点模式（引导流程写入）：prototype = 服务构造前已改写，首次分配即桌面语义；
+      // info instance = 退化为构造后替换实例字段（此前已缓存的运行位置不回算）；none = 未生效
+      const pickerMode = globalThis.__yunaExtHostKindPickerMode ?? null;
       return {
         ok: true,
         total: ids.length,
         workerIframePresent,
+        pickerMode,
         mismatchCount: mismatch.length,
         mismatch: mismatch.slice(0, 10),
         samples,
@@ -317,9 +321,15 @@ try {
 		} else {
 			check('注册无静默丢弃（宿主持有包含本方全部登记）', false, '未取到本方登记集合，无法比对');
 		}
-		// info 宿主分派门禁①：只声明 main 的扩展（workspace / ui 类型）必须落本地进程宿主。
-		// info 官方浏览器版选择器会把这类扩展判为不可运行而静默丢弃，或把 web 扩展兜底成本地宿主；
-		// info 这里直接核对「清单推导类型」与「实际运行位置」是否一致
+		// info P0 闭合门禁：桌面语义必须在扩展服务**构造之前**定型。官方 override 的选择器由服务构造时
+		// info new 出来，而首次运行位置分配紧随生命周期就绪（服务初始化期间即可能到达）；若只依赖
+		// info 「构造后替换实例字段」，首批扩展（内置扩展）的运行位置早已被追踪器缓存、判定不回算
+		// info —— 其中只声明 main 的内置扩展会静默拿不到运行位置。此处断言引导流程写入的落点模式
+		check(
+			'宿主选择器语义在服务构造前定型（原型改写）',
+			act.pickerMode === 'prototype',
+			`pickerMode=${act.pickerMode}`
+		);
 		// info 宿主分派门禁①：清单推导类型与实际运行位置必须逐条一致。
 		// info 选择器若装得晚于首次运行位置分配（内置系统扩展先被分配），会出现「选择器判 A、实际跑 B」的错分；
 		// info 该项即防复发断言（实测错分 5 条时 mismatch=5）

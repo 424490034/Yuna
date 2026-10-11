@@ -72,7 +72,8 @@ import {
 	registerExtFileProvider,
 } from './extHostFileProvider';
 import type { ExtPathInfo } from './extHostFileProvider';
-import { installDesktopHostKindPicker } from './extHostKindPicker';
+import { installDesktopHostKindPicker, patchBrowserHostKindPicker } from './extHostKindPicker';
+import type { HostKindPickerModuleLoader } from './extHostKindPicker';
 // info 扩展宿主诊断桥：官方 mainThread 诊断顾客依赖 UriIdentityService（缺失即顾客实例化失败、
 // info 诊断永不回显到编辑器），须在 initialize 前注册（见 extDiagnosticsBridge）
 import { installExtDiagnosticsBridge } from './extDiagnosticsBridge';
@@ -142,6 +143,13 @@ export interface ExtHostBootstrapDeps {
 	getWorkbenchContainer?(): HTMLElement | undefined;
 	/** 日志（缺省 console） */
 	log?(message: string): void;
+	/**
+	 * 宿主选择器模块加载器（缺省动态导入官方模块；注入用于测试，避免加载 ESM 原文）。
+	 *
+	 * 桌面语义选择器须在扩展服务构造前定型，引导流程因此需要官方浏览器版选择器模块中的类原型
+	 * （见 extHostKindPicker 的 patchBrowserHostKindPicker）。
+	 */
+	loadKindPickerModule?: HostKindPickerModuleLoader;
 	/** 注册进度回调（逐条上报，UI 据此渲染加载进度条） */
 	onRegisterProgress?(progress: ExtRegisterProgress): void;
 }
@@ -327,9 +335,9 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 的扩展时才创建它；没有就整个不建——声明式内置扩展（无任何入口点）因此回到本地进程宿主，
 		// info 与官方桌面语义一致（官方桌面版也不会为它们拉起浏览器扩展宿主）。
 		// info Node 进程宿主模式才做此判定：Worker 宿主模式（extHostNode=0）下它是唯一宿主，必须启用。
+		const logInit = deps?.log ?? ((message: string) => console.log(message));
 		if (isNodeProcessHost()) {
 			workerExtensionHostEnabled = await detectWebOnlyInstalledExtension(deps);
-			const logInit = deps?.log ?? ((message: string) => console.log(message));
 			logInit(
 				`[ext-host] 浏览器扩展宿主：${
 					workerExtensionHostEnabled ? '启用（安装集存在 browser 入口扩展）' : '关闭（安装集无 browser 入口扩展）'
@@ -338,6 +346,16 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		} else {
 			workerExtensionHostEnabled = true;
 		}
+		// info 宿主选择器语义须在扩展服务**构造之前**定型：官方 override 的选择器由服务构造时 new 出来
+		// info （不经依赖注入），而首次运行位置分配紧随生命周期就绪（就绪在服务初始化期间即可能到达）。
+		// info 若等取到服务实例再替换选择器字段，首批扩展（内置扩展）的运行位置早已分配并被运行位置追踪器
+		// info 缓存、不再重算——其中只声明 main 的扩展会因此拿不到运行位置，且不会有任何报错。
+		// info 故在此直接改写官方浏览器版选择器的判定方法，使其自构造那一刻起即为桌面语义。
+		const hostKindPickerPrototypePatched = await patchBrowserHostKindPicker(
+			getForcedExtensionHostKind,
+			{ hasWebWorkerExtHost: workerExtensionHostEnabled },
+			deps?.loadKindPickerModule
+		);
 		await initialize(
 			{
 				...getConfigurationServiceOverride(),
@@ -364,24 +382,41 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 语言选择器桥：须在 initialize 之后（取语言特性服务实例）且在任何扩展注册语言特性之前
 		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言
 		await installExtLanguageSelectorBridge();
-		// info 把官方浏览器版宿主选择器换成桌面语义实现：官方 browser 版对「本地安装且只声明 main」的扩展
-		// info 判定为 null（注册闸门直接丢弃、不报错），并把含 web 入口的扩展一律兜底成本地进程宿主；
+		// info 桌面语义选择器分两级落点：
+		// info ① 主路径——构造前原型改写（上方已完成）：注册闸门与运行位置分配天然同源，首次分配即桌面语义；
+		// info ② 回退路径——改写不可用时替换服务与运行位置追踪器上的选择器实例：只对「替换之后」的注册
+		// info    生效，替换前已缓存的运行位置不再重算，故仍需宿主开关收敛兜底。
+		// info 官方 browser 版选择器对「本地安装且只声明 main」的扩展判定为 null（注册闸门直接丢弃、不报错）；
 		// info 桌面语义按扩展类型分派（workspace / ui → 本地进程宿主，web → 浏览器宿主）。
-		// info 必须在任何扩展注册（deltaExtensions）之前完成：注册闸门与运行位置分配共用该字段。
-		try {
-			const extensionService = await getService(IExtensionService);
-			// info 选择器与宿主开关同源：浏览器宿主不存在时 web 类型分支不可达（官方 hasWebWorkerExtHost 门控），
-			// info 否则选择器会给出一个没有宿主的运行位置——闸门放行、分配阶段无人承载
-			desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind, {
-				hasWebWorkerExtHost: workerExtensionHostEnabled,
-			});
-			if (!desktopKindPickerInstalled) {
-				console.warn('[ext-host] 宿主类型选择器装配失败，回退为补齐 browser 入口点的兼容路径');
+		if (hostKindPickerPrototypePatched) {
+			// info 原型已改写：不再触碰服务实例字段，避免出现「同一个判定分两处实现」的第二来源
+			desktopKindPickerInstalled = true;
+			logInit('[ext-host] 宿主选择器语义：构造前原型改写（桌面语义，首次分配即生效）');
+		} else {
+			try {
+				const extensionService = await getService(IExtensionService);
+				// info 选择器与宿主开关同源：浏览器宿主不存在时 web 类型分支不可达（官方 hasWebWorkerExtHost 门控），
+				// info 否则选择器会给出一个没有宿主的运行位置——闸门放行、分配阶段无人承载
+				desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind, {
+					hasWebWorkerExtHost: workerExtensionHostEnabled,
+				});
+				logInit(
+					`[ext-host] 宿主选择器语义：实例替换（回退路径，${desktopKindPickerInstalled ? '已装配' : '装配失败'}）`
+				);
+				if (!desktopKindPickerInstalled) {
+					console.warn('[ext-host] 宿主类型选择器装配失败，回退为补齐 browser 入口点的兼容路径');
+				}
+			} catch (error) {
+				desktopKindPickerInstalled = false;
+				console.warn('[ext-host] 宿主类型选择器装配异常，回退为补齐 browser 入口点的兼容路径:', error);
 			}
-		} catch (error) {
-			desktopKindPickerInstalled = false;
-			console.warn('[ext-host] 宿主类型选择器装配异常，回退为补齐 browser 入口点的兼容路径:', error);
 		}
+		// info 落点模式对外可观测：宿主选择器语义是否真的在服务构造前生效，需可在运行态断言（供验证脚本读取）
+		(globalThis as { __yunaExtHostKindPickerMode?: string }).__yunaExtHostKindPickerMode = hostKindPickerPrototypePatched
+			? 'prototype'
+			: desktopKindPickerInstalled
+				? 'instance'
+				: 'none';
 		// info 为 `extension-file` 方案补上「按需读取已安装扩展文件」能力。必须在 initialize 之后：该能力
 		// info 以扩展官方 provider 实例的方式实现（官方 provider 承载内置系统扩展的语法 / 语言配置 / nls），
 		// info 只有服务就绪后才能取回实例。注意该方案**不能注册第二个 provider**（registerProvider 对已存在

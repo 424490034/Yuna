@@ -12,6 +12,7 @@ import {
 	withBrowserEntryPoint,
 } from '../extHostEntry';
 import type { ExtHostBootstrapDeps } from '../extHostEntry';
+import { resetHostKindPickerPatchForTest } from '../extHostKindPicker';
 
 /** initialize 调用记录 */
 const initializeCalls: unknown[] = [];
@@ -176,6 +177,11 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 			return { exists: true, isDirectory: false, size: 1, children: [] };
 		},
 		log: () => undefined,
+		// info 官方选择器模块为 ESM 原文（jest 无法加载）：缺省注入必然失败的加载器，使引导走「实例替换」
+		// info 回退路径（与运行态无该模块可用时一致）；「构造前原型改写」主路径由专属用例注入替身
+		loadKindPickerModule: async () => {
+			throw new Error('单测不加载官方选择器模块');
+		},
 		...overrides,
 	};
 	return { deps };
@@ -183,6 +189,8 @@ function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtH
 
 beforeEach(() => {
 	resetExtHostStateForTest();
+	// info 原型改写守卫是模块级状态：逐用例复位，避免前一个用例的落点影响后续断言
+	resetHostKindPickerPatchForTest();
 	// info 默认按 Worker 宿主断言既有注册编排；Node 进程宿主路径由下方专属用例显式覆盖
 	setNodeProcessHostForTest(false);
 	initializeCalls.length = 0;
@@ -658,5 +666,44 @@ describe('宿主可加载 URL（扩展代码的 fetch / import 地址，懒加�
 		expect(again.registered).toEqual(['demo.demo-ext']);
 		expect(registerFileUrlCalls).toHaveLength(1);
 		expect(registerFileUrlCalls.every((call) => call.url.startsWith('http://fake/'))).toBe(true);
+	});
+});
+
+describe('宿主选择器语义前移（服务构造前原型改写）', () => {
+	it('改写成功即走主路径：不改服务实例字段，清单也不被伪造入口点', async () => {
+		// info 断言 Node 进程宿主路径（扩展经 deltaExtensions 增量登记，可核对清单是否被伪造入口点）
+		setNodeProcessHostForTest(true);
+		// info 注入官方选择器模块替身（该模块为 ESM 原文，jest 无法加载）；
+		// info 断言的是「改写成功即跳过实例替换」这一编排，判定逻辑本身由 picker 单测覆盖
+		const { deps } = createDeps({
+			listInstalled: async () => [
+				{ id: 'demo.demo-ext', version: '1.2.3', enabled: true, installPath: 'D:/ext/demo.demo-ext/1.2.3' },
+			],
+			loadKindPickerModule: async () => ({
+				BrowserExtensionHostKindPicker: {
+					prototype: {
+						/** 官方浏览器版判定：本地且只声明 main 的扩展拿不到运行位置 */
+						pickExtensionHostKind: (): null => null,
+					},
+				},
+			}),
+		});
+
+		const result = await bootstrapExtHost(deps);
+
+		expect(result.failures).toEqual([]);
+		expect(deltaExtensionCalls).toHaveLength(1);
+		const added = deltaExtensionCalls[0]!.added[0] as { manifest: { browser?: unknown } };
+		// info 桌面语义已在构造前生效时无需伪造入口点：扩展类型判定不被污染
+		expect(added.manifest.browser).toBeUndefined();
+		expect((globalThis as { __yunaExtHostKindPickerMode?: string }).__yunaExtHostKindPickerMode).toBe('prototype');
+	});
+
+	it('选择器模块不可用时回退实例替换，落点模式不为主路径', async () => {
+		const { deps } = createDeps();
+
+		await bootstrapExtHost(deps);
+
+		expect((globalThis as { __yunaExtHostKindPickerMode?: string }).__yunaExtHostKindPickerMode).not.toBe('prototype');
 	});
 });

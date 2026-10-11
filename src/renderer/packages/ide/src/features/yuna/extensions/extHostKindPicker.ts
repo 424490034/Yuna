@@ -167,11 +167,99 @@ export function createDesktopHostKindPicker(
 	};
 }
 
+/** 官方浏览器版选择器模块中可供改写的形态 */
+export interface BrowserHostKindPickerModule {
+	/** 官方浏览器版宿主类型选择器（其原型持有运行位置判定方法） */
+	BrowserExtensionHostKindPicker?: { prototype?: Record<string, unknown> };
+}
+
+/** 选择器模块加载器（缺省动态导入；测试可注入替身，避免加载 ESM 原文） */
+export type HostKindPickerModuleLoader = () => Promise<unknown>;
+
+/** 原型改写幂等守卫：同一页面只改写一次 */
+let pickerPrototypePatched = false;
+
+/**
+ * 读取官方浏览器版选择器模块（本模块唯一的动态导入：模块为 ESM 原文，不能顶层静态导入）。
+ *
+ * 路径必须写成**字符串字面量**：变量形式的动态导入无法被构建器静态分析，裸包名会被原样保留，
+ * 浏览器侧无从解析（实测表现为改写静默落空、退化为实例替换）。
+ *
+ * 该包的导出映射把 `./vscode/*` 指向 `./vscode/src/*.js`，故按映射后的位置书写（不带 `.js`）。
+ * 该模块导出的 `BrowserExtensionHostKindPicker` 是官方 override 里
+ * `LocalBrowserExtensionHostKindPicker` 的唯一父类，其 `pickExtensionHostKind` 即「浏览器版运行位置判定」
+ * 的全部实现；改写该原型方法即可让任何时刻构造出的选择器实例都具备桌面语义。
+ */
+async function loadBrowserHostKindPickerModule(): Promise<unknown> {
+	return await import(
+		'@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/extensionService'
+	);
+}
+
+/**
+ * 把桌面语义写入指定原型上的 `pickExtensionHostKind`。
+ *
+ * 原型缺失或方法不存在时返回 false（调用方据此回退实例替换）。
+ */
+export function applyDesktopPickerToPrototype(
+	prototype: Record<string, unknown> | undefined,
+	options: DesktopHostKindPickerOptions = {},
+	getForcedHostKind?: ForcedHostKindLookup
+): boolean {
+	if (!prototype || typeof prototype.pickExtensionHostKind !== 'function') {
+		return false;
+	}
+	prototype.pickExtensionHostKind = createDesktopHostKindPicker(getForcedHostKind, options).pickExtensionHostKind;
+	return true;
+}
+
+/**
+ * 在扩展服务**构造之前**把官方浏览器版选择器的判定语义换成桌面版。
+ *
+ * 这是「桌面语义早于任何运行位置分配」的可靠落点：官方 override 的选择器是在
+ * `IExtensionService` 构造里 `new` 出来的（不经依赖注入），而首次运行位置分配紧随生命周期就绪
+ * （就绪在服务初始化期间即可能到达）。等取到服务实例再替换选择器字段，首批扩展（内置扩展）的运行位置
+ * 早已分配并被运行位置追踪器缓存、不再重算——这些扩展若只声明 `main`，官方浏览器版判定为「不可运行」
+ * 而拿不到运行位置，且不会有任何报错。
+ *
+ * 改写点在官方 `LocalBrowserExtensionHostKindPicker` 的父类方法处：外层仍保留官方的强制宿主类型覆盖
+ * 与可用宿主收敛逻辑，只把「运行位置判定」换成桌面语义，故不会破坏既有的宿主门控。
+ *
+ * 模块不可解析（如测试环境 / 预打包缺失）或原型缺失时返回 false，调用方回退实例替换。
+ */
+export async function patchBrowserHostKindPicker(
+	getForcedHostKind?: ForcedHostKindLookup,
+	options: DesktopHostKindPickerOptions = {},
+	loadModule: HostKindPickerModuleLoader = loadBrowserHostKindPickerModule
+): Promise<boolean> {
+	if (pickerPrototypePatched) {
+		return true;
+	}
+	let module: unknown = null;
+	try {
+		module = await loadModule();
+	} catch {
+		// info 模块加载失败不视为错误：调用方存在实例替换回退路径
+		return false;
+	}
+	const prototype = (module as BrowserHostKindPickerModule | null)?.BrowserExtensionHostKindPicker?.prototype;
+	if (!applyDesktopPickerToPrototype(prototype, options, getForcedHostKind)) {
+		return false;
+	}
+	pickerPrototypePatched = true;
+	return true;
+}
+
+/** 复位原型改写守卫（供测试用例隔离；生产不调用） */
+export function resetHostKindPickerPatchForTest(): void {
+	pickerPrototypePatched = false;
+}
+
 /**
  * 把宿主服务上的选择器替换为桌面语义实现。
  *
- * 必须在扩展注册（`deltaExtensions`）之前调用：官方的注册闸门 `_canAddExtension` 与运行位置分配
- * 都读该选择器，替换后两者一并生效。替换失败返回 false，调用方据此回退兼容路径。
+ * 回退路径：主路径（`patchBrowserHostKindPicker`）不可用时使用。替换对后续注册与分配生效，
+ * 但**无法修正替换前已缓存的运行位置**，故调用方仍需保证宿主开关与实际装配一致。
  */
 export function installDesktopHostKindPicker(
 	host: unknown,

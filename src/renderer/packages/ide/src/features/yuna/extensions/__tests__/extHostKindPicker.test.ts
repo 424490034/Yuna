@@ -7,8 +7,11 @@ import {
 	HOST_KIND_REMOTE,
 	HOST_PREFERENCE_NONE,
 	HOST_PREFERENCE_REMOTE,
+	applyDesktopPickerToPrototype,
 	createDesktopHostKindPicker,
 	installDesktopHostKindPicker,
+	patchBrowserHostKindPicker,
+	resetHostKindPickerPatchForTest,
 } from '../extHostKindPicker';
 import type { DesktopExtHostKindPicker } from '../extHostKindPicker';
 
@@ -146,5 +149,95 @@ describe('宿主选择器安装', () => {
 		expect(installDesktopHostKindPicker(undefined)).toBe(false);
 		expect(installDesktopHostKindPicker(null)).toBe(false);
 		expect(installDesktopHostKindPicker('not-an-object')).toBe(false);
+	});
+});
+
+describe('宿主选择器语义前移（服务构造前改写原型）', () => {
+	/** 替身原型形态：改写前返回标记值，改写后由桌面语义实现填充（故返回值类型保持宽松） */
+	type FakePickerPrototype = Record<string, unknown> & {
+		pickExtensionHostKind(
+			extensionId: { value: string },
+			extensionKinds: string[],
+			isInstalledLocally: boolean,
+			isInstalledRemotely: boolean,
+			preference?: number
+		): unknown;
+	};
+
+	/** 构造官方浏览器版选择器模块替身：原型方法返回绝不可能与桌面判定混淆的值 */
+	function createFakePickerModule(): { module: unknown; prototype: FakePickerPrototype } {
+		const prototype: FakePickerPrototype = { pickExtensionHostKind: () => 'browser-semantics' };
+		return { module: { BrowserExtensionHostKindPicker: { prototype } }, prototype };
+	}
+
+	beforeEach(() => {
+		// info 幂等守卫是模块级状态：逐用例复位，避免前一个用例的改写影响后续断言
+		resetHostKindPickerPatchForTest();
+	});
+
+	it('改写后父类原型方法即为桌面语义（构造出的实例无需再替换字段）', async () => {
+		const { module, prototype } = createFakePickerModule();
+
+		expect(await patchBrowserHostKindPicker(undefined, {}, async () => module)).toBe(true);
+		// info 官方浏览器版对「本地安装且只声明 main」判定为 null（会被静默丢弃），桌面语义判为本地进程宿主
+		expect(prototype.pickExtensionHostKind({ value: 'x.x' }, ['workspace'], true, false, 0)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+		expect(prototype.pickExtensionHostKind({ value: 'x.x' }, ['ui', 'workspace', 'web'], true, false, 0)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+	});
+
+	it('改写幂等：已改写时不再加载模块', async () => {
+		const { module } = createFakePickerModule();
+		const loadModule = jest.fn(async () => module);
+
+		expect(await patchBrowserHostKindPicker(undefined, {}, loadModule)).toBe(true);
+		expect(await patchBrowserHostKindPicker(undefined, {}, loadModule)).toBe(true);
+		expect(loadModule).toHaveBeenCalledTimes(1);
+	});
+
+	it('模块加载失败返回 false（调用方回退实例替换）', async () => {
+		expect(
+			await patchBrowserHostKindPicker(undefined, {}, async () => {
+				throw new Error('模块不可解析');
+			})
+		).toBe(false);
+	});
+
+	it('模块缺少选择器类 / 原型 / 原型方法时返回 false', async () => {
+		expect(await patchBrowserHostKindPicker(undefined, {}, async () => ({}))).toBe(false);
+		expect(await patchBrowserHostKindPicker(undefined, {}, async () => ({ BrowserExtensionHostKindPicker: {} }))).toBe(
+			false
+		);
+		expect(await patchBrowserHostKindPicker(undefined, {}, async () => ({ BrowserExtensionHostKindPicker: { prototype: {} } }))).toBe(
+			false
+		);
+	});
+
+	it('把宿主开关与强制宿主覆盖一并透传给改写后的原型方法', async () => {
+		const { module, prototype } = createFakePickerModule();
+
+		expect(
+			await patchBrowserHostKindPicker(
+				(value) => (value === 'forced.x' ? HOST_KIND_REMOTE : undefined),
+				{ hasWebWorkerExtHost: false },
+				async () => module
+			)
+		).toBe(true);
+		expect(prototype.pickExtensionHostKind({ value: 'forced.x' }, ['workspace'], true, false, 0)).toBe(
+			HOST_KIND_REMOTE
+		);
+		// info 浏览器宿主不存在时 web 分支不可达：声明式扩展回到本地进程宿主
+		expect(prototype.pickExtensionHostKind({ value: 'other.y' }, ['ui', 'workspace', 'web'], true, false, 0)).toBe(
+			HOST_KIND_LOCAL_PROCESS
+		);
+		expect(prototype.pickExtensionHostKind({ value: 'other.y' }, ['web'], true, false, 0)).toBeNull();
+	});
+
+	it('原型不可用时 applyDesktopPickerToPrototype 返回 false', () => {
+		expect(applyDesktopPickerToPrototype(undefined)).toBe(false);
+		expect(applyDesktopPickerToPrototype({})).toBe(false);
+		expect(applyDesktopPickerToPrototype({ pickExtensionHostKind: 'not-a-function' })).toBe(false);
 	});
 });
