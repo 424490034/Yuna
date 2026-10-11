@@ -194,8 +194,9 @@ function copyExtensionResources() {
  * 这里照此产出即可规避该问题。
  */
 async function buildExtension() {
-	// info 清空旧产物：早期 bundle 版产物为单文件，残留会让多文件产物与旧文件混用
-	fs.rmSync(path.join(EXT_OUT_DIR, 'out'), { recursive: true, force: true });
+	// info 清空旧产物：早期 bundle 版产物为单文件，残留会让多文件产物与旧文件混用；
+	// info 大目录删除在 Windows 下可能被瞬时句柄占用，带重试避免 ENOTEMPTY 打包中断
+	fs.rmSync(path.join(EXT_OUT_DIR, 'out'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	fs.mkdirSync(EXT_OUT_DIR, { recursive: true });
 	const srcDir = path.join(TSLF_SRC_DIR, 'src');
 	log(`转译 ${path.relative(ROOT, srcDir)}（多文件，依赖保留为 require）`);
@@ -229,10 +230,17 @@ function copyDependencies() {
 		return;
 	}
 	log('拷贝运行期依赖到扩展目录 node_modules');
-	fs.cpSync(from, to, { recursive: true, dereference: true });
 	// info tsserver 由与扩展目录并列的 node_modules/typescript 提供（官方 versionProvider 口径），
-	// info 扩展自身 node_modules 内不需要再带一份
-	fs.rmSync(path.join(to, 'typescript'), { recursive: true, force: true });
+	// info 扩展自身 node_modules 内不需要；用 filter 在拷贝源头排除，避免「拷贝数千文件后立即删除」
+	// info 在 Windows 上被杀毒/索引器瞬时持有新写入文件句柄，rmSync 无重试时高频触发 ENOTEMPTY 打包中断
+	const tsSrcDir = path.join(from, 'typescript');
+	fs.cpSync(from, to, {
+		recursive: true,
+		dereference: true,
+		filter: (src) => src !== tsSrcDir && !src.startsWith(`${tsSrcDir}${path.sep}`),
+	});
+	// info 历史构建可能残留 typescript 旧目录；带重试兜底清理（Node 对 ENOTEMPTY/EBUSY/EPERM 自动重试）
+	fs.rmSync(path.join(to, 'typescript'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 /** 产出 tsserver 宿主（独立 vendor 的 typescript，与扩展目录并列） */
