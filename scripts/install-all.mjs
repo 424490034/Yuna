@@ -150,9 +150,40 @@ function run(cmd, args) {
   return result.status === 0;
 }
 
+// 仓库内应用运行时加载的原生模块名（src/binding.gyp 的 target_name）
+const NATIVE_MODULE_PROBE = 'web-manage-pci.node';
+
+/**
+ * 探测是否有进程加载了仓库内的 src 原生模块
+ * 已加载的 .node 映像在 Windows 上不可删除，node-gyp 清理 src/build 会报 EBUSY，
+ * 导致 rebuild-all 中断并把 node_modules 与原生产物留在不一致状态。
+ * @param {string} moduleName - 原生模块文件名
+ * @returns {boolean} 是否存在占用进程
+ */
+function isNativeModuleLoaded(moduleName) {
+  if (process.platform !== 'win32') return false;
+
+  const result = spawnSync('tasklist', ['/m', moduleName, '/FO', 'CSV', '/NH'], {
+    encoding: 'utf8',
+  });
+
+  // 命中时输出形如 "yuna.exe","249368","web-manage-pci.node"；未命中为本地化提示语
+  return typeof result.stdout === 'string' && result.stdout.includes(moduleName);
+}
+
 /* 主流程 */
 const port = parsePort();
 const proxyUrl = `http://${PROXY_HOST}:${port}`;
+
+// 前置门禁：应用未退出时直接失败，避免安装到一半才报错
+if (isNativeModuleLoaded(NATIVE_MODULE_PROBE)) {
+  console.error(
+    `\x1b[31m❌ 检测到正在运行的 Yuna/Electron 已加载 ${NATIVE_MODULE_PROBE}\x1b[0m`,
+  );
+  console.error('\x1b[33m   已加载的原生模块会被进程锁定，node-gyp 无法清理 src/build（EBUSY）。\x1b[0m');
+  console.error('\x1b[33m   请先完全退出 Yuna（含 IDE 窗口）后重新执行 pnpm install:all。\x1b[0m');
+  process.exit(1);
+}
 
 // 代理端口探测本身即可区分环境：本地 10808 可达 → 走代理；不可达（含 CI）→ 直连
 const useProxy = await checkProxyAvailable(port);

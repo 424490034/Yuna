@@ -124,14 +124,19 @@ function fixBetterSqlite3() {
   }
 
   // 查找已有的编译产物
+  // 注意：优先使用 lib/binding 下按 Electron ABI 生成的产物。build/Release 下通常是
+  // better-sqlite3 install 阶段下载的系统 Node prebuilt（ABI 与 Electron 不一致），
+  // 若优先命中它会永远走「重新编译」分支；而 Windows 上清理 build 目录时又常因
+  // 运行中的应用占用句柄而报 EPERM，导致整个安装中断。
   const possibleSourcePaths = [
-    path.join(modulePath, 'build/Release/better_sqlite3.node'),
     path.join(modulePath, targetPath, 'better_sqlite3.node'),
+    path.join(modulePath, 'build/Release/better_sqlite3.node'),
   ];
 
   let sourceFile = null;
   for (const p of possibleSourcePaths) {
-    if (fs.existsSync(p)) {
+    // 跳过 0 字节的半成品文件，避免被误判为可用产物
+    if (fs.existsSync(p) && fs.statSync(p).size > 0) {
       sourceFile = p;
       console.log(`[postinstall] 找到已有编译产物: ${p}`);
       break;
@@ -156,14 +161,19 @@ function fixBetterSqlite3() {
 
   const targetFile = path.join(targetDir, 'better_sqlite3.node');
 
+  // 兼容性判定只做一次，避免重复输出 ABI 校验日志
+  const sourceCompatible = sourceFile ? isBuildReleaseAbiCompatible(sourceFile) : false;
+  // 目标产物必须存在且非空（防止半成品文件被误判为可用）
+  const targetReady = fs.existsSync(targetFile) && fs.statSync(targetFile).size > 0;
+
   if (
     sourceFile &&
-    isBuildReleaseAbiCompatible(sourceFile) &&
-    fs.existsSync(targetFile) &&
+    sourceCompatible &&
+    targetReady &&
     fs.statSync(sourceFile).mtimeMs <= fs.statSync(targetFile).mtimeMs
   ) {
     console.log('[postinstall] 编译产物已存在且最新，跳过编译');
-  } else if (sourceFile && isBuildReleaseAbiCompatible(sourceFile)) {
+  } else if (sourceFile && sourceCompatible) {
     // 复制已有的编译产物到目标位置
     fs.copyFileSync(sourceFile, targetFile);
     console.log('[postinstall] 已有编译产物已复制到目标位置');
@@ -172,9 +182,17 @@ function fixBetterSqlite3() {
     console.log('[postinstall] 正在重新编译 better-sqlite3...');
 
     // 清理旧的编译产物
+    // Windows 下 build 目录可能被正在运行的应用占用（句柄未释放）而删除失败，
+    // 这里做有界重试并容错：删除失败不直接中断安装，交由后续重建覆盖尝试
     const buildDir = path.join(modulePath, 'build');
     if (fs.existsSync(buildDir)) {
-      fs.rmSync(buildDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(buildDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        console.log('[postinstall] 已清理旧的 build 产物');
+      } catch (e) {
+        console.log(`[postinstall] 旧 build 产物清理失败（${e.code || e.message}），继续尝试重建`);
+        console.log('[postinstall] 若重建失败，请关闭正在运行的 Yuna/Electron 后重试安装');
+      }
     }
 
     try {
