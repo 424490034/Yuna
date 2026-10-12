@@ -27,9 +27,9 @@
 | # | 模块 | 接入点 | 口径 | 风险 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `outputBudgetCore` | `AiRuntimeCore` 流式/非流式两处 `createAgent` 前 | prompt + max_tokens 超上下文窗口时下调 max_tokens，下限 1024；未超窗不变；无窗口事实时原样返回 | 低（仅超窗时下调，失败回退原值） | ✅ 已完成 |
-| 2 | `sentToolDefinitionsCore` | 工具集组装处（`buildStreamToolSet` / `filterToolsByActiveNames`） | 跨轮记账已声明工具定义，不活跃工具定义字节保持稳定，护前缀缓存 | **前提不成立**（见下） | ⛔ 阻塞 |
+| 2 | `sentToolDefinitionsCore` | — | 跨轮记账已声明工具定义，护前缀缓存 | **前提不成立**（SDK 的 activeTools 为过滤声明） | ⛔ 不适用 |
 | 3 | `replayPolicyCore` | `ide/chat` 回放装配 | 剔除 provider 明确拒绝的助手消息，防二次拒绝循环 | **需数据模型改造**（消息无 stopReason/stopDetails） | ⏸ 待决策 |
-| 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一（主进程算、渲染层消费） | 中（跨进程契约变更 + 渲染层改造） | 🔜 方案已明确 |
+| 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一 | 中（口径变更 + 跨进程契约变更 + 渲染层改造） | ⏸ 暂缓待专项 |
 | 5 | `liveVersionThrottle` | 用量/统计版本通知 | 高频版本变更节流 | 高（需新建主进程→渲染层版本订阅通道） | ⏸ 待决策 |
 | 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
 | 7 | `activityTail` | — | jsonl 增量 tail | **无场景**（yuna transcript 为 .md，非 jsonl） | ⛔ 不适用 |
@@ -54,7 +54,7 @@
   4. OpenRouter 且未显式给 cap → 保持省略；
   5. `typecheck` + `jest` 全绿。
 
-### 2. sentToolDefinitionsCore（前提不成立，待决策）
+### 2. sentToolDefinitionsCore（不适用）
 
 Core 语义要求「工具**仍被声明**但本轮不活跃」时，用历史定义重新声明以护前缀缓存；
 这需要「声明全集」与「激活子集」两层分离。
@@ -69,10 +69,10 @@ Core 语义要求「工具**仍被声明**但本轮不活跃」时，用历史�
   全仓无 `requestControls.tools.declared`（仅 Core 自身与其单测命中）。
 - **结论**：本项在 yuna 无「声明但未激活」两层，且 SDK 层不支持该分离 →
   无法在不改变「按需暴露工具」这一既有设计目标的前提下接入。
-- **可选路径（待定）**：
-  A. 放弃本项（标注为「不适用」）；
-  B. 改走 native 请求路径自行构造 tools 数组（绕过 SDK 过滤），实现声明/激活分离
-     —— 属请求形态变更，需评估 provider 兼容性与误调用风险。
+- **决定（2026-10-12）**：标注为「**不适用**」，不再投入。
+  理由：yuna 的设计目标是「按需暴露工具」，与 Core 的「声明全集」目标冲突；
+  走 native 请求路径自建 tools 数组属请求形态变更，收益（护前缀缓存）不足以覆盖
+  provider 兼容性与误调用风险。
 
 ### 3. replayPolicyCore（需数据模型改造）
 
@@ -85,7 +85,7 @@ Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, s
 - **结论**：需先在消息持久化模型上新增 `stopReason`/`stopDetails` 并打通产生路径
   （流处理 → 持久化 → 回放），属数据模型改造；无字段时接线即死代码。
 
-### 4. usageRollupCore（方案已明确，待确认）
+### 4. usageRollupCore（暂缓待专项）
 
 **真实重复实现**：渲染层 `src/renderer/src/features/openclaw/pages/Models/index.tsx:272-306`
 的 `usageMetrics` 对 `filteredUsageHistory` 做 reduce 聚合，产出
@@ -97,6 +97,9 @@ cacheHitRate/avgTokensPerSession/errorRate`，与 Core 的 `computeUsageMetrics`
 - **口径**：以 Core 为准（`UsageEventFacts`），保证与统计面板一致。
 - **风险**：跨进程契约变更（新增字段，向后兼容）+ 渲染层聚合逻辑替换，需 UI 侧不回归。
 - **验收**：主进程 rollup 计算单测；`usageStats:get` 返回结构断言；`typecheck` + `jest` 全绿。
+- **决定（2026-10-12）**：**暂缓**。接入会把用量面板口径改为 Core 口径
+  （`cacheRate = cacheRead / (input + cacheRead)`，现为 `cacheRead / totalTokens`），
+  用户可见数值会变，且需把时间窗口作为查询参数（接口重构）→ 保留现有口径，另立专项。
 
 ### 5. liveVersionThrottle（需新建订阅通道）
 
