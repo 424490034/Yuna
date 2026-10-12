@@ -74,7 +74,7 @@ import {
   guardReadSelectorWrite,
   guardWriteProjection,
 } from './writeGuardCore';
-import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
+import { resolveIdeMcpToolExposure } from '../../mcp/mcpSourcePolicy';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -166,6 +166,8 @@ import {
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
+// info 常驻命令识别：dev server / watcher 不会自行结束，转后台后按常驻语义登记（不阻塞等待与出队）
+import { isLikelyPersistentCommand } from './persistentCommandCore';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -4259,11 +4261,16 @@ export async function buildIdeToolSet(
         }
         // info 转后台：解除超时上限（后台任务无 deadline），任务信号接管 kill
         started.cancelTimeout();
+        // info 常驻服务识别（启发式）：dev server / watcher 永不自退，按常驻语义登记，
+        // info 否则它会永久占住「等后台任务」标记与队列出队齐活判定
+        const persistent = isLikelyPersistentCommand(input.command);
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: input.command.replace(/\s+/g, ' ').slice(0, 80),
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
           modelId: threadModelId,
+          // info 常驻服务：不计入阻塞等待与出队齐活判定
+          ...(persistent ? { persistent: true } : {}),
           run: async (jobSignal) => {
             if (jobSignal.aborted) {
               started.kill();
@@ -4289,6 +4296,7 @@ export async function buildIdeToolSet(
         return formatIdeBackgroundNotice(
           backgroundJob.id,
           settlement.kind === 'steer',
+          persistent,
         );
       },
     });
@@ -7306,15 +7314,18 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 资源工具注册失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  // info MCP 工具注入：接入宿主已配置且活跃的 server 工具（auto 模式）
-  // info IDE 对话循环无审批 UI，仅注入宿主 autoApproveTools 显式授权的工具以保留安全语义
-  // info registeredMcpMeta：本次实际注册成功的授权工具元数据（tool_search 的搜索数据源——
-  // info 运行时缓存含未授权工具，直接搜会暴露"搜到却调不了"的工具，故以注册结果为准）
+  // info MCP 工具注入：接入宿主已配置且启用的 server 工具（auto 模式）
+  // info 授权口径：设置页「启用」即用户显式授权——启用的 server 工具全量注入并直接放行，
+  // info 不再逐次弹审批；此前仅 ide./market/autoApproveTools 三类注入，用户自行导入
+  // info （source=imported）的 server 工具被静默丢弃——设置页可见却对 agent 完全不可见
+  // info registeredMcpMeta：本次实际注册成功的工具元数据（tool_search 的搜索数据源）
   const registeredMcpMeta: Array<{
     name: string;
     description: string;
     paramsSummary: string;
   }> = [];
+  // info 需调用时审批的工具数（仅源级 disabledAutoApproveTools 命中者；注入留痕，排障可查）
+  let approvalGatedCount = 0;
   // info 全量 MCP 工具定义表（fullName → tool 定义）：tool_search 命中回填当轮工具集的数据源
   const fullMcpDefs: Record<string, unknown> = {};
   // info 动态回填桥：buildIdeToolSet 尾部包装（并发调度）产生最终工具集后绑定引用；
@@ -7351,6 +7362,53 @@ export async function buildIdeToolSet(
       required: Array.isArray(schema.required) ? schema.required : [],
     };
   };
+  /**
+   * MCP 工具调用审批门：仅用于源级 disabledAutoApproveTools 命中的工具（工具级显式
+   * 「必须审批」硬规则）。设置页启用的 server 工具已在曝光决策直接放行，不经过此门。
+   * 一级细粒度规则（deny 拒绝 / allow 放行）→ 无命中规则时挂审批卡等待用户决策；
+   * 无交互上下文时诚实失败（不放行强制审批工具）。
+   * @returns null 表示放行；非 null 为拒绝/失败的 error 文本
+   */
+  const gateMcpToolCall = async (toolName: string): Promise<string | null> => {
+    if (!interaction) {
+      return `error: MCP 工具 ${toolName} 需要交互会话以确认授权。`;
+    }
+    const perm = resolveToolPermissionFromRules(
+      { name: toolName, arguments: {} },
+      interaction.safety.toolPermissionRules,
+      {
+        avoidPermissionPrompts: interaction.safety.shouldAvoidPermissionPrompts,
+      },
+    );
+    if (perm === 'deny') {
+      return `error: MCP 工具调用被权限规则拒绝（${toolName}）。`;
+    }
+    if (perm !== 'allow') {
+      const approved =
+        consumeGateResumeApproval(interaction) ??
+        (await waitToolApproval({
+          threadId: interaction.threadId,
+          signal: interaction.signal,
+          emit: (req) =>
+            pushIdeChatEvent(interaction.yunaWinId, {
+              type: 'tool_approval_request',
+              threadId: interaction.threadId,
+              // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              ...req,
+            }),
+          toolName,
+          ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+          decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+        }));
+      if (!approved) {
+        // info 用户拒绝计入连续失败（错误上限门数据源）
+        interaction.notifyUserRejection?.();
+        return `error: 用户未批准此次 MCP 工具调用（${toolName}）。`;
+      }
+    }
+    return null;
+  };
   try {
     // info 洋葱圈合并：auto 模式注入继承 server（应用 IDE 级禁用覆盖）+ IDE 专属 server（extraServers）
     const onion = readIdeMcpOnionSnapshot();
@@ -7368,17 +7426,14 @@ export async function buildIdeToolSet(
     for (const mcpTool of tools) {
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
-      // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单；
-      // info 市场安装（source=market）即用户显式批准（IDE 内置可信 npm 源，安装动作等价宿主信任确认），已信任的全量自动批准；
-      // info 源级 force-prompt 优先于一切自动批准（采用 host 路径 McpToolAdapter：disabledAutoApproveTools
-      // info 命中的工具必须走审批，修复 IDE 循环绕过源级强制审批策略的安全缺口）
-      const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
-      const autoApproved =
-        !forcePrompt &&
-        (server.id.startsWith('ide.') ||
-          (server.source === 'market' && server.isTrusted !== false) ||
-          (server.autoApproveTools ?? []).includes(mcpTool.name));
-      if (!autoApproved) continue;
+      // info 曝光决策：设置页启用的 server 工具即用户显式授权 → 注入并直接放行；
+      // info 例外仅源级 disabledAutoApproveTools（工具级「必须审批」硬规则）→ 注入但调用时审批
+      const exposure = resolveIdeMcpToolExposure(server, mcpTool);
+      if (!exposure.inject) continue;
+      const requiresApproval = exposure.requiresApproval;
+      if (requiresApproval) {
+        approvalGatedCount += 1;
+      }
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
       const props = mcpTool.inputSchema?.properties;
       const paramsSummary =
@@ -7410,6 +7465,13 @@ export async function buildIdeToolSet(
               // info aborted 预检（采用 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
               if (interaction?.signal?.aborted) {
                 return 'error: session aborted';
+              }
+              // info 源级强制审批工具：调用前过审批门（权限规则 → 审批卡）
+              if (requiresApproval) {
+                const gateError = await gateMcpToolCall(fullName);
+                if (gateError) {
+                  return gateError;
+                }
               }
               // info 取消传播（execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
               // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
@@ -7458,6 +7520,18 @@ export async function buildIdeToolSet(
       set[fullName] = toolEntry;
       // info 全量定义表同步登记（tool_search 命中回填当轮工具集的数据源）
       fullMcpDefs[fullName] = toolEntry;
+    }
+    // info 注入结果留痕（修复「配了却用不到」零可观测：此前非授权 server 的工具被静默丢弃，排障无从下手）
+    aiLogger.info(
+      `[ide-agent] MCP 工具注入：候选 ${tools.length} 个 → 注入 ${registeredMcpMeta.length} 个（其中需审批 ${approvalGatedCount} 个），活跃 server ${servers.length} 个`,
+    );
+    // info 未贡献任何工具的 server 单独告警（未连接/工具列表为空/被源级禁用）：模型与用户可据此定位
+    for (const s of servers) {
+      if (!tools.some((t) => t.serverId === s.id)) {
+        aiLogger.warn(
+          `[ide-agent] MCP server "${s.name}" 未提供任何工具（未连接或工具列表为空），其工具对 Agent 不可见`,
+        );
+      }
     }
     // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
     const discovered = discoveredTools ?? [];
