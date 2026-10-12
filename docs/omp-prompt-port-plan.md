@@ -131,7 +131,20 @@
 验证：`lint:changed` 通过、`rules:check` 通过、`typecheck` 通过、`runtimeBaseline` 8/8 通过。
 待办：A2（目录扩量，依赖 B 接线）、A3（`tool.omp*` 覆盖生效修复，涉分层需评估）、B/C。
 
-### 4.4 验收与测试
+### 4.4 实施记录（2026-10-12，Phase B 第一步：只读 ast_grep 已落地）
+
+| 变更 | 文件 | 状态 |
+|------|------|------|
+| 白名单新增 `ast_grep`（worker 经 BUILTIN_TOOLS 自动覆盖） | `ai/tools/omp/protocol.ts` | ✅ |
+| 目录新增 `ast_grep` 条目（与 worker 同源逐字节对齐） | `ai/tools/omp/proxy/omp-tool-catalog.json` | ✅ |
+| 设置面板提示词同步扩至六件套（`tool.ompAstGrep`，受 A3 覆盖生效） | `ompPromptSyncCore.ts` + `settingsActionsRpc.ts` | ✅ |
+| 只读语义：工作区外 path 拒绝、不触发审批 | `ideOmpTools.ts`（复用既有只读逻辑） | ✅ |
+| dump 脚本扩至 Phase 2 工具集 | `build/omp-poc/dump-tools.ts` | ✅ |
+| 真实 Bun worker 冒烟新增 ast_grep 用例（AST 内核执行验证） | `ompSmoke.real.test.ts` | ✅ |
+
+**关键工程发现（版本对齐）**：`bundle-omp.mjs` 从 `build/omp-poc/package.json` 读取版本，但 worker 实际打包用的是 **staging（`build/omp`）的 node_modules 版本（实测 18.2.5）**，与 `omp-poc` manifest（18.6.0）不一致。**目录必须按 staging 版本 dump**（`build/omp` 内 dump），否则新旧工具描述/参数出现版本漂移。实测：staging(18.2.5) dump 与现有 5 件套逐字节一致，`ast_grep` 在两版本间亦一致。
+
+### 4.5 验收与测试
 
 - jest：`runtimeBaseline`（新 key 存在、目录规模不回归）；`ompProxyTools`（覆盖生效）；`ompPromptSyncCore`（清单/去空）。
 - `pnpm run typecheck` + `eslint`（仅改动文件）+ `pnpm run rules:check`。
