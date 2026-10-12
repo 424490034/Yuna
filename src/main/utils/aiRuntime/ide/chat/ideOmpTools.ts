@@ -1,4 +1,4 @@
-// info IDE 侧 omp 工具适配：omp 模式下把 omp 五件套（read/write/edit/grep/glob）接入 IDE agent 工具集
+// info IDE 侧 omp 工具适配：omp 模式下把 omp 文件套件（read/write/edit/grep/glob/ast_grep）接入 IDE agent 工具集
 // info 模型契约与 omp 官方一致（原名 + 描述 + 参数），执行经 OmpWorkerClient RPC
 // info write/edit 复用 IDE 既有审批门（gate key 沿用 write_file/edit_file，权限规则存量兼容）+ 写前快照 + 触碰徽标
 
@@ -291,7 +291,7 @@ export function resolveOmpTierModelName(
   return threadModelId;
 }
 
-/** 构建 IDE 侧 omp 五件套工具集（omp 原名：read/write/edit/grep/glob；edit 描述按活跃模型分档刷新） */
+/** 构建 IDE 侧 omp 工具集（omp 原名：read/write/edit/grep/glob/ast_grep；edit 描述按活跃模型分档刷新） */
 export async function buildIdeOmpToolEntries(
   options: IdeOmpToolOptions,
 ): Promise<Record<string, IdeOmpToolEntry>> {

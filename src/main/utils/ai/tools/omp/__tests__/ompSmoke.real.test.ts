@@ -107,6 +107,14 @@ maybe('omp worker 真实冒烟', () => {
     expect(result).toContain('edit-target.txt');
   });
 
+  it('ast_grep 结构化搜索：命中函数标识符（AST 内核）', async () => {
+    // info 写入可解析 TS 片段，按标识符做最宽松的 AST 存在性检索
+    await callTool('write', { path: 'ast-sample.ts', content: 'export function alpha() {\n  return 1;\n}\n' });
+    const result = resultText(await callTool('ast_grep', { pat: 'alpha', path: 'ast-sample.ts', lang: 'typescript' }));
+    expect(result).toContain('ast-sample.ts');
+    expect(result.toLowerCase()).not.toContain('error');
+  });
+
   it('大结果读取：按 omp 原生 150KB 字节预算截断且透传 truncation 元数据', async () => {
     // info omp 上游语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
     const bigContent = `${'A'.repeat(2 * 1024 * 1024)}\nEND-MARKER`;

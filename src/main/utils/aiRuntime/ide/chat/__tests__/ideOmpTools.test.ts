@@ -44,7 +44,7 @@ describe('ideOmpTools', () => {
   it('构建五件套工具（omp 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeOmpToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
@@ -132,7 +132,7 @@ describe('ideOmpTools', () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeOmpToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
 
@@ -191,6 +191,28 @@ describe('ideOmpTools', () => {
         : { ok: false },
     );
     expect(resolved).toBe('deepseek-v4-flash');
+  });
+
+  it('ast_grep 只读：工作区外 path 被拒绝且不进入 worker、不触发审批', async () => {
+    const mock = createMockClient({ content: [] });
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const { options } = buildOptions({ client: mock, resolveGate });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.ast_grep.execute({ pat: 'foo', path: 'D:/elsewhere' });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+    expect(resolveGate).not.toHaveBeenCalled();
+  });
+
+  it('ast_grep 只读：工作区内 path 透传并携带 cwd/sessionKey', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'match' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const inside = path.join(os.tmpdir(), 'a.ts').replace(/\\/g, '/');
+    const output = await entries.ast_grep.execute({ pat: 'foo', path: inside });
+    expect(output).toBe('match');
+    expect(mock.calls[0].tool).toBe('ast_grep');
+    expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
   });
 
   it('tool.omp* 命中用户覆盖时替换描述（设置面板覆盖生效）', async () => {
