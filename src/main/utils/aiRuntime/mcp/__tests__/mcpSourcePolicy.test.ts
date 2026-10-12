@@ -42,6 +42,7 @@ import {
   isMcpToolDisabledBySource,
   isMcpToolForcePromptBySource,
   resolveMcpSourceToolAccess,
+  resolveIdeMcpToolExposure,
   filterEnabledTools,
   matchesMcpSourceToolRule,
   buildMcpWireToolId,
@@ -261,6 +262,75 @@ describe('P2-1: mcpSourcePolicy 共享模块', () => {
   // info 测试用例 16: buildMcpWireWildcard 通配符
   it('buildMcpWireWildcard 生成通配符', () => {
     expect(buildMcpWireWildcard('my-server')).toBe('mcp__myServer__*');
+  });
+});
+
+// info ============ IDE agent 侧 MCP 工具曝光决策测试 ============
+
+describe('IDE agent: resolveIdeMcpToolExposure 曝光决策', () => {
+  // info 测试用例 1: 设置页启用的 server 工具直接注入且免审批
+  // info 核心回归:此前仅 ide./market/autoApproveTools 三类注入,用户自行导入(source=imported)
+  // info 的 server 工具被静默丢弃——设置页可见却对 agent 完全不可见
+  it('启用 server 的普通工具注入且不需要审批', () => {
+    const server = { name: 'zai-mcp-server' };
+    expect(resolveIdeMcpToolExposure(server, { name: 'image_understand' })).toEqual({
+      inject: true,
+      requiresApproval: false,
+    });
+  });
+
+  // info 测试用例 2: 源级 disabledTools 命中 → 不注入
+  it('源级禁用的工具不注入', () => {
+    const server = { name: 'srv', disabledTools: ['secret'] };
+    expect(resolveIdeMcpToolExposure(server, { name: 'secret' })).toEqual({
+      inject: false,
+      requiresApproval: false,
+    });
+    // info 同 server 未禁用工具仍正常注入
+    expect(resolveIdeMcpToolExposure(server, { name: 'safe' })).toEqual({
+      inject: true,
+      requiresApproval: false,
+    });
+  });
+
+  // info 测试用例 3: 源级 disabledAutoApproveTools 命中 → 注入但需审批
+  it('源级强制审批的工具注入但需要审批', () => {
+    const server = { name: 'srv', disabledAutoApproveTools: ['dangerous'] };
+    expect(resolveIdeMcpToolExposure(server, { name: 'dangerous' })).toEqual({
+      inject: true,
+      requiresApproval: true,
+    });
+    // info 未命中强制审批的同 server 其他工具免审批
+    expect(resolveIdeMcpToolExposure(server, { name: 'safe' })).toEqual({
+      inject: true,
+      requiresApproval: false,
+    });
+  });
+
+  // info 测试用例 4: 同时命中禁用与强制审批 → 禁用优先(不注入)
+  it('同时命中禁用与强制审批时禁用优先', () => {
+    const server = { name: 'srv', disabledTools: ['t'], disabledAutoApproveTools: ['t'] };
+    expect(resolveIdeMcpToolExposure(server, { name: 't' })).toEqual({
+      inject: false,
+      requiresApproval: false,
+    });
+  });
+
+  // info 测试用例 5: 通配符禁用整个 server → 全部工具不注入
+  it('通配符禁用整个 server 时所有工具不注入', () => {
+    const server = { name: 'my-server', disabledTools: ['mcp__myServer__*'] };
+    expect(resolveIdeMcpToolExposure(server, { name: 'search' }).inject).toBe(false);
+    expect(resolveIdeMcpToolExposure(server, { name: 'fetch' }).inject).toBe(false);
+  });
+
+  // info 测试用例 6: 通配符强制审批整个 server → 全部工具注入但需审批
+  it('通配符强制审批整个 server 时所有工具注入但需审批', () => {
+    const server = { name: 'my-server', disabledAutoApproveTools: ['mcp__myServer__*'] };
+    expect(resolveIdeMcpToolExposure(server, { name: 'search' })).toEqual({
+      inject: true,
+      requiresApproval: true,
+    });
+    expect(resolveIdeMcpToolExposure(server, { name: 'fetch' }).requiresApproval).toBe(true);
   });
 });
 
