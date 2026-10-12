@@ -136,7 +136,7 @@ import {
 } from './agentSnapshotService';
 // info omp 文件工具灰度接入（omp 模式替换 read_file/write_file/edit_file/glob/grep 五件）
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
-import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
+import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from './ideOmpTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   buildKnowledgeBaseSection,
@@ -8100,6 +8100,13 @@ async function buildIdeSystemPrompt(
   knowledgeItemIds?: string[],
 ): Promise<string> {
   const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
+  // info omp 工具模式：追加执行纪律系统提示词（英文原文，按 IDE 能力裁剪）；非 omp 模式零注入
+  if (isIdeOmpMode()) {
+    const ompCore = catalogPromptText('agent.omp.core', '');
+    if (ompCore) {
+      sections.push(ompCore);
+    }
+  }
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
   if (mode === 'plan') {
     sections.push(

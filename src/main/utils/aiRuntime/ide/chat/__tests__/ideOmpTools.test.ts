@@ -7,6 +7,7 @@ import os from 'node:os';
 import type { OmpCallInput } from '../../../../ai/tools/omp/clientTypes';
 import type { OmpWorkerClient } from '../../../../ai/tools/omp/OmpWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
+import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
 import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from '../ideOmpTools';
 
 // info 全量并发跑时 omp 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
@@ -190,6 +191,40 @@ describe('ideOmpTools', () => {
         : { ok: false },
     );
     expect(resolved).toBe('deepseek-v4-flash');
+  });
+
+  it('tool.omp* 命中用户覆盖时替换描述（设置面板覆盖生效）', async () => {
+    const spy = jest
+      .spyOn(catalogToolDescModule, 'catalogPromptOverride')
+      .mockImplementation((key: string) => (key === 'tool.ompRead' ? '自定义 read 描述' : null));
+    try {
+      const { options } = buildOptions();
+      const entries = await buildIdeOmpToolEntries(options);
+      expect(String(entries.read.description)).toContain('自定义 read 描述');
+      expect(String(entries.edit.description)).not.toContain('自定义 read 描述');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('tool.omp* 无覆盖时保留 describe 分档描述（不被静态默认覆盖）', async () => {
+    const spy = jest
+      .spyOn(catalogToolDescModule, 'catalogPromptOverride')
+      .mockImplementation(() => null);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as OmpWorkerClient & {
+        describe: jest.Mock;
+      };
+      mock.describe = jest.fn(async (tool: string) => ({
+        description: `replace 分档描述:${tool}`,
+        parameters: { type: 'object', properties: { input: { type: 'string' } } },
+      }));
+      const { options } = buildOptions({ client: mock, model: 'deepseek-chat' });
+      const entries = await buildIdeOmpToolEntries(options);
+      expect(String(entries.edit.description)).toContain('replace 分档描述:edit');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('execute 期间注入 requestContext.modelId（omp call 帧执行态分档挂点）', async () => {

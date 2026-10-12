@@ -11,7 +11,9 @@ import { createOmpProxyTools, refreshOmpProxyDescriptions } from '../../../ai/to
 import type { OmpWorkerClient } from '../../../ai/tools/omp/OmpWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
+import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
 import { runWithRequestContext } from '../../core/requestContext';
+import { OMP_PROMPT_SYNC_TOOLS } from '../prompts/ompPromptSyncCore';
 // info type-only 引用（编译期擦除，不产生对 ideChatService 的运行时依赖）
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
@@ -140,6 +142,11 @@ function toRelativePath(rawPath: string, workspaceRoot: string): string {
 /** 审批等待兜底信号（无轮次 signal 时使用，永不中止） */
 const NEVER_ABORTED_SIGNAL = new AbortController().signal;
 
+/** omp 工具名 → 提示词目录 key 映射（源自同步清单，供 tool.omp* 覆盖生效解析） */
+const OMP_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
+  OMP_PROMPT_SYNC_TOOLS.map((mapping) => [mapping.tool, mapping.key]),
+);
+
 /** 构建单个 omp 工具的 IDE aiTool 包装 */
 function buildIdeOmpTool(
   proxyTool: AnyAgentTool,
@@ -147,8 +154,13 @@ function buildIdeOmpTool(
 ): IdeOmpToolEntry {
   const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
+  // info 设置面板 tool.omp* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
+  // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
+  const overrideKey = OMP_TOOL_PROMPT_KEY[proxyTool.name];
+  const baseDescription =
+    (overrideKey ? catalogPromptOverride(overrideKey) : null) ?? proxyTool.description;
   return aiTool({
-    description: `${proxyTool.description}${workspaceHint}`,
+    description: `${baseDescription}${workspaceHint}`,
     inputSchema: resolveToolInputSchema(proxyTool.parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
