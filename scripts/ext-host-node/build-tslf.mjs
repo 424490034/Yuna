@@ -148,6 +148,15 @@ async function ensureBuildDeps() {
 		return;
 	}
 	fs.mkdirSync(BUILD_DEPS_DIR, { recursive: true });
+	// info 隔离目录是一次性产物：上次安装被中断会在 node_modules 留下半成品，npm 在其上做
+	// info 替换式再安装须先删除既有目录，Windows 下删除与残留句柄（并行进程 / 杀毒扫描）叠加
+	// info 会报 ENOTEMPTY 中断打包；先整体清空，让安装从确定状态开始（带重试兜底瞬时句柄占用）
+	fs.rmSync(path.join(BUILD_DEPS_DIR, 'node_modules'), {
+		recursive: true,
+		force: true,
+		maxRetries: 10,
+		retryDelay: 100,
+	});
 	fs.writeFileSync(
 		path.join(BUILD_DEPS_DIR, 'package.json'),
 		JSON.stringify(
