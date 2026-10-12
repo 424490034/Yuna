@@ -27,12 +27,12 @@
 | # | 模块 | 接入点 | 口径 | 风险 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `outputBudgetCore` | `AiRuntimeCore` 流式/非流式两处 `createAgent` 前 | prompt + max_tokens 超上下文窗口时下调 max_tokens，下限 1024；未超窗不变；无窗口事实时原样返回 | 低（仅超窗时下调，失败回退原值） | ✅ 已完成 |
-| 2 | `sentToolDefinitionsCore` | 工具集组装处（`buildStreamToolSet` / `filterToolsByActiveNames`） | 跨轮记账已声明工具定义，不活跃工具定义字节保持稳定，护前缀缓存 | 中（yuna 无 `requestControls.tools.declared` 概念，需新增跨轮记账） | 待办 |
-| 3 | `replayPolicyCore` | `ide/chat` 回放装配 | 剔除 provider 明确拒绝的助手消息，防二次拒绝循环 | 中（消息模型需补 stopReason/stopDetails） | 待办 |
-| 4 | `usageRollupCore` | 用量观测读取 | token/cost 聚合口径统一 | 高（yuna 只有 per-step 累加器，需新建读取层） | 待办 |
-| 5 | `liveVersionThrottle` | 用量/统计版本通知 | 高频版本变更节流 | 高（yuna 无版本订阅机制，需新建） | 待办 |
-| 6 | `deterministicIdCore` | 稳定 id 需求处 | 由内容派生稳定 id，替代随机 id | 待核实场景 | 待办 |
-| 7 | `activityTail` | 活动/transcript 增量读取 | jsonl 增量 tail | 待核实场景（yuna transcript 为 .md） | 待办 |
+| 2 | `sentToolDefinitionsCore` | 工具集组装处（`buildStreamToolSet` / `filterToolsByActiveNames`） | 跨轮记账已声明工具定义，不活跃工具定义字节保持稳定，护前缀缓存 | **前提不成立**（见下） | ⛔ 阻塞 |
+| 3 | `replayPolicyCore` | `ide/chat` 回放装配 | 剔除 provider 明确拒绝的助手消息，防二次拒绝循环 | **需数据模型改造**（消息无 stopReason/stopDetails） | ⏸ 待决策 |
+| 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一（主进程算、渲染层消费） | 中（跨进程契约变更 + 渲染层改造） | 🔜 方案已明确 |
+| 5 | `liveVersionThrottle` | 用量/统计版本通知 | 高频版本变更节流 | 高（需新建主进程→渲染层版本订阅通道） | ⏸ 待决策 |
+| 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
+| 7 | `activityTail` | — | jsonl 增量 tail | **无场景**（yuna transcript 为 .md，非 jsonl） | ⛔ 不适用 |
 
 > 已完成：`imageTokensCore` 已接入 `core/contextCompressor.ts` 的图片计价
 > （顺带修复原分支读 `url` 字段不可达、图片 token 一直未计入的缺陷）。
@@ -53,6 +53,63 @@
   3. 无 `contextWindow` → 原样返回；
   4. OpenRouter 且未显式给 cap → 保持省略；
   5. `typecheck` + `jest` 全绿。
+
+### 2. sentToolDefinitionsCore（前提不成立，待决策）
+
+Core 语义要求「工具**仍被声明**但本轮不活跃」时，用历史定义重新声明以护前缀缓存；
+这需要「声明全集」与「激活子集」两层分离。
+
+- **核实结论（AI SDK v6 源码）**：`ai/dist/index.js` 的 `prepareToolsAndToolChoice` 对
+  `activeTools` 的处理是 **过滤声明**：
+  `filteredTools = tools.filter(([name]) => activeTools.includes(name))`，
+  只有过滤后的工具被转为 `languageModelTools` 发给 provider。
+  即 `activeTools` 与 yuna 现有 `filterToolsByActiveNames`（直接从 ToolSet 删除）**语义等价**，
+  **不能**实现「完整声明 + 子集激活」。
+- **yuna 现状**：`AiRuntimeStreamParams.activeTools?: string[]` 是「本轮暴露哪些工具」的过滤开关；
+  全仓无 `requestControls.tools.declared`（仅 Core 自身与其单测命中）。
+- **结论**：本项在 yuna 无「声明但未激活」两层，且 SDK 层不支持该分离 →
+  无法在不改变「按需暴露工具」这一既有设计目标的前提下接入。
+- **可选路径（待定）**：
+  A. 放弃本项（标注为「不适用」）；
+  B. 改走 native 请求路径自行构造 tools 数组（绕过 SDK 过滤），实现声明/激活分离
+     —— 属请求形态变更，需评估 provider 兼容性与误调用风险。
+
+### 3. replayPolicyCore（需数据模型改造）
+
+Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, sensitive}` 判定
+「provider 拒绝消息」，回放时剔除以防二次拒绝循环。
+
+- **核实结论**：`stopDetails` 全仓仅存在于 `replayPolicyCore` / `emptyCompletionRetryCore` /
+  `thinkingLoopCore` 及其单测；yuna 的 ide-chat 消息模型是 `{role, content}`，
+  `ideChatService` 中的 `stopReason` 命中均为 AI SDK 的 `finishReason`，**非本字段**。
+- **结论**：需先在消息持久化模型上新增 `stopReason`/`stopDetails` 并打通产生路径
+  （流处理 → 持久化 → 回放），属数据模型改造；无字段时接线即死代码。
+
+### 4. usageRollupCore（方案已明确，待确认）
+
+**真实重复实现**：渲染层 `src/renderer/src/features/openclaw/pages/Models/index.tsx:272-306`
+的 `usageMetrics` 对 `filteredUsageHistory` 做 reduce 聚合，产出
+`totalTokens/totalInputTokens/totalOutputTokens/totalCacheRead/totalCacheWrite/totalCost/
+cacheHitRate/avgTokensPerSession/errorRate`，与 Core 的 `computeUsageMetrics` 同口径。
+
+- **接入点**：主进程 `chatRpc.ts` 的 `usageStats:get`（现返回 `tokenEvents: readIdeUsageEvents()`）
+  → 增加由 `buildUsageRollup` / `computeUsageMetrics` 计算的聚合结果 → 渲染层消费。
+- **口径**：以 Core 为准（`UsageEventFacts`），保证与统计面板一致。
+- **风险**：跨进程契约变更（新增字段，向后兼容）+ 渲染层聚合逻辑替换，需 UI 侧不回归。
+- **验收**：主进程 rollup 计算单测；`usageStats:get` 返回结构断言；`typecheck` + `jest` 全绿。
+
+### 5. liveVersionThrottle（需新建订阅通道）
+
+Core 提供版本递增节流 + 订阅回调（存储层每次提交请求版本递增，高频变更合并）。
+yuna 的 `usageStatsService` 仅有 `PersistCadence`（写入节奏），**无版本订阅机制**，
+需新建「主进程 → 渲染层」的版本通知通道（IPC 推送 + 渲染层按版本重取）。
+属新增机制，非简单接线。
+
+### 6/7. deterministicIdCore / activityTail（不适用）
+
+- `deterministicIdCore`：全仓无 blob 存储 / 稳定 id 需求（`blobId`/`blobStore`/`messageBlob` 零命中）。
+- `activityTail`：该 Core 读取 **jsonl** 增量；yuna 的子代理 transcript 是 **.md**
+  （`subAgentTranscriptCore`），无对应数据形态。
 
 ## 四、执行纪律
 
