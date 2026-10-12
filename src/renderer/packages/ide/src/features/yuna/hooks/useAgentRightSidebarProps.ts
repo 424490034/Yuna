@@ -74,6 +74,16 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			openView: openAgentRightSidebarView,
 			closeSidebar,
 			scmPaneBridge,
+			aiChangesTurns: rest.aiChangesTurns,
+			aiChangesActiveTurnId: rest.aiChangesActiveTurnId,
+			aiChangesFocusPath: rest.aiChangesFocusPath,
+			aiChangesFocusNonce: rest.aiChangesFocusNonce,
+			revertableSnapshotPaths: rest.revertableSnapshotPaths,
+			revertNotice: rest.revertNotice,
+			onDismissRevertNotice: rest.onDismissRevertNotice,
+			turnReviewBusy: rest.turnReviewBusy,
+			onKeepTurnEdits: rest.onKeepTurnEdits,
+			onRevertTurnEdits: rest.onRevertTurnEdits,
 		}),
 		[
 			closeSidebar,
@@ -126,6 +136,16 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			rest.onCloseAgent,
 			rest.onOpenAgentTranscript,
 			rest.onRefreshAgentSession,
+			rest.aiChangesTurns,
+			rest.aiChangesActiveTurnId,
+			rest.aiChangesFocusPath,
+			rest.aiChangesFocusNonce,
+			rest.revertableSnapshotPaths,
+			rest.revertNotice,
+			rest.onDismissRevertNotice,
+			rest.turnReviewBusy,
+			rest.onKeepTurnEdits,
+			rest.onRevertTurnEdits,
 		]
 	);
 }

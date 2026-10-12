@@ -21,8 +21,9 @@ import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftSidebar';
-
-type AgentRightSidebarView = 'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
+import { AgentAiChangesPanel } from './AgentAiChangesPanel';
+import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
+import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
 
 export type AgentRightSidebarProps = {
 	open: boolean;
@@ -88,9 +89,29 @@ export type AgentRightSidebarProps = {
 	onRefreshAgentSession: (threadId: string) => Promise<void>;
 	/** Git 面板桥接 props（源代码管理直接复用 editor 的 GitPane，共用同一份数据/回调） */
 	scmPaneBridge: EditorGitPaneProps;
+	/** ai-changes 面板：按轮聚合的文件改动（旧→新） */
+	aiChangesTurns: AgentTurnFileChanges[];
+	/** 面板当前定位的轮 id（用户从折叠条点击进入时携带） */
+	aiChangesActiveTurnId: string | null;
+	/** 定位文件路径（折叠条点击文件进入时携带） */
+	aiChangesFocusPath: string | null;
+	/** 定位变更计数：重复点击同一文件时递增以触发滚动定位 */
+	aiChangesFocusNonce: number;
+	/** main 进程仍持有快照、可真实撤销的相对路径集合（撤销按钮置灰依据） */
+	revertableSnapshotPaths: ReadonlySet<string>;
+	/** 撤销失败提示文案；非空时批量操作条展示一行警告 */
+	revertNotice: string | null;
+	onDismissRevertNotice: () => void;
+	/** 轮级批量 Keep/Revert 执行中（按钮 loading 置灰） */
+	turnReviewBusy: boolean;
+	/** 轮级批量保留 */
+	onKeepTurnEdits: (relPaths: string[]) => Promise<number>;
+	/** 轮级批量撤销 */
+	onRevertTurnEdits: (relPaths: string[]) => Promise<number>;
 };
 
-function RightSidebarTabs({
+/** 右侧栏头部 icon tabs：plan 入口 + 关闭按钮（各 agent 侧栏视图共用） */
+export function RightSidebarTabs({
 	t,
 	hasPlan,
 	openView,
@@ -596,12 +617,45 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onRefreshAgentSession,
 	onSelectAgent,
 	scmPaneBridge,
+	aiChangesTurns,
+	aiChangesActiveTurnId,
+	aiChangesFocusPath,
+	aiChangesFocusNonce,
+	revertableSnapshotPaths,
+	revertNotice,
+	onDismissRevertNotice,
+	turnReviewBusy,
+	onKeepTurnEdits,
+	onRevertTurnEdits,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
 
 	let content: ReactNode;
 
-	if (view === 'plan') {
+	if (view === 'ai-changes') {
+		content = (
+			<AgentAiChangesPanel
+				turns={aiChangesTurns}
+				activeTurnId={aiChangesActiveTurnId}
+				focusPath={aiChangesFocusPath}
+				focusNonce={aiChangesFocusNonce}
+				headerTabs={
+					<RightSidebarTabs
+						t={t}
+						hasPlan={hasAgentPlanSidebarContent}
+						openView={openView}
+						closeSidebar={closeSidebar}
+					/>
+				}
+				revertableSnapshotPaths={revertableSnapshotPaths}
+				revertNotice={revertNotice}
+				onDismissRevertNotice={onDismissRevertNotice}
+				busy={turnReviewBusy}
+				onKeepFiles={(paths) => void onKeepTurnEdits(paths)}
+				onRevertFiles={(paths) => void onRevertTurnEdits(paths)}
+			/>
+		);
+	} else if (view === 'plan') {
 		content = (
 			<AgentRightSidebarPlanPanel
 				hasAgentPlanSidebarContent={hasAgentPlanSidebarContent}

@@ -28,6 +28,14 @@ export function workspaceRelPathsEqual(a: string, b: string): boolean {
 	return normalizeWorkspaceRelPathForMatch(a) === normalizeWorkspaceRelPathForMatch(b);
 }
 
+/** 按工作区相对路径查找 git diff 统计（增删行数），供按轮折叠条归因使用 */
+export function findDiffPreviewStats(
+	previews: Record<string, DiffPreviewStats>,
+	relPath: string
+): DiffPreviewStats | undefined {
+	return findDiffPreview(previews, relPath);
+}
+
 export type DiffPreviewStats = { additions: number; deletions: number };
 
 function findDiffPreview(

@@ -53,7 +53,6 @@ export function useAgentChatPanelProps({
 		hasConversation: rest.hasConversation,
 		awaitingReply: rest.awaitingReply,
 		lastTurnUsage: rest.lastTurnUsage,
-		fileChangesDismissed: rest.fileChangesDismissed,
 		agentPlanSummaryCard: rest.agentPlanSummaryCard,
 		agentSession: rest.agentSession,
 		onSelectAgentSession: rest.onSelectAgentSession,
@@ -64,7 +63,7 @@ export function useAgentChatPanelProps({
 		rest.persistedMessages, rest.messagesThreadId,
 		rest.currentId,
 		rest.hasConversation, rest.awaitingReply,
-		rest.lastTurnUsage, rest.fileChangesDismissed,
+		rest.lastTurnUsage,
 		rest.agentPlanSummaryCard, rest.agentSession, rest.onSelectAgentSession,
 		rest.showScrollToBottomButton,
 		rest.scrollMessagesToBottom, rest.scheduleMessagesScrollToBottom,
@@ -129,8 +128,10 @@ export function useAgentChatPanelProps({
 		revertableSnapshotPaths: rest.revertableSnapshotPaths,
 		revertNotice: rest.revertNotice,
 		onDismissRevertNotice: rest.onDismissRevertNotice,
-		onKeepAllEdits: rest.onKeepAllEdits,
-		onRevertAllEdits: rest.onRevertAllEdits,
+		onKeepTurnEdits: rest.onKeepTurnEdits,
+		onRevertTurnEdits: rest.onRevertTurnEdits,
+		turnReviewBusy: rest.turnReviewBusy,
+		onOpenAiChangesTurn: rest.onOpenAiChangesTurn,
 		onKeepFileEdit: rest.onKeepFileEdit,
 		onRevertFileEdit: rest.onRevertFileEdit,
 	}), [
@@ -148,7 +149,8 @@ export function useAgentChatPanelProps({
 		rest.onPlanBuild, rest.onPlanReviewClose, rest.onPlanTodoToggle,
 		rest.toolApprovalRequest, rest.respondToolApproval, rest.onAllowAlwaysToolApproval, rest.snapshotPaths,
 		rest.revertableSnapshotPaths, rest.revertNotice, rest.onDismissRevertNotice,
-		rest.onKeepAllEdits, rest.onRevertAllEdits, rest.onKeepFileEdit, rest.onRevertFileEdit,
+		rest.onKeepTurnEdits, rest.onRevertTurnEdits, rest.turnReviewBusy, rest.onOpenAiChangesTurn,
+		rest.onKeepFileEdit, rest.onRevertFileEdit,
 	]);
 
 	// Group 4: Stable/rarely-changing props (refs, t, workspace info)

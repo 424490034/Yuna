@@ -244,6 +244,8 @@ import { useLayoutWindows } from '../hooks/useLayoutWindows';
 import { useWizardSends } from '../hooks/useWizardSends';
 import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
+import { useAgentTurnFileChanges } from '../hooks/useAgentTurnFileChanges';
+import type { AgentTurnFileChanges } from '../utils/agentTurnFileChanges';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
@@ -298,7 +300,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions';
 
@@ -973,7 +975,6 @@ function AppMainWorkspaceInner() {
     setAgentReviewPendingByThread,
     agentReviewBusy,
     setAgentReviewBusy,
-    fileChangesDismissed,
     setFileChangesDismissed,
     fileChangesDismissedRef,
     dismissedFiles,
@@ -987,7 +988,6 @@ function AppMainWorkspaceInner() {
     revertedChangeKeysRef,
     revertableSnapshotPaths,
     setRevertableSnapshotPaths,
-    revertableSnapshotPathsRef,
     revertNotice,
     setRevertNotice,
     agentFilePreview,
@@ -1066,6 +1066,10 @@ function AppMainWorkspaceInner() {
   /** 右侧栏当前视图 */
   const [agentRightSidebarView, setAgentRightSidebarView] =
     useState<AgentRightSidebarView>('git');
+  // ai-changes 面板定位状态：从折叠条点击进入时写入（轮 id / 文件路径 / 重新定位序号）
+  const [aiChangesActiveTurnId, setAiChangesActiveTurnId] = useState<string | null>(null);
+  const [aiChangesFocusPath, setAiChangesFocusPath] = useState<string | null>(null);
+  const [aiChangesFocusNonce, setAiChangesFocusNonce] = useState(0);
   /** 上一轮 token 用量统计 */
   const [lastTurnUsage, setLastTurnUsage] = useState<TurnTokenUsage | null>(
     null,
@@ -2307,8 +2311,9 @@ function AppMainWorkspaceInner() {
     onDiscardAgentReview,
     dismissAgentChangedFile,
     markAgentConversationChangeReverted,
-    onKeepAllEdits,
-    onRevertAllEdits,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
+    turnReviewBusy,
     onKeepFileEdit,
     onRevertFileEdit,
     refreshRevertableSnapshots,
@@ -2316,23 +2321,19 @@ function AppMainWorkspaceInner() {
     shell,
     currentId,
     currentIdRef,
-    composerMode,
     t,
     messagesRef,
     agentReviewPendingByThreadRef,
-    agentGitPackRef,
     setAgentReviewBusy,
     setAgentReviewPendingByThread,
     setDismissedFiles,
     setRevertedFiles,
     setRevertedChangeKeys,
-    setFileChangesDismissed,
     setRevertableSnapshotPaths,
     setRevertNotice,
     dismissedFilesRef,
     revertedFilesRef,
     revertedChangeKeysRef,
-    revertableSnapshotPathsRef,
     fileChangesDismissedRef,
     clearAgentReviewForThread,
     loadMessages,
@@ -2738,7 +2739,7 @@ function AppMainWorkspaceInner() {
     ) => {
       restoreFileChangesState(threadId, msgs, threadId);
       // 切换 thread / 启动加载消息后，同步一次"还能撤销"的真实集合，
-      // 让 AgentFileChangesPanel 的撤销按钮按真实快照状态置灰。
+      // 让对话流折叠条与右侧 ai-changes 面板的撤销按钮按真实快照状态置灰。
       void refreshRevertableSnapshots(threadId);
       setRevertNotice(null);
       if (extra?.teamSession && typeof extra.teamSession === 'object') {
@@ -3309,6 +3310,21 @@ function AppMainWorkspaceInner() {
   const openAgentRightSidebarView = useCallback(
     (view: AgentRightSidebarView) => {
       setAgentRightSidebarView(view);
+      setAgentRightSidebarOpen(true);
+    },
+    [],
+  );
+
+  /**
+   * 打开 ai-changes 面板并定位到指定轮（可携带文件路径）。
+   * focusNonce 自增确保重复点击同一文件也会重新触发滚动定位。
+   */
+  const openAiChangesTurn = useCallback(
+    (turnId: string, relPath?: string) => {
+      setAiChangesActiveTurnId(turnId);
+      setAiChangesFocusPath(relPath ?? null);
+      setAiChangesFocusNonce((n) => n + 1);
+      setAgentRightSidebarView('ai-changes');
       setAgentRightSidebarOpen(true);
     },
     [],
@@ -6521,6 +6537,16 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  // 按轮聚合文件改动（折叠条 + ai-changes 面板共用数据源；仅 agent/team 模式聚合）
+  const aiChangesTurns: AgentTurnFileChanges[] = useAgentTurnFileChanges({
+    displayMessages: messages,
+    enabled: composerMode === 'agent' || composerMode === 'team',
+    t,
+    git: { gitStatusOk, gitChangedPaths, diffPreviews },
+    snapshotPaths: EMPTY_SNAPSHOT_PATHS,
+    dismissedFiles,
+  }).turns;
+
   const agentChatPanelProps = useAgentChatPanelProps({
     t,
     hasConversation,
@@ -6594,9 +6620,10 @@ function AppMainWorkspaceInner() {
     revertNotice,
     onDismissRevertNotice: () => setRevertNotice(null),
     dismissedFiles,
-    fileChangesDismissed,
-    onKeepAllEdits,
-    onRevertAllEdits,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
+    turnReviewBusy,
+    onOpenAiChangesTurn: openAiChangesTurn,
     onKeepFileEdit,
     onRevertFileEdit,
     showScrollToBottomButton,
@@ -6737,19 +6764,16 @@ function AppMainWorkspaceInner() {
     onRefreshAgentSession,
     // info Git 面板桥接 props（agent 右栏复用 editor 源代码管理，共用同一份 scmPaneBridge）
     scmPaneBridge,
-    // info ai-changes 审阅改动面板（按轮 diff + 文件树）尚未开发完成：以下 props 依赖的状态变量
-    // 在本组件内不存在，传入即令整棵渲染树抛 ReferenceError 白屏（typecheck 亦报 TS18004），
-    // 故暂时停用；待 docs/ide-yuna-ai-changes-review-ui-design.md 落地后在此解除注释启用。
-    // aiChangesTurns,
-    // aiChangesActiveTurnId,
-    // aiChangesFocusPath,
-    // aiChangesFocusNonce,
-    // revertableSnapshotPaths,
-    // revertNotice,
-    // onDismissRevertNotice: () => setRevertNotice(null),
-    // turnReviewBusy,
-    // onKeepTurnEdits,
-    // onRevertTurnEdits,
+    aiChangesTurns,
+    aiChangesActiveTurnId,
+    aiChangesFocusPath,
+    aiChangesFocusNonce,
+    revertableSnapshotPaths,
+    revertNotice,
+    onDismissRevertNotice: () => setRevertNotice(null),
+    turnReviewBusy,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
   });
 
   // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）
