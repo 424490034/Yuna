@@ -29,7 +29,7 @@
 | 1 | `outputBudgetCore` | `AiRuntimeCore` 流式/非流式两处 `createAgent` 前 | prompt + max_tokens 超上下文窗口时下调 max_tokens，下限 1024；未超窗不变；无窗口事实时原样返回 | 低（仅超窗时下调，失败回退原值） | ✅ 已完成 |
 | 2 | `sentToolDefinitionsCore` | — | 跨轮记账已声明工具定义，护前缀缓存 | **前提不成立**（SDK 的 activeTools 为过滤声明） | ⛔ 不适用 |
 | 3 | `replayPolicyCore` | — | 剔除 provider 明确拒绝的助手消息 | **不适用**（yuna 无 refusal 数据源；失败轮兜底语义相反） | ⛔ 不适用 |
-| 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一 | 中（口径变更 + 跨进程契约变更 + 渲染层改造） | ⏸ 暂缓待专项 |
+| 4 | `usageRollupCore` | `usageStats:get` + 设置页用量面板 | 用量指标计算（缓存命中率等） | **原前提不成立**（无同口径重复实现；且事件缺字段，仅 `cacheRate` 可算） | ⏸ 待决策 |
 | 5 | `liveVersionThrottle` | `usageStatsService` 写入 → IPC 广播 → 设置页用量面板 | 用量版本递增节流 + 订阅重取 | 中（跨进程契约新增；preload 订阅委托 mock，免改超大文件） | ✅ 已完成 |
 | 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
 | 7 | `activityTail` | — | jsonl 增量 tail | **无场景**（yuna transcript 为 .md，非 jsonl） | ⛔ 不适用 |
@@ -90,21 +90,26 @@ Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, s
   会破坏上述兜底语义、造成回归。故标注 **不适用**
   （除非将来新增 provider 内容拒绝的捕获链路，届时再接入）。
 
-### 4. usageRollupCore（暂缓待专项）
+### 4. usageRollupCore（原前提已修正，待决策）
 
-**真实重复实现**：渲染层 `src/renderer/src/features/openclaw/pages/Models/index.tsx:272-306`
-的 `usageMetrics` 对 `filteredUsageHistory` 做 reduce 聚合，产出
-`totalTokens/totalInputTokens/totalOutputTokens/totalCacheRead/totalCacheWrite/totalCost/
-cacheHitRate/avgTokensPerSession/errorRate`，与 Core 的 `computeUsageMetrics` 同口径。
+**原记前提修正（2026-10-12 复核）**：台账曾记「渲染层 `Models` 页存在同口径重复实现」。
+复核发现该页消费的是 **OpenClaw 网关自己的用量历史**（`OpenClawUsageRecentTokenHistory`），
+与 ide 用量事件（`usageStats:get` → `tokenEvents`）**不是同一数据源**；且
+`SettingsUsageStatsPanel` 只做模型占比图与热力图，**不计算** `cacheRate` / `errorRate` /
+`tokensPerSecond` / TTFT。
 
-- **接入点**：主进程 `chatRpc.ts` 的 `usageStats:get`（现返回 `tokenEvents: readIdeUsageEvents()`）
-  → 增加由 `buildUsageRollup` / `computeUsageMetrics` 计算的聚合结果 → 渲染层消费。
-- **口径**：以 Core 为准（`UsageEventFacts`），保证与统计面板一致。
-- **风险**：跨进程契约变更（新增字段，向后兼容）+ 渲染层聚合逻辑替换，需 UI 侧不回归。
-- **验收**：主进程 rollup 计算单测；`usageStats:get` 返回结构断言；`typecheck` + `jest` 全绿。
-- **决定（2026-10-12）**：**暂缓**。接入会把用量面板口径改为 Core 口径
-  （`cacheRate = cacheRead / (input + cacheRead)`，现为 `cacheRead / totalTokens`），
-  用户可见数值会变，且需把时间窗口作为查询参数（接口重构）→ 保留现有口径，另立专项。
+- **无重复实现可替换**：yuna 侧不存在从 ide 用量事件计算上述指标的代码。
+- **数据可得性受限**：持久化的 `IdeUsageEvent` 仅含
+  `{at, modelId, input?, output?, cacheRead?, cacheWrite?, mode?}`，**缺** `failed` / `ttftMs` /
+  `durationMs` / `costTotal` / `noCacheInputCost` / `cachedPromptCost` →
+  Core 的 `computeUsageMetrics` 六项指标中**仅 `cacheRate`（`cacheRead/(input+cacheRead)`）可算**，
+  其余恒为 `null`。
+- **结论**：本项接线 = **新增一个指标展示（新功能）**，而非替换重复实现，需产品决策。
+- **若决定接入（最小可用形态）**：
+  1. `usageStats:get` 增加按请求窗口的 `metrics`（主进程用 `buildUsageRollup` / `computeUsageMetrics` 计算）；
+  2. 用量面板展示 `cacheRate`（其余指标无数据，不展示，避免假零值）；
+  3. 单测：窗口内 `cacheRate` 计算、空事件返回 `null`；`typecheck` + `jest` 全绿。
+- **风险**：面板新增指标属 UI 变更（需真实界面验证）；六项指标仅一项可算，接入价值有限。
 
 ### 5. liveVersionThrottle（已完成）
 
