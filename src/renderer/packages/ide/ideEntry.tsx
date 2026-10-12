@@ -56,6 +56,8 @@ import './src/features/yuna/styles/theme-light.css';
 import './src/features/yuna/styles/motion.css';
 import './src/features/yuna/styles/mac-codex.css';
 import './src/features/yuna/styles/terminal-window.css';
+// info 追加样式补充文件（新样式统一落此，避免继续膨胀 index.css）
+import './src/features/yuna/styles/appended.css';
 
 // info 初始化 axios 全局配置（nodeServer /api 基址 + 拦截器）
 setupIdeAxios();

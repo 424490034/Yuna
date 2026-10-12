@@ -23,6 +23,73 @@ function dataTransferHasFiles(dt: DataTransfer | null): boolean {
 	return !!dt?.types?.includes('Files');
 }
 
+/** 剪贴板只有 HTML 时兜底取纯文本：块级元素后补换行，不保留任何来源样式 */
+function plainTextFromClipboardHtml(html: string): string {
+	if (!html) {
+		return '';
+	}
+	const doc = new DOMParser().parseFromString(html, 'text/html');
+	doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+	// 只在相邻块级元素之间补换行（最后一个块后不补），避免粘贴后多出尾部空行
+	const blocks = Array.from(
+		doc.querySelectorAll('p,div,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre')
+	).filter((el) => (el.textContent ?? '').trim().length > 0);
+	blocks.forEach((el, i) => {
+		if (i < blocks.length - 1) {
+			el.after('\n');
+		}
+	});
+	return (doc.body.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+}
+
+/**
+ * 在光标处插入纯文本：按行拆成文本节点 + <br>，不携带剪贴板来源样式（外部富文本粘贴清洗）。
+ * 选区不在输入框内时退化为追加到内容末尾。
+ */
+function insertPlainTextAtCaret(root: HTMLDivElement, text: string): void {
+	const sel = window.getSelection();
+	let target: Range | null = null;
+	if (sel && sel.rangeCount > 0) {
+		const cur = sel.getRangeAt(0);
+		if (root.contains(cur.startContainer)) {
+			target = cur;
+		}
+	}
+	if (!target) {
+		target = document.createRange();
+		target.selectNodeContents(root);
+		target.collapse(false);
+	}
+	target.deleteContents();
+	target.collapse(true);
+	const lines = text.replace(/\r\n?/g, '\n').split('\n');
+	const frag = document.createDocumentFragment();
+	let last: Node | null = null;
+	for (let i = 0; i < lines.length; i++) {
+		if (i > 0) {
+			last = frag.appendChild(document.createElement('br'));
+		}
+		const line = lines[i]!;
+		if (line.length > 0) {
+			last = frag.appendChild(document.createTextNode(line));
+		}
+	}
+	target.insertNode(frag);
+	const caret = document.createRange();
+	if (last) {
+		caret.setStartAfter(last);
+	} else {
+		caret.selectNodeContents(root);
+		caret.collapse(false);
+	}
+	caret.collapse(true);
+	root.focus();
+	if (sel) {
+		sel.removeAllRanges();
+		sel.addRange(caret);
+	}
+}
+
 type Props = {
 	segments: ComposerSegment[];
 	onSegmentsChange: (next: ComposerSegment[]) => void;
@@ -202,15 +269,35 @@ export function ComposerRichInput({
 
 	const onPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
 		const list = e.clipboardData?.files;
-		if (!list?.length || !onComposerAttachFiles) {
+		if (list?.length) {
+			if (!onComposerAttachFiles) {
+				return;
+			}
+			const files = Array.from(list).filter((f) => f.size > 0);
+			if (files.length === 0) {
+				return;
+			}
+			e.preventDefault();
+			void consumeDroppedOrPastedFiles(files);
 			return;
 		}
-		const files = Array.from(list).filter((f) => f.size > 0);
-		if (files.length === 0) {
+		const el = innerRef.current;
+		if (!el) {
+			return;
+		}
+		// info 纯文本粘贴：外部富文本（网页/文档/编辑器）自带的背景与内联样式一律丢弃，只落纯文本
+		const plain = e.clipboardData?.getData('text/plain') ?? '';
+		const text = plain.length > 0 ? plain : plainTextFromClipboardHtml(e.clipboardData?.getData('text/html') ?? '');
+		if (text.length === 0) {
 			return;
 		}
 		e.preventDefault();
-		void consumeDroppedOrPastedFiles(files);
+		insertPlainTextAtCaret(el, text);
+		emitFromDom();
+		onRichInput(el);
+		if (onInputHeight) {
+			onInputHeight(el);
+		}
 	};
 
 	const onDragEnter = (e: React.DragEvent) => {

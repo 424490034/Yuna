@@ -1,0 +1,27 @@
+/*
+ * 追加样式补充文件（Yuna 界面）
+ *
+ * 用途：index.css 已超过 3 万行，新的样式不再往 index.css 里堆，统一写在本文件。
+ * 约定：
+ *   1. 每个区块前必须有中文注释说明「作用范围 + 为什么需要」；
+ *   2. 只放增量覆盖与新增组件样式，不搬运 index.css 既有规则；
+ *   3. 颜色/字号/字重优先复用 tokens.css 与 index.css 中的 --void-* 变量，禁止硬编码。
+ * 引入位置：ideEntry.tsx（紧随 styles/index.css 之后，保证可覆盖既有规则）。
+ */
+
+/* 已发送消息气泡内的只读知识库引用 chip：与文件 chip 同字号，并去掉输入框内「删除按钮」预留的右侧内边距 */
+.ref-msg-user .ref-inline-kb-base-chip--readonly,
+.ref-msg-user .ref-inline-kb-item-chip--readonly {
+  box-sizing: border-box;
+  gap: 5px;
+  max-inline-size: min(190px, 54vw);
+  min-height: 18px;
+  margin: 0 3px 0 0;
+  padding: 0 7px 0 6px;
+  border-radius: var(--void-pill);
+  font-size: var(--void-user-composer-font-size);
+  line-height: 18px;
+  vertical-align: middle;
+  transform: translateY(-1px);
+  cursor: default;
+}
