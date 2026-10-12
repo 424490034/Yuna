@@ -57,6 +57,7 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
+import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 // info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
 import {
 	clampIdeMaxOutputTokens,
@@ -10270,6 +10271,29 @@ export async function runIdeChatTurn(
             resolution.maxOutputTokens,
           )
         : undefined;
+    // info 输出预算拟合：prompt + max_tokens 超窗时下调输出上限（防 Chat Completions 风格 provider 400）
+    // info 窗口取轮次预算窗口（条目手填优先），缺省回退与压缩同一口径的 contextWindowTokens
+    // info 失败回退原值，不阻断请求
+    let sendMaxOutputTokens: number | undefined = resolution.maxOutputTokens;
+    try {
+      sendMaxOutputTokens = resolveIdeSendMaxOutputTokens({
+        contextWindowTokens:
+          typeof budgetWindow === 'number' && budgetWindow > 0 ? budgetWindow : contextWindowTokens,
+        requestedMaxOutputTokens: resolution.maxOutputTokens,
+        thinkingConstraintMaxOutputTokens: anthropicThinkingConstraints?.maxOutputTokens,
+        systemPrompt:
+          typeof cacheSystem === 'string'
+            ? cacheSystem
+            : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
+        tools,
+        messages: cacheMessages,
+        vendorId: resolution.config.vendorId,
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-agent] 输出预算拟合失败，保持原输出上限: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     // info 轮内压缩 dead-end 停驻状态（prepareStep 闭包读写）
     let midTurnTrimParked = false;
     // info 停驻时的 tool 消息数基准（新 tool 消息到达 = 切分点出现 = 重武装）
@@ -10379,11 +10403,8 @@ export async function runIdeChatTurn(
       ...(thinkingProviderOptions
         ? { providerOptions: thinkingProviderOptions }
         : {}),
-      ...(anthropicThinkingConstraints?.maxOutputTokens
-        ? { maxOutputTokens: anthropicThinkingConstraints.maxOutputTokens }
-        : resolution.maxOutputTokens
-          ? { maxOutputTokens: resolution.maxOutputTokens }
-          : {}),
+      // info 输出上限：思考约束由 resolveIdeSendMaxOutputTokens 内部优先返回，其余为窗口拟合结果
+      ...(sendMaxOutputTokens ? { maxOutputTokens: sendMaxOutputTokens } : {}),
       // info goal 记账步级 usage 源（PAR-50 实时 getCurrentUsage；complete 轮内 flush 依赖此实时性）
       ...(goalRuntimeForTurn
         ? {
