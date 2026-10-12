@@ -376,6 +376,10 @@ export function AppMainWorkspace() {
   const [terminalStartPageFlag] = useState<boolean>(() =>
     readYunaQueryFlag('startPage'),
   );
+  /** 终端窗口缺省 cwd 种子（查询参数 projectPath：打开时由主进程传入的调用方工作区根） */
+  const [terminalProjectPathFlag] = useState<string>(() =>
+    readYunaQueryText('projectPath'),
+  );
   /** 独立浏览器窗口标志（hash 查询参数 browserWindow=1，仅初始化一次） */
   const [browserWindowFlag] = useState<boolean>(() =>
     readYunaQueryFlag('browserWindow'),
@@ -428,7 +432,10 @@ export function AppMainWorkspace() {
       settings={settingsSlice}
     >
       {terminalWindowFlag ? (
-        <AppTerminalWindowSurface startPage={terminalStartPageFlag} />
+        <AppTerminalWindowSurface
+          startPage={terminalStartPageFlag}
+          projectPath={terminalProjectPathFlag}
+        />
       ) : browserWindowFlag ? (
         <AppBrowserWindowSurface />
       ) : (
@@ -461,8 +468,41 @@ function readYunaQueryFlag(key: string): boolean {
   return false;
 }
 
-/** 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface */
-function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
+/**
+ * 从 URL 查询参数读取字符串值（同样兼容 search 段与 hash 段）；
+ * 缺省返回空串，供独立窗口的路径类种子参数（如 projectPath）使用
+ */
+function readYunaQueryText(key: string): string {
+  try {
+    const fromSearch = new URLSearchParams(window.location.search).get(key);
+    if (fromSearch) {
+      return fromSearch;
+    }
+    const hash = window.location.hash || '';
+    const queryIdx = hash.indexOf('?');
+    if (queryIdx >= 0) {
+      const fromHash = new URLSearchParams(hash.slice(queryIdx + 1)).get(key);
+      if (fromHash) {
+        return fromHash;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
+/**
+ * 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface
+ * @param projectPath 调用方工作区根，作为新终端会话的缺省工作目录
+ */
+function AppTerminalWindowSurface({
+  startPage,
+  projectPath,
+}: {
+  startPage: boolean;
+  projectPath: string;
+}) {
   /** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
   const { shell, t, setLocale } = useAppShellChromeCore();
   /** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
@@ -502,7 +542,13 @@ function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
     };
   }, [shell, setAppearanceSettings, setColorMode, setLocale]);
 
-  return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
+  return (
+    <TerminalWindowSurface
+      t={t}
+      forceStartPage={startPage}
+      projectPath={projectPath}
+    />
+  );
 }
 
 /** 独立浏览器窗口 surface：复用 chrome slices 初始化，渲染 AgentBrowserWindowSurface */

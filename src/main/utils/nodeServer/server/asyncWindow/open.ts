@@ -102,7 +102,13 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
     case 'openTerminal':
       return {
         ok: true,
-        action: factory.openAsyncTerminalWindow(hostWinId, body.startPage === true),
+        // info 第三参数为调用方窗口 id：独立终端窗口自身不持有工作区身份（不登记窗口根），
+        // info 由调用方窗口的当前工作区根作为终端缺省 cwd 随打开传入
+        action: factory.openAsyncTerminalWindow(
+          hostWinId,
+          body.startPage === true,
+          callerWinId,
+        ),
       };
     default: {
       const surface = parseLayoutSurface(action);

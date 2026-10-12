@@ -649,6 +649,20 @@ export function buildTermSessionCreatePayload(
 	return payload;
 }
 
+/**
+ * 独立终端窗口：把调用方工作区根作为会话缺省 cwd。
+ * 仅当 profile 未显式配置 cwd 且非 SSH 会话时补齐（SSH 会话 cwd 属远端，不注入本地路径）。
+ */
+export function applyWindowProjectPathToPayload(
+	payload: Record<string, unknown>,
+	projectPath: string,
+): Record<string, unknown> {
+	if (!payload.cwd && projectPath && payload.shell !== 'ssh.exe' && payload.shell !== 'ssh') {
+		payload.cwd = projectPath;
+	}
+	return payload;
+}
+
 export function buildSshExecArgs(profile: TerminalProfile, command: string): string[] {
 	const remoteCommand = command.trim();
 	if (!remoteCommand) {

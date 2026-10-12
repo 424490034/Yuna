@@ -222,4 +222,24 @@ describe('terminalRpc sessionCreate cwd 解析', () => {
       expect.objectContaining({ cwd: 'relative/x' }),
     );
   });
+
+  it('未登记窗口根（独立终端窗口）显式绝对 cwd 仍直通生效', async () => {
+    // info 独立终端窗口不持有窗口根，其 cwd 由打开方以绝对路径注入，须原样生效
+    unregisterWindowRoot('win-1');
+    const openedCwd = 'D:\\work\\caller-project';
+    await terminalRpcHandler(makeProps(makeBody('sessionCreate', [{ cwd: openedCwd }])));
+    expect(createTerminalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: openedCwd }),
+    );
+  });
+
+  it('未登记窗口根且未提供 cwd 时不注入 cwd（窗口级隔离，不回落全局快照）', async () => {
+    unregisterWindowRoot('win-1');
+    await terminalRpcHandler(makeProps(makeBody('sessionCreate', [{}])));
+    const created = (createTerminalSession as jest.Mock).mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
+    expect('cwd' in created).toBe(false);
+  });
 });

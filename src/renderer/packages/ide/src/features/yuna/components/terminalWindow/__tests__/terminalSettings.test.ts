@@ -9,6 +9,7 @@
 import {
 	applyTerminalDisplayPreset,
 	applyTerminalProfileGroupReorder,
+	applyWindowProjectPathToPayload,
 	buildTerminalProfileLaunchPreview,
 	cloneTerminalProfile,
 	countTerminalProfileEnvEntries,
@@ -257,5 +258,37 @@ describe('terminalSettings profileOrder', () => {
 
 		expect(settings.profileOrder).toEqual(['a', 'b']);
 		expect(defaultTerminalSettings().profileOrder).toEqual([]);
+	});
+});
+
+describe('applyWindowProjectPathToPayload', () => {
+	it('fills the window project path as the default cwd when the profile has none', () => {
+		const payload: Record<string, unknown> = {};
+
+		expect(applyWindowProjectPathToPayload(payload, 'D:\\work\\proj')).toEqual({
+			cwd: 'D:\\work\\proj',
+		});
+	});
+
+	it('keeps the profile-configured cwd untouched', () => {
+		const payload: Record<string, unknown> = { cwd: 'D:\\work\\other' };
+
+		expect(applyWindowProjectPathToPayload(payload, 'D:\\work\\proj')).toEqual({
+			cwd: 'D:\\work\\other',
+		});
+	});
+
+	it('does not inject a local cwd into SSH sessions', () => {
+		const payload: Record<string, unknown> = { shell: 'ssh.exe' };
+
+		expect(applyWindowProjectPathToPayload(payload, 'D:\\work\\proj')).toEqual({
+			shell: 'ssh.exe',
+		});
+	});
+
+	it('leaves the payload untouched when no window project path is provided', () => {
+		const payload: Record<string, unknown> = {};
+
+		expect(applyWindowProjectPathToPayload(payload, '')).toEqual({});
 	});
 });

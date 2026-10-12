@@ -13,6 +13,7 @@ import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
   registerWindowRoot,
+  readIdeRootForWindow,
   readInheritedWorkspaceSeed,
   readWindowRootEntry,
   unregisterWindowRoot,
@@ -567,12 +568,19 @@ export const openYunaBrowserWindow = (
     },
   });
 
-/** 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1） */
+/**
+ * 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1）
+ * @param callerYunaWinId 调用方窗口 id：独立终端窗口自身不持有工作区身份（不登记窗口根），
+ *   故把调用方当前工作区根作为 projectPath 随打开传入，供渲染层作为新会话缺省 cwd
+ */
 export const openAsyncTerminalWindow = (
   hostYunaWinId: string,
   startPage?: boolean,
-): 'focused' | 'created' =>
-  openOrFocusWindow({
+  callerYunaWinId?: string,
+): 'focused' | 'created' => {
+  // info 仅按调用窗口身份取根，不回落到全局快照（保持窗口级工作区隔离语义）
+  const callerRoot = callerYunaWinId ? readIdeRootForWindow(callerYunaWinId) : null;
+  return openOrFocusWindow({
     kind: 'terminal',
     surface: 'agent',
     hostYunaWinId,
@@ -580,8 +588,10 @@ export const openAsyncTerminalWindow = (
     extraParams: {
       terminalWindow: '1',
       ...(startPage ? { startPage: '1' } : {}),
+      ...(callerRoot ? { projectPath: callerRoot } : {}),
     },
   });
+};
 
 /** 按 yunaWinId 获取存活窗口实例 */
 export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
