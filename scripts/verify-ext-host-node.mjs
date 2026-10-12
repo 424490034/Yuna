@@ -104,14 +104,29 @@ try {
 }
 // info 给页面留出首屏加载时间，再进入注入就绪轮询
 await sleep(20000);
-// info 无论刚导航与否都轮询等待注入就绪：dev 态冷启动 monaco 模块图可能需数分钟，故给足上限
+// info 无论刚导航与否都轮询等待注入就绪：dev 态冷启动 monaco 模块图可能需数分钟，故给足上限。
+// info 就绪条件必须含「宿主握手完成」与「monaco 预打包模块已加载」——只等 injected 会过早跳出，
+// info 随后读到 linked/handshaked 仍为 false、扩展状态探测报 no api module resource（实测假失败）
+const readyExpr = `(() => {
+  const s = window.__yunaExtHostNode;
+  const hasApiModule = performance
+    .getEntriesByType('resource')
+    .some((e) => /@codingame_monaco-vscode-api\\.js/.test(e.name));
+  return {
+    injected: Boolean(s && s.injected),
+    linked: Boolean(s && s.linked),
+    handshaked: Boolean(s && s.handshaked),
+    hasApiModule,
+  };
+})()`;
 for (let i = 0; i < 40; i += 1) {
 	const page = await findIdePage().catch(() => null);
 	if (page) {
 		let ready = false;
 		try {
 			const c = await attach(page);
-			ready = Boolean(await c.evalJs(`window.__yunaExtHostNode && window.__yunaExtHostNode.injected`));
+			const state = await c.evalJs(readyExpr);
+			ready = state?.handshaked === true && state?.hasApiModule === true;
 			c.ws.close();
 		} catch {
 			// info 探测失败按未就绪处理，继续轮询
@@ -127,9 +142,35 @@ if (!page) {
 	process.exit(1);
 }
 let client = null;
+/**
+ * info 页面在探测期间可能被主进程重置而更换 target（实测报 `Inspected target navigated or closed`）：
+ * info 此时重新定位页面并重连后重试，避免把「页面换了」误判成功能失败。
+ */
+async function evalResilient(expression, timeoutMs = 60000, attempts = 4) {
+	for (let i = 0; i < attempts; i += 1) {
+		try {
+			return await client.evalJs(expression, timeoutMs);
+		} catch (error) {
+			const message = String(error && error.message ? error.message : error);
+			// info 只在连接层面失效时重试；表达式内部异常属被测对象问题，直接抛出
+			if (i === attempts - 1 || !/navigated or closed|超时|WebSocket|not found/i.test(message)) {
+				throw error;
+			}
+			await sleep(5000);
+			const next = await findIdePage().catch(() => null);
+			if (!next) continue;
+			try {
+				client.ws.close();
+			} catch {
+				// info 关闭失败不影响重连
+			}
+			client = await attach(next);
+		}
+	}
+}
 try {
 	client = await attach(page);
-	const probe = await client.evalJs(`(() => {
+	const probe = await evalResilient(`(() => {
     const s = window.__yunaExtHostNode;
     const bridge = window.electron && window.electron.extHostNode;
     return {
@@ -149,7 +190,7 @@ try {
 	// info 扩展状态：注册是逐条异步推进的（每条都要读清单 + 增量登记），
 	// info 页面就绪后立刻读会只看到内置扩展，故先轮询到「扩展总数连续多次不再增长」再断言
 	// info 该调用内含收敛轮询，超时给到 180s
-	const act = await client.evalJs(`(async () => {
+	const act = await evalResilient(`(async () => {
     try {
       const url = performance
         .getEntriesByType('resource')
@@ -211,9 +252,33 @@ try {
       const wrongMainOnly = mainOnly.filter((extensionId) => kindOf(extensionId) !== 1);
       const wrongBrowserOnly = browserOnly.filter((extensionId) => kindOf(extensionId) !== 2);
       const eslintDescription = descriptions.find((d) => d.identifier.value === 'dbaeumer.vscode-eslint');
+      // info 选择器判定与实际运行位置的比对：两者必须同源（装配时序 + 选择器全签名门控）
+      const tracker = service._runningLocations;
+      const picker = service._extensionHostKindPicker;
+      const pickedOf = (description) => {
+        try {
+          const kinds =
+            tracker && typeof tracker.readExtensionKinds === 'function' ? tracker.readExtensionKinds(description) : [];
+          return picker ? picker.pickExtensionHostKind(description.identifier, kinds ?? [], true, false, 0) : null;
+        } catch {
+          return null;
+        }
+      };
+      const mismatch = descriptions
+        .map((d) => ({ id: d.identifier.value, picked: pickedOf(d), actual: kindOf(d.identifier.value) }))
+        .filter((row) => typeof row.picked === 'number' && row.picked !== row.actual);
+      // info 浏览器（Worker）扩展宿主是否真的被创建：官方宿主会在容器里插入隐藏 iframe 承载 worker
+      const workerIframePresent = Boolean(document.querySelector('iframe.web-worker-ext-host-iframe'));
+      // info 宿主选择器语义的落点模式（引导流程写入）：prototype = 服务构造前已改写，首次分配即桌面语义；
+      // info instance = 退化为构造后替换实例字段（此前已缓存的运行位置不回算）；none = 未生效
+      const pickerMode = globalThis.__yunaExtHostKindPickerMode ?? null;
       return {
         ok: true,
         total: ids.length,
+        workerIframePresent,
+        pickerMode,
+        mismatchCount: mismatch.length,
+        mismatch: mismatch.slice(0, 10),
         samples,
         startedCount: started.length,
         activatedCount: activated.length,
@@ -256,33 +321,46 @@ try {
 		} else {
 			check('注册无静默丢弃（宿主持有包含本方全部登记）', false, '未取到本方登记集合，无法比对');
 		}
-		// info 宿主分派门禁①：只声明 main 的扩展（workspace / ui 类型）必须落本地进程宿主。
-		// info 官方浏览器版选择器会把这类扩展判为不可运行而静默丢弃，或把 web 扩展兜底成本地宿主；
-		// info 这里直接核对「清单推导类型」与「实际运行位置」是否一致
+		// info P0 闭合门禁：桌面语义必须在扩展服务**构造之前**定型。官方 override 的选择器由服务构造时
+		// info new 出来，而首次运行位置分配紧随生命周期就绪（服务初始化期间即可能到达）；若只依赖
+		// info 「构造后替换实例字段」，首批扩展（内置扩展）的运行位置早已被追踪器缓存、判定不回算
+		// info —— 其中只声明 main 的内置扩展会静默拿不到运行位置。此处断言引导流程写入的落点模式
+		check(
+			'宿主选择器语义在服务构造前定型（原型改写）',
+			act.pickerMode === 'prototype',
+			`pickerMode=${act.pickerMode}`
+		);
+		// info 宿主分派门禁①：清单推导类型与实际运行位置必须逐条一致。
+		// info 选择器若装得晚于首次运行位置分配（内置系统扩展先被分配），会出现「选择器判 A、实际跑 B」的错分；
+		// info 该项即防复发断言（实测错分 5 条时 mismatch=5）
+		check(
+			'宿主分派与实际运行位置一致（选择器无错分）',
+			act.mismatchCount === 0,
+			`mismatch=${act.mismatchCount} ${JSON.stringify(act.mismatch).slice(0, 400)}`
+		);
+		// info 宿主分派门禁②：只声明 main 的扩展（workspace / ui 类型）必须落本地进程宿主
 		check(
 			'只声明 main 的扩展进入本地进程宿主',
 			act.mainOnlyCount > 0 && act.wrongMainOnlyCount === 0,
 			`mainOnly=${act.mainOnlyCount} wrong=${act.wrongMainOnlyCount} eslintKind=${act.eslintKind} eslintBrowser=${act.eslintBrowser} ${JSON.stringify(act.wrongMainOnly).slice(0, 300)}`
 		);
-		// info 宿主分派门禁②：只声明 browser 的纯 web 扩展必须由 Worker 宿主承载——
-		// info 桌面语义下 web 扩展的代码是浏览器 bundle，压入 Node 进程宿主会激活失败（tsserver 启动报错即实证）
+		// info 宿主分派门禁③：浏览器（Worker）宿主按官方 `extensions.webWorker: 'auto'` 口径按需存在——
+		// info 有 browser 入口扩展时创建并承载它们（每个都落 kind=2）；没有时该宿主整个不存在
+		// info （kind=2 归零且无 iframe），不再为「无入口点的声明式内置扩展」白建一个宿主及其 worker
+		const browserHostOk =
+			act.browserOnlyCount > 0
+				? act.wrongBrowserOnlyCount === 0 && act.kind2Count > 0 && act.workerIframePresent === true
+				: act.wrongBrowserOnlyCount === 0 && act.kind2Count === 0 && act.workerIframePresent === false;
 		check(
-			'纯 browser 扩展进入 Worker 宿主（kind=2）',
-			act.wrongBrowserOnlyCount === 0,
-			`browserOnly=${act.browserOnlyCount} wrong=${act.wrongBrowserOnlyCount} ${JSON.stringify(act.wrongBrowserOnly).slice(0, 300)}`
+			'浏览器扩展宿主按需存在（有 web 扩展则承载、无则不存在）',
+			browserHostOk,
+			`browserOnly=${act.browserOnlyCount} kind2=${act.kind2Count} wrong=${act.wrongBrowserOnlyCount} workerIframe=${act.workerIframePresent} ${JSON.stringify(act.wrongBrowserOnly).slice(0, 300)}`
 		);
-		// info 宿主分派门禁③：Node 进程宿主下清单不得再被伪造 browser 入口点（扩展类型判定不失真）
+		// info 宿主分派门禁④：Node 进程宿主下清单不得再被伪造 browser 入口点（扩展类型判定不失真）
 		check(
 			'清单未被伪造 browser 入口点',
 			act.eslintBrowser === null,
 			`eslintBrowser=${act.eslintBrowser} eslintKind=${act.eslintKind}`
-		);
-		// info 宿主分派门禁④（防复发）：Worker 宿主必须有扩展承载（web-only 内置扩展已分派过去）；
-		// info 若归零说明 web 扩展被 Node 宿主抢答（initData 全量灌入），TS 智能感知会整体失效
-		check(
-			'Worker 宿主持有 web 类扩展',
-			act.browserOnlyCount > 0 && act.kind2Count > 0,
-			`browserOnly=${act.browserOnlyCount} kind2Count=${act.kind2Count} tslfKind=${act.tslfKind}`
 		);
 		check('已有扩展被激活', act.activatedCount > 0, JSON.stringify(act).slice(0, 700));
 		check('已激活扩展无激活错误', act.erroredCount === 0, JSON.stringify(act.errored).slice(0, 400));

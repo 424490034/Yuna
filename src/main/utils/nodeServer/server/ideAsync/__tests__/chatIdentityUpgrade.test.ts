@@ -94,6 +94,7 @@ import os from 'node:os';
 import path from 'node:path';
 import workspaceRpc from '../workspaceRpc';
 import chatRpc, { clearIdeChatStore } from '../chatRpc';
+import { runIdeChatTurn } from '../../../../aiRuntime/ide/chat/ideChatService';
 import {
   workspaceStore,
   writeWorkspaceSnapshotV2,
@@ -280,5 +281,94 @@ describe('窗口级线程列出与身份迁移（窗口身份 ≠ 全局身份�
       threads: unknown[];
     };
     expect(globalLight.threads).toHaveLength(1);
+  });
+});
+
+describe('file 身份线程的工作区主根解析（描述符 → folders[0]）', () => {
+  /** 以 .yuna-workspace 文件挂载的 editor 窗口（file 身份） */
+  const wsWinId = 'win-root-resolve';
+  let wsMain = '';
+  let wsRef = '';
+  let wsFile = '';
+
+  beforeAll(async () => {
+    wsMain = path.join(base, 'resolve-main');
+    wsRef = path.join(base, 'resolve-ref');
+    wsFile = path.join(base, 'resolve.yuna-workspace');
+    await fs.mkdir(wsMain, { recursive: true });
+    await fs.mkdir(wsRef, { recursive: true });
+  });
+
+  afterAll(() => {
+    unregisterWindowRoot(wsWinId);
+  });
+
+  /** 全局挂载 folder 身份工作区（与窗口 file 身份不同源，验证解析按线程绑定身份走） */
+  function seedGlobalWorkspace(): void {
+    writeWorkspaceSnapshotV2({
+      root: mainRoot,
+      recents: [mainRoot],
+      // info file 身份槽预置参考记忆（refs 走快照记忆而非描述符解析，验证主根与参考根同源）
+      refsByProject: { [`file:${normKeyOf(wsFile)}`]: [wsRef] },
+      untitledConfigPath: null,
+      identity: `folder:${normKeyOf(mainRoot)}`,
+    });
+  }
+
+  it('chat:send 派发的 workspaceRoot 为描述符主根而非描述符文件路径', async () => {
+    clearIdeChatStore();
+    seedGlobalWorkspace();
+    await fs.writeFile(
+      wsFile,
+      JSON.stringify({ folders: [{ path: wsMain }, { path: wsRef }] }),
+      'utf-8',
+    );
+    registerWindowRoot(wsWinId, wsMain, wsFile);
+
+    const created = (await chatRpc(
+      makeChatProps('threads:create', [], wsWinId),
+    )) as unknown as { id: string };
+    (runIdeChatTurn as jest.Mock).mockClear();
+    await chatRpc(
+      makeChatProps('chat:send', [{ threadId: created.id, text: 'ping' }], wsWinId),
+    );
+
+    expect(runIdeChatTurn).toHaveBeenCalled();
+    const opts = (runIdeChatTurn as jest.Mock).mock.calls[0][0] as {
+      workspaceRoot: string;
+      referenceRoots: string[];
+    };
+    // info 主根为描述符 folders[0]（回归：曾错误返回描述符文件路径本身）
+    expect(opts.workspaceRoot).toBe(wsMain);
+    // info 参考根按同一身份解析，与主根同源
+    expect(opts.referenceRoots).toEqual([wsRef]);
+  });
+
+  it('描述符缺失或主根不存在时回退全局根，不返回描述符文件路径', async () => {
+    clearIdeChatStore();
+    seedGlobalWorkspace();
+    // info 描述符主根指向不存在目录：解析失败应回退全局根
+    const brokenFile = path.join(base, 'broken.yuna-workspace');
+    const ghostMain = path.join(base, 'ghost-main');
+    await fs.writeFile(
+      brokenFile,
+      JSON.stringify({ folders: [{ path: ghostMain }] }),
+      'utf-8',
+    );
+    registerWindowRoot(wsWinId, ghostMain, brokenFile);
+
+    const created = (await chatRpc(
+      makeChatProps('threads:create', [], wsWinId),
+    )) as unknown as { id: string };
+    (runIdeChatTurn as jest.Mock).mockClear();
+    await chatRpc(
+      makeChatProps('chat:send', [{ threadId: created.id, text: 'ping' }], wsWinId),
+    );
+
+    const opts = (runIdeChatTurn as jest.Mock).mock.calls[0][0] as {
+      workspaceRoot: string;
+    };
+    expect(opts.workspaceRoot).toBe(mainRoot);
+    expect(opts.workspaceRoot).not.toBe(brokenFile);
   });
 });

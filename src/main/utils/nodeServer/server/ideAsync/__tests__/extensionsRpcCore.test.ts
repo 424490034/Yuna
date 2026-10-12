@@ -357,11 +357,22 @@ describe('runExtensionsAction · 安装', () => {
 });
 
 describe('runExtensionsAction · 列表 / 卸载 / 启停', () => {
-	it('列表把 userData 目录透传给注册表读取', async () => {
+	it('列表把 userData 目录透传给注册表读取（默认不读清单补入口点标记）', async () => {
 		const { deps, calls } = createDeps();
 		const resp = await runExtensionsAction({ action: 'extensions:list' }, deps, CONTEXT);
 		expect(resp).toEqual({ ok: true, items: [REGISTRY_ENTRY] });
-		expect(calls.listInstalledExtensions).toEqual([{ userDataDir: '/tmp/userData' }]);
+		expect(calls.listInstalledExtensions).toEqual([{ userDataDir: '/tmp/userData', withEntryPoints: false }]);
+	});
+
+	it('列表按 withEntryPoints 请求读清单补出入口点标记', async () => {
+		const { deps, calls } = createDeps();
+		const resp = await runExtensionsAction(
+			{ action: 'extensions:list', payload: { withEntryPoints: true } },
+			deps,
+			CONTEXT
+		);
+		expect(resp).toEqual({ ok: true, items: [REGISTRY_ENTRY] });
+		expect(calls.listInstalledExtensions).toEqual([{ userDataDir: '/tmp/userData', withEntryPoints: true }]);
 	});
 
 	it('激活索引透传 userData 目录并原样回带激活索引', async () => {

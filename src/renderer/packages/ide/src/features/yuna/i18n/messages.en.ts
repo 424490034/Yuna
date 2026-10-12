@@ -78,6 +78,7 @@ export const messagesEn: Record<string, string> = {
   'app.help.documentation': 'Documentation',
   'app.help.reportIssue': 'Report Issue',
   'app.help.checkForUpdates': 'Check for Updates',
+  'app.help.toggleDevTools': 'Toggle Developer Tools',
   'app.help.releases': 'Release Notes',
   'app.help.about': 'About Yuna IDE',
   'app.help.aboutVersion': 'Version {{version}}',
@@ -3471,6 +3472,9 @@ export const messagesEn: Record<string, string> = {
   'app.addTerminalCommandToChat': 'Add Full Command to Chat',
   'app.terminalSnapshotChip': 'Terminal snapshot · {{lines}} lines',
   'app.terminalSnapshotFailed': 'Failed to create terminal snapshot',
+  // ---- Editor terminal session error overlay ----
+  'app.editorTerminalSessionErrorTitle': 'Terminal session failed',
+  'app.editorTerminalSessionErrorHint': 'Session output is unavailable. Close this terminal tab and reopen it; if it persists, check terminal entries in the main-process logs.',
   // ---- Editor title actions & "More" menu (VSCode EditorTitle parity) ----
   'editor.title.openFile': 'Open File',
   'editor.title.prevChange': 'Previous Change',

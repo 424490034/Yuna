@@ -353,6 +353,10 @@ import {
   TailBuffer,
 } from './shellCommandCore';
 import {
+  resolveTrustedWindowsCmdExe,
+  resolveTrustedWindowsSystemTool,
+} from '../../../ai/tools/basics/executeCommandShell';
+import {
   appendTodoItems,
   formatTodoDiff,
   getTodos,
@@ -3940,7 +3944,9 @@ export async function buildIdeToolSet(
         // info Windows 优先 POSIX shell（Git Bash/MSYS/Cygwin，POSIX 语法与 Unix 工具链可用），未探测到回退 cmd
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
-        const shellCommand = isWin ? (winBash ?? 'cmd') : 'bash';
+        const shellCommand = isWin
+          ? (winBash ?? resolveTrustedWindowsCmdExe())
+          : 'bash';
         // info cmd 回退头部声明（「LLM 工具只支持 POSIX」约束的折中）：提示模型注意语法兼容性
         const shellFallbackNote =
           isWin && !winBash
@@ -3982,9 +3988,11 @@ export async function buildIdeToolSet(
             const onAbortKill = (): void => {
               try {
                 if (process.platform === 'win32') {
-                  spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-                    windowsHide: true,
-                  });
+                  spawn(
+                    resolveTrustedWindowsSystemTool('taskkill.exe'),
+                    ['/pid', String(child.pid), '/T', '/F'],
+                    { windowsHide: true },
+                  );
                 } else if (child.pid) {
                   process.kill(-child.pid, 'SIGKILL');
                 }

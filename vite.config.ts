@@ -453,6 +453,9 @@ export default defineConfig({
       '@codingame/monaco-vscode-files-service-override',
       '@codingame/monaco-vscode-languages-service-override',
       '@codingame/monaco-vscode-extensions-service-override',
+      // info 宿主选择器语义改写（桌面语义须早于任何运行位置分配）：该深路径必须与包内实现同处一次预打包，
+      // info 否则会被单独转换出第二份模块副本，改写落不到官方实例上（与下方图标注册表同一坑）
+      '@codingame/monaco-vscode-extensions-service-override/vscode/vs/workbench/services/extensions/browser/extensionService',
       // info 扩展宿主 Stage 1 spike：进程外宿主模块引用的 @codingame 深路径工具模块，
       // info 未预打包时 dev 态按需转换会卡死（动态 import 永不 resolve，阻塞入口 await）
       '@codingame/monaco-vscode-api/vscode/vs/base/common/event',

@@ -106,11 +106,37 @@ const bootWatchdog = window.setTimeout(() => {
   window.location.reload();
 }, BOOT_WATCHDOG_MS);
 
+// info 单步引导预算：入口在渲染前的每个 await 都可能因环境差异永久挂起（模块请求、RPC、
+// info 扩展宿主会话就绪等待），而「挂起」既不 resolve 也不 reject：末尾 catch 与 30s 看门狗都救不回来
+// info （看门狗只重载一次，重载后再次挂起即永久白屏，正是生产编辑器窗口看不到终端的原因）。
+// info 故给每步设上限，超时按「降级」继续——扩展能力可降级，启动本身不可降级。
+const BOOT_STEP_BUDGET_MS = 12_000;
+
+/** 给引导步骤加上限：超时 resolve undefined 并告警，异常照常 reject 交给调用方降级 */
+function raceBootStep<T>(step: Promise<T>, label: string, budgetMs = BOOT_STEP_BUDGET_MS): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      console.warn(`[ide-entry] ${label} 超过 ${budgetMs}ms 未完成，降级继续引导`);
+      resolve(undefined);
+    }, budgetMs);
+    step.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 // info 异步引导：App 依赖图内包含 monaco-editor，动态导入保证语言包注入先于其模块求值，
 // 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
-  await initMonacoNls();
+  await raceBootStep(initMonacoNls(), 'Monaco 语言包注入');
   // info 扩展宿主引导：只有编辑器窗口需要扩展（agent 主窗口默认 agent 布局，不涉及编辑器）；
   // info initialize 必须早于首个 editor 创建，故「本次启动即为编辑器布局」时在入口 await 引导：
   // info 独立编辑器窗口（surface=editor），或无 surface 的主窗口但上次停留在编辑器布局；
@@ -128,15 +154,21 @@ void (async () => {
       const { ensureExtHostInitializedFromRpc, startExtHostSession } = await import(
         './src/features/yuna/extensions/extHostRuntime'
       );
-      await ensureExtHostInitializedFromRpc();
+      await raceBootStep(ensureExtHostInitializedFromRpc(), '扩展宿主服务编排');
       if (shouldBootstrapExtHost(surfaceParam)) {
-        await startExtHostSession();
+        await raceBootStep(startExtHostSession(), '扩展宿主会话启动');
       }
     } catch (err) {
       console.error('[ide-entry] 扩展宿主引导失败，降级启动:', err);
     }
   }
-  const { default: IdeApp } = await import('./src/App');
+  const appChunk = await raceBootStep(import('./src/App'), 'App 模块加载');
+  if (!appChunk) {
+    // info 走到这里说明 App 分包在预算内没有加载完成：显式抛错，交给末尾 catch 打出可见的失败面板，
+    // info 而不是让窗口停在「既不报错也不渲染」的白屏状态。
+    throw new Error('App 模块加载超时：动态 import 未在引导预算内完成');
+  }
+  const { default: IdeApp } = appChunk;
   root.render(<IdeApp />);
   bootSettled = true;
   window.clearTimeout(bootWatchdog);

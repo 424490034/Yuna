@@ -2,7 +2,13 @@ import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { existsSync, statSync, mkdirSync, appendFileSync } from 'node:fs';
+import {
+  existsSync,
+  statSync,
+  mkdirSync,
+  appendFileSync,
+  readFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
@@ -126,6 +132,7 @@ import {
 } from '../../../aiRuntime/ide/chat/agentSnapshotService';
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
+import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCore';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
 import {
@@ -134,7 +141,7 @@ import {
 } from '../../../aiRuntime/ide/goals/goalContinuation';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import {
-  readRefsForIdentity,
+  readRefsForIdentityWithFile,
   readWorkspaceSnapshotV2,
   resolveWorkspaceIdentityPreference,
 } from './workspaceSnapshot';
@@ -164,7 +171,7 @@ function resolveReferenceRoots(identity: string | null | undefined): string[] {
   if (!identity) {
     return [];
   }
-  return readRefsForIdentity(readWorkspaceSnapshotV2(), identity);
+  return readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity);
 }
 
 /** 参考项目可写门禁（与 fs 写通道同语义：agent.referencesEditable 全局开关；缺省开启——参考项目与主项目对等，仅显式关闭才禁写） */
@@ -3083,7 +3090,26 @@ function identityKeyForPath(snapshotRoot: string | null, identity: string | null
   return `folder:${norm}`;
 }
 
-/** 身份键 → 工作区实际根路径（剥离前缀；供文件系统消费方还原路径，如工具沙箱/记忆抽取） */
+/** 从 .yuna-workspace 描述符读取主项目根（folders[0]）；读取/解析失败或主根非目录返回 undefined */
+function readWorkspaceFileMainRoot(configPath: string): string | undefined {
+  try {
+    const parsed = parseWorkspaceFileContent(readFileSync(configPath, 'utf-8'), configPath);
+    if (!parsed.ok || !isValidWorkspaceDir(parsed.mainRoot)) {
+      return undefined;
+    }
+    return parsed.mainRoot;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 身份键 → 工作区实际根路径（供文件系统消费方还原路径，如工具沙箱/记忆抽取）：
+ * folder: 与存量裸路径剥离前缀直通；untitled:/file: 指向 .yuna-workspace 描述符文件，
+ * 需解析描述符取主项目根（folders[0]）——直接返回描述符文件路径会让工具沙箱与系统提示
+ * 把描述符当项目根（相对路径 ENOENT、绝对路径判「outside the workspace」）。
+ * 描述符不可用时返回 undefined，由调用方回退当前全局根。
+ */
 function workspaceRootFromIdentity(identity: string | null | undefined): string | undefined {
   if (!identity) {
     return undefined;
@@ -3093,7 +3119,17 @@ function workspaceRootFromIdentity(identity: string | null | undefined): string 
     return identity;
   }
   const stripped = identity.slice(identity.indexOf(':') + 1);
-  return stripped ? path.resolve(stripped) : undefined;
+  if (!stripped) {
+    return undefined;
+  }
+  // info untitled:/file: 指向组合工作区描述符文件，主根为描述符 folders[0]
+  if (
+    (identity.startsWith('untitled:') || identity.startsWith('file:')) &&
+    stripped.toLowerCase().endsWith(WORKSPACE_FILE_EXT)
+  ) {
+    return readWorkspaceFileMainRoot(stripped);
+  }
+  return path.resolve(stripped);
 }
 
 /** 工作区根等价比较（兼容两种形态：身份键 folder:/untitled:/file: 前缀精确比较；存量裸路径归一比较） */

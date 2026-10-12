@@ -502,6 +502,91 @@ describe('listInstalledExtensions', () => {
 		const entries = await listInstalledExtensions({ userDataDir: workDir });
 		expect(entries.map((entry) => entry.id)).toEqual(['alpha.a-ext', 'zeta.z-ext']);
 	});
+
+	it('默认不读清单：入口点标记缺省不出现', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'z-ext',
+						publisher: 'zeta',
+						version: '1.0.0',
+						main: './out/extension.js',
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const entries = await listInstalledExtensions({ userDataDir: workDir });
+		expect(entries[0]).not.toHaveProperty('hasMainEntry');
+		expect(entries[0]).not.toHaveProperty('hasBrowserEntry');
+	});
+
+	it('withEntryPoints 打开时读清单补出入口点标记（浏览器扩展与桌面扩展可区分）', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'web-only',
+						publisher: 'zeta',
+						version: '1.0.0',
+						browser: './dist/web.js',
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'desk-ext',
+						publisher: 'alpha',
+						version: '1.0.0',
+						main: './out/extension.js',
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+
+		const entries = await listInstalledExtensions({ userDataDir: workDir, withEntryPoints: true });
+
+		expect(entries.map((entry) => [entry.id, entry.hasMainEntry, entry.hasBrowserEntry])).toEqual([
+			['alpha.desk-ext', true, false],
+			['zeta.web-only', false, true],
+		]);
+	});
+
+	it('清单缺失时该条不补入口点标记，其余条目照常返回', async () => {
+		await fsp.writeFile(
+			vsixPath,
+			await buildVsix(
+				validVsixFiles({
+					'extension/package.json': JSON.stringify({
+						name: 'desk-ext',
+						publisher: 'alpha',
+						version: '1.0.0',
+						main: './out/extension.js',
+					}),
+				})
+			)
+		);
+		await installFromVsix(vsixPath, { userDataDir: workDir });
+		// info 抹掉清单模拟「清单缺失 / 损坏」：入口点标记只能缺省，读盘失败不得中断整份列表
+		const [entry] = await listInstalledExtensions({ userDataDir: workDir });
+		await fsp.rm(path.join(entry!.installPath, 'package.json'));
+
+		const entries = await listInstalledExtensions({ userDataDir: workDir, withEntryPoints: true });
+
+		expect(entries.map((item) => item.id)).toEqual(['alpha.desk-ext']);
+		expect(entries[0]).not.toHaveProperty('hasMainEntry');
+	});
 });
 
 describe('listExtensionFiles', () => {

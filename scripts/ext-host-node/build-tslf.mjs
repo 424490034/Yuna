@@ -86,6 +86,25 @@ async function download(url, dest) {
 	await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
 }
 
+/**
+ * 解压用的 tar 可执行文件与附加参数
+ *
+ * info Windows 下必须优先使用系统自带 tar.exe（bsdtar）：Git Bash / MSYS 环境的 PATH 上
+ * info 的 `tar` 是 GNU tar，它会把 `D:\...` 的盘符冒号当成远程主机分隔符，报
+ * info "Cannot connect to D: resolve failed" 而解压失败；bsdtar 能正确识别 Windows 路径。
+ * info 仅当系统 tar.exe 缺失时才回退 PATH 上的 tar，并以 --force-local 规避同一问题。
+ */
+function resolveTarBin() {
+	if (process.platform !== 'win32') {
+		return { bin: 'tar', extraArgs: [] };
+	}
+	const systemTar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+	if (fs.existsSync(systemTar)) {
+		return { bin: systemTar, extraArgs: [] };
+	}
+	return { bin: 'tar', extraArgs: ['--force-local'] };
+}
+
 /** 确保官方 tslf 源码已就绪（缓存 tarball + 解压出该扩展目录） */
 async function ensureSource() {
 	if (fs.existsSync(path.join(TSLF_SRC_DIR, 'package.json'))) {
@@ -97,9 +116,17 @@ async function ensureSource() {
 	log(`解压源码到 ${path.relative(ROOT, TSLF_SRC_DIR)}`);
 	const extractRoot = path.join(CACHE, `vscode-${VSCODE_VERSION}`);
 	fs.mkdirSync(extractRoot, { recursive: true });
+	const tar = resolveTarBin();
 	execFileSync(
-		'tar',
-		['-xzf', SRC_ARCHIVE, '-C', extractRoot, `vscode-${VSCODE_COMMIT}/extensions/${TSLF_NAME}`],
+		tar.bin,
+		[
+			...tar.extraArgs,
+			'-xzf',
+			SRC_ARCHIVE,
+			'-C',
+			extractRoot,
+			`vscode-${VSCODE_COMMIT}/extensions/${TSLF_NAME}`,
+		],
 		{ stdio: 'inherit' }
 	);
 	if (!fs.existsSync(path.join(TSLF_SRC_DIR, 'package.json'))) {
@@ -167,8 +194,9 @@ function copyExtensionResources() {
  * 这里照此产出即可规避该问题。
  */
 async function buildExtension() {
-	// info 清空旧产物：早期 bundle 版产物为单文件，残留会让多文件产物与旧文件混用
-	fs.rmSync(path.join(EXT_OUT_DIR, 'out'), { recursive: true, force: true });
+	// info 清空旧产物：早期 bundle 版产物为单文件，残留会让多文件产物与旧文件混用；
+	// info 大目录删除在 Windows 下可能被瞬时句柄占用，带重试避免 ENOTEMPTY 打包中断
+	fs.rmSync(path.join(EXT_OUT_DIR, 'out'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	fs.mkdirSync(EXT_OUT_DIR, { recursive: true });
 	const srcDir = path.join(TSLF_SRC_DIR, 'src');
 	log(`转译 ${path.relative(ROOT, srcDir)}（多文件，依赖保留为 require）`);
@@ -202,10 +230,17 @@ function copyDependencies() {
 		return;
 	}
 	log('拷贝运行期依赖到扩展目录 node_modules');
-	fs.cpSync(from, to, { recursive: true, dereference: true });
 	// info tsserver 由与扩展目录并列的 node_modules/typescript 提供（官方 versionProvider 口径），
-	// info 扩展自身 node_modules 内不需要再带一份
-	fs.rmSync(path.join(to, 'typescript'), { recursive: true, force: true });
+	// info 扩展自身 node_modules 内不需要；用 filter 在拷贝源头排除，避免「拷贝数千文件后立即删除」
+	// info 在 Windows 上被杀毒/索引器瞬时持有新写入文件句柄，rmSync 无重试时高频触发 ENOTEMPTY 打包中断
+	const tsSrcDir = path.join(from, 'typescript');
+	fs.cpSync(from, to, {
+		recursive: true,
+		dereference: true,
+		filter: (src) => src !== tsSrcDir && !src.startsWith(`${tsSrcDir}${path.sep}`),
+	});
+	// info 历史构建可能残留 typescript 旧目录；带重试兜底清理（Node 对 ENOTEMPTY/EBUSY/EPERM 自动重试）
+	fs.rmSync(path.join(to, 'typescript'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 /** 产出 tsserver 宿主（独立 vendor 的 typescript，与扩展目录并列） */

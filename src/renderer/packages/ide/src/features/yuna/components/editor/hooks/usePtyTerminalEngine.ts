@@ -38,6 +38,8 @@ export function usePtyTerminalEngine(deps: {
 	closeContextMenu: () => void;
 	confirmMultilinePasteRef: MutableRefObject<(preview: string) => Promise<boolean>>;
 	cancelPendingPasteConfirm: () => void;
+	/** 会话订阅/回放失败回调（错误信息由视图层落 UI） */
+	onSubscribeError?: (message: string) => void;
 }): {
 	containerRef: MutableRefObject<HTMLDivElement | null>;
 	termRef: MutableRefObject<XTerm | null>;
@@ -62,6 +64,7 @@ export function usePtyTerminalEngine(deps: {
 		closeContextMenu,
 		confirmMultilinePasteRef,
 		cancelPendingPasteConfirm,
+		onSubscribeError,
 	} = deps;
 
 	// 终端容器引用：xterm 挂载点
@@ -82,6 +85,8 @@ export function usePtyTerminalEngine(deps: {
 	const activeRef = useRef(active);
 	// 会话退出回调最新引用
 	const onExitRef = useRef(onSessionExit);
+	// 订阅失败回调最新引用：主 effect 闭包读取（回调不进依赖，避免重装配）
+	const onSubscribeErrorRef = useRef(onSubscribeError);
 	// t 函数快照：主 effect 只依赖 sessionId，避免语言切换触发终端重建
 	const tRef = useRef(t);
 	// 搜索打开回调桥接：由搜索 hook 注入，避免 hooks 循环依赖
@@ -93,6 +98,7 @@ export function usePtyTerminalEngine(deps: {
 	// 渲染时同步激活 / 退出回调 / t 的最新引用
 	activeRef.current = active;
 	onExitRef.current = onSessionExit;
+	onSubscribeErrorRef.current = onSubscribeError;
 	tRef.current = t;
 
 	useEffect(() => {
@@ -171,6 +177,7 @@ export function usePtyTerminalEngine(deps: {
 			cwdRef,
 			cwdRefreshTimerRef,
 			onExit: () => onExitRef.current?.(),
+			onSubscribeError: (message) => onSubscribeErrorRef.current?.(message),
 		});
 
 		// 输入事件装配（右键 / 中键 / 粘贴捕获 / 复制即选 / 响铃）
@@ -191,6 +198,8 @@ export function usePtyTerminalEngine(deps: {
 		const nonce = takeShellIntegrationNonce(sessionId);
 		let oscDispose: (() => void) | null = null;
 		if (nonce) {
+			// info 渲染层平台标识：供 OSC cwd 盘符大写等平台相关处理（渲染层无 Node 全局 process）
+			const rendererPlatform = document.documentElement.getAttribute('data-platform') ?? 'unknown';
 			// info 首条 633/133 序列到达即切通道（卸载本地驱动的提示符识别与回车处理）
 			let sequenceSeen = false;
 			const markSequenceSeen = (): void => {
@@ -256,7 +265,7 @@ export function usePtyTerminalEngine(deps: {
 				envSingleEntry: () => {},
 				envSingleEnd: () => {},
 				addMark: () => {},
-			}, nonce).dispose;
+			}, nonce, rendererPlatform).dispose;
 		}
 		// 选区快照桥接：点击「添加到对话」瞬间冻结选中输出，并按选区起始行回溯所属命令
 		getSelectionSnapshotRef.current = () => {

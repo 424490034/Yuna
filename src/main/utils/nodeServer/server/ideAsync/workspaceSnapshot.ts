@@ -10,6 +10,7 @@ import Store from 'electron-store';
 import path from 'node:path';
 import { StoreStorageKey } from '../../../../consts';
 import { buildFolder, normRootKey, type YunaFolder } from '../../types/ide/workspaceFolders';
+import { resolveWorkspaceRefs } from './workspaceRefsFile';
 
 /** 工作区持久化快照 V3（V2 形状 + 显式身份键；identity 缺省时按规则推导，零迁移） */
 export interface IdeWorkspaceSnapshotV2 {
@@ -21,6 +22,12 @@ export interface IdeWorkspaceSnapshotV2 {
   refsByProject: Record<string, string[]>;
   /** untitled 组合工作区临时 .yuna-workspace 绝对路径；null 表示无未保存组合 */
   untitledConfigPath: string | null;
+  /**
+   * 上次工作区的载体文件路径（含 untitled 临时与已保存 .yuna-workspace）：
+   * 窗口关闭时随「上次工作区」落盘，作为下次启动的恢复种子。
+   * 缺省 null 表示上次工作区为普通目录（身份回落 folder:主根，存量快照兼容）。
+   */
+  lastConfigPath?: string | null;
   /** 当前工作区身份键（folder:/untitled:/file: 前缀）；null 时按 untitled/root 推导（存量兼容） */
   identity?: string | null;
 }
@@ -73,6 +80,8 @@ export function readWorkspaceSnapshotV2(): IdeWorkspaceSnapshotV2 {
       typeof raw?.untitledConfigPath === 'string' && raw.untitledConfigPath
         ? raw.untitledConfigPath
         : null,
+    lastConfigPath:
+      typeof raw?.lastConfigPath === 'string' && raw.lastConfigPath ? raw.lastConfigPath : null,
     identity:
       typeof raw?.identity === 'string' && raw.identity ? raw.identity : null,
   };
@@ -98,6 +107,10 @@ export function writeWorkspaceSnapshotV2(snapshot: IdeWorkspaceSnapshotV2): void
       snapshot.untitledConfigPath
         ? snapshot.untitledConfigPath
         : null,
+    lastConfigPath:
+      hasRoot && typeof snapshot.lastConfigPath === 'string' && snapshot.lastConfigPath
+        ? snapshot.lastConfigPath
+        : null,
     identity: hasRoot && typeof snapshot.identity === 'string' && snapshot.identity
       ? snapshot.identity
       : null,
@@ -108,6 +121,18 @@ export function writeWorkspaceSnapshotV2(snapshot: IdeWorkspaceSnapshotV2): void
 /** 清空工作区快照存储（重置 IDE 数据目录用） */
 export function clearWorkspaceSnapshotStore(): void {
   workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+}
+
+/**
+ * 解析启动种子的载体文件路径（新宿主/布局窗口按上次工作区恢复身份用）：
+ * 优先 lastConfigPath（含已保存 .yuna-workspace，重装/重启后其下会话列表才可见）；
+ * 存量快照无该字段时回落 untitledConfigPath（旧的未保存态语义）。
+ */
+export function resolveStartupConfigPath(snapshot: IdeWorkspaceSnapshotV2): string | null {
+  if (typeof snapshot.lastConfigPath === 'string' && snapshot.lastConfigPath) {
+    return snapshot.lastConfigPath;
+  }
+  return snapshot.untitledConfigPath;
 }
 
 /** 读取当前工作区根（workspaceRpc re-export 供兄弟服务兼容；新代码直接从本模块导入） */
@@ -177,7 +202,35 @@ export function readRefsForIdentity(snapshot: IdeWorkspaceSnapshotV2, identity: 
   return [];
 }
 
-/** 身份键前缀判定（folder:/untitled:/file: 三形态） */
+/**
+ * 从 folder 身份键提取主项目根目录（非 folder 身份返回 null）。
+ * 参考项目清单文件锚定目录身份：仓库内文件随工作区走，untitled/file 态另有载体文件回写机制。
+ */
+export function mainRootOfIdentity(identity: string): string | null {
+  if (!identity.startsWith(IDENTITY_FOLDER)) {
+    return null;
+  }
+  const raw = identity.slice(IDENTITY_FOLDER.length);
+  return raw ? raw : null;
+}
+
+/**
+ * 读取当前身份键下的参考项目记忆（清单文件优先）：
+ * folder 目录身份时仓库内 .yuna/references.json 为权威（跨实例一致），
+ * 文件缺失回退 store 记忆（存量兼容）；untitled/file 身份另有载体文件，恒走 store。
+ */
+export function readRefsForIdentityWithFile(
+  snapshot: IdeWorkspaceSnapshotV2,
+  identity: string,
+): string[] {
+  const storeRefs = readRefsForIdentity(snapshot, identity);
+  const mainRoot = mainRootOfIdentity(identity);
+  if (!mainRoot) {
+    return storeRefs;
+  }
+  return resolveWorkspaceRefs(mainRoot, storeRefs);
+}
+
 export function isWorkspaceIdentityKey(value: string): boolean {
   return (
     value.startsWith(IDENTITY_FOLDER) ||
@@ -232,9 +285,9 @@ export function buildCurrentFolders(snapshot: IdeWorkspaceSnapshotV2): YunaFolde
     return [];
   }
   const main = buildFolder('main', snapshot.root);
-  // info 参考记忆按当前身份键取（untitled/file 态与 folder 态天然隔离）；存量裸键兼容回退
+  // info 参考记忆按当前身份键取（untitled/file 态与 folder 态天然隔离）；folder 态清单文件优先，存量裸键兼容回退
   const identity = readIdeWorkspaceIdentityOf(snapshot);
-  const refPaths = readRefsForIdentity(snapshot, identity);
+  const refPaths = readRefsForIdentityWithFile(snapshot, identity);
   const refs = refPaths.map((p) => buildFolder('reference', p));
   return [main, ...refs];
 }

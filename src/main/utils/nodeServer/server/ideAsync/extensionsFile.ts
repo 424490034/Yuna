@@ -21,10 +21,30 @@ function queryString(value: unknown): string | null {
 	return value.trim().length > 0 ? value : null;
 }
 
+/** 本机回环主机名白名单（nodeServer 仅限本机消费） */
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** 校验请求 Host 是否为本机回环（防 DNS rebinding 使恶意网页同源后读取扩展文件） */
+function isLoopbackHost(host: unknown): boolean {
+	if (typeof host !== 'string' || host.length === 0) {
+		return false;
+	}
+	// info Host 形如 hostname:port（IPv6 为 [::1]:port），剥离端口后比对白名单
+	const hostname = host.startsWith('[')
+		? host.slice(0, host.indexOf(']') + 1)
+		: (host.split(':')[0] ?? '');
+	return LOOPBACK_HOSTNAMES.has(hostname.toLowerCase());
+}
+
 /** GET /ide/extensions/file?id=<扩展 id>&path=<扩展内相对路径> */
 export default async function (props: Props): Promise<void> {
 	const req = props.requestBody;
 	const res = props.responseBody;
+	// info 加固：仅接受本机回环 Host，阻断恶意网页经 DNS rebinding 同源后读取扩展文件
+	if (!isLoopbackHost(req.headers.host)) {
+		res.status(403).json({ ok: false, error: 'forbidden-host' });
+		return;
+	}
 	const id = queryString(req.query.id);
 	const relativePath = queryString(req.query.path);
 	if (!id || !relativePath) {

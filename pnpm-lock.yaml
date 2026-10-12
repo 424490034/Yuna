@@ -85,9 +85,6 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.215
         version: 0.3.215(@anthropic-ai/sdk@0.109.1(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(zod@4.4.3)
-      '@codingame/monaco-vscode-storage-service-override':
-        specifier: 37.3.3
-        version: 37.3.3
       '@deepseek-ai/dsh-compaction-basic':
         specifier: 0.1.2-rc.1
         version: 0.1.2-rc.1(7088644b6f3ca6eb633283bec3db1170)
@@ -483,6 +480,9 @@ importers:
         specifier: 37.3.3
         version: 37.3.3
       '@codingame/monaco-vscode-model-service-override':
+        specifier: 37.3.3
+        version: 37.3.3
+      '@codingame/monaco-vscode-storage-service-override':
         specifier: 37.3.3
         version: 37.3.3
       '@codingame/monaco-vscode-textmate-service-override':

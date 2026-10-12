@@ -16,6 +16,8 @@ export type PtyTerminalSessionDeps = {
 	cwdRef: MutableRefObject<string>;
 	cwdRefreshTimerRef: MutableRefObject<number | null>;
 	onExit(): void;
+	/** 订阅/回放失败回调（错误信息落 UI，替代历史静默吞错） */
+	onSubscribeError?: (message: string) => void;
 };
 
 // 会话装配结果：数据写入与整体清理两段，保持与既有清理顺序一致
@@ -26,7 +28,7 @@ export type PtyTerminalSessionWiring = {
 
 // 会话装配：历史回放 + 数据/退出订阅 + cwd 刷新防抖 + 输入写回
 export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTerminalSessionWiring {
-	const { shell, sessionId, term, cwdRef, cwdRefreshTimerRef, onExit } = deps;
+	const { shell, sessionId, term, cwdRef, cwdRefreshTimerRef, onExit, onSubscribeError } = deps;
 
 	let cancelled = false;
 	let seenSeq = 0;
@@ -35,8 +37,13 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 	void shell
 		.invoke('term:sessionSubscribe', sessionId)
 		.then((raw) => {
-			const sub = raw as { ok?: boolean; slice?: { content?: string; seq?: number; alive?: boolean } };
-			if (cancelled || !sub.ok || !sub.slice) {
+			const sub = raw as { ok?: boolean; error?: string; slice?: { content?: string; seq?: number; alive?: boolean } };
+			// 订阅被拒（window-not-found / session-forbidden / invalid-params）或响应畸形：落 UI 可见错误
+			if (cancelled) {
+				return;
+			}
+			if (!sub.ok || !sub.slice) {
+				onSubscribeError?.(sub.error || 'unexpected-session-subscribe-response');
 				return;
 			}
 			seenSeq = typeof sub.slice.seq === 'number' ? sub.slice.seq : 0;
@@ -47,8 +54,11 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 				onExit();
 			}
 		})
-		.catch(() => {
-			/* ignore */
+		.catch((err: unknown) => {
+			if (cancelled) {
+				return;
+			}
+			onSubscribeError?.(err instanceof Error ? err.message : String(err));
 		});
 
 	// 刷新当前会话工作目录（快捷键依赖真实 cwd，失败静默保持旧值）

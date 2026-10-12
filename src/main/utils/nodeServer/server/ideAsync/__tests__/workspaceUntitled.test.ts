@@ -102,6 +102,8 @@ describe('untitled 组合工作区生命周期', () => {
     const snapshot = readWorkspaceSnapshotV2();
     expect(snapshot.untitledConfigPath).toBe(configPath);
     expect(snapshot.root).toBe(path.resolve(mainRoot));
+    // info 临时工作区须进最近列表：未命名组合工作区无其他 UI 入口，不收录则重启后找不回
+    expect(snapshot.recents).toContain(configPath);
     // info 临时文件为绝对路径形态
     const content = JSON.parse(await fs.readFile(configPath, 'utf-8')) as {
       folders: Array<{ path: string }>;
@@ -198,6 +200,24 @@ describe('untitled 组合工作区生命周期', () => {
     expect(dr.ok).toBe(true);
     expect(fsSync.existsSync(tempPath)).toBe(false);
     expect(readWorkspaceSnapshotV2().untitledConfigPath).toBeNull();
+  });
+
+  it('openPath 切到目录：原 untitled 临时工作区补入最近列表（保住入口）', async () => {
+    // info 造 untitled 态：createUntitled 已把临时文件收录进 recents
+    const cr = await workspaceRpc(makeProps('workspace:createUntitled', [[mainRoot, refRoot]]));
+    const tempPath = cr.configPath as string;
+    expect(readWorkspaceSnapshotV2().recents).toContain(tempPath);
+    const other = path.join(base, 'other-dir');
+    await fs.mkdir(other, { recursive: true });
+    // info 切到普通目录：untitled 标记清除，但临时文件仍作入口留在最近列表
+    const r = await workspaceRpc(makeProps('workspace:openPath', [other]));
+    expect(r.ok).toBe(true);
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.untitledConfigPath).toBeNull();
+    expect(snapshot.root).toBe(path.resolve(other));
+    expect(snapshot.recents).toContain(tempPath);
+    // info 临时文件本体未删（切走不删），条目可点回
+    expect(fsSync.existsSync(tempPath)).toBe(true);
   });
 });
 

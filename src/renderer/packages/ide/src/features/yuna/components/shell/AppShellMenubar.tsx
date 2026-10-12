@@ -540,6 +540,12 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 									setMenubarMenu('help', false);
 									setAboutOpen(true);
 								}}
+								onToggleDevTools={() => {
+									setMenubarMenu('help', false);
+									if (shell) {
+										void shell.invoke('app:windowToggleDevTools').catch(() => {});
+									}
+								}}
 							/>
 						) : null}
 					</div>
@@ -636,9 +642,10 @@ type HelpMenuDropdownProps = {
 	onClose: () => void;
 	onOpenAutoUpdate: () => void;
 	onOpenAbout: () => void;
+	onToggleDevTools: () => void;
 };
 
-function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: HelpMenuDropdownProps) {
+function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout, onToggleDevTools }: HelpMenuDropdownProps) {
 	// info 打开外部链接：地址为空时忽略（跳转已临时禁用）
 	const openExternal = (url: string) => {
 		if (!url) return;
@@ -680,6 +687,15 @@ function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout }: 
 				onClick={() => { openExternal(HELP_ISSUES_URL); onClose(); }}
 			>
 				{t('app.help.reportIssue')}
+			</button>
+			<div className="ref-menu-dropdown-sep" role="separator" />
+			<button
+				type="button"
+				role="menuitem"
+				className="ref-menu-dropdown-item"
+				onClick={onToggleDevTools}
+			>
+				{t('app.help.toggleDevTools')}
 			</button>
 			<div className="ref-menu-dropdown-sep" role="separator" />
 			<button

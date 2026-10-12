@@ -57,6 +57,10 @@ export interface ExtRegistryItem {
 	installedAt: number;
 	/** 是否为内置扩展（随应用分发、不可卸载；面板据此隐藏卸载入口） */
 	isBuiltin?: boolean;
+	/** 清单是否声明 `main` 入口（仅在请求 `withEntryPoints` 时由主进程读清单补出） */
+	hasMainEntry?: boolean;
+	/** 清单是否声明 `browser` 入口（仅在请求 `withEntryPoints` 时由主进程读清单补出） */
+	hasBrowserEntry?: boolean;
 }
 
 /** 宿主设置 */
