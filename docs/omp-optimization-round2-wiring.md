@@ -29,13 +29,18 @@
 | 1 | `outputBudgetCore` | `AiRuntimeCore` 流式/非流式两处 `createAgent` 前 | prompt + max_tokens 超上下文窗口时下调 max_tokens，下限 1024；未超窗不变；无窗口事实时原样返回 | 低（仅超窗时下调，失败回退原值） | ✅ 已完成 |
 | 2 | `sentToolDefinitionsCore` | — | 跨轮记账已声明工具定义，护前缀缓存 | **前提不成立**（SDK 的 activeTools 为过滤声明） | ⛔ 不适用 |
 | 3 | `replayPolicyCore` | — | 剔除 provider 明确拒绝的助手消息 | **不适用**（yuna 无 refusal 数据源；失败轮兜底语义相反） | ⛔ 不适用 |
-| 4 | `usageRollupCore` | `usageStats:get` + 设置页用量面板 | 用量指标计算（缓存命中率等） | **原前提不成立**（无同口径重复实现；且事件缺字段，仅 `cacheRate` 可算） | ⏸ 待决策 |
+| 4 | `usageRollupCore` | — | 用量指标计算（缓存命中率等） | **不适用**（无同口径重复实现；事件缺字段，六项指标仅 `cacheRate` 可算，接入等于新增功能） | ⛔ 不适用 |
 | 5 | `liveVersionThrottle` | `usageStatsService` 写入 → IPC 广播 → 设置页用量面板 | 用量版本递增节流 + 订阅重取 | 中（跨进程契约新增；preload 订阅委托 mock，免改超大文件） | ✅ 已完成 |
 | 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
 | 7 | `activityTail` | — | jsonl 增量 tail | **无场景**（yuna transcript 为 .md，非 jsonl） | ⛔ 不适用 |
 
 > 已完成：`imageTokensCore` 已接入 `core/contextCompressor.ts` 的图片计价
 > （顺带修复原分支读 `url` 字段不可达、图片 token 一直未计入的缺陷）。
+>
+> **收口（2026-10-12）**：8 项全部定性完毕，无遗留孤儿模块 ——
+> ✅ 已接线 3：`imageTokensCore` / `outputBudgetCore` / `liveVersionThrottle`；
+> ⛔ 不适用 5：`sentToolDefinitionsCore` / `replayPolicyCore` / `usageRollupCore` /
+> `deterministicIdCore` / `activityTail`（各自附源码级依据，见下）。
 
 ## 三、逐项设计与验收标准
 
@@ -90,7 +95,7 @@ Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, s
   会破坏上述兜底语义、造成回归。故标注 **不适用**
   （除非将来新增 provider 内容拒绝的捕获链路，届时再接入）。
 
-### 4. usageRollupCore（原前提已修正，待决策）
+### 4. usageRollupCore（不适用）
 
 **原记前提修正（2026-10-12 复核）**：台账曾记「渲染层 `Models` 页存在同口径重复实现」。
 复核发现该页消费的是 **OpenClaw 网关自己的用量历史**（`OpenClawUsageRecentTokenHistory`），
@@ -110,6 +115,8 @@ Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, s
   2. 用量面板展示 `cacheRate`（其余指标无数据，不展示，避免假零值）；
   3. 单测：窗口内 `cacheRate` 计算、空事件返回 `null`；`typecheck` + `jest` 全绿。
 - **风险**：面板新增指标属 UI 变更（需真实界面验证）；六项指标仅一项可算，接入价值有限。
+- **决定（2026-10-12）**：标注为「**不适用**」，不再投入。
+  理由：无重复实现可替换，接入等于**新增指标展示（新功能）**，且 Core 六项指标中仅一项有数据。
 
 ### 5. liveVersionThrottle（已完成）
 
