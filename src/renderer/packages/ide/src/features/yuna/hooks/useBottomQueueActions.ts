@@ -8,6 +8,7 @@ import {
 import type { ComposerSegment } from '../utils/composerSegments';
 import { mergeQueuedPartsWithDraft, queueItemToParts } from '../utils/queueBackfill';
 import type { IdeChatQueueItem } from '../types/queueTypes';
+import { useI18n } from '../i18n';
 
 /** 队列操作集合（来自 usePendingQueue） */
 type BottomQueueOps = {
@@ -16,7 +17,7 @@ type BottomQueueOps = {
 	reorder: (orderedIds: string[]) => Promise<boolean>;
 	pause: () => Promise<boolean>;
 	resume: () => Promise<boolean>;
-	terminateAndSendHead: () => Promise<boolean>;
+	terminateAndSendHead: () => Promise<{ ok: boolean; error?: string }>;
 };
 
 type UseBottomQueueActionsParams = {
@@ -30,6 +31,8 @@ type UseBottomQueueActionsParams = {
 	composerSegmentsRef: RefObject<ComposerSegment[]>;
 	/** 底部草稿 setter */
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
+	/** 操作失败反馈（可见提示）：失败不再静默，避免「点了没反应」 */
+	onFeedback?: (ok: boolean, text: string) => void;
 };
 
 /**
@@ -42,7 +45,9 @@ export function useBottomQueueActions({
 	threadIdRef,
 	composerSegmentsRef,
 	setComposerSegments,
+	onFeedback,
 }: UseBottomQueueActionsParams) {
+	const { t } = useI18n();
 	// 进行中的操作键（take:<id> / remove:<id> / reorder / terminate / pause）
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -66,51 +71,68 @@ export function useBottomQueueActions({
 		[ops, threadIdRef, composerSegmentsRef, setComposerSegments],
 	);
 
-	// 删除：从队列移除单条（dispatching 项由主进程拒绝）
+	// 删除：从队列移除单条（dispatching 项由主进程拒绝）；失败必须可见，禁止「点了没反应」
 	const onRemove = useCallback(
 		async (item: IdeChatQueueItem) => {
 			setBusyKey(`remove:${item.id}`);
 			try {
-				await ops.remove(item.id);
+				if (!(await ops.remove(item.id))) {
+					onFeedback?.(false, t('agent.queueBottomPanel.action.failed'));
+				}
 			} finally {
 				setBusyKey(null);
 			}
 		},
-		[ops],
+		[ops, onFeedback, t],
 	);
 
-	// 拖拽排序：按新 id 顺序重排
+	// 拖拽排序：按新 id 顺序重排；失败必须可见
 	const onReorder = useCallback(
 		async (orderedIds: string[]) => {
 			setBusyKey('reorder');
 			try {
-				await ops.reorder(orderedIds);
+				if (!(await ops.reorder(orderedIds))) {
+					onFeedback?.(false, t('agent.queueBottomPanel.action.failed'));
+				}
 			} finally {
 				setBusyKey(null);
 			}
 		},
-		[ops],
+		[ops, onFeedback, t],
 	);
 
-	// 终止并发送队首：中止当前回合并立即派发队首，其余条目保留续排
+	// 终止并发送队首：中止当前回合并立即派发队首，其余条目保留续排；
+	// 失败（仍被后台任务/子任务/挂起门阻塞，或通道异常）必须给出可见反馈，禁止静默
 	const onTerminateAndSend = useCallback(async () => {
 		setBusyKey('terminate');
 		try {
-			await ops.terminateAndSendHead();
+			const result = await ops.terminateAndSendHead();
+			if (result.ok) {
+				return;
+			}
+			onFeedback?.(
+				false,
+				result.error === 'blocked'
+					? t('agent.queueBottomPanel.action.terminateBlocked')
+					: t('agent.queueBottomPanel.action.failed'),
+			);
 		} finally {
 			setBusyKey(null);
 		}
-	}, [ops]);
+	}, [ops, onFeedback, t]);
 
-	// 暂停/恢复：按当前标记切换会话级自动派发
+	// 暂停/恢复：按当前标记切换会话级自动派发；失败必须可见
 	const onTogglePause = useCallback(async () => {
 		setBusyKey('pause');
 		try {
-			await (paused ? ops.resume() : ops.pause());
+			const ok = await (paused ? ops.resume() : ops.pause());
+			if (!ok) {
+				onFeedback?.(false, t('agent.queueBottomPanel.action.failed'));
+			}
 		} finally {
 			setBusyKey(null);
 		}
-	}, [ops, paused]);
+	}, [ops, paused, onFeedback, t]);
 
 	return { busyKey, onEdit, onRemove, onReorder, onTerminateAndSend, onTogglePause };
 }

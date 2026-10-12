@@ -108,6 +108,10 @@ type StreamingSendRuntime = {
 	planBuildPendingMarkerRef: MutableRefObject<{ threadId: string; pathKey: string } | null>;
 	setAwaitingReply: Dispatch<SetStateAction<boolean>>;
 	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
+	/** 当前正在流式回复的线程 id（中止目标优先取它，避免「显示等待的线程 ≠ 被中止线程」） */
+	streamingThreadId: string | null;
+	/** 「回合已结束、仅剩后台任务」标记写入器（渲染语义与「正在生成」分离） */
+	markAwaitingAsyncWork: (threadId: string, value: boolean) => void;
 	streamStartedAtRef: MutableRefObject<number | null>;
 };
 
@@ -131,6 +135,8 @@ type StreamingSubscriptionRuntime = {
 	/** 续跑轮进行态恢复（async_job_update 重挂路由时置回等待/流式线程标识） */
 	setAwaitingReply: Dispatch<SetStateAction<boolean>>;
 	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
+	/** 「回合已结束、仅剩后台任务」标记写入器（按线程） */
+	markAwaitingAsyncWork: (threadId: string, value: boolean) => void;
 	setToolApprovalRequest: Dispatch<
 		SetStateAction<{
 			approvalId: string;
@@ -280,6 +286,25 @@ export function useStreamingChat() {
 	const [awaitingReply, setAwaitingReply] = useState(false);
 	/** 当前正在流式回复的线程 id；用于侧栏即时反馈，避免依赖主进程列表刷新延迟 */
 	const [streamingThreadId, setStreamingThreadId] = useState<string | null>(null);
+	/**
+	 * 「回合已结束、只剩后台任务在跑」的线程标记：与「本回合正在生成」分离。
+	 * 渲染层据此把等后台画成「后台任务运行中」而非「正在分析…」，发送键也不再被切成停止。
+	 */
+	const [awaitingAsyncWorkByThread, setAwaitingAsyncWorkByThread] = useState<Record<string, boolean>>({});
+	/** 写入/清除某线程的「等后台任务」标记（幂等；值未变时保持引用稳定，避免无谓重渲染） */
+	const markAwaitingAsyncWork = useCallback((threadId: string, value: boolean) => {
+		setAwaitingAsyncWorkByThread((prev) => {
+			if (value) {
+				return prev[threadId] ? prev : { ...prev, [threadId]: true };
+			}
+			if (!prev[threadId]) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[threadId];
+			return next;
+		});
+	}, []);
 	const [thoughtSecondsByThread, setThoughtSecondsByThread] = useState<Record<string, number>>({});
 	const [subAgentBgToast, setSubAgentBgToast] = useState<StreamingToast>(null);
 
@@ -321,6 +346,8 @@ export function useStreamingChat() {
 
 	const beginStream = useCallback((threadId: string) => {
 		streamThreadRef.current = threadId;
+		// info 新轮开跑即摘掉「等后台任务」标记：该线程重新进入生成语义
+		markAwaitingAsyncWork(threadId, false);
 		// info 多线程并行：登记本线程路由，不影响其他线程的进行中路由
 		ipcInFlightChatThreadIdRef.current.add(threadId);
 		streamStartedAtRef.current = Date.now();
@@ -333,7 +360,7 @@ export function useStreamingChat() {
 		const nextNonce = (ipcStreamNonceRef.current.get(threadId) ?? 0) + 1;
 		ipcStreamNonceRef.current.set(threadId, nextNonce);
 		return nextNonce;
-	}, []);
+	}, [markAwaitingAsyncWork]);
 
 	const markFirstToken = useCallback(() => {
 		if (firstTokenAtRef.current === null) {
@@ -412,6 +439,8 @@ export function useStreamingChat() {
 		setAwaitingReply,
 		streamingThreadId,
 		setStreamingThreadId,
+		awaitingAsyncWorkByThread,
+		markAwaitingAsyncWork,
 		thoughtSecondsByThread,
 		setThoughtSecondsByThread,
 		subAgentBgToast,
@@ -673,21 +702,38 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (!rt.shell) {
 			return;
 		}
-		// info 只中止当前查看线程：路由表是本窗口全部在流线程，兜底取「最早登记项」会停掉
-		// 另一窗口/后台线程的会话（本窗口空闲、他窗口在跑时点停止即误伤）
-		const threadToAbort = rt.currentId;
+		// info 中止目标解析：优先「正在流式的线程」，其次当前查看线程，最后回落到本窗口在途路由表。
+		// info 此前只取 currentId：等待态（awaitingReply 是窗口级单布尔）与查看线程不一致时，
+		// info 中止会打到没有运行轮的线程 → 主进程无事可做，点击表现为「点了没反应/停不下来」。
+		// info 兜底只在「既无流式线程、又无查看线程」时按路由表取唯一在途线程，避免误伤他窗口会话。
+		const inFlightThreads = Array.from(rt.ipcInFlightChatThreadIdRef.current);
+		const threadToAbort =
+			rt.streamingThreadId ??
+			rt.currentId ??
+			(inFlightThreads.length === 1 ? inFlightThreads[0]! : null);
 		if (!threadToAbort) {
+			// info 无目标可中止：显式反馈，不再静默 return（静默会让用户以为按钮坏了）
+			rt.flashComposerAttachErr(rt.t('app.stopAbortNoTarget'));
 			return;
 		}
 		rt.planBuildPendingMarkerRef.current = null;
 		rt.clearMistakeLimitRequest();
-		await rt.shell.invoke('chat:abort', threadToAbort);
+		// info 中止 IPC 失败（通道异常 / 主进程拒绝）不得中断后续收敛，也不得静默：
+		// info 否则用户点了「停止生成」既看不到状态变化、也拿不到任何提示
+		try {
+			await rt.shell.invoke('chat:abort', threadToAbort);
+		} catch {
+			rt.flashComposerAttachErr(rt.t('app.stopAbortFailed'));
+		}
 		// 与 App 原逻辑一致：不 resetStreamingSession，由后端 done/error 收尾正文流式状态。
 		// 不提前清 inFlight 路由：后端 abort 收尾（含部分产出与审阅卡的 done）晚于本 IPC 返回，
 		// 提前清除会被订阅门控丢弃——done/error 处理器自身会清 ipcInFlightChatThreadIdRef
 		rt.clearStreamingToolPreviewNow();
 		rt.resetLiveAgentBlocks();
 		rt.clearRootUserInputRequest(threadToAbort);
+		// info 中止即回收该线程的「等后台任务」标记：主进程 abortIdeChat 会联动取消后台任务，
+		// info 渲染层据本次中止立即收敛，不再让壳头停在等待态
+		rt.markAwaitingAsyncWork(threadToAbort, false);
 		rt.setAwaitingReply(false);
 		rt.setStreamingThreadId(null);
 	}, []);
@@ -769,6 +815,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					);
 				} else {
 					// info 重挂该线程的 in-flight 路由（多线程并行：按线程精确登记）
+					// info 后续轮即将开跑：摘掉「等后台任务」标记，该线程回到生成语义
+					rt.markAwaitingAsyncWork(payload.threadId, false);
 					rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
 					if (payload.threadId === rt.currentIdRef.current) {
 						rt.setAwaitingReply(true);
@@ -783,6 +831,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			if (payload.type === 'queue_dispatched') {
 				// info 队列自动派发轮：主进程绕过渲染层发送路径直接开轮，需重挂该线程 in-flight 路由，
 				// 否则后续流式事件被下方门控丢弃（与 async_result/steer 同款重挂逻辑）
+				// info 队首已开跑：摘掉「等后台任务」标记，避免壳头仍停在「后台任务运行中」
+				rt.markAwaitingAsyncWork(payload.threadId, false);
 				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
 				if (payload.threadId === rt.currentIdRef.current) {
 					rt.setAwaitingReply(true);
@@ -1284,6 +1334,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 
 				// info 终态语义：仍有后台任务/待投递结果时不呈现「已完成」——重挂等待态与在途路由，
 				// info 由后续 async_job_update / queue_dispatched 事件接续渲染，消除「已结束又插入新轮」的割裂
+				// info 同时单独标记「等后台任务」：该状态壳头改显示「后台任务运行中」而非转圈「正在分析…」，
+				// info 否则常驻后台命令（如 dev server）会把壳头永久钉在 pending
+				rt.markAwaitingAsyncWork(payload.threadId, payload.awaitingAsyncWork === true);
 				if (payload.awaitingAsyncWork === true) {
 					rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
 					if (payload.threadId === rt.currentIdRef.current) {
@@ -1304,6 +1357,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 出错即终态：摘掉「等后台任务」标记，避免壳头停在等待态
+				rt.markAwaitingAsyncWork(payload.threadId, false);
 				rt.clearRootUserInputRequest(payload.threadId);
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });

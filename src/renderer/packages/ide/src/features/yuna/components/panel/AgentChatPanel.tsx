@@ -18,7 +18,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
-import { AgentReviewPanel } from './AgentReviewPanel';
+import { ChangeReviewBar } from './ChangeReviewBar';
 import { ChangeSummaryBar } from './ChangeSummaryBar';
 import {
 	AgentBottomTodoPanel,
@@ -115,6 +115,12 @@ export type AgentChatPanelProps = {
 	inlineResendRootRef: RefObject<HTMLDivElement | null>;
 	onMessagesScroll: () => void;
 	awaitingReply: boolean;
+	/** 「回合已结束、只剩后台任务在跑」：壳头据此改文案，不再表现为「正在分析…」 */
+	awaitingAsyncWork?: boolean;
+	/** 结束等待：取消该线程后台任务并收敛等待态（壳头停止入口） */
+	onStopAwaitingAsyncWork?: () => void;
+	/** 队列操作反馈（ok=false 时展示 text）：失败不再静默 */
+	onQueueActionFeedback?: (ok: boolean, text: string) => void;
 	streamStartedAtRef: RefObject<number | null>;
 	firstTokenAtRef: RefObject<number | null>;
 	thoughtSecondsByThread: Record<string, number>;
@@ -326,6 +332,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	inlineResendRootRef,
 	onMessagesScroll,
 	awaitingReply,
+	awaitingAsyncWork = false,
+	onStopAwaitingAsyncWork,
+	onQueueActionFeedback,
 	streamStartedAtRef,
 	firstTokenAtRef,
 	thoughtSecondsByThread,
@@ -460,6 +469,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 		return idx;
 	}, [displayMessages, latestUserMessageIndex]);
+	/**
+	 * 待审补丁折叠条锚点：挂在最近一轮末尾 assistant 回复行内（设计约定）。
+	 * pending 队列按 thread 累积（未应用/未放弃的改动跨轮保留），模型 done 时重新推送，
+	 * 故始终跟随最新回复，审批入口不会被留在历史里滚出视野。
+	 */
+	const reviewBarAnchorIndex =
+		hasConversation && pendingAgentPatches.length > 0 ? lastAssistantMessageIndex : -1;
 	/** 时间轴用户轮次：非旁注的用户消息即一轮（与轮次锚点 / sticky 判定口径一致） */
 	const timelineTurns = useMemo<TurnTimelineTurn[]>(() => {
 		const turns: TurnTimelineTurn[] = [];
@@ -687,6 +703,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const isEditorRail = layout === 'editor-rail';
 	// 展开的折叠条轮 id 集合（受控展开；↗ 入口与 ⌄ 切换复用同一状态）
 	const [expandedTurnIds, setExpandedTurnIds] = useState<Set<string>>(new Set());
+	// 待审补丁折叠条展开态（默认展开，便于逐项审阅/应用）
+	const [reviewBarExpanded, setReviewBarExpanded] = useState(true);
 	// 撤销失败提示归属的轮 id（提示条只显示在对应折叠条上）
 	const [turnNoticeSourceId, setTurnNoticeSourceId] = useState<string | null>(null);
 
@@ -810,6 +828,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		conversationRenderKey,
 		composerSegments,
 		setComposerSegments,
+		// info 队列操作失败反馈：失败不再静默（用户点「终止并发送」无反应时会看到原因）
+		onFeedback: onQueueActionFeedback,
 	});
 
 	/**
@@ -1621,8 +1641,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		const ftAt = firstTokenAtRef.current;
 		const showLiveThought =
 			isLast && m.role === 'assistant' && awaitingReply && composerMode !== 'team';
+		// info 「等后台任务」：仅本轮、且确为等待态时生效。该状态下不再按「正在生成」渲染，
+		// info 避免常驻后台命令把壳头的「正在分析…」永久钉住（发送键同时恢复为「发送」）
+		const awaitingAsyncWorkHere =
+			isLast && m.role === 'assistant' && awaitingReply && awaitingAsyncWork && composerMode !== 'team';
 		const agentOrPlanStreaming =
-			(composerMode === 'agent' || composerMode === 'plan') && awaitingReply && isLast;
+			(composerMode === 'agent' || composerMode === 'plan') &&
+			awaitingReply &&
+			isLast &&
+			!awaitingAsyncWorkHere;
 		const frozenSec =
 			!awaitingReply && isLast && m.role === 'assistant' && currentId
 				? thoughtSecondsByThread[currentId]
@@ -1654,7 +1681,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			};
 		}
 
-		return { isLast, agentOrPlanStreaming, liveThoughtMeta };
+		return { isLast, agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere };
 	};
 
 	const messageNodeAtIndex = (i: number): ReactNode => {
@@ -1839,6 +1866,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						{m.role === 'assistant' && m.status === 'aborted' ? (
 							<div className="ref-msg-aborted-tag">{t('app.msgAbortedTag')}</div>
 						) : null}
+						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
+						{i === reviewBarAnchorIndex ? (
+							<ChangeReviewBar
+								patches={pendingAgentPatches}
+								expanded={reviewBarExpanded}
+								onToggleExpanded={() => setReviewBarExpanded((v) => !v)}
+								busy={agentReviewBusy}
+								workspaceRoot={workspace}
+								className="ref-crb"
+								onOpenFile={(rel, line, end, options) =>
+									onOpenAgentConversationFile(rel, line, end, {
+										...options,
+										allowReviewActions: true,
+									})
+								}
+								onApplyAll={onApplyAgentPatchesAll}
+								onDiscard={onDiscardAgentReview}
+								onApplyOne={onApplyAgentPatchOne}
+							/>
+						) : null}
 					</div>
 				</div>
 			);
@@ -1864,7 +1911,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			assistantMessageUsesAgentToolProtocol(m.content);
 		if (!useAgentSplit) return null;
 
-		const { agentOrPlanStreaming, liveThoughtMeta } = computeAssistantRuntime(assistantIdx);
+		const { agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere } =
+			computeAssistantRuntime(assistantIdx);
 
 		// 完整复用 assistant 气泡的双层 DOM（slot + body），让浏览器自动产出与下方
 		// assistant 气泡 .ref-md-root--agent-chat 完全相同的内容宽度，无须任何手动计算。
@@ -1896,6 +1944,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
 							skipPlanTodo
+							awaitingAsyncWork={awaitingAsyncWorkHere}
+							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
 							renderMode="preflight"
 							preserveLivePreflight={agentOrPlanStreaming}
 							typewriter={agentOrPlanStreaming && awaitingReply}
@@ -2536,23 +2586,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 	const sharedOverlays = (
 		<>
-			{hasConversation && pendingAgentPatches.length > 0 ? (
-				<AgentReviewPanel
-					patches={pendingAgentPatches}
-					workspaceRoot={workspace}
-					busy={agentReviewBusy}
-					onOpenFile={(rel, line, end, options) =>
-						onOpenAgentConversationFile(rel, line, end, {
-							...options,
-							allowReviewActions: true,
-						})
-					}
-					onApplyOne={onApplyAgentPatchOne}
-					onApplyAll={onApplyAgentPatchesAll}
-					onDiscard={onDiscardAgentReview}
-				/>
-			) : null}
-
 			{/* 提问卡独立渲染：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
 			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
@@ -2664,11 +2697,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					payload={toolApprovalRequest}
 					onAllow={() => void respondToolApproval(true)}
 					onDeny={() => void respondToolApproval(false)}
-					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；其余为写入审批
+					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
+					// info mcp__ 前缀为 MCP 工具调用审批；其余为写入审批
 					title={
 						['Bash', 'run_command', 'terminal'].includes(toolApprovalRequest.toolName)
 							? t('agent.toolApproval.titleShell')
-							: t('agent.toolApproval.titleWrite')
+							: toolApprovalRequest.toolName.startsWith('mcp__')
+								? t('agent.toolApproval.titleMcp')
+								: t('agent.toolApproval.titleWrite')
 					}
 					// info 子任务审批在标题下标注来源（含任务 id），与主轮审批区分
 					subtitle={

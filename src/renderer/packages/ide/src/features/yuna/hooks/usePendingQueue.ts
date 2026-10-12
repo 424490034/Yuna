@@ -178,19 +178,19 @@ export function usePendingQueue({ shell, threadId, onFlush, onItemFailed }: UseP
 		return true;
 	}, [shell]);
 
-	// 终止当前回合并立即派发队首：成功用主进程回传队列覆盖本地
-	const terminateAndSendHead = useCallback(async (): Promise<boolean> => {
+	// 终止当前回合并立即派发队首：成功用主进程回传队列覆盖本地；失败回传错误码供上层提示
+	const terminateAndSendHead = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
 		const tid = threadIdRef.current;
 		if (!shell || !tid) {
-			return false;
+			return { ok: false, error: 'no-thread' };
 		}
-		const state = await terminateAndSendQueueHead(shell, tid);
-		if (!state) {
-			return false;
+		const outcome = await terminateAndSendQueueHead(shell, tid);
+		if (!outcome.ok) {
+			return outcome.error ? { ok: false, error: outcome.error } : { ok: false };
 		}
-		setItems(state.queue);
-		setPaused(state.paused);
-		return true;
+		setItems(outcome.state.queue);
+		setPaused(outcome.state.paused);
+		return { ok: true };
 	}, [shell]);
 
 	return useMemo(

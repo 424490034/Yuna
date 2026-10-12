@@ -52,6 +52,7 @@ export function useAgentChatPanelProps({
 		currentId: rest.currentId,
 		hasConversation: rest.hasConversation,
 		awaitingReply: rest.awaitingReply,
+		awaitingAsyncWork: rest.awaitingAsyncWork,
 		lastTurnUsage: rest.lastTurnUsage,
 		agentPlanSummaryCard: rest.agentPlanSummaryCard,
 		agentSession: rest.agentSession,
@@ -62,7 +63,7 @@ export function useAgentChatPanelProps({
 	}), [
 		rest.persistedMessages, rest.messagesThreadId,
 		rest.currentId,
-		rest.hasConversation, rest.awaitingReply,
+		rest.hasConversation, rest.awaitingReply, rest.awaitingAsyncWork,
 		rest.lastTurnUsage,
 		rest.agentPlanSummaryCard, rest.agentSession, rest.onSelectAgentSession,
 		rest.showScrollToBottomButton,
@@ -134,6 +135,8 @@ export function useAgentChatPanelProps({
 		onOpenAiChangesTurn: rest.onOpenAiChangesTurn,
 		onKeepFileEdit: rest.onKeepFileEdit,
 		onRevertFileEdit: rest.onRevertFileEdit,
+		onQueueActionFeedback: rest.onQueueActionFeedback,
+		onStopAwaitingAsyncWork: rest.onStopAwaitingAsyncWork,
 	}), [
 		rest.pendingAgentPatches, rest.agentReviewBusy,
 		rest.onApplyAgentPatchOne, rest.onApplyAgentPatchesAll, rest.onDiscardAgentReview,
@@ -150,7 +153,8 @@ export function useAgentChatPanelProps({
 		rest.toolApprovalRequest, rest.respondToolApproval, rest.onAllowAlwaysToolApproval, rest.snapshotPaths,
 		rest.revertableSnapshotPaths, rest.revertNotice, rest.onDismissRevertNotice,
 		rest.onKeepTurnEdits, rest.onRevertTurnEdits, rest.turnReviewBusy, rest.onOpenAiChangesTurn,
-		rest.onKeepFileEdit, rest.onRevertFileEdit,
+		rest.onKeepFileEdit, rest.onRevertFileEdit, rest.onQueueActionFeedback,
+		rest.onStopAwaitingAsyncWork,
 	]);
 
 	// Group 4: Stable/rarely-changing props (refs, t, workspace info)

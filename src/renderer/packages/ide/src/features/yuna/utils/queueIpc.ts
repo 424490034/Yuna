@@ -102,12 +102,30 @@ export async function resumeChatQueue(
 	return invokeQueueWrite(shell, 'queue:resume', { threadId });
 }
 
-/** queue:terminateAndSendHead：终止当前回合并立即派发队首；成功返回最新队列状态 */
+/** queue:terminateAndSendHead 回包形状（失败时主进程回传 error 供上层提示） */
+type QueueTerminateResult = QueueWriteResult & { error?: string };
+
+/** 终止并发送队首的结果：成功带最新队列状态；失败带错误码（禁止静默吞掉） */
+export type TerminateAndSendOutcome = { ok: true; state: QueueWriteState } | { ok: false; error?: string };
+
+/** queue:terminateAndSendHead：终止当前回合并立即派发队首；失败回传错误码供调用方展示 */
 export async function terminateAndSendQueueHead(
 	shell: NonNullable<Window['yunaShell']>,
 	threadId: string,
-): Promise<QueueWriteState | null> {
-	return invokeQueueWrite(shell, 'queue:terminateAndSendHead', { threadId });
+): Promise<TerminateAndSendOutcome> {
+	try {
+		const result = (await shell.invoke(
+			'queue:terminateAndSendHead',
+			{ threadId },
+		)) as QueueTerminateResult | null;
+		if (result && result.ok === true && Array.isArray(result.queue)) {
+			return { ok: true, state: { queue: result.queue, paused: result.paused === true } };
+		}
+		return result?.error ? { ok: false, error: result.error } : { ok: false };
+	} catch {
+		// info 通道异常按失败处理（上层给可见反馈，不静默）
+		return { ok: false };
+	}
 }
 
 /** queue:take：原子取出单条并回传条目内容（编辑回填）；失败返回 null */

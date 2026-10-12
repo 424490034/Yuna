@@ -950,7 +950,14 @@ function AppMainWorkspaceInner() {
     firstTokenAtRef,
     setStreaming,
     setAwaitingReply,
+    awaitingAsyncWorkByThread,
+    markAwaitingAsyncWork,
   } = useStreamingChat();
+  /**
+   * 当前线程是否处于「回合已结束、只剩后台任务在跑」。
+   * 该状态下壳头显示「后台任务运行中」而非转圈「正在分析…」，发送键也恢复为「发送」。
+   */
+  const awaitingAsyncWork = currentId ? awaitingAsyncWorkByThread[currentId] === true : false;
   const {
     applyTeamPayload,
     getTeamSession,
@@ -1232,6 +1239,9 @@ function AppMainWorkspaceInner() {
     shell,
     currentId,
     setCurrentId,
+    // info 中止目标解析与「等后台任务」标记：停止生成据此打到正确的线程并收敛壳头
+    streamingThreadId,
+    markAwaitingAsyncWork,
     loadMessages,
     refreshThreads,
     restoreAgentSession,
@@ -1285,6 +1295,8 @@ function AppMainWorkspaceInner() {
     // info 后台任务续跑轮进行态恢复（async_job_update 事件重挂路由时使用）
     setAwaitingReply,
     setStreamingThreadId,
+    // info 「等后台任务」标记写入：dart 的 done/async_job_update/queue_dispatched/error 据此收敛壳头
+    markAwaitingAsyncWork,
     setToolApprovalRequest,
     setRootUserInputRequest,
     setPlanQuestion,
@@ -6199,7 +6211,9 @@ function AppMainWorkspaceInner() {
       plusMenuOpen,
       modelPickerOpen,
       modelPillLabel: effectiveModelPillLabel,
-      awaitingReply,
+      // info 「停止生成」为最高优先级动作：只要还有可停止的工作（生成中 或 在等后台任务）就保持停止键，
+      // info 点击即取消该线程后台任务并收敛等待态。等后台期间若显示为「发送」，用户就失去了终止常驻任务的入口。
+      awaitingReply: awaitingReply || awaitingAsyncWork,
       resendFromUserIndex,
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
@@ -6255,6 +6269,8 @@ function AppMainWorkspaceInner() {
       onPickComposerImages,
       imageUploadSupported,
       pickingComposerImages,
+      // info 等后台任务标记参与发送键语义（awaitingReply && !awaitingAsyncWork）
+      awaitingAsyncWork,
     ],
   );
 
@@ -6550,6 +6566,11 @@ function AppMainWorkspaceInner() {
   const agentChatPanelProps = useAgentChatPanelProps({
     t,
     hasConversation,
+    // info 「等后台任务」标记与队列操作反馈：壳头文案/发送键语义与失败提示据此分离
+    awaitingAsyncWork,
+    // info 结束等待入口：等后台任务时壳头提供「停止等待」，复用中止链路取消该线程后台任务
+    onStopAwaitingAsyncWork: abortActiveStream,
+    onQueueActionFeedback: showTransientToast,
     persistedMessages: messages,
     messagesThreadId,
     currentId,
