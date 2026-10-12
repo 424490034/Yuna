@@ -23,6 +23,7 @@ export const OMP_PROMPT_SYNC_TOOLS = [
   { tool: 'grep', key: 'tool.ompGrep', title: 'omp grep 工具提示词' },
   { tool: 'glob', key: 'tool.ompGlob', title: 'omp glob 工具提示词' },
   { tool: 'ast_grep', key: 'tool.ompAstGrep', title: 'omp ast_grep 工具提示词' },
+  { tool: 'bash', key: 'tool.ompBash', title: 'omp bash 工具提示词' },
 ] as const;
 
 /** omp 工具提示词条目 version（catalog 刷新语义变化时递增） */

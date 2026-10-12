@@ -107,6 +107,11 @@ maybe('omp worker 真实冒烟', () => {
     expect(result).toContain('edit-target.txt');
   });
 
+  it('bash 执行：持久 shell 回显命令输出', async () => {
+    const result = resultText(await callTool('bash', { command: 'echo omp-bash-ok' }));
+    expect(result).toContain('omp-bash-ok');
+  });
+
   it('ast_grep 结构化搜索：命中函数标识符（AST 内核）', async () => {
     // info 写入可解析 TS 片段，按标识符做最宽松的 AST 存在性检索
     await callTool('write', { path: 'ast-sample.ts', content: 'export function alpha() {\n  return 1;\n}\n' });

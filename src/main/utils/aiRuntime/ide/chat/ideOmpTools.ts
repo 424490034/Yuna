@@ -147,12 +147,20 @@ const OMP_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
   OMP_PROMPT_SYNC_TOOLS.map((mapping) => [mapping.tool, mapping.key]),
 );
 
+/** omp 工具名 → 审批门 key 映射（复用 IDE 存量权限规则：edit_file/write_file/run_command） */
+const OMP_TOOL_GATE_KEY: Record<string, string> = {
+  write: 'write_file',
+  edit: 'edit_file',
+  bash: 'run_command',
+};
+
 /** 构建单个 omp 工具的 IDE aiTool 包装 */
 function buildIdeOmpTool(
   proxyTool: AnyAgentTool,
   options: IdeOmpToolOptions,
 ): IdeOmpToolEntry {
-  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit';
+  // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
+  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'bash';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
   // info 设置面板 tool.omp* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
   // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
@@ -197,7 +205,8 @@ function buildIdeOmpTool(
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
-        const gateKey = proxyTool.name === 'edit' ? 'edit_file' : 'write_file';
+        // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）
+        const gateKey = OMP_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
         const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, { path: relPath });
         const approved =
           gate.action !== 'ask'

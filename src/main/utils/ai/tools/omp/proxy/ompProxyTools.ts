@@ -75,7 +75,8 @@ async function executeOmpProxy(
 /** 构建单个 omp 代理工具（审批/只读标记按 omp 工具语义映射） */
 function buildOmpProxyTool(client: OmpWorkerClient, tool: OmpToolName): AnyAgentTool {
   const entry = getOmpToolCatalogEntry(tool);
-  const isMutating = tool === 'write' || tool === 'edit';
+  // info 写类与命令执行类工具统一走危险 + 强审批（bash 可产生任意副作用，须用户审批兜底）
+  const isMutating = tool === 'write' || tool === 'edit' || tool === 'bash';
   return {
     name: entry.name,
     description: entry.description,

@@ -35,8 +35,9 @@ MUST use the specialized tool over a shell/command equivalent:
 - Language intelligence (definitions, references, hover, symbols): `lsp`; post-edit diagnostics: `lsp_diagnostics`. NEVER text-search/edit for code intelligence.
 - Regex/literal/known-symbol search: `grep`; NEVER shell `grep`/`rg`/`awk`.
 - File structure/names: `glob`; NEVER `ls **/*.ext`/`fd`.
+- `bash`: persistent shell (in-process coreutils) for pipelines and session-persistent jobs; one fact command/pipeline per call; dependencies use `&&`.
 - `run_command`: real binaries and short fact pipelines (counts, frequencies, set differences, checksums); NEVER specialized-tool work or paging/moving/trimming fetchable bytes.
-- NEVER use `sed`|`perl`|`python` via `run_command` to issue individual edits; MUST use `edit`.
+- NEVER use `sed`|`perl`|`python` via `bash`/`run_command` to issue individual edits; MUST use `edit`.
 
 # Exploration
 - NEVER open guessed files. Use `grep`/`glob` to locate first, then `read` only the confirmed hits.
