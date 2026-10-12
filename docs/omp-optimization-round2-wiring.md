@@ -28,7 +28,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1 | `outputBudgetCore` | `AiRuntimeCore` 流式/非流式两处 `createAgent` 前 | prompt + max_tokens 超上下文窗口时下调 max_tokens，下限 1024；未超窗不变；无窗口事实时原样返回 | 低（仅超窗时下调，失败回退原值） | ✅ 已完成 |
 | 2 | `sentToolDefinitionsCore` | — | 跨轮记账已声明工具定义，护前缀缓存 | **前提不成立**（SDK 的 activeTools 为过滤声明） | ⛔ 不适用 |
-| 3 | `replayPolicyCore` | `ide/chat` 回放装配 | 剔除 provider 明确拒绝的助手消息，防二次拒绝循环 | **需数据模型改造**（消息无 stopReason/stopDetails） | ⏸ 待决策 |
+| 3 | `replayPolicyCore` | — | 剔除 provider 明确拒绝的助手消息 | **不适用**（yuna 无 refusal 数据源；失败轮兜底语义相反） | ⛔ 不适用 |
 | 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一 | 中（口径变更 + 跨进程契约变更 + 渲染层改造） | ⏸ 暂缓待专项 |
 | 5 | `liveVersionThrottle` | `usageStatsService` 写入 → IPC 广播 → 设置页用量面板 | 用量版本递增节流 + 订阅重取 | 中（跨进程契约新增；preload 订阅委托 mock，免改超大文件） | ✅ 已完成 |
 | 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
@@ -74,16 +74,21 @@ Core 语义要求「工具**仍被声明**但本轮不活跃」时，用历史�
   走 native 请求路径自建 tools 数组属请求形态变更，收益（护前缀缓存）不足以覆盖
   provider 兼容性与误调用风险。
 
-### 3. replayPolicyCore（需数据模型改造）
+### 3. replayPolicyCore（不适用）
 
 Core 依据 `message.stopReason === 'error'` + `stopDetails.type ∈ {refusal, sensitive}` 判定
 「provider 拒绝消息」，回放时剔除以防二次拒绝循环。
 
-- **核实结论**：`stopDetails` 全仓仅存在于 `replayPolicyCore` / `emptyCompletionRetryCore` /
-  `thinkingLoopCore` 及其单测；yuna 的 ide-chat 消息模型是 `{role, content}`，
-  `ideChatService` 中的 `stopReason` 命中均为 AI SDK 的 `finishReason`，**非本字段**。
-- **结论**：需先在消息持久化模型上新增 `stopReason`/`stopDetails` 并打通产生路径
-  （流处理 → 持久化 → 回放），属数据模型改造；无字段时接线即死代码。
+- **核实结论**：
+  - `stopDetails` 全仓仅存在于 `replayPolicyCore` / `emptyCompletionRetryCore` / `thinkingLoopCore` 及其单测；
+  - yuna 的 ide-chat **无 provider 内容拒绝处理**（`refusal` / `content-filter` 在该层零命中，
+    此前命中均为 `caseInsensitive` 的误匹配）；
+  - yuna 确有「失败轮兜底持久化」（`buildFailedTurnStructuredContent`，模型调用失败时落一条终态
+    assistant 错误消息），但它是 **HTTP / 调用失败**语义，且**有意保留**
+    （否则末条为 user → 侧栏 `isAwaitingReply` 恒真、会话永久 loading）。
+- **结论**：Core 的 refusal 判定在 yuna **无数据源**；且若把失败轮消息当作「provider 拒绝」剔除，
+  会破坏上述兜底语义、造成回归。故标注 **不适用**
+  （除非将来新增 provider 内容拒绝的捕获链路，届时再接入）。
 
 ### 4. usageRollupCore（暂缓待专项）
 
