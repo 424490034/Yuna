@@ -10550,10 +10550,16 @@ export async function runIdeChatTurn(
             pendingSalvageReason = evt.message || evt.code || 'stream error';
             break;
           }
+          const streamErrMessage = formatIdeStreamErrorMessage(evt);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: formatIdeStreamErrorMessage(evt),
+            message: streamErrMessage,
+            // info 结构化字段与日志同源：状态码 / 错误码 / 可重试 / 上游原文，供界面独立错误块展开
+            ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
+            ...(evt.code ? { errorCode: evt.code } : {}),
+            ...(evt.retryable !== undefined ? { retryable: evt.retryable } : {}),
+            ...(evt.detail ? { detail: evt.detail } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
@@ -10561,6 +10567,15 @@ export async function runIdeChatTurn(
             onPersistPartial?.(
               turnBuilder.serialize(),
               turnBuilder.flattenText(),
+              'failed',
+            );
+          } else {
+            // info 起步即失败（模型 4xx/5xx 无任何产出）也落一条终态 failed 消息：
+            // info 否则刷新后错误行消失，且线程末条仍是 user → 侧栏会话永久 loading
+            const errorText = buildFailedTurnErrorText(streamErrMessage, evt.detail);
+            onPersistPartial?.(
+              buildFailedTurnStructuredContent(errorText),
+              errorText,
               'failed',
             );
           }
@@ -10822,10 +10837,16 @@ export async function runIdeChatTurn(
             pendingSalvageReason = evt.message || evt.code || 'stream error';
             break;
           }
+          const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: formatIdeStreamErrorMessage(evt),
+            message: reSalvageErrMessage,
+            // info 结构化字段与日志同源：状态码 / 错误码 / 可重试 / 上游原文，供界面独立错误块展开
+            ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
+            ...(evt.code ? { errorCode: evt.code } : {}),
+            ...(evt.retryable !== undefined ? { retryable: evt.retryable } : {}),
+            ...(evt.detail ? { detail: evt.detail } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
@@ -10833,6 +10854,15 @@ export async function runIdeChatTurn(
             onPersistPartial?.(
               turnBuilder.serialize(),
               turnBuilder.flattenText(),
+              'failed',
+            );
+          } else {
+            // info 起步即失败（模型 4xx/5xx 无任何产出）也落一条终态 failed 消息：
+            // info 否则刷新后错误行消失，且线程末条仍是 user → 侧栏会话永久 loading
+            const errorText = buildFailedTurnErrorText(reSalvageErrMessage, evt.detail);
+            onPersistPartial?.(
+              buildFailedTurnStructuredContent(errorText),
+              errorText,
               'failed',
             );
           }
@@ -11630,7 +11660,8 @@ export async function runIdeChatTurn(
       );
     }
     // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
-    const message = describeStreamError(err).message;
+    const errorDesc = describeStreamError(err);
+    const message = errorDesc.message;
     aiLogger.error(
       `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
     );
@@ -11638,6 +11669,11 @@ export async function runIdeChatTurn(
       type: 'error',
       threadId,
       message,
+      // info 结构化字段与日志同源：状态码 / 错误码 / 可重试 / 上游原文，供界面独立错误块展开
+      ...(errorDesc.statusCode !== undefined ? { statusCode: errorDesc.statusCode } : {}),
+      ...(errorDesc.code ? { errorCode: errorDesc.code } : {}),
+      ...(errorDesc.retryable !== undefined ? { retryable: errorDesc.retryable } : {}),
+      ...(errorDesc.detail ? { detail: errorDesc.detail } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });
     // info 失败轮兜底：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
@@ -11650,7 +11686,7 @@ export async function runIdeChatTurn(
     } else {
       // info 起步即失败（如模型 400 无任何产出）也落一条终态 assistant 错误消息：
       // info 否则线程末条仍是 user，threadListSummary.isAwaitingReply 恒 true → 侧栏会话永久 loading
-      const errorText = buildFailedTurnErrorText(message);
+      const errorText = buildFailedTurnErrorText(message, errorDesc.detail);
       onPersistPartial?.(
         buildFailedTurnStructuredContent(errorText),
         errorText,
@@ -11680,7 +11716,11 @@ export function createIdeChatMessageId(role: 'user' | 'assistant'): string {
   return `msg-${Date.now()}-${role === 'user' ? 'u' : 'a'}-${randomUUID().slice(0, 6)}`;
 }
 
-/** 失败轮错误文案（无产出兜底落库用；展示侧由渲染层叠加 errorPrefix 前缀） */
-function buildFailedTurnErrorText(message: string): string {
-  return message?.trim() ? message.trim() : '轮次失败';
+/** 失败轮错误文案（无产出兜底落库用；展示侧由渲染层叠加 errorPrefix 前缀）
+ * info detail 为上游原始错误详情（与日志同源），拼在文案后随消息落库，
+ * info 保证刷新后用户仍能展开看到真实报错原因，而非只剩通用中文提示 */
+function buildFailedTurnErrorText(message: string, detail?: string): string {
+  const base = message?.trim() ? message.trim() : '轮次失败';
+  const extra = detail?.trim();
+  return extra ? `${base}\n\n${extra}` : base;
 }
