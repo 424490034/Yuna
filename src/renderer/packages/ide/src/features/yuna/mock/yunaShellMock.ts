@@ -2585,6 +2585,11 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
     ),
+  // info 主进程用量统计版本变更广播（用量数据写入后版本递增；用量面板据此重取）
+  subscribeUsageStatsChanged: (callback: (payload: { version?: number }) => void) =>
+    subscribePlatformChannel('yuna-shell:usageStatsChanged', (payload) =>
+      callback((payload ?? {}) as { version?: number }),
+    ),
   // info 主进程 LSP 诊断推送（语言服务器 publishDiagnostics 实时落 markers 消费方）
   subscribeLspDiagnostics: (
     callback: (payload: {

@@ -30,7 +30,7 @@
 | 2 | `sentToolDefinitionsCore` | — | 跨轮记账已声明工具定义，护前缀缓存 | **前提不成立**（SDK 的 activeTools 为过滤声明） | ⛔ 不适用 |
 | 3 | `replayPolicyCore` | `ide/chat` 回放装配 | 剔除 provider 明确拒绝的助手消息，防二次拒绝循环 | **需数据模型改造**（消息无 stopReason/stopDetails） | ⏸ 待决策 |
 | 4 | `usageRollupCore` | `usageStats:get` RPC + 渲染层用量面板 | token/cost 聚合口径统一 | 中（口径变更 + 跨进程契约变更 + 渲染层改造） | ⏸ 暂缓待专项 |
-| 5 | `liveVersionThrottle` | 用量/统计版本通知 | 高频版本变更节流 | 高（需新建主进程→渲染层版本订阅通道） | ⏸ 待决策 |
+| 5 | `liveVersionThrottle` | `usageStatsService` 写入 → IPC 广播 → 设置页用量面板 | 用量版本递增节流 + 订阅重取 | 中（跨进程契约新增；preload 订阅委托 mock，免改超大文件） | ✅ 已完成 |
 | 6 | `deterministicIdCore` | — | 由内容派生稳定 id | **无场景**（全仓无 blob 存储/稳定 id 需求） | ⛔ 不适用 |
 | 7 | `activityTail` | — | jsonl 增量 tail | **无场景**（yuna transcript 为 .md，非 jsonl） | ⛔ 不适用 |
 
@@ -101,12 +101,21 @@ cacheHitRate/avgTokensPerSession/errorRate`，与 Core 的 `computeUsageMetrics`
   （`cacheRate = cacheRead / (input + cacheRead)`，现为 `cacheRead / totalTokens`），
   用户可见数值会变，且需把时间窗口作为查询参数（接口重构）→ 保留现有口径，另立专项。
 
-### 5. liveVersionThrottle（需新建订阅通道）
+### 5. liveVersionThrottle（已完成）
 
 Core 提供版本递增节流 + 订阅回调（存储层每次提交请求版本递增，高频变更合并）。
-yuna 的 `usageStatsService` 仅有 `PersistCadence`（写入节奏），**无版本订阅机制**，
-需新建「主进程 → 渲染层」的版本通知通道（IPC 推送 + 渲染层按版本重取）。
-属新增机制，非简单接线。
+yuna 的 `usageStatsService` 原本仅有 `PersistCadence`（写入节奏），无版本订阅机制。
+
+- **实现（2026-10-12）**：
+  1. 新增 `ide/stats/usageStatsPush.ts`：`LiveVersionThrottle` 单例 + IPC 广播
+     （通道 `yuna-shell:usageStatsChanged`，遍历存活窗口发送，单窗口失败隔离）；
+  2. `usageStatsService` 两类写入路径（`recordUsageEvent` / `recordAgentLineDelta`）
+     在落盘调度后请求版本递增；
+  3. 渲染层 `yunaShell.d.ts` + `yunaShellMock.ts` 新增 `subscribeUsageStatsChanged`
+     （订阅委托 mock 的平台通道，免改 preload 超大文件）；
+  4. 设置页 `SettingsUsageStatsPanel` 订阅版本变更 → 重取用量数据。
+- **验收**：`usageStatsPush` 版本递增 / 广播载荷 / 无窗口不抛错；`usageStatsService` 两类写入触发版本请求；
+  `typecheck` exit 0，相关 `jest` 3 suites / 12 tests 全绿。
 
 ### 6/7. deterministicIdCore / activityTail（不适用）
 

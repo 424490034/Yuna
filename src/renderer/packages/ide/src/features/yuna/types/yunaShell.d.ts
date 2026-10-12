@@ -70,6 +70,8 @@ export interface YunaShellAPI {
   subscribeWorkspaceFsChanged?(
     callback: (payload: { rootKey?: string }) => void,
   ): () => void;
+  /** 用量统计版本变更推送（用量数据写入后版本递增；用量面板据此重取） */
+  subscribeUsageStatsChanged?(callback: (payload: { version?: number }) => void): () => void;
   /** LSP 诊断推送（语言服务器 publishDiagnostics 实时广播；uri 为 file 协议，诊断 1 起始坐标） */
   subscribeLspDiagnostics?(
     callback: (payload: {
