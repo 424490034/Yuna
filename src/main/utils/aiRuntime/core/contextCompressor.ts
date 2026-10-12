@@ -1,6 +1,7 @@
 import { generateText, type ModelMessage } from 'ai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
+import { base64ImageSize, dataUrlImageSize, estimateImageTokens } from './imageTokensCore';
 
 // ─── Token 估算 ───
 
@@ -52,15 +53,21 @@ function estimateMessageTokens(message: ModelMessage): number {
           text?: string;
           name?: string;
           url?: string;
+          image?: unknown;
         };
         // info text part
         if (p.type === 'text' && p.text) {
           total += estimateTokens(p.text);
         }
-        // info image part（base64 折算 token）
-        else if (p.type === 'image' && p.url) {
-          // info 图片按视觉 token 估算：一般 85-170 token/图，取 100
-          total += 100;
+        // info image part（按图片像素维度计价）
+        else if (p.type === 'image') {
+          // info 字符串（data URL / 纯 base64）解码像素尺寸后按平铺规则计；二进制块与远程 URL 按细节档满预算
+          const image = p.image;
+          const size =
+            typeof image === 'string'
+              ? (dataUrlImageSize(image) ?? base64ImageSize(image))
+              : null;
+          total += estimateImageTokens(size);
         }
         // info tool-call part
         else if (p.type === 'tool-call') {

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { aiLogger } from '../../logger';
+import { computeDirectorySri, type SkillDirectoryEntry } from './skillIntegrityCore';
 
 // info Skills 存储根目录
 export const SKILLS_STORAGE_DIR = path.join(
@@ -51,6 +52,9 @@ export class SkillInstaller {
       }
 
       await this.copyRecursive(sourceDir, destPath);
+      // info 拷贝后 SRI 完整性校验：目标目录内容必须与源目录逐字节一致（防拷贝/竞态导致的静默损坏）
+      // info 校验失败即抛错，由外层 catch 用 .bak 回滚，绝不留下半损坏的技能目录
+      await this.assertCopyIntegrity(sourceDir, destPath);
       aiLogger.info(`[SkillInstaller] 已安装到: ${destPath}`);
 
       if (hasBackup) {
@@ -186,6 +190,47 @@ export class SkillInstaller {
         await this.copyRecursive(srcPath, destPath);
       } else if (entry.isFile()) {
         await fs.promises.copyFile(srcPath, destPath);
+      }
+    }
+  }
+
+  // info 拷贝完整性校验：目标目录可拷贝文件集合的 SRI 必须与源目录一致
+  private async assertCopyIntegrity(sourceDir: string, destDir: string): Promise<void> {
+    const [sourceSri, destSri] = await Promise.all([
+      this.computeCopyableSri(sourceDir),
+      this.computeCopyableSri(destDir),
+    ]);
+    if (sourceSri !== destSri) {
+      throw new Error(
+        `[SkillInstaller] 拷贝完整性校验失败（SRI 不一致）: ${sourceDir} -> ${destDir}`,
+      );
+    }
+  }
+
+  // info 计算可拷贝文件集合的 SRI（过滤口径与 copyRecursive 完全一致：跳过 .git / node_modules）
+  private async computeCopyableSri(dir: string): Promise<string> {
+    const entries: SkillDirectoryEntry[] = [];
+    await this.collectCopyableEntries(dir, dir, entries);
+    return computeDirectorySri(entries);
+  }
+
+  // info 递归收集可拷贝文件（与 copyRecursive 同过滤，相对路径统一 POSIX 分隔符）
+  private async collectCopyableEntries(
+    dir: string,
+    root: string,
+    out: SkillDirectoryEntry[],
+  ): Promise<void> {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === '.git' || entry.name === 'node_modules') continue;
+        await this.collectCopyableEntries(fullPath, root, out);
+      } else if (entry.isFile()) {
+        out.push({
+          relPath: path.relative(root, fullPath).replace(/\\/g, '/'),
+          content: await fs.promises.readFile(fullPath),
+        });
       }
     }
   }

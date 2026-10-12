@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { FsScanCache, runCachedScan, type FsWalkOptions } from './fsScanCacheCore';
 
 /** 内联图片上限（2MB）与扩展名白名单 */
 const INLINE_IMAGE_MAX_BYTES = 2_000_000;
@@ -458,8 +459,36 @@ export function buildMultiRootWorkspaceSection(
   ].join('\n');
 }
 
+/** 默认忽略目录集（依赖/产物/版本控制等噪音目录） */
+const DEFAULT_WORKSPACE_SKIP_DIRS: readonly string[] = [
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'build',
+  '.next',
+  '.turbo',
+  'coverage',
+  '.cache',
+];
+
 /**
- * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）
+ * 工作区目录扫描共享缓存：键含完整遍历选项（点目录/忽略集/上限/符号链接），
+ * 任一项不同即分属不同分区；策略为 TTL 1000ms / 最多 16 条 / 64MiB，空结果带再校验。
+ */
+const workspaceScanCache = new FsScanCache();
+
+/**
+ * 失效工作区目录扫描缓存（写/删/重命名成功后调用）。
+ * 无路径清空全部；有路径删除缓存根为其前缀的条目。
+ */
+export function invalidateWorkspaceScanCache(targetPath?: string): void {
+  workspaceScanCache.invalidate(targetPath);
+}
+
+/**
+ * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）。
+ * 结果经共享缓存（键含完整遍历选项）复用；空结果在缓存年龄达标时未缓存重跑一次。
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
  * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（
  *   截断只发生在匹配/展示之后，枚举阶段截断会让大仓库后字母序目录整树漏出候选集）
@@ -469,61 +498,57 @@ export function listWorkspaceRelativeFiles(
   maxFiles = 5000,
   opts?: { includeDotDirs?: boolean; ignoreDirs?: string[] },
 ): string[] {
-  const SKIP_DIRS = new Set(
-    opts?.ignoreDirs ?? [
-      'node_modules',
-      '.git',
-      'dist',
-      'out',
-      'build',
-      '.next',
-      '.turbo',
-      'coverage',
-      '.cache',
-    ],
-  );
-  const out: string[] = [];
-  const walk = (dir: string, prefix: string): void => {
-    if (out.length >= maxFiles) {
-      return;
-    }
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    // info 确定性枚举：当前层文件先收集，子目录再按字典序下钻（浅层优先），
-    // info 深层大目录填满配额时根级/浅层文件不漏枚举
-    const fileNames = entries
-      .filter((e) => e.isFile())
-      .map((e) => e.name)
-      .sort((a, b) => a.localeCompare(b));
-    const dirNames = entries
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name)
-      .sort((a, b) => a.localeCompare(b));
-    for (const name of fileNames) {
-      if (out.length >= maxFiles) {
-        return;
-      }
-      out.push(prefix ? `${prefix}/${name}` : name);
-    }
-    for (const name of dirNames) {
-      if (out.length >= maxFiles) {
-        return;
-      }
-      if (SKIP_DIRS.has(name)) {
-        continue;
-      }
-      if (name.startsWith('.') && !opts?.includeDotDirs) {
-        continue;
-      }
-      walk(path.join(dir, name), prefix ? `${prefix}/${name}` : name);
-    }
+  const SKIP_DIRS = new Set(opts?.ignoreDirs ?? DEFAULT_WORKSPACE_SKIP_DIRS);
+  const walkOptions: FsWalkOptions = {
+    includeDotDirs: Boolean(opts?.includeDotDirs),
+    ignoreDirs: [...SKIP_DIRS],
+    maxFiles,
+    followLinks: false,
   };
-  walk(root, '');
-  return out;
+  return runCachedScan(workspaceScanCache, root, walkOptions, () => {
+    const out: string[] = [];
+    const walk = (dir: string, prefix: string): void => {
+      if (out.length >= maxFiles) {
+        return;
+      }
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      // info 确定性枚举：当前层文件先收集，子目录再按字典序下钻（浅层优先），
+      // info 深层大目录填满配额时根级/浅层文件不漏枚举
+      const fileNames = entries
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+      const dirNames = entries
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+      for (const name of fileNames) {
+        if (out.length >= maxFiles) {
+          return;
+        }
+        out.push(prefix ? `${prefix}/${name}` : name);
+      }
+      for (const name of dirNames) {
+        if (out.length >= maxFiles) {
+          return;
+        }
+        if (SKIP_DIRS.has(name)) {
+          continue;
+        }
+        if (name.startsWith('.') && !opts?.includeDotDirs) {
+          continue;
+        }
+        walk(path.join(dir, name), prefix ? `${prefix}/${name}` : name);
+      }
+    };
+    walk(root, '');
+    return out;
+  });
 }
 
 /** 树摘要资源/二进制扩展名过滤名单 */

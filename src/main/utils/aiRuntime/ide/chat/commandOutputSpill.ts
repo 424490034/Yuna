@@ -1,12 +1,24 @@
 /**
- * commandOutputSpill — 命令输出溢出落盘
+ * commandOutputSpill — 命令输出溢出落盘（会话内 artifact 编号 + 超限头尾采样）。
  * 长输出（构建/测试日志）超出返回预算时头部被截断丢弃，模型拿不到早期错误上下文；
  * 本模块把完整输出同步落盘到工作区日志目录，超阈值保留并提示路径（模型可 read/grep），
  * 未超阈值即删（不堆积）。文件位于工作区内保证模型读取白名单可达。
+ *
+ * 落盘文件名采用会话内单调编号 `<id>.<type>.log`：编号由扫描既有文件求 max + 1 得到，
+ * 恢复（resume）不会覆盖旧文件。单文件超过 16MiB 上限时保留头窗口加滚动尾部，
+ * 中间以截断提示连接，裁剪字节数经 elidedBytes 上报。
  */
 
-import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as nodePath from 'node:path';
+import {
+  DEFAULT_ARTIFACT_CAPPING,
+  createArtifactIdAllocator,
+  parseArtifactFileName,
+  readCappedArtifactFile,
+  sanitizeArtifactToolType,
+  type ArtifactIdAllocator,
+} from './artifactOverflowCore';
 
 /** 溢出判定阈值（字节）：与返回文本截断预算（COMMAND_MAX_OUTPUT_CHARS=100k）一致，字节口径略保守 */
 export const SHELL_SPILL_THRESHOLD_BYTES = 100_000;
@@ -23,7 +35,20 @@ export interface ShellOutputSpillWriter {
   /** 追加原始字节块（stdout/stderr 合并按到达顺序） */
   append(chunk: Buffer): void;
   /** 结束写入并判定：超阈值保留返回 spilled=true；未超删除文件 */
-  finalize(): { spilled: boolean; logRelPath: string; totalBytes: number };
+  finalize(): { spilled: boolean; logRelPath: string; totalBytes: number; elidedBytes: number };
+}
+
+/** 每个工作区日志目录共享一个编号分配器（进程内缓存，避免每次新建重复扫描目录） */
+const allocatorByDir = new Map<string, ArtifactIdAllocator>();
+
+/** 取（或创建）指定目录的编号分配器 */
+function allocatorForDir(dir: string): ArtifactIdAllocator {
+  let allocator = allocatorByDir.get(dir);
+  if (!allocator) {
+    allocator = createArtifactIdAllocator(dir);
+    allocatorByDir.set(dir, allocator);
+  }
+  return allocator;
 }
 
 /** 创建落盘写入器（workspaceRoot 缺失时返回 null，调用方跳过落盘） */
@@ -31,11 +56,12 @@ export function createShellOutputSpillWriter(workspaceRoot: string | undefined):
   if (!workspaceRoot) {
     return null;
   }
-  const logPath = nodePath.join(
-    workspaceRoot,
-    SHELL_SPILL_REL_DIR,
-    `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`,
-  );
+  const dir = nodePath.join(workspaceRoot, SHELL_SPILL_REL_DIR);
+  // info 会话内单调编号：扫描既有 <id>.<type>.log 求最大编号 + 1（恢复时不覆盖旧文件）
+  const id = allocatorForDir(dir).reserveSync();
+  const fileName = `${id}.${sanitizeArtifactToolType('shell')}.log`;
+  const logPath = nodePath.join(dir, fileName);
+  const logRelPath = `${SHELL_SPILL_REL_DIR}/${fileName}`;
   let created = false;
   let totalBytes = 0;
   return {
@@ -48,20 +74,31 @@ export function createShellOutputSpillWriter(workspaceRoot: string | undefined):
       }
       appendFileSync(logPath, chunk);
     },
-    finalize(): { spilled: boolean; logRelPath: string; totalBytes: number } {
-      const result = {
-        spilled: totalBytes > SHELL_SPILL_THRESHOLD_BYTES,
-        logRelPath: `${SHELL_SPILL_REL_DIR}/${nodePath.basename(logPath)}`,
-        totalBytes,
-      };
-      if (result.spilled) {
-        // info 顺带清理历史日志（同步小目录遍历，开销可忽略）
-        pruneShellSpillLogs(workspaceRoot);
-      } else if (created) {
-        // info 未溢出即删，零残留
-        rmSync(logPath, { force: true });
+    finalize(): { spilled: boolean; logRelPath: string; totalBytes: number; elidedBytes: number } {
+      let size = 0;
+      try {
+        size = statSync(logPath).size;
+      } catch {
+        size = totalBytes;
       }
-      return result;
+      const spilled = size > SHELL_SPILL_THRESHOLD_BYTES;
+      if (!spilled) {
+        // info 未溢出即删，零残留
+        if (created) {
+          rmSync(logPath, { force: true });
+        }
+        return { spilled: false, logRelPath, totalBytes: size, elidedBytes: 0 };
+      }
+      let elidedBytes = 0;
+      if (DEFAULT_ARTIFACT_CAPPING.maxBytes > 0 && size > DEFAULT_ARTIFACT_CAPPING.maxBytes) {
+        // info 超上限：保留头窗口 + 滚动尾部，中间插入截断提示，并上报被裁字节
+        const capped = readCappedArtifactFile(logPath);
+        writeFileSync(logPath, capped.buffer);
+        elidedBytes = capped.elidedBytes;
+      }
+      // info 顺带清理历史日志（同步小目录遍历，开销可忽略）
+      pruneShellSpillLogs(workspaceRoot);
+      return { spilled: true, logRelPath, totalBytes: size, elidedBytes };
     },
   };
 }
@@ -71,8 +108,15 @@ function pruneShellSpillLogs(workspaceRoot: string): void {
   const dir = nodePath.join(workspaceRoot, SHELL_SPILL_REL_DIR);
   const now = Date.now();
   const items: Array<{ full: string; mtimeMs: number }> = [];
-  for (const name of readdirSync(dir)) {
-    if (!name.startsWith('cmd-') || !name.endsWith('.log')) {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    // info 仅清理本模块产出的编号命名文件
+    if (parseArtifactFileName(name) === null) {
       continue;
     }
     const full = nodePath.join(dir, name);

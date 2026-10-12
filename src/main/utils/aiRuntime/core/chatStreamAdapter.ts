@@ -3,9 +3,35 @@ import type { EdgeChatSseEvent } from '../agents/edge/types';
 import { aiLogger } from '../../logger';
 import type { FinalMessageAccumulator } from './stream/finalMessageAccumulator';
 import { AiRuntimeError } from './types';
+import {
+  StreamStallError,
+  iterateWithIdleTimeout,
+} from './streamIdleIteratorCore';
+import { iterateWithTerminalGrace } from './streamTerminalGraceCore';
+import { ThinkingLoopDetector } from './thinkingLoopDetectorCore';
+import {
+  GEMINI_HEADER_RUNAWAY_THRESHOLD,
+  GeminiHeaderRunDetector,
+} from './geminiHeaderRunCore';
+import { buildThinkingLoopError } from './thinkingLoopCore';
 
 // info 默认空闲超时 120 秒 — 防止 Provider 连接僵死导致流永远挂起
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
+
+// info 默认首事件超时 60 秒 — 首个真实增量到达前即可中止卡死请求（任何可见内容流出前失败代价最小）
+const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 60_000;
+
+// info 默认终态宽限 1.5 秒 — 已见终态 part 后源仍静默即干净收尾，而非报静默超时
+const DEFAULT_TERMINAL_GRACE_MS = 1_500;
+
+// info 流停滞（超时）错误码 — 与既有前端展示/持久化契约保持一致
+const STREAM_STALL_CODE = 'STREAM_IDLE_TIMEOUT';
+
+// info 思考死循环错误码 — 命中即停流，供前端与重试层识别
+const THINKING_LOOP_CODE = 'STREAM_THINKING_LOOP';
+
+// info 合成标记 part：不满足首事件、也不续期空闲截止（否则 Provider 心跳可无限续命卡死的流）
+const SYNTHETIC_PART_TYPES = new Set(['start', 'start-step']);
 
 // info 流式输出处理选项
 export interface ChatStreamAdapterOptions {
@@ -13,6 +39,10 @@ export interface ChatStreamAdapterOptions {
   signal?: AbortSignal;
   // info 空闲超时（ms），0 表示禁用，默认 120s
   idleTimeoutMs?: number;
+  // info 首事件超时（ms），0 表示禁用，缺省取「空闲超时与 60s 的较小值」
+  firstItemTimeoutMs?: number;
+  // info 终态宽限（ms），0 表示禁用，默认 1.5s
+  terminalGraceMs?: number;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -65,6 +95,34 @@ function readToolArgs(input: unknown): Record<string, unknown> {
   }
 }
 
+// info 判定 part 是否代表 Provider 侧真实进度（合成标记 part 不算进度）
+function isProgressPart(part: unknown): boolean {
+  const type = toRecord(part)?.type;
+  return typeof type === 'string' && !SYNTHETIC_PART_TYPES.has(type);
+}
+
+// info 解析首事件超时：显式值优先；缺省取空闲超时与 60s 的较小值（空闲超时关闭时同步关闭）
+function resolveFirstItemTimeoutMs(
+  explicit: number | undefined,
+  idleTimeoutMs: number,
+): number {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (idleTimeoutMs <= 0) {
+    return 0;
+  }
+  return Math.min(idleTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS);
+}
+
+// info 判定错误是否属于流停滞（超时）— 兼容核心模块错误类型与既有文案判定
+function isStreamStall(err: unknown): boolean {
+  if (err instanceof StreamStallError) {
+    return true;
+  }
+  return err instanceof Error && err.message.includes('idle timeout');
+}
+
 // info 为异步迭代器添加空闲超时 — 若在 timeoutMs 内无新 chunk 则终止迭代
 // info 同时监听 abortSignal，中止时立即退出而非等待超时
 // info EdgeChatContextProvider 等非 agent-session 提供方复用，防止 Provider 僵死导致流永久挂起
@@ -73,84 +131,23 @@ export async function* withIdleTimeout<T>(
   timeoutMs: number,
   abortSignal?: AbortSignal,
 ): AsyncIterable<T> {
-  const iterator = source[Symbol.asyncIterator]();
-
-  // info 当前轮次 abort 的 reject 函数 — abort 时仅触发当前挂起的一轮
-  let currentAbortReject: (() => void) | undefined;
-
-  // info abort 监听器在函数作用域只注册一次，避免每轮循环重复注册造成监听器泄漏
-  const onAbort = (): void => {
-    currentAbortReject?.();
-  };
-
-  if (abortSignal && !abortSignal.aborted) {
-    abortSignal.addEventListener('abort', onAbort, { once: true });
+  if (!(timeoutMs > 0)) {
+    yield* source;
+    return;
   }
 
   try {
-    while (true) {
-      if (abortSignal?.aborted) break;
-
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-      // info 赛车：iterator.next / 空闲超时 / abortSignal 三者竞速
-      const racers: [
-        Promise<IteratorResult<T>>,
-        Promise<never>,
-        Promise<never>?,
-      ] = [
-        iterator.next(),
-        new Promise<never>((_, reject) => {
-          const timer = setTimeout(() => {
-            reject(new Error(`Stream idle timeout after ${timeoutMs}ms`));
-          }, timeoutMs);
-          // info N10: unref 防止定时器阻止进程退出
-          timer.unref?.();
-          timeoutId = timer;
-        }),
-      ];
-
-      if (abortSignal) {
-        const abortPromise = new Promise<never>((_, reject) => {
-          currentAbortReject = () => reject(new Error('Stream aborted'));
-        });
-        if (abortSignal.aborted) {
-          currentAbortReject?.();
-        }
-        racers[2] = abortPromise;
-      }
-
-      try {
-        const result = await Promise.race(
-          racers.filter(Boolean) as Promise<IteratorResult<T>>[],
-        );
-        if (result.done) break;
-        yield result.value;
-      } catch (err) {
-        if (err instanceof Error && err.message === 'Stream aborted') break;
-        throw err;
-      } finally {
-        if (timeoutId !== undefined) clearTimeout(timeoutId);
-        // info 本轮结束，解除与当前轮次 reject 的关联，防止下一轮误触发
-        currentAbortReject = undefined;
-      }
+    yield* iterateWithIdleTimeout(source, {
+      idleTimeoutMs: timeoutMs,
+      errorMessage: `Stream idle timeout after ${timeoutMs}ms`,
+      abortSignal,
+    });
+  } catch (err) {
+    // info 中止信号触发时保持既有语义：静默结束迭代（由调用方按 signal 收口终态）
+    if (abortSignal?.aborted) {
+      return;
     }
-  } finally {
-    if (abortSignal) {
-      abortSignal.removeEventListener('abort', onAbort);
-    }
-    if (iterator.return) {
-      try {
-        // info 不等待 return 完成：源 generator 挂在外部 Promise（LLM 流挂起/queue 等待）时
-        // info await 会死锁调用方的 abort 收口路径（paused/error 终态无法广播）；
-        // info 中断后源 generator 的清理（collectResult/aborted 回填）在后台自行完成
-        void Promise.resolve(iterator.return()).catch(() => {
-          /* 忽略清理错误 */
-        });
-      } catch {
-        /* 忽略清理错误 */
-      }
-    }
+    throw err;
   }
 }
 
@@ -165,10 +162,70 @@ export async function* adaptChatStream(
 ): AsyncIterable<EdgeChatSseEvent> {
   // info 空闲超时保护：防止 Provider 连接僵死导致流永远挂起
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-  const source =
-    idleTimeoutMs > 0
-      ? withIdleTimeout(streamResult.fullStream, idleTimeoutMs, options.signal)
+  // info 首事件超时保护：任何可见内容流出前中止卡死请求
+  const firstItemTimeoutMs = resolveFirstItemTimeoutMs(
+    options.firstItemTimeoutMs,
+    idleTimeoutMs,
+  );
+  // info 终态宽限：已见终态 part 后不再等满空闲超时
+  const terminalGraceMs = options.terminalGraceMs ?? DEFAULT_TERMINAL_GRACE_MS;
+
+  // info 本次流停滞的判定阶段（首事件 / 一般空闲），供错误文案区分
+  // info 用可变对象承载：闭包内赋值不会被 TS 控制流窄化掉联合类型
+  const stallStage = { current: 'idle' as 'first' | 'idle' };
+  // info 逻辑终态时间戳（收到 finish part 时置位），供终态宽限判定
+  let terminalAtMs: number | undefined;
+
+  // info 思考死循环检测器（有状态）：精确后缀环 + 近重复段 + 词表停滞
+  const thinkingLoopDetector = new ThinkingLoopDetector();
+  // info 摘要标题 runaway 检测器（Gemini 类连续标题形态）
+  const headerRunDetector = new GeminiHeaderRunDetector();
+
+  // info 思考增量检测：命中返回可读原因，未命中返回 null
+  const detectThinkingLoop = (delta: string): string | null => {
+    const reason = thinkingLoopDetector.push(delta);
+    if (reason) {
+      return reason;
+    }
+    if (headerRunDetector.push(delta)) {
+      return `${GEMINI_HEADER_RUNAWAY_THRESHOLD} consecutive reasoning-summary headers without tool use`;
+    }
+    return null;
+  };
+
+  // info 双看门狗（首事件 + 空闲）：Provider 无数据时中止迭代而非永久挂起
+  const guardedStream =
+    idleTimeoutMs > 0 || firstItemTimeoutMs > 0
+      ? iterateWithIdleTimeout(streamResult.fullStream, {
+          idleTimeoutMs,
+          firstItemTimeoutMs,
+          errorMessage: `Stream idle timeout after ${idleTimeoutMs}ms`,
+          firstItemErrorMessage: `Stream first-event timeout after ${firstItemTimeoutMs}ms`,
+          // info 合成标记 part 不算进度：不满足首事件也不续期空闲截止
+          isProgressItem: isProgressPart,
+          abortSignal: options.signal,
+          onIdle: () => {
+            stallStage.current = 'idle';
+          },
+          onFirstItemTimeout: () => {
+            stallStage.current = 'first';
+          },
+        })
       : streamResult.fullStream;
+
+  // info 终态宽限收尾：Provider 送终态却不关连接时干净结束（避免误报静默超时）
+  const source =
+    terminalGraceMs > 0
+      ? iterateWithTerminalGrace(guardedStream, {
+          finishedAtMs: () => terminalAtMs,
+          graceMs: terminalGraceMs,
+          onGraceEnd: () => {
+            aiLogger.warn(
+              `[chatStreamAdapter] 终态宽限窗口（${terminalGraceMs}ms）关闭，源仍未结束，主动收尾`,
+            );
+          },
+        })
+      : guardedStream;
 
   // info 当前参数流式中的工具名（tool-input-start 登记，tool-call 结束清空；供 delta 事件回填）
   let activeStreamingToolName = '';
@@ -192,9 +249,29 @@ export async function* adaptChatStream(
         continue;
       }
 
+      // info 新思考块开始：重置标题 runaway 计数（按思考块独立判定）
+      if (part.type === 'reasoning-start') {
+        headerRunDetector.reset();
+        continue;
+      }
+
       if (part.type === 'reasoning-delta') {
         const text = readDeltaText(part);
         if (text) {
+          // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
+          const loopReason = detectThinkingLoop(text);
+          if (loopReason) {
+            const report = buildThinkingLoopError(loopReason);
+            aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
+            accumulator?.setError(report.errorMessage, THINKING_LOOP_CODE);
+            yield {
+              type: 'error',
+              message: report.errorMessage,
+              code: THINKING_LOOP_CODE,
+              retryable: true,
+            };
+            return;
+          }
           accumulator?.appendReasoning(text);
           yield { type: 'think', content: text };
         }
@@ -312,6 +389,12 @@ export async function* adaptChatStream(
         continue;
       }
 
+      // info 逻辑终态 part（finish）— 置位后源仍静默即由终态宽限干净收尾
+      if (part.type === 'finish') {
+        terminalAtMs = Date.now();
+        continue;
+      }
+
       // info provider 流错误（如 HTTP 4xx/5xx）— 必须识别并终止
       // info parseSseStream 在非 2xx 时 yield {type:'error'} 但不抛错；若此处不处理，error part 会被静默忽略，
       // info 导致下游收不到 error 事件、前端 loading 不停且看不到真实报错（ Agent.ts settleWriter 强制终止范式）
@@ -336,15 +419,27 @@ export async function* adaptChatStream(
       }
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes('idle timeout')) {
-      aiLogger.warn(`[chatStreamAdapter] ${err.message}`);
-      const errMsg = `流响应超时（${idleTimeoutMs > 0 ? `${(idleTimeoutMs / 1000).toFixed(0)}s` : '—'}），请重试`;
+    // info 用户取消：保持既有语义（不发终态事件，由调用方按 signal 收口）
+    if (options.signal?.aborted) {
+      return;
+    }
+    if (isStreamStall(err)) {
+      const detail =
+        stallStage.current === 'first'
+          ? `首字节等待超过 ${(firstItemTimeoutMs / 1000).toFixed(0)}s`
+          : idleTimeoutMs > 0
+            ? `${(idleTimeoutMs / 1000).toFixed(0)}s`
+            : '—';
+      aiLogger.warn(
+        `[chatStreamAdapter] ${err instanceof Error ? err.message : String(err)}`,
+      );
+      const errMsg = `流响应超时（${detail}），请重试`;
       // info P0-D: 错误 fold 进 accumulator — 持久化时保留部分输出 + 错误标记
-      accumulator?.setError(errMsg, 'STREAM_IDLE_TIMEOUT');
+      accumulator?.setError(errMsg, STREAM_STALL_CODE);
       yield {
         type: 'error',
         message: errMsg,
-        code: 'STREAM_IDLE_TIMEOUT',
+        code: STREAM_STALL_CODE,
         retryable: true,
       };
       return;

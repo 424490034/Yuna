@@ -199,3 +199,42 @@ export function isUsageBackedOverflow(
   const total = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
   return total > windowTokens;
 }
+
+// ─── 尾部 project-context 块与 system 缓存断点 ───
+
+/** 尾部 project-context 块起始标记（cwd 派生内容统一并入该唯一块） */
+export const PROJECT_CONTEXT_TAG = 'project-context';
+
+/** 动态块识别：project-context 或 memories（用于定位 system 缓存断点） */
+const DYNAMIC_BLOCK_TAG_RE = new RegExp(`<\\s*(?:${PROJECT_CONTEXT_TAG}|memories)\\b`, 'i');
+
+/**
+ * 尾部 project-context 块合并：把全部 cwd 派生段落并入唯一尾部块，块内以空行分隔。
+ * 段落全部为空/空白时返回 null 不注入（避免产生空块破坏缓存前缀稳定性）。
+ * @param sections cwd 派生段落（workstation 数据、context 文件、目录指针、工作区树等）
+ * @returns 形如 `<project-context>…</project-context>` 的唯一尾部块；无内容时为 null
+ */
+export function buildProjectContextFooterBlock(
+  sections: readonly (string | null | undefined)[],
+): string | null {
+  const parts = sections.map((section) => (section ?? '').trim()).filter((part) => part.length > 0);
+  if (parts.length === 0) {
+    return null;
+  }
+  return [`<${PROJECT_CONTEXT_TAG}>`, ...parts, `</${PROJECT_CONTEXT_TAG}>`].join('\n');
+}
+
+/**
+ * system 缓存断点下标：落在首个 project-context（或 memories）块之前的最后一块。
+ * 同一 agent 在不同目录（如每个任务一个 worktree）共享该静态前缀，命中提供方前缀缓存。
+ * 无此类动态块时落在最后一块；空数组返回 -1。
+ * @param blocks system 提示块数组（按序）
+ */
+export function resolveSystemCacheBreakpointIndex(blocks: readonly string[]): number {
+  if (blocks.length === 0) {
+    return -1;
+  }
+  const firstDynamic = blocks.findIndex((block) => DYNAMIC_BLOCK_TAG_RE.test(block));
+  // info 首个动态块之前的最后一块即断点；动态块位于首块时无静态前缀，回落最后一块
+  return firstDynamic > 0 ? firstDynamic - 1 : blocks.length - 1;
+}

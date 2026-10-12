@@ -1,0 +1,291 @@
+/**
+ * editIntegration — edit_file / write_file 的编辑机制接线
+ * 把 hashline 段头（内容哈希 + 行锚）校验、阈值阶梯模糊匹配、编辑会话快照的
+ * seen-lines 溯源与 no-op 守卫接到真实编辑分支上。
+ */
+
+import {
+  EditStore,
+  anchorWithinFile,
+  fileHash,
+  isAnchorSeen,
+  payloadHash,
+  seenLinesFromBody,
+  type NoopOutcome,
+} from './editStoreCore';
+import {
+  EditProtocolError,
+  parseHashlineHeader,
+  parseLineRef,
+  validateLineRef,
+  verifyHashlineSection,
+} from './hashlineCore';
+import {
+  FALLBACK_THRESHOLD,
+  SEQUENCE_FUZZY_THRESHOLD,
+  selectFuzzyCandidate,
+  similarity,
+  type FuzzyCandidate,
+  type FuzzyStage,
+} from './fuzzyMatch';
+
+/** 编辑会话存储分桶上限（防长进程内按线程无界增长） */
+const EDIT_STORE_BUCKETS = 64;
+
+/** 会话存储分桶键：线程 + 工作区（同工作区的多个线程各自持有独立快照） */
+export function editStoreBucket(
+  threadId: string | undefined,
+  workspaceRoot: string | undefined,
+): string {
+  return `${threadId ?? ''}::${workspaceRoot ?? ''}`;
+}
+
+/** 分桶缓存（插入序近似 LRU） */
+const editStores = new Map<string, EditStore>();
+
+/** 取（或创建）分桶对应的编辑会话存储 */
+export function editStoreFor(bucket: string): EditStore {
+  const key = bucket === '' ? 'default' : bucket;
+  const existing = editStores.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created = new EditStore();
+  editStores.set(key, created);
+  while (editStores.size > EDIT_STORE_BUCKETS) {
+    const oldest = editStores.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    editStores.delete(oldest);
+  }
+  return created;
+}
+
+/** 登记 read_file 展示过的全文版本与行窗口，返回内容标签（段头链路数据源） */
+export function registerReadSeen(
+  store: EditStore,
+  path: string,
+  text: string,
+  seenLines: readonly number[],
+): string {
+  return store.record(path, text, seenLines);
+}
+
+/** 登记写/编辑后的新版本，返回新内容标签（供后续段头复用） */
+export function registerEditSnapshot(store: EditStore, path: string, text: string): string {
+  return store.record(path, text);
+}
+
+/** 记录一次编辑 payload 身份（连续 no-op 升级计数的数据源） */
+export function checkEditNoop(
+  store: EditStore,
+  path: string,
+  oldString: string,
+  newString: string,
+): NoopOutcome {
+  return store.recordNoop(path, payloadHash(`${oldString}\u0000${newString}`));
+}
+
+/** 编辑生效后重置该路径的 no-op 计数 */
+export function resetEditNoop(store: EditStore, path: string): void {
+  store.resetNoop(path);
+}
+
+/** 行锚前缀（`   12|content` / `12:content` / `*20-30: …` 形态） */
+const LINE_PREFIX_RE = /^[ \t]*(\d+(?:-\d+)?)\s*[|:]/;
+/** 纯行号引用（可带 `>`/`+`/`-`/`*` 装饰前缀） */
+const BARE_LINE_REF_RE = /^\s*[>+\-*]*\s*\d+\s*$/;
+/** 带装饰前缀的裸行号（无前缀的纯数字仍按字面文本匹配，避免误伤合法内容） */
+const DECORATED_LINE_REF_RE = /^\s*[>+\-*]\s*\d+/;
+
+/** 载荷行锚归一为 seen-lines 反解口径（`N|` → `N:`） */
+function canonicalizeLinePrefixes(body: string): string {
+  return body.replace(new RegExp(LINE_PREFIX_RE.source, 'gm'), '$1:');
+}
+
+/** 剥除载荷行的行锚前缀，还原用于匹配的正文 */
+function stripLineAnchors(body: string): string {
+  return body
+    .split('\n')
+    .map((line) => line.replace(LINE_PREFIX_RE, ''))
+    .join('\n');
+}
+
+/** 行锚解析结果：ok=true 时 oldString 为用于匹配的正文 */
+export type AnchorResolution = { ok: true; oldString: string } | { ok: false; message: string };
+
+/**
+ * hashline 段头与行锚校验：
+ * - 首行为 `[path#TAG]` 段头时比对当前全文哈希，不等即按成因回传补救话术；
+ *   随后校验载荷行锚落在文件范围内且是本会话展示过的行（seen-lines 溯源）；
+ * - 带装饰前缀的裸行号解析为行锚，取该行原文参与匹配；
+ * - 其余情形原样透传，不影响既有的精确/容差匹配路径。
+ */
+export function resolveEditAnchor(input: {
+  oldString: string;
+  fileText: string;
+  path: string;
+  store: EditStore;
+}): AnchorResolution {
+  const fileLines = input.fileText.split('\n');
+  const rawLines = input.oldString.split('\n');
+  const header = parseHashlineHeader(rawLines[0] ?? '');
+  let body = input.oldString;
+  if (header) {
+    const sessionTags = new Set(input.store.versions(input.path).map((version) => version.hash));
+    const tagOriginPaths = new Map<string, string[]>();
+    for (const tag of sessionTags) {
+      tagOriginPaths.set(tag, [input.path]);
+    }
+    const verdict = verifyHashlineSection({
+      headerLine: rawLines[0],
+      actualTag: fileHash(input.fileText),
+      sessionTags,
+      tagOriginPaths,
+      fileLines,
+    });
+    if (!verdict.ok) {
+      return { ok: false, message: `error: ${verdict.message}` };
+    }
+    body = stripLineAnchors(rawLines.slice(1).join('\n'));
+    if (body.trim() === '') {
+      return {
+        ok: false,
+        message: `error: edit payload carries a section header but no anchored content for ${input.path}`,
+      };
+    }
+    // info seen-lines 溯源：载荷行锚须落在文件内且已由 read_file 展示过
+    const seen = input.store.head(input.path)?.seenLines ?? new Set<number>();
+    for (const anchor of seenLinesFromBody(canonicalizeLinePrefixes(body))) {
+      if (!anchorWithinFile(anchor, fileLines.length)) {
+        return {
+          ok: false,
+          message: `error: anchor line ${anchor} is outside ${input.path} (${fileLines.length} lines)`,
+        };
+      }
+      if (seen.size > 0 && !isAnchorSeen(seen, anchor)) {
+        return {
+          ok: false,
+          message: `error: anchor line ${anchor} was never shown to you for ${input.path}; read_file it again before anchoring an edit to that line`,
+        };
+      }
+    }
+  }
+  // info 裸行号锚：段头载荷内的纯行号，或带装饰前缀的裸行号
+  const refSource = header
+    ? body.trim()
+    : DECORATED_LINE_REF_RE.test(input.oldString)
+      ? input.oldString.trim()
+      : '';
+  if (refSource !== '' && BARE_LINE_REF_RE.test(refSource)) {
+    let line: number;
+    try {
+      line = parseLineRef(refSource);
+      validateLineRef(line, fileLines.length);
+    } catch (err) {
+      const message = err instanceof EditProtocolError ? err.message : String(err);
+      return { ok: false, message: `error: ${message}` };
+    }
+    const seen = input.store.head(input.path)?.seenLines ?? new Set<number>();
+    if (seen.size > 0 && !isAnchorSeen(seen, line)) {
+      return {
+        ok: false,
+        message: `error: anchor line ${line} was never shown to you for ${input.path}; read_file it again before anchoring an edit to that line`,
+      };
+    }
+    return { ok: true, oldString: fileLines[line - 1] ?? '' };
+  }
+  return { ok: true, oldString: body };
+}
+
+/** 模糊匹配的载荷行数上限 */
+const FUZZY_MAX_PATTERN_LINES = 200;
+/** 模糊匹配的候选窗口上限 */
+const FUZZY_MAX_WINDOWS = 4000;
+/** 单次模糊匹配的比较次数上限（防大文件全窗口扫描的二次方开销） */
+const FUZZY_MAX_COMPARISONS = 200_000;
+/** 参与相似度计算的单行字符上限 */
+const FUZZY_LINE_COMPARE_CHARS = 400;
+
+/** 阶梯层 → 策略标签（命中档位在结果话术中可见） */
+const STAGE_LABEL: Record<FuzzyStage, string> = {
+  default: 'fuzzy-0.95',
+  sequence: 'fuzzy-0.92',
+  fallback: 'fuzzy-0.8',
+  none: 'none',
+};
+
+/** 阈值阶梯模糊匹配结果 */
+export type FuzzyLadderOutcome =
+  | { kind: 'match'; matchedOld: string; matchedNew: string; strategy: string }
+  | { kind: 'ambiguous'; confidence: number; stage: FuzzyStage }
+  | { kind: 'none' };
+
+/** 相似度计算用行形态（去行尾 CR、去首尾空白并按字符上限截断） */
+function comparableLine(line: string): string {
+  const trimmed = line.replace(/\r$/, '').trim();
+  return trimmed.length > FUZZY_LINE_COMPARE_CHARS
+    ? trimmed.slice(0, FUZZY_LINE_COMPARE_CHARS)
+    : trimmed;
+}
+
+/**
+ * 精确与容差层全部落空后的阈值阶梯模糊匹配：
+ * 逐行相似度取均值作为窗口置信度，再按 0.95 / 0.92 / 0.8 三档与主导性判定命中；
+ * 多个近似窗口互不压倒时判为歧义，交由调用方提示补充上下文。
+ */
+export function resolveFuzzyLadderMatch(
+  fileText: string,
+  oldString: string,
+  newString: string,
+): FuzzyLadderOutcome {
+  const oldLines = oldString.replace(/\r\n/g, '\n').split('\n');
+  const fileLines = fileText.split('\n');
+  if (oldLines.length === 0 || oldLines.length > FUZZY_MAX_PATTERN_LINES) {
+    return { kind: 'none' };
+  }
+  const windows = fileLines.length - oldLines.length + 1;
+  if (
+    windows <= 0 ||
+    windows > FUZZY_MAX_WINDOWS ||
+    windows * oldLines.length > FUZZY_MAX_COMPARISONS
+  ) {
+    return { kind: 'none' };
+  }
+  const pattern = oldLines.map(comparableLine);
+  const candidates: FuzzyCandidate[] = [];
+  for (let start = 0; start < windows; start += 1) {
+    let sum = 0;
+    for (let offset = 0; offset < oldLines.length; offset += 1) {
+      sum += similarity(pattern[offset], comparableLine(fileLines[start + offset] ?? ''));
+    }
+    const confidence = sum / oldLines.length;
+    if (confidence >= FALLBACK_THRESHOLD) {
+      candidates.push({ index: start, confidence });
+    }
+  }
+  const selection = selectFuzzyCandidate(candidates);
+  if (selection.index === null) {
+    return { kind: 'none' };
+  }
+  // info 接受条件：主导命中（≥0.97 且与次优差距 ≥0.08），或唯一候选且达到 0.92 档
+  const strong =
+    selection.dominant ||
+    (candidates.length === 1 && selection.confidence >= SEQUENCE_FUZZY_THRESHOLD);
+  if (!strong) {
+    return { kind: 'ambiguous', confidence: selection.confidence, stage: selection.stage };
+  }
+  const fileHasCrlf = fileText.includes('\r\n');
+  const matchedOld = fileLines.slice(selection.index, selection.index + oldLines.length).join('\n');
+  const matchedNew = newString
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .join(fileHasCrlf ? '\r\n' : '\n');
+  return {
+    kind: 'match',
+    matchedOld,
+    matchedNew,
+    strategy: STAGE_LABEL[selection.stage],
+  };
+}

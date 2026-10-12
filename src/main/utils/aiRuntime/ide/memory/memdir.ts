@@ -9,6 +9,14 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { decodeTextBuffer } from '../../core/textEncoding';
+import {
+  normalizeTrustTier,
+  parseTrustTierFromFrontmatter,
+  parseVeracityFromFrontmatter,
+  veracityFromSource,
+  type TrustTier,
+  type Veracity,
+} from './memoryTrustCore';
 
 /** 会话记忆固定目录（相对工作区根） */
 export const MEMORY_DIR = '.yuna/memory';
@@ -29,6 +37,10 @@ export interface MemoryHeader {
   title: string | null;
   description: string | null;
   type: string | null;
+  /** 语义可信度（frontmatter 透传；缺省视为 unknown） */
+  veracity?: Veracity;
+  /** 来源可信度分层（frontmatter 透传；缺省视为 STATED） */
+  trustTier?: TrustTier;
 }
 
 /** 待写入的记忆条目（由抽取管线产出；category 为可选子目录） */
@@ -38,6 +50,10 @@ export interface MemoryNoteInput {
   type?: string;
   content: string;
   category?: string;
+  /** 写入来源（决定 trustTier；抽取管线缺省 extraction → DERIVED） */
+  source?: string;
+  /** 显式语义可信度（缺省按来源推导：抽取类为 inferred） */
+  veracity?: Veracity;
 }
 
 /** 解析 markdown frontmatter 简单键值（name/title/description/type） */
@@ -103,6 +119,9 @@ export async function scanMemoryTopicFiles(
         title: fm.name?.trim() || fm.title?.trim() || null,
         description: fm.description?.trim() || null,
         type: fm.type?.trim() || null,
+        // info 写入可信度分级随 frontmatter 出表，供召回侧降权
+        veracity: parseVeracityFromFrontmatter(fm.veracity),
+        trustTier: parseTrustTierFromFrontmatter(fm.trustTier),
       };
     }),
   );
@@ -165,18 +184,29 @@ export async function appendMemoryNotes(
     const filename = category
       ? `${category}/${slugify(note.title)}.md`
       : `${slugify(note.title)}.md`;
+    // info 写入可信度分级：来源推导 trustTier，抽取类默认 inferred（语义未经用户直述确认）
+    const source = note.source ?? 'extraction';
+    const trustTier = normalizeTrustTier(undefined, source);
+    const veracity = note.veracity ?? veracityFromSource(source);
     const frontmatter =
       `---\n` +
       `name: ${note.title.replace(/\r?\n/g, ' ').trim()}\n` +
       `description: ${note.description.replace(/\r?\n/g, ' ').trim()}\n` +
       (note.type ? `type: ${note.type.trim()}\n` : '') +
+      `veracity: ${veracity}\n` +
+      `trustTier: ${trustTier}\n` +
       `updated: ${new Date().toISOString()}\n` +
       `---\n\n`;
-    await fs.writeFile(
-      path.join(memoryDir, filename),
-      `${frontmatter}${note.content.trim()}\n`,
-      'utf-8',
-    );
+    // info 原子写入（临时文件 + rename）：写入中断不留半写主题文件
+    const targetPath = path.join(memoryDir, filename);
+    const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      await fs.writeFile(tmpPath, `${frontmatter}${note.content.trim()}\n`, 'utf-8');
+      await fs.rename(tmpPath, targetPath);
+    } catch (err) {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+      throw err;
+    }
     written.push(filename);
   }
   if (written.length > 0) {

@@ -1,5 +1,7 @@
 import { AiRuntimeError } from './types';
 import { aiLogger } from '../../logger';
+import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
+import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -40,7 +42,24 @@ function extractStatusCode(error: unknown): number | undefined {
   return undefined;
 }
 
+// info 提取可参与配额解析的响应体文本（body / responseBody / message）
+function extractErrorBodyText(error: unknown): string | undefined {
+  if (error instanceof Error) {
+    const record = error as unknown as Record<string, unknown>;
+    const body = record.body ?? record.responseBody ?? record.responseText;
+    if (typeof body === 'string' && body) return body;
+    return error.message;
+  }
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    const body = record.body ?? record.responseBody ?? record.responseText ?? record.message;
+    if (typeof body === 'string' && body) return body;
+  }
+  return typeof error === 'string' ? error : undefined;
+}
+
 // info 从 Error 对象中提取 Retry-After 头（ms）
+// info 来源优先级：结构化字段 → 响应头（retry-after-ms / Retry-After / x-ratelimit-reset*）→ 错误体配额文案
 function extractRetryAfterMs(error: unknown): number | undefined {
   const fields = extractHttpFields(error);
   // info B-P2-11: 毫秒字段直接透传（与 retry-enhanced 口径一致，无需二次换算）
@@ -53,7 +72,11 @@ function extractRetryAfterMs(error: unknown): number | undefined {
     const parsed = parseInt(retryAfter, 10);
     if (!isNaN(parsed)) return parsed * 1000;
   }
-  return undefined;
+  // info 响应头来源：五类头部取最大值（含时区无关的绝对重置戳换算）
+  const headerMs = getRetryAfterMsFromHeaders(getHeadersFromError(error));
+  if (headerMs !== undefined) return headerMs;
+  // info 错误体配额文案：reset after / Please retry in / retryDelay / 绝对重置戳等
+  return extractQuotaResetMs(extractErrorBodyText(error));
 }
 
 // info 纯分类（无副作用、不抛出）：错误 → 分类后的 AiRuntimeError

@@ -100,24 +100,52 @@ export function setTodosNormalized(key: string, items: TodoItem[]): void {
   }
 }
 
+/** todo 变更操作：replace 整表替换；append 追加合并（按 content 去重） */
+export type TodoOp =
+  | { kind: 'replace'; items: unknown }
+  | { kind: 'append'; items: unknown };
+
+/**
+ * op 级原子提交：载荷非法时整 op 回滚，不写入任何状态（避免半套状态落盘）
+ * @returns ok 是否提交成功；newTodos 提交后的列表（失败时为回滚后的原列表）；error 失败原因
+ */
+export function applyTodoOp(key: string, op: TodoOp): { ok: boolean; newTodos: TodoItem[]; error?: string } {
+  const current = todosByKey.get(key) ?? [];
+  if (!op || typeof op !== 'object') {
+    return { ok: false, newTodos: current, error: 'todo op 载荷非法：缺少 op 对象' };
+  }
+  if (op.kind !== 'replace' && op.kind !== 'append') {
+    return { ok: false, newTodos: current, error: 'todo op 载荷非法：未知 kind' };
+  }
+  if (!Array.isArray(op.items)) {
+    return { ok: false, newTodos: current, error: 'todo op 载荷非法：items 必须为数组' };
+  }
+  const next = op.kind === 'replace' ? normalizeTodoItems(op.items) : appendTodoItems(current, op.items);
+  setTodosNormalized(key, next);
+  return { ok: true, newTodos: next };
+}
+
 /**
  * 写入 todo 列表（空列表删除记录）
  * @returns 新旧列表（供工具结果反馈模型 diff）+ 被上限截断的项数（非 0 时结果需回告模型）
+ *          + op 失败原因（载荷非法整 op 回滚时设置，供上层注入隐藏提醒）
  */
 export function setTodos(
   key: string,
   raw: unknown,
-): { oldTodos: TodoItem[]; newTodos: TodoItem[]; truncated: number } {
+): { oldTodos: TodoItem[]; newTodos: TodoItem[]; truncated: number; error?: string } {
   const oldTodos = todosByKey.get(key) ?? [];
-  const newTodos = normalizeTodoItems(raw);
-  // info 有效项数与截断后存入数的差值 = 被静默丢弃的项数（回告模型防误判已全量登记）
-  const truncated = Math.max(0, Array.isArray(raw) ? raw.length - newTodos.length : 0);
-  if (newTodos.length === 0) {
-    todosByKey.delete(key);
-  } else {
-    todosByKey.set(key, newTodos);
-  }
-  return { oldTodos, newTodos, truncated };
+  // info 走 op 级原子提交：非法载荷整 op 回滚（不留半套状态）
+  const result = applyTodoOp(key, { kind: 'replace', items: raw });
+  // info 有效项数与截断后存入数的差值 = 被静默丢弃的项数（回告模型防误判已全量登记）；失败时不报截断
+  const truncated =
+    result.ok && Array.isArray(raw) ? Math.max(0, raw.length - result.newTodos.length) : 0;
+  return {
+    oldTodos,
+    newTodos: result.newTodos,
+    truncated,
+    ...(result.error ? { error: result.error } : {}),
+  };
 }
 
 /** 清空指定线程的 todo 列表 */
