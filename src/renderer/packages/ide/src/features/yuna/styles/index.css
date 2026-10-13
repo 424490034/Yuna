@@ -4834,20 +4834,41 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 /* 失败轮重试行：紧跟失败气泡下方，提供一键重试入口 */
 .ref-msg-failed-row {
   display: flex;
+  align-items: center;
+  gap: 8px;
   justify-content: flex-start;
   margin-top: 4px;
 }
 
+/* 失败轮结构化错误元信息：状态码 / 错误码，等宽小字提示 */
+.ref-msg-error-meta {
+  color: var(--void-fg-3, rgba(255, 255, 255, 0.55));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* 失败轮重试：图标按钮（文案走 title 提示，不占版面） */
 .ref-msg-retry-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: 1px solid var(--void-border-1, rgba(255, 255, 255, 0.14));
   background: transparent;
   color: var(--void-fg-1);
-  font-size: 12px;
-  line-height: 1;
-  padding: 4px 10px;
   border-radius: 6px;
   cursor: pointer;
+}
+
+/* 重试图标：随按钮 currentColor 着色，尺寸收敛到 14px */
+.ref-msg-retry-btn svg {
+  display: block;
+  width: 14px;
+  height: 14px;
 }
 
 .ref-msg-retry-btn:hover:not(:disabled) {

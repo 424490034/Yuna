@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmChangeRow, type ScmRowActions } from './ScmChangeRow';
 import { useI18n } from '../../i18n';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import { buildScmTree, sortScmPaths, type ScmPathSortKey, type ScmTreeNode } from '../../utils/scmResourceTree';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 

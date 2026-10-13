@@ -1,8 +1,8 @@
 /**
- * explorerTypes — 资源管理器树/菜单/动作共享类型（纯类型，无运行时依赖）。
+ * explorer/types — 资源管理器域共享类型（模型/视图/行为/菜单/动作桥共用，纯类型无运行时依赖）。
  */
 
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { YunaFolder } from '../utils/workspaceFolders';
 
 /** 树条目（fs:listDir 产出） */
 export type DirEntry = { name: string; isDirectory: boolean; rel: string };
@@ -19,6 +19,9 @@ export type ExplorerClipboardState = {
 	items: ExplorerClipboardItem[];
 	rootKey: string;
 } | null;
+
+/** 单行 git 状态色（由 label 映射类名） */
+export type GitPathStatusMap = Record<string, { xy: string; label: string }>;
 
 /** 右键菜单对应的主进程 / 应用层能力（主树与参考树动作集完全一致） */
 export type WorkspaceExplorerActions = {
@@ -56,18 +59,20 @@ export type WorkspaceExplorerActions = {
 	deletePermanentEntries: (rels: string[]) => Promise<boolean>;
 };
 
-/** inline 输入状态机（新建文件/新建文件夹/重命名共用同一输入行） */
+/** inline 输入状态机（新建文件/新建文件夹/重命名共用同一输入行；多根树携带目标根键） */
 export type ExplorerInlineEdit =
-	| { kind: 'new-file' | 'new-dir'; parentRel: string }
-	| { kind: 'rename'; rel: string; isDir: boolean; initial: string }
+	| { kind: 'new-file' | 'new-dir'; parentRel: string; rootKey: string }
+	| { kind: 'rename'; rel: string; isDir: boolean; initial: string; rootKey: string }
 	| null;
 
 /** 资源管理器树实例对外暴露的命令（标题栏按钮经 ref 调用） */
 export type WorkspaceExplorerHandle = {
-	/** 在树根目录打开新建条目 inline 输入（kind 决定文件/文件夹） */
+	/** 以当前选中项为基准打开新建条目 inline 输入（kind 决定文件/文件夹；无选中=首个根） */
 	beginCreate: (kind: 'file' | 'dir') => void;
 	/** 折叠全部已展开目录 */
 	collapseAll: () => void;
+	/** 手动刷新：重拉全部已加载目录（B10.2） */
+	refresh: () => void;
 };
 
 /** 侧栏搜索结果条目 */
@@ -75,6 +80,39 @@ export type ExplorerSearchResult = { rel: string; fileName: string; dir: string 
 
 /** Find in Folder 范围（rootKey 定位根，dirRel 为目录相对路径） */
 export type ExplorerFindScope = { rootKey: string; dirRel: string } | null;
+
+/** ExplorerTree 组件 props（多根单树：主工作区 + 参考项目作为相邻顶级节点，VS Code 排列） */
+export type ExplorerTreeProps = {
+	/** 渲染进程 shell API（缺省时树渲染空态，IDE 窗口初始化早期 yunaShell 未注入） */
+	shell: NonNullable<Window['yunaShell']> | undefined;
+	/** 根清单（多根：首个=主项目，其后为参考项目；exists=false 的根渲染灰态且不发起 fs 请求） */
+	roots: { rootKey: string; label: string; exists: boolean }[];
+	/** 兜底 git 状态映射（pathStatusByRoot 未覆盖该根时使用；单根树直接传当前根状态） */
+	pathStatus: GitPathStatusMap;
+	/** 按根的 git 状态映射（多根合并树用；缺省回退 pathStatus） */
+	pathStatusByRoot?: Record<string, GitPathStatusMap>;
+	/** 编辑器激活文件定位（VS Code reveal 语义；空串不定位） */
+	selectedRel: string;
+	/** 外部 fs 刷新 epoch（沿用旧 treeEpoch 传参位） */
+	fsEpoch: number;
+	/** 文件行打开回调（rootKey 由树透传：主根/参考根分别路由；opts.pinned=true 双击转正固定打开） */
+	onOpenFile: (rel: string, rootKey?: string, opts?: { pinned?: boolean }) => void;
+	/** 兜底动作集（actionsByRoot 未覆盖该根时使用；单根树直接传当前根动作集） */
+	explorerActions: WorkspaceExplorerActions | null;
+	/** 按根的动作集（多根合并树用：每根一组动作，缺省回退 explorerActions） */
+	actionsByRoot?: Record<string, WorkspaceExplorerActions | null>;
+	/** 参考项目根「移除参考项目」回调（提供时根行右键菜单出现该项） */
+	onRemoveRoot?: (rootKey: string) => unknown;
+	/** 共享剪贴板状态（多根互通；粘贴/剪切/复制仅同根启用） */
+	clipboard: ExplorerClipboardState;
+	setClipboard: (c: ExplorerClipboardState) => void;
+	/** 目录行「在文件夹中查找」回调（rootKey 由树透传） */
+	onFindInFolder: (dirRel: string, rootKey?: string) => void;
+	/** 参考树传，主树省略（剪贴板归属/reveal 根判定；多根树省略） */
+	rootKey?: string;
+	/** 失联降级：整树灰态不发起 fs 请求（单根旧形态；多根树用 roots[].exists 表达） */
+	folderMissing?: boolean;
+};
 
 /** 导出 folder 类型（树组件 props 用） */
 export type { YunaFolder };

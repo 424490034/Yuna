@@ -10,7 +10,7 @@ import {
 } from '../utils/workspaceFolders';
 import type { EditorInlineDiffState } from './useEditorTabs';
 import type { TFunction } from '../i18n';
-import type { ExplorerClipboardItem } from '../components/sidebar/explorerTypes';
+import type { ExplorerClipboardItem } from '../explorer/types';
 
 export type CreateExplorerMutationsParams = {
 	shell: NonNullable<Window['yunaShell']>;

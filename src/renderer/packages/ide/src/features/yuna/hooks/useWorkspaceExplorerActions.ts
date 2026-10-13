@@ -9,7 +9,7 @@ import { createExplorerMutations } from './useExplorerMutations';
 import type { TFunction } from '../i18n';
 import type { TurnTokenUsage } from '../types/ipcTypes';
 import type { ParsedPlan } from '../utils/planParser';
-import type { WorkspaceExplorerActions } from '../components/sidebar/explorerTypes';
+import type { WorkspaceExplorerActions } from '../explorer/types';
 import type { AgentConversationFileOpenOptions } from './useFileOperations';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
 
