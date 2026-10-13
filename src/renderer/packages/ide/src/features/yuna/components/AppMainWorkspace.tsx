@@ -254,7 +254,7 @@ import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
-import type { ExplorerClipboardState, ExplorerFindScope } from './sidebar/explorerTypes';
+import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -2108,11 +2108,6 @@ function AppMainWorkspaceInner() {
   // info 激活 tab 归属根键（主根/参考根）：驱动资源管理器 reveal 定位下发到对应树
   const editorSidebarSelectedRootKey =
     openTabs.find((tab) => tab.filePath.trim() === filePath.trim())?.rootKey ?? MAIN_ROOT_KEY;
-  /** 编辑器侧栏工作区标签 */
-  const editorSidebarWorkspaceLabel = workspace
-    ? workspaceBasename.toLocaleUpperCase()
-    : t('app.noWorkspace');
-
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
     () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
@@ -4500,8 +4495,8 @@ function AppMainWorkspaceInner() {
 
   /** 打开参考项目内文件（编辑器 tab 携带 rootKey；agent 布局下走侧栏预览主项目语义不适用，直接开 tab） */
   const onExplorerReferenceOpenFile = useCallback(
-    (rel: string, rootKey: string) => {
-      void openFileInTab(rel, undefined, undefined, { rootKey });
+    (rel: string, rootKey: string, opts?: { pinned?: boolean }) => {
+      void openFileInTab(rel, undefined, undefined, { rootKey, forcePinned: opts?.pinned === true });
     },
     [openFileInTab],
   );
@@ -7854,7 +7849,6 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarWorkspaceLabel,
       editorSidebarSelectedRel,
       editorSidebarSelectedRootKey,
       editorExplorerScrollRef,
@@ -7897,7 +7891,6 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarWorkspaceLabel,
       editorSidebarSelectedRel,
       editorSidebarSelectedRootKey,
       editorExplorerScrollRef,

@@ -17,6 +17,12 @@
 /** 扩展宿主 workbench 容器 id（extHostEntry 初始化容器参数与官方部件挂载点共用） */
 const EXT_WORKBENCH_CONTAINER_ID = 'yuna-ext-workbench';
 
+/** 停靠时写入 :root 的底部让位变量名（.ref-body 以 padding-bottom 预留状态栏高度，防面板底部被遮挡） */
+const STATUSBAR_INSET_BOTTOM_VAR = '--ref-statusbar-inset-bottom';
+
+/** 状态栏容器高度（官方部件 22px） */
+const STATUSBAR_HEIGHT_PX = 22;
+
 /**
  * 取（必要时创建）扩展宿主 workbench 容器。
  * 容器挂在 document.body（工作台级），创建后由样式表默认隐藏；
@@ -52,6 +58,8 @@ export function dockExtWorkbench(): boolean {
 		document.body.appendChild(container);
 	}
 	container.classList.add('is-docked');
+	// info 停靠即让位：面板底部预留状态栏高度（官方工作台同语义），避免左栏/编辑器底部条目被遮挡
+	document.documentElement.style.setProperty(STATUSBAR_INSET_BOTTOM_VAR, `${STATUSBAR_HEIGHT_PX}px`);
 	return true;
 }
 
@@ -62,4 +70,5 @@ export function undockExtWorkbench(): void {
 		return;
 	}
 	container.classList.remove('is-docked');
+	document.documentElement.style.removeProperty(STATUSBAR_INSET_BOTTOM_VAR);
 }

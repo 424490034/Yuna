@@ -39,7 +39,7 @@ import { extractLastTodosFromContent } from '../utils/agentChatSegments';
 import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTodoOverlay';
 import { clearPersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
 import { translateChatError, type TFunction } from '../i18n';
-import type { ChatMessage } from '../types/threadTypes';
+import type { ChatMessage, ChatMessageErrorInfo } from '../types/threadTypes';
 import {
 	normalizePlanDraftSubmission,
 	planDraftToParsedPlan,
@@ -1386,15 +1386,35 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					rt.setPlanQuestionRequestId(null);
 					rt.clearStreamingToolPreviewNow();
 					rt.resetLiveAgentBlocks();
-					const errorLine = rt.t('app.errorPrefix', {
-						message: translateChatError(payload.message, rt.t),
-					});
+					// info 失败轮错误消息：与主进程落库形态一致（友好文案 + 上游详情），
+					// info 标记 status=failed 以复用既有错误气泡与「重试本轮」入口，并保留结构化错误元信息
+					const errorMessage = translateChatError(payload.message, rt.t);
+					const errorDetail = payload.detail?.trim();
+					const errorContent = errorDetail ? `${errorMessage}\n\n${errorDetail}` : errorMessage;
+					const errorInfo: ChatMessageErrorInfo = {
+						...(payload.statusCode !== undefined ? { statusCode: payload.statusCode } : {}),
+						...(payload.errorCode ? { code: payload.errorCode } : {}),
+						...(payload.retryable !== undefined ? { retryable: payload.retryable } : {}),
+						...(errorDetail ? { detail: errorDetail } : {}),
+					};
 					rt.setMessages((messages) => {
 						const last = messages[messages.length - 1];
-						if (last?.role === 'assistant' && last.content === errorLine) {
+						if (
+							last?.role === 'assistant' &&
+							last.status === 'failed' &&
+							last.content === errorContent
+						) {
 							return messages;
 						}
-						return [...messages, { role: 'assistant', content: errorLine }];
+						return [
+							...messages,
+							{
+								role: 'assistant',
+								content: errorContent,
+								status: 'failed',
+								...(Object.keys(errorInfo).length > 0 ? { error: errorInfo } : {}),
+							},
+						];
 					});
 					// info 错误行已落位当前视图：同步绑定线程，避免报错后 messagesThreadId 仍为 null
 					// info 导致「加载消息 / Plan 对账」两个 effect 永久互相激活触发 Maximum update depth

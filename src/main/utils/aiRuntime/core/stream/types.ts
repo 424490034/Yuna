@@ -36,6 +36,8 @@ export type ChatChunk =
       retryable?: boolean;
       /** 服务器建议重试等待（ms） */
       retryAfterMs?: number;
+      /** 上游原始错误详情（透传到界面供用户展开，与日志同源） */
+      detail?: string;
     }
   | { type: 'compact'; status: 'start' | 'complete' | 'error'; summarizedMessageCount?: number; summaryPreview?: string; error?: string };
 

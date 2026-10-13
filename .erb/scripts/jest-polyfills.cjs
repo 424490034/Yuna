@@ -10,8 +10,25 @@ const { TransformStream, ReadableStream, WritableStream } = require('node:stream
 const { TextDecoder, TextEncoder } = require('node:util');
 const { setImmediate, clearImmediate } = require('node:timers');
 const v8 = require('node:v8');
+const { MessageChannel, MessagePort, MessageEvent } = require('node:worker_threads');
 
 /* 仅为未定义时设置，避免覆盖 jsdom 原生实现 */
+if (typeof globalThis.MessageChannel === 'undefined') {
+  // worker_threads 的 MessagePort 会持有事件循环（react-dom/server 模块初始化即建 channel），
+  // 不 unref 会让 jest worker 挂起直到强退；unref 后仅保留 API 兼容，不影响消息收发语义
+  class UnrefedMessageChannel extends MessageChannel {
+    constructor() {
+      super();
+      if (typeof this.port1.unref === 'function') {
+        this.port1.unref();
+        this.port2.unref();
+      }
+    }
+  }
+  globalThis.MessageChannel = UnrefedMessageChannel;
+  globalThis.MessagePort = MessagePort;
+  globalThis.MessageEvent = MessageEvent;
+}
 if (typeof globalThis.TransformStream === 'undefined') {
   globalThis.TransformStream = TransformStream;
 }

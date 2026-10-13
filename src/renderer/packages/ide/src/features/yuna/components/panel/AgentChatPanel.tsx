@@ -79,7 +79,7 @@ import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcType
 import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
-import { IconArrowDown, IconChevron, IconDoc } from '../common/icons';
+import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
@@ -1691,10 +1691,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 			const convoKey = conversationRenderKey;
 			const { isLast, agentOrPlanStreaming, liveThoughtMeta } = computeAssistantRuntime(i);
+			// info 末轮聚焦填充仅对未终结的轮次生效：失败/中止轮已结束，
+			// info 若继续填充会把气泡撑到视口底部，重试入口上方出现大片空白
 			const assistantTurnFocusFillPx =
 				m.role === 'assistant' &&
 				i === lastAssistantMessageIndex &&
-				i === displayMessages.length - 1
+				i === displayMessages.length - 1 &&
+				m.status !== 'failed' &&
+				m.status !== 'aborted'
 					? effectiveActiveTurnSpacerPx
 					: 0;
 
@@ -1853,13 +1857,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						{isFailedPartial && onRetryFailedAssistant ? (
 							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
 							<div className="ref-msg-failed-row">
+								{/* info 结构化错误元信息（实时失败轮由 error 事件携带；落库后详情已在正文，此处仅技术标识） */}
+								{m.error && (m.error.statusCode !== undefined || m.error.code) ? (
+									<span className="ref-msg-error-meta">
+										{[
+											m.error.statusCode !== undefined ? `HTTP ${m.error.statusCode}` : null,
+											m.error.code ?? null,
+										]
+											.filter(Boolean)
+											.join(' · ')}
+									</span>
+								) : null}
 								<button
 									type="button"
 									className="ref-msg-retry-btn"
+									title={t('app.msgRetryBtn')}
+									aria-label={t('app.msgRetryBtn')}
 									disabled={awaitingReply}
 									onClick={() => onRetryFailedAssistant(i)}
 								>
-									{t('app.msgRetryBtn')}
+									<IconRefresh />
 								</button>
 							</div>
 						) : null}

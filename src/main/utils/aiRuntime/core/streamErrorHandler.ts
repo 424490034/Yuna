@@ -222,6 +222,8 @@ export function describeStreamError(error: unknown): {
   code: string;
   retryable?: boolean;
   statusCode?: number;
+  /** 上游原始错误详情（供事件透传与界面展开，与日志同源） */
+  detail?: string;
 } {
   const classified = buildClassifiedError(error);
   return {
@@ -229,5 +231,6 @@ export function describeStreamError(error: unknown): {
     code: classified.code,
     retryable: classified.retryable,
     statusCode: classified.statusCode,
+    detail: classified.detail,
   };
 }

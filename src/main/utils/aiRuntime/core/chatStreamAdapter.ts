@@ -407,6 +407,8 @@ export async function* adaptChatStream(
         const statusCode = err instanceof AiRuntimeError ? err.statusCode : undefined;
         const retryable = err instanceof AiRuntimeError ? err.retryable : undefined;
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
+        // info 上游原始错误详情（与日志同源），供事件透传到界面展开
+        const detail = err instanceof AiRuntimeError ? err.detail : undefined;
         yield {
           type: 'error',
           message: msg,
@@ -414,6 +416,7 @@ export async function* adaptChatStream(
           statusCode,
           retryable,
           retryAfterMs,
+          detail,
         };
         return;
       }

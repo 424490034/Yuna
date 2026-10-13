@@ -2,7 +2,7 @@ import { memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmChangeRow, type ScmRowActions, type ScmRowSelection } from './ScmChangeRow';
 import { useI18n } from '../../i18n';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import type { ScmTreeNode } from '../../utils/scmResourceTree';
 
 /** SCM 分区类型（含新增的未跟踪分区） */

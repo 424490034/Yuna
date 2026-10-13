@@ -3,8 +3,8 @@ import { ScmChangeRow, type ScmRowActions, type ScmRowSelection } from './ScmCha
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeNodes, FALLBACK_XY, type ScmSection } from './ScmTreeNodes';
 import { useI18n } from '../../i18n';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
-import { buildScmTree, sortScmPaths, type ScmPathSortKey } from '../../utils/scmResourceTree';
+import type { GitPathStatusMap } from '../../explorer/types';
+import { buildScmTree, sortScmPaths, type ScmPathSortKey, type ScmTreeNode } from '../../utils/scmResourceTree';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 
 /** 分区类型（含未跟踪）由 ScmTreeNodes 定义，此处透传导出以兼容既有引用 */

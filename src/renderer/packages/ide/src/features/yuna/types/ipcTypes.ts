@@ -86,7 +86,20 @@ type ChatStreamPayloadCore =
 			awaitingAsyncWork?: boolean;
 			teamRoleScope?: TeamRoleScope;
 	  }
-	| { threadId: string; type: 'error'; message: string; teamRoleScope?: TeamRoleScope }
+	| {
+			threadId: string;
+			type: 'error';
+			message: string;
+			/** HTTP 状态码（如 429/401/503） */
+			statusCode?: number;
+			/** 错误码（如 AIRUNTIME_*） */
+			errorCode?: string;
+			/** 是否可重试 */
+			retryable?: boolean;
+			/** 上游原始错误详情（与日志同源，界面展开显示） */
+			detail?: string;
+			teamRoleScope?: TeamRoleScope;
+	  }
 	| {
 			threadId: string;
 			type: 'context_overflow_recovered';

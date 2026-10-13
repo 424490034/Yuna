@@ -85,6 +85,8 @@ export type EdgeChatSseEvent =
       retryable?: boolean;
       /** 服务器建议重试等待（ms） */
       retryAfterMs?: number;
+      /** 上游原始错误详情（透传到界面供用户展开，与日志同源） */
+      detail?: string;
     };
 
 // info Edge 元素语义属性

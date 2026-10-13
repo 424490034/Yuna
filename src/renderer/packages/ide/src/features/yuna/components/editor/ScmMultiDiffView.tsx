@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent as R
 import { useI18n } from '../../i18n';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { commitStatusBadgeClass } from '../sidebar/scmShared';
-import type { GitPathStatusMap } from '../sidebar/WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import { MultiDiffFileDiff } from './ScmMultiDiffFileDiff';
 
 type Shell = NonNullable<Window['yunaShell']>;

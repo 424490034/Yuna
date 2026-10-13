@@ -9,7 +9,7 @@ import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import type { ScmRowSelection } from './ScmChangeRow';
 import { useScmSelection } from '../../hooks/useScmSelection';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';

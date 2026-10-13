@@ -63,6 +63,19 @@ export type ChatCompactionMeta = {
 	anchoredTaskCallIds?: string[];
 };
 
+/** 失败轮结构化错误信息（与主进程日志同源）。
+ * info 实时失败轮由 error 事件携带；落库后详情已并入 content，界面以 content 为准。 */
+export type ChatMessageErrorInfo = {
+	/** HTTP 状态码（如 429/401/503） */
+	statusCode?: number;
+	/** 错误码（如 AIRUNTIME_*） */
+	code?: string;
+	/** 是否可重试 */
+	retryable?: boolean;
+	/** 上游原始错误详情 */
+	detail?: string;
+};
+
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
@@ -70,6 +83,8 @@ export type ChatMessage = {
 	id?: string;
 	/** 部分落盘轮的终态标记（failed=失败轮/aborted=用户中止轮）；正常完成轮无此字段 */
 	status?: 'failed' | 'aborted';
+	/** 失败轮结构化错误信息（实时事件携带；界面据此渲染状态码/可重试元信息） */
+	error?: ChatMessageErrorInfo;
 	/** Present on v2 user messages. When set, `parts` is the source of truth for
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];
