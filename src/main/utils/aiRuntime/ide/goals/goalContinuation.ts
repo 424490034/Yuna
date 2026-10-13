@@ -1,5 +1,5 @@
 /**
- * goalContinuation — 轮末自动续跑守卫链与调度（omp #scheduleGoalContinuation，PAR-52~54）
+ * goalContinuation — 轮末自动续跑守卫链与调度（IDE #scheduleGoalContinuation，PAR-52~54）
  * 守卫判定为纯函数（可测）；800ms 定时派发由 chatRpc 接线（本文件提供调度器工厂）
  */
 
@@ -9,16 +9,16 @@ import { GoalModeState } from './goalModeCore';
 export interface GoalContinuationContext {
   /** 线程当前 goal 模式态（undefined=未挂载） */
   state: GoalModeState | undefined;
-  /** 线程轮是否进行中（isRunning 等价 omp agent busy） */
+  /** 线程轮是否进行中（isRunning 等价 IDE agent busy） */
   isRunning: boolean;
-  /** 是否有 pending 用户输入（omp #pendingSubmittedInput 让位语义） */
+  /** 是否有 pending 用户输入（IDE #pendingSubmittedInput 让位语义） */
   hasPendingUserInput: boolean;
-  /** 续跑抑制标志（omp #goalSuppressNextContinuation） */
+  /** 续跑抑制标志（IDE #goalSuppressNextContinuation） */
   suppressNext: boolean;
 }
 
 /**
- * 守卫链判定（omp 守卫全序列等价）：
+ * 守卫链判定（IDE 守卫全序列等价）：
  * state 存在且 enabled 且 status==='active' 才续；busy/pending/suppress 任一命中即放弃
  * @param ctx 判定上下文
  */
@@ -62,7 +62,7 @@ export interface ContinuationScheduler {
 }
 
 /**
- * 构建续跑调度器（800ms 定时 + 派发前状态复核，omp 双重复核语义）
+ * 构建续跑调度器（800ms 定时 + 派发前状态复核，IDE 双重复核语义）
  * @param deps.evaluate 派发前复核（返回最新守卫判定）
  * @param deps.dispatch 派发回调
  * @param deps.setTimeoutImpl 定时注入（测试用即时/受控替身）
@@ -84,11 +84,11 @@ export function createContinuationScheduler(deps: {
   const delay = deps.delayMs ?? 800;
   return {
     schedule(threadId: string): void {
-      // info 重复请求先取消旧定时（omp #cancelGoalContinuation 同款）
+      // info 重复请求先取消旧定时（IDE #cancelGoalContinuation 同款）
       this.cancel(threadId);
       const timer = setTimer(() => {
         timers.delete(threadId);
-        // info 派发前状态复核（omp 定时器回调内二次守卫）
+        // info 派发前状态复核（IDE 定时器回调内二次守卫）
         if (!deps.evaluate(threadId)) {
           return;
         }

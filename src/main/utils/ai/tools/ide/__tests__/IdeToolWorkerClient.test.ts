@@ -1,8 +1,8 @@
-// info OmpWorkerClient 生命周期测试：spawn 参数/最小 env、握手排队、握手超时、崩溃收口与自愈、损坏帧
+// info IdeToolWorkerClient 生命周期测试：spawn 参数/最小 env、握手排队、握手超时、崩溃收口与自愈、损坏帧
 
-import { OmpWorkerClient } from '../OmpWorkerClient';
-import { OMP_WORKER_ENV_KEYS, type OmpSpawnImpl, type OmpWorkerClientOptions } from '../clientTypes';
-import { createMockOmpWorker, type MockOmpWorker } from './helpers/mockOmpWorker';
+import { IdeToolWorkerClient } from '../IdeToolWorkerClient';
+import { IDE_TOOL_WORKER_ENV_KEYS, type IdeToolSpawnImpl, type IdeToolWorkerClientOptions } from '../clientTypes';
+import { createMockOmpWorker, type MockOmpWorker } from './helpers/mockIdeToolWorker';
 
 /** 轮询等待条件成立（jest 真实定时器） */
 async function waitFor(check: () => boolean, timeoutMs = 500): Promise<void> {
@@ -14,7 +14,7 @@ async function waitFor(check: () => boolean, timeoutMs = 500): Promise<void> {
 }
 
 /** 发起握手：等 spawn/监听器就绪后再发 ready 帧（规避 mock 时序竞态） */
-async function handshake(worker: MockOmpWorker, client: OmpWorkerClient): Promise<void> {
+async function handshake(worker: MockOmpWorker, client: IdeToolWorkerClient): Promise<void> {
   const pending = client.ensureReady();
   await new Promise((resolve) => setTimeout(resolve, 0));
   worker.emitReady();
@@ -24,10 +24,10 @@ async function handshake(worker: MockOmpWorker, client: OmpWorkerClient): Promis
 /** 构造注入 mock spawn 的客户端（可覆盖选项与 spawn 记录器） */
 function makeClient(
   worker: MockOmpWorker,
-  overrides: Partial<OmpWorkerClientOptions> = {},
-  onSpawn?: OmpSpawnImpl,
-): OmpWorkerClient {
-  return new OmpWorkerClient({
+  overrides: Partial<IdeToolWorkerClientOptions> = {},
+  onSpawn?: IdeToolSpawnImpl,
+): IdeToolWorkerClient {
+  return new IdeToolWorkerClient({
     bunResolver: async () => 'mock-bun.exe',
     workerEntry: 'mock-worker.js',
     spawnImpl: onSpawn ?? (() => worker.child),
@@ -35,7 +35,7 @@ function makeClient(
   });
 }
 
-describe('OmpWorkerClient 生命周期', () => {
+describe('IdeToolWorkerClient 生命周期', () => {
   it('spawn 使用捆绑 bun + worker 入口 + 最小 env', async () => {
     const { worker } = createMockOmpWorker();
     let capturedArgs: string[] = [];
@@ -50,7 +50,7 @@ describe('OmpWorkerClient 生命周期', () => {
     expect(capturedEnv).toBeDefined();
     // info env 键必须全部落在白名单内且含 PATH（防宿主污染变量进入子进程）
     expect(
-      Object.keys(capturedEnv ?? {}).every((key) => (OMP_WORKER_ENV_KEYS as readonly string[]).includes(key)),
+      Object.keys(capturedEnv ?? {}).every((key) => (IDE_TOOL_WORKER_ENV_KEYS as readonly string[]).includes(key)),
     ).toBe(true);
     expect(capturedEnv?.PATH).toBeDefined();
   });

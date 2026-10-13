@@ -24,7 +24,7 @@ export function catalogToolDesc(key: string, fallback: string): string {
 /**
  * 目录覆盖取值（仅当存在用户覆盖时返回覆盖文本，否则 null；boot 安全，异常回退 null）。
  * 与 catalogToolDesc 的差异：不回退内置默认文本，保留调用方自身的动态值
- * （如 omp 工具经 describe 按模型分档产出的描述），仅让用户显式覆盖优先生效。
+ * （如 IDE 工具经 describe 按模型分档产出的描述），仅让用户显式覆盖优先生效。
  */
 export function catalogPromptOverride(key: string): string | null {
   try {

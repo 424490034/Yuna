@@ -627,7 +627,7 @@ function toolMsg(
   };
 }
 
-/** applySupersededReadPruning：superseded read 工具结果裁剪（与 omp supersede 语义一致） */
+/** applySupersededReadPruning：superseded read 工具结果裁剪（与 IDE supersede 语义一致） */
 describe('chatContextCore applySupersededReadPruning', () => {
   it('用例1：同路径多读，除最新外旧结果替换为占位，最新读保留', () => {
     const history = [
@@ -720,7 +720,7 @@ describe('chatContextCore applySupersededReadPruning', () => {
     expect(applySupersededReadPruning(failOld)).toBe(failOld);
   });
 
-  it('用例8：omp read 工具（path 参数）同样生效，反斜杠路径归一化归组', () => {
+  it('用例8：IDE read 工具（path 参数）同样生效，反斜杠路径归一化归组', () => {
     const history = [
       toolMsg('read', { path: 'src\\a.ts' }, 'a'.repeat(500)),
       toolMsg('read', { path: 'src/a.ts' }, 'b'.repeat(500), true, 'c2'),
@@ -811,7 +811,7 @@ describe('chatContextCore 压缩集成 superseded read', () => {
   });
 });
 
-/** estimateHistoryTokensAnchored：usage 锚定历史估算（omp「usage 锚 + 尾部计数」同构） */
+/** estimateHistoryTokensAnchored：usage 锚定历史估算（IDE「usage 锚 + 尾部计数」同构） */
 describe('chatContextCore estimateHistoryTokensAnchored', () => {
   it('无锚消息回退纯本地估算', () => {
     const history: CompactHistoryItem[] = [
@@ -873,7 +873,7 @@ describe('chatContextCore estimateHistoryTokensAnchored', () => {
   });
 });
 
-/** expandRuleImports：规则文件 @import 递归展开（omp at-imports 同语义） */
+/** expandRuleImports：规则文件 @import 递归展开（IDE at-imports 同语义） */
 describe('chatContextCore expandRuleImports', () => {
   /** 构造内存 loader（absPath → 内容；未命中 null） */
   const mkLoader =

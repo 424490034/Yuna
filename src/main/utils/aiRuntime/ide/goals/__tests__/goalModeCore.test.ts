@@ -10,7 +10,7 @@ import {
 } from '../goalModeCore';
 import { GoalModeRuntime } from '../goalModeRuntime';
 
-/** omp GoalRuntimeHost 同构宿主接口（测试用最小 mock 面） */
+/** IDE GoalRuntimeHost 同构宿主接口（测试用最小 mock 面） */
 interface HostMock {
   host: import('../goalModeCore').GoalModeHost;
   persisted: Array<{ mode: string; state?: GoalModeState }>;
@@ -69,7 +69,7 @@ function makeHost(opts?: { usage?: GoalTokenUsage }): HostMock {
 
 const ZERO: GoalTokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-describe('goalTokenDelta（omp 口径）', () => {
+describe('goalTokenDelta（IDE 口径）', () => {
   it('正增量三项求和（input+cacheWrite+output）', () => {
     const cur = { input: 40, output: 20, cacheRead: 500, cacheWrite: 30 };
     expect(goalTokenDelta(cur, ZERO)).toBe(90);

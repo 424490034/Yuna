@@ -86,4 +86,21 @@ describe('IdeToolCallLoopGuard', () => {
     expect(message).toContain('grep');
     expect(message).toContain('3');
   });
+
+  it('近重复（同工具、参数高度相似）累计达阈值触发软纠正', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 3 });
+    // info 10 个字段每次仅 1 个不同 → Jaccard = 9/11 ≈ 0.818 ≥ 0.8 命中近重复
+    const base = { path: 'a.ts', a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
+    guard.record('edit', { ...base, i: 9 });
+    guard.record('edit', { ...base, i: 10 });
+    const third = guard.record('edit', { ...base, i: 11 });
+    expect(third.kind).toBe('redirect');
+  });
+
+  it('参数差异过大不构成近重复（不同路径不误判）', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 3 });
+    guard.record('read', { path: 'a.ts' });
+    guard.record('read', { path: 'b.ts' });
+    expect(guard.record('read', { path: 'c.ts' }).kind).toBe('allow');
+  });
 });

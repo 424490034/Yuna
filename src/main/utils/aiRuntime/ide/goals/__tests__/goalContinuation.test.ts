@@ -1,5 +1,5 @@
 /**
- * goalContinuation 守卫链测试（omp #scheduleGoalContinuation PAR-52~54）
+ * goalContinuation 守卫链测试（IDE #scheduleGoalContinuation PAR-52~54）
  */
 
 import {
@@ -59,7 +59,7 @@ describe('shouldScheduleContinuation 守卫链', () => {
     expect(shouldScheduleContinuation({ ...baseCtx(), isRunning: true })).toBe(false);
   });
 
-  it('有 pending 用户输入 → false（omp #pendingSubmittedInput 让位）', () => {
+  it('有 pending 用户输入 → false（IDE #pendingSubmittedInput 让位）', () => {
     expect(shouldScheduleContinuation({ ...baseCtx(), hasPendingUserInput: true })).toBe(false);
   });
 

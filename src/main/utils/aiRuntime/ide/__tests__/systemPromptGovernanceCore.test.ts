@@ -10,6 +10,7 @@ import {
   splitComparablePromptBlocks,
   promptBlocksContain,
   dedupeAlwaysApplyRulesWithSources,
+  dedupeAppendedBlocksAgainstBase,
   estimateSystemTokens,
   classifySystemBudget,
   buildContextBudgetNotice,
@@ -150,5 +151,21 @@ describe('usage 背书溢出检测', () => {
     expect(isUsageBackedOverflow({ input: 99999 }, null)).toBe(false);
     expect(isUsageBackedOverflow({ input: 99999 }, 0)).toBe(false);
     expect(isUsageBackedOverflow({ input: 0, cacheRead: 40000, cacheWrite: 0 }, 32000)).toBe(true);
+  });
+});
+
+describe('dedupeAppendedBlocksAgainstBase 追加块相对基准去重', () => {
+  it('剔除与基准重复的段落，保留追加块独有段', () => {
+    const result = dedupeAppendedBlocksAgainstBase('block A\n\nblock B', 'block B\n\nblock C');
+    expect(result).toContain('block C');
+    expect(result).not.toContain('block B');
+  });
+
+  it('追加块全部被基准包含时返回空串', () => {
+    expect(dedupeAppendedBlocksAgainstBase('block A\n\nblock B', 'block A\n\nblock B')).toBe('');
+  });
+
+  it('空白折叠后视为相同段落', () => {
+    expect(dedupeAppendedBlocksAgainstBase('alpha   beta', 'alpha beta')).toBe('');
   });
 });

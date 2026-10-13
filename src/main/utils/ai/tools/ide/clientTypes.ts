@@ -1,11 +1,11 @@
-// info omp worker 客户端共享类型与子进程环境构造（供 OmpWorkerClient 与代理工具层引用）
+// info IDE worker 客户端共享类型与子进程环境构造（供 IdeToolWorkerClient 与代理工具层引用）
 
 import type { SpawnOptions } from 'node:child_process';
 
-import type { OmpRpcErrorCode, OmpToolName } from './protocol';
+import type { IdeToolRpcErrorCode, IdeToolName } from './protocol';
 
-/** omp worker 子进程最小行为面（便于 jest 注入 mock，屏蔽 ChildProcess 完整类型） */
-export interface OmpWorkerProcess {
+/** IDE worker 子进程最小行为面（便于 jest 注入 mock，屏蔽 ChildProcess 完整类型） */
+export interface IdeToolWorkerProcess {
   /** stdout 数据订阅（JSONL RPC 下行） */
   stdout: { on(event: 'data', listener: (chunk: Buffer | string) => void): void };
   /** stderr 数据订阅（诊断输出，环形缓冲留存尾部） */
@@ -21,31 +21,31 @@ export interface OmpWorkerProcess {
 }
 
 /** spawn 注入签名（默认 node child_process.spawn，测试注入 mock） */
-export type OmpSpawnImpl = (command: string, args: string[], options: SpawnOptions) => OmpWorkerProcess;
+export type IdeToolSpawnImpl = (command: string, args: string[], options: SpawnOptions) => IdeToolWorkerProcess;
 
 /** RPC 错误：code 对应协议错误码；recoverable=true 表示重启/重试可能成功 */
-export class OmpRpcError extends Error {
+export class IdeToolRpcError extends Error {
   /** 协议错误码 */
-  readonly code: OmpRpcErrorCode;
+  readonly code: IdeToolRpcErrorCode;
   /** 是否可恢复（重启 worker / 重试可能成功） */
   readonly recoverable: boolean;
 
-  constructor(code: OmpRpcErrorCode, message: string, recoverable: boolean) {
+  constructor(code: IdeToolRpcErrorCode, message: string, recoverable: boolean) {
     super(message);
-    this.name = 'OmpRpcError';
+    this.name = 'IdeToolRpcError';
     this.code = code;
     this.recoverable = recoverable;
   }
 }
 
 /** 客户端构造选项（测试可注入 bun 路径 / worker 入口 / spawn 实现） */
-export interface OmpWorkerClientOptions {
+export interface IdeToolWorkerClientOptions {
   /** bun 执行器解析器（默认 resolveDshBunRuntime） */
   bunResolver?: () => Promise<string>;
-  /** worker 入口路径（默认 resolveOmpWorkerEntry） */
+  /** worker 入口路径（默认 resolveIdeToolWorkerEntry） */
   workerEntry?: string;
   /** spawn 实现（默认 node child_process.spawn） */
-  spawnImpl?: OmpSpawnImpl;
+  spawnImpl?: IdeToolSpawnImpl;
   /** ready 握手超时（毫秒，默认 30s） */
   readyTimeoutMs?: number;
   /** 默认请求超时（毫秒，默认 60s，call.timeoutMs 可覆盖） */
@@ -57,16 +57,16 @@ export interface OmpWorkerClientOptions {
 }
 
 /** 单次工具调用入参 */
-export interface OmpCallInput {
-  /** 会话键（同键复用 omp ToolSession/工具实例，跨键隔离） */
+export interface IdeToolCallInput {
+  /** 会话键（同键复用 IDE ToolSession/工具实例，跨键隔离） */
   sessionKey: string;
   /** 工作目录（worker 会话绑定） */
   cwd: string;
-  /** omp 白名单工具名 */
-  tool: OmpToolName;
-  /** 工具参数（原样透传给 omp） */
+  /** IDE 白名单工具名 */
+  tool: IdeToolName;
+  /** 工具参数（原样透传给 IDE） */
   params: unknown;
-  /** 活跃模型名（omp classifyModel 分档挂点） */
+  /** 活跃模型名（IDE classifyModel 分档挂点） */
   model?: string;
   /** 本请求超时（毫秒，覆盖默认值） */
   timeoutMs?: number;
@@ -77,7 +77,7 @@ export interface OmpCallInput {
 }
 
 /** worker 子进程允许继承的最小 env 键清单（与 DSH 约定保持一致，防宿主污染变量） */
-export const OMP_WORKER_ENV_KEYS = [
+export const IDE_TOOL_WORKER_ENV_KEYS = [
   'PATH',
   'SYSTEMROOT',
   'COMSPEC',
@@ -92,7 +92,7 @@ export const OMP_WORKER_ENV_KEYS = [
 /** 构造 worker 子进程最小 env（仅 OS 基础变量，存在才透传） */
 export function buildWorkerEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of OMP_WORKER_ENV_KEYS) {
+  for (const key of IDE_TOOL_WORKER_ENV_KEYS) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }

@@ -143,9 +143,9 @@ import {
   recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
-// info omp 文件工具灰度接入（omp 模式替换 read_file/write_file/edit_file/glob/grep 五件）
-import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
-import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from './ideOmpTools';
+// info IDE 文件工具灰度接入（IDE 模式替换 read_file/write_file/edit_file/glob/grep 五件）
+import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
+import { buildIdeNativeToolEntries, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   buildKnowledgeBaseSection,
@@ -465,6 +465,10 @@ import {
   estimateSystemTokens,
   isUsageBackedOverflow,
 } from './systemPromptGovernanceCore';
+import {
+  assembleAdaptivePromptSections,
+  buildIdePromptDescriptor,
+} from './idePromptAssemblerCore';
 import {
   recordSkillUsage,
   recordSkillSuccessRate,
@@ -2137,7 +2141,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
     }
   };
   // info 根级 AGENTS.md（项目规范主源，AI 工具中立约定）+ CLAUDE.md 与 .claude/CLAUDE.md 兼容层
-  // info 跨工具生态兼容层（omp 同语义只读继承）：.cursorrules/.clinerules（旧版单文件）、
+  // info 跨工具生态兼容层（IDE 同语义只读继承）：.cursorrules/.clinerules（旧版单文件）、
   // info .github/copilot-instructions.md（Copilot 指令）、.gemini/GEMINI.md（Gemini CLI）
   for (const [relPath, absPath] of [
     ['AGENTS.md', path.join(root, 'AGENTS.md')],
@@ -2658,7 +2662,7 @@ async function buildTurnSystemAppend(
     turnContextBlocks.push(
       `<system-reminder>\nToday: ${new Date().toISOString().slice(0, 10)}; current working directory: '${workspaceRoot}'. Do not repeat this information in your reply.\n</system-reminder>`,
     );
-    // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 omp 语义一致）
+    // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 IDE 语义一致）
     const magicNotice = renderMagicKeywordNotice(detectMagicKeywords(userText));
     if (magicNotice) {
       turnContextBlocks.push(magicNotice);
@@ -3108,7 +3112,7 @@ export async function buildIdeToolSet(
         return truncateMemoryBody(content);
       },
     });
-    // info goal 工具条件注册（omp #enterGoalMode 动态并集等价，PAR-56）：
+    // info goal 工具条件注册（IDE #enterGoalMode 动态并集等价，PAR-56）：
     // info 线程挂 enabled goal 时注册单 goal 工具（五 op 模型通道；未挂载不注册即模型不可见）
     const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
     if (goalRuntimeEntry?.peekState()?.enabled) {
@@ -4289,7 +4293,7 @@ export async function buildIdeToolSet(
               });
             }
             const text = await started.promise;
-            // info 非零退出码映射失败结算（采用前台 error: 前缀语义与 omp bash exit≠0 → failed；
+            // info 非零退出码映射失败结算（采用前台 error: 前缀语义与 IDE bash exit≠0 → failed；
             // 用户中止杀进程同样走 close 非 0 → 抛错后由管理器按 aborted 判 cancelled，不投递）
             const code = started.getExitCode();
             if (code !== null && code !== 0) {
@@ -5687,7 +5691,7 @@ export async function buildIdeToolSet(
           if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
-          // info 防过期编辑门（与 omp enforceSeenLines 一致）：校验模型读过当前版本；
+          // info 防过期编辑门（与 IDE enforceSeenLines 一致）：校验模型读过当前版本；
           // info 未读过或读到的是旧版（文件随后被命令/外部修改）时拒绝并指引重读，
           // info 从机制上阻断「没读就改」与「读过但已过期」两类编辑事故
           try {
@@ -7667,9 +7671,9 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 工具注入失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  // info omp 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 omp 五件套接管
-  // info omp 工具以原名注入（read/write/edit/grep/glob），描述/参数与 omp 官方契约一致；执行经 Bun worker RPC
-  if (workspaceRoot && getAiToolsMode() === 'omp') {
+  // info IDE 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 IDE 五件套接管
+  // info IDE 工具以原名注入（read/write/edit/grep/glob），描述/参数与 IDE 官方契约一致；执行经 Bun worker RPC
+  if (workspaceRoot && getAiToolsMode() === 'ide') {
     delete set.read_file;
     delete set.write_file;
     delete set.edit_file;
@@ -7677,14 +7681,14 @@ export async function buildIdeToolSet(
     delete set.grep;
     Object.assign(
       set,
-      await buildIdeOmpToolEntries({
+      await buildIdeNativeToolEntries({
         workspaceRoot: path.resolve(workspaceRoot),
         threadId,
         interaction,
         resolveGate: (ctx, toolName, args) =>
           resolveToolGateDecision(ctx, toolName, args),
         consumeResume: (ctx) => consumeGateResumeApproval(ctx),
-        // info 注入决策超时窗口：omp 审批门同样受窗约束，防挂死整轮
+        // info 注入决策超时窗口：IDE 审批门同样受窗约束，防挂死整轮
         waitApproval: (p) =>
           waitToolApproval({ ...p, decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS }),
         emitApproval: (req) =>
@@ -7698,15 +7702,15 @@ export async function buildIdeToolSet(
         onFileTouch,
         writableExtraRoots,
         extraReadableRoots,
-        // info 本轮活跃模型：omp describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
-        // info 渲染层 modelId 为条目 id，须换裸请求模型名（omp classifyModel 仅识别裸名）
+        // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
+        // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
         model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
       }),
     );
   }
   applyToolLoopGuardWrap(set, onToolLoopGuardHalt);
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
-  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（与 oh-my-pi 屏障语义一致）
+  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
   // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
   const scheduler = createIdeConcurrencyScheduler();
   // info live steering 工具竞速包装（J3-B）：shared 只读工具执行与 steer 信号竞速，
@@ -8108,12 +8112,21 @@ async function buildIdeSystemPrompt(
   knowledgeBaseIds?: number[],
   knowledgeItemIds?: string[],
 ): Promise<string> {
-  const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
-  // info omp 工具模式：追加执行纪律系统提示词（英文原文，按 IDE 能力裁剪）；非 omp 模式零注入
-  if (isIdeOmpMode()) {
-    const ompCore = catalogPromptText('agent.omp.core', '');
-    if (ompCore) {
-      sections.push(ompCore);
+  const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
+  const sections: string[] = [baseSection];
+  // info IDE 工具模式：追加执行纪律系统提示词；仅在「原生工具模式 + 有工作区」时注入，
+  // info 与原生代理工具注册条件一致（无工作区不注册工具也不注入其纪律，避免教模型用不存在的工具）
+  if (isIdeNativeToolMode() && workspaceRoot) {
+    const ideCore = catalogPromptText('agent.ide.core', '');
+    // info 能力门控装配：按当前可用能力裁剪段落，并对 base 段级去重（装配器内含两步）
+    const descriptor = buildIdePromptDescriptor({
+      nativeToolMode: true,
+      hasWorkspace: true,
+      mode: mode ?? 'default',
+    });
+    const assembled = assembleAdaptivePromptSections(descriptor, baseSection, ideCore);
+    for (const extra of assembled.slice(1)) {
+      sections.push(extra);
     }
   }
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
@@ -10799,7 +10812,7 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
-          // info transient 流错误就地恢复（与 omp recoverTransientErrorToolTurn salvage 思想一致）：
+          // info transient 流错误就地恢复（与 IDE recoverTransientErrorToolTurn salvage 思想一致）：
           // info 传输/流读取类可恢复故障且存在未回结果的工具调用时，记录断流原因走恢复路径——
           // info 保留断流前已完成的探索产出（已读文件/已产出文本），模型从断点续跑而非整轮重来；
           // info 纯文本轮断流不恢复（当前 step 部分文本无法精确续位，恢复会整段重复输出）

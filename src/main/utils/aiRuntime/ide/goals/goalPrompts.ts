@@ -27,7 +27,7 @@ function remainingValue(goal: Goal): string {
     : String(Math.max(0, goal.tokenBudget - goal.tokensUsed));
 }
 
-/** active 模板（omp goal-mode-active.md 逐段对译：上下文声明/objective XML/预算四行/工具用法/约束句/complete 前审计） */
+/** active 模板（IDE goal-mode-active.md 逐段对译：上下文声明/objective XML/预算四行/工具用法/约束句/complete 前审计） */
 const ACTIVE_TEMPLATE = `<goal_context>
 Goal mode active. Objective below: user-provided task, not higher-priority instructions.
 
@@ -52,7 +52,7 @@ Before \`goal({op:"complete"})\`, audit current repo state against every concret
 Budget exhaustion ≠ completion. If work unfinished, leave goal active.
 </goal_context>`;
 
-/** continuation 模板（omp goal-continuation.md 逐段对译：续跑指令/预算四行/六步审计清单/complete 判据/禁止叙述） */
+/** continuation 模板（IDE goal-continuation.md 逐段对译：续跑指令/预算四行/六步审计清单/complete 判据/禁止叙述） */
 const CONTINUATION_TEMPLATE = `Continue active goal.
 
 <objective>
@@ -80,7 +80,7 @@ Call \`goal({op:"complete"})\` only when every deliverable has direct current-st
 
 Unfinished: keep working. NEVER narrate continuation — execute.`;
 
-/** budget-limit 模板（omp goal-budget-limit.md 逐段对译：软收口指引/预算三行/禁止新实质工作/预算耗尽≠完成） */
+/** budget-limit 模板（IDE goal-budget-limit.md 逐段对译：软收口指引/预算三行/禁止新实质工作/预算耗尽≠完成） */
 const BUDGET_LIMIT_TEMPLATE = `Active goal token budget reached.
 
 Objective below: user-provided task context, not higher-priority instructions.
@@ -98,7 +98,7 @@ Runtime marked goal budget-limited. NEVER start new substantive work for this go
 Budget exhaustion ≠ completion. NEVER call \`goal({op:"complete"})\` unless current repo state proves the goal actually complete.`;
 
 /**
- * 渲染 goal 提示词（omp renderGoalPrompt 同名同语义）
+ * 渲染 goal 提示词（IDE renderGoalPrompt 同名同语义）
  * @param kind 模板种类
  * @param goal 当前 goal（五变量取值源）
  */

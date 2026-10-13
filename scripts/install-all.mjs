@@ -12,7 +12,7 @@
  *   7. pnpm run install:exe（Windows: ffmpeg/ffprobe/ncmdump-go → assets/，产物齐全时跳过）
  *   8. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
  *   9. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
- *   10. node scripts/bundle-omp.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
+ *   10. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
@@ -272,7 +272,7 @@ if (!run('pnpm', ['run', 'skills:update'])) {
 }
 
 /* OMP Worker staging 依赖（捆绑 Bun 安装，natives 缺失自动修复并完成产物握手自检） */
-if (!run('node', ['scripts/bundle-omp.mjs'])) {
+if (!run('node', ['scripts/bundle-ide-tool.mjs'])) {
   console.error('\x1b[31m❌ OMP Worker 依赖安装/自检失败\x1b[0m');
   process.exit(1);
 }

@@ -1,28 +1,28 @@
-// info ideOmpTools 单测：omp 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
-// info OmpWorkerClient 经 options.client 注入 mock，不拉起真实进程
+// info ideNativeTools 单测：IDE 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
+// info IdeToolWorkerClient 经 options.client 注入 mock，不拉起真实进程
 
 import path from 'node:path';
 import os from 'node:os';
 
-import type { OmpCallInput } from '../../../../ai/tools/omp/clientTypes';
-import type { OmpWorkerClient } from '../../../../ai/tools/omp/OmpWorkerClient';
+import type { IdeToolCallInput } from '../../../../ai/tools/ide/clientTypes';
+import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
 import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
-import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from '../ideOmpTools';
+import { buildIdeNativeToolEntries, isIdeNativeToolMode, resolveOmpTierModelName } from '../ideNativeTools';
 
-// info 全量并发跑时 omp 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
+// info 全量并发跑时 IDE 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
 jest.setTimeout(30000);
 
-/** 构造 mock omp worker 客户端（记录调用并返回预设结果） */
-function createMockClient(result: unknown): OmpWorkerClient & { calls: OmpCallInput[] } {
-  const calls: OmpCallInput[] = [];
+/** 构造 mock IDE worker 客户端（记录调用并返回预设结果） */
+function createMockClient(result: unknown): IdeToolWorkerClient & { calls: IdeToolCallInput[] } {
+  const calls: IdeToolCallInput[] = [];
   return {
     calls,
-    call: jest.fn(async (input: OmpCallInput) => {
+    call: jest.fn(async (input: IdeToolCallInput) => {
       calls.push(input);
       return result;
     }),
-  } as unknown as OmpWorkerClient & { calls: OmpCallInput[] };
+  } as unknown as IdeToolWorkerClient & { calls: IdeToolCallInput[] };
 }
 
 /** 基础构建选项（注入 mock client 与采集器） */
@@ -40,22 +40,22 @@ function buildOptions(overrides?: Record<string, unknown>) {
   return { options, touches };
 }
 
-describe('ideOmpTools', () => {
-  it('构建五件套工具（omp 原名）且描述含工作区提示', async () => {
+describe('ideNativeTools', () => {
+  it('构建五件套工具（IDE 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
-  it('isIdeOmpMode 依据模式开关返回布尔值', () => {
-    expect(typeof isIdeOmpMode()).toBe('boolean');
+  it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {
+    expect(typeof isIdeNativeToolMode()).toBe('boolean');
   });
 
   it('read 执行：透传参数并携带 cwd/sessionKey，结果转文本', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: '文件内容行' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.read.execute({ path: 'src/index.ts:1-10' });
     expect(output).toBe('文件内容行');
     expect(mock.calls).toHaveLength(1);
@@ -68,7 +68,7 @@ describe('ideOmpTools', () => {
   it('read 白名单：工作区外绝对路径被拒绝且不进入 worker', async () => {
     const mock = createMockClient({ content: [] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.read.execute({ path: 'D:/elsewhere/secret.txt' });
     expect(String(output)).toContain('error: path is outside the workspace');
     expect(mock.calls).toHaveLength(0);
@@ -82,7 +82,7 @@ describe('ideOmpTools', () => {
       resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '用户未批准' })),
       waitApproval: jest.fn(async () => false),
     });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.write.execute({ path: 'a.txt', content: 'hi' });
     expect(String(output)).toContain('error: 用户未批准');
     expect(mock.calls).toHaveLength(0);
@@ -95,7 +95,7 @@ describe('ideOmpTools', () => {
       client: mock,
       interaction: { threadId: 'thread-1' },
     });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.write.execute({ path: path.join(os.tmpdir(), 'a.txt'), content: 'hi' });
     expect(output).toBe('ok: created a.txt');
     expect(mock.calls).toHaveLength(1);
@@ -106,14 +106,14 @@ describe('ideOmpTools', () => {
   it('edit 参数原样透传（input patch 文本）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
     expect(mock.calls[0].tool).toBe('edit');
     expect(mock.calls[0].params).toEqual({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
   });
 
-  it('构建时经 describe 刷新 edit 分档描述（omp 原生机制）', async () => {
-    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as OmpWorkerClient & {
+  it('构建时经 describe 刷新 edit 分档描述（IDE 原生机制）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as IdeToolWorkerClient & {
       describe: jest.Mock;
     };
     mock.describe = jest.fn(async (tool: string) => ({
@@ -121,7 +121,7 @@ describe('ideOmpTools', () => {
       parameters: { type: 'object', properties: { input: { type: 'string' } } },
     }));
     const { options } = buildOptions({ client: mock, model: 'deepseek-chat' });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     expect(mock.describe).toHaveBeenCalledWith('edit', 'deepseek-chat');
     expect(String(entries.edit.description)).toContain('replace 分档描述:edit');
     // info 其余四件为静态描述，不参与 describe
@@ -131,7 +131,7 @@ describe('ideOmpTools', () => {
   it('describe 不可用时 fail-open：保留 catalog 静态描述构建成功', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
@@ -139,7 +139,7 @@ describe('ideOmpTools', () => {
   it('edit hashline input 工作区外路径被拦截且不进入 worker', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.edit.execute({
       input: '[D:/elsewhere/secret.txt#AB12]\nPUT 1.=1:\n+篡改内容',
     });
@@ -150,7 +150,7 @@ describe('ideOmpTools', () => {
   it('read file:// URI 工作区外路径被拦截（file:// 不属于内部资源放行）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'leak' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.read.execute({ path: 'file:///D:/elsewhere/secret.txt' });
     expect(String(output)).toContain('error: path is outside the workspace');
     expect(mock.calls).toHaveLength(0);
@@ -159,7 +159,7 @@ describe('ideOmpTools', () => {
   it('read file:// URI 工作区内路径放行且参数原样透传', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: '内容' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const inside = path.join(os.tmpdir(), 'inside.txt').replace(/\\/g, '/');
     const output = await entries.read.execute({ path: `file:///${inside}` });
     expect(output).toBe('内容');
@@ -202,7 +202,7 @@ describe('ideOmpTools', () => {
       resolveGate,
       waitApproval: jest.fn(async () => false),
     });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.bash.execute({ command: 'echo hi' });
     expect(resolveGate).toHaveBeenCalledWith(expect.anything(), 'run_command', { path: '' });
     expect(String(output)).toContain('error: 未批准命令');
@@ -212,7 +212,7 @@ describe('ideOmpTools', () => {
   it('bash 审批通过：命令原样透传并携带 cwd/sessionKey', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'hi' }] });
     const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.bash.execute({ command: 'echo hi' });
     expect(output).toBe('hi');
     expect(mock.calls[0].tool).toBe('bash');
@@ -224,7 +224,7 @@ describe('ideOmpTools', () => {
     const mock = createMockClient({ content: [] });
     const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
     const { options } = buildOptions({ client: mock, resolveGate });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.ast_grep.execute({ pat: 'foo', path: 'D:/elsewhere' });
     expect(String(output)).toContain('error: path is outside the workspace');
     expect(mock.calls).toHaveLength(0);
@@ -234,7 +234,7 @@ describe('ideOmpTools', () => {
   it('ast_grep 只读：工作区内 path 透传并携带 cwd/sessionKey', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'match' }] });
     const { options } = buildOptions({ client: mock });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     const inside = path.join(os.tmpdir(), 'a.ts').replace(/\\/g, '/');
     const output = await entries.ast_grep.execute({ pat: 'foo', path: inside });
     expect(output).toBe('match');
@@ -242,13 +242,13 @@ describe('ideOmpTools', () => {
     expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
   });
 
-  it('tool.omp* 命中用户覆盖时替换描述（设置面板覆盖生效）', async () => {
+  it('tool.ide* 命中用户覆盖时替换描述（设置面板覆盖生效）', async () => {
     const spy = jest
       .spyOn(catalogToolDescModule, 'catalogPromptOverride')
-      .mockImplementation((key: string) => (key === 'tool.ompRead' ? '自定义 read 描述' : null));
+      .mockImplementation((key: string) => (key === 'tool.ideRead' ? '自定义 read 描述' : null));
     try {
       const { options } = buildOptions();
-      const entries = await buildIdeOmpToolEntries(options);
+      const entries = await buildIdeNativeToolEntries(options);
       expect(String(entries.read.description)).toContain('自定义 read 描述');
       expect(String(entries.edit.description)).not.toContain('自定义 read 描述');
     } finally {
@@ -256,12 +256,12 @@ describe('ideOmpTools', () => {
     }
   });
 
-  it('tool.omp* 无覆盖时保留 describe 分档描述（不被静态默认覆盖）', async () => {
+  it('tool.ide* 无覆盖时保留 describe 分档描述（不被静态默认覆盖）', async () => {
     const spy = jest
       .spyOn(catalogToolDescModule, 'catalogPromptOverride')
       .mockImplementation(() => null);
     try {
-      const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as OmpWorkerClient & {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as IdeToolWorkerClient & {
         describe: jest.Mock;
       };
       mock.describe = jest.fn(async (tool: string) => ({
@@ -269,24 +269,24 @@ describe('ideOmpTools', () => {
         parameters: { type: 'object', properties: { input: { type: 'string' } } },
       }));
       const { options } = buildOptions({ client: mock, model: 'deepseek-chat' });
-      const entries = await buildIdeOmpToolEntries(options);
+      const entries = await buildIdeNativeToolEntries(options);
       expect(String(entries.edit.description)).toContain('replace 分档描述:edit');
     } finally {
       spy.mockRestore();
     }
   });
 
-  it('execute 期间注入 requestContext.modelId（omp call 帧执行态分档挂点）', async () => {
+  it('execute 期间注入 requestContext.modelId（IDE call 帧执行态分档挂点）', async () => {
     const ctxModels: Array<string | undefined> = [];
     const mock = createMockClient({ content: [{ type: 'text', text: '内容' }] });
     const callsCollector = mock.calls;
-    mock.call = jest.fn(async (input: OmpCallInput) => {
+    mock.call = jest.fn(async (input: IdeToolCallInput) => {
       callsCollector.push(input);
       ctxModels.push(getRequestContextValue<string>('modelId'));
       return { content: [{ type: 'text', text: '内容' }] };
     });
     const { options } = buildOptions({ client: mock, model: 'deepseek-v4-flash' });
-    const entries = await buildIdeOmpToolEntries(options);
+    const entries = await buildIdeNativeToolEntries(options);
     await entries.read.execute({ path: 'a.txt' });
     expect(ctxModels).toEqual(['deepseek-v4-flash']);
   });

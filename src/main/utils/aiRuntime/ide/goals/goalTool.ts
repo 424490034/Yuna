@@ -1,6 +1,6 @@
 /**
- * goalTool — goal 模型通道工具（omp goals/tools/goal-tool.ts 1:1）
- * 五 op 分派宿主 runtime；description 为 omp prompts/tools/goal.md 中文对译（PAR-33~40）
+ * goalTool — goal 模型通道工具（IDE goals/tools/goal-tool.ts 1:1）
+ * 五 op 分派宿主 runtime；description 为 IDE prompts/tools/goal.md 中文对译（PAR-33~40）
  */
 
 import { z } from 'zod';
@@ -11,7 +11,7 @@ import {
 } from './goalModeCore';
 import { GoalModeRuntime } from './goalModeRuntime';
 
-/** 工具入参 schema（omp goalSchema 同形：op 五枚举 + objective 可选 + token_budget 正整数） */
+/** 工具入参 schema（IDE goalSchema 同形：op 五枚举 + objective 可选 + token_budget 正整数） */
 export const goalToolInputSchema = z.object({
   op: z.enum(['create', 'get', 'complete', 'resume', 'drop']),
   objective: z.string().optional(),
@@ -21,7 +21,7 @@ export const goalToolInputSchema = z.object({
 /** 工具入参类型 */
 export type GoalToolInput = z.infer<typeof goalToolInputSchema>;
 
-/** 工具响应结构（omp GoalToolResponse 同形） */
+/** 工具响应结构（IDE GoalToolResponse 同形） */
 export interface GoalToolResponse {
   goal: Goal | null;
   remainingTokens: number | null;
@@ -29,7 +29,7 @@ export interface GoalToolResponse {
 }
 
 /**
- * 组装工具响应（omp buildGoalToolResponse 1:1）
+ * 组装工具响应（IDE buildGoalToolResponse 1:1）
  * @param goal 当前 goal（可空）
  * @param options includeCompletionReport：complete op 时附预算报告
  */
@@ -49,7 +49,7 @@ export function buildGoalToolResponse(
 }
 
 /**
- * create 参数校验（omp validateCreateParams 1:1，错误文案保留英文）
+ * create 参数校验（IDE validateCreateParams 1:1，错误文案保留英文）
  * @param params 工具入参
  */
 function validateCreateParams(params: GoalToolInput): {
@@ -70,7 +70,7 @@ function validateCreateParams(params: GoalToolInput): {
   return { objective, tokenBudget: tokenBudget as number | undefined };
 }
 
-/** 工具描述（omp prompts/tools/goal.md 中文对译，五 op 契约逐条保留） */
+/** 工具描述（IDE prompts/tools/goal.md 中文对译，五 op 契约逐条保留） */
 const GOAL_TOOL_DESCRIPTION = `Manage active goal-mode objective.
 
 Single \`op\` field:
@@ -116,7 +116,7 @@ export function createGoalToolEntry(runtime: GoalModeRuntime): {
           includeCompletionReport: true,
         });
       }
-      // info 文本回复格式（omp execute 1:1）
+      // info 文本回复格式（IDE execute 1:1）
       let text: string;
       if (response.goal) {
         text = `Goal: ${response.goal.objective}\nStatus: ${response.goal.status}\nTokens: ${response.goal.tokensUsed} used`;

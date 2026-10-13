@@ -49,7 +49,7 @@ export type AgentPrepRule = {
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
 export const RULES_TOTAL_BUDGET_BYTES = 64_000;
 
-/** 目录规则指针清单上限（omp AGENTS_MD_LIMIT 同值） */
+/** 目录规则指针清单上限（IDE AGENTS_MD_LIMIT 同值） */
 export const DIR_CONTEXT_LIMIT = 200;
 
 /** 指针收集的规则文件名集合 */
@@ -91,7 +91,7 @@ export function collectDirContextEntries(workspaceFiles: string[]): string[] {
 }
 
 /**
- * 目录规则指针块渲染（omp project-prompt 的 dir-context 同语义）：
+ * 目录规则指针块渲染（IDE project-prompt 的 dir-context 同语义）：
  * 逐条相对路径，指示模型编辑该目录前 MUST read_file 读取全文；空列表 null 不注入
  */
 export function renderDirContextBlock(entries: string[]): string | null {

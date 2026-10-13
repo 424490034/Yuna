@@ -428,25 +428,25 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true };
     }
 
-    // info omp 工具提示词同步：omp catalog 七件套 description → 提示词目录动态注册（幂等；广播刷新面板）
+    // info IDE 工具提示词同步：IDE catalog 七件套 description → 提示词目录动态注册（幂等；广播刷新面板）
     case 'promptCatalog:syncOmp': {
-      const { buildOmpPromptDefs } = await import(
-        '../../../aiRuntime/ide/prompts/ompPromptSyncCore'
+      const { buildIdePromptDefs } = await import(
+        '../../../aiRuntime/ide/prompts/idePromptSyncCore'
       );
       const { registerDynamicPrompts, getBuiltinPrompt } = await import(
         '../../../aiRuntime/ide/prompts/builtinPromptCatalog'
       );
-      const { getOmpToolCatalogEntry } = await import(
-        '../../../ai/tools/omp/proxy/ompToolCatalog'
+      const { getIdeToolCatalogEntry } = await import(
+        '../../../ai/tools/ide/proxy/ideToolCatalog'
       );
-      const defs = buildOmpPromptDefs({
-        read: getOmpToolCatalogEntry('read'),
-        write: getOmpToolCatalogEntry('write'),
-        edit: getOmpToolCatalogEntry('edit'),
-        grep: getOmpToolCatalogEntry('grep'),
-        glob: getOmpToolCatalogEntry('glob'),
-        ast_grep: getOmpToolCatalogEntry('ast_grep'),
-        bash: getOmpToolCatalogEntry('bash'),
+      const defs = buildIdePromptDefs({
+        read: getIdeToolCatalogEntry('read'),
+        write: getIdeToolCatalogEntry('write'),
+        edit: getIdeToolCatalogEntry('edit'),
+        grep: getIdeToolCatalogEntry('grep'),
+        glob: getIdeToolCatalogEntry('glob'),
+        ast_grep: getIdeToolCatalogEntry('ast_grep'),
+        bash: getIdeToolCatalogEntry('bash'),
       });
       registerDynamicPrompts(defs);
       await notifyPromptCatalogChanged();

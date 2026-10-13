@@ -1,5 +1,5 @@
 // info toolConcurrencyScheduler — IDE 工具并发调度层（shared/exclusive 两级屏障 + shared 并发限流）
-// info 调度语义与 oh-my-pi agent-loop 屏障算法一致（限流思路）：
+// info 调度语义采用 shared/exclusive 两级屏障（限流思路）：
 // info - shared（白名单）：同一轮多个调用并行执行，仅等待前序 exclusive 完成，带并发上限防大批量读打盘
 // info - exclusive（默认）：独占运行 —— 启动前等待前序 exclusive 与全部已排队 shared 完成，期间后续工具全部排队
 // info - 结果顺序与错误传播不受调度影响：仅重排启动时机，execute 的入参/返回/异常原样透传给 AI SDK
@@ -27,7 +27,7 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'memory_read',
   'lsp',
   'lsp_diagnostics',
-  // info omp 灰度模式原名主读工具（getAiToolsMode()==='omp' 时替换 IDE 自建 read_file 等）
+  // info IDE 灰度模式原名主读工具（getAiToolsMode()==='ide' 时替换 IDE 自建 read_file 等）
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
   'job_status',

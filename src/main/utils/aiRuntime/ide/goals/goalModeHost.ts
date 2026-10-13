@@ -1,5 +1,5 @@
 /**
- * goalModeHost — Goal 模式宿主（omp GoalRuntimeHost 组装位，PAR-46）
+ * goalModeHost — Goal 模式宿主（IDE GoalRuntimeHost 组装位，PAR-46）
  * 线程维度参数化：Map 挂 GoalModeState + 每线程复用 GoalModeRuntime；
  * persist 落 goalModeStore、emit 推渲染层、sendHiddenMessage 由 chatRpc 注入（Task 3 接线）
  */
@@ -74,7 +74,7 @@ export function configureGoalModeHost(deps: {
 }
 
 /**
- * 组装单线程 GoalModeHost 视图（omp GoalRuntimeHost 同构；闭包绑定 mount）
+ * 组装单线程 GoalModeHost 视图（IDE GoalRuntimeHost 同构；闭包绑定 mount）
  * @param mount 线程挂载记录
  */
 function makeHostFor(mount: ThreadMount): GoalModeHost {
@@ -204,7 +204,7 @@ export async function remountGoalForThread(
   }
   const mount = ensureMount(threadId, workspaceId);
   mount.state = persisted;
-  // info 重置记账水位（omp onThreadResumed preserveActiveGoal → markActiveAccounting）
+  // info 重置记账水位（IDE onThreadResumed preserveActiveGoal → markActiveAccounting）
   await mount.runtime.onThreadResumed({ preserveActiveGoal: true });
   return peekGoalModeStateForThread(threadId);
 }

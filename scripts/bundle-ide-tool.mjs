@@ -1,7 +1,7 @@
-// info omp worker 打包脚本：staging(build/omp) → bun add 依赖 → bun build --target=bun → natives 拷贝 → 握手自检
-// info 产物 build/omp/dist/omp-worker.js + dist/node_modules/{pi-natives,pi-natives-win32-x64}
+// info IDE 工具 worker 打包脚本：staging(build/ide) → bun add 依赖 → bun build --target=bun → natives 拷贝 → 握手自检
+// info 产物 build/ide/dist/ide-tool-worker.js + dist/node_modules/{pi-natives,pi-natives-win32-x64}
 // info electron-builder 经 package.json extraResources 将 dist/ 拷入安装目录 omp/
-// info 用法：node scripts/bundle-omp.mjs
+// info 用法：node scripts/bundle-ide-tool.mjs
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -20,10 +20,10 @@ import { fileURLToPath } from 'node:url';
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
 // info staging 与源码路径
-const staging = path.join(appRoot, 'build', 'omp');
+const staging = path.join(appRoot, 'build', 'ide');
 const distDir = path.join(staging, 'dist');
-const srcOmpDir = path.join(appRoot, 'src', 'main', 'utils', 'ai', 'tools', 'omp');
-const ompPocPackageJson = path.join(appRoot, 'build', 'omp-poc', 'package.json');
+const srcIdeToolDir = path.join(appRoot, 'src', 'main', 'utils', 'ai', 'tools', 'ide');
+const ideToolPocPackageJson = path.join(appRoot, 'build', 'ide-tool-poc', 'package.json');
 
 // info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
 const bunExe = path.join(
@@ -53,7 +53,7 @@ function runBunInstall() {
     stdio: 'inherit',
   });
   if (installResult.status !== 0) {
-    console.error('[bundle-omp] bun install 失败');
+    console.error('[bundle-ide-tool] bun install 失败');
     process.exit(1);
   }
 }
@@ -63,13 +63,13 @@ function detectNativePackages() {
   // info 残缺 node_modules（安装中断/手工清理）会缺平台子包，先补装再复查
   let packages = listNativePackages();
   if (!packages.some((name) => name.startsWith('pi-natives-'))) {
-    console.log('[bundle-omp] 未检测到 pi-natives 平台子包，执行 bun install 修复...');
+    console.log('[bundle-ide-tool] 未检测到 pi-natives 平台子包，执行 bun install 修复...');
     runBunInstall();
     packages = listNativePackages();
   }
   if (!packages.some((name) => name.startsWith('pi-natives-'))) {
     console.error(
-      `[bundle-omp] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
+      `[bundle-ide-tool] 未找到 pi-natives 平台子包（当前平台 ${process.platform}-${process.arch}），natives 安装异常`,
     );
     process.exit(1);
   }
@@ -91,8 +91,8 @@ const HANDSHAKE_TIMEOUT_MS = 120_000;
 
 // info fail-loud：捆绑 Bun 缺失时直接终止并给出修复指引
 if (!existsSync(bunExe)) {
-  console.error(`[bundle-omp] 捆绑 Bun 缺失: ${bunExe}`);
-  console.error('[bundle-omp] 请先执行 pnpm run download:binaries 安装二进制依赖');
+  console.error(`[bundle-ide-tool] 捆绑 Bun 缺失: ${bunExe}`);
+  console.error('[bundle-ide-tool] 请先执行 pnpm run download:binaries 安装二进制依赖');
   process.exit(1);
 }
 
@@ -102,35 +102,35 @@ rmSync(path.join(staging, 'protocol.ts'), { force: true });
 rmSync(path.join(staging, 'dist'), { recursive: true, force: true });
 mkdirSync(path.join(staging, 'worker'), { recursive: true });
 cpSync(
-  path.join(srcOmpDir, 'worker', 'ompWorker.ts'),
-  path.join(staging, 'worker', 'ompWorker.ts'),
+  path.join(srcIdeToolDir, 'worker', 'ideToolWorker.ts'),
+  path.join(staging, 'worker', 'ideToolWorker.ts'),
 );
-cpSync(path.join(srcOmpDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
-console.log('[bundle-omp] staging 源码已同步');
+cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
+console.log('[bundle-ide-tool] staging 源码已同步');
 
-// info 2. package.json 缺失时从 omp-poc 读取 omp 版本写入（bun add 用）
+// info 2. package.json 缺失时从 omp-poc 读取 引擎版本写入（bun add 用）
 const stagingPackageJson = path.join(staging, 'package.json');
 if (!existsSync(stagingPackageJson)) {
-  const pocManifest = JSON.parse(readFileSync(ompPocPackageJson, 'utf-8'));
-  const ompVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
-  if (!ompVersion) {
-    console.error('[bundle-omp] 无法从 omp-poc 解析 omp 版本，请先执行 build/omp-poc 的安装');
+  const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
+  const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
+  if (!engineVersion) {
+    console.error('[bundle-ide-tool] 无法从 omp-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
     process.exit(1);
   }
   writeFileSync(
     stagingPackageJson,
     `${JSON.stringify(
       {
-        name: 'omp-worker-staging',
+        name: 'ide-tool-worker-staging',
         private: true,
         type: 'module',
-        dependencies: { '@oh-my-pi/pi-coding-agent': ompVersion },
+        dependencies: { '@oh-my-pi/pi-coding-agent': engineVersion },
       },
       null,
       2,
     )}\n`,
   );
-  console.log(`[bundle-omp] package.json 已生成 (omp ${ompVersion})`);
+  console.log(`[bundle-ide-tool] package.json 已生成 (omp ${engineVersion})`);
 }
 
 // info 3. node_modules 缺失时 bun install 安装依赖（bun add 无参不读 package.json，install 才会）
@@ -148,22 +148,22 @@ const buildResult = spawnSync(
     '--target=bun',
     ...externalArgs,
     '--external=omp-legacy-pi-modules',
-    'worker/ompWorker.ts',
+    'worker/ideToolWorker.ts',
     '--outdir',
     'dist',
   ],
   { cwd: staging, stdio: 'inherit' },
 );
 if (buildResult.status !== 0) {
-  console.error('[bundle-omp] bun build 失败');
+  console.error('[bundle-ide-tool] bun build 失败');
   process.exit(1);
 }
 
-// info 入口文件统一为 omp-worker.js（workerPaths 约定名；资源文件按哈希名独立存在，重命名入口不影响引用）
-const bunEntry = path.join(distDir, 'ompWorker.js');
-const workerEntry = path.join(distDir, 'omp-worker.js');
+// info 入口文件统一为 ide-tool-worker.js（workerPaths 约定名；资源文件按哈希名独立存在，重命名入口不影响引用）
+const bunEntry = path.join(distDir, 'ideToolWorker.js');
+const workerEntry = path.join(distDir, 'ide-tool-worker.js');
 if (!existsSync(bunEntry)) {
-  console.error('[bundle-omp] bun build 未产出 ompWorker.js');
+  console.error('[bundle-ide-tool] bun build 未产出 ideToolWorker.js');
   process.exit(1);
 }
 rmSync(workerEntry, { force: true });
@@ -176,14 +176,14 @@ rmSync(path.join(staging, 'vendor'), { recursive: true, force: true });
 for (const packageName of getNativePackages()) {
   const source = path.join(staging, 'node_modules', '@oh-my-pi', packageName);
   if (!existsSync(source)) {
-    console.error(`[bundle-omp] natives 包缺失: ${packageName}（bun install 产物异常）`);
+    console.error(`[bundle-ide-tool] natives 包缺失: ${packageName}（bun install 产物异常）`);
     process.exit(1);
   }
   const target = path.join(staging, 'vendor', '@oh-my-pi', packageName);
   mkdirSync(path.dirname(target), { recursive: true });
   cpSync(source, target, { recursive: true });
 }
-console.log('[bundle-omp] natives 已拷贝到 staging/vendor');
+console.log('[bundle-ide-tool] natives 已拷贝到 staging/vendor');
 
 // info 5.1 自检解析准备：vendor 临时映射为 dist/node_modules（Bun 从 worker 同级 node_modules 解析 natives）
 const distNodeModules = path.join(distDir, 'node_modules');
@@ -194,7 +194,7 @@ cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
 /** 握手自检：以 dist 为 cwd 启动产物并完成 ready+ping 往返 */
 function handshakeSelfCheck() {
   return new Promise((resolve, reject) => {
-    const child = spawn(bunExe, ['--no-env-file', 'dist/omp-worker.js'], {
+    const child = spawn(bunExe, ['--no-env-file', 'dist/ide-tool-worker.js'], {
       cwd: staging,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -207,7 +207,7 @@ function handshakeSelfCheck() {
       settled = true;
       clearTimeout(timer);
       child.kill();
-      if (error) reject(new Error(`[bundle-omp] 握手自检失败: ${error}`));
+      if (error) reject(new Error(`[bundle-ide-tool] 握手自检失败: ${error}`));
       else resolve(value);
     };
 
@@ -232,7 +232,7 @@ function handshakeSelfCheck() {
         }
         if (frame.type === 'ready') {
           console.log(
-            `[bundle-omp] worker ready (omp ${frame.ompVersion}, tools: ${frame.tools.join(',')})`,
+            `[bundle-ide-tool] worker ready (omp ${frame.engineVersion}, tools: ${frame.tools.join(',')})`,
           );
           child.stdin.write(`${JSON.stringify({ op: 'ping', id: 1 })}\n`);
         } else if (frame.type === 'ok' && frame.id === 1) {
@@ -244,7 +244,7 @@ function handshakeSelfCheck() {
     });
 
     child.stderr.on('data', (chunk) => {
-      process.stderr.write(`[bundle-omp][worker-stderr] ${chunk}`);
+      process.stderr.write(`[bundle-ide-tool][worker-stderr] ${chunk}`);
     });
     child.on('exit', (code) => {
       finalize(`worker 提前退出 (exit ${code})`);
@@ -255,5 +255,5 @@ function handshakeSelfCheck() {
 await handshakeSelfCheck();
 // info 自检后清理临时解析目录，保持 dist 纯净（产物映射由 extraResources vendor → omp/node_modules 完成）
 rmSync(distNodeModules, { recursive: true, force: true });
-console.log('[bundle-omp] 握手自检通过');
-console.log(`[bundle-omp] 完成: ${path.join(distDir, 'omp-worker.js')}`);
+console.log('[bundle-ide-tool] 握手自检通过');
+console.log(`[bundle-ide-tool] 完成: ${path.join(distDir, 'ide-tool-worker.js')}`);

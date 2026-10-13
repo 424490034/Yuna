@@ -2204,7 +2204,7 @@ function evaluateGoalContinuation(threadId: string): boolean {
   return shouldScheduleContinuation({
     state,
     isRunning: isIdeChatRunning(threadId),
-    // info pending 判定：快照末条为 user 消息（用户消息优先让位，omp #pendingSubmittedInput 等价）
+    // info pending 判定：快照末条为 user 消息（用户消息优先让位，IDE #pendingSubmittedInput 等价）
     hasPendingUserInput: (() => {
       const snap = readSnapshot();
       const msgs = snap.messages[threadId] ?? [];
@@ -2215,7 +2215,7 @@ function evaluateGoalContinuation(threadId: string): boolean {
   });
 }
 
-/** goal 续跑调度器单例（800ms 定时 + 派发前复核；omp #scheduleGoalContinuation 等价） */
+/** goal 续跑调度器单例（800ms 定时 + 派发前复核；IDE #scheduleGoalContinuation 等价） */
 const goalContinuationScheduler = createContinuationScheduler({
   evaluate: evaluateGoalContinuation,
   dispatch: (threadId) => {

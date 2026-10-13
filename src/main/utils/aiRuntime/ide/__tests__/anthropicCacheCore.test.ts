@@ -80,7 +80,7 @@ describe('selectCacheBreakpointIndexes', () => {
     expect(idx).toContain(2);
   });
 
-  it('CACHE_DECIMATION_INTERVAL 为 15（omp 同值）', () => {
+  it('CACHE_DECIMATION_INTERVAL 为 15（IDE 同值）', () => {
     expect(CACHE_DECIMATION_INTERVAL).toBe(15);
   });
 

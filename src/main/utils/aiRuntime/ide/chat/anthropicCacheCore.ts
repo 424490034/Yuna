@@ -22,7 +22,7 @@ export function isAnthropicPromptCachingEnabled(): boolean {
   return !['1', 'true', 'on', 'yes'].includes(raw);
 }
 
-/** decimation 锚点间隔（每 N 个 user turn 一个历史缓存锚点；omp ANTHROPIC_DECIMATION_INTERVAL 同值） */
+/** decimation 锚点间隔（每 N 个 user turn 一个历史缓存锚点；IDE ANTHROPIC_DECIMATION_INTERVAL 同值） */
 export const CACHE_DECIMATION_INTERVAL = 15;
 
 /**

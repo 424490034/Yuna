@@ -5,7 +5,7 @@
  * 2. 跨轮工具结果 token 总预算（压缩区内合计不超过有效窗口 × 15%，从最旧整条替换）
  * 3. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
  * 4. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
- * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，与 omp supersede 语义一致）
+ * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，与 IDE supersede 语义一致）
  */
 
 import {
@@ -524,9 +524,9 @@ function applyHistoryToolResultBudget(
   return { items, changed: true, trimmedResultCount, freedTokens };
 }
 
-// ─── superseded read 裁剪（与 omp pruneSupersededToolResults 的 supersede 语义一致） ───
+// ─── superseded read 裁剪（与 IDE pruneSupersededToolResults 的 supersede 语义一致） ───
 
-/** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（与 omp 收益门槛一致） */
+/** superseded read 裁剪的候选结果最小长度（字符）：太短替换无收益（与 IDE 收益门槛一致） */
 const SUPERSEDED_MIN_RESULT_CHARS = 200;
 
 // ─── read 路径选择器语法 ───
@@ -932,7 +932,7 @@ function isUsableUsageAnchor(
 }
 
 /**
- * usage 锚定历史估算（omp「usage 锚 + 尾部计数」同构）：
+ * usage 锚定历史估算（IDE「usage 锚 + 尾部计数」同构）：
  * 取最后一条带有效 usage 的 assistant 消息为锚，估算 = 锚三字段之和 + 锚消息起至历史尾部的本地计数；
  * 锚前区域被原位裁剪时锚偏保守（高估→早压缩），锚消息被压缩摘要/丢弃后自然失效回退纯本地估算
  */
@@ -1102,7 +1102,7 @@ export function compactModelMessagesForStep(
   };
 }
 
-/** @import 展开深度上限（递归层数；omp MAX_AT_IMPORT_DEPTH 同值） */
+/** @import 展开深度上限（递归层数；IDE MAX_AT_IMPORT_DEPTH 同值） */
 export const MAX_RULE_IMPORT_DEPTH = 5;
 
 /** @import token 匹配：@ 位于行首或空白/开括号/引号之后（邮箱等散文不触发），token 不含空白与反引号 */
@@ -1207,7 +1207,7 @@ function expandTokensInPlainSegment(
 }
 
 /**
- * 规则文件 @import 递归展开（omp at-imports 同语义）：
+ * 规则文件 @import 递归展开（IDE at-imports 同语义）：
  * token 逐个解析（相对 baseDir）；命中则内联展开目标全文（目标内 @ 继续递归）；
  * fence/inline code 内不展开、循环静默跳过、缺失/超深保留原 token、尾标点保留在替换文本之后
  * @param content 规则文件正文

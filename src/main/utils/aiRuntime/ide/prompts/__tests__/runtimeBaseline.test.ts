@@ -123,8 +123,8 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     }
   });
 
-  it('omp 工具模式执行纪律提示词 key 存在（agent.omp.core）', () => {
-    expect(getBuiltinPrompt('agent.omp.core')).not.toBeNull();
+  it('IDE 工具模式执行纪律提示词 key 存在（agent.ide.core）', () => {
+    expect(getBuiltinPrompt('agent.ide.core')).not.toBeNull();
   });
 
   it('旁路审阅 advisor 提示词 key 存在（agent.advisor.system）', () => {

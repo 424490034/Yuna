@@ -1,5 +1,5 @@
 /**
- * goalCommandsCore — /goal 用户命令通道核心（omp /goal slash 通道等价面）
+ * goalCommandsCore — /goal 用户命令通道核心（IDE /goal slash 通道等价面）
  * 内部经 goalModeHost 取线程绑定 GoalModeRuntime 执行迁移；
  * 回复文本保持既有中文格式（用户可见行为不变，design.md §2.6）
  */
@@ -120,7 +120,7 @@ export async function execGoalCommand(
 }
 
 /**
- * start：createGoal + 首轮 continuation 派发（omp /goal start 语义）
+ * start：createGoal + 首轮 continuation 派发（IDE /goal start 语义）
  * @param threadId 发布线程
  * @param arg 目标描述
  */
@@ -133,7 +133,7 @@ async function startCommand(threadId: string, arg: string): Promise<GoalCommandR
     return { ok: false, text: '目标运行时未就绪，请稍后重试' };
   }
   try {
-    // info 解析可选 token 预算（/goal start <描述> #预算 形态；omp tokenBudget 参数等价）
+    // info 解析可选 token 预算（/goal start <描述> #预算 形态；IDE tokenBudget 参数等价）
     const { objective, tokenBudget } = parseStartArg(arg);
     const state = await runtime.createGoal(
       tokenBudget !== undefined ? { objective, tokenBudget } : { objective },
@@ -147,7 +147,7 @@ async function startCommand(threadId: string, arg: string): Promise<GoalCommandR
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    // info 已有未收口 goal 的友好提示（omp create 冲突语义）
+    // info 已有未收口 goal 的友好提示（IDE create 冲突语义）
     if (message.includes('already has a goal')) {
       const current = runtime.peekState();
       return {
@@ -227,7 +227,7 @@ async function resumeCommand(threadId: string, id: string): Promise<GoalCommandR
   if (!commandDeps) {
     return { ok: false, text: '目标框架未初始化' };
   }
-  // info 无 id 时恢复线程最近 paused goal（omp /goal resume 无参形态等价）
+  // info 无 id 时恢复线程最近 paused goal（IDE /goal resume 无参形态等价）
   if (!id) {
     const runtime = commandDeps.runtimeFor(threadId);
     if (!runtime) {
@@ -245,7 +245,7 @@ async function resumeCommand(threadId: string, id: string): Promise<GoalCommandR
 }
 
 /**
- * stop：暂停线程当前 goal（omp pauseGoal 语义）
+ * stop：暂停线程当前 goal（IDE pauseGoal 语义）
  * @param threadId 发布线程
  */
 async function stopCommand(threadId: string): Promise<GoalCommandResult> {

@@ -1,9 +1,9 @@
 /**
- * goalModeCore — goal 主对话模式核心类型与纯函数（omp state.ts + runtime.ts 纯函数面同形）
+ * goalModeCore — goal 主对话模式核心类型与纯函数（IDE state.ts + runtime.ts 纯函数面同形）
  * 状态机迁移与记账逻辑在 GoalModeRuntime（goalModeRuntime.ts）；本文件不碰 IO
  */
 
-/** goal 生命周期状态（omp Goal.status 同枚举） */
+/** goal 生命周期状态（IDE Goal.status 同枚举） */
 export type GoalStatus =
   | 'active'
   | 'budget-limited'
@@ -11,7 +11,7 @@ export type GoalStatus =
   | 'complete'
   | 'dropped';
 
-/** goal 档案（omp Goal 同形） */
+/** goal 档案（IDE Goal 同形） */
 export interface Goal {
   /** 目标 id */
   id: string;
@@ -31,7 +31,7 @@ export interface Goal {
   updatedAt: number;
 }
 
-/** goal 主对话模式状态（omp GoalModeState 同形） */
+/** goal 主对话模式状态（IDE GoalModeState 同形） */
 export interface GoalModeState {
   /** 模式是否生效（false = paused/exiting 等暂态） */
   enabled: boolean;
@@ -43,12 +43,12 @@ export interface GoalModeState {
   goal: Goal;
 }
 
-/** goal 记账事件（omp GoalRuntimeEvent 同形） */
+/** goal 记账事件（IDE GoalRuntimeEvent 同形） */
 export type GoalRuntimeEvent =
   | { type: 'goal_updated'; goal: Goal | null; state?: GoalModeState }
   | { type: 'goal_continuation_requested'; prompt: string };
 
-/** goal 记账口径 usage 四字段（omp GoalTokenUsage 同形） */
+/** goal 记账口径 usage 四字段（IDE GoalTokenUsage 同形） */
 export interface GoalTokenUsage {
   input: number;
   output: number;
@@ -62,7 +62,7 @@ export type GoalBudgetSteering = 'allowed' | 'suppressed';
 /** 模板种类 */
 export type GoalPromptKind = 'active' | 'continuation' | 'budget-limit';
 
-/** goal 宿主接口（omp GoalRuntimeHost 同构；threadId 维度参数化在 goalModeHost 落位） */
+/** goal 宿主接口（IDE GoalRuntimeHost 同构；threadId 维度参数化在 goalModeHost 落位） */
 export interface GoalModeHost {
   /** 读当前线程模式态 */
   getState(): GoalModeState | undefined;
@@ -84,13 +84,13 @@ export interface GoalModeHost {
   now?(): number;
 }
 
-/** 生成 goal id（goal-<ts>-<rand36>；omp Snowflake 的本仓基础设施替代） */
+/** 生成 goal id（goal-<ts>-<rand36>；IDE Snowflake 的本仓基础设施替代） */
 export function makeGoalId(now: number, rand: () => number): string {
   return `goal-${now}-${Math.floor(rand() * 36 ** 6).toString(36)}`;
 }
 
 /**
- * goal token 增量（omp goalTokenDelta 1:1）：
+ * goal token 增量（IDE goalTokenDelta 1:1）：
  * input/cacheWrite/output 正增量求和；cacheRead 排除（复用前缀非新增消耗）
  */
 export function goalTokenDelta(

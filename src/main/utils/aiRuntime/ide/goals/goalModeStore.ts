@@ -1,7 +1,7 @@
 /**
- * goalModeStore — goals 表 ↔ GoalModeState 映射 DAO（omp GoalModeState 持久化落位）
+ * goalModeStore — goals 表 ↔ GoalModeState 映射 DAO（IDE GoalModeState 持久化落位）
  * 复用既有 goals 表结构，语义重映射（PAR-66）：prompt 列直存 objective；
- * budgets 列存 {tokenBudget}；usage 列存 {tokensUsed,timeUsedSeconds}；status 换 omp 枚举
+ * budgets 列存 {tokenBudget}；usage 列存 {tokensUsed,timeUsedSeconds}；status 换 IDE 枚举
  */
 
 import { KnexDatabase } from '../../../sqlite3/knex';

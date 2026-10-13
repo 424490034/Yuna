@@ -1,9 +1,9 @@
-// info MCP 工具结果消毒器（借鉴 omp coerceToolResult 的防御思路）
+// info MCP 工具结果消毒器（借鉴 IDE coerceToolResult 的防御思路）
 // info MCP 工具由第三方实现，结果不可信：malformed 内容若直接进入模型消息会污染对话历史
 // info（空 error 块被 Anthropic 拒绝、超长结果撑爆上下文、消毒自身抛错沿 AI SDK 调用链传播）
 import { aiLogger } from '../../logger';
 
-// info 空结果兜底文案（借鉴 omp EMPTY_ERROR_TOOL_RESULT_TEXT：Anthropic 拒绝空内容的 tool_result 块）
+// info 空结果兜底文案（借鉴 IDE EMPTY_ERROR_TOOL_RESULT_TEXT：Anthropic 拒绝空内容的 tool_result 块）
 export const MCP_EMPTY_TOOL_RESULT_TEXT = 'Tool failed with no output.';
 // info 消毒自身抛错时的兜底文案（绝不向上抛错）
 export const MCP_SANITIZER_FAILURE_TEXT = 'Tool result could not be processed.';

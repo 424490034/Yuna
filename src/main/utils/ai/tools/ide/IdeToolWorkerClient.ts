@@ -1,4 +1,4 @@
-// info omp worker 主进程侧客户端：spawn 捆绑 Bun 常驻 worker，JSONL RPC 调用 omp 上游工具
+// info IDE worker 主进程侧客户端：spawn 捆绑 Bun 常驻 worker，JSONL RPC 调用 IDE 上游工具
 // info 生命周期：懒启动 → ready 握手 → 请求路由（超时/中止/流式）→ 崩溃自愈（退出后下次调用自动重启）
 
 import { spawn, type SpawnOptions } from 'node:child_process';
@@ -8,28 +8,28 @@ import { StringDecoder } from 'node:string_decoder';
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
 import {
   buildWorkerEnv,
-  OmpRpcError,
-  type OmpCallInput,
-  type OmpSpawnImpl,
-  type OmpWorkerClientOptions,
-  type OmpWorkerProcess,
+  IdeToolRpcError,
+  type IdeToolCallInput,
+  type IdeToolSpawnImpl,
+  type IdeToolWorkerClientOptions,
+  type IdeToolWorkerProcess,
 } from './clientTypes';
 import {
   encodeOmpFrame,
   isWorkerToMainFrame,
-  OmpJsonlParser,
-  type OmpMainToWorkerFrame,
-  type OmpToolName,
-  type OmpWorkerToMainFrame,
+  IdeToolJsonlParser,
+  type IdeToolMainToWorkerFrame,
+  type IdeToolName,
+  type IdeToolWorkerToMainFrame,
 } from './protocol';
-import { resolveOmpWorkerEntry } from './workerPaths';
+import { resolveIdeToolWorkerEntry } from './workerPaths';
 
 /** 进行中请求条目（定时器/中止监听随请求清理） */
 interface PendingRequest {
   /** 成功回包 */
   resolve: (result: unknown) => void;
   /** 失败回包 */
-  reject: (error: OmpRpcError) => void;
+  reject: (error: IdeToolRpcError) => void;
   /** 流式增量回调 */
   onUpdate?: (partial: unknown) => void;
   /** 超时定时器 */
@@ -49,14 +49,14 @@ const DEFAULT_SESSION_LIMIT = 32;
 /** stderr 环形缓冲保留字符数（崩溃信息附带尾部） */
 const STDERR_TAIL_CHARS = 8 * 1024;
 
-/** 默认 spawn 实现（node child_process，结构适配 OmpWorkerProcess 最小面） */
-const defaultSpawnImpl: OmpSpawnImpl = (command, args, options: SpawnOptions) =>
+/** 默认 spawn 实现（node child_process，结构适配 IdeToolWorkerProcess 最小面） */
+const defaultSpawnImpl: IdeToolSpawnImpl = (command, args, options: SpawnOptions) =>
   // info ChildProcess 与最小行为面结构兼容（on 重载差异需单点断言）
-  spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] }) as unknown as OmpWorkerProcess;
+  spawn(command, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] }) as unknown as IdeToolWorkerProcess;
 
-export class OmpWorkerClient {
+export class IdeToolWorkerClient {
   /** 活跃子进程（退出/未启动为 null） */
-  private child: OmpWorkerProcess | null = null;
+  private child: IdeToolWorkerProcess | null = null;
   /** 启动 Promise（并发调用共享同一次启动） */
   private starting: Promise<void> | null = null;
   /** ready 握手完成标记 */
@@ -64,7 +64,7 @@ export class OmpWorkerClient {
   /** ready 握手 resolve（start 期间挂起） */
   private readyResolve: (() => void) | null = null;
   /** ready 握手 reject（start 期间挂起） */
-  private readyReject: ((error: OmpRpcError) => void) | null = null;
+  private readyReject: ((error: IdeToolRpcError) => void) | null = null;
   /** 请求 id 自增器 */
   private nextId = 1;
   /** 进行中请求表（按 id 路由） */
@@ -76,13 +76,13 @@ export class OmpWorkerClient {
   /** UTF-8 流式解码器（每次启动重建，避免跨会话残片） */
   private decoder = new StringDecoder('utf-8');
   /** JSONL 解析器（损坏帧按协议异常记录） */
-  private readonly parser = new OmpJsonlParser<OmpWorkerToMainFrame>((reason) => {
-    this.log('warn', `omp worker 协议异常（损坏帧）: ${reason}`);
+  private readonly parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>((reason) => {
+    this.log('warn', `IDE worker 协议异常（损坏帧）: ${reason}`);
   });
   /** 构造选项 */
-  private readonly options: OmpWorkerClientOptions;
+  private readonly options: IdeToolWorkerClientOptions;
 
-  constructor(options: OmpWorkerClientOptions = {}) {
+  constructor(options: IdeToolWorkerClientOptions = {}) {
     this.options = options;
   }
 
@@ -97,11 +97,11 @@ export class OmpWorkerClient {
     await this.starting;
   }
 
-  /** 调用 omp 工具（update 流式透传；超时/中止即时收口并通知 worker 取消） */
-  async call(input: OmpCallInput): Promise<unknown> {
+  /** 调用 IDE 工具（update 流式透传；超时/中止即时收口并通知 worker 取消） */
+  async call(input: IdeToolCallInput): Promise<unknown> {
     await this.ensureReady();
     if (input.signal?.aborted) {
-      throw new OmpRpcError('CANCELLED', '调用已中止', false);
+      throw new IdeToolRpcError('CANCELLED', '调用已中止', false);
     }
     this.touchSession(input.sessionKey);
     return this.sendRequest(
@@ -121,7 +121,7 @@ export class OmpWorkerClient {
   }
 
   /** 取工具动态描述与参数 schema（edit 按活跃模型分档产出变体） */
-  async describe(tool: OmpToolName, model?: string): Promise<{ description: string; parameters: unknown }> {
+  async describe(tool: IdeToolName, model?: string): Promise<{ description: string; parameters: unknown }> {
     await this.ensureReady();
     const result = await this.sendRequest(
       (id) => ({ op: 'describe', id, tool, model }),
@@ -160,7 +160,7 @@ export class OmpWorkerClient {
   /** 启动 worker：解析捆绑 Bun → spawn → 等待 ready 握手 */
   private async start(): Promise<void> {
     const bunPath = await (this.options.bunResolver ?? resolveDshBunRuntime)();
-    const entry = this.options.workerEntry ?? resolveOmpWorkerEntry();
+    const entry = this.options.workerEntry ?? resolveIdeToolWorkerEntry();
     const child = (this.options.spawnImpl ?? defaultSpawnImpl)(bunPath, ['--no-env-file', entry], {
       cwd: dirname(entry),
       env: buildWorkerEnv(),
@@ -175,7 +175,7 @@ export class OmpWorkerClient {
     });
     const readyTimeoutMs = this.options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     const readyTimer = setTimeout(() => {
-      this.readyReject?.(new OmpRpcError('NOT_READY', `omp worker 握手超时 (${readyTimeoutMs}ms)`, true));
+      this.readyReject?.(new IdeToolRpcError('NOT_READY', `IDE worker 握手超时 (${readyTimeoutMs}ms)`, true));
       this.readyReject = null;
       child.kill();
     }, readyTimeoutMs);
@@ -203,15 +203,15 @@ export class OmpWorkerClient {
   }
 
   /** 下行帧分发：握手/应答/增量/日志 */
-  private handleFrame(frame: OmpWorkerToMainFrame): void {
+  private handleFrame(frame: IdeToolWorkerToMainFrame): void {
     if (!isWorkerToMainFrame(frame)) {
-      this.log('warn', 'omp worker 下行帧不合法');
+      this.log('warn', 'IDE worker 下行帧不合法');
       return;
     }
     switch (frame.type) {
       case 'ready':
         this.readyDone = true;
-        this.log('info', `omp worker 就绪 (omp=${frame.ompVersion}, tools=${frame.tools.length})`);
+        this.log('info', `IDE worker 就绪 (IDE=${frame.ideToolVersion}, tools=${frame.tools.length})`);
         this.readyResolve?.();
         this.readyResolve = null;
         this.readyReject = null;
@@ -220,7 +220,7 @@ export class OmpWorkerClient {
         this.settle(frame.id, undefined, frame.result);
         break;
       case 'error':
-        this.settle(frame.id, new OmpRpcError(frame.code, frame.message, frame.recoverable));
+        this.settle(frame.id, new IdeToolRpcError(frame.code, frame.message, frame.recoverable));
         break;
       case 'update':
         this.pending.get(frame.id)?.onUpdate?.(frame.partial);
@@ -234,16 +234,16 @@ export class OmpWorkerClient {
   }
 
   /** 退出收口：拒绝全部进行中请求（CRASHED 可恢复），清空握手与子进程状态（仅处理当前进程，旧进程残留退出事件直接忽略） */
-  private handleExit(code: number | null, signal: string | null, source: OmpWorkerProcess): void {
+  private handleExit(code: number | null, signal: string | null, source: IdeToolWorkerProcess): void {
     // info shutdown 后旧进程 exit 异步到达时新进程可能已在启动，此事件不得污染新进程状态
     if (this.child !== source) return;
     this.child = null;
     this.readyDone = false;
     this.parser.flush();
     const tail = this.stderrTail.trim();
-    const crash = new OmpRpcError(
+    const crash = new IdeToolRpcError(
       'CRASHED',
-      `omp worker 已退出 (code=${code ?? signal ?? 'unknown'})${tail ? `: ${tail}` : ''}`,
+      `IDE worker 已退出 (code=${code ?? signal ?? 'unknown'})${tail ? `: ${tail}` : ''}`,
       true,
     );
     this.readyReject?.(crash);
@@ -259,7 +259,7 @@ export class OmpWorkerClient {
 
   /** 发送请求帧并等待应答（id 路由 + 超时 + 中止收口） */
   private sendRequest(
-    build: (id: number) => OmpMainToWorkerFrame,
+    build: (id: number) => IdeToolMainToWorkerFrame,
     timeoutMs: number,
     signal?: AbortSignal,
     onUpdate?: (partial: unknown) => void,
@@ -269,11 +269,11 @@ export class OmpWorkerClient {
       const timer = setTimeout(() => {
         // info 超时收口：拒绝并通知 worker 取消，防止 worker 端继续执行
         this.writeFrame({ op: 'cancel', targetId: id });
-        this.settle(id, new OmpRpcError('TIMEOUT', `omp 请求超时 (${timeoutMs}ms)`, true));
+        this.settle(id, new IdeToolRpcError('TIMEOUT', `IDE 请求超时 (${timeoutMs}ms)`, true));
       }, timeoutMs);
       const onAbort = () => {
         this.writeFrame({ op: 'cancel', targetId: id });
-        this.settle(id, new OmpRpcError('CANCELLED', '调用已中止', false));
+        this.settle(id, new IdeToolRpcError('CANCELLED', '调用已中止', false));
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       this.pending.set(id, { resolve, reject, onUpdate, timer, signal, onAbort });
@@ -282,7 +282,7 @@ export class OmpWorkerClient {
   }
 
   /** 统一收口：清定时器/移除中止监听/移出请求表后回包 */
-  private settle(id: number, error?: OmpRpcError, result?: unknown): void {
+  private settle(id: number, error?: IdeToolRpcError, result?: unknown): void {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);
@@ -293,12 +293,12 @@ export class OmpWorkerClient {
   }
 
   /** 写一帧到 worker stdin（worker 未启动/已退出时静默丢弃，后续调用会触发重启） */
-  private writeFrame(frame: OmpMainToWorkerFrame): void {
+  private writeFrame(frame: IdeToolMainToWorkerFrame): void {
     if (!this.child) return;
     try {
       this.child.stdin.write(encodeOmpFrame(frame));
     } catch (error) {
-      this.log('warn', `omp worker 写帧失败: ${String(error)}`);
+      this.log('warn', `IDE worker 写帧失败: ${String(error)}`);
     }
   }
 
@@ -321,17 +321,17 @@ export class OmpWorkerClient {
   }
 }
 
-// info 进程级单例：omp worker 全主进程共用一个 Bun 子进程
-let singleton: OmpWorkerClient | null = null;
+// info 进程级单例：IDE worker 全主进程共用一个 Bun 子进程
+let singleton: IdeToolWorkerClient | null = null;
 
-/** 获取进程级 omp worker 客户端单例（懒创建） */
-export function getOmpWorkerClient(): OmpWorkerClient {
-  if (!singleton) singleton = new OmpWorkerClient();
+/** 获取进程级 IDE worker 客户端单例（懒创建） */
+export function getIdeToolWorkerClient(): IdeToolWorkerClient {
+  if (!singleton) singleton = new IdeToolWorkerClient();
   return singleton;
 }
 
 /** 重置单例（仅测试使用；进行中请求随旧实例退出收口） */
-export function resetOmpWorkerClientForTests(): void {
+export function resetIdeToolWorkerClientForTests(): void {
   singleton?.shutdown();
   singleton = null;
 }

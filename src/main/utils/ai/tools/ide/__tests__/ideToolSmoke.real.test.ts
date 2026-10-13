@@ -1,22 +1,22 @@
-// info omp 真实 Bun worker 集成冒烟测试（默认跳过，YUAN_OMP_SMOKE=1 启用）
-// info 前置：node scripts/bundle-omp.mjs 已产出 build/omp/dist/omp-worker.js
-// info 运行：npx cross-env YUAN_OMP_SMOKE=1 jest src/main/utils/ai/tools/omp/__tests__/ompSmoke.real.test.ts
+// info IDE 真实 Bun worker 集成冒烟测试（默认跳过，YUAN_OMP_SMOKE=1 启用）
+// info 前置：node scripts/bundle-ide-tool.mjs 已产出 build/ide/dist/ide-tool-worker.js
+// info 运行：npx cross-env YUAN_OMP_SMOKE=1 jest src/main/utils/ai/tools/ide/__tests__/ideToolSmoke.real.test.ts
 // info 覆盖：握手 / RPC P95 基准(≤15ms) / write→read 中文+反斜杠路径 / hashline edit / grep / glob / 大结果完整性 / 崩溃自动重启
 
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { OmpCallInput } from '../clientTypes';
-import { getOmpWorkerClient, resetOmpWorkerClientForTests } from '../OmpWorkerClient';
-import type { OmpToolName } from '../protocol';
+import type { IdeToolCallInput } from '../clientTypes';
+import { getIdeToolWorkerClient, resetIdeToolWorkerClientForTests } from '../IdeToolWorkerClient';
+import type { IdeToolName } from '../protocol';
 
 jest.setTimeout(180_000);
 
 // info env 未开启时整组跳过（常规 CI 不拉起真实 Bun 进程）
 const maybe = process.env.YUAN_OMP_SMOKE === '1' ? describe : describe.skip;
 
-/** omp 工具结果文本提取（content[].text 拼接） */
+/** IDE 工具结果文本提取（content[].text 拼接） */
 function resultText(result: unknown): string {
   const shaped = result as { content?: Array<{ text?: string }> } | null;
   return (shaped?.content ?? [])
@@ -31,28 +31,28 @@ function percentile(durations: number[], ratio: number): number {
   return sorted[index];
 }
 
-maybe('omp worker 真实冒烟', () => {
-  const client = getOmpWorkerClient();
-  const cwd = mkdtempSync(join(tmpdir(), 'omp-smoke-'));
-  const sessionKey = `omp-smoke-${Date.now()}`;
+maybe('IDE worker 真实冒烟', () => {
+  const client = getIdeToolWorkerClient();
+  const cwd = mkdtempSync(join(tmpdir(), 'IDE-smoke-'));
+  const sessionKey = `IDE-smoke-${Date.now()}`;
 
-  /** 调用 omp 工具（临时目录为工作区） */
-  function callTool(tool: OmpToolName, params: unknown): Promise<unknown> {
-    const input: OmpCallInput = { sessionKey, cwd, tool, params, timeoutMs: 60_000 };
+  /** 调用 IDE 工具（临时目录为工作区） */
+  function callTool(tool: IdeToolName, params: unknown): Promise<unknown> {
+    const input: IdeToolCallInput = { sessionKey, cwd, tool, params, timeoutMs: 60_000 };
     return client.call(input);
   }
 
   beforeAll(async () => {
     // info fail-loud：bundle 产物缺失时给出明确指引
-    if (!existsSync(join(process.cwd(), 'build', 'omp', 'dist', 'omp-worker.js'))) {
-      throw new Error('omp worker 产物缺失，请先执行 node scripts/bundle-omp.mjs');
+    if (!existsSync(join(process.cwd(), 'build', 'ide', 'dist', 'ide-tool-worker.js'))) {
+      throw new Error('IDE worker 产物缺失，请先执行 node scripts/bundle-ide-tool.mjs');
     }
     await client.ping();
   }, 60_000);
 
   afterAll(async () => {
     await client.disposeSession(sessionKey).catch(() => undefined);
-    resetOmpWorkerClientForTests();
+    resetIdeToolWorkerClientForTests();
     rmSync(cwd, { recursive: true, force: true });
   }, 30_000);
 
@@ -66,7 +66,7 @@ maybe('omp worker 真实冒烟', () => {
     }
     const p95 = percentile(durations, 0.95);
     // info 输出基准数据供验收记录（P50/P95）
-    process.stdout.write(`[omp-smoke] ping P50=${percentile(durations, 0.5).toFixed(2)}ms P95=${p95.toFixed(2)}ms\n`);
+    process.stdout.write(`[IDE-smoke] ping P50=${percentile(durations, 0.5).toFixed(2)}ms P95=${p95.toFixed(2)}ms\n`);
     expect(p95).toBeLessThanOrEqual(15);
   });
 
@@ -108,8 +108,8 @@ maybe('omp worker 真实冒烟', () => {
   });
 
   it('bash 执行：持久 shell 回显命令输出', async () => {
-    const result = resultText(await callTool('bash', { command: 'echo omp-bash-ok' }));
-    expect(result).toContain('omp-bash-ok');
+    const result = resultText(await callTool('bash', { command: 'echo IDE-bash-ok' }));
+    expect(result).toContain('IDE-bash-ok');
   });
 
   it('ast_grep 结构化搜索：命中函数标识符（AST 内核）', async () => {
@@ -120,8 +120,8 @@ maybe('omp worker 真实冒烟', () => {
     expect(result.toLowerCase()).not.toContain('error');
   });
 
-  it('大结果读取：按 omp 原生 150KB 字节预算截断且透传 truncation 元数据', async () => {
-    // info omp 上游语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
+  it('大结果读取：按 IDE 原生 150KB 字节预算截断且透传 truncation 元数据', async () => {
+    // info IDE 上游语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
     const bigContent = `${'A'.repeat(2 * 1024 * 1024)}\nEND-MARKER`;
     writeFileSync(join(cwd, 'big.txt'), bigContent, 'utf-8');
     const result = (await callTool('read', { path: 'big.txt:raw' })) as {
@@ -139,7 +139,7 @@ maybe('omp worker 真实冒烟', () => {
     expect(truncation?.outputBytes).toBe(153_600);
   });
 
-  it('describe 分档：edit 按活跃模型动态产出变体（omp 原生 classifyModel 机制）', async () => {
+  it('describe 分档：edit 按活跃模型动态产出变体（IDE 原生 classifyModel 机制）', async () => {
     // info 无模型/非分档模型 → full 密度 hashline 变体（与 catalog dump 同源）；deepseek 族 → 自动回落 replace
     const [defaultVariant, deepseekVariant, claudeVariant] = await Promise.all([
       client.describe('edit'),
@@ -151,7 +151,7 @@ maybe('omp worker 真实冒烟', () => {
     // info 分档同时切换参数 schema：hashline input patch 文本 vs replace old/new 文本对
     expect(JSON.stringify(deepseekVariant.parameters)).not.toBe(JSON.stringify(defaultVariant.parameters));
     process.stdout.write(
-      `[omp-smoke] edit 分档描述长度 default=${defaultVariant.description.length} deepseek(replace)=${deepseekVariant.description.length}\n`,
+      `[IDE-smoke] edit 分档描述长度 default=${defaultVariant.description.length} deepseek(replace)=${deepseekVariant.description.length}\n`,
     );
   });
 
@@ -165,7 +165,7 @@ maybe('omp worker 真实冒烟', () => {
     }
     const p95 = percentile(durations, 0.95);
     process.stdout.write(
-      `[omp-smoke] describe P50=${percentile(durations, 0.5).toFixed(2)}ms P95=${p95.toFixed(2)}ms\n`,
+      `[IDE-smoke] describe P50=${percentile(durations, 0.5).toFixed(2)}ms P95=${p95.toFixed(2)}ms\n`,
     );
     expect(p95).toBeLessThanOrEqual(15);
   });

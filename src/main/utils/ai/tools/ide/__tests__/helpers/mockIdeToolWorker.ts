@@ -1,21 +1,21 @@
-// info OmpWorkerClient 单元测试专用 mock：模拟 omp Bun worker 的握手/应答/流式/崩溃行为
-// info 纯 EventEmitter 实现 OmpWorkerProcess 最小行为面，不启动真实进程
+// info IdeToolWorkerClient 单元测试专用 mock：模拟 IDE Bun worker 的握手/应答/流式/崩溃行为
+// info 纯 EventEmitter 实现 IdeToolWorkerProcess 最小行为面，不启动真实进程
 
 import { EventEmitter } from 'node:events';
 
-import type { OmpSpawnImpl, OmpWorkerProcess } from '../../clientTypes';
-import { encodeOmpFrame, type OmpRpcErrorCode } from '../../protocol';
+import type { IdeToolSpawnImpl, IdeToolWorkerProcess } from '../../clientTypes';
+import { encodeOmpFrame, type IdeToolRpcErrorCode } from '../../protocol';
 
 /** mock worker 句柄（测试驱动下行帧并观测上行帧） */
 export interface MockOmpWorker {
   /** 伪造子进程（spawnImpl 返回值） */
-  readonly child: OmpWorkerProcess;
+  readonly child: IdeToolWorkerProcess;
   /** 发送 ready 握手帧 */
-  emitReady(ompVersion?: string): void;
+  emitReady(ideToolVersion?: string): void;
   /** 发送成功应答帧 */
   emitOk(id: number, result: unknown): void;
   /** 发送错误应答帧 */
-  emitError(id: number, code: OmpRpcErrorCode, message: string, recoverable: boolean): void;
+  emitError(id: number, code: IdeToolRpcErrorCode, message: string, recoverable: boolean): void;
   /** 发送流式增量帧 */
   emitUpdate(id: number, partial: unknown): void;
   /** 发送任意原始 stdout 文本（含损坏行） */
@@ -35,7 +35,7 @@ export interface MockOmpWorker {
 }
 
 /** 创建 mock worker 与配套 spawnImpl */
-export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: OmpSpawnImpl } {
+export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: IdeToolSpawnImpl } {
   // info 生命周期事件总线（exit/error）
   const lifecycle = new EventEmitter();
   // info stdout/stderr 数据总线
@@ -68,7 +68,7 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: OmpSp
     }
   };
 
-  const child: OmpWorkerProcess = {
+  const child: IdeToolWorkerProcess = {
     stdout: {
       on: (event, listener) => {
         stdout.on(event, listener);
@@ -97,8 +97,8 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: OmpSp
 
   const worker: MockOmpWorker = {
     child,
-    emitReady: (ompVersion = 'test-omp') => {
-      emitLine(encodeOmpFrame({ type: 'ready', ompVersion, tools: ['read', 'write', 'edit', 'grep', 'glob'] }));
+    emitReady: (ideToolVersion = 'test-IDE') => {
+      emitLine(encodeOmpFrame({ type: 'ready', ideToolVersion, tools: ['read', 'write', 'edit', 'grep', 'glob'] }));
     },
     emitOk: (id, result) => {
       emitLine(encodeOmpFrame({ type: 'ok', id, result }));
@@ -131,7 +131,7 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: OmpSp
     isKilled: () => state.killed,
   };
 
-  const spawnImpl: OmpSpawnImpl = () => child;
+  const spawnImpl: IdeToolSpawnImpl = () => child;
 
   return { worker, spawnImpl };
 }

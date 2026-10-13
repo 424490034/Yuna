@@ -108,13 +108,13 @@ import { openclawEditTool } from '../../../ai/tools/openclaw/edit/tool';
 import { openclawGlobTool } from '../../../ai/tools/openclaw/glob/tool';
 import { openclawGrepTool } from '../../../ai/tools/openclaw/grep/tool';
 
-// info omp 灰度开关：omp 模式下旧文件工具被 omp 代理五件套（read/write/edit/grep/glob）替代
-import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
+// info IDE 灰度开关：IDE 模式下旧文件工具被 IDE 代理五件套（read/write/edit/grep/glob）替代
+import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
 import {
-  createOmpProxyTools,
-  refreshOmpProxyDescriptions,
-  type OmpDescribeRefreshResult,
-} from '../../../ai/tools/omp/proxy/ompProxyTools';
+  createIdeToolProxies,
+  refreshIdeToolProxyDescriptions,
+  type IdeToolDescribeRefreshResult,
+} from '../../../ai/tools/ide/proxy/ideToolProxies';
 
 // info 工具辅助函数 — 从 AnyAgentTool 构建 ToolEntry
 // info 使用传值方式绑定 execute，防止循环引用
@@ -142,9 +142,9 @@ function legacyToEntry(toolDef: AnyAgentTool<any>, namespace: string): ToolEntry
   };
 }
 
-// info 旧文件工具注册（omp 模式跳过：read/write/searchInFilesRg 由 omp 代理五件套接管）
+// info 旧文件工具注册（IDE 模式跳过：read/write/searchInFilesRg 由 IDE 代理五件套接管）
 function legacyFileToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() === 'omp') return [];
+  if (getAiToolsMode() === 'ide') return [];
   return [
     legacyToEntry(readFile, 'legacy.basics'),
     legacyToEntry(writeFile, 'legacy.basics'),
@@ -152,9 +152,9 @@ function legacyFileToolEntries(): ToolEntry[] {
   ];
 }
 
-// info openclaw 文件编辑类工具注册（omp 模式跳过：edit/glob/grep 由 omp 代理接管）
+// info openclaw 文件编辑类工具注册（IDE 模式跳过：edit/glob/grep 由 IDE 代理接管）
 function legacyOpenclawFileToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() === 'omp') return [];
+  if (getAiToolsMode() === 'ide') return [];
   return [
     legacyToEntry(openclawEditTool, 'legacy.openclaw'),
     legacyToEntry(openclawGlobTool, 'legacy.openclaw'),
@@ -162,10 +162,10 @@ function legacyOpenclawFileToolEntries(): ToolEntry[] {
   ];
 }
 
-// info omp 代理工具注册（仅 omp 模式；OmpWorkerClient 懒启动，注册期不会拉起 worker 进程）
-// info omp 专用包装把 description/inputSchema 定义为 getter 透传 proxy 对象：
+// info IDE 代理工具注册（仅 IDE 模式；IdeToolWorkerClient 懒启动，注册期不会拉起 worker 进程）
+// info IDE 专用包装把 description/inputSchema 定义为 getter 透传 proxy 对象：
 // info describe 分档刷新（edit hashline→replace 变体）写回 proxy 后，每轮序列化无需重建包装即生效
-/** 已注册 omp 代理工具实例组（供 refreshRegisteredOmpProxyDescriptions 按模型刷新） */
+/** 已注册 IDE 代理工具实例组（供 refreshRegisteredOmpProxyDescriptions 按模型刷新） */
 let registeredOmpProxyTools: AnyAgentTool[] = [];
 
 /** 在目标对象上定义 getter，读取时透传源对象对应属性的当前值 */
@@ -176,8 +176,8 @@ function defineForwardGetter(target: object, key: string, source: object): void 
   });
 }
 
-/** omp 代理工具专用 ToolEntry 构建：ToolEntry.description 与 aiTool 包装的 description/inputSchema 均 getter 化 */
-function ompProxyToEntry(toolDef: AnyAgentTool, namespace: string): ToolEntry {
+/** IDE 代理工具专用 ToolEntry 构建：ToolEntry.description 与 aiTool 包装的 description/inputSchema 均 getter 化 */
+function ideProxyToEntry(toolDef: AnyAgentTool, namespace: string): ToolEntry {
   const entry = legacyToEntry(toolDef, namespace);
   defineForwardGetter(entry, 'description', toolDef);
   const wrappedTool = entry.tool as Record<string, unknown>;
@@ -191,20 +191,20 @@ function ompProxyToEntry(toolDef: AnyAgentTool, namespace: string): ToolEntry {
   return entry;
 }
 
-function ompProxyToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() !== 'omp') return [];
-  registeredOmpProxyTools = createOmpProxyTools();
+function ideProxyToolEntries(): ToolEntry[] {
+  if (getAiToolsMode() !== 'ide') return [];
+  registeredOmpProxyTools = createIdeToolProxies();
   return registeredOmpProxyTools.map((proxyTool) =>
-    ompProxyToEntry(proxyTool, 'legacy.omp'),
+    ideProxyToEntry(proxyTool, 'legacy.ide'),
   );
 }
 
-/** 按本轮活跃模型刷新已注册 omp 代理工具分档描述（omp describe 帧，fail-open；未注册返回 null） */
+/** 按本轮活跃模型刷新已注册 IDE 代理工具分档描述（IDE describe 帧，fail-open；未注册返回 null） */
 export async function refreshRegisteredOmpProxyDescriptions(
   model?: string,
-): Promise<OmpDescribeRefreshResult | null> {
+): Promise<IdeToolDescribeRefreshResult | null> {
   if (registeredOmpProxyTools.length === 0) return null;
-  return refreshOmpProxyDescriptions(registeredOmpProxyTools, { model });
+  return refreshIdeToolProxyDescriptions(registeredOmpProxyTools, { model });
 }
 
 // info 注册所有旧工具到 ToolRegistry
@@ -307,8 +307,8 @@ export function registerLegacyTools(registry: ToolRegistry): void {
     legacyToEntry(browserStopNetworkCapture, 'legacy.browser'),
     legacyToEntry(browserDownloadCaptured, 'legacy.browser'),
 
-    // info omp 代理分组（仅 omp 模式生效）
-    ...ompProxyToolEntries(),
+    // info IDE 代理分组（仅 IDE 模式生效）
+    ...ideProxyToolEntries(),
   ];
 
   registry.registerAll(entries);

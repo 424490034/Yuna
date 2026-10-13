@@ -1,0 +1,117 @@
+// info idePromptAssemblerCore 单测：能力描述符构建 + 节门控 + Specialized Tools 逐项门控 + 与 base 去重
+import {
+  assembleAdaptiveIdeCore,
+  assembleAdaptivePromptSections,
+  buildIdePromptDescriptor,
+  type IdePromptCapabilityDescriptor,
+} from '../idePromptAssemblerCore';
+
+/** 测试用最小 ide-core 源文本（含恒保留节与门控节） */
+const IDE_CORE = [
+  'RFC preamble line.',
+  '',
+  '# Engineering',
+  '- keep eng',
+  '',
+  '# Tool Policy',
+  '## Specialized Tools',
+  '- File reads: `read`.',
+  '- Shell: `bash`.',
+  '- LSP: `lsp`.',
+  '',
+  '# Exploration',
+  '- locate first',
+  '',
+  '# Delegation',
+  '- fan out via TaskCreate',
+  '',
+  '# Delivery',
+  '- contract',
+].join('\n');
+
+/** 构造指定工具集的能力描述符 */
+function descriptorWith(toolNames: string[]): IdePromptCapabilityDescriptor {
+  return {
+    hasWorkspace: true,
+    nativeToolMode: true,
+    mode: 'default',
+    toolNames: new Set(toolNames),
+  };
+}
+
+const FULL_TOOLS = ['read', 'write', 'edit', 'grep', 'glob', 'lsp', 'lsp_diagnostics', 'bash', 'run_command', 'TaskCreate'];
+
+describe('buildIdePromptDescriptor', () => {
+  it('native + 工作区：含 bash/ast_grep 与文件类工具', () => {
+    const d = buildIdePromptDescriptor({ nativeToolMode: true, hasWorkspace: true, mode: 'default' });
+    expect(d.toolNames.has('bash')).toBe(true);
+    expect(d.toolNames.has('ast_grep')).toBe(true);
+    expect(d.toolNames.has('read')).toBe(true);
+  });
+
+  it('无工作区：文件类工具缺失', () => {
+    const d = buildIdePromptDescriptor({ nativeToolMode: true, hasWorkspace: false, mode: 'default' });
+    expect(d.toolNames.has('read')).toBe(false);
+    expect(d.toolNames.has('bash')).toBe(false);
+  });
+});
+
+describe('assembleAdaptiveIdeCore 节门控', () => {
+  it('能力齐备：保留门控节与工具 bullet', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(FULL_TOOLS), IDE_CORE);
+    expect(out).toContain('# Exploration');
+    expect(out).toContain('# Delegation');
+    expect(out).toContain('`bash`');
+    expect(out).toContain('`lsp`');
+  });
+
+  it('无 bash：裁剪 bash bullet，保留 read/lsp', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(FULL_TOOLS.filter((t) => t !== 'bash')), IDE_CORE);
+    expect(out).not.toContain('`bash`');
+    expect(out).toContain('`read`');
+    expect(out).toContain('`lsp`');
+  });
+
+  it('无 lsp：裁剪 lsp bullet', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(FULL_TOOLS.filter((t) => t !== 'lsp')), IDE_CORE);
+    expect(out).not.toContain('`lsp`');
+  });
+
+  it('缺 grep/glob/read：裁剪 Exploration 节', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['TaskCreate']), IDE_CORE);
+    expect(out).not.toContain('# Exploration');
+    expect(out).toContain('# Delegation');
+  });
+
+  it('缺 TaskCreate：裁剪 Delegation 节', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'grep', 'glob']), IDE_CORE);
+    expect(out).not.toContain('# Delegation');
+  });
+
+  it('恒保留节（Engineering/Delivery/前言）不受门控', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['TaskCreate']), IDE_CORE);
+    expect(out).toContain('RFC preamble line.');
+    expect(out).toContain('# Engineering');
+    expect(out).toContain('# Delivery');
+  });
+});
+
+describe('assembleAdaptivePromptSections 与 base 去重协同', () => {
+  it('base 恒首段，ide-core 门控后拼接', () => {
+    const sections = assembleAdaptivePromptSections(descriptorWith(FULL_TOOLS), 'BASE', IDE_CORE);
+    expect(sections[0]).toBe('BASE');
+    expect(sections.length).toBe(2);
+    expect(sections[1]).toContain('# Exploration');
+  });
+
+  it('ide-core 与 base 重复段被剔除', () => {
+    // info base 段落 '# Delivery\n- contract' 与 ide-core 的 Delivery 节完全一致 → 去重后不再出现
+    const sections = assembleAdaptivePromptSections(
+      descriptorWith(FULL_TOOLS),
+      '# Delivery\n- contract',
+      IDE_CORE,
+    );
+    expect(sections[1]).not.toContain('# Delivery');
+    expect(sections[1]).toContain('# Engineering');
+  });
+});

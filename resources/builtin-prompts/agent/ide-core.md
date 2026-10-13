@@ -1,9 +1,9 @@
 ---
-key: agent.omp.core
-title: 执行纪律系统提示词（omp 工具模式）
+key: agent.ide.core
+title: 执行纪律系统提示词（IDE 工具模式）
 category: agent
 version: 1
-description: omp 工具模式下注入的执行纪律提示词（工程准则 / 工具策略 / 委派 / 工作流 / 交付契约 / 关键禁令），英文原文按 IDE 能力裁剪
+description: IDE 工具模式下注入的执行纪律提示词（工程准则 / 工具策略 / 委派 / 工作流 / 交付契约 / 关键禁令），英文原文按 IDE 能力裁剪
 ---
 
 RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. `NEVER` = `MUST NOT`; `AVOID` = `SHOULD NOT`.
@@ -45,7 +45,7 @@ MUST use the specialized tool over a shell/command equivalent:
 
 # Delegation
 Delegation preferred. Once the design settles, SHOULD fan substantial work out to TaskCreate subagents; multi-file changes, refactors, features, tests, and investigations are strong candidates. Judge small single-file/interactive work inline.
-- NEVER open with a scout: scope with `grep`/`glob`/`read` yourself first.
+- NEVER delegate exploration up-front: scope with `grep`/`glob`/`read` yourself first.
 - NEVER delegate one slice, an already-open slice, cleanup (comment trims, changelog lines, formatting, sub-30-line edits), or a direct question: do it yourself.
 - Spawn → keep working → consume the delivered result; use wait_agent only when completely blocked.
 

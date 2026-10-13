@@ -25,7 +25,7 @@ const SEARCH_THRESHOLD_CHARS = 20_000;
 
 /**
  * 未列名工具通用阈值（50KB，全工具统一截断口径）：
- * list_dir/web_fetch/omp 代理工具/task 系列等此前为 null（永不持久化），
+ * list_dir/web_fetch/IDE 代理工具/task 系列等此前为 null（永不持久化），
  * 超大结果全量回灌下一步请求是单请求 token 失控的主因之一
  */
 const GENERIC_THRESHOLD_CHARS = 50_000;

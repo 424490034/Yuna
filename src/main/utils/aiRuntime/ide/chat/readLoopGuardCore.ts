@@ -40,7 +40,7 @@ export class ReadLoopTracker {
   /**
    * 记录一次读取并判定是否注入环路提示
    * @param threadKey 线程隔离键
-   * @param relPath 读取路径（同路径不同 selector 视为不同窗口？——omp 按输出指纹判定，此处按 path 聚合）
+   * @param relPath 读取路径（同路径不同 selector 视为不同窗口？——IDE 按输出指纹判定，此处按 path 聚合）
    * @param outputText 本次读取的完整输出文本
    */
   record(threadKey: string, relPath: string, outputText: string): string | null {

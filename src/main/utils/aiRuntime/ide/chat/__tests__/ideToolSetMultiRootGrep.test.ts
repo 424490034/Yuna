@@ -99,7 +99,7 @@ describe('buildIdeToolSet — 多根工作区 grep 参考项目根寻址', () =>
   let set: Record<string, unknown>;
 
   beforeAll(async () => {
-    // info 强制 legacy 文件工具模式：本用例验证 IDE 自建 grep 的多根寻址（omp 模式下五件套会被代理工具替换）
+    // info 强制 legacy 文件工具模式：本用例验证 IDE 自建 grep 的多根寻址（IDE 模式下五件套会被代理工具替换）
     process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeMainWorkspace();
     referenceRoot = makeReferenceRoot();

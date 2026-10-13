@@ -1,8 +1,8 @@
-// info OmpWorkerClient 请求路由测试：id 路由、乱序应答、update 透传、超时/中止收口、会话 LRU、ping/describe
+// info IdeToolWorkerClient 请求路由测试：id 路由、乱序应答、update 透传、超时/中止收口、会话 LRU、ping/describe
 
-import { OmpWorkerClient } from '../OmpWorkerClient';
-import { OmpRpcError, type OmpWorkerClientOptions } from '../clientTypes';
-import { createMockOmpWorker, type MockOmpWorker } from './helpers/mockOmpWorker';
+import { IdeToolWorkerClient } from '../IdeToolWorkerClient';
+import { IdeToolRpcError, type IdeToolWorkerClientOptions } from '../clientTypes';
+import { createMockOmpWorker, type MockOmpWorker } from './helpers/mockIdeToolWorker';
 
 /** 轮询等待条件成立（jest 真实定时器） */
 async function waitFor(check: () => boolean, timeoutMs = 500): Promise<void> {
@@ -14,7 +14,7 @@ async function waitFor(check: () => boolean, timeoutMs = 500): Promise<void> {
 }
 
 /** 发起握手：等 spawn/监听器就绪后再发 ready 帧（规避 mock 时序竞态） */
-async function handshake(worker: MockOmpWorker, client: OmpWorkerClient): Promise<void> {
+async function handshake(worker: MockOmpWorker, client: IdeToolWorkerClient): Promise<void> {
   const pending = client.ensureReady();
   await new Promise((resolve) => setTimeout(resolve, 0));
   worker.emitReady();
@@ -22,8 +22,8 @@ async function handshake(worker: MockOmpWorker, client: OmpWorkerClient): Promis
 }
 
 /** 构造注入 mock spawn 的客户端（可覆盖选项） */
-function makeClient(worker: MockOmpWorker, overrides: Partial<OmpWorkerClientOptions> = {}): OmpWorkerClient {
-  return new OmpWorkerClient({
+function makeClient(worker: MockOmpWorker, overrides: Partial<IdeToolWorkerClientOptions> = {}): IdeToolWorkerClient {
+  return new IdeToolWorkerClient({
     bunResolver: async () => 'mock-bun.exe',
     workerEntry: 'mock-worker.js',
     spawnImpl: () => worker.child,
@@ -36,7 +36,7 @@ function framesOfOp(worker: MockOmpWorker, op: string): unknown[] {
   return worker.frames().filter((frame) => (frame as { op?: string }).op === op);
 }
 
-describe('OmpWorkerClient 请求路由', () => {
+describe('IdeToolWorkerClient 请求路由', () => {
   it('请求-应答按 id 路由', async () => {
     const { worker } = createMockOmpWorker();
     const client = makeClient(worker);
@@ -166,14 +166,14 @@ describe('OmpWorkerClient 请求路由', () => {
     await expect(describePending).resolves.toEqual({ description: 'd', parameters: {} });
   });
 
-  it('worker 错误帧映射为 OmpRpcError', async () => {
+  it('worker 错误帧映射为 IdeToolRpcError', async () => {
     const { worker } = createMockOmpWorker();
     const client = makeClient(worker);
     await handshake(worker, client);
     const pending = client.call({ sessionKey: 's1', cwd: 'D:\\w', tool: 'read', params: {} });
     await waitFor(() => worker.writes.length > 0);
     worker.emitError(1, 'TOOL_ERROR', '文件不存在', false);
-    const error = (await pending.catch((caught: unknown) => caught)) as OmpRpcError;
+    const error = (await pending.catch((caught: unknown) => caught)) as IdeToolRpcError;
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe('TOOL_ERROR');
     expect(error.recoverable).toBe(false);

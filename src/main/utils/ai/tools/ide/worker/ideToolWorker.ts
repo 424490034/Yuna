@@ -1,5 +1,5 @@
-// info omp 常驻 Bun worker 入口：经 stdin/stdout JSONL RPC 驱动 omp 上游工具
-// info 由 scripts/bundle-omp.mjs 打包到 resources/omp/omp-worker.js（bun build --target=bun）
+// info IDE 常驻 Bun worker 入口：经 stdin/stdout JSONL RPC 驱动 IDE 上游工具
+// info 由 scripts/bundle-IDE.mjs 打包到 resources/IDE/ide-tool-worker.js（bun build --target=bun）
 // info 仅支持捆绑 Bun 执行（EditTool 读 Bun.env、bun:sqlite、import with type:text 均 Bun 专属）
 // info 协议见 ../protocol.ts（与主进程共用类型与编解码）
 
@@ -9,20 +9,20 @@ import {
   BUILTIN_TOOLS,
   Settings,
   VERSION,
-  type OmpVendorTool,
-  type OmpVendorToolSession,
+  type IdeToolVendorTool,
+  type IdeToolVendorToolSession,
 } from '@oh-my-pi/pi-coding-agent';
 
 import {
   encodeOmpFrame,
   isMainToWorkerFrame,
-  isOmpToolName,
-  OmpJsonlParser,
-  type OmpCallFrame,
-  type OmpMainToWorkerFrame,
-  type OmpRpcErrorCode,
-  type OmpToolName,
-  type OmpWorkerToMainFrame,
+  isIdeToolName,
+  IdeToolJsonlParser,
+  type IdeToolCallFrame,
+  type IdeToolMainToWorkerFrame,
+  type IdeToolRpcErrorCode,
+  type IdeToolName,
+  type IdeToolWorkerToMainFrame,
 } from '../protocol';
 
 // info 会话 LRU 上限（主进程 dispose 显式清理，此为兜底防泄漏）
@@ -30,8 +30,8 @@ const MAX_SESSIONS = 32;
 
 // info worker 会话条目：ToolSession + 工具实例缓存 + 活跃模型（分档挂点）
 interface WorkerSession {
-  session: OmpVendorToolSession;
-  tools: Map<OmpToolName, OmpVendorTool>;
+  session: IdeToolVendorToolSession;
+  tools: Map<IdeToolName, IdeToolVendorTool>;
   activeModel?: string;
 }
 
@@ -44,7 +44,7 @@ const pending = new Map<number, AbortController>();
 /** describe 会话桶：按活跃模型隔离（session 闭包捕获本桶模型，杜绝并发 describe 帧的全局竞态） */
 const describeBuckets = new Map<
   string,
-  { session: OmpVendorToolSession; tools: Map<OmpToolName, OmpVendorTool> }
+  { session: IdeToolVendorToolSession; tools: Map<IdeToolName, IdeToolVendorTool> }
 >();
 
 /** describe 桶 LRU 上限（模型数有限，防泄漏兜底） */
@@ -53,7 +53,7 @@ const MAX_DESCRIBE_BUCKETS = 8;
 /** 取指定模型的 describe 会话桶（含工具实例缓存，跨帧复用 EditTool 等带管线的工厂产物） */
 function getDescribeBucket(
   model: string | undefined,
-): { session: OmpVendorToolSession; tools: Map<OmpToolName, OmpVendorTool> } {
+): { session: IdeToolVendorToolSession; tools: Map<IdeToolName, IdeToolVendorTool> } {
   const key = model ?? '';
   const existing = describeBuckets.get(key);
   if (existing) {
@@ -61,14 +61,14 @@ function getDescribeBucket(
     describeBuckets.set(key, existing);
     return existing;
   }
-  const bucket: { session: OmpVendorToolSession; tools: Map<OmpToolName, OmpVendorTool> } = {
+  const bucket: { session: IdeToolVendorToolSession; tools: Map<IdeToolName, IdeToolVendorTool> } = {
     session: {
       cwd: process.cwd(),
       hasUI: false,
       getSessionFile: () => null,
       getSessionSpawns: () => null,
       settings: Settings.isolated(),
-      // info 闭包捕获本桶模型：omp resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
+      // info 闭包捕获本桶模型：IDE resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
       getActiveModelString: () => model,
     },
     tools: new Map(),
@@ -83,7 +83,7 @@ function getDescribeBucket(
 }
 
 /** 向主进程写一帧（stdout 仅承载 JSONL，其余诊断一律走 stderr） */
-function send(frame: OmpWorkerToMainFrame): void {
+function send(frame: IdeToolWorkerToMainFrame): void {
   process.stdout.write(encodeOmpFrame(frame));
 }
 
@@ -96,7 +96,7 @@ function touchSession(sessionKey: string, cwd: string, model?: string): WorkerSe
     if (model !== undefined) existing.activeModel = model;
     return existing;
   }
-  // info 模型分档挂点：activeModel 由 call/describe 帧刷新，omp 内部 classifyModel 据此自动分档
+  // info 模型分档挂点：activeModel 由 call/describe 帧刷新，IDE 内部 classifyModel 据此自动分档
   const created: WorkerSession = {
     activeModel: model,
     tools: new Map(),
@@ -119,29 +119,29 @@ function touchSession(sessionKey: string, cwd: string, model?: string): WorkerSe
 }
 
 /** 取会话内工具实例（工厂产物缓存；edit 的 mode/description 每次 getter 动态求值） */
-async function getTool(entry: WorkerSession, toolName: OmpToolName): Promise<OmpVendorTool> {
+async function getTool(entry: WorkerSession, toolName: IdeToolName): Promise<IdeToolVendorTool> {
   const cached = entry.tools.get(toolName);
   if (cached) return cached;
   const factory = BUILTIN_TOOLS[toolName];
   if (typeof factory !== 'function') {
-    throw new Error(`omp 工具工厂缺失: ${toolName}`);
+    throw new Error(`IDE 工具工厂缺失: ${toolName}`);
   }
   const tool = await factory(entry.session);
   if (!tool) {
-    throw new Error(`omp 工具工厂返回空: ${toolName}`);
+    throw new Error(`IDE 工具工厂返回空: ${toolName}`);
   }
   entry.tools.set(toolName, tool);
   return tool;
 }
 
 /** 发送错误帧（统一收口） */
-function sendError(id: number, code: OmpRpcErrorCode, message: string, recoverable: boolean): void {
+function sendError(id: number, code: IdeToolRpcErrorCode, message: string, recoverable: boolean): void {
   send({ type: 'error', id, code, message, recoverable });
 }
 
 /** 处理单工具调用：执行 + update 流式透传 + 结果/错误回帧 */
-async function handleCall(frame: OmpCallFrame): Promise<void> {
-  if (!isOmpToolName(frame.tool)) {
+async function handleCall(frame: IdeToolCallFrame): Promise<void> {
+  if (!isIdeToolName(frame.tool)) {
     sendError(frame.id, 'UNKNOWN_TOOL', `未知工具: ${String(frame.tool)}`, false);
     return;
   }
@@ -168,8 +168,8 @@ async function handleCall(frame: OmpCallFrame): Promise<void> {
 }
 
 /** 处理 describe：取工具动态描述与参数 schema（edit 按活跃模型分档产出对应变体） */
-async function handleDescribe(id: number, model: string | undefined, toolName: OmpToolName): Promise<void> {
-  if (!isOmpToolName(toolName)) {
+async function handleDescribe(id: number, model: string | undefined, toolName: IdeToolName): Promise<void> {
+  if (!isIdeToolName(toolName)) {
     sendError(id, 'UNKNOWN_TOOL', `未知工具: ${String(toolName)}`, false);
     return;
   }
@@ -189,7 +189,7 @@ async function handleDescribe(id: number, model: string | undefined, toolName: O
 }
 
 /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */
-function dispatch(frame: OmpMainToWorkerFrame): void {
+function dispatch(frame: IdeToolMainToWorkerFrame): void {
   switch (frame.op) {
     case 'call':
       void handleCall(frame).catch((error: unknown) => {
@@ -219,21 +219,21 @@ function dispatch(frame: OmpMainToWorkerFrame): void {
 /** 主循环：stdin 字节流 → 流式解码 → 逐帧分发 */
 async function main(): Promise<void> {
   const decoder = new TextDecoder('utf-8');
-  const parser = new OmpJsonlParser<OmpMainToWorkerFrame>((reason) => {
-    process.stderr.write(`[omp-worker][corrupt-frame] ${reason}\n`);
+  const parser = new IdeToolJsonlParser<IdeToolMainToWorkerFrame>((reason) => {
+    process.stderr.write(`[ide-tool-worker][corrupt-frame] ${reason}\n`);
   });
   for await (const chunk of Bun.stdin.stream()) {
     const text = decoder.decode(chunk, { stream: true });
     for (const frame of parser.push(text)) {
       if (isMainToWorkerFrame(frame)) dispatch(frame);
-      else process.stderr.write(`[omp-worker][bad-frame] ${JSON.stringify(frame).slice(0, 200)}\n`);
+      else process.stderr.write(`[ide-tool-worker][bad-frame] ${JSON.stringify(frame).slice(0, 200)}\n`);
     }
   }
 }
 
 // info 启动即发握手帧（版本 + 工具清单），主进程以此为就绪标记
-send({ type: 'ready', ompVersion: VERSION, tools: Object.keys(BUILTIN_TOOLS) });
+send({ type: 'ready', ideToolVersion: VERSION, tools: Object.keys(BUILTIN_TOOLS) });
 void main().catch((error: unknown) => {
-  process.stderr.write(`[omp-worker][fatal] ${String(error)}\n`);
+  process.stderr.write(`[ide-tool-worker][fatal] ${String(error)}\n`);
   process.exit(1);
 });

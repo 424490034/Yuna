@@ -176,7 +176,7 @@ describe('appendStreamSalvageMessages', () => {
     expect(result[2]).toBe(prior[1]);
   });
 
-  it('恢复轮数上限为 2（对齐 omp 跨 turn 上限）', () => {
+  it('恢复轮数上限为 2（对齐 IDE 跨 turn 上限）', () => {
     expect(IDE_STREAM_SALVAGE_MAX).toBe(2);
   });
 });

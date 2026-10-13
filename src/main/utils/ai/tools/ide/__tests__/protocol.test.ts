@@ -1,17 +1,17 @@
-// info omp worker JSONL RPC 协议层测试：帧编解码、粘包/半包、损坏行、超限、类型守卫
+// info IDE worker JSONL RPC 协议层测试：帧编解码、粘包/半包、损坏行、超限、类型守卫
 
 import {
   encodeOmpFrame,
   isMainToWorkerFrame,
-  isOmpToolName,
+  isIdeToolName,
   isWorkerToMainFrame,
-  OMP_MAX_FRAME_CHARS,
-  OmpJsonlParser,
-  type OmpWorkerToMainFrame,
+  IDE_TOOL_MAX_FRAME_CHARS,
+  IdeToolJsonlParser,
+  type IdeToolWorkerToMainFrame,
 } from '../protocol';
 
 // info 构造一条合法的 worker → 主进程 ok 帧
-function makeOkFrame(id: number): OmpWorkerToMainFrame {
+function makeOkFrame(id: number): IdeToolWorkerToMainFrame {
   return { type: 'ok', id, result: { content: [{ type: 'text', text: 'done' }] } };
 }
 
@@ -39,28 +39,28 @@ describe('encodeOmpFrame', () => {
   });
 
   it('超过帧大小上限时抛错（fail-loud）', () => {
-    const big = { op: 'ping', id: 3, payload: 'x'.repeat(OMP_MAX_FRAME_CHARS) };
+    const big = { op: 'ping', id: 3, payload: 'x'.repeat(IDE_TOOL_MAX_FRAME_CHARS) };
     expect(() => encodeOmpFrame(big)).toThrow();
   });
 });
 
-describe('OmpJsonlParser', () => {
+describe('IdeToolJsonlParser', () => {
   it('解析单帧', () => {
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>();
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>();
     const frames = parser.push(encodeOmpFrame(makeOkFrame(1)));
     expect(frames).toHaveLength(1);
     expect(frames[0]).toEqual({ type: 'ok', id: 1, result: { content: [{ type: 'text', text: 'done' }] } });
   });
 
   it('粘包：一个 chunk 携带两帧', () => {
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>();
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>();
     const frames = parser.push(encodeOmpFrame(makeOkFrame(1)) + encodeOmpFrame(makeOkFrame(2)));
     expect(frames).toHaveLength(2);
     expect(frames.map((f) => (f as { id: number }).id)).toEqual([1, 2]);
   });
 
   it('半包：分片推送后补全', () => {
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>();
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>();
     const full = encodeOmpFrame(makeOkFrame(7));
     const cut = Math.floor(full.length / 2);
     expect(parser.push(full.slice(0, cut))).toHaveLength(0);
@@ -70,14 +70,14 @@ describe('OmpJsonlParser', () => {
   });
 
   it('容忍 \\r\\n 行结尾', () => {
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>();
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>();
     const frames = parser.push(encodeOmpFrame(makeOkFrame(1)).replace('\n', '\r\n'));
     expect(frames).toHaveLength(1);
   });
 
   it('损坏行跳过并回调 onCorrupt，不影响后续帧', () => {
     const corrupt: string[] = [];
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>((reason) => corrupt.push(reason));
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>((reason) => corrupt.push(reason));
     const input = `不是JSON\n${encodeOmpFrame(makeOkFrame(5))}`;
     const frames = parser.push(input);
     expect(frames).toHaveLength(1);
@@ -87,7 +87,7 @@ describe('OmpJsonlParser', () => {
 
   it('非对象 JSON 行视为损坏', () => {
     const corrupt: string[] = [];
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>(() => corrupt.push('bad'));
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>(() => corrupt.push('bad'));
     const frames = parser.push('"just a string"\n');
     expect(frames).toHaveLength(0);
     expect(corrupt).toHaveLength(1);
@@ -95,9 +95,9 @@ describe('OmpJsonlParser', () => {
 
   it('超限残帧清空缓冲并回调 onCorrupt', () => {
     const corrupt: string[] = [];
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>(() => corrupt.push('too-big'));
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>(() => corrupt.push('too-big'));
     // info 构造超过上限但无换行的残帧
-    parser.push('x'.repeat(OMP_MAX_FRAME_CHARS + 1));
+    parser.push('x'.repeat(IDE_TOOL_MAX_FRAME_CHARS + 1));
     expect(corrupt).toHaveLength(1);
     // info 缓冲已清空，后续帧正常解析
     const frames = parser.push(encodeOmpFrame(makeOkFrame(9)));
@@ -106,7 +106,7 @@ describe('OmpJsonlParser', () => {
 
   it('flush 将残留残帧按损坏处理', () => {
     const corrupt: string[] = [];
-    const parser = new OmpJsonlParser<OmpWorkerToMainFrame>(() => corrupt.push('leftover'));
+    const parser = new IdeToolJsonlParser<IdeToolWorkerToMainFrame>(() => corrupt.push('leftover'));
     parser.push('{"type":"ok","id":1');
     expect(parser.flush()).toHaveLength(0);
     expect(corrupt).toHaveLength(1);
@@ -115,16 +115,16 @@ describe('OmpJsonlParser', () => {
 });
 
 describe('类型守卫', () => {
-  it('isOmpToolName 仅放行白名单工具', () => {
-    expect(isOmpToolName('read')).toBe(true);
-    expect(isOmpToolName('edit')).toBe(true);
-    expect(isOmpToolName('bash')).toBe(false);
-    expect(isOmpToolName(42)).toBe(false);
+  it('isIdeToolName 仅放行白名单工具', () => {
+    expect(isIdeToolName('read')).toBe(true);
+    expect(isIdeToolName('edit')).toBe(true);
+    expect(isIdeToolName('bash')).toBe(false);
+    expect(isIdeToolName(42)).toBe(false);
   });
 
   it('isWorkerToMainFrame 按帧 type 判别', () => {
     expect(isWorkerToMainFrame(makeOkFrame(1))).toBe(true);
-    expect(isWorkerToMainFrame({ type: 'ready', ompVersion: '1', tools: [] })).toBe(true);
+    expect(isWorkerToMainFrame({ type: 'ready', ideToolVersion: '1', tools: [] })).toBe(true);
     expect(isWorkerToMainFrame({ type: 'error', id: 1, code: 'TIMEOUT', message: 'x', recoverable: true })).toBe(true);
     expect(isWorkerToMainFrame({ op: 'call', id: 1 })).toBe(false);
     expect(isWorkerToMainFrame('nope')).toBe(false);

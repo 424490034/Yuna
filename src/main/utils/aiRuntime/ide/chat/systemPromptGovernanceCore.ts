@@ -118,6 +118,21 @@ export function promptBlocksContain(sourceBlocks: string[], ruleBlocks: string[]
 }
 
 /**
+ * 追加块相对基准块的段级去重：基准为权威来源（先到），剔除追加块中与基准任一段落完全相同的段落，
+ * 保留追加块独有段。用于系统提示词并列块（如 base 与 ide-core）的语义重复消除。
+ * @param baseText 基准（权威）文本
+ * @param appendText 追加文本
+ * @returns 去重后的追加文本（全部被基准包含时为空串）
+ */
+export function dedupeAppendedBlocksAgainstBase(baseText: string, appendText: string): string {
+  const baseBlocks = splitComparablePromptBlocks(baseText);
+  const kept = splitComparablePromptBlocks(appendText).filter(
+    (block) => !promptBlocksContain(baseBlocks, [block]),
+  );
+  return kept.join('\n\n');
+}
+
+/**
  * 恒注入规则去重（先到先得）：正文被外部注入源或先序已保留规则完整包含的规则剔除。
  * 部分重叠或段落交错不剔除（精确包含，非模糊去重）；空正文规则剔除。
  * @param rules 恒注入规则列表（调用方保证顺序即注入优先级）

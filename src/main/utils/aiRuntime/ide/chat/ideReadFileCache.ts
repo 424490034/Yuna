@@ -1,5 +1,5 @@
 // info ideReadFileCache — read_file 结果指纹缓存（LRU + mtime/size 双校验）
-// info 推测执行思想落地（借鉴 oh-my-pi speculative-execution 的 effect 指纹 + 结果复用形态）：
+// info 推测执行思想落地（基于 effect 指纹 + 结果复用的形态）：
 // info - 系统提示强制 edit_file 前重读目标文件，同一文件在相邻 step 被反复全文读取；
 // info - 指纹（mtime+size）未变时复用缓存文本，省去重复 IO 与编码嗅探；文件变更自动回源；
 // info - 缓存为纯读加速：未命中/校验失败一律回退原始读取路径，正确性不依赖缓存；
@@ -89,7 +89,7 @@ export function markFileSeen(
 }
 
 /**
- * 校验模型是否读过文件的当前版本（edit_file 防过期编辑门，与 omp enforceSeenLines 一致）
+ * 校验模型是否读过文件的当前版本（edit_file 防过期编辑门，与 IDE enforceSeenLines 一致）
  * @param abs 文件绝对路径
  * @param stat 当前 stat 指纹
  * @returns true 已读过当前版本（或写工具刚写过）；false 未读过/已过期/从未读取

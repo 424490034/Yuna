@@ -241,7 +241,7 @@ export function getBuiltinPrompt(key: string): BuiltinPromptDef | null {
 }
 
 /**
- * 动态注册提示词条目（运行时来源，如 omp 工具目录同步）。
+ * 动态注册提示词条目（运行时来源，如 IDE 工具目录同步）。
  * 幂等：同 key 再次注册时整体替换（defaultText/version 以最新为准）。
  * 动态条目与静态扫描共存：rescan 只重扫静态目录并保留动态条目。
  */
@@ -264,6 +264,21 @@ export function registerDynamicPrompts(defs: BuiltinPromptDef[]): void {
 }
 
 /**
+ * 旧覆盖 key 兼容映射（历史 key 双读；仅键名迁移的向后兼容，不是新命名约定）。
+ * 说明：此处保留旧 key 字面量是兼容层的有意例外，集中一处便于档案与清理。
+ */
+const LEGACY_PROMPT_KEY_ALIASES: Record<string, string> = {
+  'agent.omp.core': 'agent.ide.core',
+  'tool.ompRead': 'tool.ideRead',
+  'tool.ompWrite': 'tool.ideWrite',
+  'tool.ompEdit': 'tool.ideEdit',
+  'tool.ompGrep': 'tool.ideGrep',
+  'tool.ompGlob': 'tool.ideGlob',
+  'tool.ompAstGrep': 'tool.ideAstGrep',
+  'tool.ompBash': 'tool.ideBash',
+};
+
+/**
  * 统一解析入口：覆盖优先，否则内置默认。
  * @param key 提示词 key
  * @param overrides 覆盖映射（调用方从 ide settings 快照注入；缺省视为无覆盖）
@@ -277,8 +292,12 @@ export function resolvePromptText(
   if (!builtin) {
     return null;
   }
+  // info 新 key 优先，未命中时回退旧 key（历史覆盖不丢失）
+  const legacyKey = LEGACY_PROMPT_KEY_ALIASES[key];
   const override =
-    overrides && typeof overrides === 'object' ? overrides[key] : undefined;
+    overrides && typeof overrides === 'object'
+      ? overrides[key] ?? (legacyKey ? overrides[legacyKey] : undefined)
+      : undefined;
   const validOverride =
     override &&
     typeof override.text === 'string' &&

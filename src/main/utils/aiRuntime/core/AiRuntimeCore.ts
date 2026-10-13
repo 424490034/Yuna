@@ -30,8 +30,8 @@ import { getToolRegistry, resetToolRegistry, isApprovalGated } from './tools';
 import type { ToolApplyScope, ToolEntry } from './tools/types';
 import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { applyDeferExposition } from './tools/exposition/applyDeferExposition';
-// info omp 灰度：omp 模式下每轮按活跃模型刷新代理工具分档描述（edit hashline/replace 变体）
-import { getAiToolsMode } from '../../ai/tools/omp/ompConfig';
+// info IDE 灰度：IDE 模式下每轮按活跃模型刷新代理工具分档描述（edit hashline/replace 变体）
+import { getAiToolsMode } from '../../ai/tools/ide/ideToolsConfig';
 import { refreshRegisteredOmpProxyDescriptions } from './tools/registerLegacyTools';
 import { retryAsync } from '../../ai/infra/retry-enhanced';
 import {
@@ -479,9 +479,9 @@ export class AiRuntimeCore {
           const model = this.createModel(runtimeConfig, traceContext);
 
           // info P0-OTel: 构建 telemetry 配置（dev-only 启用）
-          // info omp 灰度：按本轮活跃模型刷新 omp 代理工具分档描述（edit hashline/replace 变体，fail-open）
+          // info IDE 灰度：按本轮活跃模型刷新 IDE 代理工具分档描述（edit hashline/replace 变体，fail-open）
           // info worker 已就绪时为毫秒级 RPC；未就绪/超时保留 catalog 静态值，不阻塞请求组装
-          if (getAiToolsMode() === 'omp') {
+          if (getAiToolsMode() === 'ide') {
             await refreshRegisteredOmpProxyDescriptions(runtimeConfig.modelId);
           }
 

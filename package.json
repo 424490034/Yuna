@@ -809,12 +809,12 @@
         ]
       },
       {
-        "from": "./build/omp/dist/",
-        "to": "omp/"
+        "from": "./build/ide/dist/",
+        "to": "ide/"
       },
       {
-        "from": "./build/omp/vendor/",
-        "to": "omp/node_modules/"
+        "from": "./build/ide/vendor/",
+        "to": "ide/node_modules/"
       },
       {
         "from": "./build/preinstalled-skills/",

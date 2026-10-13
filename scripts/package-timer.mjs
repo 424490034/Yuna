@@ -240,7 +240,7 @@ try {
     parallelTasks.push(
       { name: '打包 OpenClaw', cmd: openclawCmd },
       { name: '打包预装技能', cmd: 'node scripts/bundle-preinstalled-skills.mjs' },
-      { name: '打包 OMP Worker', cmd: 'node scripts/bundle-omp.mjs' },
+      { name: '打包 OMP Worker', cmd: 'node scripts/bundle-ide-tool.mjs' },
     );
   }
 

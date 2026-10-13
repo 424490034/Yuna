@@ -111,7 +111,7 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 		[shell],
 	);
 
-	/** 同步 omp 工具提示词（omp catalog → 动态注册；成功后刷新列表） */
+	/** 同步 IDE 工具提示词（IDE catalog → 动态注册；成功后刷新列表） */
 	const syncOmp = useCallback(async (): Promise<{ ok: boolean; total?: number; error?: string }> => {
 		if (!shell) {
 			return { ok: false, error: 'no-shell' };

@@ -168,7 +168,7 @@ describe('IdeAsyncJobManagerCore', () => {
     mgr.dispose();
   });
 
-  it('retention 回收未投递行后投递仍以自包含快照完成（对齐 omp jobSnapshot）', async () => {
+  it('retention 回收未投递行后投递仍以自包含快照完成（对齐 IDE jobSnapshot）', async () => {
     // info sink 阻塞 200ms：期间 30ms retention 先回收行，投递必须仍送达
     let release: (() => void) | null = null;
     const gate = new Promise<void>((r) => {

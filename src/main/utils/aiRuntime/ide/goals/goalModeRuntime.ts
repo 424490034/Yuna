@@ -76,7 +76,7 @@ export class GoalModeRuntime {
     return state ? cloneState(state) : undefined;
   }
 
-  /** 只读状态窥视（goal 工具 get op 消费，omp session.getGoalModeState 等价面） */
+  /** 只读状态窥视（goal 工具 get op 消费，IDE session.getGoalModeState 等价面） */
   peekState(): GoalModeState | undefined {
     return this.#getStateClone();
   }
@@ -134,7 +134,7 @@ export class GoalModeRuntime {
     }
   }
 
-  /** 工具完成：goal 工具自身跳过；其余 flush（steering allowed）（omp onToolCompleted） */
+  /** 工具完成：goal 工具自身跳过；其余 flush（steering allowed）（IDE onToolCompleted） */
   async onToolCompleted(toolName: string): Promise<void> {
     if (toolName === 'goal') {
       return;
@@ -145,7 +145,7 @@ export class GoalModeRuntime {
     await this.flushUsage('allowed');
   }
 
-  /** goal 工具完成：flush（suppressed 不触发 steer）（omp onGoalToolCompleted） */
+  /** goal 工具完成：flush（suppressed 不触发 steer）（IDE onGoalToolCompleted） */
   async onGoalToolCompleted(): Promise<void> {
     if (!this.#hasAccountingState()) {
       return;
@@ -153,7 +153,7 @@ export class GoalModeRuntime {
     await this.flushUsage('suppressed');
   }
 
-  /** 轮正常结束：收账清快照（omp onAgentEnd） */
+  /** 轮正常结束：收账清快照（IDE onAgentEnd） */
   async onAgentEnd(): Promise<void> {
     if (!this.#hasAccountingState()) {
       this.#turnSnapshot = undefined;
@@ -163,7 +163,7 @@ export class GoalModeRuntime {
     this.#turnSnapshot = undefined;
   }
 
-  /** 任务中断：收账 + interrupted 时 active 转 paused（omp onTaskAborted） */
+  /** 任务中断：收账 + interrupted 时 active 转 paused（IDE onTaskAborted） */
   async onTaskAborted(
     reason?: 'interrupted' | 'internal',
   ): Promise<void> {
@@ -192,7 +192,7 @@ export class GoalModeRuntime {
     await this.#commitState(cloned, { persist: 'goal_paused' });
   }
 
-  /** 线程恢复：preserveActiveGoal 保 active 重挂；缺省 active→paused（omp onThreadResumed） */
+  /** 线程恢复：preserveActiveGoal 保 active 重挂；缺省 active→paused（IDE onThreadResumed） */
   async onThreadResumed(
     options?: { preserveActiveGoal?: boolean },
   ): Promise<GoalModeState | undefined> {
@@ -228,7 +228,7 @@ export class GoalModeRuntime {
   }
 
   /**
-   * usage 增量入账（omp #flushUsageLocked 语义）：
+   * usage 增量入账（IDE #flushUsageLocked 语义）：
    * 双归属校验 → token/墙钟增量 → 超限翻转 → baseline 前移 → 条件落库 → steer
    * @param steering allowed 时超限首次翻转发 steer
    * @param currentUsage 当前 usage（缺省读宿主）
@@ -297,7 +297,7 @@ export class GoalModeRuntime {
     }
   }
 
-  /** 创建 goal（omp createGoal 1:1；id 用本仓生成器） */
+  /** 创建 goal（IDE createGoal 1:1；id 用本仓生成器） */
   async createGoal(input: {
     objective: string;
     tokenBudget?: number;
@@ -335,7 +335,7 @@ export class GoalModeRuntime {
     return cloneState(state);
   }
 
-  /** 恢复 paused goal（omp resumeGoal 1:1） */
+  /** 恢复 paused goal（IDE resumeGoal 1:1） */
   async resumeGoal(): Promise<GoalModeState> {
     const state = this.#getStateClone();
     if (!state?.goal) {
@@ -355,7 +355,7 @@ export class GoalModeRuntime {
     return cloneState(state);
   }
 
-  /** 暂停 goal（omp pauseGoal 1:1） */
+  /** 暂停 goal（IDE pauseGoal 1:1） */
   async pauseGoal(): Promise<GoalModeState | undefined> {
     await this.flushUsage('suppressed');
     const state = this.#getStateClone();
@@ -378,7 +378,7 @@ export class GoalModeRuntime {
     return cloneState(state);
   }
 
-  /** 丢弃 goal（omp dropGoal 1:1：emit dropped → 清 state，不落库档案态） */
+  /** 丢弃 goal（IDE dropGoal 1:1：emit dropped → 清 state，不落库档案态） */
   async dropGoal(): Promise<Goal | undefined> {
     await this.flushUsage('suppressed');
     const state = this.#getStateClone();
@@ -397,7 +397,7 @@ export class GoalModeRuntime {
     return dropped;
   }
 
-  /** 模型通道完成 goal（omp completeGoalFromTool 1:1） */
+  /** 模型通道完成 goal（IDE completeGoalFromTool 1:1） */
   async completeGoalFromTool(): Promise<Goal> {
     await this.flushUsage('suppressed');
     const state = this.#getStateClone();

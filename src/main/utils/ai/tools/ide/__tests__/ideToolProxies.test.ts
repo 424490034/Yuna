@@ -1,35 +1,35 @@
-// info omp 代理工具测试：目录映射、审批/只读标记、RPC 入参透传、TOOL_ERROR 语义、toModelOutput、分档描述刷新
+// info IDE 代理工具测试：目录映射、审批/只读标记、RPC 入参透传、TOOL_ERROR 语义、toModelOutput、分档描述刷新
 
 import { runWithRequestContext } from '../../../../aiRuntime/core/requestContext';
-import { OmpRpcError, type OmpCallInput } from '../clientTypes';
-import type { OmpWorkerClient } from '../OmpWorkerClient';
-import { createOmpProxyTools, refreshOmpProxyDescriptions } from '../proxy/ompProxyTools';
-import { getOmpToolCatalogEntry } from '../proxy/ompToolCatalog';
+import { IdeToolRpcError, type IdeToolCallInput } from '../clientTypes';
+import type { IdeToolWorkerClient } from '../IdeToolWorkerClient';
+import { createIdeToolProxies, refreshIdeToolProxyDescriptions } from '../proxy/ideToolProxies';
+import { getIdeToolCatalogEntry } from '../proxy/ideToolCatalog';
 
 /** 构造 mock worker 客户端（call 为 jest.fn） */
-function makeMockClient(): { client: OmpWorkerClient; calls: OmpCallInput[]; callFn: jest.Mock } {
-  const calls: OmpCallInput[] = [];
-  const callFn = jest.fn(async (input: OmpCallInput) => {
+function makeMockClient(): { client: IdeToolWorkerClient; calls: IdeToolCallInput[]; callFn: jest.Mock } {
+  const calls: IdeToolCallInput[] = [];
+  const callFn = jest.fn(async (input: IdeToolCallInput) => {
     calls.push(input);
     return { content: [{ type: 'text', text: `done:${input.tool}` }] };
   });
-  const client = { call: callFn } as unknown as OmpWorkerClient;
+  const client = { call: callFn } as unknown as IdeToolWorkerClient;
   return { client, calls, callFn };
 }
 
-describe('omp 代理工具', () => {
-  it('工具套件名称/描述/参数 schema 与 omp 原版目录一致', () => {
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
+describe('IDE 代理工具', () => {
+  it('工具套件名称/描述/参数 schema 与 IDE 原版目录一致', () => {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
     expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'bash']);
     for (const tool of tools) {
-      const entry = getOmpToolCatalogEntry(tool.name as 'read');
+      const entry = getIdeToolCatalogEntry(tool.name as 'read');
       expect(tool.description).toBe(entry.description);
       expect(tool.parameters).toEqual(entry.parameters);
     }
   });
 
   it('审批/只读标记：write/edit/bash 强审批，read/grep/glob/ast_grep 只读', () => {
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     for (const mutating of ['write', 'edit', 'bash']) {
       const tool = byName.get(mutating);
@@ -47,7 +47,7 @@ describe('omp 代理工具', () => {
 
   it('executeWithContext 透传会话/工作目录/中止信号/超时', async () => {
     const { client, calls } = makeMockClient();
-    const [readTool] = createOmpProxyTools({ client });
+    const [readTool] = createIdeToolProxies({ client });
     const controller = new AbortController();
     await readTool.executeWithContext?.({ path: 'a.txt' } as never, {
       toolCallId: 'tc-1',
@@ -65,9 +65,9 @@ describe('omp 代理工具', () => {
     expect(calls[0].params).toEqual({ path: 'a.txt' });
   });
 
-  it('请求上下文注入 conversationId/modelId（omp 模型分档挂点）', async () => {
+  it('请求上下文注入 conversationId/modelId（IDE 模型分档挂点）', async () => {
     const { client, calls } = makeMockClient();
-    const [editTool] = createOmpProxyTools({ client }).filter((tool) => tool.name === 'edit');
+    const [editTool] = createIdeToolProxies({ client }).filter((tool) => tool.name === 'edit');
     await runWithRequestContext({ conversationId: 'conv-9', modelId: 'deepseek-chat' }, async () => {
       await editTool.executeWithContext?.({ input: 'x' } as never, {
         toolCallId: 'tc-2',
@@ -82,15 +82,15 @@ describe('omp 代理工具', () => {
 
   it('execute（无上下文）回落共享会话键', async () => {
     const { client, calls } = makeMockClient();
-    const [globTool] = createOmpProxyTools({ client }).filter((tool) => tool.name === 'glob');
+    const [globTool] = createIdeToolProxies({ client }).filter((tool) => tool.name === 'glob');
     await globTool.execute({ pattern: '**/*.ts' } as never);
-    expect(calls[0].sessionKey).toBe('omp-shared');
+    expect(calls[0].sessionKey).toBe('IDE-shared');
   });
 
   it('TOOL_ERROR 转为 isError 结果（对模型即真实结果）', async () => {
     const { client, callFn } = makeMockClient();
-    callFn.mockRejectedValueOnce(new OmpRpcError('TOOL_ERROR', '文件不存在', false));
-    const [writeTool] = createOmpProxyTools({ client }).filter((tool) => tool.name === 'write');
+    callFn.mockRejectedValueOnce(new IdeToolRpcError('TOOL_ERROR', '文件不存在', false));
+    const [writeTool] = createIdeToolProxies({ client }).filter((tool) => tool.name === 'write');
     const result = (await writeTool.execute({ path: 'x' } as never)) as { isError?: boolean };
     expect(result.isError).toBe(true);
     expect(result).toMatchObject({ content: [{ type: 'text', text: '文件不存在' }] });
@@ -98,28 +98,28 @@ describe('omp 代理工具', () => {
 
   it('非 TOOL_ERROR 的 RPC 异常原样上抛', async () => {
     const { client, callFn } = makeMockClient();
-    callFn.mockRejectedValueOnce(new OmpRpcError('CRASHED', 'worker 已退出', true));
-    const [readTool] = createOmpProxyTools({ client });
+    callFn.mockRejectedValueOnce(new IdeToolRpcError('CRASHED', 'worker 已退出', true));
+    const [readTool] = createIdeToolProxies({ client });
     await expect(readTool.execute({ path: 'x' } as never)).rejects.toMatchObject({ code: 'CRASHED' });
   });
 
   it('CANCELLED 异常原样上抛（不转 isError，保持中止语义）', async () => {
     const { client, callFn } = makeMockClient();
-    callFn.mockRejectedValueOnce(new OmpRpcError('CANCELLED', '调用已中止', false));
-    const [readTool] = createOmpProxyTools({ client });
+    callFn.mockRejectedValueOnce(new IdeToolRpcError('CANCELLED', '调用已中止', false));
+    const [readTool] = createIdeToolProxies({ client });
     await expect(readTool.execute({ path: 'x' } as never)).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 
   it('toModelOutput 拼接 content 块 text', async () => {
     const { client } = makeMockClient();
-    const tools = createOmpProxyTools({ client });
-    const ompResult = {
+    const tools = createIdeToolProxies({ client });
+    const ideToolResult = {
       content: [
         { type: 'text', text: '第一段' },
         { type: 'text', text: '第二段' },
       ],
     };
-    const output = await tools[0].toModelOutput?.({ toolCallId: 'tc-3', input: {}, output: ompResult });
+    const output = await tools[0].toModelOutput?.({ toolCallId: 'tc-3', input: {}, output: ideToolResult });
     expect(output).toEqual({ type: 'text', value: '第一段\n第二段' });
   });
 });
@@ -127,19 +127,19 @@ describe('omp 代理工具', () => {
 /** 构造带 describe 的 mock 客户端（describe 为 jest.fn，可编程返回分档变体） */
 function makeDescribeMockClient(
   describeFn: jest.Mock,
-): OmpWorkerClient {
-  return { describe: describeFn } as unknown as OmpWorkerClient;
+): IdeToolWorkerClient {
+  return { describe: describeFn } as unknown as IdeToolWorkerClient;
 }
 
-describe('omp 分档描述刷新（describe 动态接线）', () => {
+describe('IDE 分档描述刷新（describe 动态接线）', () => {
   it('describe 成功后 edit 工具 description/parameters 更新为分档变体', async () => {
     const replaceSchema = { type: 'object', properties: { old_text: { type: 'string' } } };
     const describeFn = jest.fn(async (tool: string) => ({
       description: `replace 变体描述:${tool}`,
       parameters: replaceSchema,
     }));
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
-    const result = await refreshOmpProxyDescriptions(tools, {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    const result = await refreshIdeToolProxyDescriptions(tools, {
       model: 'deepseek-chat',
       client: makeDescribeMockClient(describeFn),
     });
@@ -151,31 +151,31 @@ describe('omp 分档描述刷新（describe 动态接线）', () => {
     expect(edit?.parameters).toEqual(replaceSchema);
     // info 其余四件为静态描述，不参与刷新
     const read = tools.find((tool) => tool.name === 'read');
-    expect(read?.description).toBe(getOmpToolCatalogEntry('read').description);
+    expect(read?.description).toBe(getIdeToolCatalogEntry('read').description);
   });
 
   it('describe 失败 fail-open：保留 catalog 原值且计入 failed', async () => {
     const describeFn = jest.fn(async () => {
-      throw new OmpRpcError('NOT_READY', 'worker 未就绪', true);
+      throw new IdeToolRpcError('NOT_READY', 'worker 未就绪', true);
     });
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
-    const result = await refreshOmpProxyDescriptions(tools, {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    const result = await refreshIdeToolProxyDescriptions(tools, {
       model: 'deepseek-chat',
       client: makeDescribeMockClient(describeFn),
     });
     expect(result.refreshed).toEqual([]);
     expect(result.failed).toEqual(['edit']);
     const edit = tools.find((tool) => tool.name === 'edit');
-    expect(edit?.description).toBe(getOmpToolCatalogEntry('edit').description);
-    expect(edit?.parameters).toEqual(getOmpToolCatalogEntry('edit').parameters);
+    expect(edit?.description).toBe(getIdeToolCatalogEntry('edit').description);
+    expect(edit?.parameters).toEqual(getIdeToolCatalogEntry('edit').parameters);
   });
 
   it('describe 超时 fail-open：挂起调用不阻塞刷新收口', async () => {
     const describeFn = jest.fn(
       () => new Promise<{ description: string; parameters: unknown }>(() => {}),
     );
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
-    const result = await refreshOmpProxyDescriptions(tools, {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    const result = await refreshIdeToolProxyDescriptions(tools, {
       model: 'deepseek-chat',
       client: makeDescribeMockClient(describeFn),
       timeoutMs: 20,
@@ -189,8 +189,8 @@ describe('omp 分档描述刷新（describe 动态接线）', () => {
       description: `desc:${tool}`,
       parameters: {},
     }));
-    const tools = createOmpProxyTools({ client: makeMockClient().client });
-    await refreshOmpProxyDescriptions(tools, { client: makeDescribeMockClient(describeFn) });
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    await refreshIdeToolProxyDescriptions(tools, { client: makeDescribeMockClient(describeFn) });
     expect(describeFn).toHaveBeenCalledWith('edit', undefined);
   });
 });
