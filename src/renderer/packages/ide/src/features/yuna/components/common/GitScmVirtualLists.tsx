@@ -4,7 +4,7 @@ import { changeBadgeLabel, changeBadgeVariant } from './gitBadge';
 import { FileTypeIcon } from './fileTypeIcons';
 import type { TFunction } from '../../i18n';
 import { IconChevron, IconEye } from './icons';
-import type { GitPathStatusMap } from '../sidebar/WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import {
 	agentFilePreviewPathToLang,
 	buildGitSidebarDiffLineRender,

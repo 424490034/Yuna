@@ -52,7 +52,7 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 		};
 	}, [statusBarInsetRight]);
 
-	return (
+		return (
 		<div
 			className={`ref-body ${
 				layoutMode === 'editor' ? 'ref-body--editor ref-body--editor-shell' : 'ref-body--agent-shell'
@@ -62,6 +62,9 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 					layoutMode === 'agent' && !agentRightSidebarOpen
 						? `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) 0px 0px`
 						: `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) ${handlePx}px ${railWidths.right}px`,
+				// info 扩展状态栏停靠时底部让位（--ref-statusbar-inset-bottom 由 dockExtWorkbench 写入 :root），
+				// info 防止左栏/编辑器底部条目被固定状态栏遮挡（官方工作台同语义）
+				paddingBottom: 'var(--ref-statusbar-inset-bottom, 0px)',
 			}}
 		>
 			<ShellLeftRailGroup {...leftRail} />

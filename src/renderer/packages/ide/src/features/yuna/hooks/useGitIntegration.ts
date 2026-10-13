@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react';
 import { normalizeWorkspaceRelPathForMatch } from '../utils/agentFileChangesFromGit';
-import type { GitPathStatusMap } from '../components/sidebar/WorkspaceExplorer';
+import type { GitPathStatusMap } from '../explorer/types';
 
 type Shell = NonNullable<Window['yunaShell']>;
 type DiffPreview = { diff: string; isBinary: boolean; additions: number; deletions: number };

@@ -7,7 +7,7 @@ import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';

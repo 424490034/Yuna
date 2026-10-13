@@ -1,0 +1,257 @@
+/**
+ * useExplorerModel 单测 — React 绑定：懒加载编排/fsEpoch 重拉/autoReveal 逐级定位与排除。
+ */
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { useExplorerModel } from '../useExplorerModel';
+
+/** 构造 mock shell（invoke 注册目录数据表；返回类型保留 jest.Mock 供断言） */
+function createMockShell(dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]>) {
+	/** invoke 桩 */
+	const invoke = jest.fn((channel: string, rel: string, opts?: { rootKey?: string }) => {
+		if (channel !== 'fs:listDir') {
+			return Promise.resolve(undefined);
+		}
+		// 逐参展开形式断言：('fs:listDir', rel, { rootKey })
+		expect(opts).toEqual({ rootKey: 'rk' });
+		const data = dirs[rel];
+		if (!data) {
+			return Promise.reject(new Error(`no mock dir: ${rel}`));
+		}
+		return Promise.resolve({ entries: data, truncated: false, total: data.length });
+	});
+	return { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+}
+
+describe('useExplorerModel 数据编排', () => {
+	it('挂载后按 roots 拉根目录，根默认展开（collapseByDefault 仅作用非根目录）', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+		});
+		const { result } = renderHook(() =>
+			useExplorerModel({
+				shell,
+				roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+				fsEpoch: 0,
+				revealTarget: null,
+			}),
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		// 根默认展开：rows 含根 + src
+		expect(result.current.rows.map((r) => r.key)).toContain('rk:');
+		expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		expect(result.current.expanded.has('rk:')).toBe(true);
+	});
+
+	it('exists=false 的根不发起 fs 请求', async () => {
+		const shell = createMockShell({});
+		renderHook(() =>
+			useExplorerModel({
+				shell,
+				roots: [{ rootKey: 'rk', label: 'ghost', exists: false }],
+				fsEpoch: 0,
+				revealTarget: null,
+			}),
+		);
+		await act(async () => {});
+		expect(shell.invoke).not.toHaveBeenCalled();
+	});
+
+	it('fsEpoch 变化：重拉已加载目录且 expanded/selection 保留', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' }],
+		});
+		const { result, rerender } = renderHook(
+			({ fsEpoch }: { fsEpoch: number }) =>
+				useExplorerModel({ shell, roots: [{ rootKey: 'rk', label: 'proj', exists: true }], fsEpoch, revealTarget: null }),
+			{ initialProps: { fsEpoch: 0 } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		// 展开并选中 src
+		await act(async () => {
+			result.current.toggleDir('rk', 'src');
+		});
+		act(() => {
+			result.current.setSelection({ focusKey: 'rk:src', selected: new Set(['rk:src']), anchorKey: 'rk:src' });
+		});
+		/** invoke 次数快照 */
+		const callsBefore = shell.invoke.mock.calls.length;
+		rerender({ fsEpoch: 1 });
+		await waitFor(() => {
+			expect(shell.invoke.mock.calls.length).toBeGreaterThan(callsBefore);
+		});
+		// 状态保留
+		expect(result.current.expanded.has('rk:')).toBe(true);
+		expect(result.current.expanded.has('rk:src')).toBe(true);
+		expect(result.current.selection.focusKey).toBe('rk:src');
+	});
+
+	it('fsEpoch 重拉失败：已加载目录保留旧 children 不清空', async () => {
+		/** 失败开关（置位后 fs:listDir 拒绝） */
+		let failNext = false;
+		/** invoke 桩：根目录成功、失败开关控制拒绝 */
+		const invoke = jest.fn((channel: string, rel: string) => {
+			if (channel !== 'fs:listDir') {
+				return Promise.resolve(undefined);
+			}
+			if (failNext) {
+				return Promise.reject(new Error('boom'));
+			}
+			if (rel === '') {
+				return Promise.resolve({ entries: [{ name: 'src', isDirectory: true, rel: 'src' }], truncated: false, total: 1 });
+			}
+			return Promise.reject(new Error('no mock dir'));
+		});
+		const shell = { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+		const { result, rerender } = renderHook(
+			({ fsEpoch }: { fsEpoch: number }) =>
+				useExplorerModel({ shell, roots: [{ rootKey: 'rk', label: 'proj', exists: true }], fsEpoch, revealTarget: null }),
+			{ initialProps: { fsEpoch: 0 } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		// 开启失败后触发 fsEpoch 重拉
+		failNext = true;
+		rerender({ fsEpoch: 1 });
+		await waitFor(() => {
+			expect(invoke.mock.calls.length).toBeGreaterThan(1);
+		});
+		await act(async () => {});
+		// 已加载 children 保留：rows 仍含 src 子行（空态不清树）
+		expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+	});
+
+	it('revealTarget：沿路径逐级加载并把祖先加入 expanded', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [{ name: 'deep', isDirectory: true, rel: 'src/deep' }],
+			'src/deep': [{ name: 'file.ts', isDirectory: false, rel: 'src/deep/file.ts' }],
+		});
+		const { result, rerender } = renderHook(
+			({ revealTarget }: { revealTarget: { rootKey: string; rel: string } | null }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget,
+				}),
+			{ initialProps: { revealTarget: null as { rootKey: string; rel: string } | null } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		rerender({ revealTarget: { rootKey: 'rk', rel: 'src/deep/file.ts' } });
+		await waitFor(() => {
+			// 祖先链展开
+			expect(result.current.expanded.has('rk:src/deep')).toBe(true);
+		});
+		expect(result.current.expanded.has('rk:src')).toBe(true);
+	});
+
+	it('autoRevealExclude：node_modules/.git 命中不展开不加载', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+		});
+		const { result, rerender } = renderHook(
+			({ revealTarget }: { revealTarget: { rootKey: string; rel: string } | null }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch: 0,
+					revealTarget,
+				}),
+			{ initialProps: { revealTarget: null as { rootKey: string; rel: string } | null } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		/** 基线调用次数 */
+		const callsBefore = shell.invoke.mock.calls.length;
+		rerender({ revealTarget: { rootKey: 'rk', rel: 'node_modules/pkg/index.js' } });
+		await act(async () => {});
+		expect(shell.invoke.mock.calls.length).toBe(callsBefore);
+		expect(result.current.expanded.has('rk:node_modules')).toBe(false);
+		rerender({ revealTarget: { rootKey: 'rk', rel: '.git/objects/ab' } });
+		await act(async () => {});
+		expect(shell.invoke.mock.calls.length).toBe(callsBefore);
+	});
+
+	it('toggleDir：展开未加载目录触发懒加载；collapseAll 清空展开', async () => {
+		const shell = createMockShell({
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' }],
+		});
+		const { result } = renderHook(() =>
+			useExplorerModel({
+				shell,
+				roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+				fsEpoch: 0,
+				revealTarget: null,
+			}),
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		// 折叠根再展开
+		await act(async () => {
+			result.current.toggleDir('rk', '');
+		});
+		expect(result.current.expanded.has('rk:')).toBe(false);
+		await act(async () => {
+			result.current.toggleDir('rk', '');
+		});
+		expect(result.current.expanded.has('rk:')).toBe(true);
+		act(() => {
+			result.current.collapseAll();
+		});
+		expect(result.current.expanded.size).toBe(0);
+	});
+
+	it('new-file 提交成功：父目录展开并加载露出新条目；提交失败保持折叠', async () => {
+		/** 目录数据表（createEntry 成功后动态补子行模拟 fs 变化） */
+		const dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]> = {
+			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
+			src: [],
+		};
+		const shell = createMockShell(dirs);
+		/** 提交桩：首次成功并写入子行，第二次失败 */
+		const onCommitNew = jest.fn(async (_rootKey: string, _parentRel: string, name: string) => {
+			dirs.src = [{ name, isDirectory: false, rel: `src/${name}` }];
+			return true;
+		});
+		const { result, rerender } = renderHook(
+			({ fsEpoch }: { fsEpoch: number }) =>
+				useExplorerModel({
+					shell,
+					roots: [{ rootKey: 'rk', label: 'proj', exists: true }],
+					fsEpoch,
+					revealTarget: null,
+					onCommitNew,
+				}),
+			{ initialProps: { fsEpoch: 0 } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.length).toBeGreaterThan(1);
+		});
+		// src 未展开未加载
+		expect(result.current.expanded.has('rk:src')).toBe(false);
+		// 内联新建提交（begin/setDraftName 与 commit 分开 act：commit 闭包需读取最新 draftName）
+		act(() => {
+			result.current.inlineEdit.begin({ rootKey: 'rk', kind: 'new-file', parentRel: 'src' });
+			result.current.inlineEdit.setDraftName('n.ts');
+		});
+		await act(async () => {
+			result.current.inlineEdit.commit();
+		});
+		await waitFor(() => {
+			expect(result.current.expanded.has('rk:src')).toBe(true);
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src/n.ts');
+		});
+	});
+});

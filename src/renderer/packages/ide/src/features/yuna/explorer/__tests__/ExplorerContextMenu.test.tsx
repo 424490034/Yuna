@@ -1,0 +1,122 @@
+/**
+ * ExplorerContextMenu RTL 测试 — 文件行菜单分组项顺序 / 重命名触发 / 添加到对话回调 /
+ * 目录行与空白区分支（plan Task 10 Step 3）。
+ */
+
+import { fireEvent, render, screen } from '@testing-library/react';
+import { I18nProvider } from '../../i18n/I18nContext';
+import { ExplorerContextMenu, type ExplorerContextMenuProps, type ExplorerMenuRunner } from '../ExplorerContextMenu';
+import type { ExplorerRow } from '../flattenRows';
+
+/** 构造行 fixture（key = rootKey:rel，与 flattenRows 命名一致） */
+function makeRow(rel: string, kind: 'file' | 'dir'): ExplorerRow {
+	return {
+		key: `rk:${rel}`,
+		node: { rel, name: rel.split('/').pop() ?? rel, kind, rootKey: 'rk', parent: null, children: kind === 'dir' ? [] : null, loaded: kind === 'dir' },
+		depth: 1,
+		trail: [],
+		isTruncationMarker: false,
+	};
+}
+
+/** 动作闭包桩（每字段独立 jest.fn 便于定向断言） */
+function makeRunner(): ExplorerMenuRunner {
+	return {
+		newFile: jest.fn(),
+		newFolder: jest.fn(),
+		openToSide: jest.fn(),
+		openInBrowser: jest.fn(),
+		revealInOs: jest.fn(),
+		openInTerminal: jest.fn(),
+		openInExternalEditor: jest.fn(),
+		findInFolder: jest.fn(),
+		cut: jest.fn(),
+		copy: jest.fn(),
+		paste: jest.fn(),
+		copyPath: jest.fn(),
+		copyRelativePath: jest.fn(),
+		rename: jest.fn(),
+		trash: jest.fn(),
+		deletePermanent: jest.fn(),
+	};
+}
+
+/** 基础 props（文件行 a.ts + 空剪贴板 + 文件菜单锚点） */
+function makeProps(over: Partial<ExplorerContextMenuProps> = {}): ExplorerContextMenuProps & { runner: ExplorerMenuRunner } {
+	const runner = makeRunner();
+	return {
+		menu: { x: 10, y: 10, row: makeRow('a.ts', 'file') },
+		clipboard: null,
+		treeRootKey: 'rk',
+		onAddToChat: jest.fn(),
+		onClose: jest.fn(),
+		...over,
+		runner,
+	};
+}
+
+/** 包 I18nProvider 渲染（useI18n 依赖 Provider 上下文） */
+function renderMenu(props: ExplorerContextMenuProps): void {
+	render(
+		<I18nProvider>
+			<ExplorerContextMenu {...props} />
+		</I18nProvider>,
+	);
+}
+
+/** 读取菜单项标签文本（首个 span 为 ItemLabel，跳过 keybinding） */
+function labelOf(el: HTMLElement): string {
+	return el.querySelector('span')?.textContent ?? '';
+}
+
+describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
+	it('文件行菜单：分组项齐全且顺序符合 B7.1 组序', () => {
+		renderMenu(makeProps());
+		const labels = screen.getAllByRole('menuitem').map((el) => labelOf(el));
+		expect(labels).toEqual([
+			'在侧边打开',
+			'在浏览器中打开',
+			'在文件资源管理器中显示',
+			'在集成终端中打开',
+			'在外部编辑器中打开',
+			'复制路径',
+			'复制相对路径',
+			'剪切',
+			'复制',
+			'粘贴',
+			'重命名...',
+			'删除',
+			'将文件添加到 Yuna 对话',
+			'将文件添加到新 Yuna 对话',
+		]);
+	});
+
+	it('点击「重命名...」触发 runner.rename 并关闭菜单', () => {
+		const props = makeProps();
+		renderMenu(props);
+		fireEvent.mouseDown(screen.getByText('重命名...'));
+		expect(props.runner.rename).toHaveBeenCalledTimes(1);
+		expect(props.onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it('点击「将文件添加到 Yuna 对话」调用 onAddToChat(rel, false, false)', () => {
+		const props = makeProps();
+		renderMenu(props);
+		fireEvent.mouseDown(screen.getByText('将文件添加到 Yuna 对话'));
+		expect(props.onAddToChat).toHaveBeenCalledWith('a.ts', false, false);
+	});
+
+	it('目录行菜单：含新建组与在文件夹中查找，无打开到侧边', () => {
+		renderMenu(makeProps({ menu: { x: 10, y: 10, row: makeRow('src', 'dir') } }));
+		expect(screen.getByText('新建文件...')).toBeTruthy();
+		expect(screen.getByText('在文件夹中查找...')).toBeTruthy();
+		expect(screen.queryByText('在侧边打开')).toBeNull();
+	});
+
+	it('空白区菜单：新建组保留，剪切/复制/粘贴禁用', () => {
+		renderMenu(makeProps({ menu: { x: 10, y: 10, row: null } }));
+		expect(screen.getByText('新建文件...')).toBeTruthy();
+		expect((screen.getByText('剪切').closest('button') as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByText('粘贴').closest('button') as HTMLButtonElement).disabled).toBe(true);
+	});
+});

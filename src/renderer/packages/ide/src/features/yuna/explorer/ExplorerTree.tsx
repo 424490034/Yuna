@@ -1,0 +1,709 @@
+/**
+ * ExplorerTree — 资源管理器树（树交互遵循编辑器资源管理器规格）：
+ * useExplorerModel 数据 + useVirtualizer 虚拟滚动（行高 22/overscan 10）+ 行为纯函数接线。
+ */
+
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import styled from 'styled-components';
+import { useI18n } from '../i18n';
+import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
+import { applyRowClick, createTypeAhead, dispatchKey } from './behaviorTable';
+import { aggregateDirStatus, dirStatusOf } from './gitDecorate';
+import { useExplorerModel } from './useExplorerModel';
+import { useExplorerDragDrop } from './useExplorerDragDrop';
+import { ExplorerContextMenu, type ExplorerMenuRunner, type ExplorerMenuState } from './ExplorerContextMenu';
+import { ExplorerRowView } from './components/ExplorerRow';
+import { ExplorerIconFonts } from './fileIcons';
+import { ExplorerScrollbar } from './ExplorerScrollbar';
+import './styles/vscodeExplorer.css';
+import { ExplorerInlineInput } from './components/ExplorerInlineInput';
+import { ExplorerEmptyView } from './components/ExplorerEmptyView';
+import type { ExplorerRow } from './flattenRows';
+import type { ExplorerTreeProps, WorkspaceExplorerHandle } from './types';
+
+/** 行高（VS Code explorer 固定 22px） */
+const ROW_HEIGHT = 22;
+/** 虚拟滚动 overscan */
+const OVERSCAN = 10;
+/** 空目录聚合状态（查表未命中该根时的兜底，避免逐次分配） */
+const EMPTY_AGGREGATED: Map<string, string> = new Map();
+
+/** 树滚动容器 */
+const TreeScroll = styled.div`
+	position: relative;
+	height: 100%;
+	overflow-y: auto;
+	overflow-x: hidden;
+	outline: none;
+`;
+
+/** 树外框（overlay 滚动条的定位宿主；原生滚动条隐藏） */
+const TreeHost = styled.div`
+	position: relative;
+	height: 100%;
+	width: 100%;
+	overflow: hidden;
+`;
+
+/** 树组件（forwardRef 暴露 beginCreate/collapseAll 兼容旧 WorkspaceExplorerHandle 契约） */
+export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProps>(function ExplorerTree(props, ref) {
+	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder } = props;
+	const { t } = useI18n();
+	/** 空白区/键盘操作的缺省根键（焦点根；多根树仅用于无行上下文的操作） */
+	const treeRootKey = rootKey ?? roots[0]?.rootKey ?? MAIN_ROOT_KEY;
+	/** 按根解析动作集（多根合并树：参考根/主根各自动作桥；单根树回退 explorerActions） */
+	const actionsOf = useCallback(
+		(rootKeyOfRow: string | undefined) => (rootKeyOfRow ? actionsByRoot?.[rootKeyOfRow] ?? explorerActions ?? null : explorerActions ?? null),
+		[actionsByRoot, explorerActions]
+	);
+	/** 按根解析 git 状态映射（多根合并树：各根独立状态；单根树回退 pathStatus） */
+	const statusOfRoot = useCallback(
+		(rootKeyOfRow: string | undefined) => (rootKeyOfRow ? pathStatusByRoot?.[rootKeyOfRow] ?? pathStatus : pathStatus),
+		[pathStatusByRoot, pathStatus]
+	);
+	/** 失联根键集合（exists=false 的根：灰态展示且不发起 fs 请求） */
+	const missingRootKeys = useMemo(() => {
+		const set = new Set<string>();
+		if (folderMissing) {
+			set.add(rootKey ?? roots[0]?.rootKey ?? MAIN_ROOT_KEY);
+		}
+		roots.forEach((r) => {
+			if (!r.exists) {
+				set.add(r.rootKey);
+			}
+		});
+		return set;
+	}, [roots, folderMissing, rootKey]);
+	/** 滚动容器（虚拟列表滚动元素 + 键盘焦点） */
+	const containerRef = useRef<HTMLDivElement>(null);
+	/** 树是否持有键盘焦点（决定激活/失焦选中色） */
+	const [treeFocused, setTreeFocused] = useState(false);
+	/** 右键菜单状态（row=null 表示树空白区） */
+	const [menu, setMenu] = useState<ExplorerMenuState | null>(null);
+
+	// 数据编排（懒加载/fsEpoch 重拉/reveal 定位/内联编辑状态机）
+	const model = useExplorerModel({
+		shell,
+		roots,
+		fsEpoch,
+		revealTarget: useMemo(() => (selectedRel ? { rootKey: treeRootKey, rel: selectedRel } : null), [selectedRel, treeRootKey]),
+		onCommitNew: useCallback(
+			async (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir') => {
+				const actions = actionsOf(rootKey);
+				if (!actions) {
+					return false;
+				}
+				const ok = await actions.createEntry(parentRel, name, kind);
+				// VS Code：新建文件后以固定 tab 打开（新建文件夹仅选中）
+				if (ok && kind === 'file') {
+					onOpenFile(parentRel ? `${parentRel}/${name}` : name, rootKey);
+				}
+				return ok;
+			},
+			[actionsOf, onOpenFile],
+		),
+		onCommitRename: useCallback(
+			(rootKey: string, rel: string, isDir: boolean, nextName: string) => {
+				const actions = actionsOf(rootKey);
+				return actions ? actions.rename(rel, isDir, nextName) : Promise.resolve(false);
+			},
+			[actionsOf],
+		),
+	});
+	const { rows, expanded, toggleDir, collapseAll, selection, setSelection, inlineEdit, ensureDirLoaded, refresh, expandDir } = model;
+
+	/** 焦点根键（键盘焦点行所属根；无焦点回退首个根。空白区/键盘操作的上下文根） */
+	const focusRootKey = useMemo(() => {
+		if (selection.focusKey) {
+			const hit = rows.find((r) => r.key === selection.focusKey);
+			if (hit) {
+				return hit.node.rootKey;
+			}
+		}
+		return treeRootKey;
+	}, [selection.focusKey, rows, treeRootKey]);
+
+	// 拖拽编排（仓内移动/仓外导入/投放高亮/悬停 500ms 自动展开；按行所属根解析动作与根键）
+	const dnd = useExplorerDragDrop({
+		rows,
+		selection,
+		actionsOfRow: useCallback((row: ExplorerRow | null) => actionsOf(row?.node.rootKey), [actionsOf]),
+		rootKeyOfRow: useCallback((row: ExplorerRow | null) => row?.node.rootKey ?? focusRootKey, [focusRootKey]),
+		shell,
+		expanded,
+		ensureDirLoaded,
+		toggleDir,
+		refresh,
+	});
+
+	/** 行 key → 索引映射（事件委托定位） */
+	const keyIndex = useMemo(() => {
+		const m = new Map<string, number>();
+		rows.forEach((r, i) => m.set(r.key, i));
+		return m;
+	}, [rows]);
+
+	/** 行标签快照（type-ahead 读取最新 rows） */
+	const rowsRef = useRef(rows);
+	rowsRef.current = rows;
+	/** type-ahead 匹配器（800ms 重置） */
+	const typeAheadRef = useRef(createTypeAhead(() => rowsRef.current.map((r) => r.node.name)));
+
+	/** 新建输入行（new-file/new-dir）——VS Code 语义：作为目标目录的最后一个子项内联展示 */
+	const inlineNew = inlineEdit.edit && (inlineEdit.edit.kind === 'new-file' || inlineEdit.edit.kind === 'new-dir') ? inlineEdit.edit : null;
+	/** 新建输入行插入位（扁平索引）与行深度：限定目标根，定位到目标目录自身及其可见后代之后 */
+	const inlineNewSpot = useMemo(() => {
+		if (!inlineNew) {
+			return null;
+		}
+		const parentRel = inlineNew.parentRel;
+		const targetRootKey = inlineNew.rootKey;
+		/** 目标目录行深度（-1 = 未在可见行中） */
+		let parentDepth = -1;
+		/** 插入索引 */
+		let index = 0;
+		for (let i = 0; i < rows.length; i++) {
+			const rel = rows[i].node.rel;
+			if (rows[i].node.rootKey !== targetRootKey) {
+				continue;
+			}
+			const isParent = rel === parentRel;
+			const isDesc = parentRel === '' ? rel !== '' : rel.startsWith(`${parentRel}/`);
+			if (isParent) {
+				parentDepth = rows[i].depth;
+			}
+			if (isParent || isDesc) {
+				index = i + 1;
+			}
+		}
+		return { index, depth: parentDepth >= 0 ? parentDepth + 1 : 1 };
+	}, [inlineNew, rows]);
+
+	// 新建时展开并加载目标目录（VS Code：setEditable 自动 reveal 目标目录后内联输入）
+	useEffect(() => {
+		const e = inlineEdit.edit;
+		if (!e || e.kind === 'rename') {
+			return;
+		}
+		expandDir(e.rootKey, e.parentRel);
+	}, [inlineEdit.edit, expandDir]);
+
+	// 虚拟滚动（行高 22、overscan 10；新建输入行计入总数）
+	const virtualizer = useVirtualizer({
+		count: rows.length + (inlineNewSpot ? 1 : 0),
+		getScrollElement: () => containerRef.current,
+		estimateSize: () => ROW_HEIGHT,
+		overscan: OVERSCAN,
+	});
+
+	// 焦点/选中变化滚动进视口（虚拟列表未滚动区域不可见）
+	useEffect(() => {
+		if (!selection.focusKey) {
+			return;
+		}
+		const idx = keyIndex.get(selection.focusKey);
+		if (idx !== undefined) {
+			virtualizer.scrollToIndex(idx, { align: 'auto' });
+		}
+	}, [selection.focusKey, keyIndex, virtualizer]);
+
+	/** 由事件目标定位行（容器级事件委托） */
+	const rowFromEvent = useCallback(
+		(e: { target: EventTarget | null }): { index: number; row: ExplorerRow } | null => {
+			const el = (e.target as HTMLElement | null)?.closest('[data-key]');
+			if (!el) {
+				return null;
+			}
+			const idx = keyIndex.get(el.getAttribute('data-key') ?? '');
+			return idx === undefined ? null : { index: idx, row: rows[idx] };
+		},
+		[keyIndex, rows],
+	);
+
+	/** 聚焦并单选指定索引行 */
+	const focusIndex = useCallback(
+		(index: number) => {
+			const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
+			if (row) {
+				setSelection({ focusKey: row.key, selected: new Set([row.key]), anchorKey: row.key });
+			}
+		},
+		[rows, setSelection],
+	);
+
+	/** 单击：选择语义（ctrl/shift 多选）+ 目录行 toggle 展开 + 文件行打开（VS Code 单击打开/预览语义；按行所属根） */
+	const onRowClick = useCallback(
+		(e: React.MouseEvent) => {
+			const hit = rowFromEvent(e);
+			if (!hit || inlineEdit.edit) {
+				return;
+			}
+			setSelection(applyRowClick(rows, selection, hit.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }));
+			if (e.ctrlKey || e.shiftKey || hit.row.isTruncationMarker) {
+				return;
+			}
+			if (hit.row.node.kind === 'dir') {
+				toggleDir(hit.row.node.rootKey, hit.row.node.rel);
+			} else {
+				onOpenFile(hit.row.node.rel, hit.row.node.rootKey);
+			}
+		},
+		[rowFromEvent, inlineEdit.edit, rows, selection, setSelection, toggleDir, onOpenFile],
+	);
+
+	/** 双击：文件行转正固定打开（非预览；目录行单击已 toggle，双击不重复处理） */
+	const onRowDoubleClick = useCallback(
+		(e: React.MouseEvent) => {
+			const hit = rowFromEvent(e);
+			if (!hit || hit.row.isTruncationMarker || hit.row.node.kind !== 'file') {
+				return;
+			}
+			onOpenFile(hit.row.node.rel, hit.row.node.rootKey, { pinned: true });
+		},
+		[rowFromEvent, onOpenFile],
+	);
+
+	/** 右键：未选中行先单选该行（VS Code 语义）并打开菜单 */
+	const onRowContextMenu = useCallback(
+		(e: React.MouseEvent) => {
+			const hit = rowFromEvent(e);
+			if (!hit) {
+				return;
+			}
+			e.preventDefault();
+			e.stopPropagation();
+			if (!selection.selected.has(hit.row.key)) {
+				setSelection({ focusKey: hit.row.key, selected: new Set([hit.row.key]), anchorKey: hit.row.key });
+			}
+			setMenu({ x: e.clientX, y: e.clientY, row: hit.row.isTruncationMarker ? null : hit.row });
+		},
+		[rowFromEvent, selection.selected, setSelection],
+	);
+
+	/** 焦点移到当前行的父行（压缩链祖先向上爬到首个有行的节点） */
+	const focusParentOf = useCallback(
+		(row: ExplorerRow) => {
+			/** 祖先节点游标 */
+			let ancestor = row.node.parent;
+			while (ancestor) {
+				const idx = keyIndex.get(`${ancestor.rootKey}:${ancestor.rel}`);
+				if (idx !== undefined) {
+					focusIndex(idx);
+					return;
+				}
+				ancestor = ancestor.parent;
+			}
+		},
+		[keyIndex, focusIndex],
+	);
+
+	/** 剪贴板动作（copy/cut 写共享剪贴板，仅限焦点根内条目；paste 到焦点目录，cut 成功后清空剪贴板） */
+	const handleClipboard = useCallback(
+		(op: 'copy' | 'cut' | 'paste', curRow: ExplorerRow | null) => {
+			const contextRootKey = curRow?.node.rootKey ?? focusRootKey;
+			if (op === 'paste') {
+				const actions = actionsOf(contextRootKey);
+				if (!actions || !clipboard || clipboard.rootKey !== contextRootKey || !curRow) {
+					return;
+				}
+				const dest = curRow.node.kind === 'dir' ? curRow.node.rel : curRow.node.parent?.rel ?? '';
+				void actions.pasteEntries(dest, clipboard.mode, clipboard.items, {}).then((ok) => {
+					if (ok && clipboard.mode === 'cut') {
+						setClipboard(null);
+					}
+				});
+				return;
+			}
+			if (!setClipboard || selection.selected.size === 0) {
+				return;
+			}
+			// 剪切/复制仅收焦点根内条目（跨根剪贴板禁用，与跨根拖拽同口径）
+			const items = [...selection.selected]
+				.map((k) => keyIndex.get(k))
+				.filter((i): i is number => i !== undefined)
+				.filter((i) => !rows[i].isTruncationMarker && rows[i].node.rootKey === contextRootKey)
+				.map((i) => ({ rel: rows[i].node.rel, isDir: rows[i].node.kind === 'dir' }));
+			if (items.length === 0) {
+				return;
+			}
+			setClipboard({ mode: op, items, rootKey: contextRootKey });
+		},
+		[actionsOf, focusRootKey, clipboard, setClipboard, selection.selected, keyIndex, rows],
+	);
+
+	/** 菜单落点目录：目录行=自身；文件行=父目录；空白区=仓根 */
+	const menuDestOf = useCallback((row: ExplorerRow | null) => (row ? (row.node.kind === 'dir' ? row.node.rel : row.node.parent?.rel ?? '') : ''), []);
+
+	/** 删除当前选中集（permanent=true 永久删除；按根分组分派，成功后焦点转移到被删集首行的下一兄弟，无兄弟则父目录行） */
+	const deleteSelection = useCallback(
+		(permanent: boolean) => {
+			if (selection.selected.size === 0) {
+				return;
+			}
+			/** 被删集行索引（升序；截断标记行排除） */
+			const indices = [...selection.selected]
+				.map((k) => keyIndex.get(k))
+				.filter((i): i is number => i !== undefined)
+				.filter((i) => !rows[i].isTruncationMarker)
+				.sort((a, b) => a - b);
+			if (indices.length === 0) {
+				return;
+			}
+			// 按根分组分派（多根合并树：各根动作桥独立；失败任一组即视为未成功）
+			const relsByRoot = new Map<string, string[]>();
+			indices.forEach((i) => {
+				const rootKey = rows[i].node.rootKey;
+				const list = relsByRoot.get(rootKey);
+				if (list) {
+					list.push(rows[i].node.rel);
+				} else {
+					relsByRoot.set(rootKey, [rows[i].node.rel]);
+				}
+			});
+			const rels = indices.map((i) => rows[i].node.rel);
+			// 焦点转移目标（同步计算，key 路径派生跨 fsEpoch 刷新稳定）：被删集首行之后首个非被删行，
+			// 若与其同父（下一兄弟）则聚焦；否则（无兄弟）回退父目录行
+			const anchorRow = rows[indices[0]];
+			/** 被删集首行的目录后代前缀 */
+			const prefix = `${anchorRow.node.rel}/`;
+			/** 焦点目标行 */
+			let target: ExplorerRow | null = null;
+			for (let i = indices[0] + 1; i < rows.length; i++) {
+				const r = rows[i];
+				if (rels.includes(r.node.rel) || r.node.rel.startsWith(prefix)) {
+					continue;
+				}
+				if (r.node.parent === anchorRow.node.parent) {
+					target = r;
+				}
+				break;
+			}
+			if (!target && anchorRow.node.parent) {
+				target = rows.find((r) => r.node === anchorRow.node.parent) ?? null;
+			}
+			void Promise.all(
+				[...relsByRoot.entries()].map(([rootKey, groupRels]) => {
+					const actions = actionsOf(rootKey);
+					if (!actions) {
+						return Promise.resolve(false);
+					}
+					return permanent ? actions.deletePermanentEntries(groupRels) : actions.trashEntries(groupRels);
+				}),
+			).then((results) => {
+				if (results.every(Boolean)) {
+					if (target) {
+						setSelection({ focusKey: target.key, selected: new Set([target.key]), anchorKey: target.key });
+					} else {
+						focusIndex(keyIndex.get(selection.focusKey ?? '') ?? -1);
+					}
+				}
+			});
+		},
+		[actionsOf, selection.selected, selection.focusKey, keyIndex, rows, focusIndex, setSelection],
+	);
+
+	/** 添加到对话（newChat=true 新建对话；B7.2 IDE 保留动作；rootKey 决定使用哪根动作桥） */
+	const handleAddToChat = useCallback(
+		(rel: string, isDir: boolean, newChat: boolean, rootKey: string) => {
+			const actions = actionsOf(rootKey);
+			if (!actions) {
+				return;
+			}
+			if (newChat) {
+				actions.addToNewChat(rel, isDir);
+			} else {
+				actions.addToChat(rel, isDir);
+			}
+		},
+		[actionsOf],
+	);
+
+	/** 关闭右键菜单 */
+	const closeMenu = useCallback(() => setMenu(null), []);
+
+	/** 右键菜单动作闭包集（按当前菜单目标所属根接线到树动作；菜单组件只负责渲染） */
+	const menuRunner = useMemo<ExplorerMenuRunner | null>(() => {
+		const row = menu?.row ?? null;
+		/** 菜单目标所属根键（空白区=焦点根） */
+		const menuRootKey = row?.node.rootKey ?? focusRootKey;
+		const actions = actionsOf(menuRootKey);
+		if (!actions) {
+			return null;
+		}
+		const dest = menuDestOf(row);
+		return {
+			newFile: () => inlineEdit.begin({ kind: 'new-file', parentRel: dest, rootKey: menuRootKey }),
+			newFolder: () => inlineEdit.begin({ kind: 'new-dir', parentRel: dest, rootKey: menuRootKey }),
+			openToSide: () => {
+				if (row) {
+					actions.openToSide(row.node.rel);
+				}
+			},
+			openInBrowser: () => {
+				if (row) {
+					actions.openInBrowser(row.node.rel);
+				}
+			},
+			revealInOs: () => actions.revealInOs(row?.node.rel ?? ''),
+			openInTerminal: () => actions.openInTerminal(dest, menuRootKey),
+			openInExternalEditor: () => {
+				if (row) {
+					void actions.openInExternalEditor(row.node.rel, menuRootKey);
+				}
+			},
+			findInFolder: () => onFindInFolder(dest, menuRootKey),
+			cut: () => handleClipboard('cut', row),
+			copy: () => handleClipboard('copy', row),
+			paste: () => handleClipboard('paste', row),
+			copyPath: () => {
+				if (row) {
+					actions.copyAbsolutePath(row.node.rel);
+				}
+			},
+			copyRelativePath: () => {
+				if (row) {
+					actions.copyRelativePath(row.node.rel);
+				}
+			},
+			rename: () => {
+				if (row) {
+					inlineEdit.begin({ kind: 'rename', rel: row.node.rel, isDir: row.node.kind === 'dir', initial: row.node.name, rootKey: menuRootKey });
+				}
+			},
+			trash: () => deleteSelection(false),
+			deletePermanent: () => deleteSelection(true),
+		};
+	}, [actionsOf, focusRootKey, menu, menuDestOf, onFindInFolder, inlineEdit, handleClipboard, deleteSelection]);
+
+	/** 键盘语义分派（B4.1-B4.9 + type-ahead） */
+	const onKeyDown = useCallback(
+		(e: React.KeyboardEvent) => {
+			// 内联编辑中不处理树级键盘（输入行自身接管 Enter/Escape/F2）
+			if (inlineEdit.edit) {
+				return;
+			}
+			const action = dispatchKey(e.key, { ctrl: e.ctrlKey || e.metaKey });
+			const cur = selection.focusKey ? keyIndex.get(selection.focusKey) ?? -1 : -1;
+			const curRow = cur >= 0 ? rows[cur] : null;
+			switch (action.type) {
+				case 'focus-move': {
+					const base = cur < 0 ? (action.delta > 0 ? -1 : 0) : cur;
+					focusIndex(base + action.delta);
+					e.preventDefault();
+					return;
+				}
+				case 'expand-or-descend': {
+					if (curRow && curRow.node.kind === 'dir' && !expanded.has(curRow.key)) {
+						toggleDir(curRow.node.rootKey, curRow.node.rel);
+					} else {
+						focusIndex(cur + 1);
+					}
+					e.preventDefault();
+					return;
+				}
+				case 'collapse-or-ascend': {
+					if (curRow && curRow.node.kind === 'dir' && expanded.has(curRow.key)) {
+						toggleDir(curRow.node.rootKey, curRow.node.rel);
+					} else if (curRow) {
+						focusParentOf(curRow);
+					}
+					e.preventDefault();
+					return;
+				}
+				case 'open': {
+					if (curRow && !curRow.isTruncationMarker) {
+						if (curRow.node.kind === 'dir') {
+							toggleDir(curRow.node.rootKey, curRow.node.rel);
+						} else {
+							onOpenFile(curRow.node.rel, curRow.node.rootKey);
+						}
+					}
+					e.preventDefault();
+					return;
+				}
+				case 'begin-rename': {
+					if (curRow && !curRow.isTruncationMarker && selection.selected.size === 1) {
+						inlineEdit.begin({ kind: 'rename', rel: curRow.node.rel, isDir: curRow.node.kind === 'dir', initial: curRow.node.name, rootKey: curRow.node.rootKey });
+					}
+					e.preventDefault();
+					return;
+				}
+				case 'begin-delete': {
+					deleteSelection(false);
+					e.preventDefault();
+					return;
+				}
+				case 'clipboard': {
+					handleClipboard(action.op, curRow);
+					e.preventDefault();
+					return;
+				}
+				case 'escape': {
+					inlineEdit.cancel();
+					return;
+				}
+				default:
+					break;
+			}
+			// type-ahead：可打印单字符命中行
+			if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+				const hit = typeAheadRef.current.onChar(e.key);
+				if (hit !== null) {
+					focusIndex(hit);
+					e.preventDefault();
+				}
+			}
+		},
+		[inlineEdit, selection, keyIndex, rows, expanded, toggleDir, onOpenFile, focusIndex, focusParentOf, handleClipboard, deleteSelection],
+	);
+
+	// 对外命令：标题栏 inline 新建 / 折叠全部 / 手动刷新（兼容旧 WorkspaceExplorerHandle）
+	useImperativeHandle(
+		ref,
+		() => ({
+			beginCreate: (kind) => {
+				// VS Code：以当前选中项为基准（目录=自身；文件=其父目录；无选中=焦点根仓根）
+				const focusRow = selection.focusKey ? rows.find((r) => r.key === selection.focusKey) ?? null : null;
+				const parentRel = focusRow ? (focusRow.node.kind === 'dir' ? focusRow.node.rel : focusRow.node.parent?.rel ?? '') : '';
+				const targetRootKey = focusRow?.node.rootKey ?? focusRootKey;
+				inlineEdit.begin({ kind: kind === 'dir' ? 'new-dir' : 'new-file', parentRel, rootKey: targetRootKey });
+			},
+			collapseAll: () => collapseAll(),
+			refresh: () => refresh(),
+		}),
+		[inlineEdit, collapseAll, refresh, selection.focusKey, rows, focusRootKey],
+	);
+
+	/** 按根聚合 git 状态（文件级 → 祖先目录映射；各根独立聚合避免跨根 rel 冲突） */
+	const aggregatedByRoot = useMemo(() => {
+		const map = new Map<string, Map<string, string>>();
+		roots.forEach((r) => {
+			map.set(r.rootKey, aggregateDirStatus(statusOfRoot(r.rootKey)));
+		});
+		return map;
+	}, [roots, statusOfRoot]);
+
+	/** git 状态字母查询：文件行查所属根状态映射，目录行取该根内子树聚合状态 */
+	const gitLabelOf = useCallback(
+		(row: ExplorerRow) => {
+			const rootStatus = statusOfRoot(row.node.rootKey);
+			if (row.node.kind === 'dir') {
+				return dirStatusOf(aggregatedByRoot.get(row.node.rootKey) ?? EMPTY_AGGREGATED, row.node.rel);
+			}
+			return rootStatus[row.node.rel]?.label ?? '';
+		},
+		[statusOfRoot, aggregatedByRoot],
+	);
+
+	/** 焦点行祖先链层数（引导线 active 覆盖；VS Code activeIndentNodes 语义） */
+	const activeDepthOf = useCallback((row: ExplorerRow) => (treeFocused && selection.focusKey === row.key ? row.depth : 0), [treeFocused, selection.focusKey]);
+
+	// 失联 folder：灰态提示且不渲染树内容
+	if (folderMissing) {
+		return (
+			<TreeHost>
+				<TreeScroll ref={containerRef} className="yuna-explorer" role="tree" data-testid="explorer-tree">
+					<ExplorerEmptyView text={t('app.folderMissingHint')} missing />
+				</TreeScroll>
+				<ExplorerScrollbar scrollRef={containerRef} />
+			</TreeHost>
+		);
+	}
+
+	return (
+		<TreeHost>
+			<TreeScroll
+			ref={containerRef}
+			className="yuna-explorer"
+			role="tree"
+			tabIndex={0}
+			data-testid="explorer-tree"
+			onFocus={() => setTreeFocused(true)}
+			onBlur={(e) => {
+				// 焦点仍在容器内（如 inline 输入框）不算失焦
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+					setTreeFocused(false);
+				}
+			}}
+			onKeyDown={onKeyDown}
+			onClick={onRowClick}
+			onDoubleClick={onRowDoubleClick}
+			onContextMenu={onRowContextMenu}
+			// 容器级拖放（行内事件已阻止冒泡，此处仅承接空白区=仓根投放）
+			onDragOver={(e) => dnd.onRowDragOver(e, null)}
+			onDragLeave={(e) => dnd.onRowDragLeave(e, null)}
+			onDrop={(e) => dnd.onRowDrop(e, null)}
+			onDragEnd={dnd.onDragEnd}
+		>
+			{/* Seti/codicon 图标字体（@font-face 全局注入一次） */}
+			<ExplorerIconFonts />
+			{rows.length === 0 && !inlineEdit.edit ? <ExplorerEmptyView text={t('explorer.empty')} missing={false} /> : null}
+			<div className="monaco-list-rows" style={{ height: virtualizer.getTotalSize() }}>
+				{virtualizer.getVirtualItems().map((vi) => {
+					// 新建输入行（VS Code：作为目标目录最后一个子项内联插入）
+					if (inlineNewSpot && vi.index === inlineNewSpot.index) {
+						return (
+							<div
+								key="__inline-new__"
+								style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
+							>
+								<ExplorerInlineInput state={inlineEdit} depth={inlineNewSpot.depth} />
+							</div>
+						);
+					}
+					/** 插入位之后的虚拟行索引回退 1 映射到真实行 */
+					const rowIndex = inlineNewSpot && vi.index > inlineNewSpot.index ? vi.index - 1 : vi.index;
+					const row = rows[rowIndex];
+					// 内联编辑行替换目标行（重命名；kind 先收窄再访问 rel）
+					if (inlineEdit.edit && inlineEdit.edit.kind === 'rename' && row.node.rel === inlineEdit.edit.rel) {
+						return (
+							<div
+								key={row.key}
+								style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
+							>
+								<ExplorerInlineInput state={inlineEdit} depth={row.depth} />
+							</div>
+						);
+					}
+					return (
+						<ExplorerRowView
+							key={row.key}
+							row={row}
+							selected={selection.selected.has(row.key)}
+							focused={selection.focusKey === row.key}
+							expanded={expanded.has(row.key)}
+							gitLabel={gitLabelOf(row)}
+							cut={clipboard?.mode === 'cut' && clipboard.rootKey === row.node.rootKey && clipboard.items.some((i) => i.rel === row.node.rel)}
+							missing={missingRootKeys.has(row.node.rootKey) && row.node.rel === ''}
+							missingSuffix={missingRootKeys.has(row.node.rootKey) && row.node.rel === '' ? t('app.folderMissingSuffix') : ''}
+							activeDepth={activeDepthOf(row)}
+							dropTarget={dnd.dropTargetKey === row.key}
+							style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
+							draggable={Boolean(actionsOf(row.node.rootKey))}
+							onDragStart={(e) => dnd.onRowDragStart(e, row)}
+							onDragOver={(e) => dnd.onRowDragOver(e, row)}
+							onDragLeave={(e) => dnd.onRowDragLeave(e, row)}
+							onDrop={(e) => dnd.onRowDrop(e, row)}
+							onDragEnd={dnd.onDragEnd}
+						/>
+					);
+				})}
+			</div>
+			{/* 右键菜单（fixed 定位 + 视口钳制；动作经 runner 闭包接线到树动作面） */}
+			{menu && menuRunner ? (
+				<ExplorerContextMenu
+					menu={menu}
+					runner={menuRunner}
+					clipboard={clipboard}
+					treeRootKey={menu.row?.node.rootKey ?? focusRootKey}
+					onAddToChat={(rel, isDir, newChat) => handleAddToChat(rel, isDir, newChat, menu.row?.node.rootKey ?? focusRootKey)}
+					onRemoveRoot={onRemoveRoot}
+					onClose={closeMenu}
+				/>
+			) : null}
+			</TreeScroll>
+			<ExplorerScrollbar scrollRef={containerRef} />
+		</TreeHost>
+	);
+});

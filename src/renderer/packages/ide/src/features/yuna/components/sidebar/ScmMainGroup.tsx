@@ -6,7 +6,7 @@ import { ScmTreeView } from './ScmTreeView';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
-import type { GitPathStatusMap } from './WorkspaceExplorer';
+import type { GitPathStatusMap } from '../../explorer/types';
 import type { ScmCommitOptions, ScmWriteActions } from '../../hooks/useScmWriteActions';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';

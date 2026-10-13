@@ -1,0 +1,402 @@
+/**
+ * useExplorerModel — 资源管理器 React 绑定：多根模型持有、fs:listDir 懒加载编排、
+ * fsEpoch watch 重拉 diff 合并、reveal 逐级定位（B2.1-B2.3）与 autoRevealExclude。
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createExplorerModel, type ExplorerModel } from './explorerModel';
+import { flattenRows, type ExplorerRow } from './flattenRows';
+import { useExplorerInlineEdit } from './useExplorerInlineEdit';
+import type { ExplorerSelectionState } from './behaviorTable';
+import type { DirListData, ExplorerInlineEdit } from './types';
+
+/** hook 参数（shell 可缺省：IDE 窗口初始化早期 yunaShell 尚未注入） */
+export type UseExplorerModelParams = {
+	/** 渲染进程 shell API（fs:listDir 逐参展开调用） */
+	shell: NonNullable<Window['yunaShell']> | undefined;
+	/** 根清单（主树=当前 workspace 单根；参考树=参考项目单根；模型天然支持多根） */
+	roots: { rootKey: string; label: string; exists: boolean }[];
+	/** 外部刷新信号（useWorkspaceFileWatcher 防抖后的自增 epoch；变化时重拉已加载目录 diff 合并） */
+	fsEpoch: number;
+	/** 编辑器激活文件 reveal（VS Code 语义：传入时逐级加载定位并选中） */
+	revealTarget: { rootKey: string; rel: string } | null;
+	/** 新建提交回调（动作桥注入；缺省拒绝提交保持编辑态。rootKey=目标根键，多根树必传） */
+	onCommitNew?: (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
+	/** 重命名提交回调（动作桥注入；缺省拒绝提交保持编辑态。rootKey=条目所属根键） */
+	onCommitRename?: (rootKey: string, rel: string, isDir: boolean, nextName: string) => Promise<boolean>;
+};
+
+/** hook 产出（ExplorerTree 消费契约） */
+export type UseExplorerModelResult = {
+	/** 可见行（展开态 + default 排序扁平化结果） */
+	rows: ExplorerRow[];
+	/** 展开集合（键 rootKey:rel） */
+	expanded: ReadonlySet<string>;
+	/** 切换目录展开/折叠（展开未加载目录触发懒加载） */
+	toggleDir: (rootKey: string, rel: string) => void;
+	/** 折叠全部 */
+	collapseAll: () => void;
+	/** 选择状态（焦点/选中集/anchor 分离） */
+	selection: ExplorerSelectionState;
+	/** 写入选择状态 */
+	setSelection: (s: ExplorerSelectionState) => void;
+	/** 手动刷新（B10.2：重拉全部已加载目录） */
+	refresh: () => void;
+	/** 确保目录已加载（reveal 逐级定位用） */
+	ensureDirLoaded: (rootKey: string, rel: string) => Promise<void>;
+	/** 展开目录（幂等：已展开不变；未加载触发懒加载）——新建时定位目标目录用 */
+	expandDir: (rootKey: string, rel: string) => void;
+	/** 内联编辑状态机（新建/重命名共用） */
+	inlineEdit: ReturnType<typeof useExplorerInlineEdit>;
+	/** 目录列表是否被截断（渲染截断标记行） */
+	isTruncated: (rootKey: string, rel: string) => boolean;
+};
+
+/** 默认提交回调（未注入动作桥时拒绝提交） */
+async function rejectCommit(): Promise<boolean> {
+	return false;
+}
+
+/** 默认重命名提交回调（未注入动作桥时拒绝提交） */
+async function rejectCommitRename(): Promise<boolean> {
+	return false;
+}
+
+/** autoRevealExclude（plan 约定 node_modules 与 .git 任意中间段命中）：段位于非末位即排除 */
+function isRevealExcluded(rel: string): boolean {
+	const segs = rel.split('/').filter(Boolean);
+	for (let i = 0; i < segs.length - 1; i++) {
+		if (segs[i] === 'node_modules' || segs[i] === '.git') {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** fs:listDir 返回形状守卫（mock 无 ok 字段；真实协议 ok:false 视为失败） */
+function isDirListData(v: unknown): v is DirListData {
+	if (!v || typeof v !== 'object') {
+		return false;
+	}
+	const rec = v as { ok?: unknown; entries?: unknown };
+	if (rec.ok === false) {
+		return false;
+	}
+	return Array.isArray(rec.entries);
+}
+
+/**
+ * 资源管理器数据编排 hook。
+ * @param p 参数（shell/根清单/fsEpoch/revealTarget/可选提交回调）
+ */
+export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelResult {
+	const { roots, fsEpoch, revealTarget } = p;
+	/** 参数快照（异步回调读最新值，避免 effect 依赖膨胀） */
+	const paramsRef = useRef(p);
+	paramsRef.current = p;
+	/** 多根模型（首次渲染惰性创建，引用恒定） */
+	const modelRef = useRef<ExplorerModel | null>(null);
+	if (!modelRef.current) {
+		modelRef.current = createExplorerModel((p.roots ?? []).map((r) => ({ rootKey: r.rootKey, label: r.label })));
+	}
+	/** 树结构版本号（模型可变，bump 驱动 rows 重算） */
+	const [version, setVersion] = useState(0);
+	/** 展开集合（键 rootKey:rel） */
+	const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => new Set());
+	/** 展开集合镜像（applyExpanded 同步维护，reveal 行匹配读取） */
+	const expandedRef = useRef<ReadonlySet<string>>(expanded);
+	/** 选择状态 */
+	const [selection, setSelection] = useState<ExplorerSelectionState>({ focusKey: null, selected: new Set(), anchorKey: null });
+	/** fsEpoch 上次消费值（变化检测基准） */
+	const lastEpochRef = useRef(p.fsEpoch);
+	/** 根清单内容签名（上次消费值；仅内容变化时应用默认展开） */
+	const rootsSigRef = useRef<string | null>(null);
+	/** 同级既有名集合解析（B5.5 冲突校验：新建取目标父目录子名，重命名取其父目录子名；均按条目所属根） */
+	const getSiblingNames = useCallback((e: Exclude<ExplorerInlineEdit, null>): ReadonlySet<string> => {
+		// 重命名取条目自身父目录，新建取目标父目录（rootKey 由编辑态携带，多根树按根查模型）
+		const parentRel = e.kind === 'rename' ? e.rel.slice(0, e.rel.lastIndexOf('/')) : e.parentRel;
+		const parent = modelRef.current?.getNode(e.rootKey, parentRel);
+		return new Set((parent?.children ?? []).map((c) => c.name));
+	}, []);
+
+	/** bump 版本驱动 rows 重算 */
+	const bumpVersion = useCallback(() => setVersion((v) => v + 1), []);
+
+	/** 展开集合统一写入口：updater 基于镜像计算，返回原引用时跳过 setState（bail-out 防死循环） */
+	const applyExpanded = useCallback((updater: (prev: ReadonlySet<string>) => ReadonlySet<string>) => {
+		const next = updater(expandedRef.current);
+		if (next === expandedRef.current) {
+			return;
+		}
+		expandedRef.current = next;
+		setExpandedState(next);
+	}, []);
+
+	/** 拉取目录并合入模型（成功 diff 复用引用；失败静默缓存空态防抖动） */
+	const fetchDir = useCallback(
+		async (rootKey: string, rel: string): Promise<void> => {
+			const shell = paramsRef.current.shell;
+			if (!shell) {
+				return;
+			}
+			try {
+				const data = await shell.invoke('fs:listDir', rel, { rootKey });
+				if (isDirListData(data)) {
+					modelRef.current?.loadDir(rootKey, rel, {
+						entries: data.entries,
+						truncated: !!data.truncated,
+						total: data.total ?? data.entries.length,
+					});
+					bumpVersion();
+				}
+			} catch {
+				// 加载失败：已加载目录保留旧 children 等待下次 fsEpoch 重试；未加载目录缓存空态防抖动
+				const node = modelRef.current?.getNode(rootKey, rel);
+				if (node && !node.loaded) {
+					modelRef.current?.loadDir(rootKey, rel, { entries: [], truncated: false, total: 0 });
+					bumpVersion();
+				}
+			}
+		},
+		[bumpVersion],
+	);
+
+	/** 确保目录已加载（已加载或非目录直接返回） */
+	const ensureDirLoaded = useCallback(
+		async (rootKey: string, rel: string): Promise<void> => {
+			const node = modelRef.current?.getNode(rootKey, rel);
+			if (!node || node.kind !== 'dir' || node.loaded) {
+				return;
+			}
+			await fetchDir(rootKey, rel);
+		},
+		[fetchDir],
+	);
+
+	/** 新建提交桥：成功后展开并加载父目录、选中新条目（VS Code 新建语义；rootKey=目标根） */
+	const handleCommitNew = useCallback(
+		async (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir'): Promise<boolean> => {
+			const ok = await (paramsRef.current.onCommitNew ?? rejectCommit)(rootKey, parentRel, name, kind);
+			if (!ok) {
+				return false;
+			}
+			if (parentRel) {
+				applyExpanded((prev) => {
+					if (prev.has(`${rootKey}:${parentRel}`)) {
+						return prev;
+					}
+					const next = new Set(prev);
+					next.add(`${rootKey}:${parentRel}`);
+					return next;
+				});
+				await ensureDirLoaded(rootKey, parentRel);
+			}
+			// VS Code：新建后选中并 reveal 新条目（name 可能含多级路径）
+			const newRel = parentRel ? `${parentRel}/${name}` : name;
+			const model = modelRef.current;
+			if (model) {
+				const nextRows = flattenRows(model, { expanded: expandedRef.current, order: 'default' });
+				const hit = nextRows.find((r) => r.node.rel === newRel || r.trail.some((n) => n.rel === newRel));
+				if (hit) {
+					setSelection({ focusKey: hit.key, selected: new Set([hit.key]), anchorKey: hit.key });
+				}
+			}
+			return true;
+		},
+		[applyExpanded, ensureDirLoaded],
+	);
+
+	/** 内联编辑状态机（新建/重命名共用；提交按编辑态所属根分派） */
+	const inlineEdit = useExplorerInlineEdit({
+		onCommitNew: handleCommitNew,
+		onCommitRename: (rootKey, rel, isDir, nextName) =>
+			(paramsRef.current.onCommitRename ?? rejectCommitRename)(rootKey, rel, isDir, nextName),
+		getSiblingNames,
+	});
+
+	// 根清单同步 + exists 根默认展开 + fsEpoch 变化重拉已加载目录
+	useEffect(() => {
+		const model = modelRef.current;
+		if (!model) {
+			return;
+		}
+		/** 竞态标记（清理函数置位） */
+		let cancelled = false;
+		/** 根规格快照 */
+		const rootSpecs = roots ?? [];
+		// 同步根清单（同名根保留加载状态）
+		model.setRoots(rootSpecs.map((r) => ({ rootKey: r.rootKey, label: r.label })));
+		// 根清单内容签名（仅内容变化时应用默认展开，避免覆盖用户折叠态）
+		const sig = rootSpecs.map((r) => `${r.rootKey}:${r.exists ? 1 : 0}:${r.label}`).join('|');
+		/** 根清单是否真实变化（首挂载恒 true） */
+		const rootsChanged = sig !== rootsSigRef.current;
+		rootsSigRef.current = sig;
+		if (rootsChanged) {
+			// exists 根默认展开（VS Code collapseByDefault 仅作用非根目录）
+			applyExpanded((prev) => {
+				/** 是否有新增展开 */
+				let changed = false;
+				/** 合并集合 */
+				const next = new Set(prev);
+				rootSpecs.forEach((r) => {
+					if (r.exists && !next.has(`${r.rootKey}:`)) {
+						next.add(`${r.rootKey}:`);
+						changed = true;
+					}
+				});
+				return changed ? next : prev;
+			});
+		}
+		void (async () => {
+			// 挂载/根清单变化：拉取 exists 且未加载的根
+			for (const r of rootSpecs) {
+				if (cancelled) {
+					return;
+				}
+				if (!r.exists) {
+					continue;
+				}
+				const node = model.getNode(r.rootKey, '');
+				if (node && !node.loaded) {
+					await fetchDir(r.rootKey, '');
+				}
+			}
+			// fsEpoch 变化：重拉全部已加载目录（loadDir diff 复用同名同 kind 节点引用）
+			if (fsEpoch !== lastEpochRef.current) {
+				lastEpochRef.current = fsEpoch;
+				for (const d of model.getLoadedDirs()) {
+					if (cancelled) {
+						return;
+					}
+					await fetchDir(d.rootKey, d.rel);
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [roots, fsEpoch, applyExpanded, fetchDir]);
+
+	// reveal 定位：逐级懒加载祖先链 → 祖先入 expanded → 目标行选中（VS Code revealAndSelect 语义）
+	useEffect(() => {
+		if (!revealTarget || !revealTarget.rel || isRevealExcluded(revealTarget.rel)) {
+			return;
+		}
+		/** 竞态标记 */
+		let cancelled = false;
+		void (async () => {
+			const model = modelRef.current;
+			if (!model) {
+				return;
+			}
+			const { rootKey, rel } = revealTarget;
+			// 父目录链（含根 ''）
+			const segs = rel.split('/').filter(Boolean);
+			/** 祖先目录 rel 链 */
+			const parentRels: string[] = [''];
+			for (let i = 1; i < segs.length; i++) {
+				parentRels.push(segs.slice(0, i).join('/'));
+			}
+			// 逐级懒加载（祖先链必须可展开）
+			for (const pr of parentRels) {
+				if (cancelled) {
+					return;
+				}
+				await ensureDirLoaded(rootKey, pr);
+			}
+			if (cancelled) {
+				return;
+			}
+			// 祖先链加入展开集合（非根）
+			const merged = new Set(expandedRef.current);
+			parentRels.forEach((pr) => {
+				if (pr) {
+					merged.add(`${rootKey}:${pr}`);
+				}
+			});
+			if (merged.size !== expandedRef.current.size) {
+				applyExpanded(() => merged);
+			}
+			// 目标定位选中（压缩链匹配：目标可能是链中段节点）
+			const nextRows = flattenRows(model, { expanded: merged, order: 'default' });
+			const hit = nextRows.find((r) => r.node.rel === rel || r.trail.some((n) => n.rel === rel));
+			if (hit) {
+				setSelection({ focusKey: hit.key, selected: new Set([hit.key]), anchorKey: hit.key });
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [revealTarget, ensureDirLoaded, applyExpanded]);
+
+	/** 切换目录展开/折叠（展开未加载目录触发懒加载；折叠不请求） */
+	const toggleDir = useCallback(
+		(rootKey: string, rel: string) => {
+			/** 目标展开键 */
+			const key = `${rootKey}:${rel}`;
+			applyExpanded((prev) => {
+				const next = new Set(prev);
+				if (next.has(key)) {
+					next.delete(key);
+				} else {
+					next.add(key);
+				}
+				return next;
+			});
+			// toggle 后镜像已同步：处于展开态且未加载 → 懒加载
+			const node = modelRef.current?.getNode(rootKey, rel);
+			if (node && node.kind === 'dir' && !node.loaded && expandedRef.current.has(key)) {
+				void ensureDirLoaded(rootKey, rel);
+			}
+		},
+		[applyExpanded, ensureDirLoaded],
+	);
+
+	/** 折叠全部 */
+	const collapseAll = useCallback(() => applyExpanded(() => new Set<string>()), [applyExpanded]);
+
+	/** 展开目录（幂等：已展开不变；未加载触发懒加载） */
+	const expandDir = useCallback(
+		(rootKey: string, rel: string) => {
+			const key = `${rootKey}:${rel}`;
+			applyExpanded((prev) => {
+				if (prev.has(key)) {
+					return prev;
+				}
+				const next = new Set(prev);
+				next.add(key);
+				return next;
+			});
+			void ensureDirLoaded(rootKey, rel);
+		},
+		[applyExpanded, ensureDirLoaded],
+	);
+
+	/** 手动刷新：重拉全部已加载目录 */
+	const refresh = useCallback(() => {
+		void (async () => {
+			const model = modelRef.current;
+			if (!model) {
+				return;
+			}
+			for (const d of model.getLoadedDirs()) {
+				await fetchDir(d.rootKey, d.rel);
+			}
+		})();
+	}, [fetchDir]);
+
+	/** 可见行（version 作为模型可变结构的重算信号） */
+	const model = modelRef.current;
+	const rows = useMemo(() => {
+		void version;
+		return model ? flattenRows(model, { expanded, order: 'default' }) : [];
+	}, [model, expanded, version]);
+
+	/** 目录截断查询（透传模型） */
+	const isTruncated = useCallback(
+		(rootKey: string, rel: string) => modelRef.current?.isTruncated(rootKey, rel) ?? false,
+		[],
+	);
+
+	return { rows, expanded, toggleDir, collapseAll, selection, setSelection, refresh, ensureDirLoaded, expandDir, inlineEdit, isTruncated };
+}

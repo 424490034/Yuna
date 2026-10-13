@@ -11,27 +11,25 @@ import { GitUnavailableState } from '../common/gitBadge';
 import { classifyGitUnavailableReason, type GitUnavailableReason } from '../../utils/gitAvailability';
 import { useI18n } from '../../i18n';
 import {
-	IconArrowUpRight,
 	IconChevron,
-	IconCollapseAll,
 	IconExplorer,
 	IconExtensions,
 	IconGitSCM,
-	IconNewFile,
-	IconNewFolder,
 	IconPlugin,
-	IconPlus,
 	IconRefresh,
 	IconSearch,
 } from '../common/icons';
 import type { SettingsNavId } from '../settings/SettingsPage';
-import {
-	WorkspaceExplorer,
-	type WorkspaceExplorerActions,
-	type WorkspaceExplorerHandle,
-	type ExplorerClipboardState,
-	type ExplorerFindScope,
-} from './WorkspaceExplorer';
+import { ExplorerTree } from '../../explorer/ExplorerTree';
+import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
+import { ExplorerIconFonts } from '../../explorer/fileIcons';
+import '../../explorer/styles/vscodeExplorerChrome.css';
+import type {
+	WorkspaceExplorerActions,
+	WorkspaceExplorerHandle,
+	ExplorerClipboardState,
+	ExplorerFindScope,
+} from '../../explorer/types';
 import { buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../../hooks/useWorkspaceExplorerActions';
 import { isExternalFilesDrag, isInternalExplorerDrag } from '../../utils/explorerDropImport';
 import { ScmMainGroup } from './ScmMainGroup';
@@ -51,19 +49,18 @@ import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
-/** 资源管理器 Git 刷新：仅订阅 Git Actions（稳定引用），fullStatus 大对象更新时不重渲。 */
-const EditorExplorerGitRefreshButton = memo(function EditorExplorerGitRefreshButton() {
+/** 资源管理器刷新按钮：刷新回调由父层注入（git 徽标 + 主树/参考树全量重拉）。 */
+const EditorExplorerGitRefreshButton = memo(function EditorExplorerGitRefreshButton({ onRefresh }: { onRefresh: () => void }) {
 	const { t } = useAppShellChromeCore();
-	const { refreshGit } = useAppShellGitActions();
 	return (
 		<button
 			type="button"
 			className="ref-editor-sidebar-action"
 			aria-label={t('app.explorerRefreshAria')}
 			title={t('common.refresh')}
-			onClick={refreshGit}
+			onClick={onRefresh}
 		>
-			<IconRefresh />
+			<ExplorerCodicon code={CodiconCode.refresh} />
 		</button>
 	);
 });
@@ -528,39 +525,91 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	editorSidebarSelectedRel,
 	editorSidebarSelectedRootKey,
 	workspaceExplorerActions,
+	referenceActionDeps,
+	folders,
+	referencePathStatus,
 	onExplorerOpenFile,
+	onExplorerReferenceOpenFile,
 	treeRef,
 	clipboard,
 	setClipboard,
 	onFindInFolder,
+	onRemoveReferenceFolder,
 }: {
 	shell: Shell;
 	workspace: string;
 	editorSidebarSelectedRel: string;
 	editorSidebarSelectedRootKey: string;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
-	onExplorerOpenFile: (rel: string) => void;
+	/** 参考项目动作桥依赖（按 rootKey 现场构造，多根合并树每根一组） */
+	referenceActionDeps: WorkspaceExplorerActionDeps;
+	/** 多根 folder 列表（首个=主项目，其后参考项目；合并单树顶级节点序列） */
+	folders: YunaFolder[];
+	referencePathStatus: Record<string, Record<string, { xy: string; label: string }>>;
+	onExplorerOpenFile: (rel: string, revealLine?: number, revealEndLine?: number, opts?: { pinned?: boolean; forcePinned?: boolean }) => void;
+	onExplorerReferenceOpenFile: (rel: string, rootKey: string, opts?: { pinned?: boolean }) => void;
 	treeRef: React.Ref<WorkspaceExplorerHandle>;
 	clipboard: ExplorerClipboardState;
 	setClipboard: (c: ExplorerClipboardState) => void;
-	onFindInFolder: (dirRel: string) => void;
+	onFindInFolder: (dirRel: string, rootKey?: string) => void;
+	onRemoveReferenceFolder: (rootKey: string) => Promise<boolean>;
 }) {
 	const { gitPathStatus } = useAppShellGitFiles();
 	const { treeEpoch } = useAppShellGitMeta();
+	// 根行展示名：取目录名（与 VS Code 多根顶层 folder 行一致，不显示完整路径）
+	const rootLabel = useMemo(() => {
+		const trimmed = workspace.replace(/[\\/]+$/, '');
+		return trimmed.split(/[\\/]/).pop() ?? trimmed;
+	}, [workspace]);
+	/** 多根根清单（主项目置首，参考项目按序跟随；exists=false 渲染灰态根行） */
+	const roots = useMemo(
+		() => [
+			{ rootKey: MAIN_ROOT_KEY, label: rootLabel, exists: folders.some((f) => f.kind === 'main' && f.exists !== false) },
+			...folders.filter((f) => f.kind === 'reference').map((f) => ({ rootKey: f.rootKey, label: f.name, exists: f.exists !== false })),
+		],
+		[folders, rootLabel],
+	);
+	/** 按根的 git 状态映射（主根全量状态；参考根各自的只读徽标状态） */
+	const pathStatusByRoot = useMemo(() => {
+		const map: Record<string, Record<string, { xy: string; label: string }>> = { [MAIN_ROOT_KEY]: gitPathStatus };
+		folders.forEach((f) => {
+			if (f.kind === 'reference') {
+				map[f.rootKey] = referencePathStatus[f.rootKey] ?? {};
+			}
+		});
+		return map;
+	}, [folders, gitPathStatus, referencePathStatus]);
+	/** 按根的动作桥（参考根现场构造；主根用父层动作桥） */
+	const actionsByRoot = useMemo(() => {
+		const map: Record<string, WorkspaceExplorerActions | null> = { [MAIN_ROOT_KEY]: workspaceExplorerActions };
+		folders.forEach((f) => {
+			if (f.kind === 'reference' && f.exists !== false) {
+				map[f.rootKey] = buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: f.rootKey });
+			}
+		});
+		return map;
+	}, [folders, referenceActionDeps, workspaceExplorerActions]);
 	return (
-		<WorkspaceExplorer
+		<ExplorerTree
 			key={workspace}
 			ref={treeRef}
 			shell={shell}
+			roots={roots}
 			pathStatus={gitPathStatus}
-			// info 激活 tab 归属主根时才下发定位（参考项目 tab 定位到对应参考树）
+			pathStatusByRoot={pathStatusByRoot}
+			// info 激活 tab 归属主根时才下发定位（参考根定位到编辑器 tab 的根内路径）
 			selectedRel={editorSidebarSelectedRootKey === MAIN_ROOT_KEY ? editorSidebarSelectedRel : ''}
-			treeEpoch={treeEpoch}
-			onOpenFile={onExplorerOpenFile}
-			directoryIconMode="hidden"
-			indentBase={0}
-			indentStep={8}
+			fsEpoch={treeEpoch}
+			onOpenFile={(rel, rootKey, opts) => {
+				if (rootKey && rootKey !== MAIN_ROOT_KEY) {
+					onExplorerReferenceOpenFile(rel, rootKey, opts);
+				} else {
+					onExplorerOpenFile(rel, undefined, undefined, opts ? { ...opts, forcePinned: opts.pinned === true } : undefined);
+				}
+			}}
 			explorerActions={workspaceExplorerActions}
+			actionsByRoot={actionsByRoot}
+			onRemoveRoot={onRemoveReferenceFolder}
 			clipboard={clipboard}
 			setClipboard={setClipboard}
 			onFindInFolder={onFindInFolder}
@@ -576,7 +625,6 @@ interface EditorLeftSidebarProps {
 	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions') => void;
 	editorExplorerCollapsed: boolean;
 	toggleEditorExplorerCollapsed: () => void;
-	editorSidebarWorkspaceLabel: string;
 	editorSidebarSelectedRel: string;
 	/** 激活 tab 归属根键（主根或参考根；驱动资源管理器定位下发到对应树） */
 	editorSidebarSelectedRootKey: string;
@@ -626,8 +674,8 @@ interface EditorLeftSidebarProps {
 	onAddReferenceFolder: (absPath: string) => Promise<boolean>;
 	/** 移除参考项目（toast 由父层统一反馈） */
 	onRemoveReferenceFolder: (rootKey: string) => Promise<boolean>;
-	/** 打开参考项目内文件（编辑器 tab 携带 rootKey） */
-	onExplorerReferenceOpenFile: (rel: string, rootKey: string) => void;
+	/** 打开参考项目内文件（编辑器 tab 携带 rootKey；opts.pinned 双击转正固定打开） */
+	onExplorerReferenceOpenFile: (rel: string, rootKey: string, opts?: { pinned?: boolean }) => void;
 	/** 参考项目只读 git 徽标（rootKey → pathStatus；仅驱动树行徽标） */
 	referencePathStatus: Record<string, Record<string, { xy: string; label: string }>>;
 	/** 参考项目徽标状态刷新（添加/折叠展开时调用） */
@@ -644,7 +692,6 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	setEditorLeftSidebarView,
 	editorExplorerCollapsed,
 	toggleEditorExplorerCollapsed,
-	editorSidebarWorkspaceLabel,
 	editorSidebarSelectedRel,
 	editorSidebarSelectedRootKey,
 	editorExplorerScrollRef,
@@ -678,6 +725,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
 	const hasShellAndWorkspace = Boolean(shell && workspace);
+	// git 刷新动作（资源管理器手动刷新联动 git 徽标重算）
+	const { refreshGit } = useAppShellGitActions();
 	// 主项目失联（exists=false）：主树降级灰态提示，不再渲染文件树（不发起 fs 请求）
 	const mainFolderMissing = useMemo(
 		() => folders.some((f) => f.kind === 'main' && f.exists === false),
@@ -687,29 +736,49 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		setEditorLeftSidebarView('git');
 	}, [setEditorLeftSidebarView]);
 
-	// 参考项目列表（主项目不在此渲染，主 section 恒在顶部）
+	// 资源管理器标题「…」菜单弹层锚点（null = 收起）
+	const [explorerHeaderMenu, setExplorerHeaderMenu] = useState<{ x: number; y: number } | null>(null);
+	// 参考项目列表（多根合并树顶级节点序列；主项目置首）
 	const referenceFolders = useMemo(() => folders.filter((f) => f.kind === 'reference'), [folders]);
-	// 参考项目 section 折叠状态（rootKey 集合，默认展开）
-	const [collapsedRefKeys, setCollapsedRefKeys] = useState<ReadonlySet<string>>(new Set());
 	// 添加参考项目弹层选择器请求进行中
 	const [pickerBusy, setPickerBusy] = useState(false);
-	// 主树 ref（标题栏 inline 新建/折叠全部）
+	// 合并单树 ref（标题栏 inline 新建/折叠全部/手动刷新）
 	const mainTreeRef = useRef<WorkspaceExplorerHandle>(null);
-	// 参考树 ref 集（rootKey → handle；折叠全部联动）
-	const refTreeRefsRef = useRef<Map<string, WorkspaceExplorerHandle>>(new Map());
 
-	/** 折叠主树 + 全部参考树（与 VS Code 多根 collapse all 一致） */
+	// 参考项目只读徽标懒刷新：合并树挂载/参考根集合变化时刷新一次（原分节展开时刷新语义收编于此）
+	const referenceKeysSig = referenceFolders.map((r) => `${r.rootKey}:${r.exists === false ? 0 : 1}`).join('|');
+	const lastRefSigRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (lastRefSigRef.current === referenceKeysSig) {
+			return;
+		}
+		const isFirst = lastRefSigRef.current === null;
+		lastRefSigRef.current = referenceKeysSig;
+		if (isFirst) {
+			return;
+		}
+		referenceFolders.forEach((r) => {
+			if (r.exists !== false) {
+				onRefreshReferenceStatus(r.rootKey);
+			}
+		});
+	}, [referenceKeysSig, referenceFolders, onRefreshReferenceStatus]);
+
+	/** 折叠合并树全部已展开目录（多根单树；与 VS Code 多根 collapse all 一致） */
 	const collapseAllTrees = useCallback(() => {
 		mainTreeRef.current?.collapseAll();
-		for (const handle of refTreeRefsRef.current.values()) {
-			handle.collapseAll();
-		}
 	}, []);
 
-	/** 目录行「在文件夹中查找」：置范围并切搜索视图 */
+	/** 手动刷新：git 徽标 + 合并树全量重拉（B10.2 全量重载当前 roots） */
+	const refreshAllTrees = useCallback(() => {
+		refreshGit();
+		mainTreeRef.current?.refresh();
+	}, [refreshGit]);
+
+	/** 目录行「在文件夹中查找」：按行所属根置范围并切搜索视图 */
 	const handleExplorerFindInFolder = useCallback(
-		(rootKeyOfTree: string | undefined, dirRel: string) => {
-			setExplorerFindScope({ rootKey: rootKeyOfTree ?? 'main', dirRel });
+		(dirRel: string, rootKey?: string) => {
+			setExplorerFindScope({ rootKey: rootKey ?? 'main', dirRel });
 			setEditorLeftSidebarView('search');
 		},
 		[setExplorerFindScope, setEditorLeftSidebarView]
@@ -752,18 +821,31 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 		}
 	}, [shell, pickerBusy, referenceActionBusy, onAddReferenceFolder]);
 
-	/** 切换参考项目 section 折叠 */
-	const toggleRefCollapsed = useCallback((rootKey: string) => {
-		setCollapsedRefKeys((prev) => {
-			const next = new Set(prev);
-			if (next.has(rootKey)) {
-				next.delete(rootKey);
-			} else {
-				next.add(rootKey);
-			}
-			return next;
-		});
-	}, []);
+	// 标题「…」菜单项：工作区级操作 + 添加参考项目（自参考项目分节「+」迁入，节头保持 4 个工具按钮）
+	const explorerHeaderMenuItems = useMemo(
+		(): ScmMenuItem[] => [
+			{ key: 'openWorkspace', label: t('app.openWorkspace'), onClick: () => setWorkspacePickerOpen(true) },
+			{
+				key: 'revealInOs',
+				label: t('app.workspaceMenuOpenInExplorer'),
+				disabled: !workspace,
+				onClick: () => {
+					if (workspace) {
+						revealWorkspaceInOs(workspace);
+					}
+				},
+			},
+			{
+				key: 'addReference',
+				label: t('app.addReferenceFolderTitle'),
+				disabled: referenceActionBusy || pickerBusy,
+				onClick: () => {
+					void handlePickReferenceFolder();
+				},
+			},
+		],
+		[t, workspace, revealWorkspaceInOs, setWorkspacePickerOpen, referenceActionBusy, pickerBusy, handlePickReferenceFolder],
+	);
 
 	return (
 		<div className="ref-left-editor-nest">
@@ -826,7 +908,25 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 
 			<div className="ref-editor-sidebar-pane">
 				{editorLeftSidebarView === 'explorer' ? (
-					<>
+					<div className="yuna-explorer-chrome">
+						<ExplorerIconFonts />
+						{/* 视图标题行：视图名 +「…」工作区操作菜单（面板头部与分节栏分离） */}
+						<div className="ref-editor-pane-header">
+							<span className="ref-editor-pane-header-title">{t('app.tabExplorer')}</span>
+							<button
+								type="button"
+								className="ref-editor-pane-header-more"
+								title={t('app.explorerHeaderMore')}
+								aria-label={t('app.explorerHeaderMore')}
+								onClick={(event) => {
+									const rect = event.currentTarget.getBoundingClientRect();
+									event.currentTarget.blur();
+									setExplorerHeaderMenu({ x: rect.left, y: rect.bottom + 2 });
+								}}
+							>
+								<ExplorerCodicon code={CodiconCode.ellipsis} />
+							</button>
+						</div>
 						<div className="ref-editor-sidebar-section-bar">
 							<button
 								type="button"
@@ -838,18 +938,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								aria-expanded={!editorExplorerCollapsed}
 							>
 								<div className="ref-editor-sidebar-section-title">
-									<IconChevron className="ref-editor-sidebar-section-chevron" />
+									<ExplorerCodicon code={CodiconCode.chevronDown} className="ref-editor-sidebar-section-chevron" />
 									<span
-										className={`ref-editor-sidebar-section-name ref-editor-sidebar-section-name--project ${mainFolderMissing ? 'is-missing' : ''}`}
+										className={`ref-editor-sidebar-section-name ${mainFolderMissing ? 'is-missing' : ''}`}
 									>
-										{editorSidebarWorkspaceLabel}
-										{mainFolderMissing ? t('app.folderMissingSuffix') : ''}
+										{t('app.explorerWorkspaceSection')}
 									</span>
 								</div>
 							</button>
 							{hasShellAndWorkspace ? (
 							<div className="ref-editor-sidebar-section-actions">
-								{/* 标题栏按钮与 VS Code 顺序一致：新建文件 / 新建文件夹 / 刷新 / 折叠全部 / 打开工作区 / OS 显示 */}
+								{/* 节头工具按钮与 VS Code 一致：新建文件 / 新建文件夹 / 刷新 / 折叠全部 */}
 								<button
 									type="button"
 									className="ref-editor-sidebar-action"
@@ -857,7 +956,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									aria-label={t('app.fileMenu.newFile')}
 									onClick={() => mainTreeRef.current?.beginCreate('file')}
 								>
-									<IconNewFile />
+									<ExplorerCodicon code={CodiconCode.newFile} />
 								</button>
 								<button
 									type="button"
@@ -866,9 +965,9 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									aria-label={t('explorer.ctx.newFolder')}
 									onClick={() => mainTreeRef.current?.beginCreate('dir')}
 								>
-									<IconNewFolder />
+									<ExplorerCodicon code={CodiconCode.newFolder} />
 								</button>
-								<EditorExplorerGitRefreshButton />
+								<EditorExplorerGitRefreshButton onRefresh={refreshAllTrees} />
 								<button
 									type="button"
 									className="ref-editor-sidebar-action"
@@ -876,25 +975,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									aria-label={t('explorer.collapseAllTitle')}
 									onClick={collapseAllTrees}
 								>
-									<IconCollapseAll />
-								</button>
-								<button
-									type="button"
-									className="ref-editor-sidebar-action"
-									title={t('app.openWorkspace')}
-									aria-label={t('app.openWorkspace')}
-									onClick={() => setWorkspacePickerOpen(true)}
-								>
-									<IconChevron />
-								</button>
-								<button
-									type="button"
-									className="ref-editor-sidebar-action"
-									title={t('app.workspaceMenuOpenInExplorer')}
-									aria-label={t('app.workspaceMenuOpenInExplorer')}
-									onClick={() => revealWorkspaceInOs(workspace!)}
-								>
-									<IconArrowUpRight />
+									<ExplorerCodicon code={CodiconCode.collapseAll} />
 								</button>
 							</div>
 						) : null}
@@ -906,172 +987,26 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							onDrop={handleSidebarDrop}
 						>
 							{hasShellAndWorkspace ? (
-								<>
-									{/* info 主项目独立分节：折叠仅收起本体文件树，参考项目分节保持可见 */}
-									<div
-										className={`ref-editor-section-body ${editorExplorerCollapsed ? 'is-collapsed' : ''}`}
-									>
-										{mainFolderMissing ? (
-											// info 主项目失联：灰态提示替代文件树（不发起 fs 请求）
-											<div className="ref-explorer-tree">
-												<div className="ref-explorer-empty is-missing">{t('app.folderMissingHint')}</div>
-											</div>
-										) : (
-											<EditorWorkspaceExplorerGate
-												shell={shell!}
-												workspace={workspace!}
-												editorSidebarSelectedRel={editorSidebarSelectedRel}
-												editorSidebarSelectedRootKey={editorSidebarSelectedRootKey}
-												workspaceExplorerActions={workspaceExplorerActions}
-												onExplorerOpenFile={onExplorerOpenFile}
-												treeRef={mainTreeRef}
-												clipboard={explorerClipboard}
-												setClipboard={setExplorerClipboard}
-												onFindInFolder={(dirRel) => handleExplorerFindInFolder(undefined, dirRel)}
-											/>
-										)}
-									</div>
-									{referenceFolders.map((ref) => {
-										const refCollapsed = collapsedRefKeys.has(ref.rootKey);
-										return (
-											<div className="ref-reference-section" key={ref.rootKey}>
-											<div className="ref-reference-section-bar">
-												<button
-													type="button"
-													className="ref-editor-sidebar-section-toggle"
-													onClick={(event) => {
-														event.currentTarget.blur();
-														toggleRefCollapsed(ref.rootKey);
-														// info 展开时刷新只读徽标（懒加载，避免无谓轮询）；失联 folder 不发起请求
-														if (ref.exists !== false && collapsedRefKeys.has(ref.rootKey)) {
-															onRefreshReferenceStatus(ref.rootKey);
-														}
-													}}
-													aria-expanded={!refCollapsed}
-												>
-													<div className="ref-editor-sidebar-section-title">
-														<IconChevron className="ref-editor-sidebar-section-chevron" />
-														<span
-															className={`ref-editor-sidebar-section-name ref-editor-sidebar-section-name--project ${ref.exists === false ? 'is-missing' : ''}`}
-														>
-															{ref.name}
-															{ref.exists === false ? t('app.folderMissingSuffix') : ''}
-														</span>
-													</div>
-												</button>
-												{ref.exists !== false ? (
-													<div className="ref-editor-sidebar-section-actions">
-														{/* info 工具栏与主项目分节语义一致（按子项目自身 rootKey 生效）；失联 folder 不渲染 */}
-														<button
-															type="button"
-															className="ref-editor-sidebar-action"
-															title={t('app.fileMenu.newFile')}
-															aria-label={t('app.fileMenu.newFile')}
-															onClick={() => refTreeRefsRef.current.get(ref.rootKey)?.beginCreate('file')}
-														>
-															<IconNewFile />
-														</button>
-														<button
-															type="button"
-															className="ref-editor-sidebar-action"
-															title={t('explorer.ctx.newFolder')}
-															aria-label={t('explorer.ctx.newFolder')}
-															onClick={() => refTreeRefsRef.current.get(ref.rootKey)?.beginCreate('dir')}
-														>
-															<IconNewFolder />
-														</button>
-														<button
-															type="button"
-															className="ref-editor-sidebar-action"
-															title={t('common.refresh')}
-															aria-label={t('common.refresh')}
-															onClick={() => onRefreshReferenceStatus(ref.rootKey)}
-														>
-															<IconRefresh />
-														</button>
-														<button
-															type="button"
-															className="ref-editor-sidebar-action"
-															title={t('explorer.collapseAllTitle')}
-															aria-label={t('explorer.collapseAllTitle')}
-															onClick={() => refTreeRefsRef.current.get(ref.rootKey)?.collapseAll()}
-														>
-															<IconCollapseAll />
-														</button>
-														<button
-															type="button"
-															className="ref-editor-sidebar-action"
-															title={t('app.workspaceMenuOpenInExplorer')}
-															aria-label={t('app.workspaceMenuOpenInExplorer')}
-															onClick={() => revealWorkspaceInOs(ref.absPath)}
-														>
-															<IconArrowUpRight />
-														</button>
-													</div>
-												) : null}
-												<button
-													type="button"
-													className="ref-reference-remove"
-													title={t('app.referenceRemoveTitle')}
-													aria-label={t('app.referenceRemoveTitle')}
-													disabled={referenceActionBusy}
-													onClick={() => {
-														void onRemoveReferenceFolder(ref.rootKey);
-													}}
-												>
-													×
-												</button>
-											</div>
-												{!refCollapsed ? (
-													<WorkspaceExplorer
-														key={ref.rootKey}
-														ref={(handle) => {
-															if (handle) {
-																refTreeRefsRef.current.set(ref.rootKey, handle);
-															} else {
-																refTreeRefsRef.current.delete(ref.rootKey);
-															}
-														}}
-														shell={shell!}
-														pathStatus={referencePathStatus[ref.rootKey] ?? {}}
-														// info 激活 tab 归属本参考根时下发定位（VSCode reveal 语义）
-														selectedRel={editorSidebarSelectedRootKey === ref.rootKey ? editorSidebarSelectedRel : ''}
-														treeEpoch={0}
-														onOpenFile={(rel) => onExplorerReferenceOpenFile(rel, ref.rootKey)}
-														directoryIconMode="hidden"
-														indentBase={0}
-														indentStep={8}
-														rootKey={ref.rootKey}
-														// info 失联 folder 降级：灰态提示且不发起 fs 请求
-														folderMissing={ref.exists === false}
-														// info 参考树与主树动作集等价（同一工厂按 rootKey 构造）
-														explorerActions={
-															ref.exists === false
-																? null
-																: buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: ref.rootKey })
-														}
-														clipboard={explorerClipboard}
-														setClipboard={setExplorerClipboard}
-														onFindInFolder={(dirRel) => handleExplorerFindInFolder(ref.rootKey, dirRel)}
-													/>
-												) : null}
-											</div>
-										);
-									})}
-									{/* 参考项目区尾部 "+"：添加参考项目（自标题栏迁入） */}
-									<button
-										type="button"
-										className="ref-reference-add-btn"
-										title={t('app.addReferenceFolderTitle')}
-										aria-label={t('app.addReferenceFolderTitle')}
-										disabled={referenceActionBusy || pickerBusy}
-										onClick={() => {
-											void handlePickReferenceFolder();
-										}}
-									>
-										<IconPlus />
-									</button>
-								</>
+								<div className={`ref-editor-section-body ${editorExplorerCollapsed ? 'is-collapsed' : ''}`}>
+									{/* info 多根合并单树（VS Code 排列）：主项目 + 参考项目为相邻顶级节点；失联根灰态行内呈现 */}
+									<EditorWorkspaceExplorerGate
+										shell={shell!}
+										workspace={workspace!}
+										editorSidebarSelectedRel={editorSidebarSelectedRel}
+										editorSidebarSelectedRootKey={editorSidebarSelectedRootKey}
+										workspaceExplorerActions={workspaceExplorerActions}
+										referenceActionDeps={referenceActionDeps}
+										folders={folders}
+										referencePathStatus={referencePathStatus}
+										onExplorerOpenFile={onExplorerOpenFile}
+										onExplorerReferenceOpenFile={onExplorerReferenceOpenFile}
+										treeRef={mainTreeRef}
+										clipboard={explorerClipboard}
+										setClipboard={setExplorerClipboard}
+										onFindInFolder={handleExplorerFindInFolder}
+										onRemoveReferenceFolder={onRemoveReferenceFolder}
+									/>
+								</div>
 							) : (
 								<div className="ref-editor-sidebar-empty">
 									<p className="ref-editor-sidebar-empty-copy">{t('app.explorerPlaceholder')}</p>
@@ -1086,7 +1021,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 								</div>
 							)}
 						</div>
-					</>
+					</div>
 				) : null}
 
 				{editorLeftSidebarView === 'search' ? (
@@ -1135,6 +1070,15 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 
 				{editorLeftSidebarView === 'extensions' ? <ExtensionsPane shell={shell} /> : null}
 			</div>
+			{/* 视图标题「…」菜单（坐标定位弹层） */}
+			{explorerHeaderMenu ? (
+				<ScmContextMenu
+					x={explorerHeaderMenu.x}
+					y={explorerHeaderMenu.y}
+					items={explorerHeaderMenuItems}
+					onClose={() => setExplorerHeaderMenu(null)}
+				/>
+			) : null}
 		</div>
 	);
 });

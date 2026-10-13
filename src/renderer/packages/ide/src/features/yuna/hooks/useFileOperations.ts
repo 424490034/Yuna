@@ -31,6 +31,8 @@ export type AgentConversationFileOpenOptions = {
 	allowReviewActions?: boolean;
 	/** 文件归属根键（缺省主项目；参考项目/工作区外文件由调用方按绝对路径解析后给出） */
 	rootKey?: string;
+	/** 强制固定打开（绕过预览态：资源管理器双击转正语义） */
+	forcePinned?: boolean;
 };
 
 /** 关闭 dirty 标签确认弹窗状态（pendingCloseTabId 定位目标，closeDirtyConfirmOpen 控制显隐） */
@@ -544,8 +546,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const tid = isExternalFile ? externalFileIdFor(rel) : fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
 			const background = opts?.background === true;
 			// info 预览态判定：enablePreview 开启时以预览打开（组内旧预览被替换）；显式 diff 旁路/定位跳转直接转正；
-			// info 外部文件拖入恒以固定标签打开（拖入即固定，不被后续预览打开替换）
-			const previewMode = !isExternalFile && enablePreview && !opts?.diff && revealLine == null;
+			// info 强制固定（资源管理器双击转正）与外部文件拖入恒以固定标签打开
+			const previewMode = !isExternalFile && enablePreview && !opts?.diff && revealLine == null && opts?.forcePinned !== true;
 			// info 参考项目 tab 预计算消歧展示名（项目名 • 相对路径）
 			const displayName =
 				rootKey && rootKey !== MAIN_ROOT_KEY

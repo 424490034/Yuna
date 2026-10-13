@@ -1,0 +1,44 @@
+/**
+ * gitDecorate — 目录聚合 git 装饰纯函数。
+ * 语义遵循 VS Code 文件装饰：删除状态不向父目录传播；
+ * 目录色 = 字典序首个可传播后代的状态色（多子装饰合并时靠前者胜出）。
+ */
+
+import type { GitPathStatusMap } from './types';
+
+/** 删除状态字母（唯一不向父目录传播的状态） */
+const NON_PROPAGATING = new Set(['D']);
+
+/**
+ * 聚合目录 → 状态字母。
+ * 键按字典序排序后顺序写入，每个祖先目录保留首个可传播后代的状态。
+ * @param pathStatus 文件级 git 状态映射（键为相对根路径）
+ */
+export function aggregateDirStatus(pathStatus: GitPathStatusMap): Map<string, string> {
+	const result = new Map<string, string>();
+	const rels = Object.keys(pathStatus).sort();
+	for (const rel of rels) {
+		const label = pathStatus[rel].label;
+		if (NON_PROPAGATING.has(label.toUpperCase())) {
+			continue;
+		}
+		// 逐级祖先目录（含空键根目录：a/b/c.ts → ''、a、a/b）
+		const segments = rel.split('/');
+		for (let i = 0; i < segments.length; i += 1) {
+			const dirRel = segments.slice(0, i).join('/');
+			if (!result.has(dirRel)) {
+				result.set(dirRel, label);
+			}
+		}
+	}
+	return result;
+}
+
+/**
+ * 查询目录的聚合状态字母（无状态返回空串）。
+ * @param aggregated aggregateDirStatus 产物
+ * @param dirRel 目录相对路径
+ */
+export function dirStatusOf(aggregated: Map<string, string>, dirRel: string): string {
+	return aggregated.get(dirRel) ?? '';
+}
