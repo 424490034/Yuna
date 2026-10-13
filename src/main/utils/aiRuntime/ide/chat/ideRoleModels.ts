@@ -16,6 +16,8 @@ export interface IdeAuxiliaryRoleModels {
   commit?: string;
   /** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
   advisor?: string;
+  /** 续跑判定 judge（单轮 yes/no 分类「声称要做却停住」的意外停，决定是否自动续跑） */
+  judge?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -28,6 +30,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'summary',
   'commit',
   'advisor',
+  'judge',
 ];
 
 /**

@@ -140,6 +140,8 @@ export type RoleModelSettings = {
 	commit?: string;
 	/** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
 	advisor?: string;
+	/** 续跑判定 judge（单轮 yes/no 判定「声称要做却停住」，命中即自动续跑） */
+	judge?: string;
 };
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
@@ -181,6 +183,12 @@ export type AgentCustomization = {
 	roundHardTimeoutMs?: number;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */
 	maxToolRounds?: number;
+	/**
+	 * 通用自动续跑（模型提前收尾时自动续跑推进未完成工作）。
+	 * - enabled：是否开启，未设置默认开启
+	 * - maxRounds：每用户轮最多自动续跑次数，未设置默认 3
+	 */
+	autoContinuation?: { enabled?: boolean; maxRounds?: number };
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
@@ -206,6 +214,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	backgroundForkAgent: false,
 	toolPermissionRules: [],
 	shouldAvoidPermissionPrompts: false,
+	// info 通用续跑默认开启（3 轮），用户可在「智能体行为」关闭
+	autoContinuation: { enabled: true, maxRounds: 3 },
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

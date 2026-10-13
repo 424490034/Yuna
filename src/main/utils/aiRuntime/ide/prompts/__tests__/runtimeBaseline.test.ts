@@ -192,6 +192,19 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     }
   });
 
+  it('第四期 key 存在（通用续跑 nudge 分档）', () => {
+    const phase4Keys = [
+      'runtime.continuation.emptyStop',
+      'runtime.continuation.unexpectedStop',
+      'runtime.continuation.budget',
+      'runtime.continuation.todo',
+      'runtime.subagentYieldReminder',
+    ];
+    for (const key of phase4Keys) {
+      expect(getBuiltinPrompt(key)).not.toBeNull();
+    }
+  });
+
   it('目录总条目规模 ≥ 45（一期 8 + 二期 30 + 三期 7；creator 旧键重复副本已删除）', () => {
     let count = 0;
     const root = repoPromptsRoot();

@@ -101,7 +101,9 @@ import {
 import { tool as aiTool } from 'ai';
 import {
   IdeToolCallLoopGuard,
+  renderLoopRedirect,
   type IdeToolCallLoopGuardOptions,
+  type IdeTurnToolCall,
 } from './ideToolCallLoopGuard';
 import {
   normalizeRoleModels,
@@ -489,6 +491,23 @@ import {
 import { loadDiskSubagents } from '../subagents/diskScan';
 // info 子代理步数软预算（接近硬上限时每步注入收尾引导，防硬截断丢产出）
 import { buildSubagentBudgetPrepareStep } from '../subagents/subagentBudgetCore';
+// info 主对话步数软预算（80%/95% 两档收尾引导，防主轮硬截断丢产出）
+import {
+  buildMainTurnBudgetNotice,
+  resolveMainTurnStepBudget,
+} from './mainTurnBudgetCore';
+// info 通用续跑：结束边界富信号 / 续跑原因 / nudge 装配
+import { type ContinuationReason, type TurnCompletionSignal } from './continuationCore';
+import { buildContinuationNudge, type ContinuationNudgeTexts } from './continuationNudgeCore';
+import {
+  resolveAutoContinuationSettings,
+  type AutoContinuationSettings,
+} from './continuationSettingsCore';
+// info 子代理轻量完成契约（末行 [status: done|partial|blocked]）：指令注入 + 回灌主模型格式化
+import {
+  formatSubagentResultForModel,
+  SUBAGENT_STATUS_INSTRUCTION,
+} from './subagentStatusCore';
 import {
   appendAgentMemoryEntry,
   ensureAgentMemoryReady,
@@ -2216,6 +2235,14 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
   return {};
 }
 
+/**
+ * 读取通用续跑设置（agent.autoContinuation；未设置默认开启 + 3 轮）。
+ * 导出供 chatRpc 续跑守卫链消费。
+ */
+export function readAutoContinuationSettings(): AutoContinuationSettings {
+  return resolveAutoContinuationSettings(readAgentSettingsSnapshot().autoContinuation);
+}
+
 // info 「身份预设」域设置读取已下沉至 ideProviderIdentityStore（本模块重导出保持向后兼容；
 // info 消费方 settingsActionsRpc 动态导入，内部解析链同步复用）
 import { readProviderIdentitySettings } from './ideProviderIdentityStore';
@@ -3074,8 +3101,6 @@ export async function buildIdeToolSet(
   writableExtraRoots?: string[],
   /** 多根工作区参考项目根（glob/grep 候选扩展 + 工具描述呈现；只读寻址用绝对路径） */
   referenceRoots?: string[],
-  /** 工具循环防护硬停回调（halt 判定时中止当前轮次；恢复链路等无法 abort 的调用方可省略） */
-  onToolLoopGuardHalt?: () => void,
 ): Promise<ToolSet> {
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
@@ -6182,6 +6207,8 @@ export async function buildIdeToolSet(
     // info 子 agent 任务族：后台派发/查询/停止（创建/列表/查询/输出/停止）
     // info 子代理单任务续跑轮上限（send_input 排队续跑；防排队风暴无限续跑）
     const SUB_AGENT_ROUND_MAX = 5;
+    // info 子代理强制收尾阶梯上限（步数耗尽且无产出时逼出最终报告的续跑轮数）
+    const SUB_AGENT_YIELD_MAX_RETRIES = 3;
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
         description:
@@ -6284,6 +6311,8 @@ export async function buildIdeToolSet(
             // info 首轮流消息（续跑轮在其后追加 assistant 产出与排队 user 消息；跨轮持续追加不重置）
             const subTurnMessages: ModelMessage[] = [];
             let subRound = 0;
+            // info 子代理强制收尾阶梯计数（步数耗尽无产出时注入收尾提醒，逼出最终报告）
+            let subAgentYieldRetries = 0;
             // info 轮循环包裹 try/catch：每轮流独立超时/异常处理，continue 续跑、break 退出
             for (;;) {
               subRound += 1;
@@ -6345,8 +6374,6 @@ export async function buildIdeToolSet(
                 // info 多根参考根透传：子代理与主线程同能力面（闭包参数即主轮透传值）
                 writableExtraRoots,
                 referenceRoots,
-                // info 工具循环防护硬停联动子代理中止（采用主轮二次即杀语义）
-                () => controller.abort(),
               );
               const subToolSet = subTools as Record<string, unknown>;
               // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门保留
@@ -6475,6 +6502,8 @@ export async function buildIdeToolSet(
                           '你是工作区内执行的子 agent，独立完成分配的任务。' +
                           '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
                         ),
+                  // info 子代理轻量完成契约：要求末行输出 [status: done|partial|blocked]
+                  SUBAGENT_STATUS_INSTRUCTION,
                   relevantAgentMemories || null,
                 ]
                   .filter(Boolean)
@@ -6762,6 +6791,29 @@ export async function buildIdeToolSet(
                 subAgentRegistry.clearLive(task.id);
                 continue;
               }
+              // info 子代理强制收尾阶梯：步数耗尽被截断（tool-calls）且无有效产出时，注入收尾提醒再给一轮
+              // info 机会逼出最终报告（上限 SUB_AGENT_YIELD_MAX_RETRIES），避免硬截断丢产出
+              const subFinishReason = await subResult.finishReason;
+              const producedOutput = resultText !== '（子 agent 无输出）';
+              if (
+                subFinishReason === 'tool-calls' &&
+                !producedOutput &&
+                subAgentYieldRetries < SUB_AGENT_YIELD_MAX_RETRIES &&
+                subRound < SUB_AGENT_ROUND_MAX
+              ) {
+                subAgentYieldRetries += 1;
+                const yieldReminder = `${catalogPromptText(
+                  'runtime.subagentYieldReminder',
+                  '你已用尽工具步数但尚未产出最终结果。请立即停止新的探索与工具调用，直接输出你已完成工作的最终报告（结论 + 关键产出/发现），不要再调用工具。',
+                )}\nAttempt #${subAgentYieldRetries}/${SUB_AGENT_YIELD_MAX_RETRIES}`;
+                subTurnMessages.push({ role: 'user', content: yieldReminder });
+                subAgentRegistry.appendUserMessages(task.id, [yieldReminder]);
+                subAgentRegistry.clearLive(task.id);
+                aiLogger.info(
+                  `[ide-agent] 子代理强制收尾续跑: taskId=${task.id}, attempt=${subAgentYieldRetries}`,
+                );
+                continue;
+              }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
               // info running 守卫：stopThread/TaskStop 已落终态时不再覆盖（终态收敛只此一次）
@@ -6959,14 +7011,16 @@ export async function buildIdeToolSet(
             .filter((m) => m.role === 'assistant')
             .map((m) => m.content);
           if (assistantOutputs.length === 0) {
-            return quarantineSubagentReturn(task.result ?? '（无输出）');
+            return quarantineSubagentReturn(formatSubagentResultForModel(task.result ?? '（无输出）'));
           }
           // info last 按消息条数截取（messages.slice(-tail)）
           const tailN =
             typeof input.last === 'number' && input.last > 0
               ? Math.floor(input.last)
               : assistantOutputs.length;
-          return quarantineSubagentReturn(assistantOutputs.slice(-tailN).join('\n\n'));
+          return quarantineSubagentReturn(
+            formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n')),
+          );
         },
       });
       set['TaskStop'] = aiTool({
@@ -7045,7 +7099,7 @@ export async function buildIdeToolSet(
               const outputs = (task.messages ?? [])
                 .filter((m) => m.role === 'assistant')
                 .map((m) => m.content);
-              return `ok: task completed\n${quarantineSubagentReturn(outputs.join('\n\n') || task.result || '（无输出）')}`;
+              return `ok: task completed\n${quarantineSubagentReturn(formatSubagentResultForModel(outputs.join('\n\n') || task.result || '（无输出）'))}`;
             }
             if (task.status === 'failed' || task.status === 'stopped') {
               return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;
@@ -7709,7 +7763,6 @@ export async function buildIdeToolSet(
       }),
     );
   }
-  applyToolLoopGuardWrap(set, onToolLoopGuardHalt);
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
   // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
   // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
@@ -7781,7 +7834,7 @@ function createSteeringToolWrap(
 
 /**
  * 工具循环防护配置解析：env 阈值覆盖（YUAN_TOOL_LOOP_GUARD_THRESHOLD），
- * '0'/'off' 显式关闭返回 null（不包装）；默认阈值 3（连续 3 次完全相同调用触发软纠正）。
+ * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 3（连续 3 轮相同调用集合触发重定向）。
  */
 function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   const raw = process.env.YUAN_TOOL_LOOP_GUARD_THRESHOLD;
@@ -7794,41 +7847,44 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   return { threshold };
 }
 
+/** 线程级跨轮循环防护实例（轮末记录；线程维度隔离） */
+const toolLoopGuardByThread = new Map<string, IdeToolCallLoopGuard>();
+/** 线程级待注入重定向（轮末产出，下一轮 prepareStep 消费；transient 不落历史） */
+const pendingLoopRedirectByThread = new Map<string, string>();
+
 /**
- * 工具调用死循环防护统一包装（buildIdeToolSet 出口调用）：
- * 每个带 execute 的工具在真实执行前经 guard 判定——
- * redirect = 跳过执行以纠正文本作工具结果回灌；halt = 硬停回调 + 纠正文本兜底落结果。
+ * 轮末记录本轮工具调用集合（跨轮循环防护）：
+ * 达阈值时缓存重定向文本，供下一轮 prepareStep 注入（只重定向、不中止轮次）。
  */
-function applyToolLoopGuardWrap(
-  set: Record<string, unknown>,
-  onToolLoopGuardHalt?: () => void,
-): void {
+function recordTurnToolLoop(threadId: string, toolCalls: readonly IdeTurnToolCall[]): void {
   const options = resolveToolLoopGuardOptions();
   if (!options) {
     return;
   }
-  const guard = new IdeToolCallLoopGuard(options);
-  for (const toolName of Object.keys(set)) {
-    const entry = set[toolName] as Record<string, unknown> | undefined;
-    const execute = entry?.execute;
-    if (!entry || typeof execute !== 'function') {
-      continue;
-    }
-    const boundExecute = execute.bind(entry);
-    entry.execute = (...wrapArgs: unknown[]) => {
-      const input = wrapArgs[0];
-      const verdict = guard.record(toolName, input);
-      if (verdict.kind === 'redirect') {
-        return Promise.resolve(verdict.message);
-      }
-      if (verdict.kind === 'halt') {
-        // info 硬停：中止轮次（ abort 后 SDK 停止收流，message 作为兜底结果尽力落库）
-        onToolLoopGuardHalt?.();
-        return Promise.resolve(verdict.message);
-      }
-      return boundExecute(...wrapArgs);
-    };
+  let guard = toolLoopGuardByThread.get(threadId);
+  if (!guard) {
+    guard = new IdeToolCallLoopGuard(options);
+    toolLoopGuardByThread.set(threadId, guard);
   }
+  const detection = guard.recordTurn(toolCalls);
+  if (detection) {
+    pendingLoopRedirectByThread.set(threadId, renderLoopRedirect(detection));
+  }
+}
+
+/** 取出并清除线程待注入重定向（下一轮 prepareStep 消费一次；无则 undefined） */
+function takePendingLoopRedirect(threadId: string): string | undefined {
+  const text = pendingLoopRedirectByThread.get(threadId);
+  if (text !== undefined) {
+    pendingLoopRedirectByThread.delete(threadId);
+  }
+  return text;
+}
+
+/** 清理线程跨轮循环防护状态（中止/删除时调用：断连续序列，防陈旧状态跨会话残留） */
+export function resetThreadLoopGuard(threadId: string): void {
+  toolLoopGuardByThread.delete(threadId);
+  pendingLoopRedirectByThread.delete(threadId);
 }
 
 /** IDE 内置 agent 基础系统提示词 */
@@ -8019,6 +8075,48 @@ export function catalogPromptText(
   const resolved = resolvePromptText(key, readPromptOverrides());
   const raw = resolved?.text ?? fallback;
   return vars ? interpolatePromptVars(raw, vars) : raw;
+}
+
+/**
+ * 装配通用续跑 nudge 段（options.continuation 为 true 时非空）：
+ * 从提示词目录解析四档文本，按续跑原因选取并附阶梯标注 / 未完成待办清单。
+ * 返回空串表示非续跑轮（零注入零漂移）。
+ */
+function buildContinuationNudgeSection(options: {
+  continuation?: boolean;
+  continuationReason?: ContinuationReason;
+  continuationRound?: number;
+  continuationMaxRounds?: number;
+  continuationTodoItems?: string[];
+}): string {
+  if (!options.continuation) {
+    return '';
+  }
+  const texts: ContinuationNudgeTexts = {
+    emptyStop: catalogPromptText(
+      'runtime.continuation.emptyStop',
+      '你上一步未调用工具便结束了，任务可能未完成。请继续推进未完成的工作；若确已完成请明确说明并给出最终结果。',
+    ),
+    unexpectedStop: catalogPromptText(
+      'runtime.continuation.unexpectedStop',
+      '你声称要继续或调用工具却停住了。请立即调用下一步具体工具继续执行；若确实无需工具请直接给出最终结论。',
+    ),
+    budget: catalogPromptText(
+      'runtime.continuation.budget',
+      '本轮已达到工具步数上限。请先消化已有结果继续推进剩余工作；若已接近完成请直接输出最终结论摘要。',
+    ),
+    unfinishedTodo: catalogPromptText(
+      'runtime.continuation.todo',
+      '待办清单中仍有未完成项。请继续推进直至完成，完成后按需更新待办状态。',
+    ),
+  };
+  return buildContinuationNudge({
+    reason: options.continuationReason ?? 'empty-stop',
+    round: options.continuationRound ?? 1,
+    maxRounds: options.continuationMaxRounds ?? 3,
+    texts,
+    ...(options.continuationTodoItems ? { unfinishedTodos: options.continuationTodoItems } : {}),
+  });
 }
 
 /**
@@ -8903,6 +9001,8 @@ export interface IdeChatTurnOptions {
   onSettled?: (
     outcome: 'completed' | 'failed' | 'aborted',
     finalText: string,
+    /** 结束边界富信号（仅 completed 携带；chatRpc 通用续跑判定输入） */
+    signal?: TurnCompletionSignal,
   ) => void;
   /** 压缩状态基线回调（summary 级别触发时携带生效摘要文本，供调用方持久化跨轮复用缓存）；
    * lastSummaryAt 为摘要生成时间（投机压缩写入，供 TTL 判定复用） */
@@ -8968,6 +9068,16 @@ export interface IdeChatTurnOptions {
   onMemoryExtractSettled?: (outcome: MemoryExtractionOutcome) => void;
   /** goal 续跑轮标记（chatRpc 调度器传入：注入段追加 goal-continuation；不落用户气泡） */
   goalContinuation?: boolean;
+  /** 通用续跑轮标记（chatRpc 调度器传入：注入段追加续跑 nudge；不落用户气泡） */
+  continuation?: boolean;
+  /** 通用续跑原因（决定 nudge 文案档位） */
+  continuationReason?: ContinuationReason;
+  /** 通用续跑已用轮次（nudge 阶梯标注） */
+  continuationRound?: number;
+  /** 通用续跑上限（nudge 阶梯标注） */
+  continuationMaxRounds?: number;
+  /** 未完成 todo 内容（unfinished-todo 原因附带清单） */
+  continuationTodoItems?: string[];
 }
 
 /** 会话记忆抽取开关与节奏设置（渲染端 settings.agent.memoryExtraction） */
@@ -10141,8 +10251,11 @@ export async function runIdeChatTurn(
     const goalSection = goalRuntimeRef
       ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
       : '';
-    const goalInjectedHistory = goalSection
-      ? appendTurnContextToLastUser(contextInjectedHistory, goalSection)
+    // info 通用续跑 nudge 段（续跑轮非空）：与 goal 段并列注入最后一条 user 消息（transient，不落历史）
+    const continuationSection = buildContinuationNudgeSection(options);
+    const turnInjectSection = [goalSection, continuationSection].filter(Boolean).join('\n\n');
+    const goalInjectedHistory = turnInjectSection
+      ? appendTurnContextToLastUser(contextInjectedHistory, turnInjectSection)
       : contextInjectedHistory;
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
@@ -10220,8 +10333,6 @@ export async function runIdeChatTurn(
       options.writableExtraRoots,
       // info 多根参考项目根透传：glob/grep 候选扩展与工具描述呈现
       options.referenceRoots,
-      // info 工具循环防护硬停：halt 判定时中止当前轮次（二次即杀语义）
-      () => controller.abort(),
     );
     // info 非全量模式只读硬约束（仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
@@ -10412,6 +10523,10 @@ export async function runIdeChatTurn(
     const consumedAsyncResultTexts: string[] = [];
     // info advisor 旁注注入累积（主轮结束产出、下一轮 step 边界取出；同 steer 须逐 step 重注入）
     const consumedAdvisorNoteTexts: string[] = [];
+    // info 跨轮循环重定向累积（上一轮末产出、本轮 step 边界取出一次；同 steer 须逐 step 重注入）
+    const consumedLoopRedirectTexts: string[] = [];
+    // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
+    const mainTurnBudget = resolveMainTurnStepBudget(resolveIdeAgentMaxSteps());
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -10423,7 +10538,23 @@ export async function runIdeChatTurn(
       // info 未超限零成本返回 undefined（消息原样发送），超限时 copy-on-write 覆盖本步请求
       // info dead-end 停驻与重武装：候选耗尽仍超限时停驻，
       // info 后续 step 跳过注定无效的重复评估与告警；新工具消息到达（切分点出现）即重武装再裁
-      prepareStep: ({ messages: stepMessages }: { messages: ModelMessage[] }) => {
+      prepareStep: ({
+        messages: stepMessages,
+        steps: stepList,
+      }: {
+        messages: ModelMessage[];
+        steps?: readonly unknown[];
+      }) => {
+        // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
+        const budgetNotice = buildMainTurnBudgetNotice(
+          Array.isArray(stepList) ? stepList.length : 0,
+          mainTurnBudget,
+        );
+        // info 追加上限收尾通知的 copy-on-write 包装（无通知时原样返回入参引用）
+        const withBudget = (msgs: ModelMessage[]): ModelMessage[] =>
+          budgetNotice
+            ? [...msgs, { role: 'user' as const, content: budgetNotice } as ModelMessage]
+            : msgs;
         // info live steering 注入：每 step 开头原子取出 steer 条目（可能由工具竞速提前触发），
         // info 追加为最新 user 消息——模型在工具让位后立即读到引导，无需等整轮结束
         const steerEntry = takeSteerFollowUp(threadId);
@@ -10451,11 +10582,18 @@ export async function runIdeChatTurn(
           consumedAdvisorNoteTexts.push(formatAdvisorNotesMessage(advisorNotes));
           aiLogger.info(`[ide-agent] advisor 旁注注入: threadId=${threadId}, notes=${advisorNotes.length}`);
         }
-        // info 已消费的 steer / 后台结果 / advisor 旁注逐 step 重注入（追加在消息尾部为最新 user 消息）
+        // info 跨轮循环重定向注入：原子取出上一轮末产出的重定向（一次性），追加为最新 user 消息
+        const loopRedirect = takePendingLoopRedirect(threadId);
+        if (loopRedirect) {
+          consumedLoopRedirectTexts.push(loopRedirect);
+          aiLogger.warn(`[ide-agent] 跨轮循环重定向注入: threadId=${threadId}`);
+        }
+        // info 已消费的 steer / 后台结果 / advisor 旁注 / 循环重定向逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
           ...consumedSteerTexts,
           ...consumedAsyncResultTexts,
           ...consumedAdvisorNoteTexts,
+          ...consumedLoopRedirectTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0
@@ -10475,7 +10613,8 @@ export async function runIdeChatTurn(
           if (toolMessageCount <= parkedToolMessageCount) {
             // info 停驻中但本 step 已消费 steer：仍返回注入消息（条目已从队列取走，
             // 此处丢弃会让模型整轮读不到已落库的引导消息）
-            return withSteer !== stepMessages ? { messages: withSteer } : undefined;
+            const parked = withBudget(withSteer);
+            return parked !== stepMessages ? { messages: parked } : undefined;
           }
           midTurnTrimParked = false;
         }
@@ -10488,7 +10627,8 @@ export async function runIdeChatTurn(
         });
         if (!trimmed) {
           // info 无需裁剪但有 steer 注入：仍需返回覆盖消息（否则注入不生效）
-          return withSteer !== stepMessages ? { messages: withSteer } : undefined;
+          const notTrimmed = withBudget(withSteer);
+          return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         if (trimmed.deadEnd) {
           // info 候选耗尽仍超限：停驻并记录 tool 消息数基准（新 tool 消息出现即重武装）
@@ -10505,7 +10645,7 @@ export async function runIdeChatTurn(
             `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
           );
         }
-        return { messages: trimmed.messages };
+        return { messages: withBudget(trimmed.messages) };
       },
       abortSignal: controller.signal,
       // info 重试统一由传输层 fetchWithTransportRetry 兜底（0），关闭 AI SDK 层重试防叠加放大
@@ -11496,6 +11636,11 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+    // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
+    recordTurnToolLoop(
+      threadId,
+      summary.toolCalls.map((call) => ({ name: call.toolName, args: call.args })),
+    );
     // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
     recordGatewayHealthy(resolution.config.baseUrl);
     // info 轮终态清残留主轮门（终态语义）：正常完成时审批/提问/输入/错误上限
@@ -11505,10 +11650,10 @@ export async function runIdeChatTurn(
     abortMainThreadWaitersForThread(threadId);
 
     // info 步数耗尽且末轮停在 tool-calls：AI SDK 已执行完最后一批工具但模型无机会消费结果，
-    // info 补推与 agentLoop 一致的停止提示（一致「已达到单次对话最大工具轮次」文案），
+    // info 补推停止提示（软收尾：优先自动续跑推进，用户亦可主动发新消息），
     // info 避免轮次看似正常完成却既无结论也无停止原因
     if (summary.finishReason === 'tool-calls' && !controller.signal.aborted) {
-      const stepNotice = `⚠ 已达到单次对话最大工具步数（${resolveIdeAgentMaxSteps()}），自动停止。请发送新消息继续。`;
+      const stepNotice = `⚠ 已达到单次对话最大工具步数（${resolveIdeAgentMaxSteps()}），本轮暂停，正在尝试自动续跑推进未完成的工作；你也可以直接发送新消息继续。`;
       pushIdeChatEvent(yunaWinId, {
         type: 'delta',
         threadId,
@@ -11647,7 +11792,14 @@ export async function runIdeChatTurn(
       ...(hasNonce ? { streamNonce } : {}),
     });
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
-    onSettled?.('completed', turnBuilder.flattenText());
+    // info 结束边界富信号（通用续跑判定输入）：finishReason='tool-calls' 视为含工具调用 + 步数耗尽
+    const completionSignal: TurnCompletionSignal = {
+      outcome: 'completed',
+      ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
+      hadToolCalls: summary.finishReason === 'tool-calls',
+      assistantText: turnBuilder.flattenText(),
+    };
+    onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 
     // info advisor 旁路审阅（fire-and-forget；角色未配置零开销，失败静默）：
     // info 主轮结束后用第二模型审阅本轮 transcript，产出分级旁注入缓冲，下一轮 step 边界注入供主模型纠偏

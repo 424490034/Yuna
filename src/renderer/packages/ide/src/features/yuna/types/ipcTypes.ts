@@ -206,6 +206,16 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'continuation_scheduled';
+			/** 本轮为第几次自动续跑（用户消息之间计数） */
+			round: number;
+			/** 自动续跑上限 */
+			maxRounds: number;
+			/** 续跑原因：空停 / 步数耗尽 / 意外停 / 未完成待办 */
+			reason: 'empty-stop' | 'budget' | 'unexpected-stop' | 'unfinished-todo';
+	  }
+	| {
+			threadId: string;
 			type: 'thread_title_updated';
 			title: string;
 	  }

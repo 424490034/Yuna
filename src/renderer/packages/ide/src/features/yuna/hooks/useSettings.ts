@@ -661,6 +661,8 @@ export function useSettings(
 			memory: String(st?.roleModels?.memory ?? '').trim() || undefined,
 			summary: String(st?.roleModels?.summary ?? '').trim() || undefined,
 			commit: String(st?.roleModels?.commit ?? '').trim() || undefined,
+			advisor: String(st?.roleModels?.advisor ?? '').trim() || undefined,
+			judge: String(st?.roleModels?.judge ?? '').trim() || undefined,
 		});
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）

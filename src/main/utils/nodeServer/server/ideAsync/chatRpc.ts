@@ -29,6 +29,9 @@ import {
   listSubAgentSnapshotViews,
   snapshotSubAgentRegistry,
   restoreSubAgentRegistry,
+  resolveIdeAuxiliaryModelConfig,
+  readAutoContinuationSettings,
+  resetThreadLoopGuard,
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
 } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -139,6 +142,18 @@ import {
   createContinuationScheduler,
   shouldScheduleContinuation,
 } from '../../../aiRuntime/ide/goals/goalContinuation';
+// info 通用续跑：结束边界富信号 / 守卫链 / 原因类型 / 设置解析 / judge 执行体 / 未完成 todo 读取
+import {
+  classifyTurnCompletion,
+  isContinuationChannelOpen,
+  isEmptyStopTurn,
+  resolveContinuationReason,
+  type ContinuationGuardContext,
+  type ContinuationReason,
+  type TurnCompletionSignal,
+} from '../../../aiRuntime/ide/chat/continuationCore';
+import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
+import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import {
   readRefsForIdentityWithFile,
@@ -1237,6 +1252,25 @@ function asParts(value: unknown): unknown[] | undefined {
   return Array.isArray(value) && value.length > 0 ? value : undefined;
 }
 
+/** 将未知值收窄为字符串数组（过滤非字符串项；空数组返回 undefined） */
+function asStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const list = value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  return list.length > 0 ? list : undefined;
+}
+
+/** 将未知值收窄为续跑原因（白名单校验；非法返回 undefined） */
+function asContinuationReason(value: unknown): ContinuationReason | undefined {
+  return value === 'empty-stop' ||
+    value === 'budget' ||
+    value === 'unexpected-stop' ||
+    value === 'unfinished-todo'
+    ? value
+    : undefined;
+}
+
 /**
  * 解析渲染层传入的知识库 id 列表
  * 过滤非正整数并按数值去重，非法输入返回 undefined（零注入）
@@ -2245,6 +2279,254 @@ export const requestGoalContinuation = (threadId: string): void =>
   goalContinuationScheduler.schedule(threadId);
 
 /**
+ * 通用续跑已用轮数（用户消息之间；用户发新消息 / 中止即重置）。
+ * 续跑轮不计入用户可见轮，仅用于「每用户轮最多自动续跑 N 次」限流。
+ */
+const continuationRoundByThread = new Map<string, number>();
+/** 通用续跑待派发原因 + 待办清单（调度器 dispatch 时读取；避免二次异步 judge） */
+const pendingContinuationByThread = new Map<
+  string,
+  { reason: ContinuationReason; todoItems: string[] }
+>();
+
+/** 读取线程当前未完成 todo 内容（pending/in_progress；无则空数组） */
+function readUnfinishedTodoItems(threadId: string): string[] {
+  return getTodos(threadId)
+    .filter((todo) => todo.status !== 'completed')
+    .map((todo) => todo.content);
+}
+
+/** goal 模式是否 active（通用续跑与之互斥：active 时走 goal 续跑路径） */
+function isGoalContinuationActive(threadId: string): boolean {
+  const state = peekGoalModeStateForThread(threadId);
+  return !!state && state.enabled && state.goal.status === 'active';
+}
+
+/** 收集线程齐活标志（通用续跑守卫输入；与 isThreadFullyIdle 同口径，逐项透出便于纯核判定） */
+function readContinuationChannelFlags(threadId: string): {
+  isRunning: boolean;
+  hasPendingUserInput: boolean;
+  hasRunningAsyncJobs: boolean;
+  hasPendingFollowUps: boolean;
+  hasActiveSubagent: boolean;
+  hasPendingGate: boolean;
+} {
+  const snap = readSnapshot();
+  const msgs = snap.messages[threadId] ?? [];
+  const last = msgs.at(-1);
+  // info pending 用户输入：快照末条为 user 消息，或用户队列尚有未派发条目（0ms 续跑下防抢在队列出队前）
+  const hasQueuedUserInput = (snap.pendingQueues[threadId]?.length ?? 0) > 0;
+  const gates = mergePendingInteractionSources(
+    listPendingInteractionsForThread(threadId),
+    snap.pendingInteractions[threadId] ?? [],
+  );
+  return {
+    isRunning: isIdeChatRunning(threadId) || isTeamSessionRunning(threadId),
+    hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
+    hasRunningAsyncJobs: hasRunningAsyncJobsForThread(threadId),
+    hasPendingFollowUps: hasPendingFollowUps(threadId),
+    hasActiveSubagent: hasActiveSubAgentTaskForThread(threadId),
+    hasPendingGate: gates.length > 0,
+  };
+}
+
+/** 构建通用续跑守卫上下文（设置 + 齐活 + 已续轮次 + 本轮完成信号） */
+function buildContinuationContext(
+  threadId: string,
+  completion: {
+    completion: ReturnType<typeof classifyTurnCompletion>;
+    stepExhausted: boolean;
+    hasUnfinishedTodo: boolean;
+    unexpectedStop: boolean | undefined;
+  },
+): ContinuationGuardContext {
+  const settings = readAutoContinuationSettings();
+  return {
+    enabled: settings.enabled,
+    goalActive: isGoalContinuationActive(threadId),
+    ...readContinuationChannelFlags(threadId),
+    round: continuationRoundByThread.get(threadId) ?? 0,
+    maxRounds: settings.maxRounds,
+    completion: completion.completion,
+    stepExhausted: completion.stepExhausted,
+    hasUnfinishedTodo: completion.hasUnfinishedTodo,
+    unexpectedStop: completion.unexpectedStop,
+  };
+}
+
+/** 通用续跑派发重试上限与间隔（轮末 finally 摘除 runningTurns 前会短暂 running=true，短重试至齐活） */
+const CONTINUATION_RETRY_MAX = 20;
+const CONTINUATION_RETRY_MS = 50;
+/** 线程级通用续跑待派发定时器（重置/中止时清除） */
+const continuationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 派发一次通用续跑轮（调用方已确认通道开放） */
+function dispatchGenericContinuation(threadId: string): void {
+  const pending = pendingContinuationByThread.get(threadId);
+  pendingContinuationByThread.delete(threadId);
+  if (!pending) {
+    return;
+  }
+  const settings = readAutoContinuationSettings();
+  const round = (continuationRoundByThread.get(threadId) ?? 0) + 1;
+  continuationRoundByThread.set(threadId, round);
+  const winId = readThreadWin(threadId);
+  // info 渲染层提示：续跑轮次/原因可见（供流内系统提示 + 可停止）
+  pushIdeChatEvent(winId, {
+    type: 'continuation_scheduled',
+    threadId,
+    round,
+    maxRounds: settings.maxRounds,
+    reason: pending.reason,
+  });
+  // info 续跑轮派发：不追加用户消息，注入段经 continuation 标记生效
+  dispatchTurn(winId, threadId, '', {
+    continuation: true,
+    continuationReason: pending.reason,
+    continuationRound: round,
+    continuationMaxRounds: settings.maxRounds,
+    ...(pending.todoItems.length > 0 ? { continuationTodoItems: pending.todoItems } : {}),
+  });
+}
+
+/**
+ * 调度通用续跑派发（轮末 onSettled 调用）：
+ * 立即复核通道；若仅因「本轮运行中标志未摘除」未过，则短重试至轮收敛（等价上游 post-prompt task 语义）；
+ * 命中其他阻塞源（pending 用户输入/后台任务/子代理/交互门）或达上限则放弃。
+ */
+function scheduleContinuationDispatch(threadId: string, attempt = 0): void {
+  const pending = pendingContinuationByThread.get(threadId);
+  if (!pending) {
+    return;
+  }
+  // info 派发前复核：通道开放（开关/互斥/齐活/上限）；原因已在调度时定案
+  const ctx = buildContinuationContext(threadId, {
+    completion: 'text-stop',
+    stepExhausted: false,
+    hasUnfinishedTodo: false,
+    unexpectedStop: pending.reason === 'unexpected-stop' ? true : undefined,
+  });
+  if (isContinuationChannelOpen(ctx)) {
+    dispatchGenericContinuation(threadId);
+    return;
+  }
+  // info 仅「运行中」是轮末收敛前的瞬态阻塞：短重试；其余阻塞源放弃
+  if (ctx.isRunning && attempt < CONTINUATION_RETRY_MAX) {
+    const timer = setTimeout(() => {
+      continuationRetryTimers.delete(threadId);
+      scheduleContinuationDispatch(threadId, attempt + 1);
+    }, CONTINUATION_RETRY_MS);
+    continuationRetryTimers.set(threadId, timer);
+    return;
+  }
+  aiLogger.info(
+    `[ide-agent] 通用续跑派发放弃: threadId=${threadId}, running=${ctx.isRunning}, pendingUser=${ctx.hasPendingUserInput}, asyncJobs=${ctx.hasRunningAsyncJobs}, followUps=${ctx.hasPendingFollowUps}, subagent=${ctx.hasActiveSubagent}, gate=${ctx.hasPendingGate}, round=${ctx.round}/${ctx.maxRounds}`,
+  );
+  pendingContinuationByThread.delete(threadId);
+}
+
+/**
+ * 结束边界通用续跑调度（onSettled completed 后调用，异步）：
+ * 1. 前置：开关开启、非 Goal active、未达上限；
+ * 2. 判定「疑似未完」原因（空停/预算/judge 意外停/未完成待办）——**不含齐活检查**：
+ *    本回调在轮末 finally（摘除 runningTurns）之前执行，此刻 isRunning 仍为真，齐活留待派发前复核；
+ * 3. 命中则记录原因并调度（0ms 后由调度器在轮已收敛时复核齐活并派发续跑轮）。
+ * 与 Goal active 互斥（goalActive 时提前放弃，走 goal 续跑路径）。
+ * @param threadId 线程 id
+ * @param signal 结束边界富信号
+ */
+async function scheduleGenericContinuationTurn(
+  threadId: string,
+  signal: TurnCompletionSignal,
+): Promise<void> {
+  const settings = readAutoContinuationSettings();
+  const round = continuationRoundByThread.get(threadId) ?? 0;
+  if (!settings.enabled || isGoalContinuationActive(threadId) || round >= settings.maxRounds) {
+    return;
+  }
+  const completion = classifyTurnCompletion(signal);
+  const stepExhausted = signal.finishReason === 'tool-calls';
+  const todoItems = readUnfinishedTodoItems(threadId);
+  const hasUnfinishedTodo = todoItems.length > 0;
+  // info 先按机器可判定信号取原因（不含齐活门；齐活由调度器派发前复核）
+  const baseCtx = buildContinuationContext(threadId, {
+    completion,
+    stepExhausted,
+    hasUnfinishedTodo,
+    unexpectedStop: undefined,
+  });
+  let reason = resolveContinuationReason(baseCtx);
+  // info text-stop 且无其他机器信号：以 judge 判定「声称要做却停住」，命中才续跑
+  if (
+    !reason &&
+    completion === 'text-stop' &&
+    !stepExhausted &&
+    !hasUnfinishedTodo &&
+    signal.assistantText.trim()
+  ) {
+    const judgeConfig = resolveIdeAuxiliaryModelConfig('judge', threadId);
+    const verdict = judgeConfig
+      ? await runUnexpectedStopJudge({
+          modelConfig: judgeConfig,
+          message: signal.assistantText,
+        })
+      : undefined;
+    if (verdict === true) {
+      reason = 'unexpected-stop';
+    }
+  }
+  if (!reason) {
+    // info 连续语义：本轮非「疑似未完」正常收尾即清零续跑计数（仅计连续的空停/意外停/预算/待办）
+    continuationRoundByThread.delete(threadId);
+    aiLogger.info(
+      `[ide-agent] 通用续跑未命中: threadId=${threadId}, completion=${completion}, stepExhausted=${stepExhausted}, hasUnfinishedTodo=${hasUnfinishedTodo}`,
+    );
+    return;
+  }
+  aiLogger.info(
+    `[ide-agent] 通用续跑命中: threadId=${threadId}, reason=${reason}, round=${round}`,
+  );
+  pendingContinuationByThread.set(threadId, { reason, todoItems });
+  scheduleContinuationDispatch(threadId);
+}
+
+/** 重置线程通用续跑状态（用户发新消息 / 中止时调用：清计数 + 取消待派发定时） */
+function resetGenericContinuation(threadId: string): void {
+  continuationRoundByThread.delete(threadId);
+  pendingContinuationByThread.delete(threadId);
+  const timer = continuationRetryTimers.get(threadId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    continuationRetryTimers.delete(threadId);
+  }
+}
+
+/**
+ * 丢弃线程末尾空 assistant 轮（空停轮不落库）：无工具调用且无有效正文的末尾 assistant 消息从快照移除。
+ * 空轮无产出价值，续跑前先丢弃以防污染历史与计量；仅末尾确为空轮时生效，非空轮（含文本/工具）不动。
+ */
+function dropTrailingEmptyAssistantTurn(threadId: string): void {
+  const next = readSnapshot();
+  const msgs = next.messages[threadId] ?? [];
+  const last = msgs.at(-1);
+  if (!last || last.role !== 'assistant') {
+    return;
+  }
+  const parsed =
+    parseAgentAssistantPayload(last.content) ?? parseAgentAssistantPayloadRepaired(last.content);
+  const hasTool = !!parsed?.parts.some((part) => part.type === 'tool');
+  const hasText = !!parsed?.parts.some(
+    (part) => part.type === 'text' && part.text.trim().length > 0,
+  );
+  if (hasTool || hasText) {
+    return;
+  }
+  msgs.pop();
+  next.messages[threadId] = msgs;
+  writeSnapshot(next);
+}
+
+/**
  * 运行一轮对话派发（不追加用户消息，由调用方先行落库）
  */
 function dispatchTurn(
@@ -2254,6 +2536,11 @@ function dispatchTurn(
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
   rememberThreadWin(threadId, yunaWinId);
+  // info 非续跑轮（用户发送 / 队列出队 / 后台结果后续轮）重置通用续跑计数并取消待派发定时：
+  // info 用户介入即抢占，续跑计数以「用户消息之间」为界
+  if (payload.continuation !== true) {
+    resetGenericContinuation(threadId);
+  }
   const snapshot = readSnapshot();
   const history = snapshot.messages[threadId] ?? [];
 
@@ -2334,6 +2621,16 @@ function dispatchTurn(
     mode: parseIdeComposerMode(payload.mode),
     // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
     goalContinuation: payload.goalContinuation === true,
+    // info 通用续跑轮标记透传（调度器派发：注入段追加续跑 nudge；快照不落用户气泡）
+    continuation: payload.continuation === true,
+    continuationReason: asContinuationReason(payload.continuationReason),
+    continuationRound:
+      typeof payload.continuationRound === 'number' ? payload.continuationRound : undefined,
+    continuationMaxRounds:
+      typeof payload.continuationMaxRounds === 'number'
+        ? payload.continuationMaxRounds
+        : undefined,
+    continuationTodoItems: asStringList(payload.continuationTodoItems),
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
     workspaceRoot,
@@ -2421,7 +2718,7 @@ function dispatchTurn(
         writeSnapshot(next);
       }
     },
-    onSettled: (outcome, flattenedText) => {
+    onSettled: (outcome, flattenedText, signal) => {
       // info 轮次终态：更新会话快照条目（completed/failed/aborted）并防抖推送
       finishAgentSessionEntry(yunaWinId, threadId, {
         outcome,
@@ -2434,7 +2731,15 @@ function dispatchTurn(
       queueAbortPolicyByThread.delete(threadId);
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
+        // info 空停轮不落库：末尾空 assistant 轮（无工具且无正文）先丢弃，避免污染历史与计量
+        if (signal && isEmptyStopTurn(signal)) {
+          dropTrailingEmptyAssistantTurn(threadId);
+        }
         scheduleGoalContinuationTurn(yunaWinId, threadId);
+        // info 通用续跑调度：goal 未 active 且守卫通过 → 自动续跑推进未完成工作
+        if (signal) {
+          void scheduleGenericContinuationTurn(threadId, signal);
+        }
         // info 轮末压缩调度：锚定估算超阈值时后台静默压缩落库（fire-and-forget；usage 背书溢出臂另经 force 触发）
         schedulePostTurnCompaction(yunaWinId, threadId);
         // info 轮末补排空闲兜底：轮内未折尽的滞留结果在线程转空闲后经兜底唤起后续轮，防结果滞留
@@ -4091,6 +4396,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         queueAbortPolicyByThread.set(threadId, 'flush');
       }
       abortIdeChat(threadId);
+      // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
+      resetGenericContinuation(threadId);
+      resetThreadLoopGuard(threadId);
       // info 团队会话联动取消（无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       return { ok: true };
@@ -4107,6 +4415,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'not-running' };
       }
       rememberThreadWin(threadId, yunaWinId);
+      // info 用户 steer 即抢占：重置通用续跑计数并取消待派发定时
+      resetGenericContinuation(threadId);
       // info 唤醒该线程全部在等 run_command 前台等待（无等待者时 no-op，仅续跑轮）
       fireSteer(threadId);
       // info steer 消息以普通 user 消息入队，当前轮结束后经空闲泵派发续跑轮

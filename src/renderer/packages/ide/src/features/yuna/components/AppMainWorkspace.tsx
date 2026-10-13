@@ -999,12 +999,16 @@ function AppMainWorkspaceInner() {
     setAwaitingReply,
     awaitingAsyncWorkByThread,
     markAwaitingAsyncWork,
+    continuationNoticeByThread,
+    setContinuationNoticeByThread,
   } = useStreamingChat();
   /**
    * 当前线程是否处于「回合已结束、只剩后台任务在跑」。
    * 该状态下壳头显示「后台任务运行中」而非转圈「正在分析…」，发送键也恢复为「发送」。
    */
   const awaitingAsyncWork = currentId ? awaitingAsyncWorkByThread[currentId] === true : false;
+  /** 当前线程通用续跑提示（续跑轮进行中）：输入栏上方流内系统提示数据源 */
+  const continuationNotice = currentId ? continuationNoticeByThread[currentId] ?? null : null;
   const {
     applyTeamPayload,
     getTeamSession,
@@ -1344,6 +1348,8 @@ function AppMainWorkspaceInner() {
     setStreamingThreadId,
     // info 「等后台任务」标记写入：dart 的 done/async_job_update/queue_dispatched/error 据此收敛壳头
     markAwaitingAsyncWork,
+    // info 通用续跑流内提示写入：continuation_scheduled 置位 / done 清除
+    setContinuationNoticeByThread,
     setToolApprovalRequest,
     setRootUserInputRequest,
     setPlanQuestion,
@@ -6610,6 +6616,8 @@ function AppMainWorkspaceInner() {
     hasConversation,
     // info 「等后台任务」标记与队列操作反馈：壳头文案/发送键语义与失败提示据此分离
     awaitingAsyncWork,
+    // info 通用续跑进行中提示（续跑轮次/原因）：输入栏上方流内系统提示
+    continuationNotice,
     // info 结束等待入口：等后台任务时壳头提供「停止等待」，复用中止链路取消该线程后台任务
     onStopAwaitingAsyncWork: abortActiveStream,
     onQueueActionFeedback: showTransientToast,

@@ -462,6 +462,29 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						options={maxToolRoundsOptions}
 					/>
 				</label>
+				{/* info 通用自动续跑：模型提前收尾时自动续跑推进未完成工作（默认开启，3 轮） */}
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.autoContinuationTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.autoContinuationDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.autoContinuation?.enabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.autoContinuation?.enabled !== false}
+						onClick={() =>
+							patch({
+								autoContinuation: {
+									...v.autoContinuation,
+									enabled: v.autoContinuation?.enabled === false,
+								},
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 			</div>
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">

@@ -1,0 +1,162 @@
+/**
+ * continuationCore — 通用「进行中续跑」判定纯核心
+ *
+ * 判定链（全部满足才续跑）：
+ * 1. 开关开启且非 Goal active（Goal 模式走既有 goal 续跑路径，二者互斥）；
+ * 2. 线程完全空闲（非运行中 / 无 pending 用户输入 / 无运行中后台任务 / 无待派发后续轮 /
+ *    无活跃子代理 / 无挂起交互门）；
+ * 3. 未达自动续跑上限 N（用户消息之间重置）；
+ * 4. 本轮「疑似未完成」——机器可判定信号优先：
+ *    empty-stop（无工具调用且无正文）> 步数耗尽（预算）> unexpected-stop judge 判定 > 未完成 todo。
+ *
+ * 零运行时依赖，供 chatRpc 与单测共享。
+ */
+
+/** 结束边界一轮的完成形态 */
+export type TurnCompletionKind =
+  /** 无工具调用且无有效正文（空停：声称要做却停住） */
+  | 'empty-stop'
+  /** 无工具调用但有正文（正常文本收尾，是否未完由 unexpected-stop judge 判定） */
+  | 'text-stop'
+  /** 含工具调用（工具循环自然收尾或步数耗尽） */
+  | 'tool-loop-end';
+
+/** 结束边界富信号（ideChatService 轮末产出，chatRpc 续跑判定输入） */
+export interface TurnCompletionSignal {
+  /** 轮次终态（仅 completed 参与续跑判定） */
+  outcome: 'completed' | 'failed' | 'aborted';
+  /** 末步 finishReason（'tool-calls' = 步数耗尽） */
+  finishReason?: string;
+  /** 本轮是否发生过工具调用 */
+  hadToolCalls: boolean;
+  /** 末轮 assistant 扁平正文（unexpected-stop judge 输入） */
+  assistantText: string;
+}
+
+/**
+ * 分类结束边界完成形态：
+ * 含工具调用 → tool-loop-end；否则按是否有正文区分 text-stop / empty-stop。
+ */
+export function classifyTurnCompletion(signal: TurnCompletionSignal): TurnCompletionKind {
+  if (signal.hadToolCalls) {
+    return 'tool-loop-end';
+  }
+  return signal.assistantText.trim().length > 0 ? 'text-stop' : 'empty-stop';
+}
+
+/**
+ * 空停轮判定：无工具调用且无有效正文。
+ * 此类轮无产出价值，续跑前应丢弃（不落库），避免空 assistant 轮污染历史与计量。
+ */
+export function isEmptyStopTurn(signal: TurnCompletionSignal): boolean {
+  return !signal.hadToolCalls && signal.assistantText.trim().length === 0;
+}
+
+/** 续跑原因（用于日志/事件展示与命中优先级） */
+export type ContinuationReason =
+  | 'empty-stop'
+  | 'budget'
+  | 'unexpected-stop'
+  | 'unfinished-todo';
+
+/** 续跑守卫上下文（判定输入面） */
+export interface ContinuationGuardContext {
+  /** 开关是否开启（设置项，默认开启） */
+  enabled: boolean;
+  /** Goal 模式 active：通用续跑让位（走 goal 续跑路径） */
+  goalActive: boolean;
+  /** 线程对话轮进行中 */
+  isRunning: boolean;
+  /** 有 pending 用户输入（快照末条为 user 消息，用户优先让位） */
+  hasPendingUserInput: boolean;
+  /** 有运行中后台任务未结算 */
+  hasRunningAsyncJobs: boolean;
+  /** 有待派发后续轮（含 steer）或在途派发泵 */
+  hasPendingFollowUps: boolean;
+  /** 有活跃子 Agent 任务 */
+  hasActiveSubagent: boolean;
+  /** 有挂起交互门（等用户响应） */
+  hasPendingGate: boolean;
+  /** 已自动续跑轮数（用户消息之间） */
+  round: number;
+  /** 自动续跑上限 */
+  maxRounds: number;
+  /** 结束边界完成形态 */
+  completion: TurnCompletionKind;
+  /** 末步 finishReason === 'tool-calls'（步数耗尽，预算续跑） */
+  stepExhausted: boolean;
+  /** 存在未完成 todo（pending/in_progress） */
+  hasUnfinishedTodo: boolean;
+  /** unexpected-stop judge 结论（undefined = 未判定 / 未配置 judge） */
+  unexpectedStop: boolean | undefined;
+}
+
+/** 续跑判定结果 */
+export interface ContinuationDecision {
+  /** 是否续跑 */
+  continue: boolean;
+  /** 续跑原因（continue 为 true 时必填） */
+  reason?: ContinuationReason;
+}
+
+/** 判定「本轮疑似未完成」并给出命中的最高优先原因（无命中返回 undefined） */
+export function resolveContinuationReason(
+  ctx: ContinuationGuardContext,
+): ContinuationReason | undefined {
+  // info 机器可判定信号优先：空停 > 步数耗尽（预算）> judge 判定的意外停 > 未完成 todo
+  if (ctx.completion === 'empty-stop') {
+    return 'empty-stop';
+  }
+  if (ctx.stepExhausted) {
+    return 'budget';
+  }
+  if (ctx.unexpectedStop === true) {
+    return 'unexpected-stop';
+  }
+  if (ctx.hasUnfinishedTodo) {
+    return 'unfinished-todo';
+  }
+  return undefined;
+}
+
+/**
+ * 续跑通道是否开放（不含「疑似未完成」判据）：
+ * 开关开启 + 非 Goal active + 线程完全空闲（运行中/pending 输入/后台任务/后续轮/子代理/交互门
+ * 任一齐活源未清空即关闭）+ 未达上限。判定原因前先过此门，避免无谓调用 judge。
+ */
+export function isContinuationChannelOpen(ctx: ContinuationGuardContext): boolean {
+  if (!ctx.enabled || ctx.goalActive) {
+    return false;
+  }
+  if (
+    ctx.isRunning ||
+    ctx.hasPendingUserInput ||
+    ctx.hasRunningAsyncJobs ||
+    ctx.hasPendingFollowUps ||
+    ctx.hasActiveSubagent ||
+    ctx.hasPendingGate
+  ) {
+    return false;
+  }
+  if (ctx.round >= ctx.maxRounds) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 续跑守卫链判定：开关 / 互斥 / 齐活 / 上限 / 疑似未完成 全满足才续跑。
+ * 任一齐活源未清空（运行中、pending 输入、后台任务、后续轮、子代理、交互门）即放弃。
+ */
+export function evaluateContinuation(
+  ctx: ContinuationGuardContext,
+): ContinuationDecision {
+  if (!isContinuationChannelOpen(ctx)) {
+    return { continue: false };
+  }
+  const reason = resolveContinuationReason(ctx);
+  if (!reason) {
+    return { continue: false };
+  }
+  return { continue: true, reason };
+}

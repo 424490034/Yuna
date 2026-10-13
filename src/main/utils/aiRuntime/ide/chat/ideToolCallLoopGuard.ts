@@ -1,38 +1,40 @@
 /**
- * ideToolCallLoopGuard — 工具调用死循环防护（两段式语义）
- * 防线目标：模型「成功返回的重复调用」死循环（完全相同 + 近重复）。
- * 两段式：连续重复达阈值 → 软纠正（调用方跳过执行、以纠正文本作工具结果回灌）；
- * 无视纠正再次达到阈值 → 硬停（调用方中止轮次）。
- * 近重复判定：同一工具且参数归一化后「完全相同」或「相似度 ≥ 阈值」均计入连续重复，
- * 覆盖"换少量参数"的语义空转（原实现仅拦逐字节完全相同的调用）。
+ * ideToolCallLoopGuard — 跨轮工具调用死循环防护（轮末记录 + 只注入重定向，不硬停）
+ *
+ * 记录每轮 assistant 的工具调用集合（名称 + 规范化参数，排序后 hash）；相邻轮集合完全相同则累计，
+ * 达阈值返回重复检测。调用方据检测注入 `<system-interrupt>` 重定向提示，引导模型换参数/换工具/收尾——
+ * 只重定向，不中止轮次（硬停兜底交由预算/续跑上限机制）。
+ * 近重复判定：参数 key 排序规范化后整轮集合比对（覆盖顺序不同但内容相同的重复）。
  */
 
-/** 防护配置：阈值（连续重复调用次数）与豁免名单 */
+/** 防护配置：阈值（连续轮数）与豁免名单 */
 export interface IdeToolCallLoopGuardOptions {
   threshold: number;
   exemptTools?: readonly string[];
 }
 
-/** 单次调用判定：放行 / 软纠正（message 作为工具结果回灌，不执行真实调用）/ 硬停 */
-export type IdeToolCallLoopVerdict =
-  | { kind: 'allow' }
-  | { kind: 'redirect'; message: string }
-  | { kind: 'halt'; message: string };
+/** 一轮内的单条工具调用（判定输入） */
+export interface IdeTurnToolCall {
+  /** 工具名 */
+  name: string;
+  /** 调用参数 */
+  args: unknown;
+}
 
-/** 近重复相似度阈值（归一化参数 token 集的 Jaccard 系数） */
-const NEAR_SIMILARITY_THRESHOLD = 0.8;
+/** 重复工具调用检测结果（供调用方渲染重定向提示） */
+export interface IdeToolCallLoopDetection {
+  /** 触发重复的工具名 */
+  toolName: string;
+  /** 连续重复轮数 */
+  count: number;
+  /** 参数摘要（规范化 JSON，截断） */
+  argumentsSummary: string;
+}
 
-/** 软纠正文案（英文提示；含工具名与触发次数供模型定位） */
-const REDIRECT_MESSAGE_TEMPLATE =
-  '[loop-guard] Detected {count} consecutive repetitive calls to "{tool}" (same tool with identical or near-identical arguments). ' +
-  'This call was NOT executed. Review the arguments and the tool result, then change strategy instead of repeating.';
+/** 参数摘要字符上限 */
+const ARGUMENTS_SUMMARY_LIMIT = 400;
 
-/** 硬停文案（调用方将中止轮次；说明原因防模型误判为瞬时错误） */
-const HALT_MESSAGE =
-  '[loop-guard] Repetitive tool calls continued after redirect; generation aborted to prevent token waste. ' +
-  'Summarize what you have so far and wait for the user.';
-
-/** 递归规范化工具参数：key 排序 + 剔除装饰字段 */
+/** 递归规范化工具参数：key 排序（跨轮集合比对用，顺序差异不误判） */
 function canonicalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => canonicalizeValue(item));
@@ -48,102 +50,77 @@ function canonicalizeValue(value: unknown): unknown {
   return output;
 }
 
-/** 展平归一化参数为「路径=值」token 集（供相似度计算；数组按索引路径展开） */
-function flattenTokens(value: unknown, prefix = ''): Set<string> {
-  const tokens = new Set<string>();
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => {
-      for (const token of flattenTokens(item, `${prefix}[${index}]`)) {
-        tokens.add(token);
-      }
-    });
-    return tokens;
-  }
-  if (value && typeof value === 'object') {
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      for (const token of flattenTokens((value as Record<string, unknown>)[key], `${prefix}.${key}`)) {
-        tokens.add(token);
-      }
-    }
-    return tokens;
-  }
-  tokens.add(`${prefix}=${JSON.stringify(value)}`);
-  return tokens;
+/** 参数摘要（规范化 JSON，超限截断） */
+function summarizeArguments(args: unknown): string {
+  const text = JSON.stringify(canonicalizeValue(args)) ?? '';
+  return text.length > ARGUMENTS_SUMMARY_LIMIT ? `${text.slice(0, ARGUMENTS_SUMMARY_LIMIT)}…` : text;
 }
 
-/** Jaccard 相似度（两集合均空视为完全相似） */
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 && b.size === 0) {
-    return 1;
-  }
-  let intersection = 0;
-  for (const token of a) {
-    if (b.has(token)) {
-      intersection += 1;
-    }
-  }
-  const union = a.size + b.size - intersection;
-  return union === 0 ? 1 : intersection / union;
-}
-
+/**
+ * 跨轮工具调用死循环防护：轮末调用 recordTurn 记录本轮工具调用集合，
+ * 相邻轮集合完全相同则累计，达阈值返回重复检测（否则 null）。
+ */
 export class IdeToolCallLoopGuard {
   private readonly threshold: number;
   private readonly exemptTools: ReadonlySet<string>;
-  /** 上一条调用的工具名与规范化 hash（空串 = 无活跃连续序列） */
-  private lastTool = '';
-  private lastHash = '';
-  /** 上一条调用的参数 token 集（近重复相似度基准） */
-  private lastTokens: Set<string> = new Set();
-  /** 连续重复调用累计 */
+  /** 上一轮工具调用集合 hash（undefined = 无活跃序列） */
+  private lastHash: string | undefined;
+  /** 连续相同集合的轮数累计 */
   private count = 0;
-  /** 已软纠正未硬停标记（二次达到阈值即 halt，不给第三次） */
-  private redirectArmed = false;
 
   constructor(options: IdeToolCallLoopGuardOptions) {
     this.threshold = Math.max(1, Math.trunc(options.threshold));
     this.exemptTools = new Set(options.exemptTools ?? []);
   }
 
-  /** 记录一次工具调用并返回判定（调用方按 verdict 决定放行/回灌纠正文本/中止轮次） */
-  record(toolName: string, args: unknown): IdeToolCallLoopVerdict {
-    // info 豁免工具直接放行且不动连续计数状态（合法重复如轮询不应打断也不应计数）
-    if (this.exemptTools.has(toolName)) {
-      return { kind: 'allow' };
+  /** 记录一轮工具调用并返回重复检测（无调用/全豁免/未达阈值返回 null） */
+  recordTurn(toolCalls: readonly IdeTurnToolCall[]): IdeToolCallLoopDetection | null {
+    if (toolCalls.length === 0) {
+      this.reset();
+      return null;
     }
-    const normalized = canonicalizeValue(args);
-    const hash = JSON.stringify([toolName, normalized]);
-    const tokens = flattenTokens(normalized);
-    // info 与上一条同工具且「完全相同或近重复」计入连续重复；否则重置序列
-    const sameTool = toolName === this.lastTool;
-    const exact = hash === this.lastHash;
-    const near =
-      sameTool && jaccardSimilarity(tokens, this.lastTokens) >= NEAR_SIMILARITY_THRESHOLD;
-    if (sameTool && (exact || near)) {
+    // info 全豁免工具轮不参与检测（合法轮询类调用）
+    if (toolCalls.every((call) => this.exemptTools.has(call.name))) {
+      this.reset();
+      return null;
+    }
+    const canonicalCalls = toolCalls
+      .map((call) => JSON.stringify([call.name, canonicalizeValue(call.args)]))
+      .sort();
+    const turnHash = JSON.stringify(canonicalCalls);
+    if (turnHash === this.lastHash) {
       this.count += 1;
     } else {
+      this.lastHash = turnHash;
       this.count = 1;
     }
-    this.lastTool = toolName;
-    this.lastHash = hash;
-    this.lastTokens = tokens;
     if (this.count < this.threshold) {
-      return { kind: 'allow' };
+      return null;
     }
-    if (this.redirectArmed) {
-      return { kind: 'halt', message: HALT_MESSAGE };
-    }
-    // info 达阈值首次触发：软纠正并重置计数重新武装（纠正一次、二次即杀）
-    this.redirectArmed = true;
-    this.count = 0;
-    this.lastTool = '';
-    this.lastHash = '';
-    this.lastTokens = new Set();
+    const reportCall =
+      toolCalls.find((call) => !this.exemptTools.has(call.name)) ?? toolCalls[0]!;
     return {
-      kind: 'redirect',
-      message: REDIRECT_MESSAGE_TEMPLATE.replace('{count}', String(this.threshold)).replace(
-        '{tool}',
-        toolName,
-      ),
+      toolName: reportCall.name,
+      count: this.count,
+      argumentsSummary: summarizeArguments(reportCall.args),
     };
   }
+
+  /** 清空连续序列（非重复轮 / 空轮 / 全豁免轮调用） */
+  private reset(): void {
+    this.lastHash = undefined;
+    this.count = 0;
+  }
+}
+
+/** 渲染跨轮重定向提示（`<system-interrupt>` 形态；只引导换策略，不中止） */
+export function renderLoopRedirect(detection: IdeToolCallLoopDetection): string {
+  return [
+    '<system-interrupt reason="tool_call_loop_detected">',
+    `You called \`${detection.toolName}\` ${detection.count} consecutive turns with identical arguments:`,
+    `\`${detection.argumentsSummary}\``,
+    '',
+    `NEVER call \`${detection.toolName}\` with those arguments again. Use different arguments, choose another tool, or summarize findings and yield if complete.`,
+    '</system-interrupt>',
+  ].join('\n');
 }

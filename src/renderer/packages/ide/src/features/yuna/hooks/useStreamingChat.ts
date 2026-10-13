@@ -137,6 +137,10 @@ type StreamingSubscriptionRuntime = {
 	setStreamingThreadId: Dispatch<SetStateAction<string | null>>;
 	/** 「回合已结束、仅剩后台任务」标记写入器（按线程） */
 	markAwaitingAsyncWork: (threadId: string, value: boolean) => void;
+	/** 通用续跑流内提示写入器（按线程；续跑轮开始时置位，done 时清除；缺省时跳过提示） */
+	setContinuationNoticeByThread?: Dispatch<
+		SetStateAction<Record<string, { round: number; maxRounds: number; reason: string }>>
+	>;
 	setToolApprovalRequest: Dispatch<
 		SetStateAction<{
 			approvalId: string;
@@ -291,6 +295,13 @@ export function useStreamingChat() {
 	 * 渲染层据此把等后台画成「后台任务运行中」而非「正在分析…」，发送键也不再被切成停止。
 	 */
 	const [awaitingAsyncWorkByThread, setAwaitingAsyncWorkByThread] = useState<Record<string, boolean>>({});
+	/**
+	 * 通用续跑提示（自动续跑轮次/原因）：主进程派发续跑轮前推送 `continuation_scheduled`，
+	 * 渲染层据其在消息流尾部展示「自动续跑 N/M：原因」并保持停止可用；该轮 done 时清除。
+	 */
+	const [continuationNoticeByThread, setContinuationNoticeByThread] = useState<
+		Record<string, { round: number; maxRounds: number; reason: string }>
+	>({});
 	/** 写入/清除某线程的「等后台任务」标记（幂等；值未变时保持引用稳定，避免无谓重渲染） */
 	const markAwaitingAsyncWork = useCallback((threadId: string, value: boolean) => {
 		setAwaitingAsyncWorkByThread((prev) => {
@@ -441,6 +452,8 @@ export function useStreamingChat() {
 		setStreamingThreadId,
 		awaitingAsyncWorkByThread,
 		markAwaitingAsyncWork,
+		continuationNoticeByThread,
+		setContinuationNoticeByThread,
 		thoughtSecondsByThread,
 		setThoughtSecondsByThread,
 		subAgentBgToast,
@@ -891,6 +904,35 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'continuation_scheduled') {
+				// info 通用续跑轮：主进程 800ms 后派发新轮（无用户气泡）。先重挂该线程 in-flight 路由，
+				// info 否则该轮 delta/done 会被 inFlight 门控丢弃；窗口级等待/流式态仅当前线程改（与 async_job_update 同款门控）
+				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setStreamingThreadId(payload.threadId);
+					rt.setAwaitingReply(true);
+				}
+				rt.setContinuationNoticeByThread?.((prev) => {
+					const existing = prev[payload.threadId];
+					if (
+						existing &&
+						existing.round === payload.round &&
+						existing.maxRounds === payload.maxRounds &&
+						existing.reason === payload.reason
+					) {
+						return prev;
+					}
+					return {
+						...prev,
+						[payload.threadId]: {
+							round: payload.round,
+							maxRounds: payload.maxRounds,
+							reason: payload.reason,
+						},
+					};
+				});
+				return;
+			}
 			if (payload.type === 'tool_approval_request') {
 				// info 审批前置区处理（旁路 inFlight 门控）：主轮审批天然处于 inFlight 期间行为不变；
 				// info 嵌套子任务审批（payload.agentId 存在）在主轮 done 后跨轮可达，不被门控丢弃
@@ -1237,6 +1279,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 终态按线程精确摘除路由与 nonce（多线程并行不影响其他线程）
 				rt.ipcInFlightChatThreadIdRef.current.delete(payload.threadId);
 				rt.ipcStreamNonceRef.current.delete(payload.threadId);
+				// info 本轮（含续跑轮）结束：清除该线程续跑流内提示
+				rt.setContinuationNoticeByThread?.((prev) => {
+					if (!prev[payload.threadId]) {
+						return prev;
+					}
+					const next = { ...prev };
+					delete next[payload.threadId];
+					return next;
+				});
 
 				if (visible) {
 					rt.resetStreamingSession({ clearThread: false });

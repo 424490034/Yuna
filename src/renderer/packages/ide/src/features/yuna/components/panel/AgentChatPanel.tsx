@@ -117,6 +117,8 @@ export type AgentChatPanelProps = {
 	awaitingReply: boolean;
 	/** 「回合已结束、只剩后台任务在跑」：壳头据此改文案，不再表现为「正在分析…」 */
 	awaitingAsyncWork?: boolean;
+	/** 通用续跑进行中提示（续跑轮次/原因）；非空时在输入栏上方展示流内系统提示 */
+	continuationNotice?: { round: number; maxRounds: number; reason: string } | null;
 	/** 结束等待：取消该线程后台任务并收敛等待态（壳头停止入口） */
 	onStopAwaitingAsyncWork?: () => void;
 	/** 队列操作反馈（ok=false 时展示 text）：失败不再静默 */
@@ -333,6 +335,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onMessagesScroll,
 	awaitingReply,
 	awaitingAsyncWork = false,
+	continuationNotice = null,
 	onStopAwaitingAsyncWork,
 	onQueueActionFeedback,
 	streamStartedAtRef,
@@ -2781,6 +2784,20 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onTerminateAndSend={bottomQueuePanel.onTerminateAndSend}
 					onTogglePause={bottomQueuePanel.onTogglePause}
 				/>
+			) : null}
+			{continuationNotice ? (
+				<div className="ref-chat-continuation-notice" role="status" aria-live="polite">
+					<span className="ref-chat-continuation-notice-icon" aria-hidden>
+						↻
+					</span>
+					<span>
+						{t('agent.continuationScheduled', {
+							round: continuationNotice.round,
+							maxRounds: continuationNotice.maxRounds,
+							reason: t(`agent.continuation.reason.${continuationNotice.reason}`),
+						})}
+					</span>
+				</div>
 			) : null}
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
