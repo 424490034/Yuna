@@ -3,6 +3,7 @@ import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../type
 import type { TFunction } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
 import { IconCloseSmall } from '../common/icons';
+import { VoidSelect } from '../common/VoidSelect';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
@@ -347,23 +348,24 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 			) : (
 				<section className="ref-agent-session-single-detail">
 					{onSelectAgent && navAgents.length > 1 ? (
-						<div className="ref-agent-session-nav" role="tablist" aria-label={t('agent.session.kicker')}>
-							{navAgents.map((agent) => (
-								<button
-									key={agent.id}
-									type="button"
-									role="tab"
-									aria-selected={agent.id === selectedAgent?.id}
-									className={`ref-agent-session-nav-chip${agent.id === selectedAgent?.id ? ' is-active' : ''}`}
-									title={agent.title}
-									onClick={() => onSelectAgent(agent.id)}
-								>
-									<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
-										{statusLabel(t, agent.status)}
-									</span>
-									<span className="ref-agent-session-nav-chip-title">{agent.title}</span>
-								</button>
-							))}
+						<div className="ref-agent-session-agent-select">
+							<VoidSelect
+								value={selectedAgent.id}
+								onChange={(id) => onSelectAgent(id)}
+								variant="compact"
+								ariaLabel={t('agent.session.kicker')}
+								options={navAgents.map((agent) => ({
+									value: agent.id,
+									label: (
+										<span className="ref-agent-session-agent-option">
+											<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
+												{statusLabel(t, agent.status)}
+											</span>
+											<span className="ref-agent-session-agent-option-title">{agent.title}</span>
+										</span>
+									),
+								}))}
+							/>
 						</div>
 					) : null}
 					<header className="ref-agent-session-single-head">

@@ -31988,7 +31988,7 @@ select.ref-settings-native-select:focus {
 }
 
 /* info 条件渲染的导航/头部/输入行不参与压缩，正文区独占剩余高度并内部滚动 */
-.ref-agent-session-nav,
+.ref-agent-session-agent-select,
 .ref-agent-session-single-head,
 .ref-agent-session-input-row {
   flex-shrink: 0;
@@ -32256,47 +32256,40 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-2, #a1a1a1);
 }
 
-/* ── 子任务面板顶部导航 chips（多子任务快速切换） ── */
-.ref-agent-session-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/* ── 子任务面板顶部切换：无边框下拉（多子任务快速切换） ── */
+.ref-agent-session-agent-select {
   padding: 0 0 10px;
   border-bottom: 1px solid var(--void-border-soft);
   margin-bottom: 10px;
 }
 
-.ref-agent-session-nav-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 4px 10px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: 999px;
-  background: var(--void-bg-1);
-  color: var(--void-fg-1);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.ref-agent-session-nav-chip:hover {
-  background: var(--void-bg-2);
-}
-
-.ref-agent-session-nav-chip.is-active {
-  border-color: var(--void-ring);
+/* info 无边框：去掉 VoidSelect 默认描边/底色，仅悬停给淡背景 */
+.ref-agent-session-agent-select .ref-void-select-trigger {
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 6px;
+  min-height: 0;
+  border-radius: 8px;
   color: var(--void-fg-0);
 }
 
-.ref-agent-session-nav-chip-title {
+.ref-agent-session-agent-select .ref-void-select-trigger:hover:not(:disabled) {
+  background: var(--void-bg-2);
+}
+
+/* 触发器/选项内「状态 + 标题」行内排布 */
+.ref-agent-session-agent-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-agent-session-agent-option-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 220px;
 }
 
 .ref-agent-session-detail {
