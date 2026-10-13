@@ -485,6 +485,7 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:stageRange',
   'git:showFile',
   'git:logGraph',
+  'git:logRange',
   'git:showCommit',
   'git:commitDiff',
   'git:blame',
@@ -494,6 +495,8 @@ const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:logTail',
   'git:logClear',
   'git:mergeInfo',
+  // info 提交中止（进行中提交的「取消」）与上游差异提交（待拉取/待推送分组）
+  'git:abortCommand',
 ]);
 
 /** IDE Git RPC（状态/diff/分支/提交/推送；平台环境） */

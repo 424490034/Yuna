@@ -7,6 +7,7 @@ import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
+import { ScmContextMenu } from './ScmContextMenu';
 import type { ScmRowSelection } from './ScmChangeRow';
 import { useScmSelection } from '../../hooks/useScmSelection';
 import type { GitPathStatusMap } from '../../explorer/types';
@@ -173,8 +174,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [branches, setBranches] = useState<string[]>([]);
 	const [currentBranch, setCurrentBranch] = useState('');
 	const [branchLoading, setBranchLoading] = useState(false);
-	// 提交选项（修补上次提交 / 添加 signoff 署名）
-	const [commitOpts, setCommitOpts] = useState<ScmCommitOptions>({});
+	// 提交动作下拉位置（提交 / 修补上次提交 / 签名）
+	const [commitMenuPos, setCommitMenuPos] = useState<{ x: number; y: number } | null>(null);
 	// 该根操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
 	const isRunning = useGitOperationRunning(folder.rootKey);
 	const isCommitting = isRunning('commit');
@@ -206,19 +207,23 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	}, [paths, pathStatus]);
 
 	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
-	const handleCommit = useCallback(async () => {
-		if (busy || paths.length === 0 || diagnostics.blocked) {
-			return;
-		}
-		const message =
-			commitOpts.amend && !draft.trim() ? '' : draft.trim() || buildRefCommitMessage(paths);
-		const ok = await actions.commit(folder.rootKey, message, sections.stagedRels.length === 0, commitOpts);
-		if (ok) {
-			setDraft('');
-			setCommitOpts({});
-			commitHistory.reset();
-		}
-	}, [busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, commitOpts, diagnostics.blocked]);
+	const handleCommit = useCallback(
+		async (options?: ScmCommitOptions) => {
+			if (busy || paths.length === 0 || diagnostics.blocked) {
+				return;
+			}
+			const amend = options?.amend === true;
+			const message = amend && !draft.trim() ? '' : draft.trim() || buildRefCommitMessage(paths);
+			// info 修补只提交暂存区（不触发全量暂存）；普通提交暂存区为空时先全量暂存
+			const includeUnstaged = !amend && sections.stagedRels.length === 0;
+			const ok = await actions.commit(folder.rootKey, message, includeUnstaged, options);
+			if (ok) {
+				setDraft('');
+				commitHistory.reset();
+			}
+		},
+		[busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, diagnostics.blocked]
+	);
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -534,34 +539,63 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 								}
 							}}
 						/>
-						<button
-							type="button"
-							className="ref-scm-commit-btn"
-							disabled={!isCommitting && commitDisabled}
-							title={isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
-							onClick={() => (isCommitting ? void actions.abort(folder.rootKey) : void handleCommit())}
-						>
-							{isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
-						</button>
-						{/* 提交选项（修补/署名）与信息诊断，与主组同款 */}
-						<div className="ref-scm-commit-options">
-							<label className="ref-scm-commit-option">
-								<input
-									type="checkbox"
-									checked={commitOpts.amend === true}
-									onChange={(e) => setCommitOpts((prev) => ({ ...prev, amend: e.target.checked || undefined }))}
-								/>
-								<span>{t('scm.commitAmend')}</span>
-							</label>
-							<label className="ref-scm-commit-option">
-								<input
-									type="checkbox"
-									checked={commitOpts.signoff === true}
-									onChange={(e) => setCommitOpts((prev) => ({ ...prev, signoff: e.target.checked || undefined }))}
-								/>
-								<span>{t('scm.commitSignoff')}</span>
-							</label>
+						<div className="ref-scm-commit-btn-row">
+							<button
+								type="button"
+								className="ref-scm-commit-btn"
+								disabled={!isCommitting && commitDisabled}
+								title={isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
+								onClick={() => (isCommitting ? void actions.abort(folder.rootKey) : void handleCommit())}
+							>
+								{isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
+							</button>
+							{/* info 提交动作下拉（提交 / 修补上次提交 / 签名） */}
+							<button
+								type="button"
+								className="ref-scm-commit-menu-btn"
+								disabled={commitDisabled || isCommitting}
+								title={t('scm.commitMenu')}
+								onClick={(e) => {
+									const rect = e.currentTarget.getBoundingClientRect();
+									setCommitMenuPos({ x: rect.left, y: rect.bottom + 4 });
+								}}
+							>
+								▾
+							</button>
 						</div>
+						{commitMenuPos ? (
+							<ScmContextMenu
+								x={commitMenuPos.x}
+								y={commitMenuPos.y}
+								items={[
+									{
+										key: 'commit',
+										label: t('scm.commit'),
+										onClick: () => {
+											setCommitMenuPos(null);
+											void handleCommit();
+										},
+									},
+									{
+										key: 'commitAmend',
+										label: t('scm.commitAmend'),
+										onClick: () => {
+											setCommitMenuPos(null);
+											void handleCommit({ amend: true });
+										},
+									},
+									{
+										key: 'commitSignoff',
+										label: t('scm.commitSignoff'),
+										onClick: () => {
+											setCommitMenuPos(null);
+											void handleCommit({ signoff: true });
+										},
+									},
+								]}
+								onClose={() => setCommitMenuPos(null)}
+							/>
+						) : null}
 						{diagnostics.diagnostics.length > 0 ? (
 							<div className="ref-scm-commit-diagnostics">
 								{diagnostics.diagnostics.map((d, i) => (

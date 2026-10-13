@@ -60,11 +60,6 @@ export function execFileAsync(
 	});
 }
 
-/** 常规 git 命令超时（ms） */
-export const GIT_TIMEOUT_MS = 30_000;
-/** push/pull/fetch 等网络命令超时（ms） */
-export const GIT_NETWORK_TIMEOUT_MS = 120_000;
-
 /**
  * 构造 git 命令运行环境：在系统 PATH 尾部追加 MinGit cmd 目录（仅 Windows 且已解包）。
  * 与 CLI launcher 同语义：系统/mise/PATH 已有 git 优先，MinGit 仅兜底，
@@ -74,6 +69,11 @@ export function buildGitEnv(): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
 	// 关闭可选索引锁：status 等只读命令不再尝试获取索引锁，避免与其他 git 进程竞争锁导致阻塞
 	env.GIT_OPTIONAL_LOCKS = '0';
+	// info 禁用交互式凭据提示：命令不再设固定超时，git 不得因等待用户名/密码输入而挂起
+	env.GIT_TERMINAL_PROMPT = '0';
+	// info 禁用分页器与编辑器：非交互进程不得被 pager/编辑器阻塞（修补提交沿用原信息等场景）
+	env.GIT_PAGER = 'cat';
+	env.GIT_EDITOR = 'true';
 	const minGitCmdDir = getMinGitCmdDirIfExists();
 	if (minGitCmdDir) {
 		const delimiter = path.delimiter;
@@ -104,7 +104,7 @@ export interface GitRunResult {
 
 /** runGit 可选行为开关 */
 export interface GitRunOptions {
-	/** 网络命令超时档位（push/pull/fetch） */
+	/** 网络命令标记（push/pull/fetch）；命令已统一不设固定超时，仅作语义标识保留 */
 	network?: boolean;
 	/** 仓库根标识：用于日志缓冲分组与事件广播，缺省不记录 */
 	rootKey?: string;
@@ -172,7 +172,6 @@ export async function runGit(
 	try {
 		const res = (await execFileAsync('git', fullArgs, {
 			cwd,
-			timeout: opts.network ? GIT_NETWORK_TIMEOUT_MS : GIT_TIMEOUT_MS,
 			maxBuffer: 16 * 1024 * 1024,
 			windowsHide: true,
 			env: buildGitEnv(),

@@ -565,8 +565,6 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       const options = (hasOptions ? arg1 : {}) as {
         amend?: unknown;
         signoff?: unknown;
-        allowEmpty?: unknown;
-        noVerify?: unknown;
       };
       const amend = options.amend === true;
       // info 修补上次提交时消息可为空（沿用原提交信息）
@@ -584,12 +582,6 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
       if (options.signoff === true) {
         commitArgs.push('--signoff');
-      }
-      if (options.allowEmpty === true) {
-        commitArgs.push('--allow-empty');
-      }
-      if (options.noVerify === true) {
-        commitArgs.push('--no-verify');
       }
       // info 修补时不传 -m 表示沿用原信息，避免把原提交信息覆盖为空
       if (message) {

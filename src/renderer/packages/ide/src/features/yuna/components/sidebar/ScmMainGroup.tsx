@@ -130,8 +130,6 @@ export function ScmMainGroup({
 	const [renaming, setRenaming] = useState<{ old: string; draft: string } | null>(null);
 	// 分支行右键菜单（name = 目标分支）
 	const [branchMenu, setBranchMenu] = useState<{ x: number; y: number; name: string } | null>(null);
-	// 提交选项（修补上次提交 / 添加 signoff 署名）
-	const [commitOpts, setCommitOpts] = useState<ScmCommitOptions>({});
 	// 仓库是否可修补（无 HEAD 的空仓库不可修补，启动时探测一次）
 	const [canAmend, setCanAmend] = useState(false);
 	// 主项目操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
@@ -163,8 +161,8 @@ export function ScmMainGroup({
 
 	// 提交范围：暂存区为空且无冲突时走 smart commit，commitCount 为本次提交实际会包含的文件数
 	const commitScope = useMemo(
-		() => resolveCommitScope({ staged, unstaged, untracked, conflicts, amend: commitOpts.amend === true }),
-		[staged, unstaged, untracked, conflicts, commitOpts.amend]
+		() => resolveCommitScope({ staged, unstaged, untracked, conflicts, amend: false }),
+		[staged, unstaged, untracked, conflicts]
 	);
 
 	const rowActions = useMemo(
@@ -249,21 +247,23 @@ export function ScmMainGroup({
 	/**
 	 * 提交：留空自动生成（修补时允许留空沿用原信息）；存在阻断级诊断时不提交。
 	 * 暂存区为空且无冲突时走 smart commit（先全量暂存再提交）；成功后重置历史浏览态。
+	 * options 承载一次性动作（修补上次提交 / 签名），由提交动作菜单传入。
 	 */
-	const handleCommit = async (): Promise<boolean> => {
+	const handleCommit = async (options?: ScmCommitOptions): Promise<boolean> => {
 		if (diagnostics.blocked) {
 			return false;
 		}
-		if (!commitOpts.amend && commitScope.commitCount === 0) {
+		const amend = options?.amend === true;
+		// info 修补只提交暂存区（不触发 smart commit）；普通提交沿用当前范围
+		const scope = amend ? resolveCommitScope({ staged, unstaged, untracked, conflicts, amend: true }) : commitScope;
+		if (!amend && scope.commitCount === 0) {
 			return false;
 		}
 		const allChanges = [...staged, ...unstaged, ...untracked];
-		const message =
-			commitOpts.amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
-		const ok = await actions.commit(message, commitOpts, commitScope.autoStageAll);
+		const message = amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
+		const ok = await actions.commit(message, options, scope.autoStageAll);
 		if (ok) {
 			setDraft('');
-			setCommitOpts({});
 			commitHistory.reset();
 		}
 		return ok;
@@ -399,7 +399,7 @@ export function ScmMainGroup({
 	}, [renaming, actions]);
 
 	/** 提交按钮禁用条件：busy、阻断级诊断，或本次提交实际不会包含任何文件 */
-	const commitDisabled = actions.busy || (!commitOpts.amend && commitScope.commitCount === 0) || diagnostics.blocked;
+	const commitDisabled = actions.busy || commitScope.commitCount === 0 || diagnostics.blocked;
 
 	/** 提交按钮文案（按当前动作；不含文件计数） */
 	const commitActionLabel =
@@ -599,27 +599,6 @@ export function ScmMainGroup({
 			) : null}
 			{/* 常驻提交输入框（紧贴仓库行、位于变更列表上方） */}
 			<div className="ref-scm-commit-box">
-				{/* 提交选项行（修补上次提交 / 添加 signoff；无可修补 HEAD 时不展示修补开关） */}
-				<div className="ref-scm-commit-options">
-					{canAmend ? (
-						<label className="ref-scm-commit-option">
-							<input
-								type="checkbox"
-								checked={commitOpts.amend === true}
-								onChange={(e) => setCommitOpts((prev) => ({ ...prev, amend: e.target.checked || undefined }))}
-							/>
-							<span>{t('scm.commitAmend')}</span>
-						</label>
-					) : null}
-					<label className="ref-scm-commit-option">
-						<input
-							type="checkbox"
-							checked={commitOpts.signoff === true}
-							onChange={(e) => setCommitOpts((prev) => ({ ...prev, signoff: e.target.checked || undefined }))}
-						/>
-						<span>{t('scm.commitSignoff')}</span>
-					</label>
-				</div>
 				<div className="ref-scm-editor">
 					<textarea
 						className="ref-scm-commit-input"
@@ -730,6 +709,27 @@ export function ScmMainGroup({
 									setCommitMenuPos(null);
 									setCommitAction('commit');
 									void runCommitAction('commit');
+								},
+							},
+							// info 一次性动作（不改记忆动作）：修补上次提交 / 签名
+							...(canAmend
+								? [
+										{
+											key: 'commitAmend',
+											label: t('scm.commitAmend'),
+											onClick: () => {
+												setCommitMenuPos(null);
+												void handleCommit({ amend: true });
+											},
+										},
+									]
+								: []),
+							{
+								key: 'commitSignoff',
+								label: t('scm.commitSignoff'),
+								onClick: () => {
+									setCommitMenuPos(null);
+									void handleCommit({ signoff: true });
 								},
 							},
 							{

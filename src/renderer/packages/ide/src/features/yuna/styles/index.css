@@ -18646,30 +18646,6 @@ button.ref-scm-section-head--toggle:hover {
 
 /* ===== SCM 提交选项与诊断 ===== */
 
-/* info 提交选项行（修补/signoff 勾选，常驻输入框上方） */
-.ref-scm-commit-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 2px 0 4px;
-}
-
-.ref-scm-commit-option {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--void-fg-2);
-  font-size: 11px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.ref-scm-commit-option input {
-  margin: 0;
-  accent-color: var(--void-accent);
-  cursor: pointer;
-}
-
 /* info 提交诊断列表（error 阻断提交，warning 仅提示） */
 .ref-scm-commit-diagnostics {
   display: flex;
@@ -18893,10 +18869,6 @@ button.ref-scm-section-head--toggle:hover {
   line-height: 1.5;
 }
 
-.ref-git-output__line--error {
-  color: var(--void-git-deleted);
-}
-
 .ref-git-output__cmd {
   display: flex;
   align-items: baseline;
@@ -18918,10 +18890,6 @@ button.ref-scm-section-head--toggle:hover {
   font-family: var(--void-code-font-family);
 }
 
-.ref-git-output__line--error .ref-git-output__text {
-  color: var(--void-git-deleted);
-}
-
 .ref-git-output__dur,
 .ref-git-output__code {
   flex-shrink: 0;
@@ -18935,7 +18903,7 @@ button.ref-scm-section-head--toggle:hover {
   overflow-x: auto;
   border-radius: 3px;
   background: var(--void-bg-2);
-  color: var(--void-git-deleted);
+  color: var(--void-fg-2);
   font-family: var(--void-code-font-family);
   font-size: 11px;
   white-space: pre-wrap;

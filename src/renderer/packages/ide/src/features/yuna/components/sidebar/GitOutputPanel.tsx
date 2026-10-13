@@ -121,7 +121,7 @@ export const GitOutputPanel: React.FC<GitOutputPanelProps> = ({ shell, rootKey, 
 							lines.map((line, index) => (
 								<div
 									key={`${line.timestamp}-${index}`}
-									className={`ref-git-output__line${line.ok ? '' : ' ref-git-output__line--error'}`}
+									className="ref-git-output__line"
 								>
 									<div className="ref-git-output__cmd">
 										<span className="ref-git-output__time">{formatTime(line.timestamp)}</span>
