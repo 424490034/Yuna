@@ -23,8 +23,8 @@ export const ADVISOR_MAX_NOTES = 4;
 /** 审阅输入字节上限（防超长 transcript 撑爆第二模型上下文） */
 export const ADVISOR_INPUT_MAX_BYTES = 16 * 1024;
 
-/** 分级前缀匹配（`nit:` / `- concern:` / `blocker :` 等宽松形态） */
-const SEVERITY_LINE_RE = /^\s*[-*•]?\s*(nit|concern|blocker)\s*[:：]\s*(.+)$/i;
+/** 分级前缀匹配（宽容：`nit:` / `- concern:` / `1. blocker:` / `**nit:**` 等形态） */
+const SEVERITY_LINE_RE = /^\s*(?:[-*•]|\d+[.)])?\s*\*{0,2}\s*(nit|concern|blocker)\s*\*{0,2}\s*[:：]\s*\*{0,2}\s*(.+)$/i;
 
 /**
  * 有界装配审阅输入：超预算时保留头 2/3 与尾 1/3（头含任务与早期决策，尾含最新动作）。
@@ -103,7 +103,7 @@ export function modelMessageToText(content: unknown): string {
 
 /**
  * 装配主轮审阅 transcript：取最近若干消息（role: text）拼接，末尾追加本轮助手最终输出。
- * 结果经 buildAdvisorReviewInput 做有界截断。
+ * 仅拼接不截断，有界截断由审阅体（runAdvisorReview 经 buildAdvisorReviewInput）单次完成。
  * @param messages 主轮模型消息（宽松形状，仅取 role/content）
  * @param assistantText 本轮助手最终输出
  * @param maxMessages 取用的最近消息条数（默认 10）
@@ -120,7 +120,7 @@ export function buildAdvisorTranscript(
   if (assistantText.trim()) {
     lines.push(`assistant: ${assistantText.trim()}`);
   }
-  return buildAdvisorReviewInput(lines.join('\n\n'));
+  return lines.join('\n\n');
 }
 
 /**
@@ -145,7 +145,8 @@ export function parseAdvisorNotes(
       continue;
     }
     const severity = match[1].toLowerCase() as AdvisorSeverity;
-    const text = match[2].trim();
+    // info 去掉行尾可能残留的加粗标记（`**`）
+    const text = match[2].trim().replace(/\*{1,2}\s*$/, '').trim();
     if (!text) {
       continue;
     }

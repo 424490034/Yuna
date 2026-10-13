@@ -1,8 +1,11 @@
 /**
  * advisorNotes 测试：原子取出/清空、指纹去重、blocker 优先截断、线程隔离、格式化。
  */
+import { fingerprintAdvisorNote } from '../advisorCore';
 import {
   ADVISOR_PENDING_MAX,
+  advisorSeenFingerprints,
+  clearAdvisorNotes,
   formatAdvisorNotesMessage,
   pushAdvisorNotes,
   takeAdvisorNotes,
@@ -37,6 +40,33 @@ describe('advisorNotes', () => {
     pushAdvisorNotes('b', [{ severity: 'nit', text: 'b' }]);
     expect(takeAdvisorNotes('a')).toEqual([{ severity: 'nit', text: 'a' }]);
     expect(takeAdvisorNotes('b')).toEqual([{ severity: 'nit', text: 'b' }]);
+  });
+
+  it('跨轮去重：消费后同文本不再重复入缓冲，且登记已见指纹', () => {
+    pushAdvisorNotes('s1', [{ severity: 'concern', text: '重复项' }]);
+    takeAdvisorNotes('s1');
+    pushAdvisorNotes('s1', [{ severity: 'concern', text: '重复项' }]);
+    expect(takeAdvisorNotes('s1')).toEqual([]);
+    expect(advisorSeenFingerprints('s1').has(fingerprintAdvisorNote('重复项'))).toBe(true);
+  });
+
+  it('blocker 不受待投递上限约束（保留全部 blocker + 最近非 blocker）', () => {
+    const notes = [
+      { severity: 'blocker' as const, text: 'b1' },
+      { severity: 'blocker' as const, text: 'b2' },
+      ...Array.from({ length: 10 }, (_, index) => ({ severity: 'nit' as const, text: `n${index}` })),
+    ];
+    pushAdvisorNotes('s2', notes);
+    const got = takeAdvisorNotes('s2');
+    expect(got.filter((note) => note.severity === 'blocker')).toHaveLength(2);
+    expect(got).toHaveLength(ADVISOR_PENDING_MAX);
+  });
+
+  it('clearAdvisorNotes 清空缓冲与已见指纹', () => {
+    pushAdvisorNotes('s3', [{ severity: 'nit', text: 'x' }]);
+    clearAdvisorNotes('s3');
+    expect(takeAdvisorNotes('s3')).toEqual([]);
+    expect(advisorSeenFingerprints('s3').size).toBe(0);
   });
 
   it('format 包裹标记', () => {

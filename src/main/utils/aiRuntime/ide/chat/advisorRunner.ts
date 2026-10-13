@@ -19,6 +19,8 @@ export interface AdvisorReviewOptions {
   transcript: string;
   /** 只读工具子集（缺省则纯文本审阅） */
   tools?: ToolSet;
+  /** 跨轮已产出旁注指纹集（命中即不重复产出，防跨轮重注入） */
+  previouslySeen?: ReadonlySet<string>;
   /** 最大工具步数（防审阅模型陷入工具循环，默认 3） */
   maxToolSteps?: number;
   /** 输出上限（默认 800） */
@@ -52,7 +54,7 @@ export async function runAdvisorReview(options: AdvisorReviewOptions): Promise<A
       temperature: 0,
       abortSignal: AbortSignal.timeout(options.timeoutMs ?? ADVISOR_DEFAULT_TIMEOUT_MS),
     });
-    return parseAdvisorNotes(result.text);
+    return parseAdvisorNotes(result.text, options.previouslySeen);
   } catch {
     // info fire-and-forget 语义：审阅失败静默返回空（不抛出、不阻断主链路）
     return [];

@@ -18,6 +18,12 @@ describe('parseAdvisorNotes', () => {
     ]);
   });
 
+  it('宽容分级前缀：加粗与编号形态', () => {
+    expect(parseAdvisorNotes('**nit:** 收尾')).toEqual([{ severity: 'nit', text: '收尾' }]);
+    expect(parseAdvisorNotes('1. concern: 走错')).toEqual([{ severity: 'concern', text: '走错' }]);
+    expect(parseAdvisorNotes('- **blocker**: 停下')).toEqual([{ severity: 'blocker', text: '停下' }]);
+  });
+
   it('非 blocker 上限 4，blocker 不受限', () => {
     const raw = ['nit: a', 'nit: b', 'nit: c', 'nit: d', 'nit: e', 'concern: f', 'blocker: g', 'blocker: h'].join(
       '\n',

@@ -109,7 +109,13 @@ import {
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
 import { buildAdvisorTranscript } from './advisorCore';
-import { formatAdvisorNotesMessage, pushAdvisorNotes, takeAdvisorNotes } from './advisorNotes';
+import {
+  advisorSeenFingerprints,
+  clearAdvisorNotes,
+  formatAdvisorNotesMessage,
+  pushAdvisorNotes,
+  takeAdvisorNotes,
+} from './advisorNotes';
 import { runAdvisorReview } from './advisorRunner';
 import type { AIAssistantRuntimeConfig, ModelCapabilities } from '../../core/types';
 import {
@@ -9481,6 +9487,8 @@ export function stopSubAgentTasksForThread(
 /** 移除某线程全部子代理任务条目（线程删除联动；防止残留任务被重新持久化复活） */
 export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
+  // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
+  clearAdvisorNotes(threadId);
 }
 
 /** 门记录持久化 sink 持有者（chatRpc 模块初始化注入；未注入时门事件静默跳过持久化） */
@@ -11614,6 +11622,8 @@ export async function runIdeChatTurn(
           systemPrompt: advisorSystemPrompt,
           transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
           ...(hasAdvisorTools ? { tools: advisorTools } : {}),
+          // info 跨轮去重：已产出的旁注指纹命中即不再重复产出/注入
+          previouslySeen: advisorSeenFingerprints(threadId),
         })
           .then((notes) => {
             if (notes.length > 0) {
