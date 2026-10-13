@@ -3184,6 +3184,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.summary.desc': 'History compaction summary when context overflows',
   'settings.roleModels.commit.label': 'Commit message generation',
   'settings.roleModels.commit.desc': 'AI commit message generation in the SCM panel',
+  'settings.roleModels.advisor.label': 'Advisor review',
+  'settings.roleModels.advisor.desc': 'A second model reviews each turn and surfaces graded notes (nit/concern/blocker)',
   'scm.aiGenerate': 'AI generate commit message',
   'scm.aiGenerateMenu': 'Commit message generation options',
   'scm.aiGenerateAuto': 'Auto-generate commit content',

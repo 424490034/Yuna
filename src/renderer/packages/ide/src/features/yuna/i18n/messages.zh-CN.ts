@@ -3115,6 +3115,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.summary.desc': '上下文超限时的历史压缩摘要',
   'settings.roleModels.commit.label': '提交信息生成',
   'settings.roleModels.commit.desc': '源代码管理面板的 AI 提交信息生成',
+  'settings.roleModels.advisor.label': '旁路审阅',
+  'settings.roleModels.advisor.desc': '第二模型逐轮审阅主模型动作，产出分级旁注（nit/concern/blocker）',
   'scm.aiGenerate': 'AI 生成提交信息',
   'scm.aiGenerateMenu': '提交信息生成选项',
   'scm.aiGenerateAuto': '自动生成提交内容',
