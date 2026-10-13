@@ -7,6 +7,12 @@ type ToastElement = HTMLDivElement & {
 	[REMOVE_TIMER_KEY]?: number;
 };
 
+// 解析提示挂载容器：优先挂 #root，避免作为 body 直子节点时被全局 `body > div`
+// 全屏规则（height:100vh / width:100vw）命中并撑满；无 #root 时回落 body
+function resolveNoticeContainer(): HTMLElement {
+	return document.getElementById('root') ?? document.body;
+}
+
 export function showTerminalCopiedNotice(message: string, durationMs = 1000): void {
 	if (typeof document === 'undefined') {
 		return;
@@ -16,7 +22,7 @@ export function showTerminalCopiedNotice(message: string, durationMs = 1000): vo
 		el = document.createElement('div') as ToastElement;
 		el.className = TOAST_CLASS;
 		el.setAttribute('role', 'status');
-		document.body.appendChild(el);
+		resolveNoticeContainer().appendChild(el);
 	}
 	if (el[HIDE_TIMER_KEY] !== undefined) {
 		window.clearTimeout(el[HIDE_TIMER_KEY]);
