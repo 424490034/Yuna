@@ -14,6 +14,8 @@ export interface IdeAuxiliaryRoleModels {
   summary?: string;
   /** 智能 commit 信息生成 */
   commit?: string;
+  /** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
+  advisor?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -25,6 +27,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'memory',
   'summary',
   'commit',
+  'advisor',
 ];
 
 /**

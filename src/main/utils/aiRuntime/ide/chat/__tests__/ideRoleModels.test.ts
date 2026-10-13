@@ -30,10 +30,14 @@ describe('ideRoleModels', () => {
       expect(resolveIdeRoleModelId(snapshot, 'memory')).toBe('b');
       expect(resolveIdeRoleModelId(snapshot, 'summary')).toBe('c');
     });
+
+    it('advisor 角色可解析', () => {
+      expect(resolveIdeRoleModelId({ roleModels: { advisor: 'm-adv' } }, 'advisor')).toBe('m-adv');
+    });
   });
 
   describe('normalizeRoleModels', () => {
-    it('剥除空白并只保留三个合法角色键', () => {
+    it('剥除空白并只保留合法角色键', () => {
       expect(
         normalizeRoleModels({
           title: '  model-a  ',
@@ -52,6 +56,10 @@ describe('ideRoleModels', () => {
 
     it('非字符串值丢弃', () => {
       expect(normalizeRoleModels({ title: 123, memory: {} })).toEqual({});
+    });
+
+    it('保留 advisor 合法键（剥空白）', () => {
+      expect(normalizeRoleModels({ advisor: '  m-adv  ' })).toEqual({ advisor: 'm-adv' });
     });
   });
 });
