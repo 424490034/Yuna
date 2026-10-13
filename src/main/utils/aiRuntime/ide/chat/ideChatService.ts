@@ -11616,7 +11616,9 @@ export async function runIdeChatTurn(
         })
           .then((notes) => {
             if (notes.length > 0) {
+              // info 入缓冲供下一轮注入（主模型纠偏）+ 推事件供渲染层轻量提示（C：可观测）
               pushAdvisorNotes(threadId, notes);
+              pushIdeChatEvent(yunaWinId, { type: 'advisor_note', threadId, notes });
               aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
             }
           })

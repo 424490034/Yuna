@@ -188,6 +188,11 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'advisor_note';
+			notes: Array<{ severity: string; text: string }>;
+	  }
+	| {
+			threadId: string;
 			type: 'thread_title_updated';
 			title: string;
 	  }

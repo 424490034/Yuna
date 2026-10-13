@@ -2683,6 +2683,7 @@ export const messagesEn: Record<string, string> = {
   'agent.subAgentBg.fail': 'Background sub-agent failed: {{preview}}',
   'agent.backgroundTaskDone': 'Background subtask finished ({{taskId}}), click to view',
   'agent.backgroundTaskFailed': 'Background subtask failed ({{taskId}}), click to view',
+  'agent.advisorNote': 'Advisor: {{count}} note(s)',
   'agent.asyncJob.cardTitle': 'Background task',
   'agent.asyncJob.statusCompleted': 'Completed',
   'agent.asyncJob.statusFailed': 'Failed',

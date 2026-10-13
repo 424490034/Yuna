@@ -2622,6 +2622,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.subAgentBg.fail': '后台子 Agent 失败：{{preview}}',
   'agent.backgroundTaskDone': '后台子任务已完成（{{taskId}}），点击查看',
   'agent.backgroundTaskFailed': '后台子任务失败（{{taskId}}），点击查看',
+  'agent.advisorNote': '旁路审阅：{{count}} 条旁注',
   'agent.asyncJob.cardTitle': '后台任务',
   'agent.asyncJob.statusCompleted': '已完成',
   'agent.asyncJob.statusFailed': '失败',

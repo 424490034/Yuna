@@ -876,6 +876,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				);
 				return;
 			}
+			if (payload.type === 'advisor_note') {
+				// info advisor 旁路审阅旁注：轻量 toast 提示（旁注同时已注入下一轮供主模型纠偏）
+				const advisorNotes = (payload as { notes?: Array<{ severity?: string; text?: string }> }).notes ?? [];
+				if (advisorNotes.length > 0) {
+					const summary = advisorNotes.map((note) => `${note.severity}: ${note.text}`).join(' · ');
+					rt.showTransientToast(
+						true,
+						`${rt.t('agent.advisorNote', { count: advisorNotes.length })} — ${summary}`,
+					);
+				}
+				return;
+			}
 			if (payload.type === 'tool_approval_request') {
 				// info 审批前置区处理（旁路 inFlight 门控）：主轮审批天然处于 inFlight 期间行为不变；
 				// info 嵌套子任务审批（payload.agentId 存在）在主轮 done 后跨轮可达，不被门控丢弃
