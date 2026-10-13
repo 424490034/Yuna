@@ -1,12 +1,12 @@
 /**
  * ExplorerContextMenu — 资源管理器右键菜单（分组分隔线、快捷键右置灰阶、hover 选中底色）：
  * 尺寸/圆角/内距为编辑器菜单规格（min-width 160 / item 24px / radius 8+6）。
+ * 配色跟随 Yuna 主题令牌（--void-*），与顶栏 .ref-menu-dropdown 视觉一致。
  * 菜单打开期间按住 Alt 时「删除」切换为「永久删除」。
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../styles/Color';
 import { useI18n } from '../i18n';
 import type { ExplorerRow } from './flattenRows';
 import type { ExplorerClipboardState } from './types';
@@ -68,23 +68,23 @@ export type ExplorerContextMenuProps = {
 	onClose: () => void;
 };
 
-/** 菜单容器（VS Code .monaco-menu 原值：13px/160px 最小宽/1px 边框/8px 圆角/大阴影/上下 4px 内距） */
+/** 菜单容器（主题令牌配色：--void-* 背景/边框/前景/阴影；8px 圆角、上下 4px 内距） */
 const MenuBox = styled.div<{ $ready: boolean }>`
 	position: fixed;
 	z-index: 30000;
 	min-width: 160px;
 	font-size: 13px;
-	color: ${Color.MenuForeground};
-	background: ${Color.MenuBackground};
-	border: 1px solid ${Color.MenuBorder};
+	color: var(--void-fg-1);
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border);
 	border-radius: 8px;
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+	box-shadow: var(--void-shadow-card);
 	padding: 4px 0;
 	overflow: hidden;
 	visibility: ${(p) => (p.$ready ? 'visible' : 'hidden')};
 `;
 
-/** 菜单项行（VS Code .action-menu-item：24px 高、0 4px 外距、6px 圆角、hover 选中底色） */
+/** 菜单项行（24px 高、0 4px 外距、6px 圆角；hover 浅灰底 + 前景提亮，随主题切换） */
 const MenuItemButton = styled.button`
 	display: flex;
 	align-items: center;
@@ -101,11 +101,15 @@ const MenuItemButton = styled.button`
 	cursor: pointer;
 	text-align: left;
 	&:hover:not(:disabled) {
-		background: ${Color.MenuSelectionBackground};
-		color: ${Color.MenuSelectionFg};
+		background: rgba(255, 255, 255, 0.08);
+		color: var(--void-fg-0);
+	}
+	/* 浅色主题 hover 底色改用主题面板灰阶 */
+	:root[data-color-scheme='light'] &:hover:not(:disabled) {
+		background: var(--void-bg-3);
 	}
 	&:disabled {
-		color: ${Color.MenuDisabledForeground};
+		color: var(--void-fg-3);
 		cursor: default;
 	}
 `;
@@ -128,11 +132,11 @@ const ItemKey = styled.span`
 	white-space: nowrap;
 `;
 
-/** 分组分隔线（VS Code .action-label.separator：1px 底边、4px 0.8em 外距） */
+/** 分组分隔线（1px 底边，主题弱边框色；4px 0.8em 外距） */
 const MenuSeparator = styled.div`
 	height: 0;
 	margin: 4px 0.8em;
-	border-bottom: 1px solid ${Color.MenuSeparatorBackground};
+	border-bottom: 1px solid var(--void-border-soft);
 `;
 
 /** 菜单项定义 */
