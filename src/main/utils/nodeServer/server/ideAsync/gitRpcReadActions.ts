@@ -138,6 +138,45 @@ export async function logGraph(ctx: GitActionContext, args: Args): Promise<IdeGi
 	return { ok: true, commits };
 }
 
+/** 上游差异提交（incoming/outgoing 轻量条目：仅 hash/作者/时间/主题） */
+export interface RangeCommit {
+	hash: string;
+	subject: string;
+	author: string;
+	/** 作者时间（unix 秒） */
+	date: number;
+}
+
+/**
+ * 领先/落后提交列表：outgoing = 本地领先上游（@{u}..HEAD），incoming = 落后上游（HEAD..@{u}）。
+ * 无上游时区间语法报错，两列表自然为空（前端结合 hasUpstream 判定是否展示）。
+ */
+export async function logRange(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
+	const limit = typeof argAt(args, 0) === 'number' ? Math.max(1, argAt(args, 0) as number) : 50;
+	const fmt = '%H%x1f%an%x1f%at%x1f%s';
+	const readRange = async (range: string): Promise<RangeCommit[]> => {
+		const r = await runGit(ctx.cwd, ['log', `--format=%x1e${fmt}`, `--max-count=${limit}`, range]);
+		if (!r.ok) {
+			return [];
+		}
+		const out: RangeCommit[] = [];
+		for (const record of r.stdout.split('\x1e')) {
+			const text = record.replace(/^\r?\n/, '');
+			if (!text.trim()) {
+				continue;
+			}
+			const [hash = '', author = '', at = '', subject = ''] = text.split('\x1f');
+			if (!hash) {
+				continue;
+			}
+			out.push({ hash, author, date: Number(at) || 0, subject });
+		}
+		return out;
+	};
+	const [incoming, outgoing] = await Promise.all([readRange('HEAD..@{u}'), readRange('@{u}..HEAD')]);
+	return { ok: true, incoming, outgoing };
+}
+
 /** 指定提交的变更文件列表（name-status；首个提交用空树对比） */
 export async function showCommit(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const hash = assertSafeRef(asString(argAt(args, 0)));

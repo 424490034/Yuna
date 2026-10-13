@@ -24,6 +24,22 @@ type StatusOk = {
 type StatusFail = { ok: false; error?: string };
 type BranchListOk = { ok: true; branches: string[]; current: string };
 type BranchListFail = { ok: false; error?: string };
+type SyncOk = { ok?: boolean; branch?: string; hasUpstream?: boolean; ahead?: number; behind?: number };
+
+/** 主项目/参考根与上游的领先·落后（incoming/outgoing 计数；驱动仓库头 Sync 展示） */
+export interface GitSyncSummary {
+	/** 当前分支名 */
+	branch: string;
+	/** 是否已建立上游 */
+	hasUpstream: boolean;
+	/** 本地领先上游的提交数（待推送 / outgoing） */
+	ahead: number;
+	/** 落后上游的提交数（待拉取 / incoming） */
+	behind: number;
+}
+
+/** 空同步摘要（无上游 / 非仓库 / 加载失败） */
+const EMPTY_GIT_SYNC: GitSyncSummary = { branch: '', hasUpstream: false, ahead: 0, behind: 0 };
 
 /** 大仓库的 diff 预览分批加载，避免一次返回超大对象卡住渲染线程。 */
 const GIT_DIFF_PREVIEW_BATCH_SIZE = 24;
@@ -42,6 +58,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [gitUnstagedRels, setGitUnstagedRels] = useState<string[]>([]);
 	const [gitUntrackedRels, setGitUntrackedRels] = useState<string[]>([]);
 	const [gitConflictRels, setGitConflictRels] = useState<string[]>([]);
+	/** 主项目与上游的领先/落后（仓库头 Sync 计数展示） */
+	const [gitSync, setGitSync] = useState<GitSyncSummary>(EMPTY_GIT_SYNC);
+	/** 参考根与上游的领先/落后：rootKey → 摘要 */
+	const [referenceSyncStatus, setReferenceSyncStatus] = useState<Record<string, GitSyncSummary>>({});
 	/** `git:status` 成功（有仓库且本机可执行 git）；否则 Agent 改动条回退为对话解析统计 */
 	const [gitStatusOk, setGitStatusOk] = useState(false);
 	/** 与 refreshGit 同步预取的本地分支列表（供分支选择器立即展示） */
@@ -69,13 +89,22 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			if (!shell) {
 				return;
 			}
-			const r = (await shell.invoke('git:statusForRoot', rootKey)) as {
-				ok?: boolean;
-				isRepo?: boolean;
-				pathStatus?: GitPathStatusMap;
-				changedPaths?: string[];
-			};
+			const [r, s] = (await Promise.all([
+				shell.invoke('git:statusForRoot', rootKey),
+				shell.invoke('git:syncStatus', rootKey),
+			])) as [
+				{ ok?: boolean; isRepo?: boolean; pathStatus?: GitPathStatusMap; changedPaths?: string[] },
+				SyncOk,
+			];
 			const isRepo = Boolean(r?.ok && r.isRepo);
+			// info 领先/落后：仅 git 仓库根展示；非仓库/失败置空
+			setReferenceSyncStatus((prev) => ({
+				...prev,
+				[rootKey]:
+					isRepo && s?.ok
+						? { branch: s.branch ?? '', hasUpstream: s.hasUpstream === true, ahead: s.ahead ?? 0, behind: s.behind ?? 0 }
+						: EMPTY_GIT_SYNC,
+			}));
 			setReferencePathStatus((prev) => ({
 				...prev,
 				[rootKey]: isRepo ? (r.pathStatus ?? {}) : {},
@@ -122,6 +151,14 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			delete next[rootKey];
 			return next;
 		});
+		setReferenceSyncStatus((prev) => {
+			if (!(rootKey in prev)) {
+				return prev;
+			}
+			const next = { ...prev };
+			delete next[rootKey];
+			return next;
+		});
 	}, []);
 
 	const refreshGit = useCallback(async () => {
@@ -130,10 +167,11 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		}
 		// 取消上一轮 diff 预览批加载；新的 changedPaths 到来后再按需重新补齐预览。
 		diffLoadRunIdRef.current += 1;
-		const [statusR, branchListR] = (await Promise.all([
+		const [statusR, branchListR, syncR] = (await Promise.all([
 			shell.invoke('git:status'),
 			shell.invoke('git:listBranches'),
-		])) as [StatusOk | StatusFail, BranchListOk | BranchListFail];
+			shell.invoke('git:syncStatus'),
+		])) as [StatusOk | StatusFail, BranchListOk | BranchListFail, SyncOk];
 		// 用 startTransition 标记为非紧急更新：React 可在渲染期间让出主线程给鼠标/键盘事件，
 		// 防止 git 状态批量 setState 触发的重渲染阻塞窗口拖动和其他 UI 交互。预览改为单独分批拉取。
 		if (statusR.ok) {
@@ -153,6 +191,12 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitUnstagedRels(statusR.unstagedRels ?? []);
 				setGitUntrackedRels(statusR.untrackedRels ?? []);
 				setGitConflictRels(statusR.conflictRels ?? []);
+				// info 领先/落后（incoming/outgoing）：无上游/失败置空
+				setGitSync(
+					syncR?.ok
+						? { branch: syncR.branch ?? '', hasUpstream: syncR.hasUpstream === true, ahead: syncR.ahead ?? 0, behind: syncR.behind ?? 0 }
+						: EMPTY_GIT_SYNC
+				);
 				setGitBranchList(branchList);
 				setGitBranchListCurrent(currentBranch);
 				setDiffPreviews({});
@@ -173,6 +217,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				setGitUnstagedRels([]);
 				setGitUntrackedRels([]);
 				setGitConflictRels([]);
+				setGitSync(EMPTY_GIT_SYNC);
 				setGitBranchList([]);
 				setGitBranchListCurrent('');
 				setDiffPreviews({});
@@ -306,6 +351,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		gitUnstagedRels,
 		gitUntrackedRels,
 		gitConflictRels,
+		/** 主项目与上游领先/落后（仓库头 Sync 计数） */
+		gitSync,
 		gitStatusOk,
 		gitBranchList,
 		gitBranchListCurrent,
@@ -326,6 +373,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		referenceChangedPaths,
 		/** 参考项目 git 仓库可用性（rootKey → isRepo；SCM 分组灰态与写操作入口判定） */
 		referenceIsRepo,
+		/** 参考根与上游领先/落后（rootKey → 摘要；SCM 分组 Sync 计数） */
+		referenceSyncStatus,
 		refreshReferenceStatus,
 		clearReferenceStatus,
 	};

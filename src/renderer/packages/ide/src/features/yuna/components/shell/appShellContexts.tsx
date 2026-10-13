@@ -89,12 +89,14 @@ export type AppShellGitFilesValue = Pick<
 	| 'gitUnstagedRels'
 	| 'gitUntrackedRels'
 	| 'gitConflictRels'
+	| 'gitSync'
 	| 'diffPreviews'
 	| 'diffTotals'
 	| 'loadGitDiffPreviews'
 	| 'referencePathStatus'
 	| 'referenceChangedPaths'
 	| 'referenceIsRepo'
+	| 'referenceSyncStatus'
 >;
 
 export type AppShellSettingsValue = Pick<
@@ -310,6 +312,8 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		referencePathStatus,
 		referenceChangedPaths,
 		referenceIsRepo,
+		referenceSyncStatus,
+		gitSync,
 		refreshReferenceStatus,
 		clearReferenceStatus,
 	} = useGitIntegration(shell, workspace);
@@ -359,14 +363,16 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 			gitUnstagedRels,
 			gitUntrackedRels,
 			gitConflictRels,
+			gitSync,
 			diffPreviews,
 			diffTotals,
 			loadGitDiffPreviews,
 			referencePathStatus,
 			referenceChangedPaths,
 			referenceIsRepo,
+			referenceSyncStatus,
 		}),
-		[gitPathStatus, gitChangedPaths, gitStagedRels, gitUnstagedRels, gitUntrackedRels, gitConflictRels, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo]
+		[gitPathStatus, gitChangedPaths, gitStagedRels, gitUnstagedRels, gitUntrackedRels, gitConflictRels, gitSync, diffPreviews, diffTotals, loadGitDiffPreviews, referencePathStatus, referenceChangedPaths, referenceIsRepo, referenceSyncStatus]
 	);
 
 	return (

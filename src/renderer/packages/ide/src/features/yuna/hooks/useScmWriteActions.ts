@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { TFunction } from '../i18n';
 import { notifyScmError, type GitFailurePayload } from './useScmErrorToast';
 
@@ -46,6 +46,8 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	const [busy, setBusy] = useState(false);
 	// 待确认危险操作（null = 无）
 	const [pendingDanger, setPendingDanger] = useState<ScmPendingDanger | null>(null);
+	// info 用户主动取消标记：中止触发的中止不弹错误提示
+	const abortedRef = useRef(false);
 
 	/** 统一执行：busy 门 + 失败错误提示 + 成功刷新 */
 	const run = useCallback(
@@ -57,12 +59,16 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			try {
 				const r = await fn();
 				if (!r?.ok) {
-					notifyScmError({ ...r, rootKey: rootKey ?? 'main' });
+					// info 主动取消导致的中止不报错
+					if (!abortedRef.current) {
+						notifyScmError({ ...r, rootKey: rootKey ?? 'main' });
+					}
 					return false;
 				}
 				await refreshGit();
 				return true;
 			} finally {
+				abortedRef.current = false;
 				setBusy(false);
 			}
 		},
@@ -71,6 +77,20 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 
 	/** rootKey 参数：主进程契约（写操作组/commit 以字符串参数承载多根路由），主项目显式传 'main' */
 	const rk = rootKey && rootKey !== 'main' ? rootKey : 'main';
+
+	/** 中止当前 rootKey 上运行中的 git 命令（提交进行中「取消」） */
+	const abort = useCallback(async (): Promise<boolean> => {
+		if (!shell) {
+			return false;
+		}
+		abortedRef.current = true;
+		const r = (await shell.invoke('git:abortCommand', rk)) as { ok?: boolean };
+		if (r?.ok !== true) {
+			// info 无可中止命令：复位标记，避免影响后续正常报错
+			abortedRef.current = false;
+		}
+		return r?.ok === true;
+	}, [shell, rk]);
 
 	const stageFile = useCallback((rel: string) => run(() => shell!.invoke('git:stageFile', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const unstage = useCallback((rel: string) => run(() => shell!.invoke('git:unstage', rel, rk) as Promise<GitRunResult>), [run, shell, rk]);
@@ -105,6 +125,33 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[t, run, shell, rk]
 	);
 	const stageAll = useCallback(() => run(() => shell!.invoke('git:stageAll', rk) as Promise<GitRunResult>), [run, shell, rk]);
+	// info 批量暂存/取消暂存（多选）：单次 run 内顺序执行，避免 N 次并发 IPC 与 busy 门失效
+	const stageFiles = useCallback(
+		(rels: readonly string[]) =>
+			run(async () => {
+				for (const rel of rels) {
+					const r = (await shell!.invoke('git:stageFile', rel, rk)) as GitRunResult;
+					if (!r?.ok) {
+						return r;
+					}
+				}
+				return { ok: true } as GitRunResult;
+			}),
+		[run, shell, rk]
+	);
+	const unstageFiles = useCallback(
+		(rels: readonly string[]) =>
+			run(async () => {
+				for (const rel of rels) {
+					const r = (await shell!.invoke('git:unstage', rel, rk)) as GitRunResult;
+					if (!r?.ok) {
+						return r;
+					}
+				}
+				return { ok: true } as GitRunResult;
+			}),
+		[run, shell, rk]
+	);
 	const pull = useCallback(() => run(() => shell!.invoke('git:pull', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const fetch = useCallback(() => run(() => shell!.invoke('git:fetch', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	// 危险操作：先挂起待确认（撤销提交回暂存区，不可自动撤销）
@@ -270,6 +317,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		() => ({
 			busy,
 			pendingDanger,
+			abort,
 			stageFile,
 			unstage,
 			unstageAll,
@@ -277,6 +325,8 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			discardFolder,
 			discardAll,
 			stageAll,
+			stageFiles,
+			unstageFiles,
 			pull,
 			fetch,
 			push,
@@ -298,7 +348,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, stageAll, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, renameBranch, checkoutBranch, createBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

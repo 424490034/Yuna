@@ -17835,6 +17835,25 @@ body.is-resizing-browser-capture-dock {
   margin-left: auto;
 }
 
+/* info 领先/落后计数（Sync 计数：↓ 待拉取 incoming / ↑ 待推送 outgoing） */
+.ref-scm-sync-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  line-height: 1;
+}
+
+.ref-scm-sync-count__behind {
+  color: var(--void-git-deleted);
+}
+
+.ref-scm-sync-count__ahead {
+  color: var(--void-git-added);
+}
+
 /* info SCM 内联小按钮（行内与组头共用） */
 .ref-scm-inline-btn {
   flex-shrink: 0;
@@ -17979,6 +17998,40 @@ body.is-resizing-browser-capture-dock {
   cursor: default;
 }
 
+/* info 提交按钮行（主按钮 + 动作下拉） */
+.ref-scm-commit-btn-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.ref-scm-commit-btn-row .ref-scm-commit-btn {
+  flex: 1;
+}
+
+/* info 提交动作下拉按钮（提交 / 提交并推送 / 提交并同步） */
+.ref-scm-commit-menu-btn {
+  flex-shrink: 0;
+  width: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-pill);
+  background: var(--void-fg-0);
+  color: var(--void-bg-0);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ref-scm-commit-menu-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.ref-scm-commit-menu-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* info SCM 分区头（合并更改/已暂存/更改） */
 .ref-scm-section-head {
   display: flex;
@@ -18104,6 +18157,18 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-scm-row:hover {
   background: var(--void-bg-2);
+}
+
+/* info SCM 变更行选中态（VS Code list-activeSelectionBackground 语义） */
+.ref-scm-row.is-selected {
+  background: color-mix(in srgb, var(--void-accent) 18%, transparent);
+  color: var(--void-fg-0);
+}
+
+/* info SCM 变更行焦点态（键盘导览，focusBorder 语义） */
+.ref-scm-row.is-focused {
+  outline: 1px solid var(--void-fg-3);
+  outline-offset: -1px;
 }
 
 /* info 冲突行（左侧强调线） */
@@ -18254,6 +18319,12 @@ button.ref-scm-section-head--toggle:hover {
 .ref-scm-row:focus-within .ref-scm-inline-btn,
 .ref-scm-tree-dir-row:hover .ref-scm-inline-btn,
 .ref-scm-tree-dir-row:focus-within .ref-scm-inline-btn {
+  display: inline-flex;
+}
+
+/* info 行内操作恒显（scm.alwaysShowActions = true，面板级 show-actions 语义） */
+.ref-scm-show-actions .ref-scm-row .ref-scm-inline-btn,
+.ref-scm-show-actions .ref-scm-tree-dir-row .ref-scm-inline-btn {
   display: inline-flex;
 }
 
@@ -18607,9 +18678,27 @@ button.ref-scm-section-head--toggle:hover {
   gap: 5px;
 }
 
-/* info 提交输入框悬浮生成组容器（icon 组定位基准；右侧留出 icon 空间） */
-.ref-scm-commit-input-wrap {
+/* info 提交输入编辑器容器：边框/圆角/背景/聚焦态；输入框去边框由容器承载 */
+.ref-scm-editor {
   position: relative;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-0);
+}
+
+.ref-scm-editor:focus-within {
+  border-color: var(--void-fg-3);
+}
+
+/* info 编辑器容器内输入框：去边框/透明底，边框由容器承载 */
+.ref-scm-editor .ref-scm-commit-input {
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.ref-scm-editor .ref-scm-commit-input:focus {
+  border-color: transparent;
 }
 
 /* info 悬浮生成 icon 组：输入框右上角（✨ 生成 + ▾ 选项，VS Code 提交框同布局） */
@@ -18630,7 +18719,7 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 /* info 输入框右侧留白避让悬浮 icon 组（多行输入首行不与 icon 重叠） */
-.ref-scm-commit-input-wrap .ref-scm-commit-input {
+.ref-scm-editor .ref-scm-commit-input {
   padding-right: 56px;
 }
 
@@ -18982,6 +19071,204 @@ button.ref-scm-section-head--toggle:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ===== 提交图 待拉取/待推送 分组 ===== */
+
+/* info 上游差异分组容器（置于提交列表上方） */
+.ref-scm-range {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid var(--void-border-soft);
+  margin-bottom: 4px;
+}
+
+.ref-scm-range-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* info 分组标题（待拉取 / 待推送） */
+.ref-scm-range-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--void-fg-3);
+}
+
+.ref-scm-range-count {
+  color: var(--void-fg-3);
+  font-weight: 400;
+}
+
+/* info 差异提交行（点击展开变更文件） */
+.ref-scm-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 22px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-scm-range-row:hover,
+.ref-scm-range-row.is-expanded {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-range-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-scm-range-hash {
+  flex-shrink: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--void-fg-3);
+}
+
+/* ===== 提交内容视图（树/列表双模式） ===== */
+/* info 提交内容容器（列表：平铺；树：目录树） */
+.ref-scm-commit-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* info 提交内容文件行：图标 + 名称 + 目录 + 状态徽章 */
+.ref-scm-commit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  width: 100%;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-scm-commit-row:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-commit-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ref-scm-commit-name {
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-scm-commit-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-3);
+}
+
+/* info 提交内容树：子级缩进（层级参考线，与变更树同款） */
+.ref-scm-commit-tree-children {
+  margin-left: 11px;
+  border-left: 1px solid color-mix(in srgb, var(--void-border) 72%, transparent);
+}
+
+.ref-scm-commit-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  width: 100%;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ref-scm-commit-dir-row:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-scm-commit-dir-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-1);
+  font-size: 12px;
+}
+
+/* ===== 视图模式切换按钮组（树/列表；变更面板标题栏与提交画布 dock 共用） ===== */
+
+.ref-scm-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.ref-scm-view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ref-scm-view-toggle-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-view-toggle-btn.is-active {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
 }
 
 /* Agent Review Actions Container */
@@ -32094,4 +32381,144 @@ select.ref-settings-native-select:focus {
     border-bottom: 1px solid
       color-mix(in srgb, var(--void-border) 82%, transparent);
   }
+}
+
+/* ===== SCM 多文件差异视图 ===== */
+
+/* info 多文件差异浮层：铺满编辑器区，左侧文件列表 + 右侧选中文件 diff */
+.ref-scm-multidiff {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--void-bg-0);
+  outline: none;
+}
+
+.ref-scm-multidiff__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-multidiff__title {
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ref-scm-multidiff__count {
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+.ref-scm-multidiff__err {
+  color: var(--void-git-deleted);
+  font-size: 11px;
+}
+
+.ref-scm-multidiff__btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ref-scm-multidiff__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ref-scm-multidiff__empty {
+  margin: auto;
+  color: var(--void-fg-3);
+  font-size: 12px;
+}
+
+.ref-scm-multidiff-files {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  flex-shrink: 0;
+  overflow: auto;
+  border-right: 1px solid var(--void-border-soft);
+}
+
+.ref-scm-multidiff-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-scm-multidiff-file:hover {
+  background: var(--void-bg-2);
+}
+
+.ref-scm-multidiff-file.is-selected {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-multidiff-file-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.ref-scm-multidiff-file-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.ref-scm-multidiff-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-scm-multidiff-file-dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
+.ref-scm-multidiff-diff-pane {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.ref-scm-multidiff-diff {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--void-code-font-family), ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ref-scm-multidiff-hint {
+  padding: 12px;
+  color: var(--void-fg-3);
+  font-size: 12px;
 }

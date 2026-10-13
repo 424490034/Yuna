@@ -5,6 +5,10 @@ import { useI18n } from '../../i18n';
 import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphNodeLayout } from '../../utils/scmGraphLayout';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { ScmCommitContentView, type CommitFileEntry } from './ScmCommitContentView';
+import { ScmIncomingOutgoing } from './ScmIncomingOutgoing';
+import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import type { GitSyncSummary } from '../../hooks/useGitIntegration';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -21,12 +25,7 @@ interface GraphCommit {
 	isHead: boolean;
 }
 
-/** 提交变更文件条目（git:showCommit 返回形状） */
-interface CommitFileEntry {
-	status: string;
-	rel: string;
-	renamedFrom?: string;
-}
+/** 提交变更文件条目形状见 ScmCommitContentView.CommitFileEntry */
 
 type Props = {
 	shell: Shell | undefined;
@@ -40,6 +39,10 @@ type Props = {
 	onActionDone?: () => void;
 	/** 点击变更文件：编辑器 tab 打开 hash^ ↔ hash 内联 diff */
 	onOpenCommitFile?: (rel: string, hash: string, rootKey: string) => void;
+	/** 提交内容视图模式（树/列表，由视图偏好下发） */
+	historyViewMode?: ScmViewMode;
+	/** 与上游的领先/落后（驱动「待拉取/待推送」分组重取信号） */
+	sync?: GitSyncSummary;
 };
 
 /** 行高与泳道宽度（px） */
@@ -101,7 +104,7 @@ function GraphLane({ node }: { node: GraphNodeLayout }) {
  * 行点击展开该提交变更文件列表（git:showCommit），点文件经编辑器 tab 打开 hash^ ↔ hash 内联 diff；
  * 行右键菜单：打开更改/签出/创建分支/拣选/还原/复制 ID/复制消息。
  */
-export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActionError, onActionInfo, onActionDone, onOpenCommitFile }: Props) {
+export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActionError, onActionInfo, onActionDone, onOpenCommitFile, historyViewMode = 'tree', sync }: Props) {
 	const { t } = useI18n();
 	const [commits, setCommits] = useState<GraphCommit[]>([]);
 	const [nodes, setNodes] = useState<GraphNodeLayout[]>([]);
@@ -326,6 +329,14 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 	return (
 		<div className="ref-scm-graph">
 			<div className="ref-scm-graph-scroll" ref={scrollRef} onScroll={handleScroll}>
+				{/* info 待拉取/待推送分组（领先/落后提交；与上游同步后由 signal 重取） */}
+				<ScmIncomingOutgoing
+					shell={shell}
+					rootKey={rootKey}
+					historyViewMode={historyViewMode}
+					onOpenCommitFile={onOpenCommitFile}
+					reloadSignal={sync ? sync.ahead + sync.behind : undefined}
+				/>
 				{rows.length === 0 && loading ? (
 					/* 首次加载：骨架屏占位（圆角卡 + 呼吸灰条） */
 					<div className="ref-scm-graph-skeleton">
@@ -389,18 +400,11 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 											) : commitFiles.length === 0 ? (
 												<div className="ref-scm-graph-detail-file">{t('scm.noFiles')}</div>
 											) : (
-												commitFiles.map((f) => (
-													<button
-														key={`${f.status}-${f.rel}`}
-														type="button"
-														className="ref-scm-graph-detail-file"
-														onClick={() => onOpenCommitFile?.(f.rel, commit.hash, rootKey)}
-														title={f.renamedFrom ? `${f.rel} (${f.renamedFrom})` : f.rel}
-													>
-														<span className="ref-scm-graph-detail-status">{f.status}</span>
-														<span className="ref-scm-graph-detail-rel">{f.rel}</span>
-													</button>
-												))
+												<ScmCommitContentView
+													files={commitFiles}
+													viewMode={historyViewMode}
+													onOpenFile={(rel) => onOpenCommitFile?.(rel, commit.hash, rootKey)}
+												/>
 											)}
 										</div>
 									) : null}

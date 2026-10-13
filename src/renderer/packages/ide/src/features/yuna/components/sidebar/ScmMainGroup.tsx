@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeView } from './ScmTreeView';
+import type { ScmRowSelection } from './ScmChangeRow';
+import { useScmSelection } from '../../hooks/useScmSelection';
+import { useScmCommitAction, type ScmCommitAction } from '../../hooks/useScmCommitAction';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmCommitOptions, ScmWriteActions } from '../../hooks/useScmWriteActions';
-import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import { useScmViewPrefs, type ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
+import type { GitSyncSummary } from '../../hooks/useGitIntegration';
+import { syncTooltip } from './scmShared';
 import { resolveCommitScope } from '../../utils/scmCommitScope';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
@@ -45,6 +50,12 @@ type Props = {
 	viewMode: ScmViewMode;
 	/** 列表模式排序键 */
 	sortKey: ScmPathSortKey;
+	/** 聚合多文件 Diff（中键行 / 多选或分组触发；缺省不支持） */
+	onOpenMultiDiff?: (rels: readonly string[]) => void;
+	/** 自动定位目标行（活动文件 rel；落在某分区时该分区展开并滚动到该行） */
+	revealRel?: string;
+	/** 与上游的领先/落后（仓库头 Sync 计数展示） */
+	sync?: GitSyncSummary;
 };
 
 /** 留空时按变更路径自动生成提交信息（chore: update X (and N more)） */
@@ -83,8 +94,21 @@ export function ScmMainGroup({
 	reveal,
 	viewMode,
 	sortKey,
+	onOpenMultiDiff,
+	revealRel,
+	sync,
 }: Props) {
 	const { t } = useI18n();
+	// 组容器 ref（键盘导览取可见行 DOM 顺序 + 聚焦行元素）
+	const groupRef = useRef<HTMLDivElement>(null);
+	// 多选与键盘导览状态（组级；跨分区共享）
+	const selection = useScmSelection();
+	// 提交动作偏好（上次使用：提交 / 提交并推送 / 提交并同步）
+	const { action: commitAction, setAction: setCommitAction } = useScmCommitAction();
+	// 提交动作下拉锚点（null = 收起）
+	const [commitMenuPos, setCommitMenuPos] = useState<{ x: number; y: number } | null>(null);
+	// 行内操作是否恒显（scm.alwaysShowActions）
+	const { alwaysShowActions } = useScmViewPrefs();
 	// 提交信息草稿（组内常驻输入框）
 	const [draft, setDraft] = useState('');
 	// 组内容折叠态（仓库行点击切换；行内按钮阻断冒泡，与参考仓库行同级同构）
@@ -159,16 +183,79 @@ export function ScmMainGroup({
 		[actions, onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal]
 	);
 
+	// 行选中上下文（多选/键盘导览；中键触发聚合多文件 Diff）
+	const rowSelection = useMemo<ScmRowSelection>(
+		() => ({
+			isSelected: selection.isSelected,
+			isFocused: (rel: string) => selection.focusRel === rel,
+			onRowClick: (rel: string, e) => selection.onRowClick(rel, e, groupRef.current),
+			selectedCount: selection.selectedRels.size,
+			// info 批量暂存/取消暂存：按触发行分区裁剪选区（跨分区选区不误操作），单次批量写避免并发 IPC
+			onStageSelected: (section) => {
+				const pool = section === 'staged' ? staged : section === 'unstaged' ? unstaged : section === 'untracked' ? untracked : conflicts;
+				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
+				if (rels.length > 0) {
+					void actions.stageFiles(rels);
+				}
+			},
+			onUnstageSelected: (section) => {
+				const pool = section === 'staged' ? staged : section === 'unstaged' ? unstaged : section === 'untracked' ? untracked : conflicts;
+				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
+				if (rels.length > 0) {
+					void actions.unstageFiles(rels);
+				}
+			},
+			onOpenMultiDiff: onOpenMultiDiff
+				? (rel: string) => {
+						const rels =
+							selection.selectedRels.size > 1 && selection.selectedRels.has(rel)
+								? Array.from(selection.selectedRels)
+								: [rel];
+						onOpenMultiDiff(rels);
+					}
+				: undefined,
+		}),
+		[selection, onOpenMultiDiff, actions, staged, unstaged, untracked, conflicts]
+	);
+
+	/** 自动定位：活动文件 rel 落在某分区时返回该 rel（否则 undefined） */
+	const revealIn = (rels: readonly string[]): string | undefined => (revealRel && rels.includes(revealRel) ? revealRel : undefined);
+
+	// info 变更集变化后清理失效选中（已暂存/丢弃/移出的 rel 不再计入选区与批量载荷）
+	const pruneSelection = selection.prune;
+	useEffect(() => {
+		pruneSelection(new Set<string>([...staged, ...unstaged, ...untracked, ...conflicts]));
+	}, [pruneSelection, staged, unstaged, untracked, conflicts]);
+
+	// info 自动定位：目标行所在分区若被折叠则展开
+	useEffect(() => {
+		if (!revealRel) {
+			return;
+		}
+		const key = conflicts.includes(revealRel)
+			? 'conflict'
+			: staged.includes(revealRel)
+				? 'staged'
+				: unstaged.includes(revealRel)
+					? 'unstaged'
+					: untracked.includes(revealRel)
+						? 'untracked'
+						: null;
+		if (key) {
+			setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
+		}
+	}, [revealRel, conflicts, staged, unstaged, untracked]);
+
 	/**
 	 * 提交：留空自动生成（修补时允许留空沿用原信息）；存在阻断级诊断时不提交。
 	 * 暂存区为空且无冲突时走 smart commit（先全量暂存再提交）；成功后重置历史浏览态。
 	 */
-	const handleCommit = async () => {
+	const handleCommit = async (): Promise<boolean> => {
 		if (diagnostics.blocked) {
-			return;
+			return false;
 		}
 		if (!commitOpts.amend && commitScope.commitCount === 0) {
-			return;
+			return false;
 		}
 		const allChanges = [...staged, ...unstaged, ...untracked];
 		const message =
@@ -178,6 +265,20 @@ export function ScmMainGroup({
 			setDraft('');
 			setCommitOpts({});
 			commitHistory.reset();
+		}
+		return ok;
+	};
+
+	/** 执行提交动作：提交成功后按所选动作继续推送 / 同步 */
+	const runCommitAction = async (action: ScmCommitAction) => {
+		const ok = await handleCommit();
+		if (!ok) {
+			return;
+		}
+		if (action === 'commitPush') {
+			await actions.push();
+		} else if (action === 'commitSync') {
+			await actions.sync();
 		}
 	};
 
@@ -300,19 +401,9 @@ export function ScmMainGroup({
 	/** 提交按钮禁用条件：busy、阻断级诊断，或本次提交实际不会包含任何文件 */
 	const commitDisabled = actions.busy || (!commitOpts.amend && commitScope.commitCount === 0) || diagnostics.blocked;
 
-	/** 提交按钮文案（带本次提交文件数，0 时不显示计数） */
-	const commitLabel = commitScope.commitCount > 0 ? t('scm.commitWithCount', { count: commitScope.commitCount }) : t('scm.commit');
-
-	/** 提交按钮 title：smart commit 时说明会先全量暂存，使提交范围可见 */
-	const commitTitle = useMemo(() => {
-		if (commitScope.commitCount === 0) {
-			return t('scm.commit');
-		}
-		if (commitScope.autoStageAll) {
-			return t('scm.commitTitleAutoStageAll', { count: commitScope.commitCount });
-		}
-		return t('scm.commitTitleWithCount', { count: commitScope.commitCount });
-	}, [commitScope.autoStageAll, commitScope.commitCount, t]);
+	/** 提交按钮文案（按当前动作；不含文件计数） */
+	const commitActionLabel =
+		commitAction === 'commitPush' ? t('scm.commitAndPush') : commitAction === 'commitSync' ? t('scm.commitAndSync') : t('scm.commit');
 
 	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
 	const sectionHead = (key: string, label: string, count: number) => (
@@ -329,13 +420,26 @@ export function ScmMainGroup({
 	);
 
 	return (
-		<div className="ref-scm-main-group">
+		<div
+			className={`ref-scm-main-group ${alwaysShowActions ? 'ref-scm-show-actions' : ''}`}
+			ref={groupRef}
+			// info 键盘导览：↑↓ 移动焦点 / Escape 清空（输入控件内由 hook 自行忽略）
+			onKeyDown={(e) => {
+				if (selection.onKeyDown(e, groupRef.current)) {
+					e.preventDefault();
+				}
+			}}
+		>
 			{/* 仓库行（折叠头）：▸ + 项目名 + 分支下拉 + 刷新/提交/更多；点击空白折叠组内容（与参考仓库行同级同构） */}
 			<div className="ref-scm-head" onClick={() => setGroupOpen(!groupOpen)}>
 				<span className={`ref-search-group-chev ${groupOpen ? '' : 'is-collapsed'}`}>▸</span>
 				<span className="ref-scm-repo-name" title={repoName}>
 					{repoName}
 				</span>
+				{/* info 仓库头变更计数徽章 */}
+				{staged.length + unstaged.length + untracked.length + conflicts.length > 0 ? (
+					<span className="ref-scm-group-count">{staged.length + unstaged.length + untracked.length + conflicts.length}</span>
+				) : null}
 				<button
 					type="button"
 					className="ref-scm-branch-btn"
@@ -364,19 +468,30 @@ export function ScmMainGroup({
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
-						title={commitTitle}
-						disabled={commitDisabled}
+						title={isCommitting ? t('scm.cancelCommit') : commitActionLabel}
+						disabled={!isCommitting && commitDisabled}
 						onClick={(e) => {
 							e.stopPropagation();
-							void handleCommit();
+							if (isCommitting) {
+								void actions.abort();
+							} else {
+								void runCommitAction(commitAction);
+							}
 						}}
 					>
-						{isCommitting ? <span className="ref-scm-spin" /> : '✓'}
+						{isCommitting ? '✕' : '✓'}
 					</button>
+					{/* info 领先/落后计数（↓=待拉取 incoming，↑=待推送 outgoing） */}
+					{sync && sync.hasUpstream && (sync.ahead > 0 || sync.behind > 0) ? (
+						<span className="ref-scm-sync-count" aria-label={syncTooltip(t, sync, t('scm.sync'))}>
+							{sync.behind > 0 ? <span className="ref-scm-sync-count__behind">↓{sync.behind}</span> : null}
+							{sync.ahead > 0 ? <span className="ref-scm-sync-count__ahead">↑{sync.ahead}</span> : null}
+						</span>
+					) : null}
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
-						title={t('scm.sync')}
+						title={syncTooltip(t, sync, t('scm.sync'))}
 						disabled={actions.busy}
 						onClick={(e) => {
 							e.stopPropagation();
@@ -505,7 +620,7 @@ export function ScmMainGroup({
 						<span>{t('scm.commitSignoff')}</span>
 					</label>
 				</div>
-				<div className="ref-scm-commit-input-wrap">
+				<div className="ref-scm-editor">
 					<textarea
 						className="ref-scm-commit-input"
 						value={draft}
@@ -578,16 +693,69 @@ export function ScmMainGroup({
 						) : null}
 					</div>
 				</div>
-				<button
-					type="button"
-					className="ref-scm-commit-btn"
-					disabled={commitDisabled}
-					title={commitTitle}
-					onClick={() => void handleCommit()}
-				>
-					{isCommitting ? <span className="ref-scm-spin" /> : null}
-					{commitLabel}
-				</button>
+				<div className="ref-scm-commit-btn-row">
+					<button
+						type="button"
+						className="ref-scm-commit-btn"
+						disabled={!isCommitting && commitDisabled}
+						title={isCommitting ? t('scm.cancelCommit') : commitActionLabel}
+						onClick={() => (isCommitting ? void actions.abort() : void runCommitAction(commitAction))}
+					>
+						{isCommitting ? t('scm.cancelCommit') : commitActionLabel}
+					</button>
+					{/* info 提交动作下拉（提交 / 提交并推送 / 提交并同步；记忆上次选择） */}
+					<button
+						type="button"
+						className="ref-scm-commit-menu-btn"
+						disabled={commitDisabled || isCommitting}
+						title={t('scm.commitMenu')}
+						onClick={(e) => {
+							const rect = e.currentTarget.getBoundingClientRect();
+							setCommitMenuPos({ x: rect.left, y: rect.bottom + 4 });
+						}}
+					>
+						▾
+					</button>
+				</div>
+				{commitMenuPos ? (
+					<ScmContextMenu
+						x={commitMenuPos.x}
+						y={commitMenuPos.y}
+						items={[
+							{
+								key: 'commit',
+								label: t('scm.commit'),
+								checked: commitAction === 'commit',
+								onClick: () => {
+									setCommitMenuPos(null);
+									setCommitAction('commit');
+									void runCommitAction('commit');
+								},
+							},
+							{
+								key: 'commitPush',
+								label: t('scm.commitAndPush'),
+								checked: commitAction === 'commitPush',
+								onClick: () => {
+									setCommitMenuPos(null);
+									setCommitAction('commitPush');
+									void runCommitAction('commitPush');
+								},
+							},
+							{
+								key: 'commitSync',
+								label: t('scm.commitAndSync'),
+								checked: commitAction === 'commitSync',
+								onClick: () => {
+									setCommitMenuPos(null);
+									setCommitAction('commitSync');
+									void runCommitAction('commitSync');
+								},
+							},
+						]}
+						onClose={() => setCommitMenuPos(null)}
+					/>
+				) : null}
 				{/* 提交信息诊断：error 阻断提交（按钮已禁用），warning 仅提示 */}
 				{diagnostics.diagnostics.length > 0 ? (
 					<div className="ref-scm-commit-diagnostics">
@@ -608,7 +776,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('conflict', t('scm.conflicts'), conflicts.length)}
 					{!collapsedSections.conflict ? (
-						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
+						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(conflicts)} />
 					) : null}
 				</>
 			) : null}
@@ -616,7 +784,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('staged', t('scm.staged'), staged.length)}
 					{!collapsedSections.staged ? (
-						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
+						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(staged)} />
 					) : null}
 				</>
 			) : null}
@@ -624,7 +792,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length)}
 					{!collapsedSections.unstaged ? (
-						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
+						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(unstaged)} />
 					) : null}
 				</>
 			) : null}
@@ -632,7 +800,7 @@ export function ScmMainGroup({
 				<>
 					{sectionHead('untracked', t('scm.untracked'), untracked.length)}
 					{!collapsedSections.untracked ? (
-						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} viewMode={viewMode} sortKey={sortKey} />
+						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(untracked)} />
 					) : null}
 				</>
 			) : null}

@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
@@ -7,9 +7,14 @@ import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
+import type { ScmRowSelection } from './ScmChangeRow';
+import { useScmSelection } from '../../hooks/useScmSelection';
 import type { GitPathStatusMap } from './WorkspaceExplorer';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
+import type { GitSyncSummary } from '../../hooks/useGitIntegration';
+import { syncTooltip } from './scmShared';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -22,6 +27,10 @@ export type ReferenceScmActions = {
 	stageFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 单文件取消暂存 */
 	unstage: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 批量暂存（多选；单次 busy 内顺序执行） */
+	stageFiles: (rootKey: string, rels: readonly string[]) => Promise<boolean>;
+	/** 批量取消暂存（多选；单次 busy 内顺序执行） */
+	unstageFiles: (rootKey: string, rels: readonly string[]) => Promise<boolean>;
 	/** 单文件丢弃工作区更改 */
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
@@ -42,6 +51,8 @@ export type ReferenceScmActions = {
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
 	checkoutBranch: (rootKey: string, name: string) => Promise<boolean>;
+	/** 中止该根运行中的 git 命令（提交进行中「取消」） */
+	abort: (rootKey: string) => Promise<boolean>;
 };
 
 type Props = {
@@ -73,6 +84,12 @@ type Props = {
 	viewMode: ScmViewMode;
 	/** 列表模式排序键 */
 	sortKey: ScmPathSortKey;
+	/** 聚合多文件 Diff（中键行 / 多选触发；缺省不支持） */
+	onOpenMultiDiff?: (rels: readonly string[], rootKey: string) => void;
+	/** 自动定位目标行（活动文件 rel；落在某分区时该分区展开并滚动到该行） */
+	revealRel?: string;
+	/** 与上游的领先/落后（仓库头 Sync 计数展示） */
+	sync?: GitSyncSummary;
 };
 
 /** 提交信息留空时按该根变更路径自动生成（沿用主组提交动作的自动生成语义） */
@@ -130,8 +147,17 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	reveal,
 	viewMode,
 	sortKey,
+	onOpenMultiDiff,
+	revealRel,
+	sync,
 }: Props) {
 	const { t } = useI18n();
+	// 组容器 ref（键盘导览取可见行 DOM 顺序 + 聚焦行元素）
+	const groupRef = useRef<HTMLDivElement>(null);
+	// 多选与键盘导览状态（组级；跨分区共享）
+	const selection = useScmSelection();
+	// 行内操作是否恒显（scm.alwaysShowActions）
+	const { alwaysShowActions } = useScmViewPrefs();
 	// 仓库组折叠态（仓库行点击切换；行内操作按钮阻断冒泡）
 	const [groupOpen, setGroupOpen] = useState(true);
 	// 变更分区分组折叠态（key → 是否收起）
@@ -252,6 +278,69 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[actions, folder.rootKey, onOpenFile, onOpenChange, onOpenMergeEditor, copyPath, reveal]
 	);
 
+	// 行选中上下文（多选/键盘导览；中键触发聚合多文件 Diff）
+	const rowSelection = useMemo<ScmRowSelection>(
+		() => ({
+			isSelected: selection.isSelected,
+			isFocused: (rel: string) => selection.focusRel === rel,
+			onRowClick: (rel: string, e) => selection.onRowClick(rel, e, groupRef.current),
+			selectedCount: selection.selectedRels.size,
+			// info 批量暂存/取消暂存：按触发行分区裁剪选区，单次批量写（rootKey 透传多根通道）
+			onStageSelected: (section) => {
+				const pool = section === 'staged' ? sections.stagedRels : section === 'unstaged' ? sections.unstagedRels : section === 'untracked' ? sections.untrackedRels : sections.conflictRels;
+				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
+				if (rels.length > 0) {
+					void actions.stageFiles(folder.rootKey, rels);
+				}
+			},
+			onUnstageSelected: (section) => {
+				const pool = section === 'staged' ? sections.stagedRels : section === 'unstaged' ? sections.unstagedRels : section === 'untracked' ? sections.untrackedRels : sections.conflictRels;
+				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
+				if (rels.length > 0) {
+					void actions.unstageFiles(folder.rootKey, rels);
+				}
+			},
+			onOpenMultiDiff: onOpenMultiDiff
+				? (rel: string) => {
+						const rels =
+							selection.selectedRels.size > 1 && selection.selectedRels.has(rel)
+								? Array.from(selection.selectedRels)
+								: [rel];
+						onOpenMultiDiff(rels, folder.rootKey);
+					}
+				: undefined,
+		}),
+		[selection, onOpenMultiDiff, folder.rootKey, actions, sections]
+	);
+
+	/** 自动定位：活动文件 rel 落在某分区时返回该 rel（否则 undefined） */
+	const revealIn = (rels: readonly string[]): string | undefined => (revealRel && rels.includes(revealRel) ? revealRel : undefined);
+
+	// info 变更集变化后清理失效选中（已暂存/丢弃/移出的 rel 不再计入选区与批量载荷）
+	const pruneSelection = selection.prune;
+	useEffect(() => {
+		pruneSelection(new Set<string>([...sections.conflictRels, ...sections.stagedRels, ...sections.unstagedRels, ...sections.untrackedRels]));
+	}, [pruneSelection, sections]);
+
+	// info 自动定位：目标行所在分区若被折叠则展开
+	useEffect(() => {
+		if (!revealRel) {
+			return;
+		}
+		const key = sections.conflictRels.includes(revealRel)
+			? 'conflict'
+			: sections.stagedRels.includes(revealRel)
+				? 'staged'
+				: sections.unstagedRels.includes(revealRel)
+					? 'unstaged'
+					: sections.untrackedRels.includes(revealRel)
+						? 'untracked'
+						: null;
+		if (key) {
+			setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
+		}
+	}, [revealRel, sections]);
+
 	/** 丢弃确认：按目标类型走单文件/目录通道（busy 语义由 actions 内部承载），完成后关闭弹窗 */
 	const confirmDiscard = useCallback(async () => {
 		const target = pendingDiscard;
@@ -284,7 +373,16 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	}
 
 	return (
-		<div className="ref-scm-ref-group">
+		<div
+			className={`ref-scm-ref-group ${alwaysShowActions ? 'ref-scm-show-actions' : ''}`}
+			ref={groupRef}
+			// info 键盘导览：↑↓ 移动焦点 / Escape 清空（输入控件内由 hook 自行忽略）
+			onKeyDown={(e) => {
+				if (selection.onKeyDown(e, groupRef.current)) {
+					e.preventDefault();
+				}
+			}}
+		>
 			{/* 仓库行（折叠头）：点击整行折叠/展开组内容，操作按钮阻断冒泡 */}
 			<div className="ref-scm-repo-row" onClick={() => setGroupOpen(!groupOpen)}>
 				<span className={`ref-search-group-chev ${groupOpen ? '' : 'is-collapsed'}`}>▸</span>
@@ -336,19 +434,30 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
-						title={t('scm.commit')}
-						disabled={busy || paths.length === 0}
+						title={isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
+						disabled={!isCommitting && (busy || paths.length === 0)}
 						onClick={(e) => {
 							e.stopPropagation();
-							void handleCommit();
+							if (isCommitting) {
+								void actions.abort(folder.rootKey);
+							} else {
+								void handleCommit();
+							}
 						}}
 					>
-						✓
+						{isCommitting ? '✕' : '✓'}
 					</button>
+					{/* info 领先/落后计数（↓=待拉取 incoming，↑=待推送 outgoing） */}
+					{sync && sync.hasUpstream && (sync.ahead > 0 || sync.behind > 0) ? (
+						<span className="ref-scm-sync-count" aria-label={syncTooltip(t, sync, t('scm.sync'))}>
+							{sync.behind > 0 ? <span className="ref-scm-sync-count__behind">↓{sync.behind}</span> : null}
+							{sync.ahead > 0 ? <span className="ref-scm-sync-count__ahead">↑{sync.ahead}</span> : null}
+						</span>
+					) : null}
 					<button
 						type="button"
 						className="ref-scm-inline-btn"
-						title={t('scm.sync')}
+						title={syncTooltip(t, sync, t('scm.sync'))}
 						disabled={busy}
 						onClick={(e) => {
 							e.stopPropagation();
@@ -428,11 +537,11 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 						<button
 							type="button"
 							className="ref-scm-commit-btn"
-							disabled={commitDisabled}
-							onClick={() => void handleCommit()}
+							disabled={!isCommitting && commitDisabled}
+							title={isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
+							onClick={() => (isCommitting ? void actions.abort(folder.rootKey) : void handleCommit())}
 						>
-							{isCommitting ? <span className="ref-scm-spin" /> : null}
-							{t('scm.commit')}
+							{isCommitting ? t('scm.cancelCommit') : t('scm.commit')}
 						</button>
 						{/* 提交选项（修补/署名）与信息诊断，与主组同款 */}
 						<div className="ref-scm-commit-options">
@@ -479,6 +588,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
+									selection={rowSelection}
+									revealRel={revealIn(sections.conflictRels)}
 								/>
 							) : null}
 						</>
@@ -494,6 +605,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
+									selection={rowSelection}
+									revealRel={revealIn(sections.stagedRels)}
 								/>
 							) : null}
 						</>
@@ -509,6 +622,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
+									selection={rowSelection}
+									revealRel={revealIn(sections.unstagedRels)}
 								/>
 							) : null}
 						</>
@@ -524,6 +639,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
+									selection={rowSelection}
+									revealRel={revealIn(sections.untrackedRels)}
 								/>
 							) : null}
 						</>

@@ -187,6 +187,7 @@ import { expandGitLogPanel } from '../hooks/useGitCommandLog';
 import { useGitAutofetch } from '../hooks/useGitAutofetch';
 import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
 import { ScmMergeEditor } from './editor/ScmMergeEditor';
+import { ScmMultiDiffView } from './editor/ScmMultiDiffView';
 import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
@@ -674,7 +675,7 @@ function AppMainWorkspaceInner() {
   const { refreshGit, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus } =
     useAppShellGitActions();
   const { gitStatusOk } = useAppShellGitMeta();
-  const { gitChangedPaths, diffPreviews, referencePathStatus } =
+  const { gitChangedPaths, diffPreviews, gitPathStatus, referencePathStatus } =
     useAppShellGitFiles();
 
   /** Git 大对象经 ref 供长生命周期回调读取，避免 fullStatus 引用抖动连带 chat/composer props 失效 */
@@ -6733,6 +6734,12 @@ function AppMainWorkspaceInner() {
     setMergeTarget({ relPath: rel, rootKey });
   }, []);
 
+  /** 打开聚合多文件差异视图（编辑器区浮层；rootKey 缺省主项目） */
+  const [multiDiffTarget, setMultiDiffTarget] = useState<{ rels: string[]; rootKey: string } | null>(null);
+  const openScmMultiDiff = useCallback((rels: readonly string[], rootKey = 'main') => {
+    setMultiDiffTarget({ rels: [...rels], rootKey });
+  }, []);
+
   // info 自动抓取：按作用域（关闭/所有仓库/仅当前仓库）周期静默 fetch（不触发进度条、不弹错误）
   // info 根键来源：主项目固定 main；参考项目取 folders 中已登记的 rootKey（不存在者剔除）
   const autofetchRefRootKeys = useMemo(
@@ -6762,6 +6769,9 @@ function AppMainWorkspaceInner() {
       onOpenScmReferenceDiff,
       onOpenScmMergeEditor: openScmMergeEditor,
       onOpenCommitFile,
+      onOpenScmMultiDiff: openScmMultiDiff,
+      activeRel: editorSidebarSelectedRel,
+      activeRootKey: editorSidebarSelectedRootKey,
     }),
     [
       shell,
@@ -6775,6 +6785,9 @@ function AppMainWorkspaceInner() {
       onOpenScmReferenceDiff,
       openScmMergeEditor,
       onOpenCommitFile,
+      openScmMultiDiff,
+      editorSidebarSelectedRel,
+      editorSidebarSelectedRootKey,
     ],
   );
 
@@ -8459,6 +8472,17 @@ function AppMainWorkspaceInner() {
               t={t}
               onClose={() => setMergeTarget(null)}
               onResolved={() => void refreshGit()}
+            />
+          ) : null}
+
+          {/* 聚合多文件差异视图：只读对比多选/单文件的变更内容 */}
+          {multiDiffTarget ? (
+            <ScmMultiDiffView
+              shell={shell}
+              rootKey={multiDiffTarget.rootKey}
+              rels={multiDiffTarget.rels}
+              pathStatus={multiDiffTarget.rootKey === 'main' ? gitPathStatus : referencePathStatus[multiDiffTarget.rootKey]}
+              onClose={() => setMultiDiffTarget(null)}
             />
           ) : null}
 

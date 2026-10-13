@@ -3,15 +3,62 @@
  * 从 gitRpc.ts 抽出：写/读 action 模块与 RPC 壳共用，避免循环依赖。
  */
 
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFile, type ChildProcess, type ExecFileOptions } from 'node:child_process';
 import path from 'node:path';
 import { getMinGitCmdDirIfExists } from '../../../binary/binaryEnv';
 import { classifyGitErrorCode, formatGitCommand, type GitErrorCode } from './gitCore';
 import { appendGitLogEntry, type GitLogEntry } from './gitLogBuffer';
 
-/** execFile 包装为 Promise */
-export const execFileAsync = promisify(execFile);
+/** 进行中的 git 进程（rootKey → child）：供 abortGitRun 中止（用户主动取消提交等） */
+const runningByRoot = new Map<string, ChildProcess>();
+/** 待登记的中止键：runGit 在调用 execFileAsync 前同步置入，execFileAsync 同步读取后登记句柄 */
+let pendingAbortKey: string | undefined;
+
+/** 中止指定 rootKey 上正在运行的 git 命令（返回是否确有可中止进程） */
+export function abortGitRun(rootKey: string): boolean {
+	const child = runningByRoot.get(rootKey);
+	if (!child) {
+		return false;
+	}
+	try {
+		// 进程可能已退出：kill 失败不影响返回
+		child.kill();
+	} catch {
+		// 忽略 kill 异常
+	}
+	runningByRoot.delete(rootKey);
+	return true;
+}
+
+/**
+ * execFile 包装为 Promise；带 rootKey 的非静默命令登记进程句柄以支持中止。
+ * 保持与 promisify(execFile) 相同的调用签名，便于既有单测 mock。
+ */
+export function execFileAsync(
+	file: string,
+	args: readonly string[],
+	options: ExecFileOptions,
+): Promise<{ stdout: string; stderr: string }> {
+	return new Promise((resolve, reject) => {
+		const child = execFile(file, args, options, (error, stdout, stderr) => {
+			if (error) {
+				reject(error);
+				return;
+			}
+			resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+		});
+		// info 同步读取当前待登记键并登记句柄（execFile 构造即同步启动，键在发起前置入）
+		const key = pendingAbortKey;
+		if (key) {
+			runningByRoot.set(key, child);
+			child.once('close', () => {
+				if (runningByRoot.get(key) === child) {
+					runningByRoot.delete(key);
+				}
+			});
+		}
+	});
+}
 
 /** 常规 git 命令超时（ms） */
 export const GIT_TIMEOUT_MS = 30_000;
@@ -120,6 +167,8 @@ export async function runGit(
 			!opts.silent,
 		);
 	}
+	// info 登记可中止键（仅非静默且带 rootKey 的 UI 命令；供 git:abortCommand 中止进行中的提交等）
+	pendingAbortKey = opts.rootKey && !opts.silent ? opts.rootKey : undefined;
 	try {
 		const res = (await execFileAsync('git', fullArgs, {
 			cwd,
@@ -186,5 +235,7 @@ export async function runGit(
 			);
 		}
 		return result;
+	} finally {
+		pendingAbortKey = undefined;
 	}
 }

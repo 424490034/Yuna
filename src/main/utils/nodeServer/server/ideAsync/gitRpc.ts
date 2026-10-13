@@ -21,7 +21,7 @@ import {
 	splitUnifiedDiff,
 	wsRelToRepoRel,
 } from './gitCore';
-import { runGit, readableError, type GitRunResult } from './gitRunCore';
+import { runGit, readableError, abortGitRun, type GitRunResult } from './gitRunCore';
 import { tailGitLog, clearGitLog } from './gitLogBuffer';
 import { parseGitStatusZ } from './gitStatusZCore';
 import {
@@ -45,6 +45,7 @@ import {
 import {
 	showFile as actShowFile,
 	logGraph as actLogGraph,
+	logRange as actLogRange,
 	showCommit as actShowCommit,
 	commitDiff as actCommitDiff,
 	blame as actBlame,
@@ -940,8 +941,14 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
     }
 
+    case 'git:abortCommand': {
+      // info 中止指定 rootKey 上运行中的 git 命令（用户主动取消进行中的提交等）
+      return { ok: abortGitRun(asString(argAt(args, 0)) || 'main') };
+    }
+
     case 'git:showFile':
     case 'git:logGraph':
+    case 'git:logRange':
     case 'git:showCommit':
     case 'git:commitDiff':
     case 'git:blame': {
@@ -955,6 +962,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
           return actShowFile(ctx, args);
         case 'git:logGraph':
           return actLogGraph(ctx, args);
+        case 'git:logRange':
+          return actLogRange(ctx, args);
         case 'git:showCommit':
           return actShowCommit(ctx, args);
         case 'git:commitDiff':

@@ -24,6 +24,10 @@ export type UseReferenceGitActionsResult = {
 	stageFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 单文件取消暂存 */
 	unstage: (rootKey: string, rel: string) => Promise<boolean>;
+	/** 批量暂存（多选；单次 busy 内顺序执行） */
+	stageFiles: (rootKey: string, rels: readonly string[]) => Promise<boolean>;
+	/** 批量取消暂存（多选；单次 busy 内顺序执行） */
+	unstageFiles: (rootKey: string, rels: readonly string[]) => Promise<boolean>;
 	/** 单文件丢弃工作区更改 */
 	discardFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 目录级丢弃（checkout 恢复已跟踪 + clean 清理未跟踪） */
@@ -44,6 +48,8 @@ export type UseReferenceGitActionsResult = {
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
 	checkoutBranch: (rootKey: string, name: string) => Promise<boolean>;
+	/** 中止指定根运行中的 git 命令（提交进行中「取消」） */
+	abort: (rootKey: string) => Promise<boolean>;
 };
 
 /**
@@ -62,6 +68,8 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	// busy 快照 ref：异步流程内读取最新值，规避闭包旧值
 	const busyRef = useRef<Record<string, boolean>>({});
 	busyRef.current = busyByRoot;
+	// info 用户主动取消标记：中止触发的中止不弹错误提示
+	const abortedRef = useRef(false);
 
 	/** 标记某根请求开始（已在进行中返回 false，调用方直接短路） */
 	const beginBusy = useCallback((rootKey: string): boolean => {
@@ -75,6 +83,7 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 
 	/** 标记某根请求结束 */
 	const endBusy = useCallback((rootKey: string) => {
+		abortedRef.current = false;
 		setBusyByRoot((prev) => {
 			if (!(rootKey in prev)) {
 				return prev;
@@ -91,11 +100,14 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	/** 统一失败处理：走带动作按钮的 SCM 错误提示，并刷新该根状态 */
 	const failWith = useCallback(
 		(rootKey: string, result: GitRunResult | undefined, fallback: string): boolean => {
-			notifyScmError({
-				...(result ?? {}),
-				message: result?.message ?? result?.detail ?? fallback,
-				rootKey,
-			});
+			// info 主动取消导致的中止不报错
+			if (!abortedRef.current) {
+				notifyScmError({
+					...(result ?? {}),
+					message: result?.message ?? result?.detail ?? fallback,
+					rootKey,
+				});
+			}
 			void refreshStatus(rootKey);
 			return false;
 		},
@@ -174,6 +186,60 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 
 	/** 单文件取消暂存 */
 	const unstage = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:unstage', rel), [runFileAction]);
+
+	/** 批量暂存（多选）：单次 busy 内顺序执行，避免 N 次并发 IPC 与 busy 门失效 */
+	const stageFiles = useCallback(
+		async (rootKey: string, rels: readonly string[]): Promise<boolean> => {
+			if (!shell || !beginBusy(rootKey)) {
+				return false;
+			}
+			try {
+				for (const rel of rels) {
+					const r = (await shell.invoke('git:stageFile', rel, rootKey)) as GitRunResult;
+					if (r?.isRepo === false) {
+						return failWith(rootKey, r, t('app.scmNotARepo'));
+					}
+					if (r?.ok !== true) {
+						return failWith(rootKey, r, t('app.commitGenericError'));
+					}
+				}
+				await refreshStatus(rootKey);
+				return true;
+			} catch (e) {
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
+			} finally {
+				endBusy(rootKey);
+			}
+		},
+		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
+	);
+
+	/** 批量取消暂存（多选）：单次 busy 内顺序执行 */
+	const unstageFiles = useCallback(
+		async (rootKey: string, rels: readonly string[]): Promise<boolean> => {
+			if (!shell || !beginBusy(rootKey)) {
+				return false;
+			}
+			try {
+				for (const rel of rels) {
+					const r = (await shell.invoke('git:unstage', rel, rootKey)) as GitRunResult;
+					if (r?.isRepo === false) {
+						return failWith(rootKey, r, t('app.scmNotARepo'));
+					}
+					if (r?.ok !== true) {
+						return failWith(rootKey, r, t('app.commitGenericError'));
+					}
+				}
+				await refreshStatus(rootKey);
+				return true;
+			} catch (e) {
+				return failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, t('app.commitGenericError'));
+			} finally {
+				endBusy(rootKey);
+			}
+		},
+		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
+	);
 
 	/** 单文件丢弃工作区更改 */
 	const discardFile = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:clean', rel, false), [runFileAction]);
@@ -328,5 +394,22 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell, beginBusy, endBusy, failWith, t, refreshStatus]
 	);
 
-	return { busyByRoot, stageAll, stageFile, unstage, discardFile, discardFolder, commit, push, sync, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
+	/** 中止指定根运行中的 git 命令（提交进行中「取消」） */
+	const abort = useCallback(
+		async (rootKey: string): Promise<boolean> => {
+			if (!shell) {
+				return false;
+			}
+			abortedRef.current = true;
+			const r = (await shell.invoke('git:abortCommand', rootKey)) as { ok?: boolean };
+			if (r?.ok !== true) {
+				// info 无可中止命令：复位标记，避免影响后续正常报错
+				abortedRef.current = false;
+			}
+			return r?.ok === true;
+		},
+		[shell]
+	);
+
+	return { busyByRoot, abort, stageAll, stageFile, unstage, stageFiles, unstageFiles, discardFile, discardFolder, commit, push, sync, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
 }

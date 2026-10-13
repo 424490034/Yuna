@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useI18n } from '../../i18n';
 import { statusBadgeClass } from './scmShared';
 import { FileTypeIcon } from '../common/fileTypeIcons';
@@ -19,6 +19,24 @@ export type ScmRowActions = {
 	reveal: (rel: string) => void;
 };
 
+/** 行选中上下文（组级装配 ScmSelectionApi 后透传到行；缺省时不启用多选/键盘导览） */
+export type ScmRowSelection = {
+	/** 是否选中 */
+	isSelected: (rel: string) => boolean;
+	/** 是否焦点行 */
+	isFocused: (rel: string) => boolean;
+	/** 行点击分流（Ctrl 切换 / Shift 范围 / 普通单击单选） */
+	onRowClick: (rel: string, e: ReactMouseEvent) => void;
+	/** 当前选中数量（>1 且当前行在选区内时右键展示批量菜单） */
+	selectedCount: number;
+	/** 批量暂存选中项（入参为触发行的分区，用于裁剪跨分区选区；缺省不展示） */
+	onStageSelected?: (section: 'staged' | 'unstaged' | 'conflict' | 'untracked') => void;
+	/** 批量取消暂存选中项（入参为触发行的分区，用于裁剪跨分区选区；缺省不展示） */
+	onUnstageSelected?: (section: 'staged' | 'unstaged' | 'conflict' | 'untracked') => void;
+	/** 中键：聚合多文件 Diff（缺省不支持） */
+	onOpenMultiDiff?: (rel: string) => void;
+};
+
 type Props = {
 	/** 工作区相对路径 */
 	rel: string;
@@ -30,6 +48,8 @@ type Props = {
 	actions: ScmRowActions;
 	/** 是否在文件名后展示目录文本（列表模式 true；树模式目录已在上级行展示，传 false） */
 	showDir?: boolean;
+	/** 行选中上下文（组级多选/键盘导览；缺省时行仅可点击打开） */
+	selection?: ScmRowSelection;
 };
 
 /**
@@ -37,19 +57,42 @@ type Props = {
  * 文件图标 + 文件名（列表模式附目录次级文本）+ 行尾内联操作 + 右端状态徽标；
  * 点击行 = 打开 HEAD diff（只读对比视图），右键「打开文件」才进普通编辑。
  */
-export function ScmChangeRow({ rel, xy, section, actions, showDir = true }: Props) {
+export function ScmChangeRow({ rel, xy, section, actions, showDir = true, selection }: Props) {
 	const { t } = useI18n();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const fileName = rel.replace(/\\/g, '/').split('/').pop() ?? rel;
 	// 徽标字母：冲突恒 U；untracked（??）恒 U；其余取 XY 末位有效字符
 	const badge = xy.startsWith('??') || section === 'conflict' ? 'U' : xy.replace(/\./g, '').slice(-1) || 'M';
+	// 选中/焦点态（多选上下文缺省时恒否）
+	const selected = selection?.isSelected(rel) ?? false;
+	const focused = selection?.isFocused(rel) ?? false;
 
-	/** 右键菜单项（按分区与状态裁剪） */
+	/** 右键菜单项（按分区与状态裁剪；多选时置顶批量项） */
 	const buildMenu = useCallback((): ScmMenuItem[] => {
-		const items: ScmMenuItem[] = [
-			{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: () => actions.openFile(rel) },
+		const items: ScmMenuItem[] = [];
+		// info 多选批量操作（选中 >1 且当前行在选区内）：按分区裁剪（未暂存/未跟踪→暂存；已暂存→取消暂存）
+		if (selection && selection.selectedCount > 1 && selection.isSelected(rel)) {
+			if (selection.onStageSelected && (section === 'unstaged' || section === 'untracked' || section === 'conflict')) {
+				items.push({
+					key: 'stageSelected',
+					label: t('scm.stageSelected', { count: selection.selectedCount }),
+					onClick: () => selection.onStageSelected?.(section),
+				});
+			}
+			if (selection.onUnstageSelected && section === 'staged') {
+				items.push({
+					key: 'unstageSelected',
+					label: t('scm.unstageSelected', { count: selection.selectedCount }),
+					onClick: () => selection.onUnstageSelected?.(section),
+				});
+			}
+		}
+		// info 批量项与单项之间以分隔线隔开
+		const batchHasItems = items.length > 0;
+		items.push(
+			{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: () => actions.openFile(rel), separatorBefore: batchHasItems },
 			{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: () => actions.openChange(rel) },
-		];
+		);
 		// 未暂存/未跟踪分区提供暂存入口（未跟踪恒可暂存）
 		if ((section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked') {
 			items.push({ key: 'stage', label: t('scm.ctx.stage'), onClick: () => actions.stage(rel) });
@@ -73,17 +116,35 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true }: Prop
 			{ key: 'reveal', label: t('explorer.ctx.revealInExplorer'), onClick: () => actions.reveal(rel) },
 		);
 		return items;
-	}, [section, xy, rel, actions, t]);
+	}, [section, xy, rel, actions, t, selection]);
 
 	return (
 		<div
-			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''} ${showDir ? '' : 'ref-scm-row--no-dir'}`}
+			className={`ref-scm-row ${section === 'conflict' ? 'ref-scm-row--conflict' : ''} ${showDir ? '' : 'ref-scm-row--no-dir'} ${selected ? 'is-selected' : ''} ${focused ? 'is-focused' : ''}`}
 			// info 点击行打开 HEAD diff（只读对比；打开普通文件经右键菜单）
 			// info 键盘可达：Enter/Space 等价点击（Space 阻止滚动默认行为）
-			role="button"
+			role={selection ? 'treeitem' : 'button'}
 			tabIndex={0}
 			aria-label={rel}
-			onClick={() => actions.openChange(rel)}
+			aria-selected={selection ? selected : undefined}
+			data-rel={rel}
+			onClick={(e) => {
+				// info 多选上下文：Ctrl/Shift 仅选择不打开；普通单击先单选再打开
+				if (selection) {
+					selection.onRowClick(rel, e);
+					if (e.shiftKey || e.ctrlKey || e.metaKey) {
+						return;
+					}
+				}
+				actions.openChange(rel);
+			}}
+			// info 中键：聚合多文件 Diff（VS Code 中键多 diff 语义）
+			onAuxClick={(e) => {
+				if (e.button === 1 && selection?.onOpenMultiDiff) {
+					e.preventDefault();
+					selection.onOpenMultiDiff(rel);
+				}
+			}}
 			onKeyDown={(e) => {
 				if (e.key === 'Enter' || e.key === ' ') {
 					e.preventDefault();
