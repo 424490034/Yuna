@@ -108,6 +108,9 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
+import { buildAdvisorTranscript } from './advisorCore';
+import { formatAdvisorNotesMessage, pushAdvisorNotes, takeAdvisorNotes } from './advisorNotes';
+import { runAdvisorReview } from './advisorRunner';
 import type { AIAssistantRuntimeConfig, ModelCapabilities } from '../../core/types';
 import {
   appendMemoryNotes,
@@ -10384,6 +10387,8 @@ export async function runIdeChatTurn(
     const consumedSteerTexts: string[] = [];
     // info 轮内折入的后台结果文本累积（同 steer：prepareStep 覆盖仅对单步生效，须逐 step 重注入）
     const consumedAsyncResultTexts: string[] = [];
+    // info advisor 旁注注入累积（主轮结束产出、下一轮 step 边界取出；同 steer 须逐 step 重注入）
+    const consumedAdvisorNoteTexts: string[] = [];
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -10417,10 +10422,17 @@ export async function runIdeChatTurn(
             `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
           );
         }
-        // info 已消费的 steer / 后台结果逐 step 重注入（追加在消息尾部为最新 user 消息）
+        // info advisor 旁注注入：原子取出本线程待投递旁注（主轮结束产出），追加为最新 user 消息
+        const advisorNotes = takeAdvisorNotes(threadId);
+        if (advisorNotes.length > 0) {
+          consumedAdvisorNoteTexts.push(formatAdvisorNotesMessage(advisorNotes));
+          aiLogger.info(`[ide-agent] advisor 旁注注入: threadId=${threadId}, notes=${advisorNotes.length}`);
+        }
+        // info 已消费的 steer / 后台结果 / advisor 旁注逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
           ...consumedSteerTexts,
           ...consumedAsyncResultTexts,
+          ...consumedAdvisorNoteTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0
@@ -11583,6 +11595,36 @@ export async function runIdeChatTurn(
     });
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     onSettled?.('completed', turnBuilder.flattenText());
+
+    // info advisor 旁路审阅（fire-and-forget；角色未配置零开销，失败静默）：
+    // info 主轮结束后用第二模型审阅本轮 transcript，产出分级旁注入缓冲，下一轮 step 边界注入供主模型纠偏
+    {
+      const advisorConfig = resolveIdeAuxiliaryModelConfig('advisor', threadId);
+      const advisorSystemPrompt = advisorConfig ? catalogPromptText('agent.advisor.system', '') : '';
+      if (advisorConfig && advisorSystemPrompt) {
+        // info 只读工具子集（advisor 可核验，不授予写/命令）
+        const advisorToolNames = ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
+        const advisorTools = Object.fromEntries(
+          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
+        ) as ToolSet;
+        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
+        void runAdvisorReview({
+          modelConfig: advisorConfig,
+          systemPrompt: advisorSystemPrompt,
+          transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
+          ...(hasAdvisorTools ? { tools: advisorTools } : {}),
+        })
+          .then((notes) => {
+            if (notes.length > 0) {
+              pushAdvisorNotes(threadId, notes);
+              aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
+            }
+          })
+          .catch(() => {
+            /* info 审阅失败静默（runAdvisorReview 内已兜底，此处防未处理拒绝） */
+          });
+      }
+    }
 
     // info 投机压缩预生成（fire-and-forget；不阻塞事件收尾）：
     // info 轮后最近一次请求用量已达压缩阈值 × 投机比例时，空闲预生成 L2 摘要写入 compactState 缓存，

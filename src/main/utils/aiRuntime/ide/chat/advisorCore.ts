@@ -56,6 +56,45 @@ export function fingerprintAdvisorNote(text: string): string {
   return (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+/** 消息内容转文本（string 直取；数组取 text 部分拼接；其余空串） */
+export function modelMessageToText(content: unknown): string {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        const shaped = part as { type?: string; text?: string };
+        return shaped?.type === 'text' && typeof shaped.text === 'string' ? shaped.text : '';
+      })
+      .filter((text) => text !== '')
+      .join('\n');
+  }
+  return '';
+}
+
+/**
+ * 装配主轮审阅 transcript：取最近若干消息（role: text）拼接，末尾追加本轮助手最终输出。
+ * 结果经 buildAdvisorReviewInput 做有界截断。
+ * @param messages 主轮模型消息（宽松形状，仅取 role/content）
+ * @param assistantText 本轮助手最终输出
+ * @param maxMessages 取用的最近消息条数（默认 10）
+ */
+export function buildAdvisorTranscript(
+  messages: ReadonlyArray<{ role?: string; content?: unknown }>,
+  assistantText: string,
+  maxMessages = 10,
+): string {
+  const recent = messages.slice(-maxMessages);
+  const lines = recent
+    .map((message) => `${message.role ?? 'unknown'}: ${modelMessageToText(message.content)}`.trim())
+    .filter((line) => line.length > 0);
+  if (assistantText.trim()) {
+    lines.push(`assistant: ${assistantText.trim()}`);
+  }
+  return buildAdvisorReviewInput(lines.join('\n\n'));
+}
+
 /**
  * 解析第二模型产出的分级旁注：
  * - 逐行匹配 `severity: text`（宽容前缀符号/冒号全半角）；
