@@ -877,13 +877,16 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'advisor_note') {
-				// info advisor 旁路审阅旁注：轻量 toast 提示（旁注同时已注入下一轮供主模型纠偏）
-				const advisorNotes = (payload as { notes?: Array<{ severity?: string; text?: string }> }).notes ?? [];
-				if (advisorNotes.length > 0) {
-					const summary = advisorNotes.map((note) => `${note.severity}: ${note.text}`).join(' · ');
+				// info advisor 旁路审阅旁注：仅当前查看线程提示；含 blocker 以警示色（ok=false）
+				if (payload.threadId !== rt.currentIdRef.current) {
+					return;
+				}
+				if (payload.notes.length > 0) {
+					const hasBlocker = payload.notes.some((note) => note.severity === 'blocker');
+					const summary = payload.notes.map((note) => `${note.severity}: ${note.text}`).join(' · ');
 					rt.showTransientToast(
-						true,
-						`${rt.t('agent.advisorNote', { count: advisorNotes.length })} — ${summary}`,
+						!hasBlocker,
+						`${rt.t('agent.advisorNote', { count: payload.notes.length })} — ${summary}`,
 					);
 				}
 				return;

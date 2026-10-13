@@ -39,13 +39,41 @@ export function buildAdvisorReviewInput(
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) {
     return text;
   }
-  // info 按字符近似切分（头 2/3 + 尾 1/3），并留出省略标记的余量
+  // info 按 UTF-8 字节切分（头 2/3 + 尾 1/3），并留出省略标记余量；
+  // info 头尾各自回退到字符边界，防多字节字符（中文）被截半
   const budget = Math.max(0, maxBytes - 64);
-  const headChars = Math.floor((budget * 2) / 3);
-  const tailChars = budget - headChars;
-  const head = text.slice(0, headChars);
-  const tail = tailChars > 0 ? text.slice(-tailChars) : '';
+  const headBudget = Math.floor((budget * 2) / 3);
+  const tailBudget = budget - headBudget;
+  const head = sliceUtf8Head(text, headBudget);
+  const tail = tailBudget > 0 ? sliceUtf8Tail(text, tailBudget) : '';
   return `${head}\n…（中段省略）…\n${tail}`;
+}
+
+/** 取 UTF-8 前 maxBytes 字节（回退到字符边界，防截断多字节字符） */
+export function sliceUtf8Head(text: string, maxBytes: number): string {
+  const buffer = Buffer.from(text, 'utf8');
+  if (buffer.length <= maxBytes) {
+    return text;
+  }
+  let end = Math.max(0, maxBytes);
+  // info 0b10xxxxxx 为 UTF-8 续字节：回退到起始字节，避免产生替换字符
+  while (end > 0 && (buffer[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buffer.subarray(0, end).toString('utf8');
+}
+
+/** 取 UTF-8 末尾 maxBytes 字节（前移到字符边界，防截断多字节字符） */
+export function sliceUtf8Tail(text: string, maxBytes: number): string {
+  const buffer = Buffer.from(text, 'utf8');
+  if (buffer.length <= maxBytes) {
+    return text;
+  }
+  let start = buffer.length - maxBytes;
+  while (start < buffer.length && (buffer[start] & 0xc0) === 0x80) {
+    start += 1;
+  }
+  return buffer.subarray(start).toString('utf8');
 }
 
 /**

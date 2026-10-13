@@ -11598,7 +11598,8 @@ export async function runIdeChatTurn(
 
     // info advisor 旁路审阅（fire-and-forget；角色未配置零开销，失败静默）：
     // info 主轮结束后用第二模型审阅本轮 transcript，产出分级旁注入缓冲，下一轮 step 边界注入供主模型纠偏
-    {
+    // info 整段 try 包裹：同步序段（配置/目录/装配）异常不得污染已完成的轮次结果（否则产生二次 error/onSettled）
+    try {
       const advisorConfig = resolveIdeAuxiliaryModelConfig('advisor', threadId);
       const advisorSystemPrompt = advisorConfig ? catalogPromptText('agent.advisor.system', '') : '';
       if (advisorConfig && advisorSystemPrompt) {
@@ -11626,6 +11627,11 @@ export async function runIdeChatTurn(
             /* info 审阅失败静默（runAdvisorReview 内已兜底，此处防未处理拒绝） */
           });
       }
+    } catch (err) {
+      // info 同步序段兜底：配置/目录/装配异常静默留痕，不影响已完成的轮次
+      aiLogger.warn(
+        `[ide-agent] advisor 审阅启动失败（静默）: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     // info 投机压缩预生成（fire-and-forget；不阻塞事件收尾）：

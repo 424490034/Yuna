@@ -54,6 +54,14 @@ describe('buildAdvisorReviewInput', () => {
     expect(out.endsWith('TAIL')).toBe(true);
     expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(1000);
   });
+
+  it('多字节（中文）按字节上限截断，不超预算且不产生替换字符', () => {
+    const cjk = '中'.repeat(20000);
+    const out = buildAdvisorReviewInput(cjk, 1000);
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(1000);
+    expect(out).toContain('…（中段省略）…');
+    expect(out.includes('\uFFFD')).toBe(false);
+  });
 });
 
 describe('fingerprintAdvisorNote', () => {
