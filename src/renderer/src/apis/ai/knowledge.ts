@@ -172,6 +172,35 @@ export const useAIKnowledgeItemAdd = () =>
     { manual: true },
   );
 
+// info 导入本地文件为知识项
+export type AIKnowledgeItemAddFileRequest = {
+  baseId: number;
+  name: string;
+  // info 拖拽文件的绝对路径（Electron 渲染进程 File.path）
+  filePath: string;
+};
+
+export const useAIKnowledgeItemAddFile = () =>
+  useRequest<AIKnowledgeItem, AIKnowledgeItemAddFileRequest>(
+    {
+      url: NodeIPCServerUrl.AIKnowledgeItemAddFile,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+// info 触发知识库目录扫描
+export type AIKnowledgeScanDirectoryResponse = { jobId: string };
+
+export const useAIKnowledgeScanDirectory = () =>
+  useRequest<AIKnowledgeScanDirectoryResponse, { baseId: number }>(
+    {
+      url: NodeIPCServerUrl.AIKnowledgeScanDirectory,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 // info 知识库恢复
 export const useAIKnowledgeRestore = () =>
   useRequest<AIKnowledgeModel, { sourceBaseId: number; name?: string }>(

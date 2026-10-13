@@ -52,6 +52,8 @@ type KnowledgeItemListProps = {
   baseId: number;
   // info 知识库任务进度列表（由父组件传递，用于显示每个知识项的实时嵌入进度）
   progressList?: JobProgressData[];
+  // info 外部刷新信号：值变化时重新拉取列表（新增/删除/重索引终态后由父组件自增）
+  refreshKey?: number;
 };
 
 // info 状态对应的显示标签信息
@@ -69,6 +71,7 @@ const ROW_HEIGHT = 68;
 export const KnowledgeItemList = ({
   baseId,
   progressList,
+  refreshKey,
 }: KnowledgeItemListProps) => {
   const [{ data, loading }, fetch] = useAIKnowledgeItemList({
     baseId,
@@ -105,12 +108,21 @@ export const KnowledgeItemList = ({
   // info 是否正在加载更多
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // info 最近一次列表快照（用于乐观删除失败时回滚）
+  const allItemsRef = useRef<AIKnowledgeItem[]>([]);
+  allItemsRef.current = allItems;
+
   // info 使用 ref 跟踪内部状态，避免闭包陷阱
   const loadedPageRef = useRef(1);
   const loadingMoreRef = useRef(false);
   const hasMoreRef = useRef(false);
   // info 滚动加载防抖定时器
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // info fetch 引用镜像，供 effect 内调用而不引入依赖，避免死循环
+  const fetchRef = useRef(fetch);
+  fetchRef.current = fetch;
+  // info 是否首次进入 baseId 效果（首次由 hook 自动请求，避免重复请求）
+  const firstBaseRunRef = useRef(true);
 
   // info 打开预览弹窗
   const handlePreview = useCallback(
@@ -127,7 +139,7 @@ export const KnowledgeItemList = ({
     setPreviewItem(null);
   }, []);
 
-  // info 当 baseId 变化时重置所有状态
+  // info 当 baseId 变化时重置所有状态并重新请求列表
   useEffect(() => {
     loadedPageRef.current = 1;
     hasMoreRef.current = false;
@@ -136,6 +148,15 @@ export const KnowledgeItemList = ({
     setHasMore(false);
     setSelectedRowKeys([]);
     setExpandedItemId(null);
+
+    // info 首次进入由 hook 自动请求；后续切换知识库时手动重新拉取
+    if (firstBaseRunRef.current) {
+      firstBaseRunRef.current = false;
+      return;
+    }
+    if (baseId) {
+      fetchRef.current({ data: { baseId, page: 1, pageSize: 20 } });
+    }
   }, [baseId]);
 
   // info 当 API 返回数据时累加到已加载列表中
@@ -186,35 +207,57 @@ export const KnowledgeItemList = ({
     fetch({ data: { baseId, page: 1, pageSize: 20 } });
   }, [baseId, fetch]);
 
-  // info 删除知识项
+  // info refreshList 引用镜像，供 refreshKey 效果调用而不引入依赖
+  const refreshListRef = useRef(refreshList);
+  refreshListRef.current = refreshList;
+
+  // info 外部刷新信号变化时重新拉取列表（新增/删除/重索引终态后由父组件自增）
+  useEffect(() => {
+    if (refreshKey === undefined) return;
+    refreshListRef.current();
+  }, [refreshKey]);
+
+  // info 删除知识项（乐观更新：先移除目标行，失败回滚）
   const handleDelete = useCallback(
     async (itemId: string) => {
+      const snapshot = allItemsRef.current;
+      // info 乐观移除
+      setAllItems((prev) => prev.filter((item) => item.id !== itemId));
       try {
         await delItem({ data: { id: itemId, baseId } });
         success('知识项已删除');
         refreshList();
       } catch (err) {
+        // info 失败回滚
+        setAllItems(snapshot);
         showError(`删除失败: ${String(err)}`);
       }
     },
     [baseId, delItem, success, showError, refreshList],
   );
 
-  // info 批量删除知识项
+  // info 批量删除知识项（乐观更新：先移除选中行，失败回滚）
   const handleBatchDelete = useCallback(async () => {
     if (selectedRowKeys.length === 0) return;
+    const snapshot = allItemsRef.current;
+    const ids = selectedRowKeys;
+    // info 乐观移除
+    setAllItems((prev) => prev.filter((item) => !ids.includes(item.id)));
+    setSelectedRowKeys([]);
     try {
       const result = await batchDel({
-        data: { baseId, itemIds: selectedRowKeys },
+        data: { baseId, itemIds: ids },
       });
       const res = result.data;
       success(`已删除 ${res.successCount} 个知识项`);
       if (res.failedCount > 0) {
+        // info 存在失败项时回滚并由后续刷新收敛
+        setAllItems(snapshot);
         message.warning(`${res.failedCount} 个知识项删除失败`);
       }
-      setSelectedRowKeys([]);
       refreshList();
     } catch (err) {
+      setAllItems(snapshot);
       showError(`批量删除失败: ${String(err)}`);
     }
   }, [selectedRowKeys, baseId, batchDel, success, showError, refreshList]);

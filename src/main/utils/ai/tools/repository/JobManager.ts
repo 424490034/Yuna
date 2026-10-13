@@ -8,6 +8,7 @@ import {
   handleReindexItemJob,
   handleDeleteItemJob,
   handleAddItemJob,
+  handleScanJob,
 } from './JobHandlers';
 import { aiLogger } from '../../../logger';
 
@@ -279,6 +280,9 @@ class JobManager {
         break;
       case 'add-item':
         await handleAddItemJob(job);
+        break;
+      case 'scan':
+        await handleScanJob(job);
         break;
       default:
         throw new Error(`未知任务类型: ${job.type}`);

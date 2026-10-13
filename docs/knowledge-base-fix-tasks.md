@@ -2,7 +2,7 @@
 
 > **文档定位**：汇总知识库（KnowledgeBase）模块已确认的 6 项待修复问题，包含现象、根因定位、修复方案与验收判据。
 >
-> **当前状态**：**待实施** —— 本文仅为任务清单与方案说明，尚未改动任何代码。
+> **当前状态**：**已实施** —— 6 项修复均已完成（后端 TDD + 前端联动），变更归档见 `openspec/changes/knowledge-base-fix/`，实施差异见文末「实施记录」。
 >
 > **适用范围**：`vite` 分支；前端页面位于 `src/renderer/packages/ide/src/features`，后端位于 `src/main/utils/nodeServer/server/ai/knowledge` 与 `src/main/utils/ai/tools/repository`。
 
@@ -12,12 +12,12 @@
 
 | 编号 | 问题摘要 | 级别 | 修复方向 | 状态 |
 | --- | --- | --- | --- | --- |
-| KB-1 | 新建知识库后不会自动扫描目录导入文件 | P2 | 创建后自动首扫 | 待实施 |
-| KB-2 | 拖拽文件只填文件名，不读取内容 | P2 | 走真实文件通道 | 待实施 |
-| KB-3 | 添加知识项后预览为空（只有标题） | **P0** | 统一路径解析 + 索引失败不再静默 | 待实施 |
-| KB-4 | 删除知识项后界面像"没删掉" | P1 | 乐观更新 + 终态刷新 | 待实施 |
-| KB-5 | 知识项操作后列表不自动刷新 | **P0** | 外部刷新触发闭环 | 待实施 |
-| KB-6 | 重新索引无目录扫描、无过程反馈 | P2 | 追加目录扫描 + 进度可见化 | 待实施 |
+| KB-1 | 新建知识库后不会自动扫描目录导入文件 | P2 | 创建后自动首扫 | 已实施 |
+| KB-2 | 拖拽文件只填文件名，不读取内容 | P2 | 走真实文件通道 | 已实施 |
+| KB-3 | 添加知识项后预览为空（只有标题） | **P0** | 统一路径解析 + 索引失败不再静默 | 已实施 |
+| KB-4 | 删除知识项后界面像"没删掉" | P1 | 乐观更新 + 终态刷新 | 已实施 |
+| KB-5 | 知识项操作后列表不自动刷新 | **P0** | 外部刷新触发闭环 | 已实施 |
+| KB-6 | 重新索引无目录扫描、无过程反馈 | P2 | 追加目录扫描 + 进度可见化 | 已实施 |
 
 **统一去重规则**：目录扫描导入时，**以文件名作为去重标准**（已确认）。
 
@@ -188,3 +188,29 @@
 - 首扫触发是否需要开关（避免大目录新建即长时间扫描）。
 - 切换知识库时列表是否重发请求，需实机验证后决定是否一并修复。
 - 上述「涉及文件」标注为**待确认**的条目，需在实施前逐一定位到确切路径与函数名。
+
+---
+
+## 五、实施记录
+
+> change：`openspec/changes/knowledge-base-fix/`；Design Doc：`docs/superpowers/specs/2026-10-12-knowledge-base-fix-design.md`；Plan：`docs/superpowers/plans/2026-10-12-knowledge-base-fix.md`。
+
+### 实施范围
+
+- **后端**：`KnowledgePathStorage.ts`（新增 `resolveItemFilePath`）、`JobHandlers.ts`（统一解析 + scan 处理）、`ReindexService.ts`（错误向上抛 + 重建汇总）、`KnowledgeWorkflowService.ts`（新增 `scanDirectory` / `addFile`）、`JobTypes.ts` / `JobManager.ts`（新增 `scan` 类型与派发）、`knowledgeFileTypes.ts`（白名单/大小常量）、新增 handler `scanDirectory.ts` / `itemAddFile.ts`、`consts/router.ts` / `router/ai/basics.ts`（枚举与注册）、`create.ts`（首扫）、`reindex.ts`（复用重建含扫描）。
+- **前端**：`apis/ai/knowledge.ts`（新增 `useAIKnowledgeItemAddFile` / `useAIKnowledgeScanDirectory`）、`ItemAddModal.tsx`（真实文件通道）、`KnowledgeItemList.tsx`（`refreshKey` + 切换重拉 + 乐观删除）、`KnowledgeDetailPanel/index.tsx`（联动刷新 + 扫描按钮 + 重索引可见化）、`utils/fileDrop.ts`（拖拽路径解析）。
+
+### 与方案的差异
+
+- **前端路径修正**：任务文档所述 `src/renderer/packages/ide/src/features` 有误；知识库管理页实际位于 `src/renderer/src/features/ai/pages/KnowledgeBase/`（`packages/ide` 仅含对话侧知识库引用）。
+- **拖拽路径获取**：Electron 42 已移除 `File.path`，改为优先 `webUtils.getPathForFile`（preload 暴露），回退旧版 `File.path`。
+- **JobType**：仅新增 `'scan'`；文件导入在 `itemAddFile` handler 内同步复制并经既有 `'add-item'` 任务索引，未新增 `'add-file'` 任务类型（避免死类型）。
+- **前端白名单/大小对齐后端**：`.md / .txt / .pdf / .docx / .csv / .xlsx`，上限 50MB（原前端为 9 种含 `.doc/.json/.html`、10MB，与后端解析能力不符）。
+- **额外入口**：在详情面板新增「扫描目录」按钮，对应空态「请先更新目录」的缺失入口。
+
+### 验收结果
+
+- `pnpm run typecheck`：通过。
+- `pnpm exec eslint <改动文件>`：通过。
+- `pnpm run rules:check`：通过（无注释溯源违规）。
+- `pnpm exec jest src/main/utils/ai/tools/repository src/main/utils/nodeServer/server/ai/knowledge`：**18 套件 / 109 用例全部通过**；新增 `knowledgePathResolve.test.ts`（4 例）、`knowledgeScanDirectory.test.ts`（2 例）。

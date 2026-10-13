@@ -29,6 +29,8 @@ import AIKnowledgeChunkListFunc from '../../server/ai/knowledge/chunkList';
 import AIKnowledgeReindexFunc from '../../server/ai/knowledge/reindex';
 import AIKnowledgeItemStatsFunc from '../../server/ai/knowledge/itemStats';
 import AIKnowledgeItemAddFunc from '../../server/ai/knowledge/itemAdd';
+import AIKnowledgeItemAddFileFunc from '../../server/ai/knowledge/itemAddFile';
+import AIKnowledgeScanDirectoryFunc from '../../server/ai/knowledge/scanDirectory';
 import AIKnowledgeItemDelFunc from '../../server/ai/knowledge/itemDel';
 import AIKnowledgeItemBatchDelFunc from '../../server/ai/knowledge/itemBatchDel';
 import AIKnowledgeItemBatchReindexFunc from '../../server/ai/knowledge/itemBatchReindex';
@@ -226,6 +228,8 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeReindex]: AIKnowledgeReindexFunc,
   [NodeIPCServerUrl.AIKnowledgeItemStats]: AIKnowledgeItemStatsFunc,
   [NodeIPCServerUrl.AIKnowledgeItemAdd]: AIKnowledgeItemAddFunc,
+  [NodeIPCServerUrl.AIKnowledgeItemAddFile]: AIKnowledgeItemAddFileFunc,
+  [NodeIPCServerUrl.AIKnowledgeScanDirectory]: AIKnowledgeScanDirectoryFunc,
   [NodeIPCServerUrl.AIKnowledgeItemDel]: AIKnowledgeItemDelFunc,
   [NodeIPCServerUrl.AIKnowledgeItemBatchDel]: AIKnowledgeItemBatchDelFunc,
   [NodeIPCServerUrl.AIKnowledgeItemBatchReindex]: AIKnowledgeItemBatchReindexFunc,

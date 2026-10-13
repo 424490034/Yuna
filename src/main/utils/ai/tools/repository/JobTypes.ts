@@ -2,7 +2,12 @@
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 // info 任务类型
-export type JobType = 'reindex' | 'reindex-item' | 'delete-item' | 'add-item';
+export type JobType =
+  | 'reindex'
+  | 'reindex-item'
+  | 'delete-item'
+  | 'add-item'
+  | 'scan';
 
 // info 任务接口定义
 export interface Job {

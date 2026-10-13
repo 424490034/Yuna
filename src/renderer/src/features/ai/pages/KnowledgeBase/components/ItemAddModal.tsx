@@ -3,11 +3,13 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Form, Input, TextArea, Select } from '../../../../../components/Form';
 import {
   useAIKnowledgeItemAdd,
+  useAIKnowledgeItemAddFile,
   useAIKnowledgeConflictDetect,
 } from '../../../../../apis/ai/knowledge';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { ConflictModal } from './ConflictModal';
 import { Modal } from '../../../../../components/Modal';
+import { getDroppedFilePath } from '../utils/fileDrop';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -61,6 +63,7 @@ export const ItemAddModal = ({
   onSuccess,
 }: ItemAddModalProps) => {
   const [, itemAdd] = useAIKnowledgeItemAdd();
+  const [, itemAddFile] = useAIKnowledgeItemAddFile();
   const [, detectConflict] = useAIKnowledgeConflictDetect();
   const { success, error: showError } = useMessage();
 
@@ -71,6 +74,8 @@ export const ItemAddModal = ({
   // info 拖拽状态
   const [isDragOver, setIsDragOver] = useState(false);
   const [droppedFileName, setDroppedFileName] = useState<string | null>(null);
+  // info 拖拽文件的绝对路径（走真实文件通道）
+  const [droppedFilePath, setDroppedFilePath] = useState<string | null>(null);
 
   // info 冲突检测状态
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
@@ -89,23 +94,13 @@ export const ItemAddModal = ({
     }>
   >([]);
 
-  // info 允许的文件扩展名列表
+  // info 允许的文件扩展名列表（与后端知识库白名单一致）
   const ALLOWED_EXTENSIONS = useMemo(
-    () => [
-      '.txt',
-      '.md',
-      '.pdf',
-      '.doc',
-      '.docx',
-      '.csv',
-      '.json',
-      '.html',
-      '.xlsx',
-    ],
+    () => ['.md', '.txt', '.pdf', '.docx', '.csv', '.xlsx'],
     [],
   );
-  // info 最大文件大小限制（10MB）
-  const MAX_FILE_SIZE = 10 * 1024 * 1024;
+  // info 最大文件大小限制（50MB，与后端一致）
+  const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
   // info 拖拽进入放置区
   const handleDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -127,7 +122,7 @@ export const ItemAddModal = ({
     setIsDragOver(false);
   }, []);
 
-  // info 文件放置处理
+  // info 文件放置处理：校验类型与大小，解析真实文件路径
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -135,30 +130,36 @@ export const ItemAddModal = ({
       setIsDragOver(false);
 
       const files = e.dataTransfer.files;
-      if (files.length > 0) {
-        const file = files[0];
-        const fileName = file.name;
+      if (files.length === 0) return;
 
-        // 检查文件类型
-        const fileExt = fileName.toLowerCase().slice(fileName.lastIndexOf('.'));
-        if (!ALLOWED_EXTENSIONS.includes(fileExt)) {
-          showError(
-            '不支持的文件类型，支持的类型：txt, md, pdf, doc, docx, csv, json, html, xlsx',
-          );
-          return;
-        }
+      const file = files[0];
+      const fileName = file.name;
 
-        // 检查文件大小
-        if (file.size > MAX_FILE_SIZE) {
-          showError('文件大小超过限制，最大支持 10MB');
-          return;
-        }
-
-        // 提取文件名（不含扩展名）作为知识项名称
-        const nameWithoutExt = fileName.replace(/\.[^/.]+$/, '');
-        setDroppedFileName(fileName);
-        form.setFieldsValue({ name: nameWithoutExt });
+      // info 校验文件类型
+      const fileExt = fileName.toLowerCase().slice(fileName.lastIndexOf('.'));
+      if (!ALLOWED_EXTENSIONS.includes(fileExt)) {
+        showError('不支持的文件类型，支持的类型：md, txt, pdf, docx, csv, xlsx');
+        return;
       }
+
+      // info 校验文件大小
+      if (file.size > MAX_FILE_SIZE) {
+        showError('文件大小超过限制，最大支持 50MB');
+        return;
+      }
+
+      // info 解析真实文件路径（webUtils.getPathForFile / File.path）
+      const absolutePath = getDroppedFilePath(file);
+      if (!absolutePath) {
+        showError('无法获取文件路径，请重试或改用其他方式添加');
+        return;
+      }
+
+      // info 提取文件名（不含扩展名）作为知识项名称
+      const nameWithoutExt = fileName.replace(/\.[^/.]+$/, '');
+      setDroppedFileName(fileName);
+      setDroppedFilePath(absolutePath);
+      form.setFieldsValue({ name: nameWithoutExt });
     },
     [form, showError, ALLOWED_EXTENSIONS, MAX_FILE_SIZE],
   );
@@ -167,6 +168,19 @@ export const ItemAddModal = ({
     async (values: { name: string; url?: string; noteContent?: string }) => {
       setLoading(true);
       try {
+        // info 拖拽文件：走真实文件通道（复制到 source 目录并建项索引）
+        if (droppedFilePath) {
+          await itemAddFile({
+            data: { baseId, name: values.name, filePath: droppedFilePath },
+          });
+          success('添加成功');
+          form.resetFields();
+          setDroppedFileName(null);
+          setDroppedFilePath(null);
+          onSuccess();
+          return;
+        }
+
         // info 先检测冲突
         const conflictResult = await detectConflict({
           data: {
@@ -218,7 +232,9 @@ export const ItemAddModal = ({
     [
       baseId,
       source,
+      droppedFilePath,
       itemAdd,
+      itemAddFile,
       detectConflict,
       success,
       showError,
@@ -265,6 +281,7 @@ export const ItemAddModal = ({
   // info 弹窗关闭时重置拖拽状态
   const handleClose = useCallback(() => {
     setDroppedFileName(null);
+    setDroppedFilePath(null);
     setIsDragOver(false);
     onClose();
   }, [onClose]);
@@ -292,8 +309,8 @@ export const ItemAddModal = ({
           <DropZoneIcon>{isDragOver ? '📂' : '📄'}</DropZoneIcon>
           <DropZoneText $isDragOver={isDragOver}>
             {isDragOver
-              ? '释放文件以自动填入名称'
-              : '拖拽文件到此处自动填入名称'}
+              ? '释放文件以导入知识库'
+              : '拖拽文件到此处导入知识库（自动读取文件内容）'}
           </DropZoneText>
           {droppedFileName && (
             <FileInfo>已选择文件: {droppedFileName}</FileInfo>
@@ -311,17 +328,19 @@ export const ItemAddModal = ({
           }}
           form={form}
         >
-          {/* info 来源类型选择 */}
-          <Form.Item label="来源类型">
-            <Select
-              value={source}
-              onChange={(val) => setSource(val as 'url' | 'note')}
-              options={[
-                { label: 'URL 网页', value: 'url' },
-                { label: '文本笔记', value: 'note' },
-              ]}
-            />
-          </Form.Item>
+          {/* info 来源类型选择（拖拽文件时隐藏，走真实文件通道） */}
+          {!droppedFileName && (
+            <Form.Item label="来源类型">
+              <Select
+                value={source}
+                onChange={(val) => setSource(val as 'url' | 'note')}
+                options={[
+                  { label: 'URL 网页', value: 'url' },
+                  { label: '文本笔记', value: 'note' },
+                ]}
+              />
+            </Form.Item>
+          )}
 
           {/* info 名称 */}
           <Form.Item
@@ -332,8 +351,8 @@ export const ItemAddModal = ({
             <Input maxLength={50} placeholder="知识项名称" />
           </Form.Item>
 
-          {/* info URL 输入 */}
-          {source === 'url' && (
+          {/* info URL 输入（拖拽文件时隐藏） */}
+          {!droppedFileName && source === 'url' && (
             <Form.Item
               label="URL 地址"
               name="url"
@@ -343,8 +362,8 @@ export const ItemAddModal = ({
             </Form.Item>
           )}
 
-          {/* info 笔记内容 */}
-          {source === 'note' && (
+          {/* info 笔记内容（拖拽文件时隐藏） */}
+          {!droppedFileName && source === 'note' && (
             <Form.Item
               label="笔记内容"
               name="noteContent"
