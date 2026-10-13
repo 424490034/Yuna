@@ -40,6 +40,9 @@ declare module '@oh-my-pi/pi-coding-agent' {
   /** 内置工具工厂表（官方注释明确支持外部直调 BUILTIN_TOOLS.read(session)） */
   export const BUILTIN_TOOLS: Record<string, (session: IdeToolVendorToolSession) => IdeToolVendorTool | null | Promise<IdeToolVendorTool | null>>;
 
+  /** 隐藏工具工厂表（think 等不在 BUILTIN_TOOLS 中，worker 回退取用） */
+  export const HIDDEN_TOOLS: Record<string, (session: IdeToolVendorToolSession) => IdeToolVendorTool | null | Promise<IdeToolVendorTool | null>>;
+
   /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例 */
   export const Settings: { isolated(): unknown };
 

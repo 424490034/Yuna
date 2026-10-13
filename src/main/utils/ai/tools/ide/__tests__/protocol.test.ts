@@ -118,7 +118,7 @@ describe('类型守卫', () => {
   it('isIdeToolName 仅放行白名单工具', () => {
     expect(isIdeToolName('read')).toBe(true);
     expect(isIdeToolName('edit')).toBe(true);
-    expect(isIdeToolName('bash')).toBe(false);
+    expect(isIdeToolName('nope_tool')).toBe(false);
     expect(isIdeToolName(42)).toBe(false);
   });
 
@@ -141,7 +141,7 @@ describe('类型守卫', () => {
     expect(isMainToWorkerFrame({ op: 'ping', id: 5 })).toBe(true);
     // info call 缺 cwd / 非法工具名 → 拒绝
     expect(isMainToWorkerFrame({ op: 'call', id: 1, sessionKey: 's', tool: 'read', params: {} })).toBe(false);
-    expect(isMainToWorkerFrame({ op: 'call', id: 1, sessionKey: 's', cwd: 'D:\\w', tool: 'bash', params: {} })).toBe(
+    expect(isMainToWorkerFrame({ op: 'call', id: 1, sessionKey: 's', cwd: 'D:\\w', tool: 'nope_tool', params: {} })).toBe(
       false,
     );
     expect(isWorkerToMainFrame({ op: 'ping', id: 1 })).toBe(false);

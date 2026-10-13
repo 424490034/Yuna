@@ -5,7 +5,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-import { BUILTIN_TOOLS, Settings } from '@oh-my-pi/pi-coding-agent';
+import { BUILTIN_TOOLS, HIDDEN_TOOLS, Settings } from '@oh-my-pi/pi-coding-agent';
 import { toolWireSchema } from '@oh-my-pi/pi-ai';
 
 // info 最小 ToolSession（shim 形态，edit 描述走 full 密度变体）
@@ -17,11 +17,13 @@ const session = {
   settings: Settings.isolated(),
 };
 
-const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit'];
+const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit', 'think', 'hub', 'github', 'checkpoint', 'rewind'];
 const out: Record<string, unknown> = {};
 
+const failed: string[] = [];
 for (const name of names) {
-  const factory = BUILTIN_TOOLS[name];
+  try {
+  const factory = (BUILTIN_TOOLS as Record<string, unknown>)[name] ?? (HIDDEN_TOOLS as Record<string, unknown>)[name];
   if (typeof factory !== 'function') throw new Error(`工厂缺失: ${name}`);
   const tool = await factory(session);
   if (!tool) throw new Error(`工厂返回空: ${name}`);
@@ -31,7 +33,11 @@ for (const name of names) {
     description: tool.description,
     parameters: toolWireSchema(tool),
   };
+  } catch (error) {
+    failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
+console.error(`[dump] failed=${failed.length}${failed.length ? ' :: ' + failed.join(' | ') : ''}`);
 
 mkdirSync('generated', { recursive: true });
 writeFileSync('generated/ide-tool-catalog.json', `${JSON.stringify(out, null, 2)}\n`);

@@ -2,7 +2,7 @@
 // info 帧格式：每行一个 JSON 对象（JSON.stringify 保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 差异点：init 帧并入 worker 启动即发的 ready 帧
 
-/** IDE 工具白名单（文件套件 + 扩展 ast_grep/bash，与工具引擎白名单保持一致） */
+/** IDE 工具白名单（文件套件 + 扩展 ast_grep/bash/think，与工具引擎白名单保持一致） */
 export const IDE_TOOL_NAMES = [
   'read',
   'write',
@@ -11,6 +11,7 @@ export const IDE_TOOL_NAMES = [
   'glob',
   'ast_grep',
   'bash',
+  'think',
 ] as const;
 
 export type IdeToolName = (typeof IDE_TOOL_NAMES)[number];

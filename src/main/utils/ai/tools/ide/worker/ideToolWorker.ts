@@ -7,6 +7,7 @@ import { toolWireSchema } from '@oh-my-pi/pi-ai';
 
 import {
   BUILTIN_TOOLS,
+  HIDDEN_TOOLS,
   Settings,
   VERSION,
   type IdeToolVendorTool,
@@ -122,7 +123,8 @@ function touchSession(sessionKey: string, cwd: string, model?: string): WorkerSe
 async function getTool(entry: WorkerSession, toolName: IdeToolName): Promise<IdeToolVendorTool> {
   const cached = entry.tools.get(toolName);
   if (cached) return cached;
-  const factory = BUILTIN_TOOLS[toolName];
+  // info 隐藏工具（think 等）不在 BUILTIN_TOOLS 中，回退 HIDDEN_TOOLS
+  const factory = BUILTIN_TOOLS[toolName] ?? HIDDEN_TOOLS[toolName];
   if (typeof factory !== 'function') {
     throw new Error(`IDE 工具工厂缺失: ${toolName}`);
   }

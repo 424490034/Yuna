@@ -469,6 +469,7 @@ import {
   assembleAdaptivePromptSections,
   buildIdePromptDescriptor,
 } from './idePromptAssemblerCore';
+import { stableToolOrder } from './toolDefinitionStabilityCore';
 import {
   recordSkillUsage,
   recordSkillSuccessRate,
@@ -7723,9 +7724,10 @@ export async function buildIdeToolSet(
     return steeringWrap ? steeringWrap(name, scheduled) : scheduled;
   };
   // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
+  // info 工具定义稳定序列化（stableToolOrder）：按字典序写入，护 provider 前缀缓存（与按需暴露语义不冲突）
   const wrappedFinal: Record<string, unknown> = {};
-  for (const [name, tool] of Object.entries(set)) {
-    wrappedFinal[name] = wrapWithSteering(name, tool);
+  for (const name of stableToolOrder(Object.keys(set))) {
+    wrappedFinal[name] = wrapWithSteering(name, set[name]);
   }
   // info 绑定动态回填桥：tool_search execute 命中时把新发现工具（经同一包装链）写入最终集
   dynamicMcpBridge.finalSet = wrappedFinal;

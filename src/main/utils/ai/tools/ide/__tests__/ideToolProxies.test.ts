@@ -20,7 +20,7 @@ function makeMockClient(): { client: IdeToolWorkerClient; calls: IdeToolCallInpu
 describe('IDE 代理工具', () => {
   it('工具套件名称/描述/参数 schema 与 IDE 原版目录一致', () => {
     const tools = createIdeToolProxies({ client: makeMockClient().client });
-    expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'bash']);
+    expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'bash', 'think']);
     for (const tool of tools) {
       const entry = getIdeToolCatalogEntry(tool.name as 'read');
       expect(tool.description).toBe(entry.description);
@@ -37,7 +37,7 @@ describe('IDE 代理工具', () => {
       expect(tool?.forceApproval).toBe(true);
       expect(tool?.readOnly).toBe(false);
     }
-    for (const readonlyTool of ['read', 'grep', 'glob', 'ast_grep']) {
+    for (const readonlyTool of ['read', 'grep', 'glob', 'ast_grep', 'think']) {
       const tool = byName.get(readonlyTool);
       expect(tool?.dangerous).toBe(false);
       expect(tool?.forceApproval).toBe(false);
