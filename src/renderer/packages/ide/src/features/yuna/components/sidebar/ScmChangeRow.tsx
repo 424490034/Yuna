@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n';
 import { statusBadgeClass } from './scmShared';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { ScmTreeIndent } from './ScmTreeIndent';
 
 /** 变更行操作集合（由组组件按 rootKey 装配；discardFolder 供树目录行使用，缺省时不提供目录批量丢弃） */
 export type ScmRowActions = {
@@ -50,6 +51,8 @@ type Props = {
 	showDir?: boolean;
 	/** 行选中上下文（组级多选/键盘导览；缺省时行仅可点击打开） */
 	selection?: ScmRowSelection;
+	/** 树层级深度（0 = 顶层；树模式按层缩进，列表模式恒 0） */
+	depth?: number;
 };
 
 /**
@@ -57,7 +60,7 @@ type Props = {
  * 文件图标 + 文件名（列表模式附目录次级文本）+ 行尾内联操作 + 右端状态徽标；
  * 点击行 = 打开 HEAD diff（只读对比视图），右键「打开文件」才进普通编辑。
  */
-export function ScmChangeRow({ rel, xy, section, actions, showDir = true, selection }: Props) {
+export function ScmChangeRow({ rel, xy, section, actions, showDir = true, selection, depth = 0 }: Props) {
 	const { t } = useI18n();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const fileName = rel.replace(/\\/g, '/').split('/').pop() ?? rel;
@@ -158,64 +161,67 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 			}}
 			title={rel}
 		>
-			<FileTypeIcon fileName={fileName} isDirectory={false} />
-			<span className="ref-scm-name">{fileName}</span>
-			{showDir ? (
-				<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
-			) : null}
-			{/* 行内操作（hover/focus 显示，同源码管理视图 inline actions）：打开更改 + 暂存/取消暂存 + 丢弃 */}
-			<button
-				type="button"
-				className="ref-scm-inline-btn"
-				title={t('scm.ctx.openChange')}
-				onClick={(e) => {
-					e.stopPropagation();
-					actions.openChange(rel);
-				}}
-			>
-				↔
-			</button>
-			{/* 未暂存分区内未跟踪行不显示内联暂存（避免歧义）；未跟踪分区恒显示暂存入口 */}
-			{(section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked' ? (
+			<ScmTreeIndent depth={depth} />
+			<span className="ref-scm-tl-contents">
+				<FileTypeIcon fileName={fileName} isDirectory={false} />
+				<span className="ref-scm-name">{fileName}</span>
+				{showDir ? (
+					<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
+				) : null}
+				{/* 行内操作（hover/focus 显示，同源码管理视图 inline actions）：打开更改 + 暂存/取消暂存 + 丢弃 */}
 				<button
 					type="button"
 					className="ref-scm-inline-btn"
-					title={t('scm.ctx.stage')}
+					title={t('scm.ctx.openChange')}
 					onClick={(e) => {
 						e.stopPropagation();
-						actions.stage(rel);
+						actions.openChange(rel);
 					}}
 				>
-					+
+					↔
 				</button>
-			) : null}
-			{section === 'staged' ? (
-				<button
-					type="button"
-					className="ref-scm-inline-btn"
-					title={t('scm.ctx.unstage')}
-					onClick={(e) => {
-						e.stopPropagation();
-						actions.unstage(rel);
-					}}
-				>
-					−
-				</button>
-			) : null}
-			{section !== 'staged' ? (
-				<button
-					type="button"
-					className="ref-scm-inline-btn ref-scm-inline-btn--danger"
-					title={t('scm.ctx.discard')}
-					onClick={(e) => {
-						e.stopPropagation();
-						actions.discard(rel);
-					}}
-				>
-					↺
-				</button>
-			) : null}
-			<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
+				{/* 未暂存分区内未跟踪行不显示内联暂存（避免歧义）；未跟踪分区恒显示暂存入口 */}
+				{(section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked' ? (
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.ctx.stage')}
+						onClick={(e) => {
+							e.stopPropagation();
+							actions.stage(rel);
+						}}
+					>
+						+
+					</button>
+				) : null}
+				{section === 'staged' ? (
+					<button
+						type="button"
+						className="ref-scm-inline-btn"
+						title={t('scm.ctx.unstage')}
+						onClick={(e) => {
+							e.stopPropagation();
+							actions.unstage(rel);
+						}}
+					>
+						−
+					</button>
+				) : null}
+				{section !== 'staged' ? (
+					<button
+						type="button"
+						className="ref-scm-inline-btn ref-scm-inline-btn--danger"
+						title={t('scm.ctx.discard')}
+						onClick={(e) => {
+							e.stopPropagation();
+							actions.discard(rel);
+						}}
+					>
+						↺
+					</button>
+				) : null}
+				<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
+			</span>
 			{menu ? (
 				<ScmContextMenu x={menu.x} y={menu.y} items={buildMenu()} onClose={() => setMenu(null)} />
 			) : null}

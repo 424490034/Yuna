@@ -1,6 +1,7 @@
 import { memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmChangeRow, type ScmRowActions, type ScmRowSelection } from './ScmChangeRow';
+import { ScmTreeIndent } from './ScmTreeIndent';
 import { useI18n } from '../../i18n';
 import type { GitPathStatusMap } from '../../explorer/types';
 import type { ScmTreeNode } from '../../utils/scmResourceTree';
@@ -26,6 +27,7 @@ export const ScmTreeNodes = memo(function ScmTreeNodes({
 	onToggleDir,
 	selection,
 	onDirMenu,
+	depth = 0,
 }: {
 	nodes: ScmTreeNode[];
 	section: ScmSection;
@@ -35,6 +37,8 @@ export const ScmTreeNodes = memo(function ScmTreeNodes({
 	onToggleDir: (rel: string) => void;
 	selection?: ScmRowSelection;
 	onDirMenu?: (rel: string, e: ReactMouseEvent) => void;
+	/** 当前树层级深度（0 = 顶层；每层缩进 8px） */
+	depth?: number;
 }) {
 	const { t } = useI18n();
 	return (
@@ -60,58 +64,60 @@ export const ScmTreeNodes = memo(function ScmTreeNodes({
 								// info 目录行右键菜单（暂存/取消/丢弃文件夹 + 复制路径/显示）
 								onContextMenu={(e) => onDirMenu?.(node.rel, e)}
 							>
-								<span className={`ref-search-group-chev ${open ? '' : 'is-collapsed'}`}>▸</span>
-								<FileTypeIcon fileName={node.name} isDirectory />
-								<span className="ref-scm-tree-dir-name">{node.name}</span>
-								{/* info 目录行内联批量操作（hover/focus 显示，作用域为目录下全部变更；按分区裁剪） */}
-								{section === 'staged' ? (
-									<button
-										type="button"
-										className="ref-scm-inline-btn"
-										title={t('scm.ctx.unstage')}
-										onClick={(e) => {
-											e.stopPropagation();
-											actions.unstage(node.rel);
-										}}
-									>
-										−
-									</button>
-								) : null}
-								{section !== 'staged' && section !== 'conflict' ? (
-									<button
-										type="button"
-										className="ref-scm-inline-btn"
-										title={t('scm.ctx.stage')}
-										onClick={(e) => {
-											e.stopPropagation();
-											actions.stage(node.rel);
-										}}
-									>
-										+
-									</button>
-								) : null}
-								{(() => {
-									// info 丢弃按钮：需组组件装配 discardFolder（回调闭包内无法收窄可选方法，提前取值）
-									const discardFolder = actions.discardFolder;
-									if (section === 'staged' || section === 'conflict' || !discardFolder) {
-										return null;
-									}
-									return (
+								<ScmTreeIndent depth={depth} twistie={<span className={`ref-search-group-chev ${open ? '' : 'is-collapsed'}`}>▸</span>} />
+								<span className="ref-scm-tl-contents">
+									<FileTypeIcon fileName={node.name} isDirectory />
+									<span className="ref-scm-tree-dir-name">{node.name}</span>
+									{/* info 目录行内联批量操作（hover/focus 显示，作用域为目录下全部变更；按分区裁剪） */}
+									{section === 'staged' ? (
 										<button
 											type="button"
-											className="ref-scm-inline-btn ref-scm-inline-btn--danger"
-											title={t('scm.ctx.discard')}
+											className="ref-scm-inline-btn"
+											title={t('scm.ctx.unstage')}
 											onClick={(e) => {
 												e.stopPropagation();
-												discardFolder(node.rel);
+												actions.unstage(node.rel);
 											}}
 										>
-											↺
+											−
 										</button>
-									);
-								})()}
-								{/* info 脏目录标记：含变更的目录行尾圆点（目录装饰语义） */}
-								<span className="ref-scm-tree-dir-dot" aria-hidden />
+									) : null}
+									{section !== 'staged' && section !== 'conflict' ? (
+										<button
+											type="button"
+											className="ref-scm-inline-btn"
+											title={t('scm.ctx.stage')}
+											onClick={(e) => {
+												e.stopPropagation();
+												actions.stage(node.rel);
+											}}
+										>
+											+
+										</button>
+									) : null}
+									{(() => {
+										// info 丢弃按钮：需组组件装配 discardFolder（回调闭包内无法收窄可选方法，提前取值）
+										const discardFolder = actions.discardFolder;
+										if (section === 'staged' || section === 'conflict' || !discardFolder) {
+											return null;
+										}
+										return (
+											<button
+												type="button"
+												className="ref-scm-inline-btn ref-scm-inline-btn--danger"
+												title={t('scm.ctx.discard')}
+												onClick={(e) => {
+													e.stopPropagation();
+													discardFolder(node.rel);
+												}}
+											>
+												↺
+											</button>
+										);
+									})()}
+									{/* info 脏目录标记：含变更的目录行尾圆点（目录装饰语义） */}
+									<span className="ref-scm-tree-dir-dot" aria-hidden />
+								</span>
 							</div>
 							{open ? (
 								<div className="ref-scm-tree-children">
@@ -124,6 +130,7 @@ export const ScmTreeNodes = memo(function ScmTreeNodes({
 										onToggleDir={onToggleDir}
 										selection={selection}
 										onDirMenu={onDirMenu}
+										depth={depth + 1}
 									/>
 								</div>
 							) : null}
@@ -139,6 +146,7 @@ export const ScmTreeNodes = memo(function ScmTreeNodes({
 						actions={actions}
 						showDir={false}
 						selection={selection}
+						depth={depth}
 					/>
 				);
 			})}

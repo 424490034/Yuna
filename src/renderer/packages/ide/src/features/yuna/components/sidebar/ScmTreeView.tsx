@@ -4,7 +4,7 @@ import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeNodes, FALLBACK_XY, type ScmSection } from './ScmTreeNodes';
 import { useI18n } from '../../i18n';
 import type { GitPathStatusMap } from '../../explorer/types';
-import { buildScmTree, sortScmPaths, type ScmPathSortKey, type ScmTreeNode } from '../../utils/scmResourceTree';
+import { buildScmTree, sortScmPaths, type ScmPathSortKey } from '../../utils/scmResourceTree';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 
 /** 分区类型（含未跟踪）由 ScmTreeNodes 定义，此处透传导出以兼容既有引用 */
@@ -132,6 +132,7 @@ export const ScmTreeView = memo(function ScmTreeView({ paths, pathStatus, sectio
 						section={section}
 						actions={actions}
 						selection={selection}
+						depth={-1}
 					/>
 				))}
 			</div>

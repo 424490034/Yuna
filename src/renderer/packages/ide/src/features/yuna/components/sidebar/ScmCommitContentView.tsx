@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../../utils/scmResourceTree';
+import { ScmTreeIndent } from './ScmTreeIndent';
 import { commitStatusBadgeClass } from './scmShared';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 
@@ -39,17 +40,20 @@ type FileRowProps = {
 };
 
 /** 提交内容文件行：图标 + 文件名（+目录）+ 状态徽章 */
-const CommitFileRow = memo(function CommitFileRow({ rel, status, showDir, onOpen }: FileRowProps) {
+const CommitFileRow = memo(function CommitFileRow({ rel, status, showDir, onOpen, depth = 0 }: FileRowProps & { depth?: number }) {
 	const name = basename(rel);
 	const dir = dirnameOf(rel);
 	return (
 		<button type="button" className="ref-scm-commit-row" onClick={() => onOpen(rel)} title={rel}>
-			<span className="ref-scm-commit-icon" aria-hidden>
-				<FileTypeIcon fileName={name} isDirectory={false} />
+			<ScmTreeIndent depth={depth} />
+			<span className="ref-scm-tl-contents">
+				<span className="ref-scm-commit-icon" aria-hidden>
+					<FileTypeIcon fileName={name} isDirectory={false} />
+				</span>
+				<span className="ref-scm-commit-name">{name}</span>
+				{showDir ? <span className="ref-scm-commit-dir">{dir}</span> : <span className="ref-scm-commit-dir" aria-hidden />}
+				<span className={`ref-scm-badge ${commitStatusBadgeClass(status)}`}>{status.trim().charAt(0) || '•'}</span>
 			</span>
-			<span className="ref-scm-commit-name">{name}</span>
-			{showDir ? <span className="ref-scm-commit-dir">{dir}</span> : <span className="ref-scm-commit-dir" aria-hidden />}
-			<span className={`ref-scm-badge ${commitStatusBadgeClass(status)}`}>{status.trim().charAt(0) || '•'}</span>
 		</button>
 	);
 });
@@ -61,12 +65,15 @@ const CommitTreeNodes = memo(function CommitTreeNodes({
 	collapsed,
 	onToggleDir,
 	onOpen,
+	depth = 0,
 }: {
 	nodes: ScmTreeNode[];
 	statusByRel: Map<string, string>;
 	collapsed: Set<string>;
 	onToggleDir: (rel: string) => void;
 	onOpen: (rel: string) => void;
+	/** 当前树层级深度（0 = 顶层；每层缩进 8px） */
+	depth?: number;
 }) {
 	return (
 		<>
@@ -82,9 +89,11 @@ const CommitTreeNodes = memo(function CommitTreeNodes({
 								title={node.rel}
 								onClick={() => onToggleDir(node.rel)}
 							>
-								<span className={`ref-search-group-chev ${open ? '' : 'is-collapsed'}`}>▸</span>
-								<FileTypeIcon fileName={node.name} isDirectory />
-								<span className="ref-scm-commit-dir-name">{node.name}</span>
+								<ScmTreeIndent depth={depth} twistie={<span className={`ref-search-group-chev ${open ? '' : 'is-collapsed'}`}>▸</span>} />
+								<span className="ref-scm-tl-contents">
+									<FileTypeIcon fileName={node.name} isDirectory />
+									<span className="ref-scm-commit-dir-name">{node.name}</span>
+								</span>
 							</button>
 							{open ? (
 								<div className="ref-scm-commit-tree-children">
@@ -94,13 +103,23 @@ const CommitTreeNodes = memo(function CommitTreeNodes({
 										collapsed={collapsed}
 										onToggleDir={onToggleDir}
 										onOpen={onOpen}
+										depth={depth + 1}
 									/>
 								</div>
 							) : null}
 						</div>
 					);
 				}
-				return <CommitFileRow key={node.rel} rel={node.rel} status={statusByRel.get(node.rel) ?? ''} showDir={false} onOpen={onOpen} />;
+				return (
+					<CommitFileRow
+						key={node.rel}
+						rel={node.rel}
+						status={statusByRel.get(node.rel) ?? ''}
+						showDir={false}
+						onOpen={onOpen}
+						depth={depth}
+					/>
+				);
 			})}
 		</>
 	);
@@ -159,7 +178,7 @@ export const ScmCommitContentView = memo(function ScmCommitContentView({ files, 
 		return (
 			<div className="ref-scm-commit-content is-list">
 				{sortedPaths.map((rel) => (
-					<CommitFileRow key={rel} rel={rel} status={statusByRel.get(rel) ?? ''} showDir onOpen={onOpenFile} />
+					<CommitFileRow key={rel} rel={rel} status={statusByRel.get(rel) ?? ''} showDir onOpen={onOpenFile} depth={-1} />
 				))}
 			</div>
 		);

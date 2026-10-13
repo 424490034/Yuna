@@ -18169,7 +18169,7 @@ button.ref-scm-section-head--toggle:hover {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   min-height: 22px;
   padding: 1px 4px;
   border-radius: 4px;
@@ -18268,23 +18268,38 @@ button.ref-scm-section-head--toggle:hover {
   max-width: none;
 }
 
-/* info SCM 文件夹树：子级缩进容器（层级缩进由嵌套实现，左缘淡竖线为层级参考线） */
-.ref-scm-tree-children {
-  margin-left: 11px;
-  border-left: 1px solid color-mix(in srgb, var(--void-border) 72%, transparent);
+/* info SCM 树行 VS Code 缩进模型：每层 8px 参考线 + 16px twistie 槽 + 内容区（内容起点 = 16 + depth*8） */
+.ref-scm-tl-guide {
+  flex: 0 0 8px;
+  align-self: stretch;
+  /* info 参考线画在缩进格右缘，落在各级祖先 twistie 槽的中心（父目录箭头正下方） */
+  border-right: 1px solid color-mix(in srgb, var(--void-border) 60%, transparent);
+  opacity: 0;
+  transition: opacity 0.1s linear;
 }
 
-/* info SCM 文件夹树：子项行缩进参考线拐角横线（标准树 ├ 连接，列表模式行不在树内不绘制） */
-.ref-scm-tree-children .ref-scm-tree-dir-row::before,
-.ref-scm-tree-children .ref-scm-row::before {
-  content: '';
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  width: 12px;
-  height: 1px;
-  background: color-mix(in srgb, var(--void-border) 72%, transparent);
-  pointer-events: none;
+/* info 参考线默认隐藏，树/提交内容 hover 时显现（非活动参考线隐藏语义） */
+.ref-scm-tree:hover .ref-scm-tl-guide,
+.ref-scm-commit-content:hover .ref-scm-tl-guide {
+  opacity: 1;
+}
+
+/* info twistie 固定槽：目录放展开箭头，文件留空槽（占位使同级内容左缘一致） */
+.ref-scm-tl-twistie {
+  flex: 0 0 16px;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* info 内容区：图标 + 名称 + 徽标 + 行内操作（行内间距在此承载，行本身 gap 归零以让参考线相接） */
+.ref-scm-tl-contents {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* info SCM 文件夹树：目录行（chevron + 文件夹图标 + 名称 + 脏标记点） */
@@ -18292,7 +18307,7 @@ button.ref-scm-section-head--toggle:hover {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   min-height: 22px;
   padding: 1px 4px;
   border-radius: 4px;
@@ -19148,7 +19163,7 @@ button.ref-scm-section-head--toggle:hover {
 .ref-scm-commit-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   min-height: 20px;
   width: 100%;
   padding: 1px 6px;
@@ -19189,16 +19204,15 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-3);
 }
 
-/* info 提交内容树：子级缩进（层级参考线，与变更树同款） */
+/* info 提交内容树：子级缩进由行内 ScmTreeIndent 承载（与变更树同款 VS Code 模型） */
 .ref-scm-commit-tree-children {
-  margin-left: 11px;
-  border-left: 1px solid color-mix(in srgb, var(--void-border) 72%, transparent);
+  display: block;
 }
 
 .ref-scm-commit-dir-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   min-height: 20px;
   width: 100%;
   padding: 1px 6px;
