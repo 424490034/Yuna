@@ -42,6 +42,7 @@ import {
   type TerminalStartPageProfile,
 } from './terminalWindow/TerminalStartPage';
 import {
+  applyWindowProjectPathToPayload,
   buildTerminalProfileTarget,
   buildTermSessionCreatePayload,
   getBuiltinTerminalProfiles,
@@ -1031,11 +1032,14 @@ const MemoTerminalTabView = memo(TerminalTabView);
 type Props = {
   t: TFunction;
   forceStartPage?: boolean;
+  /** 调用方工作区根：作为新终端会话的缺省工作目录（profile 未显式配置 cwd 时生效） */
+  projectPath?: string;
 };
 
 export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   t,
   forceStartPage = false,
+  projectPath = '',
 }: Props) {
   const shell = window.yunaShell;
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -1418,6 +1422,8 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
           ? withTerminalWindowProfileLabel(resolvedProfile, t)
           : null;
         const payload = profile ? buildTermSessionCreatePayload(profile) : {};
+        // 独立终端窗口：调用方工作区根作为缺省 cwd（profile 未配置 cwd 且非 SSH 会话时才补）
+        applyWindowProjectPathToPayload(payload, projectPath);
         // mise 终端：注入标记由主进程追加 mise 隔离环境（CodeCli 工具可直接调用）
         if (options?.mise) {
           payload.mise = true;
@@ -1452,7 +1458,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
         creatingRef.current = false;
       }
     },
-    [shell, t, terminalSettings],
+    [shell, t, terminalSettings, projectPath],
   );
 
   createSessionRef.current = createSession;

@@ -78,6 +78,12 @@ export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
 /** 阈值环境变量（部署级覆盖；非法/非正值回落默认） */
 export const AUTO_BACKGROUND_THRESHOLD_ENV = 'YUAN_AUTO_BACKGROUND_THRESHOLD_MS';
 
+/** 长命任务阈值环境变量（部署级覆盖；非法/非正值回落默认） */
+export const LONG_RUNNING_JOB_ENV = 'YUAN_LONG_RUNNING_JOB_MS';
+
+/** 长命任务默认阈值（毫秒）：超过后视为常驻，不再阻塞等待与出队齐活判定 */
+export const DEFAULT_LONG_RUNNING_JOB_MS = 10 * 60 * 1000;
+
 /** 读取自动转后台阈值（毫秒）：env 覆盖 > 默认 60s */
 export function getAutoBackgroundThresholdMs(): number {
   const raw = process.env[AUTO_BACKGROUND_THRESHOLD_ENV];
@@ -88,13 +94,33 @@ export function getAutoBackgroundThresholdMs(): number {
   return DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS;
 }
 
-/** 后台化 notice 文案（steer 前缀区分触发原因） */
-export function formatIdeBackgroundNotice(jobId: string, steer: boolean): string {
+/** 读取长命任务阈值（毫秒）：env 覆盖 > 默认 10 分钟 */
+export function getLongRunningJobThresholdMs(): number {
+  const raw = process.env[LONG_RUNNING_JOB_ENV];
+  const parsed = raw ? Number(raw) : NaN;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return DEFAULT_LONG_RUNNING_JOB_MS;
+}
+
+/**
+ * 后台化 notice 文案（steer 前缀区分触发原因）。
+ * 常驻服务（dev server / watcher）不会自行结束，文案改为明确「不要等它」，
+ * 否则模型会误以为「完成时自动投递」而持续等待一个永不结束的任务。
+ */
+export function formatIdeBackgroundNotice(
+  jobId: string,
+  steer: boolean,
+  persistent = false,
+): string {
   const reason = steer ? 'Backgrounded early due to a new user message.\n' : '';
-  return (
-    `${reason}[command backgrounded: id=${jobId}]\n` +
-    '(still running without timeout; the full result will be delivered automatically as a new message when it finishes — do not re-run it. Check status with job_status if needed.)'
-  );
+  const body = persistent
+    ? '(this looks like a long-running service (dev server / watcher): it will NOT exit on its own, ' +
+      'so there is no result to wait for — do not poll or re-run it. Stop it when it is no longer needed, ' +
+      'or the user can stop it from the composer. Use job_status only if you need its current output.)'
+    : '(still running without timeout; the full result will be delivered automatically as a new message when it finishes — do not re-run it. Check status with job_status if needed.)';
+  return `${reason}[command backgrounded: id=${jobId}]\n${body}`;
 }
 
 /** 任务行单条渲染（job_status 工具输出格式；状态行 + 结果尾部裁剪） */
@@ -124,6 +150,8 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
   }
   if (!manager) {
     manager = new IdeAsyncJobManagerCore({
+      // info 长命任务自动降级阈值：运行超过该时长的任务视为常驻，不再阻塞等待与出队
+      longRunningThresholdMs: getLongRunningJobThresholdMs(),
       onSettle: (info) => {
         wiring?.onJobSettled?.(info);
       },

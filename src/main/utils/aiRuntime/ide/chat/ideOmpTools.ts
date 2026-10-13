@@ -1,4 +1,4 @@
-// info IDE 侧 omp 工具适配：omp 模式下把 omp 五件套（read/write/edit/grep/glob）接入 IDE agent 工具集
+// info IDE 侧 omp 工具适配：omp 模式下把 omp 文件套件（read/write/edit/grep/glob/ast_grep）接入 IDE agent 工具集
 // info 模型契约与 omp 官方一致（原名 + 描述 + 参数），执行经 OmpWorkerClient RPC
 // info write/edit 复用 IDE 既有审批门（gate key 沿用 write_file/edit_file，权限规则存量兼容）+ 写前快照 + 触碰徽标
 
@@ -11,7 +11,9 @@ import { createOmpProxyTools, refreshOmpProxyDescriptions } from '../../../ai/to
 import type { OmpWorkerClient } from '../../../ai/tools/omp/OmpWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
+import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
 import { runWithRequestContext } from '../../core/requestContext';
+import { OMP_PROMPT_SYNC_TOOLS } from '../prompts/ompPromptSyncCore';
 // info type-only 引用（编译期擦除，不产生对 ideChatService 的运行时依赖）
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
@@ -140,15 +142,33 @@ function toRelativePath(rawPath: string, workspaceRoot: string): string {
 /** 审批等待兜底信号（无轮次 signal 时使用，永不中止） */
 const NEVER_ABORTED_SIGNAL = new AbortController().signal;
 
+/** omp 工具名 → 提示词目录 key 映射（源自同步清单，供 tool.omp* 覆盖生效解析） */
+const OMP_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
+  OMP_PROMPT_SYNC_TOOLS.map((mapping) => [mapping.tool, mapping.key]),
+);
+
+/** omp 工具名 → 审批门 key 映射（复用 IDE 存量权限规则：edit_file/write_file/run_command） */
+const OMP_TOOL_GATE_KEY: Record<string, string> = {
+  write: 'write_file',
+  edit: 'edit_file',
+  bash: 'run_command',
+};
+
 /** 构建单个 omp 工具的 IDE aiTool 包装 */
 function buildIdeOmpTool(
   proxyTool: AnyAgentTool,
   options: IdeOmpToolOptions,
 ): IdeOmpToolEntry {
-  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit';
+  // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
+  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'bash';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
+  // info 设置面板 tool.omp* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
+  // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
+  const overrideKey = OMP_TOOL_PROMPT_KEY[proxyTool.name];
+  const baseDescription =
+    (overrideKey ? catalogPromptOverride(overrideKey) : null) ?? proxyTool.description;
   return aiTool({
-    description: `${proxyTool.description}${workspaceHint}`,
+    description: `${baseDescription}${workspaceHint}`,
     inputSchema: resolveToolInputSchema(proxyTool.parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
@@ -185,7 +205,8 @@ function buildIdeOmpTool(
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
-        const gateKey = proxyTool.name === 'edit' ? 'edit_file' : 'write_file';
+        // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）
+        const gateKey = OMP_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
         const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, { path: relPath });
         const approved =
           gate.action !== 'ask'
@@ -279,7 +300,7 @@ export function resolveOmpTierModelName(
   return threadModelId;
 }
 
-/** 构建 IDE 侧 omp 五件套工具集（omp 原名：read/write/edit/grep/glob；edit 描述按活跃模型分档刷新） */
+/** 构建 IDE 侧 omp 工具集（omp 原名：read/write/edit/grep/glob/ast_grep；edit 描述按活跃模型分档刷新） */
 export async function buildIdeOmpToolEntries(
   options: IdeOmpToolOptions,
 ): Promise<Record<string, IdeOmpToolEntry>> {

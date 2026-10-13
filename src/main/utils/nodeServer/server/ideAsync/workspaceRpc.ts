@@ -451,9 +451,12 @@ function updateRoot(rootRaw: string): string {
   snapshot.root = root;
   // info 挂载目录即 folder 身份（原工作区身份随切走而弃）：
   // info untitled 临时标记一并清除（切走即弃），否则残留标记会让后续 addReference 误判 untitled 态
+  const carriedConfigPath = snapshot.untitledConfigPath;
   snapshot.untitledConfigPath = null;
   snapshot.identity = folderIdentityOf(root);
-  snapshot.recents = [root, ...snapshot.recents.filter((p) => p !== root)].slice(
+  const keptRecents = snapshot.recents.filter((p) => p !== root && p !== carriedConfigPath);
+  // info 被切走的 untitled 组合工作区补入最近列表：其无其他 UI 入口，不保留则其下历史会话只能靠手选文件找回
+  snapshot.recents = [root, ...(carriedConfigPath ? [carriedConfigPath] : []), ...keptRecents].slice(
     0,
     recentsLimit(),
   );
@@ -1293,6 +1296,12 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           seed.identity = workspaceFileIdentityOf(configPath);
           seed.untitledConfigPath = configPath;
         }
+        // info 临时工作区补入最近列表（跨窗口共享）：未命名组合工作区无其他 UI 入口，
+        // info 不收录则重启后无法从「最近打开」找回，其下历史会话列表将不可见
+        seed.recents = [configPath, ...seed.recents.filter((p) => p !== configPath)].slice(
+          0,
+          recentsLimit(),
+        );
         writeSnapshot(seed);
         return { ok: true, configPath, root: path.resolve(mainRoot) };
       }
@@ -1301,6 +1310,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       const after = readSnapshot();
       after.untitledConfigPath = configPath;
       after.identity = workspaceFileIdentityOf(configPath);
+      // info 临时工作区补入最近列表：未命名组合工作区无其他 UI 入口，不收录则重启后无法从「最近打开」找回
+      after.recents = [configPath, ...after.recents.filter((p) => p !== configPath)].slice(
+        0,
+        recentsLimit(),
+      );
       writeSnapshot(after);
       return { ok: true, configPath, root: path.resolve(mainRoot) };
     }

@@ -42,6 +42,8 @@ type UseBottomQueuePanelParams = {
 	composerSegments: ComposerSegment[];
 	/** 底部草稿 setter（编辑回填/flush 合并写入入口） */
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
+	/** 队列操作失败反馈（可见提示）：失败不再静默，避免「点了没反应」 */
+	onFeedback?: (ok: boolean, text: string) => void;
 };
 
 /** 退场动画时长：与 CSS 退场关键帧 220ms 一致，跑完再卸载 */
@@ -59,6 +61,7 @@ export function useBottomQueuePanel({
 	conversationRenderKey,
 	composerSegments,
 	setComposerSegments,
+	onFeedback,
 }: UseBottomQueuePanelParams) {
 	// 当前线程与草稿经 ref 读取最新值，避免异步回调闭包过期
 	const threadIdRef = useRef<string | null>(threadId);
@@ -109,6 +112,7 @@ export function useBottomQueuePanel({
 		threadIdRef,
 		composerSegmentsRef,
 		setComposerSegments,
+		onFeedback,
 	});
 
 	// 切换到某会话时，若其存在被释放/失败的暂存条目则合并进草稿（离屏补投递）

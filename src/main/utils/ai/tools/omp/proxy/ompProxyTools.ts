@@ -1,4 +1,4 @@
-// info omp 代理工具工厂：把 omp 上游五件套（read/write/edit/grep/glob）包装为 yuan AnyAgentTool
+// info omp 代理工具工厂：把 omp 上游文件套件（read/write/edit/grep/glob/ast_grep）包装为 yuan AnyAgentTool
 // info 名称/描述/参数 schema 全部取自 omp 上游目录（dump 产物），执行经 OmpWorkerClient RPC 透传
 // info 审批面：write/edit 为 dangerous + forceApproval（审批拒绝时不会进入 worker）
 
@@ -75,7 +75,8 @@ async function executeOmpProxy(
 /** 构建单个 omp 代理工具（审批/只读标记按 omp 工具语义映射） */
 function buildOmpProxyTool(client: OmpWorkerClient, tool: OmpToolName): AnyAgentTool {
   const entry = getOmpToolCatalogEntry(tool);
-  const isMutating = tool === 'write' || tool === 'edit';
+  // info 写类与命令执行类工具统一走危险 + 强审批（bash 可产生任意副作用，须用户审批兜底）
+  const isMutating = tool === 'write' || tool === 'edit' || tool === 'bash';
   return {
     name: entry.name,
     description: entry.description,
@@ -92,7 +93,7 @@ function buildOmpProxyTool(client: OmpWorkerClient, tool: OmpToolName): AnyAgent
   };
 }
 
-/** 创建 omp 代理工具集（Phase 1 五件套，顺序与协议白名单一致） */
+/** 创建 omp 代理工具集（Phase 1 五件套 + Phase 2 只读 ast_grep，顺序与协议白名单一致） */
 export function createOmpProxyTools(options?: { client?: OmpWorkerClient }): AnyAgentTool[] {
   const client = options?.client ?? getOmpWorkerClient();
   return OMP_TOOL_NAMES.map((tool) => buildOmpProxyTool(client, tool));

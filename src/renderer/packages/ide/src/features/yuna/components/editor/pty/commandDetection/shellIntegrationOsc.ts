@@ -97,7 +97,12 @@ export interface ShellIntegrationOscHandle extends IDisposable {
  * 挂载 shell integration OSC 适配器（上游 ShellIntegrationAddon.activate 1:1）。
  * 返回可释放句柄；未识别的子序列返回 false 交回 xterm 默认处理。
  */
-export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: string): ShellIntegrationOscHandle {
+export function attachShellIntegrationOsc(
+	term: Terminal,
+	sink: OscSink,
+	nonce: string,
+	platform: string,
+): ShellIntegrationOscHandle {
 	/** 已见序列集合（上游 _seenSequences） */
 	const seenSequences = new Set<string>();
 	/** 当前状态（上游 _status；FinalTerm 首条到达即提升，VSCode 到达即覆盖） */
@@ -350,23 +355,52 @@ export function attachShellIntegrationOsc(term: Terminal, sink: OscSink, nonce: 
 
 	/** cwd 组合更新：sanitize → commandDetection.setCwd（上游 _updateCwd 1:1） */
 	const updateCwd = (value: string, isTrusted: boolean = true): void => {
-		const sanitized = sanitizeCwd(value);
+		const sanitized = sanitizeCwd(value, platform);
 		sink.setCwd(sanitized, isTrusted);
 	};
 
+	/**
+	 * OSC handler 异常隔离：xterm 的 parser 不捕获 handler 抛错，
+	 * 单条序列处理异常会中断整条 write 管线，终端将不再输出（表现为白屏）。
+	 * 隔离后仅记录异常并交回 xterm 默认处理，避免一条坏序列毁掉整个终端。
+	 */
+	const guardOscHandler =
+		(name: string, handler: (data: string) => boolean): ((data: string) => boolean) =>
+		(data: string): boolean => {
+			try {
+				return handler(data);
+			} catch (error) {
+				// error 序列异常与终端输出解耦，仅记录不中断
+				console.error(`[shell-integration-osc] ${name} 序列处理异常，已隔离：`, error);
+				return false;
+			}
+		};
+
 	/** 633 路注册（常驻，随返回句柄释放） */
-	const vscodeHandler = term.parser.registerOscHandler(ShellIntegrationOscPs.VSCode, (data) => handleVSCodeSequence(data));
+	const vscodeHandler = term.parser.registerOscHandler(
+		ShellIntegrationOscPs.VSCode,
+		guardOscHandler('633', (data) => handleVSCodeSequence(data)),
+	);
 	/** 1337 路注册（常驻） */
-	const itermHandler = term.parser.registerOscHandler(ShellIntegrationOscPs.ITerm, (data) => doHandleITermSequence(data));
+	const itermHandler = term.parser.registerOscHandler(
+		ShellIntegrationOscPs.ITerm,
+		guardOscHandler('1337', (data) => doHandleITermSequence(data)),
+	);
 	/** 7 路注册（常驻） */
-	const setCwdHandler = term.parser.registerOscHandler(ShellIntegrationOscPs.SetCwd, (data) => doHandleSetCwd(data));
+	const setCwdHandler = term.parser.registerOscHandler(
+		ShellIntegrationOscPs.SetCwd,
+		guardOscHandler('7', (data) => doHandleSetCwd(data)),
+	);
 	/** 9 路注册（常驻） */
 	const windowsFriendlyCwdHandler = term.parser.registerOscHandler(
 		ShellIntegrationOscPs.SetWindowsFriendlyCwd,
-		(data) => doHandleSetWindowsFriendlyCwd(data),
+		guardOscHandler('9', (data) => doHandleSetWindowsFriendlyCwd(data)),
 	);
 	/** 133 路注册（上游 _commonProtocolDisposables：dispose 时移除） */
-	const finalTermHandler = term.parser.registerOscHandler(ShellIntegrationOscPs.FinalTerm, (data) => handleFinalTermSequence(data));
+	const finalTermHandler = term.parser.registerOscHandler(
+		ShellIntegrationOscPs.FinalTerm,
+		guardOscHandler('133', (data) => handleFinalTermSequence(data)),
+	);
 
 	return {
 		/** 当前状态 */

@@ -138,6 +138,8 @@ export type RoleModelSettings = {
 	summary?: string;
 	/** 智能 commit 信息生成 */
 	commit?: string;
+	/** 旁路审阅 advisor（第二模型逐轮审阅主模型动作，产出分级旁注） */
+	advisor?: string;
 };
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */

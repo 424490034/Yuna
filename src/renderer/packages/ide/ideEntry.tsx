@@ -56,6 +56,8 @@ import './src/features/yuna/styles/theme-light.css';
 import './src/features/yuna/styles/motion.css';
 import './src/features/yuna/styles/mac-codex.css';
 import './src/features/yuna/styles/terminal-window.css';
+// info 追加样式补充文件（新样式统一落此，避免继续膨胀 index.css）
+import './src/features/yuna/styles/appended.css';
 
 // info 初始化 axios 全局配置（nodeServer /api 基址 + 拦截器）
 setupIdeAxios();
@@ -94,7 +96,8 @@ const root = createRoot(container);
 
 // info 引导看门狗：dev 态 vite 按需编译偶发模块请求挂起（import 永不 resolve 且无任何异常），
 // info 超时自动 reload 一次重试（sessionStorage 限一次防循环；重载后模块缓存已热恢复更快）
-const BOOT_WATCHDOG_MS = 30_000;
+// info 开发态单步预算更宽（见 BOOT_STEP_BUDGET_MS），看门狗须高于单步预算，否则首次启动会被 reload 打断
+const BOOT_WATCHDOG_MS = import.meta.env.DEV ? 90_000 : 30_000;
 const BOOT_RELOADED_KEY = 'yuna-ide-boot-reloaded';
 let bootSettled = false;
 const bootWatchdog = window.setTimeout(() => {
@@ -110,7 +113,9 @@ const bootWatchdog = window.setTimeout(() => {
 // info 扩展宿主会话就绪等待），而「挂起」既不 resolve 也不 reject：末尾 catch 与 30s 看门狗都救不回来
 // info （看门狗只重载一次，重载后再次挂起即永久白屏，正是生产编辑器窗口看不到终端的原因）。
 // info 故给每步设上限，超时按「降级」继续——扩展能力可降级，启动本身不可降级。
-const BOOT_STEP_BUDGET_MS = 12_000;
+// info 开发态 vite 按需编译 + 大依赖图（monaco / App 分包）首次求值远慢于生产静态产物，放宽到 60s；
+// info 生产加载快，保留 12s 兜底，避免异常时白屏等待过久
+const BOOT_STEP_BUDGET_MS = import.meta.env.DEV ? 60_000 : 12_000;
 
 /** 给引导步骤加上限：超时 resolve undefined 并告警，异常照常 reject 交给调用方降级 */
 function raceBootStep<T>(step: Promise<T>, label: string, budgetMs = BOOT_STEP_BUDGET_MS): Promise<T | undefined> {

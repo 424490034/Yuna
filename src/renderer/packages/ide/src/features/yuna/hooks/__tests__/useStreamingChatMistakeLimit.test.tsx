@@ -52,6 +52,8 @@ function makeAgent(
 function buildSubscriptionRuntime(options: { inFlight: string | null; current: string }) {
   let chatHandler: ((raw: unknown) => void) | null = null;
   const setMistakeLimitRequest = jest.fn();
+  const setAwaitingReply = jest.fn();
+  const markAwaitingAsyncWork = jest.fn();
   const runtime = {
     shell: {
       subscribeChat: jest.fn((cb: (raw: unknown) => void) => {
@@ -73,6 +75,9 @@ function buildSubscriptionRuntime(options: { inFlight: string | null; current: s
     markFirstToken: jest.fn(),
     setStreaming: jest.fn(),
     setStreamingThinking: jest.fn(),
+    setAwaitingReply,
+    setStreamingThreadId: jest.fn(),
+    markAwaitingAsyncWork,
     setToolApprovalRequest: jest.fn(),
     setRootUserInputRequest: jest.fn(),
     clearRootUserInputRequest: jest.fn(),
@@ -108,6 +113,8 @@ function buildSubscriptionRuntime(options: { inFlight: string | null; current: s
   return {
     runtime,
     setMistakeLimitRequest,
+    setAwaitingReply,
+    markAwaitingAsyncWork,
     /** 向已挂载的订阅推送一条 chat 流事件 */
     push: (payload: unknown) => chatHandler?.(payload),
   };
@@ -261,5 +268,47 @@ describe('useStreamingChatControls editResend 错误透传', () => {
     });
 
     expect(ctx.flashComposerAttachErr).toHaveBeenCalledWith('errors.chatInFlight');
+  });
+});
+
+describe('「等后台任务」标记写入（与生成态分离）', () => {
+  it('done 带 awaitingAsyncWork 时标记该线程等待后台（不误置查看线程的生成态）', () => {
+    const ctx = buildSubscriptionRuntime({ inFlight: 't1', current: 't2' });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    act(() => {
+      ctx.push({ type: 'done', threadId: 't1', text: 'ok', awaitingAsyncWork: true });
+    });
+
+    expect(ctx.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', true);
+    // 非当前查看线程：本窗口生成态不应被置真
+    expect(ctx.setAwaitingReply).not.toHaveBeenCalled();
+  });
+
+  it('普通 done 会清除该线程的等待后台标记', () => {
+    const ctx = buildSubscriptionRuntime({ inFlight: 't1', current: 't2' });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    act(() => {
+      ctx.push({ type: 'done', threadId: 't1', text: 'ok' });
+    });
+
+    expect(ctx.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', false);
+  });
+
+  it('queue_dispatched 与 error 都清除等待后台标记（回到生成 / 终态语义）', () => {
+    const dispatched = buildSubscriptionRuntime({ inFlight: 't1', current: 't2' });
+    renderHook(() => useStreamingChatSubscription(dispatched.runtime));
+    act(() => {
+      dispatched.push({ type: 'queue_dispatched', threadId: 't1' });
+    });
+    expect(dispatched.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', false);
+
+    const errored = buildSubscriptionRuntime({ inFlight: 't1', current: 't2' });
+    renderHook(() => useStreamingChatSubscription(errored.runtime));
+    act(() => {
+      errored.push({ type: 'error', threadId: 't1', message: 'boom' });
+    });
+    expect(errored.markAwaitingAsyncWork).toHaveBeenCalledWith('t1', false);
   });
 });

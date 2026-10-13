@@ -10,6 +10,7 @@ import { BM25 } from './BM25';
 import { knowledgeRerankService } from './KnowledgeRerankService';
 import { mmrRerank } from './knowledgeMmr';
 import { normalizeBm25Scores } from './knowledgeBm25Score';
+import { resolveHybridWeights, weightedRrfScores } from './knowledgeQueryIntent';
 import { aiLogger } from '../../../logger';
 import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 
@@ -42,13 +43,6 @@ interface SearchResultInternal {
   item: AIKnowledgeItem;
 }
 
-// info RRF 合并后的中间结果
-interface RrfMergedResult {
-  chunk: AIKnowledgeChunk;
-  item: AIKnowledgeItem;
-  score: number;
-}
-
 // info 将 Buffer 反序列化为 Float32Array
 function bufferToVector(buffer: Buffer): number[] {
   const floatArray = new Float32Array(buffer.buffer, buffer.byteOffset, buffer.length / 4);
@@ -74,40 +68,6 @@ function cosineSimilarity(a: number[], b: number[]): number {
   }
 
   return dot / denominator;
-}
-
-// info RRF (Reciprocal Rank Fusion) 合并两个排序列表
-function rrfMerge(
-  vectorResults: SearchResultInternal[],
-  keywordResults: SearchResultInternal[],
-  k = 60,
-): RrfMergedResult[] {
-  const scoreMap = new Map<string, number>();
-
-  vectorResults.forEach((r, i) => {
-    scoreMap.set(r.chunk.id, 1 / (k + i + 1));
-  });
-
-  keywordResults.forEach((r, i) => {
-    const prev = scoreMap.get(r.chunk.id) ?? 0;
-    scoreMap.set(r.chunk.id, prev + 1 / (k + i + 1));
-  });
-
-  const merged: RrfMergedResult[] = [];
-  for (const [chunkId, score] of scoreMap) {
-    const vr = vectorResults.find((r) => r.chunk.id === chunkId);
-    const kr = keywordResults.find((r) => r.chunk.id === chunkId);
-    const entry = vr ?? kr;
-    if (entry) {
-      merged.push({
-        chunk: entry.chunk,
-        item: entry.item,
-        score: Number(score.toFixed(4)),
-      });
-    }
-  }
-
-  return merged.sort((a, b) => b.score - a.score);
 }
 
 // info 内部搜索过取因子：实际取 topK * OVERFETCH_FACTOR 条用于排序，再截断回 topK
@@ -310,7 +270,9 @@ class KnowledgeSearchServiceClass implements ILifecycle {
     topK: number,
     _alpha: number,
   ): Promise<SearchResultInternal[]> {
-    // info 尝试使用 KnowledgeIndexStore 的 hybrid 搜索
+    // info 查询意图偏置：时间/事实类查询提高关键词权重，流程/实体类提高向量权重（替代固定 alpha）
+    const { vecWeight, ftsWeight } = resolveHybridWeights(query, _alpha);
+    // info 尝试使用 KnowledgeIndexStore 的 hybrid 搜索（alpha 取意图归一后的向量权重）
     try {
       const indexStore = knowledgeIndexStoreCache.get(String(baseId));
       const indexResults = indexStore.search({
@@ -318,7 +280,7 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         mode: 'hybrid',
         topK: topK * 2,
         queryVector: new Float32Array(queryVector),
-        alpha: _alpha,
+        alpha: vecWeight,
       });
 
       return (await this.enrichIndexResults(baseId, indexResults, topK)).slice(
@@ -326,7 +288,7 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         topK,
       );
     } catch {
-      // info hybrid 索引不可用时，回退到分别搜索 + RRF 合并
+      // info hybrid 索引不可用时，回退到分别搜索 + 意图加权 RRF 合并
       const [vectorResults, keywordResults] = await Promise.all([
         this.vectorSearch(baseId, queryVector, topK * 2),
         this.fts5Search(baseId, query, topK).then((r) =>
@@ -334,13 +296,30 @@ class KnowledgeSearchServiceClass implements ILifecycle {
         ),
       ]);
 
-      const merged = rrfMerge(vectorResults, keywordResults).slice(0, topK);
-      return merged.map((r) => ({
-        chunk: r.chunk,
-        item: r.item,
-        similarity: 0,
-        keywordScore: r.score,
-      }));
+      const scores = weightedRrfScores(
+        vectorResults,
+        keywordResults,
+        { vecWeight, ftsWeight },
+      );
+      // info 命中条目按 chunkId 去重（向量与关键词两路同一 chunk 取任一路的条目数据）
+      const byChunkId = new Map<string, SearchResultInternal>();
+      for (const result of [...vectorResults, ...keywordResults]) {
+        if (!byChunkId.has(result.chunk.id)) {
+          byChunkId.set(result.chunk.id, result);
+        }
+      }
+      return [...scores.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, topK)
+        .map(([chunkId, score]) => {
+          const entry = byChunkId.get(chunkId)!;
+          return {
+            chunk: entry.chunk,
+            item: entry.item,
+            similarity: 0,
+            keywordScore: Number(score.toFixed(4)),
+          };
+        });
     }
   }
 

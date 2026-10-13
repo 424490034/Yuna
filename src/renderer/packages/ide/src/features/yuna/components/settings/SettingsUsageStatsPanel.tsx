@@ -260,6 +260,16 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 		void refresh();
 	}, [refresh]);
 
+	// info 订阅用量版本变更：主进程写入后版本递增，本面板据此重取（节流合并高频写入）
+	useEffect(() => {
+		const unsubscribe = shell?.subscribeUsageStatsChanged?.(() => {
+			void refresh();
+		});
+		return () => {
+			unsubscribe?.();
+		};
+	}, [shell, refresh]);
+
 	const pickDataDir = useCallback(async () => {
 		if (!shell) {
 			return;

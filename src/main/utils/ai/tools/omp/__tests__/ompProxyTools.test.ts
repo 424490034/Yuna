@@ -18,9 +18,9 @@ function makeMockClient(): { client: OmpWorkerClient; calls: OmpCallInput[]; cal
 }
 
 describe('omp 代理工具', () => {
-  it('五件套名称/描述/参数 schema 与 omp 原版目录一致', () => {
+  it('工具套件名称/描述/参数 schema 与 omp 原版目录一致', () => {
     const tools = createOmpProxyTools({ client: makeMockClient().client });
-    expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob']);
+    expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'bash']);
     for (const tool of tools) {
       const entry = getOmpToolCatalogEntry(tool.name as 'read');
       expect(tool.description).toBe(entry.description);
@@ -28,16 +28,16 @@ describe('omp 代理工具', () => {
     }
   });
 
-  it('审批/只读标记：write/edit 强审批，read/grep/glob 只读', () => {
+  it('审批/只读标记：write/edit/bash 强审批，read/grep/glob/ast_grep 只读', () => {
     const tools = createOmpProxyTools({ client: makeMockClient().client });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    for (const mutating of ['write', 'edit']) {
+    for (const mutating of ['write', 'edit', 'bash']) {
       const tool = byName.get(mutating);
       expect(tool?.dangerous).toBe(true);
       expect(tool?.forceApproval).toBe(true);
       expect(tool?.readOnly).toBe(false);
     }
-    for (const readonlyTool of ['read', 'grep', 'glob']) {
+    for (const readonlyTool of ['read', 'grep', 'glob', 'ast_grep']) {
       const tool = byName.get(readonlyTool);
       expect(tool?.dangerous).toBe(false);
       expect(tool?.forceApproval).toBe(false);

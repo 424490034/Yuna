@@ -70,7 +70,7 @@ describe('OSC 633 适配器路由', () => {
 	it('A/B/C/D/E/F/G/H/I 生命周期路由正确', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(handler(633, 'A')).toBe(true);
 		expect(handler(633, 'B')).toBe(true);
@@ -105,7 +105,7 @@ describe('OSC 633 适配器路由', () => {
 	it('E 命令行：nonce 匹配 trusted，转义还原；D 空串退出码 NaN 透传', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		handler(633, `E;git commit -m \\x22fix\\x3bok\\x22;${NONCE}`);
 		handler(633, 'E;ls;other-nonce');
@@ -122,7 +122,7 @@ describe('OSC 633 适配器路由', () => {
 	it('P;Cwd=：sanitize 后路由，nonce 匹配可信；P 属性全分支', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		handler(633, `P;Cwd="C:\\repo\\sub";${NONCE}`);
 		handler(633, 'P;Cwd=/home/me;bad-nonce');
@@ -155,7 +155,7 @@ describe('OSC 633 适配器路由', () => {
 	it('EnvJson / EnvSingle* 五分支路由（nonce 校验）', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		const envJson = `{"PATH":"\\x2fusr\\x2fbin"}`;
 		handler(633, `EnvJson;${envJson};${NONCE}`);
@@ -177,7 +177,7 @@ describe('OSC 633 适配器路由', () => {
 	it('SetMark：Id/Hidden 解析', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		handler(633, 'SetMark;Id=my-mark;Hidden');
 		handler(633, 'SetMark');
@@ -188,7 +188,7 @@ describe('OSC 633 适配器路由', () => {
 	it('未识别子序列返回 false 交回 xterm 默认处理', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term, sink, NONCE);
+		attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(handler(633, 'Zzz')).toBe(false);
 		expect(handler(633, 'SetMarkExt')).toBe(false);
@@ -200,7 +200,7 @@ describe('OSC 133（FinalTerm）通道与状态提升', () => {
 	it('133;A/B/C/D 路由且 B 携带 ignoreCommandLine；状态 Off → FinalTerm', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(addon.status).toBe(ShellIntegrationStatus.Off);
 		const statusEvents: ShellIntegrationStatus[] = [];
@@ -225,7 +225,7 @@ describe('OSC 133（FinalTerm）通道与状态提升', () => {
 	it('633 到达即提升为 VSCode 状态并压过 FinalTerm', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 		const statusEvents: ShellIntegrationStatus[] = [];
 		addon.onDidChangeStatus((s: ShellIntegrationStatus) => statusEvents.push(s));
 
@@ -241,7 +241,7 @@ describe('OSC 1337 / 7 / 9;9 通道', () => {
 	it('1337：SetMark 标记 + CurrentDir 不可信 cwd（走 sanitize）', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(handler(1337, 'SetMark')).toBe(true);
 		// info 引号包裹的 cwd 经 sanitizeCwd 剥壳（iTerm 无 nonce，恒不可信）
@@ -259,7 +259,7 @@ describe('OSC 1337 / 7 / 9;9 通道', () => {
 	it('OSC 7：file:// 协议 cwd 不可信（走 sanitize）；非 file 协议不路由', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(handler(7, 'file:///home/me/work')).toBe(true);
 		expect(sink.calls[0]).toEqual({ method: 'setCwd', args: ['/home/me/work', false] });
@@ -275,7 +275,7 @@ describe('OSC 1337 / 7 / 9;9 通道', () => {
 	it('OSC 9;9：ConEmu 友好 cwd 不可信（走 sanitize）；其余 9;x 不路由', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 
 		expect(handler(9, '9;C:\\repo')).toBe(true);
 		// info sanitizeCwd 仅在 win32 做盘符大写；大写盘符输入两侧结果一致
@@ -291,10 +291,39 @@ describe('OSC 1337 / 7 / 9;9 通道', () => {
 	it('dispose 后 handler 移除，序列不再路由', () => {
 		const { term, handler } = createMockTerminal();
 		const sink = createRecordingSink();
-		const addon = attachShellIntegrationOsc(term, sink, NONCE);
+		const addon = attachShellIntegrationOsc(term, sink, NONCE, process.platform);
 		addon.dispose();
 		expect(handler(633, 'A')).toBeUndefined();
 		expect(handler(133, 'A')).toBeUndefined();
+	});
+});
+
+describe('OSC handler 异常隔离', () => {
+	it('单条序列处理抛错被隔离：不向 xterm 抛出、返回 false，后续序列仍正常路由', () => {
+		const { term, handler } = createMockTerminal();
+		const sink = createRecordingSink();
+		// cwd 上报路径恒抛错，模拟坏序列导致的处理异常
+		sink.setCwd = () => {
+			throw new Error('boom');
+		};
+		// 隔离时的告警日志在测试中静音，并单独断言其确实发出
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			attachShellIntegrationOsc(term, sink, NONCE, process.platform);
+
+			// 异常被隔离：不再穿透 xterm parser（旧实现会中断整条 write 管线致终端白屏）
+			expect(() => handler(633, `P;Cwd=d:/repo;${NONCE}`)).not.toThrow();
+			// 返回 false：交回 xterm 默认处理，不视为已处理
+			expect(handler(633, `P;Cwd=d:/repo;${NONCE}`)).toBe(false);
+			// 告警信号可观测（含固定前缀，便于线上定位）
+			expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('[shell-integration-osc]'), expect.anything());
+
+			// 后续正常序列仍进入路由，证明异常未破坏适配器
+			expect(handler(633, 'A')).toBe(true);
+			expect(sink.calls).toContainEqual({ method: 'promptStart', args: [] });
+		} finally {
+			errorSpy.mockRestore();
+		}
 	});
 });
 
@@ -302,7 +331,7 @@ describe('headless 真实序列流冒烟', () => {
 	it('写入完整命令周期序列，sink 收到全部事件', async () => {
 		const term = new HeadlessTerminal({ cols: 40, rows: 10, allowProposedApi: true });
 		const sink = createRecordingSink();
-		attachShellIntegrationOsc(term as unknown as XTermTerminal, sink, NONCE);
+		attachShellIntegrationOsc(term as unknown as XTermTerminal, sink, NONCE, process.platform);
 
 		const write = (data: string) => new Promise<void>((resolve) => term.write(data, () => resolve()));
 		await write(`${osc('P;HasRichCommandDetection=True')}${osc('A')}PS> ${osc('B')}`);

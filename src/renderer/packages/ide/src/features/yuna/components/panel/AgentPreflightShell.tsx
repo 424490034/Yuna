@@ -38,6 +38,10 @@ type Props = {
 	hasOutcome?: boolean;
 	/** 思考阶段：用于 head 文案与 spinner */
 	phase?: 'thinking' | 'streaming' | 'done';
+	/** 回合已结束、只剩后台任务在跑：head 显示等待后台结果，而不是转圈「正在分析…」 */
+	awaitingAsyncWork?: boolean;
+	/** 结束等待：取消该线程后台任务并收敛等待态（仅 awaitingAsyncWork 时渲染入口） */
+	onStopAwaitingAsyncWork?: () => void;
 	/** done 阶段可在末尾展示 token 用量 */
 	tokenUsage?: TurnTokenUsage | null;
 	/** 贴底时跳过高度动画，避免外层 follow-bottom 与 max-height transition 互相拉扯 */
@@ -58,6 +62,8 @@ export const AgentPreflightShell = memo(function AgentPreflightShell({
 	liveTurn = false,
 	hasOutcome = false,
 	phase = 'thinking',
+	awaitingAsyncWork = false,
+	onStopAwaitingAsyncWork,
 	tokenUsage,
 	instantToggle = false,
 	shouldInstantToggle,
@@ -154,33 +160,48 @@ export const AgentPreflightShell = memo(function AgentPreflightShell({
 	const isPending = liveTurn && phase !== 'done';
 	const headLabel = isPending
 		? t('agent.preflight.working')
-		: hasOutcome
-			? t('agent.preflight.summary.done')
-			: t('agent.preflight.summary.idle');
+		: awaitingAsyncWork
+			? t('agent.preflight.awaitingAsyncWork')
+			: hasOutcome
+				? t('agent.preflight.summary.done')
+				: t('agent.preflight.summary.idle');
 
 	return (
 		<div
 			className={`ref-preflight-shell ${isPending ? 'is-pending' : 'is-done'}`}
 			data-state={displayState}
 		>
-			<button
-				type="button"
-				className="ref-preflight-shell-header"
-				aria-expanded={isOpen}
-				onClick={onToggle}
-			>
-				<span className="ref-preflight-shell-icon" aria-hidden>
-					{isPending ? <SpinnerIcon /> : <ProcessIcon />}
-				</span>
-				<span className="ref-preflight-shell-summary">{headLabel}</span>
-				<span
-					className="ref-preflight-shell-chevron"
-					data-state={displayState}
-					aria-hidden
+			<div className="ref-preflight-shell-header">
+				<button
+					type="button"
+					className="ref-preflight-shell-toggle"
+					aria-expanded={isOpen}
+					onClick={onToggle}
 				>
-					{isOpen ? <ChevronDown /> : <ChevronRight />}
-				</span>
-			</button>
+					<span className="ref-preflight-shell-icon" aria-hidden>
+						{isPending ? <SpinnerIcon /> : <ProcessIcon />}
+					</span>
+					<span className="ref-preflight-shell-summary">{headLabel}</span>
+					<span
+						className="ref-preflight-shell-chevron"
+						data-state={displayState}
+						aria-hidden
+					>
+						{isOpen ? <ChevronDown /> : <ChevronRight />}
+					</span>
+				</button>
+				{awaitingAsyncWork && onStopAwaitingAsyncWork ? (
+					<button
+						type="button"
+						className="ref-preflight-shell-stop"
+						title={t('agent.preflight.stopAwaiting')}
+						aria-label={t('agent.preflight.stopAwaiting')}
+						onClick={onStopAwaitingAsyncWork}
+					>
+						<StopIcon />
+					</button>
+				) : null}
+			</div>
 
 			<div
 				className={`ref-preflight-shell-collapse ${isOpen ? 'is-open' : ''}${useInstantToggle ? ' instant-toggle' : ''}`}
@@ -220,6 +241,15 @@ function ProcessIcon() {
 		>
 			<circle cx="11" cy="11" r="8" />
 			<path d="M21 21l-4.35-4.35" />
+		</svg>
+	);
+}
+
+/** 停止等待图标（实心方块）：结束该线程后台任务并收敛等待态 */
+function StopIcon() {
+	return (
+		<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+			<rect x="6" y="6" width="12" height="12" rx="1.5" />
 		</svg>
 	);
 }

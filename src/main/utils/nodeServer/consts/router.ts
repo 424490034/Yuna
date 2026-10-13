@@ -127,6 +127,8 @@ export enum NodeIPCServerUrl {
   AIKnowledgeReindex = '/ai/knowledge/reindex',
   AIKnowledgeItemStats = '/ai/knowledge/item/stats',
   AIKnowledgeItemAdd = '/ai/knowledge/item/add',
+  AIKnowledgeItemAddFile = '/ai/knowledge/item/addFile',
+  AIKnowledgeScanDirectory = '/ai/knowledge/scan-directory',
   AIKnowledgeGroupCreate = '/ai/knowledge/group/create',
   AIKnowledgeGroupList = '/ai/knowledge/group/list',
   AIKnowledgeGroupRename = '/ai/knowledge/group/rename',

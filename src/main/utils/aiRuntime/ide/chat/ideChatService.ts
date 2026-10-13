@@ -57,6 +57,7 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
+import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 // info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
 import {
 	clampIdeMaxOutputTokens,
@@ -73,7 +74,7 @@ import {
   guardReadSelectorWrite,
   guardWriteProjection,
 } from './writeGuardCore';
-import { isMcpToolForcePromptBySource } from '../../mcp/mcpSourcePolicy';
+import { resolveIdeMcpToolExposure } from '../../mcp/mcpSourcePolicy';
 import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
@@ -107,6 +108,15 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
+import { buildAdvisorTranscript } from './advisorCore';
+import {
+  advisorSeenFingerprints,
+  clearAdvisorNotes,
+  formatAdvisorNotesMessage,
+  pushAdvisorNotes,
+  takeAdvisorNotes,
+} from './advisorNotes';
+import { runAdvisorReview } from './advisorRunner';
 import type { AIAssistantRuntimeConfig, ModelCapabilities } from '../../core/types';
 import {
   appendMemoryNotes,
@@ -121,6 +131,8 @@ import {
   truncateEntrypointContent,
 } from '../memory/memdir';
 import { parseMemoryType } from '../memory/memoryTypesCore';
+import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
+import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { lspService } from '../lsp/LspService';
@@ -133,7 +145,7 @@ import {
 } from './agentSnapshotService';
 // info omp 文件工具灰度接入（omp 模式替换 read_file/write_file/edit_file/glob/grep 五件）
 import { getAiToolsMode } from '../../../ai/tools/omp/ompConfig';
-import { buildIdeOmpToolEntries, resolveOmpTierModelName } from './ideOmpTools';
+import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from './ideOmpTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   buildKnowledgeBaseSection,
@@ -163,6 +175,8 @@ import {
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
+// info 常驻命令识别：dev server / watcher 不会自行结束，转后台后按常驻语义登记（不阻塞等待与出队）
+import { isLikelyPersistentCommand } from './persistentCommandCore';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -309,6 +323,35 @@ import {
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
 import { reviewSummaryDraft } from './summaryQualityCore';
+// info 压缩守卫纯核：载荷拒绝区分（阻断无效自动续跑）+ 不完整输出恢复次数预算
+import {
+  allowIncompleteRecovery,
+  classifyPayloadRejection,
+  createIncompleteRecoveryState,
+  recordIncompleteRecovery,
+} from './compactionGuardCore';
+// info 非压缩重试纯核：流停续跑预算（文本保留半截续跑 / 仅思考安全丢弃重试）
+import {
+  canContinueStreamStall,
+  classifyStreamStallKind,
+  createStreamStallBudget,
+  recordStreamStallContinue,
+} from './retryRecoveryCore';
+// info 交接侧请求管线：系统提示与缓存键沿用主链路口径，指令置尾部 user 消息，产物只取文本块
+import {
+  buildHandoffSideRequest,
+  extractHandoffText,
+  hasHandoffContent,
+  type HandoffContentBlock,
+} from './handoffPipelineCore';
+// info 小模型输入预处理（剥 ANSI/配对 XML 标签/围栏代码 + 头 2/3 尾 1/3 截断）
+import { preprocessTinyMessage } from '../../core/tinyMessagePreprocess';
+// info 判定答案缓存 + 判定模型候选拒绝冷却（401/402/403 直接拒绝后冷却 5min）
+import {
+  JudgmentAnswerCache,
+  ModelCandidateCooldown,
+  canonicalStateKey,
+} from '../../inference/judgmentAnswerCache';
 import { quarantineSubagentOutput } from './outputQuarantineCore';
 import {
   collectSecretEntries,
@@ -512,6 +555,7 @@ import {
   createTranscriptAppender,
   type TranscriptAppender,
 } from './subAgentTranscriptCore';
+import { getAgentTombstonePath, serializeTombstoneRecord } from './subagentTombstoneCore';
 import { buildAssistantModelMessages } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
@@ -781,6 +825,8 @@ export function closeSubAgentTask(
   runtime?.controller?.abort();
   const stopped = subAgentRegistry.finish(taskId, 'stopped', '已被用户关闭');
   if (stopped) {
+    // info 墓碑落盘：停止的子 agent 保留可发现性（transcript 旁 .tombstone 标记）
+    writeSubAgentTombstone(threadId, taskId, '已被用户关闭');
     // info 终态时拒绝解锁其全部挂起审批（gate 清理，防等待器泄漏）+ live 清段
     resolveApprovalWaitersForAgent(taskId);
     clearSubAgentLiveSink(yunaWinId, threadId, taskId);
@@ -824,6 +870,36 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
     subAgentTranscriptStoreDirCache = null;
   }
   return subAgentTranscriptStoreDirCache;
+}
+
+/**
+ * 写入子 agent 停止墓碑（transcript 同目录旁的 .tombstone 标记）。
+ * 语义：显式停止（用户关闭 / close_agent）的子 agent 在进程重启后仍可被标记发现，
+ * 「被杀死」与「正常完成」因此可区分；落盘失败仅告警，不阻塞停止语义。
+ */
+function writeSubAgentTombstone(threadId: string, agentId: string, reason?: string): void {
+  const file = getAgentTombstonePath(resolveSubAgentTranscriptStoreDir(), threadId, agentId);
+  if (!file) {
+    return;
+  }
+  try {
+    nodeFsMkdirSync(path.dirname(file), { recursive: true });
+    nodeFsAppendFileSync(
+      file,
+      serializeTombstoneRecord({
+        threadId,
+        agentId,
+        stoppedAt: Date.now(),
+        ...(reason ? { reason } : {}),
+      }),
+      'utf8',
+    );
+  } catch (err) {
+    console.warn(
+      '[sub-agent tombstone] 墓碑写入失败:',
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
@@ -1183,19 +1259,52 @@ function quarantineSubagentReturn(text: string): string {
   return result.text;
 }
 
+/** auto-thinking 判定答案缓存（同状态同模型重复判定本地命中，省一次小模型调用） */
+const autoThinkingAnswerCache = new JudgmentAnswerCache();
+
+/** auto-thinking 判定模型候选冷却（凭据类拒绝后 5min 内不再重建候选链空转） */
+const autoThinkingCandidateCooldown = new ModelCandidateCooldown();
+
+/** 判定问题定义（难度分类：单选项，判据即分类器 system 提示词） */
+const AUTO_THINKING_JUDGMENT_QUESTIONS = {
+  difficulty: {
+    type: 'single-choice',
+    instructions: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
+  },
+} as const;
+
 /**
  * auto-thinking 难度分类 LLM 调用（主模型、temperature 0、200 token、10s 超时）：
- * 失败/空响应回退缺省档位 high（保持既有缺省行为），不阻塞主流程
+ * 失败/空响应回退缺省档位 high（保持既有缺省行为），不阻塞主流程。
+ * 判定答案按「预处理后输入 + 模型」缓存；候选被 401/402/403 直接拒绝时进入冷却。
  */
 async function classifyAutoThinkingLevelViaLlm(
   config: AIAssistantRuntimeConfig,
   lastUserText: string,
 ): Promise<'low' | 'medium' | 'high'> {
+  const modelId = config.modelId;
+  // info 候选冷却：判定模型被凭据类状态码拒绝后 5min 内直接回退缺省档位（不重建候选链空转）
+  if (autoThinkingCandidateCooldown.isCoolingDown(modelId)) {
+    return 'high';
+  }
+  // info 小模型输入预处理：剥 ANSI/配对 XML 标签/围栏代码并做中段截断（小模型会照抄噪声且头部截断丢意图）
+  const preprocessed = preprocessTinyMessage(lastUserText);
+  const stateKey = canonicalStateKey({ text: preprocessed });
+  const cached = autoThinkingAnswerCache.lookup(
+    stateKey,
+    modelId,
+    AUTO_THINKING_JUDGMENT_QUESTIONS,
+  );
+  const cachedLevel = cached.answers.difficulty;
+  // info 缓存命中：同状态同模型已判定过，直接复用（不再发往 provider）
+  if (cachedLevel === 'low' || cachedLevel === 'medium' || cachedLevel === 'high') {
+    return cachedLevel;
+  }
   try {
     const res = await generateText({
       model: createLanguageModel(config),
       system: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
-      prompt: buildAutoThinkingClassifierPrompt(lastUserText),
+      prompt: buildAutoThinkingClassifierPrompt(preprocessed),
       maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
       temperature: 0,
       abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
@@ -1205,8 +1314,26 @@ async function classifyAutoThinkingLevelViaLlm(
     if (!text) {
       return 'high';
     }
-    return resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text));
-  } catch {
+    const level = resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text));
+    autoThinkingAnswerCache.record(stateKey, modelId, AUTO_THINKING_JUDGMENT_QUESTIONS, {
+      difficulty: level,
+    });
+    return level;
+  } catch (err) {
+    // info 凭据类状态码（401/402/403）直接拒绝：候选进入冷却，冷却期内不再发起判定
+    const status =
+      err instanceof Error
+        ? ((err as { status?: unknown; statusCode?: unknown }).status ??
+          (err as { statusCode?: unknown }).statusCode)
+        : undefined;
+    if (
+      typeof status === 'number' &&
+      autoThinkingCandidateCooldown.markRejected(modelId, status)
+    ) {
+      aiLogger.warn(
+        `[ide-agent] auto-thinking 判定模型进入冷却: model=${modelId}, status=${status}`,
+      );
+    }
     return 'high';
   }
 }
@@ -1252,6 +1379,18 @@ async function generateHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered,
   );
+  // info 交接侧请求（原地交接）：系统提示与 prompt 缓存键沿用主链路口径，对话正文作为尾部 user
+  // info 消息（唯一分歧点，缓存前缀与上一轮一致）；摘要侧请求不携带工具，工具选择语义为 none
+  const sideRequest = buildHandoffSideRequest({
+    systemPrompt: catalogPromptText(
+      'runtime.historySummary.system',
+      HISTORY_SUMMARY_SYSTEM_PROMPT,
+    ),
+    tools: [],
+    messages: [],
+    instruction: budgeted,
+    promptCacheKey: `history-summary:${config.modelId}`,
+  });
   try {
     // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起；
     // info 轮次中止信号联动：用户中止后摘要立即取消，不再空跑满 60s + 重试
@@ -1259,11 +1398,8 @@ async function generateHistorySummary(
       async () =>
         generateText({
           model: createLanguageModel(config),
-          system: catalogPromptText(
-            'runtime.historySummary.system',
-            HISTORY_SUMMARY_SYSTEM_PROMPT,
-          ),
-          prompt: budgeted,
+          system: sideRequest.systemPrompt,
+          messages: sideRequest.messages as ModelMessage[],
           // info 输出预算（4000 tokens）：摘要过短会丢失技术细节，压缩后任务恢复质量下降
           maxOutputTokens: 4000,
           temperature: 0,
@@ -1276,8 +1412,13 @@ async function generateHistorySummary(
         }),
       { signal },
     );
-    const text = res.text.trim();
-    if (text) {
+    // info 交接产物只取文本块（工具调用块忽略），空产物判失败走兜底路径
+    const handoffBlocks: HandoffContentBlock[] = res.content.map((part) => ({
+      type: part.type,
+      ...(part.type === 'text' ? { text: part.text } : {}),
+    }));
+    const text = extractHandoffText(handoffBlocks).trim();
+    if (text && hasHandoffContent(text)) {
       // info 成功清零熔断计数
       historySummaryConsecutiveFailures = 0;
       historySummaryLastTripAt = 0;
@@ -1802,9 +1943,11 @@ export async function generateIdeThreadTitle(
       system: catalogPromptText('aux.title.system', THREAD_TITLE_SYSTEM_PROMPT, {
         maxChars: String(THREAD_TITLE_MAX_CHARS),
       }),
+      // info 标题属小模型输入：先剥 ANSI/配对 XML 标签/围栏代码并做头 2/3 尾 1/3 截断，
+      // info 避免终端粘贴残留与工具信封噪声污染标题语义
       prompt: buildThreadTitlePrompt(
-        userText,
-        assistantPreview,
+        preprocessTinyMessage(userText),
+        assistantPreview ? preprocessTinyMessage(assistantPreview) : undefined,
         // info 标题引导语走目录（覆盖优先）
         catalogPromptText('aux.title.user', '请生成对话标题。'),
       ),
@@ -4127,11 +4270,16 @@ export async function buildIdeToolSet(
         }
         // info 转后台：解除超时上限（后台任务无 deadline），任务信号接管 kill
         started.cancelTimeout();
+        // info 常驻服务识别（启发式）：dev server / watcher 永不自退，按常驻语义登记，
+        // info 否则它会永久占住「等后台任务」标记与队列出队齐活判定
+        const persistent = isLikelyPersistentCommand(input.command);
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: input.command.replace(/\s+/g, ' ').slice(0, 80),
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
           modelId: threadModelId,
+          // info 常驻服务：不计入阻塞等待与出队齐活判定
+          ...(persistent ? { persistent: true } : {}),
           run: async (jobSignal) => {
             if (jobSignal.aborted) {
               started.kill();
@@ -4157,6 +4305,7 @@ export async function buildIdeToolSet(
         return formatIdeBackgroundNotice(
           backgroundJob.id,
           settlement.kind === 'steer',
+          persistent,
         );
       },
     });
@@ -7174,15 +7323,18 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 资源工具注册失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  // info MCP 工具注入：接入宿主已配置且活跃的 server 工具（auto 模式）
-  // info IDE 对话循环无审批 UI，仅注入宿主 autoApproveTools 显式授权的工具以保留安全语义
-  // info registeredMcpMeta：本次实际注册成功的授权工具元数据（tool_search 的搜索数据源——
-  // info 运行时缓存含未授权工具，直接搜会暴露"搜到却调不了"的工具，故以注册结果为准）
+  // info MCP 工具注入：接入宿主已配置且启用的 server 工具（auto 模式）
+  // info 授权口径：设置页「启用」即用户显式授权——启用的 server 工具全量注入并直接放行，
+  // info 不再逐次弹审批；此前仅 ide./market/autoApproveTools 三类注入，用户自行导入
+  // info （source=imported）的 server 工具被静默丢弃——设置页可见却对 agent 完全不可见
+  // info registeredMcpMeta：本次实际注册成功的工具元数据（tool_search 的搜索数据源）
   const registeredMcpMeta: Array<{
     name: string;
     description: string;
     paramsSummary: string;
   }> = [];
+  // info 需调用时审批的工具数（仅源级 disabledAutoApproveTools 命中者；注入留痕，排障可查）
+  let approvalGatedCount = 0;
   // info 全量 MCP 工具定义表（fullName → tool 定义）：tool_search 命中回填当轮工具集的数据源
   const fullMcpDefs: Record<string, unknown> = {};
   // info 动态回填桥：buildIdeToolSet 尾部包装（并发调度）产生最终工具集后绑定引用；
@@ -7219,6 +7371,53 @@ export async function buildIdeToolSet(
       required: Array.isArray(schema.required) ? schema.required : [],
     };
   };
+  /**
+   * MCP 工具调用审批门：仅用于源级 disabledAutoApproveTools 命中的工具（工具级显式
+   * 「必须审批」硬规则）。设置页启用的 server 工具已在曝光决策直接放行，不经过此门。
+   * 一级细粒度规则（deny 拒绝 / allow 放行）→ 无命中规则时挂审批卡等待用户决策；
+   * 无交互上下文时诚实失败（不放行强制审批工具）。
+   * @returns null 表示放行；非 null 为拒绝/失败的 error 文本
+   */
+  const gateMcpToolCall = async (toolName: string): Promise<string | null> => {
+    if (!interaction) {
+      return `error: MCP 工具 ${toolName} 需要交互会话以确认授权。`;
+    }
+    const perm = resolveToolPermissionFromRules(
+      { name: toolName, arguments: {} },
+      interaction.safety.toolPermissionRules,
+      {
+        avoidPermissionPrompts: interaction.safety.shouldAvoidPermissionPrompts,
+      },
+    );
+    if (perm === 'deny') {
+      return `error: MCP 工具调用被权限规则拒绝（${toolName}）。`;
+    }
+    if (perm !== 'allow') {
+      const approved =
+        consumeGateResumeApproval(interaction) ??
+        (await waitToolApproval({
+          threadId: interaction.threadId,
+          signal: interaction.signal,
+          emit: (req) =>
+            pushIdeChatEvent(interaction.yunaWinId, {
+              type: 'tool_approval_request',
+              threadId: interaction.threadId,
+              // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              ...req,
+            }),
+          toolName,
+          ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+          decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+        }));
+      if (!approved) {
+        // info 用户拒绝计入连续失败（错误上限门数据源）
+        interaction.notifyUserRejection?.();
+        return `error: 用户未批准此次 MCP 工具调用（${toolName}）。`;
+      }
+    }
+    return null;
+  };
   try {
     // info 洋葱圈合并：auto 模式注入继承 server（应用 IDE 级禁用覆盖）+ IDE 专属 server（extraServers）
     const onion = readIdeMcpOnionSnapshot();
@@ -7236,17 +7435,14 @@ export async function buildIdeToolSet(
     for (const mcpTool of tools) {
       const server = serverById.get(mcpTool.serverId);
       if (!server) continue;
-      // info IDE 专属 server 保存即信任（渲染侧显式添加），工具全量自动批准；继承 server 沿用宿主白名单；
-      // info 市场安装（source=market）即用户显式批准（IDE 内置可信 npm 源，安装动作等价宿主信任确认），已信任的全量自动批准；
-      // info 源级 force-prompt 优先于一切自动批准（采用 host 路径 McpToolAdapter：disabledAutoApproveTools
-      // info 命中的工具必须走审批，修复 IDE 循环绕过源级强制审批策略的安全缺口）
-      const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
-      const autoApproved =
-        !forcePrompt &&
-        (server.id.startsWith('ide.') ||
-          (server.source === 'market' && server.isTrusted !== false) ||
-          (server.autoApproveTools ?? []).includes(mcpTool.name));
-      if (!autoApproved) continue;
+      // info 曝光决策：设置页启用的 server 工具即用户显式授权 → 注入并直接放行；
+      // info 例外仅源级 disabledAutoApproveTools（工具级「必须审批」硬规则）→ 注入但调用时审批
+      const exposure = resolveIdeMcpToolExposure(server, mcpTool);
+      if (!exposure.inject) continue;
+      const requiresApproval = exposure.requiresApproval;
+      if (requiresApproval) {
+        approvalGatedCount += 1;
+      }
       // info 参数概要：inputSchema.properties 的键名列表（发现清单里给模型示意，不展开完整 schema）
       const props = mcpTool.inputSchema?.properties;
       const paramsSummary =
@@ -7278,6 +7474,13 @@ export async function buildIdeToolSet(
               // info aborted 预检（采用 host 路径 McpToolAdapter）：信号已中止时不发起注定超时的调用
               if (interaction?.signal?.aborted) {
                 return 'error: session aborted';
+              }
+              // info 源级强制审批工具：调用前过审批门（权限规则 → 审批卡）
+              if (requiresApproval) {
+                const gateError = await gateMcpToolCall(fullName);
+                if (gateError) {
+                  return gateError;
+                }
               }
               // info 取消传播（execCtx.signal 透传）：生成 callId 注册到 MCP 运行时，
               // 会话中止时联动 abortTool，停止会话后调用不再跑到超时
@@ -7326,6 +7529,18 @@ export async function buildIdeToolSet(
       set[fullName] = toolEntry;
       // info 全量定义表同步登记（tool_search 命中回填当轮工具集的数据源）
       fullMcpDefs[fullName] = toolEntry;
+    }
+    // info 注入结果留痕（修复「配了却用不到」零可观测：此前非授权 server 的工具被静默丢弃，排障无从下手）
+    aiLogger.info(
+      `[ide-agent] MCP 工具注入：候选 ${tools.length} 个 → 注入 ${registeredMcpMeta.length} 个（其中需审批 ${approvalGatedCount} 个），活跃 server ${servers.length} 个`,
+    );
+    // info 未贡献任何工具的 server 单独告警（未连接/工具列表为空/被源级禁用）：模型与用户可据此定位
+    for (const s of servers) {
+      if (!tools.some((t) => t.serverId === s.id)) {
+        aiLogger.warn(
+          `[ide-agent] MCP server "${s.name}" 未提供任何工具（未连接或工具列表为空），其工具对 Agent 不可见`,
+        );
+      }
     }
     // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
     const discovered = discoveredTools ?? [];
@@ -7894,6 +8109,13 @@ async function buildIdeSystemPrompt(
   knowledgeItemIds?: string[],
 ): Promise<string> {
   const sections: string[] = [catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT)];
+  // info omp 工具模式：追加执行纪律系统提示词（英文原文，按 IDE 能力裁剪）；非 omp 模式零注入
+  if (isIdeOmpMode()) {
+    const ompCore = catalogPromptText('agent.omp.core', '');
+    if (ompCore) {
+      sections.push(ompCore);
+    }
+  }
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
   if (mode === 'plan') {
     sections.push(
@@ -8959,6 +9181,15 @@ async function extractMemoriesAfterTurn(params: {
       const written = await appendMemoryNotes(params.root, notesWithCategory);
       // info 用户画像重建（聚合 type=user 记忆）
       await rebuildUserProfile(params.root);
+      // info 决策增量：抽取条目经字面证据校验入队后合并进 decisions.md（随记忆索引被召回）；
+      // info 队列消费与入队同链路，残留增量（含上轮失败遗留）在本轮一并落盘
+      await enqueueDecisionDeltasFromNotes({
+        memoryDir,
+        notes: notesWithCategory,
+        sourceText,
+        sessionId: params.threadKey,
+      });
+      await drainDecisionQueue(memoryDir);
       // info 结局判定（纯核心统一口径）：写入或遗忘任一发生 = success，否则 empty
       outcome = resolveMemoryExtractionOutcome({
         writtenCount: written.length,
@@ -9256,6 +9487,8 @@ export function stopSubAgentTasksForThread(
 /** 移除某线程全部子代理任务条目（线程删除联动；防止残留任务被重新持久化复活） */
 export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
+  // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
+  clearAdvisorNotes(threadId);
 }
 
 /** 门记录持久化 sink 持有者（chatRpc 模块初始化注入；未注入时门事件静默跳过持久化） */
@@ -10130,6 +10363,29 @@ export async function runIdeChatTurn(
             resolution.maxOutputTokens,
           )
         : undefined;
+    // info 输出预算拟合：prompt + max_tokens 超窗时下调输出上限（防 Chat Completions 风格 provider 400）
+    // info 窗口取轮次预算窗口（条目手填优先），缺省回退与压缩同一口径的 contextWindowTokens
+    // info 失败回退原值，不阻断请求
+    let sendMaxOutputTokens: number | undefined = resolution.maxOutputTokens;
+    try {
+      sendMaxOutputTokens = resolveIdeSendMaxOutputTokens({
+        contextWindowTokens:
+          typeof budgetWindow === 'number' && budgetWindow > 0 ? budgetWindow : contextWindowTokens,
+        requestedMaxOutputTokens: resolution.maxOutputTokens,
+        thinkingConstraintMaxOutputTokens: anthropicThinkingConstraints?.maxOutputTokens,
+        systemPrompt:
+          typeof cacheSystem === 'string'
+            ? cacheSystem
+            : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
+        tools,
+        messages: cacheMessages,
+        vendorId: resolution.config.vendorId,
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[ide-agent] 输出预算拟合失败，保持原输出上限: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     // info 轮内压缩 dead-end 停驻状态（prepareStep 闭包读写）
     let midTurnTrimParked = false;
     // info 停驻时的 tool 消息数基准（新 tool 消息到达 = 切分点出现 = 重武装）
@@ -10139,6 +10395,8 @@ export async function runIdeChatTurn(
     const consumedSteerTexts: string[] = [];
     // info 轮内折入的后台结果文本累积（同 steer：prepareStep 覆盖仅对单步生效，须逐 step 重注入）
     const consumedAsyncResultTexts: string[] = [];
+    // info advisor 旁注注入累积（主轮结束产出、下一轮 step 边界取出；同 steer 须逐 step 重注入）
+    const consumedAdvisorNoteTexts: string[] = [];
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -10172,10 +10430,17 @@ export async function runIdeChatTurn(
             `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
           );
         }
-        // info 已消费的 steer / 后台结果逐 step 重注入（追加在消息尾部为最新 user 消息）
+        // info advisor 旁注注入：原子取出本线程待投递旁注（主轮结束产出），追加为最新 user 消息
+        const advisorNotes = takeAdvisorNotes(threadId);
+        if (advisorNotes.length > 0) {
+          consumedAdvisorNoteTexts.push(formatAdvisorNotesMessage(advisorNotes));
+          aiLogger.info(`[ide-agent] advisor 旁注注入: threadId=${threadId}, notes=${advisorNotes.length}`);
+        }
+        // info 已消费的 steer / 后台结果 / advisor 旁注逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
           ...consumedSteerTexts,
           ...consumedAsyncResultTexts,
+          ...consumedAdvisorNoteTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0
@@ -10239,11 +10504,8 @@ export async function runIdeChatTurn(
       ...(thinkingProviderOptions
         ? { providerOptions: thinkingProviderOptions }
         : {}),
-      ...(anthropicThinkingConstraints?.maxOutputTokens
-        ? { maxOutputTokens: anthropicThinkingConstraints.maxOutputTokens }
-        : resolution.maxOutputTokens
-          ? { maxOutputTokens: resolution.maxOutputTokens }
-          : {}),
+      // info 输出上限：思考约束由 resolveIdeSendMaxOutputTokens 内部优先返回，其余为窗口拟合结果
+      ...(sendMaxOutputTokens ? { maxOutputTokens: sendMaxOutputTokens } : {}),
       // info goal 记账步级 usage 源（PAR-50 实时 getCurrentUsage；complete 轮内 flush 依赖此实时性）
       ...(goalRuntimeForTurn
         ? {
@@ -10878,14 +11140,30 @@ export async function runIdeChatTurn(
     // info 工具循环中途截断续写属罕见组合（续写轮丢弃 tool-input/tool-call 事件，重建审批门/错误上限门），
     // info 该取舍记录于 task-4-report.md；usage/summary 仅收末轮（collectStreamResult 语义不变）
     let continuationCount = 0;
+    // info 流停续跑预算：文本半截保留续跑（每 prompt 上限 3）与仅思考丢弃重试（上限 1）分桶计数
+    const streamStallBudget = createStreamStallBudget();
+    // info 不完整输出恢复预算：连续无产出恢复上限 3，出现可执行产出即清零
+    const incompleteRecovery = createIncompleteRecoveryState();
     while (
       continuationCount < IDE_CHAT_CONTINUATION_MAX &&
+      allowIncompleteRecovery(incompleteRecovery) &&
       !controller.signal.aborted &&
       (await streamResult.finishReason) === 'length'
     ) {
+      // info 流停类型：已渲染非空白文本判为 text（保留半截续跑）；仅思考/空白判为 thinking（安全丢弃）
+      const stallKind = classifyStreamStallKind(textAcc.text.trim().length > 0, false);
+      if (!canContinueStreamStall(streamStallBudget, stallKind)) {
+        aiLogger.warn(
+          `[ide-agent] 流停续跑预算耗尽: threadId=${threadId}, kind=${stallKind}`,
+        );
+        break;
+      }
+      recordStreamStallContinue(streamStallBudget, stallKind);
+      // info 本轮续写前的文本长度（轮末据此判定本轮是否产出可执行内容）
+      const textLengthBeforeRound = textAcc.text.length;
       continuationCount += 1;
       aiLogger.info(
-        `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}`,
+        `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}, kind=${stallKind}`,
       );
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
       turnMessages = buildContinuationMessages(
@@ -10991,6 +11269,12 @@ export async function runIdeChatTurn(
           return;
         }
       }
+      // info 本轮续写产出新文本即视为可执行产出：清零连续无产出恢复计数；
+      // info 连续无产出达上限时由循环条件阻断（防 Provider 空转续写烧钱）
+      recordIncompleteRecovery(
+        incompleteRecovery,
+        textAcc.text.length > textLengthBeforeRound,
+      );
     }
 
     // info 停止边界抽干（「模型收尾后仍有产出时继续同一轮」语义）：
@@ -11350,6 +11634,46 @@ export async function runIdeChatTurn(
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     onSettled?.('completed', turnBuilder.flattenText());
 
+    // info advisor 旁路审阅（fire-and-forget；角色未配置零开销，失败静默）：
+    // info 主轮结束后用第二模型审阅本轮 transcript，产出分级旁注入缓冲，下一轮 step 边界注入供主模型纠偏
+    // info 整段 try 包裹：同步序段（配置/目录/装配）异常不得污染已完成的轮次结果（否则产生二次 error/onSettled）
+    try {
+      const advisorConfig = resolveIdeAuxiliaryModelConfig('advisor', threadId);
+      const advisorSystemPrompt = advisorConfig ? catalogPromptText('agent.advisor.system', '') : '';
+      if (advisorConfig && advisorSystemPrompt) {
+        // info 只读工具子集（advisor 可核验，不授予写/命令）
+        const advisorToolNames = ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
+        const advisorTools = Object.fromEntries(
+          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
+        ) as ToolSet;
+        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
+        void runAdvisorReview({
+          modelConfig: advisorConfig,
+          systemPrompt: advisorSystemPrompt,
+          transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
+          ...(hasAdvisorTools ? { tools: advisorTools } : {}),
+          // info 跨轮去重：已产出的旁注指纹命中即不再重复产出/注入
+          previouslySeen: advisorSeenFingerprints(threadId),
+        })
+          .then((notes) => {
+            if (notes.length > 0) {
+              // info 入缓冲供下一轮注入（主模型纠偏）+ 推事件供渲染层轻量提示（C：可观测）
+              pushAdvisorNotes(threadId, notes);
+              pushIdeChatEvent(yunaWinId, { type: 'advisor_note', threadId, notes });
+              aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
+            }
+          })
+          .catch(() => {
+            /* info 审阅失败静默（runAdvisorReview 内已兜底，此处防未处理拒绝） */
+          });
+      }
+    } catch (err) {
+      // info 同步序段兜底：配置/目录/装配异常静默留痕，不影响已完成的轮次
+      aiLogger.warn(
+        `[ide-agent] advisor 审阅启动失败（静默）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
     // info 投机压缩预生成（fire-and-forget；不阻塞事件收尾）：
     // info 轮后最近一次请求用量已达压缩阈值 × 投机比例时，空闲预生成 L2 摘要写入 compactState 缓存，
     // info 下一轮发送命中复用判定即省去全量摘要 LLM（仅 delta 增量合并或直接复用），消除轮内压缩阻塞；
@@ -11624,11 +11948,30 @@ export async function runIdeChatTurn(
       onSettled?.('failed', turnBuilder.flattenText());
       return;
     }
+    // info 载荷拒绝区分：已知窗口下本地估算仍有 ≥10% 余量、且错误带 413/请求体过大证据时，
+    // info 判为载荷预算拒绝——压缩上下文无法提高该上限，阻断自动续跑（避免重发未变历史空转）
+    const errorStatus =
+      err instanceof Error
+        ? ((err as { status?: unknown; statusCode?: unknown }).status ??
+          (err as { statusCode?: unknown }).statusCode)
+        : undefined;
+    const payloadRejection = classifyPayloadRejection({
+      status: typeof errorStatus === 'number' ? errorStatus : undefined,
+      errorText: err instanceof Error ? err.message : String(err),
+      windowTokens: resolveModelContextWindow(resolution.config.modelId, undefined),
+      localEstimateTokens: estimateHistoryTokensAnchored(options.history),
+    });
+    if (payloadRejection.blockAutoContinue) {
+      aiLogger.warn(
+        `[ide-agent] 载荷拒绝判定（阻断自动续跑）: thread=${threadId} reason=${payloadRejection.reason}`,
+      );
+    }
     // info 溢出自动恢复链：错误签名命中溢出且回调可用时，强制压缩后重跑同参轮次（上限 3 次）。
     // info 失败轮的 assistant 产出尚未经 onFinish 落库（catch 路径仅 partial 落库失败态），
     // info 落库历史即干净重试基线，无需移除消息；回调缺省/压缩未发生/超限时原样上抛（不劣于引入前）
     if (
       isContextOverflowError(err) &&
+      !payloadRejection.blockAutoContinue &&
       typeof options.onOverflowRecovery === 'function' &&
       (options.recoveryAttempt ?? 0) < IDE_OVERFLOW_RECOVERY_MAX
     ) {

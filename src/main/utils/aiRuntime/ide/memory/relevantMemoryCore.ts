@@ -5,6 +5,17 @@
  */
 
 import type { MemoryType } from './memoryTypesCore';
+import {
+  memoryTypeToWeibullType,
+  weibullDecayFactor,
+  type WeibullMemoryType,
+} from './weibullDecay';
+import {
+  shouldEvictLowTrust,
+  trustWeight,
+  type TrustTier,
+  type Veracity,
+} from './memoryTrustCore';
 
 /** 单条记忆正文行数上限 */
 const MEMORY_BODY_MAX_LINES = 120;
@@ -29,10 +40,17 @@ export type MemoryScoreInput = {
   ageDays: number;
   /** 查询与描述/正文的关键词重合数 */
   keywordHits: number;
+  /** 来源可信度分层（frontmatter 透传；缺省 STATED） */
+  trustTier?: TrustTier;
+  /** 语义可信度（frontmatter 透传；缺省 unknown） */
+  veracity?: Veracity;
+  /** Weibull 衰减类型覆盖（缺省按记忆类型映射） */
+  weibullType?: WeibullMemoryType;
 };
 
 /**
- * 启发式打分（确定性）：关键词重合 ×3 + 文件名重合 ×4 + 类型权重 ×2 − 新鲜度衰减
+ * 启发式打分（确定性）：关键词重合 ×3 + 文件名重合 ×4 + 类型权重 ×2 + Weibull 新鲜度 ×2，
+ * 结果再乘写入可信度权重；声明为 false 或 IMPORTED 超龄的低信度记忆直接归零淘汰
  */
 export function scoreMemoryCandidate(input: MemoryScoreInput): number {
   const queryTokens = input.query
@@ -41,13 +59,19 @@ export function scoreMemoryCandidate(input: MemoryScoreInput): number {
     .filter((t) => t.length > 1);
   const nameLower = input.name.toLowerCase();
   const nameHits = queryTokens.filter((t) => nameLower.includes(t)).length;
-  const freshnessDecay = Math.min(input.ageDays, 365) / 365;
-  return (
+  const trustTier = input.trustTier ?? 'STATED';
+  const veracity = input.veracity ?? 'unknown';
+  if (shouldEvictLowTrust(trustTier, veracity, input.ageDays)) {
+    return 0;
+  }
+  const weibullType = input.weibullType ?? memoryTypeToWeibullType(input.type);
+  const freshness = weibullDecayFactor(input.ageDays * 24, weibullType);
+  const base =
     input.keywordHits * 3 +
     nameHits * 4 +
-    TYPE_WEIGHTS[input.type] * 2 -
-    freshnessDecay * 2
-  );
+    TYPE_WEIGHTS[input.type] * 2 +
+    freshness * 2;
+  return base * trustWeight(trustTier, veracity);
 }
 
 /**

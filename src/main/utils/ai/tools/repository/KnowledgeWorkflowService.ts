@@ -4,10 +4,50 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
+import type { AIKnowledgeItem } from '../../../nodeServer/types/ai/knowledgeType';
 import { jobManager } from './JobManager';
 import { KnowledgePathStorage } from './KnowledgePathStorage';
 import { reindexItem, reindexBase } from './ReindexService';
+import {
+  KNOWLEDGE_SUPPORTED_EXTENSIONS,
+  KNOWLEDGE_MAX_FILE_SIZE,
+} from './knowledgeFileTypes';
 import { aiLogger } from '../../../logger';
+
+// info 目录扫描结果
+export interface ScanDirectoryResult {
+  total: number;
+  imported: number;
+  skipped: number;
+}
+
+// info 文件导入结果
+export interface AddFileResult {
+  success: boolean;
+  data?: AIKnowledgeItem;
+  error?: string;
+}
+
+// info 递归枚举目录下的所有文件（返回绝对路径数组）
+function listFilesRecursive(dir: string): string[] {
+  const result: string[] = [];
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    // info 目录不可读时返回空，避免中断扫描
+    return result;
+  }
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      result.push(...listFilesRecursive(fullPath));
+    } else if (entry.isFile()) {
+      result.push(fullPath);
+    }
+  }
+  return result;
+}
 
 // info 工作流操作结果
 export interface WorkflowResult {
@@ -110,6 +150,7 @@ class KnowledgeWorkflowServiceClass {
         item = await AIKnowledgeStore.createItem({
           baseId,
           type: source,
+          // info path 记录为相对 source 目录的文件名，由 resolveItemFilePath 的 sourceDir 分支解析
           path: snapshotFileName,
           name,
           source,
@@ -167,6 +208,189 @@ class KnowledgeWorkflowServiceClass {
     } catch (error) {
       return { success: false, error: `添加知识项失败: ${String(error)}` };
     }
+  }
+
+  // info 扫描知识库 rootPath 下的受支持文件并批量导入索引
+  // info 以文件名去重：已存在同名知识项则跳过；返回 { total, imported, skipped }
+  async scanDirectory(baseId: number): Promise<ScanDirectoryResult> {
+    const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
+    if (!base || !base.rootPath || !fs.existsSync(base.rootPath)) {
+      return { total: 0, imported: 0, skipped: 0 };
+    }
+
+    // info 递归枚举 rootPath 并按白名单过滤扩展名
+    const allFiles = listFilesRecursive(base.rootPath).filter((file) =>
+      KNOWLEDGE_SUPPORTED_EXTENSIONS.has(path.extname(file).toLowerCase()),
+    );
+    const total = allFiles.length;
+
+    // info 既有知识项的文件名集合（按文件名去重）
+    const existingItems = await AIKnowledgeStore.getItemsByBaseId(baseId);
+    const seenNames = new Set(
+      existingItems.map((item) => path.basename(item.path)),
+    );
+
+    const now = Date.now();
+    const pendingItems: Omit<AIKnowledgeItem, 'id'>[] = [];
+    let skipped = 0;
+
+    for (const file of allFiles) {
+      const fileName = path.basename(file);
+      if (seenNames.has(fileName)) {
+        skipped++;
+        continue;
+      }
+      seenNames.add(fileName);
+      // info 就地引用：path 记录相对 rootPath 的路径，索引时读取原文件
+      const relativePath = path.relative(base.rootPath, file);
+      pendingItems.push({
+        baseId,
+        type: 'file',
+        path: relativePath,
+        name: path.basename(fileName, path.extname(fileName)),
+        status: 'idle',
+        source: 'file',
+        chunkCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    if (pendingItems.length === 0) {
+      return { total, imported: 0, skipped };
+    }
+
+    const created = await AIKnowledgeStore.createItems(pendingItems);
+
+    // info 逐项入队索引任务
+    for (const item of created) {
+      try {
+        await jobManager.enqueueJob(
+          'add-item',
+          baseId,
+          item.id,
+          `scan-${baseId}-${item.id}`,
+        );
+      } catch (jobErr) {
+        aiLogger.error(
+          `[KnowledgeWorkflowService] 扫描任务入队失败: itemId=${item.id}, error=${String(jobErr)}`,
+        );
+        await AIKnowledgeStore.updateItem(item.id, {
+          status: 'failed',
+          error: `索引任务入队失败: ${String(jobErr)}`,
+        }).catch(() => undefined);
+      }
+    }
+
+    return { total, imported: created.length, skipped };
+  }
+
+  // info 导入本地文件为知识项：校验 → 复制到 source 目录 → 建项 → 入队索引
+  // info 文件名冲突时自动追加序号，避免覆盖同名文件
+  async addFile(input: {
+    baseId: number;
+    name: string;
+    filePath: string;
+  }): Promise<AddFileResult> {
+    const { baseId, name, filePath } = input;
+
+    // info 校验源文件存在且为文件
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return { success: false, error: `文件不存在: ${filePath}` };
+    }
+
+    // info 校验扩展名白名单
+    const ext = path.extname(filePath).toLowerCase();
+    if (!KNOWLEDGE_SUPPORTED_EXTENSIONS.has(ext)) {
+      return { success: false, error: `不支持的文件类型: ${ext}` };
+    }
+
+    // info 校验大小上限
+    if (fs.statSync(filePath).size > KNOWLEDGE_MAX_FILE_SIZE) {
+      return { success: false, error: '文件超过大小上限' };
+    }
+
+    // info 校验知识库存在
+    const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
+    if (!base) {
+      return { success: false, error: `知识库不存在: baseId=${baseId}` };
+    }
+
+    // info 准备 source 目录
+    const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
+    const sourceDir = storage.getSourceDir(baseId);
+    try {
+      fs.mkdirSync(sourceDir, { recursive: true });
+    } catch (dirErr) {
+      return { success: false, error: `创建 source 目录失败: ${String(dirErr)}` };
+    }
+
+    // info 文件名去重：目标已存在同名时追加序号
+    const originalName = path.basename(filePath);
+    let targetName = originalName;
+    let targetPath = path.join(sourceDir, targetName);
+    let seq = 1;
+    while (fs.existsSync(targetPath)) {
+      const parsed = path.parse(originalName);
+      targetName = `${parsed.name}_${seq}${parsed.ext}`;
+      targetPath = path.join(sourceDir, targetName);
+      seq++;
+    }
+
+    // info 复制文件到 source 目录
+    try {
+      fs.copyFileSync(filePath, targetPath);
+    } catch (copyErr) {
+      return { success: false, error: `文件复制失败: ${String(copyErr)}` };
+    }
+
+    // info 创建知识项记录（path 相对 source 目录）
+    const now = Date.now();
+    let item: AIKnowledgeItem;
+    try {
+      item = await AIKnowledgeStore.createItem({
+        baseId,
+        type: 'file',
+        path: targetName,
+        name,
+        status: 'preparing',
+        source: 'file',
+        data: JSON.stringify({ importedFrom: filePath, createdAt: now }),
+        chunkCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (dbErr) {
+      // info 回滚：数据库创建失败时清理已复制的文件
+      try {
+        if (fs.existsSync(targetPath)) {
+          fs.unlinkSync(targetPath);
+        }
+      } catch {
+        // info 清理失败不影响主错误
+      }
+      return { success: false, error: `知识项创建失败: ${String(dbErr)}` };
+    }
+
+    // info 入队索引任务
+    try {
+      await jobManager.enqueueJob(
+        'add-item',
+        baseId,
+        item.id,
+        `addfile-${baseId}-${item.id}`,
+      );
+    } catch (jobErr) {
+      aiLogger.error(
+        `[KnowledgeWorkflowService] 文件项入队失败: itemId=${item.id}, error=${String(jobErr)}`,
+      );
+      await AIKnowledgeStore.updateItem(item.id, {
+        status: 'failed',
+        error: `索引任务入队失败: ${String(jobErr)}`,
+      }).catch(() => undefined);
+    }
+
+    return { success: true, data: item };
   }
 
   // info 删除知识项

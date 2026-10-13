@@ -7,6 +7,8 @@
 import path from 'path';
 import { pathToFileURL } from 'url';
 
+import { startParentWatchdog } from '../../../subprocess/parentWatchdog';
+
 /** info utilityProcess 子进程可见的父端口（Electron 注入，标准 Node process 上无此字段） */
 interface ExtHostParentPort {
   postMessage(message: unknown): void;
@@ -30,6 +32,9 @@ function report(text: string): void {
 
 report(`子进程引导启动，待加载宿主 bundle：${bundlePath}`);
 report(`父端口存在 = ${Boolean(parentPort)}，监听能力 = ${typeof parentPort?.on === 'function'}`);
+
+// info 父进程看门狗：主进程崩溃/被强杀时本宿主子进程自退，避免残留孤儿进程长期占用资源
+startParentWatchdog();
 
 // info 回传宿主控制台输出与未捕获异常：宿主在初始化前退出时不写日志，只能靠这里定位
 const nativeLog = console.log.bind(console);

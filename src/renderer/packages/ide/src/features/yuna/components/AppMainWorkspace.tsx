@@ -244,6 +244,8 @@ import { useLayoutWindows } from '../hooks/useLayoutWindows';
 import { useWizardSends } from '../hooks/useWizardSends';
 import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
+import { useAgentTurnFileChanges } from '../hooks/useAgentTurnFileChanges';
+import type { AgentTurnFileChanges } from '../utils/agentTurnFileChanges';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
@@ -298,7 +300,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions';
 
@@ -374,6 +376,10 @@ export function AppMainWorkspace() {
   const [terminalStartPageFlag] = useState<boolean>(() =>
     readYunaQueryFlag('startPage'),
   );
+  /** 终端窗口缺省 cwd 种子（查询参数 projectPath：打开时由主进程传入的调用方工作区根） */
+  const [terminalProjectPathFlag] = useState<string>(() =>
+    readYunaQueryText('projectPath'),
+  );
   /** 独立浏览器窗口标志（hash 查询参数 browserWindow=1，仅初始化一次） */
   const [browserWindowFlag] = useState<boolean>(() =>
     readYunaQueryFlag('browserWindow'),
@@ -426,7 +432,10 @@ export function AppMainWorkspace() {
       settings={settingsSlice}
     >
       {terminalWindowFlag ? (
-        <AppTerminalWindowSurface startPage={terminalStartPageFlag} />
+        <AppTerminalWindowSurface
+          startPage={terminalStartPageFlag}
+          projectPath={terminalProjectPathFlag}
+        />
       ) : browserWindowFlag ? (
         <AppBrowserWindowSurface />
       ) : (
@@ -459,8 +468,41 @@ function readYunaQueryFlag(key: string): boolean {
   return false;
 }
 
-/** 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface */
-function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
+/**
+ * 从 URL 查询参数读取字符串值（同样兼容 search 段与 hash 段）；
+ * 缺省返回空串，供独立窗口的路径类种子参数（如 projectPath）使用
+ */
+function readYunaQueryText(key: string): string {
+  try {
+    const fromSearch = new URLSearchParams(window.location.search).get(key);
+    if (fromSearch) {
+      return fromSearch;
+    }
+    const hash = window.location.hash || '';
+    const queryIdx = hash.indexOf('?');
+    if (queryIdx >= 0) {
+      const fromHash = new URLSearchParams(hash.slice(queryIdx + 1)).get(key);
+      if (fromHash) {
+        return fromHash;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
+/**
+ * 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface
+ * @param projectPath 调用方工作区根，作为新终端会话的缺省工作目录
+ */
+function AppTerminalWindowSurface({
+  startPage,
+  projectPath,
+}: {
+  startPage: boolean;
+  projectPath: string;
+}) {
   /** 核心 chrome 上下文（shell/t/locale 等，已由 AppShellProviders 初始化） */
   const { shell, t, setLocale } = useAppShellChromeCore();
   /** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
@@ -500,7 +542,13 @@ function AppTerminalWindowSurface({ startPage }: { startPage: boolean }) {
     };
   }, [shell, setAppearanceSettings, setColorMode, setLocale]);
 
-  return <TerminalWindowSurface t={t} forceStartPage={startPage} />;
+  return (
+    <TerminalWindowSurface
+      t={t}
+      forceStartPage={startPage}
+      projectPath={projectPath}
+    />
+  );
 }
 
 /** 独立浏览器窗口 surface：复用 chrome slices 初始化，渲染 AgentBrowserWindowSurface */
@@ -948,7 +996,14 @@ function AppMainWorkspaceInner() {
     firstTokenAtRef,
     setStreaming,
     setAwaitingReply,
+    awaitingAsyncWorkByThread,
+    markAwaitingAsyncWork,
   } = useStreamingChat();
+  /**
+   * 当前线程是否处于「回合已结束、只剩后台任务在跑」。
+   * 该状态下壳头显示「后台任务运行中」而非转圈「正在分析…」，发送键也恢复为「发送」。
+   */
+  const awaitingAsyncWork = currentId ? awaitingAsyncWorkByThread[currentId] === true : false;
   const {
     applyTeamPayload,
     getTeamSession,
@@ -973,7 +1028,6 @@ function AppMainWorkspaceInner() {
     setAgentReviewPendingByThread,
     agentReviewBusy,
     setAgentReviewBusy,
-    fileChangesDismissed,
     setFileChangesDismissed,
     fileChangesDismissedRef,
     dismissedFiles,
@@ -987,7 +1041,6 @@ function AppMainWorkspaceInner() {
     revertedChangeKeysRef,
     revertableSnapshotPaths,
     setRevertableSnapshotPaths,
-    revertableSnapshotPathsRef,
     revertNotice,
     setRevertNotice,
     agentFilePreview,
@@ -1066,6 +1119,10 @@ function AppMainWorkspaceInner() {
   /** 右侧栏当前视图 */
   const [agentRightSidebarView, setAgentRightSidebarView] =
     useState<AgentRightSidebarView>('git');
+  // ai-changes 面板定位状态：从折叠条点击进入时写入（轮 id / 文件路径 / 重新定位序号）
+  const [aiChangesActiveTurnId, setAiChangesActiveTurnId] = useState<string | null>(null);
+  const [aiChangesFocusPath, setAiChangesFocusPath] = useState<string | null>(null);
+  const [aiChangesFocusNonce, setAiChangesFocusNonce] = useState(0);
   /** 上一轮 token 用量统计 */
   const [lastTurnUsage, setLastTurnUsage] = useState<TurnTokenUsage | null>(
     null,
@@ -1228,6 +1285,9 @@ function AppMainWorkspaceInner() {
     shell,
     currentId,
     setCurrentId,
+    // info 中止目标解析与「等后台任务」标记：停止生成据此打到正确的线程并收敛壳头
+    streamingThreadId,
+    markAwaitingAsyncWork,
     loadMessages,
     refreshThreads,
     restoreAgentSession,
@@ -1281,6 +1341,8 @@ function AppMainWorkspaceInner() {
     // info 后台任务续跑轮进行态恢复（async_job_update 事件重挂路由时使用）
     setAwaitingReply,
     setStreamingThreadId,
+    // info 「等后台任务」标记写入：dart 的 done/async_job_update/queue_dispatched/error 据此收敛壳头
+    markAwaitingAsyncWork,
     setToolApprovalRequest,
     setRootUserInputRequest,
     setPlanQuestion,
@@ -2302,8 +2364,9 @@ function AppMainWorkspaceInner() {
     onDiscardAgentReview,
     dismissAgentChangedFile,
     markAgentConversationChangeReverted,
-    onKeepAllEdits,
-    onRevertAllEdits,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
+    turnReviewBusy,
     onKeepFileEdit,
     onRevertFileEdit,
     refreshRevertableSnapshots,
@@ -2311,23 +2374,19 @@ function AppMainWorkspaceInner() {
     shell,
     currentId,
     currentIdRef,
-    composerMode,
     t,
     messagesRef,
     agentReviewPendingByThreadRef,
-    agentGitPackRef,
     setAgentReviewBusy,
     setAgentReviewPendingByThread,
     setDismissedFiles,
     setRevertedFiles,
     setRevertedChangeKeys,
-    setFileChangesDismissed,
     setRevertableSnapshotPaths,
     setRevertNotice,
     dismissedFilesRef,
     revertedFilesRef,
     revertedChangeKeysRef,
-    revertableSnapshotPathsRef,
     fileChangesDismissedRef,
     clearAgentReviewForThread,
     loadMessages,
@@ -2733,7 +2792,7 @@ function AppMainWorkspaceInner() {
     ) => {
       restoreFileChangesState(threadId, msgs, threadId);
       // 切换 thread / 启动加载消息后，同步一次"还能撤销"的真实集合，
-      // 让 AgentFileChangesPanel 的撤销按钮按真实快照状态置灰。
+      // 让对话流折叠条与右侧 ai-changes 面板的撤销按钮按真实快照状态置灰。
       void refreshRevertableSnapshots(threadId);
       setRevertNotice(null);
       if (extra?.teamSession && typeof extra.teamSession === 'object') {
@@ -3304,6 +3363,21 @@ function AppMainWorkspaceInner() {
   const openAgentRightSidebarView = useCallback(
     (view: AgentRightSidebarView) => {
       setAgentRightSidebarView(view);
+      setAgentRightSidebarOpen(true);
+    },
+    [],
+  );
+
+  /**
+   * 打开 ai-changes 面板并定位到指定轮（可携带文件路径）。
+   * focusNonce 自增确保重复点击同一文件也会重新触发滚动定位。
+   */
+  const openAiChangesTurn = useCallback(
+    (turnId: string, relPath?: string) => {
+      setAiChangesActiveTurnId(turnId);
+      setAiChangesFocusPath(relPath ?? null);
+      setAiChangesFocusNonce((n) => n + 1);
+      setAgentRightSidebarView('ai-changes');
       setAgentRightSidebarOpen(true);
     },
     [],
@@ -6178,7 +6252,9 @@ function AppMainWorkspaceInner() {
       plusMenuOpen,
       modelPickerOpen,
       modelPillLabel: effectiveModelPillLabel,
-      awaitingReply,
+      // info 「停止生成」为最高优先级动作：只要还有可停止的工作（生成中 或 在等后台任务）就保持停止键，
+      // info 点击即取消该线程后台任务并收敛等待态。等后台期间若显示为「发送」，用户就失去了终止常驻任务的入口。
+      awaitingReply: awaitingReply || awaitingAsyncWork,
       resendFromUserIndex,
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
@@ -6234,6 +6310,8 @@ function AppMainWorkspaceInner() {
       onPickComposerImages,
       imageUploadSupported,
       pickingComposerImages,
+      // info 等后台任务标记参与发送键语义（awaitingReply && !awaitingAsyncWork）
+      awaitingAsyncWork,
     ],
   );
 
@@ -6516,9 +6594,24 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  // 按轮聚合文件改动（折叠条 + ai-changes 面板共用数据源；仅 agent/team 模式聚合）
+  const aiChangesTurns: AgentTurnFileChanges[] = useAgentTurnFileChanges({
+    displayMessages: messages,
+    enabled: composerMode === 'agent' || composerMode === 'team',
+    t,
+    git: { gitStatusOk, gitChangedPaths, diffPreviews },
+    snapshotPaths: EMPTY_SNAPSHOT_PATHS,
+    dismissedFiles,
+  }).turns;
+
   const agentChatPanelProps = useAgentChatPanelProps({
     t,
     hasConversation,
+    // info 「等后台任务」标记与队列操作反馈：壳头文案/发送键语义与失败提示据此分离
+    awaitingAsyncWork,
+    // info 结束等待入口：等后台任务时壳头提供「停止等待」，复用中止链路取消该线程后台任务
+    onStopAwaitingAsyncWork: abortActiveStream,
+    onQueueActionFeedback: showTransientToast,
     persistedMessages: messages,
     messagesThreadId,
     currentId,
@@ -6589,9 +6682,10 @@ function AppMainWorkspaceInner() {
     revertNotice,
     onDismissRevertNotice: () => setRevertNotice(null),
     dismissedFiles,
-    fileChangesDismissed,
-    onKeepAllEdits,
-    onRevertAllEdits,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
+    turnReviewBusy,
+    onOpenAiChangesTurn: openAiChangesTurn,
     onKeepFileEdit,
     onRevertFileEdit,
     showScrollToBottomButton,
@@ -6732,19 +6826,16 @@ function AppMainWorkspaceInner() {
     onRefreshAgentSession,
     // info Git 面板桥接 props（agent 右栏复用 editor 源代码管理，共用同一份 scmPaneBridge）
     scmPaneBridge,
-    // info ai-changes 审阅改动面板（按轮 diff + 文件树）尚未开发完成：以下 props 依赖的状态变量
-    // 在本组件内不存在，传入即令整棵渲染树抛 ReferenceError 白屏（typecheck 亦报 TS18004），
-    // 故暂时停用；待 docs/ide-yuna-ai-changes-review-ui-design.md 落地后在此解除注释启用。
-    // aiChangesTurns,
-    // aiChangesActiveTurnId,
-    // aiChangesFocusPath,
-    // aiChangesFocusNonce,
-    // revertableSnapshotPaths,
-    // revertNotice,
-    // onDismissRevertNotice: () => setRevertNotice(null),
-    // turnReviewBusy,
-    // onKeepTurnEdits,
-    // onRevertTurnEdits,
+    aiChangesTurns,
+    aiChangesActiveTurnId,
+    aiChangesFocusPath,
+    aiChangesFocusNonce,
+    revertableSnapshotPaths,
+    revertNotice,
+    onDismissRevertNotice: () => setRevertNotice(null),
+    turnReviewBusy,
+    onKeepTurnEdits,
+    onRevertTurnEdits,
   });
 
   // 编辑器单例中心视图（plan/team 工作流，覆盖整个编辑器区；在组网格之上）

@@ -7,6 +7,7 @@ import os from 'node:os';
 import type { OmpCallInput } from '../../../../ai/tools/omp/clientTypes';
 import type { OmpWorkerClient } from '../../../../ai/tools/omp/OmpWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
+import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
 import { buildIdeOmpToolEntries, isIdeOmpMode, resolveOmpTierModelName } from '../ideOmpTools';
 
 // info 全量并发跑时 omp 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
@@ -43,7 +44,7 @@ describe('ideOmpTools', () => {
   it('构建五件套工具（omp 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeOmpToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
@@ -131,7 +132,7 @@ describe('ideOmpTools', () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeOmpToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
 
@@ -190,6 +191,89 @@ describe('ideOmpTools', () => {
         : { ok: false },
     );
     expect(resolved).toBe('deepseek-v4-flash');
+  });
+
+  it('bash 审批门：走 run_command gate key，拒绝时不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const resolveGate = jest.fn(() => ({ action: 'ask' as const, reason: '未批准命令' }));
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      waitApproval: jest.fn(async () => false),
+    });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.bash.execute({ command: 'echo hi' });
+    expect(resolveGate).toHaveBeenCalledWith(expect.anything(), 'run_command', { path: '' });
+    expect(String(output)).toContain('error: 未批准命令');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('bash 审批通过：命令原样透传并携带 cwd/sessionKey', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'hi' }] });
+    const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.bash.execute({ command: 'echo hi' });
+    expect(output).toBe('hi');
+    expect(mock.calls[0].tool).toBe('bash');
+    expect(mock.calls[0].params).toEqual({ command: 'echo hi' });
+    expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
+  });
+
+  it('ast_grep 只读：工作区外 path 被拒绝且不进入 worker、不触发审批', async () => {
+    const mock = createMockClient({ content: [] });
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const { options } = buildOptions({ client: mock, resolveGate });
+    const entries = await buildIdeOmpToolEntries(options);
+    const output = await entries.ast_grep.execute({ pat: 'foo', path: 'D:/elsewhere' });
+    expect(String(output)).toContain('error: path is outside the workspace');
+    expect(mock.calls).toHaveLength(0);
+    expect(resolveGate).not.toHaveBeenCalled();
+  });
+
+  it('ast_grep 只读：工作区内 path 透传并携带 cwd/sessionKey', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'match' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeOmpToolEntries(options);
+    const inside = path.join(os.tmpdir(), 'a.ts').replace(/\\/g, '/');
+    const output = await entries.ast_grep.execute({ pat: 'foo', path: inside });
+    expect(output).toBe('match');
+    expect(mock.calls[0].tool).toBe('ast_grep');
+    expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
+  });
+
+  it('tool.omp* 命中用户覆盖时替换描述（设置面板覆盖生效）', async () => {
+    const spy = jest
+      .spyOn(catalogToolDescModule, 'catalogPromptOverride')
+      .mockImplementation((key: string) => (key === 'tool.ompRead' ? '自定义 read 描述' : null));
+    try {
+      const { options } = buildOptions();
+      const entries = await buildIdeOmpToolEntries(options);
+      expect(String(entries.read.description)).toContain('自定义 read 描述');
+      expect(String(entries.edit.description)).not.toContain('自定义 read 描述');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('tool.omp* 无覆盖时保留 describe 分档描述（不被静态默认覆盖）', async () => {
+    const spy = jest
+      .spyOn(catalogToolDescModule, 'catalogPromptOverride')
+      .mockImplementation(() => null);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as OmpWorkerClient & {
+        describe: jest.Mock;
+      };
+      mock.describe = jest.fn(async (tool: string) => ({
+        description: `replace 分档描述:${tool}`,
+        parameters: { type: 'object', properties: { input: { type: 'string' } } },
+      }));
+      const { options } = buildOptions({ client: mock, model: 'deepseek-chat' });
+      const entries = await buildIdeOmpToolEntries(options);
+      expect(String(entries.edit.description)).toContain('replace 分档描述:edit');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('execute 期间注入 requestContext.modelId（omp call 帧执行态分档挂点）', async () => {

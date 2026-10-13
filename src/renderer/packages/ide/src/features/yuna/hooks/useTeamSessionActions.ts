@@ -2,7 +2,14 @@ import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { TFunction } from '../i18n';
 
-export type AgentRightSidebarView = 'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';
+export type AgentRightSidebarView =
+	| 'git'
+	| 'plan'
+	| 'file'
+	| 'team'
+	| 'browser'
+	| 'agents'
+	| 'ai-changes';
 
 export type UseTeamSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;

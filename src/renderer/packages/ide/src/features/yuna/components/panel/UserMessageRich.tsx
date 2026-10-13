@@ -61,6 +61,49 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						</span>
 					);
 				}
+				if (s.kind === 'knowledge_base') {
+					return (
+						<span
+							key={s.id}
+							className="ref-inline-kb-base-chip ref-inline-kb-base-chip--readonly"
+							title={s.name}
+							aria-hidden
+						>
+							<span className="ref-inline-kb-chip-ico" aria-hidden>
+								<svg
+									className="ref-inline-kb-chip-svg"
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.8"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+								>
+									<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+									<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+								</svg>
+							</span>
+							<span className="ref-inline-kb-chip-label">{s.name}</span>
+						</span>
+					);
+				}
+				if (s.kind === 'knowledge_item') {
+					return (
+						<span
+							key={s.id}
+							className="ref-inline-kb-item-chip ref-inline-kb-item-chip--readonly"
+							title={s.name}
+							aria-hidden
+						>
+							<span className="ref-inline-kb-chip-ico" aria-hidden>
+								<FileTypeIcon fileName={s.name} isDirectory={false} className="ref-inline-kb-chip-svg" />
+							</span>
+							<span className="ref-inline-kb-chip-label">{s.name}</span>
+						</span>
+					);
+				}
 				if (s.kind !== 'file') {
 					return null;
 				}

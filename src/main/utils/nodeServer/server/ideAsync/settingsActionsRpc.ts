@@ -428,7 +428,7 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true };
     }
 
-    // info omp 工具提示词同步：omp catalog 五件套 description → 提示词目录动态注册（幂等；广播刷新面板）
+    // info omp 工具提示词同步：omp catalog 七件套 description → 提示词目录动态注册（幂等；广播刷新面板）
     case 'promptCatalog:syncOmp': {
       const { buildOmpPromptDefs } = await import(
         '../../../aiRuntime/ide/prompts/ompPromptSyncCore'
@@ -445,6 +445,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         edit: getOmpToolCatalogEntry('edit'),
         grep: getOmpToolCatalogEntry('grep'),
         glob: getOmpToolCatalogEntry('glob'),
+        ast_grep: getOmpToolCatalogEntry('ast_grep'),
+        bash: getOmpToolCatalogEntry('bash'),
       });
       registerDynamicPrompts(defs);
       await notifyPromptCatalogChanged();

@@ -123,6 +123,14 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     }
   });
 
+  it('omp 工具模式执行纪律提示词 key 存在（agent.omp.core）', () => {
+    expect(getBuiltinPrompt('agent.omp.core')).not.toBeNull();
+  });
+
+  it('旁路审阅 advisor 提示词 key 存在（agent.advisor.system）', () => {
+    expect(getBuiltinPrompt('agent.advisor.system')).not.toBeNull();
+  });
+
   it('第二期 Phase2 全量 key 存在（runtime/team/tool/行为档位）', () => {
     const phase2Keys = [
       // runtime.* 运行时模板（7）

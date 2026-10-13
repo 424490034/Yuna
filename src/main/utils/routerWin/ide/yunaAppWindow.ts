@@ -13,6 +13,7 @@ import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
   registerWindowRoot,
+  readIdeRootForWindow,
   readInheritedWorkspaceSeed,
   readWindowRootEntry,
   unregisterWindowRoot,
@@ -22,6 +23,7 @@ import {
   folderIdentityOf,
   isUntitledConfigPath,
   readWorkspaceSnapshotV2,
+  resolveStartupConfigPath,
   workspaceFileIdentityOf,
   writeWorkspaceSnapshotV2,
 } from '../../nodeServer/server/ideAsync/workspaceSnapshot';
@@ -255,6 +257,9 @@ const persistHostWorkspaceSeed = (yunaWinId: string): void => {
     : folderIdentityOf(entry.root);
   snapshot.untitledConfigPath =
     entry.configPath && isUntitledConfigPath(entry.configPath) ? entry.configPath : null;
+  // info 载体文件路径（含已保存工作区文件）单独记录：untitledConfigPath 只表未保存态，
+  // info 已保存文件此前无字段承载，重启后身份回落 folder:主根导致该工作区下会话列表查不到
+  snapshot.lastConfigPath = entry.configPath ?? null;
   writeWorkspaceSnapshotV2(snapshot);
 };
 
@@ -272,7 +277,7 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
   // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
   // info 避免其他窗口切换工作区带动本窗口编辑器页面的提交画布
   const hostSeed = readWorkspaceSnapshotV2();
-  registerWindowRoot(yunaWinId, hostSeed.root, hostSeed.untitledConfigPath);
+  registerWindowRoot(yunaWinId, hostSeed.root, resolveStartupConfigPath(hostSeed));
   win.once('closed', () => {
     // info 关闭时把本窗口工作区写回全局「上次工作区」，作为下次启动的恢复种子
     persistHostWorkspaceSeed(yunaWinId);
@@ -344,9 +349,9 @@ const createYunaWindow = (opts: {
       // info editor 布局窗口：无种子保持空态（欢迎页，不继承任何窗口的工作区，由本窗口自行挂载）
       registerWindowRoot(yunaWinId, null);
     } else {
-      // info 其余布局窗口（agent 等）：以全局「上次工作区」为种子（含 untitled 载体），保持既有初始显示
+      // info 其余布局窗口（agent 等）：以全局「上次工作区」为种子（含 untitled 与已保存载体），保持既有初始显示
       const seed = readWorkspaceSnapshotV2();
-      registerWindowRoot(yunaWinId, seed.root, seed.untitledConfigPath);
+      registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
     }
   }
   // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 同款）：
@@ -563,12 +568,19 @@ export const openYunaBrowserWindow = (
     },
   });
 
-/** 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1） */
+/**
+ * 打开独立终端窗口（对应 terminalWindow:open，surface=agent + terminalWindow=1）
+ * @param callerYunaWinId 调用方窗口 id：独立终端窗口自身不持有工作区身份（不登记窗口根），
+ *   故把调用方当前工作区根作为 projectPath 随打开传入，供渲染层作为新会话缺省 cwd
+ */
 export const openAsyncTerminalWindow = (
   hostYunaWinId: string,
   startPage?: boolean,
-): 'focused' | 'created' =>
-  openOrFocusWindow({
+  callerYunaWinId?: string,
+): 'focused' | 'created' => {
+  // info 仅按调用窗口身份取根，不回落到全局快照（保持窗口级工作区隔离语义）
+  const callerRoot = callerYunaWinId ? readIdeRootForWindow(callerYunaWinId) : null;
+  return openOrFocusWindow({
     kind: 'terminal',
     surface: 'agent',
     hostYunaWinId,
@@ -576,8 +588,10 @@ export const openAsyncTerminalWindow = (
     extraParams: {
       terminalWindow: '1',
       ...(startPage ? { startPage: '1' } : {}),
+      ...(callerRoot ? { projectPath: callerRoot } : {}),
     },
   });
+};
 
 /** 按 yunaWinId 获取存活窗口实例 */
 export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {

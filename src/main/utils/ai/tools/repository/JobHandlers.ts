@@ -1,22 +1,45 @@
 // info 任务处理器
 // info 实现各类型任务的具体执行逻辑，供 JobManager 调度
-import path from 'path';
 import type { Job } from './JobTypes';
 import { reindexBase, reindexItem } from './ReindexService';
+import { resolveItemFilePath } from './KnowledgePathStorage';
+import { knowledgeWorkflowService } from './KnowledgeWorkflowService';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
 import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
 import { aiLogger } from '../../../logger';
 import { jobManager } from './JobManager';
 
 // info 处理全量重新索引任务
+// info 先扫描目录导入新增文件（按文件名去重），再对既有知识项执行重建
 export async function handleReindexJob(job: Job): Promise<void> {
   aiLogger.info(`[JobHandler] 开始全量重新索引: baseId=${job.baseId}`);
 
-  jobManager.updateJobProgress(job.id, 10, '准备全量重新索引...');
+  jobManager.updateJobProgress(job.id, 5, '扫描目录中...');
 
-  await reindexBase(job.baseId, (progress, message) => {
-    jobManager.updateJobProgress(job.id, progress, message);
+  // info 追加目录扫描：新增文件按文件名去重后入队索引
+  const scan = await knowledgeWorkflowService.scanDirectory(job.baseId);
+
+  jobManager.updateJobProgress(
+    job.id,
+    10,
+    `目录扫描完成: 新增 ${scan.imported} 项，跳过 ${scan.skipped} 项，准备重建索引...`,
+  );
+
+  const summary = await reindexBase(job.baseId, (progress, message) => {
+    // info 映射重建进度（0-100）到整体进度范围（10-100）
+    const mappedProgress = 10 + Math.round(progress * 0.9);
+    jobManager.updateJobProgress(job.id, mappedProgress, message);
   });
+
+  jobManager.updateJobProgress(
+    job.id,
+    100,
+    `重建完成: 成功 ${summary.successCount}/${summary.total}，失败 ${summary.failedCount}；扫描新增 ${scan.imported}，跳过 ${scan.skipped}`,
+  );
+
+  aiLogger.info(
+    `[JobHandler] 全量重新索引完成: baseId=${job.baseId}, total=${summary.total}, success=${summary.successCount}, failed=${summary.failedCount}, imported=${scan.imported}`,
+  );
 }
 
 // info 处理单条重新索引任务
@@ -43,10 +66,8 @@ export async function handleReindexItemJob(job: Job): Promise<void> {
     throw new Error(`知识项不存在: itemId=${job.itemId}`);
   }
 
-  // info 确定文件完整路径：绝对路径直接使用，相对路径拼接 rootPath
-  const filePath = path.isAbsolute(item.path)
-    ? item.path
-    : path.join(base.rootPath, item.path);
+  // info 统一解析源文件路径：source 目录优先、rootPath 兜底（缺失时抛出明确错误）
+  const filePath = resolveItemFilePath(base, item).fullPath;
 
   await reindexItem(base, job.itemId, filePath, (progress, message) => {
     // info 映射 reindexItem 内部进度（0-100）到整体进度范围（20-100）
@@ -119,14 +140,32 @@ export async function handleAddItemJob(job: Job): Promise<void> {
     throw new Error(`知识项不存在: itemId=${job.itemId}`);
   }
 
-  // info 确定文件完整路径：绝对路径直接使用，相对路径拼接 rootPath
-  const filePath = path.isAbsolute(item.path)
-    ? item.path
-    : path.join(base.rootPath, item.path);
+  // info 统一解析源文件路径：source 目录优先、rootPath 兜底（缺失时抛出明确错误）
+  const filePath = resolveItemFilePath(base, item).fullPath;
 
   await reindexItem(base, job.itemId, filePath, (progress, message) => {
     // info 映射 reindexItem 内部进度（0-100）到整体进度范围（20-100）
     const mappedProgress = 20 + Math.round(progress * 0.8);
     jobManager.updateJobProgress(job.id, mappedProgress, message);
   });
+}
+
+// info 处理目录扫描任务
+// info 扫描 rootPath 下的受支持文件、按文件名去重后批量建项并逐项入队索引
+export async function handleScanJob(job: Job): Promise<void> {
+  aiLogger.info(`[JobHandler] 开始目录扫描: baseId=${job.baseId}`);
+
+  jobManager.updateJobProgress(job.id, 5, '统计目录文件中...');
+
+  const result = await knowledgeWorkflowService.scanDirectory(job.baseId);
+
+  jobManager.updateJobProgress(
+    job.id,
+    100,
+    `扫描完成: 共 ${result.total} 个文件，新增 ${result.imported} 项，跳过 ${result.skipped} 项`,
+  );
+
+  aiLogger.info(
+    `[JobHandler] 目录扫描完成: baseId=${job.baseId}, total=${result.total}, imported=${result.imported}, skipped=${result.skipped}`,
+  );
 }

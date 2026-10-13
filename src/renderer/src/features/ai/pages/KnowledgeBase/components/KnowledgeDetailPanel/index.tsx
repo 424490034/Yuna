@@ -7,10 +7,12 @@ import {
   ScanOutlined,
   PlusOutlined,
   SettingOutlined,
+  FolderOpenOutlined,
 } from '@ant-design/icons';
 import {
   useAIKnowledgeDetail,
   useAIKnowledgeReindex,
+  useAIKnowledgeScanDirectory,
   useAIKnowledgeItemStats,
   useAIKnowledgeOcr,
   useAIKnowledgeProgress,
@@ -63,11 +65,19 @@ export const KnowledgeDetailPanel = ({
 
   const [{ loading: reindexLoading }, reindex] = useAIKnowledgeReindex();
 
+  // info 目录扫描（把 rootPath 下新文件按文件名去重后导入）
+  const [{ loading: scanLoading }, scanDirectory] = useAIKnowledgeScanDirectory();
+
   const [{ data: stats, loading: statsLoading }, fetchStats] =
     useAIKnowledgeItemStats(baseId);
 
   // info 添加知识项弹窗
   const [addItemModalOpen, setAddItemModalOpen] = useState(false);
+
+  // info 列表刷新信号：新增/删除/重索引终态后自增，驱动知识项列表重新拉取
+  const [refreshKey, setRefreshKey] = useState(0);
+  // info 自增刷新信号
+  const bumpRefresh = useCallback(() => setRefreshKey((key) => key + 1), []);
 
   // info RAG 配置弹窗
   const [ragConfigOpen, setRagConfigOpen] = useState(false);
@@ -101,7 +111,7 @@ export const KnowledgeDetailPanel = ({
     progressPolling && open,
   );
 
-  // info 当进度完成时停止轮询
+  // info 当进度完成时停止轮询，并刷新统计、健康状态与知识项列表
   const prevHasActive = useRef(false);
   useEffect(() => {
     if (prevHasActive.current && !hasActive) {
@@ -109,9 +119,11 @@ export const KnowledgeDetailPanel = ({
       // info 刷新统计与索引健康状态
       fetchStats({ data: { baseId } });
       fetchHealth({ data: { baseId } });
+      // info 任务进入终态后刷新知识项列表（最终一致性兜底）
+      bumpRefresh();
     }
     prevHasActive.current = hasActive;
-  }, [hasActive, baseId, fetchStats, fetchHealth]);
+  }, [hasActive, baseId, fetchStats, fetchHealth, bumpRefresh]);
 
   // info 当前活跃进度（取第一个）
   const currentProgress = progressList.find(
@@ -119,20 +131,32 @@ export const KnowledgeDetailPanel = ({
       p.progress < 100 && p.status !== 'failed' && p.status !== 'cancelled',
   );
 
+  // info 重新索引：先扫描目录导入新增文件，再重建既有知识项
   const handleReindex = useCallback(async () => {
     try {
       await reindex({ data: { baseId } });
-      success('已触发重新索引');
-      // info 延迟 500ms 启动进度轮询，避免进度条闪烁
-      setTimeout(() => {
-        setProgressPolling(true);
-      }, 500);
+      success('已触发重新索引（含目录扫描）');
+      // info 立即启动进度轮询，实时展示扫描与重建进度
+      setProgressPolling(true);
       // info 刷新统计
       fetchStats({ data: { baseId } });
     } catch (_e) {
       showError('重新索引失败');
     }
   }, [baseId, reindex, success, showError, fetchStats]);
+
+  // info 扫描目录：把 rootPath 下新文件按文件名去重后导入并索引
+  const handleScan = useCallback(async () => {
+    try {
+      await scanDirectory({ data: { baseId } });
+      success('已触发目录扫描');
+      // info 立即启动进度轮询，实时展示扫描进度
+      setProgressPolling(true);
+      fetchStats({ data: { baseId } });
+    } catch (_e) {
+      showError('目录扫描失败');
+    }
+  }, [baseId, scanDirectory, success, showError, fetchStats]);
 
   // info OCR 识别知识库中的图片
   const handleOcrImages = useCallback(async () => {
@@ -216,6 +240,14 @@ export const KnowledgeDetailPanel = ({
             OCR 图片识别
           </Button>
           <Button
+            icon={<FolderOpenOutlined />}
+            onClick={handleScan}
+            loading={scanLoading}
+            shape="round"
+          >
+            扫描目录
+          </Button>
+          <Button
             icon={<ReloadOutlined />}
             onClick={handleReindex}
             loading={reindexLoading}
@@ -223,7 +255,7 @@ export const KnowledgeDetailPanel = ({
             ghost
             shape="round"
           >
-            重新索引
+            重建索引（并扫描目录）
           </Button>
         </Space>
       }
@@ -378,7 +410,11 @@ export const KnowledgeDetailPanel = ({
                   添加
                 </Button>
               </SectionTitle>
-              <KnowledgeItemList baseId={baseId} progressList={progressList} />
+              <KnowledgeItemList
+                baseId={baseId}
+                progressList={progressList}
+                refreshKey={refreshKey}
+              />
             </Section>
 
             {/* info 添加知识项弹窗 */}
@@ -389,6 +425,8 @@ export const KnowledgeDetailPanel = ({
               onSuccess={() => {
                 setAddItemModalOpen(false);
                 fetchStats({ data: { baseId } });
+                // info 新增成功后刷新知识项列表
+                bumpRefresh();
               }}
             />
 

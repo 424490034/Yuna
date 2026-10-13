@@ -1989,6 +1989,33 @@ function isThreadFullyIdle(threadId: string): boolean {
   return true;
 }
 
+/**
+ * 「用户显式点击终止并发送」后仍挡着出队的**持久**阻塞源（如子 Agent 任务 / 挂起交互门 /
+ * 会话快照运行态）。瞬态阻塞源（后台任务、后续轮派发泵）已由该次点击的联动清理收口，不再报。
+ * 返回 null 表示可持续出队。
+ */
+function describePersistentDrainBlocker(threadId: string): string | null {
+  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    return 'turn';
+  }
+  if (hasActiveSubAgentTaskForThread(threadId)) {
+    return 'sub-agent';
+  }
+  const snapshot = readSnapshot();
+  const gates = mergePendingInteractionSources(
+    listPendingInteractionsForThread(threadId),
+    snapshot.pendingInteractions[threadId] ?? [],
+  );
+  if (gates.length > 0) {
+    return 'gate';
+  }
+  const sessionStatus = snapshot.agentSessions[threadId]?.status;
+  if (sessionStatus === 'running' || sessionStatus === 'waiting_input') {
+    return 'session';
+  }
+  return null;
+}
+
 /** 推送线程队列全量快照事件（入队 / 出队 / 失败变更后） */
 function pushQueueUpdate(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
@@ -4025,13 +4052,30 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       rememberThreadWin(threadId, yunaWinId);
       // info 有运行回合：置 keep-head 策略后中止，onSettled 结算保留队列再续发队首；
-      // info 无运行回合：不置策略（防残留），直接尝试排空队首
+      // info 无运行回合：不置策略（防残留），但点击本身是显式意图 —— 复用「中止」的联动清理
+      // info （取消该线程后台任务、停子 Agent、解锁挂起门、丢弃待投递结果），把线程收敛到齐活后再出队。
+      // info 这正是「回合已结束、只剩常驻后台任务在跑」时点击无反应的出口（此前只 scheduleQueueDrain，
+      // info 被 isThreadFullyIdle 的「运行中后台任务」判据永久挡住 → 静默早退）。
       if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
         queueAbortPolicyByThread.set(threadId, 'keep-head');
         abortIdeChat(threadId);
         abortTeamSessionIfRunning(threadId);
       } else {
+        abortIdeChat(threadId);
         scheduleQueueDrain(threadId);
+        // info 仍被持久阻塞源挡住时回传 blocked：渲染层据此给出可见提示，禁止静默
+        const blocker = describePersistentDrainBlocker(threadId);
+        if (blocker) {
+          aiLogger.info(
+            `[ide-chat] 终止并发送被持久阻塞源挡住: thread=${threadId} blocker=${blocker}`,
+          );
+          return {
+            ok: false,
+            error: 'blocked',
+            queue: readSnapshot().pendingQueues[threadId] ?? [],
+            paused: readSnapshot().pausedQueueThreads?.[threadId] === true,
+          };
+        }
       }
       return {
         ok: true,

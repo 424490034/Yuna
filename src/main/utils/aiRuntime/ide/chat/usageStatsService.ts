@@ -19,6 +19,7 @@ import {
 } from './usageStatsCore';
 import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -207,6 +208,8 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
     .slice(-MAX_USAGE_EVENTS);
   pendingShape = shape;
   usagePersistCadence.schedule();
+  // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
+  notifyUsageStatsChanged();
 }
 
 /** 读取 agent 行变更按日统计（热力图数据源；30 天外旧日期淘汰） */
@@ -226,6 +229,8 @@ export function recordAgentLineDelta(atMs: number, add: number, del: number): vo
   );
   pendingShape = shape;
   usagePersistCadence.schedule();
+  // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
+  notifyUsageStatsChanged();
 }
 
 /** agentLineByDay 保留窗口裁剪（仅保留 30 天内的日期键） */

@@ -13,6 +13,7 @@ function createManager(
     retryBaseMs: number;
     retentionMs: number;
     consumedEvictionMs: number;
+    longRunningThresholdMs: number;
   }> = {},
 ): IdeAsyncJobManagerCore {
   return new IdeAsyncJobManagerCore({
@@ -22,6 +23,7 @@ function createManager(
     retryMaxMs: 50,
     retentionMs: overrides.retentionMs,
     consumedEvictionMs: overrides.consumedEvictionMs,
+    longRunningThresholdMs: overrides.longRunningThresholdMs,
   });
 }
 
@@ -411,6 +413,43 @@ describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop�
     // info 结算后不再视为运行中
     await delay(90);
     expect(mgr.hasRunningJobsForThread('t1')).toBe(false);
+    mgr.dispose();
+  });
+
+  it('hasRunningJobsForThread：被抑制（模型盯住）的运行中任务不再计入阻塞', async () => {
+    const mgr = createManager();
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'dev server',
+      run: () => delay(60).then(() => 'A'),
+    });
+    expect(mgr.hasRunningJobsForThread('t1')).toBe(true);
+    // info 模型显式盯住后：不再阻塞等待与出队齐活判定（被抑制的任务不会再唤醒本轮）
+    mgr.watchJobs([job!.id]);
+    expect(mgr.hasRunningJobsForThread('t1')).toBe(false);
+    await delay(90);
+    mgr.dispose();
+  });
+
+  it('hasRunningJobsForThread：常驻标记与超长命任务不再计入阻塞', async () => {
+    const mgr = createManager({ longRunningThresholdMs: 30 });
+    // info 常驻标记：dev server / watcher 刚注册即不阻塞（等它没有意义）
+    mgr.register({
+      threadId: 't1',
+      label: 'pnpm dev',
+      persistent: true,
+      run: () => delay(200).then(() => 'A'),
+    });
+    expect(mgr.hasRunningJobsForThread('t1')).toBe(false);
+    // info 未标记常驻但运行超过长命阈值：自动降级为非阻塞
+    mgr.register({
+      threadId: 't2',
+      label: 'long job',
+      run: () => delay(200).then(() => 'B'),
+    });
+    expect(mgr.hasRunningJobsForThread('t2')).toBe(true);
+    await delay(60);
+    expect(mgr.hasRunningJobsForThread('t2')).toBe(false);
     mgr.dispose();
   });
 

@@ -9,6 +9,7 @@ import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 
 import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+import { LOCAL_SCRATCH_REL_DIR, buildLocalRef, formatLocalRefNotice } from './localScratchCore';
 
 /** 替换消息中 preview 的最大字符数 */
 export const PERSIST_PREVIEW_CHARS = 4_000;
@@ -64,24 +65,27 @@ export function persistPathFor(
   threadId: string,
   toolName: string,
   toolCallId: string,
-): { fullPath: string; displayPath: string } {
+): { fullPath: string; displayPath: string; localRef: string | null } {
   const fileName = `${sanitizePathPart(toolName)}-${sanitizePathPart(toolCallId)}.txt`;
   if (workspaceRoot) {
-    // info 工作区内 .yuna/tool-results/<threadId>/：相对路径喂给模型（read_file 边界内可回读）
-    const relativeDir = `.yuna/tool-results/${sanitizePathPart(threadId)}`;
+    // info 工作区内会话 scratch（.yuna/local/tool-results/<threadId>/）：相对路径喂给模型
+    // info （read_file 边界内可回读），并附 local:// 引用作为同一文件的稳定地址
+    const refRel = `tool-results/${sanitizePathPart(threadId)}/${fileName}`;
+    const relativeDir = `${LOCAL_SCRATCH_REL_DIR}/tool-results/${sanitizePathPart(threadId)}`;
     return {
       fullPath: path.join(workspaceRoot, ...relativeDir.split('/'), fileName),
       displayPath: `${relativeDir}/${fileName}`,
+      localRef: buildLocalRef(refRel),
     };
   }
-  // info 无工作区回退临时目录（displayPath 同 fullPath 绝对路径）
+  // info 无工作区回退临时目录（displayPath 同 fullPath 绝对路径；scratch 引用不可用）
   const fullPath = path.join(
     process.env.TMPDIR || process.env.TEMP || '.',
     'yuna-tool-results',
     sanitizePathPart(threadId),
     fileName,
   );
-  return { fullPath, displayPath: fullPath };
+  return { fullPath, displayPath: fullPath, localRef: null };
 }
 
 /** 构建 preview 替换消息 */
@@ -90,6 +94,7 @@ export function buildPersistedPreviewMessage(
   displayPath: string,
   originalSize: number,
   content: string,
+  localRef?: string | null,
 ): string {
   // info preview 超限时统一截断元数据提示（B2）：结构化行号区间替代自由文案
   const previewBody = content.slice(0, PERSIST_PREVIEW_CHARS);
@@ -108,6 +113,8 @@ export function buildPersistedPreviewMessage(
     `Tool: ${toolName}`,
     `Path: ${displayPath}`,
     `Original size: ${originalSize} chars`,
+    // info local:// 引用行（同一文件的稳定地址；长结果避免全量入上下文的核心手段）
+    ...(localRef ? [formatLocalRefNotice(localRef, originalSize)] : []),
     'Preview:',
     preview,
     // info 回读指引：完整原文在工作区内，read_file 直接取回（不再重跑命令/搜索）
@@ -145,7 +152,7 @@ export async function persistLargeToolResultIfNeeded(args: {
   if (threshold === null || resultText.length <= threshold || !toolCallId) {
     return { resultText, persisted: false };
   }
-  const { fullPath, displayPath } = persistPathFor(
+  const { fullPath, displayPath, localRef } = persistPathFor(
     workspaceRoot,
     threadId,
     toolName,
@@ -155,7 +162,13 @@ export async function persistLargeToolResultIfNeeded(args: {
     await fsp.mkdir(path.dirname(fullPath), { recursive: true });
     await fsp.writeFile(fullPath, resultText, 'utf8');
     return {
-      resultText: buildPersistedPreviewMessage(toolName, displayPath, resultText.length, resultText),
+      resultText: buildPersistedPreviewMessage(
+        toolName,
+        displayPath,
+        resultText.length,
+        resultText,
+        localRef,
+      ),
       persisted: true,
     };
   } catch {

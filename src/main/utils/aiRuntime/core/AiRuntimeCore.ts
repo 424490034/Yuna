@@ -1,4 +1,4 @@
-import { type StreamTextResult, type ToolSet } from 'ai';
+import { type ModelMessage, type StreamTextResult, type ToolSet } from 'ai';
 import { resolveAIAssistantRuntimeConfig } from './resolveAIAssistantRuntimeConfig';
 import {
   type AIAssistantRuntimeConfig,
@@ -19,6 +19,7 @@ import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { collectStreamResult } from './streamCollector';
 import { classifyStreamError } from './streamErrorHandler';
 import { buildMessages, createAgent } from './messageBuilder';
+import { fitRuntimeOutputTokens } from './outputBudgetWiring';
 import { runFeatureIntegration } from './featureIntegration';
 import { executeFeatureContributions } from './featureExecutor';
 import { aiLogger } from '../../logger';
@@ -312,6 +313,33 @@ export class AiRuntimeCore {
       : adapted;
   }
 
+  // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）
+  // info 失败回退原值，不阻断请求
+  private applyOutputBudget(
+    runtimeConfig: AIAssistantRuntimeConfig,
+    runtimeParams: AiRuntimeStreamParams,
+    messages: ModelMessage[],
+  ): void {
+    try {
+      const fitted = fitRuntimeOutputTokens({
+        contextWindow: runtimeConfig.capabilities?.contextWindow,
+        maxOutputTokens: runtimeConfig.capabilities?.maxOutputTokens,
+        vendorId: runtimeConfig.vendorId,
+        systemPrompt: runtimeParams.systemPrompt,
+        tools: runtimeParams.tools,
+        messages,
+        maxTokens: runtimeParams.maxTokens,
+      });
+      if (fitted !== runtimeParams.maxTokens) {
+        runtimeParams.maxTokens = fitted;
+      }
+    } catch (err) {
+      aiLogger.warn(
+        `[AiRuntimeCore] 输出预算拟合失败，保持原 maxTokens: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   // info 流式对话
   // info 基于 ToolLoopAgent.stream() 实现，支持工具调用、多步推理
   // info F14: 支持 hooks 参数（onStart / onStepFinish / onFinish / onError）
@@ -507,6 +535,8 @@ export class AiRuntimeCore {
               };
 
           const messages = await buildMessages(runtimeParams);
+          // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）
+          this.applyOutputBudget(runtimeConfig, runtimeParams, messages);
           // info [调试] 打印发往模型的完整消息列表摘要（含附件/文件路径详情）
           const msgSummary = messages.map((m) => {
             if (Array.isArray(m.content)) {
@@ -857,6 +887,8 @@ export class AiRuntimeCore {
                 };
 
             const messages = await buildMessages(runtimeParams);
+            // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）
+            this.applyOutputBudget(runtimeConfig, runtimeParams, messages);
             const agent = createAgent(model, runtimeParams);
 
             const result = await agent.generate({

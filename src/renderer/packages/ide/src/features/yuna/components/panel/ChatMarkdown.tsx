@@ -238,6 +238,10 @@ type Props = {
 	 * - `'outcome'`：仅渲染结果区（file_edit / diff / 收尾总结）等，用于 assistant 气泡正文。
 	 */
 	renderMode?: 'all' | 'preflight' | 'outcome';
+	/** 回合已结束、只剩后台任务在跑：壳头改显示「后台任务运行中」而非转圈「正在分析…」 */
+	awaitingAsyncWork?: boolean;
+	/** 结束等待：取消该线程后台任务并收敛等待态（透传给过程区壳的停止入口） */
+	onStopAwaitingAsyncWork?: () => void;
 	preserveLivePreflight?: boolean;
 	preflightInstantToggle?: boolean;
 	shouldInstantTogglePreflight?: () => boolean;
@@ -447,6 +451,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	allowAgentFileActions = false,
 	skipPlanTodo = false,
 	renderMode = 'all',
+	awaitingAsyncWork = false,
+	onStopAwaitingAsyncWork,
 	preserveLivePreflight = false,
 	preflightInstantToggle = false,
 	shouldInstantTogglePreflight,
@@ -828,6 +834,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					<AgentPreflightShell
 						liveTurn={showAgentWorking}
 						hasOutcome={hasOutcome}
+						awaitingAsyncWork={awaitingAsyncWork}
+						onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
 						phase={liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done')}
 						tokenUsage={liveThoughtMeta?.tokenUsage ?? null}
 						instantToggle={preflightInstantToggle}

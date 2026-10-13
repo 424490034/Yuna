@@ -1,41 +1,29 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { writePersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
 import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
-import { computeMergedAgentFileChanges } from '../utils/agentFileChangesCompute';
 import type { ChatMessage } from '../types/threadTypes';
-import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { AgentPendingPatch } from '../types/ipcTypes';
 import type { TFunction } from '../i18n';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 
-export type AgentGitPack = {
-	gitStatusOk: boolean;
-	gitChangedPaths: string[];
-	diffPreviews: Record<string, { diff: string; isBinary: boolean; additions: number; deletions: number }>;
-};
-
 export type UseAgentPatchActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	currentId: string | null;
 	currentIdRef: MutableRefObject<string | null>;
-	composerMode: ComposerMode;
 	t: TFunction;
 	messagesRef: MutableRefObject<ChatMessage[]>;
 	agentReviewPendingByThreadRef: MutableRefObject<Record<string, AgentPendingPatch[]>>;
-	agentGitPackRef: MutableRefObject<AgentGitPack>;
 	setAgentReviewBusy: Dispatch<SetStateAction<boolean>>;
 	setAgentReviewPendingByThread: Dispatch<SetStateAction<Record<string, AgentPendingPatch[]>>>;
 	setDismissedFiles: Dispatch<SetStateAction<Set<string>>>;
 	setRevertedFiles: Dispatch<SetStateAction<Set<string>>>;
 	setRevertedChangeKeys: Dispatch<SetStateAction<Set<string>>>;
-	setFileChangesDismissed: Dispatch<SetStateAction<boolean>>;
 	setRevertableSnapshotPaths: Dispatch<SetStateAction<Set<string>>>;
 	setRevertNotice: Dispatch<SetStateAction<string | null>>;
 	dismissedFilesRef: MutableRefObject<Set<string>>;
 	revertedFilesRef: MutableRefObject<Set<string>>;
 	revertedChangeKeysRef: MutableRefObject<Set<string>>;
-	revertableSnapshotPathsRef: MutableRefObject<Set<string>>;
 	fileChangesDismissedRef: MutableRefObject<boolean>;
 	clearAgentReviewForThread: (threadId: string) => void;
 	loadMessages: (id: string) => Promise<unknown>;
@@ -48,10 +36,11 @@ export type UseAgentPatchActionsResult = {
 	onDiscardAgentReview: () => void;
 	dismissAgentChangedFile: (relPath: string) => void;
 	markAgentConversationChangeReverted: (changeKey: string | null, relPath?: string) => void;
-	onKeepAllEdits: () => Promise<void>;
-	onRevertAllEdits: () => Promise<void>;
 	onKeepFileEdit: (relPath: string) => Promise<void>;
 	onRevertFileEdit: (relPath: string) => Promise<void>;
+	onKeepTurnEdits: (relPaths: string[]) => Promise<number>;
+	onRevertTurnEdits: (relPaths: string[]) => Promise<number>;
+	turnReviewBusy: boolean;
 	refreshRevertableSnapshots: (cid: string | null) => Promise<Set<string>>;
 };
 
@@ -67,23 +56,19 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		shell,
 		currentId,
 		currentIdRef,
-		composerMode,
 		t,
 		messagesRef,
 		agentReviewPendingByThreadRef,
-		agentGitPackRef,
 		setAgentReviewBusy,
 		setAgentReviewPendingByThread,
 		setDismissedFiles,
 		setRevertedFiles,
 		setRevertedChangeKeys,
-		setFileChangesDismissed,
 		setRevertableSnapshotPaths,
 		setRevertNotice,
 		dismissedFilesRef,
 		revertedFilesRef,
 		revertedChangeKeysRef,
-		revertableSnapshotPathsRef,
 		fileChangesDismissedRef,
 		clearAgentReviewForThread,
 		loadMessages,
@@ -314,139 +299,6 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		]
 	);
 
-	const onKeepAllEdits = useCallback(async () => {
-		if (!currentId) {
-			return;
-		}
-		if (shell) {
-			try {
-				await shell.invoke('agent:keepLastTurn', currentId);
-			} catch {
-				/* ignore */
-			}
-		}
-		// info 保留语义已消费审阅补丁：同步清空当前线程补丁列表，
-		// 防审阅面板残留死补丁（全部应用会对已清理快照全部失败且无可感知反馈）
-		setAgentReviewPendingByThread((prev) => {
-			if (!prev[currentId]) {
-				return prev;
-			}
-			const next = { ...prev };
-			delete next[currentId];
-			return next;
-		});
-		setDismissedFiles(new Set());
-		setFileChangesDismissed(true);
-		setRevertableSnapshotPaths(new Set());
-		setRevertNotice(null);
-		const last = [...messagesRef.current].reverse().find((m) => m.role === 'assistant');
-		writePersistedAgentFileChanges(
-			currentId,
-			last?.content ?? '',
-			true,
-			new Set(),
-			revertedFilesRef.current,
-			revertedChangeKeysRef.current
-		);
-	}, [
-		shell,
-		currentId,
-		setAgentReviewPendingByThread,
-		setDismissedFiles,
-		setFileChangesDismissed,
-		setRevertableSnapshotPaths,
-		setRevertNotice,
-		messagesRef,
-		revertedFilesRef,
-		revertedChangeKeysRef,
-	]);
-
-	const onRevertAllEdits = useCallback(async () => {
-		if (!shell || composerMode !== 'agent' || !currentId) return;
-		const gp = agentGitPackRef.current;
-		const revertedPaths = new Set(
-			computeMergedAgentFileChanges(
-				messagesRef.current,
-				composerMode,
-				t,
-				dismissedFilesRef.current,
-				{
-					gitStatusOk: gp.gitStatusOk,
-					gitChangedPaths: gp.gitChangedPaths,
-					diffPreviews: gp.diffPreviews,
-				},
-				null
-			).map((file) => file.path)
-		);
-		// 撤销前先看 main 进程承认能撤销多少个；如果数量为 0，直接告知用户而不是装作成功隐藏面板。
-		const hadRevertable = revertableSnapshotPathsRef.current.size;
-		let reverted = 0;
-		try {
-			const result = (await shell.invoke('agent:revertLastTurn', currentId)) as {
-				ok?: boolean;
-				reverted?: number;
-			};
-			reverted = result?.reverted ?? 0;
-			if (reverted > 0) {
-				void refreshGit();
-			}
-		} catch {
-			/* IPC error — fall through to notice path */
-		}
-		// 同步刷新内存中的"可撤销集合"，因为 main 端撤销成功后会清空。
-		void refreshRevertableSnapshots(currentId);
-		if (reverted === 0) {
-			// 后端没还原任何文件 —— 通常是因为应用重启把内存快照清掉了（磁盘也没有，比如旧版本生成）。
-			// 不再隐藏面板，让用户能继续看到这些"agent 改过但已无法回滚"的文件，并显式提示。
-			if (hadRevertable === 0) {
-				setRevertNotice(t('agent.revert.snapshotMissing'));
-			} else {
-				setRevertNotice(t('agent.revert.failedAfterRestart'));
-			}
-			return;
-		}
-		// info 撤销语义已消费审阅补丁：同步清空当前线程补丁列表，防审阅面板残留死补丁
-		setAgentReviewPendingByThread((prev) => {
-			if (!prev[currentId]) {
-				return prev;
-			}
-			const next = { ...prev };
-			delete next[currentId];
-			return next;
-		});
-		setRevertedFiles(revertedPaths);
-		setRevertedChangeKeys(new Set());
-		setDismissedFiles(new Set());
-		setFileChangesDismissed(true);
-		setRevertNotice(null);
-		const last = [...messagesRef.current].reverse().find((m) => m.role === 'assistant');
-		writePersistedAgentFileChanges(
-			currentId,
-			last?.content ?? '',
-			true,
-			new Set(),
-			revertedPaths,
-			new Set()
-		);
-	}, [
-		shell,
-		composerMode,
-		currentId,
-		refreshGit,
-		refreshRevertableSnapshots,
-		t,
-		agentGitPackRef,
-		messagesRef,
-		dismissedFilesRef,
-		revertableSnapshotPathsRef,
-		setAgentReviewPendingByThread,
-		setRevertedFiles,
-		setRevertedChangeKeys,
-		setDismissedFiles,
-		setFileChangesDismissed,
-		setRevertNotice,
-	]);
-
 	const onKeepFileEdit = useCallback(
 		async (relPath: string) => {
 			if (!shell || !currentId) return;
@@ -498,16 +350,166 @@ export function useAgentPatchActions(params: UseAgentPatchActionsParams): UseAge
 		]
 	);
 
+	// 轮级批量操作执行中标记：折叠条与右侧面板的 Keep/Revert 按钮据此显示 loading，防重复提交
+	const [turnReviewBusy, setTurnReviewBusy] = useState(false);
+
+	/** 批量 dismiss 改动文件：内存一次性更新 + 持久化单次写入（逐条调用会重复写持久化） */
+	const dismissAgentChangedFilesBatch = useCallback(
+		(relPaths: string[]) => {
+			const cid = currentIdRef.current;
+			if (!cid || relPaths.length === 0) {
+				return;
+			}
+			const next = new Set(dismissedFilesRef.current);
+			for (const rel of relPaths) {
+				next.add(rel);
+			}
+			setDismissedFiles(next);
+			const last = [...messagesRef.current].reverse().find((m) => m.role === 'assistant');
+			writePersistedAgentFileChanges(
+				cid,
+				last?.content ?? '',
+				fileChangesDismissedRef.current,
+				next,
+				revertedFilesRef.current,
+				revertedChangeKeysRef.current
+			);
+		},
+		[
+			currentIdRef,
+			setDismissedFiles,
+			messagesRef,
+			fileChangesDismissedRef,
+			dismissedFilesRef,
+			revertedFilesRef,
+			revertedChangeKeysRef,
+		]
+	);
+
+	/**
+	 * 轮级批量保留（Keep）：逐文件调用 agent:keepFile，成功后批量 dismiss。
+	 * 返回成功保留的文件数，供 UI 反馈。
+	 */
+	const onKeepTurnEdits = useCallback(
+		async (relPaths: string[]) => {
+			const cid = currentIdRef.current;
+			if (!shell || !cid || relPaths.length === 0) {
+				return 0;
+			}
+			setTurnReviewBusy(true);
+			try {
+				let kept = 0;
+				for (const rel of relPaths) {
+					try {
+						await shell.invoke('agent:keepFile', cid, rel);
+						kept += 1;
+					} catch {
+						// 单文件失败不阻断批量，完成后统一由 UI 反馈成功数
+					}
+				}
+				dismissAgentChangedFilesBatch(relPaths);
+				void refreshRevertableSnapshots(cid);
+				if (kept > 0) {
+					setRevertNotice(null);
+				}
+				return kept;
+			} finally {
+				setTurnReviewBusy(false);
+			}
+		},
+		[shell, currentIdRef, dismissAgentChangedFilesBatch, refreshRevertableSnapshots, setRevertNotice]
+	);
+
+	/**
+	 * 轮级批量撤销（Revert）：逐文件调用 agent:revertFile，成功者统一标记 reverted + dismiss。
+	 * 返回成功撤销的文件数；部分失败时提示既有快照缺失文案。
+	 */
+	const onRevertTurnEdits = useCallback(
+		async (relPaths: string[]) => {
+			const cid = currentIdRef.current;
+			if (!shell || !cid || relPaths.length === 0) {
+				return 0;
+			}
+			setTurnReviewBusy(true);
+			try {
+				let reverted = 0;
+				const okPaths: string[] = [];
+				for (const rel of relPaths) {
+					try {
+						const result = (await shell.invoke('agent:revertFile', cid, rel)) as {
+							ok?: boolean;
+							reverted?: boolean;
+						};
+						if (result?.reverted) {
+							reverted += 1;
+							okPaths.push(rel);
+						}
+					} catch {
+						// 单文件失败不阻断批量
+					}
+				}
+				if (reverted > 0) {
+					void refreshGit();
+				}
+				void refreshRevertableSnapshots(cid);
+				// info 一次性更新内存标记并单次持久化：
+				// ref 为渲染期同步，同事件内先 set 再读 ref 会拿到旧值，逐条复用单文件版会丢 reverted 标记
+				const nextDismissed = new Set(dismissedFilesRef.current);
+				const nextReverted = new Set(revertedFilesRef.current);
+				for (const rel of okPaths) {
+					nextDismissed.add(rel);
+					nextReverted.add(normalizeWorkspaceRelPath(rel));
+				}
+				setDismissedFiles(nextDismissed);
+				setRevertedFiles(nextReverted);
+				const last = [...messagesRef.current].reverse().find((m) => m.role === 'assistant');
+				writePersistedAgentFileChanges(
+					cid,
+					last?.content ?? '',
+					fileChangesDismissedRef.current,
+					nextDismissed,
+					nextReverted,
+					revertedChangeKeysRef.current
+				);
+				if (reverted < relPaths.length) {
+					// 部分或全部失败：多为快照在重启后丢失，提示既有文案
+					setRevertNotice(t('agent.revert.singleFailedAfterRestart'));
+				} else {
+					setRevertNotice(null);
+				}
+				return reverted;
+			} finally {
+				setTurnReviewBusy(false);
+			}
+		},
+		[
+			shell,
+			currentIdRef,
+			refreshGit,
+			refreshRevertableSnapshots,
+			setDismissedFiles,
+			setRevertedFiles,
+			messagesRef,
+			fileChangesDismissedRef,
+			dismissedFilesRef,
+			revertedFilesRef,
+			revertedChangeKeysRef,
+			setRevertNotice,
+			t,
+		]
+	);
+
 	return {
 		onApplyAgentPatchOne,
 		onApplyAgentPatchesAll,
 		onDiscardAgentReview,
 		dismissAgentChangedFile,
 		markAgentConversationChangeReverted,
-		onKeepAllEdits,
-		onRevertAllEdits,
 		onKeepFileEdit,
 		onRevertFileEdit,
+		onKeepTurnEdits,
+		onRevertTurnEdits,
+		turnReviewBusy,
 		refreshRevertableSnapshots,
 	};
 }

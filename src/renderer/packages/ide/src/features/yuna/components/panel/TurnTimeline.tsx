@@ -103,7 +103,7 @@ function TurnTimelineImpl({ turns, activeIndex, onSelect }: TurnTimelineProps) {
 		setHoveredPosition(null);
 	}, []);
 
-	// hover 气泡定位：槽位序号 × 槽高 − 滚动偏移 + 半槽高，并夹在竖条范围内
+	// hover 气泡定位：居中偏移 + 槽位序号 × 槽高 − 滚动偏移 + 半槽高，并夹在竖条范围内
 	const hoveredTip = useMemo(() => {
 		if (hoveredPosition == null || slotPx <= 0) {
 			return null;
@@ -112,7 +112,10 @@ function TurnTimelineImpl({ turns, activeIndex, onSelect }: TurnTimelineProps) {
 		if (!turn) {
 			return null;
 		}
-		const rawTop = hoveredPosition * slotPx - scrollTopPx + slotPx / 2;
+		// 列表不足一屏时被 margin:auto 垂直居中，需补上居中偏移；可滚动时偏移为 0
+		const listHeight = turns.length * slotPx;
+		const listOffset = Math.max(0, (railHeight - listHeight) / 2);
+		const rawTop = listOffset + hoveredPosition * slotPx - scrollTopPx + slotPx / 2;
 		const minTop = TIP_EDGE_INSET_PX;
 		const maxTop = Math.max(minTop, railHeight - TIP_EDGE_INSET_PX);
 		return {

@@ -1,7 +1,7 @@
 /**
  * ompPromptSyncCore — omp 工具提示词目录同步纯核心（洋葱圈 Core 层，无 IO）。
  *
- * omp 五件套（read/write/edit/grep/glob）的模型 facing 提示词已随
+ * omp 文件套件（read/write/edit/grep/glob/ast_grep）的模型 facing 提示词已随
  * omp-tool-catalog.json 搬入本仓库（与 LLM wire 同源）。本模块把目录条目
  * 转换为提示词目录动态条目（key: tool.omp<Name>），供设置页提示词面板
  * 展示/覆盖编辑；omp 上游升级时重新 dump catalog 后一键同步即可刷新。
@@ -22,6 +22,8 @@ export const OMP_PROMPT_SYNC_TOOLS = [
   { tool: 'edit', key: 'tool.ompEdit', title: 'omp edit 工具提示词' },
   { tool: 'grep', key: 'tool.ompGrep', title: 'omp grep 工具提示词' },
   { tool: 'glob', key: 'tool.ompGlob', title: 'omp glob 工具提示词' },
+  { tool: 'ast_grep', key: 'tool.ompAstGrep', title: 'omp ast_grep 工具提示词' },
+  { tool: 'bash', key: 'tool.ompBash', title: 'omp bash 工具提示词' },
 ] as const;
 
 /** omp 工具提示词条目 version（catalog 刷新语义变化时递增） */

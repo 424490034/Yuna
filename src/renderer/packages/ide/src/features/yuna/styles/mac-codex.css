@@ -598,7 +598,6 @@
 :root[data-ui-style='mac-codex'] .ref-settings-set-default,
 :root[data-ui-style='mac-codex'] .ref-settings-remove-model,
 :root[data-ui-style='mac-codex'] .ref-tool-approval-btn--deny,
-:root[data-ui-style='mac-codex'] .ref-agent-review-btn,
 :root[data-ui-style='mac-codex'] .ref-plan-q-btn--ghost,
 :root[data-ui-style='mac-codex'] .ref-skill-scope-btn--ghost,
 :root[data-ui-style='mac-codex'] .ref-plan-review-close,
@@ -631,7 +630,6 @@
 :root[data-ui-style='mac-codex'] .ref-settings-set-default:hover,
 :root[data-ui-style='mac-codex'] .ref-settings-remove-model:hover,
 :root[data-ui-style='mac-codex'] .ref-tool-approval-btn--deny:hover,
-:root[data-ui-style='mac-codex'] .ref-agent-review-btn--ghost:hover,
 :root[data-ui-style='mac-codex'] .ref-plan-q-btn--ghost:hover,
 :root[data-ui-style='mac-codex'] .ref-skill-scope-btn--ghost:hover,
 :root[data-ui-style='mac-codex'] .ref-plan-review-close:hover,
@@ -776,7 +774,6 @@
 :root[data-ui-style='mac-codex'] .ref-settings-remove-model,
 :root[data-ui-style='mac-codex'] .ref-settings-set-default,
 :root[data-ui-style='mac-codex'] .ref-tool-approval-btn--deny,
-:root[data-ui-style='mac-codex'] .ref-agent-review-btn--ghost,
 :root[data-ui-style='mac-codex'] .ref-plan-q-btn--ghost,
 :root[data-ui-style='mac-codex'] .ref-skill-scope-btn--ghost,
 :root[data-ui-style='mac-codex'] .ref-plan-review-close,
@@ -787,7 +784,6 @@
 }
 
 :root[data-ui-style='mac-codex'] .ref-tool-approval-btn--allow,
-:root[data-ui-style='mac-codex'] .ref-agent-review-btn--primary,
 :root[data-ui-style='mac-codex'] .ref-plan-q-btn--primary,
 :root[data-ui-style='mac-codex'] .ref-skill-scope-btn--primary,
 :root[data-ui-style='mac-codex'] .ref-plan-review-build,
@@ -799,7 +795,6 @@
 }
 
 :root[data-ui-style='mac-codex'] .ref-tool-approval-btn--allow:hover,
-:root[data-ui-style='mac-codex'] .ref-agent-review-btn--primary:hover,
 :root[data-ui-style='mac-codex'] .ref-plan-q-btn--primary:hover:not(:disabled),
 :root[data-ui-style='mac-codex'] .ref-skill-scope-btn--primary:hover,
 :root[data-ui-style='mac-codex'] .ref-plan-review-build:hover,
@@ -946,7 +941,6 @@
 
 :root[data-ui-style='mac-codex'] .ref-tool-approval-inline,
 :root[data-ui-style='mac-codex'] .ref-agent-diff-card,
-:root[data-ui-style='mac-codex'] .ref-agent-review,
 :root[data-ui-style='mac-codex'] .ref-agent-command-card,
 :root[data-ui-style='mac-codex'] .ref-agent-stream-tool,
 :root[data-ui-style='mac-codex'] .ref-git-card,
@@ -995,8 +989,6 @@
 		0 10px 24px color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
-:root[data-ui-style='mac-codex'] .ref-agent-review-bar,
-:root[data-ui-style='mac-codex'] .ref-agent-review-body,
 :root[data-ui-style='mac-codex'] .ref-tool-approval-inline-inner,
 :root[data-ui-style='mac-codex'] .ref-settings-provider-summary,
 :root[data-ui-style='mac-codex'] .ref-settings-model-v2-grid,
@@ -1645,7 +1637,6 @@
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-skill-scope,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plan-q,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-git-card,
-:root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-review,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-diff-card,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-command-card,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-stream-tool,
@@ -1723,7 +1714,6 @@
 }
 
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-settings-add-model,
-:root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-review-btn--primary,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plan-q-btn--primary,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-skill-scope-btn--primary,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plan-review-build,
@@ -1763,7 +1753,6 @@
 }
 
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-settings-add-model:hover,
-:root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-agent-review-btn--primary:hover,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plan-q-btn--primary:hover:not(:disabled),
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-skill-scope-btn--primary:hover,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plan-review-build:hover,

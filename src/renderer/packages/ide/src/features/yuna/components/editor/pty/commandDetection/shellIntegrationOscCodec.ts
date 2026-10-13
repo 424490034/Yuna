@@ -152,15 +152,15 @@ export function parseMarkSequence(sequence: (string | undefined)[]): MarkSequenc
 }
 
 /**
- * cwd 清洗：剥除外层成对引号，Windows 盘符大写（按进程平台判定）。
+ * cwd 清洗：剥除外层成对引号，Windows 盘符大写（平台由调用方传入，渲染层无 Node 全局 process）。
  */
-export function sanitizeCwd(cwd: string): string {
+export function sanitizeCwd(cwd: string, platform: string): string {
 	// info 引号包裹的 cwd 剥壳（上游 #160109）
 	if (/^['"].*['"]$/.test(cwd)) {
 		cwd = cwd.substring(1, cwd.length - 1);
 	}
 	// info Windows 平台盘符大写（上游 #9448）
-	if (process.platform === 'win32' && cwd && cwd[1] === ':') {
+	if (platform === 'win32' && cwd && cwd[1] === ':') {
 		return cwd[0].toUpperCase() + cwd.substring(1);
 	}
 	return cwd;

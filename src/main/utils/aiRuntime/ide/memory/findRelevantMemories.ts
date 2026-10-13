@@ -18,10 +18,20 @@ import {
 } from './memdir';
 import { parseMemoryType, type MemoryType } from './memoryTypesCore';
 import {
+  parseTrustTierFromFrontmatter,
+  parseVeracityFromFrontmatter,
+} from './memoryTrustCore';
+import {
   scoreMemoryCandidate,
   buildRelevantMemoryBlock,
+  truncateMemoryBody,
   type RelevantMemoryEntry,
 } from './relevantMemoryCore';
+import {
+  applyRecallTokenBudget,
+  DEFAULT_RECALL_TOKEN_BUDGET,
+  estimateMemoryEntryTokens,
+} from './recallBudgetCore';
 
 /** 每轮精选记忆条数上限 */
 const RELEVANT_MEMORY_TOP_K = 5;
@@ -141,6 +151,9 @@ export async function findRelevantMemoriesInDir(
       type: parseMemoryType(h.type),
       title: h.title,
       mtimeMs: h.mtimeMs,
+      // info 写入可信度分级随 frontmatter 透传评分（低信度降权/淘汰）
+      trustTier: parseTrustTierFromFrontmatter(h.trustTier),
+      veracity: parseVeracityFromFrontmatter(h.veracity),
     }));
     // info LLM 精选（超时/失败 → 启发式兜底）
     let selected: string[] = [];
@@ -168,6 +181,8 @@ export async function findRelevantMemoriesInDir(
             keywordHits: queryTokens.filter((t) =>
               c.description.toLowerCase().includes(t),
             ).length,
+            trustTier: c.trustTier,
+            veracity: c.veracity,
           }),
         }))
         // info 门卫：无关键词重合（仅类型保底分）不强制注入（precision over recall）
@@ -200,13 +215,33 @@ export async function findRelevantMemoriesInDir(
   }
 }
 
-/** 组装注入块（透出 relevantMemoryCore 组装器，供 service 一站式调用；label 供子代理记忆域区分） */
+/** 组装注入块入参 */
+export type BuildRelevantMemoryContextInput = FindRelevantMemoriesInput & {
+  /** 注入块标签（子代理记忆域区分） */
+  label?: string;
+  /** 召回 token 预算（按序累计，超预算丢尾；缺省 4000） */
+  tokenBudget?: number;
+};
+
+/**
+ * 组装注入块（透出 relevantMemoryCore 组装器，供 service 一站式调用）
+ * 先按 token 预算丢尾，再组装注入块：预算内保持高分条目，避免挤占上下文
+ */
 export async function buildRelevantMemoryContext(
-  input: FindRelevantMemoriesInput & { label?: string },
+  input: BuildRelevantMemoryContextInput,
 ): Promise<string> {
   const entries = await findRelevantMemoriesInDir(input);
-  return buildRelevantMemoryBlock(
+  const { kept } = applyRecallTokenBudget(
     entries,
+    input.tokenBudget ?? DEFAULT_RECALL_TOKEN_BUDGET,
+    (entry, index) =>
+      estimateMemoryEntryTokens(entry, index, truncateMemoryBody(entry.content)),
+  );
+  if (kept.length === 0) {
+    return '';
+  }
+  return buildRelevantMemoryBlock(
+    kept,
     Number.POSITIVE_INFINITY,
     input.label ?? 'Relevant memories',
   );

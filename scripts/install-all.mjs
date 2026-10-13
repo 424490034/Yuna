@@ -21,7 +21,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,9 +150,56 @@ function run(cmd, args) {
   return result.status === 0;
 }
 
+// 本仓库原生模块的构建产物路径（src/binding.gyp 的 target_name + node-gyp 产物目录）
+const NATIVE_MODULE_ARTIFACT = join(
+  PROJECT_ROOT,
+  'src',
+  'build',
+  'Release',
+  'web-manage-pci.node',
+);
+
+/**
+ * 探测本仓库的原生模块构建产物是否正被进程占用
+ * 判定对象是产物文件本身能否以写模式打开，而不是「是否存在加载了同名模块的进程」：
+ * 后者只看模块文件名、不看路径，会把其它安装目录（如生产包 resources/native 下的副本）
+ * 误判成本仓库的占用者，从而拦下本可正常执行的安装。
+ * 已加载的 .node 映像在 Windows 上不允许再以写模式打开，故 open('r+') 抛 EBUSY/EPERM；
+ * 产物被其占用时 node-gyp 无法清理 src/build，rebuild-all 会中断并把 node_modules
+ * 与原生产物留在不一致状态。
+ * @param {string} artifactPath - 原生模块构建产物路径
+ * @returns {boolean} 产物是否被占用
+ */
+function isNativeModuleLocked(artifactPath) {
+  // 产物不存在（尚未构建）时无占用可言
+  if (!existsSync(artifactPath)) return false;
+
+  let fd;
+  try {
+    fd = openSync(artifactPath, 'r+');
+    return false;
+  } catch (error) {
+    // Windows 已加载映像为 EBUSY/EPERM，极少数情况为 EACCES；其余错误视为未占用
+    const code = error && error.code;
+    return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /* 主流程 */
 const port = parsePort();
 const proxyUrl = `http://${PROXY_HOST}:${port}`;
+
+// 前置门禁：本仓库的原生产物被占用时直接失败，避免安装到一半才报错
+if (isNativeModuleLocked(NATIVE_MODULE_ARTIFACT)) {
+  console.error('\x1b[31m❌ 本仓库的原生模块产物正被进程占用\x1b[0m');
+  console.error(`\x1b[33m   ${NATIVE_MODULE_ARTIFACT}\x1b[0m`);
+  console.error('\x1b[33m   已加载的原生模块会被进程锁定，node-gyp 无法清理 src/build（EBUSY）。\x1b[0m');
+  console.error('\x1b[33m   请退出从本仓库启动的 Yuna/Electron（含 IDE 窗口）后重新执行 pnpm install:all。\x1b[0m');
+  console.error('\x1b[33m   注意：其它安装目录（如生产包）加载的同名模块不影响本仓库构建。\x1b[0m');
+  process.exit(1);
+}
 
 // 代理端口探测本身即可区分环境：本地 10808 可达 → 走代理；不可达（含 CI）→ 直连
 const useProxy = await checkProxyAvailable(port);

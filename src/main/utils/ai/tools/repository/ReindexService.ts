@@ -11,7 +11,7 @@ import { refineLocalEmbeddingChunks } from './localEmbeddingTokenLimit';
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '../../../../../shared/localEmbeddingConstants';
 import { aiLogger } from '../../../logger';
 import { KnowledgeLockManager } from '../../../aiRuntime/core/KnowledgeLockManager';
-import { KnowledgePathStorage } from './KnowledgePathStorage';
+import { resolveItemFilePath } from './KnowledgePathStorage';
 
 // info 锁管理器实例
 const knowledgeLockManager = KnowledgeLockManager.getInstance();
@@ -196,6 +196,9 @@ async function reindexItemInternal(
       status: 'failed',
       error: errMsg,
     });
+
+    // info 向上抛出，交由 JobManager 将任务置为失败并把错误暴露给前端，禁止静默吞掉
+    throw error;
   } finally {
     // info 无需手动关闭，由 KnowledgeIndexStoreCache 统一管理生命周期
   }
@@ -215,11 +218,12 @@ export async function reindexItem(
 }
 
 // info 重新索引知识库下的所有知识项（含锁保护）
+// info 返回 { total, successCount, failedCount } 供上层汇总展示
 export async function reindexBase(
   baseId: number,
   onProgress?: (progress: number, message: string) => void,
-): Promise<void> {
-  await knowledgeLockManager.runExclusive(baseId, async () => {
+): Promise<{ total: number; successCount: number; failedCount: number }> {
+  return await knowledgeLockManager.runExclusive(baseId, async () => {
     const base = await AIKnowledgeStore.getKnowledgeDetail(baseId);
     if (!base) {
       throw new Error('知识库不存在');
@@ -230,6 +234,8 @@ export async function reindexBase(
     const items = await AIKnowledgeStore.getItemsByBaseId(baseId);
     const activeItems = items.filter((item) => item.status !== 'deleting');
     let itemIndex = 0;
+    let successCount = 0;
+    let failedCount = 0;
 
     // info 并发池：同时处理最多 MAX_CONCURRENCY 个知识项
     const workers = Array.from(
@@ -243,18 +249,23 @@ export async function reindexBase(
             break;
           }
           const item = activeItems[index];
-          // 使用 KnowledgePathStorage 解析源文件路径，兼容旧路径
-          const storage = new KnowledgePathStorage(path.dirname(base.rootPath));
-          const sourceDir = storage.getSourceDir(base.id);
-          let fullPath = path.isAbsolute(item.path)
-            ? item.path
-            : path.join(sourceDir, item.path);
-          if (!fs.existsSync(fullPath)) {
-            const legacyPath = path.join(base.rootPath, item.path);
-            if (fs.existsSync(legacyPath)) {
-              fullPath = legacyPath;
-            }
+
+          // info 统一解析源文件路径；解析失败时标记该项失败并跳过
+          let fullPath: string;
+          try {
+            fullPath = resolveItemFilePath(base, item).fullPath;
+          } catch (pathErr) {
+            failedCount++;
+            aiLogger.error(
+              `[ReindexService] 源文件解析失败: itemId=${item.id}, error=${String(pathErr)}`,
+            );
+            await AIKnowledgeStore.updateItem(item.id, {
+              status: 'failed',
+              error: String(pathErr),
+            });
+            continue;
           }
+
           try {
             await reindexItemInternal(
               base,
@@ -270,7 +281,9 @@ export async function reindexBase(
                 );
               },
             );
+            successCount++;
           } catch (err) {
+            failedCount++;
             aiLogger.error(
               `[ReindexService] 索引失败: itemId=${item.id}, error=${String(err)}`,
             );
@@ -281,5 +294,6 @@ export async function reindexBase(
     await Promise.all(workers);
 
     onProgress?.(100, '全量索引完成');
+    return { total: activeItems.length, successCount, failedCount };
   });
 }

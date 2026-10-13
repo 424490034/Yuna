@@ -1,5 +1,6 @@
 // info 对 git 变更文件（含未跟踪文件）执行 eslint，用于日常快速校验（跨平台：Windows PowerShell / macOS / Linux）
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // 收集 git 变更文件：已跟踪修改（相对 HEAD）+ 未跟踪新文件（排除 .gitignore 忽略项）
 function getChangedFiles() {
-  const tracked = execFileSync('git', ['diff', '--name-only', 'HEAD'], {
+  // info 排除已删除文件（D）：ESLint 无法匹配已不存在的路径，否则整个校验以 pattern 报错中断
+  const tracked = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD'], {
     cwd: root,
   })
     .toString()
@@ -23,7 +25,8 @@ function getChangedFiles() {
     .map((s) => s.trim())
     .filter(Boolean);
   const extRe = /\.(js|jsx|ts|tsx)$/;
-  return [...tracked, ...untracked].filter((f) => extRe.test(f));
+  // info 再按磁盘存在性兜底：重命名会同时列出旧路径与新路径，旧路径同样不应交给 ESLint
+  return [...tracked, ...untracked].filter((f) => extRe.test(f) && fs.existsSync(path.join(root, f)));
 }
 
 const files = getChangedFiles();

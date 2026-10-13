@@ -15,7 +15,7 @@ import {
   isMcpToolForcePromptBySource,
   resolveMcpSourceToolAccess,
 } from '../../../../shared/ai/tools/mcpSourcePolicy';
-import type { McpPolicyTool } from '../../../../shared/ai/tools/mcpSourcePolicy';
+import type { McpPolicyTool, McpServerPolicy } from '../../../../shared/ai/tools/mcpSourcePolicy';
 import type { McpSourceToolAccess } from '../../../../shared/ai/tools/mcpSourcePolicy';
 
 // info 重新导出共享类型，保持向后兼容
@@ -36,4 +36,28 @@ export function filterEnabledTools<T extends McpPolicyTool>(
   tools: T[],
 ): T[] {
   return tools.filter((tool) => !isMcpToolDisabledBySource(server, tool));
+}
+
+// info IDE agent 侧 MCP 工具曝光决策
+export interface IdeMcpToolExposure {
+  // info 是否注入 IDE 工具集（false = 该工具对 agent 完全不可见）
+  inject: boolean;
+  // info 调用时是否需要用户审批
+  requiresApproval: boolean;
+}
+
+// info 解析 IDE agent 侧 MCP 工具曝光决策
+// info 授权口径：设置页「启用」即用户显式授权——启用的 server 由洋葱圈快照读出（禁用者已在
+// info excludedServerIds 被排除、根本不在候选里），故启用即注入且直接放行，不再逐次审批
+// info 例外一：源级 disabledTools 命中 → 不注入（工具级显式禁用，最具体信号优先）
+// info 例外二：源级 disabledAutoApproveTools 命中 → 注入但调用时审批（工具级「必须审批」硬规则）
+export function resolveIdeMcpToolExposure(
+  server: McpServerPolicy,
+  tool: McpPolicyTool,
+): IdeMcpToolExposure {
+  const access = resolveMcpSourceToolAccess(server, tool);
+  if (!access.enabled) {
+    return { inject: false, requiresApproval: false };
+  }
+  return { inject: true, requiresApproval: access.approval === 'prompt' };
 }

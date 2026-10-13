@@ -198,6 +198,8 @@ export function usePtyTerminalEngine(deps: {
 		const nonce = takeShellIntegrationNonce(sessionId);
 		let oscDispose: (() => void) | null = null;
 		if (nonce) {
+			// info 渲染层平台标识：供 OSC cwd 盘符大写等平台相关处理（渲染层无 Node 全局 process）
+			const rendererPlatform = document.documentElement.getAttribute('data-platform') ?? 'unknown';
 			// info 首条 633/133 序列到达即切通道（卸载本地驱动的提示符识别与回车处理）
 			let sequenceSeen = false;
 			const markSequenceSeen = (): void => {
@@ -263,7 +265,7 @@ export function usePtyTerminalEngine(deps: {
 				envSingleEntry: () => {},
 				envSingleEnd: () => {},
 				addMark: () => {},
-			}, nonce).dispose;
+			}, nonce, rendererPlatform).dispose;
 		}
 		// 选区快照桥接：点击「添加到对话」瞬间冻结选中输出，并按选区起始行回溯所属命令
 		getSelectionSnapshotRef.current = () => {
