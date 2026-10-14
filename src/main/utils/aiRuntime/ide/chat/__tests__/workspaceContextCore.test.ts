@@ -11,9 +11,44 @@ import path from 'node:path';
 
 import {
   collectDirPrefixesFromFiles,
+  collectAtWorkspacePathsInText,
   expandUserTextWithWorkspaceFiles,
   buildMultiRootWorkspaceSection,
 } from '../workspaceContextCore';
+
+describe('collectAtWorkspacePathsInText 前缀 Trie 匹配', () => {
+  it('最长已知路径优先（短路径为长路径前缀时不误选短路径）', () => {
+    expect(collectAtWorkspacePathsInText('查看 @src/a/b.ts', ['src/a', 'src/a/b.ts'])).toEqual([
+      'src/a/b.ts',
+    ]);
+  });
+
+  it('可命中较短的完整路径（长路径不匹配文本时回落到前缀命中）', () => {
+    expect(collectAtWorkspacePathsInText('查看 @src/a', ['src/a', 'src/a/b.ts'])).toEqual([
+      'src/a',
+    ]);
+  });
+
+  it('按出现顺序去重返回', () => {
+    expect(collectAtWorkspacePathsInText('先 @b.ts 后 @a.ts 再 @b.ts', ['a.ts', 'b.ts'])).toEqual([
+      'b.ts',
+      'a.ts',
+    ]);
+  });
+
+  it('支持全角 ＃ 引用前缀', () => {
+    expect(collectAtWorkspacePathsInText('＃src/a.ts', ['src/a.ts'])).toEqual(['src/a.ts']);
+  });
+
+  it('无命中返回空数组', () => {
+    expect(collectAtWorkspacePathsInText('没有引用', ['src/a.ts'])).toEqual([]);
+    expect(collectAtWorkspacePathsInText('@未知/x.ts', ['src/a.ts'])).toEqual([]);
+  });
+
+  it('已知路径反斜杠归一化后可被正斜杠文本命中', () => {
+    expect(collectAtWorkspacePathsInText('@src/a.ts', ['src\\a.ts'])).toEqual(['src/a.ts']);
+  });
+});
 
 describe('collectDirPrefixesFromFiles', () => {
   it('从文件路径推导全部父目录前缀链', () => {
