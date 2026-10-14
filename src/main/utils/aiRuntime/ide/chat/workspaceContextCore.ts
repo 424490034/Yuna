@@ -523,7 +523,7 @@ export function buildMultiRootWorkspaceSection(
 }
 
 /** 默认忽略目录集（依赖/产物/版本控制等噪音目录） */
-const DEFAULT_WORKSPACE_SKIP_DIRS: readonly string[] = [
+export const DEFAULT_WORKSPACE_SKIP_DIRS: readonly string[] = [
   'node_modules',
   '.git',
   'dist',

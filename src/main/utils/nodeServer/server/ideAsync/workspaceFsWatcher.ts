@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
+import { invalidateWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
 
 /** 监听同步条目（渲染层 fs:watchSync 传入的 folder 摘要） */
@@ -98,6 +99,8 @@ function openWatcher(entry: WatchSyncEntry, ownerWinId?: string): void {
       }
       ctx.debounceTimer = setTimeout(() => {
         ctx.debounceTimer = null;
+        // info 文件变更：按根前缀失效工作区文件索引，下次查询重建（增量驱动，避免各自全树重扫）
+        invalidateWorkspaceFileIndex(abs);
         broadcastChanged(ctx);
       }, DEBOUNCE_MS);
     });

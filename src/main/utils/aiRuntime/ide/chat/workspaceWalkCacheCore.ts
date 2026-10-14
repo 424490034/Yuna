@@ -1,0 +1,201 @@
+/**
+ * workspaceWalkCacheCore — 工作区遍历共享缓存纯核心（无 IO）。
+ *
+ * 缓存键 = 根路径 + 完整遍历选项（纳入点目录/忽略集/文件上限/符号链接策略/细节/排序）。
+ * 策略：TTL + 条目数/字节双上限（按最旧淘汰）；`invalidate(prefix?)` 递增代际并按根前缀丢弃，
+ * 同趟顺带清除过期条目，避免陈旧快照在写入后滞留。
+ */
+
+/** 一次遍历的有效选项（参与缓存键分区） */
+export interface WalkOptions {
+  /** 是否纳入点开头目录 */
+  includeDotDirs: boolean;
+  /** 忽略目录集（顺序无关） */
+  ignoreDirs: readonly string[];
+  /** 文件枚举上限 */
+  maxFiles: number;
+  /** 符号链接跟随策略 */
+  followLinks: 'never' | 'roots' | 'always';
+  /** 采集细节：minimal（名+类型）/ full（+mtime+size） */
+  detail: 'minimal' | 'full';
+  /** 目录内访问顺序 */
+  order: 'unordered' | 'path';
+}
+
+/** 缓存策略参数 */
+export interface WorkspaceWalkCachePolicy {
+  /** 条目有效期（毫秒；<=0 关闭缓存） */
+  ttlMs: number;
+  /** 保留条目上限 */
+  maxEntries: number;
+  /** 累计负载字节上限 */
+  maxBytes: number;
+}
+
+/** 默认策略（与既有目录扫描缓存节奏一致） */
+export const DEFAULT_WALK_CACHE_POLICY: WorkspaceWalkCachePolicy = {
+  ttlMs: 30_000,
+  maxEntries: 16,
+  maxBytes: 64 * 1024 * 1024,
+};
+
+/** 缓存条目 */
+interface WalkCacheEntry<T> {
+  /** 规范化缓存根 */
+  root: string;
+  /** 写入时代际 */
+  generation: number;
+  /** 缓存值 */
+  value: T;
+  /** 写入时间戳 */
+  storedAt: number;
+  /** 负载字节估算 */
+  bytes: number;
+}
+
+/** 缓存查询结果 */
+export interface WalkCacheLookup<T> {
+  /** 是否命中（TTL 内且代际一致） */
+  hit: boolean;
+  /** 命中值（未命中为 undefined） */
+  value: T | undefined;
+  /** 缓存年龄（毫秒；未命中为 0） */
+  ageMs: number;
+}
+
+/** 规范化根路径（正斜杠 + 去尾斜杠 + 小写盘符归一由调用方保证大小写语义） */
+function normalizeRoot(root: string): string {
+  return root.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+/** 计算缓存键：根 + 遍历选项稳定序列化 */
+export function computeWalkCacheKey(root: string, options: WalkOptions): string {
+  const ignore = [...options.ignoreDirs].map((s) => s.trim()).filter(Boolean).sort().join('\u0000');
+  return [
+    normalizeRoot(root),
+    String(options.includeDotDirs),
+    String(options.followLinks),
+    String(options.detail),
+    String(options.order),
+    String(options.maxFiles),
+    ignore,
+  ].join('\u0001');
+}
+
+/**
+ * 工作区遍历共享缓存。
+ * 泛型值由调用方决定（如相对路径列表）；本核心只负责键分区、TTL 与淘汰。
+ */
+export class WorkspaceWalkCache<T> {
+  #byKey = new Map<string, WalkCacheEntry<T>>();
+  #generation = 0;
+  readonly #policy: WorkspaceWalkCachePolicy;
+  readonly #now: () => number;
+
+  constructor(policy: WorkspaceWalkCachePolicy = DEFAULT_WALK_CACHE_POLICY, now: () => number = Date.now) {
+    this.#policy = policy;
+    this.#now = now;
+  }
+
+  /** 当前条目数（观测/测试） */
+  get size(): number {
+    return this.#byKey.size;
+  }
+
+  /** 当前代际（观测/测试） */
+  get generation(): number {
+    return this.#generation;
+  }
+
+  /** 清空全部条目（代际递增，作废在途写入） */
+  clear(): void {
+    this.#byKey.clear();
+    this.#generation += 1;
+  }
+
+  /** 移除过期条目 */
+  #evictExpired(now: number): void {
+    if (this.#policy.ttlMs <= 0) {
+      this.#byKey.clear();
+      return;
+    }
+    for (const [key, entry] of this.#byKey) {
+      if (now - entry.storedAt >= this.#policy.ttlMs) {
+        this.#byKey.delete(key);
+      }
+    }
+  }
+
+  /** 查询缓存：TTL 内返回命中值与年龄（失效按前缀精确丢弃，不用代际门控读取） */
+  lookup(root: string, options: WalkOptions): WalkCacheLookup<T> {
+    this.#evictExpired(this.#now());
+    const entry = this.#byKey.get(computeWalkCacheKey(root, options));
+    if (!entry) {
+      return { hit: false, value: undefined, ageMs: 0 };
+    }
+    return { hit: true, value: entry.value, ageMs: this.#now() - entry.storedAt };
+  }
+
+  /**
+   * 写入缓存：超限按最旧淘汰；超大或策略关闭时不保留。
+   * 传入 `startGeneration` 时，仅当期间无 `invalidate`（代际未变）才写入（防并发在途写入回填陈旧快照）。
+   */
+  store(root: string, options: WalkOptions, value: T, bytes: number, startGeneration?: number): void {
+    if (this.#policy.ttlMs <= 0 || this.#policy.maxEntries <= 0 || this.#policy.maxBytes <= 0) {
+      return;
+    }
+    if (bytes > this.#policy.maxBytes) {
+      return;
+    }
+    if (startGeneration !== undefined && startGeneration !== this.#generation) {
+      return;
+    }
+    const now = this.#now();
+    this.#evictExpired(now);
+    this.#byKey.set(computeWalkCacheKey(root, options), {
+      root: normalizeRoot(root),
+      generation: this.#generation,
+      value,
+      storedAt: now,
+      bytes,
+    });
+    this.#evictOverflow();
+  }
+
+  /** 条目数或负载超限时按写入时间淘汰最旧条目 */
+  #evictOverflow(): void {
+    let totalBytes = 0;
+    for (const entry of this.#byKey.values()) {
+      totalBytes += entry.bytes;
+    }
+    if (this.#byKey.size <= this.#policy.maxEntries && totalBytes <= this.#policy.maxBytes) {
+      return;
+    }
+    const ordered = [...this.#byKey.entries()].sort((a, b) => a[1].storedAt - b[1].storedAt);
+    for (const [key, entry] of ordered) {
+      if (this.#byKey.size <= this.#policy.maxEntries && totalBytes <= this.#policy.maxBytes) {
+        break;
+      }
+      this.#byKey.delete(key);
+      totalBytes -= entry.bytes;
+    }
+  }
+
+  /**
+   * 失效：无路径清空全部；有路径删除缓存根为其前缀的条目（覆盖新建/删除/重命名）。
+   * 无论哪种情况都递增代际，作废并发在途写入。
+   */
+  invalidate(prefix?: string): void {
+    this.#generation += 1;
+    if (!prefix) {
+      this.#byKey.clear();
+      return;
+    }
+    const target = normalizeRoot(prefix);
+    for (const [key, entry] of this.#byKey) {
+      if (target === entry.root || target.startsWith(`${entry.root}/`)) {
+        this.#byKey.delete(key);
+      }
+    }
+  }
+}

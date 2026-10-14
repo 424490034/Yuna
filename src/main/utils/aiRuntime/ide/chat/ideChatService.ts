@@ -302,7 +302,10 @@ import {
   buildWorkspaceTreeSummary,
   buildMultiRootWorkspaceSection,
   invalidateWorkspaceScanCache,
+  DEFAULT_WORKSPACE_SKIP_DIRS,
 } from './workspaceContextCore';
+import { getWorkspaceFileIndex, invalidateWorkspaceFileIndex } from './workspaceFileIndexSingleton';
+import type { WalkRunOptions } from './workspaceWalkCore';
 import { buildReadOutline } from './tools/readIntegration';
 import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES } from './tools/grepRgArgsCore';
@@ -2733,7 +2736,7 @@ async function buildTurnSystemAppend(
     const configuredRules = await loadConfiguredRules(workspaceRoot);
     // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；缺省走 30s 缓存枚举，避免每轮同步全树重扫）
     const files =
-      workspaceFiles ?? listWorkspaceFilesCached(workspaceRoot);
+      workspaceFiles ?? (await listWorkspaceFilesCached(workspaceRoot));
     const prep = prepareAgentUserTurn({
       userText,
       commands,
@@ -8209,37 +8212,31 @@ function loadIdeCreatorRoleDefinition(
   );
 }
 
-/** 工作区枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏与 gitContext 缓存一致） */
-const treeFilesCacheByRoot = new Map<string, { files: string[]; ts: number }>();
-const TREE_FILES_CACHE_TTL_MS = 30_000;
+/** 轮次上下文枚举的遍历选项（含点目录排除 + 默认忽略集 + 全量） */
+const TURN_WALK_OPTIONS: WalkRunOptions = {
+  includeDotDirs: false,
+  ignoreDirs: [...DEFAULT_WORKSPACE_SKIP_DIRS],
+  maxFiles: Number.POSITIVE_INFINITY,
+  followLinks: 'never',
+  detail: 'minimal',
+  order: 'unordered',
+};
 
 /**
- * 失效工作区枚举缓存（写/删/重命名成功后调用；工作区根切换时以新根重算）。
- * 无 root 清空全部；有 root 仅删该根条目（键与写入一致：normalize(resolve(root))）。
+ * 失效轮次工作区文件枚举（写/删/重命名成功后调用）。
+ * 直接失效工作区文件索引（单一来源）：按根前缀丢弃，下次查询重建。
  */
 export function invalidateTurnWorkspaceFileList(root?: string): void {
-  if (!root) {
-    treeFilesCacheByRoot.clear();
-    return;
-  }
-  treeFilesCacheByRoot.delete(path.normalize(path.resolve(root)));
+  invalidateWorkspaceFileIndex(root);
 }
 
 /**
- * 带缓存的工作区文件枚举（同 root 30s 内复用枚举结果）。
+ * 带缓存的工作区文件枚举（工作区文件索引单例，30s TTL + 写后失效）。
  * 供轮次上下文（树摘要/@ 匹配/规则 glob 源）复用，消除每轮同步全树重扫；
- * 工具侧 glob/grep 不走此缓存保持文件新鲜度；写类工具成功后主动失效。
+ * 工具侧 glob/grep 走各自实时枚举保持新鲜度。
  */
-function listWorkspaceFilesCached(root: string): string[] {
-  const key = path.normalize(path.resolve(root));
-  const cached = treeFilesCacheByRoot.get(key);
-  const now = Date.now();
-  if (cached && now - cached.ts < TREE_FILES_CACHE_TTL_MS) {
-    return cached.files;
-  }
-  const files = listWorkspaceRelativeFiles(root, Infinity);
-  treeFilesCacheByRoot.set(key, { files, ts: now });
-  return files;
+async function listWorkspaceFilesCached(root: string): Promise<string[]> {
+  return getWorkspaceFileIndex().list(root, TURN_WALK_OPTIONS);
 }
 
 /** 构建含工作区记忆索引与计划执行上下文的系统提示词 */
@@ -8556,7 +8553,7 @@ async function buildIdeSystemPrompt(
         // info 树摘要构建（全量枚举防深层大目录挤掉浅层结构；失败按空块降级）
         let treeBlock = '';
         try {
-          const files = listWorkspaceFilesCached(workspaceRoot);
+          const files = await listWorkspaceFilesCached(workspaceRoot);
           if (files.length > 0) {
             treeBlock =
               '【工作区结构摘要】\n' +
@@ -10484,7 +10481,7 @@ export async function runIdeChatTurn(
     let turnWorkspaceFiles: string[] | undefined;
     if (workspaceRoot) {
       try {
-        turnWorkspaceFiles = listWorkspaceFilesCached(workspaceRoot);
+        turnWorkspaceFiles = await listWorkspaceFilesCached(workspaceRoot);
       } catch {
         turnWorkspaceFiles = undefined;
       }

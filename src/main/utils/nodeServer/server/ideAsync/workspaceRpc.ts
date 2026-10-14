@@ -90,6 +90,7 @@ import {
   validateEntryName,
 } from './workspaceGuardCore';
 import { syncWorkspaceWatchers } from './workspaceFsWatcher';
+import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import {
   createSymbolIndexStore,
   extractSymbolsFromContent,
@@ -1769,8 +1770,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         ? payload.recentPaths.filter((p): p is string => typeof p === 'string')
         : [];
       const absRoot = target.abs;
-      const all = await collectFiles(absRoot, MAX_SEARCH_FILES);
-      const files = all.filter((p) => !p.endsWith('/'));
+      // info quickOpen 文件清单改由工作区文件索引单例提供（共享缓存/增量失效，避免各自全树重扫）
+      const files = await getWorkspaceFileIndex().list(absRoot, {
+        includeDotDirs: false,
+        ignoreDirs: [...IGNORED_DIR_NAMES],
+        maxFiles: MAX_SEARCH_FILES,
+        followLinks: 'never',
+        detail: 'minimal',
+        order: 'path',
+      });
       // info 相对路径/绝对路径直接命中校验：query 含分隔符时，命中者按原样置顶返回
       const resolveExactPath = (absOrRel: string): boolean => {
         const normalized = absOrRel.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -1798,9 +1806,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, items };
     }
 
-    // info 文件索引状态（v1 无索引进程，ready 即工作区已挂载）
-    case 'workspaceFileIndex:status':
-      return { ok: true, ready: !!root, root };
+    // info 文件索引状态：绑定工作区文件索引单例（ready=已挂载且非构建中）
+    case 'workspaceFileIndex:status': {
+      const indexStatus = root ? getWorkspaceFileIndex().status(root) : 'building';
+      return { ok: true, ready: !!root && indexStatus === 'ready', status: indexStatus, root };
+    }
 
     // info 目录条目（文件树按需加载；目录优先按名排序；可选 rootKey 指向参考项目）
     case 'fs:listDir': {
