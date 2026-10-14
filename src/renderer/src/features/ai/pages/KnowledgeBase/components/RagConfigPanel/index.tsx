@@ -275,6 +275,7 @@ const RagConfigPanel = ({
       open={open}
       onCancel={onClose}
       width={600}
+      zIndex={16000}
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Button onClick={handleReset} disabled={!isDirty || saving}>

@@ -294,7 +294,7 @@ export const ItemAddModal = ({
         onCancel={handleClose}
         footer={null}
         destroyOnClose
-        zIndex={6000}
+        zIndex={16000}
       >
         {/* info 文件拖拽放置区域 */}
         <DropZone
