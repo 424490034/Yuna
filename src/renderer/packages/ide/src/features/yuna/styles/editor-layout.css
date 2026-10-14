@@ -3114,6 +3114,13 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	display: none;
 }
 
+/* info 底部让位变量仅在状态栏真实有条目时定义（与上方空状态栏隐藏同一判据）：
+   .ref-body 的 padding-bottom: var(--ref-statusbar-inset-bottom, 0px) 据此解析——
+   无扩展、零条目时变量未定义而回退 0px，不再残留 22px 空白 */
+:root:has(#yuna-ext-workbench.is-docked .statusbar-item) {
+	--ref-statusbar-inset-bottom: 22px;
+}
+
 /* ---- 扩展面板（活动栏「扩展」视图；结构与 VS Code Extensions view 对应） ---- */
 
 /* 面板根：与 .ref-editor-sidebar-pane 同为纵向 flex 容器，并作为 .vsix 拖放投放区 */

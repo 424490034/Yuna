@@ -62,8 +62,8 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 					layoutMode === 'agent' && !agentRightSidebarOpen
 						? `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) 0px 0px`
 						: `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) ${handlePx}px ${railWidths.right}px`,
-				// info 扩展状态栏停靠时底部让位（--ref-statusbar-inset-bottom 由 dockExtWorkbench 写入 :root），
-				// info 防止左栏/编辑器底部条目被固定状态栏遮挡（官方工作台同语义）
+				// info 扩展状态栏停靠且真实有条目时底部让位（--ref-statusbar-inset-bottom 由 editor-layout.css 条件定义），
+				// info 防止左栏/编辑器底部条目被固定状态栏遮挡（官方工作台同语义）；无条目时变量未定义回退 0px
 				paddingBottom: 'var(--ref-statusbar-inset-bottom, 0px)',
 			}}
 		>
