@@ -1,0 +1,85 @@
+/**
+ * grepRgRenderCore 渲染测试：路径树分组、`*line|text` 命中/上下文、`...` 分隔、跨行标注、分页提示、无命中文案。
+ */
+
+import { GREP_RG_NO_MATCHES, renderGrepSelection } from '../grepRgRenderCore';
+import type { GrepSelection } from '../grepRgSelectCore';
+
+/** 构造选样结果 */
+function sel(partial: Partial<GrepSelection>): GrepSelection {
+  return { files: [], totalFiles: 0, truncated: false, nextSkip: 0, interleavedMatches: [], ...partial };
+}
+
+describe('renderGrepSelection', () => {
+  it('无命中返回固定文案', () => {
+    expect(renderGrepSelection(sel({}), { isMultiScope: true })).toBe(GREP_RG_NO_MATCHES);
+  });
+
+  it('多文件按路径树分组，命中行 `*line|text`', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [
+          {
+            path: 'src/a.ts',
+            count: 1,
+            matches: [{ filePath: 'src/a.ts', line: 3, endLine: 3, preview: 'const a = 1;', ranges: [] }],
+          },
+        ],
+        totalFiles: 1,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).toContain('# src/');
+    expect(text).toContain('## a.ts (1 match)');
+    expect(text).toContain('*3|const a = 1;');
+  });
+
+  it('上下文行空格前缀，跨行命中标注 (+N)，不连续行以 `...` 分隔', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [
+          {
+            path: 'a.ts',
+            count: 3,
+            matches: [
+              { filePath: 'a.ts', line: 1, endLine: 3, preview: 'multi', ranges: [] },
+              { filePath: 'a.ts', line: 2, endLine: 2, preview: 'ctx', ranges: [], isContext: true },
+              { filePath: 'a.ts', line: 9, endLine: 9, preview: 'far', ranges: [] },
+            ],
+          },
+        ],
+        totalFiles: 1,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).toContain('*1|multi (+2)');
+    expect(text).toContain(' 2|ctx');
+    expect(text).toContain('...');
+    expect(text).toContain('*9|far');
+  });
+
+  it('截断附 skip 分页提示', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [{ path: 'a.ts', count: 1, matches: [{ filePath: 'a.ts', line: 1, endLine: 1, preview: 'x', ranges: [] }] }],
+        totalFiles: 25,
+        truncated: true,
+        nextSkip: 20,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).toContain('Use skip=20 for the next page');
+  });
+
+  it('单文件 scope 不渲染分组头', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [{ path: 'a.ts', count: 1, matches: [{ filePath: 'a.ts', line: 1, endLine: 1, preview: 'x', ranges: [] }] }],
+        totalFiles: 1,
+      }),
+      { isMultiScope: false },
+    );
+    expect(text).not.toContain('# ');
+    expect(text).toContain('*1|x');
+  });
+});
