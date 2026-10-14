@@ -57,6 +57,7 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
+import { isVirtualAttachmentRef, stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 // info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
 import {
@@ -8837,7 +8838,8 @@ registerImageAttachmentAdapter({
 	resolveDataUrl: readAttachmentDataUrl,
 });
 
-/** 历史条目转 ModelMessage：user 消息含图片引用时构建多模态 content，其余纯文本 */
+/* * 历史条目转 ModelMessage：user 消息含图片引用时构建多模态 content，其余纯文本；
+ * 图片内联后从文本副本移除其 `@虚拟附件路径` token，避免模型按工作区路径检索磁盘 */
 async function buildModelMessage(
   item: IdeChatHistoryItem,
 ): Promise<ModelMessage> {
@@ -8850,6 +8852,8 @@ async function buildModelMessage(
   }
   const imageRefs: Array<{ relPath: string; sha256?: string }> = [];
   const notes: string[] = [];
+  // info 附件虚拟路径（非工作区真实文件）：其 `@虚拟路径` token 不得作为工作区路径暴露给模型
+  const virtualFileRefPaths: string[] = [];
   for (const part of item.parts) {
     const p = part as IdeRefPart;
     if (p && p.kind === 'image_ref' && typeof p.relPath === 'string') {
@@ -8860,7 +8864,13 @@ async function buildModelMessage(
           : {}),
       });
     } else if (p && p.kind === 'file_ref' && typeof p.relPath === 'string') {
-      notes.push(`[附件文件: ${p.relPath}]`);
+      if (isVirtualAttachmentRef(p.relPath)) {
+        // info 虚拟附件：剔除路径 token，仅以文件名提示，避免模型按工作区路径检索磁盘
+        virtualFileRefPaths.push(p.relPath);
+        notes.push(`[附件文件: ${p.relPath.split('/').pop() ?? p.relPath}（附件目录，非工作区路径）]`);
+      } else {
+        notes.push(`[附件文件: ${p.relPath}]`);
+      }
     }
   }
   if (imageRefs.length === 0 && notes.length === 0) {
@@ -8870,6 +8880,9 @@ async function buildModelMessage(
   for (const note of notes) {
     sections.push({ type: 'text', text: note });
   }
+  // info 已成功内联为图片内容的附件路径：其 `@虚拟路径` token 非工作区真实文件，
+  // info 会误导模型按工作区路径检索磁盘（“附件目录不存在”）——内联后从文本副本移除
+  const inlinedImagePaths: string[] = [];
   for (const ref of imageRefs) {
     // info 附件读取走契约路由：agent 附件（legacy 前缀）与 yuna IDE 附件（独立前缀）统一解析
     const { dataUrl, stale } = await resolveImageAttachmentDataUrl(
@@ -8877,6 +8890,7 @@ async function buildModelMessage(
       ref.sha256,
     );
     if (dataUrl) {
+      inlinedImagePaths.push(ref.relPath);
       // info stale 提示（sendResolved stale 语义）：附件文件已被修改时显式声明，
       // 防模型把当前内容当作附加时的原始版本
       if (stale) {
@@ -8889,6 +8903,14 @@ async function buildModelMessage(
     } else {
       sections.push({ type: 'text', text: `[图片读取失败: ${ref.relPath}]` });
     }
+  }
+  // info 移除「已内联图片」与「虚拟附件文件」的 `@虚拟路径` token（仅改发往模型的副本，不动落库/展示）
+  const stripPaths = [...inlinedImagePaths, ...virtualFileRefPaths];
+  if (stripPaths.length > 0) {
+    sections[0] = {
+      type: 'text',
+      text: stripInlineImageRefTokens(item.content, stripPaths),
+    };
   }
   return { role: 'user', content: sections };
 }
