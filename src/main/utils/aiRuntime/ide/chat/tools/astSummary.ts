@@ -213,7 +213,7 @@ export function summarizeCode(options: SummaryOptions): SummaryResult {
   const minCommentLines = Math.max(4, options.minCommentLines ?? DEFAULT_MIN_COMMENT_LINES);
   const unfoldUntil = options.unfoldUntilLines ?? 0;
   const unfoldLimit = options.unfoldLimitLines ?? unfoldUntil * 2;
-  const spans = parseCached(`${language}#${minBodyLines}#${minCommentLines}`, source, (text) =>
+  const spans = parseCached(source, `${language}#${minBodyLines}#${minCommentLines}`, (text) =>
     scanStructure(text, minBodyLines, minCommentLines),
   );
   const forest = buildForest(spans);

@@ -16,30 +16,85 @@ const INLINE_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 /** @ 引用注入的单文件内容上限（防止大文件撑爆上下文） */
 const MAX_FILE_CONTENT_CHARS = 60_000;
 
+/** 路径前缀 Trie 节点（子供表 + 终端标记） */
+interface PathPrefixTrieNode {
+  children: Map<string, PathPrefixTrieNode>;
+  terminal: boolean;
+}
+
 /**
- * 用已知相对路径集合对文本做 @ 前缀匹配（最长路径优先，验证真实存在性）
+ * 构建路径前缀 Trie（正斜杠归一化路径集）。
+ * 用于把 @ 引用的「最长前缀命中」从 O(路径数) 线性扫描降为 O(待匹配文本长度)。
+ */
+function buildPathPrefixTrie(paths: Iterable<string>): PathPrefixTrieNode {
+  const root: PathPrefixTrieNode = { children: new Map(), terminal: false };
+  for (const p of paths) {
+    if (!p) {
+      continue;
+    }
+    let node = root;
+    for (const ch of p) {
+      let child = node.children.get(ch);
+      if (!child) {
+        child = { children: new Map(), terminal: false };
+        node.children.set(ch, child);
+      }
+      node = child;
+    }
+    node.terminal = true;
+  }
+  return root;
+}
+
+/**
+ * 自 start 起在 Trie 中取「最长命中前缀」的长度（沿 Trie 下钻，记录最深的终端位置）。
+ * 与既有 paths.find（按长度降序取首个前缀命中）语义一致：命中最长已知路径；无命中返回 0。
+ */
+function matchLongestPathPrefixAt(
+  text: string,
+  start: number,
+  root: PathPrefixTrieNode,
+): number {
+  let node = root;
+  let best = 0;
+  for (let j = start; j < text.length; j += 1) {
+    const child = node.children.get(text[j]);
+    if (!child) {
+      break;
+    }
+    node = child;
+    if (node.terminal) {
+      best = j - start + 1;
+    }
+  }
+  return best;
+}
+
+/**
+ * 用已知相对路径集合对文本做 @ 前缀匹配（最长路径优先，验证真实存在性）。
+ * 实现改用前缀 Trie：一次构建后每个 @ 位 O(命中长度) 完成，替代原先的排序 + 逐 @ 线性扫描。
  * @returns 按出现顺序的去重路径列表
  */
 export function collectAtWorkspacePathsInText(
   text: string,
   knownRelativePaths: string[],
 ): string[] {
-  const paths = [...new Set(knownRelativePaths.map((p) => p.replace(/\\/g, '/')))].sort(
-    (a, b) => b.length - a.length,
-  );
+  const paths = [...new Set(knownRelativePaths.map((p) => p.replace(/\\/g, '/')))];
+  const trie = buildPathPrefixTrie(paths);
   const seen = new Set<string>();
   const order: string[] = [];
   let i = 0;
   while (i < text.length) {
-    if (text[i] === '@' || text[i] === '\uFF03') {
-      const rest = text.slice(i + 1);
-      const hit = paths.find((p) => rest.startsWith(p));
-      if (hit) {
+    const ch = text[i];
+    if (ch === '@' || ch === '\uFF03') {
+      const matchedLength = matchLongestPathPrefixAt(text, i + 1, trie);
+      if (matchedLength > 0) {
+        const hit = text.slice(i + 1, i + 1 + matchedLength);
         if (!seen.has(hit)) {
           seen.add(hit);
           order.push(hit);
         }
-        i += 1 + hit.length;
+        i += 1 + matchedLength;
         continue;
       }
     }

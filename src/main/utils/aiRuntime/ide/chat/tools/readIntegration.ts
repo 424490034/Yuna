@@ -20,7 +20,9 @@ const OUTLINE_UNFOLD_UNTIL = 240;
 /** 结构跨度解析（与摘要共用同一缓存键，摘要与定位互相复用解析产物） */
 function structureSpans(text: string, language: string): LineSpan[] {
   const key = `${language}#${DEFAULT_MIN_BODY_LINES}#${DEFAULT_MIN_COMMENT_LINES}`;
-  return parseCached(key, text, (source) =>
+  // info parseCached(code, lang, parse)：content 作为 code 参与内容寻址哈希并喂给解析器，
+  // info lang 仅为语言分区键（此前实参顺序倒置会让解析器拿到 key 字符串而非源码，缓存键也退化为同语言共用）
+  return parseCached(text, key, (source) =>
     scanStructure(source, DEFAULT_MIN_BODY_LINES, DEFAULT_MIN_COMMENT_LINES),
   );
 }

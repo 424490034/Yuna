@@ -301,7 +301,9 @@ import {
   listWorkspaceRelativeFiles,
   buildWorkspaceTreeSummary,
   buildMultiRootWorkspaceSection,
+  invalidateWorkspaceScanCache,
 } from './workspaceContextCore';
+import { buildReadOutline } from './tools/readIntegration';
 import {
   formatGrepHits,
   grepFileContent,
@@ -2734,9 +2736,9 @@ async function buildTurnSystemAppend(
     }
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
     const configuredRules = await loadConfiguredRules(workspaceRoot);
-    // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；配额 Infinity 与 @ 引用展开行为一致）
+    // info @ 路径收集与 glob 规则匹配源（同轮已枚举时复用；缺省走 30s 缓存枚举，避免每轮同步全树重扫）
     const files =
-      workspaceFiles ?? listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+      workspaceFiles ?? listWorkspaceFilesCached(workspaceRoot);
     const prep = prepareAgentUserTurn({
       userText,
       commands,
@@ -3349,6 +3351,13 @@ export async function buildIdeToolSet(
           .number()
           .optional()
           .describe('Inclusive end line (converted to limit)'),
+        // info 结构折叠大纲：大文件先看骨架（函数/类体折叠为行区间），再按行区间定向读取正文
+        outline: z
+          .boolean()
+          .optional()
+          .describe(
+            'Return a folded structural outline (function/class bodies elided as line ranges) instead of the file content. Use it to survey large source files, then read specific ranges by offset/limit. Falls back to normal content when the language is unsupported.',
+          ),
       }),
       execute: async (input: {
         relPath: string;
@@ -3356,6 +3365,7 @@ export async function buildIdeToolSet(
         limit?: number;
         start_line?: number;
         end_line?: number;
+        outline?: boolean;
       }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
@@ -3379,6 +3389,14 @@ export async function buildIdeToolSet(
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           // info 指纹缓存：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO（推测执行思想落地）
           const meta = readFileTextWithFingerprintCache(abs, stat);
+          // info 结构折叠大纲（可选）：大文件按语法块折叠返回，模型据行区间定向读取正文，省上下文；
+          // info 语言不可解析/文件过小时回落常规分页读取（buildReadOutline 返回 null）
+          if (input.outline === true) {
+            const outline = buildReadOutline(meta.text, normalized);
+            if (outline !== null) {
+              return outline;
+            }
+          }
           // info 兼容参数换算（offset 缺省时才采用 start_line 别名）
           const offset = Math.max(
             1,
@@ -3784,52 +3802,113 @@ export async function buildIdeToolSet(
         // 显式声明「结果不完整（非不存在）」并给收窄指引，防弱模型误判
         const scanStartedAt = Date.now();
         let timedOut = false;
-        for (const rel of candidates) {
-          // info 墙钟超时检查（每文件一次，Date.now 零成本）
-          if (!timedOut && Date.now() - scanStartedAt >= GREP_WALL_CLOCK_TIMEOUT_MS) {
-            timedOut = true;
-            hitsTruncated = true;
-            break;
+        // info 单文件扫描结果（按候选下标回填，保证输出顺序与串行实现逐字节一致）
+        type GrepFileScan =
+          | { kind: 'hits'; rel: string; mtimeMs: number; hits: GrepHit[] }
+          | { kind: 'oversized' }
+          | { kind: 'error' };
+        const scanResults: Array<GrepFileScan | undefined> = new Array(
+          candidates.length,
+        );
+        // info 有序有界并发的关键：watermark 为「从头连续已完成」的前缀长度，
+        // info prefixHitCount 为前缀内命中累计（护栏/顺序语义与串行完全一致：护栏截断发生在同一位置）
+        let watermark = 0;
+        let prefixHitCount = 0;
+        const advanceWatermark = (): void => {
+          while (watermark < candidates.length) {
+            const entry = scanResults[watermark];
+            if (entry === undefined) {
+              break;
+            }
+            if (entry.kind === 'hits' && entry.hits.length > 0) {
+              prefixHitCount += mode === 'content' ? entry.hits.length : 1;
+            }
+            watermark += 1;
           }
-          // info 防爆护栏（files/count/content 三模式均生效）：无上限时全库 JS 读盘可达秒级
-          // info （count 模式护栏作用于命中文件数 countRows，防全量计数读盘无界）
+        };
+        // info 消费者索引：worker 顺序领取候选下标，配合 watermark 保证前缀护栏可安全提前收敛
+        let nextIndex = 0;
+        // info 并发上限（I/O 密集：单文件 stat+read+正则耗时独立；16 路并发足以打满磁盘读带宽）
+        const GREP_SCAN_CONCURRENCY = 16;
+        const scanWorker = async (): Promise<void> => {
+          for (;;) {
+            advanceWatermark();
+            // info 前缀命中已达护栏：无需再读盘（后续候选均会被截断丢弃）
+            if (prefixHitCount >= scanGuard) {
+              return;
+            }
+            // info 墙钟超时检查（每文件一次，Date.now 零成本）
+            if (Date.now() - scanStartedAt >= GREP_WALL_CLOCK_TIMEOUT_MS) {
+              timedOut = true;
+              return;
+            }
+            const idx = nextIndex;
+            nextIndex += 1;
+            if (idx >= candidates.length) {
+              return;
+            }
+            const rel = candidates[idx];
+            try {
+              // info 候选绝对路径解析：参考项目根条目为绝对路径形态，join 会拼出伪路径致全量漏扫（假阴性）
+              const abs = resolveCandidateAbsPath(workspaceRoot, rel);
+              const stat = await fs.stat(abs);
+              if (stat.size > READ_MAX_BYTES) {
+                scanResults[idx] = { kind: 'oversized' };
+                continue;
+              }
+              // info 编码嗅探读取（GBK/BOM 文件命中不静默丢失，与 write/edit 同源）
+              const raw = await fs.readFile(abs);
+              const content = decodeTextBuffer(raw).text;
+              const hits = grepFileContent(rel, content, re, options);
+              scanResults[idx] = { kind: 'hits', rel, mtimeMs: stat.mtimeMs, hits };
+            } catch (err) {
+              // info 读取/stat 失败不再静默：静默 continue 会把路径解析错误伪装成「无命中」（假阴性）
+              aiLogger.warn(
+                `[ide-agent] grep 跳过不可读文件 ${rel}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+              scanResults[idx] = { kind: 'error' };
+            }
+          }
+        };
+        await Promise.all(
+          Array.from(
+            { length: Math.min(GREP_SCAN_CONCURRENCY, Math.max(1, candidates.length)) },
+            () => scanWorker(),
+          ),
+        );
+        advanceWatermark();
+        // info 按候选序回填：护栏检查置于每项处理前（与串行 for 顶部护栏语义一致），
+        // info 未达护栏时的命中集合、顺序、计数与串行实现完全相同
+        for (const entry of scanResults) {
           if (
             (mode !== 'count' && allHits.length >= scanGuard) ||
-            (mode === 'files_with_matches' &&
-              matchedFiles.length >= scanGuard) ||
+            (mode === 'files_with_matches' && matchedFiles.length >= scanGuard) ||
             (mode === 'count' && countRows.length >= scanGuard)
           ) {
             hitsTruncated = true;
             break;
           }
-          try {
-            // info 候选绝对路径解析：参考项目根条目为绝对路径形态，join 会拼出伪路径致全量漏扫（假阴性）
-            const abs = resolveCandidateAbsPath(workspaceRoot, rel);
-            const stat = await fs.stat(abs);
-            if (stat.size > READ_MAX_BYTES) {
-              skippedOversized += 1;
-              continue;
-            }
-            // info 编码嗅探读取（GBK/BOM 文件命中不静默丢失，与 write/edit 同源）
-            const raw = await fs.readFile(abs);
-            const content = decodeTextBuffer(raw).text;
-            const hits = grepFileContent(rel, content, re, options);
-            if (hits.length > 0) {
-              if (mode === 'files_with_matches') {
-                matchedFiles.push({ rel, mtimeMs: stat.mtimeMs });
-              } else if (mode === 'count') {
-                countRows.push({ rel, count: hits[0]?.line ?? 0 });
-              } else {
-                allHits.push(...hits);
-              }
-            }
-          } catch (err) {
-            // info 读取/stat 失败不再静默：静默 continue 会把路径解析错误伪装成「无命中」（假阴性）
-            aiLogger.warn(
-              `[ide-agent] grep 跳过不可读文件 ${rel}: ${err instanceof Error ? err.message : String(err)}`,
-            );
+          if (entry === undefined) {
             continue;
           }
+          if (entry.kind === 'oversized') {
+            skippedOversized += 1;
+            continue;
+          }
+          if (entry.kind !== 'hits' || entry.hits.length === 0) {
+            continue;
+          }
+          if (mode === 'files_with_matches') {
+            matchedFiles.push({ rel: entry.rel, mtimeMs: entry.mtimeMs });
+          } else if (mode === 'count') {
+            countRows.push({ rel: entry.rel, count: entry.hits[0]?.line ?? 0 });
+          } else {
+            allHits.push(...entry.hits);
+          }
+        }
+        // info 超时场景与串行一致：标记截断（结果不完整非不存在）
+        if (timedOut) {
+          hitsTruncated = true;
         }
         // info head_limit 语义：0 = 不限量；缺省 250
         const offset = Math.max(0, Math.floor(input.offset ?? 0));
@@ -5746,6 +5825,9 @@ export async function buildIdeToolSet(
           }
           // info 写成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 写成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：新建/覆盖文件即时对 @ 匹配/glob 可见
+          invalidateWorkspaceScanCache(abs);
+          invalidateTurnWorkspaceFileList(workspaceRoot);
           // info 登记写后版本为"模型已见"（write_file 新建/覆盖场景，模型知道自己写了什么）
           try {
             const writtenStat = await fs.stat(abs);
@@ -5942,6 +6024,9 @@ export async function buildIdeToolSet(
           }
           // info 编辑成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 编辑成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：改动/删除文件即时对 @ 匹配/glob 可见
+          invalidateWorkspaceScanCache(abs);
+          invalidateTurnWorkspaceFileList(workspaceRoot);
           // info 登记写后版本为"模型已见"：模型知道自己刚写了什么，后续编辑无需强制重读
           try {
             const writtenStat = await fs.stat(abs);
@@ -8380,11 +8465,27 @@ function loadIdeCreatorRoleDefinition(
   );
 }
 
-/** 工作区树摘要枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏与 gitContext 缓存一致） */
+/** 工作区枚举缓存（30s TTL；同步全量枚举每轮执行会阻塞主进程事件循环，节奏与 gitContext 缓存一致） */
 const treeFilesCacheByRoot = new Map<string, { files: string[]; ts: number }>();
 const TREE_FILES_CACHE_TTL_MS = 30_000;
 
-/** 带缓存的树摘要文件枚举（同 root 30s 内复用枚举结果；工具侧 glob/grep 不走此缓存保持文件新鲜度） */
+/**
+ * 失效工作区枚举缓存（写/删/重命名成功后调用；工作区根切换时以新根重算）。
+ * 无 root 清空全部；有 root 仅删该根条目（键与写入一致：normalize(resolve(root))）。
+ */
+export function invalidateTurnWorkspaceFileList(root?: string): void {
+  if (!root) {
+    treeFilesCacheByRoot.clear();
+    return;
+  }
+  treeFilesCacheByRoot.delete(path.normalize(path.resolve(root)));
+}
+
+/**
+ * 带缓存的工作区文件枚举（同 root 30s 内复用枚举结果）。
+ * 供轮次上下文（树摘要/@ 匹配/规则 glob 源）复用，消除每轮同步全树重扫；
+ * 工具侧 glob/grep 不走此缓存保持文件新鲜度；写类工具成功后主动失效。
+ */
 function listWorkspaceFilesCached(root: string): string[] {
   const key = path.normalize(path.resolve(root));
   const cached = treeFilesCacheByRoot.get(key);
@@ -10634,10 +10735,12 @@ export async function runIdeChatTurn(
       [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ??
       '';
     // info 轮内单次枚举：prep（@ 匹配/规则 glob）与 @ 引用展开共用（同轮文件系统不变，结果等价；失败降级为各自自枚举）
+    // info 走 30s 缓存枚举（与工具侧 glob/grep 的实时枚举解耦）：消除每轮同步全树重扫对主进程事件循环的阻塞，
+    // info 且枚举字节在 TTL 内恒定，利于 system 动态段前缀缓存稳定；写类工具成功后主动失效
     let turnWorkspaceFiles: string[] | undefined;
     if (workspaceRoot) {
       try {
-        turnWorkspaceFiles = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+        turnWorkspaceFiles = listWorkspaceFilesCached(workspaceRoot);
       } catch {
         turnWorkspaceFiles = undefined;
       }
