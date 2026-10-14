@@ -2861,6 +2861,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.acp.modelLabel': '模型',
   'agent.acp.modeLabel': '模式',
   'agent.acp.permission.title': '等待权限确认',
+  'agent.acp.permission.answered': '已应答，等待 CLI 继续',
   'agent.acp.permission.answerFailed': '权限应答失败，请稍后重试',
   'agent.acp.permission.stale': '该请求已过期，请等待列表刷新',
   'agent.acp.threadPending': '待确认',

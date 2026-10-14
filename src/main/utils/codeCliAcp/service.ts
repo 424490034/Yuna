@@ -460,9 +460,12 @@ export class CodeCliAcpService {
     }
     // info T29 实测回填：model/mode 切换下发 CLI（session/set_config_option；失败包装错误由渲染层三态确认收敛）
     // info dormant 会话无连接，仅记 binding（唤醒后由 reconcile 对账下发）
+    // info 'default'/空值语义：代表恢复 CLI 自身默认（显式下发会被 adapter 解析为内置模型而非用户配置默认），跳过下发并清空 binding
+    const modelValue =
+      patch.model !== undefined && patch.model !== '' && patch.model !== 'default' ? patch.model : null;
     try {
-      if (patch.model !== undefined && runtime.state !== 'dormant') {
-        await runtime.conn.setConfigOption?.('model', patch.model);
+      if (modelValue !== null && runtime.state !== 'dormant') {
+        await runtime.conn.setConfigOption?.('model', modelValue);
       }
       if (patch.mode !== undefined && runtime.state !== 'dormant') {
         await runtime.conn.setConfigOption?.('mode', patch.mode);
@@ -471,7 +474,8 @@ export class CodeCliAcpService {
       throw new AcpServiceError('unknown', `配置下发失败: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (patch.model !== undefined) {
-      runtime.binding.model = patch.model;
+      // info 具体模型记录；default/空清空回到未选态（CLI 默认生效）
+      runtime.binding.model = modelValue;
       changed = true;
     }
     if (patch.mode !== undefined) {

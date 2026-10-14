@@ -2928,6 +2928,7 @@ export const messagesEn: Record<string, string> = {
   'agent.acp.modelLabel': 'Model',
   'agent.acp.modeLabel': 'Mode',
   'agent.acp.permission.title': 'Permission required',
+  'agent.acp.permission.answered': 'Answered, waiting for CLI to continue',
   'agent.acp.permission.answerFailed': 'Failed to answer, please retry later',
   'agent.acp.permission.stale': 'This request has expired, waiting for refresh',
   'agent.acp.threadPending': 'Pending',

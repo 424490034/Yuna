@@ -78,3 +78,9 @@ export const StaleHint = styled.span`
   font-size: ${FontSize.XSmall};
   color: ${Color.TextSecondary};
 `;
+
+// info 应答成功反馈条（应答送达后展示，随后随主进程 pending 推送收敛消失）
+export const AnsweredHint = styled.span`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.Success};
+`;

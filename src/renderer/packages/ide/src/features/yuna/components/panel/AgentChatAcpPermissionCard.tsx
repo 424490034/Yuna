@@ -8,6 +8,7 @@ import type { PendingPermission } from '../../../../../../../../shared/types/cod
 import { useCodeCliAcpPermissionConfirm } from '../../apis/codeCliAcp';
 import { useI18n } from '../../i18n';
 import {
+  AnsweredHint,
   CardHead,
   CardTitle,
   KindTag,
@@ -32,12 +33,14 @@ const PermissionEntry = memo(function PermissionEntry(props: { pending: PendingP
   const [answering, setAnswering] = useState(false);
   // info epoch 过期标记（主进程确认失败后提示刷新，卡片随后随推送收敛）
   const [stale, setStale] = useState(false);
+  // info 应答送达标记（成功后隐藏选项展示反馈条，卡片随主进程 pending 推送收敛移除）
+  const [answered, setAnswered] = useState(false);
   const [, fetchConfirm] = useCodeCliAcpPermissionConfirm();
 
   /** 应答单选项：epoch 随卡片数据下发，主进程校验防误答 */
   const handleAnswer = useCallback(
     (optionId: string) => {
-      if (answering || stale) {
+      if (answering || stale || answered) {
         return;
       }
       const threadId = getAcpVisibleThreadId();
@@ -52,6 +55,9 @@ const PermissionEntry = memo(function PermissionEntry(props: { pending: PendingP
           } else if (res.data?.data?.ok === false) {
             // info epoch 不匹配（主进程返回 ok:false）：卡片已过期，提示并等待推送收敛
             setStale(true);
+          } else {
+            // info 应答送达：展示成功反馈，等待主进程 pending 推送收敛
+            setAnswered(true);
           }
         })
         .catch(() => {
@@ -59,7 +65,7 @@ const PermissionEntry = memo(function PermissionEntry(props: { pending: PendingP
         })
         .finally(() => setAnswering(false));
     },
-    [answering, stale, fetchConfirm, pending.toolCallId, pending.epoch, message, t],
+    [answering, stale, answered, fetchConfirm, pending.toolCallId, pending.epoch, message, t],
   );
 
   return (
@@ -69,20 +75,24 @@ const PermissionEntry = memo(function PermissionEntry(props: { pending: PendingP
         {pending.kind ? <KindTag>{pending.kind}</KindTag> : null}
       </CardHead>
       {pending.subject ? <SubjectText>{pending.subject}</SubjectText> : null}
-      <OptionRow>
-        {pending.options.map((opt) => (
-          <OptionButton
-            key={opt.optionId}
-            type="button"
-            $tone={optionTone(opt.kind)}
-            $disabled={answering || stale}
-            disabled={answering || stale}
-            onClick={() => handleAnswer(opt.optionId)}
-          >
-            {opt.name}
-          </OptionButton>
-        ))}
-      </OptionRow>
+      {answered ? (
+        <AnsweredHint>{t('agent.acp.permission.answered')}</AnsweredHint>
+      ) : (
+        <OptionRow>
+          {pending.options.map((opt) => (
+            <OptionButton
+              key={opt.optionId}
+              type="button"
+              $tone={optionTone(opt.kind)}
+              $disabled={answering || stale}
+              disabled={answering || stale}
+              onClick={() => handleAnswer(opt.optionId)}
+            >
+              {opt.name}
+            </OptionButton>
+          ))}
+        </OptionRow>
+      )}
       {stale ? <StaleHint>{t('agent.acp.permission.stale')}</StaleHint> : null}
     </PermissionCard>
   );
