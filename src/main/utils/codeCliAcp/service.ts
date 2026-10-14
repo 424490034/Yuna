@@ -38,6 +38,8 @@ export interface CodeCliAcpServiceDeps {
     loadSession: (sid: string, cwd: string, mode: 'meta' | 'load') => Promise<AcpSessionInit | null>;
     sendPrompt: (threadId: string, blocks: AcpPromptBlock[]) => Promise<{ stopReason: string }>;
     cancel: () => void;
+    // info 配置项切换下发（T29：session/set_config_option 封装，测试 mock）
+    setConfigOption?: (configId: string, value: string) => Promise<void>;
     kill: () => Promise<void>;
     onUpdate: ((u: NormalizedAcpUpdate) => void) | null;
     onExit?: ((code: number | null) => void) | null;
@@ -211,7 +213,12 @@ export class CodeCliAcpService {
       if (error instanceof AcpServiceError) {
         throw error;
       }
-      throw new AcpServiceError('timeout', `start session failed: ${String(error)}`);
+      // info 认证错误分类（T30 实测：qwen 等无凭证时 session/new 返回 -32000 Authentication required）
+      const msg = String(error);
+      if (/auth/i.test(msg)) {
+        throw new AcpServiceError('auth_required', `CLI 未认证或凭证失效: ${msg}`);
+      }
+      throw new AcpServiceError('timeout', `start session failed: ${msg}`);
     }
   }
 
@@ -433,7 +440,7 @@ export class CodeCliAcpService {
     return this.permissionRouter.listPending(threadId);
   }
 
-  // info 配置设置（模型/模式/YOLO 开关 → 变更点回推 config_sync 同步渲染层展示）
+  // info 配置设置（模型/模式/YOLO 开关；model/mode 经 set_config_option 下发 CLI，变更回推 config_sync 同步渲染层）
   async setConfig(threadId: string, patch: { model?: string; mode?: string; yoloAutoAnswer?: boolean }): Promise<void> {
     const runtime = this.sessions.get(threadId);
     if (!runtime) {
@@ -451,11 +458,25 @@ export class CodeCliAcpService {
         changed = true;
       }
     }
+    // info T29 实测回填：model/mode 切换下发 CLI（session/set_config_option；失败包装错误由渲染层三态确认收敛）
+    // info dormant 会话无连接，仅记 binding（唤醒后由 reconcile 对账下发）
+    try {
+      if (patch.model !== undefined && runtime.state !== 'dormant') {
+        await runtime.conn.setConfigOption?.('model', patch.model);
+      }
+      if (patch.mode !== undefined && runtime.state !== 'dormant') {
+        await runtime.conn.setConfigOption?.('mode', patch.mode);
+      }
+    } catch (error) {
+      throw new AcpServiceError('unknown', `配置下发失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
     if (patch.model !== undefined) {
       runtime.binding.model = patch.model;
+      changed = true;
     }
     if (patch.mode !== undefined) {
       runtime.binding.mode = patch.mode;
+      changed = true;
     }
     // info T26：YOLO 变更回推 config_sync（渲染层开关展示收敛；model/mode 由渲染层三态确认路径自行管理）
     if (changed) {

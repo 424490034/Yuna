@@ -4,6 +4,7 @@
 import type {
   AcpPlanEntry,
   AcpCommandDef,
+  AcpConfigOption,
   AcpToolCallContent,
   NormalizedAcpUpdate,
 } from '../../../shared/types/codeCliAcp';
@@ -130,6 +131,12 @@ export function normalizeSessionUpdate(params: unknown): NormalizedAcpUpdate {
       return {
         kind: 'available_commands_update',
         commands: (Array.isArray(u.commands) ? u.commands : []) as AcpCommandDef[],
+      };
+    // info 配置项全量同步（T29 实测：CLI 接受 set_config_option 后推送，携带全量 configOptions + currentValue）
+    case 'config_option_update':
+      return {
+        kind: 'config_options_sync',
+        options: (Array.isArray(u.configOptions) ? u.configOptions : []) as AcpConfigOption[],
       };
     // info 模式/模型/用量统一折叠为 config_sync
     case 'current_mode_update':

@@ -153,6 +153,18 @@ describe('createAcpConnection', () => {
     expect(init.currentModeId).toBe('code');
   }, 10_000);
 
+  // info T29 实测回填：config 切换下发 session/set_config_option（sessionId/configId/value）
+  it('setConfigOption 下发 sessionId/configId/value', async () => {
+    const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-cfg');
+    const pending = conn.setConfigOption('model', 'haiku');
+    await new Promise((r) => setTimeout(r, 5));
+    const req = JSON.parse(stdinChunks.find((c) => c.includes('"method":"session/set_config_option"')) ?? '{}');
+    expect(req.params).toEqual({ sessionId: 'sid-cfg', configId: 'model', value: 'haiku' });
+    writeLine(childStdout, { jsonrpc: '2.0', id: req.id, result: {} });
+    await pending;
+  }, 10_000);
+
   // info 核心：update 通知先于 prompt 响应折叠（事件顺序保证），响应体 stopReason 终止回合
   it('sendPrompt：update 全部先于响应折叠，stopReason 终止', async () => {
     const order: string[] = [];

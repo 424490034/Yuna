@@ -39,7 +39,8 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     launchKind: 'terminal',
     npmNativeBinary: true,
     // info ACP 对话接入：claude CLI 无原生 ACP，经独立 adapter 包（Claude Agent SDK 驱动）桥接
-    // info 读取 claude 配置体系与 ANTHROPIC_* env（与网关注入兼容）；resume 走 claudeCode meta 分支
+    // info 读取 claude 配置体系与 ANTHROPIC_* env（与网关注入兼容）
+    // info T29 实测：adapter 原生支持 session/load（历史重放），resume 走 load 分支（meta 分支 forkSession 约束不适用）
     acp: {
       kind: 'adapter',
       acpPackageName: '@agentclientprotocol/claude-agent-acp',
@@ -47,7 +48,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
       acpBinName: 'claude-agent-acp',
       acpArgs: [],
       handshakeTimeoutMs: 150_000,
-      resumeKind: 'meta',
+      resumeKind: 'load',
       idleTtlMs: 600_000,
       supportsStreaming: true,
       supportsYolo: true,
@@ -66,6 +67,21 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     modelProtocol: 'openai-responses',
     launchKind: 'terminal',
     npmNativeBinary: true,
+    // info T31 实测（codex-acp 2.2.2 已发布）：adapter 桥接，握手通过、loadSession=true（load 分支）
+    // info codex 本体 0.162.1 无原生 ACP flag（app-server 为独立协议）；无 OpenAI 凭证时 -32000 Authentication required（auth_required 分类）
+    acp: {
+      kind: 'adapter',
+      acpPackageName: '@agentclientprotocol/codex-acp',
+      acpVersionPin: '2.2.2',
+      acpBinName: 'codex-acp',
+      acpArgs: [],
+      handshakeTimeoutMs: 120_000,
+      resumeKind: 'load',
+      idleTtlMs: 600_000,
+      supportsStreaming: true,
+      supportsYolo: true,
+      spawnEnvKeys: ['OPENAI_API_KEY'],
+    },
   }),
   defineCodeCliTool({
     id: CodeCli.OPEN_CODE,
@@ -99,18 +115,9 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     install: 'registry',
     modelProtocol: 'gemini',
     launchKind: 'terminal',
-    // info ACP 对话接入：gemini 系原生 ACP；旧版本 flag 为 --experimental-acp，启动时探测回退
-    acp: {
-      kind: 'native',
-      acpVersionPin: '',
-      acpArgs: ['--acp'],
-      handshakeTimeoutMs: 70_000,
-      resumeKind: 'load',
-      idleTtlMs: 600_000,
-      supportsStreaming: true,
-      spawnEnvKeys: [],
-    },
-    }),
+    // info T30 实测（1.1.22）：无 --acp/--experimental-acp 入口（help 无 acp 子命令），暂不接入 ACP
+    // info 后续版本若提供 ACP 入口再补 acp 字段（getPresetInternal 会对未接入 CLI 显式报错）
+  }),
   defineCodeCliTool({
     id: CodeCli.QWEN_CODE,
     name: 'Qwen Code',
@@ -121,6 +128,8 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     modelProtocol: 'chat',
     launchKind: 'terminal',
     // info ACP 对话接入：qwen 为 gemini fork，原生 ACP 与 gemini 同一协议路径
+    // info T30 实测（0.25.1）：--acp flag 存在、initialize 通过、agentCapabilities.loadSession=true（resumeKind load 确认）
+    // info session/new 需 CLI 认证态（OPENAI_API_KEY / qwen 登录），无凭证时主进程收到 -32000 Authentication required
     acp: {
       kind: 'native',
       acpVersionPin: '',

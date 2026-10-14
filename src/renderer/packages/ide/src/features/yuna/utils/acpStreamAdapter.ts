@@ -3,6 +3,7 @@
 
 import type {
   AcpCommandDef,
+  AcpConfigOption,
   AcpEventPayload,
   AcpPlanEntry,
   AcpSessionState,
@@ -30,12 +31,14 @@ export type AcpLiveBlock =
   | { id: string; type: 'commands'; commands: AcpCommandDef[] }
   | { id: string; type: 'agent_specific'; raw: unknown };
 
-// info config_sync 快照（会话头徽标与选择器数据源；T23 消费；T26 含 YOLO 态）
+// info config_sync 快照（会话头徽标与选择器数据源；T23 消费；T26 含 YOLO 态；T29 含动态 configOptions）
 export type AcpConfigSnapshot = {
   model?: string;
   mode?: string;
   usage?: { used?: number; total?: number };
   yoloAutoAnswer?: boolean;
+  // info 动态配置项全量（T29 实测：config_option_update 推送，选择器候选刷新）
+  options?: AcpConfigOption[];
 };
 
 // info 单线程 ACP 流式草稿：块序列 + 会话级状态（lifecycle 承载）
@@ -269,6 +272,13 @@ export function applyAcpEvent(
     void kind;
     return {
       draft: { ...draft, config: { ...draft.config, ...rest } },
+      lastSeq: payload.seq,
+    };
+  }
+  // info config_options_sync（T29 实测）：CLI 配置项全量推送（含 currentValue），刷新选择器数据源
+  if (payload.update?.kind === 'config_options_sync') {
+    return {
+      draft: { ...draft, config: { ...draft.config, options: payload.update.options } },
       lastSeq: payload.seq,
     };
   }

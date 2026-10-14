@@ -68,6 +68,8 @@ export interface AcpConnection {
   sendPrompt: (threadId: string, blocks: AcpPromptBlock[]) => Promise<{ stopReason: string }>;
   // info 中断当前回合（session/cancel）
   cancel: () => void;
+  // info 配置项切换下发（T29 实测：session/set_config_option {sessionId, configId, value}）
+  setConfigOption: (configId: string, value: string) => Promise<void>;
   // info 强杀进程树
   kill: () => Promise<void>;
   // info 底层进程句柄（注册表登记用）
@@ -311,12 +313,12 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       currentSessionId = init.acpSessionId;
       return init;
     },
-    // info 恢复会话：meta 走 newSession+resumeMeta（返回新 sid）；load 走 session/load（保持 sid）
+    // info 恢复会话：meta 走 newSession+resumeMeta（forkSession 必须——claude CLI 约束 --session-id 与 resume 组合时必须 fork）；load 走 session/load（保持 sid）
     loadSession: async (sessionId, cwd, mode) => {
       if (mode === 'meta') {
         const init = await request<unknown>(
           'session/new',
-          { cwd, mcpServers: [], _meta: { claudeCode: { options: { resume: true, sessionId } } } },
+          { cwd, mcpServers: [], _meta: { claudeCode: { options: { resume: true, forkSession: true, sessionId } } } },
           input.handshakeTimeoutMs,
         );
         const folded = foldSessionInit(init);
@@ -344,6 +346,10 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     // info 中断当前回合
     cancel: () => {
       notify('session/cancel', { sessionId: currentSessionId });
+    },
+    // info 配置项切换（T29 实测回填：claude adapter session/set_config_option {sessionId, configId, value}）
+    setConfigOption: async (configId, value) => {
+      await request<unknown>('session/set_config_option', { sessionId: currentSessionId, configId, value }, input.handshakeTimeoutMs);
     },
     // info 强杀进程树
     kill: () => handle.kill(),

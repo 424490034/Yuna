@@ -75,10 +75,13 @@ export function AgentChatAcpBadge() {
   const { message } = App.useApp();
   const bound = useAcpVisibleBound();
   const draft = useAcpVisibleDraft();
-  // info observed 真值（config_sync 回推优先，回落 sessionInit 初始值）
   const sessionInit = bound?.sessionInit;
-  const observedModel = draft?.config.model ?? sessionInit?.currentModelId;
-  const observedMode = draft?.config.mode ?? sessionInit?.currentModeId;
+  // info T29 动态配置项（config_options_sync 推送优先，回落 sessionInit 初始上报）
+  const modelOpt = draft?.config.options?.find((o) => o.id === 'model' || o.category === 'model');
+  const modeOpt = draft?.config.options?.find((o) => o.id === 'mode' || o.category === 'mode');
+  // info observed 真值（config_sync / config_options_sync 回推优先，回落 sessionInit 初始值）
+  const observedModel = draft?.config.model ?? modelOpt?.currentValue ?? sessionInit?.currentModelId;
+  const observedMode = draft?.config.mode ?? modeOpt?.currentValue ?? sessionInit?.currentModeId;
   // info 唤醒请求 loading（AGENTS 强制 loading：请求期间交互元素禁用）
   const [, fetchWake] = useCodeCliAcpWake();
   const [wakeLoading, setWakeLoading] = useState(false);
@@ -218,11 +221,15 @@ export function AgentChatAcpBadge() {
   // info 展示值（pending 优先，未确认前展示目标值）
   const shownModel = pendingModel ?? observedModel;
   const shownMode = pendingMode ?? observedMode;
-  // info 候选列表（CLI 未上报时不渲染选择器，不发明 preset 数据——实测形状由 T29 回填）
-  const modelOptions = (sessionInit?.models ?? []).map((m) => ({ value: m.modelId, label: m.name }));
-  const modeOptions = (sessionInit?.modes ?? [])
-    .filter((m) => m.available)
-    .map((m) => ({ value: m.id, label: m.name }));
+  // info 候选列表（T29 动态 configOptions 优先；CLI 未上报时不渲染选择器，不发明 preset 数据）
+  const modelOptions = modelOpt
+    ? (modelOpt.options ?? []).map((m) => ({ value: m.value, label: m.name }))
+    : (sessionInit?.models ?? []).map((m) => ({ value: m.modelId, label: m.name }));
+  const modeOptions = modeOpt
+    ? (modeOpt.options ?? []).map((m) => ({ value: m.value, label: m.name }))
+    : (sessionInit?.modes ?? [])
+        .filter((m) => m.available)
+        .map((m) => ({ value: m.id, label: m.name }));
   const showPending = pendingModel !== null || pendingMode !== null;
   // info YOLO 门控与展示态（T26：preset 支持才渲染开关；展示值 config_sync 回推优先，回落绑定快照/STATE 对账）
   const yoloSupported = bound.supportsYolo === true;

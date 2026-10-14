@@ -61,18 +61,24 @@ export interface AcpModeInfo {
   available: boolean;
 }
 
-// info CLI 上报的动态配置项（session/new 返回，驱动会话头选择器）
+// info CLI 上报的动态配置项（session/new 返回，驱动会话头选择器；T29 实测回填 category/currentValue/description）
 export interface AcpConfigOption {
-  // info 配置项 id
+  // info 配置项 id（model/mode/effort/fast/agent 等）
   id: string;
   // info 值类型：下拉 / 布尔开关 / 文本
   type: 'select' | 'boolean' | 'string';
   // info 展示名
   name: string;
+  // info 配置分类（mode/model/thought_level/model_config 等，CLI 语义）
+  category?: string;
+  // info 展示说明
+  description?: string;
   // info 当前值
   value?: unknown;
+  // info 当前值（config_option_update 推送形状字段名）
+  currentValue?: string;
   // info select 类型的候选列表
-  options?: { value: string; name: string }[];
+  options?: { value: string; name: string; description?: string }[];
 }
 
 // info CLI 上报的认证方式条目（initialize 返回）
@@ -172,6 +178,8 @@ export type NormalizedAcpUpdate =
     }
   | { kind: 'plan_update'; entries: AcpPlanEntry[] }
   | { kind: 'available_commands_update'; commands: AcpCommandDef[] }
+  // info 配置项全量同步（T29 实测：config_option_update 推送，会话头选择器数据源）
+  | { kind: 'config_options_sync'; options: AcpConfigOption[] }
   | {
       kind: 'config_sync';
       model?: string;

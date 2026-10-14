@@ -106,6 +106,38 @@ const CASES: { name: string; params: unknown; expected: unknown }[] = [
     expected: { kind: 'config_sync', usage: { used: 300, total: 400_000 } },
   },
   {
+    name: 'config_option_update → config_options_sync（T29 实测回填）',
+    params: {
+      sessionId: 's',
+      update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: [
+          {
+            id: 'model',
+            name: 'Model',
+            category: 'model',
+            type: 'select',
+            currentValue: 'haiku',
+            options: [{ value: 'haiku', name: 'Haiku' }],
+          },
+        ],
+      },
+    },
+    expected: {
+      kind: 'config_options_sync',
+      options: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'haiku',
+          options: [{ value: 'haiku', name: 'Haiku' }],
+        },
+      ],
+    },
+  },
+  {
     name: '未知变体 → agent_specific 透传',
     params: { sessionId: 's', update: { sessionUpdate: 'brand_new_variant', x: 1 } },
     expected: { kind: 'agent_specific', raw: { sessionUpdate: 'brand_new_variant', x: 1 } },
