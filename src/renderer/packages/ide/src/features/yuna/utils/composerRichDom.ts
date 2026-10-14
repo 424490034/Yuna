@@ -3,6 +3,7 @@
 import { fileTypeIconHtmlForRelPath, isRasterImageRelPath } from '../components/common/fileTypeIcons';
 import {
 	newSegmentId,
+	segmentsToWireText,
 	skillInvocationWire,
 	slashCommandWire,
 	type ComposerImageMeta,
@@ -902,6 +903,26 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 	root.childNodes.forEach(walk);
 	flush();
 	return mergeAdjacentTextSeg(out);
+}
+
+/**
+ * 将富文本输入框中的选区序列化为 wire 文本（含 chip 的引用 token）。
+ *
+ * 浏览器原生复制只拷贝选区内的 DOM 文本：chip 是 `contenteditable=false` 元素，
+ * 复制会丢失或被截断（只剩展示名、甚至含删除按钮「×」），无法粘贴回完整内容。
+ * 这里把选区克隆为片段后复用 `readSegmentsFromRoot` → `segmentsToWireText` 还原为 wire
+ * （`@相对路径` / `./skill` / `/command` / `@kb:<id>`），保证「全选 / 部分选择」复制都完整。
+ * @param root 富文本输入框根元素（选区须位于其内）
+ * @param range 当前选区 Range
+ * @returns wire 文本；选区不在 root 内或无有效内容时返回空串
+ */
+export function serializeComposerSelectionToWire(root: HTMLElement, range: Range): string {
+	if (!root.contains(range.commonAncestorContainer)) {
+		return '';
+	}
+	const holder = document.createElement('div');
+	holder.appendChild(range.cloneContents());
+	return segmentsToWireText(readSegmentsFromRoot(holder));
 }
 
 export function placeCaretAtEndOfRichRoot(root: HTMLElement): void {

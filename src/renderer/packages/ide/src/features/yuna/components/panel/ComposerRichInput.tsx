@@ -16,6 +16,7 @@ import {
 	markRichRootFocused,
 	placeCaretAfterFirstSlashChipElseEnd,
 	readSegmentsFromRoot,
+	serializeComposerSelectionToWire,
 	writeSegmentsToRoot,
 } from '../../utils/composerRichDom';
 
@@ -300,6 +301,25 @@ export function ComposerRichInput({
 		}
 	};
 
+	// info 复制拦截：chip 为 contenteditable=false 元素，原生复制会丢引用 token（只剩展示名/「×」）
+	const onCopy = (e: React.ClipboardEvent<HTMLDivElement>) => {
+		const el = innerRef.current;
+		if (!el) {
+			return;
+		}
+		const sel = window.getSelection();
+		if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+			return;
+		}
+		const wire = serializeComposerSelectionToWire(el, sel.getRangeAt(0));
+		if (!wire || !e.clipboardData) {
+			return;
+		}
+		// info 以选区还原出的 wire 文本覆盖剪贴板（@路径 / ./skill / /command / @kb:id）
+		e.preventDefault();
+		e.clipboardData.setData('text/plain', wire);
+	};
+
 	const onDragEnter = (e: React.DragEvent) => {
 		if (!onComposerAttachFiles || !dataTransferHasFiles(e.dataTransfer)) {
 			return;
@@ -390,6 +410,7 @@ export function ComposerRichInput({
 				}}
 				onInput={handleInput}
 				onPaste={onPaste}
+				onCopy={onCopy}
 				onDrop={onDrop}
 				onSelect={() => {
 					const el = innerRef.current;
