@@ -6,6 +6,9 @@ export type AgentMemoryScope = 'user' | 'project' | 'local';
 
 export type AgentRuleScope = 'always' | 'glob' | 'manual';
 
+/** 模型回退触发策略（与主进程 fallbackChainCore 一致） */
+export type RetryFallbackOn = 'any' | 'usage-limit' | 'except-usage-limit';
+
 export type AgentRule = {
 	id: string;
 	name: string;
@@ -196,6 +199,10 @@ export type AgentCustomization = {
 	subagentCompletionProbe?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
+	/** 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换到的模型条目 id；空=关闭 */
+	retryFallbackModel?: string;
+	/** 模型回退触发策略（any=任意可切换错误；usage-limit=仅用量上限；except-usage-limit=除用量上限外） */
+	retryFallbackOn?: RetryFallbackOn;
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;

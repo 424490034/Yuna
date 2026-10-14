@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
-import type { AgentCustomization, AgentToolPermissionRule, ShellPermissionMode, ToolPermissionBehavior } from '../../types/agentSettingsTypes';
+import type { AgentCustomization, AgentToolPermissionRule, RetryFallbackOn, ShellPermissionMode, ToolPermissionBehavior } from '../../types/agentSettingsTypes';
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
+import type { UserModelEntry, UserLlmProvider } from '../../utils/modelCatalog';
+import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
 import {
 	buildMaxToolRoundsOptions,
@@ -60,9 +62,13 @@ type Props = {
 	shell: NonNullable<Window['yunaShell']> | null;
 	/** 是否已打开工作区（自动抓取卡据此置灰） */
 	workspaceOpen: boolean;
+	/** 模型条目（模型回退选择数据源） */
+	modelEntries?: UserModelEntry[];
+	/** 模型提供商（回退模型选项展示） */
+	modelProviders?: UserLlmProvider[];
 };
 
-export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOpen }: Props) {
+export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOpen, modelEntries = [], modelProviders = [] }: Props) {
 	const { t } = useI18n();
 	const v = { ...defaultAgentCustomization(), ...value };
 
@@ -208,6 +214,30 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 	const maxToolRoundsValue = useMemo(
 		() => resolveMaxToolRoundsOptionValue(v.maxToolRounds),
 		[v.maxToolRounds]
+	);
+
+	/** 模型回退候选选项（模型名 + 提供商展示；沿用角色模型面板范式） */
+	const retryFallbackOptions = useMemo(
+		() =>
+			modelEntries.map((entry) => {
+				const providerName = providerDisplayLabel(entry.providerId, modelProviders);
+				const modelName = (entry.displayName ?? '').trim() || entry.requestName || entry.id;
+				return {
+					value: entry.id,
+					label: providerName ? `${modelName} (${providerName})` : modelName,
+				};
+			}),
+		[modelEntries, modelProviders]
+	);
+
+	/** 模型回退触发策略选项 */
+	const retryFallbackOnOptions = useMemo(
+		() => [
+			{ value: 'any', label: t('agentSettings.retryFallbackOnAny') },
+			{ value: 'usage-limit', label: t('agentSettings.retryFallbackOnUsageLimit') },
+			{ value: 'except-usage-limit', label: t('agentSettings.retryFallbackOnExceptUsageLimit') },
+		],
+		[t]
 	);
 
 	return (
@@ -480,6 +510,35 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 							{ value: '6', label: '6' },
 							{ value: '8', label: '8' },
 						]}
+					/>
+				</label>
+				{/* info 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换（空=关闭） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.retryFallbackLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.retryFallbackDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.retryFallbackLabel')}
+						value={(v.retryFallbackModel ?? '').trim()}
+						onChange={(next) => patch({ retryFallbackModel: next.trim() || undefined })}
+						options={[
+							{ value: '', label: t('agentSettings.retryFallbackOff') },
+							...retryFallbackOptions,
+						]}
+					/>
+				</label>
+				{/* info 回退触发策略：控制哪些错误触发自动切换（默认 any） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.retryFallbackOnLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.retryFallbackOnDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.retryFallbackOnLabel')}
+						value={v.retryFallbackOn ?? 'any'}
+						onChange={(next) => patch({ retryFallbackOn: next as RetryFallbackOn })}
+						options={retryFallbackOnOptions}
 					/>
 				</label>
 				{/* info 通用自动续跑：模型提前收尾时自动续跑推进未完成工作（默认开启，3 轮） */}

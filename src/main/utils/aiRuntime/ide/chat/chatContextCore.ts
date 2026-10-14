@@ -125,6 +125,8 @@ export interface CompactHistoryItem {
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
+  /** 模型实际看到的 user 内容落库快照（跨轮字节稳定；仅无附件纯文本 user 消息持有） */
+  modelContent?: string;
   /** usage 锚元数据（assistant 消息挂载；锚定历史计量数据源，input+cacheRead+cacheWrite 为该轮请求整个 prompt 的 provider 计费） */
   usage?: HistoryUsageAnchor;
 }
@@ -979,12 +981,36 @@ function buildMidTurnTrimPlaceholder(toolName: string, originalChars: number): s
   );
 }
 
+/** 轮内裁剪热前缀后缀阈值默认值（8000 token） */
+export const MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS = 8_000;
+
+/** 轮内裁剪热前缀空闲冲刷窗口（缓存 TTL 之外才允许改写热前缀；90min > Anthropic 1h 保留） */
+export const MID_TURN_TRIM_IDLE_FLUSH_MS = 90 * 60_000;
+
 /** 轮内裁剪入参（token 上限与工具结果总预算，与轮启动压缩同口径） */
 export interface MidTurnTrimOptions {
   /** 历史发送 token 上限（computeCompactTokenLimit 结果） */
   tokenLimit: number;
   /** 跨轮工具结果 token 总预算（有效窗口 × 15%） */
   toolResultBudgetTokens: number;
+  /**
+   * 热前缀后缀阈值：某工具结果其后全部消息 token 合计超此值，
+   * 即属已被 provider 缓存的已发前缀，改写会迫使整段后缀重写（cacheWrite 溢价）。
+   * 此类候选仅在「整体估算硬超 tokenLimit」或 cacheCold（空闲超缓存 TTL）时才允许改写；
+   * 软预算（toolResultBudgetTokens）超出不触碰。undefined = 无守卫（历史行为）。
+   */
+  cacheWarmSuffixTokens?: number;
+  /**
+   * 缓存已冷（线程空闲超缓存 TTL，如 MID_TURN_TRIM_IDLE_FLUSH_MS）：此时改写热前缀不再有代价，
+   * 允许更激进裁剪（忽略 cacheWarmSuffixTokens 守卫）。undefined/false = 缓存热（保守）。
+   */
+  cacheCold?: boolean;
+  /**
+   * provider 前缀缓存 lookback 位置数（Anthropic 约 20 block；按消息数保守近似）：
+   * 仅允许改写最近该条数之内的候选，保证下一请求的缓存查找仍可达已有条目。
+   * undefined = 无约束。
+   */
+  cacheLookbackPositions?: number;
 }
 
 /** 轮内裁剪结果（copy-on-write：仅被裁剪的消息替换为新引用，其余消息保持原引用） */
@@ -1066,12 +1092,51 @@ export function compactModelMessagesForStep(
   const nextMessages: ModelMessage[] = messages.slice();
   // info 按需拷贝缓存：同一条 tool 消息的多个结果被裁时只拷贝一次
   const clonedByIndex = new Map<number, Extract<ModelMessage, { role: 'tool' }>>();
+  // info 热前缀后缀阈值：逐候选计算其后全部消息 token 合计，
+  // info 超阈值即属已被 provider 缓存的已发前缀，改写会迫使其后整段后缀重写（cacheWrite 溢价）；
+  // info 此类候选仅「整体估算硬超 tokenLimit」时才允许改写，软预算超出不触碰，保住前缀缓存
+  const warmThreshold = options.cacheWarmSuffixTokens;
+  // info 硬超窗判定：整体估算超 token 上限（必须裁剪以免 provider 400），此时允许改写热前缀
+  const hardOver = estimateBefore > options.tokenLimit;
+  // info 允许改写热前缀：硬超窗（必须腾空间）或缓存已冷（空闲超 TTL，改写免费）
+  const allowWarm = hardOver || options.cacheCold === true;
+  // info lookback 下限：仅允许改写最近 cacheLookbackPositions 条之内的候选（保下一请求缓存查找可达）
+  const lookbackMinIdx =
+    options.cacheLookbackPositions !== undefined
+      ? Math.max(0, messages.length - options.cacheLookbackPositions)
+      : 0;
+  // info 后缀 token 表：suffix[i] = 下标 i 之后全部消息 token 合计（自尾向前累加）
+  const suffixTokens: number[] | null =
+    warmThreshold === undefined
+      ? null
+      : (() => {
+          const per = messages.map((m) =>
+            estimateTextTokens(typeof m.content === 'string' ? m.content : JSON.stringify(m.content)),
+          );
+          const suffix = new Array<number>(messages.length).fill(0);
+          let run = 0;
+          for (let i = messages.length - 1; i >= 0; i -= 1) {
+            suffix[i] = run;
+            run += per[i];
+          }
+          return suffix;
+        })();
   for (const cand of trimmable) {
     if (
       toolResultTokens - freed <= options.toolResultBudgetTokens &&
       estimateBefore - freed <= options.tokenLimit
     ) {
       break;
+    }
+    // info 缓存冷时改写免费：跳过一切缓存守卫（lookback/热前缀）激进裁剪
+    if (
+      !allowWarm &&
+      (cand.msgIdx < lookbackMinIdx ||
+        (suffixTokens !== null &&
+          suffixTokens[cand.msgIdx] > (warmThreshold as number)))
+    ) {
+      // info 热前缀候选 / lookback 之外 + 缓存热：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+      continue;
     }
     const placeholder = buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
     const placeholderTokens = estimateTextTokens(placeholder);
@@ -1625,30 +1690,6 @@ export function deferredMcpTools(
   // info 注入 tool_search 发现工具骨架（execute 由服务层以 aiTool 构造覆盖）
   next[TOOL_SEARCH_NAME] = { ...TOOL_SEARCH_STUB };
   return { tools: next, deferred: true };
-}
-
-/**
- * 将 tool_search 命中的 MCP 工具定义合并进当前（瘦身后）工具集（原位修改，当轮生效）。
- * AI SDK 每步请求经 prepareToolsAndToolChoice 重新读取工具 record，
- * 合并后同一轮次的下一步即可直接调用命中工具，无需等待下一轮对话。
- * @param current 瘦身后的当前工具集（tool_search execute 闭包持有引用）
- * @param fullDefs 全量 MCP 工具定义表（fullName → tool 定义，注入循环构建）
- * @param hitNames tool_search 命中的工具全名列表
- * @returns 实际新合并进 current 的工具全名（已存在或 fullDefs 缺失的跳过）
- */
-export function mergeDiscoveredMcpTools(
-  current: Record<string, unknown>,
-  fullDefs: Record<string, unknown>,
-  hitNames: readonly string[],
-): string[] {
-  const merged: string[] = [];
-  for (const name of hitNames) {
-    const def = fullDefs[name];
-    if (!def || current[name]) continue;
-    current[name] = def;
-    merged.push(name);
-  }
-  return merged;
 }
 
 /** 跨轮摘要缓存（compactState 持久化形状；lastSummary 缺失按无缓存处理自然迁移） */

@@ -211,8 +211,18 @@ type ChatStreamPayloadCore =
 			round: number;
 			/** 自动续跑上限 */
 			maxRounds: number;
-			/** 续跑原因：空停 / 步数耗尽 / 意外停 / 未完成待办 */
-			reason: 'empty-stop' | 'budget' | 'unexpected-stop' | 'unfinished-todo';
+			/** 续跑原因：空停 / 步数耗尽 / 正文内联 edit 载荷 / 意外停 / 未完成待办 */
+			reason: 'empty-stop' | 'budget' | 'inline-edit' | 'unexpected-stop' | 'unfinished-todo';
+	  }
+	| {
+			threadId: string;
+			type: 'model_fallback';
+			/** 触发回退的模型条目 id（缺省=默认模型） */
+			fromModelId?: string;
+			/** 切换到的回退模型条目 id */
+			toModelId: string;
+			/** 回退尝试序号（1 起） */
+			attempt: number;
 	  }
 	| {
 			threadId: string;

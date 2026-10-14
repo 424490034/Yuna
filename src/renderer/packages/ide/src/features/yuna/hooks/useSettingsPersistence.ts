@@ -229,6 +229,8 @@ export function useSettingsPersistence(
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
+				retryFallbackModel: agentCustomization.retryFallbackModel,
+				retryFallbackOn: agentCustomization.retryFallbackOn,
 			},
 			editor: editorSettings,
 			team: teamSettings,

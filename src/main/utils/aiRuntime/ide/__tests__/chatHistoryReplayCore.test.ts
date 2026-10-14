@@ -74,4 +74,57 @@ describe('chatHistoryReplayCore', () => {
     const calls = msgs[0].content as Array<Record<string, unknown>>;
     expect(calls.filter((c) => c.type === 'tool-call')).toHaveLength(1);
   });
+
+  it('工具结果之后的文本拆为独立 assistant 消息（与实时响应边界一致，护前缀缓存）', () => {
+    // info parts = [tool, text]：text 是工具结果回填后下一次助手响应的产出，
+    // info 必须落为 [assistant(tool-call), tool(result), assistant(text)]，而非合并进同一条
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'tool', toolUseId: 'c9', name: 'read_file', args: {}, result: '内容', success: true },
+        { type: 'text', text: '已读取，任务是……' },
+      ],
+    });
+    const msgs = buildAssistantModelMessages(raw);
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0].role).toBe('assistant');
+    expect((msgs[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'tool-call', toolCallId: 'c9' });
+    expect(msgs[1].role).toBe('tool');
+    expect(msgs[2].role).toBe('assistant');
+    expect(msgs[2].content).toEqual([{ type: 'text', text: '已读取，任务是……' }]);
+  });
+
+  it('按 step 还原响应边界：跨响应工具各自独立 assistant', () => {
+    // info step 变化 = 新一次助手响应：连续两次单工具调用必须各自独立 assistant，与实时一致
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'tool', toolUseId: 'ra', name: 'read_file', args: {}, result: 'r1', success: true, step: 0 },
+        { type: 'tool', toolUseId: 'rb', name: 'read_file', args: {}, result: 'r2', success: true, step: 1 },
+        { type: 'text', text: '汇总完成', step: 2 },
+      ],
+    });
+    const msgs = buildAssistantModelMessages(raw);
+    expect(msgs.map((m) => m.role)).toEqual(['assistant', 'tool', 'assistant', 'tool', 'assistant']);
+    expect((msgs[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'tool-call', toolCallId: 'ra' });
+    expect((msgs[2].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'tool-call', toolCallId: 'rb' });
+  });
+
+  it('同 step 的多工具并行合并为一条 assistant + 一条 tool 结果', () => {
+    // info 同 step = 同一次响应内并行工具调用：合并为一条 assistant（多 tool-call）+ 一条 tool（多 result）
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'tool', toolUseId: 'pa', name: 'read_file', args: {}, result: 'r1', success: true, step: 0 },
+        { type: 'tool', toolUseId: 'pb', name: 'read_file', args: {}, result: 'r2', success: true, step: 0 },
+      ],
+    });
+    const msgs = buildAssistantModelMessages(raw);
+    expect(msgs.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    expect((msgs[0].content as Array<Record<string, unknown>>).filter((c) => c.type === 'tool-call')).toHaveLength(2);
+    expect((msgs[1].content as Array<Record<string, unknown>>).filter((c) => c.type === 'tool-result')).toHaveLength(2);
+  });
 });

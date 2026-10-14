@@ -287,8 +287,8 @@ describe('replayPartsIntoBuilder', () => {
 			_asyncAssistant: 1,
 			v: 1,
 			parts: [
-				{ type: 'text', text: 'a' },
-				{ type: 'tool', toolUseId: 't1', name: 'run_command', args: { command: 'x' }, result: 'done', success: true },
+				{ type: 'text', text: 'a', step: 0 },
+				{ type: 'tool', toolUseId: 't1', name: 'run_command', args: { command: 'x' }, result: 'done', success: true, step: 0 },
 			],
 		});
 		const payload = parseAgentAssistantPayload(raw);

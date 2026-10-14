@@ -80,13 +80,41 @@ export function buildAssistantModelMessages(
     return [{ role: 'assistant', content }];
   }
   const deduped = dedupeToolUseIds(payload);
-  /** assistant 侧内容块（文本 + tool-call） */
-  const assistantContent: Array<Record<string, unknown>> = [];
-  /** tool 侧结果块 */
-  const toolResults: Array<Record<string, unknown>> = [];
+  /** 输出消息序列（按实时循环的「助手响应边界」切分：工具结果之后的文本属于新一次助手响应） */
+  const messages: ModelMessage[] = [];
+  /** 当前助手响应累积的内容块（文本 + tool-call） */
+  let assistantContent: Array<Record<string, unknown>> = [];
+  /** 当前助手响应触发的工具结果块 */
+  let toolResults: Array<Record<string, unknown>> = [];
+  /** 落定「一个助手响应 + 其工具结果」为一个 assistant 消息 + 一个 tool 消息（顺序：assistant 在前） */
+  const flushExchange = (): void => {
+    if (assistantContent.length > 0) {
+      messages.push({ role: 'assistant', content: assistantContent as unknown } as ModelMessage);
+      assistantContent = [];
+    }
+    if (toolResults.length > 0) {
+      messages.push({ role: 'tool', content: toolResults as unknown } as ModelMessage);
+      toolResults = [];
+    }
+  };
+  /** 当前 part 所属助手响应序号（跨 step 即落定上一响应） */
+  let currentStep: number | undefined;
   for (const part of deduped.parts) {
+    const step = (part as { step?: number }).step;
+    // info 响应边界：step 变化即落定「上一响应 + 其工具结果」，新响应单独起 assistant
+    // info（还原实时循环「同响应多工具 = 一条 assistant」/「跨响应 = 各自独立 assistant」）
+    if (step !== undefined) {
+      if (currentStep !== undefined && step !== currentStep) {
+        flushExchange();
+      }
+      currentStep = step;
+    }
     if (part.type === 'text') {
       if (part.text) {
+        // info 无 step（历史数据）兜底：工具结果之后的文本视为新响应
+        if (step === undefined && toolResults.length > 0) {
+          flushExchange();
+        }
         assistantContent.push({ type: 'text', text: part.text });
       }
       continue;
@@ -112,10 +140,7 @@ export function buildAssistantModelMessages(
       output: toolResultOutput(part),
     });
   }
-  // info ToolResultPart 不含观察性 input 字段，且 output 为标准联合类型，桥接保留类型安全的最小 cast
-  const messages: ModelMessage[] = [{ role: 'assistant', content: assistantContent as unknown } as ModelMessage];
-  if (toolResults.length > 0) {
-    messages.push({ role: 'tool', content: toolResults as unknown } as ModelMessage);
-  }
+  // info 落定最后一个助手响应（ToolResultPart 不含观察性 input 字段，output 为标准联合类型，桥接保留类型安全的最小 cast）
+  flushExchange();
   return messages;
 }

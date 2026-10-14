@@ -239,6 +239,13 @@ export async function* adaptChatStream(
         break;
       }
 
+      // info 助手响应边界（AI SDK start-step）：透传给调用侧标记结构化构建器的响应分组，
+      // info 使「同响应的多工具并行」与「跨响应各自独立」在回放时字节一致（护前缀缓存）
+      if (part.type === 'start-step') {
+        yield { type: 'step-start' };
+        continue;
+      }
+
       if (part.type === 'text-delta') {
         const text = readDeltaText(part);
         if (text) {

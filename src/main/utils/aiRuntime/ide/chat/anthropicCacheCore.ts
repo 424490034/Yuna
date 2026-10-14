@@ -25,18 +25,28 @@ export function isAnthropicPromptCachingEnabled(): boolean {
 /** decimation 锚点间隔（每 N 个 user turn 一个历史缓存锚点；IDE ANTHROPIC_DECIMATION_INTERVAL 同值） */
 export const CACHE_DECIMATION_INTERVAL = 15;
 
+/** Anthropic 每请求断点上限（system/tool 头断点 + 消息断点合计） */
+export const ANTHROPIC_MAX_BREAKPOINTS = 4;
+
+/** 消息断点默认预算（无头部工具断点时；system 断点独立由调用方承载） */
+export const ANTHROPIC_MAX_MESSAGE_BREAKPOINTS = 3;
+
+/** 挂工具定义头部断点后收紧的消息断点预算（2 头断点 + 2 消息断点 = 4） */
+export const ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT = 2;
+
 /**
- * 消息断点索引选择（纯函数，升序返回，≤3 个消息断点；system 断点独立由调用方承载）：
- * 1. stable-prefix 主断点：易变尾部前第二条非 assistant 消息（跨轮命中语义保留；仅一条时取它本身）
- * 2. 最新 decimation 锚点：第 interval/2·interval/… 个 user turn 起始消息中最新的一个（达标时入选）
- * 3. 尾部候选：最后一条非 assistant 消息（本轮新 user，写入下轮缓存条目）
- * 三候选按索引集合去重升序输出；assistant 消息永不承载
+ * 消息断点索引选择（纯函数，升序返回，至多 messageBudget 个；system/tool 断点由调用方另计）：
+ * 优先级 1 尾部候选：最后一条非 assistant 消息（本轮新 user/tool_result，写入下轮缓存条目）；
+ * 优先级 2 最新 decimation 锚点：第 interval 倍数的 user turn 起始消息（达标时入选，长会话稳定锚点）；
+ * 优先级 3 stable-prefix 主断点：倒数第二条非 assistant（仅一条时取它本身）。
+ * 按优先级去重取前 budget 个后升序输出；assistant 消息永不承载。
  */
 export function selectCacheBreakpointIndexes(
   messages: CacheBreakpointMessage[],
-  opts?: { decimationInterval?: number },
+  opts?: { decimationInterval?: number; messageBudget?: number },
 ): number[] {
   const interval = Math.max(1, opts?.decimationInterval ?? CACHE_DECIMATION_INTERVAL);
+  const budget = Math.max(1, opts?.messageBudget ?? ANTHROPIC_MAX_MESSAGE_BREAKPOINTS);
   // info 从尾向前收集非 assistant 位置（unshift 还原为升序）；user turn 起始 = 首条或前一条非 user 的 user 消息
   const nonAssistant: number[] = [];
   const userTurnStarts: number[] = [];
@@ -55,21 +65,69 @@ export function selectCacheBreakpointIndexes(
   if (nonAssistant.length === 0) {
     return [];
   }
-  const candidates = new Set<number>();
+  // info 尾部候选（本轮新 user/tool_result）
+  const tail = nonAssistant[nonAssistant.length - 1];
   // info stable-prefix：尾部前第二条非 assistant（仅一条时取它本身）
-  candidates.add(
-    nonAssistant.length >= 2
-      ? nonAssistant[nonAssistant.length - 2]
-      : nonAssistant[nonAssistant.length - 1],
-  );
+  const stablePrefix =
+    nonAssistant.length >= 2 ? nonAssistant[nonAssistant.length - 2] : tail;
   // info 最新 decimation 锚点：已达标 turn 数（向下取整到 interval 倍数）对应的最新一个起始消息
   const reached = userTurnStarts.length - (userTurnStarts.length % interval);
-  if (reached >= interval) {
-    candidates.add(userTurnStarts[reached - 1]);
+  const anchor = reached >= interval ? userTurnStarts[reached - 1] : undefined;
+  // info 按优先级（尾 > 锚点 > stable-prefix）去重取前 budget 个后升序
+  const picked: number[] = [];
+  for (const idx of [tail, anchor, stablePrefix]) {
+    if (idx === undefined || picked.includes(idx)) {
+      continue;
+    }
+    if (picked.length >= budget) {
+      break;
+    }
+    picked.push(idx);
   }
-  // info 尾部候选（本轮新 user/tool_result）
-  candidates.add(nonAssistant[nonAssistant.length - 1]);
-  return [...candidates].sort((x, y) => x - y);
+  return picked.sort((x, y) => x - y);
+}
+
+/**
+ * 工具定义头部断点（纯函数，不改原 record）：最后一个工具定义挂 ephemeral cache_control。
+ * tools 在 wire 最前，头部断点使工具 schema 在 system 文本漂移时仍命中缓存。
+ * 仅在启用缓存且有工具时挂；返回浅拷贝 record（命中工具对象亦克隆，避免跨轮共享对象被污染）。
+ * @param tools 工具集 record（键序即 wire 序）
+ * @param enabled 是否启用（false 原样返回）
+ */
+export function markLastToolCacheBreakpoint<T extends Record<string, unknown>>(
+  tools: T,
+  enabled: boolean,
+): T {
+  const names = Object.keys(tools);
+  if (!enabled || names.length === 0) {
+    return tools;
+  }
+  const lastName = names[names.length - 1];
+  const lastTool = tools[lastName];
+  if (typeof lastTool !== 'object' || lastTool === null) {
+    return tools;
+  }
+  const tool = lastTool as Record<string, unknown>;
+  const prevProviderOptions = tool.providerOptions;
+  return {
+    ...tools,
+    [lastName]: {
+      ...tool,
+      providerOptions: {
+        ...(typeof prevProviderOptions === 'object' && prevProviderOptions !== null
+          ? (prevProviderOptions as Record<string, unknown>)
+          : {}),
+        anthropic: {
+          ...(typeof (prevProviderOptions as Record<string, unknown> | undefined)?.anthropic ===
+            'object' &&
+          (prevProviderOptions as { anthropic?: unknown }).anthropic !== null
+            ? ((prevProviderOptions as { anthropic: Record<string, unknown> }).anthropic)
+            : {}),
+          cacheControl: { type: 'ephemeral' },
+        },
+      },
+    },
+  } as T;
 }
 
 /**
@@ -81,6 +139,7 @@ export function selectCacheBreakpointIndexes(
  */
 export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>(
   messages: T[],
+  opts?: { decimationInterval?: number; messageBudget?: number },
 ): T[] {
   // info env 关闭：原样返回，不挂任何断点
   if (!isAnthropicPromptCachingEnabled()) {
@@ -103,7 +162,7 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
       providerOptions: { ...(m.providerOptions ?? {}), anthropic: nextAnthropic },
     } as T;
   });
-  const targetIndexes = new Set(selectCacheBreakpointIndexes(stripped));
+  const targetIndexes = new Set(selectCacheBreakpointIndexes(stripped, opts));
   if (targetIndexes.size === 0) {
     return messages;
   }

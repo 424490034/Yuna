@@ -1077,6 +1077,20 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				});
 				return;
 			}
+			if (payload.type === 'model_fallback') {
+				// info 模型回退链：主进程切换模型重跑当前轮（无用户气泡）。重挂该线程 in-flight 路由，
+				// info 否则该轮 delta/done 会被 inFlight 门控丢弃；当前线程弹「已切换回退模型」提示
+				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setStreamingThreadId(payload.threadId);
+					rt.setAwaitingReply(true);
+					rt.showTransientToast(
+						true,
+						rt.t('agent.modelFallback', { attempt: String(payload.attempt) })
+					);
+				}
+				return;
+			}
 			if (payload.type === 'tool_approval_request') {
 				// info 审批前置区处理（旁路 inFlight 门控）：主轮审批天然处于 inFlight 期间行为不变；
 				// info 嵌套子任务审批（payload.agentId 存在）在主轮 done 后跨轮可达，不被门控丢弃

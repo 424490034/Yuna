@@ -26,7 +26,7 @@ export type AgentToolResultContentBlock =
 export type AgentToolResultContent = string | AgentToolResultContentBlock[];
 
 /** 文本块 */
-export type AgentAssistantTextPart = { type: 'text'; text: string };
+export type AgentAssistantTextPart = { type: 'text'; text: string; step?: number };
 
 /** 工具块：一次工具调用与其结果（result 为空串且 success 为 false 表示中断未完成） */
 export type AgentAssistantToolPart = {
@@ -42,6 +42,12 @@ export type AgentAssistantToolPart = {
   subParent?: string;
   /** 嵌套子 agent 深度（从 1 起） */
   subDepth?: number;
+  /**
+   * 所属助手响应序号（从 0 起；同序号 = 同一次请求响应）。
+   * 回放时据此还原「同一响应的多工具并行 → 一条 assistant + 工具结果」与
+   * 「跨响应 → 各自独立 assistant + 工具结果」，保证回放字节与实时循环一致（护前缀缓存）。
+   */
+  step?: number;
 };
 
 /** 协议块联合 */
@@ -281,6 +287,8 @@ export function budgetToolResults(
 export interface StructuredTurnBuilder {
   /** 追加文本增量（相邻文本合并进同一文本块） */
   appendText(text: string): void;
+  /** 标记新一次助手响应开始（响应边界；后续 part 归属新 step） */
+  markStepBoundary(): void;
   /** 登记一次工具调用（参数为已解析对象） */
   pushTool(
     toolUseId: string,
@@ -309,18 +317,23 @@ export interface StructuredTurnBuilder {
 export function createStructuredTurnBuilder(): StructuredTurnBuilder {
   /** 内部累积的块序列 */
   const parts: AgentAssistantPart[] = [];
+  /** 当前助手响应序号（markStepBoundary 递增；part 打标供回放还原响应边界） */
+  let currentStep = 0;
 
   return {
+    markStepBoundary(): void {
+      currentStep += 1;
+    },
     appendText(text: string): void {
       if (!text) {
         return;
       }
       const last = parts[parts.length - 1];
-      if (last?.type === 'text') {
+      if (last?.type === 'text' && last.step === currentStep) {
         last.text += text;
         return;
       }
-      parts.push({ type: 'text', text });
+      parts.push({ type: 'text', text, step: currentStep });
     },
     pushTool(
       toolUseId: string,
@@ -336,6 +349,7 @@ export function createStructuredTurnBuilder(): StructuredTurnBuilder {
         result: '',
         ...(resultStructured !== undefined ? { resultStructured } : {}),
         success: false,
+        step: currentStep,
       });
     },
     fillResult(

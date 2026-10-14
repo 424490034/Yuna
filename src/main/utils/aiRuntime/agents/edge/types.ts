@@ -41,6 +41,8 @@ export interface BookmarkMetaResult {
 export type EdgeChatSseEvent =
   | { type: 'text-delta'; content: string }
   | { type: 'think'; content: string }
+  // info 助手响应边界（AI SDK start-step 透传；供结构化构建器标记响应分组，护回放前缀缓存）
+  | { type: 'step-start' }
   | {
       type: 'tool-call';
       toolName: string;

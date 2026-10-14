@@ -20,7 +20,6 @@ import {
   deferredMcpTools,
   estimatePrunedSavings,
   evaluateCompactionProgress,
-  mergeDiscoveredMcpTools,
   MIN_PRUNE_TOKENS,
   RESERVE_WINDOW_RATIO,
   shouldPersistBudgetTrim,
@@ -1140,6 +1139,110 @@ describe('compactModelMessagesForStep', () => {
       }),
     ).toBeNull();
   });
+
+  it('缓存守卫：软预算超限但候选均在热前缀（后缀超阈值）→ 不裁剪', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '读文件' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'a'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'b', input: {} }] },
+      toolMessage('b', 'b'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-c', toolName: 'c', input: {} }] },
+      toolMessage('c', 'c'.repeat(100)),
+    ];
+    // info tokenLimit 足够大（不硬超窗）；阈值 0 → 所有候选后缀均超阈值（热前缀）→ 一律不裁
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 1_000_000,
+        toolResultBudgetTokens: 20_000,
+        cacheWarmSuffixTokens: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it('缓存守卫：软预算超限仅裁冷尾部，热前缀保留原引用', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'a'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-d', toolName: 'd', input: {} }] },
+      toolMessage('d', 'd'.repeat(40_000)),
+      toolMessage('e', 'e'.repeat(10)),
+    ];
+    // info 阈值 100：a 的后缀（d+e）远超阈值（热），d 的后缀（仅 e）在阈值内（冷）→ 仅裁 d
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+      cacheWarmSuffixTokens: 100,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    // info 热前缀 a 保持原引用（copy-on-write 未触碰）
+    expect(result!.messages[2]).toBe(messages[2]);
+    // info 冷尾部 d 被替换为占位
+    const d = result!.messages[4] as Extract<ModelMessage, { role: 'tool' }>;
+    const part = d.content[0];
+    if (part.type === 'tool-result' && part.output.type === 'text') {
+      expect(part.output.value).toContain('[tool result trimmed]');
+    } else {
+      throw new Error('d 应为文本工具结果');
+    }
+  });
+
+  it('缓存守卫：硬超窗时允许改写热前缀', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '大'.repeat(100_000) },
+      toolMessage('a', 'a'.repeat(5_000)),
+      toolMessage('b', 'b'.repeat(5_000)),
+      toolMessage('c', 'c'.repeat(100)),
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 10_000,
+      toolResultBudgetTokens: 1,
+      cacheWarmSuffixTokens: 0,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBeGreaterThan(0);
+  });
+
+  it('idleFlush：cacheCold 时缓存已冷，跳过热前缀守卫允许激进改写', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '读文件' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'a'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'b', input: {} }] },
+      toolMessage('b', 'b'.repeat(40_000)),
+      toolMessage('c', 'c'.repeat(100)),
+    ];
+    // info 阈值 0 使所有候选均为「热前缀」；cacheCold=true 时缓存已冷 → 允许改写（非 null）
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBeGreaterThan(0);
+  });
+
+  it('cacheLookbackPositions：候选超出 lookback 窗口不裁剪', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'a', input: {} }] },
+      toolMessage('a', 'a'.repeat(40_000)),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-d', toolName: 'd', input: {} }] },
+      toolMessage('d', 'd'.repeat(40_000)),
+      toolMessage('e', 'e'.repeat(10)),
+    ];
+    // info lookback=1 → 仅允许改写最后 1 条（e，最新轮恒保留）→ 可裁候选 d 在窗口外 → 不裁剪
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+      cacheWarmSuffixTokens: 100,
+      cacheLookbackPositions: 1,
+    });
+    expect(result).toBeNull();
+  });
 });
 
 describe('deferredMcpTools 延迟装配', () => {
@@ -1175,56 +1278,5 @@ describe('deferredMcpTools 延迟装配', () => {
     expect(result.tools['tool_search']).toBeDefined();
     // info 内置工具不参与剥离
     expect(result.tools['builtin_tool']).toEqual({ desc: 'builtin' });
-  });
-});
-
-describe('mergeDiscoveredMcpTools tool_search 发现当轮回填', () => {
-  /** 构造全量定义表 */
-  const fullDefs = (): Record<string, unknown> => ({
-    'mcp__sequentialthinking__sequentialthinking': { desc: 'seq' },
-    'mcp__browser__open': { desc: 'open' },
-  });
-
-  it('命中工具从全量表合并进当前集并返回合并名单', () => {
-    const current: Record<string, unknown> = { tool_search: {} };
-    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
-      'mcp__sequentialthinking__sequentialthinking',
-    ]);
-    expect(merged).toEqual(['mcp__sequentialthinking__sequentialthinking']);
-    expect(current['mcp__sequentialthinking__sequentialthinking']).toEqual({
-      desc: 'seq',
-    });
-    expect(current['tool_search']).toBeDefined();
-  });
-
-  it('当前集已有同名工具时跳过不覆盖', () => {
-    const existing = { desc: 'kept' };
-    const current: Record<string, unknown> = {
-      'mcp__browser__open': existing,
-    };
-    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
-      'mcp__browser__open',
-      'mcp__sequentialthinking__sequentialthinking',
-    ]);
-    expect(merged).toEqual(['mcp__sequentialthinking__sequentialthinking']);
-    // info 既有定义不被覆盖（如 tool_search 骨架与已注册工具）
-    expect(current['mcp__browser__open']).toBe(existing);
-  });
-
-  it('全量表缺失的命中名跳过且不入合并名单', () => {
-    const current: Record<string, unknown> = {};
-    const merged = mergeDiscoveredMcpTools(current, fullDefs(), [
-      'mcp__ghost__missing',
-      'mcp__browser__open',
-    ]);
-    expect(merged).toEqual(['mcp__browser__open']);
-    expect(current['mcp__ghost__missing']).toBeUndefined();
-  });
-
-  it('空命中名单返回空数组且不修改当前集', () => {
-    const current: Record<string, unknown> = {};
-    const merged = mergeDiscoveredMcpTools(current, fullDefs(), []);
-    expect(merged).toEqual([]);
-    expect(current).toEqual({});
   });
 });

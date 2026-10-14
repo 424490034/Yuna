@@ -67,6 +67,14 @@ describe('resolveContinuationReason', () => {
     ).toBe('budget');
   });
 
+  it('正文内联 edit 载荷：优先于 judge 与 todo', () => {
+    expect(
+      resolveContinuationReason(
+        baseContext({ hasInlineEditPayload: true, unexpectedStop: true, hasUnfinishedTodo: true }),
+      ),
+    ).toBe('inline-edit');
+  });
+
   it('judge 判定意外停再次之', () => {
     expect(
       resolveContinuationReason(baseContext({ unexpectedStop: true, hasUnfinishedTodo: true })),

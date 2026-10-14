@@ -1779,6 +1779,8 @@ export function SettingsPage({
 									onChange={onChangeAgentCustomization}
 									shell={shell}
 									workspaceOpen={workspaceOpen}
+									modelEntries={modelEntries}
+									modelProviders={modelProviders}
 								/>
 							</Suspense>
 						) : null}

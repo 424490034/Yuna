@@ -5,6 +5,7 @@ const texts = {
   emptyStop: 'EMPTY',
   unexpectedStop: 'UNEXPECTED',
   budget: 'BUDGET',
+  inlineEdit: 'INLINE',
   unfinishedTodo: 'TODO',
 };
 
@@ -13,6 +14,7 @@ describe('pickContinuationNudgeText', () => {
     expect(pickContinuationNudgeText('empty-stop', texts)).toBe('EMPTY');
     expect(pickContinuationNudgeText('unexpected-stop', texts)).toBe('UNEXPECTED');
     expect(pickContinuationNudgeText('budget', texts)).toBe('BUDGET');
+    expect(pickContinuationNudgeText('inline-edit', texts)).toBe('INLINE');
     expect(pickContinuationNudgeText('unfinished-todo', texts)).toBe('TODO');
   });
 });

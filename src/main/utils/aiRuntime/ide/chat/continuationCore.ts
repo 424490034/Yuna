@@ -56,6 +56,7 @@ export function isEmptyStopTurn(signal: TurnCompletionSignal): boolean {
 export type ContinuationReason =
   | 'empty-stop'
   | 'budget'
+  | 'inline-edit'
   | 'unexpected-stop'
   | 'unfinished-todo';
 
@@ -87,6 +88,8 @@ export interface ContinuationGuardContext {
   stepExhausted: boolean;
   /** 存在未完成 todo（pending/in_progress） */
   hasUnfinishedTodo: boolean;
+  /** 末轮正文含内联 edit 载荷（模型把 `*** Edit File…` 载荷当正文写出而非调用 edit 工具） */
+  hasInlineEditPayload?: boolean;
   /** unexpected-stop judge 结论（undefined = 未判定 / 未配置 judge） */
   unexpectedStop: boolean | undefined;
 }
@@ -103,12 +106,15 @@ export interface ContinuationDecision {
 export function resolveContinuationReason(
   ctx: ContinuationGuardContext,
 ): ContinuationReason | undefined {
-  // info 机器可判定信号优先：空停 > 步数耗尽（预算）> judge 判定的意外停 > 未完成 todo
+  // info 机器可判定信号优先：空停 > 步数耗尽（预算）> 正文内联 edit 载荷 > judge 判定的意外停 > 未完成 todo
   if (ctx.completion === 'empty-stop') {
     return 'empty-stop';
   }
   if (ctx.stepExhausted) {
     return 'budget';
+  }
+  if (ctx.hasInlineEditPayload === true) {
+    return 'inline-edit';
   }
   if (ctx.unexpectedStop === true) {
     return 'unexpected-stop';

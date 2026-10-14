@@ -197,6 +197,7 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
       'runtime.continuation.emptyStop',
       'runtime.continuation.unexpectedStop',
       'runtime.continuation.budget',
+      'runtime.continuation.inlineEdit',
       'runtime.continuation.todo',
       'runtime.subagentYieldReminder',
     ];

@@ -2,6 +2,7 @@
 import {
   applyAnthropicCacheBreakpoints,
   CACHE_DECIMATION_INTERVAL,
+  markLastToolCacheBreakpoint,
   selectCacheBreakpointIndexes,
   type CacheBreakpointMessage,
 } from '../chat/anthropicCacheCore';
@@ -95,6 +96,71 @@ describe('selectCacheBreakpointIndexes', () => {
     // info 锚点 = u(14) idx 28（第 15 个 turn）；stable-prefix = u(16) idx 32；尾部 = divider idx 34
     expect(idx).toEqual([28, 32, 34]);
   });
+
+  it('messageBudget=2：保留锚点与尾部，丢弃最低优先级的 stable-prefix', () => {
+    const msgs: CacheBreakpointMessage[] = [];
+    for (let i = 0; i < 17; i += 1) {
+      msgs.push(u(i), a(i));
+    }
+    msgs.push({ role: 'user', content: 'divider' });
+    const idx = selectCacheBreakpointIndexes(msgs, { messageBudget: 2 });
+    // info 优先级 尾(34) > 锚点(28) > stable-prefix(32)：取前二 → [28,34]
+    expect(idx).toEqual([28, 34]);
+  });
+
+  it('messageBudget=2 且无锚点（短会话）：尾 + stable-prefix', () => {
+    const msgs = [u(0), a(0), u(1), a(1), u(2)];
+    const idx = selectCacheBreakpointIndexes(msgs, { messageBudget: 2 });
+    expect(idx).toEqual([2, 4]);
+  });
+});
+
+/** markLastToolCacheBreakpoint 工具头部断点 */
+describe('markLastToolCacheBreakpoint', () => {
+  it('仅最后一个工具挂 anthropic cacheControl，其余不动', () => {
+    const tools: Record<string, unknown> = {
+      bash: { description: 'b' },
+      read: { description: 'r' },
+      write: { description: 'w' },
+    };
+    const out = markLastToolCacheBreakpoint(tools, true);
+    expect((out.bash as Record<string, unknown>).providerOptions).toBeUndefined();
+    expect((out.read as Record<string, unknown>).providerOptions).toBeUndefined();
+    expect(
+      ((out.write as Record<string, unknown>).providerOptions as {
+        anthropic?: { cacheControl?: unknown };
+      })?.anthropic?.cacheControl,
+    ).toEqual({ type: 'ephemeral' });
+  });
+
+  it('不改原 record（浅拷贝，最后工具对象亦克隆）', () => {
+    const tools: Record<string, unknown> = { bash: { description: 'b' } };
+    const out = markLastToolCacheBreakpoint(tools, true);
+    expect(out).not.toBe(tools);
+    expect((tools.bash as Record<string, unknown>).providerOptions).toBeUndefined();
+  });
+
+  it('保留既有 providerOptions 其余键与 anthropic 其余键', () => {
+    const tools: Record<string, unknown> = {
+      read: {
+        providerOptions: { anthropic: { deferLoading: true }, other: 1 },
+      },
+    };
+    const out = markLastToolCacheBreakpoint(tools, true);
+    const po = (out.read as Record<string, unknown>).providerOptions as {
+      anthropic?: Record<string, unknown>;
+      other?: number;
+    };
+    expect(po.other).toBe(1);
+    expect(po.anthropic?.deferLoading).toBe(true);
+    expect(po.anthropic?.cacheControl).toEqual({ type: 'ephemeral' });
+  });
+
+  it('禁用或空集原样返回', () => {
+    const tools: Record<string, unknown> = { bash: { description: 'b' } };
+    expect(markLastToolCacheBreakpoint(tools, false)).toBe(tools);
+    expect(markLastToolCacheBreakpoint({}, true)).toEqual({});
+  });
 });
 
 /** applyAnthropicCacheBreakpoints 多断点注入 */
@@ -130,5 +196,25 @@ describe('applyAnthropicCacheBreakpoints 多断点', () => {
     expect(markedCount).toBe(2);
     // info 非 cacheControl 键保留（污染消息被重挂后 other 仍在）
     expect((out[0].providerOptions?.anthropic as Record<string, unknown> | undefined)?.other).toBe(1);
+  });
+
+  it('滚动重算：随消息增长尾断点前移到当前末条（逐 step 护缓存）', () => {
+    // info 模拟 agent loop 逐步追加 assistant/tool：每 step 对当前消息重算断点，
+    // info 尾断点必须落在当前末条非 assistant，上一步产出才能被下一步命中
+    const step2: CacheBreakpointMessage[] = [
+      u(0),
+      a(0),
+      u(1),
+      a(1),
+      u(2),
+      { role: 'tool', content: 't2' },
+    ];
+    const out = applyAnthropicCacheBreakpoints(step2);
+    const marked = out
+      .map((m, i) => ({ i, cc: (m.providerOptions?.anthropic as Record<string, unknown> | undefined)?.cacheControl }))
+      .filter((x) => !!x.cc)
+      .map((x) => x.i);
+    // info 末条 tool idx 5 成为尾断点（旧轮首尾 u(1) 已非末位）
+    expect(marked[marked.length - 1]).toBe(5);
   });
 });

@@ -16,6 +16,8 @@ export interface ContinuationNudgeTexts {
   unexpectedStop: string;
   /** 步数耗尽（预算）后的续跑 */
   budget: string;
+  /** 末轮正文含内联 edit 载荷（未真正调用 edit 工具）的续跑 */
+  inlineEdit: string;
   /** 存在未完成 todo 的续跑 */
   unfinishedTodo: string;
 }
@@ -46,6 +48,8 @@ export function pickContinuationNudgeText(
       return texts.unexpectedStop;
     case 'budget':
       return texts.budget;
+    case 'inline-edit':
+      return texts.inlineEdit;
     case 'unfinished-todo':
       return texts.unfinishedTodo;
     default:

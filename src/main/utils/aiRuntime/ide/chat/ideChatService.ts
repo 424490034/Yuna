@@ -208,6 +208,18 @@ import {
   type SalvageOpenToolCall,
   type SalvageRealToolResult,
 } from './streamSalvageCore';
+// info 模型回退链（retry fallback）：错误可切换且配置了回退链时切下一个模型重跑当前轮
+import {
+  RETRY_FALLBACK_MAX_ATTEMPTS,
+  canAttemptFallback,
+  normalizeRetryFallbackOn,
+  orderFallbackCandidates,
+  pickFallbackModel,
+  resolveFallbackChain,
+  shouldTriggerFallback,
+} from './fallbackChainCore';
+// info 用量上限类错误细分（回退触发策略 usage-limit 判据）
+import { isUsageLimitOutcome } from '../../core/llmErrorClassifyCore';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
 import {
   describeMediaLimitDeadEndMessage,
@@ -257,11 +269,12 @@ import {
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
   expandRuleImports,
+  MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
+  MID_TURN_TRIM_IDLE_FLUSH_MS,
   SPECULATIVE_COMPACTION_TRIGGER_RATIO,
   type HistoryUsageAnchor,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
-  mergeDiscoveredMcpTools,
   planBudgetTrimPersist,
   resolveModelContextWindow,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
@@ -321,8 +334,10 @@ import {
   type TextEncoding,
 } from '../../core/textEncoding';
 import {
+  ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT,
   applyAnthropicCacheBreakpoints,
   isAnthropicPromptCachingEnabled,
+  markLastToolCacheBreakpoint,
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
 import { reviewSummaryDraft } from './summaryQualityCore';
@@ -1181,6 +1196,12 @@ function renderForkContext(messages: ModelMessage[] | undefined): string {
 
 /** prompt cache 断崖观测表（modelId → 上一轮 cacheRead tokens） */
 const promptCacheReadTracker = new Map<string, number>();
+
+/** 线程上一轮起跳时刻（缓存空闲判定数据源：空闲超 TTL 视为缓存已冷，允许激进裁剪） */
+const threadLastTurnAt = new Map<string, number>();
+
+/** Anthropic prompt cache lookback 位置数（保守按消息数近似；仅 Anthropic 协议约束裁剪边界） */
+const ANTHROPIC_CACHE_LOOKBACK_POSITIONS = 20;
 
 /**
  * cacheRead 相对上一轮骤降（降幅 >20% 且绝对差 >2000 tokens）时告警——
@@ -2619,6 +2640,20 @@ function readIdeEntryContextWindowTokens(modelId?: string): number | undefined {
   );
   const value = entry?.contextWindowTokens;
   return typeof value === 'number' && value > 0 ? value : undefined;
+}
+
+/** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
+function readIdeRetryFallbackSettings(): {
+  globalChain: string[];
+  fallbackOn: ReturnType<typeof normalizeRetryFallbackOn>;
+} {
+  const agent = readAgentSettingsSnapshot();
+  const model =
+    typeof agent.retryFallbackModel === 'string' ? agent.retryFallbackModel.trim() : '';
+  return {
+    globalChain: model ? [model] : [],
+    fallbackOn: normalizeRetryFallbackOn(agent.retryFallbackOn),
+  };
 }
 
 /**
@@ -7764,14 +7799,6 @@ export async function buildIdeToolSet(
   }> = [];
   // info 需调用时审批的工具数（仅源级 disabledAutoApproveTools 命中者；注入留痕，排障可查）
   let approvalGatedCount = 0;
-  // info 全量 MCP 工具定义表（fullName → tool 定义）：tool_search 命中回填当轮工具集的数据源
-  const fullMcpDefs: Record<string, unknown> = {};
-  // info 动态回填桥：buildIdeToolSet 尾部包装（并发调度）产生最终工具集后绑定引用；
-  // info tool_search execute 命中时经桥把命中工具（经同一调度器包装）写入最终集，AI SDK 每步重读 record 当轮生效
-  const dynamicMcpBridge: {
-    finalSet: Record<string, unknown> | null;
-    wrapTool: ((name: string, tool: unknown) => unknown) | null;
-  } = { finalSet: null, wrapTool: null };
   // info 单工具 schema 序列化体积上限（字符；采用结果侧 32K 摘要口径）——
   // 延迟装配只解决工具数量爆炸，超大 schema（如 server 内嵌大枚举/长描述）被内联或发现后
   // 仍会每轮请求全量携带，此处骨架化：保留参数键名/类型/required，丢弃细节约束与描述
@@ -7956,8 +7983,6 @@ export async function buildIdeToolSet(
         continue;
       }
       set[fullName] = toolEntry;
-      // info 全量定义表同步登记（tool_search 命中回填当轮工具集的数据源）
-      fullMcpDefs[fullName] = toolEntry;
     }
     // info 注入结果留痕（修复「配了却用不到」零可观测：此前非授权 server 的工具被静默丢弃，排障无从下手）
     aiLogger.info(
@@ -7979,8 +8004,8 @@ export async function buildIdeToolSet(
       set['tool_search'] = aiTool({
         description:
           '按关键词搜索可用的 MCP 工具（名称/描述匹配，按相关度排序），返回工具清单及其参数概要。' +
-          '重要：未在工具列表中列出的 mcp__ 工具不可直接调用——凭记忆猜测工具名必然失败；' +
-          '需要 MCP 能力时先用本工具搜索，搜到的工具会立即加入本轮工具列表，随后即可直接调用。',
+          '重要：未在工具列表中列出的 mcp__ 工具本轮不可直接调用——凭记忆猜测工具名必然失败；' +
+          '需要 MCP 能力时先用本工具搜索；搜到的工具对外登记，将自下一轮对话起可用。',
         inputSchema: z.object({
           query: z
             .string()
@@ -8043,7 +8068,9 @@ export async function buildIdeToolSet(
             )
             .slice(0, limit);
           const hits = scored.map((s) => s.m);
-          // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单
+          // info 登记发现（跨轮直接可用）：去重后回调持久化并更新本轮名单。
+          // info 轮内不改 live 工具集（tool_search 命中不立即改 record）：工具集在 wire 序最前，
+          // info 任何轮内变更都会使 system 与全部历史缓存前缀失效，故新工具自下一轮对话起才可用
           const newNames = hits
             .map((h) => h.name)
             .filter((n) => !discovered.includes(n));
@@ -8051,31 +8078,13 @@ export async function buildIdeToolSet(
             onDiscoverTools?.(newNames);
             discovered.push(...newNames);
           }
-          // info 命中工具定义回填当前工具集（AI SDK 每步重读 record，本轮下一步即可直接调用）
-          const mergedNow = mergeDiscoveredMcpTools(
-            set,
-            fullMcpDefs,
-            hits.map((h) => h.name),
-          );
-          // info 同步回填并发调度包装后的最终工具集（wrap 产物与本地 set 是不同 record，
-          // 模型实际可调用的是最终集，必须经桥绑定写入；新工具走同一调度器保持并发语义一致）
-          if (dynamicMcpBridge.finalSet && dynamicMcpBridge.wrapTool) {
-            for (const name of mergedNow) {
-              const def = fullMcpDefs[name];
-              if (def) {
-                dynamicMcpBridge.finalSet[name] = dynamicMcpBridge.wrapTool(
-                  name,
-                  def,
-                );
-              }
-            }
-          }
           if (hits.length === 0) {
             // info 未命中附池总数（availableDeferredTools 统计）：
             // 模型可区分「关键词不对」与「池为空」
             return `未找到匹配 "${input.query}" 的 MCP 工具（当前可发现工具共 ${registeredMcpMeta.length} 个，可换关键词重试）`;
           }
-          // info 命中同样附池总数（availableDeferredTools 字段）：模型可感知池规模
+          // info 命中同样附池总数（availableDeferredTools 字段）：模型可感知池规模；
+          // info 明确告知本轮不可直接调用（工具集自下一轮起才纳入），防模型本轮误发调用
           return (
             `（当前可发现工具共 ${registeredMcpMeta.length} 个）\n` +
             hits
@@ -8084,9 +8093,7 @@ export async function buildIdeToolSet(
                   `- ${h.name}: ${h.description}（参数：${h.paramsSummary}）`,
               )
               .join('\n') +
-            (mergedNow.length > 0
-              ? `\n以上 ${mergedNow.length} 个工具已加入本轮工具列表，现在即可直接调用。`
-              : '')
+            `\n以上 ${hits.length} 个工具已登记，将自下一轮对话起可用（本轮工具列表保持不变以护前缀缓存）。本轮请勿直接调用未列出的 mcp__ 工具。`
           );
         },
       });
@@ -8152,9 +8159,6 @@ export async function buildIdeToolSet(
   for (const name of stableToolOrder(Object.keys(set))) {
     wrappedFinal[name] = wrapWithSteering(name, set[name]);
   }
-  // info 绑定动态回填桥：tool_search execute 命中时把新发现工具（经同一包装链）写入最终集
-  dynamicMcpBridge.finalSet = wrappedFinal;
-  dynamicMcpBridge.wrapTool = wrapWithSteering;
   return wrappedFinal as ToolSet;
 }
 
@@ -8400,9 +8404,17 @@ const threadWorkspaceContextCache = createThreadScopedSnapshotCache<{
   memoryBlock: string;
 }>();
 
+/**
+ * 线程级 baseSystem（静态 system 前缀）快照缓存（键为输入指纹）。
+ * 同一指纹复用同一字符串引用 → 跨轮逐字节恒定，
+ * 把「每轮重算恰好稳定」升级为「硬保证稳定」（护 provider 前缀缓存头部）。
+ */
+const threadBaseSystemCache = createThreadScopedSnapshotCache<string>();
+
 /** 提示词覆盖变更联动：清空线程级上下文快照（下一轮重建，保证覆盖文本生效） */
 export function clearThreadWorkspaceContextCache(): void {
   threadWorkspaceContextCache.clear();
+  threadBaseSystemCache.clear();
 }
 
 /** 从 ide settings 快照读取提示词覆盖映射（形状守卫，损坏条目忽略） */
@@ -8474,6 +8486,10 @@ function buildContinuationNudgeSection(options: {
     budget: catalogPromptText(
       'runtime.continuation.budget',
       '本轮已达到工具步数上限。请先消化已有结果继续推进剩余工作；若已接近完成请直接输出最终结论摘要。',
+    ),
+    inlineEdit: catalogPromptText(
+      'runtime.continuation.inlineEdit',
+      '你把文件修改载荷（*** Edit File / *** Find / *** Replace 行头格式）写进了正文，但没有调用 edit 工具，因此修改并未生效。请立即改用 edit 工具重新发起这些修改（把同样的载荷作为工具入参），不要再用正文描述。',
     ),
     unfinishedTodo: catalogPromptText(
       'runtime.continuation.todo',
@@ -8763,6 +8779,12 @@ export interface IdeChatHistoryItem {
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
+  /**
+   * 模型实际看到的 user 内容（@ 展开 + 模板展开 + 轮次上下文注入的落库快照）。
+   * 落库后跨轮字节稳定，供历史 user 消息回放复用；缺省回退 content。
+   * 仅无附件（无 parts）的纯文本 user 消息持有（附件消息需按 parts 构建多模态，不经此字段）。
+   */
+  modelContent?: string;
   /** aside 标记（async_result 投递消息；渲染层据此渲染任务卡片而非普通气泡） */
   meta?: { asyncJob?: IdeChatAsyncJobMeta };
   /** usage 锚（assistant 消息挂载；锚定历史计量数据源，随消息透传） */
@@ -8843,6 +8865,23 @@ registerImageAttachmentAdapter({
 async function buildModelMessage(
   item: IdeChatHistoryItem,
 ): Promise<ModelMessage> {
+  // info 历史消息带附件（图片/文件引用）按 parts 构建多模态，不经 modelContent
+  const hasAttachment =
+    item.role === 'user' &&
+    Array.isArray(item.parts) &&
+    item.parts.some((p) => {
+      const k = (p as IdeRefPart)?.kind;
+      return k === 'image_ref' || k === 'file_ref';
+    });
+  // info 历史 user 消息优先用落库的「模型实际字节」（含 @ 展开/模板/轮次注入），
+  // info 保证跨轮前缀字节稳定（护前缀缓存）
+  if (
+    item.role === 'user' &&
+    typeof item.modelContent === 'string' &&
+    !hasAttachment
+  ) {
+    return { role: 'user', content: item.modelContent };
+  }
   if (
     item.role !== 'user' ||
     !Array.isArray(item.parts) ||
@@ -9382,6 +9421,12 @@ export interface IdeChatTurnOptions {
   compactState?: SummaryCache;
   /** 本轮结束后回调（结构化落库内容 + 纯文本摘要；用于存储层收尾与自动命名） */
   onFinish?: (structuredContent: string, flattenedText: string) => void;
+  /**
+   * 本轮「模型实际看到的末条 user 内容」回调（@ 展开 + 模板 + 轮次注入的最终副本）。
+   * 存储层据此落库 modelContent：下一轮该消息转为历史时按同一字节回放，
+   * 保证跨轮前缀字节稳定（护前缀缓存）。续跑/目标续跑轮（瞬态注入）不触发。
+   */
+  onModelUserMessage?: (content: string) => void;
   /** 非完成终态（aborted/failed）部分落盘回调：已有结构化内容非空时由实现侧调用 */
   onPersistPartial?: (
     structuredContent: string,
@@ -9448,6 +9493,10 @@ export interface IdeChatTurnOptions {
   onOverflowRecovery?: () => Promise<boolean>;
   /** 溢出恢复尝试计数（内部递归透传；上限 IDE_OVERFLOW_RECOVERY_MAX） */
   recoveryAttempt?: number;
+  /** 模型回退尝试计数（内部递归透传；上限 RETRY_FALLBACK_MAX_ATTEMPTS） */
+  fallbackAttempt?: number;
+  /** 本轮已作为主模型使用过的模型条目 id（回退链去重，防反复切换同一模型） */
+  fallbackTriedModelIds?: string[];
   /**
    * 轮末压缩调度回调（usage 背书溢出臂 force 触发；调用方静默压缩+落库）。
    * 缺省时溢出后置臂跳过（仅事件可感知）。
@@ -10652,7 +10701,37 @@ export async function runIdeChatTurn(
     const messages: ModelMessage[] = [];
     // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
     const seenToolCallIds = new Set<string>();
-    for (const item of goalInjectedHistory) {
+    // info 末条 user 消息 = 本轮实时增强副本（@ 展开 + 模板 + 轮次注入）；其历史 modelContent 作废，改用增强内容
+    let lastUserIdx = -1;
+    for (let i = goalInjectedHistory.length - 1; i >= 0; i -= 1) {
+      if (goalInjectedHistory[i].role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    // info 上报本轮「模型实际看到的末条 user 内容」供存储层落库（下一轮按同字节回放，护前缀缓存）；
+    // info 续跑/目标续跑轮为瞬态注入不落库；带附件（图片/文件引用）的消息按 parts 构建多模态，不经此字段
+    const lastUserParts =
+      lastUserIdx >= 0 && Array.isArray(goalInjectedHistory[lastUserIdx].parts)
+        ? (goalInjectedHistory[lastUserIdx].parts as IdeRefPart[])
+        : undefined;
+    const lastUserHasAttachment =
+      Array.isArray(lastUserParts) &&
+      lastUserParts.some((p) => p?.kind === 'image_ref' || p?.kind === 'file_ref');
+    if (
+      lastUserIdx >= 0 &&
+      options.onModelUserMessage &&
+      !lastUserHasAttachment &&
+      !options.continuation &&
+      !options.goalContinuation
+    ) {
+      options.onModelUserMessage(goalInjectedHistory[lastUserIdx].content);
+    }
+    for (let i = 0; i < goalInjectedHistory.length; i += 1) {
+      const item =
+        i === lastUserIdx
+          ? { ...goalInjectedHistory[i], modelContent: undefined }
+          : goalInjectedHistory[i];
       if (item.role === 'assistant') {
         messages.push(
           ...buildAssistantModelMessages(item.content, seenToolCallIds),
@@ -10663,18 +10742,36 @@ export async function runIdeChatTurn(
     }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
-    const baseSystem = prependProviderIdentitySystemPrompt(
-      resolution.providerIdentity,
-      await buildIdeSystemPrompt(
-        threadId,
-        workspaceRoot,
-        options.planExecute,
-        options.builtinRole,
-        options.mode,
-        options.creatorDetail,
-        options.referenceRoots,
-        options.knowledgeBaseIds,
-         options.knowledgeItemIds,
+    // info baseSystem 冻结：按输入指纹复用同一字符串引用，
+    // info 同输入跨轮逐字节恒定；设置/覆盖变更经 clearThreadWorkspaceContextCache 失效
+    const baseSystemFingerprint = [
+      threadId,
+      workspaceRoot ?? '',
+      options.mode ?? '',
+      options.builtinRole ?? '',
+      options.planExecute?.fromAbsPath ?? '',
+      options.planExecute?.planTitle ?? '',
+      options.planExecute?.inlineMarkdown ?? '',
+      JSON.stringify(options.creatorDetail ?? null),
+      (options.referenceRoots ?? []).join(','),
+      (options.knowledgeBaseIds ?? []).join(','),
+      (options.knowledgeItemIds ?? []).join(','),
+      JSON.stringify(resolution.providerIdentity ?? null),
+    ].join('\u0001');
+    const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
+      prependProviderIdentitySystemPrompt(
+        resolution.providerIdentity,
+        await buildIdeSystemPrompt(
+          threadId,
+          workspaceRoot,
+          options.planExecute,
+          options.builtinRole,
+          options.mode,
+          options.creatorDetail,
+          options.referenceRoots,
+          options.knowledgeBaseIds,
+          options.knowledgeItemIds,
+        ),
       ),
     );
     // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：
@@ -10744,8 +10841,8 @@ export async function runIdeChatTurn(
     // info 按需加载时，system 显式告知发现方式，防模型对「列表外还有集成工具」无感知
     const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
       ? '## MCP 工具（按需加载）\n' +
-        '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具不可直接调用（凭记忆猜测工具名必然失败）。\n' +
-        '需要集成能力时先用 tool_search 按关键词搜索发现，搜到的工具会立即加入本轮工具列表，随后即可直接调用。'
+        '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具本轮不可直接调用（凭记忆猜测工具名必然失败）。\n' +
+        '需要集成能力时先用 tool_search 按关键词搜索发现；搜到的工具对外登记，将自下一轮对话起可用。'
       : '';
     // info 动态段拼接（轮次 systemAppend + MCP 指引）；静态段 baseSystem 挂缓存跨轮稳定命中
     const dynamicTail = [prep.systemAppend, mcpHintBlock]
@@ -10807,6 +10904,18 @@ export async function runIdeChatTurn(
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
     const anthropicCacheEnabled =
       isAnthropicProtocol && isAnthropicPromptCachingEnabled();
+    // info 头部断点预算：system 断点 1 + 工具头部断点 1 = 2，消息断点相应收紧到 2（合计 ≤4）
+    const anthropicMessageCacheOpts = {
+      messageBudget: ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT,
+    };
+    // info 工具头部断点：最后一个工具定义挂 cache_control，
+    // info 工具 schema 在 system 文本漂移时仍命中缓存；浅拷贝不改 live record
+    const sendTools = anthropicCacheEnabled
+      ? (markLastToolCacheBreakpoint(
+          tools as Record<string, unknown>,
+          true,
+        ) as ToolSet)
+      : tools;
     const cacheSystem = anthropicCacheEnabled
       ? [
           {
@@ -10828,7 +10937,10 @@ export async function runIdeChatTurn(
     const runtimeSecrets = collectSecretEntries([resolution.config.apiKey]);
     const redactedMessages = redactModelMessages(messages, runtimeSecrets);
     const cacheMessages = anthropicCacheEnabled
-      ? (applyAnthropicCacheBreakpoints(redactedMessages) as typeof messages)
+      ? (applyAnthropicCacheBreakpoints(
+          redactedMessages,
+          anthropicMessageCacheOpts,
+        ) as typeof messages)
       : redactedMessages;
 
     // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）。
@@ -10918,6 +11030,23 @@ export async function runIdeChatTurn(
     const consumedLoopRedirectTexts: string[] = [];
     // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
     const consumedMidRunNudgeTexts: string[] = [];
+    // info 滚动缓存断点（每请求重算）：
+    // info 断点选择在轮启动时只算一次会让尾断点随工具结果追加沦为中段断点，
+    // info 本轮新产出其后无断点 → 逐 step 全价重算。故每 step 对最终消息重算断点，
+    // info 使尾断点始终落在当前末条消息，上一步产出在下一步即命中缓存
+    const withRollingCacheBreakpoints = (msgs: ModelMessage[]): ModelMessage[] =>
+      anthropicCacheEnabled
+        ? (applyAnthropicCacheBreakpoints(
+            msgs,
+            anthropicMessageCacheOpts,
+          ) as ModelMessage[])
+        : msgs;
+    // info 缓存空闲判定（idleFlush）：距上一轮起跳超缓存 TTL → 缓存已冷，轮内裁剪可激进改写热前缀（免费）
+    const turnStartedAt = Date.now();
+    const prevTurnAt = threadLastTurnAt.get(threadId) ?? 0;
+    const ideCacheCold =
+      prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
+    threadLastTurnAt.set(threadId, turnStartedAt);
     // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
     const mainTurnBudget = resolveMainTurnStepBudget(resolveIdeAgentMaxSteps());
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
@@ -10927,7 +11056,7 @@ export async function runIdeChatTurn(
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
       system: cacheSystem,
-      tools,
+      tools: sendTools,
       stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
       // info 轮内 step 边界轻量裁剪（每步 provider 请求前的轻量治理位）：
       // info 纯本地 L1 预算裁剪（工具结果正文占位替换，绝不丢消息、无 LLM 不阻塞）；
@@ -11040,7 +11169,7 @@ export async function runIdeChatTurn(
           if (toolMessageCount <= parkedToolMessageCount) {
             // info 停驻中但本 step 已消费 steer：仍返回注入消息（条目已从队列取走，
             // 此处丢弃会让模型整轮读不到已落库的引导消息）
-            const parked = withBudget(withSteer);
+            const parked = withRollingCacheBreakpoints(withBudget(withSteer));
             return parked !== stepMessages ? { messages: parked } : undefined;
           }
           midTurnTrimParked = false;
@@ -11051,10 +11180,19 @@ export async function runIdeChatTurn(
             contextWindowTokens,
             maxOutputTokens,
           ),
+          // info 缓存守卫：热前缀候选仅在硬超窗/缓存已冷时改写，
+          // info 软预算下仅裁冷尾部，避免逐 step 改写已发缓存前缀导致全段重算
+          cacheWarmSuffixTokens: MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
+          // info idleFlush：线程空闲超 TTL 时缓存已冷，允许激进改写热前缀（免费）
+          cacheCold: ideCacheCold,
+          // info lookback 约束：Anthropic 下仅改写最近 20 条之内候选，保下一请求缓存查找可达
+          ...(isAnthropicProtocol
+            ? { cacheLookbackPositions: ANTHROPIC_CACHE_LOOKBACK_POSITIONS }
+            : {}),
         });
         if (!trimmed) {
           // info 无需裁剪但有 steer 注入：仍需返回覆盖消息（否则注入不生效）
-          const notTrimmed = withBudget(withSteer);
+          const notTrimmed = withRollingCacheBreakpoints(withBudget(withSteer));
           return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         if (trimmed.deadEnd) {
@@ -11072,7 +11210,7 @@ export async function runIdeChatTurn(
             `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
           );
         }
-        return { messages: withBudget(trimmed.messages) };
+        return { messages: withRollingCacheBreakpoints(withBudget(trimmed.messages)) };
       },
       abortSignal: controller.signal,
       // info 重试统一由传输层 fetchWithTransportRetry 兜底（0），关闭 AI SDK 层重试防叠加放大
@@ -11185,6 +11323,10 @@ export async function runIdeChatTurn(
     for await (const evt of events) {
       timeoutManager.onChunk();
       switch (evt.type) {
+        case 'step-start':
+          // info 助手响应边界：标记构建器响应分组（回放还原同响应多工具/跨响应独立，护前缀缓存）
+          turnBuilder.markStepBoundary();
+          break;
         case 'text-delta':
           pushIdeChatEvent(yunaWinId, {
             type: 'delta',
@@ -12595,6 +12737,54 @@ export async function runIdeChatTurn(
       aiLogger.warn(
         `[ide-agent] 溢出恢复压缩未生效，按原错误收尾: thread=${threadId} attempt=${attempt}`,
       );
+    }
+    // info 模型回退链：错误可切换（限流/容量/服务端/用量上限）且配置了回退链时，
+    // info 切到链中下一个未尝试模型重跑当前轮（与溢出恢复同款重入；runningTurns 由 finally 已摘除，
+    // info 失败轮 assistant 产出未落库，历史即干净重试基线）。预算耗尽/无候选/策略不放行时原样上抛。
+    const fallbackErrorDesc = describeStreamError(err);
+    const fallbackUsageLimit = isUsageLimitOutcome(
+      fallbackErrorDesc.statusCode,
+      `${fallbackErrorDesc.code ?? ''} ${fallbackErrorDesc.message}`,
+    );
+    const fallbackSettings = readIdeRetryFallbackSettings();
+    const fallbackAttempt = options.fallbackAttempt ?? 0;
+    const fallbackTriedModelIds =
+      options.fallbackTriedModelIds ?? (options.modelId ? [options.modelId] : []);
+    if (
+      canAttemptFallback(fallbackAttempt) &&
+      shouldTriggerFallback({
+        fallbackOn: fallbackSettings.fallbackOn,
+        retryable: fallbackErrorDesc.retryable === true,
+        usageLimit: fallbackUsageLimit,
+      })
+    ) {
+      const fallbackChain = resolveFallbackChain({
+        chains: {},
+        globalChain: fallbackSettings.globalChain,
+      });
+      const nextModelId = pickFallbackModel(
+        orderFallbackCandidates(fallbackChain, options.modelId),
+        fallbackTriedModelIds,
+      );
+      if (nextModelId) {
+        aiLogger.warn(
+          `[ide-agent] 模型回退链: thread=${threadId} from=${options.modelId ?? '<default>'} to=${nextModelId} attempt=${fallbackAttempt + 1}/${RETRY_FALLBACK_MAX_ATTEMPTS}`,
+        );
+        pushIdeChatEvent(yunaWinId, {
+          type: 'model_fallback',
+          threadId,
+          ...(options.modelId ? { fromModelId: options.modelId } : {}),
+          toModelId: nextModelId,
+          attempt: fallbackAttempt + 1,
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+        return runIdeChatTurn({
+          ...options,
+          modelId: nextModelId,
+          fallbackAttempt: fallbackAttempt + 1,
+          fallbackTriedModelIds: [...fallbackTriedModelIds, nextModelId],
+        });
+      }
     }
     // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
     const errorDesc = describeStreamError(err);

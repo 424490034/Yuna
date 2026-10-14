@@ -155,6 +155,8 @@ import {
 } from '../../../aiRuntime/ide/chat/continuationCore';
 import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
 import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
+// info 正文内联 edit 载荷检测（通用续跑 inline-edit 原因判据）
+import { extractInlineSloppyEditPayloads } from '../../../aiRuntime/ide/chat/inlineSloppyEditCore';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import {
   readRefsForIdentityWithFile,
@@ -410,6 +412,12 @@ interface IdeChatSnapshot {
   agentSessions: Record<string, IdeAgentSessionEntry>;
   /** 每线程上下文压缩基线（summary 级别触发时记录；lastSummary 供跨轮复用摘要跳过 LLM） */
   compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
+  /**
+   * user 消息「模型实际看到的字节」落库快照（messageId → 内容）。
+   * 由 dispatchTurn 在轮首增强后回写；构建历史时按此回放历史 user 消息，
+   * 使 @ 展开 + 模板 + 轮次上下文注入的字节跨轮稳定（护 provider 前缀缓存）。
+   */
+  modelContentByMessage?: Record<string, string>;
   /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
   discoveredTools: Record<string, string[]>;
   /** 每线程技能抽取跨轮累计（completed=累计工具调用数 baseline=上次抽取基线） */
@@ -2402,6 +2410,7 @@ function buildContinuationContext(
     completion: ReturnType<typeof classifyTurnCompletion>;
     stepExhausted: boolean;
     hasUnfinishedTodo: boolean;
+    hasInlineEditPayload: boolean;
     unexpectedStop: boolean | undefined;
   },
 ): ContinuationGuardContext {
@@ -2415,6 +2424,7 @@ function buildContinuationContext(
     completion: completion.completion,
     stepExhausted: completion.stepExhausted,
     hasUnfinishedTodo: completion.hasUnfinishedTodo,
+    hasInlineEditPayload: completion.hasInlineEditPayload,
     unexpectedStop: completion.unexpectedStop,
   };
 }
@@ -2469,6 +2479,7 @@ function scheduleContinuationDispatch(threadId: string, attempt = 0): void {
     completion: 'text-stop',
     stepExhausted: false,
     hasUnfinishedTodo: false,
+    hasInlineEditPayload: false,
     unexpectedStop: pending.reason === 'unexpected-stop' ? true : undefined,
   });
   if (isContinuationChannelOpen(ctx)) {
@@ -2513,11 +2524,17 @@ async function scheduleGenericContinuationTurn(
   const stepExhausted = signal.finishReason === 'tool-calls';
   const todoItems = readUnfinishedTodoItems(threadId);
   const hasUnfinishedTodo = todoItems.length > 0;
+  // info 正文内联 edit 载荷检测：模型把 `*** Edit File…` 载荷当正文写出而非调用 edit 工具时，
+  // info 命中专用续跑原因（高优先机器信号），以定向 nudge 促使改用 edit 工具
+  const hasInlineEditPayload =
+    completion === 'text-stop' &&
+    extractInlineSloppyEditPayloads(signal.assistantText).length > 0;
   // info 先按机器可判定信号取原因（不含齐活门；齐活由调度器派发前复核）
   const baseCtx = buildContinuationContext(threadId, {
     completion,
     stepExhausted,
     hasUnfinishedTodo,
+    hasInlineEditPayload,
     unexpectedStop: undefined,
   });
   let reason = resolveContinuationReason(baseCtx);
@@ -2649,10 +2666,15 @@ function dispatchTurn(
   const builtinRole = resolveCreatorBuiltinRole(payload);
 
   // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量）
+  const modelContentByMessage = snapshot.modelContentByMessage ?? {};
   const historyItems = history.map((m) => ({
     role: m.role,
     content: m.content,
     ...(m.parts ? { parts: m.parts } : {}),
+    // info user 消息「模型实际看到的字节」回放源（上一轮落库快照；护前缀缓存）
+    ...(m.role === 'user' && modelContentByMessage[m.id]
+      ? { modelContent: modelContentByMessage[m.id] }
+      : {}),
     ...(m.usage ? { usage: m.usage } : {}),
   }));
 
@@ -2715,6 +2737,40 @@ function dispatchTurn(
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
+    // info 轮首增强后回写末条 user 的「模型实际字节」快照（下一轮按同字节回放历史 user，护前缀缓存）；
+    // info 陈旧条目按仍存活的消息 id 裁剪，防快照无界增长
+    onModelUserMessage: (content) => {
+      const next = readSnapshot();
+      const msgs = next.messages[threadId] ?? [];
+      let lastUserId = '';
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (msgs[i].role === 'user') {
+          lastUserId = msgs[i].id;
+          break;
+        }
+      }
+      if (!lastUserId) {
+        return;
+      }
+      const map: Record<string, string> = {
+        ...(next.modelContentByMessage ?? {}),
+        [lastUserId]: content,
+      };
+      const alive = new Set<string>();
+      for (const list of Object.values(next.messages)) {
+        for (const msg of list) {
+          alive.add(msg.id);
+        }
+      }
+      const pruned: Record<string, string> = {};
+      for (const [id, val] of Object.entries(map)) {
+        if (alive.has(id)) {
+          pruned[id] = val;
+        }
+      }
+      next.modelContentByMessage = pruned;
+      writeSnapshot(next);
+    },
     onFinish: (structuredContent, flattenedText) => {
       // info 助手消息结构化落库；线程摘要与自动命名同步收尾
       const next = readSnapshot();
