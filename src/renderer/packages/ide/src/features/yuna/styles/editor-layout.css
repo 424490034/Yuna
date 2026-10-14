@@ -3114,11 +3114,24 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	display: none;
 }
 
-/* info 底部让位变量仅在状态栏真实有条目时定义（与上方空状态栏隐藏同一判据）：
-   .ref-body 的 padding-bottom: var(--ref-statusbar-inset-bottom, 0px) 据此解析——
-   无扩展、零条目时变量未定义而回退 0px，不再残留 22px 空白 */
+/* info 底部让位变量仅在状态栏真实有条目时定义（与上方空状态栏隐藏同一判据）——
+   下方「只让左栏 + 编辑区」的 padding-bottom 据此解析，无扩展、零条目时变量未定义而回退 0px */
 :root:has(#yuna-ext-workbench.is-docked .statusbar-item) {
 	--ref-statusbar-inset-bottom: 22px;
+}
+
+/* info 底部让位只作用于状态栏实际覆盖的列：左栏（第 1 列）与中间编辑区（第 3 列）。
+   状态栏以 left:0 + right:--ref-statusbar-inset-right 停靠，只覆盖左侧栏与中间编辑区，
+   右侧对话栏及其分隔条不在覆盖范围内——若把让位加在 .ref-body 容器上会连第 5 列一起压缩，
+   导致右侧对话栏底部恒定残留 22px 空白，故此处按列施加。
+   选择器与 .ref-body.ref-body--editor .ref-center.ref-center--editor-workspace 同权重且位置更靠后，
+   可覆盖其 padding:0 简写而不落败 */
+.ref-body.ref-body--editor-shell .ref-left.ref-left--editor-embedded,
+.ref-body.ref-body--editor-shell .ref-center.ref-center--editor-workspace {
+	padding-bottom: var(--ref-statusbar-inset-bottom, 0px);
+	/* 与 .ref-center 基类的 padding-bottom 过渡取同一曲线：状态栏条目增删时左栏与编辑区同步缓动，
+	   避免左栏无过渡而跳变、编辑区缓动的不一致 */
+	transition: padding-bottom 0.35s var(--void-ease-out-expo);
 }
 
 /* ---- 扩展面板（活动栏「扩展」视图；结构与 VS Code Extensions view 对应） ---- */

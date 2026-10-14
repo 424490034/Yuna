@@ -62,9 +62,8 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 					layoutMode === 'agent' && !agentRightSidebarOpen
 						? `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) 0px 0px`
 						: `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) ${handlePx}px ${railWidths.right}px`,
-				// info 扩展状态栏停靠且真实有条目时底部让位（--ref-statusbar-inset-bottom 由 editor-layout.css 条件定义），
-				// info 防止左栏/编辑器底部条目被固定状态栏遮挡（官方工作台同语义）；无条目时变量未定义回退 0px
-				paddingBottom: 'var(--ref-statusbar-inset-bottom, 0px)',
+				// info 底部让位不再作用于整块五列网格：改由 editor-layout.css 按「状态栏实际覆盖列」
+				// info 仅施加到左栏与中间编辑区，右侧对话栏不在覆盖范围、保持到底（避免其底部残留空白）
 			}}
 		>
 			<ShellLeftRailGroup {...leftRail} />
