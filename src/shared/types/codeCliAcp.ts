@@ -19,6 +19,8 @@ export interface CodeCliAcpBinding {
   gen: number;
   // info 工作区目录（ACP cwd，锁定为当前工作区）
   cwd: string;
+  // info YOLO 自动应答开关（T26：开启后权限请求自动选 allow 系选项；仅 preset.supportsYolo 时可开启）
+  yoloAutoAnswer?: boolean;
 }
 
 // info ACP 会话状态机：idle 未建连 / connecting 握手中 / active 已连接 / suspending 挂起执行中
@@ -175,6 +177,8 @@ export type NormalizedAcpUpdate =
       model?: string;
       mode?: string;
       usage?: { used?: number; total?: number };
+      // info YOLO 开关态回推（T26：setConfig 变更后同步渲染层展示）
+      yoloAutoAnswer?: boolean;
     }
   | { kind: 'terminal_output'; toolCallId: string; chunk: string }
   // info 未知变体透传（渲染层降级显示原始 JSON 卡，不吞真错误）

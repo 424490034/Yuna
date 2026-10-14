@@ -72,6 +72,17 @@ export interface AcpConnection {
   kill: () => Promise<void>;
   // info 底层进程句柄（注册表登记用）
   handle: AcpProcessHandle;
+  // info 可写回调：update 派发（service 接线覆盖；null 回退构造期 events）
+  onUpdate: ((update: NormalizedAcpUpdate) => void) | null;
+  // info 可写回调：权限请求上抛（service 接线覆盖；null 回退构造期 events）
+  onPermissionRequest:
+    | ((
+        request: { toolCallId: string; kind: string; subject?: string; options: AcpPermissionOption[] },
+        respond: (optionId: string | null) => void,
+      ) => void)
+    | null;
+  // info 可写回调：进程退出（service 接线覆盖；null 回退构造期 events）
+  onExit: ((code: number | null) => void) | null;
 }
 
 // info jsonrpc 消息基础形状
@@ -171,6 +182,9 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     };
   }
 
+  // info 连接自引用：service 接线覆盖可写事件回调（update/权限/exit），null 回退构造期 events
+  let self: AcpConnection | null = null;
+
   // info stdout 单一有序 reader：逐行 → 方言预分类 → jsonrpc 分派
   let lineBuffer = '';
   child.stdout?.on('data', (chunk: Buffer) => {
@@ -193,7 +207,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
 
   // info 退出事件（意外退出触发上层 recovering）
   child.once('exit', (code: number | null) => {
-    input.events.onExit(code);
+    (self?.onExit ?? input.events.onExit)(code);
   });
 
   // info 单行分派
@@ -240,7 +254,9 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       if (msg.method === 'session/request_permission') {
         const params = (msg.params ?? {}) as Record<string, unknown>;
         const options = (Array.isArray(params.options) ? params.options : []) as AcpPermissionOption[];
-        input.events.onPermissionRequest(
+        // info 权限回调：service 接线覆盖优先（可写属性），未接线回退构造期 events
+        const onPermission = self?.onPermissionRequest ?? input.events.onPermissionRequest;
+        onPermission(
           {
             toolCallId: String(params.toolCallId ?? ''),
             kind: typeof params.kind === 'string' ? params.kind : '',
@@ -260,14 +276,15 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       return;
     }
     if (msg.method === 'session/update') {
-      // info 更新通知：规范化后派发（同一有序流保证先于 terminal 折叠）
-      input.events.onUpdate(input.normalize(msg.params));
+      // info 更新通知：规范化后派发（同一有序流保证先于 terminal 折叠；service 接线覆盖优先）
+      (self?.onUpdate ?? input.events.onUpdate)(input.normalize(msg.params));
       return;
     }
     // info 其他通知：忽略
   }
 
-  return {
+  // info 连接对象（可写事件回调属性由 service 层接线覆盖）
+  const conn: AcpConnection = {
     // info 握手：失败自动重试一次（两次失败上抛）
     initialize: async () => {
       const attempt = (): Promise<{ protocolVersion: number; authMethods: AcpAuthMethod[] }> =>
@@ -332,5 +349,11 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     kill: () => handle.kill(),
     // info 进程句柄
     handle,
+    // info 可写事件回调初始 null（回退构造期 events，service 接线后覆盖）
+    onUpdate: null,
+    onPermissionRequest: null,
+    onExit: null,
   };
+  self = conn;
+  return conn;
 }

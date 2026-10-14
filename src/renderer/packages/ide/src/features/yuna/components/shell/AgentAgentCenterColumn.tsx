@@ -3,6 +3,8 @@ import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPane
 import { IconDoc, IconGitSCM, IconGlobe, IconTeam } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import { AgentWorkspaceLauncher } from './AgentWorkspaceLauncher';
+// info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
+import { AgentChatAcpBadge } from '../panel/AgentChatAcpBadge';
 import type { WorkspaceLauncherTool } from './workspaceLaunchers';
 import { DevProfiler } from '../common/devProfiler';
 
@@ -95,6 +97,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 						>
 							{workspace ? workspaceBasename : t('app.noWorkspace')}
 						</button>
+						{/* info 编码 CLI ACP 会话徽标（T23：内部订阅 store，无绑定会话不渲染） */}
+						<AgentChatAcpBadge />
 					</div>
 				</div>
 			</div>

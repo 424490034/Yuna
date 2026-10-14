@@ -4,6 +4,7 @@ import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { threadRowTitle } from './threadRowUi';
+import { AcpThreadPendingMark } from './AcpThreadPendingMark';
 
 function formatRelativeTime(t: TFunction, timestamp: number): string {
 	const now = Date.now();
@@ -129,6 +130,7 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 					}}
 				>
 					<span className="ref-agent-thread-row-title">{threadRowTitle(t, th)}</span>
+					<AcpThreadPendingMark threadId={th.id} />
 					{isWorking ? (
 						<span className="ref-agent-thread-status ref-agent-thread-status--working" aria-label="Agent 正在回复">
 							<span aria-hidden />

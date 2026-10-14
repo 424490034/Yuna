@@ -51,10 +51,20 @@ import type { CodeCliAcpBinding } from '../../../../../../../shared/types/codeCl
 import type { AcpEventPayload } from '../../../../../../../shared/types/codeCliAcp';
 // info ACP 流式适配器（T21：事件折叠纯函数）与外部 store（T22：订阅组件 useSyncExternalStore 消费）
 import { applyAcpEvent } from '../utils/acpStreamAdapter';
-import { commitAcpStreamEntry, getOrCreateAcpStreamEntry } from '../utils/acpStreamStore';
+import {
+  commitAcpStreamEntry,
+  getOrCreateAcpStreamEntry,
+  readAcpStreamEntry,
+  restoreAcpStreamSnapshot,
+  setAcpTurnActive,
+} from '../utils/acpStreamStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
+
+// info ACP 回合防御参数（T24）：15s 无活动判定超时；tick 周期 2s
+const ACP_TURN_IDLE_TIMEOUT_MS = 15_000;
+const ACP_DEFENSE_TICK_MS = 2_000;
 
 export type StreamingToast = {
 	key: number;
@@ -523,7 +533,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const partsPayload =
 			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
 
-		// info ACP 会话分流（T20）：绑定线程发送直连 CODECLI_ACP_PROMPT，不经 openclaw chat:send/流式 nonce 链路；
+		// info ACP 会话分流（T20/T24）：绑定线程发送直连 CODECLI_ACP_PROMPT，不经 openclaw chat:send/流式 nonce 链路；
 		// info 队列由主进程 service 管理（回合中自动入队），无 pendingPrelude/stKnowledge 等结构化载荷
 		const acpBinding = rt.codeCliAcpBindingsRef?.current[targetThreadId];
 		if (acpBinding && effectiveMode !== 'team') {
@@ -532,6 +542,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.flashComposerAttachErr(rt.t('app.codeCliAcpTextOnly'));
 				return;
 			}
+			// info T24 防御：直发置位回合标记（15s 无活动 tick 负责超时收敛）
+			setAcpTurnActive(targetThreadId, true);
 			try {
 				const res = await axiosInstance.post(
 					NodeIPCServerUrl.CodeCliAcpPrompt,
@@ -539,6 +551,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				);
 				const data = res.data as { queued?: boolean; error?: { message?: string } } | undefined;
 				if (data?.error) {
+					setAcpTurnActive(targetThreadId, false);
 					rt.flashComposerAttachErr(data.error.message || rt.t('app.codeCliAcpSendFailed'));
 					return;
 				}
@@ -553,6 +566,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				}
 				// info 回合中入队（queued）：消息由主进程队列管理（queue_sync 事件驱动，T27 渲染），不乐观追加
 			} catch (e) {
+				setAcpTurnActive(targetThreadId, false);
 				rt.flashComposerAttachErr(e instanceof Error ? e.message : String(e));
 			}
 			return;
@@ -778,6 +792,17 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			rt.flashComposerAttachErr(rt.t('app.stopAbortNoTarget'));
 			return;
 		}
+		// info ACP 会话分流（T28）：绑定线程走 CODECLI_ACP_STOP（主进程 cancel→3s 升级 kill + 权限 cancelAll
+		// info 由 service.stopTurn 路径联动），不触发 openclaw chat:abort 与其流式状态回收
+		if (rt.codeCliAcpBindingsRef?.current[threadToAbort]) {
+			setAcpTurnActive(threadToAbort, false);
+			try {
+				await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: threadToAbort });
+			} catch {
+				rt.flashComposerAttachErr(rt.t('app.stopAbortFailed'));
+			}
+			return;
+		}
 		rt.planBuildPendingMarkerRef.current = null;
 		rt.clearMistakeLimitRequest();
 		// info 中止 IPC 失败（通道异常 / 主进程拒绝）不得中断后续收敛，也不得静默：
@@ -840,6 +865,46 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			commitAcpStreamEntry(payload.threadId, applied);
 		};
+
+		// info T24 防御：15s 无活动 tick——turnActive 且超时且无待确认权限的线程收敛回合标记。
+		// info STATE 对账：收敛前拉主进程快照校准（服务端权威 stopReason 可能已终止而事件丢失）
+		const acpDefenseTimer = window.setInterval(() => {
+			const rt = runtimeRef.current;
+			const now = Date.now();
+			const bindings = rt.codeCliAcpBindingsRef?.current ?? {};
+			for (const threadId of Object.keys(bindings)) {
+				const entry = readAcpStreamEntry(threadId);
+				if (!entry || !entry.turnActive) {
+					continue;
+				}
+				if (now - entry.lastEventAt < ACP_TURN_IDLE_TIMEOUT_MS) {
+					continue;
+				}
+				if (entry.draft.pendingPermissions.length > 0) {
+					// info 权限等待暂停计时（等应答事件刷新活性）
+					continue;
+				}
+				// info STATE 对账后收敛（服务端 turnActive 已复位则本地收敛即安全）
+				void axiosInstance
+					.post(NodeIPCServerUrl.CodeCliAcpState, { threadId })
+					.then((res) => {
+						const snap = (res.data as { snapshot?: { gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; state: string } | null }).snapshot;
+						if (!snap) {
+							setAcpTurnActive(threadId, false);
+							return;
+						}
+						restoreAcpStreamSnapshot(threadId, snap);
+						if (!snap.turnActive) {
+							setAcpTurnActive(threadId, false);
+						}
+					})
+					.catch(() => {
+						// info STATE 查询失败：本地超时兜底收敛（防永久回合态）
+						setAcpTurnActive(threadId, false);
+					});
+			}
+			void rt;
+		}, ACP_DEFENSE_TICK_MS);
 		// info 高频事件线程刷新节流（500ms 合并）：标题更新/后台任务事件风暴下
 		// info 每次 refreshThreads 都走全量 IPC + setState，合并为窗口期内一次
 		let refreshThreadsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1558,6 +1623,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 
 		return () => {
 			unsub();
+			// info T24 防御 tick 清理（防卸载后仍扫描）
+			window.clearInterval(acpDefenseTimer);
 			// info 退订时清掉挂起的节流计时器（防卸载后仍触发 refreshThreads）
 			if (refreshThreadsTimer !== null) {
 				clearTimeout(refreshThreadsTimer);

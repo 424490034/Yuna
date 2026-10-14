@@ -120,17 +120,8 @@ function getService(): CodeCliAcpService {
             onStderr: () => undefined,
           },
         });
-        // info 连接事件回填（update → emit 由 service.buildConnection 覆盖 onUpdate）
-        return {
-          initialize: conn.initialize,
-          newSession: conn.newSession,
-          loadSession: conn.loadSession,
-          sendPrompt: conn.sendPrompt,
-          cancel: conn.cancel,
-          kill: conn.kill,
-          onUpdate: null,
-          onExit: null,
-        } as never;
+        // info 直接返回真实连接：事件回调为可写属性（onUpdate/onExit/onPermissionRequest），由 service.buildConnection 接线覆盖
+        return conn as never;
       },
       getSpawnSpec: (cliId) => getSpawnSpecInternal(cliId),
       getPreset: (cliId) => getPresetInternal(cliId),
@@ -303,11 +294,11 @@ export async function acpPermissionListHandler(input: { threadId: string }): Pro
   }
 }
 
-// info 配置设置（模型/模式）
-export async function acpConfigSetHandler(input: { threadId: string; model?: string; mode?: string }): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
+// info 配置设置（模型/模式/YOLO 开关）
+export async function acpConfigSetHandler(input: { threadId: string; model?: string; mode?: string; yoloAutoAnswer?: boolean }): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
     const threadId = requireThreadId(input?.threadId);
-    await getService().setConfig(threadId, { model: input?.model, mode: input?.mode });
+    await getService().setConfig(threadId, { model: input?.model, mode: input?.mode, yoloAutoAnswer: input?.yoloAutoAnswer });
     return { ok: true };
   } catch (error) {
     return toErrorResponse(error);
@@ -371,6 +362,24 @@ export async function acpSetEnabledHandler(input: { cliId: CodeCli; enabled: boo
     const { BinaryPreferenceStore } = require('../../store/ai/binaryPreference') as typeof import('../../store/ai/binaryPreference');
     await BinaryPreferenceStore.setAcpEnabled(input.cliId, input.enabled === true);
     return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 状态快照（T24：渲染层重载重建 state-snapshot；无会话快照为 null）
+export async function acpStateHandler(input: { threadId: string }): Promise<{
+  snapshot: {
+    state: string;
+    gen: number;
+    turnActive: boolean;
+    lastEventAt: number;
+    queue: { id: string; text: string }[];
+    pendingPermissions: PendingPermission[];
+  } | null;
+} | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    return { snapshot: getService().getSnapshot(requireThreadId(input?.threadId)) };
   } catch (error) {
     return toErrorResponse(error);
   }

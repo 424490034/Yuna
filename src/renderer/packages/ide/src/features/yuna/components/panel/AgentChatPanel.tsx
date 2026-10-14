@@ -28,7 +28,11 @@ import {
 import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
 // info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
 import { AgentChatAcpStream } from './AgentChatAcpStream';
+import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
+import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
+// info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
+import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer } from './ChatComposer';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
@@ -2565,6 +2569,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{renderTurnContainers()}
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
 				<AgentChatAcpStream />
+				{/* info 编码 CLI ACP 权限内联卡（T25：挂起权限四选项应答，订阅 acpStreamStore，无挂起不渲染） */}
+				<AgentChatAcpPermissionCard />
+				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
+				<AgentChatAcpQueueBar />
 			</div>
 		</div>
 	) : null;
@@ -2605,6 +2613,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			<span className="ref-editor-rail-context-path" title={workspace ?? undefined}>
 				{workspace ? workspaceBasename : t('app.noWorkspace')}
 			</span>
+			{/* info 编码 CLI ACP 会话徽标（T23：内部订阅 store，无绑定会话不渲染） */}
+			<AgentChatAcpBadge />
 		</div>
 	) : null;
 

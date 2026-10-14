@@ -40,6 +40,7 @@ export {
   acpWakeHandler,
   acpCloseHandler,
   acpSetEnabledHandler,
+  acpStateHandler,
   acpDisposeHandler,
   setAcpEventPublisher,
 } from '../codeCliAcp';

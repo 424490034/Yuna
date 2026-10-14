@@ -15,6 +15,7 @@ import type {
   PendingPermission,
 } from '../../../shared/types/codeCliAcp';
 import type { CodeCli, CodeCliAcpPreset } from '../../../shared/types/codeCli';
+import { createPermissionRouter } from './permission-router';
 import { SessionResumeError } from './resume';
 
 // info 并发上限（同时存活进程数；超出 LRU 挂起最久空闲会话）
@@ -40,6 +41,13 @@ export interface CodeCliAcpServiceDeps {
     kill: () => Promise<void>;
     onUpdate: ((u: NormalizedAcpUpdate) => void) | null;
     onExit?: ((code: number | null) => void) | null;
+    // info 可写权限回调（T25：真实连接透传，service 接线赋值；mock 可省略）
+    onPermissionRequest?:
+      | ((
+          request: { toolCallId: string; kind: string; subject?: string; options: PendingPermission['options'] },
+          respond: (optionId: string | null) => void,
+        ) => void)
+      | null;
   }>;
   // info 合成 spawn 规格（mise bin + env 注入）
   getSpawnSpec: (cliId: CodeCli) => Promise<CliSpawnSpec>;
@@ -101,12 +109,22 @@ export class CodeCliAcpService {
   private queueSeq = 0;
   // info 空闲扫描定时器
   private idleTimer: NodeJS.Timeout | null = null;
+  // info 权限路由器（enqueue → permission_pending 广播；epoch 防误答；超时自动拒绝）
+  private readonly permissionRouter: ReturnType<typeof createPermissionRouter>;
   // info 已 dispose 标记（幂等）
   private disposed = false;
 
   constructor(deps: CodeCliAcpServiceDeps) {
     this.deps = deps;
     this.maxActive = deps.maxActiveSessions ?? DEFAULT_MAX_ACTIVE_SESSIONS;
+    // info 权限路由：变化回调经会话表 emit 广播 permission_pending（会话已删则静默）
+    this.permissionRouter = createPermissionRouter((threadId, list) => {
+      const target = this.sessions.get(threadId);
+      if (target) {
+        this.emit(target, { lifecycle: { kind: 'permission_pending', list } });
+      }
+    }, () => this.deps.now?.() ?? Date.now());
+    this.permissionRouter.startTimeoutScanner();
     // info 启动空闲扫描（1min tick）
     this.idleTimer = setInterval(() => {
       void this.scanIdle();
@@ -210,11 +228,29 @@ export class CodeCliAcpService {
     (conn as { onExit?: (code: number | null) => void }).onExit = (code: number | null) => {
       void this.handleExit(runtime, code);
     };
+    // info 权限接线（T25）：反向 RPC 权限请求入队路由器（notify 触发 permission_pending 广播）
+    conn.onPermissionRequest = (request, respond) => {
+      // info 权限到达视为会话活动（防空闲挂起误杀等待中的会话）
+      runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
+      // info YOLO 自动应答（T26）：开关开启且存在 allow 系选项时直接写回（不发明空应答，无 allow 仍入队）
+      if (runtime.binding.yoloAutoAnswer) {
+        const allowOpt =
+          request.options.find((o) => o.kind === 'allow_once') ??
+          request.options.find((o) => o.kind === 'allow_always');
+        if (allowOpt) {
+          respond(allowOpt.optionId);
+          return;
+        }
+      }
+      this.permissionRouter.enqueue(runtime.binding.threadId, request, respond);
+    };
     return conn;
   }
 
   // info 意外退出处理：recovering（30s 窗口重启一次）或降级 error
   private async handleExit(runtime: SessionRuntime, _code: number | null): Promise<void> {
+    // info 进程已死：挂起权限全部取消（恢复后旧请求不可答，不滞留 30min）
+    this.permissionRouter.cancelAll(runtime.binding.threadId);
     if (runtime.userStopped || this.disposed) {
       this.emitState(runtime, 'error', 'unknown', 'session closed');
       return;
@@ -368,13 +404,15 @@ export class CodeCliAcpService {
     }
   }
 
-  // info 用户 stop：cancel + 3s 未终结升级 kill（service 层由 conn.cancel 实现，kill 升级走 handleExit 补偿）
+  // info 用户 stop：cancel + 权限 cancelAll + 3s 未终结升级 kill（kill 升级走 handleExit 补偿）
   stopTurn(threadId: string): void {
     const runtime = this.sessions.get(threadId);
     if (!runtime) {
       return;
     }
     runtime.userStopped = true;
+    // info T28：挂起权限随 stop 全部取消（防 CLI 卡死后权限滞留 30min 超时）
+    this.permissionRouter.cancelAll(threadId);
     runtime.conn.cancel();
     // info 3s 后若仍在回合中（无 stopReason）则 kill 触发恢复
     setTimeout(() => {
@@ -385,27 +423,50 @@ export class CodeCliAcpService {
     }, 3_000);
   }
 
-  // info 权限应答（epoch 校验在 permission 层完成，service 转发）
-  answerPermission(_threadId: string, _toolCallId: string, _optionId: string, _epoch: number): void {
-    // info 权限路由器在 W4 接线时挂接（connection.onPermissionRequest → router.enqueue）
+  // info 权限应答（epoch 校验在路由器内完成；false=已过期或不存在，渲染层据此提示刷新）
+  answerPermission(threadId: string, toolCallId: string, optionId: string, epoch: number): boolean {
+    return this.permissionRouter.confirm(threadId, toolCallId, optionId, epoch);
   }
 
   // info 拉取挂起权限（切回会话恢复卡片）
-  listPendingPermissions(_threadId: string): PendingPermission[] {
-    return [];
+  listPendingPermissions(threadId: string): PendingPermission[] {
+    return this.permissionRouter.listPending(threadId);
   }
 
-  // info 配置设置（模型/模式 → reconcile + 三态确认由渲染层驱动）
-  async setConfig(threadId: string, patch: { model?: string; mode?: string }): Promise<void> {
+  // info 配置设置（模型/模式/YOLO 开关 → 变更点回推 config_sync 同步渲染层展示）
+  async setConfig(threadId: string, patch: { model?: string; mode?: string; yoloAutoAnswer?: boolean }): Promise<void> {
     const runtime = this.sessions.get(threadId);
     if (!runtime) {
       throw new AcpServiceError('unknown', `no acp session for thread ${threadId}`);
+    }
+    // info 变更检测（有任一变更才回推事件，避免无谓广播）
+    let changed = false;
+    if (patch.yoloAutoAnswer !== undefined) {
+      // info YOLO 门控：preset 不支持时拒绝开启（防 CLI 无权限模型时静默放行）
+      if (patch.yoloAutoAnswer && !runtime.preset.supportsYolo) {
+        throw new AcpServiceError('unknown', `CLI ${runtime.binding.cliId} 不支持 YOLO 自动应答`);
+      }
+      if (runtime.binding.yoloAutoAnswer !== patch.yoloAutoAnswer) {
+        runtime.binding.yoloAutoAnswer = patch.yoloAutoAnswer;
+        changed = true;
+      }
     }
     if (patch.model !== undefined) {
       runtime.binding.model = patch.model;
     }
     if (patch.mode !== undefined) {
       runtime.binding.mode = patch.mode;
+    }
+    // info T26：YOLO 变更回推 config_sync（渲染层开关展示收敛；model/mode 由渲染层三态确认路径自行管理）
+    if (changed) {
+      this.emit(runtime, {
+        update: {
+          kind: 'config_sync',
+          ...(runtime.binding.model ? { model: runtime.binding.model } : {}),
+          ...(runtime.binding.mode ? { mode: runtime.binding.mode } : {}),
+          yoloAutoAnswer: Boolean(runtime.binding.yoloAutoAnswer),
+        },
+      });
     }
     // info T20：配置变更回写持久化层
     this.persistBinding(runtime);
@@ -433,6 +494,8 @@ export class CodeCliAcpService {
       return;
     }
     this.sessions.delete(threadId);
+    // info 挂起权限随会话关闭全部取消（respond null → 渲染层卡片收敛）
+    this.permissionRouter.cancelAll(threadId);
     try {
       await runtime.conn.kill();
     } catch {
@@ -468,6 +531,35 @@ export class CodeCliAcpService {
   // info 读取队列快照
   getQueue(threadId: string): { id: string; text: string }[] {
     return [...(this.sessions.get(threadId)?.queue ?? [])];
+  }
+
+  // info 状态快照（T24：渲染层重载重建数据源；T26 含 YOLO 门控与开关态；无会话 null）
+  getSnapshot(threadId: string): {
+    state: AcpSessionState;
+    gen: number;
+    turnActive: boolean;
+    lastEventAt: number;
+    queue: { id: string; text: string }[];
+    pendingPermissions: PendingPermission[];
+    supportsYolo: boolean;
+    yoloAutoAnswer: boolean;
+  } | null {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime) {
+      return null;
+    }
+    return {
+      state: runtime.state,
+      gen: runtime.binding.gen,
+      turnActive: runtime.turnActive,
+      // info lastEventAt=最近活动时间（回合 update/终止/唤醒均刷新），供渲染层超时防御
+      lastEventAt: runtime.lastActivityAt,
+      queue: [...runtime.queue],
+      pendingPermissions: this.permissionRouter.listPending(threadId),
+      // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
+      supportsYolo: Boolean(runtime.preset.supportsYolo),
+      yoloAutoAnswer: Boolean(runtime.binding.yoloAutoAnswer),
+    };
   }
 
   // info 空闲扫描：满足门禁的会话执行挂起
@@ -506,7 +598,9 @@ export class CodeCliAcpService {
       clearInterval(this.idleTimer);
       this.idleTimer = null;
     }
-    for (const runtime of this.sessions.values()) {
+    for (const [threadId, runtime] of this.sessions.entries()) {
+      // info 挂起权限随服务释放全部取消
+      this.permissionRouter.cancelAll(threadId);
       try {
         await runtime.conn.kill();
       } catch {

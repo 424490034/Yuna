@@ -1306,6 +1306,8 @@ export enum NodeIPCServerUrl {
   CodeCliAcpWake = '/ai/code-cli/acp/wake',
   CodeCliAcpClose = '/ai/code-cli/acp/close',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
+  // info 状态快照（T24：渲染层重载重建 state-snapshot）
+  CodeCliAcpState = '/ai/code-cli/acp/state',
   // info 二进制偏好存储
   BinaryPreferenceQuery = '/binary/preference/query',
   BinaryPreferenceEdit = '/binary/preference/edit',

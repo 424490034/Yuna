@@ -6,16 +6,33 @@ import { useSyncExternalStore } from 'react';
 import type { AcpStreamEntry } from './acpStreamAdapter';
 import { createEmptyAcpStreamEntry } from './acpStreamAdapter';
 import type { AcpChatDraft } from './acpStreamAdapter';
+import type { AcpSessionInit, PendingPermission } from '../../../../../../../shared/types/codeCliAcp';
 
 // info per-thread 流式状态表（handleAcpEvent 写入；切线程/重载读取）
 const entriesByThread = new Map<string, AcpStreamEntry>();
 // info 当前查看线程 id（AppMainWorkspace 切线程时同步）
 let visibleThreadId: string | null = null;
+// info per-thread 绑定快照（T23：选择回调/loadMessages 恢复写入；徽标与选择器渲染门控；T26 携带 YOLO 态）
+const boundByThread = new Map<
+  string,
+  { cliId: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
+>();
 // info 订阅者集合（bump 通知）
 const listeners = new Set<() => void>();
+// info 全表挂起权限缓存（notify 时重建；保证 useSyncExternalStore getSnapshot 引用稳定）
+let pendingMapCache: ReadonlyMap<string, PendingPermission> = new Map();
 
 /** 通知订阅者（引用稳定快照靠 draft 不可变更新保证） */
 function notify(): void {
+  // info 全表挂起权限缓存随变更重建（T25 会话列表标记数据源）
+  const next = new Map<string, PendingPermission>();
+  for (const [threadId, entry] of entriesByThread) {
+    const first = entry.draft.pendingPermissions[0];
+    if (first) {
+      next.set(threadId, first);
+    }
+  }
+  pendingMapCache = next;
   for (const listener of listeners) {
     listener();
   }
@@ -69,6 +86,8 @@ export function getAcpVisibleUsage(): { used?: number; total?: number } | undefi
 /**
  * 应用线程草稿更新（handleAcpEvent 折叠完成后调用）：
  * 写回 entry 并 bump 通知；无变更（过滤丢弃）时不通知。
+ * 事件到达即刷新 lastEventAt（T24 防御：15s 无活动判定的活性依据）；
+ * 终止类状态事件收敛 turnActive。
  */
 export function commitAcpStreamEntry(
   threadId: string,
@@ -80,6 +99,36 @@ export function commitAcpStreamEntry(
   }
   entry.draft = next.draft;
   entry.lastSeq = next.lastSeq;
+  entry.lastEventAt = Date.now();
+  // info 终止类状态：error/recovering/dormant 收敛回合标记（active 保持由发送方管理）
+  if (entry.turnActive) {
+    const st = next.draft.sessionState;
+    if (st === 'error' || st === 'recovering' || st === 'dormant') {
+      entry.turnActive = false;
+    }
+  }
+  notify();
+}
+
+/**
+ * 回合标记维护（T24 防御）：发送置位 / 15s 无活动超时收敛。
+ * turn=true 仅置位；turn=false 仅在无待确认权限时收敛（权限等待暂停计时语义）。
+ */
+export function setAcpTurnActive(threadId: string, turn: boolean): void {
+  const entry = entriesByThread.get(threadId);
+  if (!entry) {
+    return;
+  }
+  if (turn) {
+    entry.turnActive = true;
+    entry.lastEventAt = Date.now();
+    return;
+  }
+  if (entry.draft.pendingPermissions.length > 0) {
+    // info 权限等待中暂停超时判定（保持回合标记，等待权限应答事件刷新活性）
+    return;
+  }
+  entry.turnActive = false;
   notify();
 }
 
@@ -88,6 +137,103 @@ export function clearAcpStreamEntry(threadId: string): void {
   if (entriesByThread.delete(threadId)) {
     notify();
   }
+}
+
+/**
+ * 应用线程状态快照（T24 重载重建）：binding 更新 boundGen；
+ * 快照存在时收敛 draft 会话级状态（队列/权限/状态）与 lastSeq 起点零值。
+ * lastSeq 以 0 重放安全：事件流单调，快照后新事件 seq 一定 > 已应用值——
+ * 若快照晚于重放（竞态），保持 lastSeq 不回退（取 max）。
+ */
+export function restoreAcpStreamSnapshot(
+  threadId: string,
+  snapshot: {
+    state: string;
+    gen: number;
+    turnActive: boolean;
+    lastEventAt: number;
+    queue: { id: string; text: string }[];
+    pendingPermissions: unknown[];
+    supportsYolo?: boolean;
+    yoloAutoAnswer?: boolean;
+  }
+): void {
+  const entry = getOrCreateAcpStreamEntry(threadId, snapshot.gen);
+  if (snapshot.gen > entry.boundGen) {
+    entry.boundGen = snapshot.gen;
+  }
+  const draft = entry.draft;
+  entry.draft = {
+    ...draft,
+    sessionState: snapshot.state as AcpChatDraft['sessionState'],
+    queue: snapshot.queue,
+    pendingPermissions: snapshot.pendingPermissions as AcpChatDraft['pendingPermissions'],
+  };
+  // info YOLO 态随快照合并进绑定条目（T26：切线程对账为主恢复路径）
+  if (snapshot.supportsYolo !== undefined || snapshot.yoloAutoAnswer !== undefined) {
+    const existing = boundByThread.get(threadId);
+    boundByThread.set(threadId, {
+      cliId: existing?.cliId ?? '',
+      ...(existing?.sessionInit ? { sessionInit: existing.sessionInit } : {}),
+      ...(snapshot.supportsYolo !== undefined ? { supportsYolo: snapshot.supportsYolo } : existing?.supportsYolo !== undefined ? { supportsYolo: existing.supportsYolo } : {}),
+      ...(snapshot.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: snapshot.yoloAutoAnswer } : existing?.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: existing.yoloAutoAnswer } : {}),
+    });
+  }
+  notify();
+}
+
+/** 写入线程绑定快照（T23：选择回调成功/loadMessages 恢复；T26 支持合并 YOLO 态；存在则合并更新） */
+export function setAcpThreadBinding(
+  threadId: string,
+  binding: { cliId: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
+): void {
+  const existing = boundByThread.get(threadId);
+  boundByThread.set(threadId, {
+    cliId: binding.cliId,
+    // info 显式传 undefined 的字段保留旧值（合并语义，STATE 对账可单独补 YOLO 态）
+    ...(binding.sessionInit ? { sessionInit: binding.sessionInit } : existing?.sessionInit ? { sessionInit: existing.sessionInit } : {}),
+    ...(binding.supportsYolo !== undefined ? { supportsYolo: binding.supportsYolo } : existing?.supportsYolo !== undefined ? { supportsYolo: existing.supportsYolo } : {}),
+    ...(binding.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: binding.yoloAutoAnswer } : existing?.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: existing.yoloAutoAnswer } : {}),
+  });
+  notify();
+}
+
+/** 当前查看线程的绑定快照（徽标/选择器/YOLO 开关渲染门控；无绑定 null） */
+export function getAcpVisibleBound(): {
+  cliId: string;
+  sessionInit?: AcpSessionInit;
+  supportsYolo?: boolean;
+  yoloAutoAnswer?: boolean;
+} | null {
+  if (!visibleThreadId) {
+    return null;
+  }
+  return boundByThread.get(visibleThreadId) ?? null;
+}
+
+/** 当前查看线程 id（ACP 路由调用方携带；无查看线程 null） */
+export function getAcpVisibleThreadId(): string | null {
+  return visibleThreadId;
+}
+
+/** 全表挂起权限映射（T25 会话列表标记数据源：threadId → 首条挂起权限；缓存引用稳定） */
+export function getAcpPendingMap(): ReadonlyMap<string, PendingPermission> {
+  return pendingMapCache;
+}
+
+/** 全表挂起权限订阅 hook（T25 会话列表「待确认」标记；无挂起返回空映射） */
+export function useAcpPendingMap(): ReadonlyMap<string, PendingPermission> {
+  return useSyncExternalStore(subscribeAcpStream, getAcpPendingMap, getAcpPendingMap);
+}
+
+/** 当前查看线程绑定订阅 hook（T23 会话头徽标数据源；T26 含 YOLO 态） */
+export function useAcpVisibleBound(): {
+  cliId: string;
+  sessionInit?: AcpSessionInit;
+  supportsYolo?: boolean;
+  yoloAutoAnswer?: boolean;
+} | null {
+  return useSyncExternalStore(subscribeAcpStream, getAcpVisibleBound, getAcpVisibleBound);
 }
 
 /** 当前查看线程草稿订阅 hook（流式区渲染数据源） */

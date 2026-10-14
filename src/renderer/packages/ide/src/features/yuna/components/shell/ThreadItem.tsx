@@ -4,6 +4,7 @@ import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { formatThreadRowSubtitle, threadRowTitle } from './threadRowUi';
+import { AcpThreadPendingMark } from './AcpThreadPendingMark';
 
 export type ThreadItemProps = {
 	th: ThreadInfo;
@@ -111,7 +112,10 @@ function ThreadItemImpl(props: ThreadItemProps) {
 						)}
 					</span>
 					<span className="ref-thread-row-stack">
-						<span className="ref-thread-row-title">{threadRowTitle(t, th)}</span>
+						<span className="ref-thread-row-title">
+							{threadRowTitle(t, th)}
+							<AcpThreadPendingMark threadId={th.id} />
+						</span>
 						<span className={`ref-thread-row-meta ${isActive ? 'is-active-meta' : ''}`}>
 							{formatThreadRowSubtitle(t, th, isActive)}
 						</span>

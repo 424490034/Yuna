@@ -34,6 +34,7 @@ import {
   acpWakeHandler,
   acpCloseHandler,
   acpSetEnabledHandler,
+  acpStateHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -71,4 +72,5 @@ export default {
   [NodeIPCServerUrl.CodeCliAcpWake]: acpWakeHandler,
   [NodeIPCServerUrl.CodeCliAcpClose]: acpCloseHandler,
   [NodeIPCServerUrl.CodeCliAcpSetEnabled]: acpSetEnabledHandler,
+  [NodeIPCServerUrl.CodeCliAcpState]: acpStateHandler,
 };

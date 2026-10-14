@@ -30,11 +30,12 @@ export type AcpLiveBlock =
   | { id: string; type: 'commands'; commands: AcpCommandDef[] }
   | { id: string; type: 'agent_specific'; raw: unknown };
 
-// info config_sync 快照（会话头徽标与选择器数据源；T23 消费）
+// info config_sync 快照（会话头徽标与选择器数据源；T23 消费；T26 含 YOLO 态）
 export type AcpConfigSnapshot = {
   model?: string;
   mode?: string;
   usage?: { used?: number; total?: number };
+  yoloAutoAnswer?: boolean;
 };
 
 // info 单线程 ACP 流式草稿：块序列 + 会话级状态（lifecycle 承载）
@@ -59,6 +60,10 @@ export type AcpStreamEntry = {
   lastSeq: number;
   // info 当前绑定代次（初始取 binding.gen；收到更大 gen 事件时跟随）
   boundGen: number;
+  // info 回合进行中标记（T24 防御：发送置位；15s 无活动/终态事件收敛）
+  turnActive: boolean;
+  // info 最近事件到达时间戳（T24 防御：15s 无活动自动判定回合完成）
+  lastEventAt: number;
 };
 
 // info 块 id 自增（模块级，仅渲染层内存语义）
@@ -83,7 +88,7 @@ export function createEmptyAcpChatDraft(): AcpChatDraft {
 
 /** 空 per-thread 条目工厂（boundGen 由订阅层从 binding 初始化） */
 export function createEmptyAcpStreamEntry(boundGen: number): AcpStreamEntry {
-  return { draft: createEmptyAcpChatDraft(), lastSeq: 0, boundGen };
+  return { draft: createEmptyAcpChatDraft(), lastSeq: 0, boundGen, turnActive: false, lastEventAt: Date.now() };
 }
 
 /** 闭合尾部未结束的 thinking 块（新正文/工具事件到达时） */

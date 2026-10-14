@@ -256,8 +256,8 @@ import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
 // info 编码 CLI ACP 菜单数据源与选择器合成（T20 入口接线）
 import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
 import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
-// info ACP 流式外部 store（T22：切线程同步可见线程，流式区/usage_bar 订阅组件消费）
-import { setAcpVisibleThreadId } from '../utils/acpStreamStore';
+// info ACP 流式外部 store（T22/T23：切线程同步可见线程 + 绑定快照写入，徽标/选择器订阅消费）
+import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
@@ -2820,10 +2820,13 @@ function AppMainWorkspaceInner() {
     ) => {
       // info T20：恢复本线程 ACP 绑定（发送分流数据源；无绑定时清除残留防止误分流）
       if (extra?.codeCliAcpBinding && typeof extra.codeCliAcpBinding === 'object') {
+        const binding = extra.codeCliAcpBinding as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding;
         codeCliAcpBindingsRef.current = {
           ...codeCliAcpBindingsRef.current,
-          [threadId]: extra.codeCliAcpBinding as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding,
+          [threadId]: binding,
         };
+        // info 绑定快照写入 store（T23 会话头徽标渲染门控；sessionInit 由 T24 state-snapshot 补齐）
+        setAcpThreadBinding(threadId, { cliId: binding.cliId });
       } else if (codeCliAcpBindingsRef.current[threadId]) {
         const next = { ...codeCliAcpBindingsRef.current };
         delete next[threadId];
@@ -2886,6 +2889,20 @@ function AppMainWorkspaceInner() {
     }
     // info ACP 可见线程随切换同步（T22：store 驱动流式区/usage_bar 订阅组件）
     setAcpVisibleThreadId(currentId);
+    // info T24 重载重建：STATE 对账恢复回合状态/队列/权限（sessionInit 由选择回调或 T24 state-snapshot 补齐）
+    if (codeCliAcpBindingsRef.current[currentId]) {
+      void axiosInstance
+        .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: currentId })
+        .then((res) => {
+          const snap = (res.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+          if (snap) {
+            restoreAcpStreamSnapshot(currentId, snap);
+          }
+        })
+        .catch(() => {
+          /* info 主进程不可达/无会话：留空待事件流自建 */
+        });
+    }
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
@@ -3418,6 +3435,12 @@ function AppMainWorkspaceInner() {
         });
         const data = res.data as {
           acpSessionId?: string;
+          models?: unknown[];
+          currentModelId?: string;
+          modes?: unknown[];
+          currentModeId?: string;
+          configOptions?: unknown[];
+          authMethods?: unknown[];
           error?: { message?: string };
         };
         if (data?.error || !data?.acpSessionId) {
@@ -3438,6 +3461,19 @@ function AppMainWorkspaceInner() {
             cwd: '',
           },
         };
+        // info 绑定快照写入 store（T23 会话头徽标/选择器渲染门控 + 候选列表数据源）
+        setAcpThreadBinding(targetThreadId, {
+          cliId,
+          sessionInit: {
+            acpSessionId: data.acpSessionId,
+            models: data.models ?? [],
+            ...(data.currentModelId ? { currentModelId: data.currentModelId } : {}),
+            modes: data.modes ?? [],
+            ...(data.currentModeId ? { currentModeId: data.currentModeId } : {}),
+            configOptions: data.configOptions ?? [],
+            authMethods: data.authMethods ?? [],
+          } as import('../../../../../../../shared/types/codeCliAcp').AcpSessionInit,
+        });
         showTransientToast(true, t('app.codeCliAcpStarted'));
       } catch (e) {
         showTransientToast(false, e instanceof Error ? e.message : String(e));
