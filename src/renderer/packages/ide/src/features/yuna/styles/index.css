@@ -4271,6 +4271,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   left: calc(100% + 6px);
   transform: translateY(-50%);
   z-index: 30;
+  /* 包含块只有 18px 宽，绝对定位收缩宽度会塌缩到最小内容宽（逐字竖排）；显式按内容取宽并由 max-width 封顶 */
+  width: max-content;
   max-width: 260px;
   padding: 8px 10px;
   border-radius: 8px;
