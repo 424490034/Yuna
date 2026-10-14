@@ -1,9 +1,11 @@
 // info CodeCliAcpService 测试：并发上限/消息队列/gen 递增/崩溃恢复/事件双过滤/日志脱敏
 
 import { CodeCliAcpService } from '../service';
+import type { CodeCliAcpServiceDeps } from '../service';
 import { SessionResumeError } from '../resume';
 import { CodeCli } from '../../../../shared/types/codeCli';
 import type { CodeCliAcpPreset } from '../../../../shared/types/codeCli';
+import type { CodeCliAcpBinding } from '../../../../shared/types/codeCliAcp';
 import type { AcpEventPayload, AcpSessionInit, NormalizedAcpUpdate } from '../../../../shared/types/codeCliAcp';
 
 // info 构造 preset
@@ -25,8 +27,8 @@ function makePreset(overrides?: Partial<CodeCliAcpPreset>): CodeCliAcpPreset {
 // info 构造 mock 连接工厂
 function makeConnFactory(opts?: { resumeFailOnce?: boolean }) {
   let resumeAttempts = 0;
-  // info 连接记录（宽松类型：jest mock 逐字段定义）
-  const conns: Record<string, { sendPrompt: jest.Mock; kill: jest.Mock; onExit?: ((code: number | null) => void) | null; [key: string]: unknown }> = {};
+  // info 连接记录（宽松类型：jest mock 逐字段定义；newSession/loadSession 供 cwd 断言读取）
+  const conns: Record<string, { sendPrompt: jest.Mock; newSession: jest.Mock; loadSession: jest.Mock; kill: jest.Mock; onExit?: ((code: number | null) => void) | null; [key: string]: unknown }> = {};
   return {
     resumeAttemptsRef: { get: () => resumeAttempts },
     create: jest.fn(async (threadId: string, _cli: CodeCli, _preset: CodeCliAcpPreset) => {
@@ -68,18 +70,19 @@ function makeInit(sid: string): AcpSessionInit {
   };
 }
 
-// info 构造 service（并发上限 2 便于测试）
-function makeService(maxActive = 2) {
+// info 构造 service（并发上限 2 便于测试；overrides 供单用例定制依赖）
+function makeService(maxActive = 2, overrides?: Partial<CodeCliAcpServiceDeps>) {
   const factory = makeConnFactory();
   const events: AcpEventPayload[] = [];
   const service = new CodeCliAcpService({
     maxActiveSessions: maxActive,
     now: () => 1_000_000,
     createConnection: factory.create as never,
-    getSpawnSpec: async (cli: CodeCli) => ({ command: String(cli), args: [], env: {}, cwd: 'D:\\ws' }),
+    getSpawnSpec: async (cli: CodeCli) => ({ command: String(cli), args: [], env: {}, cwd: 'D:\\default-cwd' }),
     getPreset: (cli: CodeCli) => makePreset({ acpBinName: String(cli) }),
     publish: (payload) => events.push(payload),
     readWorkspaceContext: async () => ({ workspace: 'D:\\ws', agentsDigest: 'rules', skillIndex: 'skills' }),
+    ...overrides,
   });
   return { service, events, factory };
 }
@@ -202,5 +205,53 @@ describe('CodeCliAcpService', () => {
     service.queueRemove('t1', service.getQueue('t1')[0]?.id ?? '');
     service.queueClear('t1');
     expect(service.getQueue('t1')).toHaveLength(0);
+  });
+
+  // info cwd 透传：options.cwd 覆盖 spec.cwd（IDE 工作区优先于主进程缺省）
+  it('startSession 传入 cwd 覆盖 spec.cwd（session/new 与 binding 均用工作区路径）', async () => {
+    const persisted: CodeCliAcpBinding[] = [];
+    const { service, factory } = makeService(2, { onBindingPersist: (b) => persisted.push(b) });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE, 'D:\\ide-ws');
+    expect(factory.conns['t1']?.newSession.mock.calls[0]?.[0]).toBe('D:\\ide-ws');
+    // info T20 固化回写：binding.cwd 为工作区路径而非主进程缺省
+    expect(persisted.some((b) => b.cwd === 'D:\\ide-ws')).toBe(true);
+  });
+
+  // info cwd 缺省：未传 cwd 回落 spec.cwd
+  it('startSession 未传 cwd 回落 spec.cwd', async () => {
+    const { service, factory } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    expect(factory.conns['t1']?.newSession.mock.calls[0]?.[0]).toBe('D:\\default-cwd');
+  });
+
+  // info 崩溃恢复保持 binding.cwd：恢复链路不得用 spec.cwd 覆盖工作区路径
+  it('崩溃恢复后 binding.cwd 与 resume cwd 保持工作区路径', async () => {
+    const persisted: CodeCliAcpBinding[] = [];
+    const { service, factory } = makeService(2, { onBindingPersist: (b) => persisted.push(b) });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE, 'D:\\ide-ws');
+    const oldConn = factory.conns['t1'];
+    oldConn?.onExit?.(1);
+    await new Promise((r) => setTimeout(r, 15));
+    // info gen+1 回写中 cwd 未被 spec.cwd 覆盖
+    expect(persisted.some((b) => b.gen === 1 && b.cwd === 'D:\\ide-ws')).toBe(true);
+    // info 恢复链路重建连接：resume（loadSession）第二参数 cwd 为工作区路径
+    const restoredConn = factory.conns['t1'];
+    const loadCalls = (restoredConn?.loadSession.mock.calls ?? []) as unknown[][];
+    expect(loadCalls.length).toBeGreaterThan(0);
+    expect(loadCalls.every((c) => c[1] === 'D:\\ide-ws')).toBe(true);
+  });
+
+  // info prelude 上下文：readWorkspaceContext 收到 binding.cwd（真实读取按工作区进行）
+  it('prelude 注入时 readWorkspaceContext 收到工作区 cwd', async () => {
+    const seen: string[] = [];
+    const { service } = makeService(2, {
+      readWorkspaceContext: async (cwd: string) => {
+        seen.push(cwd);
+        return { workspace: cwd, agentsDigest: '', skillIndex: '' };
+      },
+    });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE, 'D:\\ide-ws');
+    await service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    expect(seen).toContain('D:\\ide-ws');
   });
 });

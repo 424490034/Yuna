@@ -1,6 +1,7 @@
 // info CliSpawner 测试：Windows 进程树强杀 / 非 Windows 进程组杀 / 退出等待
 
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import type { CliSpawnSpec } from '../../../../shared/types/codeCliAcp';
 
 // info spawn/exec mock 置于工厂内（实现以命名导入绑定，工厂返回值直接替换模块导出）
@@ -88,5 +89,66 @@ describe('spawnAcpProcess', () => {
     await kill();
     expect(execMock).not.toHaveBeenCalled();
     expect(processKillSpy).not.toHaveBeenCalled();
+  });
+
+  // info 以下为最终 env 组装用例（ambient 基底剔除 + spec.env 注入层生效）
+  describe('最终 env 组装', () => {
+    // info 环境快照保存/恢复（防跨用例污染）
+    let savedEnv: Record<string, string | undefined>;
+
+    beforeEach(() => {
+      savedEnv = {
+        PATH: process.env.PATH,
+        MISE_DATA_DIR: process.env.MISE_DATA_DIR,
+        MISE_URL_REPLACEMENTS: process.env.MISE_URL_REPLACEMENTS,
+      };
+    });
+
+    afterEach(() => {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    });
+
+    // info ambient PATH 剔除：spec.env.PATH 为合成 PATH（已含 ambient 段），避免 Windows 大小写双键
+    it('剔除 ambient PATH 与小写 Path 残留，spec.env.PATH 生效', () => {
+      process.env.PATH = join('C:', 'ambient');
+      spawnAcpProcess(
+        { ...makeSpec(), env: { PATH: join('C:', 'shims') + ';' + join('C:', 'ambient') } },
+        'win32',
+      );
+      const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
+      expect(env.PATH).toBe(join('C:', 'shims') + ';' + join('C:', 'ambient'));
+      expect(env.Path).toBeUndefined();
+    });
+
+    // info spec.env 未携带 PATH 时回退 ambient PATH（防御：子进程始终有 PATH）
+    it('spec.env 无 PATH 时回退 ambient PATH', () => {
+      process.env.PATH = join('C:', 'ambient');
+      spawnAcpProcess({ ...makeSpec(), env: { FOO: '1' } }, 'win32');
+      const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
+      expect(env.PATH).toBe(join('C:', 'ambient'));
+      expect(env.FOO).toBe('1');
+    });
+
+    // info ambient MISE_* 剔除：用户系统 mise 变量不得干扰平台隔离目录（launcher 同模式）
+    it('剔除 ambient MISE_*，spec.env 隔离 MISE_* 保留', () => {
+      process.env.MISE_DATA_DIR = join('C:', 'user-mise');
+      spawnAcpProcess({ ...makeSpec(), env: { MISE_DATA_DIR: join('C:', 'iso-mise') } }, 'win32');
+      const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
+      expect(env.MISE_DATA_DIR).toBe(join('C:', 'iso-mise'));
+    });
+
+    // info ambient MISE_URL_REPLACEMENTS 剔除：JSON 值运行期对 mise shim 纯有害（panic exit 101）
+    it('剔除 ambient MISE_URL_REPLACEMENTS', () => {
+      process.env.MISE_URL_REPLACEMENTS = '{"github.com":"mirror"}';
+      spawnAcpProcess(makeSpec(), 'win32');
+      const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
+      expect(env.MISE_URL_REPLACEMENTS).toBeUndefined();
+    });
   });
 });

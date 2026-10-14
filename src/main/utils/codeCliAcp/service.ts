@@ -57,8 +57,8 @@ export interface CodeCliAcpServiceDeps {
   getPreset: (cliId: CodeCli) => CodeCliAcpPreset;
   // info 事件发布（主进程广播层）
   publish: (payload: AcpEventPayload) => void;
-  // info 读工作区上下文（prelude 用）
-  readWorkspaceContext: () => Promise<{ workspace: string; agentsDigest: string; skillIndex: string }>;
+  // info 读工作区上下文（prelude 用；cwd 为会话工作区路径）
+  readWorkspaceContext: (cwd: string) => Promise<{ workspace: string; agentsDigest: string; skillIndex: string }>;
   // info binding 持久化回调（T20：快照存储层注入；binding 变更点回写，可选便于旧测试兼容）
   onBindingPersist?: (binding: CodeCliAcpBinding) => void;
 }
@@ -157,8 +157,8 @@ export class CodeCliAcpService {
     this.deps.onBindingPersist?.({ ...runtime.binding });
   }
 
-  // info 启动会话：并发检查 → 建连 → 绑定 → session_assigned
-  async startSession(threadId: string, cliId: CodeCli): Promise<AcpSessionInit> {
+  // info 启动会话：并发检查 → 建连 → 绑定 → session_assigned（cwd 可选覆盖：IDE 工作区优先于 spec 缺省）
+  async startSession(threadId: string, cliId: CodeCli, cwd?: string): Promise<AcpSessionInit> {
     if (this.disposed) {
       throw new AcpServiceError('unknown', 'service disposed');
     }
@@ -175,6 +175,8 @@ export class CodeCliAcpService {
     }
     const preset = this.deps.getPreset(cliId);
     const spec = await this.deps.getSpawnSpec(cliId);
+    // info cwd 解析：显式 cwd（IDE 工作区）优先；spec.cwd 为主进程缺省（Electron 安装目录，仅兜底）
+    const resolvedCwd = cwd || spec.cwd;
     const binding: CodeCliAcpBinding = {
       threadId,
       cliId,
@@ -182,7 +184,7 @@ export class CodeCliAcpService {
       model: null,
       mode: null,
       gen: 0,
-      cwd: spec.cwd,
+      cwd: resolvedCwd,
     };
     const runtime: SessionRuntime = {
       binding,
@@ -201,7 +203,7 @@ export class CodeCliAcpService {
     this.sessions.set(threadId, runtime);
     try {
       runtime.conn = await this.buildConnection(runtime);
-      const init = await runtime.conn.newSession(spec.cwd);
+      const init = await runtime.conn.newSession(resolvedCwd);
       binding.acpSessionId = init.acpSessionId;
       this.emitState(runtime, 'active');
       this.emit(runtime, { lifecycle: { kind: 'session_assigned', acpSessionId: init.acpSessionId } });
@@ -265,9 +267,7 @@ export class CodeCliAcpService {
     runtime.recovering = true;
     this.emitState(runtime, 'recovering');
     try {
-      // info 重 spawn + resume（gen+1）
-      const spec = await this.deps.getSpawnSpec(runtime.binding.cliId);
-      runtime.binding.cwd = spec.cwd;
+      // info 重 spawn + resume（gen+1；binding.cwd 保持会话工作区路径，不用 spec 缺省覆盖）
       runtime.binding.gen += 1;
       runtime.conn = await this.buildConnection(runtime);
       await runtime.conn.initialize();
@@ -386,7 +386,7 @@ export class CodeCliAcpService {
     if (runtime.pendingPrelude) {
       runtime.pendingPrelude = false;
       try {
-        const ctx = await this.deps.readWorkspaceContext();
+        const ctx = await this.deps.readWorkspaceContext(runtime.binding.cwd);
         const prelude = `当前工作区：${ctx.workspace}\n项目规范摘要：${ctx.agentsDigest}\n可用技能：${ctx.skillIndex}`;
         sendBlocks.unshift({ type: 'text', text: prelude });
       } catch {

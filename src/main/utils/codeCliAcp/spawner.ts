@@ -9,6 +9,32 @@ import type { CliSpawnSpec } from '../../../shared/types/codeCliAcp';
 // info kill 后等待退出的上限（ms）
 const EXIT_WAIT_TIMEOUT_MS = 5_000;
 
+// info 最终 env 组装：ambient 基底剔除后叠加 spec.env 注入层
+// info - ambient PATH（大小写键）剔除：spec.env.PATH 为合成 PATH（已含 ambient 段），避免 Windows 双键歧义
+// info - ambient MISE_*（含 MISE_URL_REPLACEMENTS）剔除：用户系统 mise 变量不得干扰平台隔离目录；
+// info   MISE_URL_REPLACEMENTS 为 JSON 值，运行期进入 mise shim 解析会 panic（exit 101）
+// info - spec.env 未携带 PATH 时回退 ambient PATH（防御：子进程始终有 PATH）
+function buildFinalEnv(specEnv: Record<string, string>): Record<string, string> {
+  const base: Record<string, string> = {};
+  let ambientPath: string | undefined;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (key.toLowerCase() === 'path') {
+      ambientPath = value;
+      continue;
+    }
+    if (key.toUpperCase().startsWith('MISE_')) {
+      continue;
+    }
+    base[key] = value;
+  }
+  const hasPath = Object.keys(specEnv).some((k) => k.toLowerCase() === 'path');
+  const mergedSpecEnv = !hasPath && ambientPath ? { ...specEnv, PATH: ambientPath } : specEnv;
+  return { ...base, ...mergedSpecEnv };
+}
+
 // info spawn 输出：子进程句柄 + 确认退出后的 kill 函数
 export interface AcpProcessHandle {
   // info 子进程（stdout/stderr 为 pipe 流，由连接层消费）
@@ -25,7 +51,7 @@ export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): 
     detached: true,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...spec.env },
+    env: buildFinalEnv(spec.env),
   });
   const pid = child.pid ?? -1;
 

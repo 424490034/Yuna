@@ -3432,6 +3432,8 @@ function AppMainWorkspaceInner() {
         const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
           threadId: targetThreadId,
           cliId,
+          // info 会话工作区：CLI 工具执行以当前工作区为根（缺省时主进程回落自身 cwd）
+          ...(workspace ? { cwd: workspace } : {}),
         });
         const data = res.data as {
           acpSessionId?: string;
@@ -3458,7 +3460,7 @@ function AppMainWorkspaceInner() {
             model: null,
             mode: null,
             gen: 0,
-            cwd: '',
+            cwd: workspace ?? '',
           },
         };
         // info 绑定快照写入 store（T23 会话头徽标/选择器渲染门控 + 候选列表数据源）
@@ -3479,7 +3481,7 @@ function AppMainWorkspaceInner() {
         showTransientToast(false, e instanceof Error ? e.message : String(e));
       }
     },
-    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t],
+    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace],
   );
 
   /** 切换左侧栏显隐 */

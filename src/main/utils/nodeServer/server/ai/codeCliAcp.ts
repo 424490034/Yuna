@@ -1,6 +1,7 @@
 // info 编码 CLI ACP 对话 handler：CodeCliAcpService 单例 + 10 路由入参校验
 // info spawn 规格复用现有链路（mise bin 解析 + buildLaunchEnv 凭证注入）；权限路由 W4 内接线
 
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   AcpErrorKind,
@@ -13,6 +14,7 @@ import type {
 import type { CodeCli, CodeCliAcpPreset } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
+import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
 import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime } from './codeCli/runtime';
 
 // info 服务单例（懒创建：依赖主进程事件广播在 W4 接线后可用）
@@ -125,9 +127,20 @@ function getService(): CodeCliAcpService {
       },
       getSpawnSpec: (cliId) => getSpawnSpecInternal(cliId),
       getPreset: (cliId) => getPresetInternal(cliId),
-      readWorkspaceContext: async () => {
-        // info prelude 上下文：工作区路径 + AGENTS.md 摘要（截断 2KB）+ 技能清单（W4 接线时接入真实读取）
-        return { workspace: '', agentsDigest: '', skillIndex: '' };
+      readWorkspaceContext: async (cwd: string) => {
+        // info prelude 上下文：工作区路径 + AGENTS.md 摘要（截断 2KB）+ 技能清单（暂无清单来源留空）
+        let agentsDigest = '';
+        if (cwd) {
+          try {
+            const agentsPath = join(cwd, 'AGENTS.md');
+            if (existsSync(agentsPath)) {
+              agentsDigest = readFileSync(agentsPath, 'utf-8').slice(0, 2048);
+            }
+          } catch {
+            // info 读取失败保持空摘要（不阻塞发送）
+          }
+        }
+        return { workspace: cwd, agentsDigest, skillIndex: '' };
       },
     });
   }
@@ -143,7 +156,7 @@ function getPresetInternal(cliId: CodeCli): CodeCliAcpPreset {
   return preset;
 }
 
-// info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 凭证 env 注入
+// info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 运行 env 注入（mise 隔离 + 凭证 + shims 前置 PATH）
 async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
   const toolPreset = CODE_CLI_TOOL_PRESET_MAP[cliId];
   if (!toolPreset) {
@@ -154,21 +167,22 @@ async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
   const command = acpPreset?.kind === 'adapter' && acpPreset.acpBinName ? acpPreset.acpBinName : toolPreset.executable;
   const args = acpPreset?.acpArgs ?? [];
   // info 凭证注入：复用现有 provider 解析 + 网关覆盖 + 启动 env 构建
-  let env: Record<string, string> = {};
+  let credentialEnv: Record<string, string> = {};
   try {
     const resolved = await resolveToolProvider(cliId);
     if (resolved) {
       const gateway = await resolveGatewayRuntime();
       if (gateway) {
-        env = buildLaunchEnv(toolPreset, applyGatewayOverride(resolved, gateway, cliId));
+        credentialEnv = buildLaunchEnv(toolPreset, applyGatewayOverride(resolved, gateway, cliId));
       } else {
-        env = buildLaunchEnv(toolPreset, resolved);
+        credentialEnv = buildLaunchEnv(toolPreset, resolved);
       }
     }
   } catch {
-    // info provider 未配置：空 env（CLI 自带登录态/无凭证场景）
+    // info provider 未配置：空凭证 env（CLI 自带登录态/无凭证场景）
   }
-  return { command, args, env, cwd: process.cwd() };
+  // info 运行 env：mise 隔离 MISE_* + shims 前置 PATH（GUI 主进程 PATH 快照缺 shims，裸命令名必 ENOENT）
+  return { command, args, env: buildAcpSpawnEnv(credentialEnv), cwd: process.cwd() };
 }
 
 // info 统一错误出口：AcpServiceError → { errorKind, message }
@@ -187,12 +201,20 @@ function requireThreadId(threadId: unknown): string {
   return threadId;
 }
 
-// info 启动 ACP 会话
-export async function acpStartSessionHandler(input: { threadId: string; cliId: CodeCli; model?: string }): Promise<AcpSessionInit | { error: { errorKind: AcpErrorKind; message: string } }> {
+// info 启动 ACP 会话（cwd 为 IDE 工作区路径；非法路径拒绝，缺省回落主进程 cwd）
+export async function acpStartSessionHandler(input: { threadId: string; cliId: CodeCli; model?: string; cwd?: string }): Promise<AcpSessionInit | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
     const threadId = requireThreadId(input?.threadId);
     if (!input?.cliId) {
       throw new AcpServiceError('unknown', 'cliId is required');
+    }
+    // info cwd 校验：显式传入时必须为已存在目录（IDE 工作区），非法直接拒绝（session cwd 错误会导致 CLI 工具全链错位）
+    let resolvedCwd = process.cwd();
+    if (typeof input.cwd === 'string' && input.cwd.length > 0) {
+      if (!existsSync(input.cwd)) {
+        throw new AcpServiceError('unknown', `工作目录不存在: ${input.cwd}`);
+      }
+      resolvedCwd = input.cwd;
     }
     // info T20 会话锁定：线程已绑定其他 CLI 时拒绝重建（解除绑定 = 删除会话）
     try {
@@ -208,7 +230,7 @@ export async function acpStartSessionHandler(input: { threadId: string; cliId: C
       }
       // info 存储层不可用（测试环境）：跳过防御检查
     }
-    const init = await getService().startSession(threadId, input.cliId);
+    const init = await getService().startSession(threadId, input.cliId, resolvedCwd);
     // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -221,7 +243,7 @@ export async function acpStartSessionHandler(input: { threadId: string; cliId: C
         model: input.model ?? null,
         mode: null,
         gen: 0,
-        cwd: process.cwd(),
+        cwd: resolvedCwd,
       });
     } catch {
       // info 存储层不可用（测试环境）：跳过持久化
