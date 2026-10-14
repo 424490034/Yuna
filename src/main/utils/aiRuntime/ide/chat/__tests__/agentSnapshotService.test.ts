@@ -31,9 +31,12 @@ import { writeTextFileAtomicSync } from '../../../core/textEncoding';
 import { buildUnifiedDiff } from '../agentSnapshotCore';
 import {
   applyChunkToWorkspace,
+  buildPendingPatchesForThread,
   clearIdeAgentSnapshotStore,
   listSnapshotPaths,
+  recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
+  type ShellGitDirtyState,
 } from '../agentSnapshotService';
 
 const readFileMock = fs.readFile as unknown as jest.Mock;
@@ -124,5 +127,76 @@ describe('agentSnapshotService 补丁应用过期放行', () => {
     expect(writeSyncMock.mock.calls[0][0]).toBe(path.resolve('D:/proj', 'd.ts'));
     // info 全程未回落全局根
     expect(readRootMock).not.toHaveBeenCalled();
+  });
+});
+
+/** 构造 shell 对账用的脏状态（内容缓存直给，绕开真实 git 捕获） */
+function makeDirtyState(
+  wsRel: string,
+  before: string | null,
+  after: string | null,
+): { beforeState: ShellGitDirtyState; afterState: ShellGitDirtyState } {
+  const build = (content: string | null): ShellGitDirtyState => ({
+    topLevel: '/ws',
+    entries: [{ repoRel: wsRel, wsRel }],
+    contentByWsPath: new Map([[wsRel, content]]),
+    encodingByWsPath: new Map(),
+  });
+  return { beforeState: build(before), afterState: build(after) };
+}
+
+describe('agentSnapshotService shell 对账跨会话归属排除', () => {
+  beforeEach(() => {
+    clearIdeAgentSnapshotStore();
+    readRootMock.mockReturnValue('/ws');
+    readFileMock.mockReset();
+    writeSyncMock.mockReset();
+  });
+
+  it('其他会话已登记（写前同步登记）的文件：本会话 shell 对账跳过，归属并行会话', async () => {
+    // info 并行会话先经文件工具写前登记（现实链路中该登记先于内容变化落场）
+    stubDisk('other baseline');
+    await registerSnapshotBeforeWrite('t-parallel', 'x.ts');
+    expect(listSnapshotPaths('t-parallel')).toEqual(['x.ts']);
+
+    // info 本会话命令窗口内该文件被并行会话改写：对账不得抢登记
+    const { beforeState, afterState } = makeDirtyState(
+      'x.ts',
+      'other baseline',
+      'parallel wrote',
+    );
+    stubDisk('parallel wrote');
+    await recordShellWorkspaceSnapshots('t-self', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-self')).toEqual([]);
+    // info 并行会话自身的登记不受影响
+    expect(listSnapshotPaths('t-parallel')).toEqual(['x.ts']);
+  });
+
+  it('无人认领的窗口内变化文件：照常登记进本会话（单会话语义回归）', async () => {
+    const { beforeState, afterState } = makeDirtyState('y.ts', 'baseline', 'command changed');
+    stubDisk('command changed');
+    await recordShellWorkspaceSnapshots('t-solo', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-solo')).toEqual(['y.ts']);
+  });
+
+  it('本会话已登记的文件：不被归属排除，首写基线保留（去重不覆盖）', async () => {
+    stubDisk('self baseline');
+    await registerSnapshotBeforeWrite('t-self-owned', 'z.ts');
+
+    // info 本会话命令（如格式化器）继续改写同一文件：对账仍走首写为准的去重路径
+    const { beforeState, afterState } = makeDirtyState(
+      'z.ts',
+      'self baseline',
+      'formatter output',
+    );
+    stubDisk('formatter output');
+    await recordShellWorkspaceSnapshots('t-self-owned', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-self-owned')).toEqual(['z.ts']);
+    const patches = await buildPendingPatchesForThread('t-self-owned');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].relPath).toBe('z.ts');
   });
 });
