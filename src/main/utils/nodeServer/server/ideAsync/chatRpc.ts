@@ -23,6 +23,7 @@ import {
   readIdeUsageEvents,
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
+  registerSubAgentProgressSink,
   removeSubAgentTasksForThread,
   resolveIdeThreadModelRuntime,
   runIdeChatTurn,
@@ -963,6 +964,11 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
   scheduleAgentSessionSync(yunaWinId, threadId);
 });
 
+/** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
+registerSubAgentProgressSink((yunaWinId, threadId) => {
+  scheduleAgentSessionSync(yunaWinId, threadId);
+});
+
 /**
  * 为会话快照注入子 agent 条目（推送与拉取路径共用；与多 agent 字典语义一致）
  * 每个子任务作为独立 agent 条目（id=ta-N，title=任务名，status/live/messages 各自带）挂进
@@ -1000,6 +1006,10 @@ function attachSubAgentLiveOutput(
       lastResultSummary: view.lastResultSummary,
       lastAssistantFullContent: view.archivedAssistantContent,
       ...(view.usage ? { usage: view.usage } : {}),
+      // info 完成度自评透传（渲染层进度条数据源；仅运行中由 view 携带）
+      ...(view.completionPercent !== undefined
+        ? { completionPercent: view.completionPercent }
+        : {}),
       transcriptPath: getAgentTranscriptPath(subAgentTranscriptRoot(), hostId, view.id),
       startedAt: view.startedAt,
       updatedAt: view.updatedAt,

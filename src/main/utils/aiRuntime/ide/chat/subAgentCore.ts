@@ -52,6 +52,10 @@ export interface SubAgentTask {
   };
   /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
   queuedInputs?: string[];
+  /** keep-alive worker（workpool）：轮末无输入时驻留等待下一批，而非终态 */
+  keepAlive?: boolean;
+  /** 运行期完成度自评（0–100；周期探测回填，进程内存态，快照剥离不持久化） */
+  completionPercent?: number;
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
   runtime?: unknown;
 }
@@ -120,6 +124,22 @@ export type SubAgentRegistry = {
   peekQueuedInputs(taskId: string): string[];
   /** 续跑轮 user 消息入对话骨架（TaskOutput/快照回放可见） */
   appendUserMessages(taskId: string, texts: string[]): void;
+  /** 回填完成度自评（0–100；仅活跃任务受理，刷新活动时间） */
+  setCompletion(taskId: string, percent: number): void;
+  /** 标记 keep-alive worker（workpool 用；仅活跃任务受理） */
+  setKeepAlive(taskId: string, keepAlive: boolean): void;
+  /** 压入一轮产出结果（workpool 收集；无等待者则入队） */
+  pushRoundResult(
+    taskId: string,
+    result: { text: string; aborted?: boolean; error?: string },
+  ): void;
+  /** 取下一轮产出结果（已入队立即返回；否则等待，signal 中止时返回 aborted） */
+  nextRoundResult(
+    taskId: string,
+    signal: AbortSignal,
+  ): Promise<{ text: string; aborted?: boolean; error?: string }>;
+  /** 等待下一批输入（无则阻塞；任务非活跃/signal 中止时返回空数组） */
+  waitForInput(taskId: string, signal: AbortSignal): Promise<string[]>;
   /** 移除某线程全部任务条目（线程删除联动；持久化随快照重写自然清理） */
   removeThread(threadId: string): void;
   /** 导出全部任务（持久化用；剥离 runtime 执行上下文） */
@@ -132,6 +152,66 @@ export type SubAgentRegistry = {
 export function createSubAgentRegistry(): SubAgentRegistry {
   const byThread = new Map<string, SubAgentTask[]>();
   let seq = 0;
+  // info workpool：轮产出结果队列与等待者（无等待者时入队，等待者优先直接派发）
+  type RoundResult = { text: string; aborted?: boolean; error?: string };
+  const roundResults = new Map<string, RoundResult[]>();
+  const roundWaiters = new Map<string, Array<(result: RoundResult) => void>>();
+  // info workpool：等待下一批输入的唤醒者（keepAlive 空闲 worker）
+  const inputWaiters = new Map<string, Array<(texts: string[]) => void>>();
+
+  /** 唤醒等待输入者（投递已入队的输入；无等待者时无操作） */
+  const wakeInputWaiters = (taskId: string): void => {
+    const waiters = inputWaiters.get(taskId);
+    if (!waiters || waiters.length === 0) {
+      return;
+    }
+    const task = byThreadGet(taskId);
+    const drained = task?.queuedInputs ?? [];
+    if (drained.length === 0) {
+      return;
+    }
+    task!.queuedInputs = [];
+    inputWaiters.delete(taskId);
+    for (const resolve of waiters.splice(0)) {
+      resolve(drained);
+    }
+  };
+
+  /** 释放全部输入等待者（任务终止时解除阻塞，返回空数组） */
+  const releaseInputWaiters = (taskId: string): void => {
+    const waiters = inputWaiters.get(taskId);
+    if (!waiters) {
+      return;
+    }
+    inputWaiters.delete(taskId);
+    for (const resolve of waiters.splice(0)) {
+      resolve([]);
+    }
+  };
+
+  /** 释放全部轮结果等待者（任务终止时解除阻塞，标记 aborted） */
+  const releaseRoundWaiters = (taskId: string): void => {
+    const waiters = roundWaiters.get(taskId);
+    if (!waiters) {
+      return;
+    }
+    roundWaiters.delete(taskId);
+    for (const resolve of waiters.splice(0)) {
+      resolve({ text: '', aborted: true });
+    }
+  };
+
+  /** 跨线程按 id 查任务（内部复用） */
+  const byThreadGet = (taskId: string): SubAgentTask | undefined => {
+    for (const list of byThread.values()) {
+      const found = list.find((t) => t.id === taskId);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  };
+
   const registry: SubAgentRegistry = {
     create(threadId, prompt, runtime) {
       seq += 1;
@@ -163,6 +243,9 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       task.result = result;
       task.finishedAt = Date.now();
       task.updatedAt = task.finishedAt;
+      // info 终态：解除 keepAlive worker 的输入/轮结果等待（池不再挂起）
+      releaseInputWaiters(taskId);
+      releaseRoundWaiters(taskId);
       return true;
     },
     appendLive(taskId, patch) {
@@ -208,6 +291,8 @@ export function createSubAgentRegistry(): SubAgentRegistry {
           task.result = result;
           task.finishedAt = Date.now();
           task.updatedAt = task.finishedAt;
+          releaseInputWaiters(task.id);
+          releaseRoundWaiters(task.id);
           stopped.push(task);
         }
       }
@@ -228,6 +313,11 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       }
     },
     removeThread(threadId) {
+      for (const task of byThread.get(threadId) ?? []) {
+        releaseInputWaiters(task.id);
+        releaseRoundWaiters(task.id);
+        roundResults.delete(task.id);
+      }
       byThread.delete(threadId);
     },
     queueInput(taskId, message) {
@@ -246,6 +336,8 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       task.queuedInputs = task.queuedInputs ?? [];
       task.queuedInputs.push(text);
       task.updatedAt = Date.now();
+      // info 唤醒等待下一批输入的 keepAlive worker（workpool 派发即续跑）
+      wakeInputWaiters(taskId);
       return { ok: true };
     },
     drainQueuedInputs(taskId) {
@@ -276,6 +368,102 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       }
       task.updatedAt = Date.now();
     },
+    setCompletion(taskId, percent) {
+      const task = registry.get(taskId);
+      if (!task || !ACTIVE_STATUSES.includes(task.status)) {
+        return;
+      }
+      // info 完成度钳制到 0–100 整数（探测解析已钳制，此处兜底防越界写入）
+      task.completionPercent = Math.min(100, Math.max(0, Math.round(percent)));
+      task.updatedAt = Date.now();
+    },
+    setKeepAlive(taskId, keepAlive) {
+      const task = registry.get(taskId);
+      if (!task || !ACTIVE_STATUSES.includes(task.status)) {
+        return;
+      }
+      task.keepAlive = keepAlive;
+    },
+    pushRoundResult(taskId, result) {
+      // info 有等待者直接派发（池正 await 该轮）；否则入队待取
+      const waiters = roundWaiters.get(taskId);
+      if (waiters && waiters.length > 0) {
+        const resolve = waiters.shift();
+        roundWaiters.set(taskId, waiters);
+        resolve?.(result);
+        return;
+      }
+      const queue = roundResults.get(taskId) ?? [];
+      queue.push(result);
+      roundResults.set(taskId, queue);
+    },
+    async nextRoundResult(taskId, signal) {
+      const queue = roundResults.get(taskId);
+      if (queue && queue.length > 0) {
+        const result = queue.shift();
+        roundResults.set(taskId, queue);
+        if (result) {
+          return result;
+        }
+      }
+      if (signal.aborted) {
+        return { text: '', aborted: true };
+      }
+      return await new Promise<RoundResult>((resolve) => {
+        const waiters = roundWaiters.get(taskId) ?? [];
+        const onAbort = (): void => {
+          const current = roundWaiters.get(taskId) ?? [];
+          const index = current.indexOf(wrapped);
+          if (index !== -1) {
+            current.splice(index, 1);
+          }
+          resolve({ text: '', aborted: true });
+        };
+        const wrapped = (result: RoundResult): void => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(result);
+        };
+        waiters.push(wrapped);
+        roundWaiters.set(taskId, waiters);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    },
+    async waitForInput(taskId, signal) {
+      const task = registry.get(taskId);
+      if (!task) {
+        return [];
+      }
+      const queued = registry.drainQueuedInputs(taskId);
+      if (queued.length > 0) {
+        return queued;
+      }
+      if (!ACTIVE_STATUSES.includes(task.status) || signal.aborted) {
+        return [];
+      }
+      return await new Promise<string[]>((resolve) => {
+        const waiters = inputWaiters.get(taskId) ?? [];
+        const onAbort = (): void => {
+          const current = inputWaiters.get(taskId) ?? [];
+          const index = current.indexOf(wrapped);
+          if (index !== -1) {
+            current.splice(index, 1);
+          }
+          resolve([]);
+        };
+        const wrapped = (texts: string[]): void => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(texts);
+        };
+        waiters.push(wrapped);
+        inputWaiters.set(taskId, waiters);
+        signal.addEventListener('abort', onAbort, { once: true });
+        // info 竞态兜底：注册后立即复查队列（注册前到达的输入不丢）
+        if ((task.queuedInputs?.length ?? 0) > 0) {
+          onAbort();
+          wakeInputWaiters(taskId);
+        }
+      });
+    },
     snapshot() {
       const out: Record<string, SubAgentTask[]> = {};
       for (const [threadId, list] of byThread) {
@@ -288,12 +476,16 @@ export function createSubAgentRegistry(): SubAgentRegistry {
             liveThinking: _lt,
             liveOutput: _lo,
             queuedInputs: _qi,
+            completionPercent: _cp,
+            keepAlive: _ka,
             ...rest
           } = task;
           void _runtime;
           void _lt;
           void _lo;
           void _qi;
+          void _cp;
+          void _ka;
           return { ...rest };
         });
       }

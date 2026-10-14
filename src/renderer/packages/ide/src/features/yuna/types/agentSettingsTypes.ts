@@ -189,6 +189,13 @@ export type AgentCustomization = {
 	 * - maxRounds：每用户轮最多自动续跑次数，未设置默认 3
 	 */
 	autoContinuation?: { enabled?: boolean; maxRounds?: number };
+	/**
+	 * 子代理完成度探测（周期侧轮自评 0–100%）。
+	 * 未设置默认开启；显式 false 关闭。
+	 */
+	subagentCompletionProbe?: boolean;
+	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
+	workpoolMaxConcurrency?: number;
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
@@ -216,6 +223,10 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	shouldAvoidPermissionPrompts: false,
 	// info 通用续跑默认开启（3 轮），用户可在「智能体行为」关闭
 	autoContinuation: { enabled: true, maxRounds: 3 },
+	// info 子代理完成度探测默认开启，用户可在「智能体行为」关闭
+	subagentCompletionProbe: true,
+	// info workpool 并发上限默认 4
+	workpoolMaxConcurrency: 4,
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

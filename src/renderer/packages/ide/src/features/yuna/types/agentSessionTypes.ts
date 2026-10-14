@@ -66,6 +66,8 @@ export type AgentSessionSnapshotAgent = {
 		outputTokens: number;
 		totalTokens?: number;
 	};
+	/** 完成度自评（0–100；周期探测回填，仅运行中透传） */
+	completionPercent?: number;
 	messages: AgentSessionMessage[];
 	liveThinking?: string;
 	liveOutput?: string;

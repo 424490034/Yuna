@@ -4,6 +4,7 @@ import type {
 	AgentSessionSnapshotAgent,
 	AgentUserInputRequest,
 } from '../types/agentSessionTypes';
+import { normalizeSelectedAgentId, pickSelectedAgentId } from '../utils/agentSessionSelection';
 
 export type AgentSessionState = {
 	agentsById: Record<string, AgentSessionSnapshotAgent>;
@@ -19,17 +20,6 @@ function emptyAgentSession(): AgentSessionState {
 	};
 }
 
-function normalizeSelectedAgentId(
-	current: string | null,
-	agentsById: Record<string, AgentSessionSnapshotAgent>
-): string | null {
-	if (current && agentsById[current]) {
-		return current;
-	}
-	const agents = Object.values(agentsById).sort((a, b) => b.updatedAt - a.updatedAt);
-	return agents[0]?.id ?? null;
-}
-
 export function useAgentSession() {
 	const [sessionsByThread, setSessionsByThread] = useState<Record<string, AgentSessionState>>({});
 
@@ -41,7 +31,7 @@ export function useAgentSession() {
 				snapshot?.pendingUserInput?.agentId && nextAgentsById[snapshot.pendingUserInput.agentId]
 					? snapshot.pendingUserInput.agentId
 					: null;
-			const selectedAgentId = pendingAgentId ?? normalizeSelectedAgentId(current.selectedAgentId, nextAgentsById);
+			const selectedAgentId = pendingAgentId ?? pickSelectedAgentId(current.selectedAgentId, nextAgentsById);
 			return {
 				...prev,
 				[threadId]: {

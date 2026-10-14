@@ -30,6 +30,7 @@ const TOOL_ICONS: Record<string, string> = {
 	TaskCreate: '🤖',
 	request_user_input: '💬',
 	TodoWrite: '📋',
+	workpool: '🧩',
 };
 
 /** 工具参数摘要：按工具名提取关键字段做单行预览（展开后可见完整参数） */
@@ -95,6 +96,14 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 				return `${done}/${todos.length} tasks`;
 			}
 			return '';
+		}
+		case 'workpool': {
+			const op = String(args.op ?? '');
+			const name = String(args.name ?? '').trim();
+			const items = Array.isArray(args.items) ? args.items.length : 0;
+			return [op, name ? `"${name}"` : '', items ? `${items} item(s)` : '']
+				.filter(Boolean)
+				.join(' ');
 		}
 		default:
 			return JSON.stringify(args).slice(0, 80);

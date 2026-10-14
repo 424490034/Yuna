@@ -2,8 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
 import type { TFunction } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
-import { IconCloseSmall } from '../common/icons';
-import { VoidSelect } from '../common/VoidSelect';
+import { IconArchive, IconCheckCircle, IconCloseSmall, IconPause, IconStop, IconSync } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
@@ -57,6 +56,44 @@ function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 		default:
 			return status;
 	}
+}
+
+/** 子任务行状态 lead 图标（对话列表风格） */
+function agentStatusIcon(status: AgentLifecycleStatus) {
+	switch (status) {
+		case 'running':
+			return <IconSync className="ref-agent-session-agent-row-lead-svg is-spin" />;
+		case 'waiting_input':
+			return <IconPause className="ref-agent-session-agent-row-lead-svg" />;
+		case 'completed':
+			return <IconCheckCircle className="ref-agent-session-agent-row-lead-svg" />;
+		case 'failed':
+			return <IconCloseSmall className="ref-agent-session-agent-row-lead-svg" />;
+		case 'stopped':
+			return <IconStop className="ref-agent-session-agent-row-lead-svg" />;
+		case 'closed':
+			return <IconArchive className="ref-agent-session-agent-row-lead-svg" />;
+		default:
+			return <IconCheckCircle className="ref-agent-session-agent-row-lead-svg" />;
+	}
+}
+
+/** 运行耗时文案（秒/分/时；用于子任务行元信息） */
+function formatElapsedMs(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) {
+		return '';
+	}
+	const totalSeconds = Math.floor(ms / 1000);
+	if (totalSeconds < 60) {
+		return `${totalSeconds}s`;
+	}
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	if (minutes < 60) {
+		return `${minutes}m${seconds}s`;
+	}
+	const hours = Math.floor(minutes / 60);
+	return `${hours}h${minutes % 60}m`;
 }
 
 function latestAgent(session: AgentSessionState | null): AgentSessionSnapshotAgent | null {
@@ -347,25 +384,64 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 				</div>
 			) : (
 				<section className="ref-agent-session-single-detail">
-					{onSelectAgent && navAgents.length > 1 ? (
-						<div className="ref-agent-session-agent-select">
-							<VoidSelect
-								value={selectedAgent.id}
-								onChange={(id) => onSelectAgent(id)}
-								variant="compact"
-								ariaLabel={t('agent.session.kicker')}
-								options={navAgents.map((agent) => ({
-									value: agent.id,
-									label: (
-										<span className="ref-agent-session-agent-option">
-											<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
-												{statusLabel(t, agent.status)}
-											</span>
-											<span className="ref-agent-session-agent-option-title">{agent.title}</span>
+					{navAgents.length > 1 ? (
+						<div
+							className="ref-agent-session-agent-list"
+							role="listbox"
+							aria-label={t('agent.session.kicker')}
+						>
+							{navAgents.map((agent) => {
+								const rowSelected = agent.id === selectedAgent.id;
+								const elapsed = formatElapsedMs((agent.updatedAt ?? agent.startedAt) - agent.startedAt);
+								const canPick = Boolean(onSelectAgent);
+								return (
+									<button
+										key={agent.id}
+										type="button"
+										role="option"
+										aria-selected={rowSelected}
+										disabled={!canPick}
+										className={`ref-agent-session-agent-row ${rowSelected ? 'is-active' : ''}`}
+										onClick={() => onSelectAgent?.(agent.id)}
+									>
+										<span
+											className={`ref-agent-session-agent-row-lead ref-agent-session-status--${agent.status}`}
+											aria-hidden
+										>
+											{agentStatusIcon(agent.status)}
 										</span>
-									),
-								}))}
-							/>
+										<span className="ref-agent-session-agent-row-stack">
+											<span className="ref-agent-session-agent-row-title">{agent.title}</span>
+											<span className="ref-agent-session-agent-row-meta">
+												<span
+													className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}
+												>
+													{statusLabel(t, agent.status)}
+												</span>
+												{agent.status === 'running' && agent.completionPercent !== undefined ? (
+													<span className="ref-agent-session-agent-row-pct">
+														{t('agent.session.progressLabel', { percent: agent.completionPercent })}
+													</span>
+												) : null}
+												{elapsed ? (
+													<span className="ref-agent-session-agent-row-elapsed">{elapsed}</span>
+												) : null}
+												{agent.usage ? (
+													<span
+														className="ref-agent-session-agent-row-usage"
+														title={t('agent.session.usageTitle')}
+													>
+														{t('agent.session.usageLabel', {
+															input: agent.usage.inputTokens,
+															output: agent.usage.outputTokens,
+														})}
+													</span>
+												) : null}
+											</span>
+										</span>
+									</button>
+								);
+							})}
 						</div>
 					) : null}
 					<header className="ref-agent-session-single-head">
@@ -381,6 +457,18 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 									input: selectedAgent.usage.inputTokens,
 									output: selectedAgent.usage.outputTokens,
 								})}
+							</span>
+						) : null}
+						{isWorking && selectedAgent.completionPercent !== undefined ? (
+							<span className="ref-agent-session-progress" title={t('agent.session.progressTitle')}>
+								<progress
+									className="ref-agent-session-progress-bar"
+									value={selectedAgent.completionPercent}
+									max={100}
+								/>
+								<span className="ref-agent-session-progress-label">
+									{t('agent.session.progressLabel', { percent: selectedAgent.completionPercent })}
+								</span>
 							</span>
 						) : null}
 					</div>

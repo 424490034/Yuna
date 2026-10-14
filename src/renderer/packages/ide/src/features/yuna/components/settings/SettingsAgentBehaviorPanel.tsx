@@ -462,6 +462,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						options={maxToolRoundsOptions}
 					/>
 				</label>
+				{/* info workpool 并发上限：keep-alive 子代理池的 worker 并发数（默认 4） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.workpoolConcurrencyLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.workpoolConcurrencyDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.workpoolConcurrencyLabel')}
+						value={String(v.workpoolMaxConcurrency ?? 4)}
+						onChange={(next) => patch({ workpoolMaxConcurrency: Number(next) })}
+						options={[
+							{ value: '1', label: '1' },
+							{ value: '2', label: '2' },
+							{ value: '3', label: '3' },
+							{ value: '4', label: '4' },
+							{ value: '6', label: '6' },
+							{ value: '8', label: '8' },
+						]}
+					/>
+				</label>
 				{/* info 通用自动续跑：模型提前收尾时自动续跑推进未完成工作（默认开启，3 轮） */}
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
@@ -479,6 +499,26 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 									...v.autoContinuation,
 									enabled: v.autoContinuation?.enabled === false,
 								},
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				{/* info 子代理完成度探测：周期侧轮自评 0–100%，子任务面板展示进度（默认开启） */}
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentCompletionProbeTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentCompletionProbeDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.subagentCompletionProbe !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.subagentCompletionProbe !== false}
+						onClick={() =>
+							patch({
+								subagentCompletionProbe: v.subagentCompletionProbe === false,
 							})
 						}
 					>

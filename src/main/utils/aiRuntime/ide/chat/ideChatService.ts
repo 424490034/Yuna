@@ -508,6 +508,23 @@ import {
   formatSubagentResultForModel,
   SUBAGENT_STATUS_INSTRUCTION,
 } from './subagentStatusCore';
+// info 子代理完成度探测（周期侧轮自评 0–100%）：启用判据 + 调度器
+import {
+  shouldEnableCompletionProbe,
+  type CompletionProbeInflightToolCall,
+} from './completionProbeCore';
+import { startCompletionProbe } from './completionProbeRunner';
+// info 主轮中途待办校准提醒（写操作连续堆积且未更新 todo 时 step 边界注入）
+import {
+  isToolResultFailure,
+  MidRunTodoNudgeTracker,
+} from './midRunTodoNudgeCore';
+// info workpool：keep-alive 子代理工作池（池纯核 + 结果块解析）
+import {
+  WorkPoolRegistry,
+  parseWorkPoolBatchResults,
+  type WorkPoolHost,
+} from './workpoolCore';
 import {
   appendAgentMemoryEntry,
   ensureAgentMemoryReady,
@@ -696,6 +713,36 @@ export function registerSubAgentLiveTextSink(
   subAgentLiveTextSink = fn;
 }
 
+/**
+ * 子 agent 进度接收器（chatRpc 模块加载时注册注入）
+ * 职责：完成度自评变化时触发会话快照推送（渲染层进度条数据源；反向注入规避循环依赖）
+ */
+let subAgentProgressSink:
+  | ((yunaWinId: string, threadId: string, agentId: string) => void)
+  | undefined;
+
+/** 注册子 agent 进度接收器（由 chatRpc 在模块加载时调用一次） */
+export function registerSubAgentProgressSink(
+  fn: (yunaWinId: string, threadId: string, agentId: string) => void,
+): void {
+  subAgentProgressSink = fn;
+}
+
+/** 回填子 agent 完成度并触发快照推送（探测回调出口；任务已终态时静默丢弃） */
+export function setSubAgentCompletion(
+  yunaWinId: string,
+  threadId: string,
+  taskId: string,
+  percent: number,
+): void {
+  const task = subAgentRegistry.get(taskId);
+  if (!task || task.status !== 'running') {
+    return;
+  }
+  subAgentRegistry.setCompletion(taskId, percent);
+  subAgentProgressSink?.(yunaWinId, threadId, taskId);
+}
+
 /** 子 agent 快照视图（live/messages 语义与运行时快照一致） */
 export type SubAgentSnapshotView = {
   id: string;
@@ -717,6 +764,8 @@ export type SubAgentSnapshotView = {
   liveThinking: string;
   liveOutput: string;
   liveAssistantContent: string;
+  /** 完成度自评（0–100；周期探测回填，仅运行中透传；未探测时缺省） */
+  completionPercent?: number;
   /** 终态任务轨迹存档（legacy 工具标记累积；结构化助手内容完整序列化后的回放数据源） */
   archivedAssistantContent: string;
   /** 最近活动时间（startedAt/updatedAt 派生；抽屉排序与「刚刚」文案依据） */
@@ -764,6 +813,10 @@ export function getSubAgentSnapshotView(
     liveAssistantContent: running
       ? tailLiveText(task.liveAssistantContent ?? '')
       : '',
+    // info 完成度仅运行中透传（终态任务无进一步变更；缺省时不写字段）
+    ...(running && task.completionPercent !== undefined
+      ? { completionPercent: task.completionPercent }
+      : {}),
     // info 终态任务的 legacy 工具轨迹转为存档透传（回放数据源；运行中为空避免双路注入）
     archivedAssistantContent: running
       ? ''
@@ -961,6 +1014,9 @@ const IDE_OVERFLOW_RECOVERY_MAX = 3;
 
 /** 停止边界折入后台结果的轮数上限（防任务持续结算导致的无限续跑；超限剩余条目经空闲兜底投递） */
 const IDE_ASYNC_ASIDE_MAX_ROUNDS = 8;
+
+/** workpool 默认并发上限（未设置 workpoolMaxConcurrency 时生效） */
+const DEFAULT_WORKPOOL_MAX_CONCURRENCY = 4;
 
 /** L2 摘要生成单消息字符上限（摘要输入渲染用） */
 const HISTORY_SUMMARY_MESSAGE_MAX_CHARS = 4000;
@@ -2241,6 +2297,27 @@ function readAgentSettingsSnapshot(): Record<string, unknown> {
  */
 export function readAutoContinuationSettings(): AutoContinuationSettings {
   return resolveAutoContinuationSettings(readAgentSettingsSnapshot().autoContinuation);
+}
+
+/**
+ * 读取子代理完成度探测开关（agent.subagentCompletionProbe）。
+ * 语义：未设置时默认开启；显式 false 关闭。
+ */
+export function readSubagentCompletionProbeEnabled(): boolean {
+  return readAgentSettingsSnapshot().subagentCompletionProbe !== false;
+}
+
+/**
+ * 读取 workpool 并发上限（agent.workpoolMaxConcurrency）。
+ * 语义：非有限正数时回退默认 4；用于 workpool worker 的并发封顶。
+ */
+export function readWorkpoolMaxConcurrency(): number {
+  const raw = readAgentSettingsSnapshot().workpoolMaxConcurrency;
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    return DEFAULT_WORKPOOL_MAX_CONCURRENCY;
+  }
+  return Math.floor(value);
 }
 
 // info 「身份预设」域设置读取已下沉至 ideProviderIdentityStore（本模块重导出保持向后兼容；
@@ -6238,6 +6315,11 @@ export async function buildIdeToolSet(
             .describe(
               'Copy recent parent-conversation history into the sub-agent prompt',
             ),
+          // info workpool 内部：keep-alive worker（轮末驻留等待下一批）；模型一般无需直接设置
+          keepAlive: z
+            .boolean()
+            .optional()
+            .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
         }),
         execute: async (
           input: {
@@ -6245,6 +6327,7 @@ export async function buildIdeToolSet(
             context?: string;
             subagentType?: string;
             fork_context?: boolean;
+            keepAlive?: boolean;
           },
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
@@ -6274,6 +6357,10 @@ export async function buildIdeToolSet(
               .join('\n\n'),
             { controller },
           );
+          // info workpool keep-alive worker：轮末无输入时驻留等待下一批（不落终态）
+          if (input.keepAlive === true) {
+            task.keepAlive = true;
+          }
           // info 记录委派目标定义名（resume 重派时回传，恢复定义提示/记忆/只读 profile）
           if (input.subagentType?.trim()) {
             task.subagentType = input.subagentType.trim();
@@ -6311,8 +6398,69 @@ export async function buildIdeToolSet(
             // info 首轮流消息（续跑轮在其后追加 assistant 产出与排队 user 消息；跨轮持续追加不重置）
             const subTurnMessages: ModelMessage[] = [];
             let subRound = 0;
+            // info 本轮是否在生产（流进行中）：完成度探测仅在轮进行中触发（keepAlive 空闲等待期不探测）
+            let subRoundActive = false;
             // info 子代理强制收尾阶梯计数（步数耗尽无产出时注入收尾提醒，逼出最终报告）
             let subAgentYieldRetries = 0;
+            // info 完成度探测：探测上下文逐轮刷新（system/model），生成中工具调用表随流维护
+            const probeCtx: {
+              /** 本轮系统提示（侧轮复用，命中前缀缓存） */
+              system: string;
+              /** 本轮解析后的模型运行时配置（null 表示未就绪，跳过探测） */
+              config: Parameters<typeof createLanguageModel>[0] | null;
+            } = { system: '', config: null };
+            const probeInflight = new Map<string, CompletionProbeInflightToolCall>();
+            // info 探测启用判据：设置开关（默认开）+ 直属子代理（parentDepth=0）
+            const probeEnabled = shouldEnableCompletionProbe({
+              settingEnabled: readSubagentCompletionProbeEnabled(),
+              parentDepth: 0,
+            });
+            const probeAbort = new AbortController();
+            if (probeEnabled) {
+              startCompletionProbe({
+                signal: probeAbort.signal,
+                // info 仅 running 状态探测（waiting_input 挂起 / 终态 / 空闲等待期跳过）
+                isRunning: () =>
+                  task.status === 'running' &&
+                  subRoundActive &&
+                  probeCtx.config !== null,
+                getInflight: () => [...probeInflight.values()],
+                // info 侧轮：复用子代理 system + 历史 + 生成中产出，跑一次不落库的模型调用
+                probe: async (promptText) => {
+                  if (!probeCtx.config) {
+                    return null;
+                  }
+                  const history: ModelMessage[] = [
+                    ...subTurnMessages,
+                    ...(task.liveOutput && task.liveOutput.trim()
+                      ? [
+                          {
+                            role: 'assistant' as const,
+                            content: task.liveOutput,
+                          },
+                        ]
+                      : []),
+                    { role: 'user' as const, content: promptText },
+                  ];
+                  const probeResult = await generateText({
+                    model: createLanguageModel(probeCtx.config),
+                    system: probeCtx.system,
+                    messages: capSubAgentHistory(history),
+                    maxOutputTokens: 64,
+                    abortSignal: controller.signal,
+                  });
+                  return probeResult.text ?? null;
+                },
+                onEstimate: (percent) => {
+                  setSubAgentCompletion(nestedWinId, threadId, task.id, percent);
+                },
+                onError: (error) => {
+                  aiLogger.debug(
+                    `[ide-agent] 子代理完成度探测失败: ${error instanceof Error ? error.message : String(error)}`,
+                  );
+                },
+              });
+            }
             // info 轮循环包裹 try/catch：每轮流独立超时/异常处理，continue 续跑、break 退出
             for (;;) {
               subRound += 1;
@@ -6343,8 +6491,12 @@ export async function buildIdeToolSet(
                   success: false,
                   result: `模型解析失败: ${resolution.error}`,
                 });
+                // info 模型解析失败：终止探测（任务未进入运行即失败）
+                probeAbort.abort();
                 return;
               }
+              // info 探测上下文：本轮模型就绪（侧轮复用同一模型；未启用探测时该赋值无副作用）
+              probeCtx.config = resolution.config;
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
               // info 嵌套副本携带 agentId/agentTitle：审批/提问事件自动标识「来自子任务」（主轮 interaction 不受影响）
               // info signal 换绑子代理自身 controller：TaskStop/子流超时立即解锁子代理挂起门（原先误用主轮信号，主轮不中止则门永不解锁）
@@ -6391,6 +6543,7 @@ export async function buildIdeToolSet(
                 'resume_agent',
                 'close_agent',
                 'send_input',
+                'workpool',
                 'TodoWrite',
                 'ask_plan_question',
                 'plan_submit_draft',
@@ -6479,35 +6632,40 @@ export async function buildIdeToolSet(
                   relevantAgentMemories = '';
                 }
               }
+              // info 子代理系统提示（本轮）：主基座 + 定义/只读/执行提示 + 完成契约 + 相关记忆
+              // info 上提为变量：完成度探测侧轮复用同一 system（命中前缀缓存）
+              const subSystem = [
+                subBaseBlock,
+                matchedDef
+                  ? buildSubagentSystemPrompt(
+                      matchedDef,
+                      matchedMemoryBlock,
+                      workspaceRoot,
+                    )
+                  : exploreProfileActive
+                    ? catalogPromptText(
+                        'runtime.readonlySubagent.system',
+                        '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                        '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。',
+                      )
+                    : catalogPromptText(
+                        'runtime.execSubagent.system',
+                        '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                      ),
+                // info 子代理轻量完成契约：要求末行输出 [status: done|partial|blocked]
+                SUBAGENT_STATUS_INSTRUCTION,
+                relevantAgentMemories || null,
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+              // info 刷新探测上下文 system（侧轮读取；未启用探测时无副作用）
+              probeCtx.system = subSystem;
               // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
               // info 建连重试已下沉到 native model fetchWithTransportRetry（agentLoop 重试位置）
               const subStream = streamText({
                 model: createLanguageModel(resolution.config),
-                system: [
-                  subBaseBlock,
-                  matchedDef
-                    ? buildSubagentSystemPrompt(
-                        matchedDef,
-                        matchedMemoryBlock,
-                        workspaceRoot,
-                      )
-                    : exploreProfileActive
-                      ? catalogPromptText(
-                          'runtime.readonlySubagent.system',
-                          '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
-                          '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。',
-                        )
-                      : catalogPromptText(
-                          'runtime.execSubagent.system',
-                          '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                          '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
-                        ),
-                  // info 子代理轻量完成契约：要求末行输出 [status: done|partial|blocked]
-                  SUBAGENT_STATUS_INSTRUCTION,
-                  relevantAgentMemories || null,
-                ]
-                  .filter(Boolean)
-                  .join('\n\n'),
+                system: subSystem,
                 ...(isContinuation
                   ? {
                       messages: capSubAgentHistory(
@@ -6586,6 +6744,7 @@ export async function buildIdeToolSet(
                 );
               // info 子 agent 流式输出：全事件集处理（文本/思考/工具调用/工具结果），渲染层凭 parentToolCallId 分流不污染主消息流
               // info 空闲/硬超时由 subTimeoutManager 统一管理（chunk 到达重置空闲计时）
+              subRoundActive = true;
               for await (const part of subStream.fullStream) {
                 subTimeoutManager.onChunk();
                 switch (part.type) {
@@ -6641,6 +6800,29 @@ export async function buildIdeToolSet(
                     });
                     break;
                   }
+                  case 'tool-input-start': {
+                    // info 生成中的工具调用登记（完成度探测补给：长 write 在历史里不可见）
+                    const inputId =
+                      (part as unknown as { toolCallId?: string }).toolCallId ?? '';
+                    const inputName =
+                      (part as unknown as { toolName?: string }).toolName ?? '';
+                    if (inputId && probeInflight.size < 20) {
+                      probeInflight.set(inputId, { name: inputName, chars: 0 });
+                    }
+                    break;
+                  }
+                  case 'tool-input-delta': {
+                    // info 生成中的工具调用参数增量（按字符数累计）
+                    const deltaId =
+                      (part as unknown as { toolCallId?: string }).toolCallId ?? '';
+                    const deltaText =
+                      (part as unknown as { delta?: string }).delta ?? '';
+                    const entry = deltaId ? probeInflight.get(deltaId) : undefined;
+                    if (entry) {
+                      entry.chars += deltaText.length;
+                    }
+                    break;
+                  }
                   case 'tool-call': {
                     // info 工具执行窗口暂停 idle watchdog（工具/审批挂起不受 idle 计时约束，
                     // 长审批等待不再被误杀整条子任务流）；hard 计时保持
@@ -6684,6 +6866,11 @@ export async function buildIdeToolSet(
                       parentToolCallId: nestedParentId,
                       agentId: task.id,
                     });
+                    // info 工具调用已成型（参数完整）：移出「生成中」表
+                    probeInflight.delete(
+                      (part as unknown as { toolCallId?: string }).toolCallId ??
+                        '',
+                    );
                     break;
                   }
                   case 'tool-result':
@@ -6745,6 +6932,8 @@ export async function buildIdeToolSet(
               }
               // info 流结束：清理超时计时器
               subTimeoutManager.stop();
+              // info 本轮生产结束（完成度探测回到非活跃；keepAlive 驻留等待期间不探测）
+              subRoundActive = false;
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               const finalText = await subResult.text;
@@ -6782,10 +6971,15 @@ export async function buildIdeToolSet(
               } catch {
                 /* usage 不可用时静默（非关键数据） */
               }
+              // info keepAlive worker（workpool）：轮末驻留等待下一批；普通子代理按轮上限续跑
+              const keepAlive = task.keepAlive === true;
               // info 排队输入续跑判定（managedSubagents 流结束检查 queuedInputs）：
               // info 非空则将排队消息入对话骨架并进入下一轮（不落 completed 终态）
               const queuedFollowUps = subAgentRegistry.drainQueuedInputs(task.id);
-              if (queuedFollowUps.length > 0 && subRound < SUB_AGENT_ROUND_MAX) {
+              if (
+                queuedFollowUps.length > 0 &&
+                (keepAlive || subRound < SUB_AGENT_ROUND_MAX)
+              ) {
                 subAgentRegistry.appendUserMessages(task.id, queuedFollowUps);
                 // info live 三字段跨轮衔接：清空本轮流文本，下一轮 text-delta 从头累积新一轮产出
                 subAgentRegistry.clearLive(task.id);
@@ -6813,6 +7007,20 @@ export async function buildIdeToolSet(
                   `[ide-agent] 子代理强制收尾续跑: taskId=${task.id}, attempt=${subAgentYieldRetries}`,
                 );
                 continue;
+              }
+              // info workpool worker：本轮产出压入池结果队列，并驻留等待下一批输入
+              // info 空输入 = worker 被停止/池关闭 → 走终态收敛
+              if (keepAlive) {
+                subAgentRegistry.pushRoundResult(task.id, { text: resultText });
+                const nextInputs = await subAgentRegistry.waitForInput(
+                  task.id,
+                  controller.signal,
+                );
+                if (nextInputs.length > 0 && task.status === 'running') {
+                  subAgentRegistry.appendUserMessages(task.id, nextInputs);
+                  subAgentRegistry.clearLive(task.id);
+                  continue;
+                }
               }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
@@ -6915,6 +7123,8 @@ export async function buildIdeToolSet(
             }
             break;
           }
+          // info 完成任务终态：停止完成度探测定时器（探测侧轮回调已按 running 过滤）
+          probeAbort.abort();
           })();
           return `ok: 子任务已派发（taskId=${task.id}），完成后可用 TaskOutput 读取结果`;
         },
@@ -7256,6 +7466,165 @@ export async function buildIdeToolSet(
             runtime?.controller?.abort();
           }
           return `ok: message queued for ${input.target}${input.interrupt ? ' (interrupted current run)' : ' (continues after current round)'}`;
+        },
+      });
+      // info workpool：keep-alive 子代理工作池（批量派发独立工作项；worker 跨批复用会话）
+      set['workpool'] = aiTool({
+        description:
+          'Manage a pool of keep-alive sub-agents for batch independent work. ' +
+          'op=create (optional name/agent/context) starts a pool; op=push queues work items (string[]); ' +
+          'op=status/peek inspect; op=wait blocks until all items settle; op=close stops the pool. ' +
+          'Workers reuse their session across batches. Each worker must return one result per item as a ' +
+          '`### ITEM <itemId>` block.',
+        inputSchema: z.object({
+          op: z.enum(['create', 'push', 'status', 'peek', 'wait', 'close']),
+          name: z
+            .string()
+            .optional()
+            .describe('Pool name (required for all ops except create)'),
+          agent: z
+            .string()
+            .optional()
+            .describe('Configured subagent type for workers (create only)'),
+          context: z
+            .string()
+            .optional()
+            .describe('Shared context prepended to every batch (create only)'),
+          items: z
+            .array(z.string())
+            .optional()
+            .describe('Work item texts (push only)'),
+        }),
+        execute: async (input: {
+          op: 'create' | 'push' | 'status' | 'peek' | 'wait' | 'close';
+          name?: string;
+          agent?: string;
+          context?: string;
+          items?: string[];
+        }): Promise<string> => {
+          const registry = WorkPoolRegistry.global();
+          const ownerId = threadId;
+          // info 派发等待信号：worker 终止经 registry 释放等待者，无需外部中止
+          const poolSignal = new AbortController().signal;
+          // info 每池一个宿主：绑定 worker 定义（agent）与批量派发/取消
+          const buildHost = (agentType?: string): WorkPoolHost => ({
+            limit: () => readWorkpoolMaxConcurrency(),
+            createWorker: async (index, initialMessage) => {
+              const taskCreate = set['TaskCreate'] as unknown as {
+                execute: (
+                  input: {
+                    prompt: string;
+                    subagentType?: string;
+                    keepAlive?: boolean;
+                  },
+                  options: { toolCallId: string },
+                ) => Promise<string>;
+              };
+              const res = await taskCreate.execute(
+                {
+                  prompt: initialMessage,
+                  keepAlive: true,
+                  ...(agentType ? { subagentType: agentType } : {}),
+                },
+                { toolCallId: `wp-${Date.now()}-${index}` },
+              );
+              const id = /taskId=(ta-\d+)/.exec(res)?.[1];
+              if (!id) {
+                throw new Error(`workpool worker 启动失败: ${res}`);
+              }
+              return id;
+            },
+            dispatchBatch: async ({ workerId, message, items, first }) => {
+              // info 首轮已在 createWorker 时投递；后续批次经队列投递后等结果
+              if (!first) {
+                const queued = subAgentRegistry.queueInput(workerId, message);
+                if (!queued.ok) {
+                  return {
+                    ok: false,
+                    output: '',
+                    results: {},
+                    error: queued.error ?? 'queue failed',
+                  };
+                }
+              }
+              const round = await subAgentRegistry.nextRoundResult(
+                workerId,
+                poolSignal,
+              );
+              if (round.aborted) {
+                return { ok: false, output: '', results: {}, aborted: true };
+              }
+              return {
+                ok: true,
+                output: round.text,
+                results: parseWorkPoolBatchResults(
+                  round.text,
+                  items.map((item) => item.id),
+                ),
+              };
+            },
+            cancelWorker: (workerId) => {
+              closeSubAgentTask(interaction?.yunaWinId ?? '', threadId, workerId);
+            },
+            onEvent: (event) => {
+              aiLogger.debug(
+                `[ide-agent] workpool ${event.type}: ${event.detail}`,
+              );
+            },
+          });
+          if (input.op === 'create') {
+            const base = input.name?.trim() || `pool-${ownerId.slice(0, 6)}`;
+            let name = base;
+            let suffix = 2;
+            while (registry.get(ownerId, name)) {
+              name = `${base}-${suffix++}`;
+            }
+            const pool = registry.create(
+              buildHost(input.agent?.trim() || undefined),
+              {
+                name,
+                ownerId,
+                ...(input.context ? { context: input.context } : {}),
+              },
+            );
+            aiLogger.info(
+              `[ide-agent] workpool 创建: name=${name}, limit=${pool.limit()}`,
+            );
+            return JSON.stringify({ name, limit: pool.limit() });
+          }
+          const pool = input.name?.trim()
+            ? registry.get(ownerId, input.name.trim())
+            : undefined;
+          if (!pool) {
+            return `error: unknown workpool "${input.name ?? ''}"`;
+          }
+          if (input.op === 'push') {
+            if (!Array.isArray(input.items) || input.items.length === 0) {
+              return 'error: push requires a non-empty items array';
+            }
+            const ids = pool.push(input.items);
+            aiLogger.info(
+              `[ide-agent] workpool push: name=${pool.name}, count=${ids.length}`,
+            );
+            return JSON.stringify({ ids });
+          }
+          if (input.op === 'status') {
+            return JSON.stringify(pool.status());
+          }
+          if (input.op === 'peek') {
+            return JSON.stringify(pool.peek());
+          }
+          if (input.op === 'wait') {
+            await pool.waitForDrain();
+            return JSON.stringify(pool.peek());
+          }
+          // close
+          const closed = pool.close();
+          registry.remove(ownerId, pool.name);
+          aiLogger.info(
+            `[ide-agent] workpool 关闭: name=${pool.name}, dropped=${closed.dropped.length}`,
+          );
+          return JSON.stringify(closed);
         },
       });
     }
@@ -10525,8 +10894,13 @@ export async function runIdeChatTurn(
     const consumedAdvisorNoteTexts: string[] = [];
     // info 跨轮循环重定向累积（上一轮末产出、本轮 step 边界取出一次；同 steer 须逐 step 重注入）
     const consumedLoopRedirectTexts: string[] = [];
+    // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
+    const consumedMidRunNudgeTexts: string[] = [];
     // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
     const mainTurnBudget = resolveMainTurnStepBudget(resolveIdeAgentMaxSteps());
+    // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
+    const midRunNudgeTracker = new MidRunTodoNudgeTracker();
+    let midRunNudgeProcessedSteps = 0;
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
@@ -10588,12 +10962,43 @@ export async function runIdeChatTurn(
           consumedLoopRedirectTexts.push(loopRedirect);
           aiLogger.warn(`[ide-agent] 跨轮循环重定向注入: threadId=${threadId}`);
         }
-        // info 已消费的 steer / 后台结果 / advisor 旁注 / 循环重定向逐 step 重注入（追加在消息尾部为最新 user 消息）
+        // info 中途待办校准提醒：消费新完成 step 的工具结果累积突变，达阈值且存在未完成待办时注入一次
+        if (Array.isArray(stepList)) {
+          for (let i = midRunNudgeProcessedSteps; i < stepList.length; i++) {
+            const step = stepList[i] as
+              | {
+                  toolResults?: ReadonlyArray<{
+                    toolName?: string;
+                    output?: unknown;
+                  }>;
+                }
+              | undefined;
+            for (const toolResult of step?.toolResults ?? []) {
+              midRunNudgeTracker.onToolResult(
+                toolResult.toolName ?? '',
+                isToolResultFailure(toolResult.output),
+              );
+            }
+          }
+          midRunNudgeProcessedSteps = stepList.length;
+          const incompleteTodos = getTodos(threadId).filter(
+            (todo) => todo.status !== 'completed',
+          ).length;
+          const midRunNudge = midRunNudgeTracker.takeNudge(incompleteTodos);
+          if (midRunNudge) {
+            consumedMidRunNudgeTexts.push(midRunNudge);
+            aiLogger.info(
+              `[ide-agent] 中途待办校准提醒注入: threadId=${threadId}, incomplete=${incompleteTodos}`,
+            );
+          }
+        }
+        // info 已消费的 steer / 后台结果 / advisor 旁注 / 循环重定向 / 中途提醒逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
           ...consumedSteerTexts,
           ...consumedAsyncResultTexts,
           ...consumedAdvisorNoteTexts,
           ...consumedLoopRedirectTexts,
+          ...consumedMidRunNudgeTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0

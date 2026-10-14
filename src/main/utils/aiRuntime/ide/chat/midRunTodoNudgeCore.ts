@@ -1,0 +1,103 @@
+/**
+ * midRunTodoNudgeCore — 主轮中途待办校准提醒纯核心
+ *
+ * 长任务连续发生写类操作（编辑/写文件/执行命令）却长时间未更新 todo 时，
+ * 在 step 边界注入一条隐藏提醒，让模型重新校准计划、更新待办状态。
+ * 每个用户消息周期内最多提醒 2 次；连续突变达阈值（默认 12）才触发。
+ * 零运行时依赖，供主轮 prepareStep 与单测共享。
+ */
+
+/** 触发提醒所需的「自上次 todo 更新以来的写操作数」阈值 */
+export const MID_RUN_NUDGE_MUTATION_THRESHOLD = 12;
+
+/** 每个用户消息周期内的提醒次数上限 */
+export const MID_RUN_NUDGE_MAX_PER_CYCLE = 2;
+
+/** 计入突变的写类工具名（yuan IDE 原生工具面；仅统计成功结果） */
+export const MID_RUN_NUDGE_MUTATING_TOOLS: readonly string[] = [
+  'edit_file',
+  'write_file',
+  'run_command',
+  'terminal',
+];
+
+/** todo 写入工具名（出现即清零突变计数：视为已重新校准计划） */
+const TODO_TOOL_NAME = 'TodoWrite';
+
+/**
+ * 判定工具结果是否为失败（用于突变计数只统计成功写操作）：
+ * 兼容 AI SDK 的 error-text / error-json 输出形态与旧版 isError 字段。
+ */
+export function isToolResultFailure(output: unknown): boolean {
+  if (!output || typeof output !== 'object') {
+    return false;
+  }
+  const record = output as { type?: unknown; isError?: unknown };
+  if (record.isError === true) {
+    return true;
+  }
+  return record.type === 'error-text' || record.type === 'error-json';
+}
+
+/** 构造中途待办提醒文案（含未完成项数） */
+export function buildMidRunTodoNudge(incompleteCount: number): string {
+  const plural = incompleteCount !== 1;
+  return (
+    '[计划校准提醒] 你已连续进行了多次写类操作但未更新待办清单。' +
+    `当前仍有 ${incompleteCount} 个未完成待办项。` +
+    '请暂停一下，用 TodoWrite 更新这些待办的状态' +
+    (plural ? '（完成项标记 completed，进行项标记 in_progress）' : '') +
+    '，确认你的操作仍在原定计划内；如已偏离，请调整待办后再继续。'
+  );
+}
+
+/**
+ * 中途提醒跟踪器（每用户消息周期一个实例）。
+ * onToolResult 逐条喂入工具结果；takeNudge 在 step 边界询问是否触发。
+ */
+export class MidRunTodoNudgeTracker {
+  /** 自上次 todo 更新以来的写操作数 */
+  private mutations = 0;
+
+  /** 本周期内已触发提醒次数 */
+  private nudges = 0;
+
+  /** 重置整个周期（新用户消息到来时调用） */
+  reset(): void {
+    this.mutations = 0;
+    this.nudges = 0;
+  }
+
+  /**
+   * 记录一次工具结果：TodoWrite 写入清零突变计数；成功的写类工具累加计数。
+   * 失败结果不计（未真正改变工作区）。
+   */
+  onToolResult(toolName: string, isError: boolean): void {
+    if (toolName === TODO_TOOL_NAME) {
+      this.mutations = 0;
+      return;
+    }
+    if (!isError && MID_RUN_NUDGE_MUTATING_TOOLS.includes(toolName)) {
+      this.mutations += 1;
+    }
+  }
+
+  /**
+   * 询问是否触发提醒：达突变阈值 + 未超次数上限 + 存在未完成待办 → 返回提醒文案并计数。
+   * 否则返回 null（不注入）。
+   */
+  takeNudge(incompleteCount: number): string | null {
+    if (incompleteCount <= 0) {
+      return null;
+    }
+    if (this.mutations < MID_RUN_NUDGE_MUTATION_THRESHOLD) {
+      return null;
+    }
+    if (this.nudges >= MID_RUN_NUDGE_MAX_PER_CYCLE) {
+      return null;
+    }
+    this.mutations = 0;
+    this.nudges += 1;
+    return buildMidRunTodoNudge(incompleteCount);
+  }
+}

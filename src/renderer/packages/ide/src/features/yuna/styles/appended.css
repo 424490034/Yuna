@@ -43,3 +43,120 @@
 .ref-chat-continuation-notice-icon {
 	color: var(--color-accent);
 }
+
+/* info 子任务完成度进度（周期探测自评 0–100%；仅运行中展示）：
+   作用范围=子任务会话面板头部；为什么=长任务提供可观测的粗略进度 */
+.ref-agent-session-progress {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 11px;
+	color: var(--void-fg-3);
+	font-variant-numeric: tabular-nums;
+}
+.ref-agent-session-progress-bar {
+	width: 64px;
+	height: 6px;
+	border: none;
+	border-radius: 3px;
+	overflow: hidden;
+	appearance: none;
+	background: var(--void-accent-soft);
+}
+.ref-agent-session-progress-bar::-webkit-progress-bar {
+	background: var(--void-accent-soft);
+	border-radius: 3px;
+}
+.ref-agent-session-progress-bar::-webkit-progress-value {
+	background: var(--void-accent);
+	border-radius: 3px;
+}
+.ref-agent-session-progress-label {
+	color: var(--void-fg-3);
+}
+
+/* info 子任务导航列表（对话列表风格）：状态 lead 图标 + 标题 + 元信息（状态/完成度/耗时/Token） */
+.ref-agent-session-agent-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-height: 38%;
+	overflow-y: auto;
+	margin: 4px 8px 6px;
+}
+.ref-agent-session-agent-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 8px;
+	border: 1px solid transparent;
+	border-radius: var(--radius-control, 10px);
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.ref-agent-session-agent-row:hover {
+	background: var(--surface-tint-soft);
+}
+.ref-agent-session-agent-row.is-active {
+	background: var(--void-accent-soft);
+	border-color: color-mix(in srgb, var(--void-accent) 40%, transparent);
+}
+.ref-agent-session-agent-row:disabled {
+	cursor: default;
+}
+.ref-agent-session-agent-row-lead {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+}
+.ref-agent-session-agent-row-lead-svg {
+	width: 13px;
+	height: 13px;
+}
+.ref-agent-session-agent-row-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+.ref-agent-session-agent-row-title {
+	font-size: 12px;
+	line-height: 1.3;
+	color: var(--void-fg-0);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ref-agent-session-agent-row-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: 10.5px;
+	line-height: 1.2;
+	color: var(--void-fg-3);
+	font-variant-numeric: tabular-nums;
+}
+.ref-agent-session-agent-row-pct {
+	color: var(--void-accent);
+}
+.ref-agent-session-agent-row-elapsed,
+.ref-agent-session-agent-row-usage {
+	color: var(--void-fg-3);
+}
+@keyframes ref-agent-row-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.ref-agent-session-agent-row-lead-svg.is-spin {
+	animation: ref-agent-row-spin 1.2s linear infinite;
+}
