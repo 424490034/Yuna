@@ -60,8 +60,8 @@ export type ExplorerContextMenuProps = {
 	clipboard: ExplorerClipboardState | null;
 	/** 树实例根键（粘贴同根判定；多根树传菜单目标所属根键） */
 	treeRootKey: string;
-	/** 添加到对话（newChat=true 添加到新对话；B7.2 置尾） */
-	onAddToChat: (rel: string, isDir: boolean, newChat: boolean) => void;
+	/** 添加到对话（newChat=true 添加到新对话；B7.2 置尾）；label 为 chip 文案覆盖（根行传根显示名） */
+	onAddToChat: (rel: string, isDir: boolean, newChat: boolean, label?: string) => void;
 	/** 参考项目根「移除参考项目」（提供且目标为根行时置尾展示；IDE 专属操作） */
 	onRemoveRoot?: (rootKey: string) => unknown;
 	/** 关闭菜单 */
@@ -262,9 +262,13 @@ export function ExplorerContextMenu(p: ExplorerContextMenuProps) {
 	}
 	// B7.2 IDE 保留项置尾：添加到对话/添加到新对话
 	if (row !== null) {
+		// info 根行无相对路径（rel=''）：以 '.' 代表工作区根，并用根显示名作 chip 文案（否则解析为空 tag）
+		const rootRow = row.node.rel === '';
+		const chatRel = rootRow ? '.' : row.node.rel;
+		const chatLabel = rootRow ? row.node.name : undefined;
 		groups.push([
-			item('add-chat', t(isDir ? 'explorer.ctx.addToChatFolder' : 'explorer.ctx.addToChat'), () => row && p.onAddToChat(row.node.rel, isDir, false)),
-			item('add-new-chat', t(isDir ? 'explorer.ctx.addToNewChatFolder' : 'explorer.ctx.addToNewChat'), () => row && p.onAddToChat(row.node.rel, isDir, true)),
+			item('add-chat', t(isDir ? 'explorer.ctx.addToChatFolder' : 'explorer.ctx.addToChat'), () => p.onAddToChat(chatRel, isDir, false, chatLabel)),
+			item('add-new-chat', t(isDir ? 'explorer.ctx.addToNewChatFolder' : 'explorer.ctx.addToNewChat'), () => p.onAddToChat(chatRel, isDir, true, chatLabel)),
 		]);
 	}
 	// IDE 专属：参考项目根行的「移除参考项目」（提供回调时展示）

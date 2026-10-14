@@ -403,17 +403,17 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		[actionsOf, selection.selected, selection.focusKey, keyIndex, rows, focusIndex, setSelection],
 	);
 
-	/** 添加到对话（newChat=true 新建对话；B7.2 IDE 保留动作；rootKey 决定使用哪根动作桥） */
+	/** 添加到对话（newChat=true 新建对话；B7.2 IDE 保留动作；rootKey 决定使用哪根动作桥；label 为 chip 文案覆盖） */
 	const handleAddToChat = useCallback(
-		(rel: string, isDir: boolean, newChat: boolean, rootKey: string) => {
+		(rel: string, isDir: boolean, newChat: boolean, rootKey: string, label?: string) => {
 			const actions = actionsOf(rootKey);
 			if (!actions) {
 				return;
 			}
 			if (newChat) {
-				actions.addToNewChat(rel, isDir);
+				actions.addToNewChat(rel, isDir, label);
 			} else {
-				actions.addToChat(rel, isDir);
+				actions.addToChat(rel, isDir, label);
 			}
 		},
 		[actionsOf],
@@ -697,7 +697,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					runner={menuRunner}
 					clipboard={clipboard}
 					treeRootKey={menu.row?.node.rootKey ?? focusRootKey}
-					onAddToChat={(rel, isDir, newChat) => handleAddToChat(rel, isDir, newChat, menu.row?.node.rootKey ?? focusRootKey)}
+					onAddToChat={(rel, isDir, newChat, label) => handleAddToChat(rel, isDir, newChat, menu.row?.node.rootKey ?? focusRootKey, label)}
 					onRemoveRoot={onRemoveRoot}
 					onClose={closeMenu}
 				/>

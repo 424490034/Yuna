@@ -35,9 +35,9 @@ export type WorkspaceExplorerActions = {
 	openInExternalEditor: (rel: string, rootKey?: string) => void | Promise<void>;
 	/** 在目录内创建条目（支持 `a/b/c` 多级路径；kind=file 时尾段为文件名） */
 	createEntry: (parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
-	/** 添加文件/文件夹到对话（isDir=true 时目录段以 tag 形式展示） */
-	addToChat: (rel: string, isDir?: boolean) => void;
-	addToNewChat: (rel: string, isDir?: boolean) => void;
+	/** 添加文件/文件夹到对话（isDir=true 时目录段以 tag 形式展示）；label 为 chip 文案覆盖（根行传根显示名） */
+	addToChat: (rel: string, isDir?: boolean, label?: string) => void;
+	addToNewChat: (rel: string, isDir?: boolean, label?: string) => void;
 	/** 粘贴剪贴板条目到目标目录（mode=copy 复制 / cut 移动；nameOverrides 承载重名增量命名结果） */
 	pasteEntries: (
 		destDirRel: string,

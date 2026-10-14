@@ -370,6 +370,7 @@ export function buildStructuredWorkspaceFolders(
 /**
  * 基于结构化 parts（file_ref/image_ref，可携带 rootKey/isDir）展开引用：
  * 主项目按相对路径 label、参考项目按绝对路径 label 注入文件内容或目录提示；
+ * relPath='.' 表示工作区根自身（根引用）：主项目用根名、参考项目用根绝对路径 label 注入目录提示；
  * 无 rootKey 的相对路径在主根未命中时跨根回退到参考根（显式 rootKey 不回退）；
  * 位于工作区/参考根之外或读取失败的引用安全跳过
  * @param text 末条用户消息文本（引用块注入到前部，无命中原样返回）
@@ -396,6 +397,8 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
     }
     const rel = p.relPath.replace(/\\/g, '/').replace(/^\.?\//, '');
     const isDir = p.isDir === true;
+    // info 根引用（rel='.'）：代表目标工作区根目录自身，注入目录提示且 label 用根名（非参考根相对路径形式）
+    const isRootRef = rel === '.';
     // info 行范围快照（编辑器选区添加）：非法/缺失返回 null，等价整文件引用
     const lineRange = normalizeStructuredLineRange(p.startLine, p.endLine);
     // info 按候选根顺序尝试：主根未命中时跨根回退到参考根；命中（或已注入去重）即停止本 part
@@ -405,10 +408,15 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
       if (!isInsideStructuredRoot(target.rootAbs, full)) {
         continue;
       }
-      const label =
-        target.kind === 'main'
+      const rootAbsSlash = target.rootAbs.replace(/\\/g, '/').replace(/\/+$/, '');
+      // info 主项目按相对路径 label、参考项目按绝对路径 label；根引用（rel='.'）改用根名 / 参考根绝对路径
+      const label = isRootRef
+        ? target.kind === 'main'
+          ? path.basename(target.rootAbs)
+          : rootAbsSlash
+        : target.kind === 'main'
           ? rel
-          : `${target.rootAbs.replace(/\\/g, '/').replace(/\/+$/, '')}/${rel}`;
+          : `${rootAbsSlash}/${rel}`;
       // info 去重键含行范围：同一文件的不同选区视为不同引用，各自注入；无行范围时与旧格式一致
       const dedupeKey = lineRange ? `${label}${formatStructuredLineRangeSuffix(lineRange)}` : label;
       // info 同一引用仅注入一次（parts 内重复引用去重）；已注入即视为本 part 处理完毕，避免回退到其他根重复注入

@@ -77,6 +77,29 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).not.toContain('```');
   });
 
+  it('主项目根引用（relPath=「.」）注入根名 label 的目录提示', () => {
+    const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '分析整个项目',
+      [{ kind: 'file_ref', relPath: '.', isDir: true }],
+      folders,
+    );
+    expect(out).toContain(`### 工作区目录: ${path.basename(mainRoot)}`);
+    expect(out).toContain('包含 1 个文件');
+    expect(out).not.toContain('```');
+  });
+
+  it('参考项目根引用（relPath=「.」+ rootKey）注入绝对路径 label 的目录提示', () => {
+    const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
+    const out = expandStructuredUserRefsWithWorkspaceFiles(
+      '分析参考项目',
+      [{ kind: 'file_ref', relPath: '.', isDir: true, rootKey: normalizeStructuredRootKey(refRoot) }],
+      folders,
+    );
+    expect(out).toContain(`### 工作区目录: ${toFwd(refRoot)}`);
+    expect(out).toContain('包含 1 个文件');
+  });
+
   it('rootKey 指向非参考根时安全跳过，不注入任何块', () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
     const text = '看看 @secret.ts';

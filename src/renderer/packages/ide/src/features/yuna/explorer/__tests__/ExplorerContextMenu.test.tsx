@@ -103,7 +103,22 @@ describe('ExplorerContextMenu（plan Task 10 Step 3）', () => {
 		const props = makeProps();
 		renderMenu(props);
 		fireEvent.mouseDown(screen.getByText('将文件添加到 Yuna 对话'));
-		expect(props.onAddToChat).toHaveBeenCalledWith('a.ts', false, false);
+		expect(props.onAddToChat).toHaveBeenCalledWith('a.ts', false, false, undefined);
+	});
+
+	it('根行「将文件夹添加到 Yuna 对话」以 relPath=「.」+ 根名 label 调用 onAddToChat', () => {
+		// info 根行 rel=''：应映射为 '.' 并携带根显示名，避免下游生成空 tag
+		const rootRow: ExplorerRow = {
+			key: 'rk:',
+			node: { rel: '', name: 'my-project', kind: 'dir', rootKey: 'rk', parent: null, children: [], loaded: true },
+			depth: 0,
+			trail: [],
+			isTruncationMarker: false,
+		};
+		const props = makeProps({ menu: { x: 10, y: 10, row: rootRow } });
+		renderMenu(props);
+		fireEvent.mouseDown(screen.getByText('将文件夹添加到 Yuna 对话'));
+		expect(props.onAddToChat).toHaveBeenCalledWith('.', true, false, 'my-project');
 	});
 
 	it('目录行菜单：含新建组与在文件夹中查找，无打开到侧边', () => {

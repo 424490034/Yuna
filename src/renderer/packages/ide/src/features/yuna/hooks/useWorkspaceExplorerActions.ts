@@ -170,7 +170,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 		pasteEntries: mutations.pasteEntries,
 		trashEntries: mutations.trashEntries,
 		deletePermanentEntries: mutations.deletePermanentEntries,
-		addToChat: (rel, isDir) => {
+		addToChat: (rel, isDir, label) => {
 			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写
 			const refRootKey = effectiveRootKey !== MAIN_ROOT_KEY ? effectiveRootKey : undefined;
 			// info 文件/目录段写入共享 composer 状态：agent 布局进中央/右侧输入栏，editor 布局进右侧模型对话
@@ -182,13 +182,13 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 					setComposerSegments: deps.setComposerSegments,
 				},
 				rel,
-				{ isDirectory: isDir, ...(refRootKey ? { rootKey: refRootKey } : {}) },
+				{ isDirectory: isDir, ...(refRootKey ? { rootKey: refRootKey } : {}), ...(label ? { label } : {}) },
 			);
 			if (!insertedAtCaret) {
 				focusComposer();
 			}
 		},
-		addToNewChat: async (rel, isDir) => {
+		addToNewChat: async (rel, isDir, label) => {
 			// info 参考树引用需带 rootKey，主进程据此在对应参考根下解析路径；主项目缺省不写
 			const refRootKey = effectiveRootKey !== MAIN_ROOT_KEY ? effectiveRootKey : undefined;
 			const r = (await shell.invoke('threads:create')) as { id: string };
@@ -209,7 +209,7 @@ export function buildWorkspaceExplorerActions(deps: WorkspaceExplorerActionDeps)
 			deps.setPlanFileRelPath(null);
 			await deps.loadMessages(r.id);
 			deps.setComposerSegments([
-				{ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}), ...(refRootKey ? { rootKey: refRootKey } : {}) },
+				{ id: newSegmentId(), kind: 'file', path: rel, ...(isDir ? { isDirectory: true } : {}), ...(refRootKey ? { rootKey: refRootKey } : {}), ...(label ? { label } : {}) },
 				{ id: newSegmentId(), kind: 'text', text: '' },
 			]);
 			deps.setInlineResendSegments([]);
