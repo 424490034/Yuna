@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Tag, Spin, Space, Progress, Alert } from 'antd';
+import { Button, Tag, Spin, Space, Progress, Alert, Tooltip } from 'antd';
 import {
   CloseOutlined,
   ReloadOutlined,
@@ -106,24 +106,52 @@ export const KnowledgeDetailPanel = ({
 
   // info 进度轮询：触发重新索引后开始轮询，完成后停止
   const [progressPolling, setProgressPolling] = useState(false);
+  // info 本次触发任务返回的 jobId 列表，用于精确判定终态刷新
+  // info 快速完成的任务（空目录扫描仅十几毫秒）不会产生 hasActive 跃迁，必须按 jobId 判定
+  const [pendingJobIds, setPendingJobIds] = useState<string[]>([]);
   const { progressList, hasActive } = useAIKnowledgeProgress(
     baseId,
     progressPolling && open,
   );
 
-  // info 当进度完成时停止轮询，并刷新统计、健康状态与知识项列表
+  // info 任务终态后停止轮询，并刷新统计、健康状态与知识项列表
+  const refreshAfterJob = useCallback(() => {
+    setProgressPolling(false);
+    // info 刷新统计与索引健康状态
+    fetchStats({ data: { baseId } });
+    fetchHealth({ data: { baseId } });
+    // info 任务进入终态后刷新知识项列表（最终一致性兜底）
+    bumpRefresh();
+  }, [baseId, fetchStats, fetchHealth, bumpRefresh]);
+
+  // info 长任务兜底：当进度完成时（hasActive 跃迁 true→false）停止轮询并刷新
   const prevHasActive = useRef(false);
   useEffect(() => {
     if (prevHasActive.current && !hasActive) {
-      setProgressPolling(false);
-      // info 刷新统计与索引健康状态
-      fetchStats({ data: { baseId } });
-      fetchHealth({ data: { baseId } });
-      // info 任务进入终态后刷新知识项列表（最终一致性兜底）
-      bumpRefresh();
+      setPendingJobIds([]);
+      refreshAfterJob();
     }
     prevHasActive.current = hasActive;
-  }, [hasActive, baseId, fetchStats, fetchHealth, bumpRefresh]);
+  }, [hasActive, refreshAfterJob]);
+
+  // info 快速任务主路径：触发时记录的 jobId 全部到达终态即刷新
+  // info 覆盖「任务在首轮轮询前就已完成」的场景（此时 hasActive 从未变 true，跃迁不触发）
+  useEffect(() => {
+    if (pendingJobIds.length === 0) return;
+    const allSettled = pendingJobIds.every((id) => {
+      const p = progressList.find((item) => item.jobId === id);
+      return (
+        p &&
+        (p.status === 'completed' ||
+          p.status === 'failed' ||
+          p.status === 'cancelled')
+      );
+    });
+    if (allSettled) {
+      setPendingJobIds([]);
+      refreshAfterJob();
+    }
+  }, [pendingJobIds, progressList, refreshAfterJob]);
 
   // info 当前活跃进度（取第一个）
   const currentProgress = progressList.find(
@@ -134,7 +162,11 @@ export const KnowledgeDetailPanel = ({
   // info 重新索引：先扫描目录导入新增文件，再重建既有知识项
   const handleReindex = useCallback(async () => {
     try {
-      await reindex({ data: { baseId } });
+      const res = await reindex({ data: { baseId } });
+      // info 记录任务 jobId，终态时精确刷新列表
+      if (res.data?.jobId) {
+        setPendingJobIds((prev) => [...prev, res.data.jobId]);
+      }
       success('已触发重新索引（含目录扫描）');
       // info 立即启动进度轮询，实时展示扫描与重建进度
       setProgressPolling(true);
@@ -148,7 +180,11 @@ export const KnowledgeDetailPanel = ({
   // info 扫描目录：把 rootPath 下新文件按文件名去重后导入并索引
   const handleScan = useCallback(async () => {
     try {
-      await scanDirectory({ data: { baseId } });
+      const res = await scanDirectory({ data: { baseId } });
+      // info 记录任务 jobId，终态时精确刷新列表
+      if (res.data?.jobId) {
+        setPendingJobIds((prev) => [...prev, res.data.jobId]);
+      }
       success('已触发目录扫描');
       // info 立即启动进度轮询，实时展示扫描进度
       setProgressPolling(true);
@@ -223,40 +259,43 @@ export const KnowledgeDetailPanel = ({
       width={600}
       closeIcon={<CloseOutlined />}
       extra={
-        <Space>
-          <Button
-            icon={<SettingOutlined />}
-            onClick={() => setRagConfigOpen(true)}
-            shape="round"
-          >
-            RAG 配置
-          </Button>
-          <Button
-            icon={<ScanOutlined />}
-            onClick={handleOcrImages}
-            loading={ocrLoading || ocrRequestLoading}
-            shape="round"
-          >
-            OCR 图片识别
-          </Button>
-          <Button
-            icon={<FolderOpenOutlined />}
-            onClick={handleScan}
-            loading={scanLoading}
-            shape="round"
-          >
-            扫描目录
-          </Button>
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={handleReindex}
-            loading={reindexLoading}
-            type="primary"
-            ghost
-            shape="round"
-          >
-            重建索引（并扫描目录）
-          </Button>
+        <Space size={4}>
+          {/* info 操作按钮统一收纳为图标，文字说明用 Tooltip 展示，避免挤压标题区 */}
+          <Tooltip title="RAG 配置">
+            <Button
+              type="text"
+              shape="circle"
+              icon={<SettingOutlined />}
+              onClick={() => setRagConfigOpen(true)}
+            />
+          </Tooltip>
+          <Tooltip title="OCR 图片识别">
+            <Button
+              type="text"
+              shape="circle"
+              icon={<ScanOutlined />}
+              loading={ocrLoading || ocrRequestLoading}
+              onClick={handleOcrImages}
+            />
+          </Tooltip>
+          <Tooltip title="扫描目录">
+            <Button
+              type="text"
+              shape="circle"
+              icon={<FolderOpenOutlined />}
+              loading={scanLoading}
+              onClick={handleScan}
+            />
+          </Tooltip>
+          <Tooltip title="重建索引（并扫描目录）">
+            <Button
+              type="text"
+              shape="circle"
+              icon={<ReloadOutlined />}
+              loading={reindexLoading}
+              onClick={handleReindex}
+            />
+          </Tooltip>
         </Space>
       }
     >

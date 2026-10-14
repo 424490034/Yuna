@@ -1,7 +1,11 @@
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Input, Select } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
+import { Button, Input, Select, Tooltip } from 'antd';
+import {
+  HistoryOutlined,
+  PlusOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 import { Color } from '../../../../../styles/Color';
 import { useAIKnowledgeRestore } from '../../../../../apis/ai/knowledge';
@@ -80,25 +84,34 @@ export const KnowledgeHeader = ({
           }}
           className="mac-search"
         />
-        <Button onClick={() => setRestoreOpen(true)} shape="round" size="large">
-          恢复知识库
-        </Button>
-        <Button
-          onClick={onOpenVectorModelManager}
-          shape="round"
-          size="large"
-          icon={<SettingOutlined />}
-        >
-          向量模型管理
-        </Button>
-        <Button
-          type="primary"
-          onClick={handleCreate}
-          shape="round"
-          size="large"
-        >
-          新建知识库
-        </Button>
+        {/* info 操作按钮收纳为图标，文字说明用 Tooltip 展示，避免头部拥挤 */}
+        <Tooltip title="恢复知识库">
+          <Button
+            type="text"
+            shape="circle"
+            size="large"
+            icon={<HistoryOutlined />}
+            onClick={() => setRestoreOpen(true)}
+          />
+        </Tooltip>
+        <Tooltip title="向量模型管理">
+          <Button
+            type="text"
+            shape="circle"
+            size="large"
+            icon={<SettingOutlined />}
+            onClick={onOpenVectorModelManager}
+          />
+        </Tooltip>
+        <Tooltip title="新建知识库">
+          <Button
+            type="primary"
+            shape="circle"
+            size="large"
+            icon={<PlusOutlined />}
+            onClick={handleCreate}
+          />
+        </Tooltip>
       </Actions>
 
       {/* info 恢复知识库弹窗 */}

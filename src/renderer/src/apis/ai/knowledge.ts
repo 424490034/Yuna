@@ -133,7 +133,7 @@ export const useAIKnowledgeChunkList = (initConfig?: AIKnowledgeChunkListRequest
 
 // info 重新索引
 export const useAIKnowledgeReindex = () =>
-  useRequest<void, { baseId: number }>(
+  useRequest<AIKnowledgeScanDirectoryResponse, { baseId: number }>(
     {
       url: NodeIPCServerUrl.AIKnowledgeReindex,
       method: 'post',
