@@ -3434,7 +3434,8 @@ function AppMainWorkspaceInner() {
           cliId,
           // info 会话工作区：CLI 工具执行以当前工作区为根（缺省时主进程回落自身 cwd）
           ...(workspace ? { cwd: workspace } : {}),
-        });
+          // info ACP 握手+session/new（opencode 首启含 shim 冷启动实测 47s），覆盖默认 30s 超时
+        }, { timeout: 120_000 });
         const data = res.data as {
           acpSessionId?: string;
           models?: unknown[];

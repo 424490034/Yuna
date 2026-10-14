@@ -548,6 +548,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				const res = await axiosInstance.post(
 					NodeIPCServerUrl.CodeCliAcpPrompt,
 					{ threadId: targetThreadId, blocks: [{ type: 'text', text }] },
+					// info ACP 回合同步等待 stopReason（模型响应可达数分钟），覆盖默认 30s 超时
+					{ timeout: 180_000 },
 				);
 				const data = res.data as { queued?: boolean; error?: { message?: string } } | undefined;
 				if (data?.error) {
