@@ -74,7 +74,8 @@ describe('codeCliAcp handlers', () => {
     });
     const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'claude-code' } as never);
     expect('acpSessionId' in result ? result.acpSessionId : undefined).toBe('sid-1');
-    expect(mockService.startSession).toHaveBeenCalledWith('t1', 'claude-code');
+    // info cwd 未传时回落主进程 cwd（第三参始终透传解析后的工作目录）
+    expect(mockService.startSession).toHaveBeenCalledWith('t1', 'claude-code', process.cwd());
   });
 
   // info prompt 缺 blocks → 错误出口
@@ -128,6 +129,38 @@ describe('codeCliAcp handlers', () => {
     chatRpcMock.persistIdeAcpBinding({ threadId: 't7', cliId: 'claude-code', acpSessionId: 'sid-1', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
     await handlers.acpCloseHandler({ threadId: 't7' });
     expect(chatRpcMock.readIdeAcpBinding('t7')).toBeNull();
+  });
+
+  // info HTTP 通道入参解包：requestBody.body 携带真实入参（nodeServer registerRouter 统一形状）
+  it('HTTP 通道 requestBody.body 解包 start-session', async () => {
+    (mockService.startSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    const result = await handlers.acpStartSessionHandler({
+      requestBody: { body: { threadId: 't-http', cliId: 'opencode', cwd: process.cwd() } },
+    } as never);
+    expect('acpSessionId' in result ? result.acpSessionId : undefined).toBe('sid-1');
+    expect(mockService.startSession).toHaveBeenCalledWith('t-http', 'opencode', process.cwd());
+  });
+
+  // info HTTP 通道 prompt 解包
+  it('HTTP 通道 requestBody.body 解包 prompt', async () => {
+    (mockService.prompt as jest.Mock).mockResolvedValue({ queued: false });
+    const result = await handlers.acpPromptHandler({
+      requestBody: { body: { threadId: 't1', blocks: [{ type: 'text', text: 'hi' }] } },
+    } as never);
+    expect(result).toMatchObject({ queued: false });
+    expect(mockService.prompt).toHaveBeenCalledWith('t1', [{ type: 'text', text: 'hi' }]);
+  });
+
+  // info HTTP 通道 stop/config/permission/state/close 全路由解包（抽样校验）
+  it('HTTP 通道解包 stop 与 close', async () => {
+    (mockService as unknown as { stopTurn: jest.Mock }).stopTurn = jest.fn();
+    (mockService as unknown as { closeSession: jest.Mock }).closeSession = jest.fn().mockResolvedValue(undefined);
+    await handlers.acpStopHandler({ requestBody: { body: { threadId: 't1' } } } as never);
+    expect((mockService as unknown as { stopTurn: jest.Mock }).stopTurn).toHaveBeenCalledWith('t1');
+    await handlers.acpCloseHandler({ requestBody: { body: { threadId: 't1' } } } as never);
+    expect(chatRpcMock.readIdeAcpBinding('t1')).toBeNull();
   });
 });
 
