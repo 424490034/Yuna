@@ -4185,14 +4185,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-width: 0;
 }
 
-/* 左侧竖条：固定窄宽，hover 气泡以它为定位基准 */
+/* 左侧竖条：固定窄宽 + 固定高度（15 × 20px），不随面板高度动态换算；矮于面板时垂直居中 */
 .ref-turn-timeline {
   position: relative;
   flex: 0 0 auto;
   width: 18px;
+  height: 300px;
+  align-self: center;
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 /* 圆点滚动区：超出 15 个时内部滚动，滚动条完全隐藏 */
@@ -4219,6 +4220,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-turn-timeline-slot {
   position: relative;
   flex: 0 0 auto;
+  height: 20px;
   display: flex;
   align-items: center;
   justify-content: center;

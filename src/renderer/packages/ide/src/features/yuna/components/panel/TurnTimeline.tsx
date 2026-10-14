@@ -115,7 +115,6 @@ function TurnTimelineImpl({ turns, activeIndex, onSelect }: TurnTimelineProps) {
 							<div
 								key={turn.index}
 								className="ref-turn-timeline-slot"
-								style={{ height: `${SLOT_PX}px` }}
 								data-msg-index={turn.index}
 								onMouseEnter={() => onSlotMouseEnter(position)}
 							>
