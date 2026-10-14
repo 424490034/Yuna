@@ -108,13 +108,13 @@ cpSync(
 cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
 console.log('[bundle-ide-tool] staging 源码已同步');
 
-// info 2. package.json 缺失时从 omp-poc 读取 引擎版本写入（bun add 用）
+// info 2. package.json 缺失时从 ide-tool-poc 读取 引擎版本写入（bun add 用）
 const stagingPackageJson = path.join(staging, 'package.json');
 if (!existsSync(stagingPackageJson)) {
   const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
   const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
   if (!engineVersion) {
-    console.error('[bundle-ide-tool] 无法从 omp-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
+    console.error('[bundle-ide-tool] 无法从 ide-tool-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
     process.exit(1);
   }
   writeFileSync(

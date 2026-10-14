@@ -1,7 +1,7 @@
 // info 从 omp 包 dump 工具目录的 name/description/parameters（TypeBox 即 JSON Schema）
 // info Phase 1 五件套 + Phase 2 扩展（bash/ast_grep/ast_edit）
-// info 产物：build/omp-poc/generated/ide-tool-catalog.json → 拷贝到 src/main/utils/ai/tools/ide/proxy/
-// info 运行：bun build/omp-poc/dump-tools.ts
+// info 产物：build/ide-tool-poc/generated/ide-tool-catalog.json → 拷贝到 src/main/utils/ai/tools/ide/proxy/
+// info 运行：bun build/ide-tool-poc/dump-tools.ts
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 

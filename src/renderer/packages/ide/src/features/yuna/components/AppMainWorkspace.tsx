@@ -296,6 +296,7 @@ import {
 } from '../utils/initialWindowTheme';
 import { useI18n } from '../i18n';
 import { hideBootSplash } from '../utils/bootSplash';
+import { readYunaQueryFlag, readYunaQueryText } from '../utils/yunaQueryParams';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
 import { useOpenClawCatalogBridge } from '../hooks/useOpenClawCatalogBridge';
 import {
@@ -455,53 +456,6 @@ export function AppMainWorkspace() {
 }
 
 /**
- * 从 URL 查询参数读取布尔标志：同时兼容 search 段（Electron 独立窗口）与
- * hash 段（HashRouter 场景 ide.html#/yuna?terminalWindow=1）
- */
-function readYunaQueryFlag(key: string): boolean {
-  try {
-    if (new URLSearchParams(window.location.search).get(key) === '1') {
-      return true;
-    }
-    const hash = window.location.hash || '';
-    const queryIdx = hash.indexOf('?');
-    if (
-      queryIdx >= 0 &&
-      new URLSearchParams(hash.slice(queryIdx + 1)).get(key) === '1'
-    ) {
-      return true;
-    }
-  } catch {
-    /* ignore */
-  }
-  return false;
-}
-
-/**
- * 从 URL 查询参数读取字符串值（同样兼容 search 段与 hash 段）；
- * 缺省返回空串，供独立窗口的路径类种子参数（如 projectPath）使用
- */
-function readYunaQueryText(key: string): string {
-  try {
-    const fromSearch = new URLSearchParams(window.location.search).get(key);
-    if (fromSearch) {
-      return fromSearch;
-    }
-    const hash = window.location.hash || '';
-    const queryIdx = hash.indexOf('?');
-    if (queryIdx >= 0) {
-      const fromHash = new URLSearchParams(hash.slice(queryIdx + 1)).get(key);
-      if (fromHash) {
-        return fromHash;
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return '';
-}
-
-/**
  * 独立终端窗口 surface：复用 chrome slices 初始化，渲染 TerminalWindowSurface
  * @param projectPath 调用方工作区根，作为新终端会话的缺省工作目录
  */
@@ -516,6 +470,26 @@ function AppTerminalWindowSurface({
   const { shell, t, setLocale } = useAppShellChromeCore();
   /** 主题上下文（独立窗口加载时同步 settings 中的语言/配色） */
   const { setColorMode, setAppearanceSettings } = useAppShellChromeTheme();
+  /**
+   * 缺省 cwd 种子：初始取打开 URL 的 projectPath；
+   * 主进程在「复用命中」的聚焦分支推送新根时刷新（已开终端会话不迁移，此后新建的终端落新项目）
+   */
+  const [terminalProjectPath, setTerminalProjectPath] = useState(projectPath);
+
+  // info 订阅主进程推送的打开参数：终端窗口按 host+kind 唯一复用、聚焦命中时不重载页面，
+  // info URL 参数只在建窗时生效，故必须靠推送刷新缺省 cwd 种子
+  useEffect(() => {
+    const subscribe = shell?.subscribeIdeOpenParams;
+    if (!subscribe) {
+      return undefined;
+    }
+    return subscribe((payload) => {
+      const next = typeof payload?.projectPath === 'string' ? payload.projectPath.trim() : '';
+      if (next) {
+        setTerminalProjectPath(next);
+      }
+    });
+  }, [shell]);
 
   // info 独立窗口加载时从 settings 拉取语言与配色，保持界面主题一致
   useEffect(() => {
@@ -555,7 +529,7 @@ function AppTerminalWindowSurface({
     <TerminalWindowSurface
       t={t}
       forceStartPage={startPage}
-      projectPath={projectPath}
+      projectPath={terminalProjectPath}
     />
   );
 }

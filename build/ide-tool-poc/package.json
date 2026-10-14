@@ -1,5 +1,5 @@
 {
-  "name": "omp-poc",
+  "name": "ide-tool-poc",
   "private": true,
   "type": "module",
   "dependencies": {
