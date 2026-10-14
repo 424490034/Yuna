@@ -58,6 +58,49 @@ export class JobStore {
     }
   }
 
+  // info 数据库行（snake_case 列）转 Job 对象（camelCase 字段）
+  // info SELECT * 返回的列名与 Job 类型不一致，不做映射会导致 maxRetries/baseId 为 undefined（调度循环静默卡死）
+  private mapRow(row: Record<string, unknown> | undefined): Job | undefined {
+    if (!row) return undefined;
+
+    // info metadata 以 JSON 字符串落库，读出时还原为对象（非法 JSON 容错为 undefined）
+    let metadata: Record<string, unknown> | undefined;
+    if (typeof row.metadata === 'string' && row.metadata.length > 0) {
+      try {
+        metadata = JSON.parse(row.metadata) as Record<string, unknown>;
+      } catch {
+        metadata = undefined;
+      }
+    } else if (row.metadata && typeof row.metadata === 'object') {
+      metadata = row.metadata as Record<string, unknown>;
+    }
+
+    return {
+      id: row.id as string,
+      type: row.type as Job['type'],
+      status: row.status as Job['status'],
+      baseId: row.base_id as number,
+      itemId: (row.item_id as string | null) ?? undefined,
+      idempotencyKey: (row.idempotency_key as string | null) ?? undefined,
+      progress: (row.progress as number) ?? 0,
+      error: (row.error as string | null) ?? undefined,
+      createdAt: row.created_at as number,
+      updatedAt: row.updated_at as number,
+      startedAt: (row.started_at as number | null) ?? undefined,
+      completedAt: (row.completed_at as number | null) ?? undefined,
+      retryCount: (row.retry_count as number) ?? 0,
+      maxRetries: (row.max_retries as number) ?? 3,
+      metadata,
+    };
+  }
+
+  // info 批量映射查询结果
+  private mapRows(rows: Record<string, unknown>[]): Job[] {
+    return rows
+      .map((row) => this.mapRow(row))
+      .filter((job): job is Job => job !== undefined);
+  }
+
   // info 创建任务
   createJob(
     type: JobType,
@@ -172,43 +215,48 @@ export class JobStore {
 
   // info 获取待处理任务
   getPendingJobs(limit: number = 10): Job[] {
-    return this.db
+    const rows = this.db
       .prepare(
         'SELECT * FROM knowledge_jobs WHERE status = ? ORDER BY created_at ASC LIMIT ?',
       )
-      .all('pending', limit) as Job[];
+      .all('pending', limit) as Record<string, unknown>[];
+    return this.mapRows(rows);
   }
 
   // info 获取运行中任务
   getRunningJobs(): Job[] {
-    return this.db
+    const rows = this.db
       .prepare('SELECT * FROM knowledge_jobs WHERE status = ?')
-      .all('running') as Job[];
+      .all('running') as Record<string, unknown>[];
+    return this.mapRows(rows);
   }
 
   // info 根据 ID 获取任务
   getJobById(id: string): Job | undefined {
-    return this.db
+    const row = this.db
       .prepare('SELECT * FROM knowledge_jobs WHERE id = ?')
-      .get(id) as Job | undefined;
+      .get(id) as Record<string, unknown> | undefined;
+    return this.mapRow(row);
   }
 
   // info 根据幂等键获取任务
   getJobByIdempotencyKey(key: string): Job | undefined {
-    return this.db
+    const row = this.db
       .prepare(
         'SELECT * FROM knowledge_jobs WHERE idempotency_key = ? ORDER BY created_at DESC LIMIT 1',
       )
-      .get(key) as Job | undefined;
+      .get(key) as Record<string, unknown> | undefined;
+    return this.mapRow(row);
   }
 
   // info 根据知识库 ID 获取任务列表
   getJobsByBaseId(baseId: number, limit: number = 50): Job[] {
-    return this.db
+    const rows = this.db
       .prepare(
         'SELECT * FROM knowledge_jobs WHERE base_id = ? ORDER BY created_at DESC LIMIT ?',
       )
-      .all(baseId, limit) as Job[];
+      .all(baseId, limit) as Record<string, unknown>[];
+    return this.mapRows(rows);
   }
 
   // info 清理旧任务（默认保留7天）

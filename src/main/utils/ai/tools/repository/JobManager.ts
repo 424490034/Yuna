@@ -210,7 +210,10 @@ class JobManager {
     // info 报告任务开始
     this.updateJobProgress(job.id, 0, '任务开始');
 
-    while (retries <= job.maxRetries) {
+    // info 重试上限兜底：maxRetries 异常缺失时回退默认值，避免调度循环静默跳过任务
+    const maxRetries = job.maxRetries ?? 3;
+
+    while (retries <= maxRetries) {
       try {
         await this.dispatchJob(job);
 

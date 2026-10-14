@@ -31,14 +31,18 @@ import { writeTextFileAtomicSync } from '../../../core/textEncoding';
 import { buildUnifiedDiff } from '../agentSnapshotCore';
 import {
   applyChunkToWorkspace,
+  buildPendingPatchesForThread,
   clearIdeAgentSnapshotStore,
   listSnapshotPaths,
+  recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
+  type ShellGitDirtyState,
 } from '../agentSnapshotService';
 
 const readFileMock = fs.readFile as unknown as jest.Mock;
 const readRootMock = readIdeWorkspaceRoot as unknown as jest.Mock;
 const writeSyncMock = writeTextFileAtomicSync as unknown as jest.Mock;
+const originalPlatform = process.platform;
 
 /** 让 fs.readFile 返回指定文本（utf8 buffer）；null 表示文件不存在（ENOENT） */
 function stubDisk(text: string | null): void {
@@ -47,6 +51,26 @@ function stubDisk(text: string | null): void {
     return;
   }
   readFileMock.mockResolvedValue(Buffer.from(text, 'utf8'));
+}
+
+// info 每例后复位平台判定：归属排除键的大小写归一化按 process.platform 分支，用例可改写模拟其他平台
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+});
+
+/** 构造 shell 对账脏状态（before=命令前缓存内容，after=命令后缓存内容；null=不在该时点脏集） */
+function makeDirtyState(
+  wsRel: string,
+  before: string | null,
+  after: string | null,
+): { beforeState: ShellGitDirtyState; afterState: ShellGitDirtyState } {
+  const make = (content: string | null): ShellGitDirtyState => ({
+    topLevel: '/ws',
+    entries: content === null ? [] : [{ repoRel: wsRel, wsRel }],
+    contentByWsPath: new Map([[wsRel, content]]),
+    encodingByWsPath: new Map(),
+  });
+  return { beforeState: make(before), afterState: make(after) };
 }
 
 describe('agentSnapshotService 补丁应用过期放行', () => {
@@ -124,5 +148,95 @@ describe('agentSnapshotService 补丁应用过期放行', () => {
     expect(writeSyncMock.mock.calls[0][0]).toBe(path.resolve('D:/proj', 'd.ts'));
     // info 全程未回落全局根
     expect(readRootMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('agentSnapshotService shell 对账跨会话归属排除', () => {
+  beforeEach(() => {
+    clearIdeAgentSnapshotStore();
+    readRootMock.mockReturnValue('/ws');
+    readFileMock.mockReset();
+    writeSyncMock.mockReset();
+  });
+
+  /** 让对账路径的磁盘读取返回指定内容 */
+  function stubDiskContent(content: string | null): void {
+    if (content === null) {
+      readFileMock.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      return;
+    }
+    readFileMock.mockResolvedValue(Buffer.from(content, 'utf8'));
+  }
+
+  it('其他线程会话表已含该文件：本会话 shell 对账不登记', async () => {
+    // info 并行会话（另一线程）的写前快照登记：内容与命令窗口内磁盘状态一致（并行会话写入后未再变动）
+    stubDiskContent('B-parallel-written');
+    await registerSnapshotBeforeWrite('t-other', 'x.ts');
+    expect(listSnapshotPaths('t-other')).toEqual(['x.ts']);
+
+    // info 本会话命令窗口内该文件被并行会话改写：命令前 dirty（内容 A），命令后仍 dirty（内容 B）
+    const { beforeState, afterState } = makeDirtyState('x.ts', 'A-before', 'B-parallel-written');
+    stubDiskContent('B-parallel-written');
+    await recordShellWorkspaceSnapshots('t-self', '/ws', beforeState, afterState);
+
+    // info 归属并行会话：本会话不登记；并行会话自身登记不受影响
+    expect(listSnapshotPaths('t-self')).toEqual([]);
+    expect(listSnapshotPaths('t-other')).toEqual(['x.ts']);
+  });
+
+  it('其他线程会话表未含该文件：窗口内命令造成的脏变化照常登记（单会话语义回归）', async () => {
+    const { beforeState, afterState } = makeDirtyState('y.ts', 'A-before', 'B-command-changed');
+    stubDiskContent('B-command-changed');
+    await recordShellWorkspaceSnapshots('t-solo', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-solo')).toEqual(['y.ts']);
+    const patches = await buildPendingPatchesForThread('t-solo');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].relPath).toBe('y.ts');
+  });
+
+  it('命令前未脏、命令后新脏（clean→dirty）且无人认领：以命令前状态（不存在）为基线登记', async () => {
+    const { beforeState, afterState } = makeDirtyState('n.ts', null, 'B-newly-dirty');
+    stubDiskContent('B-newly-dirty');
+    await recordShellWorkspaceSnapshots('t-new', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-new')).toEqual(['n.ts']);
+  });
+
+  it('其他线程登记的工作区根不同（多工作区同仓）：按绝对路径比对仍归属并行会话', async () => {
+    // info 并行会话根在子目录：同一物理文件在两侧工作区的相对路径不同（x.ts vs p/x.ts），绝对路径同指一个文件
+    stubDiskContent('B-parallel-written');
+    await registerSnapshotBeforeWrite('t-other-ws', 'x.ts', '/ws/p');
+    expect(listSnapshotPaths('t-other-ws')).toEqual(['x.ts']);
+
+    const { beforeState, afterState } = makeDirtyState(
+      'p/x.ts',
+      'A-before',
+      'B-parallel-written',
+    );
+    stubDiskContent('B-parallel-written');
+    await recordShellWorkspaceSnapshots('t-self-ws', '/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-self-ws')).toEqual([]);
+    expect(listSnapshotPaths('t-other-ws')).toEqual(['x.ts']);
+  });
+
+  it('win32 平台：路径大小写不一致仍判定归属并行会话', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+
+    // info 并行会话登记的绝对路径大小写与本会话解析结果不同（win32 盘符/目录大小写不敏感）
+    stubDiskContent('B-parallel-written');
+    await registerSnapshotBeforeWrite('t-other-case', 'src/X.ts', 'D:/ws');
+    expect(listSnapshotPaths('t-other-case')).toEqual(['src/X.ts']);
+
+    const { beforeState, afterState } = makeDirtyState(
+      'src/X.ts',
+      'A-before',
+      'B-parallel-written',
+    );
+    stubDiskContent('B-parallel-written');
+    await recordShellWorkspaceSnapshots('t-self-case', 'd:/ws', beforeState, afterState);
+
+    expect(listSnapshotPaths('t-self-case')).toEqual([]);
   });
 });

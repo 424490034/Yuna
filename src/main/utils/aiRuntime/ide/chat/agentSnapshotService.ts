@@ -333,9 +333,45 @@ async function readGitHeadTextOrNull(
   }
 }
 
+/** 路径归属比对键（Windows 盘符/路径不区分大小写；统一斜杠分隔） */
+function pathClaimKey(absPath: string): string {
+  const normalized = absPath.replace(/\\/g, '/');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
 /**
- * shell 命令前后脏状态对账：仅对内容实际变化的文件登记快照
+ * 收集其他线程已登记的绝对路径集合（shell 对账归属排除用）
+ * 并行会话的文件工具写前登记是同步先行的：文件内容变化前登记必已在场，
+ * 本集合即「该文件已被并行会话认领」的判据；多工作区同仓场景按绝对路径比对，不按相对路径
+ * @param threadId 当前线程 id（自身条目不计入）
+ */
+function collectOtherSessionClaimedAbsPaths(threadId: string): Set<string> {
+  const claimed = new Set<string>();
+  const collect = (entries: SnapshotEntry[]): void => {
+    for (const entry of entries) {
+      claimed.add(pathClaimKey(entry.absPath));
+    }
+  };
+  for (const [otherThreadId, session] of sessionCache) {
+    if (otherThreadId !== threadId) {
+      collect(session.entries);
+    }
+  }
+  // info store 兜底：上轮运行遗留的其他线程登记（未进内存缓存的线程）同样视为认领
+  const store = readStore();
+  for (const [otherThreadId, entries] of Object.entries(store.sessions)) {
+    if (otherThreadId === threadId || sessionCache.has(otherThreadId)) {
+      continue;
+    }
+    collect(entries);
+  }
+  return claimed;
+}
+
+/**
+ * shell 命令前后脏状态对账：仅对内容实际变化且未被其他会话认领的文件登记快照
  * 命令前已 dirty → 以命令前内容为基线；命令后新 dirty → 以 HEAD 版本为基线；内容无变化跳过
+ * 已被其他线程登记的文件归属那个会话的审阅队列，本会话跳过（防并行会话在途改动混入本会话审阅/回退范围）
  * 全程异步；登记批量落库（persistSession 移出循环，大脏集不再逐条全量写盘）
  * @param threadId 线程 id
  * @param root 工作区绝对路径
@@ -363,6 +399,9 @@ export async function recordShellWorkspaceSnapshots(
     orderedEntries.push(entry);
   }
   const session = getSession(threadId);
+  // info 归属排除集：其他线程已登记的文件归并行会话审阅（空脏集不查表）
+  const claimedByOtherSessions =
+    orderedEntries.length > 0 ? collectOtherSessionClaimedAbsPaths(threadId) : new Set<string>();
   let changed = false;
   for (const entry of orderedEntries) {
     const previousContent = beforeState?.contentByWsPath.has(entry.wsRel)
@@ -385,6 +424,10 @@ export async function recordShellWorkspaceSnapshots(
     // info 按本线程工作区根解析（root 为调用方传入的线程根，不读全局「上次工作区」）
     const resolved = resolveWorkspaceAbs(entry.wsRel, root);
     if (!resolved) {
+      continue;
+    }
+    // info 已被其他会话认领：并行会话文件工具写前已同步登记，本会话对账跳过不重复认领
+    if (claimedByOtherSessions.has(pathClaimKey(resolved.absPath))) {
       continue;
     }
     registerSnapshot(
