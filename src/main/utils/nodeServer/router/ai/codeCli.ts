@@ -24,6 +24,16 @@ import {
   startHermesDashboardHandler,
   stopHermesDashboardHandler,
   getHermesDashboardStatusHandler,
+  acpStartSessionHandler,
+  acpPromptHandler,
+  acpStopHandler,
+  acpPermissionConfirmHandler,
+  acpPermissionListHandler,
+  acpConfigSetHandler,
+  acpQueueManageHandler,
+  acpWakeHandler,
+  acpCloseHandler,
+  acpSetEnabledHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -50,4 +60,15 @@ export default {
   [NodeIPCServerUrl.CodeCliHermesDashboardStart]: startHermesDashboardHandler,
   [NodeIPCServerUrl.CodeCliHermesDashboardStop]: stopHermesDashboardHandler,
   [NodeIPCServerUrl.CodeCliHermesDashboardGetStatus]: getHermesDashboardStatusHandler,
+  // info 编码 CLI ACP 对话路由
+  [NodeIPCServerUrl.CodeCliAcpStartSession]: acpStartSessionHandler,
+  [NodeIPCServerUrl.CodeCliAcpPrompt]: acpPromptHandler,
+  [NodeIPCServerUrl.CodeCliAcpStop]: acpStopHandler,
+  [NodeIPCServerUrl.CodeCliAcpPermissionConfirm]: acpPermissionConfirmHandler,
+  [NodeIPCServerUrl.CodeCliAcpPermissionList]: acpPermissionListHandler,
+  [NodeIPCServerUrl.CodeCliAcpConfigSet]: acpConfigSetHandler,
+  [NodeIPCServerUrl.CodeCliAcpQueueManage]: acpQueueManageHandler,
+  [NodeIPCServerUrl.CodeCliAcpWake]: acpWakeHandler,
+  [NodeIPCServerUrl.CodeCliAcpClose]: acpCloseHandler,
+  [NodeIPCServerUrl.CodeCliAcpSetEnabled]: acpSetEnabledHandler,
 };

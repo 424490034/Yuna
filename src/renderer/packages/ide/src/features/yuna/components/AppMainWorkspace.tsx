@@ -17,6 +17,9 @@ import {
   type RefObject,
 } from 'react';
 import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditorNS } from 'monaco-editor';
+// info 编码 CLI ACP 会话启动直连 nodeServer（T20；发送分流在 useStreamingChat）
+import { axiosInstance } from '../../../config/setupAxios';
+import { NodeIPCServerUrl } from '../../../consts/request';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
@@ -250,6 +253,11 @@ import type { AgentTurnFileChanges } from '../utils/agentTurnFileChanges';
 import { useThreadActions } from '../hooks/useThreadActions';
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
+// info 编码 CLI ACP 菜单数据源与选择器合成（T20 入口接线）
+import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
+import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
+// info ACP 流式外部 store（T22：切线程同步可见线程，流式区/usage_bar 订阅组件消费）
+import { setAcpVisibleThreadId } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
@@ -1150,6 +1158,15 @@ function AppMainWorkspaceInner() {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   /** Composer 知识库多选状态（+ 菜单展开时拉列表；已选 id 随 chat:send 透传注入 system 上下文） */
   const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
+  /** 编码 CLI ACP 绑定表（T20 发送分流：threadId → binding；随 loadMessages 与选择回调维护） */
+  const codeCliAcpBindingsRef = useRef<Record<string, import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding>>({});
+  /** ACP 菜单数据源（configs 快照 + 供应商启用态；菜单展开时刷新） */
+  const codeCliAcpMenuConfigs = useAcpMenuSource(plusMenuOpen);
+  /** ACP 选择器菜单项（三级条件链合成：安装 → 供应商启用 → ACP 开关；入口渲染由父层按 hasConversation 控制） */
+  const codeCliMenuItems = useAcpCliMenu({
+    configs: codeCliAcpMenuConfigs.configs,
+    providerActiveMap: codeCliAcpMenuConfigs.providerActiveMap,
+  });
   /** 自动更新状态 */
   const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus | null>(
     null,
@@ -1328,6 +1345,8 @@ function AppMainWorkspaceInner() {
     setAwaitingReply,
     setStreamingThreadId,
     streamStartedAtRef,
+    // info 编码 CLI ACP 绑定表（T20 发送分流数据源）
+    codeCliAcpBindingsRef,
   });
 
   useStreamingChatSubscription({
@@ -1384,6 +1403,8 @@ function AppMainWorkspaceInner() {
     syncTeamSessionIfDrifted,
     markThreadUnread: markAgentThreadUnread,
     workspaceRoot: workspace,
+    // info 编码 CLI ACP 事件接入（T21：gen 门控初始值；折叠写入 acpStreamStore，T22 订阅组件消费）
+    codeCliAcpBindingsRef,
   });
 
   /** 当前布局模式（agent / editor） */
@@ -2795,8 +2816,19 @@ function AppMainWorkspaceInner() {
     (
       msgs: ChatMessage[],
       threadId: string,
-      extra?: { teamSession?: unknown; agentSession?: unknown },
+      extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown },
     ) => {
+      // info T20：恢复本线程 ACP 绑定（发送分流数据源；无绑定时清除残留防止误分流）
+      if (extra?.codeCliAcpBinding && typeof extra.codeCliAcpBinding === 'object') {
+        codeCliAcpBindingsRef.current = {
+          ...codeCliAcpBindingsRef.current,
+          [threadId]: extra.codeCliAcpBinding as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding,
+        };
+      } else if (codeCliAcpBindingsRef.current[threadId]) {
+        const next = { ...codeCliAcpBindingsRef.current };
+        delete next[threadId];
+        codeCliAcpBindingsRef.current = next;
+      }
       restoreFileChangesState(threadId, msgs, threadId);
       // 切换 thread / 启动加载消息后，同步一次"还能撤销"的真实集合，
       // 让对话流折叠条与右侧 ai-changes 面板的撤销按钮按真实快照状态置灰。
@@ -2852,6 +2884,8 @@ function AppMainWorkspaceInner() {
     if (!shell || !currentId) {
       return;
     }
+    // info ACP 可见线程随切换同步（T22：store 驱动流式区/usage_bar 订阅组件）
+    setAcpVisibleThreadId(currentId);
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
@@ -3351,6 +3385,65 @@ function AppMainWorkspaceInner() {
   const handleOpenAutoUpdate = useCallback(
     () => openSettingsPage('autoUpdate'),
     [openSettingsPage],
+  );
+
+  /** 打开编码 CLI 设置页（+ 菜单 codecli 子菜单 footer 引导入口） */
+  const handleOpenCodeCliSettings = useCallback(() => openSettingsPage('codeCli'), [openSettingsPage]);
+
+  /** 选中编码 CLI 启动 ACP 会话（T20）：确保目标会话 → start-session → 绑定写 ref → 提示可发消息 */
+  const handleSelectCodeCli = useCallback(
+    async (cliId: string) => {
+      if (!shell) {
+        return;
+      }
+      // info 确保目标会话：仅新会话可选 CLI（入口已按 hasConversation 锁定），无 currentId 时自动创建
+      let targetThreadId = currentId;
+      if (!targetThreadId) {
+        try {
+          const created = (await shell.invoke('threads:create')) as { id: string };
+          if (!created?.id) {
+            return;
+          }
+          targetThreadId = created.id;
+          await refreshThreads();
+          setCurrentId(created.id);
+        } catch {
+          return;
+        }
+      }
+      try {
+        const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
+          threadId: targetThreadId,
+          cliId,
+        });
+        const data = res.data as {
+          acpSessionId?: string;
+          error?: { message?: string };
+        };
+        if (data?.error || !data?.acpSessionId) {
+          showTransientToast(false, data?.error?.message || t('app.codeCliAcpStartFailed'));
+          return;
+        }
+        // info 绑定写入 ref：随后的 sendMessage 立即按 ACP 会话分流
+        codeCliAcpBindingsRef.current = {
+          ...codeCliAcpBindingsRef.current,
+          [targetThreadId]: {
+            threadId: targetThreadId,
+            // info 菜单项 cliId 源自 CodeCli preset id（选择器数据源），此处收敛类型
+            cliId: cliId as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding['cliId'],
+            acpSessionId: data.acpSessionId,
+            model: null,
+            mode: null,
+            gen: 0,
+            cwd: '',
+          },
+        };
+        showTransientToast(true, t('app.codeCliAcpStarted'));
+      } catch (e) {
+        showTransientToast(false, e instanceof Error ? e.message : String(e));
+      }
+    },
+    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t],
   );
 
   /** 切换左侧栏显隐 */
@@ -8591,6 +8684,10 @@ function AppMainWorkspaceInner() {
                 atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
               }
             }}
+            // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
+            codeCliItems={hasConversation ? undefined : codeCliMenuItems}
+            onSelectCodeCli={handleSelectCodeCli}
+            onOpenCodeCliSettings={handleOpenCodeCliSettings}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}

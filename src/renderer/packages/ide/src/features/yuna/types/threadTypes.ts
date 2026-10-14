@@ -89,7 +89,7 @@ export type ChatMessage = {
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];
 	/** 旁注标记（后台任务结果投递 / 上下文压缩提示）；渲染层据此渲染系统卡片而非普通用户气泡 */
-	meta?: { asyncJob?: ChatAsyncJobMeta; compaction?: ChatCompactionMeta };
+	meta?: { asyncJob?: ChatAsyncJobMeta; compaction?: ChatCompactionMeta; codecliAcp?: { cliId: string } };
 };
 
 /**

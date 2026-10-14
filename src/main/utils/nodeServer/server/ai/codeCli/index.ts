@@ -29,3 +29,17 @@ export {
   stopHermesDashboardHandler,
   getHermesDashboardStatusHandler,
 } from './hermesDashboard';
+export {
+  acpStartSessionHandler,
+  acpPromptHandler,
+  acpStopHandler,
+  acpPermissionConfirmHandler,
+  acpPermissionListHandler,
+  acpConfigSetHandler,
+  acpQueueManageHandler,
+  acpWakeHandler,
+  acpCloseHandler,
+  acpSetEnabledHandler,
+  acpDisposeHandler,
+  setAcpEventPublisher,
+} from '../codeCliAcp';

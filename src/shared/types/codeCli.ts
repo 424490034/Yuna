@@ -49,6 +49,8 @@ export interface CodeCliToolPreset {
   // info npm 后端必需的 peer 依赖校验对：传递性 peer 不会被 npm 自动安装，
   // info 安装/升级复验时从已装目录按运行时解析链校验，缺失判定安装不完整（如 DSH 的 dsh-scope）
   requiredPeer?: { host: string; peer: string };
+  // info ACP 对话接入预设（存在即可在 yuna 对话中启用该 CLI 的 ACP 会话）
+  acp?: CodeCliAcpPreset;
 }
 
 // info 工具定义（除派生字段 miseTool 外），pipx extras 由推导消费后不落入 preset
@@ -56,6 +58,37 @@ export type CodeCliToolDefinition = Omit<CodeCliToolPreset, 'miseTool'> & {
   // info pipx 安装所需 extras（如 hermes 的 web 内置能力）
   pipxExtras?: readonly string[];
 };
+
+// info CLI 的 ACP 对话接入预设（存在 acp 字段即可接入 yuna ACP 对话）
+// info adapter 型：mise npm backend 装精确版本 adapter 包后 spawn 其 bin；native 型：CLI 自带 ACP 支持
+export interface CodeCliAcpPreset {
+  // info 接入形态：native（CLI 原生 ACP）/ adapter（独立 ACP 适配包）
+  kind: 'native' | 'adapter';
+  // info adapter 型 npm 包名（mise npm backend 独立安装）
+  acpPackageName?: string;
+  // info adapter 精确版本 pin（禁 range，防漂移；native 型为空串）
+  acpVersionPin: string;
+  // info adapter 型 mise 解析的 bin 名（spawn 用，禁 npx）
+  acpBinName?: string;
+  // info native 型附加启动参数（如 --acp / acp）
+  acpArgs: string[];
+  // info 握手超时（ms，按 CLI 差异配置，如 gemini 系 70s / claude 系 150s）
+  handshakeTimeoutMs: number;
+  // info 会话恢复分支：meta（claudeCode meta resume）/ load（session/load）/ legacy（旧式注入）
+  resumeKind: 'meta' | 'load' | 'legacy';
+  // info 空闲挂起阈值（ms，默认 10 分钟）
+  idleTtlMs?: number;
+  // info 连接前是否校验登录态
+  authRequired?: boolean;
+  // info 是否支持流式输出
+  supportsStreaming?: boolean;
+  // info 是否支持跳过权限确认（YOLO）
+  supportsYolo?: boolean;
+  // info 模型注入环境变量键名（与本地网关注入配合）
+  spawnEnvKeys?: string[];
+  // info 推导字段：adapter 型 mise 安装 recipe（npm:<pkg>@<pin>），由 defineCodeCliTool 生成
+  acpMiseTool?: string;
+}
 
 // info per-provider 配置
 export interface CliProviderConfig {
@@ -193,6 +226,8 @@ export interface CodeCliToolState {
   installStatus: InstallStatus;
   // info 安装失败错误消息（持久化，重启/刷新后失败原因仍可见）
   installError?: string;
+  // info ACP 对话接入开关（默认关闭，用户在工具设置卡自主开启）
+  acpEnabled?: boolean;
 }
 
 // info 连接对账结果（matches 为 null 表示无对账意义：无当前供应商 / own-login / 非文件配置工具）

@@ -1,0 +1,151 @@
+﻿// info ACP 流式区（T22）：消费 acpStreamStore 可见草稿，把 AcpLiveBlock 块序列分派渲染
+// info 挂载于消息流尾部（AgentChatPanel）；无草稿/无块时整块不渲染
+
+import { memo } from 'react';
+import styled from 'styled-components';
+import { useAcpVisibleDraft } from '../../utils/acpStreamStore';
+import { Color } from '../../../../styles/Color';
+import { FontFamily } from '../../../../styles/FontFamily';
+import { FontSize } from '../../../../styles/FontSize';
+import { FontWeight } from '../../../../styles/FontWeight';
+import { Radius } from '../../../../styles/Radius';
+import { Spacing } from '../../../../styles/Spacing';
+import { useI18n } from '../../i18n';
+import { ChatMarkdown } from './ChatMarkdown';
+import { ComposerThoughtBlock } from './ComposerThoughtBlock';
+import { AgentChatTerminalCard } from './AgentChatTerminalCard';
+import { AgentChatAcpPlanCard } from './AgentChatAcpPlanCard';
+
+// info 块序列容器
+const Wrap = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: ${Spacing.SM};
+  padding: ${Spacing.XS} 0;
+`;
+
+// info 动态命令卡（available_commands_update 覆盖式单块）
+const CommandsCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: ${Spacing.SM};
+  padding: ${Spacing.MD};
+  border: 1px solid ${Color.BorderColor};
+  border-radius: ${Radius.Medium};
+  background: ${Color.CardBg};
+`;
+
+// info 卡标题
+const CardHead = styled.span`
+  font-size: ${FontSize.Small};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextPrimary};
+`;
+
+// info 命令行（名称 + 说明）
+const CommandRow = styled.div`
+  display: flex;
+  align-items: baseline;
+  gap: ${Spacing.SM};
+`;
+
+// info 命令名（等宽）
+const CommandName = styled.code`
+  flex: none;
+  font-family: ${FontFamily.Mono};
+  font-size: ${FontSize.XSmall};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.Primary};
+`;
+
+// info 命令说明
+const CommandDesc = styled.span`
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// info 未知变体原始卡（agent_specific 透传，不吞真错误）
+const RawCard = styled.div`
+  padding: ${Spacing.SM} ${Spacing.MD};
+  border: 1px dashed ${Color.BorderColor};
+  border-radius: ${Radius.Medium};
+  background: transparent;
+`;
+
+// info 原始 JSON 文本
+const RawBody = styled.pre`
+  margin: ${Spacing.XS} 0 0;
+  font-family: ${FontFamily.Mono};
+  font-size: ${FontSize.XSmall};
+  line-height: 1.6;
+  color: ${Color.TextSecondary};
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 200px;
+  overflow-y: auto;
+`;
+
+/** ACP 流式区：块序列分派渲染（text/thinking/tool/plan/commands/agent_specific） */
+export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
+  const { t } = useI18n();
+  const draft = useAcpVisibleDraft();
+  // info 无草稿或无块整块不渲染
+  if (!draft || draft.blocks.length === 0) {
+    return null;
+  }
+  return (
+    <Wrap>
+      {draft.blocks.map((block) => {
+        switch (block.type) {
+          case 'text':
+            // info 正文块：复用 ChatMarkdown 纯 markdown 渲染路径
+            return <ChatMarkdown key={block.id} content={block.text} />;
+          case 'thinking': {
+            // info 思考块：复用既有思考折叠块（未闭合=thinking，闭合=done）
+            const elapsed = Math.max(0, ((block.endedAt ?? Date.now()) - block.startedAt) / 1000);
+            return (
+              <ComposerThoughtBlock
+                key={block.id}
+                phase={block.endedAt != null ? 'done' : 'thinking'}
+                elapsedSeconds={elapsed}
+                chunks={[{ id: block.id, text: block.text }]}
+              />
+            );
+          }
+          case 'tool':
+            // info 工具块：execute/终端输出 → 终端卡；其余 → 基础工具卡
+            return <AgentChatTerminalCard key={block.id} block={block} />;
+          case 'plan':
+            // info 计划卡：只读 todo 卡（独立于 yuna plan 模式状态）
+            return <AgentChatAcpPlanCard key={block.id} block={block} />;
+          case 'commands':
+            // info 动态命令卡：名称 + 说明列表
+            return (
+              <CommandsCard key={block.id}>
+                <CardHead>{t('agent.acp.commandsTitle')}</CardHead>
+                {block.commands.map((command) => (
+                  <CommandRow key={`${block.id}-${command.name}`}>
+                    <CommandName>{command.name}</CommandName>
+                    {command.description ? <CommandDesc>{command.description}</CommandDesc> : null}
+                  </CommandRow>
+                ))}
+              </CommandsCard>
+            );
+          case 'agent_specific':
+            // info 未知变体：原始 JSON 透传卡
+            return (
+              <RawCard key={block.id}>
+                <CardHead>{t('agent.acp.rawCardTitle')}</CardHead>
+                <RawBody>{JSON.stringify(block.raw, null, 2)}</RawBody>
+              </RawCard>
+            );
+          default:
+            return null;
+        }
+      })}
+    </Wrap>
+  );
+});

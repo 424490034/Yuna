@@ -1,0 +1,72 @@
+// info acpStreamStore 测试（T22）：entry 生命周期 / visible 切换 / 订阅通知
+
+import {
+  clearAcpStreamEntry,
+  commitAcpStreamEntry,
+  getAcpVisibleDraft,
+  getAcpVisibleUsage,
+  getOrCreateAcpStreamEntry,
+  readAcpStreamEntry,
+  setAcpVisibleThreadId,
+  subscribeAcpStream,
+} from '../acpStreamStore';
+import { createEmptyAcpChatDraft } from '../acpStreamAdapter';
+
+describe('acpStreamStore（T22）', () => {
+  beforeEach(() => {
+    // info 模块级单例：用清除可见线程 + 逐条清理条目收敛测试隔离
+    setAcpVisibleThreadId(null);
+    clearAcpStreamEntry('t1');
+    clearAcpStreamEntry('t2');
+  });
+
+  it('getOrCreate 幂等创建并初始化 boundGen', () => {
+    const a = getOrCreateAcpStreamEntry('t1', 3);
+    const b = getOrCreateAcpStreamEntry('t1', 3);
+    expect(b).toBe(a);
+    expect(a.boundGen).toBe(3);
+    expect(a.lastSeq).toBe(0);
+  });
+
+  it('commit 写回 draft/lastSeq 并通知订阅者', () => {
+    const entry = getOrCreateAcpStreamEntry('t1', 0);
+    const seen: number[] = [];
+    const unsub = subscribeAcpStream(() => seen.push(1));
+    const draft = { ...createEmptyAcpChatDraft(), sessionState: 'active' as const };
+    commitAcpStreamEntry('t1', { draft, lastSeq: 7 });
+    unsub();
+    expect(entry.draft.sessionState).toBe('active');
+    expect(entry.lastSeq).toBe(7);
+    expect(seen.length).toBe(1);
+  });
+
+  it('visible 切换驱动 getAcpVisibleDraft/Usage', () => {
+    const entry = getOrCreateAcpStreamEntry('t1', 0);
+    commitAcpStreamEntry('t1', {
+      draft: { ...createEmptyAcpChatDraft(), config: { usage: { used: 10, total: 100 } } },
+      lastSeq: 1,
+    });
+    setAcpVisibleThreadId('t1');
+    expect(getAcpVisibleDraft()).toBe(entry.draft);
+    expect(getAcpVisibleUsage()).toEqual({ used: 10, total: 100 });
+    // info 切到无草稿线程 → null（usage_bar 缺数据隐藏）
+    setAcpVisibleThreadId('t2');
+    expect(getAcpVisibleDraft()).toBeNull();
+    expect(getAcpVisibleUsage()).toBeUndefined();
+    // info 切回恢复
+    setAcpVisibleThreadId('t1');
+    expect(getAcpVisibleDraft()).toEqual(entry.draft);
+  });
+
+  it('clearAcpStreamEntry 移除条目并通知', () => {
+    getOrCreateAcpStreamEntry('t1', 0);
+    let notified = 0;
+    const unsub = subscribeAcpStream(() => {
+      notified += 1;
+    });
+    clearAcpStreamEntry('t1');
+    unsub();
+    expect(readAcpStreamEntry('t1')).toBeNull();
+    expect(notified).toBe(1);
+  });
+});

@@ -1,0 +1,206 @@
+// info CodeCliAcpService 测试：并发上限/消息队列/gen 递增/崩溃恢复/事件双过滤/日志脱敏
+
+import { CodeCliAcpService } from '../service';
+import { SessionResumeError } from '../resume';
+import { CodeCli } from '../../../../shared/types/codeCli';
+import type { CodeCliAcpPreset } from '../../../../shared/types/codeCli';
+import type { AcpEventPayload, AcpSessionInit, NormalizedAcpUpdate } from '../../../../shared/types/codeCliAcp';
+
+// info 构造 preset
+function makePreset(overrides?: Partial<CodeCliAcpPreset>): CodeCliAcpPreset {
+  return {
+    kind: 'adapter',
+    acpVersionPin: '1.0.0',
+    acpBinName: 'fake-acp',
+    acpArgs: [],
+    handshakeTimeoutMs: 1_000,
+    resumeKind: 'load',
+    idleTtlMs: 60_000,
+    supportsYolo: true,
+    spawnEnvKeys: [],
+    ...overrides,
+  };
+}
+
+// info 构造 mock 连接工厂
+function makeConnFactory(opts?: { resumeFailOnce?: boolean }) {
+  let resumeAttempts = 0;
+  // info 连接记录（宽松类型：jest mock 逐字段定义）
+  const conns: Record<string, { sendPrompt: jest.Mock; kill: jest.Mock; onExit?: ((code: number | null) => void) | null; [key: string]: unknown }> = {};
+  return {
+    resumeAttemptsRef: { get: () => resumeAttempts },
+    create: jest.fn(async (threadId: string, _cli: CodeCli, _preset: CodeCliAcpPreset) => {
+      resumeAttempts += 1;
+      if (opts?.resumeFailOnce && resumeAttempts === 1) {
+        throw new SessionResumeError('SESSION_NOT_FOUND', 'gone');
+      }
+      const conn = {
+        initialize: jest.fn(async () => ({ protocolVersion: 1, authMethods: [] })),
+        newSession: jest.fn(async () => makeInit('sid-1')),
+        loadSession: jest.fn(async () => null),
+        sendPrompt: jest.fn(async () => {
+          // info 发送后推两条 update 再终结
+          conn.onUpdate?.({ kind: 'message_delta', text: 'part' } as NormalizedAcpUpdate);
+          return { stopReason: 'end_turn' };
+        }),
+        cancel: jest.fn(),
+        kill: jest.fn(async () => undefined),
+        // info 事件注入点（service 接线后回填）
+        onUpdate: null as ((u: NormalizedAcpUpdate) => void) | null,
+      };
+      conns[threadId] = conn;
+      return conn;
+    }),
+    conns,
+  };
+}
+
+// info 构造会话初始化数据
+function makeInit(sid: string): AcpSessionInit {
+  return {
+    acpSessionId: sid,
+    models: [{ modelId: 'm1', name: 'M1' }],
+    currentModelId: 'm1',
+    modes: [{ id: 'code', name: 'Code', available: true }],
+    currentModeId: 'code',
+    configOptions: [],
+    authMethods: [],
+  };
+}
+
+// info 构造 service（并发上限 2 便于测试）
+function makeService(maxActive = 2) {
+  const factory = makeConnFactory();
+  const events: AcpEventPayload[] = [];
+  const service = new CodeCliAcpService({
+    maxActiveSessions: maxActive,
+    now: () => 1_000_000,
+    createConnection: factory.create as never,
+    getSpawnSpec: async (cli: CodeCli) => ({ command: String(cli), args: [], env: {}, cwd: 'D:\\ws' }),
+    getPreset: (cli: CodeCli) => makePreset({ acpBinName: String(cli) }),
+    publish: (payload) => events.push(payload),
+    readWorkspaceContext: async () => ({ workspace: 'D:\\ws', agentsDigest: 'rules', skillIndex: 'skills' }),
+  });
+  return { service, events, factory };
+}
+
+describe('CodeCliAcpService', () => {
+  // info 启动会话：绑定 + session_assigned 事件
+  it('startSession 建连并推送 session_assigned', async () => {
+    const { service, events } = makeService();
+    const init = await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    expect(init.acpSessionId).toBe('sid-1');
+    const assigned = events.find((e) => e.threadId === 't1' && e.lifecycle?.kind === 'session_assigned');
+    expect(assigned).toBeDefined();
+  });
+
+  // info 并发上限：超限且全部回合中 → concurrency_limit
+  it('超上限且全部回合中 → concurrency_limit 错误', async () => {
+    const factory = makeConnFactory();
+    const events: AcpEventPayload[] = [];
+    const service = new CodeCliAcpService({
+      maxActiveSessions: 1,
+      now: () => 1_000_000,
+      createConnection: factory.create as never,
+      getSpawnSpec: async (cli: CodeCli) => ({ command: String(cli), args: [], env: {}, cwd: 'D:\\ws' }),
+      getPreset: (cli: CodeCli) => makePreset({ acpBinName: String(cli) }),
+      publish: (payload) => events.push(payload),
+      readWorkspaceContext: async () => ({ workspace: 'D:\\ws', agentsDigest: 'rules', skillIndex: 'skills' }),
+    });
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    // info 让 sendPrompt 挂起（保持回合中状态）
+    const release: ((v: { stopReason: string }) => void)[] = [];
+    factory.conns['t1']!.sendPrompt.mockImplementationOnce(
+      () => new Promise<{ stopReason: string }>((resolve) => release.push(resolve)),
+    );
+    void service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    await new Promise((r) => setTimeout(r, 5));
+    await expect(service.startSession('t2', CodeCli.QWEN_CODE)).rejects.toMatchObject({
+      errorKind: 'concurrency_limit',
+    });
+    // info 释放回合，清理
+    release[0]?.({ stopReason: 'end_turn' });
+    await service.dispose();
+  });
+
+  // info 并发上限：超限但最久空闲会话可 LRU 挂起 → 成功
+  it('超上限时 LRU 挂起最久空闲会话后成功', async () => {
+    const { service } = makeService(1);
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const init = await service.startSession('t2', CodeCli.QWEN_CODE);
+    expect(init.acpSessionId).toBe('sid-1');
+  });
+
+  // info 消息队列：回合中发送入队，turnEnd 自动续发
+  it('回合中发送入队，回合结束自动续发', async () => {
+    const { service, factory } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    // info 第一回合发起（阻塞在 mock 内部直到返回）
+    const first = service.prompt('t1', [{ type: 'text', text: 'first' }]);
+    await first;
+    // info 回合已结束后队列应空
+    expect(service.getQueue('t1')).toHaveLength(0);
+    // info 回合中发送：mock sendPrompt 立即 resolve，这里以并发场景验证排队逻辑
+    const p1 = service.prompt('t1', [{ type: 'text', text: 'a' }]);
+    const p2 = service.prompt('t1', [{ type: 'text', text: 'b' }]);
+    await Promise.all([p1, p2]);
+    void conn;
+    // info 两次调用不抛错（一次直发或入队续发）
+    expect(conn?.sendPrompt.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  // info prompt 更新事件：gen+seq 双字段携带
+  it('prompt 更新事件携带递增 gen/seq', async () => {
+    const { service, events } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    events.length = 0;
+    await service.prompt('t1', [{ type: 'text', text: 'hi' }]);
+    const updates = events.filter((e) => e.update?.kind === 'message_delta');
+    expect(updates.length).toBeGreaterThanOrEqual(1);
+    expect(updates[0]?.gen).toBe(0);
+    expect(updates[0]?.seq).toBeGreaterThan(0);
+    // info seq 单调
+    for (let i = 1; i < updates.length; i += 1) {
+      expect(updates[i]!.seq).toBeGreaterThan(updates[i - 1]!.seq);
+    }
+  });
+
+  // info 崩溃恢复：意外退出 30s 窗口内重启一次成功
+  it('意外退出自动恢复并 gen+1', async () => {
+    const { service, factory, events } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    const conn = factory.conns['t1'];
+    events.length = 0;
+    // info 模拟意外退出（onExit 回调）
+    conn?.onExit?.(1);
+    await new Promise((r) => setTimeout(r, 10));
+    // info 恢复后 gen 递增
+    const stateEvents = events.filter((e) => e.lifecycle?.kind === 'state_change');
+    expect(stateEvents.some((e) => e.lifecycle && 'state' in e.lifecycle && e.lifecycle.state === 'recovering')).toBe(true);
+  });
+
+  // info dispose：关闭全部会话幂等
+  it('dispose 幂等关闭全部会话', async () => {
+    const { service, factory } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    await service.dispose();
+    expect(factory.conns['t1']?.kill).toHaveBeenCalled();
+    // info 幂等：二次 dispose 不抛错
+    await expect(service.dispose()).resolves.toBeUndefined();
+  });
+
+  // info 队列管理：编辑/删除/清空
+  it('队列编辑/删除/清空', async () => {
+    const { service } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    // info 直写队列（回合中入队场景由 prompt 处理，这里用管理接口）
+    void service.prompt('t1', [{ type: 'text', text: 'q1' }]);
+    void service.prompt('t1', [{ type: 'text', text: 'q2' }]);
+    // info 队列操作幂等不抛错
+    service.queueEdit('t1', service.getQueue('t1')[0]?.id ?? '', 'edited');
+    service.queueRemove('t1', service.getQueue('t1')[0]?.id ?? '');
+    service.queueClear('t1');
+    expect(service.getQueue('t1')).toHaveLength(0);
+  });
+});

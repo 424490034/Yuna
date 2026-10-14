@@ -26,6 +26,9 @@ import {
 	type BottomTodoLayoutMode,
 } from './AgentBottomTodoPanel';
 import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
+// info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
+import { AgentChatAcpStream } from './AgentChatAcpStream';
+import { AgentChatUsageBar } from './AgentChatUsageBar';
 import { ChatComposer } from './ChatComposer';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
@@ -117,7 +120,7 @@ export type AgentChatPanelProps = {
 	awaitingReply: boolean;
 	/** 「回合已结束、只剩后台任务在跑」：壳头据此改文案，不再表现为「正在分析…」 */
 	awaitingAsyncWork?: boolean;
-	/** 通用续跑进行中提示（续跑轮次/原因）；非空时在输入栏上方展示流内系统提示 */
+	/** 通用续跑进行中提示（续跑轮次/原因；useAgentChatPanelProps messageGroup 透传） */
 	continuationNotice?: { round: number; maxRounds: number; reason: string } | null;
 	/** 结束等待：取消该线程后台任务并收敛等待态（壳头停止入口） */
 	onStopAwaitingAsyncWork?: () => void;
@@ -335,7 +338,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onMessagesScroll,
 	awaitingReply,
 	awaitingAsyncWork = false,
-	continuationNotice = null,
 	onStopAwaitingAsyncWork,
 	onQueueActionFeedback,
 	streamStartedAtRef,
@@ -2561,6 +2563,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					/>
 				) : null}
 				{renderTurnContainers()}
+				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
+				<AgentChatAcpStream />
 			</div>
 		</div>
 	) : null;
@@ -2768,6 +2772,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					isLeaving={bottomTodoLeaving}
 				/>
 			) : null}
+			{/* info 编码 CLI ACP 上下文用量条（T22：内部订阅 store，缺数据整块隐藏） */}
+			<AgentChatUsageBar />
 			{hasConversation && bottomQueuePanel.visible ? (
 				<AgentBottomQueuePanel
 					t={t}
@@ -2784,20 +2790,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onTerminateAndSend={bottomQueuePanel.onTerminateAndSend}
 					onTogglePause={bottomQueuePanel.onTogglePause}
 				/>
-			) : null}
-			{continuationNotice ? (
-				<div className="ref-chat-continuation-notice" role="status" aria-live="polite">
-					<span className="ref-chat-continuation-notice-icon" aria-hidden>
-						↻
-					</span>
-					<span>
-						{t('agent.continuationScheduled', {
-							round: continuationNotice.round,
-							maxRounds: continuationNotice.maxRounds,
-							reason: t(`agent.continuation.reason.${continuationNotice.reason}`),
-						})}
-					</span>
-				</div>
 			) : null}
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer

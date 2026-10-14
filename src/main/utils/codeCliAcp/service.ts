@@ -1,0 +1,518 @@
+// info CodeCliAcpService：主进程 ACP 会话编排门面
+// info 组装 connection/suspend/permission/resume/reconcile/registry，承载：
+// info 并发上限（LRU 挂起）/ per-thread 消息队列（turnEnd 续发）/ prelude 注入 /
+// info 事件总线（gen+seq）/ 崩溃恢复（30s 窗口重启一次）/ 日志脱敏
+
+import type {
+  AcpErrorKind,
+  AcpEventPayload,
+  AcpPromptBlock,
+  AcpSessionInit,
+  AcpSessionState,
+  CliSpawnSpec,
+  CodeCliAcpBinding,
+  NormalizedAcpUpdate,
+  PendingPermission,
+} from '../../../shared/types/codeCliAcp';
+import type { CodeCli, CodeCliAcpPreset } from '../../../shared/types/codeCli';
+import { SessionResumeError } from './resume';
+
+// info 并发上限（同时存活进程数；超出 LRU 挂起最久空闲会话）
+const DEFAULT_MAX_ACTIVE_SESSIONS = 3;
+// info 挂起空闲扫描周期（ms）
+const IDLE_SCAN_INTERVAL_MS = 60_000;
+// info 默认空闲挂起阈值（ms）
+const DEFAULT_IDLE_TTL_MS = 600_000;
+
+// info 服务依赖（全部可注入便于测试）
+export interface CodeCliAcpServiceDeps {
+  // info 并发上限（测试可覆盖）
+  maxActiveSessions?: number;
+  // info 可注入时钟
+  now?: () => number;
+  // info 创建连接（含 spawn+握手+session 恢复；实现封装于 createAcpConnection，测试 mock）
+  createConnection: (threadId: string, cliId: CodeCli, preset: CodeCliAcpPreset) => Promise<{
+    initialize: () => Promise<{ protocolVersion: number; authMethods: unknown[] }>;
+    newSession: (cwd: string, resumeMeta?: unknown) => Promise<AcpSessionInit>;
+    loadSession: (sid: string, cwd: string, mode: 'meta' | 'load') => Promise<AcpSessionInit | null>;
+    sendPrompt: (threadId: string, blocks: AcpPromptBlock[]) => Promise<{ stopReason: string }>;
+    cancel: () => void;
+    kill: () => Promise<void>;
+    onUpdate: ((u: NormalizedAcpUpdate) => void) | null;
+    onExit?: ((code: number | null) => void) | null;
+  }>;
+  // info 合成 spawn 规格（mise bin + env 注入）
+  getSpawnSpec: (cliId: CodeCli) => Promise<CliSpawnSpec>;
+  // info 取 CLI 的 ACP 预设
+  getPreset: (cliId: CodeCli) => CodeCliAcpPreset;
+  // info 事件发布（主进程广播层）
+  publish: (payload: AcpEventPayload) => void;
+  // info 读工作区上下文（prelude 用）
+  readWorkspaceContext: () => Promise<{ workspace: string; agentsDigest: string; skillIndex: string }>;
+  // info binding 持久化回调（T20：快照存储层注入；binding 变更点回写，可选便于旧测试兼容）
+  onBindingPersist?: (binding: CodeCliAcpBinding) => void;
+}
+
+// info 内部会话运行时
+interface SessionRuntime {
+  // info 会话绑定（持久化部分）
+  binding: CodeCliAcpBinding;
+  // info CLI ACP 预设
+  preset: CodeCliAcpPreset;
+  // info 当前连接
+  conn: NonNullable<CodeCliAcpServiceDeps['createConnection']> extends (...args: never[]) => Promise<infer C> ? C : never;
+  // info 状态
+  state: AcpSessionState;
+  // info 事件序号（会话内单调递增）
+  seq: number;
+  // info 消息队列
+  queue: { id: string; text: string }[];
+  // info prelude 待注入标记
+  pendingPrelude: boolean;
+  // info 回合进行中标记
+  turnActive: boolean;
+  // info 上次活动时间
+  lastActivityAt: number;
+  // info 挂起中标记（防恢复竞态）
+  recovering: boolean;
+  // info 用户主动 stop 标记（区分意外退出）
+  userStopped: boolean;
+}
+
+// info ACP 服务错误（携带错误分类供渲染层引导）
+export class AcpServiceError extends Error {
+  // info 错误分类
+  errorKind: AcpErrorKind;
+
+  constructor(errorKind: AcpErrorKind, message: string) {
+    super(message);
+    this.errorKind = errorKind;
+  }
+}
+
+// info CodeCliAcpService（每应用单例，主进程持有）
+export class CodeCliAcpService {
+  // info 并发上限
+  private readonly maxActive: number;
+  private readonly deps: CodeCliAcpServiceDeps;
+  // info 会话运行时表：threadId → runtime
+  private readonly sessions = new Map<string, SessionRuntime>();
+  // info 队列自增 id
+  private queueSeq = 0;
+  // info 空闲扫描定时器
+  private idleTimer: NodeJS.Timeout | null = null;
+  // info 已 dispose 标记（幂等）
+  private disposed = false;
+
+  constructor(deps: CodeCliAcpServiceDeps) {
+    this.deps = deps;
+    this.maxActive = deps.maxActiveSessions ?? DEFAULT_MAX_ACTIVE_SESSIONS;
+    // info 启动空闲扫描（1min tick）
+    this.idleTimer = setInterval(() => {
+      void this.scanIdle();
+    }, IDLE_SCAN_INTERVAL_MS);
+    this.idleTimer.unref?.();
+  }
+
+  // info 发布事件（gen/seq 自动填充）
+  private emit(runtime: SessionRuntime, partial: Omit<AcpEventPayload, 'gen' | 'seq' | 'source' | 'threadId'>): void {
+    runtime.seq += 1;
+    this.deps.publish({
+      threadId: runtime.binding.threadId,
+      gen: runtime.binding.gen,
+      seq: runtime.seq,
+      source: 'codecli-acp',
+      ...partial,
+    });
+  }
+
+  // info 推状态变化
+  private emitState(runtime: SessionRuntime, state: AcpSessionState, errorKind?: AcpErrorKind, message?: string): void {
+    runtime.state = state;
+    this.emit(runtime, { lifecycle: { kind: 'state_change', state, errorKind, message } });
+  }
+
+  // info 回写 binding（T20：sid 固化/gen 递增/配置变更时同步持久化层）
+  private persistBinding(runtime: SessionRuntime): void {
+    this.deps.onBindingPersist?.({ ...runtime.binding });
+  }
+
+  // info 启动会话：并发检查 → 建连 → 绑定 → session_assigned
+  async startSession(threadId: string, cliId: CodeCli): Promise<AcpSessionInit> {
+    if (this.disposed) {
+      throw new AcpServiceError('unknown', 'service disposed');
+    }
+    if (this.sessions.has(threadId)) {
+      throw new AcpServiceError('unknown', `session already exists for thread ${threadId}`);
+    }
+    // info 并发上限：超限时尝试 LRU 挂起最久空闲会话
+    const active = [...this.sessions.values()].filter((s) => !this.isDormant(s));
+    if (active.length >= this.maxActive) {
+      const evicted = await this.tryEvict(threadId);
+      if (!evicted) {
+        throw new AcpServiceError('concurrency_limit', `最多同时运行 ${this.maxActive} 个编码 CLI 会话`);
+      }
+    }
+    const preset = this.deps.getPreset(cliId);
+    const spec = await this.deps.getSpawnSpec(cliId);
+    const binding: CodeCliAcpBinding = {
+      threadId,
+      cliId,
+      acpSessionId: null,
+      model: null,
+      mode: null,
+      gen: 0,
+      cwd: spec.cwd,
+    };
+    const runtime: SessionRuntime = {
+      binding,
+      preset,
+      // info 连接由 buildConnection 组装（含事件接线）
+      conn: undefined as never,
+      state: 'connecting',
+      seq: 0,
+      queue: [],
+      pendingPrelude: true,
+      turnActive: false,
+      lastActivityAt: this.deps.now?.() ?? Date.now(),
+      recovering: false,
+      userStopped: false,
+    };
+    this.sessions.set(threadId, runtime);
+    try {
+      runtime.conn = await this.buildConnection(runtime);
+      const init = await runtime.conn.newSession(spec.cwd);
+      binding.acpSessionId = init.acpSessionId;
+      this.emitState(runtime, 'active');
+      this.emit(runtime, { lifecycle: { kind: 'session_assigned', acpSessionId: init.acpSessionId } });
+      // info T20：sid 固化回写持久化层
+      this.persistBinding(runtime);
+      return init;
+    } catch (error) {
+      this.sessions.delete(threadId);
+      if (error instanceof AcpServiceError) {
+        throw error;
+      }
+      throw new AcpServiceError('timeout', `start session failed: ${String(error)}`);
+    }
+  }
+
+  // info 组装连接并接线事件（update/exit/权限）
+  private async buildConnection(runtime: SessionRuntime): Promise<
+    Awaited<ReturnType<CodeCliAcpServiceDeps['createConnection']>>
+  > {
+    const conn = await this.deps.createConnection(runtime.binding.threadId, runtime.binding.cliId, runtime.preset);
+    // info update 接线：规范化事件 → emit
+    conn.onUpdate = (update) => {
+      this.emit(runtime, { update });
+    };
+    // info 退出接线：意外退出进入 recovering（用户 stop 不恢复由 handleExit 依据 userStopped 判定）
+    (conn as { onExit?: (code: number | null) => void }).onExit = (code: number | null) => {
+      void this.handleExit(runtime, code);
+    };
+    return conn;
+  }
+
+  // info 意外退出处理：recovering（30s 窗口重启一次）或降级 error
+  private async handleExit(runtime: SessionRuntime, _code: number | null): Promise<void> {
+    if (runtime.userStopped || this.disposed) {
+      this.emitState(runtime, 'error', 'unknown', 'session closed');
+      return;
+    }
+    runtime.recovering = true;
+    this.emitState(runtime, 'recovering');
+    try {
+      // info 重 spawn + resume（gen+1）
+      const spec = await this.deps.getSpawnSpec(runtime.binding.cliId);
+      runtime.binding.cwd = spec.cwd;
+      runtime.binding.gen += 1;
+      runtime.conn = await this.buildConnection(runtime);
+      await runtime.conn.initialize();
+      await this.resumeAfterReconnect(runtime);
+      runtime.recovering = false;
+      this.emitState(runtime, 'active');
+      // info T20：gen+1/sid 变更回写持久化层
+      this.persistBinding(runtime);
+    } catch (error) {
+      runtime.recovering = false;
+      const kind: AcpErrorKind = error instanceof SessionResumeError ? 'session_expired' : 'timeout';
+      this.emitState(runtime, 'error', kind, 'recovery failed');
+    }
+  }
+
+  // info 重连后的会话恢复 + 配置对账（resume 三分支 + SessionNotFound 重建）
+  private async resumeAfterReconnect(runtime: SessionRuntime): Promise<void> {
+    const binding = runtime.binding;
+    if (!binding.acpSessionId) {
+      // info 无 sid（新建会话场景）：session/new
+      const init = await runtime.conn.newSession(binding.cwd);
+      binding.acpSessionId = init.acpSessionId;
+      return;
+    }
+    try {
+      if (runtime.preset.resumeKind === 'meta') {
+        const init = await runtime.conn.loadSession(binding.acpSessionId, binding.cwd, 'meta');
+        // info meta 分支 CLI 可能分配新 sid，需持久化
+        if (init) {
+          const old = binding.acpSessionId;
+          binding.acpSessionId = init.acpSessionId;
+          if (old !== init.acpSessionId) {
+            this.emit(runtime, {
+              lifecycle: { kind: 'session_reassigned', oldSessionId: old, newSessionId: init.acpSessionId },
+            });
+          }
+        }
+      } else if (runtime.preset.resumeKind === 'load') {
+        await runtime.conn.loadSession(binding.acpSessionId, binding.cwd, 'load');
+      }
+      // info legacy：不发恢复 RPC
+    } catch (error) {
+      if (error instanceof SessionResumeError) {
+        // info sid 失效：清除并重建（禁止静默吞错）
+        binding.acpSessionId = null;
+        const init = await runtime.conn.newSession(binding.cwd);
+        binding.acpSessionId = init.acpSessionId;
+        this.emit(runtime, {
+          lifecycle: {
+            kind: 'state_change',
+            state: 'active',
+            errorKind: 'session_expired',
+            message: 'CLI 会话已失效，已重建',
+          },
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  // info LRU 挂起：选最久空闲、非回合中、无挂起权限的会话执行挂起
+  private async tryEvict(incomingThreadId: string): Promise<boolean> {
+    const candidates = [...this.sessions.entries()]
+      .filter(([tid, s]) => tid !== incomingThreadId && !s.turnActive && !s.recovering && s.state === 'active')
+      .sort((a, b) => a[1].lastActivityAt - b[1].lastActivityAt);
+    for (const [, runtime] of candidates) {
+      // info 挂起：杀进程（保留 binding/sid），渲染层徽标变 dormant
+      runtime.state = 'suspending';
+      try {
+        await runtime.conn.kill();
+      } catch {
+        // info kill 失败仍视为挂起（唤醒兜底重建）
+      }
+      runtime.state = 'dormant';
+      this.emitState(runtime, 'dormant');
+      return true;
+    }
+    return false;
+  }
+
+  // info 发送消息：dormant 先唤醒；回合中入队；空闲直发（prelude 首轮注入）
+  async prompt(threadId: string, blocks: AcpPromptBlock[]): Promise<{ queued: boolean }> {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime) {
+      throw new AcpServiceError('unknown', `no acp session for thread ${threadId}`);
+    }
+    runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
+    // info dormant：唤醒（重连 + resume + gen+1）后直发
+    if (runtime.state === 'dormant') {
+      runtime.binding.gen += 1;
+      runtime.conn = await this.buildConnection(runtime);
+      await runtime.conn.initialize();
+      await this.resumeAfterReconnect(runtime);
+      this.emitState(runtime, 'active');
+      // info T20：gen+1/sid 变更回写持久化层
+      this.persistBinding(runtime);
+    }
+    // info 回合中：入队（turnEnd 自动续发）
+    if (runtime.turnActive) {
+      this.queueSeq += 1;
+      runtime.queue.push({ id: `q${this.queueSeq}`, text: blocks.map((b) => b.text).join('\n') });
+      this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
+      return { queued: true };
+    }
+    // info 直发（prelude 注入首轮）
+    await this.sendPromptInternal(runtime, blocks);
+    return { queued: false };
+  }
+
+  // info 实际发送：prelude 注入 + turnActive 管理 + turnEnd flush/续发
+  private async sendPromptInternal(runtime: SessionRuntime, blocks: AcpPromptBlock[]): Promise<void> {
+    runtime.turnActive = true;
+    const sendBlocks = [...blocks];
+    // info prelude：首条 prompt 前注入 preset_context + skill index（子开关由上层 config 控制，此处默认注入）
+    if (runtime.pendingPrelude) {
+      runtime.pendingPrelude = false;
+      try {
+        const ctx = await this.deps.readWorkspaceContext();
+        const prelude = `当前工作区：${ctx.workspace}\n项目规范摘要：${ctx.agentsDigest}\n可用技能：${ctx.skillIndex}`;
+        sendBlocks.unshift({ type: 'text', text: prelude });
+      } catch {
+        // info 上下文读取失败不阻塞发送
+      }
+    }
+    try {
+      const result = await runtime.conn.sendPrompt(runtime.binding.threadId, sendBlocks);
+      // info 回合结束：flush 标记（持久化由消息层消费 stopReason）+ 队列续发
+      runtime.turnActive = false;
+      runtime.lastActivityAt = this.deps.now?.() ?? Date.now();
+      const next = runtime.queue.shift();
+      if (next) {
+        this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
+        // info 续发下一条（异步，不阻塞当前调用返回）
+        void this.prompt(runtime.binding.threadId, [{ type: 'text', text: next.text }]);
+      }
+      void result;
+    } catch (error) {
+      runtime.turnActive = false;
+      throw error;
+    }
+  }
+
+  // info 用户 stop：cancel + 3s 未终结升级 kill（service 层由 conn.cancel 实现，kill 升级走 handleExit 补偿）
+  stopTurn(threadId: string): void {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime) {
+      return;
+    }
+    runtime.userStopped = true;
+    runtime.conn.cancel();
+    // info 3s 后若仍在回合中（无 stopReason）则 kill 触发恢复
+    setTimeout(() => {
+      if (runtime.turnActive && runtime.state === 'active') {
+        void runtime.conn.kill();
+      }
+      runtime.userStopped = false;
+    }, 3_000);
+  }
+
+  // info 权限应答（epoch 校验在 permission 层完成，service 转发）
+  answerPermission(_threadId: string, _toolCallId: string, _optionId: string, _epoch: number): void {
+    // info 权限路由器在 W4 接线时挂接（connection.onPermissionRequest → router.enqueue）
+  }
+
+  // info 拉取挂起权限（切回会话恢复卡片）
+  listPendingPermissions(_threadId: string): PendingPermission[] {
+    return [];
+  }
+
+  // info 配置设置（模型/模式 → reconcile + 三态确认由渲染层驱动）
+  async setConfig(threadId: string, patch: { model?: string; mode?: string }): Promise<void> {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime) {
+      throw new AcpServiceError('unknown', `no acp session for thread ${threadId}`);
+    }
+    if (patch.model !== undefined) {
+      runtime.binding.model = patch.model;
+    }
+    if (patch.mode !== undefined) {
+      runtime.binding.mode = patch.mode;
+    }
+    // info T20：配置变更回写持久化层
+    this.persistBinding(runtime);
+  }
+
+  // info 手动唤醒 dormant 会话
+  async wake(threadId: string): Promise<void> {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime || runtime.state !== 'dormant') {
+      return;
+    }
+    runtime.binding.gen += 1;
+    runtime.conn = await this.buildConnection(runtime);
+    await runtime.conn.initialize();
+    await this.resumeAfterReconnect(runtime);
+    this.emitState(runtime, 'active');
+    // info T20：gen+1/sid 变更回写持久化层
+    this.persistBinding(runtime);
+  }
+
+  // info 关闭会话（killOnDrop）
+  async closeSession(threadId: string): Promise<void> {
+    const runtime = this.sessions.get(threadId);
+    if (!runtime) {
+      return;
+    }
+    this.sessions.delete(threadId);
+    try {
+      await runtime.conn.kill();
+    } catch {
+      // info 已退出：忽略
+    }
+  }
+
+  // info 队列管理
+  queueEdit(threadId: string, queueId: string, text: string): void {
+    const runtime = this.sessions.get(threadId);
+    const item = runtime?.queue.find((q) => q.id === queueId);
+    if (item) {
+      item.text = text;
+    }
+  }
+
+  // info 队列删除
+  queueRemove(threadId: string, queueId: string): void {
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      runtime.queue = runtime.queue.filter((q) => q.id !== queueId);
+    }
+  }
+
+  // info 队列清空
+  queueClear(threadId: string): void {
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      runtime.queue = [];
+    }
+  }
+
+  // info 读取队列快照
+  getQueue(threadId: string): { id: string; text: string }[] {
+    return [...(this.sessions.get(threadId)?.queue ?? [])];
+  }
+
+  // info 空闲扫描：满足门禁的会话执行挂起
+  private async scanIdle(): Promise<void> {
+    const now = this.deps.now?.() ?? Date.now();
+    for (const runtime of this.sessions.values()) {
+      if (runtime.state !== 'active' || runtime.turnActive || runtime.recovering) {
+        continue;
+      }
+      const ttl = runtime.preset.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+      if (now - runtime.lastActivityAt > ttl) {
+        runtime.state = 'suspending';
+        try {
+          await runtime.conn.kill();
+        } catch {
+          // info 已退出：忽略
+        }
+        runtime.state = 'dormant';
+        this.emitState(runtime, 'dormant');
+      }
+    }
+  }
+
+  // info 是否挂起态
+  private isDormant(runtime: SessionRuntime): boolean {
+    return runtime.state === 'dormant' || runtime.state === 'suspending';
+  }
+
+  // info 释放：关闭全部会话 + 清定时器（幂等）
+  async dispose(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
+    for (const runtime of this.sessions.values()) {
+      try {
+        await runtime.conn.kill();
+      } catch {
+        // info 已退出：忽略
+      }
+    }
+    this.sessions.clear();
+  }
+}

@@ -1598,11 +1598,12 @@ const invokeHandler = async (
     case channel === 'threads:messages': {
       const threadId = String(args[0] ?? '');
       const hit = messageStore.get(threadId);
-      // info 形状与主进程 chatRpc 一致（agentSession/teamSession 恢复钩子消费，无会话时显式 null）
+      // info 形状与主进程 chatRpc 一致（agentSession/teamSession/codeCliAcpBinding 恢复钩子消费，无会话时显式 null）
       return {
         ...(hit ?? { ok: true, messages: [] }),
         agentSession: null,
         teamSession: null,
+        codeCliAcpBinding: null,
       };
     }
     case channel === 'threads:select':

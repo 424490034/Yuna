@@ -277,7 +277,7 @@ export function useThreads(shell: Shell | undefined) {
 			onLoad?: (
 				msgs: ChatMessage[],
 				threadId: string,
-				extra?: { teamSession?: unknown; agentSession?: unknown }
+				extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
 			) => void
 		) => {
 			if (!shell) return;
@@ -292,6 +292,7 @@ export function useThreads(shell: Shell | undefined) {
 							messages?: ChatMessage[];
 							teamSession?: unknown;
 							agentSession?: unknown;
+							codeCliAcpBinding?: unknown;
 						};
 						const tIpcEnd = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 						if (dev && tIpcStart) {
@@ -335,7 +336,7 @@ export function useThreads(shell: Shell | undefined) {
 								}
 								return { messages: incoming, threadId: id };
 							});
-							onLoad?.(incoming, id, { teamSession: r.teamSession, agentSession: r.agentSession });
+							onLoad?.(incoming, id, { teamSession: r.teamSession, agentSession: r.agentSession, codeCliAcpBinding: r.codeCliAcpBinding });
 						});
 							await awaitTransitionPaintCommitted();
 							if (dev && typeof performance !== 'undefined') {

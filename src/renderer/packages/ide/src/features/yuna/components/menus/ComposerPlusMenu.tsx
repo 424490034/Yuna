@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
 import { useI18n } from '../../i18n';
 import type { McpServerStatus } from '../../types/mcpTypes';
+import type { CodeCliMenuItem } from '../../hooks/useAcpCliMenu';
 
 export type ComposerMode = 'agent' | 'plan' | 'team' | 'debug' | 'ask';
 
@@ -252,6 +253,12 @@ type Props = {
 	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
 	selectedKnowledgeBaseIds?: number[];
 	onToggleKnowledgeBase?: (id: number) => void;
+	// info 编码 CLI ACP 菜单项（三级条件链合成，undefined 时不渲染入口）
+	codeCliItems?: CodeCliMenuItem[];
+	// info 选中某 CLI 启动 ACP 会话
+	onSelectCodeCli?: (cliId: string) => void;
+	// info 打开编码 CLI 设置
+	onOpenCodeCliSettings?: () => void;
 };
 
 export function ComposerPlusMenu({
@@ -270,6 +277,9 @@ export function ComposerPlusMenu({
 	knowledgeBases = [],
 	selectedKnowledgeBaseIds = [],
 	onToggleKnowledgeBase,
+	codeCliItems,
+	onSelectCodeCli,
+	onOpenCodeCliSettings,
 }: Props) {
 	const { t } = useI18n();
 	const modes = useMemo(
@@ -278,7 +288,7 @@ export function ComposerPlusMenu({
 	);
 	const plusMainRef = useRef<HTMLDivElement>(null);
 	const plusSubRef = useRef<HTMLDivElement>(null);
-	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | 'knowledge' | null>(null);
+	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | 'knowledge' | 'codecli' | null>(null);
 	const [pickingImages, setPickingImages] = useState(false);
 	const [busyMcpIds, setBusyMcpIds] = useState<string[]>([]);
 	const [rendered, setRendered] = useState(open);
@@ -588,6 +598,24 @@ export function ComposerPlusMenu({
 					) : null}
 					<IconChevRight className="ref-plus-menu-chev" />
 				</button>
+				{/* info 编码 CLI ACP 入口（agent/plan 模式且传入菜单项时渲染） */}
+				{codeCliItems && mode !== 'team' && mode !== 'debug' && mode !== 'ask' ? (
+					<button
+						type="button"
+						className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'codecli' ? 'is-active' : ''}`}
+						role="menuitem"
+						aria-haspopup="menu"
+						aria-expanded={submenu === 'codecli'}
+						onMouseEnter={() => setSubmenu('codecli')}
+						onFocus={() => setSubmenu('codecli')}
+					>
+						<span className="ref-plus-menu-ico">
+							<IconChip />
+						</span>
+						<span className="ref-plus-menu-label">{t('composer.plusCodeCli')}</span>
+						<IconChevRight className="ref-plus-menu-chev" />
+					</button>
+				) : null}
 			</div>
 
 			{submenuOpen && subLayout ? (
@@ -609,10 +637,61 @@ export function ComposerPlusMenu({
 							? t('composer.plusSkills')
 							: submenu === 'knowledge'
 								? t('composer.plusKnowledge')
-								: t('composer.plusMcp')
+								: submenu === 'codecli'
+									? t('composer.plusCodeCli')
+									: t('composer.plusMcp')
 					}
 				>
-					{submenu === 'knowledge' ? (
+					{/* info 编码 CLI 子菜单：三级条件链菜单项（禁用展示原因 + 点击选中启动） */}
+					{submenu === 'codecli' ? (
+						<>
+							<div className="ref-plus-submenu-head">
+								<div className="ref-plus-submenu-title">{t('composer.plusCodeCli')}</div>
+								<div className="ref-plus-submenu-note">{t('composer.plusCodeCliHint')}</div>
+							</div>
+							<div className="ref-plus-submenu-list">
+								{codeCliItems && codeCliItems.length > 0 ? (
+									codeCliItems.map((item) => (
+										<button
+											key={item.cliId}
+											type="button"
+											className="ref-plus-submenu-item"
+											disabled={!item.enabled}
+											onClick={() => {
+												onSelectCodeCli?.(item.cliId);
+												onClose();
+											}}
+										>
+											<div className="ref-plus-submenu-item-top">
+												<span className="ref-plus-submenu-item-title">{item.name}</span>
+												{!item.enabled ? (
+													<span className="ref-plus-submenu-item-chip">
+														{item.disabledReason === 'not_installed'
+															? t('composer.plusCodeCliDisabledNotInstalled')
+															: item.disabledReason === 'provider_inactive'
+																? t('composer.plusCodeCliDisabledProvider')
+																: t('composer.plusCodeCliDisabledAcpOff')}
+													</span>
+												) : null}
+											</div>
+										</button>
+									))
+								) : (
+									<div className="ref-plus-submenu-empty">{t('composer.plusCodeCliEmpty')}</div>
+								)}
+							</div>
+							<button
+								type="button"
+								className="ref-plus-submenu-footer"
+								onClick={() => {
+									onOpenCodeCliSettings?.();
+									onClose();
+								}}
+							>
+								{t('composer.plusOpenCodeCliSettings')}
+							</button>
+						</>
+					) : submenu === 'knowledge' ? (
 						<>
 							<div className="ref-plus-submenu-head">
 								<div className="ref-plus-submenu-title">{t('composer.plusKnowledge')}</div>

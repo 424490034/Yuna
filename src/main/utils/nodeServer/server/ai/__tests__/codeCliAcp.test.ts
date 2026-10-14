@@ -1,0 +1,138 @@
+// info ACP 路由 handler 测试：缺参校验 / text-only 约束 / 错误出口归一化 / T20 binding 持久化与会话锁定
+
+import type { CodeCliAcpService } from '../../../../codeCliAcp/service';
+
+// info mock service 注入
+const mockService = {
+  startSession: jest.fn(),
+  prompt: jest.fn(),
+  setConfig: jest.fn(),
+} as unknown as CodeCliAcpService;
+
+jest.mock('../../../../codeCliAcp/service', () => ({
+  CodeCliAcpService: jest.fn(),
+  AcpServiceError: class extends Error {
+    errorKind: string;
+    constructor(kind: string, message: string) {
+      super(message);
+      this.errorKind = kind;
+    }
+  },
+}));
+
+// info mock 会话存储层（真实模块依赖 electron；T20 持久化断言基于内存 mock 快照）
+const mockBindingByThread = new Map<string, Record<string, unknown>>();
+const mockMessagesByThread = new Map<string, unknown[]>();
+const mockThreads = [{ id: 't1' }, { id: 't7' }, { id: 't8' }, { id: 't9' }];
+jest.mock('../../ideAsync/chatRpc', () => ({
+  readIdeAcpBinding: (threadId: string) => mockBindingByThread.get(threadId) ?? null,
+  persistIdeAcpBinding: (binding: Record<string, unknown> & { threadId: string }) => {
+    if (!mockThreads.some((t) => t.id === binding.threadId)) return;
+    mockBindingByThread.set(binding.threadId, binding);
+  },
+  clearIdeAcpBinding: (threadId: string) => {
+    mockBindingByThread.delete(threadId);
+  },
+  appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => {
+    const list = mockMessagesByThread.get(threadId) ?? [];
+    list.push({ role: 'user', content: text, meta: { codecliAcp: { cliId } } });
+    mockMessagesByThread.set(threadId, list);
+  },
+  __getMockSnapshotForTest: () => ({ messages: Object.fromEntries(mockMessagesByThread) }),
+}));
+
+// info 被测模块与被 mock 的存储层（jest.mock 提升后 import 拿到 mock 引用）
+import * as handlers from '../codeCliAcp';
+import * as chatRpcModule from '../../ideAsync/chatRpc';
+
+// info mock 存储层形状（宽松于真实模块签名：cliId 字符串直传、测试探针方法）
+type ChatRpcMock = {
+  readIdeAcpBinding: (threadId: string) => unknown;
+  persistIdeAcpBinding: (binding: Record<string, unknown> & { threadId: string }) => void;
+  clearIdeAcpBinding: (threadId: string) => void;
+  appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => void;
+  __getMockSnapshotForTest?: () => { messages: Record<string, unknown[]> };
+};
+const chatRpcMock = chatRpcModule as unknown as ChatRpcMock;
+
+describe('codeCliAcp handlers', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    handlers.setAcpServiceForTest(mockService);
+  });
+
+  // info startSession 缺 threadId → 错误出口
+  it('startSession 缺 threadId 返回 errorKind=unknown', async () => {
+    const result = await handlers.acpStartSessionHandler({} as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+  });
+
+  // info startSession happy path 透传 service
+  it('startSession 透传 service 返回 init', async () => {
+    (mockService.startSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'claude-code' } as never);
+    expect('acpSessionId' in result ? result.acpSessionId : undefined).toBe('sid-1');
+    expect(mockService.startSession).toHaveBeenCalledWith('t1', 'claude-code');
+  });
+
+  // info prompt 缺 blocks → 错误出口
+  it('prompt 缺 blocks 返回错误', async () => {
+    const result = await handlers.acpPromptHandler({ threadId: 't1' } as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+  });
+
+  // info prompt 含图片块 → 显式拒绝（首批 text-only）
+  it('prompt 非文本块显式拒绝', async () => {
+    const result = await handlers.acpPromptHandler({ threadId: 't1', blocks: [{ type: 'image' } as never] });
+    expect(result).toMatchObject({ error: { message: '仅支持文本消息' } });
+  });
+
+  // info T20 会话锁定：线程已绑定其他 CLI 时拒绝重建
+  it('startSession 已绑定其他 CLI 返回错误', async () => {
+    (mockService.startSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    // info 直写持久化绑定（mock 存储层）
+    chatRpcMock.persistIdeAcpBinding({ threadId: 't1', cliId: 'claude-code', acpSessionId: 'sid-0', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
+    const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'qwen-code' } as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+    expect(String((result as { error: { message: string } }).error.message)).toContain('已绑定');
+    expect(mockService.startSession).not.toHaveBeenCalled();
+  });
+
+  // info T20：startSession 成功后 binding 持久化（sid 固化）
+  it('startSession 成功后持久化 binding', async () => {
+    (mockService.startSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    await handlers.acpStartSessionHandler({ threadId: 't9', cliId: 'claude-code' } as never);
+    expect(chatRpcMock.readIdeAcpBinding('t9')).toMatchObject({ threadId: 't9', cliId: 'claude-code', acpSessionId: 'sid-1' });
+  });
+
+  // info T20：prompt 直发消息落库（binding 元数据进 meta）
+  it('prompt 落库用户消息（meta.codecliAcp）', async () => {
+    (mockService.prompt as jest.Mock).mockResolvedValue({ queued: false });
+    chatRpcMock.persistIdeAcpBinding({ threadId: 't8', cliId: 'claude-code', acpSessionId: 'sid-1', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
+    await handlers.acpPromptHandler({ threadId: 't8', blocks: [{ type: 'text', text: '你好' }] });
+    const messages = getT8Messages();
+    const last = messages[messages.length - 1] as { role: string; content: string; meta?: { codecliAcp?: { cliId: string } } };
+    expect(last).toMatchObject({ role: 'user', content: '你好' });
+    expect(last.meta?.codecliAcp).toEqual({ cliId: 'claude-code' });
+  });
+
+  // info T20：closeSession 清除绑定
+  it('close 清除线程绑定', async () => {
+    (mockService as unknown as { closeSession: jest.Mock }).closeSession = jest.fn().mockResolvedValue(undefined);
+    chatRpcMock.persistIdeAcpBinding({ threadId: 't7', cliId: 'claude-code', acpSessionId: 'sid-1', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
+    await handlers.acpCloseHandler({ threadId: 't7' });
+    expect(chatRpcMock.readIdeAcpBinding('t7')).toBeNull();
+  });
+});
+
+// info 读取 mock chatRpc 中 t8 线程消息（落库断言用）
+function getT8Messages(): unknown[] {
+  const snapshot = chatRpcMock.__getMockSnapshotForTest?.();
+  return snapshot?.messages['t8'] ?? [];
+}

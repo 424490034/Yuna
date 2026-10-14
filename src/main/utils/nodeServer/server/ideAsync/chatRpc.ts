@@ -214,6 +214,8 @@ import {
   setPendingGateSink,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import type { AgentWaitStatus } from '../../../aiRuntime/ide/chat/agentActionsCore';
+// info 编码 CLI ACP 绑定类型（T20 会话锁定；与渲染层/服务层共享同一类型源）
+import type { CodeCliAcpBinding } from '../../../../../shared/types/codeCliAcp';
 // info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
   flattenStructuredAssistantText,
@@ -366,7 +368,7 @@ interface IdeChatMessage {
   status?: 'failed' | 'aborted';
   parts?: unknown[];
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
-  meta?: { asyncJob?: IdeChatAsyncJobMeta; compaction?: CompactionNoticeMeta };
+  meta?: { asyncJob?: IdeChatAsyncJobMeta; compaction?: CompactionNoticeMeta; codecliAcp?: { cliId: string } };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }
@@ -420,6 +422,8 @@ interface IdeChatSnapshot {
   pendingQueues: Record<string, IdeChatQueueItem[]>;
   /** 会话级队列暂停标记（true=暂停自动出队；缺省未暂停） */
   pausedQueueThreads?: Record<string, boolean>;
+  /** 每线程编码 CLI ACP 绑定（T20 threadId:cliId 会话锁定；进程注册表/acpSessionId 重放恢复数据源） */
+  codeCliAcpBindings: Record<string, CodeCliAcpBinding>;
 }
 
 /** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
@@ -453,6 +457,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   pendingInteractions: {},
   pendingQueues: {},
   pausedQueueThreads: {},
+  codeCliAcpBindings: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -512,6 +517,10 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     pendingInteractions: normalizePendingInteractionsMap(raw?.pendingInteractions),
     pendingQueues: normalizeQueueMap(raw?.pendingQueues),
     pausedQueueThreads: normalizePausedMap(raw?.pausedQueueThreads),
+    codeCliAcpBindings:
+      raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
+        ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
+        : EMPTY_SNAPSHOT().codeCliAcpBindings,
   };
   // info 启动对账：孤儿线程键删除 + 无活 waiter 的门标记恢复态（SP-1 重启恢复）
   reconcilePendingInteractions(
@@ -718,6 +727,52 @@ function writeSnapshot(snapshot: IdeChatSnapshot): void {
 export function readIdeThreadModelOverride(threadId: string): string {
   const thread = readSnapshot().threads.find((t) => t.id === threadId);
   return thread?.modelId?.trim() ?? '';
+}
+
+/** 读取线程的编码 CLI ACP 绑定（T20 会话锁定；无绑定返回 null） */
+export function readIdeAcpBinding(threadId: string): CodeCliAcpBinding | null {
+  return readSnapshot().codeCliAcpBindings[threadId] ?? null;
+}
+
+/** 写入线程的编码 CLI ACP 绑定（T20：startSession/恢复/配置变更回写；线程已删时忽略） */
+export function persistIdeAcpBinding(binding: CodeCliAcpBinding): void {
+  const snapshot = readSnapshot();
+  if (!snapshot.threads.some((t) => t.id === binding.threadId)) {
+    return;
+  }
+  snapshot.codeCliAcpBindings[binding.threadId] = binding;
+  writeSnapshot(snapshot);
+}
+
+/** 清除线程的编码 CLI ACP 绑定（T20：closeSession/删除线程联动） */
+export function clearIdeAcpBinding(threadId: string): void {
+  const snapshot = readSnapshot();
+  if (snapshot.codeCliAcpBindings[threadId]) {
+    delete snapshot.codeCliAcpBindings[threadId];
+    writeSnapshot(snapshot);
+  }
+}
+
+/** ACP 用户消息落库（T20：binding 元数据进消息 meta；更新 thread 时间戳与 hasUserMessages） */
+export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: string): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+    meta: { codecliAcp: { cliId } },
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 侧栏刷新推送（用户消息落库后预览/排序联动）
+  pushIdeChatEvent('', { type: 'threads' });
 }
 
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */
@@ -3874,6 +3929,18 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (snapshot.pausedQueueThreads) {
         delete snapshot.pausedQueueThreads[threadId];
       }
+      // info 联动清理编码 CLI ACP 绑定（T20 会话锁定解除）并关闭 ACP 子进程
+      // info （延迟 require 打断循环：codeCliAcp handler 依赖本模块的 persist/append 导出）
+      if (snapshot.codeCliAcpBindings[threadId]) {
+        delete snapshot.codeCliAcpBindings[threadId];
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { acpCloseHandler } = require('../ai/codeCliAcp') as typeof import('../ai/codeCliAcp');
+          void acpCloseHandler({ threadId });
+        } catch {
+          // info ACP 层不可用（测试环境）时跳过进程关闭，绑定清理不受影响
+        }
+      }
       queueAbortPolicyByThread.delete(threadId);
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
@@ -3901,6 +3968,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       // info 附带会话快照（渲染层 AppMainWorkspace 的 extra.agentSession 恢复钩子消费）
       const sessionEntry = snapshot.agentSessions[threadId];
+      // info 附带编码 CLI ACP 绑定（T20 渲染层发送分流/会话锁定恢复钩子消费；无绑定时显式 null）
+      const codeCliAcpBinding = snapshot.codeCliAcpBindings[threadId] ?? null;
       // info 附带团队会话快照（渲染层 extra.teamSession 恢复钩子消费；无记录时字段缺省）
       // info 直接复用顶部对 ideTeamOrchestrator 的静态导入（该模块已被本文件静态依赖，不会引入新环）
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
@@ -3912,6 +3981,7 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
               buildAgentSessionSnapshot(threadId, sessionEntry),
             )
           : null,
+        codeCliAcpBinding,
         ...(teamSession ? { teamSession } : {}),
       };
     }

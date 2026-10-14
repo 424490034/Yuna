@@ -1,0 +1,231 @@
+// info 编码 CLI ACP 对话共享类型定义
+// info 定义 ACP 会话绑定、状态机、事件规范化、权限与 spawn 契约等跨进程类型
+
+import type { CodeCli } from './codeCli';
+
+// info ACP 会话绑定：一个 yuna 会话线程 ↔ 一个 CLI ACP 会话（挂起唤醒后 gen 递增）
+export interface CodeCliAcpBinding {
+  // info yuna 会话线程 id
+  threadId: string;
+  // info 编码 CLI 标识
+  cliId: CodeCli;
+  // info ACP 会话 id（session/new 返回，持久化供恢复）
+  acpSessionId: string | null;
+  // info 用户期望模型（desired，供 reconcile 对账）
+  model: string | null;
+  // info 用户期望模式（desired，供 reconcile 对账）
+  mode: string | null;
+  // info 连接代次：挂起重建/崩溃重启后 +1，渲染层丢弃旧代次事件
+  gen: number;
+  // info 工作区目录（ACP cwd，锁定为当前工作区）
+  cwd: string;
+}
+
+// info ACP 会话状态机：idle 未建连 / connecting 握手中 / active 已连接 / suspending 挂起执行中
+// info dormant 已挂起（进程已杀 sid 保留）/ recovering 意外退出自动重启窗口 / error 失败态
+export type AcpSessionState =
+  | 'idle'
+  | 'connecting'
+  | 'active'
+  | 'suspending'
+  | 'dormant'
+  | 'recovering'
+  | 'error';
+
+// info ACP 错误分类（驱动渲染层差异化引导）
+export type AcpErrorKind =
+  | 'not_installed'
+  | 'auth_required'
+  | 'timeout'
+  | 'session_expired'
+  | 'concurrency_limit'
+  | 'unknown';
+
+// info CLI 上报的可用模型条目
+export interface AcpModelInfo {
+  // info 模型 id（CLI 语义原样）
+  modelId: string;
+  // info 展示名
+  name: string;
+}
+
+// info CLI 上报的可用模式条目
+export interface AcpModeInfo {
+  // info 模式 id
+  id: string;
+  // info 展示名
+  name: string;
+  // info 当前连接是否可用
+  available: boolean;
+}
+
+// info CLI 上报的动态配置项（session/new 返回，驱动会话头选择器）
+export interface AcpConfigOption {
+  // info 配置项 id
+  id: string;
+  // info 值类型：下拉 / 布尔开关 / 文本
+  type: 'select' | 'boolean' | 'string';
+  // info 展示名
+  name: string;
+  // info 当前值
+  value?: unknown;
+  // info select 类型的候选列表
+  options?: { value: string; name: string }[];
+}
+
+// info CLI 上报的认证方式条目（initialize 返回）
+export interface AcpAuthMethod {
+  // info 认证方式类型（如 env_var）
+  type: string;
+  // info 说明文案
+  description?: string;
+}
+
+// info 会话初始化结果（session/new 应用后推给渲染层）
+export interface AcpSessionInit {
+  // info ACP 会话 id
+  acpSessionId: string;
+  // info 可用模型列表
+  models: AcpModelInfo[];
+  // info 当前模型 id
+  currentModelId?: string;
+  // info 可用模式列表
+  modes: AcpModeInfo[];
+  // info 当前模式 id
+  currentModeId?: string;
+  // info 动态配置项
+  configOptions: AcpConfigOption[];
+  // info 认证方式列表
+  authMethods: AcpAuthMethod[];
+}
+
+// info 权限请求选项（CLI 语义原样透传）
+export interface AcpPermissionOption {
+  // info 选项 id（回传 CLI 用）
+  optionId: string;
+  // info 展示名
+  name: string;
+  // info 选项类别：允许一次/始终允许/拒绝一次/始终拒绝
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
+}
+
+// info 挂起中的权限请求（可恢复：切回会话从主进程拉取重建卡片）
+export interface PendingPermission {
+  // info 工具调用 id（去重键）
+  toolCallId: string;
+  // info 权限类型（CLI 语义）
+  kind: string;
+  // info 权限对象（如文件路径）
+  subject?: string;
+  // info 可选项列表
+  options: AcpPermissionOption[];
+  // info 创建时间（epoch ms，超时扫描依据）
+  createdAt: number;
+  // info 单调递增校验号：渲染层应答需携带，主进程不匹配则丢弃
+  epoch: number;
+}
+
+// info 工具调用内容块：正文或 diff（文件编辑展示）
+export type AcpToolCallContent =
+  | { type: 'content'; text: string }
+  | { type: 'diff'; path: string; oldText?: string; newText?: string };
+
+// info CLI 上报的 plan 条目（渲染为独立 plan 卡，不写 yuna plan 模式状态）
+export interface AcpPlanEntry {
+  // info 条目内容
+  content: string;
+  // info 优先级
+  priority: 'high' | 'medium' | 'low';
+  // info 状态
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+// info CLI 上报的可用命令定义（映射 composer slash 命令）
+export interface AcpCommandDef {
+  // info 命令名
+  name: string;
+  // info 说明
+  description?: string;
+}
+
+// info 规范化 ACP 更新事件：sessionUpdate 折叠后的统一形态（ide-chat:event 推送 data 字段）
+export type NormalizedAcpUpdate =
+  | { kind: 'message_delta'; text: string }
+  | { kind: 'thinking_delta'; text: string }
+  | {
+      kind: 'tool_call';
+      toolCallId: string;
+      title: string;
+      // info 工具类别（read/edit/execute 等，ACP kind 字段重命名避免与事件 kind 冲突）
+      toolKind: string;
+      status: string;
+      content?: AcpToolCallContent[];
+      rawInput?: unknown;
+    }
+  | {
+      kind: 'tool_call_update';
+      toolCallId: string;
+      status?: string;
+      content?: AcpToolCallContent[];
+    }
+  | { kind: 'plan_update'; entries: AcpPlanEntry[] }
+  | { kind: 'available_commands_update'; commands: AcpCommandDef[] }
+  | {
+      kind: 'config_sync';
+      model?: string;
+      mode?: string;
+      usage?: { used?: number; total?: number };
+    }
+  | { kind: 'terminal_output'; toolCallId: string; chunk: string }
+  // info 未知变体透传（渲染层降级显示原始 JSON 卡，不吞真错误）
+  | { kind: 'agent_specific'; raw: unknown };
+
+// info 发送给 ACP 会话的 prompt 内容块（首批仅 text，图片块显式拒绝）
+export type AcpPromptBlock = { type: 'text'; text: string };
+
+// info CLI 子进程 spawn 规格（由 preset.acp + 模型网关地址 + 模型名合成）
+export interface CliSpawnSpec {
+  // info 可执行文件绝对路径（mise 解析的 CLI/adapter bin）
+  command: string;
+  // info 命令行参数（native 型含 acpArgs）
+  args: string[];
+  // info 环境变量注入（模型网关地址/凭据/模型名，键由 spawnEnvKeys 决定）
+  env: Record<string, string>;
+  // info 工作区目录
+  cwd: string;
+}
+
+// info 进程注册表条目（文件型持久化，崩溃重启后孤儿收割依据）
+export interface ProcessRegistryEntry {
+  // info 子进程 pid
+  pid: number;
+  // info 所属会话线程 id
+  threadId: string;
+  // info 编码 CLI 标识
+  cliId: CodeCli;
+  // info 注册时间（epoch ms，兼做 PID 重用粗校验）
+  registeredAt: number;
+}
+
+// info ACP 生命周期事件（除更新流外的状态/错误/会话指派事件）
+export type AcpLifecycleEvent =
+  | { kind: 'state_change'; state: AcpSessionState; errorKind?: AcpErrorKind; message?: string }
+  | { kind: 'session_assigned'; acpSessionId: string }
+  | { kind: 'session_reassigned'; oldSessionId: string; newSessionId: string }
+  | { kind: 'permission_pending'; list: PendingPermission[] }
+  | { kind: 'queue_sync'; items: { id: string; text: string }[] };
+
+// info 主进程推送 ACP 事件的完整载荷（ide-chat:event 通道）
+export interface AcpEventPayload {
+  // info 会话线程 id
+  threadId: string;
+  // info 连接代次（渲染层与 binding.gen 比对过滤）
+  gen: number;
+  // info 会话内单调递增序号（渲染层丢弃 <= lastSeq）
+  seq: number;
+  // info 事件来源标识
+  source: 'codecli-acp';
+  // info 更新或生命周期事件二选一
+  update?: NormalizedAcpUpdate;
+  lifecycle?: AcpLifecycleEvent;
+}

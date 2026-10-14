@@ -46,6 +46,15 @@ import {
 	planDraftToThreadPlan,
 } from '../utils/planDraft';
 import type { TeamModelValidationIssue } from '../utils/teamModelValidation';
+// info 编码 CLI ACP 绑定类型（T20 发送分流数据源）
+import type { CodeCliAcpBinding } from '../../../../../../../shared/types/codeCliAcp';
+import type { AcpEventPayload } from '../../../../../../../shared/types/codeCliAcp';
+// info ACP 流式适配器（T21：事件折叠纯函数）与外部 store（T22：订阅组件 useSyncExternalStore 消费）
+import { applyAcpEvent } from '../utils/acpStreamAdapter';
+import { commitAcpStreamEntry, getOrCreateAcpStreamEntry } from '../utils/acpStreamStore';
+// info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
+import { axiosInstance } from '../../../config/setupAxios';
+import { NodeIPCServerUrl } from '../../../consts/request';
 
 export type StreamingToast = {
 	key: number;
@@ -113,6 +122,8 @@ type StreamingSendRuntime = {
 	/** 「回合已结束、仅剩后台任务」标记写入器（渲染语义与「正在生成」分离） */
 	markAwaitingAsyncWork: (threadId: string, value: boolean) => void;
 	streamStartedAtRef: MutableRefObject<number | null>;
+	/** 编码 CLI ACP 绑定表（T20 发送分流：threadId → binding；AppMainWorkspace 随 loadMessages/选择回调维护；缺省视为无绑定） */
+	codeCliAcpBindingsRef?: MutableRefObject<Record<string, CodeCliAcpBinding>>;
 };
 
 type StreamingSubscriptionRuntime = {
@@ -202,6 +213,8 @@ type StreamingSubscriptionRuntime = {
 	markThreadUnread: (threadId: string) => void;
 	/** 当前工作区根（plan:save 透传，计划文件优先落工作区 .yuna/plans 使 read_file 可达） */
 	workspaceRoot: string | null;
+	/** 编码 CLI ACP 绑定表（T21 事件 gen 门控初始值；与发送分流共用同一 ref） */
+	codeCliAcpBindingsRef?: MutableRefObject<Record<string, CodeCliAcpBinding>>;
 };
 
 function humanizeBuiltinExpertId(expertId: string): string {
@@ -509,6 +522,42 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			: undefined;
 		const partsPayload =
 			structuredParts && structuredParts.length > 0 ? structuredParts : undefined;
+
+		// info ACP 会话分流（T20）：绑定线程发送直连 CODECLI_ACP_PROMPT，不经 openclaw chat:send/流式 nonce 链路；
+		// info 队列由主进程 service 管理（回合中自动入队），无 pendingPrelude/stKnowledge 等结构化载荷
+		const acpBinding = rt.codeCliAcpBindingsRef?.current[targetThreadId];
+		if (acpBinding && effectiveMode !== 'team') {
+			// info 首批 text-only：携带图片/文件/知识库引用等非文本 parts 时显式拒绝（与主进程约束同源）
+			if (partsPayload && partsPayload.some((p) => p.kind !== 'text')) {
+				rt.flashComposerAttachErr(rt.t('app.codeCliAcpTextOnly'));
+				return;
+			}
+			try {
+				const res = await axiosInstance.post(
+					NodeIPCServerUrl.CodeCliAcpPrompt,
+					{ threadId: targetThreadId, blocks: [{ type: 'text', text }] },
+				);
+				const data = res.data as { queued?: boolean; error?: { message?: string } } | undefined;
+				if (data?.error) {
+					rt.flashComposerAttachErr(data.error.message || rt.t('app.codeCliAcpSendFailed'));
+					return;
+				}
+				rt.setComposerSegments([]);
+				if (!data?.queued) {
+					// info 直发：乐观追加用户消息（binding 元数据进 meta；主进程同步落库权威）
+					rt.setMessages((messages) => [
+						...messages,
+						{ role: 'user' as const, content: text, meta: { codecliAcp: { cliId: acpBinding.cliId } } },
+					]);
+					rt.setMessagesThreadId(targetThreadId);
+				}
+				// info 回合中入队（queued）：消息由主进程队列管理（queue_sync 事件驱动，T27 渲染），不乐观追加
+			} catch (e) {
+				rt.flashComposerAttachErr(e instanceof Error ? e.message : String(e));
+			}
+			return;
+		}
+
 		// info 本轮选中的知识库（未选时为 undefined，避免向主进程传空数组噪声）
 		// info 内联库 chip 与 + 菜单共用 selectedKnowledgeBaseIds；这里再合并 chip 派生值兜底
 		const chipBaseIds = collectKnowledgeBaseIds(structuredParts) ?? [];
@@ -766,6 +815,31 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 		if (!shell) {
 			return;
 		}
+		/**
+		 * 编码 CLI ACP 事件处理（T21/T22）：gen/seq 门控 + 折叠进外部 store（acpStreamStore）。
+		 * gen 跟随：唤醒/恢复后代次递增，有序流内收到更大 gen 即跟随（旧代次不可能晚到）；
+		 * 未绑定线程的 ACP 事件防御丢弃（正常流中绑定先于事件建立）。
+		 * 折叠结果经 commitAcpStreamEntry 通知订阅组件（流式区/usage_bar），不经 App 顶层 state。
+		 */
+		const handleAcpEvent = (payload: AcpEventPayload): void => {
+			const rt = runtimeRef.current;
+			const binding = rt.codeCliAcpBindingsRef?.current[payload.threadId];
+			if (!binding) {
+				return;
+			}
+			const entry = getOrCreateAcpStreamEntry(payload.threadId, binding.gen);
+			if (payload.gen > entry.boundGen) {
+				entry.boundGen = payload.gen;
+			}
+			const applied = applyAcpEvent(entry.draft, payload, {
+				bindingGen: entry.boundGen,
+				lastSeq: entry.lastSeq,
+			});
+			if (!applied) {
+				return;
+			}
+			commitAcpStreamEntry(payload.threadId, applied);
+		};
 		// info 高频事件线程刷新节流（500ms 合并）：标题更新/后台任务事件风暴下
 		// info 每次 refreshThreads 都走全量 IPC + setState，合并为窗口期内一次
 		let refreshThreadsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -781,6 +855,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 		const unsub = shell.subscribeChat((raw: unknown) => {
 			const rt = runtimeRef.current;
 			const payload = raw as ChatStreamPayload;
+			// info 编码 CLI ACP 事件分流（T21）：独立 gen/seq 门控，不经 openclaw inFlight/nonce 链路
+			if ((payload as { source?: string }).source === 'codecli-acp') {
+				handleAcpEvent(payload as unknown as AcpEventPayload);
+				return;
+			}
 			if (payload.type === 'thread_title_updated') {
 				refreshThreadsThrottled();
 				return;

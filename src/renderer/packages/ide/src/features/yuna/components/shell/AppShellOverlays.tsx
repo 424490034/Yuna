@@ -35,6 +35,8 @@ import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
 import type { TFunction } from '../../i18n';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import type { StreamingToast } from '../../hooks/useStreamingChat';
+// info 编码 CLI ACP 选择器菜单项类型（T20 入口接线）
+import type { CodeCliMenuItem } from '../../hooks/useAcpCliMenu';
 import { IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../common/icons';
 import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
 import type { ShellLayoutMode } from './shellLayoutStorage';
@@ -155,6 +157,10 @@ export type AppShellOverlaysProps = {
 	composerKnowledgeBases: ComposerPlusKnowledgeBaseItem[];
 	selectedKnowledgeBaseIds: number[];
 	onToggleKnowledgeBase: (id: number) => void;
+	/** 编码 CLI ACP 选择器（T20 入口接线：undefined 时隐藏入口；父层按 hasConversation 控制传入） */
+	codeCliItems?: CodeCliMenuItem[];
+	onSelectCodeCli?: (cliId: string) => void;
+	onOpenCodeCliSettings?: () => void;
 	composerGitBranchAnchorRef: RefObject<HTMLElement | null>;
 	showTransientToast: (ok: boolean, text: string, durationMs?: number) => void;
 	modelPickerOpen: boolean;
@@ -272,6 +278,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	composerKnowledgeBases,
 	selectedKnowledgeBaseIds,
 	onToggleKnowledgeBase,
+	codeCliItems,
+	onSelectCodeCli,
+	onOpenCodeCliSettings,
 	composerGitBranchAnchorRef,
 	showTransientToast,
 	modelPickerOpen,
@@ -507,6 +516,10 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				knowledgeBases={composerKnowledgeBases}
 				selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
 				onToggleKnowledgeBase={onToggleKnowledgeBase}
+				// info 编码 CLI ACP 选择器（T20：undefined 隐藏入口，父层按 hasConversation 控制）
+				codeCliItems={codeCliItems}
+				onSelectCodeCli={onSelectCodeCli}
+				onOpenCodeCliSettings={onOpenCodeCliSettings}
 			/>
 
 			<GitBranchPickerOverlaySection

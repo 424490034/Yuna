@@ -10,7 +10,10 @@ import { CLI_TOOL_PROTOCOL_REQUIREMENT } from './cliTools';
 import { CodeCliPanelDialogs } from './CodeCliPanelDialogs';
 import { ConfigList } from './ConfigList';
 import { VersionStatusCard } from './VersionStatusCard';
+import { CodeCliAcpSwitch } from './CodeCliAcpSwitch';
 import { useAntdStatic } from './useAntdStatic';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../shared/data/presets/codeCliTools';
+
 import {
   AddProviderButton,
   ConnectionAlert,
@@ -63,6 +66,14 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
   const launchDisabledHint = !vm.versionCard.canLaunch
     ? t('settings.codeCli.panel.launchDisabledHint', { tool: vm.activeMeta.label })
     : undefined;
+  // info 判断工具是否接入 ACP（preset 含 acp 字段；非法 id 一律 false）
+  const isAcpCapableTool = useCallback((toolId: string): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(CODE_CLI_TOOL_PRESET_MAP, toolId)) {
+      return false;
+    }
+    const preset = CODE_CLI_TOOL_PRESET_MAP[toolId as keyof typeof CODE_CLI_TOOL_PRESET_MAP];
+    return Boolean(preset?.acp);
+  }, []);
   // info 模型供应商功能说明内容（hover 展示，数字排列功能点与优缺点）
   const providerIntroContent = (
     <ProviderPopover>
@@ -130,6 +141,15 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
           containerEl={containerEl}
           showError={showInstallError}
           onCloseError={handleCloseError}
+        />
+
+        {/* info ACP 对话接入开关（preset 有 acp 字段才渲染；写 toolState.acpEnabled 持久化） */}
+        <CodeCliAcpSwitch
+          enabled={core.configs[vm.activeMeta.id]?.acpEnabled === true}
+          acpAvailable={isAcpCapableTool(vm.activeMeta.id)}
+          onToggle={(next) =>
+            core.writeConfig(vm.activeMeta.id, (prev) => ({ ...prev, acpEnabled: next }))
+          }
         />
 
         {vm.connectionMismatch && (

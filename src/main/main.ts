@@ -346,6 +346,10 @@ if (!gotTheLock) {
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();
+    // info 编码 CLI ACP：广播注入 + 孤儿 CLI 进程收割（非阻塞，失败不拦截启动）
+    void import('./utils/nodeServer/server/ai/codeCliAcp').then((m) =>
+      m.initCodeCliAcp(),
+    );
     // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
     getEdgeViewRegistry().initialize();
@@ -825,6 +829,16 @@ app.on('before-quit', async (event) => {
       flushIdeChatStore();
     } catch (flushErr) {
       log.error(`[shutdown] 刷新 IDE 会话快照失败: ${flushErr}`);
+    }
+
+    // info 编码 CLI ACP 会话收割（killOnDrop：全部 CLI 子进程强杀，防退出后残留）
+    try {
+      const { acpDisposeHandler } = await import(
+        './utils/nodeServer/server/ai/codeCliAcp'
+      );
+      await acpDisposeHandler();
+    } catch (acpErr) {
+      log.warn(`[shutdown] ACP 会话收割失败: ${acpErr}`);
     }
 
     log.info('[shutdown] 停止性能检查');

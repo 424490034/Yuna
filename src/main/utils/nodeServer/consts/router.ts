@@ -1294,6 +1294,18 @@ export enum NodeIPCServerUrl {
   CodeCliHermesDashboardStart = '/ai/code-cli/hermes-dashboard/start',
   CodeCliHermesDashboardStop = '/ai/code-cli/hermes-dashboard/stop',
   CodeCliHermesDashboardGetStatus = '/ai/code-cli/hermes-dashboard/get-status',
+
+  // info 编码 CLI ACP 对话（yuna 会话驱动 CLI 子进程）
+  CodeCliAcpStartSession = '/ai/code-cli/acp/start-session',
+  CodeCliAcpPrompt = '/ai/code-cli/acp/prompt',
+  CodeCliAcpStop = '/ai/code-cli/acp/stop',
+  CodeCliAcpPermissionConfirm = '/ai/code-cli/acp/permission/confirm',
+  CodeCliAcpPermissionList = '/ai/code-cli/acp/permission/list',
+  CodeCliAcpConfigSet = '/ai/code-cli/acp/config/set',
+  CodeCliAcpQueueManage = '/ai/code-cli/acp/queue/manage',
+  CodeCliAcpWake = '/ai/code-cli/acp/wake',
+  CodeCliAcpClose = '/ai/code-cli/acp/close',
+  CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
   // info 二进制偏好存储
   BinaryPreferenceQuery = '/binary/preference/query',
   BinaryPreferenceEdit = '/binary/preference/edit',

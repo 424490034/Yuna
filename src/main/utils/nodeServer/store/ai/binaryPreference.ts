@@ -26,6 +26,22 @@ function createEmptyData(): BinaryPreferenceData {
   return { customTools: [], toolStates: {} };
 }
 
+// info 合并 per-tool ACP 接入开关（纯函数，便于单测）
+// info 目标工具状态缺失时新建最小条目（not-installed 兜底，不阻塞开关写入）
+export function mergeAcpEnabled(
+  toolStates: Record<string, CodeCliToolState>,
+  name: string,
+  enabled: boolean,
+): Record<string, CodeCliToolState> {
+  const existing = toolStates[name];
+  const base: CodeCliToolState = existing ?? {
+    providers: {},
+    current: null,
+    installStatus: 'not-installed',
+  };
+  return { ...toolStates, [name]: { ...base, acpEnabled: enabled } };
+}
+
 // info 校验 parse 结果（顶层对象 + 字段类型），非法返回 null
 function parseData(raw: unknown): BinaryPreferenceData | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
@@ -130,6 +146,21 @@ class BinaryPreferenceStoreClass extends ListModel {
       const data = await this.query();
       await this.save({ ...data, toolStates: { ...data.toolStates, [name]: state } });
     });
+  }
+
+  // info 写单工具 ACP 接入开关（复用 mergeAcpEnabled 纯函数，走写队列防交叉覆盖）
+  async setAcpEnabled(name: string, enabled: boolean): Promise<void> {
+    await this.enqueueWrite(async () => {
+      const data = await this.query();
+      const toolStates = mergeAcpEnabled(data.toolStates, name, enabled);
+      await this.save({ ...data, toolStates });
+    });
+  }
+
+  // info 读单工具 ACP 接入开关（未写入过视为关闭）
+  async getAcpEnabled(name: string): Promise<boolean> {
+    const states = await this.getToolStates();
+    return states[name]?.acpEnabled === true;
   }
 
   // info patch 编辑（只更新传入字段）
