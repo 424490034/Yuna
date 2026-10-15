@@ -2772,13 +2772,6 @@ async function buildTurnSystemAppend(
     if (prep.rulesSystemBlock) {
       blocks.push(prep.rulesSystemBlock);
     }
-    // info 子目录规则指针：深层 AGENTS.md/CLAUDE.md/GEMINI.md 清单，指示进入前先读（工作区文件清单可用时）
-    if (workspaceFiles) {
-      const dirBlock = renderDirContextBlock(collectDirContextEntries(workspaceFiles));
-      if (dirBlock) {
-        blocks.push(dirBlock);
-      }
-    }
     // info 设置域规则块（always 恒注入 → glob @ 路径命中 → manual @rule 调用）
     for (const ruleBlock of prep.configuredRuleBlocks) {
       if (ruleBlock.trim()) {
@@ -2798,6 +2791,15 @@ async function buildTurnSystemAppend(
     // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
     if (gitBlock) {
       turnContextBlocks.push(gitBlock);
+    }
+    // info 子目录规则指针（深层 AGENTS.md/CLAUDE.md/GEMINI.md 清单，文件派生）→ 归入轮次易变块：
+    // info 工作区文件增删会使其漂移，若留在 system 尾部会令整个 system 前缀缓存失效
+    // info （DeepSeek/OpenAI 单一 system 串 provider 尤甚）；注入末条 user 后只影响本轮尾部字节
+    if (workspaceFiles) {
+      const dirBlock = renderDirContextBlock(collectDirContextEntries(workspaceFiles));
+      if (dirBlock) {
+        turnContextBlocks.push(dirBlock);
+      }
     }
     // info 日期/工作目录提醒块（跨时区/长会话防日期漂移；每轮注入保持实时）
     turnContextBlocks.push(
