@@ -461,3 +461,8 @@ export async function acpDisposeHandler(): Promise<{ ok: true }> {
 export function setAcpServiceForTest(service: CodeCliAcpService | null): void {
   serviceInstance = service;
 }
+
+// info 供测试探针：合成 spawn 规格（覆盖安装态分支 envMode 产出断言）
+export function getSpawnSpecForTest(cliId: CodeCli): Promise<CliSpawnSpec> {
+  return getSpawnSpecInternal(cliId);
+}

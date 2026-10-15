@@ -135,7 +135,7 @@ describe('spawnAcpProcess', () => {
       expect(env.FOO).toBe('1');
     });
 
-    // info ambient MISE_* 剔除：用户系统 mise 变量不得干扰平台隔离目录（launcher 同模式）
+    // info ambient MISE_* 剔除：用户系统 mise 变量不得干扰平台隔离目录
     it('剔除 ambient MISE_*，spec.env 隔离 MISE_* 保留', () => {
       process.env.MISE_DATA_DIR = join('C:', 'user-mise');
       spawnAcpProcess({ ...makeSpec(), env: { MISE_DATA_DIR: join('C:', 'iso-mise') } }, 'win32');

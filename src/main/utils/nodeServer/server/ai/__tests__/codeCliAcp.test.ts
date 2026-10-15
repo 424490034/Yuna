@@ -1,6 +1,7 @@
 // info ACP 路由 handler 测试：缺参校验 / text-only 约束 / 错误出口归一化 / T20 binding 持久化与会话锁定
 
 import type { CodeCliAcpService } from '../../../../codeCliAcp/service';
+import { CodeCli } from '../../../../../../shared/types/codeCli';
 
 // info mock service 注入
 const mockService = {
@@ -39,6 +40,18 @@ jest.mock('../../ideAsync/chatRpc', () => ({
     mockMessagesByThread.set(threadId, list);
   },
   __getMockSnapshotForTest: () => ({ messages: Object.fromEntries(mockMessagesByThread) }),
+}));
+
+// info mock 编码 CLI 偏好存储（安装态分支 envMode 产出断言；默认托管安装）
+// info 路径以 handler 内 require 的模块身份为准（jest 按解析后模块匹配 mock）
+const mockInstallStatus: Record<string, string> = {};
+jest.mock('../../../store/ai/binaryPreference', () => ({
+  BinaryPreferenceStore: {
+    getToolStates: async () => ({
+      'opencode': { installStatus: mockInstallStatus['opencode'] ?? 'installed' },
+    }),
+    setAcpEnabled: async () => undefined,
+  },
 }));
 
 // info 被测模块与被 mock 的存储层（jest.mock 提升后 import 拿到 mock 引用）
@@ -161,6 +174,18 @@ describe('codeCliAcp handlers', () => {
     expect((mockService as unknown as { stopTurn: jest.Mock }).stopTurn).toHaveBeenCalledWith('t1');
     await handlers.acpCloseHandler({ requestBody: { body: { threadId: 't1' } } } as never);
     expect(chatRpcMock.readIdeAcpBinding('t1')).toBeNull();
+  });
+
+  // info 安装态分支：托管安装产 envMode 缺省（隔离合成），系统安装产 envMode=system（保留 ambient mise）
+  it('getSpawnSpec 安装态产出 envMode（installed → 无键 / installed-system → system）', async () => {
+    const managed = await handlers.getSpawnSpecForTest(CodeCli.OPEN_CODE);
+    expect(managed.envMode).toBeUndefined();
+    expect(managed.env.MISE_DATA_DIR).toBeDefined();
+    mockInstallStatus[CodeCli.OPEN_CODE] = 'installed-system';
+    const system = await handlers.getSpawnSpecForTest(CodeCli.OPEN_CODE);
+    expect(system.envMode).toBe('system');
+    expect(system.env.MISE_DATA_DIR).toBeUndefined();
+    mockInstallStatus[CodeCli.OPEN_CODE] = 'installed';
   });
 });
 

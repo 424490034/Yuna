@@ -26,7 +26,7 @@ export function buildAcpSpawnEnv(
   credentialEnv: Record<string, string>,
   options?: AcpSpawnEnvOptions,
 ): Record<string, string> {
-  // info 系统安装分支：保留用户系统 mise 环境（launcher 同语义），仅凭证注入 + ambient PATH 原样
+  // info 系统安装分支：保留用户系统 mise 环境，仅凭证注入 + ambient PATH 原样
   if (options?.isSystemInstall) {
     const ambientPath = process.env.PATH ?? process.env.Path ?? '';
     return { ...credentialEnv, ...(ambientPath ? { PATH: ambientPath } : {}) };
