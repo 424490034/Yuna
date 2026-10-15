@@ -342,7 +342,13 @@ function useYunaShell() {
 function isEditableDomTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || target.isContentEditable;
+  if (tag === 'input' || tag === 'textarea' || target.isContentEditable) {
+    return true;
+  }
+  // info Monaco 编辑器焦点元素是 div.native-edit-context（EditContext 实现），
+  // info 既非 input/textarea 也非 contenteditable，需按容器 class 识别，
+  // info 否则 Ctrl+F 等快捷键会与应用层全局快捷键双触发
+  return !!target.closest('.native-edit-context') || !!target.closest('.monaco-editor');
 }
 
 /** 发送消息附加选项 */
@@ -2234,6 +2240,19 @@ function AppMainWorkspaceInner() {
   const monacoTextFocused = Boolean(
     monacoEditorRef.current?.hasTextFocus?.() ||
     monacoEditorRef.current?.hasWidgetFocus?.(),
+  );
+  /**
+   * Monaco 焦点探测（快捷键放行用）。
+   * info 读 ref.current 而非渲染态，保证 keydown 捕获阶段拿到的是实时焦点；
+   * info 焦点编辑器引用（monacoEditorRef）随组激活切换，因此这里直接查全局引用。
+   */
+  const monacoHasFocus = useCallback(
+    () =>
+      Boolean(
+        monacoEditorRef.current?.hasTextFocus?.() ||
+          monacoEditorRef.current?.hasWidgetFocus?.(),
+      ),
+    [monacoEditorRef],
   );
   /** 页面选中文本 */
   const pageSelectionText =
@@ -5591,6 +5610,8 @@ function AppMainWorkspaceInner() {
       if (!mod || e.key.toLowerCase() !== 'p' || e.altKey) {
         return;
       }
+      // info 注意：此处不放行编辑器聚焦态——Monaco 自身不绑 Ctrl+P，
+      // info 若放行则编辑器聚焦时 Ctrl+P 会完全无响应（与 VS Code 行为一致：始终开 quick open）
       e.preventDefault();
       if (e.shiftKey) {
         openQuickOpen('>');
@@ -5639,8 +5660,10 @@ function AppMainWorkspaceInner() {
         return;
       }
       if (!e.shiftKey && !e.altKey && key === 'f') {
-        // info 编辑器等可编辑目标聚焦时放行（Monaco inputarea 命中 isEditableDomTarget，交由 Monaco 内置查找处理）；非聚焦保持 quickOpen
-        if (isEditableDomTarget(e.target)) {
+        // info 编辑器聚焦时放行（双判据）：1) DOM 目标命中 Monaco 容器/输入区；
+        // info 2) Monaco 实例持有文本或 widget 焦点。任一命中即交由 Monaco 内置查找处理，
+        // info 避免编辑器查找与应用层 quickOpen 同时弹出。非聚焦保持 quickOpen
+        if (isEditableDomTarget(e.target) || monacoHasFocus()) {
           return;
         }
         e.preventDefault();
@@ -5710,6 +5733,7 @@ function AppMainWorkspaceInner() {
     resetUiZoom,
     activeTabId,
     onSaveFile,
+    monacoHasFocus,
   ]);
 
   /**
