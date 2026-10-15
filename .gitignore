@@ -112,5 +112,6 @@ build/omp/
 build/ide-tool-poc/node_modules/
 build/ide-tool-poc/generated/
 build/ide-tool-poc/ws/
+build/omp-poc/
 generated/
 omp-*.txt
