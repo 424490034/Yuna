@@ -92,7 +92,14 @@ scripts/aihelper/*.txt
 .pulse/
 .codegraph/
 # 变更工作目录（CI 生成，不入仓库）
+# openspec：运行时草稿/活跃变更均不入库，仅放行本次 ACP 任务归档（跨机查看）
 openspec/workspaces/
+openspec/*
+!openspec/changes
+openspec/changes/*
+!openspec/changes/archive
+openspec/changes/archive/*
+!openspec/changes/archive/2026-10-14-add-codecli-acp-chat
 docs/remark/
 docs/superpowers/
 .superpowers/
@@ -103,8 +110,6 @@ skills-lock.json
 Thumbs.db
 desktop.ini
 .tmp_asar/
-
-openspec
 
 # omp 打包产物与 POC 本地依赖（脚本入库，产物不入库）
 build/ide/
