@@ -100,10 +100,14 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 	// grid API 每渲染同步到 ref（调用方传入的可能是旧渲染快照，root 等读操作必须取最新）
 	const gridRef = useRef(grid);
 	gridRef.current = grid;
-	// 分组状态：初始单组（与 grid 初始叶同名）
-	const [groups, setGroups] = useState<EditorGroupModel[]>(() => [
+	// 分组状态：初始单组（与 grid 初始叶同名；渲染镜像，权威值为 groupsRef）
+	const [groupsState, setGroupsState] = useState<EditorGroupModel[]>(() => [
 		{ id: INITIAL_GROUP_ID, tabIds: [], activeTabId: null, mru: [] },
 	]);
+	// info 分组状态权威源：批量操作（关闭链同步循环等）会在同一事件批内连续调用，渲染快照不刷新；
+	// info 读写与判定统一走 ref 才能看到累积结果，避免批量关闭时漏判空组
+	const groupsRef = useRef<EditorGroupModel[]>(groupsState);
+	groupsRef.current = groupsState;
 	const [activeGroupId, setActiveGroupId] = useState<string>(INITIAL_GROUP_ID);
 	// 焦点组 id 最新值（ref：setGroups 函数式更新内读取，规避闭包滞后）
 	const groupIdRef = useRef<string>(INITIAL_GROUP_ID);
@@ -112,6 +116,20 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 	const [nextGroupSeq, setNextGroupSeq] = useState(2);
 	// 组级 MRU（组激活顺序栈，首=最近激活；删除活动组时回退目标用它求，语义同 VS Code MOST_RECENTLY_ACTIVE[1]）
 	const groupMruRef = useRef<string[]>([INITIAL_GROUP_ID]);
+
+	/** 同步提交分组状态：先写权威 ref 再触发渲染，保证同批内后续调用读到最新累积结果 */
+	const commitGroups = useCallback((next: EditorGroupModel[]) => {
+		groupsRef.current = next;
+		setGroupsState(next);
+	}, []);
+
+	/** 分组状态函数式更新（同步应用；updater 入参恒为权威 ref 最新值，规避批量 stale 快照） */
+	const setGroups = useCallback(
+		(updater: (prev: EditorGroupModel[]) => EditorGroupModel[]) => {
+			commitGroups(updater(groupsRef.current));
+		},
+		[commitGroups]
+	);
 
 	/** 组激活登记到 MRU 栈顶（去重） */
 	const touchGroupMru = useCallback((groupId: string) => {
@@ -127,17 +145,17 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		[]
 	);
 
-	/** 按 id 取组模型 */
+	/** 按 id 取组模型（读权威 ref，批内恒为最新） */
 	const getGroup = useCallback(
-		(groupId: string): EditorGroupModel | undefined => groups.find((g) => g.id === groupId),
-		[groups]
+		(groupId: string): EditorGroupModel | undefined => groupsRef.current.find((g) => g.id === groupId),
+		[]
 	);
 
 	/** 活动组的活动 tab id（桥接旧全局 activeTabId 语义） */
 	const bridgeActiveTabId = useMemo(() => {
-		const active = groups.find((g) => g.id === activeGroupId);
+		const active = groupsState.find((g) => g.id === activeGroupId);
 		return active?.activeTabId ?? null;
-	}, [groups, activeGroupId]);
+	}, [groupsState, activeGroupId]);
 
 	/** 激活组（仅切焦点，不加载内容——内容加载由上层 glue 注入；登记组级 MRU） */
 	const activateGroup = useCallback(
@@ -173,7 +191,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, activeTabId: tabId, mru };
 			});
 		});
-	}, []);
+	}, [setGroups]);
 
 	/** 在锚点组旁按方向新建分组；返回新组 id；活动组切到新组 */
 	const addGroup = useCallback(
@@ -196,22 +214,23 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			setActiveGroupId(newId);
 			return newId;
 		},
-		[grid, nextGroupSeq, touchGroupMru]
+		[grid, nextGroupSeq, setGroups, touchGroupMru]
 	);
 
 	/** 移除分组；组数下限 1（最后一组清空保留壳）。
 	 *  非空组先并入 MRU 次组（编辑器不丢）再删组；活动组被删时焦点回退 MRU 次序组。 */
 	const removeGroup = useCallback(
 		(groupId: string) => {
-			const source = groups.find((g) => g.id === groupId);
+			const prev = groupsRef.current;
+			const source = prev.find((g) => g.id === groupId);
 			// 接管组：MRU 栈中除被删组外的第一项（VS Code getGroups(MOST_RECENTLY_ACTIVE)[1] 语义）
-			const takeoverId = takeoverGroupOf(groupId, groups);
-			if (groups.length > 1) {
+			const takeoverId = takeoverGroupOf(groupId, prev);
+			if (prev.length > 1) {
 				// 非空组：成员并入接管组（幂等去重），不丢编辑器
 				if (source && source.tabIds.length > 0 && takeoverId) {
-					setGroups((prev) => {
-						const src = prev.find((g) => g.id === groupId);
-						return prev
+					setGroups((p) => {
+						const src = p.find((g) => g.id === groupId);
+						return p
 							.filter((g) => g.id !== groupId)
 							.map((g) => {
 								if (g.id !== takeoverId || !src) return g;
@@ -223,26 +242,26 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 							});
 					});
 				} else {
-					setGroups((prev) => prev.filter((g) => g.id !== groupId));
+					setGroups((p) => p.filter((g) => g.id !== groupId));
 				}
 				grid.removeView(groupId);
 				// info 裁撤组的视图态缓存同步清理（防会话期死数据累积）
 				clearEditorViewStatesForGroup(groupId);
 			} else {
 				// 最后一组：清空成员保留壳（编辑器区不得进入 0 组态）
-				setGroups((prev) =>
-					prev.map((g) => (g.id === groupId ? { ...g, tabIds: [], activeTabId: null, mru: [] } : g))
+				setGroups((p) =>
+					p.map((g) => (g.id === groupId ? { ...g, tabIds: [], activeTabId: null, mru: [] } : g))
 				);
 			}
 			// 活动组被删：焦点回退接管组
-			if (groups.length > 1 && activeGroupId === groupId && takeoverId) {
+			if (prev.length > 1 && groupIdRef.current === groupId && takeoverId) {
 				// info 立即同步焦点 ref（同 activateGroup：批内后续写入依赖最新焦点组）
 				groupIdRef.current = takeoverId;
 				touchGroupMru(takeoverId);
 				setActiveGroupId(takeoverId);
 			}
 		},
-		[grid, groups, activeGroupId, takeoverGroupOf, touchGroupMru]
+		[grid, setGroups, takeoverGroupOf, touchGroupMru]
 	);
 
 	/** 预览替换判定：目标 tab 为 pinned 时不替换（保护语义）；否则替换旧预览 */
@@ -269,7 +288,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				};
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 预览转正（Keep Open：tab 不再被后续预览替换） */
 	const keepEditor = useCallback((groupId: string, tabId: string) => {
@@ -279,7 +298,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, previewTabId: null };
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 固定 tab：置顶排序并登记 pinned（不被预览替换、批量关闭保留） */
 	const pinTab = useCallback((groupId: string, tabId: string) => {
@@ -296,7 +315,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				};
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 取消固定（从 pinned 集合移除，恢复常规排序参与） */
 	const unpinTab = useCallback((groupId: string, tabId: string) => {
@@ -306,39 +325,42 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, pinnedTabIds: (g.pinnedTabIds ?? []).filter((t) => t !== tabId) };
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 组锁定开关（锁定组不接收新打开的编辑器；勾选态经组模型 locked 呈现） */
 	const toggleGroupLock = useCallback((groupId: string) => {
 		setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g)));
-	}, []);
+	}, [setGroups]);
 
 	/** 组内移除编辑器：activeTabId/mru 回退到 mru 下一个（不动 tab 池）；组空时按 closeEmptyGroups 自动移除（grid 叶同步删） */
 	const removeEditorFromGroup = useCallback(
 		(groupId: string, tabId: string) => {
-			const target = groups.find((g) => g.id === groupId);
+			// info 读权威 ref：批量关闭链同批多次调用时可见累积移除结果（渲染快照会漏判空组）
+			const prev = groupsRef.current;
+			const target = prev.find((g) => g.id === groupId);
 			if (!target || !target.tabIds.includes(tabId)) return;
 			const tabIds = target.tabIds.filter((t) => t !== tabId);
 			// 自动移除空组：非最后一组且 closeEmptyGroups 开启（grid 叶与组状态同步删除）
-			const willDropGroup = closeEmptyGroups && tabIds.length === 0 && groups.length > 1;
+			const willDropGroup = closeEmptyGroups && tabIds.length === 0 && prev.length > 1;
 			if (willDropGroup) {
 				gridRef.current.removeView(groupId);
+				// info 裁撤组的视图态缓存同步清理（防会话期死数据累积）
+				clearEditorViewStatesForGroup(groupId);
 			}
-			setGroups((prev) => {
-				const next = prev.map((g) => {
-					if (g.id !== groupId) return g;
-					const mru = g.mru.filter((t) => t !== tabId);
-					// 活动回退限定组内剩余成员：mru 悬空残留不得成为 activeTabId（幽灵编辑器防御）
-					const activeTabId =
-						g.activeTabId === tabId ? (mru.find((t) => tabIds.includes(t)) ?? null) : g.activeTabId;
-					return { ...g, tabIds, mru, activeTabId };
-				});
-				return willDropGroup ? next.filter((g) => g.id !== groupId) : next;
+			const next = prev.map((g) => {
+				if (g.id !== groupId) return g;
+				const mru = g.mru.filter((t) => t !== tabId);
+				// 活动回退限定组内剩余成员：mru 悬空残留不得成为 activeTabId（幽灵编辑器防御）
+				const activeTabId =
+					g.activeTabId === tabId ? (mru.find((t) => tabIds.includes(t)) ?? null) : g.activeTabId;
+				return { ...g, tabIds, mru, activeTabId };
 			});
+			const finalGroups = willDropGroup ? next.filter((g) => g.id !== groupId) : next;
+			commitGroups(finalGroups);
 			// info 空组销毁且被删组是活动组：焦点回退 MRU 次组（removeGroup 同语义）。
 			// info 缺失回退会让 activeGroupId 悬空指向已销毁组，后续打开/激活全部静默落空
-			if (willDropGroup && activeGroupId === groupId) {
-				const takeoverId = takeoverGroupOf(groupId, groups);
+			if (willDropGroup && groupIdRef.current === groupId) {
+				const takeoverId = takeoverGroupOf(groupId, finalGroups);
 				if (takeoverId) {
 					groupIdRef.current = takeoverId;
 					touchGroupMru(takeoverId);
@@ -346,13 +368,13 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				}
 			}
 		},
-		[groups, closeEmptyGroups, activeGroupId, takeoverGroupOf, touchGroupMru]
+		[closeEmptyGroups, commitGroups, takeoverGroupOf, touchGroupMru]
 	);
 
 	/** 移动编辑器到目标组（groupId 指定或按 direction 新建）；焦点跟随目标组，源组移空自动回收（VS Code moveEditor 语义） */
 	const moveEditorToGroup = useCallback(
 		(tabId: string, opts?: { groupId?: string; direction?: GroupDirection }) => {
-			const sourceGroup = groups.find((g) => g.tabIds.includes(tabId));
+			const sourceGroup = groupsRef.current.find((g) => g.tabIds.includes(tabId));
 			if (!sourceGroup) return;
 			let targetId = opts?.groupId;
 			if (!targetId && opts?.direction) {
@@ -387,7 +409,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return willDropSource ? next.filter((g) => g.id !== sourceGroup.id) : next;
 			});
 		},
-		[groups, addGroup, closeEmptyGroups, touchGroupMru]
+		[addGroup, closeEmptyGroups, setGroups, touchGroupMru]
 	);
 
 	/** 复制编辑器到目标组（源组保留引用） */
@@ -398,7 +420,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, tabIds: [...g.tabIds, tabId], activeTabId: tabId, mru: [tabId, ...g.mru] };
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 激活某组某编辑器（含组焦点切换，登记组级 MRU） */
 	const setActiveEditor = useCallback(
@@ -414,7 +436,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				})
 			);
 		},
-		[touchGroupMru]
+		[touchGroupMru, setGroups]
 	);
 
 	/** 组内 tab 重排（活动标签不变） */
@@ -430,13 +452,11 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return { ...g, tabIds };
 			})
 		);
-	}, []);
+	}, [setGroups]);
 
 	/** 应用预设布局：重建网格并把组状态同步到新叶（多余组合并进最后叶，不足补空组） */
 	const applyGridLayout = useCallback(
 		(layout: EditorPartLayout) => {
-			// 现有组 id（前序，迁入顺序）
-			const existingIds = groups.map((g) => g.id);
 			const rebuilt = applyEditorLayout(grid.root, layout);
 			const newLeafIds: string[] = [];
 			collectLeafIds(rebuilt, newLeafIds);
@@ -471,15 +491,16 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 						}
 					}
 				}
-				// 活动组回退：不在新叶集合则取第一项
-				if (!newLeafIds.includes(activeGroupId)) {
-					setActiveGroupId(nextGroups[0]?.id ?? INITIAL_GROUP_ID);
-				}
 				return nextGroups;
 			});
-			void existingIds;
+			// 活动组回退：不在新叶集合则取第一项（读提交后的权威 ref）
+			if (!newLeafIds.includes(groupIdRef.current)) {
+				const fallbackId = groupsRef.current[0]?.id ?? INITIAL_GROUP_ID;
+				groupIdRef.current = fallbackId;
+				setActiveGroupId(fallbackId);
+			}
 		},
-		[groups, grid, activeGroupId]
+		[grid, setGroups]
 	);
 
 	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组）。
@@ -489,7 +510,9 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			restored: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>,
 			activeId: string
 		) => {
-			setGroups(restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] })));
+			setGroups(() =>
+				restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] }))
+			);
 			// info 活动组防御：持久化快照可能携带已销毁组 id（历史悬空残留），不在恢复列表则回退首组
 			const effectiveActiveId = restored.some((g) => g.id === activeId) ? activeId : restored[0]?.id ?? INITIAL_GROUP_ID;
 			setActiveGroupId(effectiveActiveId);
@@ -502,7 +525,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			}, 1);
 			setNextGroupSeq((n) => Math.max(n, maxSeq + 1));
 		},
-		[touchGroupMru]
+		[setGroups, touchGroupMru]
 	);
 
 	/** 组移动：以目标方向邻居为锚换位（workbench.action.moveActiveEditorGroup*；无邻居时 no-op） */
@@ -529,7 +552,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				return next.length === prev.length ? next : prev;
 			});
 		},
-		[]
+		[setGroups]
 	);
 
 	/** 组复制：grid addView + 深拷贝组成员到新组（workbench.action.duplicateActiveEditorGroup*） */
@@ -556,7 +579,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			setActiveGroupId(newId);
 			return newId;
 		},
-		[grid, nextGroupSeq, touchGroupMru]
+		[grid, nextGroupSeq, setGroups, touchGroupMru]
 	);
 
 	/** 组合并：源组成员并入目标组（幂等去重）并移除源组（workbench.action.joinTwoGroups） */
@@ -566,7 +589,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			grid.removeView(sourceId);
 			setGroups((prev) => {
 				const src = prev.find((g) => g.id === sourceId);
-				const next = prev
+				return prev
 					.filter((g) => g.id !== sourceId)
 					.map((g) => {
 						if (g.id !== targetId || !src) return g;
@@ -576,18 +599,18 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 						}
 						return { ...g, tabIds: merged };
 					});
-				if (activeGroupId === sourceId) {
-					setActiveGroupId(targetId);
-				}
-				return next;
 			});
+			if (groupIdRef.current === sourceId) {
+				groupIdRef.current = targetId;
+				setActiveGroupId(targetId);
+			}
 		},
-		[grid, activeGroupId]
+		[grid, setGroups]
 	);
 
 	/** 合并所有组到活动组（workbench.action.joinAllGroups；一次性函数式聚合，规避连续 setState 的 stale 读） */
 	const joinAllGroups = useCallback(() => {
-		const targetId = activeGroupId;
+		const targetId = groupIdRef.current;
 		setGroups((prev) => {
 			const target = prev.find((x) => x.id === targetId);
 			if (!target) return prev;
@@ -612,15 +635,15 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			}
 		}
 		g.replaceRoot(root);
-	}, [activeGroupId]);
+	}, [setGroups]);
 
 	// openTabs 仅用于类型引用（池清理判定由上层 glue 执行）
 	void openTabs;
 
 	return {
-		groups,
+		groups: groupsState,
 		activeGroupId,
-		groupCount: groups.length,
+		groupCount: groupsState.length,
 		bridgeActiveTabId,
 		getGroup,
 		activateGroup,

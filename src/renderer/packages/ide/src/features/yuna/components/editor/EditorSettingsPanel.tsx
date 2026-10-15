@@ -75,7 +75,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	enablePreview: true,
 	openSideBySideDirection: 'right',
 	splitSizing: 'auto',
-	closeEmptyGroups: false,
+	closeEmptyGroups: true,
 	restoreViewState: true,
 	diffRenderSideBySide: false,
 	diffIgnoreTrimWhitespace: true,

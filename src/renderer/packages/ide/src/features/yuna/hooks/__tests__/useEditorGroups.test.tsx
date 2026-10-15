@@ -7,10 +7,10 @@ import type { EditorTab } from '../../components/editor/EditorTabBar';
 const mkTab = (id: string): EditorTab => ({ id, filePath: id.replace('tab:', ''), dirty: false });
 
 /** 组装 grid + groups；G 为最新服务 API 引用 */
-function setup(initialTabs: EditorTab[] = []) {
+function setup(initialTabs: EditorTab[] = [], closeEmptyGroups?: boolean) {
 	const grid = renderHook(() => useGridLayout('g1'));
 	const groups = renderHook(() =>
-		useEditorGroupsCore({ openTabs: initialTabs, grid: grid.result.current })
+		useEditorGroupsCore({ openTabs: initialTabs, grid: grid.result.current, closeEmptyGroups })
 	);
 	return { grid, groups };
 }
@@ -123,6 +123,84 @@ describe('useEditorGroupsCore', () => {
 		});
 		expect(groups.result.current.bridgeActiveTabId).toBe('tab:b');
 		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual(['tab:a', 'tab:b']);
+	});
+
+	it('批量关闭同一组全部编辑器：空组自动回收（VS Code closeEmptyGroups 批量关闭链场景）', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		let g2 = '';
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup(g2, 'tab:a');
+			groups.result.current.openEditorInGroup(g2, 'tab:b');
+		});
+		expect(groups.result.current.getGroup(g2)?.tabIds).toEqual(['tab:a', 'tab:b']);
+		// 同一事件批内连续移除（右键「关闭全部」走关闭链的同步循环）
+		act(() => {
+			groups.result.current.removeEditorFromGroup(g2, 'tab:a');
+			groups.result.current.removeEditorFromGroup(g2, 'tab:b');
+		});
+		expect(groups.result.current.getGroup(g2)).toBeUndefined();
+		expect(groups.result.current.groupCount).toBe(1);
+	});
+
+	it('批量关闭：空组销毁后焦点回退 MRU 次序组', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		let g2 = '';
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup(g2, 'tab:a');
+			groups.result.current.openEditorInGroup(g2, 'tab:b');
+		});
+		// 焦点在 g2（addGroup 后激活）
+		expect(groups.result.current.activeGroupId).toBe(g2);
+		act(() => {
+			groups.result.current.removeEditorFromGroup(g2, 'tab:a');
+			groups.result.current.removeEditorFromGroup(g2, 'tab:b');
+		});
+		expect(groups.result.current.getGroup(g2)).toBeUndefined();
+		expect(groups.result.current.activeGroupId).toBe('g1');
+	});
+
+	it('批量关闭最后一组：组数下限 1，保留空壳', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')]);
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+		});
+		act(() => {
+			groups.result.current.removeEditorFromGroup('g1', 'tab:a');
+			groups.result.current.removeEditorFromGroup('g1', 'tab:b');
+		});
+		expect(groups.result.current.groupCount).toBe(1);
+		expect(groups.result.current.getGroup('g1')?.tabIds).toEqual([]);
+	});
+
+	it('closeEmptyGroups=false：批量关闭后空组保留', () => {
+		const { groups } = setup([mkTab('tab:a'), mkTab('tab:b')], false);
+		let g2 = '';
+		act(() => {
+			groups.result.current.openEditorInGroup('g1', 'tab:a');
+			groups.result.current.openEditorInGroup('g1', 'tab:b');
+			g2 = groups.result.current.addGroup('g1', 'right', {});
+		});
+		act(() => {
+			groups.result.current.openEditorInGroup(g2, 'tab:a');
+			groups.result.current.openEditorInGroup(g2, 'tab:b');
+		});
+		act(() => {
+			groups.result.current.removeEditorFromGroup(g2, 'tab:a');
+			groups.result.current.removeEditorFromGroup(g2, 'tab:b');
+		});
+		expect(groups.result.current.getGroup(g2)?.tabIds).toEqual([]);
+		expect(groups.result.current.groupCount).toBe(2);
 	});
 
 	it('moveEditorToGroup 移动 tab 到指定组，目标组激活该 tab', () => {

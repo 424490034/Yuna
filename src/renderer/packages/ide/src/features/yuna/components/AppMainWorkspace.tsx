@@ -1462,7 +1462,12 @@ function AppMainWorkspaceInner() {
 
   // ---- 编辑器分组网格：grid 布局 + 组服务（状态 owner，桥接旧全局 activeTabId 语义） ----
   const editorGridLayout = useGridLayout('g1');
-  const editorGroupsApi = useEditorGroupsCore({ openTabs, grid: editorGridLayout });
+  const editorGroupsApi = useEditorGroupsCore({
+    openTabs,
+    grid: editorGridLayout,
+    // info closeEmptyGroups 接线：关闭组内最后一个编辑器后自动回收空组（VS Code 默认 true）
+    closeEmptyGroups: editorSettings?.closeEmptyGroups,
+  });
 
   // ---- 布局持久化：工作区就绪时恢复一次；布局/组变化防抖保存 ----
   // info 恢复快照暂存 ref：tab 实体补建依赖 openFileInTab（声明于下方 useFileOperations），
