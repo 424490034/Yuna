@@ -98,7 +98,8 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
       kind: 'native',
       acpVersionPin: '',
       acpArgs: ['acp'],
-      handshakeTimeoutMs: 70_000,
+      // info session/new 需冷启动全部 MCP servers（含 npx 下载型），实测常超 70s；140s 保证最坏链路（initialize×2 + session/new）仍在前端 startTimeout（3×handshake，上限 480s）内
+      handshakeTimeoutMs: 140_000,
       resumeKind: 'load',
       idleTtlMs: 600_000,
       supportsStreaming: true,

@@ -20,6 +20,9 @@ import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditor
 // info 编码 CLI ACP 会话启动直连 nodeServer（T20；发送分流在 useStreamingChat）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
+// info ACP 启动超时按 CLI 握手预算派生的数据源（shared preset 单一来源）
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/presets/codeCliTools';
+import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
@@ -257,7 +260,7 @@ import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
 import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
 import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
 // info ACP 流式外部 store（T22/T23：切线程同步可见线程 + 绑定快照写入，徽标/选择器订阅消费）
-import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding } from '../utils/acpStreamStore';
+import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
@@ -340,7 +343,13 @@ function useYunaShell() {
 function isEditableDomTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || target.isContentEditable;
+  if (tag === 'input' || tag === 'textarea' || target.isContentEditable) {
+    return true;
+  }
+  // info Monaco 编辑器焦点元素是 div.native-edit-context（EditContext 实现），
+  // info 既非 input/textarea 也非 contenteditable，需按容器 class 识别，
+  // info 否则 Ctrl+F 等快捷键会与应用层全局快捷键双触发
+  return !!target.closest('.native-edit-context') || !!target.closest('.monaco-editor');
 }
 
 /** 发送消息附加选项 */
@@ -1141,6 +1150,8 @@ function AppMainWorkspaceInner() {
     configs: codeCliAcpMenuConfigs.configs,
     providerActiveMap: codeCliAcpMenuConfigs.providerActiveMap,
   });
+  /** 当前可见线程 ACP 绑定（+ 菜单「智能体+」行选中态数据源） */
+  const acpVisibleBound = useAcpVisibleBound();
   /** 自动更新状态 */
   const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus | null>(
     null,
@@ -2211,6 +2222,19 @@ function AppMainWorkspaceInner() {
     monacoEditorRef.current?.hasTextFocus?.() ||
     monacoEditorRef.current?.hasWidgetFocus?.(),
   );
+  /**
+   * Monaco 焦点探测（快捷键放行用）。
+   * info 读 ref.current 而非渲染态，保证 keydown 捕获阶段拿到的是实时焦点；
+   * info 焦点编辑器引用（monacoEditorRef）随组激活切换，因此这里直接查全局引用。
+   */
+  const monacoHasFocus = useCallback(
+    () =>
+      Boolean(
+        monacoEditorRef.current?.hasTextFocus?.() ||
+          monacoEditorRef.current?.hasWidgetFocus?.(),
+      ),
+    [monacoEditorRef],
+  );
   /** 页面选中文本 */
   const pageSelectionText =
     typeof window !== 'undefined'
@@ -2870,6 +2894,20 @@ function AppMainWorkspaceInner() {
     setAcpVisibleThreadId(currentId);
     // info T24 重载重建：STATE 对账恢复回合状态/队列/权限（sessionInit 由选择回调或 T24 state-snapshot 补齐）
     if (codeCliAcpBindingsRef.current[currentId]) {
+      // info ensure-on-mount（打开绑定线程即后台预热会话）：
+      // info 主进程幂等（存活返回现状/dormant 唤醒/无会话新建），
+      // info 状态经 state_change 推送自然收敛到状态卡；失败静默（状态卡 error 态承载重试入口）
+      const bindingCliId = codeCliAcpBindingsRef.current[currentId].cliId;
+      void axiosInstance
+        .post(
+          NodeIPCServerUrl.CodeCliAcpStartSession,
+          { threadId: currentId, cliId: bindingCliId, ...(workspace ? { cwd: workspace } : {}) },
+          // info 握手最坏链路（initialize×2 + session/new）覆盖默认 30s 超时
+          { timeout: 480_000 },
+        )
+        .catch(() => {
+          /* info 预热失败不打断消息加载；状态卡 error 态提供重试 */
+        });
       void axiosInstance
         .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: currentId })
         .then((res) => {
@@ -2885,7 +2923,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -3408,10 +3446,33 @@ function AppMainWorkspaceInner() {
         }
       }
       try {
+        // info ACP 超时按 CLI 握手预算派生（≥3×handshake：initialize 重试×2 + session/new；上限 480s 防 claude 系长握手被 abort）
+        const handshakeMs = CODE_CLI_TOOL_PRESET_MAP[cliId as CodeCli]?.acp?.handshakeTimeoutMs ?? 120_000;
+        const startTimeoutMs = Math.min(handshakeMs * 3, 480_000);
+        // info 占位绑定先于 start 写入（参考项目 conversation 先于 agent 启动的同款时序）：
+        // info start 握手期间主进程即推送 state_change(active)/session_assigned 事件，
+        // info handleAcpEvent 按绑定门控入库——绑定晚于事件会让 active 事件被丢弃，状态卡永久停在 connecting
+        codeCliAcpBindingsRef.current = {
+          ...codeCliAcpBindingsRef.current,
+          [targetThreadId]: {
+            threadId: targetThreadId,
+            cliId: cliId as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding['cliId'],
+            acpSessionId: '',
+            model: null,
+            mode: null,
+            gen: 0,
+            cwd: workspace ?? '',
+          },
+        };
+        setAcpThreadBinding(targetThreadId, { cliId });
+        // info 选定即 connecting：状态卡即时反馈（成功/失败由 state_change 推送收敛）
+        markAcpSessionState(targetThreadId, 'connecting');
         const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
           threadId: targetThreadId,
           cliId,
-        });
+          // info 会话工作区：CLI 工具执行以当前工作区为根（缺省时主进程回落自身 cwd）
+          ...(workspace ? { cwd: workspace } : {}),
+        }, { timeout: startTimeoutMs });
         const data = res.data as {
           acpSessionId?: string;
           models?: unknown[];
@@ -3423,10 +3484,15 @@ function AppMainWorkspaceInner() {
           error?: { message?: string };
         };
         if (data?.error || !data?.acpSessionId) {
+          // info 启动失败：清理占位绑定（ref + store），状态卡 error 态承载重试
+          const { [targetThreadId]: _removed, ...restBindings } = codeCliAcpBindingsRef.current;
+          codeCliAcpBindingsRef.current = restBindings;
+          removeAcpThreadBinding(targetThreadId);
+          markAcpSessionState(targetThreadId, 'error');
           showTransientToast(false, data?.error?.message || t('app.codeCliAcpStartFailed'));
           return;
         }
-        // info 绑定写入 ref：随后的 sendMessage 立即按 ACP 会话分流
+        // info 绑定固化 ref：acpSessionId 覆盖占位值，随后的 sendMessage 立即按 ACP 会话分流
         codeCliAcpBindingsRef.current = {
           ...codeCliAcpBindingsRef.current,
           [targetThreadId]: {
@@ -3437,7 +3503,7 @@ function AppMainWorkspaceInner() {
             model: null,
             mode: null,
             gen: 0,
-            cwd: '',
+            cwd: workspace ?? '',
           },
         };
         // info 绑定快照写入 store（T23 会话头徽标/选择器渲染门控 + 候选列表数据源）
@@ -3453,12 +3519,29 @@ function AppMainWorkspaceInner() {
             authMethods: data.authMethods ?? [],
           } as import('../../../../../../../shared/types/codeCliAcp').AcpSessionInit,
         });
+        // info STATE 快照兜底校准：start 期间推送的事件若因时序丢失，快照强制收敛 sessionState（active）
+        void axiosInstance
+          .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: targetThreadId })
+          .then((snapRes) => {
+            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+            if (snap) {
+              restoreAcpStreamSnapshot(targetThreadId, snap);
+            }
+          })
+          .catch(() => {
+            /* info 快照失败静默：事件流已在占位绑定下正常入库 */
+          });
         showTransientToast(true, t('app.codeCliAcpStarted'));
       } catch (e) {
+        // info 请求异常（超时/网络）：清理占位绑定 + error 收敛
+        const { [targetThreadId]: _removed, ...restBindings } = codeCliAcpBindingsRef.current;
+        codeCliAcpBindingsRef.current = restBindings;
+        removeAcpThreadBinding(targetThreadId);
+        markAcpSessionState(targetThreadId, 'error');
         showTransientToast(false, e instanceof Error ? e.message : String(e));
       }
     },
-    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t],
+    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace],
   );
 
   /** 切换左侧栏显隐 */
@@ -3807,6 +3890,19 @@ function AppMainWorkspaceInner() {
       window.removeEventListener('yuna-shell:focusThread', handler);
     };
   }, [refreshThreads, setCurrentId, loadMessages]);
+
+  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const nav = (event as CustomEvent<{ nav?: string }>).detail?.nav;
+      if (!nav) return;
+      openSettingsPage(nav as Parameters<typeof openSettingsPage>[0]);
+    };
+    window.addEventListener('yuna-shell:openSettings', handler);
+    return () => {
+      window.removeEventListener('yuna-shell:openSettings', handler);
+    };
+  }, [openSettingsPage]);
 
   /** 订阅截屏分析派发：创建会话并自动发送分析提示词 */
   useEffect(() => {
@@ -5562,6 +5658,8 @@ function AppMainWorkspaceInner() {
       if (!mod || e.key.toLowerCase() !== 'p' || e.altKey) {
         return;
       }
+      // info 注意：此处不放行编辑器聚焦态——Monaco 自身不绑 Ctrl+P，
+      // info 若放行则编辑器聚焦时 Ctrl+P 会完全无响应（与 VS Code 行为一致：始终开 quick open）
       e.preventDefault();
       if (e.shiftKey) {
         openQuickOpen('>');
@@ -5610,8 +5708,10 @@ function AppMainWorkspaceInner() {
         return;
       }
       if (!e.shiftKey && !e.altKey && key === 'f') {
-        // info 编辑器等可编辑目标聚焦时放行（Monaco inputarea 命中 isEditableDomTarget，交由 Monaco 内置查找处理）；非聚焦保持 quickOpen
-        if (isEditableDomTarget(e.target)) {
+        // info 编辑器聚焦时放行（双判据）：1) DOM 目标命中 Monaco 容器/输入区；
+        // info 2) Monaco 实例持有文本或 widget 焦点。任一命中即交由 Monaco 内置查找处理，
+        // info 避免编辑器查找与应用层 quickOpen 同时弹出。非聚焦保持 quickOpen
+        if (isEditableDomTarget(e.target) || monacoHasFocus()) {
           return;
         }
         e.preventDefault();
@@ -5681,6 +5781,7 @@ function AppMainWorkspaceInner() {
     resetUiZoom,
     activeTabId,
     onSaveFile,
+    monacoHasFocus,
   ]);
 
   /**
@@ -8703,6 +8804,8 @@ function AppMainWorkspaceInner() {
             codeCliItems={hasConversation ? undefined : codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}
+            // info 绑定态由「智能体+」行承载选中态（有会话时入口隐藏，无需高亮）
+            acpActiveCliId={hasConversation ? null : (acpVisibleBound?.cliId ?? null)}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}

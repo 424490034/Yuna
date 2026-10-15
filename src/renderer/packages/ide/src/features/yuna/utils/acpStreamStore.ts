@@ -132,6 +132,16 @@ export function setAcpTurnActive(threadId: string, turn: boolean): void {
   notify();
 }
 
+/** 渲染层主动置会话状态（选 CLI 后立即 connecting：状态卡即时反馈，成功/失败由 state_change 推送收敛） */
+export function markAcpSessionState(threadId: string, state: AcpChatDraft['sessionState']): void {
+  if (!state) {
+    return;
+  }
+  const entry = getOrCreateAcpStreamEntry(threadId, 0);
+  entry.draft = { ...entry.draft, sessionState: state };
+  notify();
+}
+
 /** 清除线程条目（会话删除联动；防幽灵线程残留） */
 export function clearAcpStreamEntry(threadId: string): void {
   if (entriesByThread.delete(threadId)) {
@@ -196,6 +206,13 @@ export function setAcpThreadBinding(
     ...(binding.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: binding.yoloAutoAnswer } : existing?.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: existing.yoloAutoAnswer } : {}),
   });
   notify();
+}
+
+/** 移除线程绑定快照（启动失败清理占位绑定；不存在时静默） */
+export function removeAcpThreadBinding(threadId: string): void {
+  if (boundByThread.delete(threadId)) {
+    notify();
+  }
 }
 
 /** 当前查看线程的绑定快照（徽标/选择器/YOLO 开关渲染门控；无绑定 null） */

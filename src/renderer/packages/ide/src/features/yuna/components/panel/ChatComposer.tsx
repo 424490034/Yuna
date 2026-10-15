@@ -13,6 +13,9 @@ import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAtt
 import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
+import { useAcpVisibleBound } from '../../utils/acpStreamStore';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../shared/data/presets/codeCliTools';
+import { CodeCli } from '../../../../../../../../shared/types/codeCli';
 import { useI18n } from '../../i18n';
 import {
 	IconArrowUp,
@@ -165,6 +168,10 @@ export function ChatComposer({
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
 	const sendTitle = awaitingReply ? t('app.stopGeneration') : t('app.send');
+	// info ACP 绑定态：当前线程绑定编码 CLI 时，模式胶囊切换为工具名展示（该会话由 CLI 驱动）
+	const acpBound = useAcpVisibleBound();
+	const acpPreset = acpBound ? CODE_CLI_TOOL_PRESET_MAP[acpBound.cliId as CodeCli] : undefined;
+	const acpToolName = acpPreset?.name ?? null;
 
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		if (slashCommandKeyDown(e)) return;
@@ -260,7 +267,18 @@ export function ChatComposer({
 							}}
 						>
 							<ComposerModeIcon mode={composerMode} className="ref-mode-chip-ico" />
-							<span className="ref-mode-chip-label">{composerModeLabel(composerMode, t)}</span>
+							<span className="ref-mode-chip-label">
+								{composerModeLabel(composerMode, t)}
+								{acpToolName ? (
+									<sup
+										className="ref-mode-chip-acp-plus"
+										title={t('composer.acpHandoverTitle', { name: acpToolName })}
+										aria-label={t('composer.acpHandoverTitle', { name: acpToolName })}
+									>
+										+
+									</sup>
+								) : null}
+							</span>
 							<IconChevron className="ref-mode-chip-menu-chev" />
 						</button>
 					</div>

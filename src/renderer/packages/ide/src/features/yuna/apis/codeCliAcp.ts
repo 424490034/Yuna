@@ -23,12 +23,13 @@ export interface AcpStateSnapshot {
   yoloAutoAnswer?: boolean;
 }
 
-/** 手动唤醒 dormant 会话（T23 会话头「立即唤醒」） */
+/** 手动唤醒 dormant 会话（T23 会话头「立即唤醒」；唤醒=重 spawn+握手+resume，实测首启可达 47s+，覆盖默认 30s） */
 export const useCodeCliAcpWake = () =>
   useRequest<{ data: { ok?: boolean; error?: AcpHandlerError } }, { threadId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliAcpWake,
       method: 'post',
+      timeout: 180_000,
     },
     { manual: true },
   );
@@ -78,6 +79,21 @@ export const useCodeCliAcpQueueManage = () =>
     {
       url: NodeIPCServerUrl.CodeCliAcpQueueManage,
       method: 'post',
+    },
+    { manual: true },
+  );
+
+// info ensure 启动会话（状态卡重试/启动按钮）：服务端幂等——存活返回现状，dormant 唤醒，无会话新建；
+// info 握手最坏链路 initialize×2 + session/new（opencode 140s 预算），覆盖默认 30s 超时
+export const useCodeCliAcpStartSession = () =>
+  useRequest<
+    { data: { data?: { error?: AcpHandlerError; acpSessionId?: string } } },
+    { threadId: string; cliId: string }
+  >(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpStartSession,
+      method: 'post',
+      timeout: 480_000,
     },
     { manual: true },
   );

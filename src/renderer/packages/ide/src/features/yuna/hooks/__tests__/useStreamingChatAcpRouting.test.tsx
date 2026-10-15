@@ -2,7 +2,9 @@
  * 编码 CLI ACP 发送分流回归测试（T20）
  * - 绑定线程发送直连 CODECLI_ACP_PROMPT（axios POST），不调用 chat:send；
  * - 未绑定线程保持既有 chat:send 链路；
- * - 主进程返回 error 信封时展示错误，不乐观追加消息。
+ * - 1:1 参考语义（sendMessage 即返 turnId/msgId）：用户消息由主进程先行落库，
+ *   渲染层不乐观追加，prompt 即返后 loadMessages 拉取上屏（单一来源不重复）；
+ * - 主进程返回 error 信封时展示错误，不 loadMessages。
  */
 import { act, renderHook } from '@testing-library/react';
 import { useStreamingChatControls } from '../useStreamingChat';
@@ -26,6 +28,7 @@ function buildRuntime(options: {
   const setComposerSegments = jest.fn();
   const setMessages = jest.fn();
   const flashComposerAttachErr = jest.fn();
+  const setAwaitingReply = jest.fn();
   const loadMessages = jest.fn(() => Promise.resolve());
   // 大量字段只需满足类型形状，as unknown 收敛以聚焦被测行为
   const runtime = {
@@ -62,12 +65,12 @@ function buildRuntime(options: {
     clearPlanQuestion: jest.fn(),
     clearMistakeLimitRequest: jest.fn(),
     planBuildPendingMarkerRef: { current: null },
-    setAwaitingReply: jest.fn(),
+    setAwaitingReply,
     setStreamingThreadId: jest.fn(),
     streamStartedAtRef: { current: null },
     codeCliAcpBindingsRef: { current: options.bindings ?? {} },
   } as unknown as ControlsRuntime;
-  return { runtime, invoke, setComposerSegments, setMessages, flashComposerAttachErr, loadMessages };
+  return { runtime, invoke, setComposerSegments, setMessages, flashComposerAttachErr, setAwaitingReply, loadMessages };
 }
 
 describe('useStreamingChatControls ACP 发送分流（T20）', () => {
@@ -90,18 +93,16 @@ describe('useStreamingChatControls ACP 发送分流（T20）', () => {
     expect(postMock).toHaveBeenCalledWith(
       expect.stringContaining('/acp/prompt'),
       expect.objectContaining({ threadId: 'thread-1', blocks: [{ type: 'text', text: '你好 ACP' }] }),
+      expect.objectContaining({ timeout: 30_000 }),
     );
     const channels = ctx.invoke.mock.calls.map((call) => call[0]);
     expect(channels).not.toContain('chat:send');
-    // info 直发：乐观追加用户消息（binding 元数据进 meta）
-    expect(ctx.setMessages).toHaveBeenCalledWith(expect.any(Function));
-    const updater = ctx.setMessages.mock.calls[0][0] as (msgs: unknown[]) => unknown;
-    const appended = updater([{ id: 'prev' }]);
-    expect(appended).toEqual([
-      { id: 'prev' },
-      { role: 'user', content: '你好 ACP', meta: { codecliAcp: { cliId: 'claude-code' } } },
-    ]);
+    // info 1:1 参考语义：不乐观追加（用户消息由主进程落库 + loadMessages 上屏）
+    expect(ctx.setMessages).not.toHaveBeenCalled();
+    // info prompt 即返后拉取落库消息（用户消息上屏）
+    expect(ctx.loadMessages).toHaveBeenCalledWith('thread-1');
     expect(ctx.setComposerSegments).toHaveBeenCalledWith([]);
+    expect(ctx.setAwaitingReply).toHaveBeenCalledWith(true);
   });
 
   it('未绑定线程保持 chat:send 既有链路', async () => {
@@ -119,7 +120,7 @@ describe('useStreamingChatControls ACP 发送分流（T20）', () => {
     expect(ctx.invoke).toHaveBeenCalledWith('chat:send', expect.objectContaining({ threadId: 'thread-1', text: '普通消息' }));
   });
 
-  it('主进程返回 error 信封时展示错误且不乐观追加', async () => {
+  it('主进程返回 error 信封时提示错误且不拉取消息', async () => {
     postMock.mockResolvedValue({ data: { error: { errorKind: 'timeout', message: '启动超时' } } });
     const ctx = buildRuntime({ bindings: { 'thread-1': { cliId: 'claude-code' } } });
     const { result } = renderHook(() => useStreamingChatControls(ctx.runtime));
@@ -129,7 +130,8 @@ describe('useStreamingChatControls ACP 发送分流（T20）', () => {
     });
 
     expect(ctx.flashComposerAttachErr).toHaveBeenCalledWith('启动超时');
-    expect(ctx.setMessages).not.toHaveBeenCalled();
+    expect(ctx.loadMessages).not.toHaveBeenCalled();
+    expect(ctx.setAwaitingReply).toHaveBeenCalledWith(true);
   });
 
   it('非文本 parts（图片）显式拒绝', async () => {

@@ -308,6 +308,38 @@ describe('getConfigHandler / saveConfigHandler', () => {
     expect(saved.version).toBe('2.0.0');
     expect(saved.providers).toEqual({ p1: { apiKey: 'k1' } });
   });
+
+  it('保存配置字段级合并：入参 acpEnabled 持久化（前端开关不丢失）', async () => {
+    const existing = {
+      'claude-code': {
+        providers: {},
+        current: null,
+        installStatus: 'installed' as const,
+        acpEnabled: false,
+      },
+    };
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue(existing);
+
+    // info 入参显式带 acpEnabled: true → 覆盖 store 现值
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { acpEnabled: true },
+      } as unknown as CodeCliConfigs),
+    );
+    let saved = mockBinaryPreferenceStore.edit.mock.calls[0][0].toolStates['claude-code'];
+    expect(saved.acpEnabled).toBe(true);
+    // info 后端维护字段仍保护
+    expect(saved.installStatus).toBe('installed');
+
+    // info 入参不带 acpEnabled → 保留 store 现值
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { current: 'p1' },
+      } as unknown as CodeCliConfigs),
+    );
+    saved = mockBinaryPreferenceStore.edit.mock.calls[1][0].toolStates['claude-code'];
+    expect(saved.acpEnabled).toBe(false);
+  });
 });
 
 describe('resolveProviderHandler', () => {

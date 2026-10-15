@@ -3,7 +3,7 @@
  *
  * 组合已安装列表（useInstalledExtensions）与市场搜索（useMarketSearch）两个数据流，
  * 并在其上收敛详情视图与全部写动作（安装 / 卸载 / 启停 / VSIX），
- * 使面板根组件只做展示组装。
+ * 使面板根组件只做展示组装。VS Code 同步入口只保留在设置页，本面板不再提供。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -14,12 +14,10 @@ import {
 	pickVsixFile,
 	restartExtension,
 	setExtensionEnabled,
-	parseVscodeSyncImportProgress,
-	syncExtensionsFromVscode,
 	uninstallExtension,
 } from '../extensionsClient';
-import type { ExtDetail, ExtRegistryItem, ExtVscodeSyncProgress, ExtVscodeSyncResult } from '../extensionsClient';
-import { notifyExtHostRegistrySync, subscribeExtRegisterProgress } from '../extHostNotify';
+import type { ExtDetail, ExtRegistryItem } from '../extensionsClient';
+import { notifyExtHostRegistrySync } from '../extHostNotify';
 import { useInstalledExtensions } from './useInstalledExtensions';
 import { useMarketSearch } from './useMarketSearch';
 import type { InstalledExtensionsState } from './useInstalledExtensions';
@@ -88,10 +86,6 @@ export interface ExtensionsPanelController {
 	uninstallFromDetail: () => void;
 	/** 上报面板级错误（拖放落点非法等，由展示层构造文案） */
 	reportError: (message: string) => void;
-	/** VS Code 同步状态（进度与结论由展示层渲染文案） */
-	vscodeSync: { busy: boolean; result: ExtVscodeSyncResult | null; progress: ExtVscodeSyncProgress | null };
-	/** 从本机 VS Code 默认目录同步扩展 */
-	syncFromVscode: () => void;
 }
 
 /** 扩展面板数据流 hook */
@@ -107,10 +101,6 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 	// info 详情竞态守卫：仅最后一次 openDetail 的响应允许写入状态，拦截旧响应晚到覆盖
 	const latestDetailIdRef = useRef<string | null>(null);
-	// info VS Code 同步：忙碌位、最近一次结论与两阶段进度
-	const [syncBusy, setSyncBusy] = useState(false);
-	const [syncResult, setSyncResult] = useState<ExtVscodeSyncResult | null>(null);
-	const [syncProgress, setSyncProgress] = useState<ExtVscodeSyncProgress | null>(null);
 
 	const installed = useInstalledExtensions(shell, query);
 	const market = useMarketSearch(section === 'market', query);
@@ -128,23 +118,6 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 	useEffect(() => {
 		void refreshSettings();
 	}, [refreshSettings]);
-
-	// info 同步进度：复制阶段来自主进程广播，加载阶段来自宿主注册循环（同窗口逐条发布）
-	useEffect(() => {
-		const offImport = shell?.subscribeExtensionsInstallProgress?.((payload) => {
-			const progress = parseVscodeSyncImportProgress(payload);
-			if (progress) {
-				setSyncProgress(progress);
-			}
-		});
-		const offRegister = subscribeExtRegisterProgress((progress) => {
-			setSyncProgress({ phase: 'register', done: progress.done, total: progress.total, id: progress.id });
-		});
-		return () => {
-			offImport?.();
-			offRegister();
-		};
-	}, [shell]);
 
 	/** 统一执行带 busy 与错误反馈的动作，结束后刷新已安装列表 */
 	const runAction = useCallback(
@@ -174,26 +147,6 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 		},
 		[runAction, clearProgress]
 	);
-
-	/** 执行 VS Code 同步：成功后刷新已安装列表并通知宿主比对 */
-	const runVscodeSync = useCallback(async () => {
-		setSyncBusy(true);
-		setActionError(null);
-		try {
-			setSyncResult(await syncExtensionsFromVscode());
-		} catch (error) {
-			setActionError(errorTextOf(error));
-		} finally {
-			await refreshInstalled();
-			notifyExtHostRegistrySync();
-			setSyncBusy(false);
-		}
-	}, [refreshInstalled]);
-
-	/** 从本机 VS Code 默认目录同步（面板工具栏入口） */
-	const syncFromVscode = useCallback(() => {
-		void runVscodeSync();
-	}, [runVscodeSync]);
 
 	/** 从本地 .vsix 安装（原生文件选择取消时不动作） */
 	const installFromVsix = useCallback(() => {
@@ -281,8 +234,6 @@ export function useExtensionsPanel(shell: Shell | undefined): ExtensionsPanelCon
 			});
 		},
 		reportError: (message: string) => setActionError(message),
-		vscodeSync: { busy: syncBusy, result: syncResult, progress: syncProgress },
-		syncFromVscode,
 		uninstallFromDetail: () => {
 			const id = detail?.id;
 			if (!id) {

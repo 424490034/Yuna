@@ -761,16 +761,17 @@ export function clearIdeAcpBinding(threadId: string): void {
   }
 }
 
-/** ACP 用户消息落库（T20：binding 元数据进消息 meta；更新 thread 时间戳与 hasUserMessages） */
-export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: string): void {
+/** ACP 用户消息落库（T20：binding 元数据进消息 meta；更新 thread 时间戳与 hasUserMessages）；返回消息 id（线程不存在 null） */
+export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: string): string | null {
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
-    return;
+    return null;
   }
+  const id = createIdeChatMessageId('user');
   const history = snapshot.messages[threadId] ?? [];
   history.push({
-    id: createIdeChatMessageId('user'),
+    id,
     role: 'user',
     content: text,
     meta: { codecliAcp: { cliId } },
@@ -781,6 +782,28 @@ export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: s
   writeSnapshot(snapshot);
   // info 侧栏刷新推送（用户消息落库后预览/排序联动）
   pushIdeChatEvent('', { type: 'threads' });
+  return id;
+}
+
+/** ACP assistant 回复落库（正文 markdown，与内置 agent 历史同构；空文本跳过；回合终结由 service 调用） */
+export function appendIdeAcpAssistantMessage(threadId: string, text: string, cliId: string): string | null {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread || !text.trim()) {
+    return null;
+  }
+  const id = createIdeChatMessageId('assistant');
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id,
+    role: 'assistant',
+    content: text,
+    meta: { codecliAcp: { cliId } },
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  writeSnapshot(snapshot);
+  return id;
 }
 
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */

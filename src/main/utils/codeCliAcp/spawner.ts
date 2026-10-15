@@ -9,6 +9,37 @@ import type { CliSpawnSpec } from '../../../shared/types/codeCliAcp';
 // info kill 后等待退出的上限（ms）
 const EXIT_WAIT_TIMEOUT_MS = 5_000;
 
+// info 最终 env 组装：ambient 基底剔除后叠加 spec.env 注入层
+// info - ambient PATH（大小写键）剔除：spec.env.PATH 为合成 PATH（已含 ambient 段），避免 Windows 双键歧义
+// info - ambient MISE_*（含 MISE_URL_REPLACEMENTS）剔除：用户系统 mise 变量不得干扰平台隔离目录；
+// info   MISE_URL_REPLACEMENTS 为 JSON 值，运行期进入 mise shim 解析会 panic（exit 101）
+// info - spec.env 未携带 PATH 时回退 ambient PATH（防御：子进程始终有 PATH）
+// info - envMode='system'（系统安装）保留 ambient MISE_*（用户系统 mise 语义），
+// info   仅 MISE_URL_REPLACEMENTS 仍剔除（运行期对 shim 纯有害，与安装意图无关）
+function buildFinalEnv(specEnv: Record<string, string>, envMode?: 'managed' | 'system'): Record<string, string> {
+  const base: Record<string, string> = {};
+  let ambientPath: string | undefined;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (key.toLowerCase() === 'path') {
+      ambientPath = value;
+      continue;
+    }
+    if (envMode !== 'system' && key.toUpperCase().startsWith('MISE_')) {
+      continue;
+    }
+    if (key === 'MISE_URL_REPLACEMENTS') {
+      continue;
+    }
+    base[key] = value;
+  }
+  const hasPath = Object.keys(specEnv).some((k) => k.toLowerCase() === 'path');
+  const mergedSpecEnv = !hasPath && ambientPath ? { ...specEnv, PATH: ambientPath } : specEnv;
+  return { ...base, ...mergedSpecEnv };
+}
+
 // info spawn 输出：子进程句柄 + 确认退出后的 kill 函数
 export interface AcpProcessHandle {
   // info 子进程（stdout/stderr 为 pipe 流，由连接层消费）
@@ -17,15 +48,19 @@ export interface AcpProcessHandle {
   kill: () => Promise<void>;
 }
 
-// info spawn ACP 子进程（detached 建立进程组 + windowsHide 隐藏控制台窗口）
+// info spawn ACP 子进程（windowsHide 隐藏控制台窗口）
 export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): AcpProcessHandle {
   const child = cpSpawn(spec.command, spec.args, {
     cwd: spec.cwd,
-    // info detached 建立独立进程组（非 Windows 用 -pid 杀组）
-    detached: true,
+    // info 非 Windows：detached 建立独立进程组（kill 用 -pid 组发信号）
+    // info Windows 禁用 detached：DETACHED_PROCESS 使子进程无控制台，会盖掉 windowsHide 的
+    // info CREATE_NO_WINDOW——mise shim exe 内部 spawn 的 console 工具（mise.exe）继承不到控制台，
+    // info 被系统分配可见新控制台导致终端闪窗；无 detached 时整棵进程树继承不可见控制台不弹窗。
+    // info Windows 强杀走 taskkill /T（不依赖进程组），去掉 detached 无功能损失
+    ...(platform === 'win32' ? {} : { detached: true }),
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...spec.env },
+    env: buildFinalEnv(spec.env, spec.envMode),
   });
   const pid = child.pid ?? -1;
 
@@ -46,9 +81,9 @@ export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): 
       return;
     }
     if (platform === 'win32') {
-      // info Windows：taskkill /T 强杀整棵进程树（含孙进程）
+      // info Windows：taskkill /T 强杀整棵进程树（含孙进程）；windowsHide 防止 exec 的 cmd 控制台闪窗
       await new Promise<void>((resolve) => {
-        exec(`taskkill /PID ${pid} /T /F`, () => resolve());
+        exec(`taskkill /PID ${pid} /T /F`, { windowsHide: true }, () => resolve());
       });
     } else {
       // info 非 Windows：向进程组发 SIGTERM

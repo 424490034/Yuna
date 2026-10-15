@@ -10337,6 +10337,19 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   align-items: center;
 }
 
+/* info ACP 绑定态上标加号：提示核心功能已移交编码 CLI（悬浮 title 展示工具名） */
+/* info 胶囊 label 为 inline-flex（flex 子项 vertical-align 无效），用 relative+top 实现上标位 */
+.ref-mode-chip-acp-plus {
+  margin-left: 1px;
+  color: var(--void-accent);
+  font-size: 0.72em;
+  font-weight: 700;
+  line-height: 1;
+  position: relative;
+  top: -0.45em;
+  cursor: help;
+}
+
 .ref-mode-chip-clear {
   display: inline-flex;
   align-items: center;
@@ -20955,6 +20968,15 @@ button.ref-scm-section-head--toggle:hover {
   min-width: 0;
 }
 
+/* info ACP 菜单名「智能体+」的右上角上标加号（数学平方同位） */
+.ref-plus-menu-sup {
+  margin-left: 1px;
+  font-size: 0.72em;
+  line-height: 1;
+  vertical-align: super;
+  color: var(--void-fg-1);
+}
+
 .ref-plus-menu-check {
   display: flex;
   width: 18px;
@@ -21085,6 +21107,13 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-2);
   font-size: 11px;
   font-family: var(--void-code-font-family);
+}
+
+/* info ACP 子菜单禁用项警示 icon（悬浮 title 展示不可操作原因） */
+.ref-plus-submenu-item-warn {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--void-status-warning);
 }
 
 .ref-plus-submenu-item-desc {

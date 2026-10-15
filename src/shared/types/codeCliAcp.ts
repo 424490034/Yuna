@@ -205,6 +205,9 @@ export interface CliSpawnSpec {
   env: Record<string, string>;
   // info 工作区目录
   cwd: string;
+  // info env 组装模式：managed 托管安装（剥离 ambient MISE_* 后注入隔离目录，默认）/
+  // info system 系统安装（保留用户 ambient MISE_* 与系统 PATH）
+  envMode?: 'managed' | 'system';
 }
 
 // info 进程注册表条目（文件型持久化，崩溃重启后孤儿收割依据）
@@ -225,7 +228,9 @@ export type AcpLifecycleEvent =
   | { kind: 'session_assigned'; acpSessionId: string }
   | { kind: 'session_reassigned'; oldSessionId: string; newSessionId: string }
   | { kind: 'permission_pending'; list: PendingPermission[] }
-  | { kind: 'queue_sync'; items: { id: string; text: string }[] };
+  | { kind: 'queue_sync'; items: { id: string; text: string }[] }
+  // info 回合终结（正文已落库；渲染层收敛等待态并从消息存储恢复历史）
+  | { kind: 'turn_finished'; error?: string };
 
 // info 主进程推送 ACP 事件的完整载荷（ide-chat:event 通道）
 export interface AcpEventPayload {

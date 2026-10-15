@@ -60,7 +60,7 @@ function makeService() {
     publish: (payload) => events.push(payload),
     readWorkspaceContext: async () => ({ workspace: 'D:\\ws', agentsDigest: 'rules', skillIndex: 'skills' }),
   });
-  return { service, conn };
+  return { service, conn, events };
 }
 
 describe('CodeCliAcpService 配置下发（T29 回填）', () => {
@@ -87,5 +87,28 @@ describe('CodeCliAcpService 配置下发（T29 回填）', () => {
     await service.startSession('t1', CodeCli.CLAUDE_CODE);
     await service.setConfig('t1', { mode: 'acceptEdits' });
     expect(conn.setConfigOption).toHaveBeenCalledWith('mode', 'acceptEdits');
+  });
+
+  // info 'default' 语义：代表恢复 CLI 自身默认（显式下发会被 adapter 解析为内置模型而非用户配置默认），跳过下发并清空 binding
+  it('setConfig model=default 不下发且 config_sync 不携带 model', async () => {
+    const { service, conn, events } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    await service.setConfig('t1', { model: 'haiku' });
+    expect(conn.setConfigOption).toHaveBeenCalledTimes(1);
+    await service.setConfig('t1', { model: 'default' });
+    // info 不向 CLI 下发 'default'
+    expect(conn.setConfigOption).toHaveBeenCalledTimes(1);
+    // info 回推 config_sync 不携带 model（binding 已清空回到未选态）
+    const syncs = events.filter((e) => e.update?.kind === 'config_sync');
+    const last = syncs[syncs.length - 1];
+    expect(last && last.update && last.update.kind === 'config_sync' && 'model' in last.update).toBe(false);
+  });
+
+  // info 空值语义同 'default'：跳过下发回到未选态
+  it('setConfig model=空串 不下发', async () => {
+    const { service, conn } = makeService();
+    await service.startSession('t1', CodeCli.CLAUDE_CODE);
+    await service.setConfig('t1', { model: '' });
+    expect(conn.setConfigOption).not.toHaveBeenCalled();
   });
 });
