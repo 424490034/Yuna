@@ -12,10 +12,10 @@ export interface CodeCliMenuItem {
   cliId: CodeCli;
   // info 展示名
   name: string;
-  // info 是否可选（三级条件链全满足）
+  // info 是否可选（供应商启用 + ACP 开关全满足；未安装项已过滤不进列表）
   enabled: boolean;
-  // info 禁用原因（enabled 时为空）
-  disabledReason?: 'not_installed' | 'provider_inactive' | 'acp_off';
+  // info 禁用原因（enabled 时为空；title 悬浮展示）
+  disabledReason?: 'provider_inactive' | 'acp_off';
 }
 
 // info 空 tool state 兜底（与面板层语义一致）
@@ -44,7 +44,7 @@ export function useAcpCliMenu(input: {
   providerActiveMap: Record<string, boolean>;
 }): CodeCliMenuItem[] {
   const { configs, providerActiveMap } = input;
-  // info 合成菜单项：仅 acp 字段存在的 preset 进入列表
+  // info 合成菜单项：仅 acp 字段存在的 preset 进入列表，未安装项直接过滤（只展示已安装 CLI）
   const items = useMemo(() => {
     const list: CodeCliMenuItem[] = [];
     for (const preset of Object.values(CODE_CLI_TOOL_PRESET_MAP)) {
@@ -53,13 +53,13 @@ export function useAcpCliMenu(input: {
       if (!acp) continue;
       const toolId = preset.id;
       const state = configs[toolId] ?? EMPTY_STATE;
+      const installed = isInstalled(readToolState(toolId, configs));
+      // info 未安装 CLI 不进菜单（避免长列表滚动；安装入口在编码 CLI 设置面板）
+      if (!installed) continue;
       const acpEnabled = state.acpEnabled === true;
       const providerActive = providerActiveMap[toolId] === true;
-      const installed = isInstalled(readToolState(toolId, configs));
       let disabledReason: CodeCliMenuItem['disabledReason'];
-      if (!installed) {
-        disabledReason = 'not_installed';
-      } else if (!providerActive) {
+      if (!providerActive) {
         disabledReason = 'provider_inactive';
       } else if (!acpEnabled) {
         disabledReason = 'acp_off';

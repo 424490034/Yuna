@@ -542,35 +542,28 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.flashComposerAttachErr(rt.t('app.codeCliAcpTextOnly'));
 				return;
 			}
-			// info T24 防御：直发置位回合标记（15s 无活动 tick 负责超时收敛）
+			// info 1:1 参考语义（sendMessage 即返 turnId/msgId）：用户消息由主进程先行落库，
+			// info 此处只收敛输入框/等待态；prompt 即返后 loadMessages 拉取落库消息上屏（单一来源不重复）
+			rt.setComposerSegments([]);
+			rt.setAwaitingReply(true);
+			rt.setStreamingThreadId(targetThreadId);
+			// info T24 防御：直发置位回合标记（15s 无活动 tick 负责超时收敛；正常收敛由 turn_finished 事件驱动）
 			setAcpTurnActive(targetThreadId, true);
 			try {
 				const res = await axiosInstance.post(
 					NodeIPCServerUrl.CodeCliAcpPrompt,
 					{ threadId: targetThreadId, blocks: [{ type: 'text', text }] },
-					// info ACP 回合同步等待 stopReason（模型响应可达数分钟），覆盖默认 30s 超时
-					{ timeout: 180_000 },
+					// info 主进程即返 turnId/msgId（回合后台执行），无需长超时
+					{ timeout: 30_000 },
 				);
-				const data = res.data as { queued?: boolean; error?: { message?: string } } | undefined;
+				const data = res.data as { turnId?: string; msgId?: string | null; error?: { message?: string } } | undefined;
 				if (data?.error) {
-					setAcpTurnActive(targetThreadId, false);
 					rt.flashComposerAttachErr(data.error.message || rt.t('app.codeCliAcpSendFailed'));
 					return;
 				}
-				rt.setComposerSegments([]);
-				if (!data?.queued) {
-					// info 直发：乐观追加用户消息（binding 元数据进 meta；主进程同步落库权威）
-					rt.setMessages((messages) => [
-						...messages,
-						{ role: 'user' as const, content: text, meta: { codecliAcp: { cliId: acpBinding.cliId } } },
-					]);
-					rt.setMessagesThreadId(targetThreadId);
-				}
-				// info 回合中入队（queued）：消息由主进程队列管理（queue_sync 事件驱动，T27 渲染），不乐观追加
+				// info 落库先行：prompt 即返后拉取消息（用户消息上屏；回复经事件流渲染、终结后随 loadMessages 入历史）
+				void rt.loadMessages(targetThreadId);
 			} catch (e) {
-				// info 超时/网络错：主进程回合可能仍在进行（prompt 同步等待 stopReason），
-				// info 立即复位会造成「重发静默入队」的错位观感——保留回合标记，交由 15s 防御 tick
-				// info 按主进程 STATE 快照对账收敛（snap.turnActive 权威）
 				rt.flashComposerAttachErr(e instanceof Error ? e.message : String(e));
 			}
 			return;
@@ -800,6 +793,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		// info 由 service.stopTurn 路径联动），不触发 openclaw chat:abort 与其流式状态回收
 		if (rt.codeCliAcpBindingsRef?.current[threadToAbort]) {
 			setAcpTurnActive(threadToAbort, false);
+			// info 窗口级等待态同步收敛（与乐观置位配套：停止后发送键恢复，不滞留「停止生成」）
+			rt.setAwaitingReply(false);
+			rt.setStreamingThreadId(null);
 			try {
 				await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: threadToAbort });
 			} catch {
@@ -855,6 +851,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			const binding = rt.codeCliAcpBindingsRef?.current[payload.threadId];
 			if (!binding) {
 				return;
+			}
+			// info 回合终结动作（先于入库折叠）：收敛回合标记与窗口等待态，正文已落库 → loadMessages 恢复历史
+			if (payload.lifecycle?.kind === 'turn_finished') {
+				setAcpTurnActive(payload.threadId, false);
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setAwaitingReply(false);
+					rt.setStreamingThreadId(null);
+					void rt.loadMessages(payload.threadId);
+				}
 			}
 			const entry = getOrCreateAcpStreamEntry(payload.threadId, binding.gen);
 			if (payload.gen > entry.boundGen) {

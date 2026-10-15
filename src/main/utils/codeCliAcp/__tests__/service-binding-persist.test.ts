@@ -40,6 +40,8 @@ function makeInit(sid: string): AcpSessionInit {
 function makeService(opts?: {
   // info meta 型 resume（loadSession 返回新 sid）
   resumeKind?: 'meta' | 'load';
+  // info 并发上限（LRU 驱逐路径用）
+  maxActiveSessions?: number;
 }) {
   const persisted: CodeCliAcpBinding[] = [];
   // info 连接记录（宽松类型：jest mock 逐字段定义）
@@ -55,7 +57,7 @@ function makeService(opts?: {
     onExit: null as ((code: number | null) => void) | null,
   };
   const service = new CodeCliAcpService({
-    maxActiveSessions: 3,
+    maxActiveSessions: opts?.maxActiveSessions ?? 3,
     now: () => 1_000_000,
     createConnection: async () => conn as never,
     getSpawnSpec: async (cli: CodeCli) => ({ command: String(cli), args: [], env: {}, cwd: 'D:\\ws' }),
@@ -90,28 +92,25 @@ describe('CodeCliAcpService binding 持久化（T20）', () => {
     expect(last.model).toBe('m2');
   });
 
-  // info 挂起唤醒：gen+1 后回写（渲染层据此丢弃旧代次事件）
+  // info 挂起唤醒：LRU 驱逐置 dormant 后 wake → gen+1 回写（渲染层据此丢弃旧代次事件）
   it('wake 后回写 gen+1 的 binding', async () => {
-    const { service, persisted, conn } = makeService();
+    const { service, persisted } = makeService({ maxActiveSessions: 1 });
     await service.startSession('t1', CodeCli.CLAUDE_CODE);
-    // info 先挂起（直接置 dormant 模拟：kill 后由 service 扫描进入；测试直接调用内部路径——用 stopTurn+kill 模拟）
-    // info 简化：直接通过 wake 校验（wake 仅对 dormant 生效，此处通过挂起扫描路径验证太重，
-    // info 改为验证 handleExit 恢复路径：kill 连接触发 onExit → recovering → gen+1 → persist）
+    // info 并发超限触发 LRU 挂起 t1（kill → dormant），随后手动唤醒
+    await service.startSession('t2', CodeCli.QWEN_CODE);
     const genBefore = persisted[persisted.length - 1]!.gen;
-    conn.onExit?.(1);
-    // info 恢复为异步链，等待完成
-    await new Promise((r) => setTimeout(r, 10));
+    await service.wake('t1');
     const last = persisted[persisted.length - 1]!;
     expect(last.gen).toBe(genBefore + 1);
   });
 
-  // info meta resume 换 sid：恢复后回写新 sid
+  // info meta resume 换 sid：唤醒后回写新 sid
   it('meta resume 分配新 sid 后回写', async () => {
-    const { service, persisted, conn } = makeService({ resumeKind: 'meta' });
+    const { service, persisted } = makeService({ resumeKind: 'meta', maxActiveSessions: 1 });
     await service.startSession('t1', CodeCli.CLAUDE_CODE);
     const sidBefore = persisted[persisted.length - 1]!.acpSessionId;
-    conn.onExit?.(1);
-    await new Promise((r) => setTimeout(r, 10));
+    await service.startSession('t2', CodeCli.QWEN_CODE);
+    await service.wake('t1');
     const last = persisted[persisted.length - 1]!;
     expect(last.acpSessionId).not.toBe(sidBefore);
   });

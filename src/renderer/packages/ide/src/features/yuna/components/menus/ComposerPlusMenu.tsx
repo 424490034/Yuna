@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
 import { useI18n } from '../../i18n';
@@ -147,6 +147,16 @@ function IconImage({ className }: { className?: string }) {
 	);
 }
 
+function IconWarn({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M12 3L2.5 20h19L12 3z" strokeLinejoin="round" />
+			<path d="M12 10v4" strokeLinecap="round" />
+			<circle cx="12" cy="17" r="0.8" fill="currentColor" stroke="none" />
+		</svg>
+	);
+}
+
 function IconBook({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -259,6 +269,8 @@ type Props = {
 	onSelectCodeCli?: (cliId: string) => void;
 	// info 打开编码 CLI 设置
 	onOpenCodeCliSettings?: () => void;
+	// info 当前线程 ACP 绑定的 CLI id（非空 = 智能体+ 行高亮为当前模式，模式行取消高亮）
+	acpActiveCliId?: string | null;
 };
 
 export function ComposerPlusMenu({
@@ -280,6 +292,7 @@ export function ComposerPlusMenu({
 	codeCliItems,
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
+	acpActiveCliId,
 }: Props) {
 	const { t } = useI18n();
 	const modes = useMemo(
@@ -516,23 +529,49 @@ export function ComposerPlusMenu({
 					onMouseEnter={() => setSubmenu(null)}
 				>
 					{modes.map((m) => (
-						<button
-							key={m.id}
-							type="button"
-							role="menuitemradio"
-							aria-checked={mode === m.id}
-							className={`ref-plus-menu-row ref-plus-menu-row--mode ref-plus-menu-row--${m.id} ${mode === m.id ? 'is-active' : ''}`}
-							onClick={() => {
-								onSelectMode(m.id);
-								onClose();
-							}}
-						>
-							<span className="ref-plus-menu-ico">{modeIcon(m.id)}</span>
-							<span className="ref-plus-menu-label">{m.label}</span>
-							<span className="ref-plus-menu-check" aria-hidden>
-								{mode === m.id ? <IconCheck /> : null}
-							</span>
-						</button>
+						<Fragment key={m.id}>
+							{/* info ACP 入口（agent/plan 模式且传入菜单项时渲染）：属于模式切换区，位于智能体之后；绑定态高亮为当前模式 */}
+							{m.id === 'plan' && codeCliItems && mode !== 'team' && mode !== 'debug' && mode !== 'ask' ? (
+								<button
+									type="button"
+									className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'codecli' || acpActiveCliId ? 'is-active' : ''}`}
+									role="menuitemradio"
+									aria-checked={Boolean(acpActiveCliId)}
+									aria-haspopup="menu"
+									aria-expanded={submenu === 'codecli'}
+									onMouseEnter={() => setSubmenu('codecli')}
+									onFocus={() => setSubmenu('codecli')}
+								>
+									<span className="ref-plus-menu-ico">
+										<IconChip />
+									</span>
+									{/* info 菜单名「智能体+」：+ 为右上角上标（数学平方同位） */}
+									<span className="ref-plus-menu-label">
+										{t('composer.plusCodeCliLabel')}
+										<sup className="ref-plus-menu-sup">+</sup>
+									</span>
+									<IconChevRight className="ref-plus-menu-chev" />
+								</button>
+							) : null}
+							<button
+								type="button"
+								role="menuitemradio"
+								// info ACP 绑定态由「智能体+」行承载选中态，内置模式行取消高亮（防双选中）
+								aria-checked={mode === m.id && !acpActiveCliId}
+								className={`ref-plus-menu-row ref-plus-menu-row--mode ref-plus-menu-row--${m.id} ${mode === m.id && !acpActiveCliId ? 'is-active' : ''}`}
+								onMouseEnter={() => setSubmenu(null)}
+								onClick={() => {
+									onSelectMode(m.id);
+									onClose();
+								}}
+							>
+								<span className="ref-plus-menu-ico">{modeIcon(m.id)}</span>
+								<span className="ref-plus-menu-label">{m.label}</span>
+								<span className="ref-plus-menu-check" aria-hidden>
+									{mode === m.id ? <IconCheck /> : null}
+								</span>
+							</button>
+						</Fragment>
 					))}
 				</div>
 				<div className="ref-plus-menu-sep" role="separator" />
@@ -598,24 +637,6 @@ export function ComposerPlusMenu({
 					) : null}
 					<IconChevRight className="ref-plus-menu-chev" />
 				</button>
-				{/* info 编码 CLI ACP 入口（agent/plan 模式且传入菜单项时渲染） */}
-				{codeCliItems && mode !== 'team' && mode !== 'debug' && mode !== 'ask' ? (
-					<button
-						type="button"
-						className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'codecli' ? 'is-active' : ''}`}
-						role="menuitem"
-						aria-haspopup="menu"
-						aria-expanded={submenu === 'codecli'}
-						onMouseEnter={() => setSubmenu('codecli')}
-						onFocus={() => setSubmenu('codecli')}
-					>
-						<span className="ref-plus-menu-ico">
-							<IconChip />
-						</span>
-						<span className="ref-plus-menu-label">{t('composer.plusCodeCli')}</span>
-						<IconChevRight className="ref-plus-menu-chev" />
-					</button>
-				) : null}
 			</div>
 
 			{submenuOpen && subLayout ? (
@@ -642,7 +663,7 @@ export function ComposerPlusMenu({
 									: t('composer.plusMcp')
 					}
 				>
-					{/* info 编码 CLI 子菜单：三级条件链菜单项（禁用展示原因 + 点击选中启动） */}
+					{/* info ACP 子菜单：已安装 CLI 菜单项（禁用项悬浮 title 展示原因，点击选中启动） */}
 					{submenu === 'codecli' ? (
 						<>
 							<div className="ref-plus-submenu-head">
@@ -657,6 +678,13 @@ export function ComposerPlusMenu({
 											type="button"
 											className="ref-plus-submenu-item"
 											disabled={!item.enabled}
+											title={
+												item.enabled
+													? undefined
+													: item.disabledReason === 'provider_inactive'
+														? t('composer.plusCodeCliDisabledProvider')
+														: t('composer.plusCodeCliDisabledAcpOff')
+											}
 											onClick={() => {
 												onSelectCodeCli?.(item.cliId);
 												onClose();
@@ -665,12 +693,15 @@ export function ComposerPlusMenu({
 											<div className="ref-plus-submenu-item-top">
 												<span className="ref-plus-submenu-item-title">{item.name}</span>
 												{!item.enabled ? (
-													<span className="ref-plus-submenu-item-chip">
-														{item.disabledReason === 'not_installed'
-															? t('composer.plusCodeCliDisabledNotInstalled')
-															: item.disabledReason === 'provider_inactive'
+													<span
+														className="ref-plus-submenu-item-warn"
+														aria-label={
+															item.disabledReason === 'provider_inactive'
 																? t('composer.plusCodeCliDisabledProvider')
-																: t('composer.plusCodeCliDisabledAcpOff')}
+																: t('composer.plusCodeCliDisabledAcpOff')
+														}
+													>
+														<IconWarn />
 													</span>
 												) : null}
 											</div>

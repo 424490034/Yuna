@@ -1,11 +1,13 @@
 // info ACP 路由 handler 测试：缺参校验 / text-only 约束 / 错误出口归一化 / T20 binding 持久化与会话锁定
 
+import { AcpServiceError } from '../../../../codeCliAcp/service';
 import type { CodeCliAcpService } from '../../../../codeCliAcp/service';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
 
-// info mock service 注入
+// info mock service 注入（ensureSession：ensure 幂等入口，handler 层 start-session 改走此方法）
 const mockService = {
   startSession: jest.fn(),
+  ensureSession: jest.fn(),
   prompt: jest.fn(),
   setConfig: jest.fn(),
 } as unknown as CodeCliAcpService;
@@ -36,8 +38,18 @@ jest.mock('../../ideAsync/chatRpc', () => ({
   },
   appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => {
     const list = mockMessagesByThread.get(threadId) ?? [];
-    list.push({ role: 'user', content: text, meta: { codecliAcp: { cliId } } });
+    const id = `u-${list.length + 1}`;
+    list.push({ id, role: 'user', content: text, meta: { codecliAcp: { cliId } } });
     mockMessagesByThread.set(threadId, list);
+    return id;
+  },
+  appendIdeAcpAssistantMessage: (threadId: string, text: string, cliId: string) => {
+    if (!text.trim()) return null;
+    const list = mockMessagesByThread.get(threadId) ?? [];
+    const id = `a-${list.length + 1}`;
+    list.push({ id, role: 'assistant', content: text, meta: { codecliAcp: { cliId } } });
+    mockMessagesByThread.set(threadId, list);
+    return id;
   },
   __getMockSnapshotForTest: () => ({ messages: Object.fromEntries(mockMessagesByThread) }),
 }));
@@ -63,10 +75,14 @@ type ChatRpcMock = {
   readIdeAcpBinding: (threadId: string) => unknown;
   persistIdeAcpBinding: (binding: Record<string, unknown> & { threadId: string }) => void;
   clearIdeAcpBinding: (threadId: string) => void;
-  appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => void;
+  appendIdeAcpUserMessage: (threadId: string, text: string, cliId: string) => string | null;
+  appendIdeAcpAssistantMessage: (threadId: string, text: string, cliId: string) => string | null;
   __getMockSnapshotForTest?: () => { messages: Record<string, unknown[]> };
 };
 const chatRpcMock = chatRpcModule as unknown as ChatRpcMock;
+
+// info 后台开回合链 flush（prompt 即返后让 microtask/macrotask 链跑完再断言）
+const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('codeCliAcp handlers', () => {
   beforeEach(() => {
@@ -80,15 +96,15 @@ describe('codeCliAcp handlers', () => {
     expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
   });
 
-  // info startSession happy path 透传 service
+  // info startSession happy path 透传 service（ensure 语义入口）
   it('startSession 透传 service 返回 init', async () => {
-    (mockService.startSession as jest.Mock).mockResolvedValue({
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
     });
     const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'claude-code' } as never);
     expect('acpSessionId' in result ? result.acpSessionId : undefined).toBe('sid-1');
     // info cwd 未传时回落主进程 cwd（第三参始终透传解析后的工作目录）
-    expect(mockService.startSession).toHaveBeenCalledWith('t1', 'claude-code', process.cwd());
+    expect(mockService.ensureSession).toHaveBeenCalledWith('t1', 'claude-code', process.cwd());
   });
 
   // info prompt 缺 blocks → 错误出口
@@ -105,7 +121,7 @@ describe('codeCliAcp handlers', () => {
 
   // info T20 会话锁定：线程已绑定其他 CLI 时拒绝重建
   it('startSession 已绑定其他 CLI 返回错误', async () => {
-    (mockService.startSession as jest.Mock).mockResolvedValue({
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
     });
     // info 直写持久化绑定（mock 存储层）
@@ -113,27 +129,33 @@ describe('codeCliAcp handlers', () => {
     const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'qwen-code' } as never);
     expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
     expect(String((result as { error: { message: string } }).error.message)).toContain('已绑定');
-    expect(mockService.startSession).not.toHaveBeenCalled();
+    expect(mockService.ensureSession).not.toHaveBeenCalled();
   });
 
   // info T20：startSession 成功后 binding 持久化（sid 固化）
   it('startSession 成功后持久化 binding', async () => {
-    (mockService.startSession as jest.Mock).mockResolvedValue({
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
     });
     await handlers.acpStartSessionHandler({ threadId: 't9', cliId: 'claude-code' } as never);
     expect(chatRpcMock.readIdeAcpBinding('t9')).toMatchObject({ threadId: 't9', cliId: 'claude-code', acpSessionId: 'sid-1' });
   });
 
-  // info T20：prompt 直发消息落库（binding 元数据进 meta）
-  it('prompt 落库用户消息（meta.codecliAcp）', async () => {
+  // info T20：prompt 直发消息落库（binding 元数据进 meta）+ 即返 turnId/msgId
+  it('prompt 落库用户消息并即返 turnId/msgId', async () => {
     (mockService.prompt as jest.Mock).mockResolvedValue({ queued: false });
     chatRpcMock.persistIdeAcpBinding({ threadId: 't8', cliId: 'claude-code', acpSessionId: 'sid-1', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
-    await handlers.acpPromptHandler({ threadId: 't8', blocks: [{ type: 'text', text: '你好' }] });
+    const result = await handlers.acpPromptHandler({ threadId: 't8', blocks: [{ type: 'text', text: '你好' }] });
+    // info 即返语义：turnId 生成、msgId 为落库消息 id
+    expect(result).toMatchObject({ msgId: 'u-1' });
+    expect(String((result as { turnId: string }).turnId)).toMatch(/^turn-/);
     const messages = getT8Messages();
     const last = messages[messages.length - 1] as { role: string; content: string; meta?: { codecliAcp?: { cliId: string } } };
     expect(last).toMatchObject({ role: 'user', content: '你好' });
     expect(last.meta?.codecliAcp).toEqual({ cliId: 'claude-code' });
+    // info 后台开回合：flush 后 prompt 被调
+    await flushAsync();
+    expect(mockService.prompt).toHaveBeenCalledWith('t8', [{ type: 'text', text: '你好' }]);
   });
 
   // info T20：closeSession 清除绑定
@@ -146,14 +168,14 @@ describe('codeCliAcp handlers', () => {
 
   // info HTTP 通道入参解包：requestBody.body 携带真实入参（nodeServer registerRouter 统一形状）
   it('HTTP 通道 requestBody.body 解包 start-session', async () => {
-    (mockService.startSession as jest.Mock).mockResolvedValue({
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
     });
     const result = await handlers.acpStartSessionHandler({
       requestBody: { body: { threadId: 't-http', cliId: 'opencode', cwd: process.cwd() } },
     } as never);
     expect('acpSessionId' in result ? result.acpSessionId : undefined).toBe('sid-1');
-    expect(mockService.startSession).toHaveBeenCalledWith('t-http', 'opencode', process.cwd());
+    expect(mockService.ensureSession).toHaveBeenCalledWith('t-http', 'opencode', process.cwd());
   });
 
   // info HTTP 通道 prompt 解包
@@ -162,8 +184,40 @@ describe('codeCliAcp handlers', () => {
     const result = await handlers.acpPromptHandler({
       requestBody: { body: { threadId: 't1', blocks: [{ type: 'text', text: 'hi' }] } },
     } as never);
-    expect(result).toMatchObject({ queued: false });
+    expect(result).toMatchObject({ turnId: expect.any(String), msgId: expect.any(String) });
+    await flushAsync();
     expect(mockService.prompt).toHaveBeenCalledWith('t1', [{ type: 'text', text: 'hi' }]);
+  });
+
+  // info 发送兜底 ensure：无会话报错且回读持久化 binding 存在时后台自动重建再发
+  it('prompt 无会话时兜底 ensure 重建并重发', async () => {
+    const noSession = new AcpServiceError('unknown', 'no acp session for thread t9');
+    (mockService.prompt as jest.Mock)
+      .mockRejectedValueOnce(noSession)
+      .mockResolvedValueOnce({ queued: false });
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-new', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    chatRpcMock.persistIdeAcpBinding({ threadId: 't9', cliId: 'opencode', acpSessionId: 'sid-old', model: null, mode: null, gen: 1, cwd: 'D:\\ws' });
+    const result = await handlers.acpPromptHandler({ threadId: 't9', blocks: [{ type: 'text', text: 'hi' }] });
+    expect(result).toMatchObject({ turnId: expect.any(String) });
+    // info 后台链：flush 后 ensure 重建 + 重发完成
+    await flushAsync();
+    await flushAsync();
+    expect(mockService.ensureSession).toHaveBeenCalledWith('t9', 'opencode');
+    expect(mockService.prompt).toHaveBeenCalledTimes(2);
+  });
+
+  // info 发送兜底 ensure：无会话且无持久化绑定时后台链静默失败（不 ensure，响应仍即返 turnId）
+  it('prompt 无会话且无绑定时后台链静默失败', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const noSession = new AcpServiceError('unknown', 'no acp session for thread t7');
+    (mockService.prompt as jest.Mock).mockRejectedValue(noSession);
+    const result = await handlers.acpPromptHandler({ threadId: 't7', blocks: [{ type: 'text', text: 'hi' }] });
+    expect(result).toMatchObject({ turnId: expect.any(String) });
+    await flushAsync();
+    expect(mockService.ensureSession).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   // info HTTP 通道 stop/config/permission/state/close 全路由解包（抽样校验）

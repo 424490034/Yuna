@@ -61,6 +61,7 @@ export async function initCodeCliAcp(): Promise<void> {
         const stdout = await new Promise<string>((resolve, reject) => {
           exec(
             `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"ProcessId=${entry.pid}\\").CommandLine"`,
+            { windowsHide: true },
             (err, out) => (err ? reject(err) : resolve(String(out))),
           );
         });
@@ -68,7 +69,7 @@ export async function initCodeCliAcp(): Promise<void> {
         const matches = needles.some((n) => stdout.includes(n));
         if (alive && matches) {
           await new Promise<void>((resolve) => {
-            exec(`taskkill /PID ${entry.pid} /T /F`, () => resolve());
+            exec(`taskkill /PID ${entry.pid} /T /F`, { windowsHide: true }, () => resolve());
           });
           return true;
         }
@@ -100,6 +101,16 @@ function getService(): CodeCliAcpService {
           // info 存储层不可用（测试环境）：跳过持久化
         }
       },
+      // info 回合终结接线：assistant 正文落库（与内置 agent 历史同构；空文本由存储层跳过）
+      onTurnFinished: (threadId, assistantText, cliId) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { appendIdeAcpAssistantMessage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+          appendIdeAcpAssistantMessage(threadId, assistantText, cliId);
+        } catch {
+          // info 存储层不可用（测试环境）：跳过落库
+        }
+      },
       createConnection: async (threadId, cliId, preset) => {
         // info 延迟 require：避免模块加载期建立完整 spawn 依赖链（测试与真实路径隔离）
         // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -119,7 +130,11 @@ function getService(): CodeCliAcpService {
             onUpdate: () => undefined,
             onPermissionRequest: () => undefined,
             onExit: () => undefined,
-            onStderr: () => undefined,
+            // info stderr 诊断日志（此前丢弃导致 CLI 崩溃无据可查）；截断防刷屏
+            onStderr: (chunk: string) => {
+              // eslint-disable-next-line no-console
+              console.warn(`[codeCliAcp:${threadId}] stderr:`, chunk.slice(0, 800).trim());
+            },
           },
         });
         // info 直接返回真实连接：事件回调为可写属性（onUpdate/onExit/onPermissionRequest），由 service.buildConnection 接线覆盖
@@ -260,7 +275,8 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
       }
       // info 存储层不可用（测试环境）：跳过防御检查
     }
-    const init = await getService().startSession(threadId, input.cliId, resolvedCwd);
+    // info ensure 语义：无会话新建 / dormant 唤醒 / 存活幂等返回（ensure-on-mount 与发送兜底共用入口）
+    const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
     // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -287,8 +303,8 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
   }
 }
 
-// info 发送消息（回合中自动入队）
-export async function acpPromptHandler(rawInput: unknown): Promise<{ queued: boolean } | { error: { errorKind: AcpErrorKind; message: string } }> {
+// info 发送消息（异步开回合：立即返回 turnId/msgId，回合后台执行，产出经事件流推送、终结经 turn_finished 收敛）
+export async function acpPromptHandler(rawInput: unknown): Promise<{ turnId: string; msgId: string | null } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
     const input = unwrapInput<{ threadId: string; blocks: AcpPromptBlock[] }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
@@ -299,19 +315,48 @@ export async function acpPromptHandler(rawInput: unknown): Promise<{ queued: boo
     if (input.blocks.some((b) => b.type !== 'text')) {
       throw new AcpServiceError('unknown', '仅支持文本消息');
     }
-    // info T20：直发消息先落库（binding 元数据进消息 meta；回合中入队消息由队列续发时落库，避免重复）
+    // info 用户消息先行落库（binding 元数据进消息 meta；msgId 随响应返回供渲染层对账）
     const text = input.blocks.map((b) => b.text).join('\n');
+    let msgId: string | null = null;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { readIdeAcpBinding, appendIdeAcpUserMessage } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
       const binding = readIdeAcpBinding(threadId);
       if (binding && text.trim()) {
-        appendIdeAcpUserMessage(threadId, text, binding.cliId);
+        msgId = appendIdeAcpUserMessage(threadId, text, binding.cliId);
       }
     } catch {
       // info 存储层不可用（测试环境）：跳过落库
     }
-    return await getService().prompt(threadId, input.blocks);
+    const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // info 后台开回合：不再阻塞等待 stopReason（参考项目 sendMessage 即返语义）；
+    // info 回合产出（message_delta 流）与终结（turn_finished）均经事件流推送
+    void (async () => {
+      try {
+        await getService().prompt(threadId, input.blocks);
+      } catch (error) {
+        // info 发送兜底 ensure：无会话时回读持久化 binding 自动重建再发
+        if (error instanceof AcpServiceError && error.errorKind === 'unknown' && /no acp session/.test(error.message)) {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { readIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+            const persisted = readIdeAcpBinding(threadId);
+            if (persisted) {
+              await getService().ensureSession(threadId, persisted.cliId);
+              await getService().prompt(threadId, input.blocks);
+              return;
+            }
+          } catch {
+            // info 兜底重建仍失败：落入下方统一提示
+          }
+        }
+        // info 后台回合失败：service.sendPromptInternal 已推 turn_finished（含 error），
+        // info 此处仅记录日志（无 HTTP 通道可回传）
+        // eslint-disable-next-line no-console
+        console.warn(`[codeCliAcp] background prompt failed (${threadId}):`, error instanceof Error ? error.message : error);
+      }
+    })();
+    return { turnId, msgId };
   } catch (error) {
     return toErrorResponse(error);
   }

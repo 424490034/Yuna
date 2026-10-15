@@ -1,5 +1,5 @@
 // info buildAcpSpawnEnv 测试：mise shims 前置 PATH / 隔离 MISE_* 注入 / 凭证保留 / PATH 去重
-// info 系统安装语义（isSystemInstall）：不注入隔离 MISE_* 与 shims 前置，保留 ambient MISE_* 与系统 PATH 优先
+// info 系统安装语义（isSystemInstall）：不注入隔离 MISE_*，保留 ambient MISE_*（组装层）；PATH 同款前置平台目录
 
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -82,11 +82,14 @@ describe('buildAcpSpawnEnv', () => {
     expect(env.MISE_YES).toBeUndefined();
   });
 
-  // info 系统安装：PATH 不前置 shims（用户系统 PATH 已含其 mise shims），ambient 优先
-  it('系统安装：PATH 不前置 shims 且保留 ambient', () => {
+  // info 系统安装：PATH 仍前置平台 shims（GUI 快照 PATH 缺平台目录时裸名会被
+  // info ambient 同名 cmd wrapper 劫持，npm wrapper 的 acp 握手静默卡死），ambient 兜底
+  it('系统安装：PATH 前置 shims 且保留 ambient', () => {
     process.env.PATH = join('C:', 'user', 'bin');
     const env = buildAcpSpawnEnv({}, { isSystemInstall: true });
-    expect(env.PATH).toBe(join('C:', 'user', 'bin'));
+    const segments = env.PATH.split(delimiter);
+    expect(segments[0]).toBe(SHIMS_DIR);
+    expect(segments).toContain(join('C:', 'user', 'bin'));
   });
 
   // info 系统安装：凭证 env 仍注入（系统安装 CLI 同样需要 yuna 网关凭证）

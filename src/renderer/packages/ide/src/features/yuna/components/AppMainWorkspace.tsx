@@ -260,7 +260,7 @@ import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
 import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
 import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
 // info ACP 流式外部 store（T22/T23：切线程同步可见线程 + 绑定快照写入，徽标/选择器订阅消费）
-import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding } from '../utils/acpStreamStore';
+import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
@@ -1176,6 +1176,8 @@ function AppMainWorkspaceInner() {
     configs: codeCliAcpMenuConfigs.configs,
     providerActiveMap: codeCliAcpMenuConfigs.providerActiveMap,
   });
+  /** 当前可见线程 ACP 绑定（+ 菜单「智能体+」行选中态数据源） */
+  const acpVisibleBound = useAcpVisibleBound();
   /** 自动更新状态 */
   const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus | null>(
     null,
@@ -2913,6 +2915,20 @@ function AppMainWorkspaceInner() {
     setAcpVisibleThreadId(currentId);
     // info T24 重载重建：STATE 对账恢复回合状态/队列/权限（sessionInit 由选择回调或 T24 state-snapshot 补齐）
     if (codeCliAcpBindingsRef.current[currentId]) {
+      // info ensure-on-mount（打开绑定线程即后台预热会话）：
+      // info 主进程幂等（存活返回现状/dormant 唤醒/无会话新建），
+      // info 状态经 state_change 推送自然收敛到状态卡；失败静默（状态卡 error 态承载重试入口）
+      const bindingCliId = codeCliAcpBindingsRef.current[currentId].cliId;
+      void axiosInstance
+        .post(
+          NodeIPCServerUrl.CodeCliAcpStartSession,
+          { threadId: currentId, cliId: bindingCliId, ...(workspace ? { cwd: workspace } : {}) },
+          // info 握手最坏链路（initialize×2 + session/new）覆盖默认 30s 超时
+          { timeout: 480_000 },
+        )
+        .catch(() => {
+          /* info 预热失败不打断消息加载；状态卡 error 态提供重试 */
+        });
       void axiosInstance
         .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: currentId })
         .then((res) => {
@@ -2928,7 +2944,7 @@ function AppMainWorkspaceInner() {
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
     void loadMessages(currentId, onMessagesLoaded);
-  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded]);
+  }, [shell, currentId, loadMessages, messagesThreadId, onMessagesLoaded, workspace]);
 
   /** 工作区切换序号（丢弃过期切换的后续处理） */
   const workspaceSwitchSeqRef = useRef(0);
@@ -3454,6 +3470,24 @@ function AppMainWorkspaceInner() {
         // info ACP 超时按 CLI 握手预算派生（≥3×handshake：initialize 重试×2 + session/new；上限 480s 防 claude 系长握手被 abort）
         const handshakeMs = CODE_CLI_TOOL_PRESET_MAP[cliId as CodeCli]?.acp?.handshakeTimeoutMs ?? 120_000;
         const startTimeoutMs = Math.min(handshakeMs * 3, 480_000);
+        // info 占位绑定先于 start 写入（参考项目 conversation 先于 agent 启动的同款时序）：
+        // info start 握手期间主进程即推送 state_change(active)/session_assigned 事件，
+        // info handleAcpEvent 按绑定门控入库——绑定晚于事件会让 active 事件被丢弃，状态卡永久停在 connecting
+        codeCliAcpBindingsRef.current = {
+          ...codeCliAcpBindingsRef.current,
+          [targetThreadId]: {
+            threadId: targetThreadId,
+            cliId: cliId as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding['cliId'],
+            acpSessionId: '',
+            model: null,
+            mode: null,
+            gen: 0,
+            cwd: workspace ?? '',
+          },
+        };
+        setAcpThreadBinding(targetThreadId, { cliId });
+        // info 选定即 connecting：状态卡即时反馈（成功/失败由 state_change 推送收敛）
+        markAcpSessionState(targetThreadId, 'connecting');
         const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
           threadId: targetThreadId,
           cliId,
@@ -3471,10 +3505,15 @@ function AppMainWorkspaceInner() {
           error?: { message?: string };
         };
         if (data?.error || !data?.acpSessionId) {
+          // info 启动失败：清理占位绑定（ref + store），状态卡 error 态承载重试
+          const { [targetThreadId]: _removed, ...restBindings } = codeCliAcpBindingsRef.current;
+          codeCliAcpBindingsRef.current = restBindings;
+          removeAcpThreadBinding(targetThreadId);
+          markAcpSessionState(targetThreadId, 'error');
           showTransientToast(false, data?.error?.message || t('app.codeCliAcpStartFailed'));
           return;
         }
-        // info 绑定写入 ref：随后的 sendMessage 立即按 ACP 会话分流
+        // info 绑定固化 ref：acpSessionId 覆盖占位值，随后的 sendMessage 立即按 ACP 会话分流
         codeCliAcpBindingsRef.current = {
           ...codeCliAcpBindingsRef.current,
           [targetThreadId]: {
@@ -3501,8 +3540,25 @@ function AppMainWorkspaceInner() {
             authMethods: data.authMethods ?? [],
           } as import('../../../../../../../shared/types/codeCliAcp').AcpSessionInit,
         });
+        // info STATE 快照兜底校准：start 期间推送的事件若因时序丢失，快照强制收敛 sessionState（active）
+        void axiosInstance
+          .post(NodeIPCServerUrl.CodeCliAcpState, { threadId: targetThreadId })
+          .then((snapRes) => {
+            const snap = (snapRes.data as { snapshot?: { state: string; gen: number; turnActive: boolean; lastEventAt: number; queue: { id: string; text: string }[]; pendingPermissions: unknown[]; supportsYolo?: boolean; yoloAutoAnswer?: boolean } | null }).snapshot;
+            if (snap) {
+              restoreAcpStreamSnapshot(targetThreadId, snap);
+            }
+          })
+          .catch(() => {
+            /* info 快照失败静默：事件流已在占位绑定下正常入库 */
+          });
         showTransientToast(true, t('app.codeCliAcpStarted'));
       } catch (e) {
+        // info 请求异常（超时/网络）：清理占位绑定 + error 收敛
+        const { [targetThreadId]: _removed, ...restBindings } = codeCliAcpBindingsRef.current;
+        codeCliAcpBindingsRef.current = restBindings;
+        removeAcpThreadBinding(targetThreadId);
+        markAcpSessionState(targetThreadId, 'error');
         showTransientToast(false, e instanceof Error ? e.message : String(e));
       }
     },
@@ -3855,6 +3911,19 @@ function AppMainWorkspaceInner() {
       window.removeEventListener('yuna-shell:focusThread', handler);
     };
   }, [refreshThreads, setCurrentId, loadMessages]);
+
+  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const nav = (event as CustomEvent<{ nav?: string }>).detail?.nav;
+      if (!nav) return;
+      openSettingsPage(nav as Parameters<typeof openSettingsPage>[0]);
+    };
+    window.addEventListener('yuna-shell:openSettings', handler);
+    return () => {
+      window.removeEventListener('yuna-shell:openSettings', handler);
+    };
+  }, [openSettingsPage]);
 
   /** 订阅截屏分析派发：创建会话并自动发送分析提示词 */
   useEffect(() => {
@@ -8756,6 +8825,8 @@ function AppMainWorkspaceInner() {
             codeCliItems={hasConversation ? undefined : codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}
+            // info 绑定态由「智能体+」行承载选中态（有会话时入口隐藏，无需高亮）
+            acpActiveCliId={hasConversation ? null : (acpVisibleBound?.cliId ?? null)}
             composerGitBranchAnchorRef={composerGitBranchAnchorRef}
             showTransientToast={showTransientToast}
             modelPickerOpen={modelPickerOpen}

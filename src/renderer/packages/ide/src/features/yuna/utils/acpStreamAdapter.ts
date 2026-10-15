@@ -287,7 +287,20 @@ export function applyAcpEvent(
     const life = payload.lifecycle;
     let next = draft;
     if (life.kind === 'state_change') {
-      next = { ...draft, sessionState: life.state, ...(life.message ? { stateMessage: life.message } : {}) };
+      // info error/disconnected 强制收敛（防 UI 永久转圈）：清回合队列与挂起权限，仅保留状态与消息
+      // info（进程退出后旧队列不可续发、旧权限不可答；恢复重建后由 STATE 快照重新水合）
+      next = {
+        ...draft,
+        sessionState: life.state,
+        ...(life.message ? { stateMessage: life.message } : {}),
+        ...(life.state === 'error'
+          ? { queue: [], pendingPermissions: [], blocks: [] }
+          : {}),
+      };
+    } else if (life.kind === 'turn_finished') {
+      // info 回合终结：正文已落库，blocks 清空（历史由消息列表承载，防双渲染）；
+      // info 队列清空（续发已开新回合，queue_sync 事件会重推）
+      next = { ...draft, blocks: [], queue: [] };
     } else if (life.kind === 'permission_pending') {
       next = { ...draft, pendingPermissions: life.list };
     } else if (life.kind === 'queue_sync') {

@@ -48,12 +48,16 @@ export interface AcpProcessHandle {
   kill: () => Promise<void>;
 }
 
-// info spawn ACP 子进程（detached 建立进程组 + windowsHide 隐藏控制台窗口）
+// info spawn ACP 子进程（windowsHide 隐藏控制台窗口）
 export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): AcpProcessHandle {
   const child = cpSpawn(spec.command, spec.args, {
     cwd: spec.cwd,
-    // info detached 建立独立进程组（非 Windows 用 -pid 杀组）
-    detached: true,
+    // info 非 Windows：detached 建立独立进程组（kill 用 -pid 组发信号）
+    // info Windows 禁用 detached：DETACHED_PROCESS 使子进程无控制台，会盖掉 windowsHide 的
+    // info CREATE_NO_WINDOW——mise shim exe 内部 spawn 的 console 工具（mise.exe）继承不到控制台，
+    // info 被系统分配可见新控制台导致终端闪窗；无 detached 时整棵进程树继承不可见控制台不弹窗。
+    // info Windows 强杀走 taskkill /T（不依赖进程组），去掉 detached 无功能损失
+    ...(platform === 'win32' ? {} : { detached: true }),
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: buildFinalEnv(spec.env, spec.envMode),
@@ -77,9 +81,9 @@ export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): 
       return;
     }
     if (platform === 'win32') {
-      // info Windows：taskkill /T 强杀整棵进程树（含孙进程）
+      // info Windows：taskkill /T 强杀整棵进程树（含孙进程）；windowsHide 防止 exec 的 cmd 控制台闪窗
       await new Promise<void>((resolve) => {
-        exec(`taskkill /PID ${pid} /T /F`, () => resolve());
+        exec(`taskkill /PID ${pid} /T /F`, { windowsHide: true }, () => resolve());
       });
     } else {
       // info 非 Windows：向进程组发 SIGTERM

@@ -105,7 +105,7 @@ export async function saveConfigHandler({
         merged[toolId as CodeCliId] = incomingState;
         continue;
       }
-      // info 可写字段：providers/terminal/directory/current（current 为前端显式选择的当前 provider，允许更新）；
+      // info 可写字段：providers/terminal/directory/current/acpEnabled（current 为前端显式选择的当前 provider，acpEnabled 为前端 ACP 对话接入开关）；
       // info 保护 installStatus/version/latestVersion 等后端维护的运行时状态不被前端旧快照覆盖
       // info current 允许清空（置 null）：用属性存在性判断而非 ??，否则 null 会被 ?? 保留旧值
       merged[toolId as CodeCliId] = {
@@ -117,6 +117,10 @@ export async function saveConfigHandler({
           incomingState && 'current' in incomingState
             ? incomingState.current
             : prev.current,
+        acpEnabled:
+          incomingState && 'acpEnabled' in incomingState
+            ? incomingState.acpEnabled === true
+            : prev.acpEnabled,
       };
     }
     // info 归一化为全值 Record：CodeCliConfigs 键放宽 string 后为 Partial，存储层需完整映射

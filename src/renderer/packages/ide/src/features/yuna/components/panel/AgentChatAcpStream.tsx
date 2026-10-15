@@ -16,12 +16,16 @@ import { ComposerThoughtBlock } from './ComposerThoughtBlock';
 import { AgentChatTerminalCard } from './AgentChatTerminalCard';
 import { AgentChatAcpPlanCard } from './AgentChatAcpPlanCard';
 
-// info 块序列容器
+// info 块序列容器（列宽与内置消息槽一致：720px 居中，防 ACP 内容全宽贴边）
 const Wrap = styled.div`
   display: flex;
   flex-direction: column;
   gap: ${Spacing.SM};
   padding: ${Spacing.XS} 0;
+  width: min(100%, 720px);
+  max-width: min(100%, 720px);
+  align-self: center;
+  box-sizing: border-box;
 `;
 
 // info 动态命令卡（available_commands_update 覆盖式单块）

@@ -29,6 +29,7 @@ import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
 // info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
 import { AgentChatAcpStream } from './AgentChatAcpStream';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
+import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
@@ -2772,6 +2773,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				</div>
 			) : null}
 			{!isEditorRail ? agentPlanSummaryCard : null}
+			{/* info 编码 CLI ACP 连接状态卡（对话框上方浮动：connecting/dormant/error 展示，active 不渲染；不依赖会话存在） */}
+			<AgentChatAcpStatusCard />
 			{hasConversation && renderedBottomTodos.length > 0 ? (
 				<AgentBottomTodoPanel
 					t={t}

@@ -37,8 +37,9 @@ describe('spawnAcpProcess', () => {
     fakeChild = new FakeChild();
     spawnMock.mockImplementation(() => fakeChild);
     processKillSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
-    // info exec 默认实现：立即回调成功
-    execMock.mockImplementation((cmd: unknown, cb: unknown) => {
+    // info exec 默认实现：立即回调成功（签名兼容 cmd+cb 与 cmd+options+cb 两种形态）
+    execMock.mockImplementation((cmd: unknown, cbOrOpts: unknown, maybeCb?: unknown) => {
+      const cb = typeof cbOrOpts === 'function' ? cbOrOpts : maybeCb;
       (cb as (e: unknown) => void)(null);
       return {} as never;
     });
@@ -48,9 +49,22 @@ describe('spawnAcpProcess', () => {
     processKillSpy.mockRestore();
   });
 
-  // info spawn 透传规格：detached + windowsHide + stdio pipe + env 合并
-  it('以 detached/windowsHide/pipe 方式 spawn 并合并 env', () => {
+  // info spawn 透传规格：windowsHide + stdio pipe + env 合并；Windows 无 detached（防 DETACHED_PROCESS 盖掉 CREATE_NO_WINDOW 致 shim console 孙进程弹窗）
+  it('win32 以 windowsHide/pipe 方式 spawn（无 detached）并合并 env', () => {
     spawnAcpProcess({ ...makeSpec(), env: { ANTHROPIC_MODEL: 'claude-x' } }, 'win32');
+    const opts = spawnMock.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(opts).toMatchObject({
+      cwd: 'D:\\ws',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: expect.objectContaining({ ANTHROPIC_MODEL: 'claude-x' }),
+    });
+    expect(opts.detached).toBeUndefined();
+  });
+
+  // info 非 Windows：detached 进程组保留（组杀语义依赖）
+  it('非 win32 以 detached/windowsHide 方式 spawn', () => {
+    spawnAcpProcess(makeSpec(), 'linux');
     expect(spawnMock).toHaveBeenCalledWith(
       'claude-agent-acp',
       [],
@@ -58,19 +72,21 @@ describe('spawnAcpProcess', () => {
         cwd: 'D:\\ws',
         detached: true,
         windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: expect.objectContaining({ ANTHROPIC_MODEL: 'claude-x' }),
       }),
     );
   });
 
-  // info Windows：taskkill /PID /T /F 强杀整棵树
-  it('win32 kill 使用 taskkill /PID x /T /F', async () => {
+  // info Windows：taskkill /PID /T /F 强杀整棵树（windowsHide 防控制台闪窗）
+  it('win32 kill 使用 taskkill /PID x /T /F（windowsHide）', async () => {
     const { kill } = spawnAcpProcess(makeSpec(), 'win32');
     const done = kill();
     fakeChild.emit('exit', 0);
     await done;
-    expect(execMock).toHaveBeenCalledWith('taskkill /PID 4321 /T /F', expect.any(Function));
+    expect(execMock).toHaveBeenCalledWith(
+      'taskkill /PID 4321 /T /F',
+      expect.objectContaining({ windowsHide: true }),
+      expect.any(Function),
+    );
   });
 
   // info 非 Windows：kill(-pid) 进程组
