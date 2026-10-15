@@ -28,6 +28,8 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 	const { t } = useI18n();
 	const [servers, setServers] = useState<LanguageServerStatus[]>([]);
 	const [enabled, setEnabled] = useState(false);
+	// info 工作区桥开关（实验性）：把 IDE 工作区投射到扩展宿主的语言服务
+	const [workspaceBridge, setWorkspaceBridge] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
@@ -48,6 +50,7 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 			if (resp?.ok) {
 				setServers(resp.servers ?? []);
 				setEnabled(resp.enabled === true);
+				setWorkspaceBridge(resp.workspaceBridge === true);
 			}
 		} catch {
 			// info 静默：设置页不应因状态查询失败而中断
@@ -117,6 +120,18 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 				/>
 				<span>{t('settings.languageServers.enable')}</span>
 				<S.SwitchHint>{t('settings.languageServers.enableHint')}</S.SwitchHint>
+			</S.SwitchRow>
+			<S.SwitchRow>
+				<input
+					type="checkbox"
+					checked={workspaceBridge}
+					disabled={loading || busyKey === 'workspaceBridge'}
+					onChange={(event) => {
+						void runManage({ op: 'setWorkspaceBridge', enabled: event.target.checked }, 'workspaceBridge');
+					}}
+				/>
+				<span>{t('settings.languageServers.workspaceBridge')}</span>
+				<S.SwitchHint>{t('settings.languageServers.workspaceBridgeHint')}</S.SwitchHint>
 			</S.SwitchRow>
 			{!enabled ? <S.Muted>{t('settings.languageServers.disabledHint')}</S.Muted> : null}
 			{errorText ? <S.ErrorText>{errorText}</S.ErrorText> : null}

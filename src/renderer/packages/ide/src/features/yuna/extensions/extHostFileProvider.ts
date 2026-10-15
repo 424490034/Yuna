@@ -49,6 +49,10 @@ export interface ExtFileUriParts {
 	id: string;
 	/** 扩展内相对路径（根目录为空串） */
 	relative: string;
+	/** 归属来源：扩展文件（缺省）或工作区文件 */
+	source?: 'extension' | 'workspace';
+	/** 工作区文件的绝对路径（source 为 workspace 时可用） */
+	absPath?: string;
 }
 
 /** 扩展内路径信息（与主进程 `statExtensionPath` 的返回形态一致） */
@@ -69,6 +73,10 @@ export interface ExtFileProviderDeps {
 	statPath(id: string, relative: string): Promise<ExtPathInfo>;
 	/** 构造扩展文件的按需读取地址（指向 nodeServer 的原始字节 GET 端点） */
 	fileUrl(id: string, relative: string): string;
+	/** 读取工作区某绝对路径的信息（缺省不提供；提供时 `file` 方案回落覆盖工作区路径） */
+	statWorkspaceFile?(absPath: string): Promise<ExtPathInfo>;
+	/** 构造工作区文件的按需读取地址（缺省不提供） */
+	workspaceFileUrl?(absPath: string): string;
 }
 
 /** 扩展文件 URI 的最小形态（文件服务传入的资源对象） */
@@ -141,6 +149,48 @@ export function forgetDiskExtensionDir(id: string): void {
 	if (index >= 0) {
 		diskExtensionDirs.splice(index, 1);
 	}
+}
+
+/** 工作区根（原始路径；`file://` 方案下工作区文件回落读取的边界） */
+const workspaceRoots: string[] = [];
+
+/** 登记/覆盖工作区根（渲染层同步 IDE 工作区时调用；越界路径不回落读取） */
+export function registerWorkspaceRoots(roots: readonly string[]): void {
+	workspaceRoots.length = 0;
+	for (const root of roots) {
+		if (typeof root === 'string' && root.trim().length > 0) {
+			workspaceRoots.push(root);
+		}
+	}
+}
+
+/** 从资源取原始文件系统路径（优先 fsPath，回落解码 URI 路径） */
+function rawFsPathOf(resource: ExtFileResource): string {
+	if (typeof resource.fsPath === 'string' && resource.fsPath.length > 0) {
+		return resource.fsPath;
+	}
+	try {
+		return decodeURIComponent(resource.path.replace(/^\/+/, ''));
+	} catch {
+		return resource.path.replace(/^\/+/, '');
+	}
+}
+
+/**
+ * 解析 `file://` 资源为工作区文件（落在任一已登记工作区根内）。
+ * 越界返回 null，由官方 provider 原样处理，行为与未接入时一致。
+ */
+export function resolveWorkspaceFile(resource: ExtFileResource): ExtFileUriParts | null {
+	const raw = rawFsPathOf(resource);
+	if (!raw) {
+		return null;
+	}
+	const target = normalizeDiskPath(raw);
+	const inside = workspaceRoots.some((root) => {
+		const rootNorm = normalizeDiskPath(root);
+		return target === rootNorm || target.startsWith(`${rootNorm}/`);
+	});
+	return inside ? { id: '', relative: '', source: 'workspace', absPath: raw } : null;
 }
 
 /**
@@ -217,20 +267,28 @@ async function resolveExtensionPath(
 	return { parts, info };
 }
 
-/** 解析磁盘资源并取路径信息；不属于已登记扩展或不存在一律按 FileNotFound 抛错 */
+/** 解析磁盘资源并取路径信息；先查已登记扩展目录，再查工作区根；均不命中按 FileNotFound 抛错 */
 async function resolveDiskPath(
 	deps: ExtFileProviderDeps,
 	resource: ExtFileResource
 ): Promise<{ parts: ExtFileUriParts; info: ExtPathInfo }> {
-	const parts = resolveDiskExtensionFile(resource);
-	if (!parts) {
-		throw notFound(`扩展磁盘资源不属于已登记扩展：${resource.path}`);
+	// info 扩展目录优先（内置扩展资源多与工作区同盘但不同根）
+	const extParts = resolveDiskExtensionFile(resource);
+	if (extParts) {
+		const extInfo = await deps.statPath(extParts.id, extParts.relative).catch(() => null);
+		if (extInfo?.exists) {
+			return { parts: extParts, info: extInfo };
+		}
 	}
-	const info = await deps.statPath(parts.id, parts.relative).catch(() => null);
-	if (!info?.exists) {
-		throw notFound(`扩展资源不存在：${resource.path}`);
+	// info 工作区回落（仅在引导注入了工作区读取依赖时启用）
+	const wsParts = resolveWorkspaceFile(resource);
+	if (wsParts && wsParts.absPath && deps.statWorkspaceFile) {
+		const wsInfo = await deps.statWorkspaceFile(wsParts.absPath).catch(() => null);
+		if (wsInfo?.exists) {
+			return { parts: wsParts, info: wsInfo };
+		}
 	}
-	return { parts, info };
+	throw notFound(`磁盘资源不属于已登记扩展或工作区：${resource.path}`);
 }
 
 /** 按需路径信息（目录大小为 0；权限只读） */
@@ -264,16 +322,26 @@ async function readdirViaRpc(
 	);
 }
 
-/** 按需文件字节（经 nodeServer 原始字节端点取用，不做 base64 包装） */
+/** 按需文件字节（扩展文件经 nodeServer 原始字节端点；工作区文件经工作区字节端点） */
 async function readFileViaRpc(
 	deps: ExtFileProviderDeps,
 	resolve: ExtResourceResolver,
 	resource: ExtFileResource
 ): Promise<Uint8Array> {
 	const { parts } = await resolve(deps, resource);
-	const response = await fetch(deps.fileUrl(parts.id, parts.relative));
+	// info 工作区文件走工作区字节端点（绝对路径）；扩展文件走扩展字节端点（id + 相对路径）
+	const url =
+		parts.source === 'workspace'
+			? parts.absPath && deps.workspaceFileUrl
+				? deps.workspaceFileUrl(parts.absPath)
+				: null
+			: deps.fileUrl(parts.id, parts.relative);
+	if (!url) {
+		throw notFound(`读取扩展/工作区文件失败：${resource.path}`);
+	}
+	const response = await fetch(url);
 	if (!response.ok) {
-		throw notFound(`读取扩展文件失败：${resource.path}`);
+		throw notFound(`读取扩展/工作区文件失败：${resource.path}`);
 	}
 	return new Uint8Array(await response.arrayBuffer());
 }
@@ -403,4 +471,5 @@ export function resetExtFileProviderForTest(): void {
 	extensionFileInstalled = false;
 	diskFileInstalled = false;
 	diskExtensionDirs.length = 0;
+	workspaceRoots.length = 0;
 }

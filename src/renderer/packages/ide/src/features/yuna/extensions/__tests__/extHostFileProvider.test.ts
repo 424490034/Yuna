@@ -8,8 +8,10 @@ import {
 	registerDiskExtensionDir,
 	registerExtDiskFileProvider,
 	registerExtFileProvider,
+	registerWorkspaceRoots,
 	resetExtFileProviderForTest,
 	resolveDiskExtensionFile,
+	resolveWorkspaceFile,
 } from '../extHostFileProvider';
 import type { ExtFileProviderDeps } from '../extHostFileProvider';
 
@@ -61,6 +63,8 @@ interface FakeResource {
 	path: string;
 	/** URI authority（`extension-file://<id>` 的扩展 id；`file` 方案为空） */
 	authority?: string;
+	/** 平台文件路径（`file` 方案可用时优先） */
+	fsPath?: string;
 }
 
 /** 官方 provider（方法在原型上，与生产实现同形：补丁绑定原型方法后以实例属性覆盖） */
@@ -236,5 +240,53 @@ describe('扩展文件按需 provider', () => {
 	it('取不到官方 provider 时保持原样（不抛出、资源仍不可读）', async () => {
 		officialProviders.file = undefined;
 		await expect(registerExtDiskFileProvider(createDeps())).resolves.toBeUndefined();
+	});
+
+	describe('工作区文件解析（file:// 回落边界）', () => {
+	it('落在已登记工作区根内归一命中，越界 / 未登记返回 null', () => {
+		registerWorkspaceRoots(['D:\\code\\me\\app']);
+		expect(resolveWorkspaceFile({ path: '/d:/code/me/app/src/a.ts' })).toEqual({
+			id: '',
+			relative: '',
+			source: 'workspace',
+			absPath: 'd:/code/me/app/src/a.ts',
+		});
+		expect(resolveWorkspaceFile({ path: '/x', fsPath: 'D:\\code\\me\\app\\src\\a.ts' })).toEqual({
+			id: '',
+			relative: '',
+			source: 'workspace',
+			absPath: 'D:\\code\\me\\app\\src\\a.ts',
+		});
+		// info 越界（工作区外）与未登记工作区一律不归属本能力
+		expect(resolveWorkspaceFile({ path: '/d:/code/me/other/a.ts' })).toBeNull();
+		registerWorkspaceRoots([]);
+		expect(resolveWorkspaceFile({ path: '/d:/code/me/app/src/a.ts' })).toBeNull();
+	});
+
+	it('工作区回落：注入了工作区读取依赖时，官方未命中经工作区端点取字节', async () => {
+		registerWorkspaceRoots(['D:\\code\\me\\app']);
+		const wsFiles = new Map<string, string>([['D:\\code\\me\\app\\src\\a.ts', 'ws-bytes']]);
+		const deps: ExtFileProviderDeps = {
+			...createDeps(),
+			statWorkspaceFile: async (abs) =>
+				wsFiles.has(abs)
+					? { exists: true, isDirectory: false, size: wsFiles.get(abs)?.length ?? 0, children: [] }
+					: { exists: false, isDirectory: false, size: 0, children: [] },
+			workspaceFileUrl: (abs) => `http://test/workspace-file?path=${encodeURIComponent(abs)}`,
+		};
+		global.fetch = jest.fn(async (url: string) => {
+			const parsed = new URL(String(url));
+			const abs = parsed.searchParams.get('path') ?? '';
+			if (!wsFiles.has(abs)) {
+				return { ok: false, arrayBuffer: async () => new ArrayBuffer(0) };
+			}
+			return { ok: true, arrayBuffer: async () => new TextEncoder().encode(wsFiles.get(abs)).buffer };
+		}) as unknown as typeof fetch;
+		await registerExtDiskFileProvider(deps);
+		const provider = officialProviders.file as FakeOfficialProvider;
+
+		const bytes = await provider.readFile({ path: '/x', fsPath: 'D:\\code\\me\\app\\src\\a.ts' });
+		expect(new TextDecoder().decode(bytes)).toBe('ws-bytes');
+	});
 	});
 });

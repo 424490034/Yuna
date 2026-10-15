@@ -9,7 +9,7 @@ import { aiLogger } from '../../../logger';
 import { collectLanguageIntentSignals } from '../../../aiRuntime/ide/lsp/languageIntentProbe';
 import type { LanguageIntentSignal } from '../../../aiRuntime/ide/lsp/languageIntentProbe';
 import { installLspServer, uninstallLspServer } from '../../../aiRuntime/ide/lsp/lspInstallService';
-import { readInstallState, serverStateOf, upsertServerState, writeInstallState } from '../../../aiRuntime/ide/lsp/lspInstallState';
+import { readInstallState, serverStateOf, upsertServerState, withWorkspaceBridge, writeInstallState } from '../../../aiRuntime/ide/lsp/lspInstallState';
 import { stateFileUnder } from '../../../aiRuntime/ide/lsp/lspInstallPaths';
 import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
 import type { LspInstallStatus, LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
@@ -48,6 +48,8 @@ export interface LspServerStatusDto {
 export interface LspStatusDto {
 	/** 总开关 */
 	enabled: boolean;
+	/** 工作区桥开关（把 IDE 工作区投射到扩展宿主的语言服务；实验性） */
+	workspaceBridge: boolean;
 	/** 各语言服务器状态 */
 	servers: LspServerStatusDto[];
 }
@@ -80,6 +82,7 @@ export async function getLspStatus(): Promise<LspStatusDto> {
 	const signals = new Map(intentSignals().map((signal) => [signal.id, signal]));
 	return {
 		enabled: state.enabled,
+		workspaceBridge: state.workspaceBridge,
 		servers: LSP_SERVER_REGISTRY.map((entry) => {
 			const installed = serverStateOf(state, entry.id);
 			const signal = signals.get(entry.id);
@@ -149,6 +152,14 @@ export async function setLanguageSupportEnabled(enabled: boolean): Promise<{ ok:
 	await writeInstallState(path, { ...state, enabled });
 	// info 关闭时立即停止全部会话；开启时下次编辑按需重建
 	await getGenericLspService().invalidate();
+	return { ok: true };
+}
+
+/** 设置工作区桥开关（实验性；下次启动生效，用于把 IDE 工作区投射到扩展宿主语言服务） */
+export async function setWorkspaceBridge(workspaceBridge: boolean): Promise<{ ok: boolean }> {
+	const path = stateFileUnder(app.getPath('userData'));
+	const state = await readInstallState(path);
+	await writeInstallState(path, withWorkspaceBridge(state, workspaceBridge));
 	return { ok: true };
 }
 

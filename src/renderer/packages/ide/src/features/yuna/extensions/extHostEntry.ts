@@ -65,13 +65,15 @@ import { whenReady as typescriptDefaultsReady } from '@codingame/monaco-vscode-t
 // info 其插件加载器要求插件自带 `browser` 字段，仅声明 `main` 的 TS 插件会被拒绝——故此处不再
 // info 装载浏览器版，改由内置扩展经磁盘注册进入 Node 宿主（见 extBuiltinExtensions / build-tslf.mjs）。
 import { extensionFileUri, normalizeExtensionRelativePath, stripDotSegments } from './extHostFileMap';
+import type { WorkspaceProjection } from './workspaceFoldersProjection';
 import {
 	forgetDiskExtensionDir,
 	registerDiskExtensionDir,
 	registerExtDiskFileProvider,
 	registerExtFileProvider,
+	registerWorkspaceRoots,
 } from './extHostFileProvider';
-import type { ExtPathInfo } from './extHostFileProvider';
+import type { ExtFileProviderDeps, ExtPathInfo } from './extHostFileProvider';
 import { installDesktopHostKindPicker, patchBrowserHostKindPicker } from './extHostKindPicker';
 import type { HostKindPickerModuleLoader } from './extHostKindPicker';
 // info 扩展宿主诊断桥：官方 mainThread 诊断顾客依赖 UriIdentityService（缺失即顾客实例化失败、
@@ -141,6 +143,14 @@ export interface ExtHostBootstrapDeps {
 	readUserConfiguration?(): Promise<string>;
 	/** 扩展宿主的 workbench 容器（官方状态栏等部件的挂载点；缺省用 document.body） */
 	getWorkbenchContainer?(): HTMLElement | undefined;
+	/** 工作区桥开关（设置归口「语言服务器」；缺省视为关闭） */
+	isWorkspaceBridgeEnabled?(): Promise<boolean>;
+	/** IDE 工作区投影（用于注入真实 file:// 工作区文件夹；缺省按空工作区） */
+	getWorkspaceProjection?(): Promise<WorkspaceProjection>;
+	/** 工作区文件元信息（`file://` 方案下工作区文件回落读取；缺省不回落读工作区） */
+	statWorkspaceFile?(absPath: string): Promise<ExtPathInfo>;
+	/** 工作区文件按需读取地址（缺省不回落读工作区） */
+	workspaceFileUrl?(absPath: string): string;
 	/** 日志（缺省 console） */
 	log?(message: string): void;
 	/**
@@ -246,6 +256,23 @@ function shouldPatchBrowserEntryPoint(): boolean {
 
 /** 幂等守卫：initialize 只允许一次 */
 let initializePromise: Promise<boolean> | null = null;
+
+/** 本次会话是否已装配工作区桥（开关启用且 override 已并入 initialize） */
+let workspaceBridgeActive = false;
+
+/** 工作区桥是否已装配（供工作区变更时的投影推送判定；未装配则推送为 no-op） */
+export function isWorkspaceBridgeActive(): boolean {
+	return workspaceBridgeActive;
+}
+
+/** 推送工作区投影到已装配的工作区桥（未装配时静默；供运行期工作区变更调用） */
+export async function pushWorkspaceProjection(projection: WorkspaceProjection): Promise<void> {
+	if (!workspaceBridgeActive) {
+		return;
+	}
+	const workspaceBridge = await import('./extWorkspaceContext');
+	await workspaceBridge.applyWorkspaceProjection(projection);
+}
 
 /** 已注册扩展（避免重复注册触发宿主重复装载） */
 const registeredIds = new Set<string>();
@@ -356,9 +383,38 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 			{ hasWebWorkerExtHost: workerExtensionHostEnabled },
 			deps?.loadKindPickerModule
 		);
+		// info 工作区桥（设置归口「语言服务器」）：启用时先取 IDE 工作区投影，构造配置服务时即以 URI 作为默认工作区。
+		// info 官方工作区服务由配置覆盖承载（其 startup 依赖 acquireInstantiationService），不可顶替服务；
+		// info 且在「构造时」给定工作区可避免运行期工作区变更事件（后者会触发 codingame 状态栏部件的样式断言）。
+		let workspaceProjection: WorkspaceProjection | null = null;
+		let bridgeWorkspaceUri: unknown;
+		if (deps?.isWorkspaceBridgeEnabled && deps.getWorkspaceProjection) {
+			try {
+				if (await deps.isWorkspaceBridgeEnabled()) {
+					workspaceProjection = await deps.getWorkspaceProjection();
+					const root = workspaceProjection.folders[0]?.path;
+					if (root) {
+						const uriModule = await import('@codingame/monaco-vscode-api/vscode/vs/base/common/uri');
+						bridgeWorkspaceUri = uriModule.URI.file(root);
+						workspaceBridgeActive = true;
+						// info 运行态探针：供 CDP 断言桥是否生效及其文件夹（与 __yunaExtHost* 同范式）
+						(globalThis as { __yunaWorkspaceBridge?: unknown }).__yunaWorkspaceBridge = {
+							active: true,
+							state: workspaceProjection.state,
+							folders: workspaceProjection.folders,
+						};
+						logInit('[ext-host] 工作区桥已启用（IDE 工作区 → 宿主语言服务）');
+					}
+				}
+			} catch (error) {
+				// info 投影获取失败仅降级为默认工作区，不阻断宿主初始化
+				console.warn('[ext-host] 工作区投影获取失败，回落默认工作区:', error);
+			}
+		}
 		await initialize(
 			{
-				...getConfigurationServiceOverride(),
+				// info 默认工作区（单根）：启用桥且取到主根时以真实 file:// 根构造；否则官方默认
+				...getConfigurationServiceOverride(bridgeWorkspaceUri as Parameters<typeof getConfigurationServiceOverride>[0]),
 				...getFilesServiceOverride(),
 				...getLanguagesServiceOverride(),
 				// info Node 进程宿主与浏览器（Worker）宿主按需并存（官方桌面语义）：
@@ -423,18 +479,26 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 的 scheme 抛 already registered；registerCustomProvider 只能在服务初始化前调用），故既不能顶替
 		// info 也不能叠加，只能扩展官方实例；顶替会让内置扩展文件全部读不到 → 语法装载失败、高亮整体消失
 		if (deps?.statPath) {
-			await registerExtFileProvider({
+			const fileDeps: ExtFileProviderDeps = {
 				statPath: (id, relative) => deps.statPath(id, relative),
 				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
-			});
+				...(deps.statWorkspaceFile ? { statWorkspaceFile: deps.statWorkspaceFile } : {}),
+				...(deps.workspaceFileUrl ? { workspaceFileUrl: deps.workspaceFileUrl } : {}),
+			};
+			// info 工作区根同步：`file://` 方案下工作区文件回落读取的边界（缺省/失败按空，不回落读工作区）
+			if (deps.getWorkspaceProjection) {
+				try {
+					registerWorkspaceRoots((await deps.getWorkspaceProjection()).folders.map((folder) => folder.path));
+				} catch {
+					registerWorkspaceRoots([]);
+				}
+			}
+			await registerExtFileProvider(fileDeps);
 			// info 磁盘注册扩展（Node 进程宿主）的资源地址是 file://，渲染层该方案只有内存 delegate、
 			// info 读盘必然失败（实测 InMemoryFileSystemProvider）：注入语法（如 styled 注入 source.ts）
 			// info 装载失败后模板串内容仍是字符串 token，输入属性名不弹补全。故给 file 方案补同一回落能力，
 			// info 回落范围限定在已登记扩展安装目录内，工作区等既有路径行为不变。
-			await registerExtDiskFileProvider({
-				statPath: (id, relative) => deps.statPath(id, relative),
-				fileUrl: (id, relative) => deps.createFileUrl?.(id, relative) ?? extensionFileUri(id, relative),
-			});
+			await registerExtDiskFileProvider(fileDeps);
 		}
 		// info P6-2：把已保存的扩展配置投影进 vscode 用户配置（服务就绪后调用）
 		if (deps?.readUserConfiguration && typeof updateUserConfiguration === 'function') {
@@ -811,6 +875,7 @@ export function resetExtHostStateForTest(): void {
 	nodeProcessHostOverride = null;
 	desktopKindPickerInstalled = false;
 	workerExtensionHostEnabled = true;
+	workspaceBridgeActive = false;
 	registeredIds.clear();
 	registeredApis.clear();
 	registeredFileDisposables.clear();

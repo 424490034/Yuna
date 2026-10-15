@@ -13,7 +13,9 @@ import {
 	activateExtensionByEvent,
 	bootstrapExtHost,
 	ensureExtHostInitialized,
+	isWorkspaceBridgeActive,
 	listRegisteredExtensions,
+	pushWorkspaceProjection,
 	unregisterExtensionFromHost,
 } from './extHostEntry';
 
@@ -31,6 +33,9 @@ import { getExtActivationRuntime, setExtActivationRuntime } from './extActivatio
 import { createExtActivationEngine, EMPTY_ACTIVATION_INDEX } from './extActivation';
 import type { ExtActivationIndex } from './extActivation';
 import { readUserConfigurationJson } from './extConfigurationRuntime';
+import { projectWorkspaceFolders } from './workspaceFoldersProjection';
+import type { WorkspaceProjection } from './workspaceFoldersProjection';
+import type { ExtPathInfo } from './extHostFileProvider';
 
 /** 已安装扩展条目（主进程注册表形态） */
 interface RegistryItem {
@@ -54,6 +59,51 @@ interface RegistryItem {
 async function callExtensionsRpc<T extends Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
 	const response = await axiosInstance.post(NodeIPCServerUrl.IdeExtensionsRpc, body);
 	return response.data as T;
+}
+
+/** 读取本窗口 id（工作区 RPC 需窗口身份做工作区隔离；与 extensionsClient 同口径） */
+function readYunaWinId(): string {
+	if (typeof window === 'undefined') {
+		return '';
+	}
+	return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';
+}
+
+/** 调用工作区 RPC（统一 POST，附带窗口身份） */
+async function callWorkspaceRpc<T extends Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
+	const response = await axiosInstance.post(NodeIPCServerUrl.IdeWorkspaceRpc, {
+		...body,
+		yunaWinId: readYunaWinId(),
+	});
+	return response.data as T;
+}
+
+/** 构造工作区文件的 nodeServer 端点地址（GET；mode=read 回字节，mode=stat 回元信息） */
+export function buildWorkspaceFileUrl(absPath: string, mode: 'read' | 'stat' = 'read'): string {
+	const params = new URLSearchParams({ path: absPath, yunaWinId: readYunaWinId(), mode });
+	return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeWorkspaceFile}?${params.toString()}`;
+}
+
+/** 读取工作区文件元信息（越界/不存在返回 exists:false，由 provider 原样上抛） */
+export async function statWorkspaceFile(absPath: string): Promise<ExtPathInfo> {
+	try {
+		const response = await fetch(buildWorkspaceFileUrl(absPath, 'stat'));
+		if (!response.ok) {
+			return { exists: false, isDirectory: false, size: 0, children: [] };
+		}
+		const data = (await response.json()) as { ok?: boolean; type?: string; size?: number };
+		if (!data?.ok) {
+			return { exists: false, isDirectory: false, size: 0, children: [] };
+		}
+		return {
+			exists: true,
+			isDirectory: data.type === 'directory',
+			size: typeof data.size === 'number' ? data.size : 0,
+			children: [],
+		};
+	} catch {
+		return { exists: false, isDirectory: false, size: 0, children: [] };
+	}
 }
 
 /** 读取扩展内文件内容（缺失时抛错，由引导层按扩展粒度隔离失败） */
@@ -122,7 +172,52 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 		// info P3-4：官方工作台部件（状态栏）挂载在独立容器上，避免与 IDE 自研外壳争用节点；
 		// info 容器默认隐藏，由编辑器主面板的停靠占位（ExtWorkbenchDock）决定可见时机
 		getWorkbenchContainer: ensureExtWorkbenchContainer,
+		/** 工作区桥开关（设置归口「语言服务器」；读取失败按关闭处理，避免默认影响启动） */
+		async isWorkspaceBridgeEnabled(): Promise<boolean> {
+			const resp = await callWorkspaceRpc<{ ok?: boolean; workspaceBridge?: boolean }>({
+				action: 'workspace:lsp:manage',
+				args: [{ op: 'status' }],
+			});
+			return resp.workspaceBridge === true;
+		},
+		/** IDE 工作区投影（主根 + 参考根；读取失败按空工作区） */
+		getWorkspaceProjection: fetchWorkspaceProjection,
+		/** 工作区文件元信息 / 读取地址（`file://` 方案回落；越界由主进程端点再次校验） */
+		statWorkspaceFile,
+		workspaceFileUrl: (absPath: string) => buildWorkspaceFileUrl(absPath, 'read'),
 	};
+}
+
+/** 拉取 IDE 工作区投影（工作区 RPC `workspace:get` → 纯投影纯函数） */
+export async function fetchWorkspaceProjection(): Promise<WorkspaceProjection> {
+	const resp = await callWorkspaceRpc<{
+		ok?: boolean;
+		root?: string | null;
+		folders?: Array<{ absPath?: string }>;
+	}>({
+		action: 'workspace:get',
+		args: [],
+	});
+	const root = typeof resp.root === 'string' && resp.root.length > 0 ? resp.root : null;
+	const absPaths = (resp.folders ?? [])
+		.map((folder) => folder.absPath)
+		.filter((value): value is string => typeof value === 'string' && value.length > 0);
+	return projectWorkspaceFolders({ root, referenceRoots: absPaths.filter((p) => p !== root) });
+}
+
+/**
+ * 工作区变更后把最新投影推送到已装配的工作区桥（未启用时为 no-op）。
+ * 由 IDE 工作区状态变化（打开/切换/参考根增减）时调用，免重载即生效。
+ */
+export async function syncWorkspaceBridgeFromRpc(): Promise<void> {
+	if (!isWorkspaceBridgeActive()) {
+		return;
+	}
+	try {
+		await pushWorkspaceProjection(await fetchWorkspaceProjection());
+	} catch (error) {
+		console.warn('[ext-host] 工作区桥投影推送失败:', error);
+	}
 }
 
 /**

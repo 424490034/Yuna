@@ -32,7 +32,7 @@ import {
 import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { runGenericLspAction, getGenericLspService } from './lspRpcCore';
 import type { GenericLspPayload } from './lspRpcCore';
-import { getLspStatus, removeLspServer, setLanguageSupportEnabled, setLspServerEnabled, startLspInstall } from './lspControlCore';
+import { getLspStatus, removeLspServer, setLanguageSupportEnabled, setLspServerEnabled, setWorkspaceBridge, startLspInstall } from './lspControlCore';
 import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
 import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
@@ -2788,6 +2788,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             return await removeLspServer(serverId);
           case 'setEnabled':
             return await setLanguageSupportEnabled(managePayload.enabled === true);
+          case 'setWorkspaceBridge':
+            return await setWorkspaceBridge(managePayload.enabled === true);
           case 'setServerEnabled':
             return await setLspServerEnabled(serverId, managePayload.enabled === true);
           default:

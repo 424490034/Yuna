@@ -1442,6 +1442,8 @@ export const messagesZhCN: Record<string, string> = {
     '按需下载语言服务器即可获得补全、跳转、悬停与诊断能力；语言能力与是否安装对应语言环境无关。',
   'settings.languageServers.enable': '启用语言支持',
   'settings.languageServers.enableHint': '关闭时不启动任何语言服务器进程。',
+  'settings.languageServers.workspaceBridge': '工作区桥（实验性）',
+  'settings.languageServers.workspaceBridgeHint': '将 IDE 工作区投射到扩展宿主的语言服务，使工程配置（tsconfig）与多根工作区生效。改动在下次启动生效。',
   'settings.languageServers.disabledHint': '语言支持当前已关闭。开启后可在下方按需下载语言服务器。',
   'settings.languageServers.loading': '加载中…',
   'settings.languageServers.download': '下载',

@@ -1474,6 +1474,8 @@ export const messagesEn: Record<string, string> = {
     'Download a language server on demand to get completion, go-to-definition, hover and diagnostics. Capabilities do not depend on whether the matching runtime is installed.',
   'settings.languageServers.enable': 'Enable language support',
   'settings.languageServers.enableHint': 'When off, no language server process is started.',
+  'settings.languageServers.workspaceBridge': 'Workspace bridge (experimental)',
+  'settings.languageServers.workspaceBridgeHint': 'Projects the IDE workspace into the extension host language service so project config (tsconfig) and multi-root workspaces take effect. Changes apply on next start.',
   'settings.languageServers.disabledHint': 'Language support is currently off. Turn it on to download language servers below.',
   'settings.languageServers.loading': 'Loading…',
   'settings.languageServers.download': 'Download',

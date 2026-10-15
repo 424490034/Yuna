@@ -20,6 +20,7 @@ export async function readInstallState(filePath: string): Promise<LspInstallStat
 			version: 1,
 			servers: parsed.servers && typeof parsed.servers === 'object' ? parsed.servers : {},
 			enabled: parsed.enabled === true,
+			workspaceBridge: parsed.workspaceBridge === true,
 		};
 	} catch {
 		return createEmptyStateFile();
@@ -48,6 +49,11 @@ export function upsertServerState(
 /** 设置总开关（返回新对象） */
 export function withEnabled(state: LspInstallStateFile, enabled: boolean): LspInstallStateFile {
 	return { ...state, enabled };
+}
+
+/** 设置工作区桥开关（返回新对象） */
+export function withWorkspaceBridge(state: LspInstallStateFile, workspaceBridge: boolean): LspInstallStateFile {
+	return { ...state, workspaceBridge };
 }
 
 /** 读取单个服务器状态（缺省返回未安装且未启用） */

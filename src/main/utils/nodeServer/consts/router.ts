@@ -1416,6 +1416,8 @@ export enum NodeIPCServerUrl {
   IdeChatRpc = '/ide/chat/rpc',
   // info IDE 工作区 RPC（目录挂载/文件树/磁盘读写/选图入附件）
   IdeWorkspaceRpc = '/ide/workspace/rpc',
+  /** 工作区文件原始字节 / 元信息（GET，file:// 方案按需读取） */
+  IdeWorkspaceFile = '/ide/workspace/file',
   // info IDE Git RPC（状态/diff/分支/提交/推送）
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 全文搜索 RPC（rg 引擎内容搜索/替换）

@@ -512,6 +512,9 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info 扩展文件按需读取：扩展宿主 fetch 扩展代码/资源，浏览器直接 GET（不走 JSON-RPC 包装）
   [NodeIPCServerUrl.IdeExtensionFile]: RequestRequestEnum.Get,
 
+  // info 工作区文件按需读取：file:// 方案下工作台/扩展宿主 GET 原始字节或元信息
+  [NodeIPCServerUrl.IdeWorkspaceFile]: RequestRequestEnum.Get,
+
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 

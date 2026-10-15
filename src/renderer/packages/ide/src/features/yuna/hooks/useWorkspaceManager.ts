@@ -125,6 +125,18 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		void refreshFolders();
 	}, [refreshFolders]);
 
+	// info 工作区桥（实验性）：folder 变化后把最新投影推送到扩展宿主（未启用 / 未装配时为 no-op）
+	useEffect(() => {
+		void (async () => {
+			try {
+				const { syncWorkspaceBridgeFromRpc } = await import('../extensions/extHostRuntime');
+				await syncWorkspaceBridgeFromRpc();
+			} catch {
+				// info 桥未启用或模块加载失败：静默（不影响工作区其它能力）
+			}
+		})();
+	}, [foldersVersion, workspace]);
+
 	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份，点击可恢复完整组合） */
 	const [workspaceFileRecents, setWorkspaceFileRecents] = useState<string[]>([]);
 	/** 主项目 → 参考项目记忆（agent 侧栏树级展示数据源） */
