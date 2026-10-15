@@ -613,7 +613,7 @@ import {
   type TranscriptAppender,
 } from './subAgentTranscriptCore';
 import { getAgentTombstonePath, serializeTombstoneRecord } from './subagentTombstoneCore';
-import { buildAssistantModelMessages } from './chatHistoryReplayCore';
+import { buildAssistantModelMessages, canonicalizeToolResultOrder } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
   buildProviderIdentityHeaders,
@@ -10876,17 +10876,19 @@ export async function runIdeChatTurn(
     const consumedLoopRedirectTexts: string[] = [];
     // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
     const consumedMidRunNudgeTexts: string[] = [];
-    // info 滚动缓存断点（每请求重算）：
-    // info 断点选择在轮启动时只算一次会让尾断点随工具结果追加沦为中段断点，
-    // info 本轮新产出其后无断点 → 逐 step 全价重算。故每 step 对最终消息重算断点，
-    // info 使尾断点始终落在当前末条消息，上一步产出在下一步即命中缓存
-    const withRollingCacheBreakpoints = (msgs: ModelMessage[]): ModelMessage[] =>
-      anthropicCacheEnabled
+    // info 每 step 最终消息规范化：
+    // info 1) tool-result 归一到调用序（AI SDK 并行工具按完成序回填，与回放调用序不一致会分叉前缀缓存）；
+    // info 2) 滚动缓存断点（每请求重算）：断点选择在轮启动只算一次会让尾断点随工具结果追加沦为中段断点，
+    // info    本轮新产出其后无断点 → 逐 step 全价重算；每 step 重算使尾断点始终落在当前末条消息
+    const withRollingCacheBreakpoints = (msgs: ModelMessage[]): ModelMessage[] => {
+      const ordered = canonicalizeToolResultOrder(msgs);
+      return anthropicCacheEnabled
         ? (applyAnthropicCacheBreakpoints(
-            msgs,
+            ordered,
             anthropicMessageCacheOpts,
           ) as ModelMessage[])
-        : msgs;
+        : ordered;
+    };
     // info 缓存空闲判定（idleFlush）：距上一轮起跳超缓存 TTL → 缓存已冷，轮内裁剪可激进改写热前缀（免费）
     const turnStartedAt = Date.now();
     const prevTurnAt = threadLastTurnAt.get(threadId) ?? 0;

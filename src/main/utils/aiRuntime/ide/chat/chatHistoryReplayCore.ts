@@ -60,8 +60,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   return { type: 'text', value: part.result };
 }
 
-/** 结构化（或纯文本）助手内容 → ModelMessage 数组 */
-export function buildAssistantModelMessages(
+/** 结构化（或纯文本）助手内容 → ModelMessage 数组 */export function buildAssistantModelMessages(
   content: string,
   // info 跨消息 toolCallId 全局去重（apiConversationRepair globalSeenToolCallIds）：
   // 消息分支/恢复/复制场景的跨消息重复 id 会触发 provider tool_use 冲突，由调用方跨消息持有共享 set
@@ -143,4 +142,60 @@ export function buildAssistantModelMessages(
   // info 落定最后一个助手响应（ToolResultPart 不含观察性 input 字段，output 为标准联合类型，桥接保留类型安全的最小 cast）
   flushExchange();
   return messages;
+}
+
+/**
+ * 规范化 tool 消息内 tool-result 的排列顺序为「调用序」（与前置 assistant 的 tool-call 顺序一致）。
+ *
+ * 背景：AI SDK 对并行工具调用按**完成序**回填 tool-result（`executeTools` 输出顺序非确定），
+ * 而结构化回放（buildAssistantModelMessages）按**调用序**展开——两者不一致会让「上一轮请求」
+ * 与「下一轮回放」在该 tool 消息处字节分叉，令其后整段前缀缓存失效。
+ * 本函数把实时请求里的 tool-result 归一到调用序（回放本就调用序），使两侧字节一致（护前缀缓存）。
+ * provider 侧 tool_result 按 id 关联，重排不改语义。
+ * @param messages 发往模型的消息序列（含 assistant 与 tool 消息）
+ * @returns 重排后的新数组（无需重排时原样返回，保持引用稳定）
+ */
+export function canonicalizeToolResultOrder(
+  messages: readonly ModelMessage[],
+): ModelMessage[] {
+  let changed = false;
+  const out = messages.map((message, index) => {
+    if (message.role !== 'tool' || !Array.isArray(message.content) || message.content.length < 2) {
+      return message;
+    }
+    // info 向前找最近的 assistant（跨过相邻 tool 消息），取其 tool-call 顺序作为规范序
+    let order: string[] = [];
+    for (let j = index - 1; j >= 0; j -= 1) {
+      const prev = messages[j];
+      if (prev.role === 'tool') {
+        continue;
+      }
+      if (prev.role === 'assistant' && Array.isArray(prev.content)) {
+        const calls: string[] = [];
+        for (const part of prev.content) {
+          if (part.type === 'tool-call') {
+            calls.push(part.toolCallId);
+          }
+        }
+        order = calls;
+      }
+      break;
+    }
+    if (order.length === 0) {
+      return message;
+    }
+    const rank = new Map(order.map((id, idx) => [id, idx]));
+    const parts = [...message.content];
+    const sorted = [...parts].sort(
+      (a, b) =>
+        (rank.get((a as { toolCallId?: string }).toolCallId ?? '') ?? Number.MAX_SAFE_INTEGER) -
+        (rank.get((b as { toolCallId?: string }).toolCallId ?? '') ?? Number.MAX_SAFE_INTEGER),
+    );
+    if (sorted.every((part, k) => part === parts[k])) {
+      return message;
+    }
+    changed = true;
+    return { ...message, content: sorted } as ModelMessage;
+  });
+  return changed ? out : (messages as ModelMessage[]);
 }
