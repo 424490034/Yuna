@@ -68,7 +68,12 @@ import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
-import { formatLspDiagnosticsNotice } from './lspDiagnosticsNoticeCore';
+import { formatLspDiagnosticsNoticeIfReady } from './lspDiagnosticsNoticeCore';
+import {
+  describeDiagnosticsSuppression,
+  evaluateDiagnosticsTrust,
+  shouldEmitLspDiagnostics,
+} from '../lsp/lspDiagnosticsReadiness';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import {
   clampEditResultText,
@@ -3769,14 +3774,19 @@ export async function buildIdeToolSet(
           return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
         }
         try {
-          const diagnostics = await lspService.diagnostics(
+          const report = await lspService.diagnosticsReport(
             workspaceRoot,
             input.relPath,
           );
-          if (diagnostics.length === 0) {
+          // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
+          const trust = evaluateDiagnosticsTrust(report.context);
+          if (!shouldEmitLspDiagnostics(trust)) {
+            return `lsp diagnostics suppressed: ${describeDiagnosticsSuppression(trust) ?? 'context not ready'}; project context not ready yet, retry after the workspace/tsconfig is loaded.`;
+          }
+          if (report.diagnostics.length === 0) {
             return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
           }
-          return diagnostics
+          return report.diagnostics
             .map(
               (d) =>
                 `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
@@ -3870,14 +3880,19 @@ export async function buildIdeToolSet(
               if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
                 return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
               }
-              const diagnostics = await lspService.diagnostics(
+              const report = await lspService.diagnosticsReport(
                 workspaceRoot,
                 input.relPath,
               );
-              if (diagnostics.length === 0) {
+              // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
+              const trust = evaluateDiagnosticsTrust(report.context);
+              if (!shouldEmitLspDiagnostics(trust)) {
+                return `lsp diagnostics suppressed: ${describeDiagnosticsSuppression(trust) ?? 'context not ready'}; project context not ready yet, retry after the workspace/tsconfig is loaded.`;
+              }
+              if (report.diagnostics.length === 0) {
                 return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
               }
-              return diagnostics
+              return report.diagnostics
                 .map(
                   (d) =>
                     `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
@@ -5596,11 +5611,13 @@ export async function buildIdeToolSet(
           try {
             await lspService.syncDocument(rootAbs, normalized, input.content);
             // info LSP 语义诊断回注（F4）：sync 后拉取 error/warning 级诊断附于成功文本
-            // info （语法守卫的语义层增强；TS/JS 族文件门禁，其余扩展 LSP 无诊断价值）
+            // info 就绪门禁：工程上下文未就绪时静默，避免不可信诊断误报触发无效自修复
             if (LSP_DIAGNOSTICS_FILE_EXT_RE.test(normalized)) {
-              writeLspNotice = formatLspDiagnosticsNotice(
+              const report = await lspService.diagnosticsReport(rootAbs, normalized);
+              writeLspNotice = formatLspDiagnosticsNoticeIfReady(
                 normalized,
-                await lspService.diagnostics(rootAbs, normalized),
+                report.diagnostics,
+                report.context,
               );
             }
           } catch {
@@ -5802,10 +5819,13 @@ export async function buildIdeToolSet(
                 : path.relative(path.resolve(syncRoot), abs).replace(/\\/g, '/');
               await lspService.syncDocument(syncRoot, syncRel, nextContent);
               // info LSP 语义诊断回注（F4）：sync 后拉取 error/warning 级诊断附于成功文本
+              // info 就绪门禁：工程上下文未就绪时静默，避免不可信诊断误报触发无效自修复
               if (LSP_DIAGNOSTICS_FILE_EXT_RE.test(syncRel)) {
-                editLspNotice = formatLspDiagnosticsNotice(
+                const report = await lspService.diagnosticsReport(syncRoot, syncRel);
+                editLspNotice = formatLspDiagnosticsNoticeIfReady(
                   syncRel,
-                  await lspService.diagnostics(syncRoot, syncRel),
+                  report.diagnostics,
+                  report.context,
                 );
               }
             }

@@ -3,6 +3,7 @@
  */
 import {
   formatLspDiagnosticsNotice,
+  formatLspDiagnosticsNoticeIfReady,
   MAX_LSP_DIAGNOSTICS_NOTICE,
 } from '../lspDiagnosticsNoticeCore';
 
@@ -39,5 +40,47 @@ describe('formatLspDiagnosticsNotice', () => {
     const notice = formatLspDiagnosticsNotice('a.ts', many) as string;
     expect(notice).toContain(`and ${3} more diagnostic(s) omitted`);
     expect(notice.split('\n')).toHaveLength(MAX_LSP_DIAGNOSTICS_NOTICE + 2);
+  });
+});
+
+describe('formatLspDiagnosticsNoticeIfReady', () => {
+  it('工程上下文就绪 → 与基础回注一致', () => {
+    expect(
+      formatLspDiagnosticsNoticeIfReady('a.ts', [diag()], {
+        workspaceOpen: true,
+        configLoaded: true,
+        documentSynced: true,
+      }),
+    ).toBe(formatLspDiagnosticsNotice('a.ts', [diag()]));
+  });
+
+  it('tsconfig 未加载 → 静默（返回 null）', () => {
+    expect(
+      formatLspDiagnosticsNoticeIfReady('a.ts', [diag()], {
+        workspaceOpen: true,
+        configLoaded: false,
+        documentSynced: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('未打开工作区 → 静默（返回 null）', () => {
+    expect(
+      formatLspDiagnosticsNoticeIfReady('a.ts', [diag()], {
+        workspaceOpen: false,
+        configLoaded: true,
+        documentSynced: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('文档未同步 → 静默（返回 null）', () => {
+    expect(
+      formatLspDiagnosticsNoticeIfReady('a.ts', [diag()], {
+        workspaceOpen: true,
+        configLoaded: true,
+        documentSynced: false,
+      }),
+    ).toBeNull();
   });
 });

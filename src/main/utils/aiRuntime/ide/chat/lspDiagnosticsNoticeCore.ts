@@ -4,6 +4,8 @@
  * 以与语法守卫同款的提示性警告段附于工具成功返回文本，
  * 交由主模型下一步自修复（不硬失败；语法守卫的语义层增强）。
  */
+import type { LspDiagnosticsContext } from '../lsp/lspDiagnosticsReadiness';
+import { evaluateDiagnosticsTrust, shouldEmitLspDiagnostics } from '../lsp/lspDiagnosticsReadiness';
 
 /** LSP 诊断形状（与 LspService.LspDiagnostic 子集兼容） */
 export interface LspNoticeDiagnostic {
@@ -41,4 +43,22 @@ export function formatLspDiagnosticsNotice(
     ...lines,
     ...(omitted > 0 ? [`- …and ${omitted} more diagnostic(s) omitted`] : []),
   ].join('\n');
+}
+
+/**
+ * 就绪门禁版回注：工程上下文未就绪（未打开工作区 / tsconfig 未加载 / 文档未同步）时返回 null。
+ *
+ * 手写语言服务在缺少工程上下文时产出的语义诊断不可信（模块解析类误报），
+ * 未就绪即静默，避免把不可信诊断当作真实错误回注给主模型触发无效自修复。
+ */
+export function formatLspDiagnosticsNoticeIfReady(
+  relPath: string,
+  diagnostics: LspNoticeDiagnostic[],
+  context: LspDiagnosticsContext
+): string | null {
+  const trust = evaluateDiagnosticsTrust(context);
+  if (!shouldEmitLspDiagnostics(trust)) {
+    return null;
+  }
+  return formatLspDiagnosticsNotice(relPath, diagnostics);
 }

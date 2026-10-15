@@ -11,6 +11,8 @@ import { app } from 'electron';
 import PQueue from 'p-queue';
 import { aiLogger } from '../../../logger';
 import { lspWorkerSource } from './lspWorkerSource';
+import type { LspDiagnosticsContext } from './lspDiagnosticsReadiness';
+import { UNREADY_DIAGNOSTICS_CONTEXT } from './lspDiagnosticsReadiness';
 /** 空闲回收阈值（毫秒；LS 冷启动代价高，10 分钟） */
 const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -78,6 +80,14 @@ export interface LspSymbolItem {
   kind: string;
 }
 
+/** 诊断报告（诊断条目 + 工程上下文；上下文供调用方判定可信度） */
+export interface LspDiagnosticsReport {
+  /** 诊断条目（语法 + 语义） */
+  diagnostics: LspDiagnostic[];
+  /** 工程上下文（worker 未上报时按未就绪兜底，宁可静默不可误报） */
+  context: LspDiagnosticsContext;
+}
+
 /** worker 响应统一形状 */
 interface LspWorkerResponse {
   type: 'result' | 'error';
@@ -88,6 +98,8 @@ interface LspWorkerResponse {
   items?: LspSymbolItem[];
   ok?: boolean;
   message?: string;
+  /** 诊断请求随附的工程上下文 */
+  context?: LspDiagnosticsContext;
 }
 
 /** 待处理请求 */
@@ -230,10 +242,18 @@ class LspService {
     await this.request('close', { root, relPath });
   }
 
-  /** 查询诊断（语法 + 语义） */
+  /** 查询诊断（语法 + 语义；仅返回条目，兼容既有调用方） */
   async diagnostics(root: string, relPath: string): Promise<LspDiagnostic[]> {
+    return (await this.diagnosticsReport(root, relPath)).diagnostics;
+  }
+
+  /** 查询诊断报告（条目 + 工程上下文；调用方据此判定可信度并决定是否回注） */
+  async diagnosticsReport(root: string, relPath: string): Promise<LspDiagnosticsReport> {
     const r = await this.request('diagnostics', { root, relPath });
-    return r.diagnostics ?? [];
+    return {
+      diagnostics: r.diagnostics ?? [],
+      context: r.context ?? UNREADY_DIAGNOSTICS_CONTEXT,
+    };
   }
 
   /** 查询跳转定义 */

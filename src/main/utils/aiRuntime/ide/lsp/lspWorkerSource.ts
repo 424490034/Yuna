@@ -38,6 +38,9 @@ let tsConfigRoot = null;
 /** tsconfig paths 映射缓存（与编译选项同源；definition 快速路径用） */
 let tsConfigPaths = null;
 
+/** 是否成功从项目 tsconfig 加载了编译选项（回落宽松默认时为 false；供诊断可信度判定） */
+let tsConfigLoaded = false;
+
 /**
  * 加载工作区 tsconfig 编译选项（真实 LSP 读项目配置语义）：
  * paths/strict/target 等随项目走，避免硬编码选项误报（如 @/_ 别名）漏报（strict）
@@ -57,6 +60,8 @@ function loadCompilerOptions(root) {
   } catch {
     options = null;
   }
+  // info 是否真正读到项目 tsconfig：须在回落默认选项「之前」判定（回落时工程上下文不可信，诊断需抑制）
+  const configLoaded = Boolean(options);
   if (!options) {
     options = {
       target: ts.ScriptTarget.ESNext,
@@ -71,6 +76,7 @@ function loadCompilerOptions(root) {
       noEmit: true,
     };
   }
+  tsConfigLoaded = configLoaded;
   // info paths 映射与编译选项同源缓存（definition 快速路径解析别名）
   tsConfigPaths = (options && options.paths) || null;
   tsConfigOptions = options;
@@ -453,6 +459,12 @@ parentPort.on('message', (msg) => {
         type: 'result',
         id,
         diagnostics: normalizeDiagnostics(abs, [...syntactic, ...semantic], content),
+        // info 工程上下文随诊断一并上报：主进程据此判定诊断是否可信（不满足则抑制回注）
+        context: {
+          workspaceOpen: Boolean(workspaceRoot),
+          configLoaded: tsConfigLoaded,
+          documentSynced: Boolean(snapEntry),
+        },
       });
       return;
     }

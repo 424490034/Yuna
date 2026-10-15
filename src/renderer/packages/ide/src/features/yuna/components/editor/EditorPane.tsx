@@ -23,7 +23,7 @@ import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
-import { attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import { ensureLspProviders } from './lspProviders';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
@@ -368,6 +368,10 @@ export const EditorPane = memo(function EditorPane({
 
 	// 文件路径或内容变更后防抖刷新主进程 LSP 诊断（RPC 失败静默降级保留内置诊断）
 	useEffect(() => {
+		// info 编辑器 TS 诊断权威 = 扩展宿主 tslf（宿主 markers）；手写 LS 编辑器诊断已停用
+		if (!HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED) {
+			return undefined;
+		}
 		const fp = filePath.trim();
 		const shellApi = window.yunaShell;
 		const monacoNs = monacoNsRef.current;

@@ -59,6 +59,15 @@ type LspBridgeOptions = {
 /** 已注册的 Disposable（防重复注册） */
 let registered: Monaco.IDisposable[] = [];
 
+/**
+ * 手写 TS 语言服务是否作为「编辑器诊断」来源。
+ *
+ * 现权威为扩展宿主 tslf（tsserver → 宿主 markers）：置 false 停用编辑器侧手写 LS 诊断，
+ * 避免大项目上 `workspace:lsp:diagnostics` 超时与语义误报。手写 LS 仍服务于 agent
+ * （`lsp_diagnostics` 工具 / 编辑后回注，见 ideChatService），本开关只影响编辑器 markers。
+ */
+export const HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED = false;
+
 /** 桥接上下文（注册时保存；Ctrl+Click 直通跳转复用） */
 let bridgeCtx: {
   monaco: typeof Monaco;
@@ -359,6 +368,10 @@ export async function refreshDiagnostics(
 ): Promise<void> {
   const fp = relPath.trim();
   if (!editor || !fp) {
+    return;
+  }
+  // info 编辑器 TS 诊断权威已切换为扩展宿主 tslf（宿主 markers）；停用手写 LS 编辑器诊断
+  if (!HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED) {
     return;
   }
   // 统一 POSIX 分隔（后端按工作区相对路径匹配）
