@@ -114,8 +114,9 @@ desktop.ini
 # omp 打包产物与 POC 本地依赖（脚本入库，产物不入库）
 build/ide/
 build/omp/
-build/omp-poc/node_modules/
-build/omp-poc/generated/
-build/omp-poc/ws/
+build/ide-tool-poc/node_modules/
+build/ide-tool-poc/generated/
+build/ide-tool-poc/ws/
+build/omp-poc/
 generated/
 omp-*.txt

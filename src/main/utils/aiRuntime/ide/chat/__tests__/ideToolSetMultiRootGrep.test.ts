@@ -126,38 +126,34 @@ describe('buildIdeToolSet — 多根工作区 grep 参考项目根寻址', () =>
     rmSync(referenceRoot, { recursive: true, force: true });
   });
 
-  it('grep 以参考根绝对路径 scope：命中其内文件并回显绝对路径', async () => {
+  it('grep 相对 path scope：命中参考根内子目录文件并回显绝对路径', async () => {
     const out = await getExecute(set, 'grep').execute({
       pattern: 'REF_MARKER',
-      path: referenceRoot,
+      path: 'pkg',
     });
-    // info 回归断言：修复前 fs.stat 拼错路径全部失败 → 「No matches found」假阴性
+    // info 回归断言：参考根整树不被漏扫（不得为「No matches found」假阴性）
     expect(out).not.toContain('No matches found');
     expect(out).toContain('target.ts');
-    // info 参考候选以绝对路径形态回显（工具描述承诺「results carry absolute paths」）
+    // info 参考根命中以绝对路径形态回显（多根寻址语义）
     expect(out).toContain(referenceRoot.replace(/\\/g, '/'));
   });
 
-  it('grep 无 path 限定：参考根候选同样被真实读取（非仅 scope 限定路径）', async () => {
+  it('grep 无 path 限定：参考根候选同样被真实检索', async () => {
     const out = await getExecute(set, 'grep').execute({ pattern: 'REF_MARKER' });
     expect(out).not.toContain('No matches found');
     expect(out).toContain('target.ts');
   });
 
-  it('grep content 模式对参考根文件给出 path:line: text 行级命中', async () => {
-    const out = await getExecute(set, 'grep').execute({
-      pattern: 'REF_MARKER',
-      path: referenceRoot,
-      output_mode: 'content',
-    });
-    expect(out).toContain('target.ts:1:');
+  it('grep 命中行采用 `*line|text` 形态', async () => {
+    const out = await getExecute(set, 'grep').execute({ pattern: 'REF_MARKER' });
     expect(out).toContain('REF_MARKER');
+    expect(out).toMatch(/\*\d+\|/);
   });
 
   it('主根自身检索不受影响（回归对照）', async () => {
     const out = await getExecute(set, 'grep').execute({
       pattern: 'MAIN_ONLY',
-      path: workspaceRoot,
+      path: '.',
     });
     expect(out).toContain('main.ts');
   });

@@ -1,0 +1,122 @@
+/**
+ * grepRgRenderCore — 选样结果 → 模型可见文本的纯渲染核心（无 IO）。
+ *
+ * 输出形态：
+ * - 命中行 `*<line>|<text>`，上下文行 ` <line>|<text>`（marker 对列，行号不补齐）；
+ * - 文件内不连续行以 `...` 分隔；
+ * - 多文件按**路径树层级**分组（一级一个 `#`，目录折叠公共前缀），文件头附 `(N matches)`；
+ * - 跨行命中标注 `(+N)`；截断附 `skip` 分页提示；无命中返回固定文案。
+ */
+
+import type { GrepFileGroup, GrepSelection } from './grepRgSelectCore';
+
+/** 无命中固定文案 */
+export const GREP_RG_NO_MATCHES =
+  'No matches found. Check spelling or broaden the pattern / path-glob / type filters.';
+
+/** 渲染选项 */
+export interface GrepRenderOptions {
+  /** 是否多文件 scope（决定是否渲染路径树分组头） */
+  isMultiScope: boolean;
+}
+
+/** 路径树节点（目录子表 + 叶子分组） */
+interface RenderNode {
+  children: Map<string, RenderNode>;
+  group?: GrepFileGroup;
+}
+
+/** 命中行格式：命中 `*` 前缀，上下文空格前缀，`|` 分隔行号与文本 */
+function formatMatchLine(line: number, text: string, isMatch: boolean, spanLines: number): string {
+  const marker = isMatch ? '*' : ' ';
+  const suffix = spanLines > 0 ? ` (+${spanLines})` : '';
+  return `${marker}${line}|${text}${suffix}`;
+}
+
+/** 渲染单文件命中（含不连续行 `...` 分隔） */
+function renderGroupMatches(group: GrepFileGroup, out: string[]): void {
+  let prevLine = -1;
+  for (const match of group.matches) {
+    if (prevLine >= 0 && match.isContext !== true && match.line > prevLine + 1) {
+      out.push('...');
+    }
+    out.push(formatMatchLine(match.line, match.preview, match.isContext !== true, match.endLine - match.line));
+    prevLine = match.line;
+  }
+}
+
+/** 是否绝对路径（Windows 盘符或 POSIX 前导斜杠） */
+function isAbsolutePath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\\\');
+}
+
+/** 由文件路径分组构建路径树（绝对路径作为单一叶节点，不按分隔符拆分） */
+function buildRenderTree(files: GrepFileGroup[]): RenderNode {
+  const root: RenderNode = { children: new Map() };
+  for (const group of files) {
+    const segments = isAbsolutePath(group.path)
+      ? [group.path]
+      : group.path.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (segments.length === 0) {
+      continue;
+    }
+    let node = root;
+    for (const segment of segments) {
+      let child = node.children.get(segment);
+      if (!child) {
+        child = { children: new Map() };
+        node.children.set(segment, child);
+      }
+      node = child;
+    }
+    node.group = group;
+  }
+  return root;
+}
+
+/** DFS 渲染路径树（一级一个 `#`；目录头与根级条目前置空行分隔） */
+function renderTree(node: RenderNode, depth: number, out: string[], state: { emitted: boolean }): void {
+  const entries = [...node.children.entries()].sort((a, b) => a[0].localeCompare(b[0], 'en', { sensitivity: 'base' }));
+  for (const [name, child] of entries) {
+    const isFile = child.group !== undefined;
+    if (state.emitted && (depth === 0 || !isFile)) {
+      out.push('');
+    }
+    state.emitted = true;
+    const hashes = '#'.repeat(depth + 1);
+    if (isFile) {
+      const count = child.group?.count ?? 0;
+      out.push(`${hashes} ${name} (${count} match${count === 1 ? '' : 'es'})`);
+      renderGroupMatches(child.group as GrepFileGroup, out);
+    } else {
+      out.push(`${hashes} ${name}/`);
+    }
+    renderTree(child, depth + 1, out, state);
+  }
+}
+
+/**
+ * 渲染选样结果。
+ * @param selection 选样结果
+ * @param opts 渲染选项（多文件是否分组）
+ */
+export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOptions): string {
+  if (selection.files.length === 0) {
+    return GREP_RG_NO_MATCHES;
+  }
+  const out: string[] = [];
+  if (opts.isMultiScope) {
+    renderTree(buildRenderTree(selection.files), 0, out, { emitted: false });
+  } else {
+    for (const group of selection.files) {
+      renderGroupMatches(group, out);
+    }
+  }
+  if (selection.truncated) {
+    out.push(
+      '',
+      `Showing files 1-${selection.files.length} of ${selection.totalFiles}. Use skip=${selection.nextSkip} for the next page, or narrow paths/pattern.`,
+    );
+  }
+  return out.join('\n');
+}

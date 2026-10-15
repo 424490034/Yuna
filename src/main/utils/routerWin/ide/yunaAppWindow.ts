@@ -28,6 +28,11 @@ import {
   writeWorkspaceSnapshotV2,
 } from '../../nodeServer/server/ideAsync/workspaceSnapshot';
 import { claimBootAnimPlayback, BOOT_ANIM_URL_PARAM } from './bootAnimGate';
+import { buildYunaWindowUrl } from './yunaWindowUrl';
+import {
+  buildTerminalWindowExtraParams,
+  resolveTerminalFocusPushRoot,
+} from './yunaTerminalWindowSeed';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
@@ -87,7 +92,8 @@ const resolveWindowTitle = (
 };
 
 /**
- * 构建 async 窗口加载地址：query 承载 surface/标志/窗口身份，hash 固定路由到 /async
+ * 构建 async 窗口加载地址：query 承载 surface/标志/窗口身份/打开参数，hash 固定路由到 /async
+ * 构造逻辑抽至 yunaWindowUrl（纯函数），此处仅注入环境相关的基础地址与动画参数名
  */
 const createYunaWindowUrl = (opts: {
   yunaWinId: string;
@@ -96,24 +102,11 @@ const createYunaWindowUrl = (opts: {
   /** 开机动画放行标记：本次应用运行仅首个 IDE 窗口为 1 */
   bootAnim?: '1' | '0';
   extraParams?: Record<string, string>;
-}): string => {
-  const url = new URL(createIdeBaseUrl());
-  if (opts.blank) {
-    url.searchParams.set('blank', '1');
-  }
-  if (opts.bootAnim) {
-    url.searchParams.set(BOOT_ANIM_URL_PARAM, opts.bootAnim);
-  }
-  if (opts.surface) {
-    url.searchParams.set('surface', opts.surface);
-  }
-  url.searchParams.set('yunaWinId', opts.yunaWinId);
-  for (const [key, value] of Object.entries(opts.extraParams ?? {})) {
-    url.searchParams.set(key, value);
-  }
-  url.hash = '#/yuna';
-  return url.toString();
-};
+}): string =>
+  buildYunaWindowUrl(createIdeBaseUrl(), {
+    ...opts,
+    bootAnimParam: BOOT_ANIM_URL_PARAM,
+  });
 
 /** 在主显示器工作区内居中计算窗口尺寸与位置 */
 const resolveCenteredBounds = (): Rectangle => {
@@ -580,17 +573,23 @@ export const openAsyncTerminalWindow = (
 ): 'focused' | 'created' => {
   // info 仅按调用窗口身份取根，不回落到全局快照（保持窗口级工作区隔离语义）
   const callerRoot = callerYunaWinId ? readIdeRootForWindow(callerYunaWinId) : null;
-  return openOrFocusWindow({
+  const result = openOrFocusWindow({
     kind: 'terminal',
     surface: 'agent',
     hostYunaWinId,
     blank: true,
-    extraParams: {
-      terminalWindow: '1',
-      ...(startPage ? { startPage: '1' } : {}),
-      ...(callerRoot ? { projectPath: callerRoot } : {}),
-    },
+    extraParams: buildTerminalWindowExtraParams(callerRoot, startPage),
   });
+  // info 窗口复用命中时不重新加载 URL（projectPath 只在建窗时生效）：向已存终端窗口推送
+  // info 调用方最新工作区根，刷新其缺省 cwd 种子——已开终端会话不迁移，此后新建的终端落新项目
+  const pushRoot = resolveTerminalFocusPushRoot(result, callerRoot);
+  if (pushRoot) {
+    getYunaChildWindow(hostYunaWinId, 'terminal')?.webContents.send(
+      YUNA_IDE_OPEN_PARAMS_CHANNEL,
+      { projectPath: pushRoot },
+    );
+  }
+  return result;
 };
 
 /** 按 yunaWinId 获取存活窗口实例 */

@@ -139,10 +139,10 @@
 | 目录新增 `ast_grep` 条目（与 worker 同源逐字节对齐） | `ai/tools/omp/proxy/omp-tool-catalog.json` | ✅ |
 | 设置面板提示词同步扩至六件套（`tool.ompAstGrep`，受 A3 覆盖生效） | `ompPromptSyncCore.ts` + `settingsActionsRpc.ts` | ✅ |
 | 只读语义：工作区外 path 拒绝、不触发审批 | `ideOmpTools.ts`（复用既有只读逻辑） | ✅ |
-| dump 脚本扩至 Phase 2 工具集 | `build/omp-poc/dump-tools.ts` | ✅ |
+| dump 脚本扩至 Phase 2 工具集 | `build/ide-tool-poc/dump-tools.ts` | ✅ |
 | 真实 Bun worker 冒烟新增 ast_grep 用例（AST 内核执行验证） | `ompSmoke.real.test.ts` | ✅ |
 
-**关键工程发现（版本对齐）**：`bundle-omp.mjs` 从 `build/omp-poc/package.json` 读取版本，但 worker 实际打包用的是 **staging（`build/omp`）的 node_modules 版本（实测 18.2.5）**，与 `omp-poc` manifest（18.6.0）不一致。**目录必须按 staging 版本 dump**（`build/omp` 内 dump），否则新旧工具描述/参数出现版本漂移。实测：staging(18.2.5) dump 与现有 5 件套逐字节一致，`ast_grep` 在两版本间亦一致。
+**关键工程发现（版本对齐）**：`bundle-omp.mjs` 从 `build/ide-tool-poc/package.json` 读取版本，但 worker 实际打包用的是 **staging（`build/omp`）的 node_modules 版本（实测 18.2.5）**，与 `ide-tool-poc` manifest（18.6.0）不一致。**目录必须按 staging 版本 dump**（`build/omp` 内 dump），否则新旧工具描述/参数出现版本漂移。实测：staging(18.2.5) dump 与现有 5 件套逐字节一致，`ast_grep` 在两版本间亦一致。
 
 ### 4.5 验收与测试
 

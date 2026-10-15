@@ -1,0 +1,95 @@
+/**
+ * workspaceWalkCacheCore 测试：键分区、TTL、前缀失效、代际、淘汰。
+ */
+
+import {
+  WorkspaceWalkCache,
+  computeWalkCacheKey,
+  type WalkOptions,
+} from '../workspaceWalkCacheCore';
+
+/** 基础遍历选项 */
+function opts(overrides: Partial<WalkOptions> = {}): WalkOptions {
+  return {
+    includeDotDirs: false,
+    ignoreDirs: ['node_modules', '.git'],
+    maxFiles: 5000,
+    followLinks: 'never',
+    detail: 'minimal',
+    order: 'unordered',
+    ...overrides,
+  };
+}
+
+describe('computeWalkCacheKey', () => {
+  it('根与遍历选项任一项不同即分属不同键（忽略集顺序无关）', () => {
+    const base = computeWalkCacheKey('/w', opts());
+    expect(computeWalkCacheKey('/w', opts({ ignoreDirs: ['.git', 'node_modules'] }))).toBe(base);
+    expect(computeWalkCacheKey('/w', opts({ detail: 'full' }))).not.toBe(base);
+    expect(computeWalkCacheKey('/w', opts({ order: 'path' }))).not.toBe(base);
+    expect(computeWalkCacheKey('/w', opts({ followLinks: 'always' }))).not.toBe(base);
+    expect(computeWalkCacheKey('/x', opts())).not.toBe(base);
+  });
+});
+
+describe('WorkspaceWalkCache', () => {
+  it('未命中 → 写入 → TTL 内命中', () => {
+    let now = 1000;
+    const cache = new WorkspaceWalkCache<string[]>({ ttlMs: 30_000, maxEntries: 8, maxBytes: 1 << 20 }, () => now);
+    expect(cache.lookup('/w', opts()).hit).toBe(false);
+    cache.store('/w', opts(), ['a.ts'], 16);
+    const hit = cache.lookup('/w', opts());
+    expect(hit.hit).toBe(true);
+    expect(hit.value).toEqual(['a.ts']);
+    expect(hit.ageMs).toBe(0);
+    now += 5_000;
+    expect(cache.lookup('/w', opts()).ageMs).toBe(5_000);
+  });
+
+  it('TTL 过期后未命中', () => {
+    let now = 0;
+    const cache = new WorkspaceWalkCache<string[]>({ ttlMs: 1000, maxEntries: 8, maxBytes: 1 << 20 }, () => now);
+    cache.store('/w', opts(), ['a.ts'], 16);
+    now = 1000;
+    expect(cache.lookup('/w', opts()).hit).toBe(false);
+  });
+
+  it('invalidate(prefix) 仅丢弃该根条目，其它根不受影响', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/w/a', opts(), ['x'], 8);
+    cache.store('/w/b', opts(), ['y'], 8);
+    cache.invalidate('/w/a');
+    expect(cache.lookup('/w/a', opts()).hit).toBe(false);
+    expect(cache.lookup('/w/b', opts()).hit).toBe(true);
+  });
+
+  it('invalidate() 清空全部并递增代际', () => {
+    const cache = new WorkspaceWalkCache<string[]>();
+    cache.store('/w', opts(), ['x'], 8);
+    const gen = cache.generation;
+    cache.invalidate();
+    expect(cache.size).toBe(0);
+    expect(cache.generation).toBe(gen + 1);
+  });
+
+  it('陈旧代际写入被拒绝（防并发在途回填）', () => {
+    const cache = new WorkspaceWalkCache<string[]>();
+    const stale = cache.generation;
+    cache.invalidate();
+    cache.store('/w', opts(), ['x'], 8, stale);
+    expect(cache.lookup('/w', opts()).hit).toBe(false);
+  });
+
+  it('超过条目上限按最旧淘汰', () => {
+    let now = 0;
+    const cache = new WorkspaceWalkCache<string[]>({ ttlMs: 30_000, maxEntries: 2, maxBytes: 1 << 20 }, () => now);
+    cache.store('/a', opts(), ['a'], 8);
+    now += 1;
+    cache.store('/b', opts(), ['b'], 8);
+    now += 1;
+    cache.store('/c', opts(), ['c'], 8);
+    expect(cache.size).toBe(2);
+    expect(cache.lookup('/a', opts()).hit).toBe(false);
+    expect(cache.lookup('/c', opts()).hit).toBe(true);
+  });
+});

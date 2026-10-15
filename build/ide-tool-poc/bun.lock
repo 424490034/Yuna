@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "omp-poc",
+      "name": "ide-tool-poc",
       "dependencies": {
         "@oh-my-pi/pi-coding-agent": "18.6.0",
       },

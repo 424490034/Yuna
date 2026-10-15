@@ -1,0 +1,172 @@
+/**
+ * grepRgArgsCore — grep 工具入参 → ripgrep 运行参数（RgSearchParams）的纯映射核心（无 IO）。
+ *
+ * 契约：默认大小写敏感、默认遵循 .gitignore、文件大小窗口 4MiB、
+ * 内部总量上限；path 以 `;` 分隔，支持目录 / 文件 / glob 三类。
+ * 本核心只做纯映射，目录 stat 与多根逐根展开由执行层完成。
+ */
+
+import type { RgSearchParams } from '../../../../nodeServer/server/ideAsync/searchRgCore';
+import { DEFAULT_FILES_EXCLUDE, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import { GREP_TYPE_EXTENSIONS } from '../workspaceToolsCore';
+import { splitPathSelector, type LineRange } from './grepSelectorCore';
+
+/** 单文件检索窗口上限（超过仅检索前 4MiB，与主流 grep 工具一致） */
+export const GREP_RG_MAX_FILE_BYTES = 4 * 1024 * 1024;
+
+/** 命中总量内部上限（护栏，防无界收集） */
+export const GREP_RG_INTERNAL_TOTAL_CAP = 2000;
+
+/** grep 工具纯映射入参 */
+export interface GrepRgInput {
+  /** 搜索根绝对路径（主项目根或单个参考项目根） */
+  root: string;
+  /** 查询文本或正则 */
+  pattern: string;
+  /** `;` 分隔的路径列表（文件 / 目录 / glob），缺省 "." */
+  path?: string;
+  /** 是否区分大小写（缺省 true） */
+  case?: boolean;
+  /** 是否遵循 .gitignore/.ignore（缺省 true） */
+  gitignore?: boolean;
+  /** 语言类型过滤（扩展名组，yuan 增强） */
+  type?: string;
+  /** 附加 glob 过滤器（空格/逗号分隔多模式） */
+  glob?: string;
+}
+
+/** 路径选择器（`path:N-M` 解析所得） */
+export interface GrepPathSelector {
+  /** 去选择器后的路径（文件/glob） */
+  path: string;
+  /** 行范围（命中过滤用） */
+  ranges: LineRange[];
+}
+
+/** 纯映射结果 */
+export interface GrepRgParamsResult {
+  /** ripgrep 运行参数 */
+  rg: RgSearchParams;
+  /** 是否为多目标 scope（目录或 >1 路径条目）→ 影响 per-file 上限口径 */
+  isMultiScope: boolean;
+  /** 路径条目中的行范围选择器（执行层据此过滤命中） */
+  selectors: GrepPathSelector[];
+}
+
+/**
+ * 收集 path 条目中的显式文件目标（去选择器、无 glob 元字符、非目录）：
+ * 供执行层识别超大文件（仅前 4MiB 参与检索）并给出部分覆盖提示。
+ * @param path `;` 分隔的路径列表
+ */
+export function collectExplicitFileTargets(path?: string): string[] {
+  return splitGrepPathList(path)
+    .map((raw) => splitPathSelector(raw).path)
+    .filter((item) => item !== '.' && looksLikeFile(item) && !hasGlobChars(item));
+}
+
+/** 是否含 glob 元字符 */
+function hasGlobChars(value: string): boolean {
+  return /[*?[\]{}()!+@]/.test(value);
+}
+
+/** 是否形似文件（末段含扩展名点；`.`/`..` 根目录排除） */
+function looksLikeFile(value: string): boolean {
+  const base = value.replace(/\\/g, '/').split('/').pop() ?? value;
+  if (base === '.' || base === '..' || base === '') {
+    return false;
+  }
+  return !hasGlobChars(value) && base.includes('.');
+}
+
+/**
+ * 拆分 `;` 分隔的路径列表（去空、归一正斜杠、去 `./` 前缀与首尾斜杠）。
+ * 缺省返回 `['.']`。
+ */
+export function splitGrepPathList(path?: string): string[] {
+  const raw = (path ?? '').trim();
+  if (!raw) {
+    return ['.'];
+  }
+  const items = raw
+    .split(';')
+    .map((p) => p.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''))
+    .filter(Boolean);
+  return items.length > 0 ? items : ['.'];
+}
+
+/**
+ * 构建 ripgrep 运行参数与 scope 判定。
+ * - 大小写：`case` 缺省 true → `matchCase`；
+ * - gitignore：`gitignore` 缺省 true → `respectGitIgnore`；
+ * - 单一目录目标（`.`/目录）→ 收敛为 `directory`；文件/glob 目标 → 收敛为 `include`；
+ * - 语言类型与附加 glob 追加为 include；
+ * - 内置排除（依赖目录/版本库元数据）始终作为 exclude。
+ */
+export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult {
+  // info 拆分 `;` 列表并剥离 `:N-M` 行范围选择器（选择器交执行层过滤命中）
+  const rawItems = splitGrepPathList(input.path);
+  const pathItems: string[] = [];
+  const selectors: GrepPathSelector[] = [];
+  for (const raw of rawItems) {
+    const split = splitPathSelector(raw);
+    pathItems.push(split.path);
+    if (split.ranges && split.ranges.length > 0) {
+      selectors.push({ path: split.path, ranges: split.ranges });
+    }
+  }
+  // info 目录目标（无 glob、非文件）最多一个：收敛为 directory；多目录时取首个，其余作为 include
+  const dirScopes: string[] = [];
+  const include: string[] = [];
+  for (const item of pathItems) {
+    if (item === '.' || (!hasGlobChars(item) && !looksLikeFile(item))) {
+      dirScopes.push(item);
+    } else {
+      include.push(item);
+    }
+  }
+
+  // info 语言类型过滤：扩展名组 → `*.ext` glob
+  if (input.type?.trim()) {
+    const exts = GREP_TYPE_EXTENSIONS[input.type.trim().toLowerCase()];
+    for (const ext of exts ?? []) {
+      include.push(`*${ext}`);
+    }
+  }
+  // info 附加 glob 过滤（空格/逗号分隔；含花括号的整体保留）
+  for (const token of (input.glob ?? '').split(/\s+/)) {
+    const trimmed = token.trim();
+    if (trimmed) {
+      include.push(trimmed);
+    }
+  }
+
+  // info 目录 scope 统一以 `<dir>/**` glob 收窄（`.` 根目录无需 glob）
+  for (const dir of dirScopes) {
+    if (dir !== '.') {
+      include.push(`${dir}/**`);
+    }
+  }
+
+  const rg: RgSearchParams = {
+    directory: input.root,
+    query: input.pattern,
+    isRegex: true,
+    matchCase: input.case ?? true,
+    respectGitIgnore: input.gitignore ?? true,
+    includeHidden: true,
+    maxFileSize: GREP_RG_MAX_FILE_BYTES,
+    maxResults: GREP_RG_INTERNAL_TOTAL_CAP,
+    ...(include.length > 0 ? { include } : {}),
+    exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
+  };
+
+  // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）
+  const singleFileOnly =
+    pathItems.length === 1 &&
+    looksLikeFile(pathItems[0]) &&
+    !hasGlobChars(pathItems[0]) &&
+    !input.type?.trim() &&
+    !input.glob?.trim();
+
+  return { rg, isMultiScope: !singleFileOnly, selectors };
+}

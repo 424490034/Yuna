@@ -1,0 +1,36 @@
+/**
+ * workspaceIndexQueryCore — 工作区索引查询结果投影纯核心（无 IO）。
+ * 把遍历条目投影为消费方契约形状：仅文件相对路径（保序），或携带 mtime 的文件条目。
+ */
+
+import type { CollectedEntry } from './workspaceWalkCore';
+
+/**
+ * 投影为文件相对路径列表（仅文件、保序遍历顺序）。
+ * @param entries 遍历条目
+ */
+export function projectFilePaths(entries: readonly CollectedEntry[]): string[] {
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (entry.type === 'file') {
+      out.push(entry.rel);
+    }
+  }
+  return out;
+}
+
+/**
+ * 投影为携带 mtime 的文件条目（mtime 缺省为 0）。
+ * @param entries 遍历条目
+ */
+export function projectFileEntriesWithMtime(
+  entries: readonly CollectedEntry[],
+): Array<{ rel: string; mtimeMs: number }> {
+  const out: Array<{ rel: string; mtimeMs: number }> = [];
+  for (const entry of entries) {
+    if (entry.type === 'file') {
+      out.push({ rel: entry.rel, mtimeMs: entry.mtimeMs ?? 0 });
+    }
+  }
+  return out;
+}

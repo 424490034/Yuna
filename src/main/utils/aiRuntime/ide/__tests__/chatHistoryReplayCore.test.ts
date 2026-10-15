@@ -1,6 +1,11 @@
 // src/main/utils/aiRuntime/ide/__tests__/chatHistoryReplayCore.test.ts
-import { buildAssistantModelMessages, INTERRUPTED_TOOL_RESULT } from '../chat/chatHistoryReplayCore';
+import {
+  buildAssistantModelMessages,
+  canonicalizeToolResultOrder,
+  INTERRUPTED_TOOL_RESULT,
+} from '../chat/chatHistoryReplayCore';
 import { stringifyAgentAssistantPayload } from '../chat/structuredAssistantCore';
+import type { ModelMessage } from 'ai';
 
 describe('chatHistoryReplayCore', () => {
   it('结构化消息展开为 assistant(tool-call) + tool(tool-result) 原生序列', () => {
@@ -126,5 +131,35 @@ describe('chatHistoryReplayCore', () => {
     expect(msgs.map((m) => m.role)).toEqual(['assistant', 'tool']);
     expect((msgs[0].content as Array<Record<string, unknown>>).filter((c) => c.type === 'tool-call')).toHaveLength(2);
     expect((msgs[1].content as Array<Record<string, unknown>>).filter((c) => c.type === 'tool-result')).toHaveLength(2);
+  });
+});
+
+describe('canonicalizeToolResultOrder', () => {
+  const assistant: ModelMessage = {
+    role: 'assistant',
+    content: [
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'a', input: {} },
+      { type: 'tool-call', toolCallId: 'c2', toolName: 'b', input: {} },
+    ],
+  } as ModelMessage;
+  const toolWith = (ids: string[]): ModelMessage =>
+    ({
+      role: 'tool',
+      content: ids.map((id) => ({ type: 'tool-result', toolCallId: id, toolName: 'x', output: { type: 'text', value: id } })),
+    }) as ModelMessage;
+
+  it('并行工具结果乱序时归一到调用序', () => {
+    const out = canonicalizeToolResultOrder([assistant, toolWith(['c2', 'c1'])]);
+    expect((out[1].content as Array<{ toolCallId: string }>).map((p) => p.toolCallId)).toEqual(['c1', 'c2']);
+  });
+
+  it('已是调用序时原样返回（引用稳定，不无谓拷贝）', () => {
+    const msgs = [assistant, toolWith(['c1', 'c2'])];
+    expect(canonicalizeToolResultOrder(msgs)).toBe(msgs);
+  });
+
+  it('单结果 tool 消息不重排', () => {
+    const msgs = [assistant, toolWith(['c2'])];
+    expect(canonicalizeToolResultOrder(msgs)).toBe(msgs);
   });
 });
