@@ -205,6 +205,9 @@ export interface CliSpawnSpec {
   env: Record<string, string>;
   // info 工作区目录
   cwd: string;
+  // info env 组装模式：managed 托管安装（剥离 ambient MISE_* 后注入隔离目录，默认）/
+  // info system 系统安装（保留用户 ambient MISE_* 与系统 PATH，与 launcher isSystemInstall 同语义）
+  envMode?: 'managed' | 'system';
 }
 
 // info 进程注册表条目（文件型持久化，崩溃重启后孤儿收割依据）

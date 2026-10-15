@@ -150,5 +150,15 @@ describe('spawnAcpProcess', () => {
       const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
       expect(env.MISE_URL_REPLACEMENTS).toBeUndefined();
     });
+
+    // info envMode=system（系统安装）：保留 ambient MISE_*（用户系统 mise 语义），MISE_URL_REPLACEMENTS 仍剔除
+    it('envMode=system 保留 ambient MISE_* 且剔除 MISE_URL_REPLACEMENTS', () => {
+      process.env.MISE_DATA_DIR = join('C:', 'user-mise');
+      process.env.MISE_URL_REPLACEMENTS = '{"github.com":"mirror"}';
+      spawnAcpProcess({ ...makeSpec(), envMode: 'system' }, 'win32');
+      const env = spawnMock.mock.calls[0][2].env as Record<string, string | undefined>;
+      expect(env.MISE_DATA_DIR).toBe(join('C:', 'user-mise'));
+      expect(env.MISE_URL_REPLACEMENTS).toBeUndefined();
+    });
   });
 });

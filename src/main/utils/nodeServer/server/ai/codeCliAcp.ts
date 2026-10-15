@@ -156,7 +156,7 @@ function getPresetInternal(cliId: CodeCli): CodeCliAcpPreset {
   return preset;
 }
 
-// info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 运行 env 注入（mise 隔离 + 凭证 + shims 前置 PATH）
+// info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 运行 env 注入（安装态分支 + 凭证）
 async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
   const toolPreset = CODE_CLI_TOOL_PRESET_MAP[cliId];
   if (!toolPreset) {
@@ -181,8 +181,27 @@ async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
   } catch {
     // info provider 未配置：空凭证 env（CLI 自带登录态/无凭证场景）
   }
-  // info 运行 env：mise 隔离 MISE_* + shims 前置 PATH（GUI 主进程 PATH 快照缺 shims，裸命令名必 ENOENT）
-  return { command, args, env: buildAcpSpawnEnv(credentialEnv), cwd: process.cwd() };
+  // info 安装态分支：系统安装保留用户 mise 环境（shims/隔离目录不注入），托管安装走隔离合成
+  const isSystemInstall = await isSystemInstallInternal(cliId);
+  return {
+    command,
+    args,
+    env: buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),
+    cwd: process.cwd(),
+    ...(isSystemInstall ? { envMode: 'system' as const } : {}),
+  };
+}
+
+// info 判定 CLI 是否系统安装（installed-system）；存储层不可用时按未安装处理（走托管合成兜底）
+async function isSystemInstallInternal(cliId: CodeCli): Promise<boolean> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { BinaryPreferenceStore } = require('../../store/ai/binaryPreference') as typeof import('../../store/ai/binaryPreference');
+    const states = await BinaryPreferenceStore.getToolStates();
+    return states[cliId]?.installStatus === 'installed-system';
+  } catch {
+    return false;
+  }
 }
 
 // info 统一错误出口：AcpServiceError → { errorKind, message }

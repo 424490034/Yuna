@@ -23,12 +23,13 @@ export interface AcpStateSnapshot {
   yoloAutoAnswer?: boolean;
 }
 
-/** 手动唤醒 dormant 会话（T23 会话头「立即唤醒」） */
+/** 手动唤醒 dormant 会话（T23 会话头「立即唤醒」；唤醒=重 spawn+握手+resume，实测首启可达 47s+，覆盖默认 30s） */
 export const useCodeCliAcpWake = () =>
   useRequest<{ data: { ok?: boolean; error?: AcpHandlerError } }, { threadId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliAcpWake,
       method: 'post',
+      timeout: 180_000,
     },
     { manual: true },
   );

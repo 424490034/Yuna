@@ -1,4 +1,5 @@
 // info buildAcpSpawnEnv 测试：mise shims 前置 PATH / 隔离 MISE_* 注入 / 凭证保留 / PATH 去重
+// info 系统安装语义（isSystemInstall）：不注入隔离 MISE_* 与 shims 前置，保留 ambient MISE_* 与系统 PATH 优先
 
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -12,14 +13,25 @@ const MISE_BIN_DIR = join(homedir(), '.yuan-platform', 'bin');
 
 describe('buildAcpSpawnEnv', () => {
   // info 环境快照保存/恢复（防跨用例污染）
-  const originalPath = process.env.PATH;
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    savedEnv.PATH = process.env.PATH;
+    savedEnv.MISE_DATA_DIR = process.env.MISE_DATA_DIR;
+  });
 
   afterEach(() => {
-    process.env.PATH = originalPath;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
   });
 
   // info PATH 前置 mise shims：GUI 主进程 PATH 快照缺 shims 时裸命令名必 ENOENT
-  it('PATH 以 mise shims 前置且包含 mise bin 与 ambient PATH', () => {
+  it('托管安装：PATH 以 mise shims 前置且包含 mise bin 与 ambient PATH', () => {
     process.env.PATH = join('C:', 'ambient', 'bin');
     const env = buildAcpSpawnEnv({});
     const segments = env.PATH.split(delimiter);
@@ -29,7 +41,7 @@ describe('buildAcpSpawnEnv', () => {
   });
 
   // info 隔离 MISE_* 注入：与用户系统级 mise 环境隔离（binaryEnv 同源）
-  it('注入隔离 MISE_* 变量', () => {
+  it('托管安装：注入隔离 MISE_* 变量', () => {
     const env = buildAcpSpawnEnv({});
     expect(env.MISE_DATA_DIR).toBe(join(MISE_BIN_DIR, 'mise'));
     expect(env.MISE_SHIMS_DIR).toBe(SHIMS_DIR);
@@ -37,7 +49,7 @@ describe('buildAcpSpawnEnv', () => {
   });
 
   // info 凭证 env 保留；凭证层若误带 PATH 不得覆盖合成 PATH
-  it('凭证 env 保留且不覆盖合成 PATH', () => {
+  it('托管安装：凭证 env 保留且不覆盖合成 PATH', () => {
     const env = buildAcpSpawnEnv({ ANTHROPIC_API_KEY: 'sk-x', PATH: join('C:', 'evil') });
     expect(env.ANTHROPIC_API_KEY).toBe('sk-x');
     expect(env.PATH.startsWith(SHIMS_DIR)).toBe(true);
@@ -45,7 +57,7 @@ describe('buildAcpSpawnEnv', () => {
   });
 
   // info ambient PATH 与 shims 目录重合时去重（dedupePathSegments）
-  it('PATH 段去重', () => {
+  it('托管安装：PATH 段去重', () => {
     process.env.PATH = [SHIMS_DIR, join('C:', 'other')].join(delimiter);
     const env = buildAcpSpawnEnv({});
     const segments = env.PATH.split(delimiter);
@@ -53,11 +65,33 @@ describe('buildAcpSpawnEnv', () => {
     expect(segments).toContain(join('C:', 'other'));
   });
 
-  // info ambient 非路径 env 不得混入（仅合成层：隔离 MISE_* + 凭证 + PATH）
-  it('结果不含 ambient MISE_URL_REPLACEMENTS（运行期对 mise shim 纯有害）', () => {
+  // info ambient 非路径 env 不混入（ambient 基底由 spawner 组装，此处只负责注入层）
+  it('托管安装：不含 ambient MISE_URL_REPLACEMENTS（运行期对 mise shim 纯有害）', () => {
     process.env.MISE_URL_REPLACEMENTS = '{"github.com":"mirror"}';
     const env = buildAcpSpawnEnv({});
     expect(env.MISE_URL_REPLACEMENTS).toBeUndefined();
     delete process.env.MISE_URL_REPLACEMENTS;
+  });
+
+  // info 系统安装语义：注入层不携带任何隔离 MISE_*
+  // info （ambient MISE_* 由 spawner 组装层 envMode=system 保留，本层只负责凭证+PATH）
+  it('系统安装：注入层不含隔离 MISE_*（ambient 保留归组装层）', () => {
+    const env = buildAcpSpawnEnv({}, { isSystemInstall: true });
+    expect(env.MISE_DATA_DIR).toBeUndefined();
+    expect(env.MISE_SHIMS_DIR).toBeUndefined();
+    expect(env.MISE_YES).toBeUndefined();
+  });
+
+  // info 系统安装：PATH 不前置 shims（用户系统 PATH 已含其 mise shims），ambient 优先
+  it('系统安装：PATH 不前置 shims 且保留 ambient', () => {
+    process.env.PATH = join('C:', 'user', 'bin');
+    const env = buildAcpSpawnEnv({}, { isSystemInstall: true });
+    expect(env.PATH).toBe(join('C:', 'user', 'bin'));
+  });
+
+  // info 系统安装：凭证 env 仍注入（系统安装 CLI 同样需要 yuna 网关凭证）
+  it('系统安装：凭证 env 保留', () => {
+    const env = buildAcpSpawnEnv({ ANTHROPIC_API_KEY: 'sk-x' }, { isSystemInstall: true });
+    expect(env.ANTHROPIC_API_KEY).toBe('sk-x');
   });
 });

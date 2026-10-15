@@ -20,6 +20,9 @@ import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditor
 // info 编码 CLI ACP 会话启动直连 nodeServer（T20；发送分流在 useStreamingChat）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
+// info ACP 启动超时按 CLI 握手预算派生的数据源（shared preset 单一来源）
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/presets/codeCliTools';
+import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
@@ -3429,13 +3432,15 @@ function AppMainWorkspaceInner() {
         }
       }
       try {
+        // info ACP 超时按 CLI 握手预算派生（≥3×handshake：initialize 重试×2 + session/new；上限 480s 防 claude 系长握手被 abort）
+        const handshakeMs = CODE_CLI_TOOL_PRESET_MAP[cliId as CodeCli]?.acp?.handshakeTimeoutMs ?? 120_000;
+        const startTimeoutMs = Math.min(handshakeMs * 3, 480_000);
         const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
           threadId: targetThreadId,
           cliId,
           // info 会话工作区：CLI 工具执行以当前工作区为根（缺省时主进程回落自身 cwd）
           ...(workspace ? { cwd: workspace } : {}),
-          // info ACP 握手+session/new（opencode 首启含 shim 冷启动实测 47s），覆盖默认 30s 超时
-        }, { timeout: 120_000 });
+        }, { timeout: startTimeoutMs });
         const data = res.data as {
           acpSessionId?: string;
           models?: unknown[];

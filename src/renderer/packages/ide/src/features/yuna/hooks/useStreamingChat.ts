@@ -568,7 +568,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				}
 				// info 回合中入队（queued）：消息由主进程队列管理（queue_sync 事件驱动，T27 渲染），不乐观追加
 			} catch (e) {
-				setAcpTurnActive(targetThreadId, false);
+				// info 超时/网络错：主进程回合可能仍在进行（prompt 同步等待 stopReason），
+				// info 立即复位会造成「重发静默入队」的错位观感——保留回合标记，交由 15s 防御 tick
+				// info 按主进程 STATE 快照对账收敛（snap.turnActive 权威）
 				rt.flashComposerAttachErr(e instanceof Error ? e.message : String(e));
 			}
 			return;

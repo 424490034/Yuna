@@ -14,7 +14,9 @@ const EXIT_WAIT_TIMEOUT_MS = 5_000;
 // info - ambient MISE_*（含 MISE_URL_REPLACEMENTS）剔除：用户系统 mise 变量不得干扰平台隔离目录；
 // info   MISE_URL_REPLACEMENTS 为 JSON 值，运行期进入 mise shim 解析会 panic（exit 101）
 // info - spec.env 未携带 PATH 时回退 ambient PATH（防御：子进程始终有 PATH）
-function buildFinalEnv(specEnv: Record<string, string>): Record<string, string> {
+// info - envMode='system'（系统安装）保留 ambient MISE_*（用户系统 mise 语义），
+// info   仅 MISE_URL_REPLACEMENTS 仍剔除（运行期对 shim 纯有害，与安装意图无关）
+function buildFinalEnv(specEnv: Record<string, string>, envMode?: 'managed' | 'system'): Record<string, string> {
   const base: Record<string, string> = {};
   let ambientPath: string | undefined;
   for (const [key, value] of Object.entries(process.env)) {
@@ -25,7 +27,10 @@ function buildFinalEnv(specEnv: Record<string, string>): Record<string, string> 
       ambientPath = value;
       continue;
     }
-    if (key.toUpperCase().startsWith('MISE_')) {
+    if (envMode !== 'system' && key.toUpperCase().startsWith('MISE_')) {
+      continue;
+    }
+    if (key === 'MISE_URL_REPLACEMENTS') {
       continue;
     }
     base[key] = value;
@@ -51,7 +56,7 @@ export function spawnAcpProcess(spec: CliSpawnSpec, platform: NodeJS.Platform): 
     detached: true,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: buildFinalEnv(spec.env),
+    env: buildFinalEnv(spec.env, spec.envMode),
   });
   const pid = child.pid ?? -1;
 
