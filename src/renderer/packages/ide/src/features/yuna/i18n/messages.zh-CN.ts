@@ -1276,6 +1276,7 @@ export const messagesZhCN: Record<string, string> = {
   'editor.closeDirtyDiscard': '直接关闭',
   'editor.fileTooLarge': '文件超过 2MB，编辑器暂不支持打开',
   'editor.binaryFile': '二进制文件不支持在编辑器中查看',
+  'editor.fileUnavailable': '文件不存在或无法读取（可能已被移动或删除）',
 
   // token usage
   'usage.tokens': '↑{{input}} ↓{{output}} tokens',

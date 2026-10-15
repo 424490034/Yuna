@@ -7231,13 +7231,22 @@ function AppMainWorkspaceInner() {
           tabContentRetryCountRef.current.delete(tabId);
           setTabFileContents((m) => new Map(m).set(tabId, text));
         } else {
-          // info 失败自愈：冷却后触发一次重渲染重试（有界），避免空闲窗口永久空白
+          // info 失败自愈：冷却后触发一次重渲染重试（有界）；重试预算耗尽判定为不可读（不存在/被删/无权限），
+          // info 落占位进缓存并标记 tab 加载失败（面板可见提示、保存被 loadError 拦截），避免静默永久空白
+          const priorRetries = tabContentRetryCountRef.current.get(tabId) ?? 0;
           tabContentFailAtRef.current.set(tabId, Date.now());
-          scheduleTabContentRetry(tabId);
+          if (shouldRetryTabContent(priorRetries)) {
+            scheduleTabContentRetry(tabId);
+          } else {
+            tabContentFailAtRef.current.delete(tabId);
+            tabContentRetryCountRef.current.delete(tabId);
+            setTabFileContents((m) => new Map(m).set(tabId, t('editor.fileUnavailable')));
+            setOpenTabs((prev) => prev.map((tab) => (tab.id === tabId ? { ...tab, loadError: true } : tab)));
+          }
         }
       })();
     },
-    [shell, t, scheduleTabContentRetry],
+    [shell, t, scheduleTabContentRetry, setOpenTabs]
   );
 
   // info 恢复快照的活动 tab 内容确定性预载：不依赖渲染时序，直接填充 tabFileContents（面板模型种子）

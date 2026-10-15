@@ -296,6 +296,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[openTabs, activeTabId]
 	);
 
+	// info 活动 tab 是否加载失败（占位内容）：与只读标记同为写入链路的统一拦截依据
+	const activeTabLoadError = useMemo(
+		() => openTabs.find((tab) => tab.id === activeTabId)?.loadError === true,
+		[openTabs, activeTabId]
+	);
+
 	const loadFileIntoEditor = useCallback(
 		async (
 			relPath: string,
@@ -451,8 +457,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (activeTabReadonly) {
 			return;
 		}
-		// info 加载失败的占位内容禁止落盘（防大文件/二进制提示文案覆盖真实文件）
-		if (editorLoadErrorRef.current) {
+		// info 加载失败的占位内容禁止落盘（防大文件/二进制/文件缺失提示文案覆盖真实文件）：
+		// info 以活动 tab 的 loadError 标记为权威依据，editorLoadErrorRef 为切换同步的旧链路兼容
+		if (editorLoadErrorRef.current || activeTabLoadError) {
 			return;
 		}
 		// info 写盘请求进行中直接忽略，防止重复触发导致并发写盘
@@ -510,6 +517,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		activeTabId,
 		activeRootKey,
 		activeTabReadonly,
+		activeTabLoadError,
 		resolveGroupModel,
 		onTabSaved,
 		setOpenTabs,
@@ -994,7 +1002,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				// info 内容真相源：分组布局优先读共享模型缓冲（切页零拷贝，模型本体即未保存内容）
 				const groupModel = resolveGroupModel?.(tabId);
 				if (groupModel) {
-					editorLoadErrorRef.current = false;
+					// info 模型即内容真相源，但加载失败占位模型仍需保持保存拦截（按目标 tab 同步标记）
+					editorLoadErrorRef.current = tab.loadError === true;
 					setEditorValue(groupModel.getValue());
 					// info 模型缓冲含编辑态内容，inline diff 保持现状不重算
 					return;

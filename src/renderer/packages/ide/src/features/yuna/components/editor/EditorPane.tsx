@@ -23,6 +23,7 @@ import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
+import { bindEditorLayoutHealOnVisible, scheduleEditorLayoutHeal } from '../../utils/editorLayoutHeal';
 import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import { ensureLspProviders } from './lspProviders';
 import type { YunaFolder } from '../../utils/workspaceFolders';
@@ -160,6 +161,22 @@ export const EditorPane = memo(function EditorPane({
 	// 选区/滚动订阅句柄（实例替换或卸载时释放）
 	const selectionSubRef = useRef<{ dispose: () => void } | null>(null);
 	const scrollSubRef = useRef<{ dispose: () => void } | null>(null);
+	// 布局自愈定时器句柄（创建期容器不可见被钳制为最小尺寸时的兜底重排）
+	const layoutHealTimersRef = useRef<number[]>([]);
+
+	/** 立即重排本面板编辑器（按容器实际尺寸重新布局，隐藏窗口下 rect 仍可测量） */
+	const healEditorLayout = useCallback(() => {
+		editorRef.current?.layout();
+		diffEditorRef.current?.layout();
+	}, []);
+
+	/** 调度一次布局自愈：清理旧定时器后在多个时点重排 */
+	const scheduleLayoutHeal = useCallback(() => {
+		for (const timer of layoutHealTimersRef.current) {
+			window.clearTimeout(timer);
+		}
+		layoutHealTimersRef.current = scheduleEditorLayoutHeal(healEditorLayout);
+	}, [healEditorLayout]);
 
 	/** 保存当前视图态（切组/切页前快照滚动与光标） */
 	const persistViewState = useCallback(() => {
@@ -281,8 +298,10 @@ export const EditorPane = memo(function EditorPane({
 			scrollSubRef.current?.dispose();
 			scrollSubRef.current = ed.onDidScrollChange(() => syncSelectionToolbar());
 			onMonacoMount(ed, monacoNs);
+			// info 创建期容器不可见（display:none/隐藏窗口）会把尺寸钳制为 5×5，多时点显式重排兜底
+			scheduleLayoutHeal();
 		},
-		[onMonacoMount, groupId, activeTabId, lspGetEditor, syncSelectionToolbar]
+		[onMonacoMount, groupId, activeTabId, lspGetEditor, syncSelectionToolbar, scheduleLayoutHeal]
 	);
 
 	// info 卸载仅清理本面板实例引用：LSP 桥为模块级会话单例（provider 全局路由焦点编辑器），
@@ -298,6 +317,17 @@ export const EditorPane = memo(function EditorPane({
 		},
 		[]
 	);
+
+	// 窗口重新可见/获得焦点时重排：隐藏窗口内自动布局（ResizeObserver 回调不投递）无法自愈的兜底
+	useEffect(() => {
+		const unbind = bindEditorLayoutHealOnVisible(healEditorLayout);
+		return () => {
+			unbind();
+			for (const timer of layoutHealTimersRef.current) {
+				window.clearTimeout(timer);
+			}
+		};
+	}, [healEditorLayout]);
 
 	/** 上报 diff 变更有无（驱动标题栏导航按钮禁用态） */
 	const reportDiffHasChanges = useCallback(
@@ -330,8 +360,10 @@ export const EditorPane = memo(function EditorPane({
 				syncDiffHasChanges();
 			});
 			onMonacoDiffMount(diffEditor, monacoNs);
+			// info diff 面板同样存在创建期容器不可见问题，挂载后多时点显式重排兜底
+			scheduleLayoutHeal();
 		},
-		[onMonacoDiffMount, groupId, reportDiffHasChanges, syncDiffHasChanges]
+		[onMonacoDiffMount, groupId, reportDiffHasChanges, syncDiffHasChanges, scheduleLayoutHeal]
 	);
 
 	// diff 关闭（切换到普通编辑器）：注销实例并复位变更态
