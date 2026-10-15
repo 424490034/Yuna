@@ -24,6 +24,8 @@ const SEARCH_ERROR_TEXT: Record<string, string> = {
 
 type Props = {
 	shell: Shell | undefined;
+	/** 面板当前可见（保活挂载下隐藏时为 false，禁止消费全局快捷键） */
+	active: boolean;
 	/** Find in Folder 范围（null = 全工作区全部根） */
 	findScope: FindScope | null;
 	/** 清除目录范围（回到全工作区） */
@@ -61,6 +63,7 @@ type Props = {
  */
 export const SearchPanel = memo(function SearchPanel({
 	shell,
+	active,
 	findScope,
 	onClearFindScope,
 	seedQuery,
@@ -236,13 +239,17 @@ export const SearchPanel = memo(function SearchPanel({
 	}, []);
 
 	/**
-	 * 面板级快捷键（挂载即生效）：
+	 * 面板级快捷键（仅可见时生效）：
 	 * - F4 / Shift+F4 循环选中上/下一个结果
 	 * - Ctrl+Shift+J 展开/折叠「包含/排除」查询详情
 	 * - Ctrl+Shift+H 展开替换区
 	 * 仅在存在可导航结果时消费 F4，避免抢编辑器按键。
+	 * 保活挂载：视图切换后面板不卸载，隐藏时必须注销，避免抢其它视图的按键。
 	 */
 	useEffect(() => {
+		if (!active) {
+			return;
+		}
 		const onKeyDown = (e: KeyboardEvent) => {
 			const primary = e.ctrlKey || e.metaKey;
 			if (e.key === 'F4') {
@@ -274,7 +281,7 @@ export const SearchPanel = memo(function SearchPanel({
 		};
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [filteredGroups.length]);
+	}, [active, filteredGroups.length]);
 
 	/** 把某文件全部命中放到编辑器光标处（多光标） */
 	const handleAddCursors = useCallback(

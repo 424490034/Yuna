@@ -31,6 +31,8 @@ type Props = {
 	shell: Shell | undefined;
 	/** 目标根（主项目 'main'；参考根 rootKey） */
 	rootKey: string;
+	/** 画布当前可见（保活挂载下隐藏为 false；重新可见时重拉首页，避免展示旧提交列表） */
+	active?: boolean;
 	/** 操作失败提示（沿用 SCM 错误 toast 通道） */
 	onActionError?: (msg: string) => void;
 	/** 操作成功轻提示（复制提交 ID/消息等，绿色 toast） */
@@ -104,7 +106,7 @@ function GraphLane({ node }: { node: GraphNodeLayout }) {
  * 行点击展开该提交变更文件列表（git:showCommit），点文件经编辑器 tab 打开 hash^ ↔ hash 内联 diff；
  * 行右键菜单：打开更改/签出/创建分支/拣选/还原/复制 ID/复制消息。
  */
-export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActionError, onActionInfo, onActionDone, onOpenCommitFile, historyViewMode = 'tree', sync }: Props) {
+export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active = true, onActionError, onActionInfo, onActionDone, onOpenCommitFile, historyViewMode = 'tree', sync }: Props) {
 	const { t } = useI18n();
 	const [commits, setCommits] = useState<GraphCommit[]>([]);
 	const [nodes, setNodes] = useState<GraphNodeLayout[]>([]);
@@ -168,6 +170,18 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, onActio
 		setExpandedHash(null);
 		void loadPage(0);
 	}, [shell, rootKey, loadPage]);
+
+	/** 保活挂载：视图重新可见（active false→true）时重置分页并重拉首页（保留行展开态） */
+	const prevActiveRef = useRef(active);
+	useEffect(() => {
+		if (active && !prevActiveRef.current) {
+			layoutStateRef.current = EMPTY_GRAPH_STATE;
+			pageRef.current = 0;
+			setHasMore(true);
+			void loadPage(0);
+		}
+		prevActiveRef.current = active;
+	}, [active, loadPage]);
 
 	/** 滚动触底续页 */
 	const handleScroll = useCallback(() => {

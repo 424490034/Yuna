@@ -2542,24 +2542,14 @@ function AppMainWorkspaceInner() {
     setEditorExplorerCollapsed(false);
   }, [workspace]);
 
-  /** 资源管理器展开或工作区变化时回到列表顶部 */
+  /** 资源管理器折叠切换或工作区变化时回到列表顶部（视图切换由保活插槽保留滚动位置） */
   useEffect(() => {
-    if (
-      layoutMode !== 'editor' ||
-      editorLeftSidebarView !== 'explorer' ||
-      editorExplorerCollapsed
-    ) {
+    if (layoutMode !== 'editor' || editorExplorerCollapsed) {
       return;
     }
     const id = window.requestAnimationFrame(scrollEditorExplorerToTop);
     return () => window.cancelAnimationFrame(id);
-  }, [
-    layoutMode,
-    editorLeftSidebarView,
-    editorExplorerCollapsed,
-    workspace,
-    scrollEditorExplorerToTop,
-  ]);
+  }, [layoutMode, editorExplorerCollapsed, workspace, scrollEditorExplorerToTop]);
 
   /**
    * fileChanges 状态恢复：从 localStorage 读取已保留/撤销记录并同批写入 state。

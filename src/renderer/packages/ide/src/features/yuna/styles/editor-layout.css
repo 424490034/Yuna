@@ -435,6 +435,19 @@
 	min-height: 0;
 }
 
+/* 视图插槽：懒挂载保活（首次访问后常驻），切换视图仅隐藏不卸载，保留面板内部状态 */
+.ref-editor-pane-slot {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+
+.ref-editor-pane-slot.is-hidden {
+	display: none;
+}
+
 .ref-editor-sidebar-tab {
 	display: inline-flex;
 	align-items: center;

@@ -143,8 +143,9 @@ export type EditorGitPaneProps = {
 	activeRootKey: string;
 };
 
-/** 仅挂载于 Git 视图时订阅 Git context，与 explorer/search 重渲解耦；agent 右栏复用同一组件 */
+/** Git 面板：编辑器左栏保活挂载（active 门控参考状态刷新与画布重拉）；agent 右栏按需挂载（默认 active） */
 export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
+	active = true,
 	shell,
 	folders,
 	hasShellAndWorkspace,
@@ -160,7 +161,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	onOpenScmMultiDiff,
 	activeRel,
 	activeRootKey,
-}: EditorGitPaneProps) {
+}: EditorGitPaneProps & { active?: boolean }) {
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
 	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
@@ -210,15 +211,16 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	// 主项目仓库是否被隐藏
 	const mainRepoHidden = scmViewPrefs.hiddenRepos.includes('main');
 
-	// info Git 视图挂载时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
+	// info Git 视图可见时拉取全部参考根的只读状态（含变更列表；非仓库根记录灰态；失联根不请求）
+	// info 保活挂载下 active false→true（切回视图）重跑，补齐隐藏期间其它视图内的仓库变化
 	useEffect(() => {
-		if (!hasShellAndWorkspace) {
+		if (!active || !hasShellAndWorkspace) {
 			return;
 		}
 		for (const ref of referenceFolders) {
 			void refreshReferenceStatus(ref.rootKey);
 		}
-	}, [hasShellAndWorkspace, referenceFolders, refreshReferenceStatus]);
+	}, [active, hasShellAndWorkspace, referenceFolders, refreshReferenceStatus]);
 
 	const gitUnavailableReason: GitUnavailableReason = gitStatusOk
 		? 'none'
@@ -631,6 +633,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 					{graphOpen ? (
 						<ScmGraphView
 							key={activeGraphRoot.rootKey}
+							active={active}
 							shell={shell}
 							rootKey={activeGraphRoot.rootKey}
 							onActionError={onGitActionError}
@@ -885,6 +888,12 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	const [pickerBusy, setPickerBusy] = useState(false);
 	// 合并单树 ref（标题栏 inline 新建/折叠全部/手动刷新）
 	const mainTreeRef = useRef<WorkspaceExplorerHandle>(null);
+	// 保活视图集合（懒挂载：首次访问后常驻；渲染期登记当前视图，保证切换当帧挂载）
+	const visitedViewsRef = useRef<ReadonlySet<string>>(new Set(['explorer']));
+	if (!visitedViewsRef.current.has(editorLeftSidebarView)) {
+		visitedViewsRef.current = new Set(visitedViewsRef.current).add(editorLeftSidebarView);
+	}
+	const visitedViews = visitedViewsRef.current;
 
 	// 参考项目只读徽标懒刷新：合并树挂载/参考根集合变化时刷新一次（原分节展开时刷新语义收编于此）
 	const referenceKeysSig = referenceFolders.map((r) => `${r.rootKey}:${r.exists === false ? 0 : 1}`).join('|');
@@ -1048,7 +1057,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 			</div>
 
 			<div className="ref-editor-sidebar-pane">
-				{editorLeftSidebarView === 'explorer' ? (
+				{/* 资源管理器（默认视图）：常驻插槽，切换仅隐藏不卸载 */}
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'explorer' ? '' : 'is-hidden'}`}>
 					<div className="yuna-explorer-chrome">
 						<ExplorerIconFonts />
 						{/* 视图标题行：视图名 +「…」工作区操作菜单（面板头部与分节栏分离） */}
@@ -1163,10 +1173,11 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							)}
 						</div>
 					</div>
-				) : null}
+				</div>
 
-				{editorLeftSidebarView === 'search' ? (
-				<>
+				{/* 搜索：懒挂载保活（首次访问后常驻插槽，切换不重置查询与结果） */}
+				{visitedViews.has('search') ? (
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'search' ? '' : 'is-hidden'}`}>
 					<div className="ref-editor-sidebar-section-bar">
 						<div className="ref-editor-sidebar-section-title">
 							<span className="ref-editor-sidebar-section-name">{t('app.tabSearch')}</span>
@@ -1174,6 +1185,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					</div>
 					{hasShellAndWorkspace ? (
 						<SearchPanel
+							active={editorLeftSidebarView === 'search'}
 							shell={shell}
 							findScope={explorerFindScope}
 							onClearFindScope={() => setExplorerFindScope(null)}
@@ -1202,14 +1214,22 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							</div>
 						</div>
 					)}
-				</>
+				</div>
 			) : null}
 
-				{editorLeftSidebarView === 'git' ? (
-					<EditorLeftSidebarGitPane {...gitPaneProps} />
-				) : null}
+				{/* 源代码管理：懒挂载保活（首次访问后常驻插槽，保留提交草稿与折叠态） */}
+				{visitedViews.has('git') ? (
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'git' ? '' : 'is-hidden'}`}>
+					<EditorLeftSidebarGitPane {...gitPaneProps} active={editorLeftSidebarView === 'git'} />
+				</div>
+			) : null}
 
-				{editorLeftSidebarView === 'extensions' ? <ExtensionsPane shell={shell} /> : null}
+				{/* 扩展视图：懒挂载保活（首次访问后常驻插槽，保留搜索与详情态） */}
+				{visitedViews.has('extensions') ? (
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'extensions' ? '' : 'is-hidden'}`}>
+					<ExtensionsPane shell={shell} />
+				</div>
+			) : null}
 			</div>
 			{/* 视图标题「…」菜单（坐标定位弹层） */}
 			{explorerHeaderMenu ? (
