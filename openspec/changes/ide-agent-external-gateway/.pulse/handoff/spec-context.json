@@ -1,0 +1,14 @@
+﻿{
+  "change": "ide-agent-external-gateway",
+  "phase": "design",
+  "mode": "beta",
+  "context_compression": "beta",
+  "canonical_spec": "openspec",
+  "generated_by": "pulse-handoff.sh",
+  "context_hash": "30c53b23693b896eda33ae19a44bb0793867efa7f6f9f83e5ac387b3272caf99",
+  "files": [
+    { "path": "openspec\\changes\\ide-agent-external-gateway\\proposal.md", "role": "proposal", "sha256": "c327b1512e814561ac510a2ba67c1f4cc79f44ea59ea59d99112989e97237129", "lines": 18 },
+    { "path": "openspec\\changes\\ide-agent-external-gateway\\design.md", "role": "open-design-notes", "sha256": "2f903c7dcf6929f3ba7da302f708a576246d8641f510be40c1a8823f3bf33fb2", "lines": 34 },
+    { "path": "openspec\\changes\\ide-agent-external-gateway\\tasks.md", "role": "tasks", "sha256": "35cb5471cd5caa8470e0c4a2add3982bdc958088723232b66c0e8f929127642c", "lines": 35 }
+  ]
+}
