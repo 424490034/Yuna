@@ -145,6 +145,8 @@ export interface ExtHostBootstrapDeps {
 	getWorkbenchContainer?(): HTMLElement | undefined;
 	/** 工作区桥开关（设置归口「语言服务器」；缺省视为关闭） */
 	isWorkspaceBridgeEnabled?(): Promise<boolean>;
+	/** proposed API 放行表（缺省按空表，即全部拒绝） */
+	getProposedApiGrants?(): Promise<Record<string, string[]>>;
 	/** IDE 工作区投影（用于注入真实 file:// 工作区文件夹；缺省按空工作区） */
 	getWorkspaceProjection?(): Promise<WorkspaceProjection>;
 	/** 工作区文件元信息（`file://` 方案下工作区文件回落读取；缺省不回落读工作区） */
@@ -411,6 +413,16 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				console.warn('[ext-host] 工作区投影获取失败，回落默认工作区:', error);
 			}
 		}
+		// info proposed API 放行表：策略允许时按扩展清单声明的提案注入宿主 product 配置；
+		// info 否则官方 proposed-api 门禁会剥离并报错（扩展静默失效）。拉取失败按空表（全部拒绝）。
+		let proposedApiGrants: Record<string, string[]> = {};
+		if (deps?.getProposedApiGrants) {
+			try {
+				proposedApiGrants = await deps.getProposedApiGrants();
+			} catch (error) {
+				console.warn('[ext-host] proposed API 放行表获取失败，按全部拒绝:', error);
+			}
+		}
 		await initialize(
 			{
 				// info 默认工作区（单根）：启用桥且取到主根时以真实 file:// 根构造；否则官方默认
@@ -433,7 +445,10 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				...getStorageServiceOverride(),
 				...getUserDataProfileServiceOverride(),
 			},
-			container
+			container,
+			Object.keys(proposedApiGrants).length > 0
+				? { productConfiguration: { extensionEnabledApiProposals: proposedApiGrants } }
+				: undefined
 		);
 		// info 语言选择器桥：须在 initialize 之后（取语言特性服务实例）且在任何扩展注册语言特性之前
 		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言

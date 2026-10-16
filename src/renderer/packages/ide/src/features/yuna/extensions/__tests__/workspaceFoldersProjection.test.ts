@@ -13,8 +13,19 @@ describe('basenameOfPath', () => {
 
 describe('projectWorkspaceFolders', () => {
 	it('无根 → empty 且 folders 为空', () => {
-		expect(projectWorkspaceFolders({ root: null })).toEqual({ state: 'empty', folders: [] });
-		expect(projectWorkspaceFolders({ root: '   ' })).toEqual({ state: 'empty', folders: [] });
+		expect(projectWorkspaceFolders({ root: null })).toEqual({ state: 'empty', folders: [], configPath: null });
+		expect(projectWorkspaceFolders({ root: '   ' })).toEqual({ state: 'empty', folders: [], configPath: null });
+	});
+
+	it('透传来源工作区文件路径（多根给原生工作区服务读取）', () => {
+		const r = projectWorkspaceFolders({
+			root: '/work/app',
+			referenceRoots: ['/work/lib'],
+			configPath: '/work/app.yuna-workspace',
+		});
+		expect(r.state).toBe('workspace');
+		expect(r.configPath).toBe('/work/app.yuna-workspace');
+		expect(projectWorkspaceFolders({ root: '/work/app' }).configPath).toBeNull();
 	});
 
 	it('仅主根 → folder', () => {

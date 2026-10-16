@@ -105,6 +105,16 @@ export function SettingsExtensionsCard() {
 						<span>{t('extensions.host.activateOnStartup')}</span>
 						<S.SwitchHint>{t('extensions.host.activateOnStartupHint')}</S.SwitchHint>
 					</S.SwitchRow>
+					<S.SwitchRow>
+						<input
+							type="checkbox"
+							checked={settings?.proposedApi === 'all'}
+							disabled={busy || !settings}
+							onChange={(event) => void apply({ proposedApi: event.target.checked ? 'all' : 'off' })}
+						/>
+						<span>{t('extensions.host.proposedApi')}</span>
+						<S.SwitchHint>{t('extensions.host.proposedApiHint')}</S.SwitchHint>
+					</S.SwitchRow>
 					<S.SettingRow>
 						<S.Meta>{t('extensions.host.marketplaceUrl')}</S.Meta>
 						<S.TextInput

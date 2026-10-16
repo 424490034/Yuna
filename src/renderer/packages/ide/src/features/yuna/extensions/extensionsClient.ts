@@ -61,6 +61,8 @@ export interface ExtRegistryItem {
 	hasMainEntry?: boolean;
 	/** 清单是否声明 `browser` 入口（仅在请求 `withEntryPoints` 时由主进程读清单补出） */
 	hasBrowserEntry?: boolean;
+	/** 兼容状态（列表拉取时合并补出；缺省表示未取到） */
+	compat?: ExtCompatStatus | null;
 }
 
 /** 宿主设置 */
@@ -71,6 +73,8 @@ export interface ExtHostSettings {
 	activateOnStartup: boolean;
 	/** 生效市场源 */
 	marketplaceUrl: string;
+	/** proposed API 放行策略（off/all） */
+	proposedApi: 'off' | 'all';
 }
 
 /** 市场可达性探测结论 */
@@ -288,6 +292,34 @@ export interface ExtPathInfo {
 	size: number;
 	/** 目录下的子项（文件为空数组） */
 	children: Array<{ name: string; isDirectory: boolean }>;
+}
+
+/** 扩展兼容状态（引擎/proposed API/宿主类型/失败原因） */
+export interface ExtCompatStatus {
+	/** 扩展 id */
+	id: string;
+	/** 引擎范围是否被宿主支持 */
+	engineCompatible: boolean;
+	/** 清单声明的 engines.vscode（未声明为 null） */
+	engine: string | null;
+	/** 清单申请但未放行的提案 */
+	proposedApisRequired: string[];
+	/** 实际放行的提案 */
+	proposedApisGranted: string[];
+	/** 由入口点推断的宿主类型 */
+	hostKind: 'local-process' | 'web-worker' | 'unavailable';
+	/** 最近失败原因（熔断等） */
+	lastError: string | null;
+	/** 注册表状态 */
+	status: string;
+}
+
+/** 读取各已装扩展的兼容状态（面板如实呈现扩展为何不可用） */
+export async function getCompatStatuses(): Promise<ExtCompatStatus[]> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; statuses?: ExtCompatStatus[] }>({
+		action: 'extensions:compatStatus',
+	});
+	return resp.statuses ?? [];
 }
 
 /** 读取扩展内某路径的信息（宿主文件系统按需解析；扩展未安装或路径越界时抛错） */

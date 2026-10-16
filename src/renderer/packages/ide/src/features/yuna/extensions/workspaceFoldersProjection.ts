@@ -25,6 +25,8 @@ export interface WorkspaceProjection {
 	state: ProjectedWorkbenchState;
 	/** 投影后的文件夹列表（state 为 empty 时为空数组） */
 	folders: ProjectedWorkspaceFolder[];
+	/** 来源工作区文件绝对路径（`.yuna-workspace`；缺省 null）——多根交给原生工作区服务读取 */
+	configPath: string | null;
 }
 
 /** 投影输入（IDE 侧工作区真源） */
@@ -35,6 +37,8 @@ export interface WorkspaceProjectionInput {
 	referenceRoots?: readonly string[] | null;
 	/** 根路径 → 展示别名 */
 	aliases?: Readonly<Record<string, string>> | null;
+	/** 来源工作区文件绝对路径（缺省不投影多根） */
+	configPath?: string | null;
 }
 
 /** 取路径末段作为展示名（同时兼容 `/` 与 `\` 分隔符；末尾分隔符忽略） */
@@ -82,7 +86,7 @@ function collectRoots(input: WorkspaceProjectionInput): string[] {
 export function projectWorkspaceFolders(input: WorkspaceProjectionInput): WorkspaceProjection {
 	const roots = collectRoots(input);
 	if (roots.length === 0) {
-		return { state: 'empty', folders: [] };
+		return { state: 'empty', folders: [], configPath: input.configPath ?? null };
 	}
 	const aliases = input.aliases ?? {};
 	const folders = roots.map((path, index) => ({
@@ -90,5 +94,5 @@ export function projectWorkspaceFolders(input: WorkspaceProjectionInput): Worksp
 		name: aliases[path] ?? basenameOfPath(path),
 		index,
 	}));
-	return { state: roots.length === 1 ? 'folder' : 'workspace', folders };
+	return { state: roots.length === 1 ? 'folder' : 'workspace', folders, configPath: input.configPath ?? null };
 }

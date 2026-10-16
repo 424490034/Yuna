@@ -25,6 +25,7 @@ import type { ExtActivationIndex } from '../../../aiRuntime/ide/extensions/extMa
 import type { ExtRegistryEntry } from '../../../aiRuntime/ide/extensions/extRegistry';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
 import type { ExtVscodeSyncOptions, ExtVscodeSyncResult } from '../../../aiRuntime/ide/extensions/extVscodeSync';
+import type { ExtCompatStatus } from '../../../aiRuntime/ide/extensions/extCompatStatus';
 
 /** 扩展 RPC 请求体（与渲染层契约一致） */
 export interface ExtensionsRpcReq {
@@ -98,6 +99,10 @@ export interface ExtensionsRpcDeps {
 	) => Record<string, ExtConfigurationValue>;
 	/** 宿主支持的 VS Code 引擎版本（`engines.vscode` 判定基准） */
 	getSupportedVscodeEngine: () => string;
+	/** proposed API 放行表（extensionEnabledApiProposals 形态；按当前策略构建） */
+	getProposedApiGrants: (options: ExtRegistryOptions) => Promise<Record<string, string[]>>;
+	/** 各已装扩展的兼容状态（引擎/proposed API/宿主类型/失败原因） */
+	getCompatStatuses: (options: ExtRegistryOptions) => Promise<ExtCompatStatus[]>;
 	/** 默认 VS Code 扩展目录（未指定目录时的扫描来源） */
 	getDefaultVscodeExtensionsDir: () => string;
 	/** 从 VS Code 扩展目录同步已装扩展（返回含跳过原因的同步结论） */
@@ -243,6 +248,9 @@ export async function runExtensionsAction(
 				if (typeof payload.marketplaceUrl === 'string') {
 					patch.marketplaceUrl = payload.marketplaceUrl;
 				}
+				if (payload.proposedApi === 'off' || payload.proposedApi === 'all') {
+					patch.proposedApi = payload.proposedApi;
+				}
 				if (Object.keys(patch).length === 0) {
 					return { ok: false, error: 'invalid-patch' };
 				}
@@ -256,6 +264,12 @@ export async function runExtensionsAction(
 						supportedEngine: deps.getSupportedVscodeEngine(),
 					},
 				};
+			case 'extensions:proposedApiGrants':
+				// info 宿主引导在 initialize 之前拉取：按当前策略产出 extensionEnabledApiProposals 放行表
+				return { ok: true, grants: await deps.getProposedApiGrants({ userDataDir: context.userDataDir }) };
+			case 'extensions:compatStatus':
+				// info 兼容状态如实呈现：引擎不兼容 / proposed API 未放行 / 无可用宿主 / 熔断
+				return { ok: true, statuses: await deps.getCompatStatuses({ userDataDir: context.userDataDir }) };
 			case 'extensions:importFromVscode': {
 				// info 目录缺省/非法时回落默认目录：同步来源由用户选择，非法值不视为错误
 				const sourceDir = requiredString(payload, 'dir') ?? deps.getDefaultVscodeExtensionsDir();

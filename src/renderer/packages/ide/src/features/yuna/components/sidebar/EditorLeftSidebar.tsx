@@ -18,7 +18,10 @@ import {
 	IconPlugin,
 	IconRefresh,
 	IconSearch,
+	IconWarning,
 } from '../common/icons';
+import { useWorkspaceProblems } from '../../hooks/useWorkspaceProblems';
+import { EditorLeftSidebarProblemsPane } from './EditorLeftSidebarProblemsPane';
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { ExplorerTree } from '../../explorer/ExplorerTree';
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
@@ -766,8 +769,8 @@ interface EditorLeftSidebarProps {
 	shell: Shell | undefined;
 	workspace: string | null;
 	ipcOk: string;
-	editorLeftSidebarView: 'explorer' | 'search' | 'git' | 'extensions';
-	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions') => void;
+	editorLeftSidebarView: 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
+	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions' | 'problems') => void;
 	editorExplorerCollapsed: boolean;
 	toggleEditorExplorerCollapsed: () => void;
 	/** 编辑器激活文件的联动定位目标（autoReveal 开 + 命中已知可达根才有值；null 表示不联动） */
@@ -867,6 +870,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	gitPaneProps,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
+	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
+	const problemsState = useWorkspaceProblems(folders, workspace);
 	const hasShellAndWorkspace = Boolean(shell && workspace);
 	// git 刷新动作（资源管理器手动刷新联动 git 徽标重算）
 	const { refreshGit } = useAppShellGitActions();
@@ -1033,6 +1038,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					onClick={() => setEditorLeftSidebarView('extensions')}
 				>
 					<IconExtensions />
+				</button>
+				{/* info 问题视图入口：读 markers 的只读问题列表 */}
+				<button
+					type="button"
+					className={`ref-editor-sidebar-tab ${editorLeftSidebarView === 'problems' ? 'is-active' : ''}`}
+					title={t('app.tabProblems')}
+					aria-label={t('app.tabProblems')}
+					aria-pressed={editorLeftSidebarView === 'problems'}
+					onClick={() => setEditorLeftSidebarView('problems')}
+				>
+					<IconWarning />
 				</button>
 				<div className="ref-editor-activity-spacer" aria-hidden />
 				<button
@@ -1226,6 +1242,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 				{visitedViews.has('extensions') ? (
 				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'extensions' ? '' : 'is-hidden'}`}>
 					<ExtensionsPane shell={shell} />
+				</div>
+			) : null}
+			{/* 问题视图：懒挂载保活（首次访问后常驻插槽） */}
+			{visitedViews.has('problems') ? (
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'problems' ? '' : 'is-hidden'}`}>
+					<EditorLeftSidebarProblemsPane
+						problems={problemsState.problems}
+						counts={problemsState.counts}
+						t={t}
+						onOpen={onOpenMatchAtLine}
+					/>
 				</div>
 			) : null}
 			</div>

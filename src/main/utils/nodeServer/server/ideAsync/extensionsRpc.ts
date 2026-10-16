@@ -18,6 +18,7 @@ import {
 import { getMarketplaceUrl, setMarketplaceUrl } from '../../../aiRuntime/ide/extensions/extMarketSettings';
 import {
 	getExtensionConfiguration,
+	getProposedApiPolicy,
 	readHostSettings,
 	setExtensionConfigurationValue,
 	writeHostSettings,
@@ -43,6 +44,10 @@ import {
 	syncExtensionsFromVscode,
 } from '../../../aiRuntime/ide/extensions/extVscodeSync';
 import { createExtCrashGuard } from '../../../aiRuntime/ide/extensions/extCrashGuard';
+import { buildProposedApiGrants, collectProposedApiRequests } from '../../../aiRuntime/ide/extensions/extProposedApi';
+import { computeCompatStatuses } from '../../../aiRuntime/ide/extensions/extCompatStatus';
+import { readRegistry } from '../../../aiRuntime/ide/extensions/extRegistry';
+import { registryFileUnder } from '../../../aiRuntime/ide/extensions/extInstallPaths';
 import { runExtensionsAction } from './extensionsRpcCore';
 import type { ExtensionsRpcDeps, ExtensionsRpcReq, ExtensionsRpcResp } from './extensionsRpcCore';
 import type { DownloadProgress } from '../../../aiRuntime/ide/lsp/lspDownload';
@@ -89,6 +94,14 @@ function createDeps(): ExtensionsRpcDeps {
 		getExtensionConfiguration,
 		setExtensionConfigurationValue,
 		getSupportedVscodeEngine: () => HOST_VSCODE_ENGINE_VERSION,
+		// info proposed API 放行表：按当前策略 + 各已启用扩展清单声明的提案构建（宿主 initialize 前拉取）
+		getProposedApiGrants: async (options) => {
+			const state = await readRegistry(registryFileUnder(options.userDataDir));
+			const requests = await collectProposedApiRequests(Object.values(state.extensions));
+			return buildProposedApiGrants(requests, getProposedApiPolicy());
+		},
+		// info 兼容状态：引擎/proposed API/宿主类型/失败原因，供面板如实呈现扩展为何不可用
+		getCompatStatuses: (options) => computeCompatStatuses(options.userDataDir, getProposedApiPolicy()),
 		getDefaultVscodeExtensionsDir: () => defaultVscodeExtensionsDir(os.homedir()),
 		// info 逐条把复制进度广播给全部窗口：设置页触发同步时可见「正在复制 x/y」（复制阶段）
 		syncExtensionsFromVscode: (options) =>

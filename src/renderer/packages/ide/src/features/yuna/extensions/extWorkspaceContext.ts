@@ -59,7 +59,13 @@ export async function applyWorkspaceProjection(projection: WorkspaceProjection):
 		return false;
 	}
 	try {
-		await reinitializeWorkspace({ id: workspaceIdOf(root), uri: URI.file(root) });
+		// info 多根（组合工作区）：有来源工作区文件时以 configPath 让原生工作区服务读取全部文件夹；
+		// info 无工作区文件（临时增删参考根）或单根时以主根 URI 初始化（既有行为）
+		if (projection.state === 'workspace' && projection.configPath) {
+			await reinitializeWorkspace({ id: workspaceIdOf(root), configPath: URI.file(projection.configPath) });
+		} else {
+			await reinitializeWorkspace({ id: workspaceIdOf(root), uri: URI.file(root) });
+		}
 		active = true;
 		publishProbe();
 		return true;
