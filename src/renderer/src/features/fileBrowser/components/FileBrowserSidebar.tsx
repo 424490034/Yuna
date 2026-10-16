@@ -27,6 +27,8 @@ type FileBrowserSidebarProps = {
   categoryCounts: Partial<Record<CategoryKey, number>>;
   /** 是否为深色模式 */
   isDark: boolean;
+  /** 是否隐藏内置标题（抽屉模式由 Drawer 头部承载标题） */
+  hideTitle?: boolean;
 };
 
 /** 分类键到 antd icon 的映射 */
@@ -44,6 +46,7 @@ export const FileBrowserSidebar: React.FC<FileBrowserSidebarProps> = ({
   onCategoryChange,
   categoryCounts,
   isDark,
+  hideTitle = false,
 }) => {
   /** 点击菜单项处理器 */
   const handleClick: MenuProps['onClick'] = useCallback(
@@ -85,7 +88,7 @@ export const FileBrowserSidebar: React.FC<FileBrowserSidebarProps> = ({
 
   return (
     <SidebarContainer isDark={isDark}>
-      <SidebarTitle isDark={isDark}>文件管理器</SidebarTitle>
+      {!hideTitle && <SidebarTitle isDark={isDark}>文件管理器</SidebarTitle>}
       <StyledMenu
         mode="inline"
         selectedKeys={[activeCategory]}

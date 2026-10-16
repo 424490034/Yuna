@@ -7,7 +7,7 @@ import React, { useCallback, useMemo } from 'react';
 import { Breadcrumb } from 'antd';
 import { HomeFilled } from '@ant-design/icons';
 import type { BreadcrumbItemType } from 'antd/es/breadcrumb/Breadcrumb';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 import { BreadcrumbItem } from '../types';
 
 type BreadcrumbNavProps = {
@@ -17,12 +17,15 @@ type BreadcrumbNavProps = {
   onNavigate: (href: string) => void;
   /** 是否为深色模式 */
   isDark: boolean;
+  /** 是否为移动端窄屏 */
+  isMobile: boolean;
 };
 
 export const BreadcrumbNav: React.FC<BreadcrumbNavProps> = ({
   items,
   onNavigate,
   isDark,
+  isMobile,
 }) => {
   /** 点击面包屑项 */
   const handleClick = useCallback(
@@ -72,26 +75,32 @@ export const BreadcrumbNav: React.FC<BreadcrumbNavProps> = ({
   if (items.length === 0) return null;
 
   return (
-    <BreadcrumbCard isDark={isDark}>
+    <BreadcrumbCard isDark={isDark} $isMobile={isMobile}>
       <StyledBreadcrumb
         items={breadcrumbItems}
         isDark={isDark}
+        $isMobile={isMobile}
       />
     </BreadcrumbCard>
   );
 };
 
 /** 面包屑外层卡片容器 */
-const BreadcrumbCard = styled.div<{ isDark: boolean }>`
+const BreadcrumbCard = styled.div<{ isDark: boolean; $isMobile: boolean }>`
   margin: 8px 0 16px;
-  padding: 10px 16px;
+  padding: ${({ $isMobile }) => ($isMobile ? '8px 10px' : '10px 16px')};
   border-radius: 8px;
   background: ${({ isDark }) => (isDark ? '#1e1e2e' : '#f8f9fc')};
   border: 1px solid ${({ isDark }) => (isDark ? '#2d2d44' : '#e6e6e6')};
+
+  ${({ $isMobile }) => $isMobile && 'overflow-x: auto;'}
 `;
 
 /** 面包屑组件样式包装 */
-const StyledBreadcrumb = styled(Breadcrumb)<{ isDark: boolean }>`
+const StyledBreadcrumb = styled(Breadcrumb)<{
+  isDark: boolean;
+  $isMobile: boolean;
+}>`
   /* 链接样式 */
   a {
     color: ${({ isDark }) => (isDark ? '#7ea8ff' : '#2c68ff')};
@@ -116,4 +125,17 @@ const StyledBreadcrumb = styled(Breadcrumb)<{ isDark: boolean }>`
   .anticon-home-filled {
     color: ${({ isDark }) => (isDark ? '#7ea8ff' : '#2c68ff')};
   }
+
+  ${({ $isMobile }) =>
+    $isMobile &&
+    css`
+      /* 窄屏禁止换行，超出由容器横向滚动承载深路径 */
+      ol {
+        flex-wrap: nowrap;
+      }
+
+      li {
+        flex-shrink: 0;
+      }
+    `}
 `;
