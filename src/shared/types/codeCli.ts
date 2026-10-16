@@ -86,6 +86,10 @@ export interface CodeCliAcpPreset {
   supportsYolo?: boolean;
   // info 模型注入环境变量键名（与本地网关注入配合）
   spawnEnvKeys?: string[];
+  // info 免确认模式对应的后端原生 mode id（数据驱动：yolo/yoloNoSandbox 别名映射到它）
+  yoloId?: string;
+  // info 行为策略：sessionLoadViaMetaField=true 时以 _meta 方式恢复会话（否则走 session/load）
+  behaviorPolicy?: { sessionLoadViaMetaField?: boolean };
   // info 推导字段：adapter 型 mise 安装 recipe（npm:<pkg>@<pin>），由 defineCodeCliTool 生成
   acpMiseTool?: string;
 }

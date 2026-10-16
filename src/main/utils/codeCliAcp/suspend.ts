@@ -10,7 +10,7 @@ export interface SuspendDeps {
   // info 挂起动作（杀进程树，由 service 注入）
   kill: () => Promise<void>;
   // info 唤醒动作（重 spawn+握手+resume，由 service 注入）
-  wake: () => Promise<void>;
+  wake?: () => Promise<void>;
   // info 是否存在挂起权限请求
   hasPendingPermissions: () => boolean;
   // info 状态变化回调（推送渲染层徽标）
@@ -30,6 +30,10 @@ export function createSuspendController(deps: SuspendDeps): {
   bumpActivity: () => void;
   // info 空闲扫描（service 层 1min tick 调用，now 可注入）
   tick: (now: number) => Promise<TickResult>;
+  // info forceSuspend：并发 LRU 驱逐时强制挂起（忽略空闲阈值）
+  forceSuspend: () => Promise<void>;
+  // info markActive：唤醒/重启成功后重置为 active
+  markActive: () => void;
   // info 是否处于挂起态
   isDormant: () => boolean;
   // info 是否处于挂起中（防重入窗口）
@@ -76,6 +80,26 @@ export function createSuspendController(deps: SuspendDeps): {
       state = 'dormant';
       deps.onStateChange('dormant');
       return 'suspended';
+    },
+    // info 强制挂起：忽略空闲阈值与权限门禁（并发 LRU 驱逐主动腾位）；单锁防重入
+    forceSuspend: async (): Promise<void> => {
+      if (state !== 'active') {
+        return;
+      }
+      state = 'suspending';
+      deps.onStateChange('suspending');
+      try {
+        await deps.kill();
+      } catch {
+        // info kill 失败仍进入 dormant（进程可能已退出，唤醒路径兜底重建）
+      }
+      state = 'dormant';
+      deps.onStateChange('dormant');
+    },
+    // info 唤醒后重置为 active 并刷新活动时间
+    markActive: () => {
+      state = 'active';
+      lastActivityAt = Date.now();
     },
     // info 挂起态查询
     isDormant: () => state === 'dormant',

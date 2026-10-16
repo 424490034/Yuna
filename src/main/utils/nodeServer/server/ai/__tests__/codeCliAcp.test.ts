@@ -119,17 +119,18 @@ describe('codeCliAcp handlers', () => {
     expect(result).toMatchObject({ error: { message: '仅支持文本消息' } });
   });
 
-  // info T20 会话锁定：线程已绑定其他 CLI 时拒绝重建
-  it('startSession 已绑定其他 CLI 返回错误', async () => {
+  // info T46 换绑解锁：线程已绑定其他 CLI 时允许切换（由 service 关闭旧会话后以新 cliId 重建）
+  it('startSession 切换不同 CLI 允许换绑并重建', async () => {
     (mockService.ensureSession as jest.Mock).mockResolvedValue({
       acpSessionId: 'sid-1', models: [], modes: [], configOptions: [], authMethods: [],
     });
     // info 直写持久化绑定（mock 存储层）
     chatRpcMock.persistIdeAcpBinding({ threadId: 't1', cliId: 'claude-code', acpSessionId: 'sid-0', model: null, mode: null, gen: 0, cwd: 'D:\\ws' });
     const result = await handlers.acpStartSessionHandler({ threadId: 't1', cliId: 'qwen-code' } as never);
-    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
-    expect(String((result as { error: { message: string } }).error.message)).toContain('已绑定');
-    expect(mockService.ensureSession).not.toHaveBeenCalled();
+    expect((result as { error?: unknown }).error).toBeUndefined();
+    expect(mockService.ensureSession).toHaveBeenCalled();
+    // info 换绑后绑定被新 cliId 覆盖
+    expect(chatRpcMock.readIdeAcpBinding('t1')).toMatchObject({ cliId: 'qwen-code', acpSessionId: 'sid-1' });
   });
 
   // info T20：startSession 成功后 binding 持久化（sid 固化）

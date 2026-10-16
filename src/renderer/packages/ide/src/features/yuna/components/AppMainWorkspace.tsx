@@ -220,7 +220,7 @@ import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { useAgentFileReview } from '../hooks/useAgentFileReview';
-import { useComposer } from '../hooks/useComposer';
+import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
 import { streamingStore } from '../utils/streamingStore';
 import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
@@ -323,7 +323,7 @@ type LayoutMode = ShellLayoutMode;
 type AgentRightSidebarView =
   'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
 /** 编辑器左侧栏视图类型 */
-type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions';
+type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
 /** 工作区路径展示名（取最后一段） */
 function workspacePathDisplayName(full: string): string {
@@ -1793,7 +1793,7 @@ function AppMainWorkspaceInner() {
     };
   }, [streamingToolPreviewClearTimerRef]);
 
-  // writeComposerMode 已由 useComposer 内的 useEffect 自动处理，直接使用 setComposerMode
+  // setComposerMode 已在 useComposer 内按会话槽持久化，直接别名复用
   const setComposerModePersist = setComposerMode;
 
   /** 打开设置页并收起弹出菜单 */
@@ -2941,6 +2941,10 @@ function AppMainWorkspaceInner() {
         .catch(() => {
           /* info 主进程不可达/无会话：留空待事件流自建 */
         });
+    }
+    // info T44：带绑定的历史会话，若无会话级模式记录则默认置 plan（保证「智能体+」可见）；无绑定回落 agent
+    if (codeCliAcpBindingsRef.current[currentId] && !hasStoredComposerMode(currentId)) {
+      setComposerModePersist('plan');
     }
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
@@ -8839,7 +8843,7 @@ function AppMainWorkspaceInner() {
               }
             }}
             // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
-            codeCliItems={hasConversation ? undefined : codeCliMenuItems}
+            codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}
             // info 绑定态由「智能体+」行承载选中态（有会话时入口隐藏，无需高亮）

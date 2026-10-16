@@ -13,8 +13,9 @@ import { Spacing } from '../../../../styles/Spacing';
 import { useI18n } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
-import { AgentChatTerminalCard } from './AgentChatTerminalCard';
 import { AgentChatAcpPlanCard } from './AgentChatAcpPlanCard';
+import { AgentChatAcpToolCard } from './AgentChatAcpToolCard';
+import { stripThinkTags } from '../../utils/thinkTagFilter';
 
 // info 块序列容器（列宽与内置消息槽一致：720px 居中，防 ACP 内容全宽贴边）
 const Wrap = styled.div`
@@ -105,8 +106,8 @@ export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
       {draft.blocks.map((block) => {
         switch (block.type) {
           case 'text':
-            // info 正文块：复用 ChatMarkdown 纯 markdown 渲染路径
-            return <ChatMarkdown key={block.id} content={block.text} />;
+            // info 正文块：剥离正文内嵌思考标签（<think>/<thinking>）后渲染
+            return <ChatMarkdown key={block.id} content={stripThinkTags(block.text)} />;
           case 'thinking': {
             // info 思考块：复用既有思考折叠块（未闭合=thinking，闭合=done）
             const elapsed = Math.max(0, ((block.endedAt ?? Date.now()) - block.startedAt) / 1000);
@@ -120,8 +121,8 @@ export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
             );
           }
           case 'tool':
-            // info 工具块：execute/终端输出 → 终端卡；其余 → 基础工具卡
-            return <AgentChatTerminalCard key={block.id} block={block} />;
+            // info 工具块：纯 diff → 富工具卡（差异卡）；其余 → 终端卡
+            return <AgentChatAcpToolCard key={block.id} block={block} />;
           case 'plan':
             // info 计划卡：只读 todo 卡（独立于 yuna plan 模式状态）
             return <AgentChatAcpPlanCard key={block.id} block={block} />;

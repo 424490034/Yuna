@@ -530,8 +530,8 @@ export function ComposerPlusMenu({
 				>
 					{modes.map((m) => (
 						<Fragment key={m.id}>
-							{/* info ACP 入口（agent/plan 模式且传入菜单项时渲染）：属于模式切换区，位于智能体之后；绑定态高亮为当前模式 */}
-							{m.id === 'plan' && codeCliItems && mode !== 'team' && mode !== 'debug' && mode !== 'ask' ? (
+							{/* info ACP 入口（传入菜单项即渲染，任意模式可选）：位于模式切换区；绑定态高亮为当前模式 */}
+							{m.id === 'plan' && codeCliItems ? (
 								<button
 									type="button"
 									className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'codecli' || acpActiveCliId ? 'is-active' : ''}`}

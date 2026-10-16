@@ -15,6 +15,7 @@ import type { CodeCli, CodeCliAcpPreset } from '../../../../../shared/types/code
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
 import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
+import { applyLaunchPolicy } from '../../../codeCliAcp/launch-policy';
 import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime } from './codeCli/runtime';
 
 // info 服务单例（懒创建：依赖主进程事件广播在 W4 接线后可用）
@@ -111,7 +112,17 @@ function getService(): CodeCliAcpService {
           // info 存储层不可用（测试环境）：跳过落库
         }
       },
-      createConnection: async (threadId, cliId, preset) => {
+      // info C3：握手能力缓存回写（按 cliId 落库；存储层不可用时跳过）
+      persistHandshake: (cliId, snapshot) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { AcpHandshakeCatalogStore } = require('../../store/ai/acpHandshakeCatalog') as typeof import('../../store/ai/acpHandshakeCatalog');
+          void AcpHandshakeCatalogStore.saveCliSnapshot(cliId, snapshot);
+        } catch {
+          // info 存储层不可用（测试环境）：跳过持久化
+        }
+      },
+      createConnection: async (threadId, cliId, preset, mode) => {
         // info 延迟 require：避免模块加载期建立完整 spawn 依赖链（测试与真实路径隔离）
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { createAcpConnection } = require('../../../codeCliAcp/connection') as typeof import('../../../codeCliAcp/connection');
@@ -119,7 +130,7 @@ function getService(): CodeCliAcpService {
         const { createCliDialect } = require('../../../codeCliAcp/dialect') as typeof import('../../../codeCliAcp/dialect');
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { normalizeSessionUpdate } = require('../../../codeCliAcp/normalize') as typeof import('../../../codeCliAcp/normalize');
-        const spec = await getSpawnSpecInternal(cliId);
+        const spec = await getSpawnSpecInternal(cliId, mode);
         const conn = createAcpConnection({
           cliId: String(cliId),
           spec,
@@ -130,17 +141,38 @@ function getService(): CodeCliAcpService {
             onUpdate: () => undefined,
             onPermissionRequest: () => undefined,
             onExit: () => undefined,
-            // info stderr 诊断日志（此前丢弃导致 CLI 崩溃无据可查）；截断防刷屏
+            // info stderr 诊断日志（此前丢弃导致 CLI 崩溃无据可查）；截断防刷屏；分类标注未安装/认证等
             onStderr: (chunk: string) => {
+              // eslint-disable-next-line @typescript-eslint/no-require-imports
+              const { extractStderrError } = require('../../../codeCliAcp/stderr-extract') as typeof import('../../../codeCliAcp/stderr-extract');
+              // eslint-disable-next-line @typescript-eslint/no-require-imports
+              const { planNpxCacheRepair } = require('../../../codeCliAcp/npx-repair') as typeof import('../../../codeCliAcp/npx-repair');
+              const classified = extractStderrError(chunk);
+              const repair = planNpxCacheRepair(chunk);
               // eslint-disable-next-line no-console
-              console.warn(`[codeCliAcp:${threadId}] stderr:`, chunk.slice(0, 800).trim());
+              console.warn(
+                `[codeCliAcp:${threadId}] stderr:`,
+                chunk.slice(0, 800).trim(),
+                classified ? `[${classified.kind}]` : '',
+                repair.shouldRepair ? `[npx-repair:${repair.reason}]` : '',
+              );
             },
           },
         });
         // info 直接返回真实连接：事件回调为可写属性（onUpdate/onExit/onPermissionRequest），由 service.buildConnection 接线覆盖
         return conn as never;
       },
-      getSpawnSpec: (cliId) => getSpawnSpecInternal(cliId),
+      getSpawnSpec: (cliId, mode) => getSpawnSpecInternal(cliId, mode),
+      // info T47：换绑交接摘要来源（宿主 transcript）
+      readHandoffSummary: (threadId: string) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { readIdeAcpHandoffSummary } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+          return readIdeAcpHandoffSummary(threadId);
+        } catch {
+          return null;
+        }
+      },
       getPreset: (cliId) => getPresetInternal(cliId),
       readWorkspaceContext: async (cwd: string) => {
         // info prelude 上下文：工作区路径 + AGENTS.md 摘要（截断 2KB）+ 技能清单（暂无清单来源留空）
@@ -172,7 +204,7 @@ function getPresetInternal(cliId: CodeCli): CodeCliAcpPreset {
 }
 
 // info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 运行 env 注入（安装态分支 + 凭证）
-async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
+async function getSpawnSpecInternal(cliId: CodeCli, mode?: string | null): Promise<CliSpawnSpec> {
   const toolPreset = CODE_CLI_TOOL_PRESET_MAP[cliId];
   if (!toolPreset) {
     throw new AcpServiceError('not_installed', `未知 CLI ${cliId}`);
@@ -198,13 +230,15 @@ async function getSpawnSpecInternal(cliId: CodeCli): Promise<CliSpawnSpec> {
   }
   // info 安装态分支：系统安装保留用户 mise 环境（shims/隔离目录不注入），托管安装走隔离合成
   const isSystemInstall = await isSystemInstallInternal(cliId);
-  return {
+  const spec: CliSpawnSpec = {
     command,
     args,
     env: buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),
     cwd: process.cwd(),
     ...(isSystemInstall ? { envMode: 'system' as const } : {}),
   };
+  // info T10：按 CLI 与当前模式应用 launch policy（codex 沙盒等）
+  return applyLaunchPolicy(spec, { cliId, mode });
 }
 
 // info 判定 CLI 是否系统安装（installed-system）；存储层不可用时按未安装处理（走托管合成兜底）
@@ -261,20 +295,7 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
       }
       resolvedCwd = input.cwd;
     }
-    // info T20 会话锁定：线程已绑定其他 CLI 时拒绝重建（解除绑定 = 删除会话）
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { readIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
-      const existing = readIdeAcpBinding(threadId);
-      if (existing && existing.cliId !== input.cliId) {
-        throw new AcpServiceError('unknown', `会话已绑定 ${existing.cliId}，不能切换为 ${input.cliId}`);
-      }
-    } catch (error) {
-      if (error instanceof AcpServiceError) {
-        throw error;
-      }
-      // info 存储层不可用（测试环境）：跳过防御检查
-    }
+    // info T46 换绑解锁：线程已绑定其他 CLI 时允许切换——由 service.ensureSession 关闭旧会话（清 sid/进程）后以新 cliId 重建
     // info ensure 语义：无会话新建 / dormant 唤醒 / 存活幂等返回（ensure-on-mount 与发送兜底共用入口）
     const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
     // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
@@ -398,9 +419,15 @@ export async function acpPermissionListHandler(rawInput: unknown): Promise<{ lis
 // info 配置设置（模型/模式/YOLO 开关）
 export async function acpConfigSetHandler(rawInput: unknown): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
   try {
-    const input = unwrapInput<{ threadId: string; model?: string; mode?: string; yoloAutoAnswer?: boolean }>(rawInput);
+    const input = unwrapInput<{ threadId: string; model?: string; mode?: string; yoloAutoAnswer?: boolean; configId?: string; value?: string }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
-    await getService().setConfig(threadId, { model: input?.model, mode: input?.mode, yoloAutoAnswer: input?.yoloAutoAnswer });
+    await getService().setConfig(threadId, {
+      model: input?.model,
+      mode: input?.mode,
+      yoloAutoAnswer: input?.yoloAutoAnswer,
+      configId: input?.configId,
+      value: input?.value,
+    });
     return { ok: true };
   } catch (error) {
     return toErrorResponse(error);
@@ -431,6 +458,81 @@ export async function acpWakeHandler(rawInput: unknown): Promise<{ ok: true } | 
   try {
     const { threadId } = unwrapInput<{ threadId: string }>(rawInput);
     await getService().wake(requireThreadId(threadId));
+    return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 会话列举（T20）
+export async function acpListHandler(rawInput: unknown): Promise<{ result?: unknown } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const { threadId } = unwrapInput<{ threadId: string }>(rawInput);
+    const result = await getService().listSessions(requireThreadId(threadId));
+    return { result };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info C3：握手能力缓存读取（渲染层连接前渲染能力来源）
+export async function acpHandshakeCatalogHandler(
+  _rawInput: unknown,
+): Promise<{ catalog: Record<string, unknown> } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { AcpHandshakeCatalogStore } = require('../../store/ai/acpHandshakeCatalog') as typeof import('../../store/ai/acpHandshakeCatalog');
+    const catalog = await AcpHandshakeCatalogStore.getCatalog();
+    return { catalog };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 扩展请求（T20）
+export async function acpExtHandler(rawInput: unknown): Promise<{ result?: unknown } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const input = unwrapInput<{ threadId: string; method: string; params?: unknown }>(rawInput);
+    if (!input?.method) {
+      throw new AcpServiceError('unknown', 'method is required');
+    }
+    const result = await getService().extRequest(requireThreadId(input.threadId), input.method, input.params);
+    return { result };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 分叉会话（T19）
+export async function acpForkHandler(rawInput: unknown): Promise<{ acpSessionId?: string } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const { threadId } = unwrapInput<{ threadId: string }>(rawInput);
+    const result = await getService().forkSession(requireThreadId(threadId));
+    return { acpSessionId: result.acpSessionId };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 认证（T14/T29）
+export async function acpAuthenticateHandler(rawInput: unknown): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const { threadId, methodId } = unwrapInput<{ threadId: string; methodId: string }>(rawInput);
+    if (!methodId) {
+      throw new AcpServiceError('unknown', 'methodId is required');
+    }
+    await getService().authenticate(requireThreadId(threadId), methodId);
+    return { ok: true };
+  } catch (error) {
+    return toErrorResponse(error);
+  }
+}
+
+// info 运行时重启（T30）
+export async function acpRestartHandler(rawInput: unknown): Promise<{ ok: true } | { error: { errorKind: AcpErrorKind; message: string } }> {
+  try {
+    const { threadId } = unwrapInput<{ threadId: string }>(rawInput);
+    await getService().restart(requireThreadId(threadId));
     return { ok: true };
   } catch (error) {
     return toErrorResponse(error);

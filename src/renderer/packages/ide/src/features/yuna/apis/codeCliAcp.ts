@@ -34,11 +34,64 @@ export const useCodeCliAcpWake = () =>
     { manual: true },
   );
 
+/** 运行时重启（T30 会话头重启按钮；杀连接后按唤醒链路重建） */
+export const useCodeCliAcpRestart = () =>
+  useRequest<{ data: { ok?: boolean; error?: AcpHandlerError } }, { threadId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpRestart,
+      method: 'post',
+      timeout: 180_000,
+    },
+    { manual: true },
+  );
+
+/** 认证（T14/T29 auth 卡：按 auth_methods 的 id 触发 session/authenticate） */
+export const useCodeCliAcpAuthenticate = () =>
+  useRequest<{ data: { ok?: boolean; error?: AcpHandlerError } }, { threadId: string; methodId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpAuthenticate,
+      method: 'post',
+      timeout: 180_000,
+    },
+    { manual: true },
+  );
+
+/** 分叉会话（T19：session/fork 派生新 sid） */
+export const useCodeCliAcpFork = () =>
+  useRequest<{ acpSessionId?: string; error?: AcpHandlerError }, { threadId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpFork,
+      method: 'post',
+      timeout: 180_000,
+    },
+    { manual: true },
+  );
+
+/** 会话列举（T20：session/list） */
+export const useCodeCliAcpList = () =>
+  useRequest<{ result?: unknown; error?: AcpHandlerError }, { threadId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpList,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 扩展请求（T20：ext_request 透传 method/params） */
+export const useCodeCliAcpExt = () =>
+  useRequest<{ result?: unknown; error?: AcpHandlerError }, { threadId: string; method: string; params?: unknown }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpExt,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 会话配置下发（模型/模式/YOLO 开关；三态确认由渲染层驱动，observed 以 config_sync 回推为准） */
 export const useCodeCliAcpConfigSet = () =>
   useRequest<
     { data: { ok?: boolean; error?: AcpHandlerError } },
-    { threadId: string; model?: string; mode?: string; yoloAutoAnswer?: boolean }
+    { threadId: string; model?: string; mode?: string; yoloAutoAnswer?: boolean; configId?: string; value?: string }
   >(
     {
       url: NodeIPCServerUrl.CodeCliAcpConfigSet,

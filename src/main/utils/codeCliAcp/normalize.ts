@@ -108,6 +108,7 @@ export function normalizeSessionUpdate(params: unknown): NormalizedAcpUpdate {
         status: typeof u.status === 'string' ? u.status : 'pending',
         content: mapToolContent(u.content),
         rawInput: u.rawInput,
+        rawOutput: u.rawOutput ?? u.raw_output,
       };
     }
     // info 工具调用更新
@@ -121,6 +122,7 @@ export function normalizeSessionUpdate(params: unknown): NormalizedAcpUpdate {
         toolCallId: String(u.toolCallId ?? ''),
         status: typeof u.status === 'string' ? u.status : undefined,
         content: mapToolContent(u.content),
+        rawOutput: u.rawOutput ?? u.raw_output,
       };
     }
     // info plan 清单

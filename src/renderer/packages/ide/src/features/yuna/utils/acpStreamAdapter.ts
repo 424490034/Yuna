@@ -10,6 +10,7 @@ import type {
   AcpToolCallContent,
   PendingPermission,
 } from '../../../../../../../shared/types/codeCliAcp';
+import { sanitizeAcpRawOutput, type AcpRawOutput } from './acpToolOutput';
 
 // info ACP 实时块：正文/思考/工具/计划/命令/原始透传（T22 渲染分派依据）
 export type AcpLiveBlock =
@@ -24,6 +25,8 @@ export type AcpLiveBlock =
       status: string;
       content?: AcpToolCallContent[];
       rawInput?: unknown;
+      /** 工具原始输出（含内联 base64 图片；T22 图片卡数据源，渲染前脱敏） */
+      rawOutput?: unknown;
       /** 关联 toolCallId 的终端输出累积（terminal_output 事件；T22 command 卡正文） */
       terminalText?: string;
     }
@@ -164,6 +167,7 @@ function applyUpdate(blocks: AcpLiveBlock[], update: AcpEventPayload['update']):
           status: update.status,
           ...(update.content ? { content: update.content } : {}),
           ...(update.rawInput !== undefined ? { rawInput: update.rawInput } : {}),
+          ...(update.rawOutput !== undefined ? { rawOutput: sanitizeAcpRawOutput(update.rawOutput as AcpRawOutput | undefined) } : {}),
         };
         return copy;
       }
@@ -178,6 +182,7 @@ function applyUpdate(blocks: AcpLiveBlock[], update: AcpEventPayload['update']):
           status: update.status,
           ...(update.content ? { content: update.content } : {}),
           ...(update.rawInput !== undefined ? { rawInput: update.rawInput } : {}),
+          ...(update.rawOutput !== undefined ? { rawOutput: sanitizeAcpRawOutput(update.rawOutput as AcpRawOutput | undefined) } : {}),
         },
       ];
     }
@@ -193,6 +198,7 @@ function applyUpdate(blocks: AcpLiveBlock[], update: AcpEventPayload['update']):
         ...cur,
         ...(update.status !== undefined ? { status: update.status } : {}),
         ...(update.content ? { content: update.content } : {}),
+        ...(update.rawOutput !== undefined ? { rawOutput: sanitizeAcpRawOutput(update.rawOutput as AcpRawOutput | undefined) } : {}),
       };
       return copy;
     }

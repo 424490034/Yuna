@@ -152,6 +152,17 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     install: 'npm',
     modelProtocol: 'chat',
     launchKind: 'terminal',
+    // info ACP 对话接入：kimi 原生 acp 子命令（JSON-RPC over stdio）
+    acp: {
+      kind: 'native',
+      acpVersionPin: '',
+      acpArgs: ['acp'],
+      handshakeTimeoutMs: 70_000,
+      resumeKind: 'load',
+      idleTtlMs: 600_000,
+      supportsStreaming: true,
+      spawnEnvKeys: [],
+    },
   }),
   defineCodeCliTool({
     id: CodeCli.QODER_CLI,
@@ -174,6 +185,17 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     modelProtocol: null,
     launchKind: 'terminal',
     loginHint: '请在该 CLI 内执行 copilot login 登录 GitHub 账号后使用',
+    // info ACP 对话接入：copilot 原生 --acp --stdio 入口
+    acp: {
+      kind: 'native',
+      acpVersionPin: '',
+      acpArgs: ['--acp', '--stdio'],
+      handshakeTimeoutMs: 70_000,
+      resumeKind: 'load',
+      idleTtlMs: 600_000,
+      supportsStreaming: true,
+      spawnEnvKeys: [],
+    },
   }),
   defineCodeCliTool({
     id: CodeCli.PI,
@@ -184,6 +206,20 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     install: 'npm',
     modelProtocol: 'chat',
     launchKind: 'terminal',
+    // info ACP 对话接入：pi 无原生 ACP，经独立 adapter 包桥接（pi --mode rpc）
+    // info adapter 无 fs/terminal 委托，读写与执行均在本地
+    acp: {
+      kind: 'adapter',
+      acpPackageName: 'pi-acp',
+      acpVersionPin: '0.0.34',
+      acpBinName: 'pi-acp',
+      acpArgs: [],
+      handshakeTimeoutMs: 120_000,
+      resumeKind: 'load',
+      idleTtlMs: 600_000,
+      supportsStreaming: true,
+      spawnEnvKeys: [],
+    },
   }),
   defineCodeCliTool({
     id: CodeCli.HERMES,
@@ -197,6 +233,17 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     // info Dashboard 由独立的 hermes_dashboard 链路启动（pipx extras=web 提供 web 能力）
     launchKind: 'terminal',
     pipxExtras: ['web'],
+    // info ACP 对话接入：hermes 原生 acp 子命令（需已安装 acp extra，日志走 stderr）
+    acp: {
+      kind: 'native',
+      acpVersionPin: '',
+      acpArgs: ['acp'],
+      handshakeTimeoutMs: 70_000,
+      resumeKind: 'load',
+      idleTtlMs: 600_000,
+      supportsStreaming: true,
+      spawnEnvKeys: [],
+    },
   }),
   defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,

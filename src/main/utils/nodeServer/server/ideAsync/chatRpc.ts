@@ -67,6 +67,7 @@ import {
   createTranscriptAppender,
   getAgentTranscriptPath,
 } from '../../../aiRuntime/ide/chat/subAgentTranscriptCore';
+import { SUMMARY_HANDOFF_FORMAT_GUIDE } from '../../../aiRuntime/ide/chat/chatContextCore';
 import {
   isImagePath,
   probeImageMeta,
@@ -783,6 +784,25 @@ export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: s
   // info 侧栏刷新推送（用户消息落库后预览/排序联动）
   pushIdeChatEvent('', { type: 'threads' });
   return id;
+}
+
+// info ACP 换绑交接摘要（T47）：读取线程 transcript，按交接格式指引产出摘要文本（超长由 service 侧滑窗截断）
+export function readIdeAcpHandoffSummary(threadId: string): string | null {
+  const snapshot = readSnapshot();
+  const history = snapshot.messages[threadId] ?? [];
+  // info 仅取 user/assistant 文本，拼装对话 transcript
+  const lines: string[] = [];
+  for (const message of history) {
+    const role = message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : null;
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    if (role && text) {
+      lines.push(`${role}：${text}`);
+    }
+  }
+  if (lines.length === 0) {
+    return null;
+  }
+  return `${SUMMARY_HANDOFF_FORMAT_GUIDE}\n\n${lines.join('\n')}`;
 }
 
 /** ACP assistant 回复落库（正文 markdown，与内置 agent 历史同构；空文本跳过；回合终结由 service 调用） */
