@@ -1058,8 +1058,10 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return {
         ok: true,
         root,
-        // info 逐 folder 同步存在性检查（失联检测：目录不可达时保留条目，由渲染层降级展示）
+        // info 各 folder 同步存在性检查（失联检测：目录不可达时保留条目，由渲染层降级展示）
         folders: folders.map((f) => ({ ...f, exists: nodeFsExistsSync(f.absPath) })),
+        // info 来源工作区文件绝对路径（扩展宿主多根投射用；无挂载来源为 null）
+        configPath: winRootEntry?.configPath ?? null,
         // info 已注册窗口按自身挂载来源返回 untitled 标记（editor 窗口不读全局 untitled 态）
         untitledConfigPath: winRootEntry
           ? winRootEntry.configPath && isUntitledConfigPath(winRootEntry.configPath)

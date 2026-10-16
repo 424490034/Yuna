@@ -180,6 +180,13 @@ export function createExtHostRpcDeps(): ExtHostBootstrapDeps {
 			});
 			return resp.workspaceBridge === true;
 		},
+		/** proposed API 放行表（策略 off 时为空表）；读取失败按空表（全部拒绝） */
+		async getProposedApiGrants(): Promise<Record<string, string[]>> {
+			const resp = await callExtensionsRpc<{ ok?: boolean; grants?: Record<string, string[]> }>({
+				action: 'extensions:proposedApiGrants',
+			});
+			return resp.grants ?? {};
+		},
 		/** IDE 工作区投影（主根 + 参考根；读取失败按空工作区） */
 		getWorkspaceProjection: fetchWorkspaceProjection,
 		/** 工作区文件元信息 / 读取地址（`file://` 方案回落；越界由主进程端点再次校验） */
@@ -194,6 +201,7 @@ export async function fetchWorkspaceProjection(): Promise<WorkspaceProjection> {
 		ok?: boolean;
 		root?: string | null;
 		folders?: Array<{ absPath?: string }>;
+		configPath?: string | null;
 	}>({
 		action: 'workspace:get',
 		args: [],
@@ -202,7 +210,8 @@ export async function fetchWorkspaceProjection(): Promise<WorkspaceProjection> {
 	const absPaths = (resp.folders ?? [])
 		.map((folder) => folder.absPath)
 		.filter((value): value is string => typeof value === 'string' && value.length > 0);
-	return projectWorkspaceFolders({ root, referenceRoots: absPaths.filter((p) => p !== root) });
+	const configPath = typeof resp.configPath === 'string' && resp.configPath.length > 0 ? resp.configPath : null;
+	return projectWorkspaceFolders({ root, referenceRoots: absPaths.filter((p) => p !== root), configPath });
 }
 
 /**

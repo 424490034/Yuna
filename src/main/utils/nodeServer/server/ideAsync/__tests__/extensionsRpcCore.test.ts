@@ -46,7 +46,7 @@ const ACTIVATION_INDEX = {
 };
 
 /** 宿主设置固定返回 */
-const HOST_SETTINGS = { enabled: true, activateOnStartup: false, marketplaceUrl: 'https://mirror.example.com' };
+const HOST_SETTINGS = { enabled: true, activateOnStartup: false, marketplaceUrl: 'https://mirror.example.com', proposedApi: 'off' as const };
 
 /** 扩展配置固定返回 */
 const EXTENSION_CONFIGURATION: Record<string, Record<string, boolean | string | number>> = {
@@ -179,6 +179,10 @@ function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 			calls.getHostSettings = [];
 			return HOST_SETTINGS;
 		},
+		/** 返回固定 proposed API 放行表（空） */
+		getProposedApiGrants: async () => ({}),
+		/** 返回固定兼容状态列表（空） */
+		getCompatStatuses: async () => [],
 		/** 记录写入补丁并合并回宿主设置 */
 		setHostSettings: (patch) => {
 			calls.setHostSettings = [patch];

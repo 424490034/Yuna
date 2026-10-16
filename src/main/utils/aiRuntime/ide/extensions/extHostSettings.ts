@@ -4,14 +4,16 @@
  * 存储位置与市场源一致：IDE Yuna 设置快照（electron-store `ide-yuna-settings`）的
  * `editor.extensions.*`，二级浅合并写入，不破坏同级设置。
  *
- * 三个设置项：
+ * 四个设置项：
  * - `enabled`：扩展总开关（默认开；关闭后宿主不注册任何扩展）
  * - `activateOnStartup`：`*` 启动激活总开关（默认关）
  * - `marketplaceUrl`：市场源（读写落在 extMarketSettings，本模块仅聚合透传）
+ * - `proposedApi`：proposed API 放行策略（off/all，默认 off）
  */
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { StoreStorageKey } from '../../../../consts';
 import { getMarketplaceUrl, setMarketplaceUrl } from './extMarketSettings';
+import { normalizeProposedApiPolicy, type ProposedApiPolicy } from './extProposedApi';
 
 /** 扩展总开关在设置快照中的路径 */
 export const EXTENSIONS_ENABLED_SETTING_PATH = ['editor', 'extensions', 'enabled'] as const;
@@ -21,6 +23,9 @@ export const ACTIVATE_ON_STARTUP_SETTING_PATH = ['editor', 'extensions', 'activa
 
 /** 扩展配置值在设置快照中的路径（extId → 配置键 → 值） */
 export const EXTENSION_CONFIGURATION_SETTING_PATH = ['editor', 'extensions', 'configuration'] as const;
+
+/** proposed API 放行策略在设置快照中的路径 */
+export const PROPOSED_API_POLICY_SETTING_PATH = ['editor', 'extensions', 'proposedApi'] as const;
 
 /** 可落盘的扩展配置值（完整 JSON：标量/对象/数组/null，承载 VS Code 复杂配置项） */
 export type ExtConfigurationValue = boolean | string | number | null | ExtConfigurationValue[] | { [key: string]: ExtConfigurationValue };
@@ -33,6 +38,8 @@ export interface ExtHostSettings {
 	activateOnStartup: boolean;
 	/** 生效市场源 */
 	marketplaceUrl: string;
+	/** proposed API 放行策略（off/all） */
+	proposedApi: ProposedApiPolicy;
 }
 
 /** 判定是否为普通对象（排除 null 与数组） */
@@ -165,12 +172,24 @@ export function setExtensionConfigurationValue(
 	return nextForExtension;
 }
 
+/** 读取 proposed API 放行策略（未配置或非法值按 off） */
+export function getProposedApiPolicy(): ProposedApiPolicy {
+	return normalizeProposedApiPolicy(readRawExtensionSetting('proposedApi'));
+}
+
+/** 写入 proposed API 放行策略并返回生效值 */
+export function setProposedApiPolicy(policy: ProposedApiPolicy): ProposedApiPolicy {
+	writeExtensionSetting('proposedApi', normalizeProposedApiPolicy(policy));
+	return getProposedApiPolicy();
+}
+
 /** 读取宿主设置聚合视图（供面板一次性拉取） */
 export function readHostSettings(): ExtHostSettings {
 	return {
 		enabled: getExtensionsEnabled(),
 		activateOnStartup: getActivateOnStartup(),
 		marketplaceUrl: getMarketplaceUrl(),
+		proposedApi: getProposedApiPolicy(),
 	};
 }
 
@@ -184,6 +203,9 @@ export function writeHostSettings(patch: Partial<ExtHostSettings>): ExtHostSetti
 	}
 	if (typeof patch.marketplaceUrl === 'string') {
 		setMarketplaceUrl(patch.marketplaceUrl);
+	}
+	if (patch.proposedApi === 'off' || patch.proposedApi === 'all') {
+		setProposedApiPolicy(patch.proposedApi);
 	}
 	return readHostSettings();
 }

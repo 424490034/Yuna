@@ -4,8 +4,8 @@
  * 负责：注册表读取、关键词本地过滤、安装进度推送订阅、列表变更推送刷新。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { listInstalledExtensions } from '../extensionsClient';
-import type { ExtInstallProgress, ExtRegistryItem } from '../extensionsClient';
+import { getCompatStatuses, listInstalledExtensions } from '../extensionsClient';
+import type { ExtCompatStatus, ExtInstallProgress, ExtRegistryItem } from '../extensionsClient';
 
 /** shell 通道类型（推送订阅用） */
 type Shell = NonNullable<Window['yunaShell']>;
@@ -46,7 +46,13 @@ export function useInstalledExtensions(shell: Shell | undefined, keyword: string
 	const refresh = useCallback(async () => {
 		setLoading(true);
 		try {
-			setInstalled(await listInstalledExtensions());
+			// info 兼容状态与列表并行拉取：任一侧失败不阻断另一侧（兼容缺失回落 null）
+			const [list, statuses] = await Promise.all([
+				listInstalledExtensions(),
+				getCompatStatuses().catch((): ExtCompatStatus[] => []),
+			]);
+			const compatById = new Map(statuses.map((status) => [status.id, status]));
+			setInstalled(list.map((item) => ({ ...item, compat: compatById.get(item.id) ?? null })));
 			setError(null);
 		} catch (err) {
 			setError(errorTextOf(err));

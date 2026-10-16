@@ -180,6 +180,7 @@ export const VectorModelFormModal: React.FC<VectorModelFormModalProps> = ({
       destroyOnClose
       width={560}
       placement="right"
+      zIndex={16000}
     >
       <Form
         form={form}

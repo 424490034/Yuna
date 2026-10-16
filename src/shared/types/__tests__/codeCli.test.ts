@@ -74,3 +74,57 @@ describe('CLI 配置 target', () => {
     expect(CLI_CONFIG_FILE_SPECS['claude-settings'].path).toBe('~/.claude/settings.json');
   });
 });
+
+describe('CODE_CLI_TOOL_PRESETS · ACP 接入', () => {
+  // info 二期新增的 4 个 ACP 接入 CLI（qoder-cli 无参考逻辑，不接入）
+  const ACP_CLI_IDS = [
+    CodeCli.KIMI_CODE,
+    CodeCli.GITHUB_COPILOT_CLI,
+    CodeCli.PI,
+    CodeCli.HERMES,
+  ] as const;
+
+  it('4 个新 CLI 均已纳入 acp preset', () => {
+    for (const id of ACP_CLI_IDS) {
+      expect(CODE_CLI_TOOL_PRESET_MAP[id]!.acp).toBeDefined();
+    }
+  });
+
+  it('pi 为 adapter 型并由 defineCodeCliTool 推导 acpMiseTool', () => {
+    const pi = CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!.acp!;
+    expect(pi.kind).toBe('adapter');
+    expect(pi.acpPackageName).toBe('pi-acp');
+    expect(pi.acpBinName).toBe('pi-acp');
+    expect(pi.acpMiseTool).toBe(`npm:pi-acp@${pi.acpVersionPin}`);
+  });
+
+  it('kimi / copilot / hermes 为 native 型且携带正确 args', () => {
+    expect(CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!.acp).toMatchObject({
+      kind: 'native',
+      acpArgs: ['acp'],
+    });
+    expect(CODE_CLI_TOOL_PRESET_MAP[CodeCli.GITHUB_COPILOT_CLI]!.acp).toMatchObject({
+      kind: 'native',
+      acpArgs: ['--acp', '--stdio'],
+    });
+    expect(CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!.acp).toMatchObject({
+      kind: 'native',
+      acpArgs: ['acp'],
+    });
+  });
+
+  it('native 型不推导 acpMiseTool，adapter 型必推导', () => {
+    for (const id of ACP_CLI_IDS) {
+      const acp = CODE_CLI_TOOL_PRESET_MAP[id]!.acp!;
+      if (acp.kind === 'adapter') {
+        expect(acp.acpMiseTool).toBeTruthy();
+      } else {
+        expect(acp.acpMiseTool).toBeUndefined();
+      }
+    }
+  });
+
+  it('qoder-cli 未接入 acp（无参考逻辑，暂不接入）', () => {
+    expect(CODE_CLI_TOOL_PRESET_MAP[CodeCli.QODER_CLI]!.acp).toBeUndefined();
+  });
+});

@@ -37,6 +37,8 @@ export type EditorSettings = {
 	splitSizing: 'auto' | 'distribute' | 'split';
 	/** 关闭组内最后一个编辑器后自动移除空组 */
 	closeEmptyGroups: boolean;
+	/** 编辑器激活文件时资源管理器自动定位选中（explorer.autoReveal） */
+	explorerAutoReveal: boolean;
 	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
 	/** diff 对比视图布局：并排（true）/内联单栏（false） */
@@ -49,6 +51,8 @@ export type EditorSettings = {
 	diffHideUnchangedRegions: boolean;
 	/** 编辑器顶部痕迹导航（面包屑行）显示 */
 	breadcrumbsEnabled: boolean;
+	/** 设置数据修订号（加载迁移标记，UI 不展示；历史数据缺省视为 1） */
+	settingsRev: number;
 };
 
 export const defaultEditorSettings = (): EditorSettings => ({
@@ -76,13 +80,35 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	openSideBySideDirection: 'right',
 	splitSizing: 'auto',
 	closeEmptyGroups: true,
+	explorerAutoReveal: true,
 	restoreViewState: true,
 	diffRenderSideBySide: false,
 	diffIgnoreTrimWhitespace: true,
 	diffShowMoves: false,
 	diffHideUnchangedRegions: false,
 	breadcrumbsEnabled: true,
+	settingsRev: EDITOR_SETTINGS_REV,
 });
+
+/** 编辑器设置当前数据修订号（加载迁移标记携带值；历史数据缺省视为 1） */
+export const EDITOR_SETTINGS_REV = 2;
+
+/**
+ * 加载编辑器设置并执行一次性迁移：
+ * 修订号 1 时代 closeEmptyGroups 开关尚未接入关闭逻辑，持久化的 false 并非用户真实选择，迁移恢复为默认 true；
+ * 迁移后数据携带当前修订号，此后用户手动关闭开关受尊重不再被迁移覆盖。
+ */
+export function migrateEditorSettingsOnLoad(loaded: Partial<EditorSettings> | null | undefined): EditorSettings {
+	const next: EditorSettings = { ...defaultEditorSettings(), ...(loaded ?? {}) };
+
+	// info 仅修订号未升级且显式为 false 时纠正（true 与字段缺失均无需迁移）
+	if ((loaded?.settingsRev ?? 1) < EDITOR_SETTINGS_REV && loaded?.closeEmptyGroups === false) {
+		next.closeEmptyGroups = true;
+	}
+	next.settingsRev = EDITOR_SETTINGS_REV;
+
+	return next;
+}
 
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
 export function editorSettingsToMonacoOptions(s: EditorSettings, readOnly: boolean): Record<string, unknown> {
@@ -303,6 +329,22 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							aria-checked={v.closeEmptyGroups}
 							className={`ref-settings-agent-toggle ${v.closeEmptyGroups ? 'is-on' : ''}`}
 							onClick={() => patch({ closeEmptyGroups: !v.closeEmptyGroups })}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerAutoReveal')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerAutoRevealDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerAutoReveal}
+							className={`ref-settings-agent-toggle ${v.explorerAutoReveal ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerAutoReveal: !v.explorerAutoReveal })}
 						/>
 					</div>
 				</div>

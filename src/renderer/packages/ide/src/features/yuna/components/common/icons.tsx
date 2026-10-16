@@ -482,6 +482,17 @@ export function IconCheckCircle({ className }: { className?: string }) {
 	);
 }
 
+/** 警告三角（问题面板视图入口用） */
+export function IconWarning({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			<path d="M12 3.5l9 16H3l9-16z" />
+			<path d="M12 10v4" />
+			<path d="M12 17.2h.01" />
+		</svg>
+	);
+}
+
 export function IconSettings({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

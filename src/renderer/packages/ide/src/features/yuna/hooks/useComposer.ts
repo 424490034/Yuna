@@ -4,27 +4,46 @@ import { type ComposerMode } from '../components/menus/ComposerPlusMenu';
 import { segmentsContentKey, type ComposerSegment } from '../utils/composerSegments';
 import { streamingStore } from '../utils/streamingStore';
 
-const COMPOSER_MODE_KEY = 'yuna:composer-mode-v1';
+const COMPOSER_MODE_KEY_PREFIX = 'yuna:composer-mode-v1:';
 
 /** 尚无会话（空态输入框）对应的草稿槽键 */
 const NO_THREAD_DRAFT_KEY = '';
 
-function readComposerMode(): ComposerMode {
+// info 合法的 Composer 模式取值
+const COMPOSER_MODE_VALUES: ComposerMode[] = ['agent', 'plan', 'team', 'debug', 'ask'];
+
+// info 会话级模式的本地键（按槽隔离：threadId 或空态槽）
+function composerModeKeyForSlot(slot: string): string {
+	return `${COMPOSER_MODE_KEY_PREFIX}${slot}`;
+}
+
+// info 读取某会话槽的模式（无值/非法回落 agent）
+function readComposerModeBySlot(slot: string): ComposerMode {
 	try {
 		if (typeof window === 'undefined') return 'agent';
-		const v = readLocal(COMPOSER_MODE_KEY);
-		if (v === 'agent' || v === 'plan' || v === 'team' || v === 'debug' || v === 'ask') return v;
+		const v = readLocal(composerModeKeyForSlot(slot));
+		if (v && (COMPOSER_MODE_VALUES as string[]).includes(v)) return v as ComposerMode;
 	} catch {
 		/* ignore */
 	}
 	return 'agent';
 }
 
-function writeComposerMode(m: ComposerMode) {
+// info 写入某会话槽的模式
+function writeComposerModeBySlot(slot: string, m: ComposerMode): void {
 	try {
-		writeLocal(COMPOSER_MODE_KEY, m);
+		writeLocal(composerModeKeyForSlot(slot), m);
 	} catch {
 		/* ignore */
+	}
+}
+
+// info 该会话是否已有模式记录（供进会话默认模式判定：绑定会话无记录时默认 plan）
+export function hasStoredComposerMode(threadId: string | null): boolean {
+	try {
+		return Boolean(readLocal(composerModeKeyForSlot(threadId ?? NO_THREAD_DRAFT_KEY)));
+	} catch {
+		return false;
 	}
 }
 
@@ -45,6 +64,23 @@ export function useComposer(threadId: string | null = null) {
 	const composerSegmentsRef = useRef<ComposerSegment[]>(composerSegments);
 	composerSegmentsRef.current = composerSegments;
 
+	/** 会话级 Composer 模式（T43：按线程归档/回显；无值回落 agent） */
+	const [composerMode, setComposerMode] = useState<ComposerMode>(() =>
+		readComposerModeBySlot(threadId ?? NO_THREAD_DRAFT_KEY)
+	);
+	/** 模式的渲染期镜像：切换会话时读取「离开会话」的模式 */
+	const composerModeRef = useRef<ComposerMode>(composerMode);
+	composerModeRef.current = composerMode;
+	/** 用户切换模式：写入当前会话槽（会话切换的归档由下方 layout effect 处理） */
+	const setComposerModePersist = useCallback(
+		(m: ComposerMode) => {
+			const slot = composerDraftSlotRef.current ?? threadId ?? NO_THREAD_DRAFT_KEY;
+			writeComposerModeBySlot(slot, m);
+			setComposerMode(m);
+		},
+		[threadId]
+	);
+
 	// info 会话切换时按会话 id 归档/回显输入草稿：
 	// info 离开会话把当前内容写回旧槽，进入会话读回目标槽；内容一致则跳过，避免巨型组件空转；
 	// info 用 useLayoutEffect（commit 后同步执行）让回显在同一帧完成，不闪一帧旧文本。
@@ -56,8 +92,15 @@ export function useComposer(threadId: string | null = null) {
 		}
 		if (prevSlot !== undefined) {
 			composerDraftsRef.current.set(prevSlot, composerSegmentsRef.current);
+			// info 离开会话：模式归档到旧槽
+			writeComposerModeBySlot(prevSlot, composerModeRef.current);
 		}
 		composerDraftSlotRef.current = nextSlot;
+		// info 进入会话：回显该会话模式（无值回落 agent）
+		const nextMode = readComposerModeBySlot(nextSlot);
+		if (nextMode !== composerModeRef.current) {
+			setComposerMode(nextMode);
+		}
 		const draft = composerDraftsRef.current.get(nextSlot) ?? [];
 		if (segmentsContentKey(draft) !== segmentsContentKey(composerSegmentsRef.current)) {
 			// info 焦点仍在输入框时，ComposerRichInput 的聚焦白名单会拦截这次“外部替换”写回，
@@ -70,13 +113,6 @@ export function useComposer(threadId: string | null = null) {
 			setComposerSegments(draft);
 		}
 	}, [threadId]);
-
-	const [composerMode, setComposerMode] = useState<ComposerMode>(() => readComposerMode());
-
-	// composerMode 变化时持久化
-	useEffect(() => {
-		writeComposerMode(composerMode);
-	}, [composerMode]);
 
 	const [composerAttachErr, setComposerAttachErr] = useState<string | null>(null);
 	const composerAttachErrTimerRef = useRef<number | null>(null);
@@ -171,7 +207,7 @@ export function useComposer(threadId: string | null = null) {
 		inlineResendSegments,
 		setInlineResendSegments,
 		composerMode,
-		setComposerMode,
+		setComposerMode: setComposerModePersist,
 		composerAttachErr,
 		setComposerAttachErr,
 		composerAttachErrTimerRef,

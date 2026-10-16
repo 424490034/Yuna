@@ -1,5 +1,5 @@
 // info ACP 连接：spawn → initialize → session/new|load → sendPrompt（响应即终止）
-// info stdout 单一有序 reader：方言预分类 → jsonrpc 分派；反向 RPC 权限上抛、其余 -32601 防死锁
+// info stdout 单一有序 reader：方言预分类 → jsonrpc 分派；反向 RPC 权限上抛、terminal/* 委托、其余 -32601 防死锁
 // info stdin 串行硬约束：同一连接同时仅一个 in-flight prompt（队列职责归 service 层）
 
 import type { ChildProcess } from 'node:child_process';
@@ -16,12 +16,16 @@ import type {
 } from '../../../shared/types/codeCliAcp';
 import type { AcpProcessHandle } from './spawner';
 import type { DialectClassification } from './dialect';
+import { computeInitBudget } from './init-budget';
+import { negotiateClientCapabilities } from './client-capabilities';
+import { getAcpClientInfo } from './client-info';
+import { deriveModelsFromConfigOptions, deriveModesFromConfigOptions, normalizeConfigOptions } from './config-catalog';
+import { isNpxPackageCached as defaultIsNpxPackageCached } from './npx-cache';
+import { TerminalDelegate } from './terminal-delegate';
+import type { TerminalCreateParams, TerminalProcess } from './terminal-delegate';
+import { spawnTerminalProcess } from './terminal-spawn';
 
-// info 握手请求携带的客户端能力：fs/terminal 全关（CLI 共享 cwd 自管，宿主不代理反向 RPC）
-const CLIENT_CAPABILITIES = {
-  fs: { read: false, write: false },
-  terminal: false,
-} as const;
+// info 客户端能力由能力协商决定（见 negotiateClientCapabilities：声明 terminal，fs 关闭）
 
 // info 连接事件回调集
 export interface AcpConnectionEvents {
@@ -46,6 +50,10 @@ export interface CreateAcpConnectionInput {
   spec: CliSpawnSpec;
   // info 握手超时（ms，按 CLI preset）
   handshakeTimeoutMs: number;
+  // info 测试注入：判定 npx 包缓存条目是否已存在（缺省不可判定 → 稳态预算）
+  isNpxPackageCached?: (spec: { command: string; args: string[] }) => boolean | undefined;
+  // info 测试注入：委托终端 spawn（缺省走真实 child_process 实现）
+  terminalSpawn?: (params: TerminalCreateParams) => TerminalProcess;
   // info 方言分类器（classify 类型与 dialect 模块一致）
   dialect: { classify: (cliId: string, line: string) => DialectClassification };
   // info 更新规范化函数
@@ -60,6 +68,16 @@ export interface CreateAcpConnectionInput {
 export interface AcpConnection {
   // info 握手（失败自动重试一次，两次失败抛错）
   initialize: () => Promise<{ protocolVersion: number; authMethods: AcpAuthMethod[] }>;
+  // info 认证（session/authenticate，methodId 取自握手 auth_methods）
+  authenticate: (methodId: string) => Promise<void>;
+  // info 分叉会话（session/fork，派生新 sid）
+  forkSession: (sessionId: string, cwd: string) => Promise<{ acpSessionId: string }>;
+  // info 会话列举（session/list）
+  listSessions: () => Promise<unknown>;
+  // info 关闭会话（session/close）
+  closeSession: (sessionId: string) => Promise<void>;
+  // info 扩展请求（ext_request）
+  extRequest: (method: string, params: unknown) => Promise<unknown>;
   // info 新会话（session/new，折叠 config/models/modes）
   newSession: (cwd: string, resumeMeta?: unknown) => Promise<AcpSessionInit>;
   // info 恢复会话（mode=meta 走 newSession+resumeMeta；load 走 session/load）
@@ -85,6 +103,8 @@ export interface AcpConnection {
     | null;
   // info 可写回调：进程退出（service 接线覆盖；null 回退构造期 events）
   onExit: ((code: number | null) => void) | null;
+  // info 可写回调：stderr 透传（service 接线覆盖；null 回退构造期 events）
+  onStderr: ((chunk: string) => void) | null;
 }
 
 // info jsonrpc 消息基础形状
@@ -95,6 +115,26 @@ interface JsonRpcMessage {
   result?: unknown;
   error?: { code: number; message: string };
   params?: unknown;
+}
+
+// info 归一终端 env：兼容数组 [{name,value}] 与对象两种 wire 形状
+function normalizeTerminalEnv(raw: unknown): Record<string, string> | undefined {
+  if (Array.isArray(raw)) {
+    const out: Record<string, string> = {};
+    for (const item of raw) {
+      if (typeof item === 'object' && item !== null) {
+        const entry = item as { name?: unknown; value?: unknown };
+        if (typeof entry.name === 'string' && typeof entry.value === 'string') {
+          out[entry.name] = entry.value;
+        }
+      }
+    }
+    return out;
+  }
+  if (typeof raw === 'object' && raw !== null) {
+    return raw as Record<string, string>;
+  }
+  return undefined;
 }
 
 // info 创建 ACP 连接
@@ -168,18 +208,92 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     );
   }
 
+  // info 响应错误（-32603：内部错误，含未知终端 id 等）
+  function respondError(id: number | string, message: string): void {
+    child.stdin?.write(
+      JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } }) + '\n',
+    );
+  }
+
+  // info 委托终端注册表：spawn 缺省走真实 child_process（cwd 回退 spec.cwd）
+  const terminalDelegate = new TerminalDelegate({
+    spawn: input.terminalSpawn ?? ((p) => spawnTerminalProcess(p, input.spec.cwd)),
+  });
+
+  // info 处理 terminal/* 反向 RPC（create/output/wait_for_exit/kill/release）
+  function handleTerminalRequest(msg: JsonRpcMessage): void {
+    const id = msg.id as number | string;
+    const params = (msg.params ?? {}) as Record<string, unknown>;
+    const terminalId = typeof params.terminalId === 'string' ? params.terminalId : '';
+    try {
+      if (msg.method === 'terminal/create') {
+        const created = terminalDelegate.create({
+          command: String(params.command ?? ''),
+          args: Array.isArray(params.args) ? (params.args as string[]) : undefined,
+          cwd: typeof params.cwd === 'string' ? params.cwd : undefined,
+          env: normalizeTerminalEnv(params.env),
+          outputByteLimit: typeof params.outputByteLimit === 'number' ? params.outputByteLimit : undefined,
+        });
+        respondRequest(id, { terminalId: created });
+        return;
+      }
+      if (msg.method === 'terminal/output') {
+        respondRequest(id, terminalDelegate.output(terminalId));
+        return;
+      }
+      if (msg.method === 'terminal/wait_for_exit') {
+        // info 异步等待退出并回写（不阻塞 stdout reader）
+        void terminalDelegate.wait(terminalId).then(
+          (exit) => respondRequest(id, { exitStatus: exit }),
+          (e: Error) => respondError(id, e.message),
+        );
+        return;
+      }
+      if (msg.method === 'terminal/kill') {
+        terminalDelegate.kill(terminalId);
+        respondRequest(id, {});
+        return;
+      }
+      if (msg.method === 'terminal/release') {
+        terminalDelegate.release(terminalId);
+        respondRequest(id, {});
+        return;
+      }
+      respondMethodNotFound(id);
+    } catch (e) {
+      respondError(id, (e as Error).message);
+    }
+  }
+
   // info 折叠 session/new|load 响应为 AcpSessionInit（config_options/modes/models 形状兼容）
   function foldSessionInit(result: unknown): AcpSessionInit {
     const r = (result ?? {}) as Record<string, unknown>;
     const modelsRaw = r.models as { availableModels?: AcpModelInfo[]; currentModelId?: string } | undefined;
     const modesRaw = r.modes as { availableModes?: AcpModeInfo[]; currentModeId?: string } | undefined;
+    const configOptions = (Array.isArray(r.configOptions) ? r.configOptions : []) as AcpConfigOption[];
+    // info 归一配置项；会话未携带模型/模式目录时从配置项派生补齐
+    const normalizedOptions = normalizeConfigOptions(configOptions);
+    let models = modelsRaw?.availableModels ?? [];
+    let currentModelId = modelsRaw?.currentModelId;
+    if (models.length === 0) {
+      const derived = deriveModelsFromConfigOptions(normalizedOptions);
+      models = derived.models;
+      currentModelId = currentModelId ?? derived.currentModelId;
+    }
+    let modes = modesRaw?.availableModes ?? [];
+    let currentModeId = modesRaw?.currentModeId;
+    if (modes.length === 0) {
+      const derived = deriveModesFromConfigOptions(normalizedOptions);
+      modes = derived.modes;
+      currentModeId = currentModeId ?? derived.currentModeId;
+    }
     return {
       acpSessionId: String(r.sessionId ?? ''),
-      models: modelsRaw?.availableModels ?? [],
-      currentModelId: modelsRaw?.currentModelId,
-      modes: modesRaw?.availableModes ?? [],
-      currentModeId: modesRaw?.currentModeId,
-      configOptions: (Array.isArray(r.configOptions) ? r.configOptions : []) as AcpConfigOption[],
+      models,
+      currentModelId,
+      modes,
+      currentModeId,
+      configOptions,
       authMethods: [],
     };
   }
@@ -202,9 +316,11 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     }
   });
 
-  // info stderr 透传（诊断日志）
+  // info stderr 透传：events（诊断日志）始终触发；service 接线的 onStderr（累积）额外触发
   child.stderr?.on('data', (chunk: Buffer) => {
-    input.events.onStderr(chunk.toString('utf-8'));
+    const text = chunk.toString('utf-8');
+    input.events.onStderr(text);
+    self?.onStderr?.(text);
   });
 
   // info 退出事件（意外退出触发上层 recovering）
@@ -273,7 +389,12 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         );
         return;
       }
-      // info 其余反向请求（fs/terminal 等）立即 -32601
+      // info 委托终端反向请求：terminal/* 交由终端注册表处理
+      if (msg.method.startsWith('terminal/')) {
+        handleTerminalRequest(msg);
+        return;
+      }
+      // info 其余反向请求（fs 等，本端未实现）立即 -32601
       respondMethodNotFound(msg.id);
       return;
     }
@@ -289,11 +410,24 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   const conn: AcpConnection = {
     // info 握手：失败自动重试一次（两次失败上抛）
     initialize: async () => {
+      // info initialize 预算：与一期 handshakeTimeoutMs 取较大值（npx 首装可能需冷启动预算）
+      const initBudget = computeInitBudget(
+        { command: input.spec.command, args: input.spec.args, env: input.spec.env },
+        { isNpxPackageCached: input.isNpxPackageCached ?? defaultIsNpxPackageCached },
+      );
+      // info 冷启动才叠加预算；非冷启动保持一期 per-CLI 握手超时不变
+      const initTimeoutMs = initBudget.coldStart
+        ? Math.max(input.handshakeTimeoutMs, initBudget.timeoutMs)
+        : input.handshakeTimeoutMs;
       const attempt = (): Promise<{ protocolVersion: number; authMethods: AcpAuthMethod[] }> =>
         request<{ protocolVersion: number; authMethods: AcpAuthMethod[] }>(
           'initialize',
-          { protocolVersion: 1, clientCapabilities: CLIENT_CAPABILITIES },
-          input.handshakeTimeoutMs,
+          {
+            protocolVersion: 1,
+            clientInfo: getAcpClientInfo(),
+            clientCapabilities: negotiateClientCapabilities(),
+          },
+          initTimeoutMs,
         );
       try {
         return await attempt();
@@ -301,6 +435,28 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         return await attempt();
       }
     },
+    // info 认证：按 auth_methods 的 id 调用 session/authenticate
+    authenticate: async (methodId: string) => {
+      await request<unknown>('authenticate', { methodId }, input.handshakeTimeoutMs);
+    },
+    // info 分叉会话：session/fork 派生新 sid
+    forkSession: async (sessionId: string, cwd: string) => {
+      const result = await request<{ sessionId?: string }>(
+        'session/fork',
+        { sessionId, cwd, mcpServers: [] },
+        input.handshakeTimeoutMs,
+      );
+      return { acpSessionId: String(result.sessionId ?? '') };
+    },
+    // info 会话列举
+    listSessions: async () => request<unknown>('session/list', {}, input.handshakeTimeoutMs),
+    // info 关闭会话
+    closeSession: async (sessionId: string) => {
+      await request<unknown>('session/close', { sessionId }, input.handshakeTimeoutMs);
+    },
+    // info 扩展请求（透传 method/params）
+    extRequest: async (method: string, params: unknown) =>
+      request<unknown>(method, params, input.handshakeTimeoutMs),
     // info 新会话（meta resume 复用本方法，resumeMeta 经 _meta 传递）
     newSession: async (cwd, resumeMeta) => {
       const params: Record<string, unknown> = {
@@ -359,6 +515,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     onUpdate: null,
     onPermissionRequest: null,
     onExit: null,
+    onStderr: null,
   };
   self = conn;
   return conn;

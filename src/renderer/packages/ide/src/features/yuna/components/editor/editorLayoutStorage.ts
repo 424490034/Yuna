@@ -121,6 +121,34 @@ export function sanitizeSavedLayout<T extends { id: string; tabIds: string[] }>(
 	}
 	return { grid, groups, activeGroupId };
 }
+
+/**
+ * 恢复快照幽灵 tabId 剪除：过滤无法补建实体的引用（git 虚拟文档仅内存、不可解析 id 等），
+ * 并丢弃因此变空的组（与保存侧空组过滤同语义，防幽灵引用令组永久判非空、空白组无法自动回收）。
+ * 活动 tab 失效时回退组内最后一个存活 tab，mru 同步过滤；全部组被剪空返回空数组（调用方回落全新单组）。
+ */
+export function pruneSnapshotGhostTabs(
+	groups: SavedEditorLayout['groups'],
+	isAliveTabId: (tabId: string) => boolean
+): SavedEditorLayout['groups'] {
+	const pruned: SavedEditorLayout['groups'] = [];
+
+	// info 逐组过滤成员：无存活成员的组不保留（空组不进恢复态）
+	for (const g of groups) {
+		const tabIds = g.tabIds.filter((tid) => isAliveTabId(tid));
+		if (tabIds.length === 0) {
+			continue;
+		}
+		// info 活动 tab 不在存活集合时回退组内最后一个存活 tab（防活动 tab 悬空渲染空壳）
+		const activeTabId = g.activeTabId != null && tabIds.includes(g.activeTabId)
+			? g.activeTabId
+			: tabIds[tabIds.length - 1];
+		pruned.push({ id: g.id, tabIds, activeTabId, mru: g.mru.filter((tid) => tabIds.includes(tid)) });
+	}
+
+	return pruned;
+}
+
 /** 规范化工作区根（反斜杠转正斜杠 + 去尾分隔符 + 转小写），空值返回空串 */
 function normalizeWorkspaceRootKey(workspaceRoot: string | null | undefined): string {
 	return (workspaceRoot ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();

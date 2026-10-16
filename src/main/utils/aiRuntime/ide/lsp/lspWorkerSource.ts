@@ -42,6 +42,9 @@ let tsConfigPaths = null;
 /** 是否成功从项目 tsconfig 加载了编译选项（回落宽松默认时为 false；供诊断可信度判定） */
 let tsConfigLoaded = false;
 
+/** 项目文件列表（tsconfig include/exclude 解析结果；供脚本文件名收敛到真实工程，避免跨文件假报错） */
+let tsConfigFileNames = [];
+
 /**
  * 加载工作区 tsconfig 编译选项（真实 LSP 读项目配置语义）：
  * paths/strict/target 等随项目走，避免硬编码选项误报（如 @/_ 别名）漏报（strict）
@@ -57,6 +60,8 @@ function loadCompilerOptions(root) {
     if (!config.error) {
       const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
       options = parsed.options;
+      // info 项目文件清单：getScriptFileNames 据此纳入真实工程文件（含跨文件依赖），避免单文件 program 假报错
+      tsConfigFileNames = Array.isArray(parsed.fileNames) ? parsed.fileNames : [];
     }
   } catch {
     options = null;
@@ -265,8 +270,16 @@ let versionSeq = 1;
 function createHost(root) {
   return {
     getScriptFileNames() {
-      // info 仅返回内存快照文件（项目级扫描代价高，一期按需分析）
-      return [...snapshots.keys()].map((rel) => path.resolve(root, rel));
+      // info 项目文件（tsconfig include/exclude 结果）∪ 内存快照：纳入真实工程才不误报 TS2307 等跨文件错误；
+      // info 上限钳制防超大工程首次构建 program 过慢（超出部分仍可经磁盘按需读取解析）
+      const files = new Set();
+      for (const name of tsConfigFileNames) {
+        files.add(path.normalize(name));
+      }
+      for (const rel of snapshots.keys()) {
+        files.add(path.resolve(root, rel));
+      }
+      return [...files].slice(0, 5000);
     },
     getScriptVersion(fileName) {
       return String(versionSeq);
@@ -303,7 +316,12 @@ function createHost(root) {
       }
     },
     readDirectory(dir, extensions, excludes, includes, depth) {
-      return fs.readdirSync(dir, { withFileTypes: false });
+      // info 契约：返回目录下匹配 extensions 的文件相对路径；忽略过滤会让 TS 读到非源文件而误报
+      try {
+        return ts.sys.readDirectory(dir, extensions, excludes, includes, depth);
+      } catch {
+        return [];
+      }
     },
     directoryExists(dir) {
       return fs.existsSync(dir);

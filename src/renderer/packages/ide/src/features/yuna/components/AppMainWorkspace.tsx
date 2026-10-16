@@ -220,7 +220,7 @@ import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { useAgentFileReview } from '../hooks/useAgentFileReview';
-import { useComposer } from '../hooks/useComposer';
+import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
 import { streamingStore } from '../utils/streamingStore';
 import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
 import {
@@ -230,7 +230,14 @@ import {
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
 import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
-import { editorLayoutStorageKeyFor, loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
+import {
+  editorLayoutStorageKeyFor,
+  loadEditorLayout,
+  pruneSnapshotGhostTabs,
+  saveEditorLayout,
+  sanitizeSavedLayout,
+  type SavedEditorLayout,
+} from './editor/editorLayoutStorage';
 import { shouldRetryTabContent, TAB_CONTENT_RETRY_DELAY_MS } from './editor/tabContentRetry';
 import { EditorPartGrid } from './editor/EditorPartGrid';
 import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
@@ -266,6 +273,7 @@ import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
+import { resolveExplorerRevealTarget } from '../explorer/explorerRevealTarget';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -315,7 +323,7 @@ type LayoutMode = ShellLayoutMode;
 type AgentRightSidebarView =
   'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes';
 /** 编辑器左侧栏视图类型 */
-type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions';
+type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
 /** 工作区路径展示名（取最后一段） */
 function workspacePathDisplayName(full: string): string {
@@ -1507,10 +1515,19 @@ function AppMainWorkspaceInner() {
     if (!root) {
       return;
     }
+    // info 幽灵 tabId 剪除：git 虚拟文档与不可解析 id 在实体补建时会被跳过，
+    // info 残留引用令组永久判非空、空白组无法自动回收；灌入前剪除并丢弃因此变空的组
+    const pruned = pruneSnapshotGhostTabs(saved.groups, (tid) =>
+      openTabs.some((t2) => t2.id === tid) || (!isGitErrorDocId(tid) && parseFileId(tid, folders) != null)
+    );
+    if (pruned.length === 0) {
+      // info 全部组成员皆幽灵：放弃本次恢复，回落全新单组（防 0 组态与幽灵空壳组）
+      return;
+    }
     editorGridLayout.replaceRoot(root);
-    editorGroupsApi.restoreGroups(saved.groups, saved.activeGroupId);
-    pendingLayoutRestoreRef.current = saved;
-  }, [workspace, editorGridLayout, editorGroupsApi]);
+    editorGroupsApi.restoreGroups(pruned, saved.activeGroupId);
+    pendingLayoutRestoreRef.current = { ...saved, groups: pruned };
+  }, [workspace, folders, openTabs, editorGridLayout, editorGroupsApi]);
 
   // 布局变化防抖 800ms 保存（多根序列化到窗口本地态）
   useEffect(() => {
@@ -1530,11 +1547,15 @@ function AppMainWorkspaceInner() {
           tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
         }))
         .filter((g) => g.tabIds.length > 0);
+      const grid = serializeGrid(editorGridLayout.root);
+      // info 保存侧收敛：复用 load 端同款净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
+      // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
+      const cleaned = sanitizeSavedLayout(grid, groups, editorGroupsApi.activeGroupId);
       saveEditorLayout(storageKey, {
         version: 1,
-        grid: serializeGrid(editorGridLayout.root),
-        activeGroupId: editorGroupsApi.activeGroupId,
-        groups,
+        grid: cleaned?.grid ?? grid,
+        activeGroupId: cleaned?.activeGroupId ?? editorGroupsApi.activeGroupId,
+        groups: cleaned?.groups ?? groups,
       });
     }, 800);
     return () => {
@@ -1772,7 +1793,7 @@ function AppMainWorkspaceInner() {
     };
   }, [streamingToolPreviewClearTimerRef]);
 
-  // writeComposerMode 已由 useComposer 内的 useEffect 自动处理，直接使用 setComposerMode
+  // setComposerMode 已在 useComposer 内按会话槽持久化，直接别名复用
   const setComposerModePersist = setComposerMode;
 
   /** 打开设置页并收起弹出菜单 */
@@ -2125,6 +2146,17 @@ function AppMainWorkspaceInner() {
   // info 激活 tab 归属根键（主根/参考根）：驱动资源管理器 reveal 定位下发到对应树
   const editorSidebarSelectedRootKey =
     openTabs.find((tab) => tab.filePath.trim() === filePath.trim())?.rootKey ?? MAIN_ROOT_KEY;
+  /** 编辑器激活文件在资源管理器的联动定位目标（autoReveal 开 + 命中已知可达根才有值） */
+  const editorSidebarRevealTarget = useMemo(
+    () =>
+      resolveExplorerRevealTarget({
+        autoReveal: editorSettings?.explorerAutoReveal ?? true,
+        // info 以活动组活动 tab 为源：同 rel 跨根时 rootKey/rel 取自同一 tab，避免错根
+        activeTab: openTabs.find((tab) => tab.id === activeTabId),
+        folders,
+      }),
+    [editorSettings?.explorerAutoReveal, openTabs, activeTabId, folders],
+  );
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
     () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
@@ -2909,6 +2941,10 @@ function AppMainWorkspaceInner() {
         .catch(() => {
           /* info 主进程不可达/无会话：留空待事件流自建 */
         });
+    }
+    // info T44：带绑定的历史会话，若无会话级模式记录则默认置 plan（保证「智能体+」可见）；无绑定回落 agent
+    if (codeCliAcpBindingsRef.current[currentId] && !hasStoredComposerMode(currentId)) {
+      setComposerModePersist('plan');
     }
     // 避免与 onSelectThread 中的手动调用重复
     if (messagesThreadId === currentId) return;
@@ -7531,11 +7567,20 @@ function AppMainWorkspaceInner() {
   const closeAllInGroupViaCloseChain = useCallback(
     (groupId: string) => {
       const g = editorGroupsApi.getGroup(groupId);
-      if (g) {
-        closeTabsInGroupViaCloseChain(groupId, g.tabIds);
+      if (!g) {
+        return;
       }
+      // info VS Code closeAllEditors 语义：对已空分组执行「关闭全部」时直接移除该组
+      // info（closeEmptyGroups 开启才移除；组数下限 1 由 removeGroup 兜底）
+      if (g.tabIds.length === 0) {
+        if (editorSettings?.closeEmptyGroups ?? true) {
+          editorGroupsApi.removeGroup(groupId);
+        }
+        return;
+      }
+      closeTabsInGroupViaCloseChain(groupId, g.tabIds);
     },
-    [editorGroupsApi, closeTabsInGroupViaCloseChain],
+    [editorGroupsApi, editorSettings, closeTabsInGroupViaCloseChain],
   );
 
   /**
@@ -8065,8 +8110,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarSelectedRel,
-      editorSidebarSelectedRootKey,
+      editorSidebarRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -8107,8 +8151,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarSelectedRel,
-      editorSidebarSelectedRootKey,
+      editorSidebarRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -8800,7 +8843,7 @@ function AppMainWorkspaceInner() {
               }
             }}
             // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
-            codeCliItems={hasConversation ? undefined : codeCliMenuItems}
+            codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}
             onOpenCodeCliSettings={handleOpenCodeCliSettings}
             // info 绑定态由「智能体+」行承载选中态（有会话时入口隐藏，无需高亮）

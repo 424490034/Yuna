@@ -82,6 +82,7 @@
 	gap: 2px;
 	max-height: 38%;
 	overflow-y: auto;
+	overflow-x: hidden;
 	margin: 4px 8px 6px;
 }
 .ref-agent-session-agent-row {
@@ -89,6 +90,8 @@
 	align-items: flex-start;
 	gap: 8px;
 	width: 100%;
+	min-width: 0;
+	overflow: hidden;
 	padding: 6px 8px;
 	border: 1px solid transparent;
 	border-radius: var(--radius-control, 10px);
@@ -159,4 +162,11 @@
 }
 .ref-agent-session-agent-row-lead-svg.is-spin {
 	animation: ref-agent-row-spin 1.2s linear infinite;
+}
+
+/* info 会话头部大标题：grid 子项默认 min-width:auto 会拒绝收缩，长文本横向溢出面板；限宽并由 overflow-wrap 换行，全文交给 title 悬停查看 */
+.ref-agent-session-single-title {
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
 }

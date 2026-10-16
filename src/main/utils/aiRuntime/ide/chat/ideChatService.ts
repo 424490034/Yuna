@@ -326,10 +326,11 @@ import { getWorkspaceFileIndex, invalidateWorkspaceFileIndex } from './workspace
 import type { WalkRunOptions } from './workspaceWalkCore';
 import { buildReadOutline } from './tools/readIntegration';
 import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
-import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES } from './tools/grepRgArgsCore';
+import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
+import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
-import { isLineInRanges, type LineRange } from './tools/grepSelectorCore';
+import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
 import {
   isBinaryFileExtension,
   isPathAllowedRead,
@@ -3796,8 +3797,20 @@ export async function buildIdeToolSet(
           return abs;
         };
         const collected: RgSearchMatch[] = [];
+        // info path 归一化 + 存在性分区（非理性输入归一；全缺失报错 / 部分缺失提示）
+        const pathCtx = defaultPathInputContext();
+        const resolvedInput = await resolveGrepPathInput(input.path, roots, pathCtx, defaultGrepPathProbe);
+        // info 位置条目全部不存在：显式报错而非静默「无命中」（防误判不存在）
+        if (
+          resolvedInput.locationEntries.length > 0 &&
+          resolvedInput.missing.length === resolvedInput.locationEntries.length
+        ) {
+          return `error: path not found (${resolvedInput.missing.join(', ')}); list each target in the ';'-delimited path`;
+        }
         const selectorMap = new Map<string, LineRange[]>();
-        let isMultiScope = true;
+        // info 多根逐根 OR 收敛：任一根为多目标 scope 则整体按多文件口径（原实现被最后一根覆盖）
+        let isMultiScope = false;
+        let anyRootSearched = false;
         let firstError: string | null = null;
         // info 单 AbortController 覆盖全部根：超时中止后续 rg 并标记（结果不完整非不存在）
         const controller = new AbortController();
@@ -3808,18 +3821,38 @@ export async function buildIdeToolSet(
         }, GREP_RG_TIMEOUT_MS);
         try {
           for (const root of roots) {
+            // info 按根解析 path：绝对条目转根相对 / 根外丢弃，避免绝对 glob 永不命中（假阴性）
+            const resolvedPath = resolveGrepPathForRoot(resolvedInput.path, root);
+            // info 该根无适用条目则跳过：绝不退化回整根检索（防假阳性）
+            if (resolvedPath === null) {
+              continue;
+            }
+            anyRootSearched = true;
+            // info 字面优先：条目整体（含 `:N-M`）真实存在时按字面路径，不解析选择器
+            const literalPaths: string[] = [];
+            for (const entry of splitGrepPathList(resolvedPath)) {
+              if (
+                splitPathSelector(entry).ranges !== undefined &&
+                (await defaultGrepPathProbe(path.resolve(root, entry))) === 'exists'
+              ) {
+                literalPaths.push(entry);
+              }
+            }
             const mapped = buildGrepRgSearchParams({
               root,
               pattern: input.pattern,
-              path: input.path,
+              path: resolvedPath,
               case: input.case,
               gitignore: input.gitignore,
               type: input.type,
               glob: input.glob,
+              literalPaths,
             });
-            isMultiScope = mapped.isMultiScope;
+            isMultiScope = isMultiScope || mapped.isMultiScope;
             for (const sel of mapped.selectors) {
-              selectorMap.set(sel.path.replace(/\\/g, '/'), sel.ranges);
+              // info 选择器键与命中呈现路径同口径（主根相对 / 参考根绝对），否则行范围过滤失效
+              const selAbs = path.isAbsolute(sel.path) ? sel.path : path.resolve(root, sel.path);
+              selectorMap.set(toDisplayPath(root, selAbs).replace(/\\/g, '/'), sel.ranges);
             }
             const r = await runRgSearchStreaming(
               mapped.rg,
@@ -3839,6 +3872,10 @@ export async function buildIdeToolSet(
           }
         } finally {
           clearTimeout(timer);
+        }
+        // info 存在搜索根但 path 条目全部越界：显式报错而非静默「无命中」（防误判不存在）
+        if (roots.length > 0 && !anyRootSearched) {
+          return `error: path is outside the workspace (${input.path ?? ''})`;
         }
         // info rg 缺失/进程异常且无任何命中：显式报错（功能不可用优先暴露）
         if (collected.length === 0 && firstError) {
@@ -3864,11 +3901,17 @@ export async function buildIdeToolSet(
         // info 显式文件目标超 4MiB：仅前 4MiB 参与检索，附部分覆盖提示（防误判「无命中=不存在」）
         const oversizedTargets: string[] = [];
         for (const rel of collectExplicitFileTargets(input.path)) {
-          for (const root of roots) {
+          // info 与检索同口径：绝对目标仅对「包含它的根」生效（越界跳过），显示路径同投影
+          const targetAbs = path.isAbsolute(rel) ? rel : null;
+          const candidateRoots = targetAbs
+            ? roots.filter((r) => isPathInsideRoot(r, targetAbs))
+            : roots;
+          for (const root of candidateRoots) {
             try {
-              const stat = await fs.stat(path.resolve(root, rel));
+              const absTarget = path.resolve(root, rel);
+              const stat = await fs.stat(absTarget);
               if (stat.isFile() && stat.size > GREP_RG_MAX_FILE_BYTES) {
-                oversizedTargets.push(rel);
+                oversizedTargets.push(targetAbs ? toDisplayPath(root, absTarget) : rel);
               }
               break;
             } catch {
@@ -3880,8 +3923,13 @@ export async function buildIdeToolSet(
           oversizedTargets.length > 0
             ? `\n(Searched only the first ${Math.floor(GREP_RG_MAX_FILE_BYTES / (1024 * 1024))}MB of large files: ${oversizedTargets.join(', ')})`
             : '';
+        // info 部分位置条目不存在：附「已跳过」提示（部分缺失不报错，仅提示不中断）
+        const missingNote =
+          resolvedInput.missing.length > 0
+            ? `\n(Skipped missing paths: ${resolvedInput.missing.join(', ')})`
+            : '';
         // info 结果输出预算：超 20K 字符按 head 截断并附统一元数据提示（引导收窄/分页）
-        const combined = `${rendered}${oversizedNote}${timeoutNote}`;
+        const combined = `${rendered}${oversizedNote}${missingNote}${timeoutNote}`;
         const clipped = truncateToolOutput(combined, GREP_RG_OUTPUT_MAX_CHARS, 'head');
         return clipped ? `${clipped.body}\n${clipped.notice}` : combined;
       },

@@ -64,7 +64,6 @@ const KnowledgeBaseInner = React.memo(() => {
       <RightContent>
         <KnowledgeHeader onOpenVectorModelManager={handleOpenVectorModelManager} />
         <KnowledgeListCard />
-        <KnowledgeOperateModal />
         {/* info 知识库详情面板 */}
         {detailBaseId !== undefined && (
           <KnowledgeDetailPanel
@@ -91,6 +90,8 @@ const KnowledgeBaseInner = React.memo(() => {
         totalKnowledgeCount={total}
       />
       {renderContent()}
+      {/* info 新建/编辑知识库弹窗置于 Layout 层级，保证空状态与列表状态下均能挂载 */}
+      <KnowledgeOperateModal />
     </Layout>
   );
 });

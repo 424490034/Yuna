@@ -18,11 +18,15 @@ import {
 	IconPlugin,
 	IconRefresh,
 	IconSearch,
+	IconWarning,
 } from '../common/icons';
+import { useWorkspaceProblems } from '../../hooks/useWorkspaceProblems';
+import { EditorLeftSidebarProblemsPane } from './EditorLeftSidebarProblemsPane';
 import type { SettingsNavId } from '../settings/SettingsPage';
 import { ExplorerTree } from '../../explorer/ExplorerTree';
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
 import { ExplorerIconFonts } from '../../explorer/fileIcons';
+import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
 import '../../explorer/styles/vscodeExplorerChrome.css';
 import type {
 	WorkspaceExplorerActions,
@@ -666,8 +670,7 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 	shell,
 	workspace,
-	editorSidebarSelectedRel,
-	editorSidebarSelectedRootKey,
+	editorSidebarRevealTarget,
 	workspaceExplorerActions,
 	referenceActionDeps,
 	folders,
@@ -682,8 +685,8 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 }: {
 	shell: Shell;
 	workspace: string;
-	editorSidebarSelectedRel: string;
-	editorSidebarSelectedRootKey: string;
+	/** 编辑器激活文件的联动定位目标（autoReveal 开 + 命中已知可达根才有值；null 表示不联动） */
+	editorSidebarRevealTarget: ExplorerRevealTarget | null;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
 	/** 参考项目动作桥依赖（按 rootKey 现场构造，多根合并树每根一组） */
 	referenceActionDeps: WorkspaceExplorerActionDeps;
@@ -741,8 +744,9 @@ const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorerGate({
 			roots={roots}
 			pathStatus={gitPathStatus}
 			pathStatusByRoot={pathStatusByRoot}
-			// info 激活 tab 归属主根时才下发定位（参考根定位到编辑器 tab 的根内路径）
-			selectedRel={editorSidebarSelectedRootKey === MAIN_ROOT_KEY ? editorSidebarSelectedRel : ''}
+			// info 联动定位：命中已知可达根时下发 rel + 归属根键（多根树按根定位到对应子树），未命中传空不定位
+			selectedRel={editorSidebarRevealTarget?.rel ?? ''}
+			selectedRootKey={editorSidebarRevealTarget?.rootKey}
 			fsEpoch={treeEpoch}
 			onOpenFile={(rel, rootKey, opts) => {
 				if (rootKey && rootKey !== MAIN_ROOT_KEY) {
@@ -765,13 +769,12 @@ interface EditorLeftSidebarProps {
 	shell: Shell | undefined;
 	workspace: string | null;
 	ipcOk: string;
-	editorLeftSidebarView: 'explorer' | 'search' | 'git' | 'extensions';
-	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions') => void;
+	editorLeftSidebarView: 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
+	setEditorLeftSidebarView: (v: 'explorer' | 'search' | 'git' | 'extensions' | 'problems') => void;
 	editorExplorerCollapsed: boolean;
 	toggleEditorExplorerCollapsed: () => void;
-	editorSidebarSelectedRel: string;
-	/** 激活 tab 归属根键（主根或参考根；驱动资源管理器定位下发到对应树） */
-	editorSidebarSelectedRootKey: string;
+	/** 编辑器激活文件的联动定位目标（autoReveal 开 + 命中已知可达根才有值；null 表示不联动） */
+	editorSidebarRevealTarget: ExplorerRevealTarget | null;
 	editorExplorerScrollRef: RefObject<HTMLDivElement | null>;
 	workspaceExplorerActions: WorkspaceExplorerActions | null;
 	/** 参考树动作集工厂依赖（参考项渲染处按 rootKey 调纯工厂，操作项与主树一致） */
@@ -836,8 +839,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	setEditorLeftSidebarView,
 	editorExplorerCollapsed,
 	toggleEditorExplorerCollapsed,
-	editorSidebarSelectedRel,
-	editorSidebarSelectedRootKey,
+	editorSidebarRevealTarget,
 	editorExplorerScrollRef,
 	workspaceExplorerActions,
 	referenceActionDeps,
@@ -868,6 +870,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 	gitPaneProps,
 }: EditorLeftSidebarProps) {
 	const { t } = useI18n();
+	// info 问题面板数据流：订阅 Monaco markers 并按工作区归属聚合（错误优先）
+	const problemsState = useWorkspaceProblems(folders, workspace);
 	const hasShellAndWorkspace = Boolean(shell && workspace);
 	// git 刷新动作（资源管理器手动刷新联动 git 徽标重算）
 	const { refreshGit } = useAppShellGitActions();
@@ -1035,6 +1039,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 				>
 					<IconExtensions />
 				</button>
+				{/* info 问题视图入口：读 markers 的只读问题列表 */}
+				<button
+					type="button"
+					className={`ref-editor-sidebar-tab ${editorLeftSidebarView === 'problems' ? 'is-active' : ''}`}
+					title={t('app.tabProblems')}
+					aria-label={t('app.tabProblems')}
+					aria-pressed={editorLeftSidebarView === 'problems'}
+					onClick={() => setEditorLeftSidebarView('problems')}
+				>
+					<IconWarning />
+				</button>
 				<div className="ref-editor-activity-spacer" aria-hidden />
 				<button
 					type="button"
@@ -1143,8 +1158,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 									<EditorWorkspaceExplorerGate
 										shell={shell!}
 										workspace={workspace!}
-										editorSidebarSelectedRel={editorSidebarSelectedRel}
-										editorSidebarSelectedRootKey={editorSidebarSelectedRootKey}
+										editorSidebarRevealTarget={editorSidebarRevealTarget}
 										workspaceExplorerActions={workspaceExplorerActions}
 										referenceActionDeps={referenceActionDeps}
 										folders={folders}
@@ -1228,6 +1242,17 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 				{visitedViews.has('extensions') ? (
 				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'extensions' ? '' : 'is-hidden'}`}>
 					<ExtensionsPane shell={shell} />
+				</div>
+			) : null}
+			{/* 问题视图：懒挂载保活（首次访问后常驻插槽） */}
+			{visitedViews.has('problems') ? (
+				<div className={`ref-editor-pane-slot ${editorLeftSidebarView === 'problems' ? '' : 'is-hidden'}`}>
+					<EditorLeftSidebarProblemsPane
+						problems={problemsState.problems}
+						counts={problemsState.counts}
+						t={t}
+						onOpen={onOpenMatchAtLine}
+					/>
 				</div>
 			) : null}
 			</div>

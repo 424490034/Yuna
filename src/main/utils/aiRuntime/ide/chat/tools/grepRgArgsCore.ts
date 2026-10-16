@@ -6,9 +6,10 @@
  * 本核心只做纯映射，目录 stat 与多根逐根展开由执行层完成。
  */
 
+import path from 'node:path';
 import type { RgSearchParams } from '../../../../nodeServer/server/ideAsync/searchRgCore';
 import { DEFAULT_FILES_EXCLUDE, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
-import { GREP_TYPE_EXTENSIONS } from '../workspaceToolsCore';
+import { GREP_TYPE_EXTENSIONS, isPathInsideRoot } from '../workspaceToolsCore';
 import { splitPathSelector, type LineRange } from './grepSelectorCore';
 
 /** 单文件检索窗口上限（超过仅检索前 4MiB，与主流 grep 工具一致） */
@@ -33,6 +34,8 @@ export interface GrepRgInput {
   type?: string;
   /** 附加 glob 过滤器（空格/逗号分隔多模式） */
   glob?: string;
+  /** 应作为字面路径处理的条目（判定为真实存在的字面路径时不解析 `:N-M` 选择器） */
+  literalPaths?: string[];
 }
 
 /** 路径选择器（`path:N-M` 解析所得） */
@@ -95,33 +98,76 @@ export function splitGrepPathList(path?: string): string[] {
 }
 
 /**
+ * 按单个搜索根解析 `;` 分隔的 path 条目（多根工作区逐根检索前置步骤）：
+ * - 相对条目（含 `.`）对所有根生效，原样保留；
+ * - 绝对条目仅对「包含它的根」生效：位于根内 → 转为根相对路径（否则绝对路径会被递归
+ *   通配展开为永不命中的 glob，导致假阴性）；位于根外 → 丢弃；
+ * - 行范围选择器 `:N-M` 随条目原样保留。
+ * 返回 null 表示该根无任何适用条目（执行层应跳过该根，避免退化为整根检索造成假阳性）。
+ * @param pathInput 原始 `;` 分隔路径列表（缺省 `.`）
+ * @param root 当前搜索根绝对路径
+ */
+export function resolveGrepPathForRoot(pathInput: string | undefined, root: string): string | null {
+  const rawItems = splitGrepPathList(pathInput);
+  const resolved: string[] = [];
+  for (const raw of rawItems) {
+    const entryPath = splitPathSelector(raw).path;
+    // info 相对条目对所有根生效，原样保留（含 `.` 根目录）
+    if (!path.isAbsolute(entryPath)) {
+      resolved.push(raw);
+      continue;
+    }
+    // info 绝对条目仅对包含它的根生效：根外丢弃，根内转为根相对路径
+    if (!isPathInsideRoot(root, entryPath)) {
+      continue;
+    }
+    const rel = path.relative(root, entryPath).replace(/\\/g, '/');
+    // info 选择器后缀（`:N-M`）随条目带回，供执行层过滤命中行
+    const suffix = raw.slice(entryPath.length);
+    resolved.push(`${rel === '' ? '.' : rel}${suffix}`);
+  }
+  return resolved.length > 0 ? resolved.join(';') : null;
+}
+
+/**
  * 构建 ripgrep 运行参数与 scope 判定。
  * - 大小写：`case` 缺省 true → `matchCase`；
  * - gitignore：`gitignore` 缺省 true → `respectGitIgnore`；
- * - 单一目录目标（`.`/目录）→ 收敛为 `directory`；文件/glob 目标 → 收敛为 `include`；
- * - 语言类型与附加 glob 追加为 include；
+ * - 目录/文件位置目标 → 收敛为 `pathGlobs`（精确锚定，不做搜索框前缀展开，避免多段路径被放大到整棵祖先目录）；
+ * - 含 glob 的 path 条目、语言类型与附加 glob → `include`（保留搜索框归一展开语义）；
  * - 内置排除（依赖目录/版本库元数据）始终作为 exclude。
  */
 export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult {
   // info 拆分 `;` 列表并剥离 `:N-M` 行范围选择器（选择器交执行层过滤命中）
   const rawItems = splitGrepPathList(input.path);
+  const literalPaths = new Set(input.literalPaths ?? []);
   const pathItems: string[] = [];
   const selectors: GrepPathSelector[] = [];
   for (const raw of rawItems) {
+    // info 字面优先：条目判定为真实存在的字面路径时不解析 `:N-M` 选择器
+    if (literalPaths.has(raw)) {
+      pathItems.push(raw);
+      continue;
+    }
     const split = splitPathSelector(raw);
     pathItems.push(split.path);
     if (split.ranges && split.ranges.length > 0) {
       selectors.push({ path: split.path, ranges: split.ranges });
     }
   }
-  // info 目录目标（无 glob、非文件）最多一个：收敛为 directory；多目录时取首个，其余作为 include
-  const dirScopes: string[] = [];
+  // info 位置目标（目录/文件，无 glob）→ pathGlobs（精确锚定）；含 glob 的 path 条目 / type / glob → include
+  const pathGlobs: string[] = [];
   const include: string[] = [];
   for (const item of pathItems) {
-    if (item === '.' || (!hasGlobChars(item) && !looksLikeFile(item))) {
-      dirScopes.push(item);
-    } else {
+    if (item === '.') {
+      continue;
+    }
+    if (hasGlobChars(item)) {
       include.push(item);
+    } else if (looksLikeFile(item)) {
+      pathGlobs.push(item);
+    } else {
+      pathGlobs.push(`${item}/**`);
     }
   }
 
@@ -140,13 +186,6 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
   }
 
-  // info 目录 scope 统一以 `<dir>/**` glob 收窄（`.` 根目录无需 glob）
-  for (const dir of dirScopes) {
-    if (dir !== '.') {
-      include.push(`${dir}/**`);
-    }
-  }
-
   const rg: RgSearchParams = {
     directory: input.root,
     query: input.pattern,
@@ -156,6 +195,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     includeHidden: true,
     maxFileSize: GREP_RG_MAX_FILE_BYTES,
     maxResults: GREP_RG_INTERNAL_TOTAL_CAP,
+    ...(pathGlobs.length > 0 ? { pathGlobs } : {}),
     ...(include.length > 0 ? { include } : {}),
     exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
   };

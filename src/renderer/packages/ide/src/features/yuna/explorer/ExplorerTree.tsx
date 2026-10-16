@@ -48,7 +48,7 @@ const TreeHost = styled.div`
 
 /** 树组件（forwardRef 暴露 beginCreate/collapseAll 兼容旧 WorkspaceExplorerHandle 契约） */
 export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProps>(function ExplorerTree(props, ref) {
-	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder } = props;
+	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, rootKey, folderMissing, onFindInFolder } = props;
 	const { t } = useI18n();
 	/** 空白区/键盘操作的缺省根键（焦点根；多根树仅用于无行上下文的操作） */
 	const treeRootKey = rootKey ?? roots[0]?.rootKey ?? MAIN_ROOT_KEY;
@@ -87,7 +87,8 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		shell,
 		roots,
 		fsEpoch,
-		revealTarget: useMemo(() => (selectedRel ? { rootKey: treeRootKey, rel: selectedRel } : null), [selectedRel, treeRootKey]),
+		// info 定位根键取激活 tab 归属根（多根树定位到对应子树），缺省回落树焦点根（单根树/旧调用零改动）
+		revealTarget: useMemo(() => (selectedRel ? { rootKey: selectedRootKey ?? treeRootKey, rel: selectedRel } : null), [selectedRel, selectedRootKey, treeRootKey]),
 		onCommitNew: useCallback(
 			async (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir') => {
 				const actions = actionsOf(rootKey);

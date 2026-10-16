@@ -4,6 +4,8 @@
  */
 import React, { useCallback, useState } from 'react';
 import { Modal, Input, Button } from 'antd';
+import styled from 'styled-components';
+import { FontSize } from '../../../styles/FontSize';
 import { useWriteClipboard } from '../apis/fileShare';
 
 type WriteClipboardModalProps = {
@@ -72,16 +74,8 @@ export const WriteClipboardModal: React.FC<WriteClipboardModalProps> = ({
       ]}
       destroyOnClose
     >
-      <div style={{ marginBottom: 8 }}>
-        <label
-          style={{
-            display: 'block',
-            fontSize: 14,
-            marginBottom: 8,
-          }}
-        >
-          传递文本:
-        </label>
+      <FieldWrapper>
+        <FieldLabel>传递文本:</FieldLabel>
         <Input.TextArea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -90,7 +84,19 @@ export const WriteClipboardModal: React.FC<WriteClipboardModalProps> = ({
           rows={4}
           onKeyDown={handleKeyDown}
         />
-      </div>
+      </FieldWrapper>
     </Modal>
   );
 };
+
+/** 表单字段容器 */
+const FieldWrapper = styled.div`
+  margin-bottom: 8px;
+`;
+
+/** 表单字段标签 */
+const FieldLabel = styled.label`
+  display: block;
+  font-size: ${FontSize.Medium};
+  margin-bottom: 8px;
+`;

@@ -32,9 +32,15 @@ import {
   acpConfigSetHandler,
   acpQueueManageHandler,
   acpWakeHandler,
+  acpRestartHandler,
+  acpAuthenticateHandler,
+  acpForkHandler,
+  acpListHandler,
+  acpExtHandler,
   acpCloseHandler,
   acpSetEnabledHandler,
   acpStateHandler,
+  acpHandshakeCatalogHandler,
 } from '../../server/ai/codeCli';
 
 export default {
@@ -70,7 +76,13 @@ export default {
   [NodeIPCServerUrl.CodeCliAcpConfigSet]: acpConfigSetHandler,
   [NodeIPCServerUrl.CodeCliAcpQueueManage]: acpQueueManageHandler,
   [NodeIPCServerUrl.CodeCliAcpWake]: acpWakeHandler,
+  [NodeIPCServerUrl.CodeCliAcpRestart]: acpRestartHandler,
+  [NodeIPCServerUrl.CodeCliAcpAuthenticate]: acpAuthenticateHandler,
+  [NodeIPCServerUrl.CodeCliAcpFork]: acpForkHandler,
+  [NodeIPCServerUrl.CodeCliAcpList]: acpListHandler,
+  [NodeIPCServerUrl.CodeCliAcpExt]: acpExtHandler,
   [NodeIPCServerUrl.CodeCliAcpClose]: acpCloseHandler,
   [NodeIPCServerUrl.CodeCliAcpSetEnabled]: acpSetEnabledHandler,
   [NodeIPCServerUrl.CodeCliAcpState]: acpStateHandler,
+  [NodeIPCServerUrl.CodeCliAcpHandshake]: acpHandshakeCatalogHandler,
 };

@@ -40,6 +40,13 @@ export type AcpErrorKind =
   | 'auth_required'
   | 'timeout'
   | 'session_expired'
+  | 'session_not_found'
+  | 'resource_not_found'
+  | 'invalid_request'
+  | 'invalid_params'
+  | 'protocol_parse_error'
+  | 'method_not_found'
+  | 'agent_internal'
   | 'concurrency_limit'
   | 'unknown';
 
@@ -83,10 +90,14 @@ export interface AcpConfigOption {
 
 // info CLI 上报的认证方式条目（initialize 返回）
 export interface AcpAuthMethod {
-  // info 认证方式类型（如 env_var）
-  type: string;
+  // info 认证方式 id（session/authenticate 回传）
+  id: string;
+  // info 展示名
+  name: string;
   // info 说明文案
   description?: string;
+  // info 后端扩展字段（如 type/vars，保留原样）
+  [key: string]: unknown;
 }
 
 // info 会话初始化结果（session/new 应用后推给渲染层）
@@ -169,12 +180,14 @@ export type NormalizedAcpUpdate =
       status: string;
       content?: AcpToolCallContent[];
       rawInput?: unknown;
+      rawOutput?: unknown;
     }
   | {
       kind: 'tool_call_update';
       toolCallId: string;
       status?: string;
       content?: AcpToolCallContent[];
+      rawOutput?: unknown;
     }
   | { kind: 'plan_update'; entries: AcpPlanEntry[] }
   | { kind: 'available_commands_update'; commands: AcpCommandDef[] }

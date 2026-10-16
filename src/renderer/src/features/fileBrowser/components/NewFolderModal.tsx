@@ -4,6 +4,8 @@
  */
 import React, { useCallback, useState } from 'react';
 import { Modal, Input, Button } from 'antd';
+import styled from 'styled-components';
+import { FontSize } from '../../../styles/FontSize';
 import { useCreateFolder } from '../apis/fileShare';
 
 type NewFolderModalProps = {
@@ -81,16 +83,8 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
       ]}
       destroyOnClose
     >
-      <div style={{ marginBottom: 8 }}>
-        <label
-          style={{
-            display: 'block',
-            fontSize: 14,
-            marginBottom: 8,
-          }}
-        >
-          文件夹名称:
-        </label>
+      <FieldWrapper>
+        <FieldLabel>文件夹名称:</FieldLabel>
         <Input
           value={folderName}
           onChange={(e) => setFolderName(e.target.value)}
@@ -98,7 +92,19 @@ export const NewFolderModal: React.FC<NewFolderModalProps> = ({
           autoFocus
           onKeyDown={handleKeyDown}
         />
-      </div>
+      </FieldWrapper>
     </Modal>
   );
 };
+
+/** 表单字段容器 */
+const FieldWrapper = styled.div`
+  margin-bottom: 8px;
+`;
+
+/** 表单字段标签 */
+const FieldLabel = styled.label`
+  display: block;
+  font-size: ${FontSize.Medium};
+  margin-bottom: 8px;
+`;

@@ -93,6 +93,8 @@ export type ExplorerTreeProps = {
 	pathStatusByRoot?: Record<string, GitPathStatusMap>;
 	/** 编辑器激活文件定位（VS Code reveal 语义；空串不定位） */
 	selectedRel: string;
+	/** 定位目标归属根键（多根合并树按根定位到对应子树；缺省回落树焦点根） */
+	selectedRootKey?: string;
 	/** 外部 fs 刷新 epoch（沿用旧 treeEpoch 传参位） */
 	fsEpoch: number;
 	/** 文件行打开回调（rootKey 由树透传：主根/参考根分别路由；opts.pinned=true 双击转正固定打开） */

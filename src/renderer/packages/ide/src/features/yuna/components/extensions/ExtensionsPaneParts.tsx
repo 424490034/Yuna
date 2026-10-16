@@ -96,6 +96,16 @@ export function InstalledExtensionRow({
 			) : !item.enabled ? (
 				<span className="ref-extensions-badge">{t('extensions.disabledBadge')}</span>
 			) : null}
+			{/* info 兼容状态如实呈现：引擎不兼容 / 无可用宿主为硬失败，需放行 API 提案为提示 */}
+			{item.compat && !item.compat.engineCompatible ? (
+				<span className="ref-extensions-badge is-danger">{t('extensions.compat.engineIncompatible')}</span>
+			) : null}
+			{item.compat?.hostKind === 'unavailable' ? (
+				<span className="ref-extensions-badge is-danger">{t('extensions.compat.noHost')}</span>
+			) : null}
+			{item.compat && item.compat.proposedApisRequired.length > 0 && item.compat.proposedApisGranted.length === 0 ? (
+				<span className="ref-extensions-badge">{t('extensions.compat.proposedApi')}</span>
+			) : null}
 			<div className="ref-extensions-row-actions">
 				<button type="button" className="ref-extensions-btn" disabled={busy} onClick={onToggle}>
 					{item.status === 'crashed'

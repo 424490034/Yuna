@@ -7,12 +7,18 @@ import {
   GREP_RG_MAX_FILE_BYTES,
   buildGrepRgSearchParams,
   collectExplicitFileTargets,
+  resolveGrepPathForRoot,
   splitGrepPathList,
 } from '../grepRgArgsCore';
 
 describe('collectExplicitFileTargets', () => {
   it('仅返回显式文件目标（剥离选择器/排除目录与 glob）', () => {
     expect(collectExplicitFileTargets('src/a.ts;lib/;b.md:1-5;*.ts')).toEqual(['src/a.ts', 'b.md']);
+  });
+
+  it('识别绝对文件目标（用于超大文件提示）', () => {
+    expect(collectExplicitFileTargets('/w/big.bin')).toEqual(['/w/big.bin']);
+    expect(collectExplicitFileTargets('src/a.ts;/other/b.ts')).toEqual(['src/a.ts', '/other/b.ts']);
   });
 });
 
@@ -24,6 +30,48 @@ describe('splitGrepPathList', () => {
 
   it('`;` 分隔并归一（去 ./、去尾斜杠、反斜杠转正斜杠）', () => {
     expect(splitGrepPathList('src; lib/; .\\a.ts')).toEqual(['src', 'lib', 'a.ts']);
+  });
+});
+
+describe('resolveGrepPathForRoot', () => {
+  it('缺省 path 返回根目录 `.`', () => {
+    expect(resolveGrepPathForRoot(undefined, '/w')).toBe('.');
+  });
+
+  it('相对条目原样保留（相对该根）', () => {
+    expect(resolveGrepPathForRoot('src; lib/', '/w')).toBe('src;lib');
+  });
+
+  it('根内绝对条目转为根相对路径（反斜杠归一正斜杠）', () => {
+    expect(resolveGrepPathForRoot('/w/src/a.ts', '/w')).toBe('src/a.ts');
+    expect(resolveGrepPathForRoot('/w/src/views/system/menu', '/w')).toBe('src/views/system/menu');
+  });
+
+  it('根外绝对条目被丢弃；该根无适用条目时返回 null', () => {
+    expect(resolveGrepPathForRoot('/other/src/a.ts', '/w')).toBeNull();
+  });
+
+  it('混合条目：仅保留该根适用项（相对条目对所有根生效）', () => {
+    expect(resolveGrepPathForRoot('/w/a.ts;/other/b.ts', '/w')).toBe('a.ts');
+    expect(resolveGrepPathForRoot('/w/a.ts;/other/b.ts', '/other')).toBe('b.ts');
+    expect(resolveGrepPathForRoot('src;/other/b.ts', '/w')).toBe('src');
+    expect(resolveGrepPathForRoot('src;/other/b.ts', '/other')).toBe('src;b.ts');
+  });
+
+  it('保留行范围选择器后缀', () => {
+    expect(resolveGrepPathForRoot('/w/src/a.ts:50-100', '/w')).toBe('src/a.ts:50-100');
+  });
+
+  it('绝对条目等于根时归一为根目录 `.`', () => {
+    expect(resolveGrepPathForRoot('/w', '/w')).toBe('.');
+  });
+
+  // info Windows 盘符冒号与行范围选择器冒号并存：仅限 win32 断言（CI 跨平台安全）
+  const itWin = process.platform === 'win32' ? it : it.skip;
+  itWin('Windows 盘符绝对路径解析正确（区分盘符冒号与选择器冒号）', () => {
+    expect(resolveGrepPathForRoot('D:/w/src/a.ts', 'D:/w')).toBe('src/a.ts');
+    expect(resolveGrepPathForRoot('D:\\w\\src\\a.ts', 'D:/w')).toBe('src/a.ts');
+    expect(resolveGrepPathForRoot('D:/w/src/a.ts:50-100', 'D:/w')).toBe('src/a.ts:50-100');
   });
 });
 
@@ -51,15 +99,16 @@ describe('buildGrepRgSearchParams 默认值', () => {
 });
 
 describe('buildGrepRgSearchParams scope 判定', () => {
-  it('目录目标以 `<dir>/**` 收窄且为多文件 scope', () => {
+  it('目录目标以 `<dir>/**` 收窄到 pathGlobs 且为多文件 scope', () => {
     const { rg, isMultiScope } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src' });
-    expect(rg.include).toContain('src/**');
+    expect(rg.pathGlobs).toContain('src/**');
+    expect(rg.include).toBeUndefined();
     expect(isMultiScope).toBe(true);
   });
 
-  it('单文件目标为单文件 scope，include 含该文件', () => {
+  it('单文件目标为单文件 scope，pathGlobs 含该文件', () => {
     const { rg, isMultiScope } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src/a.ts' });
-    expect(rg.include).toContain('src/a.ts');
+    expect(rg.pathGlobs).toContain('src/a.ts');
     expect(isMultiScope).toBe(false);
   });
 
@@ -67,16 +116,33 @@ describe('buildGrepRgSearchParams scope 判定', () => {
     const { isMultiScope } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'a.ts;b.ts' });
     expect(isMultiScope).toBe(true);
   });
+
+  it('含 glob 的 path 条目仍入 include（保留搜索框展开语义）', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src/**/*.ts' });
+    expect(rg.include).toContain('src/**/*.ts');
+    expect(rg.pathGlobs).toBeUndefined();
+  });
+
+  it('literalPaths 命中时不解析 `:N-M`（字面优先）', () => {
+    const { rg, selectors } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      path: 'src/a.ts:1-2',
+      literalPaths: ['src/a.ts:1-2'],
+    });
+    expect(selectors).toEqual([]);
+    expect(rg.pathGlobs).toContain('src/a.ts:1-2');
+  });
 });
 
 describe('buildGrepRgSearchParams 行范围选择器', () => {
-  it('剥离 `path:N-M` 选择器，路径入 include，范围入 selectors', () => {
+  it('剥离 `path:N-M` 选择器，路径入 pathGlobs，范围入 selectors', () => {
     const { rg, selectors, isMultiScope } = buildGrepRgSearchParams({
       root: '/w',
       pattern: 'x',
       path: 'src/a.ts:50-100',
     });
-    expect(rg.include).toContain('src/a.ts');
+    expect(rg.pathGlobs).toContain('src/a.ts');
     expect(selectors).toEqual([{ path: 'src/a.ts', ranges: [{ startLine: 50, endLine: 100 }] }]);
     expect(isMultiScope).toBe(false);
   });
@@ -92,5 +158,24 @@ describe('buildGrepRgSearchParams 过滤', () => {
   it('glob 过滤追加为 include', () => {
     const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', glob: '**/*.md' });
     expect(rg.include).toContain('**/*.md');
+  });
+});
+
+describe('resolveGrepPathForRoot 与 buildGrepRgSearchParams 组合（多根寻址回归护栏）', () => {
+  it('参考项目绝对路径解析后不再产生绝对 glob（原假阴性根因）', () => {
+    const refRel = resolveGrepPathForRoot('/ref/src/views/system/menu', '/ref');
+    expect(refRel).toBe('src/views/system/menu');
+    const { rg } = buildGrepRgSearchParams({ root: '/ref', pattern: 'login', path: refRel ?? '' });
+    expect(rg.pathGlobs).toEqual(expect.arrayContaining(['src/views/system/menu/**']));
+    // info 关键护栏：pathGlobs/include 不得残留绝对路径条目（否则展开为永不命中的 glob）
+    const allGlobs = [...(rg.pathGlobs ?? []), ...(rg.include ?? [])];
+    expect(allGlobs.some((g) => /^[A-Za-z]:\//.test(g) || g.startsWith('//'))).toBe(false);
+  });
+
+  it('工作区绝对文件+选择器解析为根相对 pathGlobs 与选择器', () => {
+    const rel = resolveGrepPathForRoot('/w/src/a.ts:50-100', '/w');
+    const { rg, selectors } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: rel ?? '' });
+    expect(rg.pathGlobs).toEqual(['src/a.ts']);
+    expect(selectors).toEqual([{ path: 'src/a.ts', ranges: [{ startLine: 50, endLine: 100 }] }]);
   });
 });

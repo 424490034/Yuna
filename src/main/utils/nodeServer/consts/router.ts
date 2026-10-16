@@ -1304,8 +1304,14 @@ export enum NodeIPCServerUrl {
   CodeCliAcpConfigSet = '/ai/code-cli/acp/config/set',
   CodeCliAcpQueueManage = '/ai/code-cli/acp/queue/manage',
   CodeCliAcpWake = '/ai/code-cli/acp/wake',
+  CodeCliAcpRestart = '/ai/code-cli/acp/restart',
+  CodeCliAcpAuthenticate = '/ai/code-cli/acp/authenticate',
+  CodeCliAcpFork = '/ai/code-cli/acp/fork',
+  CodeCliAcpList = '/ai/code-cli/acp/list',
+  CodeCliAcpExt = '/ai/code-cli/acp/ext',
   CodeCliAcpClose = '/ai/code-cli/acp/close',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
+  CodeCliAcpHandshake = '/ai/code-cli/acp/handshake',
   // info 状态快照（T24：渲染层重载重建 state-snapshot）
   CodeCliAcpState = '/ai/code-cli/acp/state',
   // info 二进制偏好存储

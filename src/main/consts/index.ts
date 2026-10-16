@@ -497,6 +497,9 @@ export enum StoreStorageKey {
   // info 编码 CLI 配置存储
   CodeCliStore = 'CODE_CLI_STORE',
 
+  // info 编码 CLI ACP 握手能力缓存存储
+  AcpHandshakeCatalogStore = 'ACP_HANDSHAKE_CATALOG_STORE',
+
   // info TOTP 绑定存储
   TotpBindsStore = 'TOTP_BINDS_STORE',
 

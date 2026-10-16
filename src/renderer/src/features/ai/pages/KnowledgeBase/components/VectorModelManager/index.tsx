@@ -232,6 +232,7 @@ export const VectorModelManager: React.FC<VectorModelManagerProps> = ({
         open={open}
         onClose={onClose}
         destroyOnClose
+        zIndex={16000}
         extra={
           <Space>
             <Button

@@ -15,17 +15,17 @@ import semver from 'semver';
 import { removeQuietly } from '../lsp/lspDownload';
 import { readExtensionManifestIdentity } from './extInstallService';
 import { extensionVersionDirUnder, registryFileUnder } from './extInstallPaths';
+import { HOST_VSCODE_ENGINE_VERSION } from './extEngineVersion.generated';
 import { readRegistry, upsertEntry, writeRegistry } from './extRegistry';
 import type { ExtRegistryEntry } from './extRegistry';
 
 /**
- * 宿主支持的 VS Code 引擎版本（engines.vscode 的判定基准）。
+ * 宿主支持的 VS Code 引擎版本（engines.vscode 判定口径）。
  *
- * 取值来源：依赖 `@codingame/monaco-vscode-api` 37.3.3 内置的 product 版本
- * （`node_modules/@codingame/monaco-vscode-api/vscode/src/vs/platform/product/common/product.js`），
- * 即扩展宿主实际运行的 VS Code 内核版本。**升级该依赖时必须同步本常量**。
+ * 由构建期生成（extEngineVersion.generated.ts，脚本 scripts/gen-ext-engine-version.mjs），
+ * 取自扩展宿主依赖包的 product 产物；升级该依赖后 postinstall 自动刷新，无需手改。
  */
-export const HOST_VSCODE_ENGINE_VERSION = '1.138.0';
+export { HOST_VSCODE_ENGINE_VERSION };
 
 /** 同步选项 */
 export interface ExtVscodeSyncOptions {

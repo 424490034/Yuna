@@ -5,13 +5,16 @@ import {
 	ACTIVATE_ON_STARTUP_SETTING_PATH,
 	EXTENSIONS_ENABLED_SETTING_PATH,
 	EXTENSION_CONFIGURATION_SETTING_PATH,
+	PROPOSED_API_POLICY_SETTING_PATH,
 	getActivateOnStartup,
 	getExtensionConfiguration,
 	getExtensionsEnabled,
+	getProposedApiPolicy,
 	readHostSettings,
 	setActivateOnStartup,
 	setExtensionConfigurationValue,
 	setExtensionsEnabled,
+	setProposedApiPolicy,
 	writeHostSettings,
 } from './extHostSettings';
 
@@ -72,11 +75,12 @@ describe('启动激活开关', () => {
 });
 
 describe('宿主设置聚合', () => {
-	it('readHostSettings 聚合三个设置项（市场源取生效值）', () => {
+	it('readHostSettings 聚合四个设置项（市场源取生效值）', () => {
 		expect(readHostSettings()).toEqual({
 			enabled: true,
 			activateOnStartup: false,
 			marketplaceUrl: DEFAULT_MARKETPLACE_URL,
+			proposedApi: 'off',
 		});
 	});
 
@@ -86,6 +90,7 @@ describe('宿主设置聚合', () => {
 			enabled: true,
 			activateOnStartup: true,
 			marketplaceUrl: DEFAULT_MARKETPLACE_URL,
+			proposedApi: 'off',
 		});
 	});
 
@@ -172,6 +177,27 @@ describe('宿主设置聚合', () => {
 			enabled: true,
 			activateOnStartup: false,
 			marketplaceUrl: 'https://mirror.example.com',
+			proposedApi: 'off',
 		});
+	});
+});
+
+describe('proposed API 放行策略', () => {
+	it('未配置或非法值默认 off', () => {
+		expect(getProposedApiPolicy()).toBe('off');
+		writeSnapshot({ editor: { extensions: { proposedApi: 'weird' } } });
+		expect(getProposedApiPolicy()).toBe('off');
+	});
+
+	it('写入 all 后读回 all，落盘路径正确', () => {
+		expect(setProposedApiPolicy('all')).toBe('all');
+		expect(getProposedApiPolicy()).toBe('all');
+		const editor = readSnapshot()?.editor as Record<string, unknown> | undefined;
+		expect((editor?.extensions as Record<string, unknown> | undefined)?.proposedApi).toBe('all');
+		expect(PROPOSED_API_POLICY_SETTING_PATH).toEqual(['editor', 'extensions', 'proposedApi']);
+	});
+
+	it('setProposedApiPolicy 非法值归一为 off', () => {
+		expect(setProposedApiPolicy('bogus' as never)).toBe('off');
 	});
 });

@@ -9,7 +9,12 @@ import {
   useAcpVisibleDraft,
 } from '../../utils/acpStreamStore';
 import type { AcpSessionState } from '../../../../../../../../shared/types/codeCliAcp';
-import { useCodeCliAcpConfigSet, useCodeCliAcpWake } from '../../apis/codeCliAcp';
+import { useCodeCliAcpAuthenticate, useCodeCliAcpConfigSet, useCodeCliAcpRestart, useCodeCliAcpWake } from '../../apis/codeCliAcp';
+import { deriveSelectOption } from '../../utils/acpConfigOptions';
+import { resolveWarmupPillState, type WarmupStatus } from '../../utils/acpWarmup';
+import { classifyConfigSetError } from '../../utils/acpConfigError';
+import { matchesModelQuery } from '../../utils/acpSelectorLabel';
+import { classifyAuthMethod } from '../../utils/acpAuthMethod';
 import { useI18n } from '../../i18n';
 import {
   BadgeWrap,
@@ -73,24 +78,63 @@ const CONFIG_PENDING_TIMEOUT_MS = 5_000;
 export function AgentChatAcpBadge() {
   const { t } = useI18n();
   const { message } = App.useApp();
+  // info 配置下发错误文案（按分类：确认超时/更新中 → 专用文案，其余回退通用/原始消息）
+  const configSetErrorText = (res: unknown): string => {
+    const err = (res as { data?: { data?: { error?: { message?: string } } } } | undefined)?.data?.data?.error;
+    const kind = classifyConfigSetError(err ?? undefined).kind;
+    if (kind === 'confirmation_timeout') {
+      return t('agent.acp.configTimeout');
+    }
+    if (kind === 'config_update_in_progress') {
+      return t('agent.acp.configBusy');
+    }
+    return err?.message || t('agent.acp.configSetFailed');
+  };
+  // info 鉴权按钮提示：按鉴权方式分类（终端登录 / 环境变量登录）
+  const authMethodTitle = (method: { id: string; [key: string]: unknown }): string | undefined => {
+    const kind = classifyAuthMethod(
+      method as { type?: string; vars?: unknown[]; _meta?: Record<string, unknown> },
+    );
+    if (kind === 'terminal') {
+      return t('agent.acp.authTerminal');
+    }
+    if (kind === 'env_var') {
+      return t('agent.acp.authEnvVar');
+    }
+    return undefined;
+  };
   const bound = useAcpVisibleBound();
   const draft = useAcpVisibleDraft();
   const sessionInit = bound?.sessionInit;
   // info T29 动态配置项（config_options_sync 推送优先，回落 sessionInit 初始上报）
-  const modelOpt = draft?.config.options?.find((o) => o.id === 'model' || o.category === 'model');
-  const modeOpt = draft?.config.options?.find((o) => o.id === 'mode' || o.category === 'mode');
+  // info 使用统一派生（category 优先，回退 id 别名；兼容 camel/snake 形状）
+  const modelOpt = deriveSelectOption(draft?.config.options, 'model', ['model']);
+  const modeOpt = deriveSelectOption(draft?.config.options, 'mode', ['mode']);
+  // info T24 thought-level 配置项（id/category 兼容 reasoning_effort）
+  const thoughtOpt = deriveSelectOption(draft?.config.options, 'thought_level', ['thought_level', 'reasoning_effort']);
   // info observed 真值（config_sync / config_options_sync 回推优先，回落 sessionInit 初始值）
   const observedModel = draft?.config.model ?? modelOpt?.currentValue ?? sessionInit?.currentModelId;
   const observedMode = draft?.config.mode ?? modeOpt?.currentValue ?? sessionInit?.currentModeId;
+  // info thought-level observed 真值（config_options_sync 回推）
+  const observedThought = thoughtOpt?.currentValue;
   // info 唤醒请求 loading（AGENTS 强制 loading：请求期间交互元素禁用）
   const [, fetchWake] = useCodeCliAcpWake();
+  const [, fetchRestart] = useCodeCliAcpRestart();
+  const [, fetchAuthenticate] = useCodeCliAcpAuthenticate();
   const [wakeLoading, setWakeLoading] = useState(false);
+  // info T30 运行时重启 loading
+  const [restartLoading, setRestartLoading] = useState(false);
+  // info T29 鉴权触发 loading（按 methodId）
+  const [authLoading, setAuthLoading] = useState<string | null>(null);
   // info 三态确认 pending（乐观目标值；config_sync 到达或超时收敛）
   const [pendingModel, setPendingModel] = useState<string | null>(null);
   const [pendingMode, setPendingMode] = useState<string | null>(null);
   // info 配置下发 loading（按字段独立，防并发互扰）
   const [modelLoading, setModelLoading] = useState(false);
   const [modeLoading, setModeLoading] = useState(false);
+  // info thought-level 三态确认 + 下发 loading（T24）
+  const [pendingThought, setPendingThought] = useState<string | null>(null);
+  const [thoughtLoading, setThoughtLoading] = useState(false);
   const [, fetchConfigSet] = useCodeCliAcpConfigSet();
   // info YOLO 开关下发 loading（T26：请求期间禁用防重复切换）
   const [yoloLoading, setYoloLoading] = useState(false);
@@ -106,6 +150,11 @@ export function AgentChatAcpBadge() {
       setPendingMode(null);
     }
   }, [observedMode, pendingMode]);
+  useEffect(() => {
+    if (pendingThought !== null && observedThought === pendingThought) {
+      setPendingThought(null);
+    }
+  }, [observedThought, pendingThought]);
 
   // info pending 超时收敛（5s 未确认接受下回合生效，避免永久 pending）
   const pendingTimerRef = useRef<number | null>(null);
@@ -117,6 +166,7 @@ export function AgentChatAcpBadge() {
       pendingTimerRef.current = null;
       setPendingModel(null);
       setPendingMode(null);
+      setPendingThought(null);
     }, CONFIG_PENDING_TIMEOUT_MS);
   };
   useEffect(
@@ -148,6 +198,44 @@ export function AgentChatAcpBadge() {
       .finally(() => setWakeLoading(false));
   };
 
+  /** 鉴权触发（T29：按 auth_methods 的 id 调用 session/authenticate） */
+  const handleAuth = (methodId: string): void => {
+    const threadId = getAcpVisibleThreadId();
+    if (!threadId || authLoading) {
+      return;
+    }
+    setAuthLoading(methodId);
+    fetchAuthenticate({ data: { threadId, methodId } })
+      .then((res) => {
+        if (res.data?.data?.error) {
+          message.error(res.data.data.error.message || t('agent.acp.authFailed'));
+        }
+      })
+      .catch(() => {
+        message.error(t('agent.acp.authFailed'));
+      })
+      .finally(() => setAuthLoading(null));
+  };
+
+  /** 运行时重启（T30：杀连接后按唤醒链路重建；请求期间强制 loading） */
+  const handleRestart = (): void => {
+    const threadId = getAcpVisibleThreadId();
+    if (!threadId) {
+      return;
+    }
+    setRestartLoading(true);
+    fetchRestart({ data: { threadId } })
+      .then((res) => {
+        if (res.data?.data?.error) {
+          message.error(res.data.data.error.message || t('agent.acp.restartFailed'));
+        }
+      })
+      .catch(() => {
+        message.error(t('agent.acp.restartFailed'));
+      })
+      .finally(() => setRestartLoading(false));
+  };
+
   /** 模型切换三态下发 */
   const handleSelectModel = (modelId: string): void => {
     const threadId = getAcpVisibleThreadId();
@@ -161,7 +249,7 @@ export function AgentChatAcpBadge() {
       .then((res) => {
         if (res.data?.data?.error) {
           setPendingModel(null);
-          message.error(res.data.data.error.message || t('agent.acp.configSetFailed'));
+          message.error(configSetErrorText(res));
         }
       })
       .catch(() => {
@@ -184,7 +272,7 @@ export function AgentChatAcpBadge() {
       .then((res) => {
         if (res.data?.data?.error) {
           setPendingMode(null);
-          message.error(res.data.data.error.message || t('agent.acp.configSetFailed'));
+          message.error(configSetErrorText(res));
         }
       })
       .catch(() => {
@@ -192,6 +280,29 @@ export function AgentChatAcpBadge() {
         message.error(t('agent.acp.configSetFailed'));
       })
       .finally(() => setModeLoading(false));
+  };
+
+  /** thought-level 切换三态下发（T24：通用 configId/value 下发） */
+  const handleSelectThought = (value: string): void => {
+    const threadId = getAcpVisibleThreadId();
+    if (!threadId || !thoughtOpt || value === (pendingThought ?? observedThought)) {
+      return;
+    }
+    setPendingThought(value);
+    setThoughtLoading(true);
+    armPendingTimeout();
+    fetchConfigSet({ data: { threadId, configId: thoughtOpt.id, value } })
+      .then((res) => {
+        if (res.data?.data?.error) {
+          setPendingThought(null);
+          message.error(configSetErrorText(res));
+        }
+      })
+      .catch(() => {
+        setPendingThought(null);
+        message.error(t('agent.acp.configSetFailed'));
+      })
+      .finally(() => setThoughtLoading(false));
   };
 
   /** YOLO 开关切换（T26：开启走 Popconfirm 风险确认后下发；关闭直接下发） */
@@ -204,7 +315,7 @@ export function AgentChatAcpBadge() {
     fetchConfigSet({ data: { threadId, yoloAutoAnswer: next } })
       .then((res) => {
         if (res.data?.data?.error) {
-          message.error(res.data.data.error.message || t('agent.acp.configSetFailed'));
+          message.error(configSetErrorText(res));
         }
       })
       .catch(() => {
@@ -218,33 +329,62 @@ export function AgentChatAcpBadge() {
     return null;
   }
   const view = toBadgeView(draft?.sessionState ?? null);
+  // info 唤醒 pill 态（由展示态映射预热状态；dormant 可点击唤醒，触发中转圈）
+  const warmupStatus: WarmupStatus =
+    view === 'dormant' ? 'dormant' : view === 'error' ? 'failed' : view === 'active' ? 'ready' : 'pending';
+  const wakePill = resolveWarmupPillState({ status: warmupStatus, triggering: wakeLoading, canTrigger: true });
   // info 展示值（pending 优先，未确认前展示目标值）
   const shownModel = pendingModel ?? observedModel;
   const shownMode = pendingMode ?? observedMode;
+  const shownThought = pendingThought ?? observedThought;
   // info 候选列表（T29 动态 configOptions 优先；CLI 未上报时不渲染选择器，不发明 preset 数据）
   const modelOptions = modelOpt
-    ? (modelOpt.options ?? []).map((m) => ({ value: m.value, label: m.name }))
+    ? modelOpt.options.map((m) => ({ value: m.value, label: m.label }))
     : (sessionInit?.models ?? []).map((m) => ({ value: m.modelId, label: m.name }));
   const modeOptions = modeOpt
-    ? (modeOpt.options ?? []).map((m) => ({ value: m.value, label: m.name }))
+    ? modeOpt.options.map((m) => ({ value: m.value, label: m.label }))
     : (sessionInit?.modes ?? [])
         .filter((m) => m.available)
         .map((m) => ({ value: m.id, label: m.name }));
-  const showPending = pendingModel !== null || pendingMode !== null;
+  const thoughtOptions = thoughtOpt ? thoughtOpt.options.map((m) => ({ value: m.value, label: m.label })) : [];
+  const showPending = pendingModel !== null || pendingMode !== null || pendingThought !== null;
   // info YOLO 门控与展示态（T26：preset 支持才渲染开关；展示值 config_sync 回推优先，回落绑定快照/STATE 对账）
   const yoloSupported = bound.supportsYolo === true;
   const yoloOn = draft?.config.yoloAutoAnswer ?? bound.yoloAutoAnswer ?? false;
+  // info T29 鉴权方法（握手上报；error 态渲染触发按钮）
+  const authMethods = sessionInit?.authMethods ?? [];
 
   return (
     <BadgeWrap>
       <Dot $tone={toTone(view)} aria-hidden />
       <StateText>{t(stateTextKey(view))}</StateText>
       {view === 'dormant' ? (
-        <WakeButton type="button" $loading={wakeLoading} disabled={wakeLoading} onClick={handleWake}>
+        <WakeButton type="button" $loading={wakePill.loading} disabled={!wakePill.clickable} onClick={handleWake}>
           {t('agent.acp.wake')}
         </WakeButton>
       ) : null}
+      {view !== 'dormant' ? (
+        <WakeButton type="button" $loading={restartLoading} disabled={restartLoading} onClick={handleRestart}>
+          {t('agent.acp.restart')}
+        </WakeButton>
+      ) : null}
       {view === 'error' && draft?.stateMessage ? <ErrorText>{draft.stateMessage}</ErrorText> : null}
+      {view === 'error' && authMethods.length > 0 ? (
+        <ConfigRow>
+          {authMethods.map((method) => (
+            <WakeButton
+              key={method.id}
+              type="button"
+              title={authMethodTitle(method)}
+              $loading={authLoading === method.id}
+              disabled={authLoading !== null}
+              onClick={() => handleAuth(method.id)}
+            >
+              {method.name ?? method.description ?? method.id}
+            </WakeButton>
+          ))}
+        </ConfigRow>
+      ) : null}
       {yoloSupported ? (
         <YoloItem>
           <ConfigLabel>{t('agent.acp.yoloLabel')}</ConfigLabel>
@@ -269,7 +409,7 @@ export function AgentChatAcpBadge() {
           )}
         </YoloItem>
       ) : null}
-      {modelOptions.length > 0 || modeOptions.length > 0 ? (
+      {modelOptions.length > 0 || modeOptions.length > 0 || thoughtOptions.length > 0 ? (
         <ConfigRow>
           {modelOptions.length > 0 ? (
             <>
@@ -279,6 +419,13 @@ export function AgentChatAcpBadge() {
                   size="small"
                   variant="borderless"
                   popupMatchSelectWidth={false}
+                  showSearch
+                  filterOption={(input, option) =>
+                    matchesModelQuery(
+                      { id: String(option?.value ?? ''), label: String(option?.label ?? '') },
+                      input.toLowerCase(),
+                    )
+                  }
                   options={modelOptions}
                   value={shownModel}
                   onChange={handleSelectModel}
@@ -300,6 +447,23 @@ export function AgentChatAcpBadge() {
                   value={shownMode}
                   onChange={handleSelectMode}
                   loading={modeLoading}
+                  disabled={view !== 'active'}
+                />
+              </SelectWrap>
+            </>
+          ) : null}
+          {thoughtOptions.length > 0 ? (
+            <>
+              <ConfigLabel>{t('agent.acp.thoughtLevelLabel')}</ConfigLabel>
+              <SelectWrap $loading={thoughtLoading}>
+                <Select
+                  size="small"
+                  variant="borderless"
+                  popupMatchSelectWidth={false}
+                  options={thoughtOptions}
+                  value={shownThought}
+                  onChange={handleSelectThought}
+                  loading={thoughtLoading}
                   disabled={view !== 'active'}
                 />
               </SelectWrap>
