@@ -203,7 +203,7 @@ export function expandUserGlob(pattern: string): string[] {
  * - 排除项：同样归一展开后加 `!` 前缀；
  * - 包含项中的 `!` 前缀视为排除（与编辑器搜索框语义一致）。
  */
-export function buildRgGlobArgs(input: { include?: string[]; exclude?: string[] }): string[] {
+export function buildRgGlobArgs(input: { include?: string[]; exclude?: string[]; pathGlobs?: string[] }): string[] {
 	const args: string[] = [];
 
 	// info 包含项中 `!` 前缀表示排除，剥离后并入排除集合
@@ -231,6 +231,20 @@ export function buildRgGlobArgs(input: { include?: string[]; exclude?: string[] 
 	}
 
 	const seen = new Set<string>();
+	// info 精确位置 glob（path 目录/文件目标）：仅锚定到搜索根，不做搜索框前缀展开
+	// info （否则 `src/utils/tools.ts` 会被逐级展开出 `**/src/**`，把单文件目标放大为整棵 src）
+	for (const pattern of input.pathGlobs ?? []) {
+		const cleaned = normalizeGlobPattern(pattern);
+		if (!cleaned) {
+			continue;
+		}
+		const anchored = anchorGlob(cleaned);
+		if (seen.has(anchored)) {
+			continue;
+		}
+		seen.add(anchored);
+		args.push('-g', anchored);
+	}
 	for (const pattern of includeRaw) {
 		for (const globArg of expandUserGlob(pattern)) {
 			for (const expanded of performBraceExpansion(globArg)) {

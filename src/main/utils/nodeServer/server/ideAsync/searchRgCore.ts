@@ -47,6 +47,8 @@ export interface RgSearchParams {
 	wholeWord?: boolean;
 	/** 包含 glob 规则 */
 	include?: string[];
+	/** 精确位置 glob（path 目录/文件目标；仅锚定到搜索根，不做搜索框前缀展开） */
+	pathGlobs?: string[];
 	/** 排除 glob 规则 */
 	exclude?: string[];
 	/** 包含隐藏文件（.github/.vscode/.env 等） */
@@ -157,8 +159,8 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 		args.push('--ignore-file-case-insensitive');
 	}
 
-	// info include/exclude 归一展开（补 **/ 前缀、锚定、花括号展开）
-	args.push(...buildRgGlobArgs({ include: input.include, exclude: input.exclude }));
+	// info path 精确位置 glob（锚定，不展开）+ include/exclude 归一展开（补 **/ 前缀、锚定、花括号展开）
+	args.push(...buildRgGlobArgs({ pathGlobs: input.pathGlobs, include: input.include, exclude: input.exclude }));
 
 	// info 大文件跳过（默认 20MB）
 	args.push('--max-filesize', String(input.maxFileSize && input.maxFileSize > 0 ? input.maxFileSize : DEFAULT_MAX_FILE_SIZE));

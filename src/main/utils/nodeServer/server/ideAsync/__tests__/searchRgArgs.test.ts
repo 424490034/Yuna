@@ -103,6 +103,20 @@ describe('buildRgGlobArgs', () => {
 		const globs = globsOf(buildRgGlobArgs({ exclude: ['**/dist', '**/dist'] }));
 		expect(globs.filter((g) => g === '!**/dist')).toHaveLength(1);
 	});
+
+	it('pathGlobs 精确锚定：不做搜索框前缀展开（防单文件目标放大为整棵祖先目录）', () => {
+		const globs = globsOf(buildRgGlobArgs({ pathGlobs: ['src/utils/tools.ts', 'src/components/Table/**'] }));
+		expect(globs).toEqual(['/src/utils/tools.ts', '/src/components/Table/**']);
+		// info 反例护栏：不得出现 `**/src/**` 这类前缀放大项
+		expect(globs).not.toContain('**/src/**');
+	});
+
+	it('pathGlobs 与 include 并存：pathGlobs 先于 include，排除最后', () => {
+		const globs = globsOf(buildRgGlobArgs({ pathGlobs: ['src/**'], include: ['*.ts'], exclude: ['dist'] }));
+		expect(globs[0]).toBe('/src/**');
+		expect(globs).toContain('**/*.ts');
+		expect(globs[globs.length - 1]).toBe('!**/dist/**');
+	});
 });
 
 describe('mergeExcludePatterns', () => {
