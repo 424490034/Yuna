@@ -49,6 +49,8 @@ export type EditorSettings = {
 	diffHideUnchangedRegions: boolean;
 	/** 编辑器顶部痕迹导航（面包屑行）显示 */
 	breadcrumbsEnabled: boolean;
+	/** 设置数据修订号（加载迁移标记，UI 不展示；历史数据缺省视为 1） */
+	settingsRev: number;
 };
 
 export const defaultEditorSettings = (): EditorSettings => ({
@@ -82,7 +84,28 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	diffShowMoves: false,
 	diffHideUnchangedRegions: false,
 	breadcrumbsEnabled: true,
+	settingsRev: EDITOR_SETTINGS_REV,
 });
+
+/** 编辑器设置当前数据修订号（加载迁移标记携带值；历史数据缺省视为 1） */
+export const EDITOR_SETTINGS_REV = 2;
+
+/**
+ * 加载编辑器设置并执行一次性迁移：
+ * 修订号 1 时代 closeEmptyGroups 开关尚未接入关闭逻辑，持久化的 false 并非用户真实选择，迁移恢复为默认 true；
+ * 迁移后数据携带当前修订号，此后用户手动关闭开关受尊重不再被迁移覆盖。
+ */
+export function migrateEditorSettingsOnLoad(loaded: Partial<EditorSettings> | null | undefined): EditorSettings {
+	const next: EditorSettings = { ...defaultEditorSettings(), ...(loaded ?? {}) };
+
+	// info 仅修订号未升级且显式为 false 时纠正（true 与字段缺失均无需迁移）
+	if ((loaded?.settingsRev ?? 1) < EDITOR_SETTINGS_REV && loaded?.closeEmptyGroups === false) {
+		next.closeEmptyGroups = true;
+	}
+	next.settingsRev = EDITOR_SETTINGS_REV;
+
+	return next;
+}
 
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
 export function editorSettingsToMonacoOptions(s: EditorSettings, readOnly: boolean): Record<string, unknown> {

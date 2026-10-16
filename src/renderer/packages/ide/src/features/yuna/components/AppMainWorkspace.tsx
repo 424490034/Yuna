@@ -230,7 +230,14 @@ import {
 import { useEditorGroupsCore } from '../hooks/useEditorGroups';
 import { useGridLayout } from './editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
-import { editorLayoutStorageKeyFor, loadEditorLayout, saveEditorLayout, type SavedEditorLayout } from './editor/editorLayoutStorage';
+import {
+  editorLayoutStorageKeyFor,
+  loadEditorLayout,
+  pruneSnapshotGhostTabs,
+  saveEditorLayout,
+  sanitizeSavedLayout,
+  type SavedEditorLayout,
+} from './editor/editorLayoutStorage';
 import { shouldRetryTabContent, TAB_CONTENT_RETRY_DELAY_MS } from './editor/tabContentRetry';
 import { EditorPartGrid } from './editor/EditorPartGrid';
 import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
@@ -1507,10 +1514,19 @@ function AppMainWorkspaceInner() {
     if (!root) {
       return;
     }
+    // info 幽灵 tabId 剪除：git 虚拟文档与不可解析 id 在实体补建时会被跳过，
+    // info 残留引用令组永久判非空、空白组无法自动回收；灌入前剪除并丢弃因此变空的组
+    const pruned = pruneSnapshotGhostTabs(saved.groups, (tid) =>
+      openTabs.some((t2) => t2.id === tid) || (!isGitErrorDocId(tid) && parseFileId(tid, folders) != null)
+    );
+    if (pruned.length === 0) {
+      // info 全部组成员皆幽灵：放弃本次恢复，回落全新单组（防 0 组态与幽灵空壳组）
+      return;
+    }
     editorGridLayout.replaceRoot(root);
-    editorGroupsApi.restoreGroups(saved.groups, saved.activeGroupId);
-    pendingLayoutRestoreRef.current = saved;
-  }, [workspace, editorGridLayout, editorGroupsApi]);
+    editorGroupsApi.restoreGroups(pruned, saved.activeGroupId);
+    pendingLayoutRestoreRef.current = { ...saved, groups: pruned };
+  }, [workspace, folders, openTabs, editorGridLayout, editorGroupsApi]);
 
   // 布局变化防抖 800ms 保存（多根序列化到窗口本地态）
   useEffect(() => {
@@ -1530,11 +1546,15 @@ function AppMainWorkspaceInner() {
           tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
         }))
         .filter((g) => g.tabIds.length > 0);
+      const grid = serializeGrid(editorGridLayout.root);
+      // info 保存侧收敛：复用 load 端同款净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
+      // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
+      const cleaned = sanitizeSavedLayout(grid, groups, editorGroupsApi.activeGroupId);
       saveEditorLayout(storageKey, {
         version: 1,
-        grid: serializeGrid(editorGridLayout.root),
-        activeGroupId: editorGroupsApi.activeGroupId,
-        groups,
+        grid: cleaned?.grid ?? grid,
+        activeGroupId: cleaned?.activeGroupId ?? editorGroupsApi.activeGroupId,
+        groups: cleaned?.groups ?? groups,
       });
     }, 800);
     return () => {
@@ -7531,11 +7551,20 @@ function AppMainWorkspaceInner() {
   const closeAllInGroupViaCloseChain = useCallback(
     (groupId: string) => {
       const g = editorGroupsApi.getGroup(groupId);
-      if (g) {
-        closeTabsInGroupViaCloseChain(groupId, g.tabIds);
+      if (!g) {
+        return;
       }
+      // info VS Code closeAllEditors 语义：对已空分组执行「关闭全部」时直接移除该组
+      // info（closeEmptyGroups 开启才移除；组数下限 1 由 removeGroup 兜底）
+      if (g.tabIds.length === 0) {
+        if (editorSettings?.closeEmptyGroups ?? true) {
+          editorGroupsApi.removeGroup(groupId);
+        }
+        return;
+      }
+      closeTabsInGroupViaCloseChain(groupId, g.tabIds);
     },
-    [editorGroupsApi, closeTabsInGroupViaCloseChain],
+    [editorGroupsApi, editorSettings, closeTabsInGroupViaCloseChain],
   );
 
   /**

@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId } from '../types/settingsNav';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
-import { defaultEditorSettings } from '../components/editor/EditorSettingsPanel';
+import { defaultEditorSettings, migrateEditorSettingsOnLoad } from '../components/editor/EditorSettingsPanel';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import {
 	coerceDefaultModel,
@@ -652,9 +652,8 @@ export function useSettings(
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
 		});
 
-		if (st?.editor) {
-			setEditorSettings({ ...defaultEditorSettings(), ...st.editor });
-		}
+		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）
+		setEditorSettings(migrateEditorSettingsOnLoad(st?.editor));
 		setTeamSettings(normalizeTeamSettings(st?.team));
 		setRoleModelSettings({
 			title: String(st?.roleModels?.title ?? '').trim() || undefined,

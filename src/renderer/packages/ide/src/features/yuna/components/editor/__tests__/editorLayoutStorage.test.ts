@@ -2,6 +2,7 @@ import {
 	EDITOR_LAYOUT_KEY,
 	editorLayoutStorageKeyFor,
 	loadEditorLayout,
+	pruneSnapshotGhostTabs,
 	saveEditorLayout,
 	type SavedEditorLayout,
 } from '../editorLayoutStorage';
@@ -154,6 +155,59 @@ describe('editorLayoutStorage', () => {
 		saveEditorLayout(KEY, saved);
 		const loaded = loadEditorLayout(KEY);
 		expect(loaded?.activeGroupId).toBe('g1');
+	});
+});
+
+describe('pruneSnapshotGhostTabs', () => {
+	/** 组快照构造（mru 缺省复制 tabIds） */
+	const group = (
+		id: string,
+		tabIds: string[],
+		activeTabId: string | null = tabIds[tabIds.length - 1] ?? null
+	): SavedEditorLayout['groups'][number] => ({ id, tabIds, activeTabId, mru: [...tabIds] });
+
+	/** 存活判定：仅 tab:alive 系列可补建实体（模拟 git 虚拟文档/不可解析 id 的跳过语义） */
+	const isAlive = (tid: string): boolean => tid.startsWith('tab:alive');
+
+	it('过滤幽灵 tabId 并保留仍有存活成员的组', () => {
+		const pruned = pruneSnapshotGhostTabs(
+			[group('g1', ['tab:alive:a', 'tab:git-error:1', 'tab:dead'])],
+			isAlive
+		);
+		expect(pruned).toEqual([group('g1', ['tab:alive:a'], 'tab:alive:a')]);
+	});
+
+	it('全部成员皆幽灵的组整体丢弃（与保存侧空组过滤同语义）', () => {
+		const pruned = pruneSnapshotGhostTabs(
+			[group('g1', ['tab:git-error:1']), group('g2', ['tab:alive:b'])],
+			isAlive
+		);
+		expect(pruned.map((g) => g.id)).toEqual(['g2']);
+	});
+
+	it('全部组皆幽灵时返回空数组（调用方回落全新单组）', () => {
+		expect(pruneSnapshotGhostTabs([group('g1', ['tab:dead'])], isAlive)).toEqual([]);
+	});
+
+	it('活动 tab 失效时回退组内最后一个存活 tab，mru 同步过滤', () => {
+		const pruned = pruneSnapshotGhostTabs(
+			[
+				{
+					id: 'g1',
+					tabIds: ['tab:alive:a', 'tab:dead'],
+					activeTabId: 'tab:dead',
+					mru: ['tab:dead', 'tab:alive:a'],
+				},
+			],
+			isAlive
+		);
+		expect(pruned).toEqual([
+			{ id: 'g1', tabIds: ['tab:alive:a'], activeTabId: 'tab:alive:a', mru: ['tab:alive:a'] },
+		]);
+	});
+
+	it('空组快照原样丢弃且不产生残缺结构', () => {
+		expect(pruneSnapshotGhostTabs([group('g1', [])], isAlive)).toEqual([]);
 	});
 });
 
