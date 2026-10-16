@@ -65,6 +65,7 @@ export const FilePreview = ({
       footer={null}
       width={800}
       destroyOnClose
+      zIndex={16000}
     >
       <ContentWrapper>
         {loading ? (
