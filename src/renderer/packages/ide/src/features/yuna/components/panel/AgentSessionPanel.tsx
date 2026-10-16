@@ -401,6 +401,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 										role="option"
 										aria-selected={rowSelected}
 										disabled={!canPick}
+										title={agent.title}
 										className={`ref-agent-session-agent-row ${rowSelected ? 'is-active' : ''}`}
 										onClick={() => onSelectAgent?.(agent.id)}
 									>
@@ -447,7 +448,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 					<header className="ref-agent-session-single-head">
 					<div className="ref-agent-session-single-title-stack">
 						<span className="ref-agent-session-kicker">{t('agent.session.kicker')}</span>
-						<strong className="ref-agent-session-single-title">{selectedAgent.title}</strong>
+						<strong className="ref-agent-session-single-title" title={selectedAgent.title}>{selectedAgent.title}</strong>
 						<span className={`ref-agent-session-status ref-agent-session-status--${selectedAgent.status}`}>
 							{statusLabel(t, selectedAgent.status)}
 						</span>
