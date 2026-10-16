@@ -38,6 +38,10 @@ export const UNREADY_DIAGNOSTICS_CONTEXT: LspDiagnosticsContext = {
 	documentSynced: false,
 };
 
+/** 预热窗口内的弱提示（agent 诊断快速路径：不阻塞等待预热完成，引导稍后重试） */
+export const LSP_WARMING_HINT =
+	'lsp diagnostics warming up: language service is initializing (takes a few seconds); retry this call shortly — it will be fast once warm.';
+
 /** 判定诊断可信度（顺序：工作区 → 工程配置 → 文档同步，返回首个不满足项） */
 export function evaluateDiagnosticsTrust(ctx: LspDiagnosticsContext): LspDiagnosticsTrust {
 	if (!ctx.workspaceOpen) {

@@ -72,6 +72,7 @@ import { formatLspDiagnosticsNoticeIfReady } from './lspDiagnosticsNoticeCore';
 import {
   describeDiagnosticsSuppression,
   evaluateDiagnosticsTrust,
+  LSP_WARMING_HINT,
   shouldEmitLspDiagnostics,
 } from '../lsp/lspDiagnosticsReadiness';
 import { ReadLoopTracker } from './readLoopGuardCore';
@@ -152,8 +153,20 @@ import {
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
 // info IDE 文件工具灰度接入（IDE 模式替换 read_file/write_file/edit_file/glob/grep 五件）
-import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
-import { buildIdeNativeToolEntries, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
+import { getAiToolsMode, getSpeculativeExecutionSettings } from '../../../ai/tools/ide/ideToolsConfig';
+import { createSpeculativeReadHost } from './speculativeReadHost';
+import { isSpeculativeReadScopeActive } from './speculativeReadScope';
+import {
+  createSpeculativeReadToolBinding,
+  type SpeculativeReadToolBinding,
+} from './speculativeReadToolBinding';
+import {
+  getActiveSpeculativeCoordinator,
+  openSpeculativeReadSession,
+  registerSpeculativeReadSetup,
+  speculativeReadCoordinatorKey,
+} from './speculativeReadSession';
+import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   buildKnowledgeBaseSection,
@@ -324,11 +337,14 @@ import {
   renderReadFileWithLineNumbers,
   resolveEditMatch,
   filterGlobMatchesAll,
+  windowGlobMatchesPerRoot,
+  globWindowNotice,
   sortPathsByMtimeDesc,
   GREP_TYPE_EXTENSIONS,
   READ_DEFAULT_LIMIT,
   READ_MAX_BYTES,
   GLOB_MAX_RESULTS,
+  GLOB_STAT_WINDOW,
 } from './workspaceToolsCore';
 import {
   readTextFileSyncWithMetadata,
@@ -492,7 +508,8 @@ import {
   assembleAdaptivePromptSections,
   buildIdePromptDescriptor,
 } from './idePromptAssemblerCore';
-import { stableToolOrder } from './toolDefinitionStabilityCore';
+import { orderedToolNamesForWire } from './toolDefinitionStabilityCore';
+import { clearIdeToolDefCaches, getThreadIdeToolDefCache } from './ideToolDefCache';
 import {
   recordSkillUsage,
   recordSkillSuccessRate,
@@ -2662,6 +2679,35 @@ function readIdeRetryFallbackSettings(): {
 }
 
 /**
+ * 计算线程首次记忆召回块（线程内只召回一次：结果由调用方落线程快照跨轮复用）。
+ * 辅助模型配置缺失/解析失败不再零召回：启发式打分兜底（召回与模型可用性解耦）；
+ * LLM 精选超时/失败由 memory 层熔断冷却，冷却期内直接启发式
+ */
+async function computeTurnRecallBlock(
+  workspaceRoot: string,
+  queryText: string,
+  threadId?: string,
+): Promise<string> {
+  // info 记忆模型解析：角色模型 > 会话级覆盖 > 全局默认（辅助调用跟随用户当前会话选择）
+  // info 反向依赖 chatRpc 走动态导入（chatRpc 静态依赖本模块，禁止静态反向引用）
+  const threadModelOverride = threadId
+    ? (await import('../../../nodeServer/server/ideAsync/chatRpc'))
+        .readIdeThreadModelOverride(threadId)
+    : '';
+  const auxModelId =
+    resolveIdeAuxiliaryModelId('memory') || threadModelOverride || undefined;
+  const resolution = resolveIdeModelRuntimeConfig(auxModelId, threadId);
+  // info 配置解析失败走启发式（不再零召回）
+  const config =
+    resolution.ok && 'config' in resolution ? resolution.config : undefined;
+  return await buildRelevantMemoryContext({
+    workspaceRoot,
+    query: queryText,
+    config,
+  });
+}
+
+/**
  * 组装本轮 system 追加块（技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文 / 设置域规则三 scope）
  * @param workspaceFiles 可选的工作区文件列表（同轮已枚举时传入复用；缺省时内部自枚举）
  * @param threadId 会话线程 id（透传用于记忆角色模型解析派生每线程稳定 opencode 会话/请求 id）
@@ -2684,6 +2730,27 @@ async function buildTurnSystemAppend(
   readableRoots: string[];
 }> {
   try {
+    // info 记忆召回并行层：与其余装配并发启动（线程内只召回一次：
+    // info 首次计算后落线程快照，后续轮复用同一块字节零等待、零重复调用）
+    const recallBlockPromise: Promise<string> = (async () => {
+      try {
+        const queryText = userText.trim().slice(0, 2000);
+        if (!queryText) {
+          return '';
+        }
+        // info 无 threadId 降级路径：不落线程快照，直接计算
+        if (!threadId) {
+          return await computeTurnRecallBlock(workspaceRoot, queryText);
+        }
+        return await threadRecallBlockCache.get(
+          `${threadId}\u0000recall`,
+          () => computeTurnRecallBlock(workspaceRoot, queryText, threadId),
+        );
+      } catch {
+        // info 相关性检索失败静默（不阻断本轮装配）
+        return '';
+      }
+    })();
     const [diskSkills, rules, gitBlock, subagentPool] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
       loadWorkspaceRules(workspaceRoot),
@@ -2820,36 +2887,10 @@ async function buildTurnSystemAppend(
     if (subagentsBlock) {
       blocks.push(subagentsBlock);
     }
-    // info 相关性记忆精选注入（LLM 精选 + 启发式兜底）随每轮 query 变化 → 归入轮次易变块
-    try {
-      const queryText = userText.trim().slice(0, 2000);
-      if (queryText) {
-        // info 记忆模型解析：角色模型 > 会话级覆盖 > 全局默认（辅助调用跟随用户当前会话选择）
-        // info 反向依赖 chatRpc 走动态导入（chatRpc 静态依赖本模块，禁止静态反向引用）
-        const threadModelOverride = threadId
-          ? (await import('../../../nodeServer/server/ideAsync/chatRpc'))
-              .readIdeThreadModelOverride(threadId)
-          : '';
-        const auxModelId =
-          resolveIdeAuxiliaryModelId('memory') || threadModelOverride || undefined;
-        const resolution = resolveIdeModelRuntimeConfig(
-          auxModelId,
-          threadId,
-        );
-        const relevantBlock =
-          resolution.ok && 'config' in resolution
-            ? await buildRelevantMemoryContext({
-                workspaceRoot,
-                query: queryText,
-                config: resolution.config,
-              })
-            : null;
-        if (relevantBlock) {
-          turnContextBlocks.push(relevantBlock);
-        }
-      }
-    } catch {
-      /* 相关性检索失败静默 */
+    // info 相关性记忆精选注入（线程内召回一次，跨轮复用同一块字节）→ 归入轮次易变块
+    const relevantBlock = await recallBlockPromise;
+    if (relevantBlock) {
+      turnContextBlocks.push(relevantBlock);
     }
     return {
       // info 动态尾同受端到端总断路器约束（规则/技能/子代理清单块聚合防线）
@@ -3104,25 +3145,28 @@ const MULTI_ROOT_ENUMERATE_OPTS = {
 };
 
 /**
- * 多根候选集组装：主根相对路径条目 + 参考项目根「根绝对路径 + / + 相对」绝对路径条目。
+ * 多根候选集分组：主根相对路径条目一组 + 各参考项目根「根绝对路径 + / + 相对」绝对路径条目各一组。
  * 参考候选以绝对路径形态天然与主根相对模式隔离（相对 scope/pattern 不会误命中）。
+ * 分组形态供 glob 每根独立过滤与窗口预截断（参考根结果不因主根命中过多被挤占）
  */
-function collectMultiRootCandidateFiles(
+function collectMultiRootCandidateGroups(
   workspaceRoot: string | undefined,
   referenceRoots?: string[],
-): string[] {
-  const mainFiles = workspaceRoot
-    ? listWorkspaceRelativeFiles(workspaceRoot, Infinity, MULTI_ROOT_ENUMERATE_OPTS)
-    : [];
-  const refFiles = (referenceRoots ?? [])
-    .filter((r) => r && r.trim())
-    .flatMap((r) => {
-      const prefix = `${path.resolve(r).replace(/\\/g, '/').replace(/\/+$/, '')}/`;
-      return listWorkspaceRelativeFiles(r, Infinity, MULTI_ROOT_ENUMERATE_OPTS).map(
+): string[][] {
+  const groups: string[][] = [];
+  if (workspaceRoot) {
+    groups.push(listWorkspaceRelativeFiles(workspaceRoot, Infinity, MULTI_ROOT_ENUMERATE_OPTS));
+  }
+  for (const root of referenceRoots ?? []) {
+    if (!root || !root.trim()) continue;
+    const prefix = `${path.resolve(root).replace(/\\/g, '/').replace(/\/+$/, '')}/`;
+    groups.push(
+      listWorkspaceRelativeFiles(root, Infinity, MULTI_ROOT_ENUMERATE_OPTS).map(
         (rel) => `${prefix}${rel}`,
-      );
-    });
-  return [...mainFiles, ...refFiles];
+      ),
+    );
+  }
+  return groups;
 }
 
 /**
@@ -3195,6 +3239,50 @@ function getIdeKnowledgeBaseToolSet(): Record<string, unknown> {
 }
 
 /** 构建当前工作区的 agent 工具集（web 搜索/抓取 + 工作区记忆读取 + 文件写入 + MCP 授权工具） */
+/** 工具定义缓存指纹输入（覆盖全部定义层输入；任一字段变化即按新指纹重建定义） */
+interface IdeToolDefFingerprintInput {
+  /** 工作区根（缺省无工作区：文件类工具不注册） */
+  workspaceRoot?: string;
+  /** 线程 id（goal 工具条件注册与线程态输入） */
+  threadId?: string;
+  /** 是否携带交互上下文（写类/交互类工具条件注册） */
+  hasInteraction: boolean;
+  /** 本轮会话模式（plan 门控） */
+  mode?: string;
+  /** 线程是否挂载启用态 goal（goal 工具条件注册） */
+  goalEnabled: boolean;
+  /** 适配器工具模式（ide 档替换五件套） */
+  toolsMode: string;
+  /** 多根工作区参考根（描述呈现与候选扩展） */
+  referenceRoots?: string[];
+  /** 可写额外根（写类白名单扩展） */
+  writableExtraRoots?: string[];
+  /** 只读额外根（读类白名单扩展） */
+  extraReadableRoots?: string[];
+  /** 提示词覆盖映射（定义描述文本可能被覆盖） */
+  promptOverrides: unknown;
+}
+
+/**
+ * 构建工具定义缓存指纹（JSON 序列化定序，覆盖全部定义层输入）。
+ * @param input 指纹输入快照
+ * @returns 指纹串
+ */
+function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
+  return JSON.stringify([
+    input.workspaceRoot ?? '',
+    input.threadId ?? '',
+    input.hasInteraction ? 1 : 0,
+    input.mode ?? '',
+    input.goalEnabled ? 1 : 0,
+    input.toolsMode,
+    (input.referenceRoots ?? []).join('\u0001'),
+    (input.writableExtraRoots ?? []).join('\u0001'),
+    (input.extraReadableRoots ?? []).join('\u0001'),
+    input.promptOverrides,
+  ]);
+}
+
 export async function buildIdeToolSet(
   workspaceRoot?: string,
   threadId?: string,
@@ -3222,10 +3310,13 @@ export async function buildIdeToolSet(
   /** 多根工作区参考项目根（glob/grep 候选扩展 + 工具描述呈现；只读寻址用绝对路径） */
   referenceRoots?: string[],
 ): Promise<ToolSet> {
+  // info Web 工具条目单次构建复用（name 与 tool 同源产物，避免重复构建）
+  const webSearchEntry = createWebSearchToolEntry();
+  const webFetchEntry = createWebFetchToolEntry();
   // info let：MCP 工具超阈值延迟装配时整体替换为剥离后的瘦身副本
   let set: Record<string, unknown> = {
-    [createWebSearchToolEntry().name]: createWebSearchToolEntry().tool,
-    [createWebFetchToolEntry().name]: createWebFetchToolEntry().tool,
+    [webSearchEntry.name]: webSearchEntry.tool,
+    [webFetchEntry.name]: webFetchEntry.tool,
   };
   // info 知识库只读工具直挂：kb__list / kb__search / kb__read / kb__tree / kb__grep
   // info 不走 MCP 通路的原因：① MCP 工具数超阈值会被 deferredMcpTools 全部剥离，需先 tool_search 发现；
@@ -3234,18 +3325,40 @@ export async function buildIdeToolSet(
   Object.assign(set, getIdeKnowledgeBaseToolSet());
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
-    set['memory_read'] = aiTool({
-      description: catalogPromptText(
-        'tool.memoryRead',
-        'Read the full content of a workspace memory note by its filename ' +
-        '(as listed in the memory index). Use it to recall previously stored project knowledge.',
-      ),
-      inputSchema: z.object({
-        filename: z
-          .string()
-          .min(1)
-          .describe('Memory note filename from the memory index'),
+    // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
+    const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
+    // info 定义层缓存（线程×指纹，omp createTools 每会话构建一次的等价映射）：
+    // info description/inputSchema 按指纹缓存跨轮复用（护 provider 前缀缓存字节稳定）；
+    // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
+    const toolDefs = getThreadIdeToolDefCache(
+      threadId ?? '',
+      buildIdeToolDefFingerprint({
+        workspaceRoot,
+        threadId,
+        hasInteraction: interaction !== undefined,
+        mode,
+        goalEnabled: goalRuntimeEntry?.peekState()?.enabled === true,
+        toolsMode: getAiToolsMode(),
+        referenceRoots,
+        writableExtraRoots,
+        extraReadableRoots,
+        promptOverrides: readPromptOverrides(),
       }),
+    );
+    set['memory_read'] = aiTool({
+      ...toolDefs.get('memory_read', () => ({
+        description: catalogPromptText(
+          'tool.memoryRead',
+          'Read the full content of a workspace memory note by its filename ' +
+          '(as listed in the memory index). Use it to recall previously stored project knowledge.',
+        ),
+        inputSchema: z.object({
+          filename: z
+            .string()
+            .min(1)
+            .describe('Memory note filename from the memory index'),
+        }),
+      })),
       execute: async (input: { filename: string }): Promise<string> => {
         const content = await readMemoryTopicFile(
           workspaceRoot,
@@ -3260,32 +3373,35 @@ export async function buildIdeToolSet(
     });
     // info goal 工具条件注册（IDE #enterGoalMode 动态并集等价，PAR-56）：
     // info 线程挂 enabled goal 时注册单 goal 工具（五 op 模型通道；未挂载不注册即模型不可见）
-    const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
     if (goalRuntimeEntry?.peekState()?.enabled) {
       const goalEntry = createGoalToolEntry(goalRuntimeEntry);
       set[goalEntry.name] = aiTool({
-        description: goalEntry.description,
-        inputSchema: goalEntry.inputSchema,
+        ...toolDefs.get(goalEntry.name, () => ({
+          description: goalEntry.description,
+          inputSchema: goalEntry.inputSchema,
+        })),
         execute: async (input) => goalEntry.execute(input),
       });
     }
     // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
-      description:
-        catalogPromptText(
-          'tool.listDir',
-          'List the entries of a workspace directory (single level, directories first). ' +
-          'Use it to explore the workspace structure before glob/grep. ' +
-          'Use workspace-relative paths; omit relPath to list the workspace root.',
-        ) +
-        // info 多根工作区：参考项目根可用绝对路径列举（与 glob/grep 描述提示一致）
-        renderReferenceRootsHint(referenceRoots),
-      inputSchema: z.object({
-        relPath: z
-          .string()
-          .optional()
-          .describe('Workspace-relative directory path, e.g. "src/components"; defaults to the workspace root'),
-      }),
+      ...toolDefs.get('list_dir', () => ({
+        description:
+          catalogPromptText(
+            'tool.listDir',
+            'List the entries of a workspace directory (single level, directories first). ' +
+            'Use it to explore the workspace structure before glob/grep. ' +
+            'Use workspace-relative paths; omit relPath to list the workspace root.',
+          ) +
+          // info 多根工作区：参考项目根可用绝对路径列举（与 glob/grep 描述提示一致）
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          relPath: z
+            .string()
+            .optional()
+            .describe('Workspace-relative directory path, e.g. "src/components"; defaults to the workspace root'),
+        }),
+      })),
       execute: async (input: { relPath?: string }): Promise<string> => {
         const normalized = (input.relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
         const abs = path.resolve(workspaceRoot, normalized);
@@ -3327,43 +3443,45 @@ export async function buildIdeToolSet(
     });
     // info 工作区文件读取工具：带行号分页读取（模型自行读代码用；仅工作区内路径）
     set['read_file'] = aiTool({
-      description:
-        'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
-        'configs, and docs before making changes. Use workspace-relative paths. ' +
-        'Defaults to 2000 lines per page; use offset to page through longer files. ' +
-        'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.' +
-        // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
-        renderReferenceRootsHint(referenceRoots),
-      inputSchema: z.object({
-        relPath: z
-          .string()
-          .min(1)
-          .describe('Workspace-relative file path, e.g. "src/index.ts"'),
-        offset: z
-          .number()
-          .optional()
-          .describe('1-based start line (default 1)'),
-        limit: z
-          .number()
-          .optional()
-          .describe(`Max lines to return (default ${READ_DEFAULT_LIMIT})`),
-        // info 兼容参数（部分模型习惯使用）：起止行号，换算为 offset/limit 生效
-        start_line: z
-          .number()
-          .optional()
-          .describe('Alias of offset (1-based start line)'),
-        end_line: z
-          .number()
-          .optional()
-          .describe('Inclusive end line (converted to limit)'),
-        // info 结构折叠大纲：大文件先看骨架（函数/类体折叠为行区间），再按行区间定向读取正文
-        outline: z
-          .boolean()
-          .optional()
-          .describe(
-            'Return a folded structural outline (function/class bodies elided as line ranges) instead of the file content. Use it to survey large source files, then read specific ranges by offset/limit. Falls back to normal content when the language is unsupported.',
-          ),
-      }),
+      ...toolDefs.get('read_file', () => ({
+        description:
+          'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
+          'configs, and docs before making changes. Use workspace-relative paths. ' +
+          'Defaults to 2000 lines per page; use offset to page through longer files. ' +
+          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.' +
+          // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          relPath: z
+            .string()
+            .min(1)
+            .describe('Workspace-relative file path, e.g. "src/index.ts"'),
+          offset: z
+            .number()
+            .optional()
+            .describe('1-based start line (default 1)'),
+          limit: z
+            .number()
+            .optional()
+            .describe(`Max lines to return (default ${READ_DEFAULT_LIMIT})`),
+          // info 兼容参数（部分模型习惯使用）：起止行号，换算为 offset/limit 生效
+          start_line: z
+            .number()
+            .optional()
+            .describe('Alias of offset (1-based start line)'),
+          end_line: z
+            .number()
+            .optional()
+            .describe('Inclusive end line (converted to limit)'),
+          // info 结构折叠大纲：大文件先看骨架（函数/类体折叠为行区间），再按行区间定向读取正文
+          outline: z
+            .boolean()
+            .optional()
+            .describe(
+              'Return a folded structural outline (function/class bodies elided as line ranges) instead of the file content. Use it to survey large source files, then read specific ranges by offset/limit. Falls back to normal content when the language is unsupported.',
+            ),
+        }),
+      })),
       execute: async (input: {
         relPath: string;
         offset?: number;
@@ -3392,8 +3510,8 @@ export async function buildIdeToolSet(
             return `error: file too large (${stat.size} bytes > ${READ_MAX_BYTES}); oversized files are not readable as text`;
           }
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
-          // info 指纹缓存：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO（推测执行思想落地）
-          const meta = readFileTextWithFingerprintCache(abs, stat);
+          // info 指纹缓存（异步读，在途去重）：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO
+          const meta = await readFileTextWithFingerprintCache(abs, stat);
           // info 结构折叠大纲（可选）：大文件按语法块折叠返回，模型据行区间定向读取正文，省上下文；
           // info 语言不可解析/文件过小时回落常规分页读取（buildReadOutline 返回 null）
           if (input.outline === true) {
@@ -3447,13 +3565,16 @@ export async function buildIdeToolSet(
               ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
               : '';
           // info 重读环路提示（K2）：同路径连续相同输出达阈值注入指引（防连环重读烧 token；
-          // tracker 会话级跨轮存活，内容变化即重置）
+          // info tracker 会话级跨轮存活，内容变化即重置）；
+          // info 推测读作用域内跳过（认领提交时由绑定回调补记，丢弃则不记）
           const readOutput = `${header}${rendered.text}${footer}`;
-          const loopNotice = getReadLoopTracker(threadId ?? '').record(
-            threadId ?? '',
-            normalized,
-            readOutput,
-          );
+          const loopNotice = isSpeculativeReadScopeActive()
+            ? null
+            : getReadLoopTracker(threadId ?? '').record(
+                threadId ?? '',
+                normalized,
+                readOutput,
+              );
           return loopNotice ? `${readOutput}\n\n${loopNotice}` : readOutput;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
@@ -3462,21 +3583,23 @@ export async function buildIdeToolSet(
     });
     // info 图片查看工具：工作区图片读为 file-data 多模态回注（只读工具）
     set['view_image'] = aiTool({
-      description:
-        'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
-        'Use it to inspect UI screenshots, mockups, and diagrams referenced in the workspace.' +
-        // info 多根工作区：参考项目图片可用绝对路径查看（与 glob/grep 描述提示一致）
-        renderReferenceRootsHint(referenceRoots),
-      inputSchema: z.object({
-        relPath: z
-          .string()
-          .min(1)
-          .describe('Workspace-relative image path, e.g. "docs/flow.png"'),
-        detail: z
-          .enum(['original'])
-          .optional()
-          .describe('Detail level (only "original" supported)'),
-      }),
+      ...toolDefs.get('view_image', () => ({
+        description:
+          'View a workspace image file (png/jpg/jpeg/gif/webp) by loading it into your visual context. ' +
+          'Use it to inspect UI screenshots, mockups, and diagrams referenced in the workspace.' +
+          // info 多根工作区：参考项目图片可用绝对路径查看（与 glob/grep 描述提示一致）
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          relPath: z
+            .string()
+            .min(1)
+            .describe('Workspace-relative image path, e.g. "docs/flow.png"'),
+          detail: z
+            .enum(['original'])
+            .optional()
+            .describe('Detail level (only "original" supported)'),
+        }),
+      })),
       execute: async (input: { relPath: string; detail?: 'original' }) => {
         const normalized = input.relPath.replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
@@ -3525,35 +3648,37 @@ export async function buildIdeToolSet(
     });
     // info 工作区 glob 查找工具：按模式匹配文件路径（复用 @ 引用的文件枚举语义）
     set['glob'] = aiTool({
-      description:
-        'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.{json,md}", "src/[ab]*.ts"). ' +
-        'Supports ** (cross-directory), * , ?, {a,b} alternation and [abc] character classes. ' +
-        'Returns sorted workspace-relative paths, up to 100 matches.' +
-        // info 多根工作区：参考项目以绝对路径寻址（候选与结果均带绝对路径）
-        renderReferenceRootsHint(referenceRoots),
-      inputSchema: z.object({
-        pattern: z
-          .string()
-          .min(1)
-          .describe(
-            'Glob pattern relative to workspace root (or to `path` when provided)',
-          ),
-        path: z
-          .string()
-          .optional()
-          .describe(
-            'Optional subdirectory (workspace-relative) to scope the search',
-          ),
-      }),
+      ...toolDefs.get('glob', () => ({
+        description:
+          'Find workspace files by glob pattern (e.g. "src/**/*.ts", "**/*.{json,md}", "src/[ab]*.ts"). ' +
+          'Supports ** (cross-directory), * , ?, {a,b} alternation and [abc] character classes. ' +
+          'Returns sorted workspace-relative paths, up to 100 matches.' +
+          // info 多根工作区：参考项目以绝对路径寻址（候选与结果均带绝对路径）
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          pattern: z
+            .string()
+            .min(1)
+            .describe(
+              'Glob pattern relative to workspace root (or to `path` when provided)',
+            ),
+          path: z
+            .string()
+            .optional()
+            .describe(
+              'Optional subdirectory (workspace-relative) to scope the search',
+            ),
+        }),
+      })),
       execute: async (input: {
         pattern: string;
         path?: string;
       }): Promise<string> => {
         // info 点开头目录纳入枚举（glob 忽略语义）
-        // info 无上限全量枚举：候选不截断，结果按 GLOB_MAX_RESULTS 截断——
+        // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
-        // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集
-        const files = collectMultiRootCandidateFiles(workspaceRoot, referenceRoots);
+        // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集，按根分组
+        const candidateGroups = collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
         // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
@@ -3578,13 +3703,18 @@ export async function buildIdeToolSet(
         const effectivePattern = scopeDir
           ? `${scopeDir}/${input.pattern}`
           : input.pattern;
-        // info 全量命中（不截断）：先 mtime 降序重排再截断——最近改动文件不因字典序丢出窗口（K4）
-        const allHits = filterGlobMatchesAll(files, effectivePattern, {
-          caseInsensitive: process.platform === 'win32',
-        });
+        // info 每根独立过滤（根内字典序）：窗口按根生效，参考根不因主根命中过多被挤出
+        const perRootMatches = candidateGroups.map((group) =>
+          filterGlobMatchesAll(group, effectivePattern, {
+            caseInsensitive: process.platform === 'win32',
+          }),
+        );
+        // info 截断先行：仅对每根窗口内条目 stat 与 mtime 降序重排——
+        // info stat 数封顶（不随全量命中增长）；窗口内保持热度优先（K4），窗口外条目不参与排序
+        const { windows, totalMatches, windowApplied } = windowGlobMatchesPerRoot(perRootMatches);
         // info mtime 批量 stat（失败项 mtime=null 排尾部，不阻塞结果）
         const hitsWithMtime = await Promise.all(
-          allHits.map(async (rel) => {
+          windows.flat().map(async (rel) => {
             const absRel = resolveCandidateAbsPath(workspaceRoot, rel);
             try {
               return { rel, mtimeMs: (await fs.stat(absRel)).mtimeMs };
@@ -3594,7 +3724,6 @@ export async function buildIdeToolSet(
           }),
         );
         const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
-        const totalMatches = sortedHits.length;
         const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
           return 'No files matched. Check the pattern spelling or broaden the glob (e.g. use ** to cross directories).';
@@ -3603,38 +3732,44 @@ export async function buildIdeToolSet(
           totalMatches > hits.length
             ? `Found ${totalMatches} files (showing first ${hits.length})\n`
             : '';
-        return header + hits.join('\n');
+        // info 命中超窗时附提示：热度排序仅覆盖窗口内，防窗口外漏出被误读为不存在
+        const notice = windowApplied
+          ? `\n\n${globWindowNotice(GLOB_STAT_WINDOW, totalMatches)}`
+          : '';
+        return header + hits.join('\n') + notice;
       },
     });
     // info 工作区内容搜索工具：ripgrep 引擎（共享 searchRgCore）
     // info （大小写默认敏感、默认遵循 .gitignore、skip 分页、文件窗口/per-file 上限、行范围选择器）
     set['grep'] = aiTool({
-      description:
-        'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
-        'Default case-sensitive and respects .gitignore. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
-        'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
-        'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command.' +
-        renderReferenceRootsHint(referenceRoots),
-      inputSchema: z.object({
-        pattern: z.string().min(1).describe('Regular expression (Rust regex; PCRE via auto engine)'),
-        path: z
-          .string()
-          .optional()
-          .describe('`;`-separated file/dir/glob targets (default "."); each may carry a `:N-M` line-range selector'),
-        case: z.boolean().optional().describe('Case-sensitive match (default true)'),
-        gitignore: z.boolean().optional().describe('Respect .gitignore/.ignore (default true)'),
-        skip: z.number().optional().describe('Skip the first N matched files (pagination)'),
-        type: z
-          .string()
-          .optional()
-          .describe(
-            `Language type filter (e.g. ${Object.keys(GREP_TYPE_EXTENSIONS).slice(0, 8).join('/')})`,
-          ),
-        glob: z
-          .string()
-          .optional()
-          .describe('Additional glob filter (space or comma separated patterns)'),
-      }),
+      ...toolDefs.get('grep', () => ({
+        description:
+          'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
+          'Default case-sensitive and respects .gitignore. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
+          'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
+          'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command.' +
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          pattern: z.string().min(1).describe('Regular expression (Rust regex; PCRE via auto engine)'),
+          path: z
+            .string()
+            .optional()
+            .describe('`;`-separated file/dir/glob targets (default "."); each may carry a `:N-M` line-range selector'),
+          case: z.boolean().optional().describe('Case-sensitive match (default true)'),
+          gitignore: z.boolean().optional().describe('Respect .gitignore/.ignore (default true)'),
+          skip: z.number().optional().describe('Skip the first N matched files (pagination)'),
+          type: z
+            .string()
+            .optional()
+            .describe(
+              `Language type filter (e.g. ${Object.keys(GREP_TYPE_EXTENSIONS).slice(0, 8).join('/')})`,
+            ),
+          glob: z
+            .string()
+            .optional()
+            .describe('Additional glob filter (space or comma separated patterns)'),
+        }),
+      })),
       execute: async (input: {
         pattern: string;
         path?: string;
@@ -3753,17 +3888,19 @@ export async function buildIdeToolSet(
     });
     // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
     set['lsp_diagnostics'] = aiTool({
-      description:
-        'Get TypeScript/JavaScript diagnostics (syntax + semantic errors) for a workspace file. ' +
-        'Use it after editing code to verify there are no compile errors.',
-      inputSchema: z.object({
-        relPath: z
-          .string()
-          .min(1)
-          .describe(
-            'Workspace-relative file path to check, e.g. "src/utils/index.ts"',
-          ),
-      }),
+      ...toolDefs.get('lsp_diagnostics', () => ({
+        description:
+          'Get TypeScript/JavaScript diagnostics (syntax + semantic errors) for a workspace file. ' +
+          'Use it after editing code to verify there are no compile errors.',
+        inputSchema: z.object({
+          relPath: z
+            .string()
+            .min(1)
+            .describe(
+              'Workspace-relative file path to check, e.g. "src/utils/index.ts"',
+            ),
+        }),
+      })),
       execute: async (input: { relPath: string }): Promise<string> => {
         // info 前置校验：文件不存在或非 TS/JS 源文件时直接报错（LSP 对此类输入恒返回空诊断，会造成假阴性）
         const absPath = path.resolve(workspaceRoot, input.relPath);
@@ -3777,7 +3914,12 @@ export async function buildIdeToolSet(
           const report = await lspService.diagnosticsReport(
             workspaceRoot,
             input.relPath,
+            { fastFailWhenWarming: true },
           );
+          // info 预热窗口：不阻塞等待预热完成，快速弱提示引导稍后重试
+          if (report.warming) {
+            return LSP_WARMING_HINT;
+          }
           // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
           const trust = evaluateDiagnosticsTrust(report.context);
           if (!shouldEmitLspDiagnostics(trust)) {
@@ -3798,46 +3940,48 @@ export async function buildIdeToolSet(
       },
     });
     set['lsp'] = aiTool({
-      description:
-        'TypeScript/JavaScript language-service operations. ' +
-        'diagnostics: syntax+semantic errors for a file; definition/references/implementation: resolve positions (1-based line/character); ' +
-        'hover: type info at a position; symbols: workspace-wide symbol search by name query; ' +
-        'documentSymbol: list symbols (name/line/kind) inside a file.',
-      inputSchema: z.object({
-        operation: z
-          .enum([
-            'diagnostics',
-            'definition',
-            'references',
-            'implementation',
-            'hover',
-            'symbols',
-            'documentSymbol',
-          ])
-          .describe('Language-service operation'),
-        relPath: z
-          .string()
-          .optional()
-          .describe(
-            'Workspace-relative file (required for all except symbols)',
-          ),
-        line: z
-          .number()
-          .optional()
-          .describe(
-            '1-based line (definition/references/implementation/hover)',
-          ),
-        character: z
-          .number()
-          .optional()
-          .describe(
-            '1-based column (definition/references/implementation/hover)',
-          ),
-        query: z
-          .string()
-          .optional()
-          .describe('Symbol name query (symbols operation)'),
-      }),
+      ...toolDefs.get('lsp', () => ({
+        description:
+          'TypeScript/JavaScript language-service operations. ' +
+          'diagnostics: syntax+semantic errors for a file; definition/references/implementation: resolve positions (1-based line/character); ' +
+          'hover: type info at a position; symbols: workspace-wide symbol search by name query; ' +
+          'documentSymbol: list symbols (name/line/kind) inside a file.',
+        inputSchema: z.object({
+          operation: z
+            .enum([
+              'diagnostics',
+              'definition',
+              'references',
+              'implementation',
+              'hover',
+              'symbols',
+              'documentSymbol',
+            ])
+            .describe('Language-service operation'),
+          relPath: z
+            .string()
+            .optional()
+            .describe(
+              'Workspace-relative file (required for all except symbols)',
+            ),
+          line: z
+            .number()
+            .optional()
+            .describe(
+              '1-based line (definition/references/implementation/hover)',
+            ),
+          character: z
+            .number()
+            .optional()
+            .describe(
+              '1-based column (definition/references/implementation/hover)',
+            ),
+          query: z
+            .string()
+            .optional()
+            .describe('Symbol name query (symbols operation)'),
+        }),
+      })),
       execute: async (input: {
         operation:
           | 'diagnostics'
@@ -3883,7 +4027,12 @@ export async function buildIdeToolSet(
               const report = await lspService.diagnosticsReport(
                 workspaceRoot,
                 input.relPath,
+                { fastFailWhenWarming: true },
               );
+              // info 预热窗口：不阻塞等待预热完成，快速弱提示引导稍后重试
+              if (report.warming) {
+                return LSP_WARMING_HINT;
+              }
               // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
               const trust = evaluateDiagnosticsTrust(report.context);
               if (!shouldEmitLspDiagnostics(trust)) {
@@ -3986,30 +4135,32 @@ export async function buildIdeToolSet(
     });
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
-      description:
-        'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
-        'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
-        'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
-        'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
-        'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
-        'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
-        'the full result is delivered as a new message when done — do not re-run it. Pass async:true to background immediately. ' +
-        'Requires user approval before each execution.' +
-        // info 多根工作区：cwd 固定主项目根，操作参考项目需命令内 cd（参考根列表呈现）
-        (renderReferenceRootsHint(referenceRoots)
-          ? ' The working directory is the MAIN project root; to operate on a reference project, cd into its absolute path within the command.'
-          : ''),
-      inputSchema: z.object({
-        command: z.string().min(1).describe('Shell command to execute'),
-        timeoutMs: z
-          .number()
-          .optional()
-          .describe(`Timeout in ms (default 120000, max 600000; foreground waiting only)`),
-        async: z
-          .boolean()
-          .optional()
-          .describe('Background immediately without foreground waiting'),
-      }),
+      ...toolDefs.get('run_command', () => ({
+        description:
+          'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
+          'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
+          'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
+          'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
+          'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
+          'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
+          'the full result is delivered as a new message when done — do not re-run it. Pass async:true to background immediately. ' +
+          'Requires user approval before each execution.' +
+          // info 多根工作区：cwd 固定主项目根，操作参考项目需命令内 cd（参考根列表呈现）
+          (renderReferenceRootsHint(referenceRoots)
+            ? ' The working directory is the MAIN project root; to operate on a reference project, cd into its absolute path within the command.'
+            : ''),
+        inputSchema: z.object({
+          command: z.string().min(1).describe('Shell command to execute'),
+          timeoutMs: z
+            .number()
+            .optional()
+            .describe(`Timeout in ms (default 120000, max 600000; foreground waiting only)`),
+          async: z
+            .boolean()
+            .optional()
+            .describe('Background immediately without foreground waiting'),
+        }),
+      })),
       execute: async (input: {
         command: string;
         timeoutMs?: number;
@@ -4297,18 +4448,20 @@ export async function buildIdeToolSet(
     });
     // info 后台任务查询工具（hub jobs 语义精简版）：模型可核对转后台命令的状态与结果
     set['job_status'] = aiTool({
-      description:
-        'List background command jobs for this conversation (auto-backgrounded or async commands). ' +
-        'Background jobs auto-deliver when they finish; you never need to poll. ' +
-        'Shows status (running/completed/failed/cancelled) and result text when available. ' +
-        'Reading a finished job (by id or via the list) consumes its result and suppresses the automatic delivery. ' +
-        'Querying a running job marks it as being watched: while watched its completion will NOT be auto-delivered (query it again for the result).',
-      inputSchema: z.object({
-        jobId: z
-          .string()
-          .optional()
-          .describe('Specific job id to inspect; omit to list recent jobs'),
-      }),
+      ...toolDefs.get('job_status', () => ({
+        description:
+          'List background command jobs for this conversation (auto-backgrounded or async commands). ' +
+          'Background jobs auto-deliver when they finish; you never need to poll. ' +
+          'Shows status (running/completed/failed/cancelled) and result text when available. ' +
+          'Reading a finished job (by id or via the list) consumes its result and suppresses the automatic delivery. ' +
+          'Querying a running job marks it as being watched: while watched its completion will NOT be auto-delivered (query it again for the result).',
+        inputSchema: z.object({
+          jobId: z
+            .string()
+            .optional()
+            .describe('Specific job id to inspect; omit to list recent jobs'),
+        }),
+      })),
       execute: async (input: { jobId?: string }): Promise<string> => {
         const mgr = getIdeAsyncJobManager();
         if (!mgr) {
@@ -4351,102 +4504,104 @@ export async function buildIdeToolSet(
     // info 终端工具：驱动共享 Universal Terminal 会话（九动作契约）。
     // info profile 经 terminalProfileStore 解析用户/内置终端配置（SSH 参数构建 + 密码自动填充）
     set['terminal'] = aiTool({
-      description:
-        "Interact with the app's shared Universal Terminal sessions. Sessions are persistent pty processes " +
-        "(the user's real shell) that survive even when no terminal window is open. Use this when you need an " +
-        'interactive session, want to drive a long-running or REPL-style command, or need to keep terminal state ' +
-        '(cwd, env, background processes) across calls. For one-shot commands, prefer Bash (run_command) unless you ' +
-        'specifically need a saved Universal Terminal profile. You can also enumerate saved Universal Terminal ' +
-        'profiles, then open one in the background by profile id or name. This is the supported way to reuse saved ' +
-        'SSH profiles without opening the terminal window.\n\nActions: **open** (spawn a new session, optionally ' +
-        'from a saved profile, returns id), **write** (send keystrokes/data; include \\r or \\n to submit a line; ' +
-        'control characters may be sent literally, e.g. \\x03 = Ctrl+C to interrupt a running process, ' +
-        '\\x04 = Ctrl+D for EOF), ' +
-        '**read** (return the tail of the output buffer), **list** (enumerate active sessions), **list_profiles** ' +
-        '(enumerate saved terminal profiles, including SSH), **resize** (change cols/rows), **close** (kill session), ' +
-        '**run** (one-shot convenience for local/non-interactive shells), **exec** (execute a one-shot command ' +
-        'through a saved SSH profile with no visible terminal window). For **run**/**exec**, set ' +
-        '**run_in_background** to return immediately with a session id; if a foreground wait times out, the session ' +
-        'is kept so you can continue with **read**/**close**.',
-      inputSchema: z.object({
-        action: z
-          .enum([
-            'open',
-            'write',
-            'read',
-            'list',
-            'list_profiles',
-            'resize',
-            'close',
-            'run',
-            'exec',
-          ])
-          .describe('Which terminal operation to perform.'),
-        session_id: z
-          .string()
-          .optional()
-          .describe(
-            'Session id returned by open/list. Required for write/read/resize/close.',
-          ),
-        data: z
-          .string()
-          .optional()
-          .describe(
-            'For write: raw bytes to send to the pty. Include \\r or \\n to submit a command.',
-          ),
-        command: z
-          .string()
-          .optional()
-          .describe(
-            'For run/exec: the command line to execute in a one-shot session.',
-          ),
-        profile_id: z
-          .string()
-          .optional()
-          .describe(
-            'For open: optional saved terminal profile id or exact profile name. For exec: required saved SSH profile id or exact profile name.',
-          ),
-        cwd: z
-          .string()
-          .optional()
-          .describe(
-            'For open/run without profile_id: working directory (defaults to workspace root).',
-          ),
-        shell: z
-          .string()
-          .optional()
-          .describe('For open/run without profile_id: shell executable path.'),
-        title: z
-          .string()
-          .optional()
-          .describe(
-            'For open: human-readable title shown in the terminal window tab.',
-          ),
-        cols: z
-          .number()
-          .optional()
-          .describe('For open/run/exec: terminal columns.'),
-        rows: z
-          .number()
-          .optional()
-          .describe('For open/run/exec: terminal rows.'),
-        max_bytes: z
-          .number()
-          .optional()
-          .describe('For read: max bytes of output buffer tail to return.'),
-        timeout_ms: z
-          .number()
-          .optional()
-          .describe(
-            'For run/exec foreground wait timeout (default 120000, max 600000).',
-          ),
-        run_in_background: z
-          .boolean()
-          .optional()
-          .describe(
-            'For run/exec: return immediately with a session id and keep running in background.',
-          ),
-      }),
+      ...toolDefs.get('terminal', () => ({
+        description:
+          "Interact with the app's shared Universal Terminal sessions. Sessions are persistent pty processes " +
+          "(the user's real shell) that survive even when no terminal window is open. Use this when you need an " +
+          'interactive session, want to drive a long-running or REPL-style command, or need to keep terminal state ' +
+          '(cwd, env, background processes) across calls. For one-shot commands, prefer Bash (run_command) unless you ' +
+          'specifically need a saved Universal Terminal profile. You can also enumerate saved Universal Terminal ' +
+          'profiles, then open one in the background by profile id or name. This is the supported way to reuse saved ' +
+          'SSH profiles without opening the terminal window.\n\nActions: **open** (spawn a new session, optionally ' +
+          'from a saved profile, returns id), **write** (send keystrokes/data; include \\r or \\n to submit a line; ' +
+          'control characters may be sent literally, e.g. \\x03 = Ctrl+C to interrupt a running process, ' +
+          '\\x04 = Ctrl+D for EOF), ' +
+          '**read** (return the tail of the output buffer), **list** (enumerate active sessions), **list_profiles** ' +
+          '(enumerate saved terminal profiles, including SSH), **resize** (change cols/rows), **close** (kill session), ' +
+          '**run** (one-shot convenience for local/non-interactive shells), **exec** (execute a one-shot command ' +
+          'through a saved SSH profile with no visible terminal window). For **run**/**exec**, set ' +
+          '**run_in_background** to return immediately with a session id; if a foreground wait times out, the session ' +
+          'is kept so you can continue with **read**/**close**.',
+        inputSchema: z.object({
+          action: z
+            .enum([
+              'open',
+              'write',
+              'read',
+              'list',
+              'list_profiles',
+              'resize',
+              'close',
+              'run',
+              'exec',
+            ])
+            .describe('Which terminal operation to perform.'),
+          session_id: z
+            .string()
+            .optional()
+            .describe(
+              'Session id returned by open/list. Required for write/read/resize/close.',
+            ),
+          data: z
+            .string()
+            .optional()
+            .describe(
+              'For write: raw bytes to send to the pty. Include \\r or \\n to submit a command.',
+            ),
+          command: z
+            .string()
+            .optional()
+            .describe(
+              'For run/exec: the command line to execute in a one-shot session.',
+            ),
+          profile_id: z
+            .string()
+            .optional()
+            .describe(
+              'For open: optional saved terminal profile id or exact profile name. For exec: required saved SSH profile id or exact profile name.',
+            ),
+          cwd: z
+            .string()
+            .optional()
+            .describe(
+              'For open/run without profile_id: working directory (defaults to workspace root).',
+            ),
+          shell: z
+            .string()
+            .optional()
+            .describe('For open/run without profile_id: shell executable path.'),
+          title: z
+            .string()
+            .optional()
+            .describe(
+              'For open: human-readable title shown in the terminal window tab.',
+            ),
+          cols: z
+            .number()
+            .optional()
+            .describe('For open/run/exec: terminal columns.'),
+          rows: z
+            .number()
+            .optional()
+            .describe('For open/run/exec: terminal rows.'),
+          max_bytes: z
+            .number()
+            .optional()
+            .describe('For read: max bytes of output buffer tail to return.'),
+          timeout_ms: z
+            .number()
+            .optional()
+            .describe(
+              'For run/exec foreground wait timeout (default 120000, max 600000).',
+            ),
+          run_in_background: z
+            .boolean()
+            .optional()
+            .describe(
+              'For run/exec: return immediately with a session id and keep running in background.',
+            ),
+        }),
+      })),
       execute: async (input: {
         action:
           | 'open'
@@ -4819,136 +4974,138 @@ export async function buildIdeToolSet(
     // info 命令型 action 经 browserControl 中枢派发到独立浏览器窗口渲染层执行（窗口未开时先自动打开）；
     // info 配置型 action（getConfig/setConfig/resetConfig）在主进程侧持久化并应用会话分区
     set['browser_control'] = aiTool({
-      description:
-        'Control the built-in browser window: navigate, reload, go back/forward, read page text, ' +
-        'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
-        'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
-        'read the active tab state, or close the active tab / the browser window. ' +
-        'The built-in browser window is opened automatically when it is not open; no manual step is required.',
-      inputSchema: z.object({
-        action: z
-          .enum([
-            'navigate',
-            'reload',
-            'stop',
-            'goBack',
-            'goForward',
-            'readPage',
-            'screenshotPage',
-            'clickElement',
-            'inputText',
-            'waitForSelector',
-            'getConfig',
-            'getState',
-            'setConfig',
-            'resetConfig',
-            'closeSidebar',
-            'closeTab',
-          ])
-          .describe('Browser command'),
-        url: z
-          .string()
-          .optional()
-          .describe(
-            'For navigate: URL or plain search text (plain text opens as a Bing search)',
-          ),
-        new_tab: z
-          .boolean()
-          .optional()
-          .describe(
-            'For navigate: open in a new tab instead of the active tab',
-          ),
-        tab_id: z
-          .string()
-          .optional()
-          .describe(
-            'Target tab id (getState lists tabs). Defaults to the active tab.',
-          ),
-        selector: z
-          .string()
-          .optional()
-          .describe(
-            'CSS selector for clickElement/inputText/waitForSelector/readPage',
-          ),
-        text: z.string().optional().describe('Text to type for inputText'),
-        press_enter: z
-          .boolean()
-          .optional()
-          .describe('For inputText: press Enter after typing to submit'),
-        include_html: z
-          .boolean()
-          .optional()
-          .describe('For readPage: include raw HTML of the matched element'),
-        max_chars: z
-          .number()
-          .optional()
-          .describe('For readPage: max characters of extracted text'),
-        wait_for_load: z
-          .boolean()
-          .optional()
-          .describe(
-            'Wait for page load to settle before acting (default true)',
-          ),
-        visible: z
-          .boolean()
-          .optional()
-          .describe('For waitForSelector: require the element to be visible'),
-        file_path: z
-          .string()
-          .optional()
-          .describe(
-            'For screenshotPage: workspace-relative save path (.png). Defaults to .yuna/browser-captures/<ts>.png',
-          ),
-        timeoutMs: z
-          .number()
-          .optional()
-          .describe('Per-command timeout (default 20000)'),
-        userAgent: z
-          .string()
-          .optional()
-          .describe(
-            'For setConfig: custom User-Agent (empty resets to default)',
-          ),
-        acceptLanguage: z
-          .string()
-          .optional()
-          .describe(
-            'For setConfig: Accept-Language header value, e.g. "zh-CN, zh, en"',
-          ),
-        extraHeadersText: z
-          .string()
-          .optional()
-          .describe(
-            'For setConfig: extra request headers, one "Name: Value" per line',
-          ),
-        blockTrackers: z
-          .boolean()
-          .optional()
-          .describe('For setConfig: block known tracker domains. Default true'),
-        proxyMode: z
-          .enum(['system', 'direct', 'custom'])
-          .optional()
-          .describe('For setConfig: proxy mode. custom requires proxyRules'),
-        proxyRules: z
-          .string()
-          .optional()
-          .describe(
-            'For setConfig: proxy rules, e.g. "http=127.0.0.1:7890;https=127.0.0.1:7890"',
-          ),
-        proxyBypassRules: z
-          .string()
-          .optional()
-          .describe('For setConfig: proxy bypass rules'),
-        fingerprint: z
-          .record(z.string(), z.unknown())
-          .optional()
-          .describe(
-            'For setConfig: page fingerprint overrides (platform, languages, hardwareConcurrency, deviceMemory, ' +
-              'screenWidth, screenHeight, devicePixelRatio, colorDepth, timezone, timezoneOffsetMinutes, webglVendor, ' +
-              'webglRenderer, canvasNoiseSeed, audioNoiseSeed, webrtcPolicy, maskWebdriver). ' +
-              'Pass {} to clear all overrides; fields merge with the current config.',
-          ),
-      }),
+      ...toolDefs.get('browser_control', () => ({
+        description:
+          'Control the built-in browser window: navigate, reload, go back/forward, read page text, ' +
+          'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
+          'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
+          'read the active tab state, or close the active tab / the browser window. ' +
+          'The built-in browser window is opened automatically when it is not open; no manual step is required.',
+        inputSchema: z.object({
+          action: z
+            .enum([
+              'navigate',
+              'reload',
+              'stop',
+              'goBack',
+              'goForward',
+              'readPage',
+              'screenshotPage',
+              'clickElement',
+              'inputText',
+              'waitForSelector',
+              'getConfig',
+              'getState',
+              'setConfig',
+              'resetConfig',
+              'closeSidebar',
+              'closeTab',
+            ])
+            .describe('Browser command'),
+          url: z
+            .string()
+            .optional()
+            .describe(
+              'For navigate: URL or plain search text (plain text opens as a Bing search)',
+            ),
+          new_tab: z
+            .boolean()
+            .optional()
+            .describe(
+              'For navigate: open in a new tab instead of the active tab',
+            ),
+          tab_id: z
+            .string()
+            .optional()
+            .describe(
+              'Target tab id (getState lists tabs). Defaults to the active tab.',
+            ),
+          selector: z
+            .string()
+            .optional()
+            .describe(
+              'CSS selector for clickElement/inputText/waitForSelector/readPage',
+            ),
+          text: z.string().optional().describe('Text to type for inputText'),
+          press_enter: z
+            .boolean()
+            .optional()
+            .describe('For inputText: press Enter after typing to submit'),
+          include_html: z
+            .boolean()
+            .optional()
+            .describe('For readPage: include raw HTML of the matched element'),
+          max_chars: z
+            .number()
+            .optional()
+            .describe('For readPage: max characters of extracted text'),
+          wait_for_load: z
+            .boolean()
+            .optional()
+            .describe(
+              'Wait for page load to settle before acting (default true)',
+            ),
+          visible: z
+            .boolean()
+            .optional()
+            .describe('For waitForSelector: require the element to be visible'),
+          file_path: z
+            .string()
+            .optional()
+            .describe(
+              'For screenshotPage: workspace-relative save path (.png). Defaults to .yuna/browser-captures/<ts>.png',
+            ),
+          timeoutMs: z
+            .number()
+            .optional()
+            .describe('Per-command timeout (default 20000)'),
+          userAgent: z
+            .string()
+            .optional()
+            .describe(
+              'For setConfig: custom User-Agent (empty resets to default)',
+            ),
+          acceptLanguage: z
+            .string()
+            .optional()
+            .describe(
+              'For setConfig: Accept-Language header value, e.g. "zh-CN, zh, en"',
+            ),
+          extraHeadersText: z
+            .string()
+            .optional()
+            .describe(
+              'For setConfig: extra request headers, one "Name: Value" per line',
+            ),
+          blockTrackers: z
+            .boolean()
+            .optional()
+            .describe('For setConfig: block known tracker domains. Default true'),
+          proxyMode: z
+            .enum(['system', 'direct', 'custom'])
+            .optional()
+            .describe('For setConfig: proxy mode. custom requires proxyRules'),
+          proxyRules: z
+            .string()
+            .optional()
+            .describe(
+              'For setConfig: proxy rules, e.g. "http=127.0.0.1:7890;https=127.0.0.1:7890"',
+            ),
+          proxyBypassRules: z
+            .string()
+            .optional()
+            .describe('For setConfig: proxy bypass rules'),
+          fingerprint: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(
+              'For setConfig: page fingerprint overrides (platform, languages, hardwareConcurrency, deviceMemory, ' +
+                'screenWidth, screenHeight, devicePixelRatio, colorDepth, timezone, timezoneOffsetMinutes, webglVendor, ' +
+                'webglRenderer, canvasNoiseSeed, audioNoiseSeed, webrtcPolicy, maskWebdriver). ' +
+                'Pass {} to clear all overrides; fields merge with the current config.',
+            ),
+        }),
+      })),
       execute: async (input: {
         action:
           | YunaBrowserControlCommand['type']
@@ -5272,58 +5429,60 @@ export async function buildIdeToolSet(
     });
     // info 浏览器抓包工具：武装/停止抓包、读取状态、列表与请求详情（内部直连抓包核心服务）
     set['browserCapture'] = aiTool({
-      description:
-        'Capture HTTP traffic from the built-in browser window for the current app session. ' +
-        'Typical flow: start capture, use browser_control to navigate and interact, ' +
-        'then listRequests to page through captured requests and getRequest to inspect one in detail. ' +
-        'Fails honestly when no interactive session is available.',
-      inputSchema: z.object({
-        action: z
-          .enum(['getState', 'start', 'stop', 'listRequests', 'getRequest'])
-          .describe('Browser capture action'),
-        clearExisting: z
-          .boolean()
-          .optional()
-          .describe(
-            'For start: clear previously captured requests before arming capture. Default true.',
-          ),
-        requestId: z
-          .string()
-          .optional()
-          .describe(
-            'For getRequest: stable captured request id as returned by listRequests (takes precedence over seq).',
-          ),
-        seq: z
-          .number()
-          .optional()
-          .describe(
-            'For getRequest: captured request sequence number (fallback when requestId omitted).',
-          ),
-        query: z
-          .string()
-          .optional()
-          .describe(
-            'For listRequests: case-insensitive substring filter applied to the URL.',
-          ),
-        statusGroup: z
-          .string()
-          .optional()
-          .describe(
-            'For listRequests: status filter group (2xx/3xx/4xx/5xx/pending/failed).',
-          ),
-        offset: z
-          .number()
-          .optional()
-          .describe(
-            'For listRequests: number of matching items to skip before returning results. Default 0.',
-          ),
-        limit: z
-          .number()
-          .optional()
-          .describe(
-            'For listRequests: maximum number of items to return. Default 50.',
-          ),
-      }),
+      ...toolDefs.get('browserCapture', () => ({
+        description:
+          'Capture HTTP traffic from the built-in browser window for the current app session. ' +
+          'Typical flow: start capture, use browser_control to navigate and interact, ' +
+          'then listRequests to page through captured requests and getRequest to inspect one in detail. ' +
+          'Fails honestly when no interactive session is available.',
+        inputSchema: z.object({
+          action: z
+            .enum(['getState', 'start', 'stop', 'listRequests', 'getRequest'])
+            .describe('Browser capture action'),
+          clearExisting: z
+            .boolean()
+            .optional()
+            .describe(
+              'For start: clear previously captured requests before arming capture. Default true.',
+            ),
+          requestId: z
+            .string()
+            .optional()
+            .describe(
+              'For getRequest: stable captured request id as returned by listRequests (takes precedence over seq).',
+            ),
+          seq: z
+            .number()
+            .optional()
+            .describe(
+              'For getRequest: captured request sequence number (fallback when requestId omitted).',
+            ),
+          query: z
+            .string()
+            .optional()
+            .describe(
+              'For listRequests: case-insensitive substring filter applied to the URL.',
+            ),
+          statusGroup: z
+            .string()
+            .optional()
+            .describe(
+              'For listRequests: status filter group (2xx/3xx/4xx/5xx/pending/failed).',
+            ),
+          offset: z
+            .number()
+            .optional()
+            .describe(
+              'For listRequests: number of matching items to skip before returning results. Default 0.',
+            ),
+          limit: z
+            .number()
+            .optional()
+            .describe(
+              'For listRequests: maximum number of items to return. Default 50.',
+            ),
+        }),
+      })),
       execute: async (input: {
         action: 'getState' | 'start' | 'stop' | 'listRequests' | 'getRequest';
         clearExisting?: boolean;
@@ -5415,38 +5574,40 @@ export async function buildIdeToolSet(
     });
     // info Playwright 自动化工具：经 CDP 桥接驱动独立浏览器 webview（拟人化动作 + 可视化执行）
     set['playwright'] = aiTool({
-      description:
-        'AI-driven browser automation against the built-in browser window via Playwright over CDP. ' +
-        'The built-in browser window is opened automatically when it is not open; no manual step is required. ' +
-        'Use this for **frontend automation testing**: navigating, interacting with elements, asserting outcomes, and capturing evidence. ' +
-        'Each interaction is animated with a humanized cursor overlay (eased motion, hover delays, click ripples) so the user can see what the AI is doing. ' +
-        '**When to use:** the user explicitly asks to test/verify a frontend feature in the browser, validate a UI flow, or reproduce a bug visually. ' +
-        'Do NOT use for plain code reading, refactoring, or unit-testing tasks. ' +
-        '**Locating elements (preferred order):** `role`+`role_name` (most robust) -> `test_id` -> `label` -> `placeholder` -> `text` -> `selector` (CSS, last resort). ' +
-        'Pass exactly one. Use `nth` to pick among matches. ' +
-        '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
-        'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, ' +
-        'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id.',
-      inputSchema: z
-        .object({
-          action: z
-            .enum([
-              'status',
-              'navigate',
-              'click',
-              'hover',
-              'fill',
-              'press_key',
-              'scroll',
-              'wait_for',
-              'evaluate',
-              'snapshot',
-              'screenshot',
-              'assert',
-            ])
-            .describe('Playwright action to perform'),
-        })
-        .catchall(z.unknown()),
+      ...toolDefs.get('playwright', () => ({
+        description:
+          'AI-driven browser automation against the built-in browser window via Playwright over CDP. ' +
+          'The built-in browser window is opened automatically when it is not open; no manual step is required. ' +
+          'Use this for **frontend automation testing**: navigating, interacting with elements, asserting outcomes, and capturing evidence. ' +
+          'Each interaction is animated with a humanized cursor overlay (eased motion, hover delays, click ripples) so the user can see what the AI is doing. ' +
+          '**When to use:** the user explicitly asks to test/verify a frontend feature in the browser, validate a UI flow, or reproduce a bug visually. ' +
+          'Do NOT use for plain code reading, refactoring, or unit-testing tasks. ' +
+          '**Locating elements (preferred order):** `role`+`role_name` (most robust) -> `test_id` -> `label` -> `placeholder` -> `text` -> `selector` (CSS, last resort). ' +
+          'Pass exactly one. Use `nth` to pick among matches. ' +
+          '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
+          'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, ' +
+          'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id.',
+        inputSchema: z
+          .object({
+            action: z
+              .enum([
+                'status',
+                'navigate',
+                'click',
+                'hover',
+                'fill',
+                'press_key',
+                'scroll',
+                'wait_for',
+                'evaluate',
+                'snapshot',
+                'screenshot',
+                'assert',
+              ])
+              .describe('Playwright action to perform'),
+          })
+          .catchall(z.unknown()),
+      })),
       execute: async (
         input: { action: string } & Record<string, unknown>,
       ): Promise<string> => {
@@ -5469,23 +5630,25 @@ export async function buildIdeToolSet(
     // info 文件写入工具：写入前登记快照（供渲染层审阅卡应用/回滚）；仅工作区内路径
     if (threadId) {
       set['write_file'] = aiTool({
-        description:
-          'Create or overwrite a file in the workspace with the given content. ' +
-          'The change is staged for user review and can be reverted afterwards. ' +
-          'Use workspace-relative paths (e.g. "src/utils/index.ts").' +
-          // info 多根工作区：参考项目根可写时附绝对路径写入提示（referencesEditable 门禁）
-          renderWritableRootsHint(writableExtraRoots),
-        inputSchema: z.object({
-          relPath: z
-            .string()
-            .min(1)
-            .describe(
-              'Workspace-relative file path to write, e.g. "src/utils/index.ts"',
-            ),
-          content: z
-            .string()
-            .describe('Full file content to write (UTF-8 text)'),
-        }),
+        ...toolDefs.get('write_file', () => ({
+          description:
+            'Create or overwrite a file in the workspace with the given content. ' +
+            'The change is staged for user review and can be reverted afterwards. ' +
+            'Use workspace-relative paths (e.g. "src/utils/index.ts").' +
+            // info 多根工作区：参考项目根可写时附绝对路径写入提示（referencesEditable 门禁）
+            renderWritableRootsHint(writableExtraRoots),
+          inputSchema: z.object({
+            relPath: z
+              .string()
+              .min(1)
+              .describe(
+                'Workspace-relative file path to write, e.g. "src/utils/index.ts"',
+              ),
+            content: z
+              .string()
+              .describe('Full file content to write (UTF-8 text)'),
+          }),
+        })),
         execute: async (input: {
           relPath: string;
           content: string;
@@ -5639,31 +5802,33 @@ export async function buildIdeToolSet(
       });
       // info 精确编辑工具：字符串替换（老内容必须唯一或 replace_all；走 write_file 同款审批/快照/统计路径）
       set['edit_file'] = aiTool({
-        description:
-          'Replace exact text in an existing workspace file. ' +
-          'old_string must match the current file content exactly (including whitespace) ' +
-          'and be unique unless replace_all is true. Prefer this over write_file for small edits.' +
-          // info 多根工作区：参考项目根可写时附绝对路径编辑提示（referencesEditable 门禁）
-          renderWritableRootsHint(writableExtraRoots),
-        inputSchema: z.object({
-          relPath: z
-            .string()
-            .min(1)
-            .describe(
-              'Workspace-relative file path to edit, e.g. "src/utils/index.ts"',
-            ),
-          old_string: z
-            .string()
-            .min(1)
-            .describe('Exact existing text to replace'),
-          new_string: z.string().describe('Replacement text'),
-          replace_all: z
-            .boolean()
-            .optional()
-            .describe(
-              'Replace every occurrence (default false; single unique match otherwise)',
-            ),
-        }),
+        ...toolDefs.get('edit_file', () => ({
+          description:
+            'Replace exact text in an existing workspace file. ' +
+            'old_string must match the current file content exactly (including whitespace) ' +
+            'and be unique unless replace_all is true. Prefer this over write_file for small edits.' +
+            // info 多根工作区：参考项目根可写时附绝对路径编辑提示（referencesEditable 门禁）
+            renderWritableRootsHint(writableExtraRoots),
+          inputSchema: z.object({
+            relPath: z
+              .string()
+              .min(1)
+              .describe(
+                'Workspace-relative file path to edit, e.g. "src/utils/index.ts"',
+              ),
+            old_string: z
+              .string()
+              .min(1)
+              .describe('Exact existing text to replace'),
+            new_string: z.string().describe('Replacement text'),
+            replace_all: z
+              .boolean()
+              .optional()
+              .describe(
+                'Replace every occurrence (default false; single unique match otherwise)',
+              ),
+          }),
+        })),
         execute: async (input: {
           relPath: string;
           old_string: string;
@@ -5857,38 +6022,40 @@ export async function buildIdeToolSet(
     // info 用户输入门：模型可主动向用户发起结构化提问（挂起等待渲染层 respond）
     if (interaction) {
       set['request_user_input'] = aiTool({
-        description:
-          'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
-          'Use it when you need the user to make a decision or provide missing information before proceeding.',
-        inputSchema: z.object({
-          questions: z
-            .array(
-              z.object({
-                id: z.string().optional().describe('Stable question id'),
-                header: z
-                  .string()
-                  .optional()
-                  .describe('Short section header shown above the question'),
-                question: z.string().min(1).describe('The question text'),
-                options: z
-                  .array(
-                    z.object({
-                      label: z.string().min(1).describe('Option label'),
-                      description: z
-                        .string()
-                        .optional()
-                        .describe('Optional option description'),
-                    }),
-                  )
-                  .min(2)
-                  .max(3)
-                  .describe('2-3 selectable options'),
-              }),
-            )
-            .min(1)
-            .max(3)
-            .describe('Questions to ask'),
-        }),
+        ...toolDefs.get('request_user_input', () => ({
+          description:
+            'Ask the user 1-3 structured questions with 2-3 options each and wait for their answers. ' +
+            'Use it when you need the user to make a decision or provide missing information before proceeding.',
+          inputSchema: z.object({
+            questions: z
+              .array(
+                z.object({
+                  id: z.string().optional().describe('Stable question id'),
+                  header: z
+                    .string()
+                    .optional()
+                    .describe('Short section header shown above the question'),
+                  question: z.string().min(1).describe('The question text'),
+                  options: z
+                    .array(
+                      z.object({
+                        label: z.string().min(1).describe('Option label'),
+                        description: z
+                          .string()
+                          .optional()
+                          .describe('Optional option description'),
+                      }),
+                    )
+                    .min(2)
+                    .max(3)
+                    .describe('2-3 selectable options'),
+                }),
+              )
+              .min(1)
+              .max(3)
+              .describe('Questions to ask'),
+          }),
+        })),
         execute: async (input: {
           questions: Array<{
             id?: string;
@@ -5949,28 +6116,30 @@ export async function buildIdeToolSet(
     // info （无 UI 承载直到轮终态清门）；非计划场景的结构化提问由 request_user_input 承担
     if (interaction && (mode === 'plan' || mode === 'team')) {
       set['ask_plan_question'] = aiTool({
-        description:
-          'Ask the user ONE decision question during plan mode and wait for the answer. ' +
-          'Exactly 3 concrete recommended options plus 1 custom option ("其他（请填写）") are required; ' +
-          'the user can also type a freeform answer via the custom option. ' +
-          'After calling, stop generating and wait for the result. Do not repeat the same question.',
-        inputSchema: z.object({
-          question: z.string().min(1).describe('A single decision question'),
-          // info 硬性 length(3) 与 freeform 语义自相矛盾，模型按 freeform 调用即被 schema 拒绝
-          options: z
-            .array(z.string().min(1))
-            .length(3)
-            .optional()
-            .describe(
-              'Exactly 3 concrete recommended option labels (omit when freeform=true)',
-            ),
-          freeform: z
-            .boolean()
-            .optional()
-            .describe(
-              'true = only show the custom freeform input (no 3 options)',
-            ),
-        }),
+        ...toolDefs.get('ask_plan_question', () => ({
+          description:
+            'Ask the user ONE decision question during plan mode and wait for the answer. ' +
+            'Exactly 3 concrete recommended options plus 1 custom option ("其他（请填写）") are required; ' +
+            'the user can also type a freeform answer via the custom option. ' +
+            'After calling, stop generating and wait for the result. Do not repeat the same question.',
+          inputSchema: z.object({
+            question: z.string().min(1).describe('A single decision question'),
+            // info 硬性 length(3) 与 freeform 语义自相矛盾，模型按 freeform 调用即被 schema 拒绝
+            options: z
+              .array(z.string().min(1))
+              .length(3)
+              .optional()
+              .describe(
+                'Exactly 3 concrete recommended option labels (omit when freeform=true)',
+              ),
+            freeform: z
+              .boolean()
+              .optional()
+              .describe(
+                'true = only show the custom freeform input (no 3 options)',
+              ),
+          }),
+        })),
         execute: async (input: {
           question: string;
           options?: string[];
@@ -6010,67 +6179,69 @@ export async function buildIdeToolSet(
     }
     if (interaction) {
       set['plan_submit_draft'] = aiTool({
-        description:
-          'Submit the structured plan draft when the plan is ready (call exactly once per plan). ' +
-          'The draft is shown to the user for review in the plan review panel; ' +
-          'do NOT also output the plan as markdown text.',
-        inputSchema: z.object({
-          title: z.string().min(1).describe('Plan title'),
-          goal: z.string().min(1).describe('One-paragraph goal statement'),
-          implementationSteps: z
-            .array(
-              z.object({
-                title: z.string().min(1).describe('Step title'),
-                description: z.string().optional().describe('Step detail'),
-              }),
-            )
-            .min(1)
-            .describe('Ordered implementation steps'),
-          todos: z
-            .array(
-              z.object({
-                id: z.string().optional().describe('Stable todo id'),
-                content: z.string().min(1).describe('Todo item content'),
-                status: z
-                  .enum(['pending', 'completed'])
-                  .optional()
-                  .describe('Initial status'),
-              }),
-            )
-            .min(1)
-            .describe('Trackable todo items'),
-          scopeContext: z
-            .array(z.string())
-            .optional()
-            .describe('Background context bullets'),
-          executionOverview: z
-            .array(z.string())
-            .optional()
-            .describe('Execution overview bullets'),
-          filesToChange: z
-            .array(
-              z.object({
-                path: z
-                  .string()
-                  .min(1)
-                  .describe('Workspace-relative file path'),
-                action: z
-                  .enum(['Edit', 'New', 'Delete'])
-                  .describe('Change kind'),
-                description: z.string().optional().describe('What changes'),
-              }),
-            )
-            .optional()
-            .describe('Files this plan will touch'),
-          risksAndEdgeCases: z
-            .array(z.string())
-            .optional()
-            .describe('Risks and edge cases'),
-          openQuestions: z
-            .array(z.string())
-            .optional()
-            .describe('Open questions for the user'),
-        }),
+        ...toolDefs.get('plan_submit_draft', () => ({
+          description:
+            'Submit the structured plan draft when the plan is ready (call exactly once per plan). ' +
+            'The draft is shown to the user for review in the plan review panel; ' +
+            'do NOT also output the plan as markdown text.',
+          inputSchema: z.object({
+            title: z.string().min(1).describe('Plan title'),
+            goal: z.string().min(1).describe('One-paragraph goal statement'),
+            implementationSteps: z
+              .array(
+                z.object({
+                  title: z.string().min(1).describe('Step title'),
+                  description: z.string().optional().describe('Step detail'),
+                }),
+              )
+              .min(1)
+              .describe('Ordered implementation steps'),
+            todos: z
+              .array(
+                z.object({
+                  id: z.string().optional().describe('Stable todo id'),
+                  content: z.string().min(1).describe('Todo item content'),
+                  status: z
+                    .enum(['pending', 'completed'])
+                    .optional()
+                    .describe('Initial status'),
+                }),
+              )
+              .min(1)
+              .describe('Trackable todo items'),
+            scopeContext: z
+              .array(z.string())
+              .optional()
+              .describe('Background context bullets'),
+            executionOverview: z
+              .array(z.string())
+              .optional()
+              .describe('Execution overview bullets'),
+            filesToChange: z
+              .array(
+                z.object({
+                  path: z
+                    .string()
+                    .min(1)
+                    .describe('Workspace-relative file path'),
+                  action: z
+                    .enum(['Edit', 'New', 'Delete'])
+                    .describe('Change kind'),
+                  description: z.string().optional().describe('What changes'),
+                }),
+              )
+              .optional()
+              .describe('Files this plan will touch'),
+            risksAndEdgeCases: z
+              .array(z.string())
+              .optional()
+              .describe('Risks and edge cases'),
+            openQuestions: z
+              .array(z.string())
+              .optional()
+              .describe('Open questions for the user'),
+          }),
+        })),
         execute: async (input: Record<string, unknown>): Promise<string> => {
           // info agent/ask 模式误调用会把 plan 草稿标记注入正文污染渲染；mode 未传同样拒绝（不再走旧行为放行）
           if (mode !== 'plan') {
@@ -6089,39 +6260,41 @@ export async function buildIdeToolSet(
     // info 任务清单工具：模型维护结构化 todo 列表（渲染层消费 tool_call 标记渲染任务卡片）
     if (interaction) {
       set['TodoWrite'] = aiTool({
-        description:
-          'Create or update a structured todo list to track multi-step tasks. ' +
-          'Use it before starting non-trivial work: break the goal into concrete steps, ' +
-          'mark exactly one step in_progress while working, and set completed immediately after finishing. ' +
-          'Write the full list every time (it replaces the previous list).',
-        inputSchema: z.object({
-          // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
-          op: z
-            .enum(['replace', 'append'])
-            .optional()
-            .describe(
-              'Write mode: replace (default, full list replaces previous) or append (add new items to the end without resending the whole list)',
-            ),
-          todos: z
-            .array(
-              z.object({
-                content: z
-                  .string()
-                  .min(1)
-                  .describe('Task description (imperative form)'),
-                status: z
-                  .enum(['pending', 'in_progress', 'completed'])
-                  .describe('Task status'),
-                activeForm: z
-                  .string()
-                  .optional()
-                  .describe('Present continuous form shown while in progress'),
-              }),
-            )
-            .describe(
-              'Todo items (replace mode: full list; append mode: only new items to add)',
-            ),
-        }),
+        ...toolDefs.get('TodoWrite', () => ({
+          description:
+            'Create or update a structured todo list to track multi-step tasks. ' +
+            'Use it before starting non-trivial work: break the goal into concrete steps, ' +
+            'mark exactly one step in_progress while working, and set completed immediately after finishing. ' +
+            'Write the full list every time (it replaces the previous list).',
+          inputSchema: z.object({
+            // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
+            op: z
+              .enum(['replace', 'append'])
+              .optional()
+              .describe(
+                'Write mode: replace (default, full list replaces previous) or append (add new items to the end without resending the whole list)',
+              ),
+            todos: z
+              .array(
+                z.object({
+                  content: z
+                    .string()
+                    .min(1)
+                    .describe('Task description (imperative form)'),
+                  status: z
+                    .enum(['pending', 'in_progress', 'completed'])
+                    .describe('Task status'),
+                  activeForm: z
+                    .string()
+                    .optional()
+                    .describe('Present continuous form shown while in progress'),
+                }),
+              )
+              .describe(
+                'Todo items (replace mode: full list; append mode: only new items to add)',
+              ),
+          }),
+        })),
         execute: async (input: {
           op?: 'replace' | 'append';
           todos: Array<{
@@ -6161,14 +6334,16 @@ export async function buildIdeToolSet(
     // info 过程/结果阶段边界标记工具：模型在结束探索、开始输出最终答案前调用一次，
     // info 渲染层把它解析为 outcome_marker，其后的内容（总结 markdown/编辑/命令）移出 preflight 壳
     set['begin_outcome'] = aiTool({
-      description:
-        'Mark the boundary between the preflight phase (thinking, exploration, tool calls) and the outcome phase ' +
-        '(your final answer / summary / file edits / commands). Call this tool exactly once, immediately before you ' +
-        'start producing the final answer for the user. After calling this tool you may proceed to write the summary ' +
-        'markdown, perform edits, or output command fences — all of those will be rendered outside the preflight shell. ' +
-        'Do NOT call this tool while you are still exploring or thinking; the very first call wins and cannot be ' +
-        'reversed in the same turn. Skip this tool entirely if your reply has no exploration phase.',
-      inputSchema: z.object({}),
+      ...toolDefs.get('begin_outcome', () => ({
+        description:
+          'Mark the boundary between the preflight phase (thinking, exploration, tool calls) and the outcome phase ' +
+          '(your final answer / summary / file edits / commands). Call this tool exactly once, immediately before you ' +
+          'start producing the final answer for the user. After calling this tool you may proceed to write the summary ' +
+          'markdown, perform edits, or output command fences — all of those will be rendered outside the preflight shell. ' +
+          'Do NOT call this tool while you are still exploring or thinking; the very first call wins and cannot be ' +
+          'reversed in the same turn. Skip this tool entirely if your reply has no exploration phase.',
+        inputSchema: z.object({}),
+      })),
       execute: async (): Promise<string> => 'outcome phase started',
     });
     // info 子 agent 任务族：后台派发/查询/停止（创建/列表/查询/输出/停止）
@@ -6178,39 +6353,41 @@ export async function buildIdeToolSet(
     const SUB_AGENT_YIELD_MAX_RETRIES = 3;
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
-        description:
-          'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
-          'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
-          'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
-          'When a configured subagent matches (see Subagents section), pass subagentType with its name.',
-        inputSchema: z.object({
-          prompt: z
-            .string()
-            .min(1)
-            .describe('Self-contained task instruction for the sub-agent'),
-          context: z
-            .string()
-            .optional()
-            .describe('Extra shared context appended to the prompt'),
-          subagentType: z
-            .string()
-            .optional()
-            .describe(
-              'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration',
-            ),
-          // info 上下文继承委派：复制父对话可见历史进子代理 prompt
-          fork_context: z
-            .boolean()
-            .optional()
-            .describe(
-              'Copy recent parent-conversation history into the sub-agent prompt',
-            ),
-          // info workpool 内部：keep-alive worker（轮末驻留等待下一批）；模型一般无需直接设置
-          keepAlive: z
-            .boolean()
-            .optional()
-            .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
-        }),
+        ...toolDefs.get('TaskCreate', () => ({
+          description:
+            'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
+            'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
+            'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
+            'When a configured subagent matches (see Subagents section), pass subagentType with its name.',
+          inputSchema: z.object({
+            prompt: z
+              .string()
+              .min(1)
+              .describe('Self-contained task instruction for the sub-agent'),
+            context: z
+              .string()
+              .optional()
+              .describe('Extra shared context appended to the prompt'),
+            subagentType: z
+              .string()
+              .optional()
+              .describe(
+                'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration',
+              ),
+            // info 上下文继承委派：复制父对话可见历史进子代理 prompt
+            fork_context: z
+              .boolean()
+              .optional()
+              .describe(
+                'Copy recent parent-conversation history into the sub-agent prompt',
+              ),
+            // info workpool 内部：keep-alive worker（轮末驻留等待下一批）；模型一般无需直接设置
+            keepAlive: z
+              .boolean()
+              .optional()
+              .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
+          }),
+        })),
         execute: async (
           input: {
             prompt: string;
@@ -7020,15 +7197,17 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskList'] = aiTool({
-        description:
-          'List sub-agent tasks dispatched in this thread with their statuses. Optionally filter by status.',
-        inputSchema: z.object({
-          // info status 过滤：长会话任务多时快速聚焦目标状态
-          status: z
-            .enum(['running', 'completed', 'failed', 'stopped'])
-            .optional()
-            .describe('Filter tasks by status'),
-        }),
+        ...toolDefs.get('TaskList', () => ({
+          description:
+            'List sub-agent tasks dispatched in this thread with their statuses. Optionally filter by status.',
+          inputSchema: z.object({
+            // info status 过滤：长会话任务多时快速聚焦目标状态
+            status: z
+              .enum(['running', 'completed', 'failed', 'stopped'])
+              .optional()
+              .describe('Filter tasks by status'),
+          }),
+        })),
         execute: async (input: {
           status?: 'running' | 'completed' | 'failed' | 'stopped';
         }): Promise<string> => {
@@ -7052,9 +7231,11 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskGet'] = aiTool({
-        description:
-          'Read sub-agent task metadata (status/prompt/result/type/timing/usage) by taskId.',
-        inputSchema: z.object({ taskId: z.string().min(1) }),
+        ...toolDefs.get('TaskGet', () => ({
+          description:
+            'Read sub-agent task metadata (status/prompt/result/type/timing/usage) by taskId.',
+          inputSchema: z.object({ taskId: z.string().min(1) }),
+        })),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
           if (!task) {
@@ -7074,14 +7255,16 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskOutput'] = aiTool({
-        description:
-          'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output). ' +
-          'Returns the assistant outputs only (the dispatch instruction is excluded). Set last to limit to the last N messages.',
-        inputSchema: z.object({
-          taskId: z.string().min(1),
-          // info last 语义：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
-          last: z.number().optional().describe('Limit to the last N messages'),
-        }),
+        ...toolDefs.get('TaskOutput', () => ({
+          description:
+            'Read the conversation messages produced so far by a sub-agent task (non-blocking; running tasks return their partial output). ' +
+            'Returns the assistant outputs only (the dispatch instruction is excluded). Set last to limit to the last N messages.',
+          inputSchema: z.object({
+            taskId: z.string().min(1),
+            // info last 语义：按「最后 N 条消息」截取（非字符数），防跨实现语义漂移
+            last: z.number().optional().describe('Limit to the last N messages'),
+          }),
+        })),
         execute: async (input: {
           taskId: string;
           last?: number;
@@ -7124,8 +7307,10 @@ export async function buildIdeToolSet(
         },
       });
       set['TaskStop'] = aiTool({
-        description: 'Stop a running sub-agent task by taskId.',
-        inputSchema: z.object({ taskId: z.string().min(1) }),
+        ...toolDefs.get('TaskStop', () => ({
+          description: 'Stop a running sub-agent task by taskId.',
+          inputSchema: z.object({ taskId: z.string().min(1) }),
+        })),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
           if (!task) {
@@ -7164,16 +7349,18 @@ export async function buildIdeToolSet(
       // info 已知取舍：基于 waiter 回调事件驱动且支持多目标 targets 数组，IDE 单目标 1s 轮询
       // info （功能等价，长任务最多 1s 额外延迟，收益不足以引入回调注册表复杂度）
       set['wait_agent'] = aiTool({
-        description:
-          'Block until a sub-agent task finishes and return its final output. ' +
-          'Use it when a later step depends on this sub-task result. Returns a timeout note if it does not settle in time.',
-        inputSchema: z.object({
-          taskId: z.string().min(1).describe('Sub-agent task id'),
-          timeoutMs: z
-            .number()
-            .optional()
-            .describe('Max wait in ms (default 120000, max 300000)'),
-        }),
+        ...toolDefs.get('wait_agent', () => ({
+          description:
+            'Block until a sub-agent task finishes and return its final output. ' +
+            'Use it when a later step depends on this sub-task result. Returns a timeout note if it does not settle in time.',
+          inputSchema: z.object({
+            taskId: z.string().min(1).describe('Sub-agent task id'),
+            timeoutMs: z
+              .number()
+              .optional()
+              .describe('Max wait in ms (default 120000, max 300000)'),
+          }),
+        })),
         execute: async (
           input: {
             taskId: string;
@@ -7212,8 +7399,10 @@ export async function buildIdeToolSet(
         },
       });
       set['close_agent'] = aiTool({
-        description: 'Terminate a running sub-agent task (alias of TaskStop).',
-        inputSchema: z.object({ taskId: z.string().min(1) }),
+        ...toolDefs.get('close_agent', () => ({
+          description: 'Terminate a running sub-agent task (alias of TaskStop).',
+          inputSchema: z.object({ taskId: z.string().min(1) }),
+        })),
         execute: async (input: { taskId: string }): Promise<string> => {
           const task = subAgentRegistry.get(input.taskId);
           if (!task) {
@@ -7250,16 +7439,18 @@ export async function buildIdeToolSet(
       // IDE 未引入——需要 queuedInputs 队列与流结束后自动续跑机制，改动面大且跨轮挂起风险与
       // 「子代理不保留 request_user_input」同源；当前以 close+TaskCreate 重派覆盖多数场景
       set['resume_agent'] = aiTool({
-        description:
-          'Resume a finished (completed/failed/stopped) sub-agent task: re-dispatch it with its original prompt, ' +
-          'previous output, and an optional extra instruction. Returns a new taskId.',
-        inputSchema: z.object({
-          taskId: z.string().min(1).describe('Finished sub-agent task id'),
-          extraInstruction: z
-            .string()
-            .optional()
-            .describe('Additional instruction for the resumed run'),
-        }),
+        ...toolDefs.get('resume_agent', () => ({
+          description:
+            'Resume a finished (completed/failed/stopped) sub-agent task: re-dispatch it with its original prompt, ' +
+            'previous output, and an optional extra instruction. Returns a new taskId.',
+          inputSchema: z.object({
+            taskId: z.string().min(1).describe('Finished sub-agent task id'),
+            extraInstruction: z
+              .string()
+              .optional()
+              .describe('Additional instruction for the resumed run'),
+          }),
+        })),
         execute: async (
           input: { taskId: string; extraInstruction?: string },
           options: { toolCallId: string },
@@ -7314,26 +7505,28 @@ export async function buildIdeToolSet(
       // info 向运行中子任务注入输入（排队 + interrupt 抢占续跑；
       // info 终态任务不受理——原地重启属 resume_agent 语义，二者互补）
       set['send_input'] = aiTool({
-        description:
-          'Send a follow-up message to a running sub-agent task. The message is queued and the task ' +
-          'continues with it after its current round finishes. Set interrupt=true to abort the current ' +
-          'run immediately and prioritize this message. Finished tasks are NOT accepted — use resume_agent instead.',
-        inputSchema: z.object({
-          target: z
-            .string()
-            .min(1)
-            .describe('Task id of the target sub-agent (from TaskCreate/TaskList)'),
-          message: z
-            .string()
-            .min(1)
-            .describe('Plain text follow-up message to deliver to the sub-agent'),
-          interrupt: z
-            .boolean()
-            .optional()
-            .describe(
-              'If true, abort the current round immediately and continue with this message',
-            ),
-        }),
+        ...toolDefs.get('send_input', () => ({
+          description:
+            'Send a follow-up message to a running sub-agent task. The message is queued and the task ' +
+            'continues with it after its current round finishes. Set interrupt=true to abort the current ' +
+            'run immediately and prioritize this message. Finished tasks are NOT accepted — use resume_agent instead.',
+          inputSchema: z.object({
+            target: z
+              .string()
+              .min(1)
+              .describe('Task id of the target sub-agent (from TaskCreate/TaskList)'),
+            message: z
+              .string()
+              .min(1)
+              .describe('Plain text follow-up message to deliver to the sub-agent'),
+            interrupt: z
+              .boolean()
+              .optional()
+              .describe(
+                'If true, abort the current round immediately and continue with this message',
+              ),
+          }),
+        })),
         execute: async (input: {
           target: string;
           message: string;
@@ -7360,31 +7553,33 @@ export async function buildIdeToolSet(
       });
       // info workpool：keep-alive 子代理工作池（批量派发独立工作项；worker 跨批复用会话）
       set['workpool'] = aiTool({
-        description:
-          'Manage a pool of keep-alive sub-agents for batch independent work. ' +
-          'op=create (optional name/agent/context) starts a pool; op=push queues work items (string[]); ' +
-          'op=status/peek inspect; op=wait blocks until all items settle; op=close stops the pool. ' +
-          'Workers reuse their session across batches. Each worker must return one result per item as a ' +
-          '`### ITEM <itemId>` block.',
-        inputSchema: z.object({
-          op: z.enum(['create', 'push', 'status', 'peek', 'wait', 'close']),
-          name: z
-            .string()
-            .optional()
-            .describe('Pool name (required for all ops except create)'),
-          agent: z
-            .string()
-            .optional()
-            .describe('Configured subagent type for workers (create only)'),
-          context: z
-            .string()
-            .optional()
-            .describe('Shared context prepended to every batch (create only)'),
-          items: z
-            .array(z.string())
-            .optional()
-            .describe('Work item texts (push only)'),
-        }),
+        ...toolDefs.get('workpool', () => ({
+          description:
+            'Manage a pool of keep-alive sub-agents for batch independent work. ' +
+            'op=create (optional name/agent/context) starts a pool; op=push queues work items (string[]); ' +
+            'op=status/peek inspect; op=wait blocks until all items settle; op=close stops the pool. ' +
+            'Workers reuse their session across batches. Each worker must return one result per item as a ' +
+            '`### ITEM <itemId>` block.',
+          inputSchema: z.object({
+            op: z.enum(['create', 'push', 'status', 'peek', 'wait', 'close']),
+            name: z
+              .string()
+              .optional()
+              .describe('Pool name (required for all ops except create)'),
+            agent: z
+              .string()
+              .optional()
+              .describe('Configured subagent type for workers (create only)'),
+            context: z
+              .string()
+              .optional()
+              .describe('Shared context prepended to every batch (create only)'),
+            items: z
+              .array(z.string())
+              .optional()
+              .describe('Work item texts (push only)'),
+          }),
+        })),
         execute: async (input: {
           op: 'create' | 'push' | 'status' | 'peek' | 'wait' | 'close';
           name?: string;
@@ -8007,11 +8202,54 @@ export async function buildIdeToolSet(
     const scheduled = scheduler.wrapTool(name, tool);
     return steeringWrap ? steeringWrap(name, scheduled) : scheduled;
   };
+  // info 推测执行接缝（实验性，默认关）：read 工具 execute 外包认领——流式预判候选在途/已决
+  // info 时复用其结果，未命中/关闭时零开销直通常规执行；工具集侧登记绑定与宿主供会话取用。
+  // info 仅主流会话参与推测（子代理工具集不建绑定不登记，避免空登记随任务数累积）
+  const speculativeKey = interaction?.agentId
+    ? ''
+    : speculativeReadCoordinatorKey(threadId);
+  const speculativeBindings = new Map<string, SpeculativeReadToolBinding>();
   // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
-  // info 工具定义稳定序列化（stableToolOrder）：按字典序写入，护 provider 前缀缓存（与按需暴露语义不冲突）
+  // info 工具定义稳定序列化（orderedToolNamesForWire）：静态段排序在前、MCP 系动态段贴尾，
+  // info 静态前缀不因 MCP 连接/发现名单抖动而挪动（护 provider 前缀缓存；与按需暴露语义不冲突）
   const wrappedFinal: Record<string, unknown> = {};
-  for (const name of stableToolOrder(Object.keys(set))) {
-    wrappedFinal[name] = wrapWithSteering(name, set[name]);
+  for (const name of orderedToolNamesForWire(Object.keys(set))) {
+    const binding = speculativeKey
+      ? createSpeculativeReadToolBinding({
+          name,
+          tool: set[name],
+          workspaceRoot,
+          extraReadableRoots,
+          lookupCoordinator: () => getActiveSpeculativeCoordinator(speculativeKey),
+          // info 认领提交补记重读环路 tracker（暂存期已跳过；丢弃时真实执行自然记录，语义不丢）
+          onCommitted:
+            name === 'read_file'
+              ? (args, result) => {
+                  const rel =
+                    typeof args.relPath === 'string' ? args.relPath.replace(/\\/g, '/') : '';
+                  if (rel) {
+                    getReadLoopTracker(threadId ?? '').record(
+                      threadId ?? '',
+                      rel,
+                      String(result),
+                    );
+                  }
+                }
+              : undefined,
+        })
+      : undefined;
+    if (binding) {
+      speculativeBindings.set(name, binding);
+      wrappedFinal[name] = wrapWithSteering(name, binding.claimingTool);
+    } else {
+      wrappedFinal[name] = wrapWithSteering(name, set[name]);
+    }
+  }
+  if (speculativeKey && workspaceRoot && speculativeBindings.size > 0) {
+    registerSpeculativeReadSetup(speculativeKey, {
+      bindings: speculativeBindings,
+      host: createSpeculativeReadHost({ workspaceRoot, extraReadableRoots }),
+    });
   }
   return wrappedFinal as ToolSet;
 }
@@ -8275,10 +8513,16 @@ const threadWorkspaceContextCache = createThreadScopedSnapshotCache<{
  */
 const threadBaseSystemCache = createThreadScopedSnapshotCache<string>();
 
-/** 提示词覆盖变更联动：清空线程级上下文快照（下一轮重建，保证覆盖文本生效） */
+/** 线程级记忆召回块快照（线程内只召回一次，跨轮复用同一块字节，消除每轮辅助模型调用） */
+const threadRecallBlockCache = createThreadScopedSnapshotCache<string>();
+
+/** 提示词覆盖变更联动：清空线程级上下文快照与工具定义/describe 缓存（下一轮按新指纹重建，保证覆盖文本生效） */
 export function clearThreadWorkspaceContextCache(): void {
   threadWorkspaceContextCache.clear();
   threadBaseSystemCache.clear();
+  threadRecallBlockCache.clear();
+  clearIdeToolDefCaches();
+  clearIdeNativeDescribeCache();
 }
 
 /** 从 ide settings 快照读取提示词覆盖映射（形状守卫，损坏条目忽略） */
@@ -10302,6 +10546,12 @@ export async function runIdeChatTurn(
   // info 且重放在途的旧预热器不得与新轮次请求产生键竞争）
   cancelPromptCacheWarmer(threadId);
 
+  // info 轮次兜底预热语言服务（幂等单飞；覆盖 worker 空闲回收后回冷态的场景，供本轮的
+  // info lsp 诊断工具与写后回注即刻可用；失败退避静默，不影响轮次）
+  if (workspaceRoot) {
+    void lspService.warm(workspaceRoot);
+  }
+
   // info goal 记账轮开始（PAR-14/48 turn_start 挂点）：
   // info baseline 取宿主线程累计器当前值；非记账态 runtime 内部早退
   const goalRuntimeForTurn = getGoalModeRuntimeForThread(threadId);
@@ -11102,6 +11352,20 @@ export async function runIdeChatTurn(
           }
         : {}),
     };
+    // info 推测执行会话（实验性，默认关）：read 工具流式参数预判 + 分发接缝认领复用；
+    // info 关闭/无线程键/无工具集登记时为 undefined，事件接入与关闭点全部直通零行为差异
+    const speculativeSettings = getSpeculativeExecutionSettings();
+    const speculativeSession = openSpeculativeReadSession({
+      key: speculativeReadCoordinatorKey(threadId, interaction.agentId),
+      enabled: speculativeSettings.enabled,
+      maxInFlight: speculativeSettings.maxInFlight,
+      signal: controller.signal,
+      onTelemetry: (event) =>
+        aiLogger.info(
+          `[ide-spec-read] ${event.outcome} tool=${event.toolName} id=${event.candidateId}` +
+            `${event.reason ? ` reason=${event.reason}` : ''}`,
+        ),
+    });
     // info 首轮流消息（续写轮在其后追加 assistant 产出与继续指令，故提升为 let）
     let turnMessages = cacheMessages;
 
@@ -11213,6 +11477,8 @@ export async function runIdeChatTurn(
           });
           break;
         case 'tool-input-start': {
+          // info 推测执行：read 类工具参数流起点登记（未启用会话时为 no-op）
+          speculativeSession?.onToolInputStart(evt.toolCallId, evt.toolName);
           // info 只读工具不发参数增量（防 IPC 风暴）；写类工具登记活跃 id 并发进度事件
           if (evt.toolCallId && !READ_ONLY_IDE_TOOLS.has(evt.toolName)) {
             activeStreamingToolCallId = evt.toolCallId;
@@ -11230,6 +11496,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-input-delta': {
+          // info 推测执行：read 类工具参数增量喂入（部分 JSON 提取路径后提前登记候选）
+          speculativeSession?.onToolInputDelta(evt.toolCallId, evt.delta);
           // info 参数增量：仅活跃写类工具 + 未超上限（超限静默停止，UI 显示已收到的部分）
           if (
             evt.toolCallId &&
@@ -11249,6 +11517,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-call': {
+          // info 推测执行：最终参数对账（与入队指纹漂移即丢弃；认领侧有第二道校验）
+          speculativeSession?.onToolCallFinal(evt.toolCallId, evt.toolName, evt.args);
           // info 工具执行窗口暂停 idle watchdog（工具/审批挂起不受 idle 计时约束，
           // 长审批等待不再被误杀整轮）；hard 计时保持
           timeoutManager.pause();
@@ -11405,6 +11675,8 @@ export async function runIdeChatTurn(
             break;
           }
           const streamErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 推测执行：失败轮关闭会话（未认领候选全部丢弃并中止在途暂存读）
+          speculativeSession?.close('stream failed');
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
@@ -11440,6 +11712,8 @@ export async function runIdeChatTurn(
           break;
       }
     }
+    // info 推测执行：主流事件循环收口即关闭会话（此刻全部工具分发已完成；未认领候选丢弃）
+    speculativeSession?.close('stream finished');
 
     // info transient 流错误就地恢复：SDK 已产出消息 + 未配对调用合成失败结果重建流续跑
     // info（上限 IDE_STREAM_SALVAGE_MAX 轮；恢复轮事件处理与主循环同构含 UI 透传，

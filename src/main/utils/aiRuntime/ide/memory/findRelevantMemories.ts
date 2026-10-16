@@ -1,6 +1,6 @@
 /**
  * findRelevantMemories — 每轮相关性记忆精选（IO 层）
- * 流程：读记忆索引与主题清单 → LLM 精选（≤5，严格 JSON）→ 失败/超时回退启发式打分 →
+ * 流程：读记忆索引与主题清单 → 精选编排（LLM 优先 + 熔断，失败/超时/无配置回退启发式打分）→
  * 逐条正文截断（120 行/12KB）→ 组装 Relevant memories 块；任何失败静默返回空数组
  */
 
@@ -16,17 +16,21 @@ import {
   readMemoryTopicFile,
   MEMORY_ENTRYPOINT_NAME,
 } from './memdir';
-import { parseMemoryType, type MemoryType } from './memoryTypesCore';
+import { parseMemoryType } from './memoryTypesCore';
 import {
   parseTrustTierFromFrontmatter,
   parseVeracityFromFrontmatter,
 } from './memoryTrustCore';
 import {
-  scoreMemoryCandidate,
   buildRelevantMemoryBlock,
   truncateMemoryBody,
   type RelevantMemoryEntry,
 } from './relevantMemoryCore';
+import {
+  createRecallLlmBreaker,
+  decideRecallSelection,
+  type RecallCandidate,
+} from './recallSelectCore';
 import {
   applyRecallTokenBudget,
   DEFAULT_RECALL_TOKEN_BUDGET,
@@ -39,11 +43,18 @@ const RELEVANT_MEMORY_TOP_K = 5;
 /** LLM 精选超时（毫秒；超时回退启发式） */
 const LLM_SELECT_TIMEOUT_MS = 8_000;
 
+/** LLM 精选熔断冷却时长（毫秒；失败后该记忆域+模型直接走启发式，防反复付超时等待） */
+const LLM_SELECT_BREAKER_COOLDOWN_MS = 60_000;
+
+/** 模块级 LLM 精选熔断器（跨轮/跨线程共享；键为记忆域+模型） */
+const recallLlmBreaker = createRecallLlmBreaker(LLM_SELECT_BREAKER_COOLDOWN_MS);
+
 /** 精选入参 */
 export type FindRelevantMemoriesInput = {
   workspaceRoot: string;
   query: string;
-  config: AIAssistantRuntimeConfig;
+  /** 辅助模型配置（缺省走启发式：召回与模型可用性解耦，未配置也可用） */
+  config?: AIAssistantRuntimeConfig;
   /** 记忆目录覆盖（子代理记忆域精选用；缺省为工作区 .yuna/memory） */
   memoryDirOverride?: string;
 };
@@ -71,14 +82,9 @@ async function readTopicFileFromDir(
 
 /** 带超时的 LLM 文件名精选（返回 null 表示失败/超时；显式空选返回 []） */
 async function selectByLlm(
-  input: FindRelevantMemoriesInput,
-  candidates: Array<{
-    filename: string;
-    description: string;
-    type: MemoryType;
-    title?: string | null;
-    mtimeMs: number;
-  }>,
+  config: AIAssistantRuntimeConfig,
+  query: string,
+  candidates: RecallCandidate[],
 ): Promise<string[] | null> {
   try {
     // info 清单行：[type] filename [title] (ISO时间): description
@@ -92,7 +98,7 @@ async function selectByLlm(
       })
       .join('\n');
     const result = await generateText({
-      model: createLanguageModel(input.config),
+      model: createLanguageModel(config),
       // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
       system:
         "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +
@@ -100,7 +106,7 @@ async function selectByLlm(
         'prefer precision over recall; if nothing looks clearly useful, return an empty array; ' +
         'do not invent filenames that are not in the manifest.\n' +
         '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。禁止其他文本。',
-      prompt: `【当前查询】\n${input.query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
+      prompt: `【当前查询】\n${query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
       // info 输出预算上限 256
       maxOutputTokens: 256,
       // info 检索任务确定性输出（temp 0）
@@ -155,42 +161,21 @@ export async function findRelevantMemoriesInDir(
       trustTier: parseTrustTierFromFrontmatter(h.trustTier),
       veracity: parseVeracityFromFrontmatter(h.veracity),
     }));
-    // info LLM 精选（超时/失败 → 启发式兜底）
-    let selected: string[] = [];
-    const llmFiles = await selectByLlm(input, candidates);
-    if (llmFiles && llmFiles.length > 0) {
-      const known = new Set(candidates.map((c) => c.filename));
-      selected = llmFiles.filter((f) => known.has(f));
-    }
-    if (selected.length === 0) {
-      const ageDays = (mtime: number): number =>
-        Math.max(0, (Date.now() - mtime) / 86_400_000);
-      // info query 分词（供描述关键词重合计数；与打分函数内分词口径一致）
-      const queryTokens = input.query
-        .toLowerCase()
-        .split(/[^\w\u4e00-\u9fa5]+/)
-        .filter((t) => t.length > 1);
-      selected = candidates
-        .map((c) => ({
-          filename: c.filename,
-          score: scoreMemoryCandidate({
-            query: input.query,
-            name: c.filename,
-            type: c.type,
-            ageDays: ageDays(c.mtimeMs),
-            keywordHits: queryTokens.filter((t) =>
-              c.description.toLowerCase().includes(t),
-            ).length,
-            trustTier: c.trustTier,
-            veracity: c.veracity,
-          }),
-        }))
-        // info 门卫：无关键词重合（仅类型保底分）不强制注入（precision over recall）
-        .filter((s) => s.score > 0)
-        .sort((a, b) => b.score - a.score || a.filename.localeCompare(b.filename))
-        .slice(0, RELEVANT_MEMORY_TOP_K)
-        .map((s) => s.filename);
-    }
+    // info 精选编排：LLM 优先（熔断放行时）→ 失败/超时/显式空/无配置 → 启发式兜底
+    const config = input.config;
+    const decision = await decideRecallSelection({
+      candidates,
+      query: input.query,
+      topK: RELEVANT_MEMORY_TOP_K,
+      breaker: recallLlmBreaker,
+      // info 熔断键：记忆域 + 模型（不同域/模型失败互不影响）
+      breakerKey: `${memoryDir}\u0000${config?.modelId ?? ''}`,
+      llmSelect: config
+        ? (cands) => selectByLlm(config, input.query, cands)
+        : null,
+      now: Date.now(),
+    });
+    const selected = decision.selected;
     // info 读取正文（逐条截断）；读取失败的条目跳过；条目附 mtime 供注入块展示更新时间
     const mtimeByName = new Map(candidates.map((c) => [c.filename, c.mtimeMs]));
     const entries: RelevantMemoryEntry[] = [];

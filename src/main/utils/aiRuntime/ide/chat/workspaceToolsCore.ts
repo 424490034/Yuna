@@ -20,6 +20,9 @@ export const READ_OUTPUT_MAX_CHARS = 50_000;
 /** glob 匹配返回上限 */
 export const GLOB_MAX_RESULTS = 100;
 
+/** glob 每根 stat 窗口（截断先行：仅窗口内做 mtime 排序，stat 数不随全量命中增长） */
+export const GLOB_STAT_WINDOW = GLOB_MAX_RESULTS * 4;
+
 /** grep 返回上限（命中条数） */
 export const GREP_MAX_HITS = 200;
 
@@ -228,6 +231,54 @@ export function filterGlobMatchesAll(
   const hits = candidates.filter((rel) => matchGlobPattern(rel, pattern, effectiveOpts));
   hits.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   return hits;
+}
+
+/** glob 每根预截断窗口结果 */
+export interface GlobWindowResult {
+  /** 每根窗口内条目（字典序前 window 条；根序与传入一致） */
+  windows: string[][];
+  /** 全量命中总数（截断前；供输出头「Found N ...」展示） */
+  totalMatches: number;
+  /** 是否存在命中超窗的根（真 = 输出需附截断先行提示） */
+  windowApplied: boolean;
+}
+
+/**
+ * glob 每根预截断窗口（截断先行）：
+ * mtime 排序依赖逐文件 stat，成本随待排序命中数线性增长（大仓库全量 stat 形成秒级长队）；
+ * 每根仅保留字典序前 window 条进入 stat/排序阶段，stat 数封顶；
+ * 全量命中数按截断前统计（输出头的信息量不受影响）
+ * @param perRootMatches 每根全量命中（根内已字典序）
+ * @param window 每根窗口大小（默认 GLOB_STAT_WINDOW）
+ */
+export function windowGlobMatchesPerRoot(
+  perRootMatches: string[][],
+  window: number = GLOB_STAT_WINDOW,
+): GlobWindowResult {
+  let totalMatches = 0;
+  let windowApplied = false;
+  const windows = perRootMatches.map((matches) => {
+    totalMatches += matches.length;
+    if (matches.length <= window) {
+      return matches;
+    }
+    windowApplied = true;
+    return matches.slice(0, window);
+  });
+  return { windows, totalMatches, windowApplied };
+}
+
+/**
+ * glob 截断先行提示（命中超窗时附于输出尾部）：
+ * 明示热度排序仅覆盖窗口内条目，提示收窄 pattern/子目录以获取完整排序
+ * @param window 每根窗口大小
+ * @param totalMatches 全量命中总数
+ */
+export function globWindowNotice(window: number, totalMatches: number): string {
+  return (
+    `Note: ${totalMatches} files matched; roots with more than ${window} matches were ranked within the first ${window} — ` +
+    'narrow the pattern or scope to a subdirectory for exact recency ordering.'
+  );
 }
 
 /** grep 墙钟超时（毫秒）：JS 全库扫描的时间上限，超时返回部分结果并附收窄指引 */

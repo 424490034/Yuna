@@ -24,12 +24,20 @@ function normalizeMode(raw: string | undefined): AiToolsMode | undefined {
 interface AiToolsConfigSchema {
   /** 文件工具实现模式 */
   aiToolsMode: string;
+  /** 推测执行开关（实验性，默认关） */
+  speculativeExecutionEnabled: boolean;
+  /** 推测执行并发上限（1-4，默认 2） */
+  speculativeExecutionMaxInFlight: number;
 }
 
 /** 独立配置文件（userData/ai-tools-config.json），默认 ide（原生套件走 IDE 契约；legacy 保留回退） */
 const store = new Store<AiToolsConfigSchema>({
   name: 'ai-tools-config',
-  defaults: { aiToolsMode: 'ide' },
+  defaults: {
+    aiToolsMode: 'ide',
+    speculativeExecutionEnabled: false,
+    speculativeExecutionMaxInFlight: 2,
+  },
 });
 
 /** 从 env 解析模式覆盖（非法值忽略；历史别名归一） */
@@ -45,4 +53,59 @@ export function getAiToolsMode(): AiToolsMode {
 /** 设置文件工具实现模式（重启注册流程后生效） */
 export function setAiToolsMode(mode: AiToolsMode): void {
   store.set('aiToolsMode', mode);
+}
+
+/** 推测执行设置（实验性本地读预判；默认关、并发 2） */
+export interface SpeculativeExecutionSettings {
+  enabled: boolean;
+  maxInFlight: number;
+}
+
+/** 推测执行设置补丁（仅显式字段生效） */
+export interface SpeculativeExecutionSettingsPatch {
+  enabled?: boolean;
+  maxInFlight?: number;
+}
+
+/** 从 env 解析推测执行开关覆盖（YUAN_SPECULATIVE_READ=1/0/true/false；非法值忽略） */
+function resolveSpeculativeEnabledFromEnv(): boolean | undefined {
+  const raw = process.env.YUAN_SPECULATIVE_READ;
+  if (raw === '1' || raw === 'true') {
+    return true;
+  }
+  if (raw === '0' || raw === 'false') {
+    return false;
+  }
+  return undefined;
+}
+
+/** 并发上限归一（1-4 整数；非法值回落默认 2） */
+function normalizeSpeculativeMaxInFlight(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.min(4, Math.max(1, Math.floor(raw)));
+  }
+  return 2;
+}
+
+/** 读取推测执行设置（env 开关覆盖优先；store 未写入时用默认值） */
+export function getSpeculativeExecutionSettings(): SpeculativeExecutionSettings {
+  return {
+    enabled:
+      resolveSpeculativeEnabledFromEnv() ?? store.get('speculativeExecutionEnabled') ?? false,
+    maxInFlight: normalizeSpeculativeMaxInFlight(
+      store.get('speculativeExecutionMaxInFlight'),
+    ),
+  };
+}
+
+/** 写入推测执行设置（仅显式字段生效；解释为下一次流式轮次生效） */
+export function setSpeculativeExecutionSettings(
+  patch: SpeculativeExecutionSettingsPatch,
+): void {
+  if (patch.enabled !== undefined) {
+    store.set('speculativeExecutionEnabled', patch.enabled);
+  }
+  if (patch.maxInFlight !== undefined) {
+    store.set('speculativeExecutionMaxInFlight', normalizeSpeculativeMaxInFlight(patch.maxInFlight));
+  }
 }

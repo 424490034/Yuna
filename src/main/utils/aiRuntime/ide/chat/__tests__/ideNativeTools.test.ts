@@ -8,7 +8,12 @@ import type { IdeToolCallInput } from '../../../../ai/tools/ide/clientTypes';
 import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
 import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
-import { buildIdeNativeToolEntries, isIdeNativeToolMode, resolveOmpTierModelName } from '../ideNativeTools';
+import {
+  buildIdeNativeToolEntries,
+  clearIdeNativeDescribeCache,
+  isIdeNativeToolMode,
+  resolveOmpTierModelName,
+} from '../ideNativeTools';
 
 // info 全量并发跑时 IDE 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
 jest.setTimeout(30000);
@@ -289,5 +294,73 @@ describe('ideNativeTools', () => {
     const entries = await buildIdeNativeToolEntries(options);
     await entries.read.execute({ path: 'a.txt' });
     expect(ctxModels).toEqual(['deepseek-v4-flash']);
+  });
+});
+
+describe('describe 分档描述缓存', () => {
+  beforeEach(() => {
+    clearIdeNativeDescribeCache();
+  });
+
+  it('同模型二次构建复用缓存：不重复打 worker IPC 且描述保持一致', async () => {
+    const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
+      describe: jest.Mock;
+    };
+    mock.describe = jest.fn(async (tool: string) => ({
+      description: `缓存分档:${tool}`,
+      parameters: { type: 'object', properties: { input: { type: 'string' } } },
+    }));
+    const { options } = buildOptions({ client: mock, model: 'cache-test-model-1' });
+    const first = await buildIdeNativeToolEntries(options);
+    const second = await buildIdeNativeToolEntries(options);
+    expect(mock.describe).toHaveBeenCalledTimes(1);
+    expect(String(first.edit.description)).toContain('缓存分档:edit');
+    expect(String(second.edit.description)).toContain('缓存分档:edit');
+  });
+
+  it('模型变更后按新模型键重新刷新', async () => {
+    const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
+      describe: jest.Mock;
+    };
+    mock.describe = jest.fn(async (tool: string, model?: string) => ({
+      description: `分档:${model ?? 'default'}:${tool}`,
+      parameters: { type: 'object' },
+    }));
+    const { options: optionsA } = buildOptions({ client: mock, model: 'cache-test-model-2a' });
+    await buildIdeNativeToolEntries(optionsA);
+    const { options: optionsB } = buildOptions({ client: mock, model: 'cache-test-model-2b' });
+    const entriesB = await buildIdeNativeToolEntries(optionsB);
+    expect(mock.describe).toHaveBeenCalledTimes(2);
+    expect(String(entriesB.edit.description)).toContain('cache-test-model-2b');
+  });
+
+  it('describe 失败不落缓存：下一轮重试', async () => {
+    const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
+      describe: jest.Mock;
+    };
+    mock.describe = jest.fn(async () => {
+      throw new Error('worker down');
+    });
+    const { options } = buildOptions({ client: mock, model: 'cache-test-model-3' });
+    // info 失败走 fail-open：构建成功且保留 catalog 静态描述
+    const first = await buildIdeNativeToolEntries(options);
+    expect(String(first.edit.description)).toContain('Workspace root:');
+    await buildIdeNativeToolEntries(options);
+    expect(mock.describe).toHaveBeenCalledTimes(2);
+  });
+
+  it('clearIdeNativeDescribeCache 后重新刷新', async () => {
+    const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
+      describe: jest.Mock;
+    };
+    mock.describe = jest.fn(async (tool: string) => ({
+      description: `分档:${tool}`,
+      parameters: { type: 'object' },
+    }));
+    const { options } = buildOptions({ client: mock, model: 'cache-test-model-4' });
+    await buildIdeNativeToolEntries(options);
+    clearIdeNativeDescribeCache();
+    await buildIdeNativeToolEntries(options);
+    expect(mock.describe).toHaveBeenCalledTimes(2);
   });
 });

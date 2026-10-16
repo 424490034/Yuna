@@ -15,3 +15,35 @@
 export function stableToolOrder(names: Iterable<string>): string[] {
   return [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
+
+/** 动态尾部工具名白名单（MCP 资源/发现工具；集合随连接与发现名单变化，位置固定贴尾） */
+const DYNAMIC_TAIL_TOOL_NAMES = new Set(['list_mcp_resources', 'read_mcp_resource', 'tool_search']);
+
+/**
+ * 判定动态尾部工具名：mcp__ 前缀映射工具 + MCP 资源/发现工具。
+ * 此类工具集合随 server 连接数/发现名单抖动，固定贴尾使静态工具段前缀不被挪动。
+ * @param name 工具名
+ * @returns 是否属于动态尾部段
+ */
+export function isDynamicTailToolName(name: string): boolean {
+  return name.startsWith('mcp__') || DYNAMIC_TAIL_TOOL_NAMES.has(name);
+}
+
+/**
+ * 请求装配用工具名序：静态段与动态段各自字典序排序，动态段整体贴尾。
+ * 静态段（内置/原生/知识库/Web 工具）顺序字节稳定；动态段抖动只影响尾部区域。
+ * @param names 工具名集合
+ * @returns 装配顺序：静态段（排序）+ 动态段（排序）
+ */
+export function orderedToolNamesForWire(names: Iterable<string>): string[] {
+  const staticNames: string[] = [];
+  const dynamicNames: string[] = [];
+  for (const name of names) {
+    if (isDynamicTailToolName(name)) {
+      dynamicNames.push(name);
+    } else {
+      staticNames.push(name);
+    }
+  }
+  return [...stableToolOrder(staticNames), ...stableToolOrder(dynamicNames)];
+}

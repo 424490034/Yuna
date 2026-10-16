@@ -113,4 +113,18 @@ describe('createThreadScopedSnapshotCache', () => {
     await cache.get('t1', compute);
     expect(calls).toBe(4);
   });
+
+  it('falsy 值（空串）视为有效快照命中，不再重算', async () => {
+    const cache = createThreadScopedSnapshotCache<string>();
+    let calls = 0;
+    const compute = async () => {
+      calls += 1;
+      return '';
+    };
+    const first = await cache.get('t1', compute);
+    const second = await cache.get('t1', compute);
+    expect(first).toBe('');
+    expect(second).toBe('');
+    expect(calls).toBe(1);
+  });
 });

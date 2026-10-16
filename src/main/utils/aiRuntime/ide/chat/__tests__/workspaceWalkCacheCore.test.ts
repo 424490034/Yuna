@@ -92,4 +92,17 @@ describe('WorkspaceWalkCache', () => {
     expect(cache.lookup('/a', opts()).hit).toBe(false);
     expect(cache.lookup('/c', opts()).hit).toBe(true);
   });
+
+  it('invalidate(prefix) 同趟清理其它根的过期条目', () => {
+    let now = 0;
+    const cache = new WorkspaceWalkCache<string[]>({ ttlMs: 1000, maxEntries: 8, maxBytes: 1 << 20 }, () => now);
+    cache.store('/w/a', opts(), ['x'], 8);
+    now = 500;
+    cache.store('/w/b', opts(), ['y'], 8);
+    now = 1001;
+    // info '/w/a' 已过期（age 1001）、'/w/b' 未过期（age 501）；失效前缀与两者都不匹配
+    cache.invalidate('/w/c');
+    expect(cache.size).toBe(1);
+    expect(cache.lookup('/w/b', opts()).hit).toBe(true);
+  });
 });

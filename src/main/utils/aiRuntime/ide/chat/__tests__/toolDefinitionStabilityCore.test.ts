@@ -1,5 +1,10 @@
 // info toolDefinitionStabilityCore 单测：工具名确定性排序（护前缀缓存）
-import { stableToolOrder } from '../toolDefinitionStabilityCore';
+// info 动态尾部分区：静态内置工具排序在前、动态 MCP 系工具贴尾，MCP 集合抖动不挪动静态前缀
+import {
+  isDynamicTailToolName,
+  orderedToolNamesForWire,
+  stableToolOrder,
+} from '../toolDefinitionStabilityCore';
 
 describe('stableToolOrder', () => {
   it('按字典序排序，与插入顺序无关', () => {
@@ -15,5 +20,57 @@ describe('stableToolOrder', () => {
 
   it('空集合返回空数组', () => {
     expect(stableToolOrder([])).toEqual([]);
+  });
+});
+
+describe('isDynamicTailToolName', () => {
+  it('mcp__ 前缀与 MCP 资源/发现工具判为动态', () => {
+    expect(isDynamicTailToolName('mcp__demo__alpha')).toBe(true);
+    expect(isDynamicTailToolName('list_mcp_resources')).toBe(true);
+    expect(isDynamicTailToolName('read_mcp_resource')).toBe(true);
+    expect(isDynamicTailToolName('tool_search')).toBe(true);
+  });
+
+  it('内置/前缀相似名判为静态', () => {
+    expect(isDynamicTailToolName('read_file')).toBe(false);
+    expect(isDynamicTailToolName('mcp_resource')).toBe(false);
+    expect(isDynamicTailToolName('tool_search2')).toBe(false);
+    expect(isDynamicTailToolName('memory_read')).toBe(false);
+  });
+});
+
+describe('orderedToolNamesForWire', () => {
+  it('静态段排序在前，动态段排序贴尾（MCP 抖动不挪静态位置）', () => {
+    const names = [
+      'tool_search',
+      'write',
+      'mcp__demo__beta',
+      'read',
+      'list_mcp_resources',
+      'mcp__demo__alpha',
+    ];
+    expect(orderedToolNamesForWire(names)).toEqual([
+      'read',
+      'write',
+      'list_mcp_resources',
+      'mcp__demo__alpha',
+      'mcp__demo__beta',
+      'tool_search',
+    ]);
+  });
+
+  it('即使字典序更靠后，动态工具仍位于全部静态工具之后', () => {
+    const ordered = orderedToolNamesForWire(['workpool', 'view_image', 'mcp__a__x']);
+    expect(ordered).toEqual(['view_image', 'workpool', 'mcp__a__x']);
+  });
+
+  it('与插入顺序无关（字节稳定）', () => {
+    const a = orderedToolNamesForWire(['glob', 'mcp__x__y', 'read', 'tool_search']);
+    const b = orderedToolNamesForWire(['tool_search', 'read', 'mcp__x__y', 'glob']);
+    expect(a).toEqual(b);
+  });
+
+  it('空集合返回空数组', () => {
+    expect(orderedToolNamesForWire([])).toEqual([]);
   });
 });

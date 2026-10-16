@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
 import { createIdeToolProxies, refreshIdeToolProxyDescriptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
+import type { IdeToolDescribeRefreshOptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
@@ -19,6 +20,7 @@ import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
+import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -261,7 +263,8 @@ function buildIdeNativeTool(
         options.onFileTouch?.(relPath);
       }
       // info seen 登记（防过期编辑门数据源）：read 成功登记当前版本；write/edit 写成功登记写后版本
-      if (abs) {
+      // info 推测读作用域内跳过登记（提交时刻由认领链路补登，丢弃保持未读）
+      if (abs && !isSpeculativeReadScopeActive()) {
         try {
           const shapedResult = result as { isError?: boolean } | null;
           const succeeded = !shapedResult?.isError;
@@ -281,6 +284,62 @@ function buildIdeNativeTool(
 /** 判定 IDE 是否处于 IDE 文件工具模式（未启用时 IDE 自建五件保持原样） */
 export function isIdeNativeToolMode(): boolean {
   return getAiToolsMode() === 'ide';
+}
+
+/** describe 分档结果缓存（键=模型裸名 + 工具名；同模型跨轮直用免 worker IPC） */
+const ideDescribeCache = new Map<string, { description: string; parameters: unknown }>();
+
+/** 清空 describe 分档缓存（设置/覆盖变更联动；下一轮重新向 worker 刷新） */
+export function clearIdeNativeDescribeCache(): void {
+  ideDescribeCache.clear();
+}
+
+/**
+ * describe 缓存键（模型裸名 + 工具名，制表符分隔避免拼接歧义）。
+ * @param tool 工具名
+ * @param model 模型裸名（缺省走 default 档）
+ * @returns 缓存键
+ */
+function describeCacheKey(tool: string, model?: string): string {
+  return `${model ?? ''}\u0001${tool}`;
+}
+
+/**
+ * 带缓存的 describe 分档刷新：命中缓存的工具直接回填（免 IPC），
+ * 未命中工具向 worker 刷新并在成功时落缓存（失败 fail-open 不落缓存，下一轮重试）。
+ * @param proxies 代理工具集（原地修改 description/parameters）
+ * @param options 刷新选项（model/client/toolNames/timeoutMs）
+ */
+async function refreshIdeToolProxyDescriptionsCached(
+  proxies: ReturnType<typeof createIdeToolProxies>,
+  options?: IdeToolDescribeRefreshOptions,
+): Promise<void> {
+  const targets = options?.toolNames ?? ['edit'];
+  const uncached: (typeof targets)[number][] = [];
+  for (const tool of targets) {
+    const proxyTool = proxies.find((candidate) => candidate.name === tool);
+    if (!proxyTool) continue;
+    const cached = ideDescribeCache.get(describeCacheKey(tool, options?.model));
+    if (cached) {
+      proxyTool.description = cached.description;
+      proxyTool.parameters = cached.parameters as typeof proxyTool.parameters;
+    } else {
+      uncached.push(tool);
+    }
+  }
+  if (uncached.length === 0) {
+    return;
+  }
+  const result = await refreshIdeToolProxyDescriptions(proxies, { ...options, toolNames: uncached });
+  for (const tool of result.refreshed) {
+    const proxyTool = proxies.find((candidate) => candidate.name === tool);
+    if (proxyTool) {
+      ideDescribeCache.set(describeCacheKey(tool, options?.model), {
+        description: proxyTool.description,
+        parameters: proxyTool.parameters,
+      });
+    }
+  }
 }
 
 /** IDE 分档模型名解析：渲染层条目 id（或缺省默认条目）换裸请求模型名（IDE classifyModel 仅识别裸模型名） */
@@ -306,8 +365,8 @@ export async function buildIdeNativeToolEntries(
 ): Promise<Record<string, IdeNativeToolEntry>> {
   const proxies = createIdeToolProxies({ client: options.client });
   // info IDE describe 分档刷新（IDE 原生机制）：edit 描述/参数 schema 按活跃模型动态产出
-  // info fail-open：worker 未就绪/超时时保留 catalog 静态值（full 密度 hashline 变体），不阻塞工具集构建
-  await refreshIdeToolProxyDescriptions(proxies, { model: options.model, client: options.client });
+  // info 结果按模型键缓存（同模型跨轮直用免 IPC）；fail-open：worker 未就绪/超时时保留 catalog 静态值
+  await refreshIdeToolProxyDescriptionsCached(proxies, { model: options.model, client: options.client });
   const entries: Record<string, IdeNativeToolEntry> = {};
   for (const proxyTool of proxies) {
     entries[proxyTool.name] = buildIdeNativeTool(proxyTool, options);

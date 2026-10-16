@@ -11,6 +11,7 @@ import { app } from 'electron';
 import PQueue from 'p-queue';
 import { aiLogger } from '../../../logger';
 import { lspWorkerSource } from './lspWorkerSource';
+import { createLspWarmTracker } from './lspWarmCore';
 import type { LspDiagnosticsContext } from './lspDiagnosticsReadiness';
 import { UNREADY_DIAGNOSTICS_CONTEXT } from './lspDiagnosticsReadiness';
 /** 空闲回收阈值（毫秒；LS 冷启动代价高，10 分钟） */
@@ -86,6 +87,8 @@ export interface LspDiagnosticsReport {
   diagnostics: LspDiagnostic[];
   /** 工程上下文（worker 未上报时按未就绪兜底，宁可静默不可误报） */
   context: LspDiagnosticsContext;
+  /** 预热窗口快速路径标记（仅预热中请求返回 true；此时 diagnostics 恒为空数组） */
+  warming?: boolean;
 }
 
 /** worker 响应统一形状 */
@@ -118,6 +121,8 @@ class LspService {
   private idSeq = 0;
   private idleTimer: NodeJS.Timeout | null = null;
   private readonly logger = aiLogger;
+  /** 预热状态追踪（单飞/超时重触发/失败退避；worker 回收即重置，下次触发回冷重热） */
+  private readonly warmTracker = createLspWarmTracker();
 
   /** 确保 worker 已启动（懒启动；init 握手注入 appPath 供 createRequire 定位 typescript） */
   private ensureWorker(): Worker {
@@ -144,11 +149,15 @@ class LspService {
     worker.on('error', (err) => {
       if (this.worker !== worker) return;
       this.worker = null;
+      // info worker 已亡：预热状态失效，下次触发重新预热
+      this.warmTracker.reset();
       this.failAll(err);
     });
     worker.on('exit', (code) => {
       if (this.worker !== worker) return;
       this.worker = null;
+      // info worker 已亡：预热状态失效，下次触发重新预热
+      this.warmTracker.reset();
       if (code !== 0) {
         this.logger.error(`[ide-lsp] worker 异常退出: code=${code}`);
       }
@@ -242,13 +251,45 @@ class LspService {
     await this.request('close', { root, relPath });
   }
 
+  /**
+   * 预热工作区语言服务（幂等单飞；仅启动 worker + tsconfig/LS 初始化，不构建 program——重活留给首查懒加载）
+   * 失败静默并进入退避；供「打开工作区」与「轮次兜底」触发，调用方 fire-and-forget
+   */
+  async warm(root: string): Promise<void> {
+    if (!root || !this.warmTracker.beginWarm(root)) {
+      return;
+    }
+    try {
+      await this.request('warm', { root });
+      this.warmTracker.settleWarm(root, true);
+    } catch {
+      // info 预热失败静默（退避窗口内不再反复触发；实际查询仍走既有的懒启动/超时自愈路径）
+      this.warmTracker.settleWarm(root, false);
+    }
+  }
+
+  /** 是否处于预热窗口内（agent 诊断快速弱提示的判定依据） */
+  isWarming(root: string): boolean {
+    return this.warmTracker.isWarming(root);
+  }
+
   /** 查询诊断（语法 + 语义；仅返回条目，兼容既有调用方） */
   async diagnostics(root: string, relPath: string): Promise<LspDiagnostic[]> {
     return (await this.diagnosticsReport(root, relPath)).diagnostics;
   }
 
-  /** 查询诊断报告（条目 + 工程上下文；调用方据此判定可信度并决定是否回注） */
-  async diagnosticsReport(root: string, relPath: string): Promise<LspDiagnosticsReport> {
+  /**
+   * 查询诊断报告（条目 + 工程上下文；调用方据此判定可信度并决定是否回注）
+   * opts.fastFailWhenWarming：预热窗口内不等队列直接返回 warming 标记（调用方输出弱提示引导稍后重试）
+   */
+  async diagnosticsReport(
+    root: string,
+    relPath: string,
+    opts?: { fastFailWhenWarming?: boolean },
+  ): Promise<LspDiagnosticsReport> {
+    if (opts?.fastFailWhenWarming && this.warmTracker.isWarming(root)) {
+      return { diagnostics: [], context: UNREADY_DIAGNOSTICS_CONTEXT, warming: true };
+    }
     const r = await this.request('diagnostics', { root, relPath });
     return {
       diagnostics: r.diagnostics ?? [],
@@ -298,6 +339,8 @@ class LspService {
     if (!this.worker) return;
     const worker = this.worker;
     this.worker = null;
+    // info worker 回收：预热状态失效，下次触发重新预热
+    this.warmTracker.reset();
     this.failAll(new Error('lsp service terminated'));
     await worker.terminate();
     this.logger.info('[ide-lsp] worker 已回收');

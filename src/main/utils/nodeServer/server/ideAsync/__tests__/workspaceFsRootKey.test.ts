@@ -22,7 +22,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   getAttachmentDir: jest.fn(() => '/tmp/ws-rootkey-test-attachments'),
 }));
 jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()) },
+  lspService: { syncDocument: jest.fn(() => Promise.resolve()), warm: jest.fn(() => Promise.resolve()) },
 }));
 // info 以下均为 workspaceRpc 直接导入的边缘能力，本测试不触达其内部行为，仅隔离其传递依赖链
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
@@ -52,6 +52,7 @@ jest.mock('../../../utils/getAppToolPath', () => ({
 import workspaceRpc from '../workspaceRpc';
 import { workspaceStore } from '../workspaceSnapshot';
 import { settingsStore } from '../settingsRpc';
+import { lspService } from '../../../../aiRuntime/ide/lsp/LspService';
 import { StoreStorageKey } from '../../../../../consts';
 
 type Props = Parameters<typeof workspaceRpc>[0];
@@ -305,6 +306,8 @@ describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
   });
 
   it('watchSync 接受 folder 摘要并返回 ok', async () => {
+    const warmMock = lspService.warm as unknown as jest.Mock;
+    warmMock.mockClear();
     const r = await workspaceRpc(
       makeProps('fs:watchSync', [
         [
@@ -314,6 +317,9 @@ describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
       ]),
     );
     expect(r.ok).toBe(true);
+    // info 打开工作区即预热语言服务：仅取首个存在的根（LSP 单根 last-win，参考项目不触发预热）
+    expect(warmMock).toHaveBeenCalledTimes(1);
+    expect(warmMock).toHaveBeenCalledWith(mainRoot);
   });
 });
 

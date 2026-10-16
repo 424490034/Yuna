@@ -113,3 +113,77 @@ describe('walkWorkspace', () => {
     expect(rels(out)).toContain('a.ts');
   });
 });
+
+/** 深树（多层波次，验证输出序与串行 BFS 一致） */
+const DEEP_TREE: Record<string, WalkDirEntry[]> = {
+  '/ws': [file('r.ts'), dir('d1'), dir('d2')],
+  '/ws/d1': [file('d1f.ts'), dir('d1a')],
+  '/ws/d2': [file('d2f.ts'), dir('d2a')],
+  '/ws/d1/d1a': [file('x.ts')],
+  '/ws/d2/d2a': [file('y.ts')],
+};
+
+/** 带随机延迟与并发观测的 io（延迟按目录名推导，验证顺序与完成时序无关） */
+function makeDelayedIo(
+  tree: Record<string, WalkDirEntry[]>,
+  delayFor: (target: string) => number,
+  onActive?: (active: number) => void,
+): WalkIo {
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+/g, '/');
+  let active = 0;
+  return {
+    readdir: async (target) => {
+      const key = norm(target);
+      active += 1;
+      onActive?.(active);
+      await new Promise((resolve) => setTimeout(resolve, delayFor(key)));
+      active -= 1;
+      return tree[key] ?? [];
+    },
+    stat: async () => ({ mtimeMs: 0, size: 0, isFile: true }),
+    join: (...parts) => norm(parts.join('/')),
+  };
+}
+
+describe('walkWorkspace 并行遍历（输出与串行 BFS 严格等价）', () => {
+  it('随机延迟不影响输出顺序', async () => {
+    const io = makeDelayedIo(DEEP_TREE, (t) => (t.length * 7) % 11);
+    const out = await walkWorkspace('/ws', opts(), io);
+    expect(rels(out)).toEqual(['r.ts', 'd1/d1f.ts', 'd2/d2f.ts', 'd1/d1a/x.ts', 'd2/d2a/y.ts']);
+  });
+
+  it('order=path 输出与串行排序等价', async () => {
+    const io = makeDelayedIo(TREE, (t) => (t.length * 13) % 9);
+    const out = await walkWorkspace('/ws', opts({ order: 'path' }), io);
+    expect(rels(out)).toEqual(['a.ts', 'b.md', 'sub/c.ts']);
+  });
+
+  it('目录读取并发有界（并行度 ≥2 且 ≤4）', async () => {
+    const wide: Record<string, WalkDirEntry[]> = {
+      '/ws': Array.from({ length: 8 }, (_, i) => dir(`d${i}`)),
+    };
+    for (let i = 0; i < 8; i += 1) {
+      wide[`/ws/d${i}`] = [file(`f${i}.ts`)];
+    }
+    let maxActive = 0;
+    const io = makeDelayedIo(wide, () => 10, (active) => {
+      maxActive = Math.max(maxActive, active);
+    });
+    const out = await walkWorkspace('/ws', opts(), io);
+    expect(rels(out)).toHaveLength(8);
+    expect(maxActive).toBeGreaterThanOrEqual(2);
+    expect(maxActive).toBeLessThanOrEqual(4);
+  });
+
+  it('同一波内目录错误按队列序上报', async () => {
+    const errors: string[] = [];
+    const out = await walkWorkspace(
+      '/ws',
+      opts(),
+      makeIo({ '/ws': [dir('a'), dir('b'), file('z.ts')] }, {}, ['/ws/a', '/ws/b']),
+      (dirPath) => errors.push(dirPath),
+    );
+    expect(errors).toEqual(['/ws/a', '/ws/b']);
+    expect(rels(out)).toEqual(['z.ts']);
+  });
+});

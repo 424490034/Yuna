@@ -2340,6 +2340,12 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         .filter((e) => e.rootKey && e.absPath);
       // info 携带窗口身份同步：按窗口登记业主（同一根被多窗口监听时取并集，后调用者不误关他人监听）
       syncWorkspaceWatchers(entries, yunaWinId || undefined);
+      // info 打开工作区即预热语言服务（幂等单飞；LSP 单根 last-win 模型，仅预热存在的首个根；
+      // info 失败静默退避，实际查询仍走懒启动路径）
+      const primaryRoot = entries.find((e) => e.exists !== false)?.absPath;
+      if (primaryRoot) {
+        void lspService.warm(primaryRoot);
+      }
       return { ok: true };
     }
 

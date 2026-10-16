@@ -59,12 +59,16 @@ export interface WalkRunOptions {
 /** stat 并发上限（full 细节采集） */
 const STAT_CONCURRENCY = 16;
 
+/** 目录读取并发上限（波内并行；每层按队列序合成，输出与串行 BFS 严格等价） */
+export const WALK_DIR_CONCURRENCY = 4;
+
 /**
  * 以广度优先遍历工作区，返回文件/目录条目（顺序确定）。
+ * 同层目录并发读取（上限 WALK_DIR_CONCURRENCY），结果按队列序合成 → 输出与串行遍历一致。
  * @param root 工作区根绝对路径
  * @param options 遍历选项
  * @param io 文件系统适配层
- * @param onDirError 目录打开错误回调（缺省静默跳过）
+ * @param onDirError 目录打开错误回调（缺省静默跳过；同层内按队列序上报）
  */
 export async function walkWorkspace(
   root: string,
@@ -74,43 +78,72 @@ export async function walkWorkspace(
 ): Promise<CollectedEntry[]> {
   const ignore = new Set(options.ignoreDirs);
   const files: CollectedEntry[] = [];
-  const queue: string[] = [''];
   const base = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  let queue: string[] = [''];
 
   while (queue.length > 0 && files.length < options.maxFiles) {
-    const relDir = queue.shift() as string;
-    const absDir = relDir ? io.join(root, relDir) : root;
-    let entries: WalkDirEntry[];
-    try {
-      entries = await io.readdir(absDir);
-    } catch (err) {
-      onDirError?.(absDir, err);
-      continue;
-    }
-    const ordered =
-      options.order === 'path'
-        ? [...entries].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
-        : entries;
-    for (const entry of ordered) {
-      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (entry.isDirectory) {
-        if (ignore.has(entry.name)) {
-          continue;
+    const wave = queue;
+    queue = [];
+    // info 波内并发读取目录；结果按下标定序回收（顺序与完成时序无关）
+    const lists: Array<WalkDirEntry[] | null> = new Array(wave.length).fill(null);
+    const failures: Array<{ dir: string; err: unknown } | null> = new Array(wave.length).fill(null);
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= wave.length) {
+          return;
         }
-        if (!options.includeDotDirs && entry.name.startsWith('.')) {
-          continue;
+        const relDir = wave[index];
+        const absDir = relDir ? io.join(root, relDir) : root;
+        try {
+          lists[index] = await io.readdir(absDir);
+        } catch (err) {
+          failures[index] = { dir: absDir, err };
         }
-        if (entry.isSymbolicLink && options.followLinks !== 'always') {
-          continue;
-        }
-        queue.push(rel);
+      }
+    };
+    const workers = Math.min(WALK_DIR_CONCURRENCY, wave.length);
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+
+    // info 定序合成：严格按队列序处理各目录（错误同序上报），与串行 BFS 输出一致
+    for (let index = 0; index < wave.length; index += 1) {
+      const failure = failures[index];
+      if (failure) {
+        onDirError?.(failure.dir, failure.err);
         continue;
       }
-      if (entry.isFile) {
-        if (files.length >= options.maxFiles) {
-          break;
+      const relDir = wave[index];
+      const entries = lists[index] ?? [];
+      const ordered =
+        options.order === 'path'
+          ? [...entries].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
+          : entries;
+      for (const entry of ordered) {
+        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory) {
+          if (ignore.has(entry.name)) {
+            continue;
+          }
+          if (!options.includeDotDirs && entry.name.startsWith('.')) {
+            continue;
+          }
+          if (entry.isSymbolicLink && options.followLinks !== 'always') {
+            continue;
+          }
+          queue.push(rel);
+          continue;
         }
-        files.push({ rel, type: 'file' });
+        if (entry.isFile) {
+          if (files.length >= options.maxFiles) {
+            break;
+          }
+          files.push({ rel, type: 'file' });
+        }
+      }
+      if (files.length >= options.maxFiles) {
+        break;
       }
     }
   }

@@ -306,9 +306,13 @@ export function isProbablyTextBuffer(buffer: Buffer): boolean {
   return control / Math.max(1, sample.length) < 0.05;
 }
 
-/** 同步读文本文件并返回元数据（二进制文件抛 "File appears to be binary."） */
-export function readTextFileSyncWithMetadata(filePath: string): TextFileMetadata {
-  const buffer = nodeFs.readFileSync(filePath);
+/**
+ * 缓冲区 → 文本元数据（二进制拒绝 + 编码嗅探 + 行尾检测）：
+ * 同步/异步读文件路径共用的缓冲区级核心（解码仅发生一次）
+ * @param buffer 文件字节
+ * @returns 解码文本 + 编码 + BOM 标记 + 行尾类型
+ */
+export function decodeReadFileBuffer(buffer: Buffer): TextFileMetadata {
   if (!isProbablyTextBuffer(buffer)) {
     throw new Error('File appears to be binary.');
   }
@@ -317,6 +321,16 @@ export function readTextFileSyncWithMetadata(filePath: string): TextFileMetadata
     ...decoded,
     lineEndings: detectLineEndings(decoded.text),
   };
+}
+
+/** 同步读文本文件并返回元数据（二进制文件抛 "File appears to be binary."） */
+export function readTextFileSyncWithMetadata(filePath: string): TextFileMetadata {
+  return decodeReadFileBuffer(nodeFs.readFileSync(filePath));
+}
+
+/** 异步读文本文件并返回元数据（不阻塞事件循环；二进制拒绝语义与同步版一致） */
+export async function readTextFileWithMetadata(filePath: string): Promise<TextFileMetadata> {
+  return decodeReadFileBuffer(await nodeFs.promises.readFile(filePath));
 }
 
 /**

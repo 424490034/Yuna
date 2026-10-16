@@ -5,6 +5,7 @@
  * 协议（与 LspService 对应）：
  *   {type:'init', appPath}
  *   {type:'req', id, op:'open'|'change'|'close', relPath, root?, content?}
+ *   {type:'req', id, op:'warm', root}
  *   {type:'req', id, op:'diagnostics'|'definition'|'hover'|'symbols', relPath?, root?, content?, line?, character?, query?, limit?}
  *   → {type:'result', id, ...payload} | {type:'error', id, message}
  */
@@ -419,6 +420,20 @@ parentPort.on('message', (msg) => {
       return;
     }
     const root = workspaceRoot;
+
+    // info 预热：仅完成 tsconfig 解析 + LanguageService 建立，不构建 program（重活留给首查懒加载）；
+    // info 失败以 error 应答，由主进程退避静默处理
+    if (op === 'warm') {
+      try {
+        loadCompilerOptions(root);
+        getService(root);
+        parentPort.postMessage({ type: 'result', id, ok: true });
+      } catch (e) {
+        parentPort.postMessage({ type: 'error', id, message: (e && e.message) || String(e) });
+      }
+      return;
+    }
+
     const service = getService(root);
     const abs = path.resolve(root, msg.relPath);
     const rel = msg.relPath;

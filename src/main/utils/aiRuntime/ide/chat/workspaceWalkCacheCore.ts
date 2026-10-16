@@ -183,6 +183,7 @@ export class WorkspaceWalkCache<T> {
 
   /**
    * 失效：无路径清空全部；有路径删除缓存根为其前缀的条目（覆盖新建/删除/重命名）。
+   * 两种路径都同趟清理已过期条目（失效多发生在写后，顺带释放陈旧快照占用的配额）。
    * 无论哪种情况都递增代际，作废并发在途写入。
    */
   invalidate(prefix?: string): void {
@@ -192,8 +193,14 @@ export class WorkspaceWalkCache<T> {
       return;
     }
     const target = normalizeRoot(prefix);
+    const now = this.#now();
     for (const [key, entry] of this.#byKey) {
-      if (target === entry.root || target.startsWith(`${entry.root}/`)) {
+      // info 命中前缀（含精确相等）或已过期 → 同趟删除
+      if (
+        target === entry.root ||
+        target.startsWith(`${entry.root}/`) ||
+        now - entry.storedAt >= this.#policy.ttlMs
+      ) {
         this.#byKey.delete(key);
       }
     }
