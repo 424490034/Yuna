@@ -3559,6 +3559,8 @@ export const messagesZhCN: Record<string, string> = {
   'editor.titleMenu.configureEditors': '配置编辑器',
   'editorSettings.closeEmptyGroups': '自动移除空分组',
   'editorSettings.closeEmptyGroupsDesc': '关闭组内最后一个编辑器后自动移除该分组。',
+  'editorSettings.explorerAutoReveal': '自动定位活动文件',
+  'editorSettings.explorerAutoRevealDesc': '编辑器切换到某文件时，资源管理器自动展开并选中该文件（主项目与参考项目均生效）。',
   'editorSettings.saveBehavior': '保存行为',
   'editorSettings.formatOnSave': '保存时格式化',
   'editorSettings.formatOnSaveDesc': '在保存文件时自动格式化代码（需接入格式化工具）。',

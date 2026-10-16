@@ -273,6 +273,7 @@ import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
+import { resolveExplorerRevealTarget } from '../explorer/explorerRevealTarget';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
@@ -2145,6 +2146,17 @@ function AppMainWorkspaceInner() {
   // info 激活 tab 归属根键（主根/参考根）：驱动资源管理器 reveal 定位下发到对应树
   const editorSidebarSelectedRootKey =
     openTabs.find((tab) => tab.filePath.trim() === filePath.trim())?.rootKey ?? MAIN_ROOT_KEY;
+  /** 编辑器激活文件在资源管理器的联动定位目标（autoReveal 开 + 命中已知可达根才有值） */
+  const editorSidebarRevealTarget = useMemo(
+    () =>
+      resolveExplorerRevealTarget({
+        autoReveal: editorSettings?.explorerAutoReveal ?? true,
+        // info 以活动组活动 tab 为源：同 rel 跨根时 rootKey/rel 取自同一 tab，避免错根
+        activeTab: openTabs.find((tab) => tab.id === activeTabId),
+        folders,
+      }),
+    [editorSettings?.explorerAutoReveal, openTabs, activeTabId, folders],
+  );
   /** 主输入框可发送（已选模型且内容非空） */
   const canSendComposer = useMemo(
     () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
@@ -8094,8 +8106,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarSelectedRel,
-      editorSidebarSelectedRootKey,
+      editorSidebarRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,
@@ -8136,8 +8147,7 @@ function AppMainWorkspaceInner() {
       setEditorLeftSidebarView,
       editorExplorerCollapsed,
       toggleEditorExplorerCollapsed,
-      editorSidebarSelectedRel,
-      editorSidebarSelectedRootKey,
+      editorSidebarRevealTarget,
       editorExplorerScrollRef,
       workspaceExplorerActions,
       referenceActionDeps,

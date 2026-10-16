@@ -37,6 +37,8 @@ export type EditorSettings = {
 	splitSizing: 'auto' | 'distribute' | 'split';
 	/** 关闭组内最后一个编辑器后自动移除空组 */
 	closeEmptyGroups: boolean;
+	/** 编辑器激活文件时资源管理器自动定位选中（explorer.autoReveal） */
+	explorerAutoReveal: boolean;
 	/** 切组/切页恢复视图态（滚动/光标/折叠） */
 	restoreViewState: boolean;
 	/** diff 对比视图布局：并排（true）/内联单栏（false） */
@@ -78,6 +80,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	openSideBySideDirection: 'right',
 	splitSizing: 'auto',
 	closeEmptyGroups: true,
+	explorerAutoReveal: true,
 	restoreViewState: true,
 	diffRenderSideBySide: false,
 	diffIgnoreTrimWhitespace: true,
@@ -326,6 +329,22 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							aria-checked={v.closeEmptyGroups}
 							className={`ref-settings-agent-toggle ${v.closeEmptyGroups ? 'is-on' : ''}`}
 							onClick={() => patch({ closeEmptyGroups: !v.closeEmptyGroups })}
+						/>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.explorerAutoReveal')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.explorerAutoRevealDesc')}</p>
+						</div>
+						<button
+							type="button"
+							role="switch"
+							aria-checked={v.explorerAutoReveal}
+							className={`ref-settings-agent-toggle ${v.explorerAutoReveal ? 'is-on' : ''}`}
+							onClick={() => patch({ explorerAutoReveal: !v.explorerAutoReveal })}
 						/>
 					</div>
 				</div>

@@ -3630,6 +3630,9 @@ export const messagesEn: Record<string, string> = {
   'editor.titleMenu.configureEditors': 'Configure Editors',
   'editorSettings.closeEmptyGroups': 'Close Empty Groups',
   'editorSettings.closeEmptyGroupsDesc': 'Remove a group automatically when its last editor is closed.',
+  'editorSettings.explorerAutoReveal': 'Auto Reveal Active File',
+  'editorSettings.explorerAutoRevealDesc':
+    'When the editor switches to a file, expand and select it in the explorer (applies to main and reference projects).',
   'editorSettings.saveBehavior': 'Save Behavior',
   'editorSettings.formatOnSave': 'Format On Save',
   'editorSettings.formatOnSaveDesc': 'Automatically format code when saving (requires a formatter).',

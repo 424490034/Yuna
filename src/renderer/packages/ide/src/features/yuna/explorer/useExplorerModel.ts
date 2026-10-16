@@ -196,7 +196,10 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 			const model = modelRef.current;
 			if (model) {
 				const nextRows = flattenRows(model, { expanded: expandedRef.current, order: 'default' });
-				const hit = nextRows.find((r) => r.node.rel === newRel || r.trail.some((n) => n.rel === newRel));
+				// info 按归属根限定匹配：多根树同名 rel 时只选本次新建根下的条目
+				const hit = nextRows.find(
+					(r) => r.node.rootKey === rootKey && (r.node.rel === newRel || r.trail.some((n) => n.rel === newRel)),
+				);
 				if (hit) {
 					setSelection({ focusKey: hit.key, selected: new Set([hit.key]), anchorKey: hit.key });
 				}
@@ -317,9 +320,11 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 			if (merged.size !== expandedRef.current.size) {
 				applyExpanded(() => merged);
 			}
-			// 目标定位选中（压缩链匹配：目标可能是链中段节点）
+			// 目标定位选中（压缩链匹配：目标可能是链中段节点；按归属根限定，防跨根同名 rel 误选）
 			const nextRows = flattenRows(model, { expanded: merged, order: 'default' });
-			const hit = nextRows.find((r) => r.node.rel === rel || r.trail.some((n) => n.rel === rel));
+			const hit = nextRows.find(
+				(r) => r.node.rootKey === rootKey && (r.node.rel === rel || r.trail.some((n) => n.rel === rel)),
+			);
 			if (hit) {
 				setSelection({ focusKey: hit.key, selected: new Set([hit.key]), anchorKey: hit.key });
 			}
