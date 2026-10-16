@@ -257,6 +257,7 @@ export const KnowledgeDetailPanel = ({
       open={open}
       onClose={onClose}
       width={600}
+      zIndex={16000}
       closeIcon={<CloseOutlined />}
       extra={
         <Space size={4}>
