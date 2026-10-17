@@ -17,6 +17,7 @@ import {
 	buildDirectoryResource,
 	contentTypeForPath,
 	ensureCreatableWithinRoot,
+	containedRealPath,
 	UrlContainmentError,
 	validateRelativePath,
 } from './ideUrlFsResourceCore';
@@ -79,6 +80,7 @@ export function setSkillMcpReader(reader: McpResourceReader | undefined): void {
 /**
  * 解析 skill:// URL 指向的磁盘路径（遍历与插件包裹校验后）。
  * 裸 URL 指向指令文件；directory 时指向基目录。
+ * 插件技能（containRoot 存在）：目标必须规范落在插件包根内（symlink 不得逃出包）。
  * @param url 已解析 URL
  * @param skills 技能清单
  * @param directory 裸 URL 是否定位目录形态
@@ -108,20 +110,33 @@ async function skillTargetPath(url: InternalUrl, skills: readonly UrlSkillMeta[]
 	}
 
 	// info 裸 URL → SKILL.md（directory 时基目录）；带路径 → 基目录内相对解析
+	let resolvedPath: string;
 	if (!urlPath || urlPath === '/') {
-		return path.resolve(directory ? skill.baseDir : skill.filePath);
+		resolvedPath = path.resolve(directory ? skill.baseDir : skill.filePath);
+	} else {
+		let relativePath: string;
+		try {
+			relativePath = decodeURIComponent(urlPath.slice(1));
+		} catch {
+			throw new Error(`Invalid URL encoding in skill:// path: ${url.href}`);
+		}
+		validateRelativePath(relativePath, 'skill');
+		resolvedPath = path.resolve(skill.baseDir, relativePath);
+		const resolvedBaseDir = path.resolve(skill.baseDir);
+		if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
+			throw new UrlContainmentError(`skill:// path escapes skill base dir: ${url.href}`);
+		}
 	}
-	let relativePath: string;
-	try {
-		relativePath = decodeURIComponent(urlPath.slice(1));
-	} catch {
-		throw new Error(`Invalid URL encoding in skill:// path: ${url.href}`);
-	}
-	validateRelativePath(relativePath, 'skill');
-	const resolvedPath = path.resolve(skill.baseDir, relativePath);
-	const resolvedBaseDir = path.resolve(skill.baseDir);
-	if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
-		throw new UrlContainmentError(`skill:// path escapes skill base dir: ${url.href}`);
+
+	// info 插件技能包裹校验：目标必须规范落在插件包根内（含 base 目录与 SKILL.md 本身；
+	// 插件内 symlink 可指向同包文件，但逃出包即拒绝）
+	if (skill.containRoot) {
+		const containRoot = skill.containRoot;
+		const realRoot = await fs.realpath(containRoot).catch(() => path.resolve(containRoot));
+		const contained = await containedRealPath(resolvedPath, realRoot, 'skill', url.href).catch(() => undefined);
+		// info 目标存在时按真实路径判定；尚不存在（写目标）按词法 + 可创建校验
+		if (contained !== undefined) return contained;
+		await ensureCreatableWithinRoot(resolvedPath, realRoot, 'skill', url.href);
 	}
 	return resolvedPath;
 }

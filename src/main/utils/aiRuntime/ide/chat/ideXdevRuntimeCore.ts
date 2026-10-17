@@ -52,7 +52,6 @@ import {
 import { buildSchemeHost } from './ideUrlPromptDocs';
 import type { ResolveContext } from './ideUrlRouterTypes';
 import type { UrlRuleMeta, UrlSkillMeta } from './ideUrlRouterTypes';
-import type { AgentPrepSkill } from './agentMessagePrepCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
 
 /** 装配输入（ideChatService 传出的轮次上下文最小面） */
@@ -102,6 +101,10 @@ function ensureRouterRegistered(): void {
 	router.register(new IdeMcpUrlHandler());
 	router.register(new IdeAttachmentUrlHandler());
 	router.register(new IdeArtifactUrlHandler());
+	// info 内置文档（原 omp:// 的 yuna 对等实现，scheme 更名 ide://）
+	router.register(new IdeBuiltinDocsUrlHandler());
+	// info 远程 SSH 主机（复用终端 Profile 体系与 SFTP 连接能力）
+	router.register(new IdeSshUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
 	// info MCP 资源提供方接线（mcp:// handler 与 skill:// 未知名兜底的共同数据源）
 	const mcpProvider = createIdeMcpResourceProvider();
@@ -351,23 +354,45 @@ export function clearThreadXdevRuntime(threadId: string | undefined): void {
 	if (threadId) threadRuntimes.delete(threadId);
 }
 
+/** 技能条目最小面（磁盘技能 AgentPrepSkill 与插件技能 PluginSkillItem 的并集） */
+interface SkillLike {
+	/** 目录名（寻址键候选） */
+	slug: string;
+	/** 展示名 */
+	name?: string;
+	/** 描述 */
+	description?: string;
+	/** 技能正文（AgentPrepSkill 携带；本映射不使用） */
+	content?: string;
+	/** 磁盘技能基目录（AgentPrepSkill） */
+	skillDir?: string;
+	/** 插件技能基目录（PluginSkillItem） */
+	skillBaseDirAbs?: string;
+	/** 插件包根（PluginSkillItem；containRoot 来源） */
+	pluginRootAbs?: string;
+}
+
 /**
  * 把装配侧技能清单编译为 skill:// 元数据并注入进程级注册。
- * @param skills 装配技能清单（AgentPrepSkill）
+ * 兼容磁盘技能（AgentPrepSkill：skillDir）与插件技能（PluginSkillItem：skillBaseDirAbs/pluginRootAbs）。
+ * @param skills 装配技能清单
  * @returns skill:// 元数据列表
  */
-export function syncProcessSkills(skills: readonly AgentPrepSkill[]): UrlSkillMeta[] {
+export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] {
 	const metas: UrlSkillMeta[] = [];
 	for (const skill of skills) {
-		const baseDir = skill.skillDir;
+		// info 基目录：插件技能优先 skillBaseDirAbs，磁盘技能用 skillDir
+		const baseDir = (skill.skillBaseDirAbs ?? skill.skillDir)?.replace(/\\/g, '/');
 		const name = skill.name || skill.slug;
 		if (!baseDir || !name) continue;
 		metas.push({
 			name,
 			description: skill.description,
 			// info SKILL.md 路径（skill://<name> 定位目标）
-			filePath: `${baseDir.replace(/[\\/]+$/, '')}\\SKILL.md`.replace(/\\/g, '/'),
-			baseDir: baseDir.replace(/\\/g, '/'),
+			filePath: `${baseDir.replace(/[\\/]+$/, '')}/SKILL.md`,
+			baseDir,
+			// info 插件技能包裹根（插件包根；解析目标必须落在其中）
+			...(skill.pluginRootAbs ? { containRoot: skill.pluginRootAbs.replace(/\\/g, '/') } : {}),
 		});
 	}
 	setProcessSkills(metas);

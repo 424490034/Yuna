@@ -415,6 +415,11 @@ export interface UrlSkillMeta {
 	baseDir: string;
 	/** true 时不进 system 清单但可经 skill:// 读取 */
 	hide?: boolean;
+	/**
+	 * 包裹根（插件技能 = 插件包根）：每次解析目标必须规范落在该根内
+	 * （插件内 symlink 可指向同一包内文件，但不得逃出包）。
+	 */
+	containRoot?: string;
 }
 
 /**
