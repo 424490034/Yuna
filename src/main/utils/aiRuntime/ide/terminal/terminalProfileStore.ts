@@ -477,8 +477,37 @@ export function syncTerminalSettings(raw: unknown): { profileCount: number } {
 	return { profileCount: 0 };
 }
 
-/** 枚举 terminal 工具可见的全部 profile（用户自定义 + 平台内置去重合并） */
-export async function listTerminalToolProfiles(): Promise<TerminalToolProfileSummary[]> {
+/**
+ * 按名称/id/host 解析 profile 并映射为 SFTP 连接快照（找不到或非 ssh 返回 null）。
+ * 供 internal-URL 的 ssh:// handler 复用（与终端面板 SFTP 同源 profile 体系）。
+ * @param needle 名称/id/host 片段；缺省取默认 profile
+ * @returns SFTP profile 快照；未命中 null
+ */
+export async function resolveSftpProfileSnapshot(
+	needle?: string | null,
+): Promise<import('./terminalSftpService').TerminalSftpProfileSnapshot | null> {
+	const resolved = await resolveStoredProfile(needle);
+	if (!resolved || resolved.profile.kind !== 'ssh') return null;
+	const p = resolved.profile;
+	return {
+		id: p.id,
+		name: p.name,
+		kind: p.kind,
+		sshHost: p.sshHost,
+		sshPort: p.sshPort,
+		sshUser: p.sshUser,
+		sshIdentityFile: p.sshIdentityFile,
+		sshIdentityFiles: p.sshIdentityFiles,
+		sshAuthMode: p.sshAuthMode,
+		sshProxyCommand: p.sshProxyCommand,
+		sshJumpHost: p.sshJumpHost,
+		sshReadyTimeout: p.sshReadyTimeout,
+		sshKeepAliveInterval: p.sshKeepAliveInterval,
+		sshKeepAliveCountMax: p.sshKeepAliveCountMax,
+	};
+}
+
+/** 枚举 terminal 工具可见的全部 profile（用户自定义 + 平台内置去重合并） */export async function listTerminalToolProfiles(): Promise<TerminalToolProfileSummary[]> {
 	const settings = currentSettings();
 	const customProfiles = settings.profiles ?? [];
 	const builtins = await listBuiltinTerminalProfiles();

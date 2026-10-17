@@ -62,6 +62,12 @@ export const IDE_PROMPT_DOC = [
 	'文档 key 形如 agent.system.base（见清单）；用户覆盖生效时以覆盖文本为准。',
 ].join('\\n');
 
+/** ssh:// 文档面（远程 SSH 主机只读读取） */
+export const SSH_PROMPT_DOC = [
+	'ssh://<profile>/<远程路径> — 读取远端文件内容（目录给列表）。',
+	'profile 为终端配置的 SSH 连接名（见终端面板）；远端只读，不可本地定位。',
+].join('\\n');
+
 /** artifact:// 文档面（命令输出溢出产物原始文本） */
 export const ARTIFACT_PROMPT_DOC = [
 	'artifact://<数字编号> — 读取命令输出溢出落盘的原始产物文本（编号见工具结果中的溢出提示）。',
@@ -114,6 +120,7 @@ export const SCHEME_PROMPT_DOCS: readonly SchemePromptDocEntry[] = [
 	{ scheme: 'local', doc: LOCAL_PROMPT_DOC },
 	{ scheme: 'artifact', doc: ARTIFACT_PROMPT_DOC },
 	{ scheme: 'ide', doc: IDE_PROMPT_DOC },
+	{ scheme: 'ssh', doc: SSH_PROMPT_DOC },
 ];
 
 /**

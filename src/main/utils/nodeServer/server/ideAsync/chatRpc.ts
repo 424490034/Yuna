@@ -737,31 +737,37 @@ function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatSnapshotPersist.push(snapshot);
 }
 
-// info history:// 数据源接线：会话快照适配为 internal-URL 历史提供方
-// （chatRpc 持有权威快照；正向依赖 chat 目录的 provider 适配层，无新增反向环）
-setHistoryRecordProvider(
-  createHistoryRecordProvider({
-    listThreads: () =>
-      readSnapshot()
-        .threads.map((thread) => ({
-          id: thread.id,
-          title: thread.title,
-          createdAt: thread.createdAt,
-          updatedAt: thread.updatedAt,
-        }))
-        .sort((a, b) => b.updatedAt - a.updatedAt),
-    getMessages: (threadId) => {
-      const messages = readSnapshot().messages[threadId];
-      if (!messages) return undefined;
-      return messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-        status: message.status,
-      }));
-    },
-    getCurrentThreadId: () => readSnapshot().currentId ?? undefined,
-  }),
-);
+// info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
+let historyProviderWired = false;
+
+/** 首次进入 RPC 入口时注入 history 提供方（会话快照适配） */
+function ensureHistoryProviderWired(): void {
+  if (historyProviderWired) return;
+  historyProviderWired = true;
+  setHistoryRecordProvider(
+    createHistoryRecordProvider({
+      listThreads: () =>
+        readSnapshot()
+          .threads.map((thread) => ({
+            id: thread.id,
+            title: thread.title,
+            createdAt: thread.createdAt,
+            updatedAt: thread.updatedAt,
+          }))
+          .sort((a, b) => b.updatedAt - a.updatedAt),
+      getMessages: (threadId) => {
+        const messages = readSnapshot().messages[threadId];
+        if (!messages) return undefined;
+        return messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          status: message.status,
+        }));
+      },
+      getCurrentThreadId: () => readSnapshot().currentId ?? undefined,
+    }),
+  );
+}
 
 /** 读取会话级模型覆盖（供辅助调用继承会话模型；线程不存在或未覆盖返回空串） */
 export function readIdeThreadModelOverride(threadId: string): string {
@@ -3847,6 +3853,8 @@ function buildThreadSidebarRow(
 
 /** /ide/chat/rpc 入口：IDE 内置 agent 线程管理与流式对话派发 */
 export default async function (props: Props): Promise<IdeChatRpcResp> {
+  // info 首次进入注入 history 数据源（惰性；模块加载期零副作用）
+  ensureHistoryProviderWired();
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
   const yunaWinId = asString(body.yunaWinId);

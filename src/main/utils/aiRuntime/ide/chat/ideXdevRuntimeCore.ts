@@ -17,6 +17,7 @@ import { IdeMcpUrlHandler, buildMcpResourceReader, setMcpResourceProvider } from
 import { IdeAttachmentUrlHandler } from './ideAttachmentUrlCore';
 import { IdeArtifactUrlHandler } from './ideArtifactUrlCore';
 import { IdeBuiltinDocsUrlHandler } from './ideBuiltinDocsUrlCore';
+import { IdeSshUrlHandler } from './ideSshUrlCore';
 import { createIdeMcpResourceProvider } from './ideMcpProviderCore';
 import {
 	createSubAgentRecordProvider,
