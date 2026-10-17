@@ -27,8 +27,14 @@ export function resetRegisteredArtifactDirsForTests(): void {
   extraArtifactsDirs.clear();
 }
 
-// info 从会话文件派生工件目录（所在目录）
+// info 从会话文件派生工件目录（去转录后缀：`.jsonl` / `.md`；无已知后缀退所在目录）
 function artifactsDirFromSessionFile(sessionFile: string): string {
+  if (sessionFile.endsWith('.jsonl')) {
+    return sessionFile.slice(0, -'.jsonl'.length);
+  }
+  if (sessionFile.endsWith('.md')) {
+    return sessionFile.slice(0, -'.md'.length);
+  }
   return path.dirname(sessionFile);
 }
 

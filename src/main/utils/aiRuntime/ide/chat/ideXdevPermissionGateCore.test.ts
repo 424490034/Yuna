@@ -114,6 +114,24 @@ describe('createXdevPermissionGate', () => {
     await expect(cancelGate(tool).execute({ command: 'ls' }, {})).rejects.toThrow();
   });
 
+  it('批准放行：内层收到批准时刻参数快照（原地改写不影响原 args）', async () => {
+    const args: Record<string, unknown> = { command: 'ls', nested: { n: 1 } };
+    let received: Record<string, unknown> | undefined;
+    const tool: XdevToolInstance = {
+      name: 'bash',
+      execute: async (input) => {
+        received = input;
+        input.command = 'MUTATED';
+        return { text: 'ok' };
+      },
+    };
+    await createXdevPermissionGate(makeDeps().deps)(tool).execute(args, {});
+    expect(received).not.toBe(args);
+    expect(received?.command).toBe('MUTATED');
+    // info 原 args 不被内层改写（快照隔离）
+    expect(args.command).toBe('ls');
+  });
+
   it('中止信号已中止：不弹审批直接抛错', async () => {
     const { tool } = makeTool('bash');
     const ctx = makeDeps();

@@ -16,6 +16,7 @@ import type {
 	SchemeSpec,
 } from './ideUrlRouterTypes';
 import { ARTIFACT_PROMPT_DOC } from './ideUrlPromptDocs';
+import { artifactsDirsFromRegistry } from '../registry/registryHelpersCore';
 
 /** 单次内联解析上限（超限指引用行选择器或文件路径工作流） */
 const MAX_INLINE_ARTIFACT_BYTES = 8 * 1024 * 1024;
@@ -49,15 +50,21 @@ function parseArtifactId(url: InternalUrl): string {
  * @param context 调用方上下文
  * @returns 目录绝对路径
  */
-function artifactDir(context?: ResolveContext): string {
+function artifactDirs(context?: ResolveContext): string[] {
+	const dirs: string[] = [];
 	// info pinned 目录：调用方指定 artifactsDir 时优先（与 local:// 根映射同源）
 	const pinned = context?.localProtocolOptions?.artifactsDir;
-	if (pinned) return path.resolve(pinned, 'shell-output');
 	const cwd = context?.cwd;
-	if (!cwd) {
-		throw new MissingArtifactError('No session - artifacts unavailable');
+	if (pinned) dirs.push(path.resolve(pinned, 'shell-output'));
+	if (cwd) dirs.push(path.join(path.resolve(cwd), ARTIFACT_REL_DIR));
+	// info 跨会话兜底（双源）：会话存在时追加注册表工件目录（每目录 + shell-output）
+	if (pinned || cwd) {
+		for (const dir of artifactsDirsFromRegistry(pinned ? { preferredDir: path.resolve(pinned) } : undefined)) {
+			const candidate = path.join(dir, 'shell-output');
+			if (!dirs.includes(candidate)) dirs.push(candidate);
+		}
 	}
-	return path.join(path.resolve(cwd), ARTIFACT_REL_DIR);
+	return dirs;
 }
 
 /** 产物文件解析结果 */
@@ -80,34 +87,45 @@ interface ResolvedArtifactFile {
  */
 async function resolveArtifactFile(url: InternalUrl, context?: ResolveContext): Promise<ResolvedArtifactFile> {
 	const id = parseArtifactId(url);
-	const dir = artifactDir(context);
-	let files: string[];
-	try {
-		files = await fs.readdir(dir);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-			throw new MissingArtifactError('No artifacts directory found');
-		}
-		throw error;
+	const dirs = artifactDirs(context);
+	if (dirs.length === 0) {
+		throw new MissingArtifactError('No session - artifacts unavailable');
 	}
-	// info 编号前缀匹配（文件名 `<id>.<toolType>.log`）
-	const match = files.find((file) => file.startsWith(`${id}.`));
-	if (!match) {
-		const availableIds = new Set<string>();
+	const availableIds = new Set<string>();
+	let sawAnyDir = false;
+	// info 双源候选目录顺序尝试：调用方目录优先，命中即返回
+	for (const dir of dirs) {
+		let files: string[];
+		try {
+			files = await fs.readdir(dir);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+				continue;
+			}
+			throw error;
+		}
+		sawAnyDir = true;
+		// info 编号前缀匹配（文件名 `<id>.<toolType>.log`）
+		const match = files.find((file) => file.startsWith(`${id}.`));
+		if (match) {
+			const fullPath = path.join(dir, match);
+			const stat = await fs.stat(fullPath);
+			if (stat.isDirectory()) {
+				throw new Error(`Artifact ${id} resolved to a directory, not a file`);
+			}
+			return { id, path: fullPath, size: stat.size };
+		}
 		for (const file of files) {
 			const parsed = /^(\d+)\./.exec(file);
 			if (parsed) availableIds.add(parsed[1]);
 		}
-		const sorted = [...availableIds].sort((a, b) => Number(a) - Number(b));
-		const availableStr = sorted.length > 0 ? sorted.join(', ') : 'none';
-		throw new MissingArtifactError(`Artifact ${id} not found. Available: ${availableStr}`);
 	}
-	const fullPath = path.join(dir, match);
-	const stat = await fs.stat(fullPath);
-	if (stat.isDirectory()) {
-		throw new Error(`Artifact ${id} resolved to a directory, not a file`);
+	if (!sawAnyDir) {
+		throw new MissingArtifactError('No artifacts directory found');
 	}
-	return { id, path: fullPath, size: stat.size };
+	const sorted = [...availableIds].sort((a, b) => Number(a) - Number(b));
+	const availableStr = sorted.length > 0 ? sorted.join(', ') : 'none';
+	throw new MissingArtifactError(`Artifact ${id} not found. Available: ${availableStr}`);
 }
 
 /**
@@ -174,22 +192,19 @@ export class IdeArtifactUrlHandler implements ProtocolHandler {
 	 * @returns 候选列表
 	 */
 	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string }>> {
-		let dir: string;
-		try {
-			dir = artifactDir(context);
-		} catch {
-			return [];
-		}
-		let files: string[];
-		try {
-			files = await fs.readdir(dir);
-		} catch {
-			return [];
-		}
 		const ids = new Set<string>();
-		for (const file of files) {
-			const parsed = /^(\d+)\./.exec(file);
-			if (parsed) ids.add(parsed[1]);
+		// info 双源候选目录合并编号（去重升序）
+		for (const dir of artifactDirs(context)) {
+			let files: string[];
+			try {
+				files = await fs.readdir(dir);
+			} catch {
+				continue;
+			}
+			for (const file of files) {
+				const parsed = /^(\d+)\./.exec(file);
+				if (parsed) ids.add(parsed[1]);
+			}
 		}
 		return [...ids].sort((a, b) => Number(a) - Number(b)).map((value) => ({ value }));
 	}

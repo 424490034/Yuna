@@ -10,9 +10,11 @@
  * 上游 IRC 写消息通道 yuna 无对等物（无 IRC 子系统），写路径不提供；
  * superseded 语义由 yuna tombstone 机制等价承载（provider 侧判定）。
  *
- * 跨会话枚举说明：yuna 子代理**输出**只存在于内存 subAgentRegistry（无磁盘输出产物），
- * 故 agent:// 保持内存态；磁盘态转录归 history://（跨会话兜底见 ideHistoryUrlCore）。
+ * 跨会话枚举：内存 subAgentRegistry 为主源；磁盘转录（`<userData>/subagent_transcripts/`）为兜底源，
+ * 内存无该 agent 时按磁盘转录读取（双源，见 ideHistoryUrlCore 同款语义）。
  */
+import * as fs from 'node:fs/promises';
+
 import type {
 	InternalResource,
 	InternalUrl,
@@ -21,6 +23,8 @@ import type {
 	SchemeSpec,
 } from './ideUrlRouterTypes';
 import { AGENT_PROMPT_DOC } from './ideUrlPromptDocs';
+import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
+import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 
 /** 子代理任务条目（provider 供给的最小形状） */
 export interface IdeAgentTaskView {
@@ -98,6 +102,39 @@ function extractJsonPath(source: Record<string, unknown>, jsonPath: string): unk
 	return current;
 }
 
+// info 调用会话的工件目录锚点（无线程时 undefined，退注册表全量目录）
+function agentPreferredDir(context?: ResolveContext): string | undefined {
+	const threadId = context?.session?.threadId ?? context?.sessionId ?? '';
+	return threadId ? resolveThreadArtifactsDir(threadId) : undefined;
+}
+
+// info 磁盘转录 id → 路径映射（不可读返回 undefined）
+async function listDiskAgentFiles(preferredDir: string | undefined): Promise<Map<string, string> | undefined> {
+	try {
+		return await sessionFilesFromDisk(preferredDir);
+	} catch {
+		return undefined;
+	}
+}
+
+// info 按 id 查磁盘转录（大小写不敏感）
+async function findDiskAgentFile(
+	preferredDir: string | undefined,
+	id: string,
+): Promise<{ id: string; path: string } | undefined> {
+	const files = await listDiskAgentFiles(preferredDir);
+	if (!files) {
+		return undefined;
+	}
+	const lower = id.toLowerCase();
+	for (const [candidateId, filePath] of files) {
+		if (candidateId.toLowerCase() === lower) {
+			return { id: candidateId, path: filePath };
+		}
+	}
+	return undefined;
+}
+
 /**
  * 运行中任务的进度视图 markdown（读兜底：迫使 read 走 resolve 加横幅而非 locate）。
  * @param task 任务视图
@@ -137,21 +174,43 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	 * @param _context 未用上下文（数据源进程级绑定）
 	 * @returns 资源
 	 */
-	async resolve(url: InternalUrl, _context?: ResolveContext): Promise<InternalResource> {
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
 		if (!subAgentProvider) {
 			throw new Error('agent:// 子代理记录提供方未注入（装配侧未接线）。');
 		}
+		const preferredDir = agentPreferredDir(context);
 		const taskId = url.rawHost || url.hostname;
-		// info 裸 agent://：任务索引
+		// info 裸 agent://：任务索引（内存注册表 + 磁盘转录跨会话合并）
 		if (!taskId) {
 			const tasks = subAgentProvider.listTasks();
+			const knownIds = new Set(tasks.map((task) => task.id.toLowerCase()));
 			const lines = tasks.map((task) => `- agent://${task.id} — ${task.title}（${task.status}）`);
+			const diskFiles = await listDiskAgentFiles(preferredDir);
+			if (diskFiles) {
+				for (const id of diskFiles.keys()) {
+					if (!knownIds.has(id.toLowerCase())) {
+						lines.push(`- agent://${id} — ${id}（磁盘转录）`);
+					}
+				}
+			}
 			const content = `# 子代理任务索引\n\n${lines.length > 0 ? lines.join('\n') : '（暂无子代理任务）'}\n`;
 			return { url: url.href, content, contentType: 'text/markdown', immutable: true };
 		}
 		const task = subAgentProvider.getTask(taskId);
 		if (!task) {
-			throw new Error(`Unknown agent task: ${taskId}。可用任务见 agent:// 索引。`);
+			// info 磁盘兜底：内存无该 agent 时读取其磁盘转录（跨会话）
+			const disk = await findDiskAgentFile(preferredDir, taskId);
+			if (!disk) {
+				throw new Error(`Unknown agent task: ${taskId}。可用任务见 agent:// 索引。`);
+			}
+			const diskContent = `# ${disk.id}\n\n- source: 磁盘转录（该 agent 会话已不在内存）\n\n${await fs.readFile(disk.path, 'utf-8')}\n`;
+			return {
+				url: url.href,
+				content: diskContent,
+				contentType: 'text/markdown',
+				size: Buffer.byteLength(diskContent, 'utf-8'),
+				immutable: true,
+			};
 		}
 		// info superseded 横幅（墓碑/被取代任务）
 		const banner = task.superseded ? `> ⚠ 该任务已被取代，以下内容为历史输出。\n\n` : '';

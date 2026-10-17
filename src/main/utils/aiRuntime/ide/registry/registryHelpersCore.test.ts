@@ -29,6 +29,13 @@ describe('artifactsDirsFromRegistry', () => {
     expect(new Set(dirs).size).toBe(dirs.length);
   });
 
+  it('会话文件去 .jsonl 后缀推导工件目录（spec 语义）', () => {
+    const registry = AgentRegistryCore.global();
+    registry.register({ id: 'a', displayName: 'a', kind: 'sub', sessionFile: '/art/AgentA.jsonl' });
+    // info slice(0,-6) 去 `.jsonl` → `/art/AgentA`（每 agent 目录）
+    expect(artifactsDirsFromRegistry()).toContain('/art/AgentA');
+  });
+
   it('registerArtifactsDir 追加目录并可重置', () => {
     const off = registerArtifactsDir('/extra');
     expect(artifactsDirsFromRegistry()).toContain('/extra');

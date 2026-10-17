@@ -145,6 +145,19 @@ export function getPermissionIntent(toolName: string, args: unknown): XdevPermis
   return undefined;
 }
 
+// info 深拷贝参数快照（批准时刻固化；内层原地改写不影响已授权内容）
+function cloneArgs(args: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return structuredClone(args);
+  } catch {
+    try {
+      return JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
+    } catch {
+      return { ...args };
+    }
+  }
+}
+
 // info 归一审批选项（未知 id fail-closed 返回 undefined）
 function normalizeOption(decision: string | undefined): XdevPermissionOptionId | undefined {
   return decision && PERMISSION_OPTION_IDS.has(decision as XdevPermissionOptionId)
@@ -172,16 +185,17 @@ export function createXdevPermissionGate(
         // info 外层 write 门已批准（xdevApproved 打标）：短路免二次弹窗
         const context = (opts as { context?: { xdevApproved?: boolean } } | undefined)?.context;
         if (context?.xdevApproved === true) {
-          return tool.execute(args, opts);
+          // info 外层已批准：以批准时刻的参数快照执行
+          return tool.execute(cloneArgs(args), opts);
         }
         const intent = getPermissionIntent(tool.name, args);
         if (!intent) {
           return tool.execute(args, opts);
         }
-        // info 持久决策短路
+        // info 持久决策短路（已授权：固化参数快照）
         const persisted = deps.getPersistedDecision(intent.cacheKey);
         if (persisted === 'allow_always') {
-          return tool.execute(args, opts);
+          return tool.execute(cloneArgs(args), opts);
         }
         if (persisted === 'reject_always') {
           throw new Error('Tool call rejected by user (preference)');
@@ -206,7 +220,8 @@ export function createXdevPermissionGate(
         if (decision === undefined || decision === 'reject_once' || decision === 'reject_always') {
           throw new Error(`Tool call rejected by user (${tool.name})`);
         }
-        return tool.execute(args, opts);
+        // info 批准放行：以批准时刻的参数快照执行（内层原地改写不回写授权内容）
+        return tool.execute(cloneArgs(args), opts);
       },
     };
   };
