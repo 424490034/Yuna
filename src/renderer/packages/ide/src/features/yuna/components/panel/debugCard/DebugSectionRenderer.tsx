@@ -213,10 +213,12 @@ function MemorySection({ block }: { block: DebugViewBlock }) {
   );
 }
 
-/** 文本/兜底组：fallbackText 等宽块（长文本收起） */
+/** 文本/兜底组：output/customBody/fallbackText 等宽块（长文本收起） */
 function TextSection({ block }: { block: DebugViewBlock }) {
   const { t } = useI18n();
-  const output = block.fallbackText || scalar(payloadKey(block, 'output'));
+  const custom = payloadKey(block, 'customBody');
+  const customText = custom !== null ? scalar(custom) : '';
+  const output = customText || block.fallbackText || scalar(payloadKey(block, 'output'));
   const [expanded, setExpanded] = useState(false);
   const shown = useMemo(
     () => (expanded || output.length <= PREVIEW_CHARS ? output : `${output.slice(0, PREVIEW_CHARS)}…`),

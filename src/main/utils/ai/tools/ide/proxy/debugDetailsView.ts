@@ -91,6 +91,7 @@ const KNOWN_DETAIL_KEYS = [
   'memoryData',
   'unreadableBytes',
   'bytesWritten',
+  'customBody',
   'state',
   'adapter',
   'timedOut',

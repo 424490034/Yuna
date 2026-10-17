@@ -188,6 +188,7 @@ const KNOWN_VIEW_KEYS = [
   'memoryData',
   'unreadableBytes',
   'bytesWritten',
+  'customBody',
   'state',
   'adapter',
   'timedOut',
