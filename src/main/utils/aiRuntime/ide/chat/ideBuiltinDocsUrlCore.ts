@@ -15,10 +15,12 @@ import {
 	type PromptOverrideMap,
 } from '../prompts/builtinPromptCatalog';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { parseInternalUrl } from './ideUrlParseCore';
 import { IDE_PROMPT_DOC } from './ideUrlPromptDocs';
 import type {
 	InternalResource,
 	InternalUrl,
+	LocateOptions,
 	ProtocolHandler,
 	ResolveContext,
 	SchemeSpec,
@@ -71,13 +73,51 @@ export class IdeBuiltinDocsUrlHandler implements ProtocolHandler {
 	readonly spec: SchemeSpec = {
 		backing: 'virtual',
 		selectors: 'lines',
-		// info 内容随用户覆盖可变（覆盖变更后重读不同）
-		immutable: false,
+		// info 内置文档语料随构建固定（内容覆盖受设置控制，但语料本身不可变）
+		immutable: true,
+		linkable: true,
 	};
 
 	/** 文档面：恒广告（内置文档恒存在） */
 	promptDoc(): string | undefined {
 		return IDE_PROMPT_DOC;
+	}
+
+	/**
+	 * 虚拟容器展开（grep/find 用）：docs 根展开全部文档；单文档返回自身。
+	 * @param url 已解析 URL
+	 * @param _context 未用上下文
+	 * @returns 叶子文档列表
+	 */
+	async enumerate(url: InternalUrl, _context?: ResolveContext): Promise<Array<{ url: string; content: string }>> {
+		const key = url.rawHost || url.hostname;
+		if (!key) {
+			const entries: Array<{ url: string; content: string }> = [];
+			for (const summary of listBuiltinPrompts()) {
+				const resource = await this.resolve(parseInternalUrl(`ide://${summary.key}`));
+				if (resource) entries.push({ url: `ide://${summary.key}`, content: resource.content });
+			}
+			return entries;
+		}
+		const resource = await this.resolve(url);
+		return [{ url: url.href, content: resource.content }];
+	}
+
+	/**
+	 * 磁盘承载定位（源检出时可链接文件）：yuna 内置语料无磁盘检出根 → 恒 null。
+	 * 保留接缝供渲染层安全调用（当前无语料磁盘根）。
+	 * @param _url 已解析 URL
+	 * @param _context 未用上下文
+	 * @param _options 未用定位选项
+	 * @returns 恒 null（无语料磁盘根）
+	 */
+	async locate(_url: InternalUrl, _context?: ResolveContext, _options?: LocateOptions): Promise<string | null> {
+		return null;
+	}
+
+	/** 同步定位（渲染层用）：无语料磁盘根 → 恒 undefined */
+	locateSync(): string | undefined {
+		return undefined;
 	}
 
 	/**
