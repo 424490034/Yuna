@@ -76,13 +76,35 @@ export const ARTIFACT_PROMPT_DOC = [
 ].join('\n');
 
 /**
- * 从读上下文构建会话事实快照（promptDoc 门禁数据源）。
- * yuna 简化：securityEnabled/settingsApproval 恒 false（无对等子系统）；
- * memoryBackend 恒 local（local-only 后端）。
+ * 会话交互事实（settingsApproval 门禁数据源）。
+ * 由装配侧按轮次真实计算：交互 UI 有无来自审批门上下文，子代理来自嵌套派发打标。
+ */
+export interface SchemeHostFacts {
+	/** 会话具备交互 UI（有可审批窗口）；缺省 false */
+	hasInteractiveUi?: boolean;
+	/** 会话为子代理（用户未驱动）；缺省 false */
+	isSubagent?: boolean;
+}
+
+/**
+ * 计算会话设置审批能力：有交互 UI 且非子代理才可写设置。
+ * 写门与 promptDoc 广告共用同一真源（子代理/无界面会话恒 false）。
+ * @param facts 会话交互事实
+ * @returns 具备审批能力时 true
+ */
+export function computeSettingsApproval(facts?: SchemeHostFacts): boolean {
+	return facts?.hasInteractiveUi === true && facts?.isSubagent !== true;
+}
+
+/**
+ * 从会话交互事实 + 读上下文构建会话事实快照（promptDoc 门禁数据源）。
+ * settingsApproval 按「有交互 UI 且非子代理」真实计算；
+ * securityEnabled 恒 false（无对等子系统）；memoryBackend 恒 local（local-only 后端）。
+ * @param facts 会话交互事实
  * @param context 读上下文
  * @returns 会话事实快照
  */
-export function buildSchemeHost(context?: ResolveContext): SchemeHost {
+export function buildSchemeHost(facts?: SchemeHostFacts, context?: ResolveContext): SchemeHost {
 	return {
 		// info 技能面存在（有可读技能）才广告 skill://
 		skillUriAccess: (context?.skills?.length ?? 0) > 0,
@@ -90,7 +112,8 @@ export function buildSchemeHost(context?: ResolveContext): SchemeHost {
 		ruleCount: context?.rules?.length ?? 0,
 		memoryBackend: 'local',
 		securityEnabled: false,
-		settingsApproval: false,
+		// info 设置写审批能力（子代理/无界面会话为 false）
+		settingsApproval: computeSettingsApproval(facts),
 	};
 }
 

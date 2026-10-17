@@ -172,6 +172,16 @@ type StreamingSubscriptionRuntime = {
 			agentId?: string;
 		} | null>
 	>;
+	setCfgApprovalRequest: Dispatch<
+		SetStateAction<{
+			approvalId: string;
+			path: string;
+			previous: string;
+			value: string;
+			save: boolean;
+			shadowedBy?: string;
+		} | null>
+	>;
 	setRootUserInputRequest: (threadId: string, request: AgentUserInputRequest | null) => void;
 	clearRootUserInputRequest: (threadId?: string | null) => void;
 	setPlanQuestion: Dispatch<SetStateAction<PlanQuestion | null>>;
@@ -1114,6 +1124,20 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'cfg_approval_request') {
+				// info cfg 设置写审批（三态卡）：仅当前线程展示；审批门在轮内挂起，故与工具审批同款旁路
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setCfgApprovalRequest({
+						approvalId: payload.approvalId,
+						path: payload.path,
+						previous: payload.previous,
+						value: payload.value,
+						save: payload.save,
+						...(payload.shadowedBy ? { shadowedBy: payload.shadowedBy } : {}),
+					});
+				}
+				return;
+			}
 			if (payload.type === 'user_input_request') {
 				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃（与审批卡同款旁路）；
 				// info 主轮提问（agentId=ide-agent）与团队提问（teamRoleScope）维持门内原路径，行为不变
@@ -1208,6 +1232,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						rt.resetStreamingSession({ clearThread: false });
 						rt.setStreamingThinking('');
 						rt.setToolApprovalRequest(null);
+						rt.setCfgApprovalRequest(null);
 						rt.setMistakeLimitRequest(null);
 						rt.setFirstChunkGateRequest(null);
 						rt.setPlanQuestionRequestId(null);
@@ -1463,6 +1488,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// done 后仍需展示等待用户操作（子任务审批跨轮可达），其生命周期由
 					// sub_agent_background_done 终态对账与用户响应按 approvalId 精确清除管理
 					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
+					rt.setCfgApprovalRequest(null);
 					rt.setMistakeLimitRequest(null);
 					rt.setFirstChunkGateRequest(null);
 					rt.setPlanQuestionRequestId(null);
@@ -1599,6 +1625,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// info 主轮 error 同 done 语义：仅清主轮审批卡，子任务审批卡（带 agentId）保留
 					// 等待用户操作（子任务审批跨轮可达），终态对账负责后续清除
 					rt.setToolApprovalRequest((prev) => (prev && prev.agentId ? prev : null));
+					rt.setCfgApprovalRequest(null);
 					rt.setMistakeLimitRequest(null);
 					rt.setFirstChunkGateRequest(null);
 					rt.setPlanQuestionRequestId(null);

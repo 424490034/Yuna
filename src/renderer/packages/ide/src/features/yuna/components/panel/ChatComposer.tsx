@@ -82,6 +82,7 @@ interface ChatComposerProps {
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	slashCommandKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	atMentionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
+	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
 	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
 }
@@ -132,6 +133,7 @@ export function ChatComposer({
 	setInlineResendSegments,
 	slashCommandKeyDown,
 	atMentionKeyDown,
+	urlCompletionKeyDown,
 	onComposerHistory,
 }: ChatComposerProps) {
 	const { t } = useI18n();
@@ -176,6 +178,7 @@ export function ChatComposer({
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		if (slashCommandKeyDown(e)) return;
 		if (atMentionKeyDown(e)) return;
+		if (urlCompletionKeyDown(e)) return;
 		if (e.key === 'Escape' && resendFromUserIndex !== null && slot === 'inline') {
 			e.preventDefault();
 			setResendFromUserIndex(null);

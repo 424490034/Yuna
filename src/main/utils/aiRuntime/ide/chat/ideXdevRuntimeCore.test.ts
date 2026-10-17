@@ -1,4 +1,4 @@
-import { buildXdevDocsSection, buildIdeXdevRuntime, registerThreadXdevRuntime, getThreadXdevRuntime, clearThreadXdevRuntime, type IdeXdevRuntime } from './ideXdevRuntimeCore';
+import { buildXdevDocsSection, buildIdeXdevRuntime, registerThreadXdevRuntime, getThreadXdevRuntime, clearThreadXdevRuntime, toSessionXdevState, type IdeXdevRuntime } from './ideXdevRuntimeCore';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import { writeIdeXdevEnabled, readIdeXdevSettings } from './ideXdevSettingsCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
@@ -80,6 +80,31 @@ describe('xd 装配运行时与 docs 段', () => {
 		const section = buildXdevDocsSection(runtime);
 		expect(section).toContain('## mcp__fs__read_file');
 		expect(section).toContain('type Args =');
+	});
+
+	it('docs 段：cfg:// 文档面按会话交互事实广告（主会话有/子代理无）', () => {
+		const mainRuntime = buildIdeXdevRuntime(makeTools(), {
+			threadId: 't-docs',
+			sessionFacts: { hasInteractiveUi: true, isSubagent: false },
+		});
+		if (!mainRuntime) throw new Error('runtime 缺失');
+		expect(buildXdevDocsSection(mainRuntime)).toContain('cfg://');
+		const subRuntime = buildIdeXdevRuntime(makeTools(), {
+			threadId: 't-docs',
+			sessionFacts: { hasInteractiveUi: true, isSubagent: true },
+		});
+		if (!subRuntime) throw new Error('runtime 缺失');
+		expect(buildXdevDocsSection(subRuntime)).not.toContain('cfg://');
+	});
+
+	it('toSessionXdevState 透传 decorateExecution', () => {
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-docs' });
+		if (!runtime) throw new Error('runtime 缺失');
+		const decorator = (tool: unknown): unknown => tool;
+		runtime.state.decorateExecution = decorator as never;
+		const sessionState = toSessionXdevState(runtime, 't-docs');
+		expect(sessionState.decorateExecution).toBe(decorator);
+		expect(sessionState.threadId).toBe('t-docs');
 	});
 
 	it('轮次注册表：register/get/clear 生命周期', () => {

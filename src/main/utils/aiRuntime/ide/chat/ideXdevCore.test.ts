@@ -3,6 +3,7 @@ import {
 	dispatchXdevTool,
 	planXdevPromptDocs,
 	renderXdevPromptDocs,
+	resolveMountedXdevExecutable,
 	resolveXdevTool,
 	schemaDeclaresIntentField,
 	validateDeviceArgs,
@@ -265,5 +266,40 @@ describe('xd 设备核心', () => {
 		expect(validateDeviceArgs(schema, { nested: {} }).ok).toBe(false);
 		expect(validateDeviceArgs(schema, { files: 'not-array' }).ok).toBe(false);
 		expect(validateDeviceArgs(schema, { files: [1] }).ok).toBe(false);
+	});
+});
+
+describe('执行装饰器接线（decorateExecution）', () => {
+	it('resolveMountedXdevExecutable 仅挂载集命中并应用装饰器', () => {
+		const calls: string[] = [];
+		const state = makeState({
+			decorateExecution: (tool) => {
+				calls.push(tool.name);
+				return { ...tool, execute: async () => ({ text: 'decorated' }) };
+			},
+		});
+		expect(resolveMountedXdevExecutable(state, 'memory_search')?.name).toBe('memory_search');
+		expect(calls).toEqual(['memory_search']);
+		// info 未挂载名不命中
+		expect(resolveMountedXdevExecutable(state, 'nope')).toBeUndefined();
+	});
+
+	it('dispatchXdevTool 执行经装饰器（装饰器调用一次且结果生效）', async () => {
+		let decorateCount = 0;
+		const state = makeState({
+			decorateExecution: (tool) => {
+				decorateCount += 1;
+				return { ...tool, execute: async () => ({ text: 'gated-ok' }) };
+			},
+		});
+		const { result } = await dispatchXdevTool(state, 'memory_search', JSON.stringify({ filename: 'a' }));
+		expect(decorateCount).toBe(1);
+		expect(result.text).toBe('gated-ok');
+	});
+
+	it('无装饰器时按原实例执行', async () => {
+		const state = makeState();
+		const { result } = await dispatchXdevTool(state, 'memory_search', JSON.stringify({ filename: 'a' }));
+		expect(result.text).toContain('read memory');
 	});
 });

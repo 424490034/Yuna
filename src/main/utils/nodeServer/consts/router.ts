@@ -1420,6 +1420,8 @@ export enum NodeIPCServerUrl {
   IdeSettingsRpc = '/ide/settings/rpc',
   // info IDE 内置 agent 对话 RPC（线程管理 + 流式对话派发）
   IdeChatRpc = '/ide/chat/rpc',
+  // info internal-URL 补全 RPC（scheme 列表 + 单 scheme 候选）
+  IdeUrlCompletionRpc = '/ide/url-completion/rpc',
   // info IDE 工作区 RPC（目录挂载/文件树/磁盘读写/选图入附件）
   IdeWorkspaceRpc = '/ide/workspace/rpc',
   /** 工作区文件原始字节 / 元信息（GET，file:// 方案按需读取） */

@@ -179,6 +179,12 @@ import {
   consumeXdevMountNotice,
   seedXdevAnnouncementsFromHistory,
 } from './ideXdevRuntimeCore';
+// info 会话交互事实门禁真源（settingsApproval 计算；docs 段与 cfg:// 写门共用）
+import { computeSettingsApproval } from './ideUrlPromptDocs';
+// info cfg:// 写审批宿主（有交互 UI 且非子代理时装配）
+import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
+// info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
+import { createXdevPermissionGate } from './ideXdevPermissionGateCore';
 // info agent.xdevTools 开关读取（灰度：MCP 延迟装配/tool_search 仅在关闭时走旧路径）
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
 // info skill:// 与 rule:// 数据源同步（装配清单 → URL 元数据注入）
@@ -731,6 +737,9 @@ function formatIdeStreamErrorMessage(evt: {
 
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
+
+// info 设备执行权限持久决策（进程级；cacheKey → allow_always/reject_always）
+const devicePermissionDecisions = new Map<string, 'allow_always' | 'reject_always'>();
 
 /**
  * 子 agent 轨迹接收器（chatRpc 模块加载时注册注入）
@@ -2966,6 +2975,8 @@ export interface IdeInteractionContext {
   agentId?: string;
   /** 子任务标题（嵌套子 agent 发起用户输入时渲染层展示来源；主轮不传） */
   agentTitle?: string;
+  /** 子代理会话标记（嵌套子 agent 工具集构建时打标；主轮/团队专家不传） */
+  subagent?: boolean;
   /**
    * 用户拒绝审批回调（轮次启动时由事件循环注入，拒绝计入错误上限计数）。
    * 工具 execute 作用域无法直接访问事件循环的计数闭包，经此回调桥接。
@@ -6658,6 +6669,8 @@ export async function buildIdeToolSet(
                       agentId: task.id,
                       agentTitle: task.prompt.slice(0, 60),
                       signal: controller.signal,
+                      // info 子代理标记：settingsApproval 门禁据此判子代理（用户未驱动）
+                      subagent: true,
                     }
                   : interaction,
                 undefined,
@@ -8314,12 +8327,33 @@ export async function buildIdeToolSet(
   // info xd:// 挂载计划（agent.xdevTools 开启时）：discoverable 全部移出顶层为设备，
   // essential/顶层豁免/传输工具（read/write）留顶层；键序保持不重排（前缀缓存字节稳定）。
   // info 灰度回退：关闭时 buildIdeXdevRuntime 返回 null（原集保持，tool_search 延迟装配照旧）。
+  // info 会话交互事实（settingsApproval 门禁真源）：有审批门上下文即交互 UI，子代理打标即子代理
+  const sessionFacts = {
+    hasInteractiveUi: interaction !== undefined,
+    isSubagent: interaction?.subagent === true,
+  };
+  const settingsApproval = computeSettingsApproval(sessionFacts);
+  // info cfg:// 写审批宿主装配：有交互 UI 且非子代理才可弹审批卡（与 settingsApproval 同源）
+  if (settingsApproval && interaction) {
+    installCfgApprovalHost({
+      threadId: interaction.threadId,
+      signal: interaction.signal,
+      emit: (event) =>
+        pushIdeChatEvent(interaction.yunaWinId, {
+          type: 'cfg_approval_request',
+          threadId: interaction.threadId,
+          ...event,
+        }),
+      decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+    });
+  }
   // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）
   const xdevRuntime = buildIdeXdevRuntime(set, {
     workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : undefined,
     threadId,
     subAgentRegistry,
     jobManager: getIdeAsyncJobManager() ?? undefined,
+    sessionFacts,
   });
   const xdevPlan = xdevRuntime?.plan;
   if (xdevPlan) {
@@ -8339,8 +8373,25 @@ export async function buildIdeToolSet(
           xdevSessionState: toSessionXdevState(xdevRuntime, threadId),
           // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
           localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+          // info cfg:// 写门字段（子代理深度 + 交互审批能力）
+          settingsApproval,
+          taskDepth: sessionFacts.isSubagent ? 1 : 0,
         }
       : undefined;
+    // info 设备执行权限门装配（动态派发路径）：外层 write 门已批准时经 xdevApproved 打标短路，
+    // info 仅对未经外层门的动态设备执行弹审批，避免双重弹窗
+    if (xdevRuntime && interaction) {
+      xdevRuntime.state.decorateExecution = createXdevPermissionGate({
+        requestApproval: async (request) =>
+          (await nativeOptions.requestUrlApproval?.({ tier: 'exec' }, request.toolName, request.toolName)) === true
+            ? 'allow_once'
+            : 'reject_once',
+        getPersistedDecision: (key) => devicePermissionDecisions.get(key),
+        setPersistedDecision: (key, decision) => {
+          devicePermissionDecisions.set(key, decision);
+        },
+      });
+    }
   }
   // info 轮次运行时登记（system 段 xd docs 段构建 + 渲染投影查询的数据源）
   registerThreadXdevRuntime(threadId, xdevRuntime);

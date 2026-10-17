@@ -9,6 +9,9 @@
  * 数据源经 SubAgentRecordProvider 缝注入（对接 subAgentCore 注册表）。
  * 上游 IRC 写消息通道 yuna 无对等物（无 IRC 子系统），写路径不提供；
  * superseded 语义由 yuna tombstone 机制等价承载（provider 侧判定）。
+ *
+ * 跨会话枚举说明：yuna 子代理**输出**只存在于内存 subAgentRegistry（无磁盘输出产物），
+ * 故 agent:// 保持内存态；磁盘态转录归 history://（跨会话兜底见 ideHistoryUrlCore）。
  */
 import type {
 	InternalResource,

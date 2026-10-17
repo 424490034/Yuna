@@ -1,0 +1,43 @@
+// info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
+import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
+
+// info 核心设置声明（id / type / default / description）
+const CORE_SETTINGS: readonly SettingDefinition[] = [
+  // info 通用代理
+  { id: 'agent.importThirdPartyConfigs', type: 'boolean', default: true, description: '导入第三方配置' },
+  { id: 'agent.referencesEditable', type: 'boolean', default: true, description: '引用可编辑' },
+  // info 权限
+  { id: 'agent.shellPermissionMode', type: 'enum', default: 'always', enumValues: ['always', 'ask', 'deny'], description: 'Shell 权限模式' },
+  { id: 'agent.confirmShellCommands', type: 'boolean', default: false, description: '确认 shell 命令' },
+  { id: 'agent.skipSafeShellCommandsConfirm', type: 'boolean', default: true, description: '安全命令免确认' },
+  { id: 'agent.shouldAvoidPermissionPrompts', type: 'boolean', default: false, description: '避免权限提示' },
+  // info 错误上限
+  { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数' },
+  { id: 'agent.mistakeLimitEnabled', type: 'boolean', default: true, description: '错误上限启用' },
+  // info 后台
+  { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
+  { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限' },
+  { id: 'agent.subagentCompletionProbe', type: 'boolean', default: true, description: '子代理完成度探测' },
+  // info xd:// 传输
+  { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
+  { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
+  { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
+  // info 凭证类（脱敏）
+  { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
+  { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },
+  { id: 'gemini.apiKey', type: 'string', default: '', description: 'Gemini API Key', credential: true },
+];
+
+// info 注册核心设置（幂等：已注册则跳过，支持应用多次启动装配）
+export function registerCoreSettings(): void {
+  for (const definition of CORE_SETTINGS) {
+    if (!lookupSetting(definition.id)) {
+      registerSetting(definition);
+    }
+  }
+}
+
+// info 核心设置 id 列表（测试/审计用）
+export function coreSettingIds(): readonly string[] {
+  return CORE_SETTINGS.map((definition) => definition.id);
+}

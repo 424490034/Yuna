@@ -682,6 +682,8 @@ export const closeAllYunaWindows = (): void => {
 export const YUNA_SHELL_LAYOUT_CHANNEL = 'yuna-shell:layout';
 /** async 壳层事件通道：主题模式变更（渲染层多窗口主题跟随） */
 export const YUNA_SHELL_THEME_CHANNEL = 'yuna-shell:themeMode';
+/** async 壳层事件通道：设置变更（cfg:// 写后渲染层设置面板重取回显） */
+export const YUNA_SHELL_SETTINGS_CHANGED_CHANNEL = 'yuna-shell:settingsChanged';
 
 /**
  * ui 外观域变更广播（settingsRpc set 写入 ui 域后调用）
@@ -697,6 +699,14 @@ export const broadcastYunaUiSettings = (ui: Record<string, unknown>): void => {
     colorMode: typeof appearance.colorMode === 'string' ? appearance.colorMode : undefined,
     ui: appearance,
   });
+};
+
+/**
+ * 设置变更广播（cfg:// 写后调用；渲染层设置面板据此重取回显）
+ * @param path 变更的设置项点分 id
+ */
+export const broadcastYunaSettingsChanged = (path: string): void => {
+  broadcastToYunaWindows(YUNA_SHELL_SETTINGS_CHANGED_CHANNEL, { path });
 };
 
 /** 按宿主 + 种子查找存活的子窗口实例（供控制命令推送等跨窗口联动） */

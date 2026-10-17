@@ -169,6 +169,8 @@ export interface UrlToolSession {
 		builtInNames: Set<string>;
 		/** 顶层激活判定 */
 		isActive: (name: string) => boolean;
+		/** 执行装饰器（权限门等；动态派发路径消费） */
+		decorateExecution?: (tool: never) => unknown;
 	};
 }
 
@@ -364,6 +366,10 @@ export interface ResolveContext {
 	session?: UrlToolSession;
 	/** true 时昂贵的目录列举以空内容目录形状返回 */
 	skipDirectoryListing?: boolean;
+	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门） */
+	settingsApproval?: boolean;
+	/** 调用会话的子代理深度（cfg:// 写门） */
+	taskDepth?: number;
 }
 
 /**
@@ -378,6 +384,10 @@ export interface WriteContext {
 	localProtocolOptions?: LocalProtocolOptions;
 	/** 调用工具会话（会话绑定写操作必需） */
 	session?: UrlToolSession;
+	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门；镜像 ResolveContext） */
+	settingsApproval?: boolean;
+	/** 调用会话的子代理深度（cfg:// 写门；镜像 ResolveContext） */
+	taskDepth?: number;
 	/** 派发本次写操作的 write 工具调用；设备派发（xd://）转发给被包裹工具 */
 	toolCall?: {
 		/** 工具调用 id */

@@ -322,8 +322,10 @@ export async function executeInternalUrlWrite(
 			if (!located) return `error: 无法定位写入目标（${bare}）。`;
 			return `${IDE_URL_FILE_WRITE_PREFIX}${located}`;
 		}
-		// info handler 写：剥离 read 展示前缀（hashline 快照头）后派发
-		const cleaned = stripWriteDisplayPrefix(content);
+		// info handler 写：`payload: 'verbatim'`（消息/stdin/per-id 指令）原样传递；
+		// info 其余剥离 read 展示前缀（hashline 快照头）后派发
+		const isVerbatim = writeTarget.spec.write?.payload === 'verbatim';
+		const cleaned = isVerbatim ? content : stripWriteDisplayPrefix(content);
 		const result = await router.write(bare, cleaned, options.writeContext);
 		// info handler 无产物：执行通道未产出模型可见结果
 		if (!result) return null;

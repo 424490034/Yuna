@@ -1,4 +1,4 @@
-// info xd:// 设备面 L2 真实模型实测（IDE agent 真实链路）：首期 10 scheme 挨个 + 同轮闭环
+// info xd:// 设备面 L2 真实模型实测（IDE agent 真实链路）：首期 10 scheme + 二期 artifact:// + P1 新增 ide://、ssh:// 挨个 + 同轮闭环
 // info 调试指令：start:debug:ide（YUNA_DEBUG_STARTUP=ide，CDP 9223 / servePort 就绪探测）
 // info 用法：pnpm tsx scripts/e2e-browser/cases/xdevL2.ts [--no-launch]
 // info 链路：/ide/chat/rpc（threads:create → chat:send → threads:messages 轮询至轮终态）
@@ -68,6 +68,19 @@ async function autoApprovePending(servePort: number, threadId: string, seen: Set
     if (item.kind !== 'tool_approval') continue;
     await rpc(servePort, 'agent:toolApprovalRespond', [{ approvalId: item.id, approved: true }]);
     approved += 1;
+  }
+  // info cfg 审批自动放行（cfg:// 写用例）：轮询进程级待审批并一次性放行
+  try {
+    const cfgPending = await rpc<{ items: Array<{ approvalId: string }> }>(servePort, 'cfg:pendingApprovals', []);
+    for (const item of cfgPending.items ?? []) {
+      const key = `cfg:${item.approvalId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      await rpc(servePort, 'agent:cfgApprovalRespond', [{ approvalId: item.approvalId, decision: 'once' }]);
+      approved += 1;
+    }
+  } catch {
+    // info cfg 审批通道不可用：不影响其他门
   }
   return approved;
 }
@@ -318,6 +331,21 @@ async function runSuite(servePort: number): Promise<number> {
     // 预置失败：artifact 用例将走未命中诊断路径（仍可验证诚实错误）
   }
 
+  // info 预置冲突文件（conflict:// 场景：:conflicts 扫描 + splice 写；结束后清理）
+  const conflictFile = path.resolve(process.cwd(), '.yuna', 'e2e-conflict.txt');
+  let conflictPreseeded = false;
+  try {
+    fs.mkdirSync(path.dirname(conflictFile), { recursive: true });
+    fs.writeFileSync(
+      conflictFile,
+      ['line-before', '<<<<<<< HEAD', 'ours-line', '=======', 'theirs-line', '>>>>>>> feature', 'line-after', ''].join('\n'),
+      'utf-8',
+    );
+    conflictPreseeded = true;
+  } catch {
+    // 预置失败：conflict 用例走诚实错误路径
+  }
+
   // info 首期 10 scheme 用例（每 scheme ≥1 条真实模型驱动链路 + 同轮闭环）
   // info 断言口径：工具调用名（真实调用）+ 工具结果文本关键词（结果证据，非调用参数）
   const cases: XdevCase[] = [
@@ -428,11 +456,96 @@ async function runSuite(servePort: number): Promise<number> {
       requireTextAny: ['artifact e2e 产物', 'Artifact 1 not found', 'No artifacts directory'],
     },
     {
+      id: 'ide-docs-listing',
+      scheme: 'ide://',
+      message: '真实调用 read 工具读取 ide://，把内置文档清单的原文概要告诉我；不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['IDE 内置文档', 'Unknown builtin doc', 'ide://'],
+    },
+    {
+      id: 'ide-doc-read',
+      scheme: 'ide://',
+      message:
+        '真实调用 read 工具读取 ide://__e2e_missing__。无论返回文档正文还是未知文档错误，把工具返回原文告诉我；不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['Unknown builtin doc', 'IDE 内置文档', 'ide://'],
+    },
+    {
+      id: 'ssh-host-index',
+      scheme: 'ssh://',
+      message:
+        '真实调用 read 工具读取 ssh://，把已配置 SSH Profile 索引的原文告诉我；若提示未配置也照实说。不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['SSH hosts', 'Unknown SSH profile', 'ssh://'],
+    },
+    {
       id: 'same-turn-closure',
       scheme: 'xd://',
       message:
         '在同一轮内连续真实调用：read xd:// → write xd://<任意设备>（参数按其文档）。两步必须本轮完成，最后回复 SAME-TURN-OK。',
       requireToolCalls: ['read', 'write'],
+    },
+    {
+      id: 'cfg-read-tree',
+      scheme: 'cfg://',
+      message: '真实调用 read 工具读取 cfg://（设置树），把工具返回原文概要告诉我；不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['cfg://', 'agent.xdevTools', 'settings'],
+    },
+    {
+      id: 'cfg-read-key',
+      scheme: 'cfg://',
+      message:
+        '真实调用 read 工具读取 cfg://agent/xdevTools，把工具返回原文（value/type/default/source）告诉我；不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['agent.xdevTools', 'value', 'default'],
+    },
+    {
+      id: 'cfg-write-session',
+      scheme: 'cfg://',
+      message:
+        '真实调用 write 工具：path 为 cfg://agent/xdevTools，content 为 false（session-only 写，需用户审批）。把工具返回原文告诉我。',
+      requireToolCalls: ['write'],
+      requireTextAny: ['agent.xdevTools', 'session', 'Set'],
+    },
+    {
+      id: 'cfg-write-save',
+      scheme: 'cfg://',
+      message:
+        '真实调用 write 工具：path 为 cfg://agent/xdevTools/save，content 为 true（持久化写）。把工具返回原文告诉我。',
+      requireToolCalls: ['write'],
+      requireTextAny: ['agent.xdevTools', 'Saved', 'global'],
+    },
+    {
+      id: 'conflict-index',
+      scheme: 'conflict://',
+      message:
+        '真实调用 read 工具读取 .yuna/e2e-conflict.txt:conflicts（冲突紧凑索引），把工具返回原文告诉我；不要跳过调用。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['unresolved conflict', '#1', 'L2-6'],
+    },
+    {
+      id: 'conflict-read-block',
+      scheme: 'conflict://',
+      message:
+        '真实调用 read 工具读取 conflict://1（整块含标记），把工具返回原文告诉我；若提示未登记也照实说。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['<<<<<<< HEAD', '>>>>>>> feature', 'not found'],
+    },
+    {
+      id: 'conflict-read-side',
+      scheme: 'conflict://',
+      message: '真实调用 read 工具读取 conflict://1/ours（单侧正文），把工具返回原文告诉我。',
+      requireToolCalls: ['read'],
+      requireTextAny: ['ours-line', 'not found', 'no base'],
+    },
+    {
+      id: 'conflict-write',
+      scheme: 'conflict://',
+      message:
+        '真实调用 write 工具：path 为 conflict://1，content 为 @ours（选取 ours 侧解析冲突）。把工具返回原文告诉我。',
+      requireToolCalls: ['write'],
+      requireTextAny: ['Resolved conflict', '#1', 'not found'],
     },
   ];
 
@@ -515,6 +628,13 @@ async function runSuite(servePort: number): Promise<number> {
   if (artifactPreseeded) {
     try {
       fs.rmSync(artifactFile, { force: true });
+    } catch {
+      // 清理失败不改变结论
+    }
+  }
+  if (conflictPreseeded) {
+    try {
+      fs.rmSync(conflictFile, { force: true });
     } catch {
       // 清理失败不改变结论
     }

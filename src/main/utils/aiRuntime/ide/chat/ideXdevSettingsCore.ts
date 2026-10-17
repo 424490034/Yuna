@@ -1,10 +1,11 @@
 /**
  * xd:// 设置读取核心：agent.xdevTools / agent.xdevDocs / agent.xdevInlineDevices。
  *
- * 读取自 IDE Yuna 设置存储（进程级单例，跨 chunk 共享）；默认值约定为
- * 上游：xdevTools=true（开关）、xdevDocs='catalog'（默认单行目录）、空内联名单。
+ * 读取自 IDE Yuna 设置存储（进程级单例，跨 chunk 共享）；默认值取自设置注册表
+ * （单一真源，见 defaultSettingsCatalogCore），未注册时回退内联约定。
  */
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { lookupSetting } from '../settings/settingsRegistryCore';
 import type { XdevDocsMode } from './ideXdevCore';
 
 /** xd 设置快照 */
@@ -29,13 +30,17 @@ export function readIdeXdevSettings(): IdeXdevSettings {
 	const rawEnabled = store.get('agent.xdevTools');
 	const rawDocsMode = store.get('agent.xdevDocs');
 	const rawInline = store.get('agent.xdevInlineDevices');
+	// info 默认值取自注册表（单一真源）；未注册时回退内联约定
+	const defaultEnabled = (lookupSetting('agent.xdevTools')?.default as boolean | undefined) ?? true;
+	const defaultDocsMode = (lookupSetting('agent.xdevDocs')?.default as XdevDocsMode | undefined) ?? 'catalog';
+	const defaultInline = (lookupSetting('agent.xdevInlineDevices')?.default as string[] | undefined) ?? [];
 	return {
 		// info 开关缺省/非布尔均视为开启（默认 true）
-		enabled: typeof rawEnabled === 'boolean' ? rawEnabled : true,
-		docsMode: typeof rawDocsMode === 'string' && DOCS_MODES.has(rawDocsMode) ? (rawDocsMode as XdevDocsMode) : 'catalog',
+		enabled: typeof rawEnabled === 'boolean' ? rawEnabled : defaultEnabled,
+		docsMode: typeof rawDocsMode === 'string' && DOCS_MODES.has(rawDocsMode) ? (rawDocsMode as XdevDocsMode) : defaultDocsMode,
 		inlineDevices: Array.isArray(rawInline)
 			? rawInline.filter((entry): entry is string => typeof entry === 'string')
-			: [],
+			: defaultInline,
 	};
 }
 

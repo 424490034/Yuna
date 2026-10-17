@@ -41,6 +41,7 @@ import { SkillScopeDialog } from './SkillScopeDialog';
 import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from './ToolApprovalCard';
+import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -195,6 +196,12 @@ export type AgentChatPanelProps = {
 	onPlanTodoToggle: (id: string) => void;
 	toolApprovalRequest: ToolApprovalPayload | null;
 	respondToolApproval: (allow: boolean) => void;
+	/** cfg:// 设置写审批请求（三态卡数据源） */
+	cfgApprovalRequest: CfgApprovalPayload | null;
+	/** cfg 设置写审批决策回调（once/session/deny） */
+	respondCfgApproval: (decision: CfgApprovalDecision) => void;
+	/** cfg 审批提交中（禁用卡片按钮防重复提交） */
+	cfgApprovalSubmitting: boolean;
 	/** 审批卡「始终允许」：写入工具权限规则后放行本次调用 */
 	onAllowAlwaysToolApproval?: () => void;
 	/** 逐文件忽略改动条；与 Git 合并后的列表在面板内计算，避免 Git fullStatus 拖垮 useAgentChatPanelProps */
@@ -399,6 +406,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onPlanTodoToggle,
 	toolApprovalRequest,
 	respondToolApproval,
+	cfgApprovalRequest,
+	respondCfgApproval,
+	cfgApprovalSubmitting,
 	onAllowAlwaysToolApproval,
 	dismissedFiles,
 	snapshotPaths,
@@ -2753,6 +2763,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					denyLabel={t('agent.toolApproval.deny')}
 					allowAlwaysLabel={t('agent.toolApproval.allowAlways')}
 					onAllowAlways={onAllowAlwaysToolApproval}
+				/>
+			) : null}
+			{cfgApprovalRequest ? (
+				<CfgApprovalCard
+					payload={cfgApprovalRequest}
+					onDecision={(decision) => void respondCfgApproval(decision)}
+					loading={cfgApprovalSubmitting}
 				/>
 			) : null}
 			{hasConversation ? (

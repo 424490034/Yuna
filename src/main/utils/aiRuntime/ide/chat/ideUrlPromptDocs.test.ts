@@ -1,5 +1,6 @@
 import {
 	buildSchemeHost,
+	computeSettingsApproval,
 	collectPromptDocs,
 	MCP_PROMPT_DOC,
 	MEMORY_PROMPT_DOC,
@@ -33,7 +34,7 @@ describe('promptDoc 文档面', () => {
 	});
 
 	it('门禁：无技能不广告 skill://；无规则不广告 rule://；mcp:// 恒广告', () => {
-		const host = buildSchemeHost({});
+		const host = buildSchemeHost();
 		expect(host.skillUriAccess).toBe(false);
 		expect(host.ruleCount).toBe(0);
 		const joined = collectPromptDocs(host).join('\n');
@@ -52,7 +53,7 @@ describe('promptDoc 文档面', () => {
 			skills: [{ name: 'alpha', filePath: 'a/SKILL.md', baseDir: 'a' }],
 			rules: [{ name: 'naming', content: 'x' }],
 		};
-		const host = buildSchemeHost(context);
+		const host = buildSchemeHost(undefined, context);
 		expect(host.skillUriAccess).toBe(true);
 		expect(host.ruleCount).toBe(1);
 		const joined = collectPromptDocs(host).join('\n');
@@ -60,10 +61,23 @@ describe('promptDoc 文档面', () => {
 		expect(joined).toContain('rule://<name>');
 	});
 
-	it('host 快照简化语义：memoryBackend=local、security/settings 恒 false', () => {
-		const host = buildSchemeHost(undefined);
+	it('host 快照简化语义：memoryBackend=local、security 恒 false', () => {
+		const host = buildSchemeHost();
 		expect(host.memoryBackend).toBe('local');
 		expect(host.securityEnabled).toBe(false);
 		expect(host.settingsApproval).toBe(false);
+	});
+
+	it('settingsApproval：主会话（有 UI 非子代理）为真；子代理/无 UI 为假', () => {
+		// info 主会话：有交互 UI 且非子代理 → 可审批
+		expect(computeSettingsApproval({ hasInteractiveUi: true, isSubagent: false })).toBe(true);
+		expect(buildSchemeHost({ hasInteractiveUi: true, isSubagent: false }).settingsApproval).toBe(true);
+		// info 子代理：即使有界面上下文也不可审批
+		expect(buildSchemeHost({ hasInteractiveUi: true, isSubagent: true }).settingsApproval).toBe(false);
+		// info 无交互 UI（headless/RPC）：不可审批
+		expect(buildSchemeHost({ hasInteractiveUi: false }).settingsApproval).toBe(false);
+		// info 事实缺省：保守为 false
+		expect(buildSchemeHost().settingsApproval).toBe(false);
+		expect(computeSettingsApproval(undefined)).toBe(false);
 	});
 });

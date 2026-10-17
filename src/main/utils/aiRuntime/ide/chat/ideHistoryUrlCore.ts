@@ -8,6 +8,8 @@
  * 数据源经 HistoryRecordProvider 缝注入（对接 chatRpc 持久化快照，
  * 避免本模块反向依赖 chatRpc 大文件；装配侧每轮注入当前窗口快照视图）。
  */
+import * as fs from 'node:fs/promises';
+
 import type {
 	InternalResource,
 	InternalUrl,
@@ -16,6 +18,8 @@ import type {
 	SchemeSpec,
 } from './ideUrlRouterTypes';
 import { HISTORY_PROMPT_DOC } from './ideUrlPromptDocs';
+import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
+import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 
 /** 会话转录条目（provider 供给的最小形状） */
 export interface IdeHistoryThread {
@@ -58,6 +62,41 @@ export function setHistoryRecordProvider(provider: HistoryRecordProvider | undef
 	historyProvider = provider;
 }
 
+// info 取调用会话线程 id（磁盘兜底扫描的 preferredDir 来源）
+function callerThreadId(context?: ResolveContext): string {
+  return context?.session?.threadId ?? context?.sessionId ?? '';
+}
+
+// info 调用会话的工件目录锚点（无线程时 undefined，退注册表全量目录）
+function preferredArtifactsDir(context?: ResolveContext): string | undefined {
+  const threadId = callerThreadId(context);
+  return threadId ? resolveThreadArtifactsDir(threadId) : undefined;
+}
+
+// info 磁盘转录 id → 文件路径（大小写不敏感命中）
+async function findDiskTranscript(
+  preferredDir: string | undefined,
+  id: string,
+): Promise<{ id: string; path: string } | undefined> {
+  try {
+    const files = await sessionFilesFromDisk(preferredDir);
+    const lower = id.toLowerCase();
+    for (const [candidateId, filePath] of files) {
+      if (candidateId.toLowerCase() === lower) {
+        return { id: candidateId, path: filePath };
+      }
+    }
+  } catch {
+    // info 磁盘不可读：无磁盘兜底
+  }
+  return undefined;
+}
+
+// info 渲染磁盘转录（agent 已不在内存的会话兜底）
+function renderDiskTranscript(id: string, content: string): string {
+  return `# ${id}\n\n- source: 磁盘转录（该 agent 会话已不在内存）\n\n${content}\n`;
+}
+
 /**
  * 渲染单线程转录为 markdown（user/assistant 轮次 + 状态标注）。
  * @param thread 线程条目
@@ -98,34 +137,61 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 	 * @param _context 未用上下文（数据源已进程级绑定）
 	 * @returns 资源
 	 */
-	async resolve(url: InternalUrl, _context?: ResolveContext): Promise<InternalResource> {
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
 		if (!historyProvider) {
 			throw new Error('history:// 历史记录提供方未注入（装配侧未接线）。');
 		}
+		const preferredDir = preferredArtifactsDir(context);
 		const threadId = url.rawHost || url.hostname;
-		// info 裸 history://：线程索引
+		// info 裸 history://：线程索引（内存快照 + 磁盘转录跨会话合并）
 		if (!threadId) {
 			const threads = historyProvider.listThreads();
 			const currentId = historyProvider.getCurrentThreadId?.();
+			const knownIds = new Set(threads.map((thread) => thread.id.toLowerCase()));
 			const lines = threads.map((thread) => {
 				const currentMark = thread.id === currentId ? '（当前）' : '';
 				return `- history://${thread.id} — ${thread.title}${currentMark}（更新 ${new Date(thread.updatedAt).toISOString()}）`;
 			});
+			// info 磁盘态：内存无但磁盘有转录的 agent 也列入（跨会话枚举）
+			let diskFiles: Map<string, string> | undefined;
+			try {
+				diskFiles = await sessionFilesFromDisk(preferredDir);
+			} catch {
+				diskFiles = undefined;
+			}
+			if (diskFiles) {
+				for (const id of diskFiles.keys()) {
+					if (!knownIds.has(id.toLowerCase())) {
+						lines.push(`- history://${id} — ${id}（磁盘转录）`);
+					}
+				}
+			}
 			const content = `# 会话历史索引\n\n${lines.length > 0 ? lines.join('\n') : '（暂无会话）'}\n`;
 			return { url: url.href, content, contentType: 'text/markdown', immutable: true };
 		}
-		// info 单线程转录
+		// info 单线程转录：内存快照优先，磁盘转录兜底
 		const thread = historyProvider.listThreads().find((candidate) => candidate.id === threadId);
 		const messages = historyProvider.getMessages(threadId);
-		if (!thread || !messages) {
+		if (thread && messages) {
+			const content = renderThreadTranscript(thread, messages);
+			return {
+				url: url.href,
+				content,
+				contentType: 'text/markdown',
+				size: Buffer.byteLength(content, 'utf-8'),
+				immutable: true,
+			};
+		}
+		const disk = await findDiskTranscript(preferredDir, threadId);
+		if (!disk) {
 			throw new Error(`Unknown history thread: ${threadId}。可用线程见 history:// 索引。`);
 		}
-		const content = renderThreadTranscript(thread, messages);
+		const diskContent = renderDiskTranscript(disk.id, await fs.readFile(disk.path, 'utf-8'));
 		return {
 			url: url.href,
-			content,
+			content: diskContent,
 			contentType: 'text/markdown',
-			size: Buffer.byteLength(content, 'utf-8'),
+			size: Buffer.byteLength(diskContent, 'utf-8'),
 			immutable: true,
 		};
 	}
@@ -136,8 +202,20 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 	 * @param _context 未用上下文
 	 * @returns 候选列表
 	 */
-	async complete(_query?: string, _context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
+	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
 		if (!historyProvider) return [];
-		return historyProvider.listThreads().map((thread) => ({ value: thread.id, description: thread.title }));
+		const options = historyProvider.listThreads().map((thread) => ({ value: thread.id, description: thread.title }));
+		const known = new Set(options.map((option) => option.value.toLowerCase()));
+		try {
+			const files = await sessionFilesFromDisk(preferredArtifactsDir(context));
+			for (const id of files.keys()) {
+				if (!known.has(id.toLowerCase())) {
+					options.push({ value: id, description: '磁盘转录' });
+				}
+			}
+		} catch {
+			// info 磁盘不可读：仅内存候选
+		}
+		return options;
 	}
 }

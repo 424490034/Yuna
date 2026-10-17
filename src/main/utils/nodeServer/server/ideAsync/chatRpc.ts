@@ -116,6 +116,11 @@ import {
   resolveToolApproval,
   resolveUserInput,
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
+// info 会话锚点：只读快照包装（跨会话索引消费）
+import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+// info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
+import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
+import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
 // info 交互门持久化纯核（快照归一化/对账/合并两源；SP-1 断点续跑数据源）
 import {
   findPendingGateRecordById,
@@ -735,6 +740,11 @@ function readSnapshot(): IdeChatSnapshot {
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
   snapshotCache = snapshot;
   chatSnapshotPersist.push(snapshot);
+}
+
+/** 只读会话快照访问器（跨会话索引消费；返回冻结浅拷贝，防调用方改写权威缓存） */
+export function readChatSnapshotReadonly(): Readonly<IdeChatSnapshot> {
+  return toReadonlySnapshot(readSnapshot());
 }
 
 // info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
@@ -4696,6 +4706,24 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: true };
       }
       return respondRestoredGate('tool_approval', approvalId, payload, 'approval-not-pending');
+    }
+    // info cfg:// 写审批回执（三态 once/session/deny；解锁 cfg 审批等待）
+    case 'agent:cfgApprovalRespond': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const approvalId = asString(payload.approvalId);
+      const rawDecision = asString(payload.decision);
+      const decision: CfgApproval | null =
+        rawDecision === 'once' || rawDecision === 'session' || rawDecision === 'deny'
+          ? rawDecision
+          : null;
+      if (!approvalId || !decision) {
+        return { ok: false, error: 'invalid-cfg-approval' };
+      }
+      return { ok: resolveCfgApproval(approvalId, decision) };
+    }
+    // info cfg:// 待审批查询（无线程过滤：cfg 等待器为进程级；供 E2E/外部回执轮询）
+    case 'cfg:pendingApprovals': {
+      return { ok: true, items: listPendingCfgApprovals().map((approvalId) => ({ approvalId })) };
     }
     // info 用户输入响应（解锁 request_user_input 工具挂起；未命中走快照恢复态门续跑）
     case 'agent:userInputRespond': {

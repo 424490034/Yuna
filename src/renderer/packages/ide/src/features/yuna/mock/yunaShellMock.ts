@@ -111,6 +111,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'plan:saveStructured',
   'plan:toolQuestionRespond',
   'agent:toolApprovalRespond',
+  'agent:cfgApprovalRespond',
   'agent:userInputRespond',
   'agent:mistakeLimitRespond',
   // info 首包预警决策响应通道：与 mistakeLimitRespond 同走 IdeChatRpc，未注册会落到 default 分支返回 null
@@ -2086,6 +2087,7 @@ const invokeHandler = async (
     case channel === 'agent:applyDiffChunks':
       return { applied: [], failed: [], succeededIds: [] };
     case channel === 'agent:toolApprovalRespond':
+    case channel === 'agent:cfgApprovalRespond':
     case channel === 'agent:mistakeLimitRespond':
     case channel === 'agent:userInputRespond':
     case channel === 'plan:toolQuestionRespond':
@@ -2571,6 +2573,11 @@ export const createYunaShellMock = () => ({
   subscribeThemeMode: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:themeMode', (payload) =>
       callback(payload),
+    ),
+  // info 主进程设置变更广播（cfg:// 写后设置面板重取回显）
+  subscribeSettingsChanged: (callback: (payload: { path?: string }) => void) =>
+    subscribePlatformChannel('yuna-shell:settingsChanged', (payload) =>
+      callback((payload ?? {}) as { path?: string }),
     ),
   // info 主进程 IDE 打开参数推送（Dock 拖放项目路径，单例复用窗口时切换工作区）
   subscribeIdeOpenParams: (

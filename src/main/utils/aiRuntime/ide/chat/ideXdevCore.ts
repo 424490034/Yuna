@@ -416,6 +416,19 @@ export function resolveMountedXdevTool(state: XdevState, name: string): XdevTool
 	return state.mountedNames.has(canonicalName) ? state.tools.get(canonicalName) : undefined;
 }
 
+/**
+ * 按名解析挂载工具的**可执行实例**（应用执行装饰器：权限门等）。
+ * 动态派发路径（绕过外层 write 门的 `resolveMountedXdevExecutable`）经此取装饰后实例。
+ * @param state 设备状态
+ * @param name 设备名（可带 xd:// 前缀，自动归一）
+ * @returns 装饰后的可执行实例；未挂载时 undefined
+ */
+export function resolveMountedXdevExecutable(state: XdevState, name: string): XdevToolInstance | undefined {
+	const tool = resolveMountedXdevTool(state, name);
+	if (!tool) return undefined;
+	return state.decorateExecution ? state.decorateExecution(tool) : tool;
+}
+
 /** 挂载工具按呈现顺序解析（规范映射来源）。 */
 export function listXdevTools(state: XdevState): XdevToolInstance[] {
 	return [...state.mountedNames].flatMap((name) => {
@@ -657,6 +670,8 @@ export async function dispatchXdevTool(
 	let xdev: XdevDispatch = { tool: name, mode: 'execute' };
 	try {
 		const canonical = resolveRequiredXdevTool(state, name);
+		// info 执行装饰器（权限门等）：装饰后的实例承担 execute；schema/描述仍取自原实例
+		const executable = state.decorateExecution ? state.decorateExecution(canonical) : canonical;
 
 		// info help 分流：空/?/help 返回完整文档
 		if (HELP_CONTENT_RE.test(content)) {
@@ -667,11 +682,11 @@ export async function dispatchXdevTool(
 		}
 
 		// info args 解析与校验（违规错误内嵌 docs）
-		const validated = parseDeviceArgs(canonical, content, () => renderDocs(canonical));
+		const validated = parseDeviceArgs(executable, content, () => renderDocs(canonical));
 		// info 记录被包裹工具的审批档位（best-effort：抛错则缺省）
 		let tier: UrlToolTier | undefined;
 		try {
-			tier = canonical.approvalTier?.(validated);
+			tier = executable.approvalTier?.(validated);
 		} catch {
 			tier = undefined;
 		}
@@ -699,7 +714,7 @@ export async function dispatchXdevTool(
 					},
 				}
 			: { signal: opts?.signal, onUpdate: innerOnUpdate };
-		const result = await canonical.execute(validated, executionOptions);
+		const result = await executable.execute(validated, executionOptions);
 		return { result, xdev: { ...xdev, inner: result.details } };
 	} catch (error) {
 		// info Abort 类错误原样上抛（中止语义不可吞）

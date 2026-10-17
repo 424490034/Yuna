@@ -164,6 +164,16 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'cfg_approval_request';
+			approvalId: string;
+			path: string;
+			previous: string;
+			value: string;
+			save: boolean;
+			shadowedBy?: string;
+	  }
+	| {
+			threadId: string;
 			type: 'plan_question_request';
 			requestId: string;
 			question: { text: string; options: { id: string; label: string }[]; freeform?: boolean };

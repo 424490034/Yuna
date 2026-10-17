@@ -34,6 +34,8 @@ import {
 	type IdeUrlWriteDispatchOptions,
 } from './ideUrlDispatch';
 import type { IdeUrlSessionShape } from './ideUrlContextCore';
+// info conflict:// 冲突读支持（:conflicts 选择器前置 + read 结果尾部 footer 登记）
+import { buildConflictReadFooter, readConflictsSelector, splitConflictsSelector } from './ideConflictUriCore';
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -224,6 +226,20 @@ function buildIdeNativeTool(
       // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
       // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
       const rawPath = extractPathCandidate(params);
+      // info `:conflicts` 读选择器（本地文件前置拦截：整文件扫描 + 紧凑冲突索引；URL 目标不适用）
+      if (proxyTool.name === 'read' && rawPath && !isIdeUrlTarget(rawPath)) {
+        const { filePath, conflicts } = splitConflictsSelector(rawPath);
+        if (conflicts) {
+          const conflictsAbs = path.isAbsolute(filePath)
+            ? filePath
+            : path.resolve(options.workspaceRoot, filePath);
+          return await readConflictsSelector(
+            options.threadId ?? '',
+            conflictsAbs,
+            toRelativePath(filePath, options.workspaceRoot),
+          );
+        }
+      }
       // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等）：仅 URL 形态目标，
       // 白名单校验之前承接（URL 命名空间与本地文件路径隔离；未激活/非 URL 返回 null 走原管道）
       if (rawPath && isIdeUrlTarget(rawPath) && options.urlSession) {
@@ -243,11 +259,16 @@ function buildIdeNativeTool(
                 rules: session.rules,
                 attachments: session.attachments,
                 localProtocolOptions: session.localProtocolOptions,
+                settingsApproval: session.settingsApproval,
+                taskDepth: session.taskDepth,
               },
               writeContext: {
                 signal: options.interaction?.signal ?? session.signal,
                 session: { threadId: session.threadId, xdevState: session.xdevSessionState },
                 toolCall: { id: `ide-url-write-${proxyTool.name}`, context: {} },
+                // info 设置写门字段（cfg:// handler 从写上下文读取）
+                settingsApproval: session.settingsApproval,
+                taskDepth: session.taskDepth,
               },
               readonlyMode: options.urlReadonlyMode === true,
               requestApproval: options.requestUrlApproval,
@@ -274,6 +295,8 @@ function buildIdeNativeTool(
               rules: session.rules,
               attachments: session.attachments,
               localProtocolOptions: session.localProtocolOptions,
+              settingsApproval: session.settingsApproval,
+              taskDepth: session.taskDepth,
               // info 会话绑定（xd:// 设备状态等会话资源读路径必需）
               session: { threadId: session.threadId, xdevState: session.xdevSessionState },
             },
@@ -406,7 +429,16 @@ function buildIdeNativeTool(
           // info stat 失败静默：seen 缺失时后续 edit 门引导重读
         }
       }
-      return ideToolResultToText(result);
+      let text = ideToolResultToText(result);
+      // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
+      const resultShaped = result as { isError?: boolean } | null;
+      if (!resultShaped?.isError && proxyTool.name === 'read' && abs && !isNonLocalPath(abs)) {
+        const footer = await buildConflictReadFooter(options.threadId ?? '', abs);
+        if (footer) {
+          text += `\n${footer}`;
+        }
+      }
+      return text;
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;

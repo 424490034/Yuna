@@ -1,6 +1,7 @@
-// info 隔离窗口模块重依赖链（仅消费 broadcastYunaUiSettings，测试中断言广播载荷）
+// info 隔离窗口模块重依赖链（消费广播函数，测试中断言广播载荷）
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastYunaUiSettings: jest.fn(),
+  broadcastYunaSettingsChanged: jest.fn(),
 }));
 // info 隔离存量迁移重依赖链（迁移行为由 yunaProviderMigration.test.ts 覆盖）
 jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
@@ -22,12 +23,14 @@ import {
 } from '../settingsRpc';
 import { stripLeakedMockModels } from '../settingsSnapshotSanitize';
 import { workspaceStore } from '../workspaceSnapshot';
-import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
+import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
 
 /** 广播 mock（jest.fn 断言用） */
 const mockBroadcast = jest.mocked(broadcastYunaUiSettings);
+/** 非 ui 域广播 mock（jest.fn 断言用） */
+const mockSettingsChanged = jest.mocked(broadcastYunaSettingsChanged);
 
 /** 构造 RPC 入参 */
 function makeProps(body: Record<string, unknown>): Props {
@@ -37,6 +40,7 @@ function makeProps(body: Record<string, unknown>): Props {
 beforeEach(() => {
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
   mockBroadcast.mockClear();
+  mockSettingsChanged.mockClear();
 });
 
 /** 二级合并：ui 子键部分补丁不得互相清场 */
@@ -140,6 +144,23 @@ describe('ideSettingsRpc ui broadcast', () => {
   it('does not broadcast when set has no ui domain', async () => {
     await ideSettingsRpc(makeProps({ action: 'set', settings: { language: 'zh-CN' } }));
     expect(mockBroadcast).not.toHaveBeenCalled();
+  });
+});
+
+/** 非 ui 域变更广播：设置面板按域重取回显 */
+describe('ideSettingsRpc non-ui broadcast', () => {
+  it('broadcasts each non-ui domain path on set', async () => {
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { agent: { referencesEditable: false }, language: 'en' } }),
+    );
+    expect(mockSettingsChanged).toHaveBeenCalledWith('agent');
+    expect(mockSettingsChanged).toHaveBeenCalledWith('language');
+    expect(mockSettingsChanged).not.toHaveBeenCalledWith('ui');
+  });
+
+  it('does not emit non-ui change for ui-only patches', async () => {
+    await ideSettingsRpc(makeProps({ action: 'set', settings: { ui: { colorMode: 'dark' } } }));
+    expect(mockSettingsChanged).not.toHaveBeenCalled();
   });
 });
 

@@ -225,7 +225,7 @@ describe('useExplorerModel 数据编排', () => {
 			dirs.src = [{ name, isDirectory: false, rel: `src/${name}` }];
 			return true;
 		});
-		const { result, rerender } = renderHook(
+		const { result } = renderHook(
 			({ fsEpoch }: { fsEpoch: number }) =>
 				useExplorerModel({
 					shell,

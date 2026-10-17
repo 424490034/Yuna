@@ -11,6 +11,7 @@ import {
 	type ComposerSegment,
 	type SlashCommandToken,
 } from '../utils/composerSegments';
+import { URL_TOKEN_RE } from './composerUrlToken';
 
 const CHIP_CLASS = 'ref-inline-file-chip';
 export const SLASH_CMD_CLASS = 'ref-inline-slash-chip';
@@ -128,14 +129,11 @@ function clampRectToContainer(rect: DOMRect, container: HTMLElement): DOMRect {
 	return new DOMRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top));
 }
 
-export function findAtMentionDomRange(root: HTMLElement): Range | null {
-	const slice = textBeforeCaretForAt(root);
-	const match = slice.match(/(?:@|\uFF03)([^\s@\n\uFF03]*)$/);
-	if (!match || match.index === undefined) {
-		return null;
-	}
-	const startOff = match.index;
-	const endOff = slice.length;
+/**
+ * 按纯文本偏移区间（slice 坐标）在富文本根内定位 DOM Range。
+ * 跳过 chip 类元素；BR 计 1 个偏移。started 未命中返回 null。
+ */
+function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: number): Range | null {
 	let pos = 0;
 	const range = document.createRange();
 	let started = false;
@@ -195,6 +193,60 @@ export function findAtMentionDomRange(root: HTMLElement): Range | null {
 		}
 	}
 	return started ? range : null;
+}
+
+export function findAtMentionDomRange(root: HTMLElement): Range | null {
+	const slice = textBeforeCaretForAt(root);
+	const match = slice.match(/(?:@|\uFF03)([^\s@\n\uFF03]*)$/);
+	if (!match || match.index === undefined) {
+		return null;
+	}
+	return findDomRangeForOffsets(root, match.index, slice.length);
+}
+
+/**
+ * 定位光标前 internal-URL 令牌（`scheme://query`）的 DOM Range。
+ * @param root 富文本根
+ * @returns 令牌 Range；非 URL 令牌 null
+ */
+export function findUrlTokenDomRange(root: HTMLElement): Range | null {
+	const slice = textBeforeCaretForAt(root);
+	const match = URL_TOKEN_RE.exec(slice);
+	if (!match) {
+		return null;
+	}
+	const token = match[1];
+	return findDomRangeForOffsets(root, slice.length - token.length, slice.length);
+}
+
+/**
+ * 用选中候选替换光标前 internal-URL 令牌（非目录候选追加末尾空格）。
+ * @param root 富文本根
+ * @param insertText 插入值（含 scheme://）
+ * @param h DOM 结构变更回调
+ * @param isDirectory 目录候选（trailing `/`）时不追加空格，供级联补全续触
+ */
+export function applyUrlCompletionInsert(
+	root: HTMLElement,
+	insertText: string,
+	h: FileChipDomHandlers,
+	isDirectory = false,
+): void {
+	const r = findUrlTokenDomRange(root);
+	if (!r) {
+		return;
+	}
+	r.deleteContents();
+	const t = isDirectory || insertText.endsWith(' ') ? insertText : `${insertText} `;
+	const tn = document.createTextNode(t);
+	r.insertNode(tn);
+	const sel = window.getSelection();
+	const nr = document.createRange();
+	nr.setStartAfter(tn);
+	nr.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(nr);
+	h.onStructureChange();
 }
 
 export type FileChipDomHandlers = {

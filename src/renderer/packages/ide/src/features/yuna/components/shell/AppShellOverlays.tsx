@@ -12,6 +12,8 @@ import {
 } from 'react';
 import { BrandLogo } from '../common/BrandLogo';
 import { ComposerAtMenu } from '../menus/ComposerAtMenu';
+import { ComposerUrlCompletionMenu } from '../menus/ComposerUrlCompletionMenu';
+import type { UrlCompletionItem } from '../../utils/composerUrlToken';
 import {
 	ComposerPlusMenu,
 	type ComposerMode,
@@ -194,6 +196,14 @@ export type AppShellOverlaysProps = {
 	setAtMenuHighlight: (i: number) => void;
 	applyAtSelection: (item: AtMenuItem) => void;
 	closeAtMenu: () => void;
+	/** internal-URL 补全菜单状态 */
+	urlMenuOpen: boolean;
+	urlMenuItems: UrlCompletionItem[];
+	urlMenuHighlight: number;
+	urlCaretRect: CaretRectSnapshot | null;
+	setUrlMenuHighlight: (i: number) => void;
+	applyUrlSelection: (item: UrlCompletionItem) => void;
+	closeUrlMenu: () => void;
 	slashMenuOpen: boolean;
 	slashQuery: string;
 	slashMenuRows: ComponentProps<typeof ComposerSlashMenu>['rows'];
@@ -311,6 +321,13 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	setAtMenuHighlight,
 	applyAtSelection,
 	closeAtMenu,
+	urlMenuOpen,
+	urlMenuItems,
+	urlMenuHighlight,
+	urlCaretRect,
+	setUrlMenuHighlight,
+	applyUrlSelection,
+	closeUrlMenu,
 	slashMenuOpen,
 	slashQuery,
 	slashMenuRows,
@@ -588,6 +605,16 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onClose={closeAtMenu}
 				breadcrumb={atMenuBreadcrumb}
 				onSubmenu={onAtSubmenu}
+			/>
+
+			<ComposerUrlCompletionMenu
+				open={urlMenuOpen}
+				items={urlMenuItems}
+				highlightIndex={urlMenuHighlight}
+				caretRect={urlCaretRect}
+				onHighlight={setUrlMenuHighlight}
+				onSelect={applyUrlSelection}
+				onClose={closeUrlMenu}
 			/>
 
 			<ComposerSlashMenu

@@ -1,5 +1,5 @@
 import { readLocal, writeLocal } from '../utils/localStore';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { type ComposerMode } from '../components/menus/ComposerPlusMenu';
 import { segmentsContentKey, type ComposerSegment } from '../utils/composerSegments';
 import { streamingStore } from '../utils/streamingStore';
@@ -145,6 +145,16 @@ export function useComposer(threadId: string | null = null) {
 		agentId?: string;
 	} | null>(null);
 
+	/** cfg:// 设置写审批请求（三态卡片数据源） */
+	const [cfgApprovalRequest, setCfgApprovalRequest] = useState<{
+		approvalId: string;
+		path: string;
+		previous: string;
+		value: string;
+		save: boolean;
+		shadowedBy?: string;
+	} | null>(null);
+
 	const [mistakeLimitRequest, setMistakeLimitRequest] = useState<{
 		recoveryId: string;
 		consecutiveFailures: number;
@@ -197,6 +207,7 @@ export function useComposer(threadId: string | null = null) {
 		clearStreamingToolPreviewNow();
 		resetLiveAgentBlocks();
 		setToolApprovalRequest(null);
+		setCfgApprovalRequest(null);
 		setMistakeLimitRequest(null);
 		setFirstChunkGateRequest(null);
 	}, [clearStreamingToolPreviewNow, resetLiveAgentBlocks]);
@@ -217,6 +228,8 @@ export function useComposer(threadId: string | null = null) {
 		setLiveAssistantBlocks,
 		toolApprovalRequest,
 		setToolApprovalRequest,
+		cfgApprovalRequest,
+		setCfgApprovalRequest,
 		mistakeLimitRequest,
 		setMistakeLimitRequest,
 		firstChunkGateRequest,

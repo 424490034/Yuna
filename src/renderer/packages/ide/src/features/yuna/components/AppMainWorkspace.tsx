@@ -25,6 +25,7 @@ import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/prese
 import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 
 import { ChatMarkdown } from './panel/ChatMarkdown';
+import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
@@ -143,6 +144,9 @@ import {
   type AtComposerSlot,
 } from '../hooks/useComposerAtMention';
 import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
+import { useComposerUrlCompletion } from '../hooks/useComposerUrlCompletion';
+import { useUrlCompletionSchemes } from '../apis/urlCompletion';
+import { extractInternalUrlContext } from '../utils/composerUrlToken';
 import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
@@ -1207,6 +1211,8 @@ function AppMainWorkspaceInner() {
     setLiveAssistantBlocks,
     toolApprovalRequest,
     setToolApprovalRequest,
+    cfgApprovalRequest,
+    setCfgApprovalRequest,
     mistakeLimitRequest,
     setMistakeLimitRequest,
     firstChunkGateRequest,
@@ -1363,6 +1369,7 @@ function AppMainWorkspaceInner() {
     // info 通用续跑流内提示写入：continuation_scheduled 置位 / done 清除
     setContinuationNoticeByThread,
     setToolApprovalRequest,
+    setCfgApprovalRequest,
     setRootUserInputRequest,
     setPlanQuestion,
     setPlanQuestionRequestId,
@@ -1704,6 +1711,40 @@ function AppMainWorkspaceInner() {
       }
     },
     [shell, toolApprovalRequest, setToolApprovalRequest],
+  );
+
+  /** cfg 设置写审批提交中（禁用卡片按钮防重复提交） */
+  const [cfgApprovalSubmitting, setCfgApprovalSubmitting] = useState(false);
+
+  /** 回应 cfg 设置写审批（once/session/deny） */
+  const respondCfgApproval = useCallback(
+    async (decision: CfgApprovalDecision) => {
+      if (!shell) {
+        return;
+      }
+      const req = cfgApprovalRequest;
+      if (!req) {
+        return;
+      }
+      setCfgApprovalSubmitting(true);
+      try {
+        const resp = (await shell.invoke('agent:cfgApprovalRespond', {
+          approvalId: req.approvalId,
+          decision,
+        })) as { ok?: boolean } | null;
+        // info 主进程确认响应成功后才清卡（失败保留卡供重试）
+        if (resp?.ok !== false) {
+          setCfgApprovalRequest((cur) =>
+            cur && cur.approvalId === req.approvalId ? null : cur,
+          );
+        }
+      } catch {
+        /* invoke 异常时保留卡片，用户可重试 */
+      } finally {
+        setCfgApprovalSubmitting(false);
+      }
+    },
+    [shell, cfgApprovalRequest, setCfgApprovalRequest],
   );
 
   /** 审批卡「始终允许」：写入工具权限规则（allow）后放行本次调用 */
@@ -2503,6 +2544,23 @@ function AppMainWorkspaceInner() {
     setMcpServers,
     setMcpStatuses,
   ]);
+
+  // info cfg:// 写后设置变更广播：重取设置快照并回显（设置面板/cfg 写结果跟随）
+  useEffect(() => {
+    if (!shell?.subscribeSettingsChanged) {
+      return;
+    }
+    return shell.subscribeSettingsChanged(() => {
+      void (async () => {
+        try {
+          const st = (await shell.invoke('settings:get')) as Parameters<typeof applyLoadedSettings>[0];
+          applyLoadedSettings(st);
+        } catch {
+          /* 重取失败保持现状，下次广播再试 */
+        }
+      })();
+    });
+  }, [shell, applyLoadedSettings]);
 
   /** 订阅主进程主题/外观变更通知（多窗口跟随；载荷含完整 ui 外观域） */
   useEffect(() => {
@@ -5978,6 +6036,27 @@ function AppMainWorkspaceInner() {
       sectionLabels: slashMenuSectionLabels,
     },
   );
+  /** internal-URL 补全 scheme 列表（菜单门禁；装配时拉取一次，失败则不启用） */
+  const [, fetchUrlSchemes] = useUrlCompletionSchemes();
+  const [urlCompletionSchemes, setUrlCompletionSchemes] = useState<string[]>([]);
+  const fetchUrlSchemesRef = useRef(fetchUrlSchemes);
+  fetchUrlSchemesRef.current = fetchUrlSchemes;
+  useEffect(() => {
+    void (async () => {
+      try {
+        const resp = await fetchUrlSchemesRef.current();
+        setUrlCompletionSchemes(resp?.data?.schemes ?? []);
+      } catch {
+        /* 拉取失败：URL 补全不启用 */
+      }
+    })();
+  }, []);
+  /** composer internal-URL 补全控制器（scheme:// 菜单） */
+  const urlCompletion = useComposerUrlCompletion(getComposerSegmentsSetter, composerRichSurface, {
+    threadId: currentId ?? undefined,
+    schemes: urlCompletionSchemes,
+  });
+
   /** 斜杠命令帮助弹层：开启状态与锚点（由 slash 菜单尾部「查看全部」入口触发） */
   const [slashHelpOpen, setSlashHelpOpen] = useState(false);
   const [slashHelpAnchorRect, setSlashHelpAnchorRect] =
@@ -5995,14 +6074,25 @@ function AppMainWorkspaceInner() {
   }, []);
   /** 关闭帮助弹层 */
   const closeSlashHelp = useCallback(() => setSlashHelpOpen(false), []);
-  /** at/合并菜单两个控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
-  const composerOverlayCtrlsRef = useRef({ atMention, slashCommand });
-  composerOverlayCtrlsRef.current = { atMention, slashCommand };
-  /** 富输入框焦点变化时同步弹出菜单（@ 与合并菜单互斥；合并菜单 = 命令 + 技能分组） */
+  /** internal-URL scheme 列表 ref（供 syncComposerOverlays 稳定读取） */
+  const urlSchemesRef = useRef(urlCompletionSchemes);
+  urlSchemesRef.current = urlCompletionSchemes;
+  /** at/合并/URL 菜单控制器经本地 ref 供回调读取：hook 返回对象每轮 render 新建，直接入依赖会破坏回调引用稳定 */
+  const composerOverlayCtrlsRef = useRef({ atMention, slashCommand, urlCompletion });
+  composerOverlayCtrlsRef.current = { atMention, slashCommand, urlCompletion };
+  /** 富输入框焦点变化时同步弹出菜单（URL / @ / 合并菜单互斥；合并菜单 = 命令 + 技能分组） */
   const syncComposerOverlays = useCallback(
     (root: HTMLElement, slot: AtComposerSlot) => {
       const slice = textBeforeCaretForAt(root);
       const caret = slice.length;
+      // info internal-URL 令牌优先：命中则只开 URL 菜单
+      if (extractInternalUrlContext(slice, urlSchemesRef.current)) {
+        composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
+        composerOverlayCtrlsRef.current.atMention.closeAtMenu();
+        composerOverlayCtrlsRef.current.urlCompletion.syncUrlFromRich(root, slot);
+        return;
+      }
+      composerOverlayCtrlsRef.current.urlCompletion.closeUrlMenu();
       if (getAtMentionRange(slice, caret)) {
         composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
         composerOverlayCtrlsRef.current.atMention.syncAtFromRich(root, slot);
@@ -6511,6 +6601,7 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommandKeyDown: slashCommand.handleSlashKeyDown,
       atMentionKeyDown: atMention.handleAtKeyDown,
+      urlCompletionKeyDown: urlCompletion.handleUrlKeyDown,
       onComposerHistory: composerInputHistory.browse,
       onPickImages: onPickComposerImages,
       imageUploadSupported,
@@ -6548,6 +6639,7 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments,
       slashCommand.handleSlashKeyDown,
       atMention.handleAtKeyDown,
+      urlCompletion.handleUrlKeyDown,
       composerInputHistory,
       onPickComposerImages,
       imageUploadSupported,
@@ -6920,6 +7012,9 @@ function AppMainWorkspaceInner() {
     onPlanTodoToggle,
     toolApprovalRequest,
     respondToolApproval,
+    cfgApprovalRequest,
+    respondCfgApproval,
+    cfgApprovalSubmitting,
     onAllowAlwaysToolApproval: handleAllowAlwaysToolApproval,
     snapshotPaths: EMPTY_SNAPSHOT_PATHS,
     revertableSnapshotPaths,
@@ -8876,6 +8971,13 @@ function AppMainWorkspaceInner() {
             setAtMenuHighlight={atMention.setAtMenuHighlight}
             applyAtSelection={atMention.applyAtSelection}
             closeAtMenu={atMention.closeAtMenu}
+            urlMenuOpen={urlCompletion.urlMenuOpen}
+            urlMenuItems={urlCompletion.urlMenuItems}
+            urlMenuHighlight={urlCompletion.urlMenuHighlight}
+            urlCaretRect={urlCompletion.urlCaretRect}
+            setUrlMenuHighlight={urlCompletion.setUrlMenuHighlight}
+            applyUrlSelection={urlCompletion.applyUrlSelection}
+            closeUrlMenu={urlCompletion.closeUrlMenu}
             slashMenuOpen={slashCommand.slashMenuOpen}
             slashQuery={slashCommand.slashQuery}
             slashMenuRows={slashCommand.slashMenuRows}

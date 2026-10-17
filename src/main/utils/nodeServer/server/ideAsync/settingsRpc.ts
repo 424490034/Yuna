@@ -4,7 +4,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
-import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
+import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { stripLeakedMockModels } from './settingsSnapshotSanitize';
@@ -297,6 +297,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
     if ((body.settings as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
+    }
+    // info 非 ui 域变更广播（设置面板按域重取回显；ui 走外观专用通道）
+    for (const domain of Object.keys(body.settings as Record<string, unknown>)) {
+      if (domain !== 'ui') {
+        broadcastYunaSettingsChanged(domain);
+      }
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
     const ui = (body.settings as { ui?: unknown }).ui;

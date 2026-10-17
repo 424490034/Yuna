@@ -33,6 +33,18 @@ describe('轮次上下文编译', () => {
 		expect(ctx.attachments?.[0]?.uri).toBe('attachment://1');
 	});
 
+	it('设置写门字段穿线（settingsApproval/taskDepth）', () => {
+		const session = makeSession();
+		session.settingsApproval = true;
+		session.taskDepth = 0;
+		const read = sessionResolveContext(session);
+		expect(read.settingsApproval).toBe(true);
+		expect(read.taskDepth).toBe(0);
+		const write = sessionWriteContext(session);
+		expect(write.settingsApproval).toBe(true);
+		expect(write.taskDepth).toBe(0);
+	});
+
 	it('写上下文：signal 与 toolCall 透传', () => {
 		const session = makeSession();
 		const sessionSignal = session.signal;

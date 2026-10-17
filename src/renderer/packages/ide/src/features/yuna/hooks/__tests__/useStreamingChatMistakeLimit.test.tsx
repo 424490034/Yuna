@@ -79,6 +79,7 @@ function buildSubscriptionRuntime(options: { inFlight: string | null; current: s
     setStreamingThreadId: jest.fn(),
     markAwaitingAsyncWork,
     setToolApprovalRequest: jest.fn(),
+    setCfgApprovalRequest: jest.fn(),
     setRootUserInputRequest: jest.fn(),
     clearRootUserInputRequest: jest.fn(),
     setPlanQuestion: jest.fn(),

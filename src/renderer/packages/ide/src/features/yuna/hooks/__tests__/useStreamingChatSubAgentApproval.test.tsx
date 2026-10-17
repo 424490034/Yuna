@@ -40,6 +40,7 @@ function buildRuntime(options: { threadId: string | null }) {
     setStreaming: jest.fn(),
     setStreamingThinking: jest.fn(),
     setToolApprovalRequest,
+    setCfgApprovalRequest: jest.fn(),
     setRootUserInputRequest: jest.fn(),
     clearRootUserInputRequest: jest.fn(),
     setPlanQuestion: jest.fn(),

@@ -18,6 +18,9 @@ import { IdeAttachmentUrlHandler } from './ideAttachmentUrlCore';
 import { IdeArtifactUrlHandler } from './ideArtifactUrlCore';
 import { IdeBuiltinDocsUrlHandler } from './ideBuiltinDocsUrlCore';
 import { IdeSshUrlHandler } from './ideSshUrlCore';
+import { IdeCfgUrlHandler } from './ideCfgUrlCore';
+import { IdeConflictUrlHandler } from './ideConflictUrlCore';
+import { registerCoreSettings } from '../settings/defaultSettingsCatalogCore';
 import { createIdeMcpResourceProvider } from './ideMcpProviderCore';
 import {
 	createSubAgentRecordProvider,
@@ -50,6 +53,7 @@ import {
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
 import { buildSchemeHost } from './ideUrlPromptDocs';
+import type { SchemeHostFacts } from './ideUrlPromptDocs';
 import type { ResolveContext } from './ideUrlRouterTypes';
 import type { UrlRuleMeta, UrlSkillMeta } from './ideUrlRouterTypes';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
@@ -66,6 +70,8 @@ export interface IdeXdevRuntimeInput {
 	jobManager?: IdeAsyncJobManagerCore;
 	/** 会话快照访问器（history:// 数据源；缺省时该 scheme 报未接线） */
 	historyAccessor?: IdeHistorySnapshotAccessor;
+	/** 会话交互事实（promptDoc/settingsApproval 门禁数据源；装配侧按轮次真实计算） */
+	sessionFacts?: SchemeHostFacts;
 }
 
 /** 装配运行时（轮次持有；经 interaction/session 穿透到 URL 分流） */
@@ -78,6 +84,8 @@ export interface IdeXdevRuntime {
 	mcpGuidance: string;
 	/** 挂载设置快照 */
 	settings: ReturnType<typeof readIdeXdevSettings>;
+	/** 会话交互事实（docs 段 buildSchemeHost 门禁数据源） */
+	sessionFacts: SchemeHostFacts;
 }
 
 /** 协议路由注册守卫（进程级一次；重复注册幂等） */
@@ -89,6 +97,8 @@ let routerRegistered = false;
  */
 function ensureRouterRegistered(): void {
 	if (routerRegistered) return;
+	// info 设置注册表装配（cfg:// 读树/读键数据源；幂等，应用启动首次装配时注入核心设置项）
+	registerCoreSettings();
 	const router = IdeUrlRouter.instance();
 	// info 首期 10 scheme：skill/rule/memory/agent/history/local/proc/mcp/attachment/xd
 	router.register(new IdeSkillUrlHandler());
@@ -105,6 +115,10 @@ function ensureRouterRegistered(): void {
 	router.register(new IdeBuiltinDocsUrlHandler());
 	// info 远程 SSH 主机（复用终端 Profile 体系与 SFTP 连接能力）
 	router.register(new IdeSshUrlHandler());
+	// info 设置视图（cfg:// 读树/读键 + 写审批）
+	router.register(new IdeCfgUrlHandler());
+	// info 冲突块（conflict:// 读整块/单侧 + splice 写解析）
+	router.register(new IdeConflictUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
 	// info MCP 资源提供方接线（mcp:// handler 与 skill:// 未知名兜底的共同数据源）
 	const mcpProvider = createIdeMcpResourceProvider();
@@ -181,7 +195,9 @@ export function buildIdeXdevRuntime(
 	const docsPlanForClaim = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	trackXdevMountDelta(input.threadId, state.mountedNames, new Set(docsPlanForClaim.catalog.keys()));
 
-	return { plan, state, mcpGuidance, settings };
+	// info 会话交互事实随运行时持有（docs 段与 URL 分流共用同一真源）
+	const sessionFacts: SchemeHostFacts = input.sessionFacts ?? {};
+	return { plan, state, mcpGuidance, settings, sessionFacts };
 }
 
 /**
@@ -201,6 +217,7 @@ export function toSessionXdevState(
 	builtInNames: Set<string>;
 	isActive: (name: string) => boolean;
 	threadId?: string;
+	decorateExecution?: (tool: XdevToolInstance) => XdevToolInstance;
 } {
 	return {
 		tools: runtime.state.tools,
@@ -209,6 +226,8 @@ export function toSessionXdevState(
 		builtInNames: runtime.state.builtInNames,
 		isActive: runtime.state.isActive,
 		threadId,
+		// info 执行装饰器透传（权限门等；动态派发路径消费）
+		...(runtime.state.decorateExecution ? { decorateExecution: runtime.state.decorateExecution } : {}),
 	};
 }
 
@@ -485,7 +504,7 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	const docsRendered = renderXdevPromptDocs(docsPlan);
 	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
 	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
-	const schemeHost = buildSchemeHost({
+	const schemeHost = buildSchemeHost(runtime.sessionFacts, {
 		skills: getProcessSkills(),
 		rules: getProcessRules(),
 	} as ResolveContext);

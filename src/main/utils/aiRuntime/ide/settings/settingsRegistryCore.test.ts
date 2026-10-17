@@ -1,0 +1,71 @@
+// info 设置注册表核心：注册 / 查询 / 类型化解析 / 稳定声明顺序 / credential 脱敏
+import {
+  registerSetting,
+  allSettings,
+  lookupSetting,
+  clearSettingsForTests,
+  formatSettingValue,
+} from './settingsRegistryCore';
+
+// info 每个用例前清空注册表，避免跨用例污染
+beforeEach(() => {
+  clearSettingsForTests();
+});
+
+describe('settingsRegistryCore', () => {
+  it('按声明顺序返回全部设置项', () => {
+    registerSetting({ id: 'a.first', type: 'boolean', default: false });
+    registerSetting({ id: 'a.second', type: 'string', default: 'x' });
+    expect(allSettings().map((s) => s.id)).toEqual(['a.first', 'a.second']);
+  });
+
+  it('lookupSetting 按 id 命中，未知返回 undefined', () => {
+    registerSetting({ id: 'agent.xdevTools', type: 'boolean', default: true });
+    expect(lookupSetting('agent.xdevTools')?.id).toBe('agent.xdevTools');
+    expect(lookupSetting('agent.missing')).toBeUndefined();
+  });
+
+  it('重复 id 注册抛错', () => {
+    registerSetting({ id: 'dup', type: 'boolean', default: false });
+    expect(() => registerSetting({ id: 'dup', type: 'boolean', default: true })).toThrow();
+  });
+
+  it('segments 为点分 id 拆分', () => {
+    registerSetting({ id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['catalog', 'inline'] });
+    expect(lookupSetting('agent.xdevDocs')?.segments).toEqual(['agent', 'xdevDocs']);
+  });
+
+  it('parse 按类型解析文本', () => {
+    registerSetting({ id: 'b.flag', type: 'boolean', default: false });
+    registerSetting({ id: 'b.count', type: 'number', default: 0 });
+    registerSetting({ id: 'b.mode', type: 'enum', default: 'off', enumValues: ['off', 'on'] });
+    registerSetting({ id: 'b.list', type: 'array', default: [] });
+    registerSetting({ id: 'b.map', type: 'record', default: {} });
+    expect(lookupSetting('b.flag')?.parse('true')).toBe(true);
+    expect(lookupSetting('b.flag')?.parse('0')).toBe(false);
+    expect(lookupSetting('b.count')?.parse('3')).toBe(3);
+    expect(lookupSetting('b.mode')?.parse('on')).toBe('on');
+    expect(lookupSetting('b.list')?.parse('["a"]')).toEqual(['a']);
+    expect(lookupSetting('b.map')?.parse('{"k":1}')).toEqual({ k: 1 });
+  });
+
+  it('default 返回克隆（数组/记录可安全改写）', () => {
+    registerSetting({ id: 'c.list', type: 'array', default: ['x'] });
+    const first = lookupSetting('c.list')?.default as string[];
+    first.push('y');
+    expect(lookupSetting('c.list')?.default).toEqual(['x']);
+  });
+
+  it('credential 标记与脱敏格式', () => {
+    registerSetting({ id: 'key.api', type: 'string', default: '', credential: true });
+    registerSetting({ id: 'plain.value', type: 'string', default: 'x' });
+    const credential = lookupSetting('key.api');
+    const plain = lookupSetting('plain.value');
+    if (!credential || !plain) throw new Error('missing');
+    expect(credential.isCredential).toBe(true);
+    expect(plain.isCredential).toBe(false);
+    expect(formatSettingValue(credential, 'secret')).toBe('<redacted>');
+    expect(formatSettingValue(credential, '')).toBe('');
+    expect(formatSettingValue(plain, 'visible')).toBe('visible');
+  });
+});

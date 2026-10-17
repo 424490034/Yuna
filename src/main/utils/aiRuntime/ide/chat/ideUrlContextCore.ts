@@ -44,9 +44,15 @@ export interface IdeUrlSessionShape {
 		mountedNames: Set<string>;
 		builtInNames: Set<string>;
 		isActive: (name: string) => boolean;
+		/** 执行装饰器（权限门等；动态派发路径消费） */
+		decorateExecution?: (tool: never) => unknown;
 	};
 	/** 目录列举跳过标记（搜索类调用方使用） */
 	skipDirectoryListing?: boolean;
+	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门） */
+	settingsApproval?: boolean;
+	/** 调用会话的子代理深度（cfg:// 写门） */
+	taskDepth?: number;
 }
 
 /**
@@ -85,6 +91,8 @@ export function sessionResolveContext(session: IdeUrlSessionShape): ResolveConte
 		rules: session.rules,
 		attachments: session.attachments,
 		skipDirectoryListing: session.skipDirectoryListing,
+		settingsApproval: session.settingsApproval,
+		taskDepth: session.taskDepth,
 	};
 }
 
@@ -116,6 +124,8 @@ export function sessionWriteContext(
 		localProtocolOptions: session.localProtocolOptions,
 		session: buildUrlToolSession(session),
 		toolCall: opts?.toolCall,
+		settingsApproval: session.settingsApproval,
+		taskDepth: session.taskDepth,
 	};
 }
 
