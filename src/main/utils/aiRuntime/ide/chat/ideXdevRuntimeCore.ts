@@ -16,6 +16,7 @@ import { IdeProcUrlHandler, setAsyncJobControlProvider as applyJobProvider } fro
 import { IdeMcpUrlHandler, buildMcpResourceReader, setMcpResourceProvider } from './ideMcpUrlCore';
 import { IdeAttachmentUrlHandler } from './ideAttachmentUrlCore';
 import { IdeArtifactUrlHandler } from './ideArtifactUrlCore';
+import { IdeBuiltinDocsUrlHandler } from './ideBuiltinDocsUrlCore';
 import { createIdeMcpResourceProvider } from './ideMcpProviderCore';
 import {
 	createSubAgentRecordProvider,

@@ -56,6 +56,12 @@ export const LOCAL_PROMPT_DOC = [
 	'write local://<path> 落盘大型中间产物（计划草稿、子代理交接数据等），plan 模式下仍可写。',
 ].join('\n');
 
+/** ide:// 文档面（IDE 内置文档：内置提示词语料） */
+export const IDE_PROMPT_DOC = [
+	'ide:// — IDE 内置文档清单（内置提示词语料按分类分组）；ide://<key> — 读取单条文档正文。',
+	'文档 key 形如 agent.system.base（见清单）；用户覆盖生效时以覆盖文本为准。',
+].join('\\n');
+
 /** artifact:// 文档面（命令输出溢出产物原始文本） */
 export const ARTIFACT_PROMPT_DOC = [
 	'artifact://<数字编号> — 读取命令输出溢出落盘的原始产物文本（编号见工具结果中的溢出提示）。',
@@ -107,6 +113,7 @@ export const SCHEME_PROMPT_DOCS: readonly SchemePromptDocEntry[] = [
 	{ scheme: 'proc', doc: PROC_PROMPT_DOC },
 	{ scheme: 'local', doc: LOCAL_PROMPT_DOC },
 	{ scheme: 'artifact', doc: ARTIFACT_PROMPT_DOC },
+	{ scheme: 'ide', doc: IDE_PROMPT_DOC },
 ];
 
 /**

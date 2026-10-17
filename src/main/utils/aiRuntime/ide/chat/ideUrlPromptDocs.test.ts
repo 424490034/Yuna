@@ -25,9 +25,9 @@ describe('promptDoc 文档面', () => {
 		expect(LOCAL_PROMPT_DOC).toContain('local://<path>');
 	});
 
-	it('注册表：9 个 scheme 在列；xd:// 与 attachment:// 刻意缺席', () => {
+	it('注册表：10 个 scheme 在列；xd:// 与 attachment:// 刻意缺席', () => {
 		const schemes = SCHEME_PROMPT_DOCS.map((entry) => entry.scheme);
-		expect(schemes).toEqual(['skill', 'mcp', 'memory', 'rule', 'history', 'agent', 'proc', 'local', 'artifact']);
+		expect(schemes).toEqual(['skill', 'mcp', 'memory', 'rule', 'history', 'agent', 'proc', 'local', 'artifact', 'ide']);
 		expect(schemes).not.toContain('xd');
 		expect(schemes).not.toContain('attachment');
 	});
