@@ -222,6 +222,10 @@ export function useSettingsPersistence(
 				maxConsecutiveMistakes: agentCustomization.maxConsecutiveMistakes,
 				mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
 				backgroundForkAgent: agentCustomization.backgroundForkAgent,
+				// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
+				xdevTools: agentCustomization.xdevTools,
+				xdevDocs: agentCustomization.xdevDocs,
+				xdevInlineDevices: agentCustomization.xdevInlineDevices,
 				maxToolRounds: agentCustomization.maxToolRounds,
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],

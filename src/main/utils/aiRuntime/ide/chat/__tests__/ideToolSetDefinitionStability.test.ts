@@ -168,7 +168,7 @@ describe('buildIdeToolSet 定义稳定性', () => {
     }
   });
 
-  it('MCP 系工具严格贴尾：即使字典序靠前也位于全部静态工具之后', async () => {
+  it('MCP 工具挂载为设备：顶层无 mcp__（xd:// 承载，前缀缓存稳定）', async () => {
     mockMcpTools.current = [
       {
         serverId: 's1',
@@ -185,12 +185,14 @@ describe('buildIdeToolSet 定义稳定性', () => {
     ];
     const set = (await buildIdeToolSet(os.tmpdir())) as Record<string, unknown>;
     const keys = Object.keys(set);
-    // info 静态工具含 w 系（web__search/web__fetch/view_image），字典序在 mcp__ 之后但位置必须先于尾部动态段
-    expect(keys.indexOf('web__search')).toBeLessThan(keys.indexOf('mcp__demo__alpha'));
-    expect(keys.slice(-2)).toEqual(['mcp__demo__alpha', 'mcp__demo__beta']);
+    // info xdev 默认开启：MCP 工具 discoverable 恒挂载为设备，顶层工具数组无 mcp__ 键
+    expect(keys.some((k) => k.startsWith('mcp__'))).toBe(false);
+    // info 顶层豁免与传输工具仍在位（read/write essential）
+    expect(set.read).toBeDefined();
+    expect(set.write).toBeDefined();
   });
 
-  it('MCP 工具超阈值延迟装配：tool_search 贴尾且 mcp__ 工具全部内联剥离', async () => {
+  it('MCP 工具超阈值：挂载语义下顶层同样无 mcp__ 且无 tool_search（同轮发现替代延迟装配）', async () => {
     mockMcpTools.current = Array.from({ length: 12 }, (_, i) => ({
       serverId: 's1',
       name: `tool${String(i).padStart(2, '0')}`,
@@ -199,7 +201,8 @@ describe('buildIdeToolSet 定义稳定性', () => {
     }));
     const set = (await buildIdeToolSet(os.tmpdir())) as Record<string, unknown>;
     const keys = Object.keys(set);
+    // info 挂载语义：全部 mcp__ 移出顶层为设备；tool_search 关键词检索被 read xd:// 替代
     expect(keys.some((k) => k.startsWith('mcp__'))).toBe(false);
-    expect(keys[keys.length - 1]).toBe('tool_search');
+    expect(keys).not.toContain('tool_search');
   });
 });

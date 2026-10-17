@@ -21,6 +21,15 @@ import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
+// info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；仅 IDE 模式 + xdev 开关激活）
+import {
+	executeInternalUrlRead,
+	executeInternalUrlWrite,
+	isIdeUrlTarget,
+	parseIdeUrlFileWriteTarget,
+	type IdeUrlWriteDispatchOptions,
+} from './ideUrlDispatch';
+import type { IdeUrlSessionShape } from './ideUrlContextCore';
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -82,6 +91,14 @@ export interface IdeNativeToolOptions {
   writableExtraRoots?: string[];
   /** 只读额外根（skill/command 资源根） */
   extraReadableRoots?: string[];
+  /** 内部 URL 分流上下文（装配侧编译；缺省时 URL 分流不激活，走原文件管道） */
+  urlSession?: IdeUrlSessionShape;
+  /** 内部 URL 分流开关（装配侧读取 agent.xdevTools 设置；缺省 false 走原管道） */
+  urlDispatchEnabled?: boolean;
+  /** 只读模式（plan/ask）：workspace 类别 URL 写拒绝（sandbox/device 放行） */
+  urlReadonlyMode?: boolean;
+  /** URL 写审批回调（注入 ideChatService 审批卡链；缺省时 write/exec 档拒绝） */
+  requestUrlApproval?: IdeUrlWriteDispatchOptions['requestApproval'];
 }
 
 /** 判定路径值是否为非本地路径（内部 URI/URL 放行白名单，本地路径才校验） */
@@ -178,6 +195,65 @@ function buildIdeNativeTool(
       // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
       // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
       const rawPath = extractPathCandidate(params);
+      // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等）：仅 URL 形态目标，
+      // 白名单校验之前承接（URL 命名空间与本地文件路径隔离；未激活/非 URL 返回 null 走原管道）
+      if (rawPath && isIdeUrlTarget(rawPath) && options.urlSession) {
+        const session = options.urlSession;
+        // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）
+        if (proxyTool.name === 'write') {
+          const urlResult = await executeInternalUrlWrite(
+            rawPath,
+            typeof params.content === 'string' ? params.content : '',
+            {
+              enabled: options.urlDispatchEnabled === true,
+              context: {
+                cwd: session.workspaceRoot,
+                sessionId: session.threadId,
+                sessionFile: session.sessionFile,
+                skills: session.skills,
+                rules: session.rules,
+                attachments: session.attachments,
+                localProtocolOptions: session.localProtocolOptions,
+              },
+              writeContext: {
+                signal: options.interaction?.signal ?? session.signal,
+                session: { threadId: session.threadId, xdevState: session.xdevSessionState },
+                toolCall: { id: `ide-url-write-${proxyTool.name}`, context: {} },
+              },
+              readonlyMode: options.urlReadonlyMode === true,
+              requestApproval: options.requestUrlApproval,
+            },
+          );
+          // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
+          const fileWriteTarget = urlResult !== null ? parseIdeUrlFileWriteTarget(urlResult) : null;
+          if (fileWriteTarget) {
+            await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
+            return `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`;
+          }
+          if (urlResult !== null) {
+            return urlResult;
+          }
+        } else {
+          const urlResult = await executeInternalUrlRead(rawPath, {
+            enabled: options.urlDispatchEnabled === true,
+            context: {
+              cwd: session.workspaceRoot,
+              sessionId: session.threadId,
+              sessionFile: session.sessionFile,
+              signal: options.interaction?.signal ?? session.signal,
+              skills: session.skills,
+              rules: session.rules,
+              attachments: session.attachments,
+              localProtocolOptions: session.localProtocolOptions,
+              // info 会话绑定（xd:// 设备状态等会话资源读路径必需）
+              session: { threadId: session.threadId, xdevState: session.xdevSessionState },
+            },
+          });
+          if (urlResult !== null) {
+            return urlResult;
+          }
+        }
+      }
       // info file:// URI 归一为本地路径参与判定（传给 worker 的 params 保持原样，维持 IDE 原生行为）
       const guardPath =
         rawPath && /^file:\/\//i.test(rawPath) ? fileUriToLocalPath(rawPath) : rawPath;

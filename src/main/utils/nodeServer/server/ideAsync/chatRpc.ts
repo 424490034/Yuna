@@ -58,6 +58,9 @@ import {
   writeYunaAttachmentBuffer,
 } from './yunaImageAttachmentCore';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
+// info history:// 数据源接线（会话快照 → internal-URL 历史提供方）
+import { createHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideXdevProvidersCore';
+import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistoryUrlCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
@@ -421,6 +424,8 @@ interface IdeChatSnapshot {
   modelContentByMessage?: Record<string, string>;
   /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
   discoveredTools: Record<string, string[]>;
+  /** 每线程 xd 挂载 notice 历史（resume 重播种源；保留最近 50 条） */
+  xdevMountNotices?: Record<string, string[]>;
   /** 每线程技能抽取跨轮累计（completed=累计工具调用数 baseline=上次抽取基线） */
   skillToolState: Record<string, { completed: number; baseline: number }>;
   /** 子 agent 任务表持久化（threadId → 任务列表；registry 快照，重启恢复回放用） */
@@ -732,10 +737,50 @@ function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatSnapshotPersist.push(snapshot);
 }
 
+// info history:// 数据源接线：会话快照适配为 internal-URL 历史提供方
+// （chatRpc 持有权威快照；正向依赖 chat 目录的 provider 适配层，无新增反向环）
+setHistoryRecordProvider(
+  createHistoryRecordProvider({
+    listThreads: () =>
+      readSnapshot()
+        .threads.map((thread) => ({
+          id: thread.id,
+          title: thread.title,
+          createdAt: thread.createdAt,
+          updatedAt: thread.updatedAt,
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    getMessages: (threadId) => {
+      const messages = readSnapshot().messages[threadId];
+      if (!messages) return undefined;
+      return messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+        status: message.status,
+      }));
+    },
+    getCurrentThreadId: () => readSnapshot().currentId ?? undefined,
+  }),
+);
+
 /** 读取会话级模型覆盖（供辅助调用继承会话模型；线程不存在或未覆盖返回空串） */
 export function readIdeThreadModelOverride(threadId: string): string {
   const thread = readSnapshot().threads.find((t) => t.id === threadId);
   return thread?.modelId?.trim() ?? '';
+}
+
+/** 读取线程的 xd 挂载 notice 历史（resume 重播种源；无记录返回空数组） */
+export function readXdevMountNotices(threadId: string): string[] {
+  return readSnapshot().xdevMountNotices?.[threadId] ?? [];
+}
+
+/** 追加线程的 xd 挂载 notice（保留最近 50 条；防历史无限增长） */
+export function appendXdevMountNotice(threadId: string, notice: string): void {
+  const snapshot = readSnapshot();
+  const existing = snapshot.xdevMountNotices?.[threadId] ?? [];
+  const next = [...existing, notice].slice(-50);
+  snapshot.xdevMountNotices = { ...(snapshot.xdevMountNotices ?? {}), [threadId]: next };
+  writeSnapshot(snapshot);
 }
 
 /** 读取线程的编码 CLI ACP 绑定（T20 会话锁定；无绑定返回 null） */

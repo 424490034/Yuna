@@ -1,0 +1,176 @@
+/**
+ * 工具分层核心：loadMode（essential/discoverable）判定 + xd:// 顶层豁免与
+ * 传输工具名单 + 设备调用名历史归一。
+ *
+ * essential 工具常驻顶层工具数组；discoverable 工具默认移出数组、经 xd://
+ * 设备承载。adapter 边界省略 loadMode 时按名单兜底，防止重注册的内置工具
+ * 被静默降级为 discoverable 后卸下顶层。
+ */
+
+/** canonical xd:// 前缀 */
+export const XD_URL_PREFIX = 'xd://';
+
+/**
+ * 从裸名或 xd:// 前缀拼写还原规范工具名。
+ * @param name 工具名
+ * @returns 剥前缀后的规范名
+ */
+export function stripXdUrlPrefix(name: string): string {
+	return name.toLowerCase().startsWith(XD_URL_PREFIX) ? name.slice(XD_URL_PREFIX.length) : name;
+}
+
+/**
+ * 解析 xd:// URL 为设备目标。其他或畸形 URL 返回 null；根 URL 返回 name: null。
+ * @param input 待解析输入
+ * @returns 设备名；非 xd:// 或含路径分隔时 null
+ */
+export function parseXdUrl(input: string): { name: string | null } | null {
+	const trimmed = input.trim();
+	if (!trimmed.toLowerCase().startsWith(XD_URL_PREFIX)) return null;
+	const name = trimmed.slice(XD_URL_PREFIX.length);
+	if (name.length === 0) return { name: null };
+	if (/[/?#]/.test(name)) return null;
+	return { name };
+}
+
+/**
+ * 解析只读文档 URL xd://<tool>/<topic>。裸设备 URL 等其余形态返回 null。
+ * @param input 待解析输入
+ * @returns 设备名与文档主题
+ */
+export function parseXdTopicUrl(input: string): { name: string; topic: string } | null {
+	const match = /^xd:\/\/([^/?#]+)\/([^/?#]+)$/i.exec(input.trim());
+	return match ? { name: match[1], topic: match[2] } : null;
+}
+
+/**
+ * 流式路径前缀是否仍可能成长为 xd:// URL（渲染层防泄漏判定用）。
+ * @param partialPath 流式中的部分路径
+ * @returns 可能成为 xd:// 时 true
+ */
+export function couldBecomeXdUrl(partialPath: string): boolean {
+	if (partialPath.length <= XD_URL_PREFIX.length) {
+		return XD_URL_PREFIX.startsWith(partialPath.toLowerCase());
+	}
+	return partialPath.toLowerCase().startsWith(XD_URL_PREFIX);
+}
+
+/**
+ * 工具分层档位：essential 常驻顶层；discoverable 经 xd:// 设备承载。
+ */
+export type ToolLoadMode = 'essential' | 'discoverable';
+
+/**
+ * essential 内置工具名单（yuna 版核心名单）：这些工具经 adapter 边界注册
+ * 且省略 loadMode 时兜底为 essential，防止被静默降级挂载。
+ * yuna 现有顶层工具面全量收录（灰度安全：可见性零变化）；MCP（mcp__*）与
+ * 未来新增扩展工具默认 discoverable 走 xd:// 挂载。
+ */
+export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
+	// IDE 五件套 + 内置文件工具（ide 模式接管后同名覆盖）
+	read: true,
+	write: true,
+	edit: true,
+	grep: true,
+	glob: true,
+	ast_grep: true,
+	read_file: true,
+	write_file: true,
+	edit_file: true,
+	list_dir: true,
+	// web 面
+	web_search: true,
+	web_fetch: true,
+	view_image: true,
+	// 记忆/知识库/目标
+	memory_read: true,
+	goal: true,
+	kb__list: true,
+	kb__tree: true,
+	kb__search: true,
+	kb__grep: true,
+	kb__read: true,
+	// 子代理与后台任务面（用户交互/任务管理高频直调，藏进派发即不可用）
+	task: true,
+	wait: true,
+	manage_skill: true,
+	plan_submit_draft: true,
+	send_input: true,
+	resume_agent: true,
+	close_agent: true,
+	wait_agent: true,
+	TaskCreate: true,
+	TaskGet: true,
+	TaskList: true,
+	TaskOutput: true,
+	TaskStop: true,
+	TodoWrite: true,
+	job_status: true,
+	workpool: true,
+	// 交互与问答面
+	request_user_input: true,
+	ask_plan_question: true,
+	begin_outcome: true,
+	// 浏览器/终端/自动化面（IDE 高频直调）
+	browser_control: true,
+	browserCapture: true,
+	playwright: true,
+	terminal: true,
+	run_command: true,
+	lsp: true,
+	lsp_diagnostics: true,
+	// MCP 资源直读（顶层常驻的发现辅助）
+	list_mcp_resources: true,
+	read_mcp_resource: true,
+};
+
+/**
+ * xdev 挂载激活时必须保持顶层的 discoverable 内置工具（默认豁免名单）：
+ * todo 供 todo prelude/prewalk 机器消费、yield 为结构化子代理终止、ask 为用户
+ * 交互入口、grep 是 bash 拦截器重定向目标、web_search 被多数模型直接调用
+ * （不理解 xd:// 协议，藏进派发等于不可用）。yuna 无对应工具时条目保留但无匹配。
+ */
+export const XDEV_KEEP_TOP_LEVEL: Record<string, true> = {
+	todo: true,
+	yield: true,
+	ask: true,
+	grep: true,
+	web_search: true,
+};
+
+/**
+ * 承载 xd:// 传输自身的工具，永不可挂载为设备：read xd:// 列出/文档化设备、
+ * write xd://<tool> 执行设备。任一被降级则全部挂载设备不可达，故无论声明的
+ * loadMode 如何都保持顶层。
+ */
+export const XDEV_TRANSPORT_TOOLS: Record<string, true> = { read: true, write: true };
+
+/**
+ * adapter 边界兜底：显式声明的 loadMode 优先；省略时名单内 essential、
+ * 其余默认 discoverable（adapter 边界兜底语义）。
+ * @param name 工具名
+ * @param declared 工具显式声明的分层档位
+ * @returns 生效的分层档位
+ */
+export function defaultLoadModeForToolName(name: string, declared?: ToolLoadMode): ToolLoadMode {
+	if (declared) return declared;
+	return name in ESSENTIAL_TOOL_NAMES ? 'essential' : 'discoverable';
+}
+
+/**
+ * 判定激活的工具在 xd:// 传输激活时是否以设备形态呈现（而非顶层）。
+ * 传输工具与顶层豁免名单内的工具永不挂载；essential 档永不挂载。
+ * 调用方需先判定传输是否激活。
+ * @param tool 工具名与显式声明档位
+ * @returns 可挂载为设备时 true
+ */
+export function isMountableUnderXdev(tool: { name: string; loadMode?: ToolLoadMode }): boolean {
+	if (tool.name in XDEV_TRANSPORT_TOOLS || tool.name in XDEV_KEEP_TOP_LEVEL) return false;
+	return defaultLoadModeForToolName(tool.name, tool.loadMode) === 'discoverable';
+}
+
+/**
+ * 历史重放归一由会话重放出口承担（`chatHistoryReplayCore`：assistant 结构化 parts
+ * 按 `stripXdUrlPrefix` 剥 `xd://` 前缀，调用名还原为裸设备名，provider 拒绝
+ * 含 `://` 的函数名会 400）。本模块仅导出前缀工具，不再提供消息级重复实现。
+ */

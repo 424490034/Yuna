@@ -7,6 +7,8 @@
 
 import type { ModelMessage } from 'ai';
 import type { ToolResultOutput } from '@ai-sdk/provider-utils';
+// info xd:// 设备调用名归一（历史重放剥前缀，provider 拒绝 :// 函数名）
+import { stripXdUrlPrefix } from './ideToolLoadModeCore';
 import {
   isStructuredAssistantMessage,
   parseAgentAssistantPayload,
@@ -125,16 +127,19 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
       }
       seenToolCallIds.add(part.toolUseId);
     }
+    // info xd:// 设备调用名归一：历史重放剥前缀为裸设备名
+    // （provider 拒绝含 :// 的函数名会 400；call id 不变，配对不受影响）
+    const canonicalName = stripXdUrlPrefix(part.name);
     assistantContent.push({
       type: 'tool-call',
       toolCallId: part.toolUseId,
-      toolName: part.name,
+      toolName: canonicalName,
       input: part.args,
     });
     toolResults.push({
       type: 'tool-result',
       toolCallId: part.toolUseId,
-      toolName: part.name,
+      toolName: canonicalName,
       input: part.args,
       output: toolResultOutput(part),
     });

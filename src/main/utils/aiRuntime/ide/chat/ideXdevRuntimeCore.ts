@@ -1,0 +1,476 @@
+/**
+ * xd:// 装配运行时：把挂载计划编译为 xd handler 可派发的设备状态，
+ * 并注入协议路由（handler 注册 + 进程级技能/规则/历史/子代理/任务提供方接线）。
+ *
+ * 每轮 buildIdeToolSet 调用一次；xdev 关闭时返回 null（灰度回退）。
+ */
+import { IdeUrlRouter } from './ideUrlRouterCore';
+import { IdeXdevProtocolHandler } from './ideXdevProtocol';
+import { IdeSkillUrlHandler, getProcessSkills, setProcessSkills, setSkillMcpReader } from './ideSkillUrlCore';
+import { IdeRuleUrlHandler, getProcessRules, setProcessRules } from './ideRuleUrlCore';
+import { IdeMemoryUrlHandler } from './ideMemoryUrlCore';
+import { IdeAgentUrlHandler, setSubAgentRecordProvider as applySubAgentProvider } from './ideAgentUrlCore';
+import { IdeHistoryUrlHandler, setHistoryRecordProvider as applyHistoryProvider } from './ideHistoryUrlCore';
+import { IdeLocalUrlHandler } from './ideLocalUrlCore';
+import { IdeProcUrlHandler, setAsyncJobControlProvider as applyJobProvider } from './ideProcUrlCore';
+import { IdeMcpUrlHandler, buildMcpResourceReader, setMcpResourceProvider } from './ideMcpUrlCore';
+import { IdeAttachmentUrlHandler } from './ideAttachmentUrlCore';
+import { IdeArtifactUrlHandler } from './ideArtifactUrlCore';
+import { createIdeMcpResourceProvider } from './ideMcpProviderCore';
+import {
+	createSubAgentRecordProvider,
+	createAsyncJobControlProvider,
+	createHistoryRecordProvider,
+	type IdeHistorySnapshotAccessor,
+} from './ideXdevProvidersCore';
+import type { SubAgentRegistry } from './subAgentCore';
+import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
+import { readIdeXdevSettings } from './ideXdevSettingsCore';
+import {
+	computeXdevMountPlan,
+	toXdevToolInstance,
+	projectMcpXdevGuidance,
+	type IdeXdevMountedEntry,
+} from './ideXdevMountPlanCore';
+import {
+	planXdevPromptDocs,
+	renderXdevPromptDocs,
+	xdevDocsFor,
+	xdevListing,
+	type XdevState,
+	type XdevToolInstance,
+} from './ideXdevCore';
+import {
+	computeNetAnnouncement,
+	mergeMountDeltas,
+	renderMountNotice,
+	seedAnnouncedFromHistory,
+	type XdevMountDelta,
+} from './ideXdevMountNoticeCore';
+import { buildSchemeHost } from './ideUrlPromptDocs';
+import type { ResolveContext } from './ideUrlRouterTypes';
+import type { UrlRuleMeta, UrlSkillMeta } from './ideUrlRouterTypes';
+import type { AgentPrepSkill } from './agentMessagePrepCore';
+import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
+
+/** 装配输入（ideChatService 传出的轮次上下文最小面） */
+export interface IdeXdevRuntimeInput {
+	/** 工作区根 */
+	workspaceRoot?: string;
+	/** 线程 id */
+	threadId?: string;
+	/** 子代理注册表（agent:// 数据源；缺省时该 scheme 报未接线） */
+	subAgentRegistry?: SubAgentRegistry;
+	/** 异步任务管理器（proc:// 数据源；缺省时该 scheme 报未接线） */
+	jobManager?: IdeAsyncJobManagerCore;
+	/** 会话快照访问器（history:// 数据源；缺省时该 scheme 报未接线） */
+	historyAccessor?: IdeHistorySnapshotAccessor;
+}
+
+/** 装配运行时（轮次持有；经 interaction/session 穿透到 URL 分流） */
+export interface IdeXdevRuntime {
+	/** 挂载计划（顶层工具替换 + 设备清单 + removed 名单） */
+	plan: ReturnType<typeof computeXdevMountPlan>;
+	/** 设备状态（xd handler 派发消费；session.xdevState 注入源） */
+	state: XdevState;
+	/** MCP 路由投影文本（空串 = 无 MCP 设备） */
+	mcpGuidance: string;
+	/** 挂载设置快照 */
+	settings: ReturnType<typeof readIdeXdevSettings>;
+}
+
+/** 协议路由注册守卫（进程级一次；重复注册幂等） */
+let routerRegistered = false;
+
+/**
+ * 注册首期 10 scheme 协议 handler（进程级幂等）+ 接线 MCP 资源提供方。
+ * 注册顺序 = system 段文档面呈现顺序。
+ */
+function ensureRouterRegistered(): void {
+	if (routerRegistered) return;
+	const router = IdeUrlRouter.instance();
+	// info 首期 10 scheme：skill/rule/memory/agent/history/local/proc/mcp/attachment/xd
+	router.register(new IdeSkillUrlHandler());
+	router.register(new IdeRuleUrlHandler());
+	router.register(new IdeMemoryUrlHandler());
+	router.register(new IdeAgentUrlHandler());
+	router.register(new IdeHistoryUrlHandler());
+	router.register(new IdeLocalUrlHandler());
+	router.register(new IdeProcUrlHandler());
+	router.register(new IdeMcpUrlHandler());
+	router.register(new IdeAttachmentUrlHandler());
+	router.register(new IdeArtifactUrlHandler());
+	router.register(new IdeXdevProtocolHandler());
+	// info MCP 资源提供方接线（mcp:// handler 与 skill:// 未知名兜底的共同数据源）
+	const mcpProvider = createIdeMcpResourceProvider();
+	setMcpResourceProvider(mcpProvider);
+	setSkillMcpReader(buildMcpResourceReader());
+	routerRegistered = true;
+}
+
+/**
+ * 从工具条目提取线 wire JSON Schema。
+ * aiTool 条目的 inputSchema 字段（zod 形态经 resolveToolInputSchema 归一后为 JSON Schema 对象）。
+ * @param entry 工具条目
+ * @returns JSON Schema；不可提取时 undefined（设备 docs 退化为无 schema 形态）
+ */
+function extractJsonSchema(entry: IdeToolEntryLike): unknown {
+	const candidate = entry as { inputSchema?: unknown; parameters?: unknown };
+	return candidate.inputSchema ?? candidate.parameters;
+}
+
+/**
+ * 构建轮次 xd 装配运行时。
+ * xdev 关闭返回 null（调用方保持原工具集）；开启时：
+ * 1. 计算挂载计划（discoverable 全移出为设备）
+ * 2. 设备编译为 XdevToolInstance（schema/审批档位提取）
+ * 3. 注册协议 handler + 注入进程级提供方
+ * @param tools 完整工具集（IDE 五件套 + web/kb/memory/goal + MCP 注入后）
+ * @param _input 轮次上下文（workspaceRoot/threadId；设备状态经线程注册表持有，暂不消费）
+ * @returns 运行时；xdev 关闭 null
+ */
+export function buildIdeXdevRuntime(
+	tools: Record<string, unknown>,
+	input: IdeXdevRuntimeInput,
+): IdeXdevRuntime | null {
+	const settings = readIdeXdevSettings();
+	if (!settings.enabled) return null;
+	ensureRouterRegistered();
+
+	// info 会话资源提供方注入（agent/proc/history 数据源；按线程绑定，每轮装配覆盖）
+	if (input.subAgentRegistry && input.threadId) {
+		applySubAgentProvider(createSubAgentRecordProvider(input.subAgentRegistry, input.threadId));
+	}
+	if (input.jobManager) {
+		applyJobProvider(createAsyncJobControlProvider(input.jobManager));
+	}
+	if (input.historyAccessor) {
+		applyHistoryProvider(createHistoryRecordProvider(input.historyAccessor));
+	}
+
+	// info 挂载计划：内置名单 = 非 mcp__ 前缀（IDE 内建工具摘要不做第三方截断）
+	const builtInNames = new Set(Object.keys(tools).filter((name) => !name.startsWith('mcp__')));
+	const plan = computeXdevMountPlan({
+		tools,
+		xdevEnabled: true,
+		builtInNames,
+	});
+
+	// info 设备编译：schema 提取 + MCP 工具恒 write 档（防只读误判；内建设备 read 档）
+	const deviceTools = new Map<string, XdevToolInstance>();
+	for (const entry of plan.mounted) {
+		const approvalTier = entry.name.startsWith('mcp__') ? () => 'write' as const : () => 'read' as const;
+		deviceTools.set(entry.name, toXdevToolInstance(entry, extractJsonSchema(entry.tool), approvalTier));
+	}
+	const state: XdevState = {
+		tools: deviceTools,
+		mountedNames: new Set(plan.mounted.map((entry) => entry.name)),
+		builtInNames,
+		isActive: () => false,
+	};
+
+	// info MCP 路由投影（挂载的 mcp__ 名单 → xd:// 指引；进 prompt 签名）
+	const mcpGuidance = projectMcpXdevGuidance(plan.mounted.map((entry) => entry.name));
+
+	// info 挂载变化追踪（notice 数据源；docs 段列出的设备视为 base 目录已认领）
+	const docsPlanForClaim = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
+	trackXdevMountDelta(input.threadId, state.mountedNames, new Set(docsPlanForClaim.catalog.keys()));
+
+	return { plan, state, mcpGuidance, settings };
+}
+
+/**
+ * 把设备状态注入工具会话形状（URL 分流的 read/write 路径消费）。
+ * 必须是完整 XdevState（清单渲染依赖 builtInNames；只传三字段会在 xdevEntries
+ * 读取 builtInNames.has 时报错）。
+ * @param runtime 装配运行时
+ * @param threadId 线程 id
+ * @returns 会话形状上的 xdevState 字段值
+ */
+export function toSessionXdevState(
+	runtime: IdeXdevRuntime,
+	threadId?: string,
+): {
+	tools: Map<string, XdevToolInstance>;
+	mountedNames: Set<string>;
+	builtInNames: Set<string>;
+	isActive: (name: string) => boolean;
+	threadId?: string;
+} {
+	return {
+		tools: runtime.state.tools,
+		mountedNames: runtime.state.mountedNames,
+		// info 内置名单必需（清单目录渲染的第三方截断判定）
+		builtInNames: runtime.state.builtInNames,
+		isActive: runtime.state.isActive,
+		threadId,
+	};
+}
+
+/** 挂载设备条目再导出（装配侧类型引用便利） */
+export type { IdeXdevMountedEntry };
+
+/** 进程级提供方 setter 再导出（装配侧一处 import 完成接线） */
+/** 装配侧 provider setter 再导出（源模块直出；本地绑定处用 apply* 别名避免冲突） */
+export { setProcessSkills, setSkillMcpReader } from './ideSkillUrlCore';
+export { setProcessRules } from './ideRuleUrlCore';
+export { setMcpResourceProvider } from './ideMcpUrlCore';
+export { setSubAgentRecordProvider } from './ideAgentUrlCore';
+export { setAsyncJobControlProvider } from './ideProcUrlCore';
+export { setHistoryRecordProvider } from './ideHistoryUrlCore';
+
+/** 轮次运行时注册表（threadId → 最近一次装配的 runtime；docs 段构建与 notice 消费） */
+const threadRuntimes = new Map<string, IdeXdevRuntime>();
+
+/** 跨轮挂载 notice 状态（线程级；对冲合并/净公告/重播种的数据源） */
+interface ThreadNoticeState {
+	/** 上轮挂载集（本轮 delta 基线） */
+	lastMounted: Set<string>;
+	/** 待投递增量（对冲合并累计） */
+	pending: XdevMountDelta | null;
+	/** 历史已公告设备名（净公告排除集） */
+	announced: Set<string>;
+	/** 上轮 base prompt 目录已认领设备名（首轮已见，不重复公告） */
+	baseCatalog: Set<string>;
+}
+
+/** 线程 → notice 状态 */
+const noticeStates = new Map<string, ThreadNoticeState>();
+
+/**
+ * 记录本轮挂载集变化（buildIdeXdevRuntime 装配尾调用）。
+ * 与上轮挂载集求差集得 delta，对冲合并进 pending；首轮 baseCatalog 认领
+ * （docs 段已列出的设备不公告——模型首轮已见）。
+ * @param threadId 线程 id
+ * @param mountedNames 本轮挂载设备名集合
+ * @param catalogNames 本轮 docs 段已列出的设备名（base prompt 认领集）
+ */
+export function trackXdevMountDelta(
+	threadId: string | undefined,
+	mountedNames: ReadonlySet<string>,
+	catalogNames: ReadonlySet<string>,
+): void {
+	if (!threadId) return;
+	let state = noticeStates.get(threadId);
+	if (!state) {
+		state = { lastMounted: new Set(), pending: null, announced: new Set(), baseCatalog: new Set() };
+		noticeStates.set(threadId, state);
+	}
+	const added: string[] = [];
+	const removed: string[] = [];
+	for (const name of mountedNames) {
+		if (!state.lastMounted.has(name)) added.push(name);
+	}
+	for (const name of state.lastMounted) {
+		if (!mountedNames.has(name)) removed.push(name);
+	}
+	// info 对冲合并（挂载→卸载互相取消）
+	state.pending = mergeMountDeltas(state.pending, { added, removed });
+	state.lastMounted = new Set(mountedNames);
+	state.baseCatalog = new Set(catalogNames);
+}
+
+/**
+ * 消费挂载 notice（轮次装配时调用；返回一次性公告文本，无净变化返回 null）。
+ * 净变化相对「历史已公告 ∪ base 目录已认领」计算；docs 预算内携带新挂载设备文档。
+ * @param threadId 线程 id
+ * @returns notice 文本；无净变化 null
+ */
+export function consumeXdevMountNotice(threadId: string | undefined): string | null {
+	if (!threadId) return null;
+	const state = noticeStates.get(threadId);
+	if (!state?.pending) return null;
+	const net = computeNetAnnouncement(state.pending, state.announced, state.baseCatalog);
+	state.pending = null;
+	if (!net) return null;
+	const runtime = threadRuntimes.get(threadId);
+	if (!runtime) return null;
+	// info docs 搭车（新挂载设备文档；预算由 xdevCore 常量约束）
+	const docs = xdevDocsFor(runtime.state, net.added, runtime.settings.docsMode, runtime.settings.inlineDevices);
+	const notice = renderMountNotice(net, () => docs);
+	// info 更新已公告集（added 收录 / removed 剔除）
+	for (const name of net.added) state.announced.add(name);
+	for (const name of net.removed) state.announced.delete(name);
+	return notice;
+}
+
+/**
+ * resume 重播种（仅线程首次装配时生效）：从持久化 notice 历史回放已公告名单，
+ * 防重连后重复公告打破 provider 前缀缓存。
+ * @param threadId 线程 id
+ * @param notices 历史 notice 文本（按时间序）
+ */
+export function seedXdevAnnouncementsFromHistory(threadId: string | undefined, notices: readonly string[]): void {
+	if (!threadId || noticeStates.has(threadId)) return;
+	noticeStates.set(threadId, {
+		lastMounted: new Set(),
+		pending: null,
+		announced: seedAnnouncedFromHistory(notices),
+		baseCatalog: new Set(),
+	});
+}
+
+/**
+ * 清理线程 notice 状态（会话结束联动）。
+ * @param threadId 线程 id
+ */
+export function clearThreadNoticeState(threadId: string | undefined): void {
+	if (threadId) noticeStates.delete(threadId);
+}
+
+/**
+ * 登记轮次运行时（buildIdeToolSet 装配尾调用；同线程覆盖旧值）。
+ * @param threadId 线程 id
+ * @param runtime 装配运行时（null = xdev 关闭，清登记）
+ */
+export function registerThreadXdevRuntime(threadId: string | undefined, runtime: IdeXdevRuntime | null): void {
+	if (!threadId) return;
+	if (runtime) {
+		threadRuntimes.set(threadId, runtime);
+	} else {
+		threadRuntimes.delete(threadId);
+	}
+}
+
+/**
+ * 读取轮次运行时（system 段 docs 构建 / 渲染投影查询）。
+ * @param threadId 线程 id
+ * @returns 运行时；未装配或已清理 undefined
+ */
+export function getThreadXdevRuntime(threadId: string | undefined): IdeXdevRuntime | undefined {
+	return threadId ? threadRuntimes.get(threadId) : undefined;
+}
+
+/**
+ * 清理线程运行时（会话结束联动；防注册表随线程数累积）。
+ * @param threadId 线程 id
+ */
+export function clearThreadXdevRuntime(threadId: string | undefined): void {
+	if (threadId) threadRuntimes.delete(threadId);
+}
+
+/**
+ * 把装配侧技能清单编译为 skill:// 元数据并注入进程级注册。
+ * @param skills 装配技能清单（AgentPrepSkill）
+ * @returns skill:// 元数据列表
+ */
+export function syncProcessSkills(skills: readonly AgentPrepSkill[]): UrlSkillMeta[] {
+	const metas: UrlSkillMeta[] = [];
+	for (const skill of skills) {
+		const baseDir = skill.skillDir;
+		const name = skill.name || skill.slug;
+		if (!baseDir || !name) continue;
+		metas.push({
+			name,
+			description: skill.description,
+			// info SKILL.md 路径（skill://<name> 定位目标）
+			filePath: `${baseDir.replace(/[\\/]+$/, '')}\\SKILL.md`.replace(/\\/g, '/'),
+			baseDir: baseDir.replace(/\\/g, '/'),
+		});
+	}
+	setProcessSkills(metas);
+	return metas;
+}
+
+/**
+ * 把装配侧规则清单编译为 rule:// 元数据并注入进程级注册。
+ * @param rules 装配规则清单（name → 正文；来源 = .yuna/rules 磁盘规则 + 设置域规则）
+ * @returns rule:// 元数据列表
+ */
+export function syncProcessRules(rules: ReadonlyArray<{ name: string; content: string; filePath?: string }>): UrlRuleMeta[] {
+	const metas: UrlRuleMeta[] = rules.map((rule) => ({
+		name: rule.name,
+		content: rule.content,
+		filePath: rule.filePath,
+	}));
+	setProcessRules(metas);
+	return metas;
+}
+
+/**
+ * 合成 device-only write 传输工具（只读子代理用）。
+ *
+ * 只读子代理（explore profile）顶层无 write：设备不可达（write 是 xd:// 传输
+ * 工具）。合成注入仅放行 URL 写（设备派发 + sandbox scratch）的 write 形态，
+ * 本地文件写全拒——拒绝文案引导经设备执行或 local:// 落 scratch。
+ * @param session 写分流会话（workspaceRoot/threadId/设备状态）
+ * @param urlDispatchEnabled 分流开关
+ * @returns aiTool 形态条目（name=write）
+ */
+export function createDeviceOnlyWriteTransport(
+	session: {
+		workspaceRoot: string;
+		threadId?: string;
+		xdevSessionState?: { tools: Map<string, unknown>; mountedNames: Set<string>; builtInNames: Set<string>; isActive: (name: string) => boolean };
+	},
+	urlDispatchEnabled: boolean,
+): { name: 'write'; description: string; execute: (input: unknown) => Promise<string> } {
+	return {
+		name: 'write',
+		description:
+			'写入目标（只读会话形态）：仅支持 write xd://<tool>（设备执行，content 为 JSON 参数）与 write local://<path>（scratch 落盘）。' +
+			'本地文件路径写入被拒绝——最终结果请经汇报工具提交。',
+		execute: async (input) => {
+			const params = input as { path?: string; content?: string };
+			const rawPath = typeof params.path === 'string' ? params.path : '';
+			if (!rawPath.startsWith('xd://') && !rawPath.startsWith('local://')) {
+				return 'error: 此会话为只读形态：本地文件写入不可用。设备执行请用 write xd://<tool>；中间产物请落 local://<path>。';
+			}
+			const { executeInternalUrlWrite } = await import('./ideUrlDispatch');
+			const result = await executeInternalUrlWrite(rawPath, typeof params.content === 'string' ? params.content : '', {
+				enabled: urlDispatchEnabled,
+				context: {
+					cwd: session.workspaceRoot,
+					sessionId: session.threadId,
+					localProtocolOptions: session.threadId ? { sessionId: session.threadId } : undefined,
+				},
+				writeContext: {
+					session: { threadId: session.threadId, xdevState: session.xdevSessionState },
+					toolCall: { id: `device-only-${Date.now()}`, context: {} },
+				},
+			});
+			return result ?? 'error: 写入目标不可达。';
+		},
+	};
+}
+
+/**
+ * 构建 system 段 xd docs 段（docs 策略：inline/builtins/catalog + 三级预算）。
+ *
+ * 组成（按序）：
+ * 1. 设备清单（read xd:// 一次呈现挂载目录 + 使用说明——发现主入口）
+ * 2. 文档策略产物（catalog 默认：单行目录；inline/builtins：预算内内联完整文档）
+ * 3. 内部 URL scheme 文档面（skill://memory:// 等 promptDoc 行，门禁过滤）
+ * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限）
+ *
+ * 空挂载返回空串（无设备不产段——`rendered.includes('xd://')` 认领语义）。
+ * @param runtime 轮次装配运行时
+ * @returns system 段文本；无挂载设备时空串
+ */
+export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
+	const { state, settings, mcpGuidance } = runtime;
+	// info 空挂载：不产段（与「渲染产物真含 xd:// 才认领」语义一致）
+	if (state.mountedNames.size === 0) return '';
+	// info 设备清单（发现主入口）
+	const listing = xdevListing(state);
+	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
+	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
+	const docsRendered = renderXdevPromptDocs(docsPlan);
+	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
+	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
+	const schemeHost = buildSchemeHost({
+		skills: getProcessSkills(),
+		rules: getProcessRules(),
+	} as ResolveContext);
+	const schemeDocs = IdeUrlRouter.instance().describe(schemeHost);
+	const sections = [
+		'## xd:// 工具设备（同轮发现即调用）',
+		'',
+		listing,
+		'',
+		docsRendered,
+		schemeDocs.length > 0 ? ['### 内部 URL 资源', '', ...schemeDocs].join('\n') : '',
+		mcpGuidance ? ['### MCP 路由', '', mcpGuidance].join('\n') : '',
+	].filter((section) => section !== '');
+	return sections.join('\n\n');
+}

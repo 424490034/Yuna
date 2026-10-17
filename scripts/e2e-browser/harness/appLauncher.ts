@@ -3,8 +3,12 @@ import { spawn, execSync, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
-// info ready.json 路径（与 src/main/utils/debugReady.ts 约定一致）
-const READY_FILE = path.resolve(process.cwd(), 'node_modules/.cache/yuna-debug/ready.json');
+// info 调试就绪标记目录（与 src/main/utils/debugReady.ts 约定一致）
+const READY_DIR = path.resolve(process.cwd(), 'node_modules/.cache/yuna-debug');
+// info 主窗口会话 ready 文件（start:debug）
+const READY_FILE = path.join(READY_DIR, 'ready.json');
+// info IDE 专属会话 ready 文件（start:debug:ide；YUNA_DEBUG_STARTUP=ide 时写此名，两类会话并行互不覆盖）
+const READY_FILE_IDE = path.join(READY_DIR, 'ready-ide.json');
 
 // info 就绪信息结构
 interface ReadyInfo {
@@ -15,10 +19,13 @@ interface ReadyInfo {
   startedAt: string;
 }
 
-// info 读取当前 ready.json（不存在返回 null）
-function readReady(): ReadyInfo | null {
+// info 会话模式（决定探测哪个 ready 文件与清理哪个标记）
+type DebugMode = 'main' | 'ide';
+
+// info 读取当前模式的 ready 文件（不存在返回 null）
+function readReadyFile(readyFile: string): ReadyInfo | null {
   try {
-    return JSON.parse(fs.readFileSync(READY_FILE, 'utf-8')) as ReadyInfo;
+    return JSON.parse(fs.readFileSync(readyFile, 'utf-8')) as ReadyInfo;
   } catch {
     return null;
   }
@@ -28,13 +35,21 @@ function readReady(): ReadyInfo | null {
 export class AppLauncher {
   private child: ChildProcess | null = null;
 
+  // info 当前会话模式（决定探测/清理哪个 ready 文件；缺省主窗口会话）
+  private mode: DebugMode = 'main';
+
   // info 本次调试会话的日志文件路径（供超时诊断提示）
   private lastLogPath = '';
+
+  // info 当前模式的 ready 文件路径
+  private readyFile(): string {
+    return this.mode === 'ide' ? READY_FILE_IDE : READY_FILE;
+  }
 
   // info 清除残留就绪标记，避免旧 pid/端口误导本次就绪判定
   clearStaleReady(): void {
     try {
-      fs.rmSync(READY_FILE, { force: true });
+      fs.rmSync(this.readyFile(), { force: true });
     } catch {
       // 清理失败不阻塞启动
     }
@@ -44,7 +59,13 @@ export class AppLauncher {
   // info 1) ready.json 记录的上一个主进程仍存活则按树结束
   // info 2) 按命令行特征与调试专用端口清扫残留链路（仅命中调试实例，不影响正常使用的应用）
   async cleanupStaleInstances(): Promise<void> {
-    const old = readReady();
+    const readyFile = this.readyFile();
+    let old: ReadyInfo | null = null;
+    try {
+      old = JSON.parse(fs.readFileSync(readyFile, 'utf-8')) as ReadyInfo;
+    } catch {
+      // 无残留标记
+    }
     if (old?.pid && this.isAlive(old.pid)) {
       try {
         execSync(`taskkill /pid ${old.pid} /T /F`, { stdio: 'ignore' });
@@ -67,29 +88,39 @@ export class AppLauncher {
     return new Promise((r) => setTimeout(r, 1500));
   }
 
-  // info 非阻塞拉起调试会话：直接以 pnpm exec vite 运行并注入 package.json 中
-  // info start:debug 的环境变量；日志重定向到带时间戳的独立文件，
-  // info 从源头规避 output-debug.txt 被残留进程锁定导致的重定向失败秒退问题
+  // info 非阻塞拉起主窗口调试会话（start:debug）
   async startDebug(): Promise<void> {
+    return this.startDebugWithScriptName('start:debug', 'main');
+  }
+
+  // info 非阻塞拉起 IDE 专属调试会话（start:debug:ide；YUNA_DEBUG_STARTUP=ide，ready-ide.json）
+  async startDebugIde(): Promise<void> {
+    return this.startDebugWithScriptName('start:debug:ide', 'ide');
+  }
+
+  // info 按脚本名非阻塞拉起调试会话：动态解析脚本里的 KEY=VALUE 环境变量，
+  // info 日志重定向到带时间戳的独立文件，从源头规避 output-debug.txt 被残留进程锁定导致的重定向失败秒退问题
+  async startDebugWithScriptName(scriptName: string, mode: DebugMode): Promise<void> {
+    this.mode = mode;
     await this.cleanupStaleInstances();
 
-    // info 动态解析 start:debug 脚本里的 KEY=VALUE 环境变量，避免脚本变更后硬编码漂移
+    // info 动态解析调试脚本里的 KEY=VALUE 环境变量，避免脚本变更后硬编码漂移
     const pkg = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8'),
     ) as { scripts?: Record<string, string> };
-    const debugScript = pkg.scripts?.['start:debug'] ?? '';
+    const debugScript = pkg.scripts?.[scriptName] ?? '';
     const envOverrides: NodeJS.ProcessEnv = {};
     for (const m of debugScript.matchAll(/([A-Z][A-Z0-9_]+)=([^\s>]+)/g)) {
       envOverrides[m[1]] = m[2];
     }
     if (!envOverrides.YUNA_DEBUG_CDP_PORT) {
-      throw new Error('未能从 package.json 解析 start:debug 环境变量');
+      throw new Error(`未能从 package.json 解析 ${scriptName} 环境变量`);
     }
 
     // info 建立本次独立日志文件
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    fs.mkdirSync(path.dirname(READY_FILE), { recursive: true });
-    this.lastLogPath = `${path.dirname(READY_FILE)}/e2e-debug-${stamp}.log`;
+    fs.mkdirSync(READY_DIR, { recursive: true });
+    this.lastLogPath = `${READY_DIR}/e2e-debug-${scriptName.replace(/[^a-z0-9]/gi, '-')}-${stamp}.log`;
     const outFd = fs.openSync(this.lastLogPath, 'w');
 
     this.child = spawn('pnpm', ['exec', 'vite'], {
@@ -109,12 +140,13 @@ export class AppLauncher {
   // info 冷启动含 vite 全量构建可能超过 4 分钟，默认上限取 7 分钟
   async waitReady(timeoutMs = 420000): Promise<ReadyInfo> {
     const deadline = Date.now() + timeoutMs;
+    const readyFile = this.readyFile();
     let info: ReadyInfo | null = null;
     let stableCount = 0;
     let lastPid = -1;
 
     while (Date.now() < deadline) {
-      const cur = readReady();
+      const cur = readReadyFile(readyFile);
       if (cur && cur.servePort && cur.cdpPort) {
         info = cur;
         if (cur.pid === lastPid) {

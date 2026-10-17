@@ -1,0 +1,275 @@
+/**
+ * xd:// 协议 handler：会话绑定虚拟工具设备路由。
+ *
+ * 读 = 设备清单（xd://）/ 单设备用法文档（xd://<tool>）/ 具名文档主题
+ * （xd://<tool>/<topic>）；写 = JSON payload 经 schema 校验后派发到设备工具。
+ *
+ * 写门 tier 由 deviceWriteTier 按设备+payload 动态决定：任何解析失败
+ * fail-closed 到 exec（绝不静默放行）。外层 write 门按设备 tier 审批后
+ * 打标 xdevApproved，防止内层工具二次弹审批。
+ */
+import {
+	parseXdTopicUrl,
+	parseXdUrl,
+	stripXdUrlPrefix,
+	XD_URL_PREFIX,
+} from './ideToolLoadModeCore';
+import {
+	dispatchXdevTool,
+	renderXdevStateDocsTopic,
+	resolveMountedXdevTool,
+	resolveXdevTool,
+	xdevListing,
+	type XdevDispatch,
+	type XdevState,
+} from './ideXdevCore';
+import type {
+	InternalResource,
+	InternalUrl,
+	InternalWriteResult,
+	ResolveContext,
+	SchemeSpec,
+	UrlToolContext,
+	UrlToolSession,
+	UrlToolTier,
+	ProtocolHandler,
+	WriteContext,
+} from './ideUrlRouterTypes';
+
+/** xd:// scheme 声明：device backing、无读选择器、不可变、转录卡片折叠 */
+const XD_SPEC: SchemeSpec = {
+	backing: 'device',
+	selectors: 'none',
+	immutable: true,
+	compactTranscript: true,
+	write: {
+		via: 'handler',
+		payload: 'text',
+		scope: 'device',
+		tier: (url, content, session) => deviceWriteTier(url, content, session),
+	},
+};
+
+/**
+ * 设备写审批档位：解析设备并读取其针对 payload 的参数化档位，
+ * policyKey 指向具体设备名（外层门按 `xd://<device>` 粒度匹配规则）。
+ * 任何失败 fail-closed 到 exec。
+ * @param url 解析后的 xd:// URL
+ * @param content 写入内容（JSON args）
+ * @param session 调用工具会话
+ * @returns 审批决策（tier + policyKey）
+ */
+function deviceWriteTier(
+	url: InternalUrl,
+	content: string | undefined,
+	session: UrlToolSession | undefined,
+): { tier: UrlToolTier; policyKey?: string } {
+	// info 会话缺失 fail-closed（设备是会话绑定面）
+	if (!session) return { tier: 'exec', policyKey: XD_SPEC_WRITE_KEY };
+	const state = readXdevStateFromSession(session);
+	// info 状态缺失 fail-closed
+	if (!state) return { tier: 'exec', policyKey: XD_SPEC_WRITE_KEY };
+	// info 根 URL 无目标设备：按通用设备写档
+	const parsed = parseXdUrl(url.rawHref ?? url.href);
+	if (!parsed || parsed.name === null) {
+		return { tier: 'exec', policyKey: XD_SPEC_WRITE_KEY };
+	}
+	// info help 派发零副作用：read 档
+	if (content === undefined || /^\s*(\?|help)?\s*$/i.test(content)) {
+		return { tier: 'read', policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+	}
+	// info 解析设备并读取参数化档位；未激活设备 fail-closed（执行时会诚实报错）
+	const inst = resolveXdevTool(state, parsed.name);
+	if (!inst) return { tier: 'exec', policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+	let tier: UrlToolTier = 'exec';
+	try {
+		// info args 预解析失败按 exec 处理（执行通道会给出精确错误）
+		tier = inst.approvalTier?.(safeParseArgs(content)) ?? 'exec';
+	} catch {
+		tier = 'exec';
+	}
+	return { tier, policyKey: `${XD_URL_PREFIX}${parsed.name}` };
+}
+
+/** 通用设备写档 policyKey（无具体设备目标时） */
+const XD_SPEC_WRITE_KEY = `${XD_URL_PREFIX}<device>`;
+
+/** 会话上挂载的设备状态存取键（装配侧经 session 注入） */
+const XDEV_STATE_SESSION_KEY = 'xdevState';
+
+/**
+ * 从工具会话读取设备状态（装配侧经 UrlToolSession.xdevState 注入）。
+ * @param session 工具会话
+ * @returns 设备状态；未挂载时 undefined
+ */
+function readXdevStateFromSession(session: UrlToolSession): XdevState | undefined {
+	const candidate = session.xdevState;
+	return isXdevStateLike(candidate) ? (candidate as unknown as XdevState) : undefined;
+}
+
+/**
+ * 判定候选对象是否为设备状态形状（防任意对象误注入）。
+ * @param value 候选值
+ * @returns 形状匹配时 true
+ */
+function isXdevStateLike(value: unknown): value is Required<NonNullable<UrlToolSession['xdevState']>> {
+	if (typeof value !== 'object' || value === null) return false;
+	const shaped = value as { tools?: unknown; mountedNames?: unknown; isActive?: unknown };
+	return (
+		shaped.tools instanceof Map &&
+		shaped.mountedNames instanceof Set &&
+		typeof shaped.isActive === 'function'
+	);
+}
+
+/**
+ * 安全解析 JSON args（deviceWriteTier 预解析用；失败返回空对象交由执行通道报错）。
+ * @param content 写入内容
+ * @returns 解析结果；失败时空对象
+ */
+function safeParseArgs(content: string): Record<string, unknown> {
+	try {
+		const parsed = JSON.parse(content) as unknown;
+		if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+	} catch {
+		// info 解析失败返回空对象
+	}
+	return {};
+}
+
+/**
+ * xd:// 协议 handler。
+ * 会话绑定：resolve/write 均要求 ResolveContext/WriteContext.session 提供
+ * xdevState（装配侧注入）；缺省时诚实报错而非静默空清单。
+ */
+export class IdeXdevProtocolHandler implements ProtocolHandler {
+	readonly scheme = 'xd';
+	readonly spec = XD_SPEC;
+
+	/**
+	 * 读路径：xd:// → 设备清单；xd://<tool> → 文档+schema；xd://<tool>/<topic> → 具名主题。
+	 * @param url 已解析 URL
+	 * @param context 调用方上下文（session.xdevState 必需）
+	 * @returns 资源
+	 */
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+		const state = requireXdevState(context?.session);
+		const href = url.rawHref ?? url.href;
+		// info 具名文档主题（xd://<tool>/<topic>）先行判定（parseXdUrl 会拒绝带 / 的形态）
+		const topic = parseXdTopicUrl(href);
+		if (topic) {
+			return {
+				url: href,
+				content: renderXdevStateDocsTopic(state, topic.name, topic.topic),
+				contentType: 'text/markdown',
+				immutable: true,
+			};
+		}
+		// info 设备形态判定
+		const target = parseXdUrl(href);
+		if (!target) {
+			throw new Error(`Invalid xd:// URL: ${href}`);
+		}
+		// info 根 URL：设备清单（发现主入口）
+		if (target.name === null) {
+			return {
+				url: XD_URL_PREFIX,
+				content: xdevListing(state),
+				contentType: 'text/plain',
+				immutable: true,
+			};
+		}
+		// info 单设备文档（挂载设备优先；顶层激活设备也可读文档）
+		const inst = resolveMountedXdevTool(state, target.name) ?? resolveXdevTool(state, target.name);
+		if (!inst) {
+			throw new Error(
+				`No such tool: ${XD_URL_PREFIX}${target.name}. Mounted devices: ${[...state.mountedNames].join(', ')}.`,
+			);
+		}
+		return {
+			url: href,
+			content: renderXdevStateDocsTopic(state, target.name),
+			contentType: 'text/markdown',
+			immutable: true,
+		};
+	}
+
+	/**
+	 * 写路径：JSON payload 派发到设备工具。
+	 * 根 URL 拒绝并列出设备；help 分流返回文档；执行结果包装为模型可见文本。
+	 * @param url 已解析 URL
+	 * @param content 写入内容
+	 * @param context 写上下文（toolCall.context 承载 xdevApproved 打标）
+	 * @returns 写结果（details.xdev 供渲染层委托）
+	 */
+	async write(url: InternalUrl, content: string, context?: WriteContext): Promise<InternalWriteResult> {
+		const session = requireXdevSession(context?.session);
+		const state = requireXdevState(session);
+		const target = parseXdUrl(url.rawHref ?? url.href);
+		// info 根 URL 不可执行：列出设备引导
+		if (!target || target.name === null) {
+			throw new Error(
+				`write xd:// 需要设备名（xd://<tool>）。可用设备：\n${xdevListing(state)}`,
+			);
+		}
+		const canonicalName = stripXdUrlPrefix(target.name);
+		const { result, xdev } = await dispatchXdevTool(state, canonicalName, content, {
+			signal: context?.signal,
+			onUpdate: (partial) => context?.toolCall?.onUpdate?.(partial),
+			context: context?.toolCall?.context as Record<string, unknown> | undefined,
+		});
+		return {
+			content: [{ type: 'text', text: result.text }],
+			details: { xdev: { ...xdev, inner: result.details ?? xdev.inner } },
+			isError: result.isError,
+		};
+	}
+}
+
+/**
+ * 要求上下文携带工具会话（设备派发必需）。
+ * @param session 候选会话
+ * @returns 工具会话
+ */
+function requireXdevSession(session: UrlToolSession | undefined): UrlToolSession {
+	if (!session) {
+		throw new Error('xd:// 设备是会话绑定资源：本次调用缺少会话上下文。');
+	}
+	return session;
+}
+
+/**
+ * 要求会话携带设备状态（装配侧注入）。
+ * @param session 工具会话
+ * @returns 设备状态
+ */
+function requireXdevState(session: UrlToolSession | undefined): XdevState {
+	const resolved = session ? readXdevStateFromSession(session) : undefined;
+	if (!resolved) {
+		throw new Error('xd:// 设备状态未挂载：装配侧未向会话注入 xdevState。');
+	}
+	return resolved;
+}
+
+/**
+ * 从写门决策中提取设备 policyKey（外层审批规则匹配用）。
+ * @param dispatch 设备派发元数据
+ * @returns policyKey（xd://<device>）
+ */
+export function xdevPolicyKeyOf(dispatch: XdevDispatch): string {
+	return `${XD_URL_PREFIX}${dispatch.tool}`;
+}
+
+/**
+ * 判定工具上下文是否已审批打标（内层二次审批短路判定用）。
+ * @param context 工具上下文
+ * @returns 已打标时 true
+ */
+export function isXdevApprovedContext(context: UrlToolContext | undefined): boolean {
+	return context?.xdevApproved === true;
+}
+
+/** 供测试注水的会话状态键导出（装配侧同样使用） */
+export const XDEV_STATE_KEY = XDEV_STATE_SESSION_KEY;

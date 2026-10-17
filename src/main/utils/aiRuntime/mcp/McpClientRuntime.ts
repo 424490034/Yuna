@@ -995,6 +995,31 @@ class McpClientRuntimeClass {
     }
   }
 
+  /** 列举 server 广告的 URI 模板（resourceTemplates；internal-URL 模板匹配用） */
+  async listDiscoveredResourceTemplates(
+    serverId: string,
+  ): Promise<Array<{ uriTemplate: string; name?: string; description?: string }>> {
+    const managed = this.servers.get(serverId);
+    if (!managed?.client) return [];
+    try {
+      const all: Array<{ uriTemplate: string; name?: string; description?: string }> = [];
+      let cursor: string | undefined = undefined;
+      do {
+        const result = await managed.client.listResources({ cursor });
+        // info 协议：listResources 响应携带 resourceTemplates（与 resources 并列）
+        const templates = (result as { resourceTemplates?: Array<{ uriTemplate: string; name?: string; description?: string }> })
+          .resourceTemplates;
+        for (const template of templates ?? []) {
+          all.push({ uriTemplate: template.uriTemplate, name: template.name, description: template.description });
+        }
+        cursor = result.nextCursor;
+      } while (cursor);
+      return all;
+    } catch {
+      return [];
+    }
+  }
+
   async readResource(serverId: string, uri: string): Promise<McpResourceContent> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);

@@ -436,6 +436,58 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				</div>
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.xdevToolsDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.xdevTools !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.xdevTools !== false}
+						onClick={() => patch({ xdevTools: v.xdevTools === false })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.xdevDocsLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.xdevDocsDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.xdevDocsLabel')}
+						value={v.xdevDocs ?? 'catalog'}
+						onChange={(next) => patch({ xdevDocs: next as 'inline' | 'builtins' | 'catalog' })}
+						options={[
+							{ value: 'catalog', label: t('agentSettings.xdevDocsCatalog') },
+							{ value: 'builtins', label: t('agentSettings.xdevDocsBuiltins') },
+							{ value: 'inline', label: t('agentSettings.xdevDocsInline') },
+						]}
+					/>
+				</label>
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<span>{t('agentSettings.xdevInlineLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.xdevInlineDesc')}
+					</p>
+					<input
+						type="text"
+						className="ref-settings-agent-number"
+						style={{ width: '100%' }}
+						placeholder={t('agentSettings.xdevInlinePlaceholder')}
+						value={(v.xdevInlineDevices ?? []).join(', ')}
+						onChange={(e) =>
+							patch({
+								xdevInlineDevices: e.target.value
+									.split(',')
+									.map((part) => part.trim())
+									.filter((part) => part !== ''),
+							})
+						}
+					/>
+				</label>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.mistakeLimitTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.mistakeLimitDesc')}</p>
 					</div>

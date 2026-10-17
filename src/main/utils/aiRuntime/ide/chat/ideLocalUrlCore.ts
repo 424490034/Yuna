@@ -1,0 +1,548 @@
+/**
+ * local:// 协议 handler：会话级 scratch 空间（可写，sandbox 类别）。
+ *
+ * URL 形态：
+ * - local://：根列表（递归文件清单）
+ * - local://<path>：读根内文件/目录
+ *
+ * 写经 locate({create:true}) 交给 write 工具文件管道（spec.write.via=file）；
+ * sandbox 类别使 plan 模式与 device-only 会话仍可写。根由稳定会话 id 派生
+ * （线程迁移后仍找到同一目录）；Windows 长路径退临时短根防 MAX_PATH。
+ * 无 GC 策略：scratch 跨会话留存，由宿主负责清理。
+ */
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import {
+	buildDirectoryResource,
+	containedRealPath,
+	contentTypeForPath,
+	ensureCreatableWithinRoot,
+	ensureWithinRoot,
+	validateRelativePath,
+} from './ideUrlFsResourceCore';
+import { parseInternalUrl } from './ideUrlParseCore';
+import type {
+	InternalResource,
+	InternalUrl,
+	LocateOptions,
+	ProtocolHandler,
+	ResolveContext,
+	SchemeSpec,
+} from './ideUrlRouterTypes';
+import { LOCAL_PROMPT_DOC } from './ideUrlPromptDocs';
+
+/** Windows 根路径字符数阈值（超限退临时短根防 MAX_PATH） */
+const WINDOWS_LOCAL_ROOT_MAX_CHARS = 180;
+
+/** 文本嗅探字节数 */
+const LOCAL_TEXT_SNIFF_BYTES = 8 * 1024;
+
+/** 内部文本资源物化上限（超限指引走文件管道） */
+const LOCAL_TEXT_RESOURCE_MAX_BYTES = 1024 * 1024;
+
+/** 已知二进制/容器扩展名集合（这些扩展名不做文本物化） */
+const BINARY_FILE_EXTENSIONS = new Set([
+	'.7z', '.avi', '.bmp', '.bz2', '.db', '.doc', '.docx', '.gif', '.gz', '.ico',
+	'.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.pdf', '.png', '.ppt', '.pptx',
+	'.rar', '.sqlite', '.tgz', '.webm', '.webp', '.wmv', '.xls', '.xlsx', '.xz', '.zip',
+]);
+
+/** 写入指引注脚（文件资源 notes 携带） */
+const LOCAL_WRITE_NOTE = 'Use write path local://<file> to persist large intermediate artifacts across turns.';
+
+/** local:// 根映射选项（yuna 版：会话 id + 工件目录 + 测试覆盖根） */
+export interface IdeLocalProtocolOptions {
+	/** 稳定会话 id（短根派生源；线程迁移后仍稳定） */
+	sessionId: string;
+	/** 工件目录（scratch 根首选父目录） */
+	artifactsDir?: string;
+	/** 显式根覆盖（测试注入） */
+	overrideRoot?: string;
+}
+
+/**
+ * 会话 id 消毒（文件系统安全子集）。
+ * @param raw 原始 id
+ * @returns 安全 id
+ */
+function safeSessionId(raw: string): string {
+	const safe = raw.replace(/[^a-zA-Z0-9_.-]/g, '_');
+	return safe && safe !== '.' && safe !== '..' ? safe : 'session';
+}
+
+/**
+ * 临时短根（Windows 长路径或无工件目录时兜底）。
+ * 根由稳定会话 id 派生而非工件路径，保证线程迁移后仍找到同一目录。
+ * @param options 根选项
+ * @returns 短根路径
+ */
+function shortLocalRoot(options: IdeLocalProtocolOptions): string {
+	return path.join(os.tmpdir(), 'yuna-local', safeSessionId(options.sessionId));
+}
+
+/** 进程级根覆盖（SDK/无会话调用方注入；omp LocalProtocolHandler.setOverride 对等物） */
+let globalRootOverride: string | undefined;
+
+/**
+ * 安装进程级根覆盖（无会话路径场景；优先级低于调用方显式 overrideRoot）。
+ * @param root 根路径；undefined 清除
+ */
+export function setLocalRootOverride(root: string | undefined): void {
+	globalRootOverride = root;
+}
+
+/**
+ * 解析会话级 local:// 根；Windows 长路径在写入命中 MAX_PATH 前缩短。
+ * 优先级：调用方 overrideRoot > 进程级覆盖 > artifactsDir/local > 临时短根。
+ * @param options 根选项
+ * @param platform 目标平台（测试注入）
+ * @returns 根绝对路径
+ */
+export function resolveLocalRoot(options: IdeLocalProtocolOptions, platform: NodeJS.Platform = process.platform): string {
+	// info 测试显式覆盖根最高优先
+	if (options.overrideRoot) return path.resolve(options.overrideRoot);
+	// info 进程级覆盖（无会话注入场景）
+	if (!options.artifactsDir && globalRootOverride) return path.resolve(globalRootOverride);
+	if (options.artifactsDir) {
+		const candidate = path.resolve(options.artifactsDir, 'local');
+		// info Windows 长路径退短根
+		if (platform === 'win32' && candidate.length >= WINDOWS_LOCAL_ROOT_MAX_CHARS) {
+			return shortLocalRoot(options);
+		}
+		return candidate;
+	}
+	return shortLocalRoot(options);
+}
+
+/**
+ * 会话换根时递归复制全部 local:// 工件到新根（plan 批准-执行/handoff 用）。
+ * 根相同或源根缺失时无操作。
+ * @param sourceRoot 源根
+ * @param destinationRoot 目标根
+ */
+export async function copyLocalArtifacts(sourceRoot: string, destinationRoot: string): Promise<void> {
+	if (sourceRoot === destinationRoot) return;
+	let sourceStat: { isDirectory(): boolean };
+	try {
+		sourceStat = await fs.lstat(sourceRoot);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+		throw error;
+	}
+	if (!sourceStat.isDirectory()) return;
+	await fs.mkdir(destinationRoot, { recursive: true });
+	await copyLocalArtifactEntries(sourceRoot, destinationRoot);
+}
+
+/** 递归复制目录条目 */
+async function copyLocalArtifactEntries(sourceDir: string, destinationDir: string): Promise<void> {
+	const entries = await fs.readdir(sourceDir, { withFileTypes: true });
+	for (const entry of entries) {
+		const sourcePath = path.join(sourceDir, entry.name);
+		const destinationPath = path.join(destinationDir, entry.name);
+		if (entry.isDirectory()) {
+			await fs.mkdir(destinationPath, { recursive: true });
+			await copyLocalArtifactEntries(sourcePath, destinationPath);
+			continue;
+		}
+		if (entry.isFile()) {
+			await fs.mkdir(path.dirname(destinationPath), { recursive: true });
+			await fs.copyFile(sourcePath, destinationPath);
+		}
+	}
+}
+
+/**
+ * eval/脚本辅助根映射：scheme → 磁盘根（脚本里 write('local://x.md') 落点
+ * 与后续 read local://x.md 解析一致；避免字面 local:/ 目录）。
+ * @param options 根选项
+ * @returns scheme → 根映射
+ */
+export function buildEvalUrlRoots(options: IdeLocalProtocolOptions): Record<string, string> {
+	return { local: resolveLocalRoot(options) };
+}
+
+/** local:// 权威段提取正则（从 rawHref 直取，保真 `a@b`/`a:1` 等 WHATWG 会拆分的名字） */
+const LOCAL_AUTHORITY_RE = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i;
+
+/**
+ * 从 URL 提取 local:// 相对路径（host 为首段；遍历与编码校验）。
+ * 权威优先从 rawHref 直取（rawHost 已解码，二次解码会损坏含 % 的名字；
+ * WHATWG hostname 会丢 user@/:port），随后与 path 合并解码。
+ * @param url 已解析 URL
+ * @returns 相对路径；根 URL 返回空串
+ */
+function extractRelativePath(url: InternalUrl): string {
+	// info 权威保真：rawHref 原始字节直取
+	const host = url.rawHref?.match(LOCAL_AUTHORITY_RE)?.[1] ?? url.rawHost ?? '';
+	const pathname = url.rawPathname ?? url.pathname;
+	const combined = host
+		? pathname && pathname !== '/'
+			? `${host}${pathname}`
+			: host
+		: pathname && pathname !== '/'
+			? pathname.slice(1)
+			: '';
+	if (!combined) return '';
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(combined.replaceAll('\\', '/'));
+	} catch {
+		throw new Error(`Invalid URL encoding in local:// path: ${url.href}`);
+	}
+	validateRelativePath(decoded, 'local');
+	return decoded;
+}
+
+/**
+ * local:// URL 解析为活动会话根下磁盘路径。
+ * @param input URL 或原始串
+ * @param options 根选项
+ * @param platform 目标平台
+ * @returns 磁盘路径（根 URL 返回根）
+ */
+export function resolveLocalUrlToPath(
+	input: string | InternalUrl,
+	options: IdeLocalProtocolOptions,
+	platform: NodeJS.Platform = process.platform,
+): string {
+	const url = typeof input === 'string' ? parseInternalUrl(input) : input;
+	const localRoot = path.resolve(resolveLocalRoot(options, platform));
+	const relativePath = extractRelativePath(url);
+	if (!relativePath) return localRoot;
+	const resolved = path.resolve(localRoot, relativePath);
+	ensureWithinRoot(resolved, localRoot, 'local', url.href);
+	return resolved;
+}
+
+/** 从上下文提取根选项（缺失报错——会话绑定资源） */
+function requireOptions(context?: ResolveContext): IdeLocalProtocolOptions {
+	const options = context?.localProtocolOptions;
+	if (!options) {
+		throw new Error('No session - local:// unavailable');
+	}
+	return options;
+}
+
+/** 递归列文件（目录并发读取，最终排序固定顺序） */
+async function listFilesRecursively(rootPath: string): Promise<string[]> {
+	const files: string[] = [];
+	const walk = async (relativeDir: string): Promise<void> => {
+		const entries = await fs.readdir(path.join(rootPath, relativeDir), { withFileTypes: true });
+		const subdirs: Array<Promise<void>> = [];
+		for (const entry of entries) {
+			const entryPath = path.join(relativeDir, entry.name);
+			if (entry.isDirectory()) {
+				subdirs.push(walk(entryPath));
+			} else if (entry.isFile()) {
+				files.push(entryPath.replaceAll(path.sep, '/'));
+			}
+		}
+		await Promise.all(subdirs);
+	};
+	await walk('');
+	return files.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * 构建根列表资源。
+ * @param url 已解析 URL
+ * @param localRoot 根路径
+ * @returns 列表资源
+ */
+async function buildListing(url: InternalUrl, localRoot: string): Promise<InternalResource> {
+	const files = await listFilesRecursively(localRoot);
+	const listing = files.length === 0 ? '(empty)' : files.map((file) => `- [${file}](local://${file})`).join('\n');
+	const content =
+		`# Local\n\n` +
+		`会话级 scratch 空间：大型中间数据、子代理交接与可复用规划工件。\n\n` +
+		`Root: ${localRoot}\n\n` +
+		`${files.length} file${files.length === 1 ? '' : 's'} available:\n\n` +
+		`${listing}\n`;
+	return {
+		url: url.href,
+		content,
+		contentType: 'text/markdown',
+		size: Buffer.byteLength(content, 'utf-8'),
+		sourcePath: localRoot,
+	};
+}
+
+/** 读文件前缀字节（嗅探用） */
+async function readFilePrefix(filePath: string, maxBytes: number): Promise<Uint8Array> {
+	if (maxBytes <= 0) return new Uint8Array();
+	const handle = await fs.open(filePath, 'r');
+	try {
+		const buffer = Buffer.allocUnsafe(maxBytes);
+		const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+		return buffer.subarray(0, bytesRead);
+	} finally {
+		await handle.close();
+	}
+}
+
+/** UTF-8 文本嗅探（含 NUL 拒绝） */
+function isUtf8Text(bytes: Uint8Array): boolean {
+	if (bytes.includes(0)) return false;
+	try {
+		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 字节大小格式化 */
+function formatByteSize(size: number): string {
+	if (size < 1024) return `${size} B`;
+	if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+	return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** 非文本文件指引资源 */
+function buildNonTextLocalResource(url: InternalUrl, filePath: string, size: number, reason: string): InternalResource {
+	const content = `[Cannot read binary local:// file '${url.href}' (${formatByteSize(size)}): ${reason}. This resource is not text. Use a metadata/key-frame/video-specific workflow instead.]`;
+	return {
+		url: url.href,
+		content,
+		contentType: 'text/plain',
+		size: Buffer.byteLength(content, 'utf-8'),
+		sourcePath: filePath,
+		notes: [LOCAL_WRITE_NOTE],
+	};
+}
+
+/** 超大文本指引资源 */
+function buildLargeLocalTextResource(url: InternalUrl, filePath: string, size: number): InternalResource {
+	const content = `[Cannot materialize local:// file '${url.href}' as an internal text resource (${formatByteSize(size)} exceeds ${formatByteSize(LOCAL_TEXT_RESOURCE_MAX_BYTES)}). Use the read tool's filesystem path handling or a line selector so content is streamed with file-size safeguards.]`;
+	return {
+		url: url.href,
+		content,
+		contentType: 'text/plain',
+		size: Buffer.byteLength(content, 'utf-8'),
+		sourcePath: filePath,
+		notes: [LOCAL_WRITE_NOTE],
+	};
+}
+
+/** 文件资源构建（扩展名/UTF-8/大小三道闸） */
+async function buildFileResource(url: InternalUrl, filePath: string, size: number): Promise<InternalResource> {
+	if (BINARY_FILE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+		return buildNonTextLocalResource(url, filePath, size, 'extension is a known binary/container type');
+	}
+	const sniffBytes = await readFilePrefix(filePath, Math.min(size, LOCAL_TEXT_SNIFF_BYTES));
+	if (!isUtf8Text(sniffBytes)) {
+		return buildNonTextLocalResource(url, filePath, size, 'content is not valid UTF-8 text');
+	}
+	if (size > LOCAL_TEXT_RESOURCE_MAX_BYTES) {
+		return buildLargeLocalTextResource(url, filePath, size);
+	}
+	const content = await fs.readFile(filePath, 'utf8');
+	return {
+		url: url.href,
+		content,
+		contentType: contentTypeForPath(filePath),
+		size: Buffer.byteLength(content, 'utf-8'),
+		sourcePath: filePath,
+		notes: [LOCAL_WRITE_NOTE],
+	};
+}
+
+/**
+ * 解析 local:// URL 到磁盘目标（根/目录/文件；realpath + 包裹校验防 symlink 逃逸）。
+ * @param url 已解析 URL
+ * @param options 根选项
+ * @returns 解析目标
+ */
+async function resolveLocalTarget(
+	url: InternalUrl,
+	options: IdeLocalProtocolOptions,
+): Promise<
+	| { kind: 'listing'; root: string }
+	| { kind: 'directory'; path: string }
+	| { kind: 'file'; path: string; size: number }
+> {
+	const localRoot = path.resolve(resolveLocalRoot(options));
+	await fs.mkdir(localRoot, { recursive: true });
+	let resolvedRoot: string;
+	try {
+		resolvedRoot = await fs.realpath(localRoot);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+			throw new Error('Unable to initialize local:// root');
+		}
+		throw error;
+	}
+	const relativePath = extractRelativePath(url);
+	const targetPath = relativePath ? path.resolve(resolvedRoot, relativePath) : resolvedRoot;
+	ensureWithinRoot(targetPath, resolvedRoot, 'local', url.href);
+	if (targetPath === resolvedRoot) {
+		return { kind: 'listing', root: resolvedRoot };
+	}
+	const realTargetPath = await containedRealPath(targetPath, resolvedRoot, 'local', url.href);
+	if (realTargetPath === undefined) {
+		throw new Error(`Local file not found: ${url.href}`);
+	}
+	const stat = await fs.stat(realTargetPath);
+	if (stat.isDirectory()) {
+		return { kind: 'directory', path: realTargetPath };
+	}
+	if (!stat.isFile()) {
+		throw new Error(`local:// URL must resolve to a file or directory: ${url.href}`);
+	}
+	return { kind: 'file', path: realTargetPath, size: stat.size };
+}
+
+/**
+ * 定位 local:// URL（不创建任何东西）。create 时在「创建必然留在根内」
+ * 校验通过后返回词法路径（写落点与 resolveLocalUrlToPath 一致）。
+ * @param url 已解析 URL
+ * @param options 根选项
+ * @param create 是否按写目标定位
+ * @returns 路径；未命中 null
+ */
+async function locateLocalTarget(
+	url: InternalUrl,
+	options: IdeLocalProtocolOptions,
+	create: boolean,
+): Promise<string | null> {
+	const localRoot = path.resolve(resolveLocalRoot(options));
+	const relativePath = extractRelativePath(url);
+	const targetPath = relativePath ? path.resolve(localRoot, relativePath) : localRoot;
+	ensureWithinRoot(targetPath, localRoot, 'local', url.href);
+	let realRoot: string;
+	try {
+		realRoot = await fs.realpath(localRoot);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+		if (!create) return null;
+		// info 根缺失：除根自身为悬空 symlink 外无逃逸通道
+		await ensureCreatableWithinRoot(targetPath, localRoot, 'local', url.href);
+		return targetPath;
+	}
+	const underRealRoot = relativePath ? path.resolve(realRoot, relativePath) : realRoot;
+	if (create) {
+		await ensureCreatableWithinRoot(underRealRoot, realRoot, 'local', url.href);
+		return targetPath;
+	}
+	return (await containedRealPath(underRealRoot, realRoot, 'local', url.href)) ?? null;
+}
+
+/**
+ * 补全列表缓存（键=根；短复用窗口避免每次键入重走目录树）。
+ */
+const completionListings = new Map<string, { at: number; files: Promise<string[]> }>();
+
+/** 缓存 TTL（毫秒） */
+const COMPLETION_TTL_MS = 2000;
+
+/**
+ * 带缓存的根内文件列举（补全用；TTL 内复用，失败即清缓存）。
+ * @param localRoot 根路径
+ * @returns 文件列表
+ */
+function listCompletionFiles(localRoot: string): Promise<string[]> {
+	const cached = completionListings.get(localRoot);
+	if (cached && Date.now() - cached.at < COMPLETION_TTL_MS) return cached.files;
+	const files = listFilesRecursively(localRoot);
+	completionListings.set(localRoot, { at: Date.now(), files });
+	files.catch(() => completionListings.delete(localRoot));
+	return files;
+}
+
+/**
+ * local:// 协议 handler。
+ */
+export class IdeLocalUrlHandler implements ProtocolHandler {
+	readonly scheme = 'local';
+	/** 会话 scratch：写经文件管道（locate create），审批按 read 档（sandbox 免审意图） */
+	readonly spec: SchemeSpec = {
+		backing: 'file',
+		selectors: 'lines',
+		immutable: false,
+		pathAuthority: true,
+		linkable: true,
+		imageQuestion: true,
+		singleSlashAlias: true,
+		write: { via: 'file', payload: 'text', scope: 'sandbox', tier: () => 'read' },
+	};
+
+	/** 文档面：恒广告（会话 scratch 恒可用） */
+	promptDoc(): string | undefined {
+		return LOCAL_PROMPT_DOC;
+	}
+
+	/**
+	 * 解析 local:// 资源（根列表/目录列表/文件内容）。
+	 * @param url 已解析 URL
+	 * @param context 调用方上下文（localProtocolOptions 必需）
+	 * @returns 资源
+	 */
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+		const options = requireOptions(context);
+		const resolved = await resolveLocalTarget(url, options);
+		if (resolved.kind === 'listing') {
+			return buildListing(url, resolved.root);
+		}
+		if (resolved.kind === 'directory') {
+			return buildDirectoryResource(url.href, resolved.path, [LOCAL_WRITE_NOTE]);
+		}
+		return buildFileResource(url, resolved.path, resolved.size);
+	}
+
+	/**
+	 * 定位磁盘路径（create 语义见 locateLocalTarget）。
+	 * @param url 已解析 URL
+	 * @param context 调用方上下文
+	 * @param options 定位选项
+	 * @returns 路径；未命中 null
+	 */
+	async locate(url: InternalUrl, context?: ResolveContext, options?: LocateOptions): Promise<string | null> {
+		return locateLocalTarget(url, requireOptions(context), options?.create === true);
+	}
+
+	/**
+	 * 同步定位（渲染层 linkable）；不可解析时 undefined。
+	 * @param url 已解析 URL
+	 * @param context 调用方上下文
+	 * @returns 路径；不可解析 undefined
+	 */
+	locateSync(url: InternalUrl, context?: ResolveContext): string | undefined {
+		let options: IdeLocalProtocolOptions;
+		try {
+			options = requireOptions(context);
+		} catch {
+			return undefined;
+		}
+		try {
+			return resolveLocalUrlToPath(url, options);
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * 根内文件补全候选。
+	 * @param _query 未用查询
+	 * @param context 调用方上下文
+	 * @returns 候选列表
+	 */
+	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string }>> {
+		let options: IdeLocalProtocolOptions;
+		try {
+			options = requireOptions(context);
+		} catch {
+			return [];
+		}
+		const localRoot = path.resolve(resolveLocalRoot(options));
+		try {
+			const files = await listCompletionFiles(localRoot);
+			return files.map((value) => ({ value }));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+			throw error;
+		}
+	}
+}

@@ -274,19 +274,6 @@ export function parseFrontmatterMeta(content: string): {
   return meta;
 }
 
-/**
- * 技能正文渲染（Base directory 头 + 目录宏替换）
- */
-function renderSkillContentCore(skill: AgentPrepSkill): string {
-  const skillDir = skill.skillDir?.replace(/\\/g, '/');
-  let content = skill.content.trim();
-  if (skillDir) {
-    content = content.replace(/\$\{CLAUDE_SKILL_DIR\}/g, skillDir);
-  }
-  const header = skillDir ? [`Base directory for this skill: ${skillDir}`] : [];
-  return header.length > 0 ? `${header.join('\n')}\n\n${content}` : content;
-}
-
 /** 设置域规则条目（与渲染端 AgentRule 契约一致的宽松形状） */
 export type AgentConfiguredRule = {
   /** 规则 id（manual @rule 调用可用 id 命中） */
@@ -653,20 +640,22 @@ export function prepareAgentUserTurn(args: {
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
 
-  // info 1. 技能 ./slug 前缀触发（命中则剥前缀，正文进 system 块）
+  // info 1. 技能 ./slug 前缀触发（命中则剥前缀；正文经 read skill://<name> 按需读取——
+  // info 正文不再全文进 system，改为触发指引 + 描述以节省 system 预算，并经内部 URL 传输层按需读取）
   const skillHit = matchSkillPrefix(userText, skills);
   if (skillHit) {
     // info 空参占位：仅 ./slug 无正文时 userText 不能为空串（部分 provider 拒收空消息）
     userText =
       skillHit.rest.length > 0
         ? skillHit.rest
-        : '（已调用 Skill，请按下列说明执行。）';
-    // info 块头：#### Skill: <name> + description + Base directory 头/目录宏替换
-    const skillHeader = `#### Skill: ${skillHit.skill.name || skillHit.skill.slug}`;
+        : '（已调用 Skill，请先按系统指引读取技能正文再执行。）';
+    // info 触发指引块：技能名 + 描述 + skill:// 读取指引（不再内联 SKILL.md 全文）
+    const skillName = skillHit.skill.name || skillHit.skill.slug;
     skillSystemBlock = [
-      skillHeader,
+      `#### Skill: ${skillName}`,
       skillHit.skill.description ?? '',
-      renderSkillContentCore(skillHit.skill),
+      `技能正文经 read skill://${skillName} 获取（SKILL.md 全文）；技能目录内资源经 skill://<name>/<path> 读取。`,
+      `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
     ]
       .filter((part) => part.length > 0)
       .join('\n\n');

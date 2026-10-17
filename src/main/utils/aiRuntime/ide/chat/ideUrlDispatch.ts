@@ -1,0 +1,338 @@
+/**
+ * read/write 工具的内部 URL 分流执行层（仅 IDE 模式 + xdev 开关激活）。
+ *
+ * read：URL 身份识别 → normalize → canResolve → split 剥读选择器 →
+ *       resource 读（skill:// 加 provenance 前缀）或 file-backed locate 走原管道。
+ * write：writeTarget → peelWriteSelector → writeTier（policyKey 审批）→
+ *        plan/ask 拒写（scope 门）→ router.write → xdevApproved 打标透传。
+ *
+ * 非 URL 输入返回 null，调用方走原文件管道（官方契约零影响）。
+ */
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+
+import { IdeUrlRouter } from './ideUrlRouterCore';
+import type {
+	ResolveContext,
+	SchemeWriteScope,
+	UrlToolContext,
+	UrlToolTier,
+	WriteContext,
+} from './ideUrlRouterTypes';
+import { parseInternalUrl } from './ideUrlParseCore';
+
+/** plan/ask 模式仍放行的写类别（sandbox scratch + 设备/协调面） */
+const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'device', 'coordination']);
+
+/** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
+const IMAGE_EXTS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg']);
+
+/** 行选择器分片（`1-50` / `12` / `30+5` / `-20`） */
+interface LineRange {
+	/** 起始行（1-based） */
+	start: number;
+	/** 结束行（含；缺省单行） */
+	end: number;
+}
+
+/**
+ * 解析行范围选择器分片（含 `-N` 尾部语义由调用方处理）。
+ * @param chunk 分片文本
+ * @param totalLines 总行数（尾部 -N 用）
+ * @returns 范围列表；不可解析 null
+ */
+function parseRangeChunk(chunk: string, totalLines: number): LineRange[] | null {
+	// info 尾部 -N：最后 N 行
+	const tail = /^-(\d+)$/.exec(chunk);
+	if (tail) {
+		const count = Number(tail[1]);
+		return [{ start: Math.max(1, totalLines - count + 1), end: totalLines }];
+	}
+	const ranges: LineRange[] = [];
+	for (const part of chunk.split(',')) {
+		const piece = part.trim();
+		// info 单行：12
+		const single = /^(\d+)$/.exec(piece);
+		if (single) {
+			ranges.push({ start: Number(single[1]), end: Number(single[1]) });
+			continue;
+		}
+		// info 区间：1-50 / 1..50 / 1+49（+N 计长）
+		const range = /^(\d+)(?:-|\.\.)(\d+)?$/.exec(piece);
+		const plus = /^(\d+)\+(\d+)$/.exec(piece);
+		if (range) {
+			const start = Number(range[1]);
+			ranges.push({ start, end: range[2] ? Number(range[2]) : start });
+			continue;
+		}
+		if (plus) {
+			ranges.push({ start: Number(plus[1]), end: Number(plus[1]) + Number(plus[2]) });
+			continue;
+		}
+		return null;
+	}
+	return ranges;
+}
+
+/**
+ * 应用读选择器（omp read 选择器语义的精简完整版：raw 原样 / 行范围切片）。
+ * 选择器为 undefined → 全文；不可解析 → 抛错（与 omp 的 selector 解析错误同语义）。
+ * @param content 全文
+ * @param sel 选择器（`:raw:1-50` 形态的冒号连接串）
+ * @returns 切片内容
+ */
+function applyReadSelector(content: string, sel: string | undefined): string {
+	if (!sel) return content;
+	const chunks = sel.split(':');
+	const isRaw = chunks[0]?.toLowerCase() === 'raw';
+	const rangeChunk = isRaw ? chunks.slice(1).join(':') : sel;
+	// info 仅 raw：原样全文
+	if (isRaw && rangeChunk === '') return content;
+	const lines = content.split('\n');
+	const totalLines = lines.length;
+	const ranges = parseRangeChunk(rangeChunk, totalLines);
+	if (!ranges) {
+		throw new Error(`Invalid read selector: :${sel}`);
+	}
+	const picked: string[] = [];
+	for (const range of ranges) {
+		const start = Math.max(1, range.start);
+		const end = Math.min(totalLines, range.end);
+		for (let line = start; line <= end; line += 1) {
+			picked.push(lines[line - 1] ?? '');
+		}
+	}
+	return picked.join('\n');
+}
+
+/** 读分流选项（审批回调注入缝） */
+export interface IdeUrlReadDispatchOptions {
+	/** 是否激活（ide 模式 + xdev 开关）；false 恒走原管道 */
+	enabled: boolean;
+	/** 会话上下文（装配侧编译产出） */
+	context?: ResolveContext;
+}
+
+/** 写分流选项（审批回调注入缝） */
+export interface IdeUrlWriteDispatchOptions {
+	/** 是否激活（ide 模式 + xdev 开关）；false 恒走原管道 */
+	enabled: boolean;
+	/** 会话上下文 */
+	context?: ResolveContext;
+	/** 写上下文（signal + toolCall，xdevApproved 打标载体） */
+	writeContext?: WriteContext;
+	/** plan/ask 只读模式（workspace 类别拒写） */
+	readonlyMode?: boolean;
+	/**
+	 * 审批回调：writeTier 决策 → 放行判定。
+	 * @param tier 审批档位决策
+	 * @param policyKey 规则匹配键（xd://<device> 或 scheme）
+	 * @param url 目标 URL 串
+	 * @returns 放行 true / 拒绝 false
+	 */
+	requestApproval?: (decision: { tier: UrlToolTier; reason?: string }, policyKey: string, url: string) => Promise<boolean>;
+}
+
+/** 读截断提示尾标记（写回截断读投影的检测锚；`assertNotShorterReadProjection` 语义） */
+const READ_TRUNCATION_MARKERS = ['[... TRUNCATED', '... (truncated)', '[truncated]', 'ARTIFACT TRUNCATED'];
+
+/** hashline 快照头（read 输出首行 `[path#hash]`；写回时剥离，防展示前缀混入内容） */
+const HASHLINE_HEADER_RE = /^\s*\[[^\][\n#]+#[^\][\n]+\]\s*\r?\n/;
+
+/**
+ * 剥离写内容中的 read 展示前缀（hashline 快照头）。
+ * 模型常把 read 输出原样复制进 write content；快照头是展示产物而非内容本体。
+ * （行号前缀剥离未启用：yuna read 输出行号格式与上游不同，误剥风险高于收益。）
+ * @param content 原始写内容
+ * @returns 剥离后内容
+ */
+function stripWriteDisplayPrefix(content: string): string {
+	return content.replace(HASHLINE_HEADER_RE, '');
+}
+
+/**
+ * 写回内容是否为「更短的读投影」（截断读输出被当作新内容回写会丢数据）。
+ * 命中截断标记且内容长度明显偏短时拒绝。
+ * @param content 待写内容
+ * @param existing 现有内容（存在时对比长度）
+ * @returns 拒绝原因文本；通过 null
+ */
+function detectShorterReadProjection(content: string, existing: string | null): string | null {
+	const hitMarker = READ_TRUNCATION_MARKERS.some((marker) => content.includes(marker));
+	if (hitMarker) {
+		return '内容末尾带读截断标记：疑似把截断读输出当作完整内容回写。请先完整读取目标后重写。';
+	}
+	if (existing !== null && existing.length > 0 && content.length > 0 && content.length < existing.length * 0.5) {
+		return `内容长度仅为现有内容的 ${Math.round((content.length / existing.length) * 100)}%：疑似写入截断投影。如确需截短请明确说明。`;
+	}
+	return null;
+}
+
+/**
+ * scheme 名形近纠错（误拼 `local/xxx`、`artfac://x` 等给出候选提示）。
+ * @param input 原始输入
+ * @param knownSchemes 已注册 scheme 列表
+ * @returns 纠错提示行；无疑似时空串
+ */
+function typoSchemeHint(input: string, knownSchemes: readonly string[]): string {
+	const schemeLike = /^([a-z][a-z0-9+.-]*)[/:]/i.exec(input)?.[1]?.toLowerCase();
+	if (!schemeLike || knownSchemes.includes(schemeLike)) return '';
+	// info 分隔符缺失形态：`xd/memory_search`（单斜杠）
+	const near = knownSchemes.filter(
+		(candidate) => candidate.startsWith(schemeLike) || schemeLike.startsWith(candidate) || candidate.includes(schemeLike),
+	);
+	if (near.length === 0) return '';
+	return `\n提示：${schemeLike} 不是已注册 scheme。是否想用 ${near.slice(0, 3).map((name) => `${name}://`).join(' / ')}？`;
+}
+
+/** via=file 写落盘标记前缀（调用方据此拿路径走文件管道写入） */
+export const IDE_URL_FILE_WRITE_PREFIX = '__IDE_URL_FILE_WRITE__';
+
+/**
+ * 解析 via=file 写标记为落盘路径。
+ * @param result 写分流结果
+ * @returns 落盘路径；非 file 写标记 null
+ */
+export function parseIdeUrlFileWriteTarget(result: string): string | null {
+	return result.startsWith(IDE_URL_FILE_WRITE_PREFIX)
+		? result.slice(IDE_URL_FILE_WRITE_PREFIX.length)
+		: null;
+}
+
+/** 判定输入是否为路由可处理的目标（URL 识别守卫；零开销路径） */
+export function isIdeUrlTarget(path: string): boolean {
+	// info 快速通道：无 scheme 形态直接排除（绝大多数文件路径）
+	const match = /^[a-z][a-z0-9+.-]*:\/\//i.exec(path);
+	return match !== null;
+}
+
+/**
+ * read 分流执行：URL → 路由目标（file-backed 走文件管道 + 选择器；resource 走 resolve）。
+ * 非 URL、未激活、未注册 scheme 返回 null（调用方走原文件管道）。
+ * @param rawPath 模型传入路径（可含读选择器）
+ * @param options 分流选项
+ * @returns 资源文本；非 URL/未激活/未注册时 null
+ */
+export async function executeInternalUrlRead(rawPath: string, options: IdeUrlReadDispatchOptions): Promise<string | null> {
+	if (!options.enabled || !isIdeUrlTarget(rawPath)) return null;
+	const router = IdeUrlRouter.instance();
+	if (!router.canResolve(rawPath)) return null;
+	try {
+		// info 路由目标：file-backed scheme 命中 locate 走文件读取管道；其余走 resolve
+		const target = await router.target(rawPath, options.context);
+		if (target?.kind === 'file') {
+			const ext = path.extname(target.path).toLowerCase();
+			// info 图片目标：read 为文本通道，引导用 view_image 工具查看（图片渲染走独立通道）
+			if (IMAGE_EXTS.has(ext)) {
+				const size = (await fs.stat(target.path)).size;
+				return `[image resource at ${target.path} (${size} bytes)；用 view_image 工具查看该路径以获取图像内容]`;
+			}
+			const raw = await fs.readFile(target.path, 'utf8');
+			// info 读选择器：raw/行范围切片（选择器解析错误原样报出）
+			return applyReadSelector(raw, target.sel);
+		}
+		// info resource：解析内容；file-backed 未命中 locate 时回落 resolve
+		const bare = router.split(rawPath).path;
+		const resource = await router.resolve(bare, options.context);
+		// info skill:// 资源加 provenance 前缀行（来源可溯，防提示注入归属混淆）
+		const scheme = parseInternalUrl(bare).protocol.replace(/:$/, '').toLowerCase();
+		const prefix = scheme === 'skill' ? `[read from ${rawPath}]\n\n` : '';
+		// info shape==='value'：离散提取值原样返回（无行选择器、无分页）
+		if (resource.shape === 'value') return `${prefix}${resource.content}`;
+		// info resource 内容按选择器切片（文档型资源的行范围）
+		return `${prefix}${applyReadSelector(resource.content, target?.sel)}`;
+	} catch (error) {
+		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）
+		return `error: ${error instanceof Error ? error.message : String(error)}`;
+	}
+}
+
+/**
+ * write 分流执行：URL → 审批门 → handler/file 写；非 URL 或未激活返回 null。
+ * @param rawPath 模型传入路径
+ * @param content 写入内容
+ * @param options 分流选项
+ * @returns 结果文本；非 URL/未激活 null
+ */
+export async function executeInternalUrlWrite(
+	rawPath: string,
+	content: string,
+	options: IdeUrlWriteDispatchOptions,
+): Promise<string | null> {
+	if (!options.enabled || !isIdeUrlTarget(rawPath)) return null;
+	const router = IdeUrlRouter.instance();
+	const normalized = router.normalize(rawPath);
+	const writeTarget = router.writeTarget(normalized);
+	if (!writeTarget) {
+		// info URI 形近纠错（误拼 scheme / 缺分隔符）
+		const hint = typoSchemeHint(normalized, [...router.specs().keys()]);
+		return hint ? `error: 无法写入 ${normalized}。${hint}` : null;
+	}
+	try {
+		// info 写工具面向整文件：剥整文件选择器，其余选择器报错
+		const bare = router.peelWriteSelector(normalized, 'write');
+		// info 读投影防回退：截断读输出被回写会丢数据（先读现有内容比对）
+		const existing =
+			writeTarget.spec.write?.via === 'file'
+				? await router
+						.locate(bare, options.context)
+						.then((located) => (located ? fs.readFile(located, 'utf8').catch(() => null) : null))
+						.catch(() => null)
+				: null;
+		const projectionIssue = detectShorterReadProjection(content, existing);
+		if (projectionIssue) {
+			return `error: ${projectionIssue}`;
+		}
+		// info 写门：按 spec.write.tier 决策审批（policyKey 指向具体设备）
+		const decision = router.writeTier(bare, content, options.writeContext?.session);
+		const tier = typeof decision === 'string' ? decision : decision.tier;
+		const reason = typeof decision === 'string' ? undefined : decision.reason;
+		const policyKey =
+			typeof decision === 'string' ? bare.split('://')[0] : decision.policyKey ?? bare.split('://')[0];
+		// info 只读拒绝（无 spec.write 的 scheme 在门禁即拒，不弹审批）
+		if (reason && typeof decision !== 'string' && decision.policy === 'deny') {
+			return `error: ${reason}`;
+		}
+		// info plan/ask 只读模式：workspace 类别拒写（sandbox/device/coordination 放行）
+		if (options.readonlyMode) {
+			const spec = writeTarget.spec;
+			const scope = spec.write?.scope;
+			if (scope && !PLAN_ALLOWED_SCOPES.has(scope)) {
+				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。设备执行（xd://<tool>）与 local:// scratch 仍可用。`;
+			}
+		}
+		// info 审批回调（tier=read 恒放行；上层未注入回调时 write/exec 请求视为未批准）
+		if (tier !== 'read') {
+			const approved = options.requestApproval
+				? await options.requestApproval({ tier, reason }, policyKey, bare)
+				: false;
+			if (!approved) {
+				return `error: 用户未批准此次写入（${bare}）。`;
+			}
+		}
+		// info 审批通过打标 xdevApproved（内层工具据此短路二次审批）
+		if (options.writeContext?.toolCall?.context) {
+			const ctx: UrlToolContext = { ...options.writeContext.toolCall.context, xdevApproved: true };
+			options.writeContext.toolCall.context = ctx;
+		}
+		// info via=file scheme（local://）：写由调用方对 locate({create:true}) 路径走文件管道，
+		// 不进 router.write；返回结构化标记把落盘路径交给调用方
+		if (writeTarget.spec.write?.via === 'file') {
+			const located = await router.locate(bare, options.context, { create: true });
+			if (!located) return `error: 无法定位写入目标（${bare}）。`;
+			return `${IDE_URL_FILE_WRITE_PREFIX}${located}`;
+		}
+		// info handler 写：剥离 read 展示前缀（hashline 快照头）后派发
+		const cleaned = stripWriteDisplayPrefix(content);
+		const result = await router.write(bare, cleaned, options.writeContext);
+		// info handler 无产物：执行通道未产出模型可见结果
+		if (!result) return null;
+		const text = result.content
+			.map((block) => (block.type === 'text' ? block.text : ''))
+			.filter(Boolean)
+			.join('\n');
+		return result.isError ? `error: ${text}` : text;
+	} catch (error) {
+		return `error: ${error instanceof Error ? error.message : String(error)}`;
+	}
+}

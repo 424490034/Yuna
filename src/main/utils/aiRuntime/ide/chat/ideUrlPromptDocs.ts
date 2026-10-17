@@ -1,0 +1,124 @@
+/**
+ * 内部 URL scheme 文档面：各 scheme 的 system 段一行用法说明 + 会话门禁。
+ *
+ * 每个可用 scheme 的 promptDoc 使模型可感知 URL 家族的存在与用法；
+ * 缺文档面的 scheme 对模型等于不存在（scheme 不可用即不广告）。
+ * attachment:// 无 promptDoc：仅由发出其 URL 的工具文档化（刻意设计）。
+ * xd:// 无 promptDoc：其用法由 docs 段（renderXdevPromptDocs）承载。
+ */
+import type { ResolveContext, SchemeHost } from './ideUrlRouterTypes';
+
+/** skill:// 文档面（技能正文按需读取） */
+export const SKILL_PROMPT_DOC = [
+	'skill://<name> — 读取技能 SKILL.md 全文；skill://<name>/<path> 读取技能目录内相对路径资源。',
+	'匹配到技能时必须先 read skill://<name> 获取正文再执行。',
+].join('\n');
+
+/** mcp:// 文档面（MCP 资源读取 + 未注册 scheme 兜底；恒广告） */
+export const MCP_PROMPT_DOC = [
+	'mcp://<resource-uri> — 读取 MCP server 广播的资源。',
+	'无对应处理器的自定义 scheme URI（如 server 广播的原生资源地址）也会自动路由到广播它的 MCP server。',
+].join('\n');
+
+/** memory:// 文档面（记忆文件根读取） */
+export const MEMORY_PROMPT_DOC = [
+	'memory://root — 读取记忆摘要；memory://root/<path> 读取记忆根内文件。',
+	'记忆根位于当前工作区 .yuna/memory。',
+].join('\n');
+
+/** rule:// 文档面（规则正文读取） */
+export const RULE_PROMPT_DOC = 'rule://<name> — 读取已激活规则的完整正文（system 段仅含规则标题时用此按需读取全文）。';
+
+/** history:// 文档面（会话历史转录；只读） */
+export const HISTORY_PROMPT_DOC = [
+	'history:// — 会话历史索引（只读）：列出已注册会话及其转录入口。',
+	'history://<threadId> — 读取该会话的完整转录 markdown（索引不含未注册会话）。',
+	'需要回顾早期会话内容时使用（当前会话上下文不含历史轮次原文）。',
+].join('\n');
+
+/** agent:// 文档面（子代理输出读取） */
+export const AGENT_PROMPT_DOC = [
+	'agent:// — 子代理任务索引；agent://<taskId> — 读取该子代理的输出（运行中任务返回实时进度视图）。',
+	'agent://<taskId>/<json-path> — 按路径提取结果 JSON 字段（点分路径，数组用数字索引，如 items.0.name）。',
+	'任务 id 支持嵌套点分 id（子代理再派生的任务）。',
+].join('\n');
+
+/** proc:// 文档面（后台任务状态与控制） */
+export const PROC_PROMPT_DOC = [
+	'proc:// — 后台任务列表；proc://<id> — 任务状态。',
+	'write proc://<id>（content 为输入内容）向任务写 stdin；write proc://<id>/kill 终止任务（无需内容）。',
+	'任务为一次性编排，不支持驻留模式（/mode 不可用）。',
+].join('\n');
+
+/** local:// 文档面（会话 scratch 空间） */
+export const LOCAL_PROMPT_DOC = [
+	'local:// — 会话级 scratch 空间（跨轮留存）：local:// 列出文件，local://<path> 读取。',
+	'write local://<path> 落盘大型中间产物（计划草稿、子代理交接数据等），plan 模式下仍可写。',
+].join('\n');
+
+/** artifact:// 文档面（命令输出溢出产物原始文本） */
+export const ARTIFACT_PROMPT_DOC = [
+	'artifact://<数字编号> — 读取命令输出溢出落盘的原始产物文本（编号见工具结果中的溢出提示）。',
+	'大文件用行选择器分页：artifact://<id>:1-3000 或 artifact://<id>:raw:1-3000（raw 保留原始行）。',
+	'产物目录为当前工作区 .yuna/shell-output。',
+].join('\n');
+
+/**
+ * 从读上下文构建会话事实快照（promptDoc 门禁数据源）。
+ * yuna 简化：securityEnabled/settingsApproval 恒 false（无对等子系统）；
+ * memoryBackend 恒 local（local-only 后端）。
+ * @param context 读上下文
+ * @returns 会话事实快照
+ */
+export function buildSchemeHost(context?: ResolveContext): SchemeHost {
+	return {
+		// info 技能面存在（有可读技能）才广告 skill://
+		skillUriAccess: (context?.skills?.length ?? 0) > 0,
+		// info 有可寻址规则才广告 rule://
+		ruleCount: context?.rules?.length ?? 0,
+		memoryBackend: 'local',
+		securityEnabled: false,
+		settingsApproval: false,
+	};
+}
+
+/**
+ * 首期 scheme 文档面注册表：scheme → 文案 + 门禁判定。
+ * 文案集中在本模块（对照上游 prompts/internal-urls/*.md 内联文本范式）；
+ * 门禁与文案解耦，装配侧按会话事实过滤后渲染。
+ */
+export interface SchemePromptDocEntry {
+	/** scheme 名 */
+	scheme: string;
+	/** 文案（多行） */
+	doc: string;
+	/** 门禁判定（host → 是否广告；缺省恒广告） */
+	gate?: (host: SchemeHost) => boolean;
+}
+
+/** 首期 10 scheme 文档面注册表（xd:// 与 attachment:// 刻意缺席：由 docs 段/发出工具文档化） */
+export const SCHEME_PROMPT_DOCS: readonly SchemePromptDocEntry[] = [
+	{ scheme: 'skill', doc: SKILL_PROMPT_DOC, gate: (host) => host.skillUriAccess },
+	{ scheme: 'mcp', doc: MCP_PROMPT_DOC },
+	{ scheme: 'memory', doc: MEMORY_PROMPT_DOC },
+	{ scheme: 'rule', doc: RULE_PROMPT_DOC, gate: (host) => host.ruleCount > 0 },
+	{ scheme: 'history', doc: HISTORY_PROMPT_DOC },
+	{ scheme: 'agent', doc: AGENT_PROMPT_DOC },
+	{ scheme: 'proc', doc: PROC_PROMPT_DOC },
+	{ scheme: 'local', doc: LOCAL_PROMPT_DOC },
+	{ scheme: 'artifact', doc: ARTIFACT_PROMPT_DOC },
+];
+
+/**
+ * 收集 host 可用的文档面行（注册表顺序；门禁不过滤的 scheme 对模型等于不存在）。
+ * @param host 会话事实快照
+ * @returns 非空文档面行列表
+ */
+export function collectPromptDocs(host: SchemeHost): string[] {
+	const lines: string[] = [];
+	for (const entry of SCHEME_PROMPT_DOCS) {
+		if (entry.gate && !entry.gate(host)) continue;
+		if (entry.doc !== '') lines.push(entry.doc);
+	}
+	return lines;
+}

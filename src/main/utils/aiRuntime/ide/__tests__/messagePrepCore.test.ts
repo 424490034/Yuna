@@ -129,12 +129,14 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
   it('prepareAgentUserTurn 技能触发空参占位', () => {
     const prep = prepareAgentUserTurn({ userText: './code-review', commands, skills, rules: [] });
     // info ：仅 ./slug 无正文时 userText 占位，禁止空串发模型
-    expect(prep.userText).toBe('（已调用 Skill，请按下列说明执行。）');
+    expect(prep.userText).toBe('（已调用 Skill，请先按系统指引读取技能正文再执行。）');
+    // info 技能正文经 read skill://<name> 按需读取（触发轮 system 块为读取指引而非正文全文）
     expect(prep.skillSystemBlock).toContain('#### Skill: code-review');
-    expect(prep.skillSystemBlock).toContain('审查步骤正文');
+    expect(prep.skillSystemBlock).toContain('read skill://code-review');
+    expect(prep.skillSystemBlock).not.toContain('审查步骤正文');
   });
 
-  it('prepareAgentUserTurn 技能正文注入且规则恒注入', () => {
+  it('prepareAgentUserTurn 技能触发指引且规则恒注入', () => {
     const prep = prepareAgentUserTurn({
       userText: './code-review 检查 src',
       commands,
@@ -142,7 +144,7 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
       rules,
     });
     expect(prep.userText).toBe('检查 src');
-    expect(prep.skillSystemBlock).toContain('审查步骤正文');
+    expect(prep.skillSystemBlock).toContain('read skill://code-review');
     expect(prep.rulesSystemBlock).toContain('使用中文注释');
     expect(prep.rulesSystemBlock).toContain('Style.md');
   });
@@ -465,7 +467,9 @@ describe('agentMessagePrepCore 三 scope 集成与 readableRoots', () => {
       { slug: 'beta', content: 'B 正文', skillDir: 'D:/ws/.yuna/skills/beta' },
     ];
     const prep = prepareAgentUserTurn({ userText: './alpha 执行', commands: [], skills: multi, rules: [] });
-    expect(prep.skillSystemBlock).toContain('A 正文');
+    // info 触发轮 system 块为读取指引（正文经 read skill://alpha 按需获取）
+    expect(prep.skillSystemBlock).toContain('read skill://alpha');
+    expect(prep.skillSystemBlock).not.toContain('A 正文');
     expect(prep.skillsIndexBlock).toBeNull();
     expect(prep.skillIndexRoots).toHaveLength(0);
   });

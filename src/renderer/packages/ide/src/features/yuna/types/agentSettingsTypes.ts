@@ -178,6 +178,12 @@ export type AgentCustomization = {
 	mistakeLimitEnabled?: boolean;
 	/** 省略 subagent_type 时 Agent 后台运行，默认 false */
 	backgroundForkAgent?: boolean;
+	/** xd:// 工具设备传输开关（discoverable 工具经 read/write 承载），默认 true；关闭退回顶层内联 */
+	xdevTools?: boolean;
+	/** xd:// 挂载设备文档模式，默认 catalog（单行目录）；inline 内联全文，builtins 仅内建内联 */
+	xdevDocs?: 'inline' | 'builtins' | 'catalog';
+	/** builtins 模式下按 glob 匹配内联的动态设备名单（默认空） */
+	xdevInlineDevices?: string[];
 	/** 无新 chunk 最长等待（ms），见主进程 agentSettingsTypes */
 	streamIdleTimeoutMs?: number;
 	/** 是否启用静默 watchdog，默认 true */
@@ -226,6 +232,10 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	maxConsecutiveMistakes: 5,
 	mistakeLimitEnabled: true,
 	backgroundForkAgent: false,
+	// info xd:// 传输默认开启，文档默认单行目录模式
+	xdevTools: true,
+	xdevDocs: 'catalog',
+	xdevInlineDevices: [],
 	toolPermissionRules: [],
 	shouldAvoidPermissionPrompts: false,
 	// info 通用续跑默认开启（3 轮），用户可在「智能体行为」关闭

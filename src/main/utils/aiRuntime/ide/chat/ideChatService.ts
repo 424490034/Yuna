@@ -167,6 +167,22 @@ import {
   speculativeReadCoordinatorKey,
 } from './speculativeReadSession';
 import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
+import type { IdeNativeToolOptions } from './ideNativeTools';
+// info xd:// 装配运行时：挂载计划 + 设备状态编译 + 协议路由接线（agent.xdevTools 开关消费点）
+import {
+  buildIdeXdevRuntime,
+  toSessionXdevState,
+  registerThreadXdevRuntime,
+  getThreadXdevRuntime,
+  buildXdevDocsSection,
+  createDeviceOnlyWriteTransport,
+  consumeXdevMountNotice,
+  seedXdevAnnouncementsFromHistory,
+} from './ideXdevRuntimeCore';
+// info agent.xdevTools 开关读取（灰度：MCP 延迟装配/tool_search 仅在关闭时走旧路径）
+import { readIdeXdevSettings } from './ideXdevSettingsCore';
+// info skill:// 与 rule:// 数据源同步（装配清单 → URL 元数据注入）
+import { syncProcessSkills, syncProcessRules } from './ideXdevRuntimeCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
   buildKnowledgeBaseSection,
@@ -2828,6 +2844,17 @@ async function buildTurnSystemAppend(
         skillHitForStats.skill.slug,
       );
     }
+    // info skill:// 与 rule:// 数据源同步：装配清单编译为 URL 元数据注入进程级注册
+    // （read skill://<name> / read rule://<name> 的上下文缺省兜底源）
+    syncProcessSkills(skills);
+    // info 磁盘规则名 = 文件基名（rule://<name> 寻址键）；设置域规则名直用
+    syncProcessRules([
+      ...rules.map((rule) => ({
+        name: rule.relPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.(mdc|md)$/i, '') ?? rule.relPath,
+        content: rule.content,
+      })),
+      ...configuredRules.map((rule) => ({ name: rule.name, content: rule.content })),
+    ]);
     const blocks: string[] = [];
     // info 轮次易变块（git 快照 + 记忆召回）：每轮必变，注入 user 消息而非 system，防前缀缓存逐轮失效
     const turnContextBlocks: string[] = [];
@@ -6688,6 +6715,21 @@ export async function buildIdeToolSet(
                     delete subToolSet[key];
                   }
                 }
+                // info device-only write 传输合成（xd:// 挂载语义）：只读子代理顶层无 write
+                // 时设备不可达（write 是 xd:// 传输工具），合成仅放行 URL 写的形态
+                // （设备派发 + local:// scratch）；本地文件写全拒并引导
+                const threadRuntime = getThreadXdevRuntime(threadId);
+                if (threadRuntime && !subToolSet.write) {
+                  const deviceOnly = createDeviceOnlyWriteTransport(
+                    {
+                      workspaceRoot: path.resolve(workspaceRoot),
+                      threadId,
+                      xdevSessionState: toSessionXdevState(threadRuntime, threadId),
+                    },
+                    true,
+                  );
+                  subToolSet[deviceOnly.name] = deviceOnly;
+                }
               }
               // info 定义 tools 白名单（非空时）：与现有工具面取交集（白名单只能收窄不能放大；
               // info 未知名静默忽略）。explore profile 先收敛再交集，只读约束不被白名单绕过。
@@ -8093,9 +8135,12 @@ export async function buildIdeToolSet(
         );
       }
     }
-    // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）
+    // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）。
+    // info xd:// 挂载语义（agent.xdevTools 开启）：MCP 恒 discoverable 恒挂载为设备，
+    // read xd:// 同轮发现替代关键词检索——跳过延迟装配与 tool_search 注入（无「下一轮」语义）
     const discovered = discoveredTools ?? [];
-    const mcpDeferred = deferredMcpTools(set, { threshold: 10, discovered });
+    const xdevEnabledForMcp = readIdeXdevSettings().enabled;
+    const mcpDeferred = xdevEnabledForMcp ? { tools: set, deferred: false } : deferredMcpTools(set, { threshold: 10, discovered });
     if (mcpDeferred.deferred) {
       set = mcpDeferred.tools as typeof set;
       set['tool_search'] = aiTool({
@@ -8202,41 +8247,99 @@ export async function buildIdeToolSet(
   }
   // info IDE 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 IDE 五件套接管
   // info IDE 工具以原名注入（read/write/edit/grep/glob），描述/参数与 IDE 官方契约一致；执行经 Bun worker RPC
+  // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
+  let nativeOptions: IdeNativeToolOptions | null = null;
   if (workspaceRoot && getAiToolsMode() === 'ide') {
     delete set.read_file;
     delete set.write_file;
     delete set.edit_file;
     delete set.glob;
     delete set.grep;
-    Object.assign(
-      set,
-      await buildIdeNativeToolEntries({
-        workspaceRoot: path.resolve(workspaceRoot),
-        threadId,
-        interaction,
-        resolveGate: (ctx, toolName, args) =>
-          resolveToolGateDecision(ctx, toolName, args),
-        consumeResume: (ctx) => consumeGateResumeApproval(ctx),
-        // info 注入决策超时窗口：IDE 审批门同样受窗约束，防挂死整轮
-        waitApproval: (p) =>
-          waitToolApproval({ ...p, decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS }),
-        emitApproval: (req) =>
-          pushIdeChatEvent(interaction?.yunaWinId ?? '', {
-            type: 'tool_approval_request',
-            threadId: interaction?.threadId,
-            ...(interaction?.agentId ? { agentId: interaction.agentId } : {}),
-            ...(req as Record<string, unknown>),
-          }),
-        registerSnapshot: registerSnapshotBeforeWrite,
-        onFileTouch,
-        writableExtraRoots,
-        extraReadableRoots,
-        // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
-        // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
-        model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
-      }),
-    );
+    nativeOptions = {
+      workspaceRoot: path.resolve(workspaceRoot),
+      threadId,
+      interaction,
+      resolveGate: (ctx, toolName, args) =>
+        resolveToolGateDecision(ctx, toolName, args),
+      consumeResume: (ctx) => consumeGateResumeApproval(ctx),
+      // info 注入决策超时窗口：IDE 审批门同样受窗约束，防挂死整轮
+      waitApproval: (p) =>
+        waitToolApproval({ ...p, decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS }),
+      emitApproval: (req) =>
+        pushIdeChatEvent(interaction?.yunaWinId ?? '', {
+          type: 'tool_approval_request',
+          threadId: interaction?.threadId,
+          ...(interaction?.agentId ? { agentId: interaction.agentId } : {}),
+          ...(req as Record<string, unknown>),
+        }),
+      registerSnapshot: registerSnapshotBeforeWrite,
+      onFileTouch,
+      writableExtraRoots,
+      extraReadableRoots,
+      // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
+      // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
+      model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
+      // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
+      requestUrlApproval: async (decision, policyKey) => {
+        if (!interaction) return decision.tier === 'read';
+        const gate = resolveToolGateDecision(interaction, policyKey, {});
+        if (gate.action === 'pass') return true;
+        if (gate.action === 'reject') return false;
+        return (
+          consumeGateResumeApproval(interaction) ??
+          (await waitToolApproval({
+            threadId: interaction.threadId,
+            signal: interaction.signal,
+            emit: (req) =>
+              pushIdeChatEvent(interaction.yunaWinId, {
+                type: 'tool_approval_request',
+                threadId: interaction.threadId,
+                ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                ...(req as Record<string, unknown>),
+                toolName: policyKey,
+              }),
+            toolName: policyKey,
+            ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+            decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+          }))
+        );
+      },
+    };
+    Object.assign(set, await buildIdeNativeToolEntries(nativeOptions));
   }
+  // info xd:// 挂载计划（agent.xdevTools 开启时）：discoverable 全部移出顶层为设备，
+  // essential/顶层豁免/传输工具（read/write）留顶层；键序保持不重排（前缀缓存字节稳定）。
+  // info 灰度回退：关闭时 buildIdeXdevRuntime 返回 null（原集保持，tool_search 延迟装配照旧）。
+  // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）
+  const xdevRuntime = buildIdeXdevRuntime(set, {
+    workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : undefined,
+    threadId,
+    subAgentRegistry,
+    jobManager: getIdeAsyncJobManager() ?? undefined,
+  });
+  const xdevPlan = xdevRuntime?.plan;
+  if (xdevPlan) {
+    set = xdevPlan.topTools as typeof set;
+  }
+  // info URL 分流回填（晚绑定）：execute 闭包持有 nativeOptions 引用，
+  // 设备状态/开关/会话身份在挂载计划计算完成后注入
+  if (nativeOptions) {
+    nativeOptions.urlDispatchEnabled = xdevRuntime !== null;
+    // info plan/ask 只读模式：workspace 类别 URL 写拒绝（设备 tier=write/exec 拒、sandbox/device 放行）
+    nativeOptions.urlReadonlyMode =
+      mode === 'plan' || (mode !== undefined && isModeWithoutMcpTools(mode as Parameters<typeof isModeWithoutMcpTools>[0]));
+    nativeOptions.urlSession = xdevRuntime
+      ? {
+          workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
+          threadId,
+          xdevSessionState: toSessionXdevState(xdevRuntime, threadId),
+          // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
+          localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+        }
+      : undefined;
+  }
+  // info 轮次运行时登记（system 段 xd docs 段构建 + 渲染投影查询的数据源）
+  registerThreadXdevRuntime(threadId, xdevRuntime);
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
   // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
   // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
@@ -11001,15 +11104,33 @@ export async function runIdeChatTurn(
         }
       }
     }
-    // info MCP 延迟发现指引：MCP 工具超阈值被剥离为
-    // info 按需加载时，system 显式告知发现方式，防模型对「列表外还有集成工具」无感知
-    const mcpHintBlock = (tools as Record<string, unknown>)['tool_search']
-      ? '## MCP 工具（按需加载）\n' +
-        '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具本轮不可直接调用（凭记忆猜测工具名必然失败）。\n' +
-        '需要集成能力时先用 tool_search 按关键词搜索发现；搜到的工具对外登记，将自下一轮对话起可用。'
-      : '';
-    // info 动态段拼接（轮次 systemAppend + MCP 指引）；静态段 baseSystem 挂缓存跨轮稳定命中
-    const dynamicTail = [prep.systemAppend, mcpHintBlock]
+    // info system 指引段（互斥双态）：
+    // info xdev 开启 → xd docs 段（设备目录/内联文档 + promptDoc 文档面 + MCP 路由投影），
+    //   发现方式 = read xd://（同轮可调，无「下一轮」语义）；
+    // info xdev 关闭（灰度）→ 旧 tool_search 延迟发现文案（现状行为）。
+    const threadXdevRuntime = getThreadXdevRuntime(threadId);
+    // info 挂载 notice（一次性）：resume 重播种 + 净变化公告（随本轮 systemAppend 搭车 + 持久化）
+    let mountNotice: string | null = null;
+    if (threadXdevRuntime) {
+      try {
+        const chatRpcModule = await import('../../../nodeServer/server/ideAsync/chatRpc');
+        seedXdevAnnouncementsFromHistory(threadId, chatRpcModule.readXdevMountNotices(threadId));
+        mountNotice = consumeXdevMountNotice(threadId);
+        if (mountNotice) chatRpcModule.appendXdevMountNotice(threadId, mountNotice);
+      } catch {
+        // info 持久化不可用（测试环境等）：notice 仍按进程内状态投递
+        mountNotice = consumeXdevMountNotice(threadId);
+      }
+    }
+    const systemHintBlock = threadXdevRuntime
+      ? buildXdevDocsSection(threadXdevRuntime)
+      : (tools as Record<string, unknown>)['tool_search']
+        ? '## MCP 工具（按需加载）\n' +
+          '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具本轮不可直接调用（凭记忆猜测工具名必然失败）。\n' +
+          '需要集成能力时先用 tool_search 按关键词搜索发现；搜到的工具对外登记，将自下一轮对话起可用。'
+        : '';
+    // info 动态段拼接（轮次 systemAppend + 指引段 + notice）；静态段 baseSystem 挂缓存跨轮稳定命中
+    const dynamicTail = [prep.systemAppend, systemHintBlock, mountNotice]
       .filter(Boolean)
       .join('\n\n');
     // info 溢出前置检测：system 体量 vs 模型窗口（窗口未知跳过）；超 60% 告警、超窗降级保底

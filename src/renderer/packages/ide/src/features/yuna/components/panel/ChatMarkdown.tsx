@@ -18,6 +18,9 @@ import { AgentPreflightShell } from './AgentPreflightShell';
 import { PreflightThinkingItem } from './PreflightThinkingItem';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentCommandCard } from './AgentCommandCard';
+// info 设备调用投影卡（details.xdev 存在或参数投影命中时接管通用工具卡渲染）
+import { XdevToolCallCard } from './XdevToolCallCard';
+import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
 import { AgentEditCard } from './AgentEditCard';
@@ -742,6 +745,20 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			case 'tool_call':
 				if (hidePendingActivityTextCluster && showAgentWorking) {
 					return null;
+				}
+				// info 设备调用投影：优先结果 details.xdev；缺失时从工具调用参数投影
+				// （xd:// 经传输工具 read/write 承载；参数层投影实时流与历史回显一致）
+				{ const xdev =
+						extractXdevDispatch(seg as unknown) ?? deriveXdevFromCall(seg.name, seg.args);
+					if (xdev) {
+						return (
+							<XdevToolCallCard
+								key={`u-${i}`}
+								xdev={xdev}
+								status={seg.success === undefined ? 'pending' : seg.success ? 'ok' : 'err'}
+							/>
+						);
+					}
 				}
 				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情
 				return <AgentToolCard key={`u-${i}`} segment={seg} />;

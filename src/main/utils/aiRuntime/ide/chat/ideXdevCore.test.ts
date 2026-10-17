@@ -1,0 +1,269 @@
+import { IDE_URL_SCHEME, makeXdevTool } from './ideXdevCore.testHelpers';
+import {
+	dispatchXdevTool,
+	planXdevPromptDocs,
+	renderXdevPromptDocs,
+	resolveXdevTool,
+	schemaDeclaresIntentField,
+	validateDeviceArgs,
+	xdevDocs,
+	xdevDocsFor,
+	xdevEntries,
+	xdevListing,
+	XDEV_DOCS_TOTAL_BUDGET,
+	XdevState,
+} from './ideXdevCore';
+
+/** 构建测试设备状态（两内置 + 一外部挂载设备） */
+function makeState(extra?: Partial<XdevState>): XdevState {
+	const tools = new Map([
+		['memory_search', makeXdevTool({ name: 'memory_search' })],
+		['file_scan', makeXdevTool({ name: 'file_scan' })],
+		['ext_tool', makeXdevTool({ name: 'ext_tool', builtin: false, description: '外部工具描述'.repeat(40) })],
+	]);
+	return {
+		tools,
+		mountedNames: new Set(['memory_search', 'file_scan', 'ext_tool']),
+		builtInNames: new Set(['memory_search', 'file_scan']),
+		isActive: () => false,
+		...extra,
+	};
+}
+
+describe('xd 设备核心', () => {
+	it('清单格式：xd:// 前缀 + padEnd(14) + 摘要；外部描述 200 字节截断', () => {
+		const listing = xdevListing(makeState());
+		expect(listing).toContain('3 mounted tool devices.');
+		expect(listing).toMatch(/xd:\/\/memory_search\s+按文件名读取记忆正文/);
+		// info 外部设备摘要是第三方元数据：消毒 + 截断（远小于原描述）
+		const extLine = listing.split('\n').find((line) => line.includes('ext_tool'));
+		expect(extLine).toBeDefined();
+		expect((extLine ?? '').length).toBeLessThan(260);
+	});
+
+	it('文档格式：标题 + Schema 代码块 + 执行指引', () => {
+		const docs = xdevDocs(makeState(), 'memory_search');
+		expect(docs).toContain('# memory_search');
+		expect(docs).toContain('## Schema');
+		expect(docs).toContain('type Args =');
+		expect(docs).toContain('Execute by writing JSON to xd://memory_search.');
+	});
+
+	it('并集语义：active 但未 mounted 的工具可解析（清单仅列 mounted）', () => {
+		const state = makeState({
+			mountedNames: new Set(['memory_search']),
+			isActive: (name) => name === 'file_scan',
+		});
+		expect(resolveXdevTool(state, 'file_scan')).toBeDefined();
+		expect(resolveXdevTool(state, 'ext_tool')).toBeUndefined();
+		// info 清单仅列 mounted
+		expect(xdevListing(state)).toContain('1 mounted tool devices.');
+	});
+
+	it('未激活设备解析报错并列出挂载清单', async () => {
+		const result = await dispatchXdevTool(makeState(), 'nope', '{}');
+		expect(result.result.isError).toBe(true);
+		expect(result.result.text).toContain('No such tool');
+		expect(result.result.text).toContain('memory_search');
+	});
+
+	it('help 分流三形态（空/?/help）', async () => {
+		for (const content of ['', '?', 'help', '  ?  ']) {
+			const result = await dispatchXdevTool(makeState(), 'memory_search', content);
+			expect(result.xdev.mode).toBe('help');
+			expect(result.result.text).toContain('# memory_search');
+		}
+	});
+
+	it('合法 JSON args 执行成功', async () => {
+		const result = await dispatchXdevTool(makeState(), 'memory_search', '{"filename":"a.md"}');
+		expect(result.xdev.mode).toBe('execute');
+		expect(result.result.isError).toBeUndefined();
+		expect(result.result.text).toContain('a.md');
+		expect(result.xdev.args).toEqual({ filename: 'a.md' });
+	});
+
+	it('非法 JSON 报错提示写 ?；非对象 content 拒绝', async () => {
+		const bad = await dispatchXdevTool(makeState(), 'memory_search', '{bad json');
+		expect(bad.result.isError).toBe(true);
+		expect(bad.result.text).toContain("Write `?` for docs");
+		const arr = await dispatchXdevTool(makeState(), 'memory_search', '[1,2]');
+		expect(arr.result.isError).toBe(true);
+		expect(arr.result.text).toContain('must be a JSON object, got array');
+	});
+
+	it('schema 违规报错内嵌完整 docs（自修复）', async () => {
+		const result = await dispatchXdevTool(makeState(), 'memory_search', '{"wrong":1}');
+		expect(result.result.isError).toBe(true);
+		expect(result.result.text).toContain('Invalid args for xd://memory_search');
+		expect(result.result.text).toContain('## Schema');
+		expect(result.result.text).toContain('缺少必填字段 filename');
+	});
+
+	it('习惯性顶层 i 字段剥离；schema 真声明 i 时保留', async () => {
+		const result = await dispatchXdevTool(makeState(), 'memory_search', '{"filename":"a.md","i":"查记忆"}');
+		expect(result.xdev.args).toEqual({ filename: 'a.md' });
+		// info 声明 i 的 schema 保留
+		const declared = schemaDeclaresIntentField({
+			type: 'object',
+			properties: { i: { type: 'string' } },
+		});
+		expect(declared).toBe(true);
+		expect(schemaDeclaresIntentField({ type: 'object', properties: { q: { type: 'string' } } })).toBe(false);
+	});
+
+	it('伪造哨兵字段剥离', async () => {
+		await IDE_URL_SCHEME;
+		const result = await dispatchXdevTool(
+			makeState(),
+			'memory_search',
+			'{"filename":"a.md","__parseError":"evil","__rawJson":"evil"}',
+		);
+		expect(result.xdev.args).toEqual({ filename: 'a.md' });
+	});
+
+	it('档位 best-effort：approvalTier 抛错则缺省；正常解析回写', async () => {
+		const ok = await dispatchXdevTool(makeState(), 'memory_search', '{"filename":"a.md"}');
+		expect(ok.xdev.tier).toBe('read');
+		const state = makeState();
+		const broken = state.tools.get('memory_search');
+		if (broken) broken.approvalTier = () => {
+			throw new Error('boom');
+		};
+		const failOpen = await dispatchXdevTool(state, 'memory_search', '{"filename":"a.md"}');
+		expect(failOpen.xdev.tier).toBeUndefined();
+	});
+
+	it('Abort 类错误原样上抛；其余错误转 isError 结果', async () => {
+		const state = makeState();
+		const tool = state.tools.get('memory_search');
+		if (tool) {
+			tool.execute = async () => {
+				const err = new Error('stop');
+				err.name = 'AbortError';
+				throw err;
+			};
+		}
+		await expect(dispatchXdevTool(state, 'memory_search', '{"filename":"a"}')).rejects.toThrow('stop');
+		const state2 = makeState();
+		const tool2 = state2.tools.get('memory_search');
+		if (tool2) tool2.execute = async () => {
+			throw new Error('boom case');
+		};
+		const handled = await dispatchXdevTool(state2, 'memory_search', '{"filename":"a"}');
+		expect(handled.result.isError).toBe(true);
+		expect(handled.result.text).toContain('boom case');
+		expect(handled.xdev.tool).toBe('memory_search');
+	});
+
+	it('内层流式更新包装为 xdev 派发元数据转发', async () => {
+		const state = makeState();
+		const tool = state.tools.get('memory_search');
+		const partials: Array<string> = [];
+		if (tool) {
+			tool.execute = async (_args, opts) => {
+				opts?.onUpdate?.({ details: { progress: 1 } });
+				return { text: 'done', details: { final: true } };
+			};
+		}
+		const result = await dispatchXdevTool(state, 'memory_search', '{"filename":"a"}', {
+			onUpdate: (partial) => {
+				const shaped = partial.details as { xdev?: { inner?: unknown } };
+				partials.push(JSON.stringify(shaped?.xdev?.inner));
+			},
+		});
+		expect(partials[0]).toContain('progress');
+		expect(result.xdev.inner).toEqual({ final: true });
+	});
+
+	it('docs 计划：catalog 模式全落目录；inline 全内联（外部描述截 200 不落目录）', () => {
+		const state = makeState();
+		const catalog = planXdevPromptDocs(state, 'catalog');
+		expect(catalog.sections).toHaveLength(0);
+		expect(catalog.catalog.size).toBe(3);
+		const inline = planXdevPromptDocs(state, 'inline');
+		// info inline 模式全部内联；外部设备描述按 200 字节截断但不落目录
+		expect(inline.sections).toHaveLength(3);
+		expect(inline.catalog.size).toBe(0);
+		expect(inline.sections[2]).toContain('(full docs: read xd://ext_tool)');
+		// info 渲染无目录段（全内联时无 Additional devices）
+		const rendered = renderXdevPromptDocs(inline);
+		expect(rendered).not.toContain('## Additional devices (docs on demand)');
+	});
+
+	it('docs 计划：listedElsewhere 设备不出目录行', () => {
+		const state = makeState();
+		const plan = planXdevPromptDocs(state, 'catalog');
+		const rendered = renderXdevPromptDocs(plan, new Set(['ext_tool']));
+		expect(rendered).not.toContain('xd://ext_tool');
+		expect(rendered).toContain('xd://memory_search');
+	});
+
+	it('内置单设备文档超 10_000 上限落目录（外部设备描述先截 200 不会超限）', () => {
+		// info huge 为内置（无描述截断），18000 字符描述使 docs 超单设备上限
+		const tools = new Map([
+			['huge', makeXdevTool({ name: 'huge', description: '长描述'.repeat(6000) })],
+			['tiny', makeXdevTool({ name: 'tiny' })],
+		]);
+		const state: XdevState = {
+			tools,
+			mountedNames: new Set(['huge', 'tiny']),
+			builtInNames: new Set(['huge', 'tiny']),
+			isActive: () => false,
+		};
+		const plan = planXdevPromptDocs(state, 'inline');
+		expect(plan.sections.map((section) => (section.includes('tiny') ? 'tiny' : 'huge'))).toEqual(['tiny']);
+		expect(plan.catalog.has('huge')).toBe(true);
+	});
+
+	it('总量预算 48_000 截断：后续设备落目录', () => {
+		const tools = new Map<string, ReturnType<typeof makeXdevTool>>();
+		const names: string[] = [];
+		for (let i = 0; i < 20; i++) {
+			const name = `dev_${i}`;
+			names.push(name);
+			tools.set(name, makeXdevTool({ name, description: `设备${i}。`.padEnd(3000, '填充') }));
+		}
+		const state: XdevState = {
+			tools,
+			mountedNames: new Set(names),
+			builtInNames: new Set(names),
+			isActive: () => false,
+		};
+		const plan = planXdevPromptDocs(state, 'inline');
+		const totalSections = plan.sections.join('').length;
+		expect(totalSections).toBeLessThanOrEqual(XDEV_DOCS_TOTAL_BUDGET);
+		expect(plan.catalog.size).toBeGreaterThan(0);
+	});
+
+	it('xdevDocsFor：按名单产出文档并守预算', () => {
+		const state = makeState();
+		const docs = xdevDocsFor(state, ['memory_search'], 'inline');
+		expect(docs).toContain('## memory_search');
+		const empty = xdevDocsFor(state, ['ext_tool'], 'builtins');
+		expect(empty).toBe('');
+	});
+
+	it('xdevEntries：dynamic 标记驱动外部摘要截断', () => {
+		const entries = xdevEntries(makeState());
+		const ext = entries.find((entry) => entry.name === 'ext_tool');
+		expect(ext?.dynamic).toBe(true);
+		const builtin = entries.find((entry) => entry.name === 'memory_search');
+		expect(builtin?.dynamic).toBe(false);
+	});
+
+	it('validateDeviceArgs：嵌套对象与数组递归校验', () => {
+		const schema = {
+			type: 'object',
+			properties: {
+				files: { type: 'array', items: { type: 'string' } },
+				nested: { type: 'object', properties: { deep: { type: 'number' } }, required: ['deep'] },
+			},
+			required: ['files'],
+		};
+		expect(validateDeviceArgs(schema, { files: ['a'] }).ok).toBe(true);
+		expect(validateDeviceArgs(schema, { nested: {} }).ok).toBe(false);
+		expect(validateDeviceArgs(schema, { files: 'not-array' }).ok).toBe(false);
+		expect(validateDeviceArgs(schema, { files: [1] }).ok).toBe(false);
+	});
+});
