@@ -39,6 +39,7 @@ const GATED_TOOL_TOKENS = [
   'lsp_diagnostics',
   'bash',
   'run_command',
+  'debug',
 ] as const;
 
 /** 描述符构建入参 */
@@ -74,9 +75,9 @@ export function buildIdePromptDescriptor(args: IdePromptDescriptorArgs): IdeProm
   if (args.hasWorkspace) {
     ['read', 'write', 'edit', 'grep', 'glob'].forEach((name) => toolNames.add(name));
   }
-  // info native 模式额外提供 bash/ast_grep
+  // info native 模式额外提供 bash/ast_grep/debug（DAP 调试随原生工具模式暴露）
   if (args.nativeToolMode && args.hasWorkspace) {
-    ['bash', 'ast_grep'].forEach((name) => toolNames.add(name));
+    ['bash', 'ast_grep', 'debug'].forEach((name) => toolNames.add(name));
   }
   return {
     hasWorkspace: args.hasWorkspace,

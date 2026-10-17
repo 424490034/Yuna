@@ -18,6 +18,11 @@ describe('工具分层核心', () => {
 		expect(defaultLoadModeForToolName('some_extension_tool')).toBe('discoverable');
 	});
 
+	/** debug（DAP）常驻顶层：不在 essential 名单会被静默降级挂载，模型直调不可达 */
+	it('debug 为 essential 常驻顶层工具', () => {
+		expect(defaultLoadModeForToolName('debug')).toBe('essential');
+	});
+
 	it('显式声明 loadMode 覆盖名单兜底', () => {
 		expect(defaultLoadModeForToolName('read', 'discoverable')).toBe('discoverable');
 		expect(defaultLoadModeForToolName('custom_tool', 'essential')).toBe('essential');

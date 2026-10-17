@@ -281,5 +281,189 @@
       ],
       "additionalProperties": false
     }
+  },
+  "debug": {
+    "name": "debug",
+    "description": "Debugger access. Prefer over bash for program state, breakpoints, stepping, or thread inspection.\nOnly one active session at a time. `program` is a target path, not a shell command.\nDirectories need a directory-capable adapter (e.g. `dlv`).",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "launch",
+            "attach",
+            "set_breakpoint",
+            "remove_breakpoint",
+            "set_instruction_breakpoint",
+            "remove_instruction_breakpoint",
+            "data_breakpoint_info",
+            "set_data_breakpoint",
+            "remove_data_breakpoint",
+            "continue",
+            "step_over",
+            "step_in",
+            "step_out",
+            "pause",
+            "evaluate",
+            "stack_trace",
+            "threads",
+            "scopes",
+            "variables",
+            "disassemble",
+            "read_memory",
+            "write_memory",
+            "modules",
+            "loaded_sources",
+            "custom_request",
+            "output",
+            "terminate",
+            "sessions"
+          ],
+          "type": "string"
+        },
+        "program": {
+          "type": "string",
+          "description": "debug target path; Delve accepts Go package directories"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "program arguments"
+        },
+        "adapter": {
+          "type": "string",
+          "description": "configured adapter id (gdb, lldb-dap, debugpy, dlv, rdbg, or dap.json entry)"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "source file"
+        },
+        "line": {
+          "type": "number",
+          "description": "source line"
+        },
+        "function": {
+          "type": "string",
+          "description": "function name"
+        },
+        "name": {
+          "type": "string",
+          "description": "variable or data name"
+        },
+        "condition": {
+          "type": "string",
+          "description": "breakpoint condition"
+        },
+        "hit_condition": {
+          "type": "string"
+        },
+        "expression": {
+          "type": "string",
+          "description": "expression to evaluate"
+        },
+        "context": {
+          "type": "string",
+          "description": "evaluate context: watch | repl | hover | variables | clipboard"
+        },
+        "frame_id": {
+          "type": "number"
+        },
+        "scope_id": {
+          "type": "number",
+          "description": "scope variables reference"
+        },
+        "variable_ref": {
+          "type": "number",
+          "description": "variable reference"
+        },
+        "pid": {
+          "type": "number",
+          "description": "process id for attach"
+        },
+        "port": {
+          "type": "number",
+          "description": "remote attach port"
+        },
+        "host": {
+          "type": "string",
+          "description": "remote attach host"
+        },
+        "levels": {
+          "type": "number",
+          "description": "max stack frames"
+        },
+        "memory_reference": {
+          "type": "string",
+          "description": "memory reference or address"
+        },
+        "instruction_reference": {
+          "type": "string"
+        },
+        "instruction_count": {
+          "type": "number"
+        },
+        "instruction_offset": {
+          "type": "number"
+        },
+        "count": {
+          "type": "number",
+          "description": "bytes to read"
+        },
+        "data": {
+          "type": "string",
+          "description": "base64 memory payload"
+        },
+        "data_id": {
+          "type": "string",
+          "description": "data breakpoint id"
+        },
+        "access_type": {
+          "enum": [
+            "read",
+            "write",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "custom dap request command"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": true,
+          "description": "custom request arguments"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "resolve_symbols": {
+          "type": "boolean"
+        },
+        "allow_partial": {
+          "type": "boolean"
+        },
+        "start_module": {
+          "type": "number"
+        },
+        "module_count": {
+          "type": "number"
+        },
+        "timeout": {
+          "type": "number",
+          "description": "per-request timeout seconds"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
   }
 }

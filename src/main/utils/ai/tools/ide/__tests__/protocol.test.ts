@@ -6,6 +6,7 @@ import {
   isIdeToolName,
   isWorkerToMainFrame,
   IDE_TOOL_MAX_FRAME_CHARS,
+  IDE_TOOL_NAMES,
   IdeToolJsonlParser,
   type IdeToolWorkerToMainFrame,
 } from '../protocol';
@@ -120,6 +121,12 @@ describe('类型守卫', () => {
     expect(isIdeToolName('edit')).toBe(true);
     expect(isIdeToolName('nope_tool')).toBe(false);
     expect(isIdeToolName(42)).toBe(false);
+  });
+
+  /** debug 已列入白名单（DAP 工具放行） */
+  it('includes debug in IDE_TOOL_NAMES', () => {
+    expect(IDE_TOOL_NAMES).toContain('debug');
+    expect(isIdeToolName('debug')).toBe(true);
   });
 
   it('isWorkerToMainFrame 按帧 type 判别', () => {

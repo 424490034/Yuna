@@ -3,7 +3,13 @@
 import { runWithRequestContext } from '../../../../aiRuntime/core/requestContext';
 import { IdeToolRpcError, type IdeToolCallInput } from '../clientTypes';
 import type { IdeToolWorkerClient } from '../IdeToolWorkerClient';
-import { createIdeToolProxies, refreshIdeToolProxyDescriptions } from '../proxy/ideToolProxies';
+import {
+  createIdeToolProxies,
+  DEBUG_READONLY_ACTIONS,
+  isDebugReadonlyAction,
+  refreshIdeToolProxyDescriptions,
+} from '../proxy/ideToolProxies';
+import { IDE_TOOL_NAMES } from '../protocol';
 import { getIdeToolCatalogEntry } from '../proxy/ideToolCatalog';
 
 /** 构造 mock worker 客户端（call 为 jest.fn） */
@@ -20,7 +26,7 @@ function makeMockClient(): { client: IdeToolWorkerClient; calls: IdeToolCallInpu
 describe('IDE 代理工具', () => {
   it('工具套件名称/描述/参数 schema 与 IDE 原版目录一致', () => {
     const tools = createIdeToolProxies({ client: makeMockClient().client });
-    expect(tools.map((tool) => tool.name)).toEqual(['read', 'write', 'edit', 'grep', 'glob', 'ast_grep', 'bash', 'think']);
+    expect(tools.map((tool) => tool.name)).toEqual([...IDE_TOOL_NAMES]);
     for (const tool of tools) {
       const entry = getIdeToolCatalogEntry(tool.name as 'read');
       expect(tool.description).toBe(entry.description);
@@ -121,6 +127,85 @@ describe('IDE 代理工具', () => {
     };
     const output = await tools[0].toModelOutput?.({ toolCallId: 'tc-3', input: {}, output: ideToolResult });
     expect(output).toEqual({ type: 'text', value: '第一段\n第二段' });
+  });
+});
+
+describe('debug（DAP）action 分级审批', () => {
+  /** 引擎同源只读 action 清单（与 DEBUG_READONLY_ACTIONS 断言 1:1） */
+  const ENGINE_READONLY_ACTIONS = [
+    'output',
+    'threads',
+    'stack_trace',
+    'scopes',
+    'variables',
+    'disassemble',
+    'read_memory',
+    'loaded_sources',
+    'modules',
+    'sessions',
+  ];
+
+  /** 执行类 action 清单（launch/attach/流控/求值/内存写/自定义/终止/断点写操作） */
+  const EXEC_ACTIONS = [
+    'launch',
+    'attach',
+    'continue',
+    'step_over',
+    'step_in',
+    'step_out',
+    'pause',
+    'evaluate',
+    'write_memory',
+    'custom_request',
+    'terminate',
+    'set_breakpoint',
+    'remove_breakpoint',
+    'set_instruction_breakpoint',
+    'remove_instruction_breakpoint',
+    'data_breakpoint_info',
+    'set_data_breakpoint',
+    'remove_data_breakpoint',
+  ];
+
+  /** 只读 action 集合与引擎语义 1:1（10 项） */
+  it('DEBUG_READONLY_ACTIONS 与引擎只读语义 1:1', () => {
+    expect([...DEBUG_READONLY_ACTIONS].sort()).toEqual([...ENGINE_READONLY_ACTIONS].sort());
+    expect(isDebugReadonlyAction('threads')).toBe(true);
+    expect(isDebugReadonlyAction('launch')).toBe(false);
+    // 未知/缺省 action 一律按执行类处理
+    expect(isDebugReadonlyAction('unknown_action')).toBe(false);
+    expect(isDebugReadonlyAction(undefined)).toBe(false);
+    expect(isDebugReadonlyAction(42)).toBe(false);
+  });
+
+  /** debug 代理暴露 needsApprovalInput：只读免审批、执行类强审批 */
+  it('debug 代理按 action 动态审批', () => {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    const debugTool = tools.find((tool) => tool.name === 'debug');
+    expect(debugTool).toBeDefined();
+    expect(typeof debugTool?.needsApprovalInput).toBe('function');
+    for (const action of ENGINE_READONLY_ACTIONS) {
+      expect(debugTool?.needsApprovalInput?.({ action })).toBe(false);
+    }
+    for (const action of EXEC_ACTIONS) {
+      expect(debugTool?.needsApprovalInput?.({ action })).toBe(true);
+    }
+    // 缺 action 视为未知执行类 → 审批
+    expect(debugTool?.needsApprovalInput?.({})).toBe(true);
+    // debug 本体非 tool 级危险标记（分级由 needsApprovalInput 承担）
+    expect(debugTool?.dangerous).toBe(false);
+    expect(debugTool?.forceApproval).toBeUndefined();
+  });
+
+  /** 其余 8 工具无 needsApprovalInput（保持 tool 级逻辑不变） */
+  it('非 debug 工具保持 tool 级审批逻辑不变', () => {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    const writeTool = tools.find((tool) => tool.name === 'write');
+    expect(writeTool?.forceApproval).toBe(true);
+    expect(writeTool?.needsApprovalInput).toBeUndefined();
+    const readTool = tools.find((tool) => tool.name === 'read');
+    expect(readTool?.readOnly).toBe(true);
+    expect(readTool?.needsApprovalInput).toBeUndefined();
   });
 });
 

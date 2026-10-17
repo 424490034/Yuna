@@ -74,6 +74,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	grep: true,
 	glob: true,
 	ast_grep: true,
+	// DAP 调试（执行类 action 已挂审批门，顶层常驻保证模型直调可达）
+	debug: true,
 	read_file: true,
 	write_file: true,
 	edit_file: true,

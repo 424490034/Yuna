@@ -26,6 +26,8 @@ import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentResultCard } from './AgentResultCard';
 import { AgentToolCard } from './AgentToolCard';
+import { AgentDebugCard } from './debugCard/AgentDebugCard';
+import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
 import {
 	buildStreamingToolSegments,
@@ -758,6 +760,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 								status={seg.success === undefined ? 'pending' : seg.success ? 'ok' : 'err'}
 							/>
 						);
+					}
+				}
+				// info debug（DAP）专用卡：按 action 分组结构化展示（构造失败回落通用工具卡）
+				{ const debugBlock = buildDebugViewBlockFromToolCall(seg);
+					if (debugBlock) {
+						return <AgentDebugCard key={`u-${i}`} block={{ ...debugBlock, id: `u-${i}` }} />;
 					}
 				}
 				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情

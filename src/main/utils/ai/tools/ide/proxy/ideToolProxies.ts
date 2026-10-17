@@ -8,9 +8,29 @@ import { IdeToolRpcError, type IdeToolCallInput } from '../clientTypes';
 import { getIdeToolWorkerClient, type IdeToolWorkerClient } from '../IdeToolWorkerClient';
 import { IDE_TOOL_NAMES, type IdeToolName } from '../protocol';
 import { getIdeToolCatalogEntry } from './ideToolCatalog';
+import { parseDebugDetails } from './debugDetailsView';
 
 /** 代理工具 RPC 超时（毫秒）：大于框架默认，慢盘大文件读取/grep 留余量 */
 const IDE_TOOL_PROXY_RPC_TIMEOUT_MS = 120_000;
+
+/** debug（DAP）只读 action 集合：仅观察程序状态不执行，与引擎 DEBUG_READONLY_ACTIONS 1:1 */
+export const DEBUG_READONLY_ACTIONS: ReadonlySet<string> = new Set([
+  'output',
+  'threads',
+  'stack_trace',
+  'scopes',
+  'variables',
+  'disassemble',
+  'read_memory',
+  'loaded_sources',
+  'modules',
+  'sessions',
+]);
+
+/** 判定 debug action 是否只读（非字符串或未知 action 一律按执行类处理） */
+export function isDebugReadonlyAction(action: unknown): boolean {
+  return typeof action === 'string' && DEBUG_READONLY_ACTIONS.has(action);
+}
 
 /** IDE 工具结果 content 块最小面 */
 interface IdeToolContentBlock {
@@ -63,7 +83,12 @@ async function executeIdeToolProxy(
     signal: context?.signal,
   };
   try {
-    return await client.call(input);
+    const output = await client.call(input);
+    // info debug（DAP）结构化结果推送：主进程解析 details 后经既有聊天事件通道投递渲染层（fire-and-forget）
+    if (tool === 'debug') {
+      pushDebugResultView(params, output);
+    }
+    return output;
   } catch (error) {
     if (error instanceof IdeToolRpcError && error.code === 'TOOL_ERROR') {
       return { isError: true, content: [{ type: 'text', text: error.message }] };
@@ -72,11 +97,61 @@ async function executeIdeToolProxy(
   }
 }
 
+/** 请求上下文中调试推送可用的窗口 id（缺失表示非 IDE 聊天链路，静默跳过推送） */
+function resolveDebugPushWinId(): string | undefined {
+  const yunaWinId = getRequestContextValue<string>('yunaWinId');
+  return typeof yunaWinId === 'string' && yunaWinId !== '' ? yunaWinId : undefined;
+}
+
+/** 组装 debug 结果推送载荷（threadId 尽力携带，缺省不带） */
+function buildDebugPushPayload(params: unknown, output: unknown): Record<string, unknown> {
+  const action = (params as { action?: unknown } | null)?.action;
+  const threadId = getRequestContextValue<string>('threadId');
+  return {
+    type: 'ide_debug_result',
+    ...(typeof threadId === 'string' && threadId !== '' ? { threadId } : {}),
+    action: typeof action === 'string' ? action : 'unknown',
+    view: parseDebugDetails(action, output),
+  };
+}
+
+/** debug 结果推送（fire-and-forget：窗口缺失/通道异常静默，不影响工具结果返回） */
+function pushDebugResultView(params: unknown, output: unknown): void {
+  try {
+    const yunaWinId = resolveDebugPushWinId();
+    if (!yunaWinId) return;
+    const payload = buildDebugPushPayload(params, output);
+    // info 惰性动态 import 防止 ideChatService 大模块进入代理工具的静态依赖图（避免循环依赖与加载开销）
+    void import('../../../../aiRuntime/ide/chat/ideChatService')
+      .then(({ pushIdeChatEvent }) => pushIdeChatEvent(yunaWinId, payload))
+      .catch(() => undefined);
+  } catch {
+    // info 推送失败不影响工具结果（fire-and-forget）
+  }
+}
+
 /** 构建单个 IDE 代理工具（审批/只读标记按 IDE 工具语义映射） */
 function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyAgentTool {
   const entry = getIdeToolCatalogEntry(tool);
   // info 写类与命令执行类工具统一走危险 + 强审批（bash 可产生任意副作用，须用户审批兜底）
   const isMutating = tool === 'write' || tool === 'edit' || tool === 'bash';
+  // info debug（DAP）按 action 分级审批：只读观察免审批、执行类强审批（其余工具保持 tool 级逻辑不变）
+  if (tool === 'debug') {
+    return {
+      name: entry.name,
+      description: entry.description,
+      parameters: entry.parameters,
+      category: 'runtime',
+      dangerous: false,
+      readOnly: false,
+      needsApprovalInput: (params) =>
+        !isDebugReadonlyAction((params as { action?: unknown }).action),
+      timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
+      toModelOutput: ({ output }) => ideToolResultToModelOutput(output),
+      execute: (params) => executeIdeToolProxy(client, tool, params),
+      executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
+    };
+  }
   return {
     name: entry.name,
     description: entry.description,
@@ -93,7 +168,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
   };
 }
 
-/** 创建 IDE 代理工具集（Phase 1 五件套 + Phase 2 只读 ast_grep，顺序与协议白名单一致） */
+/** 创建 IDE 代理工具集（文件套件 + 扩展 ast_grep/bash/think + DAP debug，顺序与协议白名单一致） */
 export function createIdeToolProxies(options?: { client?: IdeToolWorkerClient }): AnyAgentTool[] {
   const client = options?.client ?? getIdeToolWorkerClient();
   return IDE_TOOL_NAMES.map((tool) => buildIdeToolProxy(client, tool));

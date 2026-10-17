@@ -1,5 +1,5 @@
 // info 从 omp 包 dump 工具目录的 name/description/parameters（TypeBox 即 JSON Schema）
-// info Phase 1 五件套 + Phase 2 扩展（bash/ast_grep/ast_edit）
+// info Phase 1 五件套 + Phase 2 扩展（bash/ast_grep/ast_edit）+ Phase 3 debug（DAP）
 // info 产物：build/ide-tool-poc/generated/ide-tool-catalog.json → 拷贝到 src/main/utils/ai/tools/ide/proxy/
 // info 运行：bun build/ide-tool-poc/dump-tools.ts
 
@@ -17,7 +17,7 @@ const session = {
   settings: Settings.isolated(),
 };
 
-const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit', 'think', 'hub', 'github', 'checkpoint', 'rewind'];
+const names = ['read', 'write', 'edit', 'grep', 'glob', 'bash', 'ast_grep', 'ast_edit', 'think', 'hub', 'github', 'checkpoint', 'rewind', 'debug'];
 const out: Record<string, unknown> = {};
 
 const failed: string[] = [];

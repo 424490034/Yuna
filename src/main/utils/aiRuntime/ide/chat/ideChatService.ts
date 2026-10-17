@@ -3163,6 +3163,10 @@ function resolveToolGateDecision(
       ? { action: 'ask', reason: '用户未批准此次文件写入。' }
       : { action: 'pass' };
   }
+  if (toolName === 'debug') {
+    // info debug（DAP）执行类 action：规则未放行时默认 ask（只读 action 不进本门，由调试门前置分级）
+    return { action: 'ask', reason: '用户未批准此次调试操作。' };
+  }
   return { action: 'pass' };
 }
 

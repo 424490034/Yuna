@@ -144,6 +144,16 @@ function ruleContentMatches(
     return rel === rc || rel.endsWith(`/${rc}`) || rel.endsWith(rc);
   }
 
+  // info debug（DAP）：ruleContent 匹配 params.action——取 rc 首个空格前 token（「始终允许」
+  // info 落库的 ruleContent 为审批摘要串，首 token 即 action），实现 action 级豁免粒度：
+  // info 允许 launch 不豁免 evaluate/terminate；rc 为 '*' 豁免全部执行类 action
+  if (call.name === 'debug') {
+    const action = String(call.arguments.action ?? '').trim();
+    if (!action) return false;
+    if (rc === '*') return true;
+    return action === rc.split(/\s+/)[0];
+  }
+
   try {
     return JSON.stringify(call.arguments).includes(rc);
   } catch {

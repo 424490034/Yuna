@@ -49,7 +49,7 @@ describe('ideNativeTools', () => {
   it('构建五件套工具（IDE 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
@@ -137,7 +137,7 @@ describe('ideNativeTools', () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
 
@@ -223,6 +223,95 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].tool).toBe('bash');
     expect(mock.calls[0].params).toEqual({ command: 'echo hi' });
     expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
+  });
+
+  /** debug 执行类 action：两级判定（规则 ask → 等待审批；拒绝不进 worker），载荷含调试摘要 */
+  it('debug 执行类 action 审批门：拒绝时不进入 worker，载荷含调试摘要', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'launched' }] });
+    const waitApproval = jest.fn(async () => false);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '需批准' })),
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.debug.execute({ action: 'launch', program: 'app.py', adapter: 'debugpy' });
+    expect(waitApproval).toHaveBeenCalledTimes(1);
+    const waitArg = (waitApproval.mock.calls as unknown[][])[0]![0] as {
+      toolName: string;
+      command?: string;
+    };
+    expect(waitArg.toolName).toBe('debug');
+    expect(waitArg.command).toContain('launch');
+    expect(waitArg.command).toContain('app.py');
+    expect(String(output)).toContain('error');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  /** debug 执行类 action：「始终允许」规则放行（gate=pass 不弹审批，直接进 worker） */
+  it('debug 执行类 action 规则放行：不弹审批直接执行', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'launched' }] });
+    const waitApproval = jest.fn(async () => false);
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.debug.execute({ action: 'launch', program: 'app.py' });
+    expect(resolveGate).toHaveBeenCalledWith(
+      expect.anything(),
+      'debug',
+      { command: 'launch' },
+    );
+    expect(waitApproval).not.toHaveBeenCalled();
+    expect(output).toBe('launched');
+    expect(mock.calls).toHaveLength(1);
+  });
+
+  /** debug 执行类 action：审批通过后透传 worker */
+  it('debug 执行类 action 审批通过：透传 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'launched' }] });
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const })),
+      waitApproval: jest.fn(async () => true),
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.debug.execute({ action: 'launch', program: 'app.py' });
+    expect(output).toBe('launched');
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].tool).toBe('debug');
+  });
+
+  /** debug 只读 action：免审批直通 worker */
+  it('debug 只读 action 免审批直通', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'threads' }] });
+    const waitApproval = jest.fn(async () => false);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.debug.execute({ action: 'threads' });
+    expect(output).toBe('threads');
+    expect(mock.calls).toHaveLength(1);
+    expect(waitApproval).not.toHaveBeenCalled();
+  });
+
+  /** debug 无交互上下文（后台路径）：与写类同语义直接放行 */
+  it('debug 无 interaction 时放行', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'launched' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.debug.execute({ action: 'launch', program: 'app.py' });
+    expect(output).toBe('launched');
+    expect(mock.calls).toHaveLength(1);
   });
 
   it('ast_grep 只读：工作区外 path 被拒绝且不进入 worker、不触发审批', async () => {

@@ -25,6 +25,7 @@ export const IDE_PROMPT_SYNC_TOOLS = [
   { tool: 'ast_grep', key: 'tool.ideAstGrep', title: 'IDE ast_grep 工具提示词' },
   { tool: 'bash', key: 'tool.ideBash', title: 'IDE bash 工具提示词' },
   { tool: 'think', key: 'tool.ideThink', title: 'IDE think 工具提示词' },
+  { tool: 'debug', key: 'tool.ideDebug', title: 'IDE debug 工具提示词' },
 ] as const;
 
 /** IDE 工具提示词条目 version（catalog 刷新语义变化时递增） */

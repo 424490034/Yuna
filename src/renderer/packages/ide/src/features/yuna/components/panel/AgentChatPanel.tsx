@@ -2733,13 +2733,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onAllow={() => void respondToolApproval(true)}
 					onDeny={() => void respondToolApproval(false)}
 					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
-					// info mcp__ 前缀为 MCP 工具调用审批；其余为写入审批
+					// info mcp__ 前缀为 MCP 工具调用审批；debug 为调试操作审批；其余为写入审批
 					title={
 						['Bash', 'run_command', 'terminal'].includes(toolApprovalRequest.toolName)
 							? t('agent.toolApproval.titleShell')
-							: toolApprovalRequest.toolName.startsWith('mcp__')
-								? t('agent.toolApproval.titleMcp')
-								: t('agent.toolApproval.titleWrite')
+							: toolApprovalRequest.toolName === 'debug'
+								? t('agent.toolApproval.titleDebug')
+								: toolApprovalRequest.toolName.startsWith('mcp__')
+									? t('agent.toolApproval.titleMcp')
+									: t('agent.toolApproval.titleWrite')
 					}
 					// info 子任务审批在标题下标注来源（含任务 id），与主轮审批区分
 					subtitle={

@@ -7,7 +7,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
-import { createIdeToolProxies, refreshIdeToolProxyDescriptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
+import {
+  createIdeToolProxies,
+  isDebugReadonlyAction,
+  refreshIdeToolProxyDescriptions,
+} from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolDescribeRefreshOptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
@@ -67,7 +71,7 @@ export interface IdeNativeToolOptions {
   resolveGate?: (
     interaction: IdeInteractionContext,
     toolName: string,
-    args: { path?: string },
+    args: { path?: string; command?: string },
   ) => IdeToolGateDecision;
   /** 续跑注入审批消费回调（注入 ideChatService.consumeGateResumeApproval） */
   consumeResume?: (interaction: IdeInteractionContext) => boolean | undefined;
@@ -172,6 +176,31 @@ const IDE_TOOL_GATE_KEY: Record<string, string> = {
   edit: 'edit_file',
   bash: 'run_command',
 };
+
+/**
+ * debug（DAP）审批载荷调试摘要：action + 关键参数（program/adapter/file:line/expression/pid）。
+ * 纯空格分隔 token 形态（无括号修饰），与「始终允许」落库的 ruleContent 同构。
+ * @param params 工具调用参数
+ */
+function debugApprovalSummary(params: Record<string, unknown>): string {
+  const action = typeof params.action === 'string' ? params.action : 'unknown';
+  const parts: string[] = [action];
+  if (typeof params.program === 'string' && params.program !== '') {
+    parts.push(String(params.program));
+    if (typeof params.adapter === 'string' && params.adapter !== '') {
+      parts.push(String(params.adapter));
+    }
+  } else if (typeof params.file === 'string' && params.file !== '') {
+    parts.push(
+      typeof params.line === 'number' ? `${params.file}:${params.line}` : String(params.file),
+    );
+  } else if (typeof params.expression === 'string' && params.expression !== '') {
+    parts.push(String(params.expression));
+  } else if (typeof params.pid === 'number') {
+    parts.push(`pid:${params.pid}`);
+  }
+  return parts.join(' ');
+}
 
 /** 构建单个 IDE 工具的 IDE aiTool 包装 */
 function buildIdeNativeTool(
@@ -299,6 +328,32 @@ function buildIdeNativeTool(
               })));
         if (!approved) {
           return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
+        }
+      }
+      // info debug（DAP）按 action 分级审批门（与写类门同款两级判定）：
+      // info ① 权限规则（「始终允许」落 ruleContent=action，放行后同类 action 不再弹卡）
+      // info ② 审批等待（command 字段携带调试摘要 action+program/adapter，供审批卡展示）
+      if (proxyTool.name === 'debug' && options.interaction && !isDebugReadonlyAction(params.action)) {
+        const gate = options.resolveGate
+          ? options.resolveGate(
+              options.interaction as IdeInteractionContext,
+              'debug',
+              { command: typeof params.action === 'string' ? params.action : undefined },
+            )
+          : ({ action: 'ask' as const });
+        const approved =
+          gate.action !== 'ask'
+            ? gate.action === 'pass'
+            : (options.consumeResume?.(options.interaction as IdeInteractionContext) ??
+              (await options.waitApproval({
+                threadId: options.interaction.threadId ?? options.threadId ?? '',
+                signal: options.interaction.signal ?? NEVER_ABORTED_SIGNAL,
+                emit: options.emitApproval,
+                toolName: 'debug',
+                command: debugApprovalSummary(params),
+              })));
+        if (!approved) {
+          return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
       // info 防过期编辑门（与 IDE enforceSeenLines 一致）：edit 校验模型读过当前版本，

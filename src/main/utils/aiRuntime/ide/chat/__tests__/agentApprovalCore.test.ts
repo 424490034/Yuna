@@ -53,6 +53,56 @@ describe('resolveToolPermissionFromRules', () => {
     expect(resolveToolPermissionFromRules(call, rules)).toBe('allow');
   });
 
+  /** debug 规则匹配：action 精确语义（与引擎只读/执行分级一致） */
+  describe('debug rule matching', () => {
+    const debugAllowAny = [
+      { behavior: 'allow', toolName: 'debug', ruleContent: 'launch' },
+    ] as never[];
+
+    /** action 精确命中：ruleContent 与 params.action 全等 */
+    it('allow 规则按 action 精确匹配放行', () => {
+      const call = { name: 'debug', arguments: { action: 'launch', program: 'app.py' } };
+      expect(resolveToolPermissionFromRules(call, debugAllowAny)).toBe('allow');
+    });
+
+    /** action 不一致不放行（launch 规则不豁免 evaluate） */
+    it('action 不一致时不命中', () => {
+      const call = { name: 'debug', arguments: { action: 'evaluate', expression: '1+1' } };
+      expect(resolveToolPermissionFromRules(call, debugAllowAny)).toBe('delegate');
+    });
+
+    /** 通配 action：`*` 豁免全部执行类 action */
+    it('通配 ruleContent=* 豁免全部 action', () => {
+      const wildcard = [
+        { behavior: 'allow', toolName: 'debug', ruleContent: '*' },
+      ] as never[];
+      const call = { name: 'debug', arguments: { action: 'terminate' } };
+      expect(resolveToolPermissionFromRules(call, wildcard)).toBe('allow');
+    });
+
+    /** 真实落库形态：「始终允许」ruleContent=审批摘要串（首 token 为 action），同 action 再调用命中 */
+    it('摘要串形态规则按首 token（action）命中', () => {
+      const always = [
+        {
+          behavior: 'allow',
+          toolName: 'debug',
+          ruleContent: 'launch d:/code/me/yuan-platform/.yuna/tmp/debug-smoke.py debugpy',
+        },
+      ] as never[];
+      const call = {
+        name: 'debug',
+        arguments: { action: 'launch', program: 'd:/code/me/yuan-platform/.yuna/tmp/debug-smoke.py', adapter: 'debugpy' },
+      };
+      expect(resolveToolPermissionFromRules(call, always)).toBe('allow');
+    });
+
+    /** 只读 action 无规则时本来就不弹门（调试门只管执行类），规则层不做只读特判 */
+    it('缺 action 参数时不命中精确规则', () => {
+      const call = { name: 'debug', arguments: {} };
+      expect(resolveToolPermissionFromRules(call, debugAllowAny)).toBe('delegate');
+    });
+  });
+
   it('glob rule content matches via minimatch semantics', () => {
     const call = { name: 'run_command', arguments: { command: 'git commit -m x' } };
     // 'git push*' 不匹配；'rm *' 不匹配 → delegate

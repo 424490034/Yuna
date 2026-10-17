@@ -72,11 +72,12 @@ export function ToolApprovalInlineCard({
 		return null;
 	}
 
-	// info shell 类工具（run_command/terminal/旧 Bash）展示命令正文；其余展示路径或工具名
+	// info shell 类工具（run_command/terminal/旧 Bash）展示命令正文；debug 展示调试摘要（action+program 等）；其余展示路径或工具名
 	const isShellTool =
 		payload.toolName === 'Bash' ||
 		payload.toolName === 'run_command' ||
-		payload.toolName === 'terminal';
+		payload.toolName === 'terminal' ||
+		payload.toolName === 'debug';
 	const body = isShellTool
 		? (payload.command ?? payload.toolName)
 		: payload.path
