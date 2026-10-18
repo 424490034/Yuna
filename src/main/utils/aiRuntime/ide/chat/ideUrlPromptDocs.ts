@@ -60,13 +60,13 @@ export const LOCAL_PROMPT_DOC = [
 export const IDE_PROMPT_DOC = [
 	'ide:// — IDE 内置文档清单（内置提示词语料按分类分组）；ide://<key> — 读取单条文档正文。',
 	'文档 key 形如 agent.system.base（见清单）；用户覆盖生效时以覆盖文本为准。',
-].join('\\n');
+].join('\n');
 
 /** ssh:// 文档面（远程 SSH 主机只读读取） */
 export const SSH_PROMPT_DOC = [
 	'ssh://<profile>/<远程路径> — 读取远端文件内容（目录给列表）。',
 	'profile 为终端配置的 SSH 连接名（见终端面板）；远端只读，不可本地定位。',
-].join('\\n');
+].join('\n');
 
 /** artifact:// 文档面（命令输出溢出产物原始文本） */
 export const ARTIFACT_PROMPT_DOC = [

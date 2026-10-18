@@ -31,6 +31,7 @@ import {
 	executeInternalUrlWrite,
 	isIdeUrlTarget,
 	parseIdeUrlFileWriteTarget,
+	resolveInternalUrlEditTarget,
 	type IdeUrlWriteDispatchOptions,
 } from './ideUrlDispatch';
 import type { IdeUrlSessionShape } from './ideUrlContextCore';
@@ -141,6 +142,26 @@ function extractPathCandidate(params: Record<string, unknown>): string | undefin
   return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim();
 }
 
+/**
+ * 以真实落盘路径重写 edit 参数（path 字段 / hashline 快照头镜像替换）。
+ * @param params 原始 edit 参数
+ * @param located 路由解析出的真实路径
+ * @returns 重写后的新参数对象
+ */
+function rewriteEditPathCandidate(params: Record<string, unknown>, located: string): Record<string, unknown> {
+  if (extractMainPath(params)) {
+    return { ...params, path: located };
+  }
+  const input = params.input;
+  if (typeof input === 'string') {
+    const rewritten = input.replace(EDIT_INPUT_PATH_PATTERN, `[${located}#`);
+    if (rewritten !== input) {
+      return { ...params, input: rewritten };
+    }
+  }
+  return { ...params, path: located };
+}
+
 /** IDE 结果转模型可见文本（content[].text 拼接；isError 结果原样返回错误文本） */
 function ideToolResultToText(result: unknown): string {
   const shaped = result as { content?: Array<{ text?: string }> } | null;
@@ -222,10 +243,12 @@ function buildIdeNativeTool(
     inputSchema: resolveToolInputSchema(proxyTool.parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
-    execute: async (params: Record<string, unknown>) => {
+    execute: async (rawParams: Record<string, unknown>) => {
       // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
       // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
-      const rawPath = extractPathCandidate(params);
+      // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
+      let params = rawParams;
+      let rawPath = extractPathCandidate(params);
       // info `:conflicts` 读选择器（本地文件前置拦截：整文件扫描 + 紧凑冲突索引；URL 目标不适用）
       if (proxyTool.name === 'read' && rawPath && !isIdeUrlTarget(rawPath)) {
         const { filePath, conflicts } = splitConflictsSelector(rawPath);
@@ -244,6 +267,24 @@ function buildIdeNativeTool(
       // 白名单校验之前承接（URL 命名空间与本地文件路径隔离；未激活/非 URL 返回 null 走原管道）
       if (rawPath && isIdeUrlTarget(rawPath) && options.urlSession) {
         const session = options.urlSession;
+        // info edit 的 file-backed URL 目标：解析为落盘路径后重写参数走原 edit 管道
+        // info （仅 fileWritable scheme 可编辑；handler 写/只读 scheme 报模型可读拒绝）
+        if (proxyTool.name === 'edit') {
+          const resolution = await resolveInternalUrlEditTarget(rawPath, {
+            cwd: session.workspaceRoot,
+            sessionId: session.threadId,
+            skills: session.skills,
+            rules: session.rules,
+            session: { threadId: session.threadId, xdevState: session.xdevSessionState },
+          });
+          if (resolution.error !== null) return resolution.error;
+          if (resolution.path !== null) {
+            // info 以真实路径重写参数（path 字段 / hashline 快照头）后落到原 edit 执行管道
+            // info （审批门/防过期编辑门/快照/触碰链路全保留）
+            params = rewriteEditPathCandidate(params, resolution.path);
+            rawPath = resolution.path;
+          }
+        }
         // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）
         if (proxyTool.name === 'write') {
           const urlResult = await executeInternalUrlWrite(

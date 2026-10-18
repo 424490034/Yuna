@@ -14,29 +14,32 @@ export const SKILLS_INDEX_MAX_ITEMS = 100;
 
 /**
  * 技能索引块渲染：slug + description 逐条索引，头行指令模型按需读取全文。
- * 超条目上限或字节预算时截断并附省略提示；空列表返回 null 不注入。
+ * 读取入口统一为 read skill://<name>（与显式触发轮指引一致，单一读取通道）；
+ * hide 条目不进索引（仍可经 skill:// 寻址）。超条目上限或字节预算时截断并附省略提示；
+ * 空列表返回 null 不注入。
  * @param skills 技能清单（磁盘/插件/设置域合并结果）
  * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
  */
 export function renderSkillsIndexBlock(skills: AgentPrepSkill[]): string | null {
-  if (skills.length === 0) {
+  // info hide 技能不进模型清单：清单是模型可自主调用的技能面；
+  // 隐藏技能经显式调用仍可 skill:// 寻址，由 handler 侧清单保留
+  const visible = skills.filter((skill) => skill.hide !== true);
+  if (visible.length === 0) {
     return null;
   }
   const lines: string[] = [];
   let used = 0;
   let omitted = 0;
-  for (const skill of skills) {
+  for (const skill of visible) {
     if (lines.length >= SKILLS_INDEX_MAX_ITEMS) {
       omitted += 1;
       continue;
     }
     // info description 折叠为单行（frontmatter 值可能含换行/制表符）
     const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
-    // info skillDir 携带目录路径：插件/设置域技能在工作区外模型无法 glob 定位，
-    // 必须在索引给出可读地址（read_file 直读 <目录>/SKILL.md）
-    const dir = skill.skillDir?.replace(/\\/g, '/');
-    const dirSuffix = dir ? `（目录: ${dir}）` : '';
-    const line = `- ${skill.slug}${desc ? `: ${desc}` : ''}${dirSuffix}`;
+    // info 读取入口统一 skill://（插件/工作区外技能模型无法 glob 定位，
+    // skill:// 由协议 handler 按装配清单寻址，覆盖全部来源）
+    const line = `- ${skill.slug}${desc ? `: ${desc}` : ''}`;
     const cost = Buffer.byteLength(line, 'utf8') + 1;
     if (used + cost > SKILLS_INDEX_BUDGET_BYTES) {
       omitted += 1;
@@ -48,8 +51,8 @@ export function renderSkillsIndexBlock(skills: AgentPrepSkill[]): string | null 
   if (lines.length === 0) {
     return null;
   }
-  const head = '【可用技能】（匹配到技能时 MUST 先用 read_file 读取对应技能目录下 SKILL.md 全文再执行）';
-  const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 glob 检索技能目录）` : '';
+  const head = '【可用技能】（匹配到技能时 MUST 先用 read skill://<slug> 获取正文再执行）';
+  const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 read skill://<slug> 按名读取）` : '';
   return `${[head, ...lines].join('\n')}${tail}`;
 }
 

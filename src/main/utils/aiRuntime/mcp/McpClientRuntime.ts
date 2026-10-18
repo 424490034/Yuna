@@ -22,6 +22,8 @@ import {
   recordCrashAndCheck,
   resetReconnectStormState,
 } from './reconnectStormGuardCore';
+import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
+import { isMcpUnauthorizedError, getMcpAuthChallenge, shouldRetryAfterAuthError } from './mcpAuthRetryCore';
 import {
   buildMcpToolErrorMessage,
   classifyMcpToolError,
@@ -75,7 +77,6 @@ interface ManagedServer {
   stormState: ReturnType<typeof createReconnectStormState>;
 }
 
-const RECONNECT_DELAYS = [1, 2, 4, 8, 16];
 const MAX_RECONNECT_ATTEMPTS = 5;
 const HEALTH_CHECK_INTERVAL = 60_000;
 
@@ -596,6 +597,50 @@ class McpClientRuntimeClass {
     mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '已断开连接' });
   }
 
+  // info 会话中凭据刷新（401/WWW-Authenticate 重试支撑）：
+  // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
+  // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
+  // info 无需用户交互。失败返回 false（调用方上抛原错误），不影响主流程
+  private async reconnectForAuthRefresh(serverId: string): Promise<boolean> {
+    try {
+      await this.disconnect(serverId);
+      const info = await this.connect(serverId);
+      return info.status === 'connected';
+    } catch (err) {
+      aiLogger.warn(`[McpRuntime] 凭据刷新重连失败: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  // info 加载持久化 OAuth provider（远程 transport 用）：
+  // info 存储中已有凭据（曾授权过）才挂 provider——静默恢复授权态（重启后免二次授权）；
+  // info 静默模式 redirectToAuthorization 抛错替代弹浏览器（连接路径不允许用户交互，
+  // info 需要交互的完整授权仍走 handleOAuthFlow 的浏览器流程）
+  private async loadPersistentAuthProvider(
+    config: McpServerConfig,
+  ): Promise<import('@modelcontextprotocol/sdk/client/auth').OAuthClientProvider | undefined> {
+    if (config.transport !== 'sse' && config.transport !== 'streamableHttp') return undefined;
+    if (!config.baseUrl) return undefined;
+    try {
+      const { ElectronOAuthStorage } = await import('./oauth/storage');
+      const serverUrlHash = crypto.createHash('md5').update(config.baseUrl).digest('hex');
+      const storage = new ElectronOAuthStorage(serverUrlHash);
+      const tokens = await storage.getTokens();
+      if (!tokens) return undefined;
+      const { McpOAuthClientProvider } = await import('./oauth/provider');
+      const provider = new McpOAuthClientProvider({
+        serverUrlHash,
+        // info 占位回调：静默路径不打开浏览器；完整授权流程自建 provider 指定真实回调
+        callbackUrl: 'http://127.0.0.1:0/oauth/callback',
+        silent: true,
+      });
+      aiLogger.info(`[McpRuntime] ${config.name} 检测到存储 OAuth 凭据，静默恢复授权态`);
+      return provider;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** 移除 server 配置后清理运行时条目与日志缓冲（修复幽灵 runtime：getMcpList 持续返回已删除 server） */
   removeRuntimeEntry(serverId: string): void {
     const managed = this.servers.get(serverId);
@@ -619,14 +664,17 @@ class McpClientRuntimeClass {
 
       // info 传输选择:stdio/inMemory 直连(候选为 null),sse/streamableHttp 按 baseUrl 降级候选
       // info 修复:候选列表由 getTransportCandidates 依据 config 动态决定,避免 stdio/inMemory 被错误覆盖
+      // info 远程 transport 挂持久 OAuth provider：缓存 token 可用时 SDK 自动附加 Authorization，
+      // info 过期 401 时 SDK 自动 refresh_token 刷新（会话中凭据自愈；存储无凭据时 provider 透传不影响首连流程）
+      const persistentProvider = await this.loadPersistentAuthProvider(config);
       const transport = await runTransportFallback(
         getTransportCandidates(config as unknown as McpServerConfig),
         async (type) => {
           if (type === undefined) {
-            return createTransport(config as unknown as McpServerConfig);
+            return createTransport(config as unknown as McpServerConfig, undefined, persistentProvider);
           }
           const typedConfig = { ...config, transport: type };
-          return createTransport(typedConfig as unknown as McpServerConfig);
+          return createTransport(typedConfig as unknown as McpServerConfig, undefined, persistentProvider);
         },
         isTransportFallbackError,
       );
@@ -917,11 +965,66 @@ class McpClientRuntimeClass {
     };
 
     try {
-      const result = await managed.client.callTool(
-        { name: toolName, arguments: args as Record<string, unknown> },
-        undefined,
-        requestOptions,
-      );
+      let result: {
+        content?: unknown;
+        structuredContent?: unknown;
+        isError?: boolean;
+        _meta?: Record<string, unknown>;
+      };
+      try {
+        result = await managed.client.callTool(
+          { name: toolName, arguments: args as Record<string, unknown> },
+          undefined,
+          requestOptions,
+        );
+      } catch (callErr) {
+        // info 会话中 401（token 过期）：静默重连一次触发 SDK transport 层 refresh_token 刷新后重试；
+        // info 重试仍失败上抛原错误（单次上限，防 401 死循环拖垮会话）
+        if (
+          shouldRetryAfterAuthError(0) &&
+          isMcpUnauthorizedError(callErr) &&
+          !ctrl.signal.aborted &&
+          (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')
+        ) {
+          aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具调用遇 401，刷新凭据后重试: ${toolName}`);
+          mcpServerLogBuffer.append(serverId, {
+            timestamp: Date.now(), level: 'warn',
+            message: `工具调用遇 401，尝试凭据刷新后重试: ${toolName}`,
+          });
+          const reconnected = await this.reconnectForAuthRefresh(serverId);
+          if (reconnected) {
+            const retryManaged = this.servers.get(serverId);
+            if (retryManaged?.client && retryManaged.status === 'connected') {
+              result = await retryManaged.client.callTool(
+                { name: toolName, arguments: args as Record<string, unknown> },
+                undefined,
+                requestOptions,
+              );
+            } else {
+              throw callErr;
+            }
+          } else {
+            throw callErr;
+          }
+        } else {
+          throw callErr;
+        }
+      }
+
+      // info WWW-Authenticate challenge（isError 结果 _meta）：一次重试（同 401 语义）
+      const challenge = getMcpAuthChallenge(result);
+      if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
+        aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
+        const reconnected = await this.reconnectForAuthRefresh(serverId);
+        const retryManaged = this.servers.get(serverId);
+        if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
+          result = await retryManaged.client.callTool(
+            { name: toolName, arguments: args as Record<string, unknown> },
+            undefined,
+            requestOptions,
+          );
+        }
+      }
 
       mcpServerLogBuffer.append(serverId, {
         timestamp: Date.now(), level: 'info',
@@ -1020,11 +1123,11 @@ class McpClientRuntimeClass {
     }
   }
 
-  async readResource(serverId: string, uri: string): Promise<McpResourceContent> {
+  async readResource(serverId: string, uri: string, options?: { signal?: AbortSignal }): Promise<McpResourceContent> {
     const managed = this.servers.get(serverId);
     if (!managed?.client) throw new Error(`MCP server ${serverId} 未连接`);
 
-    const result = await managed.client.readResource({ uri });
+    const result = await managed.client.readResource({ uri }, { signal: options?.signal });
     const contents = (result.contents ?? []) as Array<Record<string, unknown>>;
     const first = contents[0];
     // info 兼容形状：首块字段平铺（既有消费方），全部块附 contents 数组
@@ -1147,7 +1250,7 @@ class McpClientRuntimeClass {
       return;
     }
 
-    if (managed.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    if (!isRemoteTransport(managed.config.transport) && managed.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
       managed.status = 'crashed';
       managed.lastError = `重连失败，已尝试 ${MAX_RECONNECT_ATTEMPTS} 次`;
       mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'error', message: managed.lastError });
@@ -1160,13 +1263,17 @@ class McpClientRuntimeClass {
       managed.healthCheckTimer = null;
     }
 
-    const delay = RECONNECT_DELAYS[managed.reconnectAttempts] * 1000;
+    // info 退避：梯子内按秒表；远程（sse/streamableHttp）梯子耗尽转 15s→5min 无限自愈
+    // info computeReconnectDelayMs 对非远程梯子耗尽返回 null，但上方 crashed 分支已拦截
+    const delay =
+      computeReconnectDelayMs(managed.config.transport, managed.reconnectAttempts) ??
+      MAX_RECONNECT_ATTEMPTS * 1000;
     managed.reconnectAttempts += 1;
     managed.status = 'reconnecting';
 
     mcpServerLogBuffer.append(managed.config.id, {
       timestamp: Date.now(), level: 'info',
-      message: `${delay / 1000}s 后重连（第 ${managed.reconnectAttempts} 次）`,
+      message: `${Math.round(delay / 1000)}s 后重连（第 ${managed.reconnectAttempts} 次${!isRemoteTransport(managed.config.transport) ? '' : '，远程自愈'}）`,
     });
 
     // info 重连走 connect() 公共入口（pendingConnects 去重 + 信任门控），

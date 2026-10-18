@@ -15,6 +15,8 @@ import { IdeUrlRouter } from './ideUrlRouterCore';
 import type {
 	ResolveContext,
 	SchemeWriteScope,
+	UrlRuleMeta,
+	UrlSkillMeta,
 	UrlToolContext,
 	UrlToolTier,
 	WriteContext,
@@ -336,5 +338,118 @@ export async function executeInternalUrlWrite(
 		return result.isError ? `error: ${text}` : text;
 	} catch (error) {
 		return `error: ${error instanceof Error ? error.message : String(error)}`;
+	}
+}
+
+/** edit URL 目标解析结果：拒绝文案 / 落盘路径 / 非 URL 目标（都为 null → 走原管道） */
+export interface IdeUrlEditResolution {
+	/** 模型可读拒绝文案（fileWritable 门外/选择器非法等）；走原管道时 null */
+	error: string | null;
+	/** 落盘真实路径（参数重写用）；走原管道时 null */
+	path: string | null;
+}
+
+/** edit URL 目标解析选项（会话身份最小面） */
+export interface IdeUrlEditResolveOptions {
+	/** 工作区根（cwd） */
+	cwd?: string;
+	/** 线程 id */
+	sessionId?: string;
+	/** 装配技能清单 */
+	skills?: readonly UrlSkillMeta[];
+	/** 装配规则清单 */
+	rules?: readonly UrlRuleMeta[];
+	/** 会话绑定（local:// 等 scratch scheme 需要；IdeUrlSessionShape 兼容面透传） */
+	session?: ResolveContext['session'];
+	/** local:// 会话根选项（scratch 根解析） */
+	localProtocolOptions?: ResolveContext['localProtocolOptions'];
+}
+
+/**
+ * edit 的内部 URL 目标解析（fileWritable 门语义）：
+ * - 非 URL 目标（都为 null）：返回 {null, null}，调用方走原 edit 管道；
+ * - 行/部分选择器拒绝（edit 面向整文件，仅整文件展示选择器放行）；
+ * - 仅 spec.write.via==='file' 且非 immutable 的 file-backed scheme 可编辑
+ *   （handler 写 scheme 报「经 write 修改」，只读 scheme 报「只读」）；
+ * - 通过后 locate({create:true}) 落盘路径（含写目标 containment 校验）。
+ * @param rawPath 模型传入路径（可含选择器）
+ * @param options 会话身份选项
+ * @returns 解析结果
+ */
+export async function resolveInternalUrlEditTarget(
+	rawPath: string,
+	options?: IdeUrlEditResolveOptions,
+): Promise<IdeUrlEditResolution> {
+	if (!isIdeUrlTarget(rawPath)) return { error: null, path: null };
+	const router = IdeUrlRouter.instance();
+	const normalized = router.normalize(rawPath);
+	try {
+		// info 写工具面向整文件：剥整文件展示选择器，其余选择器报错
+		const bare = router.peelWriteSelector(normalized, 'edit');
+		const writeTarget = router.writeTarget(bare);
+		if (!writeTarget) {
+			// info URI 形近纠错（误拼 scheme / 缺分隔符）
+			const hint = typoSchemeHint(bare, [...router.specs().keys()]);
+			return { error: `error: 无法编辑 ${bare}。${hint}`, path: null };
+		}
+		const spec = writeTarget.spec;
+		if (spec.write?.via !== 'file' || spec.immutable) {
+			const reason =
+				spec.write?.via === 'handler' ? '由 write 工具经处理器写入，不可 edit' : '为只读资源';
+			return { error: `error: ${bare} ${reason}`, path: null };
+		}
+		const located = await router.locate(bare, buildResolveContext(options), { create: true });
+		if (!located) {
+			return { error: `error: 无法定位 ${bare} 的本地文件目标`, path: null };
+		}
+		return { error: null, path: located };
+	} catch (error) {
+		return { error: `error: ${error instanceof Error ? error.message : String(error)}`, path: null };
+	}
+}
+
+/** 由会话身份最小面构建 ResolveContext（edit 解析专用） */
+function buildResolveContext(options?: IdeUrlEditResolveOptions): ResolveContext {
+	return {
+		cwd: options?.cwd,
+		sessionId: options?.sessionId,
+		...(options?.skills ? { skills: options.skills } : {}),
+		...(options?.rules ? { rules: options.rules } : {}),
+		...(options?.session ? { session: options.session } : {}),
+		...(options?.localProtocolOptions ? { localProtocolOptions: options.localProtocolOptions } : {}),
+	} as ResolveContext;
+}
+
+/**
+ * URL 作用域枚举搜索（enumerate 展开 + 匹配）：
+ * 识别 path 参数中的 URL 作用域（如 ide://、skill://alpha），经 handler.enumerate
+ * 展开叶子文档清单，对内容执行正则/通配匹配，返回模型可读结果。
+ * 无 URL 作用域（全本地路径）返回 null（调用方走原 rg/glob 管道）。
+ * @param scopePath path 参数原串（可 `;` 分隔多目标；仅当存在 URL 目标时接管）
+ * @param matcher 匹配器（grep: 内容正则；glob: 路径通配）
+ * @param options 会话身份选项
+ * @returns 命中清单文本；无 URL 目标/不可枚举时 null
+ */
+export async function searchInternalUrlScope(
+	scopePath: string,
+	matcher: (url: string, content: string) => boolean,
+	options?: IdeUrlEditResolveOptions,
+): Promise<string | null> {
+	if (!isIdeUrlTarget(scopePath)) return null;
+	const router = IdeUrlRouter.instance();
+	const normalized = router.normalize(scopePath.trim());
+	if (!router.canResolve(normalized)) return null;
+	try {
+		const docs = await router.enumerate(normalized, buildResolveContext(options));
+		// info scheme 不可枚举：null 交回原管道（原管道给出自己的诊断）
+		if (docs === null) return null;
+		const hits = docs.filter((doc) => matcher(doc.url, doc.content));
+		if (hits.length === 0) {
+			return `No matches in ${normalized} (${docs.length} documents searched).`;
+		}
+		return hits.map((doc) => `${doc.url}\n${doc.content}`).join('\n\n');
+	} catch (error) {
+		// info URL 失败携带 handler 诊断（模型可读自修复）
+		return `error: Cannot search ${normalized}: ${error instanceof Error ? error.message : String(error)}`;
 	}
 }

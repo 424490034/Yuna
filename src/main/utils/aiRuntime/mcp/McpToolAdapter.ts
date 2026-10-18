@@ -7,37 +7,10 @@ import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
+import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
 import { aiLogger } from '../../logger';
-
-// info MCP 工具名长度上限
-const MCP_TOOL_NAME_MAX_LENGTH = 63;
-
-// info 构建完整的工具名：mcp__<serverName>__<toolName>
-// info 超出 63 字符时截断，附加 FNV-1a hash 避免碰撞
-function buildToolName(serverName: string, toolName: string): string {
-  const safeServerName = serverName.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const safeToolName = toolName.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const raw = `mcp__${safeServerName}__${safeToolName}`;
-  if (raw.length <= MCP_TOOL_NAME_MAX_LENGTH) return raw;
-
-  // info 截断主体，保留 server 名完整，用 hash 去重
-  const hash = fnv1a(raw).toString(36).slice(0, 6);
-  const prefix = `mcp__${safeServerName}__`;
-  const maxBody = MCP_TOOL_NAME_MAX_LENGTH - prefix.length - hash.length - 1;
-  return `${prefix}${safeToolName.slice(0, maxBody)}_${hash}`;
-}
-
-// info FNV-1a hash（32bit）
-function fnv1a(str: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    hash ^= str.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
 
 // info 解析工具名，判断是否属于某 server
 export function isMcpToolForServer(
@@ -106,7 +79,7 @@ function buildMcpToolEntry(
   server: McpServerConfig,
   mcpTool: McpTool,
 ): ToolEntry {
-  const toolName = buildToolName(server.name, mcpTool.name);
+  const toolName = createMcpToolName(server.name, mcpTool.name);
   const isAutoApprove = (server.autoApproveTools || []).includes(mcpTool.name);
   // info 源级强制审批：disabledAutoApproveTools 精确匹配的工具即使列在 autoApproveTools 也必须审批
   const isForcePrompt = isMcpToolForcePromptBySource(server, mcpTool);
@@ -198,12 +171,24 @@ export async function registerMcpTools(serverId: string): Promise<string[]> {
   const registry = getToolRegistry();
   const registeredNames: string[] = [];
 
-  // info 工具级管理：跳过被禁用的工具
+  // info 工具级管理：跳过被禁用的工具；稳定排序（注册顺序确定性，防 prompt cache 漂移）
   const disabledSet = new Set(config.disabledTools || []);
-  const activeTools = tools.filter((t) => !disabledSet.has(t.name));
+  const activeTools = sortMcpToolsByName(tools.filter((t) => !disabledSet.has(t.name)));
 
   for (const mcpTool of activeTools) {
     const entry = buildMcpToolEntry(config, mcpTool);
+    // info 碰撞检测：同名注册属跨 server 消毒碰撞（如 a.b 与 a_b 消毒后同名），
+    // 按名字典序确定性保留（origin key 而非插入序），被顶替者留痕可诊断
+    const existing = registry.getByName(entry.name);
+    if (existing && existing.namespace !== entry.namespace) {
+      const keepCurrent = entry.name.localeCompare(existing.name) >= 0;
+      aiLogger.warn(
+        `[McpToolAdapter] MCP 工具名跨 server 碰撞: ${entry.name}（${entry.namespace} vs ${existing.namespace}），保留 ${keepCurrent ? '新' : '旧'}注册`,
+      );
+      if (!keepCurrent) {
+        continue;
+      }
+    }
     try {
       registry.register(entry);
       registeredNames.push(entry.name);
@@ -230,7 +215,7 @@ export async function unregisterMcpTools(serverId: string): Promise<void> {
   const registry = getToolRegistry();
 
   for (const mcpTool of tools) {
-    const toolName = buildToolName(config.name, mcpTool.name);
+    const toolName = createMcpToolName(config.name, mcpTool.name);
     try {
       registry.deregister(toolName);
     } catch {
@@ -290,12 +275,15 @@ export async function syncMcpToolsToRegistry(
   const targetNamespaces = new Set(targetServers.map((s) => `mcp:${s.name}`));
 
   // info 3. 逐 server 读 tools 并 register（同名覆盖，支持 schema 变更热替换）
+  // info targetServers 先按 name 排序：跨 server 碰撞时注册顺序确定性（字典序大者最终胜出，
+  // 与 registerMcpTools 的保留规则一致），不随 store 返回顺序漂移
   const freshNames = new Set<string>();
   // info 只有 runtime 状态为 connected 的 namespace 才进 refreshedNamespaces
   // info 防 transient 失败：网络抖动导致断连时旧工具不被误删
   const refreshedNamespaces = new Set<string>();
 
-  for (const server of targetServers) {
+  const orderedServers = [...targetServers].sort((a, b) => a.name.localeCompare(b.name));
+  for (const server of orderedServers) {
     // info 检查 runtime 状态：只有 connected 才视为 listTools 成功
     const runtimeInfo = McpClientRuntime.getRuntimeInfo(server.id);
     if (runtimeInfo.status !== 'connected') {
@@ -306,7 +294,8 @@ export async function syncMcpToolsToRegistry(
     }
 
     const tools = McpClientRuntime.getTools(server.id);
-    for (const mcpTool of tools) {
+    // info 稳定排序：注册顺序确定性（防 prompt cache 漂移）
+    for (const mcpTool of sortMcpToolsByName(tools)) {
       const entry = buildMcpToolEntry(server, mcpTool);
       try {
         registry.register(entry);

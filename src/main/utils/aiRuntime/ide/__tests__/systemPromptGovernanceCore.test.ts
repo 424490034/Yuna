@@ -24,13 +24,14 @@ describe('renderSkillsIndexBlock', () => {
     expect(renderSkillsIndexBlock([])).toBeNull();
   });
 
-  it('逐条渲染 slug: description 并含 MUST read_file 头指令', () => {
+  it('逐条渲染 slug: description 并含 MUST read skill:// 头指令（统一读取入口）', () => {
     const block = renderSkillsIndexBlock([
       { slug: 'demo', content: '正文', description: '演示技能' },
       { slug: 'review', content: '正文' },
     ]);
     expect(block).toContain('【可用技能】');
-    expect(block).toContain('read_file');
+    expect(block).toContain('read skill://<slug>');
+    expect(block).not.toContain('read_file');
     expect(block).toContain('- demo: 演示技能');
     expect(block).toContain('- review');
   });
@@ -42,15 +43,14 @@ describe('renderSkillsIndexBlock', () => {
     expect(block).toContain('- a: 多行 描述 文本');
   });
 
-  it('有 skillDir 的条目携带目录路径（工作区外技能可寻址）', () => {
+  it('hide 条目不进索引；全 hide 返回 null', () => {
     const block = renderSkillsIndexBlock([
-      { slug: 'plugin-skill', content: 'x', skillDir: 'D:/cache/yuna-plugins/frontend-design' },
-      { slug: 'builtin', content: 'x' },
+      { slug: 'visible', content: 'x' },
+      { slug: 'hidden', content: 'x', hide: true },
     ]);
-    // info 工作区外技能（插件/设置域）模型无法 glob 定位，索引必须给出可读路径
-    expect(block).toContain('- plugin-skill（目录: D:/cache/yuna-plugins/frontend-design）');
-    expect(block).toContain('- builtin');
-    expect(block).not.toContain('目录: null');
+    expect(block).toContain('- visible');
+    expect(block).not.toContain('- hidden');
+    expect(renderSkillsIndexBlock([{ slug: 'only-hidden', content: 'x', hide: true }])).toBeNull();
   });
 
   it('条目数超上限截断并附省略提示', () => {

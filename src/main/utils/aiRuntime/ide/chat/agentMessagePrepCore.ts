@@ -27,6 +27,8 @@ export type AgentPrepSkill = {
   description?: string;
   /** 技能目录绝对路径（渲染 Base directory 头与目录宏替换） */
   skillDir?: string;
+  /** 隐藏技能：不进模型技能索引，但仍可经 skill:// 寻址（显式调用可达） */
+  hide?: boolean;
 };
 
 /** 磁盘规则条目 */
@@ -248,16 +250,17 @@ export function parseRuleFrontmatter(content: string): {
   };
 }
 
-/** 解析 frontmatter 简单键值（name/title/description；供技能块头部展示） */
+/** 解析 frontmatter 简单键值（name/title/description/hide；供技能块头部展示与索引过滤） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
   description?: string;
+  hide?: boolean;
 } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
   if (!m) {
     return {};
   }
-  const meta: { name?: string; description?: string } = {};
+  const meta: { name?: string; description?: string; hide?: boolean } = {};
   for (const line of m[1].split('\n')) {
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
     if (!kv) {
@@ -269,6 +272,9 @@ export function parseFrontmatterMeta(content: string): {
     }
     if (kv[1] === 'description') {
       meta.description ??= value;
+    }
+    if (kv[1] === 'hide' || kv[1] === 'disable-model-invocation') {
+      meta.hide ??= value === 'true';
     }
   }
   return meta;

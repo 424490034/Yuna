@@ -8,7 +8,7 @@ import {
   isMcpToolDisabledBySource,
 } from '../../../mcp/mcpSourcePolicy';
 import type { McpServerConfig, McpTool } from '../../../mcp/types';
-import { buildToolName } from './mcpTools';
+import { createMcpToolName } from './mcpToolsCore';
 import { aiLogger } from '../../../../logger';
 
 // info MCP 工具选择模式
@@ -138,13 +138,19 @@ export async function resolveAssistantMcpTools(
     }
   });
 
-  return { servers: validServers, tools: allTools };
+  // info 稳定排序（按限定名）：聚合顺序确定性，防工具清单漂移使 prompt cache 失效
+  const sortedTools = [...allTools].sort((a, b) => {
+    const aKey = `${a.serverName}:${a.name}`;
+    const bKey = `${b.serverName}:${b.name}`;
+    return aKey.localeCompare(bKey);
+  });
+  return { servers: validServers, tools: sortedTools };
 }
 
 // info 从 agent 配置解析 MCP 工具名(完整限定名)列表
 // info 用于将工具名注入到 ToolApplyScope.enabledToolIds,实现按需曝光
 // info @param config agent MCP 配置
-// info @returns 工具完整限定名列表(buildToolName 格式: mcp__<serverName>__<toolName>)
+// info @returns 工具完整限定名列表(createMcpToolName 格式: mcp__<serverName>_<toolName>)
 export async function resolveAssistantMcpToolIds(
   config: AgentMcpConfig,
 ): Promise<string[]> {
@@ -158,7 +164,7 @@ export async function resolveAssistantMcpToolIds(
     // info 优先用 tool 自带的 serverName 反查 server 配置,失败则跳过(防不一致数据)
     const server = serverByName.get(mcpTool.serverName);
     if (!server) continue;
-    toolIds.push(buildToolName(server.name, mcpTool.name));
+    toolIds.push(createMcpToolName(server.name, mcpTool.name));
   }
   return toolIds;
 }

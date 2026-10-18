@@ -249,7 +249,7 @@ describe('resolveAssistantMcpTools: resolveAssistantMcpToolIds', () => {
       mcpServerIds: ['srv-1'],
       mcpMode: 'manual',
     });
-    expect(ids).toEqual(['mcp__my-server__search']);
+    expect(ids).toEqual(['mcp__my_server_search']);
   });
 
   // info 测试 3: server 数据不一致(tool.serverName 不在 server 集合)时跳过
@@ -282,6 +282,6 @@ describe('resolveAssistantMcpTools: resolveAssistantMcpToolIds', () => {
       mcpServerIds: [],
       mcpMode: 'auto',
     });
-    expect(ids.sort()).toEqual(['mcp__first__a', 'mcp__second__b']);
+    expect(ids.sort()).toEqual(['mcp__first_a', 'mcp__second_b']);
   });
 });

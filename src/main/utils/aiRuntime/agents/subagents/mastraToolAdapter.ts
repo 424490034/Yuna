@@ -14,11 +14,15 @@ import type { McpMode } from './types';
 type MastraTool = ReturnType<typeof createTool>;
 
 // info 从工具名提取 MCP server 标识
-// info 项目 MCP 工具命名格式：mcp__{serverName}__{toolName}（见 McpToolAdapter.buildToolName）
-// info serverName 经 [^a-zA-Z0-9_-] 清洗，可含字母/数字/下划线/连字符；非 MCP 工具返回 null
+// info 兼容两种注册命名：旧双下划线 mcp__{server}__{tool}（claudeCode/DSH 契约）与
+// info 新单下划线 mcp__{server}_{tool}（mcpToolsCore mint）；消毒后 server 段不可能含双下划线，
+// info 故首个 __ 边界优先匹配单下划线形态（server 段贪婪到最右 __ 也无法区分时回退首边界）
+// info serverName 经消毒，可含字母/数字/下划线/连字符；非 MCP 工具返回 null
 function extractMcpServerFromToolName(toolName: string): string | null {
-  const match = toolName.match(/^mcp__([a-zA-Z0-9_-]+)__/);
-  return match ? match[1] : null;
+  const doubleMatch = toolName.match(/^mcp__([a-zA-Z0-9_-]+)__/);
+  if (doubleMatch) return doubleMatch[1];
+  const singleMatch = toolName.match(/^mcp__([a-zA-Z0-9_-]+)_[a-zA-Z0-9_]+$/);
+  return singleMatch ? singleMatch[1] : null;
 }
 
 // info 解析 AnyAgentTool.parameters → Mastra inputSchema

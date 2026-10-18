@@ -84,9 +84,15 @@ export function setSkillMcpReader(reader: McpResourceReader | undefined): void {
  * @param url 已解析 URL
  * @param skills 技能清单
  * @param directory 裸 URL 是否定位目录形态
+ * @param create 写目标校验开关（locate create 路径传 true；读路径 false）
  * @returns 磁盘绝对路径
  */
-async function skillTargetPath(url: InternalUrl, skills: readonly UrlSkillMeta[], directory: boolean): Promise<string> {
+async function skillTargetPath(
+	url: InternalUrl,
+	skills: readonly UrlSkillMeta[],
+	directory: boolean,
+	create = false,
+): Promise<string> {
 	const skillName = url.rawHost || url.hostname;
 	if (!skillName) {
 		throw new Error('skill:// URL requires a skill name: skill://<name>');
@@ -134,8 +140,11 @@ async function skillTargetPath(url: InternalUrl, skills: readonly UrlSkillMeta[]
 		const containRoot = skill.containRoot;
 		const realRoot = await fs.realpath(containRoot).catch(() => path.resolve(containRoot));
 		const contained = await containedRealPath(resolvedPath, realRoot, 'skill', url.href).catch(() => undefined);
-		// info 目标存在时按真实路径判定；尚不存在（写目标）按词法 + 可创建校验
+		// info 存在（或包内可达）按真实路径返回；不存在时：读路径返回词法路径
+		// info 让上层 stat 产出 File not found（悬空 symlink 的读取诊断）；
+		// info 写路径（create）走可创建校验（fail-closed：悬空 symlink 穿透写拒绝）
 		if (contained !== undefined) return contained;
+		if (!create) return resolvedPath;
 		await ensureCreatableWithinRoot(resolvedPath, realRoot, 'skill', url.href);
 	}
 	return resolvedPath;
@@ -170,7 +179,7 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 		const skills = context?.skills ?? processSkills;
 		let targetPath: string;
 		try {
-			targetPath = await skillTargetPath(url, skills, false);
+			targetPath = await skillTargetPath(url, skills, false, false);
 		} catch (error) {
 			if (!(error instanceof UnknownSkillError)) throw error;
 			// info 已加载技能恒优先；否则取 MCP server 在同一 URI 上广播的资源
@@ -233,20 +242,14 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 		const skills = context?.skills ?? processSkills;
 		let targetPath: string;
 		try {
-			targetPath = await skillTargetPath(url, skills, options?.directory === true);
+			targetPath = await skillTargetPath(url, skills, options?.directory === true, options?.create === true);
 		} catch (error) {
 			// info 未知名但 MCP 可用：交由 resolve 的 MCP 兜底结算（locate 未知即 null）
 			if (error instanceof UnknownSkillError && !options?.localOnly && getMcpResourceProvider()) return null;
 			throw error;
 		}
 		if (options?.create) {
-			// info 写目标校验：创建必然留在技能基目录内（防悬空 symlink 逃逸）
-			const skill = skills.find(
-				(candidate) => candidate.name === (url.rawHost || url.hostname) || candidate.name.startsWith(`${url.rawHost || url.hostname}/`),
-			);
-			if (skill) {
-				await ensureCreatableWithinRoot(targetPath, path.resolve(skill.baseDir), 'skill', url.href);
-			}
+			// info 写目标校验已在 skillTargetPath 内完成（containRoot 包含 / 悬空 symlink 拒绝）
 			return targetPath;
 		}
 		try {

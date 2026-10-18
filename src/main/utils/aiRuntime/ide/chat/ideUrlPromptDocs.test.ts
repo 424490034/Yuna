@@ -10,6 +10,8 @@ import {
 	AGENT_PROMPT_DOC,
 	PROC_PROMPT_DOC,
 	LOCAL_PROMPT_DOC,
+	IDE_PROMPT_DOC,
+	SSH_PROMPT_DOC,
 	SCHEME_PROMPT_DOCS,
 } from './ideUrlPromptDocs';
 import type { ResolveContext } from './ideUrlRouterTypes';
@@ -24,6 +26,14 @@ describe('promptDoc 文档面', () => {
 		expect(AGENT_PROMPT_DOC).toContain('agent://<taskId>');
 		expect(PROC_PROMPT_DOC).toContain('proc://<id>/kill');
 		expect(LOCAL_PROMPT_DOC).toContain('local://<path>');
+	});
+
+	it('多行文档面无字面反斜杠 n（防 join 笔误回归）', () => {
+		for (const entry of SCHEME_PROMPT_DOCS) {
+			expect(entry.doc).not.toContain('\\n');
+		}
+		expect(IDE_PROMPT_DOC).toContain('\n');
+		expect(SSH_PROMPT_DOC).toContain('\n');
 	});
 
 	it('注册表：11 个 scheme 在列；xd:// 与 attachment:// 刻意缺席', () => {

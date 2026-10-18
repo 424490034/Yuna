@@ -63,12 +63,17 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(section).toContain('→ xd://mcp__fs__write_file');
 	});
 
-	it('docs 段：空挂载返回空串（无设备不产段）', () => {
+	it('docs 段：空挂载仅出 scheme 文档面（skill:// 等不依赖设备）；无设备清单', () => {
 		const tools = { read: makeXdevTool({ name: 'read' }) as unknown as IdeToolEntryLike };
 		const runtime = buildIdeXdevRuntime(tools, { threadId: 't-docs' });
 		if (!runtime) throw new Error('runtime 缺失');
-		// info read 是传输工具：全 essential 集零挂载 → 空段
-		expect(buildXdevDocsSection(runtime)).toBe('');
+		// info read 是传输工具：全 essential 集零挂载 → 无设备清单/目录段
+		const section = buildXdevDocsSection(runtime);
+		expect(section).not.toContain('## xd:// 工具设备');
+		expect(section).not.toContain('Additional devices');
+		// info scheme 文档面恒产（mcp://local:// 等无门禁 scheme 不依赖设备挂载）
+		expect(section).toContain('### 内部 URL 资源');
+		expect(section).toContain('local://');
 	});
 
 	it('docs 段：inline 模式内联设备文档（预算由 xdevCore 常量约束）', () => {

@@ -560,18 +560,21 @@ function buildInMemoryTransport(config: McpServerConfig): Transport {
 
 // info 根据配置创建对应的 Transport
 // info typeOverride 用于传输层降级重试时覆盖配置类型
+// info authProvider 透传：远程 transport（sse/streamableHttp）挂 provider 后 SDK 在 401 时
+// info 自动用缓存 token/refresh_token 刷新（会话中凭据自愈，无需用户交互）
 export async function createTransport(
   config: McpServerConfig,
   typeOverride?: McpTransportType,
+  authProvider?: OAuthClientProvider,
 ): Promise<Transport> {
   const type = typeOverride ?? config.transport;
   switch (type) {
     case 'stdio':
       return buildStdioTransport(config);
     case 'sse':
-      return buildSseTransport(config);
+      return buildSseTransport(config, authProvider);
     case 'streamableHttp':
-      return buildStreamableHttpTransport(config);
+      return buildStreamableHttpTransport(config, authProvider);
     case 'inMemory':
       return buildInMemoryTransport(config);
     default:

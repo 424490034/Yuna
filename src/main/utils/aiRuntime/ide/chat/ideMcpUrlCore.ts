@@ -226,8 +226,40 @@ async function settleCatalogs(provider: McpResourceProvider, uri: string, exact:
 }
 
 /**
+ * abort 传播等待：signal 中止即 reject（AbortError），否则透传 promise 结算。
+ * settleCatalogs 永不 reject，故唯一需要吞掉的拒绝是超时预算耗尽——
+ * abort 不在其中（中止的读取立即向上终止）。
+ * @param signal 中止信号
+ * @param settling 目录结算 promise（已按需包超时）
+ */
+async function waitForSettle(signal: AbortSignal | undefined, settling: Promise<void>): Promise<void> {
+	if (!signal) {
+		await settling;
+		return;
+	}
+	if (signal.aborted) {
+		throw new Error('aborted');
+	}
+	await new Promise<void>((resolve, reject) => {
+		const onAbort = (): void => reject(new Error('aborted'));
+		signal.addEventListener('abort', onAbort, { once: true });
+		settling.then(
+			() => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			},
+			(error) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(error);
+			},
+		);
+	});
+}
+
+/**
  * 读取 url 指向的 MCP 资源。挂起连接与目录加载就绪后仍无 server 广播时 undefined。
- * 投机调用传 waitMs 封顶等待（timeout:0 的 server 等待永不结束）。
+ * 投机调用传 waitMs 封顶等待（timeout:0 的 server 等待永不结束）；
+ * abort 即向上终止（settle 等待与资源读取均不吞中止信号）。
  * @param provider 资源提供方
  * @param url 已解析 URL
  * @param options 读取选项
@@ -242,25 +274,13 @@ export async function readMcpResource(
 	const uri = extractResourceUri(url);
 	let targetServer = resolveTargetServer(provider, uri, exact);
 	if (!targetServer) {
-		// info 先查已连目录，再等晚到 server 复查；waitMs 封顶预算（settle 不 reject）
+		// info 先查已连目录，再等晚到 server 复查；waitMs 封顶预算（超时吞掉，abort 上抛）
 		const settling = settleCatalogs(provider, uri, exact);
 		const budgeted =
-			waitMs === undefined ? settling : Promise.race([settling, new Promise((resolve) => setTimeout(resolve, waitMs))]);
-		await new Promise<void>((resolve, reject) => {
-			const onAbort = (): void => reject(new Error('aborted'));
-			if (signal?.aborted) return onAbort();
-			signal?.addEventListener('abort', onAbort, { once: true });
-			budgeted.then(
-				() => {
-					signal?.removeEventListener('abort', onAbort);
-					resolve();
-				},
-				(error) => {
-					signal?.removeEventListener('abort', onAbort);
-					reject(error);
-				},
-			);
-		}).catch(() => {});
+			waitMs === undefined
+				? settling
+				: Promise.race([settling, new Promise<void>((resolve) => setTimeout(resolve, waitMs))]).catch(() => {});
+		await waitForSettle(signal, budgeted);
 		targetServer = resolveTargetServer(provider, uri, exact);
 	}
 	if (!targetServer) return undefined;

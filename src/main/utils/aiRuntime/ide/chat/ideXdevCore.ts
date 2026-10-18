@@ -16,6 +16,7 @@
  */
 import { jsonSchemaToTypeScript } from './ideXdevSchemaRender';
 import { XD_URL_PREFIX, stripXdUrlPrefix } from './ideToolLoadModeCore';
+import { resolveMcpToolAlias } from '../../core/tools/mcp/mcpToolsCore';
 import type { UrlToolTier } from './ideUrlRouterTypes';
 
 /**
@@ -396,13 +397,20 @@ function compileInlineGlobs(patterns: readonly string[]): RegExp[] {
 /**
  * 通过规范会话映射解析任意激活工具（挂载 ∪ 顶层激活并集）。
  * 顶层工具同样可经 write xd://<name> 派发。
+ * 精确未命中时走 MCP 工具名别名解析（模型常按双下划线拼名；
+ * 唯一命中才采纳，歧义保持 undefined 维持可恢复的 not found）。
  * @param state 设备状态
  * @param name 规范设备名
  * @returns 设备实例；未激活时 undefined
  */
 export function resolveXdevTool(state: XdevState, name: string): XdevToolInstance | undefined {
-	if (!state.mountedNames.has(name) && !state.isActive(name)) return undefined;
-	return state.tools.get(name);
+	if (state.mountedNames.has(name) || state.isActive(name)) {
+		return state.tools.get(name);
+	}
+	// info MCP 工具名别名解析：单下划线注册名对双下划线拼写漂移的恢复（每 __ 试作边界重铸）
+	return resolveMcpToolAlias(name, (candidate) =>
+		(state.mountedNames.has(candidate) || state.isActive(candidate)) ? state.tools.get(candidate) : undefined,
+	);
 }
 
 /**

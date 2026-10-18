@@ -136,3 +136,88 @@ describe('read/write 协议路由分流', () => {
 		}
 	});
 });
+
+describe('edit URL 目标解析', () => {
+	it('非 URL 目标返回双 null（走原管道）', async () => {
+		const { resolveInternalUrlEditTarget } = await import('./ideUrlDispatch');
+		const resolution = await resolveInternalUrlEditTarget('src/a.ts');
+		expect(resolution.error).toBeNull();
+		expect(resolution.path).toBeNull();
+	});
+
+	it('local:// file-backed 目标解析为落盘路径（含 create）', async () => {
+		const env = await makeEnv();
+		try {
+			const { resolveInternalUrlEditTarget } = await import('./ideUrlDispatch');
+			const resolution = await resolveInternalUrlEditTarget('local://notes.md', {
+				cwd: env.root,
+				sessionId: 't1',
+				session: env.session,
+				localProtocolOptions: { sessionId: 't1', overrideRoot: env.root },
+			});
+			expect(resolution.error).toBeNull();
+			expect(resolution.path).toBe(path.join(env.root, 'notes.md'));
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+
+	it('行选择器拒绝（edit 面向整文件）', async () => {
+		const env = await makeEnv();
+		try {
+			const { resolveInternalUrlEditTarget } = await import('./ideUrlDispatch');
+			const resolution = await resolveInternalUrlEditTarget('local://notes.md:1-20', {
+				cwd: env.root,
+				sessionId: 't1',
+				session: env.session,
+				localProtocolOptions: { sessionId: 't1', overrideRoot: env.root },
+			});
+			expect(resolution.error).toContain('does not accept the trailing selector');
+			expect(resolution.path).toBeNull();
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('URL 作用域搜索', () => {
+	it('非 URL 目标返回 null（走原管道）', async () => {
+		const { searchInternalUrlScope } = await import('./ideUrlDispatch');
+		expect(await searchInternalUrlScope('src/a.ts', () => true)).toBeNull();
+	});
+
+	it('未注册 scheme 返回 null（走原管道诊断）', async () => {
+		const { searchInternalUrlScope } = await import('./ideUrlDispatch');
+		expect(await searchInternalUrlScope('custom://x', () => true)).toBeNull();
+	});
+
+	it('ide:// 可枚举作用域：内容匹配命中并返回 URL+正文', async () => {
+		IdeUrlRouter.resetForTests();
+		const { IdeBuiltinDocsUrlHandler } = await import('./ideBuiltinDocsUrlCore');
+		IdeUrlRouter.instance().register(new IdeBuiltinDocsUrlHandler());
+		try {
+			const { searchInternalUrlScope } = await import('./ideUrlDispatch');
+			const result = await searchInternalUrlScope('ide://', (url, content) => {
+				expect(typeof url).toBe('string');
+				return content.includes('skill://');
+			});
+			expect(result).not.toBeNull();
+			expect(result).toContain('ide://');
+		} finally {
+			IdeUrlRouter.resetForTests();
+		}
+	});
+
+	it('ide:// 无命中返回统计文案', async () => {
+		IdeUrlRouter.resetForTests();
+		const { IdeBuiltinDocsUrlHandler } = await import('./ideBuiltinDocsUrlCore');
+		IdeUrlRouter.instance().register(new IdeBuiltinDocsUrlHandler());
+		try {
+			const { searchInternalUrlScope } = await import('./ideUrlDispatch');
+			const result = await searchInternalUrlScope('ide://', () => false);
+			expect(result).toContain('No matches in ide://');
+		} finally {
+			IdeUrlRouter.resetForTests();
+		}
+	});
+});

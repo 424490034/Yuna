@@ -55,10 +55,9 @@ export function createIdeMcpResourceProvider(): McpResourceProvider {
 				catalogCache.set(name, { resources: [], templates: [] });
 			}
 		},
-		/** 读单 server 指定 URI 资源；无内容时 undefined */
+		/** 读单 server 指定 URI 资源；abort signal 贯穿到传输层（中止即取消在途读取）；无内容时 undefined */
 		async readServerResource(name: string, uri: string, options?: { signal?: AbortSignal }) {
-			void options;
-			const content = await McpClientRuntime.readResource(name, uri);
+			const content = await McpClientRuntime.readResource(name, uri, { signal: options?.signal });
 			// info readResource 返回单资源；contents 多块平铺兼容
 			const blocks = content.contents ?? [
 				{ uri: content.uri, mimeType: content.mimeType, text: content.text, blob: content.blob },

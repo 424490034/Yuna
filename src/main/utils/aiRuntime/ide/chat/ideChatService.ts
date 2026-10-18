@@ -95,8 +95,9 @@ import {
   createKbGrepToolEntry,
 } from '../../core/tools/builtins/KnowledgeSearchTool';
 import { createKbReadToolEntry } from '../../core/tools/builtins/KnowledgeReadTool';
-import { buildToolName } from '../../core/tools/mcp/mcpTools';
+import { createMcpToolName } from '../../core/tools/mcp/mcpTools';
 import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantMcpTools';
+import { isIdeUrlTarget, searchInternalUrlScope } from './ideUrlDispatch';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig } from '../../mcp/types';
@@ -2154,6 +2155,8 @@ async function scanSkillsFromRoot(
         skillDir: path.join(skillsRoot, slug),
         ...(meta.name ? { name: meta.name } : {}),
         ...(meta.description ? { description: meta.description } : {}),
+        // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
+        ...(meta.hide === true ? { hide: true } : {}),
       });
     } catch {
       continue;
@@ -3717,6 +3720,16 @@ export async function buildIdeToolSet(
         pattern: string;
         path?: string;
       }): Promise<string> => {
+        // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开通配匹配
+        if (input.path && isIdeUrlTarget(input.path.trim())) {
+          const urlScope = await searchInternalUrlScope(input.path, (url, content) => {
+            // info glob 语义：路径通配（编译失败回退包含判定）
+            const escaped = input.pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '⟪GLOBSTAR⟫').replace(/\*/g, '[^/]*').replace(/\?/g, '.').replace(/⟪GLOBSTAR⟫/g, '.*');
+            const re = new RegExp(`^${escaped}$`, 'i');
+            return re.test(url) || url.includes(input.pattern);
+          });
+          if (urlScope !== null) return urlScope;
+        }
         // info 点开头目录纳入枚举（glob 忽略语义）
         // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
@@ -3822,6 +3835,19 @@ export async function buildIdeToolSet(
         type?: string;
         glob?: string;
       }): Promise<string> => {
+        // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开内容正则检索
+        if (input.path && isIdeUrlTarget(input.path.trim())) {
+          const re = new RegExp(input.pattern, input.case === false ? 'i' : '');
+          const urlScope = await searchInternalUrlScope(
+            input.path,
+            (url, content) => re.test(content),
+            {
+              cwd: workspaceRoot,
+              sessionId: threadId,
+            },
+          );
+          if (urlScope !== null) return urlScope;
+        }
         // info 30s 墙钟超时与结果输出预算（与既有 grep 语义一致）
         const GREP_RG_TIMEOUT_MS = 30_000;
         const GREP_RG_OUTPUT_MAX_CHARS = 20_000;
@@ -8061,7 +8087,7 @@ export async function buildIdeToolSet(
         props && typeof props === 'object'
           ? Object.keys(props).join(', ')
           : '（无参数）';
-      const fullName = buildToolName(server.name, mcpTool.name);
+      const fullName = createMcpToolName(server.name, mcpTool.name);
       // info 命名碰撞检测（server 名含 __ / 跨 server 消毒后同名时产生）：warn 留痕，
       // 静默覆盖会让先注册工具无解释消失且执行路由到错误 server
       if (set[fullName]) {
@@ -8193,14 +8219,15 @@ export async function buildIdeToolSet(
           const rawQuery = input.query.trim().toLowerCase();
           const terms = rawQuery.split(/\s+/).filter(Boolean);
           const limit = Math.min(12, Math.max(1, Math.floor(input.limit ?? 8)));
+          // info server 片段过滤：兼容双下划线（mcp__<server>__）与单下划线（mcp__<server>_）注册命名
+          const serverFilter = input.server ? input.server.toLowerCase() : null;
+          const serverPrefixMatch = (name: string): boolean => {
+            if (!serverFilter) return true;
+            const lower = name.toLowerCase();
+            return lower.startsWith(`mcp__${serverFilter}__`) || lower.startsWith(`mcp__${serverFilter}_`);
+          };
           const scored = registeredMcpMeta
-            .filter(
-              (m) =>
-                !input.server ||
-                m.name
-                  .toLowerCase()
-                  .includes(`mcp__${input.server.toLowerCase()}__`),
-            )
+            .filter((m) => serverPrefixMatch(m.name))
             .map((m) => {
               const name = m.name.toLowerCase();
               const text =

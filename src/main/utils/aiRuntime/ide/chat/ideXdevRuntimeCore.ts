@@ -389,6 +389,8 @@ interface SkillLike {
 	skillBaseDirAbs?: string;
 	/** 插件包根（PluginSkillItem；containRoot 来源） */
 	pluginRootAbs?: string;
+	/** 隐藏技能（不进模型索引；skill:// 仍可寻址） */
+	hide?: boolean;
 }
 
 /**
@@ -412,6 +414,8 @@ export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] 
 			baseDir,
 			// info 插件技能包裹根（插件包根；解析目标必须落在其中）
 			...(skill.pluginRootAbs ? { containRoot: skill.pluginRootAbs.replace(/\\/g, '/') } : {}),
+			// info hide 透传：隐藏技能不进模型清单，但仍可经 skill:// 寻址
+			...(skill.hide === true ? { hide: true } : {}),
 		});
 	}
 	setProcessSkills(metas);
@@ -489,26 +493,32 @@ export function createDeviceOnlyWriteTransport(
  * 3. 内部 URL scheme 文档面（skill://memory:// 等 promptDoc 行，门禁过滤）
  * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限）
  *
- * 空挂载返回空串（无设备不产段——`rendered.includes('xd://')` 认领语义）。
+ * 空挂载且有 scheme 文档面时仅产出文档面（skill:// 等 scheme 独立于设备挂载，
+ * 只要装配侧有可读技能就应广告——对照上游「无设备也能读技能」语义）；
+ * 空挂载且无文档面返回空串（`rendered.includes('xd://')` 认领语义不变）。
  * @param runtime 轮次装配运行时
- * @returns system 段文本；无挂载设备时空串
+ * @returns system 段文本；空挂载且无文档面时空串
  */
 export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	const { state, settings, mcpGuidance } = runtime;
-	// info 空挂载：不产段（与「渲染产物真含 xd:// 才认领」语义一致）
-	if (state.mountedNames.size === 0) return '';
-	// info 设备清单（发现主入口）
-	const listing = xdevListing(state);
-	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
-	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
-	const docsRendered = renderXdevPromptDocs(docsPlan);
 	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
 	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
+	// info 独立于设备挂载先算：空挂载时文档面仍可产段（skill:// 不依赖设备）
 	const schemeHost = buildSchemeHost(runtime.sessionFacts, {
 		skills: getProcessSkills(),
 		rules: getProcessRules(),
 	} as ResolveContext);
 	const schemeDocs = IdeUrlRouter.instance().describe(schemeHost);
+	// info 空挂载：设备清单/目录/MCP 投影不产段；有 scheme 文档面时仅出文档面
+	if (state.mountedNames.size === 0) {
+		if (schemeDocs.length === 0) return '';
+		return ['### 内部 URL 资源', '', ...schemeDocs].join('\n');
+	}
+	// info 设备清单（发现主入口）
+	const listing = xdevListing(state);
+	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
+	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
+	const docsRendered = renderXdevPromptDocs(docsPlan);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',

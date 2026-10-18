@@ -19,18 +19,24 @@ export interface McpOAuthClientProviderOptions {
   serverUrlHash: string;
   // info OAuth 回调 URL(由 CallbackServer 提供)
   callbackUrl: string;
+  // info 静默模式：redirectToAuthorization 抛错替代弹浏览器（自动重连路径不允许用户交互）
+  silent?: boolean;
 }
 
 // info MCP OAuth 客户端 Provider
 export class McpOAuthClientProvider implements OAuthClientProvider {
   private storage: ElectronOAuthStorage;
   public readonly callbackUrl: string;
+  // info 静默模式（自动重连路径：401 时 SDK 调 redirectToAuthorization 前会先尝试 refresh，
+  // info 真要弹浏览器说明需要交互授权——静默路径直接抛错交由上层判定）
+  private silent: boolean;
   // info OAuth state（防 CSRF：SDK 下发到授权 URL，回调服务器据此强校验）
   private oauthState: string | null = null;
 
   constructor(options: McpOAuthClientProviderOptions) {
     this.storage = new ElectronOAuthStorage(options.serverUrlHash);
     this.callbackUrl = options.callbackUrl;
+    this.silent = options.silent === true;
   }
 
   // info 生成/返回 OAuth state（SDK 构建授权 URL 时调用，同一轮授权复用同一值）
@@ -84,7 +90,11 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   }
 
   // info 打开浏览器引导用户授权
+  // info 静默模式抛错：自动重连路径禁止交互（SDK 捕获后连接失败，交由上层决定是否走完整授权流程）
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
+    if (this.silent) {
+      throw new Error('silent OAuth provider requires interactive authorization');
+    }
     const url = authorizationUrl.toString();
     aiLogger.info(`[OAuthProvider] 打开浏览器进行 OAuth 授权: ${url}`);
     await shell.openExternal(url);

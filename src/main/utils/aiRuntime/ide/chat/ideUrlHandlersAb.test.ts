@@ -82,6 +82,27 @@ describe('mcp:// handler', () => {
 		const resource = await readMcpResource(provider, parseInternalUrl('mcp://missing://x'), { waitMs: 50 });
 		expect(resource).toBeUndefined();
 	});
+
+	it('readMcpResource：abort 立即向上终止（不吞中止；signal 贯穿 provider）', async () => {
+		const controller = new AbortController();
+		const seenSignals: Array<AbortSignal | undefined> = [];
+		const provider = makeProvider({
+			// info 模拟挂起连接永不就绪：等待必须靠 abort 终止而非预算
+			waitForPendingConnections: () => new Promise(() => undefined),
+			readServerResource: async (name, uri, options) => {
+				seenSignals.push(options?.signal);
+				return { contents: [{ text: `content of ${uri} from ${name}` }] };
+			},
+		});
+		// info 目录未命中 → settle 等待中 abort → 直接 reject 'aborted'（不再续走读取）
+		const pending = readMcpResource(provider, parseInternalUrl('mcp://missing://x'), {
+			signal: controller.signal,
+		});
+		controller.abort();
+		await expect(pending).rejects.toThrow(/aborted/);
+		// info provider 读取路径未触达（abort 发生在 settle 等待段）
+		expect(seenSignals).toHaveLength(0);
+	});
 });
 
 describe('rule:// handler', () => {
