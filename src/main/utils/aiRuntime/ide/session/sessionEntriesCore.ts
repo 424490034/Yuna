@@ -1,0 +1,214 @@
+// info 会话 entry 类型与树：判别联合 + parentId 链推断 leaf/branch
+import type { SessionEntryBase } from './sessionJsonlCore';
+
+// info entry 基类
+interface EntryBase {
+  // info entry id
+  id: string;
+  // info 父 entry id（根为 null）
+  parentId?: string | null;
+  // info 时间戳
+  timestamp: number;
+}
+
+// info 消息 entry
+export interface MessageEntry extends EntryBase {
+  // info 判别
+  kind: 'message';
+  // info 角色
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  // info 正文
+  content: string;
+  // info 状态标注
+  status?: string;
+}
+
+// info 模型用量 entry（activeLeafId 参与 leaf 推断）
+export interface ModelUsageEntry extends EntryBase {
+  // info 判别
+  kind: 'model_usage';
+  // info 活动 leaf id
+  activeLeafId?: string;
+}
+
+// info 思考档位变更
+export interface ThinkingLevelChangeEntry extends EntryBase {
+  // info 判别
+  kind: 'thinking_level_change';
+  // info 档位
+  level: string;
+}
+
+// info 模型变更
+export interface ModelChangeEntry extends EntryBase {
+  // info 判别
+  kind: 'model_change';
+  // info 模型 id
+  modelId: string;
+}
+
+// info 压缩 entry（非破坏性：摘要 + 首个保留 entry）
+export interface CompactionEntry extends EntryBase {
+  // info 判别
+  kind: 'compaction';
+  // info 摘要
+  summary: string;
+  // info 首个保留 entry id
+  firstKeptEntryId: string;
+  // info 压缩前 token 数
+  tokensBefore: number;
+}
+
+// info 分支摘要 entry
+export interface BranchSummaryEntry extends EntryBase {
+  // info 判别
+  kind: 'branch_summary';
+  // info 摘要
+  summary: string;
+}
+
+// info 重置边界 entry
+export interface ResetBoundaryEntry extends EntryBase {
+  // info 判别
+  kind: 'reset_boundary';
+}
+
+// info 自定义 entry
+export interface CustomEntry extends EntryBase {
+  // info 判别
+  kind: 'custom';
+  // info 载荷
+  data?: unknown;
+}
+
+// info 自定义消息 entry
+export interface CustomMessageEntry extends EntryBase {
+  // info 判别
+  kind: 'custom_message';
+  // info 角色
+  role: 'user' | 'assistant';
+  // info 正文
+  content: string;
+}
+
+// info 标签 entry
+export interface LabelEntry extends EntryBase {
+  // info 判别
+  kind: 'label';
+  // info 标签
+  label: string;
+}
+
+// info 标题变更 entry
+export interface TitleChangeEntry extends EntryBase {
+  // info 判别
+  kind: 'title_change';
+  // info 标题
+  title: string;
+}
+
+// info 模式变更 entry
+export interface ModeChangeEntry extends EntryBase {
+  // info 判别
+  kind: 'mode_change';
+  // info 模式
+  mode: string;
+}
+
+// info 会话 entry 判别联合
+export type SessionEntry =
+  | MessageEntry
+  | ModelUsageEntry
+  | ThinkingLevelChangeEntry
+  | ModelChangeEntry
+  | CompactionEntry
+  | BranchSummaryEntry
+  | ResetBoundaryEntry
+  | CustomEntry
+  | CustomMessageEntry
+  | LabelEntry
+  | TitleChangeEntry
+  | ModeChangeEntry;
+
+// info 会话消息最小形状（history:// 与压缩消费）
+export interface SessionChatMessage {
+  // info 角色
+  role: string;
+  // info 正文
+  content: string;
+  // info 状态标注
+  status?: string;
+}
+
+// info 索引 entry id → entry
+function indexById(entries: readonly SessionEntry[]): Map<string, SessionEntry> {
+  const map = new Map<string, SessionEntry>();
+  for (const entry of entries) {
+    map.set(entry.id, entry);
+  }
+  return map;
+}
+
+// info 推断 leaf：优先末条 model_usage.activeLeafId，否则末条 entry id
+export function inferLeaf(entries: readonly SessionEntry[]): string | undefined {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind === 'model_usage' && entry.activeLeafId) {
+      return entry.activeLeafId;
+    }
+  }
+  return entries.length > 0 ? entries[entries.length - 1].id : undefined;
+}
+
+// info 从 leaf 回溯到 fromId（含）并转为时间正序
+export function buildBranch(entries: readonly SessionEntry[], fromId?: string): SessionEntry[] {
+  if (entries.length === 0) {
+    return [];
+  }
+  const byId = indexById(entries);
+  const leafId = inferLeaf(entries);
+  if (!leafId) {
+    return [];
+  }
+  const chain: SessionEntry[] = [];
+  let cursor: string | null | undefined = leafId;
+  const guard = new Set<string>();
+  while (cursor && !guard.has(cursor)) {
+    guard.add(cursor);
+    const entry = byId.get(cursor);
+    if (!entry) {
+      break;
+    }
+    chain.push(entry);
+    if (entry.id === fromId) {
+      break;
+    }
+    cursor = entry.parentId;
+  }
+  return chain.reverse();
+}
+
+// info entry 序列 → 消息序列（仅 message，按 branch 顺序）
+export function entriesToMessages(entries: readonly SessionEntry[]): SessionChatMessage[] {
+  const branch = buildBranch(entries);
+  const out: SessionChatMessage[] = [];
+  for (const entry of branch) {
+    if (entry.kind === 'message' || entry.kind === 'custom_message') {
+      out.push({
+        role: entry.role,
+        content: entry.content,
+        ...('status' in entry && typeof entry.status === 'string' ? { status: entry.status } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+// info entry 是否为合法判别联合成员（形状守卫；读盘容错用）
+export function isSessionEntry(value: unknown): value is SessionEntry {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const shaped = value as Partial<SessionEntryBase>;
+  return typeof shaped.id === 'string' && typeof shaped.timestamp === 'number' && typeof shaped.kind === 'string';
+}

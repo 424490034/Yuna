@@ -38,6 +38,63 @@ const MEMORY_NAMESPACE = 'root';
 const ID_UNADDRESSABLE =
 	'memory://<id> 形态在当前记忆后端下不可寻址。请用 memory://root/<path> 读取记忆文件，或用 memory_read 工具按索引文件名读取。';
 
+/** hindsight 后端的纠正指引（无本地可寻址文件） */
+const HINDSIGHT_GUIDANCE =
+	'当前为 hindsight 记忆后端：memory://<id> 不可直接寻址。请用记忆召回工具按查询检索，或在设置中切换 memory.backend。';
+
+/** 记忆后端寻址提供方缝（装配侧注入；默认 local 文件后端） */
+export interface MemoryUrlProvider {
+	/** 当前记忆后端 id */
+	backendId(): string;
+	/** mnemopi 按 id 作用域查找（命中返回内容；未命中 undefined） */
+	findById?(cwd: string, id: string): Promise<string | undefined>;
+	/** 当前后端可见的 id 候选（complete 用） */
+	listIds?(cwd: string): Promise<string[]>;
+}
+
+/** 进程级提供方（装配侧注入） */
+let memoryUrlProvider: MemoryUrlProvider | undefined;
+
+/**
+ * 注入记忆后端寻址提供方。
+ * @param provider 提供方实现
+ */
+export function setMemoryUrlProvider(provider: MemoryUrlProvider | undefined): void {
+	memoryUrlProvider = provider;
+}
+
+/** 当前记忆后端 id（未注入时按 local 文件后端） */
+function currentBackendId(): string {
+	return memoryUrlProvider?.backendId() ?? 'local';
+}
+
+/** 解析 `memory://<id>` 命名空间（多后端：mnemopi 作用域查找 / hindsight 指引 / local 拒绝） */
+async function resolveIdNamespace(id: string, context?: ResolveContext): Promise<InternalResource> {
+	const backend = currentBackendId();
+	if (backend === 'hindsight') {
+		throw new Error(HINDSIGHT_GUIDANCE);
+	}
+	if (backend === 'mnemopi') {
+		const cwd = context?.cwd;
+		if (!cwd) {
+			throw new Error('memory:// 需要调用方工作区上下文（cwd）以定位记忆 bank。');
+		}
+		const content = await memoryUrlProvider?.findById?.(cwd, id);
+		if (content === undefined) {
+			throw new Error(`mnemopi 未命中记忆 id：${id}。可用 id 见 complete 候选。`);
+		}
+		return {
+			url: `memory://${id}`,
+			content,
+			contentType: 'text/plain',
+			size: Buffer.byteLength(content, 'utf-8'),
+			shape: 'value',
+			immutable: true,
+		};
+	}
+	throw new Error(`${ID_UNADDRESSABLE}（收到 namespace: ${id}）`);
+}
+
 /**
  * 记忆根解析：调用方上下文 cwd（工作区根） → `<cwd>/.yuna/memory`。
  * 多会话正确性：根钉到发起调用的会话 cwd，子代理与主会话可不同根。
@@ -167,6 +224,16 @@ export class IdeMemoryUrlHandler implements ProtocolHandler {
 	 * @returns 资源
 	 */
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+		// info 多后端：非 root 命名空间按 id 形态分派（mnemopi 作用域查找 / hindsight 指引 / local 拒绝）
+		const namespace = url.rawHost || url.hostname;
+		if (namespace && namespace !== MEMORY_NAMESPACE) {
+			return resolveIdNamespace(namespace, context);
+		}
+		// info root 门禁：仅 local 文件后端可读 root
+		const backend = currentBackendId();
+		if (backend !== 'local') {
+			throw new Error(`memory://root 仅在 local 记忆后端可读（当前后端：${backend}）。`);
+		}
 		const memoryRoot = memoryRootForContext(context);
 		const resource = await tryResolveInRoot(url, memoryRoot);
 		if (resource) return resource;
@@ -181,6 +248,10 @@ export class IdeMemoryUrlHandler implements ProtocolHandler {
 	 * @returns 本地路径；未命中 null
 	 */
 	async locate(url: InternalUrl, context?: ResolveContext, options?: LocateOptions): Promise<string | null> {
+		// info 非 root 命名空间 / 非 local 后端：无本地承载文件
+		const namespace = url.rawHost || url.hostname;
+		if (namespace && namespace !== MEMORY_NAMESPACE) return null;
+		if (currentBackendId() !== 'local') return null;
 		const memoryRoot = memoryRootForContext(context);
 		const located = await locateInRoot(url, memoryRoot, options?.directory === true);
 		return located?.real ?? null;
@@ -214,6 +285,13 @@ export class IdeMemoryUrlHandler implements ProtocolHandler {
 	 * @returns 候选列表
 	 */
 	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string }>> {
+		// info mnemopi 后端：列出作用域记忆 id 候选
+		if (currentBackendId() === 'mnemopi') {
+			const cwd = context?.cwd;
+			if (!cwd) return [];
+			const ids = (await memoryUrlProvider?.listIds?.(cwd)) ?? [];
+			return ids.map((id) => ({ value: id }));
+		}
 		let memoryRoot: string;
 		try {
 			memoryRoot = memoryRootForContext(context);

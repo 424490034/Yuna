@@ -8,6 +8,7 @@
 import type {
 	LocalProtocolOptions,
 	ResolveContext,
+	SessionBranchEntry,
 	UrlAttachmentMeta,
 	UrlSkillMeta,
 	UrlToolContext,
@@ -53,6 +54,10 @@ export interface IdeUrlSessionShape {
 	settingsApproval?: boolean;
 	/** 调用会话的子代理深度（cfg:// 写门） */
 	taskDepth?: number;
+	/** 当前会话分支 entry 读取器（history://current/full 数据源） */
+	getSessionBranch?: (threadId: string) => readonly SessionBranchEntry[] | undefined;
+	/** 实验性上下文管理开关（history://current/full 门禁） */
+	experimentalContextManagement?: boolean;
 }
 
 /**
@@ -93,6 +98,8 @@ export function sessionResolveContext(session: IdeUrlSessionShape): ResolveConte
 		skipDirectoryListing: session.skipDirectoryListing,
 		settingsApproval: session.settingsApproval,
 		taskDepth: session.taskDepth,
+		getSessionBranch: session.getSessionBranch,
+		experimentalContextManagement: session.experimentalContextManagement,
 	};
 }
 

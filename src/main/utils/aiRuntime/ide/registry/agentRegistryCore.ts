@@ -140,6 +140,18 @@ export class AgentRegistryCore {
     return true;
   }
 
+  // info 停放 agent（终态保留会话文件供复活；listVisibleTo 不再可见）
+  park(id: string): boolean {
+    return this.setStatus(id, 'parked');
+  }
+
+  // info 复活停放 agent（回 running；未知 id 返回 false）
+  revive(id: string): boolean {
+    const ref = this.refs.get(id);
+    if (!ref) return false;
+    return this.setStatus(id, 'running');
+  }
+
   // info 绑定会话（设置 sessionFile/artifactsDir，刷新活动时间）
   attachSession(id: string, sessionFile: string, artifactsDir?: string | null): boolean {
     const ref = this.refs.get(id);

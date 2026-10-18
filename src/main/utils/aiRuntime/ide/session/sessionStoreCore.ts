@@ -1,0 +1,416 @@
+// info 会话存储核心：JSONL 为权威存储 + 快照迁移/回退（P3.1）
+// info 目录约定 <root>/<workspaceKey>/<threadId>.jsonl；首次把快照消息线性补 parentId 链落盘
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+import {
+  isSessionEntry,
+  type BranchSummaryEntry,
+  type CompactionEntry,
+  type CustomMessageEntry,
+  type MessageEntry,
+  type SessionEntry,
+} from './sessionEntriesCore';
+import { appendEntries, readEntries, writeSessionFile } from './sessionJsonlCore';
+
+// info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
+export interface SessionStoreMessage {
+  // info 消息 id（迁移时作为 entry id）
+  id: string;
+  // info 角色
+  role: string;
+  // info 正文
+  content: string;
+  // info 终态标记
+  status?: string;
+  // info 结构化附加字段（图片/文件引用等）
+  parts?: unknown[];
+  // info 旁注元数据
+  meta?: unknown;
+  // info 轮次用量锚
+  usage?: unknown;
+}
+
+// info 线程元数据（header 与目录归属数据源）
+export interface SessionThreadMeta {
+  // info 工作区键（目录归属）
+  workspaceKey: string;
+  // info 会话标题
+  title: string;
+  // info 创建时间
+  createdAt: number;
+}
+
+// info 存储消息 entry（在 message 基础上保留渲染层附加字段）
+interface StoredMessageEntry extends MessageEntry {
+  // info 结构化附加字段
+  parts?: unknown[];
+  // info 旁注元数据
+  meta?: unknown;
+  // info 轮次用量锚
+  usage?: unknown;
+}
+
+// info 加载结果
+export interface SessionLoadResult {
+  // info 消息序列（当前分支）
+  messages: SessionStoreMessage[];
+  // info entry 序列（磁盘全量）
+  entries: SessionEntry[];
+  // info 数据来源：jsonl=磁盘权威 / snapshot=快照回退
+  source: 'jsonl' | 'snapshot';
+}
+
+// info 路径段清洗（Windows 非法字符归一 + 空值占位）
+function sanitizeSegment(value: string): string {
+  const cleaned = value.replace(/[\\/:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned || '_';
+}
+
+// info 会话文件路径（<root>/<workspaceKey>/<threadId>.jsonl）
+export function sessionFilePath(input: {
+  // info 会话存储根
+  root: string;
+  // info 工作区键
+  workspaceKey: string;
+  // info 线程 id
+  threadId: string;
+}): string {
+  return path.join(input.root, sanitizeSegment(input.workspaceKey), `${sanitizeSegment(input.threadId)}.jsonl`);
+}
+
+// info 快照消息 → 线性 parentId 链 entries（时间戳按基准 + 序号递增）
+export function buildEntriesFromMessages(
+  messages: readonly SessionStoreMessage[],
+  baseTimestamp: number,
+): SessionEntry[] {
+  const entries: SessionEntry[] = [];
+  let prevId: string | null = null;
+  messages.forEach((message, index) => {
+    const id = message.id || `mig-${index}`;
+    const entry: StoredMessageEntry = {
+      id,
+      parentId: prevId,
+      timestamp: baseTimestamp + index,
+      kind: 'message',
+      role: message.role as MessageEntry['role'],
+      content: message.content,
+      ...(message.status ? { status: message.status } : {}),
+      ...(message.parts ? { parts: message.parts } : {}),
+      ...(message.meta !== undefined ? { meta: message.meta } : {}),
+      ...(message.usage !== undefined ? { usage: message.usage } : {}),
+    };
+    entries.push(entry);
+    prevId = id;
+  });
+  return entries;
+}
+
+// info 单条 message/custom_message entry → 存储消息（保留附加字段）
+export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): SessionStoreMessage {
+  const stored = entry as StoredMessageEntry;
+  return {
+    id: entry.id,
+    role: entry.role,
+    content: entry.content,
+    ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
+    ...(stored.parts ? { parts: stored.parts } : {}),
+    ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
+    ...(stored.usage !== undefined ? { usage: stored.usage } : {}),
+  };
+}
+
+// info entry 序列 → 存储消息序列（仅 message/custom_message，保留附加字段）
+function entriesToStoreMessages(entries: readonly SessionEntry[]): SessionStoreMessage[] {
+  const out: SessionStoreMessage[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== 'message' && entry.kind !== 'custom_message') {
+      continue;
+    }
+    out.push(entryToStoreMessage(entry));
+  }
+  return out;
+}
+
+// info 迁移时间基准（缺省当前时间；测试可注入）
+function resolveBaseTimestamp(now: (() => number) | undefined, count: number): number {
+  const base = now ? now() : Date.now();
+  return base - count;
+}
+
+// info 迁移：JSONL 缺失时把快照消息线性补链写入（幂等，已存在直接返回）
+export async function migrateSnapshotToJsonl(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 快照消息
+  messages: readonly SessionStoreMessage[];
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ migrated: boolean; file: string }> {
+  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  try {
+    await fs.access(file);
+    return { migrated: false, file };
+  } catch {
+    // info 文件缺失：执行迁移
+  }
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const entries = buildEntriesFromMessages(input.messages, resolveBaseTimestamp(input.now, input.messages.length));
+  await writeSessionFile(
+    file,
+    {
+      threadId: input.threadId,
+      workspaceKey: input.meta.workspaceKey,
+      title: input.meta.title,
+      createdAt: input.meta.createdAt,
+    },
+    entries,
+  );
+  cacheThreadSessionEntries(input.threadId, entries);
+  return { migrated: true, file };
+}
+
+// info 加载：JSONL 优先，缺失/损坏回退快照
+export async function loadSession(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 快照回退消息
+  snapshotMessages?: readonly SessionStoreMessage[];
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<SessionLoadResult> {
+  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  try {
+    const read = await readEntries(file);
+    const entries: SessionEntry[] = [];
+    for (const raw of read.entries) {
+      if (isSessionEntry(raw)) {
+        entries.push(raw);
+      }
+    }
+    return { messages: entriesToStoreMessages(entries), entries, source: 'jsonl' };
+  } catch {
+    // info 磁盘缺失/损坏：回退内存快照
+    const snapshot = input.snapshotMessages ?? [];
+    return {
+      messages: [...snapshot],
+      entries: buildEntriesFromMessages(snapshot, resolveBaseTimestamp(input.now, snapshot.length)),
+      source: 'snapshot',
+    };
+  }
+}
+
+// info 生成 entry id（短随机后缀，前缀标注种类）
+function makeEntryId(prefix: string): string {
+  return `${prefix}-${randomUUID().slice(0, 8)}`;
+}
+
+// info 确保会话文件存在（缺失时写入 header；历史完整性由调用方先行迁移保证）
+async function ensureSessionFile(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+}): Promise<string> {
+  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  try {
+    await fs.access(file);
+  } catch {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await writeSessionFile(
+      file,
+      {
+        threadId: input.threadId,
+        workspaceKey: input.meta.workspaceKey,
+        title: input.meta.title,
+        createdAt: input.meta.createdAt,
+      },
+      [],
+    );
+  }
+  return file;
+}
+
+// info 读取会话文件 entries（缺失/损坏返回空数组）
+export async function readSessionEntries(file: string): Promise<SessionEntry[]> {
+  try {
+    const read = await readEntries(file);
+    const entries: SessionEntry[] = [];
+    for (const raw of read.entries) {
+      if (isSessionEntry(raw)) {
+        entries.push(raw);
+      }
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+// info 进程级线程 entries 内存缓存（history://current/full 同步数据源）
+const sessionEntriesCache = new Map<string, SessionEntry[]>();
+
+// info 刷新线程 entries 内存缓存（写路径调用；供同步读取器消费）
+export function cacheThreadSessionEntries(threadId: string, entries: readonly SessionEntry[]): void {
+  sessionEntriesCache.set(threadId, [...entries]);
+}
+
+// info 同步读取线程 entries 缓存（未写入过返回 undefined）
+export function getCachedSessionEntries(threadId: string): readonly SessionEntry[] | undefined {
+  return sessionEntriesCache.get(threadId);
+}
+
+// info 追加压缩 entry（非破坏：不裁剪历史；parentId 缺省指向当前末条 entry）
+export async function appendCompactionEntry(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 压缩摘要文本
+  summary: string;
+  // info 首个保留 entry id
+  firstKeptEntryId: string;
+  // info 压缩前 token 数
+  tokensBefore: number;
+  // info 显式父 entry id（缺省取当前末条）
+  parentId?: string | null;
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  const entries = await readSessionEntries(file);
+  const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+  const entry: CompactionEntry = {
+    id: makeEntryId('cmp'),
+    parentId,
+    timestamp: input.now ? input.now() : Date.now(),
+    kind: 'compaction',
+    summary: input.summary,
+    firstKeptEntryId: input.firstKeptEntryId,
+    tokensBefore: input.tokensBefore,
+  };
+  const result = await appendEntries(file, [entry]);
+  cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+  return { id: entry.id, parentId, ok: result.ok };
+}
+
+// info 追加分叉 entry（branch_summary 挂 fromEntryId；后续新消息 parentId 指向本 entry）
+export async function appendBranchEntry(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 分叉起点 entry id（null=从根分叉）
+  fromEntryId: string | null;
+  // info 分叉摘要文本
+  summary?: string;
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  const entry: BranchSummaryEntry = {
+    id: makeEntryId('br'),
+    parentId: input.fromEntryId,
+    timestamp: input.now ? input.now() : Date.now(),
+    kind: 'branch_summary',
+    summary: input.summary ?? '',
+  };
+  const result = await appendEntries(file, [entry]);
+  if (result.ok) {
+    cacheThreadSessionEntries(input.threadId, await readSessionEntries(file));
+  }
+  return { id: entry.id, parentId: input.fromEntryId, ok: result.ok };
+}
+
+// info 追加用户消息 entry（分叉重发用；parentId 缺省指向本 entry 之前末条）
+export async function appendMessageEntry(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 待追加消息
+  message: SessionStoreMessage;
+  // info 显式父 entry id（缺省取当前末条）
+  parentId?: string | null;
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  const entries = await readSessionEntries(file);
+  const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+  const entry: StoredMessageEntry = {
+    id: input.message.id || makeEntryId('msg'),
+    parentId,
+    timestamp: input.now ? input.now() : Date.now(),
+    kind: 'message',
+    role: input.message.role as MessageEntry['role'],
+    content: input.message.content,
+    ...(input.message.status ? { status: input.message.status } : {}),
+    ...(input.message.parts ? { parts: input.message.parts } : {}),
+    ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
+    ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
+  };
+  const result = await appendEntries(file, [entry]);
+  cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+  return { id: entry.id, parentId, ok: result.ok };
+}
+
+// info 统一镜像：把线程当前消息追加缺失部分到 JSONL（按 id 去重，append-only，幂等）
+export async function syncSnapshotToJsonl(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 线程当前消息（权威渲染视图）
+  messages: readonly SessionStoreMessage[];
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ appended: number }> {
+  const file = await ensureSessionFile(input);
+  const entries = await readSessionEntries(file);
+  const seen = new Set(entries.map((e) => e.id));
+  let parentId: string | null = entries.length > 0 ? entries[entries.length - 1].id : null;
+  let appended = 0;
+  for (const message of input.messages) {
+    if (!message.id || seen.has(message.id)) {
+      continue;
+    }
+    const result = await appendMessageEntry({
+      root: input.root,
+      meta: input.meta,
+      threadId: input.threadId,
+      message,
+      parentId,
+      ...(input.now ? { now: input.now } : {}),
+    });
+    if (!result.ok) {
+      break;
+    }
+    seen.add(message.id);
+    parentId = result.id;
+    appended += 1;
+  }
+  if (appended > 0) {
+    cacheThreadSessionEntries(input.threadId, await readSessionEntries(file));
+  }
+  return { appended };
+}

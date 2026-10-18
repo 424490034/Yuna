@@ -18,13 +18,17 @@ import * as fs from 'node:fs/promises';
 import type {
 	InternalResource,
 	InternalUrl,
+	InternalWriteResult,
 	ProtocolHandler,
 	ResolveContext,
 	SchemeSpec,
+	WriteContext,
 } from './ideUrlRouterTypes';
 import { AGENT_PROMPT_DOC } from './ideUrlPromptDocs';
 import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
 import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
+// info IRC 投递回执类型（写投递结果四态）
+import type { IrcDeliveryReceipt } from '../irc/ircBusCore';
 
 /** 子代理任务条目（provider 供给的最小形状） */
 export interface IdeAgentTaskView {
@@ -50,8 +54,23 @@ export interface SubAgentRecordProvider {
 	getTask(taskId: string): IdeAgentTaskView | undefined;
 }
 
+/** IRC 发送提供方缝（装配侧接线；解耦总线/注册表/鉴权链） */
+export interface IrcSendProvider {
+	/** 解析当前调用会话的发送者 agent id */
+	resolveSenderId(context?: ResolveContext | WriteContext): string;
+	/** 鉴权链校验（registry + 启用开关 + taskDepth 门禁） */
+	canSend(senderId: string, context?: ResolveContext | WriteContext): { ok: boolean; error?: string };
+	/** 单目标投递（返回四态回执） */
+	send(from: string, to: string, body: string): Promise<IrcDeliveryReceipt>;
+	/** 广播目标列表（agent://all） */
+	broadcastTargets(senderId: string): string[];
+}
+
 /** 进程级提供方（装配侧注入） */
 let subAgentProvider: SubAgentRecordProvider | undefined;
+
+/** 进程级 IRC 发送提供方（装配侧注入） */
+let ircProvider: IrcSendProvider | undefined;
 
 /**
  * 注入子代理记录提供方。
@@ -59,6 +78,14 @@ let subAgentProvider: SubAgentRecordProvider | undefined;
  */
 export function setSubAgentRecordProvider(provider: SubAgentRecordProvider | undefined): void {
 	subAgentProvider = provider;
+}
+
+/**
+ * 注入 IRC 发送提供方。
+ * @param provider 提供方实现
+ */
+export function setIrcSendProvider(provider: IrcSendProvider | undefined): void {
+	ircProvider = provider;
 }
 
 /**
@@ -160,6 +187,8 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 		backing: 'virtual',
 		selectors: 'lines',
 		immutable: true,
+		// info IRC 写投递：verbatim 原文、coordination 变更类别、read 审批档（对等通信不触发工作区写审批）
+		write: { via: 'handler', payload: 'verbatim', scope: 'coordination', tier: () => 'read' },
 	};
 
 	/** 文档面：恒广告（子代理任务索引恒可用） */
@@ -254,5 +283,38 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	async complete(_query?: string, _context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
 		if (!subAgentProvider) return [];
 		return subAgentProvider.listTasks().map((task) => ({ value: task.id, description: task.title }));
+	}
+
+	/**
+	 * IRC 写投递：`agent://<id>` 单目标 / `agent://all` 广播。
+	 * @param url 已解析 URL
+	 * @param content 消息正文
+	 * @param context 写上下文
+	 * @returns 写结果（回执文本 + details）
+	 */
+	async write(url: InternalUrl, content: string, context?: WriteContext): Promise<InternalWriteResult | void> {
+		if (!ircProvider) {
+			throw new Error('agent:// 写通道未接线（IRC 发送提供方未注入）。');
+		}
+		const sender = ircProvider.resolveSenderId(context);
+		const gate = ircProvider.canSend(sender, context);
+		if (!gate.ok) {
+			return { content: [{ type: 'text', text: gate.error ?? 'IRC 发送被拒绝。' }] };
+		}
+		const target = url.rawHost || url.hostname;
+		// info 广播：向可见对等方全员投递，逐条回执
+		if (target === 'all') {
+			const receipts: IrcDeliveryReceipt[] = [];
+			for (const to of ircProvider.broadcastTargets(sender)) {
+				receipts.push(await ircProvider.send(sender, to, content));
+			}
+			return {
+				content: [{ type: 'text', text: JSON.stringify(receipts) }],
+			};
+		}
+		const receipt = await ircProvider.send(sender, target, content);
+		return {
+			content: [{ type: 'text', text: `[${receipt.outcome}] ${target}${receipt.error ? ` - ${receipt.error}` : ''}` }],
+		};
 	}
 }

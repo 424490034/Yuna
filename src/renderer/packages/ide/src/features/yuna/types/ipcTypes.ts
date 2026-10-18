@@ -412,6 +412,16 @@ type ChatStreamPayloadCore =
 			threadId: string;
 			type: 'queue_dispatched';
 			/** 队列自动派发已在主进程开启新轮（渲染层据此重挂 in-flight 路由并重载消息） */
+	  }
+	| {
+			threadId: string;
+			type: 'irc_relay';
+			/** 发送 agent id */
+			from: string;
+			/** 接收 agent id */
+			to: string;
+			/** 消息正文 */
+			body: string;
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;

@@ -1,0 +1,130 @@
+// info 记忆运行时门面：按设置解析后端并转发操作（P3.3）
+import { resolveMemoryBackend } from './resolveMemoryBackend';
+import type {
+  MemoryBackend,
+  MemoryBackendOperationContext,
+  MemoryBackendSaveInput,
+  MemoryBackendSaveResult,
+  MemoryBackendSearchOptions,
+  MemoryBackendSearchResult,
+  MemoryBackendStatus,
+  MemoryPromptPreparation,
+} from './memoryBackendTypes';
+
+// info 记忆运行时门面（单一后端实例；操作按能力转发）
+export class MemoryRuntimeCore {
+  // info 已解析后端
+  private readonly backend: MemoryBackend;
+
+  constructor(settings?: Record<string, unknown>) {
+    this.backend = resolveMemoryBackend(settings);
+  }
+
+  // info 当前后端 id
+  get id(): string {
+    return this.backend.id;
+  }
+
+  // info 暴露后端实例（需要后端特有钩子时）
+  backendRef(): MemoryBackend {
+    return this.backend;
+  }
+
+  // info 系统提示追加段
+  buildDeveloperInstructions(
+    agentDir: string,
+    cwd: string,
+    settings?: Record<string, unknown>,
+  ): Promise<string | undefined> {
+    return this.backend.buildDeveloperInstructions(agentDir, cwd, settings);
+  }
+
+  // info 清空持久化状态
+  clear(agentDir: string, cwd: string): Promise<void> {
+    return this.backend.clear(agentDir, cwd);
+  }
+
+  // info 立即固化
+  enqueue(agentDir: string, cwd: string): Promise<void> {
+    return this.backend.enqueue(agentDir, cwd);
+  }
+
+  // info 结构化状态（不支持时回落基础常量）
+  status(context: MemoryBackendOperationContext): Promise<MemoryBackendStatus> {
+    if (this.backend.status) {
+      return this.backend.status(context);
+    }
+    return Promise.resolve({
+      backend: this.backend.id,
+      active: this.backend.id !== 'off',
+      writable: false,
+      searchable: false,
+    });
+  }
+
+  // info 显式检索（不支持时回落空结果）
+  search(
+    context: MemoryBackendOperationContext,
+    query: string,
+    options?: MemoryBackendSearchOptions,
+  ): Promise<MemoryBackendSearchResult> {
+    if (this.backend.search) {
+      return this.backend.search(context, query, options);
+    }
+    return Promise.resolve({ backend: this.backend.id, query, count: 0, items: [] });
+  }
+
+  // info 显式保存（不支持时回落空结果）
+  save(context: MemoryBackendOperationContext, input: MemoryBackendSaveInput): Promise<MemoryBackendSaveResult> {
+    if (this.backend.save) {
+      return this.backend.save(context, input);
+    }
+    return Promise.resolve({ backend: this.backend.id, stored: 0 });
+  }
+}
+
+// info 持久化 recall 缓存（key → 稳定字节串；供 prompt 前缀缓存跨轮复用）
+const persistedRecall = new Map<string, string>();
+
+// info 写入持久化 recall（覆盖同 key；内容按调用方给定字节串原样保存）
+export function persistRecall(key: string, content: string): void {
+  persistedRecall.set(key, content);
+}
+
+// info 读取持久化 recall（同一 key 恒返回同一字节串；未命中 undefined）
+export function findPersistedRecall(key: string): string | undefined {
+  return persistedRecall.get(key);
+}
+
+// info 清空持久化 recall（线程删除/后端切换联动）
+export function clearPersistedRecall(): void {
+  persistedRecall.clear();
+}
+
+// info 经代际门提交 recall：仅当准备当前代提交成功才落库（旧代/重复提交拒绝写入）
+export function commitRecall(key: string, preparation: MemoryPromptPreparation, content: string): boolean {
+  if (!preparation.commit()) {
+    return false;
+  }
+  persistRecall(key, content);
+  return true;
+}
+
+// info 固定前缀 token 正则（sk-/ghp_/xoxb- 等常见密钥前缀）
+const PREFIX_TOKEN_RE = /\b(?:sk|pk|ghp|gho|ghs|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g;
+
+// info JWT 三段式正则
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
+
+// info 关键词键值正则（apiKey/password/secret/token 等）
+const KEYWORD_VALUE_RE =
+  /\b(api[-_]?key|password|passwd|secret|access[-_]?token|token)\b(\s*[:=]\s*)("?)([^\s"']{4,})\3/gi;
+
+// info 跨后端脱敏：固定前缀 token + JWT + 关键词键值（保留键名，值替换为占位）
+export function redactMemoryTextFields(text: string): string {
+  return text
+    .replace(PREFIX_TOKEN_RE, '[redacted-token]')
+    .replace(JWT_RE, '[redacted-jwt]')
+    .replace(KEYWORD_VALUE_RE, (_match, key: string, sep: string) => `${key}${sep}[redacted]`);
+}
+

@@ -1,0 +1,123 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import {
+  appendBranchEntry,
+  appendCompactionEntry,
+  appendMessageEntry,
+  loadSession,
+  migrateSnapshotToJsonl,
+  readSessionEntries,
+  sessionFilePath,
+  syncSnapshotToJsonl,
+  type SessionStoreMessage,
+  type SessionThreadMeta,
+} from './sessionStoreCore';
+import { deriveCurrentView } from './sessionContextCore';
+
+describe('sessionStoreCore', () => {
+  let root = '';
+  const meta: SessionThreadMeta = { workspaceKey: 'folder:demo', title: '会话', createdAt: 1000 };
+  const messages: SessionStoreMessage[] = [
+    { id: 'm1', role: 'user', content: '你好' },
+    { id: 'm2', role: 'assistant', content: '世界', status: 'failed' },
+  ];
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-session-store-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('sessionFilePath：<root>/<workspaceKey>/<threadId>.jsonl（路径段清洗）', () => {
+    const file = sessionFilePath({ root, workspaceKey: 'folder:demo', threadId: 't1' });
+    expect(file).toBe(path.join(root, 'folder-demo', 't1.jsonl'));
+  });
+
+  it('迁移：首次把 messages 线性补 parentId 链写入 JSONL', async () => {
+    const r = await migrateSnapshotToJsonl({ root, meta, threadId: 't1', messages, now: () => 5000 });
+    expect(r.migrated).toBe(true);
+    const lines = fs.readFileSync(r.file, 'utf-8').trimEnd().split('\n');
+    // info header 行 + 两条 entry 行
+    expect(lines.length).toBe(3);
+    const header = JSON.parse(lines[0]);
+    expect(header.threadId).toBe('t1');
+    const e1 = JSON.parse(lines[1]);
+    const e2 = JSON.parse(lines[2]);
+    expect(e1.kind).toBe('message');
+    expect(e1.parentId).toBeNull();
+    expect(e2.parentId).toBe('m1');
+    expect(e2.status).toBe('failed');
+  });
+
+  it('迁移幂等：JSONL 已存在时不重写', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't1', messages });
+    const again = await migrateSnapshotToJsonl({
+      root,
+      meta,
+      threadId: 't1',
+      messages: [...messages, { id: 'm3', role: 'user', content: 'x' }],
+    });
+    expect(again.migrated).toBe(false);
+  });
+
+  it('loadSession：JSONL 存在时读 JSONL（source=jsonl）', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't1', messages });
+    const s = await loadSession({
+      root,
+      meta,
+      threadId: 't1',
+      snapshotMessages: [{ id: 'snap', role: 'user', content: '陈旧' }],
+    });
+    expect(s.source).toBe('jsonl');
+    expect(s.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(s.messages[1].status).toBe('failed');
+  });
+
+  it('loadSession：JSONL 缺失回退快照（source=snapshot）', async () => {
+    const s = await loadSession({ root, meta, threadId: 't9', snapshotMessages: messages });
+    expect(s.source).toBe('snapshot');
+    expect(s.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('appendCompactionEntry：追加 compaction entry 后派生视图折叠', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't2', messages });
+    const r = await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't2',
+      summary: '摘要',
+      firstKeptEntryId: 'm2',
+      tokensBefore: 100,
+      now: () => 9000,
+    });
+    expect(r.ok).toBe(true);
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't2' }));
+    expect(entries.map((e) => e.kind)).toEqual(['message', 'message', 'compaction']);
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['摘要', '世界']);
+  });
+
+  it('appendBranchEntry：分叉后派生视图不含被弃消息', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't3', messages });
+    const br = await appendBranchEntry({ root, meta, threadId: 't3', fromEntryId: 'm1', summary: '分叉摘要' });
+    await appendMessageEntry({ root, meta, threadId: 't3', parentId: br.id, message: { id: 'm4', role: 'user', content: '重发' } });
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't3' }));
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['你好', '分叉摘要', '重发']);
+  });
+
+  it('syncSnapshotToJsonl：只追加缺失消息（幂等）', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't4', messages: [messages[0]] });
+    const r1 = await syncSnapshotToJsonl({ root, meta, threadId: 't4', messages });
+    expect(r1.appended).toBe(1);
+    const r2 = await syncSnapshotToJsonl({ root, meta, threadId: 't4', messages });
+    expect(r2.appended).toBe(0);
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't4' }));
+    expect(entries.map((e) => e.id)).toEqual(['m1', 'm2']);
+    expect(entries[1].parentId).toBe('m1');
+  });
+});

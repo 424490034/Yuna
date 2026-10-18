@@ -22,6 +22,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
+  // info 记忆后端（互斥选择；缺省关闭）
+  { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

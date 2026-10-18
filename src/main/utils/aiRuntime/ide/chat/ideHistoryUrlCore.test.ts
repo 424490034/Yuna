@@ -8,11 +8,22 @@ import {
   resetRegisteredArtifactDirsForTests,
 } from '../registry/registryHelpersCore';
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
-import type { InternalUrl } from './ideUrlRouterTypes';
+import { writeSessionFile } from '../session/sessionJsonlCore';
+import type { InternalUrl, ResolveContext } from './ideUrlRouterTypes';
 
 /** 最小 InternalUrl 桩 */
 function makeUrl(host: string): InternalUrl {
   return { rawHost: host, hostname: host, href: `history://${host}` } as unknown as InternalUrl;
+}
+
+/** history://current/full URL 桩 */
+function makeFullUrl(): InternalUrl {
+  return {
+    rawHost: 'current',
+    hostname: 'current',
+    href: 'history://current/full',
+    rawHref: 'history://current/full',
+  } as unknown as InternalUrl;
 }
 
 describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
@@ -70,5 +81,51 @@ describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
     const handler = new IdeHistoryUrlHandler();
     const options = await handler.complete();
     expect(options.map((option) => option.value).sort()).toEqual(['disk-1', 'mem-1']);
+  });
+
+  it('磁盘 JSONL 会话文件兜底命中 + locate 返回路径', async () => {
+    const sessionFile = path.join(dir, 'sess-1.jsonl');
+    await writeSessionFile(sessionFile, { threadId: 'sess-1', workspaceKey: 'w', title: 'x', createdAt: 1 }, [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'jsonl body' },
+    ]);
+    setHistoryRecordProvider({
+      listThreads: () => [],
+      getMessages: () => undefined,
+      getCurrentThreadId: () => undefined,
+      getSessionFile: (id) => (id === 'sess-1' ? sessionFile : undefined),
+    });
+    const handler = new IdeHistoryUrlHandler();
+    const resource = await handler.resolve(makeUrl('sess-1'));
+    expect(resource.content).toContain('jsonl body');
+    expect(await handler.locate(makeUrl('sess-1'))).toBe(sessionFile);
+    expect(await handler.locate(makeUrl(''))).toBeNull();
+  });
+
+  it('history://current/full：开关开启返回当前分支全量（含压缩折叠）', async () => {
+    const handler = new IdeHistoryUrlHandler();
+    const branch = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'hi' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'yo' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'm2', tokensBefore: 10 },
+    ];
+    const ctx = {
+      session: { threadId: 't1' },
+      getSessionBranch: () => branch,
+      experimentalContextManagement: true,
+    } as unknown as ResolveContext;
+    const resource = await handler.resolve(makeFullUrl(), ctx);
+    expect(resource.content).toContain('hi');
+    expect(resource.content).toContain('压缩摘要');
+  });
+
+  it('history://current/full：开关关闭抛错', async () => {
+    const handler = new IdeHistoryUrlHandler();
+    const ctx = { session: { threadId: 't1' }, experimentalContextManagement: false } as unknown as ResolveContext;
+    await expect(handler.resolve(makeFullUrl(), ctx)).rejects.toThrow();
+  });
+
+  it('locate：current/full 返回 null', async () => {
+    const handler = new IdeHistoryUrlHandler();
+    expect(await handler.locate(makeFullUrl())).toBeNull();
   });
 });

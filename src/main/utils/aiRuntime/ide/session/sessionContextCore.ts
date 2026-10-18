@@ -1,0 +1,107 @@
+// info current 视图层：从 entry 树重建当前分支并折叠压缩/分叉/重置边界（P3.1）
+// info JSONL entries 为权威全量；本层产出渲染/模型当前视图（messages[threadId] 派生缓存来源）
+import {
+  buildBranch,
+  type BranchSummaryEntry,
+  type CompactionEntry,
+  type SessionEntry,
+} from './sessionEntriesCore';
+import { entryToStoreMessage, type SessionStoreMessage } from './sessionStoreCore';
+
+// info 当前视图条目（保留源 entry id，供写路径按渲染下标回指 entry）
+export interface CurrentViewItem {
+  // info 源 entry id
+  entryId: string;
+  // info 投影消息
+  message: SessionStoreMessage;
+}
+
+// info 当前视图（messages 为折叠后消息序列；items 携带源 entry id）
+export interface SessionCurrentView {
+  // info 折叠后消息条目
+  items: CurrentViewItem[];
+  // info 投影消息序列
+  messages: SessionStoreMessage[];
+}
+
+// info 压缩提示元数据（渲染层系统卡片数据源；含 level/compressedCount/keptCount/at 字段）
+interface ViewCompactionMeta {
+  // info 压缩来源
+  level: 'summary' | 'branch';
+  // info 被折叠（替换为摘要）的条目数
+  compressedCount: number;
+  // info 保留原文的条目数
+  keptCount: number;
+  // info 压缩前 token 数
+  tokensBefore?: number;
+  // info 发生时间戳
+  at: number;
+}
+
+// info 构造压缩/分叉摘要投影消息（id 沿用 entry id；meta.compaction 供渲染层识别系统卡片）
+function buildSummaryMessage(
+  entry: CompactionEntry | BranchSummaryEntry,
+  summary: string,
+  level: 'summary' | 'branch',
+  compressedCount: number,
+  keptCount: number,
+  tokensBefore?: number,
+): CurrentViewItem {
+  const meta: ViewCompactionMeta = {
+    level,
+    compressedCount,
+    keptCount,
+    ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+    at: entry.timestamp,
+  };
+  return {
+    entryId: entry.id,
+    message: {
+      id: entry.id,
+      role: 'user',
+      content: summary,
+      meta: { compaction: meta },
+    },
+  };
+}
+
+// info 沿当前分支折叠为当前视图（compaction 保留 firstKeptEntryId 起尾部；branch_summary 保留到分叉点；reset_boundary 清空）
+export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurrentView {
+  const branch = buildBranch(entries);
+  let items: CurrentViewItem[] = [];
+  for (const entry of branch) {
+    if (entry.kind === 'message' || entry.kind === 'custom_message') {
+      items.push({ entryId: entry.id, message: entryToStoreMessage(entry) });
+      continue;
+    }
+    if (entry.kind === 'compaction') {
+      // info 折叠：保留 firstKeptEntryId 及其后尾部，摘要置顶
+      const idx = items.findIndex((it) => it.entryId === entry.firstKeptEntryId);
+      const kept = idx >= 0 ? items.slice(idx) : items;
+      const dropped = items.length - kept.length;
+      items = [
+        buildSummaryMessage(entry, entry.summary, 'summary', dropped, kept.length, entry.tokensBefore),
+        ...kept,
+      ];
+      continue;
+    }
+    if (entry.kind === 'branch_summary') {
+      // info 分叉：保留到分叉点（parentId）为止，摘要接在其后；parentId 为 null 视为从根分叉（丢弃全部）
+      const idx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
+      const kept = idx >= 0 ? items.slice(0, idx + 1) : entry.parentId ? items : [];
+      const dropped = items.length - kept.length;
+      items = [
+        ...kept,
+        buildSummaryMessage(entry, entry.summary, 'branch', dropped, kept.length),
+      ];
+      continue;
+    }
+    if (entry.kind === 'reset_boundary') {
+      // info 重置边界：丢弃其之前全部
+      items = [];
+      continue;
+    }
+    // info 其余标记类 entry（model_change / label 等）不参与消息投影
+  }
+  return { items, messages: items.map((it) => it.message) };
+}

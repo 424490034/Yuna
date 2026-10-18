@@ -1067,6 +1067,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'irc_relay') {
+				// info IRC agent↔agent 中转：展示用提示（不落消息、不区分线程）
+				rt.showTransientToast(true, `[IRC ${payload.from} → ${payload.to}] ${payload.body}`);
+				return;
+			}
 			if (payload.type === 'continuation_scheduled') {
 				// info 通用续跑轮：主进程 800ms 后派发新轮（无用户气泡）。先重挂该线程 in-flight 路由，
 				// info 否则该轮 delta/done 会被 inFlight 门控丢弃；窗口级等待/流式态仅当前线程改（与 async_job_update 同款门控）

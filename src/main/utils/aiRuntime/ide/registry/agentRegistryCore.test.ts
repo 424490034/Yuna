@@ -74,4 +74,24 @@ describe('AgentRegistryCore', () => {
     AgentRegistryCore.resetGlobalForTests();
     expect(AgentRegistryCore.global().list()).toHaveLength(0);
   });
+
+  it('park 后 listVisibleTo 不可见；revive 回 running 可见', () => {
+    const registry = AgentRegistryCore.global();
+    registry.register({ id: 'main', displayName: 'main', kind: 'main' });
+    registry.register({ id: 'sub', displayName: 'sub', kind: 'sub' });
+    expect(registry.listVisibleTo('main').map((r) => r.id)).toEqual(['sub']);
+    expect(registry.park('sub')).toBe(true);
+    expect(registry.listVisibleTo('main')).toEqual([]);
+    expect(registry.revive('sub')).toBe(true);
+    expect(registry.get('sub')?.status).toBe('running');
+    expect(registry.listVisibleTo('main').map((r) => r.id)).toEqual(['sub']);
+  });
+
+  it('advisor 恒不可见；revive 未知 id 返回 false', () => {
+    const registry = AgentRegistryCore.global();
+    registry.register({ id: 'main', displayName: 'main', kind: 'main' });
+    registry.register({ id: 'adv', displayName: 'adv', kind: 'advisor' });
+    expect(registry.listVisibleTo('main')).toEqual([]);
+    expect(registry.revive('ghost')).toBe(false);
+  });
 });

@@ -1,0 +1,151 @@
+// info mnemopi 记忆后端：本地按 bank 作用域持久化（JSON 存储；bank 隔离）
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+
+import type {
+  MemoryBackend,
+  MemoryBackendOperationContext,
+  MemoryBackendSaveInput,
+  MemoryBackendSaveResult,
+  MemoryBackendSearchOptions,
+  MemoryBackendSearchResult,
+  MemoryBackendStatus,
+} from './memoryBackendTypes';
+
+// info bank 作用域模式
+export type MnemopiBankScoping = 'global' | 'per-project' | 'per-project-tagged';
+
+// info 记忆记录
+interface MnemopiRecord {
+  // info 记录 id
+  id: string;
+  // info 正文
+  content: string;
+  // info 来源
+  source?: string;
+  // info 时间戳
+  ts: number;
+}
+
+// info 项目哈希（cwd 归一）
+function projectHash(cwd: string): string {
+  return createHash('sha256').update(cwd.replace(/\\/g, '/').toLowerCase()).digest('hex').slice(0, 12);
+}
+
+// info 解析 bank 键（按作用域模式）
+export function resolveMnemopiBank(scoping: MnemopiBankScoping, cwd: string, tag?: string): string {
+  if (scoping === 'global') {
+    return 'global';
+  }
+  const proj = `proj-${projectHash(cwd)}`;
+  return scoping === 'per-project-tagged' ? `${proj}-${tag ?? 'default'}` : proj;
+}
+
+// info 默认 bank 存储文件路径（per-project 作用域；memory:// 寻址数据源）
+function defaultBankFile(agentDir: string, cwd: string): string {
+  return path.join(agentDir, 'mnemopi', `${resolveMnemopiBank('per-project', cwd)}.json`);
+}
+
+// info 读取默认 bank 记录（缺失/损坏返回空）
+async function readDefaultBank(agentDir: string, cwd: string): Promise<MnemopiRecord[]> {
+  try {
+    const text = await fs.readFile(defaultBankFile(agentDir, cwd), 'utf-8');
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? (parsed as MnemopiRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+// info 列出默认 bank 记录 id（memory:// complete 数据源）
+export async function listMnemopiIds(agentDir: string, cwd: string): Promise<string[]> {
+  return (await readDefaultBank(agentDir, cwd)).map((record) => record.id);
+}
+
+// info 按 id 查找默认 bank 记录正文（memory://<id> 数据源）
+export async function findMnemopiById(agentDir: string, cwd: string, id: string): Promise<string | undefined> {
+  return (await readDefaultBank(agentDir, cwd)).find((record) => record.id === id)?.content;
+}
+
+// info 构造 mnemopi 后端
+export function createMnemopiBackend(options?: {
+  // info bank 作用域
+  bankScoping?: MnemopiBankScoping;
+  // info tagged 作用域标签
+  bankTag?: string;
+}): MemoryBackend {
+  const scoping: MnemopiBankScoping = options?.bankScoping ?? 'per-project';
+  // info bank 存储文件路径
+  const storeFile = (agentDir: string, cwd: string): string =>
+    path.join(agentDir, 'mnemopi', `${resolveMnemopiBank(scoping, cwd, options?.bankTag)}.json`);
+  // info 读取记录（缺失/损坏返回空）
+  const readRecords = async (file: string): Promise<MnemopiRecord[]> => {
+    try {
+      const text = await fs.readFile(file, 'utf-8');
+      const parsed: unknown = JSON.parse(text);
+      return Array.isArray(parsed) ? (parsed as MnemopiRecord[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  // info 写回记录
+  const writeRecords = async (file: string, records: MnemopiRecord[]): Promise<void> => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(records), 'utf-8');
+  };
+  return {
+    id: 'mnemopi',
+    start: () => undefined,
+    buildDeveloperInstructions: async () => undefined,
+    clear: async (agentDir: string, cwd: string) => {
+      await fs.rm(storeFile(agentDir, cwd), { force: true });
+    },
+    enqueue: async () => undefined,
+    status: async (context: MemoryBackendOperationContext): Promise<MemoryBackendStatus> => {
+      const records = await readRecords(storeFile(context.agentDir, context.cwd));
+      return {
+        backend: 'mnemopi',
+        active: true,
+        writable: true,
+        searchable: true,
+        scope: resolveMnemopiBank(scoping, context.cwd, options?.bankTag),
+        workingCount: records.length,
+        database: storeFile(context.agentDir, context.cwd),
+      };
+    },
+    search: async (
+      context: MemoryBackendOperationContext,
+      query: string,
+      options2?: MemoryBackendSearchOptions,
+    ): Promise<MemoryBackendSearchResult> => {
+      const records = await readRecords(storeFile(context.agentDir, context.cwd));
+      const lower = query.toLowerCase();
+      const matched = records.filter((record) => record.content.toLowerCase().includes(lower));
+      const limit = options2?.limit ?? matched.length;
+      const items = matched.slice(-limit).map((record) => ({
+        id: record.id,
+        content: record.content,
+        ...(record.source ? { source: record.source } : {}),
+        timestamp: new Date(record.ts).toISOString(),
+      }));
+      return { backend: 'mnemopi', query, count: items.length, items };
+    },
+    save: async (
+      context: MemoryBackendOperationContext,
+      input: MemoryBackendSaveInput,
+    ): Promise<MemoryBackendSaveResult> => {
+      const file = storeFile(context.agentDir, context.cwd);
+      const records = await readRecords(file);
+      const record: MnemopiRecord = {
+        id: randomUUID().slice(0, 8),
+        content: input.content,
+        ...(input.source ? { source: input.source } : {}),
+        ts: Date.now(),
+      };
+      records.push(record);
+      await writeRecords(file, records);
+      return { backend: 'mnemopi', stored: 1, ids: [record.id] };
+    },
+  };
+}

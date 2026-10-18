@@ -35,6 +35,9 @@ import {
   resetThreadLoopGuard,
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
+  deliverIrcToSubAgent,
+  isSubAgentRunning,
+  readAgentSettingsSnapshot,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
 import {
@@ -61,10 +64,31 @@ import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
 // info history:// 数据源接线（会话快照 → internal-URL 历史提供方）
 import { createHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideXdevProvidersCore';
 import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistoryUrlCore';
+// info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
+import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
+// info memory:// 多后端寻址装配。
+import { setMemoryUrlProvider } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
+import { resolveMemoryBackend } from '../../../aiRuntime/ide/memory/resolveMemoryBackend';
+import { findMnemopiById, listMnemopiIds } from '../../../aiRuntime/ide/memory/mnemopiBackend';
+// info IRC 进程总线 + agent 注册表装配
+import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
+import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
+import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
+// info 会话 JSONL 存储迁移（首次启动把既有快照消息线性补链回填为磁盘 JSONL）
+import {
+  appendBranchEntry,
+  appendCompactionEntry,
+  appendMessageEntry,
+  migrateSnapshotToJsonl,
+  sessionFilePath,
+  syncSnapshotToJsonl,
+  type SessionStoreMessage,
+  type SessionThreadMeta,
+} from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
   createTranscriptAppender,
@@ -588,7 +612,143 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     }
     writeSnapshot(snapshot);
   }
+  // info 首次启动迁移：把既有快照消息回填为磁盘 JSONL（幂等，后台执行不阻塞加载）
+  migrateThreadsToJsonl(snapshot);
   return snapshot;
+}
+
+/** 会话 JSONL 存储根（userData/yuna-sessions；app 未就绪返回 null 静默跳过） */
+function sessionStoreRoot(): string | null {
+  try {
+    return path.join(app.getPath('userData'), 'yuna-sessions');
+  } catch {
+    return null;
+  }
+}
+
+/** 首次启动把各线程快照消息回填为磁盘 JSONL（幂等；失败仅留痕，读路径仍回退快照） */
+function migrateThreadsToJsonl(snapshot: IdeChatSnapshot): void {
+  const root = sessionStoreRoot();
+  if (!root) {
+    return;
+  }
+  for (const thread of snapshot.threads) {
+    const messages = snapshot.messages[thread.id];
+    if (!messages || messages.length === 0) {
+      continue;
+    }
+    void migrateSnapshotToJsonl({
+      root,
+      threadId: thread.id,
+      meta: {
+        workspaceKey: thread.workspaceRoot ?? 'untitled',
+        title: thread.title,
+        createdAt: thread.createdAt,
+      },
+      messages,
+    }).catch(() => {
+      // info 迁移失败仅留痕：不中断启动，读路径仍可回退内存快照
+    });
+  }
+}
+
+/** per-thread JSONL 写入串行链（防并发追加 parentId 竞争；失败吞掉不阻塞业务） */
+const jsonlWriteChains = new Map<string, Promise<void>>();
+
+/** 串行化线程 JSONL 写入任务 */
+function enqueueJsonlWrite(threadId: string, task: () => Promise<unknown>): Promise<void> {
+  const prev = jsonlWriteChains.get(threadId) ?? Promise.resolve();
+  const next = prev
+    .then(() => task())
+    .then(() => undefined)
+    .catch(() => undefined);
+  jsonlWriteChains.set(threadId, next);
+  return next;
+}
+
+/** 线程 JSONL 存储上下文（root + meta；app/线程缺失返回 null） */
+function sessionStoreContext(threadId: string): { root: string; meta: SessionThreadMeta } | null {
+  const root = sessionStoreRoot();
+  if (!root) {
+    return null;
+  }
+  const thread = readSnapshot().threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return null;
+  }
+  return {
+    root,
+    meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
+  };
+}
+
+/** 统一 append 入口：把线程当前消息镜像到 JSONL（追加缺失、幂等、后台串行） */
+function appendSessionEntry(threadId: string): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  const messages = readSnapshot().messages[threadId] ?? [];
+  void enqueueJsonlWrite(threadId, () =>
+    syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages }),
+  );
+}
+
+/** 压缩落盘：先镜像历史，再追加 compaction entry（JSONL 权威全量；失败静默） */
+function persistCompactionEntry(
+  threadId: string,
+  prev: readonly IdeChatMessage[],
+  retainedFrom: number,
+  summaryText: string,
+  tokensBefore: number,
+): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, async () => {
+    await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: prev });
+    const firstKeptEntryId = prev[retainedFrom]?.id;
+    if (!firstKeptEntryId) {
+      return;
+    }
+    await appendCompactionEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      summary: summaryText,
+      firstKeptEntryId,
+      tokensBefore,
+    });
+  });
+}
+
+/** 编辑重发分叉落盘：先镜像历史，再追加分叉 entry + 新用户消息 entry（失败静默） */
+function persistBranchEntry(
+  threadId: string,
+  prev: readonly IdeChatMessage[],
+  visibleIndex: number,
+  newMessage: IdeChatMessage,
+): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, async () => {
+    await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: prev });
+    const fromEntryId = visibleIndex > 0 ? prev[visibleIndex - 1]?.id ?? null : null;
+    const branch = await appendBranchEntry({ root: ctx.root, meta: ctx.meta, threadId, fromEntryId, summary: '' });
+    if (!branch.ok) {
+      return;
+    }
+    await appendMessageEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      parentId: branch.id,
+      message: newMessage as SessionStoreMessage,
+    });
+  });
 }
 
 /** 消息表形状归一化（脏数据防御）：非数组脏数据条目剔除防下游 TypeError */
@@ -754,6 +914,8 @@ let historyProviderWired = false;
 function ensureHistoryProviderWired(): void {
   if (historyProviderWired) return;
   historyProviderWired = true;
+  ensureIrcWired();
+  ensureMemoryWired();
   setHistoryRecordProvider(
     createHistoryRecordProvider({
       listThreads: () =>
@@ -775,8 +937,132 @@ function ensureHistoryProviderWired(): void {
         }));
       },
       getCurrentThreadId: () => readSnapshot().currentId ?? undefined,
+      getSessionFile: (threadId) => {
+        // info 单线程磁盘 JSONL 会话文件路径（磁盘回退/locate 数据源）
+        const root = sessionStoreRoot();
+        if (!root) return undefined;
+        const thread = readSnapshot().threads.find((t) => t.id === threadId);
+        if (!thread) return undefined;
+        return sessionFilePath({ root, workspaceKey: thread.workspaceRoot ?? 'untitled', threadId });
+      },
     }),
   );
+}
+
+/** IRC 装配：进程总线投递目标 + agent:// 发送提供方（registry 驱动；一次性接线） */
+function ensureIrcWired(): void {
+  IrcBus.global().setDeliveryTarget({
+    resolve: (agentId) => {
+      const ref = AgentRegistryCore.global().get(agentId);
+      if (!ref || ref.kind === 'advisor' || ref.status === 'aborted') {
+        return { deliverable: false };
+      }
+      return { deliverable: true, needsRevive: ref.status === 'parked' };
+    },
+    revive: async (agentId) => AgentRegistryCore.global().revive(agentId),
+    deliver: async (agentId, message) => {
+      // info 会话侧投递桥：busy 走中断队列、空闲走唤醒；队列记录注入运行中子代理
+      const outcome = await getIrcBridge(agentId).deliver({
+        id: message.id,
+        from: message.from,
+        to: message.to,
+        body: message.body,
+        ts: message.ts,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+        ...(message.wakeRelay !== undefined ? { wakeRelay: message.wakeRelay } : {}),
+      });
+      flushIrcBridgeQueue(agentId);
+      return outcome;
+    },
+  });
+  setIrcSendProvider({
+    resolveSenderId: (ctx) => ctx?.session?.threadId ?? 'main',
+    canSend: (_senderId, ctx) => {
+      // info 鉴权链：设置开关（irc=false 关闭）+ taskDepth 门禁
+      return isIrcEnabled(readAgentSettingsSnapshot(), ctx?.taskDepth)
+        ? { ok: true }
+        : { ok: false, error: 'IRC 已禁用（设置 irc=false）。' };
+    },
+    send: (from, to, body) => IrcBus.global().send({ from, to, body }),
+    broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
+  });
+}
+
+/** per-agent 会话侧投递桥缓存（IRC 队列语义；进程级） */
+const ircBridgeByAgent = new Map<string, IrcBridgeCore>();
+/** 取（或建）agent 的投递桥 */
+function getIrcBridge(agentId: string): IrcBridgeCore {
+  let bridge = ircBridgeByAgent.get(agentId);
+  if (!bridge) {
+    bridge = new IrcBridgeCore({
+      isDisposed: () => AgentRegistryCore.global().get(agentId)?.status === 'aborted',
+      isStreaming: () => isSubAgentRunning(agentId),
+      planModeEnabled: () => false,
+      steer: (record) => {
+        deliverIrcToSubAgent(agentId, record.body);
+      },
+      appendMessage: (record) => {
+        deliverIrcToSubAgent(agentId, record.body);
+      },
+      wakeForIrc: (records) => {
+        for (const record of records) {
+          deliverIrcToSubAgent(agentId, record.body);
+        }
+      },
+      relay: (record) => {
+        // info UI relay：agent↔agent 流量以展示用事件转发渲染层（不落库，不区分线程）
+        pushIdeChatEvent('', {
+          type: 'irc_relay',
+          threadId: '',
+          from: record.from,
+          to: record.to,
+          body: record.body,
+        });
+      },
+    });
+    ircBridgeByAgent.set(agentId, bridge);
+  }
+  return bridge;
+}
+
+/** 把投递桥待注入队列刷入运行中子代理 */
+function flushIrcBridgeQueue(agentId: string): void {
+  const bridge = ircBridgeByAgent.get(agentId);
+  if (!bridge) {
+    return;
+  }
+  for (const record of bridge.drainPending()) {
+    deliverIrcToSubAgent(agentId, record.body);
+  }
+  void flushIrcDeferredWakes(agentId);
+}
+
+/** 空闲态子代理的暂存唤醒回放（非运行时不消费，保持暂存） */
+async function flushIrcDeferredWakes(agentId: string): Promise<void> {
+  const bridge = ircBridgeByAgent.get(agentId);
+  if (!bridge || !isSubAgentRunning(agentId)) {
+    return;
+  }
+  for (const record of bridge.drainDeferredWakes()) {
+    deliverIrcToSubAgent(agentId, record.body);
+  }
+}
+
+/** 记忆寻址装配：memory:// 多后端（backendId + mnemopi id 查找；一次性接线） */
+function ensureMemoryWired(): void {
+  // info agent 数据目录（app 未就绪时惰性返回空串，寻址降级为空候选）
+  const agentDir = (): string => {
+    try {
+      return path.join(app.getPath('userData'), 'memory');
+    } catch {
+      return '';
+    }
+  };
+  setMemoryUrlProvider({
+    backendId: () => resolveMemoryBackend(readAgentSettingsSnapshot()).id,
+    findById: (cwd, id) => findMnemopiById(agentDir(), cwd, id),
+    listIds: (cwd) => listMnemopiIds(agentDir(), cwd),
+  });
 }
 
 /** 读取会话级模型覆盖（供辅助调用继承会话模型；线程不存在或未覆盖返回空串） */
@@ -842,6 +1128,8 @@ export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: s
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：ACP 用户消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
   // info 侧栏刷新推送（用户消息落库后预览/排序联动）
   pushIdeChatEvent('', { type: 'threads' });
   return id;
@@ -884,6 +1172,8 @@ export function appendIdeAcpAssistantMessage(threadId: string, text: string, cli
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   writeSnapshot(snapshot);
+  // info 统一 append 入口：ACP 助手消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
   return id;
 }
 
@@ -1863,6 +2153,8 @@ function dispatchTeamTurn(
           );
         }
         writeSnapshot(next);
+        // info 统一 append 入口：团队助手消息镜像到磁盘 JSONL
+        appendSessionEntry(threadId);
       }
       // info 团队回合结束触发队列出队：与单 agent onSettled 同语义
       scheduleQueueDrain(threadId);
@@ -1905,6 +2197,8 @@ function startChatSendForTeam(
   // info 收尾置位缺口会让侧栏过滤丢掉活动线程行
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：团队用户消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
   return dispatchTeamTurn(yunaWinId, threadId, text, payload);
 }
 
@@ -2042,6 +2336,8 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：后续轮投递消息镜像到磁盘 JSONL
+  appendSessionEntry(entry.threadId);
   const winId = readThreadWin(entry.threadId);
   // info 渲染层刷新事件：投递卡片可见化 + 线程列表预览更新（载荷与轮级事件形状解耦）
   pushIdeChatEvent(winId, {
@@ -2074,6 +2370,8 @@ function persistSteerConsumedMessage(threadId: string, text: string): void {
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：steer 消费消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
   pushIdeChatEvent(readThreadWin(threadId), {
     type: 'async_job_update',
     threadId,
@@ -2119,6 +2417,8 @@ function persistAsyncResultConsumedMessage(
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：后台结果消费消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
   pushIdeChatEvent(readThreadWin(threadId), {
     type: 'async_job_update',
     threadId,
@@ -2907,6 +3207,8 @@ function dispatchTurn(
           };
         }
         writeSnapshot(next);
+        // info 统一 append 入口：助手消息镜像到磁盘 JSONL
+        appendSessionEntry(threadId);
       }
     },
     // info 记忆抽取结算（失败重抽语义）：failed 不推进基线，
@@ -2941,6 +3243,8 @@ function dispatchTurn(
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
         writeSnapshot(next);
+        // info 统一 append 入口：部分落盘助手消息镜像到磁盘 JSONL
+        appendSessionEntry(threadId);
       }
     },
     onSettled: (outcome, flattenedText, signal) => {
@@ -3100,6 +3404,8 @@ function dispatchTurn(
         target.hasUserMessages = true;
       }
       writeSnapshot(next);
+      // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
+      persistCompactionEntry(threadId, prev, payload.retainedFrom, payload.summaryText, estimateHistoryTokens(prev));
     },
     discoveredTools: snapshot.discoveredTools[threadId] ?? [],
     onDiscoverTools: (names) => {
@@ -3574,6 +3880,8 @@ function startChatSend(
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info 统一 append 入口：用户消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
 
   return dispatchTurn(
     yunaWinId,
@@ -5012,12 +5320,13 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       // info 截断到重发用户消息之前，再写入新的用户消息（dispatchTurn 不重复追加）
       const nextHistory = history.slice(0, visibleIndex);
-      nextHistory.push({
+      const resentMessage: IdeChatMessage = {
         id: createIdeChatMessageId('user'),
         role: 'user',
         content: text,
         ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
-      });
+      };
+      nextHistory.push(resentMessage);
       snapshot.messages[threadId] = nextHistory;
       // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
       delete snapshot.compactState[threadId];
@@ -5037,6 +5346,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         thread.updatedAt = Date.now();
       }
       writeSnapshot(snapshot);
+      // info 非破坏分叉落盘：JSONL 追加分叉 entry + 新用户消息（历史全量保留；messages[threadId] 为派生投影）
+      persistBranchEntry(threadId, history, visibleIndex, resentMessage);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
         return dispatchTeamTurn(yunaWinId, threadId, text, payload);

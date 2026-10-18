@@ -96,6 +96,8 @@ export interface IdeHistorySnapshotAccessor {
 	getMessages(threadId: string): IdeHistoryMessage[] | undefined;
 	/** 当前焦点线程 id */
 	getCurrentThreadId(): string | undefined;
+	/** 单线程磁盘 JSONL 会话文件路径（磁盘回退/locate 数据源） */
+	getSessionFile?(threadId: string): string | undefined;
 }
 
 /**
@@ -108,5 +110,6 @@ export function createHistoryRecordProvider(accessor: IdeHistorySnapshotAccessor
 		listThreads: () => accessor.listThreads(),
 		getMessages: (threadId) => accessor.getMessages(threadId),
 		getCurrentThreadId: () => accessor.getCurrentThreadId(),
+		...(accessor.getSessionFile ? { getSessionFile: (threadId: string) => accessor.getSessionFile?.(threadId) } : {}),
 	};
 }

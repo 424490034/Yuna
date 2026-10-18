@@ -2,13 +2,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { IdeAgentUrlHandler, setSubAgentRecordProvider } from './ideAgentUrlCore';
+import { IdeAgentUrlHandler, setIrcSendProvider, setSubAgentRecordProvider } from './ideAgentUrlCore';
 import {
   registerArtifactsDir,
   resetRegisteredArtifactDirsForTests,
 } from '../registry/registryHelpersCore';
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
-import type { InternalUrl } from './ideUrlRouterTypes';
+import type { InternalUrl, WriteContext } from './ideUrlRouterTypes';
 
 /** 最小 InternalUrl 桩 */
 function makeUrl(host: string): InternalUrl {
@@ -58,5 +58,45 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
 
   it('内存与磁盘都无 → 抛错', async () => {
     await expect(new IdeAgentUrlHandler().resolve(makeUrl('nope'))).rejects.toThrow();
+  });
+
+  it('write agent://<id> 单目标投递（回执四态）', async () => {
+    setIrcSendProvider({
+      resolveSenderId: () => 'main',
+      canSend: () => ({ ok: true }),
+      send: async (_from, to) => ({ to, outcome: 'injected' }),
+      broadcastTargets: () => [],
+    });
+    const result = await new IdeAgentUrlHandler().write(makeUrl('sub-1'), 'hello', {} as WriteContext);
+    expect(JSON.stringify(result)).toContain('injected');
+    setIrcSendProvider(undefined);
+  });
+
+  it('write agent://all 广播给可见对等方全员', async () => {
+    const sent: string[] = [];
+    setIrcSendProvider({
+      resolveSenderId: () => 'main',
+      canSend: () => ({ ok: true }),
+      send: async (_from, to) => {
+        sent.push(to);
+        return { to, outcome: 'injected' };
+      },
+      broadcastTargets: () => ['a', 'b'],
+    });
+    await new IdeAgentUrlHandler().write(makeUrl('all'), 'hi', {} as WriteContext);
+    expect(sent).toEqual(['a', 'b']);
+    setIrcSendProvider(undefined);
+  });
+
+  it('write 鉴权失败返回拒绝文本', async () => {
+    setIrcSendProvider({
+      resolveSenderId: () => 'main',
+      canSend: () => ({ ok: false, error: 'IRC 未启用' }),
+      send: async (_from, to) => ({ to, outcome: 'failed' }),
+      broadcastTargets: () => [],
+    });
+    const result = await new IdeAgentUrlHandler().write(makeUrl('sub-1'), 'x', {} as WriteContext);
+    expect(JSON.stringify(result)).toContain('IRC 未启用');
+    setIrcSendProvider(undefined);
   });
 });

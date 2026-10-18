@@ -20,6 +20,34 @@ import type {
 import { HISTORY_PROMPT_DOC } from './ideUrlPromptDocs';
 import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
 import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
+// info 磁盘 JSONL 会话只读读取（history:// 磁盘回退数据源）
+import { loadSessionMessagesReadOnly } from '../session/sessionLoaderCore';
+// info 当前分支折叠视图（history://current/full 渲染数据源）
+import { deriveCurrentView } from '../session/sessionContextCore';
+import type { SessionEntry } from '../session/sessionEntriesCore';
+
+// info 判定 history://current/full 路由（当前会话分支全量）
+export function isCurrentFullRoute(rawHref: string): boolean {
+	const match = /^history:\/\/([^/?#]+)(\/[^?#]*)?/.exec(rawHref);
+	if (!match) {
+		return false;
+	}
+	return match[1] === 'current' && (match[2] ?? '').replace(/^\//, '') === 'full';
+}
+
+// info 渲染当前分支全量 markdown（折叠 compaction/branch_summary 边界）
+export function formatCurrentBranchFullHistory(threadId: string, branch: readonly SessionEntry[]): string {
+	const view = deriveCurrentView(branch);
+	const header = `# 当前分支全量（history://current/full）\n\n- thread: ${threadId}\n`;
+	const body = view.items
+		.map((item) => {
+			const meta = item.message.meta as { compaction?: unknown } | undefined;
+			const mark = meta?.compaction ? '（压缩摘要）' : '';
+			return `## ${item.message.role}${mark}\n\n${item.message.content}\n`;
+		})
+		.join('\n');
+	return `${header}\n${body}`;
+}
 
 /** 会话转录条目（provider 供给的最小形状） */
 export interface IdeHistoryThread {
@@ -49,6 +77,8 @@ export interface HistoryRecordProvider {
 	getMessages(threadId: string): IdeHistoryMessage[] | undefined;
 	/** 当前焦点线程 id（无则 undefined） */
 	getCurrentThreadId?(): string | undefined;
+	/** 单线程磁盘 JSONL 会话文件路径（磁盘回退/locate 数据源） */
+	getSessionFile?(threadId: string): string | undefined;
 }
 
 /** 进程级提供方（装配侧注入） */
@@ -138,6 +168,25 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 	 * @returns 资源
 	 */
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+		// info 当前会话分支全量：experimentalContextManagement 门禁 + getSessionBranch 接线
+		if (isCurrentFullRoute(url.rawHref ?? url.href)) {
+			if (!context?.experimentalContextManagement) {
+				throw new Error('history://current/full 需开启实验性上下文管理（experimentalContextManagement）。');
+			}
+			const currentId = callerThreadId(context);
+			const branch = currentId ? context.getSessionBranch?.(currentId) : undefined;
+			if (!branch) {
+				throw new Error('history://current/full 无法解析当前会话分支。');
+			}
+			const content = formatCurrentBranchFullHistory(currentId, branch as unknown as SessionEntry[]);
+			return {
+				url: url.href,
+				content,
+				contentType: 'text/markdown',
+				size: Buffer.byteLength(content, 'utf-8'),
+				immutable: false,
+			};
+		}
 		if (!historyProvider) {
 			throw new Error('history:// 历史记录提供方未注入（装配侧未接线）。');
 		}
@@ -184,6 +233,23 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 		}
 		const disk = await findDiskTranscript(preferredDir, threadId);
 		if (!disk) {
+			// info 磁盘 JSONL 会话回退：内存快照与转录目录均无命中时读会话文件
+			const sessionFile = historyProvider.getSessionFile?.(threadId);
+			if (sessionFile) {
+				const sessionMessages = await loadSessionMessagesReadOnly(sessionFile);
+				if (sessionMessages.length > 0) {
+					const threadView: IdeHistoryThread =
+						thread ?? { id: threadId, title: threadId, createdAt: 0, updatedAt: 0 };
+					const content = renderThreadTranscript(threadView, sessionMessages);
+					return {
+						url: url.href,
+						content,
+						contentType: 'text/markdown',
+						size: Buffer.byteLength(content, 'utf-8'),
+						immutable: true,
+					};
+				}
+			}
 			throw new Error(`Unknown history thread: ${threadId}。可用线程见 history:// 索引。`);
 		}
 		const diskContent = renderDiskTranscript(disk.id, await fs.readFile(disk.path, 'utf-8'));
@@ -194,6 +260,23 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 			size: Buffer.byteLength(diskContent, 'utf-8'),
 			immutable: true,
 		};
+	}
+
+	/**
+	 * 定位单线程磁盘 JSONL 会话文件路径（索引/缺失返回 null）。
+	 * @param url 已解析 URL
+	 * @returns 会话文件路径或 null
+	 */
+	async locate(url: InternalUrl): Promise<string | null> {
+		// info current/full 无本地承载文件：返回 null
+		if (isCurrentFullRoute(url.rawHref ?? url.href)) {
+			return null;
+		}
+		const threadId = url.rawHost || url.hostname;
+		if (!threadId) {
+			return null;
+		}
+		return historyProvider?.getSessionFile?.(threadId) ?? null;
 	}
 
 	/**

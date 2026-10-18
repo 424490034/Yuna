@@ -370,6 +370,22 @@ export interface ResolveContext {
 	settingsApproval?: boolean;
 	/** 调用会话的子代理深度（cfg:// 写门） */
 	taskDepth?: number;
+	/** 当前会话分支 entry 读取器（history://current/full 数据源；缺省不支持） */
+	getSessionBranch?: (threadId: string) => readonly SessionBranchEntry[] | undefined;
+	/** 实验性上下文管理开关（history://current/full 门禁；缺省关闭报错） */
+	experimentalContextManagement?: boolean;
+}
+
+/** 当前分支 entry 最小形状（避免 router 类型层反向依赖 session 模块） */
+export interface SessionBranchEntry {
+	/** entry id */
+	id: string;
+	/** 父 entry id */
+	parentId?: string | null;
+	/** 时间戳 */
+	timestamp: number;
+	/** entry 种类 */
+	kind: string;
 }
 
 /**

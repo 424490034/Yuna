@@ -50,6 +50,8 @@ import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
 // info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
+// info 线程 entries 进程缓存读取（history://current/full 数据源）
+import { getCachedSessionEntries } from '../session/sessionStoreCore';
 import {
   adaptChatStream,
   type TextAccumulator,
@@ -659,6 +661,13 @@ import {
   type TranscriptAppender,
 } from './subAgentTranscriptCore';
 import { getAgentTombstonePath, serializeTombstoneRecord } from './subagentTombstoneCore';
+// info 子代理终态 sidecar 配对落盘（md 正文 + JSON 结果）
+import { writeSidecar } from '../irc/sidecarCore';
+import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
+// info 子代理身份登记（IRC 对等通信 / 生命周期可见性）
+import { AgentRegistryCore } from '../registry/agentRegistryCore';
+// info 记忆后端系统提示追加段（memory.backend 解析）
+import { resolveMemoryBackend } from '../memory/resolveMemoryBackend';
 import { buildAssistantModelMessages, canonicalizeToolResultOrder } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
@@ -1012,6 +1021,45 @@ function resolveSubAgentTranscriptStoreDir(): string | null {
     subAgentTranscriptStoreDirCache = null;
   }
   return subAgentTranscriptStoreDirCache;
+}
+
+/** 尝试解析结果文本为 JSON 对象（非 JSON 返回 undefined） */
+function parseMaybeJsonObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // info 非 JSON
+  }
+  return undefined;
+}
+
+/** 子代理终态 sidecar 落盘：md 正文 + JSON 结果配对（无结构化数据清旧；失败静默） */
+function persistSubAgentSidecar(threadId: string, agentId: string, resultText: string): void {
+  const dir = resolveThreadArtifactsDir(threadId);
+  const json = parseMaybeJsonObject(resultText);
+  void writeSidecar(dir, agentId, {
+    md: resultText,
+    ...(json !== undefined ? { json } : {}),
+  }).catch(() => {
+    // info sidecar 落盘失败静默（不阻塞终态收敛）
+  });
+}
+
+/** IRC 投递到运行中子代理（入其输入队列，下一批消费；非运行/未知返回 false） */
+export function deliverIrcToSubAgent(agentId: string, body: string): boolean {
+  const task = subAgentRegistry.get(agentId);
+  if (!task || task.status !== 'running') {
+    return false;
+  }
+  return subAgentRegistry.queueInput(agentId, body).ok === true;
+}
+
+/** 子代理是否运行中（IRC 投递桥 isStreaming 判定） */
+export function isSubAgentRunning(agentId: string): boolean {
+  return subAgentRegistry.get(agentId)?.status === 'running';
 }
 
 /**
@@ -2345,7 +2393,7 @@ async function loadWorkspaceRules(root: string): Promise<AgentPrepRule[]> {
 }
 
 /** 读取 agent 域设置快照（agent 键；兼容历史 agentCustomization 键回退） */
-function readAgentSettingsSnapshot(): Record<string, unknown> {
+export function readAgentSettingsSnapshot(): Record<string, unknown> {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as Record<string, unknown> | undefined;
@@ -6552,6 +6600,15 @@ export async function buildIdeToolSet(
           task.parentToolCallId = options.toolCallId || '';
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
+          // info 登记子代理身份（IRC 对等通信 / listVisibleTo 可见性 / 终态 park）
+          AgentRegistryCore.global().register({
+            id: task.id,
+            displayName: task.id,
+            kind: 'sub',
+            parentId: threadId,
+            status: 'running',
+            artifactsDir: resolveThreadArtifactsDir(threadId),
+          });
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
             // info 子代理流超时管理器：idle 沿用子代理空闲档 + 可选单轮硬超时（与主循环同源，默认不限制），
@@ -7228,6 +7285,10 @@ export async function buildIdeToolSet(
               if (task.status === 'running') {
                 subAgentRegistry.finish(task.id, 'completed', resultText);
               }
+              // info sidecar 配对落盘：终态结果写 <artifactsDir>/<agentId>.md（JSON 另写 .json）
+              persistSubAgentSidecar(threadId, task.id, resultText);
+              // info 子代理终态停放（保留会话文件供复活；IRC 可见性移除）
+              AgentRegistryCore.global().park(task.id);
               // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
               clearSubAgentLiveSink(nestedWinId, threadId, task.id);
               // info scope≠none 时 LLM 提炼可复用经验后追写 per-agent MEMORY.md，无产出/失败回退结果头部原始追加
@@ -7313,6 +7374,8 @@ export async function buildIdeToolSet(
               if (finished) {
                 // info 失败终态清理：live 三字段收敛（transcript 文件保留）
                 clearSubAgentLiveSink(nestedWinId, threadId, task.id);
+                // info 子代理失败终态停放（保留会话文件供复活）
+                AgentRegistryCore.global().park(task.id);
                 // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
                 onBackgroundTaskDone?.({
                   agentId: task.id,
@@ -8403,6 +8466,10 @@ export async function buildIdeToolSet(
           // info cfg:// 写门字段（子代理深度 + 交互审批能力）
           settingsApproval,
           taskDepth: sessionFacts.isSubagent ? 1 : 0,
+          // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
+          getSessionBranch: (id) => getCachedSessionEntries(id),
+          // info 实验性上下文管理开关（缺省开启；显式 false 或关闭时 current/full 报错）
+          experimentalContextManagement: readAgentSettingsSnapshot().experimentalContextManagement !== false,
         }
       : undefined;
     // info 设备执行权限门装配（动态派发路径）：外层 write 门已批准时经 xdevApproved 打标短路，
@@ -8941,6 +9008,21 @@ async function buildIdeSystemPrompt(
 ): Promise<string> {
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   const sections: string[] = [baseSection];
+  // info 记忆后端系统提示追加段（memory.backend 解析；local 注入 memdir 入口，off 无追加）
+  if (workspaceRoot) {
+    try {
+      const memoryAgentDir = path.join(app.getPath('userData'), 'memory');
+      const memoryInstructions = await resolveMemoryBackend(readAgentSettingsSnapshot()).buildDeveloperInstructions(
+        memoryAgentDir,
+        workspaceRoot,
+      );
+      if (memoryInstructions && memoryInstructions.trim()) {
+        sections.push(memoryInstructions);
+      }
+    } catch {
+      // info 记忆后端异常静默：不阻断系统提示构建
+    }
+  }
   // info IDE 工具模式：追加执行纪律系统提示词；仅在「原生工具模式 + 有工作区」时注入，
   // info 与原生代理工具注册条件一致（无工作区不注册工具也不注入其纪律，避免教模型用不存在的工具）
   if (isIdeNativeToolMode() && workspaceRoot) {
