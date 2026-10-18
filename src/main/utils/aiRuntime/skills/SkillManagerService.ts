@@ -11,27 +11,26 @@ import type { SkillManagerSkill, SkillManagerListResponse } from './types';
 import type { OpenClawSkill } from '../core/types';
 
 // info 获取 Skills 管理器列表（分区 + 偏好叠加）
-// info 以 ClawHub CLI 为全量来源（80+），文件系统负载详情
+// info 全集 = 文件系统扫描 ∪ ClawHub 已装列表（并集去重）
+// info 文件系统保证预装/自装技能不丢；ClawHub 补充仅存在 lock 中的市场技能
 export async function getSkillManagerList(): Promise<SkillManagerListResponse> {
   // info 从文件系统加载已安装技能（含 SKILL.md 详情）
   const rawSkills = await loadOpenClawSkills();
   const rawMap = new Map(rawSkills.map((s) => [s.slug, s]));
 
-  // info 从 ClawHub CLI 获取全部已安装技能
+  // info 从 ClawHub CLI 获取已安装技能（lock.json 维度，与文件系统取并集）
   let clawHubSlugs: string[] = [];
   try {
     const clawHub = new ClawHubService();
     const installed = await clawHub.listInstalled();
     clawHubSlugs = installed.map((item) => item.slug);
   } catch {
-    // info ClawHub 失败时降级到文件系统列表
+    // info ClawHub 失败时文件系统全量兜底
     aiLogger.warn('[SkillManager] ClawHub 列表获取失败，降级到文件系统');
   }
 
-  // info ClawHub 未返回任何结果时降级到文件系统
-  if (clawHubSlugs.length === 0) {
-    clawHubSlugs = rawSkills.map((s) => s.slug);
-  }
+  // info 合并全集去重：文件系统在前（保本地技能），ClawHub-only 在后（市场登记未落盘仍可见）
+  const allSlugs = [...new Set([...rawSkills.map((s) => s.slug), ...clawHubSlugs])];
 
   // info 批量读取本地偏好（避免逐条 SQLite 查询）
   const allPrefs = await SkillManagerStore.getAllPreferences();
@@ -40,11 +39,11 @@ export async function getSkillManagerList(): Promise<SkillManagerListResponse> {
   // info 读取继承开关
   const inheritOpenclaw = await SkillManagerStore.getInherit();
 
-  // info 合并：ClawHub 为全量，文件系统提供详情
+  // info 合并：文件系统提供详情，ClawHub-only slug 走降级形状
   const bundledSkills: SkillManagerSkill[] = [];
   const customSkills: SkillManagerSkill[] = [];
 
-  for (const slug of clawHubSlugs) {
+  for (const slug of allSlugs) {
     const raw = rawMap.get(slug);
     const pref = prefMap.get(slug);
 

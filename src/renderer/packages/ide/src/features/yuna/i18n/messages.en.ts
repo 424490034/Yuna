@@ -3731,6 +3731,7 @@ export const messagesEn: Record<string, string> = {
   'mcp.serversTitle': 'Configured Servers',
   'mcp.inheritedServersTitle': 'Inherited from the host app',
   'mcp.inheritedServersDesc': 'These servers come from the host app global configuration and are managed there. The toggles here only control availability inside the IDE.',
+  'mcp.builtinBadge': 'Built-in',
   'mcp.pluginServersTitle': 'Plugin-provided servers',
   'mcp.pluginServersDesc': 'These servers are exposed automatically by installed plugins. You can enable or disable them here, then start, stop, or restart any enabled server.',
   'mcp.editServer': 'Edit Server',

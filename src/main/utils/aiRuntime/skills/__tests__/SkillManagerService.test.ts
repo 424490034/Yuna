@@ -31,11 +31,15 @@ jest.mock('../../core/skillLoader', () => ({
   loadOpenClawSkills: jest.fn(),
 }));
 
-jest.mock('../../../openclaw/gateway/clawhub', () => ({
-  ClawHubService: jest.fn().mockImplementation(() => ({
-    listInstalled: jest.fn(),
-  })),
-}));
+// info ClawHubService mock：listInstalled 跨实例共享，服务内部构造的实例与测试用例可共同操控
+jest.mock('../../../openclaw/gateway/clawhub', () => {
+  const listInstalled = jest.fn();
+  return {
+    ClawHubService: jest.fn().mockImplementation(() => ({
+      listInstalled,
+    })),
+  };
+});
 
 // 模拟 SkillService：setSkillInheritOpenclaw 会调用 syncBundledSkills，
 // 真实实现会写入 AI_RUNTIME 技能目录（C:\ProgramData\...），jest 环境不应触发
@@ -125,6 +129,35 @@ describe('SkillManagerService', () => {
 
       expect(result.customSkills).toHaveLength(2);
       expect(result.customSkills.map((s) => s.slug).sort()).toEqual(['skill-a', 'skill-b']);
+    });
+
+    it('ClawHub 列表不含本地技能时，本地技能不丢（并集合并）', async () => {
+      const rawSkills: OpenClawSkill[] = [
+        mockSkill({ slug: 'skill-a', source: 'installed' }),
+        mockSkill({ slug: 'skill-b', source: 'managed' }),
+      ];
+      (loadOpenClawSkills as jest.Mock).mockResolvedValue(rawSkills);
+
+      const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
+      // info ClawHub lock 仅含 skill-x；预装/自装技能不在 lock 中，不能因此被裁掉
+      mockClawHub.listInstalled.mockResolvedValue([
+        { slug: 'skill-x', version: '1.0.0' },
+      ] as ClawHubInstalledSkillResult[]);
+
+      (SkillManagerStore.getAllPreferences as jest.Mock).mockResolvedValue([]);
+      (SkillManagerStore.getInherit as jest.Mock).mockResolvedValue(true);
+
+      const result = await getSkillManagerList();
+
+      const allSlugs = [
+        ...result.bundledSkills.map((s) => s.slug),
+        ...result.customSkills.map((s) => s.slug),
+      ].sort();
+      expect(allSlugs).toEqual(['skill-a', 'skill-b', 'skill-x']);
+      // info 文件系统详情保留（skill-b managed 分到 bundled 分区）
+      expect(result.bundledSkills.map((s) => s.slug)).toContain('skill-b');
+      // info ClawHub-only slug 走降级形状（installed 来源）
+      expect(result.customSkills.map((s) => s.slug)).toContain('skill-x');
     });
 
     it('inheritOpenclaw=false 时过滤 bundled 源', async () => {

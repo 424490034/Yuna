@@ -3659,6 +3659,7 @@ export const messagesZhCN: Record<string, string> = {
   'mcp.serversTitle': '已配置的服务器',
   'mcp.inheritedServersTitle': '继承自乐享ai 的服务器',
   'mcp.inheritedServersDesc': '这些服务器来自乐享ai 全局配置，配置请在乐享ai 中管理。此处开关仅控制 IDE 内是否可用。',
+  'mcp.builtinBadge': '内置',
   'mcp.pluginServersTitle': '插件提供的服务器',
   'mcp.pluginServersDesc': '这些服务器会随着已安装插件自动出现。你可以在这里启用、关闭，并在启用后手动启动、停止或重启它们。',
   'mcp.editServer': '编辑服务器',

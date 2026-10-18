@@ -645,6 +645,9 @@ function McpServerRow({
 			<div className="ref-mcp-server-head">
 				<div className="ref-mcp-server-info">
 					<span className="ref-mcp-server-name">{config.name}</span>
+					{config.isBuiltin ? (
+						<span className="ref-settings-plugins-badge">{t('mcp.builtinBadge')}</span>
+					) : null}
 					{config.pluginSourceName ? (
 						<span className="ref-settings-plugins-badge">{config.pluginSourceName}</span>
 					) : null}

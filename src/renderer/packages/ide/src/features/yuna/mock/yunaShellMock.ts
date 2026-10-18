@@ -728,7 +728,7 @@ const mapHostRuntimeStatus = (
   };
 };
 
-/** 宿主 server 配置 → IDE McpServerConfig（字段名/枚举差异归一） */
+/** 宿主 server 配置 → IDE McpServerConfig（字段名/枚举差异归一，保留内置标识） */
 const mapHostServerToIde = (s: HostMcpRecord): HostMcpRecord => ({
   id: String(s.id ?? ''),
   name: String(s.name ?? ''),
@@ -741,6 +741,10 @@ const mapHostServerToIde = (s: HostMcpRecord): HostMcpRecord => ({
   headers: s.headers,
   autoStart: s.autoStart !== false,
   timeout: s.timeout,
+  // info 内置/插件标识透传：IDE 侧区分「宿主内置」与「宿主用户自建」，内置项禁止删除/编辑配置
+  isBuiltin: s.isBuiltin === true,
+  builtinId: typeof s.builtinId === 'string' ? s.builtinId : undefined,
+  source: typeof s.source === 'string' ? s.source : undefined,
 });
 
 /** 宿主运行时信息 → IDE McpServerStatus（tools 透传，resources/prompts 宿主未提供） */

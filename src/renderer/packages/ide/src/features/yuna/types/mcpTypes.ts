@@ -28,6 +28,12 @@ export type McpServerConfig = {
 	pluginSourceName?: string;
 	pluginSourceRelPath?: string;
 	pluginManaged?: boolean;
+	/** 宿主内置 server（aiRuntime builtin seed），IDE 侧只读：禁止删除与配置编辑 */
+	isBuiltin?: boolean;
+	/** 内置稳定标识（如 builtin.filesystem）；仅 isBuiltin 时存在 */
+	builtinId?: string;
+	/** server 来源（builtin/manual/imported 等，展示用） */
+	source?: string;
 };
 
 /** MCP 工具定义（来自 server） */
