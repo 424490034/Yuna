@@ -24,8 +24,10 @@ const isDesktopLnk = (item: LnkFiles): boolean => {
   return isDesktopPath(item.lnkPath);
 };
 
-// 获取每个 name 的第一个字符并转换为拼音首字母
+// 获取每个 name 的第一个字符并转换为拼音首字母，空值返回空串避免排序崩溃
 const getPinyinFirstChar = (char: string): string => {
+  // info 空名兜底，避免 undefined 调用字符串方法崩溃
+  if (!char) return '';
   // 判断是否是中文字符
   // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x80]/.test(char)) {
@@ -41,11 +43,11 @@ async function getLnkConfig() {
   // 仅展示原桌面获取到的快捷方式（排除开始菜单应用），避免托盘菜单条目过多
   const desktopOnly = list.filter((item) => isDesktopLnk(item));
 
-  // 获取每个 name 的第一个字符并转换为拼音首字母
+  // 获取每个 name 的第一个字符并转换为拼音首字母（空名兜底为空串）
   const sortedData = desktopOnly.sort((a, b) => {
-    // 获取第一个字符
-    const firstCharA = ((a as LnkFiles).name || '')[0];
-    const firstCharB = ((b as LnkFiles).name || '')[0];
+    // 获取第一个字符（name 为空时取空串，避免 undefined 崩溃）
+    const firstCharA = ((a as LnkFiles).name || '')[0] ?? '';
+    const firstCharB = ((b as LnkFiles).name || '')[0] ?? '';
 
     const pinyinFirstCharA = getPinyinFirstChar(firstCharA);
     const pinyinFirstCharB = getPinyinFirstChar(firstCharB);
