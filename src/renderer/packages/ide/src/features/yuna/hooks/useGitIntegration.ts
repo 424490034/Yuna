@@ -82,6 +82,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const previewLoadActiveCountRef = useRef(0);
 	const previewPathsInFlightRef = useRef<Set<string>>(new Set());
 	const previewPathsLoadedRef = useRef<Set<string>>(new Set());
+	/** 上一轮 git 状态快照（refreshGit diff 门禁：相同则跳过全部 setState，防 watcher 高频触发全树重渲染） */
+	const lastGitSnapshotRef = useRef<string | null>(null);
 
 	/** 拉取单个参考项目根的只读状态（非 git 目录优雅降级为空徽标） */
 	const refreshReferenceStatus = useCallback(
@@ -165,8 +167,6 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		if (!shell) {
 			return;
 		}
-		// 取消上一轮 diff 预览批加载；新的 changedPaths 到来后再按需重新补齐预览。
-		diffLoadRunIdRef.current += 1;
 		const [statusR, branchListR, syncR] = (await Promise.all([
 			shell.invoke('git:status'),
 			shell.invoke('git:listBranches'),
@@ -174,6 +174,20 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		])) as [StatusOk | StatusFail, BranchListOk | BranchListFail, SyncOk];
 		// 用 startTransition 标记为非紧急更新：React 可在渲染期间让出主线程给鼠标/键盘事件，
 		// 防止 git 状态批量 setState 触发的重渲染阻塞窗口拖动和其他 UI 交互。预览改为单独分批拉取。
+		// info 快照 diff 门禁：与前一轮结果完全一致时整体跳过 setState（含 treeEpoch），
+		// info 避免 watcher 高频触发下的无谓全树重渲染（上下文引用不变即跳过 reconcile）
+		const snapshot = JSON.stringify([
+			statusR.ok ? statusR : { ok: false, error: statusR.error ?? '' },
+			branchListR.ok ? branchListR : { ok: false, error: branchListR.error ?? '' },
+			syncR?.ok ? syncR : { ok: false },
+		]);
+		if (snapshot === lastGitSnapshotRef.current) {
+			return;
+		}
+		lastGitSnapshotRef.current = snapshot;
+		// 取消上一轮 diff 预览批加载；新的 changedPaths 到来后再按需重新补齐预览
+		// info 门禁放行后才取消：快照未变 = changedPaths 未变，在途预览仍有效不中断
+		diffLoadRunIdRef.current += 1;
 		if (statusR.ok) {
 			const changedPaths = statusR.changedPaths ?? [];
 			const branchList = branchListR.ok && Array.isArray(branchListR.branches) ? branchListR.branches : [];
@@ -232,7 +246,16 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		setGitBranchListCurrent(c);
 	}, []);
 
+	/** 文件监听专用：磁盘确实变更时递增树 epoch（与 refreshGit 的快照门禁解耦，保证树总能重拉） */
+	const bumpTreeEpoch = useCallback(() => {
+		setTreeEpoch((n) => n + 1);
+	}, []);
+
 	// workspace 变化时先刷新轻量 git 状态：延后到空闲再跑，避免与切工作区首帧、大组件提交抢主线程。
+	// info 同时重置快照门禁：不同工作区的状态可能恰好相同，重置保证切区必刷
+	useEffect(() => {
+		lastGitSnapshotRef.current = null;
+	}, [workspace]);
 	useEffect(() => {
 		if (!workspace || !shell) {
 			return;
@@ -361,6 +384,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		gitActionError,
 		setGitActionError,
 		treeEpoch,
+		/** 文件监听专用：磁盘变更时递增树 epoch（绕过 refreshGit 快照门禁） */
+		bumpTreeEpoch,
 		gitBranchPickerOpen,
 		setGitBranchPickerOpen,
 		diffTotals,

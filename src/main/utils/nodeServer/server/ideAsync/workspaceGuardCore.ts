@@ -20,6 +20,26 @@ export const IGNORED_DIR_NAMES: ReadonlySet<string> = new Set([
   '.yuna',
 ]);
 
+/**
+ * 文件监听额外忽略的目录名（AI 工具链元数据目录）。
+ * 仅用于 watcher 事件过滤：这些目录由 AI 工具高频写盘（索引/会话缓存），
+ * 不拦截会形成「写盘 → watcher → git 刷新 → 全树重渲染」循环；目录树展示不受影响。
+ */
+export const WATCHER_IGNORED_DIR_NAMES: ReadonlySet<string> = new Set([
+  ...IGNORED_DIR_NAMES,
+  '.codegraph',
+  '.claude',
+  '.opencode',
+  '.trae',
+  '.agents',
+  '.cursor',
+  '.idea',
+  '.vscode',
+  '.pulse',
+  '.specstory',
+  '.windsurf',
+]);
+
 /** 编辑器读取文件字节上限（2MB），超过拒绝全量读入渲染层 */
 export const EDITOR_READ_MAX_BYTES = 2 * 1024 * 1024;
 

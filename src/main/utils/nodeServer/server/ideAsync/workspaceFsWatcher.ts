@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 import { invalidateWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
-import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
+import { WATCHER_IGNORED_DIR_NAMES } from './workspaceGuardCore';
 
 /** 监听同步条目（渲染层 fs:watchSync 传入的 folder 摘要） */
 export type WatchSyncEntry = {
@@ -37,7 +37,7 @@ const DEBOUNCE_MS = 400;
 /** 按根绝对路径索引的监听集合 */
 const watchersByAbs = new Map<string, RootWatchContext>();
 
-/** 事件路径是否命中忽略目录（filename 任一段命中即忽略，防 node_modules 高频事件风暴） */
+/** 事件路径是否命中忽略目录（filename 任一段命中即忽略，防依赖/工具目录高频事件风暴） */
 function isIgnoredEventPath(filename: string | null): boolean {
   if (!filename) {
     return false;
@@ -45,7 +45,7 @@ function isIgnoredEventPath(filename: string | null): boolean {
   return filename
     .replace(/\\/g, '/')
     .split('/')
-    .some((seg) => IGNORED_DIR_NAMES.has(seg));
+    .some((seg) => WATCHER_IGNORED_DIR_NAMES.has(seg));
 }
 
 /** 推送单根变更（已按 rootKey 防抖聚合；有业主时仅定向发给挂了该根的窗口） */

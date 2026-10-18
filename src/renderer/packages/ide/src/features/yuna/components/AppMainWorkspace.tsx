@@ -675,7 +675,7 @@ function AppMainWorkspaceInner() {
     });
   }, [shell, workspace]);
 
-  const { refreshGit, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus } =
+  const { refreshGit, bumpTreeEpoch, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus } =
     useAppShellGitActions();
   const { gitStatusOk } = useAppShellGitMeta();
   const { gitChangedPaths, diffPreviews, gitPathStatus, referencePathStatus } =
@@ -5304,11 +5304,15 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  // info 文件 watcher：外部变更 → 防抖刷新 git/树（treeEpoch 联动重载已展开目录）
+  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git（快照相同自动跳过 setState）
+  const onWorkspaceFsChanged = useCallback(() => {
+    bumpTreeEpoch();
+    void refreshGit();
+  }, [bumpTreeEpoch, refreshGit]);
   useWorkspaceFileWatcher({
     shell,
     folders,
-    onFsChanged: refreshGit,
+    onFsChanged: onWorkspaceFsChanged,
   });
 
   /** SCM「打开变更」：HEAD 版本经 git:showFile 取原文后以 Monaco DiffEditor 内联 diff 呈现 */
@@ -6857,6 +6861,14 @@ function AppMainWorkspaceInner() {
 
   /** 未打开工作区时：Agent / Editor 均显示同一套欢迎页（打开项目、最近项目等） */
   const isEditorHomeMode = !workspace;
+  /** 斜杠命令名单（仅随命令集变化重建；避免渲染期新数组导致 chat panel props 组每轮失效） */
+  const knownSlashCommands = useMemo(
+    () => knownSlashCommandNames(mergedAgentCustomization.commands),
+    [mergedAgentCustomization.commands],
+  );
+  /** 撤销提示关闭（稳定引用：chat panel 与右栏 props 共用，避免每轮渲染新函数） */
+  const dismissRevertNotice = useCallback(() => setRevertNotice(null), [setRevertNotice]);
+
   /** Plan 摘要卡（plan 模式且非流式中显示） */
   const agentPlanSummaryCard = useMemo(
     () =>
@@ -6963,7 +6975,7 @@ function AppMainWorkspaceInner() {
     composerMode,
     workspace,
     workspaceBasename,
-    knownSlashCommands: knownSlashCommandNames(mergedAgentCustomization.commands),
+    knownSlashCommands: knownSlashCommands,
     revertedFiles,
     revertedChangeKeys,
     resendFromUserIndex,
@@ -7019,7 +7031,7 @@ function AppMainWorkspaceInner() {
     snapshotPaths: EMPTY_SNAPSHOT_PATHS,
     revertableSnapshotPaths,
     revertNotice,
-    onDismissRevertNotice: () => setRevertNotice(null),
+    onDismissRevertNotice: dismissRevertNotice,
     dismissedFiles,
     onKeepTurnEdits,
     onRevertTurnEdits,
@@ -7183,7 +7195,7 @@ function AppMainWorkspaceInner() {
     aiChangesFocusNonce,
     revertableSnapshotPaths,
     revertNotice,
-    onDismissRevertNotice: () => setRevertNotice(null),
+    onDismissRevertNotice: dismissRevertNotice,
     turnReviewBusy,
     onKeepTurnEdits,
     onRevertTurnEdits,

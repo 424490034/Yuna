@@ -59,6 +59,7 @@ export type AppShellGitValue = ReturnType<typeof useGitIntegration>;
 export type AppShellGitActionsValue = Pick<
 	AppShellGitValue,
 	| 'refreshGit'
+	| 'bumpTreeEpoch'
 	| 'onGitBranchListFresh'
 	| 'setGitActionError'
 	| 'setGitBranchPickerOpen'
@@ -303,6 +304,7 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 		gitActionError,
 		setGitActionError,
 		treeEpoch,
+		bumpTreeEpoch,
 		gitBranchPickerOpen,
 		setGitBranchPickerOpen,
 		diffTotals,
@@ -321,13 +323,14 @@ function AppShellGitContextBridge(props: { settings: AppShellSettingsValue; chil
 	const gitActionsValue = useMemo(
 		(): AppShellGitActionsValue => ({
 			refreshGit,
+			bumpTreeEpoch,
 			onGitBranchListFresh,
 			setGitActionError,
 			setGitBranchPickerOpen,
 			refreshReferenceStatus,
 			clearReferenceStatus,
 		}),
-		[refreshGit, onGitBranchListFresh, setGitActionError, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus]
+		[refreshGit, bumpTreeEpoch, onGitBranchListFresh, setGitActionError, setGitBranchPickerOpen, refreshReferenceStatus, clearReferenceStatus]
 	);
 
 	const gitMetaValue = useMemo(
