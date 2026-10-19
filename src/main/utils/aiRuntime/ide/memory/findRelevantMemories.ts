@@ -6,6 +6,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { generateText } from 'ai';
 
 import { aiLogger } from '../../../logger';
@@ -29,6 +30,7 @@ import {
 import {
   createRecallLlmBreaker,
   decideRecallSelection,
+  selectHeuristically,
   type RecallCandidate,
 } from './recallSelectCore';
 import {
@@ -36,6 +38,12 @@ import {
   DEFAULT_RECALL_TOKEN_BUDGET,
   estimateMemoryEntryTokens,
 } from './recallBudgetCore';
+import {
+  mergeRecallUsage,
+  parseRecallStats,
+  RECALL_STATS_FILENAME,
+  type RecallStatsFile,
+} from './recallStatsCore';
 
 /** 每轮精选记忆条数上限 */
 const RELEVANT_MEMORY_TOP_K = 5;
@@ -48,6 +56,46 @@ const LLM_SELECT_BREAKER_COOLDOWN_MS = 60_000;
 
 /** 模块级 LLM 精选熔断器（跨轮/跨线程共享；键为记忆域+模型） */
 const recallLlmBreaker = createRecallLlmBreaker(LLM_SELECT_BREAKER_COOLDOWN_MS);
+
+/** LLM 精选预筛条数：启发式打分 topN 进入 LLM 清单（session 类条目泛滥时防清单淹没 LLM 窗口与请求体） */
+const LLM_CANDIDATE_PRESELECT_N = 40;
+
+/** 记忆清单单行 description 截断（字符；防超长描述撑爆选择请求体） */
+const MANIFEST_DESCRIPTION_MAX_CHARS = 120;
+
+/** 跨会话选择结果缓存条数上限（LRU） */
+const SELECTION_CACHE_MAX = 16;
+
+/** 跨会话选择结果缓存 TTL（毫秒；过期后重新精选，吸收记忆写入与清单变化） */
+const SELECTION_CACHE_TTL_MS = 10 * 60_000;
+
+/** 跨会话选择结果缓存（键 = 记忆域+模型+清单指纹+查询指纹；命中即跳过 LLM 精选） */
+const selectionCache = new Map<string, { files: string[]; at: number }>();
+
+/** 清单+查询指纹（sha1 前 16 位；跨会话同清单同查询复用选择结果） */
+function selectionCacheKey(memoryDir: string, modelId: string, candidates: RecallCandidate[], query: string): string {
+  // info 数组+原始值结构：JSON.stringify 天然键序稳定，无需 canonical 序列化
+  const manifest = JSON.stringify(candidates.map((c) => [c.filename, c.mtimeMs, c.description]));
+  return createHash('sha1')
+    .update(`${memoryDir}\u0000${modelId}\u0000${manifest}\u0000${query.slice(0, 4000)}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** 写入选择缓存（LRU 淘汰最旧） */
+function rememberSelection(key: string, files: string[]): void {
+  if (selectionCache.has(key)) {
+    selectionCache.delete(key);
+  }
+  selectionCache.set(key, { files, at: Date.now() });
+  while (selectionCache.size > SELECTION_CACHE_MAX) {
+    const oldest = selectionCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    selectionCache.delete(oldest);
+  }
+}
 
 /** 精选入参 */
 export type FindRelevantMemoriesInput = {
@@ -88,12 +136,17 @@ async function selectByLlm(
 ): Promise<string[] | null> {
   try {
     // info 清单行：[type] filename [title] (ISO时间): description
+    // info description 截断防超长描述撑爆选择请求体（实测 session 条目泛滥时清单可达 54KB）
     const listText = candidates
       .map((c) => {
         const ts = new Date(c.mtimeMs).toISOString();
         const display = c.title ? `${c.filename} [${c.title}]` : c.filename;
-        return c.description
-          ? `- [${c.type}] ${display} (${ts}): ${c.description}`
+        const desc =
+          c.description.length > MANIFEST_DESCRIPTION_MAX_CHARS
+            ? `${c.description.slice(0, MANIFEST_DESCRIPTION_MAX_CHARS)}…`
+            : c.description;
+        return desc
+          ? `- [${c.type}] ${display} (${ts}): ${desc}`
           : `- [${c.type}] ${display} (${ts})`;
       })
       .join('\n');
@@ -129,6 +182,29 @@ async function selectByLlm(
   }
 }
 
+/** 读取召回使用统计侧车（缺失/解析失败回退空侧车） */
+async function readRecallStatsFile(memoryDir: string): Promise<RecallStatsFile> {
+  try {
+    const raw = await fs.readFile(path.join(memoryDir, RECALL_STATS_FILENAME), 'utf-8');
+    return parseRecallStats(raw);
+  } catch {
+    return { version: 1, byFile: {} };
+  }
+}
+
+/** 写回召回使用统计（读改写；并发写竞态可容忍——统计仅用于打分加权） */
+async function recordRecallUsage(memoryDir: string, selected: readonly string[]): Promise<void> {
+  const statsFile = path.join(memoryDir, RECALL_STATS_FILENAME);
+  let existing: RecallStatsFile | undefined;
+  try {
+    existing = parseRecallStats(await fs.readFile(statsFile, 'utf-8'));
+  } catch {
+    existing = undefined;
+  }
+  const merged = mergeRecallUsage(existing, selected, new Date().toISOString());
+  await fs.writeFile(statsFile, JSON.stringify(merged, null, 2), 'utf-8');
+}
+
 /**
  * 检索与当前查询相关的记忆条目（≤5 条正文；索引为空/失败时返回空数组）
  */
@@ -151,7 +227,7 @@ export async function findRelevantMemoriesInDir(
     if (!entrypoint) {
       return [];
     }
-    const candidates = headers.map((h) => ({
+    const candidates: RecallCandidate[] = headers.map((h) => ({
       filename: h.filename,
       description: h.description ?? '',
       type: parseMemoryType(h.type),
@@ -161,10 +237,60 @@ export async function findRelevantMemoriesInDir(
       trustTier: parseTrustTierFromFrontmatter(h.trustTier),
       veracity: parseVeracityFromFrontmatter(h.veracity),
     }));
-    // info 精选编排：LLM 优先（熔断放行时）→ 失败/超时/显式空/无配置 → 启发式兜底
+    // info 自进化使用统计透传：召回选中历史反哺打分（被使用的记忆「续命」加权）
+    const recallStats = await readRecallStatsFile(memoryDir);
+    for (const candidate of candidates) {
+      const stat = recallStats.byFile[candidate.filename];
+      if (stat) {
+        candidate.useCount = stat.uses;
+        const lastUsedMs = Date.parse(stat.lastUsedAt);
+        if (Number.isFinite(lastUsedMs)) {
+          candidate.lastUsedAtMs = lastUsedMs;
+        }
+      }
+    }
+    // info 精选编排：先启发式预筛 topN 进 LLM 清单（防 session 条目淹没），LLM 从预筛集精选；
+    // info 失败/超时/显式空/无配置 → 启发式兜底；同清单+同查询（TTL 内）直接复用上次选择
     const config = input.config;
-    const decision = await decideRecallSelection({
+    const now = Date.now();
+    const cacheKey = selectionCacheKey(memoryDir, config?.modelId ?? '', candidates, input.query);
+    const cached = selectionCache.get(cacheKey);
+    let selected: string[];
+    if (cached && now - cached.at < SELECTION_CACHE_TTL_MS) {
+      // info 缓存命中：同清单同查询复用选择结果（省一次 54KB 级 LLM 精选请求）
+      selected = cached.files.filter((f) => candidates.some((c) => c.filename === f));
+      // info 复用条目可能已被删除：全失效时回退正常精选
+      if (selected.length > 0) {
+        // info 命中续期：活跃查询保持缓存热度（LRU 语义）
+        rememberSelection(cacheKey, selected);
+        const cachedEntries: RelevantMemoryEntry[] = [];
+        for (const filename of selected.slice(0, RELEVANT_MEMORY_TOP_K)) {
+          const content = await readFileFrom(filename);
+          if (content) {
+            cachedEntries.push({ name: filename, content, relPath: filename });
+          }
+        }
+        const cachedMtime = new Map(candidates.map((c) => [c.filename, c.mtimeMs]));
+        for (const entry of cachedEntries) {
+          const mtimeMs = cachedMtime.get(entry.name);
+          if (mtimeMs !== undefined) {
+            entry.mtimeMs = mtimeMs;
+          }
+        }
+        return cachedEntries;
+      }
+    }
+    // info 预筛：启发式 topN（确定性）作为 LLM 候选集；LLM 在小清单上更准且请求体大幅缩小
+    const preselected = selectHeuristically(
       candidates,
+      input.query,
+      Math.min(LLM_CANDIDATE_PRESELECT_N, candidates.length),
+      now,
+    );
+    const preselectedSet = new Set(preselected);
+    const llmCandidates = candidates.filter((c) => preselectedSet.has(c.filename));
+    const decision = await decideRecallSelection({
+      candidates: llmCandidates,
       query: input.query,
       topK: RELEVANT_MEMORY_TOP_K,
       breaker: recallLlmBreaker,
@@ -173,9 +299,17 @@ export async function findRelevantMemoriesInDir(
       llmSelect: config
         ? (cands) => selectByLlm(config, input.query, cands)
         : null,
-      now: Date.now(),
+      now,
     });
-    const selected = decision.selected;
+    selected = decision.selected;
+    // info LLM 精选成功时写入跨会话缓存（启发式结果不缓存——本就零成本且依赖全量候选）
+    if (decision.source === 'llm' && selected.length > 0) {
+      rememberSelection(cacheKey, selected);
+    }
+    // info 自进化反馈写回：本次选中条目 uses+1/lastUsedAt 刷新（fire-and-forget，失败静默）
+    if (selected.length > 0) {
+      void recordRecallUsage(memoryDir, selected).catch(() => undefined);
+    }
     // info 读取正文（逐条截断）；读取失败的条目跳过；条目附 mtime 供注入块展示更新时间
     const mtimeByName = new Map(candidates.map((c) => [c.filename, c.mtimeMs]));
     const entries: RelevantMemoryEntry[] = [];

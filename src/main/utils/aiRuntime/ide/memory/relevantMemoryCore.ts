@@ -7,6 +7,7 @@
 import type { MemoryType } from './memoryTypesCore';
 import {
   memoryTypeToWeibullType,
+  weibullBoost,
   weibullDecayFactor,
   type WeibullMemoryType,
 } from './weibullDecay';
@@ -46,6 +47,12 @@ export type MemoryScoreInput = {
   veracity?: Veracity;
   /** Weibull 衰减类型覆盖（缺省按记忆类型映射） */
   weibullType?: WeibullMemoryType;
+  /** 召回使用次数（自进化反馈：被选中过的记忆加权；缺省无统计） */
+  useCount?: number;
+  /** 最近一次被选中的时间戳（毫秒；「使用续命」时间源，缺省无统计） */
+  lastUsedAtMs?: number;
+  /** 打分时间源（毫秒；useCount/lastUsedAtMs 给出时用于「续命」判定，测试可注入） */
+  nowMs?: number;
 };
 
 /**
@@ -71,7 +78,19 @@ export function scoreMemoryCandidate(input: MemoryScoreInput): number {
     nameHits * 4 +
     TYPE_WEIGHTS[input.type] * 2 +
     freshness * 2;
-  return base * trustWeight(trustTier, veracity);
+  // info 自进化使用增益（skillSelfImproveCore 同款反馈回路）：
+  // 被召回选中过的记忆按使用次数对数增益（封顶 3）+「使用续命」分型 Weibull 权重（以最近使用时间而非
+  // 写入时间为新鲜度源）——使用越频繁/越近，排名越稳，LLM 精选随置信度提升自动降频
+  const nowMs = input.nowMs ?? Date.now();
+  const useBoost =
+    input.useCount && input.useCount > 0
+      ? Math.min(3, Math.log1p(input.useCount) * 1.5)
+      : 0;
+  const lastUsedBoost =
+    input.lastUsedAtMs !== undefined && input.lastUsedAtMs > 0
+      ? weibullBoost(input.lastUsedAtMs, nowMs, weibullType) * 1.5
+      : 0;
+  return (base + useBoost + lastUsedBoost) * trustWeight(trustTier, veracity);
 }
 
 /**

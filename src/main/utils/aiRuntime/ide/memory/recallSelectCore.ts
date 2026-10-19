@@ -5,6 +5,7 @@
  */
 
 import { scoreMemoryCandidate } from './relevantMemoryCore';
+import { isConfidentHeuristicSelection } from './recallStatsCore';
 import type { MemoryType } from './memoryTypesCore';
 import type { TrustTier, Veracity } from './memoryTrustCore';
 
@@ -20,10 +21,14 @@ export interface RecallCandidate {
   mtimeMs: number;
   trustTier?: TrustTier;
   veracity?: Veracity;
+  /** 召回使用次数（自进化反馈；缺省无统计） */
+  useCount?: number;
+  /** 最近一次被选中的时间戳（「使用续命」时间源；缺省无统计） */
+  lastUsedAtMs?: number;
 }
 
-/** 精选来源（llm=辅助模型精选；heuristic=启发式打分兜底） */
-export type RecallSelectionSource = 'llm' | 'heuristic';
+/** 精选来源（llm=辅助模型精选；heuristic=启发式打分兜底；heuristic-confident=置信门控直接定稿） */
+export type RecallSelectionSource = 'llm' | 'heuristic' | 'heuristic-confident';
 
 /** 精选结果 */
 export interface RecallSelection {
@@ -90,6 +95,10 @@ export function selectHeuristically(
         ).length,
         trustTier: c.trustTier,
         veracity: c.veracity,
+        // info 自进化使用统计透传：被选中过的记忆「续命」加权
+        useCount: c.useCount,
+        ...(c.lastUsedAtMs !== undefined ? { lastUsedAtMs: c.lastUsedAtMs } : {}),
+        nowMs: now,
       }),
     }))
     .filter((s) => s.score > 0)
@@ -111,13 +120,48 @@ export interface DecideRecallSelectionInput {
 }
 
 /**
- * 记忆精选编排：LLM 优先（熔断放行时）→ 失败/超时/显式空/过滤后空 → 启发式兜底
+ * 记忆精选编排：置信门控优先（topK 断层 + 使用背书 → 启发式直接定稿，LLM 自动降频）→
+ * LLM 精选（熔断放行时）→ 失败/超时/显式空/过滤后空 → 启发式兜底。
  * 异常一律不外抛（召回永不阻断本轮装配）
  */
 export async function decideRecallSelection(
   input: DecideRecallSelectionInput,
 ): Promise<RecallSelection> {
   const { candidates, query, topK, breaker, breakerKey, llmSelect, now } = input;
+  // info 置信门控（自进化收敛点）：先算全量启发式分数，topK 断层且条目均有使用背书时
+  // 直接定稿——使用历史越丰富的记忆域，LLM 精选请求越少（自进化反馈回路）
+  const scored = candidates
+    .map((c) => ({
+      filename: c.filename,
+      score: scoreMemoryCandidate({
+        query,
+        name: c.filename,
+        type: c.type,
+        ageDays: Math.max(0, (now - c.mtimeMs) / DAY_MS),
+        keywordHits: query
+          .toLowerCase()
+          .split(/[^\w\u4e00-\u9fa5]+/)
+          .filter((t) => t.length > 1)
+          .filter((t) => c.description.toLowerCase().includes(t)).length,
+        trustTier: c.trustTier,
+        veracity: c.veracity,
+        useCount: c.useCount,
+        ...(c.lastUsedAtMs !== undefined ? { lastUsedAtMs: c.lastUsedAtMs } : {}),
+        nowMs: now,
+      }),
+    }))
+    .sort((a, b) => b.score - a.score || a.filename.localeCompare(b.filename));
+  const confident = isConfidentHeuristicSelection({
+    scores: scored,
+    topK,
+    usesByFile: new Map(candidates.map((c) => [c.filename, c.useCount ?? 0])),
+  });
+  if (confident) {
+    return {
+      selected: scored.slice(0, topK).map((s) => s.filename),
+      source: 'heuristic-confident',
+    };
+  }
   if (llmSelect && breaker.shouldAttempt(breakerKey, now)) {
     let llmFiles: string[] | null = null;
     try {
