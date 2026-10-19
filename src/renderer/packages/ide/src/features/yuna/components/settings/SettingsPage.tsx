@@ -49,6 +49,7 @@ const SettingsSearchPanel = lazy(() => import('./SettingsSearchPanel').then((m) 
 const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
 const SettingsAppearancePanel = lazy(() => import('./SettingsAppearancePanel').then((m) => ({ default: m.SettingsAppearancePanel })));
 const SettingsUsageStatsPanel = lazy(() => import('./SettingsUsageStatsPanel').then((m) => ({ default: m.SettingsUsageStatsPanel })));
+const SettingsDiagnosticsPanel = lazy(() => import('./SettingsDiagnosticsPanel').then((m) => ({ default: m.SettingsDiagnosticsPanel })));
 const SettingsAutoUpdatePanel = lazy(() => import('./SettingsAutoUpdatePanel').then((m) => ({ default: m.SettingsAutoUpdatePanel })));
 const SettingsTeamPanel = lazy(() => import('./SettingsTeamPanel').then((m) => ({ default: m.SettingsTeamPanel })));
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
@@ -1784,6 +1785,11 @@ export function SettingsPage({
 								/>
 							</Suspense>
 						) : null}
+						{nav === 'agents' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsDiagnosticsPanel shell={shell} />
+							</Suspense>
+						) : null}
 
 						{nav === 'bots' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
@@ -2410,6 +2416,11 @@ export function SettingsPage({
 						{nav === 'plan' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<SettingsUsageStatsPanel shell={shell} modelEntries={modelEntries} modelProviders={modelProviders} />
+							</Suspense>
+						) : null}
+						{nav === 'diagnostics' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<SettingsDiagnosticsPanel shell={shell} />
 							</Suspense>
 						) : null}
 						{nav === 'team' ? (

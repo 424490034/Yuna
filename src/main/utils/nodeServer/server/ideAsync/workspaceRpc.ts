@@ -37,6 +37,8 @@ import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistr
 import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
+import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
 import {
   readWorkspaceSnapshotV2,
   writeWorkspaceSnapshotV2,
@@ -708,6 +710,71 @@ async function pickDirectory(
     return { ok: false, canceled: true };
   }
   return { ok: true, path: result.filePaths[0] };
+}
+
+/** 读取诊断设置（settings.diagnostics.prefixDump；与 ideChatService 读法同语义，避免反向依赖） */
+function readIdePrefixDumpSettingForRpc(): { enabled: boolean; dir: string } {
+  const snapshot = getIdeYunaSettingsStore().get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as {
+    diagnostics?: { prefixDumpEnabled?: unknown; prefixDumpDir?: unknown };
+  } | undefined;
+  const diag = snapshot?.diagnostics;
+  return {
+    enabled: diag?.prefixDumpEnabled === true,
+    dir: typeof diag?.prefixDumpDir === 'string' ? diag.prefixDumpDir : '',
+  };
+}
+
+/** 递归统计目录内文件数与字节量（诊断面板展示用；失败按 0 计） */
+async function collectPrefixDumpStats(dir: string): Promise<{ files: number; bytes: number; threads: number }> {
+  let files = 0;
+  let bytes = 0;
+  const threadDirs = new Set<string>();
+  const walk = async (current: string, isRoot: boolean): Promise<void> => {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fs.readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!isRoot) threadDirs.add(full);
+        await walk(full, false);
+      } else {
+        files += 1;
+        try {
+          bytes += (await fs.stat(full)).size;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  };
+  await walk(dir, true);
+  return { files, bytes, threads: threadDirs.size };
+}
+
+/** 清空诊断目录内容（保留目录本身；返回删除的条目数） */
+async function clearPrefixDumpDir(dir: string): Promise<number> {
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    try {
+      await fs.rm(path.join(dir, entry.name), { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      /* ignore */
+    }
+  }
+  return removed;
 }
 
 /** 拷贝本地图片到 yuna 附件目录并返回虚拟 relPath（选图入会话用；独立于 aiRuntime 附件体系） */
@@ -2907,6 +2974,39 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, canceled: picked.canceled === true };
       }
       return { ok: true, path: picked.path };
+    }
+
+    // info 诊断目录选择（前缀快照/wire 落盘；复用同一原生对话框，路径由渲染端持久化）
+    case 'prefixDump:pickDirectory': {
+      const picked = await pickDirectory(yunaWinId);
+      if (!picked.ok || !picked.path) {
+        return { ok: false, canceled: picked.canceled === true };
+      }
+      return { ok: true, path: picked.path };
+    }
+
+    // info 诊断状态查询（开关/目录/快照份数/占用字节；面板展示与「打开文件夹」按钮数据源）
+    case 'prefixDump:getStatus': {
+      const setting = readIdePrefixDumpSettingForRpc();
+      const dir = setting.dir.trim();
+      const stats = dir ? collectPrefixDumpStats(dir) : { files: 0, bytes: 0, threads: 0 };
+      return {
+        ok: true,
+        enabled: setting.enabled,
+        dir,
+        ...stats,
+      };
+    }
+
+    // info 清空诊断记录（删除目录内容保留目录本身；返回释放的文件数）
+    case 'prefixDump:clear': {
+      const setting = readIdePrefixDumpSettingForRpc();
+      const dir = setting.dir.trim();
+      if (!dir) {
+        return { ok: false, error: 'no-dir' };
+      }
+      const cleared = clearPrefixDumpDir(dir);
+      return { ok: true, cleared };
     }
 
     default:

@@ -117,6 +117,8 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 首包预警决策响应通道：与 mistakeLimitRespond 同走 IdeChatRpc，未注册会落到 default 分支返回 null
   'agent:firstChunkGateRespond',
   'usageStats:get',
+  'prefixDump:getStatus',
+  'prefixDump:clear',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -2189,7 +2191,12 @@ const invokeHandler = async (
     }
     case channel === 'plugins:pickUserDirectory':
     case channel === 'usageStats:pickDirectory':
+    case channel === 'prefixDump:pickDirectory':
       return { ok: false, canceled: true };
+    case channel === 'prefixDump:getStatus':
+      return { ok: true, enabled: false, dir: '', files: 0, bytes: 0, threads: 0 };
+    case channel === 'prefixDump:clear':
+      return { ok: true, cleared: 0 };
     case channel === 'workspace:openPath':
       return { ok: false, error: 'mock 环境不支持打开本地目录' };
     case channel === 'workspace:openInExternalTool':

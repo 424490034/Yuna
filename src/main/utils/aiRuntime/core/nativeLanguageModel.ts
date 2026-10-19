@@ -32,6 +32,7 @@ import {
   parseTransportMaxAttempts,
 } from './llmTransportCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
+import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 
 // info HTTP 请求 trace 上下文（用于在 native model 中包装 fetch 生成 http.request span）
 // info topicId: 会话 ID — span 归属的会话
@@ -149,6 +150,14 @@ export async function fetchWithTransportRetry(
 ): Promise<Response> {
   const maxAttempts = parseTransportMaxAttempts();
   const signal = init.signal ?? undefined;
+  // info wire 层字节证明（Phase 2 缓存诊断）：真实 HTTP body hash + 全文落盘，
+  // 关闭 AI SDK 序列化层的最后不确定性（与前缀快照同开关，未启用零开销）
+  void dumpWireRequest({
+    label,
+    url,
+    attempt: 1,
+    body: typeof init.body === 'string' ? init.body : init.body instanceof Uint8Array ? init.body : undefined,
+  }).catch(() => undefined);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const isLast = attempt >= maxAttempts;
     if (attempt > 1) {

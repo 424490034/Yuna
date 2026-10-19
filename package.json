@@ -43,7 +43,7 @@
     "start": "vite > output.txt 2>&1",
     "smoke:ai": "node scripts/ai-server-smoke.mjs",
     "start:debug": "cross-env YUNA_DEBUG_CDP_PORT=9222 YUNA_DEBUG_INSPECT_PORT=9229 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata vite > output-debug.txt 2>&1",
-    "start:debug:ide": "cross-env YUNA_DEBUG_CDP_PORT=9223 YUNA_DEBUG_INSPECT_PORT=9230 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide YUNA_DEBUG_STARTUP=ide vite > output-debug-ide.txt 2>&1",
+    "start:debug:ide": "cross-env YUNA_DEBUG_CDP_PORT=9223 YUNA_DEBUG_INSPECT_PORT=9230 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide YUNA_PREFIX_DUMP_DIR=node_modules/.cache/yuna-prefix-dumps YUNA_DEBUG_STARTUP=ide vite > output-debug-ide.txt 2>&1",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
     "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
@@ -401,13 +401,13 @@
     "@codingame/monaco-vscode-languages-service-override": "37.3.3",
     "@codingame/monaco-vscode-layout-service-override": "37.3.3",
     "@codingame/monaco-vscode-model-service-override": "37.3.3",
+    "@codingame/monaco-vscode-storage-service-override": "37.3.3",
     "@codingame/monaco-vscode-textmate-service-override": "37.3.3",
     "@codingame/monaco-vscode-theme-defaults-default-extension": "37.3.3",
     "@codingame/monaco-vscode-theme-service-override": "37.3.3",
     "@codingame/monaco-vscode-typescript-basics-default-extension": "37.3.3",
     "@codingame/monaco-vscode-typescript-language-features-default-extension": "37.3.3",
     "@codingame/monaco-vscode-user-data-profile-service-override": "37.3.3",
-    "@codingame/monaco-vscode-storage-service-override": "37.3.3",
     "@codingame/monaco-vscode-view-status-bar-service-override": "37.3.3",
     "@dagrejs/dagre": "^3.0.0",
     "@dnd-kit/core": "^6.3.1",
@@ -927,6 +927,7 @@
       "libsignal": "https://codeload.github.com/whiskeysockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7"
     },
     "patchedDependencies": {
+      "openclaw@2026.7.1-2": "patches/openclaw@2026.7.1-2.patch",
       "@deepseek-ai/dsh-sdk-client@0.1.2-rc.1": "patches/@deepseek-ai__dsh-sdk-client@0.1.2-rc.1.patch"
     }
   },
