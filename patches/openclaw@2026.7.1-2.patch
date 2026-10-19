@@ -2,7 +2,9 @@ diff --git a/dist/acp-cli-BXc5GttU.js b/dist/acp-cli-BXc5GttU.js
 index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc2defb298 100644
 --- a/dist/acp-cli-BXc5GttU.js
 +++ b/dist/acp-cli-BXc5GttU.js
-@@ -1622,8 +1622,32 @@ function buildSessionUsageSnapshot(row) {
+@@ -1620,10 +1620,34 @@ function buildSessionUsageSnapshot(row) {
+ 		used: Math.max(0, Math.min(Math.floor(totalTokens), size))
+ 	};
  }
 +function resolveAcpTextDelta(previousText, nextText) {
 +	if (!nextText || nextText === previousText) return "";
@@ -35,7 +37,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  	if (role !== "user" && role !== "assistant") return [];
  	if (typeof message.content === "string") return message.content.length > 0 ? [{
  		sessionUpdate: role === "user" ? "user_message_chunk" : "agent_message_chunk",
-@@ -1641,6 +1658,22 @@ function extractReplayChunks(message) {
+@@ -1641,6 +1665,22 @@ function extractReplayChunks(message) {
  			});
  			continue;
  		}
@@ -58,7 +60,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (role === "assistant" && typedBlock.type === "thinking" && typeof typedBlock.thinking === "string" && typedBlock.thinking) replayChunks.push({
  			sessionUpdate: "agent_thought_chunk",
  			text: typedBlock.thinking
-@@ -1849,6 +1882,8 @@ const ACP_AGENT_INFO = {
+@@ -1849,6 +1889,8 @@ const ACP_AGENT_INFO = {
  const MAX_PROMPT_BYTES = 2 * 1024 * 1024;
  const ACP_LOAD_SESSION_REPLAY_LIMIT = 1e6;
  const ACP_GATEWAY_DISCONNECT_GRACE_MS = 5e3;
@@ -67,7 +69,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  function normalizedChatSendAckStatus(status) {
  	return typeof status === "string" ? status.trim().toLowerCase() : "";
  }
-@@ -1959,10 +1993,13 @@ var AcpGatewayAgent = class {
+@@ -1959,10 +2001,13 @@ var AcpGatewayAgent = class {
  	}
  	handleGatewayReconnect() {
  		this.log("gateway reconnected");
@@ -83,7 +85,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  	}
  	handleGatewayDisconnect(reason) {
  		this.log(`gateway disconnected: ${reason}`);
-@@ -1985,7 +2022,7 @@ var AcpGatewayAgent = class {
+@@ -1985,7 +2030,7 @@ var AcpGatewayAgent = class {
  			this.handleExecApprovalRequestEvent(evt);
  			return;
  		}
@@ -92,7 +94,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  	}
  	async initialize(params) {
  		this.clientCapabilities = normalizeClientCapabilities(params.clientCapabilities);
-@@ -2299,7 +2336,8 @@ var AcpGatewayAgent = class {
+@@ -2299,7 +2344,8 @@ var AcpGatewayAgent = class {
  			};
  			sendWithProvenanceFallback().catch((err) => {
  				const promptKey = this.pendingPromptKey(params.sessionId, runId);
@@ -102,7 +104,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  				this.clearApprovalRelaysForPrompt(params.sessionId, runId, { denyActive: true });
  				this.pendingPrompts.delete(params.sessionId);
  				this.sessionStore.clearActiveRun(params.sessionId);
-@@ -2336,6 +2374,7 @@ var AcpGatewayAgent = class {
+@@ -2336,6 +2382,7 @@ var AcpGatewayAgent = class {
  		const data = payload.data;
  		const sessionKey = payload.sessionKey;
  		if (!stream || !data || !sessionKey) return;
@@ -110,7 +112,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (stream === "approval") {
  			await this.handleApprovalEvent({
  				sessionKey,
-@@ -2349,7 +2388,6 @@ var AcpGatewayAgent = class {
+@@ -2349,7 +2396,6 @@ var AcpGatewayAgent = class {
  		const name = data.name;
  		const toolCallId = data.toolCallId;
  		if (!toolCallId) return;
@@ -118,7 +120,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (!pending) return;
  		if (phase === "start") {
  			if (!pending.toolCalls) pending.toolCalls = /* @__PURE__ */ new Map();
-@@ -2442,13 +2480,15 @@ var AcpGatewayAgent = class {
+@@ -2442,13 +2488,15 @@ var AcpGatewayAgent = class {
  		if (!sessionKey) return;
  		this.startApprovalRelay({
  			sessionKey,
@@ -135,7 +137,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (!pending) return;
  		const relay = {
  			approvalId: approvalEvent.approvalId,
-@@ -2526,7 +2566,7 @@ var AcpGatewayAgent = class {
+@@ -2526,7 +2574,7 @@ var AcpGatewayAgent = class {
  		const runId = payload.runId;
  		const messageData = payload.message;
  		if (!sessionKey || !state) return;
@@ -144,26 +146,44 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (!pending) return;
  		if (messageData && (state === "delta" || state === "final")) {
  			await this.handleDeltaEvent(pending.sessionId, messageData);
-@@ -2555,3 +2602,2 @@ var AcpGatewayAgent = class {
+@@ -2551,9 +2599,8 @@ var AcpGatewayAgent = class {
+ 		const pending = this.pendingPrompts.get(sessionId);
+ 		if (!pending) return;
+ 		const fullThought = content?.filter((block) => block?.type === "thinking").map((block) => block.thinking ?? "").join("\n").trimEnd();
 -		const sentThoughtSoFar = pending.sentThoughtLength ?? 0;
 -		if (fullThought && fullThought.length > sentThoughtSoFar) {
 -			const newThought = fullThought.slice(sentThoughtSoFar);
 +		const newThought = resolveAcpTextDelta(pending.sentThought ?? "", fullThought);
 +		if (newThought) {
-@@ -2576,3 +2622,2 @@ var AcpGatewayAgent = class {
+ 			pending.sentThoughtLength = fullThought.length;
+ 			pending.sentThought = fullThought;
+ 			await this.sessionUpdates.emit({
+@@ -2572,9 +2619,8 @@ var AcpGatewayAgent = class {
+ 			});
+ 		}
+ 		const fullText = content?.filter((block) => block?.type === "text").map((block) => block.text ?? "").join("\n").trimEnd();
 -		const sentSoFar = pending.sentTextLength ?? 0;
 -		if (!fullText || fullText.length <= sentSoFar) return;
 -		const newText = fullText.slice(sentSoFar);
 +		const newText = resolveAcpTextDelta(pending.sentText ?? "", fullText);
 +		if (!newText) return;
-@@ -2603 +2642,5 @@ var AcpGatewayAgent = class {
+ 		pending.sentTextLength = fullText.length;
+ 		pending.sentText = fullText;
+ 		await this.sessionUpdates.emit({
+@@ -2600,7 +2646,11 @@ var AcpGatewayAgent = class {
+ 			this.pendingPrompts.delete(sessionId);
+ 			this.sessionStore.clearActiveRun(sessionId);
+ 			if (this.pendingPrompts.size === 0) this.clearDisconnectTimer();
 -			const sessionSnapshot = await this.getSessionSnapshot(pending.sessionKey);
 +			let sessionSnapshot = await this.getSessionSnapshot(pending.sessionKey);
 +			if (!sessionSnapshot.usage || sessionSnapshot.usage.used === 0) {
 +				await new Promise((resolve) => setTimeout(resolve, 1e3));
 +				sessionSnapshot = await this.getSessionSnapshot(pending.sessionKey);
 +			}
-@@ -2619,18 +2663,55 @@ var AcpGatewayAgent = class {
+ 			try {
+ 				await this.sendSessionSnapshotUpdate({
+ 					sessionId,
+@@ -2619,18 +2669,55 @@ var AcpGatewayAgent = class {
  			this.settlingPromptKeys.delete(promptKey);
  		}
  	}
@@ -220,7 +240,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  	findUniquePendingBySessionKey(sessionKey) {
  		let match;
  		for (const pending of this.pendingPrompts.values()) {
-@@ -2652,12 +2733,12 @@ var AcpGatewayAgent = class {
+@@ -2652,12 +2739,12 @@ var AcpGatewayAgent = class {
  		clearTimeout(this.disconnectTimer);
  		this.disconnectTimer = null;
  	}
@@ -236,25 +256,25 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		this.disconnectTimer.unref?.();
  	}
  	rejectPendingPrompt(pending, error) {
-@@ -2668,14 +2749,10 @@ var AcpGatewayAgent = class {
+@@ -2668,14 +2755,10 @@ var AcpGatewayAgent = class {
  		if (this.pendingPrompts.size === 0) this.clearDisconnectTimer();
  		pending.reject(error);
  	}
 -	clearPendingDisconnectState(pending, disconnectContext) {
 -		if (pending.disconnectContext !== disconnectContext) return;
 -		pending.disconnectContext = void 0;
+-	}
+-	shouldRejectPendingAtDisconnectDeadline(pending, disconnectContext) {
+-		return pending.disconnectContext === disconnectContext && (!pending.sendAccepted || this.activeDisconnectContext?.generation === disconnectContext.generation);
 +	shouldRejectPendingAtDisconnectDeadline(pending, disconnectContext, deadline) {
 +		return pending.disconnectContext === disconnectContext && (!pending.sendAccepted || deadline === "accepted-recovery");
  	}
--	shouldRejectPendingAtDisconnectDeadline(pending, disconnectContext) {
--		return pending.disconnectContext === disconnectContext && (!pending.sendAccepted || this.activeDisconnectContext?.generation === disconnectContext.generation);
--	}
 -	async reconcilePendingPrompts(observedDisconnectGeneration, deadlineExpired) {
 +	async reconcilePendingPrompts(observedDisconnectGeneration, deadline) {
  		if (this.pendingPrompts.size === 0) {
  			if (this.disconnectGeneration === observedDisconnectGeneration) this.clearDisconnectTimer();
  			return;
-@@ -2685,32 +2762,36 @@ var AcpGatewayAgent = class {
+@@ -2685,32 +2768,36 @@ var AcpGatewayAgent = class {
  		for (const [sessionId, pending] of pendingEntries) {
  			if (this.pendingPrompts.get(sessionId) !== pending) continue;
  			if (pending.disconnectContext?.generation !== observedDisconnectGeneration) continue;
@@ -301,7 +321,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		if (!currentPending) return false;
  		if (result?.status === "ok") {
  			await this.finishPrompt(sessionId, currentPending, "end_turn");
-@@ -2720,15 +2801,14 @@ var AcpGatewayAgent = class {
+@@ -2720,15 +2807,14 @@ var AcpGatewayAgent = class {
  			this.finishPrompt(sessionId, currentPending, "end_turn");
  			return false;
  		}
@@ -320,7 +340,7 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		}
  		return true;
  	}
-@@ -2890,13 +2970,13 @@ var AcpGatewayAgent = class {
+@@ -2890,13 +2976,13 @@ var AcpGatewayAgent = class {
  			const replayChunks = extractReplayChunks(message);
  			for (const chunk of replayChunks) await this.sessionUpdates.emit({
  				sessionId,
@@ -337,10 +357,13 @@ index 6c7de7d60ac87a733632c36a744ada0e4e48d077..2867ad41582181cc5d6ce4452b94e8dc
  		}
  	}
 diff --git a/dist/agent-D6kiZtPt.js b/dist/agent-D6kiZtPt.js
-index af55bc0d0faa6c4abdcb72e6f905cc3774784508..a8679f6dfba5ace7ea54d5322f9ad5b478daecff 100644
+index af55bc0d0faa6c4abdcb72e6f905cc3774784508..c2dff03633c08cf7f53a9fb3eb15301b2a428cc7 100644
 --- a/dist/agent-D6kiZtPt.js
 +++ b/dist/agent-D6kiZtPt.js
-@@ -893,0 +893,18 @@ function yieldAfterAgentAcceptedAck() {
+@@ -890,6 +890,24 @@ function yieldAfterAgentAcceptedAck() {
+ 		setTimeout(resolve, 10);
+ 	});
+ }
 +function resolvePersistedAgentWaitSnapshot(runId, sessionKey) {
 +	if (!sessionKey) return;
 +	try {
@@ -359,6 +382,9 @@ index af55bc0d0faa6c4abdcb72e6f905cc3774784508..a8679f6dfba5ace7ea54d5322f9ad5b4
 +		return;
 +	}
 +}
+ const agentHandlers = {
+ 	agent: async ({ params, respond, context, client, isWebchatConnect }) => {
+ 		const p = params;
 @@ -941,6 +959,15 @@ const agentHandlers = {
  		let resolvedGroupSpace = normalizedSpawned.groupSpace;
  		let spawnedByValue;
@@ -385,12 +411,133 @@ index af55bc0d0faa6c4abdcb72e6f905cc3774784508..a8679f6dfba5ace7ea54d5322f9ad5b4
  				});
  			}
  			const resolvedThreadId = explicitThreadId ?? deliveryPlan.resolvedThreadId;
-@@ -2505,0 +2533,5 @@ const agentHandlers = {
+@@ -2502,6 +2530,11 @@ const agentHandlers = {
+ 			signal: dedupeAbortController.signal,
+ 			ignoreAgentTerminalSnapshot: hasActiveChatRun
+ 		});
 +		const persistedSnapshot = resolvePersistedAgentWaitSnapshot(runId, normalizeOptionalString(p.sessionKey));
 +		if (persistedSnapshot) {
 +			respond(true, persistedSnapshot);
 +			return;
 +		}
+ 		if (hasActiveChatRun) {
+ 			const snapshot = await dedupePromise;
+ 			dedupeAbortController.abort();
+diff --git a/dist/agent-bundle-mcp-runtime--G82BMQs.js b/dist/agent-bundle-mcp-runtime--G82BMQs.js
+index 91db502fdd8e8fb93fe6d8912be01257c4773b23..8b3afa58a97cdf339f69ab99361f0aad1e8be676 100644
+--- a/dist/agent-bundle-mcp-runtime--G82BMQs.js
++++ b/dist/agent-bundle-mcp-runtime--G82BMQs.js
+@@ -20,6 +20,7 @@ import { i as resolveOpenClawMcpTransportAlias } from "./mcp-config-normalize-D_
+ import { t as loadMergedBundleMcpConfig } from "./bundle-mcp-config-CdwmTK7W.js";
+ import { i as toMcpStringRecord, n as resolveStdioMcpServerLaunchConfig, r as isMcpConfigRecord, t as describeStdioMcpServerLaunchConfig } from "./mcp-stdio-CReN8HIU.js";
+ import { t as prepareOomScoreAdjustedSpawn } from "./linux-oom-score-eO5nXmjv.js";
++import { a as resolveWindowsSpawnProgram, r as materializeWindowsSpawnProgram } from "./windows-spawn-C5RDaB22.js";
+ import process from "node:process";
+ import fs from "node:fs";
+ import path from "node:path";
+@@ -56,6 +57,23 @@ function loadEmbeddedAgentMcpConfig(params) {
+ */
+ const CLOSE_TIMEOUT_MS = 2e3;
+ const SIGKILL_REAP_TIMEOUT_MS = 500;
++//#region stdio spawn 降级注册表
++// stdio 服务器 spawn ENOENT 失败的命令注册表：进程内自动降级禁用，
++// 避免每次会话/运行重复执行注定失败的 spawn（如打包环境缺少 node/npx）
++const enoentFailedStdioCommands = new Set();
++function getStdioSpawnCommandKey(command, args) {
++	return `${command} ${Array.isArray(args) ? args.join(" ") : ""}`;
++}
++function markStdioCommandUnavailable(command, args) {
++	enoentFailedStdioCommands.add(getStdioSpawnCommandKey(command, args));
++}
++function isStdioCommandUnavailable(command, args) {
++	return enoentFailedStdioCommands.has(getStdioSpawnCommandKey(command, args));
++}
++function isEnoentSpawnError(error) {
++	return /\bENOENT\b/.test(String(error));
++}
++//#endregion
+ function delay(ms) {
+ 	return new Promise((resolve) => {
+ 		setTimeout(resolve, ms).unref();
+@@ -76,11 +94,28 @@ var OpenClawStdioClientTransport = class {
+ 				...this.serverParams.env
+ 			};
+ 			const preparedSpawn = prepareOomScoreAdjustedSpawn(this.serverParams.command, this.serverParams.args ?? [], { env: baseEnv });
+-			const child = spawn(preparedSpawn.command, preparedSpawn.args, {
+-				cwd: this.serverParams.cwd,
+-				detached: process.platform !== "win32",
++			// Windows 下将 npx/cmd 等包装器解析为可直接 spawn 的目标（npx → npx.cmd → node npx-cli.js），
++			// 规避 spawn 对 PATH/PATHEXT 不感知导致的 ENOENT；node 入口场景补充 ELECTRON_RUN_AS_NODE，
++			// 确保在 Electron 运行时（execPath 为宿主二进制）下仍以纯 Node 语义执行子进程
++			const resolvedProgram = process.platform === "win32" ? materializeWindowsSpawnProgram(resolveWindowsSpawnProgram({
++				command: preparedSpawn.command,
+ 				env: preparedSpawn.env,
++				allowShellFallback: true
++			}), preparedSpawn.args) : {
++				command: preparedSpawn.command,
++				argv: preparedSpawn.args,
+ 				shell: false,
++				windowsHide: false
++			};
++			const spawnEnv = resolvedProgram.resolution === "node-entrypoint" && process.versions.electron ? {
++				...preparedSpawn.env,
++				ELECTRON_RUN_AS_NODE: "1"
++			} : preparedSpawn.env;
++			const child = spawn(resolvedProgram.command, resolvedProgram.argv, {
++				cwd: this.serverParams.cwd,
++				detached: process.platform !== "win32",
++				env: spawnEnv,
++				shell: resolvedProgram.shell === true,
+ 				stdio: [
+ 					"pipe",
+ 					"pipe",
+@@ -623,18 +658,25 @@ function resolveMcpTransportConfig(serverName, rawServer) {
+ 	const stdioLaunch = resolveStdioMcpServerLaunchConfig(rawServer, { onDroppedEnv: (key) => {
+ 		logWarn(`bundle-mcp: server "${logServerName}": env "${sanitizeForLog(key)}" is blocked for stdio startup safety and was ignored.`);
+ 	} });
+-	if (stdioLaunch.ok) return {
+-		kind: "stdio",
+-		transportType: "stdio",
+-		command: stdioLaunch.config.command,
+-		args: stdioLaunch.config.args,
+-		env: stdioLaunch.config.env,
+-		cwd: stdioLaunch.config.cwd,
+-		description: describeStdioMcpServerLaunchConfig(stdioLaunch.config),
+-		connectionTimeoutMs: getConnectionTimeoutMs(rawServer),
+-		requestTimeoutMs: getRequestTimeoutMs(rawServer),
+-		supportsParallelToolCalls: getBooleanField(rawServer, ["supportsParallelToolCalls", "supports_parallel_tool_calls"]) ?? false
+-	};
++	if (stdioLaunch.ok) {
++		// 命令此前 ENOENT 失败时直接跳过该 stdio 服务器（进程内降级），不再重复无效 spawn
++		if (isStdioCommandUnavailable(stdioLaunch.config.command, stdioLaunch.config.args)) {
++			logDebug(`bundle-mcp: skipped server "${logServerName}" because spawn for "${describeStdioMcpServerLaunchConfig(stdioLaunch.config)}" failed with ENOENT earlier (auto-disabled for this process).`);
++			return null;
++		}
++		return {
++			kind: "stdio",
++			transportType: "stdio",
++			command: stdioLaunch.config.command,
++			args: stdioLaunch.config.args,
++			env: stdioLaunch.config.env,
++			cwd: stdioLaunch.config.cwd,
++			description: describeStdioMcpServerLaunchConfig(stdioLaunch.config),
++			connectionTimeoutMs: getConnectionTimeoutMs(rawServer),
++			requestTimeoutMs: getRequestTimeoutMs(rawServer),
++			supportsParallelToolCalls: getBooleanField(rawServer, ["supportsParallelToolCalls", "supports_parallel_tool_calls"]) ?? false
++		};
++	}
+ 	if (effectiveTransport && effectiveTransport !== "sse" && effectiveTransport !== "streamable-http") {
+ 		logWarn(`bundle-mcp: skipped server "${logServerName}" because transport "${sanitizeForLog(effectiveTransport)}" is not supported.`);
+ 		return null;
+@@ -1225,6 +1267,8 @@ function createSessionMcpRuntime(params) {
+ 							};
+ 						} catch (error) {
+ 							const message = redactErrorUrls(error);
++							// spawn ENOENT（如打包环境缺少 npx）时标记命令不可用，后续运行自动降级跳过
++							if (resolved.kind === "stdio" && isEnoentSpawnError(message)) markStdioCommandUnavailable(resolved.command, resolved.args);
+ 							if (!disposed) logWarn(`bundle-mcp: failed to ${reusedSession ? "refresh" : "start"} server "${serverName}" (${resolved.description}): ${message}`);
+ 							const diags = [{
+ 								serverName,
 diff --git a/dist/agent-events-CRggPZCM.js b/dist/agent-events-CRggPZCM.js
 index d219ef4933d12a485f9f29bc056fd8d39594d0a1..9f6c72ec51940362d08467068aff26a377d15f7b 100644
 --- a/dist/agent-events-CRggPZCM.js
@@ -417,40 +564,204 @@ index d219ef4933d12a485f9f29bc056fd8d39594d0a1..9f6c72ec51940362d08467068aff26a3
  		seq: nextSeq,
  		ts: Date.now()
  	};
+diff --git a/dist/agent-settings-axYuScuh.js b/dist/agent-settings-axYuScuh.js
+index dec9ef8893043c3c020329c677cc0ee785f7b222..cd75039f263ddae8d333a3504db1424c9c7fd4f8 100644
+--- a/dist/agent-settings-axYuScuh.js
++++ b/dist/agent-settings-axYuScuh.js
+@@ -24,7 +24,7 @@ function applyAgentCompactionSettingsFromConfig(params) {
+ 	const currentKeepRecentTokens = params.settingsManager.getCompactionKeepRecentTokens();
+ 	const compactionCfg = params.cfg?.agents?.defaults?.compaction;
+ 	const configuredReserveTokens = toNonNegativeInt(compactionCfg?.reserveTokens);
+-	const configuredKeepRecentTokens = toPositiveInt(compactionCfg?.keepRecentTokens);
++	const configuredKeepRecentTokens = toNonNegativeInt(compactionCfg?.keepRecentTokens);
+ 	let reserveTokensFloor = resolveCompactionReserveTokensFloor(params.cfg);
+ 	let maxReserveTokens;
+ 	const contextTokenBudget = toPositiveInt(params.contextTokenBudget);
 diff --git a/dist/agent-tools-BD8WL7ny.js b/dist/agent-tools-BD8WL7ny.js
 index c16af06126dfcd8070fa0eb203799aba7a16bd95..75fe92b0994ced97fc8f7014a76dacb0c4dedc65 100644
 --- a/dist/agent-tools-BD8WL7ny.js
 +++ b/dist/agent-tools-BD8WL7ny.js
-@@ -1132,0 +1133 @@ function createOpenClawCodingTools(options) {
+@@ -1129,6 +1129,7 @@ function createOpenClawCodingTools(options) {
+ 		allowBackground,
+ 		scopeKey,
+ 		sessionKey: options?.sessionKey,
 +		runId: options?.runId,
+ 		sessionId: options?.sessionId,
+ 		sessionStore: options?.config?.session?.store,
+ 		mainKey: options?.config?.session?.mainKey,
 diff --git a/dist/bash-tools-DHyGpWCr.js b/dist/bash-tools-DHyGpWCr.js
-index def4eecc41bf57190eac84a5df1dcf1d7c70664b..ba0013d6148de2410bad04b392e84a8ab3a8529d 100644
+index def4eecc41bf57190eac84a5df1dcf1d7c70664b..2ebd66504a8af50afb7f4d488bf6684b2a66935d 100644
 --- a/dist/bash-tools-DHyGpWCr.js
 +++ b/dist/bash-tools-DHyGpWCr.js
-@@ -100,0 +101,3 @@ function buildExecApprovalRequestToolParams(params) {
+@@ -97,6 +97,9 @@ function buildExecApprovalRequestToolParams(params) {
+ 		agentId: params.agentId,
+ 		resolvedPath: params.resolvedPath,
+ 		sessionKey: params.sessionKey,
 +		sessionId: params.sessionId,
 +		runId: params.runId,
 +		toolCallId: params.toolCallId,
-@@ -214,0 +218,3 @@ async function buildHostApprovalDecisionParams(params) {
+ 		turnSourceChannel: params.turnSourceChannel,
+ 		turnSourceTo: params.turnSourceTo,
+ 		turnSourceAccountId: params.turnSourceAccountId,
+@@ -211,6 +214,9 @@ async function buildHostApprovalDecisionParams(params) {
+ 			agentId: params.agentId,
+ 			sessionKey: params.sessionKey
+ 		}),
 +		sessionId: params.sessionId,
 +		runId: params.runId,
 +		toolCallId: params.toolCallId,
-@@ -1146,0 +1153,3 @@ async function processGatewayAllowlist(params) {
+ 		resolvedPath: params.resolvedPath,
+ 		requireDeliveryRoute: params.requireDeliveryRoute,
+ 		suppressDelivery: params.suppressDelivery,
+@@ -1143,6 +1149,9 @@ async function processGatewayAllowlist(params) {
+ 				agentId: params.agentId,
+ 				sessionKey: params.sessionKey
+ 			}),
 +			sessionId: params.sessionId,
 +			runId: params.runId,
 +			toolCallId: params.toolCallId,
-@@ -1879,0 +1889,2 @@ async function executeNodeHostCommand(params) {
+ 			approvalReviewerDeviceIds: params.approvalReviewerDeviceId ? [params.approvalReviewerDeviceId] : void 0,
+ 			resolvedPath: resolveApprovalAuditTrustPath(allowlistEval.segments[0]?.resolution ?? null, params.workdir),
+ 			...buildExecApprovalTurnSourceContext(params)
+@@ -1876,6 +1885,8 @@ async function executeNodeHostCommand(params) {
+ 			agentId: prepared.agentId,
+ 			sessionKey: prepared.sessionKey
+ 		}),
 +		runId: params.runId,
 +		toolCallId: params.toolCallId,
-@@ -3216 +3227 @@ function createExecTool(defaults) {
+ 		approvalReviewerDeviceIds: params.approvalReviewerDeviceId ? [params.approvalReviewerDeviceId] : void 0,
+ 		...options.requireDeliveryRoute !== void 0 ? { requireDeliveryRoute: options.requireDeliveryRoute } : {},
+ 		...options.suppressDelivery !== void 0 ? { suppressDelivery: options.suppressDelivery } : {},
+@@ -3213,7 +3224,7 @@ function createExecTool(defaults) {
+ 			if (workdirState) markResolvedExecWorkdirPrepared(execParams, workdirState);
+ 			return execParams;
+ 		},
 -		execute: async (_toolCallId, args, signal, onUpdate) => {
 +		execute: async (toolCallId, args, signal, onUpdate) => {
-@@ -3375,0 +3387,2 @@ function createExecTool(defaults) {
+ 			let params = stripMalformedXmlArgValueSuffixFromKeys(args, XML_ARG_VALUE_EXEC_PARAM_KEYS);
+ 			const resolveExecEnvPrepared = isResolveExecEnvPrepared(args);
+ 			const deferredResolveExecEnvState = getDeferredResolveExecEnvPreparedState(params);
+@@ -3372,6 +3383,8 @@ function createExecTool(defaults) {
+ 				if (host === "node") return executeNodeHostCommand({
+ 					command: params.command,
+ 					workdir,
 +					toolCallId,
 +					runId: defaults?.runId,
-@@ -3427,0 +3441,2 @@ function createExecTool(defaults) {
+ 					env,
+ 					requestedEnv,
+ 					requestedNode: params.node?.trim(),
+@@ -3424,6 +3437,8 @@ function createExecTool(defaults) {
+ 						trigger: defaults?.trigger,
+ 						agentId,
+ 						sessionKey: defaults?.sessionKey,
 +						runId: defaults?.runId,
 +						toolCallId,
+ 						sessionId: defaults?.sessionId,
+ 						sessionStore: defaults?.sessionStore,
+ 						bashElevated: elevatedDefaults,
+diff --git a/dist/cli/run-main.js b/dist/cli/run-main.js
+index da38ccfeefe0e8b88f0c66da6d8daf583a4e047a..28a09037526fb853e49cbafdf8aa77a6e3abe7f0 100644
+--- a/dist/cli/run-main.js
++++ b/dist/cli/run-main.js
+@@ -17,8 +17,57 @@ import { t as flushExitAfterOneShotOutput } from "../one-shot-exit-DdMGi0bf.js";
+ import { t as formatCliCommandSuggestions } from "../command-suggestions-D_qLiv4j.js";
+ import { r as waitForSignalExitBarriers, t as registerSignalExitBarrier } from "../signal-exit-barrier-C0rFK2ZS.js";
+ import process$1 from "node:process";
+-import { existsSync } from "node:fs";
++import { existsSync, appendFile, mkdirSync, statSync } from "node:fs";
++import { monitorEventLoopDelay } from "node:perf_hooks";
++import { tmpdir } from "node:os";
+ import path from "node:path";
++//#region src/cli/runtime-loop-lag-monitor.ts
++/**
++ * 事件循环滞后采样器：周期性将最大滞后写入 <tmpdir>/openclaw/loop-lag.log。
++ * 用于假死取证——事件循环被阻塞后恢复时，首个采样会记录出完整的阻塞时长窗口。
++ */
++function startRuntimeLoopLagMonitor() {
++	if (process.env.OPENCLAW_LOOP_LAG_MONITOR === "0") return;
++	if (globalThis.__runtimeLoopLagMonitorStarted) return;
++	globalThis.__runtimeLoopLagMonitorStarted = true;
++	try {
++		const histogram = monitorEventLoopDelay({ resolution: 20 });
++		histogram.enable();
++		const logDir = path.join(tmpdir(), "openclaw");
++		mkdirSync(logDir, { recursive: true });
++		const logFile = path.join(logDir, "loop-lag.log");
++		const maxLogBytes = 5 * 1024 * 1024;
++		let oversize = false;
++		let ticks = 0;
++		const timer = setInterval(() => {
++			ticks += 1;
++			try {
++				const maxMs = histogram.max / 1e6;
++				const meanMs = histogram.mean / 1e6;
++				const count = histogram.count;
++				const rssMb = Math.round(process.memoryUsage().rss / 1048576);
++				const uptimeS = Math.round(process.uptime());
++				let line = null;
++				if (maxMs > 2000) {
++					if (!oversize) try {
++						oversize = statSync(logFile).size > maxLogBytes;
++					} catch {}
++					if (!oversize) line = `[${new Date().toISOString()}] loop-stall max=${maxMs.toFixed(0)}ms mean=${meanMs.toFixed(1)}ms count=${count} rss=${rssMb}MB uptime=${uptimeS}s`;
++				} else if (ticks % 3 === 0) {
++					if (!oversize) try {
++						oversize = statSync(logFile).size > maxLogBytes;
++					} catch {}
++					if (!oversize) line = `[${new Date().toISOString()}] loop-ok max=${maxMs.toFixed(0)}ms mean=${meanMs.toFixed(1)}ms count=${count} rss=${rssMb}MB uptime=${uptimeS}s`;
++				}
++				histogram.reset();
++				if (line) appendFile(logFile, `${line}\n`, () => {});
++			} catch {}
++		}, 20000);
++		timer.unref?.();
++	} catch {}
++}
++startRuntimeLoopLagMonitor();
++//#endregion
+ //#region src/cli/run-main-policy.ts
+ const ROOT_HELP_ALIASES = /* @__PURE__ */ new Set(["tools"]);
+ const SETUP_ONBOARD_CONFIGURE_HELP_COMMANDS = /* @__PURE__ */ new Set([
+diff --git a/dist/compact-DLB4d8IL.js b/dist/compact-DLB4d8IL.js
+index 49e5e8693f0115ab2742976b9f8991a77f33029a..4d7636a02dc7511df9dc8b9895951555352bc192 100644
+--- a/dist/compact-DLB4d8IL.js
++++ b/dist/compact-DLB4d8IL.js
+@@ -1153,10 +1153,11 @@ async function compactEmbeddedAgentSessionDirectOnce(params) {
+ 					let effectiveFirstKeptEntryId = result.firstKeptEntryId;
+ 					let postCompactionLeafId = typeof sessionManager.getLeafId === "function" ? sessionManager.getLeafId() ?? void 0 : void 0;
+ 					let transcriptRotationSessionManager = sessionManager;
+-					if (params.trigger === "manual") try {
++					const configuredKeepRecentTokens = params.config?.agents?.defaults?.compaction?.keepRecentTokens;
++					if (params.trigger === "manual" || configuredKeepRecentTokens === 0) try {
+ 						const hardenedBoundary = await hardenManualCompactionBoundary({
+ 							sessionFile: params.sessionFile,
+-							preserveRecentTail: typeof params.config?.agents?.defaults?.compaction?.keepRecentTokens === "number"
++							preserveRecentTail: typeof configuredKeepRecentTokens === "number" && configuredKeepRecentTokens > 0
+ 						});
+ 						if (hardenedBoundary.applied) {
+ 							effectiveFirstKeptEntryId = hardenedBoundary.firstKeptEntryId ?? effectiveFirstKeptEntryId;
+@@ -1165,7 +1166,7 @@ async function compactEmbeddedAgentSessionDirectOnce(params) {
+ 							transcriptRotationSessionManager = await readTranscriptFileState(params.sessionFile);
+ 						}
+ 					} catch (err) {
+-						log.warn("[compaction] failed to harden manual compaction boundary", { errorMessage: formatErrorMessage(err) });
++						log.warn("[compaction] failed to harden compaction boundary", { errorMessage: formatErrorMessage(err) });
+ 					}
+ 					const tokensAfter = estimateTokensAfterCompaction({
+ 						messagesAfter: session.messages,
+diff --git a/dist/embedded-agent-DGUuxGR2.js b/dist/embedded-agent-DGUuxGR2.js
+index dc3b1af0a26e6e0a961bfde5d86f29eeca4a87e4..e344bd4de89568354e19b770d6b417ba07f3a3bb 100644
+--- a/dist/embedded-agent-DGUuxGR2.js
++++ b/dist/embedded-agent-DGUuxGR2.js
+@@ -3333,6 +3333,8 @@ async function runEmbeddedAgentInternal(paramsInput) {
+ 					const canRestartForLiveSwitch = !hasOutboundDeliveryEvidence(attempt) && !attempt.didSendDeterministicApprovalPrompt && !attempt.lastToolError && (attempt.toolMetas?.length ?? 0) === 0 && (attempt.assistantTexts?.length ?? 0) === 0;
+ 					if (preflightRecovery?.handled) {
+ 						const retryingFromTranscript = preflightRecovery.source === "mid-turn";
++						const isProgressContinuation = retryingFromTranscript && preflightRecovery.route === "truncate_tool_results_only" && preflightRecovery.truncatedCount === 0 && (attempt.toolMetas?.some((tool) => tool.isError !== true) ?? false);
++						if (isProgressContinuation) runLoopIterations = Math.max(0, runLoopIterations - 1);
+ 						log$1.info(`[context-overflow-precheck] early recovery route=${preflightRecovery.route} completed for ${provider}/${modelId}; ` + (retryingFromTranscript ? "retrying from current transcript" : "retrying prompt"));
+ 						if (retryingFromTranscript) continueFromCurrentTranscript();
+ 						continue;
 diff --git a/dist/exec-approval-DRfKKxhu.js b/dist/exec-approval-DRfKKxhu.js
 index f76d64d4041f579301e4ffacc38a20a7887567ef..eb4243089d8329eab00d9af9b106b46ef260df8c 100644
 --- a/dist/exec-approval-DRfKKxhu.js
@@ -484,7 +795,7 @@ index f76d64d4041f579301e4ffacc38a20a7887567ef..eb4243089d8329eab00d9af9b106b46e
  				turnSourceTo: normalizeOptionalString(p.turnSourceTo) ?? null,
  				turnSourceAccountId: normalizeOptionalString(p.turnSourceAccountId) ?? null,
 diff --git a/dist/exec-approvals-bouecjdj.d.ts b/dist/exec-approvals-bouecjdj.d.ts
-index c0a416851d957f1edd9e675fb74d69c4f3d1fdbb..30e33fc6fe5f31ee393ad25d0f2b24990ae0b5fe 100644
+index c0a416851d957f1edd9e675fb74d69c4f3d1fdbb..71e438fee1fe9f9323ae38c7dde3fdb50b78d48e 100644
 --- a/dist/exec-approvals-bouecjdj.d.ts
 +++ b/dist/exec-approvals-bouecjdj.d.ts
 @@ -382,6 +382,10 @@ type ExecApprovalRequestPayload = {
@@ -498,8 +809,20 @@ index c0a416851d957f1edd9e675fb74d69c4f3d1fdbb..30e33fc6fe5f31ee393ad25d0f2b2499
    turnSourceChannel?: string | null;
    turnSourceTo?: string | null;
    turnSourceAccountId?: string | null;
+diff --git a/dist/index-D5wkwzkn.d.ts b/dist/index-D5wkwzkn.d.ts
+index 051154d525057e45118191a0da0eb383c555e308..79892037f889c6e977396570b4d86257351ce74c 100644
+--- a/dist/index-D5wkwzkn.d.ts
++++ b/dist/index-D5wkwzkn.d.ts
+@@ -168,6 +168,7 @@ declare const validateAgentIdentityParams: ProtocolValidator<{
+ }>;
+ declare const validateAgentWaitParams: ProtocolValidator<{
+   timeoutMs?: number | undefined;
++  sessionKey?: string | undefined;
+   runId: string;
+ }>;
+ declare const validateWakeParams: ProtocolValidator<{
 diff --git a/dist/main-session-restart-recovery-Ce8fihTV.js b/dist/main-session-restart-recovery-Ce8fihTV.js
-index ba698afb03ca7043d475948afcbb18643719a011..5c976a1d0f5fc9b85e76f65684eaba2c2b42d887 100644
+index ba698afb03ca7043d475948afcbb18643719a011..c22cadaba54261c5094e0dc57d759c1ade4c7674 100644
 --- a/dist/main-session-restart-recovery-Ce8fihTV.js
 +++ b/dist/main-session-restart-recovery-Ce8fihTV.js
 @@ -211,6 +211,9 @@ async function markStartupOrphanedMainSessionsForRecovery(params) {
@@ -538,8 +861,31 @@ index ba698afb03ca7043d475948afcbb18643719a011..5c976a1d0f5fc9b85e76f65684eaba2c
  		};
  		if (deliveryContext) {
  			agentParams.channel = deliveryContext.channel;
+diff --git a/dist/proxy-BzhBz8iM.js b/dist/proxy-BzhBz8iM.js
+index ca8bf1ba5cd9a24001c19da6c2412693344a8e2c..f33da4f8746b74dfe835957e81db06358bd682d5 100644
+--- a/dist/proxy-BzhBz8iM.js
++++ b/dist/proxy-BzhBz8iM.js
+@@ -2438,11 +2438,16 @@ function prepareCompaction(pathEntries, settings) {
+ 	}
+ 	const boundaryEnd = pathEntries.length;
+ 	const tokensBefore = estimateContextTokens(buildSessionContext(pathEntries).messages).tokens;
+-	const cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
++	const dropsCompletedTail = settings.keepRecentTokens === 0;
++	const cutPoint = dropsCompletedTail ? {
++		firstKeptEntryIndex: boundaryEnd - 1,
++		turnStartIndex: -1,
++		isSplitTurn: false
++	} : findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
+ 	const firstKeptEntry = pathEntries[cutPoint.firstKeptEntryIndex];
+ 	if (!firstKeptEntry?.id) return err(new CompactionError("invalid_session", "First kept entry has no UUID - session may need migration"));
+ 	const firstKeptEntryId = firstKeptEntry.id;
+-	const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
++	const historyEnd = dropsCompletedTail ? boundaryEnd : cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
+ 	const messagesToSummarize = [];
+ 	for (let i = boundaryStart; i < historyEnd; i++) {
+ 		const msg = getMessageFromEntryForCompaction(pathEntries[i]);
 diff --git a/dist/schema-BuOFpc7K.js b/dist/schema-BuOFpc7K.js
-index 50b16b4a3f159b698c6485e079e1c38ea41fda78..03ee242b547c3b841cc6a5819a4d0349a300228e 100644
+index 50b16b4a3f159b698c6485e079e1c38ea41fda78..243b0b6cce39434570f520c84097a8f040ee768d 100644
 --- a/dist/schema-BuOFpc7K.js
 +++ b/dist/schema-BuOFpc7K.js
 @@ -138,6 +138,7 @@ const AgentInternalEventSchema = Type.Object({
@@ -558,14 +904,24 @@ index 50b16b4a3f159b698c6485e079e1c38ea41fda78..03ee242b547c3b841cc6a5819a4d0349
  	execApprovalFollowupExpectedSessionId: Type.Optional(NonEmptyString),
  	internalEvents: Type.Optional(Type.Array(AgentInternalEventSchema)),
  	inputProvenance: Type.Optional(InputProvenanceSchema),
-@@ -318 +320,2 @@ const AgentWaitParamsSchema = Type.Object({
--	runId: NonEmptyString,
-+	runId: NonEmptyString,
+@@ -314,6 +316,7 @@ const AgentIdentityResultSchema = Type.Object({
+ /** Waits for a submitted agent run to complete or time out. */
+ const AgentWaitParamsSchema = Type.Object({
+ 	runId: NonEmptyString,
 +	sessionKey: Type.Optional(NonEmptyString),
-@@ -2910,0 +2914,3 @@ const ExecApprovalRequestParamsSchema = Type.Object({
+ 	timeoutMs: Type.Optional(Type.Integer({ minimum: 0 }))
+ }, { additionalProperties: false });
+ /** Wake request from external schedulers or devices into an agent session. */
+@@ -2907,6 +2910,9 @@ const ExecApprovalRequestParamsSchema = Type.Object({
+ 	agentId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+ 	resolvedPath: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+ 	sessionKey: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 +	sessionId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 +	runId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 +	toolCallId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+ 	turnSourceChannel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+ 	turnSourceTo: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+ 	turnSourceAccountId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 @@ -3304,6 +3310,7 @@ const ChatInjectParamsSchema = Type.Object({
  /** Shared event fields preserve stream ordering and route events to the right session. */
  const ChatEventBaseSchema = {
@@ -575,7 +931,7 @@ index 50b16b4a3f159b698c6485e079e1c38ea41fda78..03ee242b547c3b841cc6a5819a4d0349
  	agentId: Type.Optional(NonEmptyString),
  	spawnedBy: Type.Optional(NonEmptyString),
 diff --git a/dist/schema-DtyqV_v0.d.ts b/dist/schema-DtyqV_v0.d.ts
-index ff8cd2829dc9f64d7fc8ec2bf77bb5f05947459d..f2f08299de269d42714b491343006250be0db4aa 100644
+index ff8cd2829dc9f64d7fc8ec2bf77bb5f05947459d..be6988b3dc2df2bc81f255d758156585708cddd4 100644
 --- a/dist/schema-DtyqV_v0.d.ts
 +++ b/dist/schema-DtyqV_v0.d.ts
 @@ -4,6 +4,7 @@ import { Static, TSchema, Type } from "typebox";
@@ -602,7 +958,8 @@ index ff8cd2829dc9f64d7fc8ec2bf77bb5f05947459d..f2f08299de269d42714b491343006250
      execApprovalFollowupExpectedSessionId: import("typebox").TOptional<import("typebox").TString>;
      internalEvents: import("typebox").TOptional<import("typebox").TArray<import("typebox").TObject<{
        type: import("typebox").TLiteral<"task_completion">;
-@@ -3123,5 +3125,6 @@ declare const ProtocolSchemas: {
+@@ -3119,6 +3122,7 @@ declare const ProtocolSchemas: {
+   }>;
    AgentWaitParams: import("typebox").TObject<{
      runId: import("typebox").TString;
 +    sessionKey: import("typebox").TOptional<import("typebox").TString>;
@@ -651,6 +1008,26 @@ index ff8cd2829dc9f64d7fc8ec2bf77bb5f05947459d..f2f08299de269d42714b491343006250
    sessionKey: Type.TString;
    agentId: Type.TOptional<Type.TString>;
    spawnedBy: Type.TOptional<Type.TString>;
+diff --git a/dist/selection-JInn13lc.js b/dist/selection-JInn13lc.js
+index 41d3492a4965c62292eaa74a4d0b746b6bc4e4b2..f8fbc3e924d0ace8434df68e24d6a4b1a1f0c96c 100644
+--- a/dist/selection-JInn13lc.js
++++ b/dist/selection-JInn13lc.js
+@@ -13596,6 +13596,15 @@ async function runEmbeddedAttempt(params) {
+ 						};
+ 						const sessionContext = activeSessionManager.buildSessionContext();
+ 						activeSession.agent.state.messages = sessionContext.messages;
++					} else if (truncationResult.reason === "no oversized or aggregate tool results") {
++						preflightRecovery = {
++							route: "truncate_tool_results_only",
++							source: "mid-turn",
++							...buildPreflightRecoveryBudgetSnapshot(request),
++							handled: true,
++							truncatedCount: 0
++						};
++						logMidTurnPrecheck(request.route, `handled=true truncatedCount=0 truncateSkippedReason=${truncationResult.reason}`);
+ 						logMidTurnPrecheck(request.route, `handled=true truncatedCount=${truncationResult.truncatedCount}`);
+ 					} else {
+ 						preflightRecovery = {
 diff --git a/dist/server-chat-wgxNCdC3.js b/dist/server-chat-wgxNCdC3.js
 index e03fecec0657ddd63833fd4804efba1d21d2f361..6fa31407a9c30d42cc9d907e2f1d862edf5bba12 100644
 --- a/dist/server-chat-wgxNCdC3.js
@@ -714,7 +1091,7 @@ index e03fecec0657ddd63833fd4804efba1d21d2f361..6fa31407a9c30d42cc9d907e2f1d862e
  					...agentPayload,
  					...buildSessionEventSnapshot(sessionKey, void 0, sessionAgentId)
 diff --git a/dist/session-lifecycle-state-Czgc8l0p.js b/dist/session-lifecycle-state-Czgc8l0p.js
-index db68c120f69a4f2bc4121f3b75a456319fd227ed..21a1198bc7273b8aeeb8c91466a8cf85d32932ef 100644
+index db68c120f69a4f2bc4121f3b75a456319fd227ed..43f833d6e0df04a396c2edd527377bfeb600d86f 100644
 --- a/dist/session-lifecycle-state-Czgc8l0p.js
 +++ b/dist/session-lifecycle-state-Czgc8l0p.js
 @@ -97,10 +97,18 @@ function derivePersistedSessionLifecyclePatch(params) {
@@ -758,20 +1135,8 @@ index 15b9c3b2aea87e1f1782e8669de218d30afd9a00..e62c2a2061b639ba7291d9c19e6e8603
  	"totalTokensFresh",
  	"estimatedCostUsd",
  	"cacheRead",
-diff --git a/dist/index-D5wkwzkn.d.ts b/dist/index-D5wkwzkn.d.ts
-index 378186e1f1f85ac0aecb0e719d5bb8d3733ec5cf..a027228373199774db02781935044e008411dc72 100644
---- a/dist/index-D5wkwzkn.d.ts
-+++ b/dist/index-D5wkwzkn.d.ts
-@@ -167,6 +167,7 @@ declare const validateAgentIdentityParams: ProtocolValidator<{
- }>;
- declare const validateAgentWaitParams: ProtocolValidator<{
-   timeoutMs?: number | undefined;
-+  sessionKey?: string | undefined;
-   runId: string;
- }>;
- declare const validateWakeParams: ProtocolValidator<{
 diff --git a/dist/types-DVCyjomt.d.ts b/dist/types-DVCyjomt.d.ts
-index 45cc75291a992f2a61cc4cbd503d78cebb3c53e1..9ce0a1bcb989f99a96a73b2f184f355ee532f73d 100644
+index 41fa12971e3a0729ac0a5c996644dfdbc940f54e..ef8c9baa5b284ac727926e6f8408663b84618728 100644
 --- a/dist/types-DVCyjomt.d.ts
 +++ b/dist/types-DVCyjomt.d.ts
 @@ -197,6 +197,8 @@ type SessionEntry = {
@@ -783,67 +1148,19 @@ index 45cc75291a992f2a61cc4cbd503d78cebb3c53e1..9ce0a1bcb989f99a96a73b2f184f355e
    abortedLastRun?: boolean; /** Interrupted run generations whose late lifecycle events must be ignored. */
    restartRecoveryRuns?: RestartRecoveryRun[]; /** Durable guard state for automatic subagent orphan recovery. */
    subagentRecovery?: SubagentRecoveryState; /** Quota cascade protection and state-aware failover status. */
-diff --git a/dist/compact-DLB4d8IL.js b/dist/compact-DLB4d8IL.js
-index 49e5e8693f0115ab2742976b9f8991a77f33029a..4d7636a02dc7511df9dc8b9895951555352bc192 100644
---- a/dist/compact-DLB4d8IL.js
-+++ b/dist/compact-DLB4d8IL.js
-@@ -1156 +1156,2 @@ async function compactEmbeddedAgentSessionDirectOnce(params) {
--					if (params.trigger === "manual") try {
-+					const configuredKeepRecentTokens = params.config?.agents?.defaults?.compaction?.keepRecentTokens;
-+					if (params.trigger === "manual" || configuredKeepRecentTokens === 0) try {
-@@ -1159 +1160 @@ async function compactEmbeddedAgentSessionDirectOnce(params) {
--							preserveRecentTail: typeof params.config?.agents?.defaults?.compaction?.keepRecentTokens === "number"
-+							preserveRecentTail: typeof configuredKeepRecentTokens === "number" && configuredKeepRecentTokens > 0
-@@ -1168 +1169 @@ async function compactEmbeddedAgentSessionDirectOnce(params) {
--						log.warn("[compaction] failed to harden manual compaction boundary", { errorMessage: formatErrorMessage(err) });
-+						log.warn("[compaction] failed to harden compaction boundary", { errorMessage: formatErrorMessage(err) });
-diff --git a/dist/proxy-BzhBz8iM.js b/dist/proxy-BzhBz8iM.js
-index ca8bf1ba5cd9a24001c19da6c2412693344a8e2c..f33da4f8746b74dfe835957e81db06358bd682d5 100644
---- a/dist/proxy-BzhBz8iM.js
-+++ b/dist/proxy-BzhBz8iM.js
-@@ -2441 +2441,6 @@ function prepareCompaction(pathEntries, settings) {
--	const cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
-+	const dropsCompletedTail = settings.keepRecentTokens === 0;
-+	const cutPoint = dropsCompletedTail ? {
-+		firstKeptEntryIndex: boundaryEnd - 1,
-+		turnStartIndex: -1,
-+		isSplitTurn: false
-+	} : findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
-@@ -2445 +2450 @@ function prepareCompaction(pathEntries, settings) {
--	const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
-+	const historyEnd = dropsCompletedTail ? boundaryEnd : cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
 diff --git a/dist/zod-schema-O9ml_nmo.js b/dist/zod-schema-O9ml_nmo.js
 index e7e2a95a50dc2a27881cc0e76afc8f31db5683b5..a87dc281b977859157b0cd99896870ad10b11c7f 100644
 --- a/dist/zod-schema-O9ml_nmo.js
 +++ b/dist/zod-schema-O9ml_nmo.js
-@@ -205 +205 @@ const AgentDefaultsSchema = object({
+@@ -202,7 +202,7 @@ const AgentDefaultsSchema = object({
+ 		mode: union([literal("default"), literal("safeguard")]).optional(),
+ 		provider: string().optional(),
+ 		reserveTokens: number().int().nonnegative().optional(),
 -		keepRecentTokens: number().int().positive().optional(),
 +		keepRecentTokens: number().int().nonnegative().optional(),
-diff --git a/dist/agent-settings-axYuScuh.js b/dist/agent-settings-axYuScuh.js
-index dec9ef8893043c3c020329c677cc0ee785f7b222..cd75039f263ddae8d333a3504db1424c9c7fd4f8 100644
---- a/dist/agent-settings-axYuScuh.js
-+++ b/dist/agent-settings-axYuScuh.js
-@@ -27 +27 @@ function applyAgentCompactionSettingsFromConfig(params) {
--	const configuredKeepRecentTokens = toPositiveInt(compactionCfg?.keepRecentTokens);
-+	const configuredKeepRecentTokens = toNonNegativeInt(compactionCfg?.keepRecentTokens);
-diff --git a/dist/embedded-agent-DGUuxGR2.js b/dist/embedded-agent-DGUuxGR2.js
-index dc3b1af0a26e6e0a961bfde5d86f29eeca4a87e4..e344bd4de89568354e19b770d6b417ba07f3a3bb 100644
---- a/dist/embedded-agent-DGUuxGR2.js
-+++ b/dist/embedded-agent-DGUuxGR2.js
-@@ -3336,0 +3337,2 @@ async function runEmbeddedAgentInternal(paramsInput) {
-+						const isProgressContinuation = retryingFromTranscript && preflightRecovery.route === "truncate_tool_results_only" && preflightRecovery.truncatedCount === 0 && (attempt.toolMetas?.some((tool) => tool.isError !== true) ?? false);
-+						if (isProgressContinuation) runLoopIterations = Math.max(0, runLoopIterations - 1);
-diff --git a/dist/selection-JInn13lc.js b/dist/selection-JInn13lc.js
-index 41d3492a4965c62292eaa74a4d0b746b6bc4e4b2..5136814767367aca59467853620d11b712f9a1c0 100644
---- a/dist/selection-JInn13lc.js
-+++ b/dist/selection-JInn13lc.js
-@@ -13599,0 +13600,9 @@ async function runEmbeddedAttempt(params) {
-+					} else if (truncationResult.reason === "no oversized or aggregate tool results") {
-+						preflightRecovery = {
-+							route: "truncate_tool_results_only",
-+							source: "mid-turn",
-+							...buildPreflightRecoveryBudgetSnapshot(request),
-+							handled: true,
-+							truncatedCount: 0
-+						};
-+						logMidTurnPrecheck(request.route, `handled=true truncatedCount=0 truncateSkippedReason=${truncationResult.reason}`);
+ 		reserveTokensFloor: number().int().nonnegative().optional(),
+ 		maxHistoryShare: number().min(.1).max(.9).optional(),
+ 		customInstructions: string().optional(),
+diff --git a/scripts/README.md b/scripts/README.md
+deleted file mode 100644
+index 501508a73987f02c8efe8b37cd6e527bc14d7196..0000000000000000000000000000000000000000
