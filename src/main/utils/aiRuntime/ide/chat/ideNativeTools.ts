@@ -301,6 +301,7 @@ function buildIdeNativeTool(
                 attachments: session.attachments,
                 localProtocolOptions: session.localProtocolOptions,
                 settingsApproval: session.settingsApproval,
+                alwaysAllow: session.alwaysAllow,
                 taskDepth: session.taskDepth,
               },
               writeContext: {
@@ -309,6 +310,7 @@ function buildIdeNativeTool(
                 toolCall: { id: `ide-url-write-${proxyTool.name}`, context: {} },
                 // info 设置写门字段（cfg:// handler 从写上下文读取）
                 settingsApproval: session.settingsApproval,
+                alwaysAllow: session.alwaysAllow,
                 taskDepth: session.taskDepth,
               },
               readonlyMode: options.urlReadonlyMode === true,
@@ -337,6 +339,7 @@ function buildIdeNativeTool(
               attachments: session.attachments,
               localProtocolOptions: session.localProtocolOptions,
               settingsApproval: session.settingsApproval,
+              alwaysAllow: session.alwaysAllow,
               taskDepth: session.taskDepth,
               // info 会话绑定（xd:// 设备状态等会话资源读路径必需）
               session: { threadId: session.threadId, xdevState: session.xdevSessionState },
@@ -378,7 +381,12 @@ function buildIdeNativeTool(
       if (isMutating && options.interaction && options.resolveGate) {
         // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）
         const gateKey = IDE_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
-        const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, { path: relPath });
+        // info bash：命令正文必须进入门（三档策略/命令内容规则/审批卡展示）；此前仅传 path 致 shell 策略被跳过
+        const command = proxyTool.name === 'bash' ? String(params.command ?? '') : undefined;
+        const gate = options.resolveGate(options.interaction as IdeInteractionContext, gateKey, {
+          path: relPath,
+          ...(command !== undefined ? { command } : {}),
+        });
         const approved =
           gate.action !== 'ask'
             ? gate.action === 'pass'
@@ -388,7 +396,7 @@ function buildIdeNativeTool(
                 signal: options.interaction.signal ?? NEVER_ABORTED_SIGNAL,
                 emit: options.emitApproval,
                 toolName: gateKey,
-                path: relPath,
+                ...(command ? { command } : { path: relPath }),
               })));
         if (!approved) {
           return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;

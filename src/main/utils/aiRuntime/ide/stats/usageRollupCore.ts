@@ -169,7 +169,8 @@ export interface UsageMetrics {
 /** 事实 → 派生指标（口径与统计面板一致） */
 export function computeUsageMetrics(facts: UsageFacts): UsageMetrics {
   const s = safeDivide;
-  const totalPrompt = facts.inputTokens + facts.cacheReadTokens;
+  // info AI SDK inputTokens 已是请求总量（含 cacheRead），分母不再叠加 cacheRead（防刷新率被低估）
+  const totalPrompt = facts.inputTokens;
   return {
     tokensPerSecond:
       facts.tpsN > 0

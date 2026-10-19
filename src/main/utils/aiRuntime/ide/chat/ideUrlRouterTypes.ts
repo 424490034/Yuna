@@ -368,6 +368,8 @@ export interface ResolveContext {
 	skipDirectoryListing?: boolean;
 	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门） */
 	settingsApproval?: boolean;
+	/** 执行策略是否为「总是允许」（cfg:// 等审批门据此与全局策略一致放行） */
+	alwaysAllow?: boolean;
 	/** 调用会话的子代理深度（cfg:// 写门） */
 	taskDepth?: number;
 	/** 当前会话分支 entry 读取器（history://current/full 数据源；缺省不支持） */
@@ -402,6 +404,8 @@ export interface WriteContext {
 	session?: UrlToolSession;
 	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门；镜像 ResolveContext） */
 	settingsApproval?: boolean;
+	/** 执行策略「总是允许」（cfg:// 等审批门据此与全局策略一致放行） */
+	alwaysAllow?: boolean;
 	/** 调用会话的子代理深度（cfg:// 写门；镜像 ResolveContext） */
 	taskDepth?: number;
 	/** 派发本次写操作的 write 工具调用；设备派发（xd://）转发给被包裹工具 */

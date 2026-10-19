@@ -44,6 +44,8 @@ export interface CfgWriteInput {
   settings: LayeredSettings;
   // info 是否有交互审批能力
   settingsApproval: boolean;
+  // info 执行策略「总是允许」：跳过审批宿主直接应用（仍受 env 压制/值未变判定）
+  autoApprove?: boolean;
   // info 子代理深度
   taskDepth: number;
   // info env 读取（env 压制判定）
@@ -127,12 +129,14 @@ function enqueueApproval(sessionId: string | undefined, request: CfgChangeReques
 // info 执行 cfg 写（门禁 → 审批 → 应用）
 export async function resolveCfgWrite(input: CfgWriteInput): Promise<CfgWriteResult> {
   const { handle, value, save, settings, settingsApproval, taskDepth } = input;
+  // info 执行策略「总是允许」：与其它审批一致跳过审批（仍保留子代理/env/未变判定）
+  const autoApprove = input.autoApprove === true;
   // info 门禁一：子代理不得改设置
   if (taskDepth > 0) {
     throw new Error('Subagents cannot change settings. Report the setting you need changed to the parent agent.');
   }
-  // info 门禁二：无交互 UI 不得改设置
-  if (!settingsApproval) {
+  // info 门禁二：无交互 UI 不得改设置（always 放行模式除外）
+  if (!autoApprove && !settingsApproval) {
     throw new Error('Changing settings requires user approval, but this session has no interactive UI. Ask the user.');
   }
   const current = settings.get(handle);
@@ -147,30 +151,33 @@ export async function resolveCfgWrite(input: CfgWriteInput): Promise<CfgWriteRes
       message: `\`${handle.id}\` is set from an environment variable, which takes precedence over session overrides, so a session change cannot take effect; the user was not asked.`,
     };
   }
-  // info 无审批宿主
-  if (!host) {
-    throw new Error('Changing settings requires user approval, but no interactive UI is attached.');
-  }
   const request: CfgChangeRequest = {
     path: handle.id,
     previous: formatSettingValue(handle, current),
     value: formatSettingValue(handle, value),
     save,
   };
-  const decision = await enqueueApproval(input.threadId, request);
-  if (decision === 'deny') {
-    return { outcome: 'declined', message: `User declined changing \`${handle.id}\`; it stays ${request.previous}. NEVER retry unless the user asks.` };
-  }
-  if (decision === 'timeout') {
-    return { outcome: 'timeout', message: `The user did not answer the approval prompt for changing \`${handle.id}\` in time, so nothing changed; it stays ${request.previous}.` };
+  // info 审批（always 放行模式跳过）
+  if (!autoApprove) {
+    // info 无审批宿主
+    if (!host) {
+      throw new Error('Changing settings requires user approval, but no interactive UI is attached.');
+    }
+    const decision = await enqueueApproval(input.threadId, request);
+    if (decision === 'deny') {
+      return { outcome: 'declined', message: `User declined changing \`${handle.id}\`; it stays ${request.previous}. NEVER retry unless the user asks.` };
+    }
+    if (decision === 'timeout') {
+      return { outcome: 'timeout', message: `The user did not answer the approval prompt for changing \`${handle.id}\` in time, so nothing changed; it stays ${request.previous}.` };
+    }
   }
   // info 应用
   if (save) {
     input.applyPersist?.(handle, value);
-    host.applied({ path: handle.id, value, save: true });
+    host?.applied({ path: handle.id, value, save: true });
     return { outcome: 'saved', message: `Saved \`${handle.id}\` = ${request.value} to the global config (was ${request.previous}).` };
   }
   settings.override(handle, value);
-  host.applied({ path: handle.id, value, save: false });
+  host?.applied({ path: handle.id, value, save: false });
   return { outcome: 'applied', message: `Set \`${handle.id}\` = ${request.value} for this session only (was ${request.previous}); NOT saved.` };
 }

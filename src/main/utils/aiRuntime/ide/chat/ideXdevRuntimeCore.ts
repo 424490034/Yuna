@@ -31,6 +31,7 @@ import {
 import type { SubAgentRegistry } from './subAgentCore';
 import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
+import { XDEV_KEEP_TOP_LEVEL, type ToolLoadMode } from './ideToolLoadModeCore';
 import {
 	computeXdevMountPlan,
 	toXdevToolInstance,
@@ -72,6 +73,8 @@ export interface IdeXdevRuntimeInput {
 	historyAccessor?: IdeHistorySnapshotAccessor;
 	/** 会话交互事实（promptDoc/settingsApproval 门禁数据源；装配侧按轮次真实计算） */
 	sessionFacts?: SchemeHostFacts;
+	/** 显式声明档位覆盖（工具名 → loadMode；缺省按名单兜底） */
+	declaredModes?: Record<string, ToolLoadMode>;
 }
 
 /** 装配运行时（轮次持有；经 interaction/session 穿透到 URL 分流） */
@@ -94,8 +97,9 @@ let routerRegistered = false;
 /**
  * 注册首期 10 scheme 协议 handler（进程级幂等）+ 接线 MCP 资源提供方。
  * 注册顺序 = system 段文档面呈现顺序。
+ * 导出供补全 RPC 在首个对话轮前保证路由已就绪（否则 scheme 列表为空）。
  */
-function ensureRouterRegistered(): void {
+export function ensureRouterRegistered(): void {
 	if (routerRegistered) return;
 	// info 设置注册表装配（cfg:// 读树/读键数据源；幂等，应用启动首次装配时注入核心设置项）
 	registerCoreSettings();
@@ -173,6 +177,8 @@ export function buildIdeXdevRuntime(
 		tools,
 		xdevEnabled: true,
 		builtInNames,
+		// info 透传工具显式声明档位（否则 per-tool loadMode 被名单兜底覆盖）
+		...(input.declaredModes ? { declaredModes: input.declaredModes } : {}),
 	});
 
 	// info 设备编译：schema 提取 + MCP 工具恒 write 档（防只读误判；内建设备 read 档）
@@ -181,11 +187,28 @@ export function buildIdeXdevRuntime(
 		const approvalTier = entry.name.startsWith('mcp__') ? () => 'write' as const : () => 'read' as const;
 		deviceTools.set(entry.name, toXdevToolInstance(entry, extractJsonSchema(entry.tool), approvalTier));
 	}
+	// info 顶层豁免工具并集派发：XDEV_KEEP_TOP_LEVEL 名单内的顶层工具亦编译为设备实例，
+	// info 使 write xd://<tool> 可派发（mounted ∪ active 并集语义）。
+	const activeNames = new Set<string>();
+	for (const [name, entry] of Object.entries(plan.topTools)) {
+		if (!(name in XDEV_KEEP_TOP_LEVEL)) continue;
+		activeNames.add(name);
+		const entryLike = entry as IdeToolEntryLike;
+		deviceTools.set(
+			name,
+			toXdevToolInstance(
+				{ name, tool: entryLike, summary: name, dynamic: !builtInNames.has(name) },
+				extractJsonSchema(entryLike),
+				// info 顶层豁免工具均为只读/交互类：内层档位 read（外层 write 门仍生效）
+				() => 'read' as const,
+			),
+		);
+	}
 	const state: XdevState = {
 		tools: deviceTools,
 		mountedNames: new Set(plan.mounted.map((entry) => entry.name)),
 		builtInNames,
-		isActive: () => false,
+		isActive: (name: string) => activeNames.has(name),
 	};
 
 	// info MCP 路由投影（挂载的 mcp__ 名单 → xd:// 指引；进 prompt 签名）
@@ -197,7 +220,10 @@ export function buildIdeXdevRuntime(
 
 	// info 会话交互事实随运行时持有（docs 段与 URL 分流共用同一真源）
 	const sessionFacts: SchemeHostFacts = input.sessionFacts ?? {};
-	return { plan, state, mcpGuidance, settings, sessionFacts };
+	const runtime: IdeXdevRuntime = { plan, state, mcpGuidance, settings, sessionFacts };
+	// info 进程级最近运行时（补全等非轮次场景兜底数据源）
+	lastXdevRuntime = runtime;
+	return runtime;
 }
 
 /**
@@ -245,6 +271,9 @@ export { setHistoryRecordProvider } from './ideHistoryUrlCore';
 
 /** 轮次运行时注册表（threadId → 最近一次装配的 runtime；docs 段构建与 notice 消费） */
 const threadRuntimes = new Map<string, IdeXdevRuntime>();
+
+// info 进程级最近装配运行时（补全 RPC 等非轮次场景的兜底：线程 id 缺失/新会话时仍可列设备）
+let lastXdevRuntime: IdeXdevRuntime | undefined;
 
 /** 跨轮挂载 notice 状态（线程级；对冲合并/净公告/重播种的数据源） */
 interface ThreadNoticeState {
@@ -325,11 +354,19 @@ export function consumeXdevMountNotice(threadId: string | undefined): string | n
  * @param notices 历史 notice 文本（按时间序）
  */
 export function seedXdevAnnouncementsFromHistory(threadId: string | undefined, notices: readonly string[]): void {
-	if (!threadId || noticeStates.has(threadId)) return;
+	if (!threadId) return;
+	const seeded = seedAnnouncedFromHistory(notices);
+	// info 装配（track）可能先于 seed 建立状态；此时并入已公告名单而非早退，
+	// info 使 seed 与调用顺序无关（防重启后重复公告破坏前缀缓存）。
+	const existing = noticeStates.get(threadId);
+	if (existing) {
+		for (const name of seeded) existing.announced.add(name);
+		return;
+	}
 	noticeStates.set(threadId, {
 		lastMounted: new Set(),
 		pending: null,
-		announced: seedAnnouncedFromHistory(notices),
+		announced: seeded,
 		baseCatalog: new Set(),
 	});
 }
@@ -363,6 +400,14 @@ export function registerThreadXdevRuntime(threadId: string | undefined, runtime:
  */
 export function getThreadXdevRuntime(threadId: string | undefined): IdeXdevRuntime | undefined {
 	return threadId ? threadRuntimes.get(threadId) : undefined;
+}
+
+/**
+ * 读取进程级最近装配运行时（补全等非轮次场景兜底数据源）。
+ * @returns 最近运行时；从未装配 undefined
+ */
+export function getLastXdevRuntime(): IdeXdevRuntime | undefined {
+	return lastXdevRuntime;
 }
 
 /**
@@ -406,7 +451,7 @@ export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] 
 		const baseDir = (skill.skillBaseDirAbs ?? skill.skillDir)?.replace(/\\/g, '/');
 		const name = skill.name || skill.slug;
 		if (!baseDir || !name) continue;
-		metas.push({
+		const meta: UrlSkillMeta = {
 			name,
 			description: skill.description,
 			// info SKILL.md 路径（skill://<name> 定位目标）
@@ -416,7 +461,13 @@ export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] 
 			...(skill.pluginRootAbs ? { containRoot: skill.pluginRootAbs.replace(/\\/g, '/') } : {}),
 			// info hide 透传：隐藏技能不进模型清单，但仍可经 skill:// 寻址
 			...(skill.hide === true ? { hide: true } : {}),
-		});
+		};
+		metas.push(meta);
+		// info 技能索引以 slug 广播（read skill://<slug>）；展示名与 slug 不同时补 slug 别名，
+		// info 防 frontmatter name ≠ 目录 slug 时寻址落空（插件命名空间名保留为主键）
+		if (skill.slug && skill.slug !== name) {
+			metas.push({ ...meta, name: skill.slug });
+		}
 	}
 	setProcessSkills(metas);
 	return metas;

@@ -381,10 +381,13 @@ import {
   type TextEncoding,
 } from '../../core/textEncoding';
 import {
-  ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT,
+  ANTHROPIC_MAX_BREAKPOINTS,
   applyAnthropicCacheBreakpoints,
+  buildCacheControl,
   isAnthropicPromptCachingEnabled,
+  isCacheControlRejected,
   markLastToolCacheBreakpoint,
+  type PromptCacheTtlMode,
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
 import { reviewSummaryDraft } from './summaryQualityCore';
@@ -667,7 +670,7 @@ import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 // info 子代理身份登记（IRC 对等通信 / 生命周期可见性）
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 // info 记忆后端系统提示追加段（memory.backend 解析）
-import { resolveMemoryBackend } from '../memory/resolveMemoryBackend';
+import { buildMemoryPromptSection, buildPreCompactionMemoryContext, setMemoryTurnCaller } from '../memory/memoryTurnCore';
 import { buildAssistantModelMessages, canonicalizeToolResultOrder } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
@@ -680,6 +683,7 @@ import {
 } from './providerIdentityRuntime';
 import {
   resolveToolPermissionFromRules,
+  hasMatchingAskRule,
   shouldGateShellCommand,
   shouldGateWriteTool,
   type InteractionSafetySettings,
@@ -1548,6 +1552,8 @@ async function generateHistorySummary(
   history: CompactHistoryItem[],
   /** 轮次中止信号：用户中止轮次后摘要随之取消 */
   signal?: AbortSignal,
+  /** 记忆后端压缩前上下文（拼入摘要 prompt；无则不注入） */
+  extraContext?: string,
 ): Promise<{ text: string; isFallback: boolean } | null> {
   // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）；
   // info 半开恢复：熔断 5 分钟后放行一次探活请求（瞬时故障不再永久降级至重启）
@@ -1578,6 +1584,11 @@ async function generateHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered,
   );
+  // info 记忆后端压缩前上下文拼接（拼接进摘要指令；无则原样）
+  const instructionText =
+    extraContext && extraContext.trim()
+      ? `[记忆上下文]\n${extraContext.trim()}\n\n${budgeted}`
+      : budgeted;
   // info 交接侧请求（原地交接）：系统提示与 prompt 缓存键沿用主链路口径，对话正文作为尾部 user
   // info 消息（唯一分歧点，缓存前缀与上一轮一致）；摘要侧请求不携带工具，工具选择语义为 none
   const sideRequest = buildHandoffSideRequest({
@@ -1587,7 +1598,7 @@ async function generateHistorySummary(
     ),
     tools: [],
     messages: [],
-    instruction: budgeted,
+    instruction: instructionText,
     promptCacheKey: `history-summary:${config.modelId}`,
   });
   try {
@@ -1843,10 +1854,16 @@ export async function compactHistoryForModelSend(
       summaryText = cachedSummary.lastSummary;
     }
   } else {
+    // info 记忆后端压缩前上下文（拼入摘要 prompt；失败静默不阻断压缩）
+    const compactionHistory = history.slice(0, history.length - recentKeep);
+    const compactionExtraContext = await buildPreCompactionMemoryContext(
+      compactionHistory.map((item) => `${item.role}: ${item.content}`),
+    ).catch(() => undefined);
     const generated = await generateHistorySummary(
       config,
-      history.slice(0, history.length - recentKeep),
+      compactionHistory,
       signal,
+      compactionExtraContext,
     );
     if (generated) {
       summaryText = generated.text;
@@ -1978,6 +1995,9 @@ interface IdeMcpServerSnapshot {
   url?: unknown;
   headers?: unknown;
   timeout?: unknown;
+  // info 源级工具策略（透传到宿主配置：禁用 / 强制审批），缺失时按空处理
+  disabledTools?: unknown;
+  disabledAutoApproveTools?: unknown;
 }
 
 /** 字段归一为字符串字典 */
@@ -2008,8 +2028,12 @@ function ideServerToHostConfig(raw: IdeMcpServerSnapshot): McpServerConfig {
     headers: toStrRecord(raw.headers),
     autoStart: false,
     autoApproveTools: [],
-    disabledTools: [],
-    disabledAutoApproveTools: [],
+    // info 透传源级工具策略（原硬编码 [] 会丢弃 IDE 侧「禁用/必须审批」配置，
+    // info 致 resolveIdeMcpToolExposure 恒 requiresApproval=false、审批门被静默跳过）
+    disabledTools: Array.isArray(raw.disabledTools) ? raw.disabledTools.map(String) : [],
+    disabledAutoApproveTools: Array.isArray(raw.disabledAutoApproveTools)
+      ? raw.disabledAutoApproveTools.map(String)
+      : [],
     isTrusted: true,
     sortOrder: 0,
     isActive: raw.enabled !== false,
@@ -2413,6 +2437,20 @@ export function readAgentSettingsSnapshot(): Record<string, unknown> {
 }
 
 /**
+ * 读取 IDE 设置**根**快照（含 `memory.backend` / `irc` 等根级键）。
+ * 与 `readAgentSettingsSnapshot`（仅 agent 子域）区分：记忆/IRC 等根级设置必须走本函数，否则恒回落默认。
+ */
+export function readIdeSettingsRootSnapshot(): Record<string, unknown> {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as Record<string, unknown> | undefined;
+  if (!snapshot || typeof snapshot !== 'object') {
+    return {};
+  }
+  return snapshot;
+}
+
+/**
  * 读取通用续跑设置（agent.autoContinuation；未设置默认开启 + 3 轮）。
  * 导出供 chatRpc 续跑守卫链消费。
  */
@@ -2800,6 +2838,8 @@ async function buildTurnSystemAppend(
   opts?: { degradeRulesToIndex?: boolean },
 ): Promise<{
   systemAppend: string | null;
+  /** 稳定索引块（技能/规则/子代理清单；输入不变时字节恒定）→ 并入缓存头跨轮命中 */
+  systemAppendStable: string | null;
   turnContextBlocks: string[];
   preparedUserText: string;
   usedSkillSlug?: string;
@@ -2915,38 +2955,41 @@ async function buildTurnSystemAppend(
       })),
       ...configuredRules.map((rule) => ({ name: rule.name, content: rule.content })),
     ]);
-    const blocks: string[] = [];
+    // info 稳定块（技能/规则/子代理清单索引；输入不变时字节恒定）→ 并入缓存头，跨轮命中
+    const stableBlocks: string[] = [];
+    // info 易变块（本轮显式触发正文 / glob 命中）→ 动态尾，不破坏缓存头
+    const volatileBlocks: string[] = [];
     // info 轮次易变块（git 快照 + 记忆召回）：每轮必变，注入 user 消息而非 system，防前缀缓存逐轮失效
     const turnContextBlocks: string[] = [];
     // info 显式触发段（技能 ./slug / 斜杠命令）最优先：用户本轮指令正文，系统提示预算裁剪永不丢弃
     if (prep.skillSystemBlock) {
-      blocks.push(prep.skillSystemBlock);
+      volatileBlocks.push(prep.skillSystemBlock);
     }
     if (prep.slashSystemBlock) {
-      blocks.push(prep.slashSystemBlock);
+      volatileBlocks.push(prep.slashSystemBlock);
     }
     // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
     if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
-      blocks.push(prep.skillsIndexBlock);
+      stableBlocks.push(prep.skillsIndexBlock);
     }
     if (prep.rulesSystemBlock) {
-      blocks.push(prep.rulesSystemBlock);
+      stableBlocks.push(prep.rulesSystemBlock);
     }
     // info 设置域规则块（always 恒注入 → glob @ 路径命中 → manual @rule 调用）
     for (const ruleBlock of prep.configuredRuleBlocks) {
       if (ruleBlock.trim()) {
-        blocks.push(ruleBlock);
+        stableBlocks.push(ruleBlock);
       }
     }
-    // info 磁盘 glob 规则命中块（frontmatter 显式非恒注入、@ 路径命中时全文注入）
+    // info 磁盘 glob 规则命中块（frontmatter 显式非恒注入、@ 路径命中时全文注入）→ 易变（随文件命中漂移）
     for (const ruleBlock of prep.diskGlobRuleBlocks) {
       if (ruleBlock.trim()) {
-        blocks.push(ruleBlock);
+        volatileBlocks.push(ruleBlock);
       }
     }
     // info 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
     if (prep.rulesIndexBlock) {
-      blocks.push(prep.rulesIndexBlock);
+      stableBlocks.push(prep.rulesIndexBlock);
     }
     // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
     if (gitBlock) {
@@ -2973,7 +3016,7 @@ async function buildTurnSystemAppend(
     // info 子代理清单区块（enabled 项；空池不注入）——模型据此可用 TaskCreate(subagentType) 委派
     const subagentsBlock = buildSubagentsSystemAppend(subagentPool);
     if (subagentsBlock) {
-      blocks.push(subagentsBlock);
+      stableBlocks.push(subagentsBlock);
     }
     // info 相关性记忆精选注入（线程内召回一次，跨轮复用同一块字节）→ 归入轮次易变块
     const relevantBlock = await recallBlockPromise;
@@ -2981,10 +3024,15 @@ async function buildTurnSystemAppend(
       turnContextBlocks.push(relevantBlock);
     }
     return {
-      // info 动态尾同受端到端总断路器约束（规则/技能/子代理清单块聚合防线）
+      // info 易变尾（显式触发正文 / glob 命中）挂动态尾；稳定索引块并入缓存头（systemAppendStable）
+      // info 端到端总断路器约束（规则/技能/子代理清单块聚合防线）
       systemAppend:
-        blocks.length > 0
-          ? enforceSystemPromptBudget(blocks).join('\n\n')
+        volatileBlocks.length > 0
+          ? enforceSystemPromptBudget(volatileBlocks).join('\n\n')
+          : null,
+      systemAppendStable:
+        stableBlocks.length > 0
+          ? enforceSystemPromptBudget(stableBlocks).join('\n\n')
           : null,
       turnContextBlocks,
       preparedUserText: prep.userText,
@@ -2998,6 +3046,7 @@ async function buildTurnSystemAppend(
   } catch {
     return {
       systemAppend: null,
+      systemAppendStable: null,
       turnContextBlocks: [],
       preparedUserText: userText,
       readableRoots: [],
@@ -3092,6 +3141,17 @@ function buildIdeInteractionContext(
   appendStreamText?: (text: string) => void,
 ): IdeInteractionContext {
   const s = readIdeInteractionSettings();
+  // info 主代理登记（跨会话枚举/工件索引数据源；已存在则跳过防事件抖动）
+  const registry = AgentRegistryCore.global();
+  if (threadId && !registry.get(threadId)) {
+    registry.register({
+      id: threadId,
+      displayName: threadId,
+      kind: 'main',
+      status: 'running',
+      artifactsDir: resolveThreadArtifactsDir(threadId),
+    });
+  }
   return {
     yunaWinId,
     threadId,
@@ -3200,6 +3260,10 @@ function resolveToolGateDecision(
       return { action: 'pass' };
     }
   }
+  // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批（修正 ask 经 delegate 被静默忽略）
+  if (hasMatchingAskRule(call, safety.toolPermissionRules)) {
+    return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
+  }
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && args.command !== undefined) {
     return shouldGateShellCommand(safety, args.command)
@@ -3226,8 +3290,10 @@ function resolveToolGateDecision(
       : { action: 'pass' };
   }
   if (toolName === 'debug') {
-    // info debug（DAP）执行类 action：规则未放行时默认 ask（只读 action 不进本门，由调试门前置分级）
-    return { action: 'ask', reason: '用户未批准此次调试操作。' };
+    // info debug（DAP）执行类 action：always 档放行；其余档默认 ask（只读 action 不进本门）
+    return safety.shellPermissionMode === 'always'
+      ? { action: 'pass' }
+      : { action: 'ask', reason: '用户未批准此次调试操作。' };
   }
   return { action: 'pass' };
 }
@@ -3770,7 +3836,7 @@ export async function buildIdeToolSet(
       }): Promise<string> => {
         // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开通配匹配
         if (input.path && isIdeUrlTarget(input.path.trim())) {
-          const urlScope = await searchInternalUrlScope(input.path, (url, content) => {
+          const urlScope = await searchInternalUrlScope(input.path, (url, _content) => {
             // info glob 语义：路径通配（编译失败回退包含判定）
             const escaped = input.pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '⟪GLOBSTAR⟫').replace(/\*/g, '[^/]*').replace(/\?/g, '.').replace(/⟪GLOBSTAR⟫/g, '.*');
             const re = new RegExp(`^${escaped}$`, 'i');
@@ -6609,6 +6675,8 @@ export async function buildIdeToolSet(
             status: 'running',
             artifactsDir: resolveThreadArtifactsDir(threadId),
           });
+          // info 记忆调用者绑定：子代理轮以自身 id 作为记忆归属（三态 bound；主代理轮 legacy）
+          setMemoryTurnCaller({ agentId: task.id });
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
           void (async () => {
             // info 子代理流超时管理器：idle 沿用子代理空闲档 + 可选单轮硬超时（与主循环同源，默认不限制），
@@ -7289,6 +7357,8 @@ export async function buildIdeToolSet(
               persistSubAgentSidecar(threadId, task.id, resultText);
               // info 子代理终态停放（保留会话文件供复活；IRC 可见性移除）
               AgentRegistryCore.global().park(task.id);
+              // info 记忆调用者解绑：子代理终态后回归主代理 legacy 上下文
+              setMemoryTurnCaller(undefined);
               // info 终态收敛：live 三字段清空（快照不再携带流式文本；transcript 文件保留）
               clearSubAgentLiveSink(nestedWinId, threadId, task.id);
               // info scope≠none 时 LLM 提炼可复用经验后追写 per-agent MEMORY.md，无产出/失败回退结果头部原始追加
@@ -7376,6 +7446,8 @@ export async function buildIdeToolSet(
                 clearSubAgentLiveSink(nestedWinId, threadId, task.id);
                 // info 子代理失败终态停放（保留会话文件供复活）
                 AgentRegistryCore.global().park(task.id);
+                // info 记忆调用者解绑：子代理失败终态后回归主代理 legacy 上下文
+                setMemoryTurnCaller(undefined);
                 // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
                 onBackgroundTaskDone?.({
                   agentId: task.id,
@@ -8093,6 +8165,14 @@ export async function buildIdeToolSet(
     if (perm === 'deny') {
       return `error: MCP 工具调用被权限规则拒绝（${toolName}）。`;
     }
+    // info always 档与其它审批一致直接放行；显式 ask 规则仍优先弹卡
+    const mcpAskRule = hasMatchingAskRule(
+      { name: toolName, arguments: {} },
+      interaction.safety.toolPermissionRules,
+    );
+    if (!mcpAskRule && interaction.safety.shellPermissionMode === 'always') {
+      return null;
+    }
     if (perm !== 'allow') {
       const approved =
         consumeGateResumeApproval(interaction) ??
@@ -8423,6 +8503,8 @@ export async function buildIdeToolSet(
     isSubagent: interaction?.subagent === true,
   };
   const settingsApproval = computeSettingsApproval(sessionFacts);
+  // info 执行策略「总是允许」：cfg:// 等审批门与全局策略保持一致（仅显式 ask 规则仍优先）
+  const alwaysAllowExecution = readIdeInteractionSettings().shellPermissionMode === 'always';
   // info cfg:// 写审批宿主装配：有交互 UI 且非子代理才可弹审批卡（与 settingsApproval 同源）
   if (settingsApproval && interaction) {
     installCfgApprovalHost({
@@ -8437,6 +8519,14 @@ export async function buildIdeToolSet(
       decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
     });
   }
+  // info 收集工具显式声明档位（entry.loadMode；缺省由 essential 名单兜底）
+  const declaredModes: Record<string, 'essential' | 'discoverable'> = {};
+  for (const [name, entry] of Object.entries(set)) {
+    const declared = (entry as { loadMode?: unknown } | null)?.loadMode;
+    if (declared === 'essential' || declared === 'discoverable') {
+      declaredModes[name] = declared;
+    }
+  }
   // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）
   const xdevRuntime = buildIdeXdevRuntime(set, {
     workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : undefined,
@@ -8444,6 +8534,7 @@ export async function buildIdeToolSet(
     subAgentRegistry,
     jobManager: getIdeAsyncJobManager() ?? undefined,
     sessionFacts,
+    ...(Object.keys(declaredModes).length > 0 ? { declaredModes } : {}),
   });
   const xdevPlan = xdevRuntime?.plan;
   if (xdevPlan) {
@@ -8463,8 +8554,9 @@ export async function buildIdeToolSet(
           xdevSessionState: toSessionXdevState(xdevRuntime, threadId),
           // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
           localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
-          // info cfg:// 写门字段（子代理深度 + 交互审批能力）
+          // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
           settingsApproval,
+          alwaysAllow: alwaysAllowExecution,
           taskDepth: sessionFacts.isSubagent ? 1 : 0,
           // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
           getSessionBranch: (id) => getCachedSessionEntries(id),
@@ -9012,10 +9104,11 @@ async function buildIdeSystemPrompt(
   if (workspaceRoot) {
     try {
       const memoryAgentDir = path.join(app.getPath('userData'), 'memory');
-      const memoryInstructions = await resolveMemoryBackend(readAgentSettingsSnapshot()).buildDeveloperInstructions(
-        memoryAgentDir,
-        workspaceRoot,
-      );
+      const memoryInstructions = await buildMemoryPromptSection({
+        agentDir: memoryAgentDir,
+        cwd: workspaceRoot,
+        settings: readIdeSettingsRootSnapshot(),
+      });
       if (memoryInstructions && memoryInstructions.trim()) {
         sections.push(memoryInstructions);
       }
@@ -11075,6 +11168,7 @@ export async function runIdeChatTurn(
     }
     const prep: {
       systemAppend: string | null;
+      systemAppendStable: string | null;
       turnContextBlocks: string[];
       preparedUserText: string;
       usedSkillSlug?: string;
@@ -11089,6 +11183,7 @@ export async function runIdeChatTurn(
         )
       : {
           systemAppend: null,
+          systemAppendStable: null,
           turnContextBlocks: [],
           preparedUserText: lastUserText,
           readableRoots: [],
@@ -11293,16 +11388,19 @@ export async function runIdeChatTurn(
           '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具本轮不可直接调用（凭记忆猜测工具名必然失败）。\n' +
           '需要集成能力时先用 tool_search 按关键词搜索发现；搜到的工具对外登记，将自下一轮对话起可用。'
         : '';
-    // info 动态段拼接（轮次 systemAppend + 指引段 + notice）；静态段 baseSystem 挂缓存跨轮稳定命中
-    const dynamicTail = [prep.systemAppend, systemHintBlock, mountNotice]
+    // info 稳定段（技能/规则/子代理索引 + xdev docs 指引）并入缓存头（systemAppendStable）；
+    // info 易变段（显式触发正文 / mount notice）挂动态尾；静态段 baseSystem 跨轮稳定命中
+    let stableAppendForHead = [prep.systemAppendStable, systemHintBlock]
       .filter(Boolean)
       .join('\n\n');
+    const dynamicTail = [prep.systemAppend, mountNotice].filter(Boolean).join('\n\n');
     // info 溢出前置检测：system 体量 vs 模型窗口（窗口未知跳过）；超 60% 告警、超窗降级保底
     // info 告警/降级块拼进 dynamicTail 尾部（本就不挂缓存，无前缀缓存影响）
     // info 窗口三级解析：条目手填（platform 桥接分支 resolution 不透传条目配置，故按 modelId 直读设置）
     // → 运行时解析链 → 家族元数据推断；轮次条目 id 以 chatRpc 传参为准
     const systemTotalBytes =
       Buffer.byteLength(baseSystem, 'utf8') +
+      (stableAppendForHead ? Buffer.byteLength(stableAppendForHead, 'utf8') : 0) +
       (dynamicTail ? Buffer.byteLength(dynamicTail, 'utf8') : 0);
     // info 窗口三级解析一次求值（条目手填 → 运行时透传 → 家族元数据推断）
     const budgetWindow =
@@ -11336,6 +11434,10 @@ export async function runIdeChatTurn(
       const degradedTail = [degraded?.systemAppend ?? null]
         .filter(Boolean)
         .join('\n\n');
+      // info 降级重组装同步刷新缓存头稳定段（规则降级为索引；仍并入缓存头）
+      stableAppendForHead = [degraded?.systemAppendStable, systemHintBlock]
+        .filter(Boolean)
+        .join('\n\n');
       finalDynamicTail = degradedTail
         ? `${degradedTail}\n\n${buildContextBudgetNotice('over')}`
         : buildContextBudgetNotice('over');
@@ -11351,27 +11453,41 @@ export async function runIdeChatTurn(
       });
     }
     // DISABLE_PROMPT_CACHING 真值时 system 与消息断点全部关闭（第三方网关不支持 cache_control 的降级通道）
+    // info prompt cache TTL 档位（short=5m 默认；long=1h 需端点支持 extended-cache-ttl）
+    const promptCacheTtl: PromptCacheTtlMode =
+      readAgentSettingsSnapshot().promptCacheTtl === 'long' ? 'long' : 'short';
+    // info 端点键（cache_control 拒绝闩锁按模型：学习到不支持后退化为无断点普通请求）
+    const anthropicEndpointKey = resolution.config.modelId;
     const anthropicCacheEnabled =
-      isAnthropicProtocol && isAnthropicPromptCachingEnabled();
-    // info 头部断点预算：system 断点 1 + 工具头部断点 1 = 2，消息断点相应收紧到 2（合计 ≤4）
+      isAnthropicProtocol && isAnthropicPromptCachingEnabled() && !isCacheControlRejected(anthropicEndpointKey);
+    // info 头部断点预算：system 断点 1 + 工具头部断点 1（有工具时）= 2，消息断点动态取剩余额度（合计 ≤4）
+    const anthropicHeadBreakpoints = anthropicCacheEnabled
+      ? 1 + (Object.keys(tools).length > 0 ? 1 : 0)
+      : 0;
     const anthropicMessageCacheOpts = {
-      messageBudget: ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT,
+      messageBudget: Math.max(1, ANTHROPIC_MAX_BREAKPOINTS - anthropicHeadBreakpoints),
+      ttlMode: promptCacheTtl,
     };
-    // info 工具头部断点：最后一个工具定义挂 cache_control，
+    // info 工具头部断点：最后一个静态工具定义挂 cache_control，
     // info 工具 schema 在 system 文本漂移时仍命中缓存；浅拷贝不改 live record
     const sendTools = anthropicCacheEnabled
       ? (markLastToolCacheBreakpoint(
           tools as Record<string, unknown>,
           true,
+          promptCacheTtl,
         ) as ToolSet)
       : tools;
+    // info 缓存头内容 = baseSystem + 稳定段（技能/规则/子代理索引 + xdev docs）；跨轮字节稳定命中
+    const cacheHeadContent = stableAppendForHead
+      ? `${baseSystem}\n\n${stableAppendForHead}`
+      : baseSystem;
     const cacheSystem = anthropicCacheEnabled
       ? [
           {
             role: 'system' as const,
-            content: baseSystem,
+            content: cacheHeadContent,
             providerOptions: {
-              anthropic: { cacheControl: { type: 'ephemeral' as const } },
+              anthropic: { cacheControl: buildCacheControl(promptCacheTtl) },
             },
           },
           ...(finalDynamicTail
@@ -11379,8 +11495,8 @@ export async function runIdeChatTurn(
             : []),
         ]
       : finalDynamicTail
-        ? `${baseSystem}\n\n${finalDynamicTail}`
-        : baseSystem;
+        ? `${cacheHeadContent}\n\n${finalDynamicTail}`
+        : cacheHeadContent;
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
     const runtimeSecrets = collectSecretEntries([resolution.config.apiKey]);
@@ -12742,9 +12858,8 @@ export async function runIdeChatTurn(
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
 
     // info usage 锚发射：调用方挂载到最后落库的 assistant 消息（锚定历史计量数据源）
-    // info 锚必须用最近一次请求（最后一个 step）的用量：单次请求的 input+cacheRead+cacheWrite
-    // info 才等于当前上下文规模（provider 回报即本轮完整前缀体积）；累加值误作锚会把
-    // info 「已用」虚高 N 倍并造成假溢出
+    // info 锚必须用最近一次请求（最后一个 step）的用量：AI SDK 的 inputTokens 即本轮完整前缀体积
+    // info （provider 回报已含 cacheRead/cacheWrite）；累加值误作锚会把「已用」虚高并造成假溢出
     if (lastStepUsage && lastStepUsage.inputTokens > 0) {
       options.onUsageAnchor?.({
         inputTokens: lastStepUsage.inputTokens,
@@ -12756,7 +12871,8 @@ export async function runIdeChatTurn(
     // info usage 背书溢出检测：provider 回报输入侧 token 总量超窗口即权威溢出（窗口元数据可能不实，usage 不会说谎）
     // info 判定输入同样只用最近一次请求的用量，跨 step 累加值会必然误报溢出并触发误压缩
     if (lastStepUsage && isUsageBackedOverflow(
-      { input: lastStepUsage.inputTokens, cacheRead: lastStepUsage.cachedTokens, cacheWrite: lastStepUsage.cachedWriteTokens },
+      // info inputTokens 已是总量（含 cache），不要再叠加 cacheRead/cacheWrite 防误报溢出
+      { input: lastStepUsage.inputTokens },
       resolveModelContextWindow(resolution.config.modelId, undefined),
     )) {
       aiLogger.warn(
@@ -12793,6 +12909,9 @@ export async function runIdeChatTurn(
       recordUsageEvent({
         at: Date.now(),
         modelId: resolution.config.modelId,
+        // info 线程 id（逐会话缓存效果聚合键）；purpose=turn 轮次请求
+        threadId,
+        purpose: 'turn',
         input: usage.inputTokens,
         output: usage.outputTokens,
         cacheRead: usage.cacheReadTokens,
@@ -12858,6 +12977,16 @@ export async function runIdeChatTurn(
           Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
         ) as ToolSet;
         const hasAdvisorTools = Object.keys(advisorTools).length > 0;
+        // info advisor 登记（跨会话枚举可见；生命周期限本次旁路审阅，终态注销）
+        const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
+        AgentRegistryCore.global().register({
+          id: advisorAgentId,
+          displayName: advisorAgentId,
+          kind: 'advisor',
+          parentId: threadId,
+          status: 'running',
+          artifactsDir: resolveThreadArtifactsDir(threadId),
+        });
         void runAdvisorReview({
           modelConfig: advisorConfig,
           systemPrompt: advisorSystemPrompt,
@@ -12876,6 +13005,10 @@ export async function runIdeChatTurn(
           })
           .catch(() => {
             /* info 审阅失败静默（runAdvisorReview 内已兜底，此处防未处理拒绝） */
+          })
+          .finally(() => {
+            // info advisor 终态注销（旁路审阅结束，避免注册表悬挂）
+            AgentRegistryCore.global().unregister(advisorAgentId);
           });
       }
     } catch (err) {
@@ -12892,10 +13025,9 @@ export async function runIdeChatTurn(
     {
       const speculativeTokenLimit = computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
       // info 用量口径与压缩判定同源：最近一次 provider 请求的整个 prompt（usage 锚定），无锚回退启发式估算
+      // info inputTokens 已是总量（含 cache），勿再加 cacheRead/cacheWrite
       const speculativeUsedTokens = lastStepUsage
-        ? lastStepUsage.inputTokens +
-          lastStepUsage.cachedTokens +
-          lastStepUsage.cachedWriteTokens
+        ? lastStepUsage.inputTokens
         : estimateHistoryTokensAnchored(history);
       if (
         speculativeUsedTokens >
@@ -12942,25 +13074,35 @@ export async function runIdeChatTurn(
     if (anthropicCacheEnabled && !thinkingProviderOptions && !anthropicThinkingConstraints) {
       cancelPromptCacheWarmer(threadId);
       const warmer = new PromptCacheWarmer({
-        getPromptTokens: () =>
-          lastStepUsage
-            ? lastStepUsage.inputTokens +
-              lastStepUsage.cachedTokens +
-              lastStepUsage.cachedWriteTokens
-            : 0,
+        // info prompt token = provider 输入总量（inputTokens 已含 cacheRead/cacheWrite，勿再加）
+        getPromptTokens: () => (lastStepUsage ? lastStepUsage.inputTokens : 0),
         replay: async () => {
-          // info 重放请求须与真实请求同 model/system/tools/消息前缀：
-          // info tools 参与 Anthropic 缓存键计算，消息须经同款断点函数挂 cache_control
-          // info （缓存读取同样要求前缀止于断点），缺一则必然未命中白付全前缀输入费
+          // info 重放请求须与真实请求逐字节一致（model/system/tools/消息断点预算）：
+          // info 差异会导致重放只预热头部条目而非尾部条目，报「命中」但下一轮尾部仍失效
           const res = await generateText({
             model: createLanguageModel(resolution.config),
             system: cacheSystem,
-            tools,
-            messages: applyAnthropicCacheBreakpoints(turnMessages) as typeof turnMessages,
+            tools: sendTools,
+            messages: applyAnthropicCacheBreakpoints(
+              turnMessages,
+              anthropicMessageCacheOpts,
+            ) as typeof turnMessages,
             maxOutputTokens: 1,
             abortSignal: AbortSignal.timeout(30_000),
           });
           const replayUsage = extractStepUsage({ usage: res.usage });
+          if (replayUsage) {
+            // info 预热请求用量入遥测（threadId + purpose=cache-warm）；命中即 cacheRead>0
+            recordUsageEvent({
+              at: Date.now(),
+              modelId: resolution.config.modelId,
+              threadId,
+              purpose: 'cache-warm',
+              input: replayUsage.inputTokens,
+              cacheRead: replayUsage.cachedTokens,
+              cacheWrite: replayUsage.cachedWriteTokens,
+            });
+          }
           return replayUsage
             ? {
                 cachedTokens: replayUsage.cachedTokens,

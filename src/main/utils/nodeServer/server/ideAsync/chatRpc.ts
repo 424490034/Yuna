@@ -37,7 +37,7 @@ import {
   type IdePlanExecutePayload,
   deliverIrcToSubAgent,
   isSubAgentRunning,
-  readAgentSettingsSnapshot,
+  readIdeSettingsRootSnapshot,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
 import {
@@ -83,12 +83,16 @@ import {
   appendBranchEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  cacheThreadSessionEntries,
+  loadSession,
   migrateSnapshotToJsonl,
   sessionFilePath,
   syncSnapshotToJsonl,
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
+import { deriveCurrentView } from '../../../aiRuntime/ide/session/sessionContextCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
   createTranscriptAppender,
@@ -235,7 +239,12 @@ function isReferencesEditableEnabled(): boolean {
   return (agent as Record<string, unknown>).referencesEditable !== false;
 }
 import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+import { computeThreadCacheMetrics, readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+// info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
+import {
+  isCacheControlRejectionError,
+  markCacheControlRejected,
+} from '../../../aiRuntime/ide/chat/anthropicCacheCore';
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
 import {
   closeSubAgentTask,
@@ -564,6 +573,11 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
         ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
         : EMPTY_SNAPSHOT().codeCliAcpBindings,
+    // info xd 挂载 notice 历史回读（resume 重播种源；缺失时为空对象，防重启后重复公告破前缀缓存）
+    xdevMountNotices:
+      raw?.xdevMountNotices && typeof raw.xdevMountNotices === 'object'
+        ? (raw.xdevMountNotices as Record<string, string[]>)
+        : {},
   };
   // info 启动对账：孤儿线程键删除 + 无活 waiter 的门标记恢复态（SP-1 重启恢复）
   reconcilePendingInteractions(
@@ -680,6 +694,14 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
   };
+}
+
+/** 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默） */
+function removeThreadSessionFiles(threadId: string): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) return;
+  const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+  void fs.rm(file, { force: true }).catch(() => undefined);
 }
 
 /** 统一 append 入口：把线程当前消息镜像到 JSONL（追加缺失、幂等、后台串行） */
@@ -892,6 +914,11 @@ function reconcileQueuesOnLoad(snapshot: IdeChatSnapshot): void {
 function readSnapshot(): IdeChatSnapshot {
   if (!snapshotCache) {
     snapshotCache = loadSnapshotFromStore();
+    // info 首载后异步 JSONL 权威读取（保守超集覆盖；不阻塞同步读）
+    if (!sessionHydrated) {
+      sessionHydrated = true;
+      void hydrateSnapshotFromJsonl();
+    }
   }
   return snapshotCache;
 }
@@ -900,6 +927,73 @@ function readSnapshot(): IdeChatSnapshot {
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
   snapshotCache = snapshot;
   chatSnapshotPersist.push(snapshot);
+  // info JSONL choke point：快照落盘时镜像已变更线程的消息到 JSONL，
+  // info 覆盖全部 `messages[threadId]` 直改点（队列/goal/compact/空轮丢弃等），防镜像滞后。
+  mirrorChangedThreadsToJsonl(snapshot);
+}
+
+/** 线程消息镜像签名缓存（长度 + 末条 id）：长度/末条变化即视为变更 */
+const lastMirroredSignatures = new Map<string, string>();
+
+/** 计算线程消息签名（长度 + 末条 id；追加/截断/重写均改变签名） */
+function messageSignature(messages: readonly IdeChatMessage[] | undefined): string {
+  const list = messages ?? [];
+  return `${list.length}:${list[list.length - 1]?.id ?? ''}`;
+}
+
+/** 镜像已变更线程到 JSONL（签名去重；删除线程清缓存，文件删除由线程删除路径处理） */
+function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): void {
+  for (const [threadId, messages] of Object.entries(snapshot.messages)) {
+    const signature = messageSignature(messages);
+    if (lastMirroredSignatures.get(threadId) === signature) continue;
+    lastMirroredSignatures.set(threadId, signature);
+    appendSessionEntry(threadId);
+  }
+  for (const threadId of [...lastMirroredSignatures.keys()]) {
+    if (!(threadId in snapshot.messages)) lastMirroredSignatures.delete(threadId);
+  }
+}
+
+/** JSONL 读取权威标记（首载后异步触发一次） */
+let sessionHydrated = false;
+
+/**
+ * JSONL 读取权威（保守）：首载后异步用磁盘 JSONL 的**当前视图**覆盖快照消息。
+ * 仅当 JSONL 视图为快照消息的**超集**（含全部快照消息 id）时覆盖，绝不丢消息；
+ * JSONL 滞后/不足时保留快照（安全回退）。
+ */
+async function hydrateSnapshotFromJsonl(): Promise<void> {
+  const snapshot = snapshotCache;
+  if (!snapshot) return;
+  let changed = false;
+  for (const thread of snapshot.threads) {
+    const ctx = sessionStoreContext(thread.id);
+    if (!ctx) continue;
+    try {
+      const loaded = await loadSession({
+        root: ctx.root,
+        meta: ctx.meta,
+        threadId: thread.id,
+        snapshotMessages: (snapshot.messages[thread.id] ?? []) as readonly SessionStoreMessage[],
+      });
+      if (loaded.source !== 'jsonl') continue;
+      const view = deriveCurrentView(loaded.entries);
+      const jsonlMessages = view.items.map((item) => item.message) as unknown as IdeChatMessage[];
+      const current = snapshot.messages[thread.id] ?? [];
+      // info 超集判定：JSONL 含全部当前快照 id 才覆盖（防 JSONL 滞后丢消息）
+      const superset = current.every((message) => jsonlMessages.some((candidate) => candidate.id === message.id));
+      if (!superset) continue;
+      snapshot.messages[thread.id] = jsonlMessages;
+      lastMirroredSignatures.set(thread.id, messageSignature(jsonlMessages));
+      cacheThreadSessionEntries(thread.id, loaded.entries);
+      changed = true;
+    } catch {
+      // info 单线程 JSONL 读取失败不影响其余
+    }
+  }
+  if (changed) {
+    chatSnapshotPersist.push(snapshot);
+  }
 }
 
 /** 只读会话快照访问器（跨会话索引消费；返回冻结浅拷贝，防调用方改写权威缓存） */
@@ -979,7 +1073,7 @@ function ensureIrcWired(): void {
     resolveSenderId: (ctx) => ctx?.session?.threadId ?? 'main',
     canSend: (_senderId, ctx) => {
       // info 鉴权链：设置开关（irc=false 关闭）+ taskDepth 门禁
-      return isIrcEnabled(readAgentSettingsSnapshot(), ctx?.taskDepth)
+      return isIrcEnabled(readIdeSettingsRootSnapshot(), ctx?.taskDepth)
         ? { ok: true }
         : { ok: false, error: 'IRC 已禁用（设置 irc=false）。' };
     },
@@ -1059,7 +1153,7 @@ function ensureMemoryWired(): void {
     }
   };
   setMemoryUrlProvider({
-    backendId: () => resolveMemoryBackend(readAgentSettingsSnapshot()).id,
+    backendId: () => resolveMemoryBackend(readIdeSettingsRootSnapshot()).id,
     findById: (cwd, id) => findMnemopiById(agentDir(), cwd, id),
     listIds: (cwd) => listMnemopiIds(agentDir(), cwd),
   });
@@ -3248,6 +3342,13 @@ function dispatchTurn(
       }
     },
     onSettled: (outcome, flattenedText, signal) => {
+      // info cache_control 拒绝学习：轮次失败信息命中即闩锁该模型（后续同模型退化为无断点普通请求）
+      if (outcome === 'failed' && isCacheControlRejectionError(flattenedText)) {
+        const failedModelId = readSnapshot().threads.find((t) => t.id === threadId)?.modelId;
+        if (failedModelId) {
+          markCacheControlRejected(failedModelId);
+        }
+      }
       // info 轮次终态：更新会话快照条目（completed/failed/aborted）并防抖推送
       finishAgentSessionEntry(yunaWinId, threadId, {
         outcome,
@@ -4381,6 +4482,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       // info 先记被删线程归属（焦点回退需在同一工作区内取首个）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
+      // info 联动删除 JSONL 会话文件（避免孤儿文件泄漏；线程上下文仍可解析）
+      removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
@@ -5551,6 +5654,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         agentLineByDay: readAgentLineByDay(),
         tokenEvents: readIdeUsageEvents(),
       };
+    }
+    // info 逐会话缓存效果指标（核对 90-95% 命中率：hitRate=cacheRead/input）
+    case 'usageStats:threadMetrics': {
+      const threadId = asString(argAt(args, 0));
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      return { ok: true, metrics: computeThreadCacheMetrics(threadId) };
     }
     default:
       return { ok: false, error: `unknown-ide-chat-action: ${action}` };

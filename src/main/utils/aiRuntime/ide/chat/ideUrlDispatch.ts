@@ -23,8 +23,8 @@ import type {
 } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
 
-/** plan/ask 模式仍放行的写类别（sandbox scratch + 设备/协调面） */
-const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'device', 'coordination']);
+/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；设备执行属写类，只读模式拒绝） */
+const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination']);
 
 /** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
 const IMAGE_EXTS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg']);
@@ -300,7 +300,7 @@ export async function executeInternalUrlWrite(
 			const spec = writeTarget.spec;
 			const scope = spec.write?.scope;
 			if (scope && !PLAN_ALLOWED_SCOPES.has(scope)) {
-				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。设备执行（xd://<tool>）与 local:// scratch 仍可用。`;
+				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；设备执行等写类操作被拒绝。`;
 			}
 		}
 		// info 审批回调（tier=read 恒放行；上层未注入回调时 write/exec 请求视为未批准）

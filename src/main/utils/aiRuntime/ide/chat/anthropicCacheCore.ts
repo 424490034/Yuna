@@ -5,6 +5,7 @@
  * - 每轮请求恰在尾部消息挂断点（≤4 断点约束由 provider 校验兜底）
  * 实现细节按 ai-sdk 透传约定：消息级 providerOptions.anthropic.cacheControl。
  */
+import { isDynamicTailToolName } from './toolDefinitionStabilityCore';
 
 /** cache 断点消息形状（与 ai-sdk ModelMessage 的 role/content/providerOptions 子集兼容） */
 export type CacheBreakpointMessage = {
@@ -33,6 +34,50 @@ export const ANTHROPIC_MAX_MESSAGE_BREAKPOINTS = 3;
 
 /** 挂工具定义头部断点后收紧的消息断点预算（2 头断点 + 2 消息断点 = 4） */
 export const ANTHROPIC_MESSAGE_BUDGET_WITH_TOOL_BREAKPOINT = 2;
+
+/** prompt cache TTL 档位（short=默认 5m；long=1h，需端点支持 extended-cache-ttl） */
+export type PromptCacheTtlMode = 'short' | 'long';
+
+/** cache_control 形状（long 档带 ttl:1h） */
+export type AnthropicCacheControl = { type: 'ephemeral'; ttl?: '1h' };
+
+/**
+ * 构造 cache_control（long 档带 ttl:1h）。1h 需端点支持 extended-cache-ttl；
+ * 不支持时请求 400，由端点闩锁回退为 short。
+ * @param ttlMode TTL 档位
+ * @returns cache_control 对象
+ */
+export function buildCacheControl(ttlMode: PromptCacheTtlMode = 'short'): AnthropicCacheControl {
+  return ttlMode === 'long' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+}
+
+// info 端点级 cache_control 拒绝闩锁（按 endpoint key；学习到不支持后该端点退化为无断点）
+const cacheControlRejectedEndpoints = new Set<string>();
+
+/** 该端点是否已学习到拒绝 cache_control */
+export function isCacheControlRejected(endpointKey: string): boolean {
+  return cacheControlRejectedEndpoints.has(endpointKey);
+}
+
+/** 标记端点拒绝 cache_control（闩锁；后续该端点不再挂断点） */
+export function markCacheControlRejected(endpointKey: string): void {
+  if (endpointKey) cacheControlRejectedEndpoints.add(endpointKey);
+}
+
+/** 重置拒绝闩锁（测试用） */
+export function resetCacheControlRejectionForTests(): void {
+  cacheControlRejectedEndpoints.clear();
+}
+
+/**
+ * 判定错误是否为 cache_control 相关拒绝（400 提及 cache_control / 扩展 TTL）。
+ * @param error 抛出的错误
+ * @returns 命中 true
+ */
+export function isCacheControlRejectionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /cache_control|prompt\s*caching|extended-cache-ttl|ttl/i.test(message);
+}
 
 /**
  * 消息断点索引选择（纯函数，升序返回，至多 messageBudget 个；system/tool 断点由调用方另计）：
@@ -97,12 +142,25 @@ export function selectCacheBreakpointIndexes(
 export function markLastToolCacheBreakpoint<T extends Record<string, unknown>>(
   tools: T,
   enabled: boolean,
+  ttlMode: PromptCacheTtlMode = 'short',
 ): T {
   const names = Object.keys(tools);
   if (!enabled || names.length === 0) {
     return tools;
   }
-  const lastName = names[names.length - 1];
+  // info 断点锚定最后一个「静态」工具：动态 MCP 尾部集合随连接/发现抖动会挪动断点，
+  // info 令工具前缀缓存整段失效；跳过动态尾部工具可让静态头部稳定命中。
+  let lastName = '';
+  for (let i = names.length - 1; i >= 0; i -= 1) {
+    if (!isDynamicTailToolName(names[i])) {
+      lastName = names[i];
+      break;
+    }
+  }
+  // info 全为动态工具时回退最后一个（无法锚定静态段）
+  if (!lastName) {
+    lastName = names[names.length - 1];
+  }
   const lastTool = tools[lastName];
   if (typeof lastTool !== 'object' || lastTool === null) {
     return tools;
@@ -123,7 +181,7 @@ export function markLastToolCacheBreakpoint<T extends Record<string, unknown>>(
           (prevProviderOptions as { anthropic?: unknown }).anthropic !== null
             ? ((prevProviderOptions as { anthropic: Record<string, unknown> }).anthropic)
             : {}),
-          cacheControl: { type: 'ephemeral' },
+          cacheControl: buildCacheControl(ttlMode),
         },
       },
     },
@@ -139,7 +197,7 @@ export function markLastToolCacheBreakpoint<T extends Record<string, unknown>>(
  */
 export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>(
   messages: T[],
-  opts?: { decimationInterval?: number; messageBudget?: number },
+  opts?: { decimationInterval?: number; messageBudget?: number; ttlMode?: PromptCacheTtlMode },
 ): T[] {
   // info env 关闭：原样返回，不挂任何断点
   if (!isAnthropicPromptCachingEnabled()) {
@@ -180,7 +238,7 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
           ...(typeof prevAnthropic === 'object' && prevAnthropic !== null
             ? prevAnthropic
             : {}),
-          cacheControl: { type: 'ephemeral' },
+          cacheControl: buildCacheControl(opts?.ttlMode ?? 'short'),
         },
       },
     } as T;

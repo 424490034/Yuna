@@ -7,6 +7,7 @@ import type {
   MemoryBackendSaveResult,
   MemoryBackendSearchOptions,
   MemoryBackendSearchResult,
+  MemoryBackendStartOptions,
   MemoryBackendStatus,
   MemoryPromptPreparation,
 } from './memoryBackendTypes';
@@ -37,6 +38,28 @@ export class MemoryRuntimeCore {
     settings?: Record<string, unknown>,
   ): Promise<string | undefined> {
     return this.backend.buildDeveloperInstructions(agentDir, cwd, settings);
+  }
+
+  // info 启动后端（有状态生命周期：注入 cwd/设置供钩子读取）
+  start(options: MemoryBackendStartOptions): void | Promise<void> {
+    return this.backend.start(options);
+  }
+
+  // info 轮首提示注入钩子（后端未实现时返回 undefined）
+  prepareFirstTurnPrompt(input: {
+    promptText: string;
+    signal?: AbortSignal;
+  }): Promise<MemoryPromptPreparation | undefined> {
+    return this.backend.beforeAgentStartPrompt
+      ? this.backend.beforeAgentStartPrompt(input)
+      : Promise.resolve(undefined);
+  }
+
+  // info 压缩前拼接记忆上下文（后端未实现时返回 undefined）
+  preCompactionContext(messages: readonly string[]): Promise<string | undefined> {
+    return this.backend.preCompactionContext
+      ? this.backend.preCompactionContext(messages)
+      : Promise.resolve(undefined);
   }
 
   // info 清空持久化状态

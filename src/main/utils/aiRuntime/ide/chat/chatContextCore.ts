@@ -957,12 +957,9 @@ export function estimateHistoryTokensAnchored(
     return estimateHistoryTokens(items);
   }
   const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
-  return (
-    anchor.inputTokens +
-    anchor.cacheReadTokens +
-    anchor.cacheWriteTokens +
-    estimateHistoryTokens(items.slice(anchorIdx))
-  );
+  // info AI SDK 归一下 inputTokens 已是请求总量（含 cacheRead/cacheWrite），
+  // info 锚三字段之和会重复计数 cache，故仅取 inputTokens（总量）作锚基。
+  return anchor.inputTokens + estimateHistoryTokens(items.slice(anchorIdx));
 }
 
 // ─── 轮内 step 边界轻量裁剪（prepareStep 挂载；仅替换工具结果正文，绝不丢消息） ───

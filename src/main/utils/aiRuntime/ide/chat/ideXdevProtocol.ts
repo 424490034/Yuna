@@ -154,8 +154,7 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 	 * @param context 调用方上下文（session.xdevState 必需）
 	 * @returns 资源
 	 */
-	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
-		const state = requireXdevState(context?.session);
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {		const state = requireXdevState(context?.session);
 		const href = url.rawHref ?? url.href;
 		// info 具名文档主题（xd://<tool>/<topic>）先行判定（parseXdUrl 会拒绝带 / 的形态）
 		const topic = parseXdTopicUrl(href);
@@ -194,6 +193,26 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 			contentType: 'text/markdown',
 			immutable: true,
 		};
+	}
+
+	/**
+	 * 补全：挂载设备名 + 顶层激活工具名（read xd:// 的发现面）。
+	 * @param query 斜杠后已键入文本（模糊过滤）
+	 * @param context 调用方上下文（session.xdevState 提供设备清单）
+	 * @returns 候选（value 为设备名；无状态时为空）
+	 */
+	async complete(query?: string, context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
+		const session = context?.session;
+		const state = session ? readXdevStateFromSession(session) : undefined;
+		if (!state) return [];
+		const names = new Set<string>([...state.mountedNames]);
+		for (const name of state.tools.keys()) {
+			names.add(name);
+		}
+		const lower = (query ?? '').toLowerCase();
+		return [...names]
+			.filter((name) => name.toLowerCase().includes(lower))
+			.map((name) => ({ value: name, description: 'device' }));
 	}
 
 	/**

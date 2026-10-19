@@ -93,6 +93,23 @@ export type ToolCallSegment = {
 	success?: boolean;
 };
 
+/** 内部 URL 模式（scheme://；xd:// / skill:// / local:// 等协议设备调用判定） */
+const INTERNAL_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/**
+ * 判定是否为经 read/write 承载的内部 URL 设备调用（args.path 为 scheme://）。
+ * 命中时渲染层投影为设备卡片，禁止按文件写裸渲染 JSON args。
+ * @param name 工具名
+ * @param args 工具参数
+ * @returns 命中返回 true
+ */
+export function isInternalUrlToolCall(name: string, args: unknown): boolean {
+	const lower = name.toLowerCase();
+	if (lower !== 'read' && lower !== 'write') return false;
+	const pathValue = (args as { path?: unknown } | undefined)?.path;
+	return typeof pathValue === 'string' && INTERNAL_URL_RE.test(pathValue.trim());
+}
+
 export type PlanTodoSegment = {
 	type: 'plan_todo';
 	todos: Array<{
@@ -1367,6 +1384,10 @@ export function buildStreamingToolSegments(
 		rawJson: preview.partialJson,
 	};
 	const activity = summarizeToolActivity(mk, t);
+	// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，禁止裸渲染 JSON args
+	if (isInternalUrlToolCall(preview.name, mk.args)) {
+		return [activity, { type: 'tool_call', name: preview.name, args: mk.args }];
+	}
 	if (!WRITE_TOOLS.has(canonicalToolName(preview.name))) {
 		return [activity];
 	}
@@ -1502,6 +1523,14 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 		// 显示归类用规范化名：小写/带命名空间的工具名与既有 case / WRITE_TOOLS 保持一致
 		const canonicalName = canonicalToolName(mk.name);
 		const activity = summarizeToolActivity(normalizedMk, t);
+
+		// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，
+		// info read 呈设备语义、write 不裸渲染 JSON args（与实时流一致）
+		if (isInternalUrlToolCall(mk.name, mk.args)) {
+			segments.push({ type: 'tool_call', name: mk.name, args: mk.args, result: mk.result, success: mk.success });
+			cursor = mk.end;
+			continue;
+		}
 
 		if (WRITE_TOOLS.has(canonicalName)) {
 			if (normalizedMk.success) {
@@ -1880,7 +1909,7 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 		for (const part of p.parts) {
 			if (part.type === 'text') {
 				if (part.text) merged.push(...segmentAssistantContentCore(part.text, t, options?.planUi));
-			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name)) {
+			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name) && !isInternalUrlToolCall(part.name, part.args)) {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
 				merged.push(...extractToolSegments(mini, t).segments);

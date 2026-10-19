@@ -50,6 +50,8 @@ interface StoredMessageEntry extends MessageEntry {
   meta?: unknown;
   // info 轮次用量锚
   usage?: unknown;
+  // info 完整消息原文（无损落盘：读取时优先还原，避免附加字段丢失）
+  raw?: unknown;
 }
 
 // info 加载结果
@@ -100,6 +102,8 @@ export function buildEntriesFromMessages(
       ...(message.parts ? { parts: message.parts } : {}),
       ...(message.meta !== undefined ? { meta: message.meta } : {}),
       ...(message.usage !== undefined ? { usage: message.usage } : {}),
+      // info 完整消息原文（无损还原用）
+      raw: message,
     };
     entries.push(entry);
     prevId = id;
@@ -107,9 +111,13 @@ export function buildEntriesFromMessages(
   return entries;
 }
 
-// info 单条 message/custom_message entry → 存储消息（保留附加字段）
+// info 单条 message/custom_message entry → 存储消息（优先还原原文，保附加字段无损）
 export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): SessionStoreMessage {
   const stored = entry as StoredMessageEntry;
+  // info 无损还原：raw 存在时直接返回完整消息原文（含渲染层附加字段）
+  if (stored.raw && typeof stored.raw === 'object' && !Array.isArray(stored.raw)) {
+    return stored.raw as SessionStoreMessage;
+  }
   return {
     id: entry.id,
     role: entry.role,
@@ -366,6 +374,8 @@ export async function appendMessageEntry(input: {
     ...(input.message.parts ? { parts: input.message.parts } : {}),
     ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
     ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
+    // info 完整消息原文（无损还原用）
+    raw: input.message,
   };
   const result = await appendEntries(file, [entry]);
   cacheThreadSessionEntries(input.threadId, [...entries, entry]);

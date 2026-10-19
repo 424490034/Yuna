@@ -148,7 +148,8 @@ function ruleContentMatches(
   // info 落库的 ruleContent 为审批摘要串，首 token 即 action），实现 action 级豁免粒度：
   // info 允许 launch 不豁免 evaluate/terminate；rc 为 '*' 豁免全部执行类 action
   if (call.name === 'debug') {
-    const action = String(call.arguments.action ?? '').trim();
+    // info 兼容 action / command 两种承载（装配侧 gate 以 command 传 action，单测以 action 传）
+    const action = String(call.arguments.action ?? call.arguments.command ?? '').trim();
     if (!action) return false;
     if (rc === '*') return true;
     return action === rc.split(/\s+/)[0];
@@ -202,6 +203,18 @@ export function resolveToolPermissionFromRules(
   }
   if (hasAllow) return 'allow';
   return 'delegate';
+}
+
+/**
+ * 是否存在命中调用的 ask 规则。
+ * 用于区分「无匹配规则 delegate」与「命中 ask 规则 delegate」——
+ * 后者在 URL 设备写等无默认闸门的工具名上需强制审批，避免 ask 被静默忽略。
+ */
+export function hasMatchingAskRule(
+  call: ApprovalToolCall,
+  rules: AgentToolPermissionRule[] | undefined,
+): boolean {
+  return collectMatchingRules(call, rules).some((r) => r.behavior === 'ask');
 }
 
 /** 低风险 shell 白名单：设置允许时跳过确认 */

@@ -4,13 +4,10 @@
 // info 与 xdevL2（主进程 RPC 链路）互补：本脚本验证**前端页面/渲染层**链路
 import * as fs from 'fs';
 import * as path from 'path';
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { AppLauncher } from '../harness/appLauncher';
 import { seedMockProvider } from '../harness/client';
 import { startFixtureServer } from '../harness/fixtureServer';
-
-/** composer 输入框选择器（contentEditable，role=textbox） */
-const COMPOSER_SELECTOR = '.ref-composer-rich-input';
+import { findIdePage, sendViaComposer, waitForText } from '../harness/pageDriver';
 
 /** 单条 UI 用例 */
 interface UiCase {
@@ -20,68 +17,6 @@ interface UiCase {
   expectAny: string[];
   /** 发送后等待回显出现的最长毫秒 */
   timeoutMs?: number;
-}
-
-/**
- * 等待消息回显：轮询页面可见文本，命中任一关键词返回。
- * @param page IDE 页面
- * @param keywords 关键词
- * @param timeoutMs 超时
- * @returns 命中关键词；超时 null
- */
-async function waitForText(page: Page, keywords: string[], timeoutMs: number): Promise<string | null> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const text = await page.evaluate(() => document.body.innerText).catch(() => '');
-    const hit = keywords.find((keyword) => text.includes(keyword));
-    if (hit) return hit;
-    await page.waitForTimeout(2000);
-  }
-  return null;
-}
-
-/** 在已连接的浏览器里查找含 composer 的 IDE 页面 */
-async function searchIdePage(browser: Browser): Promise<Page | null> {
-	for (const context of browser.contexts()) {
-		for (const page of context.pages()) {
-			if (page.isClosed()) continue;
-			try {
-				if ((await page.locator(COMPOSER_SELECTOR).count()) > 0) return page;
-			} catch {
-				// 页面导航中等：继续
-			}
-		}
-	}
-	return null;
-}
-
-/**
- * 定位含 composer 的 IDE 页面（多页面/晚就绪场景；无页面时断开重连轮询——
- * IDE 窗口比 nodeServer 晚渲染，过早建立的 CDP 连接可能拿不到该 target）。
- */
-async function findIdePage(cdpPort: number, timeoutMs: number): Promise<{ browser: Browser; page: Page }> {
-  const deadline = Date.now() + timeoutMs;
-  let attempt = 0;
-  while (Date.now() < deadline) {
-    attempt += 1;
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
-    const page = await searchIdePage(browser);
-    if (page) return { browser, page };
-    // info 未见到 IDE 页面：断开重连（新连接重新枚举 targets）
-    await browser.close().catch(() => undefined);
-    console.log(`[xdev-ui] 第 ${attempt} 次连接未见 IDE 页面，等待后重连 ...`);
-    await new Promise((resolve) => setTimeout(resolve, 10000));
-  }
-  throw new Error('未找到含 composer 的 IDE 页面（前端未加载或选择器变更）');
-}
-
-/** 经前端 composer 发送一条消息（点击输入框 → 键入 → Enter） */
-async function sendViaComposer(page: Page, message: string): Promise<void> {
-  const composer = page.locator(COMPOSER_SELECTOR).first();
-  await composer.click();
-  // info 逐段键入（contentEditable + React 受控需真实键盘事件）
-  await page.keyboard.type(message, { delay: 8 });
-  await page.keyboard.press('Enter');
 }
 
 /** 主流程 */

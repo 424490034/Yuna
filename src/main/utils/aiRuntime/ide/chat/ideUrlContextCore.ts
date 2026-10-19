@@ -52,6 +52,8 @@ export interface IdeUrlSessionShape {
 	skipDirectoryListing?: boolean;
 	/** 调用会话是否具备交互式设置审批能力（cfg:// 写门） */
 	settingsApproval?: boolean;
+	/** 执行策略「总是允许」（cfg:// 等审批门据此与全局策略一致放行） */
+	alwaysAllow?: boolean;
 	/** 调用会话的子代理深度（cfg:// 写门） */
 	taskDepth?: number;
 	/** 当前会话分支 entry 读取器（history://current/full 数据源） */
@@ -97,6 +99,7 @@ export function sessionResolveContext(session: IdeUrlSessionShape): ResolveConte
 		attachments: session.attachments,
 		skipDirectoryListing: session.skipDirectoryListing,
 		settingsApproval: session.settingsApproval,
+		alwaysAllow: session.alwaysAllow,
 		taskDepth: session.taskDepth,
 		getSessionBranch: session.getSessionBranch,
 		experimentalContextManagement: session.experimentalContextManagement,
@@ -132,6 +135,7 @@ export function sessionWriteContext(
 		session: buildUrlToolSession(session),
 		toolCall: opts?.toolCall,
 		settingsApproval: session.settingsApproval,
+		alwaysAllow: session.alwaysAllow,
 		taskDepth: session.taskDepth,
 	};
 }

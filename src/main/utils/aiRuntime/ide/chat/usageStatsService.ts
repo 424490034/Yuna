@@ -25,6 +25,8 @@ import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 export interface IdeUsageEvent {
   at: number;
   modelId: string;
+  /** 会话线程 id（逐会话缓存效果聚合键；warm 事件为 cache-warm 目的标记） */
+  threadId?: string;
   input?: number;
   output?: number;
   cacheRead?: number;
@@ -32,6 +34,8 @@ export interface IdeUsageEvent {
   cacheWrite?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
+  /** 事件目的（缺省轮次；cache-warm=缓存预热请求） */
+  purpose?: 'turn' | 'cache-warm';
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -196,9 +200,74 @@ export function readIdeUsageEvents(): IdeUsageEvent[] {
     .sort((a, b) => a.at - b.at);
 }
 
+/** 逐会话缓存效果指标（turn 事件聚合；hitRate=cacheRead/input，warm 事件单列） */
+export interface ThreadCacheMetrics {
+  /** 轮次请求数 */
+  turns: number;
+  /** 输入总量（AI SDK inputTokens 含 cache，作命中率分母） */
+  inputTokens: number;
+  /** 缓存读取 token（命中量） */
+  cacheReadTokens: number;
+  /** 缓存写入 token */
+  cacheWriteTokens: number;
+  /** 命中率（%）= cacheReadTokens / inputTokens；无输入 null */
+  hitRate: number | null;
+  /** 预热请求数 */
+  warmRequests: number;
+  /** 预热命中缓存读取 token */
+  warmCacheReadTokens: number;
+}
+
+/**
+ * 逐会话缓存效果聚合（纯函数；按 threadId 过滤 turn/warm 事件；用于核对 90-95% 命中率目标）。
+ * @param events 用量事件
+ * @param threadId 线程 id
+ * @returns 缓存指标
+ */
+export function aggregateThreadCacheMetrics(
+  events: readonly IdeUsageEvent[],
+  threadId: string,
+): ThreadCacheMetrics {
+  let turns = 0;
+  let inputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let warmRequests = 0;
+  let warmCacheReadTokens = 0;
+  for (const event of events) {
+    if (event.threadId !== threadId) continue;
+    if (event.purpose === 'cache-warm') {
+      warmRequests += 1;
+      warmCacheReadTokens += event.cacheRead ?? 0;
+      continue;
+    }
+    turns += 1;
+    inputTokens += event.input ?? 0;
+    cacheReadTokens += event.cacheRead ?? 0;
+    cacheWriteTokens += event.cacheWrite ?? 0;
+  }
+  return {
+    turns,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    hitRate: inputTokens > 0 ? Math.round((cacheReadTokens / inputTokens) * 10000) / 100 : null,
+    warmRequests,
+    warmCacheReadTokens,
+  };
+}
+
+/**
+ * 逐会话缓存效果聚合（读取全部事件后过滤）。
+ * @param threadId 线程 id
+ * @returns 缓存指标
+ */
+export function computeThreadCacheMetrics(threadId: string): ThreadCacheMetrics {
+  return aggregateThreadCacheMetrics(readIdeUsageEvents(), threadId);
+}
+
 /** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */
-export function recordUsageEvent(event: IdeUsageEvent): void {
-  if (resolveStorageTarget().mode === 'disabled') {
+export function recordUsageEvent(event: IdeUsageEvent): void {  if (resolveStorageTarget().mode === 'disabled') {
     return;
   }
   const cutoff = retentionCutoffMs();

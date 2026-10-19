@@ -16,8 +16,10 @@ import type {
   MemoryBackendSaveResult,
   MemoryBackendSearchOptions,
   MemoryBackendSearchResult,
+  MemoryBackendStartOptions,
   MemoryBackendStatus,
 } from './memoryBackendTypes';
+import { createMemoryPromptPreparation } from './memoryBackendTypes';
 
 // info 记忆目录（workspace 下）
 function memoryDirOf(cwd: string): string {
@@ -26,13 +28,34 @@ function memoryDirOf(cwd: string): string {
 
 // info 构造 local 后端（memdir 承载）
 export function createLocalBackend(): MemoryBackend {
+  // info 会话态：start 持有的 cwd（有状态生命周期，供钩子读取）
+  let startedCwd: string | undefined;
   return {
     id: 'local',
-    start: () => undefined,
+    // info 启动：持有 cwd/设置（无状态调用方经此注入会话上下文）
+    start: (options: MemoryBackendStartOptions) => {
+      startedCwd = options.cwd;
+    },
     // info 系统提示追加段：memdir 入口文件（MEMORY.md）
     buildDeveloperInstructions: async (_agentDir: string, cwd: string) => {
       const entrypoint = await readMemoryEntrypoint(cwd);
       return entrypoint ?? undefined;
+    },
+    // info 轮首提示注入钩子：记忆入口作为新会话首答上下文（代际门提交）
+    beforeAgentStartPrompt: async () => {
+      const cwd = startedCwd;
+      if (!cwd) return undefined;
+      const entrypoint = await readMemoryEntrypoint(cwd);
+      if (!entrypoint || !entrypoint.trim()) return undefined;
+      return createMemoryPromptPreparation({ context: entrypoint });
+    },
+    // info 压缩前拼接记忆上下文（摘要前附加记忆入口，截断防预算膨胀）
+    preCompactionContext: async () => {
+      const cwd = startedCwd;
+      if (!cwd) return undefined;
+      const entrypoint = await readMemoryEntrypoint(cwd);
+      if (!entrypoint || !entrypoint.trim()) return undefined;
+      return entrypoint.slice(0, 2000);
     },
     // info 清空：删除全部 topic 文件
     clear: async (_agentDir: string, cwd: string) => {

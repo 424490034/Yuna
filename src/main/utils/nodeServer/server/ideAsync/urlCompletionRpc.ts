@@ -3,6 +3,12 @@ import type { LogicFuncProps } from '../../router';
 import { IdeUrlRouter } from '../../../aiRuntime/ide/chat/ideUrlRouterCore';
 import { getProcessSkills } from '../../../aiRuntime/ide/chat/ideSkillUrlCore';
 import { getProcessRules } from '../../../aiRuntime/ide/chat/ideRuleUrlCore';
+import {
+  ensureRouterRegistered,
+  getLastXdevRuntime,
+  getThreadXdevRuntime,
+  toSessionXdevState,
+} from '../../../aiRuntime/ide/chat/ideXdevRuntimeCore';
 import type { ResolveContext, UrlCompletion } from '../../../aiRuntime/ide/chat/ideUrlRouterTypes';
 import { readChatSnapshotReadonly } from './chatRpc';
 
@@ -40,14 +46,21 @@ function asString(value: unknown): string {
 
 // info 按 threadId 重建读上下文（工作区根取自会话快照；技能/规则取进程级注册）
 function buildResolveContext(threadId: string): ResolveContext {
-  let workspaceRoot: string | undefined;
-  if (threadId) {
-    workspaceRoot = readChatSnapshotReadonly().threads.find((thread) => thread.id === threadId)?.workspaceRoot ?? undefined;
-  }
+  // info 线程兜底：渲染层未给出（新会话/currentId 空）时取会话快照当前线程
+  const snapshot = readChatSnapshotReadonly();
+  // info 空串归一：threadId/currentId 缺失时回退空串，后续按真值判空
+  const resolvedId = threadId || snapshot.currentId || '';
+  const thread = resolvedId ? snapshot.threads.find((candidate) => candidate.id === resolvedId) : undefined;
+  // info xd:// 设备状态注入（线程运行时优先；无则进程级最近运行时兜底，保证新会话也有候选）
+  const runtime = (resolvedId ? getThreadXdevRuntime(resolvedId) : undefined) ?? getLastXdevRuntime();
   return {
-    cwd: workspaceRoot,
-    sessionId: threadId || undefined,
-    session: threadId ? { threadId } : undefined,
+    cwd: thread?.workspaceRoot ?? undefined,
+    sessionId: resolvedId || undefined,
+    // info local:// 会话根映射（补全需 sessionId，否则 local 候选恒空）
+    localProtocolOptions: resolvedId ? { sessionId: resolvedId } : undefined,
+    session: resolvedId
+      ? { threadId: resolvedId, ...(runtime ? { xdevState: toSessionXdevState(runtime, resolvedId) } : {}) }
+      : undefined,
     skills: getProcessSkills(),
     rules: getProcessRules(),
   };
@@ -57,6 +70,8 @@ function buildResolveContext(threadId: string): ResolveContext {
 export default async function (props: Props): Promise<UrlCompletionRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const op = asString(body.op);
+  // info 保证路由已注册（首个对话轮前方案列表非空；幂等）
+  ensureRouterRegistered();
   const router = IdeUrlRouter.instance();
   if (op === 'schemes') {
     return { ok: true, schemes: router.completionSchemes() };

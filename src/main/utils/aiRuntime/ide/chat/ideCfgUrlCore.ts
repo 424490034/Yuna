@@ -74,6 +74,8 @@ export class IdeCfgUrlHandler implements ProtocolHandler {
       save: target.save,
       settings,
       settingsApproval: resolveContext?.settingsApproval === true,
+      // info 执行策略「总是允许」时与其它审批一致直接放行（无需弹卡）
+      autoApprove: resolveContext?.alwaysAllow === true,
       taskDepth: resolveContext?.taskDepth ?? 0,
       // info /save 持久化：写入全局层即落盘到 electron-store 真源
       applyPersist: (handle, value) => settings.set(handle, value, 'global'),

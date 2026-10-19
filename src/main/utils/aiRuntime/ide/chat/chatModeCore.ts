@@ -20,6 +20,11 @@ export function parseIdeComposerMode(raw: unknown): IdeComposerMode {
  * 写文件/编辑/清单/命令/终端/子任务族/playwright（含 evaluate 任意 JS 等同写能力）/流程边界标记
  */
 export const IDE_READONLY_MODE_STRIP_TOOLS = [
+  // info IDE 原生代理工具名（ideToolProxies：read/write/edit/bash）
+  'write',
+  'edit',
+  'bash',
+  // info 旧版工具名（兼容历史工具池残留）
   'write_file',
   'edit_file',
   'TodoWrite',

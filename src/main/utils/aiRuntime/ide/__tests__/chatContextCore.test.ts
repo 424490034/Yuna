@@ -822,7 +822,7 @@ describe('chatContextCore estimateHistoryTokensAnchored', () => {
     );
   });
 
-  it('有锚：锚三字段之和 + 锚消息起尾部本地计数', () => {
+  it('有锚：锚 inputTokens（总量）+ 锚消息起尾部本地计数', () => {
     const anchorMsg: CompactHistoryItem = {
       role: 'assistant',
       content: 'ok',
@@ -834,8 +834,8 @@ describe('chatContextCore estimateHistoryTokensAnchored', () => {
       anchorMsg,
       ...tail,
     ];
-    // info 锚段 = anchorMsg + tail 的本地估算；锚前三字段之和 = 1600
-    const anchored = 1600 + estimateHistoryTokens([anchorMsg, ...tail]);
+    // info AI SDK inputTokens 已是总量（含 cacheRead/cacheWrite），锚基 = 1000（不再叠加 500+100）
+    const anchored = 1000 + estimateHistoryTokens([anchorMsg, ...tail]);
     expect(estimateHistoryTokensAnchored(history)).toBe(anchored);
   });
 

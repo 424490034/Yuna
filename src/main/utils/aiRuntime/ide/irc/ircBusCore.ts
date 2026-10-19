@@ -68,11 +68,15 @@ function makeMessageId(): string {
   return `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
 }
 
-// info IRC 是否启用（设置开关：settings.irc === false 或 { enabled:false } 关闭；缺省启用）
+// info IRC 是否启用（设置开关：flat 键 `irc.enabled === false` 或对象形态 `settings.irc === false / {enabled:false}` 关闭；缺省启用）
 export function isIrcEnabled(
   settings: Record<string, unknown> | undefined,
   taskDepth: number | undefined,
 ): boolean {
+  // info 设置注册表 flat 键（cfg:// 可写路径）
+  if (settings?.['irc.enabled'] === false) {
+    return false;
+  }
   const raw = settings?.irc;
   if (raw === false) {
     return false;

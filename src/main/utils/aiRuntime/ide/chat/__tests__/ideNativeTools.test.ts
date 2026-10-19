@@ -209,7 +209,8 @@ describe('ideNativeTools', () => {
     });
     const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.bash.execute({ command: 'echo hi' });
-    expect(resolveGate).toHaveBeenCalledWith(expect.anything(), 'run_command', { path: '' });
+    // info bash 命令正文须进入门（三档策略/命令内容规则生效）
+    expect(resolveGate).toHaveBeenCalledWith(expect.anything(), 'run_command', { path: '', command: 'echo hi' });
     expect(String(output)).toContain('error: 未批准命令');
     expect(mock.calls).toHaveLength(0);
   });
