@@ -9,6 +9,7 @@ import {
   buildSummaryContextMessage,
   CONVERSATION_BOUNDARY_TAG,
   escapeSummaryBoundaryTags,
+  estimateTextTokens,
   PREVIOUS_SUMMARY_BOUNDARY_TAG,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
@@ -93,6 +94,126 @@ describe('compactHistoryForSend 三级压缩', () => {
     expect(result.retainedFrom).toBeUndefined();
   });
 
+  /** 构造带 usage 锚的消息（锚为该轮请求整个 prompt 的 provider 计量） */
+  const anchoredMsg = (
+    role: 'user' | 'assistant',
+    content: string,
+    inputTokens: number,
+  ): CompactHistoryItem => ({
+    role,
+    content,
+    ...(role === 'assistant' ? { usage: { inputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 } } : {}),
+  });
+
+  /**
+   * 锚定超限历史：本地文本极小（chars/4 估算远低于 tokenLimit），
+   * 但 provider 锚计量远超 tokenLimit（模拟 system prompt + 工具定义 + 高密度内容被本地口径低估）
+   */
+  function anchoredOverLimitHistory(): CompactHistoryItem[] {
+    const items: CompactHistoryItem[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      items.push(msg('user', `问题 ${i}`));
+      items.push(
+        i === 5
+          ? anchoredMsg('assistant', `回答 ${i}`, 150_000)
+          : msg('assistant', `回答 ${i}`),
+      );
+    }
+    return items;
+  }
+
+  it('usage 锚定口径触发压缩：本地估算远低于阈值但锚定超限必须压缩（口径分叉回归）', () => {
+    const history = anchoredOverLimitHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 100_000,
+      recentKeep: 8,
+      // info 摘要生成失败场景（summaryText=null）：旧逻辑因本地估算未超限早退 level=none，
+      // 连 L3 丢条都不执行，导致每轮全量重发滚雪球（provider 账单 12w→20w→…→99w）
+      summaryText: null,
+    });
+    expect(result.level).not.toBe('none');
+    expect(result.retainedFrom).toBeDefined();
+    expect(result.retainedFrom!).toBeGreaterThanOrEqual(1);
+  });
+
+  it('锚定超限且有摘要文本时走 summary 替换', () => {
+    const history = anchoredOverLimitHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 100_000,
+      recentKeep: 8,
+      summaryText: '历史摘要',
+    });
+    expect(result.level).toBe('summary');
+    expect(result.retainedFrom).toBeDefined();
+    expect(result.items[0].role).toBe('user');
+    expect(result.items[0].content).toContain('历史摘要');
+  });
+
+  it('锚定超限且历史主导时压缩成功后 progress 不得误报 deadEnd（守卫口径回归）', () => {
+    // 进度守卫衡量「压缩对历史的实际缩减」：锚前历史本地估算大（长对话）时，
+    // prefix 推导 = 锚 − 锚前历史 ≈ 仅 system/工具定义体量（小），压缩后残余 = 摘要+保留区+prefix
+    // 远低于恢复带——若残余口径混入整个锚值或缺失 prefix，守卫都会失真
+    const history: CompactHistoryItem[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      history.push(msg('user', `问题 ${i}：${'长'.repeat(20_000)}`));
+      history.push(
+        i === 5
+          ? anchoredMsg('assistant', `回答 ${i}：${'长'.repeat(20_000)}`, 150_000)
+          : msg('assistant', `回答 ${i}：${'长'.repeat(20_000)}`),
+      );
+    }
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 100_000,
+      recentKeep: 8,
+      summaryText: '历史摘要',
+    });
+    expect(result.level).toBe('summary');
+    expect(result.progress).toBeDefined();
+    expect(result.progress!.deadEnd).toBe(false);
+    // prefix 推导 = 锚 − 锚前历史本地估算（≈ system+tools 体量，远小于锚值）
+    expect(result.nonMessagePrefixTokens).toBeDefined();
+    expect(result.nonMessagePrefixTokens!).toBeLessThan(30_000);
+  });
+
+  it('锚定超限且 system/工具定义主导时压缩后 progress 必须 deadEnd（真实残余贴阈值）', () => {
+    // 锚前历史本地估算极小（短消息会话）：锚 150k 几乎全是 system/工具定义（prefix 主导），
+    // 压缩只能裁历史（本地几 k），残余 = 本地 + prefix ≈ 150k 仍贴阈值——
+    // 守卫必须判 deadEnd 阻断续跑并告警，否则每轮重复压缩重写历史破坏前缀缓存
+    const history = anchoredOverLimitHistory();
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 100_000,
+      recentKeep: 8,
+      summaryText: '历史摘要',
+    });
+    expect(result.level).toBe('summary');
+    expect(result.progress).toBeDefined();
+    expect(result.progress!.deadEnd).toBe(true);
+    expect(result.nonMessagePrefixTokens!).toBeGreaterThan(100_000);
+  });
+
+  it('summary/fallback 压缩重写后保留区旧锚必须清除（防下轮锚定虚高反复压缩）', () => {
+    // 保留区内的 assistant 消息带旧锚：锚描述的是被摘要替换前的旧前缀，
+    // 压缩重写后该锚已失效——若保留，下一轮锚定估算虚高超限，会再次触发压缩形成循环
+    const history: CompactHistoryItem[] = [
+      msg('user', '任务开始'),
+      msg('assistant', 'x'.repeat(200_000)),
+      msg('user', '继续'),
+      anchoredMsg('assistant', '收到', 150_000),
+      msg('user', '收尾'),
+    ];
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 100_000,
+      recentKeep: 3,
+      summaryText: '历史摘要',
+    });
+    expect(result.level).toBe('summary');
+    // 保留区（继续/收到/收尾）中的带锚 assistant 旧锚必须被清除
+    for (const item of result.items) {
+      expect(item.usage).toBeUndefined();
+    }
+    expect(result.items.some((item) => item.content === '收到')).toBe(true);
+  });
+
   it('force=true 强制压缩未超限历史（产生 summary/fallback）', () => {
     const history = underLimitHistory();
     const result = compactHistoryForSend(history, {
@@ -159,6 +280,24 @@ describe('compactHistoryForSend 三级压缩', () => {
     expect(result.retainedFrom).toBeDefined();
     expect(result.retainedFrom).not.toBe(history.length);
     expect(result.retainedFrom!).toBeGreaterThan(0);
+  });
+
+  it('保留区预算为 token 制：保留区合计约 20k 而非随消息条数膨胀（omp keepRecentTokens 语义）', () => {
+    // 20 条小消息（每条约 100 token），recentKeep=8 条数上限不约束：
+    // 旧实现（tokenLimit×40% = 40k 预算）会把 8 条全保留（约 800 token 也远小于 40k——
+    // 关键差异场景是消息较大时）：每条 6000 token，8 条 = 48k > 新预算 min(20k, 40k)=20k，
+    // 新实现只保留约 4 条（20k/6k），旧实现保留全部 8 条
+    const history: CompactHistoryItem[] = [msg('user', '开头')];
+    for (let i = 0; i < 20; i += 1) {
+      history.push(msg('user', `问题${i}：${'长'.repeat(6_000)}`));
+      history.push(msg('assistant', `回答${i}：${'长'.repeat(6_000)}`));
+    }
+    const keepStart = computeRetainStart(history, 8, 100_000);
+    const retained = history.slice(keepStart);
+    const retainedTokens = retained.reduce((acc, h) => acc + estimateTextTokens(h.content), 0);
+    // 新预算 = min(20_000, 100_000×40%) = 20_000；user 边界前移允许略超
+    expect(retainedTokens).toBeLessThanOrEqual(20_000 + 12_000);
+    expect(retainedTokens).toBeGreaterThan(6_000);
   });
 
   it('budget 级别不设置 retainedFrom（仅发送期裁剪），但回传 budgetTrimStart 供落库门限判定', () => {

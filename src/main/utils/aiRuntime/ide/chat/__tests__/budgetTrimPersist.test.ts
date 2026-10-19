@@ -321,5 +321,63 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     expect(compacted.level).toBe('none');
     expect(compacted.retainedFrom).toBeUndefined();
   });
+
+  it('不可压缩死路：prefix + 保留区下限超阈值时跳过自动压缩（防每轮重写破坏缓存）', async () => {
+    // 历史极小（本地几百 token），锚挂最后 assistant：
+    // 锚计量 ≈ system+tools（prefix 主导），压缩后最小体量 = prefix + 保留区预算 + 摘要开销
+    // 100k 窗口下阈值 50169 < prefix 46k + 20k + 1k → 必然死路，不得触发压缩
+    const anchoredHistory = (() => {
+      const items: Array<{ role: 'user' | 'assistant'; content: string; usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> = [];
+      for (let i = 0; i < 6; i += 1) {
+        items.push({ role: 'user', content: `问题${i}` });
+        items.push(
+          i === 5
+            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 47_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
+            : { role: 'assistant', content: `回答${i}` },
+        );
+      }
+      return items;
+    })();
+    const compacted = await compactHistoryForModelSend(
+      anchoredHistory,
+      summaryConfig,
+      100_000,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+    );
+    expect(compacted.incompressible).toBe(true);
+    expect(compacted.level).toBe('none');
+    // 原文原样返回（不重写、不产生落库数据）
+    expect(compacted.items).toBe(anchoredHistory as never);
+    expect(compacted.retainedFrom).toBeUndefined();
+    expect(compacted.nonMessagePrefixTokens).toBeGreaterThan(40_000);
+  });
+
+  it('force（/compact）豁免不可压缩死路：用户显式要求时照常压缩', async () => {
+    const anchoredHistory = (() => {
+      const items: Array<{ role: 'user' | 'assistant'; content: string; usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> = [];
+      for (let i = 0; i < 6; i += 1) {
+        items.push({ role: 'user', content: `问题${i}` });
+        items.push(
+          i === 5
+            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 47_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
+            : { role: 'assistant', content: `回答${i}` },
+        );
+      }
+      return items;
+    })();
+    const compacted = await compactHistoryForModelSend(
+      anchoredHistory,
+      summaryConfig,
+      100_000,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
+    );
+    expect(compacted.incompressible).toBeUndefined();
+    expect(compacted.level).not.toBe('none');
+  });
 });
 

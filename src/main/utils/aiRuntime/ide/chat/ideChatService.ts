@@ -306,9 +306,11 @@ import {
   buildBudgetTrimMarker,
   compactHistoryForSend,
   compactModelMessagesForStep,
+  COMPACT_RECENT_KEEP_TOKENS,
   computeCompactTokenLimit,
   computeHistoryToolResultBudgetTokens,
   deferredMcpTools,
+  deriveNonMessagePrefixTokens,
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
   expandRuleImports,
@@ -537,7 +539,16 @@ import {
   assembleAdaptivePromptSections,
   buildIdePromptDescriptor,
 } from './idePromptAssemblerCore';
-import { orderedToolNamesForWire } from './toolDefinitionStabilityCore';
+import { isDynamicTailToolName, orderedToolNamesForWire } from './toolDefinitionStabilityCore';
+import {
+  buildRequestSnapshot,
+  isPrefixDumpEnabled,
+  overridePrefixDumpSettingReader,
+  shortHash,
+  stableStringify,
+  writeRequestDump,
+  type PrefixDumpMeta,
+} from './prefixDumpCore';
 import { clearIdeToolDefCaches, getThreadIdeToolDefCache } from './ideToolDefCache';
 import {
   recordSkillUsage,
@@ -1125,6 +1136,12 @@ const DEFAULT_CONTEXT_WINDOW_TOKENS = DEFAULT_IDE_CONTEXT_WINDOW_TOKENS;
 
 /** 压缩时保留的最近消息条数（=8：保留窗口太窄长会话恢复度差） */
 const COMPACT_RECENT_KEEP = 8;
+
+/** 增量摘要合并门槛（token）：增量低于该值不重写摘要全文，字节稳定优先（防前缀缓存每轮失效） */
+const SUMMARY_INCREMENT_MERGE_MIN_TOKENS = 2_000;
+
+/** 压缩摘要回注消息自身开销估算（token；模板文本+约束段，供不可压缩死路判定） */
+const COMPACT_SUMMARY_OVERHEAD_TOKENS = 1_000;
 
 /** 溢出自动恢复重试上限（压缩→重跑循环次数；与续写轮上限同级防循环消耗） */
 const IDE_OVERFLOW_RECOVERY_MAX = 3;
@@ -1750,6 +1767,13 @@ export async function compactHistoryForModelSend(
   budgetTrimPlan?: BudgetTrimPersistPlan;
   /** 压缩后进度守卫结论（deadEnd=true 时上层阻断自动续跑并告警） */
   progress?: CompactionProgressGuard;
+  /**
+   * 不可压缩死路标志：非消息前缀（system prompt/工具定义）+ 保留区下限已超阈值，
+   * 自动压缩无法达标被跳过——调用方据此推告警（换大窗口模型/精简注入），不重试压缩
+   */
+  incompressible?: boolean;
+  /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
+  nonMessagePrefixTokens?: number;
 }> {
   // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 13k 预留 buffer；
   // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
@@ -1763,8 +1787,30 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
-  // info 原始估算（usage 锚定口径：有锚用「锚值+尾部计数」，无锚回退启发式；门限判定与落库释放量计算共用）
-  const estimateBefore = estimateHistoryTokensAnchored(history);
+  // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
+  // 与 compactHistoryForSend 内部推导同源（同为锚定差值），供门禁与残余守卫共用
+  const nonMessagePrefixTokens = deriveNonMessagePrefixTokens(history);
+  // info 不可压缩死路检测（omp promptBudgetTokens 兜底语义）：
+  // 非消息前缀 + 压缩后最小体量（保留区预算 + 摘要开销）已超阈值时，
+  // 压缩无论如何无法达标——每轮触发只会反复重写历史破坏前缀缓存。
+  // 此时跳过自动压缩（force /compact 豁免），计量条照常显示真实超限，
+  // 上层据 incompressible 标志推告警提示换大窗口模型或关闭扩展注入
+  const incompressible =
+    !force &&
+    nonMessagePrefixTokens +
+      Math.min(COMPACT_RECENT_KEEP_TOKENS, Math.floor(tokenLimit * 0.4)) +
+      COMPACT_SUMMARY_OVERHEAD_TOKENS >
+      tokenLimit;
+  if (incompressible) {
+    return {
+      items: history,
+      level: 'none',
+      incompressible: true,
+      nonMessagePrefixTokens,
+    };
+  }
+  // info 原始估算（usage 锚定口径：有锚用「锚值+尾部计数」，无锚回退启发式+前缀补计；门限判定与落库释放量计算共用）
+  const estimateBefore = estimateHistoryTokensAnchored(history, nonMessagePrefixTokens);
   // info 未超限（非 force）：仅走常规单轮工具结果预算（P1 行为），无需压缩
   if (!force && estimateBefore <= tokenLimit) {
     const result = compactHistoryForSend(history, {
@@ -1818,11 +1864,13 @@ export async function compactHistoryForModelSend(
   let summaryIsFallback = false;
   if (!needRegen && cachedSummary?.lastSummary) {
     // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（任何情况不丢未摘要区间）；
-    // info 无增量（窗口内稳定轮次）时直接复用缓存摘要（省一次 LLM 调用）
+    // info 无增量或增量过小时直接复用缓存摘要——增量过小就合并会使摘要全文每轮重写
+    // （LLM 非确定性输出），摘要区字节漂移导致其后 provider 前缀缓存每轮失效
     const recentKeepStart = Math.max(0, history.length - recentKeep);
     const deltaStart = Math.min(cachedSummary.summarizedUpTo, recentKeepStart);
     const increment = history.slice(deltaStart, recentKeepStart);
-    if (increment.length > 0) {
+    // info 增量合并门槛：增量本地估算达到该值才值得重写摘要全文（字节稳定性优先）
+    if (increment.length > 0 && estimateHistoryTokens(increment) >= SUMMARY_INCREMENT_MERGE_MIN_TOKENS) {
       const merged = await extendHistorySummary(
         config,
         cachedSummary.lastSummary,
@@ -1885,16 +1933,31 @@ export async function compactHistoryForModelSend(
     summaryText,
     force,
   });
+  // info 压缩幂等守卫（缓存漂移防护）：
+  // 摘要文本与跨轮缓存一致（未重新生成、未 delta 合并变更）时，落库历史中的摘要消息
+  // 与本轮压缩产物逐字节相同——回传 summarizedUpTo/lastSummary 只会触发同样的落库重写，
+  // 使摘要区字节持续微漂、其后的 provider 前缀缓存每轮失效。此处不回传持久化字段
+  // （基线不推进、不落库重写，压缩仅在发送副本生效），待增量真实累积后再由
+  // shouldRegenerateSummary 重新生成并落库。force（/compact 手动压缩）豁免：
+  // 用户显式要求立即落库压缩，不适用幂等抑制。
+  const summaryUnchangedToPersisted =
+    !force &&
+    !summaryIsFallback &&
+    summaryText !== null &&
+    summaryText === cachedSummary?.lastSummary;
   return {
     items: result.items,
     level: result.level,
     // info isFallback 兜底不推进基线/不持久化为跨轮摘要（下轮重新生成真摘要）
-    ...(result.summarizedUpTo !== undefined && !summaryIsFallback
+    ...(result.summarizedUpTo !== undefined && !summaryIsFallback && !summaryUnchangedToPersisted
       ? { summarizedUpTo: result.summarizedUpTo }
       : {}),
-    ...(summaryText && !summaryIsFallback ? { lastSummary: summaryText } : {}),
+    ...(summaryText && !summaryIsFallback && !summaryUnchangedToPersisted
+      ? { lastSummary: summaryText }
+      : {}),
     // info 持久化压缩数据透传（retainedFrom/droppedMarker 供 /compact 与轮内持久化重写落库）
-    ...(result.retainedFrom !== undefined
+    // info 摘要未变化时 retainedFrom 一并抑制：落库重写无意义且破坏前缀缓存
+    ...(result.retainedFrom !== undefined && !summaryUnchangedToPersisted
       ? { retainedFrom: result.retainedFrom }
       : {}),
     ...(result.droppedMarker !== undefined
@@ -1982,6 +2045,30 @@ export function readIdeUsageStatsSetting(): {
     dataDir: typeof usage?.dataDir === 'string' ? usage.dataDir : '',
   };
 }
+
+/** 读取请求前缀诊断设置（settings.diagnostics.prefixDump；设置页「诊断与帮助」驱动） */
+function readIdePrefixDumpSetting(): { enabled: boolean; dir: string } {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as {
+    diagnostics?: { prefixDumpEnabled?: unknown; prefixDumpDir?: unknown };
+  } | undefined;
+  const diag = snapshot?.diagnostics;
+  return {
+    enabled: diag?.prefixDumpEnabled === true,
+    dir: typeof diag?.prefixDumpDir === 'string' ? diag.prefixDumpDir : '',
+  };
+}
+
+// info 诊断设置接线：前缀快照/wire 落盘的开关与目录由设置页「诊断与帮助」驱动；
+// env（YUNA_PREFIX_DUMP_DIR）在 prefixDumpCore 内优先，供开发期免配置
+overridePrefixDumpSettingReader(() => {
+  const setting = readIdePrefixDumpSetting();
+  if (!setting.enabled || !setting.dir.trim()) {
+    return null;
+  }
+  return { enabled: true, dir: setting.dir.trim() };
+});
 
 /** IDE 设置中 MCP 域（洋葱圈）的渲染层 IDE 形状配置快照 */
 interface IdeMcpServerSnapshot {
@@ -9376,6 +9463,47 @@ registerImageAttachmentAdapter({
 	resolveDataUrl: readAttachmentDataUrl,
 });
 
+/** 每线程快照序号计数器（进程内；重启归零由文件名时间戳兜底去重） */
+const prefixDumpSeqByThread = new Map<string, number>();
+
+/**
+ * 落盘一个请求前缀快照（缓存漂移诊断；默认关闭，YUNA_PREFIX_DUMP_DIR 指向目录即启用）：
+ * 线上形态保序落盘（tools 原序 + system 最终串 + messages 原样 + 请求级参数），
+ * 附 index.log 摘要行。fire-and-forget：未启用/写失败均静默，不影响对话主链路。
+ */
+async function dumpRequestSnapshot(input: {
+  threadId: string;
+  label: string;
+  modelId: string;
+  apiProtocol?: string;
+  tools: Record<string, unknown>;
+  system: string;
+  messages: unknown[];
+  params: Record<string, unknown>;
+}): Promise<void> {
+  if (!isPrefixDumpEnabled()) {
+    return;
+  }
+  const seq = (prefixDumpSeqByThread.get(input.threadId) ?? 0) + 1;
+  prefixDumpSeqByThread.set(input.threadId, seq);
+  const meta: PrefixDumpMeta = {
+    threadId: input.threadId,
+    seq,
+    label: input.label,
+    modelId: input.modelId,
+    ...(input.apiProtocol ? { apiProtocol: input.apiProtocol } : {}),
+    ts: Date.now(),
+  };
+  const snapshot = buildRequestSnapshot({
+    meta,
+    tools: input.tools,
+    system: input.system,
+    messages: input.messages,
+    params: input.params,
+  });
+  await writeRequestDump(snapshot);
+}
+
 /* * 历史条目转 ModelMessage：user 消息含图片引用时构建多模态 content，其余纯文本；
  * 图片内联后从文本副本移除其 `@虚拟附件路径` token，避免模型按工作区路径检索磁盘 */
 async function buildModelMessage(
@@ -11094,6 +11222,8 @@ export async function runIdeChatTurn(
       maxOutputTokens,
     );
     const compactedHistory = compacted.items;
+    // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
+    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history);
     // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
     // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
     pushIdeChatEvent(yunaWinId, {
@@ -11101,8 +11231,13 @@ export async function runIdeChatTurn(
       threadId,
       // info 会话生效模型条目 id：渲染层据此判定旧用量是否仍可采信（模型切换后作废）
       modelId: modelId ?? '',
-      usedTokens: estimateHistoryTokensAnchored(compacted.items),
-      preCompactTokens: estimateHistoryTokensAnchored(history),
+      // info usedTokens 与触发判定同刻度：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，
+      // 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
+      usedTokens: estimateHistoryTokensAnchored(
+        compacted.items,
+        compacted.nonMessagePrefixTokens,
+      ),
+      preCompactTokens: estimateHistoryTokensAnchored(history, nonMessagePrefixTokensForMeter),
       thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
       windowTokens: contextWindowTokens,
       level: compacted.level,
@@ -11111,6 +11246,19 @@ export async function runIdeChatTurn(
       aiLogger.info(
         `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
       );
+    }
+    // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
+    // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
+    if (compacted.incompressible) {
+      aiLogger.warn(
+        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)}（system prompt/工具定义主导），跳过自动压缩`,
+      );
+      pushIdeChatEvent(yunaWinId, {
+        type: 'context_budget_exceeded',
+        threadId,
+        modelId: modelId ?? '',
+        kind: 'incompressible-prefix',
+      });
     }
     // info 持久化压缩优先：summary/fallback 需 retainedFrom + 摘要文本；budget 走原位裁剪计划
     const compactLevel = compacted.level;
@@ -11821,8 +11969,54 @@ export async function runIdeChatTurn(
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
     // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
     registerThreadRecentMessages(threadId, turnMessages);
+    // info 前缀稳定性观测（诊断日志，零行为影响）：前缀缓存命中依赖 [tools → system → messages]
+    // 逐字节稳定。此处按段计量：tools 静态/动态段数量与整体序列化 hash、system 缓存头/动态尾 hash、
+    // 逐条消息内容 hash（对象递归键排序后序列化）。前缀缓存骤降时对照相邻轮逐条 hash，
+    // 精确定位漂移消息（哪个位置 hash 变了，前缀就从那条消息起失效）。
+    {
+      const toolNames = orderedToolNamesForWire(Object.keys(sendTools));
+      const staticCount = toolNames.filter((n) => !isDynamicTailToolName(n)).length;
+      const dynamicCount = toolNames.length - staticCount;
+      const toolsHash = createHash('sha1')
+        .update(
+          toolNames
+            .map((n) => {
+              const t = (sendTools as Record<string, unknown>)[n] as
+                | { description?: unknown; inputSchema?: unknown; parameters?: unknown }
+                | undefined;
+              return `${n}:${JSON.stringify(t?.description ?? '')}:${JSON.stringify(t?.inputSchema ?? t?.parameters ?? '')}`;
+            })
+            .join('\u0000'),
+        )
+        .digest('hex')
+        .slice(0, 10);
+      const systemHash = createHash('sha1').update(cacheSystem as string).digest('hex').slice(0, 10);
+      const msgHashes = turnMessages.map((m, i) => {
+        const h = shortHash(stableStringify({ r: m.role, c: m.content }));
+        const len = typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content ?? null).length;
+        return `${i}:${m.role[0]}${len}#${h}`;
+      });
+      aiLogger.info(
+        `[prefix-watch] thread=${threadId} tools=${staticCount}+${dynamicCount} toolsHash=${toolsHash} sysHash=${systemHash} msgs=${turnMessages.length} ${msgHashes.join(' ')}`,
+      );
+    }
     // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
     // info 建连重试已下沉到 native model fetchWithTransportRetry（agentLoop 重试位置）
+    void dumpRequestSnapshot({
+      threadId,
+      label: 'first',
+      modelId: resolution.config.modelId,
+      apiProtocol: resolution.config.apiProtocol,
+      tools: sendTools as Record<string, unknown>,
+      system: cacheSystem as string,
+      messages: turnMessages,
+      params: {
+        temperature: streamBaseParams.temperature,
+        maxRetries: streamBaseParams.maxRetries,
+        providerOptions: streamBaseParams.providerOptions,
+        maxOutputTokens: sendMaxOutputTokens,
+      },
+    }).catch(() => undefined);
     let streamResult: StreamTextResult<ToolSet, never> = streamText({
       ...streamBaseParams,
       messages: turnMessages,
@@ -12250,6 +12444,21 @@ export async function runIdeChatTurn(
       openToolCalls.length = 0;
       pendingSalvageReason = null;
       // info 同首轮流：建连重试已在 native model 内部
+      void dumpRequestSnapshot({
+        threadId,
+        label: 'continuation',
+        modelId: resolution.config.modelId,
+        apiProtocol: resolution.config.apiProtocol,
+        tools: sendTools as Record<string, unknown>,
+        system: cacheSystem as string,
+        messages: turnMessages,
+        params: {
+          temperature: streamBaseParams.temperature,
+          maxRetries: streamBaseParams.maxRetries,
+          providerOptions: streamBaseParams.providerOptions,
+          maxOutputTokens: sendMaxOutputTokens,
+        },
+      }).catch(() => undefined);
       streamResult = streamText({
         ...streamBaseParams,
         messages: turnMessages,
@@ -12489,6 +12698,21 @@ export async function runIdeChatTurn(
       );
       registerThreadRecentMessages(threadId, turnMessages);
       // info 同首轮流：建连重试已在 native model 内部，不包 withLlmTransportRetry
+      void dumpRequestSnapshot({
+        threadId,
+        label: 'continuation',
+        modelId: resolution.config.modelId,
+        apiProtocol: resolution.config.apiProtocol,
+        tools: sendTools as Record<string, unknown>,
+        system: cacheSystem as string,
+        messages: turnMessages,
+        params: {
+          temperature: streamBaseParams.temperature,
+          maxRetries: streamBaseParams.maxRetries,
+          providerOptions: streamBaseParams.providerOptions,
+          maxOutputTokens: sendMaxOutputTokens,
+        },
+      }).catch(() => undefined);
       streamResult = streamText({
         ...streamBaseParams,
         messages: turnMessages,
@@ -12619,6 +12843,21 @@ export async function runIdeChatTurn(
         ),
       ];
       registerThreadRecentMessages(threadId, turnMessages);
+      void dumpRequestSnapshot({
+        threadId,
+        label: 'aside-continuation',
+        modelId: resolution.config.modelId,
+        apiProtocol: resolution.config.apiProtocol,
+        tools: sendTools as Record<string, unknown>,
+        system: cacheSystem as string,
+        messages: turnMessages,
+        params: {
+          temperature: streamBaseParams.temperature,
+          maxRetries: streamBaseParams.maxRetries,
+          providerOptions: streamBaseParams.providerOptions,
+          maxOutputTokens: sendMaxOutputTokens,
+        },
+      }).catch(() => undefined);
       streamResult = streamText({
         ...streamBaseParams,
         messages: turnMessages,

@@ -155,6 +155,12 @@ export interface CompactResult {
    * 调用方据此阻断自动续跑并向用户告警，避免反复触发注定无效的压缩。
    */
   progress?: CompactionProgressGuard;
+  /**
+   * 非消息前缀（system prompt + 工具定义）token 估算（从历史内锚推导）：
+   * 供调用方把计量条 usedTokens 下发为「本地历史 + prefix」真实残余口径，
+   * 避免压缩清锚后计量条低估至接近零（与触发判定同源）
+   */
+  nonMessagePrefixTokens?: number;
 }
 
 /**
@@ -735,8 +741,13 @@ export interface CompactionProgressGuard {
 export function evaluateCompactionProgress(
   compactedItems: CompactHistoryItem[],
   tokenLimit: number,
+  nonMessagePrefixTokens?: number,
 ): CompactionProgressGuard {
-  const residualTokens = estimateHistoryTokens(compactedItems);
+  // info 残余口径 = 压缩后历史本地估算 + 非消息前缀（system prompt/工具定义）：
+  // 刻意不走锚定分支——锚描述的是压缩前旧前缀，budget 裁剪/清锚后锚已失真，
+  // 「system 主导」会话缺失 prefix 时残余会低估至接近零，守卫失效导致每轮重复压缩
+  const residualTokens =
+    estimateHistoryTokens(compactedItems) + Math.max(0, nonMessagePrefixTokens ?? 0);
   const recoveryTargetTokens = Math.floor(Math.max(0, tokenLimit) * COMPACTION_RECOVERY_BAND);
   return {
     deadEnd: residualTokens > recoveryTargetTokens,
@@ -937,6 +948,9 @@ function isUsableUsageAnchor(
  * usage 锚定历史估算（IDE「usage 锚 + 尾部计数」同构）：
  * 取最后一条带有效 usage 的 assistant 消息为锚，估算 = 锚三字段之和 + 锚消息起至历史尾部的本地计数；
  * 锚前区域被原位裁剪时锚偏保守（高估→早压缩），锚消息被压缩摘要/丢弃后自然失效回退纯本地估算
+ * @param nonMessagePrefixTokens 非消息前缀（system prompt + 工具定义）估算：
+ *   仅无锚回退分支补计（锚值本身已含该前缀）——缺失时「system 主导」会话的
+ *   压缩后残余/触发判定会严重低估，导致每轮重复压缩破坏前缀缓存
  */
 export function estimateHistoryTokensAnchored(
   items: Array<{
@@ -945,6 +959,7 @@ export function estimateHistoryTokensAnchored(
     parts?: unknown[];
     usage?: HistoryUsageAnchor;
   }>,
+  nonMessagePrefixTokens?: number,
 ): number {
   let anchorIdx = -1;
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -954,12 +969,35 @@ export function estimateHistoryTokensAnchored(
     }
   }
   if (anchorIdx < 0) {
-    return estimateHistoryTokens(items);
+    return estimateHistoryTokens(items) + Math.max(0, nonMessagePrefixTokens ?? 0);
   }
   const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
   // info AI SDK 归一下 inputTokens 已是请求总量（含 cacheRead/cacheWrite），
   // info 锚三字段之和会重复计数 cache，故仅取 inputTokens（总量）作锚基。
   return anchor.inputTokens + estimateHistoryTokens(items.slice(anchorIdx));
+}
+
+/**
+ * 从历史内锚推导非消息前缀（system prompt + 工具定义）token 估算：
+ * 锚 inputTokens 覆盖「锚之前全部消息 + 非消息前缀」的 provider 计量，
+ * 差值即前缀体量近似；无锚返回 0（首轮与现状一致）
+ */
+export function deriveNonMessagePrefixTokens(
+  items: Array<{ role: string; content: string; usage?: HistoryUsageAnchor }>,
+): number {
+  let anchorIdx = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].role === 'assistant' && isUsableUsageAnchor(items[i].usage)) {
+      anchorIdx = i;
+      break;
+    }
+  }
+  if (anchorIdx < 0) {
+    return 0;
+  }
+  const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
+  const historyBefore = estimateHistoryTokens(items.slice(0, anchorIdx));
+  return Math.max(0, anchor.inputTokens - historyBefore);
 }
 
 // ─── 轮内 step 边界轻量裁剪（prepareStep 挂载；仅替换工具结果正文，绝不丢消息） ───
@@ -1331,10 +1369,18 @@ export function resolveModelContextWindow(
 }
 
 /**
- * 计算保留尾部的起始索引（基于 token 预算）：
- * 从尾部往前累计最多 recentKeep 条消息的 token，贴近 retainBudget（tokenLimit × 40%）即停，
- * 至少保留 1 条；随后前移到 user 消息边界（保留尾部以用户消息开头，不拦腰截断轮次），
- * 无可用 user 边界时回退 token 起点，最终收敛到 [0, length-1]
+ * 保留区 token 预算（omp keepRecentTokens 同值）：
+ * 压缩后保留尾部最多该数量的 token——保留区足够大时，
+ * 「新增内容 < 触发超限量」的下一轮未超限早退，不再重复压缩（保护前缀缓存）
+ */
+export const COMPACT_RECENT_KEEP_TOKENS = 20_000;
+
+/**
+ * 计算保留尾部的起始索引（token 预算制，omp keepRecentTokens 语义）：
+ * 从尾部往前累计消息 token，贴近保留预算即停；条数上限 recentKeep 仅作次级约束
+ * （防单条巨消息占满预算）。保留预算取 min(COMPACT_RECENT_KEEP_TOKENS, tokenLimit × 40%)，
+ * 小窗口随阈值收缩；至少保留 1 条。随后前移到 user 消息边界（保留尾部以用户消息开头，
+ * 不拦腰截断轮次），无可用 user 边界时回退 token 起点，最终收敛到 [0, length-1]
  */
 export function computeRetainStart(
   history: CompactHistoryItem[],
@@ -1345,7 +1391,11 @@ export function computeRetainStart(
   if (history.length === 0) {
     return 0;
   }
-  const retainBudget = Math.max(1, Math.floor(tokenLimit * 0.4));
+  // info 保留预算：固定 20k 与阈值比例取较小（小窗口下随阈值收缩，防保留区吃掉压缩空间）
+  const retainBudget = Math.max(
+    1,
+    Math.min(COMPACT_RECENT_KEEP_TOKENS, Math.floor(tokenLimit * 0.4)),
+  );
   let acc = 0;
   let start = history.length - 1;
   for (let i = 0; i < recentKeep && history.length - 1 - i >= 0; i += 1) {
@@ -1400,6 +1450,10 @@ export function compactHistoryForSend(
   if (history.length === 0) {
     return { items: history, level: 'none' };
   }
+  // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
+  // 供全部锚定判定与压缩后残余守卫共用——「system 主导」会话缺失该值时，
+  // 清锚后的残余回退纯本地口径会低估至接近零，进度守卫失效导致每轮重复压缩
+  const prefixTokens = deriveNonMessagePrefixTokens(history);
   // info 压缩区间起点（token 预算保留尾部 + 前移到 user 消息边界）——跨轮预算与 L1 共用切点
   const keepStart = computeRetainStart(history, recentKeep, tokenLimit);
   // info 常规单轮工具结果预算：超长结果正文裁剪（无变化保持原引用，满足"原样"语义）
@@ -1421,14 +1475,17 @@ export function compactHistoryForSend(
   const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
   base = globalBudget.items;
   // info 未超限（非 force）：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
-  if (!force && estimateHistoryTokens(base) <= tokenLimit) {
+  // info 判定口径与计量条/外层门禁同源（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
+  // 与工具定义，锚定超限而本地未超限时若在此早退，压缩将永远不执行（每轮全量重发滚雪球）
+  if (!force && estimateHistoryTokensAnchored(base, prefixTokens) <= tokenLimit) {
     return {
       items: base,
       level: globalBudget.changed ? 'budget' : 'none',
+      nonMessagePrefixTokens: prefixTokens,
       // info budgetTrimStart 随级别一并回传：调用方据此判断压缩区间是否可落库（keepStart>0 才有区间）
       ...(globalBudget.changed && keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
       ...(globalBudget.changed
-        ? { progress: evaluateCompactionProgress(base, tokenLimit) }
+        ? { progress: evaluateCompactionProgress(base, tokenLimit, prefixTokens) }
         : {}),
     };
   }
@@ -1436,12 +1493,13 @@ export function compactHistoryForSend(
   // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
   base = applySupersededReadPruning(base);
   // info 补充裁剪后达标（非 force）：budget 级即为终点（省去 L1 收紧）
-  if (!force && estimateHistoryTokens(base) <= tokenLimit) {
+  if (!force && estimateHistoryTokensAnchored(base, prefixTokens) <= tokenLimit) {
     return {
       items: base,
       level: 'budget',
+      nonMessagePrefixTokens: prefixTokens,
       ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
-      progress: evaluateCompactionProgress(base, tokenLimit),
+      progress: evaluateCompactionProgress(base, tokenLimit, prefixTokens),
     };
   }
   // info L1 microcompact：对压缩区间的 assistant 消息逐步收紧单轮工具结果预算（对半递减）
@@ -1462,22 +1520,27 @@ export function compactHistoryForSend(
         roundChanged = true;
       }
     }
-    if (roundChanged) {
-      tightened = next;
-      // info 收紧后达标（非 force）：L1 即为终点
-      if (!force && estimateHistoryTokens(tightened) <= tokenLimit) {
-        return {
-          items: tightened,
-          level: 'budget',
-          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
-          progress: evaluateCompactionProgress(tightened, tokenLimit),
-        };
+      if (roundChanged) {
+        tightened = next;
+        // info 收紧后达标（非 force）：L1 即为终点
+        if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+          return {
+            items: tightened,
+            level: 'budget',
+            nonMessagePrefixTokens: prefixTokens,
+            ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+            progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+          };
+        }
       }
-    }
   }
   // info keepStart=0：全部历史都在保留预算内，无可压缩丢条，返回预算裁剪结果（不产生 summary/fallback）
   if (keepStart <= 0) {
-    return { items: tightened, level: globalBudget.changed ? 'budget' : 'none' };
+    return {
+      items: tightened,
+      level: globalBudget.changed ? 'budget' : 'none',
+      nonMessagePrefixTokens: prefixTokens,
+    };
   }
   // info 深度工具结果折叠（丢条前的最后一道防线）：
   // info 上游两道裁剪都有上限——跨轮预算仅占有效窗口 15%，L1 收紧只降单轮预算上限；
@@ -1493,12 +1556,13 @@ export function compactHistoryForSend(
   if (deepTrim.changed) {
     tightened = deepTrim.items;
     // info 深度折叠后达标（非 force）：budget 级即为终点，历史全保留
-    if (!force && estimateHistoryTokens(tightened) <= tokenLimit) {
+    if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
       return {
         items: tightened,
         level: 'budget',
+        nonMessagePrefixTokens: prefixTokens,
         ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
-        progress: evaluateCompactionProgress(tightened, tokenLimit),
+        progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
       };
     }
   }
@@ -1511,20 +1575,23 @@ export function compactHistoryForSend(
       role: 'user',
       content: buildSummaryContextMessage(summary),
     };
+    // info 历史已被摘要重写：保留区旧锚失效，清除防下轮锚定虚高反复压缩；
+    // info progress 与 items 共用同一清屏后数组，守卫结论与实际发送内容一致
+    const summaryItems = stripStaleUsageAnchors([summaryItem, ...tightened.slice(keepStart)]);
     return {
-      items: [summaryItem, ...tightened.slice(keepStart)],
+      items: summaryItems,
       level: 'summary',
       summarizedUpTo: keepStart,
       retainedFrom: keepStart,
-      progress: evaluateCompactionProgress(
-        [summaryItem, ...tightened.slice(keepStart)],
-        tokenLimit,
-      ),
+      nonMessagePrefixTokens: prefixTokens,
+      progress: evaluateCompactionProgress(summaryItems, tokenLimit, prefixTokens),
     };
   }
   // info L3 fallback：丢最旧直到 token 达标（不越过保留区间），注入压缩标记说明
+  // info remaining 初始值 = 本地历史 + 非消息前缀（真实残余口径，与触发判定同源）；
+  // 逐条扣减用本地单条估算——prefix 部分不受丢条影响，天然留底（保守少丢）
   let compactCount = 0;
-  let remaining = estimateHistoryTokens(tightened);
+  let remaining = estimateHistoryTokens(tightened) + prefixTokens;
   for (let i = 0; i < keepStart; i += 1) {
     // info 单条扣减与主估算同口径（CJK 加权，含图片档）——chars/4 行内估算会让中文会话丢消息数量偏少
     remaining -= estimateHistoryTokens([tightened[i]]);
@@ -1553,14 +1620,27 @@ export function compactHistoryForSend(
     role: 'user',
     content: markerContent,
   };
-  const fallbackItems = [marker, ...tightened.slice(compactCount)];
+  // info 历史已被丢条重写：保留区旧锚失效，清除防下轮锚定虚高反复压缩；
+  // info progress 与 items 共用同一清屏后数组，守卫结论与实际发送内容一致
+  const fallbackItems = stripStaleUsageAnchors([marker, ...tightened.slice(compactCount)]);
   return {
     items: fallbackItems,
     level: 'fallback',
     retainedFrom: compactCount,
     droppedMarker: markerContent,
-    progress: evaluateCompactionProgress(fallbackItems, tokenLimit),
+    nonMessagePrefixTokens: prefixTokens,
+    progress: evaluateCompactionProgress(fallbackItems, tokenLimit, prefixTokens),
   };
+}
+
+/**
+ * 压缩重写后清除保留区消息上的旧 usage 锚：
+ * 锚描述的是「被摘要/丢条重写前的旧前缀」provider 计量，重写后已失效——
+ * 若保留，下一轮锚定估算 = 旧锚（大）+ 重写后历史（小）仍会虚高超限，
+ * 再次触发压缩形成循环，且每轮重写破坏前缀缓存（命中率骤降、全价重算）。
+ */
+function stripStaleUsageAnchors(items: CompactHistoryItem[]): CompactHistoryItem[] {
+  return items.map((h) => (h.usage ? { ...h, usage: undefined } : h));
 }
 
 /** 将旧 XML 协议助手消息折叠为摘要友好的一行式工具描述 */
