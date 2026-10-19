@@ -214,8 +214,9 @@ export class GatewayManager extends EventEmitter {
   private static readonly PORT_PROBE_INTERVAL_MS = 30_000;
   private static readonly PORT_PROBE_TIMEOUT_MS = 5_000;
   private static readonly PORT_PROBE_MAX_FAILURES = 3;
-  private static readonly RPC_PROBE_INTERVAL_MS = 45_000;
-  private static readonly RPC_PROBE_MAX_FAILURES = 3;
+  // info RPC 探针只做诊断记录（重启由 RecoveryController 决定）；收紧到 20s/2 次，假死窗口内提供更密集的失败时间线
+  private static readonly RPC_PROBE_INTERVAL_MS = 20_000;
+  private static readonly RPC_PROBE_MAX_FAILURES = 2;
   private static readonly RPC_PROBE_TIMEOUT_MS = 15_000;
   private static readonly WATCHDOG_PROBE_INTERVAL_MS = 60_000;
   private static readonly WATCHDOG_PROBE_TIMEOUT_MS = 10_000;
@@ -639,6 +640,22 @@ export class GatewayManager extends EventEmitter {
             error,
           );
         }
+      }
+    }
+
+    // info 自有进程同样先请求协议级优雅退出：deadline 恢复重启时，gateway 若仍有响应
+    // （假死前在途的流式生成），shutdown RPC 允许其排空在途会话后自行退出；
+    // 真死（事件环冻结/进程挂起）则 RPC 超时，落入下方强杀路径，总停机时长不变。
+    // 外部分支（!ownsProcess）语义不同：外部进程由外部管理器负责强杀，这里只通知。
+    if (
+      this.ownsProcess &&
+      this.ws?.readyState === WebSocket.OPEN
+    ) {
+      try {
+        await this.rpc('shutdown', undefined, 2000);
+        logger.info('Owned Gateway acknowledged shutdown RPC; waiting for graceful exit');
+      } catch {
+        // info 假死/超时：静默走强杀，不打日志噪声（与外部分支的 unsupported 学习语义不同）
       }
     }
 
@@ -1545,7 +1562,7 @@ export class GatewayManager extends EventEmitter {
   /**
    * Start ping interval to keep connection alive
    * info heartbeat miss 只记录诊断，不直接重启；重启统一由
-   * RecoveryController 在 180s liveness deadline 后经验证探针升级
+   * RecoveryController 在 90s liveness deadline 后经验证探针升级
    */
   private startPing(): void {
     this.recoveryController.start();
@@ -1786,7 +1803,7 @@ export class GatewayManager extends EventEmitter {
     }
   }
 
-  // info 存活信号统一喂给 RecoveryController，重置 180s liveness deadline；
+  // info 存活信号统一喂给 RecoveryController，重置 90s liveness deadline；
   // deadline 验证探针在途时先暂存，避免 probe 结果覆盖更新鲜的存活证据
   private recordGatewayAlive(): void {
     this.lastAliveAt = Date.now();
@@ -1836,9 +1853,33 @@ export class GatewayManager extends EventEmitter {
 
     this.deadlineEscalationPending = false;
     logger.warn(`[gateway-recovery] escalating owned process restart (reason=${reason})`);
-    void this.restart().catch((error) => {
-      logger.warn(`[gateway-recovery] deadline recovery failed (${reason}):`, error);
-    });
+    void (async () => {
+      // info 优雅排空优先：deadline 探针判死时进程可能仍在慢速运行（事件环阻塞恢复中），
+      // WS 仍打开则先请求 gateway 自行 shutdown——流式会话有机会落盘收尾，
+      // 避免强杀打断生成中的回复。假死（2s 内无响应）时照旧走强杀路径。
+      // shutdown 成功即进程自行退出，restart 的 stop 分支按已退出处理（kill 变 no-op）。
+      if (this.ws?.readyState === WebSocket.OPEN && this.externalShutdownSupported !== false) {
+        this.shouldReconnect = false;
+        try {
+          await this.rpc('shutdown', undefined, 2_000);
+          logger.info('[gateway-recovery] graceful shutdown accepted; waiting for exit');
+          await new Promise<void>((resolve) => {
+            const child = this.process;
+            if (!child) return resolve();
+            const exitTimer = setTimeout(() => resolve(), 4_000);
+            child.once('exit', () => {
+              clearTimeout(exitTimer);
+              resolve();
+            });
+          });
+        } catch {
+          // 假死超时/不支持 shutdown：忽略，走下方强杀路径（原行为）
+        }
+      }
+      await this.restart().catch((error) => {
+        logger.warn(`[gateway-recovery] deadline recovery failed (${reason}):`, error);
+      });
+    })();
   }
 
   // info 外部托管 Gateway 时只重连传输层，不碰进程

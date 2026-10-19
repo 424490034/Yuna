@@ -200,9 +200,11 @@ export class GatewayConnectionMonitor {
             this.consecutivePortFailures = 0;
           } else {
             this.consecutivePortFailures += 1;
+            // info 显示值钳制在 max，防越界（与 RPC 探针同款）
+            const shown = Math.min(this.consecutivePortFailures, maxConsecutiveFailures);
             logger.warn(
               `Gateway port probe failed: ${options.host}:${options.port} unreachable ` +
-              `(${this.consecutivePortFailures}/${maxConsecutiveFailures})`,
+              `(${shown}/${maxConsecutiveFailures})`,
             );
             if (this.consecutivePortFailures >= maxConsecutiveFailures) {
               options.onPortFailure({
@@ -264,8 +266,11 @@ export class GatewayConnectionMonitor {
           this.markAlive('rpc');
         } else {
           this.consecutiveRpcFailures += 1;
+          // info 达到阈值后显示值钳制在 max（计数器仅作诊断展示，重启由 deadline 控制器决策）：
+          // 越界累加会造成 (4/3) 之类的显示矛盾
+          const shown = Math.min(this.consecutiveRpcFailures, maxConsecutiveFailures);
           logger.warn(
-            `Gateway RPC probe failed (${this.consecutiveRpcFailures}/${maxConsecutiveFailures}): ${result.error ?? 'unknown'}`,
+            `Gateway RPC probe failed (${shown}/${maxConsecutiveFailures}): ${result.error ?? 'unknown'}`,
           );
           if (this.consecutiveRpcFailures >= maxConsecutiveFailures) {
             options.onRpcFailure({
@@ -277,8 +282,10 @@ export class GatewayConnectionMonitor {
       } catch (err) {
         this.consecutiveRpcFailures += 1;
         const errorMsg = err instanceof Error ? err.message : String(err);
+        // info 同上：显示值钳制在 max，防越界
+        const shown = Math.min(this.consecutiveRpcFailures, maxConsecutiveFailures);
         logger.warn(
-          `Gateway RPC probe exception (${this.consecutiveRpcFailures}/${maxConsecutiveFailures}): ${errorMsg}`,
+          `Gateway RPC probe exception (${shown}/${maxConsecutiveFailures}): ${errorMsg}`,
         );
         if (this.consecutiveRpcFailures >= maxConsecutiveFailures) {
           options.onRpcFailure({

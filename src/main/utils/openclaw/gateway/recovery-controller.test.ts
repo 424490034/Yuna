@@ -39,18 +39,23 @@ describe('GatewayRecoveryController', () => {
     jest.useRealTimers();
   });
 
-  it('start 后进入 healthy 并安排 deadline', () => {
+  it('start 后进入 healthy 并安排 deadline（90s 预算）', () => {
     const { controller } = createController();
     controller.start();
     const snapshot = controller.getSnapshot();
     expect(snapshot.state).toBe('healthy');
     expect(snapshot.deadlineAt).toBeDefined();
+    expect(snapshot.lastAliveAt).toBeDefined();
+    expect(snapshot.deadlineAt! - snapshot.lastAliveAt!).toBe(90_000);
   });
 
   it('deadline 到期后验证探针成功则重置存活', async () => {
     const { controller, options } = createController();
     controller.start();
-    jest.advanceTimersByTime(180_001);
+    jest.advanceTimersByTime(89_999);
+    await flush();
+    expect(options.requestDeadlineProbe).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(2);
     await flush();
     expect(options.requestDeadlineProbe).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().lastDeadlineProbeResult).toBe('succeeded');
@@ -64,7 +69,7 @@ describe('GatewayRecoveryController', () => {
       }),
     });
     controller.start();
-    jest.advanceTimersByTime(180_001);
+    jest.advanceTimersByTime(90_001);
     await flush();
     expect(controller.getSnapshot().state).toBe('restart-executing');
     expect(options.requestOwnedProcessEscalation).toHaveBeenCalledWith('deadline-probe-timeout');
@@ -78,7 +83,7 @@ describe('GatewayRecoveryController', () => {
       }),
     });
     controller.start();
-    jest.advanceTimersByTime(180_001);
+    jest.advanceTimersByTime(90_001);
     await flush();
     expect(controller.getSnapshot().state).toBe('external-unavailable');
     expect(options.requestExternalTransportReconnect).toHaveBeenCalledWith('deadline-probe-failed');
@@ -93,7 +98,7 @@ describe('GatewayRecoveryController', () => {
       }),
     });
     controller.start();
-    jest.advanceTimersByTime(180_001);
+    jest.advanceTimersByTime(90_001);
     await flush();
     expect(controller.getSnapshot().state).toBe('restart-pending');
     expect(options.requestOwnedProcessEscalation).not.toHaveBeenCalled();
@@ -108,7 +113,7 @@ describe('GatewayRecoveryController', () => {
     const { controller, options } = createController();
     controller.start();
     controller.stop();
-    jest.advanceTimersByTime(180_001);
+    jest.advanceTimersByTime(90_001);
     await flush();
     expect(options.requestDeadlineProbe).not.toHaveBeenCalled();
     expect(controller.getSnapshot().state).toBe('healthy');
@@ -117,9 +122,9 @@ describe('GatewayRecoveryController', () => {
   it('deadline 前存活信号重置状态机（generation 递增使旧定时器失效）', async () => {
     const { controller, options } = createController();
     controller.start();
-    jest.advanceTimersByTime(100_000);
+    jest.advanceTimersByTime(50_000);
     controller.recordAlive();
-    jest.advanceTimersByTime(100_000);
+    jest.advanceTimersByTime(50_000);
     await flush();
     expect(options.requestDeadlineProbe).not.toHaveBeenCalled();
   });
