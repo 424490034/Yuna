@@ -102,6 +102,15 @@ maybe('外置浏览器实机验收', () => {
 		return callBrowser({ action: 'call', name: 'main', chain });
 	}
 
+	/** 调用能力工具（错误以 __error 字段返回，便于断言已知的原生失败） */
+	async function callBrowserCatching(params: unknown): Promise<unknown> {
+		try {
+			return await callBrowser(params);
+		} catch (error) {
+			return { __error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
 	beforeAll(async () => {
 		await client.ping();
 		writeFileSync(
@@ -176,5 +185,30 @@ maybe('外置浏览器实机验收', () => {
 		const result = await callBrowser({ action: 'close', name: 'main' });
 		const text = JSON.stringify(result);
 		expect(text).toContain('Released managed tab');
+	});
+
+	it('隔离生效：页面脚本同步死循环不挂死宿主 worker', async () => {
+		// info 标签页运行在独立 worker：同步死循环只挂子线程，宿主 worker 仍可服务
+		// info 上游对该场景的守卫信息为「Browser code execution hung past grace; tab killed」
+		// info （该守卫仅存在于独立 worker 路径，inline 回退无此保护）
+		const opened = await callBrowser({
+			action: 'open',
+			name: 'iso',
+			url: 'https://example.com',
+		});
+		expect((opened as { __error?: string }).__error).toBeUndefined();
+
+		const hung = await callBrowserCatching({
+			action: 'run',
+			name: 'iso',
+			code: 'while (true) {}',
+			timeout: 10,
+		});
+		const errorText = String((hung as { __error?: string }).__error ?? '');
+		expect(errorText).toMatch(/hung past grace|tab killed/i);
+
+		// info 宿主存活判据：随后仍能列举标签
+		const tabs = await callBrowser({ action: 'tabs' });
+		expect((tabs as { __error?: string }).__error).toBeUndefined();
 	});
 });

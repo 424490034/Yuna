@@ -161,6 +161,9 @@ const buildResult = spawnSync(
     ...externalArgs,
     '--external=omp-legacy-pi-modules',
     'worker/ideToolWorker.ts',
+    // info 标签页 worker 独立入口：上游按 `./tab-worker-entry.ts` 约定拉起独立 worker，
+    // info 打包产物需提供该路径（同名入口文件由本脚本生成，转发到本产物）
+    'worker/ideTabWorkerEntry.ts',
     '--outdir',
     'dist',
   ],
@@ -170,6 +173,24 @@ if (buildResult.status !== 0) {
   console.error('[bundle-ide-tool] bun build 失败');
   process.exit(1);
 }
+
+// info 生成同名入口文件（上游 URL 约定）：转发到打包出的标签页 worker 入口产物
+// info 文件名为 .ts：运行时（Bun）可直接加载 TS 入口，且与上游约定完全一致
+const tabWorkerShim = path.join(distDir, 'tab-worker-entry.ts');
+if (!existsSync(path.join(distDir, 'ideTabWorkerEntry.js'))) {
+  console.error('[bundle-ide-tool] bun build 未产出 ideTabWorkerEntry.js');
+  process.exit(1);
+}
+writeFileSync(
+  tabWorkerShim,
+  [
+    '// info 标签页 worker 入口（上游按 ./tab-worker-entry.ts 约定拉起）',
+    "import './ideTabWorkerEntry.js';",
+    '',
+  ].join('\n'),
+  'utf-8',
+);
+console.log('[bundle-ide-tool] 标签页 worker 同名入口已生成');
 
 // info 入口文件统一为 ide-tool-worker.js（workerPaths 约定名；资源文件按哈希名独立存在，重命名入口不影响引用）
 const bunEntry = path.join(distDir, 'ideToolWorker.js');
