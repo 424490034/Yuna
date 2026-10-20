@@ -93,7 +93,9 @@ Operating notes:
 - Without a dialog policy, alerts and beforeunload prompts are accepted automatically, while confirms and
   prompts stay pending for handleDialog. Pass dialogs to decide explicitly.
 - run executes in an isolated page runtime with raw page and browser handles plus tool bridge access. It is
-  not sandboxed: treat any code you pass as your own.
+  not sandboxed: treat any code you pass as your own. The script scope provides tab, page, browser, wait and
+  assert. The IDE tool bridge is not wired in this build, so a page script cannot call IDE tools; use the
+  browser methods above for everything.
 - The timeout parameter applies to the whole action. Without it, reads and interactions use the built-in
   per operation budgets, and a query that matches nothing fails fast instead of waiting for the full budget.
 - Closing releases the managed tab. It never closes relay or CDP attached pages, and kill only terminates

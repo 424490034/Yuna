@@ -66,6 +66,31 @@ Input delivery:
   with id, app or title, so a window can be picked by title substring instead of by id.
 - The timeout parameter applies to the whole action; without it, the built-in per operation budgets apply.
 
+Writing text into a field (use this order):
+1. Prefer the accessibility value path, which needs no focus and no input simulation:
+   call with chain [ { method: "window", args: [ <window id> ] }, { method: "ax", args: [] } ] to read the
+   tree and find the control ref, then call with chain
+   [ { method: "ref", args: [ <control ref> ] }, { method: "setValue", args: [ <text> ] } ].
+2. If the control rejects the accessibility value path (the call reports an accessibility failure), use real
+   input with takeover:
+   call with chain [ { method: "window", args: [ <window id> ] },
+   { method: "type", args: [ <text>, { "takeover": true } ] } ].
+   Takeover briefly activates the target window and posts real input events, so it works on hosts that refuse
+   background input.
+3. Never type into a window that is not the one the user asked about: background input lands in whatever
+   control currently has focus inside that window.
+
+Takeover on Windows:
+- Takeover briefly activates the target window before posting real input. Windows may refuse that
+  activation ("refused to activate the exact target window"), in which case no input was sent at all.
+- When that happens, bring the window forward first with the window handle raise method, then repeat the
+  takeover call. If it still fails, ask the user to focus that window, and do not claim the text was written.
+
+Verifying that text was written:
+- The accessibility value of a control is truncated to a short window, so a freshly written text may be
+  outside the visible part. Do not conclude that a write failed from a truncated accessibility value.
+- Confirm a write by a fresh screenshot, or by asking the user, not by re-reading the truncated value.
+
 Behavior rules:
 - Prefer copying over retyping. When text must reach a field, read the source, write it to the clipboard,
   and paste it instead of typing it character by character.
