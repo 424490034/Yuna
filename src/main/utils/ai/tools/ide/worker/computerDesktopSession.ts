@@ -1,311 +1,121 @@
-// info 桌面会话进程内承载：命令直投桌面内核 + 结果回传
-// info 不 spawn 嵌套子进程——规避嵌套入口路径解析问题，崩溃隔离降级为 worker 级
-// info 传输协议严格采用上游 ComputerWorkerTransport 的帧形状（入站命令 / 出站应答 / closed 收口）
+// info 桌面会话承载：采用上游监督器（独立 worker 线程 + 启动/能力/关闭超时 + 崩溃重启）
+// info 独立线程使桌面原生会话与脚本运行时的堆与本 IDE worker 隔离；崩溃由监督器重启
+// info worker 工厂自建（不用上游的 workerHostEntry 机制）：置位该标志会把浏览器切到需要
+// info daemon broker 的共享浏览器路径，而 IDE 是无 broker 的嵌入式宿主（上游为这类宿主
+// info 保留进程内自起路径）。自建工厂同时让电脑操作 worker 复用本入口自调度。
+// info 本文件只做会话外壳与能力层适配，不重复实现上游已具备的超时与重启语义
 
-import type {
-  IdeComputerRunOk,
-  IdeComputerSessionSnapshot,
-} from '@oh-my-pi/pi-coding-agent/tools/computer';
-import type {
-  ComputerWorkerCore,
-  IdeComputerWorkerInbound,
-  IdeComputerWorkerOutbound,
-  IdeComputerWorkerTransport,
-} from '@oh-my-pi/pi-coding-agent/tools/computer/worker';
+import { ComputerSupervisor } from '@oh-my-pi/pi-coding-agent/tools/computer/supervisor';
+import type { IdeComputerRunOk } from '@oh-my-pi/pi-coding-agent/tools/computer';
 
-/** 待应答的桌面命令 */
-interface PendingCommand {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
+import type { CapabilityToolSession } from './capabilityToolTypes';
+
+/** 桌面会话快照（上游 ComputerSessionSnapshot 形状） */
+export interface DesktopSessionSnapshot {
+  cwd: string;
+  sessionId: string;
+  captureMaxWidth: number;
+  captureMaxHeight: number;
+  display: string;
+  readOnly: boolean;
 }
 
-/** 桌面内核启动超时（毫秒）：原生会话加载卡住时的有界收口 */
-export const DESKTOP_START_TIMEOUT_MS = 10_000;
+/** 电脑操作 worker 选择器（与上游 CLI 派发同构） */
+const COMPUTER_WORKER_SELECTOR = '__omp_worker_computer';
 
-/** 桌面能力探测超时（毫秒） */
-export const DESKTOP_CAPABILITIES_TIMEOUT_MS = 10_000;
+/** Bun Worker 构造签名（DOM 类型不含 argv 选项） */
+interface BunWorkerCtor {
+  new (url: string, options?: { type?: 'module'; argv?: string[] }): {
+    postMessage(message: unknown): void;
+    addEventListener(type: string, listener: (event: never) => void): void;
+    removeEventListener(type: string, listener: (event: never) => void): void;
+    terminate(): void;
+  };
+}
 
-/** 桌面会话关闭超时（毫秒） */
-export const DESKTOP_CLOSE_TIMEOUT_MS = 1_500;
+/** 桌面脚本回调 IDE 工具的桥（当前 IDE 侧桌面脚本不回调 IDE 工具，显式拒绝而非静默） */
+async function desktopToolCaller(): Promise<never> {
+  throw new Error('桌面脚本暂不支持回调 IDE 工具');
+}
 
-/** 桌面内核启动冒烟自检超时（毫秒） */
-export const DESKTOP_SMOKE_TIMEOUT_MS = 5_000;
-
-/** 给 Promise 加超时收口（超时以错误结算） */
-function withTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  message: string,
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
+/** 拉起电脑操作 worker（独立线程：入口为本 worker 自身，argv 选择器触发自调度） */
+function spawnComputerWorker(): unknown {
+  const worker = new (Worker as unknown as BunWorkerCtor)(Bun.main, {
+    type: 'module',
+    argv: [COMPUTER_WORKER_SELECTOR],
   });
+  return {
+    send(message: unknown): void {
+      worker.postMessage(message);
+    },
+    onMessage(handler: (message: unknown) => void): () => void {
+      const listener = (event: MessageEvent) => handler(event.data);
+      worker.addEventListener('message', listener as never);
+      return () => worker.removeEventListener('message', listener as never);
+    },
+    onError(handler: (error: Error) => void): () => void {
+      const onErrorEvent = (event: ErrorEvent) =>
+        handler(event.error instanceof Error ? event.error : new Error(event.message));
+      const onClose = (): void => handler(new Error('电脑操作 worker 已退出'));
+      worker.addEventListener('error', onErrorEvent as never);
+      worker.addEventListener('close', onClose as never);
+      return () => {
+        worker.removeEventListener('error', onErrorEvent as never);
+        worker.removeEventListener('close', onClose as never);
+      };
+    },
+    async terminate(): Promise<void> {
+      worker.terminate();
+    },
+  };
 }
 
-/** 进程内桌面传输：命令直投内核，出站消息回传等待者 */
-class InProcessDesktopTransport implements IdeComputerWorkerTransport {
-  /** 内核入站处理（内核创建后注册） */
-  #handler: ((message: IdeComputerWorkerInbound) => void) | null = null;
+/** 桌面会话控制器（包装上游监督器：独立线程 + 崩溃重启 + 有界超时） */
+export class DesktopSessionController {
+  /** 上游监督器 */
+  readonly #supervisor: ComputerSupervisor;
 
-  /** 待应答命令表（按命令 id 索引） */
-  readonly #pending = new Map<string, PendingCommand>();
-
-  /** 关闭应答等待者 */
-  #closedWaiter: (() => void) | null = null;
-
-  /** 注册内核入站处理（内核构造时调用） */
-  onMessage(handler: (message: IdeComputerWorkerInbound) => void): () => void {
-    this.#handler = handler;
-    return () => {
-      this.#handler = null;
-    };
-  }
-
-  /** 接收内核出站消息 */
-  send(message: IdeComputerWorkerOutbound): void {
-    if (message.type === 'result') {
-      const waiter = this.#pending.get(message.id);
-      if (!waiter) {
-        return;
-      }
-      this.#pending.delete(message.id);
-      if (message.ok) {
-        waiter.resolve(message.payload);
-        return;
-      }
-      waiter.reject(new Error(message.error?.message ?? '桌面会话执行失败'));
-      return;
-    }
-    if (message.type === 'capabilities') {
-      const waiter = this.#pending.get(message.id);
-      if (!waiter) {
-        return;
-      }
-      this.#pending.delete(message.id);
-      if (message.ok) {
-        waiter.resolve(message.capabilities);
-        return;
-      }
-      waiter.reject(new Error(message.error?.message ?? '桌面能力探测失败'));
-      return;
-    }
-    if (message.type === 'pong') {
-      const waiter = this.#pending.get(message.id);
-      if (!waiter) {
-        return;
-      }
-      this.#pending.delete(message.id);
-      waiter.resolve(message);
-      return;
-    }
-    if (message.type === 'closed') {
-      this.#closedWaiter?.();
-      this.#closedWaiter = null;
-    }
-  }
-
-  /** 关闭传输（释放入站处理） */
-  close(): void {
-    this.#handler = null;
-  }
-
-  /** 投递带 id 的命令并等待应答 */
-  request(message: IdeComputerWorkerInbound & { id: string }): Promise<unknown> {
-    const promise = new Promise<unknown>((resolve, reject) => {
-      this.#pending.set(message.id, { resolve, reject });
-    });
-    this.#handler?.(message);
-    return promise;
-  }
-
-  /** 中止进行中的命令 */
-  abort(id: string): void {
-    this.#handler?.({ type: 'abort', id });
-  }
-
-  /** 请求内核关闭并等待 closed 应答（上游 close 命令不带 id） */
-  requestClose(): Promise<void> {
-    const promise = new Promise<void>((resolve) => {
-      this.#closedWaiter = resolve;
-    });
-    this.#handler?.({ type: 'close' });
-    return promise;
-  }
-
-  /** 启动冒烟自检：ping/pong 往返（内核就绪的最小证明） */
-  ping(id: string): Promise<unknown> {
-    return this.request({ type: 'ping', id });
-  }
-}
-
-/** 桌面会话控制器（实现上游控制器最小面） */
-export class InProcessDesktopSession {
-  /** 进程内传输通道 */
-  readonly #transport = new InProcessDesktopTransport();
-
-  /** 桌面会话内核（懒加载：能力包仅随 worker 打包链路分发） */
-  #core: ComputerWorkerCore | null = null;
-
-  /** 内核创建中的共享 Promise（并发首调只创建一次） */
-  #corePromise: Promise<ComputerWorkerCore> | null = null;
-
-  /** 命令序号 */
-  #seq = 0;
-
-  /** 关闭标记 */
+  /** 监督器是否已关闭 */
   #closed = false;
 
-  /** 原生会话是否已就绪（首次能力探测后置真） */
-  #sessionReady = false;
-
-  /** 能力探测用的工作目录 */
-  #probeCwd = process.cwd();
-
-  /** 懒加载桌面会话内核（创建后跑一次 ping/pong 冒烟自检） */
-  async #ensureCore(): Promise<ComputerWorkerCore> {
-    if (this.#core) {
-      return this.#core;
-    }
-    this.#corePromise ??= (async () => {
-      const upstream = await import('@oh-my-pi/pi-coding-agent/tools/computer/worker');
-      const core = new upstream.ComputerWorkerCore(this.#transport);
-      // info 启动冒烟自检：内核必须在有界时间内回应 ping（等价上游 supervisor 的 worker 启动握手）
-      await withTimeout(
-        this.#transport.ping(`smoke-${++this.#seq}`),
-        DESKTOP_SMOKE_TIMEOUT_MS,
-        '桌面内核启动自检超时',
-      );
-      this.#core = core;
-      return core;
-    })();
-    return this.#corePromise;
-  }
-
-  /** 桌面内核异常后重建（进程内重启等价物：下次调用新建内核，捕获与无障碍引用随之重置） */
-  #resetCore(): void {
-    this.#core = null;
-    this.#corePromise = null;
-    this.#sessionReady = false;
-  }
-
-  /**
-   * 确保原生桌面会话已就绪（首次使用时以能力探测预热）。
-   * 上游监督器以 worker 启动握手（10s 预算）保证有界就绪；进程内承载以同预算的能力探测等效。
-   */
-  async #ensureSessionReady(): Promise<void> {
-    if (this.#sessionReady) {
-      return;
-    }
-    await this.capabilities(this.#snapshotForProbe());
-    this.#sessionReady = true;
-  }
-
-  /** 构造能力探测用的会话快照（只读探测，不产生输入副作用） */
-  #snapshotForProbe(): IdeComputerSessionSnapshot {
-    return {
-      cwd: this.#probeCwd,
-      sessionId: 'probe',
-      captureMaxWidth: 1280,
-      captureMaxHeight: 896,
-      display: 'all',
-      readOnly: true,
-    };
+  constructor(session: CapabilityToolSession) {
+    this.#supervisor = new ComputerSupervisor(
+      session,
+      spawnComputerWorker,
+      undefined,
+      desktopToolCaller,
+    );
   }
 
   /** 执行脚本并返回运行结果 */
   async run(
     code: string,
     timeoutMs: number,
-    snapshot: IdeComputerSessionSnapshot,
+    snapshot: DesktopSessionSnapshot,
     signal?: AbortSignal,
   ): Promise<IdeComputerRunOk> {
     this.#assertOpen();
-    await this.#ensureCore();
-    // info 首次执行前预热原生会话（启动预算内完成，避免会话创建无限等待）
-    await this.#ensureSessionReady();
-    const id = `run-${++this.#seq}`;
-    const pending = this.#transport.request({
-      type: 'run',
-      id,
+    return (await this.#supervisor.run(
       code,
       timeoutMs,
-      session: snapshot,
-    });
-    const onAbort = (): void => {
-      this.#transport.abort(id);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    try {
-      return (await pending) as IdeComputerRunOk;
-    } catch (error) {
-      // info 桌面内核执行失败：重建内核，避免坏会话被后续调用复用
-      this.#resetCore();
-      throw error;
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-    }
+      snapshot,
+      signal,
+    )) as IdeComputerRunOk;
   }
 
   /** 读取桌面能力 */
-  async capabilities(
-    snapshot: IdeComputerSessionSnapshot,
-    signal?: AbortSignal,
-  ): Promise<unknown> {
+  async capabilities(snapshot: DesktopSessionSnapshot, signal?: AbortSignal): Promise<unknown> {
     this.#assertOpen();
-    await this.#ensureCore();
-    const id = `caps-${++this.#seq}`;
-    const onAbort = (): void => {
-      this.#transport.abort(id);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    try {
-      // info 能力探测有界收口：原生加载卡住时按时失败而非永久挂起
-      return await withTimeout(
-        this.#transport.request({
-          type: 'capabilities',
-          id,
-          session: snapshot,
-        }),
-        DESKTOP_CAPABILITIES_TIMEOUT_MS,
-        '桌面能力探测超时',
-      );
-    } catch (error) {
-      // info 能力探测失败同样重建内核
-      this.#resetCore();
-      throw error;
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-    }
+    return this.#supervisor.capabilities(snapshot, signal);
   }
 
-  /** 关闭桌面会话（有界收口：内核无响应时按超时结束，不挂起释放路径） */
+  /** 关闭桌面会话 */
   async close(): Promise<void> {
     if (this.#closed) {
       return;
     }
     this.#closed = true;
-    try {
-      if (this.#core) {
-        await withTimeout(
-          this.#transport.requestClose(),
-          DESKTOP_CLOSE_TIMEOUT_MS,
-          '桌面会话关闭超时',
-        );
-      }
-    } catch {
-      // info 内核已退出或无响应时无需再报错（释放路径不挂起）
-    }
-    this.#transport.close();
+    await this.#supervisor.close();
   }
 
   /** 关闭态断言 */
@@ -317,6 +127,6 @@ export class InProcessDesktopSession {
 }
 
 /** 创建桌面会话控制器 */
-export function createDesktopController(): InProcessDesktopSession {
-  return new InProcessDesktopSession();
+export function createDesktopController(session: CapabilityToolSession): DesktopSessionController {
+  return new DesktopSessionController(session);
 }

@@ -171,6 +171,72 @@ declare module '@oh-my-pi/pi-coding-agent/tools/computer/worker' {
   }
 }
 
+// info 上游 worker 宿主入口机制声明（自调度入口：使上游 spawn 点以本进程入口拉起独立 worker）
+declare module '@oh-my-pi/pi-utils/worker-host' {
+  /** 声明当前主模块为 worker 宿主入口（上游 spawn 点据此以本入口拉起 worker 线程） */
+  export function declareWorkerHostEntry(): void;
+  /** 在 worker 线程安装消息缓冲收件箱（避免父进程同步 init 在 handler 绑定前丢失） */
+  export function installWorkerInbox(port: unknown): void;
+  /** 判定 argv 值是否为 worker 宿主选择器 */
+  export function isWorkerHostSelector(value: string | undefined): value is string;
+}
+
+// info 上游标签页 worker 入口声明（模块副作用：求值即绑定父端口消息处理）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry' {
+  /** 无导出：模块求值即接管 worker 线程 */
+  export {};
+}
+
+// info 上游电脑操作 worker 入口声明（独立进程承载原生桌面会话与脚本运行时）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer/worker-entry' {
+  /** 启动电脑操作 worker（绑定父端口消息处理） */
+  export function startComputerWorker(): void;
+}
+
+// info 上游电脑操作监督器声明（独立进程 + 启动/能力/关闭超时 + 崩溃重启）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer/supervisor' {
+  /** 桌面会话控制器（上游实现：独立 worker 进程 + 崩溃重启） */
+  export interface ComputerController {
+    run(
+      code: string,
+      timeoutMs: number,
+      snapshot: unknown,
+      signal?: AbortSignal,
+    ): Promise<unknown>;
+    capabilities(snapshot: unknown, signal?: AbortSignal): Promise<unknown>;
+    close(): Promise<void>;
+  }
+
+  /** 桌面监督器（拉起独立 worker 进程并监管其生命周期） */
+  export class ComputerSupervisor implements ComputerController {
+    constructor(
+      session: unknown,
+      createWorker?: unknown,
+      timeouts?: unknown,
+      callSessionTool?: unknown,
+    );
+    run(
+      code: string,
+      timeoutMs: number,
+      snapshot: unknown,
+      signal?: AbortSignal,
+    ): Promise<unknown>;
+    capabilities(snapshot: unknown, signal?: AbortSignal): Promise<unknown>;
+    close(): Promise<void>;
+  }
+}
+
+// info 上游标签页生命周期声明（回合冻结与空闲回收）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor' {
+  /** 冻结指定 owner 的标签页（停止动画页 CPU/GPU 占用） */
+  export function freezeTabsForOwner(ownerId: string): Promise<number>;
+  /** 回收指定 owner 的空闲标签页 */
+  export function releaseIdleTabsForOwner(
+    ownerId: string,
+    opts?: { idleMs: number },
+  ): Promise<number>;
+}
+
 declare module '@oh-my-pi/pi-ai' {
   /**
    * 把 IDE 工具参数（ArkType 可调用校验器）转为 JSON wire schema（与 LLM 请求同源）
@@ -183,4 +249,8 @@ declare const Bun: {
   version: string;
   env: Record<string, string | undefined>;
   stdin: { stream(): AsyncIterable<Uint8Array> };
+  /** 进程 argv（worker 自调度入口按选择器派发） */
+  argv: string[];
+  /** 主模块路径（声明为 worker 宿主入口时供上游 spawn 点引用） */
+  main: string;
 };

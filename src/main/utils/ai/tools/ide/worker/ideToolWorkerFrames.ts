@@ -21,6 +21,22 @@ import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
 
+/**
+ * 冻结指定会话的外部浏览器标签页（回合结束触发）。
+ * info 上游语义：冻结后标签页停止动画与后台活动，再次使用时自动解冻。
+ */
+async function freezeSessionTabs(sessionKey: string): Promise<number> {
+  try {
+    const { freezeTabsForOwner } = await import(
+      '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor'
+    );
+    return await freezeTabsForOwner(sessionKey);
+  } catch {
+    // info 冻结失败不阻断回合收尾（上游冻结为尽力而为）
+    return 0;
+  }
+}
+
 /** 帧处理依赖（会话表与工具实例由运行时提供） */
 export interface WorkerFrameContext {
   /** 写出帧 */
@@ -163,6 +179,12 @@ export function createFrameHandlers(context: WorkerFrameContext): {
       case 'dispose':
         context.disposeSession(frame.sessionKey);
         context.send({ type: 'ok', id: frame.id, result: { disposed: frame.sessionKey } });
+        break;
+      case 'freeze':
+        // info 回合结束冻结：停止该会话外部浏览器标签页的动画占用（上游同款语义）
+        void freezeSessionTabs(frame.sessionKey).then((frozen) => {
+          context.send({ type: 'ok', id: frame.id, result: { frozen } });
+        });
         break;
       case 'cancel':
         pending.get(frame.targetId)?.abort();

@@ -1,5 +1,22 @@
 // info 电脑操作能力处理器测试：工具元数据、参数 schema 与宿主动作桥接
 
+// info 桌面会话承载依赖上游监督器（独立 worker 进程），主仓依赖树不含该包：以内核替身驱动
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/tools/computer/supervisor',
+  () => ({
+    ComputerSupervisor: class {
+      async run() {
+        return { displays: [], returnValue: 1, screenshots: [] };
+      }
+      async capabilities() {
+        return { backend: 'test' };
+      }
+      async close() {}
+    },
+  }),
+  { virtual: true },
+);
+
 import {
   COMPUTER_CAPABILITY_PARAMETERS,
   createComputerCapabilityTool,

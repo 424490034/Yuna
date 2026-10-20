@@ -61,6 +61,9 @@ export type IdeToolDescribeFrame = {
 // info 主进程 → worker：会话结束清理（EditStore/快照释放）
 export type IdeToolDisposeFrame = { op: 'dispose'; id: number; sessionKey: string };
 
+// info 主进程 → worker：回合结束冻结（停止外部浏览器标签页的动画占用）
+export type IdeToolFreezeFrame = { op: 'freeze'; id: number; sessionKey: string };
+
 // info 主进程 → worker：中止进行中的调用（无应答帧，尽力而为）
 export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
 
@@ -71,6 +74,7 @@ export type IdeToolMainToWorkerFrame =
   | IdeToolCallFrame
   | IdeToolDescribeFrame
   | IdeToolDisposeFrame
+  | IdeToolFreezeFrame
   | IdeToolCancelFrame
   | IdeToolPingFrame;
 
@@ -168,6 +172,10 @@ export function isMainToWorkerFrame(
         (isIdeToolName(frame.tool) || isIdeCapabilityToolName(frame.tool))
       );
     case 'dispose':
+      return (
+        typeof frame.id === 'number' && typeof frame.sessionKey === 'string'
+      );
+    case 'freeze':
       return (
         typeof frame.id === 'number' && typeof frame.sessionKey === 'string'
       );

@@ -140,6 +140,15 @@ export class IdeToolWorkerClient {
     this.sessions.delete(sessionKey);
   }
 
+  /** 回合结束冻结（停止外部浏览器标签页的动画占用） */
+  async freezeSession(sessionKey: string): Promise<void> {
+    await this.ensureReady();
+    await this.sendRequest(
+      (id) => ({ op: 'freeze', id, sessionKey }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+  }
+
   /** 存活探测（冒烟/健康检查） */
   async ping(): Promise<{ pong: boolean; bunVersion: string }> {
     await this.ensureReady();

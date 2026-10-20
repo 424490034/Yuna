@@ -13191,6 +13191,12 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+    // info 回合结束冻结外部浏览器标签页（停止动画页的 CPU/GPU 占用；上游同款语义，尽力而为不阻断收尾）
+    if (resolveCapabilityToolPlan(readCapabilitySettings()).browserTool) {
+      void getIdeToolWorkerClient()
+        .freezeSession(resolveCapabilitySessionKey(threadId, interaction))
+        .catch(() => undefined);
+    }
     // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
     recordTurnToolLoop(
       threadId,

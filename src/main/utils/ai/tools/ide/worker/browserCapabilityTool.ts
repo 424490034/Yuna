@@ -13,6 +13,7 @@ import {
   type CapabilityToolHandler,
   type CapabilityToolSession,
 } from './capabilityToolTypes';
+import { reapOrphanBrowsers } from './orphanBrowserReaper';
 
 export { BROWSER_CAPABILITY_DESCRIPTION, BROWSER_CAPABILITY_PARAMETERS };
 
@@ -49,8 +50,15 @@ export function createBrowserCapabilityTool(
   const openedTabs = new Set<string>();
   // info 上游能力句柄懒加载并缓存（能力包按需载入，避免无谓的依赖加载）
   let preludePromise: Promise<IdeBrowserPrelude> | null = null;
+  // info 孤儿回收标记（首次调用浏览器能力时回收 owner 已死的受管 Chromium）
+  let orphanReaped = false;
   /** 取上游能力句柄（首次调用时创建） */
   const ensurePrelude = async (): Promise<IdeBrowserPrelude> => {
+    if (!orphanReaped) {
+      orphanReaped = true;
+      // info 孤儿回收不阻塞首次浏览器动作（进程枚举有系统开销，后台执行即可）
+      void reapOrphanBrowsers().catch(() => 0);
+    }
     preludePromise ??= Promise.resolve(factory(session));
     return preludePromise;
   };

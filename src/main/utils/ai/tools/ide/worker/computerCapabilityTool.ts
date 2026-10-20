@@ -39,9 +39,9 @@ export function createComputerCapabilityTool(
   session: CapabilityToolSession,
   factory: ComputerPreludeFactory = defaultComputerPreludeFactory,
 ): CapabilityToolHandler {
-  // info 桌面会话控制器在处理器生命周期内保持单例（会话与桌面原生资源复用）
-  const controller = createDesktopController();
-  // info 上游能力句柄懒加载并缓存（能力包按需载入，避免无谓的原生依赖加载）
+  // info 桌面会话控制器在处理器生命周期内保持单例（独立进程 + 会话与桌面原生资源复用）
+  const controller = createDesktopController(session);
+  // info 上游能力句柄懒加载并缓存（能力包按需载入，避免无谓的依赖加载）
   let preludePromise: Promise<IdeComputerPrelude> | null = null;
   /** 取上游能力句柄（首次调用时创建） */
   const ensurePrelude = async (): Promise<IdeComputerPrelude> => {

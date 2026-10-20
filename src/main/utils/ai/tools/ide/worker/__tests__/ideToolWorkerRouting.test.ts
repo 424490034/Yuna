@@ -11,6 +11,23 @@ jest.mock(
   { virtual: true },
 );
 
+// info 桌面会话承载依赖上游监督器（独立 worker 进程），主仓依赖树不含该包：以内核替身驱动
+jest.mock(
+  '@oh-my-pi/pi-coding-agent/tools/computer/supervisor',
+  () => ({
+    ComputerSupervisor: class {
+      async run() {
+        return { displays: [], returnValue: 1, screenshots: [] };
+      }
+      async capabilities() {
+        return { backend: 'test' };
+      }
+      async close() {}
+    },
+  }),
+  { virtual: true },
+);
+
 jest.mock(
   '@oh-my-pi/pi-coding-agent',
   () => ({
