@@ -65,7 +65,7 @@ describe('ScmGraphView active 重拉', () => {
 		);
 		// 挂载即拉首页
 		await waitFor(() => expect(shell.invoke).toHaveBeenCalledTimes(1));
-		expect(shell.invoke).toHaveBeenNthCalledWith(1, 'git:logGraph', 20, 0, 'main');
+		expect(shell.invoke).toHaveBeenNthCalledWith(1, 'git:logGraph', 20, 0, '', 'main');
 
 		// 隐藏：不产生新请求
 		rerender(
@@ -83,7 +83,7 @@ describe('ScmGraphView active 重拉', () => {
 			</I18nProvider>,
 		);
 		await waitFor(() => expect(shell.invoke).toHaveBeenCalledTimes(2));
-		expect(shell.invoke).toHaveBeenNthCalledWith(2, 'git:logGraph', 20, 0, 'main');
+		expect(shell.invoke).toHaveBeenNthCalledWith(2, 'git:logGraph', 20, 0, '', 'main');
 	});
 
 	it('active 保持 true 的重渲：不重复拉取', async () => {

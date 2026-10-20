@@ -565,6 +565,10 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       const options = (hasOptions ? arg1 : {}) as {
         amend?: unknown;
         signoff?: unknown;
+        /** 是否先暂存全部更改再提交（提交全部时生效） */
+        all?: unknown;
+        /** 是否跳过提交钩子校验（--no-verify） */
+        noVerify?: unknown;
       };
       const amend = options.amend === true;
       // info 修补上次提交时消息可为空（沿用原提交信息）
@@ -582,6 +586,24 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
       if (options.signoff === true) {
         commitArgs.push('--signoff');
+      }
+      // info 跳过提交钩子校验（--no-verify）
+      if (options.noVerify === true) {
+        commitArgs.push('--no-verify');
+      }
+      // info 提交全部：先把工作区与未跟踪更改加入索引，再按短路径提交
+      if (options.all === true && !amend) {
+        const addAll = await retryGitWrite(
+          () => runGit(probe.topLevel, ['add', '--all'], { rootKey }),
+          r0 => r0.errorCode,
+        );
+        if (!addAll.ok) {
+          return {
+            ...gitFailureResp(addAll),
+            error: addAll.errorCode ?? 'git command failed',
+            message: readableError(addAll.stderr),
+          };
+        }
       }
       // info 修补时不传 -m 表示沿用原信息，避免把原提交信息覆盖为空
       if (message) {

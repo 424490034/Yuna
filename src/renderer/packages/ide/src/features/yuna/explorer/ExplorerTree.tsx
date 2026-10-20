@@ -656,14 +656,14 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					/** 插入位之后的虚拟行索引回退 1 映射到真实行 */
 					const rowIndex = inlineNewSpot && vi.index > inlineNewSpot.index ? vi.index - 1 : vi.index;
 					const row = rows[rowIndex];
-					// 内联编辑行替换目标行（重命名；kind 先收窄再访问 rel）
-					if (inlineEdit.edit && inlineEdit.edit.kind === 'rename' && row.node.rel === inlineEdit.edit.rel) {
+					// 内联编辑行替换目标行（重命名；按「所属根 + 相对路径」精确匹配：多根同名条目不串行）
+					if (inlineEdit.edit && inlineEdit.edit.kind === 'rename' && row.node.rootKey === inlineEdit.edit.rootKey && row.node.rel === inlineEdit.edit.rel) {
 						return (
 							<div
 								key={row.key}
 								style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
 							>
-								<ExplorerInlineInput state={inlineEdit} depth={row.depth} />
+								<ExplorerInlineInput state={inlineEdit} depth={row.depth} rowKey={row.key} />
 							</div>
 						);
 					}

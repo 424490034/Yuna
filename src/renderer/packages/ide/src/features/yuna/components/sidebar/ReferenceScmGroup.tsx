@@ -15,7 +15,7 @@ import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
-import { syncTooltip } from './scmShared';
+import { syncTooltip, type SectionAction } from './scmShared';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -225,18 +225,88 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		[busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, diagnostics.blocked]
 	);
 
-	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
-	const sectionHead = (key: string, label: string, count: number) => (
-		<button
-			type="button"
-			className="ref-scm-section-head ref-scm-section-head--toggle"
-			aria-expanded={!collapsedSections[key]}
-			onClick={() => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))}
-		>
-			<span className={`ref-search-group-chev ${collapsedSections[key] ? 'is-collapsed' : ''}`}>▸</span>
-			<span className="ref-scm-section-label">{label}</span>
-			<span className="ref-scm-section-count">{count}</span>
-		</button>
+	/** 分区头行内操作组（对应源码管理视图分组操作；rootKey 透传多根 git 通道） */
+	const sectionActions = useMemo(
+		(): Record<string, SectionAction[]> => ({
+			conflict: [
+				{
+					key: 'stageConflicts',
+					label: t('scm.stageAllConflicts'),
+					icon: '+',
+					disabled: busy || sections.conflictRels.length === 0,
+					onClick: () => {
+						void actions.stageFiles(folder.rootKey, sections.conflictRels);
+					},
+				},
+			],
+			staged: [
+				{
+					key: 'unstageAll',
+					label: t('scm.unstageAll'),
+					icon: '−',
+					disabled: busy || sections.stagedRels.length === 0,
+					onClick: () => {
+						void actions.unstageFiles(folder.rootKey, sections.stagedRels);
+					},
+				},
+			],
+			unstaged: [
+				{
+					key: 'stageAll',
+					label: t('scm.stageAll'),
+					icon: '+',
+					disabled: busy,
+					onClick: () => {
+						void actions.stageAll(folder.rootKey);
+					},
+				},
+			],
+			untracked: [
+				{
+					key: 'stageUntracked',
+					label: t('scm.stageAllUntracked'),
+					icon: '+',
+					disabled: busy || sections.untrackedRels.length === 0,
+					onClick: () => {
+						void actions.stageFiles(folder.rootKey, sections.untrackedRels);
+					},
+				},
+			],
+		}),
+		[t, busy, actions, folder.rootKey, sections]
+	);
+
+	/** 分区分组头（chevron + 标题 + 计数 + 行内操作；点击折叠/展开该分区） */
+	const sectionHead = (key: string, label: string, count: number, actions2?: SectionAction[]) => (
+		<div className="ref-scm-section-head">
+			<button
+				type="button"
+				className="ref-scm-section-head--toggle"
+				aria-expanded={!collapsedSections[key]}
+				onClick={() => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))}
+			>
+				<span className={`ref-search-group-chev ${collapsedSections[key] ? 'is-collapsed' : ''}`}>▸</span>
+				<span className="ref-scm-section-label">{label}</span>
+				<span className="ref-scm-section-count">{count}</span>
+			</button>
+			{/* info 分区级操作按钮组（悬停显示；恒显语义由 scm.alwaysShowActions 控制） */}
+			{actions2 && actions2.length > 0 ? (
+				<div className="ref-scm-section-actions">
+					{actions2.map((action) => (
+						<button
+							key={action.key}
+							type="button"
+							className="ref-scm-inline-btn"
+							title={action.label}
+							disabled={action.disabled}
+							onClick={action.onClick}
+						>
+							{action.icon}
+						</button>
+					))}
+				</div>
+			) : null}
+		</div>
 	);
 
 	// 分支下拉展开时懒加载分支列表（非 git 仓库根返回空列表由菜单展示空态）
@@ -613,7 +683,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					{/* 四分区列表（组头可折叠；分区内按视图偏好渲染树/列表；行操作与主组等价） */}
 					{sections.conflictRels.length > 0 ? (
 						<>
-							{sectionHead('conflict', t('scm.conflicts'), sections.conflictRels.length)}
+							{sectionHead('conflict', t('scm.conflicts'), sections.conflictRels.length, sectionActions.conflict)}
 							{!collapsedSections.conflict ? (
 								<ScmTreeView
 									paths={sections.conflictRels}
@@ -630,7 +700,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					) : null}
 					{sections.stagedRels.length > 0 ? (
 						<>
-							{sectionHead('staged', t('scm.staged'), sections.stagedRels.length)}
+							{sectionHead('staged', t('scm.staged'), sections.stagedRels.length, sectionActions.staged)}
 							{!collapsedSections.staged ? (
 								<ScmTreeView
 									paths={sections.stagedRels}
@@ -647,7 +717,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					) : null}
 					{sections.unstagedRels.length > 0 ? (
 						<>
-							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length)}
+							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length, sectionActions.unstaged)}
 							{!collapsedSections.unstaged ? (
 								<ScmTreeView
 									paths={sections.unstagedRels}
@@ -664,7 +734,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					) : null}
 					{sections.untrackedRels.length > 0 ? (
 						<>
-							{sectionHead('untracked', t('scm.untracked'), sections.untrackedRels.length)}
+							{sectionHead('untracked', t('scm.untracked'), sections.untrackedRels.length, sectionActions.untracked)}
 							{!collapsedSections.untracked ? (
 								<ScmTreeView
 									paths={sections.untrackedRels}

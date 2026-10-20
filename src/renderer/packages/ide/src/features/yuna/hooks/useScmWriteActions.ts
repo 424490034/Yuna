@@ -22,12 +22,16 @@ export interface ScmPendingDanger {
 /** Git 写操作统一失败响应（主进程结构化错误） */
 type GitRunResult = GitFailurePayload & { ok?: boolean };
 
-/** 提交选项（amend = 修补上次提交，signoff = 追加署名；均为一次性动作） */
+/** 提交选项（amend = 修补上次提交，signoff = 追加署名，noVerify = 跳过钩子校验；均为一次性动作） */
 export interface ScmCommitOptions {
 	/** 修补上次提交（消息可留空沿用原信息） */
 	amend?: boolean;
 	/** 追加 Signed-off-by 署名行 */
 	signoff?: boolean;
+	/** 跳过提交钩子校验（--no-verify） */
+	noVerify?: boolean;
+	/** 提交全部：先暂存工作区与未跟踪更改再提交 */
+	all?: boolean;
 }
 
 /**

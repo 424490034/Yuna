@@ -1,31 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Input } from 'antd';
 import { useI18n } from '../../i18n';
-import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphNodeLayout } from '../../utils/scmGraphLayout';
+import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphRowModel } from '../../utils/scmGraphLayout';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmCommitContentView, type CommitFileEntry } from './ScmCommitContentView';
+import { ScmGraphRow } from './ScmGraphRow';
 import { ScmIncomingOutgoing } from './ScmIncomingOutgoing';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
+import type { GraphCommit, GraphCommitRef } from '../../types/scmGraph';
 
 type Shell = NonNullable<Window['yunaShell']>;
-
-/** 提交条目（git:logGraph 返回形状） */
-interface GraphCommit {
-	hash: string;
-	parents: string[];
-	author: string;
-	date: number;
-	subject: string;
-	/** 完整提交消息正文（悬停展示完整信息） */
-	body: string;
-	refs: string[];
-	isHead: boolean;
-}
-
-/** 提交变更文件条目形状见 ScmCommitContentView.CommitFileEntry */
 
 type Props = {
 	shell: Shell | undefined;
@@ -45,71 +32,44 @@ type Props = {
 	historyViewMode?: ScmViewMode;
 	/** 与上游的领先/落后（驱动「待拉取/待推送」分组重取信号） */
 	sync?: GitSyncSummary;
+	/** 引用过滤（仅展示指定分支/远端/标签的历史；缺省 = 当前 HEAD 历史） */
+	refFilter?: string;
+	/** 已加载历史中出现的引用集合变化回调（画布引用选择器数据源） */
+	onRefsChange?: (refs: GraphCommitRef[]) => void;
+	/** 是否展示「待拉取」分组 */
+	showIncoming?: boolean;
+	/** 是否展示「待推送」分组 */
+	showOutgoing?: boolean;
 };
 
-/** 行高与泳道宽度（px） */
-const ROW_H = 24;
-const LANE_W = 14;
-const NODE_Y = 12;
 /** 每页提交数（滚动到底自动续页；小步加载保证首屏与滚动性能） */
 const PAGE_SIZE = 20;
 /** 虚拟滚动视口外缓冲行数 */
 const OVERSCAN = 8;
 
-/** 泳道色板（循环取色的 git graph 常见色系） */
-const LANE_COLORS = ['#8ad0a0', '#e2c08d', '#7aa2f7', '#e08daa', '#8dc9e2', '#c7a5de', '#d9a06b'];
-
-/** 泳道 x 坐标 */
-const laneX = (lane: number): number => lane * LANE_W + LANE_W / 2 + 4;
-
-/** 单行泳道 SVG（连线段 + 节点圆点） */
-function GraphLane({ node }: { node: GraphNodeLayout }) {
-	const paths: string[] = [];
-	const lane = node.lane;
-	for (let i = 0; i < node.beforeLanes.length; i += 1) {
-		const head = node.beforeLanes[i];
-		if (head === undefined) {
-			continue;
-		}
-		const x = laneX(i);
-		if (node.inLanes.includes(i)) {
-			// 入边：从上方折到节点
-			paths.push(`M ${x} 0 L ${x} 6 L ${laneX(lane)} ${NODE_Y}`);
-		} else if (node.afterLanes[i] === head) {
-			// 贯穿竖线（处理前后同 head 且无弯折）
-			paths.push(`M ${x} 0 L ${x} ${ROW_H}`);
-		}
-	}
-	for (let i = 0; i < node.afterLanes.length; i += 1) {
-		const head = node.afterLanes[i];
-		if (head === undefined) {
-			continue;
-		}
-		if (i !== lane && node.outLanes.includes(i)) {
-			// 出边：从节点折到目标槽位
-			paths.push(`M ${laneX(lane)} ${NODE_Y} L ${laneX(lane)} ${NODE_Y + 6} L ${laneX(i)} ${ROW_H}`);
-		}
-	}
-	const colorOf = (slot: number): string => LANE_COLORS[slot % LANE_COLORS.length]!;
-	return (
-		<svg className="ref-scm-graph-lane" width={Math.max(node.laneCount * LANE_W + 8, LANE_W + 8)} height={ROW_H}>
-			{paths.map((d, i) => (
-				<path key={i} d={d} fill="none" stroke={d.includes(`L ${laneX(lane)} ${NODE_Y}`) ? colorOf(node.inLanes[0] ?? lane) : colorOf(i)} strokeWidth="1.4" />
-			))}
-			<circle cx={laneX(lane)} cy={NODE_Y} r={3.4} fill={colorOf(lane)} stroke="var(--void-bg-0)" strokeWidth="1.4" />
-		</svg>
-	);
-}
-
 /**
- * 提交图画布视图：SVG 泳道连线 + 提交列表（分页续算，滚动到底加载下一页）；
+ * 提交图画布视图：泳道连线 + 提交列表（分页续算，滚动到底加载下一页）；
  * 行点击展开该提交变更文件列表（git:showCommit），点文件经编辑器 tab 打开 hash^ ↔ hash 内联 diff；
  * 行右键菜单：打开更改/签出/创建分支/拣选/还原/复制 ID/复制消息。
  */
-export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active = true, onActionError, onActionInfo, onActionDone, onOpenCommitFile, historyViewMode = 'tree', sync }: Props) {
+export const ScmGraphView = memo(function ScmGraphView({
+	shell,
+	rootKey,
+	active = true,
+	onActionError,
+	onActionInfo,
+	onActionDone,
+	onOpenCommitFile,
+	historyViewMode = 'tree',
+	sync,
+	refFilter,
+	onRefsChange,
+	showIncoming = true,
+	showOutgoing = true,
+}: Props) {
 	const { t } = useI18n();
 	const [commits, setCommits] = useState<GraphCommit[]>([]);
-	const [nodes, setNodes] = useState<GraphNodeLayout[]>([]);
+	const [rows, setRows] = useState<GraphRowModel[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [hasMore, setHasMore] = useState(true);
 	// 布局遗留状态（分页增量续算）
@@ -141,35 +101,35 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 			loadingRef.current = true;
 			setLoading(true);
 			try {
-				const r = (await shell.invoke('git:logGraph', PAGE_SIZE, page * PAGE_SIZE, rootKey)) as {
+				const r = (await shell.invoke('git:logGraph', PAGE_SIZE, page * PAGE_SIZE, refFilter ?? '', rootKey)) as {
 					ok?: boolean;
 					commits?: GraphCommit[];
 				};
 				const list = Array.isArray(r?.commits) ? r.commits : [];
-				const { nodes: nextNodes, state } = layoutGraph(list, layoutStateRef.current);
+				const { rows: nextRows, state } = layoutGraph(list, layoutStateRef.current);
 				layoutStateRef.current = state;
 				pageRef.current = page;
 				setCommits((prev) => (page === 0 ? list : [...prev, ...list]));
-				setNodes((prev) => (page === 0 ? nextNodes : [...prev, ...nextNodes]));
+				setRows((prev) => (page === 0 ? nextRows : [...prev, ...nextRows]));
 				setHasMore(list.length >= PAGE_SIZE);
 			} finally {
 				loadingRef.current = false;
 				setLoading(false);
 			}
 		},
-		[shell, rootKey],
+		[shell, rootKey, refFilter],
 	);
 
-	/** 挂载/换根：重置并加载首页 */
+	/** 挂载/换根/换引用过滤：重置并加载首页 */
 	useEffect(() => {
 		layoutStateRef.current = EMPTY_GRAPH_STATE;
 		pageRef.current = 0;
 		setCommits([]);
-		setNodes([]);
+		setRows([]);
 		setHasMore(true);
 		setExpandedHash(null);
 		void loadPage(0);
-	}, [shell, rootKey, loadPage]);
+	}, [shell, rootKey, refFilter, loadPage]);
 
 	/** 保活挂载：视图重新可见（active false→true）时重置分页并重拉首页（保留行展开态） */
 	const prevActiveRef = useRef(active);
@@ -182,6 +142,26 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 		}
 		prevActiveRef.current = active;
 	}, [active, loadPage]);
+
+	/** 已加载历史中的引用集合（画布引用选择器数据源；分支 → 远端 → 标签排序） */
+	const loadedRefs = useMemo(() => {
+		const map = new Map<string, GraphCommitRef>();
+		for (const commit of commits) {
+			for (const ref of commit.refs) {
+				const key = `${ref.kind}:${ref.name}`;
+				if (!map.has(key)) {
+					map.set(key, ref);
+				}
+			}
+		}
+		const order: Record<GraphCommitRef['kind'], number> = { branch: 0, remote: 1, tag: 2 };
+		return Array.from(map.values()).sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name));
+	}, [commits]);
+
+	/** 引用集合变化时上抛（供画布工具栏的引用选择器使用） */
+	useEffect(() => {
+		onRefsChange?.(loadedRefs);
+	}, [loadedRefs, onRefsChange]);
 
 	/** 滚动触底续页 */
 	const handleScroll = useCallback(() => {
@@ -232,15 +212,6 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 		},
 		[expandedHash, shell, rootKey, onActionError, t],
 	);
-
-	/** 提交行信息（相对时间简化为日期） */
-	const dateLabel = (ts: number): string => {
-		if (!ts) {
-			return '';
-		}
-		const d = new Date(ts * 1000);
-		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-	};
 
 	/** cherry-pick / revert / 签出等提交动作（冲突降级为错误提示引导终端处理；异常统一提示） */
 	const runCommitAction = useCallback(
@@ -330,13 +301,18 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 		[commitMenu, t, toggleDetail, runCommitAction, copyCommitField, commits],
 	);
 
-	const rows = useMemo(() => commits.map((c, i) => ({ commit: c, node: nodes[i] })).filter((r) => r.node), [commits, nodes]);
+	/** 行内「⋯」按钮：以按钮位置打开提交级动作菜单 */
+	const openCommitMenu = useCallback((e: ReactMouseEvent, hash: string) => {
+		const target = e.currentTarget as HTMLElement;
+		const rect = target.getBoundingClientRect();
+		setCommitMenu({ x: rect.left, y: rect.bottom + 2, hash });
+	}, []);
 
 	// info 虚拟滚动：仅渲染视口窗口行（长历史列表不再整表铺 DOM）；展开详情随行渲染，measureElement 动态测高
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => ROW_H,
+		estimateSize: () => 22,
 		overscan: OVERSCAN,
 	});
 
@@ -344,13 +320,17 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 		<div className="ref-scm-graph">
 			<div className="ref-scm-graph-scroll" ref={scrollRef} onScroll={handleScroll}>
 				{/* info 待拉取/待推送分组（领先/落后提交；与上游同步后由 signal 重取） */}
-				<ScmIncomingOutgoing
-					shell={shell}
-					rootKey={rootKey}
-					historyViewMode={historyViewMode}
-					onOpenCommitFile={onOpenCommitFile}
-					reloadSignal={sync ? sync.ahead + sync.behind : undefined}
-				/>
+				{showIncoming || showOutgoing ? (
+					<ScmIncomingOutgoing
+						shell={shell}
+						rootKey={rootKey}
+						historyViewMode={historyViewMode}
+						onOpenCommitFile={onOpenCommitFile}
+						reloadSignal={sync ? sync.ahead + sync.behind : undefined}
+						showIncoming={showIncoming}
+						showOutgoing={showOutgoing}
+					/>
+				) : null}
 				{rows.length === 0 && loading ? (
 					/* 首次加载：骨架屏占位（圆角卡 + 呼吸灰条） */
 					<div className="ref-scm-graph-skeleton">
@@ -366,7 +346,11 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 				{rows.length > 0 ? (
 					<div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
 						{virtualizer.getVirtualItems().map((vi) => {
-							const { commit, node } = rows[vi.index]!;
+							const row = rows[vi.index]!;
+							const commit = commits[vi.index];
+							if (!commit) {
+								return null;
+							}
 							return (
 								<div
 									key={commit.hash}
@@ -374,35 +358,13 @@ export const ScmGraphView = memo(function ScmGraphView({ shell, rootKey, active 
 									ref={virtualizer.measureElement}
 									style={{ transform: `translateY(${vi.start}px)`, position: 'absolute', width: '100%' }}
 								>
-									<div
-										className={`ref-scm-graph-row ${expandedHash === commit.hash ? 'is-expanded' : ''}`}
-										// info 键盘可达：Enter/Space 等价点击展开/收起（Space 阻止滚动默认行为）
-										role="button"
-										tabIndex={0}
-										onClick={() => void toggleDetail(commit.hash)}
-										onKeyDown={(e) => {
-											if (e.key === 'Enter' || e.key === ' ') {
-												e.preventDefault();
-												void toggleDetail(commit.hash);
-											}
-										}}
-										onContextMenu={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											setCommitMenu({ x: e.clientX, y: e.clientY, hash: commit.hash });
-										}}
-										// info 悬停展示完整提交信息（作者 + 日期 + subject + body）
-										title={`${commit.author} ${dateLabel(commit.date)}\n${commit.subject}${commit.body ? `\n\n${commit.body}` : ''}`}
-									>
-										<GraphLane node={node} />
-										<span className="ref-scm-graph-subject">{commit.subject}</span>
-										{commit.isHead ? <span className="ref-scm-graph-ref ref-scm-graph-ref--head">HEAD</span> : null}
-										{commit.refs.map((ref) => (
-											<span key={ref} className="ref-scm-graph-ref">{ref}</span>
-										))}
-										{/* 行内仅保留日期（窄面板腾出 subject 宽度；作者进悬停信息） */}
-										<span className="ref-scm-graph-meta">{dateLabel(commit.date)}</span>
-									</div>
+									<ScmGraphRow
+										commit={commit}
+										row={row}
+										expanded={expandedHash === commit.hash}
+										onToggle={(hash) => void toggleDetail(hash)}
+										onOpenMenu={openCommitMenu}
+									/>
 									{expandedHash === commit.hash ? (
 										<div className="ref-scm-graph-detail">
 											{/* 完整提交消息（多行 pre-wrap 展示） */}

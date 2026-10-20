@@ -37,13 +37,6 @@ export const mockSettings = {
   agent: {},
   /** Bot 集成 */
   bots: { integrations: [] },
-  /** 编辑器设置 */
-  editor: {
-    fontSize: 14,
-    tabSize: 2,
-    wordWrap: true,
-    minimap: false,
-  },
   /** 自动更新设置（SettingsAutoUpdatePanel 消费） */
   autoUpdate: {
     enabled: true,
