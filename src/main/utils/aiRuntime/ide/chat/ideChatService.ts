@@ -122,6 +122,7 @@ import {
 } from './ideRoleModels';
 // info 能力工具（外置浏览器 / 电脑操作）：注册计划、审批分档与结果转译
 import {
+  describeCapabilityAction,
   isReadOnlyCapabilityCall,
   resolveCapabilityToolPlan,
   toModelToolContent,
@@ -8148,13 +8149,15 @@ export async function buildIdeToolSet(
                         : {}),
                       ...req,
                     }),
-                  toolName: 'browser',
-                  // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
-                  ...(interaction.agentId
-                    ? { agentId: interaction.agentId }
-                    : {}),
-                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
-                }));
+                    toolName: 'browser',
+                    // info 可读动作摘要：审批卡展示「点击元素」等语义，而非原始工具名
+                    detail: describeCapabilityAction('browser', input),
+                    // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                  }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
             interaction.notifyUserRejection?.();
@@ -8202,13 +8205,15 @@ export async function buildIdeToolSet(
                         : {}),
                       ...req,
                     }),
-                  toolName: 'computer',
-                  // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
-                  ...(interaction.agentId
-                    ? { agentId: interaction.agentId }
-                    : {}),
-                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
-                }));
+                    toolName: 'computer',
+                    // info 可读动作摘要：审批卡展示「点击」「输入文本」等语义，而非原始工具名
+                    detail: describeCapabilityAction('computer', input),
+                    // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                    ...(interaction.agentId
+                      ? { agentId: interaction.agentId }
+                      : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                  }));
           if (!approved) {
             // info 用户拒绝计入连续失败（错误上限门数据源）
             interaction.notifyUserRejection?.();

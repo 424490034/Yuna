@@ -54,8 +54,8 @@ export interface CapabilityToolSession {
   getSessionId(): string;
   /** 活跃模型名（分档挂点） */
   getActiveModelString?(): string | undefined;
-  /** 输出产物分配（超限文本落盘） */
-  allocateOutputArtifact?(kind: string): Promise<{ path: string; id: string } | undefined>;
+  /** 输出产物分配（长输出溢出的全文落盘位置；可经 artifact:// 引用回读） */
+  allocateOutputArtifact?(kind: string): Promise<{ id?: string; path?: string } | undefined>;
 }
 
 /** 上游能力返回的原始结果形状 */

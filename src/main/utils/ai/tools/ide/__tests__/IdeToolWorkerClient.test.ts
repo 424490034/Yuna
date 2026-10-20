@@ -91,6 +91,22 @@ describe('IdeToolWorkerClient 生命周期', () => {
     await expect(second).rejects.toThrow(/code=1/);
   });
 
+  it('连续两次超时即回收 worker（挂死脚本无法取消时的自愈）', async () => {
+    const { worker } = createMockOmpWorker();
+    const client = makeClient(worker, { defaultCallTimeoutMs: 30 });
+    await handshake(worker, client);
+    // info 第一次超时：仅拒绝本次调用，不回收 worker
+    await expect(
+      client.call({ sessionKey: 's1', cwd: 'D:\\w', tool: 'read', params: {} }),
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(worker.isKilled()).toBe(false);
+    // info 第二次超时：判定 worker 可能被死循环脚本挂死 → 回收进程
+    await expect(
+      client.call({ sessionKey: 's1', cwd: 'D:\\w', tool: 'read', params: {} }),
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(worker.isKilled()).toBe(true);
+  });
+
   it('崩溃后下次调用自动重启（重新 spawn + 重新握手）', async () => {
     const { worker } = createMockOmpWorker();
     let spawns = 0;

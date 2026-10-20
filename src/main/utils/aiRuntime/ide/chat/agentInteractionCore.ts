@@ -13,6 +13,8 @@ export type InteractionApprovalRequest = {
   toolName: string;
   command?: string;
   path?: string;
+  /** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
+  detail?: string;
 };
 
 /** 用户输入问题（与渲染层 AgentUserInputQuestion 一致） */
@@ -385,6 +387,8 @@ export function waitToolApproval(params: {
   toolName: string;
   command?: string;
   path?: string;
+  /** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
+  detail?: string;
   /** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
   agentId?: string;
   /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
@@ -402,6 +406,7 @@ export function waitToolApproval(params: {
       toolName: params.toolName,
       ...(params.command ? { command: params.command } : {}),
       ...(params.path ? { path: params.path } : {}),
+      ...(params.detail ? { detail: params.detail } : {}),
     };
     // info 提升为活门：emit 审批请求 + 注册等待器 + 快照登记
     const activate = () => {

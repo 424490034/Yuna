@@ -6,6 +6,8 @@ export type ToolApprovalPayload = {
 	toolName: string;
 	command?: string;
 	path?: string;
+	/** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
+	detail?: string;
 	/** 子任务审批标识（存在时标题下方展示「来自子任务」副标题） */
 	agentId?: string;
 	/** true=恢复态门（重启后无活 waiter，可两段式续跑） */
@@ -78,11 +80,13 @@ export function ToolApprovalInlineCard({
 		payload.toolName === 'run_command' ||
 		payload.toolName === 'terminal' ||
 		payload.toolName === 'debug';
-	const body = isShellTool
-		? (payload.command ?? payload.toolName)
-		: payload.path
-			? `${payload.toolName}: ${payload.path}`
-			: payload.toolName;
+	const body = payload.detail
+		? payload.detail
+		: isShellTool
+			? (payload.command ?? payload.toolName)
+			: payload.path
+				? `${payload.toolName}: ${payload.path}`
+				: payload.toolName;
 
 	return (
 		<div

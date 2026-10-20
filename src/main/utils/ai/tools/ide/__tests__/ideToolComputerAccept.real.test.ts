@@ -8,7 +8,7 @@
  * 目标应用：字符映射表（经典 Win32 窗口，自带文本框，可安全输入与清理）
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -81,6 +81,14 @@ function parseJsonPayload(result: unknown): Record<string, unknown> {
 		}
 	}
 	return {};
+}
+
+/** 从能力结果提取文本内容（文本块拼接） */
+function resultText(result: unknown): string {
+	const shaped = result as { content?: Array<{ text?: string }> } | null;
+	return (shaped?.content ?? [])
+		.map((block) => block.text ?? '')
+		.join('\n');
 }
 
 maybe('电脑操作实机验收', () => {
@@ -222,5 +230,21 @@ maybe('电脑操作实机验收', () => {
 		expect(Array.isArray(windows)).toBe(true);
 		expect(windows.length).toBeGreaterThan(0);
 		expect(windows.some((item) => item.title.includes(TARGET_WINDOW_TITLE))).toBe(true);
+	});
+
+	it('长输出溢出：截断后全文落盘并给出 artifact 引用', async () => {
+		// info 上游对超限的脚本打印输出做头尾采样并落盘全文（artifact://<id>），产物可经 IDE 的 artifact 解析器回读
+		const result = await callComputer({
+			action: 'run',
+			code: `console.log('${'x'.repeat(200_000)}');`,
+		});
+		const text = resultText(result);
+		expect(text).toContain('artifact://');
+		const artifactId = /artifact:\/\/(\d+)/.exec(text)?.[1];
+		expect(artifactId).toBeTruthy();
+		// info 产物落在工作区 .yuna/shell-output 下（与主进程溢出落盘同源）
+		const artifactFile = join(cwd, '.yuna', 'shell-output', `${artifactId}.computer-original.log`);
+		expect(existsSync(artifactFile)).toBe(true);
+		expect(statSync(artifactFile).size).toBeGreaterThanOrEqual(200_000);
 	});
 });
