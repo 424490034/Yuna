@@ -97,12 +97,14 @@ status: draft
 1. 样式必须走 `.yuna-scope` 作用域副本，**禁止原样引入** 8 个 CSS。
 2. CSS 变量选择器改写到面板根节点承载 data 属性，**不修改主应用 `html`**。
 3. 嵌入组合**禁用**四个自 import CSS 的壳组件（`AppMainWorkspace / EditorMainPanel / AppWorkspaceWelcome / EditorLeftSidebar`）。
-4. 域行为通过**委托旧 `aiRuntime/agents/*`** 保留，禁止本期重写域 prompt。
+4. 域行为**在 yuna 内核侧重建**（不委托旧 `aiRuntime/agents/*`）；重建范围经核证仅 terminal 提示词/工具 + wallpaper 提示词/5 工具，**与 plan 模式零耦合**。
 5. 插槽为**可选 props**，不改 yuna 既有渲染路径（IDE 侧行为不回退）。
 6. yuna 组件内部请求沿用其自身 axios 封装（`packages/ide/src/config/setupAxios`），不强制迁移 `useRequest`（跨包引用例外，记入规范豁免说明）。
 7. 主进程逻辑 TDD + Jest；渲染层新文件 ≤250 行、中文行前注释、styled-components、禁 any。
 8. 历史会话不迁移（直接丢弃）。
 9. **严禁 mock / 占位实现**（项目规则）。
+10. 旧体系清退遵守**保留清单**（design.md 决策 8.2）：`codeCli/**`、`gateway/**`、`observability/**`、`channels/**`、`edge/edgeIpc/**`、`runtimes/dsh/**` 不得随旧内核删除。
+11. 删除浏览器自动化栈前，先在 yuna `playwrightTool.ts` 补齐 `drag` 与 `dialog` 两个 action（能力缺口，design.md 决策 8.3）。
 
 ## 4. 需求澄清结论
 
@@ -112,12 +114,13 @@ status: draft
 | 替换 UI 来源 | 沿用 editor 右侧对话框（`AgentChatPanel`）替换现有 AI 侧边栏 |
 | 操作台设计 | 直接使用 agent 页面的「项目 + 对话框」设计与操作（`AgentLeftSidebar + AgentAgentCenterColumn`） |
 | 组件引入方式 | **直接 import packages/ide**（单份维护） |
-| 内核路线 | **统一走 yuna 内核 + 按 featureType 委托域 agent** |
-| 管理页范围 | **只动操作台 + 各 AI 侧边栏**，13 个管理页不动 |
+| 内核路线 | **全量 yuna 内核**（不委托旧域 agent），旧 AI 体系（claude 内核 + FeatureAgents + 旧流式核心 + 旧 subagent + edgePlaywright）**整体退役** |
+| 管理页范围 | **只动操作台 + 各 AI 侧边栏**，13 个管理页不下线但需切数据源 |
 | 必须保留能力 | 终端三模式 + 快照；壁纸/桌面快捷指令；知识库/技能/联网开关 |
-| Edge 操作 | **改为 yuna 内置浏览器操作**（截图 + 标签上下文） |
+| Edge 操作 | **改为 yuna 内置浏览器操作**（截图 + 标签上下文）；旧 edgePlaywright 栈退役前需补 `drag` / `dialog` action |
 | 点选元素交互 | **本期截图替代，点选二期** |
 | 历史会话 | **不考虑，直接丢弃** |
+| 旧 plan 模式 | 渲染层随 `ai/shared` 清退；主进程 plan 契约随 FeatureAgents 退场；**terminal/wallpaper 与 plan 零耦合**，无需为域重建 plan 逻辑 |
 
 ## 5. 架构设计
 
@@ -136,10 +139,14 @@ status: draft
 │  axiosInstance + NodeIPCServerUrl → nodeServer ideAsync         │
 │  payload: { ...chat:send, featureType, featureContext }         │
 ├─ 内核层（主进程 src/main）─────────────────────────────────────┤
-│  chatRpc.ts ── featureType 路由                                  │
-│    ├─ terminal / wallpaper → 委托 aiRuntime/agents/<domain>     │
-│    └─ browser / app        → aiRuntime/ide/chat 常规轮次         │
-│         （turnContext 组装 featureContext：快照/标签/截图）       │
+│  chatRpc.ts ── featureType 路由（全部走 ide 轮次）                 │
+│    featureContext 经 turnContext 组装进轮次：快照/标签/截图/快捷指令  │
+│    terminal 的 claude/opencode 模式 → yuna ACP（codeCliAcp）        │
+│    域行为（terminal 提示词+工具 / wallpaper 提示词+5 工具）在 ide 侧重建│
+├─ 旧体系退场（design.md 决策 8）────────────────────────────────┤
+│  删除：runtimes/claudeCode(39) / FeatureAgents(≈20) / edgePlaywright(35)│
+│        core/stream 旧流式核心 / 旧 subagent(15) / 旧 nodeServer 路由(15)│
+│  保留：codeCli / gateway / observability / channels / edgeIpc / dsh │
 └──────────────────────────────────────────────────────────────┘
      持久化统一：ideAsync thread（旧会话丢弃）
 ```
@@ -193,7 +200,7 @@ status: draft
 
 **Provider 依赖清单**（P1 落位时以 `useAgentChatPanelProps` + `AgentChatPanel` 实际 import 闭包为准，预置）：I18nContext、streamingStore（模块单例）、ComposerActionsContext、appShellContexts 中面板实际用到的 `useAppShellChromeCore/GitFiles/GitMeta`——若触发 shell 依赖，按"以 props 替代 context"方式在适配层补默认值。
 
-### 5.4 内核层接口草案
+### 5.4 内核层接口草案（全量 yuna 内核）
 
 ```ts
 // chat:send payload 扩展
@@ -209,16 +216,22 @@ interface FeatureEnvelope {
 }
 
 // chatRpc 路由（新增，TDD）
-// featureType ∈ {terminal, wallpaper} → delegateAgentTurn(domain, turnPayload)
-//   复用 aiRuntime/agents/<domain> 的系统提示与工具行为，
-//   会话持久化/流式事件仍走 ide chat 的 pushIdeChatEvent 通道
-// featureType ∈ {browser, app} → runIdeChatTurn（featureContext 进 turnContext）
+// 全部 featureType → runIdeChatTurn（featureContext 经 turnContext 组装进轮次）
+// terminal 的 claude/opencode 模式 → yuna ACP（codeCliAcp）接管
 ```
 
+**域行为重建范围（经核证，域与 plan 模式零耦合）**：
+
+| 域 | 待迁移内容 | 目标落点 | 工作量 |
+|---|---|---|---|
+| terminal | 三模式系统提示词（`agents/terminal/prompts/{resident,claude,opencode}_prompt.md`）+ cwd/terminalTitle 上下文拼接 + `terminalTools`（10.5KB）+ `terminalIpcBridge`（7KB，取快照） | ide 侧 systemPrompt 片段 + ide 工具集（参照 `buildIdeToolSet()` 注入方式）；快照复用既有 `terminalSnapshot` 管线 | 2~3 天 |
+| wallpaper | 系统提示词（`agents/wallpaper/prompts/system_prompt.md`）+ 5 个壁纸工具（`ai/tools/wallpaper/*`，**实现不随旧体系退场**，只需在 ide 工具集注册） | ide 侧 systemPrompt 片段 + ide 工具集注册 | 1~2 天 |
+| browser | 旧 `edgePlaywright` 10 工具 → yuna `playwrightTool` action 体系；**先补 `drag` / `dialog` 两个缺口 action** | `aiRuntime/ide/browser/playwrightTool.ts` | 2~3 天 |
+
 设计要点（P0 定稿）：
-- 委托轮次的**流式事件形状**必须与 ide chat 一致（渲染层只认 yuna 事件流）；
 - `featureContext` 白名单解析参照 `chatRpc` 现有 `parseKnowledgeBaseIds` 模式；
-- 终端三模式中 claude/opencode 走 yuna ACP 原生（不委托），resident 模式按 featureType=terminal 委托。
+- 旧 `executionMode`（app/terminal: `default｜plan`；edge: `auto｜explore｜ask`）与 `planModelId` / `smallModelId` 随 FeatureAgents 退场，**不为 terminal/wallpaper 重建**；FeatureSettings 的执行模式下拉改映射到 yuna 的计划流程（`planDraftCore` / `PlanReviewPanel`）或下线该项；
+- 旧 plan 渲染层（`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool`）随 `ai/shared` 删除。
 
 ### 5.5 数据层
 
@@ -226,16 +239,29 @@ interface FeatureEnvelope {
 - 新会话统一 `useThreads` / `useThreadActions`（yuna）→ `ideAsync` thread 持久化；
 - 旧 IPC 流通道 `edge-ai-stream:*` 及 `IpcChatTransport` 随清退移除（`SSEChatTransport` 等若仅被四入口使用一并删除；被管理页引用的保留）。
 
+### 5.6 旧体系退役（详见 design.md 决策 8）
+
+| 组 | 删除对象 | 规模 | 前置条件 |
+|---|---|---|---|
+| G1 | `runtimes/claudeCode/**` | 39 文件 ~900KB | OpenClaw 渠道 claude 后端已切 ACP；`registerDrivers` 移除该 driver |
+| G2 | `agents/{6 域 agent, createFeatureAgent, shared/*, app,desktop,terminal,wallpaper}` | ~20 文件 ~100KB | terminal/wallpaper 域行为已在 ide 侧重建并验收 |
+| G3 | `agents/edge/edgePlaywright/**` + `agents/agents/subagents/**` + `agents/builtin/**` | ~50 文件 ~450KB | yuna browser 已补 `drag`/`dialog`；yuna 自有 subagent 体系验收通过 |
+| G4 | `core/stream/**` + `nodeServer/server/ai/{featureAgent,subagent,agentSession*,sessions,unifiedStreamChat}` + `nodeServer/server/edge/ai/*` | ~25 文件 | `gateway` / `observability` / `mcp` 等共用方逐个确认后摘除引用 |
+
+**保留清单**（不得随 G1-G4 误删）：`aiRuntime/codeCli/**`、`nodeServer/server/ai/codeCli/**`（yuna 共用）、`aiRuntime/gateway/**`、`aiRuntime/observability/**`、`aiRuntime/mcp/**`、`aiRuntime/core/{session,sessionManager,tools,types,chatStreamAdapter,memory,skills}`、`nodeServer/server/channels/**`、`agents/edge/edgeIpc/**`（Edge 浏览器本体）、`aiRuntime/runtimes/dsh/**`。
+
 ## 6. 分阶段实施计划
 
 | 阶段 | 内容 | 工期 | 门禁 |
 |---|---|---|---|
-| **P0 Spike** | ① CSS 作用域化脚本跑通 5 项验证清单；② `AgentChatPanel` 挂进终端抽屉 PoC（含 I18n/Provider 包装）；③ `featureType` 委托接口设计定稿 | 1~2 周 | 四项污染检测全绿 + PoC 面板可用；**决策门禁，未过不进 P1** |
+| **P0 Spike** | ① CSS 作用域化脚本跑通 5 项验证清单；② `AgentChatPanel` 挂进终端抽屉 PoC（含 I18n/Provider 包装）；③ `featureType` payload/事件契约定稿；④ **退役面确认清单**（G1-G4 逐组的引用方与删除前置）；⑤ yuna browser `drag`/`dialog` 缺口确认；⑥ OpenClaw 渠道 claude→ACP 切换路径确认 | 1~2 周 | 四项污染检测全绿 + PoC 面板可用 + 退役面清单签字；**决策门禁，未过不进 P1** |
 | **P1 组件落位** | 4 插槽实现；三侧边栏适配器改写；操作台重建（`AgentLeftSidebar + AgentAgentCenterColumn`）；快捷指令移植 | 2 周 | 四入口 UI 达标；IDE 侧回归无变化 |
-| **P2 域管道** | `chatRpc` payload + 路由 + 委托实现（TDD）；终端快照/壁纸快捷指令/浏览器截图+标签上下文接入；模型选择对表（新面板读 yuna 设置） | 2~3 周 | 各域上下文端到端联调通过 |
-| **P3 操作台打磨** | 「项目 + 对话」交互细节（新建/切换/重命名/删除线程，空态）、loading 态、错误态 | 1~2 周 | 与 IDE 操作一致性验收 |
-| **P4 清退** | 删 `components/ai/shared` 与四入口旧实现；清理 31 个引用文件；失效测试迁移/删除；全量回归 | 1~2 周 | typecheck / lint / jest 全绿 |
-| **合计** | | **7~11 周** | |
+| **P2 域管道 + 域行为重建** | `chatRpc` payload + 路由 + 事件契约（TDD）；terminal 提示词/工具迁 ide（2~3 天）；wallpaper 提示词/5 工具接入（1~2 天）；浏览器 `drag`/`dialog` 补齐（2~3 天）；OpenClaw 渠道 ACP 切换（2~3 天）；终端快照/壁纸快捷指令/浏览器截图+标签上下文接入；模型选择对表 | 2~3 周 | 各域上下文端到端联调通过；域行为对表逐条验收 |
+| **P3 操作台打磨** | 「项目 + 对话」交互细节（新建/切换/重命名/删除线程，空态）、loading 态、错误态；13 管理页切数据源（AgentManager / FeatureSettings / TraceSettings） | 1~2 周 | 与 IDE 操作一致性验收；管理页无失效入口 |
+| **P4 清退** | 渲染层：删 `components/ai/shared` + 四入口旧实现 + 31 个引用文件清理；主进程：按 G1→G4 顺序删除旧内核/旧域 agent/旧流式核心/旧 subagent/旧路由；失效测试迁移/删除；全量回归 | 3~4 周 | typecheck / lint / jest 全绿；保留清单零误删 |
+| **合计** | | **11~16 周** | |
+
+> 工期构成说明：域行为重建仅 +3~5 天（域与 plan 模式零耦合）；**大头在 P4 清退面扩大**（G1-G4 约 130+ 文件、~1.5MB 死代码）与 P2 的浏览器动作补丁 / OpenClaw 渠道切换。
 
 ## 7. 风险与缓解
 
@@ -243,15 +269,22 @@ interface FeatureEnvelope {
 |---|---|---|---|
 | R1 | CSS 作用域化后仍有类名/层叠残留冲突（与 Tailwind、openclaw globals.css） | 中 | P0 交集比对脚本前置；预留 3~5 天缓冲 |
 | R2 | `AgentChatPanel` 实际 import 闭包触发未预见的 shell 依赖（appShellContexts 等） | 中 | P0 PoC 即验证；以 props 替代 context 的补丁点在适配层，不改 yuna |
-| R3 | 委托轮次流式事件形状与 ide chat 不一致导致渲染层异常 | 中 | P0 接口设计先定事件契约；委托实现 TDD |
+| R3 | 全量 yuna 内核后 terminal/wallpaper 域行为与旧实现存在行为差异 | 中 | P0 产出域行为对表清单（提示词/工具/上下文注入逐条）；P2 逐条验收 |
 | R4 | 面板内 antd 实例继承主应用主题与 yuna 覆盖叠加出混合外观 | 低 | `.yuna-scope .ant-*` 前缀天然只作用面板内实例；P0 核对观感 |
-| R5 | 双配置并存：13 管理页用 openclaw 配置体系，新面板读 yuna 设置 | 低 | P2 明确"新面板模型/知识库选择读 yuna 设置"，管理页不动（已确认范围） |
-| R6 | 旧测试（98 个）随清退失去回归网 | 中 | P1/P2 按插槽、委托路由、域上下文补新 Jest 用例 |
+| R5 | 双配置并存：13 管理页用 openclaw 配置体系，新面板读 yuna 设置 | 低 | P2 明确"新面板模型/知识库选择读 yuna 设置"；P3 逐页切数据源 |
+| R6 | 旧测试（98 个 + 主进程旧体系测试）随清退失去回归网 | 中 | P1/P2 按插槽、事件契约、域行为补新 Jest 用例；G1-G4 每组删除前跑全量 |
 | R7 | 被替换入口之外仍引用 ai/shared 的文件（31 个中含 terminalIntegration、edgeElectron 等） | 中 | P4 前先做引用分层：仅类型/工具引用的逐个切断，管理页引用的保留对应子集 |
+| R8 | **OpenClaw 渠道（对外能力）**的 claude 后端依赖 `runtimes/claudeCode` driver，删除后渠道 agent 失效 | 高 | P0 确认切换路径（openclaw 已有 `acp/{sendPrompt,loadSession,respondPermission,cancelSession}` 路由可承接）；P2 完成切换并做渠道端到端验证 |
+| R9 | **浏览器能力缺口**：yuna `playwrightTool` 无 `drag` / `dialog` action，删旧栈即丢拖拽与原生弹窗处理 | 高 | P2 先补两个 action（+2~3 天）再执行 G3 删除；缺口未补不得删 `edgePlaywright` |
+| R10 | 清退误删共用底座（`codeCli` / `gateway` / `observability` / `channels` / `edgeIpc` / `dsh`） | 高 | design.md 决策 8.2 保留清单写入删除脚本前置检查（按 import 图自动校验） |
+| R11 | `core/stream` 旧流式核心的共用方（`gateway/adapters`、`mcp/McpClientRuntime`、`observability/AiTurnTrace`、`nodeServer/server/channels`）未逐个摘净 | 中 | G4 删除前用 import 图扫描列出全部引用方，逐个改为 yuna 通道或保留 |
 
 ## 8. 测试与验收
 
-- **主进程（TDD）**：`featureType` 路由与委托、`featureContext` 白名单解析、流式事件契约——先测后码，Jest。
+- **主进程（TDD）**：`featureType` 路由、`featureContext` 白名单解析、流式事件契约、域提示词组装、ide 工具集注册（wallpaper 5 工具 / terminal 工具）——先测后码，Jest。
 - **渲染层**：插槽注入行为（4 插槽各有渲染断言）；作用域样式脚本的产物快照测试（选择器前缀、重置剥离）；四入口适配器 smoke 测试。
-- **回归**：IDE 侧（yuna 自有 169 测试）必须全绿——确保插槽改造不回退；主应用既有测试全绿。
-- **人工验收**（对照 Success Criteria 1-7）：四入口视觉/操作、thread 互通、域能力（三模式/快照/快捷指令/截图+标签/知识库/技能/联网）、四项样式污染检测、清退完整性。
+- **yuna 侧**：`playwrightTool` 新增 `drag` / `dialog` action 的行为测试（对照旧 `pageDragTool` / `pageHandleDialogTool` 用例）。
+- **OpenClaw 渠道**：ACP 切换后渠道消息收发端到端用例（`nodeServer/server/channels/__tests__/ChannelAdapterListener.test.ts` 扩展）。
+- **回归**：IDE 侧（yuna 自有 169 测试）必须全绿；主应用既有测试全绿；G1-G4 每组删除后全量跑一次。
+- **人工验收**（对照 Success Criteria 1-7）：四入口视觉/操作、thread 互通、域能力（三模式/快照/快捷指令/截图+标签/知识库/技能/联网/拖拽/弹窗）、四项样式污染检测、清退完整性（保留清单零误删）。
+
