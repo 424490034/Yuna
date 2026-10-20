@@ -81,7 +81,8 @@ export type SettingsNavId =
 	| 'tools'
 	| 'indexing'
 	| 'autoUpdate'
-	| 'browser';
+	| 'browser'
+	| 'diagnostics';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
@@ -103,6 +104,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'tools',
 	'plan',
 	'team',
+	'diagnostics',
 ];
 
 
@@ -246,8 +248,9 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'autoUpdate', label: t('settings.nav.autoUpdate') },
 		{ id: 'browser', label: t('settings.nav.browser') },
 		{ id: 'tools', label: t('settings.nav.tools') },
-		{ id: 'plan', label: t('settings.nav.plan') },
-		{ id: 'team', label: t('settings.nav.team') },
+  { id: 'plan', label: t('settings.nav.plan') },
+  { id: 'team', label: t('settings.nav.team') },
+  { id: 'diagnostics', label: t('settings.nav.diagnostics') },
 	];
 }
 
@@ -1430,6 +1433,7 @@ export function SettingsPage({
 								{nav === 'browser' ? t('settings.title.browser') : null}
 								{nav === 'plan' ? t('settings.title.usage') : null}
 								{nav === 'team' ? t('settings.title.team') : null}
+				{nav === 'diagnostics' ? t('settings.title.diagnostics') : null}
 								{nav === 'bots' ? t('settings.title.bots') : null}
 								{nav === 'plugins' ? t('settings.title.plugins') : null}
 								{nav === 'languageServers' ? t('settings.title.languageServers') : null}
@@ -1783,11 +1787,6 @@ export function SettingsPage({
 									modelEntries={modelEntries}
 									modelProviders={modelProviders}
 								/>
-							</Suspense>
-						) : null}
-						{nav === 'agents' ? (
-							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsDiagnosticsPanel shell={shell} />
 							</Suspense>
 						) : null}
 
