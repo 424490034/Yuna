@@ -117,8 +117,6 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 首包预警决策响应通道：与 mistakeLimitRespond 同走 IdeChatRpc，未注册会落到 default 分支返回 null
   'agent:firstChunkGateRespond',
   'usageStats:get',
-  'prefixDump:getStatus',
-  'prefixDump:clear',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -399,6 +397,10 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'app:getPaths',
   'app:getVersion',
   'usageStats:pickDirectory',
+  // info 请求前缀诊断三通道：handler 在 workspaceRpc（选目录为对话框等待类，需 10min 超时）
+  'prefixDump:pickDirectory',
+  'prefixDump:getStatus',
+  'prefixDump:clear',
   'fs:listDir',
   'fs:readFile',
   'fs:readTextPreview',
@@ -430,6 +432,8 @@ const NATIVE_DIALOG_RPC_CHANNELS = new Set<string>([
   'workspace:pickFolder',
   'workspace:pickComposerImages',
   'usageStats:pickDirectory',
+  // info 请求前缀诊断目录选择：原生对话框挂起期间请求不可超时（同上 10min）
+  'prefixDump:pickDirectory',
   'fs:pickOpenFile',
   'fs:pickSaveFile',
 ]);
