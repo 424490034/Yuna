@@ -29,6 +29,9 @@ import { cp as cpAsync } from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { EXTRA_BUNDLED_PACKAGES } from './openclaw-bundle-config.mjs';
 import { patchExtensionOpenClawSelfImports } from './openclaw-self-import-patch.mjs';
+import { createRequire } from 'node:module';
+
+const { verifyPatchesApplied } = createRequire(import.meta.url)('./openclaw-patch-integrity.cjs');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -191,6 +194,19 @@ function cachedRealpath(path) {
 
 console.log('📦 正在打包 openclaw...');
 console.log('   输出目录:', OUTPUT);
+
+// 补丁生效断言：node_modules 中 openclaw 若未应用补丁（patch_hash 缺失或不一致），
+// 打包产物会携带未修复的代码（曾导致打包后 Gateway 因 schema 校验拒绝启动配置），
+// 在进入耗时打包流程前快速失败并给出修复指引
+const patchIntegrity = verifyPatchesApplied(ROOT);
+if (!patchIntegrity.ok) {
+  console.error('❌ pnpm 补丁未在 node_modules 中生效，禁止打包：');
+  for (const failure of patchIntegrity.failures) {
+    console.error(`   - ${failure.pkg}: ${failure.reason}`);
+  }
+  process.exit(1);
+}
+console.log('   ✅ pnpm 补丁完整性校验通过');
 
 // 缓存检查：如果依赖版本和打包脚本均未变化，跳过重复打包
 if (!FORCE_BUNDLE) {
