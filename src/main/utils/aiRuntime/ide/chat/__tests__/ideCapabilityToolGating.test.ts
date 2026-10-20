@@ -175,9 +175,9 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
   /** 用户拒绝回调计数 */
   const mockNotifyRejection = jest.fn();
 
-  /** 构造交互上下文（权限规则可配） */
+  /** 构造交互上下文（权限规则可配；none 表示不配任何规则） */
   function makeInteraction(
-    behavior: 'deny' | 'ask',
+    behavior: 'deny' | 'ask' | 'none' | 'allow',
     signal?: AbortSignal,
     toolName = 'computer',
   ): Parameters<typeof buildIdeToolSet>[2] {
@@ -195,7 +195,8 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
         shellPermissionMode: 'always',
         skipSafeShellCommandsConfirm: false,
         shouldAvoidPermissionPrompts: false,
-        toolPermissionRules: [{ behavior, toolName }],
+        toolPermissionRules:
+          behavior === 'none' ? [] : [{ behavior, toolName }],
       },
       notifyUserRejection: mockNotifyRejection,
     };
@@ -265,6 +266,61 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     });
     expect(result).toContain('error:');
     expect(mockWorkerCalls).toHaveLength(0);
+  });
+
+  it('无预授权规则时执行类动作逐次询问（不静默放行）', async () => {
+    // info 规格：无预授权规则时每个执行动作各自挂起询问，不因无规则而放行
+    // info 用「轮次已中止」模拟用户未答复：审批门立即按未批准结算
+    const controller = new AbortController();
+    controller.abort();
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none', controller.signal),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    const result = await tool.execute({
+      action: 'call',
+      chain: [{ method: 'click', args: [1, 2] }],
+    });
+    // info 未获批准时返回可读错误且不落到 worker
+    expect(result).toContain('error:');
+    expect(mockWorkerCalls).toHaveLength(0);
+  });
+
+  it('只读动作在无预授权规则时仍直接放行', async () => {
+    // info 只读动作不进审批门：能力探测直接执行
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const output = await tool.execute({ action: 'capabilities' });
+    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
+    expect(mockWorkerCalls).toHaveLength(1);
+  });
+
+  it('规则预授权放行执行动作（不挂审批门）', async () => {
+    // info 规格：权限规则对该工具配置为允许时，执行动作直接执行
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('allow'),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const output = await tool.execute({
+      action: 'call',
+      chain: [{ method: 'screenshot', args: [] }],
+    });
+    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
+    expect(mockWorkerCalls).toHaveLength(1);
   });
 
   it('浏览器执行类动作被权限规则拒绝：返回可读错误且不落到 worker', async () => {

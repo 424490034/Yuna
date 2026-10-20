@@ -3398,6 +3398,14 @@ function resolveToolGateDecision(
       ? { action: 'pass' }
       : { action: 'ask', reason: '用户未批准此次调试操作。' };
   }
+  if (toolName === 'computer' || toolName === 'browser') {
+    // info 能力工具默认逐次询问：桌面与浏览器操作作用于用户真实环境，无预授权规则时不静默放行
+    // info 规则优先级仍在上游判定（deny 拒绝 / allow 放行 / ask 询问），此处只补默认档
+    return {
+      action: 'ask',
+      reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
+    };
+  }
   return { action: 'pass' };
 }
 
