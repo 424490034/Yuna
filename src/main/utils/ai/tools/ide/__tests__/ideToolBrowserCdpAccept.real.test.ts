@@ -8,6 +8,7 @@
  * 目的：验证「复用系统 Chrome」通道（用户自己开着的浏览器）真实可用
  */
 import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -45,6 +46,41 @@ async function pickFreePort(): Promise<number> {
 			server.close(() => resolve(port));
 		});
 	});
+}
+
+/**
+ * 终止浏览器进程树（含渲染 / GPU 子进程）。
+ * info 只 kill 父进程会留下孤儿子进程持有 profile 锁，导致目录清理失败与内存累积。
+ */
+function killProcessTree(pid: number | undefined): void {
+	if (!pid) {
+		return;
+	}
+	try {
+		if (process.platform === 'win32') {
+			execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+			return;
+		}
+		process.kill(-pid, 'SIGKILL');
+	} catch {
+		try {
+			process.kill(pid, 'SIGKILL');
+		} catch {
+			// info 进程已退出时无需处理
+		}
+	}
+}
+
+/** 删除目录（失败时登记残留，不静默吞掉） */
+function removeDirWithReport(dirPath: string, label: string): void {
+	try {
+		rmSync(dirPath, { recursive: true, force: true });
+	} catch (error) {
+		// info 清理失败必须可见：残留目录会持续占用磁盘，且锁提示浏览器子进程仍在运行
+		process.stdout.write(
+			`[IDE-cdp-accept] ${label} 清理失败: ${error instanceof Error ? error.message : String(error)}\n`,
+		);
+	}
 }
 
 /** 等待（毫秒） */
@@ -175,6 +211,9 @@ maybe('外置浏览器 CDP 接入实机验收', () => {
 			[
 				`--remote-debugging-port=${cdpPort}`,
 				`--user-data-dir=${profile}`,
+				// info 接入链路与窗口模式正交：本用例只验证 CDP 接入，故用无头实例降低测试内存足迹
+				// info（有头窗口可见性由外置浏览器实机验收单独覆盖）
+				'--headless=new',
 				'--no-first-run',
 				'--no-default-browser-check',
 				'about:blank',
@@ -191,22 +230,13 @@ maybe('外置浏览器 CDP 接入实机验收', () => {
 
 	afterAll(async () => {
 		await callBrowser({ action: 'close', name: 'main' }).catch(() => undefined);
-		try {
-			browserProcess?.kill();
-		} catch {
-			/* 浏览器可能已退出 */
-		}
-		// info 等待浏览器进程释放配置文件句柄（Windows 文件锁）
-		await sleep(1500);
+		// info 终止整棵进程树：仅杀父进程会留下渲染/GPU 孤儿（持 profile 锁 + 占内存）
+		killProcessTree(browserProcess?.pid);
+		await sleep(1000);
 		await client.disposeSession(sessionKey).catch(() => undefined);
 		resetIdeToolWorkerClientForTests();
-		rmSync(cwd, { recursive: true, force: true });
-		// info 浏览器配置目录清理为尽力而为：残留文件锁不影响用例结论
-		try {
-			rmSync(profile, { recursive: true, force: true });
-		} catch {
-			/* 忽略文件锁导致的清理失败 */
-		}
+		removeDirWithReport(cwd, '工作区');
+		removeDirWithReport(profile, '浏览器 profile');
 	}, 30_000);
 
 	it('CDP 端点可达', async () => {
