@@ -239,29 +239,34 @@ interface FeatureEnvelope {
 - 新会话统一 `useThreads` / `useThreadActions`（yuna）→ `ideAsync` thread 持久化；
 - 旧 IPC 流通道 `edge-ai-stream:*` 及 `IpcChatTransport` 随清退移除（`SSEChatTransport` 等若仅被四入口使用一并删除；被管理页引用的保留）。
 
-### 5.6 旧体系退役（详见 design.md 决策 8）
+### 5.6 旧体系退役（详见 design.md 决策 8；已按 P0 三项实证调研修正）
 
 | 组 | 删除对象 | 规模 | 前置条件 |
 |---|---|---|---|
-| G1 | `runtimes/claudeCode/**` | 39 文件 ~900KB | OpenClaw 渠道 claude 后端已切 ACP；`registerDrivers` 移除该 driver |
-| G2 | `agents/{6 域 agent, createFeatureAgent, shared/*, app,desktop,terminal,wallpaper}` | ~20 文件 ~100KB | terminal/wallpaper 域行为已在 ide 侧重建并验收 |
-| G3 | `agents/edge/edgePlaywright/**` + `agents/agents/subagents/**` + `agents/builtin/**` | ~50 文件 ~450KB | yuna browser 已补 `drag`/`dialog`；yuna 自有 subagent 体系验收通过 |
-| G4 | `core/stream/**` + `nodeServer/server/ai/{featureAgent,subagent,agentSession*,sessions,unifiedStreamChat}` + `nodeServer/server/edge/ai/*` | ~25 文件 | `gateway` / `observability` / `mcp` 等共用方逐个确认后摘除引用 |
+| G1 | `runtimes/claudeCode/**` | 39 文件 ~900KB | `agentSession/**` 的 4 处 claudeCode 耦合先摘除（D3）；`registerDrivers` 移除该 driver |
+| G2 | 旧域 agent **聊天装配层**（6 个 `*AiAgent.ts` + `createFeatureAgent` + `featureAgentModelResolution` + `agents/shared/{featureAgent,featureChatParams}`）+ `nodeServer/server/{edge,terminal,wallpaper,desktop,app}/ai/chat.ts` 聊天路由 + `nodeServer/server/ai/{sessions,unifiedStreamChat,featureAgent,agentSession*,subagent}` 路由 | ~30 文件 | terminal/wallpaper 域行为已在 ide 侧重建并验收；`core/agentLifecycle` / `promptAssembler` / `toolExecutor` / `EdgeChatContextProvider` / `edgeSteerContinuation` 同步改造（D6） |
+| G3a | `agents/edge/edgePlaywright/tools/**`（10 个 page 工具）+ `promptTemplates.ts` + `elementContext.ts` | ~13 文件 | yuna `playwrightTool` 补齐 `drag` / `dialog`（P2-5）；`fill` vs 逐字 `type` 语义差异验证通过 |
+| G3b | `core/stream/**` **执行链**（StreamManager / ChatContextProvider / AgentChatContextProvider / dispatch / edgeSteerContinuation / listeners / lifecycle / pipeStreamLoop / compactReplay / chunkConverter 等） | ~30 文件 | 保留 `core/stream/types.ts`（3 处纯类型引用）；`nodeServer/server/edge/ai/{streamChat,streamInspect}` 随 G2 一并退场 |
+| G4 | `aiRuntime/mastra/**` 旧编排 + `agents/subagents` 的 Mastra 专属部分（`mastraAgentFactory` / `mastraToolAdapter` / `mastraProviderRegistry` / `mastraModelResolver`） | ~20 文件 | `gateway/proxyStream.ts` 摘除 `SystemAiAgent` 依赖（D5） |
 
-**保留清单**（不得随 G1-G4 误删）：`aiRuntime/codeCli/**`、`nodeServer/server/ai/codeCli/**`（yuna 共用）、`aiRuntime/gateway/**`、`aiRuntime/observability/**`、`aiRuntime/mcp/**`、`aiRuntime/core/{session,sessionManager,tools,types,chatStreamAdapter,memory,skills}`、`nodeServer/server/channels/**`、`agents/edge/edgeIpc/**`（Edge 浏览器本体）、`aiRuntime/runtimes/dsh/**`。
+**降级冻结（本期不删）**：`aiRuntime/agentSession/**`（除随 G1 摘除的 claudeCode 依赖外）、`agents/subagents` 注册表本体（`SkillService` + AgentManager 依赖）、`agents/{wallpaper,desktop}/*Tools` 与对应非聊天 AI 路由（壁纸分类/推荐/风格匹配、桌面整理/建议）、`agents/edge/edgePlaywright` 浏览器底座（`main.ts:39` import + `edge/settings.ts`）、`agents/edge/edgeIpc/**`。
+
+**必须保留**：`aiRuntime/codeCli/**` + `nodeServer/server/ai/codeCli/**`（yuna 共用，**实证不依赖 claudeCode**）、`aiRuntime/gateway/**`、`aiRuntime/observability/**`、`aiRuntime/mcp/**`、`aiRuntime/core/{session,sessionManager,tools,types,chatStreamAdapter,memory,skills}`、`nodeServer/server/channels/**`（OpenClaw 渠道，**实证不经过 claudeCode driver**）、`core/stream/types.ts`、`aiRuntime/runtimes/dsh/**`。
+
+> **可删面较初版收窄**：初版按目录整删估算 ~130+ 文件 / ~1.5MB；精确扫描后实际可删约 **60~70 文件 / ~1.1MB**（浏览器底座、subagent 注册表、工具集、codeCli、agentSession 主体均需保留或降级）。
 
 ## 6. 分阶段实施计划
 
 | 阶段 | 内容 | 工期 | 门禁 |
 |---|---|---|---|
-| **P0 Spike** | ① CSS 作用域化脚本跑通 5 项验证清单；② `AgentChatPanel` 挂进终端抽屉 PoC（含 I18n/Provider 包装）；③ `featureType` payload/事件契约定稿；④ **退役面确认清单**（G1-G4 逐组的引用方与删除前置）；⑤ yuna browser `drag`/`dialog` 缺口确认；⑥ OpenClaw 渠道 claude→ACP 切换路径确认 | 1~2 周 | 四项污染检测全绿 + PoC 面板可用 + 退役面清单签字；**决策门禁，未过不进 P1** |
+| **P0 Spike**（✅ 三项调研已完成，结论见 design.md 决策 8） | ① CSS 作用域化脚本跑通 5 项验证清单；② `AgentChatPanel` 挂进终端抽屉 PoC（含 I18n/Provider 包装）；③ `featureType` payload/事件契约定稿；④ **退役面确认清单**（已产出：G1-G4 + 降级冻结 + 保留清单）；⑤ yuna browser `drag`/`dialog` 缺口（**已确认：缺 2 个 + fill/type 语义差异 1 处**）；⑥ OpenClaw 渠道链路（**已确认：不经过 claudeCode driver，无需切换**） | 1~2 周 | 四项污染检测全绿 + PoC 面板可用；**决策门禁，未过不进 P1** |
 | **P1 组件落位** | 4 插槽实现；三侧边栏适配器改写；操作台重建（`AgentLeftSidebar + AgentAgentCenterColumn`）；快捷指令移植 | 2 周 | 四入口 UI 达标；IDE 侧回归无变化 |
-| **P2 域管道 + 域行为重建** | `chatRpc` payload + 路由 + 事件契约（TDD）；terminal 提示词/工具迁 ide（2~3 天）；wallpaper 提示词/5 工具接入（1~2 天）；浏览器 `drag`/`dialog` 补齐（2~3 天）；OpenClaw 渠道 ACP 切换（2~3 天）；终端快照/壁纸快捷指令/浏览器截图+标签上下文接入；模型选择对表 | 2~3 周 | 各域上下文端到端联调通过；域行为对表逐条验收 |
-| **P3 操作台打磨** | 「项目 + 对话」交互细节（新建/切换/重命名/删除线程，空态）、loading 态、错误态；13 管理页切数据源（AgentManager / FeatureSettings / TraceSettings） | 1~2 周 | 与 IDE 操作一致性验收；管理页无失效入口 |
-| **P4 清退** | 渲染层：删 `components/ai/shared` + 四入口旧实现 + 31 个引用文件清理；主进程：按 G1→G4 顺序删除旧内核/旧域 agent/旧流式核心/旧 subagent/旧路由；失效测试迁移/删除；全量回归 | 3~4 周 | typecheck / lint / jest 全绿；保留清单零误删 |
+| **P2 域管道 + 域行为重建** | `chatRpc` payload + 路由 + 事件契约（TDD）；terminal 提示词/工具迁 ide（2~3 天）；wallpaper 提示词/5 工具接入（1~2 天）；**yuna `playwrightTool` 补 `drag` + `dialog`（1~2 天）**；**`fill` vs 逐字 `type` 语义差异验证**；终端快照/壁纸快捷指令/浏览器截图+标签上下文接入；模型选择对表 | 2~3 周 | 各域上下文端到端联调通过；域行为对表逐条验收 |
+| **P3 操作台打磨 + 管理页切源** | 「项目 + 对话」交互细节；13 管理页切数据源（AgentManager / FeatureSettings / TraceSettings） | 1~2 周 | 与 IDE 操作一致性验收；管理页无失效入口 |
+| **P4 清退** | 渲染层：删 `components/ai/shared` + 四入口旧实现 + 31 个引用文件清理；主进程：按 G1→G2→G3a→G3b→G4 顺序删除，**每组删除前跑 import 图校验 + 全量测试**；降级冻结项补「已冻结」标记与文档登记 | 3~4 周 | typecheck / lint / jest 全绿；保留清单零误删 |
 | **合计** | | **11~16 周** | |
 
-> 工期构成说明：域行为重建仅 +3~5 天（域与 plan 模式零耦合）；**大头在 P4 清退面扩大**（G1-G4 约 130+ 文件、~1.5MB 死代码）与 P2 的浏览器动作补丁 / OpenClaw 渠道切换。
+> 工期构成：域行为重建 **+3~5 天**（域与 plan 零耦合）；浏览器缺口补丁 **+1~2 天**（较初版少）；大头仍是 **P4 清退面**（~60~70 文件 / ~1.1MB）与 P2 的域重建。**初版假设的「OpenClaw 渠道 claude→ACP 切换（2~3 天）」经实证取消**；**新增** agentSession 连带改造（D3）、gateway 摘 SystemAiAgent（D5）、core 共用模块改造（D6）三项工作（已含在 P2/P4 内）。
 
 ## 7. 风险与缓解
 
@@ -269,15 +274,19 @@ interface FeatureEnvelope {
 |---|---|---|---|
 | R1 | CSS 作用域化后仍有类名/层叠残留冲突（与 Tailwind、openclaw globals.css） | 中 | P0 交集比对脚本前置；预留 3~5 天缓冲 |
 | R2 | `AgentChatPanel` 实际 import 闭包触发未预见的 shell 依赖（appShellContexts 等） | 中 | P0 PoC 即验证；以 props 替代 context 的补丁点在适配层，不改 yuna |
-| R3 | 全量 yuna 内核后 terminal/wallpaper 域行为与旧实现存在行为差异 | 中 | P0 产出域行为对表清单（提示词/工具/上下文注入逐条）；P2 逐条验收 |
+| R3 | 全量 yuna 内核后 terminal/wallpaper 域行为与旧实现存在行为差异 | 中 | P0 产出域行为对表清单；P2 逐条验收（域与 plan 零耦合，重建面小） |
 | R4 | 面板内 antd 实例继承主应用主题与 yuna 覆盖叠加出混合外观 | 低 | `.yuna-scope .ant-*` 前缀天然只作用面板内实例；P0 核对观感 |
 | R5 | 双配置并存：13 管理页用 openclaw 配置体系，新面板读 yuna 设置 | 低 | P2 明确"新面板模型/知识库选择读 yuna 设置"；P3 逐页切数据源 |
-| R6 | 旧测试（98 个 + 主进程旧体系测试）随清退失去回归网 | 中 | P1/P2 按插槽、事件契约、域行为补新 Jest 用例；G1-G4 每组删除前跑全量 |
-| R7 | 被替换入口之外仍引用 ai/shared 的文件（31 个中含 terminalIntegration、edgeElectron 等） | 中 | P4 前先做引用分层：仅类型/工具引用的逐个切断，管理页引用的保留对应子集 |
-| R8 | **OpenClaw 渠道（对外能力）**的 claude 后端依赖 `runtimes/claudeCode` driver，删除后渠道 agent 失效 | 高 | P0 确认切换路径（openclaw 已有 `acp/{sendPrompt,loadSession,respondPermission,cancelSession}` 路由可承接）；P2 完成切换并做渠道端到端验证 |
-| R9 | **浏览器能力缺口**：yuna `playwrightTool` 无 `drag` / `dialog` action，删旧栈即丢拖拽与原生弹窗处理 | 高 | P2 先补两个 action（+2~3 天）再执行 G3 删除；缺口未补不得删 `edgePlaywright` |
-| R10 | 清退误删共用底座（`codeCli` / `gateway` / `observability` / `channels` / `edgeIpc` / `dsh`） | 高 | design.md 决策 8.2 保留清单写入删除脚本前置检查（按 import 图自动校验） |
-| R11 | `core/stream` 旧流式核心的共用方（`gateway/adapters`、`mcp/McpClientRuntime`、`observability/AiTurnTrace`、`nodeServer/server/channels`）未逐个摘净 | 中 | G4 删除前用 import 图扫描列出全部引用方，逐个改为 yuna 通道或保留 |
+| R6 | 旧测试（98 个 + 主进程旧体系测试）随清退失去回归网 | 中 | P1/P2 补新 Jest 用例；G1-G4 每组删除前跑全量 |
+| R7 | 被替换入口之外仍引用 ai/shared 的文件（31 个中含 terminalIntegration、edgeElectron 等） | 中 | P4 前做引用分层：仅类型/工具引用的逐个切断，管理页引用的保留对应子集 |
+| ~~R8~~ | ~~OpenClaw 渠道 claude 后端依赖 claudeCode driver~~ | — | **已作废（实证）**：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道仅用 `core/stream/types`（纯类型）+ `services/agentSessionRuntimeService`（空闲 TTL 会话登记，不执行）。**无需 ACP 切换** |
+| R9 | 浏览器能力缺口：yuna 无 `drag` / `dialog`；`fill` 与旧逐字 `type` 语义不同 | 中 | **P0 已确认 2 缺 1 差异**；P2 补两个 action（1~2 天）+ 语义差异验证；**未补齐不得删 G3a** |
+| R10 | 清退误删共用底座（codeCli / gateway / observability / channels / edgeIpc / dsh / core 公共模块 / **edgePlaywright 浏览器底座** / **壁纸桌面工具集**） | 高 | design.md 决策 8.2 保留清单 + 8.3 冻结清单写入删除前置校验（import 图自动核对） |
+| R11 | `core/stream` 执行链的共用方（`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts`、`edge/ai/streamInspect.ts`）需保留 `types.ts` | 中 | 删除执行链时保留 `core/stream/types.ts`（或把 ChatChunk 等类型上移 `core/types.ts`） |
+| R12 | `gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 删域 agent 会打断 OpenClaw 网关 | 高 | D5：先给 gateway 换 yuna 等价链路或裁剪旧分支，再执行 G2 |
+| R13 | 旧 subagent 体系被 `SkillService` / AgentManager / Mastra 三方耦合 → 整删会打断技能与子代管理 | 高 | D4：仅删 Mastra 专属部分；注册表本体降级冻结，等管理页迁移 |
+| R14 | 壁纸/桌面**非聊天 AI 功能**（分类/推荐/风格匹配/整理/建议）依赖域工具集 | 中 | 8.2 保留 `agents/{wallpaper,desktop}/*Tools` 与对应路由，不随 G2 删 |
+
 
 ## 8. 测试与验收
 
