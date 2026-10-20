@@ -1,12 +1,15 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  readPatchedDependencies,
-  readPatchTargetFiles,
-  parsePkgNameFromPatchPath,
-  verifyPatchesApplied,
-} from '../openclaw-patch-integrity.cjs';
+import patchIntegrity from '../openclaw-patch-integrity.cjs';
+
+const { readPatchedDependencies, readPatchTargetFiles, parsePkgNameFromPatchPath, verifyPatchesApplied } =
+  patchIntegrity as {
+    readPatchedDependencies: (rootDir: string) => Record<string, string>;
+    readPatchTargetFiles: (patchAbsPath: string) => string[];
+    parsePkgNameFromPatchPath: (patchRelPath: string) => string | null;
+    verifyPatchesApplied: (rootDir: string) => { ok: boolean; failures: Array<{ pkg: string; reason: string }> };
+  };
 
 /** 创建临时沙箱目录 */
 function createSandbox(): string {

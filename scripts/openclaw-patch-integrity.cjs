@@ -58,9 +58,9 @@ function isPatchApplied(rootDir, patchRelPath) {
   if (!pkgNameWithVersion) return false;
   const pkgDir = join(rootDir, 'node_modules', ...stripPkgVersion(pkgNameWithVersion).split('/'));
   if (!existsSync(pkgDir)) return false;
-  for (const target of targets) {
-    if (!existsSync(join(pkgDir, ...target.split('/')))) return false;
-  }
+  // 只预检存在的目标文件（补丁可能声明包中不存在的文件，由 git apply 自身裁决）
+  const hasExistingTarget = targets.some((target) => existsSync(join(pkgDir, ...target.split('/'))));
+  if (!hasExistingTarget) return false;
   try {
     execFileSync('git', ['apply', '--reverse', '--check', patchAbsPath], {
       cwd: pkgDir,
