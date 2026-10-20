@@ -170,6 +170,41 @@ maybe('IDE worker 真实冒烟', () => {
     expect(p95).toBeLessThanOrEqual(15);
   });
 
+  it('能力工具 describe：外置浏览器与电脑操作产出描述与参数 schema', async () => {
+    const browser = await client.describe('browser');
+    const computer = await client.describe('computer');
+    expect(browser.description.length).toBeGreaterThan(20);
+    expect((browser.parameters as { required?: string[] }).required).toEqual(['action']);
+    expect(computer.description.length).toBeGreaterThan(20);
+    expect((computer.parameters as { required?: string[] }).required).toEqual(['action']);
+    process.stdout.write(
+      `[IDE-smoke] 能力 describe browser=${browser.description.length} computer=${computer.description.length}\n`,
+    );
+  });
+
+  it('电脑操作能力探测：真实桌面后端能力与授权状态可读', async () => {
+    const result = (await callTool('computer', { action: 'capabilities' })) as {
+      content?: Array<{ type?: string; text?: string }>;
+      details?: { backend?: string; capturePermission?: string; inputPermission?: string };
+    };
+    const text = resultText(result);
+    process.stdout.write(`[IDE-smoke] 桌面能力 ${text.slice(0, 400)}\n`);
+    expect(text.length).toBeGreaterThan(0);
+    // info 桌面后端为原生 Windows 实现，截屏与输入能力均可用
+    expect(result.details?.backend).toBe('win32');
+    expect(result.details?.capturePermission).toBe('granted');
+    expect(result.details?.inputPermission).toBe('granted');
+  });
+
+  it('外置浏览器能力：列举标签页（不拉起浏览器实例）', async () => {
+    const result = (await callTool('browser', { action: 'tabs' })) as {
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    const text = resultText(result);
+    process.stdout.write(`[IDE-smoke] 浏览器标签 ${text.slice(0, 200)}\n`);
+    expect(text.length).toBeGreaterThan(0);
+  });
+
   it('中止语义：abort 后调用以 CANCELLED 上抛（不转模型可见 isError 结果）', async () => {
     const controller = new AbortController();
     controller.abort();

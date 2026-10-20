@@ -120,6 +120,22 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
+// info 能力工具（外置浏览器 / 电脑操作）：注册计划、审批分档与结果转译
+import {
+  isReadOnlyCapabilityCall,
+  resolveCapabilityToolPlan,
+  toModelToolContent,
+} from './capabilityToolsCore';
+import {
+  browserCapabilityInputSchema,
+  computerCapabilityInputSchema,
+} from './capabilityToolSchemas';
+import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
+import {
+  BROWSER_CAPABILITY_DESCRIPTION,
+  COMPUTER_CAPABILITY_DESCRIPTION,
+} from '../../../ai/tools/ide/capabilityToolCatalog';
+import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import { buildAdvisorTranscript } from './advisorCore';
 import {
   advisorSeenFingerprints,
@@ -3530,6 +3546,17 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
   ]);
 }
 
+/**
+ * 解析能力工具的 worker 会话键（按线程隔离能力会话与桌面会话；缺省回落共享键）。
+ * 与常驻文件套件的会话键语义一致：同键复用工具实例，跨键隔离。
+ */
+function resolveCapabilitySessionKey(
+  threadId: string | undefined,
+  interaction?: IdeInteractionContext,
+): string {
+  return threadId ?? interaction?.threadId ?? 'IDE-capability-shared';
+}
+
 export async function buildIdeToolSet(
   workspaceRoot?: string,
   threadId?: string,
@@ -3570,6 +3597,9 @@ export async function buildIdeToolSet(
   // info ② kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；③ 免受 IDE 级 MCP 禁用开关影响。
   // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
   Object.assign(set, getIdeKnowledgeBaseToolSet());
+  // info 能力工具门控：引擎互斥（内置 / 外置二选一）+ 电脑操作开关
+  // info 工具集在会话构建期快照：设置变更后新会话生效
+  const capabilityPlan = resolveCapabilityToolPlan(readCapabilitySettings());
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
@@ -6123,7 +6153,10 @@ export async function buildIdeToolSet(
           description:
             'Replace exact text in an existing workspace file. ' +
             'old_string must match the current file content exactly (including whitespace) ' +
-            'and be unique unless replace_all is true. Prefer this over write_file for small edits.' +
+            'and be unique unless replace_all is true. Prefer this over write_file for small edits. ' +
+            // info 行为准则：改写大于重写、能复制就复制（复用既有内容而非重新生成）
+            'Prefer a local edit over rewriting the whole file, and reuse existing content by copying it ' +
+            'instead of regenerating it. ' +
             // info 多根工作区：参考项目根可写时附绝对路径编辑提示（referencesEditable 门禁）
             renderWritableRootsHint(writableExtraRoots),
           inputSchema: z.object({
@@ -8068,6 +8101,121 @@ export async function buildIdeToolSet(
         },
       });
     }
+  }
+  // info 能力工具注册：外置浏览器（引擎互斥替换内置三工具）与电脑操作（开关控制）
+  // info 工具集在会话构建期快照：引擎模式或电脑操作开关变更后新会话生效
+  // info 注册位置在工作区守卫之外：无工作区会话同样可用桌面与浏览器能力
+  if (capabilityPlan.browserTool) {
+    // info 引擎互斥：外置引擎下移除内置三工具，模型侧只暴露一套浏览器能力
+    delete set['browser_control'];
+    delete set['browserCapture'];
+    delete set['playwright'];
+    set['browser'] = aiTool({
+      // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
+      description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
+      inputSchema: browserCapabilityInputSchema,
+      execute: async (input: unknown) => {
+        // info 浏览器动作审批门：仅标签列举放行，其余动作（启动 / 释放 / 页面脚本 / 页面交互）按权限规则判定
+        if (!isReadOnlyCapabilityCall('browser', input)) {
+          // info 无交互上下文时无法取得批准：按拒绝处理（浏览器自动化不可静默放行）
+          if (!interaction) {
+            return 'error: 当前会话缺少交互上下文，无法执行浏览器操作。';
+          }
+          const gate = resolveToolGateDecision(interaction, 'browser', {});
+          const approved =
+            gate.action !== 'ask'
+              ? gate.action === 'pass'
+              : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+                consumeGateResumeApproval(interaction) ??
+                (await waitToolApproval({
+                  threadId: interaction.threadId,
+                  signal: interaction.signal,
+                  emit: (req) =>
+                    pushIdeChatEvent(interaction.yunaWinId, {
+                      type: 'tool_approval_request',
+                      threadId: interaction.threadId,
+                      // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                      ...(interaction.agentId
+                        ? { agentId: interaction.agentId }
+                        : {}),
+                      ...req,
+                    }),
+                  toolName: 'browser',
+                  // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                }));
+          if (!approved) {
+            // info 用户拒绝计入连续失败（错误上限门数据源）
+            interaction.notifyUserRejection?.();
+            return `error: ${gate.reason ?? '用户未批准此次浏览器操作。'}`;
+          }
+        }
+        const output = await getIdeToolWorkerClient().call({
+          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+          cwd: workspaceRoot ?? process.cwd(),
+          tool: 'browser',
+          params: input,
+        });
+        return toModelToolContent(output);
+      },
+    });
+  }
+  if (capabilityPlan.computerTool) {
+    set['computer'] = aiTool({
+      // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
+      description: catalogPromptText('tool.computer', COMPUTER_CAPABILITY_DESCRIPTION),
+      inputSchema: computerCapabilityInputSchema,
+      execute: async (input: unknown) => {
+        // info 桌面操作审批门：只读动作直接放行，执行类按权限规则判定（默认逐次询问）
+        if (!isReadOnlyCapabilityCall('computer', input)) {
+          // info 无交互上下文时无法取得批准：按拒绝处理（桌面控制不可静默放行）
+          if (!interaction) {
+            return 'error: 当前会话缺少交互上下文，无法执行桌面操作。';
+          }
+          const gate = resolveToolGateDecision(interaction, 'computer', {});
+          const approved =
+            gate.action !== 'ask'
+              ? gate.action === 'pass'
+              : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
+                consumeGateResumeApproval(interaction) ??
+                (await waitToolApproval({
+                  threadId: interaction.threadId,
+                  signal: interaction.signal,
+                  emit: (req) =>
+                    pushIdeChatEvent(interaction.yunaWinId, {
+                      type: 'tool_approval_request',
+                      threadId: interaction.threadId,
+                      // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
+                      ...(interaction.agentId
+                        ? { agentId: interaction.agentId }
+                        : {}),
+                      ...req,
+                    }),
+                  toolName: 'computer',
+                  // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
+                  ...(interaction.agentId
+                    ? { agentId: interaction.agentId }
+                    : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                }));
+          if (!approved) {
+            // info 用户拒绝计入连续失败（错误上限门数据源）
+            interaction.notifyUserRejection?.();
+            return `error: ${gate.reason ?? '用户未批准此次桌面操作。'}`;
+          }
+        }
+        const output = await getIdeToolWorkerClient().call({
+          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+          cwd: workspaceRoot ?? process.cwd(),
+          tool: 'computer',
+          params: input,
+        });
+        return toModelToolContent(output);
+      },
+    });
   }
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
   try {

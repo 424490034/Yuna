@@ -1,0 +1,39 @@
+import {
+  DEFAULT_CAPABILITY_SETTINGS,
+  isExternalBrowserEngine,
+  normalizeBrowserEngineMode,
+  normalizeCapabilitySettings,
+} from '../capabilitySettings';
+
+describe('capabilitySettings', () => {
+  it('缺省输入回落默认值', () => {
+    expect(normalizeCapabilitySettings(undefined)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
+    expect(normalizeCapabilitySettings(null)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
+    expect(normalizeCapabilitySettings([])).toEqual(DEFAULT_CAPABILITY_SETTINGS);
+    expect(normalizeCapabilitySettings('x')).toEqual(DEFAULT_CAPABILITY_SETTINGS);
+  });
+
+  it('浏览器引擎模式非法值回落内置', () => {
+    expect(normalizeBrowserEngineMode('external')).toBe('external');
+    expect(normalizeBrowserEngineMode('builtin')).toBe('builtin');
+    expect(normalizeBrowserEngineMode('remote')).toBe('builtin');
+    expect(normalizeBrowserEngineMode(undefined)).toBe('builtin');
+  });
+
+  it('电脑操作开关仅接受显式 true', () => {
+    expect(normalizeCapabilitySettings({ computerEnabled: true }).computerEnabled).toBe(true);
+    expect(normalizeCapabilitySettings({ computerEnabled: 'true' }).computerEnabled).toBe(false);
+    expect(normalizeCapabilitySettings({ computerEnabled: 1 }).computerEnabled).toBe(false);
+    expect(normalizeCapabilitySettings({}).computerEnabled).toBe(false);
+  });
+
+  it('组合字段逐项归一化', () => {
+    const result = normalizeCapabilitySettings({ browserEngine: 'external', computerEnabled: true });
+    expect(result).toEqual({ browserEngine: 'external', computerEnabled: true });
+  });
+
+  it('外置引擎判定', () => {
+    expect(isExternalBrowserEngine('external')).toBe(true);
+    expect(isExternalBrowserEngine('builtin')).toBe(false);
+  });
+});

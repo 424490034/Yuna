@@ -117,6 +117,9 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	browser_control: true,
 	browserCapture: true,
 	playwright: true,
+	// 能力工具面（外置浏览器 / 电脑操作：按设置条件注册，顶层常驻保证模型直调可达）
+	browser: true,
+	computer: true,
 	terminal: true,
 	run_command: true,
 	lsp: true,

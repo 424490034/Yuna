@@ -1850,6 +1850,16 @@ export const messagesEn: Record<string, string> = {
   'settings.general.leadBold2': 'Models',
   'settings.general.lead3': ' in the sidebar.',
   'settings.general.identityTitle': 'Provider Identity',
+  'settings.general.browserEngine': 'Browser Engine',
+  'settings.general.browserEngineBuiltin': 'Built-in Browser',
+  'settings.general.browserEngineBuiltinDesc': 'Browser window shipped with the IDE',
+  'settings.general.browserEngineExternal': 'External Browser',
+  'settings.general.browserEngineExternalDesc': 'Standalone browser instance (visible window)',
+  'settings.general.browserEngineHint':
+  	'Applies to new sessions: the built-in mode uses the IDE browser window, the external mode uses a standalone browser instance (mutually exclusive).',
+  'settings.general.computerUse': 'Computer Use',
+  'settings.general.computerUseHint':
+  	'When enabled, type @ in the composer and pick "Computer Use" to let the model read displays and windows, take screenshots and drive mouse and keyboard input.',
   'settings.general.identityLead':
   	'Choose an identity preset for requests. You can use the Yuna default profile, switch to a Claude Code source-faithful profile, or pick Custom when you want to edit the exact values yourself.',
   'settings.general.identityPreset': 'Identity preset',

@@ -1,0 +1,92 @@
+// info 能力工具核心（主进程侧）：工具注册计划 + 结果转译 + 只读判定
+// info 能力执行在 Bun worker 内完成，主进程只做门控、审批与结果转译
+// info 只读判定与 worker 侧共用同一份动作分档策略，保证两侧结论一致
+
+import { isReadOnlyComputerAction } from '../../../ai/tools/ide/computerActionPolicy';
+import type { CapabilitySettings } from '../../../../../shared/ide/capabilitySettings';
+
+/** 能力工具注册计划 */
+export interface CapabilityToolPlan {
+  /** 是否注册外置浏览器工具 */
+  browserTool: boolean;
+  /** 是否注册电脑操作工具 */
+  computerTool: boolean;
+}
+
+/** 模型可见内容块（文本） */
+interface ModelTextPart {
+  type: 'text';
+  text: string;
+}
+
+/** 模型可见内容块（图片） */
+interface ModelFilePart {
+  type: 'file-data';
+  data: string;
+  mediaType: string;
+}
+
+/** 模型可见工具内容 */
+export type ModelToolContent = {
+  type: 'content';
+  value: Array<ModelTextPart | ModelFilePart>;
+};
+
+/** 依据能力设置解析工具注册计划（引擎互斥 + 电脑操作开关） */
+export function resolveCapabilityToolPlan(settings: CapabilitySettings): CapabilityToolPlan {
+  return {
+    browserTool: settings.browserEngine === 'external',
+    computerTool: settings.computerEnabled === true,
+  };
+}
+
+/** 判定能力调用是否只读（决定审批分档） */
+export function isReadOnlyCapabilityCall(toolName: string, params: unknown): boolean {
+  if (toolName === 'computer') {
+    return isReadOnlyComputerAction(params);
+  }
+  if (toolName === 'browser') {
+    return isReadOnlyBrowserAction(params);
+  }
+  return false;
+}
+
+/**
+ * 判定外置浏览器动作是否只读
+ * - tabs：仅列举受管标签页，无副作用，观察类
+ * - open / close / run / call：会启动或释放浏览器、执行页面脚本、触发页面交互，执行类
+ */
+export function isReadOnlyBrowserAction(params: unknown): boolean {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return false;
+  }
+  const action = (params as { action?: unknown }).action;
+  return action === 'tabs';
+}
+
+/** 能力结果转模型可见内容（文本 + 图片） */
+export function toModelToolContent(result: unknown): ModelToolContent {
+  const value: Array<ModelTextPart | ModelFilePart> = [];
+  const source = (result ?? {}) as {
+    content?: { type: string; text?: string; data?: string; mimeType?: string }[];
+    isError?: boolean;
+  };
+  for (const block of source.content ?? []) {
+    if (block.type === 'text' && typeof block.text === 'string') {
+      // info 上游错误结果按既有 error: 前缀约定呈现，模型可识别为失败而非正常输出
+      value.push({
+        type: 'text',
+        text: source.isError === true ? `error: ${block.text}` : block.text,
+      });
+      continue;
+    }
+    if (block.type === 'image' && typeof block.data === 'string' && block.data.length > 0) {
+      value.push({
+        type: 'file-data',
+        data: block.data,
+        mediaType: typeof block.mimeType === 'string' ? block.mimeType : 'image/png',
+      });
+    }
+  }
+  return { type: 'content', value };
+}

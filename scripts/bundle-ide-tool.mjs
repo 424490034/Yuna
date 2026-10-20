@@ -99,13 +99,25 @@ if (!existsSync(bunExe)) {
 // info 1. staging 清理与源码重拷贝（保留 node_modules / bun.lock / package.json）
 rmSync(path.join(staging, 'worker'), { recursive: true, force: true });
 rmSync(path.join(staging, 'protocol.ts'), { force: true });
+rmSync(path.join(staging, 'computerActionPolicy.ts'), { force: true });
+rmSync(path.join(staging, 'capabilityToolCatalog.ts'), { force: true });
 rmSync(path.join(staging, 'dist'), { recursive: true, force: true });
 mkdirSync(path.join(staging, 'worker'), { recursive: true });
-cpSync(
-  path.join(srcIdeToolDir, 'worker', 'ideToolWorker.ts'),
-  path.join(staging, 'worker', 'ideToolWorker.ts'),
-);
+// info worker 目录整体拷贝（能力处理器与运行时拆分自入口文件，单文件拷贝会漏依赖）
+cpSync(path.join(srcIdeToolDir, 'worker'), path.join(staging, 'worker'), {
+  recursive: true,
+  filter: (source) => !source.includes(`${path.sep}__tests__`),
+});
 cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
+// info 动作分档策略与模型可见契约与 protocol 同级（worker 与主进程共用同一份定义）
+cpSync(
+  path.join(srcIdeToolDir, 'computerActionPolicy.ts'),
+  path.join(staging, 'computerActionPolicy.ts'),
+);
+cpSync(
+  path.join(srcIdeToolDir, 'capabilityToolCatalog.ts'),
+  path.join(staging, 'capabilityToolCatalog.ts'),
+);
 console.log('[bundle-ide-tool] staging 源码已同步');
 
 // info 2. package.json 缺失时从 ide-tool-poc 读取 引擎版本写入（bun add 用）

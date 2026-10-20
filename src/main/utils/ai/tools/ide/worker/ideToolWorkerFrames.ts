@@ -1,0 +1,179 @@
+// info IDE worker 帧处理：call / describe / dispose / cancel / ping 分发
+// info 能力工具（外置浏览器 / 电脑操作）与常驻文件套件走独立处理器与独立会话设置
+
+import { toolWireSchema } from '@oh-my-pi/pi-ai';
+import type { IdeToolVendorTool } from '@oh-my-pi/pi-coding-agent';
+
+import {
+  isIdeCapabilityToolName,
+  isIdeToolName,
+  type IdeCapabilityToolName,
+  type IdeToolCallFrame,
+  type IdeToolMainToWorkerFrame,
+  type IdeToolName,
+  type IdeToolRpcErrorCode,
+  type IdeToolWorkerToMainFrame,
+} from '../protocol';
+
+import { createBrowserCapabilityTool } from './browserCapabilityTool';
+import { createCapabilitySession } from './capabilitySession';
+import { createComputerCapabilityTool } from './computerCapabilityTool';
+import type { CapabilityToolHandler } from './capabilityToolTypes';
+import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
+
+/** 帧处理依赖（会话表与工具实例由运行时提供） */
+export interface WorkerFrameContext {
+  /** 写出帧 */
+  send: (frame: IdeToolWorkerToMainFrame) => void;
+  /** 触碰会话（LRU 刷新 + 懒创建） */
+  touchSession: (sessionKey: string, cwd: string, model?: string) => WorkerSession;
+  /** 取常驻工具实例 */
+  getTool: (
+    entry: { session: WorkerSession['session']; tools: Map<IdeToolName, IdeToolVendorTool> },
+    toolName: IdeToolName,
+  ) => Promise<IdeToolVendorTool>;
+  /** 取能力工具实例 */
+  getCapabilityTool: (
+    entry: WorkerSession,
+    toolName: IdeCapabilityToolName,
+  ) => CapabilityToolHandler;
+  /** 取 describe 会话桶 */
+  getDescribeBucket: (model: string | undefined) => DescribeBucket;
+  /** 释放会话 */
+  disposeSession: (sessionKey: string) => void;
+}
+
+/** 创建帧处理器 */
+export function createFrameHandlers(context: WorkerFrameContext): {
+  dispatch: (frame: IdeToolMainToWorkerFrame) => void;
+} {
+  /** 进行中调用的中止控制器（cancel 帧透传） */
+  const pending = new Map<number, AbortController>();
+
+  /** 发送错误帧（统一收口） */
+  const sendError = (
+    id: number,
+    code: IdeToolRpcErrorCode,
+    message: string,
+    recoverable: boolean,
+  ): void => {
+    context.send({ type: 'error', id, code, message, recoverable });
+  };
+
+  /** 处理单工具调用：执行 + update 流式透传 + 结果/错误回帧 */
+  const handleCall = async (frame: IdeToolCallFrame): Promise<void> => {
+    if (!isIdeToolName(frame.tool) && !isIdeCapabilityToolName(frame.tool)) {
+      sendError(frame.id, 'UNKNOWN_TOOL', `未知工具: ${String(frame.tool)}`, false);
+      return;
+    }
+    const entry = context.touchSession(frame.sessionKey, frame.cwd, frame.model);
+    const controller = new AbortController();
+    pending.set(frame.id, controller);
+    try {
+      // info 能力工具走独立处理器（宿主动作桥），不经上游工具工厂
+      if (isIdeCapabilityToolName(frame.tool)) {
+        const handler = context.getCapabilityTool(entry, frame.tool);
+        const result = await handler.invoke(frame.params, controller.signal);
+        context.send({ type: 'ok', id: frame.id, result });
+        return;
+      }
+      const tool = await context.getTool(entry, frame.tool);
+      const result = await tool.execute(
+        `yuan-${frame.id}`,
+        frame.params,
+        controller.signal,
+        (partial) => {
+          context.send({ type: 'update', id: frame.id, partial });
+        },
+      );
+      context.send({ type: 'ok', id: frame.id, result });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        // info 中止语义：CANCELLED 码让主进程上抛而非转为模型可见的 isError 结果
+        sendError(frame.id, 'CANCELLED', '调用已中止', false);
+        return;
+      }
+      // info 工具级抛错对模型即真实结果：TOOL_ERROR 不降级，主进程转为 isError 结果
+      sendError(frame.id, 'TOOL_ERROR', error instanceof Error ? error.message : String(error), false);
+    } finally {
+      pending.delete(frame.id);
+    }
+  };
+
+  /** 处理 describe：取工具动态描述与参数 schema（edit 按活跃模型分档产出对应变体） */
+  const handleDescribe = async (
+    id: number,
+    model: string | undefined,
+    toolName: IdeToolName,
+  ): Promise<void> => {
+    if (isIdeCapabilityToolName(toolName)) {
+      try {
+        // info 能力工具描述与参数为静态契约，按独立会话现场构造（不污染常驻会话表）
+        const capabilitySession = createCapabilitySession({
+          cwd: process.cwd(),
+          sessionKey: `describe-${model ?? ''}`,
+          activeModel: model,
+        });
+        const handler =
+          toolName === 'browser'
+            ? createBrowserCapabilityTool(capabilitySession)
+            : createComputerCapabilityTool(capabilitySession);
+        context.send({
+          type: 'ok',
+          id,
+          result: { description: handler.description, parameters: handler.parameters },
+        });
+      } catch (error) {
+        sendError(id, 'TOOL_ERROR', error instanceof Error ? error.message : String(error), false);
+      }
+      return;
+    }
+    if (!isIdeToolName(toolName)) {
+      sendError(id, 'UNKNOWN_TOOL', `未知工具: ${String(toolName)}`, false);
+      return;
+    }
+    try {
+      // info 分桶取工具实例：edit 描述/参数为动态 getter，按本桶模型分档求值（并发帧互不污染）
+      const bucket = context.getDescribeBucket(model);
+      const tool = await context.getTool(bucket, toolName);
+      // info parameters 是 ArkType 可调用校验器，须经 toolWireSchema 转 JSON Schema 才能过 JSONL
+      context.send({
+        type: 'ok',
+        id,
+        result: { description: tool.description, parameters: toolWireSchema(tool) },
+      });
+    } catch (error) {
+      sendError(id, 'TOOL_ERROR', error instanceof Error ? error.message : String(error), false);
+    }
+  };
+
+  /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */
+  const dispatch = (frame: IdeToolMainToWorkerFrame): void => {
+    switch (frame.op) {
+      case 'call':
+        void handleCall(frame).catch((error: unknown) => {
+          sendError(frame.id, 'PROTOCOL', `call 处理异常: ${String(error)}`, true);
+        });
+        break;
+      case 'describe':
+        void handleDescribe(frame.id, frame.model, frame.tool).catch((error: unknown) => {
+          sendError(frame.id, 'PROTOCOL', `describe 处理异常: ${String(error)}`, true);
+        });
+        break;
+      case 'dispose':
+        context.disposeSession(frame.sessionKey);
+        context.send({ type: 'ok', id: frame.id, result: { disposed: frame.sessionKey } });
+        break;
+      case 'cancel':
+        pending.get(frame.targetId)?.abort();
+        break;
+      case 'ping':
+        context.send({ type: 'ok', id: frame.id, result: { pong: true, bunVersion: Bun.version } });
+        break;
+      default:
+        break;
+    }
+  };
+
+  return { dispatch };
+}

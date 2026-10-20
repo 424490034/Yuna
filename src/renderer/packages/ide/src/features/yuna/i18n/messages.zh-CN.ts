@@ -1817,6 +1817,16 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.leadBold2': '模型',
   'settings.general.lead3': ' 配置。',
   'settings.general.identityTitle': '模型提供商标识',
+  'settings.general.browserEngine': '浏览器引擎',
+  'settings.general.browserEngineBuiltin': '内置浏览器',
+  'settings.general.browserEngineBuiltinDesc': 'IDE 自带浏览器窗口',
+  'settings.general.browserEngineExternal': '外置浏览器',
+  'settings.general.browserEngineExternalDesc': '独立浏览器实例（可见窗口）',
+  'settings.general.browserEngineHint':
+  	'切换后对新会话生效：内置模式使用 IDE 自带浏览器窗口，外置模式使用独立浏览器实例（两者互斥）。',
+  'settings.general.computerUse': '电脑操作',
+  'settings.general.computerUseHint':
+  	'开启后可在对话框输入 @ 选择「电脑操作」，由模型读取显示器与窗口、截屏并执行鼠标键盘输入。',
   'settings.general.identityLead':
   	'为请求选择一套身份信号预设。你可以直接使用 Yuna 默认方案，也可以切换到 Claude Code 预设方案；只有在选择“自定义”时才需要手动填写具体值。',
   'settings.general.identityPreset': '标识预设',
