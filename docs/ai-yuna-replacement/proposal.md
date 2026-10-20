@@ -32,26 +32,34 @@
 - **样式层**：复制 yuna 主题 CSS（9 文件 / 45,238 行）到 `src` 下，经 `.yuna-scope` 作用域化脚本改写后引入。
 - **组件层**：直接 `import` `packages/ide` 的 `AgentChatPanel`、`AgentLeftSidebar`、`AgentAgentCenterColumn`（单份维护，不复制组件树）。
 - **面板插槽**：为 `AgentChatPanel` 增加 4 个通用插槽（`headerExtra` / `senderPrefix` / `aboveMessages` / `footer`），承载终端模式选择器、快捷指令等入口定制。
-- **内核层**：`chatRpc` 增加 `featureType` 路由与域上下文字段；按 featureType 委托 `aiRuntime/agents/{terminal,wallpaper}` 域 agent。
+- **内核层**：**全量 yuna 内核**——`chatRpc` 增加 `featureType` 与域上下文字段；terminal / wallpaper 域行为在 `aiRuntime/ide` 侧重建（域与 plan 模式零耦合，重建量 +3~5 天）。
+- **旧 AI 体系整体退役**（本方案核心增量）：
+  - 删除 `aiRuntime/runtimes/claudeCode/**`（39 文件 ~900KB）
+  - 删除旧 FeatureAgents 6 域 agent + `createFeatureAgent` + `agents/shared/*`（~20 文件）
+  - 删除 `agents/edge/edgePlaywright/**` 浏览器自动化栈（~35 文件 ~400KB），由 yuna `aiRuntime/ide/browser/` 承接（先补 `drag` / `dialog` 两个 action）
+  - 删除旧 Mastra subagent 体系（~15 文件）、旧流式核心 `core/stream/**`、旧 nodeServer AI 路由（~15 路由）
+  - 旧 plan 模式渲染层随 `ai/shared` 清退；主进程 plan 契约随 FeatureAgents 退场
+  - **保留清单**：`codeCli/**`（yuna 共用）、`gateway/**`、`observability/**`、`mcp/**`、`channels/**`（OpenClaw 渠道）、`edge/edgeIpc/**`（Edge 浏览器本体）、`runtimes/dsh/**`
 - **浏览器入口**：Edge 侧栏的页面理解能力改为基于 yuna 内置浏览器（`screenshotPage` + 标签上下文）。
 - **数据层**：**历史会话直接丢弃**；四入口统一持久化到 yuna thread。
 - **清退**：删除 `components/ai/shared` 及四个入口的旧 AI 实现与其失效引用。
 
 ## Non-Goals（非范围）
 
-- **不动** `features/ai` 下其余 13 个管理页（AgentManager、KnowledgeBase、Translate、Gateway、Channels、McpManager、PromptManager、SkillManager、LocalModel、CodeCli、FeatureSettings、FileProcessor、TraceSettings、Channels）。
+- **不下线** `features/ai` 下其余 13 个管理页（AgentManager、KnowledgeBase、Translate、Gateway、Channels、McpManager、PromptManager、SkillManager、LocalModel、CodeCli、FeatureSettings、FileProcessor、TraceSettings）——但需切数据源到 yuna 内核。
 - **不做**历史会话迁移/兼容（直接丢弃）。
 - **不做** Edge「用户点选页面元素 → 高亮 → 摘要卡 → 提问」交互（二期，本期用截图 + 标签上下文替代）。
 - **不迁移**旧 `ai/shared` 中的云同步（`sync/`）、AIMedia 多媒体生成、引用（citations）、翻译浮层等能力。
-- **不重构** `packages/ide` 的内部实现（仅按需加插槽，不动其业务逻辑）。
+- **不重构** `packages/ide` 的内部实现（仅按需加插槽与 browser action，不动其业务逻辑）。
 - **不改**主应用 13 个管理页所依赖的 openclaw 模型/Agent 配置体系。
+- **不删** `codeCli` / `gateway` / `observability` / `mcp` / `channels`（OpenClaw 渠道）/ `edgeIpc`（Edge 浏览器本体）/ `runtimes/dsh` 等与旧体系共用的底座。
 
 ## Success Criteria（验收标准）
 
 1. 四个入口均渲染 yuna `AgentChatPanel` 视觉与操作模型；操作台呈现「项目列表 + 对话框」结构。
 2. 操作台、Edge、终端、壁纸入口与 IDE yuna **共享同一批 thread**（一处新建会话，另一处可见）。
 3. 终端三模式（resident / Claude / OpenCode）+ 终端快照注入可用；壁纸快捷指令可用；知识库 / 技能 / 联网开关可用。
-4. 浏览器侧栏支持截图理解页面 + 当前标签上下文带入对话。
+4. 浏览器侧栏支持截图理解页面 + 当前标签上下文；**拖拽与原生弹窗处理不弱于旧实现**（yuna `playwrightTool` 补 `drag` / `dialog`）。
 5. **样式零污染**：主应用 `html/body` 重置、antd 全局外观、类名交集、CSS 变量四项检测全部通过。
-6. 旧 `components/ai/shared`（87,051 行）与四个入口旧 AI 实现清退；`pnpm run typecheck` / `pnpm run lint` / Jest 全部通过。
-7. 主进程新增域路由与委托逻辑具备 Jest 测试（TDD）。
+6. 旧 `components/ai/shared`（87,051 行）与四个入口旧实现清退；`runtimes/claudeCode`（~900KB）、旧 FeatureAgents、旧 edgePlaywright 栈、旧 subagent 体系、旧流式核心与旧 nodeServer AI 路由按 G1-G4 顺序退场，**保留清单零误删**。
+7. 主进程新增域路由、域行为重建与退役逻辑具备 Jest 测试（TDD）；OpenClaw 渠道 ACP 切换端到端可用。

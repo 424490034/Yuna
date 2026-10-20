@@ -36,13 +36,16 @@
 - **欢迎屏与快捷指令**：yuna panel 目录无 welcome/promptGroups 组件（欢迎屏在 shell 层），将旧 promptGroups 快捷指令组件移植为 `aboveMessages` 或空会话态插槽内容。
 - **约束**：插槽只加可选 props，不改 yuna 既有渲染路径，保证 IDE 侧行为不变。
 
-## 决策 4：内核统一 = `ideAsync/chatRpc` + `featureType` 委托旧域 agent
+## 决策 4：内核统一 = 全量 yuna 内核（**不委托旧域 agent**）
 
-- **选择**：四入口全部走 yuna 传输（`axiosInstance` + `NodeIPCServerUrl` → `chatRpc.ts` → `aiRuntime/ide/chat`），请求体新增 `featureType: 'app' | 'terminal' | 'wallpaper' | 'browser'`；`chatRpc` 按 featureType 把域轮次**委托**旧 `aiRuntime/agents/{terminal,wallpaper}` 域 agent 执行。
+- **选择**：四入口全部走 yuna 传输（`axiosInstance` + `NodeIPCServerUrl` → `chatRpc.ts` → `aiRuntime/ide/chat`），请求体新增 `featureType: 'app' | 'terminal' | 'wallpaper' | 'browser'` 与 `featureContext` 域上下文字段；**terminal / wallpaper 的域行为在 `aiRuntime/ide` 侧重建**，不再委托旧 `aiRuntime/agents/*`。
 - **理由**：
-  - 旧域 agent（`aiRuntime/agents/*`，主进程共 1,414 文件的 aiRuntime 底座）承载 edge/terminal/wallpaper 的专属系统提示与行为，委托可 **100% 保真**，避免逐条重建+回归；
-  - 会话、线程、队列、审批、ACP 等公共能力统一收敛到 `aiRuntime/ide/chat`（200+ core 文件，已有 terminalSnapshot 注入先例：`aiRuntime/ide/chat/__tests__/terminalSnapshotInjection.test.ts`）；
-  - 所有入口共享 yuna thread 存储 → 无缝互通。
+  - **yuna 内核自包含**（已验证）：`aiRuntime/ide/**` 对 `aiRuntime/agents`、`aiRuntime/agentSession`、`aiRuntime/runtimes` **零 import**；仅依赖 `core/streamCollector` + `core/streamErrorHandler` 两个叶子模块（非 `core/stream/` 子目录）→ 旧体系可整体退役而不伤 IDE；
+  - 旧体系是**双内核维护负担**的根源：`runtimes/claudeCode`（39 文件 ~900KB）+ FeatureAgents 6 域 agent + 旧流式核心 + 旧 subagent 体系与 yuna 的 ACP 通道功能重叠；
+  - 旧 claude 内核对 IDE 纯冗余：yuna 的 claude 通道走 **ACP**（`nodeServer/server/ai/codeCliAcp.ts` + `aiRuntime/codeCli/launcher.ts` 起 binary），与 `runtimes/claudeCode`（SDK 风格 driver）是两套独立实现。
+- **代价（已知并接受）**：
+  - terminal / wallpaper 域 prompt 与域工具需在 ide 侧**重写**（非委托）：`agents/terminal/{terminalPrompt,terminalTools(10.5KB),terminalIpcBridge(7KB),types}`、`agents/wallpaper/{wallpaperPrompt,wallpaperTools}`、`agents/shared/promptFragments`、`agents/shared/baseTools`；
+  - 域行为的**保真度从 100% 降为"逐条对表后重建"**，P0 需产出 terminal/wallpaper 域行为对表清单。
 - **接口草案**（P0 spike 定稿）：
   ```
   chat:send payload 新增：
@@ -53,11 +56,11 @@
       browserTab?; screenshotId?;         // 浏览器：标签上下文 + 截图
     }
   chatRpc 路由：
-    featureType ∈ {terminal, wallpaper} → 委托 agents/<domain> 域 agent 轮次
-    featureType = browser/app           → 走 ide 常规轮次（上下文经 turnContext 注入）
+    全部 featureType → runIdeChatTurn（featureContext 经 turnContext 组装进轮次）
+    terminal 的 claude/opencode 模式 → 走 yuna ACP（codeCliAcp）
   ```
+- **不选「委托旧域 agent」**：与决策 8 的旧体系退役目标互斥（委托即依赖 `createFeatureAgent` → `runtimes/claudeCode`）。
 - **不选「UI 换 yuna、内核不动」**：`YuanMessagePart`（AI SDK parts）与 yuna `ChatMessage`/segments/ACP 事件双模型适配层实测为最难路径。
-- **不选「全部 yuna 原生化」**：域 prompt 迁移需逐条行为等价回归，工期 +2~3 周，且丢弃已稳定的域 agent。
 
 ## 决策 5：域上下文明细 —— 按入口分而治之
 
@@ -82,6 +85,52 @@
 - **选择**：`features/ai/pages/OperatingFloor` 重建为两列布局：左 `AgentLeftSidebar`（项目/线程列表）+ 右 `AgentAgentCenterColumn`（内含 `AgentChatPanel`）。
 - **已验证零 shell 耦合**：三者 import 全部收口 yuna 内部（react / i18n 类型 / ThreadInfo 类型 / icons / workspaceLaunchers），无 AppContext、无 menubar/布局依赖，可独立挂载。
 - **挂载包装**：需包 yuna `I18nContext`（`AgentChatPanelProps.t` 由其提供）+ 主题/Provider 层，P1 验证项。
+
+## 决策 8：旧 AI 体系整体退役（删除清单 / 保留清单 / 能力缺口补丁）
+
+### 8.1 可删除（yuna 零依赖已验证）
+
+| 删除对象 | 规模 | 依据 |
+|---|---|---|
+| `aiRuntime/runtimes/claudeCode/` | 39 文件（26 业务 ~411KB + 13 测试 ~500KB） | `aiRuntime/ide/**` 零 import；yuna claude 走 ACP |
+| `aiRuntime/agents/{App,Desktop,Edge,Terminal,Wallpaper,System}AiAgent.ts` + `createFeatureAgent.ts`(49KB) + `featureAgentModelResolution.ts` + `agents/shared/*`（featureAgent / featureChatParams / baseTools / promptFragments / fileUtils / singleton）+ `agents/{app,desktop,terminal,wallpaper}/` | ~20 文件 | 旧域 agent 装配层，yuna 自带等价能力 |
+| `aiRuntime/agents/edge/edgePlaywright/` | ~35 文件 ~400KB（playwrightService 34KB / edgeWebViewHost 92KB / edgeViewGroup 38KB + 10 个 page* 工具） | Edge 浏览器自动化栈 → 由 yuna `aiRuntime/ide/browser/` 承接（**注意 8.3 缺口**） |
+| `aiRuntime/agents/subagents/`（Mastra subagent ~14 文件）+ `agents/builtin/BuiltinAgentProvisioner.ts` | ~15 文件 | yuna 有自有 subagent 体系（`subAgentCore` / `subAgentChatProjection`） |
+| `aiRuntime/core/stream/`（`ChatContextProvider` / `AgentChatContextProvider` / `StreamManager` / `chunkConverter` / `EdgeChatContextProvider`） | ~10 文件 | ide 仅依赖 `core/streamCollector` + `core/streamErrorHandler`（**不在** `core/stream/` 子目录） |
+| `nodeServer/server/ai/{featureAgent,subagent,agentSession,agentSessionTurn,sessions,unifiedStreamChat}` 路由 + `nodeServer/server/edge/ai/{streamChat,streamInspect}` | ~15 路由文件 | 旧 AI 的 nodeServer 门面，随旧内核一起退场 |
+
+### 8.2 必须保留（不得随旧体系一起删）
+
+| 保留对象 | 原因 |
+|---|---|
+| `aiRuntime/codeCli/**` + `nodeServer/server/ai/codeCli/**` | **yuna 的 CodeCli 设置页共用**（`hooks/codeCli/useDeepSeekHarnessController`、`apis/codeCli.ts`） |
+| `aiRuntime/gateway/**` | OpenClaw 网关（对外能力，README 重点） |
+| `aiRuntime/observability/**` | TraceSettings 管理页 + `AiTurnTrace` |
+| `aiRuntime/mcp/**`、`aiRuntime/core/{session,sessionManager,tools,types,chatStreamAdapter,memory,skills}` | 多链路共用底座，逐个确认后再裁剪 |
+| `nodeServer/server/channels/**` | OpenClaw 渠道（Discord/QQ/企微/飞书/钉钉/WhatsApp）——需把 claude 后端切到 ACP |
+| `aiRuntime/agents/edge/edgeIpc/**` | Edge 浏览器本体（非 AI），`edgeWebViewHost` 92KB 属浏览器 feature 主干 |
+| `aiRuntime/runtimes/dsh/**` | DeepSeek Harness runtime（CodeCli 管理页 `useDeepSeekHarnessController` 依赖） |
+
+### 8.3 必须先补的两个能力缺口（否则丢能力）
+
+| 缺口 | 旧实现（待删） | yuna 现状 | 处置 |
+|---|---|---|---|
+| **浏览器拖拽** | `edgePlaywright/tools/pageDragTool.ts` | `playwrightTool.ts` action 清单：`click / hover / fill / press_key / scroll / wait_for / evaluate / snapshot / screenshot / assert / visible / hidden / has_text / has_value / has_count / url_matches`（+ `navigate` / `status`）——**无 drag** | P2 在 `playwrightTool.ts` 补 `drag` action（+2~3 天） |
+| **原生对话框处理** | `edgePlaywright/tools/pageHandleDialogTool.ts` | 上述 action 清单**无 dialog** | P2 补 `dialog` action（accept/dismiss）（+2~3 天） |
+
+> 能力映射其余项已覆盖：click↔`pageClick`、hover↔`pageHover`、fill↔`pageType`、navigate↔`pageNavigate`、snapshot↔`pageRead`、evaluate↔`pageRunCode`、screenshot↔`pageScreenshot`。
+
+### 8.4 13 管理页的处置口径
+
+管理页**不下线**，但需按新内核调整数据来源：
+
+| 管理页 | 依赖旧体系的部分 | 处置 |
+|---|---|---|
+| AgentManager | `agents/{featureAgent,shared}` 配置 + `AgentChatContent`（ai/shared 5 处） | agent 配置迁 yuna 设置；聊天内容迁 yuna 面板 |
+| FeatureSettings | `featureChatParams` 的 `executionMode`（default/plan/auto/explore/ask）+ planModelId/planSessionId | 迁 yuna 执行模式（`executionModeTool` 等价物），plan 契约随旧体系退场 |
+| TraceSettings | `observability/core/AiTurnTrace` | 保留底座，指标源切到 ide 轮次 |
+| CodeCli | `codeCli/**`（**yuna 共用，不可删**）+ deepSeekHarness | 仅切数据源 |
+| Translate / Gateway / Channels / McpManager / PromptManager / SkillManager / LocalModel / FileProcessor / Channels | 弱依赖 | 逐个回归 |
 
 ## 关键约束汇
 
