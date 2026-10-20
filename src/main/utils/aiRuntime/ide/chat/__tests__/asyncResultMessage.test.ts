@@ -1,5 +1,9 @@
-// info 后台结果批量投递消息构建单测：单条保持既有模板、多条合并为一条、空批次返回 null
-import { buildAsyncResultBatchMessage, type AsyncResultEntry } from '../asyncResultMessage';
+// info 后台结果批量投递消息构建单测：系统事件语义信封、批量合并、代次透传
+import {
+  ASYNC_RESULT_ORIGIN,
+  buildAsyncResultBatchMessage,
+  type AsyncResultEntry,
+} from '../asyncResultMessage';
 
 /** 构造投递输入 */
 function makeEntry(overrides: Partial<AsyncResultEntry>): AsyncResultEntry {
@@ -10,6 +14,7 @@ function makeEntry(overrides: Partial<AsyncResultEntry>): AsyncResultEntry {
     status: 'completed',
     startTime: 1,
     result: 'OUTPUT',
+    epoch: 0,
     ...overrides,
   };
 }
@@ -50,5 +55,66 @@ describe('buildAsyncResultBatchMessage 批量投递消息', () => {
       makeEntry({ jobId: 'job_b', modelId: 'm-1' }),
     ]);
     expect(built!.modelId).toBe('m-1');
+  });
+});
+
+describe('buildAsyncResultBatchMessage 投递身份（系统事件而非用户请求）', () => {
+  it('单条：正文以 system-notice 信封声明非用户请求', () => {
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_a', result: 'ALL GREEN' }),
+    ])!;
+    expect(built.text).toContain('<system-notice>');
+    expect(built.text).toContain('</system-notice>');
+    expect(built.text).toContain('not a new user request');
+    // info 结果正文在信封之后（信封声明语义，结果紧随其后）
+    expect(built.text.indexOf('</system-notice>')).toBeLessThan(
+      built.text.indexOf('ALL GREEN'),
+    );
+  });
+
+  it('多条：同样以 system-notice 信封声明非用户请求', () => {
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_a', result: 'A-OUT' }),
+      makeEntry({ jobId: 'job_b', result: 'B-OUT' }),
+    ])!;
+    expect(built.text).toContain('<system-notice>');
+    expect(built.text).toContain('not a new user request');
+    expect(built.text).toContain('A-OUT');
+    expect(built.text).toContain('B-OUT');
+  });
+
+  it('投递身份标记为 system-notice（落库 meta 与渲染层标注共用）', () => {
+    const built = buildAsyncResultBatchMessage([makeEntry({ jobId: 'job_a' })])!;
+    expect(built.origin).toBe(ASYNC_RESULT_ORIGIN);
+    expect(ASYNC_RESULT_ORIGIN).toBe('system-notice');
+  });
+
+  it('透传批次所属对话代次（派发前二次校验用）', () => {
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_a', epoch: 7 }),
+    ])!;
+    expect(built.epoch).toBe(7);
+  });
+
+  it('信封与结果正文分离：text = 信封 + 正文，notice 仅为信封', () => {
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_a', result: 'ALL GREEN' }),
+    ])!;
+    // info notice 只含系统事件框架，不含结果正文（渲染层据此从正文剥离前缀）
+    expect(built.notice).toContain('<system-notice>');
+    expect(built.notice).not.toContain('ALL GREEN');
+    // info 模型输入 = 信封 + 换行 + 结果正文
+    expect(built.text).toBe(`${built.notice}\n\nALL GREEN`);
+  });
+
+  it('多条：notice 为批量信封，text 追加逐任务分段正文', () => {
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_a', result: 'A-OUT' }),
+      makeEntry({ jobId: 'job_b', result: 'B-OUT' }),
+    ])!;
+    expect(built.notice).toContain('2 background jobs');
+    expect(built.notice).not.toContain('A-OUT');
+    expect(built.text).toContain('A-OUT');
+    expect(built.text).toContain('B-OUT');
   });
 });

@@ -38,16 +38,25 @@ export interface IdeAsyncJobDeliveryInfo {
   jobId: string;
   threadId: string;
   type: IdeAsyncJobType;
-  status: 'completed' | 'failed';
+  /** 结算状态（cancelled=用户中止/对话重写作废；不投递但需通知渲染层） */
+  status: 'completed' | 'failed' | 'cancelled';
   startTime: number;
   label: string;
   /** 派发该命令的对话轮模型 id（投递轮透传） */
   modelId?: string;
 }
 
+/** 可投递的结算态（cancelled 任务不投递） */
+export type DeliverableJobStatus = 'completed' | 'failed';
+
+/** 可投递的任务载荷（cancelled 不进投递通道） */
+export type DeliverableJobInfo = IdeAsyncJobDeliveryInfo & {
+  status: DeliverableJobStatus;
+};
+
 /** 投递 sink：线程空闲时被调用；抛错表示本轮投递失败（触发退避重试） */
 export type IdeAsyncJobDeliverySink = (
-  info: IdeAsyncJobDeliveryInfo,
+  info: DeliverableJobInfo,
   text: string,
 ) => Promise<void>;
 
@@ -72,7 +81,7 @@ export interface IdeAsyncJobManagerOptions {
 
 /** 待投递条目（自包含快照 + 重试退避状态机；job 行回收不影响投递完成） */
 interface PendingDelivery {
-  info: IdeAsyncJobDeliveryInfo;
+  info: DeliverableJobInfo;
   text: string;
   attempt: number;
 }
@@ -173,6 +182,11 @@ export class IdeAsyncJobManagerCore {
     const jobPromise = input
       .run(job.abortController.signal)
       .then((text) => {
+        // info 已取消的任务保持 cancelled：工作体忽略中止信号而正常返回时不得改回 completed
+        // info （否则被取消的任务仍会产出回执，污染已被作废的对话）
+        if (job.status === 'cancelled') {
+          return;
+        }
         job.status = 'completed';
         job.resultText = text;
       })
@@ -198,8 +212,13 @@ export class IdeAsyncJobManagerCore {
     // info 结算行统一按 retention 调度回收（未投递也不泄漏）；投递完成后改调 consumed 短窗口
     this.scheduleEviction(job.id, this.opts.retentionMs);
     // info 结算态归一：completed 之外的结算（failed/cancelled/running 兜底）统一按 failed 通知与投递
-    const settledStatus: 'completed' | 'failed' =
-      job.status === 'completed' ? 'completed' : 'failed';
+    // info cancelled 单列：被用户中止或对话重写作废的任务不是「失败」，通知文案须区分
+    const settledStatus: 'completed' | 'failed' | 'cancelled' =
+      job.status === 'completed'
+        ? 'completed'
+        : job.status === 'cancelled'
+          ? 'cancelled'
+          : 'failed';
     // info 结算即时通知（渲染层 live 状态刷新；cancelled 也触发）
     this.opts.onSettle?.({
       jobId: job.id,
@@ -217,8 +236,8 @@ export class IdeAsyncJobManagerCore {
   }
 
   /** 结算行的投递载荷（自包含快照，job 行回收后仍可投递） */
-  private buildDeliveryInfo(job: IdeAsyncJob): IdeAsyncJobDeliveryInfo {
-    const status: 'completed' | 'failed' =
+  private buildDeliveryInfo(job: IdeAsyncJob): DeliverableJobInfo {
+    const status: DeliverableJobStatus =
       job.status === 'completed' ? 'completed' : 'failed';
     return {
       jobId: job.id,

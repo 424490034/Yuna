@@ -37,6 +37,17 @@ export interface IdeFollowUpEntry {
   >;
   /** 投递轮透传的模型 id（回落原轮模型，防漂移默认模型） */
   modelId?: string;
+  /**
+   * 系统事件信封（模型侧框架文本；落库 meta 供渲染层从正文剥离）。
+   * 信封是写给模型的指令，不得出现在用户可见的卡片正文里。
+   */
+  notice?: string;
+  /**
+   * 投递所属对话代次（入队时刻快照）。
+   * 派发前二次校验：对话边界操作（重写 / 中止 / 线程删除）推进代次后，
+   * 代次不匹配的投递属于已被作废的对话，直接丢弃不开新轮。
+   */
+  epoch?: number;
 }
 
 /** 宿主环境注入接口（chatRpc 初始化时装配） */
@@ -69,6 +80,12 @@ const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
 const pumpBusy = new Set<string>();
 /** 每线程轮内产出队列（后台结果在轮内折入 / 空闲兜底唤起后续轮，线程级隔离） */
 const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncResultMessage>>();
+/**
+ * 每线程异步投递代次（对话边界操作 +1）。
+ * 代次是「这段对话是否还是同一个对话」的判据：重写 / 中止 / 线程删除推进代次后，
+ * 旧代次入队的回执一律判失效，避免旧 job 的回执影响新对话的模型输出。
+ */
+const asyncDeliveryEpochByThread = new Map<string, number>();
 
 /** 装配宿主环境（chatRpc 模块加载时调用一次；重复调用以最后一次为准） */
 export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
@@ -158,6 +175,8 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
       onDeliver: async (info, text) => {
         // info 结果入轮内产出队列（带回执）：流式进行中折入当前轮、空闲时兜底唤起后续轮；
         // info 条目失效/被抑制/线程清空时按「投递完成」处理，避免管理器对已丢弃条目反复重试
+        // info 代次快照：入队时刻记录所属对话代次（对话边界操作推进代次后旧回执判失效）
+        const epoch = getAsyncDeliveryEpoch(info.threadId);
         try {
           await getYieldQueue(info.threadId).enqueueWithReceipt<AsyncResultEntry>(
             ASYNC_RESULT_KIND,
@@ -170,6 +189,7 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
               startTime: info.startTime,
               result: text,
               ...(info.modelId ? { modelId: info.modelId } : {}),
+              epoch,
             },
           );
         } catch {
@@ -179,6 +199,24 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
     });
   }
   return manager;
+}
+
+/** 读取线程当前异步投递代次（缺省 0） */
+export function getAsyncDeliveryEpoch(threadId: string): number {
+  return asyncDeliveryEpochByThread.get(threadId) ?? 0;
+}
+
+/**
+ * 推进线程的异步投递代次（对话边界操作）。
+ * 代次推进即宣判「这段对话已被替换」：旧代次入队的回执在抽干时判失效，
+ * 旧代次的待派发条目在派发前被丢弃。代次是权威判据；回收动作
+ * （清队列 / 筛待派发 / 杀任务）由 {@link resetAsyncDeliveryForThread} 补做。
+ * 返回推进后的代次。
+ */
+export function bumpAsyncDeliveryEpoch(threadId: string): number {
+  const next = getAsyncDeliveryEpoch(threadId) + 1;
+  asyncDeliveryEpochByThread.set(threadId, next);
+  return next;
 }
 
 /**
@@ -202,6 +240,10 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
           kind: 'async_result',
           threadId,
           text: message.text,
+          // info 代次透传：派发前二次校验（代次变更即丢弃不开轮）
+          epoch: message.epoch,
+          // info 信封透传：落库 meta 供渲染层从正文剥离
+          notice: message.notice,
           ...(head
             ? {
                 job: {
@@ -224,9 +266,12 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
       }, 0);
     },
   });
-  // info async-result 分派器：多条结果批量合并；被抑制（已消费/盯住）条目判为失效丢弃
+  // info async-result 分派器：多条结果批量合并；
+  // info 判失效两类：所属对话代次已变更（重写/中止/线程删除）、投递已被抑制（已消费/盯住）
   queue.register<AsyncResultEntry>(ASYNC_RESULT_KIND, {
-    isStale: (entry) => manager?.isDeliverySuppressed(entry.jobId) ?? false,
+    isStale: (entry) =>
+      entry.epoch !== getAsyncDeliveryEpoch(threadId) ||
+      (manager?.isDeliverySuppressed(entry.jobId) ?? false),
     build: (survivors) => buildAsyncResultBatchMessage(survivors),
   });
   yieldQueueByThread.set(threadId, queue);
@@ -365,6 +410,38 @@ export async function enqueueFollowUpAndWaitIdle(
   await pumpFollowUps(entry.threadId);
 }
 
+/**
+ * 精确移除线程待派发队列中的指定条目：
+ * 队列在 await 期间可能被重写（对话边界操作就地 splice 掉 async_result），
+ * 盲 shift 会误删此刻的队首——那可能是一条 steer（用户消息），导致用户输入静默丢失。
+ * 原地按引用移除：找不到则不动（条目可能已被别的通路消费）。
+ */
+function removeFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): void {
+  const queue = followUpQueue.get(threadId);
+  if (!queue) {
+    return;
+  }
+  const index = queue.indexOf(entry);
+  if (index >= 0) {
+    queue.splice(index, 1);
+  }
+  if (queue.length === 0) {
+    followUpQueue.delete(threadId);
+  }
+}
+
+/**
+ * 判定后续轮条目是否已陈旧（仅 async_result 投递参与代次校验）：
+ * 条目入队时的对话代次与当前代次不一致即属已被作废的对话，不得再开新轮。
+ */
+function isStaleFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): boolean {
+  return (
+    entry.kind === 'async_result' &&
+    entry.epoch !== undefined &&
+    entry.epoch !== getAsyncDeliveryEpoch(threadId)
+  );
+}
+
 /** 派发泵：单消费者串行派发；等线程空闲（300ms 轮询）→ 派发 → 下一轮 */
 async function pumpFollowUps(threadId: string): Promise<void> {
   if (pumpBusy.has(threadId)) {
@@ -387,7 +464,13 @@ async function pumpFollowUps(threadId: string): Promise<void> {
         entry.job &&
         manager?.isDeliverySuppressed(entry.job.id)
       ) {
-        queue?.shift();
+        removeFollowUpEntry(threadId, entry);
+        continue;
+      }
+      // info 代次校验（等待空闲前）：投递所属对话代次已变更（重写/中止/线程删除）→ 丢弃该条目，
+      // info 旧对话的回执不得再开新轮（防旧 job 回执影响新对话的模型输出）
+      if (isStaleFollowUpEntry(threadId, entry)) {
+        removeFollowUpEntry(threadId, entry);
         continue;
       }
       // info 等线程空闲：投递/steer 与运行中轮次互斥，防双轮写库交错
@@ -397,6 +480,12 @@ async function pumpFollowUps(threadId: string): Promise<void> {
       if (!wiring) {
         return;
       }
+      // info 代次二次校验（等待空闲后）：等待期间可能发生对话边界操作（重写/中止/线程删除），
+      // info 该投递属于已被作废的对话，丢弃不开新轮
+      if (isStaleFollowUpEntry(threadId, entry)) {
+        removeFollowUpEntry(threadId, entry);
+        continue;
+      }
       // info live steering 提前消费防护：等待空闲期间队首可能已被运行中轮取走，
       // 队首不再是本条目即放弃旧引用回到循环重读（防轮内/泵双消费同一条 steer）
       if (followUpQueue.get(threadId)?.[0] !== entry) {
@@ -404,7 +493,9 @@ async function pumpFollowUps(threadId: string): Promise<void> {
       }
       try {
         await wiring.dispatchFollowUp(entry);
-        queue?.shift();
+        // info 精确移除本条目：等待/派发期间队列可能被重写（reset 原地 splice），
+        // info 盲 shift 会误删队首的 steer（用户消息）导致静默丢失
+        removeFollowUpEntry(threadId, entry);
       } catch {
         // info 派发失败（线程被删等）：退避后重试，由管理器死信上限兜底
         await new Promise((r) => setTimeout(r, 1000));
@@ -413,14 +504,6 @@ async function pumpFollowUps(threadId: string): Promise<void> {
   } finally {
     pumpBusy.delete(threadId);
   }
-}
-
-/** 取消线程全部运行中任务（主对话中止/线程删除联动） */
-export function cancelIdeAsyncJobsForThread(
-  threadId: string,
-  reason?: string,
-): number {
-  return manager?.cancelAllForThread(threadId, reason) ?? 0;
 }
 
 /** 查询线程是否有运行中后台任务（出队齐活判定阻塞源；未装配时视为无） */
@@ -442,14 +525,26 @@ export function dropFollowUpsForThread(threadId: string): void {
   followUpQueue.delete(threadId);
   yieldQueueByThread.get(threadId)?.clear();
   yieldQueueByThread.delete(threadId);
+  asyncDeliveryEpochByThread.delete(threadId);
   manager?.dropDeliveriesForThread(threadId);
 }
 
-/** 丢弃线程待派发的 async_result 条目（主对话中止联动；保留 steer；任务行仍可经 job_status 查回） */
-export function dropAsyncResultsForThread(threadId: string): void {
+/**
+ * 对话边界操作：作废该线程的异步投递代次（用户重写 / 主对话中止 / 线程删除）。
+ * 旧代次的后台任务与回执一律不再进入模型上下文：
+ *  - 代次 +1 → 旧代次入队的回执在抽干时判失效（即便任务 id 被复用、抑制标记被清除也不误投递）
+ *  - 清空轮内产出队列 → 尚未折入当前轮的回执丢弃
+ *  - 移除待派发后续轮 → 已排队但尚未派发的回执丢弃
+ *  - 取消运行中任务 + 丢弃管理器待投递 → 旧工作不再产出回执
+ * 返回被取消的运行中任务数。
+ */
+export function resetAsyncDeliveryForThread(threadId: string, reason: string): number {
+  bumpAsyncDeliveryEpoch(threadId);
+  // info 轮内产出队列丢弃（保留队列实例与分派器注册）
+  yieldQueueByThread.get(threadId)?.clear(ASYNC_RESULT_KIND);
+  // info 待派发后续轮原地过滤：async_result 丢弃、steer 保留（与派发泵捕获的同一数组引用）
   const queue = followUpQueue.get(threadId);
   if (queue) {
-    // info 原地过滤：保持与派发泵捕获的同一数组引用（替换数组会与泵的 shift 错位，导致残留条目重复派发）
     for (let i = queue.length - 1; i >= 0; i -= 1) {
       if (queue[i].kind === 'async_result') {
         queue.splice(i, 1);
@@ -459,7 +554,8 @@ export function dropAsyncResultsForThread(threadId: string): void {
       followUpQueue.delete(threadId);
     }
   }
-  // info 轮内产出队列同样丢弃（尚未折入的后台结果不再投递；保留队列实例与分派器注册）
-  yieldQueueByThread.get(threadId)?.clear(ASYNC_RESULT_KIND);
+  // info 取消运行中任务（重写即作废旧对话的工作）+ 丢弃管理器待投递并永久抑制后续投递
+  const cancelled = manager?.cancelAllForThread(threadId, reason) ?? 0;
   manager?.dropDeliveriesForThread(threadId);
+  return cancelled;
 }

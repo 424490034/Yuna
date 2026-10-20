@@ -979,13 +979,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// async_result/steer=结果投递或续跑轮派发 → 重挂 in-flight 路由，
 				// 让主进程 dispatchTurn 推出的无 streamNonce 轮级事件通过门控进入正常流式渲染
 				if (payload.kind === 'job_settled') {
+					// info 三态结算：completed=成功 / failed=失败 / cancelled=被中止或对话重写作废
+					// info cancelled 不是失败（重写会作废在跑的后台任务），用非错误样式 + 独立文案
+					const cancelled = payload.status === 'cancelled';
 					const ok = payload.status !== 'failed';
 					const label = payload.label || payload.jobId || '';
 					rt.showTransientToast(
 						ok,
-						ok
-							? rt.t('agent.asyncJob.settled', { label })
-							: rt.t('agent.asyncJob.settleFailed', { label }),
+						cancelled
+							? rt.t('agent.asyncJob.settleCancelled', { label })
+							: ok
+								? rt.t('agent.asyncJob.settled', { label })
+								: rt.t('agent.asyncJob.settleFailed', { label }),
 						undefined,
 						{ threadId: payload.threadId, jobId: payload.jobId }
 					);

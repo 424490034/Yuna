@@ -137,6 +137,28 @@ describe('IdeAsyncJobManagerCore', () => {
     mgr.dispose();
   });
 
+  it('工作体忽略中止信号而正常返回时：已取消任务保持 cancelled 且不投递', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (_job, text) => {
+        delivered.push(text);
+      },
+    });
+    // info 工作体不观察 abort 信号：取消后仍会 resolve（真实进程未被杀干净的边界）
+    const job = mgr.register({
+      threadId: 't1',
+      label: 'ignores-abort',
+      run: () => delay(30).then(() => 'late-output'),
+    });
+    await delay(10);
+    expect(mgr.cancel(job!.id)).toBe(true);
+    await delay(60);
+    // info 状态不得被工作体的正常返回改回 completed（否则已取消任务仍会产出回执）
+    expect(mgr.get(job!.id)?.status).toBe('cancelled');
+    expect(delivered).toEqual([]);
+    mgr.dispose();
+  });
+
   it('cancelAllForThread 仅影响目标线程的运行中任务', async () => {
     const mgr = createManager();
     const j1 = mgr.register({

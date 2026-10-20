@@ -45,6 +45,46 @@ it('默认收起仅展示标题行与状态徽标', () => {
 	expect(root.querySelector('.ref-msg-aside-foot')).toBeNull();
 });
 
+/** 投递身份标注：系统事件通知投递显示「系统通知」角标，历史数据（无 origin）不显示 */
+it('系统事件通知投递显示系统通知角标', () => {
+	const { root } = renderCard(makeMeta({ origin: 'system-notice' }));
+	expect(root.querySelector('.ref-msg-aside-origin')?.textContent).toBe('系统通知');
+});
+
+/** 无投递身份标注的历史数据不显示角标（向后兼容） */
+it('无 origin 的历史投递不显示系统通知角标', () => {
+	const { root } = renderCard(makeMeta());
+	expect(root.querySelector('.ref-msg-aside-origin')).toBeNull();
+});
+
+/** 系统事件信封是写给模型的指令：展开后的正文只显示真实命令输出 */
+it('展开时剥离模型侧系统事件信封，只显示命令输出', () => {
+	const notice = '<system-notice>\n后台任务已结束。\n</system-notice>';
+	const { root } = renderCard(
+		makeMeta({ jobId: 'job-envelope', origin: 'system-notice', notice }),
+		`${notice}\n\n命令输出文本`,
+	);
+	const head = root.querySelector<HTMLButtonElement>('.ref-msg-aside-head');
+	if (!head) {
+		throw new Error('标题行未渲染');
+	}
+	fireEvent.click(head);
+	const body = root.querySelector('.ref-msg-aside-body')?.textContent;
+	expect(body).toBe('命令输出文本');
+	expect(body).not.toContain('system-notice');
+});
+
+/** 历史投递无 notice 字段：正文原样展示（不做猜测式剥离） */
+it('无 notice 的历史投递正文原样展示', () => {
+	const { root } = renderCard(makeMeta({ jobId: 'job-legacy' }), '命令输出文本');
+	const head = root.querySelector<HTMLButtonElement>('.ref-msg-aside-head');
+	if (!head) {
+		throw new Error('标题行未渲染');
+	}
+	fireEvent.click(head);
+	expect(root.querySelector('.ref-msg-aside-body')?.textContent).toBe('命令输出文本');
+});
+
 /** 点击标题行展开：正文/label/jobId 出现，再次点击收起 */
 it('点击标题行整行切换展开与收起', () => {
 	const { root } = renderCard(makeMeta());

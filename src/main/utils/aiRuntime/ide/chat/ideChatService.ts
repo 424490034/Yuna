@@ -208,8 +208,6 @@ import {
 } from './asyncAutoBackground';
 import {
   acquireSteerSignal,
-  cancelIdeAsyncJobsForThread,
-  dropAsyncResultsForThread,
   formatIdeBackgroundNotice,
   formatIdeJobRow,
   getAutoBackgroundThresholdMs,
@@ -218,6 +216,7 @@ import {
   hasRunningAsyncJobsForThread,
   persistAsyncResultConsumedEntry,
   persistSteerConsumedEntry,
+  resetAsyncDeliveryForThread,
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
@@ -9375,6 +9374,19 @@ export interface IdeChatAsyncJobMeta {
   status: string;
   startTime: number;
   label: string;
+  /** 投递消息身份（system-notice=系统事件通知，非用户发言；渲染层据此标注投递来源） */
+  origin?: string;
+  /**
+   * 系统事件信封（模型侧框架文本；不含结果正文）。
+   * 渲染层据此从落库正文中剥离信封——信封是写给模型的指令，不得展示给用户。
+   */
+  notice?: string;
+  /**
+   * 该投递是否发起了本轮（true=投递轮；缺省/false=轮内折入的结果追加）。
+   * 轮内折入会把结果追加进用户当前那一轮的历史，续跑轮再回看历史时末条 user 消息
+   * 仍是这条追加消息——据此可区分「本轮由投递发起」与「本轮是用户那轮的延续」。
+   */
+  initiatesTurn?: boolean;
 }
 
 /** 对话历史条目（content 为可见文本；parts 可选承载渲染层结构化消息；meta 承载 aside 标记） */
@@ -9389,7 +9401,7 @@ export interface IdeChatHistoryItem {
    */
   modelContent?: string;
   /** aside 标记（async_result 投递消息；渲染层据此渲染任务卡片而非普通气泡） */
-  meta?: { asyncJob?: IdeChatAsyncJobMeta };
+  meta?: { asyncJob?: IdeChatAsyncJobMeta; systemEvent?: boolean };
   /** usage 锚（assistant 消息挂载；锚定历史计量数据源，随消息透传） */
   usage?: {
     inputTokens: number;
@@ -10635,8 +10647,9 @@ function scheduleAbortReconcile(
     // info 强制收敛补齐联动清理（幂等）：门注册表/子任务/后台任务
     abortInteractionWaitersForThread(threadId);
     stopSubAgentTasksForThread(threadId, '主对话已中止（对账强制）');
-    cancelIdeAsyncJobsForThread(threadId, '主对话已中止（对账强制）');
-    dropAsyncResultsForThread(threadId);
+    // info 作废该线程的异步投递代次：取消运行中任务 + 丢弃待投递/待折入的回执
+    // info （防「用户已中止」后仍被旧 job 的回执唤醒新一轮）
+    resetAsyncDeliveryForThread(threadId, '主对话已中止（对账强制）');
     // info 联动收敛会话快照条目（不收敛会让会话条目永久停在 running，
     // 渲染层子任务/会话卡片一直显示「运行中」直到重启）
     try {
@@ -10661,11 +10674,10 @@ export function abortIdeChat(threadId: string): void {
   // info 联动中止后台子代理任务：否则用户中止主对话后
   // info 子任务继续消耗 token 并执行写类工具直到自然结束
   stopSubAgentTasksForThread(threadId, '主对话已中止');
-  // info 联动取消后台任务（auto-background 命令）：中止语义（会话终止即取消全部任务），
-  // 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU
-  cancelIdeAsyncJobsForThread(threadId, '主对话已中止');
-  // info 中止联动丢弃该线程待投递的 async_result（防「用户已中止」后仍被结果唤醒新一轮）
-  dropAsyncResultsForThread(threadId);
+  // info 作废该线程的异步投递代次（中止语义：会话终止即取消全部后台任务），
+  // info 防 dev server 等长驻子进程脱离用户掌控继续占用端口/CPU，
+  // info 同时丢弃该线程待投递的 async_result（防「用户已中止」后仍被旧 job 回执唤醒新一轮）
+  resetAsyncDeliveryForThread(threadId, '主对话已中止');
   // info 对账兜底：轮次若因工具悬挂未在延时窗口内收敛，强制摘除防永久 chat-in-flight
   // info 绑定本次被中止的轮次条目：其后新登记的轮次（终止并发送续发的队首）不受本对账影响
   scheduleAbortReconcile(threadId, entry ?? null);

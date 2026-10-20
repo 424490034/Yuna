@@ -4543,6 +4543,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-weight: 600;
 }
 
+/* 投递身份标注：系统事件通知（非用户发言），弱化样式避免与状态徽标抢视觉 */
+.ref-msg-aside-origin {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 999px;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .ref-msg-aside-badge--ok {
   color: var(--void-accent);
   background: color-mix(in srgb, var(--void-accent) 10%, transparent);
@@ -4884,6 +4895,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 /* 中止轮标记：轻量文案行（部分产出已保留） */
 .ref-msg-aborted-tag {
+  font-size: 12px;
+  color: var(--void-fg-2, rgba(255, 255, 255, 0.55));
+  margin-top: 4px;
+}
+
+/* 系统通知触发的回复标记：与中止标记同款轻量文案行，标注该回复来自后台任务结算通知 */
+.ref-msg-system-event-tag {
   font-size: 12px;
   color: var(--void-fg-2, rgba(255, 255, 255, 0.55));
   margin-top: 4px;

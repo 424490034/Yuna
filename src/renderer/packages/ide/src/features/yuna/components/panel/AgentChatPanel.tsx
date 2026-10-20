@@ -1903,6 +1903,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						{m.role === 'assistant' && m.status === 'aborted' ? (
 							<div className="ref-msg-aborted-tag">{t('app.msgAbortedTag')}</div>
 						) : null}
+						{m.role === 'assistant' && m.meta?.systemEvent ? (
+							// info 系统通知触发的回复（后台任务投递轮的收尾确认）：标注来源，避免被误读为用户提问的回答
+							<div className="ref-msg-system-event-tag">{t('agent.asyncJob.systemNotice')}</div>
+						) : null}
 						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
 						{i === reviewBarAnchorIndex ? (
 							<ChangeReviewBar

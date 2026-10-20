@@ -285,13 +285,17 @@ import {
   dropFollowUpsForThread,
   enqueueFollowUpAndWaitIdle,
   fireSteer,
+  getAsyncDeliveryEpoch,
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
   initIdeAsyncJobs,
   requestAsyncResultIdleFlush,
+  resetAsyncDeliveryForThread,
   type BuiltAsyncResultMessage,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
+// info 投递消息身份常量（系统事件通知；落库 meta 与渲染层标注共用）
+import { ASYNC_RESULT_ORIGIN } from '../../../aiRuntime/ide/chat/asyncResultMessage';
 // info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
 import {
   enqueueItem,
@@ -412,7 +416,13 @@ interface IdeChatMessage {
   status?: 'failed' | 'aborted';
   parts?: unknown[];
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
-  meta?: { asyncJob?: IdeChatAsyncJobMeta; compaction?: CompactionNoticeMeta; codecliAcp?: { cliId: string } };
+  meta?: {
+    asyncJob?: IdeChatAsyncJobMeta;
+    compaction?: CompactionNoticeMeta;
+    codecliAcp?: { cliId: string };
+    /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
+    systemEvent?: boolean;
+  };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }
@@ -2395,11 +2405,37 @@ function readThreadWin(threadId: string): string {
 }
 
 /**
+ * 判定当前轮是否为后台任务投递轮：
+ * 末条 user 消息带 asyncJob 旁注且标记「发起了本轮」即成立。
+ * 必须看 initiatesTurn 标记：轮内折入（prepareStep / 停止边界）同样会往历史追加
+ * asyncJob user 消息，那是「用户当前那一轮里的结果追加」而非轮次发起者；
+ * 若只看 asyncJob 存在，续跑轮回看历史时会把用户那轮的延续误判为投递轮。
+ */
+function isAsyncResultTurnMessage(messages: IdeChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role === 'user') {
+      return message.meta?.asyncJob?.initiatesTurn === true;
+    }
+  }
+  return false;
+}
+
+/**
  * 后续轮派发（后台任务结果投递 / steer 消息续跑共用出口）：
  * 消息先行落库（async_result 携带 aside meta）→ 推事件触发渲染层刷新 → dispatchTurn 开新轮。
  * 抛错由调用方（派发泵/投递重试）按退避重试。
  */
 async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
+  // info 代次二次校验：投递所属对话代次已变更（用户重写 / 主对话中止 / 线程删除）→
+  // info 旧对话的回执不再开新轮（防旧 job 回执影响新对话的模型输出）
+  if (
+    entry.kind === 'async_result' &&
+    entry.epoch !== undefined &&
+    entry.epoch !== getAsyncDeliveryEpoch(entry.threadId)
+  ) {
+    return;
+  }
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === entry.threadId);
   if (!thread) {
@@ -2420,6 +2456,10 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
               status: entry.job.status,
               startTime: entry.job.startTime,
               label: entry.job.label,
+              origin: ASYNC_RESULT_ORIGIN,
+              ...(entry.notice ? { notice: entry.notice } : {}),
+              // info 本条投递发起了本轮（与轮内折入的结果追加区分）
+              initiatesTurn: true,
             },
           },
         }
@@ -2502,6 +2542,8 @@ function persistAsyncResultConsumedMessage(
               status: head.status,
               startTime: head.startTime,
               label: head.label ?? '',
+              origin: ASYNC_RESULT_ORIGIN,
+              notice: message.notice,
             },
           },
         }
@@ -3176,6 +3218,12 @@ function dispatchTurn(
     ...(m.usage ? { usage: m.usage } : {}),
   }));
 
+  // info 本轮发起消息判定：是否由后台任务投递发起（末条 user 消息带 asyncJob 旁注）。
+  // info 必须在轮次开始时判定并固定：轮内折入（prepareStep / 停止边界）会往历史追加 asyncJob
+  // info user 消息，那是「轮中追加的结果」而非本轮的发起消息；若在收尾时回看历史会把
+  // info 用户自己那一轮误判为投递轮（用户提问被标成系统通知）。
+  const turnStartedByDelivery = isAsyncResultTurnMessage(history);
+
   // info 轮次 usage 锚捕获（onUsageAnchor 回调写入；onFinish 落库 assistant 消息时挂载）
   let turnUsageAnchor: {
     inputTokens: number;
@@ -3281,6 +3329,8 @@ function dispatchTurn(
           content: structuredContent,
           // info 轮次 usage 锚挂载（锚定历史计量数据源；回调未发射时缺省）
           ...(turnUsageAnchor ? { usage: turnUsageAnchor } : {}),
+          // info 投递轮标注：助手回复由系统通知触发（渲染层据此区分「系统通知」与用户提问的回答）
+          ...(turnStartedByDelivery ? { meta: { systemEvent: true } } : {}),
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();
@@ -3331,6 +3381,8 @@ function dispatchTurn(
           role: 'assistant',
           content: structuredContent,
           ...(status ? { status } : {}),
+          // info 投递轮标注与正常轮一致（中止/失败的部分落盘同样标「系统通知」）
+          ...(turnStartedByDelivery ? { meta: { systemEvent: true } } : {}),
         });
         next.messages[threadId] = assistantMessages;
         target.updatedAt = Date.now();
@@ -5433,6 +5485,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       snapshot.messages[threadId] = nextHistory;
       // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
       delete snapshot.compactState[threadId];
+      // info 重发即对话边界：作废本线程的异步投递代次。
+      // info 截断前的后台任务属于旧对话前缀，其回执不得再进入新对话的模型上下文，
+      // info 否则模型会对着旧 job 的输出重新决策（重写前启动的旧 job 回执影响模型输出）。
+      // info 语义：取消运行中的旧任务 + 丢弃待投递/待折入/待派发的回执。
+      resetAsyncDeliveryForThread(threadId, '用户重写了对话');
       // info 记忆抽取基线漂移修复：extractedAt 钳到截断后长度（差值变负会长期抑制抽取），
       // toolCallsSince 按截断后消息重算；hasExtracted 保留防重复抽取
       const memory = snapshot.memoryState[threadId];

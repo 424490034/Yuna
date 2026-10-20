@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { ChatAsyncJobMeta } from '../../types/threadTypes';
 
@@ -20,6 +20,9 @@ function statusClass(status: string): string {
 	return status === 'completed' ? 'ref-msg-aside-badge--ok' : 'ref-msg-aside-badge--err';
 }
 
+/** 投递身份标注：system-notice=系统事件通知（非用户发言，渲染层显式标注来源） */
+const SYSTEM_NOTICE_ORIGIN = 'system-notice';
+
 /** 后台任务结果投递卡片（aside 消息）：默认收起仅展示标题行，点击标题行整行切换展开/收起 */
 export function AsyncJobAsideCard({ meta, content }: Props) {
 	const { t } = useI18n();
@@ -31,6 +34,18 @@ export function AsyncJobAsideCard({ meta, content }: Props) {
 	/** 状态文案：completed/failed 两态（cancelled 任务不投递） */
 	const statusLabel =
 		meta.status === 'completed' ? t('agent.asyncJob.statusCompleted') : t('agent.asyncJob.statusFailed');
+
+	/** 是否系统事件通知投递（标注来源，让用户区分「系统通知」与「用户发言」） */
+	const isSystemNotice = meta.origin === SYSTEM_NOTICE_ORIGIN;
+
+	/** 展示正文：剥离模型侧系统事件信封（写给模型的指令不该出现在用户可见的卡片里） */
+	const displayContent = useMemo(() => {
+		const notice = meta.notice;
+		if (notice && notice.length > 0 && content.startsWith(notice)) {
+			return content.slice(notice.length).trim();
+		}
+		return content;
+	}, [content, meta.notice]);
 
 	/** 切换展开/收起并同步 jobId 记忆集合（以集合为唯一事实源，updater 保持纯函数） */
 	const toggleExpanded = useCallback(() => {
@@ -75,6 +90,9 @@ export function AsyncJobAsideCard({ meta, content }: Props) {
 				onClick={toggleExpanded}
 			>
 				<span className="ref-msg-aside-title">{t('agent.asyncJob.cardTitle')}</span>
+				{isSystemNotice ? (
+					<span className="ref-msg-aside-origin">{t('agent.asyncJob.systemNotice')}</span>
+				) : null}
 				<span className={`ref-msg-aside-badge ${statusClass(meta.status)}`}>{statusLabel}</span>
 				<span className={`ref-msg-aside-chevron${expanded ? ' ref-msg-aside-chevron--open' : ''}`} aria-hidden />
 			</button>
@@ -82,7 +100,7 @@ export function AsyncJobAsideCard({ meta, content }: Props) {
 			{expanded ? (
 				<>
 					{meta.label ? <div className="ref-msg-aside-label">{meta.label}</div> : null}
-					{content ? <pre className="ref-msg-aside-body">{content}</pre> : null}
+					{displayContent ? <pre className="ref-msg-aside-body">{displayContent}</pre> : null}
 					<div className="ref-msg-aside-foot">{meta.jobId}</div>
 				</>
 			) : null}

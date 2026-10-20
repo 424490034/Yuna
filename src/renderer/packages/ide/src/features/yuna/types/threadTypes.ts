@@ -33,6 +33,15 @@ export type ChatAsyncJobMeta = {
 	status: string;
 	startTime: number;
 	label: string;
+	/** 投递消息身份（system-notice=系统事件通知，非用户发言；缺省按历史数据视为无标注） */
+	origin?: string;
+	/**
+	 * 系统事件信封（模型侧框架文本；不含结果正文）。
+	 * 渲染层据此从落库正文剥离前缀——信封是写给模型的指令，不得展示给用户。
+	 */
+	notice?: string;
+	/** 该投递是否发起了本轮（true=投递轮；缺省=轮内折入的结果追加） */
+	initiatesTurn?: boolean;
 };
 
 /** 压缩提示元数据（上下文压缩后注入的摘要消息；与主进程 CompactionNoticeMeta 字段一致） */
@@ -89,7 +98,13 @@ export type ChatMessage = {
 	 * rendering / send / estimate; `content` is a derived display cache. */
 	parts?: UserMessagePart[];
 	/** 旁注标记（后台任务结果投递 / 上下文压缩提示）；渲染层据此渲染系统卡片而非普通用户气泡 */
-	meta?: { asyncJob?: ChatAsyncJobMeta; compaction?: ChatCompactionMeta; codecliAcp?: { cliId: string } };
+	meta?: {
+		asyncJob?: ChatAsyncJobMeta;
+		compaction?: ChatCompactionMeta;
+		codecliAcp?: { cliId: string };
+		/** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
+		systemEvent?: boolean;
+	};
 };
 
 /**

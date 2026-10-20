@@ -2,6 +2,9 @@
  * 后台任务结果投递消息构建：把同一次抽干的多条结果聚合为「一条」批量消息。
  * 单条结果沿用既有投递模板（目录键 agent.delivery.notice），
  * 多条结果走批量模板，避免每个任务各开一条投递、各占一轮。
+ *
+ * 投递消息的身份是「系统事件通知」而非用户发言：协议角色仍为 user（请求须以 user 结尾），
+ * 但正文用 <system-notice> 信封显式声明非用户请求，模型据此只做收尾确认、不重跑已完成的工作。
  */
 
 import { interpolatePromptVars, resolvePromptText } from '../prompts/builtinPromptCatalog';
@@ -10,6 +13,9 @@ import type { IdeAsyncJobType } from './asyncJobManagerCore';
 
 /** 后台任务结果投递消息的种类标识 */
 export const ASYNC_RESULT_KIND = 'async-result';
+
+/** 投递消息身份：系统事件通知（非用户请求）；落库 meta 与渲染层标注共用 */
+export const ASYNC_RESULT_ORIGIN = 'system-notice';
 
 /** 单条后台任务结果的投递输入 */
 export interface AsyncResultEntry {
@@ -29,14 +35,25 @@ export interface AsyncResultEntry {
   result: string;
   /** 派发该任务的对话轮模型 id（投递轮透传，防回落默认模型） */
   modelId?: string;
+  /**
+   * 派发该任务的对话代次（入队时刻快照）。
+   * 对话边界操作（重写 / 中止 / 线程删除）会推进代次，代次不匹配的条目属于已被作废的对话，
+   * 抽干时判失效丢弃——即便任务 id 被复用、抑制标记被清除也不会误投递。
+   */
+  epoch: number;
 }
 
 /** 构建完成的批量投递消息（队列投递与渲染卡片共用） */
 export interface BuiltAsyncResultMessage {
   /** 种类标识（队列分派与渲染路由共用） */
   kind: typeof ASYNC_RESULT_KIND;
-  /** 投递文本（注入模型的最新 user 消息正文） */
+  /** 投递文本（注入模型的最新 user 消息正文；= 系统事件信封 + 结果正文） */
   text: string;
+  /**
+   * 系统事件信封（模型侧框架文本；不含结果正文）。
+   * 落库到 meta 供渲染层剥离——信封是写给模型的指令，不得出现在用户可见的卡片正文里。
+   */
+  notice: string;
   /** 本批次包含的任务摘要（落库 meta / 卡片数据源） */
   jobs: Array<{
     jobId: string;
@@ -49,25 +66,37 @@ export interface BuiltAsyncResultMessage {
   multiple: boolean;
   /** 批次透传的模型 id（取首条，同批次同源） */
   modelId?: string;
+  /** 投递消息身份（系统事件通知） */
+  origin: typeof ASYNC_RESULT_ORIGIN;
+  /** 批次所属对话代次（派发前二次校验；代次变更即丢弃不开轮） */
+  epoch: number;
 }
 
 /** 单条投递内联兜底框架（目录缺失/读取失败时使用） */
 const SINGLE_NOTICE_FALLBACK =
-  '[async-result] Background job {{jobId}}{{labelPart}} has finished (status: {{status}}).\n' +
-  'This is the final output of a command that was auto-backgrounded earlier —\n' +
-  'it has already finished. Do NOT re-run the command and do NOT redo work it already completed.\n' +
-  'Resume your work using the result below: summarize/verify/fix as needed,\n' +
-  'or briefly acknowledge if no further action is required.';
+  '<system-notice>\n' +
+  'Background job {{jobId}}{{labelPart}} has finished (status: {{status}}).\n' +
+  'This is a system event, not a new user request.\n' +
+  'The command was auto-backgrounded earlier and has already finished: do NOT re-run it,\n' +
+  'and do NOT redo work it already completed.\n' +
+  'If the wrap-up is already done, reply with one short confirmation only —\n' +
+  'do NOT start new work and do NOT re-verify what the output already shows.\n' +
+  '</system-notice>';
 
 /** 多条投递内联框架（批量合并时每任务一段） */
 const MULTI_NOTICE_FALLBACK =
-  '[async-result] {{count}} background jobs have finished. Resume your work using the results below.\n' +
-  'They have already finished. Do NOT re-run them and do NOT redo work they already completed.';
+  '<system-notice>\n' +
+  '{{count}} background jobs have finished. This is a system event, not a new user request.\n' +
+  'They have already finished. Do NOT re-run them and do NOT redo work they already completed.\n' +
+  'If the wrap-up is already done, reply with one short confirmation only —\n' +
+  'do NOT start new work and do NOT re-verify what the outputs already show.\n' +
+  '</system-notice>';
 
 /**
  * 单条任务投递头（补齐投递消息的语义锚点）：
- * 投递消息若为裸命令输出，模型在新轮缺少上下文锚点，会把输出当新指令
- * 重新执行命令或重做已完成的工作；框架头显式声明来源与继续方式，模型据此只做收尾不再重跑。
+ * 投递消息是系统事件而非用户发言——裸命令输出会让模型在新轮缺少上下文锚点，
+ * 把输出当成新指令重新执行或重做已完成的工作；信封头显式声明来源与非请求语义，
+ * 模型据此只做收尾确认，不再重跑。
  */
 function formatSingleNotice(entry: AsyncResultEntry): string {
   const vars: Record<string, string> = {
@@ -80,7 +109,7 @@ function formatSingleNotice(entry: AsyncResultEntry): string {
   return interpolatePromptVars(template, vars);
 }
 
-/** 多条任务投递头（声明批次内任务数与继续方式） */
+/** 多条任务投递头（声明批次内任务数与非请求语义） */
 function formatMultiNotice(count: number): string {
   return interpolatePromptVars(MULTI_NOTICE_FALLBACK, { count: String(count) });
 }
@@ -104,25 +133,32 @@ export function buildAsyncResultBatchMessage(
     startTime: entry.startTime,
   }));
   const multiple = entries.length > 1;
-  const text = multiple
-    ? buildMultiText(entries)
-    : `${formatSingleNotice(entries[0])}\n\n${entries[0].result}`;
+  // info 信封与结果正文分离：信封只给模型看（声明系统事件语义），结果正文是用户要看的原始输出
+  const notice = multiple
+    ? formatMultiNotice(entries.length)
+    : formatSingleNotice(entries[0]);
+  const result = multiple
+    ? buildMultiSections(entries)
+    : entries[0].result;
   const modelId = entries.find((entry) => entry.modelId)?.modelId;
   return {
     kind: ASYNC_RESULT_KIND,
-    text,
+    text: `${notice}\n\n${result}`,
+    notice,
     jobs,
     multiple,
     ...(modelId ? { modelId } : {}),
+    origin: ASYNC_RESULT_ORIGIN,
+    // info 批次代次取首条：同批条目同源（入队时刻同一代次），代次由抽干时的一致性保证
+    epoch: entries[0].epoch,
   };
 }
 
 /** 多条批次正文拼装（任务分段 + 各自结果） */
-function buildMultiText(entries: AsyncResultEntry[]): string {
-  const head = formatMultiNotice(entries.length);
+function buildMultiSections(entries: AsyncResultEntry[]): string {
   const sections = entries.map((entry) => {
     const title = `── Job ${entry.jobId}${entry.label ? ` (${entry.label})` : ''} ──`;
     return `${title}\n${entry.result}`;
   });
-  return `${head}\n\n${sections.join('\n\n')}`;
+  return sections.join('\n\n');
 }

@@ -246,8 +246,8 @@ type ChatStreamPayloadCore =
 			kind: 'async_result' | 'steer' | 'job_settled';
 			/** job_settled 附带的任务标识 */
 			jobId?: string;
-			/** job_settled 附带的结算状态 */
-			status?: 'completed' | 'failed';
+			/** job_settled 附带的结算状态（cancelled=被中止或对话重写作废，非失败） */
+			status?: 'completed' | 'failed' | 'cancelled';
 			/** job_settled 附带的任务标签 */
 			label?: string;
 	  }
