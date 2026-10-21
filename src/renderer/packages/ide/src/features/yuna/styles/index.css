@@ -24369,11 +24369,12 @@ select.ref-settings-native-select:focus {
 
 .ref-extcfg-object-key {
   flex: none;
+  align-self: center;
   min-width: 96px;
   max-width: 200px;
-  padding-top: 6px;
   color: var(--void-fg-2);
   font-size: 12px;
+  line-height: 1.5;
   word-break: break-all;
 }
 
@@ -24395,17 +24396,38 @@ select.ref-settings-native-select:focus {
   border: 1px solid var(--void-border);
   border-radius: 8px;
   background: var(--void-bg-2);
-  color: var(--void-fg-1);
   font-size: 13px;
   line-height: 1;
   font-family: inherit;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.ref-extcfg-array-add:hover,
+/* info 增删按钮用色彩语义区分：加号走主题强调色，删除走状态危险色 */
+.ref-extcfg-array-add {
+  color: var(--void-ring);
+}
+
+.ref-extcfg-array-add:hover {
+  border-color: color-mix(in srgb, var(--void-ring) 42%, var(--void-border));
+  background: color-mix(in srgb, var(--void-ring) 12%, var(--void-bg-2));
+  color: var(--void-ring);
+}
+
+.ref-extcfg-array-remove {
+  color: var(--void-status-danger);
+}
+
 .ref-extcfg-array-remove:hover {
-  background: var(--void-bg-3);
-  color: var(--void-fg-0);
+  border-color: color-mix(in srgb, var(--void-status-danger) 34%, var(--void-border));
+  background: color-mix(in srgb, var(--void-status-danger) 12%, var(--void-bg-2));
+  color: var(--void-status-danger);
+}
+
+.ref-extcfg-array-add:focus-visible,
+.ref-extcfg-array-remove:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--void-ring) 20%, transparent);
 }
 
 .ref-extcfg-fallback {
