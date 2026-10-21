@@ -51,6 +51,27 @@ const CONNECT_RETRY_MS = 50;
 /** 守护进程连接与拉起的默认预算（毫秒） */
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 
+/** 常规请求的默认超时（毫秒） */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * 按操作计算请求超时（毫秒）：等待类操作按其自身等待窗口放宽。
+ * @param operation 操作
+ * @returns 超时时长
+ */
+function requestTimeoutMs(operation: DaemonOperation): number {
+	switch (operation.op) {
+		case 'wait':
+		case 'logs':
+		case 'stop':
+			return operation.timeoutMs + 5_000;
+		case 'start':
+			return (operation.spec.ready?.timeoutMs ?? 30_000) + 5_000;
+		default:
+			return DEFAULT_REQUEST_TIMEOUT_MS;
+	}
+}
+
 /**
  * 计算作用域运行时目录。
  * @param userDataDir 用户数据目录
@@ -195,6 +216,41 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 			for (const handler of completionHandlers) {
 				handler(parsed);
 			}
+			// info 回执：消费方已处理该完成事件，守护进程据此移除待投递项
+			const completionId = (parsed as { completionId?: unknown }).completionId;
+			if (typeof completionId === 'string' && completionId) {
+				pendingAcks.add(completionId);
+				void flushAcks();
+			}
+		}
+	};
+
+	/** 待回执的完成事件标识 */
+	const pendingAcks = new Set<string>();
+
+	/** 发送完成事件回执 */
+	const flushAcks = async (): Promise<void> => {
+		if (pendingAcks.size === 0) {
+			return;
+		}
+		const acks = [...pendingAcks];
+		pendingAcks.clear();
+		try {
+			const connected = await connect();
+			const token = await readOrCreateCredential(path.join(runtimeDir, 'token'));
+			connected.send(
+				JSON.stringify({
+					id: randomUUID(),
+					token,
+					operation: { op: 'ping' },
+					completionAcks: acks,
+				} satisfies DaemonWireRequest),
+			);
+		} catch {
+			// info 回执失败：守护进程重启后仍会重放该完成事件（未回执项不丢）
+			for (const item of acks) {
+				pendingAcks.add(item);
+			}
 		}
 	};
 
@@ -206,7 +262,21 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 		const connected = await connect();
 		const waiter = registry.register(id);
 		connected.send(JSON.stringify(envelope));
-		const line = await waiter.promise;
+		// info 请求超时守护：连接异常断开时响应永不到达，调用方会一直挂起
+		const timeoutMs = requestTimeoutMs(operation);
+		const line = await Promise.race([
+			waiter.promise,
+			new Promise<never>((_resolve, rejectRace) => {
+				const timer = setTimeout(() => {
+					rejectRace(
+						new Error(
+							`daemon request timed out after ${timeoutMs}ms: ${operation.op}`,
+						),
+					);
+				}, timeoutMs);
+				timer.unref?.();
+			}),
+		]);
 		const parsed = JSON.parse(line) as { ok: boolean; result?: unknown; error?: string };
 		if (!parsed.ok) {
 			throw new Error(parsed.error ?? 'daemon request failed');

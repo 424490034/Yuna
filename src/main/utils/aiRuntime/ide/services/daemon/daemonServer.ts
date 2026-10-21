@@ -32,6 +32,7 @@ import type {
 	DaemonWireRequest,
 } from './protocolTypes';
 import { matchReadinessLog, probePort, resolveServiceSpawnPlan } from './serviceSpawn';
+import { filterLinesByKeyword, readSinceCursor, sliceLines } from './serviceLogCore';
 import { killProcessTree, terminateProcessTree } from './processTree';
 import { hasLiveDaemonPresence, pruneDeadDaemonPresence } from './presenceCore';
 import { daemonServiceDir, safeServiceName } from './scopeCore';
@@ -81,6 +82,9 @@ const STOP_TIMEOUT_MS = 5000;
 /** 就绪轮询间隔（毫秒） */
 const READY_POLL_INTERVAL_MS = 100;
 
+/** 日志响应字符上限（避免超过协议单帧上限导致连接中断） */
+const LOG_RESPONSE_MAX_CHARS = 200 * 1024;
+
 /** 就绪滚动缓冲上限（字符） */
 const READINESS_BUFFER_CHARS = 64 * 1024;
 
@@ -98,6 +102,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 	const logStores = new Map<string, DaemonLogStore>();
 	const clients = new Set<(line: string) => void>();
 	const pendingCompletions = new Map<string, DaemonCompletionNotification[]>();
+	/** 正在启动的服务名（防并发同名启动拉起两个进程） */
+	const startingNames = new Set<string>();
 	let shuttingDown = false;
 	let idleTimer: NodeJS.Timeout | null = null;
 
@@ -337,9 +343,65 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		const list = pendingCompletions.get(owner) ?? [];
 		list.push(notification);
 		pendingCompletions.set(owner, list);
+		// info 落盘待投递：守护进程崩溃重启后据此重放（未回执项）
+		persistCompletions();
 		for (const sender of clients) {
 			sender(JSON.stringify(notification));
 		}
+	};
+
+	/** 落盘待投递的完成事件 */
+	const persistCompletions = (): void => {
+		try {
+			const file = path.join(options.runtimeDir, 'completions.json');
+			const payload = JSON.stringify(Object.fromEntries(pendingCompletions));
+			fs.writeFileSync(file, payload, 'utf8');
+		} catch (err) {
+			log(`failed to persist pending completions: ${String(err)}`);
+		}
+	};
+
+	/** 读取落盘的待投递完成事件（守护进程重启后重放） */
+	const loadCompletions = (): void => {
+		try {
+			const file = path.join(options.runtimeDir, 'completions.json');
+			const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+			for (const [owner, value] of Object.entries(raw)) {
+				if (!Array.isArray(value)) {
+					continue;
+				}
+				const list = value.filter(
+					(item): item is DaemonCompletionNotification =>
+						typeof item === 'object' &&
+						item !== null &&
+						(item as { event?: unknown }).event === 'daemon-completed',
+				);
+				if (list.length > 0) {
+					pendingCompletions.set(owner, list);
+				}
+			}
+		} catch {
+			// info 无落盘记录或记录损坏：按无待投递项处理
+		}
+	};
+
+	/** 受理完成事件回执（移除已消费的待投递项） */
+	const ackCompletions = (acks: readonly string[]): void => {
+		if (acks.length === 0) {
+			return;
+		}
+		const ackSet = new Set(acks);
+		for (const [owner, list] of pendingCompletions) {
+			const rest = list.filter((item) => !ackSet.has(item.completionId));
+			if (rest.length !== list.length) {
+				if (rest.length === 0) {
+					pendingCompletions.delete(owner);
+				} else {
+					pendingCompletions.set(owner, rest);
+				}
+			}
+		}
+		persistCompletions();
 	};
 
 	/** 空闲退出调度 */
@@ -362,6 +424,18 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 			return;
 		}
 		idleTimer = setTimeout(() => {
+			idleTimer = null;
+			// info 触发时二次校验：等待窗口内可能新增了客户端或 persist 服务
+			if (clients.size > 0) {
+				return;
+			}
+			const persistAlive = [...records.values()].some(
+				(record) => record.spec.persist && !isTerminalState(record.snapshot.state),
+			);
+			if (persistAlive || hasLiveDaemonPresence(options.runtimeDir)) {
+				scheduleIdleShutdown();
+				return;
+			}
 			void shutdown();
 		}, idleGrace);
 		idleTimer.unref?.();
@@ -402,6 +476,10 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		spec: DaemonSpec,
 		options: { owner?: string; replace?: boolean; awaitReady?: boolean },
 	): Promise<{ daemon: DaemonSnapshot; readyTimedOut: boolean }> => {
+		// info 并发同名启动守卫：两个客户端同时请求同名服务时只允许一个拉起进程
+		if (startingNames.has(spec.name)) {
+			throw new Error(`service ${spec.name} is already starting`);
+		}
 		const existing = records.get(spec.name);
 		if (existing && !isTerminalState(existing.snapshot.state)) {
 			if (!options.replace) {
@@ -409,6 +487,20 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 			}
 			await stopRecord(existing, STOP_TIMEOUT_MS);
 		}
+		startingNames.add(spec.name);
+		try {
+			return await launchService(spec, options, existing);
+		} finally {
+			startingNames.delete(spec.name);
+		}
+	};
+
+	/** 拉起服务并登记记录（并发守卫已由调用方持有） */
+	const launchService = async (
+		spec: DaemonSpec,
+		options: { owner?: string; replace?: boolean; awaitReady?: boolean },
+		existing: ManagedDaemon | undefined,
+	): Promise<{ daemon: DaemonSnapshot; readyTimedOut: boolean }> => {
 		const record: ManagedDaemon = {
 			spec,
 			snapshot: {
@@ -506,15 +598,26 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 				if (!record) {
 					throw new Error(`service ${operation.name} not found`);
 				}
+				if (isTerminalState(record.snapshot.state) || record.snapshot.state === 'stopping') {
+					throw new Error(`service ${operation.name} is ${record.snapshot.state}`);
+				}
 				if (record.spec.detached && operation.mode === 'session') {
 					throw new Error(
 						`service ${operation.name} runs detached and cannot return to session scope; stop it and register it again`,
 					);
 				}
 				if (operation.mode === 'detached' && !record.spec.detached) {
-					throw new Error(
-						`switching ${operation.name} to detached requires a relaunch; stop it and register it again`,
-					);
+					// info 切到脱离型需要重新拉起进程（脱离语义只能由新的进程承载）
+					await stopRecord(record, STOP_TIMEOUT_MS);
+					record.spec = { ...record.spec, detached: true, pty: false, persist: true };
+					record.snapshot.detached = true;
+					record.snapshot.persist = true;
+					record.stopRequested = false;
+					record.consecutiveFailures = 0;
+					logStoreOf(record.spec.name).rotate();
+					launch(record);
+					persist(record);
+					return { op: 'mode', daemon: { ...record.snapshot } };
 				}
 				record.spec = { ...record.spec, persist: operation.mode === 'persist' };
 				record.snapshot.persist = record.spec.persist;
@@ -527,10 +630,21 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 					throw new Error(`service ${operation.name} not found`);
 				}
 				const store = logStoreOf(operation.name);
+				// info 读取窗口：按游标取增量 → 关键字过滤 → 头/尾行数截取 → 字节上限
+				const full = store.read();
+				const since = readSinceCursor(full, operation.cursor ?? 0);
+				let text = since.text;
+				if (operation.grep) {
+					text = filterLinesByKeyword(text, operation.grep);
+				}
+				text = sliceLines(text, { lines: operation.lines, head: operation.head });
+				if (text.length > LOG_RESPONSE_MAX_CHARS) {
+					text = text.slice(text.length - LOG_RESPONSE_MAX_CHARS);
+				}
 				return {
 					op: 'logs',
 					name: operation.name,
-					text: store.read(),
+					text,
 					cursor: record.outputBytes,
 					timedOut: false,
 					state: record.snapshot.state,
@@ -542,10 +656,12 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 					throw new Error(`service ${operation.name} not found`);
 				}
 				const deadline = Date.now() + operation.timeoutMs;
+				let satisfied = false;
 				while (Date.now() < deadline) {
 					const ready = record.snapshot.readyAt !== undefined;
 					const exited = isTerminalState(record.snapshot.state);
 					if (operation.for === 'ready' ? ready || exited : exited) {
+						satisfied = true;
 						break;
 					}
 					await new Promise((resolve) => setTimeout(resolve, 50));
@@ -553,7 +669,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 				return {
 					op: 'wait',
 					daemon: { ...record.snapshot },
-					timedOut: record.snapshot.readyAt === undefined && operation.for === 'ready',
+					// info 超时如实回报：未在窗口内满足等待条件即为超时（不谎报「已完成��）
+					timedOut: !satisfied,
 				};
 			}
 			case 'send': {
@@ -564,11 +681,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 				const child = children.get(operation.name);
 				if (operation.signal) {
 					if (child?.pid) {
-						try {
-							process.kill(child.pid, operation.signal);
-						} catch {
-							// info 进程已退出：信号投递失败按已退出处理
-						}
+						// info 信号投递到进程树：真实命令是 cmd/bash 的孙进程
+						terminateProcessTree(child.pid);
 					}
 				} else if (child?.stdin && operation.data) {
 					child.stdin.write(operation.data.endsWith('\n') ? operation.data : `${operation.data}\n`);
@@ -682,11 +796,15 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 
 	recover();
 	pruneDeadDaemonPresence(options.runtimeDir);
+	loadCompletions();
 
 	return {
 		handle: async (request: DaemonWireRequest) => {
 			if (request.token !== options.token) {
 				throw new Error('daemon authentication failed');
+			}
+			if (request.completionAcks && request.completionAcks.length > 0) {
+				ackCompletions(request.completionAcks);
 			}
 			return runOperation(request.operation);
 		},
@@ -695,6 +813,12 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 			if (idleTimer) {
 				clearTimeout(idleTimer);
 				idleTimer = null;
+			}
+			// info 重放未回执的完成事件（守护进程崩溃重启后客户端仍能收到服务结束通知）
+			for (const list of pendingCompletions.values()) {
+				for (const notification of list) {
+					sender(JSON.stringify(notification));
+				}
 			}
 			return () => {
 				clients.delete(sender);

@@ -7,11 +7,7 @@
 
 import fs from 'node:fs';
 
-import {
-	DAEMON_LOG_MAX_BYTES,
-	previousServiceLogPath,
-	serviceLogPath,
-} from './serviceLogCore';
+import { previousServiceLogPath, serviceLogPath } from './serviceLogCore';
 
 /** 日志落盘句柄 */
 export type DaemonLogStore = {
@@ -61,6 +57,10 @@ export function createDaemonLogStore(serviceDir: string): DaemonLogStore {
 				return;
 			}
 			const size = Buffer.byteLength(text, 'utf8');
+			// info 超过阈值即轮转（保留一代）：否则长跑服务的日志会无界增长
+			if (currentBytes > 0 && shouldRotateLog(currentBytes, size)) {
+				rotate();
+			}
 			fs.writeSync(handle, text, undefined, 'utf8');
 			currentBytes += size;
 		},
@@ -78,6 +78,9 @@ export function createDaemonLogStore(serviceDir: string): DaemonLogStore {
 	};
 }
 
+/** 日志轮转阈值（字节）：与服务日志核心一致 */
+const LOG_MAX_BYTES = 25 * 1024 * 1024;
+
 /**
  * 判定日志是否需要轮转。
  * @param currentBytes 当前代字节数
@@ -85,7 +88,7 @@ export function createDaemonLogStore(serviceDir: string): DaemonLogStore {
  * @returns 是否需要轮转
  */
 export function shouldRotateLog(currentBytes: number, incomingBytes: number): boolean {
-	return currentBytes + incomingBytes > DAEMON_LOG_MAX_BYTES;
+	return currentBytes + incomingBytes > LOG_MAX_BYTES;
 }
 
 /**

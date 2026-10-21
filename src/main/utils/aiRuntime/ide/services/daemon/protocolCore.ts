@@ -461,16 +461,23 @@ export function parseDaemonWireRequest(raw: unknown): DaemonWireRequest {
 	if (!isRecord(raw)) {
 		throw invalid('DaemonWireRequest', 'must be an object');
 	}
-	assertNoExtraKeys('DaemonWireRequest', raw, ['id', 'token', 'operation']);
+	assertNoExtraKeys('DaemonWireRequest', raw, ['id', 'token', 'operation', 'completionAcks']);
 	if (!isNonEmptyString(raw.id)) {
 		throw invalid('DaemonWireRequest', 'id must be a non-empty string');
 	}
 	if (!isNonEmptyString(raw.token)) {
 		throw invalid('DaemonWireRequest', 'token must be a non-empty string');
 	}
-	return {
+	const request: DaemonWireRequest = {
 		id: raw.id,
 		token: raw.token,
 		operation: parseOperation(raw.operation),
 	};
+	if (raw.completionAcks !== undefined) {
+		if (!Array.isArray(raw.completionAcks) || raw.completionAcks.some((item) => typeof item !== 'string')) {
+			throw invalid('DaemonWireRequest', 'completionAcks must be an array of strings');
+		}
+		request.completionAcks = raw.completionAcks as string[];
+	}
+	return request;
 }

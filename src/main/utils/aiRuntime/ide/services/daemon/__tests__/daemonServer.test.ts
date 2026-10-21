@@ -203,13 +203,55 @@ describe('守护进程主体', () => {
 			token: 'tok',
 			operation: { op: 'start', spec: spec('svc-d'), awaitReady: false },
 		});
+		// info 切到脱离型：重新拉起进程（脱离语义只能由新进程承载），而非直接报错
+		const switched = (await server.handle({
+			id: '2',
+			token: 'tok',
+			operation: { op: 'mode', name: 'svc-d', mode: 'detached' },
+		})) as { daemon: { detached: boolean; persist: boolean } };
+		expect(switched.daemon.detached).toBe(true);
+		expect(switched.daemon.persist).toBe(true);
+		await server.shutdown();
+	});
+
+	it('已结束的服务不允许改模式', async () => {
+		const server = createDaemonServer({
+			projectDir: runtimeDir,
+			runtimeDir,
+			token: 'tok',
+		});
+		await server.handle({
+			id: '1',
+			token: 'tok',
+			operation: { op: 'start', spec: spec('svc-d2'), awaitReady: false },
+		});
+		await server.handle({
+			id: '2',
+			token: 'tok',
+			operation: { op: 'stop', name: 'svc-d2', timeoutMs: 2000 },
+		});
 		await expect(
 			server.handle({
-				id: '2',
+				id: '3',
 				token: 'tok',
-				operation: { op: 'mode', name: 'svc-d', mode: 'detached' },
+				operation: { op: 'mode', name: 'svc-d2', mode: 'persist' },
 			}),
-		).rejects.toThrow(/relaunch/);
+		).rejects.toThrow(/is exited/);
+		await server.shutdown();
+	});
+
+	it('并发同名启动只允许一个拉起进程', async () => {
+		const server = createDaemonServer({
+			projectDir: runtimeDir,
+			runtimeDir,
+			token: 'tok',
+		});
+		const results = await Promise.allSettled([
+			server.handle({ id: '1', token: 'tok', operation: { op: 'start', spec: spec('svc-race'), awaitReady: false } }),
+			server.handle({ id: '2', token: 'tok', operation: { op: 'start', spec: spec('svc-race'), awaitReady: false } }),
+		]);
+		const rejected = results.filter((item) => item.status === 'rejected');
+		expect(rejected.length).toBeGreaterThan(0);
 		await server.shutdown();
 	});
 

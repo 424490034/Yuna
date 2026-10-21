@@ -25,6 +25,9 @@ const ENV_RUNTIME_DIR = 'YUNA_DAEMON_RUNTIME_DIR';
 /** 用户数据目录环境变量名 */
 const ENV_USER_DATA_DIR = 'YUNA_DAEMON_USER_DATA_DIR';
 
+/** 端点看门狗检查间隔（毫秒） */
+const ENDPOINT_CHECK_INTERVAL_MS = 5000;
+
 /**
  * 启动守护进程。
  * @returns 启动结果描述
@@ -74,6 +77,14 @@ async function main(): Promise<void> {
 					);
 				});
 		},
+		onConnection: (connection) => {
+			// info 真实连接登记为客户端：完成事件据此推送（连接断开时注销）
+			const detach = server.attachClient((line) => connection.send(line));
+			connection.onClose = () => detach();
+		},
+		onClose: (connection) => {
+			connection.onClose?.();
+		},
 		onListening: (bound) => {
 			if (bound.kind === 'tcp') {
 				writeEndpointPort(`${runtimeDir}/port`, bound.port);
@@ -81,9 +92,6 @@ async function main(): Promise<void> {
 			process.stdout.write('daemon broker ready\n');
 		},
 	});
-	const detach = server.attachClient(() => undefined);
-	void listener;
-	detach();
 	const shutdown = async (): Promise<void> => {
 		await server.shutdown();
 		await listener.close();
@@ -112,6 +120,17 @@ async function main(): Promise<void> {
 		}
 	};
 	process.on('exit', cleanupOnExit);
+	// info 端点看门狗（仅 POSIX）：端点文件被外部删除时主动退出并释放租约，
+	// info 让下一个客户端能重建该作用域（Windows 命名管道/端口文件无对应机制）
+	if (endpoint.kind === 'unix') {
+		const watchdog = setInterval(() => {
+			if (!fs.existsSync(endpoint.path)) {
+				process.stderr.write('[daemon] endpoint file is gone; releasing the scope\n');
+				void shutdown();
+			}
+		}, ENDPOINT_CHECK_INTERVAL_MS);
+		watchdog.unref?.();
+	}
 }
 
 void main();

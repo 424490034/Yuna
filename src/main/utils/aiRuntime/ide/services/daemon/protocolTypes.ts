@@ -130,6 +130,11 @@ export type DaemonWireRequest = {
 	token: string;
 	/** 操作载荷 */
 	operation: DaemonOperation;
+	/**
+	 * 完成事件回执（客户端已消费并落库的完成事件标识）。
+	 * 守护进程据此把待投递项从持久化队列移除——未回执的项在守护进程重启后重放。
+	 */
+	completionAcks?: string[];
 };
 
 /** 线上响应信封 */

@@ -5,6 +5,7 @@
  * 分帧规则：UTF-8 文本按 LF 分隔；单帧上限 1 MiB，超限直接断开该连接。
  */
 
+import fs from 'node:fs';
 import net from 'node:net';
 
 import type { DaemonEndpoint } from './endpointCore';
@@ -20,6 +21,8 @@ export type DaemonConnection = {
 	close: () => void;
 	/** 远端地址描述（仅用于日志） */
 	peer: string;
+	/** 连接关闭回调（可覆盖：由上层登记客户端注销） */
+	onClose?: () => void;
 };
 
 /** 守护进程服务端 */
@@ -36,6 +39,8 @@ export type DaemonServerOptions = {
 	endpoint: DaemonEndpoint;
 	/** 收到一行请求的回调 */
 	onLine: (connection: DaemonConnection, line: string) => void;
+	/** 新连接建立回调（用于登记客户端） */
+	onConnection?: (connection: DaemonConnection) => void;
 	/** 连接关闭回调 */
 	onClose?: (connection: DaemonConnection) => void;
 	/** 监听成功回调 */
@@ -99,11 +104,13 @@ export async function createDaemonServer(options: DaemonServerOptions): Promise<
 			}
 		});
 		socket.on('close', () => {
+			connection.onClose?.();
 			options.onClose?.(connection);
 		});
 		socket.on('error', (err: Error) => {
 			options.onError?.(err);
 		});
+		options.onConnection?.(connection);
 	});
 	await new Promise<void>((resolve, reject) => {
 		const onListenError = (err: Error): void => {
@@ -114,6 +121,15 @@ export async function createDaemonServer(options: DaemonServerOptions): Promise<
 			options.endpoint.kind === 'unix'
 				? options.endpoint.path
 				: { host: options.endpoint.host, port: 0 };
+		if (options.endpoint.kind === 'unix') {
+			// info 清理陈旧套接字文件：守护进程崩溃后残留的 socket 会让 listen 报 EADDRINUSE，
+			// info 导致该作用域永久不可用（Node 不会自动 unlink 已存在的套接字路径）
+			try {
+				fs.rmSync(options.endpoint.path, { force: true });
+			} catch {
+				// info 套接字文件不可删除：listen 失败时按错误处理
+			}
+		}
 		server.listen(listenTarget, () => {
 			server.off('error', onListenError);
 			resolve();
