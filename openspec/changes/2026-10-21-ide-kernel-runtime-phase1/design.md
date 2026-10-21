@@ -32,6 +32,7 @@
 | T2.1 | 编码族表 | `packages/agent/src/tokenizer.ts`（族映射与能力探测） | `ide/chat/tokenizer/tokenizerCatalog.ts` | 公开族精确 / 非公开族校准 / 未知族保守，三级 | 对等开发 | 映射表单测；未知族自动降级 |
 | T2.2 | 计数实现（优先开源库） | `packages/agent/src/tokenizer.ts` + 其原生编码实现 | `ide/chat/tokenizer/`（开源库集成）；`src/native/tokenizer.cpp` 降级为**可选性能优化** | OpenAI 族复用已装 `gpt-tokenizer`；国产四族用 `tokenizers` + 官方 HF 表；**不自研 BPE** | 复用开源库（自研仅限校准层） | 与开源实现对拍误差 ≤1%；加载失败两级降级 |
 | T2.3 | 词表资源与打包 | 参考运行时运行时自持资产（构建期随包分发） | `scripts/build-tokenizer-tables.mjs` + 资源目录 | OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 随包分发 | 复用公开资产 | 离线可复现构建；缺表有明确指引 |
+| T2.6 | 官方 `count_tokens` 端点接入 | 参考运行时无对应能力（其用本地逆向表） | `ide/chat/tokenizer/anthropicCountTokensCore.ts` | 按需调用（预算临界 / 发送前预检 / 抽样校验）；限流 + 超时；失败降级 L3→L4；调用前过滤不受支持块 | 复用官方 API | 不阻断主链路；降级可观测 |
 | T2.4 | TS 门面与估算缓存 | `packages/agent/src/compaction/message-cache.ts`（估算 memo 与版本失效） | `ide/chat/tokenizer/tokenizerFacade.ts` | 缓存键含族、条目、内容指纹；内容变更即失效 | 对等开发 | 重复计数命中缓存；变更即失效 |
 | T2.5 | 三链路接入 | `packages/agent/src/compaction/transcript-tokens.ts`（用量锚点） | `chatContextCore.ts`、`core/outputBudgetCore.ts`、`ide/chat/usageStatsCore.ts` | 估算、预算拟合、计量条统一走门面；provider 报告仍优先 | 对等开发 | 三处改走门面；typecheck 0 |
 
@@ -103,7 +104,19 @@
 | P-6 | 扩展与协作生态 | `packages/coding-agent/src/discovery/`、`skillshare/`、`dap/`、`ssh/`、`blob-broker/`、`capability/hook.ts`、`slash-commands/` | `ide/plugins/ecosystemDiscoveryCore.ts`、`ide/skills/skillPackageCore.ts`、`ide/dap/`、`ide/terminal/sshConnectionPoolCore.ts`、`ide/chat/blobUploadCore.ts`、`core/hookContractCore.ts`、`ide/chat/slashCommandRegistryCore.ts` | 多生态发现与去重；技能打包分发；DAP 调试；SSH 连接池与重连；大文件外传；三类钩子契约；命令注册与冲突检测 | 对等开发 | 发现去重；包校验通过；断点命中；连接自动重连；钩子异常不阻断主流程 |
 | P-7 | 媒体与产出物 | `packages/coding-agent/src/export/`、`markit/`、`tts/`、`stt/` | `core/sessionExportCore.ts`、`ide/artifacts/documentGenCore.ts`、`ide/voice/ttsPlaybackCore.ts`、`ide/voice/sttRuntimeCore.ts`、`ide/chat/clipShareCore.ts` | 会话导出（脱敏）；docx/xlsx/pptx 生成；TTS 流式播放队列；STT 端点检测；片段上传分享 | 对等开发 | 导出已脱敏；文档可打开；播放有序；识别闭环可用 |
 
-**覆盖核对**：Wave 0 = 4、Wave 1 = 4、Wave 2 = 5、Wave 3 = 11、Wave 4 = 8、Wave 5 = 10、Wave 6 = 7 → **一期 49 项**；二期并行 7 项 → **合计 56 项，与 `tasks.md` 任务数一致（tasks.md 标题口径同步修正为 49+7）**。
+### 1.1 开源选型对比表（WS-E 计量层 · 规则强制，见 `docs/rules/governance.md` §3.1）
+
+| 候选 | 版本 | 许可 | 功能匹配 | 边界覆盖 | 维护活跃 | 体积/开销 | 集成成本 | 与已有依赖重叠 | 结论 |
+|---|---|---|---|---|---|---|---|---|---|
+| `gpt-tokenizer` | 3.4.0（本仓已装） | MIT | OpenAI 族完全匹配 | 词表随包、无下载失败面 | 持续维护 | 已装（表 6.7MB） | 零 | 已在 package.json | **采用**（L1） |
+| `tokenizers` | 0.23.2 | Apache-2.0 | 加载任意 HF `tokenizer.json`，覆盖国产四族 | Rust 实现，边界完备 | 官方持续维护 | 66MB（含原生二进制） | 中（需声明 + 依赖放置检查 + 打包分发确认） | `@huggingface/tokenizers` 仅传递依赖，不可直接引用 | **采用**（L1'，须显式声明） |
+| Anthropic `count_tokens` API | 官方 | 官方服务 | Claude 全系官方精确 | 服务端口径，含消息框架 | 官方 | 无 | 低（复用既有传输层） | 无 | **采用**（L2，按需调用） |
+| `bpe-lite` | 0.5.2 | MIT | Claude 族近似（社区逆向表 + 字节修正） | 自带词表、零网络 | 新包、单维护者、star 少 | 7.8MB | 低 | 与 `gpt-tokenizer` 无重叠 | **采用**（L3 兜底，加护栏：仅近似层，必须与 L4 校准联动） |
+| 自研 BPE 分词器 | — | — | — | 需自行覆盖编码边界/资源上限/版本兼容 | — | 高 | 高（3.0 人日） | — | **排除**（候选已覆盖需求，且自建只覆盖主路径） |
+
+**自建范围声明**：仅 **L4 校准层**（按 `modelId` 分桶、用真实 provider usage 在线标定）为自建；不实现 BPE、不复制任何非公开词表。
+
+**覆盖核对**：Wave 0 = 4、Wave 1 = 4、Wave 2 = 6、Wave 3 = 11、Wave 4 = 8、Wave 5 = 10、Wave 6 = 7 → **一期 50 项**；二期并行 7 项 → **合计 57 项，与 `tasks.md` 任务数一致**。
 
 ---
 
