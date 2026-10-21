@@ -268,22 +268,28 @@ export function buildLaunchEnv(
 
 // info 落库安装状态：保存失败（磁盘满等）时回退 error 状态再保存一次，避免 installStatus 永久卡在 installing/updating
 // info 在写队列内读取最新 states，避免旧快照覆盖其他并发写操作
+// info options 传参（避免位置参数膨胀）：version=安装槽版本；reportedVersion=二进制自报版本；errorMessage=失败原因
 export async function saveInstallStatus(
   toolId: string,
   status: InstallStatus,
-  version?: string,
-  errorMessage?: string,
+  options?: { version?: string; reportedVersion?: string; errorMessage?: string },
 ): Promise<boolean> {
   return enqueueWrite(async () => {
     const states = await BinaryPreferenceStore.getToolStates();
     const prev = states[toolId] ?? createEmptyState();
     const next: CodeCliToolState = { ...prev, installStatus: status };
-    if (version !== undefined) {
-      next.version = version;
+    if (options?.version !== undefined) {
+      next.version = options.version;
+    }
+    // info 二进制自报版本：新安装未取到自报版本时清空旧值（避免旧探测结果误判为版本不符）
+    if (options?.reportedVersion !== undefined) {
+      next.reportedVersion = options.reportedVersion;
+    } else if (status === 'installed') {
+      delete next.reportedVersion;
     }
     // info 持久化安装失败原因：进入 error 时记录 message，其余状态清空历史错误
-    if (errorMessage !== undefined) {
-      next.installError = errorMessage;
+    if (options?.errorMessage !== undefined) {
+      next.installError = options.errorMessage;
     } else if (status !== 'error') {
       next.installError = undefined;
     }
@@ -312,7 +318,7 @@ export async function runPackageInstall(
   name: string,
   pendingStatus: 'installing' | 'updating',
   targetVersion?: string,
-): Promise<{ ok: boolean; message?: string; version?: string }> {
+): Promise<{ ok: boolean; message?: string; version?: string; reportedVersion?: string }> {
   // info P1-4: 同工具安装/升级互斥 — 并发点击安装时排队执行，避免 npm 并发写 prefix 与状态机交错
   return withInstallLock(name, async () => {
     if (!(await saveInstallStatus(name, pendingStatus))) {
@@ -329,15 +335,24 @@ export async function runPackageInstall(
           : await BinaryManager.installTool(name);
     if (!install.ok) {
       // info 持久化失败原因（重启后错误行仍在，failed operation 可见）
-      await saveInstallStatus(name, 'error', undefined, install.message);
+      await saveInstallStatus(name, 'error', { errorMessage: install.message });
       return { ok: false, message: install.message };
     }
     // info 版本取 installTool 返回值：其内建 afterFact 复验已保证 requested 命中（applied），
     // info 无 version 为已装 no-op（磁盘已装且无 target），亦视为就绪放行
-    if (!(await saveInstallStatus(name, 'installed', install.version))) {
+    if (
+      !(await saveInstallStatus(name, 'installed', {
+        version: install.version,
+        reportedVersion: install.reportedVersion,
+      }))
+    ) {
       return { ok: false, message: '安装成功但保存状态失败，请检查磁盘空间' };
     }
-    return { ok: true, version: install.version };
+    return {
+      ok: true,
+      version: install.version,
+      ...(install.reportedVersion ? { reportedVersion: install.reportedVersion } : {}),
+    };
   });
 }
 

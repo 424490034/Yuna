@@ -2,6 +2,7 @@
 // info 结论驱动设置页提示：用户可据此定位「工具装坏了」与「未登录」两类高频问题
 
 import { BinaryManager } from '../../binary/BinaryManager';
+import { isReportedVersionMismatch } from '../../binary/selfReportedVersion';
 import { BinaryPreferenceStore } from '../../nodeServer/store/ai/binaryPreference';
 import { CODE_CLI_TOOL_PRESETS } from '../../../../shared/data/presets/codeCliTools';
 import type {
@@ -78,6 +79,26 @@ export async function checkManagedTools(): Promise<CodeCliDoctorCheckResult> {
       evidence: brokenTools.map((name) => ({
         key: name,
         value: snapshots[name]?.version ?? 'unknown',
+      })),
+    };
+  }
+
+  // info 版本不符：安装槽版本与二进制自报版本不一致（原生二进制被替换）
+  const mismatchedTools = names.filter((name) => {
+    const state = states[name];
+    if (!state?.reportedVersion || !state.version) return false;
+    return isReportedVersionMismatch(state.version, state.reportedVersion);
+  });
+  if (mismatchedTools.length > 0) {
+    return {
+      id: 'managed-tools',
+      status: 'warn',
+      detail: 'version-mismatch',
+      message: `检测到 ${mismatchedTools.length} 个工具的实际版本与安装记录不一致，建议重新安装`,
+      tools: mismatchedTools,
+      evidence: mismatchedTools.map((name) => ({
+        key: name,
+        value: `记录 ${states[name]?.version} / 实际 ${states[name]?.reportedVersion}`,
       })),
     };
   }

@@ -398,7 +398,7 @@ describe('getLatestVersion 缓存', () => {
 });
 
 describe('findDependentPackages', () => {
-  it('后端可读且无依赖模型时返回空数组（不牵连平级工具）', async () => {
+  it('后端可读且平级工具互不依赖时返回空数组', async () => {
     // info 多个独立 npm 包共存：平级工具互不依赖，预检通过
     fakeChild({
       stdout: JSON.stringify({
@@ -410,6 +410,19 @@ describe('findDependentPackages', () => {
     const dependents = await findDependentPackages('@anthropic-ai/claude-code');
     expect(dependents).toEqual([]);
     expect(spawnCallArgs(0)).toEqual(['/fake/bin/mise.exe', ['ls', '--installed', '--json']]);
+  });
+
+  // info 依赖模型统一后（npm 后端依赖 node），卸载 node 应牵连全部已安装 npm 工具
+  it('卸载 node 时牵连全部已安装 npm 工具', async () => {
+    fakeChild({
+      stdout: JSON.stringify({
+        'npm:@anthropic-ai/claude-code': [{ version: '2.0.1', active: true }],
+        'npm:@openai/codex': [{ version: '1.0.0', active: true }],
+        'node@24.19.0': [{ version: '24.19.0', active: true }],
+      }),
+    });
+    const dependents = await findDependentPackages('node');
+    expect(dependents).toEqual(['@anthropic-ai/claude-code', '@openai/codex']);
   });
 
   it('命令失败时抛错（fail-closed：后端不可读拒绝卸载）', async () => {

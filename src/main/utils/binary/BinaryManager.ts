@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
+import { execFile } from 'node:child_process';
 import { CODE_CLI_TOOL_PRESETS } from '../../../shared/data/presets/codeCliTools';
 import { validateBinaryToolDefinition } from '../../../shared/data/presets/binaryTools';
 import type {
@@ -24,6 +25,11 @@ import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
 import { addNpmAllowBuildsOption } from './miseAllowBuilds';
 import { buildPeerAnchorDirs } from './peerAnchor';
+import {
+  isReportedVersionMismatch,
+  probeSelfReportedVersion,
+  type VersionProbeExec,
+} from './selfReportedVersion';
 import { findRunningPids } from './processLock';
 import {
   MISE_NODE_VERSION,
@@ -31,9 +37,28 @@ import {
   getMiseNodeExecutablePath,
   getMiseNodeBinDir,
   ensureMiseShimHost,
+  getBinaryEnv,
 } from './binaryEnv';
 import { provideManagedPython, buildPipxToolEnv } from './pythonRuntime';
 import { isInChina } from '../aiRuntime/inference/regionUtils';
+import { aiLogger } from '../logger';
+
+// info 默认版本探测执行器（直接执行目标可执行文件 --version，失败抛错由调用方兜底）
+const defaultVersionProbeExec: VersionProbeExec = (file, args, options) =>
+  new Promise<string>((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      { env: options.env, timeout: options.timeoutMs, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(`${stdout}\n${stderr}`);
+      },
+    );
+  });
 
 // info 中国区未配置 pip index 时依序尝试的镜像链（清华主源同步滞后时由腾讯独立同步兜底）
 const CHINA_PIP_INDEXES = [
@@ -56,6 +81,17 @@ export interface ToolRecipe {
   miseNpmShellOut?: boolean;
   // info 原 preset 引用（npmNativeBinary 补装等 preset 级特性用；自定义工具无 preset）
   preset?: CodeCliToolPreset;
+}
+
+// info 工具安装/升级结果（version 为安装槽元数据版本；reportedVersion 为二进制自报版本）
+export interface BinaryToolActionResult {
+  ok: boolean;
+  message?: string;
+  version?: string;
+  // info 二进制自报版本（执行 --version 取回）
+  reportedVersion?: string;
+  // info 自报版本与安装槽版本不一致（原生二进制被替换）
+  versionMismatch?: boolean;
 }
 
 // info mise 执行参数（透传 packageManager.runMise：超时 + 预发布 + shell-out + PATH 前置 + 附加环境）
@@ -298,7 +334,7 @@ class BinaryManagerClass {
         runMise?: (args: string[], opts?: MiseRunOptions) => Promise<string>;
       };
     },
-  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+  ): Promise<BinaryToolActionResult> {
     const def = (await this.getToolDefinitions()).find((d) => d.name === name);
     if (!def) return { ok: false, message: `未知的工具: ${name}` };
     const getInstalled =
@@ -434,6 +470,33 @@ class BinaryManagerClass {
     return entries.find((entry) => entry.active)?.installPath ?? entries[0]?.installPath;
   }
 
+  /**
+   * 探测原生二进制自报版本（仅 npmNativeBinary 场景：wrapper 的 bin 是 stub，
+   * 真实二进制由平台包补装，包装版本与原生版本可能不一致）。
+   * 探测失败（超时/无版本号）不影响安装结果，仅不做版本比对。
+   */
+  private async probeSelfReportedVersion(
+    def: ToolRecipe,
+    expectedVersion: string | undefined,
+    exec?: VersionProbeExec,
+  ): Promise<{ reportedVersion?: string; versionMismatch?: boolean }> {
+    const executable = def.preset?.executable;
+    if (!executable || def.install !== 'npm' || !def.preset?.npmNativeBinary) return {};
+    const reportedVersion = await probeSelfReportedVersion({
+      executable,
+      env: { ...process.env, ...getBinaryEnv() } as NodeJS.ProcessEnv,
+      exec: exec ?? defaultVersionProbeExec,
+    });
+    if (!reportedVersion) return {};
+    const versionMismatch = isReportedVersionMismatch(expectedVersion, reportedVersion);
+    if (versionMismatch) {
+      aiLogger.warn(
+        `[BinaryManager] ${def.name} 自报版本 ${reportedVersion} 与安装槽版本 ${expectedVersion ?? '未知'} 不一致`,
+      );
+    }
+    return { reportedVersion, ...(versionMismatch ? { versionMismatch: true } : {}) };
+  }
+
   // info 安装/升级前置：requested 严格 semver 校验（latest 除外），非法版本拒绝（spec 版本感知契约）
   private assertValidRequested(requested: string): void {
     if (requested !== 'latest' && !isValidSemver(requested)) {
@@ -496,9 +559,10 @@ class BinaryManagerClass {
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
         providePython?: (version: string) => Promise<string>;
+        execVersionProbe?: VersionProbeExec;
       };
     },
-  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+  ): Promise<BinaryToolActionResult> {
     return this.runExclusive(async () => {
       const def = (await this.getToolDefinitions()).find(
         (d) => d.name === name,
@@ -623,20 +687,34 @@ class BinaryManagerClass {
         };
       }
       // info 必需 peer 依赖复验（版本命中后按已装目录校验，缺失判定安装不完整）
+      const installedVersion = this.pickReportedVersion(after.entries);
       const peerCheck = this.verifyRequiredPeer(
         def,
-        this.pickReportedVersion(after.entries),
+        installedVersion,
         this.pickInstallPath(after.entries),
       );
       if (!peerCheck.ok) return peerCheck;
+      // info 原生二进制自报版本探测（仅 npmNativeBinary：包装 stub 被平台原生包替换的场景）
+      const selfReported = await this.probeSelfReportedVersion(
+        def,
+        installedVersion,
+        opts?.inject?.execVersionProbe,
+      );
       // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
       this.emitChange({
         toolId: name,
         action: 'install',
-        version: this.pickReportedVersion(after.entries),
+        version: installedVersion,
       });
-      return { ok: true, version: this.pickReportedVersion(after.entries) };
+      return {
+        ok: true,
+        version: installedVersion,
+        ...(selfReported.reportedVersion
+          ? { reportedVersion: selfReported.reportedVersion }
+          : {}),
+        ...(selfReported.versionMismatch ? { versionMismatch: true } : {}),
+      };
     });
   }
 
@@ -651,9 +729,10 @@ class BinaryManagerClass {
         patchNativeBinary?: (preset: CodeCliToolPreset) => Promise<void>;
         providePython?: (version: string) => Promise<string>;
         findRunningPids?: (executableName: string) => Promise<number[]>;
+        execVersionProbe?: VersionProbeExec;
       };
     },
-  ): Promise<{ ok: boolean; message?: string; version?: string }> {
+  ): Promise<BinaryToolActionResult> {
     return this.runExclusive(async () => {
       const def = (await this.getToolDefinitions()).find(
         (d) => d.name === name,
@@ -804,20 +883,34 @@ class BinaryManagerClass {
         };
       }
       // info 必需 peer 依赖复验（版本命中后按已装目录校验，缺失判定安装不完整）
+      const upgradedVersion = this.pickReportedVersion(after.entries);
       const peerCheck = this.verifyRequiredPeer(
         def,
-        this.pickReportedVersion(after.entries),
+        upgradedVersion,
         this.pickInstallPath(after.entries),
       );
       if (!peerCheck.ok) return peerCheck;
+      // info 原生二进制自报版本探测（仅 npmNativeBinary：包装 stub 被平台原生包替换的场景）
+      const selfReported = await this.probeSelfReportedVersion(
+        def,
+        upgradedVersion,
+        opts?.inject?.execVersionProbe,
+      );
       // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
       this.latestCache.delete(def.tool);
       this.emitChange({
         toolId: name,
         action: 'upgrade',
-        version: this.pickReportedVersion(after.entries),
+        version: upgradedVersion,
       });
-      return { ok: true, version: this.pickReportedVersion(after.entries) };
+      return {
+        ok: true,
+        version: upgradedVersion,
+        ...(selfReported.reportedVersion
+          ? { reportedVersion: selfReported.reportedVersion }
+          : {}),
+        ...(selfReported.versionMismatch ? { versionMismatch: true } : {}),
+      };
     });
   }
 
@@ -830,6 +923,7 @@ class BinaryManagerClass {
         getInstalled?: (tool: string) => Promise<InstalledSnapshot>;
         findDependents?: (tool: string) => Promise<string[]>;
         findRunningPids?: (executableName: string) => Promise<number[]>;
+        execVersionProbe?: VersionProbeExec;
       };
     },
   ): Promise<{ ok: boolean; message?: string }> {

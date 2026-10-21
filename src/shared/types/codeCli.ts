@@ -208,6 +208,7 @@ export type CodeCliDoctorDetailVariant =
   | 'broken-install'
   | 'operation-in-flight'
   | 'inventory-incomplete'
+  | 'version-mismatch'
   | 'not-logged-in';
 
 // info 证据项（供排障展示）
@@ -288,6 +289,8 @@ export interface CodeCliToolState {
   directory?: string;
   version?: string;
   latestVersion?: string;
+  // info 二进制自报版本（安装/升级后执行 --version 取回；与 version 不一致说明原生二进制被替换）
+  reportedVersion?: string;
   installStatus: InstallStatus;
   // info 安装失败错误消息（持久化，重启/刷新后失败原因仍可见）
   installError?: string;
