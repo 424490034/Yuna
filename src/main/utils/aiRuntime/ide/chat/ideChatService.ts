@@ -66,6 +66,22 @@ import { resolveCompactTrigger } from './compactTriggerCore';
 // info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
 import { resolveCompactBand } from './contextBandCore';
 import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
+// info 工具产物存储（多模态图片外置为引用，落库不再携带 base64）
+import { ToolArtifactStore } from './toolArtifactStore';
+import type { StructuredImageSpiller } from './assistantPayloadSpillCore';
+// info 待办持久化（工作区内独立文件，重启后回灌）
+import { saveTodoList } from './todoPersistenceCore';
+
+/**
+ * 构造落库图片外置回调（工作区缺失或写入失败时返回 null → 图片保持原样，不丢内容）
+ */
+function buildImageSpillHandler(threadId: string, workspaceRoot?: string): StructuredImageSpiller {
+  const store = new ToolArtifactStore({ workspaceRoot, threadId });
+  return (image) => {
+    const saved = store.saveImageBase64(image.base64, image.mimeType);
+    return saved ? { ref: saved.ref, bytes: saved.bytes } : null;
+  };
+}
 // info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
 import {
 	clampIdeMaxOutputTokens,
@@ -6955,6 +6971,10 @@ export async function buildIdeToolSet(
           if (newTodos.length === 0) {
             return 'ok: todo list cleared';
           }
+          // info 待办持久化：工作区内落盘（重启后会话打开时回灌，待办不丢）
+          if (workspaceRoot) {
+            saveTodoList(workspaceRoot, interaction.threadId, newTodos);
+          }
           // info 截断/丢弃回告：有项未被登记时显式声明防模型误判全量生效
           const truncatedNote =
             truncated > 0
@@ -11550,7 +11570,10 @@ export async function runIdeChatTurn(
   // info 流式文本累加器（适配器置部维护，done 事件 text 字段沿用）
   const textAcc: TextAccumulator = { text: '' };
   // info 结构化轮次构建器（持久化数据源：text/tool parts）
-  const turnBuilder = createStructuredTurnBuilder();
+  // info 多模态图片在落库前外置为产物引用（落库载荷不再携带 base64）
+  const turnBuilder = createStructuredTurnBuilder({
+    spillImage: buildImageSpillHandler(threadId, workspaceRoot),
+  });
   // info consecutiveToolFailures 读取器（变量声明于 try 内工具循环段；getter 读取当前值规避 TDZ）
   let readConsecutiveToolFailures = (): number => 0;
   // info 门观察者：挂起时构造持久化记录（partialTurn 自包含），解除时通知 sink 清除（SP-1）

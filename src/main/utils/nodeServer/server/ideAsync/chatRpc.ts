@@ -201,6 +201,15 @@ import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuation
 import { isAwaitingUserAnswer } from '../../../aiRuntime/ide/chat/awaitingUserAnswerCore';
 // info 运行期产物 TTL 清理（工具产物/临时目录按保留期淘汰，记忆目录豁免）
 import { selectTtlVictims } from '../../../aiRuntime/ide/chat/ttlCleanupCore';
+// info 线程保留治理（超保留数线程降级为归档引用，原文写入归档文件可回读）
+import {
+  planThreadDowngrade,
+  selectThreadsToDowngrade,
+} from '../../../aiRuntime/ide/chat/threadRetentionCore';
+import { writeThreadArchive } from '../../../aiRuntime/ide/chat/threadArchiveCore';
+// info 待办持久化恢复（工作区待办文件 → 内存态）
+import { loadTodoList } from '../../../aiRuntime/ide/chat/todoPersistenceCore';
+import { restoreTodos } from '../../../aiRuntime/ide/chat/todoCore';
 // info 轮末循环护栏（流多次假死视为原地空转，阻断自动续跑）
 import { evaluateLoopGuard } from '../../../aiRuntime/ide/chat/loopGuardCore';
 import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
@@ -1030,11 +1039,82 @@ function readSnapshot(): IdeChatSnapshot {
 
 /** 写入快照（更新内存权威 + 防抖落盘镜像） */
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
+  // info 保留治理：超保留数的最老线程降级为归档引用（原文写入归档文件，可回读）
+  applyThreadRetention(snapshot);
   snapshotCache = snapshot;
   chatSnapshotPersist.push(snapshot);
   // info JSONL choke point：快照落盘时镜像已变更线程的消息到 JSONL，
   // info 覆盖全部 `messages[threadId]` 直改点（队列/goal/compact/空轮丢弃等），防镜像滞后。
   mirrorChangedThreadsToJsonl(snapshot);
+}
+
+/** 保留治理执行间隔（毫秒）：限流降级判定开销 */
+const RETENTION_CHECK_INTERVAL_MS = 60_000;
+
+/** 上次保留治理判定时刻 */
+let lastRetentionCheckAt = 0;
+
+/** 估算线程消息体量（字节；中英混排按 2 字节/字符近似） */
+function estimateThreadBytes(messages: readonly IdeChatMessage[]): number {
+  let bytes = 0;
+  for (const message of messages) {
+    bytes += (typeof message.content === 'string' ? message.content.length : 0) * 2;
+  }
+  return bytes;
+}
+
+/**
+ * 线程保留治理（压缩而非丢弃语义）：
+ * 超出保留数的最老线程不被删除，而是把消息正文降级为归档引用（骨架与条数保留），
+ * 完整原文写入 `.yuna/archives/<threadId>.json`，可随时回读（同时充当改写前备份）。
+ */
+function applyThreadRetention(snapshot: IdeChatSnapshot): void {
+  const now = Date.now();
+  if (now - lastRetentionCheckAt < RETENTION_CHECK_INTERVAL_MS) {
+    return;
+  }
+  lastRetentionCheckAt = now;
+  const workspaceRoot = readIdeWorkspaceRoot();
+  if (!workspaceRoot || snapshot.threads.length === 0) {
+    return;
+  }
+  const views = snapshot.threads.map((thread) => ({
+    id: thread.id,
+    updatedAt: thread.updatedAt,
+    bytes: estimateThreadBytes(snapshot.messages[thread.id] ?? []),
+  }));
+  for (const threadId of selectThreadsToDowngrade(views)) {
+    const messages = snapshot.messages[threadId];
+    if (!messages || messages.length === 0) {
+      continue;
+    }
+    const threadBytes = estimateThreadBytes(messages);
+    const plan = planThreadDowngrade(
+      threadId,
+      messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        contentLength: typeof message.content === 'string' ? message.content.length : 0,
+      })),
+      threadBytes,
+    );
+    if (!plan.downgrade) {
+      continue;
+    }
+    const archived = writeThreadArchive(workspaceRoot, threadId, messages);
+    if (!archived) {
+      continue;
+    }
+    const downgradeSet = new Set(plan.downgradeIndexes);
+    snapshot.messages[threadId] = messages.map((message, index) =>
+      downgradeSet.has(index)
+        ? { ...message, content: `[历史内容已归档: ${archived.relPath}]` }
+        : message,
+    );
+    aiLogger.info(
+      `[ideChat] 线程保留降级: threadId=${threadId}, downgraded=${plan.downgradeIndexes.length}/${messages.length}, archive=${archived.relPath}`,
+    );
+  }
 }
 
 /** 线程消息镜像签名缓存（长度 + 末条 id）：长度/末条变化即视为变更 */
@@ -4761,6 +4841,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:messages': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      // info 待办恢复：进程重启后从工作区待办文件回灌（待办不随重启丢失）
+      const workspaceRootForTodos = readIdeWorkspaceRoot();
+      if (workspaceRootForTodos && threadId) {
+        const persistedTodos = loadTodoList(workspaceRootForTodos, threadId);
+        if (persistedTodos && persistedTodos.length > 0) {
+          restoreTodos(threadId, persistedTodos);
+        }
+      }
       // info 附带会话快照（渲染层 AppMainWorkspace 的 extra.agentSession 恢复钩子消费）
       const sessionEntry = snapshot.agentSessions[threadId];
       // info 附带编码 CLI ACP 绑定（T20 渲染层发送分流/会话锁定恢复钩子消费；无绑定时显式 null）

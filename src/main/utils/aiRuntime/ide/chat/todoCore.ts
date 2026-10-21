@@ -189,6 +189,17 @@ export function clearTodos(key: string): void {
   todosByKey.delete(key);
 }
 
+/**
+ * 回灌待办列表（从持久化存储恢复：重启后待办不丢）
+ * @param key 线程 id
+ * @param items 待恢复条目（非法项自动过滤，条数上限同写入路径）
+ */
+export function restoreTodos(key: string, items: readonly unknown[]): TodoItem[] {
+  const restored = normalizeInProgress(sanitizeTodoItems(items));
+  setTodosNormalized(key, restored);
+  return restored;
+}
+
 /** 获取当前进行中的 todo（无则 null） */
 export function getActiveTodo(key: string): TodoItem | null {
   const list = todosByKey.get(key);

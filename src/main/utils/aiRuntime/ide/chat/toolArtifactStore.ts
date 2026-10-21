@@ -1,0 +1,140 @@
+/**
+ * toolArtifactStore — 工具产物存储（文本/二进制）纯 IO 层
+ *
+ * 职责：为「落库载荷内需要外置的大体量内容」提供原子写入与稳定引用：
+ * - 二进制（图片 base64）按内容落盘为产物文件，落库只保留引用标记；
+ * - 写入走「临时文件 + 原子改名」，失败不产生半文件；
+ * - 单产物字节上限由调用方保证（core 层负责截断/拒绝策略）。
+ *
+ * 引用格式与既有工具产物一致：工作区内相对路径 + local:// 稳定地址。
+ */
+
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** 产物相对目录（工作区内） */
+export const TOOL_ARTIFACT_REL_DIR = '.yuna/local/tool-results';
+
+/** 产物写入结果 */
+export interface ToolArtifactRef {
+  /** 落库使用的引用标记文本 */
+  ref: string;
+  /** 产物相对路径（工作区内） */
+  displayPath: string;
+  /** 落盘字节数 */
+  bytes: number;
+}
+
+/** 产物存储入参 */
+export interface ToolArtifactStoreOptions {
+  /** 工作区根（缺省时产物不落盘，返回 null） */
+  workspaceRoot?: string;
+  /** 线程 id（用于产物分目录） */
+  threadId: string;
+}
+
+/** 路径段清洗（非法字符折叠、长度截断） */
+function sanitizeSegment(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 64);
+  return cleaned || 'item';
+}
+
+/** 图片 MIME → 扩展名 */
+function extensionForMime(mimeType: string): string {
+  const normalized = mimeType.toLowerCase();
+  if (normalized.includes('png')) return 'png';
+  if (normalized.includes('jpeg') || normalized.includes('jpg')) return 'jpg';
+  if (normalized.includes('webp')) return 'webp';
+  if (normalized.includes('gif')) return 'gif';
+  return 'bin';
+}
+
+/** 解析 data URL 或裸 base64 → { base64, mimeType } */
+function parseDataUrl(raw: string): { base64: string; mimeType: string } | null {
+  const dataUrlMatch = raw.match(/^data:([^;]+);base64,(.*)$/s);
+  if (dataUrlMatch) {
+    return { mimeType: dataUrlMatch[1], base64: dataUrlMatch[2] };
+  }
+  if (/^[A-Za-z0-9+/=\s]+$/.test(raw) && raw.length > 64) {
+    return { mimeType: 'image/png', base64: raw };
+  }
+  return null;
+}
+
+/**
+ * 工具产物存储：按线程分目录写入二进制产物并返回引用。
+ * 无工作区或解析失败时返回 null（调用方保留原内容）。
+ */
+export class ToolArtifactStore {
+  private readonly root: string | undefined;
+  private readonly threadId: string;
+  private sequence = 0;
+
+  constructor(options: ToolArtifactStoreOptions) {
+    this.root = options.workspaceRoot;
+    this.threadId = options.threadId;
+  }
+
+  /** 产物目录（工作区内绝对路径） */
+  private get dir(): string | null {
+    if (!this.root) {
+      return null;
+    }
+    return join(this.root, ...TOOL_ARTIFACT_REL_DIR.split('/'), sanitizeSegment(this.threadId));
+  }
+
+  /**
+   * 保存 base64 图片产物：原子写入（临时文件 + 改名），返回引用。
+   * 失败（无工作区/非法 base64/写盘异常）返回 null。
+   */
+  saveImageBase64(rawBase64: string, declaredMimeType?: string): ToolArtifactRef | null {
+    const dir = this.dir;
+    if (!dir) {
+      return null;
+    }
+    const parsed = parseDataUrl(rawBase64);
+    if (!parsed) {
+      return null;
+    }
+    const mimeType = declaredMimeType && declaredMimeType.length > 0 ? declaredMimeType : parsed.mimeType;
+    let buffer: Buffer;
+    try {
+      buffer = Buffer.from(parsed.base64, 'base64');
+    } catch {
+      return null;
+    }
+    if (buffer.length === 0) {
+      return null;
+    }
+    this.sequence += 1;
+    const fileName = `${this.sequence}.image.${extensionForMime(mimeType)}`;
+    const fullPath = join(dir, fileName);
+    const displayPath = `${TOOL_ARTIFACT_REL_DIR}/${sanitizeSegment(this.threadId)}/${fileName}`;
+    const tempPath = `${fullPath}.tmp`;
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(tempPath, buffer);
+      renameSync(tempPath, fullPath);
+    } catch {
+      try {
+        rmSync(tempPath, { force: true });
+      } catch {
+        /* 临时文件清理失败不阻断 */
+      }
+      return null;
+    }
+    return {
+      ref: `[图片已外置: ${displayPath}（${buffer.length} 字节）]`,
+      displayPath,
+      bytes: buffer.length,
+    };
+  }
+
+  /** 产物是否已存在（诊断用） */
+  exists(displayPath: string): boolean {
+    if (!this.root) {
+      return false;
+    }
+    return existsSync(join(this.root, ...displayPath.split('/')));
+  }
+}

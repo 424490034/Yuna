@@ -26,6 +26,8 @@ export interface ToolResultPart {
   type?: string;
   name?: string;
   result?: unknown;
+  /** 多模态结构化结果（含图片块，可外置为引用） */
+  resultStructured?: unknown;
 }
 
 /** 载荷最小形状 */
@@ -55,25 +57,88 @@ export interface PayloadPartsSpillResult<T = ToolResultPart> {
   truncated: number;
 }
 
+/** 多模态图片外置回调（注入式；由 IO 层实现，返回引用标记） */
+export type StructuredImageSpiller = (image: {
+  /** base64 原文（不含 data URL 前缀亦可） */
+  base64: string;
+  /** 声明的 MIME 类型（可空） */
+  mimeType: string;
+}) => { ref: string; bytes: number } | null;
+
+/** 载荷截断选项 */
+export interface PayloadSpillOptions {
+  /** 多模态图片外置回调（缺省则图片保持原样） */
+  spillImage?: StructuredImageSpiller;
+}
+
+/** 结构化结果内容块（多模态） */
+interface StructuredContentBlock {
+  type?: string;
+  text?: string;
+  source?: { media_type?: string; data?: string; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
 /**
- * parts 级截断：按工具分类阈值截断 type='tool' part 的 result 全文。
- * 供载荷序列化出口直接调用（避免二次 JSON 解析/序列化往返）。
+ * 处理多模态结构化结果：把图片块的 base64 外置为引用标记（返回 null 时保留原内容）。
+ */
+function spillStructuredImage(
+  content: unknown,
+  spillImage: StructuredImageSpiller | undefined,
+): { content: unknown; spilled: number } {
+  if (!spillImage || !Array.isArray(content)) {
+    return { content, spilled: 0 };
+  }
+  let spilled = 0;
+  const next = content.map((block) => {
+    const typed = block as StructuredContentBlock;
+    if (!typed || typed.type !== 'image') {
+      return block;
+    }
+    const base64 = typed.source?.data;
+    if (typeof base64 !== 'string' || base64.length === 0) {
+      return block;
+    }
+    const result = spillImage({ base64, mimeType: typed.source?.media_type ?? '' });
+    if (!result) {
+      return block;
+    }
+    spilled += 1;
+    return { ...typed, source: { ...typed.source, data: result.ref } };
+  });
+  return { content: next, spilled };
+}
+
+/**
+ * parts 级截断：按工具分类阈值截断 type='tool' part 的 result 全文，
+ * 并在提供回调时把多模态图片 base64 外置为引用。
  */
 export function truncateAssistantPayloadParts<T extends ToolResultPart>(
   parts: readonly T[],
+  options?: PayloadSpillOptions,
 ): PayloadPartsSpillResult<T> {
   let truncated = 0;
   const next: T[] = parts.map((part) => {
-    if (!part || part.type !== 'tool' || typeof part.result !== 'string') {
+    if (!part || part.type !== 'tool') {
       return part;
     }
     const toolName = typeof part.name === 'string' ? part.name : '';
     const threshold = thresholdCharsForTool(toolName);
-    if (threshold === null || part.result.length <= threshold) {
+    let result = part.result;
+    if (typeof result === 'string' && threshold !== null && result.length > threshold) {
+      truncated += 1;
+      result = truncateToolResult(toolName, result);
+    }
+    if (options?.spillImage && part.resultStructured !== undefined) {
+      const spilled = spillStructuredImage(part.resultStructured, options.spillImage);
+      if (spilled.spilled > 0) {
+        return { ...part, result, resultStructured: spilled.content } as T;
+      }
+    }
+    if (result === part.result) {
       return part;
     }
-    truncated += 1;
-    return { ...part, result: truncateToolResult(toolName, part.result) };
+    return { ...part, result } as T;
   });
   return { parts: next, truncated };
 }

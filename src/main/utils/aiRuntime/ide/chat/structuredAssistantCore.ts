@@ -8,7 +8,10 @@
  */
 
 // info 落库载荷内工具结果截断（洋葱圈 Core 层；防单条载荷数百 KB 撑爆会话历史）
-import { truncateAssistantPayloadParts } from './assistantPayloadSpillCore';
+import {
+  truncateAssistantPayloadParts,
+  type StructuredImageSpiller,
+} from './assistantPayloadSpillCore';
 
 /** 结构化结果文本块 */
 export type AgentToolResultTextBlock = { type: 'text'; text: string };
@@ -316,8 +319,10 @@ export interface StructuredTurnBuilder {
   countToolCalls(): number;
 }
 
-/** 创建构建器实例 */
-export function createStructuredTurnBuilder(): StructuredTurnBuilder {
+/** 创建构建器实例（options.spillImage：多模态图片外置回调，缺省则图片保持原样） */
+export function createStructuredTurnBuilder(options?: {
+  spillImage?: StructuredImageSpiller;
+}): StructuredTurnBuilder {
   /** 内部累积的块序列 */
   const parts: AgentAssistantPart[] = [];
   /** 当前助手响应序号（markStepBoundary 递增；part 打标供回放还原响应边界） */
@@ -379,7 +384,9 @@ export function createStructuredTurnBuilder(): StructuredTurnBuilder {
     serialize(): string {
       // info 落库前截断 parts 内工具结果全文：单条载荷可达数百 KB，是会话历史膨胀主因；
       // info 截断只影响落库载荷（实时事件流与回放预览不受影响），完整原文仍可从工具产物文件回读
-      const spilled = truncateAssistantPayloadParts(parts);
+      const spilled = truncateAssistantPayloadParts(parts, {
+        ...(options?.spillImage ? { spillImage: options.spillImage } : {}),
+      });
       return stringifyAgentAssistantPayload({ _asyncAssistant: 1, v: 1, parts: spilled.parts });
     },
     flattenText(): string {
