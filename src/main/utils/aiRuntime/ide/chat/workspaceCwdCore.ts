@@ -19,16 +19,17 @@ export interface WorkspaceCwdOptions {
 	requireDirectory?: boolean;
 }
 
-/** 解析工作目录：越界/不存在/非目录时抛错 */
+/** 解析工作目录：越界/不存在/非目录时抛错；无工作区且未给目录时返回 undefined（继承进程目录） */
 export function resolveWorkspaceCwd(
 	raw: string | undefined,
 	workspaceRoot: string | undefined,
 	options: WorkspaceCwdOptions = {},
-): string {
+): string | undefined {
 	const trimmed = (raw ?? '').trim();
 	if (!trimmed) {
 		if (!workspaceRoot) {
-			throw new Error('cwd is relative but no workspace is open.');
+			// info 无工作区：不指定目录时继承进程目录（与既有终端工具口径一致）
+			return undefined;
 		}
 		return nodePath.resolve(workspaceRoot);
 	}
@@ -42,8 +43,10 @@ export function resolveWorkspaceCwd(
 			})();
 	if (workspaceRoot) {
 		const rel = nodePath.relative(nodePath.resolve(workspaceRoot), resolved);
-		// info rel 为空表示与工作区根同路径（允许）；以 .. 开头或为绝对路径表示逃逸
-		if (rel.startsWith('..') || nodePath.isAbsolute(rel)) {
+		// info 越界判定：relative 为 .. 或以 .. 分隔符开头或为绝对路径即逃逸
+		// info （目录名形如 `..foo` 合法，不按 `..` 前缀误判）
+		const escapes = rel === '..' || rel.startsWith(`..${nodePath.sep}`) || nodePath.isAbsolute(rel);
+		if (escapes) {
 			throw new Error(`cwd escapes workspace boundary: ${trimmed}`);
 		}
 	}
@@ -174,8 +177,8 @@ export function extractLeadingCdCwd(command: string): LeadingCdCwd | null {
 
 /** 有效执行计划（工作目录 + 命令体） */
 export interface EffectiveCommandPlan {
-	/** 实际执行的工作目录（绝对路径） */
-	cwd: string;
+	/** 实际执行的工作目录（绝对路径；无工作区且未给目录时为 undefined，继承进程目录） */
+	cwd: string | undefined;
 	/** 实际执行的命令体 */
 	command: string;
 }
@@ -204,12 +207,18 @@ export function resolveEffectiveCommand(input: {
 	const leading = extractLeadingCdCwd(input.command);
 	if (leading) {
 		try {
-			const candidate = resolveWorkspaceCwd(leading.cwd, input.workspaceRoot, { requireDirectory: true });
-			return { cwd: candidate, command: leading.rest };
+			const candidate = resolveWorkspaceCwd(leading.cwd, input.workspaceRoot, {
+				requireDirectory: true,
+			});
+			if (candidate) {
+				return { cwd: candidate, command: leading.rest };
+			}
 		} catch {
 			// info 目标越界或不存在：保持命令原样交还 shell（保留多根工作区按绝对路径进入参考项目的能力）
-			return { cwd: resolveWorkspaceCwd(undefined, input.workspaceRoot), command: input.command };
 		}
 	}
-	return { cwd: resolveWorkspaceCwd(undefined, input.workspaceRoot), command: input.command };
+	return {
+		cwd: resolveWorkspaceCwd(undefined, input.workspaceRoot),
+		command: input.command,
+	};
 }

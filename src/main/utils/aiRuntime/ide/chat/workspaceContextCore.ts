@@ -517,7 +517,7 @@ export function buildMultiRootWorkspaceSection(
     '- 主项目文件用相对路径（read_file/glob/grep/write_file/edit_file 的 relPath）；',
     '- 参考项目文件一律用绝对路径寻址（read_file/glob/grep/list_dir/view_image 均支持；结果返回绝对路径）；',
     `- 参考项目默认与主项目同等可写（写类工具传绝对路径）；若设置关闭了参考项目编辑则只读；`,
-    '- run_command 的工作目录是主项目根；操作参考项目时在命令内 cd 到其绝对路径执行；',
+    '- run_command 的工作目录默认是主项目根；主项目内可用 cwd 参数指定子目录；参考项目在主项目之外，需在命令内 cd 到其绝对路径执行；',
     '- 修改需求落在主项目，参考项目仅作对照参考，未经用户明确要求不要改动参考项目文件。',
   ].join('\n');
 }

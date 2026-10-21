@@ -18,11 +18,22 @@ export interface RunCommandCapabilities {
 	backgroundEnabled: boolean;
 }
 
-/** run_command 输入 schema 的 shape 类型（能力关闭时对应键不出现） */
+/**
+ * run_command 输入 schema 的基础 shape 类型（恒存字段）。
+ *
+ * async / pty 为能力门控字段：开启时才写入 shape（运行时决定），
+ * 因此不属于基础 shape；对外的输入类型见 RunCommandInput。
+ */
 export type RunCommandInputShape = {
 	command: z.ZodString;
 	timeout: z.ZodOptional<z.ZodNumber>;
 	cwd: z.ZodOptional<z.ZodString>;
+};
+
+/** 能力门控字段的 shape 形态（写入基础 shape 时用） */
+type GatedShape = RunCommandInputShape & {
+	async?: z.ZodOptional<z.ZodBoolean>;
+	pty?: z.ZodOptional<z.ZodBoolean>;
 };
 
 /** run_command 输入（能力门控下 async / pty 可缺省） */
@@ -52,18 +63,22 @@ export function buildRunCommandInputSchema(capabilities: RunCommandCapabilities)
 		cwd: z
 			.string()
 			.optional()
-			.describe('Working directory inside the workspace (relative or absolute); overrides any leading `cd` in the command'),
+			.describe(
+				'Working directory inside the workspace (relative or absolute). ' +
+					'Use it instead of a leading `cd` in the command; a `cd` inside the command still applies on top of it.',
+			),
 	};
+	const gated = shape as GatedShape;
 	if (capabilities.backgroundEnabled) {
 		// info 能力开启：async 参数进入 schema，模型可见
-		(shape as RunCommandInputShape & { async?: z.ZodOptional<z.ZodBoolean> }).async = z
+		gated.async = z
 			.boolean()
 			.optional()
 			.describe('Background immediately without foreground waiting');
 	}
 	if (capabilities.ptyEnabled) {
 		// info 能力开启：pty 参数进入 schema，模型可见
-		(shape as RunCommandInputShape & { pty?: z.ZodOptional<z.ZodBoolean> }).pty = z
+		gated.pty = z
 			.boolean()
 			.optional()
 			.describe('Run in a persistent terminal session: the command keeps running and the session id is returned immediately');

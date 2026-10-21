@@ -3,7 +3,7 @@
  *
  * 纯逻辑模块：会话读写通过注入式适配器（TerminalSessionAdapter）完成，
  * 因此可在无真实 pty 的环境下单测。完成判定依赖完成探针回显的标记，
- * 退出码与工作目录一并从标记解析；输出返回前剥离 ANSI 控制序列。
+ * 退出码与工作目录一并从标记解析；输出返回前剥离 ANSI 控制序列与探针痕迹。
  */
 
 import { isPureCdCommand } from '../chat/persistentShellCdCore';
@@ -14,7 +14,7 @@ import {
 	buildExitCodeReset,
 	parseCwdMarker,
 	parseDoneMarker,
-	stripTokenLines,
+	stripProbeArtifacts,
 	type TerminalShellFamily,
 } from './terminalCommandRunnerCore';
 
@@ -28,12 +28,16 @@ export type TerminalSessionAdapter = {
 	onOutput: (handler: (chunk: string) => void) => () => void;
 	/** 会话是否仍存活（用于区分「会话退出」与「超时未完成」） */
 	isAlive?: () => boolean;
+	/** 会话退出码（会话已退出时有效） */
+	exitCode?: () => number | null;
 };
 
 /** 会话内执行选项 */
 export type InSessionRunOptions = {
 	/** 等待完成的上限（毫秒） */
 	timeoutMs: number;
+	/** 输出缓冲上限（字节；超出时保留尾部） */
+	maxBufferBytes?: number;
 	/** 探针标记后缀（缺省随机生成；仅供单测固定标记使用） */
 	token?: string;
 };
@@ -54,28 +58,48 @@ export type InSessionRunResult = {
 	missingExitCode: boolean;
 	/** 读回的工作目录（仅纯 cd 命令读回） */
 	cwd: string | null;
-	/** 工作目录是否发生变化 */
-	cwdChanged: boolean;
+	/** 工作目录是否已解析出来 */
+	cwdResolved: boolean;
 };
+
+/** 输出缓冲缺省上限（字节；与会话环形缓冲同量级） */
+const DEFAULT_MAX_BUFFER_BYTES = 256 * 1024;
 
 /** 探针标记随机后缀（避免与命令输出撞车） */
 function makeToken(): string {
 	return Math.random().toString(36).slice(2, 10);
 }
 
-/** 等待条件满足（轮询累积缓冲） */
-async function waitUntil(timeoutMs: number, isReady: () => boolean): Promise<void> {
+/**
+ * 等待完成标记出现或会话退出。
+ *
+ * @param timeoutMs 本次等待的剩余预算（毫秒）
+ * @param isReady 完成条件（完成标记已出现）
+ * @param isAlive 会话存活判定
+ * @returns 结束原因：完成 / 会话退出 / 预算耗尽
+ */
+async function waitForCompletion(
+	timeoutMs: number,
+	isReady: () => boolean,
+	isAlive: () => boolean,
+): Promise<'ready' | 'session_exited' | 'timeout'> {
 	const started = Date.now();
 	while (!isReady()) {
+		// info 会话已退出：探针不会再回显，立即结束等待
+		if (!isAlive()) {
+			return 'session_exited';
+		}
 		if (Date.now() - started >= timeoutMs) {
-			return;
+			return 'timeout';
 		}
 		await new Promise((resolve) => setTimeout(resolve, 30));
 	}
+	return 'ready';
 }
 
 /**
  * 在既有会话内执行命令并等待完成。
+ *
  * @param adapter 会话适配器
  * @param command 命令文本
  * @param options 执行选项
@@ -97,80 +121,125 @@ export async function runInSession(
 			sessionExited: false,
 			missingExitCode: false,
 			cwd: null,
-			cwdChanged: false,
+			cwdResolved: false,
 		};
 	}
+	const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
 	let buffer = '';
 	const dispose = adapter.onOutput((chunk) => {
 		buffer += chunk;
+		// info 缓冲封顶：超限时丢头部保尾部（与会话环形缓冲同策略）
+		if (buffer.length > maxBufferBytes) {
+			buffer = buffer.slice(buffer.length - maxBufferBytes);
+		}
 	});
+	// info 单一截止时刻：完成等待与目录探针共用同一预算，总耗时不超 timeout
+	const deadline = Date.now() + options.timeoutMs;
+	const remaining = (): number => Math.max(0, deadline - Date.now());
 	try {
 		// info 退出码重置先行（仅 PowerShell 需要）：避免读到上一条命令的残留退出码
 		const reset = buildExitCodeReset(adapter.shellFamily, token);
+		const written: string[] = [];
 		if (reset) {
-			adapter.writeLine(reset);
+			if (!adapter.writeLine(reset)) {
+				return failedResult(adapter);
+			}
+			written.push(reset);
 		}
 		// info 命令与探针分两行提交：命令先执行，探针后执行并回显上一条命令的退出码
-		adapter.writeLine(command);
-		adapter.writeLine(doneProbe);
-		// info 等待完成标记：会话退出（命令终止会话本身）也作为终止条件
-		await waitUntil(options.timeoutMs, () => {
-			if (parseDoneMarker(buffer, token).state !== 'absent') {
-				return true;
-			}
-			return adapter.isAlive?.() === false;
-		});
+		if (!adapter.writeLine(command)) {
+			return failedResult(adapter);
+		}
+		written.push(command);
+		if (!adapter.writeLine(doneProbe)) {
+			return failedResult(adapter);
+		}
+		written.push(doneProbe);
+		// info 就绪条件：完成标记出现（数字退出码）或行首的退出码缺失标记
+		const waitOutcome = await waitForCompletion(
+			remaining(),
+			() => parseDoneMarker(buffer, token).state !== 'absent',
+			() => adapter.isAlive?.() !== false,
+		);
 		const done = parseDoneMarker(buffer, token);
 		if (done.state === 'absent') {
 			// info 会话已退出：命令终止了会话本身（如 `exit`），探针未能回显
-			const sessionExited = adapter.isAlive?.() === false;
+			const sessionExited = waitOutcome === 'session_exited' || adapter.isAlive?.() === false;
 			return {
-				exitCode: null,
-				output: stripAnsiControlSequences(stripTokenLines(buffer, token)).trim(),
+				exitCode: sessionExited ? (adapter.exitCode?.() ?? null) : null,
+				output: cleanOutput(buffer, token, written),
 				completed: false,
 				timedOut: !sessionExited,
 				sessionExited,
 				missingExitCode: false,
 				cwd: null,
-				cwdChanged: false,
+				cwdResolved: false,
 			};
 		}
 		if (done.state === 'missingExitCode') {
 			return {
 				exitCode: null,
-				output: stripAnsiControlSequences(stripTokenLines(buffer, token)).trim(),
+				output: cleanOutput(buffer, token, written),
 				completed: false,
 				timedOut: false,
 				sessionExited: false,
 				missingExitCode: true,
 				cwd: null,
-				cwdChanged: false,
+				cwdResolved: false,
 			};
 		}
 		// info 纯 cd 命令：追加工作目录探针，读回该会话的真实工作目录
-		// info 探针与完成标记前缀不同，标记可在同一缓冲内直接定位，无需清空缓冲
 		let cwd: string | null = null;
 		if (isPureCdCommand(command)) {
 			const cwdProbe = buildCwdProbe(adapter.shellFamily, token);
 			if (cwdProbe) {
-				adapter.writeLine(cwdProbe);
-				await waitUntil(options.timeoutMs, () => parseCwdMarker(buffer, token).found);
-				cwd = parseCwdMarker(buffer, token).cwd;
+				const cwdStart = buffer.length;
+				if (!adapter.writeLine(cwdProbe)) {
+					return failedResult(adapter);
+				}
+				written.push(cwdProbe);
+				await waitForCompletion(
+					remaining(),
+					() => parseCwdMarker(buffer, token).found,
+					() => adapter.isAlive?.() !== false,
+				);
+				// info 只在探针之后新产生的输出里找目录标记（避免误取上一条命令的标记）
+				cwd = parseCwdMarker(buffer.slice(cwdStart), token).cwd;
 			}
 		}
 		return {
 			exitCode: done.exitCode,
-			output: stripAnsiControlSequences(stripTokenLines(buffer, token)).trim(),
+			output: cleanOutput(buffer, token, written),
 			completed: true,
 			timedOut: false,
 			sessionExited: false,
 			missingExitCode: false,
 			cwd,
-			cwdChanged: cwd !== null,
-		};
-	} finally {
+			cwdResolved: cwd !== null,
+		};	} finally {
 		dispose();
 	}
+}
+
+	// info 写入失败时的结果（会话已死或写入被拒）
+function failedResult(adapter: TerminalSessionAdapter): InSessionRunResult {
+	return {
+		exitCode: adapter.exitCode?.() ?? null,
+		output: '',
+		completed: false,
+		timedOut: false,
+		sessionExited: adapter.isAlive?.() === false,
+		missingExitCode: false,
+		cwd: null,
+		cwdResolved: false,
+	};
+}
+
+/** 清理输出：剥离 ANSI 控制序列与探针痕迹 */
+function cleanOutput(buffer: string, token: string, probes: readonly string[]): string {
+	// info 先剥 ANSI：探针回显在 conpty 下被 PSReadLine 插入着色码，
+	// info 剥色后才能与探针原文精确匹配（按整行剔除会连带丢掉用户输出）
+	return stripProbeArtifacts(stripAnsiControlSequences(buffer), token, probes).trim();
 }
 
 /** 同会话串行队列 */

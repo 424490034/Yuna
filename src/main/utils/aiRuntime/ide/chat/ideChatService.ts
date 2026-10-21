@@ -466,9 +466,10 @@ import {
 } from './shellCommandCore';
 // info 命令执行通道：通道判定与超时契约
 import {
-  formatTimeoutClampNotice,
-  resolveCommandTimeoutSec,
-  resolveExecChannel,
+	describeChannelConflict,
+	formatTimeoutClampNotice,
+	resolveCommandTimeoutSec,
+	resolveExecChannel,
 } from './execChannelCore';
 // info 命令执行通道：工作目录解析与前导 cd 归一
 import { resolveEffectiveCommand } from './workspaceCwdCore';
@@ -733,12 +734,32 @@ const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
 /** 会话内执行队列（按会话 id 复用，保证同会话串行） */
 const inSessionQueues = new Map<string, InSessionQueue>();
 
-/** 取会话内执行队列（不存在则创建） */
+/** 会话内执行队列的存活上限（超出时按插入序淘汰最旧项，防长驻进程无界增长） */
+const IN_SESSION_QUEUE_MAX_ENTRIES = 64;
+
+/**
+ * 取会话内执行队列（不存在则创建）。
+ * 会话已消失时清理对应队列条目：会话没了，串行队列也没有存在意义。
+ */
 function getInSessionQueue(sessionId: string): InSessionQueue {
   let queue = inSessionQueues.get(sessionId);
   if (!queue) {
     queue = createInSessionQueue();
     inSessionQueues.set(sessionId, queue);
+    // info 淘汰已消失会话的队列条目
+    for (const [id, value] of inSessionQueues) {
+      if (id !== sessionId && !value.pendingCount()) {
+        inSessionQueues.delete(id);
+      }
+    }
+    // info 队列条目数封顶：按插入序淘汰最旧项
+    while (inSessionQueues.size > IN_SESSION_QUEUE_MAX_ENTRIES) {
+      const oldest = inSessionQueues.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      inSessionQueues.delete(oldest);
+    }
   }
   return queue;
 }
@@ -4536,14 +4557,16 @@ export async function buildIdeToolSet(
           'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
           'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
           'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
-          'Use the cwd parameter for the working directory instead of a leading `cd` inside the command. ' +
-          'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
-          'the full result is delivered as a new message when done — do not re-run it and do not poll for it. ' +
-          'Pass async:true to background immediately; a backgrounded command has no deadline of its own. ' +
+          'Use the cwd parameter to work inside the main project; a reference project lives outside the workspace, so reach it with an absolute `cd` inside the command. ' +
+          (execCapabilities.backgroundEnabled
+            ? 'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
+              'the full result is delivered as a new message when done — do not re-run it and do not poll for it. ' +
+              'Pass async:true to background immediately; the result is delivered automatically when it finishes. '
+            : 'Backgrounding is disabled in this session, so every command runs in the foreground until it finishes. ') +
           (execCapabilities.ptyEnabled
             ? 'Pass pty:true for long-lived or interactive commands: it runs in a persistent terminal session and returns the session id immediately; ' +
               'read more output with terminal read, send input with terminal write, and stop it with terminal close. ' +
-              'A pty session survives a conversation rewrite. '
+              'A pty session survives a conversation rewrite and is not bound by the timeout parameter. '
             : '') +
           'timeout bounds the command deadline in seconds (1-3600, default 300; 0 means no deadline); ' +
           'out-of-range values are clamped and the clamp is reported back. ' +
@@ -4556,12 +4579,17 @@ export async function buildIdeToolSet(
         inputSchema: buildRunCommandInputSchema(execCapabilities),
       })),
       execute: async (input: RunCommandInput): Promise<string> => {
-        // info 能力关闭时显式传入被拒绝（不静默忽略）
-        if (!execCapabilities.ptyEnabled && input.pty !== undefined) {
+        // info 能力关闭时显式传入被拒绝（不静默忽略）；仅「显式请求开启」算违规
+        if (!execCapabilities.ptyEnabled && input.pty === true) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
         }
-        if (!execCapabilities.backgroundEnabled && input.async !== undefined) {
+        if (!execCapabilities.backgroundEnabled && input.async === true) {
           return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
+        }
+        // info 旧参数名（毫秒）已废弃：显式传入时明确报错，不静默按缺省处理
+        const legacyTimeoutMs = (input as { timeoutMs?: unknown }).timeoutMs;
+        if (legacyTimeoutMs !== undefined) {
+          return 'error: 参数 timeoutMs 已废弃，请使用 timeout（单位：秒）。';
         }
         const guard = checkCommandSideEffects(input.command);
         if (guard) {
@@ -4569,6 +4597,26 @@ export async function buildIdeToolSet(
         }
         // info CRITICAL 危险模式检测（rm -rf 根路径/dd 写盘/fork 炸弹/远程脚本执行/关机等）
         const criticalReason = detectCriticalShellCommand(input.command);
+        // info 工作目录解析：显式 cwd 优先；未给时对前导 `cd X &&` 做兜底归一（仅工作区内且存在时生效）
+        // info 解析前置到审批门之前：非法目录直接失败，且审批卡能显示真实执行目录
+        let effectiveCwd: string | undefined;
+        let effectiveCommand = input.command;
+        try {
+          const plan = resolveEffectiveCommand({
+            command: input.command,
+            cwd: input.cwd,
+            workspaceRoot,
+          });
+          effectiveCwd = plan.cwd;
+          effectiveCommand = plan.command;
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        // info 审批卡展示真实执行形态（含生效工作目录），避免用户在不知目录的情况下批准
+        const approvalCommand =
+          !effectiveCwd || effectiveCwd === workspaceRoot
+            ? effectiveCommand
+            : `cd ${effectiveCwd} && ${effectiveCommand}`;
         // info 审批门两级判定：权限规则 → 三档策略（always 放行 / rules 安全白名单跳过 / ask 恒拦截）
         if (interaction) {
           const gate = resolveToolGateDecision(interaction, 'run_command', {
@@ -4598,7 +4646,7 @@ export async function buildIdeToolSet(
                       ...req,
                     }),
                   toolName: 'run_command',
-                  command: input.command,
+                  command: approvalCommand,
                   // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
                   ...(interaction.agentId
                     ? { agentId: interaction.agentId }
@@ -4618,37 +4666,36 @@ export async function buildIdeToolSet(
         const timeoutNotice = formatTimeoutClampNotice(timeoutResolution);
         // info 通道判定：pty 优先于后台化请求
         const channel = resolveExecChannel({ pty: input.pty, async: input.async });
-        // info 工作目录解析：显式 cwd 优先；未给时对前导 `cd X &&` 做兜底归一（仅工作区内且存在时生效）
-        let effectiveCwd: string;
-        let effectiveCommand = input.command;
-        try {
-          const plan = resolveEffectiveCommand({
-            command: input.command,
-            cwd: input.cwd,
-            workspaceRoot,
-          });
-          effectiveCwd = plan.cwd;
-          effectiveCommand = plan.command;
-        } catch (err) {
-          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        // info pty 与 async 同时指定时给出明确说明（pty 通道本身已在持久会话中执行）
+        const channelConflict = describeChannelConflict({ pty: input.pty, async: input.async });
+        if (channelConflict) {
+          return `error: ${channelConflict}`;
         }
         // info pty 通道：命令在持久终端会话中执行，立即交出会话标识（不等命令完成）
         // info 位于审批门之后：与一次性命令同一套审批门（危险模式检测 + 交互确认）
         if (channel === 'pty') {
           const svc = await import('../terminal/terminalSessionService');
           // info pty 会话不可用时降级为普通执行并明确告知（不因终端缺失阻断本次调用）
-          const session = svc.createTerminalSession({
-            cwd: effectiveCwd,
-            origin: 'agent',
-            ownerWinId: interaction?.yunaWinId ?? null,
-          });
-          if (!session) {
-            return 'error: pty channel unavailable in this environment; ran without a terminal';
+          let session: { id: string } | null = null;
+          try {
+            session = svc.createTerminalSession({
+              cwd: effectiveCwd,
+              origin: 'agent',
+              ownerWinId: interaction?.yunaWinId ?? null,
+            });
+          } catch (err) {
+            return `error: pty channel unavailable: ${err instanceof Error ? err.message : String(err)}`;
           }
-          svc.writeTerminalLine(session.id, effectiveCommand);
+          if (!session) {
+            return 'error: pty channel unavailable: terminal session could not be created';
+          }
+          if (!svc.writeTerminalLine(session.id, effectiveCommand)) {
+            return 'error: pty channel unavailable: the terminal session rejected the command';
+          }
           const slice = svc.getTerminalBuffer(session.id, 4096);
+          // info pty 通道不套用命令截止时间（长活命令的既定形态）：仅回显钳制提示
           return (
-            `session_id=${session.id}\n` +
+            `${timeoutNotice ? `${timeoutNotice}\n` : ''}session_id=${session.id}\n` +
             '(the command is running in a persistent terminal session; read more output with terminal read ' +
             'and send input with terminal write; close it with terminal close)\n---\n' +
             `${stripAnsiControlSequences(slice?.content ?? '')}`
@@ -4678,10 +4725,10 @@ export async function buildIdeToolSet(
             : ['/d', '/s', '/c', effectiveCommand]
           : ['-c', effectiveCommand];
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
-        // info abortSignal 挂 kill 监听（用户中止→杀进程树）；withTimeout=false 用于后台任务（无超时上限）
+        // info abortSignal 挂 kill 监听（用户中止→杀进程树）；deadlineMs 为 null 时不装计时器
         const startCommandProcess = (
           abortSignal: AbortSignal | undefined,
-          withTimeout: boolean,
+          deadlineMs: number | null,
         ): {
           promise: Promise<string>;
           cancelTimeout: () => void;
@@ -4769,15 +4816,15 @@ export async function buildIdeToolSet(
                 resolve(truncateCommandOutput(result) + spillNotice);
               });
             };
-            // info 超时截止：无截止时间（timeoutMs 为 null）时不装计时器
-            if (withTimeout && timeoutMs !== null) {
+            // info 超时截止：deadlineMs 为 null 时不装计时器（不设命令截止时间）
+            if (deadlineMs !== null) {
               const timer = setTimeout(() => {
                 onAbortKill();
                 // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
                 finish(
-                  `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${timeoutMs}ms）`.trim(),
+                  `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${deadlineMs}ms）`.trim(),
                 );
-              }, timeoutMs);
+              }, deadlineMs);
               cancelTimer = () => clearTimeout(timer);
             }
             child.stdout.on('data', (chunk: Buffer) => {
@@ -4818,7 +4865,15 @@ export async function buildIdeToolSet(
         // info 钳制回显前置（未钳制时为空串）
         const withNotice = (text: string): string => (timeoutNotice ? `${timeoutNotice}\n${text}` : text);
         if (!jobManager || !jobManager.hasRunningCapacity() || !jobThreadId) {
-          return startCommandProcess(interaction?.signal, true).promise.then(withNotice);
+          // info 无后台通道时全程前台直跑：无截止时间（timeoutMs 为 null）时按阈值兜底，
+          // info 避免命令无期限占用本轮
+          const foregroundMs = timeoutMs ?? getAutoBackgroundThresholdMs();
+          return startCommandProcess(interaction?.signal, foregroundMs).promise.then(withNotice);
+        }
+        // info 后台化能力关闭：命令只在前台执行（不转后台、不注册后台任务）
+        if (!execCapabilities.backgroundEnabled) {
+          const foregroundMs = timeoutMs ?? getAutoBackgroundThresholdMs();
+          return startCommandProcess(interaction?.signal, foregroundMs).promise.then(withNotice);
         }
         // info 显式 async 参数立即转后台；否则按阈值前台等待（受工具超时预算约束，防临界抖动）
         // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台阈值约束
@@ -4833,7 +4888,7 @@ export async function buildIdeToolSet(
         const steerSignal = interaction
           ? acquireSteerSignal(jobThreadId)
           : undefined;
-        const started = startCommandProcess(interaction?.signal, true);
+        const started = startCommandProcess(interaction?.signal, timeoutMs);
         const settlement = await raceJobSettlement(
           started.promise,
           waitMs,
@@ -4848,8 +4903,11 @@ export async function buildIdeToolSet(
           started.kill();
           return 'error: 已由用户中止。';
         }
-        // info 转后台：解除超时上限（后台任务无 deadline），任务信号接管 kill
-        started.cancelTimeout();
+        // info 转后台：命令截止时间仍生效（后台任务同样受 timeout 约束），
+        // info 仅在「无截止时间」时取消计时器，任务信号接管 kill
+        if (timeoutMs === null) {
+          started.cancelTimeout();
+        }
         // info 常驻服务识别（启发式）：dev server / watcher 永不自退，按常驻语义登记，
         // info 否则它会永久占住「等后台任务」标记与队列出队齐活判定
         const persistent = isLikelyPersistentCommand(effectiveCommand);
@@ -5093,10 +5151,12 @@ export async function buildIdeToolSet(
                 }
                 return path.resolve(workspaceRoot, trimmed);
               })();
-          // info 越界判定：relative 结果为空/以 .. 开头/为绝对路径均视为逃逸工作区
+          // info 越界判定：relative 结果为空（与工作区根同路径）或以 .. 开头/为绝对路径均视为逃逸工作区
           if (workspaceRoot) {
             const rel = path.relative(path.resolve(workspaceRoot), resolved);
-            if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+            const escapes =
+              rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+            if (escapes) {
               throw new Error(`cwd escapes workspace boundary: ${trimmed}`);
             }
           } else if (path.isAbsolute(trimmed)) {
@@ -5258,8 +5318,10 @@ export async function buildIdeToolSet(
               const sanitized = sanitizeTerminalOutputForModel({
                 command: 'terminal read',
                 output: slice.content,
-                exitCode: slice.exitCode ?? 0,
+                exitCode: slice.exitCode,
                 workspaceRoot,
+                // info 整段会话记录是多命令混合内容，不参与压缩（压缩会误删内容）
+                compress: false,
               });
               return (
                 `# session ${slice.id}\nalive=${slice.alive} exit_code=${slice.exitCode ?? 'null'} ` +
@@ -5321,17 +5383,18 @@ export async function buildIdeToolSet(
                     onOutput: (handler: (chunk: string) => void) =>
                       svc.observeSession(existingSessionId, handler) ?? (() => undefined),
                     isAlive: () => svc.getTerminalSession(existingSessionId)?.alive === true,
+                    exitCode: () => svc.getTerminalSessionExitCode(existingSessionId),
                   };
                   return runInSession(adapter, command, { timeoutMs });
                 });
-                if (result.cwd && result.cwdChanged) {
+                if (result.cwd && result.cwdResolved) {
                   svc.setTerminalSessionCwd(existingSessionId, result.cwd);
                 }
                 const queueNotice =
                   queuedBefore > 0
                     ? `queued_behind=${queuedBefore} (this session was busy; the command ran after the pending one)\n`
                     : '';
-                // info 三种结束形态各自可辨：完成 / 会话退出 / 超时未完成 / 结束但拿不到退出状态
+                // info 四种结束形态各自可辨：完成 / 会话退出 / 超时未完成 / 结束但拿不到退出状态
                 const status = result.completed
                   ? 'completed'
                   : result.sessionExited
@@ -5341,9 +5404,16 @@ export async function buildIdeToolSet(
                       : result.timedOut
                         ? 'timed_out'
                         : 'incomplete';
+                // info 会话内执行的输出同样走净化管线（与 read / 一次性 run 口径一致）
+                const sanitized = sanitizeTerminalOutputForModel({
+                  command,
+                  output: result.output,
+                  exitCode: result.exitCode,
+                  workspaceRoot,
+                });
                 return (
                   `${queueNotice}session_id=${existingSessionId} status=${status} ` +
-                  `exit_code=${result.exitCode ?? 'null'}\n---\n${result.output}`
+                  `exit_code=${result.exitCode ?? 'null'}\n---\n${sanitized.text}${sanitized.notice}`
                 );
               }
               if (input.run_in_background) {
@@ -5370,7 +5440,7 @@ export async function buildIdeToolSet(
               const sanitized = sanitizeTerminalOutputForModel({
                 command,
                 output: res.output,
-                exitCode: res.exitCode ?? 0,
+                exitCode: res.exitCode,
                 workspaceRoot,
               });
               const header =
@@ -5468,7 +5538,7 @@ export async function buildIdeToolSet(
               const execSanitized = sanitizeTerminalOutputForModel({
                 command,
                 output: res.output,
-                exitCode: res.exitCode ?? 0,
+                exitCode: res.exitCode,
                 workspaceRoot,
               });
               return execHeader + execSanitized.text + execSanitized.notice;

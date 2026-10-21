@@ -422,6 +422,8 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		session.alive = false;
 		session.exitCode = typeof exitCode === 'number' ? exitCode : null;
 		session.pendingAuthPrompt = null;
+		// info 清空服务端观察者：会话已死，观察者不应继续持有输出缓冲
+		session.observers.clear();
 		flushPendingBroadcast(session);
 		broadcastToSubscribers(session, 'term:exit', id, session.exitCode);
 		broadcastListChanged();
@@ -659,6 +661,19 @@ export function observeSession(id: string, observer: TerminalSessionObserver): (
 	return () => {
 		s.observers.delete(observer);
 	};
+}
+
+/**
+ * 读取会话退出码。
+ * @param id 会话 id
+ * @returns 退出码；会话不存在或未退出时为 null
+ */
+export function getTerminalSessionExitCode(id: string): number | null {
+	const s = sessions.get(id);
+	if (!s) {
+		return null;
+	}
+	return s.exitCode;
 }
 
 /**

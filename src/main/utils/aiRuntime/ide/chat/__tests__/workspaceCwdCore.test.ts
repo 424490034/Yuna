@@ -45,6 +45,15 @@ describe('resolveWorkspaceCwd', () => {
 	it('逃逸工作区时报错', () => {
 		expect(() => resolveWorkspaceCwd('../escape', root)).toThrow(/escapes workspace boundary/);
 	});
+
+	it('目录名以 .. 开头（形如 ..foo）不误判为逃逸', () => {
+		mkdirSync(path.join(root, '..foo'));
+		expect(resolveWorkspaceCwd('..foo', root)).toBe(path.join(path.resolve(root), '..foo'));
+	});
+
+	it('无工作区且未指定目录时返回 undefined（继承进程目录）', () => {
+		expect(resolveWorkspaceCwd(undefined, undefined)).toBeUndefined();
+	});
 });
 
 describe('extractLeadingCdCwd', () => {

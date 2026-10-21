@@ -127,4 +127,30 @@ describe('run_command 能力门控', () => {
 		expect(Object.keys(shape)).toContain('timeout');
 		expect(Object.keys(shape)).not.toContain('timeoutMs');
 	});
+
+	it('能力关闭时显式传入 false 不被拒绝（仅「请求开启」算违规）', async () => {
+		writeAgentSettings({ ptyChannelEnabled: false, backgroundCommandEnabled: false });
+		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-false')) as Record<string, unknown>;
+		const tool = getTool(set, 'run_command');
+		const out = await tool.execute({ command: 'echo hi', pty: false, async: false });
+		expect(out).not.toContain('pty 通道能力未启用');
+		expect(out).not.toContain('后台化命令能力未启用');
+	});
+
+	it('旧参数 timeoutMs 显式传入时明确报错', async () => {
+		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-legacy')) as Record<string, unknown>;
+		const tool = getTool(set, 'run_command');
+		const out = await tool.execute({ command: 'echo hi', timeoutMs: 5000 });
+		expect(out).toContain('error');
+		expect(out).toContain('timeoutMs');
+		expect(out).toContain('timeout');
+	});
+
+	it('pty 与 async 同时指定时给出冲突说明', async () => {
+		const set = (await buildIdeToolSet(workspaceRoot, 'thread-cap-conflict')) as Record<string, unknown>;
+		const tool = getTool(set, 'run_command');
+		const out = await tool.execute({ command: 'echo hi', pty: true, async: true });
+		expect(out).toContain('error');
+		expect(out).toContain('cannot be combined');
+	});
 });

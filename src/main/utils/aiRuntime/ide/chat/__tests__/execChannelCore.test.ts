@@ -9,6 +9,7 @@ import {
 	COMMAND_TIMEOUT_DEFAULT_SEC,
 	COMMAND_TIMEOUT_MAX_SEC,
 	COMMAND_TIMEOUT_MIN_SEC,
+	describeChannelConflict,
 	formatTimeoutClampNotice,
 	resolveCommandTimeoutSec,
 	resolveExecChannel,
@@ -35,6 +36,7 @@ describe('resolveCommandTimeoutSec', () => {
 			deadlineSec: COMMAND_TIMEOUT_DEFAULT_SEC,
 			clamped: false,
 			requestedSec: null,
+			limit: '',
 		});
 	});
 
@@ -70,6 +72,7 @@ describe('resolveCommandTimeoutSec', () => {
 			deadlineSec: 45,
 			clamped: false,
 			requestedSec: 45,
+			limit: 'allowed range 1-3600s',
 		});
 	});
 
@@ -84,7 +87,25 @@ describe('resolveCommandTimeoutSec', () => {
 		expect(notice).toContain(`${COMMAND_TIMEOUT_MAX_SEC}s`);
 	});
 
+	it('被全局上限封顶时回显说明全局上限而非区间', () => {
+		const notice = formatTimeoutClampNotice(resolveCommandTimeoutSec(600, 120));
+		expect(notice).toContain('120s');
+		expect(notice).toContain('global tools.maxTimeout ceiling 120s');
+	});
+
 	it('未钳制时无回显', () => {
 		expect(formatTimeoutClampNotice(resolveCommandTimeoutSec(45))).toBe('');
+	});
+});
+
+describe('describeChannelConflict', () => {
+	it('pty 与 async 同时指定时给出冲突说明', () => {
+		expect(describeChannelConflict({ pty: true, async: true })).toContain('cannot be combined');
+	});
+
+	it('单独指定 pty 或 async 时无冲突', () => {
+		expect(describeChannelConflict({ pty: true })).toBeNull();
+		expect(describeChannelConflict({ async: true })).toBeNull();
+		expect(describeChannelConflict({})).toBeNull();
 	});
 });

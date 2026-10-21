@@ -2,8 +2,12 @@
  * terminalCommandRunnerCore — 终端会话内命令执行的完成哨兵与工作目录探针核心。
  *
  * 纯函数模块（无 Node/Electron 依赖）：按 shell 语法族分派探针命令，
- * 并解析探针回显中的完成标记与工作目录。标记中的退出码必须是数字，
- * 因此「命令回显行」里的占位文本不会被误判为完成。
+ * 并解析探针回显中的完成标记与工作目录。
+ *
+ * 判定要点：
+ * - 命令回显行本身含哨兵前缀文本（探针命令原文被回显），因此完成判定
+ *   以「退出码字段是数字」为准，并取**最后一个**数字匹配（真实输出总在回显之后）。
+ * - 退出码字段非数字（缺失）时，仅当标记位于行首才判为退出码缺失。
  */
 
 /** 终端 shell 语法族 */
@@ -39,7 +43,7 @@ export function buildDoneProbe(family: TerminalShellFamily, token: string): stri
 			return `printf '${DONE_PREFIX}:%s:%s__\\n' "$?" "${token}"`;
 		case 'powershell':
 			// info PowerShell 的 $LASTEXITCODE 只被外部程序更新：非零取真实码，
-			// info 其余用 $? 判定 cmdlet 成功与否（0 / 1）
+			// info 其余按 $? 判定 cmdlet 成败（0 / 1）
 			return (
 				`Write-Output ("${DONE_PREFIX}:" + ` +
 				`$(if ($LASTEXITCODE -ne 0) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }) + ` +
@@ -89,33 +93,9 @@ export type DoneMarkerResult = {
 	exitCode: number | null;
 };
 
-/**
- * 解析完成标记。
- *
- * 判定规则：
- * - 退出码字段是数字 → 完成（退出码字段为数字时不会与命令回显混淆，
- *   因为回显里的字段是 `%s` / `%ERRORLEVEL%` / `$(if ...)` 这类占位文本）。
- * - 标记位于行首但退出码字段不是数字 → 退出码缺失（命令结束但拿不到退出状态）。
- * - 其余情况（只有回显、无标记）→ 标记不存在。
- *
- * 多个匹配时取最后一个符合条件的：真实输出总在命令回显之后写入。
- */
-export function parseDoneMarker(text: string, token: string): DoneMarkerResult {
-	const re = new RegExp(`${DONE_PREFIX}:([^:\\n]*):${token}__`, 'g');
-	let matched = false;
-	let match: RegExpExecArray | null = re.exec(text);
-	while (match) {
-		const raw = match[1] ?? '';
-		if (/^-?\d+$/.test(raw)) {
-			return { state: 'completed', exitCode: Number(raw) };
-		}
-		// info 行首标记 + 非数字退出码 → 退出码缺失（命令回显行不在行首，不计）
-		if (isAtLineStart(text, match.index)) {
-			matched = true;
-		}
-		match = re.exec(text);
-	}
-	return matched ? { state: 'missingExitCode', exitCode: null } : { state: 'absent', exitCode: null };
+/** 转义正则元字符（token 由调用方生成，仍按不可信输入处理） */
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** 判定匹配位置是否位于行首（此前仅有空白） */
@@ -124,30 +104,51 @@ function isAtLineStart(text: string, index: number): boolean {
 	return text.slice(lineStart, index).trim() === '';
 }
 
-/** ESC 字符（ANSI 转义序列起始） */
-const ESC = '\u001B';
-
-/** 路径载荷合法性：排除占位文本（%CD% / $PWD / 引号包裹 / ANSI 残留） */
-function looksLikePath(value: string): boolean {
-	if (!value.trim()) {
-		return false;
+/**
+ * 解析完成标记。
+ *
+ * @param text 会话输出文本
+ * @param token 本次执行的探针 token
+ * @returns 解析结果
+ */
+export function parseDoneMarker(text: string, token: string): DoneMarkerResult {
+	const re = new RegExp(`${DONE_PREFIX}:([^:\\n]*):${escapeRegExp(token)}__`, 'g');
+	let match = re.exec(text);
+	let lastExitCode: number | null = null;
+	let missingExitCode = false;
+	while (match) {
+		const raw = match[1] ?? '';
+		if (/^-?\d+$/.test(raw)) {
+			// info 数字退出码取最后一个匹配（真实输出在回显之后写入）
+			lastExitCode = Number(raw);
+		} else if (isAtLineStart(text, match.index)) {
+			// info 行首标记但退出码不可解析 → 退出码缺失
+			missingExitCode = true;
+		}
+		match = re.exec(text);
 	}
-	// info 含 ESC 的载荷是带 ANSI 残留的回显文本（真实路径不含转义序列）
-	if (value.includes(ESC)) {
-		return false;
+	if (lastExitCode !== null) {
+		return { state: 'completed', exitCode: lastExitCode };
 	}
-	return !/[%'"`$()]/.test(value);
+	if (missingExitCode) {
+		return { state: 'missingExitCode', exitCode: null };
+	}
+	return { state: 'absent', exitCode: null };
 }
 
 /**
  * 从文本中解析工作目录标记。
  *
  * 命令回显行与真实输出行都含标记前缀，因此取最后一个路径形态合法的匹配：
- * 真实输出在回显之后写入，且路径不含占位符、引号与 ANSI 残留。
+ * 真实输出在回显之后写入，且回显载荷含 shell 占位文本（`$PWD` / `%CD%`）或引号包裹。
+ *
+ * @param text 会话输出文本
+ * @param token 本次执行的探针 token
+ * @returns 解析结果
  */
 export function parseCwdMarker(text: string, token: string): { found: boolean; cwd: string | null } {
-	const re = new RegExp(`${CWD_PREFIX}:(.*):${token}__`, 'g');
-	let match: RegExpExecArray | null = re.exec(text);
+	const re = new RegExp(`${CWD_PREFIX}:(.*):${escapeRegExp(token)}__`, 'g');
+	let match = re.exec(text);
 	let candidate: string | null = null;
 	while (match) {
 		const raw = (match[1] ?? '').trim();
@@ -162,10 +163,49 @@ export function parseCwdMarker(text: string, token: string): { found: boolean; c
 	return { found: true, cwd: candidate };
 }
 
-/** 剔除所有含 token 的行（探针回显行 + 标记行） */
-export function stripTokenLines(text: string, token: string): string {
-	return text
-		.split('\n')
-		.filter((line) => !line.includes(token))
-		.join('\n');
+/**
+ * 路径载荷合法性：排除 shell 占位文本（`$PWD` / `%CD%`）、引号包裹与 ANSI 残留。
+ * 合法路径允许括号等标点（目录名可含 `(` `)`）。
+ */
+function looksLikePath(value: string): boolean {
+	if (!value.trim()) {
+		return false;
+	}
+	// info 含 ESC 的载荷是带 ANSI 残留的回显文本（真实路径不含转义序列）
+	if (value.includes('\u001B')) {
+		return false;
+	}
+	// info 引号包裹的是回显文本（真实输出不含引号）
+	if (value.startsWith('"') || value.startsWith("'")) {
+		return false;
+	}
+	// info shell 占位文本（未展开的变量）
+	return !value.includes('$') && !value.includes('%');
+}
+
+/**
+ * 剔除探针在输出中的痕迹（回显的命令原文与标记本身）。
+ *
+ * 只移除**片段**而非整行：用户命令的输出可能没有结尾换行，此时探针回显会与
+ * 用户输出同处一行，按行剔除会连带丢掉用户输出。
+ *
+ * @param text 会话输出文本
+ * @param token 本次执行的探针 token
+ * @param probes 本次写入的探针命令原文（回显形态）
+ * @returns 清理后的文本
+ */
+export function stripProbeArtifacts(text: string, token: string, probes: readonly string[]): string {
+	let out = text;
+	for (const probe of probes) {
+		if (probe) {
+			out = out.split(probe).join('');
+		}
+	}
+	const escaped = escapeRegExp(token);
+	// info 标记本身（含上一轮残留的其它 token 形态）一并剔除
+	out = out.replace(new RegExp(`${DONE_PREFIX}:[^:\\n]*?:${escaped}__`, 'g'), '');
+	out = out.replace(new RegExp(`${CWD_PREFIX}:[^\\n]*?:${escaped}__`, 'g'), '');
+	out = out.replace(new RegExp(`${DONE_PREFIX}:[^\\n]*?__`, 'g'), '');
+	out = out.replace(new RegExp(`${CWD_PREFIX}:[^\\n]*?__`, 'g'), '');
+	return out;
 }
