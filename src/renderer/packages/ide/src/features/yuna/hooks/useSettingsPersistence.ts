@@ -224,6 +224,8 @@ export function useSettingsPersistence(
 				backgroundForkAgent: agentCustomization.backgroundForkAgent,
 				ptyChannelEnabled: agentCustomization.ptyChannelEnabled,
 				backgroundCommandEnabled: agentCustomization.backgroundCommandEnabled,
+				serviceChannelEnabled: agentCustomization.serviceChannelEnabled,
+				serviceRegistryLimit: agentCustomization.serviceRegistryLimit,
 				// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
 				xdevTools: agentCustomization.xdevTools,
 				xdevDocs: agentCustomization.xdevDocs,

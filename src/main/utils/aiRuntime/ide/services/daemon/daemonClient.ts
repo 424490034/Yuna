@@ -1,0 +1,231 @@
+/**
+ * daemonClient — 应用侧的守护进程客户端。
+ *
+ * 职责：按需拉起守护进程（detached Node 子进程）、建立长连接、
+ * 按请求标识关联响应、在连接断开时拒绝在途请求。
+ * 守护进程不可用时抛出明确错误，由上层决定降级还是中断。
+ */
+
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { readOrCreateCredential } from './credentialCore';
+import { readEndpointPort, resolveDaemonEndpoint, type DaemonEndpoint } from './endpointCore';
+import { DaemonRequestRegistry, connectDaemonSocket, type DaemonSocket } from './protocolClient';
+import { parseDaemonWireRequest } from './protocolCore';
+import type { DaemonOperation, DaemonWireRequest } from './protocolTypes';
+import { registerDaemonPresence } from './presenceCore';
+import { canonicalProjectDir, daemonRuntimeDir } from './scopeCore';
+
+/** 客户端选项 */
+export type DaemonClientOptions = {
+	/** 用户数据目录（运行时根） */
+	userDataDir: string;
+	/** 主项目根 */
+	projectDir: string;
+	/** 守护进程脚本路径（开发期源码 / 生产期打包资源） */
+	brokerScriptPath: string;
+	/** 连接超时（毫秒） */
+	connectTimeoutMs?: number;
+	/** 诊断输出 */
+	log?: (message: string) => void;
+};
+
+/** 守护进程客户端 */
+export type DaemonClient = {
+	/** 发起一次请求 */
+	request: (operation: DaemonOperation) => Promise<unknown>;
+	/** 订阅守护进程推送的完成事件 */
+	onCompletion: (handler: (notification: unknown) => void) => () => void;
+	/** 关闭客户端 */
+	close: () => void;
+	/** 当前作用域的运行时目录 */
+	runtimeDir: string;
+};
+
+/** 连接重试间隔（毫秒） */
+const CONNECT_RETRY_MS = 50;
+
+/**
+ * 计算作用域运行时目录。
+ * @param userDataDir 用户数据目录
+ * @param projectDir 主项目根
+ * @returns 运行时目录
+ */
+export function resolveClientRuntimeDir(userDataDir: string, projectDir: string): string {
+	return daemonRuntimeDir(userDataDir, canonicalProjectDir(projectDir));
+}
+
+/**
+ * 拉起守护进程（detached Node 子进程）。
+ * @param options 客户端选项
+ * @param runtimeDir 作用域运行时目录
+ */
+function spawnBroker(options: DaemonClientOptions, runtimeDir: string): void {
+	if (!fs.existsSync(options.brokerScriptPath)) {
+		throw new Error(`daemon broker script is missing: ${options.brokerScriptPath}`);
+	}
+	const child = spawn(process.execPath, [options.brokerScriptPath], {
+		detached: true,
+		windowsHide: true,
+		stdio: 'ignore',
+		env: {
+			...process.env,
+			ELECTRON_RUN_AS_NODE: '1',
+			YUNA_DAEMON_PROJECT_DIR: options.projectDir,
+			YUNA_DAEMON_RUNTIME_DIR: runtimeDir,
+			YUNA_DAEMON_USER_DATA_DIR: options.userDataDir,
+		},
+	});
+	child.unref();
+}
+
+/**
+ * 解析当前可用的端点（TCP 形态需先读端口文件）。
+ * @param runtimeDir 作用域运行时目录
+ * @returns 端点；端口文件尚未写入时为 null
+ */
+function resolveLiveEndpoint(runtimeDir: string): DaemonEndpoint | null {
+	const endpoint = resolveDaemonEndpoint(runtimeDir);
+	if (endpoint.kind === 'unix') {
+		return endpoint;
+	}
+	const port = readEndpointPort(endpoint.portFile);
+	if (!port) {
+		return null;
+	}
+	return { ...endpoint, port };
+}
+
+/**
+ * 创建守护进程客户端。
+ * @param options 客户端选项
+ * @returns 客户端实例
+ */
+export async function createDaemonClient(options: DaemonClientOptions): Promise<DaemonClient> {
+	const runtimeDir = resolveClientRuntimeDir(options.userDataDir, options.projectDir);
+	fs.mkdirSync(runtimeDir, { recursive: true });
+	const timeoutMs = options.connectTimeoutMs ?? 10_000;
+	const registry = new DaemonRequestRegistry();
+	const completionHandlers = new Set<(notification: unknown) => void>();
+	const presence = registerDaemonPresence(runtimeDir);
+	let socket: DaemonSocket | null = null;
+	let closed = false;
+
+	/** 建立连接（必要时拉起守护进程） */
+	const connect = async (): Promise<DaemonSocket> => {
+		if (socket && socket.isOpen()) {
+			return socket;
+		}
+		const deadline = Date.now() + timeoutMs;
+		let lastError: unknown = null;
+		for (;;) {
+			if (closed) {
+				throw new Error('daemon client is closed');
+			}
+			const endpoint = resolveLiveEndpoint(runtimeDir);
+			if (endpoint) {
+				try {
+					const connected = await connectDaemonSocket(endpoint, { timeoutMs: 2000 });
+					socket = connected;
+					connected.onLine((line) => {
+						handleLine(line);
+					});
+					return connected;
+				} catch (err) {
+					lastError = err;
+				}
+			}
+			if (Date.now() >= deadline) {
+				break;
+			}
+			if (!endpoint) {
+				// info 尚无守护进程：拉起一个
+				try {
+					spawnBroker(options, runtimeDir);
+				} catch (err) {
+					lastError = err;
+				}
+			}
+			await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS));
+		}
+		throw new Error(
+			`failed to reach the daemon broker in ${runtimeDir} after ${timeoutMs}ms: ${
+				lastError instanceof Error ? lastError.message : String(lastError)
+			}`,
+		);
+	};
+
+	/** 处理一行线上数据（响应或推送事件） */
+	const handleLine = (line: string): void => {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			// info 不可解析的行：忽略（不猜测其含义）
+			return;
+		}
+		if (typeof parsed !== 'object' || parsed === null) {
+			return;
+		}
+		const record = parsed as { id?: unknown; ok?: unknown; result?: unknown; error?: unknown };
+		if (typeof record.id === 'string' && record.id !== '') {
+			registry.settle(record.id, line);
+			return;
+		}
+		if (record.ok === undefined && 'event' in record) {
+			for (const handler of completionHandlers) {
+				handler(parsed);
+			}
+		}
+	};
+
+	/** 发起一次请求 */
+	const request = async (operation: DaemonOperation): Promise<unknown> => {
+		const id = randomUUID();
+		const token = await readOrCreateCredential(path.join(runtimeDir, 'token'));
+		const envelope: DaemonWireRequest = { id, token, operation };
+		const connected = await connect();
+		const waiter = registry.register(id);
+		connected.send(JSON.stringify(envelope));
+		const line = await waiter.promise;
+		const parsed = JSON.parse(line) as { ok: boolean; result?: unknown; error?: string };
+		if (!parsed.ok) {
+			throw new Error(parsed.error ?? 'daemon request failed');
+		}
+		return parsed.result;
+	};
+
+	return {
+		request,
+		onCompletion: (handler: (notification: unknown) => void) => {
+			completionHandlers.add(handler);
+			return () => {
+				completionHandlers.delete(handler);
+			};
+		},
+		close: () => {
+			closed = true;
+			socket?.close();
+			registry.rejectAll('daemon client closed');
+			presence.close();
+		},
+		runtimeDir,
+	};
+}
+
+/**
+ * 校验一条线上请求（供客户端侧自检使用）。
+ * @param raw 原始行文本
+ * @returns 解析结果或 null
+ */
+export function parseClientRequest(raw: string): DaemonWireRequest | null {
+	try {
+		return parseDaemonWireRequest(JSON.parse(raw));
+	} catch {
+		// info 不可解析：返回 null
+		return null;
+	}
+}

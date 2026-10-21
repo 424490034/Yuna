@@ -109,6 +109,9 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	TodoWrite: true,
 	job_status: true,
 	workpool: true,
+	// info 常驻服务与任务控制面（模型直调高频：藏进派发即不可用）
+	service: true,
+	cancel: true,
 	// 交互与问答面
 	request_user_input: true,
 	ask_plan_question: true,

@@ -7,6 +7,7 @@ import ideChatRpc from '../../server/ideAsync/chatRpc'
 import ideUrlCompletionRpc from '../../server/ideAsync/urlCompletionRpc'
 import ideWorkspaceRpc from '../../server/ideAsync/workspaceRpc'
 import ideGitRpc from '../../server/ideAsync/gitRpc'
+import ideServiceRpc from '../../server/ideAsync/serviceRpc'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import idePluginRpc from '../../server/ideAsync/pluginRpc'
 import ideUpdateRpc from '../../server/ideAsync/updateRpc'
@@ -26,6 +27,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeUrlCompletionRpc]: ideUrlCompletionRpc,
   [NodeIPCServerUrl.IdeWorkspaceRpc]: ideWorkspaceRpc,
   [NodeIPCServerUrl.IdeGitRpc]: ideGitRpc,
+  [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeContentSearchRpc]: ideContentSearchRpc,
   [NodeIPCServerUrl.IdePluginRpc]: idePluginRpc,
   [NodeIPCServerUrl.IdeUpdateRpc]: ideUpdateRpc,

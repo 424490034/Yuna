@@ -48,12 +48,22 @@ export interface IdeFollowUpEntry {
    * 代次不匹配的投递属于已被作废的对话，直接丢弃不开新轮。
    */
   epoch?: number;
+  /**
+   * 是否豁免对话代次守卫（常驻服务完成通知为真）。
+   * 服务跨对话边界存活，其结束与哪一轮对话无关：对话重写后仍需送达。
+   */
+  epochExempt?: boolean;
 }
 
 /** 宿主环境注入接口（chatRpc 初始化时装配） */
 export interface IdeAsyncJobsWiring {
   /** 线程是否有运行中对话轮（投递等待空闲的判据） */
   isThreadRunning: (threadId: string) => boolean;
+  /**
+   * 线程是否仍存在（常驻服务完成通知的投递前提）。
+   * 缺省视为存在：来源线程已删除时，投递会被队列判为失效条目而丢弃。
+   */
+  isThreadKnown?: (threadId: string) => boolean;
   /** 落库 aside/steer 消息并派发新轮；抛错视为本轮派发失败（重试） */
   dispatchFollowUp: (entry: IdeFollowUpEntry) => Promise<void>;
   /** live steering 轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
@@ -95,12 +105,6 @@ export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
 /** 阈值环境变量（部署级覆盖；非法/非正值回落默认） */
 export const AUTO_BACKGROUND_THRESHOLD_ENV = 'YUAN_AUTO_BACKGROUND_THRESHOLD_MS';
 
-/** 长命任务阈值环境变量（部署级覆盖；非法/非正值回落默认） */
-export const LONG_RUNNING_JOB_ENV = 'YUAN_LONG_RUNNING_JOB_MS';
-
-/** 长命任务默认阈值（毫秒）：超过后视为常驻，不再阻塞等待与出队齐活判定 */
-export const DEFAULT_LONG_RUNNING_JOB_MS = 10 * 60 * 1000;
-
 /** 读取自动转后台阈值（毫秒）：env 覆盖 > 默认 60s */
 export function getAutoBackgroundThresholdMs(): number {
   const raw = process.env[AUTO_BACKGROUND_THRESHOLD_ENV];
@@ -109,16 +113,6 @@ export function getAutoBackgroundThresholdMs(): number {
     return parsed;
   }
   return DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS;
-}
-
-/** 读取长命任务阈值（毫秒）：env 覆盖 > 默认 10 分钟 */
-export function getLongRunningJobThresholdMs(): number {
-  const raw = process.env[LONG_RUNNING_JOB_ENV];
-  const parsed = raw ? Number(raw) : NaN;
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed;
-  }
-  return DEFAULT_LONG_RUNNING_JOB_MS;
 }
 
 /**
@@ -176,8 +170,6 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
   }
   if (!manager) {
     manager = new IdeAsyncJobManagerCore({
-      // info 长命任务自动降级阈值：运行超过该时长的任务视为常驻，不再阻塞等待与出队
-      longRunningThresholdMs: getLongRunningJobThresholdMs(),
       onSettle: (info) => {
         wiring?.onJobSettled?.(info);
       },
@@ -208,6 +200,44 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
     });
   }
   return manager;
+}
+
+/**
+ * 判定线程是否仍存在（常驻服务完成通知的投递前提）。
+ * 缺省视为存在（宿主未装配判据时按可投递处理）。
+ * @param threadId 线程标识
+ * @returns 是否存在
+ */
+export function isIdeThreadKnown(threadId: string): boolean {
+  return wiring?.isThreadKnown?.(threadId) ?? true;
+}
+
+/**
+ * 投递常驻服务完成通知（复用既有系统事件投递通道）。
+ *
+ * 与后台任务结果同一条通道（系统事件身份 + 轮内产出队列），差异只有两点：
+ * - 豁免对话代次守卫（服务跨对话边界存活，其结束与哪一轮对话无关）；
+ * - 来源线程已删除时直接丢弃（无处可投）。
+ *
+ * @param entry 投递条目
+ * @returns 是否已入队
+ */
+export async function enqueueServiceCompletion(
+  entry: Omit<AsyncResultEntry, 'epoch' | 'epochExempt'>,
+): Promise<boolean> {
+  const threadId = entry.threadId;
+  try {
+    // info 不等回执：完成通知是「到点即投」，投递结果由队列的抽干环节判定
+    getYieldQueue(threadId).enqueue<AsyncResultEntry>(ASYNC_RESULT_KIND, {
+      ...entry,
+      epoch: getAsyncDeliveryEpoch(threadId),
+      epochExempt: true,
+    });
+    return true;
+  } catch {
+    // info 已失效条目（线程已删除等）：通知丢弃
+    return false;
+  }
 }
 
 /** 读取线程当前异步投递代次（缺省 0） */
@@ -251,6 +281,8 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
           text: message.text,
           // info 代次透传：派发前二次校验（代次变更即丢弃不开轮）
           epoch: message.epoch,
+          // info 代次豁免透传：常驻服务完成通知不受对话代次约束
+          epochExempt: message.epochExempt,
           // info 信封透传：落库 meta 供渲染层从正文剥离
           notice: message.notice,
           ...(head
@@ -279,7 +311,7 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
   // info 判失效两类：所属对话代次已变更（重写/中止/线程删除）、投递已被抑制（已消费/盯住）
   queue.register<AsyncResultEntry>(ASYNC_RESULT_KIND, {
     isStale: (entry) =>
-      entry.epoch !== getAsyncDeliveryEpoch(threadId) ||
+      (entry.epochExempt !== true && entry.epoch !== getAsyncDeliveryEpoch(threadId)) ||
       (manager?.isDeliverySuppressed(entry.jobId) ?? false),
     build: (survivors) => buildAsyncResultBatchMessage(survivors),
   });
@@ -443,12 +475,21 @@ function removeFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): void {
  * 判定后续轮条目是否已陈旧（仅 async_result 投递参与代次校验）：
  * 条目入队时的对话代次与当前代次不一致即属已被作废的对话，不得再开新轮。
  */
+/**
+ * 判定待派发条目是否属于作废的对话（对话代次已推进）。
+ * 常驻服务完成通知豁免该判定：服务跨对话边界存活，其结束与哪一轮对话无关。
+ * @param threadId 归属线程
+ * @param entry 待派发条目
+ * @returns 是否作废
+ */
 function isStaleFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): boolean {
-  return (
-    entry.kind === 'async_result' &&
-    entry.epoch !== undefined &&
-    entry.epoch !== getAsyncDeliveryEpoch(threadId)
-  );
+  if (entry.kind !== 'async_result') {
+    return false;
+  }
+  if (entry.epochExempt === true) {
+    return false;
+  }
+  return entry.epoch !== undefined && entry.epoch !== getAsyncDeliveryEpoch(threadId);
 }
 
 /** 派发泵：单消费者串行派发；等线程空闲（300ms 轮询）→ 派发 → 下一轮 */

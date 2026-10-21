@@ -2599,6 +2599,8 @@ function persistAsyncResultConsumedMessage(
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
+  // info 线程存在性判据（常驻服务完成通知的投递前提：来源线程已删除则丢弃）
+  isThreadKnown: (threadId) => readSnapshot().threads.some((t) => t.id === threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   persistAsyncResultConsumed: (threadId, message) =>

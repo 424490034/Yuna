@@ -706,6 +706,10 @@
         {
           "from": "resources/cli/posix/",
           "to": "cli/"
+        },
+        {
+          "from": "dist-electron/daemon",
+          "to": "daemon"
         }
       ]
     },
@@ -773,6 +777,10 @@
         {
           "from": "resources/cli/posix/",
           "to": "cli/"
+        },
+        {
+          "from": "dist-electron/daemon",
+          "to": "daemon"
         }
       ]
     },
@@ -844,6 +852,10 @@
       {
         "from": "./resources/openclaw-plugins/",
         "to": "openclaw-plugins/"
+      },
+      {
+        "from": "./dist-electron/daemon/",
+        "to": "daemon/"
       }
     ],
     "beforePack": "./scripts/before-pack.cjs",

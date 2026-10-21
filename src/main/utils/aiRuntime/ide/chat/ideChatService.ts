@@ -237,8 +237,6 @@ import {
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
-// info 常驻命令识别：dev server / watcher 不会自行结束，转后台后按常驻语义登记（不阻塞等待与出队）
-import { isLikelyPersistentCommand } from './persistentCommandCore';
 // info live steering（J3-B）：工具执行与 steer 信号竞速（steeringInterruptCore 纯核心）
 import {
   raceToolExecuteWithSteer,
@@ -494,6 +492,18 @@ import { resolveEffectiveCommand } from './workspaceCwdCore';
 import { buildRunCommandInputSchema, type RunCommandInput } from './runCommandSchemaCore';
 // info 终端通道输出净化：ANSI 控制序列剥离
 import { stripAnsiControlSequences } from '../terminal/ansiStripCore';
+// info 常驻服务：注册入口与参数校验
+import { startPersistentService } from '../services/daemon/persistentServiceRunner';
+import { validateServiceRegistration } from '../services/daemon/serviceRegistry';
+import { isBlankServiceName } from '../services/daemon/serviceRegistryCore';
+import { createServiceRegistryService, type ServiceRegistryService } from '../services/daemon/serviceRegistry';
+import { createDaemonClient } from '../services/daemon/daemonClient';
+import { resolveBrokerScriptPath } from '../services/daemon/brokerPath';
+import { handleServiceCompletion } from '../services/daemon/serviceNotification';
+import { completionKeyOf, completionKeyText } from '../services/daemon/completionCore';
+import type { DaemonCompletionNotification } from '../services/daemon/protocolTypes';
+// info 等待内核（后台任务等待与常驻服务等待共用）
+import { resolveWaitLimit, runWaitKernel } from './waitKernelCore';
 // info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
 import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
 // info 会话内执行：完成探针、串行队列
@@ -2615,23 +2625,126 @@ export function readIdeSettingsRootSnapshot(): Record<string, unknown> {
  * 读取命令执行通道能力开关（pty 通道 / 后台化命令）。
  * 语义：未设置时默认开启（设置注册表默认值为准）；显式 false 时关闭。
  */
-export function readExecChannelCapabilities(): { ptyEnabled: boolean; backgroundEnabled: boolean } {
+export function readExecChannelCapabilities(): {
+  ptyEnabled: boolean;
+  backgroundEnabled: boolean;
+  serviceEnabled: boolean;
+  serviceRegistryLimit: number;
+} {
   const snapshot = readAgentSettingsSnapshot();
   const ptyDefault = (lookupSetting('agent.ptyChannelEnabled')?.default as boolean | undefined) ?? true;
   const backgroundDefault =
     (lookupSetting('agent.backgroundCommandEnabled')?.default as boolean | undefined) ?? true;
+  const serviceDefault =
+    (lookupSetting('agent.serviceChannelEnabled')?.default as boolean | undefined) ?? false;
+  const limitDefault =
+    (lookupSetting('agent.serviceRegistryLimit')?.default as number | undefined) ?? 16;
+  const rawLimit = snapshot.serviceRegistryLimit;
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.floor(rawLimit)
+      : limitDefault;
   return {
     ptyEnabled: typeof snapshot.ptyChannelEnabled === 'boolean' ? snapshot.ptyChannelEnabled : ptyDefault,
     backgroundEnabled:
       typeof snapshot.backgroundCommandEnabled === 'boolean'
         ? snapshot.backgroundCommandEnabled
         : backgroundDefault,
+    serviceEnabled:
+      typeof snapshot.serviceChannelEnabled === 'boolean'
+        ? snapshot.serviceChannelEnabled
+        : serviceDefault,
+    serviceRegistryLimit: limit,
   };
+}
+
+/**
+ * 读取应用用户数据目录（守护进程作用域的根）。
+ * 读取失败时回落进程工作目录，保证作用域键仍可确定。
+ * @returns 用户数据目录
+ */
+export function readIdeUserDataDir(): string {
+  try {
+    return app.getPath('userData');
+  } catch {
+    // info 应用尚未就绪：回落进程工作目录
+    return process.cwd();
+  }
+}
+
+/** 常驻服务注册表缓存（按工作区根） */
+const serviceRegistries = new Map<string, ServiceRegistryService>();
+
+/** 常驻服务完成通知的已投递去重键（服务名 + 实例标识 + 启动时间） */
+const deliveredServiceCompletions = new Set<string>();
+
+/**
+ * 处理守护进程推送的常驻服务完成事件。
+ * @param notification 完成事件
+ */
+function onServiceCompletion(notification: DaemonCompletionNotification): void {
+	const key = completionKeyText(completionKeyOf(notification));
+	if (deliveredServiceCompletions.has(key)) {
+		return;
+	}
+	deliveredServiceCompletions.add(key);
+	void handleServiceCompletion(notification).catch((err: unknown) => {
+		aiLogger.info(
+			`service completion delivery failed: ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	});
+}
+
+/**
+ * 取（必要时创建）工作区对应的常驻服务注册表。
+ * @param workspaceRoot 工作区根
+ * @returns 注册表实例；工作区未打开时为 null
+ */
+async function getIdeServiceRegistry(
+  workspaceRoot: string | undefined,
+): Promise<ServiceRegistryService | null> {
+  if (!workspaceRoot) {
+    return null;
+  }
+  const cached = serviceRegistries.get(workspaceRoot);
+  if (cached) {
+    return cached;
+  }
+  try {
+    const client = await createDaemonClient({
+      userDataDir: readIdeUserDataDir(),
+      projectDir: workspaceRoot,
+      brokerScriptPath: resolveBrokerScriptPath(),
+      log: (message) => aiLogger.info(message),
+    });
+    client.onCompletion((raw) => {
+      const notification = raw as DaemonCompletionNotification;
+      if (notification?.event === 'daemon-completed') {
+        onServiceCompletion(notification);
+      }
+    });
+    const registry = createServiceRegistryService({
+      client,
+      log: (message) => aiLogger.info(message),
+    });
+    serviceRegistries.set(workspaceRoot, registry);
+    return registry;
+  } catch (err) {
+    aiLogger.info(
+      `persistent service registry unavailable for ${workspaceRoot}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return null;
+  }
 }
 
 /**
  * 读取命令截止时间的全局上限（秒）。
  * 语义：未设置或非正数表示无全局上限（仅套用单工具上下界）。
+ * @returns 全局上限（秒）
  */
 export function readGlobalMaxTimeoutSec(): number {
   const raw = readAgentSettingsSnapshot().maxCommandTimeoutSec;
@@ -3624,6 +3737,8 @@ interface IdeToolDefFingerprintInput {
   ptyChannelEnabled: boolean;
   /** 后台化命令能力开关（关闭时 run_command 不暴露 async 参数） */
   backgroundCommandEnabled: boolean;
+  /** 常驻服务能力开关（关闭时 run_command 不暴露 name / ready / mode 参数） */
+  serviceChannelEnabled: boolean;
 }
 
 /**
@@ -3645,6 +3760,7 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.promptOverrides,
     input.ptyChannelEnabled ? 1 : 0,
     input.backgroundCommandEnabled ? 1 : 0,
+    input.serviceChannelEnabled ? 1 : 0,
   ]);
 }
 
@@ -3726,6 +3842,7 @@ export async function buildIdeToolSet(
         promptOverrides: readPromptOverrides(),
         ptyChannelEnabled: execCapabilities.ptyEnabled,
         backgroundCommandEnabled: execCapabilities.backgroundEnabled,
+        serviceChannelEnabled: execCapabilities.serviceEnabled,
       }),
     );
     set['memory_read'] = aiTool({
@@ -4610,6 +4727,14 @@ export async function buildIdeToolSet(
           'timeout bounds the command deadline in seconds (1-3600, default 300; 0 means no deadline); ' +
           'out-of-range values are clamped and the clamp is reported back. ' +
           'Truncated output points at a file you can read for the full text. ' +
+          (execCapabilities.serviceEnabled
+            ? 'For a long-lived service (dev server, watcher, preview) pass name to register it as a persistent service: ' +
+              'it survives conversation boundaries and is supervised by a background daemon. ' +
+              'Give ready (a port to probe, a log regex, or both) so the service reports when it is up, ' +
+              'and mode to choose its lifetime: session (dies with the app), persist (survives app restarts), ' +
+              'detached (runs independently). Registering an existing name replaces that service. ' +
+              'List, stop, restart and read logs of persistent services with the service tools; wait for one with the wait tool. '
+            : '') +
           'Requires user approval before each execution.' +
           // info 多根工作区：cwd 固定主项目根，操作参考项目需命令内 cd（参考根列表呈现）
           (renderReferenceRootsHint(referenceRoots)
@@ -4709,6 +4834,33 @@ export async function buildIdeToolSet(
         const channelConflict = describeChannelConflict({ pty: input.pty, async: input.async });
         if (channelConflict) {
           return `error: ${channelConflict}`;
+        }
+        // info 常驻服务模式：按名注册持久服务（跨对话边界存活，由守护进程监管）
+        if (!execCapabilities.serviceEnabled && input.name !== undefined) {
+          return 'error: 常驻服务能力未启用（设置项 agent.serviceChannelEnabled 已关闭）。';
+        }
+        if (execCapabilities.serviceEnabled && !isBlankServiceName(input.name)) {
+          const registrationError = validateServiceRegistration(input.name);
+          if (registrationError) {
+            return `error: ${registrationError}`;
+          }
+          const serviceName = (input.name as string).trim();
+          const serviceResult = await startPersistentService({
+            name: serviceName,
+            command: effectiveCommand,
+            cwd: effectiveCwd,
+            ready: input.ready,
+            mode: input.mode,
+            owner: threadId ?? undefined,
+            limit: execCapabilities.serviceRegistryLimit,
+            workspaceRoot,
+            userDataDir: readIdeUserDataDir(),
+            log: (message) => aiLogger.info(message),
+          });
+          if (serviceResult.startsWith('error:')) {
+            return serviceResult;
+          }
+          return serviceResult;
         }
         // info pty 通道：命令在持久终端会话中执行，立即交出会话标识（不等命令完成）
         // info 位于审批门之后：与一次性命令同一套审批门（危险模式检测 + 交互确认）
@@ -4947,16 +5099,13 @@ export async function buildIdeToolSet(
         if (timeoutMs === null) {
           started.cancelTimeout();
         }
-        // info 常驻服务识别（启发式）：dev server / watcher 永不自退，按常驻语义登记，
-        // info 否则它会永久占住「等后台任务」标记与队列出队齐活判定
-        const persistent = isLikelyPersistentCommand(effectiveCommand);
+        // info 后台任务不再携带常驻标记：常驻判定已收敛为「模型显式声明」
+        // info （长活服务走常驻服务通道；一次性命令在对话边界一律终止）
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
           label: effectiveCommand.replace(/\s+/g, ' ').slice(0, 80),
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
           modelId: threadModelId,
-          // info 常驻服务：不计入阻塞等待与出队齐活判定
-          ...(persistent ? { persistent: true } : {}),
           run: async (jobSignal) => {
             if (jobSignal.aborted) {
               started.kill();
@@ -4983,7 +5132,7 @@ export async function buildIdeToolSet(
           formatIdeBackgroundNotice(
             backgroundJob.id,
             settlement.kind === 'steer',
-            persistent,
+            false,
             timeoutMs !== null,
           ),
         );
@@ -5042,6 +5191,233 @@ export async function buildIdeToolSet(
           mgr.consumeJobResults(consumedIds);
         }
         return rows.map((job) => formatIdeJobRow(job)).join('\n\n');
+      },
+    });
+    // info 常驻服务控制面：列举 / 查状态 / 读日志 / 停止 / 重启 / 输入 / 改模式 / 等待
+    if (execCapabilities.serviceEnabled) {
+      set['service'] = aiTool({
+        ...toolDefs.get('service', () => ({
+          description:
+            'Manage persistent services (dev servers, watchers, preview servers) registered in this workspace. ' +
+            'A persistent service is started by run_command with a name; it survives conversation boundaries and is ' +
+            'supervised by a background daemon, so it keeps running while you keep working. ' +
+            'Actions: **list** (all services in this workspace), **status** (one service), **logs** (recent output; ' +
+            'optionally filtered by a regex), **stop** (stop it; the process is force-killed if it does not exit in time), ' +
+            '**restart** (stop and start it again with the same spec), **send** (write to its standard input), ' +
+            '**mode** (change its lifetime: session / persist / detached), **wait** (block until it is ready or exits). ' +
+            'Use the wait tool instead of polling a service that is still starting.',
+          inputSchema: z.object({
+            action: z
+              .enum(['list', 'status', 'logs', 'stop', 'restart', 'send', 'mode', 'wait'])
+              .describe('Operation to perform'),
+            name: z.string().optional().describe('Service name; required except for list'),
+            data: z.string().optional().describe('Text to write to the service standard input (send)'),
+            lines: z.number().optional().describe('Number of log lines to read (logs; default 200)'),
+            grep: z.string().optional().describe('Regex to filter log lines (logs)'),
+            mode: z
+              .enum(['session', 'persist', 'detached'])
+              .optional()
+              .describe('Lifecycle mode to switch to (mode)'),
+            for: z
+              .enum(['ready', 'exit'])
+              .optional()
+              .describe('What to wait for (wait): ready (default) or exit'),
+            timeout_ms: z.number().optional().describe('Wait limit in milliseconds (wait; default 30000)'),
+          }),
+        })),
+        execute: async (input: {
+          action: 'list' | 'status' | 'logs' | 'stop' | 'restart' | 'send' | 'mode' | 'wait';
+          name?: string;
+          data?: string;
+          lines?: number;
+          grep?: string;
+          mode?: 'session' | 'persist' | 'detached';
+          for?: 'ready' | 'exit';
+          timeout_ms?: number;
+        }): Promise<string> => {
+          const serviceName = (input.name ?? '').trim();
+          if (input.action !== 'list' && !serviceName) {
+            return 'error: service name is required for this action';
+          }
+          if (input.action === 'send' && !input.data) {
+            return 'error: data is required when sending input to a service';
+          }
+          if (input.action === 'mode' && !input.mode) {
+            return 'error: mode is required (session / persist / detached)';
+          }
+          const registry = await getIdeServiceRegistry(workspaceRoot);
+          if (!registry) {
+            return 'error: service status unavailable: the persistent service registry is not available';
+          }
+          try {
+            switch (input.action) {
+              case 'list': {
+                const snapshots = await registry.operations.list();
+                if (snapshots.length === 0) {
+                  return '(no persistent services in this workspace)';
+                }
+                return snapshots
+                  .map((snapshot) => registry.operations.statusText(snapshot))
+                  .join('\n');
+              }
+              case 'status': {
+                const snapshot = await registry.operations.find(serviceName);
+                if (!snapshot) {
+                  return `error: service not found: ${serviceName}`;
+                }
+                return registry.operations.statusText(snapshot);
+              }
+              case 'logs': {
+                const text = await registry.operations.logs(serviceName, {
+                  ...(input.lines === undefined ? {} : { lines: input.lines }),
+                  ...(input.grep === undefined ? {} : { grep: input.grep }),
+                });
+                return text || '(the service has produced no output yet)';
+              }
+              case 'stop': {
+                const snapshot = await registry.operations.stop(serviceName);
+                return `stopped ${registry.operations.statusText(snapshot)}`;
+              }
+              case 'restart': {
+                const snapshot = await registry.operations.restart(serviceName);
+                return `restarted ${registry.operations.statusText(snapshot)}`;
+              }
+              case 'send': {
+                const snapshot = await registry.operations.send(serviceName, input.data as string);
+                return `sent input to ${registry.operations.statusText(snapshot)}`;
+              }
+              case 'mode': {
+                const snapshot = await registry.operations.mode(serviceName, input.mode as 'session');
+                return `mode updated: ${registry.operations.statusText(snapshot)}`;
+              }
+              case 'wait': {
+                const result = await registry.operations.wait(serviceName, input.for ?? 'ready', {
+                  ...(input.timeout_ms === undefined ? {} : { timeoutMs: input.timeout_ms }),
+                });
+                const text = registry.operations.statusText(result.snapshot);
+                return result.timedOut
+                  ? `wait limit reached; ${text}`
+                  : `wait finished; ${text}`;
+              }
+              default:
+                return 'error: unknown service action';
+            }
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            return `error: ${message}`;
+          }
+        },
+      });
+    }
+    // info 模型侧等待工具：等本会话自己启动的后台任务或常驻服务完成
+    set['wait'] = aiTool({
+      ...toolDefs.get('wait', () => ({
+        description:
+          'Wait until work you started finishes. Use it when you have nothing else to do and a background command or ' +
+          'persistent service you started is still running. ' +
+          'It returns as soon as the work finishes, a new message arrives, or the wait limit is reached. ' +
+          'It only waits for work started in this conversation — never wait for another agent\'s work. ' +
+          'Results of background commands are delivered automatically, so do not poll; use this tool only when you are ' +
+          'blocked and would otherwise sit idle.',
+        inputSchema: z.object({
+          job_id: z.string().optional().describe('Background job id to wait for (omit to wait for any of your own work)'),
+          service: z.string().optional().describe('Persistent service name to wait for'),
+          timeout_ms: z.number().optional().describe('Wait limit in milliseconds (default 1800000, max 1800000)'),
+        }),
+      })),
+      execute: async (input: {
+        job_id?: string;
+        service?: string;
+        timeout_ms?: number;
+      }): Promise<string> => {
+        const mgr = getIdeAsyncJobManager();
+        const serviceName = (input.service ?? '').trim();
+        const jobId = (input.job_id ?? '').trim();
+        if (!mgr && !serviceName) {
+          return 'error: nothing to wait for: no background job or persistent service is running';
+        }
+        const limitMs = resolveWaitLimit(input.timeout_ms);
+        if (serviceName) {
+          const registry = await getIdeServiceRegistry(workspaceRoot);
+          if (!registry) {
+            return 'error: service status unavailable: the persistent service registry is not available';
+          }
+          try {
+            const result = await registry.operations.wait(serviceName, 'exit', { timeoutMs: limitMs });
+            return result.timedOut
+              ? `wait limit reached; ${registry.operations.statusText(result.snapshot)}`
+              : `wait finished; ${registry.operations.statusText(result.snapshot)}`;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            return `error: ${message}`;
+          }
+        }
+        if (!mgr) {
+          return 'error: nothing to wait for: no background job is running';
+        }
+        const ownJobs = mgr
+          .list(threadId ?? undefined)
+          .filter((job) => job.status === 'running');
+        if (ownJobs.length === 0) {
+          return 'error: nothing to wait for: no background job you started is running';
+        }
+        const target = jobId
+          ? ownJobs.find((job) => job.id === jobId)
+          : ownJobs[ownJobs.length - 1];
+        if (!target) {
+          return `error: background job not found or not running: ${jobId}`;
+        }
+        const result = await runWaitKernel({
+          limitMs,
+          subject: target.id,
+          isReady: () => {
+            const job = mgr.get(target.id);
+            return !job || job.status !== 'running';
+          },
+          ...(interaction?.signal ? { signal: interaction.signal } : {}),
+        });
+        const job = mgr.get(target.id);
+        const finalText = job ? formatIdeJobRow(job) : '(the job is no longer tracked)';
+        return `${result.text}\n${finalText}`;
+      },
+    });
+    // info 模型侧取消工具：取消本会话启动的后台任务
+    set['cancel'] = aiTool({
+      ...toolDefs.get('cancel', () => ({
+        description:
+          'Cancel background command jobs you started in this conversation. ' +
+          'A cancelled job stops running and its pending result is discarded, so nothing is delivered for it. ' +
+          'Use it when a job is no longer needed; it does not affect persistent services (stop those with the service tool).',
+        inputSchema: z.object({
+          job_id: z.string().optional().describe('Background job id to cancel (omit to cancel all your running jobs)'),
+        }),
+      })),
+      execute: async (input: { job_id?: string }): Promise<string> => {
+        const mgr = getIdeAsyncJobManager();
+        if (!mgr) {
+          return '(no background job support in this session)';
+        }
+        const jobId = (input.job_id ?? '').trim();
+        if (jobId) {
+          const job = mgr.get(jobId);
+          if (!job) {
+            return `error: background job not found: ${jobId}`;
+          }
+          if (job.threadId !== threadId) {
+            return `error: background job ${jobId} was not started in this conversation`;
+          }
+          return mgr.cancel(jobId, 'cancelled by the agent')
+            ? `cancelled ${jobId}`
+            : `could not cancel ${jobId} (status=${job.status})`;
+        }
+        const running = mgr.list(threadId ?? undefined).filter((job) => job.status === 'running');
+        if (running.length === 0) {
+          return '(no running background jobs to cancel)';
+        }
+        const cancelled = running.filter((job) => mgr.cancel(job.id, 'cancelled by the agent'));
+        return cancelled.length === 0
+          ? '(no running background jobs could be cancelled)'
+          : `cancelled: ${cancelled.map((job) => job.id).join(', ')}`;
       },
     });
     // info 终端工具：驱动共享 Universal Terminal 会话（九动作契约）。
