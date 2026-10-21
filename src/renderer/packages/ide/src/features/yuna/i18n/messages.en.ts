@@ -1869,7 +1869,7 @@ export const messagesEn: Record<string, string> = {
   'settings.general.browserEngineExternal': 'External Browser',
   'settings.general.browserEngineExternalDesc': 'Standalone browser instance (visible window)',
   'settings.general.browserEngineHint':
-  	'Applies to new sessions: the built-in mode uses the IDE browser window (its proxy, fingerprint and header settings apply to the built-in mode only), the external mode uses a standalone browser instance (it reuses the system Chrome when installed and downloads a managed runtime otherwise).',
+  	'Applies to the next conversation turn: the built-in mode uses the IDE browser window (its proxy, fingerprint and header settings apply to the built-in mode only), the external mode uses a standalone browser instance (it reuses the system Chrome when installed and downloads a managed runtime otherwise).',
   'settings.general.computerUse': 'Computer Use',
   'settings.general.computerUseHint':
   	'When enabled, type @ in the composer and pick "Computer Use" to let the model read displays and windows, take screenshots and drive mouse and keyboard input.',

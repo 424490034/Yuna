@@ -21,6 +21,7 @@ import type { BinaryInstallSettings } from '../../../../shared/types/binary';
 import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../shared/data/presets/binaryTools';
 import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { isInChina } from '../inference/regionUtils';
+import { findRuntimeDependents } from '../../binary/depsModel';
 import {
   getMiseExecutablePath,
   getBinaryExecutionEnv,
@@ -806,63 +807,15 @@ export async function prunePackage(
   await runMise(['prune', toolSpec], { timeoutMs: QUERY_TIMEOUT_MS });
 }
 
-// info 依赖关系模型：工具 spec → 其依赖的裸包名
-// info 预留入口：未来若引入 core:node 等被多个 CLI 共享的运行时，在此登记依赖关系，
-// info 卸载被依赖的工具时将触发 dependency_blocked 拦截；当前目录内无 shared-runtime 型工具，恒为空
-const RUNTIME_DEPENDENCIES: Readonly<Record<string, string>> = {};
-
-// info 解析 npm 后端工具 spec 为裸包名（npm:@scope/pkg → @scope/pkg）
-function stripNpmPrefix(spec: string): string {
-  return spec.replace(/^npm:/, '');
-}
-
 /**
- * 解析 mise ls --installed --json 为已安装工具 spec 列表
- * 输出异常（非 JSON / 非对象 / 条目非数组）抛错 —— 卸载预检 fail-closed 的依据
- */
-function parseInstalledToolSpecs(stdout: string): string[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    throw new Error('mise 返回了无效的已安装工具状态（JSON 解析失败）');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('mise 返回了无效的已安装工具状态（结构异常）');
-  }
-  const specs: string[] = [];
-  for (const [spec, entries] of Object.entries(
-    parsed as Record<string, unknown>,
-  )) {
-    if (!Array.isArray(entries)) {
-      throw new Error(`mise 返回了无效的已安装工具状态（条目 ${spec} 异常）`);
-    }
-    if (entries.length > 0) specs.push(spec);
-  }
-  return specs;
-}
-
-/**
- * 卸载预检：扫描 mise 全量已安装工具，返回移除 packageName 后会被牵连的其他工具
- * 卸载预检 fail-closed 语义：
- * 1) 扫描即预检 —— mise 后端不可读（命令失败/输出异常）时抛错，调用方必须拒绝继续破坏性卸载，
- *    避免在状态不可确认时盲目执行 mise unuse/uninstall 留下半途残留；
- * 2) 依赖命中 —— 依据 RUNTIME_DEPENDENCIES 模型判定牵连工具（当前模型为空，恒返回空数组）
+ * 卸载预检：扫描 mise 全量已安装工具，返回移除 packageName 后会被牵连的其他工具。
+ * 依赖模型统一在 `binary/depsModel`（与 BinaryManager 依赖扫描同源），本函数只做 mise 执行注入。
+ * fail-closed 语义：扫描失败（命令失败/输出异常）直接抛错，调用方必须拒绝继续破坏性卸载。
  */
 export async function findDependentPackages(
   packageName: string,
 ): Promise<string[]> {
-  const stdout = await runMise(['ls', '--installed', '--json']);
-  const installed = parseInstalledToolSpecs(stdout);
-  const target = stripNpmPrefix(packageName);
-  const dependents = new Set<string>();
-  for (const [spec, dependency] of Object.entries(RUNTIME_DEPENDENCIES)) {
-    // info 仅当被卸载包是某工具依赖的运行时/包，且该依赖工具仍处于已安装状态时计入牵连
-    if (dependency === target && installed.includes(spec)) {
-      dependents.add(stripNpmPrefix(spec));
-    }
-  }
-  return [...dependents].sort();
+  return findRuntimeDependents(packageName, (args) => runMise(args));
 }
 
 /**

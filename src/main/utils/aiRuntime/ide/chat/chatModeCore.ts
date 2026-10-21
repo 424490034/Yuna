@@ -17,7 +17,8 @@ export function parseIdeComposerMode(raw: unknown): IdeComposerMode {
 
 /**
  * 非全量模式（plan/ask/debug）剥离的写类工具清单（仅 agent/team 挂全量工具池）：
- * 写文件/编辑/清单/命令/终端/子任务族/playwright（含 evaluate 任意 JS 等同写能力）/流程边界标记
+ * 写文件/编辑/清单/命令/终端/子任务族/playwright 与外置浏览器 browser
+ * （均含 evaluate 任意 JS 等同写能力）/电脑操作 computer（作用于真实桌面）/流程边界标记
  */
 export const IDE_READONLY_MODE_STRIP_TOOLS = [
   // info IDE 原生代理工具名（ideToolProxies：read/write/edit/bash）
@@ -39,6 +40,8 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'resume_agent',
   'close_agent',
   'playwright',
+  // info 外置浏览器同样提供 run 与 call 链中的 evaluate（任意 JS 等同写能力），只读模式一并剥离
+  'browser',
   // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
   'computer',
   'begin_outcome',

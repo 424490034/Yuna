@@ -101,6 +101,44 @@ describe('BinaryManager', () => {
     expect(miseCalls.some((args) => args.includes('use'))).toBe(true);
   });
 
+  it('installTool 定向安装后回传二进制自报版本（原生二进制被替换时标记不符）', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [{ version: '1.2.3', active: true }], runnable: true }
+          : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      patchNativeBinary: async () => undefined,
+      // info 自报版本与安装槽版本不一致（原生二进制被替换）
+      execVersionProbe: async () => '1.9.9',
+    };
+    const result = await BinaryManager.installTool('claude-code', { targetVersion: '2.0.0', inject });
+    expect(result.ok).toBe(true);
+    expect(result.reportedVersion).toBe('1.9.9');
+    expect(result.versionMismatch).toBe(true);
+  });
+
+  it('installTool 自报版本与安装槽一致时不标记不符', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [{ version: '1.2.3', active: true }], runnable: true }
+          : { entries: [{ version: '2.0.0', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      patchNativeBinary: async () => undefined,
+      execVersionProbe: async () => '2.0.0',
+    };
+    const result = await BinaryManager.installTool('claude-code', { targetVersion: '2.0.0', inject });
+    expect(result.reportedVersion).toBe('2.0.0');
+    expect(result.versionMismatch).toBeUndefined();
+  });
+
   it('installTool 非法 targetVersion → 拒绝且不执行 mise（spec 版本感知契约）', async () => {
     const miseCalls: string[][] = [];
     const inject = {
@@ -515,6 +553,42 @@ describe('BinaryManager', () => {
     expect(typeof installCall?.opts.prependPath).toBe('string');
     expect((installCall?.opts.prependPath ?? '').length).toBeGreaterThan(0);
     expect(installCall?.opts.includePrerelease).toBe(true);
+  });
+
+  it('installTool DSH shell-out 回传 shim 自报版本（与安装槽不一致时标记不符）', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.2.0-rc.2', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      // info shim 实际解析到的是另一个版本（手工安装过其它版本）
+      execVersionProbe: async () => '0.1.9',
+    };
+    const result = await BinaryManager.installTool('deepseek-harness', { inject });
+    expect(result.ok).toBe(true);
+    expect(result.reportedVersion).toBe('0.1.9');
+    expect(result.versionMismatch).toBe(true);
+  });
+
+  it('installTool DSH shell-out 自报版本一致时不标记不符', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.2.0-rc.2', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      execVersionProbe: async () => 'dsh 0.2.0-rc.2',
+    };
+    const result = await BinaryManager.installTool('deepseek-harness', { inject });
+    expect(result.reportedVersion).toBe('0.2.0-rc.2');
+    expect(result.versionMismatch).toBeUndefined();
   });
 
   it('upgradeTool DSH 无 target → 解析 prerelease latest 定向升级（--minimum-release-age + includePrerelease）', async () => {

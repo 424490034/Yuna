@@ -71,6 +71,13 @@
 | P2-15 | Gemini 系「flash 后缀改写」规避接线：网关模式地址对以 `flash` 结尾的模型追加 `@yuan` 哨兵后缀（CLI 不再触发默认模型改写），网关 `geminiSpec` 侧已在解析后剥离；直连模式不改写真实模型名 | `codeCli/antigravity.ts`（`GEMINI_GATEWAY_MODEL_SUFFIX`） | 新增 2 用例（网关 flash 追加 / 直连不追加）；网关剥离侧已有用例覆盖 |
 | P2-4 | peer 依赖校验锚点改为「真实安装目录优先」：读取 `mise ls --json` 的 `install_path`（兼容 snake/camel），依次尝试 `<install_path>/node_modules/<pkg>` → `<install_path>` → 推导路径；全部候选都无法解析 host 时仍 fail-open | 新增 `binary/peerAnchor.ts`；`BinaryManager.queryInstalled` / `verifyRequiredPeer` | 新增 3 用例（候选顺序 / 无自报回退 / 重合去重）；binary 全量 122 用例通过 |
 
+### 批次 7：依赖模型统一与版本自报校验（P2-11 / P2-13）
+
+| 编号 | 内容 | 落点 | 验证 |
+| --- | --- | --- | --- |
+| P2-11 | 依赖模型统一为单一事实源：删除 `packageManager` 内恒空的 `RUNTIME_DEPENDENCIES` 私有副本，改为委托 `binary/depsModel`（`RUNTIME_DEPS` + 扫描逻辑），`binaryDeps` 与 `packageManager.findDependentPackages` 共用同一模型与扫描实现 | 新增 `binary/depsModel.ts`；`binary/binaryDeps.ts` 收敛为薄封装；`codeCli/packageManager.ts` 删除私有副本 | 新增 1 用例（卸载 node 牵连全部 npm 工具，验证模型非空生效）；packageManager 37 用例通过 |
+| P2-13 | 二进制自报版本校验：安装/升级成功后对 `npmNativeBinary` 工具执行 `--version` 取自报版本，与安装槽版本比对；不一致时记录告警并落库 `reportedVersion`，由「诊断」输出「版本不符」提示 | 新增 `binary/selfReportedVersion.ts`（版本提取/归一化/不一致判定/探测容错）；`BinaryManager.installTool` / `upgradeTool` 接入探测；`CodeCliToolState.reportedVersion`；`doctor` 新增 `version-mismatch` 判定；`saveInstallStatus` 改对象入参并承载自报版本 | 新增 13 用例（版本提取 2 + 归一化 1 + 不一致判定 3 + 探测 3 + 安装回传 2 + 诊断 2） |
+
 新增测试：`__tests__/doctor.test.ts`（9 用例）、`__tests__/managedToolStatusBroadcast.test.ts`（4 用例）、`__tests__/skills.test.ts`（13 用例）、MiniMax 相关 10 用例
 
 ---
@@ -151,6 +158,7 @@
 | P1-7 | 端到端回归用例 | 已完成（首个用例） | 见下表 P1-7 行 |
 | P1-8 | CLI 快捷固定与深链 | 已完成 | 见下表 P1-8 行 |
 | C-1 / C-14 | 版本门禁 / OpenCode v1-v2 双形态 | 不做（暂缓） | 目标形态本身不具备 |
+| P2-1 | 多 CLI 配置文件写盘并行化 | 暂缓 | 当前为顺序写 + 全局写队列（事务回滚依赖顺序语义）；并行化需重设回滚策略，收益（数文件毫秒级）不足以承担风险 |
 | P1-4 剩余 | MCP SSE 长连接（`GET/DELETE /v1/mcps/:id/mcp`）与 OpenAPI 文档端点 | 暂缓 | 当前 JSON-RPC POST 已覆盖 CLI 的 MCP 挂载主链路；SSE 需要会话存储 + 传输桥，OpenAPI 需引入文档生成依赖，二者单独评估 |
 
 ---

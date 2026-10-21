@@ -81,8 +81,19 @@ export function createWorkerRuntime(
 
   /** 释放会话内的能力工具资源（桌面原生会话与浏览器实例） */
   const releaseCapabilityResources = (entry: WorkerSession): void => {
+    /** 释放失败诊断（写入 stderr，不让失败冒泡为未处理拒绝） */
+    const reportReleaseFailure = (error: unknown): void => {
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[ide-tool-worker][release] 能力工具释放失败: ${reason}\n`);
+    };
     for (const handler of entry.capabilityTools.values()) {
-      void handler.close?.();
+      try {
+        // info 释放路径兜底：能力工具释放失败既不阻断会话释放，也不产生未处理拒绝
+        // info 未处理拒绝会终止常驻 worker 进程，使在途与后续调用一并失败
+        void Promise.resolve(handler.close?.()).catch(reportReleaseFailure);
+      } catch (error) {
+        reportReleaseFailure(error);
+      }
     }
     entry.capabilityTools.clear();
   };
@@ -109,7 +120,12 @@ export function createWorkerRuntime(
         settings: Settings.isolated(),
         getActiveModelString: () => created.activeModel,
       },
-      capabilitySession: createCapabilitySession({ cwd, sessionKey, activeModel: model }),
+      // info 能力会话与常驻会话共享同一份可变模型状态（会话中途切换模型后实时生效）
+      capabilitySession: createCapabilitySession({
+        cwd,
+        sessionKey,
+        getActiveModel: () => created.activeModel,
+      }),
     };
     sessions.set(sessionKey, created);
     while (sessions.size > MAX_SESSIONS) {

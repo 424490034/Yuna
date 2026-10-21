@@ -84,6 +84,36 @@ describe('checkManagedTools', () => {
     const result = await checkManagedTools();
     expect(result.status).toBe('pass');
   });
+
+  // info 自报版本与安装记录不一致：原生二进制被替换，需提示重装
+  it('自报版本与安装记录不一致时告警（version-mismatch）', async () => {
+    mockGetToolSnapshots.mockResolvedValue(snapshots({ 'claude-code': 'applied' }));
+    mockGetToolStates.mockResolvedValue({
+      'claude-code': {
+        installStatus: 'installed',
+        version: '2.1.235',
+        reportedVersion: '2.1.234',
+      },
+    });
+    const result = await checkManagedTools();
+    expect(result.status).toBe('warn');
+    expect(result.detail).toBe('version-mismatch');
+    expect(result.tools).toEqual(['claude-code']);
+    expect(result.evidence?.[0]?.value).toContain('2.1.234');
+  });
+
+  it('自报版本与安装记录一致时不算不符', async () => {
+    mockGetToolSnapshots.mockResolvedValue(snapshots({ 'claude-code': 'applied' }));
+    mockGetToolStates.mockResolvedValue({
+      'claude-code': {
+        installStatus: 'installed',
+        version: '2.1.235',
+        reportedVersion: '2.1.235',
+      },
+    });
+    const result = await checkManagedTools();
+    expect(result.status).toBe('pass');
+  });
 });
 
 describe('checkClaudeCodeLogin', () => {

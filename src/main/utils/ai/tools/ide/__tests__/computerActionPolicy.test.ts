@@ -1,6 +1,14 @@
 // info 电脑操作动作分档策略测试：只读放行 / 执行需审批的分档边界
+// info 覆盖：审批分档（模型自述 read_only 不豁免）、入参事实判定、调用超时与错误转译
 
-import { isReadOnlyComputerAction, isReadOnlyComputerChain } from '../computerActionPolicy';
+import { IdeToolRpcError } from '../clientTypes';
+import {
+  isReadOnlyComputerAction,
+  isReadOnlyComputerChain,
+  isReadOnlyComputerRunRequest,
+  resolveCapabilityRpcTimeoutMs,
+  toCapabilityToolErrorPayload,
+} from '../computerActionPolicy';
 
 describe('isReadOnlyComputerAction', () => {
   it('能力探测判定为只读', () => {
@@ -69,9 +77,69 @@ describe('isReadOnlyComputerAction', () => {
     ).toBe(true);
   });
 
-  it('显式只读的 run 放行，其余 run 需审批', () => {
-    expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(true);
+  it('run 一律按执行类处理（模型自述 read_only 不构成豁免）', () => {
+    expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(false);
     expect(isReadOnlyComputerAction({ action: 'run' })).toBe(false);
+  });
+});
+
+describe('isReadOnlyComputerRunRequest', () => {
+  it('run 且显式只读标记为真时判定为只读入参', () => {
+    expect(isReadOnlyComputerRunRequest({ action: 'run', read_only: true })).toBe(true);
+  });
+
+  it('缺省只读标记、非布尔标记与非 run 动作均判定为非只读入参', () => {
+    expect(isReadOnlyComputerRunRequest({ action: 'run' })).toBe(false);
+    expect(isReadOnlyComputerRunRequest({ action: 'run', read_only: 'true' })).toBe(false);
+    expect(isReadOnlyComputerRunRequest({ action: 'call', read_only: true })).toBe(false);
+    expect(isReadOnlyComputerRunRequest(undefined)).toBe(false);
+    expect(isReadOnlyComputerRunRequest(null)).toBe(false);
+    expect(isReadOnlyComputerRunRequest([{ action: 'run', read_only: true }])).toBe(false);
+  });
+});
+
+describe('resolveCapabilityRpcTimeoutMs', () => {
+  it('缺省按 120s 预算加 10s 余量', () => {
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run' })).toBe(130_000);
+    expect(resolveCapabilityRpcTimeoutMs(undefined)).toBe(130_000);
+  });
+
+  it('按入参 timeout 秒数换算并留余量', () => {
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: 30 })).toBe(40_000);
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: 300 })).toBe(310_000);
+  });
+
+  it('超上限的 timeout 按 300s 封顶', () => {
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: 600 })).toBe(310_000);
+  });
+
+  it('非法 timeout 回落到缺省预算', () => {
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: 0 })).toBe(130_000);
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: -5 })).toBe(130_000);
+    expect(resolveCapabilityRpcTimeoutMs({ action: 'run', timeout: 'abc' })).toBe(130_000);
+  });
+});
+
+describe('toCapabilityToolErrorPayload', () => {
+  it('工具级失败转译为带 isError 的结果载荷', () => {
+    const payload = toCapabilityToolErrorPayload(
+      new IdeToolRpcError('TOOL_ERROR', '脚本执行失败', false),
+    );
+    expect(payload).toEqual({
+      isError: true,
+      content: [{ type: 'text', text: '脚本执行失败' }],
+    });
+  });
+
+  it('其余错误码不转译（交由调用方保持上抛语义）', () => {
+    expect(toCapabilityToolErrorPayload(new IdeToolRpcError('TIMEOUT', '超时', true))).toBeNull();
+    expect(toCapabilityToolErrorPayload(new IdeToolRpcError('CRASHED', '崩溃', true))).toBeNull();
+    expect(toCapabilityToolErrorPayload(new IdeToolRpcError('CANCELLED', '中止', false))).toBeNull();
+  });
+
+  it('非 RPC 错误不转译', () => {
+    expect(toCapabilityToolErrorPayload(new Error('boom'))).toBeNull();
+    expect(toCapabilityToolErrorPayload(undefined)).toBeNull();
   });
 });
 

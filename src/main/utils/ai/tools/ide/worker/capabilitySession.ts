@@ -77,8 +77,8 @@ export interface CapabilitySessionParams {
   cwd: string;
   /** 会话键（桌面快照 sessionId 与浏览器标签归属依赖） */
   sessionKey: string;
-  /** 活跃模型名 */
-  activeModel?: string;
+  /** 活跃模型读取器（会话中途切换模型时实时生效；缺省表示无模型分档） */
+  getActiveModel?: () => string | undefined;
 }
 
 /**
@@ -103,7 +103,8 @@ export function createCapabilitySession(params: CapabilitySessionParams): Capabi
     getSessionFile: () => null,
     getSessionSpawns: () => null,
     getSessionId: () => params.sessionKey,
-    getActiveModelString: () => params.activeModel,
+    // info 活跃模型实时读取（与常驻会话共享同一份可变模型状态，不取创建时快照）
+    getActiveModelString: () => params.getActiveModel?.(),
     allocateOutputArtifact: (toolType: string) =>
       allocateOutputArtifact(params.cwd, toolType),
   };

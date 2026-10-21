@@ -1,9 +1,28 @@
-// info 电脑操作动作分档策略：只读动作放行、执行动作需审批
-// info 主进程审批门与 worker 能力层共用本文件，保证两侧分档结论一致
+// info 电脑操作与能力工具主进程侧策略：动作分档、能力调用超时与错误转译
+// info 主进程审批门与 worker 能力层共用动作分档，保证两侧结论一致
 // info 未知方法、非法链一律按执行类处理（宁可多问一次，不可漏审）
+// info 审批分档只认固定观察动作白名单；模型自述的 read_only 不参与分档
+
+import { IdeToolRpcError } from './clientTypes';
 
 /** 动作分档：read 观察类 / exec 输入与变更类 */
 export type ComputerActionTier = 'read' | 'exec';
+
+/**
+ * 固定只读动作白名单（观察类）
+ * - 仅能力探测为固定观察动作；模型无法通过入参扩充该名单
+ * - 桌面脚本 run 不在白名单内：脚本可含任意写操作
+ */
+export const COMPUTER_READONLY_ACTION_NAMES: readonly string[] = ['capabilities'];
+
+/** 能力动作缺省超时预算（秒）：与上游桌面动作默认预算一致 */
+export const CAPABILITY_ACTION_DEFAULT_TIMEOUT_SEC = 120;
+
+/** 能力动作超时预算上限（秒）：与上游浏览器 / 桌面动作预算上限一致 */
+export const CAPABILITY_ACTION_MAX_TIMEOUT_SEC = 300;
+
+/** 能力调用 RPC 超时余量（毫秒）：主进程收口晚于上游动作预算，防合法长动作被判超时 */
+export const CAPABILITY_RPC_TIMEOUT_MARGIN_MS = 10_000;
 
 /** 桌面根方法分档（截屏 / 枚举 / 无障碍读取 / 剪贴板读为观察类） */
 const DESKTOP_METHOD_TIERS: Record<string, ComputerActionTier> = {
@@ -103,24 +122,72 @@ export function isReadOnlyComputerChain(chain: unknown): boolean {
 
 /**
  * 判定电脑操作调用是否只读（决定审批分档）
- * - capabilities：能力探测，观察类
- * - call：按方法链判定
- * - run：显式 read_only 为真时视为观察类
+ * - capabilities：命中固定只读动作白名单，观察类
+ * - call：按方法链判定（只读方法链放行，非法链按执行类）
+ * - run：一律执行类（桌面脚本可含任意写操作，模型自述 read_only 不构成豁免）
  * - 其余动作（close 等）与非法入参：执行类
  */
 export function isReadOnlyComputerAction(params: unknown): boolean {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return false;
   }
-  const obj = params as { action?: unknown; chain?: unknown; read_only?: unknown };
-  if (obj.action === 'capabilities') {
+  const obj = params as { action?: unknown; chain?: unknown };
+  if (typeof obj.action === 'string' && COMPUTER_READONLY_ACTION_NAMES.includes(obj.action)) {
     return true;
   }
   if (obj.action === 'call') {
     return isReadOnlyComputerChain(obj.chain);
   }
-  if (obj.action === 'run') {
-    return obj.read_only === true;
-  }
   return false;
+}
+
+/**
+ * 判定桌面脚本入参是否声明只读（入参事实判定）
+ * - 只陈述模型入参里 read_only 字段的事实，供上游执行约束与审批卡文案使用
+ * - 不可用于审批分档：read_only 由模型自述，声明为真不等于脚本无写能力
+ */
+export function isReadOnlyComputerRunRequest(params: unknown): boolean {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return false;
+  }
+  const obj = params as { action?: unknown; read_only?: unknown };
+  return obj.action === 'run' && obj.read_only === true;
+}
+
+/** 读取能力入参里的动作超时秒数（非法或缺省值回落到缺省预算） */
+function readCapabilityTimeoutSec(params: unknown): number {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return CAPABILITY_ACTION_DEFAULT_TIMEOUT_SEC;
+  }
+  const raw = (params as { timeout?: unknown }).timeout;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return CAPABILITY_ACTION_DEFAULT_TIMEOUT_SEC;
+  }
+  return Math.min(raw, CAPABILITY_ACTION_MAX_TIMEOUT_SEC);
+}
+
+/**
+ * 解析能力调用的 RPC 超时（毫秒）
+ * - 按模型入参 timeout（秒）换算，缺省 120s、上限 300s
+ * - 额外加 10s 余量：主进程收口晚于上游动作预算，防长动作被主进程提前判超时
+ */
+export function resolveCapabilityRpcTimeoutMs(params: unknown): number {
+  return readCapabilityTimeoutSec(params) * 1000 + CAPABILITY_RPC_TIMEOUT_MARGIN_MS;
+}
+
+/** 能力工具失败结果载荷（与 worker 成功载荷同形；isError=true 由结果转译层补 error: 前缀） */
+export interface CapabilityToolErrorPayload {
+  isError: true;
+  content: Array<{ type: 'text'; text: string }>;
+}
+
+/**
+ * 能力工具错误转译：仅工具级失败（TOOL_ERROR）转译为可读结果载荷
+ * - 其余错误码（TIMEOUT / CRASHED / CANCELLED 等）返回 null，由调用方保持上抛语义
+ */
+export function toCapabilityToolErrorPayload(error: unknown): CapabilityToolErrorPayload | null {
+  if (error instanceof IdeToolRpcError && error.code === 'TOOL_ERROR') {
+    return { isError: true, content: [{ type: 'text', text: error.message }] };
+  }
+  return null;
 }
