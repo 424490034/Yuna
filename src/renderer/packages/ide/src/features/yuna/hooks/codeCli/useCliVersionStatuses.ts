@@ -132,7 +132,7 @@ export function useCliVersionStatuses(
   }, []);
 
   // info 应用事实快照（全链路接入 useToolSnapshots：applied/absent/broken/conflict）
-  const [snapshots, setSnapshots] = useState<Record<string, { fact: BinaryApplication }>>({});
+  const [snapshots, setSnapshots] = useState<Record<string, { fact: BinaryApplication; latestVersion?: string }>>({});
   const [, getSnapshots] = useToolSnapshots();
   const getSnapshotsRef = useRef(getSnapshots);
   getSnapshotsRef.current = getSnapshots;
@@ -144,7 +144,7 @@ export function useCliVersionStatuses(
       try {
         const res = await getSnapshotsRef.current();
         if (!cancelled) {
-          setSnapshots((res.data?.data ?? {}) as Record<string, { fact: BinaryApplication }>);
+          setSnapshots((res.data?.data ?? {}) as Record<string, { fact: BinaryApplication; latestVersion?: string }>);
         }
       } catch {
         if (!cancelled) setSnapshots({});
@@ -172,7 +172,9 @@ export function useCliVersionStatuses(
         (installStatus === 'error' && !!state?.version);
       const installed = managed || isSystem || managing;
       const current = managed && state?.version ? state.version : null;
-      const latest = managed ? (latestMap[toolId] ?? null) : null;
+      const latest = managed
+        ? (latestMap[toolId] ?? snapshots[toolId]?.latestVersion ?? null)
+        : null;
       next[toolId] = {
         installed,
         isSystemInstalled: isSystem,
@@ -180,6 +182,8 @@ export function useCliVersionStatuses(
         installError: installStatus === 'error' ? state?.installError : undefined,
         current,
         latest,
+        // info 已托管安装但取不到最新版本：界面显示「最新版本未知」而非「已是最新」
+        latestUnknown: managed && latest === null,
         // info 应用事实（snapshot key = CodeCliId 值，直接索引；无快照则为 undefined）
         applicationFact: snapshots[toolId]?.fact,
         canUpgrade:

@@ -20,9 +20,9 @@ import {
   CardHeader,
   CardWrapper,
   ErrorRow,
-  FactBadgeDanger,
   FactBadgeWarning,
   FactHintRow,
+  LatestUnknownBadge,
   InfoArea,
   InstallingRow,
   InstallingText,
@@ -171,11 +171,9 @@ export function VersionStatusCard({
   const launchDisabledHintId = useId();
   // info 启动按钮不可用（未运行且不可启动）
   const launchUnavailable = !running && !canLaunch;
-  // info 卸载阻断：conflict 多版本并存或存在依赖者时禁用（阻断文案优先依赖说明）
-  const blockRemove = status.applicationFact?.status === 'conflict' || !!status.uninstallBlockReason;
-  const removeBlockReason =
-    status.uninstallBlockReason ??
-    (status.applicationFact?.status === 'conflict' ? '检测到多版本并存，无法安全卸载，请手动清理' : undefined);
+  // info 卸载阻断：存在依赖者时禁用
+  const blockRemove = !!status.uninstallBlockReason;
+  const removeBlockReason = status.uninstallBlockReason;
 
   // info gateway 模式（OpenClaw 工具：不走安装/版本链路，渲染启停 + 仪表盘）
   if (gatewayMode) {
@@ -211,16 +209,19 @@ export function VersionStatusCard({
                 系统
               </Tag>
             )}
-            {isInstalled && !canUpgrade && !status.isSystemInstalled && !displayError && (
-              <UpToDateBadge>已是最新</UpToDateBadge>
+            {isInstalled &&
+              !canUpgrade &&
+              !status.isSystemInstalled &&
+              !displayError &&
+              !status.latestUnknown &&
+              status.latest !== null && <UpToDateBadge>已是最新</UpToDateBadge>}
+            {isInstalled && !status.isSystemInstalled && !displayError && status.latestUnknown && (
+              // info 最新版本未知（registry 查询失败/无数据，不能断言已是最新）
+              <LatestUnknownBadge>最新版本未知</LatestUnknownBadge>
             )}
             {status.applicationFact?.status === 'broken' && (
               // info 安装异常徽标（应用事实：安装残留/二进制损坏）
               <FactBadgeWarning>安装异常</FactBadgeWarning>
-            )}
-            {status.applicationFact?.status === 'conflict' && (
-              // info 多版本并存徽标（应用事实：多版本残留，需手动清理）
-              <FactBadgeDanger>多版本并存</FactBadgeDanger>
             )}
           </NameRow>
           <VersionRow>
@@ -383,10 +384,6 @@ export function VersionStatusCard({
       {status.applicationFact?.status === 'broken' && (
         // info 安装异常提示（应用事实：安装残留，建议重装恢复完整功能）
         <FactHintRow>检测到安装残留，建议重装以恢复完整功能</FactHintRow>
-      )}
-      {status.applicationFact?.status === 'conflict' && (
-        // info 多版本并存提示（应用事实：需手动清理）
-        <FactHintRow $danger>检测到多版本并存，请手动清理</FactHintRow>
       )}
     </CardWrapper>
   );

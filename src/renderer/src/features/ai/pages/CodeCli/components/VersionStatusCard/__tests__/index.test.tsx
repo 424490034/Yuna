@@ -42,14 +42,6 @@ function renderCustomCard(
 }
 
 describe('VersionStatusCard 应用事实徽标与卸载阻断', () => {
-  it('conflict 事实渲染多版本并存徽标 + 卸载按钮禁用', () => {
-    renderCard({ ...installedStatus, applicationFact: { status: 'conflict' } });
-    expect(screen.getByText('多版本并存')).toBeInTheDocument();
-    const removeBtn = screen.getByRole('button', { name: '卸载 Claude Code' });
-    expect(removeBtn).toBeDisabled();
-    expect(removeBtn).toHaveAttribute('title', expect.stringContaining('无法安全卸载'));
-  });
-
   it('uninstallBlockReason 存在时卸载按钮禁用 + 阻断说明', () => {
     renderCard({
       ...installedStatus,
@@ -60,6 +52,23 @@ describe('VersionStatusCard 应用事实徽标与卸载阻断', () => {
     expect(removeBtn).toHaveAttribute('title', '存在依赖该工具的已安装工具，无法安全卸载：npm:x');
   });
 
+  it('latestUnknown 时渲染最新版本未知而不显示已是最新', () => {
+    renderCard({
+      ...installedStatus,
+      latest: null,
+      latestUnknown: true,
+      canUpgrade: false,
+    });
+    expect(screen.getByText('最新版本未知')).toBeInTheDocument();
+    expect(screen.queryByText('已是最新')).not.toBeInTheDocument();
+  });
+
+  it('最新版本已知且无需升级时显示已是最新', () => {
+    renderCard({ ...installedStatus, latest: '1.2.3', latestUnknown: false, canUpgrade: false });
+    expect(screen.getByText('已是最新')).toBeInTheDocument();
+    expect(screen.queryByText('最新版本未知')).not.toBeInTheDocument();
+  });
+
   it('broken 事实渲染安装异常徽标', () => {
     renderCard({ ...installedStatus, applicationFact: { status: 'broken' } });
     expect(screen.getByText('安装异常')).toBeInTheDocument();
@@ -67,11 +76,9 @@ describe('VersionStatusCard 应用事实徽标与卸载阻断', () => {
 
   it('applied/absent 事实不渲染徽标', () => {
     const { unmount } = renderCard({ ...installedStatus, applicationFact: { status: 'applied' } });
-    expect(screen.queryByText('多版本并存')).not.toBeInTheDocument();
     expect(screen.queryByText('安装异常')).not.toBeInTheDocument();
     unmount();
     renderCard({ ...installedStatus, applicationFact: { status: 'absent' } });
-    expect(screen.queryByText('多版本并存')).not.toBeInTheDocument();
     expect(screen.queryByText('安装异常')).not.toBeInTheDocument();
   });
 

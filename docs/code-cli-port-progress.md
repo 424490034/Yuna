@@ -56,6 +56,14 @@
 | P2-17 | 清理语义统一：Qwen 顶层 `model` 仅在指向平台注入模型时清理（用户自选写法保留），与 OpenCode 收敛为同一判据 | `configClear/jsonTools.ts` `clearQwenFiles` | 新增 2 用例 + 修正 1 处旧断言 |
 | P2-16 | OpenCode「启用推理」开关接线：不再向 `opencode.json` 写未验证的 `env` 段，改为构建器消费的 `reasoningEnabled` 标记，开启时强制写 `models.<id>.reasoning` | `sanitize.ts`、`configBuilders/opencode.ts` | 新增 2 用例 + 更新 sanitize 断言 |
 
+### 批次 5：工具事实与版本链路（P2-9 / P2-10 / P2-12）
+
+| 编号 | 内容 | 落点 | 验证 |
+| --- | --- | --- | --- |
+| P2-9 | 工具快照补齐 `latestVersion`：仅对 `applied` 工具并行查询（走 10 分钟 TTL 缓存，失败留空），渲染层将该字段作为最新版本兜底来源 | `BinaryManager.getToolSnapshots`；两套渲染树的 `useCliVersionStatuses` | 新增 3 用例（补齐 / 未安装不查询 / 查询失败留空）+ 渲染层 1 用例 |
+| P2-10 | 移除不可达的 `conflict` 事实态：多版本并存有 active 时归因 `applied`、无 active 时归因 `broken`；同步删除主进程死分支、共享类型成员、两套渲染树徽标/阻断文案与样式、3 个 i18n 键 | `shared/types/binary.ts`、`BinaryManager`、两套 `VersionStatusCard` 与样式/文案 | 相关测试改为 `broken` 断言；手工核对无残留引用 |
+| P2-12 | 「最新版本未知」独立界面态：已托管安装但取不到最新版本时显示「最新版本未知」，不再误显示「已是最新」；`canUpgrade` 仍要求最新版本已知 | `VersionStatus.latestUnknown`（两套渲染树）+ 卡片徽标 + 中英文案 | 新增 4 用例（渲染层 2 + 卡片 2） |
+
 新增测试：`__tests__/doctor.test.ts`（9 用例）、`__tests__/managedToolStatusBroadcast.test.ts`（4 用例）、`__tests__/skills.test.ts`（13 用例）、MiniMax 相关 10 用例
 
 ---

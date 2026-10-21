@@ -2345,7 +2345,7 @@ export const messagesEn: Record<string, string> = {
   'settings.codeCli.version.systemTagTitle': 'Already installed on the system PATH; managed by the system',
   'settings.codeCli.version.upToDate': 'Up to date',
   'settings.codeCli.version.badgeBroken': 'Broken',
-  'settings.codeCli.version.badgeConflict': 'Multiple versions',
+  'settings.codeCli.version.latestUnknown': 'Latest version unknown',
   'settings.codeCli.version.installedViaSystem': 'Installed (system)',
   'settings.codeCli.version.latestLabel': 'Latest',
   'settings.codeCli.version.upgrade': 'Upgrade',
@@ -2370,10 +2370,6 @@ export const messagesEn: Record<string, string> = {
   'settings.codeCli.version.viewDetail': 'View details',
   'settings.codeCli.version.brokenHint':
   	'Broken installation detected; reinstall to restore full functionality',
-  'settings.codeCli.version.conflictHint':
-  	'Multiple versions detected; clean them up manually',
-  'settings.codeCli.version.conflictRemoveBlock':
-  	'Multiple versions coexist; unable to uninstall safely, clean up manually',
   'settings.codeCli.gateway.startingOrStopping': 'Starting/stopping…',
   'settings.codeCli.gateway.running': 'Gateway running',
   'settings.codeCli.gateway.notRunning': 'Gateway not running',

@@ -211,12 +211,40 @@ describe('BinaryManager', () => {
     expect(await BinaryManager.getInstalledVersion('claude-code', { inject })).toBe('1.2.3');
   });
 
-  it('getToolSnapshots 返回事实快照', async () => {
+  it('getToolSnapshots 返回事实快照并补齐最新版本', async () => {
+    const getLatest = jest.fn(async () => '2.0.0');
     const inject = {
       getInstalled: async () => ({ entries: [{ version: '1.2.3', active: true }], runnable: true }),
+      getLatest,
     };
     const snapshots = await BinaryManager.getToolSnapshots({ inject });
     expect(snapshots['claude-code'].fact).toEqual({ status: 'applied', version: '1.2.3' });
+    expect(snapshots['claude-code'].latestVersion).toBe('2.0.0');
+    expect(getLatest).toHaveBeenCalledWith('claude-code');
+  });
+
+  it('getToolSnapshots 未安装工具不查询最新版本', async () => {
+    const getLatest = jest.fn(async () => '2.0.0');
+    const inject = {
+      getInstalled: async () => ({ entries: [], runnable: false }),
+      getLatest,
+    };
+    const snapshots = await BinaryManager.getToolSnapshots({ inject });
+    expect(snapshots['claude-code'].fact).toEqual({ status: 'absent' });
+    expect(snapshots['claude-code'].latestVersion).toBeUndefined();
+    expect(getLatest).not.toHaveBeenCalled();
+  });
+
+  it('getToolSnapshots 最新版本查询失败时留空', async () => {
+    const inject = {
+      getInstalled: async () => ({ entries: [{ version: '1.2.3', active: true }], runnable: true }),
+      getLatest: async () => {
+        throw new Error('registry down');
+      },
+    };
+    const snapshots = await BinaryManager.getToolSnapshots({ inject });
+    expect(snapshots['claude-code'].fact).toEqual({ status: 'applied', version: '1.2.3' });
+    expect(snapshots['claude-code'].latestVersion).toBeUndefined();
   });
 
   it('upgradeTool 显式 target 时执行 prune（清理旧版本）', async () => {

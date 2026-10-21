@@ -314,10 +314,6 @@ class BinaryManagerClass {
       installedEntries: snapshot.entries,
       runnable: snapshot.runnable,
     });
-    // info 多版本并存：无法安全确定安装目标，拒绝
-    if (fact.status === 'conflict') {
-      return { ok: false, message: '检测到多个版本并存，请先手动清理后再安装' };
-    }
     // info 安装状态不可确认：fail-closed 拒绝
     if (fact.status === 'unknown') {
       return { ok: false, message: '无法确认当前安装状态，已阻止安装' };
@@ -836,13 +832,6 @@ class BinaryManagerClass {
         runnable: snapshot.runnable,
       });
 
-      // info conflict → 拒绝（多版本并存，无法安全确定卸载目标）
-      if (fact.status === 'conflict') {
-        return {
-          ok: false,
-          message: '检测到多个版本并存，无法安全卸载，请先手动清理',
-        };
-      }
       // info unknown → 拒绝（状态不可确认，fail-closed）
       if (fact.status === 'unknown') {
         return { ok: false, message: '无法确认安装状态，已阻止卸载' };
@@ -990,18 +979,44 @@ class BinaryManagerClass {
     const getInstalled =
       opts?.inject?.getInstalled ??
       ((tool: string) => this.queryInstalled(tool));
-    for (const def of defs) {
-      const snapshot = await getInstalled(def.tool);
-      const fact = computeApplicationFact({
-        requestedVersion: def.requestedVersion,
-        installedEntries: snapshot.entries,
-        runnable: snapshot.runnable,
-      });
-      result[def.name] = {
-        fact,
-        version: this.pickReportedVersion(snapshot.entries),
+    const getLatest =
+      opts?.inject?.getLatest ??
+      ((name: string) => this.getLatestVersion(name));
+    // info 先并行取安装事实，再对已安装工具并行补最新版本（latestVersion 走 TTL 缓存，失败留空）
+    const snapshots = await Promise.all(
+      defs.map(async (def) => {
+        const snapshot = await getInstalled(def.tool);
+        const fact = computeApplicationFact({
+          requestedVersion: def.requestedVersion,
+          installedEntries: snapshot.entries,
+          runnable: snapshot.runnable,
+        });
+        return {
+          name: def.name,
+          fact,
+          version: this.pickReportedVersion(snapshot.entries),
+        };
+      }),
+    );
+    const latestVersions = await Promise.all(
+      snapshots.map(async (item) => {
+        if (item.fact.status !== 'applied') return undefined;
+        try {
+          return (await getLatest(item.name)) ?? undefined;
+        } catch {
+          // info 最新版本查询失败不影响安装事实
+          return undefined;
+        }
+      }),
+    );
+    snapshots.forEach((item, index) => {
+      const latestVersion = latestVersions[index];
+      result[item.name] = {
+        fact: item.fact,
+        version: item.version,
+        ...(latestVersion ? { latestVersion } : {}),
       };
-    }
+    });
     return result;
   }
 }
