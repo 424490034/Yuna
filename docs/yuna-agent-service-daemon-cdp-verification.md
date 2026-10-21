@@ -60,6 +60,7 @@
 | **常驻服务列表在真实界面中可见** | 通过 | 页面 DOM 检出 `[data-testid="service-list-panel"]`；无服务时显示空态「当前工作区没有常驻服务」 |
 | **列表条目渲染完整** | 通过 | 注册 `ui-svc` 后界面条目文本为 `ui-svc running · session · 1m · pid 560 日志 重启 停止`（名称 / 状态 / 模式 / 运行时长 / pid / 三个动作入口） |
 | **界面「停止」按钮释放进程** | 通过 | 点击界面「停止」按钮 → 服务进程 `process released`（无残留） |
+| **常驻服务完成通知送达模型** | 通过 | 服务自然结束后，对话中出现系统事件消息：`<system-notice>Background job short-svc-… (short-svc) has finished (status: completed). This is a system event, not a new user request.</system-notice>`；守护进程侧 `completions.json` 在回执后清空（`{}`） |
 | 能力开关关闭时服务参数不暴露 | 通过 | `runCommandServiceGate.test.ts`：schema 不含 `name` / `ready` / `mode`，显式传入被明确报错 |
 
 ## 三、端到端验证中发现并修复的缺陷
@@ -86,8 +87,9 @@
 - 端到端验证在 **Windows + PowerShell 7（conpty）** 环境完成；posix 族的探针语法与进程组终止由单测覆盖，未在真实 posix shell 下复验。
 - **Windows 脱离型服务无法真正脱离应用作业对象**：与参考实现同等缺口；脱离型模式在 Windows 上不保证跨应用存活，验证报告中如实标注。
 - **作用域目录被手工删除会造成受监管服务成孤儿**：守护进程的崩溃恢复依赖作用域目录内的持久化快照，目录被删则无法回收旧进程（本次验证中出现过一次孤儿进程，已手工清理）。真实使用中不应删除作用域目录。
-- **常驻服务完成通知的端到端投递未取证**：完成通知复用既有系统事件投递通道并豁免对话代次守卫，语义由 `ideAsyncJobs.test.ts` 与 `serviceNotification.test.ts` 覆盖；本次端到端验证中服务由命令自身结束（60s 定时器），未等待其完成通知落库。
+- **常驻服务完成通知的端到端投递已取证**：服务结束后以系统事件身份（`<system-notice>`）送达模型，回执后守护进程侧的待投递项被清空。
 - **`wait` 工具等待服务结束的端到端取证未执行**：等待内核的四种结束形态由单测覆盖；工具面在真实会话中的等待行为待补。
+- **本轮已知未实现的能力项**（详见 `docs/omp-parity-yuna-agent-service-daemon.md` 第五节）：PTY 承载、协议级取消、等待工具的消息打断、机器全局作用域、崩溃时合成的完成事件、作用域目录回收、内部 URL 层的常驻服务感知。
 - 能力门控开关的**渲染层**接线由 `ServiceListPanel.test.tsx` 覆盖；设置面板开关的持久化路径与既有开关一致（同一 `agent` 域对象）。
 
 ## 五、复现命令

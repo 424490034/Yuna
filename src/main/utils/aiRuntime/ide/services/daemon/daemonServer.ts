@@ -336,7 +336,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		}
 		const notification: DaemonCompletionNotification = {
 			event: 'daemon-completed',
-			completionId: `${record.spec.name}-${record.snapshot.id}-${record.snapshot.startedAt}`,
+			// info 完成事件标识：实例标识本身已含服务名与代次（回执与去重按此关联）
+			completionId: record.snapshot.id,
 			owner,
 			daemon: { ...record.snapshot },
 		};
