@@ -13,7 +13,7 @@
 |---|---|---|---|---|---|---|
 | T0.1 | 能力判定三元组 | 参考运行时 `packages/agent/src/compaction/compaction.ts`（端点资格判定段落） | `ide/chat/nativeCompaction/nativeCompactionCapability.ts` | 资格按「协议 + 端点 + 模型」判定；聚合端点与重定向端点默认不具备 | 对等开发 | 单测覆盖官方 / 自建代理 / Bedrock / 聚合四类判定 |
 | T0.2 | 压缩契约探针 | 参考运行时 `packages/agent/src/compaction/anthropic.ts` + `packages/ai/src/providers/anthropic-compaction.ts` | `ide/chat/nativeCompaction/`（探针） | 用真实请求核对响应结构与账号权限 | 复用公开契约 | 探针记录落档；失败即触发备选方案 |
-| T0.3 | Claude 计数等效设计 | 参考运行时使用**非公开词表**（不可复用） | `ide/chat/tokenizer/`（校准估算器设计） | 以 provider 报告在线标定系数；结构化消息按节点计数；锚点只估增量；冷启动保守 | 对等开发补充 | 误差 ≤3%（锚定段 ≤2%）；冷启动不高估 |
+| T0.3 | Claude 计数选型（优先开源 + 官方 API） | 参考运行时使用**非公开词表**（不可复用） | `ide/chat/tokenizer/`（选型与校准层设计） | 四层方案：本地精确 → 官方 `count_tokens` API → 本地近似 → 本仓校准层；**自建仅保留校准层** | 对等开发补充（**优先开源库**，见 `docs/omp1期/18-Tokenizer选型修订.md`） | 选型对比表留档；误差 ≤3%（锚定段 ≤2%）；冷启动不高估 |
 | T0.4 | 对照基线表补全 | —— | 本表 | 逐任务补全缺失列 | —— | 本表 100% 覆盖 tasks.md |
 
 ### Wave 1 · 运行时门
@@ -30,8 +30,8 @@
 | 任务 | 能力项 | 基线路径 | 本仓落点 | 行为要点 | 搬运方式 | 验收判据 |
 |---|---|---|---|---|---|---|
 | T2.1 | 编码族表 | `packages/agent/src/tokenizer.ts`（族映射与能力探测） | `ide/chat/tokenizer/tokenizerCatalog.ts` | 公开族精确 / 非公开族校准 / 未知族保守，三级 | 对等开发 | 映射表单测；未知族自动降级 |
-| T2.2 | 原生计数模块 | `packages/agent/src/tokenizer.ts` + 其原生编码实现 | `src/native/tokenizer.cpp` | 字节级 BPE 计数；表缺失抛错由上层降级 | 对等开发 | 与参考实现对拍误差 ≤1%；加载失败两级降级 |
-| T2.3 | 词表资源与打包 | 参考运行时运行时自持资产（构建期随包分发） | `scripts/build-tokenizer-tables.mjs` + 资源目录 | 构建期获取 + SHA-256 校验 + 落盘；不入版本库 | 复用公开资产 | 离线可复现构建；缺表有明确指引 |
+| T2.2 | 计数实现（优先开源库） | `packages/agent/src/tokenizer.ts` + 其原生编码实现 | `ide/chat/tokenizer/`（开源库集成）；`src/native/tokenizer.cpp` 降级为**可选性能优化** | OpenAI 族复用已装 `gpt-tokenizer`；国产四族用 `tokenizers` + 官方 HF 表；**不自研 BPE** | 复用开源库（自研仅限校准层） | 与开源实现对拍误差 ≤1%；加载失败两级降级 |
+| T2.3 | 词表资源与打包 | 参考运行时运行时自持资产（构建期随包分发） | `scripts/build-tokenizer-tables.mjs` + 资源目录 | OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 随包分发 | 复用公开资产 | 离线可复现构建；缺表有明确指引 |
 | T2.4 | TS 门面与估算缓存 | `packages/agent/src/compaction/message-cache.ts`（估算 memo 与版本失效） | `ide/chat/tokenizer/tokenizerFacade.ts` | 缓存键含族、条目、内容指纹；内容变更即失效 | 对等开发 | 重复计数命中缓存；变更即失效 |
 | T2.5 | 三链路接入 | `packages/agent/src/compaction/transcript-tokens.ts`（用量锚点） | `chatContextCore.ts`、`core/outputBudgetCore.ts`、`ide/chat/usageStatsCore.ts` | 估算、预算拟合、计量条统一走门面；provider 报告仍优先 | 对等开发 | 三处改走门面；typecheck 0 |
 
