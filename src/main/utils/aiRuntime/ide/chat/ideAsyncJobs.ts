@@ -125,18 +125,27 @@ export function getLongRunningJobThresholdMs(): number {
  * 后台化 notice 文案（steer 前缀区分触发原因）。
  * 常驻服务（dev server / watcher）不会自行结束，文案改为明确「不要等它」，
  * 否则模型会误以为「完成时自动投递」而持续等待一个永不结束的任务。
+ * @param jobId 后台任务 id
+ * @param steer 是否因用户新消息提前转后台
+ * @param persistent 是否为常驻服务形态
+ * @param hasDeadline 命令是否存在截止时间（转后台后仍受其约束）
  */
 export function formatIdeBackgroundNotice(
   jobId: string,
   steer: boolean,
   persistent = false,
+  hasDeadline = true,
 ): string {
   const reason = steer ? 'Backgrounded early due to a new user message.\n' : '';
   const body = persistent
     ? '(this looks like a long-running service (dev server / watcher): it will NOT exit on its own, ' +
       'so there is no result to wait for — do not poll or re-run it. Stop it when it is no longer needed, ' +
       'or the user can stop it from the composer. Use job_status only if you need its current output.)'
-    : '(still running without timeout; the full result will be delivered automatically as a new message when it finishes — do not re-run it. Check status with job_status if needed.)';
+    : hasDeadline
+      ? '(still running; the full result will be delivered automatically as a new message when it finishes — ' +
+        'do not re-run it. Check status with job_status if needed.)'
+      : '(still running without timeout; the full result will be delivered automatically as a new message when it finishes — ' +
+        'do not re-run it. Check status with job_status if needed.)';
   return `${reason}[command backgrounded: id=${jobId}]\n${body}`;
 }
 

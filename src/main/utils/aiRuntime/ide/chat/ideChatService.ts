@@ -4984,6 +4984,7 @@ export async function buildIdeToolSet(
             backgroundJob.id,
             settlement.kind === 'steer',
             persistent,
+            timeoutMs !== null,
           ),
         );
       },

@@ -193,6 +193,15 @@ describe('runInSession 会话内执行', () => {
 		expect(result.output).toBe('');
 	});
 
+	it('用户命令回显保留在输出中（命令文本可能与输出内容相同，不按整串剔除）', async () => {
+		const fake = makeAdapter();
+		const promise = runInSession(fake.adapter, 'pwd', { timeoutMs: 1000, token: 'tk' });
+		fake.emit('PS D:\\tmp> pwd\r\nD:\\tmp\r\n');
+		fake.emit('__YUNA_DONE__:0:tk__\n');
+		const result = await promise;
+		expect(result.output).toContain('D:\\tmp');
+	});
+
 	it('输出缓冲超限时保留尾部', async () => {
 		const fake = makeAdapter();
 		const promise = runInSession(fake.adapter, 'big', { timeoutMs: 1000, token: 'tk', maxBufferBytes: 64 });

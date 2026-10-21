@@ -139,22 +139,23 @@ export async function runInSession(
 	try {
 		// info 退出码重置先行（仅 PowerShell 需要）：避免读到上一条命令的残留退出码
 		const reset = buildExitCodeReset(adapter.shellFamily, token);
-		const written: string[] = [];
+		// info 探针产物清单（仅探针命令本身）：用户命令的回显保留在输出中，
+		// info 其内容可能与命令文本相同（如输出里恰好出现同名文件），按整串剔除会误删
+		const probes: string[] = [];
 		if (reset) {
 			if (!adapter.writeLine(reset)) {
 				return failedResult(adapter);
 			}
-			written.push(reset);
+			probes.push(reset);
 		}
 		// info 命令与探针分两行提交：命令先执行，探针后执行并回显上一条命令的退出码
 		if (!adapter.writeLine(command)) {
 			return failedResult(adapter);
 		}
-		written.push(command);
 		if (!adapter.writeLine(doneProbe)) {
 			return failedResult(adapter);
 		}
-		written.push(doneProbe);
+		probes.push(doneProbe);
 		// info 就绪条件：完成标记出现（数字退出码）或行首的退出码缺失标记
 		const waitOutcome = await waitForCompletion(
 			remaining(),
@@ -167,7 +168,7 @@ export async function runInSession(
 			const sessionExited = waitOutcome === 'session_exited' || adapter.isAlive?.() === false;
 			return {
 				exitCode: sessionExited ? (adapter.exitCode?.() ?? null) : null,
-				output: cleanOutput(buffer, token, written),
+				output: cleanOutput(buffer, token, probes),
 				completed: false,
 				timedOut: !sessionExited,
 				sessionExited,
@@ -179,7 +180,7 @@ export async function runInSession(
 		if (done.state === 'missingExitCode') {
 			return {
 				exitCode: null,
-				output: cleanOutput(buffer, token, written),
+				output: cleanOutput(buffer, token, probes),
 				completed: false,
 				timedOut: false,
 				sessionExited: false,
@@ -197,7 +198,7 @@ export async function runInSession(
 				if (!adapter.writeLine(cwdProbe)) {
 					return failedResult(adapter);
 				}
-				written.push(cwdProbe);
+				probes.push(cwdProbe);
 				await waitForCompletion(
 					remaining(),
 					() => parseCwdMarker(buffer, token).found,
@@ -209,7 +210,7 @@ export async function runInSession(
 		}
 		return {
 			exitCode: done.exitCode,
-			output: cleanOutput(buffer, token, written),
+			output: cleanOutput(buffer, token, probes),
 			completed: true,
 			timedOut: false,
 			sessionExited: false,
