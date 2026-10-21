@@ -57,6 +57,12 @@ export interface CompactionEntry extends EntryBase {
   firstKeptEntryId: string;
   // info 压缩前 token 数
   tokensBefore: number;
+  // info 压缩后 token 估算（展示与磁盘重建用，可缺省）
+  tokensAfter?: number;
+  // info 死路告警（压缩后仍贴近阈值时非空；进 entry 后快照丢失也可还原）
+  warning?: string;
+  // info 压缩来源：summary=LLM 摘要 / fallback=丢最旧兜底（可缺省）
+  method?: 'summary' | 'fallback';
 }
 
 // info 分支摘要 entry
