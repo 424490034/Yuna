@@ -34,24 +34,40 @@ interface ViewCompactionMeta {
   keptCount: number;
   // info 压缩前 token 数
   tokensBefore?: number;
-  // info 发生时间戳
+  // info 死路告警（来自 compaction entry 的 warning；快照丢失也可还原）
+  deadEndWarning?: string;
+  // info 已被后续压缩取代（历史压缩）：摘要正文降级为占位
+  superseded?: boolean;
+  // info 压缩发生时间戳
   at: number;
 }
 
 // info 构造压缩/分叉摘要投影消息（id 沿用 entry id；meta.compaction 供渲染层识别系统卡片）
 function buildSummaryMessage(
   entry: CompactionEntry | BranchSummaryEntry,
-  summary: string,
-  level: 'summary' | 'branch',
-  compressedCount: number,
-  keptCount: number,
-  tokensBefore?: number,
+  options: {
+    /** 摘要正文（历史压缩降级时传空串） */
+    summary: string;
+    /** 摘要层级 */
+    level: 'summary' | 'branch';
+    /** 被折叠条目数 */
+    compressedCount: number;
+    /** 保留条目数 */
+    keptCount: number;
+    /** 压缩前 token 数 */
+    tokensBefore?: number;
+    /** 已被后续压缩取代（历史压缩）：摘要正文降级为占位 */
+    superseded?: boolean;
+  },
 ): CurrentViewItem {
   const meta: ViewCompactionMeta = {
-    level,
-    compressedCount,
-    keptCount,
-    ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+    level: options.level,
+    compressedCount: options.compressedCount,
+    keptCount: options.keptCount,
+    ...(options.tokensBefore !== undefined ? { tokensBefore: options.tokensBefore } : {}),
+    // info 死路告警来自压缩标记（entry.warning），使卡片告警可从磁盘还原
+    ...(entry.kind === 'compaction' && entry.warning ? { deadEndWarning: entry.warning } : {}),
+    ...(options.superseded !== undefined ? { superseded: options.superseded } : {}),
     at: entry.timestamp,
   };
   return {
@@ -59,7 +75,7 @@ function buildSummaryMessage(
     message: {
       id: entry.id,
       role: 'user',
-      content: summary,
+      content: options.summary,
       meta: { compaction: meta },
     },
   };
@@ -81,7 +97,15 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
       const kept = idx >= 0 ? items.slice(idx) : [];
       const dropped = items.length - kept.length;
       items = [
-        buildSummaryMessage(entry, entry.summary, 'summary', dropped, kept.length, entry.tokensBefore),
+        buildSummaryMessage(entry, {
+          summary: entry.summary,
+          level: 'summary',
+          compressedCount: dropped,
+          keptCount: kept.length,
+          tokensBefore: entry.tokensBefore,
+          // info 折叠视图只保留活动压缩的摘要，历史压缩已被折叠掉
+          superseded: false,
+        }),
         ...kept,
       ];
       continue;
@@ -93,7 +117,13 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
       const dropped = items.length - kept.length;
       items = [
         ...kept,
-        buildSummaryMessage(entry, entry.summary, 'branch', dropped, kept.length),
+        buildSummaryMessage(entry, {
+          summary: entry.summary,
+          level: 'branch',
+          compressedCount: dropped,
+          keptCount: kept.length,
+          superseded: false,
+        }),
       ];
       continue;
     }
@@ -126,6 +156,14 @@ export interface SessionTranscriptView {
 export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionTranscriptView {
   const branch = buildBranch(entries);
   const items: CurrentViewItem[] = [];
+  // info 活动压缩（分支上最后一次压缩）：其摘要保留真实正文，
+  // info 历史压缩的摘要降级为占位，避免多次压缩的线程重复展示大段摘要
+  let latestCompactionId: string | undefined;
+  for (const entry of branch) {
+    if (entry.kind === 'compaction') {
+      latestCompactionId = entry.id;
+    }
+  }
   for (const entry of branch) {
     if (entry.kind === 'message' || entry.kind === 'custom_message') {
       items.push({ entryId: entry.id, message: entryToStoreMessage(entry) });
@@ -137,8 +175,16 @@ export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionT
       const keptIdx = items.findIndex((it) => it.entryId === entry.firstKeptEntryId);
       const dropped = keptIdx >= 0 ? keptIdx : beforeCount;
       const kept = Math.max(0, beforeCount - dropped);
+      const superseded = latestCompactionId !== undefined && entry.id !== latestCompactionId;
       items.push(
-        buildSummaryMessage(entry, entry.summary, 'summary', dropped, kept, entry.tokensBefore),
+        buildSummaryMessage(entry, {
+          summary: superseded ? '' : entry.summary,
+          level: 'summary',
+          compressedCount: dropped,
+          keptCount: kept,
+          tokensBefore: entry.tokensBefore,
+          superseded,
+        }),
       );
       continue;
     }
@@ -148,7 +194,15 @@ export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionT
       const forkIdx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
       const kept = forkIdx >= 0 ? forkIdx + 1 : beforeCount;
       const dropped = Math.max(0, beforeCount - kept);
-      items.push(buildSummaryMessage(entry, entry.summary, 'branch', dropped, Math.max(0, kept)));
+      items.push(
+        buildSummaryMessage(entry, {
+          summary: entry.summary,
+          level: 'branch',
+          compressedCount: dropped,
+          keptCount: Math.max(0, kept),
+          superseded: false,
+        }),
+      );
       continue;
     }
     if (entry.kind === 'reset_boundary') {

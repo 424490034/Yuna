@@ -4,6 +4,7 @@ OpenSpec 规范变更工作区。当前活跃变更：
 
 | 变更 | 描述 | 状态 |
 |------|------|------|
+| 2026-10-21-ide-kernel-runtime-phase1 | 运行时栈补齐一期（内核可交付）：上下文与会话维护、provider 原生压缩、任务执行与编排、流式 steering、暂停门 + 二期外环扩散 | 📋 设计完成（phase=design） |
 | F41-edge-ai-engine-autopilot | Edge AI 引擎替换为 AutoPilot（混合迁移方案） | 📋 待评审门控 |
 | F39-edge-webview-debug | Edge WebView 调试与外部浏览器控制（纯 MCP 架构） | 📋 待评审门控 |
 

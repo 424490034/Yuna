@@ -20,6 +20,12 @@ export interface CompactionPersistDeps {
     summary: string;
     firstKeptEntryId: string;
     tokensBefore: number;
+    /** 压缩后 token 估算（可缺省） */
+    tokensAfter?: number;
+    /** 死路告警（可缺省） */
+    warning?: string;
+    /** 压缩来源（可缺省） */
+    method?: 'summary' | 'fallback';
   }) => Promise<{ id: string; parentId: string | null; ok: boolean }>;
 }
 
@@ -33,6 +39,12 @@ export interface CompactionPersistInput {
   summaryText: string;
   /** 压缩前 token 估算 */
   tokensBefore: number;
+  /** 压缩后 token 估算（可缺省，进压缩标记供磁盘重建） */
+  tokensAfter?: number;
+  /** 死路告警（可缺省，进压缩标记供磁盘重建） */
+  warning?: string;
+  /** 压缩来源（可缺省，进压缩标记） */
+  method?: 'summary' | 'fallback';
 }
 
 /**
@@ -81,6 +93,9 @@ export async function persistCompactionEntryCore(
     summary: input.summaryText,
     firstKeptEntryId,
     tokensBefore: input.tokensBefore,
+    ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
+    ...(input.warning ? { warning: input.warning } : {}),
+    ...(input.method ? { method: input.method } : {}),
   });
   if (!result.ok) {
     return {};

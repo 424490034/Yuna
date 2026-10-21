@@ -2796,6 +2796,7 @@ export const messagesEn: Record<string, string> = {
   'agent.compaction.badgeTrimmed': 'Trimmed {{count}} tool result bodies in model context (originals kept)',
   'agent.compaction.expand': 'View summary',
   'agent.compaction.collapse': 'Hide summary',
+  'agent.compaction.superseded': '(Summary elided after a newer compaction)',
   'agent.session.kicker': 'Multi-agent',
   'agent.session.title': 'Agents / Tasks',
   'agent.session.emptyTitle': 'No sub-agents yet',

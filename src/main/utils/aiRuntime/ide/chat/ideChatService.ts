@@ -61,6 +61,27 @@ import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { isVirtualAttachmentRef, stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
+import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
+import { resolveCompactTrigger } from './compactTriggerCore';
+// info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
+import { resolveCompactBand } from './contextBandCore';
+import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
+// info 工具产物存储（多模态图片外置为引用，落库不再携带 base64）
+import { ToolArtifactStore } from './toolArtifactStore';
+import type { StructuredImageSpiller } from './assistantPayloadSpillCore';
+// info 待办持久化（工作区内独立文件，重启后回灌）
+import { saveTodoList } from './todoPersistenceCore';
+
+/**
+ * 构造落库图片外置回调（工作区缺失或写入失败时返回 null → 图片保持原样，不丢内容）
+ */
+function buildImageSpillHandler(threadId: string, workspaceRoot?: string): StructuredImageSpiller {
+  const store = new ToolArtifactStore({ workspaceRoot, threadId });
+  return (image) => {
+    const saved = store.saveImageBase64(image.base64, image.mimeType);
+    return saved ? { ref: saved.ref, bytes: saved.bytes } : null;
+  };
+}
 // info 模型家族上下文窗口缺省、启发式与输出上限钳制（与渲染层计量条共用同一口径）
 import {
 	clampIdeMaxOutputTokens,
@@ -524,6 +545,7 @@ import {
   getTodos,
   setTodos,
   setTodosNormalized,
+  TODO_LIST_MAX,
 } from './todoCore';
 import {
   extractSkillAfterTurn,
@@ -7265,7 +7287,10 @@ export async function buildIdeToolSet(
             'Create or update a structured todo list to track multi-step tasks. ' +
             'Use it before starting non-trivial work: break the goal into concrete steps, ' +
             'mark exactly one step in_progress while working, and set completed immediately after finishing. ' +
-            'Write the full list every time (it replaces the previous list).',
+            'Write the full list every time (op=replace, the default) so the list stays authoritative; ' +
+            'op=append only adds new items without resending the whole list, and items are ' +
+            'deduplicated by their normalized text (numbering differences do not create new items). ' +
+            `The list holds at most ${TODO_LIST_MAX} items; extra items are dropped and reported back.`,
           inputSchema: z.object({
             // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
             op: z
@@ -7321,6 +7346,10 @@ export async function buildIdeToolSet(
               : setTodos(interaction.threadId, input.todos);
           if (newTodos.length === 0) {
             return 'ok: todo list cleared';
+          }
+          // info 待办持久化：工作区内落盘（重启后会话打开时回灌，待办不丢）
+          if (workspaceRoot) {
+            saveTodoList(workspaceRoot, interaction.threadId, newTodos);
           }
           // info 截断/丢弃回告：有项未被登记时显式声明防模型误判全量生效
           const truncatedNote =
@@ -11917,7 +11946,10 @@ export async function runIdeChatTurn(
   // info 流式文本累加器（适配器置部维护，done 事件 text 字段沿用）
   const textAcc: TextAccumulator = { text: '' };
   // info 结构化轮次构建器（持久化数据源：text/tool parts）
-  const turnBuilder = createStructuredTurnBuilder();
+  // info 多模态图片在落库前外置为产物引用（落库载荷不再携带 base64）
+  const turnBuilder = createStructuredTurnBuilder({
+    spillImage: buildImageSpillHandler(threadId, workspaceRoot),
+  });
   // info consecutiveToolFailures 读取器（变量声明于 try 内工具循环段；getter 读取当前值规避 TDZ）
   let readConsecutiveToolFailures = (): number => 0;
   // info 门观察者：挂起时构造持久化记录（partialTurn 自包含），解除时通知 sink 清除（SP-1）
@@ -12544,10 +12576,11 @@ export async function runIdeChatTurn(
         `[ide-agent] 输出预算拟合失败，保持原输出上限: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    // info 轮内压缩 dead-end 停驻状态（prepareStep 闭包读写）
-    let midTurnTrimParked = false;
-    // info 停驻时的 tool 消息数基准（新 tool 消息到达 = 切分点出现 = 重武装）
-    let parkedToolMessageCount = 0;
+    // info 轮内压缩 dead-end 停驻状态（prepareStep 闭包写、轮末读）：
+    // info 轮内裁剪候选耗尽且二次强制降级仍超限时置位——本轮沿用已裁剪内容推进，轮末阻断自动续跑
+    let midTurnDeadEnd = false;
+    // info 轮内真压缩是否已执行（每轮只摘要一次，避免反复摘要同一段）
+    let midTurnSummarized = false;
     // info live steering（J3-B）：本轮已消费的 steer 文本累积——prepareStep 覆盖仅对单步生效，
     // info 消息基线每步回到原始 turnMessages，须逐 step 重注入才能贯穿到轮末
     const consumedSteerTexts: string[] = [];
@@ -12594,7 +12627,7 @@ export async function runIdeChatTurn(
       // info 未超限零成本返回 undefined（消息原样发送），超限时 copy-on-write 覆盖本步请求
       // info dead-end 停驻与重武装：候选耗尽仍超限时停驻，
       // info 后续 step 跳过注定无效的重复评估与告警；新工具消息到达（切分点出现）即重武装再裁
-      prepareStep: ({
+      prepareStep: async ({
         messages: stepMessages,
         steps: stepList,
       }: {
@@ -12691,31 +12724,94 @@ export async function runIdeChatTurn(
                 ),
               ]
             : stepMessages;
-        // info 停驻期间切分点探测（零估算成本）：tool 消息数较停驻时增长即重武装
-        if (midTurnTrimParked) {
-          const toolMessageCount = withSteer.reduce(
-            (n, m) => (m.role === 'tool' ? n + 1 : n),
-            0,
+        // info 轮内裁剪（每 step 请求前）：先判定触发档位，
+        // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
+        const stepTokenLimit = computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+        const stepToolResultBudget = computeHistoryToolResultBudgetTokens(
+          contextWindowTokens,
+          maxOutputTokens,
+        );
+        const stepUsedTokens = estimateHistoryTokens(
+          withSteer.map((m) => ({
+            role: m.role,
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+          })),
+        );
+        // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
+        // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破
+        if (!midTurnSummarized && resolveCompactBand(stepUsedTokens, stepTokenLimit) === 'summary') {
+          const selection = selectMidTurnCompactionRange(
+            withSteer.map((m) => ({
+              role: m.role,
+              textLength:
+                typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content).length,
+              hasToolCall:
+                m.role === 'assistant' &&
+                Array.isArray(m.content) &&
+                m.content.some((part) => (part as { type?: string }).type === 'tool-call'),
+            })),
           );
-          if (toolMessageCount <= parkedToolMessageCount) {
-            // info 停驻中但本 step 已消费 steer：仍返回注入消息（条目已从队列取走，
-            // 此处丢弃会让模型整轮读不到已落库的引导消息）
-            const parked = withRollingCacheBreakpoints(withBudget(withSteer));
-            return parked !== stepMessages ? { messages: parked } : undefined;
+          if (selection) {
+            const segment = withSteer
+              .slice(selection.startIndex, selection.endIndex + 1)
+              .map((m) => ({
+                role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                content:
+                  typeof m.content === 'string'
+                    ? m.content
+                    : m.content
+                        .filter((part) => (part as { type?: string }).type === 'text')
+                        .map((part) => (part as { text?: string }).text ?? '')
+                        .join('\n'),
+              }));
+            const compactedSegment = await compactHistoryForModelSend(
+              segment,
+              summaryConfig,
+              contextWindowTokens,
+              undefined,
+              controller.signal,
+              maxOutputTokens,
+              true,
+            );
+            const segmentSummary =
+              compactedSegment.lastSummary ||
+              compactedSegment.items.map((item) => item.content).join('\n\n');
+            if (segmentSummary) {
+              midTurnSummarized = true;
+              aiLogger.info(
+                `[ide-agent] 轮内压缩摘要完成: threadId=${threadId}, from=${selection.startIndex}, to=${selection.endIndex}, chars=${selection.charCount}`,
+              );
+              withSteer.splice(
+                selection.startIndex,
+                selection.endIndex - selection.startIndex + 1,
+                { role: 'user' as const, content: `[历史摘要]\n${segmentSummary}` } as ModelMessage,
+              );
+            }
           }
-          midTurnTrimParked = false;
+        }
+        const stepTrigger = resolveCompactTrigger({
+          usedTokens: stepUsedTokens,
+          thresholdTokens: stepTokenLimit,
+          midTurnEnabled: true,
+          now: Date.now(),
+          lastActiveAt: turnStartedAt,
+        });
+        const aggressiveTrim = stepTrigger === 'mid-turn' || stepTrigger === 'idle';
+        if (aggressiveTrim) {
+          aiLogger.info(
+            `[ide-agent] 轮内压缩触发: threadId=${threadId}, trigger=${stepTrigger}，放开热前缀改写并收紧工具结果预算`,
+          );
         }
         const trimmed = compactModelMessagesForStep(withSteer, {
-          tokenLimit: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
-          toolResultBudgetTokens: computeHistoryToolResultBudgetTokens(
-            contextWindowTokens,
-            maxOutputTokens,
-          ),
+          tokenLimit: stepTokenLimit,
+          toolResultBudgetTokens: aggressiveTrim
+            ? Math.floor(stepToolResultBudget * 0.5)
+            : stepToolResultBudget,
           // info 缓存守卫：热前缀候选仅在硬超窗/缓存已冷时改写，
           // info 软预算下仅裁冷尾部，避免逐 step 改写已发缓存前缀导致全段重算
-          cacheWarmSuffixTokens: MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
+          cacheWarmSuffixTokens: aggressiveTrim ? 0 : MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
           // info idleFlush：线程空闲超 TTL 时缓存已冷，允许激进改写热前缀（免费）
-          cacheCold: ideCacheCold,
+          cacheCold: aggressiveTrim ? true : ideCacheCold,
           // info lookback 约束：Anthropic 下仅改写最近 20 条之内候选，保下一请求缓存查找可达
           ...(isAnthropicProtocol
             ? { cacheLookbackPositions: ANTHROPIC_CACHE_LOOKBACK_POSITIONS }
@@ -12727,20 +12823,44 @@ export async function runIdeChatTurn(
           return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         if (trimmed.deadEnd) {
-          // info 候选耗尽仍超限：停驻并记录 tool 消息数基准（新 tool 消息出现即重武装）
-          midTurnTrimParked = true;
-          parkedToolMessageCount = withSteer.reduce(
-            (n, m) => (m.role === 'tool' ? n + 1 : n),
-            0,
-          );
-          aiLogger.warn(
-            `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens，待新工具结果出现后重试`,
-          );
-        } else {
-          aiLogger.info(
-            `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
-          );
+          // info 二次强制降级：按缓存已冷视角放开热前缀改写限制再裁一次
+          const forced = compactModelMessagesForStep(withSteer, {
+            tokenLimit: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+            toolResultBudgetTokens: computeHistoryToolResultBudgetTokens(
+              contextWindowTokens,
+              maxOutputTokens,
+            ),
+            // info 强制降级不再受热后缀限制（缓存已冷视角：改写热前缀的代价可接受）
+            cacheWarmSuffixTokens: 0,
+            cacheCold: true,
+            ...(isAnthropicProtocol
+              ? { cacheLookbackPositions: ANTHROPIC_CACHE_LOOKBACK_POSITIONS }
+              : {}),
+          });
+          const deadEndAction = resolveMidTurnDeadEndAction({
+            deadEnd: true,
+            forcedAvailable: forced !== null,
+            forcedDeadEnd: forced?.deadEnd ?? true,
+          });
+          if (deadEndAction === 'use-forced' && forced) {
+            aiLogger.info(
+              `[ide-agent] 轮内压缩死路降级成功: threadId=${threadId}, stepTrimmed=${forced.trimmedResultCount}, freed=${forced.freedTokens} tokens`,
+            );
+            return { messages: withRollingCacheBreakpoints(withBudget(forced.messages)) };
+          }
+          // info 死路停驻：不中止本轮，继续沿用已裁剪内容推进（不携带未经裁剪的超限上下文）；
+          // info 抑制后续 step 的重复救援与重复告警，轮末由调用方统一阻断自动续跑
+          if (!midTurnDeadEnd) {
+            midTurnDeadEnd = true;
+            aiLogger.warn(
+              `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens，本轮沿用已裁剪内容并阻断自动续跑`,
+            );
+          }
+          return { messages: withRollingCacheBreakpoints(withBudget(trimmed.messages)) };
         }
+        aiLogger.info(
+          `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
+        );
         return { messages: withRollingCacheBreakpoints(withBudget(trimmed.messages)) };
       },
       abortSignal: controller.signal,
@@ -13774,9 +13894,16 @@ export async function runIdeChatTurn(
     // info done 事件仍需推送：渲染层 abort 流程「由后端 done/error 收尾正文流式状态」，部分产出
     // info 提交进消息列表、文件变更审阅卡也依赖该事件；onSettled('aborted') 保证轮次记账不记 completed
     if (controller.signal.aborted) {
-      aiLogger.info(
-        `[ide-agent] 对话轮${timedOut ? '流超时自动中止' : '被用户中止'}: threadId=${threadId}`,
-      );
+      if (midTurnDeadEnd) {
+        // info 轮内压缩死路终止：与用户中止区分（原因写入日志与用户可见提示）
+        aiLogger.warn(
+          `[ide-agent] 对话轮因上下文超限终止: threadId=${threadId}（轮内压缩未能腾出空间，已停止发送超限请求）`,
+        );
+      } else {
+        aiLogger.info(
+          `[ide-agent] 对话轮${timedOut ? '流超时自动中止' : '被用户中止'}: threadId=${threadId}`,
+        );
+      }
       // info goal 中断记账（PAR-18）：interrupted → active 转 paused（超时走 internal 仅收账）
       if (goalRuntimeForTurn) {
         await goalRuntimeForTurn.onTaskAborted(timedOut ? 'internal' : 'interrupted');
@@ -13804,6 +13931,16 @@ export async function runIdeChatTurn(
           : {}),
         ...(hasNonce ? { streamNonce } : {}),
       });
+      // info 上下文超限终止：补推错误提示（渲染层 error 事件为用户可见通道）
+      if (midTurnDeadEnd) {
+        pushIdeChatEvent(yunaWinId, {
+          type: 'error',
+          threadId,
+          message:
+            '上下文超限：轮内压缩未能腾出空间，本轮已停止发送超限请求。请精简上下文或改用更大窗口模型。',
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+      }
       // info 超时中止补推错误提示（按来源区分首包超时/空闲超时/单轮上限）；
       // info 用户在首包预警弹窗主动终止不推超时文案（决策已反馈，且非网关故障单称判定）
       if (timedOut && !userAbortedAtFirstChunkGate) {
@@ -14022,6 +14159,10 @@ export async function runIdeChatTurn(
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
       hadToolCalls: summary.finishReason === 'tool-calls',
       assistantText: turnBuilder.flattenText(),
+      // info 轮末循环护栏输入：流 stall 次数（多次假死视为原地空转，不应继续自动续跑）
+      stallCount: streamStats.stallCount,
+      // info 轮内死路停驻标记：死路状态下不再自动续跑（由调用方阻断）
+      midTurnDeadEnd,
     };
     onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 

@@ -111,4 +111,81 @@ describe('sessionContextCore.deriveTranscriptView', () => {
       deriveCurrentView(entries).messages.map((m) => m.content),
     );
   });
+
+  it('死路告警与压缩后 token 数从 entry 重建（快照丢失也可还原）', () => {
+    const entries = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
+      {
+        id: 'c1',
+        parentId: 'm2',
+        timestamp: 3,
+        kind: 'compaction',
+        summary: '摘要',
+        firstKeptEntryId: 'm2',
+        tokensBefore: 100,
+        tokensAfter: 95,
+        warning: '压缩后仍贴近阈值',
+        method: 'summary',
+      },
+    ] as unknown as SessionEntry[];
+
+    const collapsed = deriveCurrentView(entries).messages[0]?.meta as
+      | { compaction?: { deadEndWarning?: string } }
+      | undefined;
+    expect(collapsed?.compaction?.deadEndWarning).toBe('压缩后仍贴近阈值');
+
+    // info 全量视图：压缩卡位于压缩点（不一定是首条），按 meta 定位
+    const fullCard = deriveTranscriptView(entries).messages.find(
+      (m) => (m.meta as { compaction?: unknown } | undefined)?.compaction,
+    );
+    const full = fullCard?.meta as { compaction?: { deadEndWarning?: string } } | undefined;
+    expect(full?.compaction?.deadEndWarning).toBe('压缩后仍贴近阈值');
+  });
+
+  it('无 warning 的压缩卡片不携带 deadEndWarning（不写空字段）', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'm2', tokensBefore: 100 },
+    ];
+    const meta = deriveCurrentView(entries).messages[0]?.meta as
+      | { compaction?: { deadEndWarning?: string } }
+      | undefined;
+    expect(meta?.compaction?.deadEndWarning).toBeUndefined();
+  });
+
+  it('全量视图：仅最新一次压缩显示真实摘要，历史压缩渲染占位', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '第一轮摘要正文', firstKeptEntryId: 'm2', tokensBefore: 100 },
+      { id: 'm3', parentId: 'c1', timestamp: 4, kind: 'message', role: 'user', content: 'c' },
+      { id: 'c2', parentId: 'm3', timestamp: 5, kind: 'compaction', summary: '第二轮摘要正文', firstKeptEntryId: 'm3', tokensBefore: 90 },
+    ];
+    const view = deriveTranscriptView(entries);
+    const cards = view.messages.filter(
+      (m) => (m.meta as { compaction?: unknown } | undefined)?.compaction,
+    );
+    expect(cards).toHaveLength(2);
+    // info 最新一次压缩保留真实摘要
+    const latest = cards[cards.length - 1];
+    expect(latest?.content).toBe('第二轮摘要正文');
+    expect((latest?.meta as { compaction?: { superseded?: boolean } }).compaction?.superseded).toBe(false);
+    // info 历史压缩降级为占位（正文不重复占用体积）
+    const older = cards[0];
+    expect(older?.content).toBe('');
+    expect((older?.meta as { compaction?: { superseded?: boolean } }).compaction?.superseded).toBe(true);
+  });
+
+  it('全量视图：单次压缩仍显示真实摘要（非历史压缩不降级）', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'c1', parentId: 'm1', timestamp: 2, kind: 'compaction', summary: '唯一摘要', firstKeptEntryId: 'm1', tokensBefore: 100 },
+    ];
+    const view = deriveTranscriptView(entries);
+    const card = view.messages.find((m) => (m.meta as { compaction?: unknown } | undefined)?.compaction);
+    expect(card?.content).toBe('唯一摘要');
+    expect((card?.meta as { compaction?: { superseded?: boolean } }).compaction?.superseded).toBe(false);
+  });
 });

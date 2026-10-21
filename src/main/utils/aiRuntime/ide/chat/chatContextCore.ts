@@ -14,6 +14,11 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info 预算裁剪工具保护（内部引用读取 / 不可重现结果不裁剪；匹配器为整工具名或谓词两种形态）
+import {
+  DEFAULT_PROTECTED_TRIM_MATCHERS,
+  isProtectedTrimResult,
+} from './toolTrimGuardCore';
 // info AI SDK 消息类型（仅类型导入；轮内 step 边界裁剪作用于 ModelMessage 形态）
 import type { ModelMessage } from 'ai';
 // info @import 路径解析与 home 基准（纯路径运算 + 环境读取；文件 IO 经 loader 注入）
@@ -407,6 +412,8 @@ interface ToolResultRef {
   tool: string;
   tokens: number;
   chars: number;
+  /** 工具调用参数（保护判定用；旧 XML 路径无参数时缺省） */
+  args?: Record<string, unknown>;
 }
 
 /**
@@ -442,6 +449,8 @@ function applyHistoryToolResultBudget(
             tool: part.name,
             tokens: estimateTextTokens(part.result),
             chars: part.result.length,
+            // info 工具参数随引用带上（保护判定需读路径参数）
+            ...(part.args ? { args: part.args } : {}),
           });
         }
       }
@@ -472,6 +481,15 @@ function applyHistoryToolResultBudget(
   for (const ref of refs) {
     if (excess <= 0) {
       break;
+    }
+    // info 保护清单命中：该结果不裁剪（裁掉会诱发重复生成回路或不可重现）
+    if (
+      isProtectedTrimResult(DEFAULT_PROTECTED_TRIM_MATCHERS, {
+        tool: ref.tool,
+        ...(ref.args ? { args: ref.args } : {}),
+      })
+    ) {
+      continue;
     }
     const notice = OUTPUT_TRUNCATED_PREFIX + ref.tokens + ' tokens]';
     // info 收益地板：净收益非正则跳过（裁了反而撑大上下文）

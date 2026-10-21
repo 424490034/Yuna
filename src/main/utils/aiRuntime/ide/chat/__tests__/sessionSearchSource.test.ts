@@ -49,3 +49,52 @@ describe('sessionSearchCore.resolveSearchSource', () => {
     expect(searchSessionHistory(threads, { t1: early }, query)).toHaveLength(1);
   });
 });
+
+describe('sessionSearchCore 标题加权', () => {
+  // info 检索是逐消息命中：标题加权只对「已有正文命中」的线程重排，故两线程正文都需命中
+  it('标题命中排在仅正文命中之前（不被更新时间越权）', () => {
+    const threads = [
+      { id: 'old', title: '火山灰研究报告', updatedAt: 1 },
+      { id: 'new', title: '日常闲聊', updatedAt: 100 },
+    ];
+    const messagesByThread = {
+      old: [msg('o1', 'user', '火山灰的影响')],
+      new: [msg('n1', 'user', '火山灰在哪里')],
+    };
+    const hits = searchSessionHistory(threads, messagesByThread, '火山灰', 20);
+    expect(hits.map((h) => h.threadId)).toEqual(['old', 'new']);
+    expect(hits[0].titleHit).toBe(true);
+    expect(hits[1].titleHit).toBe(false);
+  });
+
+  it('同为标题命中时仍按更新时间倒序', () => {
+    const threads = [
+      { id: 'a', title: '编译错误汇总', updatedAt: 10 },
+      { id: 'b', title: '编译错误汇总 2', updatedAt: 50 },
+    ];
+    const messagesByThread = {
+      a: [msg('a1', 'user', '又见编译错误')],
+      b: [msg('b1', 'user', '编译错误还没好')],
+    };
+    const hits = searchSessionHistory(threads, messagesByThread, '编译错误', 20);
+    expect(hits.map((h) => h.threadId)).toEqual(['b', 'a']);
+    expect(hits.every((h) => h.titleHit)).toBe(true);
+  });
+
+  it('无标题命中时保持原更新时间倒序', () => {
+    const threads = [
+      { id: 'a', title: 'A', updatedAt: 10 },
+      { id: 'b', title: 'B', updatedAt: 50 },
+    ];
+    const messagesByThread = { a: [msg('a1', 'user', '命中词')], b: [msg('b1', 'user', '命中词')] };
+    const hits = searchSessionHistory(threads, messagesByThread, '命中词', 20);
+    expect(hits.map((h) => h.threadId)).toEqual(['b', 'a']);
+    expect(hits.every((h) => h.titleHit)).toBe(false);
+  });
+
+  it('仅标题命中、正文无命中时不产生条目（逐消息检索口径）', () => {
+    const threads = [{ id: 't', title: '火山灰报告', updatedAt: 100 }];
+    const messagesByThread = { t: [msg('m1', 'user', '正文无关')] };
+    expect(searchSessionHistory(threads, messagesByThread, '火山灰', 20)).toHaveLength(0);
+  });
+});
