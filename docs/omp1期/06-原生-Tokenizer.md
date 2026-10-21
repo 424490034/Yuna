@@ -1,131 +1,149 @@
-# 06 — WS-E：原生 Tokenizer（设计）
+# 06 — WS-E：Tokenizer 计量层（设计 · 开源优先版）
 
-> 任务明细见 [01-工作量总表](./01-工作量总表.md#ws-e-原生-tokenizer8-任务--135-人日)。
+> 任务明细见 [01-工作量总表](./01-工作量总表.md#ws-e-tokenizer-计量层9-任务--98-人日)。选型依据与核实过程见 [18-Tokenizer选型修订](./18-Tokenizer选型修订.md)；选型义务见 [governance §3.1](../rules/governance.md) 与 [idea-preflight §1.3](../rules/idea-preflight.md)。
+> **本设计已按「自建与自主实现优先使用已有 npm / 开源库」修订**：不自研分词器，自建范围仅剩**校准层**。
+
+---
 
 ## 1. 目标
 
-把「上下文用了多少 token」的判定从**字符启发式估算**升级为**按模型族的精确计数**，并把计数结果缓存化，让压缩触发、预算拟合、计量条三条链路共用同一口径。
+把「上下文用了多少 token」的判定从**字符启发式估算**升级为**分层精确计量**，并把结果缓存化，让压缩触发、预算拟合、计量条三条链路共用同一口径。
 
-## 2. 现状锚点
+## 2. 四层计量架构
 
-| 位置 | 现状 |
-|---|---|
-| `ide/chat/chatContextCore.ts` | `estimateTextTokens`（字符启发式）、`estimateHistoryTokens`、`estimateHistoryTokensAnchored`（provider usage 锚定） |
-| `core/outputBudgetCore.ts` | 预算拟合使用估算 + 锚定 |
-| `ide/chat/usageStatsCore.ts` | 计量条口径（前缀固定开销、跨 step 累加已修） |
-| 依赖 | `gpt-tokenizer@^3.4.0` **已在依赖中**，但仅被 `gateway/routes/messages.ts` 与 openclaw 编排使用，IDE 内核未用 |
-| 原生层 | `src/binding.gyp` 单 target（C++/N-API，17 个源文件）；`src/native/shared/` 已有头文件共享目录 |
-
-## 3. 方案对比与选型
-
-| 方案 | 精度 | 成本 | 离线可复现 | 许可风险 | 结论 |
+| 层 | 实现 | 覆盖 | 精度 | 网络 | 许可 |
 |---|---|---|---|---|---|
-| 复用 `gpt-tokenizer`（仅 OpenAI 族） | OpenAI 族精确 | 极低（0.5 人日） | 是 | 无 | **作为第一层保底**（不单独成 WS，纳入 E5） |
-| `src/native` 内 C++/N-API 精确计数（公开词表族） | 公开族精确 | 高（13.5 人日） | 需词表落盘 | 低（公开表） | **本期主线**（用户选定） |
-| Claude 系精确词表 | 精确 | 极高 | 不可得 | 高（词表非公开） | **不可行**，见 R2 |
-| Rust 源码引入（引入 Cargo 工具链） | 精确 | 中高 | 需 Rust 工具链 | 视来源而定 | 本仓库无 Rust 基建（无 `Cargo.toml`），不采纳 |
+| L1 本地精确 | `gpt-tokenizer@3.4.0`（本仓已装，包内已带 `o200k_base` / `cl100k_base` 表） | OpenAI 族 | 精确 | 无 | MIT |
+| L1' 本地精确 | `tokenizers@0.23.2`（HuggingFace N-API，Apache-2.0，win32 预编译）+ 各家官方 HF `tokenizer.json` | Qwen3 / DeepSeek-V3 / Kimi-K2 / GLM5 | 精确 | 仅首次取表 | Apache-2.0 + 各模型许可 |
+| L2 官方精确 | `POST /v1/messages/count_tokens`（Anthropic 官方，免费、独立限流、支持全部活跃模型） | Claude 族 | 官方精确 | 需 key | 官方服务 |
+| L3 本地近似 | `bpe-lite@0.5.2`（MIT，内置社区逆向 Claude 表 + 字节修正） | Claude 族 | 中位误差 ≈5.7% | 无 | MIT |
+| L4 **本仓自建** | 校准层：用真实 provider usage 在线标定 L3 的系统偏差 | 全部 | 目标 ≤3%（锚定段 ≤2%） | 无 | — |
 
-**选型结论**：在 `src/native` 新增 C++/N-API 计数模块，覆盖**公开可得词表族**；Claude 系维持「provider usage 锚定 + 保守系数」路径（已有 `estimateHistoryTokensAnchored`），并在文档中明确该口径差异。
+**自建范围声明**：仅 L4 校准层为自建，**不实现 BPE、不复制任何非公开词表**。
 
-## 4. 设计
+## 3. 关键设计点
 
-### 4.1 编码族表（E1）
-
-| 族 | 词表来源 | 可得性 | 本期 |
-|---|---|---|---|
-| `o200k_base` / `cl100k_base` | 公开 tiktoken 表 | 可得 | ✅ 精确 |
-| `qwen3` | 公开分词器表 | 可得 | ✅ 精确 |
-| `deepseek-v3` | 公开分词器表 | 可得 | ✅ 精确 |
-| `kimi-k2` | 公开分词器表 | 可得 | ✅ 精确 |
-| `glm5` | 公开分词器表 | 可得 | ✅ 精确 |
-| `claude-v3 / v47 / v5` | 非公开 | 不可得 | ❌ 走锚定兜底 |
-| 未知模型 | — | — | ❌ 走启发式兜底 |
+### 3.1 族 → 方案路由（T2.1）
 
 ```ts
 // info 编码族标识
 export type TokenizerFamily =
-  | 'o200k' | 'cl100k' | 'qwen3' | 'deepseek-v3' | 'kimi-k2' | 'glm5' | 'heuristic';
+  | 'o200k' | 'cl100k' | 'qwen3' | 'deepseek-v3' | 'kimi-k2' | 'glm5'
+  | 'claude' | 'unknown';
 
-// info 模型 → 编码族映射结果
+// info 计量层级
+export type CountTier = 'local-exact' | 'official-api' | 'local-approx' | 'calibrated';
+
+// info 解析结果
 export interface TokenizerResolution {
-  // info 解析出的编码族
+  // info 编码族
   family: TokenizerFamily;
-  // info 是否为精确计数
+  // info 计量层级
+  tier: CountTier;
+  // info 精确标记
   exact: boolean;
-  // info 不可精确时的原因
+  // info 降级原因（可观测）
   reason?: string;
 }
 ```
 
-### 4.2 C++ 计数模块（E2/E4）
+路由规则：
+1. OpenAI 族 → L1（`gpt-tokenizer`，零网络）
+2. 国产四族 → L1'（`tokenizers` + 官方表；表缺失 → 降级 L4）
+3. Claude 族 → L2 优先（预算临界/抽样校验时调用官方端点）；日常全量计数走 L3；L3 缺失 → L4
+4. 未知族 → L4（保守估算，宁高不低）
 
-- 实现：字节级 BPE（trie 前缀树 + 合并优先级），表文件按族加载
-- 导出接口：
-  ```cpp
-  // info 计数入口：按编码族返回 token 数
-  Napi::Value CountTokens(const Napi::CallbackInfo& info);
-  // info 表可用性查询
-  Napi::Value AvailableFamilies(const Napi::CallbackInfo& info);
-  ```
-- 加载失败/表缺失 → 抛错，由 TS 门面捕获并降级（**永不因 tokenizer 不可用而阻断会话**）
-- 构建：`src/binding.gyp` 的 `sources` 追加新文件；`pnpm run gyp-rebuild` 产出
+> **Claude 4.7+ 使用新 tokenizer，同文本比早期模型多约 30% token** → 校准层必须**按 `modelId` 分桶**，不可跨代复用系数（`IdeUsageEvent.modelId` 已提供该维度）。
 
-### 4.3 词表资源（E3）
-
-| 方案 | 体积 | 离线 | 决策 |
-|---|---|---|---|
-| 构建期脚本下载落盘到 `src/native/resources/tokenizer/`（不进版本库） | 约 2–4MB | 需首次联网 | **采用**（`.gitignore` 登记 + 校验和文件） |
-| 表入版本库 | 同上 | 完全离线 | 备选（体积与评审成本高） |
-
-脚本职责：`scripts/build-tokenizer-tables.mjs`——下载 → 校验（SHA-256）→ 转换格式 → 落盘 → 输出清单；缺表时给出明确安装指引。
-
-### 4.4 TS 门面与缓存（E5/F8）
+### 3.2 计数接口（T2.2）
 
 ```ts
-// info 计数门面输入
+// info 计数输入
 export interface CountTokensInput {
   // info 文本内容
   text: string;
   // info 模型标识
   modelId: string;
-  // info 消息序号（用于缓存键）
+  // info 协议标识
+  apiProtocol?: string;
+  // info 条目标识（用于缓存键）
   entryId?: string;
 }
 
-// info 计数门面输出
+// info 计数输出
 export interface CountTokensResult {
   // info token 数
   tokens: number;
-  // info 使用的编码族
+  // info 实际使用的计量层级
+  tier: CountTier;
+  // info 编码族
   family: TokenizerFamily;
   // info 是否精确
   exact: boolean;
 }
 ```
 
-缓存键：`(family, entryId, 内容指纹)`；内容变更即失效（内容指纹取轻量 hash）。
+实现约束：
+- L1/L1'/L3 均为**同步纯调用**（本地），异常一律捕获并降级，**永不阻断会话**
+- L2 为**异步按需调用**，必须带超时与限流；失败降级 L3 → L4
+- 所有层共用同一入口，调用方不感知层级差异
 
-### 4.5 接入点（E6）
+### 3.3 词表与分发（T2.3）
+
+| 族 | 词表来源 | 分发方式 |
+|---|---|---|
+| OpenAI | `gpt-tokenizer` 包内 `.tiktoken`（已随依赖安装） | 打包阶段拷贝进产物 |
+| 国产四族 | 各家官方 HF `tokenizer.json` | 构建期下载 + SHA-256 校验 → 落 `resources/tokenizer/` → 随包分发 |
+| Claude（L3） | `bpe-lite` 包内内置 | 随依赖分发 |
+
+原则：不把大体积表提交进版本库；构建期可复现（校验和 + 固定版本）；缺表时给出明确安装指引并自动降级。
+
+### 3.4 缓存与校准（T2.4 / T0.3）
+
+- 缓存键：`(family, tier, entryId, 内容指纹, 校准版本)`；内容变更即失效
+- 校准层：以 `IdeUsageEvent`（含 `modelId` + `threadId` + 真实 `inputTokens`）为反馈，按 `modelId` 分桶在线标定字符→token 系数与消息框架常数
+- 校准生效条件：同桶样本数 ≥ 阈值；不足时用保守系数（宁可高估触发压缩）
+- 结构化消息（JSON / 工具定义）按结构节点计数，不按纯字符
+
+### 3.5 官方端点接入（T2.6）
+
+- 复用既有传输层（`core/llmTransportCore.ts`）与凭据来源，不新建通道
+- 调用时机：**按需**（预算临界判定、发送前预检、抽样校验），**不做全量计数**
+- 已知约束：server tools（web search / fetch / code execution / tool search）、MCP connector、`image`/`document` 的 `url` 源会返回 `invalid_request_error`（需 base64）→ 调用前过滤
+- 失败降级：L2 → L3 → L4，并记录降级事件
+
+### 3.6 三链路接入（T2.5）
 
 | 接入点 | 改动 |
 |---|---|
-| `chatContextCore.ts` 的 `estimateTextTokens` / `estimateHistoryTokens` | 改走门面（精确优先，兜底保持原行为） |
+| `chatContextCore.ts` 的 `estimateTextTokens` / `estimateHistoryTokens` | 改走门面；provider 报告仍优先 |
 | `core/outputBudgetCore.ts` | 预算拟合使用精确值，窗口余量更准 |
-| `ide/chat/usageStatsCore.ts` | 计量条使用精确值（provider 报告仍优先） |
-| WS-F F8 | 逐消息估算 memo 与门面共用缓存 |
+| `ide/chat/usageStatsCore.ts` | 计量条使用精确值 |
+
+## 4. 关键决策
+
+| 编号 | 决策 | 理由 |
+|---|---|---|
+| E1 | 不自研 BPE，改用 `gpt-tokenizer` + `tokenizers` | 成熟库已覆盖边界问题（编码边界、资源上限、版本兼容），自建只覆盖主路径 |
+| E2 | Claude 族优先走**官方 `count_tokens` API** | 官方精确、免费、全系模型支持；优于社区近似 |
+| E3 | `bpe-lite` 仅作 L3 兜底并加护栏 | 新包、单维护者、含社区逆向表（许可与准确性有争议）→ 不作唯一来源，必须与 L4 校准联动 |
+| E4 | 校准层按 `modelId` 分桶 | 吸收 Claude 4.7+ 的 30% 代际差 |
+| E5 | 原生 C++ 计数模块降级为**可选性能优化** | 集成现成库已满足精度要求；原生仅在实测成为瓶颈时再上 |
+| E6 | 任何层不可用都必须降级，不得抛错中断会话 | 计量是辅助能力，不得成为会话阻断点 |
 
 ## 5. 风险与应对
 
-| 风险 | 等级 | 应对 |
-|---|---|---|
-| R2 Claude 系词表不可得 | 极高 | 明确排除该族；用 provider usage 锚定覆盖实际主力模型；对外说明口径差异 |
-| 词表体积与打包 | 中 | 资源不进版本库；打包阶段校验表存在性 |
-| 表格式与算法细节偏差 | 中 | 与参考实现对拍（E7），误差 ≤1% 方可放行 |
-| 原生模块不可用（构建失败/平台差异） | 中 | 门面统一降级到 `gpt-tokenizer` → 启发式，两级兜底 |
+| 风险 | 应对 |
+|---|---|
+| R2 Claude 词表非公开 | 已由 L2 官方端点 + L3 社区近似 + L4 校准三层覆盖，无需非公开资产 |
+| `bpe-lite` 维护风险（单维护者、star 少） | 仅作 L3 兜底；接口隔离在门面内，可随时替换为其它实现 |
+| `tokenizers` 体积 66MB 与原生分发 | 声明于 `package.json` 并过 `check:dependency-placement`；打包阶段确认预编译可用 |
+| 官方端点限流/失败 | 按需调用 + 超时 + 降级链；不参与主链路必经路径 |
+| 校准样本不足导致偏差 | 样本阈值未达时用保守系数；偏差超阈值触发告警并停用校准 |
 
 ## 6. 验收证据
 
-1. 对拍测试：同批文本在 TS 参考实现与原生模块的 token 数误差 ≤1%
-2. 单元测试：族解析、缓存命中、表缺失降级、原生抛错降级
-3. 端到端：同一长会话在改造前后压缩触发点差异可解释（精确计数使触发更准）
-4. 门禁：`pnpm run gyp-rebuild` 成功 + `npx jest src/main/utils/aiRuntime/ide/chat/tokenizer`
+1. 对拍：同批文本在 `gpt-tokenizer`（TS 参考）与门面输出误差 ≤1%
+2. 精度：Claude 族连续 20 轮真实会话，估算与 provider 报告偏差 ≤3%（锚定段 ≤2%）
+3. 降级：逐个模拟 L1/L1'/L2/L3 不可用 → 仍能产出估算且不抛错
+4. 门禁：`pnpm run typecheck` / `npx jest src/main/utils/aiRuntime/ide/chat/tokenizer` / `pnpm run rules:check` / `pnpm run check:dependency-placement`
