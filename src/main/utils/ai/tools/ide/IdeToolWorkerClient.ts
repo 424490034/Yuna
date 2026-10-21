@@ -69,6 +69,8 @@ export class IdeToolWorkerClient {
   private nextId = 1;
   /** 进行中请求表（按 id 路由） */
   private readonly pending = new Map<number, PendingRequest>();
+  /** 连续超时次数（达到阈值即回收可能挂死的 worker） */
+  private timeoutStreak = 0;
   /** 会话 LRU（插入序即使用序） */
   private readonly sessions = new Map<string, true>();
   /** stderr 尾部环形缓冲 */
@@ -138,6 +140,15 @@ export class IdeToolWorkerClient {
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
     this.sessions.delete(sessionKey);
+  }
+
+  /** 回合结束冻结（停止外部浏览器标签页的动画占用） */
+  async freezeSession(sessionKey: string): Promise<void> {
+    await this.ensureReady();
+    await this.sendRequest(
+      (id) => ({ op: 'freeze', id, sessionKey }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
   }
 
   /** 存活探测（冒烟/健康检查） */
@@ -270,6 +281,13 @@ export class IdeToolWorkerClient {
         // info 超时收口：拒绝并通知 worker 取消，防止 worker 端继续执行
         this.writeFrame({ op: 'cancel', targetId: id });
         this.settle(id, new IdeToolRpcError('TIMEOUT', `IDE 请求超时 (${timeoutMs}ms)`, true));
+        // info 连续超时熔断：worker 可能被死循环脚本挂死（取消帧无法投递），
+        // info 连续两次超时即回收 worker，下一次调用以全新进程重建会话
+        this.timeoutStreak += 1;
+        if (this.timeoutStreak >= 2) {
+          this.timeoutStreak = 0;
+          this.shutdown();
+        }
       }, timeoutMs);
       const onAbort = () => {
         this.writeFrame({ op: 'cancel', targetId: id });
@@ -288,6 +306,10 @@ export class IdeToolWorkerClient {
     this.pending.delete(id);
     clearTimeout(entry.timer);
     entry.signal?.removeEventListener('abort', entry.onAbort);
+    // info 成功应答即清零连续超时计数（单次慢调用不应触发熔断）
+    if (!error) {
+      this.timeoutStreak = 0;
+    }
     if (error) entry.reject(error);
     else entry.resolve(result);
   }

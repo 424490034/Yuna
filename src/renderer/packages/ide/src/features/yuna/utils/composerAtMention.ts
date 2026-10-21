@@ -1,4 +1,4 @@
-export type AtMenuIcon = 'branch' | 'browser' | 'folder' | 'chat' | 'file' | 'book';
+export type AtMenuIcon = 'branch' | 'browser' | 'folder' | 'chat' | 'file' | 'book' | 'computer';
 
 export type AtMenuItem = {
 	id: string;
@@ -43,6 +43,8 @@ export function filterAtMenuItems(items: AtMenuItem[], query: string): AtMenuIte
 export function buildStaticAtMenuItems(opts: {
 	currentThreadTitle: string;
 	workspaceOpen: boolean;
+	/** 电脑操作开关（开启时才提供该提及项） */
+	computerEnabled: boolean;
 }): AtMenuItem[] {
 	const items: AtMenuItem[] = [
 		{
@@ -81,6 +83,16 @@ export function buildStaticAtMenuItems(opts: {
 			icon: 'chat',
 		},
 	];
+
+	if (opts.computerEnabled) {
+		items.push({
+			id: 'computer',
+			label: '电脑操作',
+			subtitle: '控制本机桌面（截屏 / 鼠标 / 键盘）',
+			insertText: '@电脑操作',
+			icon: 'computer',
+		});
+	}
 
 	if (opts.currentThreadTitle.trim()) {
 		const t = opts.currentThreadTitle.trim();

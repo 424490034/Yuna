@@ -44,10 +44,197 @@ declare module '@oh-my-pi/pi-coding-agent' {
   export const HIDDEN_TOOLS: Record<string, (session: IdeToolVendorToolSession) => IdeToolVendorTool | null | Promise<IdeToolVendorTool | null>>;
 
   /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例 */
-  export const Settings: { isolated(): unknown };
+  export const Settings: { isolated(overrides?: Readonly<Record<string, unknown>>): unknown };
 
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
+}
+
+// info 外置浏览器宿主能力声明（独立 Chromium 实例；上游为宿主动作桥，非语言内核）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser' {
+  /** 外置浏览器宿主动作调用结果 */
+  export interface IdeBrowserActionResult {
+    content?: { type: string; text?: string; data?: string; mimeType?: string }[];
+    details?: unknown;
+    isError?: boolean;
+  }
+
+  /** 外置浏览器宿主能力调用上下文（上游 EvalPreludeContext 最小面） */
+  export interface IdeCapabilityContext {
+    /** 所属会话 */
+    session: unknown;
+    /** 本次宿主调用标识 */
+    toolCallId: string;
+    /** 中止信号 */
+    signal?: AbortSignal;
+  }
+
+  /** 外置浏览器宿主能力句柄 */
+  export interface IdeBrowserPrelude {
+    /** 能力名 */
+    name: string;
+    /** 宿主动作调用（纯 JSON 入参） */
+    invoke(parameters: unknown, context: IdeCapabilityContext): Promise<IdeBrowserActionResult>;
+  }
+
+  /** 创建外置浏览器宿主能力 */
+  export function createBrowserPrelude(session: unknown): IdeBrowserPrelude;
+}
+
+// info 电脑操作宿主能力声明（本机桌面控制）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer' {
+  /** 桌面会话快照（上游 ComputerSessionSnapshot 形状） */
+  export interface IdeComputerSessionSnapshot {
+    cwd: string;
+    sessionId: string;
+    captureMaxWidth: number;
+    captureMaxHeight: number;
+    display: string;
+    readOnly: boolean;
+  }
+
+  /** 桌面会话运行输出（上游 ComputerRunOk 形状） */
+  export interface IdeComputerRunOk {
+    displays: { type: string; text?: string; data?: string; mimeType?: string }[];
+    returnValue: unknown;
+    screenshots: { path: string; width: number; height: number; target: string }[];
+    capabilities?: unknown;
+  }
+
+  /** 桌面会话控制器（上游 ComputerController 最小面） */
+  export interface IdeComputerController {
+    run(
+      code: string,
+      timeoutMs: number,
+      snapshot: IdeComputerSessionSnapshot,
+      signal?: AbortSignal,
+    ): Promise<IdeComputerRunOk>;
+    capabilities(snapshot: IdeComputerSessionSnapshot, signal?: AbortSignal): Promise<unknown>;
+    close(): Promise<void>;
+  }
+
+  /** 电脑操作宿主动作调用结果 */
+  export interface IdeComputerActionResult {
+    content?: { type: string; text?: string; data?: string; mimeType?: string }[];
+    details?: unknown;
+    isError?: boolean;
+  }
+
+  /** 电脑操作宿主能力句柄 */
+  export interface IdeComputerPrelude {
+    /** 能力名 */
+    name: string;
+    /** 宿主动作调用（纯 JSON 入参） */
+    invoke(parameters: unknown, context: unknown): Promise<IdeComputerActionResult>;
+  }
+
+  /** 创建电脑操作宿主能力（可注入自定义桌面会话控制器） */
+  export function createComputerPrelude(
+    session: unknown,
+    createController?: (session: unknown) => IdeComputerController,
+  ): IdeComputerPrelude;
+}
+
+// info 桌面会话内核声明（进程内驱动：脚本运行时 + 桌面原生会话）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer/worker' {
+  /** 桌面会话内核出站消息（上游 ComputerWorkerOutbound 最小面） */
+  export type IdeComputerWorkerOutbound =
+    | { type: 'ready' }
+    | { type: 'pong'; id: string }
+    | { type: 'result'; id: string; ok: true; payload: unknown }
+    | { type: 'result'; id: string; ok: false; error: { message?: string } }
+    | { type: 'capabilities'; id: string; ok: true; capabilities: unknown }
+    | { type: 'capabilities'; id: string; ok: false; error: { message?: string } }
+    | { type: 'tool-call'; id: string; runId: string; name: string; args: unknown }
+    | { type: 'closed' };
+
+  /** 桌面会话内核入站消息（上游 ComputerWorkerInbound 最小面） */
+  export type IdeComputerWorkerInbound =
+    | { type: 'ping'; id: string }
+    | { type: 'run'; id: string; code: string; timeoutMs: number; session: unknown }
+    | { type: 'capabilities'; id: string; session: unknown }
+    | { type: 'abort'; id: string }
+    | { type: 'tool-reply'; id: string; reply: unknown }
+    | { type: 'close' };
+
+  /** 桌面会话内核传输通道（上游 ComputerWorkerTransport 最小面） */
+  export interface IdeComputerWorkerTransport {
+    send(message: IdeComputerWorkerOutbound): void;
+    onMessage(handler: (message: IdeComputerWorkerInbound) => void): () => void;
+    close(): void;
+  }
+
+  /** 桌面会话内核（承载脚本运行时与桌面原生会话） */
+  export class ComputerWorkerCore {
+    constructor(transport: IdeComputerWorkerTransport, createSession?: unknown);
+    handle(message: IdeComputerWorkerInbound): void;
+  }
+}
+
+// info 上游 worker 宿主入口机制声明（自调度入口：使上游 spawn 点以本进程入口拉起独立 worker）
+declare module '@oh-my-pi/pi-utils/worker-host' {
+  /** 声明当前主模块为 worker 宿主入口（上游 spawn 点据此以本入口拉起 worker 线程） */
+  export function declareWorkerHostEntry(): void;
+  /** 在 worker 线程安装消息缓冲收件箱（避免父进程同步 init 在 handler 绑定前丢失） */
+  export function installWorkerInbox(port: unknown): void;
+  /** 判定 argv 值是否为 worker 宿主选择器 */
+  export function isWorkerHostSelector(value: string | undefined): value is string;
+}
+
+// info 上游标签页 worker 入口声明（模块副作用：求值即绑定父端口消息处理）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry' {
+  /** 无导出：模块求值即接管 worker 线程 */
+  export {};
+}
+
+// info 上游电脑操作 worker 入口声明（独立进程承载原生桌面会话与脚本运行时）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer/worker-entry' {
+  /** 启动电脑操作 worker（绑定父端口消息处理） */
+  export function startComputerWorker(): void;
+}
+
+// info 上游电脑操作监督器声明（独立进程 + 启动/能力/关闭超时 + 崩溃重启）
+declare module '@oh-my-pi/pi-coding-agent/tools/computer/supervisor' {
+  /** 桌面会话控制器（上游实现：独立 worker 进程 + 崩溃重启） */
+  export interface ComputerController {
+    run(
+      code: string,
+      timeoutMs: number,
+      snapshot: unknown,
+      signal?: AbortSignal,
+    ): Promise<unknown>;
+    capabilities(snapshot: unknown, signal?: AbortSignal): Promise<unknown>;
+    close(): Promise<void>;
+  }
+
+  /** 桌面监督器（拉起独立 worker 进程并监管其生命周期） */
+  export class ComputerSupervisor implements ComputerController {
+    constructor(
+      session: unknown,
+      createWorker?: unknown,
+      timeouts?: unknown,
+      callSessionTool?: unknown,
+    );
+    run(
+      code: string,
+      timeoutMs: number,
+      snapshot: unknown,
+      signal?: AbortSignal,
+    ): Promise<unknown>;
+    capabilities(snapshot: unknown, signal?: AbortSignal): Promise<unknown>;
+    close(): Promise<void>;
+  }
+}
+
+// info 上游标签页生命周期声明（回合冻结与空闲回收）
+declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor' {
+  /** 冻结指定 owner 的标签页（停止动画页 CPU/GPU 占用） */
+  export function freezeTabsForOwner(ownerId: string): Promise<number>;
+  /** 回收指定 owner 的空闲标签页 */
+  export function releaseIdleTabsForOwner(
+    ownerId: string,
+    opts?: { idleMs: number },
+  ): Promise<number>;
 }
 
 declare module '@oh-my-pi/pi-ai' {
@@ -62,4 +249,8 @@ declare const Bun: {
   version: string;
   env: Record<string, string | undefined>;
   stdin: { stream(): AsyncIterable<Uint8Array> };
+  /** 进程 argv（worker 自调度入口按选择器派发） */
+  argv: string[];
+  /** 主模块路径（声明为 worker 宿主入口时供上游 spawn 点引用） */
+  main: string;
 };

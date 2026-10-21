@@ -79,6 +79,7 @@ function buildSystemSkillSources(homeDir: string): SystemSkillSource[] {
     { id: 'kilocode', name: 'Kilo Code', directoryPath: path.join(homeDir, '.kilocode', 'skills') },
     { id: 'augment', name: 'Augment Code', directoryPath: path.join(homeDir, '.augment', 'skills') },
     { id: 'qoder', name: 'Qoder', directoryPath: path.join(homeDir, '.qoder', 'skills') },
+    { id: 'minimax-code', name: 'MiniMax Code', directoryPath: path.join(homeDir, '.minimax', 'skills') },
     { id: 'roo', name: 'Roo Code', directoryPath: path.join(homeDir, '.roo', 'skills') },
     { id: 'codebuddy', name: 'CodeBuddy', directoryPath: path.join(homeDir, '.codebuddy', 'skills') },
   ];

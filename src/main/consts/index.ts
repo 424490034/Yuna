@@ -277,6 +277,8 @@ export enum IpcMainKey {
   // ! 编码 CLI 工具变更广播
   /** 二进制工具安装/升级/卸载变更推送（主进程 -> 渲染进程刷新版本状态） */
   BinaryToolChanged = 'binary-tool-changed',
+  /** 托管进程状态变更推送（DSH / Hermes Dashboard 运行态，替代渲染层轮询） */
+  ManagedToolStatusChanged = 'managed-tool-status-changed',
 }
 
 export enum StoreStorageKey {

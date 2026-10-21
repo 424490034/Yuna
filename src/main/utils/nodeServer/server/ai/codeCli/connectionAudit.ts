@@ -10,6 +10,11 @@ import {
   providerKey,
 } from '../../../../aiRuntime/codeCli/configRender';
 import { isHermesManagedRef } from '../../../../aiRuntime/codeCli/configBuilders/hermes';
+import {
+  MINIMAX_DEFAULT_MODEL_KEY,
+  MINIMAX_DEFAULT_MODEL_REF_PREFIX,
+  MINIMAX_PROVIDER_TABLE_KEY,
+} from '../../../../aiRuntime/codeCli/constants';
 import { stripGeminiGatewayModelSuffix } from '../../../../../../shared/utils/apiGateway';
 
 // info 磁盘连接快照（null 表示磁盘无该字段或解析失败）
@@ -162,6 +167,40 @@ function extractHermes(files: Partial<Record<CliConfigTarget, string>>): DiskCon
   };
 }
 
+// info 提取 minimax 磁盘连接（config.yaml custom_provider 受管条目 + defaultModel）
+function extractMinimax(files: Partial<Record<CliConfigTarget, string>>): DiskConnection {
+  const yamlText = files['minimax-config'];
+  const config = yamlText ? parseYamlOrNull(yamlText) : null;
+  if (!config) return { baseUrl: null, model: null };
+  const key = managedKey('minimax');
+  const table = config[MINIMAX_PROVIDER_TABLE_KEY];
+  const provider =
+    table && typeof table === 'object'
+      ? (table as Record<string, unknown>)[key]
+      : undefined;
+  const providerRecord =
+    provider && typeof provider === 'object' ? (provider as Record<string, unknown>) : null;
+  const options =
+    providerRecord && typeof providerRecord.options === 'object' && providerRecord.options
+      ? (providerRecord.options as Record<string, unknown>)
+      : null;
+  const defaultModel = config[MINIMAX_DEFAULT_MODEL_KEY];
+  const managedPrefix =
+    typeof defaultModel === 'string'
+      ? `${MINIMAX_DEFAULT_MODEL_REF_PREFIX}${key}/`
+      : '';
+  // info 仅当 defaultModel 指向受管供应商时才参与对账，用户自选模型视为自有配置
+  const model =
+    managedPrefix && typeof defaultModel === 'string' && defaultModel.startsWith(managedPrefix)
+      ? defaultModel.slice(managedPrefix.length)
+      : null;
+  if (!providerRecord) return { baseUrl: null, model: null };
+  return {
+    baseUrl: options && typeof options.baseURL === 'string' ? options.baseURL : null,
+    model,
+  };
+}
+
 /**
  * 从磁盘配置文件内容提取当前连接（baseUrl/model）
  * 非文件配置工具或全部文件缺失时返回 null 字段快照，不抛错
@@ -185,6 +224,8 @@ export function extractConnectionFromFiles(
       return extractOpenCode(files);
     case 'hermes':
       return extractHermes(files);
+    case 'minimax-code':
+      return extractMinimax(files);
     default:
       return { baseUrl: null, model: null };
   }

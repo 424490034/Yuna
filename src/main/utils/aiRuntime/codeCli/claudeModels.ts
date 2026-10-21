@@ -42,7 +42,11 @@ export const CLAUDE_MODEL_ENV_KEYS = CLAUDE_MODEL_ROLES.flatMap((role) => [role.
 /** 1M context 模型后缀 marker */
 const ONE_M_MARKER = '[1M]';
 
-/** 剥离模型值的 1M marker 后缀 */
+/**
+ * 剥离模型值的 1M marker 后缀。
+ * 兼容带空格与不带空格两种历史写法：CLI 只剥离 bracket token，
+ * 带空格的写法会在模型 id 尾部残留空格导致寻址失败，读侧统一归一。
+ */
 export function stripClaudeOneMMarker(value: string): string {
   const trimmed = value.trimEnd();
   if (trimmed.toLowerCase().endsWith(ONE_M_MARKER.toLowerCase())) {
@@ -80,7 +84,10 @@ export function stripClaudeDetailedModels(config: Record<string, unknown>): Reco
   return nextConfig;
 }
 
-/** 从 configBlob 提取合法角色模型 env 键（值须为非空字符串，name 键仅随对应 model 键保留） */
+/**
+ * 从 configBlob 提取合法角色模型 env 键（值须为非空字符串，name 键仅随对应 model 键保留）。
+ * name 伴随键统一剥离 1M 标记：它承载展示名而非寻址 id，带标记会让 CLI 解析到不存在的模型名。
+ */
 export function collectClaudeDetailedModels(configBlob: Record<string, unknown> | undefined): Record<string, unknown> {
   const blob = configBlob && typeof configBlob === 'object' ? configBlob : {};
   const env = blob.env && typeof blob.env === 'object' && !Array.isArray(blob.env)
@@ -91,8 +98,21 @@ export function collectClaudeDetailedModels(configBlob: Record<string, unknown> 
     const value = env[role.model];
     if (typeof value === 'string' && stripClaudeOneMMarker(value).trim().length > 0) {
       nextEnv[role.model] = value;
-      if ('name' in role && typeof env[role.name] === 'string') nextEnv[role.name] = env[role.name];
+      if ('name' in role) {
+        const nameValue = env[role.name];
+        if (typeof nameValue === 'string') {
+          nextEnv[role.name] = stripClaudeOneMMarker(nameValue);
+        }
+      }
     }
   }
   return nextEnv;
+}
+
+/**
+ * 是否配置了任意详细角色模型（subagent 独立键不计入）。
+ * 角色模型存在时主模型键必须让位，否则主模型会覆盖角色模型导致角色配置失效。
+ */
+export function hasClaudeRoleModels(configBlob: Record<string, unknown> | undefined): boolean {
+  return Object.keys(collectClaudeDetailedModels(configBlob)).length > 0;
 }

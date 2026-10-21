@@ -95,6 +95,53 @@ describe('extractConnectionFromFiles - opencode', () => {
   });
 });
 
+describe('extractConnectionFromFiles - minimax', () => {
+  it('从 config.yaml 提取受管 custom_provider 的 baseURL 与 defaultModel 模型', () => {
+    const files = makeFiles({
+      'minimax-config': [
+        'custom_provider:',
+        '  yuna-minimax:',
+        '    api: anthropic-messages',
+        '    options:',
+        '      apiKey: sk-mm',
+        '      baseURL: https://api.example.com',
+        '    models:',
+        '      MiniMax-M2: {}',
+        'defaultModel: custom_provider:yuna-minimax/MiniMax-M2',
+        '',
+      ].join('\n'),
+    });
+    const result = extractConnectionFromFiles('minimax-code', files);
+    expect(result).toEqual({ baseUrl: 'https://api.example.com', model: 'MiniMax-M2' });
+  });
+
+  it('defaultModel 指向用户自建供应商时不提取模型', () => {
+    const files = makeFiles({
+      'minimax-config': [
+        'custom_provider:',
+        '  yuna-minimax:',
+        '    options:',
+        '      baseURL: https://api.example.com',
+        '  my-own:',
+        '    name: mine',
+        'defaultModel: custom_provider:my-own/my-model',
+        '',
+      ].join('\n'),
+    });
+    const result = extractConnectionFromFiles('minimax-code', files);
+    expect(result.baseUrl).toBe('https://api.example.com');
+    expect(result.model).toBeNull();
+  });
+
+  it('无受管供应商时字段为 null', () => {
+    const files = makeFiles({ 'minimax-config': 'custom_provider:\n  my-own:\n    name: mine\n' });
+    expect(extractConnectionFromFiles('minimax-code', files)).toEqual({
+      baseUrl: null,
+      model: null,
+    });
+  });
+});
+
 describe('extractConnectionFromFiles - 容错', () => {
   it('JSON 解析失败时字段为 null 不抛错', () => {
     const files = makeFiles({ 'claude-settings': '{broken' });

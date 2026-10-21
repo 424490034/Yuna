@@ -3,8 +3,10 @@
 import {
   encodeOmpFrame,
   isMainToWorkerFrame,
+  isIdeCapabilityToolName,
   isIdeToolName,
   isWorkerToMainFrame,
+  IDE_CAPABILITY_TOOL_NAMES,
   IDE_TOOL_MAX_FRAME_CHARS,
   IDE_TOOL_NAMES,
   IdeToolJsonlParser,
@@ -127,6 +129,34 @@ describe('类型守卫', () => {
   it('includes debug in IDE_TOOL_NAMES', () => {
     expect(IDE_TOOL_NAMES).toContain('debug');
     expect(isIdeToolName('debug')).toBe(true);
+  });
+
+  it('能力工具名与常驻套件白名单分离', () => {
+    expect(IDE_CAPABILITY_TOOL_NAMES).toEqual(['browser', 'computer']);
+    expect(isIdeToolName('browser')).toBe(false);
+    expect(isIdeToolName('computer')).toBe(false);
+    expect(isIdeCapabilityToolName('browser')).toBe(true);
+    expect(isIdeCapabilityToolName('computer')).toBe(true);
+    expect(isIdeCapabilityToolName('read')).toBe(false);
+    expect(isIdeCapabilityToolName(42)).toBe(false);
+  });
+
+  it('call 帧接受能力工具名', () => {
+    const frame = {
+      op: 'call',
+      id: 1,
+      sessionKey: 's',
+      cwd: 'C:/tmp',
+      tool: 'computer',
+      params: { action: 'capabilities' },
+    };
+    expect(isMainToWorkerFrame(frame)).toBe(true);
+  });
+
+  it('describe 帧接受能力工具名', () => {
+    expect(isMainToWorkerFrame({ op: 'describe', id: 2, tool: 'browser' })).toBe(true);
+    expect(isMainToWorkerFrame({ op: 'describe', id: 3, tool: 'computer' })).toBe(true);
+    expect(isMainToWorkerFrame({ op: 'describe', id: 4, tool: 'nope_tool' })).toBe(false);
   });
 
   it('isWorkerToMainFrame 按帧 type 判别', () => {

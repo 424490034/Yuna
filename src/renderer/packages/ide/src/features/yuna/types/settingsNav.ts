@@ -8,6 +8,7 @@ import type { AppColorMode, ThemeTransitionOrigin } from '../utils/colorMode';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import type { AppLocale } from '../i18n';
 import type { AppAppearanceSettings } from '../utils/appearanceSettings';
+import type { CapabilitySettings } from '../../../../../../../shared/ide/capabilitySettings';
 
 /** 设置页导航 id */
 export type SettingsNavId =
@@ -79,6 +80,10 @@ export type SettingsPageProps = {
   onChangeRoleModelSettings: (v: RoleModelSettings) => void;
   botIntegrations: BotIntegrationConfig[];
   onChangeBotIntegrations: (v: BotIntegrationConfig[]) => void;
+  /** 工具能力设置（浏览器引擎 + 电脑操作开关） */
+  capabilitySettings: CapabilitySettings;
+  /** 工具能力设置变更 */
+  onChangeCapabilitySettings: (v: CapabilitySettings) => void;
   /** 打开 Skill Creator：新建对话并发送引导消息 */
   onOpenSkillCreator?: () => void | Promise<void>;
   /** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */

@@ -48,7 +48,7 @@ export function buildHermesFiles(
   ctx: BuildConfigContext,
   existing: ExistingContent,
 ): CliConfigWriteFile[] {
-  const { resolved, apiProtocol, gateway } = ctx;
+  const { resolved, apiProtocol } = ctx;
   // info anthropic 协议由 CLI 自行拼接版本段，baseUrl 去尾部 /v1；其余协议需完整 /v1 端点
   const baseUrl =
     resolveHermesApiMode(apiProtocol) === 'anthropic_messages'
@@ -62,8 +62,9 @@ export function buildHermesFiles(
   modelSection.provider = 'custom';
   modelSection.default = resolved.model;
   modelSection.base_url = baseUrl;
-  // info 网关模式密钥直接落盘（网关 key 为本地临时凭证）；直连模式写 env 引用防泄漏
-  modelSection.api_key = gateway ? resolved.apiKey : `\${${HERMES_API_KEY_ENV}}`;
+  // info 密钥统一写 env 引用（网关与直连一致）：config.yaml 只留引用，真实密钥落 .env，
+  // info 避免明文密钥进 yaml，也保证清理侧能通过引用判据识别受管段
+  modelSection.api_key = `\${${HERMES_API_KEY_ENV}}`;
   modelSection.api_mode = resolveHermesApiMode(apiProtocol);
   config.model = modelSection;
 

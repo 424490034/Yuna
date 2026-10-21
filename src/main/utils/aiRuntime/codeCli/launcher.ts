@@ -15,7 +15,7 @@ import {
   dedupePathSegments,
 } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
-import { getShellEnv } from '../mcp/transport';
+import { getShellEnv } from '../../shellEnv';
 import {
   buildEnvPrefix,
   buildAntigravityParams,
