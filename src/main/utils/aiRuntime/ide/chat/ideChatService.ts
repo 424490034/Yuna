@@ -131,12 +131,19 @@ import {
   browserCapabilityInputSchema,
   computerCapabilityInputSchema,
 } from './capabilityToolSchemas';
+// info 能力调用高风险入参边界校验（可执行文件白名单 / 调试端点回环限制）
+import { checkCapabilityInput } from './capabilityInputGuard';
 import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
   COMPUTER_CAPABILITY_DESCRIPTION,
 } from '../../../ai/tools/ide/capabilityToolCatalog';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+// info 能力调用超时与错误转译（主进程侧策略：超时按上游动作预算换算，工具级失败转可读结果）
+import {
+  resolveCapabilityRpcTimeoutMs,
+  toCapabilityToolErrorPayload,
+} from '../../../ai/tools/ide/computerActionPolicy';
 import { buildAdvisorTranscript } from './advisorCore';
 import {
   advisorSeenFingerprints,
@@ -8388,6 +8395,11 @@ export async function buildIdeToolSet(
       description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
       inputSchema: browserCapabilityInputSchema,
       execute: async (input: unknown) => {
+        // info 高风险入参边界校验：不合规入参直接拒绝，不进入审批门
+        const inputCheck = checkCapabilityInput('browser', input);
+        if (!inputCheck.ok) {
+          return `error: ${inputCheck.reason ?? '浏览器能力入参不合规。'}`;
+        }
         // info 浏览器动作审批门：仅标签列举放行，其余动作（启动 / 释放 / 页面脚本 / 页面交互）按权限规则判定
         if (!isReadOnlyCapabilityCall('browser', input)) {
           // info 无交互上下文时无法取得批准：按拒绝处理（浏览器自动化不可静默放行）
@@ -8428,13 +8440,24 @@ export async function buildIdeToolSet(
             return `error: ${gate.reason ?? '用户未批准此次浏览器操作。'}`;
           }
         }
-        const output = await getIdeToolWorkerClient().call({
-          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
-          cwd: workspaceRoot ?? process.cwd(),
-          tool: 'browser',
-          params: input,
-        });
-        return toModelToolContent(output);
+        try {
+          const output = await getIdeToolWorkerClient().call({
+            sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+            cwd: workspaceRoot ?? process.cwd(),
+            tool: 'browser',
+            params: input,
+            // info 显式超时：主进程收口晚于上游动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
+            timeoutMs: resolveCapabilityRpcTimeoutMs(input),
+          });
+          return toModelToolContent(output);
+        } catch (error) {
+          // info 工具级失败转可读结果（对模型即真实结果），其余错误码保持上抛
+          const errorPayload = toCapabilityToolErrorPayload(error);
+          if (errorPayload) {
+            return toModelToolContent(errorPayload);
+          }
+          throw error;
+        }
       },
     });
   }
@@ -8484,13 +8507,24 @@ export async function buildIdeToolSet(
             return `error: ${gate.reason ?? '用户未批准此次桌面操作。'}`;
           }
         }
-        const output = await getIdeToolWorkerClient().call({
-          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
-          cwd: workspaceRoot ?? process.cwd(),
-          tool: 'computer',
-          params: input,
-        });
-        return toModelToolContent(output);
+        try {
+          const output = await getIdeToolWorkerClient().call({
+            sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+            cwd: workspaceRoot ?? process.cwd(),
+            tool: 'computer',
+            params: input,
+            // info 显式超时：主进程收口晚于上游动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
+            timeoutMs: resolveCapabilityRpcTimeoutMs(input),
+          });
+          return toModelToolContent(output);
+        } catch (error) {
+          // info 工具级失败转可读结果（对模型即真实结果），其余错误码保持上抛
+          const errorPayload = toCapabilityToolErrorPayload(error);
+          if (errorPayload) {
+            return toModelToolContent(errorPayload);
+          }
+          throw error;
+        }
       },
     });
   }

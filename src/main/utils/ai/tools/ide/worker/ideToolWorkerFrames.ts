@@ -5,6 +5,12 @@ import { toolWireSchema } from '@oh-my-pi/pi-ai';
 import type { IdeToolVendorTool } from '@oh-my-pi/pi-coding-agent';
 
 import {
+  BROWSER_CAPABILITY_DESCRIPTION,
+  BROWSER_CAPABILITY_PARAMETERS,
+  COMPUTER_CAPABILITY_DESCRIPTION,
+  COMPUTER_CAPABILITY_PARAMETERS,
+} from '../capabilityToolCatalog';
+import {
   isIdeCapabilityToolName,
   isIdeToolName,
   type IdeCapabilityToolName,
@@ -15,11 +21,32 @@ import {
   type IdeToolWorkerToMainFrame,
 } from '../protocol';
 
-import { createBrowserCapabilityTool } from './browserCapabilityTool';
-import { createCapabilitySession } from './capabilitySession';
-import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
+
+/** 能力工具静态契约（描述 + 参数 schema） */
+interface CapabilityToolContract {
+  /** 工具描述（模型可见） */
+  description: string;
+  /** 参数 wire JSON Schema */
+  parameters: Record<string, unknown>;
+}
+
+/**
+ * 取能力工具静态契约（只读引用能力目录常量，不复制）。
+ * info 描述与参数为静态契约，不随会话变化，故无需构造能力处理器。
+ */
+function getCapabilityToolContract(toolName: IdeCapabilityToolName): CapabilityToolContract {
+  return toolName === 'browser'
+    ? {
+        description: BROWSER_CAPABILITY_DESCRIPTION,
+        parameters: BROWSER_CAPABILITY_PARAMETERS,
+      }
+    : {
+        description: COMPUTER_CAPABILITY_DESCRIPTION,
+        parameters: COMPUTER_CAPABILITY_PARAMETERS,
+      };
+}
 
 /**
  * 冻结指定会话的外部浏览器标签页（回合结束触发）。
@@ -123,25 +150,14 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     toolName: IdeToolName,
   ): Promise<void> => {
     if (isIdeCapabilityToolName(toolName)) {
-      try {
-        // info 能力工具描述与参数为静态契约，按独立会话现场构造（不污染常驻会话表）
-        const capabilitySession = createCapabilitySession({
-          cwd: process.cwd(),
-          sessionKey: `describe-${model ?? ''}`,
-          activeModel: model,
-        });
-        const handler =
-          toolName === 'browser'
-            ? createBrowserCapabilityTool(capabilitySession)
-            : createComputerCapabilityTool(capabilitySession);
-        context.send({
-          type: 'ok',
-          id,
-          result: { description: handler.description, parameters: handler.parameters },
-        });
-      } catch (error) {
-        sendError(id, 'TOOL_ERROR', error instanceof Error ? error.message : String(error), false);
-      }
+      // info 能力工具描述与参数为静态契约：直接取目录常量
+      // info 不构造能力处理器（桌面控制器等外部资源会被遗弃泄漏，且 describe 每次刷新都会发生）
+      const contract = getCapabilityToolContract(toolName);
+      context.send({
+        type: 'ok',
+        id,
+        result: { description: contract.description, parameters: contract.parameters },
+      });
       return;
     }
     if (!isIdeToolName(toolName)) {

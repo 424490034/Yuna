@@ -23,14 +23,95 @@ export interface DesktopSessionSnapshot {
 /** 电脑操作 worker 选择器（与上游 CLI 派发同构） */
 const COMPUTER_WORKER_SELECTOR = '__omp_worker_computer';
 
-/** Bun Worker 构造签名（DOM 类型不含 argv 选项） */
-interface BunWorkerCtor {
-  new (url: string, options?: { type?: 'module'; argv?: string[] }): {
-    postMessage(message: unknown): void;
-    addEventListener(type: string, listener: (event: never) => void): void;
-    removeEventListener(type: string, listener: (event: never) => void): void;
-    terminate(): void;
-  };
+/** Bun Worker 构造选项（最小面：DOM 声明不含 Bun 扩展的 argv） */
+interface BunWorkerOptions {
+  /** 线程入口模块类型 */
+  type?: 'module';
+  /** 线程入口参数（自调度入口按选择器派发） */
+  argv?: string[];
+}
+
+/** Bun Worker 实例最小面（仅本模块实际使用的成员） */
+interface BunWorkerInstance {
+  /** 向线程投递消息 */
+  postMessage(message: unknown): void;
+  /** 订阅线程事件（负载类型由调用点守卫收窄） */
+  addEventListener(type: string, listener: (event: unknown) => void): void;
+  /** 退订线程事件 */
+  removeEventListener(type: string, listener: (event: unknown) => void): void;
+  /** 终止线程 */
+  terminate(): void;
+}
+
+/** Bun Worker 构造签名（最小面：构造选项含 argv） */
+type BunWorkerConstructor = new (
+  url: string,
+  options: BunWorkerOptions,
+) => BunWorkerInstance;
+
+/**
+ * 解析 Bun Worker 构造器（单点受控转换：全部类型假设集中于此）。
+ * info DOM Worker 声明不含 Bun 扩展的 argv 选项，此处按 Bun Worker 运行时契约收窄。
+ */
+function resolveBunWorkerConstructor(): BunWorkerConstructor {
+  const candidate: unknown = globalThis.Worker;
+  if (typeof candidate !== 'function') {
+    throw new Error('当前运行时不支持 Worker 构造');
+  }
+  // info 单点受控转换：DOM Worker 声明缺少 argv 选项，Bun Worker 扩展契约集中于本函数
+  return candidate as BunWorkerConstructor;
+}
+
+/** Bun Worker 实例能力守卫（运行时校验实例成员齐备） */
+function isBunWorkerInstance(value: unknown): value is BunWorkerInstance {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return (
+    'postMessage' in value &&
+    typeof value.postMessage === 'function' &&
+    'addEventListener' in value &&
+    typeof value.addEventListener === 'function' &&
+    'removeEventListener' in value &&
+    typeof value.removeEventListener === 'function' &&
+    'terminate' in value &&
+    typeof value.terminate === 'function'
+  );
+}
+
+/** 创建 Bun Worker（构造参数与实例成员的假设在此集中并做运行时校验） */
+function createBunWorker(url: string, options: BunWorkerOptions): BunWorkerInstance {
+  const worker = new (resolveBunWorkerConstructor())(url, options);
+  if (!isBunWorkerInstance(worker)) {
+    throw new Error('Bun Worker 实例能力缺失：消息通道方法不可用');
+  }
+  return worker;
+}
+
+/** 消息事件负载守卫（确认负载为带 data 字段的对象） */
+function hasEventData(event: unknown): event is { data: unknown } {
+  return typeof event === 'object' && event !== null && 'data' in event;
+}
+
+/** 错误事件负载守卫（确认负载为对象） */
+function isErrorEvent(event: unknown): event is { error?: unknown; message?: string } {
+  return typeof event === 'object' && event !== null;
+}
+
+/** 消息事件负载提取（形状不符时按空负载处理） */
+function extractEventData(event: unknown): unknown {
+  return hasEventData(event) ? event.data : undefined;
+}
+
+/** 错误事件转异常对象（负载形状异常时回退为空消息错误） */
+function toErrorEvent(event: unknown): Error {
+  if (!isErrorEvent(event)) {
+    return new Error('');
+  }
+  if (event.error instanceof Error) {
+    return event.error;
+  }
+  return new Error(typeof event.message === 'string' ? event.message : '');
 }
 
 /** 桌面脚本回调 IDE 工具的桥（当前 IDE 侧桌面脚本不回调 IDE 工具，显式拒绝而非静默） */
@@ -40,7 +121,7 @@ async function desktopToolCaller(): Promise<never> {
 
 /** 拉起电脑操作 worker（独立线程：入口为本 worker 自身，argv 选择器触发自调度） */
 function spawnComputerWorker(): unknown {
-  const worker = new (Worker as unknown as BunWorkerCtor)(Bun.main, {
+  const worker = createBunWorker(Bun.main, {
     type: 'module',
     argv: [COMPUTER_WORKER_SELECTOR],
   });
@@ -49,19 +130,22 @@ function spawnComputerWorker(): unknown {
       worker.postMessage(message);
     },
     onMessage(handler: (message: unknown) => void): () => void {
-      const listener = (event: MessageEvent) => handler(event.data);
-      worker.addEventListener('message', listener as never);
-      return () => worker.removeEventListener('message', listener as never);
+      const listener = (event: unknown): void => {
+        handler(extractEventData(event));
+      };
+      worker.addEventListener('message', listener);
+      return () => worker.removeEventListener('message', listener);
     },
     onError(handler: (error: Error) => void): () => void {
-      const onErrorEvent = (event: ErrorEvent) =>
-        handler(event.error instanceof Error ? event.error : new Error(event.message));
+      const onErrorEvent = (event: unknown): void => {
+        handler(toErrorEvent(event));
+      };
       const onClose = (): void => handler(new Error('电脑操作 worker 已退出'));
-      worker.addEventListener('error', onErrorEvent as never);
-      worker.addEventListener('close', onClose as never);
+      worker.addEventListener('error', onErrorEvent);
+      worker.addEventListener('close', onClose);
       return () => {
-        worker.removeEventListener('error', onErrorEvent as never);
-        worker.removeEventListener('close', onClose as never);
+        worker.removeEventListener('error', onErrorEvent);
+        worker.removeEventListener('close', onClose);
       };
     },
     async terminate(): Promise<void> {

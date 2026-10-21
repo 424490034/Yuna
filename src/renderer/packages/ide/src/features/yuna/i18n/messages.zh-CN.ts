@@ -1836,7 +1836,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.browserEngineExternal': '外置浏览器',
   'settings.general.browserEngineExternalDesc': '独立浏览器实例（可见窗口）',
   'settings.general.browserEngineHint':
-  	'切换后对新会话生效：内置模式使用 IDE 自带浏览器窗口（其代理 / 指纹 / 请求头等配置仅在���置模式生效），外置模式使用独立浏览器实例（优先复用系统已安装的 Chrome，缺失时自动下载运行时）。',
+  	'切换后对下一轮对话生效：内置模式使用 IDE 自带浏览器窗口（其代理 / 指纹 / 请求头等配置仅在内置模式生效），外置模式使用独立浏览器实例（优先复用系统已安装的 Chrome，缺失时自动下载运行时）。',
   'settings.general.computerUse': '电脑操作',
   'settings.general.computerUseHint':
   	'开启后可在对话框输入 @ 选择「电脑操作」，由模型读取显示器与窗口、截屏并执行鼠标键盘输入。',

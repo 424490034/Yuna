@@ -70,11 +70,15 @@ jest.mock('../../settings/capabilitySettingsCore', () => ({
 
 // info worker 客户端替身（能力工具实际执行在 worker 内完成，主进程只转发）
 const mockWorkerCalls: unknown[] = [];
+/** worker 调用替身行为（默认成功返回 worker-ok；用例可替换为抛错） */
+let mockWorkerCallImpl: (input: unknown) => Promise<unknown> = async () => ({
+  content: [{ type: 'text', text: 'worker-ok' }],
+});
 jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
   getIdeToolWorkerClient: () => ({
     call: async (input: unknown) => {
       mockWorkerCalls.push(input);
-      return { content: [{ type: 'text', text: 'worker-ok' }] };
+      return mockWorkerCallImpl(input);
     },
   }),
 }));
@@ -84,6 +88,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildIdeToolSet } from '../ideChatService';
+import { IDE_READONLY_MODE_STRIP_TOOLS } from '../chatModeCore';
+import { IdeToolRpcError } from '../../../../ai/tools/ide/clientTypes';
 
 /** 构造临时工作区主根 */
 function makeWorkspace(): string {
@@ -112,6 +118,7 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     mockCapabilitySettings.browserEngine = 'builtin';
     mockCapabilitySettings.computerEnabled = false;
     mockWorkerCalls.length = 0;
+    mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
   });
 
   it('内置引擎：保留内置三工具且不注册外置浏览器', async () => {
@@ -170,6 +177,77 @@ describe('buildIdeToolSet — 能力工具门控', () => {
   });
 });
 
+describe('buildIdeToolSet — 只读模式剥离清单', () => {
+  it('只读模式剥离外置浏览器与电脑操作能力工具', () => {
+    // info browser 提供 run/call 链中的 evaluate（任意 JS 等同写能力），与 playwright 同级需剥离
+    expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('browser');
+    expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('computer');
+    expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('playwright');
+  });
+});
+
+describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
+  let workspaceRoot: string;
+
+  beforeAll(() => {
+    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
+    workspaceRoot = makeWorkspace();
+    mockCapabilitySettings.browserEngine = 'external';
+    mockCapabilitySettings.computerEnabled = true;
+  }, 30_000);
+
+  afterAll(() => {
+    delete process.env.YUAN_AI_TOOLS_MODE;
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    mockWorkerCalls.length = 0;
+    mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
+  });
+
+  it('能力调用显式传 timeoutMs（缺省 120s 预算加 10s 余量）', async () => {
+    const set = await buildSet(workspaceRoot);
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    await tool.execute({ action: 'capabilities' });
+    expect((mockWorkerCalls[0] as { timeoutMs?: number }).timeoutMs).toBe(130_000);
+  });
+
+  it('能力调用按入参 timeout 秒数换算 RPC 超时', async () => {
+    const set = await buildSet(workspaceRoot);
+    const tool = set['browser'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    await tool.execute({ action: 'tabs' });
+    expect((mockWorkerCalls[0] as { timeoutMs?: number }).timeoutMs).toBe(130_000);
+  });
+
+  it('工具级失败转为可读结果（不中断整轮对话）', async () => {
+    mockWorkerCallImpl = async () => {
+      throw new IdeToolRpcError('TOOL_ERROR', '脚本执行失败', false);
+    };
+    const set = await buildSet(workspaceRoot);
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const output = await tool.execute({ action: 'capabilities' });
+    expect(output.value).toEqual([{ type: 'text', text: 'error: 脚本执行失败' }]);
+  });
+
+  it('非工具级错误保持上抛语义（超时不被吞掉）', async () => {
+    mockWorkerCallImpl = async () => {
+      throw new IdeToolRpcError('TIMEOUT', 'IDE 请求超时', true);
+    };
+    const set = await buildSet(workspaceRoot);
+    const tool = set['browser'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    await expect(tool.execute({ action: 'tabs' })).rejects.toThrow('IDE 请求超时');
+  });
+});
+
 describe('buildIdeToolSet — 能力工具审批门', () => {
   let workspaceRoot: string;
   /** 用户拒绝回调计数 */
@@ -216,6 +294,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
 
   beforeEach(() => {
     mockWorkerCalls.length = 0;
+    mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
     mockNotifyRejection.mockClear();
   });
 
@@ -303,6 +382,24 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     const output = await tool.execute({ action: 'capabilities' });
     expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
     expect(mockWorkerCalls).toHaveLength(1);
+  });
+
+  it('模型自述 read_only 的 run 仍走审批门（不豁免）', async () => {
+    // info read_only 由模型自述，声明为真不等于脚本无写能力：run 一律按执行类挂审批门
+    // info 用「轮次已中止」模拟用户未答复：审批门立即按未批准结算
+    const controller = new AbortController();
+    controller.abort();
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none', controller.signal),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    const result = await tool.execute({ action: 'run', code: 'return 1;', read_only: true });
+    expect(result).toContain('error:');
+    expect(mockWorkerCalls).toHaveLength(0);
   });
 
   it('规则预授权放行执行动作（不挂审批门）', async () => {

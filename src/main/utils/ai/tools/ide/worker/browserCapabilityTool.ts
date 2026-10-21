@@ -86,7 +86,14 @@ export function createBrowserCapabilityTool(
       if (!preludePromise) {
         return;
       }
-      const prelude = await preludePromise;
+      let prelude: IdeBrowserPrelude;
+      try {
+        prelude = await preludePromise;
+      } catch {
+        // info 能力工厂失败即视为无资源可释放（上游未创建浏览器实例，无需回收标签）
+        openedTabs.clear();
+        return;
+      }
       for (const name of openedTabs) {
         // info 释放有界收口：标签 worker 无响应时不挂起会话释放路径
         await settleWithin(

@@ -23364,7 +23364,7 @@ button.ref-scm-section-head--toggle:hover {
   margin: -2px 0 0;
   font-size: 11px;
   line-height: 1.45;
-  color: var(--void-fg-3);
+  color: var(--void-fg-2);
 }
 
 .ref-settings-field input {
@@ -32923,9 +32923,9 @@ select.ref-settings-native-select:focus {
 .ref-settings-segment-desc {
   font-size: 11px;
   line-height: 1.45;
-  color: var(--void-fg-3);
+  color: var(--void-fg-2);
 }
 
 .ref-settings-segment.is-selected .ref-settings-segment-desc {
-  color: var(--void-fg-2);
+  color: var(--void-fg-1);
 }
