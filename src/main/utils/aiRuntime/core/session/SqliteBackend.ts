@@ -60,6 +60,8 @@ interface MessageRow {
   completedAt: number | null;
   // info 消息 schema 版本（旧表默认 1，用于迁移判断）
   schemaVersion: number | null;
+  // info 被压缩覆盖的时间戳（null=未被压缩；打标不删行）
+  compactedAt: number | null;
 }
 
 // info 表名常量（使用字符串表名，避免改动 StoreStorageKey 枚举）
@@ -145,6 +147,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
           table.integer('firstTokenAt').nullable();
           table.integer('completedAt').nullable();
           table.integer('schemaVersion').nullable().defaultTo(1);
+          table.integer('compactedAt').nullable();
         },
         // info 列迁移声明：后续新增列时在此 columns 数组追加声明，旧表自动补齐，避免 "no column named xxx"
         columns: [
@@ -188,6 +191,20 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
             // info 列定义：旧表补列时的实际建列语句
             definition: (table) => {
               table.integer('isActiveBranch').notNullable().defaultTo(1);
+            },
+          },
+          {
+            // info 迁移用表名标识（与表名一致）
+            name: MESSAGE_TABLE,
+            // info 被压缩覆盖时间戳列（打标不删行）
+            columnName: 'compactedAt',
+            // info 列类型用于与既有列比对
+            type: 'integer',
+            // info 允许为空
+            nullable: true,
+            // info 列定义：旧表补列时的实际建列语句
+            definition: (table) => {
+              table.integer('compactedAt').nullable();
             },
           },
         ],
@@ -243,6 +260,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       firstTokenAt: row.firstTokenAt ?? undefined,
       completedAt: row.completedAt ?? undefined,
       schemaVersion: row.schemaVersion ?? undefined,
+      compactedAt: row.compactedAt ?? undefined,
     };
   }
 
@@ -334,7 +352,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
 
   // info 创建消息（msg.id 可选：渲染端透传 clientMessageId 时优先采用，冲突时回退生成 ID）
   async createMessage(
-    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: number },
   ): Promise<PersistentMessage> {
     await this.ensureTables();
     let id = msg.id ?? this.generateId();
@@ -345,7 +363,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
         id = this.generateId();
       }
     }
-    const now = Date.now();
+    const now = msg.createdAt ?? Date.now();
     const row: MessageRow = {
       id,
       topicId: msg.topicId,
@@ -362,6 +380,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       firstTokenAt: msg.firstTokenAt ?? null,
       completedAt: msg.completedAt ?? null,
       schemaVersion: msg.schemaVersion ?? null,
+      compactedAt: msg.compactedAt ?? null,
     };
     await this.insertSql<MessageRow>({ name: MESSAGE_TABLE, data: row });
     return this.rowToMessage(row);
@@ -481,6 +500,27 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     }
   }
 
+  // info 标记消息已被压缩覆盖（打标不删行，原文仍可回看）
+  async markMessagesCompacted(messageIds: string[], at: number): Promise<void> {
+    await this.ensureTables();
+    if (messageIds.length === 0) {
+      return;
+    }
+    // info 单条失败不影响其他（与 markMessagesError 同款容错）
+    for (const id of messageIds) {
+      try {
+        await this.updateSql<Partial<MessageRow>>({
+          name: MESSAGE_TABLE,
+          id,
+          data: { compactedAt: at },
+        });
+      } catch {
+        // info 单条失败不影响其他
+      }
+    }
+    aiLogger.info(`[SqliteBackend] 压缩打标: ${messageIds.length} 条消息已标记为被压缩覆盖`);
+  }
+
   // info 创建兄弟分支消息（事务保证原子性）
   // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息
   async createSibling(
@@ -516,6 +556,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       firstTokenAt: null,
       completedAt: null,
       schemaVersion: null,
+      compactedAt: null,
     };
 
     // info 事务：插入新消息 + 回填源消息 siblingsGroupId + 源行及其子孙行标记为非活跃

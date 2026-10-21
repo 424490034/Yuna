@@ -26,6 +26,16 @@ function makeFullUrl(): InternalUrl {
   } as unknown as InternalUrl;
 }
 
+/** history://current/compacted URL 桩（折叠视图） */
+function makeCompactedUrl(): InternalUrl {
+  return {
+    rawHost: 'current',
+    hostname: 'current',
+    href: 'history://current/compacted',
+    rawHref: 'history://current/compacted',
+  } as unknown as InternalUrl;
+}
+
 describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
   let dir = '';
 
@@ -101,12 +111,12 @@ describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
     expect(await handler.locate(makeUrl(''))).toBeNull();
   });
 
-  it('history://current/full：开关开启返回当前分支全量（含压缩折叠）', async () => {
+  it('history://current/full：返回当前分支全量（压缩前原文不折叠）', async () => {
     const handler = new IdeHistoryUrlHandler();
     const branch = [
-      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'hi' },
-      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'yo' },
-      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'm2', tokensBefore: 10 },
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'pre-compaction-payload' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'kept-answer' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要文本', firstKeptEntryId: 'm2', tokensBefore: 10 },
     ];
     const ctx = {
       session: { threadId: 't1' },
@@ -114,8 +124,28 @@ describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
       experimentalContextManagement: true,
     } as unknown as ResolveContext;
     const resource = await handler.resolve(makeFullUrl(), ctx);
-    expect(resource.content).toContain('hi');
-    expect(resource.content).toContain('压缩摘要');
+    // info 压缩前原文必须出现在全量视图中
+    expect(resource.content).toContain('pre-compaction-payload');
+    expect(resource.content).toContain('kept-answer');
+    expect(resource.content).toContain('摘要文本');
+  });
+
+  it('history://current/compacted：折叠视图（压缩前原文不可见）', async () => {
+    const handler = new IdeHistoryUrlHandler();
+    const branch = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'pre-compaction-payload' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'kept-answer' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要文本', firstKeptEntryId: 'm2', tokensBefore: 10 },
+    ];
+    const ctx = {
+      session: { threadId: 't1' },
+      getSessionBranch: () => branch,
+      experimentalContextManagement: true,
+    } as unknown as ResolveContext;
+    const resource = await handler.resolve(makeCompactedUrl(), ctx);
+    expect(resource.content).not.toContain('pre-compaction-payload');
+    expect(resource.content).toContain('kept-answer');
+    expect(resource.content).toContain('摘要文本');
   });
 
   it('history://current/full：开关关闭抛错', async () => {

@@ -39,7 +39,7 @@ export type ChatAsyncJobMeta = {
 export type ChatCompactionMeta = {
 	/**
 	 * 压缩来源：summary=LLM 摘要替换 / fallback=丢弃最旧的标记兜底 / budget=预算裁剪落库
-	 * budget 表示压缩区间的工具结果正文已被裁为占位，原文不可恢复
+	 * budget 表示模型上下文侧的工具结果正文被裁为占位，原文仍在会话文件中（展示层可见）
 	 */
 	level: 'summary' | 'fallback' | 'budget';
 	/** 被压缩（替换为摘要）的消息条数 */

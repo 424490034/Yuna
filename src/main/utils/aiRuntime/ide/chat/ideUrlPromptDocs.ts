@@ -33,7 +33,9 @@ export const RULE_PROMPT_DOC = 'rule://<name> — 读取已激活规则的完整
 export const HISTORY_PROMPT_DOC = [
 	'history:// — 会话历史索引（只读）：列出已注册会话及其转录入口。',
 	'history://<threadId> — 读取该会话的完整转录 markdown（索引不含未注册会话）。',
-	'需要回顾早期会话内容时使用（当前会话上下文不含历史轮次原文）。',
+	'history://current/full — 当前会话分支全量转录：压缩前原文与摘要卡按分支顺序内联，不折叠。',
+	'history://current/compacted — 当前会话分支折叠视图：压缩区间折叠为摘要，与模型上下文同口径。',
+	'需要回顾早期会话内容或上下文压缩前的原文时使用（当前会话上下文只含压缩后的视图）。',
 ].join('\n');
 
 /** agent:// 文档面（子代理输出读取） */

@@ -1,0 +1,89 @@
+/**
+ * compactionPersistCore — 压缩落盘持久化核心
+ *
+ * 零运行时依赖：storage sink 由调用方注入。
+ * 供 chatRpc 两条压缩路径（轮内 onCompactedHistory / 强制 runCompactionForThread）
+ * 共用同一落盘序列，供单测共享。
+ *
+ * 契约：任何压缩级别都必须落一条 compaction entry。
+ * 缺失该 entry 时，重启后 hydrateSnapshotFromJsonl 会用未折叠的 JSONL 视图反向覆盖快照，
+ * 导致压缩被撤销、上下文重新膨胀。
+ */
+import { isCompactionNoticeMessage, type SessionStoreMessage } from '../session/sessionStoreCore';
+
+/** 落盘 sink（由 chatRpc 注入真实实现，单测注入替身） */
+export interface CompactionPersistDeps {
+  /** 镜像消息到 JSONL（按 id 去重追加，幂等） */
+  syncSnapshot: (messages: readonly SessionStoreMessage[]) => Promise<{ appended: number }>;
+  /** 追加 compaction entry（append-only，不裁剪历史） */
+  appendCompaction: (args: {
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+  }) => Promise<{ id: string; parentId: string | null; ok: boolean }>;
+}
+
+/** 压缩落盘入参（两条压缩路径共用的最小形状） */
+export interface CompactionPersistInput {
+  /** 压缩前完整历史（用于镜像） */
+  prev: readonly SessionStoreMessage[];
+  /** 首个保留下标 */
+  retainedFrom: number;
+  /** 压缩摘要正文 */
+  summaryText: string;
+  /** 压缩前 token 估算 */
+  tokensBefore: number;
+}
+
+/**
+ * 解析首个保留 entry id：从 retainedFrom 起找第一条非压缩卡消息。
+ * 压缩卡是 compaction entry 的投影，其 id 不在 JSONL 中，命中会让折叠失效。
+ * 找不到可落盘的目标时返回 undefined。
+ */
+export function resolveFirstKeptEntryId(
+  messages: readonly SessionStoreMessage[],
+  retainedFrom: number,
+): string | undefined {
+  if (!Number.isInteger(retainedFrom) || retainedFrom < 0) {
+    return undefined;
+  }
+  for (let i = retainedFrom; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (!message?.id) {
+      continue;
+    }
+    if (isCompactionNoticeMessage(message)) {
+      continue;
+    }
+    return message.id;
+  }
+  return undefined;
+}
+
+/**
+ * 压缩落盘：先镜像压缩前原文，再追加 compaction entry。
+ * 无法解析首个保留 entry 时只镜像不追加（避免写出会让折叠失效的无效标记）。
+ * @returns 成功时返回压缩 entry id，供压缩卡回填边界标识
+ */
+export async function persistCompactionEntryCore(
+  deps: CompactionPersistDeps,
+  input: CompactionPersistInput,
+): Promise<{ entryId?: string }> {
+  // info 先镜像压缩前原文：保证 JSONL 全量（崩溃窗口内的缺失补齐）
+  await deps.syncSnapshot(input.prev);
+
+  const firstKeptEntryId = resolveFirstKeptEntryId(input.prev, input.retainedFrom);
+  if (!firstKeptEntryId) {
+    return {};
+  }
+
+  const result = await deps.appendCompaction({
+    summary: input.summaryText,
+    firstKeptEntryId,
+    tokensBefore: input.tokensBefore,
+  });
+  if (!result.ok) {
+    return {};
+  }
+  return { entryId: result.id };
+}

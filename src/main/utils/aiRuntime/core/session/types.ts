@@ -166,4 +166,7 @@ export interface PersistentMessage {
   firstTokenAt?: number;
   // info 完成时间戳
   completedAt?: number;
+  // info 被压缩覆盖的时间戳（非空表示该行已被压缩摘要取代）
+  // info 打标不删行：显示层仍可回看原文，模型上下文口径按此过滤
+  compactedAt?: number;
 }

@@ -28,6 +28,11 @@ describe('promptDoc 文档面', () => {
 		expect(LOCAL_PROMPT_DOC).toContain('local://<path>');
 	});
 
+	it('history:// 文档面含当前会话分支全量/折叠入口', () => {
+		expect(HISTORY_PROMPT_DOC).toContain('history://current/full');
+		expect(HISTORY_PROMPT_DOC).toContain('history://current/compacted');
+	});
+
 	it('多行文档面无字面反斜杠 n（防 join 笔误回归）', () => {
 		for (const entry of SCHEME_PROMPT_DOCS) {
 			expect(entry.doc).not.toContain('\\n');

@@ -22,24 +22,37 @@ import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
 import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 // info 磁盘 JSONL 会话只读读取（history:// 磁盘回退数据源）
 import { loadSessionMessagesReadOnly } from '../session/sessionLoaderCore';
-// info 当前分支折叠视图（history://current/full 渲染数据源）
-import { deriveCurrentView } from '../session/sessionContextCore';
+// info 当前分支视图（history://current/* 渲染数据源：全量不折叠 / 折叠两种口径）
+import { deriveCurrentView, deriveTranscriptView } from '../session/sessionContextCore';
 import type { SessionEntry } from '../session/sessionEntriesCore';
 
-// info 判定 history://current/full 路由（当前会话分支全量）
-export function isCurrentFullRoute(rawHref: string): boolean {
+// info history://current/* 路由解析：返回子路径名（full/compacted），未命中返回 null
+function currentSubpath(rawHref: string): string | null {
 	const match = /^history:\/\/([^/?#]+)(\/[^?#]*)?/.exec(rawHref);
-	if (!match) {
-		return false;
+	if (!match || match[1] !== 'current') {
+		return null;
 	}
-	return match[1] === 'current' && (match[2] ?? '').replace(/^\//, '') === 'full';
+	return (match[2] ?? '').replace(/^\//, '');
 }
 
-// info 渲染当前分支全量 markdown（折叠 compaction/branch_summary 边界）
-export function formatCurrentBranchFullHistory(threadId: string, branch: readonly SessionEntry[]): string {
-	const view = deriveCurrentView(branch);
-	const header = `# 当前分支全量（history://current/full）\n\n- thread: ${threadId}\n`;
-	const body = view.items
+// info 判定 history://current/full 路由（当前会话分支全量，含压缩前原文）
+export function isCurrentFullRoute(rawHref: string): boolean {
+	return currentSubpath(rawHref) === 'full';
+}
+
+// info 判定 history://current/compacted 路由（当前会话分支折叠视图，模型上下文口径）
+export function isCurrentCompactedRoute(rawHref: string): boolean {
+	return currentSubpath(rawHref) === 'compacted';
+}
+
+// info 渲染当前分支 markdown（items 按给定视图投影）
+function formatCurrentBranchMarkdown(
+	title: string,
+	threadId: string,
+	items: readonly { message: { role: string; content: string; meta?: unknown } }[],
+): string {
+	const header = `# ${title}\n\n- thread: ${threadId}\n`;
+	const body = items
 		.map((item) => {
 			const meta = item.message.meta as { compaction?: unknown } | undefined;
 			const mark = meta?.compaction ? '（压缩摘要）' : '';
@@ -47,6 +60,24 @@ export function formatCurrentBranchFullHistory(threadId: string, branch: readonl
 		})
 		.join('\n');
 	return `${header}\n${body}`;
+}
+
+// info 渲染当前分支全量 markdown（不折叠：压缩前原文与摘要卡按分支顺序内联）
+export function formatCurrentBranchFullHistory(threadId: string, branch: readonly SessionEntry[]): string {
+	return formatCurrentBranchMarkdown(
+		`当前分支全量（history://current/full）`,
+		threadId,
+		deriveTranscriptView(branch).items,
+	);
+}
+
+// info 渲染当前分支折叠 markdown（压缩区间折叠为摘要卡，模型上下文口径）
+export function formatCurrentBranchCompactedHistory(threadId: string, branch: readonly SessionEntry[]): string {
+	return formatCurrentBranchMarkdown(
+		`当前分支折叠视图（history://current/compacted）`,
+		threadId,
+		deriveCurrentView(branch).items,
+	);
 }
 
 /** 会话转录条目（provider 供给的最小形状） */
@@ -168,17 +199,23 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 	 * @returns 资源
 	 */
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
-		// info 当前会话分支全量：experimentalContextManagement 门禁 + getSessionBranch 接线
-		if (isCurrentFullRoute(url.rawHref ?? url.href)) {
+		// info 当前会话分支（全量/折叠）：experimentalContextManagement 门禁 + getSessionBranch 接线
+		const rawHref = url.rawHref ?? url.href;
+		const wantFull = isCurrentFullRoute(rawHref);
+		const wantCompacted = isCurrentCompactedRoute(rawHref);
+		if (wantFull || wantCompacted) {
 			if (!context?.experimentalContextManagement) {
-				throw new Error('history://current/full 需开启实验性上下文管理（experimentalContextManagement）。');
+				throw new Error('history://current/* 需开启实验性上下文管理（experimentalContextManagement）。');
 			}
 			const currentId = callerThreadId(context);
 			const branch = currentId ? context.getSessionBranch?.(currentId) : undefined;
 			if (!branch) {
-				throw new Error('history://current/full 无法解析当前会话分支。');
+				throw new Error('history://current/* 无法解析当前会话分支。');
 			}
-			const content = formatCurrentBranchFullHistory(currentId, branch as unknown as SessionEntry[]);
+			const entries = branch as unknown as SessionEntry[];
+			const content = wantFull
+				? formatCurrentBranchFullHistory(currentId, entries)
+				: formatCurrentBranchCompactedHistory(currentId, entries);
 			return {
 				url: url.href,
 				content,
@@ -268,8 +305,9 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 	 * @returns 会话文件路径或 null
 	 */
 	async locate(url: InternalUrl): Promise<string | null> {
-		// info current/full 无本地承载文件：返回 null
-		if (isCurrentFullRoute(url.rawHref ?? url.href)) {
+		// info current/full 与 current/compacted 无本地承载文件：返回 null
+		const rawHref = url.rawHref ?? url.href;
+		if (isCurrentFullRoute(rawHref) || isCurrentCompactedRoute(rawHref)) {
 			return null;
 		}
 		const threadId = url.rawHost || url.hostname;

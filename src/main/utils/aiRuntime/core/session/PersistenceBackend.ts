@@ -35,8 +35,9 @@ export interface PersistenceBackend {
   // info 创建消息
   // info 返回完整 PersistentMessage 对象（含生成的 id + createdAt）
   // info msg.id 可选：渲染端透传 clientMessageId 时优先采用（统一渲染端/DB ID 体系）
+  // info msg.createdAt 可选：显式指定落位时间（压缩摘要需排在保留段之前时用）
   createMessage(
-    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: number },
   ): Promise<PersistentMessage>;
 
   // info 更新消息
@@ -79,6 +80,10 @@ export interface PersistenceBackend {
   // info 标记消息为 error 状态
   // info 用于崩溃恢复：将 zombie pending 消息标记为 error
   markMessagesError(messageIds: string[]): Promise<void>;
+
+  // info 标记消息已被压缩覆盖（打标不删行）
+  // info 显示层保留原文可回看，模型上下文口径据此过滤
+  markMessagesCompacted(messageIds: string[], at: number): Promise<void>;
 
   // info 创建兄弟分支消息
   // info 以 sourceId 为父消息，新建一条同一父节点下的分支消息

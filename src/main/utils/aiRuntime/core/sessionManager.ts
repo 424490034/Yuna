@@ -90,11 +90,18 @@ export class SessionManager {
       return [];
     }
 
-    const messages = await this.backend.listMessages(conversationId);
+    const messages = await this.listContextRows(conversationId);
     return messages.map((m) => ({
       role: m.role,
       content: m.content,
     })) as ModelMessage[];
+  }
+
+  // info 模型上下文口径：读取未被压缩覆盖的行（压缩打标不删行，显示层走 listMessages 全量）
+  private async listContextRows(conversationId: string): Promise<PersistentMessage[]> {
+    if (!this.backend) return [];
+    const all = await this.backend.listMessages(conversationId);
+    return all.filter((m) => m.compactedAt === undefined || m.compactedAt === null);
   }
 
   // info 获取完整 PersistentMessage 列表（含 parts/id/metadata/createdAt）
@@ -301,7 +308,7 @@ export class SessionManager {
   // info 读取活跃分支路径上的原始行（含 id/parts 等完整结构）
   private async getActiveRows(conversationId: string): Promise<PersistentMessage[]> {
     if (!this.backend) return [];
-    const messages = await this.backend.listMessages(conversationId);
+    const messages = await this.listContextRows(conversationId);
     return messages.filter(
       (m) => m.isActiveBranch === undefined || m.isActiveBranch === 1,
     );
@@ -449,20 +456,23 @@ export class SessionManager {
     aiLogger.info('[SessionManager] 所有会话已清除');
   }
 
-  // info M4: 对话压缩 — 用 summarizer 将旧消息合并为单条 summary 消息
+  // info M4: 对话压缩 — 用 summarizer 生成摘要，把更早历史打标为「已被压缩覆盖」
+  // info 打标不删行：原文保留可回看，模型上下文口径按 compactedAt 过滤
   // info summarizer 由调用方注入（避免 SessionManager 直接依赖 AiRuntimeCore）
   // info keepRecentPairs: 保留最近 N 轮原始消息，仅压缩更早的历史
-  // info 压缩后消息结构：[summary(assistant), ...recentMessages]
+  // info 压缩后上下文结构：[summary(assistant), ...recentMessages]
   async compact(
     conversationId: string,
     summarizer: (messages: ModelMessage[]) => Promise<string>,
     keepRecentPairs: number = 2,
   ): Promise<{ compactedCount: number; summaryLength: number } | undefined> {
-    // info 基于活跃分支路径压缩（停用分支行不参与，保留段选择不错位）
-    const messages = await this.getActiveBranchMessages(conversationId);
-    if (messages.length === 0) return undefined;
+    if (!this.backend) return undefined;
 
-    const totalMessages = messages.length;
+    // info 基于活跃分支路径压缩（停用分支行与已压缩行不参与，保留段选择不错位）
+    const rows = await this.getActiveBranchMessagesFull(conversationId);
+    if (rows.length === 0) return undefined;
+
+    const totalMessages = rows.length;
     // info 至少需要 keepRecentPairs*2 + 2 条消息才值得压缩
     const minToCompact = keepRecentPairs * 2 + 2;
     if (totalMessages < minToCompact) {
@@ -474,46 +484,34 @@ export class SessionManager {
 
     // info 切分为待压缩段 + 保留段
     const keepCount = keepRecentPairs * 2;
-    const toCompact = messages.slice(0, totalMessages - keepCount);
-    const toKeep = messages.slice(totalMessages - keepCount);
+    const toCompact = rows.slice(0, totalMessages - keepCount);
+    const toKeep = rows.slice(totalMessages - keepCount);
 
     try {
-      const summary = await summarizer(toCompact);
-      const summaryMessage: ModelMessage = {
+      const summary = await summarizer(
+        toCompact.map((m) => ({ role: m.role, content: m.content })) as ModelMessage[],
+      );
+
+      const topic = await this.backend.getTopic(conversationId);
+      if (!topic) {
+        // info Topic 不存在：不写入（避免产生孤儿消息行）
+        return undefined;
+      }
+
+      // info 先写摘要行（时间戳压到保留段之前，保证上下文顺序为 [summary, ...保留段]）
+      await this.backend.createMessage({
+        topicId: conversationId,
         role: 'assistant',
         content: `[对话历史摘要]\n${summary}`,
-      };
+        status: 'complete',
+        createdAt: (toKeep[0]?.createdAt ?? Date.now()) - 1,
+      });
 
-      // info 先写 summary 消息，再写保留消息
-      if (this.backend) {
-        const topic = await this.backend.getTopic(conversationId);
-        if (topic) {
-          // info 物理删除旧消息
-          await this.backend
-            .deleteTopic(conversationId)
-            .catch(() => {});
-          // info 重新创建 Topic（保留元数据）
-          await this.backend.createTopic({
-            assistantId: topic.assistantId,
-            featureType: topic.featureType,
-            title: topic.title,
-            isNameManuallyEdited: topic.isNameManuallyEdited,
-            status: topic.status,
-            permissions: topic.permissions,
-            orderKey: String(Date.now()),
-          });
-          // info 写入压缩后的消息
-          for (const msg of [summaryMessage, ...toKeep]) {
-            const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
-            await this.backend.createMessage({
-              topicId: conversationId,
-              role: msg.role as PersistentMessage['role'],
-              content,
-              status: 'complete',
-            });
-          }
-        }
-      }
+      // info 再把被压缩段打标（打标失败仅告警：原文与摘要并存只让上下文偏大，不丢数据）
+      await this.backend.markMessagesCompacted(
+        toCompact.map((m) => m.id),
+        Date.now(),
+      );
 
       aiLogger.info(
         `[SessionManager] 会话已压缩: id=${conversationId}, ` +
@@ -610,7 +608,7 @@ export class SessionManager {
     const topic = await this.backend.getTopic(conversationId);
     if (!topic) return undefined;
 
-    const allMessages = await this.backend.listMessages(conversationId);
+    const allMessages = await this.listContextRows(conversationId);
 
     // info 截断到 lastMessageId（如果存在）
     let truncatedMessages = allMessages;
@@ -640,7 +638,7 @@ export class SessionManager {
   // info M7: 生成 resumeToken（持久化最后一条消息 ID，崩溃后用于恢复）
   async generateResumeToken(conversationId: string): Promise<string | undefined> {
     if (!this.backend) return undefined;
-    const messages = await this.backend.listMessages(conversationId);
+    const messages = await this.listContextRows(conversationId);
     if (messages.length === 0) return undefined;
     const lastMessage = messages[messages.length - 1];
     return `${conversationId}:${lastMessage.id}`;

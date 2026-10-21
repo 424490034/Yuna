@@ -10093,7 +10093,8 @@ export interface IdeChatTurnOptions {
   }) => void;
   /**
    * 持久化压缩回调（发生且可落地时触发）。
-   * summary/fallback：调用方将落库历史重写为 [摘要/占位消息, ...保留尾部]（压缩区间原文按设计丢弃）。
+   * summary/fallback：调用方把快照视图重写为 [摘要/占位消息, ...保留尾部] 以收缩模型上下文，
+   *                   并追加 compaction entry；会话文件内原文条目保留，展示层仍可见。
    * budget：调用方按 `budgetTrimPlan.items` **原位回写**对应索引的 content，
    *        消息条数与工具调用参数完整保留，仅工具结果正文为占位。
    */
