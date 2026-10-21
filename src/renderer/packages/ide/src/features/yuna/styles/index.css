@@ -4424,7 +4424,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 /* User bubble: clamp long messages to a few lines with an ellipsis; click to enter edit mode. */
 .ref-msg-user {
-  --ref-user-bubble-clamp-lines: 1;
+  --ref-user-bubble-clamp-lines: 3;
   display: block;
   width: 100%;
   max-width: 100%;
@@ -24350,6 +24350,89 @@ select.ref-settings-native-select:focus {
 .ref-settings-toggle--sm {
   transform: scale(0.92);
   transform-origin: left center;
+}
+
+/* info 扩展配置结构化编辑器（对象/数组形态）：此前无任何样式定义，
+   数组行会退化为流式排布、增删按钮成为裸按钮、只读 JSON 无边框与滚动区 */
+.ref-extcfg-object,
+.ref-extcfg-array {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-extcfg-object-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ref-extcfg-object-key {
+  flex: none;
+  min-width: 96px;
+  max-width: 200px;
+  padding-top: 6px;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.ref-extcfg-array-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-extcfg-array-add,
+.ref-extcfg-array-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--void-border);
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+  font-size: 13px;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ref-extcfg-array-add:hover,
+.ref-extcfg-array-remove:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+.ref-extcfg-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-extcfg-fallback-hint {
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ref-extcfg-readonly-json {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .ref-settings-agent-remove {
