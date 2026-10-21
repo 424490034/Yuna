@@ -158,6 +158,13 @@ export function sanitizeCliConfigBlob(cliTool: string, configBlob: Record<string
       return sanitizeKimiConfigBlob(configBlob);
     case 'deepseek-harness':
       return sanitizeDeepSeekHarnessConfigBlob(configBlob);
+    // info Pi / Hermes / MiniMax / Antigravity 无可持久化的工具参数段：
+    // info 配置文件由平台独占写入（供应商段与模型段），透传用户 blob 会把任意键写进受管文件
+    case 'pi':
+    case 'hermes':
+    case 'minimax-code':
+    case 'antigravity-cli':
+      return {};
     default:
       return asRecord(configBlob);
   }

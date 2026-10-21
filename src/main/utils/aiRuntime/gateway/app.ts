@@ -12,8 +12,11 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { gatewayErrorHandler, buildAuthErrorResponse } from './errors'
 import { authorizeApiRequest } from './middleware/auth'
+import { screenRequestSource } from './middleware/sourceGuard'
 import { chatRoutes } from './routes/chat'
 import { geminiRoutes } from './routes/gemini'
+import { knowledgeRoutes } from './routes/knowledge'
+import { mcpRoutes } from './routes/mcp'
 import { messagesRoutes } from './routes/messages'
 import { modelsRoutes } from './routes/models'
 import { responsesRoutes } from './routes/responses'
@@ -27,7 +30,12 @@ const v1Routes = new Elysia({ prefix: '/v1' })
   .guard({
     as: 'scoped',
     beforeHandle: ({ bearer, headers, set, request }) => {
-      const failure = authorizeApiRequest(headers['x-api-key'], bearer)
+      // info 三方言凭据：Anthropic x-api-key > OpenAI Bearer > Gemini x-goog-api-key / ?key=
+      const googleApiKey =
+        headers['x-goog-api-key'] ??
+        new URL(request.url).searchParams.get('key') ??
+        undefined
+      const failure = authorizeApiRequest(headers['x-api-key'], bearer, googleApiKey)
       if (!failure) return undefined
       set.status = failure.status
       // info P2-8: 按请求路径 dialect 输出规范错误信封，兼容 Anthropic/OpenAI SDK 解析
@@ -38,6 +46,9 @@ const v1Routes = new Elysia({ prefix: '/v1' })
   .use(chatRoutes)
   .use(responsesRoutes)
   .use(modelsRoutes)
+  // info MCP 代理与知识库路由（外部 CLI 免配置挂载平台能力）
+  .use(mcpRoutes)
+  .use(knowledgeRoutes)
 
 /**
  * 构建 Elysia 应用。
@@ -54,6 +65,18 @@ export function buildApp() {
     )
     // 请求 ID 和时间戳
     .onRequest(({ request, set }) => {
+      // info 来源守卫：只接受回环 peer 与回环 Host（防局域网暴露 / DNS rebinding）
+      const sourceRejection = screenRequestSource(request)
+      if (sourceRejection) {
+        set.status = 403
+        return {
+          error: {
+            message: sourceRejection,
+            type: 'invalid_request_error',
+            code: 'forbidden',
+          },
+        }
+      }
       set.headers['x-request-id'] = uuidv4()
       // info P2-6: Content-Length 校验，超限拒绝 413（防止超大请求体拖垮网关）
       const contentLength = Number(request.headers.get('content-length'))

@@ -4,6 +4,12 @@ import { CodeCli } from '../../../../../shared/types/codeCli';
 import type { CliConfigWriteFile } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../configBuilders';
+import { parseDocument } from 'yaml';
+
+// info 解析 yaml 文本为文档（断言用）
+function parseYamlDocument(text: string) {
+  return parseDocument(text);
+}
 
 // info 从写文件联合类型中取出必填 content
 function contentOf(file: CliConfigWriteFile): string {
@@ -202,7 +208,8 @@ describe('buildConfigFiles', () => {
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
     expect(obj.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-opus-5 [1M]');
     expect(obj.env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME).toBe('Opus 5');
-    expect(obj.env.ANTHROPIC_MODEL).toBe('claude-sonnet-4'); // resolved 注入覆盖
+    // info 角色模型优先：已配置详细角色模型时主模型键让位，避免主模型覆盖角色模型
+    expect(obj.env.ANTHROPIC_MODEL).toBeUndefined();
   });
 
   it('claude 白名单 env 布尔开关写入字符串（启用保留、非法值剔除）', () => {
@@ -500,9 +507,8 @@ describe('buildConfigFiles', () => {
     expect(contentOf(files[1] as CliConfigWriteFile)).toContain('YUNA_HERMES_API_KEY=sk-hermes');
   });
 
-  // info 网关模式 config.yaml api_key 直填（非 env 引用）+ openai 兼容协议 /v1 保留
-  it('hermes 网关模式直填密钥，openai 协议 base_url 补 /v1', () => {
-    const files = buildConfigFiles({
+  // info 网关模式密钥统一写 env 引用（真实密钥落 .env）+ openai 兼容协议 /v1 保留
+  it('hermes 网关模式写 env 引用，openai 协议 base_url 补 /v1', () => {    const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
       providerName: 'openai',
       resolved: { apiKey: 'sk-x', baseUrl: 'https://gw.example.com', model: 'm-1' },
@@ -510,7 +516,11 @@ describe('buildConfigFiles', () => {
     });
     const configText = contentOf(files.find((f) => f.target === 'hermes-config') as CliConfigWriteFile);
     expect(configText).toContain('base_url: https://gw.example.com/v1');
-    expect(configText).toContain('api_key: sk-x');
+    // info config.yaml 只留 env 引用，明文密钥不落 yaml（清理侧据此识别受管段）
+    expect(configText).toContain('api_key: ${YUNA_HERMES_API_KEY}');
+    expect(configText).not.toContain('api_key: sk-x');
+    const envText = contentOf(files.find((f) => f.target === 'hermes-env') as CliConfigWriteFile);
+    expect(envText).toContain('YUNA_HERMES_API_KEY=sk-x');
 
     const files2 = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.HERMES]!,
@@ -540,6 +550,81 @@ describe('buildConfigFiles', () => {
     const envText = contentOf(files.find((f) => f.target === 'hermes-env') as CliConfigWriteFile);
     expect(envText).toContain('OTHER_VAR=keep');
     expect(envText).toContain('YUNA_HERMES_API_KEY=sk-h');
+  });
+
+  // info MiniMax Code：custom_provider 受管条目 + defaultModel 引用；anthropic 协议去版本段
+  it('minimax 生成 minimax-config（custom_provider + defaultModel，anthropic 协议）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!,
+      providerName: 'minimax',
+      apiProtocol: 'anthropic-messages',
+      resolved: { apiKey: 'sk-mm', baseUrl: 'https://api.example.com/v1', model: 'MiniMax-M2' },
+    });
+    expect(files).toHaveLength(1);
+    expect(files[0]?.target).toBe('minimax-config');
+    const parsed = parseYamlDocument(contentOf(files[0] as CliConfigWriteFile));
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax', 'api'])).toBe('anthropic-messages');
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax', 'name'])).toBe('minimax');
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax', 'options', 'apiKey'])).toBe('sk-mm');
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax', 'options', 'baseURL'])).toBe(
+      'https://api.example.com',
+    );
+    expect(parsed.toJS().custom_provider['yuna-minimax'].models).toEqual({ 'MiniMax-M2': {} });
+    expect(parsed.get('defaultModel')).toBe('custom_provider:yuna-minimax/MiniMax-M2');
+  });
+
+  // info openai 系协议：api 映射 + baseUrl 补 /v1
+  it('minimax 按供应商协议映射 api 并补齐 /v1', () => {
+    const responses = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!,
+      providerName: 'openai',
+      apiProtocol: 'openai-responses',
+      resolved: { apiKey: 'sk-a', baseUrl: 'https://api.example.com', model: 'gpt-5' },
+    });
+    const responsesDoc = parseYamlDocument(contentOf(responses[0] as CliConfigWriteFile));
+    expect(responsesDoc.getIn(['custom_provider', 'yuna-openai', 'api'])).toBe('openai-responses');
+    expect(responsesDoc.getIn(['custom_provider', 'yuna-openai', 'options', 'baseURL'])).toBe(
+      'https://api.example.com/v1',
+    );
+
+    const chat = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-b', baseUrl: 'https://api.example.com', model: 'gpt-4o' },
+    });
+    const chatDoc = parseYamlDocument(contentOf(chat[0] as CliConfigWriteFile));
+    expect(chatDoc.getIn(['custom_provider', 'yuna-openai', 'api'])).toBe('openai-completions');
+  });
+
+  // info 历史切换残留的受管条目被循环清理，用户自建供应商与注释保留
+  it('minimax 循环清理历史受管条目并保留用户自建供应商', () => {
+    const existingYaml = [
+      '# 用户注释保留',
+      'custom_provider:',
+      '  yuna-old-key:',
+      '    api: anthropic-messages',
+      '  my-own:',
+      '    api: openai-completions',
+      '    name: mine',
+      'defaultModel: custom_provider:yuna-old-key/old-model',
+      '',
+    ].join('\n');
+    const files = buildConfigFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!,
+        providerName: 'minimax',
+        apiProtocol: 'anthropic-messages',
+        resolved: { apiKey: 'sk-mm', baseUrl: 'https://api.example.com', model: 'MiniMax-M2' },
+      },
+      { 'minimax-config': existingYaml },
+    );
+    const text = contentOf(files[0] as CliConfigWriteFile);
+    expect(text).toContain('# 用户注释保留');
+    const parsed = parseYamlDocument(text);
+    expect(parsed.getIn(['custom_provider', 'yuna-old-key'])).toBeUndefined();
+    expect(parsed.getIn(['custom_provider', 'my-own', 'name'])).toBe('mine');
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax', 'api'])).toBe('anthropic-messages');
+    expect(parsed.get('defaultModel')).toBe('custom_provider:yuna-minimax/MiniMax-M2');
   });
 
   it('kimi max_context_size 优先模型目录 contextWindow', () => {
@@ -740,6 +825,54 @@ describe('clearConfigFiles', () => {
     for (const tool of [CodeCli.QODER_CLI, CodeCli.GITHUB_COPILOT_CLI]) {
       expect(clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[tool]!)).toEqual([]);
     }
+  });
+
+  // info MiniMax 清理：循环移除全部受管条目 + 指向它们的 defaultModel
+  it('minimax 清理受管 custom_provider 与 defaultModel，保留用户配置', () => {
+    const existingYaml = [
+      '# 用户注释保留',
+      'custom_provider:',
+      '  yuna-minimax:',
+      '    api: anthropic-messages',
+      '  my-own:',
+      '    name: mine',
+      'defaultModel: custom_provider:yuna-minimax/MiniMax-M2',
+      '',
+    ].join('\n');
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!, {
+      'minimax-config': existingYaml,
+    });
+    expect(files).toHaveLength(1);
+    const text = contentOf(files[0] as CliConfigWriteFile);
+    expect(text).toContain('# 用户注释保留');
+    const parsed = parseYamlDocument(text);
+    expect(parsed.getIn(['custom_provider', 'yuna-minimax'])).toBeUndefined();
+    expect(parsed.getIn(['custom_provider', 'my-own', 'name'])).toBe('mine');
+    expect(parsed.get('defaultModel')).toBeUndefined();
+  });
+
+  it('minimax defaultModel 指向用户自建供应商时保留', () => {
+    const existingYaml = [
+      'custom_provider:',
+      '  yuna-minimax:',
+      '    api: anthropic-messages',
+      '  my-own:',
+      '    name: mine',
+      'defaultModel: custom_provider:my-own/my-model',
+      '',
+    ].join('\n');
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!, {
+      'minimax-config': existingYaml,
+    });
+    const parsed = parseYamlDocument(contentOf(files[0] as CliConfigWriteFile));
+    expect(parsed.get('defaultModel')).toBe('custom_provider:my-own/my-model');
+  });
+
+  it('minimax 无受管条目时不产出写文件', () => {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!, {
+      'minimax-config': 'custom_provider:\n  my-own:\n    name: mine\n',
+    });
+    expect(files).toEqual([]);
   });
 });
 

@@ -5,7 +5,9 @@ import { spawn, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
+import { getHermesHome } from '../hermesHome';
+import { broadcastManagedToolStatus } from '../../../nodeServer/utils/managedToolStatusBroadcast';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Mutex } from 'async-mutex';
@@ -70,14 +72,32 @@ export function getHermesDashboardStatus(): HermesDashboardStatusResult {
 }
 
 /**
+ * 状态跃迁唯一入口：更新模块状态并广播到渲染层。
+ * 相同状态不重复广播（避免无意义刷新）；URL 变化时始终广播（运行态地址需即时可见）。
+ */
+function setStatus(
+  status: HermesDashboardStatusResult['status'],
+  url?: string,
+): void {
+  const statusChanged = currentStatus !== status;
+  const urlChanged = currentUrl !== url;
+  currentStatus = status;
+  currentUrl = url;
+  if (!statusChanged && !urlChanged) return;
+  broadcastManagedToolStatus('hermes-dashboard', {
+    status,
+    ...(url ? { url } : {}),
+  });
+}
+
+/**
  * 停止托管 Hermes Dashboard（取消进行中的启动，串行等待停止完成）
  */
 export async function stopHermesDashboard(): Promise<void> {
   for (const startup of startupAbortControllers) startup.abort();
   await operationMutex.runExclusive(async () => {
     await stopOwnedProcessLocked();
-    currentStatus = 'stopped';
-    currentUrl = undefined;
+    setStatus('stopped', undefined);
   });
 }
 
@@ -113,8 +133,7 @@ export async function startHermesDashboard(): Promise<HermesDashboardStartResult
         if (startupAbortController.signal.aborted) return cancelledResult();
 
         try {
-          currentStatus = 'starting';
-          currentUrl = undefined;
+          setStatus('starting', undefined);
           const runtime = await resolveRuntime();
           if (startupAbortController.signal.aborted) return cancelledResult();
           const port = await findAvailablePort();
@@ -130,13 +149,11 @@ export async function startHermesDashboard(): Promise<HermesDashboardStartResult
           ) {
             throw new Error('Hermes Dashboard 就绪后立即退出');
           }
-          currentStatus = 'running';
-          currentUrl = readyUrl;
+          setStatus('running', readyUrl);
           return { success: true, url: readyUrl };
         } catch (error) {
           await stopOwnedProcessLocked().catch(() => undefined);
-          currentStatus = 'error';
-          currentUrl = undefined;
+          setStatus('error', undefined);
           const message =
             error instanceof Error ? error.message : 'Hermes Dashboard 启动失败';
           return {
@@ -195,7 +212,7 @@ async function findAvailablePort(): Promise<number> {
 }
 
 // info 拉起 hermes dashboard 子进程（环境注入 + 就绪健康检查）
-function spawnAndWaitForReady(
+async function spawnAndWaitForReady(
   runtime: HermesRuntime,
   port: number,
   signal: AbortSignal,
@@ -213,12 +230,21 @@ function spawnAndWaitForReady(
   env.PATH = [shimsDir, miseBinDir, process.env.PATH ?? '']
     .filter(Boolean)
     .join(process.platform === 'win32' ? ';' : ':');
+  // info HERMES_HOME 与配置写盘保持一致：Dashboard 必须读同一份配置，否则改了配置却看不到效果
+  const hermesHome = await getHermesHome();
+  env.HERMES_HOME = hermesHome;
+  // info home 目录可能尚未创建（首次使用且未写过配置）：spawn 的 cwd 不存在会直接 ENOENT 失败
+  try {
+    await mkdir(hermesHome, { recursive: true });
+  } catch {
+    // info 目录创建失败不阻断启动：交由 spawn 报错，错误信息更贴近真实原因
+  }
 
   const spawned = spawn(
     runtime.path,
     ['dashboard', '--host', '127.0.0.1', '--port', String(port), '--no-open'],
     {
-      cwd: homedir(),
+      cwd: hermesHome,
       env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -231,7 +257,7 @@ function spawnAndWaitForReady(
   spawned.once('close', handleTermination);
   spawned.on('error', () => {
     if (childProcess === spawned && currentStatus === 'running')
-      currentStatus = 'error';
+      setStatus('error', undefined);
     // 启动失败细节经 waitForReady 的 error 监听捕获，此处不重复上报
   });
 
@@ -248,14 +274,13 @@ function spawnAndWaitForReady(
 function handleChildTermination(terminated: ChildProcess): void {
   if (childProcess !== terminated) return;
   childProcess = null;
-  currentUrl = undefined;
   if (stoppingChild === terminated) {
     stoppingChild = null;
-    currentStatus = 'stopped';
+    setStatus('stopped', undefined);
     return;
   }
   if (currentStatus === 'starting' || currentStatus === 'running') {
-    currentStatus = 'error';
+    setStatus('error', undefined);
   }
 }
 

@@ -112,10 +112,14 @@ maybe('电脑操作实机验收', () => {
 		return client.call(input);
 	}
 
+	/** 调用链结果（失败时携带 __error 字段，便于断言已知的原生失败） */
+	type CallChainResult = Record<string, unknown> & { __error?: string };
+
 	/** 调用方法链（错误以 __error 字段返回，便于断言已知的原生失败） */
-	async function callChain(chain: unknown[]): Promise<unknown> {
+	async function callChain(chain: unknown[]): Promise<CallChainResult> {
 		try {
-			return await callComputer({ action: 'call', chain });
+			// info 桌面能力返回值为对象契约，统一收窄为可断言的结果形状
+			return (await callComputer({ action: 'call', chain })) as CallChainResult;
 		} catch (error) {
 			return { __error: error instanceof Error ? error.message : String(error) };
 		}

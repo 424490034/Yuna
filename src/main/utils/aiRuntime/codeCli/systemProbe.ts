@@ -3,7 +3,7 @@
 import { resolve } from 'node:path';
 import { aiLogger } from '../../logger';
 import { getRuntimeBinDir } from '../../binary/binaryEnv';
-import { findCommandInShellEnv, getShellEnv, refreshShellEnv } from '../mcp/transport';
+import { findCommandInShellEnv, getShellEnv, refreshShellEnv } from '../../shellEnv';
 
 // info 进程级缓存：executable -> 系统路径 | null（声明式缓存本次会话探测结果）
 const SYSTEM_PROBE_CACHE = new Map<string, string | null>();

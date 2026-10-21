@@ -11,6 +11,7 @@ import {
   type CliConfigWriteFile,
   type CodeCli,
 } from '../../../../shared/types/codeCli';
+import { getHermesHome } from './hermesHome';
 
 // info 配置文件携带凭证，仅属主可读写
 const CLI_CONFIG_FILE_MODE = 0o600;
@@ -21,10 +22,17 @@ interface FileSnapshot {
   previousContent: string
 }
 
-/** 将 target 解析为绝对路径（~/ 前缀按系统 home 展开） */
-function resolveTargetPath(target: CliConfigTarget): string {
-  const specPath = CLI_CONFIG_FILE_SPECS[target].path;
-  return join(homedir(), specPath.replace(/^~[/\\]/, ''));
+/**
+ * 将 target 解析为绝对路径：
+ * - 默认按系统 home 展开 ~/ 前缀
+ * - pathBase 为 hermes-home 时按运行时解析的 Hermes home 展开（HERMES_HOME 优先）
+ */
+async function resolveTargetPath(target: CliConfigTarget): Promise<string> {
+  const spec = CLI_CONFIG_FILE_SPECS[target];
+  if (spec.pathBase === 'hermes-home') {
+    return join(await getHermesHome(), spec.path);
+  }
+  return join(homedir(), spec.path.replace(/^~[/\\]/, ''));
 }
 
 /** 读取文件内容，不存在返回 null */
@@ -79,7 +87,7 @@ export async function writeConfigFiles(
   const snapshots: FileSnapshot[] = [];
   try {
     for (const file of files) {
-      const absPath = resolveTargetPath(file.target);
+      const absPath = await resolveTargetPath(file.target);
       const previousContent = await readOrNull(absPath);
       snapshots.push({ absPath, existed: previousContent !== null, previousContent: previousContent ?? '' });
       if ('delete' in file) {
@@ -112,7 +120,7 @@ export async function writeConfigFiles(
 
 /** 读取单个配置文件内容（不存在返回 null） */
 export async function readConfigFile(target: CliConfigTarget): Promise<string | null> {
-  return readOrNull(resolveTargetPath(target));
+  return readOrNull(await resolveTargetPath(target));
 }
 
 /** 批量读取配置文件（仅收集存在的文件） */
@@ -129,5 +137,6 @@ export async function readAllConfigFiles(
 
 /** 删除配置文件（不存在时静默成功） */
 export async function deleteConfigFile(target: CliConfigTarget): Promise<void> {
-  await fs.unlink(resolveTargetPath(target)).catch(() => undefined);
+  const absPath = await resolveTargetPath(target);
+  await fs.unlink(absPath).catch(() => undefined);
 }

@@ -1,4 +1,4 @@
-﻿// info 编码 CLI 工具预设定义
+// info 编码 CLI 工具预设定义
 // info 可执行文件名、npm 包和模型协议的单一事实来源
 
 import { CodeCli, CodeCliToolPreset } from '../../types/codeCli';
@@ -21,13 +21,16 @@ function defineCodeCliTool(definition: CodeCliToolDefinition): Readonly<CodeCliT
     ...rest,
     miseTool: extras ? `${packageTool}[extras=${extras}]` : packageTool,
     ...(acp ? { acp: acpMiseTool ? { ...acp, acpMiseTool } : acp } : {}),
+    // info 技能命名空间由工具 id 派生：卸载侧据此校验归属，避免误删用户自建同名技能
+    ...(rest.skillFolderName ? { skillNamespace: `code-cli:${rest.id}` as const } : {}),
   });
 }
 
-// info 11 个编码 CLI 工具（不含 OpenClaw，qoder/copilot 为 provider-less 登录型，hermes 为 pipx Python 工具）
+// info 12 个编码 CLI 工具（不含 OpenClaw，qoder/copilot 为 provider-less 登录型，hermes 为 pipx Python 工具）
 export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   defineCodeCliTool({
     id: CodeCli.CLAUDE_CODE,
+    skillFolderName: 'code-mate-claude-code',
     name: 'Claude Code',
     description: 'Anthropic 官方终端编码代理',
     executable: 'claude',
@@ -57,6 +60,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     }),
   defineCodeCliTool({
     id: CodeCli.OPENAI_CODEX,
+    skillFolderName: 'code-mate-codex',
     name: 'OpenAI Codex',
     description: 'OpenAI 官方终端编码代理',
     executable: 'codex',
@@ -85,6 +89,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
   defineCodeCliTool({
     id: CodeCli.OPEN_CODE,
+    skillFolderName: 'code-mate-opencode',
     name: 'OpenCode',
     description: '开源终端编码代理',
     executable: 'opencode',
@@ -108,6 +113,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     }),
   defineCodeCliTool({
     id: CodeCli.ANTIGRAVITY_CLI,
+    skillFolderName: 'code-mate-antigravity',
     name: 'Antigravity CLI',
     description: 'Google 官方终端编码代理（Gemini CLI 后继版本）',
     executable: 'agy',
@@ -166,6 +172,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
   defineCodeCliTool({
     id: CodeCli.QODER_CLI,
+    skillFolderName: 'code-mate-qoder',
     name: 'Qoder CLI',
     description: 'Qoder 终端编码代理',
     executable: 'qoderclicn',
@@ -177,6 +184,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
   defineCodeCliTool({
     id: CodeCli.GITHUB_COPILOT_CLI,
+    skillFolderName: 'code-mate-github-copilot',
     name: 'GitHub Copilot CLI',
     description: 'GitHub Copilot 终端编码代理',
     executable: 'copilot',
@@ -246,6 +254,19 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
     },
   }),
   defineCodeCliTool({
+    id: CodeCli.MINIMAX_CODE,
+    skillFolderName: 'code-mate-minimax-code',
+    name: 'MiniMax Code',
+    description: 'MiniMax 终端编码代理',
+    executable: 'mcode',
+    packageName: '@minimax-ai/code',
+    install: 'npm',
+    modelProtocol: 'chat',
+    launchKind: 'terminal',
+    // info 可选依赖 better-sqlite3 需源码编译；该包自身 postinstall 校验原生安装
+    npmAllowBuilds: ['@minimax-ai/code', 'better-sqlite3'],
+  }),
+  defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,
     name: 'DeepSeek Harness',
     description: 'DeepSeek 官方 Web 托管编码代理（DSH）',
@@ -265,8 +286,11 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
 ];
 
 // info 按工具 id 索引的 preset 映射（OpenClaw 无 preset，走网关快捷卡片链路，故为 Partial）
+// info 采用无原型对象：Object.fromEntries 产出的对象继承 Object.prototype，
+// info 自定义工具名（constructor/toString 等继承属性名）会被误判为内置预设
 export const CODE_CLI_TOOL_PRESET_MAP: Partial<Record<CodeCli, CodeCliToolPreset>> = Object.freeze(
-  Object.fromEntries(CODE_CLI_TOOL_PRESETS.map((preset) => [preset.id, preset])) as Partial<
-    Record<CodeCli, CodeCliToolPreset>
-  >,
+  Object.assign(
+    Object.create(null) as Partial<Record<CodeCli, CodeCliToolPreset>>,
+    Object.fromEntries(CODE_CLI_TOOL_PRESETS.map((preset) => [preset.id, preset])),
+  ) as Partial<Record<CodeCli, CodeCliToolPreset>>,
 );

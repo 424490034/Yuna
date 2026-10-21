@@ -12,6 +12,7 @@ import {
   withoutTrailingApiVersion,
 } from '../configRender';
 import { sanitizeClaudeConfigBlob } from '../sanitize';
+import { hasClaudeRoleModels } from '../claudeModels';
 import { mergeMcpServers } from './mcp';
 import type { BuildConfigContext, ExistingContent } from './context';
 import type { CliConfigWriteFile } from './context';
@@ -32,7 +33,10 @@ export function buildClaudeFiles(
   if (resolved.baseUrl)
     envBlock.ANTHROPIC_BASE_URL = withoutTrailingApiVersion(resolved.baseUrl);
   if (resolved.apiKey) envBlock.ANTHROPIC_AUTH_TOKEN = resolved.apiKey;
-  if (resolved.model) envBlock.ANTHROPIC_MODEL = resolved.model;
+  // info 角色模型优先：已配置详细角色模型时主模型键让位，否则主模型会覆盖角色模型使角色配置失效
+  const hasRoleModels = hasClaudeRoleModels(ctx.configBlob);
+  if (resolved.model && !hasRoleModels)
+    envBlock.ANTHROPIC_MODEL = resolved.model;
 
   const base = parseJson(existing['claude-settings'] ?? '{}');
   const existingEnv = asRecord(base.env);

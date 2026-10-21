@@ -12,6 +12,7 @@ import type {
   ResolvedProviderConfig,
 } from '../../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/codeCliTools';
+import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 import {
   buildConfigFiles,
   validateExistingConfigsParseable,
@@ -215,7 +216,18 @@ export async function writeConfigFilesHandler({
     }
     apiKeyValue = gatewayRuntime.apiKey;
     baseUrlValue = gatewayRuntime.baseUrl;
-    modelValue = modelValue ? `${providerId}:${modelValue}` : '';
+    // info 网关地址走统一格式化函数：供应商标识含冒号时直接报错，
+    // info 避免产出 "a:b:model" 这类无法回拆的地址（写盘成功但网关解析到错误供应商）
+    try {
+      modelValue = modelValue ? formatGatewayModelId(providerId, modelValue) : '';
+    } catch (error) {
+      return {
+        data: {
+          success: false,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
     apiProtocol = provider.apiProtocol;
   } else if (providerId && !directProvider) {
     // info 空 key 路径已缓存 provider 时直接复用，避免重复解析

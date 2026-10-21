@@ -83,10 +83,13 @@ export function hasClaudeOneMMarker(value: string): boolean {
   return value.trimEnd().toLowerCase().endsWith(ONE_M_MARKER.toLowerCase());
 }
 
-/** 设置/移除模型值的 1M marker 后缀 */
+/**
+ * 设置/移除模型值的 1M marker 后缀。
+ * marker 追加时不含分隔空格：CLI 只剥离 bracket token，带空格会在模型 id 尾部残留空格导致寻址失败。
+ */
 export function setClaudeOneMMarker(value: string, enabled: boolean): string {
   const base = stripClaudeOneMMarker(value).trim();
-  return enabled ? `${base} ${ONE_M_MARKER}` : base;
+  return enabled ? `${base}${ONE_M_MARKER}` : base;
 }
 
 /** 配置是否已配置任意详细角色模型（subagent 独立键不计入） */

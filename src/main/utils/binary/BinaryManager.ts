@@ -22,6 +22,7 @@ import type { CodeCliToolPreset } from '../../../shared/types/codeCli';
 import { installedRuntimeDependents } from './binaryDeps';
 import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
+import { addNpmAllowBuildsOption } from './miseAllowBuilds';
 import { findRunningPids } from './processLock';
 import {
   MISE_NODE_VERSION,
@@ -556,7 +557,12 @@ class BinaryManagerClass {
           }
           const runtimeArgs =
             !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-          const spec = `${def.tool}@${requested}`;
+          // info npm 生命周期脚本白名单随 spec 传递：白名单外的包安装仍成功但跳过构建脚本
+          const toolSpec = addNpmAllowBuildsOption(
+            def.tool,
+            def.preset?.npmAllowBuilds,
+          );
+          const spec = `${toolSpec}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
             {
@@ -721,7 +727,12 @@ class BinaryManagerClass {
           }
           const runtimeArgs =
             !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-          const spec = `${def.tool}@${requested}`;
+          // info npm 生命周期脚本白名单随 spec 传递：白名单外的包安装仍成功但跳过构建脚本
+          const toolSpec = addNpmAllowBuildsOption(
+            def.tool,
+            def.preset?.npmAllowBuilds,
+          );
+          const spec = `${toolSpec}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
             {

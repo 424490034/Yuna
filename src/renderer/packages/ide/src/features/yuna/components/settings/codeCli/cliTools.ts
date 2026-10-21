@@ -1,5 +1,5 @@
 // info 编码 CLI 工具常量定义
-// info 11 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为产品名原文，图标使用 @lobehub/icons 品牌图标
+// info 12 个工具（含 OpenClaw 快捷卡片，不走二进制安装链路），label 为产品名原文，图标使用 @lobehub/icons 品牌图标
 import {
   ClaudeCode,
   Codex,
@@ -13,6 +13,7 @@ import {
   DeepSeek,
   OpenClaw,
   HermesAgent,
+  Minimax,
 } from '@lobehub/icons';
 import { ToolOutlined } from '@ant-design/icons';
 import {
@@ -40,10 +41,11 @@ export const CLI_TOOL_IDS: readonly string[] = [
   CodeCli.GITHUB_COPILOT_CLI,
   CodeCli.PI,
   CodeCli.HERMES,
+  CodeCli.MINIMAX_CODE,
   CodeCli.DEEPSEEK_HARNESS,
 ];
 
-// info 12 个工具选项（value / 中文 label / 图标）
+// info 13 个工具选项（value / 中文 label / 图标）
 export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.CLAUDE_CODE, label: 'Claude Code', icon: ClaudeCode },
   { value: CodeCli.OPENAI_CODEX, label: 'OpenAI Codex', icon: Codex },
@@ -63,6 +65,7 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
   },
   { value: CodeCli.PI, label: 'Pi', icon: Pi },
   { value: CodeCli.HERMES, label: 'Hermes', icon: HermesAgent },
+  { value: CodeCli.MINIMAX_CODE, label: 'MiniMax Code', icon: Minimax },
   {
     value: CodeCli.DEEPSEEK_HARNESS,
     label: 'DeepSeek Harness',
@@ -91,6 +94,7 @@ export const CLI_TOOL_PROTOCOL_REQUIREMENT: Record<string, string> = {
   [CodeCli.KIMI_CODE]: 'settings.codeCli.protocol.kimiCode',
   [CodeCli.PI]: 'settings.codeCli.protocol.pi',
   [CodeCli.HERMES]: 'settings.codeCli.protocol.hermes',
+  [CodeCli.MINIMAX_CODE]: 'settings.codeCli.protocol.minimaxCode',
   [CodeCli.DEEPSEEK_HARNESS]: 'settings.codeCli.protocol.deepseekHarness',
 };
 
@@ -168,6 +172,9 @@ export const CLI_TOOL_PROVIDER_MAP: Record<
         (hasAnthropic(p) || hasOpenAILike(p)) &&
         (p.authMode === 'api_key' || p.authMode === 'local'),
     ),
+  // info MiniMax Code：anthropic / openai 兼容端点（可注入凭据）
+  [CodeCli.MINIMAX_CODE]: (providers) =>
+    providers.filter((p) => hasAnthropic(p) || hasOpenAILike(p)),
   // info OpenClaw：gateway 由独立服务管理，不接入供应商列表
   [CodeCli.OPENCLAW]: () => [],
 };

@@ -24,6 +24,7 @@ import {
   buildConnectionComparison,
 } from './connectionAudit';
 import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
+import { resolveMinimaxApi } from '../../../../aiRuntime/codeCli/configBuilders/minimax';
 
 // info 判定网关配置记录里的底层供应商 id（config.gatewayProviderId 为字符串时有效）
 function readGatewayProviderId(
@@ -137,6 +138,11 @@ function normalizeExpectedBaseUrl(
     case 'opencode':
       // info openai 系写盘：formatApiHost 补 /v1（已含版本段原样）
       return formatApiHost(raw);
+    case 'minimax-code':
+      // info MiniMax 写盘按 api 类型归一化：anthropic 去版本段，其余补 /v1（与 builder 同源）
+      return resolveMinimaxApi(resolved.apiProtocol) === 'anthropic-messages'
+        ? withoutTrailingApiVersion(formatApiHost(raw, false))
+        : formatApiHost(raw);
     case 'pi': {
       // info pi 写盘：按 api 类型归一化（google 补 /v1beta、openai 补 /v1、anthropic 裸 host）
       const api = piApiName(resolved.apiProtocol);
