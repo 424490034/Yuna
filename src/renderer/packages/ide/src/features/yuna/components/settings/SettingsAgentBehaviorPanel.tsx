@@ -436,6 +436,36 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				</div>
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.ptyChannelTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.ptyChannelDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.ptyChannelEnabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.ptyChannelEnabled !== false}
+						onClick={() => patch({ ptyChannelEnabled: v.ptyChannelEnabled === false })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundCommandTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundCommandDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.backgroundCommandEnabled !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.backgroundCommandEnabled !== false}
+						onClick={() => patch({ backgroundCommandEnabled: v.backgroundCommandEnabled === false })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.xdevToolsDesc')}</p>
 					</div>

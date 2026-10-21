@@ -24,6 +24,11 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
   // info 提示缓存 TTL（short=5m；long=1h，需端点支持 extended-cache-ttl）
   { id: 'agent.promptCacheTtl', type: 'enum', default: 'short', enumValues: ['short', 'long'], description: '提示缓存 TTL' },
+  // info 命令执行通道能力开关（关闭时对应参数不暴露给模型）
+  { id: 'agent.ptyChannelEnabled', type: 'boolean', default: true, description: 'pty 通道能力' },
+  { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },
+  // info 命令截止时间全局上限（秒；0 = 无全局上限，先封顶再套单工具上下界）
+  { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）

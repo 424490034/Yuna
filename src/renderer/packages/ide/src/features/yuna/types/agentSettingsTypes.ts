@@ -178,6 +178,10 @@ export type AgentCustomization = {
 	mistakeLimitEnabled?: boolean;
 	/** 省略 subagent_type 时 Agent 后台运行，默认 false */
 	backgroundForkAgent?: boolean;
+	/** pty 通道能力（关闭时 run_command 不暴露 pty 参数），默认 true */
+	ptyChannelEnabled?: boolean;
+	/** 后台化命令能力（关闭时 run_command 不暴露 async 参数），默认 true */
+	backgroundCommandEnabled?: boolean;
 	/** xd:// 工具设备传输开关（discoverable 工具经 read/write 承载），默认 true；关闭退回顶层内联 */
 	xdevTools?: boolean;
 	/** xd:// 挂载设备文档模式，默认 catalog（单行目录）；inline 内联全文，builtins 仅内建内联 */
@@ -232,6 +236,9 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	maxConsecutiveMistakes: 5,
 	mistakeLimitEnabled: true,
 	backgroundForkAgent: false,
+	// info 命令执行通道能力默认开启，用户可在「智能体行为」关闭
+	ptyChannelEnabled: true,
+	backgroundCommandEnabled: true,
 	// info xd:// 传输默认开启，文档默认单行目录模式
 	xdevTools: true,
 	xdevDocs: 'catalog',

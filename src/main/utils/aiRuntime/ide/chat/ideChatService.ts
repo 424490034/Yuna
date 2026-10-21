@@ -464,6 +464,28 @@ import {
   detectWindowsPosixShell,
   TailBuffer,
 } from './shellCommandCore';
+// info 命令执行通道：通道判定与超时契约
+import {
+  formatTimeoutClampNotice,
+  resolveCommandTimeoutSec,
+  resolveExecChannel,
+} from './execChannelCore';
+// info 命令执行通道：工作目录解析与前导 cd 归一
+import { resolveEffectiveCommand } from './workspaceCwdCore';
+// info run_command 输入 schema 构建（能力门控下参数不暴露）
+import { buildRunCommandInputSchema, type RunCommandInput } from './runCommandSchemaCore';
+// info 终端通道输出净化：ANSI 控制序列剥离
+import { stripAnsiControlSequences } from '../terminal/ansiStripCore';
+// info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
+import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
+// info 会话内执行：完成探针、串行队列
+import { detectShellFamily } from '../terminal/terminalCommandRunnerCore';
+import {
+  createInSessionQueue,
+  runInSession,
+  type InSessionQueue,
+  type TerminalSessionAdapter,
+} from '../terminal/terminalInSessionRunner';
 import {
   resolveTrustedWindowsCmdExe,
   resolveTrustedWindowsSystemTool,
@@ -699,12 +721,27 @@ import {
   type InteractionSafetySettings,
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
+// info 设置注册表：能力开关缺省值单一真源
+import { lookupSetting } from '../settings/settingsRegistryCore';
 
 /**
  * 门决策超时（毫秒）：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟。
  * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
  */
 const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
+
+/** 会话内执行队列（按会话 id 复用，保证同会话串行） */
+const inSessionQueues = new Map<string, InSessionQueue>();
+
+/** 取会话内执行队列（不存在则创建） */
+function getInSessionQueue(sessionId: string): InSessionQueue {
+  let queue = inSessionQueues.get(sessionId);
+  if (!queue) {
+    queue = createInSessionQueue();
+    inSessionQueues.set(sessionId, queue);
+  }
+  return queue;
+}
 
 /**
  * 首包预警决策窗（毫秒）：env YUNA_FIRST_CHUNK_GATE_TIMEOUT_MS 覆盖，默认 60s。
@@ -2537,6 +2574,36 @@ export function readIdeSettingsRootSnapshot(): Record<string, unknown> {
 }
 
 /**
+ * 读取命令执行通道能力开关（pty 通道 / 后台化命令）。
+ * 语义：未设置时默认开启（设置注册表默认值为准）；显式 false 时关闭。
+ */
+export function readExecChannelCapabilities(): { ptyEnabled: boolean; backgroundEnabled: boolean } {
+  const snapshot = readAgentSettingsSnapshot();
+  const ptyDefault = (lookupSetting('agent.ptyChannelEnabled')?.default as boolean | undefined) ?? true;
+  const backgroundDefault =
+    (lookupSetting('agent.backgroundCommandEnabled')?.default as boolean | undefined) ?? true;
+  return {
+    ptyEnabled: typeof snapshot.ptyChannelEnabled === 'boolean' ? snapshot.ptyChannelEnabled : ptyDefault,
+    backgroundEnabled:
+      typeof snapshot.backgroundCommandEnabled === 'boolean'
+        ? snapshot.backgroundCommandEnabled
+        : backgroundDefault,
+  };
+}
+
+/**
+ * 读取命令截止时间的全局上限（秒）。
+ * 语义：未设置或非正数表示无全局上限（仅套用单工具上下界）。
+ */
+export function readGlobalMaxTimeoutSec(): number {
+  const raw = readAgentSettingsSnapshot().maxCommandTimeoutSec;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return 0;
+  }
+  return Math.floor(raw);
+}
+
+/**
  * 读取通用续跑设置（agent.autoContinuation；未设置默认开启 + 3 轮）。
  * 导出供 chatRpc 续跑守卫链消费。
  */
@@ -3507,6 +3574,10 @@ interface IdeToolDefFingerprintInput {
   extraReadableRoots?: string[];
   /** 提示词覆盖映射（定义描述文本可能被覆盖） */
   promptOverrides: unknown;
+  /** pty 通道能力开关（关闭时 run_command 不暴露 pty 参数） */
+  ptyChannelEnabled: boolean;
+  /** 后台化命令能力开关（关闭时 run_command 不暴露 async 参数） */
+  backgroundCommandEnabled: boolean;
 }
 
 /**
@@ -3526,6 +3597,8 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     (input.writableExtraRoots ?? []).join('\u0001'),
     (input.extraReadableRoots ?? []).join('\u0001'),
     input.promptOverrides,
+    input.ptyChannelEnabled ? 1 : 0,
+    input.backgroundCommandEnabled ? 1 : 0,
   ]);
 }
 
@@ -3576,6 +3649,8 @@ export async function buildIdeToolSet(
     // info 定义层缓存（线程×指纹，omp createTools 每会话构建一次的等价映射）：
     // info description/inputSchema 按指纹缓存跨轮复用（护 provider 前缀缓存字节稳定）；
     // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
+    // info 能力开关影响 run_command 的参数集合（能力关闭时对应参数不暴露），必须进指纹
+    const execCapabilities = readExecChannelCapabilities();
     const toolDefs = getThreadIdeToolDefCache(
       threadId ?? '',
       buildIdeToolDefFingerprint({
@@ -3589,6 +3664,8 @@ export async function buildIdeToolSet(
         writableExtraRoots,
         extraReadableRoots,
         promptOverrides: readPromptOverrides(),
+        ptyChannelEnabled: execCapabilities.ptyEnabled,
+        backgroundCommandEnabled: execCapabilities.backgroundEnabled,
       }),
     );
     set['memory_read'] = aiTool({
@@ -4455,33 +4532,37 @@ export async function buildIdeToolSet(
         description:
           'Execute a shell command in the workspace (read/build/test operations like git status, npm test, tsc). ' +
           'On Windows prefers Git Bash (POSIX syntax); falls back to cmd. ' +
+          'Run ONE fact command per call (pipelines are fine); complex scripts, heredocs and command substitution belong to a dedicated tool. ' +
           'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
           'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
           'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
+          'Use the cwd parameter for the working directory instead of a leading `cd` inside the command. ' +
           'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
-          'the full result is delivered as a new message when done — do not re-run it. Pass async:true to background immediately. ' +
+          'the full result is delivered as a new message when done — do not re-run it and do not poll for it. ' +
+          'Pass async:true to background immediately; a backgrounded command has no deadline of its own. ' +
+          (execCapabilities.ptyEnabled
+            ? 'Pass pty:true for long-lived or interactive commands: it runs in a persistent terminal session and returns the session id immediately; ' +
+              'read more output with terminal read, send input with terminal write, and stop it with terminal close. ' +
+              'A pty session survives a conversation rewrite. '
+            : '') +
+          'timeout bounds the command deadline in seconds (1-3600, default 300; 0 means no deadline); ' +
+          'out-of-range values are clamped and the clamp is reported back. ' +
+          'Truncated output points at a file you can read for the full text. ' +
           'Requires user approval before each execution.' +
           // info 多根工作区：cwd 固定主项目根，操作参考项目需命令内 cd（参考根列表呈现）
           (renderReferenceRootsHint(referenceRoots)
             ? ' The working directory is the MAIN project root; to operate on a reference project, cd into its absolute path within the command.'
             : ''),
-        inputSchema: z.object({
-          command: z.string().min(1).describe('Shell command to execute'),
-          timeoutMs: z
-            .number()
-            .optional()
-            .describe(`Timeout in ms (default 120000, max 600000; foreground waiting only)`),
-          async: z
-            .boolean()
-            .optional()
-            .describe('Background immediately without foreground waiting'),
-        }),
+        inputSchema: buildRunCommandInputSchema(execCapabilities),
       })),
-      execute: async (input: {
-        command: string;
-        timeoutMs?: number;
-        async?: boolean;
-      }): Promise<string> => {
+      execute: async (input: RunCommandInput): Promise<string> => {
+        // info 能力关闭时显式传入被拒绝（不静默忽略）
+        if (!execCapabilities.ptyEnabled && input.pty !== undefined) {
+          return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
+        }
+        if (!execCapabilities.backgroundEnabled && input.async !== undefined) {
+          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
+        }
         const guard = checkCommandSideEffects(input.command);
         if (guard) {
           return `error: ${guard}`;
@@ -4530,7 +4611,49 @@ export async function buildIdeToolSet(
             return `error: ${effectiveGate.reason ?? gate.reason ?? '用户未批准此次命令执行。'}`;
           }
         }
-        const timeoutMs = clampCommandTimeout(input.timeoutMs);
+        // info 超时契约：单位秒、区间 1-3600、缺省 300、0 表示不设截止时间；超界钳制并回显
+        const timeoutResolution = resolveCommandTimeoutSec(input.timeout, readGlobalMaxTimeoutSec());
+        const timeoutSec = timeoutResolution.deadlineSec;
+        const timeoutMs = timeoutSec === null ? null : timeoutSec * 1000;
+        const timeoutNotice = formatTimeoutClampNotice(timeoutResolution);
+        // info 通道判定：pty 优先于后台化请求
+        const channel = resolveExecChannel({ pty: input.pty, async: input.async });
+        // info 工作目录解析：显式 cwd 优先；未给时对前导 `cd X &&` 做兜底归一（仅工作区内且存在时生效）
+        let effectiveCwd: string;
+        let effectiveCommand = input.command;
+        try {
+          const plan = resolveEffectiveCommand({
+            command: input.command,
+            cwd: input.cwd,
+            workspaceRoot,
+          });
+          effectiveCwd = plan.cwd;
+          effectiveCommand = plan.command;
+        } catch (err) {
+          return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        // info pty 通道：命令在持久终端会话中执行，立即交出会话标识（不等命令完成）
+        // info 位于审批门之后：与一次性命令同一套审批门（危险模式检测 + 交互确认）
+        if (channel === 'pty') {
+          const svc = await import('../terminal/terminalSessionService');
+          // info pty 会话不可用时降级为普通执行并明确告知（不因终端缺失阻断本次调用）
+          const session = svc.createTerminalSession({
+            cwd: effectiveCwd,
+            origin: 'agent',
+            ownerWinId: interaction?.yunaWinId ?? null,
+          });
+          if (!session) {
+            return 'error: pty channel unavailable in this environment; ran without a terminal';
+          }
+          svc.writeTerminalLine(session.id, effectiveCommand);
+          const slice = svc.getTerminalBuffer(session.id, 4096);
+          return (
+            `session_id=${session.id}\n` +
+            '(the command is running in a persistent terminal session; read more output with terminal read ' +
+            'and send input with terminal write; close it with terminal close)\n---\n' +
+            `${stripAnsiControlSequences(slice?.content ?? '')}`
+          );
+        }
         // info shell 副作用快照钩子（命令造成的文件变化纳入审阅与回滚体系）
         // info 执行前仅捕获脏状态到内存（内容缓存），执行后对内容实际变化文件统一登记快照
         const snapshotHookActive = Boolean(threadId && workspaceRoot);
@@ -4551,9 +4674,9 @@ export async function buildIdeToolSet(
         const shellArgs = isWin
           ? winBash
             ? //info -l login shell：加载用户 profile，nvm/自定义 PATH 可用
-              ['-lc', input.command]
-            : ['/d', '/s', '/c', input.command]
-          : ['-c', input.command];
+              ['-lc', effectiveCommand]
+            : ['/d', '/s', '/c', effectiveCommand]
+          : ['-c', effectiveCommand];
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
         // info abortSignal 挂 kill 监听（用户中止→杀进程树）；withTimeout=false 用于后台任务（无超时上限）
         const startCommandProcess = (
@@ -4574,7 +4697,7 @@ export async function buildIdeToolSet(
           const promise = new Promise<string>((resolve) => {
             // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
             const child = spawn(shellCommand, shellArgs, {
-              cwd: workspaceRoot,
+              cwd: effectiveCwd,
               env: process.env,
               windowsHide: true,
               ...(process.platform !== 'win32' ? { detached: true } : {}),
@@ -4646,7 +4769,8 @@ export async function buildIdeToolSet(
                 resolve(truncateCommandOutput(result) + spillNotice);
               });
             };
-            if (withTimeout) {
+            // info 超时截止：无截止时间（timeoutMs 为 null）时不装计时器
+            if (withTimeout && timeoutMs !== null) {
               const timer = setTimeout(() => {
                 onAbortKill();
                 // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
@@ -4691,16 +4815,19 @@ export async function buildIdeToolSet(
         // 捕获非空 threadId 供后续注册使用
         const jobThreadId: string | null = threadId ?? null;
         const jobManager = jobThreadId ? getIdeAsyncJobManager() : null;
+        // info 钳制回显前置（未钳制时为空串）
+        const withNotice = (text: string): string => (timeoutNotice ? `${timeoutNotice}\n${text}` : text);
         if (!jobManager || !jobManager.hasRunningCapacity() || !jobThreadId) {
-          return startCommandProcess(interaction?.signal, true).promise;
+          return startCommandProcess(interaction?.signal, true).promise.then(withNotice);
         }
         // info 显式 async 参数立即转后台；否则按阈值前台等待（受工具超时预算约束，防临界抖动）
+        // info 无截止时间（timeoutMs 为 null）时前台等待只受自动转后台阈值约束
         const waitMs =
           input.async === true
             ? 0
             : resolveAutoBackgroundWaitMs(
                 getAutoBackgroundThresholdMs(),
-                timeoutMs,
+                timeoutMs ?? undefined,
               );
         // info steer 信号：等待期用户消息到来时立即转后台
         const steerSignal = interaction
@@ -4715,7 +4842,7 @@ export async function buildIdeToolSet(
         );
         if (typeof settlement === 'string') {
           // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）
-          return settlement;
+          return withNotice(settlement);
         }
         if (settlement.kind === 'aborted') {
           started.kill();
@@ -4725,10 +4852,10 @@ export async function buildIdeToolSet(
         started.cancelTimeout();
         // info 常驻服务识别（启发式）：dev server / watcher 永不自退，按常驻语义登记，
         // info 否则它会永久占住「等后台任务」标记与队列出队齐活判定
-        const persistent = isLikelyPersistentCommand(input.command);
+        const persistent = isLikelyPersistentCommand(effectiveCommand);
         const backgroundJob = jobManager.register({
           threadId: jobThreadId,
-          label: input.command.replace(/\s+/g, ' ').slice(0, 80),
+          label: effectiveCommand.replace(/\s+/g, ' ').slice(0, 80),
           // info 原轮模型 id 随 job 行携带：结果投递轮透传，防回落默认模型
           modelId: threadModelId,
           // info 常驻服务：不计入阻塞等待与出队齐活判定
@@ -4753,12 +4880,14 @@ export async function buildIdeToolSet(
         });
         if (!backgroundJob) {
           // info 竞速窗口内容量被占满：回退前台等完（罕见路径，不丢结果）
-          return await started.promise;
+          return withNotice(await started.promise);
         }
-        return formatIdeBackgroundNotice(
-          backgroundJob.id,
-          settlement.kind === 'steer',
-          persistent,
+        return withNotice(
+          formatIdeBackgroundNotice(
+            backgroundJob.id,
+            settlement.kind === 'steer',
+            persistent,
+          ),
         );
       },
     });
@@ -4837,7 +4966,10 @@ export async function buildIdeToolSet(
           '**run** (one-shot convenience for local/non-interactive shells), **exec** (execute a one-shot command ' +
           'through a saved SSH profile with no visible terminal window). For **run**/**exec**, set ' +
           '**run_in_background** to return immediately with a session id; if a foreground wait times out, the session ' +
-          'is kept so you can continue with **read**/**close**.',
+          'is kept so you can continue with **read**/**close**. Pass a **session_id** to **run** to execute inside an ' +
+          'existing session and wait for it to finish: the working directory and environment of that session are preserved, ' +
+          'and the result carries the exit code. Each session has its own working directory, and a pure `cd` command ' +
+          'changes the working directory of that session only.',
         inputSchema: z.object({
           action: z
             .enum([
@@ -4856,7 +4988,8 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe(
-              'Session id returned by open/list. Required for write/read/resize/close.',
+              'Session id returned by open/list. Required for write/read/resize/close. ' +
+                'For run: optional — when provided the command runs inside that session and the call waits for it to finish.',
             ),
           data: z
             .string()
@@ -5121,9 +5254,16 @@ export async function buildIdeToolSet(
               if (!slice) {
                 return 'error: session not found';
               }
+              // info 投喂模型的输出统一走净化管线（会话缓冲本身保持原样）
+              const sanitized = sanitizeTerminalOutputForModel({
+                command: 'terminal read',
+                output: slice.content,
+                exitCode: slice.exitCode ?? 0,
+                workspaceRoot,
+              });
               return (
                 `# session ${slice.id}\nalive=${slice.alive} exit_code=${slice.exitCode ?? 'null'} ` +
-                `buffer_bytes=${slice.bufferBytes} seq=${slice.seq}\n---\n${slice.content}`
+                `buffer_bytes=${slice.bufferBytes} seq=${slice.seq}\n---\n${sanitized.text}${sanitized.notice}`
               );
             }
             case 'list':
@@ -5165,6 +5305,47 @@ export async function buildIdeToolSet(
               if (runGateError) {
                 return runGateError;
               }
+              // info 会话内执行：在既有会话中运行并等待完成（工作目录与环境延续）
+              const existingSessionId = (input.session_id ?? '').trim();
+              if (existingSessionId) {
+                const session = svc.getTerminalSession(existingSessionId);
+                if (!session) {
+                  return 'error: session not found';
+                }
+                const queue = getInSessionQueue(existingSessionId);
+                const queuedBefore = queue.pendingCount();
+                const result = await queue.run(async () => {
+                  const adapter: TerminalSessionAdapter = {
+                    shellFamily: detectShellFamily(session.shell),
+                    writeLine: (text: string) => svc.writeTerminalLine(existingSessionId, text),
+                    onOutput: (handler: (chunk: string) => void) =>
+                      svc.observeSession(existingSessionId, handler) ?? (() => undefined),
+                    isAlive: () => svc.getTerminalSession(existingSessionId)?.alive === true,
+                  };
+                  return runInSession(adapter, command, { timeoutMs });
+                });
+                if (result.cwd && result.cwdChanged) {
+                  svc.setTerminalSessionCwd(existingSessionId, result.cwd);
+                }
+                const queueNotice =
+                  queuedBefore > 0
+                    ? `queued_behind=${queuedBefore} (this session was busy; the command ran after the pending one)\n`
+                    : '';
+                // info 三种结束形态各自可辨：完成 / 会话退出 / 超时未完成 / 结束但拿不到退出状态
+                const status = result.completed
+                  ? 'completed'
+                  : result.sessionExited
+                    ? 'session_exited'
+                    : result.missingExitCode
+                      ? 'missing_exit_code'
+                      : result.timedOut
+                        ? 'timed_out'
+                        : 'incomplete';
+                return (
+                  `${queueNotice}session_id=${existingSessionId} status=${status} ` +
+                  `exit_code=${result.exitCode ?? 'null'}\n---\n${result.output}`
+                );
+              }
               if (input.run_in_background) {
                 const info = svc.startOneShotCommandSession({
                   command,
@@ -5185,10 +5366,17 @@ export async function buildIdeToolSet(
                 ownerWinId: interaction?.yunaWinId ?? null,
               });
               // info 仅在会话保留（超时挂起）时输出 session_id；正常退出会话已删除，输出 id 会误导模型继续读取
+              // info 投喂模型的输出统一走净化管线（会话缓冲本身保持原样）
+              const sanitized = sanitizeTerminalOutputForModel({
+                command,
+                output: res.output,
+                exitCode: res.exitCode ?? 0,
+                workspaceRoot,
+              });
               const header =
                 (res.sessionKept ? `session_id=${res.id} ` : '') +
                 `exit_code=${res.exitCode ?? 'null'} timed_out=${res.timedOut}\n---\n`;
-              return header + truncateCommandOutput(res.output);
+              return header + sanitized.text + sanitized.notice;
             }
             case 'exec': {
               const profileNeedle = (input.profile_id ?? '').trim();
@@ -5276,7 +5464,14 @@ export async function buildIdeToolSet(
                   `\n(warning: an authentication prompt was detected in the output: "${res.authPrompt}". ` +
                   `The session is preserved — use terminal write/read with session_id=${res.id} to respond, or ask the user for credentials.)\n`;
               }
-              return execHeader + truncateCommandOutput(res.output);
+              // info 投喂模型的输出统一走净化管线（会话缓冲本身保持原样）
+              const execSanitized = sanitizeTerminalOutputForModel({
+                command,
+                output: res.output,
+                exitCode: res.exitCode ?? 0,
+                workspaceRoot,
+              });
+              return execHeader + execSanitized.text + execSanitized.notice;
             }
             default:
               return `error: unknown action "${input.action}"`;

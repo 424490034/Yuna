@@ -81,6 +81,9 @@ export type TerminalSessionAuthPrompt = {
 	seq: number;
 };
 
+// 服务端观察者（主进程侧订阅会话输出增量；渲染层订阅走 WebContents 通道）
+export type TerminalSessionObserver = (chunk: string) => void;
+
 // 内部会话实体
 type Session = {
 	id: string;
@@ -95,6 +98,8 @@ type Session = {
 	buffer: string;
 	seq: number;
 	subscribers: Set<WebContents>;
+	/** 服务端观察者集合（主进程侧按需订阅输出增量） */
+	observers: Set<TerminalSessionObserver>;
 	exitCode: number | null;
 	passwordAutofill: string | null;
 	passwordAutofillCount: number;
@@ -383,6 +388,7 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		buffer: '',
 		seq: 0,
 		subscribers: new Set(),
+		observers: new Set(),
 		exitCode: null,
 		passwordAutofill: opts.passwordAutofill || null,
 		passwordAutofillCount: 0,
@@ -400,6 +406,14 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		appendBuffer(session, data);
 		const authPrompt = maybeHandleAuthPrompt(session, data);
 		queueDataBroadcast(session, data);
+		// info 服务端观察者分发（主进程侧按需订阅输出增量）
+		for (const observer of [...session.observers]) {
+			try {
+				observer(data);
+			} catch {
+				/* 单个观察者异常不影响其他订阅者 */
+			}
+		}
 		if (authPrompt) {
 			broadcastToSubscribers(session, 'term:authPrompt', id, authPrompt);
 		}
@@ -429,6 +443,18 @@ export function writeTerminalSession(id: string, data: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * 提交一行命令（按平台补行结束符）。
+ * Windows conpty 下 PSReadLine 只把 CR 视为「提交」，LF 会被当作插入换行
+ * （产生续行提示符，命令不执行）；POSIX 壳用 LF。
+ * @param id 会话 id
+ * @param text 命令文本（不含行结束符）
+ * @returns 是否写入成功
+ */
+export function writeTerminalLine(id: string, text: string): boolean {
+	return writeTerminalSession(id, text + (IS_WINDOWS ? '\r\n' : '\n'));
 }
 
 // 响应当前待处理的认证提示（写入密码/口令）
@@ -616,6 +642,39 @@ export function unsubscribeFromSession(id: string, contents: WebContents): void 
 		return;
 	}
 	s.subscribers.delete(contents);
+}
+
+/**
+ * 订阅会话输出增量（服务端通道；主进程侧使用）。
+ * @param id 会话 id
+ * @param observer 观察者回调
+ * @returns 注销函数；会话不存在时返回 null
+ */
+export function observeSession(id: string, observer: TerminalSessionObserver): (() => void) | null {
+	const s = sessions.get(id);
+	if (!s) {
+		return null;
+	}
+	s.observers.add(observer);
+	return () => {
+		s.observers.delete(observer);
+	};
+}
+
+/**
+ * 更新会话工作目录快照（会话内目录切换后回写）。
+ * @param id 会话 id
+ * @param cwd 新的工作目录
+ * @returns 是否更新成功
+ */
+export function setTerminalSessionCwd(id: string, cwd: string): boolean {
+	const s = sessions.get(id);
+	if (!s || !cwd) {
+		return false;
+	}
+	s.cwd = cwd;
+	broadcastListChanged();
+	return true;
 }
 
 // 重命名会话标题
