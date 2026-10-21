@@ -555,6 +555,42 @@ describe('BinaryManager', () => {
     expect(installCall?.opts.includePrerelease).toBe(true);
   });
 
+  it('installTool DSH shell-out 回传 shim 自报版本（与安装槽不一致时标记不符）', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.2.0-rc.2', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      // info shim 实际解析到的是另一个版本（手工安装过其它版本）
+      execVersionProbe: async () => '0.1.9',
+    };
+    const result = await BinaryManager.installTool('deepseek-harness', { inject });
+    expect(result.ok).toBe(true);
+    expect(result.reportedVersion).toBe('0.1.9');
+    expect(result.versionMismatch).toBe(true);
+  });
+
+  it('installTool DSH shell-out 自报版本一致时不标记不符', async () => {
+    let snapshotCount = 0;
+    const inject = {
+      getInstalled: async () => {
+        snapshotCount += 1;
+        return snapshotCount === 1
+          ? { entries: [], runnable: false }
+          : { entries: [{ version: '0.2.0-rc.2', active: true }], runnable: true };
+      },
+      runMise: async () => '',
+      execVersionProbe: async () => 'dsh 0.2.0-rc.2',
+    };
+    const result = await BinaryManager.installTool('deepseek-harness', { inject });
+    expect(result.reportedVersion).toBe('0.2.0-rc.2');
+    expect(result.versionMismatch).toBeUndefined();
+  });
+
   it('upgradeTool DSH 无 target → 解析 prerelease latest 定向升级（--minimum-release-age + includePrerelease）', async () => {
     interface MiseCall {
       args: string[];

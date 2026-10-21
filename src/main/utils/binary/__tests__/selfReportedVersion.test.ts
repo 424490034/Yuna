@@ -27,6 +27,11 @@ describe('normalizeReportedVersion', () => {
     expect(normalizeReportedVersion('1.2.3-beta.1')).toBe('1.2.3-beta.1');
     expect(normalizeReportedVersion('no-version')).toBeNull();
   });
+
+  it('剥离构建元数据（与安装槽版本比较时不因 build 段误报）', () => {
+    expect(normalizeReportedVersion('1.2.3+build.7')).toBe('1.2.3');
+    expect(normalizeReportedVersion('1.2.3-rc.2+build.7')).toBe('1.2.3-rc.2');
+  });
 });
 
 describe('isReportedVersionMismatch', () => {
@@ -38,6 +43,10 @@ describe('isReportedVersionMismatch', () => {
   it('不一致时判定不符', () => {
     expect(isReportedVersionMismatch('2.1.235', '2.1.234')).toBe(true);
     expect(isReportedVersionMismatch('2.1.235', '2.1.235-rc.1')).toBe(true);
+  });
+
+  it('仅构建元数据差异不算不符', () => {
+    expect(isReportedVersionMismatch('0.2.0-rc.2', '0.2.0-rc.2+build.7')).toBe(false);
   });
 
   it('任一侧缺失或无法解析时视为一致（不误报）', () => {

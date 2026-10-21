@@ -471,8 +471,10 @@ class BinaryManagerClass {
   }
 
   /**
-   * 探测原生二进制自报版本（仅 npmNativeBinary 场景：wrapper 的 bin 是 stub，
-   * 真实二进制由平台包补装，包装版本与原生版本可能不一致）。
+   * 探测原生二进制自报版本（两类场景）：
+   * 1) npmNativeBinary：wrapper 的 bin 是 stub，真实二进制由平台包补装，包装版本与原生版本可能不一致；
+   * 2) miseNpmShellOut（DSH）：shim 解析的是当前实际可执行的版本，可能与安装槽记录的版本不同
+   *    （例如手工安装过其它版本）。两者都只有执行二进制才能发现差异。
    * 探测失败（超时/无版本号）不影响安装结果，仅不做版本比对。
    */
   private async probeSelfReportedVersion(
@@ -481,7 +483,10 @@ class BinaryManagerClass {
     exec?: VersionProbeExec,
   ): Promise<{ reportedVersion?: string; versionMismatch?: boolean }> {
     const executable = def.preset?.executable;
-    if (!executable || def.install !== 'npm' || !def.preset?.npmNativeBinary) return {};
+    const needsSelfReport = Boolean(
+      def.preset?.npmNativeBinary || def.preset?.miseNpmShellOut,
+    );
+    if (!executable || def.install !== 'npm' || !needsSelfReport) return {};
     const reportedVersion = await probeSelfReportedVersion({
       executable,
       env: { ...process.env, ...getBinaryEnv() } as NodeJS.ProcessEnv,
