@@ -85,7 +85,7 @@
 |---|---|---|---|---|---|---|
 | T6.1 | steer 队列统一 | `packages/agent/src/live-steering.ts`（接受/延迟语义） | `ide/chat/streamingSteer/steerQueue.ts` | 先进先出；接受后入历史；一旦延迟其后不得同轮注入 | 对等开发 | 顺序确定可重放 |
 | T6.2 | 流式期 steering | `packages/agent/src/live-steering.ts` + `packages/ai/src/providers/openai-codex/live-steering.ts` | `ide/chat/streamingSteer/`（探测/中止保全/排序） | 中止当次生成并保留已产出、标记不完整；下一步立即消费 | 对等开发（不复刻私有 WS 协议） | 产出不丢；abort 不丢批次 |
-| T6.3 | 上下文报告 | `packages/coding-agent/src/slash-commands/context-report.ts` | `ide/chat/contextReportCore.ts` | 来源级 token 归因视图，回答「上下文被谁吃满」 | 对等开发 | 报告可定位来源级占比 |
+| T6.3 | 上下文报告 | `packages/coding-agent/src/slash-commands/helpers/context-report.ts` | `ide/chat/contextReportCore.ts` | 来源级 token 归因视图，回答「上下文被谁吃满」 | 对等开发 | 报告可定位来源级占比 |
 | T6.4 | 门禁固化 | 参考运行时无（工程约定） | `package.json` 脚本 + `scripts/` | 一条命令跑完 typecheck/lint/jest/rules 并输出摘要 | 自研 | 一条命令输出四项结论 |
 | T6.5 | 双同名测试文件治理 | 参考运行时无（单份测试） | `ide/chat/__tests__/`（整理） | 收敛为单一真源，历史断言不丢 | 自研 | 仅存一份；断言不丢 |
 | T6.6 | CDP 验证项 | 参考运行时无（终端交互） | `docs/omp1期/09-测试与门禁矩阵.md` 附录 | 每能力 ≥1 条实机项（触发/观测/判据/证据/失败处置） | 自研 | 验证记录落档且可复现 |
