@@ -34,7 +34,7 @@ export type BinaryRemoveResult =
   | { status: 'removed' }
   | {
       status: 'cleanup_blocked';
-      reason: 'backend_unavailable' | 'query_failed' | 'conflict' | 'dependency_blocked' | 'cleanup_failed';
+      reason: 'backend_unavailable' | 'query_failed' | 'dependency_blocked' | 'cleanup_failed';
       message?: string;
       dependents?: string[];
     };
@@ -47,11 +47,11 @@ export type BinaryAvailability =
   | { source: 'none' };
 
 // info 精确安装状态（独立于可用性）
+// info 多版本并存不单列冲突态：有 active 条目按 active 归因（applied），无 active 归因 broken
 export type BinaryApplication =
   | { status: 'applied'; version?: string }
   | { status: 'broken'; version?: string }
   | { status: 'absent' }
-  | { status: 'conflict' }
   | { status: 'unknown'; reason: 'backend_unavailable' | 'query_failed' };
 
 // info 二进制工具变更事件载荷（install/upgrade/remove 成功后主进程广播，渲染层据此刷新版本状态）

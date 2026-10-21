@@ -28,6 +28,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
+  // info 工具能力（浏览器引擎 + 电脑操作开关）
+  { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
+  { id: 'capabilities.computerEnabled', type: 'boolean', default: false, description: '电脑操作开关' },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

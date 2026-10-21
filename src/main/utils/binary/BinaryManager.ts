@@ -22,6 +22,8 @@ import type { CodeCliToolPreset } from '../../../shared/types/codeCli';
 import { installedRuntimeDependents } from './binaryDeps';
 import { isValidSemver } from './binarySemver';
 import { computeApplicationFact } from './binaryFacts';
+import { addNpmAllowBuildsOption } from './miseAllowBuilds';
+import { buildPeerAnchorDirs } from './peerAnchor';
 import { findRunningPids } from './processLock';
 import {
   MISE_NODE_VERSION,
@@ -87,7 +89,7 @@ const INSTALL_TIMEOUT_MS = 900_000;
 
 // info 内部结构：安装查询结果
 interface InstalledSnapshot {
-  entries: { version: string; active?: boolean }[];
+  entries: { version: string; active?: boolean; installPath?: string }[];
   runnable: boolean;
 }
 
@@ -213,7 +215,7 @@ class BinaryManagerClass {
       const stdout = await this.execMise(['ls', '--json', tool]);
       const parsed = JSON.parse(stdout) as Record<
         string,
-        Array<{ version?: string; active?: boolean }>
+        Array<{ version?: string; active?: boolean; install_path?: string; installPath?: string }>
       >;
       const entries = Object.values(parsed)
         .flat()
@@ -221,6 +223,10 @@ class BinaryManagerClass {
         .map((e) => ({
           version: e.version as string,
           active: e.active,
+          // info mise 自报的真实安装目录（字段名兼容 snake/camel 两种写法）
+          ...(typeof (e.install_path ?? e.installPath) === 'string' && (e.install_path ?? e.installPath)
+            ? { installPath: (e.install_path ?? e.installPath) as string }
+            : {}),
         }));
       return { entries, runnable: entries.length > 0 };
     } catch {
@@ -313,10 +319,6 @@ class BinaryManagerClass {
       installedEntries: snapshot.entries,
       runnable: snapshot.runnable,
     });
-    // info 多版本并存：无法安全确定安装目标，拒绝
-    if (fact.status === 'conflict') {
-      return { ok: false, message: '检测到多个版本并存，请先手动清理后再安装' };
-    }
     // info 安装状态不可确认：fail-closed 拒绝
     if (fact.status === 'unknown') {
       return { ok: false, message: '无法确认当前安装状态，已阻止安装' };
@@ -425,6 +427,13 @@ class BinaryManagerClass {
     return entries.find((entry) => entry.active)?.version ?? entries[0]?.version;
   }
 
+  // info 选取 peer 校验锚点目录：优先 active 条目自报安装目录，回退首个条目的自报路径
+  private pickInstallPath(
+    entries: { installPath?: string; active?: boolean }[],
+  ): string | undefined {
+    return entries.find((entry) => entry.active)?.installPath ?? entries[0]?.installPath;
+  }
+
   // info 安装/升级前置：requested 严格 semver 校验（latest 除外），非法版本拒绝（spec 版本感知契约）
   private assertValidRequested(requested: string): void {
     if (requested !== 'latest' && !isValidSemver(requested)) {
@@ -434,38 +443,47 @@ class BinaryManagerClass {
 
   // info 必需 peer 依赖完整性校验（声明 requiredPeer 的 preset 才生效，否则零成本通过）：
   // info 传递性 peer 不会被 npm 自动安装，安装可能「报成功」但实际缺失；从已装目录按运行时解析链校验
-  // info host 不可解析视为上游重构了包结构，不能据此判定本机安装损坏（fail-open）
+  // info 锚点优先用 mise 自报安装目录（install_path），回退到目录命名规则推导路径，避免规则演进导致校验失效
+  // info 全部候选都无法解析 host 视为上游重构了包结构，不能据此判定本机安装损坏（fail-open）
   private verifyRequiredPeer(
     def: ToolRecipe,
     version: string | undefined,
+    installPath?: string,
   ): { ok: true } | { ok: false; message: string } {
     const required = def.preset?.requiredPeer;
     const packageName = def.preset?.packageName;
     if (!required || !packageName || !version) return { ok: true };
-    // info mise npm 后端 wrapper 安装目录（与 npmNativeBinary 补装同布局规则）
+    // info 按目录命名规则推导的版本目录（自报路径缺失时的兜底）
     const installDirName = `npm-${packageName.replace(/^@/, '').replace(/\//g, '-')}`;
-    const wrapperDir = join(
+    const derivedVersionDir = join(
       getMiseInstallsDir(),
       installDirName,
       version,
-      'node_modules',
-      packageName,
     );
-    let hostEntry: string;
-    try {
-      hostEntry = createRequire(join(wrapperDir, 'package.json')).resolve(required.host);
-    } catch {
-      return { ok: true };
+    const anchorDirs = buildPeerAnchorDirs({
+      installPath,
+      derivedVersionDir,
+      packageName,
+    });
+    // info 逐个候选锚点解析 host；host 解析成功后立即判定 peer（不再尝试后续候选）
+    for (const wrapperDir of anchorDirs) {
+      let hostEntry: string;
+      try {
+        hostEntry = createRequire(join(wrapperDir, 'package.json')).resolve(required.host);
+      } catch {
+        continue;
+      }
+      try {
+        createRequire(hostEntry).resolve(required.peer);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          message: `安装不完整：必需依赖 ${required.peer} 缺失（${required.host} 运行时解析失败），请重新安装后重试`,
+        };
+      }
     }
-    try {
-      createRequire(hostEntry).resolve(required.peer);
-      return { ok: true };
-    } catch {
-      return {
-        ok: false,
-        message: `安装不完整：必需依赖 ${required.peer} 缺失（${required.host} 运行时解析失败），请重新安装后重试`,
-      };
-    }
+    return { ok: true };
   }
 
   // info 安装工具（applied 且无 target → no-op；applied 但 target 不同 → 定向安装）
@@ -556,7 +574,12 @@ class BinaryManagerClass {
           }
           const runtimeArgs =
             !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-          const spec = `${def.tool}@${requested}`;
+          // info npm 生命周期脚本白名单随 spec 传递：白名单外的包安装仍成功但跳过构建脚本
+          const toolSpec = addNpmAllowBuildsOption(
+            def.tool,
+            def.preset?.npmAllowBuilds,
+          );
+          const spec = `${toolSpec}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
             {
@@ -603,6 +626,7 @@ class BinaryManagerClass {
       const peerCheck = this.verifyRequiredPeer(
         def,
         this.pickReportedVersion(after.entries),
+        this.pickInstallPath(after.entries),
       );
       if (!peerCheck.ok) return peerCheck;
       // info 安装成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
@@ -721,7 +745,12 @@ class BinaryManagerClass {
           }
           const runtimeArgs =
             !isRegistry && !shellOutNpm ? [`node@${MISE_NODE_VERSION}`] : [];
-          const spec = `${def.tool}@${requested}`;
+          // info npm 生命周期脚本白名单随 spec 传递：白名单外的包安装仍成功但跳过构建脚本
+          const toolSpec = addNpmAllowBuildsOption(
+            def.tool,
+            def.preset?.npmAllowBuilds,
+          );
+          const spec = `${toolSpec}@${requested}`;
           await runMise(
             ['use', '-g', ...releaseAgeArgs, ...runtimeArgs, spec],
             {
@@ -778,6 +807,7 @@ class BinaryManagerClass {
       const peerCheck = this.verifyRequiredPeer(
         def,
         this.pickReportedVersion(after.entries),
+        this.pickInstallPath(after.entries),
       );
       if (!peerCheck.ok) return peerCheck;
       // info 升级成功使 own latest 缓存失效（委托后 handler 不再调 packageManager.invalidateLatestVersionCache）
@@ -825,13 +855,6 @@ class BinaryManagerClass {
         runnable: snapshot.runnable,
       });
 
-      // info conflict → 拒绝（多版本并存，无法安全确定卸载目标）
-      if (fact.status === 'conflict') {
-        return {
-          ok: false,
-          message: '检测到多个版本并存，无法安全卸载，请先手动清理',
-        };
-      }
       // info unknown → 拒绝（状态不可确认，fail-closed）
       if (fact.status === 'unknown') {
         return { ok: false, message: '无法确认安装状态，已阻止卸载' };
@@ -979,18 +1002,44 @@ class BinaryManagerClass {
     const getInstalled =
       opts?.inject?.getInstalled ??
       ((tool: string) => this.queryInstalled(tool));
-    for (const def of defs) {
-      const snapshot = await getInstalled(def.tool);
-      const fact = computeApplicationFact({
-        requestedVersion: def.requestedVersion,
-        installedEntries: snapshot.entries,
-        runnable: snapshot.runnable,
-      });
-      result[def.name] = {
-        fact,
-        version: this.pickReportedVersion(snapshot.entries),
+    const getLatest =
+      opts?.inject?.getLatest ??
+      ((name: string) => this.getLatestVersion(name));
+    // info 先并行取安装事实，再对已安装工具并行补最新版本（latestVersion 走 TTL 缓存，失败留空）
+    const snapshots = await Promise.all(
+      defs.map(async (def) => {
+        const snapshot = await getInstalled(def.tool);
+        const fact = computeApplicationFact({
+          requestedVersion: def.requestedVersion,
+          installedEntries: snapshot.entries,
+          runnable: snapshot.runnable,
+        });
+        return {
+          name: def.name,
+          fact,
+          version: this.pickReportedVersion(snapshot.entries),
+        };
+      }),
+    );
+    const latestVersions = await Promise.all(
+      snapshots.map(async (item) => {
+        if (item.fact.status !== 'applied') return undefined;
+        try {
+          return (await getLatest(item.name)) ?? undefined;
+        } catch {
+          // info 最新版本查询失败不影响安装事实
+          return undefined;
+        }
+      }),
+    );
+    snapshots.forEach((item, index) => {
+      const latestVersion = latestVersions[index];
+      result[item.name] = {
+        fact: item.fact,
+        version: item.version,
+        ...(latestVersion ? { latestVersion } : {}),
       };
-    }
+    });
     return result;
   }
 }

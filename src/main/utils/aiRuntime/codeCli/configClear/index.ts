@@ -11,6 +11,7 @@ import { clearQwenFiles } from './jsonTools';
 import { clearPiFiles } from './jsonTools';
 import { clearCodexFiles, clearKimiFiles } from './tomlTools';
 import { clearHermesFiles } from './hermesTools';
+import { clearMinimaxFiles } from './minimaxTools';
 import type { ExistingContent } from './shared';
 
 export { clearCodexApiKeyAuth } from './shared';
@@ -38,6 +39,8 @@ export function clearConfigFiles(
       return clearPiFiles(existing);
     case CodeCli.HERMES:
       return clearHermesFiles(existing);
+    case CodeCli.MINIMAX_CODE:
+      return clearMinimaxFiles(existing);
     default:
       return [];
   }

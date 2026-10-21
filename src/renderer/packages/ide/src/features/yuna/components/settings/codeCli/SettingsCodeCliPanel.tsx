@@ -1,18 +1,30 @@
 // info 编码 CLI 设置面板外壳（介绍 + 搜索 + 全局功能区 + 折叠面板列表）
 // info 全局功能区：下载源设置入口 + 自定义工具管理；折叠列表复用 ref-settings-provider-* 类名范式
-import { useCallback, useDeferredValue, useMemo, useState } from 'react';
-import { SettingOutlined } from '@ant-design/icons';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { SettingOutlined, StarFilled } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
 import { useCodeCliCore } from '../../../hooks/codeCli/useCodeCliCore';
+import type { CliToolOption } from '../../../hooks/codeCli/types';
+import { CodeCliDiagnoseDialog } from './CodeCliDiagnoseDialog';
 import { CustomToolManager } from './CustomToolManager';
 import { InstallSettingsDialog } from './dialogs/InstallSettingsDialog';
 import { ToolAccordionItem } from './ToolAccordionItem';
+import {
+  readPinnedTools,
+  readToolIdFromUrl,
+  togglePinnedTool,
+  toolBodyDomId,
+  writePinnedTools,
+} from './pinnedTools';
 import {
   CustomToolArea,
   InstallSettingsBar,
   InstallSettingsDesc,
   InstallSettingsText,
   InstallSettingsTitle,
+  PinnedArea,
+  PinnedAreaLabel,
+  PinnedChip,
 } from './settingsCodeCliPanel.styles';
 
 // info 顶部搜索图标（与设置页搜索框内联图标同形）
@@ -31,14 +43,24 @@ export function SettingsCodeCliPanel() {
   const { t } = useI18n();
   // info 顶部搜索（过滤工具面板）
   const [search, setSearch] = useState('');
-  // info 各工具展开态（toolId → 是否展开）
-  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
-  // info 已挂载工具集合（首次展开后保持，收起不卸载）
-  const [mountedMap, setMountedMap] = useState<Record<string, boolean>>({});
-  // info 展开计数信号（任一面板展开时递增，驱动数据强刷）
-  const [expandSignal, setExpandSignal] = useState(0);
+  // info 深链指定的工具 id（`?tool=<id>`，仅初始化读取一次）
+  const deepLinkToolId = useMemo(() => readToolIdFromUrl(), []);
+  // info 各工具展开态（toolId → 是否展开；深链指定的工具初始化即展开）
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>(() =>
+    deepLinkToolId ? { [deepLinkToolId]: true } : {},
+  );
+  // info 已挂载工具集合（首次展开后保持，收起不卸载；深链工具初始化即挂载）
+  const [mountedMap, setMountedMap] = useState<Record<string, boolean>>(() =>
+    deepLinkToolId ? { [deepLinkToolId]: true } : {},
+  );
+  // info 展开计数信号（任一面板展开时递增，驱动数据强刷；深链展开计一次）
+  const [expandSignal, setExpandSignal] = useState(() => (deepLinkToolId ? 1 : 0));
+  // info 已固定的工具 id 列表（localStorage 持久化，跨入口一致）
+  const [pinnedTools, setPinnedTools] = useState<string[]>(() => readPinnedTools());
   // info 下载源设置对话框可见
   const [installSettingsOpen, setInstallSettingsOpen] = useState(false);
+  // info 诊断对话框可见（托管工具健康 + Claude 登录态）
+  const [diagnoseOpen, setDiagnoseOpen] = useState(false);
   // info 面板根容器（弹窗挂载点；state 化确保挂载后回填触发重渲染）
   const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
   // info 根容器回调 ref（首渲染 ref.current 为 null，state 化后弹窗容器随挂载更新）
@@ -69,10 +91,56 @@ export function SettingsCodeCliPanel() {
       setExpandSignal((signal) => signal + 1);
     }
   }, []);
+
+  // info 切换固定状态（写入 localStorage）
+  const handleTogglePin = useCallback((toolId: string) => {
+    setPinnedTools((prev) => {
+      const next = togglePinnedTool(prev, toolId);
+      writePinnedTools(next);
+      return next;
+    });
+  }, []);
+
+  // info 快捷区跳转：展开目标工具并滚动到该折叠项
+  const focusTool = useCallback(
+    (toolId: string) => {
+      handleToggle(toolId, true);
+      window.setTimeout(() => {
+        document
+          .getElementById(toolBodyDomId(toolId))
+          ?.closest('li')
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 60);
+    },
+    [handleToggle],
+  );
   // info 打开下载源设置对话框
-  const openInstallSettings = useCallback(() => setInstallSettingsOpen(true), []);
-  // info 关闭下载源设置对话框
+  const openInstallSettings = useCallback(() => setInstallSettingsOpen(true), []);  // info 关闭下载源设置对话框
   const closeInstallSettings = useCallback(() => setInstallSettingsOpen(false), []);
+  // info 打开诊断对话框
+  const openDiagnose = useCallback(() => setDiagnoseOpen(true), []);
+  // info 关闭诊断对话框
+  const closeDiagnose = useCallback(() => setDiagnoseOpen(false), []);
+  // info 快捷区展示的固定工具（过滤已不存在的固定项，保持固定顺序）
+  const pinnedToolOptions = useMemo(
+    () =>
+      pinnedTools
+        .map((toolId) => core.sidebarTools.find((tool) => tool.value === toolId))
+        .filter((tool): tool is CliToolOption => tool !== undefined),
+    [pinnedTools, core.sidebarTools],
+  );
+
+  // info 深链贴合：面板挂载后把目标折叠项滚入可视区（仅执行一次）
+  useEffect(() => {
+    if (!deepLinkToolId) return undefined;
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(toolBodyDomId(deepLinkToolId))
+        ?.closest('li')
+        ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [deepLinkToolId]);
 
   return (
     <div className="ref-settings-panel" ref={attachRoot}>
@@ -102,10 +170,41 @@ export function SettingsCodeCliPanel() {
           <span>{t('settings.codeCli.installSettings.entryButton')}</span>
         </button>
       </InstallSettingsBar>
+      <InstallSettingsBar>
+        <InstallSettingsText>
+          <InstallSettingsTitle>{t('settings.codeCli.diagnose.entryButton')}</InstallSettingsTitle>
+          <InstallSettingsDesc>{t('settings.codeCli.diagnose.entryDesc')}</InstallSettingsDesc>
+        </InstallSettingsText>
+        <button
+          type="button"
+          className="ref-settings-add-model ref-settings-model-action-btn"
+          onClick={openDiagnose}
+        >
+          <span>{t('settings.codeCli.diagnose.entryButton')}</span>
+        </button>
+      </InstallSettingsBar>
       <CustomToolArea>
         {/* info 自定义工具管理（增删改完成后核心层刷新自定义工具行） */}
         <CustomToolManager onCustomToolsChanged={core.onCustomToolsChanged} containerEl={containerEl} />
       </CustomToolArea>
+      {/* info 已固定工具快捷区（点击展开并滚动到对应折叠项） */}
+      {pinnedToolOptions.length > 0 && (
+        <PinnedArea>
+          <PinnedAreaLabel>
+            <StarFilled /> {t('settings.codeCli.pin.title')}
+          </PinnedAreaLabel>
+          {pinnedToolOptions.map((tool) => (
+            <PinnedChip
+              key={tool.value}
+              type="button"
+              onClick={() => focusTool(tool.value)}
+            >
+              <tool.icon />
+              <span>{tool.label}</span>
+            </PinnedChip>
+          ))}
+        </PinnedArea>
+      )}
       <ul className="ref-settings-provider-root-list">
         {visibleTools.map((tool) => (
           <ToolAccordionItem
@@ -116,6 +215,8 @@ export function SettingsCodeCliPanel() {
             expanded={expandedMap[tool.value] === true}
             mounted={mountedMap[tool.value] === true}
             onToggle={handleToggle}
+            pinned={pinnedTools.includes(tool.value)}
+            onTogglePin={handleTogglePin}
           />
         ))}
       </ul>
@@ -123,6 +224,12 @@ export function SettingsCodeCliPanel() {
       <InstallSettingsDialog
         open={installSettingsOpen}
         onClose={closeInstallSettings}
+        containerEl={containerEl}
+      />
+      {/* info 诊断对话框（托管工具健康 + Claude 登录态） */}
+      <CodeCliDiagnoseDialog
+        open={diagnoseOpen}
+        onClose={closeDiagnose}
         containerEl={containerEl}
       />
     </div>

@@ -51,6 +51,16 @@ function IconFile({ className }: { className?: string }) {
 	);
 }
 
+function IconMonitor({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="2" y="3" width="20" height="14" rx="2" />
+			<line x1="8" y1="21" x2="16" y2="21" />
+			<line x1="12" y1="17" x2="12" y2="21" />
+		</svg>
+	);
+}
+
 function AtIcon({ kind }: { kind: AtMenuItem['icon'] }) {
 	const c = 'ref-at-menu-ico';
 	switch (kind) {
@@ -62,6 +72,8 @@ function AtIcon({ kind }: { kind: AtMenuItem['icon'] }) {
 			return <IconFolder className={c} />;
 		case 'chat':
 			return <IconChat className={c} />;
+		case 'computer':
+			return <IconMonitor className={c} />;
 		case 'file':
 		default:
 			return <IconFile className={c} />;

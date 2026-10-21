@@ -1,4 +1,4 @@
-// info DeepSeek Harness（DSH）控制器（状态轮询 + 启停 + 系统浏览器打开 Web UI）
+// info DeepSeek Harness（DSH）控制器（状态订阅 + 启停 + 系统浏览器打开 Web UI）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { message } from 'antd';
 import {
@@ -16,9 +16,8 @@ import {
   useStartDeepSeekHarness,
   useStopDeepSeekHarness,
 } from '../../../../../apis/aiRuntime/codeCli';
+import { useManagedToolStatus } from './useManagedToolStatus';
 
-// info 状态轮询间隔（5s）
-const STATUS_POLL_MS = 5000;
 
 // info 控制器入参
 interface UseDeepSeekHarnessControllerOptions {
@@ -38,10 +37,18 @@ export function useDeepSeekHarnessController({
 }: UseDeepSeekHarnessControllerOptions) {
   // info 是否 DSH 工具
   const isDeepSeekHarness = selectedCliTool === CodeCli.DEEPSEEK_HARNESS;
-  // info 运行状态快照
-  const [status, setStatus] = useState<DeepSeekHarnessStatus>('stopped');
+  // info 运行状态快照（主进程广播推送，取代定时轮询）
+  const managedState = useManagedToolStatus({
+    tool: 'deepseek-harness',
+    enabled: isDeepSeekHarness,
+  });
+  // info 本地状态（启动/停止请求期间的主机端乐观更新，最终以广播为准）
+  const [localStatus, setLocalStatus] = useState<DeepSeekHarnessStatus | null>(null);
   // info Web UI 地址
-  const [url, setUrl] = useState<string | undefined>(undefined);
+  const [localUrl, setLocalUrl] = useState<string | undefined>(undefined);
+  // info 状态与地址：本地乐观值优先，无本地值时用主进程广播
+  const status = localStatus ?? managedState.status;
+  const url = localUrl ?? managedState.url;
   // info 启动中（请求进行时）
   const [launching, setLaunching] = useState(false);
   // info 停止中
@@ -79,7 +86,7 @@ export function useDeepSeekHarnessController({
     }
     try {
       setLaunching(true);
-      setStatus('starting');
+      setLocalStatus('starting');
       const res = await startHarness({
         data: {
           mode: isApiGatewayProviderId(currentProviderId)
@@ -91,17 +98,17 @@ export function useDeepSeekHarnessController({
       });
       const result = res.data?.data;
       if (!result?.success) {
-        setStatus('error');
+        setLocalStatus('error');
         message.error(result?.message ?? '启动失败');
         return;
       }
       if (result.url) {
-        setUrl(result.url);
-        setStatus('running');
+        setLocalUrl(result.url);
+        setLocalStatus('running');
         await openWebUi(result.url);
       }
     } catch {
-      setStatus('error');
+      setLocalStatus('error');
       message.error('启动失败');
     } finally {
       setLaunching(false);
@@ -123,8 +130,8 @@ export function useDeepSeekHarnessController({
         message.error('停止失败');
         return false;
       }
-      setStatus('stopped');
-      setUrl(undefined);
+      setLocalStatus('stopped');
+      setLocalUrl(undefined);
       message.success('DeepSeek Harness 已停止');
       return true;
     } catch {
@@ -148,35 +155,18 @@ export function useDeepSeekHarnessController({
         message.info('DeepSeek Harness 未运行，请先启动');
         return;
       }
-      setUrl(current.url);
+      setLocalUrl(current.url);
       await openWebUi(current.url);
     } catch {
       message.error('获取 Web UI 地址失败');
     }
   }, [url, fetchStatus, openWebUi]);
 
-  // info 选中 DSH 时启动 5s 状态轮询，切换其他工具时停止
+  // info 工具切换时清空本地乐观状态，交回主进程广播值
   useEffect(() => {
-    if (!isDeepSeekHarness) return;
-    let cancelled = false;
-    const refreshStatus = async () => {
-      try {
-        const res = await fetchStatus();
-        if (!cancelled && res.data?.data) {
-          setStatus(res.data.data.status);
-          setUrl(res.data.data.url);
-        }
-      } catch {
-        // info 轮询失败静默，下次轮询重试
-      }
-    };
-    void refreshStatus();
-    const interval = window.setInterval(refreshStatus, STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [isDeepSeekHarness, fetchStatus]);
+    setLocalStatus(null);
+    setLocalUrl(undefined);
+  }, [selectedCliTool]);
 
   return {
     launching: isDeepSeekHarness && launching,

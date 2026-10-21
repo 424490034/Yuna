@@ -118,3 +118,10 @@ export const HERMES_API_KEY_ENV = 'YUNA_HERMES_API_KEY';
 
 // info Hermes config.yaml model 段受管 keys（api_key 为 env 引用值）
 export const HERMES_MANAGED_MODEL_KEYS = ['provider', 'default', 'base_url', 'api_key', 'api_mode'] as const;
+
+// info MiniMax Code 自定义供应商表的顶层键（custom_provider 映射 + defaultModel 单值）
+export const MINIMAX_PROVIDER_TABLE_KEY = 'custom_provider';
+export const MINIMAX_DEFAULT_MODEL_KEY = 'defaultModel';
+
+// info MiniMax Code defaultModel 的供应商引用前缀（`custom_provider:<供应商键>/<模型 id>`）
+export const MINIMAX_DEFAULT_MODEL_REF_PREFIX = 'custom_provider:';

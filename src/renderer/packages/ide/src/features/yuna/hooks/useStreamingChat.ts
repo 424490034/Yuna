@@ -168,6 +168,8 @@ type StreamingSubscriptionRuntime = {
 			toolName: string;
 			command?: string;
 			path?: string;
+			/** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
+			detail?: string;
 			/** 子任务审批标识（存在时弹窗标注「来自子任务」） */
 			agentId?: string;
 		} | null>
@@ -1124,6 +1126,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						toolName: payload.toolName,
 						command: payload.command,
 						path: payload.path,
+						detail: payload.detail,
 						...(payload.agentId ? { agentId: payload.agentId } : {}),
 					});
 				}

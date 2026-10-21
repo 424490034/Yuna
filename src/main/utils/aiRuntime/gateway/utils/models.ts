@@ -45,6 +45,14 @@ async function hasValidSecret(accountId: string): Promise<boolean> {
 }
 
 /**
+ * 去掉尾部空白与长上下文标记（大小写不敏感）。
+ * 标记只影响客户端上下文窗口判定，不参与上游模型寻址。
+ */
+function stripContextMarker(apiModelId: string): string {
+  return apiModelId.replace(/\s*\[1m\]\s*$/i, '').trimEnd()
+}
+
+/**
  * 解析网关模型地址 "providerId:apiModelId" 格式，
  * 并校验 providerId 对应的账户真实存在、已启用且具备有效密钥。
  */
@@ -59,7 +67,7 @@ export async function resolveGatewayModelAddress(
   }
 
   const providerId = modelAddress.slice(0, sepIdx)
-  const apiModelId = modelAddress.slice(sepIdx + 1)
+  const rawApiModelId = modelAddress.slice(sepIdx + 1)
 
   const accounts = await getProviderService().listAccounts()
   const account = accounts.find((item) => item.id === providerId)
@@ -70,12 +78,43 @@ export async function resolveGatewayModelAddress(
     throw new Error(`Provider "${providerId}" 未配置有效的 API Key`)
   }
 
+  // info 长上下文标记回退：客户端会在模型 id 尾部追加标记（如 claude-opus-5[1M]）以启用百万级上下文，
+  // info 上游不认该后缀，需在账户模型清单中回退到剥离标记后的 id；
+  // info 精确 id 优先——目录中本身带标记的模型仍按原 id 寻址
+  const apiModelId = resolveApiModelId(account, rawApiModelId)
+
   return {
     providerId,
     apiModelId,
     uniqueModelId: `${providerId}::${apiModelId}`,
     provider: { id: providerId },
   }
+}
+
+/**
+ * 在账户模型清单中解析实际寻址用的模型 id。
+ * 清单 = 账户主模型 + 用户多模型列表；精确命中优先，
+ * 否则剥离长上下文标记后回退匹配（无标记形态与清单项一致才命中）。
+ */
+function resolveApiModelId(
+  account: { model?: string | null; metadata?: { customModels?: string[] } | null },
+  rawApiModelId: string,
+): string {
+  const candidates = new Set<string>()
+  if (account.model) candidates.add(account.model)
+  for (const custom of account.metadata?.customModels ?? []) {
+    if (custom) candidates.add(custom)
+  }
+  // info 清单为空时不做回退（原样透传，交由上游判定）
+  if (candidates.size === 0) return rawApiModelId
+  // info 精确命中优先
+  if (candidates.has(rawApiModelId)) return rawApiModelId
+  // info 剥离标记后回退匹配
+  const normalized = stripContextMarker(rawApiModelId)
+  if (normalized && normalized !== rawApiModelId && candidates.has(normalized)) {
+    return normalized
+  }
+  return rawApiModelId
 }
 
 /**

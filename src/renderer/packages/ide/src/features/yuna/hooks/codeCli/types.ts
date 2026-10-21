@@ -35,9 +35,11 @@ export interface VersionStatus {
   installError?: string;
   current: string | null;
   latest: string | null;
+  // info 最新版本未知（已安装托管但 registry 查询失败/无数据，区别于「已是最新」）
+  latestUnknown?: boolean;
   canUpgrade: boolean;
   operation?: CliToolOperation;
-  // info 应用事实（实时观察：applied/absent/broken/conflict/unknown，安装残留/多版本并存检测）
+  // info 应用事实（实时观察：applied/absent/broken/unknown，安装残留检测）
   applicationFact?: BinaryApplication;
   // info 卸载阻断原因（依赖命中说明；存在时卸载按钮禁用）
   uninstallBlockReason?: string;

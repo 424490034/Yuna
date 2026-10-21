@@ -160,6 +160,32 @@ describe('buildOwnLoginFiles - Hermes', () => {
   });
 });
 
+describe('buildOwnLoginFiles - MiniMax Code', () => {
+  it('剥离受管 custom_provider 与 defaultModel，保留用户自建供应商', () => {
+    const files = buildOwnLoginFiles(
+      {
+        preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.MINIMAX_CODE]!,
+        providerName: 'minimax',
+      },
+      {
+        'minimax-config': [
+          'custom_provider:',
+          '  yuna-minimax:',
+          '    api: anthropic-messages',
+          '  my-own:',
+          '    name: mine',
+          'defaultModel: custom_provider:yuna-minimax/MiniMax-M2',
+          '',
+        ].join('\n'),
+      },
+    );
+    const configText = contentOf(files, 'minimax-config');
+    expect(configText).not.toContain('yuna-minimax');
+    expect(configText).toContain('my-own');
+    expect(configText).not.toContain('defaultModel');
+  });
+});
+
 describe('buildOwnLoginFiles - 无 own-login 工具', () => {
   it('OpenCode 返回空数组', () => {
     const files = buildOwnLoginFiles({ preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!, providerName: 'opencode' });

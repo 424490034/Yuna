@@ -14,6 +14,7 @@ import { createSocketIo, getSocketIo } from './io';
 import { initJobProgressBridge } from '../aiRuntime/job/jobProgressBridge';
 import { registerRouter } from './utils/registerRouter';
 import { registerBinaryChangeBroadcast } from './utils/binaryChangeBroadcast';
+import { reconcileCliSkills } from '../aiRuntime/codeCli/skills';
 import { checkPort } from '../checkPort';
 import { Server } from 'net';
 import { StoreStorageKey } from '../../consts';
@@ -251,6 +252,9 @@ export async function openServe(mainWindow: BrowserWindow) {
 
   // info 注册二进制工具变更广播（install/upgrade/remove → 渲染层刷新版本状态）
   const unregisterBinaryChangeBroadcast = registerBinaryChangeBroadcast();
+
+  // info 启动时对账内置 CLI 技能：已装工具的技能补齐、已卸载工具的技能清理
+  void reconcileCliSkills().catch(() => undefined);
 
   // info 开发环境：代理 Vite HMR WebSocket 连接到 Vite Dev Server
   if (isDevelopment) {

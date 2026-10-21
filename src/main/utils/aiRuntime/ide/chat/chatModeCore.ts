@@ -39,6 +39,8 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'resume_agent',
   'close_agent',
   'playwright',
+  // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
+  'computer',
   'begin_outcome',
 ] as const;
 

@@ -73,6 +73,8 @@ export function useComposerAtMention(
 		layoutMode?: 'agent' | 'editor';
 		/** editor 布局下左侧当前预览的文件（相对路径） */
 		editorPreviewFile?: string;
+		/** 电脑操作开关（开启时 @ 菜单提供「电脑操作」提及项） */
+		computerEnabled?: boolean;
 	}
 ) {
 	const atSlotRef = useRef<AtComposerSlot>('bottom');
@@ -160,8 +162,9 @@ export function useComposerAtMention(
 			buildStaticAtMenuItems({
 				currentThreadTitle: opts.currentThreadTitle,
 				workspaceOpen: opts.workspaceOpen,
+				computerEnabled: opts.computerEnabled === true,
 			}),
-		[opts.currentThreadTitle, opts.workspaceOpen]
+		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled]
 	);
 
 	// ── 文件搜索（按需 IPC，不依赖预加载的全量文件列表）──────────────────────

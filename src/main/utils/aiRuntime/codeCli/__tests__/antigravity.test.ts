@@ -72,6 +72,28 @@ describe('prepareAntigravityLaunch', () => {
     expect(config.model).toBe('gemini-api://p1/models/gemini-2.5-pro');
   });
 
+  // info flash 结尾模型名会被 gemini 系 CLI 改写成默认模型：网关地址追加哨兵后缀规避
+  it('网关模式下 flash 模型追加哨兵后缀', () => {
+    const config = prepareAntigravityLaunch({
+      providerId: 'p1',
+      resolved: { ...resolved, model: 'gemini-2.5-flash' },
+      gateway: true,
+      isShellSafeModelId,
+      gatewayRuntime: { baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' },
+    });
+    expect(config.model).toBe('gemini-api://p1/models/gemini-2.5-flash@yuan');
+  });
+
+  it('直连模式 flash 模型不追加哨兵（真实模型名不可改写）', () => {
+    const config = prepareAntigravityLaunch({
+      providerId: 'p1',
+      resolved: { ...resolved, model: 'gemini-2.5-flash' },
+      gateway: false,
+      isShellSafeModelId,
+    });
+    expect(config.model).toBe('gemini-2.5-flash');
+  });
+
   it('模型目录 id（provider/model）剥离前缀后再格式化', () => {
     const config = prepareAntigravityLaunch({
       providerId: 'p1',
@@ -123,6 +145,19 @@ describe('prepareAntigravityLaunch', () => {
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     expect(settings.modelProvider).toBe('gemini');
     expect(settings.theme).toBe('dark');
+  });
+
+  // info 原子写入：成功替换后目录内不残留临时文件
+  it('原子写入：替换完成后不残留临时文件', () => {
+    prepareAntigravityLaunch({
+      providerId: 'p1',
+      resolved,
+      gateway: false,
+      isShellSafeModelId,
+    });
+    const settingsDir = nodePath.dirname(settingsPathFor(tmpRoot));
+    const leftovers = fs.readdirSync(settingsDir).filter((name) => name.includes('.tmp-'));
+    expect(leftovers).toEqual([]);
   });
 
   it('settings.json 内容非法（非对象）时抛错不覆盖', () => {

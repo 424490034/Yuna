@@ -1,0 +1,111 @@
+// info 外置浏览器能力处理器测试：工具元数据、参数 schema 与宿主动作桥接
+
+import {
+  BROWSER_CAPABILITY_PARAMETERS,
+  createBrowserCapabilityTool,
+  type BrowserPreludeFactory,
+} from '../browserCapabilityTool';
+import type { CapabilityToolSession } from '../capabilityToolTypes';
+
+/** 构造最小能力会话（单测用） */
+function makeSession(): CapabilityToolSession {
+  return {
+    cwd: process.cwd(),
+    hasUI: false,
+    settings: {},
+    getSessionFile: () => null,
+    getSessionSpawns: () => null,
+    getSessionId: () => 'session-test',
+  };
+}
+
+describe('browserCapabilityTool', () => {
+  it('工具名与描述可被模型读取', () => {
+    const tool = createBrowserCapabilityTool(makeSession(), () => ({
+      name: 'browser',
+      invoke: async () => ({ content: [] }),
+    }));
+    expect(tool.name).toBe('browser');
+    expect(tool.description.length).toBeGreaterThan(20);
+  });
+
+  it('参数 schema 声明动作枚举', () => {
+    const actions = (
+      BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
+    ).action;
+    expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs']);
+  });
+
+  it('参数 schema 不含上游未支持的动作', () => {
+    const actions = (
+      BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
+    ).action;
+    expect(actions.enum).not.toContain('targets');
+  });
+
+  it('参数 schema 必填动作', () => {
+    expect(BROWSER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
+  });
+
+  it('宿主动作结果经转译后产出内容块', async () => {
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async () => ({
+        content: [{ type: 'text', text: 'opened' }],
+        details: { url: 'https://example.com' },
+      }),
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    const result = await tool.invoke({ action: 'open', url: 'https://example.com' });
+    expect(result.content[0]).toEqual({ type: 'text', text: 'opened' });
+    expect(result.details).toEqual({ url: 'https://example.com' });
+  });
+
+  it('调用时透传会话与中止信号', async () => {
+    const controller = new AbortController();
+    let received: { toolCallId: string; aborted: boolean } | null = null;
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (_params, context) => {
+        received = {
+          toolCallId: context.toolCallId,
+          aborted: context.signal?.aborted ?? false,
+        };
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'tabs' }, controller.signal);
+    expect(received).toEqual({ toolCallId: 'browser', aborted: false });
+  });
+
+  it('释放资源：回收本会话打开的标签', async () => {
+    const closed: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        closed.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'open', name: 'docs', url: 'https://example.com' });
+    await tool.invoke({ action: 'open', url: 'https://example.org' });
+    await tool.close?.();
+    // info 只回收本会话打开的标签（不用 all，避免影响其他会话）
+    expect(closed).toContainEqual({ action: 'close', name: 'docs' });
+    expect(closed).toContainEqual({ action: 'close', name: 'main' });
+    expect(closed).not.toContainEqual({ action: 'close', all: true });
+  });
+
+  it('释放资源：未调用过能力时不触发上游加载', async () => {
+    let created = 0;
+    const factory: BrowserPreludeFactory = () => {
+      created += 1;
+      return { name: 'browser', invoke: async () => ({ content: [] }) };
+    };
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.close?.();
+    expect(created).toBe(0);
+  });
+});

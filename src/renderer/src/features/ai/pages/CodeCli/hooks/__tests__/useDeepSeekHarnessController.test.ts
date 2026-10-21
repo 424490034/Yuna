@@ -1,6 +1,6 @@
 // info DeepSeek Harness（DSH）渲染层控制器的启停/轮询/打开浏览器测试
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { message } from 'antd';
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -117,10 +117,25 @@ describe('useDeepSeekHarnessController', () => {
     expect(result.current.running).toBe(false);
   });
 
-  it('轮询 running 状态、打开已知 Web UI 并停止', async () => {
-    mockGetStatus.mockResolvedValue({ data: { data: { status: 'running', url: 'http://127.0.0.1:45231' } } });
+  it('订阅 running 状态广播、打开已知 Web UI 并停止', async () => {
+    // info 注入 electron 壳并捕获状态广播监听器（订阅模型取代轮询）
+    const mockOn = jest.fn();
+    let capturedListener: ((payload: unknown) => void) | undefined;
+    mockOn.mockImplementation((_channel: unknown, listener: (payload: unknown) => void) => {
+      capturedListener = listener;
+      return () => undefined;
+    });
+    window.electron = { ipcRenderer: { on: mockOn } } as unknown as typeof window.electron;
+
     const { result } = renderController();
-    await waitFor(() => expect(result.current.running).toBe(true));
+    // info 主进程广播运行态（含 Web UI 地址）
+    await act(async () => {
+      capturedListener?.({
+        tool: 'deepseek-harness',
+        state: { status: 'running', url: 'http://127.0.0.1:45231' },
+      });
+    });
+    expect(result.current.running).toBe(true);
 
     await act(async () => {
       await result.current.onOpenWebUi();
@@ -132,5 +147,29 @@ describe('useDeepSeekHarnessController', () => {
     });
     expect(mockStop).toHaveBeenCalled();
     expect(result.current.running).toBe(false);
+
+    window.electron = undefined;
+  });
+
+  it('广播其他工具的状态不影响当前控制器', async () => {
+    const mockOn = jest.fn();
+    let capturedListener: ((payload: unknown) => void) | undefined;
+    mockOn.mockImplementation((_channel: unknown, listener: (payload: unknown) => void) => {
+      capturedListener = listener;
+      return () => undefined;
+    });
+    window.electron = { ipcRenderer: { on: mockOn } } as unknown as typeof window.electron;
+
+    const { result } = renderController();
+    await act(async () => {
+      capturedListener?.({
+        tool: 'hermes-dashboard',
+        state: { status: 'running', url: 'http://127.0.0.1:1' },
+      });
+    });
+    // info 非目标工具的广播被过滤，控制器保持未运行
+    expect(result.current.running).toBe(false);
+
+    window.electron = undefined;
   });
 });

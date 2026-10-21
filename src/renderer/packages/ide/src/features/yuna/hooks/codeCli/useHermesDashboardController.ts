@@ -1,5 +1,5 @@
-// info Hermes Dashboard 控制器（状态轮询 + 启停 + 系统浏览器打开 Web UI）
-// info 核心层单例实例化：toolId 固定为 HERMES，轮询常驻（面板活跃期与配置轮询节奏一致）
+// info Hermes Dashboard 控制器（状态订阅 + 启停 + 系统浏览器打开 Web UI）
+// info 核心层单例实例化：toolId 固定为 HERMES，订阅常驻（主进程状态跃迁时推送）
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CodeCli } from '../../../../../../../../shared/types/codeCli';
 import type { HermesDashboardStatus } from '../../../../../../../../shared/types/codeCli';
@@ -11,9 +11,8 @@ import {
 } from '../../apis/managedServices';
 import { useI18n } from '../../i18n';
 import { useAntdStatic } from '../../components/settings/codeCli/useAntdStatic';
+import { useManagedToolStatus } from './useManagedToolStatus';
 
-// info 状态轮询间隔（5s）
-const STATUS_POLL_MS = 5000;
 
 // info 控制器入参
 interface UseHermesDashboardControllerOptions {
@@ -31,10 +30,18 @@ export function useHermesDashboardController({
   const { t } = useI18n();
   // info 是否 Hermes 工具
   const isHermes = selectedCliTool === CodeCli.HERMES;
-  // info 运行状态快照
-  const [status, setStatus] = useState<HermesDashboardStatus>('stopped');
+  // info 运行状态快照（主进程广播推送，取代定时轮询）
+  const managedState = useManagedToolStatus({
+    tool: 'hermes-dashboard',
+    enabled: isHermes,
+  });
+  // info 本地状态（启动/停止请求期间的主机端乐观更新，最终以广播为准）
+  const [localStatus, setLocalStatus] = useState<HermesDashboardStatus | null>(null);
   // info Web UI 地址
-  const [url, setUrl] = useState<string | undefined>(undefined);
+  const [localUrl, setLocalUrl] = useState<string | undefined>(undefined);
+  // info 状态与地址：本地乐观值优先，无本地值时用主进程广播
+  const status = localStatus ?? managedState.status;
+  const url = localUrl ?? managedState.url;
   // info 启动中（请求进行时）
   const [launching, setLaunching] = useState(false);
   // info 停止中
@@ -70,21 +77,21 @@ export function useHermesDashboardController({
   const handleLaunch = useCallback(async () => {
     try {
       setLaunching(true);
-      setStatus('starting');
+      setLocalStatus('starting');
       const res = await startDashboard();
       const result = res.data?.data;
       if (!result?.success) {
-        setStatus('error');
+        setLocalStatus('error');
         messageRef.current.error(result?.message ?? t('settings.codeCli.panel.startFailed'));
         return;
       }
       if (result.url) {
-        setUrl(result.url);
-        setStatus('running');
+        setLocalUrl(result.url);
+        setLocalStatus('running');
         await openWebUi(result.url);
       }
     } catch {
-      setStatus('error');
+      setLocalStatus('error');
       messageRef.current.error(t('settings.codeCli.panel.startFailed'));
     } finally {
       setLaunching(false);
@@ -100,8 +107,8 @@ export function useHermesDashboardController({
         messageRef.current.error(t('settings.codeCli.panel.stopFailed'));
         return false;
       }
-      setStatus('stopped');
-      setUrl(undefined);
+      setLocalStatus('stopped');
+      setLocalUrl(undefined);
       messageRef.current.success(t('settings.codeCli.panel.hermesStopped'));
       return true;
     } catch {
@@ -125,35 +132,18 @@ export function useHermesDashboardController({
         messageRef.current.info(t('settings.codeCli.panel.hermesNotRunning'));
         return;
       }
-      setUrl(current.url);
+      setLocalUrl(current.url);
       await openWebUi(current.url);
     } catch {
       messageRef.current.error(t('settings.codeCli.panel.getWebUiUrlFailed'));
     }
   }, [url, openWebUi, t]);
 
-  // info Hermes 工具激活期 5s 状态轮询（核心层单例常驻；fetchStatus 经 ref 调用，effect 仅按工具开关）
+  // info 工具切换时清空本地乐观状态，交回主进程广播值
   useEffect(() => {
-    if (!isHermes) return;
-    let cancelled = false;
-    const refreshStatus = async () => {
-      try {
-        const res = await fetchStatusRef.current();
-        if (!cancelled && res.data?.data) {
-          setStatus(res.data.data.status);
-          setUrl(res.data.data.url);
-        }
-      } catch {
-        // info 轮询失败静默，下次轮询重试
-      }
-    };
-    void refreshStatus();
-    const interval = window.setInterval(refreshStatus, STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [isHermes]);
+    setLocalStatus(null);
+    setLocalUrl(undefined);
+  }, [selectedCliTool]);
 
   return {
     launching: isHermes && launching,

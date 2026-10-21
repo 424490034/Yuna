@@ -71,21 +71,22 @@ describe('sanitizeClaudeConfigBlob', () => {
   });
 });
 
-// info OpenCode configBlob 白名单（autoCompact/permissionMode/env.OPENCODE_REASONING）
+// info OpenCode configBlob 白名单（autoCompact/permissionMode/reasoningEnabled）
 describe('sanitizeOpenCodeConfigBlob', () => {
-  it('仅保留可写字段', () => {
+  it('仅保留可写字段，推理开关转布尔标记', () => {
     const result = sanitizeOpenCodeConfigBlob({
       autoCompact: true,
       permissionMode: 'ask',
       env: { OPENCODE_REASONING: 'true' },
       maxTurns: 10,
     });
-    expect(result).toEqual({ autoCompact: true, permissionMode: 'ask', env: { OPENCODE_REASONING: 'true' } });
+    expect(result).toEqual({ autoCompact: true, permissionMode: 'ask', reasoningEnabled: true });
   });
 
-  it('OPENCODE_REASONING 非 true 时移除 env 段', () => {
+  it('OPENCODE_REASONING 非 true 时不产出推理标记与 env 段', () => {
     const result = sanitizeOpenCodeConfigBlob({ env: { OPENCODE_REASONING: 'false' } });
     expect(result.env).toBeUndefined();
+    expect(result.reasoningEnabled).toBeUndefined();
   });
 });
 

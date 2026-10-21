@@ -13,9 +13,9 @@ import { ErrorRowView, ProgressRow } from './versionCard.rows';
 import {
   CardHeader,
   CardWrapper,
-  FactBadgeDanger,
   FactBadgeWarning,
   FactHintRow,
+  LatestUnknownBadge,
   InfoArea,
   NameRow,
   ToolIcon,
@@ -76,12 +76,10 @@ export function VersionStatusCard({
   const launchDisabledHintId = useId();
   // info 启动按钮不可用（未运行且不可启动）
   const launchUnavailable = !running && !canLaunch;
-  // info 卸载阻断：conflict 多版本并存或存在依赖者时禁用（阻断文案优先依赖说明）
-  const blockRemove = status.applicationFact?.status === 'conflict' || !!status.uninstallBlockReason;
-  // info 卸载阻断原因（依赖说明优先，conflict 兜底）
-  const removeBlockReason =
-    status.uninstallBlockReason ??
-    (blockRemove ? t('settings.codeCli.version.conflictRemoveBlock') : undefined);
+  // info 卸载阻断：存在依赖者时禁用
+  const blockRemove = !!status.uninstallBlockReason;
+  // info 卸载阻断原因
+  const removeBlockReason = status.uninstallBlockReason;
 
   // info gateway 模式（OpenClaw 工具：不走安装/版本链路，渲染启停 + 仪表盘）
   if (gatewayMode) {
@@ -117,16 +115,21 @@ export function VersionStatusCard({
                 {t('settings.codeCli.version.systemTag')}
               </Tag>
             )}
-            {isInstalled && !canUpgrade && !status.isSystemInstalled && !displayError && (
-              <UpToDateBadge>{t('settings.codeCli.version.upToDate')}</UpToDateBadge>
+            {isInstalled &&
+              !canUpgrade &&
+              !status.isSystemInstalled &&
+              !displayError &&
+              !status.latestUnknown &&
+              status.latest !== null && (
+                <UpToDateBadge>{t('settings.codeCli.version.upToDate')}</UpToDateBadge>
+              )}
+            {isInstalled && !status.isSystemInstalled && !displayError && status.latestUnknown && (
+              // info 最新版本未知（registry 查询失败/无数据，不能断言已是最新）
+              <LatestUnknownBadge>{t('settings.codeCli.version.latestUnknown')}</LatestUnknownBadge>
             )}
             {status.applicationFact?.status === 'broken' && (
               // info 安装异常徽标（应用事实：安装残留/二进制损坏）
               <FactBadgeWarning>{t('settings.codeCli.version.badgeBroken')}</FactBadgeWarning>
-            )}
-            {status.applicationFact?.status === 'conflict' && (
-              // info 多版本并存徽标（应用事实：多版本残留，需手动清理）
-              <FactBadgeDanger>{t('settings.codeCli.version.badgeConflict')}</FactBadgeDanger>
             )}
           </NameRow>
           <VersionRow>
@@ -205,10 +208,6 @@ export function VersionStatusCard({
       {status.applicationFact?.status === 'broken' && (
         // info 安装异常提示（应用事实：安装残留，建议重装恢复完整功能）
         <FactHintRow>{t('settings.codeCli.version.brokenHint')}</FactHintRow>
-      )}
-      {status.applicationFact?.status === 'conflict' && (
-        // info 多版本并存提示（应用事实：需手动清理）
-        <FactHintRow $danger>{t('settings.codeCli.version.conflictHint')}</FactHintRow>
       )}
     </CardWrapper>
   );

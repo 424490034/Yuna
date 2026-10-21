@@ -1,12 +1,14 @@
 // info 编码 CLI 设置面板折叠项（面板头 + 懒挂载展开体；类名复用 ref-settings-provider-* 范式）
 // info 展开体挂载时经 useToolPanelViewModel 创建每工具视图模型，收起不卸载（保持已挂载状态）
 import { useCallback, useMemo } from 'react';
+import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
 import type { TFunction } from '../../../i18n/types';
 import type { CodeCliCore } from '../../../hooks/codeCli/useCodeCliCore';
 import { useToolPanelViewModel } from '../../../hooks/codeCli/useToolPanelViewModel';
 import type { CliToolOption } from '../../../hooks/codeCli/types';
 import { CodeCliToolPanelBody } from './CodeCliToolPanelBody';
+import { AccordionHeadRow, PinToggle } from './settingsCodeCliPanel.styles';
 
 // info 折叠项组件 Props
 interface ToolAccordionItemProps {
@@ -22,6 +24,10 @@ interface ToolAccordionItemProps {
   mounted: boolean;
   // info 展开/收起回调（透传 open 态给外壳）
   onToggle: (toolId: string, open: boolean) => void;
+  // info 是否已固定到快捷区
+  pinned: boolean;
+  // info 切换固定状态回调
+  onTogglePin: (toolId: string) => void;
 }
 
 // info 解析面板头状态标签（安装中/升级中/未安装/可升级/已安装）
@@ -44,6 +50,8 @@ export function ToolAccordionItem({
   expanded,
   mounted,
   onToggle,
+  pinned,
+  onTogglePin,
 }: ToolAccordionItemProps) {
   // info i18n 翻译函数（面板头状态标签）
   const { t } = useI18n();
@@ -56,27 +64,43 @@ export function ToolAccordionItem({
   const handleToggle = useCallback(() => {
     onToggle(tool.value, !expanded);
   }, [onToggle, tool.value, expanded]);
+  // info 固定开关点击处理（不触发展开/收起）
+  const handleTogglePin = useCallback(() => {
+    onTogglePin(tool.value);
+  }, [onTogglePin, tool.value]);
 
   return (
     <li className="ref-settings-provider-shell">
       <div className={`ref-settings-provider-details ${expanded ? 'is-open' : ''}`}>
-        <button
-          type="button"
-          className="ref-settings-provider-summary"
-          aria-expanded={expanded}
-          aria-controls={bodyId}
-          onClick={handleToggle}
-        >
-          <span className="ref-settings-provider-summary-chev" aria-hidden />
-          {/* info 工具品牌图标（@lobehub/icons 单色 SVG，跟随主题文字色） */}
-          <span className="ref-settings-codecli-tool-icon" aria-hidden>
-            <tool.icon />
-          </span>
-          <span className="ref-settings-provider-summary-text">{tool.label}</span>
-          <span className="ref-settings-provider-summary-tag">
-            {resolveStatusLabel(core, tool.value, t)}
-          </span>
-        </button>
+        <AccordionHeadRow>
+          <button
+            type="button"
+            className="ref-settings-provider-summary"
+            aria-expanded={expanded}
+            aria-controls={bodyId}
+            onClick={handleToggle}
+          >
+            <span className="ref-settings-provider-summary-chev" aria-hidden />
+            {/* info 工具品牌图标（@lobehub/icons 单色 SVG，跟随主题文字色） */}
+            <span className="ref-settings-codecli-tool-icon" aria-hidden>
+              <tool.icon />
+            </span>
+            <span className="ref-settings-provider-summary-text">{tool.label}</span>
+            <span className="ref-settings-provider-summary-tag">
+              {resolveStatusLabel(core, tool.value, t)}
+            </span>
+          </button>
+          {/* info 固定到快捷区开关（与摘要按钮并排，避免嵌套按钮） */}
+          <PinToggle
+            type="button"
+            $active={pinned}
+            aria-label={t(pinned ? 'settings.codeCli.pin.unpin' : 'settings.codeCli.pin.pin')}
+            aria-pressed={pinned}
+            onClick={handleTogglePin}
+          >
+            {pinned ? <StarFilled /> : <StarOutlined />}
+          </PinToggle>
+        </AccordionHeadRow>
         <div id={bodyId} className="ref-settings-provider-collapse" aria-hidden={!expanded}>
           <div className="ref-settings-provider-collapse-inner">
             {mounted ? (
