@@ -125,6 +125,19 @@ describe('prepareAntigravityLaunch', () => {
     expect(settings.theme).toBe('dark');
   });
 
+  // info 原子写入：成功替换后目录内不残留临时文件
+  it('原子写入：替换完成后不残留临时文件', () => {
+    prepareAntigravityLaunch({
+      providerId: 'p1',
+      resolved,
+      gateway: false,
+      isShellSafeModelId,
+    });
+    const settingsDir = nodePath.dirname(settingsPathFor(tmpRoot));
+    const leftovers = fs.readdirSync(settingsDir).filter((name) => name.includes('.tmp-'));
+    expect(leftovers).toEqual([]);
+  });
+
   it('settings.json 内容非法（非对象）时抛错不覆盖', () => {
     const settingsPath = settingsPathFor(tmpRoot);
     fs.mkdirSync(nodePath.dirname(settingsPath), { recursive: true });

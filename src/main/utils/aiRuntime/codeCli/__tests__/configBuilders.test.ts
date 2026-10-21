@@ -431,6 +431,28 @@ describe('buildConfigFiles', () => {
     expect(Object.keys(obj.provider['yuna-openai'].models)).toEqual(['gpt-5']);
   });
 
+  // info 面板「启用推理」开关：模型未标记推理能力时也强制写入 reasoning
+  it('opencode 推理开关开启时对非推理模型强制写 reasoning', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-o', baseUrl: 'https://api.example.com/v1', model: 'gpt-4o' },
+      configBlob: { env: { OPENCODE_REASONING: 'true' } },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.provider['yuna-openai'].models['gpt-4o'].reasoning).toBe(true);
+  });
+
+  it('opencode 推理开关关闭且模型无推理能力时不写 reasoning', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-o', baseUrl: 'https://api.example.com/v1', model: 'gpt-4o' },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    expect(obj.provider['yuna-openai'].models['gpt-4o'].reasoning).toBeUndefined();
+  });
+
   it('opencode 推理模型按 openai 协议写 reasoningEffort options', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
@@ -776,7 +798,8 @@ describe('clearConfigFiles', () => {
     const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
     expect(obj.security.auth.selectedType).toBeUndefined();
     expect(obj.security.auth.userKey).toBe('keep');
-    expect(obj.model).toBeUndefined();
+    // info 顶层 model 为字符串（用户自配写法）时保留；仅指向平台注入模型才清理
+    expect(obj.model).toBe('qwen-max');
     expect(obj.preferredEditor).toBe('cursor');
   });
 
@@ -828,8 +851,43 @@ describe('clearConfigFiles', () => {
   });
 
   // info MiniMax 清理：循环移除全部受管条目 + 指向它们的 defaultModel
-  it('minimax 清理受管 custom_provider 与 defaultModel，保留用户配置', () => {
-    const existingYaml = [
+  // info 顶层 model 仅在指向平台注入模型时清理（用户自选模型保留）
+  it('qwen 清理时保留用户自选顶层 model', () => {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!, {
+      'qwen-settings': JSON.stringify({
+        model: { name: 'user-model' },
+        modelProviders: {
+          openai: [
+            { id: 'user-model', name: 'user-model', baseUrl: 'https://user.example.com', envKey: 'USER_KEY' },
+            { id: 'yuna-model', name: 'Yuna Model', baseUrl: 'https://gw.example.com/v1', envKey: 'YUNA_QWEN_API_KEY' },
+          ],
+        },
+        env: { YUNA_QWEN_API_KEY: 'sk-x' },
+      }),
+    });
+    const obj = JSON.parse(contentOf(files.find((f) => f.target === 'qwen-settings') as CliConfigWriteFile));
+    expect(obj.model).toEqual({ name: 'user-model' });
+    expect(obj.modelProviders.openai).toEqual([
+      { id: 'user-model', name: 'user-model', baseUrl: 'https://user.example.com', envKey: 'USER_KEY' },
+    ]);
+  });
+
+  it('qwen 清理时移除指向平台注入模型的顶层 model', () => {
+    const files = clearConfigFiles(CODE_CLI_TOOL_PRESET_MAP[CodeCli.QWEN_CODE]!, {
+      'qwen-settings': JSON.stringify({
+        model: { name: 'yuna-model' },
+        modelProviders: {
+          openai: [{ id: 'yuna-model', name: 'Yuna Model', envKey: 'YUNA_QWEN_API_KEY' }],
+        },
+        env: { YUNA_QWEN_API_KEY: 'sk-x' },
+      }),
+    });
+    const obj = JSON.parse(contentOf(files.find((f) => f.target === 'qwen-settings') as CliConfigWriteFile));
+    expect(obj.model).toBeUndefined();
+    expect(obj.modelProviders.openai).toEqual([]);
+  });
+
+  it('minimax 清理受管 custom_provider 与 defaultModel，保留用户配置', () => {    const existingYaml = [
       '# 用户注释保留',
       'custom_provider:',
       '  yuna-minimax:',

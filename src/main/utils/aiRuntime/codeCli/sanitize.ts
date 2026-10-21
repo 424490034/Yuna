@@ -87,8 +87,9 @@ export function sanitizeOpenCodeConfigBlob(configBlob: Record<string, unknown> |
   const blob = asRecord(configBlob);
   const next = pickTopLevel(blob, OPEN_CODE_WRITABLE_TOP_LEVEL_KEYS);
   if (!isOpenCodePermissionMode(next.permissionMode)) delete next.permissionMode;
+  // info 面板「启用推理」开关：转成构建器可消费的布尔标记，不向 opencode.json 写 env 段
   const env = asRecord(blob.env);
-  if (env.OPENCODE_REASONING === 'true') next.env = { OPENCODE_REASONING: 'true' };
+  if (env.OPENCODE_REASONING === 'true') next.reasoningEnabled = true;
   return next;
 }
 

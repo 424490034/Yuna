@@ -85,9 +85,11 @@ function buildOpenCodeModelOptions(
 }
 
 // info 组装 OpenCode 模型条目：展示名回退 id + limit + 推理 options
+// info forceReasoning：面板「启用推理」开关，开启时无视模型能力标记强制写入 reasoning
 function buildOpenCodeModelConfig(
   resolved: BuildConfigContext['resolved'],
   protocol: string | undefined,
+  forceReasoning = false,
 ): Record<string, unknown> {
   const modelLimit = buildOpenCodeModelLimit(resolved.contextWindow);
   const modelConfig: Record<string, unknown> = {
@@ -97,7 +99,7 @@ function buildOpenCodeModelConfig(
   buildOpenCodeModelOptions(
     modelConfig,
     protocol,
-    resolved.supportsReasoning === true,
+    forceReasoning || resolved.supportsReasoning === true,
   );
   return modelConfig;
 }
@@ -169,6 +171,7 @@ export function buildOpenCodeFiles(
           [resolved.model]: buildOpenCodeModelConfig(
             resolved,
             apiProtocol ?? preset.modelProtocol ?? undefined,
+            options.reasoningEnabled === true,
           ),
           ...Object.fromEntries(
             (resolved.fallbackModels ?? []).map((fallbackModel) => [
@@ -177,6 +180,7 @@ export function buildOpenCodeFiles(
               buildOpenCodeModelConfig(
                 { ...resolved, model: fallbackModel, modelLabel: undefined },
                 apiProtocol ?? preset.modelProtocol ?? undefined,
+                options.reasoningEnabled === true,
               ),
             ]),
           ),

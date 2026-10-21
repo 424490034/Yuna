@@ -47,6 +47,15 @@
 | P1-2 | 网关来源守卫与三方言凭据：仅回环 peer + 回环 Host（防局域网暴露与 DNS rebinding）；`/v1` 统一接受 `x-api-key` / `Bearer` / `x-goog-api-key` / `?key=` | 新增 `gateway/middleware/sourceGuard.ts`；`app.ts` 在 `onRequest` 最先筛查来源，`v1Routes` 守卫补齐 Gemini 方言头 | 单测覆盖（9 用例，含 peer/Host 双分支） |
 | P1-4 | 网关 MCP 代理与知识库路由：MCP 列表/详情/JSON-RPC 代理（initialize、tools/list、tools/call、ping、通知）+ 知识库列表/详情/检索（跨库合并排序） | 新增 `gateway/routes/mcp.ts`、`gateway/routes/knowledge.ts`、`gateway/utils/mcpJsonRpc.ts`、`gateway/utils/knowledgeGateway.ts`；挂载到 `v1Routes` 内（复用鉴权） | 单测覆盖（JSON-RPC 11 + 知识库辅助 7 + 路由集成 14 用例） |
 
+### 批次 4：健壮性收口（P2 阶段 1 剩余项）
+
+| 编号 | 内容 | 落点 | 验证 |
+| --- | --- | --- | --- |
+| P2-8 | Antigravity 隔离 settings 改原子写（临时文件 0600 + fsync + rename，失败清理临时文件），避免中断留下损坏 JSON 阻断 CLI 启动 | `codeCli/antigravity.ts` `atomicWriteFileSync` | 新增「替换完成后不残留临时文件」用例 |
+| P2-6 | 登录态探测并发去重与可中止：无 signal 调用合并为一次探测，带 signal 调用独立执行并透传中止 | `codeCli/claudeLogin.ts` `inflightProbe` + `probeClaudeLogin(signal)` | 新增 2 用例（并发合并 / 中止透传） |
+| P2-17 | 清理语义统一：Qwen 顶层 `model` 仅在指向平台注入模型时清理（用户自选写法保留），与 OpenCode 收敛为同一判据 | `configClear/jsonTools.ts` `clearQwenFiles` | 新增 2 用例 + 修正 1 处旧断言 |
+| P2-16 | OpenCode「启用推理」开关接线：不再向 `opencode.json` 写未验证的 `env` 段，改为构建器消费的 `reasoningEnabled` 标记，开启时强制写 `models.<id>.reasoning` | `sanitize.ts`、`configBuilders/opencode.ts` | 新增 2 用例 + 更新 sanitize 断言 |
+
 新增测试：`__tests__/doctor.test.ts`（9 用例）、`__tests__/managedToolStatusBroadcast.test.ts`（4 用例）、`__tests__/skills.test.ts`（13 用例）、MiniMax 相关 10 用例
 
 ---
