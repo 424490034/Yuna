@@ -18261,22 +18261,22 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-scm-badge--u {
   color: var(--void-git-untracked);
-  background: rgba(115, 201, 145, 0.12);
+  background: color-mix(in srgb, var(--void-git-untracked) 12%, transparent);
 }
 
 .ref-scm-badge--m {
   color: var(--void-git-modified);
-  background: rgba(226, 192, 141, 0.12);
+  background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
 }
 
 .ref-scm-badge--a {
   color: var(--void-git-added);
-  background: rgba(137, 209, 133, 0.12);
+  background: color-mix(in srgb, var(--void-git-added) 12%, transparent);
 }
 
 .ref-scm-badge--d {
   color: var(--void-git-deleted);
-  background: rgba(241, 76, 76, 0.12);
+  background: color-mix(in srgb, var(--void-git-deleted) 12%, transparent);
 }
 
 .ref-scm-badge--i {
@@ -18853,7 +18853,7 @@ button.ref-scm-section-head--toggle:hover {
   border: 1px solid var(--void-git-deleted);
   border-radius: 6px;
   background: var(--void-bg-2);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--void-shadow-card);
 }
 
 .ref-scm-error-toast--info {
@@ -19121,7 +19121,7 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-scm-graph-ref--head {
-  background: rgba(137, 209, 133, 0.16);
+  background: color-mix(in srgb, var(--void-git-added) 16%, transparent);
   color: var(--void-git-added);
   font-weight: 700;
 }
@@ -24422,6 +24422,18 @@ select.ref-settings-native-select:focus {
   border-color: color-mix(in srgb, var(--void-status-danger) 34%, var(--void-border));
   background: color-mix(in srgb, var(--void-status-danger) 12%, var(--void-bg-2));
   color: var(--void-status-danger);
+}
+
+/* info 亮色主题下彩色文字对比度不足 4.5:1（加号 2.85~2.91），文字回退中性高对比色，
+   增删语义由 hover 底色与描边承载 */
+:root[data-color-scheme='light'] .ref-extcfg-array-add,
+:root[data-color-scheme='light'] .ref-extcfg-array-remove {
+  color: var(--void-fg-1);
+}
+
+:root[data-color-scheme='light'] .ref-extcfg-array-add:hover,
+:root[data-color-scheme='light'] .ref-extcfg-array-remove:hover {
+  color: var(--void-fg-0);
 }
 
 .ref-extcfg-array-add:focus-visible,

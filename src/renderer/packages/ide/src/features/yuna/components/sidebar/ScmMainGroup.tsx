@@ -16,6 +16,7 @@ import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
 import { syncTooltip, type SectionAction } from './scmShared';
 import { resolveCommitScope } from '../../utils/scmCommitScope';
+import { selectCommitOnceActions } from '../../utils/scmCommitMenu';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -261,8 +262,8 @@ export function ScmMainGroup({
 		}
 		const allChanges = [...staged, ...unstaged, ...untracked];
 		const message = amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
-		// info 「提交全部」强制先全量暂存，其余场景沿用当前提交范围
-		const stageFirst = options?.all === true ? true : scope.autoStageAll;
+		// info 「提交全部」由后端一次性完成全量暂存（避免此处重复暂存）；其余场景沿用当前提交范围
+		const stageFirst = options?.all === true ? false : scope.autoStageAll;
 		const ok = await actions.commit(message, options, stageFirst);
 		if (ok) {
 			setDraft('');
@@ -792,44 +793,15 @@ export function ScmMainGroup({
 									void runCommitAction('commit');
 								},
 							},
-							// info 一次性动作（不改记忆动作）：修补上次提交 / 签名
-							...(canAmend
-								? [
-										{
-											key: 'commitAmend',
-											label: t('scm.commitAmend'),
-											onClick: () => {
-												setCommitMenuPos(null);
-												void handleCommit({ amend: true });
-											},
-										},
-									]
-								: []),
-							{
-								key: 'commitSignoff',
-								label: t('scm.commitSignoff'),
+							// info 一次性动作（不改记忆动作）：修补上次提交 / 签名 / 提交全部 / 跳过钩子校验
+							...selectCommitOnceActions(canAmend).map((action) => ({
+								key: action.key,
+								label: t(action.labelKey),
 								onClick: () => {
 									setCommitMenuPos(null);
-									void handleCommit({ signoff: true });
+									void handleCommit(action.options);
 								},
-							},
-							// info 提交全部（先暂存工作区与未跟踪更改再提交）/ 跳过钩子校验
-							{
-								key: 'commitAll',
-								label: t('scm.commitAll'),
-								onClick: () => {
-									setCommitMenuPos(null);
-									void handleCommit({ all: true });
-								},
-							},
-							{
-								key: 'commitNoVerify',
-								label: t('scm.commitNoVerify'),
-								onClick: () => {
-									setCommitMenuPos(null);
-									void handleCommit({ noVerify: true });
-								},
-							},
+							})),
 							{
 								key: 'commitPush',
 								label: t('scm.commitAndPush'),

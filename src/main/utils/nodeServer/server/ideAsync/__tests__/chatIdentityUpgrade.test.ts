@@ -24,6 +24,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   readIdeUsageEvents: jest.fn(() => []),
   readIdeUsageStatsSetting: jest.fn(() => true),
   registerSubAgentLiveTextSink: jest.fn(),
+  registerSubAgentProgressSink: jest.fn(),
   removeSubAgentTasksForThread: jest.fn(),
   runIdeChatTurn: jest.fn(),
   listSubAgentSnapshotViews: jest.fn(() => []),
