@@ -11,6 +11,7 @@ import { aiLogger } from '../../logger';
 import {
   ANTIGRAVITY_MODEL_PATH_SEPARATOR,
   formatGatewayModelId,
+  GEMINI_GATEWAY_MODEL_SUFFIX,
 } from '../../../../shared/utils/apiGateway';
 import { withoutTrailingApiVersion } from './configRender';
 import type { ResolvedProviderConfig } from '../../../../shared/types/codeCli';
@@ -116,7 +117,9 @@ function formatAntigravityModel(
     );
   }
   // info CLI 自定义模型协议：gemini-api://<providerId>/models/<apiModelId>（网关 geminiSpec 归一化还原）
-  return `gemini-api://${formatGatewayModelId(providerId, baseModel).replace(':', ANTIGRAVITY_MODEL_PATH_SEPARATOR)}`;
+  const address = `gemini-api://${formatGatewayModelId(providerId, baseModel).replace(':', ANTIGRAVITY_MODEL_PATH_SEPARATOR)}`;
+  // info 以 flash 结尾的模型名会被 CLI 改写成默认模型，追加哨兵后缀规避；网关侧统一剥离后再路由
+  return /flash$/i.test(baseModel) ? `${address}${GEMINI_GATEWAY_MODEL_SUFFIX}` : address;
 }
 
 /**

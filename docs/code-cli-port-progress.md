@@ -64,6 +64,13 @@
 | P2-10 | 移除不可达的 `conflict` 事实态：多版本并存有 active 时归因 `applied`、无 active 时归因 `broken`；同步删除主进程死分支、共享类型成员、两套渲染树徽标/阻断文案与样式、3 个 i18n 键 | `shared/types/binary.ts`、`BinaryManager`、两套 `VersionStatusCard` 与样式/文案 | 相关测试改为 `broken` 断言；手工核对无残留引用 |
 | P2-12 | 「最新版本未知」独立界面态：已托管安装但取不到最新版本时显示「最新版本未知」，不再误显示「已是最新」；`canUpgrade` 仍要求最新版本已知 | `VersionStatus.latestUnknown`（两套渲染树）+ 卡片徽标 + 中英文案 | 新增 4 用例（渲染层 2 + 卡片 2） |
 
+### 批次 6：规避接线与依赖锚点（P2-15 / P2-4）
+
+| 编号 | 内容 | 落点 | 验证 |
+| --- | --- | --- | --- |
+| P2-15 | Gemini 系「flash 后缀改写」规避接线：网关模式地址对以 `flash` 结尾的模型追加 `@yuan` 哨兵后缀（CLI 不再触发默认模型改写），网关 `geminiSpec` 侧已在解析后剥离；直连模式不改写真实模型名 | `codeCli/antigravity.ts`（`GEMINI_GATEWAY_MODEL_SUFFIX`） | 新增 2 用例（网关 flash 追加 / 直连不追加）；网关剥离侧已有用例覆盖 |
+| P2-4 | peer 依赖校验锚点改为「真实安装目录优先」：读取 `mise ls --json` 的 `install_path`（兼容 snake/camel），依次尝试 `<install_path>/node_modules/<pkg>` → `<install_path>` → 推导路径；全部候选都无法解析 host 时仍 fail-open | 新增 `binary/peerAnchor.ts`；`BinaryManager.queryInstalled` / `verifyRequiredPeer` | 新增 3 用例（候选顺序 / 无自报回退 / 重合去重）；binary 全量 122 用例通过 |
+
 新增测试：`__tests__/doctor.test.ts`（9 用例）、`__tests__/managedToolStatusBroadcast.test.ts`（4 用例）、`__tests__/skills.test.ts`（13 用例）、MiniMax 相关 10 用例
 
 ---
