@@ -4,6 +4,7 @@ import {
   bumpAsyncDeliveryEpoch,
   dropFollowUpsForThread,
   enqueueFollowUpAndWaitIdle,
+  enqueueServiceCompletion,
   fireSteer,
   getAsyncDeliveryEpoch,
   getIdeAsyncJobManager,
@@ -381,5 +382,29 @@ describe('ideAsyncJobs 对话代次（重写后旧 job 回执不得再开新轮�
     await delay(500);
     // info 旧投递被丢弃，但 steer 必须照常派发（不得被连带删除）
     expect(h.dispatched.map((e) => e.text)).toEqual(['用户消息']);
+  });
+
+  it('常驻服务完成通知豁免对话代次（对话重写后仍送达）', async () => {
+    const h = createHarness();
+    // info 服务结束通知入队（线程运行中，暂不派发）
+    await enqueueServiceCompletion({
+      jobId: 'cmp-1',
+      threadId: 't9',
+      type: 'bash',
+      label: 'dev-server',
+      status: 'completed',
+      startTime: 1,
+      result: 'persistent service "dev-server" exited.',
+    });
+    await delay(20);
+    // info 对话边界：用户重写 → 代次推进（普通回执在此被作废）
+    bumpAsyncDeliveryEpoch('t9');
+    h.setRunning(false);
+    requestAsyncResultIdleFlush('t9');
+    await delay(120);
+    // info 服务跨对话边界存活：其结束通知不受对话代次约束
+    expect(h.dispatched.map((e) => e.text)).toEqual([
+      expect.stringContaining('dev-server'),
+    ]);
   });
 });

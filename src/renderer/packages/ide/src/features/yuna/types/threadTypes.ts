@@ -51,6 +51,11 @@ export type ChatCompactionMeta = {
 	 * budget 表示模型上下文侧的工具结果正文被裁为占位，原文仍在会话文件中（展示层可见）
 	 */
 	level: 'summary' | 'fallback' | 'budget';
+	/**
+	 * 已被后续压缩取代（历史压缩）：摘要正文降级为占位。
+	 * 与主进程 CompactionNoticeMeta 字段一致。
+	 */
+	superseded?: boolean;
 	/** 被压缩（替换为摘要）的消息条数 */
 	compressedCount: number;
 	/**

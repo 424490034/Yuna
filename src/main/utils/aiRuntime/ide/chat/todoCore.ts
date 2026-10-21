@@ -16,6 +16,21 @@ export type TodoItem = {
 /** threadId → todo 列表（内存态，轮次间共享；主进程重启即清空） */
 const todosByKey = new Map<string, TodoItem[]>();
 
+/** 待办条数上限（超出部分截断并回告模型；防待办滚雪球） */
+export const TODO_LIST_MAX = 20;
+
+/**
+ * 待办内容归一化：折叠连续空白、去除行首序号/符号（"1. " / "- " / "* "）——
+ * 归一化后同文即同一任务，避免模型改写序号即产生新条目导致待办膨胀。
+ */
+export function normalizeTodoContent(content: string): string {
+  return content
+    .trim()
+    .replace(/^(?:>\s*)?(?:(?:[-*+]|\d+[.)])\s*)+/u, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 /** 读取指定线程的 todo 列表（无记录返回空数组） */
 export function getTodos(key: string): TodoItem[] {
   return todosByKey.get(key) ?? [];
@@ -46,7 +61,22 @@ function sanitizeTodoItems(raw: unknown): TodoItem[] {
       return { content, status, activeForm };
     })
     .filter((t): t is TodoItem => t !== null)
-    .slice(0, 50);
+    .slice(0, TODO_LIST_MAX);
+}
+
+/** 按归一化内容去重（保留首条状态；同文即同一任务） */
+function dedupeByNormalizedContent(items: TodoItem[]): TodoItem[] {
+  const seen = new Set<string>();
+  const out: TodoItem[] = [];
+  for (const item of items) {
+    const key = normalizeTodoContent(item.content);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
 }
 
 /**
@@ -81,14 +111,14 @@ export function normalizeInProgress(items: TodoItem[]): TodoItem[] {
 
 /**
  * 追加合并 todo 列表（append op）：新条目拼接到既有列表尾部后整体归一化——
- * 模型增量登记任务无需重发全表（省 token）；同 content 的既有项不重复添加
- * （按内容判定任务同一性，status 演进不算新任务）；上限 50 条。
+ * 模型增量登记任务无需重发全表（省 token）；同内容（按归一化后比对，序号差异不算新任务）
+ * 的既有项不重复添加（status 演进不算新任务）；上限 TODO_LIST_MAX 条。
  */
 export function appendTodoItems(existing: TodoItem[], raw: unknown): TodoItem[] {
   const incoming = sanitizeTodoItems(raw);
-  const existingContents = new Set(existing.map((t) => t.content));
-  const additions = incoming.filter((t) => !existingContents.has(t.content));
-  return normalizeInProgress([...existing, ...additions].slice(0, 50));
+  const existingContents = new Set(existing.map((t) => normalizeTodoContent(t.content)));
+  const additions = incoming.filter((t) => !existingContents.has(normalizeTodoContent(t.content)));
+  return normalizeInProgress(dedupeByNormalizedContent([...existing, ...additions]).slice(0, TODO_LIST_MAX));
 }
 
 /** 写入已归一化的 todo 列表（append 合并结果的持久化出口；空列表删除记录） */
@@ -120,7 +150,13 @@ export function applyTodoOp(key: string, op: TodoOp): { ok: boolean; newTodos: T
   if (!Array.isArray(op.items)) {
     return { ok: false, newTodos: current, error: 'todo op 载荷非法：items 必须为数组' };
   }
-  const next = op.kind === 'replace' ? normalizeTodoItems(op.items) : appendTodoItems(current, op.items);
+  const next =
+    op.kind === 'replace'
+      ? normalizeInProgress(dedupeByNormalizedContent(normalizeTodoItems(op.items))).slice(
+          0,
+          TODO_LIST_MAX,
+        )
+      : appendTodoItems(current, op.items);
   setTodosNormalized(key, next);
   return { ok: true, newTodos: next };
 }
@@ -151,6 +187,17 @@ export function setTodos(
 /** 清空指定线程的 todo 列表 */
 export function clearTodos(key: string): void {
   todosByKey.delete(key);
+}
+
+/**
+ * 回灌待办列表（从持久化存储恢复：重启后待办不丢）
+ * @param key 线程 id
+ * @param items 待恢复条目（非法项自动过滤，条数上限同写入路径）
+ */
+export function restoreTodos(key: string, items: readonly unknown[]): TodoItem[] {
+  const restored = normalizeInProgress(sanitizeTodoItems(items));
+  setTodosNormalized(key, restored);
+  return restored;
 }
 
 /** 获取当前进行中的 todo（无则 null） */

@@ -41,6 +41,12 @@ export interface AsyncResultEntry {
    * 抽干时判失效丢弃——即便任务 id 被复用、抑制标记被清除也不会误投递。
    */
   epoch: number;
+  /**
+   * 是否豁免对话代次守卫。
+   * 常驻服务完成通知属例外：服务跨对话边界存活，其结束与「哪一轮对话」无关，
+   * 对话重写后仍需送达（来源线程已删除时才丢弃）。豁免只放宽代次校验，不放宽线程存在性校验。
+   */
+  epochExempt?: boolean;
 }
 
 /** 构建完成的批量投递消息（队列投递与渲染卡片共用） */
@@ -70,6 +76,11 @@ export interface BuiltAsyncResultMessage {
   origin: typeof ASYNC_RESULT_ORIGIN;
   /** 批次所属对话代次（派发前二次校验；代次变更即丢弃不开轮） */
   epoch: number;
+  /**
+   * 批次是否豁免对话代次守卫（常驻服务完成通知为真）。
+   * 服务跨对话边界存活：对话重写后其结束通知仍需送达。
+   */
+  epochExempt: boolean;
 }
 
 /** 单条投递内联兜底框架（目录缺失/读取失败时使用） */
@@ -151,6 +162,8 @@ export function buildAsyncResultBatchMessage(
     origin: ASYNC_RESULT_ORIGIN,
     // info 批次代次取首条：同批条目同源（入队时刻同一代次），代次由抽干时的一致性保证
     epoch: entries[0].epoch,
+    // info 任一条目豁免代次守卫即整批豁免（常驻服务完成通知与后台任务结果不同批）
+    epochExempt: entries.some((entry) => entry.epochExempt === true),
   };
 }
 

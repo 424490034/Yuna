@@ -24,8 +24,6 @@ export interface IdeAsyncJob {
   errorText?: string;
   /** 结果是否已投递（consumed 回收判据） */
   delivered: boolean;
-  /** 常驻服务标记（dev server / watcher）：不会自行结束，不计入阻塞等待与出队齐活判定 */
-  persistent?: boolean;
   /** 派发该命令的对话轮所用模型 id（投递轮透传，防回落默认模型） */
   modelId?: string;
 }
@@ -67,8 +65,6 @@ export interface IdeAsyncJobManagerOptions {
   retentionMs?: number;
   /** 已投递行的宽限回收窗口（覆盖模型回读 agent 句柄的往返时间） */
   consumedEvictionMs?: number;
-  /** 运行中任务的长命阈值（毫秒）：超过后视为常驻，不计入阻塞等待与出队齐活判定 */
-  longRunningThresholdMs?: number;
   /** 投递重试基础退避（毫秒） */
   retryBaseMs?: number;
   /** 投递重试最大退避（毫秒） */
@@ -99,8 +95,6 @@ const MAX_RUNNING_JOBS = 15;
 const RETENTION_MS = 5 * 60 * 1000;
 /** 已投递行默认宽限回收窗口 */
 const CONSUMED_EVICTION_MS = 30_000;
-/** 运行中任务的长命阈值：超过后视为常驻（按常驻语义处理，不再阻塞等待与出队） */
-const LONG_RUNNING_JOB_MS = 10 * 60 * 1000;
 
 export class IdeAsyncJobManagerCore {
   private readonly jobs = new Map<string, IdeAsyncJob>();
@@ -134,7 +128,6 @@ export class IdeAsyncJobManagerCore {
       maxRunningJobs: options.maxRunningJobs ?? MAX_RUNNING_JOBS,
       retentionMs: options.retentionMs ?? RETENTION_MS,
       consumedEvictionMs: options.consumedEvictionMs ?? CONSUMED_EVICTION_MS,
-      longRunningThresholdMs: options.longRunningThresholdMs ?? LONG_RUNNING_JOB_MS,
       retryBaseMs: options.retryBaseMs ?? RETRY_BASE_MS,
       retryMaxMs: options.retryMaxMs ?? RETRY_MAX_MS,
     };
@@ -150,8 +143,6 @@ export class IdeAsyncJobManagerCore {
     label: string;
     /** 派发该命令的对话轮模型 id（投递轮透传） */
     modelId?: string;
-    /** 常驻服务标记（dev server / watcher）：不阻塞等待与出队齐活判定 */
-    persistent?: boolean;
     run: IdeAsyncJobRunner;
   }): IdeAsyncJob | null {
     if (this.disposed) {
@@ -174,7 +165,6 @@ export class IdeAsyncJobManagerCore {
       abortController: new AbortController(),
       delivered: false,
       ...(input.modelId ? { modelId: input.modelId } : {}),
-      ...(input.persistent ? { persistent: true } : {}),
     };
     this.jobs.set(job.id, job);
     // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算。
@@ -374,24 +364,16 @@ export class IdeAsyncJobManagerCore {
 
   /**
    * 查询线程是否有「仍可能唤醒后续轮」的运行中任务：出队齐活判定与回合 awaitingAsyncWork 标记共用。
-   * 以下三类运行中任务不计入（它们都不会再唤醒本轮的后续工作）：
-   *  - 投递已被抑制（模型已确认 / 正在盯 / 结果已消费）：不会再唤醒本轮；
-   *  - 已标记常驻（dev server / watcher 本身不会自行结束，等它没有意义）；
-   *  - 运行时长已达长命阈值（自动降级为常驻，避免用户不干预时被永久阻塞）。
+   * 语义：仅「投递已被抑制」的任务不计入（模型已确认 / 正在盯 / 结果已消费，不会再唤醒本轮）。
+   * 常驻判定已收敛为「模型显式声明」：长活服务走常驻服务通道，不进本表；
+   * 后台任务一律计入齐活判定，不再按命令文本形态或运行时长豁免。
    */
   hasRunningJobsForThread(threadId: string): boolean {
-    const now = Date.now();
     for (const job of this.jobs.values()) {
       if (job.threadId !== threadId || job.status !== 'running') {
         continue;
       }
       if (this.isDeliverySuppressed(job.id)) {
-        continue;
-      }
-      if (job.persistent === true) {
-        continue;
-      }
-      if (now - job.startTime >= this.opts.longRunningThresholdMs) {
         continue;
       }
       return true;

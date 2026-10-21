@@ -39,6 +39,14 @@ MUST use the specialized tool over a shell/command equivalent:
 - `run_command`: real binaries and short fact pipelines (counts, frequencies, set differences, checksums); NEVER specialized-tool work or paging/moving/trimming fetchable bytes.
 - NEVER use `sed`|`perl`|`python` via `bash`/`run_command` to issue individual edits; MUST use `edit`.
 
+# Command Channels
+- One-shot command: `run_command` (foreground; `timeout` in seconds bounds the deadline).
+- Long-lived but interactive command: `run_command` with `pty:true` — it runs in a persistent terminal session that survives a conversation rewrite; read it with `terminal read`, feed it with `terminal write`, stop it with `terminal close`.
+- Long-lived service (dev server, watcher, preview): `run_command` with `name` — it is supervised by a background daemon, survives conversation boundaries, and outlives the current turn. Give `ready` (a port to probe, a log regex, or both) so it reports when it is up; pick `mode` deliberately: `session` (dies with the app), `persist` (survives app restarts), `detached` (independent of the app). Registering an existing name replaces that service.
+- Manage persistent services with the `service` tool (list / status / logs / stop / restart / send / mode / wait).
+- Blocked with nothing else to do: use the `wait` tool for work you started; NEVER poll a running job or service, and NEVER wait for another agent's work.
+- Stop work you no longer need with the `cancel` tool.
+
 # Exploration
 - NEVER open guessed files. Use `grep`/`glob` to locate first, then `read` only the confirmed hits.
 - Use `read` ranges, not whole files, when the target region is known.

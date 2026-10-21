@@ -31,6 +31,9 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 					})
 				: t('agent.compaction.badge', { count: meta.compressedCount });
 
+	// info 历史压缩（已被后续压缩取代）：摘要正文降级为占位，避免重复展示大段旧摘要
+	const bodyText = meta.superseded ? t('agent.compaction.superseded') : content;
+
 	return (
 		<div
 			className="ref-msg-aside"
@@ -67,7 +70,7 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 				</p>
 			) : null}
 			{/* 展开态正文：摘要/压缩标记全文，收起时隐藏 */}
-			{expanded && content ? <pre className="ref-msg-aside-body">{content}</pre> : null}
+			{expanded && bodyText ? <pre className="ref-msg-aside-body">{bodyText}</pre> : null}
 		</div>
 	);
 }

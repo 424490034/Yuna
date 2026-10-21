@@ -21,6 +21,8 @@ export type SessionSearchHit = {
   snippet: string;
   /** 消息时间戳 */
   at: number;
+  /** 标题命中（线程标题包含关键词时置真；排序优先于仅正文命中，同组内仍按时间倒序） */
+  titleHit: boolean;
 };
 
 /** 搜索输入快照（与存储层形状解耦的最小结构） */
@@ -116,6 +118,8 @@ export function searchSessionHistory(
     if (!thread) {
       continue;
     }
+    // info 标题命中（小写匹配，与正文检索同口径）
+    const titleHit = thread.title.toLowerCase().includes(q);
     for (const m of messages) {
       if (m.role !== 'user' && m.role !== 'assistant') {
         continue;
@@ -140,8 +144,12 @@ export function searchSessionHistory(
         snippet,
         at: thread.updatedAt,
         sortAt: thread.updatedAt,
+        titleHit,
       });
     }
   }
-  return hits.sort((a, b) => b.sortAt - a.sortAt).slice(0, limit);
+  // info 一级：标题命中优先；二级：更新时间倒序（同组内维持原时间序）
+  return hits
+    .sort((a, b) => Number(b.titleHit) - Number(a.titleHit) || b.sortAt - a.sortAt)
+    .slice(0, limit);
 }

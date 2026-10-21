@@ -29,6 +29,10 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },
   // info 命令截止时间全局上限（秒；0 = 无全局上限，先封顶再套单工具上下界）
   { id: 'agent.maxCommandTimeoutSec', type: 'number', default: 0, description: '命令截止时间全局上限（秒）' },
+  // info 常驻服务能力（默认关闭）：开启后 run_command 可按名注册常驻服务
+  { id: 'agent.serviceChannelEnabled', type: 'boolean', default: false, description: '常驻服务能力' },
+  // info 常驻服务注册表条目数量上限
+  { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）

@@ -466,6 +466,34 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				</div>
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
+						<div className="ref-settings-agent-card-title">{t('agentSettings.serviceChannelTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agentSettings.serviceChannelDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.serviceChannelEnabled === true ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.serviceChannelEnabled === true}
+						onClick={() => patch({ serviceChannelEnabled: v.serviceChannelEnabled !== true })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.serviceRegistryLimitLabel')}</span>
+					<input
+						type="number"
+						min={1}
+						max={64}
+						value={v.serviceRegistryLimit ?? 16}
+						onChange={(event) => patch({ serviceRegistryLimit: Number(event.target.value) || 16 })}
+					/>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.serviceRegistryLimitDesc')}
+					</p>
+				</label>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.xdevToolsDesc')}</p>
 					</div>

@@ -304,6 +304,12 @@ export async function appendCompactionEntry(input: {
   firstKeptEntryId: string;
   // info 压缩前 token 数
   tokensBefore: number;
+  // info 压缩后 token 估算（可缺省）
+  tokensAfter?: number;
+  // info 死路告警（可缺省）
+  warning?: string;
+  // info 压缩来源（可缺省）
+  method?: 'summary' | 'fallback';
   // info 显式父 entry id（缺省取当前末条）
   parentId?: string | null;
   // info 时间基准注入（测试用）
@@ -324,6 +330,9 @@ export async function appendCompactionEntry(input: {
     summary: input.summary,
     firstKeptEntryId: input.firstKeptEntryId,
     tokensBefore: input.tokensBefore,
+    ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
+    ...(input.warning ? { warning: input.warning } : {}),
+    ...(input.method ? { method: input.method } : {}),
   };
   const result = await appendEntries(file, [entry]);
   cacheThreadSessionEntries(input.threadId, [...entries, entry]);

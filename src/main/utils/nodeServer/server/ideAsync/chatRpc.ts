@@ -2,6 +2,8 @@ import Store from 'electron-store';
 import { app } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+// info 目录项类型（TTL 清理遍历用）
+import type { Dirent } from 'node:fs';
 import {
   existsSync,
   statSync,
@@ -195,6 +197,21 @@ import {
   type TurnCompletionSignal,
 } from '../../../aiRuntime/ide/chat/continuationCore';
 import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
+// info 末轮「向用户提问」判定（等待用户答复时不自动续跑，避免自问自答空转）
+import { isAwaitingUserAnswer } from '../../../aiRuntime/ide/chat/awaitingUserAnswerCore';
+// info 运行期产物 TTL 清理（工具产物/临时目录按保留期淘汰，记忆目录豁免）
+import { selectTtlVictims } from '../../../aiRuntime/ide/chat/ttlCleanupCore';
+// info 线程保留治理（超保留数线程降级为归档引用，原文写入归档文件可回读）
+import {
+  planThreadDowngrade,
+  selectThreadsToDowngrade,
+} from '../../../aiRuntime/ide/chat/threadRetentionCore';
+import { writeThreadArchive } from '../../../aiRuntime/ide/chat/threadArchiveCore';
+// info 待办持久化恢复（工作区待办文件 → 内存态）
+import { loadTodoList } from '../../../aiRuntime/ide/chat/todoPersistenceCore';
+import { restoreTodos } from '../../../aiRuntime/ide/chat/todoCore';
+// info 轮末循环护栏（流多次假死视为原地空转，阻断自动续跑）
+import { evaluateLoopGuard } from '../../../aiRuntime/ide/chat/loopGuardCore';
 import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
 // info 正文内联 edit 载荷检测（通用续跑 inline-edit 原因判据）
 import { extractInlineSloppyEditPayloads } from '../../../aiRuntime/ide/chat/inlineSloppyEditCore';
@@ -698,6 +715,67 @@ function enqueueJsonlWrite(threadId: string, task: () => Promise<unknown>): Prom
   return next;
 }
 
+/** 已执行过 TTL 清理的工作区根（避免每次访问重复遍历） */
+const ttlCleanedRoots = new Set<string>();
+
+/**
+ * 调度工作区运行期产物 TTL 清理（每工作区仅执行一次）：
+ * 工具产物（tool-results）保留 7 天、临时目录（.yuna/tmp）保留 3 天，记忆目录豁免。
+ */
+function scheduleWorkspaceTtlCleanup(root: string): void {
+  if (ttlCleanedRoots.has(root)) {
+    return;
+  }
+  ttlCleanedRoots.add(root);
+  setImmediate(() => {
+    void (async () => {
+      try {
+        const candidates: Array<{ path: string; mtimeMs: number }> = [];
+        const collect = async (dir: string, rel: string): Promise<void> => {
+          let entries: Dirent[];
+          try {
+            entries = await fs.readdir(dir, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            const relPath = `${rel}/${entry.name}`;
+            if (entry.isDirectory()) {
+              await collect(full, relPath);
+              continue;
+            }
+            try {
+              const stat = await fs.stat(full);
+              candidates.push({ path: relPath, mtimeMs: stat.mtimeMs });
+            } catch {
+              /* 统计失败跳过该文件 */
+            }
+          }
+        };
+        await collect(path.join(root, '.yuna', 'local', 'tool-results'), '.yuna/local/tool-results');
+        await collect(path.join(root, '.yuna', 'tmp'), '.yuna/tmp');
+        const victims = selectTtlVictims(candidates, Date.now());
+        for (const victim of victims) {
+          const full = path.join(root, ...victim.split('/'));
+          try {
+            await fs.rm(full, { force: true });
+          } catch {
+            /* 删除失败留待下次清理 */
+          }
+        }
+        if (victims.length > 0) {
+          aiLogger.info(`[ideChat] 运行期产物 TTL 清理: root=${root}, removed=${victims.length}`);
+        }
+      } catch (err) {
+        aiLogger.warn(
+          `[ideChat] 运行期产物 TTL 清理失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    })();
+  });
+}
+
 /** 线程 JSONL 存储上下文（root + meta；app/线程缺失返回 null） */
 function sessionStoreContext(threadId: string): { root: string; meta: SessionThreadMeta } | null {
   const root = sessionStoreRoot();
@@ -708,6 +786,8 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
   if (!thread) {
     return null;
   }
+  // info 运行期产物清理（每工作区首次访问时执行一次：工具产物与临时目录按 TTL 淘汰，记忆目录豁免）
+  scheduleWorkspaceTtlCleanup(root);
   return {
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
@@ -735,13 +815,25 @@ function appendSessionEntry(threadId: string): void {
 }
 
 /** 压缩落盘：先镜像历史，再追加 compaction entry（JSONL 权威全量；失败静默） */
-function persistCompactionEntry(
-  threadId: string,
-  prev: readonly IdeChatMessage[],
-  retainedFrom: number,
-  summaryText: string,
-  tokensBefore: number,
-): void {
+function persistCompactionEntry(input: {
+  /** 线程 id */
+  threadId: string;
+  /** 压缩前完整历史（用于镜像） */
+  prev: readonly IdeChatMessage[];
+  /** 首个保留下标 */
+  retainedFrom: number;
+  /** 压缩摘要正文 */
+  summaryText: string;
+  /** 压缩前 token 估算 */
+  tokensBefore: number;
+  /** 压缩后 token 估算（进压缩标记，供磁盘重建） */
+  tokensAfter?: number;
+  /** 死路告警（进压缩标记，快照丢失也可还原） */
+  warning?: string;
+  /** 压缩来源（进压缩标记） */
+  method?: 'summary' | 'fallback';
+}): void {
+  const { threadId, prev, retainedFrom, summaryText, tokensBefore } = input;
   const ctx = sessionStoreContext(threadId);
   if (!ctx) {
     return;
@@ -754,7 +846,15 @@ function persistCompactionEntry(
         appendCompaction: (args) =>
           appendCompactionEntry({ root: ctx.root, meta: ctx.meta, threadId, ...args }),
       },
-      { prev, retainedFrom, summaryText, tokensBefore },
+      {
+        prev,
+        retainedFrom,
+        summaryText,
+        tokensBefore,
+        ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
+        ...(input.warning ? { warning: input.warning } : {}),
+        ...(input.method ? { method: input.method } : {}),
+      },
     );
   });
 }
@@ -925,7 +1025,7 @@ function reconcileQueuesOnLoad(snapshot: IdeChatSnapshot): void {
 }
 
 /** 读取快照（内存权威：返回缓存引用，调用方读-改-写回写不丢更新） */
-function readSnapshot(): IdeChatSnapshot {
+export function readSnapshot(): IdeChatSnapshot {
   if (!snapshotCache) {
     snapshotCache = loadSnapshotFromStore();
     // info 首载后异步 JSONL 权威读取（保守超集覆盖；不阻塞同步读）
@@ -939,11 +1039,82 @@ function readSnapshot(): IdeChatSnapshot {
 
 /** 写入快照（更新内存权威 + 防抖落盘镜像） */
 function writeSnapshot(snapshot: IdeChatSnapshot): void {
+  // info 保留治理：超保留数的最老线程降级为归档引用（原文写入归档文件，可回读）
+  applyThreadRetention(snapshot);
   snapshotCache = snapshot;
   chatSnapshotPersist.push(snapshot);
   // info JSONL choke point：快照落盘时镜像已变更线程的消息到 JSONL，
   // info 覆盖全部 `messages[threadId]` 直改点（队列/goal/compact/空轮丢弃等），防镜像滞后。
   mirrorChangedThreadsToJsonl(snapshot);
+}
+
+/** 保留治理执行间隔（毫秒）：限流降级判定开销 */
+const RETENTION_CHECK_INTERVAL_MS = 60_000;
+
+/** 上次保留治理判定时刻 */
+let lastRetentionCheckAt = 0;
+
+/** 估算线程消息体量（字节；中英混排按 2 字节/字符近似） */
+function estimateThreadBytes(messages: readonly IdeChatMessage[]): number {
+  let bytes = 0;
+  for (const message of messages) {
+    bytes += (typeof message.content === 'string' ? message.content.length : 0) * 2;
+  }
+  return bytes;
+}
+
+/**
+ * 线程保留治理（压缩而非丢弃语义）：
+ * 超出保留数的最老线程不被删除，而是把消息正文降级为归档引用（骨架与条数保留），
+ * 完整原文写入 `.yuna/archives/<threadId>.json`，可随时回读（同时充当改写前备份）。
+ */
+function applyThreadRetention(snapshot: IdeChatSnapshot): void {
+  const now = Date.now();
+  if (now - lastRetentionCheckAt < RETENTION_CHECK_INTERVAL_MS) {
+    return;
+  }
+  lastRetentionCheckAt = now;
+  const workspaceRoot = readIdeWorkspaceRoot();
+  if (!workspaceRoot || snapshot.threads.length === 0) {
+    return;
+  }
+  const views = snapshot.threads.map((thread) => ({
+    id: thread.id,
+    updatedAt: thread.updatedAt,
+    bytes: estimateThreadBytes(snapshot.messages[thread.id] ?? []),
+  }));
+  for (const threadId of selectThreadsToDowngrade(views)) {
+    const messages = snapshot.messages[threadId];
+    if (!messages || messages.length === 0) {
+      continue;
+    }
+    const threadBytes = estimateThreadBytes(messages);
+    const plan = planThreadDowngrade(
+      threadId,
+      messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        contentLength: typeof message.content === 'string' ? message.content.length : 0,
+      })),
+      threadBytes,
+    );
+    if (!plan.downgrade) {
+      continue;
+    }
+    const archived = writeThreadArchive(workspaceRoot, threadId, messages);
+    if (!archived) {
+      continue;
+    }
+    const downgradeSet = new Set(plan.downgradeIndexes);
+    snapshot.messages[threadId] = messages.map((message, index) =>
+      downgradeSet.has(index)
+        ? { ...message, content: `[历史内容已归档: ${archived.relPath}]` }
+        : message,
+    );
+    aiLogger.info(
+      `[ideChat] 线程保留降级: threadId=${threadId}, downgraded=${plan.downgradeIndexes.length}/${messages.length}, archive=${archived.relPath}`,
+    );
+  }
 }
 
 /** 线程消息镜像签名缓存（长度 + 末条 id）：长度/末条变化即视为变更 */
@@ -2401,7 +2572,7 @@ function readCreatorDetail(payload: Record<string, unknown>): {
  * 线程归属存储为身份键（folder:/untitled:/file: 前缀），此处还原为文件系统路径
  * 供下游 path.join 消费方（工具沙箱/记忆抽取/技能扫描）使用。
  */
-function resolveThreadWorkspaceRoot(
+export function resolveThreadWorkspaceRoot(
   snapshot: IdeChatSnapshot,
   threadId: string,
   yunaWinId?: string,
@@ -2599,6 +2770,8 @@ function persistAsyncResultConsumedMessage(
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
+  // info 线程存在性判据（常驻服务完成通知的投递前提：来源线程已删除则丢弃）
+  isThreadKnown: (threadId) => readSnapshot().threads.some((t) => t.id === threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   persistAsyncResultConsumed: (threadId, message) =>
@@ -3094,10 +3267,39 @@ async function scheduleGenericContinuationTurn(
   if (!settings.enabled || isGoalContinuationActive(threadId) || round >= settings.maxRounds) {
     return;
   }
+  // info 轮内压缩死路停驻：本轮已无法腾出空间，继续续跑只会重发超限上下文——直接阻断
+  if (signal.midTurnDeadEnd) {
+    continuationRoundByThread.delete(threadId);
+    aiLogger.warn(
+      `[ide-agent] 通用续跑阻断（轮内压缩死路）: threadId=${threadId}，本轮已沿用裁剪内容推进，不再自动续跑`,
+    );
+    return;
+  }
+  // info 轮末循环护栏：流多次假死（原地空转）时阻断自动续跑——继续续跑只增 token 不增进展
+  const loopGuard = evaluateLoopGuard({
+    stallCount: signal.stallCount ?? 0,
+    thinkingLoopDetected: signal.thinkingLoopDetected ?? false,
+  });
+  if (loopGuard.terminateContinuation) {
+    continuationRoundByThread.delete(threadId);
+    aiLogger.warn(
+      `[ide-agent] 通用续跑阻断（循环护栏）: threadId=${threadId}, notice=${loopGuard.noticeKey ?? 'unknown'}, stalls=${signal.stallCount ?? 0}`,
+    );
+    return;
+  }
   const completion = classifyTurnCompletion(signal);
   const stepExhausted = signal.finishReason === 'tool-calls';
   const todoItems = readUnfinishedTodoItems(threadId);
   const hasUnfinishedTodo = todoItems.length > 0;
+  // info 等待用户答复判定：末轮正文在向用户提问/等确认时不得自动续跑
+  // info （否则模型自问自答形成空转：上轮问「需要我继续吗」、下轮自答「好的」再问下一句）
+  if (isAwaitingUserAnswer(signal.assistantText)) {
+    continuationRoundByThread.delete(threadId);
+    aiLogger.info(
+      `[ide-agent] 通用续跑跳过（等待用户答复）: threadId=${threadId}, completion=${completion}`,
+    );
+    return;
+  }
   // info 正文内联 edit 载荷检测：模型把 `*** Edit File…` 载荷当正文写出而非调用 edit 工具时，
   // info 命中专用续跑原因（高优先机器信号），以定向 nudge 促使改用 edit 工具
   const hasInlineEditPayload =
@@ -3533,20 +3735,18 @@ function dispatchTurn(
       }
       // info summary / fallback：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
       const keptTail = prev.slice(payload.retainedFrom);
+      // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
+      const tokensAfter = estimateHistoryTokens([
+        { role: 'user', content: payload.summaryText },
+        ...keptTail,
+      ]);
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
       const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
         {
           level: payload.level,
           compressedCount: payload.retainedFrom,
           keptCount: keptTail.length,
-          freedTokens: Math.max(
-            0,
-            estimateHistoryTokens(prev) -
-              estimateHistoryTokens([
-                { role: 'user', content: payload.summaryText },
-                ...keptTail,
-              ]),
-          ),
+          freedTokens: Math.max(0, estimateHistoryTokens(prev) - tokensAfter),
           at: Date.now(),
           ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         },
@@ -3592,7 +3792,16 @@ function dispatchTurn(
       }
       writeSnapshot(next);
       // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
-      persistCompactionEntry(threadId, prev, payload.retainedFrom, payload.summaryText, estimateHistoryTokens(prev));
+      persistCompactionEntry({
+        threadId,
+        prev,
+        retainedFrom: payload.retainedFrom,
+        summaryText: payload.summaryText,
+        tokensBefore: estimateHistoryTokens(prev),
+        tokensAfter,
+        ...(payload.deadEndWarning ? { warning: payload.deadEndWarning } : {}),
+        method: payload.level === 'summary' ? 'summary' : 'fallback',
+      });
     },
     discoveredTools: snapshot.discoveredTools[threadId] ?? [],
     onDiscoverTools: (names) => {
@@ -3895,20 +4104,18 @@ async function runCompactionForThread(
     const next = readSnapshot();
     const prevPersisted = next.messages[threadId] ?? [];
     const keptTail = prevPersisted.slice(retainedFrom);
+    // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
+    const tokensAfter = estimateHistoryTokens([
+      { role: 'user', content: summaryText },
+      ...keptTail,
+    ]);
     // info 压缩提示元数据（渲染层系统卡片数据源）；level 仅 summary/fallback 两态
     const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
       {
         level: compacted.level === 'summary' ? 'summary' : 'fallback',
         compressedCount: retainedFrom,
         keptCount: keptTail.length,
-        freedTokens: Math.max(
-          0,
-          beforeTokens -
-            estimateHistoryTokens([
-              { role: 'user', content: summaryText },
-              ...keptTail,
-            ]),
-        ),
+        freedTokens: Math.max(0, beforeTokens - tokensAfter),
         at: Date.now(),
       },
       prevPersisted,
@@ -3953,7 +4160,15 @@ async function runCompactionForThread(
     writeSnapshot(next);
     // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
     // info 缺失此步时，重启后 hydrate 会用未折叠视图覆盖快照，压缩被撤销
-    persistCompactionEntry(threadId, prevPersisted, retainedFrom, summaryText, beforeTokens);
+    persistCompactionEntry({
+      threadId,
+      prev: prevPersisted,
+      retainedFrom,
+      summaryText,
+      tokensBefore: beforeTokens,
+      tokensAfter,
+      method: compacted.level === 'summary' ? 'summary' : 'fallback',
+    });
     const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
     echo(noticeText);
     return { compacted: true, noticeText };
@@ -4628,6 +4843,14 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:messages': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      // info 待办恢复：进程重启后从工作区待办文件回灌（待办不随重启丢失）
+      const workspaceRootForTodos = readIdeWorkspaceRoot();
+      if (workspaceRootForTodos && threadId) {
+        const persistedTodos = loadTodoList(workspaceRootForTodos, threadId);
+        if (persistedTodos && persistedTodos.length > 0) {
+          restoreTodos(threadId, persistedTodos);
+        }
+      }
       // info 附带会话快照（渲染层 AppMainWorkspace 的 extra.agentSession 恢复钩子消费）
       const sessionEntry = snapshot.agentSessions[threadId];
       // info 附带编码 CLI ACP 绑定（T20 渲染层发送分流/会话锁定恢复钩子消费；无绑定时显式 null）

@@ -187,6 +187,48 @@ describe('sessionStoreCore', () => {
     expect(entries.some((e) => e.id === 'budget-card-1')).toBe(false);
   });
 
+  it('appendCompactionEntry：持久化 tokensAfter/warning/method 供磁盘重建', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't9', messages });
+    const r = await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't9',
+      summary: '摘要',
+      firstKeptEntryId: 'm2',
+      tokensBefore: 100,
+      tokensAfter: 40,
+      warning: '压缩后仍贴近阈值',
+      method: 'summary',
+    });
+    expect(r.ok).toBe(true);
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't9' }));
+    const compaction = entries.find((e) => e.kind === 'compaction');
+    expect(compaction).toMatchObject({
+      summary: '摘要',
+      tokensBefore: 100,
+      tokensAfter: 40,
+      warning: '压缩后仍贴近阈值',
+      method: 'summary',
+    });
+  });
+
+  it('appendCompactionEntry：新字段可缺省（向后兼容旧调用）', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't10', messages });
+    const r = await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't10',
+      summary: '摘要',
+      firstKeptEntryId: 'm2',
+      tokensBefore: 100,
+    });
+    expect(r.ok).toBe(true);
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't10' }));
+    const compaction = entries.find((e) => e.kind === 'compaction');
+    expect(compaction?.tokensAfter).toBeUndefined();
+    expect(compaction?.warning).toBeUndefined();
+  });
+
   it('压缩提交序列：原文全保留 + 派生视图无重复摘要卡', async () => {
     const prev: SessionStoreMessage[] = [
       { id: 'm1', role: 'user', content: 'a' },

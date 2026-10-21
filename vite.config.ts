@@ -356,6 +356,33 @@ export default defineConfig({
         },
       },
       {
+        // info 常驻服务守护进程入口（独立 Node 子进程；以 ELECTRON_RUN_AS_NODE=1 运行）
+        // info 单独产物：守护进程必须能脱离应用主进程存活，不能与应用共用 bundle
+        entry: resolve(
+          __dirname,
+          'src/main/utils/aiRuntime/ide/services/daemon/brokerEntry.ts',
+        ),
+        onstart() {
+          // info 守护进程入口不启动应用：仅产出可执行产物
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/daemon'),
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+                chunkFileNames: 'chunks/[name]-[hash].cjs',
+                interop: 'auto',
+                exports: 'auto',
+              },
+            },
+          },
+        },
+      },
+      {
         entry: resolve(__dirname, 'src/main/preload.ts'),
         onstart() {
           // info preload 重建完成后刷新所有窗口以加载新脚本（无需重启主进程）。
