@@ -3185,6 +3185,14 @@ async function scheduleGenericContinuationTurn(
   if (!settings.enabled || isGoalContinuationActive(threadId) || round >= settings.maxRounds) {
     return;
   }
+  // info 轮内压缩死路停驻：本轮已无法腾出空间，继续续跑只会重发超限上下文——直接阻断
+  if (signal.midTurnDeadEnd) {
+    continuationRoundByThread.delete(threadId);
+    aiLogger.warn(
+      `[ide-agent] 通用续跑阻断（轮内压缩死路）: threadId=${threadId}，本轮已沿用裁剪内容推进，不再自动续跑`,
+    );
+    return;
+  }
   // info 轮末循环护栏：流多次假死（原地空转）时阻断自动续跑——继续续跑只增 token 不增进展
   const loopGuard = evaluateLoopGuard({
     stallCount: signal.stallCount ?? 0,

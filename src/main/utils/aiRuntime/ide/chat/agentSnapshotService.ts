@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
+// info 快照会话级保留判定（会话数与总体积双上限，淘汰最旧会话）
+import { planSnapshotRetention } from './snapshotRetentionCore';
 import { decodeTextBuffer, writeTextFileAtomicSync, type TextEncoding } from '../../core/textEncoding';
 import {
   applySnapshot,
@@ -100,7 +102,36 @@ function persistSession(threadId: string, session: SnapshotSession): void {
   } else {
     delete store.sessions[threadId];
   }
+  // info 快照保留治理：会话数与总体积双上限，超限淘汰最旧会话（防快照存储无界增长）
+  applySnapshotRetention(store);
   writeStore(store);
+}
+
+/** 按会话数/总体积上限淘汰最旧快照会话（写盘前执行；已结算条目由 keepSnapshot 清除） */
+function applySnapshotRetention(store: SnapshotStoreShape): void {
+  const views: Record<string, { createdAt: number; bytes: number }> = {};
+  for (const [threadId, entries] of Object.entries(store.sessions)) {
+    let bytes = 0;
+    let createdAt = Number.MAX_SAFE_INTEGER;
+    for (const entry of entries) {
+      bytes += (entry.previousContent?.length ?? 0) * 2;
+      if (entry.createdAt < createdAt) {
+        createdAt = entry.createdAt;
+      }
+    }
+    views[threadId] = { createdAt, bytes };
+  }
+  const plan = planSnapshotRetention(views);
+  if (plan.evictSessions.length === 0) {
+    return;
+  }
+  for (const evict of plan.evictSessions) {
+    delete store.sessions[evict];
+    sessionCache.delete(evict);
+  }
+  aiLogger.info(
+    `[agentSnapshot] 快照保留淘汰: evicted=${plan.evictSessions.length}, sessions=${Object.keys(store.sessions).length}`,
+  );
 }
 
 /**

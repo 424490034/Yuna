@@ -77,9 +77,10 @@ describe('appendTodoItems', () => {
     expect(out.map((t) => t.status)).toEqual(['in_progress', 'pending', 'pending']);
   });
 
-  it('超上限 50 截断', () => {
-    const existing = Array.from({ length: 45 }, (_, i) => item(`t${i}`, 'pending'));
+  it('超上限（TODO_LIST_MAX=20）截断', () => {
+    // info 上限由 50 收敛为 20（防待办滚雪球）；追加后总数封顶
+    const existing = Array.from({ length: 25 }, (_, i) => item(`t${i}`, 'pending'));
     const out = appendTodoItems(existing, [{ content: 'new', status: 'pending' }]);
-    expect(out.length).toBe(46);
+    expect(out.length).toBe(20);
   });
 });

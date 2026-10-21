@@ -7,6 +7,9 @@
  * subParent/subDepth（嵌套子 agent 工具轨迹标记）。
  */
 
+// info 落库载荷内工具结果截断（洋葱圈 Core 层；防单条载荷数百 KB 撑爆会话历史）
+import { truncateAssistantPayloadParts } from './assistantPayloadSpillCore';
+
 /** 结构化结果文本块 */
 export type AgentToolResultTextBlock = { type: 'text'; text: string };
 
@@ -374,7 +377,10 @@ export function createStructuredTurnBuilder(): StructuredTurnBuilder {
       return parts.length === 0;
     },
     serialize(): string {
-      return stringifyAgentAssistantPayload({ _asyncAssistant: 1, v: 1, parts });
+      // info 落库前截断 parts 内工具结果全文：单条载荷可达数百 KB，是会话历史膨胀主因；
+      // info 截断只影响落库载荷（实时事件流与回放预览不受影响），完整原文仍可从工具产物文件回读
+      const spilled = truncateAssistantPayloadParts(parts);
+      return stringifyAgentAssistantPayload({ _asyncAssistant: 1, v: 1, parts: spilled.parts });
     },
     flattenText(): string {
       return parts
