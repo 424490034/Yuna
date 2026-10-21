@@ -8,8 +8,7 @@
 
 import path from 'node:path';
 
-import { createDaemonClient } from './daemonClient';
-import { resolveBrokerScriptPath } from './brokerPath';
+import type { DaemonClient } from './daemonClient';
 import { validateServiceRegistration } from './serviceRegistry';
 import type { DaemonLifecycleMode, DaemonSpec } from './protocolTypes';
 
@@ -36,7 +35,6 @@ export type PersistentServiceRequest = {
 	/** 诊断输出 */
 	log?: (message: string) => void;
 };
-
 /** 注册结果 */
 export type PersistentServiceResult = {
 	/** 是否成功 */
@@ -61,7 +59,8 @@ export function resolveServiceCommand(
 ): { application: string; args: string[] } {
 	if (platform === 'win32') {
 		const comspec = process.env.ComSpec ?? 'cmd.exe';
-		return { application: comspec, args: ['/d', '/s', '/c', command] };
+		// info 不用 /s：/s 会剥掉命令文本内层的引号（命令含引号时语义被破坏）
+		return { application: comspec, args: ['/d', '/c', command] };
 	}
 	return { application: 'bash', args: ['-lc', command] };
 }
@@ -96,11 +95,17 @@ export function normalizeReadySpec(ready?: {
 
 /**
  * 注册常驻服务。
+ *
+ * 使用**长驻**守护进程客户端：在场标记代表「本应用进程在此作用域内存活」，
+ * 若此处用短生命周期客户端，注册完成即关闭会让守护进程空闲退出并停掉受监管的服务。
+ *
  * @param request 注册参数
- * @returns 注册结果
+ * @param client 长驻守护进程客户端（由调用方持有）
+ * @returns 注册结果文本
  */
 export async function startPersistentService(
 	request: PersistentServiceRequest,
+	client: DaemonClient,
 ): Promise<string> {
 	const invalid = validateServiceRegistration(request.name);
 	if (invalid) {
@@ -109,8 +114,6 @@ export async function startPersistentService(
 	if (!request.workspaceRoot) {
 		return 'error: persistent service requires an open workspace';
 	}
-	const userDataDir = request.userDataDir ?? process.cwd();
-	const brokerScriptPath = resolveBrokerScriptPath();
 	const { application, args } = resolveServiceCommand(request.command);
 	const mode = request.mode ?? 'session';
 	const spec: DaemonSpec = {
@@ -127,18 +130,6 @@ export async function startPersistentService(
 	const ready = normalizeReadySpec(request.ready);
 	if (ready) {
 		spec.ready = ready;
-	}
-	let client;
-	try {
-		client = await createDaemonClient({
-			userDataDir,
-			projectDir: request.workspaceRoot,
-			brokerScriptPath,
-			...(request.log ? { log: request.log } : {}),
-		});
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		return `error: service status unavailable: ${message}`;
 	}
 	try {
 		const result = (await client.request({
@@ -163,8 +154,6 @@ export async function startPersistentService(
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		return `error: service status unavailable: ${message}`;
-	} finally {
-		client.close();
 	}
 }
 

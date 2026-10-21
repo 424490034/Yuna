@@ -74,6 +74,22 @@ describe('resolveServiceSpawnPlan', () => {
 		).toThrow(/cmd\.exe/);
 	});
 
+	it('经 cmd.exe 承载命令时按原样传参（否则命令不会执行）', () => {
+		const plan = resolveServiceSpawnPlan({
+			spec: spec({ application: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/c', 'echo hi'] }),
+			platform: 'win32',
+		});
+		expect(plan.options.windowsVerbatimArguments).toBe(true);
+	});
+
+	it('非 cmd.exe 承载时不启用原样传参', () => {
+		const plan = resolveServiceSpawnPlan({
+			spec: spec({ application: 'C:\\Program Files\\node.exe', args: ['server.js'] }),
+			platform: 'win32',
+		});
+		expect(plan.options.windowsVerbatimArguments).toBeUndefined();
+	});
+
 	it('非 Windows 平台允许批处理程序', () => {
 		const plan = resolveServiceSpawnPlan({
 			spec: spec({ application: '/x/run.sh' }),

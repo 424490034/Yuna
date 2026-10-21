@@ -34,32 +34,33 @@ const responses: Record<string, unknown> = {
 };
 
 jest.mock('../../../apis/service', () => ({
+	buildServiceBody: (action: string, args: unknown[] = []) => ({ action, args, yunaWinId: 'win-test' }),
 	useListServices: () => [
 		{},
 		async (config: { data: { action: string; args?: unknown[] } }) => {
 			calls.push({ action: config.data.action, args: config.data.args });
-			return { data: { data: responses[config.data.action] ?? { ok: false, error: 'x' } } };
+			return { data: responses[config.data.action] ?? { ok: false, error: 'x' } };
 		},
 	],
 	useReadServiceLogs: () => [
 		{},
 		async (config: { data: { action: string; args?: unknown[] } }) => {
 			calls.push({ action: config.data.action, args: config.data.args });
-			return { data: { data: responses[config.data.action] ?? { ok: false, error: 'x' } } };
+			return { data: responses[config.data.action] ?? { ok: false, error: 'x' } };
 		},
 	],
 	useStopService: () => [
 		{},
 		async (config: { data: { action: string; args?: unknown[] } }) => {
 			calls.push({ action: config.data.action, args: config.data.args });
-			return { data: { data: responses[config.data.action] ?? { ok: false, error: 'x' } } };
+			return { data: responses[config.data.action] ?? { ok: false, error: 'x' } };
 		},
 	],
 	useRestartService: () => [
 		{},
 		async (config: { data: { action: string; args?: unknown[] } }) => {
 			calls.push({ action: config.data.action, args: config.data.args });
-			return { data: { data: responses[config.data.action] ?? { ok: false, error: 'x' } } };
+			return { data: responses[config.data.action] ?? { ok: false, error: 'x' } };
 		},
 	],
 }));

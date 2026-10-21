@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import {
+	buildServiceBody,
 	useListServices,
 	useReadServiceLogs,
 	useRestartService,
@@ -59,7 +60,7 @@ function formatUptime(startedAt: number, now: number): string {
 }
 
 /** 常驻服务列表视图 */
-export function ServiceListPanel() {
+export function ServiceListPanel({ threadId }: { threadId?: string }) {
 	const { t } = useI18n();
 	const [, listRequest] = useListServices();
 	const [, logsRequest] = useReadServiceLogs();
@@ -75,8 +76,8 @@ export function ServiceListPanel() {
 	/** 查询能力开关（关闭时不展示本视图） */
 	const loadCapability = useCallback(async () => {
 		try {
-			const response = await listRequest({ data: { action: 'services:capability' } });
-			const data = response?.data?.data;
+			const response = await listRequest({ data: buildServiceBody('services:capability') });
+			const data = response?.data;
 			setEnabled(data?.ok ? data.enabled === true : false);
 		} catch {
 			setEnabled(false);
@@ -90,8 +91,10 @@ export function ServiceListPanel() {
 	/** 拉取服务列表 */
 	const refresh = useCallback(async () => {
 		try {
-			const response = await listRequest({ data: { action: 'services:list' } });
-			const data = response?.data?.data;
+			const response = await listRequest({
+				data: buildServiceBody('services:list', threadId ? [threadId] : []),
+			});
+			const data = response?.data;
 			if (data?.ok) {
 				setServices(data.services ?? []);
 				setError(null);
@@ -101,7 +104,7 @@ export function ServiceListPanel() {
 		} catch {
 			setError(t('services.unavailable'));
 		}
-	}, [listRequest, t]);
+	}, [listRequest, t, threadId]);
 
 	useEffect(() => {
 		if (enabled !== true) {
@@ -124,8 +127,10 @@ export function ServiceListPanel() {
 		async (name: string) => {
 			setBusyName(name);
 			try {
-				const response = await logsRequest({ data: { action: 'services:logs', args: [name, 200] } });
-				const data = response?.data?.data;
+				const response = await logsRequest({
+					data: buildServiceBody('services:logs', [name, 200, ...(threadId ? [threadId] : [])]),
+				});
+				const data = response?.data;
 				setLogText(data?.ok ? data.text ?? '' : (data?.error ?? t('services.unavailable')));
 			} catch {
 				setLogText(t('services.unavailable'));
@@ -133,7 +138,7 @@ export function ServiceListPanel() {
 				setBusyName(null);
 			}
 		},
-		[logsRequest, t],
+		[logsRequest, t, threadId],
 	);
 
 	/** 停止服务 */
@@ -141,8 +146,10 @@ export function ServiceListPanel() {
 		async (name: string) => {
 			setBusyName(name);
 			try {
-				const response = await stopRequest({ data: { action: 'services:stop', args: [name] } });
-				const data = response?.data?.data;
+				const response = await stopRequest({
+					data: buildServiceBody('services:stop', [name, ...(threadId ? [threadId] : [])]),
+				});
+				const data = response?.data;
 				if (!data?.ok) {
 					setError(data?.error ?? t('services.unavailable'));
 				} else {
@@ -155,7 +162,7 @@ export function ServiceListPanel() {
 				await refresh();
 			}
 		},
-		[stopRequest, refresh, t],
+		[stopRequest, refresh, t, threadId],
 	);
 
 	/** 重启服务 */
@@ -163,8 +170,10 @@ export function ServiceListPanel() {
 		async (name: string) => {
 			setBusyName(name);
 			try {
-				const response = await restartRequest({ data: { action: 'services:restart', args: [name] } });
-				const data = response?.data?.data;
+				const response = await restartRequest({
+					data: buildServiceBody('services:restart', [name, ...(threadId ? [threadId] : [])]),
+				});
+				const data = response?.data;
 				if (!data?.ok) {
 					setError(data?.error ?? t('services.unavailable'));
 				} else {
@@ -177,7 +186,7 @@ export function ServiceListPanel() {
 				await refresh();
 			}
 		},
-		[restartRequest, refresh, t],
+		[restartRequest, refresh, t, threadId],
 	);
 
 	/** 服务条目列表 */

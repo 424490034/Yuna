@@ -2830,7 +2830,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 			{/* info 常驻服务列表：面板自行按能力开关决定是否展示（服务跨对话边界存活，需可见入口） */}
-			<ServiceListPanel />
+			<ServiceListPanel threadId={messagesThreadId ?? undefined} />
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
 					{...sharedComposerProps}

@@ -48,6 +48,9 @@ export type DaemonClient = {
 /** 连接重试间隔（毫秒） */
 const CONNECT_RETRY_MS = 50;
 
+/** 守护进程连接与拉起的默认预算（毫秒） */
+const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+
 /**
  * 计算作用域运行时目录。
  * @param userDataDir 用户数据目录
@@ -67,18 +70,26 @@ function spawnBroker(options: DaemonClientOptions, runtimeDir: string): void {
 	if (!fs.existsSync(options.brokerScriptPath)) {
 		throw new Error(`daemon broker script is missing: ${options.brokerScriptPath}`);
 	}
-	const child = spawn(process.execPath, [options.brokerScriptPath], {
-		detached: true,
-		windowsHide: true,
-		stdio: 'ignore',
-		env: {
-			...process.env,
-			ELECTRON_RUN_AS_NODE: '1',
-			YUNA_DAEMON_PROJECT_DIR: options.projectDir,
-			YUNA_DAEMON_RUNTIME_DIR: runtimeDir,
-			YUNA_DAEMON_USER_DATA_DIR: options.userDataDir,
-		},
-	});
+	// info 守护进程的 stderr 落盘到作用域目录：启动失败时可直接读到原因
+	const logPath = path.join(runtimeDir, 'broker.log');
+	const logFd = fs.openSync(logPath, 'a');
+	let child;
+	try {
+		child = spawn(process.execPath, [options.brokerScriptPath], {
+			detached: true,
+			windowsHide: true,
+			stdio: ['ignore', 'ignore', logFd],
+			env: {
+				...process.env,
+				ELECTRON_RUN_AS_NODE: '1',
+				YUNA_DAEMON_PROJECT_DIR: options.projectDir,
+				YUNA_DAEMON_RUNTIME_DIR: runtimeDir,
+				YUNA_DAEMON_USER_DATA_DIR: options.userDataDir,
+			},
+		});
+	} finally {
+		fs.closeSync(logFd);
+	}
 	child.unref();
 }
 
@@ -107,10 +118,13 @@ function resolveLiveEndpoint(runtimeDir: string): DaemonEndpoint | null {
 export async function createDaemonClient(options: DaemonClientOptions): Promise<DaemonClient> {
 	const runtimeDir = resolveClientRuntimeDir(options.userDataDir, options.projectDir);
 	fs.mkdirSync(runtimeDir, { recursive: true });
-	const timeoutMs = options.connectTimeoutMs ?? 10_000;
+	const timeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
 	const registry = new DaemonRequestRegistry();
 	const completionHandlers = new Set<(notification: unknown) => void>();
-	const presence = registerDaemonPresence(runtimeDir);
+	// info 在场标记代表「本应用进程在此作用域内存活」（与连接是否打开无关）：
+	// info 守护进程据此决定能否空闲退出——连接短暂断开不应导致受监管服务被停掉。
+	// info 标记随进程消亡而失效（守护进程按 PID 存活探测回收），不随客户端关闭而删除。
+	registerDaemonPresence(runtimeDir);
 	let socket: DaemonSocket | null = null;
 	let closed = false;
 
@@ -121,6 +135,7 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 		}
 		const deadline = Date.now() + timeoutMs;
 		let lastError: unknown = null;
+		let spawnAttempted = false;
 		for (;;) {
 			if (closed) {
 				throw new Error('daemon client is closed');
@@ -141,8 +156,9 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 			if (Date.now() >= deadline) {
 				break;
 			}
-			if (!endpoint) {
-				// info 尚无守护进程：拉起一个
+			// info 连接失败即尝试拉起守护进程（端口文件可能是上一次运行的残留）
+			if (!spawnAttempted) {
+				spawnAttempted = true;
 				try {
 					spawnBroker(options, runtimeDir);
 				} catch (err) {
@@ -210,7 +226,6 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 			closed = true;
 			socket?.close();
 			registry.rejectAll('daemon client closed');
-			presence.close();
 		},
 		runtimeDir,
 	};

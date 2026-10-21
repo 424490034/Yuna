@@ -34,6 +34,19 @@ export type ServiceSpawnPlan = {
 		windowsHide: boolean;
 		/** 标准输入输出形态 */
 		stdio: 'pipe' | 'ignore';
+		/**
+		 * 是否按原样传参（Windows）。
+		 * 经 cmd.exe 承载命令时必须开启：Node 默认的参数引用会让 cmd 把
+		 * `/c` 之后的引号当成自身语法的一部分，命令文本根本不会执行
+		 * （进程立即以 0 退出、无任何输出）。
+		 */
+		windowsVerbatimArguments?: boolean;
+		/**
+		 * 是否脱离宿主进程组（POSIX 受监管形态）。
+		 * 开启后子进程自成进程组：停止时可整组终止
+		 * （`cmd /c` / `bash -lc` 的真实命令是孙进程，只杀直接子进程会留下孙进程）。
+		 */
+		detachedOnPosix?: boolean;
 	};
 	/** PTY 尺寸（仅 pty 形态） */
 	ptySize?: { cols: number; rows: number };
@@ -49,6 +62,16 @@ const PTY_ROWS = 40;
 
 /** Windows 批处理扩展名 */
 const BATCH_EXTENSIONS = ['.bat', '.cmd'];
+
+/**
+ * 判定可执行程序是否为 cmd.exe（经其承载命令文本时需要按原样传参）。
+ * @param application 可执行程序路径
+ * @returns 是否为 cmd.exe
+ */
+function isCmdCarrier(application: string): boolean {
+	const base = application.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
+	return base === 'cmd' || base === 'cmd.exe';
+}
 
 /**
  * 按规格解析拉起方案。
@@ -81,6 +104,12 @@ export function resolveServiceSpawnPlan(input: {
 			detached: spec.detached,
 			windowsHide: isWindows,
 			stdio: spec.detached ? ('ignore' as const) : ('pipe' as const),
+			// info 经 cmd.exe 承载命令时按原样传参（Windows）
+			...(isWindows && isCmdCarrier(spec.application)
+				? { windowsVerbatimArguments: true as const }
+				: {}),
+			// info POSIX 受监管形态自成进程组：停止时可整组终止（避免留下孙进程）
+			...(isWindows || spec.detached ? {} : { detachedOnPosix: true as const }),
 		},
 	};
 	if (spec.detached) {

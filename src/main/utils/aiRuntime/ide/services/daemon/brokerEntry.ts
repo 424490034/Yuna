@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import { createDaemonServer } from './daemonServer';
 import { readOrCreateCredential } from './credentialCore';
 import { acquireDaemonLease, releaseDaemonLease } from './leaseCore';
-import { resolveDaemonEndpoint, writeEndpointPort } from './endpointCore';
+import { resolveDaemonEndpoint, removeEndpointPort, writeEndpointPort } from './endpointCore';
 import { createDaemonServer as createServer } from './protocolServer';
 import { parseIncomingRequest } from './daemonServer';
 import { canonicalProjectDir } from './scopeCore';
@@ -87,6 +87,10 @@ async function main(): Promise<void> {
 	const shutdown = async (): Promise<void> => {
 		await server.shutdown();
 		await listener.close();
+		// info 清理端点文件：残留的端口文件会让下一个客户端连到已死的端口
+		if (endpoint.kind === 'tcp') {
+			removeEndpointPort(endpoint.portFile);
+		}
 		await releaseDaemonLease(lease);
 		process.exit(0);
 	};
@@ -96,6 +100,18 @@ async function main(): Promise<void> {
 	process.on('SIGTERM', () => {
 		void shutdown();
 	});
+	// info 异常退出也要清理端点文件与租约（否则残留端口指向已死进程）
+	const cleanupOnExit = (): void => {
+		try {
+			if (endpoint.kind === 'tcp') {
+				removeEndpointPort(endpoint.portFile);
+			}
+			fs.rmSync(`${runtimeDir}/lease`, { force: true });
+		} catch {
+			// info 清理失败不阻塞退出
+		}
+	};
+	process.on('exit', cleanupOnExit);
 }
 
 void main();

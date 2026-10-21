@@ -53,6 +53,8 @@ export type ServiceOperations = {
 export type ServiceRegistryService = {
 	/** 操作面 */
 	operations: ServiceOperations;
+	/** 长驻守护进程客户端（调用方复用，避免短生命周期客户端触发守护进程空闲退出） */
+	client: DaemonClient;
 	/** 当前服务条目数 */
 	size: () => number;
 	/** 释放资源 */
@@ -177,6 +179,7 @@ export function createServiceRegistryService(options: ServiceRegistryOptions): S
 
 	return {
 		operations,
+		client: options.client,
 		size: () => registry.size(),
 		dispose: () => {
 			registry.list().forEach((entry) => registry.remove(entry.name));

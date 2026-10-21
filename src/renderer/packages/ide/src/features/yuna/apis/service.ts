@@ -41,48 +41,68 @@ export interface ServiceListResponse {
 
 /** 常驻服务请求体 */
 export interface ServiceRpcBody {
-  /** 动作名 */
-  action: string;
-  /** 动作参数 */
-  args?: unknown[];
+	/** 动作名 */
+	action: string;
+	/** 动作参数 */
+	args?: unknown[];
+	/** 窗口标识（决定工作区根） */
+	yunaWinId?: string;
+}
+
+/**
+ * 读取当前窗口标识（决定服务端解析的工作区根）。
+ * @returns 窗口标识
+ */
+function readYunaWinId(): string {
+	if (typeof window === 'undefined') {
+		return '';
+	}
+	return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';
+}
+
+/** 构造常驻服务请求体（补齐窗口标识） */
+function buildServiceBody(action: string, args: unknown[] = []): ServiceRpcBody {
+	return { action, args, yunaWinId: readYunaWinId() };
 }
 
 /** 列举常驻服务 */
 export const useListServices = () =>
-  useRequest<{ data: ServiceListResponse }, ServiceRpcBody>(
-    {
-      url: NodeIPCServerUrl.IdeServiceRpc,
-      method: 'post',
-    },
-    { manual: true },
-  );
+	useRequest<ServiceListResponse, ServiceRpcBody>(
+		{
+			url: NodeIPCServerUrl.IdeServiceRpc,
+			method: 'post',
+		},
+		{ manual: true },
+	);
 
 /** 读取常驻服务日志 */
 export const useReadServiceLogs = () =>
-  useRequest<{ data: ServiceListResponse }, ServiceRpcBody>(
-    {
-      url: NodeIPCServerUrl.IdeServiceRpc,
-      method: 'post',
-    },
-    { manual: true },
-  );
+	useRequest<ServiceListResponse, ServiceRpcBody>(
+		{
+			url: NodeIPCServerUrl.IdeServiceRpc,
+			method: 'post',
+		},
+		{ manual: true },
+	);
 
 /** 停止常驻服务 */
 export const useStopService = () =>
-  useRequest<{ data: ServiceListResponse }, ServiceRpcBody>(
-    {
-      url: NodeIPCServerUrl.IdeServiceRpc,
-      method: 'post',
-    },
-    { manual: true },
-  );
+	useRequest<ServiceListResponse, ServiceRpcBody>(
+		{
+			url: NodeIPCServerUrl.IdeServiceRpc,
+			method: 'post',
+		},
+		{ manual: true },
+	);
 
 /** 重启常驻服务 */
 export const useRestartService = () =>
-  useRequest<{ data: ServiceListResponse }, ServiceRpcBody>(
-    {
-      url: NodeIPCServerUrl.IdeServiceRpc,
-      method: 'post',
-    },
-    { manual: true },
-  );
+	useRequest<ServiceListResponse, ServiceRpcBody>(
+		{
+			url: NodeIPCServerUrl.IdeServiceRpc,
+			method: 'post',
+		},
+		{ manual: true },
+	);
+
+export { buildServiceBody };

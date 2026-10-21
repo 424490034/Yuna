@@ -8,7 +8,7 @@
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
-import { createDaemonClient } from '../../../aiRuntime/ide/services/daemon/daemonClient';
+import { readSnapshot, resolveThreadWorkspaceRoot } from './chatRpc';import { createDaemonClient } from '../../../aiRuntime/ide/services/daemon/daemonClient';
 import { createServiceRegistryService } from '../../../aiRuntime/ide/services/daemon/serviceRegistry';
 import { resolveBrokerScriptPath } from '../../../aiRuntime/ide/services/daemon/brokerPath';
 import { readIdeUserDataDir, readExecChannelCapabilities } from '../../../aiRuntime/ide/chat/ideChatService';
@@ -65,6 +65,27 @@ async function getRegistry(
 	}
 }
 
+/**
+ * 解析常驻服务所在的工作区根。
+ *
+ * 优先用线程归属的工作区根（与对话侧同源）；无线程参数时回落窗口根。
+ * @param callerWinId 窗口标识
+ * @param threadIdArg 线程标识（可选）
+ * @returns 工作区根；未打开工作区时为 null
+ */
+function resolveServiceWorkspaceRoot(
+	callerWinId: string,
+	threadIdArg: unknown,
+): string | null {
+	if (typeof threadIdArg === 'string' && threadIdArg) {
+		const root = resolveThreadWorkspaceRoot(readSnapshot(), threadIdArg, callerWinId);
+		if (root) {
+			return root;
+		}
+	}
+	return readIdeRootForWindow(callerWinId);
+}
+
 /** /ide/service/rpc：常驻服务列举与操作 */
 export default async function (props: Props): Promise<IdeServiceRpcResp> {
 	const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -74,13 +95,15 @@ export default async function (props: Props): Promise<IdeServiceRpcResp> {
 	if (!action || !callerWinId) {
 		return { ok: false, error: 'action and yunaWinId are required' };
 	}
-	const workspaceRoot = readIdeRootForWindow(callerWinId);
+	if (action === 'services:capability') {
+		// info 能力开关：渲染层据此决定是否展示常驻服务列表（与工作区无关）
+		return { ok: true, enabled: readExecChannelCapabilities().serviceEnabled };
+	}
+	// info 线程标识作为最后一个参数（渲染层与工具侧口径一致）
+	const threadIdArg = args.find((item) => typeof item === 'string' && item.startsWith('thread-'));
+	const workspaceRoot = resolveServiceWorkspaceRoot(callerWinId, threadIdArg);
 	if (!workspaceRoot) {
 		return { ok: false, error: 'no workspace is open' };
-	}
-	if (action === 'services:capability') {
-		// info 能力开关：渲染层据此决定是否展示常驻服务列表
-		return { ok: true, enabled: readExecChannelCapabilities().serviceEnabled };
 	}
 	const registry = await getRegistry(workspaceRoot);
 	if (!registry) {

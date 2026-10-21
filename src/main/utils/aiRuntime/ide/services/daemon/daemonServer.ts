@@ -32,6 +32,7 @@ import type {
 	DaemonWireRequest,
 } from './protocolTypes';
 import { matchReadinessLog, probePort, resolveServiceSpawnPlan } from './serviceSpawn';
+import { killProcessTree, terminateProcessTree } from './processTree';
 import { hasLiveDaemonPresence, pruneDeadDaemonPresence } from './presenceCore';
 import { daemonServiceDir, safeServiceName } from './scopeCore';
 
@@ -210,8 +211,9 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		record.snapshot.startedAt = Date.now();
 		record.snapshot.readyAt = undefined;
 		record.snapshot.readyMatch = undefined;
-		record.logReady = false;
-		record.portReady = false;
+		// info 未声明的就绪条件视为已满足：只给 log 时不等待端口，只给 port 时不等待日志
+		record.logReady = !record.spec.ready?.log;
+		record.portReady = record.spec.ready?.port === undefined;
 		record.readinessBuffer = '';
 		syncReadyPending(record);
 		let plan;
@@ -231,12 +233,23 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		const child = spawn(plan.command, plan.args, {
 			cwd: plan.options.cwd,
 			env: { ...process.env, ...plan.options.env },
-			detached: plan.options.detached,
+			// info POSIX 受监管形态自成进程组（停止时整组终止）
+			detached: plan.options.detached || plan.options.detachedOnPosix === true,
 			windowsHide: plan.options.windowsHide,
 			stdio: plan.options.detached ? 'ignore' : ['pipe', 'pipe', 'pipe'],
+			...(plan.options.windowsVerbatimArguments
+				? { windowsVerbatimArguments: true }
+				: {}),
 		});
 		children.set(record.spec.name, child);
 		record.snapshot.pid = child.pid;
+		// info 未声明就绪条件 → 拉起即运行；声明了但无可观测条件（例如只给 timeout）→ 拉起即就绪
+		if (!record.spec.ready) {
+			record.snapshot.state = 'running';
+		} else if (record.logReady && record.portReady) {
+			record.snapshot.state = 'ready';
+			record.snapshot.readyAt = Date.now();
+		}
 		persist(record);
 		if (plan.options.stdio === 'pipe') {
 			const onChunk = (chunk: Buffer): void => {
@@ -360,11 +373,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		record.snapshot.state = 'stopping';
 		const child = children.get(record.spec.name);
 		if (child && child.pid) {
-			try {
-				process.kill(child.pid, 'SIGTERM');
-			} catch {
-				// info 进程已退出：按已停止处理
-			}
+			// info 终止整棵进程树：真实命令是 cmd/bash 的孙进程，只杀直接子进程会留下它
+			terminateProcessTree(child.pid);
 		}
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
@@ -376,11 +386,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 		if (children.has(record.spec.name)) {
 			const alive = children.get(record.spec.name);
 			if (alive?.pid) {
-				try {
-					process.kill(alive.pid, 'SIGKILL');
-				} catch {
-					// info 强制终止失败：如实回报未停止
-				}
+				killProcessTree(alive.pid);
 			}
 			record.snapshot.state = 'exited';
 			record.snapshot.exitedAt = Date.now();
@@ -649,7 +655,9 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 					}
 				}
 				if (alive) {
-					record.snapshot.state = spec.ready ? 'starting' : 'running';
+					// info 已达成过就绪的服务保持 ready；否则按是否声明就绪条件区分
+					record.snapshot.state =
+						snapshot.readyAt !== undefined ? 'ready' : spec.ready ? 'starting' : 'running';
 					records.set(spec.name, record);
 					continue;
 				}
@@ -662,11 +670,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 			}
 			// info 受监管型：上一个守护进程已退出，其进程一并终止
 			if (snapshot.pid) {
-				try {
-					process.kill(snapshot.pid, 'SIGKILL');
-				} catch {
-					// info 旧进程已退出：按已退出处理
-				}
+				killProcessTree(snapshot.pid);
 			}
 			record.snapshot.state = 'exited';
 			record.snapshot.exitedAt = Date.now();

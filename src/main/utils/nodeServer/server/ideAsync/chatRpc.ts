@@ -1025,7 +1025,7 @@ function reconcileQueuesOnLoad(snapshot: IdeChatSnapshot): void {
 }
 
 /** 读取快照（内存权威：返回缓存引用，调用方读-改-写回写不丢更新） */
-function readSnapshot(): IdeChatSnapshot {
+export function readSnapshot(): IdeChatSnapshot {
   if (!snapshotCache) {
     snapshotCache = loadSnapshotFromStore();
     // info 首载后异步 JSONL 权威读取（保守超集覆盖；不阻塞同步读）
@@ -2572,7 +2572,7 @@ function readCreatorDetail(payload: Record<string, unknown>): {
  * 线程归属存储为身份键（folder:/untitled:/file: 前缀），此处还原为文件系统路径
  * 供下游 path.join 消费方（工具沙箱/记忆抽取/技能扫描）使用。
  */
-function resolveThreadWorkspaceRoot(
+export function resolveThreadWorkspaceRoot(
   snapshot: IdeChatSnapshot,
   threadId: string,
   yunaWinId?: string,

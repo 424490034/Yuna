@@ -83,6 +83,69 @@ describe('守护进程主体', () => {
 		await server.shutdown();
 	});
 
+	it('未声明就绪条件的服务拉起后即为运行态', async () => {
+		const server = createDaemonServer({
+			projectDir: runtimeDir,
+			runtimeDir,
+			token: 'tok',
+		});
+		const started = (await server.handle({
+			id: '1',
+			token: 'tok',
+			operation: { op: 'start', spec: spec('svc-running'), awaitReady: false },
+		})) as { daemon: { state: string } };
+		expect(started.daemon.state).toBe('running');
+		await server.shutdown();
+	});
+
+	it('只声明超时的就绪条件视为拉起即就绪', async () => {
+		const server = createDaemonServer({
+			projectDir: runtimeDir,
+			runtimeDir,
+			token: 'tok',
+		});
+		const started = (await server.handle({
+			id: '1',
+			token: 'tok',
+			operation: {
+				op: 'start',
+				spec: spec('svc-timeout', { ready: { timeoutMs: 5000 } }),
+				awaitReady: true,
+			},
+		})) as { daemon: { state: string; readyAt?: number }; readyTimedOut: boolean };
+		expect(started.readyTimedOut).toBe(false);
+		expect(started.daemon.state).toBe('ready');
+		expect(started.daemon.readyAt).toBeGreaterThan(0);
+		await server.shutdown();
+	});
+
+	it('只声明日志就绪条件时等待输出匹配', async () => {
+		const server = createDaemonServer({
+			projectDir: runtimeDir,
+			runtimeDir,
+			token: 'tok',
+		});
+		const started = (await server.handle({
+			id: '1',
+			token: 'tok',
+			operation: {
+				op: 'start',
+				spec: spec('svc-log', {
+					args: [
+						'-e',
+						"setTimeout(() => { console.log('boot-done'); setTimeout(() => {}, 60000); }, 200)",
+					],
+					ready: { log: 'boot-done', timeoutMs: 5000 },
+				}),
+				awaitReady: true,
+			},
+		})) as { daemon: { state: string; readyMatch?: string }; readyTimedOut: boolean };
+		expect(started.readyTimedOut).toBe(false);
+		expect(started.daemon.state).toBe('ready');
+		expect(started.daemon.readyMatch).toBe('boot-done');
+		await server.shutdown();
+	});
+
 	it('停止服务后该服务不再是运行态', async () => {
 		const server = createDaemonServer({
 			projectDir: runtimeDir,

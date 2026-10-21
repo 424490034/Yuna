@@ -4867,18 +4867,27 @@ export async function buildIdeToolSet(
             return `error: ${registrationError}`;
           }
           const serviceName = (input.name as string).trim();
-          const serviceResult = await startPersistentService({
-            name: serviceName,
-            command: effectiveCommand,
-            cwd: effectiveCwd,
-            ready: input.ready,
-            mode: input.mode,
-            owner: threadId ?? undefined,
-            limit: execCapabilities.serviceRegistryLimit,
-            workspaceRoot,
-            userDataDir: readIdeUserDataDir(),
-            log: (message) => aiLogger.info(message),
-          });
+          // info 长驻客户端：在场标记代表「本应用进程在此作用域内存活」，
+          // info 用短生命周期客户端会让守护进程空闲退出并停掉受监管的服务
+          const registry = await getIdeServiceRegistry(workspaceRoot);
+          if (!registry) {
+            return 'error: service status unavailable: the persistent service registry is not available';
+          }
+          const serviceResult = await startPersistentService(
+            {
+              name: serviceName,
+              command: effectiveCommand,
+              cwd: effectiveCwd,
+              ready: input.ready,
+              mode: input.mode,
+              owner: threadId ?? undefined,
+              limit: execCapabilities.serviceRegistryLimit,
+              workspaceRoot,
+              userDataDir: readIdeUserDataDir(),
+              log: (message) => aiLogger.info(message),
+            },
+            registry.client,
+          );
           if (serviceResult.startsWith('error:')) {
             return serviceResult;
           }
