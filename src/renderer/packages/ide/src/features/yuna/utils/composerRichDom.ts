@@ -3,6 +3,7 @@
 import { fileTypeIconHtmlForRelPath, isRasterImageRelPath } from '../components/common/fileTypeIcons';
 import {
 	newSegmentId,
+	normalizeComposerSegments,
 	segmentsToWireText,
 	skillInvocationWire,
 	slashCommandWire,
@@ -954,7 +955,9 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 
 	root.childNodes.forEach(walk);
 	flush();
-	return mergeAdjacentTextSeg(out);
+	// 归一化：chip 前后用于占位的 <br> 会读成「仅含换行」的文本段，
+	// 该段会让已发送气泡首行落空（首行 clamp 后整条只剩省略号），此处统一丢弃
+	return normalizeComposerSegments(mergeAdjacentTextSeg(out));
 }
 
 /**

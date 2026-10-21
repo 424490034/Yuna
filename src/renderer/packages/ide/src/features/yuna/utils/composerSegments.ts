@@ -94,6 +94,51 @@ function mergeAdjacentText(segments: ComposerSegment[]): ComposerSegment[] {
 	return out;
 }
 
+/**
+ * 归一化输入框片段：清掉「纯空白文本段」与「首行前导换行」。
+ *
+ * 背景：富文本输入框用 `<br>` 表示换行；插入 chip（文件/命令/技能/知识库）时会在
+ * chip 前后留下 `<br>` 占位（见 composerRichDom 的 insertFileChipAtCaret），
+ * 回读时 `<br>` 被转成 `\n`，于是产生「仅含换行」的文本段。
+ * 已发送气泡按固定行数 clamp（`-webkit-line-clamp`），首行只有换行时，
+ * chip 与正文被整体挤到第二行并裁掉，气泡最终只剩一个省略号。
+ *
+ * 规则：
+ * 1. 空文本段直接丢弃；
+ * 2. 存在 chip 时丢弃纯空白文本段（chip 与正文之间的空白不承载信息）；
+ * 3. 首行文本段去掉前导换行（消息不会以换行开头，前导换行只会让气泡首行落空）。
+ */
+export function normalizeComposerSegments(segments: ComposerSegment[]): ComposerSegment[] {
+	const hasChip = segments.some((s) => s.kind !== 'text');
+	const kept: ComposerSegment[] = [];
+	for (const s of segments) {
+		if (s.kind !== 'text') {
+			kept.push(s);
+			continue;
+		}
+		if (s.text.length === 0) {
+			continue;
+		}
+		if (hasChip && s.text.trim().length === 0) {
+			continue;
+		}
+		kept.push(s);
+	}
+	const firstTextIndex = kept.findIndex((s) => s.kind === 'text');
+	if (firstTextIndex >= 0) {
+		const firstText = kept[firstTextIndex] as Extract<ComposerSegment, { kind: 'text' }>;
+		const stripped = firstText.text.replace(/^[\r\n]+/, '');
+		if (stripped !== firstText.text) {
+			if (stripped.length === 0) {
+				kept.splice(firstTextIndex, 1);
+			} else {
+				kept[firstTextIndex] = { ...firstText, text: stripped };
+			}
+		}
+	}
+	return kept;
+}
+
 const SEG_CONTENT_KEY_SEP = '\u241e';
 
 /** 对比 props 与 DOM 读回是否同一内容（忽略 segment id）；纯文本 `/create-skill` 与 command chip 的 key 不同 */
@@ -348,7 +393,9 @@ export function userMessageToSegments(
 				rest = rest.replace(/^\s+/, '');
 			}
 			const tailSegs = rest.length > 0 ? wirePlainToSegments(rest) : [];
-			return mergeAdjacentText([{ id: newSegmentId(), kind: 'command', command: cmd }, ...tailSegs]);
+			return normalizeComposerSegments(
+				mergeAdjacentText([{ id: newSegmentId(), kind: 'command', command: cmd }, ...tailSegs]),
+			);
 		}
 	}
 	const legacy = parseLeadingWorkspaceRefs(content);
@@ -361,9 +408,9 @@ export function userMessageToSegments(
 		if (legacy.body) {
 			parts.push({ id: newSegmentId(), kind: 'text', text: legacy.body });
 		}
-		return mergeAdjacentText(parts);
+		return normalizeComposerSegments(mergeAdjacentText(parts));
 	}
-	return wirePlainToSegments(content);
+	return normalizeComposerSegments(wirePlainToSegments(content));
 }
 
 /** 检查字符是否为文件引用的边界字符（路径后应该跟这些字符之一才算有效引用） */
