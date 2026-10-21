@@ -89,14 +89,14 @@ export class MemoryBackend implements PersistenceBackend {
 
   // info 创建消息（msg.id 可选：渲染端透传 clientMessageId 时优先采用，冲突时回退生成 ID）
   async createMessage(
-    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string },
+    msg: Omit<PersistentMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: number },
   ): Promise<PersistentMessage> {
     let id = msg.id ?? this.generateId();
     if (msg.id && this.messages.has(msg.id)) {
       aiLogger.warn(`[MemoryBackend] clientMessageId 冲突，回退生成 ID: ${msg.id}`);
       id = this.generateId();
     }
-    const now = Date.now();
+    const now = msg.createdAt ?? Date.now();
     const newMsg: PersistentMessage = { isActiveBranch: 1, ...msg, id, createdAt: now };
     this.messages.set(id, newMsg);
     return newMsg;
@@ -174,6 +174,21 @@ export class MemoryBackend implements PersistenceBackend {
     }
     if (count > 0) {
       aiLogger.info(`[MemoryBackend] 崩溃恢复: ${count} 条 pending 消息已标记为 error`);
+    }
+  }
+
+  // info 标记消息已被压缩覆盖（打标不删行，原文仍可回看）
+  async markMessagesCompacted(messageIds: string[], at: number): Promise<void> {
+    let count = 0;
+    for (const id of messageIds) {
+      const msg = this.messages.get(id);
+      if (msg) {
+        msg.compactedAt = at;
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      aiLogger.info(`[MemoryBackend] 压缩打标: ${count} 条消息已标记为被压缩覆盖`);
     }
   }
 

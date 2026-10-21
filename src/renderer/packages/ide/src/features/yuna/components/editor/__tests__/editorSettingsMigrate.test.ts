@@ -45,4 +45,44 @@ describe('migrateEditorSettingsOnLoad', () => {
 		expect(next.fontSize).toBe(defaultEditorSettings().fontSize);
 		expect(next.enablePreview).toBe(defaultEditorSettings().enablePreview);
 	});
+
+	it('布尔型 wordWrap 历史脏值按语义映射为字符串枚举（true→on / false→off）', () => {
+		expect(migrateEditorSettingsOnLoad({ wordWrap: true } as never).wordWrap).toBe('on');
+		expect(migrateEditorSettingsOnLoad({ wordWrap: false } as never).wordWrap).toBe('off');
+	});
+
+	it('枚举项非法值回落默认取值（下拉框始终有可选项、不会渲染空白）', () => {
+		const next = migrateEditorSettingsOnLoad({
+			wordWrap: 'nonsense',
+			lineNumbers: 'nonsense',
+			renderWhitespace: 'nonsense',
+			showTabs: 'nonsense',
+			tabSizing: 'nonsense',
+			splitSizing: 'nonsense',
+		} as never);
+		const defaults = defaultEditorSettings();
+		expect(next.wordWrap).toBe(defaults.wordWrap);
+		expect(next.lineNumbers).toBe(defaults.lineNumbers);
+		expect(next.renderWhitespace).toBe(defaults.renderWhitespace);
+		expect(next.showTabs).toBe(defaults.showTabs);
+		expect(next.tabSizing).toBe(defaults.tabSizing);
+		expect(next.splitSizing).toBe(defaults.splitSizing);
+	});
+
+	it('数值项越界或非有限数回落默认取值', () => {
+		const defaults = defaultEditorSettings();
+		expect(migrateEditorSettingsOnLoad({ fontSize: 999 } as never).fontSize).toBe(defaults.fontSize);
+		expect(migrateEditorSettingsOnLoad({ fontSize: Number.NaN } as never).fontSize).toBe(defaults.fontSize);
+		expect(migrateEditorSettingsOnLoad({ tabSize: 0 } as never).tabSize).toBe(defaults.tabSize);
+	});
+
+	it('开关项非布尔值回落默认取值（aria-checked 与视觉态一致）', () => {
+		const defaults = defaultEditorSettings();
+		const next = migrateEditorSettingsOnLoad({
+			highlightModifiedTabs: 'yes',
+			enablePreview: 1,
+		} as never);
+		expect(next.highlightModifiedTabs).toBe(defaults.highlightModifiedTabs);
+		expect(next.enablePreview).toBe(defaults.enablePreview);
+	});
 });

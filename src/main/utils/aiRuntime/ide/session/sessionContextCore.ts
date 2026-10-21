@@ -77,7 +77,8 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
     if (entry.kind === 'compaction') {
       // info 折叠：保留 firstKeptEntryId 及其后尾部，摘要置顶
       const idx = items.findIndex((it) => it.entryId === entry.firstKeptEntryId);
-      const kept = idx >= 0 ? items.slice(idx) : items;
+      // info 未命中锚点：按压缩边界折叠（保留尾部为空），避免压缩静默失效导致上下文反弹
+      const kept = idx >= 0 ? items.slice(idx) : [];
       const dropped = items.length - kept.length;
       items = [
         buildSummaryMessage(entry, entry.summary, 'summary', dropped, kept.length, entry.tokensBefore),
@@ -99,6 +100,59 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
     if (entry.kind === 'reset_boundary') {
       // info 重置边界：丢弃其之前全部
       items = [];
+      continue;
+    }
+    // info 其余标记类 entry（model_change / label 等）不参与消息投影
+  }
+  return { items, messages: items.map((it) => it.message) };
+}
+
+// info 全量视图（transcript）：压缩/分叉区间不折叠，原消息与摘要卡按分支顺序内联
+// info UI 恒用此视图（用户可查看完整对话记录）；模型上下文仍用 deriveCurrentView 折叠
+export interface SessionTranscriptView {
+  // info 全量条目（保留源 entry id）
+  items: CurrentViewItem[];
+  // info 投影消息序列（含内联摘要卡）
+  messages: SessionStoreMessage[];
+}
+
+/**
+ * 派生全量视图：不做任何折叠或截断。
+ * - compaction：原消息全保留，摘要卡内联于压缩点
+ * - branch_summary：原消息全保留，分叉摘要卡内联
+ * - reset_boundary：原消息全保留（标记暂不投影）
+ * - 其余标记类 entry 不参与消息投影
+ */
+export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionTranscriptView {
+  const branch = buildBranch(entries);
+  const items: CurrentViewItem[] = [];
+  for (const entry of branch) {
+    if (entry.kind === 'message' || entry.kind === 'custom_message') {
+      items.push({ entryId: entry.id, message: entryToStoreMessage(entry) });
+      continue;
+    }
+    if (entry.kind === 'compaction') {
+      // info 全量下按 firstKeptEntryId 计被覆盖条数（卡片文案口径与折叠视图一致）
+      const beforeCount = items.length;
+      const keptIdx = items.findIndex((it) => it.entryId === entry.firstKeptEntryId);
+      const dropped = keptIdx >= 0 ? keptIdx : beforeCount;
+      const kept = Math.max(0, beforeCount - dropped);
+      items.push(
+        buildSummaryMessage(entry, entry.summary, 'summary', dropped, kept, entry.tokensBefore),
+      );
+      continue;
+    }
+    if (entry.kind === 'branch_summary') {
+      // info 全量下不截断，分叉摘要卡内联于分叉点之后
+      const beforeCount = items.length;
+      const forkIdx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
+      const kept = forkIdx >= 0 ? forkIdx + 1 : beforeCount;
+      const dropped = Math.max(0, beforeCount - kept);
+      items.push(buildSummaryMessage(entry, entry.summary, 'branch', dropped, Math.max(0, kept)));
+      continue;
+    }
+    if (entry.kind === 'reset_boundary') {
+      // info 全量视图不做丢弃，边界前消息仍可见
       continue;
     }
     // info 其余标记类 entry（model_change / label 等）不参与消息投影

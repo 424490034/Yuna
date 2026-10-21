@@ -2,6 +2,20 @@
 import type { TFunction } from '../../i18n';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
 
+/** 分区头行内操作项（图标按钮：暂存全部 / 取消暂存全部 / 丢弃全部） */
+export type SectionAction = {
+	/** 操作键 */
+	key: string;
+	/** 提示文案 */
+	label: string;
+	/** 按钮字形 */
+	icon: string;
+	/** 是否禁用 */
+	disabled?: boolean;
+	/** 点击动作 */
+	onClick: () => void;
+};
+
 /** 领先/落后 → Sync 提示文案（仅拉取 / 仅推送 / 拉取并推送） */
 export function syncTooltip(t: TFunction, sync: GitSyncSummary | undefined, fallback: string): string {
 	if (!sync || !sync.hasUpstream) {

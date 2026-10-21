@@ -2,6 +2,11 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState, use
 import type { SettingsNavId } from '../types/settingsNav';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import { defaultEditorSettings, migrateEditorSettingsOnLoad } from '../components/editor/EditorSettingsPanel';
+import {
+	DEFAULT_CAPABILITY_SETTINGS,
+	normalizeCapabilitySettings,
+	type CapabilitySettings,
+} from '../../../../../../../shared/ide/capabilitySettings';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import {
 	coerceDefaultModel,
@@ -109,6 +114,8 @@ export type LoadedSettingsSnapshot = {
 	bots?: {
 		integrations?: BotIntegrationConfig[];
 	};
+	/** 工具能力设置（浏览器引擎 + 电脑操作开关） */
+	capabilities?: CapabilitySettings;
 };
 
 export function tagProjectOrigin<T extends { origin?: AgentItemOrigin }>(items: T[] | undefined): T[] {
@@ -166,6 +173,10 @@ export function useSettings(
 	// info 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型）
 	const [roleModelSettings, setRoleModelSettings] = useState<RoleModelSettings>({});
 	const [botIntegrations, setBotIntegrations] = useState<BotIntegrationConfig[]>([]);
+	// info 能力设置（浏览器引擎 + 电脑操作开关）：与常驻设置域同源持久化（capabilities 子键）
+	const [capabilitySettings, setCapabilitySettingsState] = useState<CapabilitySettings>(
+		DEFAULT_CAPABILITY_SETTINGS,
+	);
 
 	// ── Settings page UI ──
 	const [settingsPageOpen, setSettingsPageOpen] = useState(false);
@@ -477,6 +488,16 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 能力设置变更即时落盘（浏览器引擎 / 电脑操作开关）
+	const setCapabilitySettings = useCallback(
+		(next: CapabilitySettings) => {
+			const normalized = normalizeCapabilitySettings(next);
+			setCapabilitySettingsState(normalized);
+			persistDomainDebounced('capabilities', { capabilities: normalized });
+		},
+		[persistDomainDebounced]
+	);
+
 	const onRefreshMcpStatuses = useCallback(async () => {
 		if (!shell) return;
 		const r = (await shell.invoke('mcp:getStatuses')) as { statuses?: McpServerStatus[] } | undefined;
@@ -668,6 +689,8 @@ export function useSettings(
 			judge: String(st?.roleModels?.judge ?? '').trim() || undefined,
 		});
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
+		// info 能力设置回填（缺失或非法时回落默认：内置引擎 + 电脑操作关闭）
+		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
 		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
@@ -905,6 +928,8 @@ export function useSettings(
 		teamSettings, setTeamSettings,
 		roleModelSettings, setRoleModelSettings,
 		botIntegrations, setBotIntegrations,
+		// 工具能力（浏览器引擎 + 电脑操作开关）
+		capabilitySettings, setCapabilitySettings,
 		// Settings page
 		settingsPageOpen, setSettingsPageOpen,
 		settingsInitialNav,

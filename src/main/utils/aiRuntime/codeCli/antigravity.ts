@@ -11,6 +11,7 @@ import { aiLogger } from '../../logger';
 import {
   ANTIGRAVITY_MODEL_PATH_SEPARATOR,
   formatGatewayModelId,
+  GEMINI_GATEWAY_MODEL_SUFFIX,
 } from '../../../../shared/utils/apiGateway';
 import { withoutTrailingApiVersion } from './configRender';
 import type { ResolvedProviderConfig } from '../../../../shared/types/codeCli';
@@ -37,6 +38,40 @@ function resolveAntigravityRoot(): string {
 }
 
 /**
+ * 原子写入文本文件：临时文件（0600 新建 + fsync）→ rename 替换，失败清理临时文件。
+ * 避免进程中断时留下半截 settings.json（CLI 读取到损坏 JSON 会直接拒绝启动）。
+ */
+function atomicWriteFileSync(absPath: string, content: string): void {
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  // info 随机后缀避免同进程同毫秒冲突；残留同名 tmp 视为上一轮崩溃遗留
+  const tmpPath = `${absPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+    fs.writeFileSync(fd, content, 'utf8');
+    // info 先落盘再替换，保证 rename 后内容完整
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmpPath, absPath);
+  } catch (error) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // info 句柄可能已失效
+      }
+    }
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // info 临时文件清理失败不覆盖原始错误
+    }
+    throw error;
+  }
+}
+
+/**
  * 确保隔离目录 settings.json 存在且 modelProvider 固定为 gemini
  * （Antigravity 在 gemini 模式下要求该键，写入前校验既有文件合法性）
  * 返回传给 CLI 的 --gemini_dir 目录
@@ -58,11 +93,10 @@ function ensureGeminiModeSettings(): string {
     }
   }
 
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(
+  // info 原子替换：避免写入中断留下损坏的 settings.json 阻断 CLI 启动
+  atomicWriteFileSync(
     settingsPath,
     `${JSON.stringify({ ...settings, modelProvider: 'gemini' }, null, 2)}\n`,
-    { mode: 0o600 },
   );
   return geminiDir;
 }
@@ -83,7 +117,9 @@ function formatAntigravityModel(
     );
   }
   // info CLI 自定义模型协议：gemini-api://<providerId>/models/<apiModelId>（网关 geminiSpec 归一化还原）
-  return `gemini-api://${formatGatewayModelId(providerId, baseModel).replace(':', ANTIGRAVITY_MODEL_PATH_SEPARATOR)}`;
+  const address = `gemini-api://${formatGatewayModelId(providerId, baseModel).replace(':', ANTIGRAVITY_MODEL_PATH_SEPARATOR)}`;
+  // info 以 flash 结尾的模型名会被 CLI 改写成默认模型，追加哨兵后缀规避；网关侧统一剥离后再路由
+  return /flash$/i.test(baseModel) ? `${address}${GEMINI_GATEWAY_MODEL_SUFFIX}` : address;
 }
 
 /**

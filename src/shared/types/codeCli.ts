@@ -13,6 +13,7 @@ export enum CodeCli {
   GITHUB_COPILOT_CLI = 'github-copilot-cli',
   PI = 'pi',
   HERMES = 'hermes',
+  MINIMAX_CODE = 'minimax-code',
   DEEPSEEK_HARNESS = 'deepseek-harness',
   OPENCLAW = 'openclaw',
 }
@@ -49,6 +50,14 @@ export interface CodeCliToolPreset {
   // info npm 后端必需的 peer 依赖校验对：传递性 peer 不会被 npm 自动安装，
   // info 安装/升级复验时从已装目录按运行时解析链校验，缺失判定安装不完整（如 DSH 的 dsh-scope）
   requiredPeer?: { host: string; peer: string };
+  // info 允许执行安装期生命周期脚本（构建原生模块）的 npm 包白名单；
+  // info 白名单外的包安装仍成功但跳过编译，运行期才暴露问题（需配合 requiredPeer 复验）
+  npmAllowBuilds?: readonly string[];
+  // info 随工具安装/卸载同步的内置技能目录名（对应 resources/code-cli-skills/<folder>）；
+  // info 仅在已知该 CLI 技能目录时配置，缺省表示不参与技能同步
+  skillFolderName?: string;
+  // info 技能归属命名空间（用于卸载侧归属校验，避免误删用户自建同名技能）
+  skillNamespace?: `code-cli:${string}`;
   // info ACP 对话接入预设（存在即可在 yuna 对话中启用该 CLI 的 ACP 会话）
   acp?: CodeCliAcpPreset;
 }
@@ -186,6 +195,58 @@ function isDeepSeekHarnessPermissionMode(value: unknown): value is DeepSeekHarne
   );
 }
 
+// ====== 编码 CLI 域诊断（Doctor）类型 ======
+
+// info 检查结论状态
+export type CodeCliDoctorStatus = 'pass' | 'warn' | 'fail';
+
+// info 检查项标识
+export type CodeCliDoctorCheckId = 'managed-tools' | 'claude-login';
+
+// info 检查项详情变体
+export type CodeCliDoctorDetailVariant =
+  | 'broken-install'
+  | 'operation-in-flight'
+  | 'inventory-incomplete'
+  | 'not-logged-in';
+
+// info 证据项（供排障展示）
+export interface CodeCliDoctorEvidence {
+  key: string;
+  value: string;
+}
+
+// info 单项检查结论
+export interface CodeCliDoctorCheckResult {
+  id: CodeCliDoctorCheckId;
+  status: CodeCliDoctorStatus;
+  // info 结论变体（pass 时缺省）
+  detail?: CodeCliDoctorDetailVariant;
+  // info 面向用户的一句话说明
+  message: string;
+  // info 涉及的工具名（托管工具检查用）
+  tools?: string[];
+  // info 证据
+  evidence?: CodeCliDoctorEvidence[];
+}
+
+// info 整体诊断结果
+export interface CodeCliDoctorReport {
+  checkedAt: number;
+  checks: CodeCliDoctorCheckResult[];
+}
+
+// ====== 托管进程（DSH / Hermes Dashboard）状态广播类型 ======
+
+// info 托管进程状态枚举（主进程持有并广播，渲染层订阅）
+export type ManagedToolStatus = 'stopped' | 'starting' | 'running' | 'error';
+
+// info 托管进程状态快照（含运行态地址）
+export interface ManagedToolStatusState {
+  status: ManagedToolStatus;
+  url?: string;
+}
+
 // ====== Hermes（Dashboard 托管）专属类型 ======
 
 // info Hermes 状态枚举（运行状态机，驱动 Hermes Dashboard 控制器）
@@ -288,6 +349,7 @@ export const CLI_CONFIG_TARGET_IDS = [
   'pi-settings',
   'hermes-config',
   'hermes-env',
+  'minimax-config',
 ] as const;
 
 // info 配置文件 target 类型
@@ -295,6 +357,9 @@ export type CliConfigTarget = (typeof CLI_CONFIG_TARGET_IDS)[number];
 
 // info 配置文件语言类型
 export type CliConfigLanguage = 'json' | 'toml' | 'dotenv' | 'yaml';
+
+// info 配置文件路径基准：默认按用户 home 展开（~/ 前缀），hermes-home 按运行时解析的 Hermes home 展开
+export type CliConfigPathBase = 'hermes-home';
 
 // info 单次事务性文件变更
 export type CliConfigWriteFile =
@@ -310,15 +375,18 @@ export const FILE_CONFIGURED_CLI_TOOL_IDS = [
   CodeCli.KIMI_CODE,
   CodeCli.PI,
   CodeCli.HERMES,
+  CodeCli.MINIMAX_CODE,
 ] as const;
 
 // info 配置文件工具类型
 export type FileConfiguredCli = (typeof FILE_CONFIGURED_CLI_TOOL_IDS)[number];
 
 // info 各 target 的配置文件路径与语言
+// info pathBase 为 hermes-home 时 path 相对运行时解析的 Hermes home（HERMES_HOME 或平台默认目录），
+// info 而非固定 ~/.hermes —— 否则用户自定义 HERMES_HOME 时写盘位置与 CLI 实际读取位置不一致
 export const CLI_CONFIG_FILE_SPECS: Record<
   CliConfigTarget,
-  { label: string; path: string; language: CliConfigLanguage }
+  { label: string; path: string; language: CliConfigLanguage; pathBase?: CliConfigPathBase }
 > = {
   'claude-settings': { label: 'Claude settings.json', path: '~/.claude/settings.json', language: 'json' },
   'codex-config': { label: 'Codex config.toml', path: '~/.codex/config.toml', language: 'toml' },
@@ -328,8 +396,9 @@ export const CLI_CONFIG_FILE_SPECS: Record<
   'kimi-config': { label: 'Kimi config.toml', path: '~/.kimi-code/config.toml', language: 'toml' },
   'pi-models': { label: 'Pi models.json', path: '~/.pi/agent/models.json', language: 'json' },
   'pi-settings': { label: 'Pi settings.json', path: '~/.pi/agent/settings.json', language: 'json' },
-  'hermes-config': { label: 'Hermes config.yaml', path: '~/.hermes/config.yaml', language: 'yaml' },
-  'hermes-env': { label: 'Hermes .env', path: '~/.hermes/.env', language: 'dotenv' },
+  'hermes-config': { label: 'Hermes config.yaml', path: 'config.yaml', pathBase: 'hermes-home', language: 'yaml' },
+  'hermes-env': { label: 'Hermes .env', path: '.env', pathBase: 'hermes-home', language: 'dotenv' },
+  'minimax-config': { label: 'MiniMax Code config.yaml', path: '~/.minimax/config.yaml', language: 'yaml' },
 };
 
 // info 各工具对应的配置文件 target 列表
@@ -341,6 +410,7 @@ const CLI_CONFIG_TARGETS: Record<FileConfiguredCli, readonly CliConfigTarget[]> 
   [CodeCli.KIMI_CODE]: ['kimi-config'],
   [CodeCli.PI]: ['pi-models', 'pi-settings'],
   [CodeCli.HERMES]: ['hermes-config', 'hermes-env'],
+  [CodeCli.MINIMAX_CODE]: ['minimax-config'],
 };
 
 // info 判断工具是否可通过配置文件配置
@@ -387,6 +457,7 @@ export const LOGIN_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.KIMI_CODE,
   CodeCli.PI,
   CodeCli.HERMES,
+  CodeCli.MINIMAX_CODE,
 ]);
 
 // info 可接入本地 API 网关的工具（显示「本地 API 网关」虚拟条目；DSH 支持 gateway/direct 双模式）
@@ -401,6 +472,7 @@ export const GATEWAY_CAPABLE_CLI_TOOLS: ReadonlySet<string> = new Set([
   CodeCli.PI,
   CodeCli.HERMES,
   CodeCli.DEEPSEEK_HARNESS,
+  CodeCli.MINIMAX_CODE,
 ]);
 
 // ====== yuan-platform 业务层类型（跨进程共享） ======

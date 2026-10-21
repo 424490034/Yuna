@@ -17,6 +17,20 @@ import './helpers/messagePortPolyfill';
 
 jest.setTimeout(30000);
 
+// info 隔离重依赖链：gitRpc→workspaceRpc→yunaAppWindow→main.ts→openclaw 会拉起整个主进程（jest 下不可加载）
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+	getYunaWindowById: jest.fn(() => null),
+	broadcastToYunaWindows: jest.fn(),
+}));
+// info 隔离重依赖链：ideChatService→LspService 依赖主进程侧服务，本测试仅消费 git 提交能力
+jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
+	catalogPromptText: jest.fn(() => ''),
+	resolveIdeAuxiliaryModelConfig: jest.fn(() => null),
+}));
+jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
+	lspService: { syncDocument: jest.fn(() => Promise.resolve()), warm: jest.fn(() => Promise.resolve()) },
+}));
+
 import gitRpc from '../gitRpc';
 import { workspaceStore } from '../workspaceSnapshot';
 import { StoreStorageKey } from '../../../../../consts';

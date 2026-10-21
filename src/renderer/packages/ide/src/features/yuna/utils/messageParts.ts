@@ -1,4 +1,4 @@
-import { newSegmentId, skillInvocationWire, type ComposerSegment, type SlashCommandToken } from '../utils/composerSegments';
+import { newSegmentId, normalizeComposerSegments, skillInvocationWire, type ComposerSegment, type SlashCommandToken } from '../utils/composerSegments';
 
 export const THREAD_SCHEMA_VERSION_LEGACY = 1 as const;
 export const THREAD_SCHEMA_VERSION_CURRENT = 2 as const;
@@ -114,7 +114,8 @@ export function hasAnyImagePart(parts: UserMessagePart[] | undefined): boolean {
  */
 export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] {
 	const out: UserMessagePart[] = [];
-	for (const s of segments) {
+	// 归一化后再落库：丢弃纯空白文本段与首行前导换行（避免历史气泡首行落空只剩省略号）
+	for (const s of normalizeComposerSegments(segments)) {
 		if (s.kind === 'text') {
 			if (s.text.length > 0) {
 				out.push({ kind: 'text', text: s.text });
@@ -240,7 +241,9 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 		}
 		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.startLine != null ? { startLine: p.startLine, endLine: p.endLine ?? p.startLine } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}), ...(p.label ? { label: p.label } : {}) });
 	}
-	return out;
+	// 归一化后再渲染：历史消息里遗留的「仅含换行」文本段会让气泡首行落空，
+	// 配合气泡行数 clamp 会导致整条消息只剩省略号
+	return normalizeComposerSegments(out);
 }
 
 /** 从结构化 parts 提取知识库（整库）id（去重；无则 undefined） */
@@ -262,9 +265,14 @@ export function collectKnowledgeItemIds(parts: UserMessagePart[] | undefined): s
 }
 
 export function deriveContentFromParts(parts: UserMessagePart[]): string {
+	// 归一化：存在 chip 时丢弃纯空白文本段，避免派生文案出现游离换行
+	const hasChip = parts.some((p) => p.kind !== 'text');
+	const normalized = hasChip
+		? parts.filter((p) => p.kind !== 'text' || p.text.trim().length > 0)
+		: parts;
 	let out = '';
-	for (let i = 0; i < parts.length; i++) {
-		const p = parts[i]!;
+	for (let i = 0; i < normalized.length; i++) {
+		const p = normalized[i]!;
 		if (p.kind === 'text') {
 			out += p.text;
 			continue;
@@ -272,7 +280,7 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		if (p.kind === 'command') {
 			const slash = String(p.command).startsWith('/') ? String(p.command) : `/${String(p.command)}`;
 			out += slash;
-			const next = parts[i + 1];
+			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';
 			} else if (
@@ -285,7 +293,7 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		}
 		if (p.kind === 'skill_invoke') {
 			out += skillInvocationWire(p.slug);
-			const next = parts[i + 1];
+			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';
 			} else if (
@@ -301,7 +309,7 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		}
 		if (p.kind === 'knowledge_base_ref') {
 			out += `@kb:${p.baseId}`;
-			const next = parts[i + 1];
+			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';
 			}
@@ -309,14 +317,14 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		}
 		if (p.kind === 'knowledge_item_ref') {
 			out += `@kbi:${p.itemId}`;
-			const next = parts[i + 1];
+			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';
 			}
 			continue;
 		}
 		out += `@${p.relPath}`;
-		const next = parts[i + 1];
+		const next = normalized[i + 1];
 		if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 			out += ' ';
 		} else if (next && (next.kind === 'command' || next.kind === 'skill_invoke')) {

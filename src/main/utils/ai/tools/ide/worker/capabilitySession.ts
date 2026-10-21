@@ -1,0 +1,110 @@
+// info 能力工具会话构造：独立设置实例（外置浏览器有头、桌面坐标安全上限）
+// info 与常驻文件套件会话分离，避免能力侧设置影响既有工具的模型分档
+
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import * as path from 'node:path';
+
+import { Settings } from '@oh-my-pi/pi-coding-agent';
+
+import type { CapabilityToolSession } from './capabilityToolTypes';
+
+/** 桌面截屏坐标安全上限宽度（保证模型所见像素与指针坐标同坐标系） */
+const CAPTURE_SAFE_MAX_WIDTH = 1280;
+
+/** 桌面截屏坐标安全上限高度 */
+const CAPTURE_SAFE_MAX_HEIGHT = 896;
+
+/** 会话产物目录（工作区相对；与主进程溢出落盘同源，产物可经 artifact:// 引用回读） */
+const ARTIFACT_REL_DIR = '.yuna/shell-output';
+
+/** 产物编号扫描结果（目录不可读时视为 -1） */
+async function scanMaxArtifactId(dir: string): Promise<number> {
+  try {
+    const names = await readdir(dir);
+    let max = -1;
+    for (const name of names) {
+      const matched = /^(\d+)\.[A-Za-z0-9_-]*\.log$/.exec(name);
+      if (!matched) continue;
+      const id = Number(matched[1]);
+      if (Number.isSafeInteger(id) && id > max) max = id;
+    }
+    return max;
+  } catch {
+    return -1;
+  }
+}
+
+/** 产物类型名清洗（与主进程产物命名规则一致） */
+function sanitizeToolType(raw: string): string {
+  const cleaned = (raw ?? '')
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return cleaned || 'tool';
+}
+
+/**
+ * 分配会话产物路径（长输出溢出的全文落盘位置）。
+ * info 独占创建占位文件：主进程与本 worker 并发分配同一编号时不覆盖对方产物。
+ */
+async function allocateOutputArtifact(
+  cwd: string,
+  toolType: string,
+): Promise<{ id: string; path: string }> {
+  const dir = path.join(cwd, ARTIFACT_REL_DIR);
+  await mkdir(dir, { recursive: true });
+  const type = sanitizeToolType(toolType);
+  let nextId = (await scanMaxArtifactId(dir)) + 1;
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const id = String(nextId);
+    nextId += 1;
+    const filePath = path.join(dir, `${id}.${type}.log`);
+    try {
+      await writeFile(filePath, '', { flag: 'wx' });
+      return { id, path: filePath };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error;
+      }
+    }
+  }
+  throw new Error('会话产物编号分配失败：目录内编号冲突过多');
+}
+
+/** 能力会话构造入参 */
+export interface CapabilitySessionParams {
+  /** 当前工作目录 */
+  cwd: string;
+  /** 会话键（桌面快照 sessionId 与浏览器标签归属依赖） */
+  sessionKey: string;
+  /** 活跃模型名 */
+  activeModel?: string;
+}
+
+/**
+ * 构造能力工具会话
+ * - 外置浏览器：有头窗口（用户可观察与人工接管），关闭 Tern/cmux 承载以确定性回落 Chromium
+ * - 电脑操作：截屏尺寸固定为坐标安全上限，避免坐标与模型所见像素错位
+ * - 产物分配：长输出溢出的全文落盘位置（可经 artifact:// 引用回读）
+ */
+export function createCapabilitySession(params: CapabilitySessionParams): CapabilityToolSession {
+  const settings = Settings.isolated({
+    'browser.headless': false,
+    'browser.tern': false,
+    'browser.cmux': false,
+    'computer.enabled': true,
+    'computer.maxWidth': CAPTURE_SAFE_MAX_WIDTH,
+    'computer.maxHeight': CAPTURE_SAFE_MAX_HEIGHT,
+  });
+  return {
+    cwd: params.cwd,
+    hasUI: false,
+    settings,
+    getSessionFile: () => null,
+    getSessionSpawns: () => null,
+    getSessionId: () => params.sessionKey,
+    getActiveModelString: () => params.activeModel,
+    allocateOutputArtifact: (toolType: string) =>
+      allocateOutputArtifact(params.cwd, toolType),
+  };
+}

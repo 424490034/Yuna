@@ -61,16 +61,31 @@ export function clearQwenFiles(
     next.env = omitKeysByPrefix(asRecord(next.env), YUNA_ENV_PREFIX);
   }
   const openai = asRecord(next.modelProviders).openai;
+  // info 平台注入的模型名（清理时据此判断顶层 model 是否由平台写入，用户自选模型保留）
+  const managedModelNames = new Set<string>();
   if (Array.isArray(openai)) {
     // info 仅移除平台注入的 YUNA_ 前缀模型条目（envKey 非字符串时安全跳过）
     const filtered = openai.filter((item: unknown) => {
-      const envKey = asRecord(item).envKey;
-      return typeof envKey !== 'string' || !envKey.startsWith(YUNA_ENV_PREFIX);
+      const entry = asRecord(item);
+      const envKey = entry.envKey;
+      const isManaged = typeof envKey === 'string' && envKey.startsWith(YUNA_ENV_PREFIX);
+      if (isManaged) {
+        for (const field of ['id', 'name'] as const) {
+          const value = entry[field];
+          if (typeof value === 'string' && value) managedModelNames.add(value);
+        }
+      }
+      return !isManaged;
     });
     next.modelProviders = {
       ...asRecord(next.modelProviders),
       openai: filtered,
     };
+  }
+  // info 顶层 model 仅在指向平台注入模型时移除（与 OpenCode 清理语义一致，避免误删用户自配）
+  const currentModel = asRecord(next.model).name;
+  if (typeof currentModel === 'string' && managedModelNames.has(currentModel)) {
+    delete next.model;
   }
   // info 仅清理 build 实际写入的可写键（preferredEditor/outputLanguage 等用户键保留）
   for (const [section, keys] of Object.entries(QWEN_WRITABLE_SETTINGS_KEYS)) {
@@ -82,7 +97,6 @@ export function clearQwenFiles(
   delete qwenAuth.selectedType;
   if (Object.keys(qwenAuth).length === 0) delete qwenSecurity.auth;
   if (Object.keys(qwenSecurity).length === 0) delete next.security;
-  delete next.model;
   return [{ target: 'qwen-settings', content: renderJson(next) }];
 }
 

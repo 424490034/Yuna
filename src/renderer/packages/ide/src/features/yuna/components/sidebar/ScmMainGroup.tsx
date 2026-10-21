@@ -14,8 +14,9 @@ import type { ScmCommitOptions, ScmWriteActions } from '../../hooks/useScmWriteA
 import { useScmViewPrefs, type ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { ScmPathSortKey } from '../../utils/scmResourceTree';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
-import { syncTooltip } from './scmShared';
+import { syncTooltip, type SectionAction } from './scmShared';
 import { resolveCommitScope } from '../../utils/scmCommitScope';
+import { selectCommitOnceActions } from '../../utils/scmCommitMenu';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -261,7 +262,9 @@ export function ScmMainGroup({
 		}
 		const allChanges = [...staged, ...unstaged, ...untracked];
 		const message = amend && !draft.trim() ? '' : draft.trim() || buildAutoMessage(staged.length > 0 ? staged : allChanges);
-		const ok = await actions.commit(message, options, scope.autoStageAll);
+		// info 「提交全部」由后端一次性完成全量暂存（避免此处重复暂存）；其余场景沿用当前提交范围
+		const stageFirst = options?.all === true ? false : scope.autoStageAll;
+		const ok = await actions.commit(message, options, stageFirst);
 		if (ok) {
 			setDraft('');
 			commitHistory.reset();
@@ -405,18 +408,97 @@ export function ScmMainGroup({
 	const commitActionLabel =
 		commitAction === 'commitPush' ? t('scm.commitAndPush') : commitAction === 'commitSync' ? t('scm.commitAndSync') : t('scm.commit');
 
-	/** 分区分组头（chevron + 标题 + 计数；点击折叠/展开该分区） */
-	const sectionHead = (key: string, label: string, count: number) => (
-		<button
-			type="button"
-			className="ref-scm-section-head ref-scm-section-head--toggle"
-			aria-expanded={!collapsedSections[key]}
-			onClick={() => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))}
-		>
-			<span className={`ref-search-group-chev ${collapsedSections[key] ? 'is-collapsed' : ''}`}>▸</span>
-			<span className="ref-scm-section-label">{label}</span>
-			<span className="ref-scm-section-count">{count}</span>
-		</button>
+	/** 分区头行内操作组（对应源码管理视图分组操作：暂存全部 / 取消暂存全部 / 丢弃全部） */
+	const sectionActions = useMemo(
+		(): Record<string, SectionAction[]> => ({
+			conflict: [
+				{
+					key: 'stageConflicts',
+					label: t('scm.stageAllConflicts'),
+					icon: '+',
+					disabled: actions.busy || conflicts.length === 0,
+					onClick: () => {
+						void actions.stageFiles(conflicts);
+					},
+				},
+			],
+			staged: [
+				{
+					key: 'unstageAll',
+					label: t('scm.unstageAll'),
+					icon: '−',
+					disabled: actions.busy,
+					onClick: () => {
+						void actions.unstageAll();
+					},
+				},
+			],
+			unstaged: [
+				{
+					key: 'stageAll',
+					label: t('scm.stageAll'),
+					icon: '+',
+					disabled: actions.busy,
+					onClick: () => {
+						void actions.stageAll();
+					},
+				},
+				{
+					key: 'discardAll',
+					label: t('scm.discardAll'),
+					icon: '↺',
+					disabled: actions.busy,
+					onClick: () => {
+						void actions.discardAll();
+					},
+				},
+			],
+			untracked: [
+				{
+					key: 'stageUntracked',
+					label: t('scm.stageAllUntracked'),
+					icon: '+',
+					disabled: actions.busy || untracked.length === 0,
+					onClick: () => {
+						void actions.stageFiles(untracked);
+					},
+				},
+			],
+		}),
+		[t, actions, conflicts, untracked]
+	);
+
+	/** 分区分组头（chevron + 标题 + 计数 + 行内操作；点击折叠/展开该分区） */
+	const sectionHead = (key: string, label: string, count: number, actions2?: SectionAction[]) => (
+		<div className="ref-scm-section-head">
+			<button
+				type="button"
+				className="ref-scm-section-head--toggle"
+				aria-expanded={!collapsedSections[key]}
+				onClick={() => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))}
+			>
+				<span className={`ref-search-group-chev ${collapsedSections[key] ? 'is-collapsed' : ''}`}>▸</span>
+				<span className="ref-scm-section-label">{label}</span>
+				<span className="ref-scm-section-count">{count}</span>
+			</button>
+			{/* info 分区级操作按钮组（悬停显示；恒显语义由 scm.alwaysShowActions 控制） */}
+			{actions2 && actions2.length > 0 ? (
+				<div className="ref-scm-section-actions">
+					{actions2.map((action) => (
+						<button
+							key={action.key}
+							type="button"
+							className="ref-scm-inline-btn"
+							title={action.label}
+							disabled={action.disabled}
+							onClick={action.onClick}
+						>
+							{action.icon}
+						</button>
+					))}
+				</div>
+			) : null}
+		</div>
 	);
 
 	return (
@@ -711,27 +793,15 @@ export function ScmMainGroup({
 									void runCommitAction('commit');
 								},
 							},
-							// info 一次性动作（不改记忆动作）：修补上次提交 / 签名
-							...(canAmend
-								? [
-										{
-											key: 'commitAmend',
-											label: t('scm.commitAmend'),
-											onClick: () => {
-												setCommitMenuPos(null);
-												void handleCommit({ amend: true });
-											},
-										},
-									]
-								: []),
-							{
-								key: 'commitSignoff',
-								label: t('scm.commitSignoff'),
+							// info 一次性动作（不改记忆动作）：修补上次提交 / 签名 / 提交全部 / 跳过钩子校验
+							...selectCommitOnceActions(canAmend).map((action) => ({
+								key: action.key,
+								label: t(action.labelKey),
 								onClick: () => {
 									setCommitMenuPos(null);
-									void handleCommit({ signoff: true });
+									void handleCommit(action.options);
 								},
-							},
+							})),
 							{
 								key: 'commitPush',
 								label: t('scm.commitAndPush'),
@@ -774,7 +844,7 @@ export function ScmMainGroup({
 			{/* 四分区变更列表（组头点击可折叠/展开；分区内按视图偏好渲染树/列表） */}
 			{conflicts.length > 0 ? (
 				<>
-					{sectionHead('conflict', t('scm.conflicts'), conflicts.length)}
+					{sectionHead('conflict', t('scm.conflicts'), conflicts.length, sectionActions.conflict)}
 					{!collapsedSections.conflict ? (
 						<ScmTreeView paths={conflicts} pathStatus={pathStatus} section="conflict" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(conflicts)} />
 					) : null}
@@ -782,7 +852,7 @@ export function ScmMainGroup({
 			) : null}
 			{staged.length > 0 ? (
 				<>
-					{sectionHead('staged', t('scm.staged'), staged.length)}
+					{sectionHead('staged', t('scm.staged'), staged.length, sectionActions.staged)}
 					{!collapsedSections.staged ? (
 						<ScmTreeView paths={staged} pathStatus={pathStatus} section="staged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(staged)} />
 					) : null}
@@ -790,7 +860,7 @@ export function ScmMainGroup({
 			) : null}
 			{unstaged.length > 0 ? (
 				<>
-					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length)}
+					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length, sectionActions.unstaged)}
 					{!collapsedSections.unstaged ? (
 						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(unstaged)} />
 					) : null}
@@ -798,7 +868,7 @@ export function ScmMainGroup({
 			) : null}
 			{untracked.length > 0 ? (
 				<>
-					{sectionHead('untracked', t('scm.untracked'), untracked.length)}
+					{sectionHead('untracked', t('scm.untracked'), untracked.length, sectionActions.untracked)}
 					{!collapsedSections.untracked ? (
 						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(untracked)} />
 					) : null}

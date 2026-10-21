@@ -26,13 +26,29 @@ export interface ScmViewPrefsState {
 	autoReveal: boolean;
 	/** 隐藏的仓库 rootKey 列表（'main' = 主项目；至少保留一个仓库可见） */
 	hiddenRepos: string[];
+	/** 画布引用过滤（分支/远端/标签名；空串 = 当前 HEAD 全量历史） */
+	graphRefFilter: string;
+	/** 画布是否展示「待拉取」分组（VS Code scm.graph.showIncomingChanges 语义） */
+	graphShowIncoming: boolean;
+	/** 画布是否展示「待推送」分组（VS Code scm.graph.showOutgoingChanges 语义） */
+	graphShowOutgoing: boolean;
 }
 
 /** localStore 持久化键 */
 const STORAGE_KEY = 'yuna.scm.viewPrefs';
 
-/** 默认偏好：树视图 + 按路径排序 + 提交内容树视图 + 行内操作悬停显示 + 自动定位开启 + 全部仓库可见 */
-const DEFAULT_STATE: ScmViewPrefsState = { viewMode: 'tree', sortKey: 'path', historyViewMode: 'tree', alwaysShowActions: false, autoReveal: true, hiddenRepos: [] };
+/** 默认偏好：树视图 + 按路径排序 + 提交内容树视图 + 行内操作悬停显示 + 自动定位开启 + 全部仓库可见 + 画布显示传入传出 */
+const DEFAULT_STATE: ScmViewPrefsState = {
+	viewMode: 'tree',
+	sortKey: 'path',
+	historyViewMode: 'tree',
+	alwaysShowActions: false,
+	autoReveal: true,
+	hiddenRepos: [],
+	graphRefFilter: '',
+	graphShowIncoming: true,
+	graphShowOutgoing: true,
+};
 
 /** 读取持久化偏好（字段级容错，非法值回落默认） */
 function loadState(): ScmViewPrefsState {
@@ -49,6 +65,9 @@ function loadState(): ScmViewPrefsState {
 		hiddenRepos: Array.isArray(saved.hiddenRepos)
 			? saved.hiddenRepos.filter((k): k is string => typeof k === 'string')
 			: [],
+		graphRefFilter: typeof saved.graphRefFilter === 'string' ? saved.graphRefFilter : '',
+		graphShowIncoming: saved.graphShowIncoming !== false,
+		graphShowOutgoing: saved.graphShowOutgoing !== false,
 	};
 }
 
@@ -81,6 +100,12 @@ export function useScmViewPrefs(): ScmViewPrefsState & {
 	setAlwaysShowActions: (alwaysShowActions: boolean) => void;
 	setAutoReveal: (autoReveal: boolean) => void;
 	toggleRepoVisibility: (rootKey: string) => void;
+	/** 设置画布引用过滤（空串 = 当前 HEAD 全量历史） */
+	setGraphRefFilter: (ref: string) => void;
+	/** 设置画布是否展示「待拉取」分组 */
+	setGraphShowIncoming: (show: boolean) => void;
+	/** 设置画布是否展示「待推送」分组 */
+	setGraphShowOutgoing: (show: boolean) => void;
 } {
 	const snapshot = useSyncExternalStore(subscribe, () => state);
 	return useMemo(
@@ -103,6 +128,12 @@ export function useScmViewPrefs(): ScmViewPrefsState & {
 						? state.hiddenRepos.filter((k) => k !== rootKey)
 						: [...state.hiddenRepos, rootKey],
 				}),
+			// 设置画布引用过滤（空串 = 当前 HEAD 全量历史）
+			setGraphRefFilter: (ref: string) => updateState({ graphRefFilter: ref }),
+			// 设置画布是否展示「待拉取」分组
+			setGraphShowIncoming: (show: boolean) => updateState({ graphShowIncoming: show }),
+			// 设置画布是否展示「待推送」分组
+			setGraphShowOutgoing: (show: boolean) => updateState({ graphShowOutgoing: show }),
 		}),
 		[snapshot],
 	);

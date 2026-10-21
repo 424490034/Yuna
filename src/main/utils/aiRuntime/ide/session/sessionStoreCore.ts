@@ -125,8 +125,19 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
     ...(stored.parts ? { parts: stored.parts } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
-    ...(stored.usage !== undefined ? { usage: stored.usage } : {}),
+    ...(stored.usage ? { usage: stored.usage } : {}),
   };
+}
+
+// info 判定压缩提示卡（compaction/budget 的派生投影，非历史消息）
+// info 卡片正文已由 compaction entry 的 summary 承载，落盘会与之重复出现
+export function isCompactionNoticeMessage(message: Pick<SessionStoreMessage, 'meta'>): boolean {
+  const meta = message.meta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    return false;
+  }
+  const compaction = (meta as { compaction?: unknown }).compaction;
+  return compaction !== null && compaction !== undefined;
 }
 
 // info entry 序列 → 存储消息序列（仅 message/custom_message，保留附加字段）
@@ -300,7 +311,11 @@ export async function appendCompactionEntry(input: {
 }): Promise<{ id: string; parentId: string | null; ok: boolean }> {
   const file = await ensureSessionFile(input);
   const entries = await readSessionEntries(file);
-  const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+  // info 末条非压缩卡 entry：卡片是 compaction entry 的投影，压缩标记挂在其上会让卡片留在活动分支上重复渲染
+  const lastReal = [...entries].reverse().find(
+    (candidate) => !(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown })),
+  );
+  const parentId = input.parentId ?? (lastReal ? lastReal.id : null);
   const entry: CompactionEntry = {
     id: makeEntryId('cmp'),
     parentId,
@@ -402,6 +417,10 @@ export async function syncSnapshotToJsonl(input: {
   let appended = 0;
   for (const message of input.messages) {
     if (!message.id || seen.has(message.id)) {
+      continue;
+    }
+    // info 压缩提示卡不落盘：其内容已由 compaction entry 承载，落盘会与派生视图重复
+    if (isCompactionNoticeMessage(message)) {
       continue;
     }
     const result = await appendMessageEntry({

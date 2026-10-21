@@ -93,13 +93,114 @@ export const defaultEditorSettings = (): EditorSettings => ({
 /** 编辑器设置当前数据修订号（加载迁移标记携带值；历史数据缺省视为 1） */
 export const EDITOR_SETTINGS_REV = 2;
 
+/** 枚举型设置项的合法取值集合（持久化值不在集合内时统一回落默认） */
+const EDITOR_SETTINGS_ENUMS = {
+	wordWrap: ['off', 'on', 'wordWrapColumn', 'bounded'],
+	lineNumbers: ['on', 'off', 'relative'],
+	renderWhitespace: ['none', 'boundary', 'all'],
+	cursorStyle: ['line', 'block', 'underline'],
+	autoSave: ['off', 'afterDelay', 'onFocusChange'],
+	showTabs: ['multiple', 'single', 'none'],
+	tabSizing: ['fit', 'shrink', 'fixed'],
+	tabActionLocation: ['left', 'right'],
+	openSideBySideDirection: ['right', 'down'],
+	splitSizing: ['auto', 'distribute', 'split'],
+} as const satisfies Partial<Record<keyof EditorSettings, readonly string[]>>;
+
+/** 归一化单个枚举型设置项：非法值回落默认取值 */
+function normalizeEditorEnum<K extends keyof typeof EDITOR_SETTINGS_ENUMS>(
+	key: K,
+	value: unknown,
+	fallback: EditorSettings[K]
+): EditorSettings[K] {
+	// info wordWrap 历史脏数据为布尔（true=开启换行），按语义映射回字符串枚举
+	if (key === 'wordWrap' && typeof value === 'boolean') {
+		return (value ? 'on' : 'off') as EditorSettings[K];
+	}
+	if (typeof value === 'string' && (EDITOR_SETTINGS_ENUMS[key] as readonly string[]).includes(value)) {
+		return value as EditorSettings[K];
+	}
+	return fallback;
+}
+
+/** 归一化数值型设置项：非有限数或越界值回落默认取值 */
+function normalizeEditorNumber(value: unknown, fallback: number, min: number, max: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return fallback;
+	}
+	if (value < min || value > max) {
+		return fallback;
+	}
+	return value;
+}
+
+/**
+ * 归一化编辑器设置（不含修订号迁移语义）：
+ * 枚举项非法值回落默认、数值项越界回落默认、布尔项非布尔回落默认。
+ * 目的：历史脏数据（如布尔型 wordWrap）落到下拉框/开关上会渲染空白或状态不一致，
+ * 归一后下拉框始终有可选项、开关态与 aria-checked 保持一致。
+ */
+export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null | undefined): EditorSettings {
+	const defaults = defaultEditorSettings();
+	const next: EditorSettings = { ...defaults, ...(loaded ?? {}) };
+
+	// info 枚举项归一化
+	next.wordWrap = normalizeEditorEnum('wordWrap', next.wordWrap, defaults.wordWrap);
+	next.lineNumbers = normalizeEditorEnum('lineNumbers', next.lineNumbers, defaults.lineNumbers);
+	next.renderWhitespace = normalizeEditorEnum('renderWhitespace', next.renderWhitespace, defaults.renderWhitespace);
+	next.cursorStyle = normalizeEditorEnum('cursorStyle', next.cursorStyle, defaults.cursorStyle);
+	next.autoSave = normalizeEditorEnum('autoSave', next.autoSave, defaults.autoSave);
+	next.showTabs = normalizeEditorEnum('showTabs', next.showTabs, defaults.showTabs);
+	next.tabSizing = normalizeEditorEnum('tabSizing', next.tabSizing, defaults.tabSizing);
+	next.tabActionLocation = normalizeEditorEnum('tabActionLocation', next.tabActionLocation, defaults.tabActionLocation);
+	next.openSideBySideDirection = normalizeEditorEnum(
+		'openSideBySideDirection',
+		next.openSideBySideDirection,
+		defaults.openSideBySideDirection
+	);
+	next.splitSizing = normalizeEditorEnum('splitSizing', next.splitSizing, defaults.splitSizing);
+
+	// info 数值项归一化：非有限数或越界值回落默认，避免输入框出现非法值
+	next.fontSize = normalizeEditorNumber(next.fontSize, defaults.fontSize, 8, 32);
+	next.tabSize = normalizeEditorNumber(next.tabSize, defaults.tabSize, 1, 16);
+	next.tabSizingFixedMinWidth = normalizeEditorNumber(next.tabSizingFixedMinWidth, defaults.tabSizingFixedMinWidth, 20, 400);
+	next.tabSizingFixedMaxWidth = normalizeEditorNumber(next.tabSizingFixedMaxWidth, defaults.tabSizingFixedMaxWidth, 20, 600);
+
+	// info 布尔项归一化：非布尔值回落默认，避免开关态与 aria-checked 不一致
+	next.insertSpaces = typeof next.insertSpaces === 'boolean' ? next.insertSpaces : defaults.insertSpaces;
+	next.minimap = typeof next.minimap === 'boolean' ? next.minimap : defaults.minimap;
+	next.bracketPairColorization =
+		typeof next.bracketPairColorization === 'boolean' ? next.bracketPairColorization : defaults.bracketPairColorization;
+	next.smoothScrolling = typeof next.smoothScrolling === 'boolean' ? next.smoothScrolling : defaults.smoothScrolling;
+	next.formatOnSave = typeof next.formatOnSave === 'boolean' ? next.formatOnSave : defaults.formatOnSave;
+	next.blameEnabled = typeof next.blameEnabled === 'boolean' ? next.blameEnabled : defaults.blameEnabled;
+	next.highlightModifiedTabs =
+		typeof next.highlightModifiedTabs === 'boolean' ? next.highlightModifiedTabs : defaults.highlightModifiedTabs;
+	next.enablePreview = typeof next.enablePreview === 'boolean' ? next.enablePreview : defaults.enablePreview;
+	next.closeEmptyGroups = typeof next.closeEmptyGroups === 'boolean' ? next.closeEmptyGroups : defaults.closeEmptyGroups;
+	next.explorerAutoReveal =
+		typeof next.explorerAutoReveal === 'boolean' ? next.explorerAutoReveal : defaults.explorerAutoReveal;
+	next.restoreViewState = typeof next.restoreViewState === 'boolean' ? next.restoreViewState : defaults.restoreViewState;
+	next.diffRenderSideBySide =
+		typeof next.diffRenderSideBySide === 'boolean' ? next.diffRenderSideBySide : defaults.diffRenderSideBySide;
+	next.diffIgnoreTrimWhitespace =
+		typeof next.diffIgnoreTrimWhitespace === 'boolean' ? next.diffIgnoreTrimWhitespace : defaults.diffIgnoreTrimWhitespace;
+	next.diffShowMoves = typeof next.diffShowMoves === 'boolean' ? next.diffShowMoves : defaults.diffShowMoves;
+	next.diffHideUnchangedRegions =
+		typeof next.diffHideUnchangedRegions === 'boolean' ? next.diffHideUnchangedRegions : defaults.diffHideUnchangedRegions;
+	next.breadcrumbsEnabled =
+		typeof next.breadcrumbsEnabled === 'boolean' ? next.breadcrumbsEnabled : defaults.breadcrumbsEnabled;
+
+	return next;
+}
+
 /**
  * 加载编辑器设置并执行一次性迁移：
  * 修订号 1 时代 closeEmptyGroups 开关尚未接入关闭逻辑，持久化的 false 并非用户真实选择，迁移恢复为默认 true；
  * 迁移后数据携带当前修订号，此后用户手动关闭开关受尊重不再被迁移覆盖。
  */
 export function migrateEditorSettingsOnLoad(loaded: Partial<EditorSettings> | null | undefined): EditorSettings {
-	const next: EditorSettings = { ...defaultEditorSettings(), ...(loaded ?? {}) };
+	const next = normalizeEditorSettings(loaded);
 
 	// info 仅修订号未升级且显式为 false 时纠正（true 与字段缺失均无需迁移）
 	if ((loaded?.settingsRev ?? 1) < EDITOR_SETTINGS_REV && loaded?.closeEmptyGroups === false) {
@@ -136,7 +237,8 @@ type Props = {
 
 export function EditorSettingsPanel({ value, onChange }: Props) {
 	const { t } = useI18n();
-	const v = { ...defaultEditorSettings(), ...value };
+	// info 渲染边界统一归一：脏枚举值会让下拉框无可选项而渲染空白
+	const v = normalizeEditorSettings(value);
 
 	const patch = (p: Partial<EditorSettings>) => {
 		onChange({ ...v, ...p });
@@ -279,9 +381,11 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							type="button"
 							role="switch"
 							aria-checked={v.highlightModifiedTabs}
-							className={`ref-settings-agent-toggle ${v.highlightModifiedTabs ? 'is-on' : ''}`}
+							className={`ref-settings-toggle ${v.highlightModifiedTabs ? 'is-on' : ''}`}
 							onClick={() => patch({ highlightModifiedTabs: !v.highlightModifiedTabs })}
-						/>
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				</div>
 
@@ -295,9 +399,11 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							type="button"
 							role="switch"
 							aria-checked={v.enablePreview}
-							className={`ref-settings-agent-toggle ${v.enablePreview ? 'is-on' : ''}`}
+							className={`ref-settings-toggle ${v.enablePreview ? 'is-on' : ''}`}
 							onClick={() => patch({ enablePreview: !v.enablePreview })}
-						/>
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				</div>
 
@@ -311,9 +417,11 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							type="button"
 							role="switch"
 							aria-checked={v.restoreViewState}
-							className={`ref-settings-agent-toggle ${v.restoreViewState ? 'is-on' : ''}`}
+							className={`ref-settings-toggle ${v.restoreViewState ? 'is-on' : ''}`}
 							onClick={() => patch({ restoreViewState: !v.restoreViewState })}
-						/>
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				</div>
 
@@ -327,9 +435,11 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							type="button"
 							role="switch"
 							aria-checked={v.closeEmptyGroups}
-							className={`ref-settings-agent-toggle ${v.closeEmptyGroups ? 'is-on' : ''}`}
+							className={`ref-settings-toggle ${v.closeEmptyGroups ? 'is-on' : ''}`}
 							onClick={() => patch({ closeEmptyGroups: !v.closeEmptyGroups })}
-						/>
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				</div>
 
@@ -343,9 +453,11 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 							type="button"
 							role="switch"
 							aria-checked={v.explorerAutoReveal}
-							className={`ref-settings-agent-toggle ${v.explorerAutoReveal ? 'is-on' : ''}`}
+							className={`ref-settings-toggle ${v.explorerAutoReveal ? 'is-on' : ''}`}
 							onClick={() => patch({ explorerAutoReveal: !v.explorerAutoReveal })}
-						/>
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				</div>
 			</section>

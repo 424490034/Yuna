@@ -66,6 +66,33 @@ export function extractSearchSnippet(content: string, query: string): string | n
 }
 
 /**
+ * 组装搜索数据源：每线程优先全量视图（entry 投影，含压缩前原文），缺失时回退折叠视图。
+ * 两侧都无该线程视图时跳过，不产出空源。
+ * @param threadIds 目标线程（按此顺序产出）
+ * @param transcriptByThread threadId → 全量视图消息
+ * @param foldedByThread threadId → 折叠视图消息（快照）
+ */
+export function resolveSearchSource(input: {
+  threadIds: readonly string[];
+  transcriptByThread?: Readonly<Record<string, SessionSearchMessage[]>>;
+  foldedByThread?: Readonly<Record<string, SessionSearchMessage[]>>;
+}): Record<string, SessionSearchMessage[]> {
+  const source: Record<string, SessionSearchMessage[]> = {};
+  for (const threadId of input.threadIds) {
+    const full = input.transcriptByThread?.[threadId];
+    if (full && full.length > 0) {
+      source[threadId] = full;
+      continue;
+    }
+    const folded = input.foldedByThread?.[threadId];
+    if (folded && folded.length > 0) {
+      source[threadId] = folded;
+    }
+  }
+  return source;
+}
+
+/**
  * 会话历史全文搜索（大小写不敏感子串匹配；按消息时间倒序，最新优先）
  * @param threads 线程快照（标题与时间用于展示与排序）
  * @param messagesByThread threadId → 消息列表

@@ -4,6 +4,7 @@ import { NodeIPCServerUrl } from '../../../consts/request';
 import type {
   CliConnectionAuditResult,
   CodeCliConfigs,
+  CodeCliDoctorReport,
   LaunchToolInput,
   TerminalInfo,
 } from '../../../../../../../shared/types/codeCli';
@@ -194,6 +195,16 @@ export const useCheckClaudeLogin = () =>
   useRequest<{ data: { loggedIn: boolean; source: 'keychain' | 'file' | 'none' } }, undefined>(
     {
       url: NodeIPCServerUrl.CodeCliCheckClaudeLogin,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 执行编程 CLI 域诊断（托管工具健康 + Claude 登录态），结论供设置页提示 */
+export const useCodeCliDiagnose = () =>
+  useRequest<{ data: CodeCliDoctorReport }, undefined>(
+    {
+      url: NodeIPCServerUrl.CodeCliDiagnose,
       method: 'post',
     },
     { manual: true },

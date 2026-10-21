@@ -28,15 +28,21 @@ type Props = {
 	onOpenCommitFile?: (rel: string, hash: string, rootKey: string) => void;
 	/** 重取信号（如领先/落后计数变化触发；值变化即重取） */
 	reloadSignal?: number;
+	/** 是否展示「待拉取」分组 */
+	showIncoming?: boolean;
+	/** 是否展示「待推送」分组 */
+	showOutgoing?: boolean;
 };
 
-/** 提交图「待拉取/待推送」分组组件（两者皆空时不渲染） */
+/** 提交图「待拉取/待推送」分组组件（两者皆空或均关闭时不渲染） */
 export const ScmIncomingOutgoing = memo(function ScmIncomingOutgoing({
 	shell,
 	rootKey,
 	historyViewMode,
 	onOpenCommitFile,
 	reloadSignal,
+	showIncoming = true,
+	showOutgoing = true,
 }: Props) {
 	const { t } = useI18n();
 	const [incoming, setIncoming] = useState<RangeCommit[]>([]);
@@ -111,7 +117,7 @@ export const ScmIncomingOutgoing = memo(function ScmIncomingOutgoing({
 		[expanded, shell, rootKey],
 	);
 
-	if (incoming.length === 0 && outgoing.length === 0) {
+	if ((!showIncoming || incoming.length === 0) && (!showOutgoing || outgoing.length === 0)) {
 		return null;
 	}
 
@@ -155,8 +161,8 @@ export const ScmIncomingOutgoing = memo(function ScmIncomingOutgoing({
 
 	return (
 		<div className="ref-scm-range">
-			{incoming.length > 0 ? renderGroup(t('scm.incoming'), incoming) : null}
-			{outgoing.length > 0 ? renderGroup(t('scm.outgoing'), outgoing) : null}
+			{showIncoming && incoming.length > 0 ? renderGroup(t('scm.incoming'), incoming) : null}
+			{showOutgoing && outgoing.length > 0 ? renderGroup(t('scm.outgoing'), outgoing) : null}
 		</div>
 	);
 });

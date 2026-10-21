@@ -347,6 +347,8 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		roleModelSettings,
 		botIntegrations,
 		setBotIntegrations,
+		capabilitySettings,
+		setCapabilitySettings,
 	} = settings;
 
 	const chromeCoreSlice = useMemo(
@@ -488,6 +490,8 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			roleModelSettings,
 			botIntegrations,
 			setBotIntegrations,
+			capabilitySettings,
+			setCapabilitySettings,
 			editorSettings,
 			setEditorSettings,
 			mcpServers,
@@ -556,6 +560,8 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			onChangeMergedAgentCustomization,
 			botIntegrations,
 			setBotIntegrations,
+			capabilitySettings,
+			setCapabilitySettings,
 			editorSettings,
 			setEditorSettings,
 			mcpServers,

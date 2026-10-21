@@ -42,7 +42,7 @@ jest.mock('../../../binary/binaryEnv', () => ({
 }));
 
 // info mock 登录 shell 环境来源（launcher 延迟 require mcp/transport，避免 jest 环境缺 MessagePort 连锁加载失败）
-jest.mock('../../mcp/transport', () => ({
+jest.mock('../../../shellEnv', () => ({
   getShellEnv: jest.fn(),
 }));
 
@@ -50,7 +50,7 @@ import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync, chmodSync } from 'node:fs';
-import { getShellEnv } from '../../mcp/transport';
+import { getShellEnv } from '../../../shellEnv';
 import { launchTool } from '../launcher';
 
 const mockSpawn = spawn as unknown as jest.Mock;

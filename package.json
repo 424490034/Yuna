@@ -78,6 +78,7 @@
     "test": "jest",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
+    "test:e2e:cli": "tsx scripts/e2e-cli/run.ts",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
     "rules:check": "node scripts/check-rules.mjs && node scripts/check-dependency-placement.mjs && node scripts/check-comment-sanitize.mjs",
@@ -168,7 +169,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|@agentclientprotocol\\+sdk)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|@agentclientprotocol/sdk)/))"
+      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",
@@ -824,6 +825,10 @@
       {
         "from": "./resources/skills/",
         "to": "resources/skills/"
+      },
+      {
+        "from": "./resources/code-cli-skills/",
+        "to": "resources/code-cli-skills/"
       },
       {
         "from": "./resources/team-experts/",

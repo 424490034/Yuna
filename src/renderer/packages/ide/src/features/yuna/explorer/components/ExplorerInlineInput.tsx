@@ -33,13 +33,15 @@ export type ExplorerInlineInputProps = {
 	depth: number;
 	/** 主进程校验失败提示（非空时红框展示） */
 	errorText?: string;
+	/** 所在行的列表 key（写入 data-key：编辑期保持行身份，事件委托可定位回该行） */
+	rowKey?: string;
 };
 
 /**
  * inline 输入行。
- * @param p state/depth/errorText
+ * @param p state/depth/errorText/rowKey
  */
-export function ExplorerInlineInput({ state, depth, errorText }: ExplorerInlineInputProps) {
+export function ExplorerInlineInput({ state, depth, errorText, rowKey }: ExplorerInlineInputProps) {
 	/** 编辑态快照 */
 	const { edit, draftName, setDraftName, commit, cancel, inputRef, errorMessage } = state;
 	/** F2 段循环状态（ext=下一次切扩展名段；base=下一次切主名段） */
@@ -120,7 +122,7 @@ export function ExplorerInlineInput({ state, depth, errorText }: ExplorerInlineI
 	const shownError = errorMessage || errorText;
 
 	return (
-		<InlineRow className="explorer-inline-row" role="treeitem" data-testid="explorer-inline-input">
+		<InlineRow className="explorer-inline-row" role="treeitem" data-testid="explorer-inline-input" data-key={rowKey}>
 			<div className="monaco-tl-indent" style={{ width: guideWidth }} />
 			<div className="monaco-tl-twistie" style={{ paddingLeft: indentSize }} />
 			<div className="monaco-tl-contents">

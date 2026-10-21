@@ -209,11 +209,38 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		[applyExpanded, ensureDirLoaded],
 	);
 
+	/** 重命名提交桥：成功后立即重拉所在目录并选中新名（不等文件监听/git 快照：改名后树即时反映新名） */
+	const handleCommitRename = useCallback(
+		async (rootKey: string, rel: string, isDir: boolean, nextName: string): Promise<boolean> => {
+			const ok = await (paramsRef.current.onCommitRename ?? rejectCommitRename)(rootKey, rel, isDir, nextName);
+			if (!ok) {
+				return false;
+			}
+			// 父目录 rel（根级条目为 ''）
+			const slash = rel.lastIndexOf('/');
+			const parentRel = slash > 0 ? rel.slice(0, slash) : '';
+			await fetchDir(rootKey, parentRel);
+			// 选中新名条目（改名后条目保持选中）
+			const newRel = parentRel ? `${parentRel}/${nextName}` : nextName;
+			const model = modelRef.current;
+			if (model) {
+				const nextRows = flattenRows(model, { expanded: expandedRef.current, order: 'default' });
+				const hit = nextRows.find(
+					(r) => r.node.rootKey === rootKey && (r.node.rel === newRel || r.trail.some((n) => n.rel === newRel)),
+				);
+				if (hit) {
+					setSelection({ focusKey: hit.key, selected: new Set([hit.key]), anchorKey: hit.key });
+				}
+			}
+			return true;
+		},
+		[fetchDir],
+	);
+
 	/** 内联编辑状态机（新建/重命名共用；提交按编辑态所属根分派） */
 	const inlineEdit = useExplorerInlineEdit({
 		onCommitNew: handleCommitNew,
-		onCommitRename: (rootKey, rel, isDir, nextName) =>
-			(paramsRef.current.onCommitRename ?? rejectCommitRename)(rootKey, rel, isDir, nextName),
+		onCommitRename: handleCommitRename,
 		getSiblingNames,
 	});
 

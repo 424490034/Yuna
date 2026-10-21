@@ -12,6 +12,9 @@ import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../shared/data/presets/
 import { BinaryManager } from '../../../../binary/BinaryManager';
 import { getAvailableTerminals } from '../../../../aiRuntime/codeCli/terminals';
 import { checkClaudeLogin } from '../../../../aiRuntime/codeCli/claudeLogin';
+import { runCodeCliDoctor } from '../../../../aiRuntime/codeCli/doctor';
+import type { CodeCliDoctorReport } from '../../../../aiRuntime/codeCli/doctor';
+import { installCliSkill, uninstallCliSkill } from '../../../../aiRuntime/codeCli/skills';
 import { probeSystemExecutable, refreshSystemProbe } from '../../../../aiRuntime/codeCli/systemProbe';
 import {
   enqueueWrite,
@@ -174,6 +177,8 @@ export async function installToolHandler({
   // info 安装成功后刷新系统探测缓存，避免会话内按 stale PATH 判定未装
   if (result.ok) {
     await refreshSystemProbe();
+    // info 技能随安装同步（失败不阻断安装结果）
+    await installCliSkill(preset).catch(() => undefined);
   }
   return { data: result };
 }
@@ -253,6 +258,8 @@ export async function removeToolHandler({
     ...createEmptyState(),
     installStatus: 'not-installed',
   });
+  // info 技能随卸载移除（归属校验不通过则保持不动）
+  await uninstallCliSkill(preset).catch(() => undefined);
   await refreshSystemProbe();
   return { data: { ok: true } };
 }
@@ -297,6 +304,11 @@ export async function checkClaudeLoginHandler(): Promise<{
   data: { loggedIn: boolean; source: 'keychain' | 'file' | 'none' };
 }> {
   return { data: await checkClaudeLogin() };
+}
+
+// info 执行编程 CLI 域诊断（托管工具健康 + Claude 登录态），结论供设置页提示
+export async function diagnoseHandler(): Promise<{ data: CodeCliDoctorReport }> {
+  return { data: await runCodeCliDoctor() };
 }
 
 // info 解析 Provider 配置（单一路径，无网关兜底；apiKey 脱敏后返回，完整密钥仅在后端内部使用）

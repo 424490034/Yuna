@@ -14,6 +14,7 @@ import type {
 import { getProviderService } from '../../../../openclaw/services/providers/provider-service';
 import { getApiKey } from '../../../../openclaw/utils/secure-storage';
 import { getProviderApiKeyFromOpenClaw } from '../../../../openclaw/utils/openclaw-auth';
+import { formatGatewayModelId } from '../../../../../../shared/utils/apiGateway';
 import { probeSystemExecutable } from '../../../../aiRuntime/codeCli/systemProbe';
 import { QWEN_API_KEY_ENV } from '../../../../aiRuntime/codeCli/constants';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
@@ -82,6 +83,7 @@ export const PROVIDER_NAME_BY_TOOL: Record<
   [CodeCli.KIMI_CODE]: 'kimi',
   [CodeCli.PI]: 'pi',
   [CodeCli.HERMES]: 'hermes',
+  [CodeCli.MINIMAX_CODE]: 'minimax',
   [CodeCli.QODER_CLI]: 'qoder',
   [CodeCli.GITHUB_COPILOT_CLI]: 'copilot',
   [CodeCli.DEEPSEEK_HARNESS]: 'deepseek',
@@ -202,7 +204,9 @@ export function applyGatewayOverride(
 ): ResolvedProviderConfig {
   const rawModel = modelOverride ?? resolved.model ?? '';
   const model = stripModelProviderPrefix(rawModel, providerId);
-  const finalModel = model ? `${providerId}:${model}` : null;
+  // info 网关地址走统一格式化函数：供应商标识含冒号时抛错，
+  // info 避免产出无法回拆的地址导致启动后路由到错误供应商（与写盘路径保持一致）
+  const finalModel = model ? formatGatewayModelId(providerId, model) : null;
   return {
     apiKey: gatewayRuntime.apiKey,
     baseUrl: gatewayRuntime.baseUrl,

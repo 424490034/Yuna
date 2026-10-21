@@ -19,6 +19,12 @@ import './helpers/messagePortPolyfill';
 // info 全量并发跑时真实 git 子进程冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
 jest.setTimeout(30000);
 
+// info 隔离重依赖链：workspaceRpc→yunaAppWindow→main.ts 会拉起整个主进程（jest 下不可加载）
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+	getYunaWindowById: jest.fn(() => null),
+	broadcastToYunaWindows: jest.fn(),
+}));
+
 import gitRpc from '../gitRpc';
 import { workspaceStore } from '../workspaceSnapshot';
 import { StoreStorageKey } from '../../../../../consts';

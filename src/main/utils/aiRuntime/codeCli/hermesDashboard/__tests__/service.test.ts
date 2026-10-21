@@ -33,13 +33,24 @@ jest.mock('../../configWriter', () => ({
   writeConfigFiles: jest.fn(),
 }));
 
+// info 登录 shell 环境：Hermes home 解析经此读取，测试内避免真实拉起 shell
+jest.mock('../../../../shellEnv', () => ({
+  getShellEnv: jest.fn(async () => ({})),
+}));
+
+// info 状态广播：依赖 electron 窗口集合，测试内隔离
+jest.mock('../../../../nodeServer/utils/managedToolStatusBroadcast', () => ({
+  broadcastManagedToolStatus: jest.fn(),
+}));
+
 // info 被替换依赖的句柄（与 service.ts 引用同一批实例）
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { probeSystemExecutable } from '../../systemProbe';
 import { writeConfigFiles } from '../../configWriter';
+import { getShellEnv } from '../../../../shellEnv';
+import { getHermesDefaultHome } from '../../hermesHome';
 import {
   CodeCli,
   type CliConfigWriteFile,
@@ -59,6 +70,7 @@ const mockProbeSystemExecutable =
   probeSystemExecutable as jest.MockedFunction<typeof probeSystemExecutable>;
 const mockWriteConfigFiles =
   writeConfigFiles as jest.MockedFunction<typeof writeConfigFiles>;
+const mockGetShellEnv = getShellEnv as jest.MockedFunction<typeof getShellEnv>;
 
 // info 测试环境缺 AbortSignal.timeout（service.assertHermesReady 依赖），用真实定时器回退补全
 if (typeof AbortSignal.timeout !== 'function') {
@@ -122,6 +134,8 @@ describe('Hermes Dashboard service', () => {
     mockProbeSystemExecutable.mockResolvedValue('/usr/local/bin/hermes');
     // info 默认配置写盘成功
     mockWriteConfigFiles.mockResolvedValue({ ok: true });
+    // info 登录 shell 环境（resetAllMocks 会清空 mock 实现，此处补回）
+    mockGetShellEnv.mockResolvedValue({});
     mockExecFile.mockImplementation((_file, args, _opts, cb) => {
       // info 仅关闭真正仍在运行的子进程：exitCode/signalCode 任一已置位即为已退出
       const active = children.find(
@@ -189,7 +203,9 @@ describe('Hermes Dashboard service', () => {
       '--no-open',
     ]);
     const opts = spawnOpts as { cwd: string; env: NodeJS.ProcessEnv };
-    expect(opts.cwd).toBe(homedir());
+    // info cwd 与 HERMES_HOME 均为解析后的 Hermes home（配置写盘的同一目录）
+    expect(opts.cwd).toBe(getHermesDefaultHome());
+    expect(opts.env.HERMES_HOME).toBe(getHermesDefaultHome());
     expect(opts.env).toHaveProperty('UV_PYTHON_DOWNLOADS', 'never');
     expect(opts.env.PATH).toContain('/mock/mise/shims');
     expect(opts.env.PATH).toContain('/mock/mise/bin');

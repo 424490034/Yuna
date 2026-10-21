@@ -13,6 +13,13 @@ import {
   CodeCliToolState,
   CliProviderConfig,
 } from '../../../../../../../shared/types/codeCli';
+import {
+  isBuiltinToolId,
+  readPinnedTools,
+  readToolIdFromUrl,
+  togglePinnedTool,
+  writePinnedTools,
+} from '../utils/pinnedTools';
 
 // info 默认选中的工具
 const DEFAULT_TOOL = CodeCli.CLAUDE_CODE;
@@ -107,12 +114,40 @@ export function useCodeCli() {
     };
   }, [fetchConfigsLite]);
 
-  // info 当前选中的 CLI 工具（内置 preset id 或自定义工具名）
-  const [selectedCliTool, setSelectedCliTool] = useState<string>(DEFAULT_TOOL);
+  // info 深链指定的工具 id（`?tool=<id>`，无则空串）
+  const deepLinkToolId = useMemo(() => readToolIdFromUrl(), []);
+
+  // info 当前选中的 CLI 工具（深链命中内置工具时以其为初始选中，否则用默认工具）
+  const [selectedCliTool, setSelectedCliTool] = useState<string>(() =>
+    isBuiltinToolId(deepLinkToolId) ? deepLinkToolId : DEFAULT_TOOL,
+  );
+
+  // info 已固定的工具列表（localStorage 持久化）
+  const [pinnedTools, setPinnedTools] = useState<string[]>(() => readPinnedTools());
+
+  // info 深链是否已消费（自定义工具需等配置加载后才能判定，避免重复覆盖用户手动切换）
+  const deepLinkConsumedRef = useRef(isBuiltinToolId(deepLinkToolId) || !deepLinkToolId);
+
+  // info 深链指向自定义工具时，配置加载完成后补一次选中
+  useEffect(() => {
+    if (deepLinkConsumedRef.current || !deepLinkToolId) return;
+    if (!configs[deepLinkToolId]) return;
+    deepLinkConsumedRef.current = true;
+    setSelectedCliTool(deepLinkToolId);
+  }, [configs, deepLinkToolId]);
 
   // info 切换工具
   const selectTool = useCallback((tool: string) => {
     setSelectedCliTool(tool);
+  }, []);
+
+  // info 切换固定状态（写入 localStorage）
+  const togglePinTool = useCallback((tool: string) => {
+    setPinnedTools((prev) => {
+      const next = togglePinnedTool(prev, tool);
+      writePinnedTools(next);
+      return next;
+    });
   }, []);
 
   // info 当前工具的状态
@@ -272,10 +307,12 @@ export function useCodeCli() {
     providerConfigs,
     directory,
     selectedTerminal,
+    pinnedTools,
     upsertProviderConfig,
     setCurrentProvider,
     reorderProviders,
     selectTool,
+    togglePinTool,
     setTerminal,
     setDirectory,
     selectFolder,

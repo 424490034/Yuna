@@ -50,17 +50,17 @@ describe('useCliVersionStatuses 应用事实（applicationFact）', () => {
     });
   });
 
-  it('broken/conflict 事实透传', async () => {
+  it('broken 事实透传', async () => {
     mockGetSnapshots.mockResolvedValue({
       data: {
         data: {
-          [CodeCli.CLAUDE_CODE]: { fact: { status: 'conflict' } },
+          [CodeCli.CLAUDE_CODE]: { fact: { status: 'broken' } },
         },
       },
     });
     const { result } = renderHook(() => useCliVersionStatuses([CodeCli.CLAUDE_CODE], installedConfigs));
     await waitFor(() => {
-      expect(result.current[CodeCli.CLAUDE_CODE]?.applicationFact).toEqual({ status: 'conflict' });
+      expect(result.current[CodeCli.CLAUDE_CODE]?.applicationFact).toEqual({ status: 'broken' });
     });
   });
 
@@ -207,4 +207,34 @@ describe('useCliVersionStatuses 二进制变更事件订阅', () => {
     unmount();
     expect(capturedListener).toBeUndefined();
   });
+
+  it('快照 latestVersion 作为最新版本兜底来源', async () => {
+    mockGetLatest.mockResolvedValue({ data: { data: { version: null } } });
+    mockGetSnapshots.mockResolvedValue({
+      data: {
+        data: {
+          [CodeCli.CLAUDE_CODE]: { fact: { status: 'applied', version: '1.2.3' }, latestVersion: '2.0.0' },
+        },
+      },
+    });
+    const { result } = renderHook(() => useCliVersionStatuses([CodeCli.CLAUDE_CODE], installedConfigs));
+    await waitFor(() => {
+      expect(result.current[CodeCli.CLAUDE_CODE]?.latest).toBe('2.0.0');
+    });
+    expect(result.current[CodeCli.CLAUDE_CODE]?.latestUnknown).toBe(false);
+    expect(result.current[CodeCli.CLAUDE_CODE]?.canUpgrade).toBe(true);
+  });
+
+  it('两处都取不到最新版本时标记 latestUnknown（不误报已是最新）', async () => {
+    mockGetLatest.mockResolvedValue({ data: { data: { version: null } } });
+    mockGetSnapshots.mockResolvedValue({
+      data: { data: { [CodeCli.CLAUDE_CODE]: { fact: { status: 'applied', version: '1.2.3' } } } },
+    });
+    const { result } = renderHook(() => useCliVersionStatuses([CodeCli.CLAUDE_CODE], installedConfigs));
+    await waitFor(() => {
+      expect(result.current[CodeCli.CLAUDE_CODE]?.latestUnknown).toBe(true);
+    });
+    expect(result.current[CodeCli.CLAUDE_CODE]?.canUpgrade).toBe(false);
+  });
+
 });

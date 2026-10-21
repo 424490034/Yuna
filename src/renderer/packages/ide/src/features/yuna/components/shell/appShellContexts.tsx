@@ -170,6 +170,8 @@ export type AppShellSettingsValue = Pick<
 	| 'roleModelSettings'
 	| 'botIntegrations'
 	| 'setBotIntegrations'
+	| 'capabilitySettings'
+	| 'setCapabilitySettings'
 > & { openSettingsPageBase: SettingsHook['openSettingsPage'] };
 
 export type AppShellFoundationMerged = AppShellChromeValue &

@@ -986,6 +986,11 @@ function canonicalToolName(name: string): string {
 		case 'list_dir':
 		case 'list_files':
 			return 'list_dir';
+		case 'browser':
+		case 'browser_control':
+			return 'Browser';
+		case 'computer':
+			return 'Computer';
 		default:
 			return name;
 	}

@@ -15,7 +15,18 @@ export const IDE_TOOL_NAMES = [
   'debug',
 ] as const;
 
-export type IdeToolName = (typeof IDE_TOOL_NAMES)[number];
+/**
+ * 能力工具白名单（按设置条件注册，常驻文件套件之外）
+ * - browser：外置浏览器引擎（独立 Chromium 实例）
+ * - computer：本机桌面控制
+ */
+export const IDE_CAPABILITY_TOOL_NAMES = ['browser', 'computer'] as const;
+
+export type IdeFileToolName = (typeof IDE_TOOL_NAMES)[number];
+
+export type IdeCapabilityToolName = (typeof IDE_CAPABILITY_TOOL_NAMES)[number];
+
+export type IdeToolName = IdeFileToolName | IdeCapabilityToolName;
 
 /** RPC 错误码；recoverable=true 表示重启/重试/降级 legacy 可能成功，false 表示工具级真实失败 */
 export type IdeToolRpcErrorCode =
@@ -50,6 +61,9 @@ export type IdeToolDescribeFrame = {
 // info 主进程 → worker：会话结束清理（EditStore/快照释放）
 export type IdeToolDisposeFrame = { op: 'dispose'; id: number; sessionKey: string };
 
+// info 主进程 → worker：回合结束冻结（停止外部浏览器标签页的动画占用）
+export type IdeToolFreezeFrame = { op: 'freeze'; id: number; sessionKey: string };
+
 // info 主进程 → worker：中止进行中的调用（无应答帧，尽力而为）
 export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
 
@@ -60,6 +74,7 @@ export type IdeToolMainToWorkerFrame =
   | IdeToolCallFrame
   | IdeToolDescribeFrame
   | IdeToolDisposeFrame
+  | IdeToolFreezeFrame
   | IdeToolCancelFrame
   | IdeToolPingFrame;
 
@@ -103,6 +118,14 @@ export function isIdeToolName(value: unknown): value is IdeToolName {
   );
 }
 
+/** 判定值是否为能力工具名（browser / computer） */
+export function isIdeCapabilityToolName(value: unknown): value is IdeCapabilityToolName {
+  return (
+    typeof value === 'string' &&
+    (IDE_CAPABILITY_TOOL_NAMES as readonly string[]).includes(value)
+  );
+}
+
 /** 判定解析结果是否为合法 worker → 主进程帧（按 type 判别，字段最小校验） */
 export function isWorkerToMainFrame(
   value: unknown,
@@ -140,11 +163,19 @@ export function isMainToWorkerFrame(
         typeof frame.id === 'number' &&
         typeof frame.sessionKey === 'string' &&
         typeof frame.cwd === 'string' &&
-        isIdeToolName(frame.tool)
+        (isIdeToolName(frame.tool) || isIdeCapabilityToolName(frame.tool))
       );
     case 'describe':
-      return typeof frame.id === 'number' && isIdeToolName(frame.tool);
+      // info describe 同时覆盖常驻文件套件与能力工具（能力工具描述与参数 schema 由能力处理器提供）
+      return (
+        typeof frame.id === 'number' &&
+        (isIdeToolName(frame.tool) || isIdeCapabilityToolName(frame.tool))
+      );
     case 'dispose':
+      return (
+        typeof frame.id === 'number' && typeof frame.sessionKey === 'string'
+      );
+    case 'freeze':
       return (
         typeof frame.id === 'number' && typeof frame.sessionKey === 'string'
       );

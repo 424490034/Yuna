@@ -1284,6 +1284,8 @@ export enum NodeIPCServerUrl {
   CodeCliGetConnection = '/ai/code-cli/get-connection',
   // info 编码 CLI Claude 登录状态探测
   CodeCliCheckClaudeLogin = '/ai/code-cli/check-claude-login',
+  // info 编码 CLI 域诊断（托管工具健康 / Claude 登录态）
+  CodeCliDiagnose = '/ai/code-cli/diagnose',
   // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',

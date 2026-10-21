@@ -38,6 +38,8 @@ import {
 import { useOpenClawAccounts } from '../../hooks/useOpenClawAccounts';
 import { getProviderIconUrl } from '../../utils/providerIcons';
 import { SettingsRoleModelsPanel } from './SettingsRoleModelsPanel';
+import { SettingsCapabilityPanel } from './SettingsCapabilityPanel';
+import type { CapabilitySettings } from '../../../../../../../../shared/ide/capabilitySettings';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -612,6 +614,10 @@ type Props = {
 	onChangeRoleModelSettings: (v: RoleModelSettings) => void;
 	botIntegrations: BotIntegrationConfig[];
 	onChangeBotIntegrations: (v: BotIntegrationConfig[]) => void;
+	/** 工具能力设置（浏览器引擎 + 电脑操作开关） */
+	capabilitySettings: CapabilitySettings;
+	/** 工具能力设置变更 */
+	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
 	/** 打开 Skill Creator：新建对话并发送引导消息 */
 	onOpenSkillCreator?: () => void | Promise<void>;
 	/** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */
@@ -674,6 +680,8 @@ export function SettingsPage({
 	onChangeTeamSettings,
 	roleModelSettings,
 	onChangeRoleModelSettings,
+	capabilitySettings,
+	onChangeCapabilitySettings,
 	botIntegrations,
 	onChangeBotIntegrations,
 	onOpenSkillCreator,
@@ -1754,6 +1762,11 @@ export function SettingsPage({
 										</div>
 									</div>
 								</section>
+
+								<SettingsCapabilityPanel
+									value={capabilitySettings}
+									onChange={onChangeCapabilitySettings}
+								/>
 
 								<SettingsRoleModelsPanel
 									value={roleModelSettings}

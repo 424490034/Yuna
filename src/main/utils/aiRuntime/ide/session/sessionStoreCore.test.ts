@@ -120,4 +120,103 @@ describe('sessionStoreCore', () => {
     expect(entries.map((e) => e.id)).toEqual(['m1', 'm2']);
     expect(entries[1].parentId).toBe('m1');
   });
+
+  it('syncSnapshotToJsonl：压缩提示卡（meta.compaction）不落盘为普通消息 entry', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't5', messages: [messages[0]] });
+    const card: SessionStoreMessage = {
+      id: 'card-1',
+      role: 'user',
+      content: '摘要',
+      meta: { compaction: { level: 'summary', compressedCount: 1, keptCount: 1, at: 1000 } },
+    };
+    const r = await syncSnapshotToJsonl({ root, meta, threadId: 't5', messages: [...messages, card] });
+    expect(r.appended).toBe(1);
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't5' }));
+    expect(entries.map((e) => e.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('appendCompactionEntry：末条为历史压缩卡时 parentId 越过卡片挂到真实消息', async () => {
+    // info 模拟迁移把压缩卡落成 entry（JSONL 末条为卡片）
+    await migrateSnapshotToJsonl({
+      root,
+      meta,
+      threadId: 't7',
+      messages: [
+        messages[0],
+        { id: 'card-old', role: 'user', content: '旧摘要', meta: { compaction: { level: 'summary', compressedCount: 1, keptCount: 1, at: 1 } } },
+      ],
+    });
+    const r = await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't7',
+      summary: '新摘要',
+      firstKeptEntryId: 'm1',
+      tokensBefore: 50,
+    });
+    expect(r.parentId).toBe('m1');
+  });
+
+  it('budget 裁剪：原位改写正文不覆盖 JSONL 原文，裁剪卡不落盘', async () => {
+    const prev: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: '问题：请分析下面这段日志' },
+      { id: 'm2', role: 'assistant', content: '原始工具结果正文：很长的完整输出' },
+      { id: 'm3', role: 'user', content: '继续' },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't8', messages: prev });
+    // info budget 裁剪：原位把工具结果正文换成占位（消息 id 不变），并插入裁剪提示卡
+    const card: SessionStoreMessage = {
+      id: 'budget-card-1',
+      role: 'user',
+      content: '已裁剪工具结果',
+      meta: { compaction: { level: 'budget', compressedCount: 1, keptCount: 3, at: 1000 } },
+    };
+    const trimmed: SessionStoreMessage[] = [
+      prev[0],
+      { ...prev[1], content: '（工具结果已按预算裁剪）' },
+      prev[2],
+    ];
+    await syncSnapshotToJsonl({ root, meta, threadId: 't8', messages: [card, ...trimmed] });
+
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't8' }));
+    // info 原文不可逆丢失防护：按 id 去重，裁剪后的正文不会回写覆盖原文
+    expect(entries.map((e) => e.kind)).toEqual(['message', 'message', 'message']);
+    const trimmedRow = entries.find((e) => e.id === 'm2');
+    expect((trimmedRow as { content?: string }).content).toBe('原始工具结果正文：很长的完整输出');
+    // info 裁剪卡是派生投影，不落盘（否则重启后超集判定会把裁剪态冲掉）
+    expect(entries.some((e) => e.id === 'budget-card-1')).toBe(false);
+  });
+
+  it('压缩提交序列：原文全保留 + 派生视图无重复摘要卡', async () => {
+    const prev: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: 'a' },
+      { id: 'm2', role: 'assistant', content: 'b' },
+      { id: 'm3', role: 'user', content: 'c' },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't6', messages: prev });
+    // info 压缩卡（改写后首条，新 id）
+    const card: SessionStoreMessage = {
+      id: 'card-1',
+      role: 'user',
+      content: '摘要',
+      meta: { compaction: { level: 'summary', compressedCount: 1, keptCount: 2, at: 1000 } },
+    };
+    // info 落盘顺序：镜像改写后视图 → 镜像压缩前原文 → 追加 compaction entry
+    await syncSnapshotToJsonl({ root, meta, threadId: 't6', messages: [card, prev[1], prev[2]] });
+    await syncSnapshotToJsonl({ root, meta, threadId: 't6', messages: prev });
+    await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't6',
+      summary: '摘要',
+      firstKeptEntryId: 'm2',
+      tokensBefore: 100,
+    });
+    const entries = await readSessionEntries(sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't6' }));
+    // info 原文 entry 永不删除
+    expect(entries.map((e) => e.kind)).toEqual(['message', 'message', 'message', 'compaction']);
+    expect(entries.map((e) => e.id)).toEqual(['m1', 'm2', 'm3', entries[3].id]);
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['摘要', 'b', 'c']);
+  });
 });

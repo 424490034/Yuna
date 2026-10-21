@@ -3,7 +3,7 @@
 // info 差异：无 toMeta 转换（CLI_TOOLS 自带中文 label/图标），无虚拟登录条目摘要
 import type { ReactNode } from 'react';
 import styled from 'styled-components';
-import { LoadingOutlined } from '@ant-design/icons';
+import { LoadingOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
@@ -17,6 +17,10 @@ export interface CodeCliSidebarProps {
   selectedCliTool: string;
   // info 切换工具回调
   onSelectTool: (tool: string) => void;
+  // info 已固定的工具 id 列表
+  pinnedTools: readonly string[];
+  // info 切换固定状态回调
+  onTogglePin: (tool: string) => void;
   // info 工具版本状态表
   statuses: Record<string, VersionStatus>;
   // info 安装中的工具集合
@@ -117,6 +121,41 @@ const ModelSummary = styled.span`
   text-overflow: ellipsis;
 `;
 
+// info 固定区标题
+const PinnedTitle = styled.div`
+  padding: 0 4px 8px;
+  font-size: ${FontSize.XXSmall};
+  font-weight: ${FontWeight.Medium};
+  color: ${Color.TextSecondary};
+  letter-spacing: 0.04em;
+`;
+
+// info 固定区与全部工具之间的分隔线
+const SectionDivider = styled.div`
+  height: 1px;
+  margin: 6px 4px 12px;
+  background: ${Color.BorderColorTwo};
+`;
+
+// info 固定开关按钮（阻止冒泡，避免触发工具切换）
+const PinButton = styled.span<{ $active?: boolean }>`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: ${({ $active }) => ($active ? Color.Primary : Color.TextSecondary)};
+  font-size: ${FontSize.Small};
+  opacity: ${({ $active }) => ($active ? 1 : 0.5)};
+
+  &:hover {
+    opacity: 1;
+    background: ${Color.BackgroundSecondary};
+  }
+`;
+
 // info 空列表提示
 const EmptyText = styled.div`
   padding: 32px 0;
@@ -148,45 +187,87 @@ export function CodeCliSidebar({
   tools,
   selectedCliTool,
   onSelectTool,
+  pinnedTools,
+  onTogglePin,
   statuses,
   installingTools,
   upgradingTools,
   providerSummaries,
 }: CodeCliSidebarProps) {
+  // info 固定项对应的工具（过滤已不存在的固定项，保持顺序与固定顺序一致）
+  const pinnedToolOptions = pinnedTools
+    .map((toolId) => tools.find((tool) => tool.value === toolId))
+    .filter((tool): tool is CliToolOption => tool !== undefined);
+
+  // info 渲染单个工具项（固定区与全部列表共用）
+  const renderToolItem = (tool: CliToolOption) => {
+    // info 当前工具选中态
+    const isSelected = selectedCliTool === tool.value;
+    // info 工具安装/升级忙态
+    const isBusy = installingTools.has(tool.value) || upgradingTools.has(tool.value);
+    // info 工具模型摘要
+    const summary = providerSummaries[tool.value];
+    // info 是否已固定
+    const isPinned = pinnedTools.includes(tool.value);
+    // info 工具图标组件
+    const Icon = tool.icon;
+    return (
+      <ToolItem
+        key={tool.value}
+        type="button"
+        data-tool-row={tool.value}
+        $selected={isSelected}
+        aria-selected={isSelected}
+        onClick={() => onSelectTool(tool.value)}
+      >
+        <ToolIcon>
+          <Icon />
+        </ToolIcon>
+        <ToolText>
+          <ToolName>{tool.label}</ToolName>
+          {summary && <ModelSummary>{summary}</ModelSummary>}
+        </ToolText>
+        {renderStatusTag(statuses[tool.value], isBusy)}
+        <PinButton
+          role="button"
+          tabIndex={0}
+          aria-label={isPinned ? '取消固定' : '固定到快捷入口'}
+          aria-pressed={isPinned}
+          $active={isPinned}
+          onClick={(event) => {
+            // info 阻止冒泡：固定操作不触发工具切换
+            event.stopPropagation();
+            onTogglePin(tool.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            event.stopPropagation();
+            onTogglePin(tool.value);
+          }}
+        >
+          {isPinned ? <StarFilled /> : <StarOutlined />}
+        </PinButton>
+      </ToolItem>
+    );
+  };
+
   return (
     <SidebarWrapper>
       <ToolList>
         {tools.length === 0 ? (
           <EmptyText>暂无可用的 CLI 工具</EmptyText>
         ) : (
-          tools.map((tool) => {
-            // info 当前工具选中态
-            const isSelected = selectedCliTool === tool.value;
-            // info 工具安装/升级忙态
-            const isBusy = installingTools.has(tool.value) || upgradingTools.has(tool.value);
-            // info 工具模型摘要
-            const summary = providerSummaries[tool.value];
-            // info 工具图标组件
-            const Icon = tool.icon;
-            return (
-              <ToolItem
-                key={tool.value}
-                type="button"
-                $selected={isSelected}
-                aria-selected={isSelected}
-                onClick={() => onSelectTool(tool.value)}
-              >
-                <ToolIcon>
-                  <Icon />
-                </ToolIcon>
-                <ToolText>
-                  <ToolName>{tool.label}</ToolName>
-                  {summary && <ModelSummary>{summary}</ModelSummary>}
-                </ToolText>
-                {renderStatusTag(statuses[tool.value], isBusy)}
-              </ToolItem>
-            );
-          })
+          <>
+            {pinnedToolOptions.length > 0 && (
+              <>
+                <PinnedTitle>已固定</PinnedTitle>
+                {pinnedToolOptions.map(renderToolItem)}
+                <SectionDivider />
+              </>
+            )}
+            {tools.map(renderToolItem)}
+          </>
         )}
       </ToolList>
     </SidebarWrapper>

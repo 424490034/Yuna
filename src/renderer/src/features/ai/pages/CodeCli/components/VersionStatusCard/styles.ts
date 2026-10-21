@@ -65,6 +65,16 @@ export const UpToDateBadge = styled.span`
   background: ${Color.SuccessBg};
 `;
 
+// info 最新版本未知徽标（中性色：查询失败/无数据，非异常状态）
+export const LatestUnknownBadge = styled.span`
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: ${FontSize.XXSmall};
+  color: ${Color.TextSecondary};
+  background: ${Color.BackgroundSecondary};
+`;
+
 // info 事实徽标（警示色：broken 安装异常，背景复用警示橙半透明底）
 export const FactBadgeWarning = styled.span`
   flex-shrink: 0;
@@ -73,16 +83,6 @@ export const FactBadgeWarning = styled.span`
   font-size: ${FontSize.XXSmall};
   color: ${Color.Warning};
   background: ${Color.StampPendingBg};
-`;
-
-// info 事实徽标（危险色：conflict 多版本并存，背景复用危险红半透明底）
-export const FactBadgeDanger = styled.span`
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: ${FontSize.XXSmall};
-  color: ${Color.Error};
-  background: ${Color.BackgroundRed};
 `;
 
 // info 版本信息行

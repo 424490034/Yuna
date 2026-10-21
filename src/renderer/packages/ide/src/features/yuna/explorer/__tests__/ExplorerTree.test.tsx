@@ -37,6 +37,23 @@ function createMockShell(dirs: Record<string, MockEntry[]>) {
 	return { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
 }
 
+/** 构造按根解析的 mock shell（invoke 依据 rootKey + rel 取目录数据；多根合并树用） */
+function createMultiRootShell(dirs: Record<string, MockEntry[]>) {
+	/** invoke 桩 */
+	const invoke = jest.fn((channel: string, rel: string, opts?: { rootKey?: string }) => {
+		if (channel !== 'fs:listDir') {
+			return Promise.resolve(undefined);
+		}
+		const key = `${opts?.rootKey ?? ''}:${rel}`;
+		const data = dirs[key];
+		if (!data) {
+			return Promise.reject(new Error(`no mock dir: ${key}`));
+		}
+		return Promise.resolve({ entries: data, truncated: false, total: data.length });
+	});
+	return { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+}
+
 /** 基础 props（根目录含 src 目录与 a.ts，src 内 b.ts） */
 function makeProps(over: Partial<ExplorerTreeProps> = {}): ExplorerTreeProps {
 	return {
@@ -221,6 +238,119 @@ describe('ExplorerTree（plan Task 8 Step 4）', () => {
 		await waitFor(() => {
 			expect(container.querySelector('[data-key="rk:src"]')?.getAttribute('aria-selected')).toBe('true');
 		});
+	});
+
+	it('右键菜单点击「重命名...」：出现内联输入行且预填原名', async () => {
+		const props = makeProps({ explorerActions: makeActions() });
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		// 右键 a.ts 行打开菜单
+		fireEvent.contextMenu(container.querySelector('[data-key="rk:a.ts"]') as HTMLElement);
+		const renameItem = await screen.findByText('重命名...');
+		fireEvent.mouseDown(renameItem);
+		const input = await screen.findByTestId('explorer-inline-input');
+		const field = input.querySelector('input') as HTMLInputElement;
+		expect(field.value).toBe('a.ts');
+	});
+
+	it('右键菜单重命名：改名后按 Enter 提交到动作桥', async () => {
+		const actions = makeActions();
+		const props = makeProps({ explorerActions: actions });
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		fireEvent.contextMenu(container.querySelector('[data-key="rk:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('重命名...'));
+		const field = (await screen.findByTestId('explorer-inline-input')).querySelector('input') as HTMLInputElement;
+		fireEvent.change(field, { target: { value: 'b.ts' } });
+		fireEvent.keyDown(field, { key: 'Enter' });
+		await waitFor(() => {
+			expect(actions.rename).toHaveBeenCalledWith('a.ts', false, 'b.ts');
+		});
+	});
+
+	it('重命名成功后：所在目录立即重拉（树即时反映新名，不等文件监听）', async () => {
+		/** 可变目录表（重命名后目录内容变化） */
+		const dirs: Record<string, MockEntry[]> = {
+			'': [
+				{ name: 'src', isDirectory: true, rel: 'src' },
+				{ name: 'a.ts', isDirectory: false, rel: 'a.ts' },
+			],
+			src: [{ name: 'b.ts', isDirectory: false, rel: 'src/b.ts' }],
+		};
+		const shell = createMockShell(dirs);
+		const props = makeProps({ shell, explorerActions: makeActions() });
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitForRootLoaded(container);
+		/** 重命名前的 listDir 调用次数 */
+		const before = shell.invoke.mock.calls.filter((c) => c[0] === 'fs:listDir').length;
+		fireEvent.contextMenu(container.querySelector('[data-key="rk:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('重命名...'));
+		const field = (await screen.findByTestId('explorer-inline-input')).querySelector('input') as HTMLInputElement;
+		fireEvent.change(field, { target: { value: 'b.ts' } });
+		fireEvent.keyDown(field, { key: 'Enter' });
+		await waitFor(() => {
+			const after = shell.invoke.mock.calls.filter((c) => c[0] === 'fs:listDir').length;
+			expect(after).toBeGreaterThan(before);
+		});
+	});
+
+	it('多根树：参考根行右键重命名，内联输入行落在参考根那一行', async () => {
+		const shell = createMultiRootShell({
+			'main:': [{ name: 'a.ts', isDirectory: false, rel: 'a.ts' }],
+			'ref:': [{ name: 'a.ts', isDirectory: false, rel: 'a.ts' }],
+		});
+		const mainActions = makeActions();
+		const refActions = makeActions();
+		const props = makeProps({
+			shell,
+			roots: [
+				{ rootKey: 'main', label: 'proj', exists: true },
+				{ rootKey: 'ref', label: 'refproj', exists: true },
+			],
+			explorerActions: mainActions,
+			actionsByRoot: { main: mainActions, ref: refActions },
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitFor(() => {
+			expect(container.querySelector('[data-key="ref:a.ts"]')).toBeTruthy();
+		});
+		// 右键参考根下的 a.ts（与主根同名）→ 输入行必须落在参考根那一行
+		fireEvent.contextMenu(container.querySelector('[data-key="ref:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('重命名...'));
+		const inline = await screen.findByTestId('explorer-inline-input');
+		expect(inline.closest('[data-key="ref:a.ts"]')).toBeTruthy();
+		expect(inline.closest('[data-key="main:a.ts"]')).toBeNull();
+	});
+
+	it('多根树：参考根重命名提交到参考根动作桥', async () => {
+		const shell = createMultiRootShell({
+			'main:': [{ name: 'a.ts', isDirectory: false, rel: 'a.ts' }],
+			'ref:': [{ name: 'a.ts', isDirectory: false, rel: 'a.ts' }],
+		});
+		const mainActions = makeActions();
+		const refActions = makeActions();
+		const props = makeProps({
+			shell,
+			roots: [
+				{ rootKey: 'main', label: 'proj', exists: true },
+				{ rootKey: 'ref', label: 'refproj', exists: true },
+			],
+			explorerActions: mainActions,
+			actionsByRoot: { main: mainActions, ref: refActions },
+		});
+		const { container } = renderTree(<ExplorerTree {...props} />);
+		await waitFor(() => {
+			expect(container.querySelector('[data-key="ref:a.ts"]')).toBeTruthy();
+		});
+		fireEvent.contextMenu(container.querySelector('[data-key="ref:a.ts"]') as HTMLElement);
+		fireEvent.mouseDown(await screen.findByText('重命名...'));
+		const field = (await screen.findByTestId('explorer-inline-input')).querySelector('input') as HTMLInputElement;
+		fireEvent.change(field, { target: { value: 'b.ts' } });
+		fireEvent.keyDown(field, { key: 'Enter' });
+		await waitFor(() => {
+			expect(refActions.rename).toHaveBeenCalledWith('a.ts', false, 'b.ts');
+		});
+		expect(mainActions.rename).not.toHaveBeenCalled();
 	});
 
 	it('ref.refresh：重拉已加载目录露出新增文件（B10.2）', async () => {

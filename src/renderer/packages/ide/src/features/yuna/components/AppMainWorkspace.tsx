@@ -746,6 +746,8 @@ function AppMainWorkspaceInner() {
     roleModelSettings,
     botIntegrations,
     setBotIntegrations,
+    capabilitySettings,
+    setCapabilitySettings,
   } = useAppShellSettings();
 
   /** OpenClaw 模型目录桥：拉取主应用目录并映射为选择器条目（含 alreadyAdded 标记） */
@@ -6019,6 +6021,8 @@ function AppMainWorkspaceInner() {
       fileIndexReadyTick: atFileIndexReadyTick,
       layoutMode,
       editorPreviewFile: editorSidebarSelectedRel,
+      // info 电脑操作开启时 @ 菜单提供「电脑操作」提及项
+      computerEnabled: capabilitySettings.computerEnabled,
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
@@ -8569,6 +8573,8 @@ function AppMainWorkspaceInner() {
       onChangeRoleModelSettings,
       botIntegrations,
       onChangeBotIntegrations,
+      capabilitySettings,
+      onChangeCapabilitySettings: setCapabilitySettings,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage: (loc) => void onPersistLanguage(loc),
@@ -8620,6 +8626,8 @@ function AppMainWorkspaceInner() {
       onChangeRoleModelSettings,
       roleModelSettings,
       botIntegrations,
+      capabilitySettings,
+      setCapabilitySettings,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage,

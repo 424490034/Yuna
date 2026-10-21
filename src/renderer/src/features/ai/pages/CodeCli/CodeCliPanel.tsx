@@ -55,6 +55,7 @@ export function CodeCliPanel() {
     terminals,
     directory,
     selectedTerminal,
+    pinnedTools,
     models,
     makeModelFilter,
     modelsLoading,
@@ -113,6 +114,8 @@ export function CodeCliPanel() {
         tools={sidebarTools}
         selectedCliTool={selectedCliTool}
         onSelectTool={handlers.selectTool}
+        pinnedTools={pinnedTools}
+        onTogglePin={handlers.togglePin}
         statuses={statuses}
         installingTools={installingTools}
         upgradingTools={upgradingTools}

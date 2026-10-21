@@ -48,10 +48,14 @@ import { ExtensionsPane } from '../extensions/ExtensionsPane';
 import { useReferenceGitActions } from '../../hooks/useReferenceGitActions';
 import { useScmWriteActions } from '../../hooks/useScmWriteActions';
 import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
+import type { GraphCommitRef } from '../../types/scmGraph';
 import type { EditorTab } from '../editor/EditorTabBar';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 
 type Shell = NonNullable<Window['yunaShell']>;
+
+/** 画布引用过滤的「全部引用」选项键（非空避免与空过滤值冲突） */
+const GRAPH_REF_ALL = '__all__';
 
 /**
  * 在容器内按选择器顺序移动焦点到相邻元素（dir=1 下一个 / -1 上一个；边界夹取）。
@@ -303,6 +307,10 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 	const gitLogExpanded = useGitLogPanelExpanded();
 	// 提交画布当前展示的仓库（默认主项目；点击选择器切换画布数据源）
 	const [graphRootKey, setGraphRootKey] = useState('main');
+	// 画布已加载历史中出现的引用（引用过滤选择器数据源；由 ScmGraphView 上抛）
+	const [graphRefs, setGraphRefs] = useState<GraphCommitRef[]>([]);
+	// 画布刷新令牌（自增触发画布重挂载，重新拉取历史）
+	const [graphRefreshToken, setGraphRefreshToken] = useState(0);
 	// 画布仓库选择列表（主项目 + git 参考仓库；非仓库根不进画布）
 	const graphRepos = useMemo(() => {
 		const list: Array<{ rootKey: string; name: string }> = [{ rootKey: 'main', name: mainRepoName }];
@@ -633,10 +641,65 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								</button>
 							</Dropdown>
 						) : null}
+						{/* info 引用过滤选择器（按分支 / 远端 / 标签过滤画布历史） */}
+						<Dropdown
+							trigger={['click']}
+							// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
+							getPopupContainer={(node) => node.parentElement ?? document.body}
+							menu={{
+								items: [
+									{
+										key: GRAPH_REF_ALL,
+										label: scmViewPrefs.graphRefFilter ? t('scm.graph.allRefs') : `✓ ${t('scm.graph.allRefs')}`,
+									},
+									...graphRefs.map((ref) => ({
+										key: ref.name,
+										label: scmViewPrefs.graphRefFilter === ref.name ? `✓ ${ref.name}` : ref.name,
+									})),
+								],
+								onClick: ({ key }) => scmViewPrefs.setGraphRefFilter(key === GRAPH_REF_ALL ? '' : String(key)),
+							}}
+						>
+							<button
+								type="button"
+								className={`ref-scm-graph-dock-ref ${scmViewPrefs.graphRefFilter ? 'is-active' : ''}`}
+								title={t('scm.graph.refFilter')}
+							>
+								{scmViewPrefs.graphRefFilter || t('scm.graph.allRefs')}
+							</button>
+						</Dropdown>
+						{/* info 传入 / 传出变更显示开关 */}
+						<button
+							type="button"
+							className={`ref-scm-graph-dock-btn ${scmViewPrefs.graphShowIncoming ? 'is-active' : ''}`}
+							aria-pressed={scmViewPrefs.graphShowIncoming}
+							title={t('scm.graph.showIncoming')}
+							onClick={() => scmViewPrefs.setGraphShowIncoming(!scmViewPrefs.graphShowIncoming)}
+						>
+							↓
+						</button>
+						<button
+							type="button"
+							className={`ref-scm-graph-dock-btn ${scmViewPrefs.graphShowOutgoing ? 'is-active' : ''}`}
+							aria-pressed={scmViewPrefs.graphShowOutgoing}
+							title={t('scm.graph.showOutgoing')}
+							onClick={() => scmViewPrefs.setGraphShowOutgoing(!scmViewPrefs.graphShowOutgoing)}
+						>
+							↑
+						</button>
+						{/* info 刷新画布历史（重挂载触发重新拉取） */}
+						<button
+							type="button"
+							className="ref-scm-graph-dock-btn"
+							title={t('common.refresh')}
+							onClick={() => setGraphRefreshToken((n) => n + 1)}
+						>
+							<IconRefresh />
+						</button>
 					</div>
 					{graphOpen ? (
 						<ScmGraphView
-							key={activeGraphRoot.rootKey}
+							key={`${activeGraphRoot.rootKey}:${graphRefreshToken}`}
 							active={active}
 							shell={shell}
 							rootKey={activeGraphRoot.rootKey}
@@ -646,6 +709,10 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 							onOpenCommitFile={onOpenCommitFile}
 							historyViewMode={scmViewPrefs.historyViewMode}
 							sync={activeGraphRoot.rootKey === 'main' ? gitSync : referenceSyncStatus[activeGraphRoot.rootKey]}
+						refFilter={scmViewPrefs.graphRefFilter}
+						onRefsChange={setGraphRefs}
+						showIncoming={scmViewPrefs.graphShowIncoming}
+						showOutgoing={scmViewPrefs.graphShowOutgoing}
 						/>
 					) : null}
 				</div>

@@ -10,6 +10,7 @@ import { buildQwenFiles } from './qwen';
 import { buildKimiFiles } from './kimi';
 import { buildPiFiles } from './pi';
 import { buildHermesFiles } from './hermes';
+import { buildMinimaxFiles } from './minimax';
 
 export type { CliConfigWriteFile, BuildConfigContext, ExistingContent };
 export { validateExistingConfigsParseable } from './context';
@@ -38,6 +39,8 @@ export function buildConfigFiles(
       return buildPiFiles(ctx, existing);
     case CodeCli.HERMES:
       return buildHermesFiles(ctx, existing);
+    case CodeCli.MINIMAX_CODE:
+      return buildMinimaxFiles(ctx, existing);
     default:
       return [];
   }

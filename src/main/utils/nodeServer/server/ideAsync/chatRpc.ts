@@ -84,15 +84,19 @@ import {
   appendCompactionEntry,
   appendMessageEntry,
   cacheThreadSessionEntries,
+  getCachedSessionEntries,
   loadSession,
   migrateSnapshotToJsonl,
+  readSessionEntries,
   sessionFilePath,
   syncSnapshotToJsonl,
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
-import { deriveCurrentView } from '../../../aiRuntime/ide/session/sessionContextCore';
+import { deriveCurrentView, deriveTranscriptView } from '../../../aiRuntime/ide/session/sessionContextCore';
+// info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
+import { persistCompactionEntryCore } from '../../../aiRuntime/ide/chat/compactionPersistCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
   createTranscriptAppender,
@@ -238,7 +242,11 @@ function isReferencesEditableEnabled(): boolean {
   }
   return (agent as Record<string, unknown>).referencesEditable !== false;
 }
-import { searchSessionHistory } from '../../../aiRuntime/ide/chat/sessionSearchCore';
+import {
+  resolveSearchSource,
+  searchSessionHistory,
+  type SessionSearchMessage,
+} from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import { computeThreadCacheMetrics, readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
@@ -739,19 +747,15 @@ function persistCompactionEntry(
     return;
   }
   void enqueueJsonlWrite(threadId, async () => {
-    await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: prev });
-    const firstKeptEntryId = prev[retainedFrom]?.id;
-    if (!firstKeptEntryId) {
-      return;
-    }
-    await appendCompactionEntry({
-      root: ctx.root,
-      meta: ctx.meta,
-      threadId,
-      summary: summaryText,
-      firstKeptEntryId,
-      tokensBefore,
-    });
+    // info 落盘序列由 compactionPersistCore 统一（镜像原文 → 解析首个保留 entry → 追加压缩标记）
+    await persistCompactionEntryCore(
+      {
+        syncSnapshot: (messages) => syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages }),
+        appendCompaction: (args) =>
+          appendCompactionEntry({ root: ctx.root, meta: ctx.meta, threadId, ...args }),
+      },
+      { prev, retainedFrom, summaryText, tokensBefore },
+    );
   });
 }
 
@@ -990,12 +994,14 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
       const view = deriveCurrentView(loaded.entries);
       const jsonlMessages = view.items.map((item) => item.message) as unknown as IdeChatMessage[];
       const current = snapshot.messages[thread.id] ?? [];
+      // info entries 已读入即入缓存（含压缩前原文）：供全量视图渲染与历史搜索复用，
+      // info 避免超集不成立时白读一次磁盘却丢失缓存
+      cacheThreadSessionEntries(thread.id, loaded.entries);
       // info 超集判定：JSONL 含全部当前快照 id 才覆盖（防 JSONL 滞后丢消息）
       const superset = current.every((message) => jsonlMessages.some((candidate) => candidate.id === message.id));
       if (!superset) continue;
       snapshot.messages[thread.id] = jsonlMessages;
       lastMirroredSignatures.set(thread.id, messageSignature(jsonlMessages));
-      cacheThreadSessionEntries(thread.id, loaded.entries);
       changed = true;
     } catch {
       // info 单线程 JSONL 读取失败不影响其余
@@ -1009,6 +1015,34 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
 /** 只读会话快照访问器（跨会话索引消费；返回冻结浅拷贝，防调用方改写权威缓存） */
 export function readChatSnapshotReadonly(): Readonly<IdeChatSnapshot> {
   return toReadonlySnapshot(readSnapshot());
+}
+
+/**
+ * 读取线程全量视图消息（UI 消费；压缩区间内联可见，不做折叠）。
+ * 三层回退：entries 进程缓存 → 磁盘 JSONL 只读 → 快照折叠视图（无会话文件的兜底线程）。
+ */
+async function loadThreadTranscriptMessages(
+  threadId: string,
+  fallback: readonly IdeChatMessage[],
+): Promise<readonly IdeChatMessage[]> {
+  const cached = getCachedSessionEntries(threadId);
+  if (cached && cached.length > 0) {
+    return deriveTranscriptView(cached).messages as unknown as IdeChatMessage[];
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (ctx) {
+    try {
+      const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+      const entries = await readSessionEntries(file);
+      if (entries.length > 0) {
+        cacheThreadSessionEntries(threadId, entries);
+        return deriveTranscriptView(entries).messages as unknown as IdeChatMessage[];
+      }
+    } catch {
+      // info 磁盘读取失败：回落快照视图
+    }
+  }
+  return fallback;
 }
 
 // info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
@@ -3917,7 +3951,10 @@ async function runCompactionForThread(
       target.hasUserMessages = true;
     }
     writeSnapshot(next);
-    const noticeText = `已压缩前 ${noticeMeta.compressedCount} 条消息，保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
+    // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
+    // info 缺失此步时，重启后 hydrate 会用未折叠视图覆盖快照，压缩被撤销
+    persistCompactionEntry(threadId, prevPersisted, retainedFrom, summaryText, beforeTokens);
+    const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
     echo(noticeText);
     return { compacted: true, noticeText };
   } catch (err) {
@@ -4600,7 +4637,11 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
       return {
         ok: true,
-        messages: snapshot.messages[threadId] ?? [],
+        // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
+        messages: (await loadThreadTranscriptMessages(
+          threadId,
+          snapshot.messages[threadId] ?? [],
+        )) as IdeChatMessage[],
         agentSession: sessionEntry
           ? attachSubAgentLiveOutput(
               buildAgentSessionSnapshot(threadId, sessionEntry),
@@ -4610,7 +4651,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         ...(teamSession ? { teamSession } : {}),
       };
     }
-    // info 会话历史全文搜索（内存扫描 electron-store 快照，最新线程优先；按当前工作区过滤）
+    // info 会话历史全文搜索（最新线程优先；按当前工作区过滤）
+    // info 搜索源优先全量视图（entries 缓存投影，含压缩前原文），缓存缺失的线程回退快照折叠视图
     case 'threads:searchHistory': {
       const query = asString(argAt(args, 0));
       const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
@@ -4618,9 +4660,20 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
       // info 身份按调用窗口解析（窗口级工作区隔离）
       const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
+      const transcriptByThread: Record<string, SessionSearchMessage[]> = {};
+      for (const thread of scoped) {
+        const cached = getCachedSessionEntries(thread.id);
+        if (cached && cached.length > 0) {
+          transcriptByThread[thread.id] = deriveTranscriptView(cached).messages;
+        }
+      }
       const hits = searchSessionHistory(
         scoped.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
-        snapshot.messages,
+        resolveSearchSource({
+          threadIds: scoped.map((t) => t.id),
+          transcriptByThread,
+          foldedByThread: snapshot.messages,
+        }),
         query,
         limit,
       );

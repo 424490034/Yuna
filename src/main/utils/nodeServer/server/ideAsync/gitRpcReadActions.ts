@@ -66,6 +66,24 @@ export async function showFile(ctx: GitActionContext, args: Args): Promise<IdeGi
 	};
 }
 
+/** Graph 提交挂载的引用（分支 / 远端分支 / 标签） */
+export interface GraphCommitRef {
+	/** 引用显示名（分支名 / 远端名 origin/x / 标签名） */
+	name: string;
+	/** 引用类型（决定徽章着色语义） */
+	kind: 'branch' | 'remote' | 'tag';
+}
+
+/** Graph 提交变更统计（悬停信息展示文件数与增删行数） */
+export interface GraphCommitStatistics {
+	/** 变更文件数 */
+	files: number;
+	/** 新增行数 */
+	insertions: number;
+	/** 删除行数 */
+	deletions: number;
+}
+
 /** Graph 提交节点（泳道计算输入） */
 export interface GraphCommit {
 	hash: string;
@@ -76,24 +94,80 @@ export interface GraphCommit {
 	subject: string;
 	/** 完整提交消息正文（悬停展示完整信息用；单行为 subject） */
 	body: string;
-	/** 挂载的 refs（分支/tag 名；HEAD -> main 已解析为 main） */
-	refs: string[];
+	/** 挂载的 refs（分支/远端/标签，HEAD -> main 解析为 main 且 isHead=true） */
+	refs: GraphCommitRef[];
 	/** 是否当前 HEAD */
 	isHead: boolean;
+	/** 变更统计（合并提交无 diff 时缺省） */
+	statistics?: GraphCommitStatistics;
+}
+
+/** 提交统计行尾匹配（git --shortstat 尾行：N files changed, N insertions(+), N deletions(-)） */
+const SHORTSTAT_RE = /(?:^|\n)[ \t]*(\d+)\s+files?\s+changed(?:,\s*(\d+)\s+insertions?\(\+\))?(?:,\s*(\d+)\s+deletions?\(-\))?[ \t]*$/;
+
+/**
+ * 解析 %D 引用列表为带类型的引用项。
+ * 形如 "HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1"
+ * → 分支 main（HEAD 指向）/ 远端 origin/main / 标签 v1。
+ */
+function parseGraphRefs(refsRaw: string): { refs: GraphCommitRef[]; isHead: boolean } {
+	const refs: GraphCommitRef[] = [];
+	let isHead = false;
+	for (const raw of refsRaw.split(',').map((s) => s.trim()).filter(Boolean)) {
+		// info "HEAD -> refs/heads/main" / "refs/remotes/origin/HEAD -> refs/remotes/origin/main"
+		const arrow = /^(?:[^\s]+\s+)?HEAD\s+->\s+(.+)$/.exec(raw);
+		let name = raw;
+		if (arrow) {
+			isHead = true;
+			name = arrow[1]!.trim();
+		}
+		// info 标签前缀（git 以 "tag: " 标注）
+		let kind: GraphCommitRef['kind'] = 'branch';
+		if (name.startsWith('tag: ')) {
+			kind = 'tag';
+			name = name.slice('tag: '.length).trim();
+		}
+		if (name.startsWith('refs/heads/')) {
+			kind = 'branch';
+			name = name.slice('refs/heads/'.length);
+		} else if (name.startsWith('refs/remotes/')) {
+			kind = 'remote';
+			name = name.slice('refs/remotes/'.length);
+		} else if (name.startsWith('refs/tags/')) {
+			kind = 'tag';
+			name = name.slice('refs/tags/'.length);
+		} else if (/^[^/]+\/[^/]+$/.test(name)) {
+			// info 短名兜底：含斜杠且首段为远端名（refs 前缀缺失的旧版 git）
+			kind = 'remote';
+		}
+		if (!name || name === 'HEAD') {
+			continue;
+		}
+		refs.push({ name, kind });
+	}
+	return { refs, isHead };
 }
 
 /** 提交图分页（--topo-order 保证父先于子；泳道计算在前端纯函数完成） */
 export async function logGraph(ctx: GitActionContext, args: Args): Promise<IdeGitRpcResp> {
 	const maxCount = typeof argAt(args, 0) === 'number' ? Math.max(1, argAt(args, 0) as number) : 200;
 	const skip = typeof argAt(args, 1) === 'number' ? Math.max(0, argAt(args, 1) as number) : 0;
+	// info 引用过滤（画布按分支/远端/标签过滤历史；为空则取当前 HEAD 历史）
+	const refRaw = asString(argAt(args, 2)).trim();
+	const ref = refRaw ? assertSafeRef(refRaw) : '';
 	// \x1e 记录分隔 + \x1f 字段分隔：规避提交信息内换行/管道符干扰（%b 多行正文安全）
 	const fmt = '%H%x1f%P%x1f%an%x1f%at%x1f%s%x1f%D%x1f%b';
 	const r = await runGit(ctx.cwd, [
 		'log',
 		`--format=%x1e${fmt}`,
 		'--topo-order',
+		// info --decorate=full 输出完整引用路径（refs/heads|refs/remotes|refs/tags），据此区分引用类型
+		'--decorate=full',
+		// info --shortstat 在每条记录尾部追加变更统计（悬停信息展示文件数与增删行数）
+		'--shortstat',
 		`--max-count=${maxCount}`,
 		`--skip=${skip}`,
+		...(ref ? [ref] : []),
 	]);
 	if (!r.ok) {
 		return { ok: false, error: 'git command failed', detail: r.stderr.slice(0, 300) };
@@ -108,21 +182,17 @@ export async function logGraph(ctx: GitActionContext, args: Args): Promise<IdeGi
 		if (!hash) {
 			continue;
 		}
-		const refs: string[] = [];
-		let isHead = false;
-		// %D 形如 "HEAD -> main, tag: v1, origin/main"
-		for (const rawRef of refsRaw.split(',').map((s) => s.trim()).filter(Boolean)) {
-			if (rawRef === 'HEAD') {
-				isHead = true;
-				continue;
-			}
-			const arrow = /^HEAD\s+->\s+(.+)$/.exec(rawRef);
-			const name = arrow?.[1] ?? rawRef;
-			const cleaned = name.replace(/^tag:\s+/, '').trim();
-			if (cleaned && !cleaned.startsWith('origin/')) {
-				refs.push(cleaned);
-			}
-		}
+		// info 统计行位于记录尾部：先剥离统计再还原正文（正文保留换行）
+		const statMatch = SHORTSTAT_RE.exec(bodyRaw);
+		const body = statMatch ? bodyRaw.slice(0, statMatch.index).replace(/\s+$/, '') : bodyRaw.trim();
+		const statistics: GraphCommitStatistics | undefined = statMatch
+			? {
+					files: Number(statMatch[1] ?? 0),
+					insertions: Number(statMatch[2] ?? 0),
+					deletions: Number(statMatch[3] ?? 0),
+				}
+			: undefined;
+		const { refs, isHead } = parseGraphRefs(refsRaw);
 		commits.push({
 			hash,
 			parents: parents.split(' ').filter(Boolean),
@@ -130,9 +200,10 @@ export async function logGraph(ctx: GitActionContext, args: Args): Promise<IdeGi
 			date: Number(at) || 0,
 			subject,
 			// %b 正文：去掉首尾空白行（git format 输出正文前的空行）
-			body: bodyRaw.trim(),
+			body,
 			refs,
 			isHead,
+			statistics,
 		});
 	}
 	return { ok: true, commits };

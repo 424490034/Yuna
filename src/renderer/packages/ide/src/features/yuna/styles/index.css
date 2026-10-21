@@ -56,6 +56,12 @@
   --void-git-added: #89d185;
   --void-git-deleted: #f14c4c;
   --void-git-ignored: #71717a;
+  /* info 提交图泳道色板（5 色轮转；与源码管理视图提交图配色一致） */
+  --void-scm-graph-1: #ffb000;
+  --void-scm-graph-2: #dc267f;
+  --void-scm-graph-3: #994f00;
+  --void-scm-graph-4: #40b0a6;
+  --void-scm-graph-5: #b66dff;
   --void-scrollbar-track: #141414;
   --void-scrollbar-thumb: #333333;
   --void-scrollbar-thumb-hover: #444444;
@@ -118,6 +124,12 @@
   --void-status-warning: #b45309;
   --void-git-deleted: #d93025;
   --void-git-ignored: #9aa0a6;
+  /* info 提交图泳道色板（5 色轮转；与源码管理视图提交图配色一致） */
+  --void-scm-graph-1: #ffb000;
+  --void-scm-graph-2: #dc267f;
+  --void-scm-graph-3: #994f00;
+  --void-scm-graph-4: #40b0a6;
+  --void-scm-graph-5: #b66dff;
   --void-scrollbar-track: #e8e8ed;
   --void-scrollbar-thumb: #c7c7cc;
   --void-scrollbar-thumb-hover: #aeaeb2;
@@ -4412,7 +4424,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 /* User bubble: clamp long messages to a few lines with an ellipsis; click to enter edit mode. */
 .ref-msg-user {
-  --ref-user-bubble-clamp-lines: 1;
+  --ref-user-bubble-clamp-lines: 3;
   display: block;
   width: 100%;
   max-width: 100%;
@@ -18093,7 +18105,7 @@ body.is-resizing-browser-capture-dock {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 4px 2px;
+  padding: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--void-fg-2);
@@ -18108,7 +18120,11 @@ body.is-resizing-browser-capture-dock {
 
 /* info SCM 可点击分区头（折叠/展开更改分组；多仓库聚合组头同款） */
 button.ref-scm-section-head--toggle {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 4px 2px;
   border: none;
   border-radius: 4px;
@@ -18121,6 +18137,22 @@ button.ref-scm-section-head--toggle {
 
 button.ref-scm-section-head--toggle:hover {
   background: var(--void-bg-2);
+}
+
+/* info 分区级操作按钮组（悬停显示；恒显语义由 scm.alwaysShowActions 控制） */
+.ref-scm-section-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+}
+
+.ref-scm-section-head:hover .ref-scm-section-actions,
+.ref-scm-section-head:focus-within .ref-scm-section-actions,
+.ref-scm-show-actions .ref-scm-section-actions {
+  opacity: 1;
 }
 
 /* info 参考仓库组容器（纵向排布） */
@@ -18247,22 +18279,22 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-scm-badge--u {
   color: var(--void-git-untracked);
-  background: rgba(115, 201, 145, 0.12);
+  background: color-mix(in srgb, var(--void-git-untracked) 12%, transparent);
 }
 
 .ref-scm-badge--m {
   color: var(--void-git-modified);
-  background: rgba(226, 192, 141, 0.12);
+  background: color-mix(in srgb, var(--void-git-modified) 12%, transparent);
 }
 
 .ref-scm-badge--a {
   color: var(--void-git-added);
-  background: rgba(137, 209, 133, 0.12);
+  background: color-mix(in srgb, var(--void-git-added) 12%, transparent);
 }
 
 .ref-scm-badge--d {
   color: var(--void-git-deleted);
-  background: rgba(241, 76, 76, 0.12);
+  background: color-mix(in srgb, var(--void-git-deleted) 12%, transparent);
 }
 
 .ref-scm-badge--i {
@@ -18472,6 +18504,58 @@ button.ref-scm-section-head--toggle:hover {
 .ref-scm-graph-dock-repo:hover {
   background: var(--void-bg-2);
   color: var(--void-fg-0);
+}
+
+/* info 画布引用过滤按钮（显示当前过滤引用；未过滤时显示「全部引用」） */
+.ref-scm-graph-dock-ref {
+  flex-shrink: 0;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-pill);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-scm-graph-dock-ref:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-graph-dock-ref.is-active {
+  border-color: var(--void-ring);
+  color: var(--void-fg-0);
+}
+
+/* info 画布工具栏小按钮（传入/传出开关、刷新） */
+.ref-scm-graph-dock-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-scm-graph-dock-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-scm-graph-dock-btn.is-active {
+  color: var(--void-accent);
 }
 
 /* info 画布容器（折叠在提交框上方；限高滚动） */
@@ -18787,7 +18871,7 @@ button.ref-scm-section-head--toggle:hover {
   border: 1px solid var(--void-git-deleted);
   border-radius: 6px;
   background: var(--void-bg-2);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--void-shadow-card);
 }
 
 .ref-scm-error-toast--info {
@@ -18978,12 +19062,12 @@ button.ref-scm-section-head--toggle:hover {
   padding: 4px 0;
 }
 
-/* info 单行：泳道 SVG + 提交信息 + refs + 元信息 */
+/* info 单行：泳道 SVG + 提交信息 + refs + 元信息（行高 22px） */
 .ref-scm-graph-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 24px;
+  min-height: 22px;
   padding: 0 6px;
   cursor: pointer;
 }
@@ -18994,6 +19078,11 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-scm-graph-row.is-expanded {
   background: var(--void-bg-2);
+}
+
+/* info 当前分支尖端行（主题加粗） */
+.ref-scm-graph-row.is-current .ref-scm-graph-subject {
+  font-weight: 600;
 }
 
 .ref-scm-graph-lane {
@@ -19011,7 +19100,28 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 12px;
 }
 
-/* info refs 徽标（分支/tag） */
+/* info 作者（次级文本） */
+.ref-scm-graph-author {
+  flex-shrink: 0;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+/* info 行内操作入口（提交级动作菜单；悬停显示） */
+.ref-scm-graph-actions-btn {
+  opacity: 0;
+}
+
+.ref-scm-graph-row:hover .ref-scm-graph-actions-btn,
+.ref-scm-graph-row:focus-within .ref-scm-graph-actions-btn {
+  opacity: 1;
+}
+
+/* info refs 徽标（分支/远端/标签；背景取泳道色，前景取面板底色） */
 .ref-scm-graph-ref {
   flex-shrink: 0;
   padding: 0 6px;
@@ -19022,10 +19132,85 @@ button.ref-scm-section-head--toggle:hover {
   line-height: 16px;
 }
 
+/* info 泳道着色引用徽章（覆盖默认底色，前景反色保证可读） */
+.ref-scm-graph-ref[style*='--void-scm-graph'] {
+  color: var(--void-bg-1);
+  font-weight: 600;
+}
+
 .ref-scm-graph-ref--head {
-  background: rgba(137, 209, 133, 0.16);
+  background: color-mix(in srgb, var(--void-git-added) 16%, transparent);
   color: var(--void-git-added);
   font-weight: 700;
+}
+
+/* info 提交悬停详情面板（fixed 定位；脱离虚拟列表 transform 包含块） */
+.ref-scm-graph-hover {
+  position: fixed;
+  z-index: 11000;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  box-shadow: var(--void-shadow-card);
+  color: var(--void-fg-1);
+  font-size: 11px;
+  line-height: 1.5;
+  pointer-events: auto;
+}
+
+.ref-scm-graph-hover-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
+.ref-scm-graph-hover-author {
+  color: var(--void-fg-2);
+}
+
+.ref-scm-graph-hover-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-scm-graph-hover-subject {
+  color: var(--void-fg-0);
+  font-weight: 600;
+}
+
+.ref-scm-graph-hover-body {
+  color: var(--void-fg-2);
+}
+
+.ref-scm-graph-hover-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--void-fg-3);
+  font-size: 10px;
+}
+
+.ref-scm-graph-hover-additions {
+  color: var(--void-git-added);
+}
+
+.ref-scm-graph-hover-deletions {
+  color: var(--void-git-deleted);
+}
+
+.ref-scm-graph-hover-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .ref-scm-graph-meta {
@@ -24183,6 +24368,123 @@ select.ref-settings-native-select:focus {
 .ref-settings-toggle--sm {
   transform: scale(0.92);
   transform-origin: left center;
+}
+
+/* info 扩展配置结构化编辑器（对象/数组形态）：此前无任何样式定义，
+   数组行会退化为流式排布、增删按钮成为裸按钮、只读 JSON 无边框与滚动区 */
+.ref-extcfg-object,
+.ref-extcfg-array {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-extcfg-object-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ref-extcfg-object-key {
+  flex: none;
+  align-self: center;
+  min-width: 96px;
+  max-width: 200px;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.ref-extcfg-array-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-extcfg-array-add,
+.ref-extcfg-array-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--void-border);
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  font-size: 13px;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+/* info 增删按钮用色彩语义区分：加号走主题强调色，删除走状态危险色 */
+.ref-extcfg-array-add {
+  color: var(--void-ring);
+}
+
+.ref-extcfg-array-add:hover {
+  border-color: color-mix(in srgb, var(--void-ring) 42%, var(--void-border));
+  background: color-mix(in srgb, var(--void-ring) 12%, var(--void-bg-2));
+  color: var(--void-ring);
+}
+
+.ref-extcfg-array-remove {
+  color: var(--void-status-danger);
+}
+
+.ref-extcfg-array-remove:hover {
+  border-color: color-mix(in srgb, var(--void-status-danger) 34%, var(--void-border));
+  background: color-mix(in srgb, var(--void-status-danger) 12%, var(--void-bg-2));
+  color: var(--void-status-danger);
+}
+
+/* info 亮色主题下彩色文字对比度不足 4.5:1（加号 2.85~2.91），文字回退中性高对比色，
+   增删语义由 hover 底色与描边承载 */
+:root[data-color-scheme='light'] .ref-extcfg-array-add,
+:root[data-color-scheme='light'] .ref-extcfg-array-remove {
+  color: var(--void-fg-1);
+}
+
+:root[data-color-scheme='light'] .ref-extcfg-array-add:hover,
+:root[data-color-scheme='light'] .ref-extcfg-array-remove:hover {
+  color: var(--void-fg-0);
+}
+
+.ref-extcfg-array-add:focus-visible,
+.ref-extcfg-array-remove:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--void-ring) 20%, transparent);
+}
+
+.ref-extcfg-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-extcfg-fallback-hint {
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ref-extcfg-readonly-json {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 8px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .ref-settings-agent-remove {
@@ -32568,4 +32870,62 @@ select.ref-settings-native-select:focus {
   padding: 12px;
   color: var(--void-fg-3);
   font-size: 12px;
+}
+/* 通用面板 · 工具能力（浏览器引擎 / 电脑操作）：分段控件取值镜像浏览器设置面板 */
+.ref-settings-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ref-settings-segment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--void-border);
+  border-radius: 14px;
+  background: var(--void-bg-0);
+  color: var(--void-fg-2);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease,
+    transform 0.16s ease,
+    box-shadow 0.2s ease;
+}
+
+.ref-settings-segment:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(
+    in srgb,
+    var(--void-accent) 28%,
+    var(--void-border) 72%
+  );
+}
+
+.ref-settings-segment.is-selected {
+  background: color-mix(in srgb, var(--void-accent) 14%, var(--void-bg-0) 86%);
+  border-color: color-mix(in srgb, var(--void-accent) 40%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--void-accent) 14%, transparent);
+  color: var(--void-fg-0);
+}
+
+.ref-settings-segment-title {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ref-settings-segment-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--void-fg-3);
+}
+
+.ref-settings-segment.is-selected .ref-settings-segment-desc {
+  color: var(--void-fg-2);
 }
