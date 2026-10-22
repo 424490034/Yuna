@@ -100,7 +100,8 @@
     "setup": "node scripts/setup.mjs",
     "setup:alias": "node scripts/install-git-alias.mjs",
     "setup:unalias": "node scripts/install-git-alias.mjs --uninstall",
-    "prepare": "husky"
+    "prepare": "husky",
+    "check:gates": "node scripts/check-gates.mjs"
   },
   "lint-staged": {
     "*": "pnpm run rules:check",

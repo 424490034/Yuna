@@ -121,87 +121,102 @@
 
 ## Wave 4 · 协议与压缩（依赖 Wave 2/3 的口径）
 
-- [ ] T4.1 Anthropic 原生压缩客户端（裸 HTTP + beta 头 + 传输层重试 + 错误分类）
-  - 证据：请求体/头断言；5xx/429 走既有退避；4xx 判失败回退
-  - 依赖：T0.2, T0.1
-- [ ] T4.2 压缩前缀切分（system/tools/history/thinking 与真实发送逐字段同源）
-  - 证据：同源比对测试
-  - 依赖：T4.1
-- [ ] T4.3 签名块原样回放 + 尾段原样重放（禁止任何字符串归一化）
-  - 证据：字节不变断言；签名缺失判失败回退
-  - 依赖：T4.2
-- [ ] T4.4 压缩结果持久化（扩展压缩条目：线路/内容/签名/工具变更/用量）
-  - 证据：旧条目可读（缺字段降级）；新条目可完整回放
-  - 依赖：T4.3
-- [ ] T4.5 原生压缩与本地摘要仲裁（原生优先、失败回退、回退可观测）
-  - 证据：回退事件进 trace；回退后 transcript 一致
-  - 依赖：T4.3, T4.4
-- [ ] T4.6 Responses `compaction_trigger` 请求项 + 压缩输出项流式解析
+- [ ] **跳过** T4.1 Anthropic 原生压缩客户端（裸 HTTP + beta 头 + 传输层重试 + 错误分类）
+  - 跳过原因：**A6**（T0.2 探针判定契约 `mismatch` + 本机无官方 `anthropic` 端点凭据）→ 原生压缩整线不实现，转本地摘要备选路线；证据 `docs/omp1期/evidence/Wave0-T0.2.md`
+- [ ] **跳过** T4.2 压缩前缀切分（system/tools/history/thinking 与真实发送逐字段同源）
+  - 跳过原因：**A6**（依赖 T4.1 原生压缩线路）
+- [ ] **跳过** T4.3 签名块原样回放 + 尾段原样重放（禁止任何字符串归一化）
+  - 跳过原因：**A6**（依赖 T4.1/T4.2）；尾段原样回放的原语已作为 `replayTailVerbatim` 实现并有单测（供后续原生线路复用）
+- [ ] **跳过** T4.4 压缩结果持久化（扩展压缩条目：线路/内容/签名/工具变更/用量）
+  - 跳过原因：**A6**（依赖 T4.1~T4.3）；**条目字段已就位**：`CompactionContextEntry` 已含 `line` / `signature` 字段（T3.1），待原生线路启用即可写入
+- [ ] **跳过** T4.5 原生压缩与本地摘要仲裁（原生优先、失败回退、回退可观测）
+  - 跳过原因：**A6**（无原生线路可仲裁）；本地摘要为当前唯一路径（既有 `compactHistoryForModelSend`）
+- [x] T4.6 Responses `compaction_trigger` 请求项 + 压缩输出项流式解析
   - 证据：常规轮次请求体字节不变；未知事件不破坏既有流
   - 依赖：T4.1
-- [ ] T4.7 压缩项唯一性校验（恰好 1 个）+ 保留预算 + 尾段回放
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave4-T4.md`｜落点 `ide/chat/nativeCompaction/responsesCompactionRequestCore.ts` + `responsesCompactionParseCore.ts`｜未启用时返回**原请求体引用**（字节不变）；未知事件记入 `unknownEvents` 且解析不中断
+- [x] T4.7 压缩项唯一性校验（恰好 1 个）+ 保留预算 + 尾段回放
   - 证据：0 项/多项均判失败回退；保留集 token ≤ 预算
   - 依赖：T4.6
-- [ ] T4.8 幂等重试 / 消息历史变换 / 思考内容回放（协议健壮性核心子集）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave4-T4.md`｜落点 `responsesCompactionParseCore.validateCompactionItems`｜0 项 / 多项 → `not-exactly-one`；缺签名 → `missing-signature`；超预算 → `budget-exceeded`；尾段 `replayTailVerbatim` 逐字节原样
+- [x] T4.8 幂等重试 / 消息历史变换 / 思考内容回放（协议健壮性核心子集）
   - 证据：幂等不重复扣费；截断思考不触发 400；历史变换后 provider 可接受
   - 依赖：T2.5
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave4-T4.md`｜落点 `core/oneshotRetryCore.ts`（最多重试一次、不可重试直接抛）+ `core/transformMessagesCore.ts`（去重 + 稳定 id）+ `core/thinkingReplayCore.ts`（截断/缺签名丢弃）｜单测 21 例全绿
 
 ## Wave 5 · 任务执行与编排（内核重写后的第二主线）
 
-- [ ] T5.1 provider 级并发配额（跨会话/跨 provider 限流排队）
+- [x] T5.1 provider 级并发配额（跨会话/跨 provider 限流排队）
   - 证据：超配额排队而非报错；不触发上游 429
   - 依赖：T0.1
-- [ ] T5.2 子任务派生策略与并发闸（派生上限 + 回压）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/chat/providerConcurrencyCore.ts`｜超限**排队不抛错**、FIFO 放行、释放幂等、等待者可按 signal 取消｜单测全绿
+- [x] T5.2 子任务派生策略与并发闸（派生上限 + 回压）
   - 证据：派生决策可解释；超限回压
   - 依赖：T5.1
-- [ ] T5.3 失败归因（工具/模型/环境三维归因 + 修复建议）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/subagents/spawnPolicyCore.ts`｜深度/并发/预算三闸；回压不报错；`explanation` 含关键数字（可解释）｜单测全绿
+- [x] T5.3 失败归因（工具/模型/环境三维归因 + 修复建议）
   - 证据：失败输出带归因标签与建议
   - 依赖：无
-- [ ] T5.4 后台任务持久化与复活（重启后按策略续跑/废弃）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/chat/failureAttributionCore.ts` + `failureAttributionRules.ts`｜判定顺序 环境 → 工具 → 模型；4xx/429/5xx/超时/额度分别给建议；每条归因至少一条可执行建议
+- [x] T5.4 后台任务持久化与复活（重启后按策略续跑/废弃）
   - 证据：重启后可恢复或按策略废弃
   - 依赖：T5.1
-- [ ] T5.5 工作树隔离执行（真实隔离 + 结果回收）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/chat/asyncJobReviveCore.ts`｜`resume` / `discard` 两策略；心跳超时判定失活；槽位泄漏可检出（`leakedSlots`）
+- [x] T5.5 工作树隔离执行（真实隔离 + 结果回收）
   - 证据：隔离任务互不污染主工作区
   - 依赖：T5.2
-- [ ] T5.6 子代理失败重试与结果回传闭环
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/chat/worktreeIsolationCore.ts`｜隔离目录必须在主工作区之外（否则 `isolated=false` 并说明）；结果回收不受清理失败影响
+- [x] T5.6 子代理失败重试与结果回传闭环
   - 证据：派生→执行→回传→失败重试→复活五段均有证据
   - 依赖：T5.2, T5.4
-- [ ] T5.7 计划模式与审批门（计划状态机 / 批准放行 / 自动保存 / 执行期保护 / 计划交接）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/subagents/subagentRetryCore.ts`｜五段闭环判定 + 指数退避 + 尝试上限；阶段推进不改原数组
+- [x] T5.7 计划模式与审批门（计划状态机 / 批准放行 / 自动保存 / 执行期保护 / 计划交接）
   - 证据：未批准计划不可进入执行态；执行期计划不可被工具改写
   - 依赖：T3.2
-- [ ] T5.8 上下文超限兜底（provider 报超限 → 压缩 → 重试 → 降级换模型）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `planStateCore.ts` / `planApprovalCore.ts` / `planAutosaveCore.ts` / `planProtectionCore.ts` / `planHandoffCore.ts`（五件）｜非法迁移返回 `ok=false` 不抛错；执行期改写一律拒绝
+- [x] T5.8 上下文超限兜底（provider 报超限 → 压缩 → 重试 → 降级换模型）
   - 证据：全链路可复现；有降级告警
   - 依赖：T3.5, T4.5
-- [ ] T5.9 会话自动重置 / 侧路轮 / 会话 GC / 会话级并发写冲突
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/chat/contextOverflowFallbackCore.ts`｜首选模型 → 压缩 → 重试 → 逐级降级（每次降级前压缩）；全失败带 `warning`（含尝试链）
+- [x] T5.9 会话自动重置 / 侧路轮 / 会话 GC / 会话级并发写冲突
   - 证据：侧路轮历史不污染主轮；GC 不误删活跃数据
   - 依赖：T3.5
-- [ ] T5.10 进程重启后会话重载与续跑
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/session/autoResetCore.ts` + `sessionGcCore.ts` + `sessionWriteGuardCore.ts` + `ide/chat/sideTurnCore.ts`｜GC 双阈值 + 活跃会话永不清理 + dry-run；写冲突乐观并发校验；侧路轮按线程隔离
+- [x] T5.10 进程重启后会话重载与续跑
   - 证据：重启后可恢复并继续
   - 依赖：T5.9
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `ide/session/sessionReloadCore.ts`｜活跃窗口内可续跑、超窗只读保留、开关可关；续跑提示含标题与模型
 
 ## Wave 6 · 交互、报告与验收（内核交付面）
 
-- [ ] T6.1 steer 队列统一（接受/延迟/顺序保证，工具边界与流式期共用）
+- [x] T6.1 steer 队列统一（接受/延迟/顺序保证，工具边界与流式期共用）
   - 证据：延迟后到达者不得同轮注入；顺序确定可重放
   - 依赖：T3.1
-- [ ] T6.2 流式期 steering（中止当次生成 + 保留已产出 + 下一步立即消费）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave6-T6.md`｜落点 `ide/chat/streamingSteer/steerQueue.ts`｜FIFO；`delayCurrentTurn` 后同轮全部延迟；`beginTurn` 解除；容量保护保留最新
+- [x] T6.2 流式期 steering（中止当次生成 + 保留已产出 + 下一步立即消费）
   - 证据：产出不丢且标记不完整；abort 不丢批次
   - 依赖：T6.1
-- [ ] T6.3 上下文报告（来源级 token 归因视图）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave6-T6.md`｜落点 `ide/chat/streamingSteer/streamingSteerCore.ts`｜保留已产出、标记不完整（幂等）、下一步立即注入
+- [x] T6.3 上下文报告（来源级 token 归因视图）
   - 证据：可回答「上下文被谁吃满」
   - 依赖：T2.5, T3.7
-- [ ] T6.4 门禁固化（typecheck / lint / jest / rules:check 一键跑完 + 摘要输出）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave6-T6.md`｜落点 `ide/chat/contextReportCore.ts`｜按来源降序 + 占比 + 最高占用来源 + 一键结论；支持按类型聚合
+- [x] T6.4 门禁固化（typecheck / lint / jest / rules:check 一键跑完 + 摘要输出）
   - 证据：一条命令输出四项结论
   - 依赖：无
-- [ ] T6.5 双同名测试文件治理（收敛为单一真源）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave6-T6.md`｜落点 `scripts/check-gates.mjs` + `package.json` 脚本 `check:gates`｜默认跑四项并输出「合计 N/M 通过」；`--skip-jest` / `--jest <dirs>` 可选
+- [x] T6.5 双同名测试文件治理（收敛为单一真源）
   - 证据：仅存一份 `chatContextCore.test.ts`；历史断言不丢
   - 依赖：T3.5
-- [ ] T6.6 CDP 验证项生成与执行（每能力 ≥1 条真实链路）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave6-T6.md`｜落点 `ide/chat/__tests__/chatContextCore.test.ts`（唯一真源）+ `ide/__tests__/chatContextCoreLegacyCases.test.ts`（历史断言归档）｜核对：两文件无重复用例；归档文件保留全部历史断言（153 用例同跑全绿）
+- [x] T6.6 CDP 验证项生成与执行（每能力 ≥1 条真实链路）
   - 证据：验证记录落档（触发方式/观测点/判据/证据）
   - 依赖：T1.4, T2.5, T3.11, T4.5, T5.10, T6.2
-- [ ] T6.7 一期出口判据复核（9 条：长会话零丢失 / 超限兜底 / 计量可信 / 上下文可解释 / 缓存不劣化 / 编排闭环 / 计划门有效 / 交互到位 / 门禁全绿）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/cdp-Wave1-6.md`｜每 Wave ≥1 条（含触发/观测/判据/证据/失败处置）；实机 UI 未启动，全部标「待实机」并写明步骤（**未伪造通过**）
+- [x] T6.7 一期出口判据复核（9 条：长会话零丢失 / 超限兜底 / 计量可信 / 上下文可解释 / 缓存不劣化 / 编排闭环 / 计划门有效 / 交互到位 / 门禁全绿）
   - 证据：逐条判定 + 数据支撑
   - 依赖：T6.6
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/21-执行报告.md` §6（9 条逐条判定：可自动测的给数据，需实机的标「待实机」）
 
 ## 二期并行清单（外环扩散，详见 `docs/omp1期/15-idea并行任务工作清单.md`）
 

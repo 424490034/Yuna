@@ -1,4 +1,10 @@
-// src/main/utils/aiRuntime/ide/__tests__/chatContextCore.test.ts
+/**
+ * chatContextCore 历史断言归档（仅供追溯，不新增用例）
+ *
+ * 治理口径（T6.5）：`chatContextCore` 的唯一真源测试为
+ * `ide/chat/__tests__/chatContextCore.test.ts`；本文件保留历史断言，避免历史覆盖丢失。
+ * 新增用例一律写入真源文件；本文件中的用例按模块归属逐条迁移后即可下线。
+ */
 import {
   applySupersededReadPruning,
   applyTurnToolResultBudget,
