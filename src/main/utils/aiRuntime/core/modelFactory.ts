@@ -22,6 +22,8 @@ import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageMod
 import { aiLogger } from '../../logger';
 import { customFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
+// info provider 并发闸门（环境变量配置；未配置时零行为变化）
+import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
 import {
@@ -90,11 +92,11 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 // info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
 // info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
 // info proxyUrl 存在（专项 F）→ base fetch 切换为 per-provider 代理 fetch（惰性解析 + 缓存，失败回退 customFetch）
-function createSdkRetryFetch(label: string, proxyUrl?: string): typeof fetch {
+function createSdkRetryFetch(label: string, proxyUrl?: string, providerId?: string): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
   const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
-  return (async (
+  const retryFetch = (async (
     url: string | URL | globalThis.Request,
     init?: RequestInit,
   ) => {
@@ -107,6 +109,10 @@ function createSdkRetryFetch(label: string, proxyUrl?: string): typeof fetch {
       baseFetch,
     );
   }) as unknown as typeof fetch;
+  // info provider 并发闸门：名额覆盖响应体消费全程（未配置上限时原样返回）
+  return providerId
+    ? (withProviderConcurrencyFetch(providerId, retryFetch) as typeof fetch)
+    : retryFetch;
 }
 
 // info 根据 apiProtocol 创建对应的 LanguageModelV3 实例
@@ -179,9 +185,9 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl),
+                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl, vendorId || 'anthropic'),
                   )
-                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl),
+                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl, vendorId || 'anthropic'),
             }),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
@@ -201,9 +207,9 @@ export function createLanguageModel(
               modelId,
               projectId: antigravityOauth.projectId ?? '',
               accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl),
+              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl, vendorId || 'gemini'),
             })
-          : createSdkRetryFetch('GeminiSDK', config.proxyUrl),
+          : createSdkRetryFetch('GeminiSDK', config.proxyUrl, vendorId || 'gemini'),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
@@ -297,7 +303,7 @@ export function createEmbeddingModel(
         headers,
         // info 建连重试 + 响应头超时兜底（采用主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
         // info proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl),
+        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl, vendorId || 'openai'),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }

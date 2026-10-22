@@ -429,3 +429,101 @@ export async function withProviderConcurrency<T>(
     throw error;
   }
 }
+
+/** 传输层 fetch 形状 */
+export type ProviderFetchLike = (
+  input: string | URL | globalThis.Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+/** 全局并发上限环境变量 */
+export const PROVIDER_CONCURRENCY_ENV = 'YUNA_PROVIDER_MAX_CONCURRENCY';
+
+/**
+ * 读取 provider 并发上限
+ *
+ * 口径：`YUNA_PROVIDER_MAX_CONCURRENCY_<VENDOR>` 优先，其次全局 `YUNA_PROVIDER_MAX_CONCURRENCY`；
+ * 未设置、非正数或非法值均视为不限。
+ *
+ * @param providerId 厂商标识
+ * @returns 上限（undefined 表示不限）
+ */
+export function readProviderConcurrencyLimit(providerId: string): number | undefined {
+  const key = providerId.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+  const scoped = key ? process.env[`${PROVIDER_CONCURRENCY_ENV}_${key}`] : undefined;
+  const raw = scoped ?? process.env[PROVIDER_CONCURRENCY_ENV];
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.max(1, Math.floor(parsed));
+}
+
+/**
+ * 给 provider 的 fetch 加并发闸门
+ *
+ * 名额覆盖「发起请求 → 响应体消费完毕」：流式响应在 body 结束或取消时释放，
+ * 避免长连接占满配额；未配置上限时原样返回，零行为变化。
+ *
+ * @param providerId 厂商标识
+ * @param baseFetch 原始 fetch
+ * @param limitOverride 显式上限（缺省读环境变量）
+ * @returns 包装后的 fetch
+ */
+export function withProviderConcurrencyFetch(
+  providerId: string,
+  baseFetch: ProviderFetchLike,
+  limitOverride?: number,
+): ProviderFetchLike {
+  const limit = limitOverride ?? readProviderConcurrencyLimit(providerId);
+  if (!limit) {
+    return baseFetch;
+  }
+  const semaphore = getProviderSemaphore(providerId, limit);
+  return async (input, init) => {
+    await semaphore.acquire();
+    let released = false;
+    /** 幂等释放 */
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      semaphore.release();
+    };
+    try {
+      const response = await baseFetch(input, init);
+      if (!response.body) {
+        release();
+        return response;
+      }
+      // info 透传字节并在流结束/取消时释放名额
+      const reader = response.body.getReader();
+      const limitedBody = new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              release();
+              controller.close();
+              return;
+            }
+            controller.enqueue(value);
+          } catch (error) {
+            release();
+            controller.error(error);
+          }
+        },
+        cancel: async (reason) => {
+          release();
+          await reader.cancel(reason);
+        },
+      });
+      return new Response(limitedBody, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
+}

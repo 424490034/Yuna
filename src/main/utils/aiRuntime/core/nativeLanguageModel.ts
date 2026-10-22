@@ -26,6 +26,8 @@ import {
   isTracePreferenceEnabled,
 } from '../observability';
 import { resolveProxyFetch } from './proxyFetch';
+// info provider 并发闸门（环境变量配置；未配置时零行为变化）
+import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
 import {
   fetchWithHeadersTimeout,
   isRetryableTransportError,
@@ -427,17 +429,22 @@ function describeRequestBodyForLog(body: Record<string, unknown>): string {
 export function resolveFetchFn(
   traceContext: NativeModelTraceContext | undefined,
   proxyUrl?: string,
+  providerId?: string,
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
   // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
   const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
-  const baseFetch = (hasProxy
+  const rawFetch = (hasProxy
     ? (async (input: RequestInfo | URL, init?: RequestInit) => {
         const proxyFetch = (await proxyFetchPromise) ?? customFetch;
         return proxyFetch(input, init);
       })
     : customFetch) as FetchFunction;
+  // info provider 并发闸门（未配置上限时原样返回，零行为变化）
+  const baseFetch = providerId
+    ? (withProviderConcurrencyFetch(providerId, rawFetch) as FetchFunction)
+    : rawFetch;
   if (!traceContext) return baseFetch;
 
   // info 预构建 traced fetch — 内部已做错误兜底，不影响真实请求
@@ -504,7 +511,7 @@ export function createNativeLanguageModel(
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
   // info proxyUrl 存在时切换为 per-provider 代理 fetch（专项 F）
-  const fetchFn = resolveFetchFn(config.traceContext, config.proxyUrl);
+  const fetchFn = resolveFetchFn(config.traceContext, config.proxyUrl, config.provider);
 
   return {
     specificationVersion: 'v3',
