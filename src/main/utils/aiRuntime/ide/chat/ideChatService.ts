@@ -511,6 +511,12 @@ import {
 } from './chatModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
+// info 运行时观测：轮次事件、耗时 span 与用量成本归因
+import {
+  beginRuntimeSpan,
+  emitRuntimeEvent,
+  recordTurnUsage,
+} from './runtimeObservabilityHost';
 import {
   normalizePlanDraft,
   normalizePlanQuestionArgs,
@@ -12701,6 +12707,15 @@ export async function runIdeChatTurn(
     };
     // info 缓存空闲判定（idleFlush）：距上一轮起跳超缓存 TTL → 缓存已冷，轮内裁剪可激进改写热前缀（免费）
     const turnStartedAt = Date.now();
+    // info 运行时观测：轮次开始事件与耗时 span（正常收尾时结束）
+    emitRuntimeEvent('chat.turn.start', {
+      threadId,
+      modelId: resolution.config.modelId,
+    });
+    const endTurnSpan = beginRuntimeSpan('chat.turn', {
+      threadId,
+      modelId: resolution.config.modelId,
+    });
     const prevTurnAt = threadLastTurnAt.get(threadId) ?? 0;
     const ideCacheCold =
       prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
@@ -14246,6 +14261,7 @@ export async function runIdeChatTurn(
 
     // info 用量事件落盘（面板数据源；统计开关由渲染层设置控制读取侧）
     // info mode 取当前会话模式（缺省 agent），渲染端 Mode 列与 CSV 展示用
+    let turnCost = 0;
     if (usage) {
       recordUsageEvent({
         at: Date.now(),
@@ -14266,7 +14282,35 @@ export async function runIdeChatTurn(
         outputTokens: usage.outputTokens,
         totalTokens: usage.inputTokens + usage.outputTokens,
       });
+      // info 成本归因：按模型/会话/用途拆分本轮用量（单价缺省为 0，仅统计 token）
+      const attribution = recordTurnUsage({
+        modelId: resolution.config.modelId,
+        threadId,
+        usage: {
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cacheReadTokens: usage.cacheReadTokens,
+        },
+        purpose: 'turn',
+        durationMs: Date.now() - turnStartedAt,
+      });
+      turnCost = attribution.total.cost;
     }
+    // info 轮次收尾：结束耗时 span 并发布事件（用量缺失时以 0 记账）
+    const turnDurationMs = Date.now() - turnStartedAt;
+    endTurnSpan({
+      inputTokens: usage?.inputTokens ?? 0,
+      outputTokens: usage?.outputTokens ?? 0,
+      cost: turnCost,
+    });
+    emitRuntimeEvent('chat.turn.end', {
+      threadId,
+      modelId: resolution.config.modelId,
+      durationMs: turnDurationMs,
+      inputTokens: usage?.inputTokens ?? 0,
+      outputTokens: usage?.outputTokens ?? 0,
+      cost: turnCost,
+    });
 
     // info 本轮有文件写入时生成待审阅补丁（渲染层审阅卡数据源）
     let pendingAgentPatches: Awaited<
