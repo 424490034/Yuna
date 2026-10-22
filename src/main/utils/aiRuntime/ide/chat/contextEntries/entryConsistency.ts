@@ -1,0 +1,226 @@
+/**
+ * 落库 / 发送双向核验
+ *
+ * 目标：校验「落库条目序列」与「发送派生序列」是否一致；
+ * 不一致时只告警不阻断（本模块不抛异常，返回报告由调用方决定处置）。
+ *
+ * 核验项：
+ * - 落库存在但派生缺失的消息条目 → missing-entry；
+ * - 落库顺序与派生顺序不一致 → order-mismatch；
+ * - 同一条目派生正文与落库正文不一致（未被压缩遮蔽 / 未被裁剪）→ content-mismatch；
+ * - 工具调用与工具结果配对断裂 → broken-tool-pair；
+ * - 压缩遮蔽范围与派生不一致（被遮蔽内容仍被发送）→ shadow-mismatch。
+ */
+import type { ModelMessage } from 'ai';
+import { deriveContextView } from './buildContext';
+import { isMessageEntry, type ContextEntry } from './types';
+
+/** 一致性问题码 */
+export type ConsistencyIssueCode =
+  | 'missing-entry'
+  | 'order-mismatch'
+  | 'content-mismatch'
+  | 'broken-tool-pair'
+  | 'shadow-mismatch';
+
+/** 一致性问题 */
+export interface ConsistencyIssue {
+  /** 问题码 */
+  code: ConsistencyIssueCode;
+  /** 人类可读说明 */
+  message: string;
+  /** 相关条目 id */
+  entryId?: string;
+  /** 期望值 */
+  expected?: string;
+  /** 实际值 */
+  actual?: string;
+}
+
+/** 一致性核验报告 */
+export interface ConsistencyReport {
+  /** 是否完全一致（issues 为空时为 true） */
+  ok: boolean;
+  /** 问题清单 */
+  issues: ConsistencyIssue[];
+  /** 核验覆盖的落库消息条目数 */
+  checkedCount: number;
+}
+
+/** 消息指纹：角色 + 正文（用 NUL 分隔，角色与正文拼接不产生歧义） */
+function messageFingerprint(role: string, content: string): string {
+  return `${role}\u0000${content}`;
+}
+
+/** 消息正文文本（字符串正文直取；结构化正文按序列化取稳定文本） */
+function readMessageText(message: ModelMessage): string {
+  if (typeof message.content === 'string') {
+    return message.content;
+  }
+  return JSON.stringify(message.content ?? '');
+}
+
+/** 统计指纹出现次数 */
+function countFingerprints(keys: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of keys) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** 判定两组指纹的出现次数是否完全一致 */
+function hasSameCounts(left: Map<string, number>, right: Map<string, number>): boolean {
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const [key, count] of left) {
+    if (right.get(key) !== count) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 核验落库条目序列与发送派生序列的一致性
+ *
+ * @param entries 落库条目序列
+ * @param derivedMessages 发送派生消息序列
+ * @returns 一致性报告（不抛异常）
+ */
+export function checkEntryConsistency(
+  entries: readonly ContextEntry[],
+  derivedMessages: readonly ModelMessage[],
+): ConsistencyReport {
+  /** 问题清单 */
+  const issues: ConsistencyIssue[] = [];
+  /** 核验覆盖的落库消息条目数 */
+  let checkedCount = 0;
+  try {
+    const view = deriveContextView(entries);
+    // info 系统提示不是落库派生内容，核验时剔除后再比对
+    const actual = derivedMessages.filter((message) => message?.role !== 'system');
+    /** 派生侧指纹列表 */
+    const actualKeys = actual.map((message) =>
+      messageFingerprint(message.role, readMessageText(message)),
+    );
+    /** 视图侧指纹列表 */
+    const expectedKeys = view.items.map((item) =>
+      messageFingerprint(item.role, item.content),
+    );
+    /** 派生侧指纹计数 */
+    const actualCounts = countFingerprints(actualKeys);
+    /** 视图侧指纹计数 */
+    const expectedCounts = countFingerprints(expectedKeys);
+    /** 两侧内容是否一致（仅排列不同即判为顺序问题） */
+    const sameContent = hasSameCounts(actualCounts, expectedCounts);
+
+    // info 逐位比对：角色不同判顺序不一致，正文不同判正文不一致
+    const common = Math.min(view.items.length, actual.length);
+    for (let index = 0; index < common; index += 1) {
+      const expected = view.items[index];
+      const message = actual[index];
+      if (expected.role !== message.role) {
+        issues.push({
+          code: 'order-mismatch',
+          entryId: expected.entryId,
+          expected: expected.role,
+          actual: message.role,
+          message: `第 ${index} 位消息角色与落库顺序不一致`,
+        });
+        continue;
+      }
+      const actualText = readMessageText(message);
+      if (expected.content === actualText || expected.trimmed) {
+        continue;
+      }
+      issues.push({
+        code: sameContent ? 'order-mismatch' : 'content-mismatch',
+        entryId: expected.entryId,
+        expected: expected.content,
+        actual: actualText,
+        message: `第 ${index} 位消息正文与落库正文不一致`,
+      });
+    }
+
+    // info 缺失条目：落库消息条目在派生序列中找不到同角色同正文的消息
+    /** 已报告问题的条目 id（同一缺陷不重复告警） */
+    const reported = new Set<string>();
+    for (const issue of issues) {
+      if (issue.entryId) {
+        reported.add(issue.entryId);
+      }
+    }
+    /** 派生侧剩余指纹计数（消耗式匹配） */
+    const remaining = new Map(actualCounts);
+    for (const item of view.items) {
+      if (item.summary || reported.has(item.entryId)) {
+        continue;
+      }
+      const key = messageFingerprint(item.role, item.content);
+      const count = remaining.get(key) ?? 0;
+      if (count > 0) {
+        remaining.set(key, count - 1);
+        continue;
+      }
+      reported.add(item.entryId);
+      issues.push({
+        code: 'missing-entry',
+        entryId: item.entryId,
+        expected: item.content,
+        message: '落库消息条目在发送派生序列中缺失',
+      });
+    }
+
+    // info 派生序列多出消息
+    if (actual.length > view.items.length) {
+      issues.push({
+        code: 'order-mismatch',
+        expected: String(view.items.length),
+        actual: String(actual.length),
+        message: `发送派生序列比预期多出 ${actual.length - view.items.length} 条消息`,
+      });
+    }
+
+    // info 工具配对断裂
+    for (const id of view.brokenToolPairs) {
+      issues.push({
+        code: 'broken-tool-pair',
+        entryId: id,
+        message: '工具调用与工具结果配对断裂',
+      });
+    }
+
+    // info 压缩遮蔽范围：被遮蔽条目的内容不应出现在派生序列中
+    const shadowed = new Set(view.shadowedEntryIds);
+    for (const entry of entries) {
+      if (!isMessageEntry(entry) || !shadowed.has(entry.id)) {
+        continue;
+      }
+      const key = messageFingerprint(entry.role, entry.content);
+      if ((actualCounts.get(key) ?? 0) > 0) {
+        issues.push({
+          code: 'shadow-mismatch',
+          entryId: entry.id,
+          expected: '不在发送视图',
+          actual: entry.content,
+          message: '被压缩遮蔽的条目内容仍出现在发送派生序列中',
+        });
+      }
+    }
+
+    for (const entry of entries) {
+      if (isMessageEntry(entry)) {
+        checkedCount += 1;
+      }
+    }
+  } catch (error) {
+    // info 核验自身异常时只告警不阻断（以正文不一致承载「无法完成比对」的结论）
+    issues.push({
+      code: 'content-mismatch',
+      message: `一致性核验过程异常，无法完成比对：${error instanceof Error ? error.message : String(error)}`,
+    });
+  }
+  return { ok: issues.length === 0, issues, checkedCount };
+}

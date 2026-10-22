@@ -74,39 +74,50 @@
 
 ## Wave 3 · 上下文与会话维护（内核重写，单线独占）
 
-- [ ] T3.1 条目模型定义（消息/压缩/预算裁剪/steer/模式/重置边界/标签 + 版本号 + 迁移策略）
+- [x] T3.1 条目模型定义（消息/压缩/预算裁剪/steer/模式/重置边界/标签 + 版本号 + 迁移策略）
   - 证据：类型覆盖既有 `sessionEntriesCore` 12 类条目；单测锁定
   - 依赖：T2.5
-- [ ] T3.2 上下文构建器（entries → ModelMessage[]，纯函数，同输入同字节序列）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/types.ts`（15 类判别 + `version`）+ `migration.ts`（v0→v1 迁移）｜复用既有 12 类条目判别（单源 `LEGACY_ENTRY_KINDS`）
+- [x] T3.2 上下文构建器（entries → ModelMessage[]，纯函数，同输入同字节序列）
   - 证据：字节快照测试；不变量清单（≥15 条）逐条断言
   - 依赖：T3.1
-- [ ] T3.3 压缩写入路径改造（数组物理删除 → 追加压缩记录，原消息保留）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/buildContext.ts` + `toolPairCore.ts`｜固定顺序：压缩 → 裁剪 → steer；覆盖 ≥15 条不变量（纯函数性 / 入参不变 / 遮蔽 / 占位 / 配对 / 截断）
+- [x] T3.3 压缩写入路径改造（数组物理删除 → 追加压缩记录，原消息保留）
   - 证据：压缩后历史条目零丢失；工具调用/结果 100% 配对
   - 依赖：T3.2
-- [ ] T3.4 预算裁剪写入路径改造（原地改写 → 追加裁剪记录，可回溯）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/applyCompaction.ts`｜`preservedAll` 恒为 true；空摘要也照写记录（不静默丢弃调用）
+- [x] T3.4 预算裁剪写入路径改造（原地改写 → 追加裁剪记录，可回溯）
   - 证据：落库与发送口径一致；占位文本与折叠占位统一
   - 依赖：T3.2
-- [ ] T3.5 发送路径接线（step 循环由条目派生，替换现有重写数组；保留旧路径开关）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/applyBudgetTrim.ts`（+ 统一构造器 `createBudgetTrimEntry`）｜占位串单一真源 `BUDGET_TRIM_PLACEHOLDER`；释放不足即放弃裁剪
+- [x] T3.5 发送路径接线（step 循环由条目派生，替换现有重写数组；保留旧路径开关）
   - 证据：行为等价回归绿；**两个同名 `chatContextCore.test.ts` 同跑全绿**
   - 依赖：T3.3, T3.4
-- [ ] T3.6 稳定前缀（system + tools 字节冻结 + 失效重算）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/sendPathWiring.ts` + `ide/chat/ideChatService.ts`（账本初始化 / 压缩记账 / 裁剪记账 / step 派生四处）｜开关 `YUAN_CONTEXT_SEND_PATH`（缺省 `legacy`：**出厂行为与耗时零变化**；条目路径已实现并有单测，切换需实机验证 → 登记为待人工决策）｜双同名测试 2 套件 / 153 用例全绿
+- [x] T3.6 稳定前缀（system + tools 字节冻结 + 失效重算）
   - 证据：连续多轮前缀字节完全相同；工具变更后正确失效
   - 依赖：T3.2
-- [ ] T3.7 规则分桶与配额（不同来源规则的上下文预算分配）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/stablePrefix.ts`｜工具序列化做嵌套键序规范化 → 工具顺序与 schema 键序均不影响字节；修订号变化即失效
+- [x] T3.7 规则分桶与配额（不同来源规则的上下文预算分配）
   - 证据：分桶超额可观测且可降级；压缩频率不劣化
   - 依赖：T3.2
-- [ ] T3.8 用户手动编辑上下文（删除/替换历史条目后继续）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/ruleBucketsCore.ts`｜各来源独立预算 + 三种降级策略；降级文案含桶名与释放量（可观测）
+- [x] T3.8 用户手动编辑上下文（删除/替换历史条目后继续）
   - 证据：编辑后 transcript 与派生结果一致；负例（删除导致配对断裂）被拒
   - 依赖：T3.2
-- [ ] T3.9 落库/发送双向核验（不一致检出并告警）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/contextEditCore.ts` + `toolPairCore.ts`｜配对断裂 → 拒绝且**不部分应用**；成功追加 `context_edit` 记录（可回溯）
+- [x] T3.9 落库/发送双向核验（不一致检出并告警）
   - 证据：不一致用例可检出
   - 依赖：T3.5
-- [ ] T3.10 旧会话兼容（历史数据转换读取 + 降级路径）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/chat/contextEntries/entryConsistency.ts`｜五类问题码（缺失 / 顺序 / 正文漂移 / 配对断裂 / 遮蔽不一致）；**告警不阻断**（不抛异常）
+- [x] T3.10 旧会话兼容（历史数据转换读取 + 降级路径）
   - 证据：旧会话可读可续；降级有日志
   - 依赖：T3.5
-- [ ] T3.11 性能与缓存基线对比（每轮重建耗时、provider cached input 占比）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md`｜落点 `ide/session/legacySessionCompatCore.ts`｜既有 12 类条目迁移为内核条目（`version` 补齐）；非法条目丢弃并计数；迁移异常降级到旧路径并给出原因
+- [x] T3.11 性能与缓存基线对比（每轮重建耗时、provider cached input 占比）
   - 证据：重建耗时 ≤ 基线 +10%；缓存占比不劣化
   - 依赖：T3.5, T3.6
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave3-T3.md` §T3.11｜落点 `ide/chat/contextEntries/__tests__/contextRebuildPerf.test.ts`｜实测（120 条消息）：旧路径 1.110ms / 条目路径 0.722ms（比值 0.65，**优于基线 +10% 判据**）；provider `cached input` 占比需真实 usage → 标「待实机」并登记待人工决策
 
 ## Wave 4 · 协议与压缩（依赖 Wave 2/3 的口径）
 

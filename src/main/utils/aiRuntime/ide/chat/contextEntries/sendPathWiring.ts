@@ -1,0 +1,170 @@
+/**
+ * 发送路径接线（条目化派生 + 旧路径开关）
+ *
+ * 口径：
+ * - 旧路径（legacy）：沿用既有「原地改写消息数组」行为，行为等价不变；
+ * - 新路径（entry）：step 消息由条目账本派生（压缩 → 裁剪 → steer 固定顺序）；
+ * - 两条路径共用同一份条目账本：旧路径发生的压缩 / 裁剪动作会**追加记录**到账本，
+ *   使账本始终可回溯「这一轮压缩了什么、裁剪了什么」。
+ *
+ * 开关：环境变量 `YUAN_CONTEXT_SEND_PATH`（`entry` / `legacy`）。
+ * 缺省为 `legacy`：条目模型为消息级（多模态与工具块的结构信息不在条目内），
+ * 切到 `entry` 需实机验证后再启用（见执行报告「待人工决策」）。
+ */
+import type { ModelMessage } from 'ai';
+import { buildContext } from './buildContext';
+import { createBudgetTrimEntry } from './applyBudgetTrim';
+import { applyCompaction } from './applyCompaction';
+import {
+  CONTEXT_ENTRY_VERSION,
+  type ContextEntry,
+  type MessageContextEntry,
+} from './types';
+
+/** 发送路径模式 */
+export type SendPathMode = 'entry' | 'legacy';
+
+/** 发送路径开关环境变量 */
+export const SEND_PATH_ENV = 'YUAN_CONTEXT_SEND_PATH';
+
+/**
+ * 解析发送路径模式
+ *
+ * @param env 环境变量（缺省取进程环境）
+ * @returns 模式（非法值按 `legacy` 处理）
+ */
+export function resolveSendPathMode(env: NodeJS.ProcessEnv = process.env): SendPathMode {
+  const raw = (env[SEND_PATH_ENV] ?? '').trim().toLowerCase();
+  return raw === 'entry' ? 'entry' : 'legacy';
+}
+
+/** 消息正文投影（非字符串内容转 JSON 文本） */
+function projectContent(message: ModelMessage): string {
+  return typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+}
+
+/** 角色投影（条目模型支持的角色集合） */
+function projectRole(message: ModelMessage): MessageContextEntry['role'] {
+  const role = message.role;
+  if (role === 'assistant' || role === 'tool' || role === 'system') {
+    return role;
+  }
+  return 'user';
+}
+
+/**
+ * 由消息序列初始化条目账本
+ *
+ * @param messages 消息序列
+ * @param now 起始时间戳（可注入，便于测试确定性）
+ * @returns 条目账本
+ */
+export function initEntryLedger(
+  messages: readonly ModelMessage[],
+  now: number = Date.now(),
+): ContextEntry[] {
+  const entries: ContextEntry[] = [];
+  messages.forEach((message, index) => {
+    entries.push({
+      id: `m_${index}_${now.toString(36)}`,
+      parentId: index === 0 ? null : `m_${index - 1}_${now.toString(36)}`,
+      timestamp: now + index,
+      version: CONTEXT_ENTRY_VERSION,
+      kind: 'message',
+      role: projectRole(message),
+      content: projectContent(message),
+    });
+  });
+  return entries;
+}
+
+/**
+ * 取账本中第 index 条消息条目的 id
+ *
+ * @param entries 条目账本
+ * @param index 序号
+ * @returns 条目 id；越界或非消息条目返回空串
+ */
+export function entryIdAt(entries: readonly ContextEntry[], index: number): string {
+  const entry = entries[index];
+  if (!entry || (entry.kind !== 'message' && entry.kind !== 'custom_message')) {
+    return '';
+  }
+  return entry.id;
+}
+
+/**
+ * 派生 step 消息
+ *
+ * 旧路径直接返回传入的消息（行为等价不变）；新路径按条目账本派生。
+ *
+ * @param input 派生输入（模式 / 条目账本 / 旧路径消息）
+ * @returns step 消息
+ */
+export function deriveStepMessages(input: {
+  mode: SendPathMode;
+  entries: readonly ContextEntry[];
+  legacyMessages: readonly ModelMessage[];
+}): ModelMessage[] {
+  if (input.mode === 'legacy') {
+    return input.legacyMessages as ModelMessage[];
+  }
+  return buildContext(input.entries).messages;
+}
+
+/**
+ * 把压缩动作追加到条目账本
+ *
+ * @param entries 当前账本
+ * @param input 压缩事实（摘要 / 首个保留条目 id / token 前后值）
+ * @returns 更新后的账本
+ */
+export function recordCompactionIntoLedger(
+  entries: readonly ContextEntry[],
+  input: {
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    tokensAfter?: number;
+    method?: 'summary' | 'fallback';
+    line?: 'native' | 'local-summary';
+  },
+): ContextEntry[] {
+  return applyCompaction({
+    entries,
+    summary: input.summary,
+    firstKeptEntryId: input.firstKeptEntryId,
+    tokensBefore: input.tokensBefore,
+    ...(input.tokensAfter === undefined ? {} : { tokensAfter: input.tokensAfter }),
+    ...(input.method ? { method: input.method } : {}),
+    ...(input.line ? { line: input.line } : {}),
+  }).entries;
+}
+
+/**
+ * 把裁剪动作追加到条目账本
+ *
+ * 释放量按实际发生的事实记账：被裁剪条目的估算值取本次释放量，
+ * 其余条目按正文折算，目标上限取「总量 − 释放量」。
+ *
+ * @param entries 当前账本
+ * @param input 裁剪事实（目标 token / 释放量 / 被改动的条目 id）
+ * @returns 更新后的账本
+ */
+export function recordTrimIntoLedger(
+  entries: readonly ContextEntry[],
+  input: {
+    targetTokens: number;
+    freedTokens: number;
+    trimmedEntryIds: readonly string[];
+    placeholder?: string;
+  },
+): ContextEntry[] {
+  const trimEntry = createBudgetTrimEntry(entries, {
+    targetTokens: input.targetTokens,
+    freedTokens: input.freedTokens,
+    trimmedEntryIds: input.trimmedEntryIds,
+    ...(input.placeholder ? { placeholder: input.placeholder } : {}),
+  });
+  return [...entries, trimEntry];
+}

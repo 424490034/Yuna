@@ -280,6 +280,15 @@ import {
   waitBeforeModelCall,
   wrapToolSetWithPauseBoundary,
 } from '../../core/pause/pauseBoundary';
+// info 上下文条目化发送路径（条目账本 + 旧路径开关）：压缩/裁剪动作追加记录，step 消息可由账本派生
+import {
+  deriveStepMessages,
+  entryIdAt,
+  initEntryLedger,
+  recordCompactionIntoLedger,
+  recordTrimIntoLedger,
+  resolveSendPathMode,
+} from './contextEntries/sendPathWiring';
 // info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
 import {
   hasSeenCurrentVersion,
@@ -12138,6 +12147,10 @@ export async function runIdeChatTurn(
       maxOutputTokens,
     );
     const compactedHistory = compacted.items;
+    // info 条目账本（条目化内核）：旧路径的压缩 / 裁剪动作在此追加记录，
+    // info 供条目路径派生与事后回溯；旧路径模式下 step 消息行为保持不变
+    const sendPathMode = resolveSendPathMode();
+    let contextEntries = initEntryLedger(compactedHistory);
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
     const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
@@ -12871,6 +12884,13 @@ export async function runIdeChatTurn(
                 selection.endIndex - selection.startIndex + 1,
                 { role: 'user' as const, content: `[历史摘要]\n${segmentSummary}` } as ModelMessage,
               );
+              // info 条目账本：追加压缩记录（原消息保留，摘要只是发送视图投影）
+              contextEntries = recordCompactionIntoLedger(contextEntries, {
+                summary: segmentSummary,
+                firstKeptEntryId: entryIdAt(contextEntries, selection.startIndex),
+                tokensBefore: stepUsedTokens,
+                method: 'summary',
+              });
             }
           }
         }
@@ -12905,8 +12925,19 @@ export async function runIdeChatTurn(
         if (!trimmed) {
           // info 无需裁剪但有 steer 注入：仍需返回覆盖消息（否则注入不生效）
           const notTrimmed = withRollingCacheBreakpoints(withBudget(withSteer));
-          return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
+          return notTrimmed !== stepMessages
+            ? { messages: deriveStepMessages({ mode: sendPathMode, entries: contextEntries, legacyMessages: notTrimmed }) }
+            : undefined;
         }
+        // info 条目账本：追加裁剪记录（记录目标 / 释放量 / 被改动的条目）
+        contextEntries = recordTrimIntoLedger(contextEntries, {
+          targetTokens: stepTokenLimit,
+          freedTokens: trimmed.freedTokens,
+          trimmedEntryIds: contextEntries
+            .filter((entry) => entry.kind === 'message')
+            .slice(0, trimmed.trimmedResultCount)
+            .map((entry) => entry.id),
+        });
         if (trimmed.deadEnd) {
           // info 二次强制降级：按缓存已冷视角放开热前缀改写限制再裁一次
           const forced = compactModelMessagesForStep(withSteer, {
@@ -12931,7 +12962,13 @@ export async function runIdeChatTurn(
             aiLogger.info(
               `[ide-agent] 轮内压缩死路降级成功: threadId=${threadId}, stepTrimmed=${forced.trimmedResultCount}, freed=${forced.freedTokens} tokens`,
             );
-            return { messages: withRollingCacheBreakpoints(withBudget(forced.messages)) };
+            return {
+              messages: deriveStepMessages({
+                mode: sendPathMode,
+                entries: contextEntries,
+                legacyMessages: withRollingCacheBreakpoints(withBudget(forced.messages)),
+              }),
+            };
           }
           // info 死路停驻：不中止本轮，继续沿用已裁剪内容推进（不携带未经裁剪的超限上下文）；
           // info 抑制后续 step 的重复救援与重复告警，轮末由调用方统一阻断自动续跑
@@ -12941,12 +12978,24 @@ export async function runIdeChatTurn(
               `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens，本轮沿用已裁剪内容并阻断自动续跑`,
             );
           }
-          return { messages: withRollingCacheBreakpoints(withBudget(trimmed.messages)) };
+          return {
+            messages: deriveStepMessages({
+              mode: sendPathMode,
+              entries: contextEntries,
+              legacyMessages: withRollingCacheBreakpoints(withBudget(trimmed.messages)),
+            }),
+          };
         }
         aiLogger.info(
           `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
         );
-        return { messages: withRollingCacheBreakpoints(withBudget(trimmed.messages)) };
+        return {
+            messages: deriveStepMessages({
+              mode: sendPathMode,
+              entries: contextEntries,
+              legacyMessages: withRollingCacheBreakpoints(withBudget(trimmed.messages)),
+            }),
+          };
       },
       abortSignal: controller.signal,
       // info 重试统一由传输层 fetchWithTransportRetry 兜底（0），关闭 AI SDK 层重试防叠加放大
