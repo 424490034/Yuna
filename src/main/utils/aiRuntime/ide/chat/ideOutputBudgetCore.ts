@@ -27,6 +27,8 @@ export interface IdeSendOutputBudgetInput {
   messages: readonly ModelMessage[];
   // info 厂商 ID（OpenRouter 承载判定）
   vendorId?: string;
+  // info 模型 ID（提供时文本计数走统一计量门面）
+  modelId?: string;
 }
 
 /**
@@ -44,6 +46,7 @@ export function resolveIdeSendMaxOutputTokens(
     contextWindow: input.contextWindowTokens,
     maxOutputTokens: input.requestedMaxOutputTokens,
     vendorId: input.vendorId,
+    modelId: input.modelId,
     systemPrompt: input.systemPrompt,
     tools: input.tools,
     messages: input.messages,

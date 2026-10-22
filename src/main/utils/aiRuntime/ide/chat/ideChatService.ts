@@ -11953,10 +11953,15 @@ export async function runIdeChatTurn(
     return;
   }
 
+  // info 计量上下文（文本计数走统一计量门面：按编码族路由到精确/近似/校准层）
+  const tokenContext = {
+    modelId: resolution.config.modelId,
+    vendorId: resolution.config.vendorId,
+  };
+
   // info 网关健康门：同 provider 连续 N 轮「零字节首包超时」进入冷却，冷却期内快速失败——
   // info 避免用户对挂死网关反复当小白鼠（每轮白等首包终止时限）；正常轮自动清除计数
-  const healthBan = readGatewayCooldownMessage(resolution.config.baseUrl);
-  if (healthBan) {
+  const healthBan = readGatewayCooldownMessage(resolution.config.baseUrl);  if (healthBan) {
     aiLogger.warn(
       `[ide-agent] 网关冷却快速失败: baseUrl=${resolution.config.baseUrl}, model=${resolution.config.modelId}`,
     );
@@ -12134,7 +12139,7 @@ export async function runIdeChatTurn(
     );
     const compactedHistory = compacted.items;
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
-    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history);
+    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
     // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
     pushIdeChatEvent(yunaWinId, {
@@ -12143,12 +12148,17 @@ export async function runIdeChatTurn(
       // info 会话生效模型条目 id：渲染层据此判定旧用量是否仍可采信（模型切换后作废）
       modelId: modelId ?? '',
       // info usedTokens 与触发判定同刻度：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，
-      // 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
+      // info 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
       usedTokens: estimateHistoryTokensAnchored(
         compacted.items,
         compacted.nonMessagePrefixTokens,
+        tokenContext,
       ),
-      preCompactTokens: estimateHistoryTokensAnchored(history, nonMessagePrefixTokensForMeter),
+      preCompactTokens: estimateHistoryTokensAnchored(
+        history,
+        nonMessagePrefixTokensForMeter,
+        tokenContext,
+      ),
       thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
       windowTokens: contextWindowTokens,
       level: compacted.level,
@@ -12597,6 +12607,8 @@ export async function runIdeChatTurn(
                       : JSON.stringify(m.content),
                   usage: (m as { usage?: HistoryUsageAnchor }).usage,
                 })),
+                undefined,
+                tokenContext,
               ),
           }
         : undefined;
@@ -12633,6 +12645,8 @@ export async function runIdeChatTurn(
         tools,
         messages: cacheMessages,
         vendorId: resolution.config.vendorId,
+        // info 模型 id：文本计数走统一计量门面（按编码族路由精确/近似/校准层）
+        modelId: resolution.config.modelId,
       });
     } catch (err) {
       aiLogger.warn(
@@ -12806,6 +12820,7 @@ export async function runIdeChatTurn(
             role: m.role,
             content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
           })),
+          tokenContext,
         );
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
         // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破

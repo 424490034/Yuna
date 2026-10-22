@@ -13,6 +13,11 @@ import {
   type OutputBudgetPrompt,
   type TokenCounter,
 } from './outputBudgetCore';
+import {
+  countModelMessagesTokens,
+  extractMessageText,
+} from '../ide/chat/tokenizer/tokenizerMessageCore';
+import { countTokensSync } from '../ide/chat/tokenizer/tokenizerFacade';
 
 // info 本地估算计数器（复用字符级估算，不引入额外分词依赖）
 const localTokenCounter: TokenCounter = {
@@ -29,6 +34,42 @@ const localTokenCounter: TokenCounter = {
   // info 计数单条消息
   countMessage: (message) => estimateMessagesTokens([message as ModelMessage]),
 };
+
+/**
+ * 构造统一计量门面计数器
+ *
+ * 提供模型上下文时文本计数走计量门面（按编码族路由到精确/近似/校准层），
+ * 图片部分仍按既有平铺规则计价；缺省上下文时回退字符级估算。
+ */
+function createMeteredTokenCounter(context?: {
+  modelId: string;
+  vendorId?: string;
+}): TokenCounter {
+  if (!context?.modelId) {
+    return localTokenCounter;
+  }
+  const counter: TokenCounter = {
+    countTokens: (fragments) =>
+      countTokensSync({
+        modelId: context.modelId,
+        vendorId: context.vendorId,
+        texts: fragments,
+      }).tokens,
+    countMessages: (messages) =>
+      countModelMessagesTokens(messages, {
+        modelId: context.modelId,
+        vendorId: context.vendorId,
+      }),
+    countMessage: (message) =>
+      countTokensSync({
+        modelId: context.modelId,
+        vendorId: context.vendorId,
+        texts: [extractMessageText(message)],
+        messageCount: 1,
+      }).tokens,
+  };
+  return counter;
+}
 
 /**
  * 工具集 → 计数片段（name/description/parameters）。
@@ -58,6 +99,8 @@ export interface OutputBudgetFacts {
   maxOutputTokens?: number;
   // info 厂商 ID（用于 OpenRouter 承载判定）
   vendorId?: string;
+  // info 模型 ID（提供时文本计数走统一计量门面）
+  modelId?: string;
   // info 系统提示词
   systemPrompt?: string;
   // info 工具集（ToolSet）
@@ -87,5 +130,9 @@ export function fitRuntimeOutputTokens(facts: OutputBudgetFacts): number | undef
     tools: toolDefinitionFragments(facts.tools),
     messages: facts.messages,
   };
-  return fitOutputTokensToContextWindow(model, prompt, facts.maxTokens, localTokenCounter);
+  // info 文本计数走统一计量门面（提供模型上下文时）；无上下文时回退字符级估算
+  const counter = createMeteredTokenCounter(
+    facts.modelId ? { modelId: facts.modelId, vendorId: facts.vendorId } : undefined,
+  );
+  return fitOutputTokensToContextWindow(model, prompt, facts.maxTokens, counter);
 }

@@ -16,12 +16,14 @@
   - 证据：探针记录落档（响应字段、权限结论）；失败即判定 R1 触发并切备选方案
   - 依赖：无
   - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave0-T0.2.md` + `docs/omp1期/evidence/T0.2-anthropic-compaction-probe.json`｜探针实测：HTTP 200，响应顶层字段 `id/type/role/content/stop_reason/model/usage` 齐备（Anthropic Messages 契约成立），但内容块为 `text`、无 `compaction` 块 → 契约结论 `mismatch`；`anthropic` 厂商账户数 0，唯一可达的 `anthropic-messages` 端点为第三方中转且未实现压缩 beta → **R1 触发**，按启动包 §2 A6 切本地摘要备选路线；官方端点行为未覆盖（缺官方凭据），记「待实机」不伪造通过
-- [ ] T0.3 Tokenizer **选型定稿**（优先开源 + 官方 API）：OpenAI 族复用 `gpt-tokenizer`、国产四族用 `tokenizers` + 官方 HF 表、Claude 族走官方 `count_tokens` API + 本地近似兜底；自建仅保留校准层（provider usage 在线标定字符→token 系数 + 消息框架常数 + 锚点增量估算）
+- [x] T0.3 Tokenizer **选型定稿**（优先开源 + 官方 API）：OpenAI 族复用 `gpt-tokenizer`、国产四族用 `tokenizers` + 官方 HF 表、Claude 族走官方 `count_tokens` API + 本地近似兜底；自建仅保留校准层（provider usage 在线标定字符→token 系数 + 消息框架常数 + 锚点增量估算）
   - 证据：设计写入 `design.md`；误差目标 ≤3%（锚定段 ≤2%）；冷启动不高估
   - 依赖：无
-- [ ] T0.4 对照基线表补全（逐能力项：基线路径 + 本仓落点 + 行为要点 + 搬运方式 + 验收判据）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave0-T0.3.md`｜落点 `design.md` §1.1（选型对比表按实测修订）+ §1.2（五级路由与误差口径定稿）｜依赖实测：`gpt-tokenizer@3.4.0`（MIT，词表随包）、`@huggingface/tokenizers@0.2.0`（Apache-2.0，**纯 JS 0.3MB**，非初版假设的 66MB 原生包）、`bpe-lite@0.5.2`（MIT，7.4MB）｜自建范围收敛为 L4 校准层｜冷启动系数 1.0（不高估）
+- [x] T0.4 对照基线表补全（逐能力项：基线路径 + 本仓落点 + 行为要点 + 搬运方式 + 验收判据）
   - 证据：`design.md` 对照基线表 100% 覆盖 Wave 1~6 全部能力项
   - 依赖：T0.1~T0.3
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave0-T0.3.md` §2｜覆盖核对：Wave 0~6 + 二期并行共 **57/57（100%）**｜本轮修订 T2.1~T2.6 六行（落点/搬运方式与实现一致）
 
 ## Wave 1 · 运行时门（内核底座）
 
@@ -45,24 +47,30 @@
 
 ## Wave 2 · 计量层（后续所有压缩与预算判定的地基）
 
-- [ ] T2.1 编码族表与能力探测（族 → 计量层级：本地精确 / 国产精确 / 官方 API / 本地近似 / 校准 五级路由；未知族走校准）
+- [x] T2.1 编码族表与能力探测（族 → 计量层级：本地精确 / 国产精确 / 官方 API / 本地近似 / 校准 五级路由；未知族走校准）
   - 证据：映射表单测；未知族自动降级
   - 依赖：T0.3
-- [ ] T2.2 计数实现（**优先开源库**）：集成 `gpt-tokenizer`（OpenAI 族）+ `tokenizers`（国产四族，HF 官方表）；**不自研 BPE**；每层不可用自动降级
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `ide/chat/tokenizer/tokenizerCatalog.ts`（+ `tokenizerTypes.ts` 契约）｜七族判定 + 五级路由 + 降级链单测 12 例全绿
+- [x] T2.2 计数实现（**优先开源库**）：集成 `gpt-tokenizer`（OpenAI 族）+ `tokenizers`（国产四族，HF 官方表）；**不自研 BPE**；每层不可用自动降级
   - 证据：与参考实现对拍误差 ≤1%；原生不可用时两级降级不阻断会话
   - 依赖：T2.1
-- [ ] T2.3 词表资源与打包（OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 随包分发；不进版本库）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `ide/chat/tokenizer/gptTokenizerCounter.ts` + `hfTokenizerCounter.ts` + `localApproximationCore.ts`｜OpenAI 族与 `gpt-tokenizer` 官方计数**逐字相等**（对拍误差 0）；缺表/模块不可用 → 后端不可用并降级到近似层｜单测 43 例全绿
+- [x] T2.3 词表资源与打包（OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 随包分发；不进版本库）
   - 证据：离线构建可复现；缺表时明确安装指引
   - 依赖：T2.2
-- [ ] T2.4 TS 门面 + 版本化估算缓存（内容指纹失效）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `scripts/build-tokenizer-tables.mjs` + `ide/chat/tokenizer/tokenizerTableCore.ts`｜词表落 `node_modules/.cache/yuna/tokenizer-tables`（不入版本库）；`--offline` + 本地源目录可复现；缺表报错含「词表缺失」+ 族名 + 安装命令三要素
+- [x] T2.4 TS 门面 + 版本化估算缓存（内容指纹失效）
   - 证据：同文本重复计数命中缓存；内容变更即失效
   - 依赖：T2.2
-- [ ] T2.5 接入三条链路（估算、输出预算拟合、计量条）
-- [ ] T2.6 官方 `count_tokens` 端点接入（按需调用 + 限流 + 超时 + 失败降级 L3→L4；调用前过滤 server tools / MCP connector / url 源块）
-  - 证据：单测覆盖「过滤不受支持块」「超时降级」「失败降级链」；不阻断主链路
-  - 依赖：T2.2
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `ide/chat/tokenizer/tokenizerFacade.ts` + `tokenizerEstimateCache.ts`｜缓存键 = 模型 id + 层级 + 内容指纹；内容变更即失效；版本自增整表失效｜单测 16 例全绿
+- [x] T2.5 接入三条链路（估算、输出预算拟合、计量条）
   - 证据：typecheck exit 0；单测覆盖三处改走门面
   - 依赖：T2.4
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `ide/chat/chatContextCore.ts`（估算）+ `core/outputBudgetWiring.ts` 与 `ide/chat/ideOutputBudgetCore.ts`（预算拟合）+ `ide/chat/ideChatService.ts`（计量条 `context_usage` 事件、轮内用量、thinking 窗口估算）｜三处共用同一门面；缺省上下文时回退既有字符级口径（既有行为零变化）｜单测 8 例全绿
+- [x] T2.6 官方 `count_tokens` 端点接入（按需调用 + 限流 + 超时 + 失败降级 L3→L4；调用前过滤 server tools / MCP connector / url 源块）
+  - 证据：单测覆盖「过滤不受支持块」「超时降级」「失败降级链」；不阻断主链路
+  - 依赖：T2.2
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave2-T2.md`｜落点 `ide/chat/tokenizer/anthropicCountTokensCore.ts` + `anthropicCountTokensRequest.ts`｜限流闸实例内共享（最小间隔 1000ms）+ 5s 超时；4xx/429/5xx/超时统一降级到近似层并带 `degradeReason`；过滤 server tools / MCP connector / url 源块、过滤后为空判失败｜单测 29 例全绿
 
 ## Wave 3 · 上下文与会话维护（内核重写，单线独占）
 

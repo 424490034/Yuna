@@ -1,0 +1,99 @@
+/**
+ * 计量估算缓存（版本化 + 内容指纹失效）
+ *
+ * 缓存键 = `模型 id | 计量层级 | 内容指纹`：
+ * - 内容变更 → 指纹变化 → 自动失效（不依赖显式清理）；
+ * - 版本号变化（配置或后端切换）→ 整体失效。
+ *
+ * 缓存仅用于「估算结果」，不缓存 provider 实测值。
+ */
+
+/** 缓存条目 */
+interface EstimateCacheEntry {
+  /** 版本号 */
+  version: number;
+  /** token 数 */
+  tokens: number;
+}
+
+/** 估算缓存表 */
+const cache = new Map<string, EstimateCacheEntry>();
+
+/** 缓存容量上限（超出按插入顺序淘汰最早条目） */
+const MAX_CACHE_ENTRIES = 512;
+
+/** 全局版本号（配置变更时自增，整表失效） */
+let cacheVersion = 1;
+
+/** 内容指纹（长度 + 滚动哈希，避免整段文本驻留为键） */
+export function fingerprintText(text: string): string {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
+  }
+  return `${text.length}:${hash.toString(36)}`;
+}
+
+/** 组合缓存键 */
+function buildCacheKey(modelId: string, level: string, texts: readonly string[]): string {
+  const parts: string[] = [];
+  for (const text of texts) {
+    parts.push(fingerprintText(text));
+  }
+  return `${modelId}|${level}|${parts.join(',')}`;
+}
+
+/**
+ * 读取缓存
+ *
+ * @param modelId 模型 id
+ * @param level 计量层级
+ * @param texts 文本片段
+ * @returns 命中的 token 数；未命中返回 undefined
+ */
+export function readEstimateCache(
+  modelId: string,
+  level: string,
+  texts: readonly string[],
+): number | undefined {
+  const key = buildCacheKey(modelId, level, texts);
+  const entry = cache.get(key);
+  if (!entry || entry.version !== cacheVersion) {
+    return undefined;
+  }
+  return entry.tokens;
+}
+
+/**
+ * 写入缓存
+ *
+ * @param modelId 模型 id
+ * @param level 计量层级
+ * @param texts 文本片段
+ * @param tokens token 数
+ */
+export function writeEstimateCache(
+  modelId: string,
+  level: string,
+  texts: readonly string[],
+  tokens: number,
+): void {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) {
+      cache.delete(oldest.value);
+    }
+  }
+  cache.set(buildCacheKey(modelId, level, texts), { version: cacheVersion, tokens });
+}
+
+/** 递增版本号并清空缓存（后端切换或配置变更时调用） */
+export function invalidateEstimateCache(): void {
+  cacheVersion += 1;
+  cache.clear();
+}
+
+/** 当前缓存版本号 */
+export function currentCacheVersion(): number {
+  return cacheVersion;
+}

@@ -44,6 +44,8 @@ const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
  */
 export { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
 import { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
+// info 统一计量门面（按编码族路由到精确/近似/校准层；缺省上下文时回退字符级启发式）
+import { countTextTokens, countTokensSync } from './tokenizer/tokenizerFacade';
 
 /** 最新结果截断标注（附原长度，指引模型精确重读） */
 const TAIL_TRUNCATE_NOTICE = '\n[output truncated — use a narrower query/offset to re-read precisely if needed]';
@@ -914,8 +916,24 @@ const IMAGE_LOW_DETAIL_TOKENS = 256;
 /** CJK 表意字符（中日韩文本/扩展A/兼容表意）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
 const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
 
-/** 文本 token 估算（CJK 表意字符 1 token/字，其余 chars/4；历史估算与工具结果预算共用同一口径） */
-export function estimateTextTokens(text: string): number {
+/**
+ * 计量上下文（模型与厂商）
+ *
+ * 提供时走统一计量门面（按编码族路由到精确/近似/校准层）；
+ * 缺省时回退本仓字符级启发式（冷启动口径，不高估）。
+ */
+export interface TokenEstimateContext {
+  /** 目标模型 id */
+  modelId: string;
+  /** 厂商 id（缺省时按模型 id 推断） */
+  vendorId?: string;
+}
+
+/** 文本 token 估算（提供计量上下文时走统一计量门面，否则用字符级启发式） */
+export function estimateTextTokens(text: string, context?: TokenEstimateContext): number {
+  if (context?.modelId) {
+    return countTextTokens(text, { modelId: context.modelId, vendorId: context.vendorId });
+  }
   const cjkCount = text.match(CJK_CHAR_PATTERN)?.length ?? 0;
   return cjkCount + Math.ceil((text.length - cjkCount) / 4);
 }
@@ -928,13 +946,26 @@ export function estimateTextTokens(text: string): number {
  */
 export function estimateHistoryTokens(
   items: Array<{ role: string; content: string; parts?: unknown[] }>,
+  context?: TokenEstimateContext,
 ): number {
+  const contents = items.map((item) => item.content ?? '');
   let textTokens = 0;
+  if (context?.modelId) {
+    // info 走统一计量门面：按编码族路由到精确/近似/校准层（一次批量计数，避免逐条开销）
+    textTokens = countTokensSync({
+      modelId: context.modelId,
+      vendorId: context.vendorId,
+      texts: contents,
+      messageCount: contents.length,
+    }).tokens;
+  } else {
+    for (const content of contents) {
+      // info CJK 字符按 1 token/字计，其余字符 chars/4：中文长会话不再因低估 4 倍导致压缩触发过晚
+      textTokens += estimateTextTokens(content);
+    }
+  }
   let imageCount = 0;
   for (const h of items) {
-    const content = h.content ?? '';
-    // info CJK 字符按 1 token/字计，其余字符 chars/4：中文长会话不再因低估 4 倍导致压缩触发过晚
-    textTokens += estimateTextTokens(content);
     // info 多模态图片按 low-detail 下限档计入（主进程无尺寸信息，保守估计）
     imageCount +=
       ((h.parts as Array<{ kind?: unknown }> | undefined)?.filter(
@@ -978,6 +1009,7 @@ export function estimateHistoryTokensAnchored(
     usage?: HistoryUsageAnchor;
   }>,
   nonMessagePrefixTokens?: number,
+  context?: TokenEstimateContext,
 ): number {
   let anchorIdx = -1;
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -987,12 +1019,12 @@ export function estimateHistoryTokensAnchored(
     }
   }
   if (anchorIdx < 0) {
-    return estimateHistoryTokens(items) + Math.max(0, nonMessagePrefixTokens ?? 0);
+    return estimateHistoryTokens(items, context) + Math.max(0, nonMessagePrefixTokens ?? 0);
   }
   const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
   // info AI SDK 归一下 inputTokens 已是请求总量（含 cacheRead/cacheWrite），
   // info 锚三字段之和会重复计数 cache，故仅取 inputTokens（总量）作锚基。
-  return anchor.inputTokens + estimateHistoryTokens(items.slice(anchorIdx));
+  return anchor.inputTokens + estimateHistoryTokens(items.slice(anchorIdx), context);
 }
 
 /**
@@ -1002,6 +1034,7 @@ export function estimateHistoryTokensAnchored(
  */
 export function deriveNonMessagePrefixTokens(
   items: Array<{ role: string; content: string; usage?: HistoryUsageAnchor }>,
+  context?: TokenEstimateContext,
 ): number {
   let anchorIdx = -1;
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -1014,7 +1047,7 @@ export function deriveNonMessagePrefixTokens(
     return 0;
   }
   const anchor = items[anchorIdx].usage as HistoryUsageAnchor;
-  const historyBefore = estimateHistoryTokens(items.slice(0, anchorIdx));
+  const historyBefore = estimateHistoryTokens(items.slice(0, anchorIdx), context);
   return Math.max(0, anchor.inputTokens - historyBefore);
 }
 

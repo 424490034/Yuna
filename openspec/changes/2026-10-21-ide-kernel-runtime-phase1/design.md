@@ -30,12 +30,12 @@
 
 | 任务 | 能力项 | 基线路径 | 本仓落点 | 行为要点 | 搬运方式 | 验收判据 |
 |---|---|---|---|---|---|---|
-| T2.1 | 编码族表 | `packages/agent/src/tokenizer.ts`（族映射与能力探测） | `ide/chat/tokenizer/tokenizerCatalog.ts` | 公开族精确 / 非公开族校准 / 未知族保守，三级 | 对等开发 | 映射表单测；未知族自动降级 |
-| T2.2 | 计数实现（优先开源库） | `packages/agent/src/tokenizer.ts` + 其原生编码实现 | `ide/chat/tokenizer/`（开源库集成）；`src/native/tokenizer.cpp` 降级为**可选性能优化** | OpenAI 族复用已装 `gpt-tokenizer`；国产四族用 `tokenizers` + 官方 HF 表；**不自研 BPE** | 复用开源库（自研仅限校准层） | 与开源实现对拍误差 ≤1%；加载失败两级降级 |
-| T2.3 | 词表资源与打包 | 参考运行时运行时自持资产（构建期随包分发） | `scripts/build-tokenizer-tables.mjs` + 资源目录 | OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 随包分发 | 复用公开资产 | 离线可复现构建；缺表有明确指引 |
-| T2.6 | 官方 `count_tokens` 端点接入 | 参考运行时无对应能力（其用本地逆向表） | `ide/chat/tokenizer/anthropicCountTokensCore.ts` | 按需调用（预算临界 / 发送前预检 / 抽样校验）；限流 + 超时；失败降级 L3→L4；调用前过滤不受支持块 | 复用官方 API | 不阻断主链路；降级可观测 |
-| T2.4 | TS 门面与估算缓存 | `packages/agent/src/compaction/message-cache.ts`（估算 memo 与版本失效） | `ide/chat/tokenizer/tokenizerFacade.ts` | 缓存键含族、条目、内容指纹；内容变更即失效 | 对等开发 | 重复计数命中缓存；变更即失效 |
-| T2.5 | 三链路接入 | `packages/agent/src/compaction/transcript-tokens.ts`（用量锚点） | `chatContextCore.ts`、`core/outputBudgetCore.ts`、`ide/chat/usageStatsCore.ts` | 估算、预算拟合、计量条统一走门面；provider 报告仍优先 | 对等开发 | 三处改走门面；typecheck 0 |
+| T2.1 | 编码族表 | `packages/agent/src/tokenizer.ts`（族映射与能力探测） | `ide/chat/tokenizer/tokenizerCatalog.ts` | 族 → 五级路由（本地精确 / 国产精确 / 官方端点 / 本地近似 / 校准）；未知族进校准层 | 对等开发（口径为本仓五级路由） | 映射表单测；未知族自动降级 |
+| T2.2 | 计数实现（优先开源库） | `packages/agent/src/tokenizer.ts` + 其原生编码实现 | `ide/chat/tokenizer/gptTokenizerCounter.ts`、`hfTokenizerCounter.ts`、`localApproximationCore.ts` | OpenAI 族用 `gpt-tokenizer@3.4.0`；国产四族用 `@huggingface/tokenizers@0.2.0` + 官方 HF 表；Claude 族近似用 `bpe-lite@0.5.2`；**不自研 BPE** | 复用开源库（`gpt-tokenizer@3.4.0` / `@huggingface/tokenizers@0.2.0` / `bpe-lite@0.5.2`），自研仅限校准层 | 与开源实现对拍一致（OpenAI 族逐字相等）；每层不可用自动降级 |
+| T2.3 | 词表资源与打包 | 参考运行时运行时自持资产（构建期随包分发） | `scripts/build-tokenizer-tables.mjs` + `ide/chat/tokenizer/tokenizerTableCore.ts` | OpenAI 族随已装依赖零下载；国产四族取官方表 + SHA-256 校验 + 落 `node_modules/.cache/yuna/tokenizer-tables`（不入版本库） | 复用公开资产 | 离线构建可复现（`--offline` + 本地源目录）；缺表有明确安装指引 |
+| T2.6 | 官方 `count_tokens` 端点接入 | 参考运行时无对应能力（其用本地逆向表） | `ide/chat/tokenizer/anthropicCountTokensCore.ts` + `anthropicCountTokensRequest.ts` | 按需调用（预算临界 / 发送前预检 / 抽样校验）；限流 + 超时；失败降级 L3→L4；调用前过滤 server tools / MCP connector / url 源块 | 复用官方 API | 不阻断主链路；降级可观测（带 `degradeReason`） |
+| T2.4 | TS 门面与估算缓存 | `packages/agent/src/compaction/message-cache.ts`（估算 memo 与版本失效） | `ide/chat/tokenizer/tokenizerFacade.ts` + `tokenizerEstimateCache.ts` | 缓存键含族、层级、内容指纹；内容变更即失效；版本号变更整表失效 | 对等开发 | 重复计数命中缓存；变更即失效 |
+| T2.5 | 三链路接入 | `packages/agent/src/compaction/transcript-tokens.ts`（用量锚点） | `ide/chat/chatContextCore.ts`（估算）、`core/outputBudgetWiring.ts`（预算拟合）、`ide/chat/ideChatService.ts`（计量条事件） | 估算、预算拟合、计量条统一走门面；provider 报告仍优先 | 对等开发 | 三处改走门面；typecheck 0 |
 
 ### Wave 3 · 上下文与会话维护
 
@@ -107,17 +107,36 @@
 
 ### 1.1 开源选型对比表（WS-E 计量层 · 规则强制，见 `docs/rules/governance.md` §3.1）
 
-| 候选 | 版本 | 许可 | 功能匹配 | 边界覆盖 | 维护活跃 | 体积/开销 | 集成成本 | 与已有依赖重叠 | 结论 |
+> **定稿（Wave 0 · T0.3）**：下表为最终选型，版本与体积为本机实测值（2026-10-22 安装核对）。
+> 实际包形态与初版假设有出入，已按实测修订：`@huggingface/tokenizers@0.2.0` 为**纯 JS 实现**（0.3MB，无原生二进制），
+> 不再是「Rust N-API + 66MB 预编译」；`bpe-lite@0.5.2` 体积 7.4MB（MIT，零依赖）。
+
+| 候选 | 版本（实测） | 许可 | 功能匹配 | 边界覆盖 | 维护活跃 | 体积/开销 | 集成成本 | 与已有依赖重叠 | 结论 |
 |---|---|---|---|---|---|---|---|---|---|
-| `gpt-tokenizer` | 3.4.0（本仓已装） | MIT | OpenAI 族完全匹配 | 词表随包、无下载失败面 | 持续维护 | 已装（表 6.7MB） | 零 | 已在 package.json | **采用**（L1） |
-| `tokenizers` | 0.23.2 | Apache-2.0 | 加载任意 HF `tokenizer.json`，覆盖国产四族 | Rust 实现，边界完备 | 官方持续维护 | 66MB（含原生二进制） | 中（需声明 + 依赖放置检查 + 打包分发确认） | `@huggingface/tokenizers` 仅传递依赖，不可直接引用 | **采用**（L1'，须显式声明） |
-| Anthropic `count_tokens` API | 官方 | 官方服务 | Claude 全系官方精确 | 服务端口径，含消息框架 | 官方 | 无 | 低（复用既有传输层） | 无 | **采用**（L2，按需调用） |
-| `bpe-lite` | 0.5.2 | MIT | Claude 族近似（社区逆向表 + 字节修正） | 自带词表、零网络 | 新包、单维护者、star 少 | 7.8MB | 低 | 与 `gpt-tokenizer` 无重叠 | **采用**（L3 兜底，加护栏：仅近似层，必须与 L4 校准联动） |
-| 自研 BPE 分词器 | — | — | — | 需自行覆盖编码边界/资源上限/版本兼容 | — | 高 | 高（3.0 人日） | — | **排除**（候选已覆盖需求，且自建只覆盖主路径） |
+| `gpt-tokenizer` | 3.4.0（本仓已装） | MIT | OpenAI 族完全匹配 | 词表随包、无下载失败面 | 持续维护 | 6.7MB（表 6.7MB） | 零 | 已在 package.json | **采用**（L1） |
+| `tokenizers` | 0.2.0（本轮显式声明） | Apache-2.0 | 加载任意 HF `tokenizer.json`，覆盖国产四族 | 纯 JS 实现，边界由 JSON 词表决定 | 持续维护 | 0.3MB（无原生二进制） | 低（`new Tokenizer(json, {})` + `encode`） | 无 | **采用**（L1'，显式声明；词表按需下载 + SHA-256 校验） |
+| Anthropic `count_tokens` API | 官方 | 官方服务 | Claude 全系官方精确 | 服务端口径，含消息框架 | 官方 | 无 | 低（限流 + 超时 + 降级已落地） | 无 | **采用**（L2，按需调用） |
+| `bpe-lite` | 0.5.2（本轮显式声明） | MIT | Claude 族近似（社区逆向表 + 字节修正） | 自带词表、零网络 | 新包、单维护者 | 7.4MB | 低 | 与 `gpt-tokenizer` 无重叠 | **采用**（L3 兜底，与 L4 校准联动） |
+| 自研 BPE 分词器 | — | — | — | 需自行覆盖编码边界/资源上限/版本兼容 | — | 高 | 高 | — | **排除**（候选已覆盖需求） |
 
 **自建范围声明**：仅 **L4 校准层**（按 `modelId` 分桶、用真实 provider usage 在线标定）为自建；不实现 BPE、不复制任何非公开词表。
 
-**覆盖核对**：Wave 0 = 4、Wave 1 = 4、Wave 2 = 6、Wave 3 = 11、Wave 4 = 8、Wave 5 = 10、Wave 6 = 7 → **一期 50 项**；二期并行 7 项 → **合计 57 项，与 `tasks.md` 任务数一致**。
+**覆盖核对**：Wave 0 = 4、Wave 1 = 4、Wave 2 = 6、Wave 3 = 11、Wave 4 = 8、Wave 5 = 10、Wave 6 = 7 → **一期 50 项**；二期并行 7 项 → **合计 57 项，与 `tasks.md` 任务数一致**（T0.4 核对结论：本表 100% 覆盖 tasks.md 全部任务项）。
+
+### 1.2 计量层定稿口径（T0.3）
+
+| 项 | 定稿结论 |
+|---|---|
+| 五级路由 | `local-exact`（OpenAI 族）→ `local-hf-exact`（国产四族）→ `official-api`（Claude 族）→ `local-approx` → `calibrated`；未知族直接进 `calibrated` |
+| 降级方向 | 恒为「精确 → 近似 → 校准」；任一级不可用都不抛异常、不阻断会话 |
+| 同步热路径 | 只用本地层（精确/近似/校准），**不触网**；官方端点仅用于预算临界 / 发送前预检 / 抽样校验 |
+| 误差目标 | 整体 ≤3%；**锚定段 ≤2%**（锚点取 provider 实测值，只对尾段做本地增量估算） |
+| 冷启动约束 | 无校准样本时系数取 1.0（**不高估**），避免触发过早压缩 |
+| 校准信号 | provider usage 回流（`modelId` + `threadId` 维度），按 `modelId` 分桶（吸收不同代际 tokenizer 差异） |
+| 词表资源 | OpenAI 族随已装依赖零下载；国产四族按需下载官方 `tokenizer.json` + SHA-256 校验，落在 `node_modules/.cache/yuna/tokenizer-tables`（**不入版本库**） |
+| 缺表行为 | 缺表 → 该族降级到 `local-approx`，并在计数结论里带降级原因（不静默失败） |
+| 与参考实现的差异 | 参考运行时以本地逆向词表做 Claude 族精确计数（依赖 Rust 原生链 + 随包词表）；本仓按「优先官方 API + 开源库 + 校准兜底」落地，Claude 族走官方 `count_tokens` 端点，精度由端点保证；差异与误差上界记录在 `docs/omp1期/evidence/Wave2-T2.md` |
+
 
 ---
 
