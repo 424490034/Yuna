@@ -14,6 +14,8 @@
 import { mkdir, readdir, readFile, rm, appendFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+// info 快照落盘前脱敏：识别厂商标识前缀的凭据形态，避免诊断文件泄露密钥
+import { redactCredentials } from '../../core/credentialPatternsCore';
 
 /** 快照 JSON 体积上限（字节）：超限跳过落盘（极端巨型上下文防护） */
 export const PREFIX_DUMP_MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -207,7 +209,8 @@ export async function writeRequestDump(snapshot: RequestSnapshot): Promise<void>
     return;
   }
   const threadDir = path.join(root, snapshot.meta.threadId);
-  const payload = JSON.stringify(snapshot, null, 2);
+  // info 序列化后统一脱敏再落盘（保留形态名与位置，便于审计）
+  const payload = redactCredentials(JSON.stringify(snapshot, null, 2)).text;
   if (Buffer.byteLength(payload, 'utf8') > PREFIX_DUMP_MAX_FILE_BYTES) {
     return;
   }

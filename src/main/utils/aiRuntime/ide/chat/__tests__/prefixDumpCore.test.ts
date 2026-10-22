@@ -145,8 +145,29 @@ describe('writeRequestDump（开关/落盘/轮转/index.log）', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('轮转：超过 KEEP 上限后删除最旧快照', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'prefix-rotate-'));
+  it('落盘前脱敏凭据形态', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'prefix-redact-'));
+    process.env.YUNA_PREFIX_DUMP_DIR = dir;
+    const secret = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const snap = buildRequestSnapshot({
+      meta,
+      tools: {},
+      system: `api key=${secret}`,
+      messages: [],
+      params: {},
+    });
+    await writeRequestDump(snap);
+    const files = await readdir(path.join(dir, 'thread-x'));
+    const raw = await readFile(
+      path.join(dir, 'thread-x', files.find((f) => f.endsWith('.json'))!),
+      'utf8',
+    );
+    expect(raw).not.toContain(secret);
+    expect(raw).toContain('***');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('轮转：超过 KEEP 上限后删除最旧快照', async () => {    const dir = await mkdtemp(path.join(tmpdir(), 'prefix-rotate-'));
     process.env.YUNA_PREFIX_DUMP_DIR = dir;
     for (let i = 1; i <= PREFIX_DUMP_KEEP_PER_THREAD + 5; i += 1) {
       await writeRequestDump(buildRequestSnapshot({ ...makeSnap(), meta: { ...meta, seq: i } }));
