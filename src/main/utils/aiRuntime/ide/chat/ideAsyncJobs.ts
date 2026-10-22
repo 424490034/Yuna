@@ -7,6 +7,7 @@ import {
   IdeAsyncJobManagerCore,
   type IdeAsyncJob,
   type IdeAsyncJobDeliveryInfo,
+  type IdeAsyncJobJournalHooks,
 } from './asyncJobManagerCore';
 import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
 // info 轮内产出队列内核：批量聚合 + 流式折入 / 空闲兜底
@@ -75,6 +76,10 @@ export interface IdeAsyncJobsWiring {
   ) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
+  /** 任务日志钩子（落盘与重启恢复的数据源；可选） */
+  journal?: IdeAsyncJobJournalHooks;
+  /** 心跳间隔（毫秒；可选，缺省 15 秒） */
+  journalHeartbeatMs?: number;
 }
 
 /** 全局装配（未初始化时降级 no-op：任务不注册，前台直跑） */
@@ -170,6 +175,8 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
   }
   if (!manager) {
     manager = new IdeAsyncJobManagerCore({
+      ...(wiring.journal ? { journal: wiring.journal } : {}),
+      ...(wiring.journalHeartbeatMs ? { heartbeatMs: wiring.journalHeartbeatMs } : {}),
       onSettle: (info) => {
         wiring?.onJobSettled?.(info);
       },

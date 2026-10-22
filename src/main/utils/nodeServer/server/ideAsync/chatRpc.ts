@@ -322,6 +322,7 @@ import {
   enqueueFollowUpAndWaitIdle,
   fireSteer,
   getAsyncDeliveryEpoch,
+  getIdeAsyncJobManager,
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
   initIdeAsyncJobs,
@@ -330,6 +331,9 @@ import {
   type BuiltAsyncResultMessage,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
+// info 后台任务日志（进程重启后中断回执）：落盘记录 + 启动恢复规划
+import { createAsyncJobJournal } from '../../../aiRuntime/ide/chat/asyncJobJournalCore';
+import { createFileJournalStorage } from '../../../aiRuntime/ide/chat/asyncJobJournalFile';
 // info 投递消息身份常量（系统事件通知；落库 meta 与渲染层标注共用）
 import { ASYNC_RESULT_ORIGIN } from '../../../aiRuntime/ide/chat/asyncResultMessage';
 // info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
@@ -2809,6 +2813,52 @@ function persistAsyncResultConsumedMessage(
   });
 }
 
+// info 后台任务日志：单文件 JSON，写盘原子；路径不可用时降级为空存储
+const asyncJobJournal = (() => {
+  try {
+    return createAsyncJobJournal(
+      createFileJournalStorage(path.join(app.getPath('userData'), 'async-job-journal.json')),
+    );
+  } catch {
+    return createAsyncJobJournal({ read: async () => null, write: async () => undefined });
+  }
+})();
+
+/**
+ * 启动恢复：把上次进程退出时仍在运行的后台任务转为中断回执
+ */
+async function recoverInterruptedAsyncJobs(): Promise<void> {
+  try {
+    const manager = getIdeAsyncJobManager();
+    if (!manager) return;
+    const plan = await asyncJobJournal.planInterrupted(Date.now());
+    for (const item of plan.interrupted) {
+      const reason =
+        item.reason === 'resumed'
+          ? `后台任务 ${item.record.id} 在进程退出前仍在运行，已中断；如仍需结果请重新执行。`
+          : `后台任务 ${item.record.id} 心跳超时，已判定失活并中断。`;
+      manager.restoreInterrupted({
+        id: item.record.id,
+        threadId: item.record.threadId,
+        type: item.record.type,
+        label: item.record.label || item.record.type,
+        startTime: item.record.createdAt,
+        ...(item.record.modelId ? { modelId: item.record.modelId } : {}),
+        reason,
+      });
+      await asyncJobJournal.settle(item.record.id, 'failed', Date.now());
+    }
+    if (plan.interrupted.length > 0) {
+      aiLogger.info(`[ide-chat] 后台任务中断恢复: count=${plan.interrupted.length}`);
+    }
+    await asyncJobJournal.prune();
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-chat] 后台任务中断恢复失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
@@ -2818,6 +2868,12 @@ initIdeAsyncJobs({
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   persistAsyncResultConsumed: (threadId, message) =>
     persistAsyncResultConsumedMessage(threadId, message),
+  // info 任务日志钩子：开始/心跳/结算落盘（命令正文与输出不落盘）
+  journal: {
+    start: (input) => asyncJobJournal.start(input),
+    heartbeat: (ids, now) => asyncJobJournal.heartbeat(ids, now),
+    settle: (id, status, now) => asyncJobJournal.settle(id, status, now),
+  },
   onJobSettled: (info) => {
     pushIdeChatEvent(readThreadWin(info.threadId), {
       type: 'async_job_update',
@@ -2831,6 +2887,8 @@ initIdeAsyncJobs({
     scheduleQueueDrain(info.threadId);
   },
 });
+// info 启动恢复：中断回执走同一投递通道（线程存在时最终以系统事件消息送达）
+void recoverInterruptedAsyncJobs();
 
 /**
  * 消息等待队列编排（主进程权威）：齐活判定 + 出队派发 + 事件推送。

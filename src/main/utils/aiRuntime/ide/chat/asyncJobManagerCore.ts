@@ -58,6 +58,23 @@ export type IdeAsyncJobDeliverySink = (
   text: string,
 ) => Promise<void>;
 
+/** 任务日志钩子（宿主注入；不注入时纯内存运行） */
+export interface IdeAsyncJobJournalHooks {
+  /** 记录任务开始 */
+  start(input: {
+    id: string;
+    threadId: string;
+    type: IdeAsyncJobType;
+    label: string;
+    modelId?: string;
+    createdAt: number;
+  }): void;
+  /** 批量心跳 */
+  heartbeat(ids: readonly string[], now: number): void;
+  /** 记录结算 */
+  settle(id: string, status: DeliverableJobStatus | 'cancelled', now: number): void;
+}
+
 export interface IdeAsyncJobManagerOptions {
   /** 同时运行任务上限；已达上限时 register 返回 null（调用方回退前台直跑） */
   maxRunningJobs?: number;
@@ -73,6 +90,10 @@ export interface IdeAsyncJobManagerOptions {
   onDeliver: IdeAsyncJobDeliverySink;
   /** 结算即时通知（completed/failed/cancelled 均触发；渲染层 live 刷新数据源，可选） */
   onSettle?: (info: IdeAsyncJobDeliveryInfo) => void;
+  /** 任务日志钩子（可选：落盘与重启恢复的数据源） */
+  journal?: IdeAsyncJobJournalHooks;
+  /** 心跳间隔（毫秒，缺省 15 秒） */
+  heartbeatMs?: number;
 }
 
 /** 待投递条目（自包含快照 + 重试退避状态机；job 行回收不影响投递完成） */
@@ -100,13 +121,15 @@ export class IdeAsyncJobManagerCore {
   private readonly jobs = new Map<string, IdeAsyncJob>();
   private readonly pendingDeliveries: PendingDelivery[] = [];
   private readonly evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly opts: Required<Omit<IdeAsyncJobManagerOptions, 'retryBaseMs' | 'retryMaxMs' | 'maxRunningJobs' | 'retentionMs' | 'consumedEvictionMs' | 'onSettle'>> & {
+  private readonly opts: Required<Omit<IdeAsyncJobManagerOptions, 'retryBaseMs' | 'retryMaxMs' | 'maxRunningJobs' | 'retentionMs' | 'consumedEvictionMs' | 'onSettle' | 'journal' | 'heartbeatMs'>> & {
     maxRunningJobs: number;
     retentionMs: number;
     consumedEvictionMs: number;
     retryBaseMs: number;
     retryMaxMs: number;
+    heartbeatMs: number;
     onSettle?: (info: IdeAsyncJobDeliveryInfo) => void;
+    journal?: IdeAsyncJobJournalHooks;
   };
   private counter = 0;
   private disposed = false;
@@ -120,6 +143,8 @@ export class IdeAsyncJobManagerCore {
   private readonly watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 任务结算 Promise（consumeJobResultWhenSettled 结算挂钩子用） */
   private readonly jobPromises = new Map<string, Promise<void>>();
+  /** 心跳定时器（仅注入 journal 时启用） */
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: IdeAsyncJobManagerOptions) {
     this.opts = {
@@ -130,7 +155,36 @@ export class IdeAsyncJobManagerCore {
       consumedEvictionMs: options.consumedEvictionMs ?? CONSUMED_EVICTION_MS,
       retryBaseMs: options.retryBaseMs ?? RETRY_BASE_MS,
       retryMaxMs: options.retryMaxMs ?? RETRY_MAX_MS,
+      heartbeatMs: options.heartbeatMs ?? 15_000,
+      ...(options.journal ? { journal: options.journal } : {}),
     };
+  }
+
+  /** 启动运行中心跳（无 journal 时跳过） */
+  private ensureHeartbeatTimer(): void {
+    if (!this.opts.journal || this.heartbeatTimer) {
+      return;
+    }
+    this.heartbeatTimer = setInterval(() => {
+      const ids = [...this.jobs.values()]
+        .filter((job) => job.status === 'running')
+        .map((job) => job.id);
+      if (ids.length === 0) {
+        this.clearHeartbeatTimer();
+        return;
+      }
+      this.opts.journal?.heartbeat(ids, Date.now());
+    }, this.opts.heartbeatMs);
+    const timer = this.heartbeatTimer as { unref?: () => void };
+    timer.unref?.();
+  }
+
+  /** 停止心跳 */
+  private clearHeartbeatTimer(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   /**
@@ -167,6 +221,16 @@ export class IdeAsyncJobManagerCore {
       ...(input.modelId ? { modelId: input.modelId } : {}),
     };
     this.jobs.set(job.id, job);
+    // info 落盘记录（宿主注入 journal 时；不落命令正文与输出）
+    this.opts.journal?.start({
+      id: job.id,
+      threadId: job.threadId,
+      type: job.type,
+      label: job.label,
+      ...(job.modelId ? { modelId: job.modelId } : {}),
+      createdAt: job.startTime,
+    });
+    this.ensureHeartbeatTimer();
     // info 工作体独立成 Promise：转后台后仍继续运行；异常映射为 failed/cancelled 结算。
     // info 结算 Promise 登记入表：consumeJobResultWhenSettled 需在其结算后消费结果
     const jobPromise = input
@@ -209,6 +273,11 @@ export class IdeAsyncJobManagerCore {
         : job.status === 'cancelled'
           ? 'cancelled'
           : 'failed';
+    // info 结算落盘；最后一个运行任务结束时停心跳
+    this.opts.journal?.settle(job.id, settledStatus, Date.now());
+    if (![...this.jobs.values()].some((item) => item.status === 'running')) {
+      this.clearHeartbeatTimer();
+    }
     // info 结算即时通知（渲染层 live 状态刷新；cancelled 也触发）
     this.opts.onSettle?.({
       jobId: job.id,
@@ -611,6 +680,48 @@ export class IdeAsyncJobManagerCore {
     return job ? { ...job } : undefined;
   }
 
+  /**
+   * 恢复一条「进程退出前仍在运行」的任务记录：登记为失败终态并走投递通道
+   *
+   * @param input 恢复载荷（来自任务日志）
+   * @returns 是否新建（已存在同 id 时返回 false）
+   */
+  restoreInterrupted(input: {
+    /** 任务 id */
+    id: string;
+    /** 归属线程 */
+    threadId: string;
+    /** 任务类型 */
+    type: IdeAsyncJobType;
+    /** 任务标签 */
+    label: string;
+    /** 原开始时间 */
+    startTime: number;
+    /** 原轮模型 id */
+    modelId?: string;
+    /** 中断说明 */
+    reason: string;
+  }): boolean {
+    if (this.jobs.has(input.id)) {
+      return false;
+    }
+    const job: IdeAsyncJob = {
+      id: input.id,
+      threadId: input.threadId,
+      type: input.type,
+      status: 'failed',
+      startTime: input.startTime,
+      label: input.label,
+      abortController: new AbortController(),
+      errorText: input.reason,
+      delivered: false,
+      ...(input.modelId ? { modelId: input.modelId } : {}),
+    };
+    this.jobs.set(job.id, job);
+    this.settle(job);
+    return true;
+  }
+
   /** 列出任务行（可选按线程过滤；running 优先、新任务靠前） */
   list(threadId?: string): IdeAsyncJob[] {
     return [...this.jobs.values()]
@@ -625,6 +736,7 @@ export class IdeAsyncJobManagerCore {
   /** 释放管理器：终止全部运行任务并清空计时器（应用退出/窗口销毁联动） */
   dispose(): void {
     this.disposed = true;
+    this.clearHeartbeatTimer();
     for (const timer of this.evictionTimers.values()) {
       clearTimeout(timer);
     }
