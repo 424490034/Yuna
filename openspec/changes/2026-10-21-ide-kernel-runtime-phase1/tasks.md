@@ -25,18 +25,23 @@
 
 ## Wave 1 · 运行时门（内核底座）
 
-- [ ] T1.1 进程级暂停门核心（pause/resume/paused/pausedAt/订阅）
+- [x] T1.1 进程级暂停门核心（pause/resume/paused/pausedAt/订阅）
   - 证据：单测覆盖重复 pause 幂等、resume 返回暂停时长
-  - 依赖：T0.4
-- [ ] T1.2 动作边界驻留接入（模型调用前、工具启动前；在途流与已启动工具自然结束）
+  - 依赖：无
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave1-T1.md`｜落点 `core/pause/agentPauseGate.ts` + `pauseAbortRelease.ts`｜`npx jest src/main/utils/aiRuntime/core/pause` → 2 套件 / 27 用例全绿｜typecheck exit 0｜eslint exit 0｜rules:check 通过
+- [x] T1.2 动作边界驻留接入（模型调用前、工具启动前；在途流与已启动工具自然结束）
   - 证据：单测覆盖「不打断在途流」；中止行为回归
   - 依赖：T1.1
-- [ ] T1.3 独立解锁（单 run abort 唤醒驻留但不解除全局门）+ 排队语义（暂停期 steer 保持排队）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave1-T1.md`｜落点 `core/pause/pauseBoundary.ts` + `ide/chat/ideChatService.ts`（`prepareStep` 首行 + 工具集外层包装）｜暂停期间工具 `execute` 不启动、恢复后执行（负例已覆盖）｜IDE 会话域回归 164 套件 / 1951 用例全绿
+- [x] T1.3 独立解锁（单 run abort 唤醒驻留但不解除全局门）+ 排队语义（暂停期 steer 保持排队）
   - 证据：单测覆盖「取消一个会话不影响其他会话暂停态」「恢复后按序投递」
   - 依赖：T1.2
-- [ ] T1.4 RPC 暴露（pause / resume / pauseStatus，含驻留计数）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave1-T1.md`｜落点 `core/pause/pauseAbortRelease.ts` + `core/pause/pauseQueueSemantics.ts`｜abort 后 `paused` 仍为 true、其它运行驻留不释放；恢复后按入队序投递（单测覆盖）
+- [x] T1.4 RPC 暴露（pause / resume / pauseStatus，含驻留计数）
   - 证据：三个动作可从渲染层调用；typecheck exit 0
   - 依赖：T1.3
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave1-T1.md`｜落点 `nodeServer/server/ideAsync/chatPauseRpc.ts` + `chatRpc.ts` 分发｜`chat:pause` / `chat:resume` / `chat:pauseStatus` 三动作可用（单测 7 例全绿）｜typecheck exit 0
+
 
 ## Wave 2 · 计量层（后续所有压缩与预算判定的地基）
 

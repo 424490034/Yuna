@@ -275,6 +275,11 @@ import {
   classifyIdeToolConcurrency,
   createIdeConcurrencyScheduler,
 } from './toolConcurrencyScheduler';
+// info 进程级暂停门（边界驻留）：模型调用前与工具启动前冻结；驻留不打断在途流与已启动工具
+import {
+  waitBeforeModelCall,
+  wrapToolSetWithPauseBoundary,
+} from '../../core/pause/pauseBoundary';
 // info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
 import {
   hasSeenCurrentVersion,
@@ -7827,7 +7832,11 @@ export async function buildIdeToolSet(
                       ),
                     }
                   : { prompt: task.prompt }),
-                tools: subToolSet as ToolSet,
+                // info 进程级暂停门：子代理工具启动前同样驻留（独立 controller，abort 只解锁自身驻留）
+                tools: wrapToolSetWithPauseBoundary(subToolSet, {
+                  threadId,
+                  signal: controller.signal,
+                }) as ToolSet,
                 // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）
                 stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
                 // info 步数软预算收尾引导：接近硬上限时每步请求尾部注入提醒，
@@ -7836,7 +7845,18 @@ export async function buildIdeToolSet(
                   const budgetPrepareStep = buildSubagentBudgetPrepareStep(
                     resolveIdeAgentMaxSteps(),
                   );
-                  return budgetPrepareStep ? { prepareStep: budgetPrepareStep } : {};
+                  if (!budgetPrepareStep) {
+                    return {};
+                  }
+                  // info 进程级暂停门：子代理模型调用前同样驻留（子代理与主会话共用同一门）
+                  return {
+                    prepareStep: async (
+                      params: Parameters<typeof budgetPrepareStep>[0],
+                    ): Promise<ReturnType<typeof budgetPrepareStep>> => {
+                      await waitBeforeModelCall({ threadId, signal: controller.signal });
+                      return budgetPrepareStep(params);
+                    },
+                  };
                 })()),
                 abortSignal: controller.signal,
                 // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
@@ -12659,11 +12679,16 @@ export async function runIdeChatTurn(
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
     const midRunNudgeTracker = new MidRunTodoNudgeTracker();
     let midRunNudgeProcessedSteps = 0;
+    // info 进程级暂停门：工具启动前驻留（包装位于并发调度器外层，驻留不占用 shared 槽位）
+    const pauseAwareTools = wrapToolSetWithPauseBoundary(sendTools, {
+      threadId,
+      signal: controller.signal,
+    });
     // info streamText 公共入参（首次与续写轮复用；providerOptions 为 thinking 注入点；temperature 为模式采样温度）
     const streamBaseParams = {
       model: createLanguageModel(resolution.config),
       system: cacheSystem,
-      tools: sendTools,
+      tools: pauseAwareTools,
       stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
       // info 轮内 step 边界轻量裁剪（每步 provider 请求前的轻量治理位）：
       // info 纯本地 L1 预算裁剪（工具结果正文占位替换，绝不丢消息、无 LLM 不阻塞）；
@@ -12677,6 +12702,8 @@ export async function runIdeChatTurn(
         messages: ModelMessage[];
         steps?: readonly unknown[];
       }) => {
+        // info 进程级暂停门驻留：模型调用前冻结（必须在 steer 出队之前，否则暂停期 steer 会被取走而不注入）
+        await waitBeforeModelCall({ threadId, signal: controller.signal });
         // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
         const budgetNotice = buildMainTurnBudgetNotice(
           Array.isArray(stepList) ? stepList.length : 0,

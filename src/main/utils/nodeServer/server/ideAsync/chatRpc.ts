@@ -78,6 +78,8 @@ import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
+// info 进程级暂停门动作（pause / resume / pauseStatus；独立模块承载，避免膨胀本文件）
+import { handlePauseRpcAction } from './chatPauseRpc';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 会话 JSONL 存储迁移（首次启动把既有快照消息线性补链回填为磁盘 JSONL）
@@ -5383,6 +5385,18 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       // info 团队会话联动取消（无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       return { ok: true };
+    }
+    // info 进程级暂停门：开启暂停（幂等；已暂停时返回当前态）
+    case 'chat:pause': {
+      return handlePauseRpcAction('pause');
+    }
+    // info 进程级暂停门：解除暂停并唤醒全部驻留者（返回本次暂停时长）
+    case 'chat:resume': {
+      return handlePauseRpcAction('resume');
+    }
+    // info 进程级暂停门：查询暂停态与驻留数（UI 显示「N 个任务已冻结」）
+    case 'chat:pauseStatus': {
+      return handlePauseRpcAction('pauseStatus');
     }
     // info steer：运行中用户追加消息 → 唤醒转后台等待 + 空闲后续跑轮
     case 'chat:steer': {
