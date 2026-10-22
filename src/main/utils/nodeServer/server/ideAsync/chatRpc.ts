@@ -57,6 +57,17 @@ import {
   buildMessageUsages,
   formatContextSourceReport,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
+// info 会话导出命令（/export [md|json]）：解析、文件名与消息装配
+import {
+  buildExportFileName,
+  parseExportCommand,
+  toExportMessages,
+  type ParsedExportCommand,
+} from '../../../aiRuntime/ide/chat/exportCommandCore';
+// info 会话导出正文装配（Markdown / JSON）
+import { exportSession } from '../../../aiRuntime/core/sessionExportCore';
+// info 导出前脱敏（凭据、邮箱、用户目录、绝对路径、私网地址）
+import { anonymizeExport } from '../../../aiRuntime/core/exportAnonymizeCore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4136,8 +4147,70 @@ function interceptContextCommand(
   return { ok: true };
 }
 
-/** /compact 异步执行体（错误不外抛，一律以结果消息回显） */
-async function runCompactCommandAsync(
+/**
+ * /export 内置命令：导出当前会话为 Markdown / JSON（主进程落盘，不进 LLM 流）
+ */
+function interceptExportCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+  parsed: ParsedExportCommand,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  // info 导出内容取命令落库前的历史，命令原文只进入会话流不进入导出文件
+  const exportable = toExportMessages(history);
+  snapshot.messages[threadId] = [
+    ...history,
+    { id: createIdeChatMessageId('user'), role: 'user', content: text },
+  ];
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+
+  if (parsed.error) {
+    appendCompactCommandResult(yunaWinId, threadId, parsed.error);
+    return { ok: true };
+  }
+  if (exportable.length === 0) {
+    appendCompactCommandResult(yunaWinId, threadId, '当前会话暂无可导出的消息');
+    return { ok: true };
+  }
+
+  void (async () => {
+    // info 导出正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
+    const result = exportSession(exportable, {
+      title: thread.title,
+      format: parsed.format,
+      anonymize: (value) => anonymizeExport(value).text,
+    });
+    const dir = path.join(app.getPath('userData'), 'yuna-exports');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, buildExportFileName(threadId, parsed.format));
+    await fs.writeFile(file, result.text, 'utf8');
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `已导出 ${result.messageCount} 条消息：${file}`,
+    );
+  })().catch((err) => {
+    aiLogger.warn(
+      `[ide-chat] /export 失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `/export 执行失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+  return { ok: true };
+}
+
+/** /compact 异步执行体（错误不外抛，一律以结果消息回显） */async function runCompactCommandAsync(
   yunaWinId: string,
   threadId: string,
 ): Promise<void> {
@@ -4396,6 +4469,11 @@ function startChatSend(
   // info /context 内置命令拦截：主进程直接生成上下文来源占用报告，不进 LLM 流
   if (isContextCommandText(text)) {
     return interceptContextCommand(yunaWinId, threadId, text);
+  }
+  // info /export 内置命令拦截：主进程导出当前会话到用户数据目录，不进 LLM 流
+  const exportCommand = parseExportCommand(text);
+  if (exportCommand) {
+    return interceptExportCommand(yunaWinId, threadId, text, exportCommand);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
