@@ -93,14 +93,46 @@ export async function writeSessionFile(
   await fs.writeFile(file, lines.join(''), 'utf-8');
 }
 
-// info 追加 entry 行（写失败回滚到原长度）
+// info 进程内按文件的追加串行链（跨进程仍由 expectedSize 体积校验兜底）
+const appendLocks = new Map<string, Promise<void>>();
+
+// info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验）
 export async function appendEntries(
   file: string,
   entries: readonly object[],
-): Promise<{ ok: boolean; length: number }> {
+  expectedSize?: number,
+): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
+  const prev = appendLocks.get(file) ?? Promise.resolve();
+  const run = prev.then(() => appendEntriesUnlocked(file, entries, expectedSize));
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  appendLocks.set(file, tail);
+  void tail.then(() => {
+    if (appendLocks.get(file) === tail) {
+      appendLocks.delete(file);
+    }
+  });
+  return run;
+}
+
+// info 实际追加（调用方已在进程内串行）
+async function appendEntriesUnlocked(
+  file: string,
+  entries: readonly object[],
+  expectedSize?: number,
+): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
   let handle: fs.FileHandle | undefined;
   let before = 0;
   try {
+    // info 并发校验：调用方读取 entries 时的体积与当前不一致，说明有别的写方已追加，交由调用方重读
+    if (expectedSize !== undefined) {
+      const current = (await fs.stat(file)).size;
+      if (current !== expectedSize) {
+        return { ok: false, length: current, conflict: true };
+      }
+    }
     handle = await fs.open(file, 'a');
     before = (await handle.stat()).size;
     const text = entries.length > 0 ? `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n` : '';

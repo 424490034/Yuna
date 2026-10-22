@@ -277,6 +277,12 @@ export async function readSessionEntries(file: string): Promise<SessionEntry[]> 
   }
 }
 
+// info 读取 entries 与读取时文件体积（并发写校验基准）
+async function readEntriesWithSize(file: string): Promise<{ entries: SessionEntry[]; size: number }> {
+  const stat = await fs.stat(file);
+  return { entries: await readSessionEntries(file), size: stat.size };
+}
+
 // info 进程级线程 entries 内存缓存（history://current/full 同步数据源）
 const sessionEntriesCache = new Map<string, SessionEntry[]>();
 
@@ -316,27 +322,34 @@ export async function appendCompactionEntry(input: {
   now?: () => number;
 }): Promise<{ id: string; parentId: string | null; ok: boolean }> {
   const file = await ensureSessionFile(input);
-  const entries = await readSessionEntries(file);
-  // info 末条非压缩卡 entry：卡片是 compaction entry 的投影，压缩标记挂在其上会让卡片留在活动分支上重复渲染
-  const lastReal = [...entries].reverse().find(
-    (candidate) => !(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown })),
-  );
-  const parentId = input.parentId ?? (lastReal ? lastReal.id : null);
-  const entry: CompactionEntry = {
-    id: makeEntryId('cmp'),
-    parentId,
-    timestamp: input.now ? input.now() : Date.now(),
-    kind: 'compaction',
-    summary: input.summary,
-    firstKeptEntryId: input.firstKeptEntryId,
-    tokensBefore: input.tokensBefore,
-    ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
-    ...(input.warning ? { warning: input.warning } : {}),
-    ...(input.method ? { method: input.method } : {}),
-  };
-  const result = await appendEntries(file, [entry]);
-  cacheThreadSessionEntries(input.threadId, [...entries, entry]);
-  return { id: entry.id, parentId, ok: result.ok };
+  let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
+  // info 并发追加冲突时重读一次，按最新末条重定父节点
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, size } = await readEntriesWithSize(file);
+    // info 末条非压缩卡 entry：卡片是 compaction entry 的投影，压缩标记挂在其上会让卡片留在活动分支上重复渲染
+    const lastReal = [...entries].reverse().find(
+      (candidate) => !(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown })),
+    );
+    const parentId = input.parentId ?? (lastReal ? lastReal.id : null);
+    const entry: CompactionEntry = {
+      id: makeEntryId('cmp'),
+      parentId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'compaction',
+      summary: input.summary,
+      firstKeptEntryId: input.firstKeptEntryId,
+      tokensBefore: input.tokensBefore,
+      ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
+      ...(input.warning ? { warning: input.warning } : {}),
+      ...(input.method ? { method: input.method } : {}),
+    };
+    fallback = { id: entry.id, parentId, ok: false };
+    const result = await appendEntries(file, [entry], size);
+    if (result.conflict) continue;
+    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    return { id: entry.id, parentId, ok: result.ok };
+  }
+  return fallback;
 }
 
 // info 追加分叉 entry（branch_summary 挂 fromEntryId；后续新消息 parentId 指向本 entry）
@@ -385,25 +398,32 @@ export async function appendMessageEntry(input: {
   now?: () => number;
 }): Promise<{ id: string; parentId: string | null; ok: boolean }> {
   const file = await ensureSessionFile(input);
-  const entries = await readSessionEntries(file);
-  const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
-  const entry: StoredMessageEntry = {
-    id: input.message.id || makeEntryId('msg'),
-    parentId,
-    timestamp: input.now ? input.now() : Date.now(),
-    kind: 'message',
-    role: input.message.role as MessageEntry['role'],
-    content: input.message.content,
-    ...(input.message.status ? { status: input.message.status } : {}),
-    ...(input.message.parts ? { parts: input.message.parts } : {}),
-    ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
-    ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
-    // info 完整消息原文（无损还原用）
-    raw: input.message,
-  };
-  const result = await appendEntries(file, [entry]);
-  cacheThreadSessionEntries(input.threadId, [...entries, entry]);
-  return { id: entry.id, parentId, ok: result.ok };
+  let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
+  // info 并发追加冲突时重读一次，按最新末条重定父节点
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, size } = await readEntriesWithSize(file);
+    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const entry: StoredMessageEntry = {
+      id: input.message.id || makeEntryId('msg'),
+      parentId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'message',
+      role: input.message.role as MessageEntry['role'],
+      content: input.message.content,
+      ...(input.message.status ? { status: input.message.status } : {}),
+      ...(input.message.parts ? { parts: input.message.parts } : {}),
+      ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
+      ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
+      // info 完整消息原文（无损还原用）
+      raw: input.message,
+    };
+    fallback = { id: entry.id, parentId, ok: false };
+    const result = await appendEntries(file, [entry], size);
+    if (result.conflict) continue;
+    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    return { id: entry.id, parentId, ok: result.ok };
+  }
+  return fallback;
 }
 
 // info 统一镜像：把线程当前消息追加缺失部分到 JSONL（按 id 去重，append-only，幂等）

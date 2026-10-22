@@ -97,6 +97,8 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
+import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
 import { deriveCurrentView, deriveTranscriptView } from '../../../aiRuntime/ide/session/sessionContextCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
@@ -706,13 +708,33 @@ function migrateThreadsToJsonl(snapshot: IdeChatSnapshot): void {
 /** per-thread JSONL 写入串行链（防并发追加 parentId 竞争；失败吞掉不阻塞业务） */
 const jsonlWriteChains = new Map<string, Promise<void>>();
 
+/** per-thread 在途写入计数（会话 GC 的活跃判据） */
+const pendingJsonlWrites = new Map<string, number>();
+
+/** 记录一次写入开始 */
+function markJsonlWriteStart(threadId: string): void {
+  pendingJsonlWrites.set(threadId, (pendingJsonlWrites.get(threadId) ?? 0) + 1);
+}
+
+/** 记录一次写入结束 */
+function markJsonlWriteEnd(threadId: string): void {
+  const next = (pendingJsonlWrites.get(threadId) ?? 1) - 1;
+  if (next <= 0) {
+    pendingJsonlWrites.delete(threadId);
+    return;
+  }
+  pendingJsonlWrites.set(threadId, next);
+}
+
 /** 串行化线程 JSONL 写入任务 */
 function enqueueJsonlWrite(threadId: string, task: () => Promise<unknown>): Promise<void> {
+  markJsonlWriteStart(threadId);
   const prev = jsonlWriteChains.get(threadId) ?? Promise.resolve();
   const next = prev
     .then(() => task())
     .then(() => undefined)
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => markJsonlWriteEnd(threadId));
   jsonlWriteChains.set(threadId, next);
   return next;
 }
@@ -768,6 +790,17 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         }
         if (victims.length > 0) {
           aiLogger.info(`[ideChat] 运行期产物 TTL 清理: root=${root}, removed=${victims.length}`);
+        }
+        // info 会话文件维护：体积与年龄双超阈值才清理，存在在途写入的线程一律保留
+        const maintenance = await runSessionMaintenance({
+          root,
+          isActive: (threadId) => (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+        });
+        if (maintenance.removed.length > 0) {
+          aiLogger.info(`[ideChat] 会话文件 GC: root=${root}, removed=${maintenance.removed.length}`);
+        }
+        if (maintenance.resume.resumable.length > 0) {
+          aiLogger.info(`[ideChat] 可续跑会话: root=${root}, resumable=${maintenance.resume.resumable.length}`);
         }
       } catch (err) {
         aiLogger.warn(
