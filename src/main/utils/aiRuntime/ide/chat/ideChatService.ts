@@ -680,6 +680,8 @@ import {
   formatSubagentResultForModel,
   SUBAGENT_STATUS_INSTRUCTION,
 } from './subagentStatusCore';
+// info 子代理失败终态展示：失败归因（维度 + 原因 + 建议）与用户中止区分
+import { formatSubagentFailureDetail } from './failureAttributionCore';
 // info 子代理完成度探测（周期侧轮自评 0–100%）：启用判据 + 调度器
 import {
   shouldEnableCompletionProbe,
@@ -8269,7 +8271,7 @@ export async function buildIdeToolSet(
                 (err instanceof Error && err.name === 'AbortError') ||
                 rawMessage.includes('aborted') ||
                 rawMessage.includes('已中止');
-              const failedMessage = isAbortLike ? '已由用户中断' : rawMessage;
+              const failedMessage = isAbortLike ? '已由用户中断' : formatSubagentFailureDetail(rawMessage);
               // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
               // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（abort 抢占语义）
               if (

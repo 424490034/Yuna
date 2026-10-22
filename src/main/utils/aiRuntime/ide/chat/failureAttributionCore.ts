@@ -274,3 +274,26 @@ export function attributeSubagentError(
   }
   return `[${identity}] ${text}`;
 }
+
+/**
+ * 子代理失败终态的展示文本
+ *
+ * 口径：用户中止直接给出中止文案；其余按失败归因给出「维度 + 原因 + 建议」，保留原始错误文案。
+ *
+ * @param message 原始失败消息
+ * @param options 中止标记与兜底文案
+ * @returns 展示文本
+ */
+export function formatSubagentFailureDetail(
+  message: string | undefined,
+  options?: { aborted?: boolean; fallback?: string },
+): string {
+  if (options?.aborted) {
+    return '已由用户中断';
+  }
+  const text = message?.trim();
+  if (!text) {
+    return options?.fallback ?? '子代理执行失败（无错误详情）';
+  }
+  return formatFailureAttribution(attributeFailure({ message: text }));
+}
