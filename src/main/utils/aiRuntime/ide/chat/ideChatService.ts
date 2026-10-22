@@ -516,6 +516,7 @@ import {
   beginRuntimeSpan,
   emitRuntimeEvent,
   recordTurnUsage,
+  writeRuntimeDebugBundle,
 } from './runtimeObservabilityHost';
 import {
   normalizePlanDraft,
@@ -14311,6 +14312,13 @@ export async function runIdeChatTurn(
       outputTokens: usage?.outputTokens ?? 0,
       cost: turnCost,
     });
+    // info 调试包落盘（环境变量指定目录才启用）：事件 + 剖析聚合 + 用量，敏感键自动掩码
+    void writeRuntimeDebugBundle({
+      threadId,
+      modelId: resolution.config.modelId,
+      usage,
+      notes: [`durationMs=${turnDurationMs}`, `cost=${turnCost}`],
+    }).catch(() => undefined);
 
     // info 本轮有文件写入时生成待审阅补丁（渲染层审阅卡数据源）
     let pendingAgentPatches: Awaited<

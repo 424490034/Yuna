@@ -10,11 +10,17 @@
 import { createEventBus, type EventBus } from '../../core/eventBusCore';
 import { createProfiler, type ProfileAggregate, type ProfileSpan, type Profiler } from '../../core/profilerCore';
 import {
+  buildDebugBundle,
+  serializeDebugBundle,
+} from '../../core/debugBundleCore';
+import {
   attributeCosts,
   type CostAttributionResult,
   type CostUsageSample,
   type ModelPrice,
 } from '../stats/costAttributionCore';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { aiLogger } from '../../../logger';
 
 /** 事件总线实例 */
@@ -101,4 +107,57 @@ export function readRuntimeSpans(): ProfileSpan[] {
 /** 读取剖析聚合（按名称） */
 export function readRuntimeProfileAggregate(): ProfileAggregate[] {
   return runtimeProfiler.aggregate();
+}
+
+/** 调试包落盘目录环境变量（未设置即关闭） */
+export const RUNTIME_DEBUG_DIR_ENV = 'YUNA_RUNTIME_DEBUG_DIR';
+
+/** 运行时调试包输入 */
+export interface RuntimeDebugBundleInput {
+  /** 会话 id */
+  threadId: string;
+  /** 模型 id */
+  modelId: string;
+  /** 本轮用量与归因（可选） */
+  usage?: unknown;
+  /** 备注（可选） */
+  notes?: readonly string[];
+}
+
+/** 是否启用调试包落盘 */
+export function isRuntimeDebugEnabled(): boolean {
+  return Boolean(process.env[RUNTIME_DEBUG_DIR_ENV]?.trim());
+}
+
+/**
+ * 落盘运行时调试包（事件 + 剖析 + 用量，敏感键自动掩码）
+ *
+ * @param input 调试包输入
+ * @returns 落盘路径；未启用时返回 null
+ */
+export async function writeRuntimeDebugBundle(
+  input: RuntimeDebugBundleInput,
+): Promise<string | null> {
+  const dir = process.env[RUNTIME_DEBUG_DIR_ENV]?.trim();
+  if (!dir) {
+    return null;
+  }
+  const bundle = buildDebugBundle({
+    versions: {
+      app: process.env.npm_package_version ?? 'unknown',
+      node: process.version,
+    },
+    environment: {
+      platform: process.platform,
+      arch: process.arch,
+    },
+    events: readRecentRuntimeEvents(),
+    spans: readRuntimeProfileAggregate(),
+    usage: input.usage,
+    notes: [`thread=${input.threadId}`, `model=${input.modelId}`, ...(input.notes ?? [])],
+  });
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, `${input.threadId}-${Date.now()}.json`);
+  await writeFile(file, serializeDebugBundle(bundle), 'utf8');
+  return file;
 }

@@ -16,11 +16,17 @@ jest.mock('../../../../logger', () => ({
 import {
   beginRuntimeSpan,
   emitRuntimeEvent,
+  RUNTIME_DEBUG_DIR_ENV,
   readRecentRuntimeEvents,
   readRuntimeSpans,
   recordTurnUsage,
   runtimeEvents,
+  writeRuntimeDebugBundle,
 } from '../runtimeObservabilityHost';
+
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 describe('runtimeObservabilityHost', () => {
   beforeEach(() => {
@@ -83,5 +89,29 @@ describe('runtimeObservabilityHost', () => {
     expect(span.name).toBe('provider.request');
     expect(span.status).toBe('completed');
     expect(readRuntimeSpans().some((item) => item.name === 'provider.request')).toBe(true);
+  });
+
+  it('调试包落盘包含事件与用量且敏感键掩码', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'runtime-debug-'));
+    process.env[RUNTIME_DEBUG_DIR_ENV] = dir;
+    emitRuntimeEvent('test.event', { note: 'ok' });
+    recordTurnUsage({
+      modelId: 'm1',
+      threadId: 't1',
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0 },
+    });
+    const file = await writeRuntimeDebugBundle({
+      threadId: 't1',
+      modelId: 'm1',
+      usage: { secretToken: 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' },
+      notes: ['n1'],
+    });
+    expect(file).toBeTruthy();
+    const raw = await readFile(file as string, 'utf8');
+    expect(raw).toContain('test.event');
+    expect(raw).toContain('thread=t1');
+    expect(raw).not.toContain('sk-ant-api03');
+    await rm(dir, { recursive: true, force: true });
+    delete process.env[RUNTIME_DEBUG_DIR_ENV];
   });
 });

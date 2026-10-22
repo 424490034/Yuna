@@ -5,6 +5,8 @@ import type {
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
 import type { ModelCapabilities } from './types';
+// info 非视觉模型丢弃图片时统一追加省略占位，避免模型误以为用户没有发图
+import { joinTextWithImagePlaceholder } from './visionGuardCore';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -88,18 +90,22 @@ export function toOpenAiMessages(
     if (message.role === 'user') {
       // info 仅视觉模型才内联 image_url；纯文本模型（如 glm-5.1）发送 image_url 会触发 HTTP 400
       const supportsVision = capabilities?.supportsVision === true;
-      const hasImage =
-        supportsVision &&
-        message.content.some(
-          (part) => part.type === 'file' && part.mediaType.startsWith('image/'),
-        );
+      const imageCount = message.content.filter(
+        (part) => part.type === 'file' && part.mediaType.startsWith('image/'),
+      ).length;
+      const hasImage = supportsVision && imageCount > 0;
 
       if (!hasImage) {
         // info 纯文本（或非视觉模型）：保持字符串 content（图片 part 被丢弃，由文本中的附件路径供工具读取）
-        const content = message.content
+        const text = message.content
           .filter((part) => part.type === 'text')
           .map((part) => part.text)
           .join('\n');
+        // info 非视觉模型确有图片被省略时追加占位，显式告知模型存在未发送的图片
+        const content = joinTextWithImagePlaceholder(
+          text,
+          !supportsVision && imageCount > 0,
+        );
 
         result.push({
           role: 'user',
