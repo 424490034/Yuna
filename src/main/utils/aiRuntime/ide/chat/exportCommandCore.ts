@@ -8,7 +8,7 @@
  */
 
 /** 导出格式 */
-export type ExportFormat = 'markdown' | 'json';
+export type ExportFormat = 'markdown' | 'json' | 'docx' | 'xlsx' | 'pptx';
 
 /** 命令解析结论 */
 export interface ParsedExportCommand {
@@ -39,7 +39,19 @@ export function parseExportCommand(text: string): ParsedExportCommand | null {
   if (arg === 'json') {
     return { format: 'json' };
   }
-  return { format: 'markdown', error: `未知导出格式：${arg}（支持 md / json）` };
+  if (arg === 'docx' || arg === 'word') {
+    return { format: 'docx' };
+  }
+  if (arg === 'xlsx' || arg === 'excel') {
+    return { format: 'xlsx' };
+  }
+  if (arg === 'pptx' || arg === 'ppt') {
+    return { format: 'pptx' };
+  }
+  return {
+    format: 'markdown',
+    error: `未知导出格式：${arg}（支持 md / json / docx / xlsx / pptx）`,
+  };
 }
 
 /** 是否为导出命令 */
@@ -48,8 +60,13 @@ export function isExportCommandText(text: string): boolean {
 }
 
 /** 导出文件扩展名 */
-export function exportFileExtension(format: ExportFormat): 'md' | 'json' {
-  return format === 'json' ? 'json' : 'md';
+export function exportFileExtension(
+  format: ExportFormat,
+): 'md' | 'json' | 'docx' | 'xlsx' | 'pptx' {
+  if (format === 'markdown') {
+    return 'md';
+  }
+  return format;
 }
 
 /**

@@ -22,6 +22,15 @@ describe('parseExportCommand', () => {
     expect(parseExportCommand('/导出 json')?.format).toBe('json');
   });
 
+  it('识别 office 格式与别名', () => {
+    expect(parseExportCommand('/export docx')?.format).toBe('docx');
+    expect(parseExportCommand('/export word')?.format).toBe('docx');
+    expect(parseExportCommand('/export xlsx')?.format).toBe('xlsx');
+    expect(parseExportCommand('/export excel')?.format).toBe('xlsx');
+    expect(parseExportCommand('/export pptx')?.format).toBe('pptx');
+    expect(parseExportCommand('/export ppt')?.format).toBe('pptx');
+  });
+
   it('未知格式只回显用法', () => {
     const parsed = parseExportCommand('/export pdf');
     expect(parsed?.format).toBe('markdown');
@@ -44,6 +53,9 @@ describe('文件命名', () => {
   it('扩展名随格式变化', () => {
     expect(exportFileExtension('markdown')).toBe('md');
     expect(exportFileExtension('json')).toBe('json');
+    expect(exportFileExtension('docx')).toBe('docx');
+    expect(exportFileExtension('xlsx')).toBe('xlsx');
+    expect(exportFileExtension('pptx')).toBe('pptx');
   });
 
   it('文件名含线程 id 与可读时间戳，且过滤非法字符', () => {

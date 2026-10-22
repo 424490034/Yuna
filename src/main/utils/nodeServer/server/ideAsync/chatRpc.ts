@@ -68,6 +68,12 @@ import {
 import { exportSession } from '../../../aiRuntime/core/sessionExportCore';
 // info 导出前脱敏（凭据、邮箱、用户目录、绝对路径、私网地址）
 import { anonymizeExport } from '../../../aiRuntime/core/exportAnonymizeCore';
+// info 会话文稿导出（DOCX / XLSX / PPTX 字节装配）
+import {
+  buildSessionDocx,
+  buildSessionPptx,
+  buildSessionXlsx,
+} from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4182,20 +4188,36 @@ function interceptExportCommand(
   }
 
   void (async () => {
-    // info 导出正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
-    const result = exportSession(exportable, {
-      title: thread.title,
-      format: parsed.format,
-      anonymize: (value) => anonymizeExport(value).text,
-    });
     const dir = path.join(app.getPath('userData'), 'yuna-exports');
     await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, buildExportFileName(threadId, parsed.format));
-    await fs.writeFile(file, result.text, 'utf8');
+    // info 纯文本导出：正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
+    if (parsed.format === 'markdown' || parsed.format === 'json') {
+      const result = exportSession(exportable, {
+        title: thread.title,
+        format: parsed.format,
+        anonymize: (value) => anonymizeExport(value).text,
+      });
+      await fs.writeFile(file, result.text, 'utf8');
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已导出 ${result.messageCount} 条消息：${file}`,
+      );
+      return;
+    }
+    // info 文稿导出：office 三种格式直接写二进制容器
+    const buffer =
+      parsed.format === 'docx'
+        ? buildSessionDocx(exportable, thread.title)
+        : parsed.format === 'xlsx'
+          ? buildSessionXlsx(exportable, thread.title)
+          : buildSessionPptx(exportable, thread.title);
+    await fs.writeFile(file, buffer);
     appendCompactCommandResult(
       yunaWinId,
       threadId,
-      `已导出 ${result.messageCount} 条消息：${file}`,
+      `已导出 ${exportable.length} 条消息：${file}`,
     );
   })().catch((err) => {
     aiLogger.warn(
