@@ -99,6 +99,7 @@ if (!existsSync(bunExe)) {
 // info 1. staging 清理与源码重拷贝（保留 node_modules / bun.lock / package.json）
 rmSync(path.join(staging, 'worker'), { recursive: true, force: true });
 rmSync(path.join(staging, 'protocol.ts'), { force: true });
+rmSync(path.join(staging, 'clientTypes.ts'), { force: true });
 rmSync(path.join(staging, 'computerActionPolicy.ts'), { force: true });
 rmSync(path.join(staging, 'capabilityToolCatalog.ts'), { force: true });
 rmSync(path.join(staging, 'dist'), { recursive: true, force: true });
@@ -109,6 +110,8 @@ cpSync(path.join(srcIdeToolDir, 'worker'), path.join(staging, 'worker'), {
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
 cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
+// info RPC 错误类型与协议同源（动作分档策略引用该错误类型，缺文件会导致 bundler 解析失败）
+cpSync(path.join(srcIdeToolDir, 'clientTypes.ts'), path.join(staging, 'clientTypes.ts'));
 // info 动作分档策略与模型可见契约与 protocol 同级（worker 与主进程共用同一份定义）
 cpSync(
   path.join(srcIdeToolDir, 'computerActionPolicy.ts'),

@@ -26,8 +26,8 @@ import {
 	type BottomTodoLayoutMode,
 } from './AgentBottomTodoPanel';
 import { AgentBottomQueuePanel } from './AgentBottomQueuePanel';
-// info 常驻服务列表视图（能力开启时展示）
-import { ServiceListPanel } from '../services/ServiceListPanel';
+// info 常驻服务列表视图（有对话的会话 + 能力开启时展示）
+import { ServiceListMount } from '../services/ServiceListPanel';
 // info 编码 CLI ACP 流式区与上下文用量条（T22：内部订阅 acpStreamStore）
 import { AgentChatAcpStream } from './AgentChatAcpStream';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
@@ -2829,8 +2829,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onTogglePause={bottomQueuePanel.onTogglePause}
 				/>
 			) : null}
-			{/* info 常驻服务列表：面板自行按能力开关决定是否展示（服务跨对话边界存活，需可见入口） */}
-			<ServiceListPanel threadId={messagesThreadId ?? undefined} />
+			{/* info 常驻服务列表：仅在存在对话的会话展示（无对话的新会话不出现面板）；面板内部再按能力开关决定是否展示 */}
+			<ServiceListMount hasConversation={hasConversation} threadId={messagesThreadId ?? undefined} />
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
 					{...sharedComposerProps}

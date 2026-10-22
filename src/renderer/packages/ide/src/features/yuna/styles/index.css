@@ -52,6 +52,8 @@
   --void-git-modified: #e2c08d;
   --void-status-success: #4ade80;
   --void-status-danger: #f87171;
+  /* 危险语义「文本色」令牌：浅色主题下危险色对比度不足，文本单独取更深一档 */
+  --void-status-danger-text: #f87171;
   --void-status-warning: #fbbf24;
   --void-git-added: #89d185;
   --void-git-deleted: #f14c4c;
@@ -121,6 +123,8 @@
   --void-git-added: #1e8e3e;
   --void-status-success: #16a34a;
   --void-status-danger: #dc2626;
+  /* 危险语义「文本色」令牌：正文对比度达 4.5:1（底色仍用危险色语义） */
+  --void-status-danger-text: #b91c1c;
   --void-status-warning: #b45309;
   --void-git-deleted: #d93025;
   --void-git-ignored: #9aa0a6;
@@ -8073,6 +8077,206 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 :root[data-color-scheme='light'] .ref-bottom-queue-head-pause:hover:not(:disabled),
 :root[data-color-scheme='light'] .ref-bottom-queue-action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--void-bg-3) 88%, transparent);
+}
+
+/* ===== 常驻服务列表面板 (ServiceListPanel) ===== */
+/**
+ * 与底部 Todo / 队列面板共用同一套主题语言：容器与条目走 --void-bg-* / --void-border-soft，
+ * 文字走 --void-fg-*，语义色（运行中 / 就绪 / 失败）走 --void-accent 与 --void-status-* 令牌，
+ * 深浅主题共用同一套 class，由主题变量自动切换。
+ */
+.ref-service-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
+  border-radius: 10px;
+  /* info 先给确定主题底色作回退：color-mix 不可用时不至于透明露出画布 */
+  background: var(--void-bg-2);
+  background: color-mix(in srgb, var(--void-bg-1) 92%, transparent);
+  color: var(--void-fg-1);
+  font-size: 12px;
+}
+
+/* 标题行 */
+.ref-service-list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 服务条目 */
+.ref-service-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--void-bg-2) 78%, transparent);
+}
+
+/* 状态圆点（语义色由 data-tone 变体承接） */
+.ref-service-list-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--void-fg-3);
+}
+
+.ref-service-list-dot[data-tone='running'] {
+  background: var(--void-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--void-accent) 18%, transparent);
+}
+
+.ref-service-list-dot[data-tone='ready'] {
+  background: var(--void-status-success);
+}
+
+.ref-service-list-dot[data-tone='stopped'] {
+  background: var(--void-fg-3);
+}
+
+.ref-service-list-dot[data-tone='failed'] {
+  background: var(--void-status-danger);
+}
+
+/* 服务名 */
+.ref-service-list-name {
+  flex-shrink: 0;
+  max-width: 40%;
+  color: var(--void-fg-0);
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态元信息 */
+.ref-service-list-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--void-fg-2);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 动作按钮组 */
+.ref-service-list-actions {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* 动作按钮 */
+.ref-service-list-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--void-border-soft) 85%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--void-fg-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.ref-service-list-btn:hover:not([aria-disabled='true']) {
+  color: var(--void-fg-0);
+  background: color-mix(in srgb, var(--void-bg-3) 80%, transparent);
+  border-color: color-mix(in srgb, var(--void-border) 70%, transparent);
+}
+
+/* 不可用态：用 aria-disabled 而非 disabled，按钮保留 tab 序列（键盘用户不丢焦点） */
+.ref-service-list-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 在途态：请求未返回时按钮转圈并降透明，让用户感知操作正在执行 */
+.ref-service-list-btn[data-loading='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.ref-service-list-btn[data-loading='true']::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.4px solid color-mix(in srgb, var(--void-accent) 32%, transparent);
+  border-top-color: var(--void-accent);
+  animation: ref-service-list-spin 0.7s linear infinite;
+}
+
+@keyframes ref-service-list-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ref-service-list-btn[data-loading='true']::after {
+    animation-duration: 1.6s;
+  }
+}
+
+/* 空态文案 */
+.ref-service-list-empty {
+  padding: 8px 4px;
+  color: var(--void-fg-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* 日志正文：等宽换行展示，避免长行撑破面板 */
+.ref-service-list-empty[data-kind='logs'] {
+  max-height: 180px;
+  overflow-y: auto;
+  color: var(--void-fg-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 错误提示：文字取危险语义文本色（浅色主题达 4.5:1），危险语义由底色与左侧色条承载 */
+.ref-service-list-error {
+  padding: 6px 8px;
+  border-left: 3px solid var(--void-status-danger);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--void-status-danger) 10%, transparent);
+  color: var(--void-status-danger-text, var(--void-status-danger));
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* 动作状态播报区（读屏用户感知请求在途与结束） */
+.ref-service-list-status {
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .ref-capsule {
