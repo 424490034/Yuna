@@ -230,10 +230,13 @@
 
 ## 二期并行清单（外环扩散，详见 `docs/omp1期/15-idea并行任务工作清单.md`）
 
-- [ ] P-1 WS-G dialect / inband 工具调用（自建公开协议，不复刻私有格式）——**可立即并行**（注入层依赖 T3.5）
-- [ ] P-2 WS-M 记忆巩固与自学习——**可立即并行**（召回注入依赖 T3.2）
-- [ ] P-3 WS-N 安全与合规——**可立即并行**（全量）
-- [ ] P-4 WS-O 可观测与调试（除 T6.3 外）——**可立即并行**（成本归因依赖 T3.1 条目维度）
-- [ ] P-5 WS-L 余项（会话态 / 预热 / 视觉守卫 / 鉴权池 / 能力表）——**可立即并行**（全量）
-- [ ] P-6 WS-P 扩展与协作生态——**可立即并行**（斜杠命令注册与 T3.2 交叉，需协调）
-- [ ] P-7 WS-Q 媒体与产出物（会话导出 / 文档生成 / TTS 流式 / STT / 片段分享）——**可立即并行**（全量）
+> 状态：P-1~P-7 内核全部落地在副线分支（只提交、未合并、未推送），证据见 `docs/omp1期/evidence/phase2-P1-P7.md`；接线与实机验证待后续轮次。
+
+- [x] P-1 WS-G dialect / inband 工具调用（自建公开协议，不复刻私有格式）——**内核完成**（`feat/ide-runtime-phase2-core` / `2dad8b5e`，26 用例）
+- [x] P-2 WS-M 记忆巩固与自学习——**内核完成**（`feat/ide-runtime-phase2-core` / `1408cc30`，10 用例）
+- [x] P-3 WS-N 安全与合规——**内核完成**（`feat/ide-runtime-phase2-security` / `c8652b7b`，21 用例）
+- [x] P-4 WS-O 可观测与调试（除 T6.3 外）——**内核完成**（`feat/ide-runtime-phase2-observability` / `cfd3f52a`，16 用例）
+- [x] P-5 WS-L 余项（会话态 / 预热 / 视觉守卫 / 鉴权池 / 能力表）——**内核完成**（`feat/ide-runtime-phase2-core` / `2dad8b5e`）
+- [x] P-6 WS-P 扩展与协作生态——**内核完成**（`feat/ide-runtime-phase2-ecosystem` / `84b83fef` + `c26d1627`：发现去重、技能包、钩子契约、命令注册表、DAP、SSH 池、分片；31 用例）
+- [x] P-7 WS-Q 媒体与产出物（会话导出 / 文档生成 / TTS 流式 / STT / 片段分享）——**内核完成**（`feat/ide-runtime-phase2-ecosystem` / `1e5a9c84` + `5c8e239f`：播放队列、端点检测、会话导出、DOCX/XLSX/PPTX、片段分享；40 用例，文档包经外部工具校验）
+  - 余项：与宿主 UI / 上传通道 / 真实调试器与 SSH 的接线
