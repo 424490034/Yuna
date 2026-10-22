@@ -17,6 +17,14 @@ export function isCompactCommandText(text: string): boolean {
   return /^\/compact$/.test(text.trim());
 }
 
+/**
+ * 判定文本是否为 /context 命令（含中文别名 /上下文）
+ * 仅允许命令本身或其后跟随空白，避免误匹配 /context-x 等派生词
+ */
+export function isContextCommandText(text: string): boolean {
+  return /^\/(context|上下文)$/.test(text.trim());
+}
+
 /** 压缩提示元数据（持久化到摘要消息 meta；渲染层据此渲染系统提示卡，不参与用户轮次语义） */
 export interface CompactionNoticeMeta {
   /**

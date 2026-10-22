@@ -123,6 +123,70 @@ function formatKind(kind: ContextSourceKind): string {
   return names[kind];
 }
 
+/** 消息最小形状（用于按消息拆分来源用量） */
+export interface ContextMessageLike {
+  /** 消息 id */
+  id?: string;
+  /** 角色 */
+  role: string;
+  /** 正文 */
+  content: string;
+  /** 结构化附加字段 */
+  parts?: unknown[];
+}
+
+/** 角色到来源类型的映射 */
+const ROLE_KIND: Record<string, ContextSourceKind> = {
+  system: 'system',
+  tool: 'tools',
+  user: 'history',
+  assistant: 'history',
+};
+
+/**
+ * 按消息拆分来源用量
+ *
+ * @param messages 消息序列
+ * @param countTokens 单条计量函数
+ * @param options 条数上限
+ * @returns 来源用量（按 token 降序）
+ */
+export function buildMessageUsages(
+  messages: readonly ContextMessageLike[],
+  countTokens: (message: ContextMessageLike) => number,
+  options?: { topN?: number },
+): ContextSourceUsage[] {
+  const usages: ContextSourceUsage[] = messages.map((message, index) => ({
+    kind: ROLE_KIND[message.role] ?? 'other',
+    source: `${message.id ? `${message.id} ` : ''}#${index + 1} ${message.role}`,
+    tokens: Math.max(0, countTokens(message)),
+  }));
+  usages.sort((left, right) => right.tokens - left.tokens);
+  const limit = options?.topN;
+  return typeof limit === 'number' && limit > 0 ? usages.slice(0, limit) : usages;
+}
+
+/** 来源类型单行展示名 */
+function formatKindLabel(kind: ContextSourceKind): string {
+  return formatKind(kind);
+}
+
+/**
+ * 格式化来源报告为多行文本
+ *
+ * @param report 上下文报告
+ * @returns 多行文本
+ */
+export function formatContextSourceReport(report: ContextReport): string {
+  const lines = [report.message];
+  for (const entry of report.entries) {
+    lines.push(
+      `- ${formatKindLabel(entry.kind)} · ${entry.source}：${entry.tokens} token（${Math.round(entry.percent * 100)}%）`,
+    );
+  }
+  return lines.join('\n');
+}
+
 // ─── 上下文占用分解与文本报告 ───
 
 /** 分解分类 */

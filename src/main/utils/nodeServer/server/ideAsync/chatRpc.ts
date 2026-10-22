@@ -45,11 +45,18 @@ import {
 import {
   buildCompactionSummaryMessage,
   isCompactCommandText,
+  isContextCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
   withCompactionTaskAnchors,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
+// info 上下文来源报告（/context 命令：按消息拆分 token 占用并输出占比）
+import {
+  buildContextReport,
+  buildMessageUsages,
+  formatContextSourceReport,
+} from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4028,6 +4035,49 @@ function interceptCompactCommand(
   return { ok: true };
 }
 
+/**
+ * /context 内置命令：按消息拆分上下文来源占用，直接回显报告（不进 LLM 流）
+ */
+function interceptContextCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 用户消息先行落库（与 /compact 同款语义，命令原文可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+
+  // info 逐条计量后按 token 降序，只展示占用最高的前 15 条
+  const usages = buildMessageUsages(
+    history,
+    (message) =>
+      estimateHistoryTokens([
+        {
+          role: message.role,
+          content: message.content,
+          ...(message.parts ? { parts: message.parts } : {}),
+        },
+      ]),
+    { topN: 15 },
+  );
+  const report = buildContextReport(usages, { topN: 15 });
+  appendCompactCommandResult(yunaWinId, threadId, formatContextSourceReport(report));
+  return { ok: true };
+}
+
 /** /compact 异步执行体（错误不外抛，一律以结果消息回显） */
 async function runCompactCommandAsync(
   yunaWinId: string,
@@ -4284,6 +4334,10 @@ function startChatSend(
   // info /compact 内置命令拦截：主进程直执行持久化压缩不进 LLM 流（异步处理，同步返回受理）
   if (isCompactCommandText(text)) {
     return interceptCompactCommand(yunaWinId, threadId, text);
+  }
+  // info /context 内置命令拦截：主进程直接生成上下文来源占用报告，不进 LLM 流
+  if (isContextCommandText(text)) {
+    return interceptContextCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
