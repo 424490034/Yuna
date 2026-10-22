@@ -11,7 +11,11 @@ import {
   type ImageSize,
 } from '../../../core/imageTokensCore';
 import { countTokensSync } from './tokenizerFacade';
+import { createMessageEstimateMemo } from './messageEstimateCache';
 import type { TokenCountContext } from './tokenizerTypes';
+
+/** 进程级消息估算记忆（按消息身份 + 结算门，跨轮复用） */
+const sharedMessageMemo = createMessageEstimateMemo();
 
 /** 多模态内容块形态 */
 interface MessageContentPart {
@@ -130,16 +134,28 @@ export function countModelMessagesTokens(
   messages: readonly unknown[],
   context: TokenCountContext,
 ): number {
-  const texts = messages.map((message) => extractMessageText(message));
   let imageTokens = 0;
+  let textTokens = 0;
   for (const message of messages) {
     imageTokens += extractMessageImageTokens(message);
+    // info 先查身份记忆（结算门内才命中），未命中再走门面计数并写回
+    const memoKey = message as object;
+    const cached =
+      memoKey && typeof memoKey === 'object' ? sharedMessageMemo.get(memoKey) : undefined;
+    if (cached !== undefined) {
+      textTokens += cached;
+      continue;
+    }
+    const tokens = countTokensSync({
+      modelId: context.modelId,
+      vendorId: context.vendorId,
+      texts: [extractMessageText(message)],
+      messageCount: 1,
+    }).tokens;
+    if (memoKey && typeof memoKey === 'object') {
+      sharedMessageMemo.set(memoKey, tokens);
+    }
+    textTokens += tokens;
   }
-  const textTokens = countTokensSync({
-    modelId: context.modelId,
-    vendorId: context.vendorId,
-    texts,
-    messageCount: texts.length,
-  }).tokens;
   return textTokens + imageTokens;
 }

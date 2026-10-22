@@ -94,6 +94,43 @@ export function entryIdAt(entries: readonly ContextEntry[], index: number): stri
 }
 
 /**
+ * 按正文匹配账本中的消息条目 id
+ *
+ * 用于「消息数组下标与账本下标不一致」的场景（轮内注入会让两者错位）：
+ * 以正文为锚点定位，匹配不到时返回空串。
+ *
+ * @param entries 条目账本
+ * @param content 消息正文
+ * @param fromIndex 起始序号（缺省从头）
+ * @returns 条目 id；未命中返回空串
+ */
+export function entryIdByContent(
+  entries: readonly ContextEntry[],
+  content: string,
+  fromIndex = 0,
+): string {
+  for (let index = Math.max(0, fromIndex); index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry.kind === 'message' || entry.kind === 'custom_message') {
+      if (entry.content === content) {
+        return entry.id;
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * 取消息正文的字符串投影（与账本初始化口径一致）
+ *
+ * @param message 消息
+ * @returns 正文字符串
+ */
+export function projectMessageContent(message: ModelMessage): string {
+  return projectContent(message);
+}
+
+/**
  * 派生 step 消息
  *
  * 旧路径直接返回传入的消息（行为等价不变）；新路径按条目账本派生。

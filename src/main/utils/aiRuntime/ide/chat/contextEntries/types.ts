@@ -100,6 +100,15 @@ export interface CompactionContextEntry extends ContextEntryBase {
   line?: 'native' | 'local-summary';
   /** 原生压缩签名块（原样回放，禁止归一化） */
   signature?: string;
+  /** provider 报告的用量（原生线路可用） */
+  usage?: {
+    /** 输入 token */
+    inputTokens?: number;
+    /** 输出 token */
+    outputTokens?: number;
+  };
+  /** 压缩时的工具集修订号（工具变更后原生回放失效） */
+  toolsRevision?: string;
 }
 
 /** 分支摘要条目 */

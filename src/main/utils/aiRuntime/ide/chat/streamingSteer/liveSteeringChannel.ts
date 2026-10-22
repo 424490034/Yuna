@@ -64,7 +64,7 @@ export function createLiveSteeringChannel<T extends SteerChannelMessage>(
   const channel: LiveSteeringChannel<T> = {
     accepted,
     deferred,
-    /** 等待纠偏入队；已有 deferred 时立即返回 */
+    /** 等待纠偏入队；已有 deferred 时只等中止（不再实时投递） */
     async wait(signal: AbortSignal): Promise<void> {
       if (deferred.length === 0) {
         await queue.wait(signal);
@@ -73,8 +73,10 @@ export function createLiveSteeringChannel<T extends SteerChannelMessage>(
       if (signal.aborted) {
         return;
       }
-      // info 已有延期消息：不再等待实时投递（顺序优先），立即返回交边界处理
-      await Promise.resolve();
+      // info 已有延期消息：本轮放弃实时投递，只等本轮中止（避免空转与乱序）
+      await new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
     },
     /** 领取一批纠偏 */
     async claim(signal: AbortSignal): Promise<LiveSteerClaim<T> | undefined> {

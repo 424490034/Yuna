@@ -121,16 +121,26 @@
 
 ## Wave 4 · 协议与压缩（依赖 Wave 2/3 的口径）
 
-- [ ] **跳过** T4.1 Anthropic 原生压缩客户端（裸 HTTP + beta 头 + 传输层重试 + 错误分类）
-  - 跳过原因：**A6**（T0.2 探针判定契约 `mismatch` + 本机无官方 `anthropic` 端点凭据）→ 原生压缩整线不实现，转本地摘要备选路线；证据 `docs/omp1期/evidence/Wave0-T0.2.md`
-- [ ] **跳过** T4.2 压缩前缀切分（system/tools/history/thinking 与真实发送逐字段同源）
-  - 跳过原因：**A6**（依赖 T4.1 原生压缩线路）
-- [ ] **跳过** T4.3 签名块原样回放 + 尾段原样重放（禁止任何字符串归一化）
-  - 跳过原因：**A6**（依赖 T4.1/T4.2）；尾段原样回放的原语已作为 `replayTailVerbatim` 实现并有单测（供后续原生线路复用）
-- [ ] **跳过** T4.4 压缩结果持久化（扩展压缩条目：线路/内容/签名/工具变更/用量）
-  - 跳过原因：**A6**（依赖 T4.1~T4.3）；**条目字段已就位**：`CompactionContextEntry` 已含 `line` / `signature` 字段（T3.1），待原生线路启用即可写入
-- [ ] **跳过** T4.5 原生压缩与本地摘要仲裁（原生优先、失败回退、回退可观测）
-  - 跳过原因：**A6**（无原生线路可仲裁）；本地摘要为当前唯一路径（既有 `compactHistoryForModelSend`）
+- [x] T4.1 Anthropic 原生压缩客户端（裸 HTTP + beta 头 + 传输层重试 + 错误分类）
+  - 证据：请求体/头断言；5xx/429 走既有退避；4xx 判失败回退
+  - 依赖：T0.2, T0.1
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave4-6-T4-T5-T6.md` §1.4｜落点 `ide/chat/nativeCompaction/anthropicCompactionClientCore.ts`｜beta 头 + 版本头断言；5xx/429 退避重试（上限可配）、4xx 立即判失败、响应无压缩块判无效｜**未接入默认发送路径**（A6：无官方凭据，实机契约未验证）
+- [x] T4.2 压缩前缀切分（system/tools/history/thinking 与真实发送逐字段同源）
+  - 证据：同源比对测试
+  - 依赖：T4.1
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：同上 §1.4｜落点 `anthropicCompactionPrefixCore.ts`｜四段切分不改顺序、不补字段；思考块单独归集
+- [x] T4.3 签名块原样回放 + 尾段原样重放（禁止任何字符串归一化）
+  - 证据：字节不变断言；签名缺失判失败回退
+  - 依赖：T4.2
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：同上 §1.4｜落点 `anthropicCompactionPrefixCore.replaySignedBlocks` + `isByteIdentical` + `responsesCompactionParseCore.replayTailVerbatim`｜签名缺失 → `missing-signature`；字节比较可识别归一化差异
+- [x] T4.4 压缩结果持久化（扩展压缩条目：线路/内容/签名/工具变更/用量）
+  - 证据：旧条目可读（缺字段降级）；新条目可完整回放
+  - 依赖：T4.3
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：同上 §1.4｜落点 `contextEntries/types.ts`（`CompactionContextEntry` 增加 `line` / `signature` / `usage` / `toolsRevision`）+ `migration.ts`（缺字段降级）｜旧条目缺字段可读，新条目可完整回放
+- [x] T4.5 原生压缩与本地摘要仲裁（原生优先、失败回退、回退可观测）
+  - 证据：回退事件进 trace；回退后 transcript 一致
+  - 依赖：T4.3, T4.4
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：同上 §1.4｜落点 `nativeCompactionArbitration.ts`｜原生成功 → native；原生失败 → local-summary 且 `fallback=true` 并产生 `compaction-line` 事件；能力不支持 → 本地摘要且非回退
 - [x] T4.6 Responses `compaction_trigger` 请求项 + 压缩输出项流式解析
   - 证据：常规轮次请求体字节不变；未知事件不破坏既有流
   - 依赖：T4.1

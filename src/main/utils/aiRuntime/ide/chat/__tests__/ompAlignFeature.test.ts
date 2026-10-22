@@ -287,13 +287,22 @@ describe('流式 steering 通道 · omp 口径', () => {
     expect(channel.deferred.map((message) => message.content)).toEqual(['甲']);
   });
 
-  it('已有延期时 wait 立即返回', async () => {
+  it('已有延期时 wait 等到中止才返回', async () => {
     const queue = makeQueue();
     queue.providerAvailable.value = false;
     queue.push([{ role: 'user', content: '甲' }]);
     const channel = createLiveSteeringChannel(queue.source);
     await channel.claim(new AbortController().signal);
-    await expect(channel.wait(new AbortController().signal)).resolves.toBeUndefined();
+    const controller = new AbortController();
+    let released = false;
+    const waiting = channel.wait(controller.signal).then(() => {
+      released = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(released).toBe(false);
+    controller.abort();
+    await waiting;
+    expect(released).toBe(true);
   });
 });
 

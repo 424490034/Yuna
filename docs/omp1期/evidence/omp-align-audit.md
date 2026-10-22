@@ -112,13 +112,37 @@
 
 ---
 
-## 4. 登记为「下一轮按 omp 补齐」的项（本轮不改）
+## 4. 首轮登记项的第二轮处置
 
-| # | 项 | omp 依据 | 原因与建议 |
+| # | 项 | 依据 | 状态 |
 |---|---|---|---|
-| 1 | `AppendOnlyLog`（最长字节稳定前缀裁剪） | `append-only-context.ts:233-386` | 需与发送日志/缓存断点打通；建议与 T3.11 缓存基线一起做 |
-| 2 | 子代理复活工厂（由 session_init 重建） | `persisted-revive.ts:89` | 依赖本仓子代理注册表与 agent 定义加载，需接线评审 |
-| 3 | 隔离执行 git 补丁合并 | `isolation-runner.ts:145-` | 需与终端工具链、补丁应用策略联调 |
-| 4 | 压缩切点算法（`findCutPoint`） | `compaction.ts` | 本仓既有 `compactHistoryForModelSend` 已实现等价口径，二次实现会造成双口径 |
-| 5 | 工具边界单工具中断信号（`record.signal`） | `agent-loop.ts:3459` | 本仓工具由 AI SDK 调度，无 per-record signal 原语 |
-| 6 | 原生压缩整线（T4.1~T4.5） | `compaction/anthropic.ts` | 无官方凭据（A6） |
+| 1 | `AppendOnlyLog`（最长字节稳定前缀） | `append-only-context.ts:233-386` | **已实现**：`contextEntries/appendOnlyLogCore.ts`（身份+版本摘要、公共前缀回退、追加/丢弃统计） |
+| 2 | 子代理复活工厂 | `persisted-revive.ts:89` | **已实现**：`ide/chat/subagentReviveCore.ts`（由持久化初始化重建定义；工具不可用/任务为空即废弃） |
+| 3 | 隔离执行 git 补丁合并 | `isolation-runner.ts:145-` | **已实现**：`ide/chat/isolationGitCore.ts`（仓库根解析 / 工作树创建与复用 / 补丁回灌 / 冲突清单 / 摘要） |
+| 4 | 压缩切点算法 | `compaction.ts` | **已实现**：`contextEntries/cutPointCore.ts`（尾部累计 + 轮次起点切分），未替换既有发送路径（避免双口径） |
+| 5 | 工具边界单工具中断信号 | `agent-loop.ts:3459` | 仍登记：本仓工具由 AI SDK 调度，无 per-record signal 原语 |
+| 6 | 原生压缩整线（T4.1~T4.5） | `compaction/anthropic.ts` | **协议层已实现**：客户端（beta 头/退避/错误分类）、前缀切分、签名回放、持久化字段、仲裁；**未接入默认路径**（无官方凭据，实机契约未验证） |
+
+---
+
+## 5. 第二轮复审结论（对已对齐实现的复核）
+
+| # | 发现 | 严重度 | 处置 |
+|---|---|---|---|
+| R1 | `strict` 模式在精确层全不可用时回退到近似/校准值，与「strict 失败退字节上界」不符 | 中 | **已修**：回退 `byteUpperBound`，原因码 `strict-fallback-upperbound` |
+| R2 | `LiveSteeringChannel.wait` 在有 deferred 时立即返回；上游语义是「只等中止」，否则消费端会空转 | 中 | **已修**：改为等 `AbortSignal` 中止 |
+| R3 | 轮内压缩记账用消息数组下标推账本 id；轮内注入会使两者错位，导致 `firstKeptEntryId` 指向错误条目 | 高 | **已修**：按正文锚点定位（`entryIdByContent`），缺失时回退下标 |
+| R4 | 消息计量只走内容指纹缓存，缺「按消息身份 + 结算门」的记忆，长会话重复分词 | 中 | **已修**：`tokenizerMessageCore` 接入 `messageEstimateCache`（身份记忆 + 结算门） |
+| R5 | `rewriteablePositions` 是「总位置 − 预留」近似，未按尾部预算动态收敛 | 低 | 登记：真实收敛需与发送日志联动，待接线时实现 |
+| R6 | `resolveApprovedPlan` 对「状态计划已在扫描列表内」的优先级做了简化 | 低 | 登记：当前去重后行为等价，接线时按上游顺序细化 |
+| R7 | 新增模块尚无调用点（隔离 / 复活 / 追加日志 / 切点 / 原生客户端） | 中 | 登记：接线清单见 `docs/omp1期/evidence/Wave4-6-T4-T5-T6.md` §4；本轮只交付可测内核 |
+
+### 5.1 复审后的门禁
+
+| 门禁 | 结果 |
+|---|---|
+| 新增/受影响单测 | **38 套件 / 520 用例全绿** |
+| `pnpm run typecheck` | 退出码 0 |
+| `pnpm run lint:changed` | 退出码 0 |
+| `pnpm run rules:check` | 通过 |
+

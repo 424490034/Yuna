@@ -270,6 +270,15 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
     }
   }
   const outcome = countByCalibration(input);
+  // info strict 模式：精确层全部不可用时回退字节上界（永不低于真实值），而不是近似值
+  if (input.mode === 'strict') {
+    return {
+      tokens: byteUpperBound(input.texts),
+      level: route.level,
+      exact: false,
+      degradeReason: degradeReason ?? 'strict-fallback-upperbound',
+    };
+  }
   return withMinLevelCheck(
     {
       ...outcome,

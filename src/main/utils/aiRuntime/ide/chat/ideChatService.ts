@@ -284,6 +284,8 @@ import {
 import {
   deriveStepMessages,
   entryIdAt,
+  entryIdByContent,
+  projectMessageContent,
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
@@ -12885,9 +12887,14 @@ export async function runIdeChatTurn(
                 { role: 'user' as const, content: `[历史摘要]\n${segmentSummary}` } as ModelMessage,
               );
               // info 条目账本：追加压缩记录（原消息保留，摘要只是发送视图投影）
+              // info 首个保留条目按正文锚点定位（轮内注入会让消息数组与账本下标错位）
+              const firstKeptMessage = withSteer[selection.endIndex + 1];
               contextEntries = recordCompactionIntoLedger(contextEntries, {
                 summary: segmentSummary,
-                firstKeptEntryId: entryIdAt(contextEntries, selection.startIndex),
+                firstKeptEntryId:
+                  (firstKeptMessage
+                    ? entryIdByContent(contextEntries, projectMessageContent(firstKeptMessage))
+                    : '') || entryIdAt(contextEntries, selection.endIndex + 1),
                 tokensBefore: stepUsedTokens,
                 method: 'summary',
               });

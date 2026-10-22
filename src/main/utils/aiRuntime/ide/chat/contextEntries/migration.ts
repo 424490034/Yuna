@@ -131,7 +131,20 @@ function migrateEntry(record: RawEntry): ContextEntry | null {
       const line = readString(record, 'line');
       const signature = readString(record, 'signature');
       const warning = readString(record, 'warning');
+      const toolsRevision = readString(record, 'toolsRevision');
       const tokensAfter = record.tokensAfter;
+      const rawUsage = record.usage;
+      const usage =
+        rawUsage && typeof rawUsage === 'object'
+          ? {
+              ...(typeof (rawUsage as { inputTokens?: unknown }).inputTokens === 'number'
+                ? { inputTokens: (rawUsage as { inputTokens: number }).inputTokens }
+                : {}),
+              ...(typeof (rawUsage as { outputTokens?: unknown }).outputTokens === 'number'
+                ? { outputTokens: (rawUsage as { outputTokens: number }).outputTokens }
+                : {}),
+            }
+          : undefined;
       return {
         ...base,
         kind: 'compaction',
@@ -143,6 +156,8 @@ function migrateEntry(record: RawEntry): ContextEntry | null {
         ...(method === 'summary' || method === 'fallback' ? { method } : {}),
         ...(line === 'native' || line === 'local-summary' ? { line } : {}),
         ...(signature ? { signature } : {}),
+        ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
+        ...(toolsRevision ? { toolsRevision } : {}),
       };
     }
     case 'branch_summary':
