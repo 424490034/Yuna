@@ -8,12 +8,14 @@
 
 ## Wave 0 · 前置探针与对照基线（阻塞全部后续 Wave）
 
-- [ ] T0.1 能力判定三元组落地：`(vendorId, apiProtocol, modelId)` → 原生压缩支持度（禁止按 vendor 粗判）
+- [x] T0.1 能力判定三元组落地：`(vendorId, apiProtocol, modelId)` → 原生压缩支持度（禁止按 vendor 粗判）
   - 证据：单测覆盖官方 Anthropic / 自建代理 / Bedrock / 聚合端点四类判定
   - 依赖：无
-- [ ] T0.2 Anthropic 压缩 beta 契约探针（真实发一次最小请求，核对响应结构与账号权限）
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave0-T0.1.md`｜落点 `ide/chat/nativeCompaction/nativeCompactionCapability.ts` + `nativeCompactionEndpointCore.ts` + `nativeCompactionModelRules.ts`｜`npx jest src/main/utils/aiRuntime/ide/chat/nativeCompaction` → 2 套件 / 38 用例全绿｜typecheck exit 0｜eslint exit 0｜rules:check 通过
+- [x] T0.2 Anthropic 压缩 beta 契约探针（真实发一次最小请求，核对响应结构与账号权限）
   - 证据：探针记录落档（响应字段、权限结论）；失败即判定 R1 触发并切备选方案
   - 依赖：无
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave0-T0.2.md` + `docs/omp1期/evidence/T0.2-anthropic-compaction-probe.json`｜探针实测：HTTP 200，响应顶层字段 `id/type/role/content/stop_reason/model/usage` 齐备（Anthropic Messages 契约成立），但内容块为 `text`、无 `compaction` 块 → 契约结论 `mismatch`；`anthropic` 厂商账户数 0，唯一可达的 `anthropic-messages` 端点为第三方中转且未实现压缩 beta → **R1 触发**，按启动包 §2 A6 切本地摘要备选路线；官方端点行为未覆盖（缺官方凭据），记「待实机」不伪造通过
 - [ ] T0.3 Tokenizer **选型定稿**（优先开源 + 官方 API）：OpenAI 族复用 `gpt-tokenizer`、国产四族用 `tokenizers` + 官方 HF 表、Claude 族走官方 `count_tokens` API + 本地近似兜底；自建仅保留校准层（provider usage 在线标定字符→token 系数 + 消息框架常数 + 锚点增量估算）
   - 证据：设计写入 `design.md`；误差目标 ≤3%（锚定段 ≤2%）；冷启动不高估
   - 依赖：无

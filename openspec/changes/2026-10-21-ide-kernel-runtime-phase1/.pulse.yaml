@@ -1,5 +1,5 @@
 workflow: full
-phase: design
+phase: build
 issue_id: null
 issue_type: story
 context_compression: beta

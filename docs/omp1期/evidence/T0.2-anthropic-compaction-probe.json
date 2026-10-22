@@ -1,0 +1,40 @@
+{
+  "probedAt": "2026-10-22T04:56:26.426Z",
+  "beta": "compact-2026-09-04",
+  "apiVersion": "2023-06-01",
+  "candidateCount": 2,
+  "anthropicVendorAccountCount": 0,
+  "anthropicProtocolAccountCount": 2,
+  "endpointKinds": [
+    "custom-relay"
+  ],
+  "selected": {
+    "endpointKind": "custom-relay",
+    "apiProtocol": "anthropic-messages",
+    "model": "deepseek-v4-flash"
+  },
+  "result": {
+    "endpointKind": "custom-relay",
+    "model": "deepseek-v4-flash",
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "streamed": false,
+    "responseFields": [
+      "id",
+      "type",
+      "role",
+      "content",
+      "stop_reason",
+      "model",
+      "usage"
+    ],
+    "contentBlockTypes": [
+      "text"
+    ],
+    "compactionBlockFields": [],
+    "compactionSigned": false,
+    "permission": "allowed",
+    "contract": "mismatch",
+    "conclusion": "压缩 beta 被接受但未返回压缩块，契约与预期不一致"
+  }
+}
