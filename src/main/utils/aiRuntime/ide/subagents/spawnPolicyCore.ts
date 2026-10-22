@@ -195,3 +195,95 @@ export function createSpawnPolicyCore(options?: {
     },
   };
 }
+
+// ─── 派生允许名单 ───
+
+/** 无限制派生时使用的默认子代理 */
+export const DEFAULT_SPAWN_AGENT = 'task';
+
+/** 派生允许名单解析结果 */
+export interface ResolvedSpawnPolicy {
+  /** 是否允许派生 */
+  enabled: boolean;
+  /** 调用方缺省 agent 时使用的子代理 */
+  defaultAgent: string;
+  /** 显式允许的子代理；`null` 表示不限制 */
+  allowedAgents: readonly string[] | null;
+  /** 拒绝文案中展示的允许范围 */
+  allowedErrorText: string;
+  /** 提示词中展示的允许范围 */
+  allowedPromptText?: string;
+}
+
+/**
+ * 解析派生允许名单
+ *
+ * 口径：`false` → 禁止；`true` / 缺省 → 不限；字符串 → 逗号分隔的允许名单
+ * （空名单视为禁止）。
+ *
+ * @param parentSpawns 父代理的派生声明
+ * @returns 允许名单
+ */
+export function resolveSpawnPolicy(
+  parentSpawns: string | boolean | null | undefined,
+): ResolvedSpawnPolicy {
+  let normalized: string;
+  if (parentSpawns === false) {
+    normalized = '';
+  } else if (parentSpawns === true || parentSpawns === null || parentSpawns === undefined) {
+    normalized = '*';
+  } else {
+    normalized = parentSpawns.trim();
+  }
+
+  if (normalized === '*') {
+    return {
+      enabled: true,
+      defaultAgent: DEFAULT_SPAWN_AGENT,
+      allowedAgents: null,
+      allowedErrorText: '*',
+    };
+  }
+
+  const allowedAgents = normalized
+    .split(',')
+    .map((agent) => agent.trim())
+    .filter(Boolean);
+  if (allowedAgents.length === 0) {
+    return {
+      enabled: false,
+      defaultAgent: DEFAULT_SPAWN_AGENT,
+      allowedAgents,
+      allowedErrorText: 'none (spawns disabled for this agent)',
+    };
+  }
+
+  return {
+    enabled: true,
+    defaultAgent: allowedAgents[0] ?? DEFAULT_SPAWN_AGENT,
+    allowedAgents,
+    allowedErrorText: allowedAgents.join(','),
+    allowedPromptText: allowedAgents.map((agent) => `\`${agent}\``).join(', '),
+  };
+}
+
+/**
+ * 判定 scout 子代理是否可派生
+ *
+ * @param disabledAgents 被禁用的子代理名单
+ * @param spawns 派生声明
+ * @returns 是否可派生
+ */
+export function isScoutSpawnable(
+  disabledAgents: readonly string[] | undefined,
+  spawns: string | boolean | null | undefined,
+): boolean {
+  if (disabledAgents?.includes('scout')) {
+    return false;
+  }
+  const policy = resolveSpawnPolicy(spawns);
+  if (!policy.enabled) {
+    return false;
+  }
+  return policy.allowedAgents === null || policy.allowedAgents.includes('scout');
+}

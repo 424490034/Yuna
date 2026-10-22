@@ -53,6 +53,12 @@ function createPauseGateLatch(): PauseGateLatch {
   return { promise, release };
 }
 
+/** 判定入参是否为中止信号（结构判定，避免依赖 instanceof） */
+function isAbortSignal(value: PauseWaitOptions | AbortSignal): value is AbortSignal {
+  const candidate = value as AbortSignal;
+  return typeof candidate?.aborted === 'boolean' && typeof candidate?.addEventListener === 'function';
+}
+
 /** 进程级暂停门：所有 agent loop 共用单例 */
 export class AgentPauseGate {
   /** 门闩：存在即表示处于暂停态（暂停中 pending，恢复时释放并清空） */
@@ -112,6 +118,18 @@ export class AgentPauseGate {
     };
   }
 
+  /**
+   * 订阅状态变化（状态跳变监听）
+   *
+   * 与 `subscribe` 等价，保留该命名便于与宿主侧订阅契约直接对接。
+   *
+   * @param listener 状态监听
+   * @returns 退订闭包
+   */
+  onChange(listener: PauseListener): () => void {
+    return this.subscribe(listener);
+  }
+
   /** 列出当前驻留记录（快照副本） */
   listHolds(): PauseHoldInfo[] {
     return [...this.#holds.values()];
@@ -124,9 +142,12 @@ export class AgentPauseGate {
    * - 未暂停时立即返回（零开销）；
    * - abort 先到 → 立即返回，全局门保持暂停（其它运行继续冻结）；
    * - 恢复与「同刻再次暂停」竞态时重新驻留，不穿透。
+   *
+   * 入参支持两种写法：驻留选项对象，或直接传 `AbortSignal`。
    */
-  async waitUntilResumed(options: PauseWaitOptions = {}): Promise<void> {
-    const { signal, boundary = 'model-call', threadId } = options;
+  async waitUntilResumed(options: PauseWaitOptions | AbortSignal = {}): Promise<void> {
+    const normalized: PauseWaitOptions = isAbortSignal(options) ? { signal: options } : options;
+    const { signal, boundary = 'model-call', threadId } = normalized;
     while (this.#gate) {
       if (signal?.aborted) {
         return;

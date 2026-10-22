@@ -54,6 +54,28 @@ export interface TokenCountInput {
   messageCount?: number;
   /** 最低可接受层级（达不到时标注降级） */
   minLevel?: TokenMeterLevel;
+  /**
+   * 计数模式：
+   * - `strict`：强制走精确层（官方端点 / 本地精确），失败再降级；
+   * - `approximate`：缺省，按路由层级计数；
+   * - `upperbound`：直接返回字节上界（永不低于真实 token 数，零分词开销）。
+   */
+  mode?: TokenCountMode;
+}
+
+/** 计数模式（与 omp 三模式同口径） */
+export type TokenCountMode = 'strict' | 'approximate' | 'upperbound';
+
+/** 预算判定结论 */
+export interface TokenBudgetCheck {
+  /** 是否在预算内 */
+  fits: boolean;
+  /** 本次判定使用的 token 数（短路时为字节上界） */
+  tokens: number;
+  /** 是否为精确值 */
+  exact: boolean;
+  /** 是否走了字节上界短路 */
+  shortCircuited: boolean;
 }
 
 /** 异步计量请求入参 */
@@ -130,6 +152,19 @@ function countByCalibration(input: TokenCountInput): TokenCountOutcome {
   return { tokens, level: 'calibrated', exact: false };
 }
 
+/**
+ * 字节上界（UTF-8 字节数）
+ *
+ * token 数不会超过原始字节数，因此可作「永不低于真实值」的廉价上界。
+ */
+export function byteUpperBound(texts: readonly string[]): number {
+  let total = 0;
+  for (const text of texts) {
+    total += Buffer.byteLength(text, 'utf8');
+  }
+  return total;
+}
+
 /** 判定最终层级是否满足调用方要求的最低层级 */
 function meetsMinLevel(level: TokenMeterLevel, minLevel: TokenMeterLevel | undefined): boolean {
   if (!minLevel) {
@@ -165,11 +200,25 @@ function withMinLevelCheck(
  */
 export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
   const route = resolveTokenizerRoute(input.modelId, input.vendorId);
+  // info 上界模式：直接返回字节上界（零分词开销，永不低于真实值）
+  if (input.mode === 'upperbound') {
+    return {
+      tokens: byteUpperBound(input.texts),
+      level: route.level,
+      exact: false,
+      degradeReason: 'upperbound-mode',
+    };
+  }
   const chain: TokenMeterLevel[] = [route.level, ...route.fallbackLevels];
   const minLevel = input.minLevel;
+  // info strict 模式：跳过近似 / 校准层，失败即降级到下一精确层
+  const strictChain = input.mode === 'strict'
+    ? chain.filter((level) => level === 'local-exact' || level === 'local-hf-exact' || level === 'official-api')
+    : chain;
+  const effectiveChain = strictChain.length > 0 ? strictChain : chain;
   const context = buildContext(input);
   let degradeReason: string | undefined;
-  for (const level of chain) {
+  for (const level of effectiveChain) {
     if (level === 'official-api') {
       continue;
     }
@@ -253,6 +302,31 @@ export async function countTokensAsync(input: AsyncTokenCountInput): Promise<Tok
     return { ...outcome, degradeReason: outcome.degradeReason ?? TokenDegradeReason.OfficialApiError };
   }
   return countTokensSync(input);
+}
+
+/**
+ * 预算判定（字节上界短路）
+ *
+ * 与精确计数同口径：字节上界已在预算内 → 直接判通过，不做任何分词；
+ * 上界超出预算才付精确计数（避免热路径为「明显够用」的请求反复分词）。
+ *
+ * @param input 计量请求（`mode` 会被忽略）
+ * @param budget token 预算
+ * @returns 预算判定结论
+ */
+export function checkTokenBudget(input: TokenCountInput, budget: number): TokenBudgetCheck {
+  const texts = input.texts;
+  const upper = byteUpperBound(texts);
+  if (upper <= budget) {
+    return { fits: true, tokens: upper, exact: false, shortCircuited: true };
+  }
+  const outcome = countTokensSync({ ...input, mode: 'strict' });
+  return {
+    fits: outcome.tokens <= budget,
+    tokens: outcome.tokens,
+    exact: outcome.exact,
+    shortCircuited: false,
+  };
 }
 
 /**

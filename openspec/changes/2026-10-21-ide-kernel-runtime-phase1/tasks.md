@@ -173,7 +173,7 @@
 - [x] T5.7 计划模式与审批门（计划状态机 / 批准放行 / 自动保存 / 执行期保护 / 计划交接）
   - 证据：未批准计划不可进入执行态；执行期计划不可被工具改写
   - 依赖：T3.2
-  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md`｜落点 `planStateCore.ts` / `planApprovalCore.ts` / `planAutosaveCore.ts` / `planProtectionCore.ts` / `planHandoffCore.ts`（五件）｜非法迁移返回 `ok=false` 不抛错；执行期改写一律拒绝
+  - 对照：C1✓ C2✓ C3✓ C4✓ C5✓ C6✓ C7✓｜证据：`docs/omp1期/evidence/Wave5-T5.md` + `docs/omp1期/evidence/omp-align-audit.md` §3-14｜落点 `planStateCore.ts`（计划模式状态：启用 / 计划路径 / 工作流 / 重入）+ `planApprovalCore.ts`（标题归一化 + 计划文件定位，**永不重命名**）+ `planAutosaveCore.ts`（`<TOPIC>_PLAN.md` + `wx` 独占认领）+ `planProtectionCore.ts`（计划读取压缩保护匹配器）+ `planHandoffCore.ts`（读取计划正文交接，计划模式中不交接）｜**已按 omp 源码重写**（移除了自创阶段状态机）；负例：计划模式中草稿不交接、计划文件不存在时批准定位抛可读错误
 - [x] T5.8 上下文超限兜底（provider 报超限 → 压缩 → 重试 → 降级换模型）
   - 证据：全链路可复现；有降级告警
   - 依赖：T3.5, T4.5

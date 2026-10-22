@@ -234,3 +234,198 @@ export function createProviderQuotaCore(options?: { defaultLimit?: number }): Pr
 
   return { setLimit, getLimit, acquire, inspect, releaseAll };
 }
+
+// ─── provider 信号量（原地调整 + 无限额度跟踪 + 窄括号） ───
+
+/** provider 信号量 */
+export interface ProviderSemaphore {
+  /** 当前上限（`Infinity` 表示不限但仍占槽） */
+  readonly limit: number;
+  /** 当前占用 */
+  readonly inFlight: number;
+  /** 申请一个名额（支持中止） */
+  acquire(signal?: AbortSignal): Promise<void>;
+  /** 释放一个名额 */
+  release(): void;
+  /** 原地调整上限（不替换实例，避免在途名额悬空） */
+  resize(limit: number): void;
+}
+
+/** 信号量内部状态 */
+interface SemaphoreState {
+  /** 当前上限 */
+  limit: number;
+  /** 当前占用 */
+  inFlight: number;
+  /** 等待者队列 */
+  waiters: Array<() => void>;
+}
+
+/** 归一化上限：非有限值或 <=0 视为不限（Infinity，但仍计数） */
+function normalizeSemaphoreLimit(raw: number): number {
+  const value = Number.isFinite(raw) ? Math.trunc(raw) : 0;
+  return value > 0 ? value : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * 创建 provider 信号量
+ *
+ * @param initialLimit 初始上限
+ * @returns 信号量实例
+ */
+export function createProviderSemaphore(initialLimit: number): ProviderSemaphore {
+  const state: SemaphoreState = {
+    limit: normalizeSemaphoreLimit(initialLimit),
+    inFlight: 0,
+    waiters: [],
+  };
+
+  /** 有空位时唤醒等待者（FIFO） */
+  const drain = (): void => {
+    while (state.waiters.length > 0 && state.inFlight < state.limit) {
+      const next = state.waiters.shift();
+      if (next) {
+        state.inFlight += 1;
+        next();
+      }
+    }
+  };
+
+  return {
+    /** 当前上限 */
+    get limit(): number {
+      return state.limit;
+    },
+    /** 当前占用 */
+    get inFlight(): number {
+      return state.inFlight;
+    },
+    /** 申请一个名额 */
+    acquire(signal?: AbortSignal): Promise<void> {
+      if (signal?.aborted) {
+        return Promise.reject(new Error('aborted'));
+      }
+      if (state.inFlight < state.limit) {
+        state.inFlight += 1;
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const grant = (): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve();
+        };
+        state.waiters.push(grant);
+        if (signal) {
+          signal.addEventListener(
+            'abort',
+            () => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              const index = state.waiters.indexOf(grant);
+              if (index >= 0) {
+                state.waiters.splice(index, 1);
+              }
+              reject(new Error('aborted'));
+            },
+            { once: true },
+          );
+        }
+      });
+    },
+    /** 释放一个名额 */
+    release(): void {
+      if (state.inFlight > 0) {
+        state.inFlight -= 1;
+      }
+      drain();
+    },
+    /** 原地调整上限 */
+    resize(limit: number): void {
+      state.limit = normalizeSemaphoreLimit(limit);
+      drain();
+    },
+  };
+}
+
+/** 共享信号量表（按 provider 归一化键） */
+const sharedProviderSemaphores = new Map<string, ProviderSemaphore>();
+
+/**
+ * 取得（或创建）某 provider 的共享信号量，并在上限变化时原地调整
+ *
+ * @param providerId 厂商标识
+ * @param limit 目标上限
+ * @returns 共享信号量
+ */
+export function getProviderSemaphore(providerId: string, limit: number): ProviderSemaphore {
+  const key = providerId.trim().toLowerCase();
+  const existing = sharedProviderSemaphores.get(key);
+  const normalized = normalizeSemaphoreLimit(limit);
+  if (existing) {
+    if (existing.limit !== normalized) {
+      existing.resize(normalized);
+    }
+    return existing;
+  }
+  const created = createProviderSemaphore(normalized);
+  sharedProviderSemaphores.set(key, created);
+  return created;
+}
+
+/** 窄括号包装入参 */
+export interface ProviderConcurrencyBracket<T> {
+  /** 厂商标识 */
+  providerId: string;
+  /** 并发上限（缺省不限） */
+  limit?: number;
+  /** 发起请求 */
+  run: () => Promise<T>;
+  /** 等待流结算（名额在结算后释放，而不是整轮结束） */
+  settled?: (value: T) => Promise<unknown>;
+}
+
+/**
+ * 用 provider 信号量包住一次 LLM 请求
+ *
+ * 名额括号只覆盖「请求发出 → 流结算」；父代理在流结束后即释放名额，
+ * 避免派生树宽度超过配额时互相等待造成死锁。
+ *
+ * @param input 括号入参
+ * @returns 请求结果
+ */
+export async function withProviderConcurrency<T>(
+  input: ProviderConcurrencyBracket<T>,
+): Promise<T> {
+  if (input.limit === undefined) {
+    return input.run();
+  }
+  const semaphore = getProviderSemaphore(input.providerId, input.limit);
+  await semaphore.acquire();
+  let released = false;
+  /** 幂等释放 */
+  const release = (): void => {
+    if (released) {
+      return;
+    }
+    released = true;
+    semaphore.release();
+  };
+  try {
+    const value = await input.run();
+    if (input.settled) {
+      void input.settled(value).then(release, release);
+    } else {
+      release();
+    }
+    return value;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}

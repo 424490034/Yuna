@@ -255,3 +255,140 @@ export function resolveRuleBuckets(
     accepted,
   };
 }
+
+// ─── 规则过滤与分桶 ───
+
+/** 内置规则来源标识 */
+export const BUILTIN_DEFAULTS_PROVIDER_ID = 'builtin-defaults';
+
+/** 规则最小形状 */
+export interface RuleLike {
+  /** 规则名（唯一） */
+  name: string;
+  /** 描述（有描述才进规则手册桶） */
+  description?: string;
+  /** 是否每次注入 */
+  alwaysApply?: boolean;
+  /** 条件触发表达式 */
+  condition?: string;
+  /** AST 条件触发表达式 */
+  astCondition?: string;
+  /** 提问式触发 */
+  question?: unknown;
+  /** 生效代理（glob 或名单） */
+  agents?: string | readonly string[];
+  /** 来源提供方 */
+  sourceProvider?: string;
+}
+
+/** 条件注入规则登记器（注入实现，保持纯逻辑可测） */
+export interface TtsrRegistrar {
+  /** 登记规则，返回是否被接受为条件注入规则 */
+  addRule(rule: RuleLike): boolean;
+  /** 批量替换登记（可选） */
+  replaceRules?(rules: readonly RuleLike[]): ReadonlySet<string>;
+}
+
+/** 规则分桶选项 */
+export interface BucketRulesOptions {
+  /** 整体禁用的规则名 */
+  disabledRules?: readonly string[];
+  /** 为 false 时丢弃内置默认规则 */
+  builtinRules?: boolean;
+  /** 当前会话代理名（缺省不做作用域过滤） */
+  agentName?: string;
+  /** 分桶前替换既有条件注入登记 */
+  replaceTtsrRules?: boolean;
+}
+
+/** 分桶结果 */
+export interface RuleBuckets {
+  /** 规则手册桶（按需检索） */
+  rulebookRules: RuleLike[];
+  /** 每次注入桶 */
+  alwaysApplyRules: RuleLike[];
+}
+
+/** 简易 glob 匹配（仅支持 `*`） */
+function matchesGlob(pattern: string, value: string): boolean {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+/**
+ * 判定规则是否作用于指定代理
+ *
+ * @param rule 规则
+ * @param agentName 代理名（缺省不做过滤）
+ * @returns 是否作用
+ */
+export function ruleAppliesToAgent(rule: RuleLike, agentName?: string): boolean {
+  if (!agentName || rule.agents === undefined) {
+    return true;
+  }
+  const patterns = typeof rule.agents === 'string' ? [rule.agents] : [...rule.agents];
+  return patterns.some((pattern) => matchesGlob(pattern, agentName));
+}
+
+/**
+ * 过滤并分桶规则
+ *
+ * 优先级：禁用名单 → 内置默认 → 代理作用域 → 条件注入（TTSR）→ alwaysApply → rulebook。
+ *
+ * @param rules 规则快照
+ * @param ttsr 条件注入登记器
+ * @param options 分桶选项
+ * @returns 双桶结果
+ */
+export function bucketRules(
+  rules: readonly RuleLike[],
+  ttsr: TtsrRegistrar,
+  options: BucketRulesOptions = {},
+): RuleBuckets {
+  const includeBuiltin = options.builtinRules !== false;
+  const disabled = new Set<string>();
+  for (const raw of options.disabledRules ?? []) {
+    const name = raw.trim();
+    if (name.length > 0) {
+      disabled.add(name);
+    }
+  }
+
+  const included: RuleLike[] = [];
+  for (const rule of rules) {
+    if (disabled.has(rule.name)) {
+      continue;
+    }
+    if (!includeBuiltin && rule.sourceProvider === BUILTIN_DEFAULTS_PROVIDER_ID) {
+      continue;
+    }
+    if (!ruleAppliesToAgent(rule, options.agentName)) {
+      continue;
+    }
+    included.push(rule);
+  }
+
+  const replaced = options.replaceTtsrRules ? ttsr.replaceRules?.(included) : undefined;
+  const rulebookRules: RuleLike[] = [];
+  const alwaysApplyRules: RuleLike[] = [];
+
+  for (const rule of included) {
+    const hasCondition =
+      (rule.condition !== undefined && rule.condition.length > 0) ||
+      (rule.astCondition !== undefined && rule.astCondition.length > 0) ||
+      rule.question !== undefined;
+    const isTtsr = hasCondition ? (replaced?.has(rule.name) ?? ttsr.addRule(rule)) : false;
+    if (isTtsr) {
+      continue;
+    }
+    if (rule.alwaysApply === true) {
+      alwaysApplyRules.push(rule);
+      continue;
+    }
+    if (rule.description) {
+      rulebookRules.push(rule);
+    }
+  }
+
+  return { rulebookRules, alwaysApplyRules };
+}

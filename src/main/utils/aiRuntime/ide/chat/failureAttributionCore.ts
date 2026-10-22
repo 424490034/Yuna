@@ -236,3 +236,41 @@ export function formatFailureAttribution(attribution: FailureAttribution): strin
   const message = toSingleLine(attribution.message) || '失败原因未识别';
   return `[${dimensionLabel}·${attribution.label}] ${message}；建议：${toSingleLine(suggestion)}`;
 }
+
+// ─── 子代理失败来源标注 ───
+
+/** 失败轮次残留的模型身份 */
+export interface FailedAssistantModelInfo {
+  /** 厂商标识 */
+  provider?: string;
+  /** 模型标识 */
+  model?: string;
+}
+
+/**
+ * 给子代理失败消息标注来源模型身份
+ *
+ * 口径：`[provider/model] 原文`；消息本身已含厂商名或无身份信息时原样返回。
+ *
+ * @param message 原始失败消息
+ * @param source 失败轮次的模型身份
+ * @param fallback 消息为空时的兜底文案
+ * @returns 标注后的消息
+ */
+export function attributeSubagentError(
+  message: string | undefined,
+  source: FailedAssistantModelInfo | undefined,
+  fallback = 'Subagent failed',
+): string {
+  const text = message?.trim() ? message : fallback;
+  const provider = source?.provider?.trim() || undefined;
+  const model = source?.model?.trim() || undefined;
+  const identity = provider && model ? `${provider}/${model}` : (provider ?? model);
+  if (!identity) {
+    return text;
+  }
+  if (provider && text.toLowerCase().includes(provider.toLowerCase())) {
+    return text;
+  }
+  return `[${identity}] ${text}`;
+}

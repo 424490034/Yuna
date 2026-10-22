@@ -162,3 +162,47 @@ export function validateCompactionItems(
 export function replayTailVerbatim(tail: string): string {
   return tail;
 }
+
+/** 远端压缩请求的固定开销（请求帧 + 指令 + 工具定义等） */
+export const REMOTE_COMPACTION_REQUEST_OVERHEAD_TOKENS = 256;
+
+/** 远端压缩预算探针结论 */
+export interface RemoteCompactionBudgetProbe {
+  /** 估算总 token（含固定开销） */
+  tokens: number;
+  /** 是否在窗口内 */
+  fits: boolean;
+  /** 文本部分是否在窗口内 */
+  textFits: boolean;
+}
+
+/**
+ * 探测远端压缩请求的输入预算
+ *
+ * 口径：文本部分用**字节上界**判定（永不低于真实值，避免超限请求），
+ * 再叠加固定请求开销；无窗口事实时视为不超限。
+ *
+ * @param input 探测输入
+ * @returns 预算探针结论
+ */
+export function probeRemoteCompactionInputBudget(input: {
+  /** 待压缩文本片段 */
+  fragments: readonly string[];
+  /** 上下文窗口（缺省或非正表示未知） */
+  contextWindow?: number;
+}): RemoteCompactionBudgetProbe {
+  let textTokens = 0;
+  for (const fragment of input.fragments) {
+    textTokens += Buffer.byteLength(fragment, 'utf8');
+  }
+  const tokens = textTokens + REMOTE_COMPACTION_REQUEST_OVERHEAD_TOKENS;
+  const window = input.contextWindow ?? 0;
+  if (window <= 0) {
+    return { tokens, fits: true, textFits: true };
+  }
+  return {
+    tokens,
+    fits: tokens <= window,
+    textFits: textTokens + REMOTE_COMPACTION_REQUEST_OVERHEAD_TOKENS <= window,
+  };
+}

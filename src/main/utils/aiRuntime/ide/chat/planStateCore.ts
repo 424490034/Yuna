@@ -1,116 +1,99 @@
 /**
- * planStateCore — 计划模式状态机纯核心。
+ * 计划模式状态
  *
- * 阶段流转：草稿 → 待审批 → 已批准 → 执行中 → 已完成，待审批可驳回。
- * 非法迁移一律返回 ok=false 与原因，不抛异常，便于工具层直接转成错误文案。
+ * 口径：计划模式是一个**开关 + 计划文件路径 + 工作流 + 是否重入**的状态结构，
+ * 不是审批阶段机；审批语义由计划文件本身与批准解析（`planApprovalCore`）承担。
  */
 
-/** 计划阶段 */
-export type PlanPhase =
-  | 'draft'
-  | 'pending_approval'
-  | 'approved'
-  | 'executing'
-  | 'completed'
-  | 'rejected';
+/** 计划工作流 */
+export type PlanWorkflow = 'parallel' | 'iterative';
 
-/** 计划状态 */
-export interface PlanState {
-  /** 当前阶段 */
-  phase: PlanPhase;
-  /** 计划 id */
-  planId: string;
-  /** 最近更新时间 */
-  updatedAt: number;
-  /** 批准主体 */
-  approvedBy?: string;
+/** 计划模式状态 */
+export interface PlanModeState {
+  /** 是否处于计划模式 */
+  enabled: boolean;
+  /** 计划文件路径（`local://...` 或绝对路径） */
+  planFilePath: string;
+  /** 工作流（缺省按并行） */
+  workflow?: PlanWorkflow;
+  /** 是否为重入计划模式（继续既有计划） */
+  reentry?: boolean;
 }
 
-/** 迁移上下文 */
-export interface PlanTransitionContext {
-  /** 批准主体（进入已批准态时必填） */
-  approvedBy?: string;
-  /** 迁移时间戳 */
-  now?: number;
-}
-
-/** 迁移结果 */
-export interface PlanTransitionResult {
-  /** 是否迁移成功 */
-  ok: boolean;
-  /** 迁移后的状态（失败时为原状态） */
-  state: PlanState;
-  /** 失败原因 */
-  reason?: string;
-}
-
-/** 合法迁移表：key 为当前阶段，value 为允许迁移到的阶段 */
-const PLAN_TRANSITIONS: Record<PlanPhase, readonly PlanPhase[]> = {
-  draft: ['pending_approval'],
-  pending_approval: ['approved', 'rejected'],
-  approved: ['executing'],
-  executing: ['completed'],
-  completed: [],
-  rejected: [],
-};
-
-/** 全部阶段标识 */
-const PLAN_PHASES: readonly PlanPhase[] = [
-  'draft',
-  'pending_approval',
-  'approved',
-  'executing',
-  'completed',
-  'rejected',
-];
-
-/** 是否为合法阶段标识 */
-export function isPlanPhase(value: unknown): value is PlanPhase {
-  return typeof value === 'string' && PLAN_PHASES.includes(value as PlanPhase);
-}
-
-/** 创建计划状态：初始为草稿阶段 */
-export function createPlanState(planId: string, now: number = Date.now()): PlanState {
+/**
+ * 创建计划模式状态
+ *
+ * @param planFilePath 计划文件路径
+ * @param options 初始开关与工作流
+ * @returns 状态（纯值）
+ */
+export function createPlanModeState(
+  planFilePath: string,
+  options?: { enabled?: boolean; workflow?: PlanWorkflow; reentry?: boolean },
+): PlanModeState {
   return {
-    phase: 'draft',
-    planId,
-    updatedAt: now,
+    enabled: options?.enabled === true,
+    planFilePath,
+    ...(options?.workflow ? { workflow: options.workflow } : {}),
+    ...(options?.reentry === true ? { reentry: true } : {}),
   };
 }
 
 /**
- * 执行计划阶段迁移：
- * 非法迁移返回 ok=false 与原因并原样返回当前状态，不抛异常；
- * 进入已批准态时必须携带批准主体。
+ * 进入计划模式
+ *
+ * @param state 当前状态
+ * @param planFilePath 计划文件路径（缺省沿用既有路径）
+ * @returns 新状态
  */
-export function transitionPlan(
-  state: PlanState,
-  next: PlanPhase,
-  context: PlanTransitionContext = {},
-): PlanTransitionResult {
-  const allowed = PLAN_TRANSITIONS[state.phase] ?? [];
-  if (!allowed.includes(next)) {
-    return {
-      ok: false,
-      state,
-      reason: `计划阶段不允许从「${state.phase}」迁移到「${next}」`,
-    };
-  }
-  const approvedBy = context.approvedBy?.trim();
-  if (next === 'approved' && !approvedBy) {
-    return {
-      ok: false,
-      state,
-      reason: '批准计划必须指定批准主体',
-    };
-  }
+export function enterPlanMode(state: PlanModeState, planFilePath?: string): PlanModeState {
   return {
-    ok: true,
-    state: {
-      phase: next,
-      planId: state.planId,
-      updatedAt: context.now ?? Date.now(),
-      approvedBy: next === 'approved' ? approvedBy : state.approvedBy,
-    },
+    ...state,
+    enabled: true,
+    planFilePath: planFilePath ?? state.planFilePath,
   };
+}
+
+/**
+ * 退出计划模式
+ *
+ * @param state 当前状态
+ * @returns 新状态（保留计划路径，便于后续读取与交接）
+ */
+export function exitPlanMode(state: PlanModeState): PlanModeState {
+  const { reentry: _reentry, ...rest } = state;
+  return { ...rest, enabled: false };
+}
+
+/**
+ * 设置计划工作流
+ *
+ * @param state 当前状态
+ * @param workflow 工作流
+ * @returns 新状态
+ */
+export function setPlanWorkflow(state: PlanModeState, workflow: PlanWorkflow): PlanModeState {
+  return { ...state, workflow };
+}
+
+/**
+ * 标记重入
+ *
+ * @param state 当前状态
+ * @param reentry 是否重入
+ * @returns 新状态
+ */
+export function setPlanReentry(state: PlanModeState, reentry: boolean): PlanModeState {
+  const { reentry: _existing, ...rest } = state;
+  return reentry ? { ...rest, reentry: true } : rest;
+}
+
+/**
+ * 判定是否处于计划模式
+ *
+ * @param state 计划状态
+ * @returns 是否启用
+ */
+export function isPlanModeEnabled(state: PlanModeState): boolean {
+  return state.enabled === true;
 }

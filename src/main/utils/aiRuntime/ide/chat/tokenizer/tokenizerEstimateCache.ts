@@ -22,8 +22,21 @@ const cache = new Map<string, EstimateCacheEntry>();
 /** 缓存容量上限（超出按插入顺序淘汰最早条目） */
 const MAX_CACHE_ENTRIES = 512;
 
+/** 单段文本缓存上限（超过不入缓存，避免大段流式文本驱逐可复用短片段） */
+export const ESTIMATE_CACHE_MAX_TEXT_LENGTH = 16 * 1024;
+
 /** 全局版本号（配置变更时自增，整表失效） */
 let cacheVersion = 1;
+
+/** 判定文本片段是否适合入缓存 */
+function isCacheableTexts(texts: readonly string[]): boolean {
+  for (const text of texts) {
+    if (text.length > ESTIMATE_CACHE_MAX_TEXT_LENGTH) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** 内容指纹（长度 + 滚动哈希，避免整段文本驻留为键） */
 export function fingerprintText(text: string): string {
@@ -56,6 +69,9 @@ export function readEstimateCache(
   level: string,
   texts: readonly string[],
 ): number | undefined {
+  if (!isCacheableTexts(texts)) {
+    return undefined;
+  }
   const key = buildCacheKey(modelId, level, texts);
   const entry = cache.get(key);
   if (!entry || entry.version !== cacheVersion) {
@@ -78,6 +94,9 @@ export function writeEstimateCache(
   texts: readonly string[],
   tokens: number,
 ): void {
+  if (!isCacheableTexts(texts)) {
+    return;
+  }
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next();
     if (!oldest.done) {

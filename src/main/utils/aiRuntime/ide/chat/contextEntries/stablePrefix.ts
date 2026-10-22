@@ -198,3 +198,71 @@ export function computeStablePrefix(input: StablePrefixInput): StablePrefix {
 export function isSameStablePrefix(a: StablePrefix, b: StablePrefix): boolean {
   return a.fingerprint === b.fingerprint && a.bytes === b.bytes;
 }
+
+// ─── 前缀快照容器（首次构建冻结、显式失效、版本号） ───
+
+/** 前缀来源（每次 build 时读取的最新内容） */
+export interface StablePrefixSource {
+  /** 系统提示词 */
+  system?: string;
+  /** 工具集（顺序无关） */
+  tools?: unknown[];
+  /** 工具集修订号 */
+  toolsRevision?: string;
+}
+
+/**
+ * 稳定前缀容器
+ *
+ * 口径：
+ * - 首次 `build()` 冻结快照，后续 `build()` 复用同一字节序列（除非内容指纹变化或显式 `invalidate()`）；
+ * - `build()` 返回本次是否**实际变化**（变为 true 意味着前缀缓存即将失效）；
+ * - `invalidate()` 清空快照并递增版本号（工具重连 / 配置热更后调用）。
+ */
+export class StablePrefixCache {
+  /** 当前快照 */
+  #snapshot: StablePrefix | null = null;
+  /** 版本号（每次失效自增） */
+  #version = 0;
+
+  /** 当前指纹（未构建时为占位） */
+  get fingerprint(): string {
+    return this.#snapshot?.fingerprint ?? '<unbuilt>';
+  }
+
+  /** 当前版本号 */
+  get version(): number {
+    return this.#version;
+  }
+
+  /** 是否已构建 */
+  get built(): boolean {
+    return this.#snapshot !== null;
+  }
+
+  /**
+   * 构建（或复用）前缀快照
+   *
+   * @param source 最新前缀来源
+   * @returns 本次是否发生了变化（true = 缓存即将失效）
+   */
+  build(source: StablePrefixSource): boolean {
+    const next = computeStablePrefix(source);
+    if (this.#snapshot && isSameStablePrefix(this.#snapshot, next)) {
+      return false;
+    }
+    this.#snapshot = next;
+    return true;
+  }
+
+  /** 读取当前快照（未构建时返回 null） */
+  read(): StablePrefix | null {
+    return this.#snapshot;
+  }
+
+  /** 显式失效（清空快照并递增版本号） */
+  invalidate(): void {
+    this.#snapshot = null;
+    this.#version += 1;
+  }
+}

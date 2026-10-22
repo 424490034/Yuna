@@ -122,3 +122,102 @@ function formatKind(kind: ContextSourceKind): string {
   };
   return names[kind];
 }
+
+// ─── 上下文占用分解与文本报告 ───
+
+/** 分解分类 */
+export interface ContextBreakdownCategory {
+  /** 分类名（展示用） */
+  label: string;
+  /** token 数 */
+  tokens: number;
+}
+
+/** 上下文占用分解 */
+export interface ContextBreakdown {
+  /** 上下文窗口 */
+  contextWindow: number;
+  /** 已用 token */
+  usedTokens: number;
+  /** 分类明细 */
+  categories: ContextBreakdownCategory[];
+  /** 自动压缩预留缓冲 */
+  autoCompactBufferTokens: number;
+  /** 剩余可用 */
+  freeTokens: number;
+}
+
+/**
+ * 计算上下文占用分解
+ *
+ * @param input 分解输入
+ * @returns 分解结果（剩余量不小于 0）
+ */
+export function computeContextBreakdown(input: {
+  contextWindow: number;
+  usedTokens: number;
+  categories: readonly ContextBreakdownCategory[];
+  autoCompactBufferTokens?: number;
+}): ContextBreakdown {
+  const autoCompactBufferTokens = Math.max(0, input.autoCompactBufferTokens ?? 0);
+  const window = Math.max(0, input.contextWindow);
+  const freeTokens = Math.max(0, window - Math.max(0, input.usedTokens) - autoCompactBufferTokens);
+  return {
+    contextWindow: window,
+    usedTokens: Math.max(0, input.usedTokens),
+    categories: [...input.categories],
+    autoCompactBufferTokens,
+    freeTokens,
+  };
+}
+
+/** ASCII 进度条宽度 */
+const ASCII_BAR_WIDTH = 10;
+
+/**
+ * 渲染 ASCII 进度条
+ *
+ * @param fraction 占比（0~1，越界夹取）
+ * @param width 宽度
+ * @returns 形如 `█████░░░░░` 的字符串
+ */
+export function renderAsciiBar(fraction: number, width = ASCII_BAR_WIDTH): string {
+  const safeWidth = Math.max(1, Math.floor(width));
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+  const filled = Math.round(clamped * safeWidth);
+  return '█'.repeat(filled) + '░'.repeat(safeWidth - filled);
+}
+
+/**
+ * 构建上下文报告文本
+ *
+ * 口径：窗口 + 分类条 + 自动压缩缓冲 + 剩余；无模型或窗口为 0 时给出不可用说明。
+ *
+ * @param breakdown 占用分解（null 表示不可用）
+ * @returns 多行报告文本
+ */
+export function buildContextReportText(breakdown: ContextBreakdown | null): string {
+  if (!breakdown || breakdown.contextWindow <= 0) {
+    return 'Context usage is unavailable: no model is selected for this session.';
+  }
+  const usedPct = Math.round((breakdown.usedTokens / breakdown.contextWindow) * 100);
+  const lines = [`Context window: ${breakdown.contextWindow} tokens (${usedPct}% used)`];
+  for (const category of breakdown.categories) {
+    if (category.tokens <= 0) {
+      continue;
+    }
+    const fraction = category.tokens / breakdown.contextWindow;
+    lines.push(`  ${category.label.padEnd(16)} ${renderAsciiBar(fraction)}  ${category.tokens} tokens`);
+  }
+  if (breakdown.autoCompactBufferTokens > 0) {
+    const fraction = breakdown.autoCompactBufferTokens / breakdown.contextWindow;
+    lines.push(
+      `  ${'Auto-compact buf'.padEnd(16)} ${renderAsciiBar(fraction)}  ${breakdown.autoCompactBufferTokens} tokens`,
+    );
+  }
+  if (breakdown.freeTokens > 0) {
+    const fraction = breakdown.freeTokens / breakdown.contextWindow;
+    lines.push(`  ${'Free'.padEnd(16)} ${renderAsciiBar(fraction)}  ${breakdown.freeTokens} tokens`);
+  }
+  return lines.join('\n');
+}

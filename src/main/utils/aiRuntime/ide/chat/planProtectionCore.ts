@@ -1,91 +1,56 @@
 /**
- * planProtectionCore — 计划执行期保护纯核心。
+ * 计划读取保护（压缩保护匹配器）
  *
- * 计划进入执行态后，任何改写计划的工具调用一律拦截；
- * 其余阶段按阶段语义放行：草稿/待审批可编辑草稿，已批准可撤销批准。
+ * 口径：
+ * - 计划模式下代理会反复读取计划文件；压缩/裁剪时**不得**把这些读取结果裁掉，
+ *   否则代理会丢失当前计划（与技能读取保护同款思路）；
+ * - 匹配同时覆盖规范别名（`local://PLAN.md`）与会话当前计划路径；
+ * - 计划路径按匹配时求值，批准后立即生效。
  */
 
-import type { PlanState } from './planStateCore';
+/** 计划规范别名 */
+export const LOCAL_PLAN_ALIAS = 'local://PLAN.md';
 
-/** 计划改写动作类型 */
-export type PlanMutationKind =
-  | 'edit_draft'
-  | 'submit_draft'
-  | 'revoke_approval'
-  | 'rewrite_plan'
-  | 'none';
-
-/** 计划改写描述 */
-export interface PlanMutation {
-  /** 动作类型 */
-  kind: PlanMutationKind;
-  /** 触发改写的工具名 */
-  toolName?: string;
-  /** 改写指向的计划 id（缺省视为当前计划） */
-  planId?: string;
-}
-
-/** 守卫结论 */
-export interface PlanGuardResult {
-  /** 是否放行 */
-  allowed: boolean;
-  /** 拦截原因 */
-  reason?: string;
-}
-
-/** 会改动计划内容的动作 */
-const PLAN_CONTENT_MUTATIONS: readonly PlanMutationKind[] = [
-  'edit_draft',
-  'submit_draft',
-  'rewrite_plan',
-];
-
-/** 工具名 → 动作类型映射 */
-const MUTATION_TOOL_KINDS: Record<string, PlanMutationKind> = {
-  plan_submit_draft: 'submit_draft',
-  submit_plan_draft: 'submit_draft',
-  plan_edit_draft: 'edit_draft',
-  edit_plan_draft: 'edit_draft',
-  plan_update_draft: 'edit_draft',
-  plan_revoke_approval: 'revoke_approval',
-  revoke_plan_approval: 'revoke_approval',
-  plan_rewrite: 'rewrite_plan',
-  rewrite_plan: 'rewrite_plan',
-  plan_write: 'rewrite_plan',
-};
-
-/** 按工具名判定计划改写动作类型 */
-export function classifyPlanMutation(toolName: string): PlanMutationKind {
-  return MUTATION_TOOL_KINDS[toolName.trim().toLowerCase()] ?? 'none';
+/**
+ * 归一化内部 URL（忽略 `local:/` 与 `local://` 拼写差异）
+ *
+ * @param url 内部 URL
+ * @returns 归一化结果
+ */
+export function normalizeInternalUrl(url: string): string {
+  return url.trim().replace(/^([a-z][a-z0-9+.-]*):\/*/i, '$1://');
 }
 
 /**
- * 计划改写守卫：
- * 执行态拒绝一切计划改写；终态（已完成/已驳回）同样拒绝；
- * 已批准态允许撤销批准，但改写内容需先撤销批准；
- * 草稿与待审批态允许编辑草稿。
+ * 判定一次读取是否指向计划文件
+ *
+ * @param readPath 读取路径（可能带选择器 `:1-50` / `:raw`）
+ * @param planTarget 计划路径
+ * @returns 是否命中
  */
-export function guardPlanMutation(state: PlanState, mutation: PlanMutation): PlanGuardResult {
-  if (mutation.kind === 'none') {
-    return { allowed: true };
-  }
-  if (mutation.planId && mutation.planId !== state.planId) {
-    return { allowed: true };
-  }
-  if (state.phase === 'executing') {
-    return { allowed: false, reason: '计划处于执行阶段，禁止工具改写计划' };
-  }
-  if (state.phase === 'completed' || state.phase === 'rejected') {
-    return { allowed: false, reason: `计划已处于「${state.phase}」终态，禁止改写计划` };
-  }
-  if (mutation.kind === 'revoke_approval') {
-    if (state.phase === 'approved') {
-      return { allowed: true };
+export function readTargetsPlan(readPath: string, planTarget: string): boolean {
+  const read = normalizeInternalUrl(readPath);
+  const target = normalizeInternalUrl(planTarget);
+  return read === target || read.startsWith(`${target}:`);
+}
+
+/**
+ * 创建计划读取保护匹配器
+ *
+ * @param getPlanReferencePath 计划路径取值器（批准后即时生效）
+ * @returns 匹配器：命中时返回 true（受保护，不参与裁剪）
+ */
+export function createPlanReadMatcher(
+  getPlanReferencePath: () => string,
+): (readPath: string) => boolean {
+  return (readPath: string): boolean => {
+    if (!readPath) {
+      return false;
     }
-    return { allowed: false, reason: '计划尚未批准，无需撤销批准' };
-  }
-  if (PLAN_CONTENT_MUTATIONS.includes(mutation.kind) && state.phase === 'approved') {
-    return { allowed: false, reason: '计划已批准，改写前需先撤销批准' };
-  }
-  return { allowed: true };
+    if (readTargetsPlan(readPath, LOCAL_PLAN_ALIAS)) {
+      return true;
+    }
+    const planPath = getPlanReferencePath();
+    return planPath.length > 0 && readTargetsPlan(readPath, planPath);
+  };
 }
