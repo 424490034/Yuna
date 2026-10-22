@@ -1,12 +1,12 @@
 /**
  * ServiceListPanel — 常驻服务列表视图。
  *
- * 列出当前工作区内的常驻服务（开发服务器 / 监听器 / 预览服务）：
- * 名称、状态、生命周期模式、就绪信息，并提供「读日志 / 停止 / 重启」动作。
- * 数据经 nodeServer 的常驻服务 RPC 通道获取；守护进程不可用时展示明确原因。
+ * 列出当前会话的常驻服务（名称、状态、生命周期模式、就绪信息），并提供「读日志 / 停止 / 重启」动作；
+ * 数据经 nodeServer 的常驻服务 RPC 通道获取；呈现走工作区主题体系（ref-service-list* class + --void-* 令牌）。
+ * 面板是会话私有视图：会话切换时复位上一会话的条目 / 日志 / 错误与在途状态。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import {
 	buildServiceBody,
@@ -15,48 +15,23 @@ import {
 	useRestartService,
 	useStopService,
 	type ServiceListItemView,
+	type ServiceListResponse,
 } from '../../apis/service';
-import {
-	ServiceActionButton,
-	ServiceActions,
-	ServiceErrorText,
-	ServiceListEmpty,
-	ServiceListHeader,
-	ServiceListItem,
-	ServiceListRoot,
-	ServiceMeta,
-	ServiceName,
-	ServiceStateDot,
-} from './serviceList.styles';
+import { ServiceListItemRow, type ServiceActionKind, type ServiceBusyMap } from './ServiceListItemRow';
 
 /** 列表刷新间隔（毫秒） */
 const REFRESH_INTERVAL_MS = 5000;
 
-/** 状态到色调的映射 */
-function toneOf(service: ServiceListItemView): 'running' | 'ready' | 'stopped' | 'failed' {
-	if (service.state === 'failed') {
-		return 'failed';
-	}
-	if (service.state === 'ready') {
-		return 'ready';
-	}
-	if (service.state === 'running' || service.state === 'starting') {
-		return 'running';
-	}
-	return 'stopped';
-}
-
-/** 运行时长文案（秒 → 人类可读） */
-function formatUptime(startedAt: number, now: number): string {
-	const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-	if (seconds < 60) {
-		return `${seconds}s`;
-	}
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) {
-		return `${minutes}m`;
-	}
-	return `${Math.floor(minutes / 60)}h`;
+/** 动作执行入参 */
+interface ActionInput {
+	/** 目标服务名 */
+	name: string;
+	/** 动作类型 */
+	action: ServiceActionKind;
+	/** 发起请求 */
+	send: () => Promise<{ data: ServiceListResponse } | undefined>;
+	/** 结果落地 */
+	apply: (data: ServiceListResponse | undefined) => void;
 }
 
 /** 常驻服务列表视图 */
@@ -68,10 +43,17 @@ export function ServiceListPanel({ threadId }: { threadId?: string }) {
 	const [, restartRequest] = useRestartService();
 	const [services, setServices] = useState<ServiceListItemView[]>([]);
 	const [error, setError] = useState<string | null>(null);
-	const [busyName, setBusyName] = useState<string | null>(null);
+	/** 在途动作（按服务名索引：不同服务的并发动作互不覆盖） */
+	const [busy, setBusy] = useState<ServiceBusyMap>({});
 	const [logText, setLogText] = useState<string | null>(null);
-	const [now, setNow] = useState(() => Date.now());
+	/** 动作状态播报文本（供读屏用户感知请求在途与结束） */
+	const [statusText, setStatusText] = useState('');
 	const [enabled, setEnabled] = useState<boolean | null>(null);
+	/** 在途服务名集合（同步镜像：拦截同一服务的重复触发） */
+	const pendingRef = useRef(new Set<string>());
+	/** 当前会话标识（用于丢弃会话切换前返回的在途响应） */
+	const threadRef = useRef(threadId);
+	threadRef.current = threadId;
 
 	/** 查询能力开关（关闭时不展示本视图） */
 	const loadCapability = useCallback(async () => {
@@ -88,167 +70,179 @@ export function ServiceListPanel({ threadId }: { threadId?: string }) {
 		void loadCapability();
 	}, [loadCapability]);
 
-	/** 拉取服务列表 */
+	/** 会话切换时复位面板状态（条目 / 日志 / 错误 / 在途动作 / 播报文本） */
+	useEffect(() => {
+		setServices([]);
+		setLogText(null);
+		setError(null);
+		setBusy({});
+		setStatusText('');
+		pendingRef.current.clear();
+	}, [threadId]);
+
+	/** 拉取服务列表（列举失败时清空条目，避免残留上一轮结果） */
 	const refresh = useCallback(async () => {
+		const requestThread = threadId;
 		try {
-			const response = await listRequest({
-				data: buildServiceBody('services:list', threadId ? [threadId] : []),
-			});
+			const response = await listRequest({ data: buildServiceBody('services:list', threadId ? [threadId] : []) });
 			const data = response?.data;
-			if (data?.ok) {
-				setServices(data.services ?? []);
-				setError(null);
-			} else {
-				setError(data?.error ?? t('services.unavailable'));
+			if (threadRef.current !== requestThread) {
+				return;
 			}
+			setServices(data?.ok ? data.services ?? [] : []);
+			setError(data?.ok ? null : (data?.error ?? t('services.unavailable')));
 		} catch {
+			if (threadRef.current !== requestThread) {
+				return;
+			}
+			setServices([]);
 			setError(t('services.unavailable'));
 		}
 	}, [listRequest, t, threadId]);
 
+	/** 面板可见时轮询服务列表 */
 	useEffect(() => {
 		if (enabled !== true) {
 			return;
 		}
 		void refresh();
-		const timer = setInterval(() => {
-			void refresh();
-		}, REFRESH_INTERVAL_MS);
+		const timer = setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
 		return () => clearInterval(timer);
 	}, [refresh, enabled]);
 
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, []);
-
-	/** 读取服务日志 */
-	const handleReadLogs = useCallback(
-		async (name: string) => {
-			setBusyName(name);
-			try {
-				const response = await logsRequest({
-					data: buildServiceBody('services:logs', [name, 200, ...(threadId ? [threadId] : [])]),
-				});
-				const data = response?.data;
-				setLogText(data?.ok ? data.text ?? '' : (data?.error ?? t('services.unavailable')));
-			} catch {
-				setLogText(t('services.unavailable'));
-			} finally {
-				setBusyName(null);
-			}
+	/** 播报动作状态（供读屏用户感知请求在途与结束） */
+	const announce = useCallback(
+		(action: ServiceActionKind, name: string, phase: 'running' | 'done') => {
+			setStatusText(t(`services.action.${action}.${phase}`, { name }));
 		},
-		[logsRequest, t, threadId],
+		[t],
 	);
 
-	/** 停止服务 */
-	const handleStop = useCallback(
-		async (name: string) => {
-			setBusyName(name);
+	/** 执行一次服务动作（统一处理在途标记、状态播报与结果落地） */
+	const runAction = useCallback(
+		async (input: ActionInput): Promise<void> => {
+			const { name, action, send, apply } = input;
+			if (pendingRef.current.has(name)) {
+				return;
+			}
+			pendingRef.current.add(name);
+			setBusy((prev) => ({ ...prev, [name]: action }));
+			announce(action, name, 'running');
 			try {
-				const response = await stopRequest({
-					data: buildServiceBody('services:stop', [name, ...(threadId ? [threadId] : [])]),
-				});
-				const data = response?.data;
-				if (!data?.ok) {
-					setError(data?.error ?? t('services.unavailable'));
-				} else {
-					setError(null);
-				}
+				apply((await send())?.data);
 			} catch {
-				setError(t('services.unavailable'));
+				apply(undefined);
 			} finally {
-				setBusyName(null);
+				pendingRef.current.delete(name);
+				setBusy((prev) => {
+					const next = { ...prev };
+					delete next[name];
+					return next;
+				});
+				announce(action, name, 'done');
+			}
+		},
+		[announce],
+	);
+
+	/** 各动作的请求发起器（参数位次与 nodeServer 侧约定一致） */
+	const requestByAction = useMemo(
+		() => ({
+			logs: (name: string) => logsRequest({ data: buildServiceBody('services:logs', [name, 200, ...(threadId ? [threadId] : [])]) }),
+			stop: (name: string) => stopRequest({ data: buildServiceBody('services:stop', [name, ...(threadId ? [threadId] : [])]) }),
+			restart: (name: string) => restartRequest({ data: buildServiceBody('services:restart', [name, ...(threadId ? [threadId] : [])]) }),
+		}),
+		[logsRequest, restartRequest, stopRequest, threadId],
+	);
+
+	/** 执行服务动作（读日志 / 停止 / 重启） */
+	const handleAction = useCallback(
+		async (action: ServiceActionKind, name: string): Promise<void> => {
+			if (action === 'logs') {
+				setLogText(null);
+			}
+			await runAction({
+				name,
+				action,
+				send: () => requestByAction[action](name),
+				apply: (data) => {
+					if (action === 'logs') {
+						setLogText(data?.ok ? data.text ?? '' : (data?.error ?? t('services.unavailable')));
+						return;
+					}
+					setError(data?.ok ? null : (data?.error ?? t('services.unavailable')));
+				},
+			});
+			if (action !== 'logs') {
 				await refresh();
 			}
 		},
-		[stopRequest, refresh, t, threadId],
+		[refresh, requestByAction, runAction, t],
 	);
 
-	/** 重启服务 */
-	const handleRestart = useCallback(
-		async (name: string) => {
-			setBusyName(name);
-			try {
-				const response = await restartRequest({
-					data: buildServiceBody('services:restart', [name, ...(threadId ? [threadId] : [])]),
-				});
-				const data = response?.data;
-				if (!data?.ok) {
-					setError(data?.error ?? t('services.unavailable'));
-				} else {
-					setError(null);
-				}
-			} catch {
-				setError(t('services.unavailable'));
-			} finally {
-				setBusyName(null);
-				await refresh();
-			}
-		},
-		[restartRequest, refresh, t, threadId],
-	);
+	/** 读日志 */
+	const handleReadLogs = useCallback((name: string) => handleAction('logs', name), [handleAction]);
+	/** 重启 */
+	const handleRestart = useCallback((name: string) => handleAction('restart', name), [handleAction]);
+	/** 停止 */
+	const handleStop = useCallback((name: string) => handleAction('stop', name), [handleAction]);
 
-	/** 服务条目列表 */
-	const items = useMemo(
-		() =>
-			services.map((service) => (
-				<ServiceListItem key={service.name} data-service-name={service.name}>
-					<ServiceStateDot data-tone={toneOf(service)} />
-					<ServiceName title={service.name}>{service.name}</ServiceName>
-					<ServiceMeta>
-						{service.state} · {service.mode} · {formatUptime(service.startedAt, now)}
-						{service.pid ? ` · pid ${service.pid}` : ''}
-					</ServiceMeta>
-					<ServiceActions>
-						<ServiceActionButton
-							type="button"
-							disabled={busyName === service.name}
-							onClick={() => void handleReadLogs(service.name)}
-						>
-							{t('services.action.logs')}
-						</ServiceActionButton>
-						<ServiceActionButton
-							type="button"
-							disabled={busyName === service.name}
-							onClick={() => void handleRestart(service.name)}
-						>
-							{t('services.action.restart')}
-						</ServiceActionButton>
-						<ServiceActionButton
-							type="button"
-							disabled={busyName === service.name}
-							onClick={() => void handleStop(service.name)}
-						>
-							{t('services.action.stop')}
-						</ServiceActionButton>
-					</ServiceActions>
-				</ServiceListItem>
-			)),
-		[services, busyName, now, handleReadLogs, handleRestart, handleStop, t],
-	);
+	/** 服务条目列表（运行时长按分钟级呈现，随列表刷新更新） */
+	const items = useMemo(() => {
+		const now = Date.now();
+		return services.map((service) => (
+			<ServiceListItemRow
+				key={service.name}
+				t={t}
+				service={service}
+				now={now}
+				busyAction={busy[service.name] ?? null}
+				onReadLogs={handleReadLogs}
+				onRestart={handleRestart}
+				onStop={handleStop}
+			/>
+		));
+	}, [services, busy, t, handleReadLogs, handleRestart, handleStop]);
 
 	if (enabled !== true) {
 		return null;
 	}
 
 	return (
-		<ServiceListRoot data-testid="service-list-panel">
-			<ServiceListHeader>
+		<div className="ref-service-list" data-testid="service-list-panel">
+			<div className="ref-service-list-head">
 				<span>{t('services.title')}</span>
-			</ServiceListHeader>
-			{error ? <ServiceErrorText data-testid="service-list-error">{error}</ServiceErrorText> : null}
+			</div>
+			{error ? <div className="ref-service-list-error" data-testid="service-list-error">{error}</div> : null}
 			{services.length === 0 && !error ? (
-				<ServiceListEmpty data-testid="service-list-empty">{t('services.empty')}</ServiceListEmpty>
+				<div className="ref-service-list-empty" data-testid="service-list-empty">
+					{t('services.empty')}
+				</div>
 			) : null}
 			{items}
 			{logText !== null ? (
-				<ServiceListEmpty data-testid="service-list-logs">
-					{logText || t('services.noOutput')}
-				</ServiceListEmpty>
+				<div className="ref-service-list-empty" data-kind="logs" data-testid="service-list-logs">{logText || t('services.noOutput')}</div>
 			) : null}
-		</ServiceListRoot>
+			<div className="ref-service-list-status" role="status" aria-live="polite" data-testid="service-list-status">
+				{statusText}
+			</div>
+		</div>
 	);
+}
+
+type ServiceListMountProps = {
+	/** 是否存在对话（无对话的新会话不展示常驻服务面板） */
+	hasConversation: boolean;
+	/** 会话线程标识（透传给列举请求） */
+	threadId?: string;
+};
+
+/** 常驻服务面板的挂载位：仅在存在对话的会话渲染 */
+export function ServiceListMount({ hasConversation, threadId }: ServiceListMountProps) {
+	if (!hasConversation) {
+		return null;
+	}
+	return <ServiceListPanel threadId={threadId} />;
 }
 
 export default ServiceListPanel;

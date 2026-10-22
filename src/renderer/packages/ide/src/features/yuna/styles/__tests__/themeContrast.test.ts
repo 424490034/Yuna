@@ -167,6 +167,12 @@ const TARGET_CLASSES = [
 	'ref-scm-badge--a',
 	'ref-scm-badge--d',
 	'ref-scm-graph-ref--head',
+	'ref-service-list',
+	'ref-service-list-error',
+	'ref-service-list-meta',
+	'ref-service-list-btn',
+	'ref-service-list-empty',
+	'ref-service-list-status',
 ];
 
 /** 根主题规则（token 来源）：选择器以 :root 开头 */
@@ -243,14 +249,14 @@ function parseLiteral(value: string): Rgba | null {
 	return null;
 }
 
-/** 展开 var() 引用为字面量（递归） */
+/** 展开 var() 引用为字面量（递归，支持带回退值的 var(--name, fallback)） */
 function expandVars(value: string, ctx: ThemeCtx, depth = 0): string {
 	if (depth > 8) return value;
-	const m = /var\(\s*(--[a-z0-9-]+)\s*\)/i.exec(value);
+	const m = /var\(\s*(--[a-z0-9-]+)\s*(?:,\s*([^()]*?)\s*)?\)/i.exec(value);
 	if (!m) return value;
 	const tokenValue = resolveTokenDecl(m[1], { ...ctx, classes: [], hover: false });
-	if (!tokenValue) return value;
-	return expandVars(value.replace(m[0], tokenValue), ctx, depth + 1);
+	const replacement = tokenValue ?? (m[2] ?? '');
+	return expandVars(value.replace(m[0], replacement), ctx, depth + 1);
 }
 
 /** 求值颜色表达式（支持 var() 与 color-mix(in srgb, ...)） */
@@ -321,6 +327,38 @@ function pickColors(theme: ThemeCtx, className: string, hover: boolean) {
 	return { colorDecl, bgDecl, color, background };
 }
 
+/**
+ * 常驻服务面板控件的对比度用例。
+ *
+ * chain 描述背景承载链（由内到外）：控件自身 → 条目 → 面板 → 画布。
+ */
+const SERVICE_LIST_CASES = [
+	{ className: 'ref-service-list-error', name: '错误提示', chain: ['ref-service-list'] },
+	{ className: 'ref-service-list-empty', name: '空态文案', chain: ['ref-service-list'] },
+	{ className: 'ref-service-list-status', name: '状态播报', chain: ['ref-service-list'] },
+	{ className: 'ref-service-list-meta', name: '元信息', chain: ['ref-service-list-item', 'ref-service-list'] },
+	{ className: 'ref-service-list-btn', name: '动作按钮', chain: ['ref-service-list-item', 'ref-service-list'] },
+];
+
+/** 求控件在主题下的有效背景（承载链逐层合成到画布底色） */
+function resolveEffectiveBackground(theme: ThemeCtx, className: string, chain: string[]): Rgba {
+	const canvas =
+		resolveColor(resolveTokenDecl('--void-bg-0', theme) ?? '', theme) ?? { r: 0, g: 0, b: 0, a: 1 };
+	let bg = canvas;
+	for (const ancestor of [...chain].reverse()) {
+		const ctx: ThemeCtx = { ...theme, classes: [ancestor], hover: false };
+		const decl = resolveDecl('background', ctx) ?? resolveDecl('background-color', ctx);
+		const color = decl ? resolveColor(decl, ctx) : null;
+		if (color) {
+			bg = composite(color, bg);
+		}
+	}
+	const ownCtx: ThemeCtx = { ...theme, classes: [className], hover: false };
+	const ownDecl = resolveDecl('background', ownCtx) ?? resolveDecl('background-color', ownCtx);
+	const own = ownDecl ? resolveColor(ownDecl, ownCtx) : null;
+	return own ? composite(own, bg) : bg;
+}
+
 describe('主题配色对比度守卫', () => {
 	const buttonCases = [
 		{ className: 'ref-extcfg-array-add', name: '加号按钮' },
@@ -374,5 +412,28 @@ describe('主题配色对比度守卫', () => {
 			}
 		}
 		expect(offenders).toEqual([]);
+	});
+
+	it('常驻服务面板控件在四组主题下均达 WCAG AA（≥4.5:1）', () => {
+		const problems: string[] = [];
+		for (const theme of THEMES) {
+			for (const item of SERVICE_LIST_CASES) {
+				const ctx: ThemeCtx = { ...theme, classes: [item.className], hover: false };
+				const colorDecl = resolveDecl('color', ctx);
+				const color = colorDecl ? resolveColor(colorDecl, ctx) : null;
+				const background = resolveEffectiveBackground(theme, item.className, item.chain);
+				if (!color) {
+					problems.push(`${theme.label} ${item.name}: 无法解析文字颜色`);
+					continue;
+				}
+				const ratio = contrast(color, background);
+				if (ratio < 4.5) {
+					problems.push(
+						`${theme.label} ${item.name}: 对比度 ${ratio.toFixed(2)} < 4.5（文字 ${JSON.stringify(color)} / 底 ${JSON.stringify(background)}）`,
+					);
+				}
+			}
+		}
+		expect(problems).toEqual([]);
 	});
 });
