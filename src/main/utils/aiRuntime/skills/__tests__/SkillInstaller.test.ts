@@ -54,8 +54,24 @@ describe('SkillInstaller', () => {
       expect(fs.existsSync(path.join(destDir, 'sub', 'helper.js'))).toBe(true);
     });
 
-    it('目标已存在时备份后拷贝', async () => {
+    it('清单名称非法时拒绝安装', async () => {
+      fs.writeFileSync(path.join(srcDir, 'SKILL.md'), '---\nname: Bad Name!\n---\nBody');
       destDir = makeTempDir('dest');
+      await expect(installer.install(srcDir, destDir)).rejects.toThrow('技能清单校验失败');
+      expect(fs.readdirSync(destDir)).toHaveLength(0);
+    });
+
+    it('清单名称含连字符与下划线时允许安装', async () => {
+      fs.writeFileSync(
+        path.join(srcDir, 'SKILL.md'),
+        '---\nname: my-skill_1\nversion: 1.2.3\n---\nBody',
+      );
+      destDir = makeTempDir('dest');
+      await expect(installer.install(srcDir, destDir)).resolves.toBeUndefined();
+      expect(fs.existsSync(path.join(destDir, 'SKILL.md'))).toBe(true);
+    });
+
+    it('目标已存在时备份后拷贝', async () => {      destDir = makeTempDir('dest');
       fs.writeFileSync(path.join(destDir, 'existing.txt'), 'old');
 
       await installer.install(srcDir, destDir);

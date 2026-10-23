@@ -7,6 +7,9 @@ import * as crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { aiLogger } from '../../logger';
 import { computeDirectorySri, type SkillDirectoryEntry } from './skillIntegrityCore';
+// info 安装前清单校验（名称/版本/入口合法性）
+import { validateSkillManifest } from '../ide/skills/skillPackageCore';
+import { parseSkillMdFile } from './SkillMetadataParser';
 
 // info Skills 存储根目录
 export const SKILLS_STORAGE_DIR = path.join(
@@ -36,9 +39,40 @@ export function sanitizeFolderName(name: string): string {
 }
 
 export class SkillInstaller {
+  /**
+   * 安装前校验 SKILL.md 清单
+   *
+   * 缺失 SKILL.md 时保持历史宽松行为（由调用方决定是否可安装）。
+   */
+  private assertManifest(sourceDir: string): void {
+    const skillMdPath = this.findSkillMd(sourceDir);
+    if (!skillMdPath) {
+      return;
+    }
+    const metadata = parseSkillMdFile(skillMdPath);
+    const name =
+      metadata?.name && metadata.name !== 'unknown'
+        ? metadata.name
+        : path.basename(sourceDir);
+    const validation = validateSkillManifest({
+      name,
+      ...(metadata?.version ? { version: metadata.version } : {}),
+      ...(metadata?.description ? { description: metadata.description } : {}),
+      entry: 'SKILL.md',
+    });
+    if (!validation.ok) {
+      throw new Error(`技能清单校验失败: ${validation.errors.join('; ')}`);
+    }
+    for (const warning of validation.warnings) {
+      aiLogger.warn(`[SkillInstaller] ${warning}`);
+    }
+  }
+
   // info 安装：拷贝源目录到目标路径，带备份回滚
   async install(sourceDir: string, destPath: string): Promise<void> {
     if (path.resolve(sourceDir) === path.resolve(destPath)) return;
+    // info 先校验清单，避免把非法技能写入托管目录
+    this.assertManifest(sourceDir);
 
     const backupPath = `${destPath}.bak`;
     let hasBackup = false;
