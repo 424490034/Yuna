@@ -26,6 +26,36 @@ export interface ModelCapabilities {
   supportsTopK?: boolean;
   // info 最大输出 token 数（默认取 contextWindow 的合理比例）
   maxOutputTokens?: number;
+  // info 历史 assistant 消息含 tool_calls 时必须回传 reasoning_content（DeepSeek 思考模式强校验）
+  requiresReasoningContentForToolCalls?: boolean;
+  // info 请求带 tools 时，所有历史 assistant 消息都必须回传 reasoning_content（DeepSeek V4 思考默认开启）
+  requiresReasoningContentForAllAssistantTurns?: boolean;
+  /**
+   * info reasoning_content 缺失时的补齐文本；「字段存在」即代表允许补齐（不声明则绝不伪造）。
+   * info 空串即可满足 DeepSeek 的「键必须存在」校验，故默认用空串而非占位正文。
+   */
+  syntheticReasoningContentFallback?: string;
+  /**
+   * info 软性回放：provider 接受但不强求 reasoning_content（有真实思考则回传，作为续写提示；缺失时不合成占位）。
+   * info Kimi / OpenRouter 托管推理模型适用——这类端点不校验历史思考，但带上原文有助于多轮延续。
+   */
+  replayReasoningContentWhenAvailable?: boolean;
+  /**
+   * info 声明端点支持返回思考密文（Responses API include: reasoning.encrypted_content）：
+   * info 未知端点不认该枚举会整体 400，故仅官方/已验证端点声明；声明后回放链路才有密文可用；
+   * info 同时门控 Responses 请求侧思考项回放（端点不认识 reasoning 输入项时绝不回放）。
+   */
+  requestsReasoningEncryptedContent?: boolean;
+  /**
+   * info 出口思考字段方言（如 'reasoning_content' / 'reasoning'）；
+   * info 个别端点以别的字段名收历史思考，缺省按 reasoning_content 处理。
+   */
+  reasoningContentField?: string;
+  /**
+   * info 历史思考按文本形态回传（并入正文定界包裹，不写思考字段）：
+   * info 该系端点不收思考字段，但历史思考作为上下文仍有价值。
+   */
+  requiresThinkingAsText?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）
@@ -245,33 +275,3 @@ export class AiRuntimeError extends Error {
     this.retryAfterMs = retryAfterMs;
   }
 }
-  // info 历史 assistant 消息含 tool_calls 时必须回传 reasoning_content（DeepSeek 思考模式强校验）
-  requiresReasoningContentForToolCalls?: boolean;
-  // info 请求带 tools 时，所有历史 assistant 消息都必须回传 reasoning_content（DeepSeek V4 思考默认开启）
-  requiresReasoningContentForAllAssistantTurns?: boolean;
-  /**
-   * info reasoning_content 缺失时的补齐文本；「字段存在」即代表允许补齐（不声明则绝不伪造）。
-   * info 空串即可满足 DeepSeek 的「键必须存在」校验，故默认用空串而非占位正文。
-   */
-  syntheticReasoningContentFallback?: string;
-  /**
-   * info 软性回放：provider 接受但不强求 reasoning_content（有真实思考则回传，作为续写提示；缺失时不合成占位）。
-   * info Kimi / OpenRouter 托管推理模型适用——这类端点不校验历史思考，但带上原文有助于多轮延续。
-   */
-  replayReasoningContentWhenAvailable?: boolean;
-  /**
-   * info 声明端点支持返回思考密文（Responses API include: reasoning.encrypted_content）：
-   * info 未知端点不认该枚举会整体 400，故仅官方/已验证端点声明；声明后回放链路才有密文可用；
-   * info 同时门控 Responses 请求侧思考项回放（端点不认识 reasoning 输入项时绝不回放）。
-   */
-  requestsReasoningEncryptedContent?: boolean;
-  /**
-   * info 出口思考字段方言（如 'reasoning_content' / 'reasoning'）；
-   * info 个别端点以别的字段名收历史思考，缺省按 reasoning_content 处理。
-   */
-  reasoningContentField?: string;
-  /**
-   * info 历史思考按文本形态回传（并入正文定界包裹，不写思考字段）：
-   * info 该系端点不收思考字段，但历史思考作为上下文仍有价值。
-   */
-  requiresThinkingAsText?: boolean;
